@@ -30,6 +30,15 @@ export function writeOutput(out: string, text: string): void {
   }
 }
 
+// 본문은 템플릿의 <script> 블록에 그대로 들어간다. 그 블록을 일찍 끝내거나 끝나지 않게 하는 글자를 찾고, 없으면 null 이다.
+// 브라우저는 닫는 태그의 대소문자를 가리지 않고 이름 뒤의 공백, `/`, `>` 를 모두 받는다.
+// 닫지 않은 `<!--` 뒤에 `<script` 가 있으면 템플릿의 `</script>` 가 블록을 닫지 못한다
+export function scriptBreak(md: string): string | null {
+  if (/<\/script[\s/>]/i.test(`${md}\n`)) return "'</script>'"
+  const open = md.replace(/<!--(?:-*>|[^]*?-->)/g, "")
+  return /<!--[^]*?<script[\s/>]/i.test(`${open}\n`) ? "닫지 않은 '<!--' 와 '<script>'" : null
+}
+
 // Python 의 html.escape(text, quote=True) 와 같은 치환이다.
 // 한 글자씩 한 번에 바꾼다. 바꾼 결과에 `&` 가 있어도 다시 치환하지 않는다.
 const HTML_ESCAPE: Record<string, string> = {

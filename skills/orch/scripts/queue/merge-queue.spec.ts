@@ -366,8 +366,8 @@ describe("merge_queue 기본 흐름", () => {
     const state = {
       "1": pr({
         statusCheckRollup: [{ ...check("Tests"), completedAt: "2026-01-01T00:00:00Z" }],
-        // 체크 대기와 허용 실패 확인을 지난 뒤 머지 전 검사에서 새 체크를 본다.
-        appear: { left: 13, checks: [{ name: "Lint", status: "IN_PROGRESS" }] },
+        // 체크 대기를 지난 뒤 머지 전 검사에서 새 체크를 본다.
+        appear: { left: 9, checks: [{ name: "Lint", status: "IN_PROGRESS" }] },
       }),
     }
     const held = await c.runQueue(state, ["--no-sweep", "--stop-on-hold", `1:${c.command("실행 표시", () => writeFileSync(marker, ""))}`])
@@ -1133,7 +1133,7 @@ describe("merge_queue --up-to-date-when overlap", () => {
   })
 
   // 필수 체크가 조금 뒤에 나타나 통과하는 PR. 차례를 처음 볼 때는 체크를 기다린다
-  const appearing = (over: Json = {}) => pr({ statusCheckRollup: [], appear: { left: 14, checks: [check("backend")] }, ...over })
+  const appearing = (over: Json = {}) => pr({ statusCheckRollup: [], appear: { left: 10, checks: [check("backend")] }, ...over })
 
   test("차례 PR 이 첫 CI 를 기다려도 겹치거나 묶음에 든 뒤 PR 은 앞지르지 않고 차례대로 머지한다", async (t) => {
     const c = setup(t)
@@ -2105,7 +2105,7 @@ describe("merge_queue before-merge 의 base 합치기 요청", () => {
     const c = setup(t)
     updateHook(c, [11, 0])
     // 필수 체크 이름이 없는 큐다. 차례 첫 확인이면 `PR 에 CI 체크가 하나도 없다` 로 멈추는 자리다
-    const r = await c.runQueue({ "1": pr({ after_update: [check("lint")], after_update_left: 10 }), _behind: 0 }, ["--stop-on-hold", "1"])
+    const r = await c.runQueue({ "1": pr({ after_update: [check("lint")], after_update_left: 3 }), _behind: 0 }, ["--stop-on-hold", "1"])
     assert.equal(r.code, 0, `${both(r)}\n${c.log()}`)
     lacks(r.stdout, "CI 체크가 하나도 없다")
     has(c.log(), 'pulls.merge 1 {"method":"merge","matchHead":"new"}')
@@ -2221,7 +2221,7 @@ describe("merge_queue 넘김", () => {
   const RUN_ID = "run_t"
   const settled = () => [{ ...check("backend"), completedAt: new Date(Date.now() - 5 * 60_000).toISOString() }]
   // 차례 PR 1 의 필수 체크가 몇 번 조회한 뒤에 나타난다. 가짜 gh 는 그 PR 의 모든 조회에서 수를 줄이고, 차례를 볼 때마다 조회가 여덟 번쯤이다
-  const waiting = () => pr({ statusCheckRollup: [], appear: { left: 25, checks: [check("backend")] } })
+  const waiting = () => pr({ statusCheckRollup: [], appear: { left: 12, checks: [check("backend")] } })
   const joined = () => pr({ headRefName: "b", url: "https://git.example.com/owner/repo/pull/2", statusCheckRollup: settled() })
   // 미루지 않는 큐도 체크가 나타날 때까지 기다리게 미등장 한도를 끈다
   const args = (...rest: string[]) => ["--required", "backend", "--missing-timeout", "0", "--no-sweep", "--sweep-arg", "--run", "--sweep-arg", RUN_ID, ...rest]

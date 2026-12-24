@@ -217,10 +217,10 @@ function saveReport(dir: string, report: UpdateReport): void {
   writeFileAtomic(stateFile(dir), JSON.stringify(report) + "\n")
 }
 
-// pid 재사용을 구분하기 위해 ps 의 시작 시각과 명령줄을 함께 저장한다.
+// pid 재사용을 구분하기 위해 ps 의 시작 시각과 명령줄을 함께 저장한다. 부르는 쪽의 TZ 는 물려주지 않는다(lib/process.ts 의 identity 와 같다)
 function identity(pid: number): string | null {
   if (!alive(pid)) return null
-  const found = run([process.env.PS || "ps", "-p", String(pid), "-o", "lstart=", "-o", "command="], { env: { LC_ALL: "C" } })
+  const found = run([process.env.PS || "ps", "-p", String(pid), "-o", "lstart=", "-o", "command="], { env: { LC_ALL: "C", TZ: undefined } })
   if (found.code !== 0 || !found.stdout.trim()) {
     if (!alive(pid)) return null
     throw new Error(`pid ${pid} 의 시작 시각과 명령줄을 읽지 못했다`)

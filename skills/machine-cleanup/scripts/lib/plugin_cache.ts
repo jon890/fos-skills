@@ -17,7 +17,7 @@ import { runText } from "../io.ts"
 import { pySplitLines, pyStrCompare } from "../kit/py.ts"
 import { exists, expanduser, isDir, isSymlink, loadJson, mtimeSeconds, osJoin, pyResolve, pyTime, splitWhitespace } from "../pylike.ts"
 import { entryId } from "../survey_system.ts"
-import { expandLogDirs, folderStats, groupByRealpath } from "./session_survey.ts"
+import { expandLogDirs, folderStats, groupByRealpath, isClaudePath } from "./session_survey.ts"
 
 const PROFILE_PLUGINS = "~/Library/Application Support/orca/claude-profiles/*/home/plugins"
 // 실패한 설치가 남긴 임시 폴더 이름의 표지
@@ -128,14 +128,14 @@ export function parseEtime(text: string): number | null {
   return ((Number(m[1] ?? 0) * 24 + Number(m[2] ?? 0)) * 60 + Number(m[3])) * 60 + Number(m[4])
 }
 
-// `ps -axww -o pid=,etime=,comm=` 출력에서 실행 파일 이름이 claude 인 프로세스(Claude Code 세션)의 시작 시각(초).
+// `ps -axww -o pid=,etime=,comm=` 출력에서 실행 파일이 claude 인 프로세스(Claude Code 세션)의 시작 시각(초).
 // 세션은 명령줄에 플러그인 캐시 경로가 없어 runningKeys 로 보이지 않는다. 경과 시간을 읽지 못한 세션이 있으면 던진다
 export function sessionStarts(psOutput: string, now: number): number[] {
   const out: number[] = []
   for (const line of pySplitLines(psOutput)) {
     const [pidText, etime, comm] = splitWhitespace(line, 2)
     if (!comm || !Number.isInteger(Number(pidText))) continue
-    if (comm.trim().split("/").at(-1) !== "claude") continue
+    if (!isClaudePath(comm.trim())) continue
     const elapsed = parseEtime(etime)
     if (elapsed === null) throw new Error(`Claude 세션 ${pidText} 의 경과 시간을 읽지 못했다: ${etime}`)
     out.push(now - elapsed)

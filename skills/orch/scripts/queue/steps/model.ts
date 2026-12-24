@@ -61,8 +61,8 @@ export class WorkerFix extends Stop {
 }
 
 // 차례 PR 의 체크 대기를 미룬 까닭. updated 는 update-branch 뒤의 대기, first 는 차례를 처음 볼 때의 대기,
-// join 은 체크를 기다리는 동안 넘김(steps/join.ts)이 온 것이다. join 이면 넘긴 PR 만 앞지른다
-export type DeferWhy = "updated" | "first" | "join"
+// join 은 체크를 기다리는 동안 넘김(steps/join.ts)이 온 것이다. join 이면 넘긴 PR 만 앞지른다. limit 은 GitHub API 한도로 조회하지 못한 것이다
+export type DeferWhy = "updated" | "first" | "join" | "limit"
 
 // 차례 PR 이 체크를 기다려야 한다. 머리 주석의 「앞지르기」 대로 그 대기를 미룬다. Stop 이 아니다
 export class Deferred extends Error {
@@ -130,6 +130,15 @@ export type Options = {
   items: string[]
 }
 
+// HEAD 의 체크 가운데 롤업에 있는 것(counted)과 롤업에 없던 것(extra). retryAt(ms) 전에는 폴링에서 롤업을 다시 읽지 않는다.
+// 막는 쪽으로만 쓴다. 이 값으로 체크를 빼고 통과시키지 않는다
+export type RestProof = { head: string; counted: Set<string>; extra: Set<string>; retryAt: number }
+
+// 앞지르기에 걸린 까닭. update 는 base 최신화, docs 는 문서 PR 의 갱신, clash 는 앞 PR 과의 겹침이다
+type BlockedBy = "update" | "docs" | "clash"
+// 그때의 base SHA, 그 PR 앞에 있던 큐의 PR 번호와 그때 읽은 PR
+export type BlockedUntil = { by: BlockedBy; sha: string; ahead: string; pr: Pr }
+
 // PR 하나를 처리하는 동안 쓰는 값
 export type Pr = {
   n: string
@@ -141,6 +150,8 @@ export type Pr = {
   repo: string
   base: string
   beforeHead: string | null
+  // 머지 전 명령(before-merge 핸들러나 `PR:명령`)을 실제로 낸 HEAD. 둘 다 없는 PR 은 null 이다
+  commandHead: string | null
   judgments: number
   judgedBase: string | null
   // before-merge 의 합치기 요청으로 큐가 합친 HEAD. 이 HEAD 의 체크 대기는 체크가 없어도 멈추지 않고 붙기를 기다린다
@@ -215,20 +226,33 @@ export class StepState {
   mode: Mode = "normal"
   // 차례 PR 을 앞지를 수 있는 뒤 PR 번호(steps/select.ts 의 candidates)
   candidates: string[] = []
-  // 앞지르기를 시도했다가 머지 전 조건이나 체크 실패(checks)에 걸린 PR 과 그때의 HEAD. HEAD 가 같으면 제 차례까지 다시 시도하지 않는다(steps/checks.ts 의 notWorthTrying)
-  blocked = new Map<string, { head: string; why: string; checks: boolean }>()
+  // 앞지르기를 시도했다가 머지 전 조건이나 체크 실패(checks)에 걸린 PR 과 그때의 HEAD. HEAD 가 같으면 제 차례까지 다시 시도하지 않는다(steps/checks.ts 의 notWorthTrying).
+  // until 이 있으면 base 최신화나 앞 PR 과의 겹침에 걸린 것이다. base 나 앞 PR 목록이 바뀌면 다시 시도한다
+  blocked = new Map<string, { head: string; why: string; checks: boolean; until?: BlockedUntil }>()
+  // GitHub API 한도를 기다리기 전에 뒤 PR 을 먼저 보는 함수. 차례를 고르는 쪽(steps/select.ts)이 둔다. 앞지를 수 없는 차례면 null 이다
+  whileLimited: ((n: string, files: string[]) => Promise<void>) | null = null
+  // 차례 PR 이 한도에 걸린 동안 뒤 PR 을 보는 중이다. 이때는 머지 전 명령을 내지 않는다(steps/merge.ts 의 readyOnce)
+  limitLook = false
+  // 이 큐가 REST 로 읽을 저장소(steps/rest.ts). 정하지 못하면 null 이고 GraphQL 로 읽는다
+  restRepo: { host: string; slug: string } | null | undefined = undefined
+  // PR 번호에서 REST 의 체크를 체크 롤업(GraphQL)과 맞춰 본 결과(steps/rest.ts 의 confirmed)
+  restProof = new Map<string, RestProof>()
   // 첫 체크 대기에서 앞지를 PR 이 있는지 이미 본 차례 PR. 한 번만 본다(steps/checks.ts 의 deferFirstWait)
   firstDeferred = new Set<string>()
   // 독립 검증이나 로컬 변경 때문에 뺀 PR 번호와 그 이유 이름. 이 PR 뒤에서 건너뛴 묶음의 PR 도 보류 기록에 적는다(steps/select.ts)
   retryHeld = new Map<string, string>()
   // 앞지르기 중이면 미룬 차례 PR 이 바꾼 파일. quick 의 PR 이 이것과 겹치면 앞지르지 않는다
   against: { n: string; files: string[] } | null = null
+  // 한도 앞지르기에서 머지하지 않고 지나온 앞 PR 이 바꾼 파일. 이것과 겹쳐도 앞지르지 않는다. files 가 null 이면 읽지 못한 것이다
+  passedOver: { n: string; files: string[] | null }[] = []
   // 마지막 재판정에서만 CI 대기를 최대 5분으로 줄인다. 보통 차례의 대기 설정은 그대로다.
   rechecking = false
   recheckWaited = 0
   retryItems = new Set<string>()
   // PR 번호에서 before-merge 의 합치기 요청을 따른 횟수. Pr 은 미룸과 재판정에서 새로 만들어지므로 큐 실행 하나에 둔다
   hookUpdates = new Map<string, number>()
+  // PR 번호에서 머지 전 명령(before-merge 핸들러와 `PR:명령`)을 끝까지 마친 HEAD 와 그때의 base. 한도 대기, 앞지르기, 재판정으로 Pr 을 새로 만들어도 같은 HEAD 에 다시 내지 않는다
+  commandsDone = new Map<string, { head: string; base: string }>()
   gateWait: GateWait = { ci: 0, idle: 0, settle: 0, review: 0 }
   // 넘김 폴더(steps/join.ts). merge-with-finish 가 ORCH_QUEUE_JOIN_DIR 로 준다. 비면 넘김을 보지 않는다
   joinDir = ""

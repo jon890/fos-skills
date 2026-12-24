@@ -10,6 +10,8 @@ import { makeRow, type Row } from "./runtimes-helpers.ts"
 
 const LOCAL = "unix:///Users/x/.docker/run/docker.sock"
 
+const D = "d".repeat(12)
+
 const ROWS: Row[] = [
   makeRow("docker-desktop", "docker-desktop", "Docker Desktop", { context: "desktop-linux" }),
   makeRow("orbstack", "orbstack", "OrbStack", { context: "orbstack" }),
@@ -17,23 +19,47 @@ const ROWS: Row[] = [
   makeRow("docker-desktop-x", "docker-desktop", "Docker Desktop", { context: null }),
 ]
 
+const IDS: Record<string, string> = {
+  "alpine:3": "1",
+  abc123def456: "2",
+  "bad:1": "3",
+  "good:1": "4",
+  "a:1": "5",
+  "alpine:latest": "a",
+  "old:1.0": "b",
+  "mine:dev": "c",
+  [D]: "d",
+  "app:1": "e",
+  "app:latest": "e",
+  "other:1": "f",
+}
+
 function setup(endpoints: Record<string, string> = { "desktop-linux": LOCAL, orbstack: LOCAL, prod: "ssh://deploy@prod.example.com" }, extra: FakeRule[] = []) {
   const box = new Sandbox()
+  // 이미지 ID 조회. 짧은 ID 는 그 ID 로, 태그는 IDS 표로 답한다
   const rules: FakeRule[] = [
     ...extra,
+    ...Object.entries(IDS).map(([ref, c]) => ({ args: ["image", "inspect", ref], stdout: `sha256:${c.repeat(64)}\n` })),
     ...Object.entries(endpoints).map(([name, host]) => ({ args: ["context", "inspect", name], stdout: `${host}\n` })),
     { args: ["builder", "prune"], stdout: "Total: 1GB\n" },
     { args: ["rmi"] },
   ]
   const docker = box.fake("docker", rules)
   const file = write(join(box.root, "r.json"), JSON.stringify({ runtimes: ROWS }))
+  // 런타임마다 context 가 다르므로 조사 파일도 런타임에 맞춘다
+  const survey = (id: string) => {
+    const context = ROWS.find((r) => r.id === id)?.context ?? undefined
+    return write(join(box.root, "all.json"), JSON.stringify({ context, images: Object.entries(IDS).map(([ref, c]) => ({ class: "미사용", rmi: ref, size_bytes: 1, id: c.repeat(12) })) }))
+  }
   // 옵션은 위치 인자 앞에 둔다. rest 의 `--apply` 는 앞으로 옮긴다
-  const run = (id: string, rest: string[]) => box.run("docker_cleanup", ["--runtime", id, ...rest.filter((a) => a === "--apply"), file, ...rest.filter((a) => a !== "--apply")])
+  const run = (id: string, rest: string[]) =>
+    box.run("docker_cleanup", ["--runtime", id, ...(rest.includes("rmi") ? ["--images-json", survey(id)] : []), ...rest.filter((a) => a === "--apply"), file, ...rest.filter((a) => a !== "--apply")])
+  // 이미지 ID 조회는 읽기라 뺀다
   const sent = () =>
     docker
       .calls()
       .map((c) => c.argv)
-      .filter((a) => a[0] === "--context")
+      .filter((a) => a[0] === "--context" && a[2] !== "image")
   return { box, docker, file, run, sent }
 }
 
@@ -122,8 +148,8 @@ describe("입력 오류는 docker 를 부르기 전에 2 다", () => {
       ["nope", ["builder-prune"], "런타임 nope 가 조사 파일에 없다"],
       ["docker-desktop-x", ["builder-prune"], "context 가 없어 대상 엔진을 정할 수 없다"],
       ["orbstack", ["prune"], "동작은 builder-prune, rmi 중 하나다"],
-      ["orbstack", ["rmi"], "rmi 는 REF 가 하나 이상 필요하다"],
-      ["orbstack", ["builder-prune", "a:1"], "builder-prune 은 REF 를 받지 않는다"],
+      ["orbstack", ["rmi"], "rmi 는 --class 와 REF 가운데 하나만 준다"],
+      ["orbstack", ["builder-prune", "a:1"], "builder-prune 은 REF, --images-json, --class 를 받지 않는다"],
       ["orbstack", ["rmi", "--", "-f", "a:1"], "REF 가 -로 시작한다(-f)"],
     ]
     for (const [id, rest, message] of cases) {
@@ -179,6 +205,7 @@ describe("이미지 조사 파일로 rmi", () => {
     assert.equal(done.code, 0, done.stderr)
     // 같은 id 300MB 는 한 번, 다른 이미지 1.2GB, id 없는 두 행은 각각 10MB. 300+1200+10+10 = 1520MB → 1.5GB
     assert.ok(done.stdout.includes("대상: 이미지 조사 파일의 미사용 5개, 합계 최대 1.5GB\n"), done.stdout)
+    assert.ok(done.stdout.includes("[건너뜀] docker --context desktop-linux rmi no-id:1  조사 파일에 이미지 ID 가 없다\n"), done.stdout)
     assert.ok(done.stdout.includes("rmi app:1\n") && done.stdout.includes("rmi app:latest\n"), done.stdout)
   })
 
@@ -187,6 +214,26 @@ describe("이미지 조사 파일로 rmi", () => {
     const done = runFile("docker-desktop", "확인 필요(최근 생성)", ["--apply"])
     assert.equal(done.code, 0, done.stderr)
     assert.deepEqual(sent(), [["--context", "desktop-linux", "rmi", "mine:dev"]])
+  })
+
+  test("조사 뒤 태그가 다른 이미지로 옮겨 갔거나 ID 를 확인하지 못하면 건너뛰고 알린다", () => {
+    for (const [rule, reason] of [
+      [{ stdout: `sha256:${"9".repeat(64)}\n` }, `조사 뒤 다른 이미지를 가리킨다(조사 ${"b".repeat(12)}, 지금 ${"9".repeat(12)})`],
+      [{ stderr: "daemon gone", code: 1 }, "지금 이미지 ID 를 확인하지 못함: daemon gone"],
+      [{ stdout: "" }, "지금 이미지 ID 를 확인하지 못함"],
+    ] as const) {
+      const s = setup(undefined, [{ args: ["image", "inspect", "old:1.0"], ...rule }])
+      const file = write(join(s.box.root, "images.json"), JSON.stringify({ context: "desktop-linux", images: IMAGES }))
+      for (const pick of [
+        ["--class", "미사용", s.file, "rmi"],
+        [s.file, "rmi", "old:1.0"],
+      ]) {
+        const done = s.box.run("docker_cleanup", ["--runtime", "docker-desktop", "--apply", "--images-json", file, ...pick])
+        assert.equal(done.code, 0, done.stderr)
+        assert.ok(done.stdout.includes(`[건너뜀] docker --context desktop-linux rmi old:1.0  ${reason}\n`), done.stdout)
+      }
+      assert.deepEqual(s.sent(), [["--context", "desktop-linux", "rmi", D]])
+    }
   })
 
   test("--class 를 거듭 주면 두 분류를 한 번에 지운다", () => {
@@ -235,10 +282,12 @@ describe("이미지 조사 파일로 rmi", () => {
     const { runOpts, imagesFile, box, docker } = withFile()
     const broken = write(join(box.root, "broken.json"), JSON.stringify({ images: [{ class: "미사용" }] }))
     const cases: [string[], string[], string][] = [
-      [["--images-json", imagesFile], ["rmi"], "--images-json 과 --class 는 함께 준다"],
-      [["--class", "미사용"], ["rmi", "a:1"], "--images-json 과 --class 는 함께 준다"],
-      [["--images-json", imagesFile, "--class", "미사용"], ["rmi", "a:1"], "REF 없이 rmi 에만 쓴다"],
-      [["--images-json", imagesFile, "--class", "미사용"], ["builder-prune"], "REF 없이 rmi 에만 쓴다"],
+      [["--images-json", imagesFile], ["rmi"], "--class 와 REF 가운데 하나만 준다"],
+      [["--class", "미사용"], ["rmi"], "--images-json 이 필요하다"],
+      [[], ["rmi", "old:1.0"], "--images-json 이 필요하다"],
+      [["--images-json", imagesFile], ["rmi", "unseen:1"], "이미지 조사 파일에 없는 REF 다(unseen:1)"],
+      [["--images-json", imagesFile, "--class", "미사용"], ["rmi", "old:1.0"], "--class 와 REF 가운데 하나만 준다"],
+      [["--images-json", imagesFile, "--class", "미사용"], ["builder-prune"], "builder-prune 은 REF"],
       [["--images-json", imagesFile, "--class", "사용 중"], ["rmi"], "invalid choice"],
       [["--images-json", broken, "--class", "미사용"], ["rmi"], "docker_images.ts --json-out 형식이 아니다"],
       [["--images-json", join(box.root, "none.json"), "--class", "미사용"], ["rmi"], "입력을 읽을 수 없다"],

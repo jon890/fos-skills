@@ -61,6 +61,9 @@ function normalizeArgs(cmd: string, args: string[], backend: Backend): any[] {
     const [points, allowButton] = POINTER_SHAPES[cmd]
     return parsePointerArgs(cmd, args, points, allowButton)
   }
+  // 남는 인자를 버리면 `close A B` 가 B 를 두고도 성공으로 끝난다
+  const spec = COMMAND_MAP.get(cmd)!
+  if (args.length > spec.args.length) throw new UsageError(`인자가 남는다. ${usage(spec)}`)
   return args
 }
 

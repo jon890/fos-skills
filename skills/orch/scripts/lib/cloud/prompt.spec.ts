@@ -55,13 +55,21 @@ test("본문에 브랜치, 고칠 경로, 표시, 이슈가 들어가고 프론�
 
 test("묻지 않기, 머지하지 않기, CI 고치기, 주소와 경로를 적지 않기를 늘 지시한다", () => {
   const text = prompt()
-  for (const part of [/질문하지 않는다/, /가장 작은 변경/, /머지하지 않고/, /CI 결과를 보고/, /세션의 주소/, /`gh api`/]) assert.match(text, part)
+  for (const part of [/답할 사람이 없다\. 질문하고 멈추지 않는다/, /가장 작은 변경/, /머지하지 않고/, /CI 결과를 보고/, /세션의 주소/, /`gh api`/]) assert.match(text, part)
   assert.doesNotMatch(text, /실행 모델/, "클라우드 환경이 막는 줄을 시키지 않는다")
   assert.doesNotMatch(text, /이슈: http/)
 })
 
 test("삭제 명령의 승인을 기다리며 멈추지 않도록 rm 을 쓰지 말고 임시 파일을 두라고 지시한다", () => {
   assert.match(prompt(), /`rm` 이 든 명령을 쓰지 않는다.*임시 폴더와 임시 워크트리는 그대로 둔다/)
+})
+
+test("담당 경로 밖이 필요하면 할 수 있는 데까지 하고 남은 일을 PR 본문에 적으라고 지시한다", () => {
+  assert.match(prompt(), /담당 경로 밖을 고쳐야 끝나는 일이면 담당 안에서 할 수 있는 데까지 하고 PR 을 연다\. 남은 일과 필요한 파일을 PR 본문에 적는다/)
+})
+
+test("도구 출력 파일은 Read 도구로 읽고 확인 창이 뜨는 명령을 되풀이하지 말라고 지시한다", () => {
+  assert.match(prompt(), /도구 출력 파일은 .*셸 명령 대신 Read 도구로 읽는다\. 확인 창이 뜨는 명령은 되풀이하지 않고/)
 })
 
 test("Draft 이유를 적은 지시서는 PR 을 Draft 로 열게 한다", () => {

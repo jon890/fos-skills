@@ -3,12 +3,14 @@
 //
 // 사용법:
 //   docker_cleanup.ts --runtime ID [--apply] RUNTIMES_JSON builder-prune
-//   docker_cleanup.ts --runtime ID [--apply] RUNTIMES_JSON rmi REF [REF ...]
+//   docker_cleanup.ts --runtime ID [--apply] --images-json FILE RUNTIMES_JSON rmi REF [REF ...]
 //   docker_cleanup.ts --runtime ID [--apply] --images-json FILE --class 미사용 [--class '확인 필요(최근 생성)'] RUNTIMES_JSON rmi
 //
 // 옵션은 위치 인자(RUNTIMES_JSON, 동작, REF) 앞에 둔다. 위치 인자는 이어진 덩어리 하나만 받는다.
 // RUNTIMES_JSON 은 `container_runtimes.ts --json-out FILE` 이 쓴 파일이고 ID 는 그 파일의 런타임 id 다. REF 는 `docker_images.ts` 줄 끝의 `rmi=` 값이다.
-// --images-json FILE 은 `survey_docker.ts` 가 쓴 이미지 조사 파일(`docker_images.ts --json-out`)이다. REF 대신 그 파일에서 --class 분류의 `rmi` 값을 모두 지운다.
+// --images-json FILE 은 `survey_docker.ts` 가 쓴 이미지 조사 파일(`docker_images.ts --json-out`)이고 rmi 에 꼭 필요하다.
+// --class 를 주면 그 분류의 `rmi` 값을 모두 지우고, REF 를 주면 그 이미지만 지운다. 파일에 없는 REF 는 입력 오류다.
+// 이미지마다 지우기 직전에 지금 이미지 ID 를 조사 때와 대조한다. 다르거나 확인하지 못하면 건너뛰고 알린다(조사 뒤 태그가 새 이미지로 옮겨 간 경우).
 // 그 합계는 이미지 id 가 같은 행을 한 번만 센다. 태그가 둘인 이미지는 행마다 이미지 전체 크기가 적혀 있어 그대로 더하면 두 번 센다. id 가 없는 행은 각각 센다.
 // --class 는 `미사용` 이나 `확인 필요(최근 생성)` 이고, 거듭 주면 분류를 모두 합쳐 한 번에 지운다. `사용 중` 은 받지 않는다. 파일의 context 가 그 런타임의 context 와 다르면 입력 오류다.
 // 그 분류의 이미지가 없으면 아무것도 보내지 않고 0 으로 끝난다.
@@ -20,12 +22,13 @@
 // `builder prune` 은 캐시가 크면 오래 걸려 시간 제한(1800초)을 넉넉히 둔다. 그래도 넘으면 바로 실패로 끝내지 않고 `docker system df` 로 남은 빌드 캐시를 다시 읽는다.
 // 남은 빌드 캐시가 0B 면 성공으로, 남았거나 다시 읽지 못하면 실패로 보인다.
 //
-// 종료 코드: 0 실패 없음, 1 명령이 하나라도 실패함, 2 입력 오류, 4 docker 를 쓸 수 없음, 5 이 맥 밖의 엔진이라 거부.
+// 종료 코드: 0 실패 없음(건너뛴 것은 실패가 아니다), 1 명령이 하나라도 실패함, 2 입력 오류, 4 docker 를 쓸 수 없음, 5 이 맥 밖의 엔진이라 거부.
 
 import { readFileSync } from "node:fs"
 import { readArgs, type Entry } from "./cli.ts"
 import { contextEndpoint, isLocalEndpoint, readRuntimesFile } from "./container_runtimes.ts"
 import { dockerArgv, DockerError, docker, formatSize, parseSize, useContext } from "./docker_volumes.ts"
+import { shortId } from "./docker_images.ts"
 import { isMain, runText, write, type RunResult } from "./io.ts"
 import { pySplitLines } from "./kit/py.ts"
 import { loadJson, osErrorMessage } from "./pylike.ts"
@@ -121,6 +124,20 @@ export function buildCacheBytes(dfText: string): number | null {
   return null
 }
 
+// REF 가 지금도 조사 때의 이미지를 가리키는지 본다. 그대로면 null, 아니면 건너뛸 이유다. 조사 파일의 id 는 앞 12자리다
+function movedReason(ref: string, id: string | null): string | null {
+  if (id === null) return "조사 파일에 이미지 ID 가 없다"
+  let now: string
+  try {
+    now = docker(["image", "inspect", "--format", "{{.Id}}", ref], 60).trim()
+  } catch (error) {
+    return `지금 이미지 ID 를 확인하지 못함: ${(error as Error).message}`
+  }
+  if (!/^sha256:[0-9a-f]{64}$/.test(now)) return "지금 이미지 ID 를 확인하지 못함"
+  const surveyed = shortId(id)
+  return shortId(now) === surveyed ? null : `조사 뒤 다른 이미지를 가리킨다(조사 ${surveyed}, 지금 ${shortId(now)})`
+}
+
 // builder prune 의 실행 결과를 성공 여부와 출력 줄로 바꾼다. 시간 제한에 걸렸으면 readDf 로 남은 빌드 캐시를 다시 읽어 0B 면 성공으로 본다
 export function settleBuilderPrune(shown: string, done: RunResult, readDf: () => string): [boolean, string] {
   if (!done.failure && done.code === 0) return [true, `[삭제] ${shown}\n${done.stdout}`]
@@ -151,17 +168,16 @@ export function main(argv: string[]): number {
     write(2, `입력 오류: 동작은 ${ACTIONS.join(", ")} 중 하나다(받은 값 ${action})\n`)
     return 2
   }
-  if ((imagesJson === undefined) !== (cls === undefined)) {
-    write(2, "입력 오류: --images-json 과 --class 는 함께 준다\n")
+  if (action === "builder-prune" && (refs.length || imagesJson !== undefined || cls !== undefined)) {
+    write(2, "입력 오류: builder-prune 은 REF, --images-json, --class 를 받지 않는다\n")
     return 2
   }
-  const fromFile = imagesJson !== undefined
-  if (fromFile && (action !== "rmi" || refs.length)) {
-    write(2, "입력 오류: --images-json 은 REF 없이 rmi 에만 쓴다\n")
+  if (action === "rmi" && imagesJson === undefined) {
+    write(2, "입력 오류: rmi 는 조사 때의 이미지 ID 를 대조할 --images-json 이 필요하다\n")
     return 2
   }
-  if (!fromFile && ((action === "rmi") === (refs.length === 0) || (action === "builder-prune" && refs.length))) {
-    write(2, action === "rmi" ? "입력 오류: rmi 는 REF 가 하나 이상 필요하다\n" : "입력 오류: builder-prune 은 REF 를 받지 않는다\n")
+  if (action === "rmi" && (cls === undefined) === (refs.length === 0)) {
+    write(2, "입력 오류: rmi 는 --class 와 REF 가운데 하나만 준다\n")
     return 2
   }
   let rt
@@ -172,7 +188,7 @@ export function main(argv: string[]): number {
     return 2
   }
   let picked: ImageItem[] = []
-  if (fromFile) {
+  if (imagesJson !== undefined) {
     let survey
     try {
       survey = readImagesFile(readFileSync(imagesJson, "utf8"))
@@ -184,8 +200,15 @@ export function main(argv: string[]): number {
       write(2, `입력 오류: 이미지 조사 파일의 context(${survey.context ?? "없음"})가 런타임 ${rt.id} 의 context(${rt.context ?? "없음"})와 다르다\n`)
       return 2
     }
-    picked = survey.images.filter((i) => classes.includes(i.class))
-    refs = picked.map((i) => i.rmi)
+    const unknown = refs.find((r) => !r.startsWith("-") && !survey.images.some((i) => i.rmi === r))
+    if (unknown !== undefined) {
+      write(2, `입력 오류: 이미지 조사 파일에 없는 REF 다(${unknown})\n`)
+      return 2
+    }
+    if (cls !== undefined) {
+      picked = survey.images.filter((i) => classes.includes(i.class))
+      refs = picked.map((i) => i.rmi)
+    } else picked = survey.images.filter((i) => refs.includes(i.rmi))
   }
   const bad = refs.find((r) => r.startsWith("-"))
   if (bad !== undefined) {
@@ -205,7 +228,7 @@ export function main(argv: string[]): number {
     return 2
   }
 
-  if (fromFile && refs.length === 0) {
+  if (cls !== undefined && refs.length === 0) {
     write(1, `이미지 조사 파일에 ${cls} 이미지가 없다. 보낼 명령이 없다\n`)
     return 0
   }
@@ -224,15 +247,21 @@ export function main(argv: string[]): number {
   }
 
   const commands = action === "builder-prune" ? [["builder", "prune", "-af"]] : refs.map((ref) => ["rmi", ref])
+  const surveyedIds = new Map(picked.map((i) => [i.rmi, i.id]))
   write(1, apply ? "## 실행\n" : "## dry-run (변경 없음, 실제 삭제는 --apply)\n")
   write(1, `런타임: ${rt.label}(${rt.id}), context: ${rt.context}\n`)
-  if (fromFile) {
+  if (cls !== undefined) {
     const total = uniqueImageBytes(picked)
     write(1, `대상: 이미지 조사 파일의 ${cls} ${picked.length}개, 합계 최대 ${formatSize(total)}\n`)
   }
   let failed = false
   for (const command of commands) {
     const shown = dockerArgv(command).join(" ")
+    const moved = action === "rmi" ? movedReason(command[1], surveyedIds.get(command[1]) ?? null) : null
+    if (moved !== null) {
+      write(1, `[건너뜀] ${shown}  ${moved}\n`)
+      continue
+    }
     if (!apply) {
       write(1, `[삭제 예정] ${shown}\n`)
       continue

@@ -162,6 +162,17 @@ describe("옵션", () => {
     assert.ok(row(r.run("run_checks", [r.root, "--ba=HEAD~1"]), "check_rename_drift").includes("| 1 | 발견 |"))
   })
 
+  test("--base 가 없는 커밋이면 통과가 아니라 실행 실패이고 2", () => {
+    const r = repo()
+    r.file("skills/s/SKILL.md", "---\nname: s\n---\n\n## 옛 절\n")
+    r.file("skills/s/references/a.md", "옛 절\n")
+    r.commitAll("init")
+    r.file("skills/s/SKILL.md", "---\nname: s\n---\n\n## 새 절\n")
+    const done = r.run("run_checks", [r.root, "--base", "no-such-commit"])
+    assert.equal(done.code, 2, done.stdout)
+    assert.ok(row(done, "check_rename_drift").includes("| 3 | 실행 실패 |"), done.stdout)
+  })
+
   test("--scope 는 모든 검사에 넘기고 줄여 쓸 수 있다", () => {
     const r = repo()
     r.file("a/AGENTS.md", "# a\n")

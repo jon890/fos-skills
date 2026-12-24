@@ -223,3 +223,54 @@ test("clear-done 은 열린 단계 승인이 있는 항목의 번호를 바꾸�
   assert.match(all.err, /a: 열린 단계 승인이 있다/)
   await ok(["show", "a", "--full"], "BOARD a doing 1/2\n✓ 1. 구현\n2. [ask] 배포")
 })
+
+test("clear-done 은 단계 번호가 있고 아직 처리하지 않은 카드가 있으면 종류와 상태에 상관없이 번호를 바꾸지 않는다", async () => {
+  const approvals = join(repo, ".orch/state/approvals.json")
+  mkdirSync(dirname(approvals), { recursive: true })
+  const card = { version: 1, title: "배포", run: "R", terminal: null, preview: null, item: "a", step: 2, then: null, real: null, command: null }
+  const rest = { createdAt: "2026-11-21T00:00:00Z", press: null, note: null, reason: null }
+  const next = { open: /열린 단계 승인.*approval cancel card/, approved: /승인됐지만 아직 쓰지 않은 카드.*approval check card/, revise: /고쳐 달라고 한 카드.*approval add card/ }
+  const entry = (kind: string, state: string, number: number | null, version = 1) => ({
+    ...card,
+    id: "card",
+    kind,
+    state,
+    step: number,
+    version,
+    ...rest,
+    closedAt: state === "open" ? null : "2026-11-21T01:00:00Z",
+  })
+  // 같은 id 로 다시 올린 카드는 옛 버전이 남는다. 최신 버전의 상태만 본다
+  const cases: [ReturnType<typeof entry>[], keyof typeof next | null][] = [
+    [[entry("step", "approved", 2)], "approved"],
+    [[entry("step", "revise", 2)], "revise"],
+    [[entry("post", "open", 2)], "open"],
+    [[entry("post", "approved", 2)], "approved"],
+    [[entry("post", "open", null)], null],
+    [[entry("step", "used", 2)], null],
+    [[entry("step", "revise", 2), entry("step", "used", 2, 2)], null],
+    [[entry("step", "approved", 2), entry("step", "cancelled", 2, 2)], null],
+    [[entry("step", "revise", 2), entry("step", "open", 2, 2)], "open"],
+  ]
+  for (const [entries, held] of cases) {
+    const board = [
+      {
+        id: "a",
+        status: "doing",
+        details: [
+          { text: "1. 구현", done: true },
+          { text: "2. [ask] 배포", done: false },
+        ],
+      },
+    ]
+    save(board)
+    writeFileSync(approvals, JSON.stringify({ seq: entries.length, entries }))
+    if (held) await refused(["clear-done", "a"], next[held])
+    else await ok(["clear-done", "a"], "BOARD-CLEAR a 1 0/1")
+    save(board)
+    const all = await orch(["clear-done", "--all"])
+    assert.equal(all.code, 0, all.err)
+    assert.equal(all.out, held ? "BOARD-NONE\n" : "BOARD-CLEAR a 1 0/1\n")
+    if (held) assert.match(all.err, next[held])
+  }
+})

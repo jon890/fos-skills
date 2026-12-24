@@ -114,6 +114,7 @@ import { recordGateWait } from "../lib/queue/gate-activity.ts"
 import type { ReviewWaitResult } from "./steps/review.ts"
 import { DEFAULT_MAX_WAIT, waitReview } from "./steps/review.ts"
 import { WAIT_NOTE_SEC, waitChecks } from "./steps/checks.ts"
+import type { Judged } from "./steps/checks.ts"
 import { gateConflict, gateReasons, loadPr } from "./steps/gate.ts"
 import type { GateReason, GateWait, StepContext } from "./steps/model.ts"
 import { CheckPending, CheckStop, HeadChanged, Stop, StepState, Usage } from "./steps/model.ts"
@@ -350,8 +351,9 @@ async function waitGate(stepContext: StepContext, state: StepState, remember: (p
   if (running) return running
   let ci: GateReason | null = null
   let ciPending = false
+  let checks: Judged = null
   try {
-    await waitChecks(stepContext, state)
+    checks = await waitChecks(stepContext, state)
   } catch (e) {
     if (!(e instanceof CheckStop || e instanceof CheckPending)) {
       // 머지 직후 체크가 사라졌으면 조회 실패보다 머지 상태를 앞세운다.
@@ -363,8 +365,11 @@ async function waitGate(stepContext: StepContext, state: StepState, remember: (p
     if (!ciPending) remember({ reasons: [ci], notes: [] })
   }
   const read = async () => {
-    await waitingPr(stepContext, state)
-    return await gateReasons(stepContext, state, ci ? "none" : "all")
+    // 방금 읽은 PR 과 체크로 판정한다. 체크는 기다린 직후의 첫 판정에만 쓰고, 봇 리뷰를 기다린 뒤에는 다시 읽는다
+    const { rest } = await waitingPr(stepContext, state)
+    const rollup = checks?.rollup
+    checks = null
+    return await gateReasons(stepContext, state, ci ? "none" : "all", { ...(rest ? { pr: rest } : {}), ...(rollup ? { rollup } : {}) })
   }
   const readiness = await read()
   if (!ci) {

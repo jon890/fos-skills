@@ -4,10 +4,10 @@ import { claudeRateLimits } from "./usage-limits.ts"
 
 export const CLOUD_ACCOUNT = "cloud-account"
 
-type Limits = { now: number; weekly?: number; session?: number; fable?: number; updatedAt?: number; status?: string }
+type Limits = { now: number; weekly?: number; session?: number; fable?: number; updatedAt?: number; resetsAt?: number; status?: string }
 
-export function accountList(home: string, { now, weekly = 10, session = 5, fable, updatedAt = now, status = "ok" }: Limits) {
-  const window = (used: number) => ({ usedPercent: used, resetsAt: now + 3_600_000 })
+export function accountList(home: string, { now, weekly = 10, session = 5, fable, updatedAt = now, resetsAt = now + 3_600_000, status = "ok" }: Limits) {
+  const window = (used: number) => ({ usedPercent: used, resetsAt })
   const rateLimits = { status, updatedAt, weekly: window(weekly), session: window(session), ...(fable === undefined ? {} : { fableWeekly: window(fable) }) }
   return {
     claude: {

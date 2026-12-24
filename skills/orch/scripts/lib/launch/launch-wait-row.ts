@@ -37,4 +37,10 @@ export type LaunchWait = LaunchRequest & {
   // 상주 루프가 클라우드에서 먼저 시작해 볼 요청. 맥의 차례를 기다리지 않고 다른 요청을 막지도 않는다
   cloudFirst?: true
   cloudReturned?: string
+  // 지시서가 `cloud: only` 인 요청. 맥의 차례에 들지 않는다. 옛 항목에는 없다
+  cloudOnly?: true
+  // cloudOnly 인 요청이 세션 없이 끝난 횟수
+  cloudFailures?: number
+  // cloudOnly 인 요청의 지시서를 읽지 못한다고 이미 알렸다. 다시 읽히면 지운다
+  cloudSpecLost?: true
 }

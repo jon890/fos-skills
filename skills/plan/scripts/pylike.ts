@@ -223,7 +223,6 @@ function translate(source: string): string {
         }
         stuff = chunks.map((part) => part.join("").replaceAll("\\", "\\\\").replaceAll("-", "\\-")).join("-")
       }
-      stuff = stuff.replace(/([&~|])/g, "\\$1")
       i = j + 1
       if (stuff === "") out += "(?!)"
       else if (stuff === "!") out += "."

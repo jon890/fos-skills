@@ -88,7 +88,7 @@ readyToMerge 루프
 
 ## 실패와 일관성
 
-- **배포 순서:** 플러그인이 먼저 나가야 fos-assistant 훅의 11 이 합치기로 읽힌다. 훅을 먼저 고쳐도 옛 플러그인은 11 을 `HOOK-FAIL` 로 보고 보류한다. 지금 거부와 결과가 같아 어느 순서든 안전하다.
+- **배포 순서:** 플러그인이 먼저 나가야 개인 저장소 B 훅의 11 이 합치기로 읽힌다. 훅을 먼저 고쳐도 옛 플러그인은 11 을 `HOOK-FAIL` 로 보고 보류한다. 지금 거부와 결과가 같아 어느 순서든 안전하다.
 - **합치는 사이 HEAD 경쟁:** update-branch 에는 지금처럼 `expectedHead` 를 넘긴다. 그 사이 worker 가 push 했으면 GitHub 가 거부하고 `update-branch 실패` 로 보류한다.
 - **큐 잠금과 중지 신호:** `mergeBaseOnce` 앞의 `refuseWhenStopping` 이 그대로 있다. 합친 뒤 머지 직전의 잠금 확인도 지금 자리에서 다시 돈다.
 - **기록을 쓰지 못할 때:** 큐는 경고 한 줄을 내고 보류는 그대로 한다. 루프는 지금 규칙(HEAD 가 바뀌면 다시 건다)으로 돌아간다. 큐 하나당 합치기 3번이 한도라 비용이 끝없이 늘지 않는다.
@@ -106,7 +106,7 @@ readyToMerge 루프
 | REQ8 | 자동 머지와 최신화 단계 테스트(`tests/loop-steps.spec.ts`). 한도 보류 기록이 있는 PR 의 같은 HEAD 와 다른 HEAD, 직접 건 큐가 쓴 기록 | 임시 상태 폴더 |
 | REQ7 | 문서 검사(`check-skill-docs`, 저장소 테스트)와 리뷰 | CI |
 
-실제 GitHub 저장소에서의 확인은 fos-assistant 가 훅을 고친 뒤 그쪽 머지 로그에 `HOOK-UPDATE` 와 `MERGED` 가 이어 나오는지로 본다. 이 저장소의 PR 범위 밖이다.
+실제 GitHub 저장소에서의 확인은 개인 저장소 B 가 훅을 고친 뒤 그쪽 머지 로그에 `HOOK-UPDATE` 와 `MERGED` 가 이어 나오는지로 본다. 이 저장소의 PR 범위 밖이다.
 
 ## 도메인 규칙
 

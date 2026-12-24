@@ -35,6 +35,8 @@ let logs: string[][]
 let fetches: string[][]
 // fetch 하면 받는 커밋. null 이면 fetch 가 실패한다
 let remote: string[] | null
+// 받아 둔 원격 브랜치. null 이면 읽지 못한다
+let pushed: string[] | null
 
 beforeEach(() => {
   world = cloudWorld()
@@ -47,7 +49,10 @@ beforeEach(() => {
   logs = []
   fetches = []
   remote = []
+  pushed = []
   world.extra = (argv) => {
+    if (argv.includes("for-each-ref") && argv.some((arg) => arg.startsWith("refs/remotes/origin/")))
+      return { code: pushed ? 0 : 128, stdout: (pushed ?? []).map((name) => `refs/remotes/origin/${name}\n`).join(""), stderr: pushed ? "" : "fatal: bad ref", timedOut: false }
     if (argv.includes("fetch")) {
       fetches.push(argv)
       commits = [...(commits ?? []), ...(remote ?? [])]
@@ -197,7 +202,7 @@ test("알린 PR 이 열린 목록에서 사라지면 알림 없이 끝내고, �
 })
 
 test("기한 안에 PR 이 없으면 닫힌 PR 까지 한 번 확인한 뒤 한 번 알리고, 그때만 GitHub 를 더 부른다", async () => {
-  seed({ launchedAt: Date.now() - 59 * MINUTE })
+  seed({ launchedAt: Date.now() - 59 * MINUTE, notified: { start: true, quiet: true } })
   await run()
   assert.deepEqual([kinds(), lists()], [[], 1])
   updateCloudRecord(world.repo, "a", (row) => void (row.launchedAt = Date.now() - 61 * MINUTE))
@@ -233,7 +238,7 @@ test("기한을 알린 뒤 틱 사이에 열리고 머지된 PR 도 한 시간�
 })
 
 test("머신 설정이 틀려도 PR 이 열린 작업의 첫 CI 결과는 알리고, 기한을 보지 못한 것은 오류로 알린다", async () => {
-  seed({ id: "z", branch: "feat/z", spec: `${world.repo}/z.md`, launchedAt: Date.now() - 90 * MINUTE, row: cloudRow("z", world.repo).row })
+  seed({ id: "z", branch: "feat/z", spec: `${world.repo}/z.md`, launchedAt: Date.now() - 90 * MINUTE, notified: { start: true, quiet: true }, row: cloudRow("z", world.repo).row })
   editCloudRecords(world.repo, (rows) => void rows.push(cloudRow("a", world.repo, { state: "running", launchedAt: Date.now() - MINUTE, notified: { start: true } })))
   world.machine({ cloud: { max: "둘" } })
   prs = [pr(3, { statusCheckRollup: [check("SUCCESS")] })]
@@ -514,4 +519,115 @@ test("빠른 틱의 fetch 가 실패하면 알리고 끝난 것으로 보지 않
   const state = await run("fast")
   assert.match(String(state.errors["cloud-notices@run_a"]), /origin\/main 를 받지 못했다/)
   assert.deepEqual([kinds(), lists(), record().state], [[], 1, "running"])
+})
+
+test("시작한 지 30분이 지났는데 브랜치도 PR 도 없으면 멈췄다고 단정하지 않고 한 번 알린다", async () => {
+  seed({ launchedAt: Date.now() - 29 * MINUTE })
+  await run()
+  assert.deepEqual(kinds(), [])
+  updateCloudRecord(world.repo, "a", (row) => void (row.launchedAt = Date.now() - 30 * MINUTE))
+  await run()
+  assert.deepEqual([kinds(), lists(), record().state], [["CLOUD-QUIET"], 1, "running"])
+  assert.match(sent[0].body, /30분이 지났는데 원격에 브랜치 feat\/a 도 PR 도 없다\. 아직 일하는 중일 수 있다[\s\S]*session_fake01[\s\S]*다음: 세션 화면을 열어/)
+})
+
+test("루프가 다시 떠도 같은 세션의 30분 알림은 한 번이고, 기한 알림은 그대로 나간다", async () => {
+  seed({ launchedAt: Date.now() - 31 * MINUTE })
+  await run()
+  tick = 0
+  ci = undefined
+  await run()
+  assert.deepEqual([kinds(), record().notified.quiet], [["CLOUD-QUIET"], true])
+  updateCloudRecord(world.repo, "a", (row) => void (row.launchedAt = Date.now() - 61 * MINUTE))
+  await run()
+  await run()
+  assert.deepEqual(kinds(), ["CLOUD-QUIET", "CLOUD-OVERDUE"])
+})
+
+test("기한이 먼저 지난 작업은 기한 알림만 보낸다", async () => {
+  seed({ launchedAt: Date.now() - 61 * MINUTE })
+  await run()
+  await run()
+  assert.deepEqual(kinds(), ["CLOUD-OVERDUE"])
+})
+
+test("원격에 브랜치가 있거나 PR 이 이미 열렸으면 30분 알림을 보내지 않는다", async () => {
+  seed({ launchedAt: Date.now() - 31 * MINUTE })
+  pushed = ["feat/a"]
+  await run()
+  assert.deepEqual(kinds(), [])
+  pushed = ["feat/a-other"]
+  prs = [pr(3, { headRefName: "claude/other" })]
+  await run()
+  assert.deepEqual([kinds(), record().state], [[], "pr-open"])
+})
+
+test("이름이 앞부분만 같은 브랜치는 이 작업의 브랜치로 보지 않는다", async () => {
+  seed({ launchedAt: Date.now() - 31 * MINUTE })
+  pushed = ["feat/a-other"]
+  await run()
+  assert.deepEqual(kinds(), ["CLOUD-QUIET"])
+})
+
+test("PR 목록이나 받아 둔 브랜치를 읽지 못했거나 목록이 가득 찼으면 30분 알림을 미루고 다음 틱에 다시 본다", async () => {
+  seed({ launchedAt: Date.now() - 31 * MINUTE })
+  const quiet = () => kinds().filter((kind) => kind === "CLOUD-QUIET").length
+  prs = [pr(9, { url: "깨진 주소" })]
+  await run()
+  assert.equal(quiet(), 0, "읽지 못한 PR 목록")
+  prs = Array.from({ length: 200 }, (_, index) => pr(100 + index, { body: "", headRefName: `x${index}`, statusCheckRollup: [check("SUCCESS")] }))
+  await run()
+  assert.equal(quiet(), 0, "가득 찬 목록")
+  prs = []
+  pushed = null
+  assert.match(String((await run()).errors["cloud-notices@run_a"]), /받아 둔 원격 브랜치를 읽지 못했다/)
+  assert.equal(quiet(), 0, "읽지 못한 브랜치")
+  pushed = []
+  remote = null
+  await run("fast")
+  assert.equal(quiet(), 0, "실패한 fetch")
+  remote = []
+  await run("fast")
+  assert.equal(quiet(), 1)
+})
+
+test("빠른 틱은 볼 때가 된 작업의 브랜치를 기준 브랜치와 한 번에 받는다", async () => {
+  seed({ launchedAt: Date.now() - 31 * MINUTE })
+  editCloudRecords(world.repo, (rows) => {
+    rows.push(cloudRow("b", world.repo, { state: "running", launchedAt: Date.now() - 40 * MINUTE, notified: { start: true } }))
+    rows.push(cloudRow("c", world.repo, { state: "running", launchedAt: Date.now() - MINUTE, notified: { start: true } }))
+  })
+  await run("fast")
+  assert.deepEqual(
+    fetches.map((argv) => argv.filter((arg) => arg.startsWith("+"))),
+    [["+refs/heads/main:refs/remotes/origin/main", "+refs/heads/feat/a*:refs/remotes/origin/feat/a*", "+refs/heads/feat/b*:refs/remotes/origin/feat/b*"]],
+  )
+  assert.deepEqual([kinds(), lists()], [["CLOUD-QUIET", "CLOUD-QUIET"], 1])
+})
+
+test("PR 을 찾은 지 한 시간이 지나도 CI 가 대기 중이면 이유와 함께 한 번 알리고, 끝나면 결과도 알린다", async () => {
+  seed({ state: "pr-open", pr: 3, launchedAt: Date.now() - 48 * 60 * MINUTE, prAt: Date.now() - 59 * MINUTE })
+  prs = [pr(3, { statusCheckRollup: [] })]
+  await run()
+  assert.deepEqual(kinds(), [])
+  updateCloudRecord(world.repo, "a", (row) => void (row.prAt = Date.now() - 60 * MINUTE))
+  await run()
+  await run()
+  assert.deepEqual([kinds(), record().state], [["CLOUD-CI-WAIT"], "pr-open"])
+  assert.match(sent[0].body, /PR #3 을 찾은 지 60분이 지났는데 CI 가 끝나지 않았다\. 나타난 체크가 없다\. 나타나지 않은 필수 체크: test\n[\s\S]*다음: /)
+  prs = [pr(3, { statusCheckRollup: [check("SUCCESS")] })]
+  await run()
+  assert.deepEqual(kinds(), ["CLOUD-CI-WAIT", "CLOUD-PR-CI"])
+})
+
+test("CI 대기 알림은 빠진 필수 체크와 끝나지 않은 체크를 구분한다", async () => {
+  const waiting = { state: "pr-open", pr: 3, prAt: Date.now() - 61 * MINUTE } as const
+  seed(waiting)
+  prs = [pr(3, { statusCheckRollup: [check("SUCCESS", "lint")] })]
+  await run()
+  assert.match(sent[0].body, /끝나지 않았다\. 나타나지 않은 필수 체크: test\n/)
+  updateCloudRecord(world.repo, "a", (row) => void (row.notified = { start: true }))
+  prs = [pr(3)]
+  await run()
+  assert.match(sent[1].body, /끝나지 않았다\. 끝나지 않은 체크가 있다\n/)
 })

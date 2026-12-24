@@ -1,6 +1,11 @@
 // 클라우드 작업 알림: 기록에 보낸 표시가 없는 것만 보낸다. 보내지 못했거나 보내다 끊겼으면 다음 틱이 다시 보낸다.
 //     CLOUD-STARTED, CLOUD-START-FAILED   시작과 시작 실패. DIGEST 로 모은다
 //     CLOUD-PR-CI                         첫 CI 결과. 통과든 실패든 한 번이다. 결과를 알리기 전에 PR 이 닫혔으면 마지막으로 본 결과를 보내고 끝낸다
+//     CLOUD-CI-WAIT                       PR 을 찾은 지 CI_WAIT_MS 가 지났는데 첫 CI 가 계속 대기 중이다(워크플로 승인 대기, 필수 체크 누락, 체크 없음). 한 번이다.
+//                                         그 뒤 CI 가 끝나면 CLOUD-PR-CI 도 보낸다. 필수 체크 규칙을 읽지 못한 틱은 판단하지 않는다
+//     CLOUD-QUIET                         시작한 지 QUIET_MS 가 지났는데 원격에 지시서의 브랜치도 PR 도 없다. 한 번이고, 멈췄다고 단정하지 않는다.
+//                                         브랜치는 이 컴퓨터가 받아 둔 ref 로 본다. 빠른 틱은 아래의 기준 브랜치 fetch 한 번에 브랜치를 함께 받고,
+//                                         정리를 도는 틱은 정리가 받은 것을 쓴다. PR 목록이나 fetch, ref 를 읽지 못한 틱은 알리지 않고 다음 틱이 다시 본다
 //     CLOUD-OVERDUE                       기한(머신 설정 cloud.deadline_min) 안에 PR 이 없다. 보내기 전에 닫힌 PR 까지 든 목록을 한 번 읽어 틱 사이에 열리고 머지된 PR 을 찾는다.
 //                                         그때만 GitHub 를 더 부른다
 //     PR 을 모르는 작업은 기한 전에도, 시작한 뒤 머지했고 열린 목록에서 본 적 없는 PR 이 이 컴퓨터의 근거(lib/cloud/merged.ts)에 있으면
@@ -12,22 +17,27 @@ import { apiTarget, ciState, failedCheck, requiredNames } from "../../lib/github
 import { allOwnPrs, cloudPrOf, type AnyPr } from "../../lib/cloud/track.ts"
 import { actualOf } from "../../lib/cloud/prompt.ts"
 import { syncActive } from "../../lib/cloud/gate.ts"
-import { mergedSince } from "../../lib/cloud/merged.ts"
+import { mergedSince, pushedBranches } from "../../lib/cloud/merged.ts"
 import { cloudRecords, endCloud, foundPr, seePrs, updateCloudRecord, type CloudCi, type CloudRecord } from "../../lib/cloud/records.ts"
 import { ConfigError } from "../../lib/config.ts"
 import { sendNotice } from "../../lib/coordinator/run-notice.ts"
 import { cloudSettings } from "../../lib/machine/machine-config.ts"
 import type { StepContext, StepResult, StepState } from "./context.ts"
 import { reporter } from "./errors.ts"
-import { log, oneLine } from "./shared.ts"
+import { log, oneLine, type OwnPr } from "./shared.ts"
 
 // 기한을 알린 작업의 닫힌 PR 을 다시 보는 간격
 const RECHECK_MS = 60 * 60_000
+// 브랜치도 PR 도 없는 작업을 알리기까지의 시간. PR 이 없을 때의 기한(cloud.deadline_min)보다 이르다
+const QUIET_MS = 30 * 60_000
+// PR 을 찾은 뒤 첫 CI 가 끝나기를 기다리는 시간
+const CI_WAIT_MS = 60 * 60_000
 
 type Sent = keyof CloudRecord["notified"]
 
 const ciText = (ci: CloudCi | null) =>
   ci === null ? "CI 결과 모름" : ci.state === "passed" ? "CI 통과" : ci.state === "failed" ? `CI 실패(${ci.checks.join(", ") || "체크 이름 모름"})` : "CI 가 끝나기 전에 닫힘"
+const sessionText = (row: CloudRecord) => `세션: ${row.url ?? `주소 모름(${row.note ?? "이유 모름"}). 웹 목록에서 orch-${row.id} 를 찾는다`}`
 const modelText = (model: string, effort: string | null) => `${model}${effort ? ` ${effort}` : ""}`
 
 export async function notifyClouds(ctx: StepContext, state: StepState): Promise<StepResult> {
@@ -74,6 +84,22 @@ export async function notifyClouds(ctx: StepContext, state: StepState): Promise<
     const ci: CloudCi = { state: entry.state, checks: checks.map((check) => check.name) }
     if (JSON.stringify(ci) !== JSON.stringify(row.ci)) updateCloudRecord(repo, row.id, (own) => void (own.ci = ci))
     if (ci.state !== "pending") ciNotice(row, pr.number, pr.url, ci, false)
+    else if (!row.notified.ciWait && !state.ciStale.has(pr.number)) ciWait(row, pr)
+  }
+  const ciWait = (row: CloudRecord, pr: OwnPr): void => {
+    const minutes = Math.floor((now - (row.prAt ?? row.launchedAt ?? row.startedAt)) / 60_000)
+    if (minutes * 60_000 < CI_WAIT_MS) return
+    const required = state.ciNames?.get(pr.number) ?? []
+    const { checks } = ciState(pr.rollup, required, pr.head, ctx.allowNoChecks)
+    const missing = required.filter((name) => !checks.some((check) => check.name === name))
+    const why = [checks.length === 0 ? "나타난 체크가 없다" : "", missing.length ? `나타나지 않은 필수 체크: ${missing.join(", ")}` : ""].filter(Boolean).join(". ") || "끝나지 않은 체크가 있다"
+    send(
+      row,
+      "ciWait",
+      "CLOUD-CI-WAIT",
+      `PR #${pr.number} 을 찾은 지 ${minutes}분이 지났는데 CI 가 끝나지 않았다. ${why}\n${pr.url}\n다음: PR 의 Checks 와 저장소의 Actions 화면에서 승인을 기다리는 실행, 빠진 필수 체크, 시작하지 않은 워크플로가 있는지 본다`,
+      pr.number,
+    )
   }
 
   // 닫힌 PR 의 CI. 필수 체크 이름을 읽지 못하면 나타난 체크만으로 본다
@@ -82,6 +108,22 @@ export async function notifyClouds(ctx: StepContext, state: StepState): Promise<
     const names = target ? requiredNames(repo, target.host, target.slug, pr.base) : null
     const judged = ciState(pr.rollup, names?.ok ? names.names : [], pr.head, ctx.allowNoChecks)
     return { state: judged.state, checks: judged.checks.filter(failedCheck).map((check) => check.name) }
+  }
+
+  // 브랜치도 PR 도 없는지 볼 때가 된 작업
+  const maybeQuiet = (row: CloudRecord) => row.state === "running" && !row.notified.quiet && !row.notified.overdue && now - (row.launchedAt ?? row.startedAt) >= QUIET_MS
+  // 원격에 있는 작업 브랜치. 이번 틱에 확인하지 못했으면 null 이다
+  let pushed: Set<string> | null = null
+  const quiet = (row: CloudRecord): void => {
+    // 가득 찬 열린 목록에는 이 작업의 PR 이 빠졌을 수 있다
+    if (!state.prs.ok || state.prs.full || !maybeQuiet(row) || pushed === null || pushed.has(row.branch)) return
+    const minutes = Math.floor((now - (row.launchedAt ?? row.startedAt)) / 60_000)
+    send(
+      row,
+      "quiet",
+      "CLOUD-QUIET",
+      `시작한 지 ${minutes}분이 지났는데 원격에 브랜치 ${row.branch} 도 PR 도 없다. 아직 일하는 중일 수 있다\n${sessionText(row)}\n다음: 세션 화면을 열어 확인 창이나 질문에서 기다리는지 본다`,
+    )
   }
 
   // 작업 id 마다 머지한 PR 의 후보 번호
@@ -93,8 +135,16 @@ export async function notifyClouds(ctx: StepContext, state: StepState): Promise<
     if (waiting.length === 0) return
     const open = [...state.prs.mine, ...(state.prs.others ?? [])].map((pr) => pr.number)
     const launched = (row: CloudRecord) => row.launchedAt ?? row.startedAt
-    const { merged, errors: unread } = mergedSince(repo, Math.min(...waiting.map(launched)), { fetch: ctx.kind === "fast" })
+    const branches = [...new Set(waiting.filter(maybeQuiet).map((row) => row.branch))]
+    const { merged, errors: unread, fetched } = mergedSince(repo, Math.min(...waiting.map(launched)), { fetch: ctx.kind === "fast", branches })
     failures.push(...unread)
+    if (branches.length && fetched) {
+      try {
+        pushed = pushedBranches(repo, branches)
+      } catch (error) {
+        failures.push(oneLine(error))
+      }
+    }
     const taken = new Set([...open, ...rows.map((row) => row.pr)])
     for (const row of waiting) {
       const seen = updateCloudRecord(repo, row.id, (entry) => seePrs(entry, open))?.seenPrs ?? []
@@ -136,12 +186,7 @@ export async function notifyClouds(ctx: StepContext, state: StepState): Promise<
     updateCloudRecord(repo, row.id, (entry) => Object.assign(entry, { state: "overdue", closedCheckedAt: now }))
     if (row.notified.overdue) return
     const minutes = Math.floor((now - (row.launchedAt ?? row.startedAt)) / 60_000)
-    send(
-      row,
-      "overdue",
-      "CLOUD-OVERDUE",
-      `시작한 지 ${minutes}분이 지났는데 PR 이 없다. 브랜치 ${row.branch}\n세션: ${row.url ?? `주소 모름(${row.note ?? "이유 모름"}). 웹 목록에서 orch-${row.id} 를 찾는다`}`,
-    )
+    send(row, "overdue", "CLOUD-OVERDUE", `시작한 지 ${minutes}분이 지났는데 PR 이 없다. 브랜치 ${row.branch}\n${sessionText(row)}`)
   }
 
   try {
@@ -170,7 +215,8 @@ export async function notifyClouds(ctx: StepContext, state: StepState): Promise<
       if (row.state === "pr-open") tracked(row)
       else if (!state.prs.ok) continue
       else if (late(row)) overdue(row)
-      else if (candidates.has(row.id)) fromClosed(row)
+      else if (candidates.has(row.id) && fromClosed(row)) continue
+      else quiet(row)
     }
     if (rows.length > 0) await syncActive(repo)
   } catch (error) {

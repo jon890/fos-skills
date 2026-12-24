@@ -720,7 +720,8 @@ function applyDesign(item: Item, raw: unknown, commit: string, mergedPr?: Merged
 
 // pr-row --detach, --move. 줄의 PR 을 떼거나 이 줄로 옮기고, 그 PR 을 맡은 worker 줄의 배정도 함께 옮긴다.
 // 어느 줄에도 없던 PR 을 옮기면 항목의 merged-pr 에 있을 때 머지로 적는다.
-// --merged 면 merged-pr 에 없어도 머지로 걸고 항목의 pr 칸에서 merged-pr 로 옮긴다. 머지 반영을 놓친 PR 을 바로잡는 경로다
+// --merged 면 merged-pr 에 없어도 머지로 걸고 항목의 pr 칸에서 merged-pr 로 옮긴다. 머지 반영을 놓친 PR 을 바로잡는 경로다.
+// 머지로 옮겨 모든 줄이 끝나면 기능의 마지막 PR(feature-final-pr)도 적는다
 function fixRowPr(item: Item, id: string, row: PrRow, a: A) {
   const repo = a.repo ?? ""
   const number = Number(a.detach ?? a.move)
@@ -734,7 +735,9 @@ function fixRowPr(item: Item, id: string, row: PrRow, a: A) {
     settleStatus(item)
     return { "pr-row": { ...briefRow(row), text: rowText(row), detached: number, status: item.status } }
   }
-  const merged = a.merged === true || mergedPrs(item).has(String(number))
+  const known = mergedPrs(item).has(String(number))
+  const merged = a.merged === true || known
+  const ended = rowsItemDone(item, openStepCount(item))
   const fromIds = rowsOfPr(item, repo, number)
     .filter((one) => one !== row)
     .map((one) => one.id)
@@ -742,8 +745,11 @@ function fixRowPr(item: Item, id: string, row: PrRow, a: A) {
   const { from, changed } = moveRowPr(item, row, repo, number, merged)
   if (!changed) throw new Refused(`PR #${number} 는 이미 이 줄에만 걸려 있다: ${id} ${rowLabel(row) || row.name}`)
   for (const worker of workers) setWorkerRow(worker, { via: "restore", rowId: row.id })
-  if (a.merged && !mergedPrs(item).has(String(number))) movePrToMerged(item, String(number))
+  if (a.merged && !known) movePrToMerged(item, String(number))
   settleRows(item)
+  // pr-row-merge 처럼 모든 줄을 끝낸 PR 을 기능의 마지막 PR 로 적는다. 빠지면 마무리를 다시 실행해도 업무가 완료되지 않는다.
+  // 이미 끝난 항목에 더하거나 이미 반영한 PR 을 줄 사이에서 옮긴 것이면 적혀 있던 마지막 PR 을 바꾸지 않는다
+  if (merged && rowsItemDone(item, openStepCount(item)) && (item["feature-final-pr"] === undefined || (!known && !ended))) item["feature-final-pr"] = prValue(String(number))
   settleStatus(item)
   return { "pr-row": { ...briefRow(row), text: rowText(row), moved: number, from: from.map(briefRow), status: item.status } }
 }
@@ -1339,11 +1345,13 @@ function apply(a: A, board: Board, warn: Warn, now: Date): boolean | OpValue | U
     const after = flat(record.after)
     const moved = Object.keys(after).filter((key) => !sameValue(now[key], after[key]))
     if (moved.length) throw new Refused(`반영 뒤 바뀐 것이 있어 되돌리지 않는다: ${moved.map(autoLabel).join(", ")}`)
-    restoreAuto(item, flat(record.before))
     const pr = String(record.pr)
+    const current = String(item.pr ?? "").match(/\d+/g) ?? []
+    restoreAuto(item, flat(record.before))
     if (record.kind === "merge" || record.kind === "link") {
       item["auto-undone"] = [...new Set([...undonePrs(item), pr])]
-      const remaining = (String(item.pr ?? "").match(/\d+/g) ?? []).filter((number) => number !== pr)
+      // 반영 전의 PR 에 그 뒤로 이은 PR 을 더하고 되돌리는 PR 만 뺀다
+      const remaining = [...new Set([...(String(item.pr ?? "").match(/\d+/g) ?? []), ...current])].filter((number) => number !== pr)
       if (remaining.length) item.pr = prValue(remaining.join(", "))
       else delete item.pr
     }

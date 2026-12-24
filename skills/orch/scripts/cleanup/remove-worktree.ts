@@ -10,8 +10,10 @@
 // 무시된 설정 파일: git status 는 git 이 무시하는 파일을 보이지 않아 `.env` 같은 파일이 말없이 사라졌다. 이름이 설정 파일이고
 //     (isLocalConfig) 주 checkout 의 같은 자리에 같은 내용이 없으면 거부하고 파일 이름을 낸다. 내용은 내지 않는다. 아래는 막지 않는다.
 //       - node_modules, 빌드 결과처럼 다시 만들 수 있는 폴더 안(GENERATED). git 이 추적하는 파일이 있는 폴더는 이름이 같아도 본다
-//       - 심볼릭 링크. 링크를 지워도 원본은 남는다
+//       - 심볼릭 링크. 링크를 지워도 원본은 남는다. 아래 주 checkout 의 링크가 걸리는 경우는 뺀다
 //       - orch 가 워크트리에 두는 파일(OWN_FILES). 복사한 뒤 규칙을 더해 주 checkout 의 것과 내용이 다르다
+//     주 checkout 의 같은 자리가 링크를 거쳐 그 워크트리 안에서 끝나면 내용이 같아도 없는 것으로 센다. 지우면 원본이 사라진다.
+//     그때는 워크트리의 원본을 지우지 말라고 덧붙인다
 // 유휴 셸: 점유 프로세스가 OMC session-end hook 뿐이 아니면, 먼저 lib/cleanup/idle-shells.ts 의 idleShellVerdict 로 Orca 기본 셸만 쥐었는지 본다.
 // 닫을 것이면 소유 상태를 다시 읽고 그 터미널을 `orca terminal close` 로 닫은 뒤 셸이 끝나기를 IDLE_GRACE 초까지 기다린다.
 // 살아 있는 dispatch 의 터미널(모든 Run)은 닫지 않는다. 그 워크트리에 끝난 worker dispatch 기록(resource.worktreeId)이 없으면
@@ -56,7 +58,7 @@ import { github } from "../lib/github/port.ts"
 import { closeTerminal, holderRows, idleShellVerdict, orcaTerminals } from "../lib/cleanup/idle-shells.ts"
 import { LookupError, allWorkers, blocker, rowHandles, sessionBase } from "../lib/cleanup/ownership.ts"
 import { LIVE_DISPATCH } from "../lib/worker/workers.ts"
-import { keepMarkReason, lockedWorktrees } from "./steps/shared.ts"
+import { keepMarkReason, lockedWorktrees, under } from "./steps/shared.ts"
 import { liveReviews, liveVerify, originBranch, reviewKeepReason, reviewPrOfBranch, reviewPrState, verifyOriginKept, verifySpecAt } from "../lib/review/review.ts"
 import { allLiveSpecPaths } from "../lib/spec/spec.ts"
 import { NO_LIMIT_MS, run, withRun } from "../lib/proc.ts"
@@ -173,9 +175,15 @@ function isLocalConfig(name: string): boolean {
   return name === ".envrc" || name.startsWith(".env.") || name.endsWith(".env") || name.includes(".local.")
 }
 
-function sameFile(a: string, b: string): boolean {
+// 주 checkout 의 그 자리가 링크를 거쳐 지울 워크트리 안에서 끝나는지. 없거나 실경로를 확인하지 못하면 던진다. native 는 OS 의 realpath 다
+function endsInTarget(target: string, main: string, path: string): boolean {
+  return under(realpathSync.native(join(main, path)), realpathSync.native(target))
+}
+
+// 워크트리를 지워도 주 checkout 의 같은 자리에 같은 내용이 남는지. 확인하지 못하면 남지 않는 것으로 본다
+function keptInMain(target: string, main: string, path: string): boolean {
   try {
-    return readFileSync(a).equals(readFileSync(b))
+    return !endsInTarget(target, main, path) && readFileSync(join(main, path)).equals(readFileSync(join(target, path)))
   } catch {
     return false
   }
@@ -196,7 +204,10 @@ function lostConfigs(target: string, main: string): string[] {
         const path = dir ? `${dir}/${entry.name}` : entry.name
         if (entry.name === ".git" || OWN_FILES.has(path)) continue
         if (entry.isDirectory()) (GENERATED.has(entry.name) ? generated : dirs).push(path)
-        else if (entry.isFile() && isLocalConfig(entry.name) && !sameFile(join(target, path), join(main, path))) files.push(path)
+        else if (!isLocalConfig(entry.name)) continue
+        else if (entry.isFile() && !keptInMain(target, main, path)) files.push(path)
+        // 링크는 지워도 가리키는 파일이 남지만, 그 파일도 워크트리 안이면 주 checkout 의 링크가 끊어진다
+        else if (entry.isSymbolicLink() && existsSync(join(main, path)) && endsInTarget(target, main, path)) files.push(path)
       }
     }
     if (!files.length && !generated.length) break
@@ -220,7 +231,10 @@ export function unsaved(target: string, main: string): string | null {
   try {
     const lost = lostConfigs(target, main)
     const names = lost.slice(0, CONFIGS_SHOWN).join(", ") + (lost.length > CONFIGS_SHOWN ? ` 외 ${lost.length - CONFIGS_SHOWN}개` : "")
-    return lost.length ? `주 checkout 에 같은 내용이 없는 설정 파일(git 이 무시한다): ${names}. 남길 것은 옮기고 필요 없으면 지운 뒤 다시 정리한다` : null
+    if (!lost.length) return null
+    const linked = lost.some((path) => existsSync(join(main, path)) && endsInTarget(target, main, path))
+    const warning = linked ? ". 주 checkout 의 링크가 이 워크트리를 가리키는 파일이 있다. 워크트리 안의 원본은 지우지 말고 주 checkout 에 실제 파일로 옮긴다" : ""
+    return `주 checkout 에 같은 내용이 없는 설정 파일(git 이 무시한다): ${names}. 남길 것은 옮기고 필요 없으면 지운 뒤 다시 정리한다${warning}`
   } catch (e) {
     return `git 이 무시하는 설정 파일을 확인하지 못했다(${(e as Error).message.replace(/\s+/g, " ")})`
   }

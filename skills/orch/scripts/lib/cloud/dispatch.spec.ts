@@ -149,3 +149,23 @@ test("재시도 잠금을 쥐지 않고 부르면 이유를 내고 시작하지 
   releaseQueueLock(replayLock(world.repo), held)
   await assert.rejects(call(held), /재시도 잠금을 쥐지 않아/)
 })
+
+test("클라우드에서만 시작하는 항목을 복구가 새 id 로 되돌리면, 먼저 시작하던 쪽은 터미널을 열지 않고 다음 틱이 한 번만 시작한다", async () => {
+  process.env.ORCH_CAPACITY_FORCE = "open"
+  await queue()
+  cloudSpec(world.repo, "a", { lines: ["cloud: only"] })
+  await editLaunchWaits(world.repo, (rows) => void (rows[0].cloudOnly = true))
+  const answers = world.extra!
+  let recovery: Promise<void> | null = null
+  world.extra = (argv, opts) => {
+    if (argv.includes("for-each-ref") && recovery === null && cloudRecords(world.repo).length > 0) recovery = recoverClouds(world.repo, world.now)
+    return answers(argv, opts)
+  }
+  await tick()
+  assert.ok(recovery, "복구가 끼어들었다")
+  await recovery
+  assert.deepEqual([started, replayed, waiting()], [0, [], ["a-r1"]])
+  await tick()
+  await tick()
+  assert.deepEqual([started, replayed, waiting(), cloudRecords(world.repo).map((row) => `${row.id} ${row.state}`)], [1, [], [], ["a ended", "a-r1 running"]])
+})

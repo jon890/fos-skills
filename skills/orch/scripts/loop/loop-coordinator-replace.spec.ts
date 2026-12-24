@@ -3,9 +3,10 @@
 // 프로세스를 띄우지 않는다. 루프와 신호는 가짜 프로세스 표가 받는다. 공유 준비는 tests/helpers/loop-harness.ts 에 있다.
 
 import assert from "node:assert/strict"
+import { mkdirSync } from "node:fs"
 import { join } from "node:path"
 import { test } from "node:test"
-import { tmp, orca, alive, config, loop, jsonl, loopState, useLoopHarness, world } from "../../tests/helpers/loop-harness.ts"
+import { tmp, orca, alive, config, loop, jsonl, loopState, repo, useLoopHarness, world } from "../../tests/helpers/loop-harness.ts"
 
 useLoopHarness()
 
@@ -87,4 +88,15 @@ test("일하는 코디네이터가 있어도 사용자가 확인한 넘겨받기
     sends().some((argv) => argv[argv.indexOf("--to") + 1] === "t_r1"),
     "앞 터미널에 옮김 알림을 보내지 않았다",
   )
+})
+
+test("루프의 pid 를 다른 저장소의 루프가 받았으면 새 터미널이 넘겨받을 때 그 루프에 TERM 을 보내지 않는다", async () => {
+  const pid = await startedByOld(Date.now() - 3 * HOUR)
+  const other = join(tmp, "other")
+  for (const dir of [other, repo]) mkdirSync(join(dir, ".git"), { recursive: true })
+  world.entries.set(pid, { command: `node /x/orch-loop.ts --repo ${other} --foreground`, alive: true, signals: [] })
+
+  await startAs("t_new")
+
+  assert.deepEqual([world.isAlive(pid), world.signals(pid)], [true, []])
 })

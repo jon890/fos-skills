@@ -33,6 +33,7 @@
 //     금지 문구: `rm -rf`, `pkill`                      지시서가 요구하면 안 되는 명령. 기본 목록에 더한다
 //     추가 전용 폴더: `.changelog/fragments/`           PR 마다 새 파일만 더하는 폴더. 겹침과 경로 경고에서 뺀다. `changes` 폴더는 적지 않아도 뺀다
 //
+// 지시서와 오버레이의 경로는 앞의 `./` 를 떼고 읽는다.
 // glob 은 Python 의 fnmatch 규칙이다. `*` 는 `/` 도 넘는다. 옮기기 전 spec-lint.py 와 판정이 같게 하려는 것이다.
 //
 // 검사 (발견마다 `<파일>:<줄>: <종류>: <내용>` 한 줄):
@@ -41,8 +42,10 @@
 //                 추적하지 않는 새 파일을 모두 센다(lib/launch/worker-changes.ts). 리뷰와 검증 지시서의 워크트리는 세지 않는다. 선언이 겹치지 않아도 막는다.
 //                 폴더나 glob 만 겹치면 `겹침 경고` 로 알리고 통과한다. 아직 띄우지 않은 지시서끼리도 같다.
 //                 띄운 worker 의 워크트리를 읽지 못하면 선언이 겹치는 것만으로 막는다.
-//                 클라우드에서 도는 작업의 지시서(lib/cloud/records.ts)도 띄운 지시서로 보고 선언이 겹치는 것만으로 막는다.
-//                 워크트리가 없어 고친 파일을 볼 수 없다. 그 작업과 같은 브랜치를 이어받는 지시서와는 비교하지 않는다.
+//                 클라우드에서 도는 작업의 지시서(lib/cloud/records.ts)도 띄운 지시서로 본다. 워크트리가 없어 push 하지 않은 변경은 볼 수 없다.
+//                 PR 이 열렸으면 PR 이 고친 파일을 읽어 맥 worker 와 같은 규칙으로 막는다. 받아 둔 origin/<작업 브랜치> 가 PR 의 head 와 같으면 git 비교로,
+//                 다르면 PR 의 파일 목록으로 읽는다. PR 이 없거나, 읽지 못했거나, 고친 파일이 0개면 선언이 겹치는 것만으로 막는다.
+//                 그 작업과 같은 브랜치를 이어받는 지시서와는 비교하지 않는다.
 //                 변경 조각 폴더(`*/changes`, 끝의 `/`, `/*`, `/**`)와 오버레이의 `추가 전용 폴더` 는 겹침으로 보지 않는다. 조각은 PR 마다 다른 파일이다.
 //                 같은 조각 파일 경로를 두 지시서가 적으면 지금처럼 겹침이다. 고친 파일 대조에서도 조각 파일은 담당에 그 경로를 적었을 때만 본다
 //     코디네이터  담당 경로가 코디네이터 소유 경로와 겹친다
@@ -231,6 +234,9 @@ import { launchHistory } from "../lib/launch/launch-history.ts"
 import { cloudEnabled, cloudSpecProblems } from "../lib/cloud/gate.ts"
 import { CloudRecordsError, unfinishedClouds } from "../lib/cloud/records.ts"
 import { defaultBase, git } from "../lib/git.ts"
+import { apiTarget } from "../lib/github/gh.ts"
+import { github } from "../lib/github/port.ts"
+import { GITHUB_PR_FILES_MAX } from "../lib/pr/pr-files.ts"
 import { orchDir, pathOf, requireMigrated } from "../lib/paths.ts"
 import { readMoves } from "../lib/cleanup/legacy-handoff.ts"
 import { reviewPrOf, reviewPrOfSpec, verifySpecOf } from "../lib/review/review.ts"
@@ -474,6 +480,13 @@ function removePrefix(text: string, prefix: string): string {
   return text.startsWith(prefix) ? text.slice(prefix.length) : text
 }
 
+// 앞의 `./` 를 뗀 경로. 저장소 파일 목록에는 `./` 가 없어 그대로 두면 어느 파일과도 맞지 않는다. 저장소 전체를 뜻하는 `./` 와 `.` 는 모든 파일에 맞는 glob 으로 바꾼다
+function plainPath(path: string): string {
+  const trimmed = path.trim()
+  const rest = trimmed.replace(/^(?:\.\/+)+/, "")
+  return trimmed !== "" && (rest === "" || rest === ".") ? "**" : rest
+}
+
 // `이름:` 으로 시작하는 줄이면 그 뒤 글. 목록 기호와 굵게는 무시한다. 아니면 null.
 function field(line: string, name: string): string | null {
   let stripped = removePrefix(removePrefix(line.trim(), "- "), "* ").trim()
@@ -695,16 +708,17 @@ function readOverlay(path: string | null): { coordinator: string[]; owners: [str
     if (!inSection) continue
     let rest: string | null
     if ((rest = field(line, "코디네이터 소유")) !== null) {
-      coordinator.push(...ticks(rest))
+      coordinator.push(...ticks(rest).map(plainPath))
     } else if ((rest = field(line, "소유")) !== null) {
-      const owner = rest.replace(TICK, "").trim()
-      if (owner) for (const glob of ticks(rest)) owners.push([glob, owner])
+      // 경로를 쉼표로 여러 개 적으면 경로를 뺀 자리에 쉼표가 남는다
+      const owner = stripChars(rest.replace(TICK, ""), ", \t")
+      if (owner) for (const glob of ticks(rest)) owners.push([plainPath(glob), owner])
     } else if ((rest = field(line, "금지 문구")) !== null) {
       forbidden.push(...ticks(rest))
     } else if ((rest = field(line, "추가 전용 폴더")) !== null) {
       appendOnly.push(
         ...ticks(rest)
-          .map(bareFolder)
+          .map((folder) => bareFolder(plainPath(folder)))
           .filter((folder) => folder),
       )
     }
@@ -872,7 +886,7 @@ function readSpec(path: string): Spec {
   const text = readFileSync(path, "utf8")
   const document = readSpecFrontmatter(text)
   const lines = document.format === "frontmatter" ? [...Array<string>(document.bodyLine - 1).fill(""), ...document.body.split(/\r?\n/)] : splitLines(text)
-  const owned = ownedPaths(lines, document)
+  const owned = ownedPaths(lines, document).map(([glob, no]): [string, number] => [plainPath(glob), no])
   const name = basename(path)
   return { path: normalize(path), name, stem: basename(path, extname(path)), owned, lines, text, document }
 }
@@ -1314,18 +1328,53 @@ function readsPr(spec: Spec): boolean {
   return reviewPrOf(spec.name, spec.text) !== null || verifySpecOf(spec.text)
 }
 
-// 클라우드에서 도는 작업의 지시서와 브랜치. 워크트리가 없어 이미 띄운 지시서로 넣고 선언한 경로만 견준다.
+type Cloud = { id: string; branch: string; pr: number | null }
+
+// 클라우드에서 도는 작업의 지시서와 브랜치, PR. 이미 띄운 지시서로 넣고 고친 파일은 cloudChanges 로 읽는다.
 // 검사할 지시서 자신은 뺀다. 같은 지시서를 다시 띄우는 일은 띄우기가 거부한다
-function cloudSpecs(root: string, specs: string[], errors: Draft[]): Map<string, { id: string; branch: string }> {
+function cloudSpecs(root: string, specs: string[], errors: Draft[]): Map<string, Cloud> {
   try {
     const targets = new Set(specs.map(realPath))
     const rows = unfinishedClouds(root).filter((row) => isFile(row.spec) && !targets.has(realPath(row.spec)))
-    return new Map(rows.map((row) => [normalize(row.spec), { id: row.id, branch: row.branch }]))
+    return new Map(rows.map((row) => [normalize(row.spec), { id: row.id, branch: row.branch, pr: row.pr }]))
   } catch (e) {
     if (!(e instanceof CloudRecordsError)) throw e
     errors.push({ kind: "클라우드", file: null, line: null, text: `도는 클라우드 작업과 겹치는지 볼 수 없다. ${e.message}` })
     return new Map()
   }
+}
+
+// PR 이 열린 클라우드 작업이 고친 파일. 받아 둔 원격 브랜치가 PR 의 head 와 같을 때만 git 비교를 믿고, 다르면 PR 의 파일 목록을 읽는다.
+// 전체를 알 수 없으면 null 이라 부르는 쪽이 선언한 경로로 막는다. PR 이 없으면 원격 브랜치가 일부이거나 옛 작업의 것일 수 있고,
+// PR 의 파일이 0개면 아직 고치기 전일 수 있다
+function cloudChanges(root: string, cloud: Cloud, defaultBranch: string): string[] | null {
+  if (cloud.pr === null) return null
+  try {
+    const viewed = github().pulls.view(cloud.pr, "url,headRefOid", { cwd: root })
+    if (!viewed.ok) return null
+    const { url, headRefOid } = viewed.value
+    const branch = `refs/remotes/origin/${cloud.branch}`
+    const fetched = git(root, ["rev-parse", "--verify", "--quiet", `${branch}^{commit}`])
+    if (fetched.code === 0 && fetched.stdout.trim() === headRefOid) {
+      const compared = git(root, ["diff", "--name-only", "--no-renames", "-z", `refs/remotes/origin/${defaultBranch.replace(/^origin\//, "")}...${branch}`, "--"])
+      const files = compared.code === 0 ? compared.stdout.split("\0").filter(Boolean) : []
+      if (files.length > 0) return files
+    }
+    const target = typeof url === "string" ? apiTarget(url) : null
+    return target && pullFiles(root, target, cloud.pr)
+  } catch {
+    // 호출 한도(GhRateLimit)는 던져진다. 검사를 멈추지 않고 읽지 못한 것으로 본다
+    return null
+  }
+}
+
+// PR 의 파일 목록. 이름을 바꾼 파일은 옛 이름도 넣는다. 조회가 실패하거나, 0개거나, GitHub 의 상한에서 잘렸으면 null 이다
+function pullFiles(root: string, target: { host: string; slug: string }, number: number): string[] | null {
+  const got = github().pulls.files(target, number, "all", { cwd: root })
+  if (!got.ok || !Array.isArray(got.value) || got.value.length === 0 || got.value.length >= GITHUB_PR_FILES_MAX) return null
+  const rows = got.value as { filename?: unknown; previous_filename?: unknown }[]
+  if (!rows.every((row) => typeof row?.filename === "string")) return null
+  return rows.flatMap((row) => [row.filename, row.previous_filename].filter((name): name is string => typeof name === "string"))
 }
 
 function lint(
@@ -1355,14 +1404,17 @@ function lint(
     parsed.filter(running).map((spec) => [spec.path, launchedChanges(repo.root, spec.path, spec.document.format === "frontmatter" ? spec.document.meta.pr_base : undefined, defaultBranch)]),
   )
 
+  for (const [path, cloud] of clouds) changes.set(path, cloudChanges(repo.root, cloud, defaultBranch))
+  // 클라우드 작업의 브랜치를 맥에서 이어받는 지시서는 같은 파일을 고치는 것이 정상이다
+  const continues = (spec: Spec, cloud: Cloud | undefined) => cloud !== undefined && !clouds.has(spec.path) && branchesOf(spec.text).includes(cloud.branch)
+
   for (let i = 0; i < parsed.length; i += 1) {
     for (const b of parsed.slice(i + 1)) {
       const a = parsed[i]
       const fresh = targets.has(a.path) || targets.has(b.path)
       const cloud = clouds.get(a.path) ?? clouds.get(b.path)
-      // 클라우드 작업의 브랜치를 맥에서 이어받는 지시서는 같은 파일을 고치는 것이 정상이다
-      if (cloud && [a, b].some((spec) => !clouds.has(spec.path) && branchesOf(spec.text).includes(cloud.branch))) continue
-      const unread = fresh && (cloud !== undefined || [a, b].some((spec) => changes.get(spec.path) === null))
+      if ([a, b].some((spec) => continues(spec, cloud))) continue
+      const unread = fresh && [a, b].some((spec) => changes.get(spec.path) === null)
       for (const [ga, na] of a.owned) {
         for (const [gb] of b.owned) {
           // 조각 폴더는 PR 마다 다른 파일이라 폴더끼리, 폴더와 다른 경로를 겹침으로 보지 않는다.
@@ -1374,7 +1426,7 @@ function lint(
           const why = !unread
             ? ""
             : cloud
-              ? ` (클라우드에서 도는 작업 ${cloud.id} 는 고친 파일을 볼 수 없어 선언한 경로로 막는다)`
+              ? ` (클라우드에서 도는 작업 ${cloud.id} 는 고친 파일을 다 알 수 없어 선언한 경로로 막는다)`
               : " (띄운 worker 의 워크트리를 읽지 못해 고친 파일을 확인하지 못했다)"
           const findings = blocking ? errors : warnings
           findings.push(draft(a.name, na, blocking ? "겹침" : "겹침 경고", `\`${ga}\` 와 ${b.name} 의 \`${gb}\`${why}`))
@@ -1384,7 +1436,10 @@ function lint(
   }
 
   for (const spec of parsed.filter((s) => targets.has(s.path))) {
-    for (const other of parsed.filter(running)) {
+    for (const other of parsed.filter((s) => running(s) || clouds.has(s.path))) {
+      const cloud = clouds.get(other.path)
+      if (continues(spec, cloud)) continue
+      const who = cloud ? `클라우드 작업 ${cloud.id} 에서` : "worker 가"
       for (const [glob, no] of spec.owned) {
         const hits = changedHits(repo, glob, changes.get(other.path) ?? [], appendOnly)
         if (hits.length === 0) continue
@@ -1393,7 +1448,7 @@ function lint(
           .map((f) => `\`${f}\``)
           .join(", ")
         const more = hits.length > 5 ? ` 외 ${hits.length - 5}개` : ""
-        errors.push(draft(spec.name, no, "겹침", `\`${glob}\` 와 ${other.name} 의 worker 가 고친 ${shown}${more}`))
+        errors.push(draft(spec.name, no, "겹침", `\`${glob}\` 와 ${other.name} 의 ${who} 고친 ${shown}${more}`))
       }
     }
   }
