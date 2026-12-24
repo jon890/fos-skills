@@ -2,7 +2,7 @@
 // 기존 줄의 발견이 종료 코드를 올리면 이 모드를 둔 의미가 없고, 더한 줄의 발견이 「기존 줄」 로 빠지면 금지어가 통과한다. 두 방향을 함께 고정한다.
 // 명령 경로는 helpers.ts 의 DIFF 상수 하나다.
 import assert from "node:assert/strict"
-import { mkdirSync, readdirSync, readFileSync, rmSync, symlinkSync } from "node:fs"
+import { mkdirSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs"
 import { join } from "node:path"
 import { describe, test } from "node:test"
 import { checkerCode } from "../scripts/check-diff.ts"
@@ -585,6 +585,19 @@ describe("--staged", () => {
     const done = staged(root, { env: { ...GIT_ENV, KOREAN_STYLE_RULES: join(tempDir(), "none.md") } })
     assert.equal(done.code, 2, done.stdout + done.stderr)
     assert.equal(done.stdout, "")
+  })
+  test("UTF-8 이 아니던 문서를 UTF-8 로 바꾼 커밋은 막지 않고, 새 금지어는 막는다", () => {
+    const root = makeRepo()
+    writeFileSync(join(root, "old.md"), Buffer.from([0xb9, 0xae, 0xbc, 0xad, 0x0a])) // EUC-KR 로 쓴 "문서"
+    git(root, "add", "--", "old.md")
+    git(root, "commit", "-qm", "euc-kr")
+    stage(root, "old.md", "문서\n")
+    const clean = staged(root)
+    assert.deepEqual([clean.code, clean.stdout, clean.stderr], [0, "", ""])
+    stage(root, "old.md", "문서를 스윕한다\n")
+    const banned = staged(root)
+    assert.equal(banned.code, 1, banned.stdout + banned.stderr)
+    assert.ok(banned.stdout.startsWith("old.md:1: 금지어"), banned.stdout)
   })
   test("임시 폴더를 남기지 않는다", () => {
     const root = makeRepo()
