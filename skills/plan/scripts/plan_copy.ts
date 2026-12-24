@@ -24,16 +24,14 @@
 //   1  원본에 index.json 이 없거나 읽지 못했다, 새 폴더가 이미 있다
 //   2  사용법 오류
 
-import { cpSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs"
+import { cpSync, existsSync, mkdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs"
 import { basename, dirname, join, resolve } from "node:path"
 import { parseArgs } from "node:util"
 import { isMain, write } from "./io.ts"
 
 export class PlanCopyError extends Error {}
 
-// 계획 폴더의 index.json name 을 폴더 이름으로 맞춘다. 옛 name 을 돌려준다
-export function alignPlanName(folder: string): { before: unknown; after: string } {
-  const path = join(folder, "index.json")
+function readIndex(path: string): Record<string, unknown> {
   if (!existsSync(path)) throw new PlanCopyError(`${path}: index.json 이 없다`)
   let data: unknown
   try {
@@ -42,7 +40,13 @@ export function alignPlanName(folder: string): { before: unknown; after: string 
     throw new PlanCopyError(`${path}: index.json 을 읽지 못했다: ${(error as Error).message}`)
   }
   if (typeof data !== "object" || data === null || Array.isArray(data)) throw new PlanCopyError(`${path}: index.json 이 객체가 아니다`)
-  const record = data as Record<string, unknown>
+  return data as Record<string, unknown>
+}
+
+// 계획 폴더의 index.json name 을 폴더 이름으로 맞춘다. 옛 name 을 돌려준다
+export function alignPlanName(folder: string): { before: unknown; after: string } {
+  const path = join(folder, "index.json")
+  const record = readIndex(path)
   const after = basename(resolve(folder))
   const before = record.name
   if (before !== after) {
@@ -56,8 +60,11 @@ export function alignPlanName(folder: string): { before: unknown; after: string 
 export function copyPlan(source: string, dest: string, move = false): { before: unknown; after: string } {
   if (!existsSync(join(source, "index.json"))) throw new PlanCopyError(`${source}: 계획 폴더가 아니다(index.json 이 없다)`)
   if (existsSync(dest)) throw new PlanCopyError(`${dest}: 이미 있다. 다른 이름을 주거나 --rename 으로 그 폴더의 name 만 고친다`)
+  // 복사하기 전에 읽어 본다. 복사한 뒤 실패하면 새 폴더가 남아 고친 뒤 다시 돌릴 수 없다
+  readIndex(join(source, "index.json"))
   mkdirSync(dirname(resolve(dest)), { recursive: true })
-  cpSync(source, dest, { recursive: true })
+  // 원본이 심볼릭 링크면 링크가 아니라 실제 폴더를 복사한다. 링크를 복사하면 name 을 맞출 때 원본이 바뀐다
+  cpSync(realpathSync(source), dest, { recursive: true })
   const result = alignPlanName(dest)
   if (move) rmSync(source, { recursive: true, force: true })
   return result
