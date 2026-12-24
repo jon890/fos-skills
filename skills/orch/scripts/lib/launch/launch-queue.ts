@@ -24,7 +24,7 @@ import { cloudEnabled, cloudOnlyProblem, MAC_FIX } from "../cloud/gate.ts"
 import { cloudRecords, freshId, sessionRefusal, unfinishedClouds } from "../cloud/records.ts"
 import { locked } from "../flock.ts"
 import { publishWaiting, type LastTry } from "../machine/launch-turn.ts"
-import { retryWaiting } from "./launch-retry.ts"
+import { limitWaiting, retryWaiting } from "./launch-retry.ts"
 import type { LaunchRequest, LaunchWait } from "./launch-wait-row.ts"
 import { loopStatus } from "../coordinator/loop.ts"
 import { reserveWorker, type WorkerLease } from "../machine/machine-capacity.ts"
@@ -392,11 +392,14 @@ export async function admitLaunch(
     if (replay) {
       const own = replayedRow(rows, replay, request)
       markCloud(own, request)
+      // 여기까지 왔으면 띄우기가 맥의 한도 확인을 통과했다. 남기면 한도가 풀렸는데도 다음 확인까지 맥의 차례에 들지 못한다
+      if (limitWaiting(own)) delete own.retry
       // 앞 항목이 아직 띄울 차례를 넘기지 않았다. 앞 실행이 끝나 결과를 정리하는 중일 수 있어 실패로 끝내지 않고 다시 대기한다
       // 클라우드 기록과 함께 남은 항목은 루프의 복구가 정하므로 차례를 막지 않는다
       const held = new Set(cloud ? unfinishedClouds(repo).map((row) => row.id) : [])
-      if (nextLaunchWait(rows.filter((row) => !held.has(row.id)))?.id !== replay) {
-        const ahead = "이 저장소의 앞 요청이 끝나 결과를 정리하는 중이다"
+      const next = nextLaunchWait(rows.filter((row) => !held.has(row.id)))
+      if (next?.id !== replay) {
+        const ahead = next ? "이 저장소의 앞 요청이 먼저 차례를 기다린다" : "이 저장소의 앞 요청이 끝나 결과를 정리하는 중이다"
         recordTry(own, failure ?? { reason: ahead, cause: "busy" })
         return { id: replay, reason: failure?.reason ?? ahead }
       }

@@ -390,7 +390,8 @@ function blocker(row: LaunchWait, rows: LaunchWait[], now: number): string {
   const cloud = row.cloudReturned ? `. 맥에서만 띄움: ${row.cloudReturned}` : row.cloudBlocked ? `. 클라우드에서도 시작하지 못함: ${row.cloudBlocked}` : ""
   if (row.cloudOnly) return `막는 것: 클라우드에서만 시작하는 작업이다. ${row.cloudBlocked ?? "상주 루프가 아직 클라우드에서 시작해 보지 않았다"}`
   if (row.cloudFirst) return "막는 것: 상주 루프가 아직 클라우드에서 시작해 보지 않았다"
-  if (row.retry && retryWaiting(row, now)) return `막는 것: ${retryText(row.retry)}${cloud}`
+  // 한도를 기다리는 항목은 다시 확인할 시각이 막 지났어도 원래 초기화 시각을 보인다
+  if (row.retry && (limitWaiting(row) || retryWaiting(row, now))) return `막는 것: ${retryText(row.retry)}${cloud}`
   const ahead = rows.find((entry) => waitsForMac(entry, now))
   if (ahead && ahead.id !== row.id) {
     return `막는 것: 이 저장소에 먼저 등록한 요청 ${ahead.id}${ahead.lastTry ? `(마지막 이유: ${ahead.lastTry.reason})` : ""}${cloud}`
@@ -570,7 +571,7 @@ export async function retryLaunchWaits(
     }
   }
   // 정리를 기다려 미룬 표시한 항목은 맥의 자리를 보기 전에 띄우기를 다시 거친다. 정리가 끝났으면 클라우드 표시를 얻고, 아니면 다시 미룬다
-  // 맥 계정의 한도는 클라우드 시작을 막지 않으므로 초기화 시각을 기다리는 항목도 다시 본다
+  // 맥 계정의 한도는 클라우드 시작을 막지 않으므로 그 한도를 기다리는 항목은 틱마다 다시 본다
   const settlePending = async () => {
     if (!cloudEnabled(repo)) return
     for (const row of launchWaits(repo).filter((entry) => entry.cloudPending && !entry.outcome && entry.claimedAt === undefined && (limitWaiting(entry) || !retryWaiting(entry, clock())))) {

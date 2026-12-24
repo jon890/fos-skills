@@ -1099,8 +1099,8 @@ test("기다리는 동안 지시서의 cloud 줄을 지우면 클라우드를 �
   assert.deepEqual([replayed, started.length, waiting(), failed()], [["a"], 0, [], []])
 })
 
-// 맥 계정의 한도가 닷새 뒤에 풀려 맥에서는 그때까지 다시 시도하지 않는 상태
-const macLimit = () => ({ count: 0, at: world.now + 5 * 86_400_000, reason: "맥의 한도가 찼다", reset: true, limit: true }) as const
+// 맥 계정의 한도가 닷새 뒤에 풀리는 항목. 맥에서는 15분 뒤에 다시 본다
+const macLimit = () => ({ count: 0, at: world.now + 15 * 60_000, reason: "맥의 한도가 찼다", reset: true, limitResetAt: world.now + 5 * 86_400_000 }) as const
 
 test("맥의 한도를 기다리는 동안 지시서를 only 로 고치면 그 시각을 기다리지 않고 클라우드에서 한 번 시작한다", async () => {
   macOpen()
@@ -1117,7 +1117,7 @@ test("맥의 한도로 거절된 클라우드 대기 항목은 틱마다 다시 
   macOpen()
   cloudSpec(world.repo, "a")
   const { id } = await world.run(() => deferLaunch(world.repo, { ...request("a"), cloudPending: true }))
-  const resetAt = macLimit().at
+  const resetAt = macLimit().limitResetAt
   replay = async () => ({ ...answer("", 1), stderr: `${retryLine({ cause: "limit", reason: "맥의 한도가 찼다", resetAt })}\n` })
   await tick()
   await tick()
@@ -1131,6 +1131,41 @@ test("맥의 한도로 거절된 클라우드 대기 항목은 틱마다 다시 
   await tick()
   await tick()
   assert.deepEqual([replayed.length, started.length, waiting()], [3, 1, []])
+})
+
+test("클라우드 대기 항목이 한도 확인을 통과했는데 클라우드가 차 있으면 다음 확인을 기다리지 않고 맥에서 뜬다", async () => {
+  macOpen()
+  cloudSpec(world.repo, "a")
+  const { id } = await world.run(() => deferLaunch(world.repo, { ...request("a"), cloudPending: true }))
+  await editLaunchWaits(world.repo, (rows) => void (rows[0].retry = macLimit()))
+  let admitted: unknown
+  replay = async (row) => {
+    process.env[REPLAY_ID] = row.id
+    admitted = await admitLaunch(world.repo, { ...request("a"), cloud: saved, cloudBlocked: "동시 수 1/1" }, async () => ({ lease: null }) as never)
+    return answer("LAUNCHED ctx_1 term /tmp/wt")
+  }
+  await tick()
+  assert.deepEqual([replayed, admitted, started.length, failed()], [[id], { lease: null, replayed: true }, 0, []])
+})
+
+test("한도 확인을 통과한 클라우드 대기 항목은 먼저 등록된 요청이 있으면 그 이유를 적고 맥의 차례에 든다", async () => {
+  cloudSpec(world.repo, "a")
+  const { id } = await world.run(() => deferLaunch(world.repo, { ...request("a"), cloudPending: true }))
+  await queue(world.repo, waitRow("head", world.repo, { registeredAt: 1 }))
+  await editLaunchWaits(world.repo, (rows) => {
+    rows.sort((a, b) => a.registeredAt - b.registeredAt)
+    rows[1].retry = macLimit()
+  })
+  replay = async (row) => {
+    process.env[REPLAY_ID] = row.id
+    const queued = await admitLaunch(world.repo, { ...request("a"), cloud: saved, cloudBlocked: "동시 수 1/1" }, async () => ({ lease: null }) as never)
+    assert.ok("id" in queued)
+    return answer(`LAUNCH-QUEUED ${queued.id} ${queued.reason}`)
+  }
+  cloudFull()
+  await tick()
+  const row = launchWaits(world.repo).find((entry) => entry.id === id)
+  assert.deepEqual([replayed, row?.retry, row?.lastTry?.reason], [[id], undefined, "이 저장소의 앞 요청이 먼저 차례를 기다린다"])
 })
 
 test("네트워크 문제로 다시 시도를 기다리는 클라우드 대기 항목은 다음 시각까지 다시 보지 않는다", async () => {

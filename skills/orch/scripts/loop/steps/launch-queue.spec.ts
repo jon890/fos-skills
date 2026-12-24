@@ -11,7 +11,7 @@ import { admitLaunch, deferLaunch, dropLaunchWait, dropLaunchWaitsOfItem, editLa
 import { reserveWorker } from "../../lib/machine/machine-capacity.ts"
 import type { RunOptions, RunResult, Runner } from "../../lib/proc.ts"
 import { acquireQueueLock, releaseQueueLock } from "../../lib/queue/queue-lock.ts"
-import { RETRY_DELAYS_MS, retryLine, type LaunchRetry } from "../../lib/launch/launch-retry.ts"
+import { LIMIT_RECHECK_MS, RETRY_DELAYS_MS, retryLine, type LaunchRetry } from "../../lib/launch/launch-retry.ts"
 import { earlierWaiter } from "../../lib/machine/launch-turn.ts"
 import { baseArg, coordinatorFor, exitText, failureText, noPrArg, retryLaunchWaits, startCallWorktree } from "./launch-queue.ts"
 import { claimAssignment, rememberAssignmentReceipt, workAssignments } from "../../lib/launch/work-assignment.ts"
@@ -366,17 +366,43 @@ test("결과 줄이 없는 실패는 글에 네트워크 오류가 있어도 지
   assert.deepEqual(launchWaits(repo), [])
 })
 
-test("초기화 시각을 아는 한도는 그 시각까지 기다리고 횟수로 세지 않는다", async () => {
+test("GitHub 한도는 초기화 시각까지 기다리고 횟수로 세지 않는다", async () => {
   await admitLaunch(repo, request("first"))
   process.env.ORCH_CAPACITY_FORCE = "open"
-  const world = retryWorld({ first: () => refused({ cause: "limit", reason: "한도가 찼다", resetAt: world.now + 7_200_000 }) })
+  const world = retryWorld({ first: () => refused({ cause: "busy", reason: "요청이 잦다", resetAt: world.now + 7_200_000 }) })
   for (let i = 0; i < 7; i++) {
     await world.tick()
-    assert.deepEqual(launchWaits(repo)[0].retry, { count: 0, at: world.now + 7_200_000, reason: "한도가 찼다", reset: true, limit: true })
+    assert.deepEqual(launchWaits(repo)[0].retry, { count: 0, at: world.now + 7_200_000, reason: "요청이 잦다", reset: true })
     world.now += 7_200_000
   }
   assert.equal(world.calls.length, 7)
   assert.equal(world.notices.filter((text) => !text.startsWith("LAUNCH-WAIT-LONG ")).length, 0)
+})
+
+test("맥의 사용 한도가 닷새 뒤에 풀려도 15분마다 다시 확인하고, 먼저 풀리면 바로 시작한다", async () => {
+  await admitLaunch(repo, request("first"))
+  process.env.ORCH_CAPACITY_FORCE = "open"
+  let limited = true
+  const world = retryWorld({ first: () => (limited ? refused({ cause: "limit", reason: "한도가 찼다", resetAt }) : launched("ctx_first")) })
+  const resetAt = world.now + 5 * 86_400_000
+  for (let i = 1; i <= 7; i++) {
+    await world.tick()
+    assert.equal(world.calls.length, i)
+    assert.deepEqual(launchWaits(repo)[0].retry, { count: 0, at: world.now + LIMIT_RECHECK_MS, reason: "한도가 찼다", reset: true, limitResetAt: resetAt })
+    world.now += LIMIT_RECHECK_MS - 1
+    await world.tick()
+    assert.equal(world.calls.length, i, "15분이 지나기 전에는 다시 부르지 않는다")
+    world.now += 1
+  }
+  const [long, ...others] = world.notices
+  assert.deepEqual(others, [])
+  assert.ok(long.includes(`막는 것: 맥의 사용 한도가 풀리기를 기다린다(초기화 시각 ${new Date(resetAt).toISOString()}, 먼저 풀릴 수 있어 15분마다 확인)`), long)
+  assert.doesNotMatch(long, /다음 시각/)
+  limited = false
+  await world.tick()
+  assert.equal(world.calls.length, 8)
+  assert.match(world.notices[1], /^LAUNCH-WAIT-STARTED /)
+  assert.deepEqual(launchWaits(repo), [])
 })
 
 test("30분 대기 알림은 다시 시도하는 차례와 다음 시각을 막는 이유로 적는다", async () => {

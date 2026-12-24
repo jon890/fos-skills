@@ -1,9 +1,10 @@
 // 시작 전 거절의 원인을 가리는 규칙과, 띄우기가 대기열이 다시 부른 실행에서만 결과 줄을 내는지 본다. 가짜 orca 와 메모리 git 을 쓴다.
 import assert from "node:assert/strict"
-import { mkdirSync, writeFileSync } from "node:fs"
+import { existsSync, mkdirSync, writeFileSync } from "node:fs"
 import { join } from "node:path"
 import { beforeEach, describe, test } from "node:test"
-import { claudeProfile } from "../../../tests/fixtures/usage-limits.ts"
+import { FAKE_LINT_ENV, fakeLintValue } from "../../../tests/fixtures/fake-spec-lint.ts"
+import { claudeProfile, codexUsage, CREATOR } from "../../../tests/fixtures/usage-limits.ts"
 import {
   both,
   CLAUDE,
@@ -23,7 +24,7 @@ import {
   type Launch,
 } from "../../../tests/helpers/launch-worker-world.ts"
 import { launchWaits, REPLAY_ID } from "./launch-queue.ts"
-import { gitTransient, LAUNCH_RETRY, nextRetry, readRetry, RETRY_DELAYS_MS, retryLine, transientOf } from "./launch-retry.ts"
+import { gitTransient, LAUNCH_RETRY, LIMIT_RECHECK_MS, nextRetry, readRetry, RETRY_DELAYS_MS, retryLine, transientOf } from "./launch-retry.ts"
 
 const NOW = Date.parse("2026-01-01T00:00:00Z")
 
@@ -41,6 +42,7 @@ describe("원인 가리기", () => {
     ["fatal: unable to access 'https://github.com/a/b/': The requested URL returned error: 429", "busy"],
     ["fatal: couldn't find remote ref refs/pull/5/head", null],
     ["fatal: Authentication failed for 'https://github.com/a/b/'", null],
+    ["git@github.com: Permission denied (publickey).\nConnection closed by 140.82.112.3 port 22", null],
     ["gh: Not Found (HTTP 404)", null],
     ["", null],
   ] as const) {
@@ -62,6 +64,15 @@ describe("다음 시각", () => {
       RETRY_DELAYS_MS.map((delay, count) => ({ count: count + 1, at: NOW + delay, reason: "끊김" })),
     )
     assert.equal(nextRetry({ count: 5, at: 0, reason: "" }, lost, NOW), null)
+  })
+
+  test("맥의 사용 한도는 초기화 시각과 15분 뒤 가운데 이른 쪽에 다시 보고, GitHub 한도는 초기화 시각까지 기다린다", () => {
+    const later = NOW + 5 * 86_400_000
+    const soon = NOW + 60_000
+    const wait = (cause: "limit" | "busy", resetAt: number) => nextRetry(undefined, { cause, reason: "한도", resetAt }, NOW)
+    assert.deepEqual(wait("limit", later), { count: 0, at: NOW + LIMIT_RECHECK_MS, reason: "한도", reset: true, limitResetAt: later })
+    assert.deepEqual(wait("limit", soon), { count: 0, at: soon, reason: "한도", reset: true, limitResetAt: soon })
+    assert.deepEqual(wait("busy", later), { count: 0, at: later, reason: "한도", reset: true })
   })
 
   test("초기화 시각을 알면 횟수를 다 썼어도 그때까지 기다리고, 이미 지난 시각은 횟수로 센다", () => {
@@ -149,20 +160,67 @@ describe("띄우기가 내는 결과 줄", () => {
   })
 
   test("초기화 시각을 아는 사용 한도로 거절하면 그 시각을 내고, 직접 부른 띄우기는 줄을 내지 않는다", async () => {
+    writeFileSync(spec, "# 일\n\n브랜치: `feat/a`\n허락: push 와 draft PR 생성은 사용자가 허락했다.\n")
     env.ORCH_CAPACITY_FORCE = "memory"
     await launch(args())
     env.ORCH_CAPACITY_FORCE = "open"
     state({ next_ids: [], dispatches: {}, accounts: { claude: claudeProfile(join(tmp, "profiles"), 100) } })
-    env[REPLAY_ID] = withWorldGit(() => launchWaits(proj))[0].id
+    const before = withWorldGit(() => launchWaits(proj))
+    env[REPLAY_ID] = before[0].id
+    // 15분마다 다시 부르는 실행이라 거절될 때 원격을 읽거나 무엇을 만들지 않아야 한다
+    const remote: string[] = []
+    command("git", (argv, opts) => {
+      if (["fetch", "ls-remote", "push"].some((name) => argv.includes(name))) remote.push(argv.join(" "))
+      return gitCommand(argv.slice(1), opts)
+    })
     const done = await launch(args())
     delete env[REPLAY_ID]
     assert.equal(done.code, 1, both(done))
     assert.match(both(done), /USAGE-LIMIT /)
+    assert.deepEqual([remote, lines("make "), withWorldGit(() => launchWaits(proj)), existsSync(join(proj, ".orch", "board.json"))], [[], [], before, false])
     const retry = readRetry(done.stderr)
     assert.equal(retry?.cause, "limit")
     assert.ok(retry!.resetAt! > Date.now())
     const direct = await launch(args())
+    assert.ok(
+      remote.some((call) => call.includes("ls-remote")),
+      "직접 부르면 대기열에 넣기 전에 원격 브랜치를 본다",
+    )
     assert.match(both(direct), /USAGE-LIMIT /)
     assert.equal(readRetry(direct.stderr), null)
+  })
+
+  test("추첨할 항목도 다시 불렀을 때 한도가 모두 찼으면 지시서 검사와 원격 읽기 전에 거절한다", async () => {
+    const sol = { agent: "codex", model: "gpt-6.2-sol", effort: "medium" }
+    const opus = { agent: "claude", model: "claude-opus-5-6", effort: "medium" }
+    const candidates = [
+      { ...sol, rank: 1, ratio: 0.95 },
+      { ...opus, rank: null, ratio: 0.05 },
+    ]
+    mkdirSync(env.ORCH_MACHINE_DIR!, { recursive: true })
+    writeFileSync(
+      join(env.ORCH_MACHINE_DIR!, "routing-policy.json"),
+      JSON.stringify({ recalculated_at: 1, catalog: [sol, opus], rows: [{ id: "design", default_candidate: sol, distribution: "ready", policy_version: "design", candidates }] }),
+    )
+    writeFileSync(spec, "# 일\n허락: push\nworker 선택: `codex` `gpt-6.2-sol` effort `medium`. 행: design. 이유: 테스트.\n브랜치: `feat/a`\n")
+    env[FAKE_LINT_ENV] = fakeLintValue([], { log: true })
+    const plain = ["--repo", proj, "--name", "a", "--base", "origin/main"]
+    env.ORCH_CAPACITY_FORCE = "memory"
+    const queued = await launch(plain, false)
+    assert.match(queued.stdout, /^LAUNCH-QUEUED /m, both(queued))
+    assert.equal(lines("lint ").length, 1)
+    env.ORCH_CAPACITY_FORCE = "open"
+    env.GROK_BIN = "fake-grok"
+    command("fake-grok", () => result(0, JSON.stringify({ status: "ok", period: "weekly", usedPercent: 100, resetsAt: new Date(Date.now() + 3_600_000).toISOString() })))
+    env.ORCH_SYSTEM_CODEX_HOME = join(tmp, "codex-home")
+    codexUsage(env.ORCH_SYSTEM_CODEX_HOME, 100)
+    state({ next_ids: [], dispatches: {}, accounts: { codex: { activeAccountId: null, systemDefault: { providerAccountId: CREATOR } }, claude: claudeProfile(join(tmp, "profiles"), 100) } })
+    env[REPLAY_ID] = withWorldGit(() => launchWaits(proj))[0].id
+    failFetch(() => assert.fail("한도로 거절할 때 원격을 읽지 않는다"))
+    const done = await launch(plain, false)
+    delete env[REPLAY_ID]
+    assert.equal(done.code, 1, both(done))
+    assert.equal(readRetry(done.stderr)?.cause, "limit", both(done))
+    assert.deepEqual([lines("lint ").length, lines("make ")], [1, []])
   })
 })
