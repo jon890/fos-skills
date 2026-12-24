@@ -2,14 +2,17 @@
 //
 // 줄: 끝나지 않은 항목의 끝나지 않은 단계 가운데 `N. [wait: 사건 <이름>] …` 줄이다. 이름은 core/step-ready.ts 의 waitEventOf 가 읽는다.
 // 맡는 저장소: 줄마다 한 루프만 명령을 돌린다.
-//   항목에 dispatch 가 있는 worker 줄이 있으면 그 dispatch 를 띄운 저장소(lib/board/board.ts 의 boardOwnership)가 맡는다. 다른 루프는 건너뛴다.
-//   없으면(보드 명령으로 직접 만든 항목) 보드 파일이 든 저장소(lib/coordinator/main-guard.ts 의 boardRepo)가 맡는다.
+//   항목에 dispatch 가 있는 worker 줄이 있으면 보드에 적힌 차례로 첫 줄의 dispatch 를 띄운 저장소(lib/board/board.ts 의 boardOwnership)가 맡는다.
+//   여러 저장소가 띄운 항목도 이 저장소 하나만 돌리고 다른 루프는 건너뛴다.
+//   첫 줄의 dispatch 가 이 컴퓨터의 어느 저장소 이력에도 없으면(lib/board/dispatch-owner.ts) 아무도 돌리지 않고, 보드 파일이 든 저장소가 한 번 알린다.
+//   보드 파일이 저장소 밖에 있으면 먼저 본 루프가 알린다.
+//   dispatch 가 있는 줄이 없으면(보드 명령으로 직접 만든 항목) 보드 파일이 든 저장소(lib/coordinator/main-guard.ts 의 boardRepo)가 맡는다.
 //   그 자리가 git 저장소가 아니면(홈 보드) 아무도 돌리지 않고 「확인할 저장소 없음」 으로 한 번 알린다.
 //   명령은 맡은 저장소의 설정(board.wait_events, core/wait-events.ts)에서만 찾는다.
 // 실행: 같은 이름은 한 번만, 이름들은 동시에 lib/proc.ts 의 runGroup 으로 주 checkout 에서 `sh -c` 로 돌린다.
 //   시간 상한은 core/wait-events.ts 의 waitEventLimitMs, 출력 한도는 WAIT_EVENT_MAX_OUTPUT(1MB)이다. 느린 틱의 남은 시간이 모자라면 이번 틱에는 돌리지 않는다(실패가 아니다).
 // 결과: 0 이면 `board.ts step <id> <번호>` 로 그 줄만 끝내고 WAIT-EVENT <id> <번호> <이름> 을 주 Run 에 보낸다. 항목 상태는 그대로다.
-//   1 이면 그대로다. 설정에 이름이 없음, 확인할 저장소 없음, 그 밖의 종료 코드, 시간 초과, 출력 초과, 실행 실패, 남은 프로세스는
+//   1 이면 그대로다. 설정에 이름이 없음, 확인할 저장소가 없거나 모름, 그 밖의 종료 코드, 시간 초과, 출력 초과, 실행 실패, 남은 프로세스는
 //   줄을 그대로 두고 WAIT-EVENT-ERROR <id> <번호> <이름>: <이유> 를 한 번 보낸다.
 // 한 번 알림 기록: <머신 폴더>/wait-events.json(형식은 wait-events.schema.ts). 잠금 안에서 읽고, 줄을 끝내고, 보내고, 쓴다.
 //   줄이 끝나거나 글이 바뀌면(보드에 그 열린 사건 줄이 없으면) 기록을 지운다. 같은 줄에서 실패 종류가 바뀌면 다시 알린다.
@@ -29,6 +32,7 @@ import { waitEventLimitMs, waitEventsOf, waitVerdict } from "../../core/wait-eve
 import type { WaitEvent, WaitFailure, WaitVerdict } from "../../core/wait-events.ts"
 import { boardOwnership, boardSteps, readBoard } from "../board/board.ts"
 import { writeBoard, boardPath } from "../board/board-file.ts"
+import { dispatchUnknown } from "../board/dispatch-owner.ts"
 import { find, stepsOf } from "../../../../../modules/work-board/ops.ts"
 import { loadConfig } from "../config.ts"
 import { mainCheckout } from "../git.ts"
@@ -57,21 +61,32 @@ export const waitEventsFile = (): string => join(machineDir(), "wait-events.json
 const recordKey = (line: { id: string; text: string }) => `${line.id}#${line.text}`
 const oneLine = (e: unknown) => (e instanceof Error ? e.message : String(e)).replace(/\s+/g, " ").trim()
 
-export type ItemOwner = "mine" | "other" | "none"
+// mine 은 이 저장소가 맡고 other 는 건너뛴다. none 은 확인할 저장소가 없고 lost 는 띄운 저장소를 모른다. 뒤의 둘은 돌리지 않고 이 저장소가 알린다
+export type ItemOwner = "mine" | "other" | "none" | "lost"
+export const OWNER_PROBLEMS = {
+  none: "확인할 저장소가 없다. 보드 파일이 저장소 밖에 있고 항목을 띄운 저장소도 없다",
+  lost: "확인할 저장소를 모른다. 항목의 첫 worker 를 띄운 기록이 이 컴퓨터의 어느 저장소에도 없다. 직접 확인하고 단계를 끝낸다",
+} as const
 
-// 머리 주석의 「맡는 저장소」. 항목마다 이 저장소의 루프가 맡는지 낸다. 배포 뒤 확인(lib/advance/step-checks.ts)도 같은 규칙을 쓴다
-export function itemOwners(repo: string, board: string, items: Record<string, unknown>[]): (item: Record<string, unknown>) => ItemOwner {
-  const { ownItems } = boardOwnership(repo, items)
+// 머리 주석의 「맡는 저장소」. 항목마다 이 저장소의 루프가 맡는지 낸다. 배포 뒤 확인(lib/advance/step-checks.ts)도 같은 규칙을 쓴다.
+// open 이 거짓이면 확인할 열린 단계가 없는 항목이다. 알릴 것이 없어 다른 저장소의 이력을 찾지 않는다
+export function itemOwners(repo: string, board: string, items: Record<string, unknown>[]): (item: Record<string, unknown>, open?: boolean) => ItemOwner {
+  const firstRow = (item: Record<string, unknown>) => boardWorkerRows(item).find((row) => row.dispatch)
+  const { ownItems } = boardOwnership(
+    repo,
+    items.map((item) => ({ id: item.id, workers: [firstRow(item)].filter((row) => row !== undefined) })),
+  )
+  const unknown = dispatchUnknown(repo)
   const holder = boardRepo(repo, board)
   const here = mainCheckout(repo)
   let holderIsRepo: boolean | null = null
-  return (item) => {
-    const launched = boardWorkerRows(item).some((row) => row.dispatch)
+  const outside = () => !(holderIsRepo ??= run(["git", "-C", holder, "rev-parse", "--git-dir"]).code === 0)
+  return (item, open = true) => {
     if (ownItems.has(String(item.id))) return "mine"
-    if (launched) return "other"
+    const dispatch = firstRow(item)?.dispatch
+    if (dispatch) return open && (holder === here || outside()) && unknown(dispatch) ? "lost" : "other"
     if (holder === here) return "mine"
-    holderIsRepo ??= run(["git", "-C", holder, "rev-parse", "--git-dir"]).code === 0
-    return holderIsRepo ? "other" : "none"
+    return outside() ? "none" : "other"
   }
 }
 
@@ -85,12 +100,12 @@ export function waitLines(repo: string, board: string): WaitLine[] {
     const id = String(item.id)
     const steps = boardSteps(id, board)
     if (steps === null) throw new Error(`단계 목록을 읽지 못했다: ${id}`)
-    const owner = ownerOf(item as Record<string, unknown>)
+    let owner: ItemOwner | undefined
     for (const step of steps) {
       if (step.done || stageTag(step.text) !== null) continue
       const mark = parseStepMark(step.text)
       const name = mark?.mark === "wait" ? waitEventOf(mark.condition) : null
-      if (name) lines.push({ id, number: step.number, text: step.text, name, owner })
+      if (name) lines.push({ id, number: step.number, text: step.text, name, owner: (owner ??= ownerOf(item as Record<string, unknown>)) })
     }
   }
   return lines
@@ -163,11 +178,7 @@ export async function checkWaitEvents(repo: string, opts: WaitEventsOptions): Pr
         })
       for (const line of lines) {
         const verdict: WaitVerdict | undefined =
-          line.owner === "none"
-            ? { kind: "failed", failure: "no-owner", reason: "확인할 저장소가 없다. 보드 파일이 저장소 밖에 있고 항목을 띄운 저장소도 없다" }
-            : line.owner === "mine"
-              ? verdicts.get(line.name)
-              : undefined
+          line.owner === "none" || line.owner === "lost" ? { kind: "failed", failure: "no-owner", reason: OWNER_PROBLEMS[line.owner] } : line.owner === "mine" ? verdicts.get(line.name) : undefined
         if (!verdict) continue
         const label = `${line.id} ${line.number} ${line.name}`
         if (verdict.kind === "pending") {

@@ -402,7 +402,8 @@ export function hasOpenNext(item: Record<string, unknown>): boolean {
 }
 
 // 항목에 남은 일. 없으면 null 이고 닫아도 된다. 합친 항목(absorbed 칸)을 닫는 모든 경로와 아침 정리가 이것 하나로 정한다.
-// 이번에 끝낼 단계는 closing 으로 뺀다. prs 는 남은 PR, working 은 작업 중 worker 가 있는지다. 주지 않으면 항목의 칸만 보고 정한다
+// 이번에 끝낼 단계는 closing 으로 뺀다. prs 는 남은 PR, working 은 작업 중인 구현이나 후속 worker 가 있는지다. 주지 않으면 항목의 칸만 보고 정한다.
+// 리뷰와 검증 worker 는 닫기를 붙잡지 않는다(docs/features/board/board-item-workers/spec.md 의 DECISION15)
 export function leftWork(item: Item, opts: { closing?: Iterable<number>; prs?: string[]; working?: boolean } = {}): string | null {
   const closing = new Set(opts.closing)
   const { steps, outside } = stepsOf(item)
@@ -412,7 +413,7 @@ export function leftWork(item: Item, opts: { closing?: Iterable<number>; prs?: s
   if (outside.some(({ line }) => line.text.startsWith(NOTE))) return "남은 일 줄이 있다"
   if (hasOpenNext(item)) return "번호 단계 밖의 다음 할 일이 있다"
   if ((opts.prs ?? [...prNumbers(item.pr)].filter((pr) => !reflected.has(pr))).length > 0) return "반영하지 않은 PR 이 있다"
-  return (opts.working ?? boardWorkerRows(item).some((row) => row.status === "working")) ? "worker 가 작업 중이다" : null
+  return (opts.working ?? boardWorkerRows(item).some((row) => row.status === "working" && (row.role === "impl" || row.role === "follow"))) ? "worker 가 작업 중이다" : null
 }
 
 export function itemFingerprint(item: Item): string {

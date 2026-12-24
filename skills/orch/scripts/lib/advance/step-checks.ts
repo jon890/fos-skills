@@ -2,7 +2,7 @@
 // 명령 허용, 통과, 재시도 시간의 규칙은 core/step-check.ts 가 소유한다. 정의는 보드 항목의 checks 칸(board.ts 의 「배포 뒤 확인」)이다.
 //
 // 대상: 끝나지 않은 항목의 열린 단계에 붙은 정의. 끝난 항목은 할 일 끝내기 재시도만 하고 기록을 지키며 명령은 돌리지 않는다. 맡는 저장소는 사건 대기와 같다(lib/advance/wait-events.ts 의 itemOwners).
-//   다른 저장소가 맡는 항목은 건너뛴다. 맡을 저장소가 없으면(홈 보드) 돌리지 않고 한 번 알린다.
+//   다른 저장소가 맡는 항목은 건너뛴다. 맡을 저장소가 없거나(홈 보드) 띄운 저장소를 모르면 돌리지 않고 한 번 알린다.
 // 판정 순서(정의마다):
 //   1. 정의가 잘못됐거나(core/step-check.ts 의 checkDefProblem), 단계 글이 붙일 때와 다르거나, 루프가 돌리지 않을 명령(checkCommand)이면
 //      돌리지 않고 STEP-CHECK-REFUSED <id> <번호>: <이유> 를 한 번 보낸다. 단계는 열어 둔다.
@@ -36,7 +36,7 @@ import { mainCheckout } from "../git.ts"
 import { boardSettings } from "../board/milestones.ts"
 import { runGroup } from "../proc.ts"
 import { boardKey } from "./step-ready.ts"
-import { itemOwners, WAIT_EVENT_MAX_OUTPUT } from "./wait-events.ts"
+import { itemOwners, OWNER_PROBLEMS, WAIT_EVENT_MAX_OUTPUT } from "./wait-events.ts"
 import { savedText, withStateLock } from "../fs.ts"
 import { stateFile, type StateFile } from "../state-layout.ts"
 import { emptyRecord, parseBoardChecks, type BoardChecks, type CheckRecord } from "./board-checks.schema.ts"
@@ -115,9 +115,10 @@ export async function checkStepChecks(repo: string, deps: StepChecksDeps): Promi
     const id = String(item.id)
     // 다른 저장소가 맡은 항목의 기록도 보드에 정의가 남은 동안은 지우지 않는다. 그 저장소의 멈춤과 알림 기록을 지키려는 것이다
     for (const def of stepChecksOf(item as Record<string, unknown>)) live.add(`${prefix}${id}#${def.attachedAt}`)
-    const owner = ownerOf(item as Record<string, unknown>)
-    if (owner === "other") continue
     const steps = boardSteps(id, board)
+    const open = item.status !== "done" && stepChecksOf(item as Record<string, unknown>).some((def) => steps?.some((step) => step.number === def.step && !step.done))
+    const owner = ownerOf(item as Record<string, unknown>, open)
+    if (owner === "other") continue
     if (steps === null) {
       result.errors.push(`단계 목록을 읽지 못했다: ${id}`)
       continue
@@ -140,7 +141,7 @@ export async function checkStepChecks(repo: string, deps: StepChecksDeps): Promi
         reset.add(key)
       }
       if (record.stopped) continue
-      let refusal = owner === "none" ? "확인할 저장소가 없다. 보드 파일이 저장소 밖에 있고 항목을 띄운 저장소도 없다" : checkDefProblem(def, nowMs())
+      let refusal = owner === "none" || owner === "lost" ? OWNER_PROBLEMS[owner] : checkDefProblem(def, nowMs())
       if (!refusal && def.body !== undefined && def.body !== stepBody(step.text)) refusal = `${def.step} 번 단계 글이 붙일 때와 다르다. 다시 붙인다: orch board check ${id} ${def.step} ...`
       let argv: string[] | null = null
       if (!refusal) {

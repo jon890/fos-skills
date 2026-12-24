@@ -277,6 +277,46 @@ test("recordPress: 신호를 보내지 못하면 기록을 열림으로 되돌�
   })
 })
 
+// 보냈는지 모르는 전송 셋. 시간 초과, 응답을 읽지 못한 실패, 메시지 id 가 없는 영수증이다
+const unsure: Record<string, Rule> = { "시간 초과": { code: 1, timedOut: true }, "읽지 못한 실패": { code: 1, stderr: "boom" }, "id 없는 영수증": { stdout: envelope({}) } }
+const signalOf = (over: Record<string, unknown> = {}) => {
+  const [{ argv }] = sends(current!.calls)
+  const arg = (name: string) => argv[argv.indexOf(name) + 1]
+  return { id: "msg_delivered", from_handle: "term_coord", to_handle: arg("--to"), subject: arg("--subject"), type: arg("--type"), payload: arg("--payload"), ...over }
+}
+for (const [name, send] of Object.entries(unsure)) {
+  for (const action of ["approve", "revise"] as const) {
+    const request = { id: "demo", version: 1, action, note: action === "revise" ? "제목을 짧게" : null, origin: "person" }
+    test(`recordPress: ${action} 전송이 ${name}여도 메일함에 신호가 있으면 보낸 것으로 보고 기록을 둔다`, async () => {
+      const inbox = () => envelope({ messages: [signalOf({ id: "msg_other", to_handle: "run:elsewhere" }), signalOf()] })
+      await withRepo("term_coord", [{ args: ["send"], ...send }, { args: ["inbox", "--full"], stdout: inbox }, { stdout: workers() }], async (f) => {
+        assert.deepEqual(await recordPress(f.root, request), { ok: true, messageId: "msg_delivered" })
+        assert.equal(f.read().entries[0].state, action === "approve" ? "approved" : "revise")
+        assert.equal(sends(f.calls()).length, 1)
+      })
+    })
+    test(`recordPress: ${action} 전송이 ${name}이고 이 누름의 신호가 메일함에 없으면 열림으로 되돌린다`, async () => {
+      // 앞서 누른 같은 카드의 신호는 nonce 가 달라 이 누름의 신호로 보지 않는다
+      const inbox = () => envelope({ messages: [signalOf({ payload: JSON.stringify({ ...JSON.parse(String(signalOf().payload)), nonce: "old" }) })] })
+      await withRepo("term_coord", [{ args: ["send"], ...send }, { args: ["inbox", "--full"], stdout: inbox }, { stdout: workers() }], async (f) => {
+        const out = await recordPress(f.root, request)
+        assert.match(out.ok ? "" : out.reason, /신호를 보내지 못했어요/)
+        assert.equal(f.read().entries[0].state, "open")
+        assert.equal(f.read().entries[0].press, null)
+      })
+    })
+  }
+}
+
+test("recordPress: Orca 가 거부한 승인은 메일함을 찾지 않고 되돌린다", async () => {
+  await withRepo("term_coord", rulesFor({ stdout: refused }), async (f) => {
+    const out = await recordPress(f.root, { id: "demo", version: 1, action: "approve", note: null, origin: "person" })
+    assert.equal(out.ok, false)
+    assert.equal(f.read().entries[0].state, "open")
+    assert.equal(f.calls().filter((c) => c.argv.includes("inbox")).length, 0)
+  })
+})
+
 test("recordPress: worker 터미널은 거절하고 기록도 신호도 없다", async () => {
   await withRepo("term_w", rulesFor({ stdout: SENT }, ["term_w"]), async (f) => {
     const out = await recordPress(f.root, { id: "demo", version: 1, action: "approve", note: null, origin: "person" })

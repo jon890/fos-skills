@@ -13,6 +13,8 @@ export type UnmatchedEntry = {
   at: string
   // `BOARD-UNMATCHED` 를 보내는 데 성공한 시각. 보내기 전에는 null
   notified: string | null
+  // PR 줄을 고를 근거가 없어 줄에 걸지 못한 머지면 true. 그 밖의 못 맞춘 머지에는 칸이 없다
+  unpicked?: true
 }
 
 // 바깥 열쇠는 보드 항목 id, 안쪽 열쇠는 PR 번호다

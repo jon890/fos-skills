@@ -527,6 +527,8 @@ export async function main(argv: string[]): Promise<number> {
     process.stderr.write(result.stderr)
     if (result.code !== 0) return result.code
     const row = (JSON.parse(result.stdout) as { "pr-row": { text: string; dropped?: boolean; detached?: number; moved?: number } })["pr-row"]
+    // 줄에 걸었으면 못 맞춘 머지가 풀렸다
+    if (row.moved !== undefined) clearUnmatched(values.repo ?? process.cwd(), id, String(row.moved))
     const fixed = row.detached !== undefined ? `detached #${row.detached} ` : row.moved !== undefined ? `moved #${row.moved} ` : ""
     console.log(`BOARD-PR-ROW ${id} ${row.dropped ? "dropped " : ""}${fixed}${row.text}`)
     return 0
@@ -563,7 +565,9 @@ export async function main(argv: string[]): Promise<number> {
     return result.code
   }
   const pending = (view: View, records: ReturnType<typeof unmatchedRecords>) =>
-    Object.keys(records[String(view.id)] ?? {}).filter((pr) => !unmatchedResolved(view.lines.filter((line) => line.number !== null) as { number: number; done: boolean; text: string }[], pr))
+    Object.entries(records[String(view.id)] ?? {})
+      .filter(([pr, entry]) => entry.unpicked || !unmatchedResolved(view.lines.filter((line) => line.number !== null) as { number: number; done: boolean; text: string }[], pr))
+      .map(([pr, entry]) => ({ pr, line: unmatchedLine(String(view.id), pr, entry.unpicked) }))
   if (verb === "list") {
     if (values.json) {
       process.stdout.write(result.stdout)
@@ -580,7 +584,7 @@ export async function main(argv: string[]): Promise<number> {
       console.log(
         `BOARD ${row.id} ${typeof row.status === "string" ? row.status : null} ${row.progress ? row.progress.join("/") : "진행률 없음"}${title === null ? "" : ` ${title}`}${priorityText(row.priority)}`,
       )
-      if (fullAsked()) for (const line of [...pending(row, records).map((pr) => unmatchedLine(String(row.id), pr)), ...row.lines.map(lineOut)]) console.log(line)
+      if (fullAsked()) for (const line of [...pending(row, records).map((one) => one.line), ...row.lines.map(lineOut)]) console.log(line)
     }
     return 0
   }
@@ -592,7 +596,7 @@ export async function main(argv: string[]): Promise<number> {
     return 1
   }
   if (verb === "show" && values.json) {
-    console.log(JSON.stringify({ ...view, unmatched: pending(view, unmatchedRecords(values.repo ?? process.cwd())).map(Number) }))
+    console.log(JSON.stringify({ ...view, unmatched: pending(view, unmatchedRecords(values.repo ?? process.cwd())).map((one) => Number(one.pr)) }))
     return 0
   }
   let heading: string
@@ -606,7 +610,7 @@ export async function main(argv: string[]): Promise<number> {
       )
   } else heading = `BOARD-STEP ${view.id} ${view.number} ${action}${view.was !== view.status ? ` status=${view.status}` : ""}`
   const lines = fullAsked() ? view.lines : verb === "show" ? view.lines.filter((line) => line.number !== null && !line.done) : []
-  const unmatched = verb === "show" ? pending(view, unmatchedRecords(values.repo ?? process.cwd())).map((pr) => unmatchedLine(id, pr)) : []
+  const unmatched = verb === "show" ? pending(view, unmatchedRecords(values.repo ?? process.cwd())).map((one) => one.line) : []
   console.log([heading, ...unmatched, ...lines.map(lineOut)].join("\n"))
   if (verb === "set" && third === "doing" && view.status === "doing" && view.was !== "doing") {
     const next = view.lines.find((line) => line.number !== null && !line.done)

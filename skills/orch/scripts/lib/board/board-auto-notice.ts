@@ -6,7 +6,8 @@
 // PR 줄이 있는 항목은 머지됨이 된 줄(`PR1 저장`)을 끝낸 단계 자리에, 새로 생긴 줄을 더한 단계 자리에 함께 적는다.
 // 끝낸 단계는 before 에서 끝나지 않았고 after 에서 끝난 줄, 더한 단계는 before 에 없던 줄이다. 여럿이면 `; ` 로 붙이고 없으면 `-` 다.
 // 알림은 보드의 기록에서 만든다. 그래서 board-sync 가 쓴 기록이든 루프 밖의 finish-pr 이 쓴 기록이든 다음 틱에 같은 꼴로 알린다.
-// 맡는 저장소: lib/advance/wait-events.ts 의 waitLines 와 같다. dispatch 있는 worker 줄이 있으면 그 dispatch 를 띄운 저장소, 없으면 보드 파일이 든 저장소다.
+// 맡는 저장소: dispatch 있는 worker 줄이 있으면 그 가운데 하나라도 띄운 저장소, 없으면 보드 파일이 든 저장소다.
+//   사건 대기(lib/advance/wait-events.ts)와 달리 여러 저장소가 띄운 항목은 먼저 본 저장소가 알린다. 아래 기록을 함께 써서 두 번 알리지 않는다.
 //   어느 쪽도 이 저장소가 아니면 알리지 않는다.
 // 한 번 알림 기록: <머신 폴더>/board-auto-notified.json(형식은 board-auto-notified.schema.ts). 파일 옆 잠금 안에서 읽고, 보내고, 쓴다.
 // 전송 실패는 sendNotice 가 NOTICE-FAIL 로 남기고, 그 항목만 적지 않아 다음 틱에 다시 보낸다.

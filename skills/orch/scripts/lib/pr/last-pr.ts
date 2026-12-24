@@ -278,7 +278,13 @@ export function dispatchEnded(dispatch: string): boolean {
   return dispatchFinished(status)
 }
 
-// 작업 중 worker 가 있는지. skip 은 마무리가 종료를 확인한 줄처럼 이미 끝난 것을 아는 줄이다.
+// 항목 닫기를 붙잡는 worker 줄인지. 구현과 후속만이고 리뷰와 검증은 붙잡지 않는다(docs/features/board/board-item-workers/spec.md 의 DECISION15).
+// 보드 저장소의 leftWork(modules/work-board/ops.ts)도 같은 역할만 센다
+export function holdsClose(row: { role: string }): boolean {
+  return row.role === "impl" || row.role === "follow"
+}
+
+// 작업 중 worker 가 있는지. 역할은 보지 않으므로 닫기를 정하는 쪽이 holdsClose 로 거른 줄을 준다. skip 은 마무리가 종료를 확인한 줄처럼 이미 끝난 것을 아는 줄이다.
 // 보드가 working 이라고 한 줄 가운데 dispatch id 가 있는 것은 Orca 로 실제 상태를 확인한다. id 가 없으면 확인할 수 없어 작업 중이다
 export function hasActiveWorker<T extends { status: string; dispatch?: string | null }>(rows: readonly T[], skip: (row: T) => boolean = () => false): boolean {
   return rows.some((row) => {

@@ -6,7 +6,7 @@ import Module from "node:module"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { test } from "node:test"
-import { branchRefs, judgeLastPr, readSpecFiles, specDeclaresFollowUp, taskNumberOf } from "./last-pr.ts"
+import { branchRefs, holdsClose, judgeLastPr, readSpecFiles, specDeclaresFollowUp, taskNumberOf } from "./last-pr.ts"
 import type { LastPrRules, LastPrVerdict, MergedPr } from "./last-pr.ts"
 import { withRun } from "../proc.ts"
 import type { RunOptions, RunResult } from "../proc.ts"
@@ -278,4 +278,11 @@ test("포크 PR 만 있던 브랜치에 지시서의 PR 이 머지되면 한 시
   assert.equal(await at(start), false)
   merged = [{ number: 13, isCrossRepository: false }, ...merged]
   assert.equal(await at(start + 3_600_000), true)
+})
+
+test("항목 닫기는 구현과 후속 worker 만 붙잡고 리뷰와 검증은 붙잡지 않는다", () => {
+  assert.deepEqual(
+    ["impl", "follow", "review", "verify"].filter((role) => holdsClose({ role })),
+    ["impl", "follow"],
+  )
 })
