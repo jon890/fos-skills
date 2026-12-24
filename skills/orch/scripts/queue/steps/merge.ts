@@ -19,7 +19,8 @@ import { oneLine, short } from "../../lib/output.ts"
 import { makeParent, pathOf } from "../../lib/paths.ts"
 import { NO_LIMIT_MS, RunDeadline, runInherit, stopping, withRunDeadline } from "../../lib/proc.ts"
 import { TURN_PHASES } from "../../lib/queue/queue-turn.ts"
-import { queueChecks, sortedCheckNames } from "./checks.ts"
+import { sortedCheckNames } from "./checks.ts"
+import type { Judged } from "./checks.ts"
 import { askReadiness, baseChanged, gateReasons, holdWith, loadPr, refuseMergeHold } from "./gate.ts"
 import { LIMIT_WAITS, LimitStop, LimitWaits } from "./limit.ts"
 import type { GateReason, GhPr, Pr, StepContext } from "./model.ts"
@@ -29,6 +30,8 @@ import { ownsQueueLock } from "../../lib/queue/queue-lock.ts"
 import { docsOnly, overlapFiles, overlapsDeferred } from "./overlap.ts"
 import { eventContext, field, gatePr, githubBaseMerge, prEnv, prInput, turn } from "./pr.ts"
 import type { GatePr } from "./pr.ts"
+import { restBasedOn } from "./rest.ts"
+import type { Seen } from "./rest.ts"
 import { DEFAULT_MAX_WAIT, waitReview } from "./review.ts"
 import { chomp, failed, git, log, nap, out, refuseWhenStopping, stop } from "./runtime.ts"
 import { bringUpToDate, mergeForHook, remoteBase } from "./update.ts"
@@ -434,8 +437,9 @@ async function readyOnce(stepContext: StepContext, state: StepState, prCommand: 
   const p = state.p
   const n = p.n
   for (;;) {
+    let checks: Judged
     try {
-      await bringUpToDate(stepContext, state)
+      checks = await bringUpToDate(stepContext, state)
     } catch (e) {
       // 체크를 넘지 못해도 스레드, 충돌, 통합 테스트 기록에 걸리는지 함께 보고 이유를 한 번에 낸다
       if (e instanceof CheckStop) {
@@ -445,13 +449,18 @@ async function readyOnce(stepContext: StepContext, state: StepState, prCommand: 
       throw e
     }
 
-    const checks = await queueChecks(stepContext, state)
+    // 방금 기다리며 읽은 체크로 이어서 판정한다. 머지 직전(아래 fresh)에는 새로 읽는다
+    let seen: Seen | undefined = checks ? { rollup: checks.rollup } : undefined
     // 한도로 실패한 리뷰 체크는 아래 알림 줄(자동 리뷰 한도, 코디네이터 리뷰로 대신)로 남는다
     const allowed = (checks?.allowedFailed ?? []).filter((name) => !checks?.quota.includes(name))
     for (const name of sortedCheckNames(allowed).flatMap((name) => name.split("\n"))) {
       if (name) out(`경고: ${n} 실패를 허용한 체크 ${name}`)
     }
-    const gate = await waitForReview(stepContext, state, () => askReadiness(stepContext, state, { requireQuotaConfirmation: true }))
+    const gate = await waitForReview(stepContext, state, () => {
+      const given = seen
+      seen = undefined
+      return askReadiness(stepContext, state, { requireQuotaConfirmation: true }, given)
+    })
     log(`${n} ${gate.summary}`)
     reportCapExceeded(gate.notes)
     if (gate.reasons.length > 0) holdWith(state, gate.reasons)
@@ -586,6 +595,8 @@ export async function afterMerge(stepContext: StepContext, state: StepState, bra
 
 // 머지한 브랜치를 base 로 둔 열린 PR. 조회하지 못하면 null
 export function basedOn(stepContext: StepContext, state: StepState): GhPr[] | null {
+  const rest = restBasedOn(state, state.p.branch)
+  if (rest) return rest
   const found = github().pulls.list({ state: "open", base: state.p.branch, fields: "number,author,url" }, { cache: false })
   return found.ok && Array.isArray(found.value) ? (found.value as GhPr[]) : null
 }

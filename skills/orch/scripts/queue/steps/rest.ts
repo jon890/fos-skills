@@ -1,0 +1,323 @@
+// PR 하나의 값과 체크를 REST 로 한 번에 읽는다. GraphQL 한도는 루프와 worker 가 함께 써 먼저 바닥나므로,
+// REST 로 읽을 수 있는 값은 REST 로 읽고 GraphQL 은 REST 에 없는 값(리뷰 스레드 해결 여부, 봇 리뷰 기록)과 쓰기(머지, base 옮기기)에 남긴다.
+//
+// 여기 함수가 null 이면 REST 로 읽지 못한 것이다(저장소를 정하지 못함, 조회 실패, 쪽을 다 읽지 못함, REST 한도).
+// 부르는 쪽은 예전처럼 GraphQL 로 다시 읽는다. null 을 통과나 빈 값으로 읽지 않는다.
+// 이름과 값은 여기서 gh pr view 의 것으로 맞춘다. 판정하는 코드는 어디서 읽었는지 모른다.
+
+import { actionsIds } from "../../core/checks.ts"
+import { isObject } from "../../core/json.ts"
+import type { CheckSnapshot } from "../../lib/github/gh.ts"
+import { apiHostname, GhRateLimit, readHeadRuns, remoteHost } from "../../lib/github/gh.ts"
+import type { CallRead } from "../../lib/github/types.ts"
+import { github } from "../../lib/github/port.ts"
+import type { ReadOptions } from "../../lib/pr/merge-readiness.ts"
+import { GITHUB_PR_FILES_MAX } from "../../lib/pr/pr-files.ts"
+import { pullRequestFiles } from "../../lib/pr/reservations.ts"
+import type { GhPr, StepState } from "./model.ts"
+import { git } from "./runtime.ts"
+
+type Json = Record<string, unknown>
+
+// 한 쪽의 행 수(GitHub 의 최대)와 읽을 쪽 수의 상한. 상한을 넘으면 다 읽지 못한 것이다
+const PER_PAGE = 100
+const MAX_PAGES = 30
+// 공유 캐시에 두는 초. 체크 롤업의 공유 캐시(lib/github/gh-port.ts 의 rollupTtl)와 같다. 모두 끝난 체크만 길게 둔다
+const TTL_PENDING = 60
+const TTL_DONE = 300
+// gh 가 아직 없는 시각 자리에 내는 값
+const NO_TIME = "0001-01-01T00:00:00Z"
+
+const str = (value: unknown): string => (typeof value === "string" ? value : "")
+
+// `gh pr view <번호>` 가 고를 저장소. gh 는 GH_REPO, gh repo set-default 로 고른 원격, upstream, github, origin 차례로 고른다.
+// origin 이 아닐 수 있으면 같은 번호의 다른 PR 을 읽지 않게 null 이다
+function findRepo(): { host: string; slug: string } | null {
+  if (process.env.GH_REPO) return null
+  const origin = git("remote", "get-url", "origin")
+  const url = origin.code === 0 ? origin.stdout.trim() : ""
+  const host = remoteHost(url)
+  const slug = /[/:]([^/:]+\/[^/:]+?)(?:\.git)?\/?$/.exec(url)?.[1]
+  if (!host || !slug) return null
+  const chosen = git("config", "--get-regexp", "^remote\\..*\\.gh-resolved$").stdout.trim()
+  if (chosen ? chosen !== "remote.origin.gh-resolved base" : /^(?:upstream|github)$/m.test(git("remote").stdout)) return null
+  const api = apiHostname(host)
+  return process.env.GH_HOST && process.env.GH_HOST !== api ? null : { host: api, slug }
+}
+
+export function restRepo(state: StepState): { host: string; slug: string } | null {
+  if (state.restRepo === undefined) state.restRepo = findRepo()
+  return state.restRepo
+}
+
+function get(state: StepState, path: string, read: CallRead): unknown {
+  const repo = restRepo(state)
+  if (!repo) return null
+  try {
+    const got = github().repos.rest(repo.host, `repos/${repo.slug}/${path}`, { cwd: state.o.repo, ...read }, false)
+    return got.ok ? got.value : null
+  } catch (error) {
+    // REST 한도면 GraphQL 로 읽는다. 둘 다 걸리면 GraphQL 쪽의 한도로 기다린다
+    if (error instanceof GhRateLimit) return null
+    throw error
+  }
+}
+
+// PR 하나의 값. 이름은 gh pr view --json 의 필드와 같다. reviewComments 는 코드 줄 댓글 수, commitCount 는 커밋 수다
+export type RestPr = {
+  state: string
+  headRefOid: string
+  headRefName: string
+  baseRefName: string
+  isCrossRepository: boolean
+  url: string
+  title: string
+  author: { login: string; is_bot: boolean } | null
+  isDraft: boolean
+  mergeable: string
+  mergeStateStatus: string
+  mergeCommit: { oid: string } | null
+  body: string
+  labels: unknown[]
+  createdAt: string
+  reviewComments: number | null
+  commitCount: number | null
+}
+
+// gh 는 GitHub App 작성자를 `app/<이름>` 으로 낸다
+function authorOf(user: unknown): RestPr["author"] {
+  if (!isObject(user) || !str(user.login)) return null
+  const bot = user.type === "Bot"
+  return { login: bot ? `app/${str(user.login).replace(/\[bot\]$/, "")}` : str(user.login), is_bot: bot }
+}
+
+// 계산이 끝나지 않았으면 mergeable 이 null 이거나 mergeable_state 가 unknown 이다. 둘 중 하나라도 그러면 UNKNOWN 으로 두고 다시 읽게 한다
+function mergeableOf(value: unknown, mergeState: string): string {
+  if (value === false || mergeState === "dirty") return "CONFLICTING"
+  return value === true && mergeState !== "" && mergeState !== "unknown" ? "MERGEABLE" : "UNKNOWN"
+}
+
+function parsePr(data: unknown, n: string): RestPr | null {
+  if (!isObject(data) || !isObject(data.head) || !isObject(data.base)) return null
+  const { head, base } = data
+  if (String(data.number) !== n || !["open", "closed"].includes(str(data.state)) || typeof data.draft !== "boolean" || typeof data.merged !== "boolean") return null
+  if (![head.sha, head.ref, base.ref, data.html_url].every((value) => str(value))) return null
+  const headRepo = isObject(head.repo) ? str(head.repo.full_name) : ""
+  const baseRepo = isObject(base.repo) ? str(base.repo.full_name) : ""
+  if (!baseRepo) return null
+  const mergeState = str(data.mergeable_state)
+  return {
+    state: data.merged ? "MERGED" : str(data.state).toUpperCase(),
+    headRefOid: str(head.sha),
+    headRefName: str(head.ref),
+    baseRefName: str(base.ref),
+    isCrossRepository: headRepo !== baseRepo,
+    url: str(data.html_url),
+    title: str(data.title),
+    author: authorOf(data.user),
+    isDraft: data.draft,
+    mergeable: mergeableOf(data.mergeable, mergeState),
+    mergeStateStatus: (mergeState || "unknown").toUpperCase(),
+    mergeCommit: data.merged && str(data.merge_commit_sha) ? { oid: str(data.merge_commit_sha) } : null,
+    body: str(data.body),
+    labels: Array.isArray(data.labels) ? data.labels : [],
+    createdAt: str(data.created_at),
+    reviewComments: typeof data.review_comments === "number" ? data.review_comments : null,
+    commitCount: typeof data.commits === "number" ? data.commits : null,
+  }
+}
+
+// PR 의 지금 값. 공유 캐시는 쓰지 않는다
+export function restPr(state: StepState, n: string): RestPr | null {
+  return parsePr(get(state, `pulls/${n}`, { cache: false }), n)
+}
+
+const FIELDS = new Set("state headRefOid headRefName baseRefName isCrossRepository url title author isDraft mergeable mergeStateStatus mergeCommit body labels createdAt".split(" "))
+
+// 쉼표로 이은 gh 필드를 REST 응답 하나에서 골라 낸다. REST 로 읽지 못하는 필드가 들었으면 null 이다
+export function restFields(state: StepState, n: string, fields: string): Json | null {
+  const names = fields.split(",")
+  if (!names.every((name) => FIELDS.has(name))) return null
+  const pr = restPr(state, n) as Json | null
+  return pr && Object.fromEntries(names.map((name) => [name, pr[name]]))
+}
+
+// 총수(total_count)만큼 쪽을 이어 읽는다. 다 읽지 못했으면 null 이다. 읽는 사이 행이 밀려 빠진 것도 총수로 알아챈다
+function pages(state: StepState, path: string, list: string, read: CallRead, name: string): Json[] | null {
+  const rows = new Map<unknown, Json>()
+  for (let page = 1; page <= MAX_PAGES; page++) {
+    const cacheKey = read.cache === false ? undefined : JSON.stringify([name, page])
+    const body = get(state, `${path}?per_page=${PER_PAGE}${page > 1 ? `&page=${page}` : ""}`, { ...read, ...(cacheKey ? { cacheKey } : {}) })
+    if (!isObject(body) || !Array.isArray(body[list]) || !body[list].every(isObject) || typeof body.total_count !== "number") return null
+    const found = body[list] as Json[]
+    for (const [i, row] of found.entries()) rows.set(row.id ?? `${page}:${i}`, row)
+    if (rows.size >= body.total_count) return [...rows.values()]
+    if (found.length < PER_PAGE) return null
+  }
+  return null
+}
+
+const at = (value: unknown): string => str(value) || NO_TIME
+
+function checkRunRow(run: Json): Json {
+  return {
+    __typename: "CheckRun",
+    name: str(run.name),
+    status: str(run.status).toUpperCase(),
+    conclusion: str(run.conclusion).toUpperCase(),
+    detailsUrl: str(run.details_url) || str(run.html_url),
+    startedAt: at(run.started_at),
+    completedAt: at(run.completed_at),
+  }
+}
+
+function statusRow(status: Json): Json {
+  return { __typename: "StatusContext", context: str(status.context), state: str(status.state).toUpperCase(), targetUrl: str(status.target_url), startedAt: at(status.created_at) }
+}
+
+// 이름이 같은 Actions 체크가 여럿이면 어느 워크플로의 것인지 실행 목록에서 찾아 붙인다. 판정은 같은 워크플로의 더 새 실행만 옛 실행을 대신하게 한다
+// (core/checks.ts 의 currentChecks). REST 의 체크 실행에는 워크플로가 없다. 찾지 못하면 붙이지 않고, 옛 실행의 실패도 그대로 센다
+function withWorkflows(state: StepState, rows: Json[], head: string, fresh: boolean): Json[] {
+  const names = rows.map((row) => row.name)
+  const twice = rows.filter((row) => actionsIds(str(row.detailsUrl)) && names.indexOf(row.name) !== names.lastIndexOf(row.name))
+  const repo = restRepo(state)
+  const runs = twice.length > 0 && repo ? readHeadRuns(state.o.repo, repo.host, repo.slug, head, fresh) : null
+  if (!runs) return rows
+  return rows.map((row) => {
+    const id = twice.includes(row) ? actionsIds(str(row.detailsUrl))?.run : undefined
+    const workflow = runs.find((run) => run.id === id)?.workflowId
+    return workflow === undefined ? row : { ...row, workflowName: `workflow:${workflow}` }
+  })
+}
+
+// 끝난 체크만 길게 공유한다. 필수 체크가 이 쪽에 없으면 아직 나타나지 않은 것일 수 있어 짧게 둔다
+function runsTtl(stdout: string, required: readonly string[]): number {
+  try {
+    const body = JSON.parse(stdout) as { total_count?: number; check_runs: Json[] }
+    const names = body.check_runs.map((run) => run.name)
+    const done = names.length > 0 && body.total_count === names.length && body.check_runs.every((run) => run.status === "completed")
+    return done && required.every((name) => names.includes(name)) ? TTL_DONE : TTL_PENDING
+  } catch {
+    return 0
+  }
+}
+
+function headTtl(stdout: string, head: string): number {
+  try {
+    return (JSON.parse(stdout) as { head: { sha: string } }).head.sha === head ? TTL_PENDING : 0
+  } catch {
+    return 0
+  }
+}
+
+// head 의 체크 실행과 커밋 상태 전부를 gh 의 체크 롤업 꼴로 읽고, 그 뒤에 읽은 PR 의 HEAD 를 붙인다.
+// fresh 가 아니면 같은 저장소의 다른 큐와 머지 전 검사(gate --wait)가 읽은 결과를 나눠 쓴다. 두 시간은 체크 롤업의 공유 캐시와 같다.
+// headNow 를 주면 그것으로 HEAD 를 읽는다. 같은 판정에서 PR 을 이미 읽었거나 곧 읽을 때 조회를 합친다
+export function restRollup(state: StepState, n: string, head: string, fresh: boolean, required: readonly string[], headNow?: () => string | null): CheckSnapshot | null {
+  if (!restRepo(state)) return null
+  const runs = pages(state, `commits/${head}/check-runs`, "check_runs", { refresh: fresh, ttlSeconds: (result) => runsTtl(result.stdout, required) }, `rest-check-runs:${head}:${required.join(",")}`)
+  if (!runs) return null
+  const statuses = pages(state, `commits/${head}/status`, "statuses", { refresh: fresh, ttlSeconds: () => TTL_PENDING }, `rest-statuses:${head}`)
+  if (!statuses) return null
+  const read: CallRead = { refresh: fresh, cacheKey: `rest-head:${n}:${head}`, ttlSeconds: (result) => headTtl(result.stdout, head) }
+  const now = headNow ? headNow() : (parsePr(get(state, `pulls/${n}`, read), n)?.headRefOid ?? null)
+  if (!now) return null
+  return { headRefOid: now, statusCheckRollup: [...withWorkflows(state, runs.map(checkRunRow), head, fresh), ...statuses.map(statusRow)] }
+}
+
+// 최근 커밋 count 개(옛 것부터). 마지막 커밋이 PR 의 HEAD 가 아니면 읽는 사이 바뀐 것이라 null 이다. GitHub 는 이 목록을 250개까지만 준다
+const COMMITS_MAX = 250
+function restCommits(state: StepState, n: string, pr: RestPr, count: number): { headRefOid: string; commits: { oid: string }[] } | null {
+  const total = pr.commitCount ?? 0
+  if (total < 1 || total > COMMITS_MAX) return null
+  const last = Math.ceil(total / PER_PAGE)
+  const first = Math.max(1, Math.ceil((total - count + 1) / PER_PAGE))
+  const oids: string[] = []
+  for (let page = first; page <= last; page++) {
+    const rows = get(state, `pulls/${n}/commits?per_page=${PER_PAGE}&page=${page}`, { cache: false })
+    if (!Array.isArray(rows)) return null
+    oids.push(...rows.map((row) => (isObject(row) ? str(row.sha) : "")))
+  }
+  return oids.at(-1) === pr.headRefOid && oids.every(Boolean) ? { headRefOid: pr.headRefOid, commits: oids.map((oid) => ({ oid })) } : null
+}
+
+// 부르는 쪽이 방금 읽은 값. 체크 롤업은 캐시를 건너뛰는 조회(refresh)에는 쓰지 않는다
+export type Seen = { pr?: RestPr; rollup?: CheckSnapshot }
+
+// 판정 한 번에 쓸 값. PR 은 처음 필요할 때 한 번 읽어 여러 칸이 나눠 쓰고, 모든 값에 읽은 HEAD 를 붙인다.
+// 판정하는 HEAD 와 다르면 core 가 head 이유를 내고 부르는 쪽은 이 값을 버린 뒤 다시 읽는다.
+// 읽지 못한 칸은 undefined 나 null 이고 lib/pr/merge-readiness.ts 가 GraphQL 로 읽는다. countsThreads 는 스레드 명령이 기본값인가다
+export function restReads(state: StepState, wait: (seconds: number) => Promise<void>, countsThreads: boolean, seen: Seen = {}): Pick<ReadOptions, "known" | "rest"> {
+  if (!restRepo(state)) return {}
+  const { n, ph } = state.p
+  let pr: RestPr | null | undefined = seen.pr
+  let rollup: CheckSnapshot | null = null
+  const current = () => (pr === undefined ? (pr = restPr(state, n)) : pr)
+  const again = () => (pr = restPr(state, n))
+  const fact = <T>(pick: (pr: RestPr) => T | undefined) => {
+    const found = current()
+    const value = found ? pick(found) : undefined
+    return found && value !== undefined ? { ok: true as const, value, head: found.headRefOid } : undefined
+  }
+  return {
+    known: {
+      labels: () => fact((one) => one.labels.flatMap((label) => (isObject(label) && typeof label.name === "string" ? [label.name] : []))),
+      // 코드 줄 댓글이 하나도 없으면 리뷰 스레드도 없다. 하나라도 있으면 해결 여부가 REST 에 없어 GraphQL 로 센다
+      threads: () => fact((one) => (countsThreads && one.reviewComments === 0 ? "0" : undefined)),
+      // 계산 중이면 20초 간격으로 네 번까지 다시 읽는다. 그래도 모르면 UNKNOWN 이고 판정이 막는다
+      mergeable: async () => {
+        for (let i = 0; i < 4 && current()?.mergeable === "UNKNOWN"; i++) {
+          await wait(20)
+          again()
+        }
+        return fact((one) => one.mergeable)
+      },
+      author: () => fact((one) => (one.author ? { login: one.author.login, bot: one.author.is_bot } : undefined)),
+      body: () => fact((one) => one.body),
+    },
+    rest: {
+      rollup: (refresh, required) => {
+        if (refresh && rollup) return rollup
+        if (!refresh && seen.rollup?.headRefOid === ph) return seen.rollup
+        const got = restRollup(state, n, ph, refresh, required, () => current()?.headRefOid ?? null)
+        if (refresh) rollup = got
+        return got
+      },
+      headNow: () => again()?.headRefOid ?? null,
+      createdAt: () => current()?.createdAt || null,
+      commits: (count) => {
+        const found = current()
+        return found && restCommits(state, n, found, count)
+      },
+    },
+  }
+}
+
+// PR 이 바꾼 파일 전부. 다 읽지 못했거나 GitHub 가 자르는 개수에 닿았으면 null 이다
+export function restFiles(state: StepState, n: string): ReturnType<typeof pullRequestFiles> | null {
+  const repo = restRepo(state)
+  if (!repo) return null
+  try {
+    const got = github().pulls.files(repo, Number(n), "all", { cwd: state.o.repo })
+    return got.ok && Array.isArray(got.value) && got.value.length > 0 && got.value.length < GITHUB_PR_FILES_MAX ? pullRequestFiles(got.value) : null
+  } catch (error) {
+    if (error instanceof GhRateLimit) return null
+    throw error
+  }
+}
+
+// 이 브랜치를 base 로 둔 열린 PR. 다른 base 의 PR 이 섞여 오면 거르지 못한 응답이라 null 이다. 브랜치를 지워도 되는지 정하는 값이다
+export function restBasedOn(state: StepState, branch: string): GhPr[] | null {
+  const found: GhPr[] = []
+  for (let page = 1; page <= MAX_PAGES; page++) {
+    const rows = get(state, `pulls?state=open&base=${encodeURIComponent(branch)}&per_page=${PER_PAGE}&page=${page}`, { cache: false })
+    if (!Array.isArray(rows)) return null
+    for (const row of rows) {
+      if (!isObject(row) || !isObject(row.base) || row.base.ref !== branch || typeof row.number !== "number" || !str(row.html_url)) return null
+      const author = authorOf(row.user)
+      found.push({ number: row.number, author: author && { login: author.login }, url: str(row.html_url) })
+    }
+    if (rows.length < PER_PAGE) return found
+  }
+  return null
+}

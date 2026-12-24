@@ -32,6 +32,7 @@ import { loadConfig } from "../config.ts"
 import { readIssues } from "../board/issues.ts"
 import { acceptsVerifiedCommit } from "./feature-evidence.ts"
 import { apiTarget, checkSnapshot, ghRepoVisibility, readHeadRuns } from "../github/gh.ts"
+import type { CheckSnapshot } from "../github/gh.ts"
 import { github, renderShape } from "../github/port.ts"
 import type { PrTextKind } from "../github/port.ts"
 import { callerGitSshEnv, git as repoGit, mainCheckout } from "../git.ts"
@@ -63,10 +64,22 @@ export function defaultThreadsCmd(dir: string): string {
 // 판단 대상. repo 는 저장소 폴더, head 는 부르는 쪽이 고정한 HEAD 다. cross 는 다른 저장소에서 온 PR 인지다(통합 테스트 기록의 커밋 받기)
 export type PrTarget = { repo: string; number: number; head: string; base: string; branch: string; host: string; slug: string; draft: boolean; cross?: boolean }
 
-type Known = { [K in FactName]?: Fact<Facts[K]> | (() => Fact<Facts[K]> | Promise<Fact<Facts[K]>>) }
+type Known = { [K in FactName]?: Fact<Facts[K]> | (() => Fact<Facts[K]> | undefined | Promise<Fact<Facts[K]> | undefined>) }
+// REST 로 읽는 함수. null 은 읽지 못한 것이고 그때는 gh pr view(GraphQL)로 읽는다
+type RestReads = {
+  // 지금 HEAD 의 체크 롤업. refresh 면 공유 캐시를 건너뛴다
+  rollup(refresh: boolean, required: readonly string[]): CheckSnapshot | null
+  // 부른 시점의 PR HEAD. 바뀐 파일 목록에는 HEAD 가 없어, 목록을 읽은 뒤의 HEAD 를 붙이는 데 쓴다
+  headNow(): string | null
+  createdAt(): string | null
+  // PR 의 최근 커밋(옛 것부터 count 개 이상)과 그때의 HEAD
+  commits(count: number): { headRefOid: string; commits: { oid: string }[] } | null
+}
 export type ReadOptions = {
-  // 이미 읽은 값이나 그 값을 읽는 함수. 함수는 core 가 그 값을 달라고 할 때만 불린다
+  // 이미 읽은 값이나 그 값을 읽는 함수. 함수는 core 가 그 값을 달라고 할 때만 불리고, undefined 를 돌려주면 여기의 방법으로 읽는다
   known?: Known
+  // 머지 큐와 머지 전 검사가 준다(queue/steps/rest.ts)
+  rest?: RestReads
   // gh 조회의 cwd. 머지 큐는 --repo 값을 그대로 넘긴다. 없으면 target.repo 다
   ghRepo?: string
   gitCaller?: string
@@ -346,17 +359,21 @@ export function quotaStillActive(reset: string, recorded: string, now: number): 
   }
 }
 
+// 이전 상태를 찾아 거슬러 볼 커밋 수. HEAD 를 포함한다
+const INHERIT_COMMITS = 11
+
 // 현재 HEAD 에 리뷰 상태가 없을 때만 같은 PR 의 최근 커밋을 거슬러 본다. 체크마다 가장 가까운 상태만 근거로 쓴다.
 function inheritedReviewQuota(c: ReadContext): Fact<Facts["inheritedReviewQuota"]> {
   const { target } = c
   const cwd = c.read.ghRepo ?? target.repo
   const remaining = new Set(missingReviewChecks(c.snapshot.facts, c.policy))
-  const got = github().pulls.view(target.number, "commits,headRefOid", { cwd })
+  const byRest = c.read.rest?.commits(INHERIT_COMMITS)
+  const got = byRest ? { ok: true as const, value: byRest } : github().pulls.view(target.number, "commits,headRefOid", { cwd })
   const pr = got.ok ? (got.value as { commits?: unknown; headRefOid?: unknown } | null) : null
   if (typeof pr?.headRefOid !== "string" || !Array.isArray(pr.commits)) return fail("이전 커밋의 리뷰 상태 조회 실패")
   const head = pr.headRefOid
   if (head !== target.head) return { ok: true, value: [], head }
-  const commits = pr.commits.slice(-11).reverse()
+  const commits = pr.commits.slice(-INHERIT_COMMITS).reverse()
   if (commits[0]?.oid !== head) return fail("최근 PR 커밋에서 현재 HEAD 를 확인하지 못했다")
   const names: string[] = []
   for (const commit of commits.slice(1)) {
@@ -391,6 +408,12 @@ export function readReadinessBoard(repo: string): Fact<Facts["boardItems"]> {
 function repoRef(target: PrTarget): { host: string; slug: string } {
   const [o, r] = target.slug.split("/")
   return { host: target.host, slug: `${o ?? ""}/${r ?? ""}` }
+}
+
+// 지금 HEAD 의 체크 롤업. REST 로 읽는 함수가 있으면 먼저 쓴다
+function rollupOf(c: ReadContext, refresh: boolean): ReturnType<typeof checkSnapshot> {
+  const byRest = c.read.rest?.rollup(refresh, c.policy.required)
+  return byRest ? { ok: true, data: byRest } : checkSnapshot(c.read.ghRepo ?? c.target.repo, String(c.target.number), c.target.head, refresh, c.policy.required)
 }
 
 // PR 하나의 필드. 호출이 실패하면 retries 번까지 다시 부르고, 그래도 실패하면 빈 문자열이다
@@ -475,7 +498,7 @@ const READERS: { [K in FactName]: (c: ReadContext) => Fact<Facts[K]> | Promise<F
   async checks(c) {
     const { target, read } = c
     for (let attempt = 1; ; attempt++) {
-      const got = checkSnapshot(read.ghRepo ?? target.repo, String(target.number), target.head, c.ask.fresh === true, c.policy.required)
+      const got = rollupOf(c, c.ask.fresh === true)
       if (got.ok) {
         const pr = got.data
         if (pr === null) return fail("체크 조회 실패")
@@ -485,7 +508,7 @@ const READERS: { [K in FactName]: (c: ReadContext) => Fact<Facts[K]> | Promise<F
         let runs = hasCancelled(rows) && head ? readHeadRuns(read.ghRepo ?? target.repo, target.host, target.slug, head, c.ask.fresh === true) : null
         // 체크 롤업이 실행 목록보다 앞서 끝난 새 실행의 체크가 없으면 한 번 다시 읽는다. 그래도 없으면 supersedeCancelled 가 진행 중으로 둔다
         if (runs && head && c.ask.fresh !== true && rollupMissesCompletedRun(rows, runs)) {
-          const again = checkSnapshot(read.ghRepo ?? target.repo, String(target.number), target.head, true, c.policy.required)
+          const again = rollupOf(c, true)
           if (again.ok && again.data) {
             const freshHead = again.data.headRefOid || head
             runs = readHeadRuns(read.ghRepo ?? target.repo, target.host, target.slug, freshHead, true) ?? (freshHead === head ? runs : [])
@@ -515,6 +538,8 @@ const READERS: { [K in FactName]: (c: ReadContext) => Fact<Facts[K]> | Promise<F
     return { ok: true, value: m }
   },
   reviewRollup(c) {
+    const byRest = c.read.rest?.rollup(true, c.policy.required)
+    if (byRest) return { ok: true, value: byRest.statusCheckRollup, head: byRest.headRefOid }
     const got = github().pulls.view(c.target.number, "statusCheckRollup,headRefOid", { cwd: c.read.ghRepo ?? c.target.repo })
     if (!got.ok || !got.value) return fail("리뷰 판정 조회 실패")
     return { ok: true, value: got.value.statusCheckRollup, head: typeof got.value.headRefOid === "string" ? got.value.headRefOid : "" }
@@ -655,6 +680,12 @@ const READERS: { [K in FactName]: (c: ReadContext) => Fact<Facts[K]> | Promise<F
   files(c) {
     if (c.files && c.files.length >= GITHUB_PR_FILES_MAX) return { ok: true, value: addedPaths(pullRequestFiles(c.files)), head: c.target.head }
     if (c.filesCapped) return fail(MIGRATION_FILES_ERROR)
+    if (c.read.rest) {
+      const files = changedFiles(c)
+      if (c.filesCapped) return fail(MIGRATION_FILES_ERROR)
+      const now = files === null ? null : c.read.rest.headNow()
+      if (files !== null && now !== null) return { ok: true, value: addedPaths(pullRequestFiles(files)), head: now }
+    }
     const read = github().pulls.view(c.target.number, "files,headRefOid", { cwd: c.target.repo })
     if (!read.ok) return fail("마이그레이션 파일 조회 실패")
     const head = String(read.value?.headRefOid ?? "")
@@ -724,6 +755,8 @@ const READERS: { [K in FactName]: (c: ReadContext) => Fact<Facts[K]> | Promise<F
     } catch (error) {
       return fail(`이슈 기록을 읽지 못했다: ${oneLine((error as Error).message)}`)
     }
+    const byRest = c.read.rest?.createdAt()
+    if (byRest && Number.isFinite(Date.parse(byRest))) return { ok: true, value: { issue, linkedAt, prCreatedAt: byRest } }
     const got = github().pulls.view(c.target.number, "createdAt", { shape: ".createdAt", cwd: c.read.ghRepo ?? c.target.repo })
     const created = got.ok ? renderShape(".createdAt", got.value).trim() : ""
     if (!got.ok || !Number.isFinite(Date.parse(created))) return fail("PR 을 만든 시각을 읽지 못했다")
@@ -784,18 +817,19 @@ export function readinessPolicy(repo: string, read: ReadOptions): ReadinessPolic
 export async function ruleRequiredChecks(target: PrTarget, rules: readonly RequiredRule[], read: ReadOptions = {}): Promise<Fact<string[]>> {
   if (rules.length === 0) return { ok: true, value: [] }
   const c: ReadContext = { target, ask: { scope: "full" }, read, policy: readinessPolicy(target.repo, read), snapshot: { pr: { ...target }, facts: {} } }
-  const labels = rules.some((rule) => rule.label !== null) ? await READERS.labels(c) : null
+  const labels = rules.some((rule) => rule.label !== null) ? ((await readFact("labels", c)) as Fact<Facts["labels"]>) : null
   if (labels && !labels.ok) return labels
   const labelNames = labels?.ok ? labels.value : []
   const needFiles = rules.some((rule) => rule.paths !== null && (rule.label === null || labelNames.includes(rule.label)))
-  const files = needFiles ? await READERS.integrationFiles(c) : null
+  const files = needFiles ? ((await readFact("integrationFiles", c)) as Fact<Facts["integrationFiles"]>) : null
   if (files && !files.ok) return files
   return { ok: true, value: rulesRequire(rules, labels?.ok ? labels.value : null, files?.ok ? files.value : null), ...(labels?.ok && labels.head ? { head: labels.head } : {}) }
 }
 
 async function readFact(name: FactName, c: ReadContext): Promise<Fact<unknown>> {
-  const known = c.read.known?.[name] as Fact<unknown> | (() => Fact<unknown> | Promise<Fact<unknown>>) | undefined
-  if (known !== undefined) return typeof known === "function" ? await known() : known
+  const known = c.read.known?.[name] as Fact<unknown> | (() => Fact<unknown> | undefined | Promise<Fact<unknown> | undefined>) | undefined
+  const given = typeof known === "function" ? await known() : known
+  if (given !== undefined) return given
   const reader = READERS[name] as ((c: ReadContext) => Fact<unknown> | Promise<Fact<unknown>>) | undefined
   // 모르는 값을 통과로 읽지 않는다
   return reader ? await reader(c) : fail(`${name} 를 읽는 방법이 없다`)

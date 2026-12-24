@@ -5,62 +5,18 @@
   "states": {
     "state/gate-waits/f7fd3a2cdb19cd3fc35463c69f81ab9e7e146236f73740b104cb7b3dcb3fc7c4.json": "{\"head\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"waited\":{\"ci\":30,\"idle\":30,\"settle\":0,\"review\":0}}",
     "state/gh/generation": "00000000-0000-4000-8000-000000000004",
-    "state/gh/logs/2026-11-10.jsonl": "{\"time\":\"2026-11-10T00:00:00.000Z\",\"command\":\"pr view\",\"durationMs\":0,\"cacheHit\":false,\"caller\":\"golden-inproc\"}\n{\"time\":\"2026-11-10T00:00:00.000Z\",\"command\":\"pr view\",\"durationMs\":0,\"cacheHit\":false,\"caller\":\"golden-inproc\"}\n{\"time\":\"2026-11-10T00:00:00.000Z\",\"command\":\"pr view\",\"durationMs\":0,\"cacheHit\":false,\"caller\":\"golden-inproc\"}\n{\"time\":\"2026-11-10T00:00:00.000Z\",\"command\":\"pr view\",\"durationMs\":0,\"cacheHit\":false,\"caller\":\"golden-inproc\"}\n{\"time\":\"2026-11-10T00:00:00.000Z\",\"command\":\"api\",\"endpoint\":\"repos/*/*/rules/branches/*\",\"durationMs\":0,\"cacheHit\":false,\"caller\":\"golden-inproc\"}\n{\"time\":\"2026-11-10T00:00:00.000Z\",\"command\":\"api graphql\",\"durationMs\":0,\"cacheHit\":false,\"caller\":\"golden-inproc\"}\n{\"time\":\"2026-11-10T00:00:00.000Z\",\"command\":\"pr view\",\"durationMs\":0,\"cacheHit\":false,\"caller\":\"golden-inproc\"}\n{\"time\":\"2026-11-10T00:00:00.000Z\",\"command\":\"pr view\",\"durationMs\":0,\"cacheHit\":false,\"caller\":\"golden-inproc\"}\n{\"time\":\"2026-11-10T00:00:00.000Z\",\"command\":\"api\",\"endpoint\":\"repos/*/*/actions/runs\",\"durationMs\":0,\"cacheHit\":false,\"caller\":\"golden-inproc\"}\n{\"time\":\"2026-11-10T00:00:00.000Z\",\"command\":\"pr view\",\"durationMs\":0,\"cacheHit\":false,\"caller\":\"golden-inproc\"}\n{\"time\":\"2026-11-10T00:00:00.000Z\",\"command\":\"pr view\",\"durationMs\":0,\"cacheHit\":false,\"caller\":\"golden-inproc\"}\n{\"time\":\"2026-11-10T00:00:00.000Z\",\"command\":\"api\",\"endpoint\":\"repos/*/*/actions/runs\",\"durationMs\":0,\"cacheHit\":false,\"caller\":\"golden-inproc\"}\n{\"time\":\"2026-11-10T00:00:00.000Z\",\"command\":\"pr view\",\"durationMs\":0,\"cacheHit\":false,\"caller\":\"golden-inproc\"}\n{\"time\":\"2026-11-10T00:00:00.000Z\",\"command\":\"api\",\"endpoint\":\"repos/*/*/actions/runs/*\",\"durationMs\":0,\"cacheHit\":false,\"caller\":\"golden-inproc\"}\n{\"time\":\"2026-11-10T00:00:00.000Z\",\"command\":\"api\",\"endpoint\":\"repos/*/*/actions/jobs/*\",\"durationMs\":0,\"cacheHit\":false,\"caller\":\"golden-inproc\"}\n{\"time\":\"2026-11-10T00:00:00.000Z\",\"command\":\"api\",\"endpoint\":\"repos/*/*/actions/runs/*/rerun-failed-jobs\",\"durationMs\":0,\"cacheHit\":false,\"caller\":\"golden-inproc\"}\n{\"time\":\"2026-11-10T00:00:00.000Z\",\"command\":\"pr view\",\"durationMs\":0,\"cacheHit\":false,\"caller\":\"golden-inproc\"}\n{\"time\":\"2026-11-10T00:00:00.000Z\",\"command\":\"api\",\"endpoint\":\"repos/*/*/actions/runs\",\"durationMs\":0,\"cacheHit\":false,\"caller\":\"golden-inproc\"}\n{\"time\":\"2026-11-10T00:00:00.000Z\",\"command\":\"pr view\",\"durationMs\":0,\"cacheHit\":false,\"caller\":\"golden-inproc\"}\n{\"time\":\"2026-11-10T00:00:00.000Z\",\"command\":\"pr view\",\"durationMs\":0,\"cacheHit\":false,\"caller\":\"golden-inproc\"}\n{\"time\":\"2026-11-10T00:00:00.000Z\",\"command\":\"api\",\"endpoint\":\"repos/*/*/actions/runs\",\"durationMs\":0,\"cacheHit\":false,\"caller\":\"golden-inproc\"}\n{\"time\":\"2026-11-10T00:00:00.000Z\",\"command\":\"pr view\",\"durationMs\":0,\"cacheHit\":false,\"caller\":\"golden-inproc\"}\n{\"time\":\"2026-11-10T00:00:00.000Z\",\"command\":\"pr view\",\"durationMs\":0,\"cacheHit\":false,\"caller\":\"golden-inproc\"}\n{\"time\":\"2026-11-10T00:00:00.000Z\",\"command\":\"api\",\"endpoint\":\"repos/*/*/actions/runs\",\"durationMs\":0,\"cacheHit\":false,\"caller\":\"golden-inproc\"}\n{\"time\":\"2026-11-10T00:00:00.000Z\",\"command\":\"pr view\",\"durationMs\":0,\"cacheHit\":false,\"caller\":\"golden-inproc\"}\n{\"time\":\"2026-11-10T00:00:00.000Z\",\"command\":\"pr view\",\"durationMs\":0,\"cacheHit\":false,\"caller\":\"golden-inproc\"}\n{\"time\":\"2026-11-10T00:00:00.000Z\",\"command\":\"api\",\"endpoint\":\"repos/*/*/actions/runs\",\"durationMs\":0,\"cacheHit\":false,\"caller\":\"golden-inproc\"}\n{\"time\":\"2026-11-10T00:00:00.000Z\",\"command\":\"pr view\",\"durationMs\":0,\"cacheHit\":false,\"caller\":\"golden-inproc\"}\n{\"time\":\"2026-11-10T00:00:00.000Z\",\"command\":\"api\",\"endpoint\":\"repos/*/*/actions/runs/*\",\"durationMs\":0,\"cacheHit\":false,\"caller\":\"golden-inproc\"}\n{\"time\":\"2026-11-10T00:00:00.000Z\",\"command\":\"api\",\"endpoint\":\"repos/*/*/actions/jobs/*\",\"durationMs\":0,\"cacheHit\":false,\"caller\":\"golden-inproc\"}\n{\"time\":\"2026-11-10T00:00:00.000Z\",\"command\":\"api\",\"endpoint\":\"repos/*/*/actions/runs/*/rerun-failed-jobs\",\"durationMs\":0,\"cacheHit\":false,\"caller\":\"golden-inproc\"}\n{\"time\":\"2026-11-10T00:00:00.000Z\",\"command\":\"pr view\",\"durationMs\":0,\"cacheHit\":false,\"caller\":\"golden-inproc\"}\n{\"time\":\"2026-11-10T00:00:00.000Z\",\"command\":\"api\",\"endpoint\":\"repos/*/*/actions/runs\",\"durationMs\":0,\"cacheHit\":false,\"caller\":\"golden-inproc\"}\n{\"time\":\"2026-11-10T00:00:00.000Z\",\"command\":\"pr view\",\"durationMs\":0,\"cacheHit\":false,\"caller\":\"golden-inproc\"}\n{\"time\":\"2026-11-10T00:00:00.000Z\",\"command\":\"pr view\",\"durationMs\":0,\"cacheHit\":false,\"caller\":\"golden-inproc\"}\n{\"time\":\"2026-11-10T00:00:00.000Z\",\"command\":\"api\",\"endpoint\":\"repos/*/*/actions/runs\",\"durationMs\":0,\"cacheHit\":false,\"caller\":\"golden-inproc\"}\n{\"time\":\"2026-11-10T00:00:00.000Z\",\"command\":\"pr view\",\"durationMs\":0,\"cacheHit\":false,\"caller\":\"golden-inproc\"}\n{\"time\":\"2026-11-10T00:00:00.000Z\",\"command\":\"pr view\",\"durationMs\":0,\"cacheHit\":false,\"caller\":\"golden-inproc\"}\n{\"time\":\"2026-11-10T00:00:00.000Z\",\"command\":\"pr view\",\"durationMs\":0,\"cacheHit\":false,\"caller\":\"golden-inproc\"}\n{\"time\":\"2026-11-10T00:00:00.000Z\",\"command\":\"pr view\",\"durationMs\":0,\"cacheHit\":false,\"caller\":\"golden-inproc\"}\n{\"time\":\"2026-11-10T00:00:00.000Z\",\"command\":\"api\",\"endpoint\":\"repos/*/*/pulls/*/files\",\"durationMs\":0,\"cacheHit\":false,\"caller\":\"golden-inproc\"}\n{\"time\":\"2026-11-10T00:00:00.000Z\",\"command\":\"pr view\",\"durationMs\":0,\"cacheHit\":false,\"caller\":\"golden-inproc\"}\n"
+    "state/gh/logs/2026-11-10.jsonl": "{\"time\":\"2026-11-10T00:00:00.000Z\",\"command\":\"api\",\"endpoint\":\"repos/*/*/pulls/*\",\"durationMs\":0,\"cacheHit\":false,\"caller\":\"golden-inproc\"}\n{\"time\":\"2026-11-10T00:00:00.000Z\",\"command\":\"api\",\"endpoint\":\"repos/*/*/rules/branches/*\",\"durationMs\":0,\"cacheHit\":false,\"caller\":\"golden-inproc\"}\n{\"time\":\"2026-11-10T00:00:00.000Z\",\"command\":\"api graphql\",\"durationMs\":0,\"cacheHit\":false,\"caller\":\"golden-inproc\"}\n{\"time\":\"2026-11-10T00:00:00.000Z\",\"command\":\"api\",\"endpoint\":\"repos/*/*/pulls/*\",\"durationMs\":0,\"cacheHit\":false,\"caller\":\"golden-inproc\"}\n{\"time\":\"2026-11-10T00:00:00.000Z\",\"command\":\"api\",\"endpoint\":\"repos/*/*/commits/*/check-runs\",\"durationMs\":0,\"cacheHit\":false,\"caller\":\"golden-inproc\"}\n{\"time\":\"2026-11-10T00:00:00.000Z\",\"command\":\"api\",\"endpoint\":\"repos/*/*/commits/*/status\",\"durationMs\":0,\"cacheHit\":false,\"caller\":\"golden-inproc\"}\n{\"time\":\"2026-11-10T00:00:00.000Z\",\"command\":\"api\",\"endpoint\":\"repos/*/*/pulls/*\",\"durationMs\":0,\"cacheHit\":false,\"caller\":\"golden-inproc\"}\n{\"time\":\"2026-11-10T00:00:00.000Z\",\"command\":\"api\",\"endpoint\":\"repos/*/*/actions/runs\",\"durationMs\":0,\"cacheHit\":false,\"caller\":\"golden-inproc\"}\n{\"time\":\"2026-11-10T00:00:00.000Z\",\"command\":\"api\",\"endpoint\":\"repos/*/*/commits/*/check-runs\",\"durationMs\":0,\"cacheHit\":false,\"caller\":\"golden-inproc\"}\n{\"time\":\"2026-11-10T00:00:00.000Z\",\"command\":\"api\",\"endpoint\":\"repos/*/*/commits/*/status\",\"durationMs\":0,\"cacheHit\":false,\"caller\":\"golden-inproc\"}\n{\"time\":\"2026-11-10T00:00:00.000Z\",\"command\":\"api\",\"endpoint\":\"repos/*/*/pulls/*\",\"durationMs\":0,\"cacheHit\":false,\"caller\":\"golden-inproc\"}\n{\"time\":\"2026-11-10T00:00:00.000Z\",\"command\":\"api\",\"endpoint\":\"repos/*/*/actions/runs\",\"durationMs\":0,\"cacheHit\":false,\"caller\":\"golden-inproc\"}\n{\"time\":\"2026-11-10T00:00:00.000Z\",\"command\":\"api\",\"endpoint\":\"repos/*/*/actions/runs/*\",\"durationMs\":0,\"cacheHit\":false,\"caller\":\"golden-inproc\"}\n{\"time\":\"2026-11-10T00:00:00.000Z\",\"command\":\"api\",\"endpoint\":\"repos/*/*/actions/jobs/*\",\"durationMs\":0,\"cacheHit\":false,\"caller\":\"golden-inproc\"}\n{\"time\":\"2026-11-10T00:00:00.000Z\",\"command\":\"api\",\"endpoint\":\"repos/*/*/actions/runs/*/rerun-failed-jobs\",\"durationMs\":0,\"cacheHit\":false,\"caller\":\"golden-inproc\"}\n{\"time\":\"2026-11-10T00:00:00.000Z\",\"command\":\"api\",\"endpoint\":\"repos/*/*/commits/*/check-runs\",\"durationMs\":0,\"cacheHit\":false,\"caller\":\"golden-inproc\"}\n{\"time\":\"2026-11-10T00:00:00.000Z\",\"command\":\"api\",\"endpoint\":\"repos/*/*/commits/*/status\",\"durationMs\":0,\"cacheHit\":false,\"caller\":\"golden-inproc\"}\n{\"time\":\"2026-11-10T00:00:00.000Z\",\"command\":\"api\",\"endpoint\":\"repos/*/*/pulls/*\",\"durationMs\":0,\"cacheHit\":false,\"caller\":\"golden-inproc\"}\n{\"time\":\"2026-11-10T00:00:00.000Z\",\"command\":\"api\",\"endpoint\":\"repos/*/*/actions/runs\",\"durationMs\":0,\"cacheHit\":false,\"caller\":\"golden-inproc\"}\n{\"time\":\"2026-11-10T00:00:00.000Z\",\"command\":\"api\",\"endpoint\":\"repos/*/*/commits/*/check-runs\",\"durationMs\":0,\"cacheHit\":false,\"caller\":\"golden-inproc\"}\n{\"time\":\"2026-11-10T00:00:00.000Z\",\"command\":\"api\",\"endpoint\":\"repos/*/*/commits/*/status\",\"durationMs\":0,\"cacheHit\":false,\"caller\":\"golden-inproc\"}\n{\"time\":\"2026-11-10T00:00:00.000Z\",\"command\":\"api\",\"endpoint\":\"repos/*/*/pulls/*\",\"durationMs\":0,\"cacheHit\":false,\"caller\":\"golden-inproc\"}\n{\"time\":\"2026-11-10T00:00:00.000Z\",\"command\":\"api\",\"endpoint\":\"repos/*/*/actions/runs\",\"durationMs\":0,\"cacheHit\":false,\"caller\":\"golden-inproc\"}\n{\"time\":\"2026-11-10T00:00:00.000Z\",\"command\":\"api\",\"endpoint\":\"repos/*/*/actions/runs/*\",\"durationMs\":0,\"cacheHit\":false,\"caller\":\"golden-inproc\"}\n{\"time\":\"2026-11-10T00:00:00.000Z\",\"command\":\"api\",\"endpoint\":\"repos/*/*/actions/jobs/*\",\"durationMs\":0,\"cacheHit\":false,\"caller\":\"golden-inproc\"}\n{\"time\":\"2026-11-10T00:00:00.000Z\",\"command\":\"api\",\"endpoint\":\"repos/*/*/actions/runs/*/rerun-failed-jobs\",\"durationMs\":0,\"cacheHit\":false,\"caller\":\"golden-inproc\"}\n{\"time\":\"2026-11-10T00:00:00.000Z\",\"command\":\"api\",\"endpoint\":\"repos/*/*/pulls/*\",\"durationMs\":0,\"cacheHit\":false,\"caller\":\"golden-inproc\"}\n{\"time\":\"2026-11-10T00:00:00.000Z\",\"command\":\"api\",\"endpoint\":\"repos/*/*/pulls/*/files\",\"durationMs\":0,\"cacheHit\":false,\"caller\":\"golden-inproc\"}\n{\"time\":\"2026-11-10T00:00:00.000Z\",\"command\":\"api\",\"endpoint\":\"repos/*/*/pulls/*\",\"durationMs\":0,\"cacheHit\":false,\"caller\":\"golden-inproc\"}\n"
   },
   "ghCalls": [
     {
       "args": [
-        "pr",
-        "view",
-        "1",
-        "--json",
-        "state,headRefOid,headRefName,baseRefName,mergeable,mergeCommit",
-        "--jq",
-        "."
+        "api",
+        "--hostname",
+        "github.example",
+        "repos/o/r/pulls/1"
       ],
       "opts": {
-        "cache": false
-      }
-    },
-    {
-      "args": [
-        "pr",
-        "view",
-        "1",
-        "--json",
-        "isCrossRepository",
-        "--jq",
-        ".isCrossRepository"
-      ],
-      "opts": {
-        "cache": false
-      }
-    },
-    {
-      "args": [
-        "pr",
-        "view",
-        "1",
-        "--json",
-        "url",
-        "--jq",
-        ".url"
-      ],
-      "opts": {
-        "cache": false
-      }
-    },
-    {
-      "args": [
-        "pr",
-        "view",
-        "1",
-        "--json",
-        "title,author,isDraft",
-        "--jq",
-        "{title, author: .author.login, isDraft} | tojson"
-      ],
-      "opts": {
+        "cwd": "<TMP>/repo",
         "cache": false
       }
     },
@@ -107,32 +63,55 @@
     },
     {
       "args": [
-        "pr",
-        "view",
-        "1",
-        "--json",
-        "state,headRefOid,headRefName,baseRefName,mergeable,mergeCommit",
-        "--jq",
-        "."
+        "api",
+        "--hostname",
+        "github.example",
+        "repos/o/r/pulls/1"
       ],
       "opts": {
+        "cwd": "<TMP>/repo",
         "cache": false
       }
     },
     {
       "args": [
-        "pr",
-        "view",
-        "1",
-        "--json",
-        "statusCheckRollup,headRefOid",
-        "--jq",
-        "."
+        "api",
+        "--hostname",
+        "github.example",
+        "repos/o/r/commits/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa/check-runs?per_page=100"
       ],
       "opts": {
         "cwd": "<TMP>/repo",
-        "cacheKey": "[\"checks\",\"1\",\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",[\"Tests\"]]",
         "refresh": false,
+        "ttlSeconds": "<fn>",
+        "cacheKey": "[\"rest-check-runs:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa:Tests\",1]"
+      }
+    },
+    {
+      "args": [
+        "api",
+        "--hostname",
+        "github.example",
+        "repos/o/r/commits/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa/status?per_page=100"
+      ],
+      "opts": {
+        "cwd": "<TMP>/repo",
+        "refresh": false,
+        "ttlSeconds": "<fn>",
+        "cacheKey": "[\"rest-statuses:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",1]"
+      }
+    },
+    {
+      "args": [
+        "api",
+        "--hostname",
+        "github.example",
+        "repos/o/r/pulls/1"
+      ],
+      "opts": {
+        "cwd": "<TMP>/repo",
+        "refresh": false,
+        "cacheKey": "rest-head:1:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
         "ttlSeconds": "<fn>"
       }
     },
@@ -152,35 +131,43 @@
     },
     {
       "args": [
-        "pr",
-        "view",
-        "1",
-        "--json",
-        "statusCheckRollup,headRefOid",
-        "--jq",
-        "."
+        "api",
+        "--hostname",
+        "github.example",
+        "repos/o/r/commits/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa/check-runs?per_page=100"
       ],
       "opts": {
         "cwd": "<TMP>/repo",
-        "cacheKey": "[\"checks\",\"1\",\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",[\"Tests\"]]",
-        "refresh": false,
-        "ttlSeconds": "<fn>"
+        "refresh": true,
+        "ttlSeconds": "<fn>",
+        "cacheKey": "[\"rest-check-runs:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa:Tests\",1]"
       }
     },
     {
       "args": [
-        "pr",
-        "view",
-        "1",
-        "--json",
-        "statusCheckRollup,headRefOid",
-        "--jq",
-        "."
+        "api",
+        "--hostname",
+        "github.example",
+        "repos/o/r/commits/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa/status?per_page=100"
       ],
       "opts": {
         "cwd": "<TMP>/repo",
-        "cacheKey": "[\"checks\",\"1\",\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",[\"Tests\"]]",
         "refresh": true,
+        "ttlSeconds": "<fn>",
+        "cacheKey": "[\"rest-statuses:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",1]"
+      }
+    },
+    {
+      "args": [
+        "api",
+        "--hostname",
+        "github.example",
+        "repos/o/r/pulls/1"
+      ],
+      "opts": {
+        "cwd": "<TMP>/repo",
+        "refresh": true,
+        "cacheKey": "rest-head:1:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
         "ttlSeconds": "<fn>"
       }
     },
@@ -196,23 +183,6 @@
         "cacheKey": "[\"head-runs\",\"github.example\",\"o/r\",\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\"]",
         "ttlSeconds": "<fn>",
         "refresh": true
-      }
-    },
-    {
-      "args": [
-        "pr",
-        "view",
-        "1",
-        "--json",
-        "statusCheckRollup,headRefOid",
-        "--jq",
-        "."
-      ],
-      "opts": {
-        "cwd": "<TMP>/repo",
-        "cacheKey": "[\"checks\",\"1\",\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",[\"Tests\"]]",
-        "refresh": false,
-        "ttlSeconds": "<fn>"
       }
     },
     {
@@ -255,114 +225,43 @@
     },
     {
       "args": [
-        "pr",
-        "view",
-        "1",
-        "--json",
-        "statusCheckRollup,headRefOid",
-        "--jq",
-        "."
-      ],
-      "opts": {
-        "cwd": "<TMP>/repo",
-        "cacheKey": "[\"checks\",\"1\",\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",[\"Tests\"]]",
-        "refresh": false,
-        "ttlSeconds": "<fn>"
-      }
-    },
-    {
-      "args": [
         "api",
         "--hostname",
         "github.example",
-        "repos/o/r/actions/runs?head_sha=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa&per_page=100"
+        "repos/o/r/commits/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa/check-runs?per_page=100"
       ],
       "opts": {
         "cwd": "<TMP>/repo",
-        "cacheKey": "[\"head-runs\",\"github.example\",\"o/r\",\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\"]",
-        "ttlSeconds": "<fn>",
-        "refresh": false
-      }
-    },
-    {
-      "args": [
-        "pr",
-        "view",
-        "1",
-        "--json",
-        "statusCheckRollup,headRefOid",
-        "--jq",
-        "."
-      ],
-      "opts": {
-        "cwd": "<TMP>/repo",
-        "cacheKey": "[\"checks\",\"1\",\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",[\"Tests\"]]",
-        "refresh": false,
-        "ttlSeconds": "<fn>"
-      }
-    },
-    {
-      "args": [
-        "pr",
-        "view",
-        "1",
-        "--json",
-        "statusCheckRollup,headRefOid",
-        "--jq",
-        "."
-      ],
-      "opts": {
-        "cwd": "<TMP>/repo",
-        "cacheKey": "[\"checks\",\"1\",\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",[\"Tests\"]]",
-        "refresh": false,
-        "ttlSeconds": "<fn>"
-      }
-    },
-    {
-      "args": [
-        "api",
-        "--hostname",
-        "github.example",
-        "repos/o/r/actions/runs?head_sha=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa&per_page=100"
-      ],
-      "opts": {
-        "cwd": "<TMP>/repo",
-        "cacheKey": "[\"head-runs\",\"github.example\",\"o/r\",\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\"]",
-        "ttlSeconds": "<fn>",
-        "refresh": false
-      }
-    },
-    {
-      "args": [
-        "pr",
-        "view",
-        "1",
-        "--json",
-        "statusCheckRollup,headRefOid",
-        "--jq",
-        "."
-      ],
-      "opts": {
-        "cwd": "<TMP>/repo",
-        "cacheKey": "[\"checks\",\"1\",\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",[\"Tests\"]]",
-        "refresh": false,
-        "ttlSeconds": "<fn>"
-      }
-    },
-    {
-      "args": [
-        "pr",
-        "view",
-        "1",
-        "--json",
-        "statusCheckRollup,headRefOid",
-        "--jq",
-        "."
-      ],
-      "opts": {
-        "cwd": "<TMP>/repo",
-        "cacheKey": "[\"checks\",\"1\",\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",[\"Tests\"]]",
         "refresh": true,
+        "ttlSeconds": "<fn>",
+        "cacheKey": "[\"rest-check-runs:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa:Tests\",1]"
+      }
+    },
+    {
+      "args": [
+        "api",
+        "--hostname",
+        "github.example",
+        "repos/o/r/commits/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa/status?per_page=100"
+      ],
+      "opts": {
+        "cwd": "<TMP>/repo",
+        "refresh": true,
+        "ttlSeconds": "<fn>",
+        "cacheKey": "[\"rest-statuses:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",1]"
+      }
+    },
+    {
+      "args": [
+        "api",
+        "--hostname",
+        "github.example",
+        "repos/o/r/pulls/1"
+      ],
+      "opts": {
+        "cwd": "<TMP>/repo",
+        "refresh": true,
+        "cacheKey": "rest-head:1:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
         "ttlSeconds": "<fn>"
       }
     },
@@ -382,35 +281,43 @@
     },
     {
       "args": [
-        "pr",
-        "view",
-        "1",
-        "--json",
-        "statusCheckRollup,headRefOid",
-        "--jq",
-        "."
+        "api",
+        "--hostname",
+        "github.example",
+        "repos/o/r/commits/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa/check-runs?per_page=100"
       ],
       "opts": {
         "cwd": "<TMP>/repo",
-        "cacheKey": "[\"checks\",\"1\",\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",[\"Tests\"]]",
-        "refresh": false,
-        "ttlSeconds": "<fn>"
+        "refresh": true,
+        "ttlSeconds": "<fn>",
+        "cacheKey": "[\"rest-check-runs:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa:Tests\",1]"
       }
     },
     {
       "args": [
-        "pr",
-        "view",
-        "1",
-        "--json",
-        "statusCheckRollup,headRefOid",
-        "--jq",
-        "."
+        "api",
+        "--hostname",
+        "github.example",
+        "repos/o/r/commits/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa/status?per_page=100"
       ],
       "opts": {
         "cwd": "<TMP>/repo",
-        "cacheKey": "[\"checks\",\"1\",\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",[\"Tests\"]]",
         "refresh": true,
+        "ttlSeconds": "<fn>",
+        "cacheKey": "[\"rest-statuses:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",1]"
+      }
+    },
+    {
+      "args": [
+        "api",
+        "--hostname",
+        "github.example",
+        "repos/o/r/pulls/1"
+      ],
+      "opts": {
+        "cwd": "<TMP>/repo",
+        "refresh": true,
+        "cacheKey": "rest-head:1:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
         "ttlSeconds": "<fn>"
       }
     },
@@ -426,23 +333,6 @@
         "cacheKey": "[\"head-runs\",\"github.example\",\"o/r\",\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\"]",
         "ttlSeconds": "<fn>",
         "refresh": true
-      }
-    },
-    {
-      "args": [
-        "pr",
-        "view",
-        "1",
-        "--json",
-        "statusCheckRollup,headRefOid",
-        "--jq",
-        "."
-      ],
-      "opts": {
-        "cwd": "<TMP>/repo",
-        "cacheKey": "[\"checks\",\"1\",\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",[\"Tests\"]]",
-        "refresh": false,
-        "ttlSeconds": "<fn>"
       }
     },
     {
@@ -485,137 +375,10 @@
     },
     {
       "args": [
-        "pr",
-        "view",
-        "1",
-        "--json",
-        "statusCheckRollup,headRefOid",
-        "--jq",
-        "."
-      ],
-      "opts": {
-        "cwd": "<TMP>/repo",
-        "cacheKey": "[\"checks\",\"1\",\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",[\"Tests\"]]",
-        "refresh": false,
-        "ttlSeconds": "<fn>"
-      }
-    },
-    {
-      "args": [
         "api",
         "--hostname",
         "github.example",
-        "repos/o/r/actions/runs?head_sha=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa&per_page=100"
-      ],
-      "opts": {
-        "cwd": "<TMP>/repo",
-        "cacheKey": "[\"head-runs\",\"github.example\",\"o/r\",\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\"]",
-        "ttlSeconds": "<fn>",
-        "refresh": false
-      }
-    },
-    {
-      "args": [
-        "pr",
-        "view",
-        "1",
-        "--json",
-        "statusCheckRollup,headRefOid",
-        "--jq",
-        "."
-      ],
-      "opts": {
-        "cwd": "<TMP>/repo",
-        "cacheKey": "[\"checks\",\"1\",\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",[\"Tests\"]]",
-        "refresh": false,
-        "ttlSeconds": "<fn>"
-      }
-    },
-    {
-      "args": [
-        "pr",
-        "view",
-        "1",
-        "--json",
-        "statusCheckRollup,headRefOid",
-        "--jq",
-        "."
-      ],
-      "opts": {
-        "cwd": "<TMP>/repo",
-        "cacheKey": "[\"checks\",\"1\",\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",[\"Tests\"]]",
-        "refresh": false,
-        "ttlSeconds": "<fn>"
-      }
-    },
-    {
-      "args": [
-        "api",
-        "--hostname",
-        "github.example",
-        "repos/o/r/actions/runs?head_sha=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa&per_page=100"
-      ],
-      "opts": {
-        "cwd": "<TMP>/repo",
-        "cacheKey": "[\"head-runs\",\"github.example\",\"o/r\",\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\"]",
-        "ttlSeconds": "<fn>",
-        "refresh": false
-      }
-    },
-    {
-      "args": [
-        "pr",
-        "view",
-        "1",
-        "--json",
-        "statusCheckRollup,headRefOid",
-        "--jq",
-        "."
-      ],
-      "opts": {
-        "cwd": "<TMP>/repo",
-        "cacheKey": "[\"checks\",\"1\",\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",[\"Tests\"]]",
-        "refresh": false,
-        "ttlSeconds": "<fn>"
-      }
-    },
-    {
-      "args": [
-        "pr",
-        "view",
-        "1",
-        "--json",
-        "state,headRefOid,headRefName,baseRefName,mergeable,mergeCommit",
-        "--jq",
-        "."
-      ],
-      "opts": {
-        "cache": false
-      }
-    },
-    {
-      "args": [
-        "pr",
-        "view",
-        "1",
-        "--json",
-        "mergeable",
-        "--jq",
-        ".mergeable"
-      ],
-      "opts": {
-        "cache": false
-      }
-    },
-    {
-      "args": [
-        "pr",
-        "view",
-        "1",
-        "--json",
-        "body,headRefOid",
-        "--jq",
-        "."
+        "repos/o/r/pulls/1"
       ],
       "opts": {
         "cwd": "<TMP>/repo",
@@ -638,15 +401,13 @@
     },
     {
       "args": [
-        "pr",
-        "view",
-        "1",
-        "--json",
-        "state,headRefOid,headRefName,baseRefName,mergeable,mergeCommit",
-        "--jq",
-        "."
+        "api",
+        "--hostname",
+        "github.example",
+        "repos/o/r/pulls/1"
       ],
       "opts": {
+        "cwd": "<TMP>/repo",
         "cache": false
       }
     }

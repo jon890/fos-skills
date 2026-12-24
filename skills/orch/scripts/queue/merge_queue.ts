@@ -124,8 +124,8 @@
 //   --ci-expected-sec 를 주면 지금 도는 체크 가운데 가장 먼저 시작한 것에서 그 초가 지나는 시각을 넘겨 자지 않고, 그 뒤로는 --poll-min-sec 마다 본다.
 //   CI 가 끝난 뒤 다음 확인까지 최대 간격만큼 늦게 알아채지 않게 하려는 것이다(lib/github/gh-budget.ts 의 queuePollSeconds)
 //   진행 중인 체크가 있고, 그것과 아직 나타나지 않은 필수 체크를 더해 2개 이하면 위 간격 사이에 20초마다 REST 로 본다(steps/checks.ts 의 NEAR_DONE_SEC, restDone).
-//   모두 통과로 끝났으면 60초 뒤 체크 롤업(GraphQL)을 캐시 없이 한 번 읽어 판정한다. 이 조회가 새 체크가 붙는지 다시 보는 조회를 겸해 GraphQL 호출은 늘지 않는다.
-//   REST 결과로는 머지하지 않는다. 남은 GitHub 한도가 낮으면 이 간격도 함께 늘어난다. 머지 전 검사(gate --wait)는 REST 로 더 보지 않는다
+//   모두 통과로 끝났으면 60초 뒤 체크 전체를 캐시 없이 한 번 읽어 판정한다. 이 조회가 새 체크가 붙는지 다시 보는 조회를 겸한다.
+//   20초마다 본 결과로는 머지하지 않는다. 남은 GitHub 한도가 낮으면 이 간격도 함께 늘어난다. 머지 전 검사(gate --wait)는 20초마다 보지 않는다
 //
 // 차례 기록: 큐를 도는 동안 <orch 루트>/state/queue-turn/<pid>.json 에 남은 PR, 차례 PR, 단계, 단계 시작 시각을 적는다.
 //   정리 인자에 --run 이 있으면 그 Run 도 적는다. 세션 마무리가 바뀐 설정이 아니라 실행 당시 Run 으로 큐의 소유를 판정하게 하려는 것이다.
@@ -229,7 +229,9 @@
 // CLEANUP_SWEEP 환경 변수로 정리 스크립트 경로를, GH 로 gh 실행 파일을 바꾼다.
 // 정리 스크립트는 확장자로 인터프리터를 고른다(lib/proc.ts 의 scriptCommand). 겹침 판정은 overlap_units.ts 의 overlapVerdict 를 함수로 부른다.
 //
-// PR 조회(gh pr view)가 실패하면 MERGE_QUEUE_GH_RETRIES 번(기본 3)까지 MERGE_QUEUE_GH_RETRY_SECONDS 초(기본 10)
+// PR 조회: PR 상태, Draft, HEAD, 본문, 충돌, 체크는 REST 로 읽고(steps/rest.ts), 읽지 못한 값만 GraphQL 로 읽는다.
+// 계산 중이거나 모르는 값, 다 읽지 못한 체크 목록은 통과로 보지 않는다. 한 판정에서 읽은 값은 HEAD 와 함께 넘기고 HEAD 가 바뀌면 버린다.
+// 머지 직전의 체크, HEAD, Draft 는 늘 새로 읽는다. GraphQL 의 PR 조회(gh pr view)가 실패하면 MERGE_QUEUE_GH_RETRIES 번(기본 3)까지 MERGE_QUEUE_GH_RETRY_SECONDS 초(기본 10)
 // 간격으로 다시 부른다. 일시 실패로 CI 를 통과한 PR 이 「체크 조회 실패」 로 보류되지 않게 하기 위해서다.
 //
 // 신호: SIGTERM 이나 SIGINT 를 받으면 진행 중인 자식(`PR:명령`, --threads-cmd, 정리, 이벤트의 핸들러)에 TERM 을 보내고,
