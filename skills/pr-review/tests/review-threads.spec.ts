@@ -882,6 +882,13 @@ describe("resolve", () => {
     assert.equal(s.gh.calls()[0].argv.at(-1), '.data.resolveReviewThread.thread | "\\(.id) resolved=\\(.isResolved)"')
   })
 
+  test("값을 받지 않는 옵션에 값을 붙이면 스레드를 닫지 않고 2 로 멈춘다", (t) => {
+    const s = setup(t)
+    const done = resolveIds(s, ["--dry-run=true", "T1"])
+    assert.deepEqual([done.code, done.ids], [2, []])
+    assert.match(done.stderr, /모르는 옵션: --dry-run=true/)
+  })
+
   test("zsh 가 나누지 않은 변수는 인자 하나로 오지만 공백으로 나눈다", (t) => {
     assert.deepEqual(resolveIds(setup(t), ["T1 T2"]).ids, ["T1", "T2"])
   })
