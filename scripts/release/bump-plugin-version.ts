@@ -77,8 +77,12 @@ function fileAt(ref: string, path: string, readGit: ReadGit): string {
   }
 }
 
-export function bump(version: string, level: string): string {
+function requireSemver(version: string): void {
   if (!SEMVER.test(version)) throw new Fatal(`bump-plugin-version: ${MANIFEST} 의 version 이 X.Y.Z 가 아니에요: '${version}'`)
+}
+
+export function bump(version: string, level: string): string {
+  requireSemver(version)
   return nextVersion(version, level)
 }
 
@@ -111,6 +115,8 @@ export function run(base: string, head: string, day: string, root: string = ROOT
   for (const warning of warnings) process.stderr.write(`경고: ${warning}\n`)
   let changed = pySplitLines(readGit(["diff", "--name-only", base, head])).filter((path) => path && !FRAGMENT_PATH.test(path))
   if (manifestVersion(fileAt(base, MANIFEST, readGit)) !== manifestVersion(fileAt(head, MANIFEST, readGit))) {
+    // 사람이 올린 값을 그대로 두는 것이라, 설치에 쓰일 지금 파일의 값이 틀렸으면 건너뛰지 않고 실패한다
+    requireSemver(manifestVersion(pyReadText(join(root, MANIFEST))))
     return "skip: 이번 변경이 version 을 이미 바꿨어요"
   }
   changed = changed.filter((path) => path !== MANIFEST)
