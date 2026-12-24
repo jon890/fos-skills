@@ -4,7 +4,7 @@ import { cloudRow, cloudWorld, type CloudWorld } from "../../../tests/helpers/cl
 import { memoryOf, prsState } from "../../../tests/fixtures/github-spec.ts"
 import { test } from "../../../tests/helpers/lock-test.ts"
 import { cloudMark } from "./prompt.ts"
-import { allOwnPrs, cloudPrOf, hideSession, prBasis, withoutSessionAddress } from "./track.ts"
+import { allOwnPrs, cloudPrOf, hideSession, prBasis, surePrOf, withoutSessionAddress } from "./track.ts"
 
 const SESSION = "https://claude.ai/code/session_fake01"
 const FOOTER = "🤖 Generated with [Claude Code](https://claude.com/claude-code)"
@@ -89,6 +89,18 @@ test("PR 의 근거는 한 줄로 있는 표시, 이 세션의 주소, 그 밖�
   ] as const
   for (const [body, by] of cases) assert.equal(prBasis(row, body), by, body)
   assert.equal(prBasis({ ...row, url: null }, SESSION), "branch")
+})
+
+test("확실한 PR 은 표시, 세션 주소 차례로 고르고, 브랜치 이름만 같은 PR 은 고르지 않는다", () => {
+  const row = cloudRow("a", world.repo, { url: SESSION })
+  const same = { ...pr(""), branch: row.branch, createdAt: new Date(row.startedAt + 1000).toISOString() }
+  const address = { ...pr(SESSION), number: 4 }
+  const mark = { ...pr(cloudMark("a")), number: 5 }
+  const sure = (...prs: (typeof same)[]) => world.run(() => [surePrOf(row, prs)?.number, cloudPrOf(row, prs)?.number])
+  const at = (one: ReturnType<typeof pr>) => ({ ...one, createdAt: same.createdAt })
+  assert.deepEqual(sure(same), [undefined, 3])
+  assert.deepEqual(sure(same, at(address)), [4, 4])
+  assert.deepEqual(sure(same, at(address), at(mark)), [5, 5])
 })
 
 test("닫힌 PR 까지 든 목록은 상태 값으로 머지, 닫힘, 모름을 나누고 한 번만 조회한다", () => {

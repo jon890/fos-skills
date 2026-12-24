@@ -69,6 +69,10 @@ export type CloudRecord = {
   specBranch: string
   // PR 번호를 보드에 적었는지
   prOnBoard: boolean
+  // 이 작업이 보드에 직접 적은 PR 번호. 적기 전부터 있던 번호는 사람이나 보드 동기화가 적은 것이라 이 칸에 두지 않는다
+  boardPr?: number
+  // 번호를 바꾸기 전의 PR(movePr). 보드에서 새 번호로 바꾸거나, 바꾸지 못한 이유를 알린 뒤에 지운다
+  oldPr?: { number: number; branch: string }
   run: string | null
   ci: CloudCi | null
   // 보낸 알림. 보내지 못하면 적지 않는다
@@ -156,6 +160,8 @@ function valid(row: unknown): row is CloudRecord {
     optional(text)(row.account) &&
     [row.base, row.prBase].every(optional(text)) &&
     optional((by) => BASES.includes(by))(row.prBy) &&
+    optional(time)(row.boardPr) &&
+    optional((old) => isObject(old) && time(old.number) && text(old.branch))(row.oldPr) &&
     optional((order) => sentOrder(order) && isObject(order) && text(order.kind))(row.order) &&
     each(problem)(row.problems) &&
     each(pass)(row.passes) &&
@@ -302,6 +308,23 @@ export function foundPr(row: CloudRecord, pr: { number: number; branch: string }
   if (by) row.prBy = by
   row.branch = pr.branch
   row.prAt = now
+}
+
+// 추적하던 PR 이 닫혀 루프가 끝낸 기록의 이유(loop/steps/cloud-notices.ts). 메인이 끝낸 기록과 가린다
+const PR_GONE = "PR 이 닫혔거나 머지됐다"
+
+// 브랜치 이름만으로 붙잡은 번호를 이 작업의 것으로 확인된 PR 로 바꾼다. 옛 PR 에서 본 것(CI, base, 보낸 문제와 알림)은 지워 새 PR 을 처음부터 본다.
+// 옛 PR 이 닫혀 끝난 기록은 다시 추적한다. 메인이 끝낸 기록은 되살리지 않고 담당 판정이 읽을 번호와 근거만 고친다
+export function movePr(row: CloudRecord, pr: { number: number; branch: string }, now: number, by: PrBasis): void {
+  if (row.pr === null) return
+  const old = { number: row.pr, branch: row.branch }
+  const done = row.state === "ended" && row.note !== PR_GONE
+  if (row.state === "ended" && !done) Object.assign(row, { endedAt: null, note: null })
+  foundPr(row, pr, now, by)
+  if (done) row.state = "ended"
+  Object.assign(row, { oldPr: old, prOnBoard: false, actual: null, ci: null })
+  for (const key of ["prBase", "problems", "passes", "answered", "openCheckedAt"] as const) delete row[key]
+  for (const key of ["ci", "ciWait", "base"] as const) delete row.notified[key]
 }
 
 // 원격 작업 브랜치의 새 커밋을 적는다. 앞 커밋에서 멈췄다고 보낸 글과 알림은 지나간 일이라 지운다
