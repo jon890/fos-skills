@@ -78,7 +78,7 @@ import { cleanupSettings } from "../lib/cleanup/cleanup-settings.ts"
 import { inside, isFile, realPath } from "../lib/fs.ts"
 import { mainCheckout } from "../lib/git.ts"
 import { github, jsonResult } from "../lib/github/port.ts"
-import { expireApprovals, handoffCandidates, keepNames, liveItemOf, liveSpecHold, newestMtime, PREVIEW_GRACE_MS, previewCandidates, reasonText } from "../lib/cleanup/folder-retention.ts"
+import { expireApprovals, handoffCandidates, keepNames, liveItemOf, liveSpecHold, newestMtime, PREVIEW_GRACE_MS, previewCandidates, prsOf, reasonText } from "../lib/cleanup/folder-retention.ts"
 import type { HandoffHost } from "../lib/cleanup/folder-retention.ts"
 import { migrateLegacyHandoff, pruneMoves } from "../lib/cleanup/legacy-handoff.ts"
 import { harvestKeep } from "../lib/records/knowledge-harvest.ts"
@@ -87,7 +87,7 @@ import type { Approval } from "../core/approvals.ts"
 import { approvalsShared, readApprovals } from "../lib/board/approvals.ts"
 import { livePrHold, livePrs } from "./steps/live-prs.ts"
 import { lookupOf, prefetchPrs } from "./steps/prs.ts"
-import { RepoError, worktrees } from "./steps/shared.ts"
+import { rebasingBranch, RepoError, worktrees } from "./steps/shared.ts"
 import { liveOrQueuedSpecs, queuedSpecPaths, unsuccessfulSpecPaths } from "./steps/specs.ts"
 import { liveTerminals } from "./steps/terminals.ts"
 import { workerSnapshot } from "../lib/cleanup/ownership.ts"
@@ -175,10 +175,10 @@ const SHORT_RULES: Rule[] = [
   [/^후보 (.*)$/, (m) => `WOULD-TRASH ${m[1]}`],
   [/^옮김 (.*)$/, (m) => `TRASHED ${m[1]}`],
   [/^휴지통 폴더: (.*)$/, (m) => `TRASH-DIR ${m[1]}`],
-  [/^(?:지시서를|PR 본문을) 휴지통으로 옮길 것 (\S+)/, (m) => `WOULD-TRASH ${m[1]}`],
-  [/^(?:지시서|PR 본문) 옮김 (\S+)/, (m) => `TRASHED ${m[1]}`],
-  [/^지시서 첨부를 휴지통으로 옮길 것 (\S+)/, (m) => `WOULD-TRASH ${m[1]}`],
-  [/^지시서 첨부 옮김 (\S+)/, (m) => `TRASHED ${m[1]}`],
+  [/^(?:지시서를|PR 본문을) 휴지통으로 옮길 것 (\/.+|\S+)/, (m) => `WOULD-TRASH ${m[1]}`],
+  [/^(?:지시서|PR 본문) 옮김 (\/.+?|\S+)(?: -> .*)?$/, (m) => `TRASHED ${m[1]}`],
+  [/^지시서 첨부를 휴지통으로 옮길 것 (\/.+|\S+)/, (m) => `WOULD-TRASH ${m[1]}`],
+  [/^지시서 첨부 옮김 (\/.+?|\S+)(?: -> .*)?$/, (m) => `TRASHED ${m[1]}`],
   // 옛 handoff 옮기기(lib/cleanup/legacy-handoff.ts 머리 주석의 줄)
   [/^경고: 옛 handoff\/ 가 다시 생겼다/, () => "LEGACY-HANDOFF-REAPPEARED"],
   [/^옛 handoff 옮김 (.*) -> (.*)$/, (m) => `MOVED ${m[1]} ${m[2]}`],
@@ -336,7 +336,7 @@ function mtimeSec(target: string): number {
   return statSync(target).mtimeMs / 1000
 }
 
-// 워크트리가 쓰는 브랜치. rebase 로 멈춘 워크트리는 git 이 브랜치를 내지 않아 띄우기 기록의 브랜치로 본다. 읽지 못하면 null 이다
+// 워크트리가 쓰는 브랜치. rebase 로 멈춘 워크트리는 git 이 브랜치를 내지 않아 rebase 상태와 띄우기 기록의 브랜치로 본다. 읽지 못하면 null 이다
 function worktreeBranches(repo: string): Set<string> | null {
   const listed = runOut([gitBin(), "worktree", "list", "--porcelain"], repo)
   if (listed.code !== 0) return null
@@ -345,7 +345,7 @@ function worktreeBranches(repo: string): Set<string> | null {
     const path = /^worktree (.*)$/m.exec(block)?.[1]
     const branch = /^branch refs\/heads\/(.*)$/m.exec(block)?.[1]
     if (branch) found.add(branch)
-    else if (path) for (const launch of launchesAt(repo, path)) if (launch.branch) found.add(launch.branch)
+    else if (path) for (const name of [rebasingBranch(path), ...launchesAt(repo, path).map((launch) => launch.branch)]) if (name) found.add(name)
   }
   return found
 }
@@ -603,9 +603,9 @@ async function candidates(args: Args, repo: string, orch: string, previews: stri
     if (warning) err(warning)
     const candidates = handoffCandidates(join(orch, NAMES["from-workers"]), { ...handoffHost(args, repo, now), keep })
     const using = candidates.length ? liveOrQueuedSpecs(repo) : null
-    const owned = await ownedPrs(repo, new Set(candidates.flatMap(({ pr }) => (pr === null ? [] : [pr]))))
+    const owned = await ownedPrs(repo, new Set(candidates.flatMap(prsOf)))
     for (const candidate of candidates) {
-      const why = liveSpecHold(candidate, using) || livePrHold(candidate.pr, owned)
+      const why = liveSpecHold(candidate, using) || livePrHold(candidate, owned)
       if (why) err(`남긴다 ${join(basename(orch), relative(orch, candidate.path))}: ${why}`)
       else push(candidate.path, orch)
     }
@@ -615,9 +615,9 @@ async function candidates(args: Args, repo: string, orch: string, previews: stri
     for (const file of dataFiles(orch, args.dataExt)) {
       if (!isOld(mtimeSec(file), now, args.dataDays) || keptByLiveItem(file)) continue
       if (previewRoot !== null && inside(realPath(file), previewRoot)) continue
-      // 남기기로 한 폴더 안의 파일도 남긴다
+      // 위에서 남기기로 한 폴더 안의 파일과 .keep 에 적은 파일도 남긴다
       const top = relative(orch, file).split(sep)[0]
-      if (top !== basename(file) && (keep.has(top) || keptByLiveItem(join(orch, top)))) continue
+      if (referenced(top, boardText, keep) || keptByLiveItem(join(orch, top))) continue
       push(file, orch)
     }
   }

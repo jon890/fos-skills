@@ -19,6 +19,7 @@ import {
   PREVIEW_GRACE_MS,
   previewCandidates,
   reasonText,
+  prsOf,
 } from "../../lib/cleanup/folder-retention.ts"
 import type { RetentionCandidate } from "../../lib/cleanup/folder-retention.ts"
 import { approvalsShared, readApprovals } from "../../lib/board/approvals.ts"
@@ -46,7 +47,7 @@ import type { StepContext, StepResult, StepState } from "./context.ts"
 import { sweepFinishedState, trashFolder } from "./finished-state.ts"
 import { livePrHold, livePrs } from "./live-prs.ts"
 import { lookupOf, prCandidates } from "./prs.ts"
-import { git, lines } from "./shared.ts"
+import { git, lines, rebasingBranch } from "./shared.ts"
 
 // 현재 큐의 종료 알림이 아직 로그를 읽을 수 있다. 기록을 읽지 못한 경우에는 로그 폴더 전체를 남긴다.
 function activeAutoLog(repo: string): string | null | undefined {
@@ -101,7 +102,7 @@ function finishCandidates(repo: string, base: string, state: StepState, dir: str
   if (!oldMarks.length) return []
   const branches = new Set(
     state.listed
-      .map(([, branch]) => branch)
+      .map(([path, branch]) => branch || rebasingBranch(path))
       .filter((branch) => branch && branch !== base)
       .flatMap((branch) => prCandidates(repo, branch).map(([head]) => head)),
   )
@@ -187,10 +188,10 @@ async function sweepHandoff(ctx: StepContext, state: StepState, now: number, han
   try {
     const candidates = handoffCandidates(dir, { now, days: handoffDays, worktrees, prStates: (numbers) => lookup.states(numbers), keep })
     const live = candidates.length ? await (args.allLiveSpecs ?? allLiveSpecPaths)() : null
-    const ended = new Set(candidates.flatMap((candidate) => (candidate.pr === null ? [] : [candidate.pr])))
+    const ended = new Set(candidates.flatMap(prsOf))
     const owned = await livePrs(repo, state.listed, ended, args.worktreeWorkers, ctx.terminals)
     const free = candidates.filter((candidate) => {
-      const why = liveSpecHold(candidate, live) || livePrHold(candidate.pr, owned)
+      const why = liveSpecHold(candidate, live) || livePrHold(candidate, owned)
       if (why) log(`from-workers 산출물을 남긴다 ${candidate.path}: ${why}`)
       return !why
     })

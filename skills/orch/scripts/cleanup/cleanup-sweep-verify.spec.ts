@@ -4,7 +4,7 @@
 import assert from "node:assert/strict"
 import { randomUUID } from "node:crypto"
 import { existsSync, mkdirSync, readdirSync, writeFileSync } from "node:fs"
-import { join } from "node:path"
+import { basename, dirname, join } from "node:path"
 import { beforeEach, describe } from "node:test"
 import { test } from "../../tests/helpers/repo-path-test.ts"
 import { exists, fx, git, gone, has, inWorld, lacks, runSweep, runSweepFull, worktree } from "../../tests/fixtures/cleanup-sweep.ts"
@@ -512,6 +512,19 @@ describe("워크트리 자리에 남은 폴더", () => {
     assert.ok(readVerifyRecord(fx.repo, name))
     return path
   }
+
+  test("HEAD 를 옮긴 뒤 rebase 가 멈춘 검증 워크트리는 6시간이 지나도 남긴다", async () => {
+    const path = verifyWorktree("rebasing", VERIFY_TTL_MS + HOUR)
+    const next = git("-C", worktree("next-rebasing"), "rev-parse", "HEAD")
+    git("-C", path, "checkout", "-q", "--detach", next)
+    headLog.set(path, [[next, VERIFY_TTL_MS + HOUR / 2], ...headLog.get(path)!])
+    const autostash = join(fx.repo, ".git/worktrees", basename(path), "rebase-merge/autostash")
+    mkdirSync(dirname(autostash), { recursive: true })
+    writeFileSync(autostash, "1".repeat(40))
+    const out = await runSweep(["--apply"])
+    exists(path, out)
+    has(out, "진행 중인 rebase")
+  })
 
   test("검증 워크트리를 지우다 끊겨 기록과 폴더만 남았으면 기록을 지우고 폴더를 남은 폴더로 정리한다", async () => {
     const built = cutOff("cut-built", ["node_modules/a/index.js"])

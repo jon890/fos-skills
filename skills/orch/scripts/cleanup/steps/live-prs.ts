@@ -2,10 +2,13 @@
 
 import { existsSync, readFileSync } from "node:fs"
 import { basename } from "node:path"
+import { prsOf } from "../../lib/cleanup/folder-retention.ts"
+import type { RetentionCandidate } from "../../lib/cleanup/folder-retention.ts"
 import { launchesAt } from "../../lib/launch/launched.ts"
 import { reviewPrOf } from "../../lib/review/review.ts"
 import { isLive } from "../../lib/worker/worker-state.ts"
 import { prCandidates, prList } from "./prs.ts"
+import { rebasingBranch } from "./shared.ts"
 import type { Args } from "./shared.ts"
 import { workersAt } from "./terminals.ts"
 
@@ -28,8 +31,8 @@ export async function livePrs(
       const pr = spec ? reviewPrOf(basename(spec), existsSync(spec) ? readFileSync(spec, "utf8") : null) : null
       if (pr !== null && ended.has(pr)) prs.add(pr)
     }
-    // rebase 로 멈춘 워크트리도 브랜치가 없다. 띄우기 기록의 브랜치로 찾는다
-    const branches = branch ? [branch] : [...new Set(launches.flatMap((launch) => launch.branch || []))]
+    // rebase 로 멈춘 워크트리도 브랜치가 없다. rebase 상태와 띄우기 기록의 브랜치로 찾는다
+    const branches = branch ? [branch] : [...new Set([rebasingBranch(worktree), ...launches.map((launch) => launch.branch ?? "")])].filter(Boolean)
     for (const [head, sure] of branches.flatMap((name) => prCandidates(repo, name))) {
       if (!sure) continue
       const list = prList(repo, head)
@@ -47,8 +50,10 @@ export async function livePrs(
 }
 
 // 그 PR 의 산출물을 남기는 이유. 옮겨도 되면 빈 문자열이다. owned 는 livePrs 의 결과다
-export function livePrHold(pr: number | null, owned: ReadonlySet<number> | null): string {
-  if (pr === null) return ""
+export function livePrHold(candidate: RetentionCandidate, owned: ReadonlySet<number> | null): string {
+  const prs = prsOf(candidate)
+  if (!prs.length) return ""
   if (owned === null) return "살아 있는 worker 의 PR 을 조회하지 못했다"
-  return owned.has(pr) ? `PR ${pr} 의 worker 가 아직 살아 있다` : ""
+  const pr = prs.find((n) => owned.has(n))
+  return pr === undefined ? "" : `PR ${pr} 의 worker 가 아직 살아 있다`
 }

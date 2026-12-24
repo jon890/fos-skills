@@ -471,6 +471,21 @@ describe("짧은 출력", () => {
   })
 })
 
+describe("공백이 든 경로의 짧은 출력", () => {
+  test("남긴 줄이 사라지지 않고 경로를 자르지 않는다", async () => {
+    const spaced = join(tmp, "My Work", "wt")
+    git("-C", repo, "worktree", "add", "-q", "--detach", spaced, "origin/main")
+    wt = spaced
+    const kept = await removeWorktree({}, [], { env: { ORCH_OUTPUT: "short", ORCH_SESSION_CWD: spaced } })
+    assert.equal(kept.code, 1, kept.out)
+    has(kept.stdout, `KEPT ${spaced} 이 세션의 기준 폴더`)
+    const done = await removeWorktree({}, [], { env: { ORCH_OUTPUT: "short" } })
+    has(done.stdout, `REMOVED ${spaced}\n`)
+    const again = await removeWorktree({}, [], { env: { ORCH_OUTPUT: "short" } })
+    has(again.stdout, `ABSENT ${spaced}`)
+  })
+})
+
 describe("원격에 없는 커밋", () => {
   const TITLE = "fix: 리뷰 반영"
 
@@ -1131,6 +1146,27 @@ describe("git status 에 안 보이는 진행 중인 일", () => {
       assert.equal(existsSync(join(state, file)), true)
     })
   }
+
+  test("merge --autostash 가 커밋 전에 멈췄으면 지우지 않는다", async () => {
+    // 결과가 HEAD 와 같으면 git status 가 깨끗하다. 커밋 안 된 변경은 MERGE_AUTOSTASH 만 가리킨다
+    const stash = join(repo, ".git", "worktrees", "wt", "MERGE_AUTOSTASH")
+    writeFileSync(stash, "1".repeat(40))
+    git("-C", wt, "checkout", "-q", "--detach", "origin/main")
+    const r = await removeWorktree({}, ["--delete-branch"])
+    assert.equal(r.code, 1, r.out)
+    has(r.out, `거부: ${wt} 에 진행 중인 merge`)
+    assert.equal(existsSync(stash), true)
+  })
+
+  test("멈춘 것이 git am 이면 git am 을 끝내는 명령을 알린다", async () => {
+    const state = join(repo, ".git", "worktrees", "wt", "rebase-apply")
+    mkdirSync(state, { recursive: true })
+    writeFileSync(join(state, "applying"), "")
+    git("-C", wt, "checkout", "-q", "--detach", "origin/main")
+    const r = await removeWorktree({}, ["--delete-branch"])
+    assert.equal(r.code, 1, r.out)
+    has(r.out, "`git am --abort`")
+  })
 
   test("무시된 폴더 안에 다른 워크트리가 있으면 둘 다 남긴다", async () => {
     writeFileSync(join(repo, ".git", "info", "exclude"), "inner/\n")

@@ -82,15 +82,18 @@ export async function unsuccessfulSpecPaths(repo: string, specsDir: string, run:
   return kept
 }
 
+// 지시서가 다른 브랜치를 적지 않았는지. 적은 지시서는 그 브랜치의 PR 이 남았을 수 있어 뒤의 「워크트리 없는 지시서」 가 브랜치를 모두 보고 정한다
+function onlyBranch(spec: string, branch: string): boolean {
+  return branchesOf(readText(spec) ?? "").every((other) => other === branch)
+}
+
 // 지시서와 PR 본문 파일을 휴지통(trash)으로 옮긴다. 잘못 옮겨도 되살릴 수 있게 바로 지우지 않는다. live 는 살아 있는 dispatch 의 지시서 실경로 집합이고 null 이면 둘 다 남긴다.
 // root 는 지시서 폴더 실경로의 부모다. 지시서와 PR 본문은 그 아래에 있어 lib/spec/spec.ts 의 「orch 루트 밖」 에 걸리지 않는다.
 export function deleteSpecFiles(specsDir: string | null, name: string, apply: boolean, log: Log, live: Set<string> | null, branch: string, pr: Pr | null, trash: string): void {
   if (!specsDir) return
   const prNumber = pr && truthy(pr.number) ? pr.number : undefined
   const { specs: named, prBodies } = specCandidates({ specsDir, name, branch, prNumber })
-  // 다른 브랜치도 적은 지시서는 그 브랜치의 PR 이 남았을 수 있어 뒤의 「워크트리 없는 지시서」 가 브랜치를 모두 보고 정한다
-  const onBranch = specsOnBranch(specsDir, branch).filter((spec) => branchesOf(readText(spec) ?? "").every((other) => other === branch))
-  const specs = [...new Set([...named, ...onBranch])]
+  const specs = [...new Set([...named, ...specsOnBranch(specsDir, branch)])].filter((spec) => onlyBranch(spec, branch))
   deleteSpecs({ root: dirname(realPath(specsDir)), specs, prBodies, live, mode: { trash }, apply, log: (line) => log(`  ${line}`) })
 }
 
@@ -104,9 +107,9 @@ export async function liveSpecsAllRuns(args: Args): Promise<Set<string> | null> 
 
 // 그 워크트리에 launch-worker 가 준 지시서(lib/launch/launched.ts 의 기록)를 휴지통으로 옮긴다. 이름 규칙에 기대지 않는다.
 // live 에 든 지시서(살아 있는 dispatch 가 쓴다)와 orch 루트 밖의 지시서는 남긴다. 지시서 폴더를 받지 않았으면 하지 않는다
-export function trashLaunchedSpecs(repo: string, specsDir: string | null, path: string, apply: boolean, log: Log, live: Set<string> | null, trash: string): void {
+export function trashLaunchedSpecs(repo: string, specsDir: string | null, path: string, branch: string, apply: boolean, log: Log, live: Set<string> | null, trash: string): void {
   if (!specsDir) return
-  const specs = [...new Set(launchesAt(repo, path).flatMap((launch) => (launch.spec ? [launch.spec] : [])))]
+  const specs = [...new Set(launchesAt(repo, path).flatMap((launch) => (launch.spec ? [launch.spec] : [])))].filter((spec) => onlyBranch(spec, branch))
   if (specs.length === 0) return
   deleteSpecs({ root: dirname(realPath(specsDir)), specs, prBodies: [], live, mode: { trash }, apply, log: (line) => log(`  ${line}`) })
 }

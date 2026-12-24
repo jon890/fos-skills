@@ -114,6 +114,11 @@ function prNumbersOf(name: string): number[] {
   return [...name.matchAll(PR_NUMBER)].map((m) => Number(m[1]))
 }
 
+// 후보가 딸린 모든 PR. 이름에 번호가 여럿이면 pr 은 그 첫 번호다
+export function prsOf(candidate: RetentionCandidate): number[] {
+  return candidate.pr === null ? [] : prNumbersOf(basename(candidate.path))
+}
+
 export function handoffCandidates(dir: string, host: HandoffHost): RetentionCandidate[] {
   if (kind(dir) !== "dir") return []
   const cutoff = host.now - host.days * DAY_MS

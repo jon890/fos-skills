@@ -431,6 +431,20 @@ describe("handoff-cleanup", () => {
     assert.equal(existsSync(target), true)
   })
 
+  test("rebase 로 멈춘 워크트리는 띄우기 기록이 없어도 git 이 적은 브랜치로 지시서를 남긴다", async () => {
+    const target = make(".orch/specs/spec-wt.md", spec("feat/wt", "item-done"))
+    const worktree = join(tmp, "wt")
+    const state = join(repo, ".git/worktrees/wt/rebase-merge")
+    mkdirSync(state, { recursive: true })
+    writeFileSync(join(state, "head-name"), "refs/heads/feat/wt\n")
+    mkdirSync(worktree)
+    writeFileSync(join(worktree, ".git"), `gitdir: ${dirname(state)}\n`)
+    worktrees.set("feat/wt", worktree)
+    rebasing.add("feat/wt")
+    await ok(["--apply"])
+    assert.equal(existsSync(target), true)
+  })
+
   test("브랜치를 여럿 적은 지시서는 어느 브랜치든 열린 PR 이 있으면 남긴다", async () => {
     const target = make(".orch/specs/spec-two.md", "브랜치: `feat/one`\n브랜치: `feat/two`\n보드 항목 id: `item-done`\n")
     await ok(["--apply"], {}, { open: ["feat/two"] })
@@ -471,6 +485,17 @@ describe("handoff-cleanup", () => {
       portCalls().join("\n"),
     )
     assert.equal(existsSync(join(orch, "specs/spec-finished.md")), true)
+  })
+
+  test("보드 본문에 이름이 있어 남기는 폴더 안의 csv 와 .keep 에 적은 최상위 csv 도 남긴다", async () => {
+    writeFileSync(join(repo, "board.json"), JSON.stringify({ items: [{ id: "item-doing", status: "doing", details: ["자료: .orch/keep-me/rows.csv"] }] }))
+    const named = make(".orch/keep-me/rows.csv", "a,b", 9)
+    age(join(orch, "keep-me"), 9)
+    make(".orch/.keep", "pinned.csv\n", 9)
+    const pinned = make(".orch/pinned.csv", "a,b", 9)
+    const other = make(".orch/other.csv", "a,b", 9)
+    await ok(["--apply"])
+    assert.deepEqual([named, pinned, other].map(existsSync), [true, true, false])
   })
 
   test("오래된 폴더와 미리보기는 보드 파일과 .keep 에 이름이 있으면 남긴다", async () => {

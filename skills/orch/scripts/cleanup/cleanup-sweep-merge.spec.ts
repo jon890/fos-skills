@@ -3,7 +3,7 @@
 
 import assert from "node:assert/strict"
 import { existsSync, mkdirSync, utimesSync, writeFileSync } from "node:fs"
-import { join } from "node:path"
+import { basename, join } from "node:path"
 import { describe } from "node:test"
 import { test } from "../../tests/helpers/repo-path-test.ts"
 import { sweepLine } from "./cleanup-sweep.ts"
@@ -229,6 +229,38 @@ describe("머지 판정과 기본 정리", () => {
       gone(path, out)
       assert.ok(existsSync(spec), out)
       has(out, "spec-two.md: 브랜치 feat-open 에 열린 PR 이 있다")
+    })
+
+    for (const by of ["이름", "띄우기 기록"]) {
+      test(`${by}으로 찾은 지시서도 다른 브랜치를 적었으면 워크트리와 함께 옮기지 않는다`, async () => {
+        const { specs, trash } = setup()
+        const path = worktree("feat-done")
+        squashMerge("feat-done", path)
+        fx.prs["feat-open"] = ["OPEN", "b".repeat(40)]
+        const spec = join(specs, by === "이름" ? `spec-${basename(path)}.md` : "spec-two.md")
+        writeFileSync(spec, "브랜치: `feat-done`\n브랜치: `feat-open`\n")
+        if (by !== "이름") recordLaunch(fx.repo, { dispatch: "ctx_two", branch: "feat-done", worktree: path, terminal: null, run: null, spec })
+        const out = await runSweep(sweepArgs(trash, ["--apply"]))
+        gone(path, out)
+        assert.ok(existsSync(spec), out)
+        has(out, `${basename(spec)}: 브랜치 feat-open 에 열린 PR 이 있다`)
+      })
+    }
+
+    test("rebase 로 멈춰 브랜치가 안 보이는 워크트리의 지시서는 옮기지 않는다", async () => {
+      const { specs, trash } = setup()
+      const path = worktree("feat-rebase")
+      squashMerge("feat-rebase", path)
+      git("-C", path, "checkout", "-q", "--detach", "origin/main")
+      const state = join(fx.repo, ".git/worktrees", basename(path), "rebase-merge")
+      mkdirSync(state, { recursive: true })
+      writeFileSync(join(state, "head-name"), "refs/heads/feat-rebase\n")
+      const spec = join(specs, "spec-r.md")
+      writeFileSync(spec, "브랜치: `feat-rebase`\n")
+      const out = await runSweep(sweepArgs(trash, ["--apply"]))
+      exists(path, out)
+      assert.ok(existsSync(spec), out)
+      has(out, "spec-r.md: 브랜치 feat-rebase 의 워크트리가 남아 있다")
     })
 
     test("워크트리가 남은 브랜치의 지시서는 옮기지 않는다", async () => {
@@ -856,6 +888,16 @@ describe("짧은 출력", () => {
       [`남은 폴더 옮김 ${path} -> /t/second`, `REMOVED ${path}`],
       [`남은 폴더를 휴지통으로 옮길 것 ${path}`, `WOULD-REMOVE ${path}`],
       [`없음: ${path}`, `KEPT ${path} 없음`],
+      ["검증 워크트리 삭제 /w/v (spec-a(1).md)", "REMOVED /w/v"],
+      ["removed /w/app (copy)", "REMOVED /w/app (copy)"],
+      ["정리 /w/app (copy)/b (feat-b, PR #1 MERGED)", null],
+      ["  worktree 와 로컬 브랜치를 지울 것 feat-b", "WOULD-REMOVE /w/app (copy)/b"],
+      [`  지시서를 남긴다 ${path}/spec-a.md: 살아 있는 dispatch 가 쓴다`, `KEPT ${path}/spec-a.md 살아 있는 dispatch 가 쓴다`],
+      [`  지시서 옮김 ${path}/spec-a.md -> /t/spec-a.md`, `REMOVED ${path}/spec-a.md`],
+      [`  지시서를 휴지통으로 옮길 것 ${path}/spec-a.md`, `WOULD-REMOVE ${path}/spec-a.md`],
+      [`  지시서 첨부를 남긴다 ${path}/spec-a: 휴지통으로 옮기지 못했다`, `KEPT ${path}/spec-a 휴지통으로 옮기지 못했다`],
+      [`  지시서 첨부 옮김 ${path}/spec-a -> /t/spec-a`, `REMOVED ${path}/spec-a`],
+      [`  지시서 첨부를 휴지통으로 옮길 것 ${path}/spec-a`, `WOULD-REMOVE ${path}/spec-a`],
     ] as const)
       assert.equal(sweepLine(line, ctx), want, line)
   })
