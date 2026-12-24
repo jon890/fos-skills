@@ -330,6 +330,17 @@ describe("pages 와 reset", () => {
     const last = done.stderr.trimEnd().split("\n").at(-1)!
     assert.ok(last.startsWith('공간 47 는 닫지 않았다: "작업" 은 다른 프로필(Profile 2)의 공간이다.'), done.stderr)
     assert.ok(!/4[89]/.test(done.stderr), done.stderr)
+    // 프로필을 인자로 준 호출은 환경변수를 붙여도 같은 프로필에서 돈다. 공간 id 로 닫는 길을 알린다
+    assert.ok(last.includes("reset --space-id 47"), last)
+  })
+
+  test("reset 이 이 프로필의 공간을 닫아도 다른 프로필에 남은 같은 이름의 공간을 알린다", (t) => {
+    const spaces = [space("작업", { profile: "Profile 2", id: 47 }), space("작업 #2", { id: 3 })]
+    const { done } = exec(t, ["reset"], { BROWSER_EGO_SPACE: "작업" }, spaces)
+    assert.deepEqual([done.code, done.stdout], [0, "3:p1\tabout:blank\n"])
+    const lines = done.stderr.trimEnd().split("\n")
+    assert.equal(lines.at(-2), "공간 3 를 닫았다")
+    assert.ok(lines.at(-1)!.startsWith('공간 47 는 닫지 않았다: "작업" 은 다른 프로필(Profile 2)의 공간이다.'), done.stderr)
   })
 
   test("pages 와 reset 은 관계없는 공간을 만들거나 쓰지 않는다", (t) => {

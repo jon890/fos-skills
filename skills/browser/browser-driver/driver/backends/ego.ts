@@ -317,11 +317,12 @@ export class EgoBackend extends Backend {
         ;[want, source] = resolveProfile()
       }
       eprint(`reset 대상 프로필: ${pyTruthy(want) ? pyStrOf(want) : "(ego 의 기본 프로필)"} — ${source || "아무 호출자도 정하지 않았다"}`)
-      // 프로필은 open 과 reset 이 따로 해석한다. open 에만 용도를 준 공간은 여기서 잡히지 않으므로 남았다고 알린다
+      // 프로필은 open 과 reset 이 따로 해석한다. open 에만 용도를 준 공간은 여기서 잡히지 않으므로 남았다고 알린다.
+      // 프로필을 인자로 준 호출은 환경변수를 바꿔도 같은 프로필에서 돌므로 공간 id 로 닫는 길을 알린다
       pick =
         "let refused = null;\n" +
         this.spaceJs(want, false) +
-        "const others = task ? [] : spaces.filter((s) => s.ownership === 'agent' && s.profileId && s.profileId !== prof.id\n" +
+        "const others = spaces.filter((s) => s.ownership === 'agent' && s.profileId && s.profileId !== prof.id\n" +
         "  && (s.name === base || numbered(s.name))).map((s) => [s.id, s.name, s.profileId]);\n"
     } else {
       // id 로 고르면 이름과 프로필 해석을 거치지 않는다. 사용자가 제어권을 가져간 공간과
@@ -362,14 +363,14 @@ export class EgoBackend extends Backend {
     }
 
     const res = result.get("res") as Map<string, any> | null
+    const noteOthers = () => {
+      for (const [id, name, owner] of (result.get("others") ?? []) as [unknown, string, unknown][]) {
+        eprint(`공간 ${pyStrOf(id)} 는 닫지 않았다: "${name}" 은 다른 프로필(${pyStrOf(owner)})의 공간이다. 이 작업이 연 것이면 reset --space-id ${pyStrOf(id)} 로 닫는다`)
+      }
+    }
     if (res === null) {
       eprint("reset 대상 공간: (공간 없음)")
-      for (const [id, name, owner] of (result.get("others") ?? []) as [unknown, string, unknown][]) {
-        eprint(
-          `공간 ${pyStrOf(id)} 는 닫지 않았다: "${name}" 은 다른 프로필(${pyStrOf(owner)})의 공간이다. ` +
-            `이 작업이 연 것이면 open 에 준 ${PROFILE_ENV} 이나 ${PURPOSE_ENV} 를 붙여 reset 을 다시 부른다`,
-        )
-      }
+      noteOthers()
       return null
     }
     const space = pyStrOf(result.get("space"))
@@ -384,6 +385,7 @@ export class EgoBackend extends Backend {
       if (pyTruthy(res.get("keptManagedLabels"))) left.push("소유를 판정하지 못한 page " + (res.get("keptManagedLabels") as string[]).join(", "))
       eprint(`공간 ${space} 는 닫지 않았다: ${left.join(", ") || "남은 탭이 있다"}.` + " 에이전트가 연 page 만 닫았다. 남은 탭은 사용자가 닫는다")
     }
+    noteOthers()
     const lines = (result.get("closing") as [string, string][]).filter(([label]) => closed.has(label)).map(([, line]) => line)
     return lines.join("\n") || null
   }
