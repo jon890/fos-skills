@@ -116,5 +116,5 @@ test("메인 가드가 보내기 전에 거절하면(종료 코드 1) 보낸 것
 test("보내기가 제한 시간을 넘기면 갔는지 모른다고 내고 보내지 못한 것으로 내지 않는다", async () => {
   workers([{ id: "d1", status: "running", path: join(tmp, "feat") }])
   stalled = true
-  assert.deepEqual(await tell("feat", "run_x", "b"), { skipped: "d1 에 갔는지 모른다(시간 초과). 다시 보내지 않는다", unknown: true })
+  assert.deepEqual(await tell("feat", "run_x", "b"), { skipped: "d1 에 갔는지 모른다(시간 초과)", unknown: true })
 })

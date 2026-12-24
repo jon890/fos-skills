@@ -108,6 +108,7 @@ export const NOTICE_NEXT: NextRule[] = [
   [/^CONFLICT-STALLED /, "화면을 확인하고 다시 띄울지 사용자에게 묻는다"],
   [/^CONFLICT-ORPHAN /, `PR 을 만든 worker 를 찾아 충돌을 풀게 한다. ${FOLLOW_UP}`],
   [/^QUEUE-CONFLICT /, `PR 을 만든 worker 가 충돌을 풀게 한다. ${FOLLOW_UP}`],
+  [/^QUEUE-DROPPED #(\d+)[\s\S]* 에 갔는지 모른다\(/, (m) => `worker 가 이유를 받았는지 모른다. worker 화면을 확인하고 받지 않았을 때만 전한다. 해결되면 \`orch queue merge ${m[1]}\` 로 다시 넣는다`],
   [/^QUEUE-DROPPED #(\d+)[\s\S]* 에 보내지 못했다\(/, (m) => `worker 가 이유를 받지 못했다. 이유를 대신 전하고, 해결되면 \`orch queue merge ${m[1]}\` 로 다시 넣는다`],
   [/^QUEUE-DROPPED #(\d+)/, (m) => `이유를 해결하고 \`orch queue merge ${m[1]}\` 로 다시 넣는다`],
   [/^QUEUE-STUCK /, "프로세스가 정말 멈췄는지 확인한 뒤 위 `멈추기:` 명령을 부른다"],
