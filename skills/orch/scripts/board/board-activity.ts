@@ -78,8 +78,8 @@ function worktreeNames(repo: string): Set<string> | null {
 
 // 항목들을 판정할 때 함께 보는 저장소의 사실. 동기화는 명령마다 한 번, 정리는 보드를 다시 읽을 때마다 읽는다
 export type ActivityRepo = {
-  // 워크트리 폴더 이름마다 연 브랜치. 이름이 같은 폴더가 둘이면 git 목록에서 뒤에 나온 것만 남는다
-  branches: Map<string, string>
+  // 워크트리 폴더 이름마다 연 브랜치. 이름이 같은 폴더가 둘이면 git 목록 순서로 모두 담는다
+  branches: Map<string, string[]>
   // 워크트리가 연 브랜치 전부
   checkedOut: Set<string>
   // 이 저장소가 띄운 worker 줄이 있는 항목
@@ -96,6 +96,8 @@ export type ActivityRepo = {
 export function activityRepo(repo: string, items: Record<string, unknown>[]): ActivityRepo {
   const paths = worktreePaths(repo)
   const names = worktreeNames(repo)
+  const branches = new Map<string, string[]>()
+  for (const [branch, path] of paths) branches.set(basename(path), [...(branches.get(basename(path)) ?? []), branch])
   const { ownItems, foreignWorktrees } = boardOwnership(repo, items)
   let autoAdvance: boolean | null = null
   let autoAdvanceError: string | null = null
@@ -106,7 +108,7 @@ export function activityRepo(repo: string, items: Record<string, unknown>[]): Ac
     autoAdvanceError = e.message
   }
   return {
-    branches: new Map([...paths].map(([branch, path]) => [basename(path), branch])),
+    branches,
     checkedOut: new Set(paths.keys()),
     ownItems,
     foreign: (row) => foreignWorktrees.has(row.worktree),
@@ -116,9 +118,12 @@ export function activityRepo(repo: string, items: Record<string, unknown>[]): Ac
   }
 }
 
-// 항목의 대표 브랜치. worktree 칸의 워크트리가 지금 연 브랜치이고, 없으면 branch 칸이다. 둘 다 없으면 빈 글이다
-export function itemBranch({ branches }: Pick<ActivityRepo, "branches">, item: Record<string, unknown>): string {
-  return branches.get(String(item.worktree)) || String(item.branch || "")
+// 항목이나 worker 줄의 브랜치. worktree 의 워크트리가 지금 연 브랜치이고, 없으면 적힌 branch 다. 둘 다 없으면 빈 글이다.
+// 이름이 같은 폴더가 둘이면 적힌 branch 를 연 폴더를 먼저 고른다. 다른 작업의 브랜치를 고르면 그 PR 이 항목에 연결된다. 적힌 것이 없으면 git 목록에서 뒤에 나온 것이다
+export function currentBranch({ branches }: Pick<ActivityRepo, "branches">, { worktree, branch }: { worktree?: unknown; branch?: unknown }): string {
+  const open = branches.get(String(worktree)) ?? []
+  const written = String(branch || "")
+  return open.includes(written) ? written : (open.at(-1) ?? written)
 }
 
 export type WorkerInput = {
@@ -148,7 +153,7 @@ export function workerActivity(repo: WorkerRepo, item: Record<string, unknown>, 
   const working = listed.some((row) => !(row.dispatch && Object.hasOwn(ends, row.dispatch)) && !repo.gone(row.worktree))
   const folder = typeof item.worktree === "string" && item.worktree !== "" && !repo.gone(item.worktree)
   const old = rows.length === 0 && folder
-  const open = repo.checkedOut.has(itemBranch(repo, item))
+  const open = repo.checkedOut.has(currentBranch(repo, item))
   return { listed: listed.length > 0 || old, working, folder, branch: open, alive: working || old || open }
 }
 
