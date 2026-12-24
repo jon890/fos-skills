@@ -25,6 +25,9 @@ import { stateFile } from "../state-layout.ts"
 // 저장소 하나를 다시 볼 때까지의 간격
 export const OTHER_REPO_CYCLE_MS = 30 * 60 * 1000
 
+// 명령줄이 실행한 파일이 루프인지. 저장소나 checkout 의 경로에 orch-loop 가 들어 있는 다른 명령(정리 자식 등)은 루프가 아니다
+const RUNS_LOOP = /(?:^|[\s/])orch-loop\.ts(?:\s|$)/
+
 // 저장소의 워크트리를 두는 폴더
 export function dedicatedFolder(repo: string): string {
   return join(repo, "worktrees", basename(repo))
@@ -51,7 +54,7 @@ export function loopPresent(repo: string): string | null {
   if (list === null) return "프로세스 목록을 읽지 못했다"
   const target = real(mainCheckout(repo))
   const other = list.some(({ command }) => {
-    if (!command.includes("orch-loop")) return false
+    if (!RUNS_LOOP.test(command)) return false
     const named = repoArgOf(command)
     return named !== null && real(named) === target
   })

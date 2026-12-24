@@ -93,6 +93,15 @@ describe("루프가 없다는 확인", () => {
     assert.equal(present(), null)
   })
 
+  test("저장소나 checkout 의 경로에 orch-loop 가 들어 있어도 정리 명령을 루프로 보지 않는다", () => {
+    const named = makeRepo("orch-loop-demo")
+    const presentIn = () => ask(() => loopPresent(named))
+    table.add(OTHER, `node /w/orch-loop-fix/skills/orch/scripts/cleanup/cleanup-sweep.ts --repo ${named} --other-repo --orphans --apply`)
+    assert.equal(presentIn(), null)
+    table.add(OTHER, `node /w/orch-loop-fix/skills/orch/scripts/loop/orch-loop.ts --repo ${named} --foreground`)
+    assert.equal(presentIn(), "다른 상태 폴더를 쓰는 루프 프로세스가 있다")
+  })
+
   test("프로세스 목록을 읽지 못하면 루프가 있는 것으로 본다", () => {
     table.psFails = true
     assert.equal(present(), "프로세스 목록을 읽지 못했다")
