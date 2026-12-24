@@ -24,6 +24,9 @@ test("꼴마다 걸리는 글은 그 꼴 이름을 낸다", () => {
     ['{"db_password":"hunter2","port":5432}', "password"],
     ["{'secret' : 'abc'}", "password"],
     ['"비밀번호": "abc123"', "password"],
+    ['curl -d "{\\"password\\":\\"hunter2\\"}"', "password"],
+    ['{"secret": {"password": "hunter2"}}', "password"],
+    ['{"token": ["abc"]}', "password"],
   ]
   for (const [text, name] of cases) assert.equal(findSecret(text), name, text)
 })
@@ -37,6 +40,9 @@ test("이메일 꼴이 아닌 @ 와 평범한 token 낱말은 걸리지 않는�
 test("비밀값이 없는 JSON 과 CI 로그의 따옴표 친 낱말은 걸리지 않는다", () => {
   for (const text of [
     '{"password": "", "token": null, "secret": false}',
+    '{"token": undefined, "secret": None}',
+    '{"secret": {"type": "string"}}',
+    '"{\\"password\\": \\"\\"}"',
     '{"max_tokens": 4096, "tokenizer": "bpe"}',
     "error TS2339: Property 'token' does not exist on type 'Config'.",
     "error TS2741: Property 'password' is missing in type '{ id: string }'",
