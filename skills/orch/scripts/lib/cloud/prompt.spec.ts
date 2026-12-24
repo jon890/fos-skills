@@ -74,3 +74,13 @@ test("PR 본문에서 실제 모델과 effort 를 읽고, 없거나 모르면 �
   assert.deepEqual(actualOf("- 실행 모델: `claude-opus-5-6`, effort: 모름"), { model: "claude-opus-5-6", effort: null })
   for (const body of ["", "실행 모델: 모름, effort: 모름", "실행 모델: <모델 id>, effort: <effort>"]) assert.equal(actualOf(body), null)
 })
+
+test("모델 id 꼴이 아닌 값은 effort 를 적었어도 모름으로 본다", () => {
+  for (const value of ["이 환경의 규칙 때문에 적지 않음", "세션 지침이 PR 본문에 모델 id 를 넣지 못하게 해서 적지 않음(…)", "not disclosed", "claude-opus-5-6 은 요청한 값이고 실제 값은 알 수 없음"])
+    assert.equal(actualOf(`실행 모델: ${value}, effort: high`), null, value)
+})
+
+test("GitHub 가 CRLF 로 준 본문에서도 effort 없는 모델을 읽는다", () => {
+  assert.deepEqual(actualOf("실행 모델: claude-opus-5-6\r\n끝"), { model: "claude-opus-5-6", effort: null })
+  assert.deepEqual(actualOf("실행 모델: claude-opus-5-6[1m]  \r\n끝"), { model: "claude-opus-5-6[1m]", effort: null })
+})

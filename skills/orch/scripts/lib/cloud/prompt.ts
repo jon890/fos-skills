@@ -125,12 +125,15 @@ export function cloudRules(common: string): string {
 }
 
 export const cloudMark = (id: string): string => `<!-- orch-cloud ${id} -->`
-const ACTUAL = /실행 모델:\s*`?([^\s,`]+)`?(?:\s*,\s*effort:\s*`?([^\s,`.]+)`?)?/
+// 모델 값 뒤에는 쉼표나 줄 끝만 온다. 말이 더 이어지면 문장이라 모델로 읽지 않는다
+const ACTUAL = /실행 모델:\s*`?([^\s,`]+)`?(?=[ \t\r]*(?:,|$))(?:\s*,\s*effort:\s*`?([^\s,`.]+)`?)?/m
+// 영문으로 시작하고 하이픈과 숫자가 있어야 모델 id 꼴이다
+const MODEL_ID = /^(?=.*-)(?=.*\d)[A-Za-z][\w.:/[\]-]*$/
 
-// 세션이 PR 본문에 적은 실제 모델과 effort. 적지 않았거나 모른다고 적었으면 null 이다
+// 세션이 PR 본문에 적은 실제 모델과 effort. 모델 id 가 적혀 있지 않으면 null 이다
 export function actualOf(body: string): { model: string; effort: string | null } | null {
   const found = ACTUAL.exec(body)
-  if (!found || found[1] === "모름" || found[1].startsWith("<")) return null
+  if (!found || !MODEL_ID.test(found[1])) return null
   const effort = found[2]
   return { model: found[1], effort: !effort || effort === "모름" || effort.startsWith("<") ? null : effort }
 }
