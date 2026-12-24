@@ -20,6 +20,7 @@
 //                                         정리를 돌지 않는 빠른 틱은 기다리는 작업이 있을 때만 기준 브랜치를 fetch 한다
 //     다시 시도를 다 쓰고 CLOUD-QUIET 까지 보낸 작업만 남았으면 USED_UP_FETCH_MS 간격으로만 fetch 한다. 기한 알림에 브랜치 상태를 적으려고 기한이 지난 첫 틱에는 간격과 상관없이 한 번 받는다
 //     추적하던 PR 이 가득 차지 않은 열린 목록에서 사라지면 끝난 것으로 본다. 목록을 읽지 못한 틱은 판단하지 않는다.
+//     담당 저장소의 작업은 cloud-covered.ts 가 sendCloudNotices 에 그 저장소의 PR 과 CI 판정, 보내는 방법을 주어 돈다.
 import { apiTarget, ciState, failedCheck, requiredNames } from "../../lib/github/gh.ts"
 import { allOwnPrs, cloudPrOf, type AnyPr } from "../../lib/cloud/track.ts"
 import { actualOf } from "../../lib/cloud/prompt.ts"
@@ -52,15 +53,29 @@ const ciText = (ci: CloudCi | null) =>
 const sessionText = (row: CloudRecord) => `세션: ${row.url ?? `주소 모름(${row.note ?? "이유 모름"}). 웹 목록에서 orch-${row.id} 를 찾는다`}`
 const modelText = (model: string, effort: string | null) => `${model}${effort ? ` ${effort}` : ""}`
 
+// 작업을 볼 저장소와 알림을 받을 Run. kind 가 fast 면 다른 단계가 기준 브랜치를 받지 않는 틱이라 이 단계가 받는다
+export type CloudPlace = Pick<StepContext, "repo" | "runs" | "primary" | "allowNoChecks" | "kind">
+// 그 저장소의 열린 PR 과 이번 틱에 판정한 CI
+export type CloudPrs = Pick<StepState, "prs" | "ci" | "ciNames" | "ciStale">
+export type SendCloud = (kind: string, pr: number | null, row: CloudRecord, text: string, run: string | null) => void
+
 export async function notifyClouds(ctx: StepContext, state: StepState): Promise<StepResult> {
   const { report, errors } = reporter(ctx)
+  const failures = await sendCloudNotices(ctx, state, (kind, pr, row, text, run) => sendNotice(kind, pr, `${row.id} ${row.title}\n${text}`, run, ctx.repo))
+  if (failures === null && !ctx.previous[`cloud-notices@${ctx.primary}`]) return {}
+  report("cloud-notices", failures?.length ? failures.join("; ") : null)
+  return { errors }
+}
+
+// 한 저장소의 작업을 보고 알린다. 하지 못한 일의 이유를 돌려준다. 기록이 하나도 없으면 null 이다
+export async function sendCloudNotices(ctx: CloudPlace, state: CloudPrs, deliver: SendCloud): Promise<string[] | null> {
   const { repo } = ctx
   const failures: string[] = []
   const now = Date.now()
   const send = (row: CloudRecord, name: Sent, kind: string, text: string, pr: number | null = null): boolean => {
     const run = noticeRun(row.run, ctx.runs, ctx.primary)
     try {
-      sendNotice(kind, pr, `${row.id} ${row.title}\n${text}`, run, repo)
+      deliver(kind, pr, row, text, run)
     } catch (error) {
       failures.push(`${row.id}: ${oneLine(error)}`)
       return false
@@ -277,7 +292,7 @@ export async function notifyClouds(ctx: StepContext, state: StepState): Promise<
 
   try {
     const rows = cloudRecords(repo)
-    if (rows.length === 0 && !ctx.previous[`cloud-notices@${ctx.primary}`]) return {}
+    if (rows.length === 0) return null
     pickCandidates(rows)
     const missing: CloudRecord[] = []
     for (const row of rows) {
@@ -294,10 +309,9 @@ export async function notifyClouds(ctx: StepContext, state: StepState): Promise<
       }
     }
     retry(missing)
-    if (rows.length > 0) await syncActive(repo)
+    await syncActive(repo)
   } catch (error) {
     failures.push(oneLine(error))
   }
-  report("cloud-notices", failures.length ? failures.join("; ") : null)
-  return { errors }
+  return failures
 }
