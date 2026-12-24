@@ -1,5 +1,5 @@
 // request 묶음의 도움말과 출력 줄의 할 일. 메인 코디네이터끼리 일을 맡기고 답하는 명령이다.
-// 출력 줄과 내부 동작은 request/orch-request.ts 머리 주석에, 연동 JSON 의 칸은 docs/data-schema.md 의 「요청 응답」 에 둔다.
+// 출력 줄과 내부 동작은 request/orch-request.ts 머리 주석에, 연동 JSON 의 칸은 lib/coordinator/requests.ts 의 RequestResponse 에 둔다.
 import { renderHelp, usageLine } from "./format.ts"
 import type { HelpDoc } from "./format.ts"
 import type { NextRule } from "./next.ts"
@@ -8,7 +8,7 @@ const REPO: [string, string] = ["--repo", "받은 저장소(기본 주 checkout)
 const RUN: [string, string] = ["--run", "답하는 Run(기본 이 터미널의 Run)"]
 const NOT_MAIN: [string, string] = ["--not-main", "이유. 메인이 아닌 Run 에서 우회해 쓴다"]
 const SENDER_RUN: [string, string] = ["--run", "처음 보낼 때 준 Run. 그때 생략했으면 여기서도 생략한다"]
-const JSON_OUT: [string, string] = ["--json", "JSON 한 줄로 낸다. 칸은 docs/data-schema.md 의 「요청 응답」"]
+const JSON_OUT: [string, string] = ["--json", "JSON 한 줄로 낸다. 칸은 플러그인 폴더의 skills/orch/scripts/lib/coordinator/requests.ts 의 RequestResponse"]
 const ANSWER_EXIT = "0 답했다, 1 조회나 전송 실패, 2 사용법 오류, 3 없는 요청이거나 지금 상태가 받지 않는 답"
 
 export const SEND: HelpDoc = {
@@ -39,7 +39,7 @@ export const RECEIVER: HelpDoc = {
   options: [
     ["--to", "받는 저장소의 경로나 이름"],
     ["--repo", "보낼 저장소"],
-    ["--json", "JSON 한 줄로 낸다. 칸은 docs/data-schema.md 의 「받는 메인 조회 결과」"],
+    ["--json", "JSON 한 줄로 낸다. state 는 main, none, unknown 이다. main 은 받는 Run 인 run 과 대신 맡은 저장소인 via(없으면 null)를, unknown 은 reason 을 더한다"],
   ],
   exit: "0 조회했다(메인이 없거나 모를 때도), 1 저장소를 읽지 못함, 2 사용법 오류",
 }

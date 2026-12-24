@@ -10,7 +10,7 @@
 //
 //     연동: send --delivery-id <식별자> --json, get --repo <저장소> --id <번호> --json.
 //     연동 전송, 송신 조회(--to), 범위 제안의 --run 은 선택이다. 송신 조회는 --delivery-id 로도 찾으며 --after-version 은 해당 버전 뒤의 변경을 조회한다.
-//     연동 JSON 의 칸과 오류 코드는 docs/data-schema.md 의 「요청 응답」 을 따른다.
+//     연동 JSON 의 칸은 lib/coordinator/requests.ts 의 RequestResponse, 오류 코드는 아래 RequestFailure 의 주석이 정한다.
 //     동작별 사용법과 옵션, 출력 줄 끝의 `다음:` 은 lib/help/request.ts 에 있다.
 //
 //     기존 send    --run 이 없으면(Run 없는 세션) from.run 을 null 로 기록해 그대로 보낸다. 답 알림을 받을 Run 이 없으므로
@@ -113,6 +113,32 @@ import {
 } from "../lib/coordinator/requests.ts"
 
 class Usage extends Error {}
+// 연동 JSON 의 실패. 표준 출력에 `{ "code": "...", "reason": "..." }` 한 줄을 쓰고 0 이 아닌 종료 코드로 끝난다. 해당 요청이 이미 있으면 id 를 더한다.
+//     REQUEST-USAGE                    인자나 결과 파일의 칸이 틀렸다. reason 에 틀린 칸과 허용 값이 있다
+//     REQUEST-UNKNOWN                  없는 번호이거나 최초로 보낸 저장소, Run 과 다르다
+//     REQUEST-VERSION-MISMATCH         --after-version 이 현재 버전보다 높다
+//     REQUEST-NO-MAIN                  받을 메인이 없다
+//     REQUEST-SELF                     보낸 Run 이 받는 메인이다
+//     REQUEST-DELIVERY-CONFLICT        같은 전송 ID 로 저장한 제목이나 본문이 다르다. 제목은 공백을 한 칸으로 모으고 본문은 줄바꿈을 통일하고 양끝 공백을 뺀 뒤 비교한다
+//     REQUEST-SEND-FAIL, REQUEST-SEND-UNCONFIRMED
+//                                      보내지 못했거나 갔는지 모른다. id 가 있으면 기록이 남은 것이다. 같은 전송 ID 로 다시 보내면 기존 번호가 돌아오고,
+//                                      받는 저장소의 루프가 알림을 다시 보낼 때까지 delivery_state 는 pending 이다. 보드만 쓰지 못했으면 성공으로 응답하고 board.pending 에 남긴다
+//     REQUEST-SCOPE-VERSION-MISMATCH   준 범위 버전이 현재 버전과 다르다. 그 사이 새 범위를 수락했다
+//     REQUEST-SCOPE-NOT-APPLIED        수락한 범위를 계획에 반영했다는 표시가 없다
+//     REQUEST-SCOPE-CONFLICT           같은 제안 ID 의 내용이나 이미 한 답과 다르다
+//     REQUEST-SCOPE-UNKNOWN            없는 제안이다
+//     REQUEST-WORK-REMAINING           연결된 PR, worker, 단계, 후속 작업이 남았거나 보드를 읽지 못했다
+//     REQUEST-RESULT-REQUIRED          done 에 결과가 없거나, 결과에 머지된 PR 도 요약도 없다
+//     REQUEST-RESULT-UNCONFIRMED       결과의 PR 이나 배포가 기록한 근거와 다르다. done 에서 배포가 unknown 이거나, 배포가 필요한 저장소의 PR 인데 success 가 아니어도 이 코드다
+//     REQUEST-PR-LOOKUP-FAIL           PR 의 머지 여부를 조회하지 못했다. 요청은 그대로다
+//     REQUEST-FINISHING                머지 뒤 마무리가 요청을 닫는 중이다
+//     REQUEST-CLOSED                   이미 끝난 요청이다
+//     REQUEST-REFUSED                  지금 상태가 받지 않는 답이다
+//     REQUEST-KNOWLEDGE-REQUIRED       done, fail 에 지식 점검이 빠졌다
+//     REQUEST-KNOWLEDGE-UNKNOWN        없거나 뺀 지식 후보 ID 다
+//     REQUEST-MAIN-UNKNOWN             받는 메인을 판정하지 못했다
+//     REQUEST-REPO-FAIL                저장소를 찾거나 읽지 못했다
+//     REQUEST-IO-FAIL                  요청 기록이나 번호 파일을 읽거나 쓰지 못했다. 다른 코드에 들지 않는 실패도 이 코드다
 class RequestFailure extends Error {
   readonly status: 1 | 2 | 3 | 4
   readonly code: string
@@ -333,6 +359,11 @@ function sendDelivery(values: Values): number {
   }
 }
 
+// 요청을 보내기 전에 받는 메인을 조회한다. 조회 결과는 종료 코드 0 이고 --json 이면 JSON 한 줄이다. state 마다의 칸은 이렇다.
+//     main     요청을 받을 메인이 있다. run 은 받는 Run ID, via 는 위임을 맡은 저장소의 절대 경로다. 대상 저장소의 메인이 받으면 via 는 null 이다
+//     none     요청을 받을 메인이 없다
+//     unknown  Orca 조회에 실패해 메인을 판정할 수 없다. reason 은 조회 실패 이유다
+// 잘못된 인자나 저장소 경로는 다른 요청 명령처럼 RequestFailure 의 꼴이다. --json 이 없으면 REQUEST-MAIN, REQUEST-NO-MAIN, REQUEST-MAIN-UNKNOWN 가운데 하나로 시작하는 한 줄이다
 function receiver(values: Values): number {
   checkOptions(values, ["to", "repo", "json"])
   const to = required(values.to, "to")
@@ -547,7 +578,7 @@ function answer(action: RequestAction, values: Values, machine: boolean): number
     }
     if (result.code === 2) {
       const reason = result.line.split(" ").slice(2).join(" ")
-      // 기계용 오류는 기록이 있으면 id 를 담는다(docs/data-schema.md 의 「요청 응답」)
+      // 기계용 오류는 기록이 있으면 id 를 담는다(RequestFailure 의 주석)
       if (machine) throw new RequestFailure(2, "REQUEST-USAGE", reason, requestId(number))
       throw new Usage(reason)
     }

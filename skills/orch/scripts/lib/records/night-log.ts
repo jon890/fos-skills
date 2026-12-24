@@ -1,12 +1,9 @@
 // 밤사이 기록의 날짜 경계, 파일 꼴, 진행 표시. 쓰기는 orch night add, 아침 처리는 orch night morning(night/night-log.ts)이 한다.
 // 설계: docs/features/orch/orch-folder-roles/design.md 「밤사이 기록 꼴」, 「아침 처리와 진행 표시」. 할 일은 출력 줄의 `다음:`(lib/help/records.ts)이 알린다.
 //
-// 자리: <orch>/night-log/<YYYY-MM-DD>.md 하나가 그날 기록이다. 진행 표시(night-log.json)의 형식은 night-log.schema.ts 가 정의한다.
+// 자리: <orch>/night-log/<YYYY-MM-DD>.md 하나가 그날 기록이다. 기록의 형식은 night-record.schema.ts 가, 진행 표시(night-log.json)의 형식은 night-log.schema.ts 가 정의한다.
 // 날짜(nightDate): 한국 시간(Asia/Seoul) 06시 전이면 전날이다. 머신 시간대와 상관없다(설계 DECISION10).
 // 처리할 기록: 날짜가 nightDate(now) 보다 이른 기록이다. 오늘 날짜의 기록은 다음 날 06시 뒤에 처리한다.
-//
-// 기록 꼴: 제목 줄 `# 밤사이 기록 <날짜>` 하나와 세 절(대신 정한 결정, 처리한 알림과 막힘, 아침에 물을 것)이 이 순서로 있고,
-//   절 안은 `- HH:MM <글>` 한 줄 항목과 빈 줄만 있다. 빈 절은 허용한다. 꼴이 틀리면 parseRecord 가 줄 번호와 이유를 돌려준다.
 import { createHash } from "node:crypto"
 import { readdirSync, readFileSync } from "node:fs"
 import { join } from "node:path"
@@ -14,21 +11,14 @@ import { saveText, savedText, textOf, withLongStateLock } from "../fs.ts"
 import { pathOf } from "../paths.ts"
 import { stateFile, type StateFile } from "../state-layout.ts"
 import { emptyProgress, parseProgress, type Progress } from "./night-log.schema.ts"
+import { parseRecord, SECTION_ORDER, SECTIONS, TITLE, type Item, type NightRecord } from "./night-record.schema.ts"
+
+export { emptyRecord, parseRecord, SECTION_ORDER, SECTIONS, type Item, type NightRecord, type Parsed, type Section } from "./night-record.schema.ts"
 
 export const NIGHT_TIME_ZONE = "Asia/Seoul"
 export const NIGHT_BOUNDARY_HOUR = 6
-export const SECTIONS = { decided: "대신 정한 결정", handled: "처리한 알림과 막힘", ask: "아침에 물을 것" } as const
-export type Section = keyof typeof SECTIONS
-export const SECTION_ORDER: readonly Section[] = ["decided", "handled", "ask"]
-const TITLE = "밤사이 기록"
 const DATE_RE = /^\d{4}-\d{2}-\d{2}$/
 const FILE_RE = /^(\d{4}-\d{2}-\d{2})\.md$/
-const ITEM_RE = /^- ([01]\d|2[0-3]):([0-5]\d) (\S.*)$/
-
-export type Item = { time: string; text: string }
-export type NightRecord = { date: string } & Record<Section, Item[]>
-export type Parsed = { ok: true; record: NightRecord } | { ok: false; reason: string }
-
 const seoul = new Intl.DateTimeFormat("en-CA", {
   timeZone: NIGHT_TIME_ZONE,
   year: "numeric",
@@ -66,43 +56,6 @@ export function nightDir(repo: string): string {
 export function recordPath(repo: string, date: string): string {
   if (!DATE_RE.test(date)) throw new Error(`날짜 꼴이 아니다: ${date}`)
   return join(nightDir(repo), `${date}.md`)
-}
-
-export function emptyRecord(date: string): NightRecord {
-  return { date, decided: [], handled: [], ask: [] }
-}
-
-export function parseRecord(source: string, date: string): Parsed {
-  const lines = source.split("\n")
-  const record = emptyRecord(date)
-  let section: Section | null = null
-  let next = 0
-  let titled = false
-  for (let i = 0; i < lines.length; i++) {
-    const line = lines[i].replace(/\r$/, "")
-    const at = `${i + 1}번 줄`
-    if (!line.trim()) continue
-    if (!titled) {
-      if (line !== `# ${TITLE} ${date}`) return { ok: false, reason: `${at}: 첫 줄이 "# ${TITLE} ${date}" 가 아니다` }
-      titled = true
-      continue
-    }
-    if (line.startsWith("#")) {
-      const expected = SECTION_ORDER[next]
-      if (!expected) return { ok: false, reason: `${at}: 세 절 뒤에 제목이 더 있다` }
-      if (line !== `## ${SECTIONS[expected]}`) return { ok: false, reason: `${at}: "## ${SECTIONS[expected]}" 절이 올 자리다` }
-      section = expected
-      next += 1
-      continue
-    }
-    if (!section) return { ok: false, reason: `${at}: 절 밖의 글이다` }
-    const m = ITEM_RE.exec(line)
-    if (!m) return { ok: false, reason: `${at}: "- HH:MM <글>" 한 줄 항목이 아니다` }
-    record[section].push({ time: `${m[1]}:${m[2]}`, text: m[3] })
-  }
-  if (!titled) return { ok: false, reason: "제목 줄이 없다" }
-  if (next < SECTION_ORDER.length) return { ok: false, reason: `"## ${SECTIONS[SECTION_ORDER[next]]}" 절이 없다` }
-  return { ok: true, record }
 }
 
 export function renderRecord(record: NightRecord): string {

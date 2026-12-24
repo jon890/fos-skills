@@ -21,7 +21,7 @@
 
 ## 저장 파일 목차
 
-`store/` 로 시작하는 경로는 orch 루트의 상태 파일이다. 폴더마다 절을 나눈다. 옛 배치의 자리는 [orch 루트에 더하는 파일](#orch-루트에-더하는-파일)의 설명을 따른다.
+`store/` 로 시작하는 경로는 orch 루트의 상태 파일이다. 폴더마다 절을 나눈다. "그 밖의 파일" 의 경로도 orch 루트 기준이고, `.orch/board.json` 만 Git 작업 트리 기준이다. 옛 배치의 자리는 [orch 루트에 더하는 파일](#orch-루트에-더하는-파일)의 설명을 따른다.
 아직 옮기지 않은 형식은 아래 절의 표와 그 파일을 쓰는 코드의 머리 주석에 있다.
 
 <!-- stored-schemas:start node scripts/docs/render-schema-index.ts 가 만든다. 직접 고치지 않는다 -->
@@ -107,6 +107,7 @@
 | `store/notices/notice-digest/<Run>.network.json` | GitHub 조회가 연결 장애로 실패하고 있는 호스트를 적어 `NETWORK-DOWN` 과 `NETWORK-UP` 을 장애마다 한 번만 알리게 한다. | [`network-outages.schema.ts`](../skills/orch/scripts/lib/coordinator/network-outages.schema.ts) |
 | `store/notices/notify-conflicts.json` | base 와 충돌한다고 이미 알린 PR 을 HEAD 와 충돌 파일마다 적어 같은 충돌을 두 번 알리지 않게 한다. | [`notify-conflicts.schema.ts`](../skills/orch/scripts/lib/pr/notify-conflicts.schema.ts) |
 | `store/notices/orphans.json` | 주인 없이 남은 워크트리와 브랜치마다 판정과, 처음 본 시각, 알린 시각, 지울 예정 시각을 적는다. | [`orphans.schema.ts`](../skills/orch/scripts/lib/cleanup/orphans.schema.ts) |
+| `store/notices/orphans.lock` | 루프와 수동 정리가 `orphans.json` 을 동시에 쓰지 않게 하는 잠금이다. | [`orphans-lock.schema.ts`](../skills/orch/scripts/lib/cleanup/orphans-lock.schema.ts) |
 | `store/notices/questions-closed.json` | dispatch 가 끝나 답할 곳이 없는 질문을 판정 근거와 함께 적어 다시 알리지 않게 한다. | [`questions-closed.schema.ts`](../skills/orch/scripts/lib/coordinator/questions-closed.schema.ts) |
 | `store/notices/questions-seen.json` | worker 의 질문을 코디네이터에게 마지막으로 알린 시각을 적어, 답이 없을 때만 정한 간격으로 다시 알리게 한다. | [`questions-seen.schema.ts`](../skills/orch/scripts/lib/coordinator/questions-seen.schema.ts) |
 | `store/notices/queue-dropped.json` | 머지 큐가 뺀 PR 가운데 루프 로그에 옮기고 `QUEUE-DROPPED` 로 알린 것을 적어 같은 이유를 두 번 알리지 않게 한다. | [`queue-dropped.schema.ts`](../skills/orch/scripts/loop/steps/queue-dropped.schema.ts) |
@@ -239,7 +240,22 @@
 
 | 경로 | 담는 것 | 형식 |
 | --- | --- | --- |
+| `.orch/board.json` | 작업 현황 보드의 항목마다 상태, 단계 줄, PR, 맡은 worker 를 적는다. | [`board.schema.ts`](../modules/work-board/board.schema.ts) |
+| `config.reference.jsonc` | 활성 설정 키의 기본값과 설명을 주석과 함께 적은 참고 파일이다. | [`config-reference-file.schema.ts`](../skills/orch/scripts/lib/config-reference-file.schema.ts) |
+| `data/knowledge-public-repo/store.json` | 받은 공개 지식 후보마다의 결과, 묶음마다의 원고와 게시 PR, 요청마다의 회신 여부를 적는다. | [`knowledge-public-store.schema.ts`](../skills/orch/scripts/lib/records/knowledge-public-store.schema.ts) |
+| `feedback/<slug>.md` | 스킬과 도구의 개선 후보 하나를 근거, 판단, 상태와 함께 적는다. | [`feedback.schema.ts`](../skills/orch/scripts/lib/records/feedback.schema.ts) |
+| `knowledge/<적은 날>-<해시>.md` | 맥락 문서에 넣을 지식 후보 하나를 주제, 상태, 출처가 붙은 사실과 함께 적는다. | [`knowledge.schema.ts`](../skills/orch/scripts/core/knowledge.schema.ts) |
+| `night-log/<YYYY-MM-DD>.md` | 사용자가 없는 밤에 대신 정한 결정, 처리한 알림과 막힘, 아침에 물을 것을 날짜마다 적는다. | [`night-record.schema.ts`](../skills/orch/scripts/lib/records/night-record.schema.ts) |
 | `peer-boundary.json` | orch 루트에 두는, 두 맥 협업과 분배에서 이 저장소가 등록한 상대 목록이다. | [`repo-peers.schema.ts`](../skills/orch/scripts/lib/distribution/repo-peers.schema.ts) |
+| `queue/open-pr-starts.json` | 열린 PR 상한에서 자리를 받았지만 아직 띄운 기록을 남기지 않은 새 작업을 적는다. | [`open-pr-starts.schema.ts`](../skills/orch/scripts/lib/launch/open-pr-starts.schema.ts) |
+| `state` | 상태 파일을 옮긴 저장소의 표지로, 옛 버전이 같은 자리에 폴더를 다시 만들지 못하게 막는다. | [`state-marker.schema.ts`](../skills/orch/scripts/lib/state-marker.schema.ts) |
+| `store-gate/<pid>-<시작 시각>-<무작위>` | 상태를 쓰거나 읽는 명령이 도는 동안 상태를 옮기지 못하게 하는 사용 표시다. | [`state-section-mark.schema.ts`](../skills/orch/scripts/lib/state-section-mark.schema.ts) |
+| `store-gate/hold.json` | 상태를 되돌린 뒤 자동 옮기기를 끈 시각과 이유를 적는다. | [`state-move-hold.schema.ts`](../skills/orch/scripts/lib/state-move-hold.schema.ts) |
+| `store-gate/last.json` | 상태를 옮기거나 되돌린 마지막 결과와, 옮기지 못하고 있는 이유를 적는다. | [`state-move-last.schema.ts`](../skills/orch/scripts/lib/state-move-last.schema.ts) |
+| `store-gate/move.json` | 상태를 옮기거나 되돌리는 일의 진행을 적어, 도중에 죽어도 다음 프로세스가 이어서 끝내게 한다. | [`state-move.schema.ts`](../skills/orch/scripts/lib/state-move.schema.ts) |
+| `store-gate/mover.lock` | 상태를 옮기는 프로세스가 하나만 돌게 하는 잠금이다. | [`state-mover-lock.schema.ts`](../skills/orch/scripts/lib/state-mover-lock.schema.ts) |
+| `store/unknown/` | 상태를 옮길 때 orch 가 모르던 이름, 받을 Run 을 모르는 옛 알림, 그사이 옛 버전이 다시 만든 파일을 그대로 둔다. | [`state-unknown.schema.ts`](../skills/orch/scripts/lib/state-unknown.schema.ts) |
+| `study/<slug>.md` | 사용자가 나중에 공부하거나 글로 쓸 후보 하나를 상태와 함께 적는다. | [`study.schema.ts`](../skills/orch/scripts/lib/records/study.schema.ts) |
 | `~/.config/orch/config.json` | 이 맥 하나의 검사와 worker 상한, 사람 없는 인스턴스 여부, 클라우드 세션, 기능 분배를 정하는 머신 설정이다. | [`machine-config.schema.ts`](../skills/orch/scripts/lib/machine/machine-config.schema.ts) |
 | `~/.config/orch/docker-created/<dispatch>.json` | docker 래퍼가 그 dispatch 의 워크트리에서 만든 Docker 자원을 적어 정리가 회수할 근거로 쓴다. | [`docker-index.schema.ts`](../skills/orch/scripts/lib/cleanup/docker-index.schema.ts) |
 | `~/.config/orch/peer-boundary.json` | 이 맥이 다른 맥과 협업할 때 허용하는 상대, 저장소, 코디네이터 주소를 정하는 머신 정책이다. | [`machine-policy.schema.ts`](../skills/orch/scripts/lib/distribution/machine-policy.schema.ts) |
@@ -292,45 +308,11 @@
 
 ## Grok 요금제 한도
 
-`grok usage --json` 에서 유효한 한도를 얻지 못하면 로컬 로그인으로 결제 API 를 조회한다.
-
-| 항목 | 읽는 값 |
-| --- | --- |
-| 로그인 파일 | `$GROK_HOME/auth.json`. `GROK_HOME` 이 비어 있으면 `~/.grok/auth.json` |
-| 로그인 항목 | `https://auth.x.ai` 또는 `https://auth.x.ai::` 로 시작하는 항목의 `key`, `user_id`, `expires_at`. 만료까지 5분 이상 남은 로그인을 사용한다 |
-| 결제 API | 기본 주소 `https://cli-chat-proxy.grok.com/v1`. `GROK_CLI_CHAT_PROXY_BASE_URL` 로 바꿀 수 있다 |
-| 요청 | `GET /billing?format=credits` 를 먼저 호출한다. 주간 사용률이 없으면 `GET /billing` 을 호출한다. 요청당 10초까지 기다린다 |
-| 헤더 | `Authorization: Bearer <key>`, `X-XAI-Token-Auth: xai-grok-cli`, `Accept: application/json`, `x-userid: <user_id>` |
-| 주간 사용률 | `config.creditUsagePercent` 를 사용한다. 초기화는 `config.currentPeriod.end`, 없으면 `config.billingPeriodEnd`. 두 사용률이 모두 없으면 응답의 주간 기간이 결제 기간과 일치할 때 0% 로 본다 |
-| 월간 사용률 | `config.used.val` 을 양수인 `config.monthlyLimit.val` 로 나눈 백분율. 초기화는 `config.currentPeriod.end`, 없으면 `config.billingPeriodEnd` |
-
-초기화 시각은 epoch 밀리초로 바꾼다. 조회에 실패하거나 HTTP 401 또는 403 을 받으면 `USAGE-UNKNOWN` 에 이유만 남긴다.
+`grok usage --json` 에서 한도를 얻지 못했을 때 결제 API 에서 읽는 값과 요청 방법은 [`grok-limits.ts`](../skills/orch/scripts/lib/accounts/grok-limits.ts) 의 머리 주석이 정의한다.
 
 ## 사용자 결정 질문 형식
 
-worker 가 `worker-ask` 로, 코디네이터가 사용자에게 묻는 결정 질문의 본문 형식이다. 보드가 이 형식을 읽어 결정 필요 항목을 그린다.
-
-```text
-결정: <무엇을 정하는지 한 줄>
-배경: <왜 지금 정해야 하는지>
-선택지:
-- <선택지 이름>: <고르면 생기는 결과>
-- <선택지 이름>: <고르면 생기는 결과>
-권장: <선택지 이름>. <이유>
-```
-
-| 규칙 | 값 |
-| --- | --- |
-| 첫 줄 | `결정:` 으로 시작하고 그 뒤에 제목이 있다. 보드가 이 줄을 항목 제목으로 쓴다. 제목이 비면 보드는 형식이 없는 질문처럼 본문 앞부분을 보인다 |
-| 화면 시안 | 사용자에게 보이는 화면이 바뀌는 결정에는 `결정:` 아래에 `종류: 화면` 과 `시안: <HTML 파일 절대경로>` 를 한 줄씩 둔다. `종류: 화면` 이 있는 블록에는 실제 파일을 가리키는 `시안:` 줄이 정확히 하나 있어야 한다. 표지가 없는 블록에는 시안 검사를 적용하지 않는다 |
-| 선택지 | `- ` 로 시작하는 줄이 둘 이상이다 |
-| 권장 | `권장:` 으로 시작하는 줄이 하나다. 보드가 제목 아래에 이 줄을 보인다 |
-| 검사 | `worker-ask --decision` 이 형식을 보고, 어긋나면 묻지 않고 빠진 줄을 알리며 종료 코드 2 로 끝난다 |
-| 여러 결정 | `결정:` 줄마다 블록이 나뉜다. 블록마다 위 화면 시안, 선택지와 권장 규칙을 따른다. 보드는 첫 결정 제목에 "외 N개" 를 붙이고 첫 권장안을 보인다. spec 인터뷰가 한 라운드의 결정을 한 질문으로 보낼 때 쓴다. 한 질문에는 4개까지 담는다(사용자에게 묻는 구조화 질문 도구가 한 번에 4개까지라서). 넘으면 `worker-ask` 가 묻지 않고 종료 코드 2 로 끝나며 4개씩 나눠 질문마다 보내게 한다 |
-| 답 | 블록이 둘 이상이면 답은 블록 순서대로 `D1=<고른 답>` 한 줄씩이다. `worker-ask` 가 바로 받은 답은 빠진 번호를 stderr 로 알리고, 깨운 뒤 읽은 답은 `--check-answer <답> --question-file <보낸 파일>` 로 대조한다(빠지면 `MISSING D3` 와 종료 코드 2) |
-| 긴 본문 | `--question-file <파일>` 로 보낸다. `--question` 과 함께 줄 수 없고, `--decision` 이면 파일 내용의 첫 줄을 검사한다 |
-| 형식이 없는 질문 | 기술 질문이나 막힘 보고다. 보드는 지금처럼 본문 앞부분을 보인다 |
-| 만료 줄 | 질문에 담은 값이 쓸 수 없게 되는 시각이다. `worker-ask --expires-at <ISO 시각>` 이 본문 끝에 `만료: <UTC ISO 시각>` 한 줄을 붙이고, 지난 시각이면 보내지 않는다. 상주 루프의 질문 알림 줄은 그 시각이 지나면 질문 앞에 `[만료됨]` 을 붙인다. 결정 질문과 형식이 없는 질문 모두에 붙일 수 있다 |
+worker 와 코디네이터가 사용자에게 묻는 결정 질문의 본문 형식은 [`decision-blocks.ts`](../skills/orch/scripts/core/decision-blocks.ts) 의 머리 주석이, 보내는 옵션과 답 대조는 [`worker-ask.ts`](../skills/orch/scripts/worker/worker-ask.ts) 의 머리 주석이 정의한다.
 
 ## config.json 에 더하는 절
 
@@ -341,166 +323,34 @@ worker 가 `worker-ask` 로, 코디네이터가 사용자에게 묻는 결정 �
 
 ## 받는 메인 조회 결과
 
-`orch request receiver --to <대상> --repo <송신 저장소> --json` 은 요청을 보내기 전에 받는 메인을 조회한다.
-조회 결과는 종료 코드 0과 JSON 한 줄로 돌려준다.
-
-| `state` | 뜻 | 추가 필드 |
-| --- | --- | --- |
-| `main` | 요청을 받을 메인이 있다 | `run` 은 받는 Run ID다. `via` 는 위임을 맡은 저장소의 절대 경로이며, 대상 저장소의 메인이 받으면 `null` 이다 |
-| `none` | 요청을 받을 메인이 없다 | 없음 |
-| `unknown` | Orca 조회에 실패해 메인을 판정할 수 없다 | `reason` 은 조회 실패 이유다 |
-
-잘못된 인자나 저장소 경로는 기존 요청 명령과 같은 오류 형식인 `{ "code": "...", "reason": "..." }` 과 0이 아닌 종료 코드로 돌려준다.
-`--json` 을 생략하면 `REQUEST-MAIN`, `REQUEST-NO-MAIN`, `REQUEST-MAIN-UNKNOWN` 중 하나로 시작하는 한 줄을 출력한다.
+`orch request receiver --json` 이 내는 JSON 의 칸은 [`orch-request.ts`](../skills/orch/scripts/request/orch-request.ts) 의 `receiver` 주석이 정의한다.
 
 ## 요청 응답
 
-`orch request` 의 `send --json`, `get`, `propose-scope`, `answer-scope`, `mark-scope-applied`, `done --json`, `fail --json` 은 표준 출력에 JSON 객체 하나를 쓴다. 경고와 진단은 표준 오류로 나온다.
-옵션과 종료 코드는 `orch request <동작> --help` 에, 전송 ID 로 같은 요청을 찾는 규칙은 [요청 설계](features/orch/orch-main-coordinator/design.md#명령-표)에 있다.
-
-| 칸 | 뜻 |
-| --- | --- |
-| `id`, `delivery_id` | 받는 저장소의 요청 번호와 전송 ID. 전송 ID 없이 보낸 요청은 null 이다 |
-| `state`, `reason` | `sent`, `accepted`, `held`, `rejected`, `done`, `failed` 중 현재 상태와 이유 |
-| `response_version`, `changed` | 생성, 전달, 보드 반영, 상태, 이유, 범위, 결과가 바뀔 때마다 버전이 오른다. 첫 응답이 3일 수 있으니 이전에 받은 값보다 큰지만 비교한다. 전체 응답의 `changed` 는 true 다. `--after-version` 이 현재 버전과 같으면 `id`, `response_version`, `changed: false` 만 온다 |
-| `delivery_state` | 메인 알림이 확인되거나 메인이 답했으면 `delivered`, 아직이면 `pending` |
-| `board` | `to` 와 `from` 은 보드 항목 ID 다. 같은 보드를 쓰면 `from` 은 null 이다. `pending` 은 반영을 기다리는 쪽의 목록이다 |
-| `result` | `merged_prs` 는 머지된 PR 주소, `deployment` 는 `success`, `not_required`, `unknown` 중 하나, `summary` 는 결과 요약 또는 null 이다. 기록한 결과가 없으면 `result` 가 null 이다. `--result-file` 도 이 꼴이다 |
-| `scope_version`, `scope_body` | 현재 범위의 버전과 본문. 처음에는 1 과 최초 본문이다 |
-| `scope_proposals` | 범위 변경 제안 목록. 제안마다 `proposal_id`, 기준 `scope_version`, 새 범위 `body`, `decision`(`pending`, `accepted`, `rejected`), `reason` 을 담는다 |
-| `issue` | 요청으로 올린 기능 항목의 GitHub 이슈 주소. 이슈가 없으면 칸이 없다 |
-| `title`, `body`, `applied_scope_version` | 받는 메인의 `get` 에만 있다. 제목, 최초 본문, 계획에 반영한 범위 버전이다 |
-
-실패하면 `{ "code": "...", "reason": "..." }` 을 돌려주고, 해당 요청이 이미 있으면 `id` 를 더한다.
-보내기에서 `id` 가 있는 `REQUEST-SEND-FAIL` 과 `REQUEST-SEND-UNCONFIRMED` 는 기록이 남은 것이다. 같은 전송 ID 로 다시 보내면 기존 번호가 돌아오고, 받는 저장소의 루프가 알림을 다시 보낼 때까지 `delivery_state` 는 `pending` 이다. 보드만 쓰지 못했으면 성공으로 응답하고 `board.pending` 에 남긴다. 알림은 다시 조회하라는 신호로만 쓰고, 최신 `response_version` 을 확인한다.
-
-| `code` | 뜻 |
-| --- | --- |
-| `REQUEST-USAGE` | 인자나 결과 파일의 칸이 틀렸다. `reason` 에 틀린 칸과 허용 값이 있다 |
-| `REQUEST-UNKNOWN` | 없는 번호이거나 최초로 보낸 저장소, Run 과 다르다 |
-| `REQUEST-VERSION-MISMATCH` | `--after-version` 이 현재 버전보다 높다 |
-| `REQUEST-NO-MAIN`, `REQUEST-SELF` | 받을 메인이 없다. 보낸 Run 이 받는 메인이다 |
-| `REQUEST-DELIVERY-CONFLICT` | 같은 전송 ID 로 저장한 제목이나 본문이 다르다. 제목은 공백을 한 칸으로 모으고 본문은 줄바꿈을 통일하고 양끝 공백을 뺀 뒤 비교한다 |
-| `REQUEST-SCOPE-VERSION-MISMATCH` | 준 범위 버전이 현재 버전과 다르다. 그 사이 새 범위를 수락했다 |
-| `REQUEST-SCOPE-NOT-APPLIED` | 수락한 범위를 계획에 반영했다는 표시가 없다 |
-| `REQUEST-WORK-REMAINING` | 연결된 PR, worker, 단계, 후속 작업이 남았거나 보드를 읽지 못했다 |
-| `REQUEST-RESULT-REQUIRED` | `done` 에 결과가 없거나, 결과에 머지된 PR 도 요약도 없다 |
-| `REQUEST-RESULT-UNCONFIRMED` | 결과의 PR 이나 배포가 기록한 근거와 다르다. `done` 에서 배포가 `unknown` 이거나, 배포가 필요한 저장소의 PR 인데 `success` 가 아니어도 이 코드다 |
-| `REQUEST-PR-LOOKUP-FAIL` | PR 의 머지 여부를 조회하지 못했다. 요청은 그대로다 |
-| `REQUEST-FINISHING` | 머지 뒤 마무리가 요청을 닫는 중이다 |
-| `REQUEST-CLOSED`, `REQUEST-REFUSED` | 이미 끝난 요청이다. 지금 상태가 받지 않는 답이다 |
-| `REQUEST-KNOWLEDGE-REQUIRED`, `REQUEST-KNOWLEDGE-UNKNOWN` | `done`, `fail` 에 지식 점검이 빠졌다. 없거나 뺀 지식 후보 ID 다 |
-| `REQUEST-SCOPE-CONFLICT`, `REQUEST-SCOPE-UNKNOWN` | 같은 제안 ID 의 내용이나 이미 한 답과 다르다. 없는 제안이다 |
-| `REQUEST-MAIN-UNKNOWN`, `REQUEST-REPO-FAIL` | 받는 메인을 판정하지 못했다. 저장소를 찾거나 읽지 못했다 |
+`orch request` 의 연동 JSON 은 [`requests.ts`](../skills/orch/scripts/lib/coordinator/requests.ts) 의 `RequestResponse` 가, 실패의 꼴과 오류 코드는 [`orch-request.ts`](../skills/orch/scripts/request/orch-request.ts) 의 `RequestFailure` 주석이 정의한다.
 
 ## 보드 파일
 
-보드의 기본 위치는 Git 작업 트리의 `.orch/board.json`이다. Git 밖에서 시작한 세션은 `~/.orch/board.json`을 사용한다. 옛 `.omc` 경로의 보드는 읽지 않고, 그 파일만 남았으면 옮길 자리를 알린다. `finish.board`로 명시한 위치가 기본값보다 앞선다. 경로 선택과 이전 방법은 [work-board README](../extensions/work-board/README.md#보드에-항목-적기)와 `orch paths check` 의 출력에 있다.
-
-| 보드 항목의 칸 | 값 |
-| --- | --- |
-| `priority` | 선택 값. 1부터 `Number.MAX_SAFE_INTEGER`까지의 정수로, 숫자가 작을수록 같은 상태 묶음에서 먼저 보인다. 같은 값이거나 값이 없는 항목끼리는 파일 순서를 따른다. 값을 지우면 이 칸을 생략한다 |
-| `feature` | 저장소 기준 기능 폴더 경로. 스펙 PR 에서 기능 폴더를 확인하기 전에는 생략한다 |
-| `feature-repo` | 기능 폴더가 속한 저장소의 주 checkout 실경로. `feature` 와 함께 쓴다 |
-| `feature-final-pr` | 기능의 마지막 단계를 머지한 PR 번호. 끝난 단계 줄을 정리한 뒤에도 남은 단계가 끝나면 항목을 닫는 데 쓴다 |
-| `pr-rows` | 기능 항목의 PR 줄 목록. 설계의 "PR 나눔" 표로 만든다. 줄은 고정 `id`, 표 순번 `number`(표에서 빠진 줄은 `null` 이고 옛 순번은 `was`), `name`, `requirements`, 앞 줄의 id 목록 `after`, 자동 `status` 와 기본 기다림 `wait`, 코디네이터가 적은 `progress`(문구와 적을 때의 상태)와 `wait-note`, 마지막으로 성공한 열린 PR 조회 값 `open`, 결정 대기 `decision`, 걸린 실제 PR 목록 `prs`(`repo`, `number`, `merged`)를 둔다. `set` 으로 쓰지 못한다. 형식은 `extensions/work-board/bin/board.ts` 머리 주석의 "PR 줄" 이 소유한다 |
-| `pr-rows-design` | PR 줄에 마지막으로 적용한 설계 PR 의 머지 커밋. 같은 설계를 두 번 적용하지 않고 더 새 설계만 적용하는 데 쓴다 |
-| `feature-final-report` | PR 없이 기능의 마지막 단계를 끝낸 worker 의 dispatch id |
-| `request-from` | `orch request` 로 받은 요청 항목의 보낸 저장소 이름. 같은 저장소 안의 요청이면 생략한다. 창이 제목 앞 `[<이름> 요청]` 으로 그린다 |
-| `request-to` | 보낸 쪽 요청 항목의 받는 저장소 이름. 창이 제목 앞 `[<이름> 에 보낸 요청]` 으로 그린다 |
-| `issue` | 항목의 GitHub 이슈 주소(`https://github.com/<owner>/<repo>/issues/<번호>`). 두 맥 협업의 맡음 판정과 인계가 읽는다. 없으면 맡음 확인 없이 지금처럼 동작한다 |
-| `claim` | 이슈 판정으로 쓴 맡은 쪽 표시 글(`맡음: <계정> / <맥 이름>`, `넘기는 중: <보내는 맥> → <받는 맥>`, `맡은 쪽 없음`). `orch board claim` 과 인계가 쓰고 창이 `issue` 와 함께 칩으로 그린다. 판정은 `skills/orch/scripts/lib/distribution/claims.ts` 가 소유한다 |
-| `handoff` | 끝나지 않은 맥 사이 인계 번호(`ho-<시각>-<글자>`). 보내는 맥은 원본을 내릴 때까지, 받는 맥은 회신할 때까지 둔다. `board.ts del --if-handoff` 가 이 값이 같을 때만 지운다. 기록은 `store/board/handoffs/` |
-| `done-reason` | `orch board set <항목> done --reason "<이유>"` 로 끝나지 않은 wait 단계를 남긴 채 완료할 때 적은 이유. 없으면 생략한다. 자동 완료는 이 칸을 쓰지 않는다 |
-| `absorbed` | 아침 정리(`orch board tidy`)가 이 항목에 합친 항목의 id 목록. 이 칸이 있으면 PR 머지가 그 PR 의 단계만 끝내고, 지시서에 적힌 옛 id 는 이 항목으로 찾는다. `set` 으로 쓰지 못한다. 규칙은 [아침 보드 정리 설계](features/board/board-morning-tidy/design.md)에 있다 |
-| `createdAt` | 항목을 만든 시각. `set` 으로 새 항목을 만들 때와 `worker-add` 가 항목을 만들 때 남긴다. 다른 세션 PR 연결은 이 시각, 없으면 가장 이른 worker 줄의 `at`, 없으면 연결 기록에 남긴 처음 본 시각보다 먼저 머지된 PR 을 기록하지 않는다. 형식은 `extensions/work-board/bin/board.ts` 머리 주석이 소유한다 |
-| `auto-undo` | 마지막 자동 반영 하나. `kind` 는 `merge`, `link`, `check` 이고 `pr`, `at`, `before`, `after` 를 둔다. `set` 으로 쓰지 못하고 창에 그리지 않는다. 규칙은 `extensions/work-board/references/behavior.md` 의 자동 반영 기록과 되돌리기 절이 소유한다 |
-| `auto-undone` | 되돌린 머지와 연결의 PR 번호 목록. 확인 통과를 되돌린 경우는 넣지 않고, 다시 연 단계의 `checks` 정의를 지운다 |
-| `approval-decline-handled` | 보드에 반영한 게시 거절의 `{id, version, closedAt}` 목록이다. `id`는 카드 ID다. 보드 변경과 함께 써서 재시도에서 같은 보드 변경을 건너뛴다. 칸이 없으면 빈 목록으로 본다. 새 거절을 반영할 때 닫힌 시각이 7일을 넘긴 표지를 정리한다 |
-| `checks` | 배포 뒤 확인 정의 목록. 항목은 `step`, `run`, `expect`, `pr`, `attachedAt`, `body` 다. `body` 는 붙일 때 단계 글에서 번호를 뺀 것이고 없으면 생략한다. `orch board check` 의 `--command` 가 `run` 에 들어간다. `set` 으로 쓰지 못한다. 실행 상태는 `store/board/board-checks.json` |
+보드 파일 `.orch/board.json` 의 위치와 항목의 칸은 [`board.schema.ts`](../modules/work-board/board.schema.ts) 가 정의한다.
 
 ## 보드 항목의 worker 줄
 
-항목의 `workers`는 worker 줄 목록이다. 필드가 없는 옛 항목은 대표 칸(`worktree`, `branch`)으로 읽는다. 선택 이유는 [항목 하나에 worker 여럿 설계](features/board/board-item-workers/design.md#결정)에 있다.
-
-| 칸 | 값 |
-| --- | --- |
-| `role` | `impl`(구현), `follow`(후속), `review`(리뷰), `verify`(검증) |
-| `dispatch` | dispatch id 또는 `null` |
-| `worktree` | 워크트리 이름. 줄의 열쇠 |
-| `branch` | 브랜치 이름 또는 `null` |
-| `pr` | PR 번호 또는 `null`. 리뷰, 검증은 대상 PR |
-| `todo-steps` | `1=3,2=4`. PR 없는 지시서로 단계를 만든 줄만 갖는다. 지시서 "할 일" 번호와 보드 단계 번호의 짝이고, 루프가 `worker_done` 의 `steps=` 를 단계 번호로 옮길 때 쓴다. 끝난 단계 지우기가 번호를 다시 매기면 함께 바꾼다 |
-| `stages` | `merge=M`(기본 "PR 머지" 한 줄) 또는 옛 두 줄 항목의 `pr=N,merge=M`. 앞 PR 이 열린 채 새 브랜치로 붙은 후속 줄만 갖는다. 그 PR 의 단계 번호이고 없으면 칸이 없다. 끝난 단계 지우기(`orch board clear-done`)가 끝난 PR 단계를 지우면 `merge=M` 만 남고, merge 단계까지 지우면 칸을 지운다 |
-| `feature-steps` | 이 PR 이 맡은 기능 단계 번호를 쉼표로 이은 값. 끝난 단계를 지우면 남은 번호를 다시 매긴다 |
-| `pr-row` | 이 worker 가 배정된 PR 줄의 고정 id. 지시서의 `board.pr_row` 는 설계 표의 번호이며, 띄울 때 그 번호를 PR 줄의 id 로 바꿔 기록한다. 이 worker 가 연 PR 은 그 줄에 걸린다 |
-| `pr-row-lost` | 배정된 PR 줄이 새 "PR 나눔" 표에서 없어져 배정이 풀렸다는 표시. 다시 배정하면 지운다 |
-| `feature-report` | PR 없이 맡은 기능 단계의 성공 보고 반영 상태. `pending` 은 반영 전이고 `done` 은 반영 후다 |
-| `status` | `working`, `done`, `lost`(보고 없이 끊김) |
-| `at` | 더하거나 다시 띄운 시각 |
-| `endedAt` | 끝난 시각 또는 `null` |
-
-같은 워크트리로 다시 띄우면 기존 줄을 바꾸고 역할은 유지한다. 브랜치는 줄의 값이며 열쇠에 넣지 않는다.
-대표 칸은 가장 최근의 작업 중 구현, 후속 줄이다. 그런 줄이 없으면 마지막 값을 두고, 리뷰, 검증 줄은 대표가 되지 않는다. 대상 항목을 못 찾아 새로 만든 리뷰 항목은 기존처럼 리뷰 worker 를 대표로 둔다.
-
-띄우기는 `board.ts worker-add`로 줄을 쓰고, 보드 맞추기는 루프가 넘긴 `--worker-ends`와 사라진 워크트리를 보고 `worker-end`를 부른다. 줄과 대표 칸은 같은 보드 잠금 안에서 바뀐다. 옛 대표 워크트리가 비었으면 옮길 줄을 만들지 않는다. 옛 대표를 처음 옮길 때 이력의 워크트리와 현재 Orca dispatch 가 살아 있는지 확인하고, 끝났으면 끝난 줄로 남긴다. Orca 조회 실패는 모름으로 보고 dispatch 를 작업 중으로 옮겨 다음 동기화에서 확인한다. worker 줄만 바꾸면 `stepAt`과 단계 줄 지문은 그대로다.
+항목의 `workers` 칸에 든 줄은 [`board.schema.ts`](../modules/work-board/board.schema.ts) 의 `Worker` 가 정의한다.
 
 ## 세션 마무리 출력
 
-`orch session wrapup [--force]`(`skills/orch/scripts/session/session-wrapup.ts`)의 stdout 이다. 코디네이터가 이 줄을 읽어 대화에 보고한다.
-판정 기준은 [세션 마무리 설계](features/orch/coordinator-session-wrapup/design.md)가 소유하고, 이 절은 줄 꼴만 정한다.
-
-묶음 제목은 아래 순서로 한 번씩 나온다. 제목 줄은 `[<제목>]` 이고, 항목은 `- ` 로 시작한다.
-
-| 제목 | 항목 |
-| --- | --- |
-| `남은 일` | 부른 Run 의 루프 종료를 막는 일이다. worker 는 `<Task 또는 dispatch> <워크트리> <사유>` 이고 사유는 `작업 중`, `답 대기`, `입력 대기`, `PR 열림(<브랜치>)` 이다. 큐는 `머지 큐 pid <pid> PR #<번호>`, 마무리는 `머지 뒤 마무리 pid <pid> PR #<번호>` 다. 소유 Run 을 확인하지 못한 큐와 마무리는 뒤에 `Run 을 확인하지 못했다` 가 붙는다 |
-| `오류, 끊김 worker` | 루프를 막지 않는 worker 다. 사유는 `오류로 멈춤`, `연결 끊김(<이유>)` 이다 |
-| `정리 결과` | `orch cleanup sweep --apply` 상세 출력의 줄마다 `- ` 를 붙인 것이다. 정리가 실패하면 stderr 줄과 `확인 실패: 정리 명령이 종료 코드 <N> 로 끝났다` 가 더 붙는다 |
-| `루프 상태` | 항목 하나다. 첫 낱말이 판정이다(아래 표) |
-| `보드 대기` | 보드의 `wait` 항목이다. `<항목 id> <제목>` 이고 보드 창과 같은 우선순위 차례다 |
-| `외부 대기` | 위 항목의 대기 사유 가운데 외부 답, 회신, 배포를 기다리는 줄이다. `<항목 id> <대기 사유>` 이다. 고르는 규칙은 `extensions/work-board/hooks/wait-reasons.js` 의 `externalWaitReasons` 머리 주석이 소유한다 |
-| `승인 대기` | 모든 Run 의 열린 승인 카드다. `<카드 id> <제목>` 이다 |
-| `판정할 개선 후보` | 상태가 `후보` 인 개선 후보다. `<저장소 이름> <제목> (<slug>)` 이다. 이 저장소의 읽지 못한 후보 파일은 `확인 실패: <저장소 이름> <이유>` 이고 묶음이 실패다. 다른 저장소의 것은 `읽지 못해 건너뜀: <저장소 이름> <이유>` 이고 실패로 세지 않는다. Orca 저장소 목록을 읽지 못하면 이 저장소의 후보만 읽고 `확인 실패: Orca 저장소 목록을 읽지 못해 이 저장소의 후보만 읽었다: <이유>` 가 붙는다 |
-| `열린 PR` | 보드 창과 같은 한도와 차례의 열린 PR 이다. `#<번호> <제목> (<브랜치>, <머지 판정>)` 이다. 한도만큼 나오면 한도까지만 보였다는 줄이 끝에 붙는다 |
-| `지식 점검` | 첫 줄은 `오늘 적힌 지식 후보 <N>건` 이나 `오늘 적힌 지식 후보 없음` 이다. 후보마다 `<주제> [<상태>] (<후보 id>)` 가 이어지고, `from-workers/knowledge/` 에 옮기지 않은 지식 파일마다 `옮기지 않은 지식 파일: <절대경로>` 줄(옮김 기록을 읽지 못하면 `옮기지 않은 지식 파일: 확인 실패: <이유>` 한 줄)이 오고, 끝에 `출처 꼴 예: <예>` 와 `--criteria-checked` 를 붙인 `orch knowledge add` 로 적으라는 안내 줄이 붙는다. 오늘은 한국 시간 06시 경계의 날과 이 머신의 날이고 상태와 적은 쪽을 가리지 않는다. 읽기에 실패하면 첫 줄이 `확인 실패: <이유>` 다 |
-| `다른 Run의 남은 일` | 같은 저장소의 다른 Run 의 worker, 큐, 마무리다. 줄 앞에 `Run <Run ID> ` 가 붙는다 |
-| `오늘 끝낸 일` | 오늘(한국 시간 06시 경계) 끝낸 일이다. 차례는 보드 항목, PR, 요청이다. 보드에서 `status` 가 `done` 이고 `stepAt` 이 오늘인 항목은 `<항목 id> <제목>` 이다. `stepAt` 이 없거나 시각이 아니면 넣지 않는다. 오늘 머지된 PR 은 `#<번호> <보드 항목 제목>` 이다. 번호는 머지가 확인된 뒤 한 번만 남긴 `store/merge/merged-at/<번호>` 의 시각이 오늘인 파일이고, 제목은 그 번호가 `merged-pr` 이나 `pr` 에 있는 첫 보드 항목이다. GitHub 를 다시 부르지 않는다. 그 파일이 없고 `queue/finish-<번호>.out` 도 없으며 오늘 끝난 항목의 `merged-pr` 이 번호 하나뿐이면 그 번호를 쓴다. 확인 전 로그나 다시 쓴 로그의 수정 시각은 쓰지 않는다. 받은 요청 가운데 완료나 실패 이력의 마지막 시각이 오늘인 것은 `REQ<번호> 「제목」` 이다. 거절은 넣지 않는다. 읽기에 실패하면 `확인 실패: <이유>` 를 더하고 종료 코드는 바꾸지 않는다 |
-
-빈 묶음은 `- 없음`, 읽지 못한 묶음은 `- 확인 실패: <이유>` 다. 제목, 경로, 사유 안의 줄바꿈은 공백으로 바꾼다.
-
-| 루프 상태 첫 낱말 | 뜻 | 종료 코드 |
-| --- | --- | --- |
-| `STOPPED` | 이 Run 의 마지막 등록을 빼고 루프 프로세스가 끝났다. `pid=<pid>` 가 붙는다 | 0 |
-| `LEFT` | 이 Run 의 등록만 뺐다. 다른 Run 때문에 루프는 계속 돈다. `pid=<pid> runs=<남은 Run>` 이 붙는다 | 0 |
-| `ABSENT` | 끌 루프가 없다. 다른 Run 의 루프나 Run 없는 루프가 돌면 `pid=<pid> runs=<Run 또는 ->` 가 붙는다 | 0 |
-| `BUSY` | 남은 일이 있고 `--force` 가 없어 끄지 않았다 | 3 |
-| `UNBOUND` | 루프가 도는데 세션이 Run 에 묶이지 않았다 | 4 |
-| `FAILED <이유>` | 조회, 정리, 종료가 실패했거나 큐, 마무리의 소유 Run 을 확인하지 못했다. 루프는 끄지 않았거나 끝났는지 모른다 | 1 |
-
-다른 Run 의 조회 실패나 보고 묶음(`보드 대기` 부터 `열린 PR` 까지)의 읽기 실패처럼 루프 판정과 무관한 실패가 있으면 루프 상태는 실제 상태로 두고 종료 코드만 1 이다. `지식 점검` 묶음과 `오늘 끝낸 일` 묶음의 읽기 실패는 각 묶음 안의 `확인 실패:` 줄로만 알리고 종료 코드를 바꾸지 않는다. 사용법 오류는 stderr 에 쓰고 종료 코드 2 다.
+`orch session wrapup` 의 출력 묶음, 루프 상태, 종료 코드는 [`session-wrapup.ts`](../skills/orch/scripts/session/session-wrapup.ts) 의 머리 주석이, 보고 묶음의 줄은 [`report.ts`](../skills/orch/scripts/session/report.ts) 의 머리 주석이 정의한다.
 
 ## orch 루트에 더하는 파일
 
-이 표에는 다른 저장소나 보드가 읽는 파일만 적는다.
+이 표에는 아직 schema 파일로 옮기지 않은 파일만 적는다.
 `store/<폴더>/<이름>` 은 상태 파일이다. 이름마다의 폴더는 `skills/orch/scripts/lib/state-folders.ts` 의 `STATE_FOLDERS` 가 정한다.
 상주 루프가 옮기기 전의 저장소와 되돌린 저장소에서는 같은 파일이 `state/<이름>` 에 있다. 지금 경로는 `orch paths state/<이름>` 으로 보고, 저장소가 어느 쪽인지는 `orch paths layout` 으로 본다.
 
 | 경로 | 담는 것 | 지우는 때 |
 | --- | --- | --- |
-| `config.reference.jsonc` | 활성 설정 키의 기본값과 설명을 주석과 함께 담은 JSONC. orch 가 설치된 번들로 만들고, 새 번들로 저장소에서 orch 를 처음 부를 때 갱신한다. 머리 줄의 `orch-config-reference stamp=` 표지로 번들을 구분하고, 표지가 없는 같은 이름 파일과 Git 이 추적하는 파일은 보존한다. 저장소의 실제 값은 쓰지 않는다. 만드는 규칙은 `skills/orch/scripts/lib/setup/config-reference.ts` 머리 주석이 소유한다 | 지우지 않는다. 지우면 다음 orch 실행이 다시 만든다 |
 | `queue/launch-wait.json` | 저장소의 worker 띄우기 대기 목록. 인자와 등록 순서, 알림 결과는 [worker 대기 목록 설계](features/orch/machine-load/design.md#worker-대기-목록pr2) 를 따른다. 분배가 읽는 칸 `item`(띄우기가 찾은 보드 항목 id), `stage`(지시서의 첫 기능 단계), `distributeNote`(넘기지 못한 이유), 검증 지시서를 등록한 번호 `verification`(없으면 항목의 id 가 번호다. 옛 기록에는 없다), 클라우드에서 시작할 수 있다는 `cloud` 와 그 상태인 `cloudPending`, `cloudFirst`, `cloudBlocked`, `cloudReturned` 는 `skills/orch/scripts/lib/launch/launch-queue.ts` 머리 주석이 소유한다. 시작 전에 잠깐의 문제로 거절된 항목은 `retry` 에 다시 시도한 횟수 `count`, 다음 시각 `at`(ms), 이유 `reason`, 초기화 시각을 기다려 횟수로 세지 않았다는 `reset`, 맥 계정의 사용 한도일 때의 초기화 시각 `limitResetAt`(ms)을 적는다. 이 한도는 먼저 풀릴 수 있어 `at` 이 15분 뒤를 넘지 않는다. 열린 PR 상한(설정 `pipeline.max_open_prs`)을 보는 새 작업은 `newWork`(PR 을 열면 `pr`, 열지 않으면 `no-pr`), 상한에 걸린 이유 `prHold`, 이번 한 번만 넘긴 이유 `openPrAck` 를 적는다. 옛 기록에는 `retry` 가 없고, 옛 버전은 이 칸을 무시하고 바로 다시 시도한다 | 상주 루프가 결과를 알린 뒤 뺀다. 대기 중이거나 결과 알림만 남은 항목은 `orch worker wait-drop <id>` 로 뺀다 |
-| `queue/open-pr-starts.json` | 열린 PR 상한을 켠 저장소에서 자리를 받았지만 아직 띄운 기록을 남기지 않은 새 작업. 줄마다 `branch`, `pid`, `identity`(프로세스의 시작 시각과 명령줄)를 적는다. 세는 범위는 [열린 PR 상한이 세는 작업](#열린-pr-상한이-세는-작업) 을 따른다 | 프로세스가 끝난 줄은 세지 않고, 다음 띄우기가 쓸 때 뺀다 |
-| `state` (파일) | 상태 파일을 옮긴 저장소의 표지. 옛 버전이 이 자리에 폴더를 다시 만들지 못하게 막고, 새 위치와 되돌리는 방법을 적어 둔다 | `orch paths layout revert` 가 되돌릴 때. 지우면 다음 명령이 다시 만든다 |
-| `store-gate/` | 상태를 옮기는 일과 쓰는 일이 겹치지 않게 하는 파일. 명령마다의 사용 표시, 옮기는 프로세스의 잠금 `mover.lock`, 진행 기록 `move.json`, 마지막 결과와 못 옮긴 이유 `last.json`, 되돌린 뒤 자동 옮기기를 끈 표시 `hold.json`. 형식은 `skills/orch/scripts/lib/state-move.ts` 머리 주석이 소유한다 | 사용 표시와 진행 기록은 일이 끝나면 지운다. `hold.json` 은 `orch paths layout enable` 이 지운다 |
-| `store/unknown/` | 옮길 때 orch 가 모르던 이름, 받을 Run 을 모르는 옛 알림, 옮기는 동안 옛 버전이 다시 만든 파일(`late-<시각>/`) | 명령이 지우지 않는다 |
 | `store/workers/cloud-sessions.json` | 클라우드 세션에서 도는 작업과 끝난 작업. 작업마다 상태, 지시서, 브랜치, 요청한 모델과 실제 모델, 시각(시작, PR 열림, 끝남), 세션 주소, PR 번호, 보낸 알림을 담는다. 시작 확인에는 선택 칸 네 개를 쓴다. `startSignal` 은 첫 지시로 브랜치를 push 하게 했다는 표시, `startSeenAt` 은 원격에서 그 브랜치를 처음 본 시각, `retry` 는 글을 다시 보낸 횟수(`count`), 마지막 시각(`at`), 결과(`result`), `branchCheckedAt` 은 다시 시도를 다 쓴 작업의 브랜치를 마지막으로 fetch 한 시각이다. 실패한 fetch 도 적는다. `startSignal` 이 없는 옛 기록은 시작을 확인하지 않는다. 형식과 상태는 `skills/orch/scripts/lib/cloud/records.ts` 가 소유하고 다른 모듈은 직접 쓰지 않는다. 세션 주소가 있어 공개하는 글에 옮기지 않는다 | 지우지 않는다. 끝나지 않은 작업은 `orch worker cloud-done --id <id>` 로 끝낸다 |
-| `night-log/<YYYY-MM-DD>.md` | 밤사이 기록 하나. 제목 줄 `# 밤사이 기록 <날짜>` 와 세 절 `## 대신 정한 결정`, `## 처리한 알림과 막힘`, `## 아침에 물을 것` 이 이 순서로 있고, 절 안은 `- HH:MM <한 줄 글>` 항목과 빈 줄만 있다. 날짜는 한국 시간 06시로 나누고 시각은 한국 시간이다. `orch night add` 만 쓰고, 쓰기 전에 꼴을 검사해 깨졌으면 쓰지 않는다. 형식은 `skills/orch/scripts/lib/records/night-log.ts` 가 소유한다 | `orch night morning` 이 처리를 마친 뒤 휴지통(`orch-cleanup-<날짜>/night-log/`)으로 옮긴다. 처리 전 기록과 깨진 기록은 정리가 옮기지 않는다 |
-| `store/notices/orphans.lock` | 루프와 수동 정리가 `orphans.json` 을 동시에 쓰지 않게 하는 잠금 | 판정이 끝나면 지운다 |
-| `feedback/<slug>.md` | 스킬 개선 후보 하나. `orch feedback add` 가 만들고 `orch feedback set` 이 상태를 고친다. 칸과 순서는 `skills/orch/scripts/lib/records/feedback.ts` 의 `FIELDS` 가 소유한다. 상태 `보류(이유)` 는 옛 파일에서 읽기만 하고 새로 쓰지 않는다 | `orch feedback notify` 가 반영, 기각 결과를 원래 저장소에 알린 뒤 휴지통(`~/.Trash/orch-feedback/`)으로 옮긴다. 대상이 `이 저장소` 인 후보는 기각했거나 채택한 PR 이 머지됐으면 `orch cleanup sweep` 이 같은 휴지통으로 옮긴다 |
-| `knowledge/<적은 날>-<해시>.md` | 지식 후보 하나. `orch knowledge add` 가 만들거나 같은 후보에 사실 줄을 더하고 `orch knowledge set` 이 상태를 고친다. 형식과 상태 전이는 `core/knowledge.ts` 와 `knowledge/knowledge-candidates.ts` 머리 주석이, 적는 기준은 `orch knowledge add --help` 가 소유한다. 고치는 길은 모두 `knowledge/.lock` 잠금 안에서 쓴다 | 명령이 지우지 않는다 |
-| `data/knowledge-public-repo/store.json` | 받는 fos-skills 메인의 공개 지식 처리 기록. 송신 저장소와 후보 id 로 찾는 후보별 결과, 묶음별 원고(버전, 해시, 기준 커밋, 사람 확인, 카드 버전과 미리보기 해시), 게시(브랜치, 커밋, PR, 상태), 요청별 회신 여부를 담는다. 형식과 잠금은 `skills/orch/scripts/lib/records/knowledge-public-store.ts` 머리 주석이 소유한다. 같은 폴더의 `cache.git` 은 검색과 아침 묶음이 원격 기본 브랜치를 받아 두는 bare 저장소다 | 명령이 지우지 않는다. 재전송을 앞 처리로 이어 가려고 종결한 후보도 남긴다 |
-| `study/<slug>.md` | 공부 후보 하나. `orch study add` 가 만들고 `orch study set` 이 상태를 고친다. 형식과 상태 전이는 `lib/records/study.ts` 머리 주석이 소유한다. `add`, `set`, `migrate` 는 `study/.lock` 잠금 안에서 읽고 쓴다 | 명령이 지우지 않는다 |
 
 `cloud-sessions.json` 에서 도는 세션에 보내는 지시는 아래 선택 칸을 쓴다. 보낸 글의 본문은 담지 않는다.
 
@@ -515,32 +365,11 @@ worker 가 `worker-ask` 로, 코디네이터가 사용자에게 묻는 결정 �
 
 ### 열린 PR 상한이 세는 작업
 
-설정 `pipeline.max_open_prs` 가 1 이상이면 새 작업을 시작하기 전에 아래 세 가지를 더해 상한과 비교해요. 합이 상한 이상이면 그 작업은 대기 목록에서 기다려요.
-
-- 열린 내 PR. draft 도 세고, 내 PR 의 기준은 설정 `pipeline.authors` 예요.
-- 시작했지만 그 브랜치의 PR 이 아직 없는 작업. 브랜치가 같으면 하나로 세요.
-  - `queue/open-pr-starts.json` 에 있고 프로세스가 살아 있는 띄우기
-  - 띄운 기록이 있고 dispatch 가 살아 있는 worker. PR 을 여는 작업인지는 띄운 기록 `launched-workers/<dispatch>.json` 의 `opens_pr` 로 보고, PR 을 열지 않는 작업, 리뷰, 검증은 빼요. 이 칸이 없는 옛 기록과 후속 지시의 기록은 지시서로 추정해요.
-  - 클라우드에서 시작 중이거나 도는 작업
-- 먼저 등록해 차례를 기다리는 새 작업. 다시 시도할 시각이 되지 않았거나, 클라우드에서만 시작하는데 지금 시작할 수 없는 항목은 빼요.
-
-수는 대기 목록 잠금 안에서 세요. 맥과 클라우드가 거의 동시에 시작해도 마지막 자리는 하나만 받아요. PR 이 머지된 뒤 정리를 기다리는 worker 는 dispatch 가 끝날 때까지 세요.
-
-아래 띄우기는 상한을 보지 않아요.
-
-- 있는 브랜치나 PR 을 이어 고치는 띄우기: `--resume-remote`, `--worktree`, `--task`, `--retry-of`, `--continued-from`, 기존 터미널에 붙이는 지시, 끊긴 worker 이어 띄우기
-- `kind` 가 `work` 가 아닌 지시서
-- `--open-pr-ack "<이유>"` 를 준 띄우기. 이유는 띄운 기록과 이력의 `open_pr_ack` 에 남아요.
-- 원격 실행 환경에 띄우는 작업. 이 저장소의 대기 목록을 거치지 않아요.
-
-열린 PR 수를 읽지 못하면 막지 않아요.
+설정 `pipeline.max_open_prs` 가 세는 작업과 상한을 보지 않는 띄우기는 [`open-pr-limit.ts`](../skills/orch/scripts/core/open-pr-limit.ts) 의 머리 주석이 정의해요.
 
 ### 작업 최초 배정과 종료 PR 관측
 
-- 최초 배정 `store/workers/work-assignments.json` 의 형식은 [`work-assignments.schema.ts`](../skills/orch/scripts/lib/launch/work-assignments.schema.ts)가 정의해요.
-- 띄우기 이력과 종료 PR의 `work_id`로 최초 배정을 찾아요. 띄우기 이력의 칸은 `skills/orch/scripts/lib/launch/launch-history.schema.ts`가, 실제 실행 조합을 담는 `effective` 의 필드는 [`launched-workers.schema.ts`](../skills/orch/scripts/lib/launch/launched-workers.schema.ts)가 정의해요.
-- `GET /api/tasks/log`에 저장소와 작업 카드의 키를 주면 기존 처리 단계와 함께 최초 `allocation`과 시도별 `executions[].selection_changes`를 조회할 수 있어요. 최초 선택과 실제 모델 및 비용을 같은 상세에서 비교할 수 있어요. 진행 중에는 최초 배정 파일을 읽고, 종료 뒤에는 종료 PR에 복사한 값을 읽어요. 배정과 변경 사유는 기록이 있을 때 응답에 포함해요.
-- 종료 PR의 관측 기록은 `skills/orch/scripts/lib/usage/routing-log.schema.ts`가, 다시 읽지 않는 후속 PR의 커밋 글은 `skills/orch/scripts/lib/usage/routing-corrections.schema.ts`가 정의해요.
+최초 배정은 [`work-assignments.schema.ts`](../skills/orch/scripts/lib/launch/work-assignments.schema.ts), 띄우기 이력과 실제 실행 조합은 [`launch-history.schema.ts`](../skills/orch/scripts/lib/launch/launch-history.schema.ts) 와 [`launched-workers.schema.ts`](../skills/orch/scripts/lib/launch/launched-workers.schema.ts), 종료 PR 의 관측은 [`routing-log.schema.ts`](../skills/orch/scripts/lib/usage/routing-log.schema.ts) 와 [`routing-corrections.schema.ts`](../skills/orch/scripts/lib/usage/routing-corrections.schema.ts), 이를 함께 보여 주는 `GET /api/tasks/log` 의 응답은 [`dashboard-data.ts`](../skills/orch/scripts/lib/usage/dashboard-data.ts) 의 `taskLogJson` 주석이 정의해요.
 
 ## 머신 폴더에 두는 파일
 

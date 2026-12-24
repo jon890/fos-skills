@@ -9,7 +9,7 @@
 3. 상주 루프(저장소마다 백그라운드에서 도는 프로세스)가 하루 한 번 순위와 배정 비율을 다시 계산한다. 이 결과를 스냅샷이라고 한다.
 4. 다음 작업은 스냅샷의 비율로 모델을 추첨한다.
 
-기록과 상태 파일의 형식은 [저장 모델](../../../data-schema.md#작업-최초-배정과-종료-pr-관측)과 각 파일의 머리 주석이 원본이다.
+기록과 상태 파일의 형식은 [저장 모델](../../../data-schema.md#작업-최초-배정과-종료-pr-관측)이 가리키는 코드가 정의한다.
 
 ## 요구사항 연결
 
@@ -49,10 +49,8 @@
 칸의 목록과 뜻은 [routing-log.schema.ts](../../../../skills/orch/scripts/lib/usage/routing-log.schema.ts)의 `RoutingRecord` 에 있다. 이름만으로 알 수 없는 기준은 아래와 같다.
 
 - worker 를 띄운 이력이 있는 PR 만 쓴다. 닫힌 PR 이 다시 열려 머지되면 그 줄을 바꾼다.
-- `minutes_to_ready` 는 첫 dispatch 부터 worker 가 처음 `준비됨` 을 보낸 때까지다. `fix_commits_after_review` 는 첫 자동 리뷰 뒤의 커밋 수다.
-- `coordinator_messages` 에는 여러 worker 에 같이 보낸 공지를 넣지 않는다.
 - 본문은 남기지 않지만, 지시서에 적은 모델 선택 이유(`worker.reason`)만 예외로 남긴다. 줄 형식의 옛 지시서는 이유를 읽지 않는다.
-- `size` 는 PR 의 실제 변경량이고 `input_size` 는 맡기기 전 크기다. 순위에는 `input_size` 만 쓴다.
+- 순위에는 PR 의 실제 변경량이 아니라 맡기기 전 크기만 쓴다.
 
 ### 토큰 판독기
 
@@ -110,7 +108,7 @@ Claude 와 Codex 가 섞인 옛 PR 은 Codex 몫만 나눌 수 없어 "토큰 �
 
 ### 하루 스냅샷
 
-머신 폴더의 `routing-policy.json` 에 순위, 비율, 기본 후보, 변경 이력을 함께 둔다. 이유는 [DECISION4](#결정)에 있다. 스냅샷이 없는 동안은 모델 표의 후보로 띄운다.
+머신 폴더의 `routing-policy.json` 에 순위, 비율, 기본 후보, 변경 이력을 함께 둔다. 칸은 [routing-policy.schema.ts](../../../../skills/orch/scripts/lib/usage/routing-policy.schema.ts)가 정의한다. 함께 두는 이유는 [DECISION4](#결정)에 있다. 스냅샷이 없는 동안은 모델 표의 후보로 띄운다.
 
 후보는 제공자마다 다르게 얻는다.
 
