@@ -208,6 +208,19 @@ test("다른 맥이 받아 가 보드에서 지워진 기능은 시작하지 않
   assert.deepEqual([started.length, waiting()], [1, []])
 })
 
+for (const [name, registeredAt, expected] of [
+  ["넘긴 뒤에 등록했으면 다른 일로 보고 시작한다", 1_799_999_000_000, [1, []]],
+  ["넘기기 전에 등록했으면 시작하지 않는다", 1, [0, ["a"]]],
+] as const) {
+  test(`다른 맥에 넘긴 항목과 이름이 같은 새 항목 요청을 ${name}`, async () => {
+    writeRecord(world.repo, { id: "ho-20261207000000-abcd", role: "send", state: "done", item: "a", branch: "feat/old" } as Parameters<typeof writeRecord>[1])
+    board()
+    await queue(world.repo, wait("a", { item: "a", spec: withBoard("new: true"), registeredAt }))
+    await tick()
+    assert.deepEqual([started.length, waiting()], expected)
+  })
+}
+
 test("인계를 쓴 저장소에서 보드 항목 없이 이슈만 준비한 작업은 이슈의 맡은 쪽을 확인하지 못하면 시작하지 않는다", async () => {
   const issue = "https://github.com/octo/app/issues/7"
   writeRecord(world.repo, { id: "ho-20261207000000-abcd", role: "send", state: "done", item: "feat-a", branch: "", issue } as Parameters<typeof writeRecord>[1])
