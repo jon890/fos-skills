@@ -582,6 +582,24 @@ test("기록을 쓰고 대기 항목을 빼기 전에 끊기면, 세션이 없�
   assert.match(row.cloudReturned!, /멈췄다/)
 })
 
+test("기록을 쓰고 끊긴 항목은 앞 틱에 클라우드에서 막혔던 것이어도 같은 틱의 맥 재시도가 띄우지 않는다", async () => {
+  macOpen()
+  await queue(world.repo, wait("a", { cloudBlocked: "클라우드 동시 수 1/1" }), waitRow("plain", world.repo))
+  result = () => {
+    // 기록과 항목이 함께 남은 상태로 끊긴다
+    writeFileSync(join(pathOf("queue", world.repo), "launch-wait.json"), JSON.stringify([wait("a", { cloudBlocked: "클라우드 동시 수 1/1" }), waitRow("plain", world.repo)]))
+    throw new Error("끊김")
+  }
+  await assert.rejects(tick(), /끊김/)
+  assert.deepEqual([replayed, waiting()], [["plain"], ["a"]])
+  assert.deepEqual(
+    notices.filter((line) => line.startsWith("LAUNCH-WAIT-FAILED")),
+    [],
+  )
+  await tick()
+  assert.deepEqual([replayed, states(), waiting()], [["plain"], ["a running"], []])
+})
+
 test("도는 작업의 대기 항목이 남아 있으면 그 항목만 뺀다", async () => {
   await queue(world.repo, wait("a"), waitRow("b", world.repo))
   editCloudRecords(world.repo, (rows) => void rows.push(cloudRow("a", world.repo, { state: "running", launchedAt: 1 })))

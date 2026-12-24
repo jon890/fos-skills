@@ -29,6 +29,7 @@ import { fileURLToPath } from "node:url"
 import { readFileSync } from "node:fs"
 import { needsRecovery, recoverClouds, startCloudWaits, type CloudDeps } from "../../lib/cloud/dispatch.ts"
 import { cloudEnabled } from "../../lib/cloud/gate.ts"
+import { unfinishedClouds } from "../../lib/cloud/records.ts"
 import { launchSkipsPr } from "../../lib/spec/completion.ts"
 import { git } from "../../lib/git.ts"
 import { handoffHold } from "../../lib/distribution/handoff-hold.ts"
@@ -442,6 +443,8 @@ export async function retryLaunchWaits(
   }
   // 이번 틱에 정리가 끝났는지 이미 다시 본 항목
   const settled = new Set<string>()
+  // 클라우드 시작이 끊겨 기록과 대기 항목이 함께 남은 작업. 다음 틱의 복구가 정하므로 이번 틱의 맥 재시도에서 뺀다
+  let interrupted = new Set<string>()
   const targetOf = (row: LaunchWait): { target: string; from: string | undefined } => {
     const target = requestedRun(repo, row, run)
     return { target, from: deps.coordinator ? deps.coordinator(target) : deps.replay ? "" : coordinatorFor(target) }
@@ -480,7 +483,7 @@ export async function retryLaunchWaits(
           }
           continue
         }
-        const next = nextLaunchWait(rows)
+        const next = nextLaunchWait(rows.filter((row) => !interrupted.has(row.id)))
         // 정리가 아직 끝나지 않은 항목은 같은 틱에 두 번 띄워 보지 않는다
         if (!next || (next.cloudPending && settled.has(next.id))) return
         if (!first && clock() >= deadline) return
@@ -563,6 +566,7 @@ export async function retryLaunchWaits(
         await startCloudWaits(repo, { now: clock, log, ...deps.cloud })
       } catch (error) {
         failures.push(oneLine(error))
+        interrupted = new Set(unfinishedClouds(repo).map((row) => row.id))
       }
     }
     await retry()
