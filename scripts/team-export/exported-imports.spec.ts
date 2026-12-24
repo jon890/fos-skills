@@ -151,6 +151,11 @@ describe("내보내는 폴더의 바깥 import", () => {
     assert.deepEqual(exportedFolders(root), ["skills/alpha", "export-only-skills/beta"])
   })
 
+  it("목록 안의 주석은 이름으로 읽지 않고, 주석의 ] 에서 목록을 끊지 않는다", () => {
+    const list = `export const SHARED_SKILLS = [\n  "alpha", // "old" 를 대신한다\n  // "paused",\n  // [메모]\n  "beta",\n]\n`
+    assert.deepEqual(sharedSkills(list), ["alpha", "beta"])
+  })
+
   it("목록의 폴더가 없으면 exportedFolders 가 던진다", () => {
     const root = tempDir()
     write(root, "scripts/team-export/export-to-team.ts", "export const SHARED_SKILLS = ['missing']\n")
