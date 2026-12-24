@@ -61,8 +61,8 @@ export function boardPath(repo: string, explicit?: string | null): string {
   return explicit ? path : (movedBoard(path) ?? path)
 }
 
-// finish.board 를 설정한 저장소의 승인 카드가 쓰는 루트. 보드창은 보드가 있는 루트의 state/approvals.json 을 읽으므로,
-// 카드도 그 루트에 저장해야 창에 보인다. 설정이 없거나 깨졌거나 보드 위치가 `<루트>/.orch/board.json` 꼴이 아니면 repo 를 그대로 쓴다.
+// finish.board 를 설정한 저장소의 승인 카드가 쓰는 루트. 보드창은 보드가 있는 루트의 store/board/approvals.json
+// (옛 배치면 state/approvals.json)을 읽으므로, 카드도 그 루트에 저장해야 창에 보인다. 설정이 없거나 깨졌거나 보드 위치가 `<루트>/.orch/board.json` 꼴이 아니면 repo 를 그대로 쓴다.
 export function approvalRoot(repo: string): string {
   try {
     const configured = loadConfig(repo).finish?.board
