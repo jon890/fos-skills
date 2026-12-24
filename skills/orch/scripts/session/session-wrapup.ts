@@ -19,7 +19,8 @@
 //        부른 Run 이 메인이 아니라 쓰기 권한 검사가 정리를 시작 전에 거절한 것(NOT-MAIN)만 예외다. 정리를 건너뛰고 4 로 간다. 메인을 확인하지 못한 거절은 실패다
 //     4. 남은 일 재확인: 2 와 같은 조회를 정리가 끝난 뒤 다시 한다. 정리 도중 생기거나 끝난 일도 여기서 잡는다
 //     5. 루프: 이 Run 의 등록 파일이 깨졌거나 끌 루프를 함께 쓰는 등록 파일이 깨졌으면 FAILED, 등록이나 옛 루프가 없으면 ABSENT, Run 이 없는데 루프가 돌면 UNBOUND, 남은 일이 있고 --force 가 없으면 BUSY,
-//        아니면 loop/lifecycle.ts 의 stopRun 결과를 STOPPED, LEFT, ABSENT, FAILED 로 바꾼다
+//        아니면 loop/lifecycle.ts 의 stopRun 결과를 STOPPED, LEFT, ABSENT, FAILED 로 바꾼다.
+//        앞서 부른 종료가 등록만 빼고 시간 초과로 끝났으면(stopUnfinished) 다시 부를 때 ABSENT 로 끝내지 않고 이어서 끈다
 //     6. 보고(session/report.ts): 보드 대기, 외부 대기, 승인 대기, 판정할 개선 후보, 열린 PR, 지식 점검을 정리 뒤 상태에서 읽는다. 루프 판정에는 쓰지 않는다.
 //        오늘 끝낸 일(doneTodaySection)은 다른 Run의 남은 일 뒤에 찍는다. 이 묶음의 읽기 실패는 종료 코드에 넣지 않는다
 //
@@ -56,7 +57,7 @@ import { parseArgs } from "node:util"
 import { expandArgs } from "../lib/args.ts"
 import { scriptPath } from "../lib/commands.ts"
 import { callerRun } from "../lib/coordinator/main-guard.ts"
-import { isLoopProcess, isRegistered, loopStatus, readLoop, registeredRuns, runKey } from "../lib/coordinator/loop.ts"
+import { isLoopProcess, isRegistered, isStateLoop, loopStatus, readLoop, registeredRuns, registerRun, runKey } from "../lib/coordinator/loop.ts"
 import { namesIn, real } from "../lib/fs.ts"
 import { mainCheckout } from "../lib/git.ts"
 import { github, jsonResult } from "../lib/github/port.ts"
@@ -131,9 +132,23 @@ function runningLoop(repo: string): string {
   return ` pid=${state.pid ?? "-"} runs=${shown}`
 }
 
-// 이 Run 이 끌 루프를 가졌는가. 등록이 있거나, Run 등록을 모르는 옛 루프가 이 Run 으로 살아 있다
+// 앞선 종료가 이 Run 의 등록만 빼고 끝나지 못했는가. stopRun 은 등록을 뺀 뒤 신호를 보내므로, 시간 초과면 등록 없이 이 Run 을 맡던 루프만 남는다.
+// 남은 등록이나 읽지 못한 등록 파일이 있으면 다른 Run 이 쓰는 루프일 수 있어 아니라고 본다
+function stopUnfinished(repo: string, run: string): boolean {
+  const state = readLoop(repo)
+  if (!Array.isArray(state?.runs) || !state.runs.includes(run)) return false
+  return registeredRuns(repo).length === 0 && lostRegistrations(repo).length === 0 && isStateLoop(repo, state) !== false
+}
+
+// stopRun 은 등록이 없는 Run 의 루프를 끄지 않는다. 끝나지 못한 종료는 등록을 되돌린 뒤 불러 소유 대조와 신호를 처음부터 다시 한다
+function stopAgain(repo: string, run: string): Promise<RunStopResult> {
+  if (stopUnfinished(repo, run)) registerRun(repo, run, null)
+  return stopRun(repo, run)
+}
+
+// 이 Run 이 끌 루프를 가졌는가. 등록이 있거나, 앞선 종료가 끝나지 못했거나, Run 등록을 모르는 옛 루프가 이 Run 으로 살아 있다
 function ownsLoop(repo: string, run: string): boolean {
-  if (isRegistered(repo, run)) return true
+  if (isRegistered(repo, run) || stopUnfinished(repo, run)) return true
   const state = readLoop(repo)
   return state !== null && !Array.isArray(state.runs) && state.run === run && isLoopProcess(Number(state.pid)) !== false
 }
@@ -273,7 +288,7 @@ export async function main(argv: string[], deps: Deps = {}): Promise<number> {
   } else if (!ownsLoop(repo, run)) loop = { line: `ABSENT 끌 루프 없음${runningLoop(repo)}`, code: 0 }
   else if (ownFailed !== null) loop = { line: `FAILED ${ownFailed}`, code: 1 }
   else if (ownBusy && !values.force) loop = { line: "BUSY 남은 일 때문에 루프를 끄지 않았다", code: 3 }
-  else loop = stopLine(await (deps.stop ?? stopRun)(repo, run), repo)
+  else loop = stopLine(await (deps.stop ?? stopAgain)(repo, run), repo)
 
   // 6. 보고. 정리와 루프 종료 뒤 상태를 읽는다. 오늘 끝낸 일은 실패해도 종료 코드를 바꾸지 않는다
   const report = await (deps.report ?? ((dir: string) => readReport(dir)))(repo)

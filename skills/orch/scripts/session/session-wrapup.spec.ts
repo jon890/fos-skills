@@ -11,10 +11,11 @@ import { repoGit } from "../../tests/helpers/repo-git.ts"
 import { tempDir } from "../../../../modules/testkit/temp.ts"
 import { real } from "../lib/fs.ts"
 import { withRun, type RunResult } from "../lib/proc.ts"
+import { withPidTable } from "../lib/process.ts"
 import { addCandidate } from "../lib/records/knowledge.ts"
 import { main as knowledge } from "../knowledge/knowledge-candidates.ts"
 import { callCaptured, callCapturedAsync } from "../lib/coordinator/captured-call.ts"
-import { loopStatus } from "../lib/coordinator/loop.ts"
+import { loopStatus, unregisterRun } from "../lib/coordinator/loop.ts"
 import { guardWrite } from "../lib/coordinator/main-guard.ts"
 import type { RunStopResult } from "../loop/lifecycle.ts"
 import { main, type Deps, type SweepResult } from "./session-wrapup.ts"
@@ -364,6 +365,49 @@ describe("세션 마무리의 루프 종료", () => {
     assert.equal(got.code, 1)
     assert.equal(got.sections["정리 결과"].length, 2)
     assert.match(got.sections["루프 상태"][0], /^- FAILED 종료 신호를 보냈지만 루프가 끝나지 않았다/)
+  })
+
+  test("시간 초과로 등록만 빠지고 루프가 살아 있을 때 다시 부르면 끌 루프가 없다고 끝내지 않고 이어서 끈다", async () => {
+    register("r1")
+    loopJson(["r1"])
+    // stopRun 은 등록을 뺀 뒤 신호를 보낸다. 시간 초과면 등록 없이 프로세스만 남는다
+    withRun(fake, () => unregisterRun(repo, "r1"))
+    const signals: (string | number)[] = []
+    let live = true
+    const gone = () => Object.assign(new Error("ESRCH"), { code: "ESRCH" })
+    const table = {
+      signal: (pid: number, sig: NodeJS.Signals | 0) => {
+        if (pid !== loopPid || !live) throw gone()
+        if (sig === 0) return
+        signals.push(sig)
+        live = false
+      },
+    }
+    const busy = await withPidTable(table, () => {
+      rows.r1 = [worker("d1")]
+      return call([], { stop: "real" })
+    })
+    assert.equal(busy.code, 3, busy.out)
+    assert.deepEqual(signals, [])
+    rows.r1 = []
+    const got = await withPidTable(table, () => call([], { stop: "real" }))
+    assert.equal(got.code, 0, got.out)
+    assert.deepEqual(got.sections["루프 상태"], [`- STOPPED 이 Run의 루프를 껐다 pid=${loopPid}`])
+    assert.deepEqual(signals, ["SIGTERM"])
+    assert.equal(existsSync(state("loop-runs", "r1.json")), false)
+    const again = await withPidTable(table, () => call([], { stop: "real" }))
+    assert.deepEqual([again.code, again.sections["루프 상태"]], [0, ["- ABSENT 끌 루프 없음"]])
+    assert.deepEqual(signals, ["SIGTERM"])
+  })
+
+  test("이 Run 을 맡지 않던 루프나 Run 없이 띄운 루프는 등록이 비어 있어도 끄지 않는다", async () => {
+    for (const runs of [["r2"], []]) {
+      loopJson(runs)
+      const got = await call()
+      assert.equal(got.code, 0, got.out)
+      assert.match(got.sections["루프 상태"][0], /^- ABSENT 끌 루프 없음 pid=/)
+      assert.deepEqual(got.stopCalls, [])
+    }
   })
 
   test("정리 명령이 0 이 아니면 이미 나온 정리 줄을 두고 루프 종료를 시작하지 않으며 종료 코드 1 이다", async () => {
