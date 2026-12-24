@@ -78,6 +78,18 @@ test("적힌 차수와 pr_row 가 다르면 막고, 같거나 차수를 생략�
   assert.deepEqual([rest, found(2, "implementation 2/3"), found(3, "implementation")], [[], [], []])
 })
 
+test("pr_row 없이 브랜치의 -prN 이 적힌 차수와 다르면 막고, pr_row 를 적었거나 번호가 같으면 막지 않는다", () => {
+  onMain({ [SPEC]: CONFIRMED, [DESIGN]: "# 설계\n" })
+  const found = (branch: string, stages: string, ...lines: string[]) =>
+    cloudOnly(lint(marked(`branch: ${branch}`, `loop: { spec: ${SPEC}, stages: ${stages} }`, ...lines))).filter((one) => one.blocking)
+  const [wrong, ...rest] = found("feat/pay-pr3", "implementation 2/3")
+  assert.match(wrong?.text ?? "", /브랜치 feat\/pay-pr3 의 PR 번호는 3 인데 loop\.stages 의 차수는 2\/3.*board\.pr_row 를 적거나 브랜치 이름을/)
+  assert.deepEqual(
+    [rest, found("feat/pay-pr2", "implementation 2/3"), found("feat/pay-pr3", "implementation"), found("feat/pay-pr3", "implementation 2/3", "board: { id: pay, pr_row: 2 }")],
+    [[], [], [], []],
+  )
+})
+
 for (const [name, files, expected] of [
   ["스펙이 확인되지 않았으면", { [SPEC]: "# 결제\n\n## 목표\n", [DESIGN]: "# 설계\n" }, /`확인: YYYY-MM-DD` 줄이 없다\. 사용자가 확인한 스펙을/],
   ["스펙이 기준 브랜치에 없으면", { [DESIGN]: "# 설계\n" }, /스펙 .* origin\/main 에 없다\. 스펙을 main 에 머지/],

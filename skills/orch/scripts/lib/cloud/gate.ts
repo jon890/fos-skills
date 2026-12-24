@@ -104,8 +104,15 @@ export function cloudSpecProblems(meta: SpecFrontmatter, defaultBranch: string):
       text: "기능 루프에서는 구현 단계만 클라우드에 맡길 수 있다. loop.spec 에 확인된 스펙을, loop.stages 에 `implementation 2/3` 처럼 구현만 적고, 스펙, 설계, 계획, 검증, 문서 통합은 맥에서 따로 맡긴다",
     })
   const written = cloudStage(meta) && writtenPart(meta)
-  if (written && meta.board.pr_row !== undefined && meta.board.pr_row !== written.part)
-    found.push({ path: ["board", "pr_row"], text: `board.pr_row 는 ${meta.board.pr_row} 인데 loop.stages 의 차수는 ${written.part}/${written.total} 다. 맡은 PR 의 번호로 둘을 맞춘다` })
+  const number = stageNumber(meta)
+  if (written && number && number.part !== written.part) {
+    const stages = `loop.stages 의 차수는 ${written.part}/${written.total} 다`
+    found.push(
+      meta.board.pr_row !== undefined
+        ? { path: ["board", "pr_row"], text: `board.pr_row 는 ${number.part} 인데 ${stages}. 맡은 PR 의 번호로 둘을 맞춘다` }
+        : { path: ["branch"], text: `브랜치 ${meta.branch} 의 PR 번호는 ${number.part} 인데 ${stages}. 맡은 PR 의 번호로 board.pr_row 를 적거나 브랜치 이름을 맞춘다` },
+    )
+  }
   if (meta.worker.agent !== "claude") found.push({ path: ["worker", "agent"], text: `클라우드 세션은 Claude 만 실행한다. worker.agent 가 ${meta.worker.agent} 다` })
   if (!meta.permissions.includes("pr-create")) found.push({ path: ["permissions"], text: "클라우드 작업은 PR 로 끝난다. permissions 에 pr-create 가 없다" })
   if (meta.reserve !== undefined) found.push({ path: ["reserve"], text: "번호 예약은 맥에서만 한다. 예약이 있는 지시서는 클라우드에 맡길 수 없다" })
