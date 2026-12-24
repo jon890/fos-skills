@@ -254,7 +254,8 @@ const FOLDER_HEAD = /(?:^|\s)(?:폴더|디렉터리|디렉토리|패키지|경�
 const EXAMPLE_HEAD = /예$|예시|검사|테스트|설정|근거|규칙|문서|이름|자리|둘 곳|막는|example|test|check|config/i
 const RULE_HEAD = /규칙|금지|^rules?$/i
 const NEW_FILE_HEAD = /새로|새 파일|더하|더할|추가|만드|만들|바꾸|바꿀|고칠|^(?:new|add)\b/i
-const PLACE_HEAD = /둘 곳|둘 자리|location/i
+const PLACE_HEAD = /둘 곳|둘 자리|위치|location/i
+const REASON_HEAD = /이유|근거|검사|규칙|reason|why|enforced/i
 const RELATION_HEAD = /부르|부를|호출|의존|참조|쓰는|import|from|caller|depend/i
 // 이 머리가 있으면 의존 방향이나 새 파일의 자리를 적은 표로 보지 않는다
 const ROLE_HEAD = /역할|책임|설명|용도|담당|하는 일|what it does|\brole|responsib|purpose|description/i
@@ -287,29 +288,31 @@ const TREE_LANGS = new Set(["", "text", "txt", "plaintext", "tree"])
 // 옮기거나 이름을 바꾸면 안 되는 파일은 목록으로 적고 이유를 붙인다. 파일의 역할이 아니다.
 // `옛 주문을 옮긴다` 같은 역할까지 받지 않게 하지 말라는 말만 받는다
 const KEPT_FILE =
-  /옮기(?:지|면)|옮길 수 없|이동하(?:지|면 안)|옮겨(?:서는|선) 안|바꾸(?:지|면 안)|바꿔(?:서는|선) 안|바꿀 수 없|이름을 (?:그대로|유지)|이름을 찾|지우(?:지|면 안)|(?:not|never|don't|cannot)\b[^.]*\b(?:move|rename|delete)/i
+  /옮기(?:지|면)|옮길 수 없|이동하(?:지|면 안)|옮겨(?:서는|선) 안|바꾸(?:지|면 안)|바꿔(?:서는|선) 안|바꿀 수 없는 파일|(?:이름|경로)[을를] 바꿀 수 없|이름을 (?:그대로|유지)|이 이름을 찾|지우(?:지|면 안)|(?:not|never|don't|cannot)\b[^.]*\b(?:move|rename|delete)/i
 const LIST_ENTRY = /^\s*(?:[-*+]|\d+[.)])\s+(.*)$/
 const ARROW = /->|=>|[→⇒↓⬇▼]/
 
 // 절의 이름이 정한 뜻. 하위 절도 위 절의 뜻을 따른다
 const isNaming = (section: Section) => /이름/.test(section.key)
 const isDependency = (section: Section) => /의존/.test(section.key)
-const isNewPlace = (section: Section) => /새 파일|자리/.test(section.key)
+const isNewPlace = (section: Section) => /새 파일|둘 자리/.test(section.key)
 
 // 표에서 파일이나 클래스를 적은 행을 찾는 함수를 낸다. 없으면 null 이다
 function fileFinder(table: Row[], section: Section, isFolder: IsDir): (row: Row) => string | null {
   const heads = table[0].head.map((cell) => plainCell(cell))
   const head = heads[0] ?? ""
   const role = heads.some((name) => ROLE_HEAD.test(name))
-  // 의존 방향 절 밖에서는 나머지 머리가 모두 관계일 때만 의존 표다. 역할 표에 `호출하는 곳` 을 더한 것과 가린다
+  // 의존 방향 절 밖에서는 나머지 머리가 관계와 그 이유뿐일 때만 의존 표다. 역할 표에 `호출하는 곳` 을 더한 것과 가린다
   const others = heads.slice(1)
   const relates = (name: string) => RELATION_HEAD.test(name)
-  const relation = relates(head) || (isDependency(section) ? !role || others.some(relates) : others.length > 0 && others.every(relates))
-  const place = NEW_FILE_HEAD.test(head) || (!role && (isNewPlace(section) || heads.some((name) => PLACE_HEAD.test(name))))
+  const relation = relates(head) || (isDependency(section) ? !role || others.some(relates) : others.some(relates) && others.every((name) => relates(name) || REASON_HEAD.test(name)))
+  const placed = heads.some((name) => PLACE_HEAD.test(name))
+  const newFile = NEW_FILE_HEAD.test(head) || (isNewPlace(section) && (!role || placed))
+  const place = newFile || (!role && placed)
   const mixed = table.some((row) => classIn(row.cells[0] ?? "", isClass) !== null)
   const firstClass = CLASS_HEAD.test(head) ? isPascal : mixed ? isClassLike : isClass
   // 규칙이나 새 파일의 자리와 짝지은 파일은 역할을 적은 것이 아니다
-  const paired = relation || place || RULE_HEAD.test(head)
+  const paired = relation || newFile || RULE_HEAD.test(head)
   return (row) => {
     const first = row.cells[0] ?? ""
     // 설명 문서와 ADR 로 가는 링크는 코드 파일의 역할이 아니다. 링크 글만 본다
@@ -331,7 +334,7 @@ function fileFinder(table: Row[], section: Section, isFolder: IsDir): (row: Row)
         const found = onlyFiles(text) || (target && onlyFiles(target)) ? text : classIn(cell, isPascal)
         if (found) return found
       }
-      if (inFolder) continue
+      if (inFolder || place) continue
       if (onlyFiles(text) && !isNewPlace(section) && !EXAMPLE_HEAD.test(name)) return text
       const found = KIND_HEAD.test(name) ? classIn(cell, isClass) : null
       if (found) return found
@@ -444,8 +447,9 @@ function typeOf(cell: string): "strong" | "weak" | null {
 
 // `id`, `order.items[]`, `userId?` 같은 필드 이름. `_at` 같은 이름 규칙, 타입 이름, `Money` 같은 값의 종류는 아니다
 const isFieldName = (word: string) => /^[a-z][\w.$[\]-]*\??$/.test(word) && !word.endsWith("_") && typeOf(word) === null && fileIn(word) === null
-// 머리가 이름이나 필드라고 밝힌 칸에서는 대문자로 시작해도 이름이다. 환경 변수는 아니다
-const isName = (word: string) => /^[A-Za-z][\w.$[\]-]*\??$/.test(word) && !/^[A-Z][A-Z0-9_]{3,}$/.test(word)
+// 머리가 이름이나 필드라고 밝힌 칸에서는 대문자로 시작해도 이름이다. `이름, 필수` 표에는 환경 변수, 파일, 제품도 적으므로 뺀다
+const isName = (word: string) => /^[A-Za-z][\w.$[\]-]*\??$/.test(word)
+const isRequired = (word: string) => isName(word) && !/^[A-Z][A-Z0-9_]{3,}$/.test(word) && !PRODUCT_NAME.test(word) && fileIn(word) === null
 // 괄호 안의 쉼표와 빗금은 나누지 않는다
 const itemsOf = (cell: string) =>
   plainCell(cell)
@@ -506,7 +510,7 @@ function fieldTable(head: string[], body: Row[], linked: (text: string) => boole
       return row.cells.some((cell, i) => {
         if (i === at) return false
         const name = NAME_HEAD.test(heads[i] ?? "")
-        return byType ? areFieldNames(cell) || (name && cell !== "" && !/\*|^`?_|_`?$/.test(cell)) : name && itemsOf(cell).some(isName)
+        return byType ? areFieldNames(cell) || (name && cell !== "" && !/\*|^`?_|_`?$/.test(cell)) : name && itemsOf(cell).some(isRequired)
       })
     })
   if (most(isField)) return "이름과 타입을 적은 칸"
