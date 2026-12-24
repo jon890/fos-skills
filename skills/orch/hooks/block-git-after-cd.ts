@@ -4,7 +4,7 @@
 // 워크트리 만들기가 실패해 `cd` 가 실패했는데, 다음 줄의 `git merge` 가 메인 체크아웃에서 돈 일이 있었다(2026-10-21).
 //
 // 판정:
-//     git 쓰기 명령은 `git [-c 키=값 ...] merge|commit|push|reset|rebase` 다(`merge-base` 같은 읽기 명령은 아니다).
+//     git 쓰기 명령은 `git [-c 키=값 ...] merge|commit|push|reset|rebase` 다(`merge-base` 같은 읽기 명령은 아니다). `--no-pager` 처럼 값이 없는 전역 옵션도 건너뛴다.
 //     `git -C 경로 ...` 는 cd 와 무관해 통과한다.
 //     명령을 `;`, 줄바꿈, `&&`, `||`, `|`, `&` 로 나눠 차례로 본다. `cd`(또는 `pushd`)를 만난 뒤 git 쓰기까지 사이의 연결이 모두 `&&` 나 `|` 면 통과한다.
 //     사이에 `;`, 줄바꿈, `||`, `&` 가 하나라도 있으면 거부한다.
@@ -16,7 +16,8 @@
 //     - `2>&1`, `&>`, `>&2` 의 `&` 는 리다이렉션이라 연결자가 아니다
 //     - `&&`, `||`, `|` 뒤 줄바꿈은 이어 쓰기라 같은 명령으로 본다
 //     - `cd X || exit`, `cd X || return`, `cd X || { ...; exit 1; }` 는 실패하면 멈추므로 안전한 cd 로 본다
-//     - cd 앞에 `set -e` 나 `set -o errexit` 가 있으면 cd 실패에서 멈추므로 그 뒤 cd 는 안전하다
+//     - cd 앞에 `set -e` 나 `set -o errexit` 가 있으면 cd 실패에서 멈추므로 그 뒤 cd 는 안전하다.
+//       `&&`, `||` 로 이어 쓴 cd 는 실패해도 멈추지 않을 수 있고, `set +e` 뒤에서는 멈추지 않아 안전하지 않다
 //     - 괄호 subshell 과 `$(...)` 안의 cd 는 바깥 cwd 를 바꾸지 않는다. 그 안은 따로 판정하고 바깥에서는 지운다
 //     - cd 없이 쓰는 git 쓰기는 Bash 도구의 cwd 에서 돈다. 이 hook 은 보지 않는다
 //
@@ -25,10 +26,11 @@
 
 import { directRun, hookCommand, mask, pieces, stripHeredocs } from "./shell-text.ts"
 
-const GIT_WRITE = /(?:^|[\s(])git\s+(?:-c\s+\S+\s+)*(?:merge|commit|push|reset|rebase)(?![\w-])/
-const CD = /^\s*(?:(?:do|then|else)\s+)?(?:cd|pushd)(?:\s|$)/
+const GIT_WRITE = /(?:^|[\s(])git\s+(?:(?:-c\s+\S+|--no-pager|--paginate|-[pP]|--no-optional-locks)\s+)*(?:merge|commit|push|reset|rebase)(?![\w-])/
+const CD = /^\s*(?:(?:do|then|else|\{|command|builtin|[A-Za-z_]\w*=\S*)\s+)*(?:cd|pushd)(?:\s|$)/
 const GUARD = /^\s*(?:exit|return)\b/
 const ERREXIT = /^\s*set\s+(?:-[a-zA-Z]*e[a-zA-Z]*|-o\s+errexit)\b/
+const ERREXIT_OFF = /^\s*set\s+(?:\+[a-zA-Z]*e[a-zA-Z]*|\+o\s+errexit)\b/
 // `|| { echo 실패; exit 1; }` 는 `|| exit` 와 같다
 const BRACE_GUARD = /\|\|\s*\{[^{}]*\b(?:exit|return)\b[^{}]*\}/g
 const SUBSHELL = /\$?\(([^()]*)\)/
@@ -47,7 +49,8 @@ function unsafeFlat(input: string): boolean {
   let errexit = false
   // cd 바로 뒤 조각이면 참이다. 그 조각이 `|` 로 이어지면 cd 가 파이프에 물린 것이다
   let justCd = false
-  for (const { join, start, end } of pieces(text)) {
+  const parts = pieces(text)
+  for (const [index, { join, start, end }] of parts.entries()) {
     const segment = text.slice(start, end)
     const cdPiped = justCd
     justCd = false
@@ -59,8 +62,14 @@ function unsafeFlat(input: string): boolean {
     const chained = join === "&&" || (join !== null && PIPE.has(join) && !cdPiped)
     if (afterCd && join !== null && !chained) unsafe = true
     if (ERREXIT.test(segment)) errexit = true
+    else if (ERREXIT_OFF.test(segment)) errexit = false
     if (CD.test(segment)) {
-      afterCd = !errexit
+      // errexit 은 `&&`, `||` 묶음의 마지막 명령이 실패할 때만 멈춘다. `cd X && a` 의 cd 와 `a && cd X` 의 a 가 실패하면 다음 줄이 돈다
+      const next = parts[index + 1]?.join
+      // `set -e && cd X` 의 set 은 실패하지 않아 cd 만 본다
+      const before = parts[index - 1]
+      const skippable = join === "&&" && !ERREXIT.test(text.slice(before.start, before.end))
+      afterCd = !errexit || skippable || next === "&&" || next === "||"
       // `a | cd X` 의 cd 는 subshell 에서 돌아 cwd 를 바꾸지 않는다
       unsafe = join !== null && PIPE.has(join)
       justCd = true

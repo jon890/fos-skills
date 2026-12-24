@@ -201,6 +201,51 @@ describe("block-git-after-cd", () => {
     assert.equal(await decide("block-broken-commit-subject.ts", command), "pass")
   })
 
+  test("주석과 이스케이프한 따옴표, heredoc 이 아닌 << 는 뒤 명령을 가리지 않는다", async () => {
+    for (const command of [
+      "# don't\ncd /r; git push\necho 'x'",
+      "echo it\\'s; cd /r; git push; echo it\\'s",
+      "echo 'a << b'\ncd /r; git push",
+      "ls # a << b\ncd /r; git push",
+      "echo $((a << b))\ncd /r; git push",
+      "cat <<EOF\n본문 \\\nEOF\ncd /r; git push",
+      "x=$(cat <<EOF\n본문\nEOF)\ncd /r; git push",
+      "cat <<'EOF'\r\n본문\r\nEOF\r\ncd /r; git push",
+    ])
+      assert.equal(await decide(HOOK, command), "deny", command)
+  })
+
+  test("구분자의 꼴과 수에 관계없이 heredoc 본문은 명령이 아니다", async () => {
+    for (const command of [
+      "cat <<'EOF-1'\ncd /r; git push\nEOF-1",
+      "cat <<\\EOF\ncd /r; git push\nEOF",
+      "cat <<'END OF'\ncd /r; git push\nEND OF",
+      "cat <<A <<B\n가\nA\ncd /r; git push\nB",
+      "cat <<EOF\n  EOF\ncd /r; git push\nEOF",
+      "cat <<-EOF\n\tcd /r; git push\n\tEOF",
+    ])
+      assert.equal(await decide(HOOK, command), "pass", command)
+  })
+
+  test("묶음 앞, 대입 뒤, command 뒤의 cd 와 값 없는 전역 옵션을 단 git 쓰기도 거부한다", async () => {
+    for (const command of ["{ cd /r; git push; }", "A=1 cd /r; git push", "command cd /r; git push", "cd /r; git --no-pager commit -m x", "cd /r; git -c a=b --no-pager push"])
+      assert.equal(await decide(HOOK, command), "deny", command)
+    assert.equal(await decide(HOOK, "cd /r; git --no-pager log"), "pass")
+  })
+
+  test("set -e 여도 cd 가 && 나 || 묶음에 들면 실패해도 멈추지 않으므로 거부한다", async () => {
+    for (const command of [
+      "set -e\ncd /r && make\ngit push",
+      "set -e\ncd /r || true\ngit push",
+      "set -e\ntrue && cd /r && make\ngit push",
+      "set -e\nset +e\ncd /r\ngit push",
+      "set -e\nset +o errexit\ncd /r; git push",
+    ])
+      assert.equal(await decide(HOOK, command), "deny", command)
+    for (const command of ["set -e\ncd /r && make && git push", "set -e\ncd /r\nmake && git push", "set -e\ncd /r || exit 1\ngit push", "set -euo pipefail && cd /r\ngit push"])
+      assert.equal(await decide(HOOK, command), "pass", command)
+  })
+
   test("here-string 과 시프트는 뒤 명령을 가리지 않는다", async () => {
     for (const command of ["echo $((1<<2))\ncd /r; git push", "grep x <<< word\ncd /r; git push"]) {
       assert.equal(await decide(HOOK, command), "deny", command)
