@@ -534,6 +534,42 @@ describe("agent-browser", () => {
   })
 })
 
+// open 이 실패하면 PAGE=$(... open ...) 이 빈 글자가 된다. 그대로 넘기면 백엔드가 탭을 정하지 않은 호출로 읽을 수 있다
+describe("빈 핸들", () => {
+  test("탭을 정하지 않은 조작은 백엔드를 부르지 않고 2 로 거절한다", (t) => {
+    for (const name of ["ego", "orca", "cmux", "agent-browser"]) {
+      const { box } = backend(t, name, [])
+      const fake = box.fake(name === "ego" ? "ego-browser" : name, [{ stdout: ok({ url: "https://user.example", snapshot: "", result: 1 }) }])
+      const file = join(box.root, "a.txt")
+      writeFileSync(file, "1")
+      for (const handle of ["", " ", "\n"]) {
+        const cases = [
+          ["nav", handle, "https://b"],
+          ["js", handle, "1"],
+          ["jsfile", handle, file],
+          ["upload", handle, "#f", file],
+          ["waitjs", handle, "1"],
+          ["ready", handle],
+          ["url", handle],
+          ["snap", handle],
+          ["shot", handle, join(box.root, "s.png")],
+          ["close", handle],
+        ]
+        if (name === "orca") cases.push(["worktree", handle], ["console", handle])
+        if (name === "ego") cases.push(["js", "--timeout", "500", handle, "1"], ["click", handle, "1", "2"], ["drop-file", handle, "1", "2", file])
+        for (const args of cases) {
+          const done = box.run(args)
+          assert.deepEqual([done.code, done.stdout], [2, ""], `${name} ${args[0]}`)
+          assert.match(done.stderr, /핸들이 비어 있다/, `${name} ${args[0]}`)
+        }
+      }
+      assert.deepEqual(fake.calls(), [], name)
+    }
+  })
+
+  const ok = (result: unknown) => json({ ok: true, result })
+})
+
 describe("백엔드 선택", () => {
   test("환경변수, 설정, 자동 감지 순이다", (t) => {
     const box = new Box(t)
