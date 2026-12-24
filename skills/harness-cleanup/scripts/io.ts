@@ -27,10 +27,13 @@ export function withSeams<T>(next: Seams, fn: () => T): T {
   }
 }
 
+// spawnSync 의 기본 한도는 1MB 라 파일이 많은 저장소의 git ls-files 가 ENOBUFS 로 끝난다
+const MAX_BUFFER = 1 << 30
+
 export function spawn(command: string, args: string[], options: SpawnSyncOptions & { encoding: BufferEncoding }): SpawnSyncReturns<string>
 export function spawn(command: string, args: string[], options?: SpawnSyncOptions): SpawnSyncReturns<Buffer>
 export function spawn(command: string, args: string[], options: SpawnSyncOptions = {}): SpawnSyncReturns<Buffer | string> {
-  return seams.spawn(command, args, options)
+  return seams.spawn(command, args, { maxBuffer: MAX_BUFFER, ...options })
 }
 
 export function write(fd: 1 | 2, text: string): void {
@@ -86,7 +89,7 @@ export type Captured = { code: number; stdout: string; stderr: string; missing: 
 // subprocess.run(capture_output=True, text=True). 줄바꿈을 \n 으로 바꿔 읽는다. 실행 파일이 없으면 missing 이다.
 // 출력이 UTF-8 이 아니면 옛 명령처럼 던진다
 export function capture(argv: string[], opts: { cwd?: string; env?: NodeJS.ProcessEnv } = {}): Captured {
-  const done = spawn(argv[0], argv.slice(1), { cwd: opts.cwd, env: opts.env, stdio: ["inherit", "pipe", "pipe"], maxBuffer: 1 << 30 })
+  const done = spawn(argv[0], argv.slice(1), { cwd: opts.cwd, env: opts.env, stdio: ["inherit", "pipe", "pipe"] })
   if (done.error) {
     if ((done.error as NodeJS.ErrnoException).code === "ENOENT") return { code: 127, stdout: "", stderr: "", missing: true }
     throw done.error

@@ -32,6 +32,8 @@ const HEADING = new RegExp(`^ {0,3}(#+)${SPACE}+(.*)$`)
 // 모든 칸이 줄표인 줄만 구분선이다. `| -v | 값 |` 은 데이터 행이다
 const TABLE_SEP = new RegExp(`^${SPACE}*\\|${SPACE}*:?-+:?${SPACE}*(?:\\|${SPACE}*:?-+:?${SPACE}*)*\\|?${SPACE}*$`)
 const TABLE_ROW = new RegExp(`^${SPACE}*\\|`)
+// 여러 줄 HTML 주석의 여는 줄
+const COMMENT_OPEN = /^ {0,3}<!--(?!.*-->)/
 const INDENTED = /^(?: {4}| {0,3}\t)/
 // 빈 줄이 없어도 목록을 끝내는, 들여 쓰지 않은 제목과 구분선과 인용
 const LIST_END = /^(?:#+\s|>|([-*_])(?:\s*\1){2,}\s*$)/
@@ -175,10 +177,26 @@ export function checkMarkdown(path: string, lines: string[]): string[] {
   let inCode = false
   let lastText = 0
   let lastLine = 0
-  for (const [lineno, line] of outside) {
-    // 사이에 빠진 줄은 코드 블록이다. 들여 쓰지 않은 블록도 목록을 끝낸다
-    if (lineno !== lastLine + 1 && /^\S/.test(lines[lineno - 2])) inList = false
+  let commentEnd = 0
+  for (const [index, [lineno, line]] of outside.entries()) {
+    // 사이에 빠진 줄은 코드 블록이다. 블록은 표를 끝내고, 들여 쓰지 않은 블록은 목록도 끝낸다
+    if (lineno !== lastLine + 1) {
+      cols = null
+      separated = false
+      if (/^\S/.test(lines[lineno - 2])) inList = false
+    }
     lastLine = lineno
+    // 주석은 화면에 나오지 않는다. 닫지 않은 주석은 뒤의 위반을 숨기지 않게 주석으로 보지 않는다
+    if (lineno > commentEnd && COMMENT_OPEN.test(line)) {
+      commentEnd = outside.slice(index + 1).find(([, next]) => next.includes("-->"))?.[0] ?? 0
+      // 들여 쓰지 않은 주석은 목록을 끝낸다
+      if (commentEnd && /^\S/.test(line)) inList = false
+    }
+    if (lineno <= commentEnd) {
+      cols = null
+      separated = false
+      continue
+    }
     if (strip(line)) {
       const afterBlank = lineno !== lastText + 1
       if (LIST_END.test(line) || (afterBlank && /^\S/.test(line))) inList = false
@@ -293,6 +311,11 @@ export function main(argv: string[]): number {
 }
 
 function run(argv: string[]): number {
+  // 남는 인자를 버리면 첫 범위만 보고 통과한다
+  if (argv.length > 2) {
+    write(2, `사용법 오류: 문서 범위는 하나만 받는다. 남은 인자: ${argv.slice(2).join(" ")}\n`)
+    return 2
+  }
   const adrDir = argv[0] ?? ""
   const scope = argv[1] ?? "."
 

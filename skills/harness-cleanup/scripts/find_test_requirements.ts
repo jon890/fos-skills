@@ -29,7 +29,7 @@
 // 문서 경로는 저장소 기준이며 반복해서 줄 수 있다. 같은 스킬은 가장 가까운 SKILL.md 로 정한다.
 // 후보는 문장을 요구한다는 증거가 아니다. 구절·상수로 만든 단언까지 직접 읽어 확인한다.
 // Usage: node find_test_requirements.ts <repo-root> <문자열> [<문자열> ...] [--loose] [--document <대상 문서>]
-// 종료 코드: 0 (검사를 마침), 2 (인자 오류, 빈 문자열 포함)
+// 종료 코드: 0 (검사를 마침), 2 (인자 오류, 빈 문자열과 여러 줄 문자열 포함)
 //
 
 import { resolveScope, ValueError } from "./target_files.ts"
@@ -62,7 +62,7 @@ git 저장소가 아니면 디렉터리를 순회하고 \`.git\`, \`node_modules
 후보의 단언은 직접 읽는다. 문자열 검색의 「없음」 만으로 문서를 바꿔도 된다고 판단하지 않는다.
 
 Usage: node find_test_requirements.ts <repo-root> <문자열> [<문자열> ...] [--loose] [--document <대상 문서>]
-종료 코드: 0 (검사를 마침), 2 (인자 오류, 빈 문자열 포함)
+종료 코드: 0 (검사를 마침), 2 (인자 오류, 빈 문자열과 여러 줄 문자열 포함)
 `
 
 const TEST_SKIP = new Set([".git", "node_modules", ".venv", "worktrees", "__pycache__"])
@@ -249,6 +249,11 @@ export function main(args: string[]): number {
   const needles = argv.slice(1)
   if (needles.some((needle) => !needle)) {
     write(2, "빈 문자열은 찾을 수 없다\n")
+    return 2
+  }
+  // 줄마다 견주므로 여러 줄은 언제나 「없음」 이 된다
+  if (needles.some((needle) => /[\r\n]/.test(needle))) {
+    write(2, "여러 줄 문자열은 찾을 수 없다. 줄마다 인자로 나눠 준다\n")
     return 2
   }
   if (!isDir(root)) {
