@@ -8,7 +8,7 @@
 //     값이 없으면 0 이 아니라 이유("토큰 기록 없음", "단가 없음")다. 옛 Codex 기록의 토큰은 보정해 읽는다(core/task-cost.ts).
 //     cost_usd 는 dispatch 마다 그 모델 단가로 더한다. dispatch 별 토큰이 없는 옛 기록만 PR 을 연 모델 단가를 쓴다(core/task-cost.ts 의 recordCost).
 // 종료 코드: 0 성공(손상 줄 경고 포함), 1 파일 읽기 실패, 2 사용법 오류.
-import { existsSync, realpathSync } from "node:fs"
+import { existsSync, realpathSync, statSync } from "node:fs"
 import { fileURLToPath } from "node:url"
 import { parseArgs } from "node:util"
 import { expandArgs } from "../lib/args.ts"
@@ -16,10 +16,11 @@ import { routingLogFile, routingRecords } from "../lib/usage/routing-log.ts"
 import type { RoutingRecord } from "../lib/usage/routing-log.schema.ts"
 import { reportable } from "../lib/usage/routing-report.ts"
 import { modelPrices } from "../lib/usage/model-prices.ts"
-import { codexTokenFactor } from "../lib/usage/codex-token-factor.ts"
+import { codexTokenFactor, measureCodexFactor } from "../lib/usage/codex-token-factor.ts"
 import { mainCheckout } from "../lib/git.ts"
 import { real } from "../lib/fs.ts"
-import { canonicalModel } from "../core/model-names.ts"
+import { orchDir } from "../lib/paths.ts"
+import { canonicalModel, usedModel } from "../core/model-names.ts"
 import { NO_TOKENS, recordCost, recordTokens } from "../core/task-cost.ts"
 import { renderHelp } from "../lib/help/format.ts"
 import { ROUTING_TASKS } from "../lib/help/routing.ts"
@@ -31,7 +32,7 @@ export function main(argv: string[]): number {
   let args: { repo?: string[]; since?: string; json?: boolean; help?: boolean }
   try {
     args = parseArgs({ args: expandArgs(argv, options), options }).values
-    if (args.since && (!/^\d{4}-\d{2}-\d{2}$/.test(args.since) || !Number.isFinite(Date.parse(args.since)) || new Date(args.since).toISOString().slice(0, 10) !== args.since))
+    if (args.since !== undefined && (!/^\d{4}-\d{2}-\d{2}$/.test(args.since) || !Number.isFinite(Date.parse(args.since)) || new Date(args.since).toISOString().slice(0, 10) !== args.since))
       throw new Error("--since 는 YYYY-MM-DD 날짜다")
   } catch (e) {
     process.stderr.write(`${USAGE}\n${(e as Error).message}\n다음: orch routing tasks --help 로 옵션을 확인한다\n`)
@@ -44,18 +45,25 @@ export function main(argv: string[]): number {
   const repos = [...new Set((args.repo ?? [process.cwd()]).map((repo) => mainCheckout(real(repo))))]
   const warn = (e: Error) => process.stderr.write(`ROUTING-LOG-WARN ${e.message}\n`)
   const records = new Map<string, RoutingRecord>()
-  for (const repo of repos)
+  for (const repo of repos) {
+    const file = routingLogFile(repo)
+    if (!file.read((path) => statSync(path, { throwIfNoEntry: false }))) {
+      warn(new Error(`${file}: 기록 없음`))
+      continue
+    }
     for (const record of routingRecords(repo, warn)) {
       if (!reportable(record)) {
-        warn(new Error(`${routingLogFile(repo)}: PR ${record.pr}: 집계 필드 형식 오류`))
+        warn(new Error(`${file}: PR ${record.pr}: 집계 필드 형식 오류`))
         continue
       }
       const key = JSON.stringify([record.repo, record.pr])
       const previous = records.get(key)
       if (!previous || (previous.outcome !== "merged" && record.outcome === "merged")) records.set(key, record)
     }
+  }
   const prices = modelPrices()
-  const factor = codexTokenFactor(repos[0])
+  // 읽기 명령이라 orch 를 쓰지 않는 폴더에 잰 값을 남기며 작업 폴더를 만들지 않는다
+  const factor = existsSync(orchDir(repos[0])) ? codexTokenFactor(repos[0]) : measureCodexFactor()
   const all = [...records.values()]
   const ended = (r: RoutingRecord) => r.merged_at ?? r.closed_at!
   const rows = all
@@ -70,7 +78,7 @@ export function main(argv: string[]): number {
         pr: r.pr,
         outcome: r.outcome,
         ended: ended(r),
-        model: canonicalModel(opener.effective?.model),
+        model: canonicalModel(usedModel(opener)),
         tokens: tokens ?? { value: null, reason: NO_TOKENS },
         cost_usd: cost,
       }

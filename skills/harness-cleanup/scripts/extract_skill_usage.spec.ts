@@ -100,3 +100,24 @@ test("명령 메시지나 다른 글 조각이 앞에 오는 슬래시 명령은
   ]
   assert.equal(usage({ a: [user(command, "2026-12-20T00:00:00Z", { uuid: "u1" }), user(blocks, "2026-12-20T00:01:00Z", { uuid: "u2" })] }).counts.plan[0], 2)
 })
+
+test("갈라 나온 세션에서 부른 스킬의 표본 id 로 그 세션의 파일을 연다", () => {
+  const base = tempDir("hc-usage-")
+  const projects = join(base, "projects")
+  // 갈라 나온 파일은 앞 세션의 기록을 sessionId 까지 그대로 복사해 담는다
+  const shared = [user("첫 요청", "2026-12-20T00:00:00Z", { sessionId: "aaaaaaaa-1" })]
+  const own = [call("plan", "2026-12-20T00:01:00Z", "t1", { sessionId: "bbbbbbbb-2" }), user("틀렸어, 갈라진 쪽의 말", "2026-12-20T00:02:00Z", { sessionId: "bbbbbbbb-2" })]
+  // 하위 에이전트의 표본은 그것을 띄운 주 세션을 연다
+  const agent = [call("spec", "2026-12-20T00:03:00Z", "t2", { sessionId: "aaaaaaaa-1" })]
+  const files = { "aaaaaaaa-1": [...shared, user("앞 세션의 말", "2026-12-20T00:01:30Z")], "bbbbbbbb-2": [...shared, ...own], "bbbbbbbb-2/subagents/deep/agent-x": agent }
+  for (const [name, records] of Object.entries(files)) write(join(projects, "-repo", `${name}.jsonl`), records.map((r) => `${JSON.stringify(r)}\n`).join(""))
+
+  const samples = run("extract_skill_usage", ["--projects", projects, "--samples", "5"], { cwd: base }).stdout
+  for (const skill of ["plan", "spec"]) {
+    const id = new RegExp(`^(\\S+)\\t\\S+\\t${skill}\\t`, "m").exec(samples)?.[1] ?? ""
+    const out = join(base, `${skill}.txt`)
+    const done = run("render_session", [id, "--projects", projects, "--out", out], { cwd: base })
+    assert.equal(done.code, 0, done.stderr)
+    assert.ok(readFileSync(out, "utf8").includes("갈라진 쪽의 말"), `${skill}: ${id}`)
+  }
+})

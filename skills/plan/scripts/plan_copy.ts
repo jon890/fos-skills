@@ -17,6 +17,9 @@
 //
 // index.json 은 2칸 들여쓰기로 다시 쓴다(templates/index.json 과 같은 꼴). name 말고 다른 값은 바꾸지 않는다.
 //
+// 복사는 새 폴더와 같은 상위 폴더에 만든 임시 폴더(`.plan-copy-`)에 하고, 다 만든 뒤 새 이름으로 바꾼다.
+// 도중에 강제로 꺼져도 새 이름의 폴더는 없거나 완성된 것이다. 그때 남은 임시 폴더는 다른 실행의 것일 수 있어 지우지 않는다.
+//
 // 출력: `<새 계획 폴더>: name <옛 이름> -> <새 이름>` 한 줄. 이미 같으면 `<폴더>: name <이름> 그대로`
 //
 // 종료 코드:
@@ -24,7 +27,8 @@
 //   1  원본에 index.json 이 없거나 읽지 못했다, 새 폴더가 이미 있다
 //   2  사용법 오류
 
-import { copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, readlinkSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs"
+import { randomBytes } from "node:crypto"
+import { copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, readlinkSync, realpathSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs"
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path"
 import { parseArgs } from "node:util"
 import { isMain, write } from "./io.ts"
@@ -43,11 +47,10 @@ function readIndex(path: string): Record<string, unknown> {
   return data as Record<string, unknown>
 }
 
-// 계획 폴더의 index.json name 을 폴더 이름으로 맞춘다. 옛 name 을 돌려준다
-export function alignPlanName(folder: string): { before: unknown; after: string } {
+// 계획 폴더의 index.json name 을 after(기본은 폴더 이름)로 맞춘다. 옛 name 을 돌려준다
+export function alignPlanName(folder: string, after = basename(resolve(folder))): { before: unknown; after: string } {
   const path = join(folder, "index.json")
   const record = readIndex(path)
-  const after = basename(resolve(folder))
   const before = record.name
   if (before !== after) {
     record.name = after
@@ -94,15 +97,20 @@ export function copyPlan(source: string, dest: string, move = false): { before: 
   const to = realTarget(resolve(dest))
   if (to.startsWith(from + sep)) throw new PlanCopyError(`${dest}: 새 폴더를 원본 안에 둘 수 없다`)
   mkdirSync(dirname(to), { recursive: true })
+  // 임시 이름의 길이를 새 이름에 맞춘다. 더 짧으면 복사는 되고 이름을 바꾼 뒤 경로 길이 한도를 넘는 파일이 생긴다
+  const temp = join(dirname(to), `${".plan-copy-".padEnd(Buffer.byteLength(basename(to)) - 8, "-")}${randomBytes(4).toString("hex")}`)
   // 원본이 심볼릭 링크면 링크가 아니라 실제 폴더를 복사한다. 링크를 복사하면 name 을 맞출 때 원본이 바뀐다
-  mkdirSync(to)
+  mkdirSync(temp)
   let result
   try {
-    copyFolder(from, to)
-    result = alignPlanName(dest)
+    copyFolder(from, temp)
+    result = alignPlanName(temp, basename(to))
+    // 빈 폴더 위로는 renameSync 가 말없이 덮는다. 복사하는 사이 생긴 폴더를 덮지 않게 다시 본다
+    if (existsSync(to)) throw new PlanCopyError(`${dest}: 복사하는 사이에 생겼다. 다른 이름을 준다`)
+    renameSync(temp, to)
   } catch (error) {
-    // 방금 만든 폴더만 치운다. 남기면 고친 뒤 다시 돌릴 때 이미 있다며 막힌다
-    rmSync(to, { recursive: true, force: true })
+    // 방금 만든 임시 폴더만 치운다
+    rmSync(temp, { recursive: true, force: true })
     throw error
   }
   if (move) rmSync(source, { recursive: true, force: true })

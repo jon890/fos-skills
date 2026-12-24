@@ -71,9 +71,6 @@ options:
   },
 }
 
-// str.replace 처럼 모두 바꾼다. 바꿀 글자의 $& 같은 표기를 해석하지 않는다
-const replaceAll = (text: string, from: string, to: string) => text.split(from).join(to)
-
 const CHARSET = '<meta charset="utf-8">'
 
 // 본문의 raw HTML 에 든 onerror 같은 스크립트와 javascript: 주소가 돌지 않게 틀의 스크립트만 허용한다. GitHub 도 이런 스크립트를 지운다.
@@ -107,13 +104,18 @@ export function main(argv: string[]): number {
 
   const [typeClass, typeLabel] = TYPE_MAP[args.type ?? "issue"]
 
-  // 앞 단계가 넣은 글자도 뒤 단계가 다시 바꾼다(옛 구현의 연쇄 replace). 본문은 마지막에 넣어 표기가 그대로 남는다
-  let out = withPolicy(pyReadText(TEMPLATE))
-  out = replaceAll(out, "{{TITLE}}", escapeHtml(args.title))
-  out = replaceAll(out, "{{REPO}}", escapeHtml(args.repo ?? ""))
-  out = replaceAll(out, "{{TYPE_CLASS}}", typeClass)
-  out = replaceAll(out, "{{TYPE_LABEL}}", typeLabel)
-  out = replaceAll(out, "{{MD_BODY}}", md)
+  const values: Record<string, string> = {
+    TITLE: escapeHtml(args.title),
+    REPO: escapeHtml(args.repo ?? ""),
+    TYPE_CLASS: typeClass,
+    TYPE_LABEL: typeLabel,
+    MD_BODY: md,
+  }
+  // 틀의 자리를 한 번에 바꾼다. 차례로 바꾸면 제목에 든 {{MD_BODY}} 자리에 본문이 들어간다
+  const out = withPolicy(pyReadText(TEMPLATE)).replace(/\{\{(\w+)\}\}/g, (_, name: string) => {
+    if (!Object.hasOwn(values, name)) throw new Error(`틀에 모르는 자리가 있다: ${name}`)
+    return values[name]
+  })
   writeOutput(args.out, out)
   write(1, `생성 완료: ${args.out}\n`)
   return 0

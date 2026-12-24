@@ -29,7 +29,7 @@ import { basename, isAbsolute, join, relative, resolve } from "node:path"
 import { parseArgs } from "node:util"
 import { expandArgs } from "../lib/args.ts"
 import { isFile, real } from "../lib/fs.ts"
-import { defaultBase, git, mainCheckout } from "../lib/git.ts"
+import { defaultBase, git, mainCheckout, remoteBranch } from "../lib/git.ts"
 import { repoVisibility, repoVisibilityActions } from "../lib/orca.ts"
 import { run } from "../lib/proc.ts"
 import { launchBranch } from "../lib/spec/spec.ts"
@@ -98,7 +98,8 @@ function create(opts: { repo: string; name: string; base: string; resumeRemote: 
   }
   const base = opts.base ? opts.base.replace(/^origin\//, "") : (defaultBase(repo) ?? "main")
   const exists = (ref: string) => g(["rev-parse", "--verify", "-q", ref]).code === 0
-  if (!exists(`refs/remotes/origin/${base}`) && !resumeRemote) {
+  // 일반 fetch 는 원격에서 지워진 브랜치의 추적 ref 를 남긴다. 사람이 준 기준 브랜치는 원격에 있는지 다시 본다
+  if (!resumeRemote && (!exists(`refs/remotes/origin/${base}`) || (opts.base && base !== "HEAD" && remoteBranch(repo, base) === false))) {
     err(`origin/${base} 가 없다`)
     return 1
   }
@@ -106,7 +107,7 @@ function create(opts: { repo: string; name: string; base: string; resumeRemote: 
   let reason = ""
   if (existsSync(wt)) reason = `경로가 이미 있다: ${wt}. 이어서 하는 일이면 --worktree path: 로 띄우고, 새 일이면 다른 이름을 준다`
   else if (exists(`refs/heads/${branch}`)) reason = `로컬 브랜치 ${branch} 가 이미 있다. 이어서 하는 일이면 그 워크트리에 띄우고, 새 일이면 지시서의 브랜치 이름을 바꾼다`
-  const remoteExists = exists(`refs/remotes/origin/${branch}`)
+  const remoteExists = exists(`refs/remotes/origin/${branch}`) && (resumeRemote || remoteBranch(repo, branch) !== false)
   if (!reason && remoteExists !== resumeRemote) {
     reason = remoteExists
       ? `원격 브랜치 origin/${branch} 가 이미 있다. 그 브랜치를 이어 받으려면 --resume-remote 를 준다. 새 일이면 지시서의 브랜치 이름을 바꾼다`
@@ -126,9 +127,11 @@ function create(opts: { repo: string; name: string; base: string; resumeRemote: 
     }
   }
   const added = g(["worktree", "add", "-q", resumeRemote ? "--track" : "--no-track", "-b", branch, wt, `origin/${resumeRemote ? branch : base}`], GIT_LONG_MS)
+  // post-checkout 훅이 실패하면 Git 은 워크트리를 다 만들어 두고 실패로 끝난다. 이어 띄울 수 있으므로 deny 규칙까지 두고 실패를 알린다
+  const left = added.code !== 0 && git(wt, ["branch", "--show-current"]).stdout.trim() === branch
   if (added.code !== 0) {
     err(added.stderr)
-    return 1
+    if (!left) return 1
   }
   if (g(["check-ignore", "-q", relative(repo, wt)]).code !== 0) {
     const common = g(["rev-parse", "--path-format=absolute", "--git-common-dir"]).stdout.trim()
@@ -150,6 +153,10 @@ function create(opts: { repo: string; name: string; base: string; resumeRemote: 
     denied = 1
   }
   if (denied !== 0) err(`경고: deny 규칙을 더하지 못했다: ${wt}/.claude/settings.local.json`)
+  if (left) {
+    err(`git worktree add 는 실패했지만 워크트리는 남았다: ${wt}. 원인을 확인한 뒤 이어서 하려면 --worktree path:${wt} 로 띄운다`)
+    return 1
+  }
   out(wt)
   return 0
 }

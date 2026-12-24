@@ -22,6 +22,8 @@ export type Entry = {
   generation: string
   // 이 조회가 기대는 범위의 표시. 지금 표시와 하나라도 다르면 응답으로 돌려주지 않는다. 옛 버전이 적은 파일에는 없고, 무엇의 응답인지 알 수 없어 지운다
   scopes?: Scopes
+  // 응답의 ETag. 조건부 요청이 쓰는 기록(파일 이름이 etag- 로 시작한다. gh-etag.ts)에만 있다. 이 기록은 GitHub 가 304 로 답했을 때만 응답으로 돌려준다
+  etag?: string
   // gh 의 종료 코드와 출력
   result: RunResult
 }

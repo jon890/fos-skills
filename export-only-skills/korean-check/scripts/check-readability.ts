@@ -52,11 +52,11 @@
 //
 // 이 파일은 명령으로 실행될 때만 스스로 돈다.
 
-import { readFileSync, statSync } from "node:fs"
+import { statSync } from "node:fs"
 import { resolve } from "node:path"
-import { isMain, readStdin, write } from "./io.ts"
+import { isMain, readDocument, readStdin, write } from "./io.ts"
 import { cellsOf } from "./kit/markdown-tables.ts"
-import { PY_SPACE, normalizeNewlines, pyDecode, pyJson, pySplitLines, pyStrip } from "./kit/py.ts"
+import { PY_SPACE, normalizeNewlines, pyJson, pySplitLines, pyStrip } from "./kit/py.ts"
 
 const SPACE = PY_SPACE.slice(1, -1)
 
@@ -743,7 +743,7 @@ export function checkLines(path: string, lines: string[], agentDoc = false): Fin
 
 // 한 파일을 검사한다. 읽지 못하거나 UTF-8 이 아니면 던진다.
 export function check(path: string): Finding[] {
-  return checkLines(path, pySplitLines(normalizeNewlines(pyDecode(readFileSync(path)))), isAgentDoc(path))
+  return checkLines(path, pySplitLines(readDocument(path)), isAgentDoc(path))
 }
 
 // 읽지 못한 파일을 stderr 로 알린다. 발견 없음으로 두면 검사하지 않은 파일이 통과로 보인다

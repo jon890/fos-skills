@@ -111,13 +111,22 @@ test("기록 파일은 상태 창구가 정한 자리에 쓴다", () => {
 
 test("시작 확인 칸이 없는 옛 기록을 그대로 읽고, 칸의 형식이 틀리면 오류를 낸다", () => {
   const old = cloudRow("a", world.repo, { state: "running" })
-  for (const key of ["startSignal", "startSeenAt", "retry"]) assert.ok(!(key in old), key)
+  for (const key of ["startSignal", "startSeenAt", "retry", "branchHead", "account", "order", "problems", "passes", "openCheckedAt"]) assert.ok(!(key in old), key)
   saveText(cloudFile(world.repo), JSON.stringify([old]))
   assert.deepEqual(cloudRecords(world.repo), [old])
   const filled = { ...old, startSignal: true, startSeenAt: 1, retry: { count: 1, at: 2, result: "글을 보냈다" } }
+  Object.assign(filled, {
+    branchHead: { sha: "abc", at: 1 },
+    account: "id",
+    order: { kind: "main", at: 1, outcome: "sent", result: "글을 보냈다" },
+    problems: { review: { head: "abc", count: 1, at: 1, outcome: "unknown", result: "", threads: ["T1"], unread: ["T2"], sentAt: { T1: 1 } } },
+    passes: { ci: { head: "abc", at: 1, mark: "", why: "취소", unread: "이유" } },
+    openCheckedAt: 1,
+    answered: ["T1"],
+  })
   saveText(cloudFile(world.repo), JSON.stringify([filled]))
   assert.deepEqual(cloudRecords(world.repo), [filled])
-  for (const broken of [{ startSignal: "yes" }, { startSeenAt: "1" }, { retry: { count: 1 } }]) {
+  for (const broken of [{ startSignal: "yes" }, { startSeenAt: "1" }, { retry: { count: 1 } }, { account: 1 }, { answered: [1] }, { order: { kind: "main" } }, { problems: { ci: { count: 1 } } }]) {
     saveText(cloudFile(world.repo), JSON.stringify([{ ...old, ...broken }]))
     assert.throws(() => cloudRecords(world.repo), CloudRecordsError)
   }

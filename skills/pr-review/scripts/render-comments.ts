@@ -11,7 +11,10 @@ import { pyHead, pyLen, pyStr } from "./kit/py.ts"
 import { write } from "./kit/io.ts"
 import { isMain } from "./kit/is-main.ts"
 
-export type Comment = { id: number; in_reply_to_id?: number | null; user: { login: string }; path: string; line?: number | null; body: string }
+export type Comment = { id: number; in_reply_to_id?: number | null; user: { login: string } | null; path: string; line?: number | null; body: string }
+
+// 탈퇴한 계정의 댓글은 GitHub 가 user 를 null 로 준다
+const UNKNOWN_AUTHOR = "알 수 없는 작성자"
 
 // f"{값:<16}" 처럼 코드 포인트 수로 왼쪽 정렬한다
 function padRight(text: string, width: number): string {
@@ -21,13 +24,13 @@ function padRight(text: string, width: number): string {
 export function renderComments(all: Comment[], thread: string, mine: boolean, me: string): string {
   let rows = all
   if (thread) rows = rows.filter((r) => String(r.id) === thread || pyStr(r.in_reply_to_id) === thread)
-  if (mine) rows = rows.filter((r) => r.user.login === me)
+  if (mine) rows = rows.filter((r) => r.user?.login === me)
   let out = `댓글 ${rows.length}건\n주의: line 이 null 인 댓글은 이 목록에서 빠질 수 있다. 개수로 등록 성공을 판정하지 않는다.\n\n`
   for (const r of rows) {
     const kind = r.in_reply_to_id ? "답글" : "루트"
     const head = pyHead(r.body.split("\n")[0], 50)
     const name = r.path.split("/").at(-1)
-    out += `${kind} ${r.id}  ${padRight(r.user.login, 16)} ${name}:${pyStr(r.line)}\n     ${head}\n`
+    out += `${kind} ${r.id}  ${padRight(r.user?.login ?? UNKNOWN_AUTHOR, 16)} ${name}:${pyStr(r.line)}\n     ${head}\n`
   }
   return out
 }

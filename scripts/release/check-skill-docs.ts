@@ -14,7 +14,7 @@
 import { basename, join } from "node:path"
 import { PY_SPACE, normalizeNewlines, pyHead, pyLen, pyReadText, pySplitLines, pyStrCompare, pyStrip } from "../../modules/kit/py.ts"
 import { checkLines, isFailure } from "../../export-only-skills/korean-check/scripts/check-readability.ts"
-import { checkChanges, isFixOnly, matchesLog, MAX_SECTIONS, unitDirs } from "./skill_changes.ts"
+import { checkChanges, currentVersion, isFixOnly, matchesLog, MAX_SECTIONS, unitDirs } from "./skill_changes.ts"
 import { isFile, skillDirs, sortedChildren, sourcePath } from "../lib/skill_paths.ts"
 import { lineKinds } from "../../modules/kit/code-fence.ts"
 import { isMain } from "../../modules/kit/is-main.ts"
@@ -91,7 +91,8 @@ export function checkChangelog(name: string, text: string, skillVersion: string 
   const { sections } = splitSections(text)
   if (sections.length === 0) return [...problems, "버전 절이 없다"]
   const first = VERSION_HEADING.exec(sections[0][0])
-  if (!first) return [...problems, `첫 절 \`## ${sections[0][0]}\` 이 \`## X.Y.Z (YYYY-MM-DD)\` 꼴이 아니다`]
+  // 버전을 올리는 코드는 `## ` 뒤에 빈칸을 더 둔 제목을 버전 절로 읽지 않아, 그 아래 절에서 버전을 이어 간다
+  if (!first || currentVersion(text) !== first.slice(1, 4).join(".")) return [...problems, `첫 절 \`## ${sections[0][0]}\` 이 \`## X.Y.Z (YYYY-MM-DD)\` 꼴이 아니다`]
   if (skillVersion !== null && !matchesLog(skillVersion, first.slice(1, 4).join("."))) problems.push(`첫 절의 버전이 SKILL.md 의 ${skillVersion} 과 맞지 않는다`)
   if (sections.length > MAX_SECTIONS) problems.push(`절이 ${sections.length}개로 상한 ${MAX_SECTIONS}개를 넘는다`)
   for (const [heading, body] of sections) {

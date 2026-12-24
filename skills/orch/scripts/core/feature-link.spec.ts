@@ -251,3 +251,20 @@ test("계획 폴더를 옮긴 것은 구현 근거가 아니고, 옮기지 않�
   assert.deepEqual(movedStages(plan(F), plan(next), next, [{ status: "A", path: `${next}/tasks/link/index.json` }]), [], "새 폴더를 가리키는 항목")
   assert.deepEqual(movedStages(plan(F), {}), ["implementation"])
 })
+
+test("계획 폴더의 이름만 바꾼 것은 구현 근거가 아니다", () => {
+  const plan = (name: string, body = `# 1단계\n\n${F}/tasks/${name}/ 를 읽는다\n`) => ({
+    [`${F}/tasks/${name}/index.json`]: `{\n  "name": "${name}",\n  "total_phases": 1\n}\n`,
+    [`${F}/tasks/${name}/phase-01.md`]: body,
+  })
+  assert.deepEqual(movedStages(plan("001-link"), plan("link")), [])
+  // 한 계획을 끝내 지우고 내용이 다른 새 계획을 만든 PR 은 구현 PR 이다
+  assert.deepEqual(movedStages({ [`${F}/tasks/link/phase-01.md`]: "# 1단계\n" }, { [`${F}/tasks/next/phase-01.md`]: "# 다른 일\n" }), ["implementation"])
+})
+
+test("기술 설계 절 안의 코드 블록 주석을 제목으로 보고 절을 일찍 끝내지 않는다", () => {
+  const text = ["# 데모", "", "## 기술 설계", "", "```sh", "# 설정을 읽는다", "orch init", "```", "", "모듈 A", "", "## 결정", ""].join("\n")
+  const spec = (line: number) => ({ finalFiles: [{ status: "M", path: `${F}/spec.md` }], specs: { [`${F}/spec.md`]: { added: false, changedLines: [line], text } } })
+  assert.deepEqual(judge(spec(10)).stages, ["technical-design"])
+  assert.deepEqual(judge(spec(12)).stages, [])
+})

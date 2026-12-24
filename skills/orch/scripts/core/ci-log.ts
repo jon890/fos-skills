@@ -64,8 +64,8 @@ export const FAILURE_PATTERNS: readonly RegExp[] = [
   /^\s*● /u,
   /^\s*결과: .*실패 [1-9]/u,
   /^# fail [1-9]/u,
-  // Gradle 과 JUnit. 실패한 테스트 줄(`XxxTest > saves action() FAILED`), 실패가 1 건 이상인 요약 줄, 단언 오류 줄(org.opentest4j.AssertionFailedError 같은 것)
-  /> .*\) FAILED$/u,
+  // Gradle 과 JUnit. 실패한 테스트 줄(`XxxTest > saves action() FAILED`, 괄호가 없는 JUnit 4 의 이름도), 실패가 1 건 이상인 요약 줄, 단언 오류 줄(org.opentest4j.AssertionFailedError 같은 것)
+  /^(?!\s*> Task ).*\S > .*\S FAILED$/u,
   /\d+ tests completed, [1-9]\d* failed/u,
   /\w*Assertion\w*Error/u,
 ]

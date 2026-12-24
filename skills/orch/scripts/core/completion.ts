@@ -126,13 +126,13 @@ export function noPrInstruction(text: string): boolean {
 }
 
 // worker_done 의 끝낸 단계 번호. 제목·본문의 `steps=2,3` 이나 payload 의 steps(숫자 목록이나 같은 꼴 글)를 읽는다.
-// 없거나 꼴이 틀리면 null 이다. 루프가 보드 단계를 끝낼 때 쓴다(board-sync.ts 의 --worker-steps)
+// 없거나 꼴이 틀리면 null 이다. `steps=1,2, 남은 …` 처럼 쉼표와 빈칸 뒤에 이은 설명은 목록이 아니다. 루프가 보드 단계를 끝낼 때 쓴다(board-sync.ts 의 --worker-steps)
 export function doneSteps(message: Json): number[] | null {
   const data = payload(message)
   const given = data.steps
   if (Array.isArray(given) && given.length > 0 && given.every((n) => Number.isInteger(n) && (n as number) > 0)) return [...new Set(given as number[])]
   const text = `${typeof given === "string" ? `steps=${given}` : ""}\n${String(message.subject || "")}\n${String(message.body || "")}`
-  const match = /(?<![\w-])steps\s*=\s*(\d+(?:\s*,\s*\d+)*)(?![\d,])/i.exec(text)
+  const match = /(?<![\w-])steps\s*=\s*(\d+(?:\s*,\s*\d+)*)(?!\d|\s*,\s*[\d,])/i.exec(text)
   if (!match) return null
   const numbers = match[1]
     .split(",")

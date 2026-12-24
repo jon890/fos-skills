@@ -9,7 +9,7 @@ import { basename, dirname, join } from "node:path"
 import { after, beforeEach } from "node:test"
 import { test, withRepoPathGit } from "../../../tests/helpers/repo-path-test.ts"
 import { inheritOverride, loopCaller, overrideHash, withInProcessChild, withLoopCaller } from "./main-guard-context.ts"
-import { callerRun, guardWrite, mainDoctorLines } from "./main-guard.ts"
+import { callerRun, dispatchRepo, guardWrite, mainDoctorLines } from "./main-guard.ts"
 import { allLaunches, forgetLaunch, readLaunch, recordLaunch } from "../launch/launched.ts"
 import { recordHistory } from "../launch/launch-history.ts"
 import { registerRun, writeLoop } from "./loop.ts"
@@ -485,6 +485,31 @@ it("명시한 repo 보다 실제 dispatch 대상과 명시·설정 보드의 소
   const configured = await cli(["board", "set", "id", "doing", "--repo", other])
   assert.equal(configured.code, 1)
   assert.match(configured.stderr, /NOT-MAIN main=main/)
+})
+
+it("worker 의 워크트리가 지워졌어도 지워진 폴더 대신 띄우기 기록의 저장소에서 메인을 확인한다", async () => {
+  const gone = join(repo, "wt-gone")
+  recordLaunch(repo, {
+    dispatch: "old",
+    terminal: "tw",
+    worktree: gone,
+    branch: "old",
+    run: "other",
+    spec: join(repo, "spec.md"),
+    main_guard: { version: 1, main: "main", caller_repo: repo, target_repo: repo },
+  })
+  settings({ worktree: `repo-id::${gone}` })
+  // 띄우기 기록이 없는 저장소에서는 어느 저장소의 worker 인지 모른다
+  assert.equal(dispatchRepo(root, "old"), null)
+  // 둘째는 git 등록이 지워지고 빈 폴더만 남은 워크트리다
+  for (const husk of [false, true]) {
+    if (husk) mkdirSync(gone)
+    for (const verb of ["continue", "resume"]) {
+      const done = await cli(["worker", verb, "--repo", repo, "--dispatch", "old"])
+      assert.equal(done.code, 1, done.stderr + done.stdout)
+      assert.match(done.stderr, /NOT-MAIN main=main caller=other/, `${verb} ${husk}`)
+    }
+  }
 })
 
 it("worker-show 의 첫 조회가 실패하면 repo 로 대신하지 않고 재개를 거절한다", async () => {
