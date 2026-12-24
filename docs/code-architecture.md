@@ -41,7 +41,7 @@
 2. 저장소를 관리하는 일이면 `scripts/` 의 목적별 폴더에 둔다. 맨 위에는 `scripts/run-tests.ts` 만 둔다.
 3. 둘 이상의 영역이 import 하면 `modules/` 에 둔다. 테스트에서만 쓰면 `modules/testkit/` 이다.
 4. 스킬이 아닌 공용 도구는 그 도구를 소유한 스킬 안에 둔다. 다른 스킬은 그 도구를 명령으로 부른다.
-5. 문서는 기능 하나의 것이면 `docs/features/<영역>/<기능>/`, 여러 기능이 다시 참조할 기술 결정이면 `docs/adr/` 에 둔다. 새 흐름 문서는 목차인 [flow.md](flow.md) 에도 한 줄을 더한다.
+5. 문서는 기능 하나의 것이면 `docs/features/<영역>/<기능>/`, [ADR 의 남길 조건](../skills/technical-design/references/adr-rules.md#남길-조건)을 모두 채우는 기술 선택이면 `docs/adr/` 에 둔다. 새 흐름 문서는 목차인 [flow.md](flow.md) 에도 한 줄을 더한다.
 
 테스트는 대상 스크립트 옆이나 그 폴더의 `tests/` 에 둔다. orch 의 자리는 [orch 테스트 자리](contributing.md#orch-테스트-자리)를 따른다.
 
@@ -64,6 +64,8 @@
 
 - **언어**: TypeScript 를 Node 의 타입 제거로 바로 실행한다. Python, 셸 파일은 두지 않는다([ADR-025](adr/025-script-runtime-typescript.md)). 최소 Node 버전, 허용한 JS 진입과 옮기지 못한 파일은 [정책 파일](../scripts/repo-checks/runtime-policy.json)이 갖고 [실행 정책 검사](../scripts/repo-checks/runtime-policy.spec.ts)가 막는다.
 - **의존**: npm 의존은 루트 `package.json` 에 정확한 버전으로 둔다. 패키지 import 는 정책 파일의 `bare_imports` 에 적은 짝에서만 쓴다([ADR-030](adr/030-plugin-npm-dependencies.md)).
+
+## 의존 방향
 
 ### import 범위
 
@@ -145,13 +147,13 @@ orch 스크립트의 구조다. 경로는 `skills/orch/` 기준이다.
 
 첫 줄은 막는 검사가 없다. GitHub 호출은 [포트 검사](../skills/orch/tests/structure/github-port-static.spec.ts)가, 나머지와 `scripts/lib/` 맨 위에 둘 파일은 [경계 검사](../skills/orch/tests/structure/core-boundary.spec.ts)가 막는다. 예외는 각 검사가 이유와 함께 갖는다.
 
-## 이름과 옮기면 안 되는 자리
-
-이름은 이렇게 짓는다.
+## 이름 규칙
 
 - node 테스트는 `*.spec.ts` 다. `*.test.ts` 는 `claude plugin test .` 가 고르므로 `claude-code/testing` 을 쓰는 확장 테스트에만 쓴다.
 - 스킬 폴더 이름이 곧 호출 이름이다. 바꾸면 매니페스트와 [내보내기 목록](contributing.md#스킬을-더할-때)도 함께 고친다.
 - `scripts/lib/` 의 폴더 이름이 명령 묶음 폴더와 같으면 문서에서 `lib/` 를 붙여 가리킨다.
+
+### 옮기면 안 되는 자리
 
 아래는 다른 버전의 코드, 설정 파일, 저장소 밖의 링크가 경로로 찾으므로 옮기지 않는다.
 
@@ -162,3 +164,5 @@ orch 스크립트의 구조다. 경로는 `skills/orch/` 기준이다.
 - `skills/orch/scripts/lib/board-queries/`: 보드 확장이 폴더 경로로 쓴다.
 - `skills/browser/browser-driver/`, `export-only-skills/korean-check/scripts/`, `export-only-skills/korean-check/references/korean-core.md`: 개인이 `~/.claude/` 에 건 링크가 체크아웃의 이 경로를 가리킨다.
 - `docs/code-architecture.md`: `docs-audit` 스킬이 이 이름으로 찾는다.
+
+<!-- 문서 양식: code-architecture -->
