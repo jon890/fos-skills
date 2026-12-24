@@ -34,6 +34,45 @@ describe("받은 기능과 사람 없는 인스턴스", () => {
     assert.equal(box(w).filter((m) => m.to === A.environment && m.subject.startsWith("[orch 인계] ")).length, 0)
   })
 
+  // 우편함의 마지막 메시지를 고친다
+  const editMail = (w: World, change: (mail: { subject: string; body: string; from_handle: string }) => void) => {
+    const mail = JSON.parse(readFileSync(w.box, "utf8"))
+    change(mail.messages.at(-1))
+    writeFileSync(w.box, JSON.stringify(mail))
+  }
+
+  test("등록하지 않은 상대라 보류한 인계는 코디네이터에게 한 번만 알리고, 고치면 받는다", async () => {
+    const w = world()
+    enableB(w)
+    enqueue(w.a, "w1", "feat-a")
+    await tick(w.a, 10)
+    let from = ""
+    editMail(w, (mail) => {
+      from = mail.from_handle
+      mail.from_handle = "term_stranger on DEVICE-X"
+    })
+    const held = await tick(w.b, 11)
+    assert.deepEqual(kinds(held), ["HANDOFF-SKIP"])
+    assert.match(held.notices[0].text, /^msg_\d+ 보낸 쪽\(term_stranger on DEVICE-X\)이 이 저장소에 등록한 상대 코디네이터가 아니다$/)
+    assert.deepEqual((await tick(w.b, 12)).notices, [], "틱마다 되풀이하지 않는다")
+    editMail(w, (mail) => void (mail.from_handle = from))
+    assert.deepEqual(kinds(await tick(w.b, 13)), ["HANDOFF-RECEIVED"])
+  })
+
+  test("다시 봐도 같아 끝낸 메시지는 기록에만 남기고 코디네이터에게 알리지 않는다", async () => {
+    const w = world()
+    enableB(w)
+    enqueue(w.a, "w1", "feat-a")
+    await tick(w.a, 10)
+    editMail(w, (mail) => void (mail.body = "깨진 본문"))
+    const skipped = await tick(w.b, 11)
+    assert.deepEqual(skipped.notices, [])
+    assert.ok(
+      skipped.log.some((line) => /^HANDOFF-SKIP msg_\d+ 인계 메시지의 꼴이 틀렸다$/.test(line)),
+      skipped.log.join("\n"),
+    )
+  })
+
   test("넘길 인스턴스를 적지 않은 받기 전용 인스턴스도 받은 기능을 보드에 올리고, 자기 대기 기능은 넘기지 않는다", async () => {
     const w = world()
     writeFileSync(join(w.b.repo, ".orch", "config.json"), JSON.stringify({ distribute: { enabled: true } }))

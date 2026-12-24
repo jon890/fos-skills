@@ -17,7 +17,7 @@
 //   4. 지난번에 알린 주 Run(state/relay/notice.json)과 지금 주 Run 이 다르면 답하지 않은 질문의 카드를 지금 주 Run 으로 옮기고 다시 알린다(renotice).
 //   5. GitHub 에 닿는 틱이면 독립 검증 기록을 넣어 보낸 인계(직접 넘긴 것도)에 회신이 없는지 보고 한 번 알린다(noteNoReplies). 다시 보내지는 않는다.
 //   6. GitHub 에 닿는 틱이면 코디네이터 터미널이 바뀐 것을 아직 받지 못한 상대에게 알리고(lib/distribution/address-notice.ts), 장부를 새로 만든 뒤 처음이면 다시 만든다.
-//   알림: HANDOFF-NO-REPLY <항목> <인계 번호> <글>, HANDOFF-RECEIVED/HANDOFF-DONE/HANDOFF-ADDRESS/HANDOFF-RETURN-FAILED/HANDOFF-PULL-*, RELAY-QUESTION/RELAY-ANSWER/RELAY-FOLLOWUP/RELAY-CLOSED/RELAY-LATE/
+//   알림: HANDOFF-NO-REPLY <항목> <인계 번호> <글>, HANDOFF-RECEIVED/HANDOFF-DONE/HANDOFF-ADDRESS/HANDOFF-RETURN-FAILED/HANDOFF-SKIP(고치면 풀리는 보류만)/HANDOFF-PULL-*, RELAY-QUESTION/RELAY-ANSWER/RELAY-FOLLOWUP/RELAY-CLOSED/RELAY-LATE/
 //   RELAY-UNREACHABLE/RELAY-UNACKED/RELAY-DELIVERED/RELAY-WAIT, ADDRESS-NOTICE.
 // 넘기는 순서: 지시서를 읽어 비공개 낱말이면 알리고 멈춤 → 장부에 예약 → 이슈가 없으면 만들고 맡는다 → 읽을 수 있는 지시서 본문을 specs 칸으로 인계 송신 → 인계 기록이 남았으면 그 기능의 대기 항목을 지운다.
 //   기록이 남기 전에 실패하면 예약을 지우고 대기 항목을 둔다. 기록이 남은 뒤의 실패는 4 의 다시 보내기가 이어 간다.
@@ -61,7 +61,7 @@ import { ghRepoVisibility } from "../github/gh.ts"
 import { github } from "../github/port.ts"
 import { git, mainCheckout } from "../git.ts"
 import { dropReservation, editLedger, endByHandoff, openCounts, openRow, openRows, readLedger, recordSend, RESERVE_STALE_MS, type EndReason, type Ledger, type LedgerRow } from "./handoff-ledger.ts"
-import { activeHandoff, lockFile, noReplyDue, readRecord, readRecords, recordedAtOf, SUMMARY_MAX, summaryProblem, writeRecord, type HandoffRecord } from "./handoff-records.ts"
+import { activeHandoff, lockFile, noReplyDue, readNoticed, readRecord, readRecords, readSeen, recordedAtOf, SUMMARY_MAX, summaryProblem, writeRecord, type HandoffRecord } from "./handoff-records.ts"
 import { ensureIssueForDistribution, featureRepoOf, repoKey } from "../board/issues.ts"
 import { dropLaunchWaitsOfItem, editLaunchWaits, launchWaits } from "../launch/launch-queue.ts"
 import { distributeSettings } from "../machine/machine-config.ts"
@@ -256,6 +256,7 @@ const NOTICE_KINDS = new Set([
   "HANDOFF-DONE",
   "HANDOFF-ADDRESS",
   "HANDOFF-RETURN-FAILED",
+  "HANDOFF-SKIP",
   "HANDOFF-PULL-RECEIVED",
   "HANDOFF-VERIFICATION-WAIT",
   "HANDOFF-UNOWNED",
@@ -278,18 +279,26 @@ function unownedText(lines: string[]): string {
   return line ? `. ${line.slice("HANDOFF-UNOWNED ".length)}` : ""
 }
 
-function collectLines(lines: string[], notices: Notice[], log: (line: string) => void): void {
+function collectLines(lines: string[], notices: Notice[], log: (line: string) => void, told: (kind: string, text: string) => boolean = () => true): void {
   for (const line of lines) {
     log(line)
     const at = line.indexOf(" ")
     const kind = at > 0 ? line.slice(0, at) : line
-    if (NOTICE_KINDS.has(kind)) notices.push({ kind, text: line.slice(at + 1) })
+    const text = line.slice(at + 1)
+    if (NOTICE_KINDS.has(kind) && told(kind, text)) notices.push({ kind, text })
   }
 }
 
 async function syncInbox(env: Env, run: string, relayOnly: boolean, notices: Notice[], log: (line: string) => void): Promise<void> {
   const done = await locked(lockFile(env.repo), () => captured(() => syncHandoffs(env, run, { relayOnly })))
-  collectLines(done.lines, notices, log)
+  // HANDOFF-SKIP 은 상대 등록이나 머신 정책을 고치면 풀리는 보류만 알린다. 보류한 메시지는 읽은 것으로 적지 않고 noticed.json 에 남아 줄도 한 번만 나온다.
+  // 다시 봐도 같아 끝낸 메시지는 여기서 고칠 것이 없어 기록에만 남긴다
+  const noticed = readNoticed(env.repo)
+  const seen = readSeen(env.repo)
+  collectLines(done.lines, notices, log, (kind, text) => {
+    const message = text.split(" ")[0]
+    return kind !== "HANDOFF-SKIP" || (noticed.has(message) && !seen.has(message))
+  })
   const followed: string[] = []
   await runRelayFollowups(env, run, {
     relayOnly,
