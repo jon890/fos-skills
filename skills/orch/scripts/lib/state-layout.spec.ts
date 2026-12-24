@@ -6,7 +6,7 @@ import { tmpdir } from "node:os"
 import { dirname, join, relative, resolve } from "node:path"
 import { afterEach, beforeEach, test } from "node:test"
 import { fileURLToPath } from "node:url"
-import { repoGit } from "../../tests/helpers/repo-git.ts"
+import { linkedWorktree, repoGit } from "../../tests/helpers/repo-git.ts"
 import { saveText } from "./fs.ts"
 import { withRun } from "./proc.ts"
 import { withPidTable } from "./process.ts"
@@ -130,6 +130,19 @@ test("저장소가 사라진 뒤에는 링크나 끝의 / 를 거친 경로로 �
           assert.throws(() => saveText(file, "{}"), { code: "ENOENT" }, name)
           assert.throws(() => writeState(given, () => {}), { code: "ENOENT" }, name)
           assert.equal(existsSync(repo), false, name)
+        }
+        for (const name of ["워크트리", "하위 폴더"]) {
+          const main = join(real, name)
+          const given = name === "워크트리" ? join(real, "wt") : join(main, "sub")
+          mkdirSync(join(main, ".git"), { recursive: true })
+          if (name === "워크트리") linkedWorktree(main, given)
+          else mkdirSync(given)
+          const file = stateFile(given, "loop.json")
+          saveText(file, "{}")
+          assert.equal(existsSync(join(main, ".orch", "state", "loop.json")), true, name)
+          rmSync(main, { recursive: true })
+          assert.throws(() => saveText(file, "{}"), { code: "ENOENT" }, name)
+          assert.equal(existsSync(main), false, name)
         }
       },
     )
