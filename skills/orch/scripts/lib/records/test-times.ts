@@ -173,14 +173,15 @@ export function collectCi(repo: string, s: TestTimesSettings, now = Date.now()):
   const recordedAt = new Map(records.map((r) => [r.run, Date.parse(r.at)]))
   const skipped = readSkipped(repo, now)
   // 한 번 조회에서 내려받는 실행 수를 줄여 빠른 틱을 오래 막지 않는다. 남은 실행은 다음 조회가 받는다
-  const fresh = rows
+  const waiting = rows
     .filter((row) => {
       const id = String(row.databaseId)
       const updatedAt = Date.parse(row.updatedAt)
       return updatedAt > (recordedAt.get(id) ?? -Infinity) && updatedAt > (skipped[id] ? Date.parse(skipped[id].updatedAt) : -Infinity)
     })
     .sort((a, b) => Date.parse(a.updatedAt) - Date.parse(b.updatedAt))
-    .slice(0, TRIES_PER_POLL)
+  // 오래된 것부터 받는다. 그것들이 실패하면 남은 시도는 최근 실행에 쓴다. 계속 실패하는 실행이 여럿이어도 새 기록이 모인다
+  const fresh = [...waiting.slice(0, RUNS_PER_POLL), ...waiting.slice(RUNS_PER_POLL).reverse()].slice(0, TRIES_PER_POLL)
   // 실패가 이어지는 오래된 실행이 자리를 모두 차지하면 뒤 실행을 영영 받지 못한다. 그래서 실패는 몫에서 뺀다
   let handled = 0
   for (const row of fresh) {

@@ -75,12 +75,27 @@ test("오래된 실행의 내려받기가 계속 실패해도 뒤 실행을 모�
     return result(0, "")
   }
   const first = tick()
-  assert.deepEqual(first.collected?.recorded, ["4", "5"])
+  assert.deepEqual(first.collected?.recorded.sort(), ["4", "5"])
   assert.match(first.collected?.error ?? "", /HTTP 500/)
   // 실패한 실행은 다음 조회가 다시 받는다
   downloads = 0
   tick(NOW + POLL_MS)
   assert.equal(downloads, 3)
+})
+
+test("오래된 실행 여섯 개가 계속 실패해도 최근 실행을 모은다", () => {
+  const runs = Array.from({ length: 10 }, (_, i) => ({ databaseId: i + 1, headSha: "a", conclusion: "success", updatedAt: new Date(NOW - (20 - i) * 3600_000).toISOString() }))
+  gh = (args) => {
+    if (args[1] === "list") return result(0, JSON.stringify(args.includes("push") ? runs : []))
+    if (args[1] === "view") return result(0, '{"jobs":[]}')
+    if (Number(args[2]) <= 6) return result(1, "", "HTTP 500")
+    const out = join(args[args.indexOf("--dir") + 1], "test-times-unit")
+    mkdirSync(out, { recursive: true })
+    writeFileSync(join(out, "results.xml"), '<testsuite name="unit" time="2"/>')
+    return result(0, "")
+  }
+  const recorded = [0, 1].flatMap((i) => tick(NOW + i * POLL_MS).collected!.recorded)
+  assert.deepEqual(recorded.sort(), ["10", "7", "8", "9"])
 })
 
 test("내려받기가 모두 실패하면 한 번 조회의 시도 수를 묶는다", () => {
