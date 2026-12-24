@@ -34,6 +34,13 @@ describe("이름으로 프로세스를 끄는 명령", () => {
     'bash -lc "cd /x && pkill -f vitest"',
     "bash -c \"sh -c 'killall node'\"",
     "npm test # 정리\npkill node",
+    "trap 'pkill -f vitest' EXIT",
+    "trap -- 'cd /x; killall node' INT TERM",
+    "function stop { pkill node; }; stop",
+    "function stop() { pkill node; }; stop",
+    "setsid -f pkill node",
+    "case $1 in\nstop) pkill node;;\nesac",
+    "case $1 in\npkill) pkill node;;\nesac",
     "cat <<EOF\n본문\nEOF\npkill node",
   ]) {
     test(`막는다: ${command}`, async () => {
@@ -63,6 +70,10 @@ describe("이름으로 프로세스를 끄는 명령", () => {
     "kill 1234",
     "kill -TERM $PID",
     "./pkill-check.sh",
+    "trap 'rg pkill' EXIT",
+    "trap - EXIT",
+    "function pkill_help { echo; }",
+    "case $1 in\npkill) echo x;;\npgrep | killall) echo y;;\nesac",
     "sh -c 'rg pkill'",
     "echo 'pkill node",
   ]) {
