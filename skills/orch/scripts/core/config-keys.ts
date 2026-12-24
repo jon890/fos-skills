@@ -1,4 +1,4 @@
-// 설정 키 정의 표. 옮긴 절의 키마다 값 꼴, null 처리, 기본값, 설명을 한 곳에 둔다(ADR-045, docs/features/orch/config-zone/design.md).
+// 설정 키 정의 표. 절의 키마다 값 꼴, null 처리, 기본값, 설명을 한 곳에 둔다(ADR-045, docs/features/orch/config-zone/design.md).
 //
 // 이 표가 원본이고 나머지는 여기서 만든다.
 //   - 명령은 core/config-zone.ts 의 readKeys 로 자기가 읽는 키만 받는다. 생략한 키에는 이 표의 기본값이 채워진다

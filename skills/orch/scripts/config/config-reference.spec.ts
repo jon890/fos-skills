@@ -17,6 +17,7 @@ import { startScript } from "../../tests/helpers/entry-start.ts"
 import { inProcess } from "../../tests/helpers/in-process.ts"
 import { withInprocReference } from "../../tests/helpers/reference-inproc.ts"
 import { activeKeys } from "../core/config-schema.ts"
+import { main as generate } from "./config-reference.ts"
 import { parseReference } from "../lib/config-reference-file.schema.ts"
 import { refreshReference, renderReference } from "../lib/setup/config-reference.ts"
 import { readStamp, referenceStamp, refreshInChild, RETRY_MS } from "../lib/config-reference-stamp.ts"
@@ -249,6 +250,15 @@ gitTest("생성기가 실패하면 같은 지문으로 일정 시간 다시 띄�
   assert.equal(calls.length, 1, "실패 직후에는 명령마다 생성기를 띄우지 않는다")
   assert.equal(refreshInChild(repo, bundle, stub(0, calls), now + RETRY_MS + 1), "spawned")
   assert.equal(calls.length, 2)
+})
+
+test("생성기는 참고 파일을 쓰지 못하면 진입점이 다시 띄우기까지 기다리는 시간을 그대로 알린다", async () => {
+  const repo = withRun(gitRun, () => gitRepo())
+  // 임시 파일 자리에 폴더가 있으면 쓰지 못한다
+  mkdirSync(join(`${reference(repo)}.${process.pid}.tmp`, "막음"), { recursive: true })
+  const done = await inProcess(() => generate(["--repo", repo]), [], { runner: gitRun })
+  assert.equal(done.code, 1, done.stderr)
+  assert.match(done.stderr, new RegExp(`이전 파일을 그대로 두고 ${RETRY_MS / 60_000}분 뒤의 orch 실행에서 다시 시도한다`))
 })
 
 gitTest("Git 이 추적해 보존한 참고 파일은 번들이 바뀔 때까지 생성기를 다시 띄우지 않는다", () => {

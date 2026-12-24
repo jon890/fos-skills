@@ -1,4 +1,5 @@
-// 읽기 전용 작업별 비용 보기(model-measurement 스펙 REQ3). PR 마다 토큰과 API 환산 비용을 한 줄씩 낸다.
+// 작업별 비용 보기(model-measurement 스펙 REQ3). 실측 기록은 고치지 않는다. 옛 Codex 기록의 보정 배율이 없으면 재서 codex-token-factor.json 에 한 번 적는다(lib/usage/codex-token-factor.ts).
+// PR 마다 토큰과 API 환산 비용을 한 줄씩 낸다.
 // 계약은 docs/features/routing/model-measurement/design.md 의 「단가표」 다.
 // 사용법: orch routing tasks [--repo DIR]... [--since YYYY-MM-DD] [--json]
 //     --repo 를 여럿 주면 그 저장소들의 실측 기록을 합친다. 없으면 지금 저장소 하나다.

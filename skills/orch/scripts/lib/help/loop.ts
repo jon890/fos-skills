@@ -86,7 +86,7 @@ export const LOOP_NEXT: NextRule[] = [
   [/^RUN-LOOKUP-UNKNOWN /, "Orca 가 응답하는지 확인한 뒤 위 명령을 부른다"],
   [/^TAKEOVER-FAIL stop$/, "등록은 그대로다. 위 줄의 pid 를 확인한 뒤 다시 부른다"],
   [/^TAKEOVER-FAIL start$/, "이 Run 이 이미 메인이다. 같은 명령을 다시 부른다"],
-  [/^WORKER-NOT-MOVED /, "이 worker 는 앞 Run 에 남았다. `orch status` 의 OLD-RUN-WORKER 줄에서 마지막 보고를 보고, 작업이 끝나 쉬면 `orch loop start --take-over` 로 옮긴다"],
+  [/^WORKER-NOT-MOVED /, "이 worker 는 앞 Run 에 남았다. `orch status` 의 OLD-RUN-WORKER 줄에서 마지막 보고를 보고, 작업이 끝나 쉬면 메인 세션에서 `orch loop start` 를 다시 불러 옮긴다"],
   [/^WORKER-MOVE-FAIL (\S+) (.+)$/, (m) => `\`orch worker adopt --apply ${m[1]} --spec ${shQuote(m[2])}\``],
   [/^REQUEST-OPEN R(\d+) sent /, (m) => `앞 메인이 답하지 않은 요청이다. \`orch request get --repo <이 저장소> --id ${m[1]} --json\` 으로 읽고 \`orch request accept --help\` 대로 답한다. ${PUBLIC}`],
   [/^REQUEST-OPEN R(\d+) /, (m) => `앞 메인이 끝내지 않은 요청이다. \`orch request get --repo <이 저장소> --id ${m[1]} --json\` 으로 읽고 이어 맡는다. ${PUBLIC}`],
