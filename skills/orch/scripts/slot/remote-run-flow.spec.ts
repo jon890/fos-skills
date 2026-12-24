@@ -13,7 +13,7 @@ import { dirname, join } from "node:path"
 import { afterEach, beforeEach, describe, test } from "node:test"
 import { main as heavySlot, Queue } from "./heavy-slot.ts"
 import type { SlotDeps } from "./heavy-slot.ts"
-import { gradleHash, judge, markerReader, remoteArgv, remoteScript, sshArgv } from "./remote-run.ts"
+import { gradleHash, heldOutput, judge, markerReader, remoteArgv, remoteScript, sshArgv } from "./remote-run.ts"
 import type { RunResult as RemoteResult } from "./remote-run.ts"
 import { remoteSettings, remoteTarget } from "../core/remote.ts"
 import type { Remote } from "../core/remote.ts"
@@ -55,6 +55,7 @@ type World = {
   // 원격 실행의 결과. 함수면 보낸 것을 보고 정한다. hold 면 테스트가 release 로 끝낼 때까지 돈다
   remote?: RemoteResult | ((sent: Sent) => RemoteResult | "hold")
   java?: number
+  ps?: string
   decide?: Decide
   cwd?: string
   deps?: Partial<SlotDeps>
@@ -98,7 +99,7 @@ function launch(args: string[], extra: Record<string, string> = {}, world: World
   const runner = (argv: string[], opts: RunOptions, refuse: Runner): RunResult => {
     if (argv[0] === "git") return git(argv, opts)
     if (argv[0].endsWith("/java") || argv[0] === "java") return { code: world.java ?? 0, stdout: "", stderr: "", timedOut: false }
-    if (argv[0] === "ps") return { code: 0, stdout: `${process.pid} 1 node heavy-slot.ts\n`, stderr: "", timedOut: false }
+    if (argv[0] === "ps") return { code: 0, stdout: world.ps ?? `${process.pid} 1 node heavy-slot.ts\n`, stderr: "", timedOut: false }
     return refuse(argv)
   }
   const deps: Partial<SlotDeps> = {
@@ -311,12 +312,12 @@ describe("원격 실행 결과", () => {
     const got = await slot(["--", "./check.sh"], {}, { remote: judge(75, false, null) })
     assert.equal(got.code, 0, got.stderr)
     assert.equal(guardedCommand(got.started.local() as Spawned).at(-1), "./check.sh")
-    assert.match(got.stderr, /원격 homeserver 가 안 돼 맥에서 돈다: 원격 메모리가 모자라 받지 않았다/)
+    assert.match(got.stderr, /원격 homeserver 가 지금은 안 된다: 원격 메모리가 모자라 받지 않았다\. 기다리는 동안 원격에 다시 시도한다/)
     assert.deepEqual(
       records().map((row) => [row.result, row.reason]),
       [["unavailable", "원격 메모리가 모자라 받지 않았다"]],
     )
-    assert.equal(got.started.sent.length, 1, "거절된 검사는 다시 원격으로 보내지 않는다")
+    assert.equal(got.started.sent.length, 1, "맥 자리가 비어 있으면 원격을 다시 시도하지 않는다")
   })
 
   test("when 이 busy 면 맥이 열렸을 때 맥에서, 닫혔을 때 원격에서 돈다", async () => {
@@ -351,6 +352,301 @@ describe("원격 실행 결과", () => {
     assert.match(got.stderr, /Gradle 을 시작할 Java 를 실행하지 못했다/)
     assert.doesNotMatch(got.stderr, /waiting/)
     assert.equal(got.started.local(), undefined)
+  })
+})
+
+// 2026-12-24 20:27(KST)에 원격이 메모리 부족으로 검사 5건을 거절했고, 원격이 비어도 맥에서 혼자 도는 검사 뒤에 계속 서 있었다
+describe("원격이 메모리 부족으로 거절한 검사", () => {
+  const REFUSED = judge(75, false, null)
+
+  // 맥 대기열(고정 자리 수 방식, 자리 1개)의 자리를 다른 검사가 쥐고 있다
+  async function macBusy(): Promise<Queue> {
+    const holder = new Queue(join(tmp, "slots"), 1, { pid: 999_200, alive: () => true, lock: mem.lock })
+    await holder.register(false, 1)
+    assert.equal(await holder.claim(), true)
+    return holder
+  }
+
+  const PASSED: RemoteResult = { kind: "result", code: 0 }
+  const FIXED = { HEAVY_SLOTS: "1" }
+  const MACHINE = { HEAVY_SLOT_DIR: "" }
+  const FAST = { remoteRetryMs: 30 }
+  const hostQueue = () => join(tmp, "machine", "remote-slot", "fake-homeserver.example")
+  const entry = (dir: string) => existsSync(join(dir, `${process.pid}.json`))
+
+  // 부를 때마다 차례로 답한다. 마지막 답은 되풀이한다
+  function answers(...list: (RemoteResult | "hold")[]): () => RemoteResult | "hold" {
+    let at = 0
+    return () => list[Math.min(at++, list.length - 1)]
+  }
+
+  // 실패해도 검사를 끝내고 나간다. 남은 호출이 다음 테스트를 막지 않게 한다
+  async function during(run: Started, body: () => Promise<void>): Promise<InProcessResult> {
+    try {
+      await body()
+    } catch (e) {
+      run.signal("SIGTERM")
+      await run.done
+      throw e
+    }
+    return run.done
+  }
+
+  test("맥에서 앞 검사 뒤에 서 있는 동안 원격이 비면 원격에서 돌고 맥에서는 돌지 않는다", async () => {
+    setConfig({ remote: REMOTE })
+    const holder = await macBusy()
+    const run = launch(["--", "./check.sh"], FIXED, { remote: answers(REFUSED, PASSED), deps: FAST })
+    const done = await during(run, () => until(() => run.sent.length === 2, "원격 재시도", 2_000))
+    assert.equal(done.code, 0, done.stderr)
+    assert.equal(run.local(), undefined)
+    assert.deepEqual(
+      records().map((row) => row.result),
+      ["unavailable", "passed"],
+    )
+    await holder.cleanup()
+  })
+
+  test("맥 상태 방식에서도 앞 검사 뒤에 서 있는 동안 원격을 다시 시도해 원격에서만 돈다", async () => {
+    setConfig({ remote: REMOTE })
+    const holder = new Queue(join(tmp, "machine", "heavy-slot"), 1, { pid: 999_201, alive: () => true, mode: "machine", slotMax: 4, lock: mem.lock })
+    await holder.register(true, 1)
+    assert.equal((await holder.claimMachine(true)).ok, true)
+    const run = launch(["--", "./check.sh"], { ...MACHINE, ORCH_CAPACITY_FORCE: "open" }, { remote: answers(REFUSED, REFUSED, PASSED), deps: FAST })
+    const done = await during(run, () => until(() => run.sent.length === 3, "원격 재시도", 2_000))
+    assert.equal(done.code, 0, done.stderr)
+    assert.equal(run.local(), undefined)
+    await holder.cleanup()
+  })
+
+  test("간격이 지나기 전에 맥 자리가 나면 맥에서 한 번만 돌고 원격에는 보내지 않는다", async () => {
+    setConfig({ remote: REMOTE })
+    const holder = await macBusy()
+    const run = launch(["--", "./check.sh"], FIXED, { remote: answers(REFUSED, PASSED) })
+    const done = await during(run, async () => {
+      await until(() => /heavy-slot: waiting/.test(run.stderr()), "맥 대기")
+      await holder.cleanup()
+    })
+    assert.equal(done.code, 0, done.stderr)
+    assert.equal(run.spawned.filter((call) => guardedCommand(call).at(-1) === "./check.sh").length, 1)
+    assert.equal(run.sent.length, 1)
+  })
+
+  test("다시 보낸 검사가 원격에서 도는 동안 맥 자리가 나면 뒤 검사가 그 자리를 쓰고, 이 검사는 맥에서 돌지 않는다", async () => {
+    setConfig({ remote: REMOTE })
+    const holder = await macBusy()
+    const run = launch(["--", "./check.sh"], FIXED, { remote: answers(REFUSED, "hold"), deps: FAST })
+    const done = await during(run, async () => {
+      await until(() => run.sent.length === 2, "원격 재시도", 2_000)
+      assert.equal(entry(join(tmp, "slots")), false, "보내는 동안 맥 대기열에서 빠진다")
+      await holder.cleanup()
+      const later = new Queue(join(tmp, "slots"), 1, { pid: 999_202, alive: () => true, lock: mem.lock })
+      await later.register(false)
+      assert.equal(await later.claim(), true)
+      await later.cleanup()
+      run.release(PASSED)
+    })
+    assert.equal(done.code, 0, done.stderr)
+    assert.equal(run.local(), undefined)
+  })
+
+  test("다시 보내도 거절되면 처음 순서로 맥 대기열에 돌아와, 나중에 온 검사보다 먼저 돈다", async () => {
+    setConfig({ remote: REMOTE })
+    const holder = await macBusy()
+    const run = launch(["--", "./check.sh"], FIXED, { remote: answers(REFUSED, "hold"), deps: { remoteRetryMs: 200 } })
+    const later = new Queue(join(tmp, "slots"), 1, { pid: 999_203, alive: () => true, lock: mem.lock })
+    const done = await during(run, async () => {
+      await until(() => run.sent.length === 2, "원격 재시도", 2_000)
+      await later.register(false)
+      run.release(REFUSED)
+      await until(() => entry(join(tmp, "slots")), "맥 대기열로 돌아오기")
+      await holder.cleanup()
+      assert.equal(await later.claim(), false, "나중에 온 검사는 앞지르지 않는다")
+    })
+    assert.equal(done.code, 0, done.stderr)
+    assert.notEqual(run.local(), undefined)
+    assert.equal(run.sent.length, 2)
+    await later.cleanup()
+  })
+
+  test("원격 자리가 차 있으면 보내지 않고 기다리다가, 맥 자리가 나면 맥에서 돌고 원격 대기열에 등록을 남기지 않는다", async () => {
+    setConfig({ remote: { ...REMOTE, slots: 1 } })
+    const holder = await macBusy()
+    const other = new Queue(hostQueue(), 1, { pid: 999_204, alive: () => true, mode: "remote", lock: mem.lock })
+    let sends = 0
+    const run = launch(["--", "./check.sh"], FIXED, { remote: () => (sends++, REFUSED), deps: { remoteRetryMs: 100 } })
+    const done = await during(run, async () => {
+      await until(() => sends === 1 && !entry(hostQueue()), "첫 거절")
+      await other.register(false)
+      assert.equal(await other.claim(), true)
+      await new Promise((resolve) => setTimeout(resolve, 250))
+      assert.equal(sends, 1, "자리가 차 있는 동안은 간격이 지나도 보내지 않는다")
+      assert.equal(entry(hostQueue()), false, "원격 대기열에 서서 뒤 검사를 막지 않는다")
+      await holder.cleanup()
+    })
+    assert.equal(done.code, 0, done.stderr)
+    assert.notEqual(run.local(), undefined)
+    assert.equal(entry(hostQueue()), false)
+    await other.cleanup()
+  })
+
+  for (const [name, result] of [
+    ["접속하지 못하면", judge(255, false, null)],
+    ["원격 준비가 실패하면", judge(70, false, null)],
+    ["도는 중 연결이 끊기면", judge(255, true, null)],
+  ] as const) {
+    test(`다시 보냈을 때 ${name} 이유를 내고 그 뒤로는 원격을 시도하지 않는다`, async () => {
+      setConfig({ remote: REMOTE })
+      const holder = await macBusy()
+      const run = launch(["--", "./check.sh"], FIXED, { remote: answers(REFUSED, result, PASSED), deps: FAST })
+      const done = await during(run, async () => {
+        await until(() => /안 돼 맥에서 돈다/.test(run.stderr()), "되돌아온 이유", 2_000)
+        await new Promise((resolve) => setTimeout(resolve, 150))
+        await holder.cleanup()
+      })
+      assert.equal(done.code, 0, done.stderr)
+      assert.equal(run.sent.length, 2)
+      assert.notEqual(run.local(), undefined)
+    })
+  }
+
+  test("다시 보내기 직전에 설정이 바뀌었으면 보내지 않고 맥에서 돈다", async () => {
+    setConfig({ remote: REMOTE })
+    const holder = await macBusy()
+    const run = launch(["--", "./check.sh"], FIXED, { remote: answers(REFUSED, PASSED), deps: { remoteRetryMs: 150 } })
+    const done = await during(run, async () => {
+      await until(() => /다시 시도한다/.test(run.stderr()), "첫 거절")
+      setConfig({ remote: { host: "other-host", commands: ["check\\.sh"] } })
+      await until(() => /설정의 remote 가 바뀌었다/.test(run.stderr()), "설정 확인", 2_000)
+      await holder.cleanup()
+    })
+    assert.equal(done.code, 0, done.stderr)
+    assert.equal(run.sent.length, 1)
+    assert.notEqual(run.local(), undefined)
+    assert.deepEqual(
+      records().map((row) => row.result),
+      ["unavailable", "mismatch"],
+    )
+  })
+
+  test("함께 거절된 검사들은 원격 하나에 간격마다 하나씩만 다시 보내고, 거절되면 모두의 다음 시각이 밀린다", async () => {
+    let now = 1_000_000
+    const make = (pid: number) => new Queue(hostQueue(), 2, { pid, alive: () => true, mode: "remote", now: () => now, lock: mem.lock })
+    const [a, b] = [make(1), make(2)]
+    await a.delayRetry(60_000)
+    assert.deepEqual([await a.takeRetry(1, 60_000), await b.takeRetry(2, 60_000)], [false, false], "거절된 직후에는 아무도 보내지 않는다")
+    now += 60_000
+    assert.deepEqual(await Promise.all([a.takeRetry(1, 60_000), b.takeRetry(2, 60_000)]), [true, false], "자리가 둘이어도 하나만 보낸다")
+    now += 10_000
+    await a.delayRetry(60_000)
+    await a.cleanup()
+    now += 59_999
+    assert.equal(await b.takeRetry(2, 60_000), false)
+    now += 1
+    assert.equal(await b.takeRetry(2, 60_000), true)
+    await b.cleanup()
+  })
+
+  test("재시도 시각 기록이 깨졌거나 시계가 되돌아가 먼 미래를 가리켜도 재시도가 멈추지 않는다", async () => {
+    const queue = new Queue(hostQueue(), 1, { pid: 1, alive: () => true, mode: "remote", now: () => 1_000, lock: mem.lock })
+    for (const text of ["{", "null", '{"at":"x"}', '{"at":999999999}']) {
+      writeFileSync(join(hostQueue(), "retry.state"), text)
+      assert.equal(await queue.takeRetry(1, 60_000), true, text)
+      await queue.cleanup()
+    }
+  })
+
+  test("when 이 busy 면 맥이 닫혀 있을 때만 다시 보내고, 맥이 열리면 맥에서 돈다", async () => {
+    setConfig({ remote: { ...REMOTE, when: "busy" } })
+    const closed = launch(["--", "./check.sh"], { ...MACHINE, ORCH_CAPACITY_FORCE: "memory" }, { remote: answers(REFUSED, PASSED), deps: FAST })
+    const done = await during(closed, () => until(() => closed.sent.length === 2, "원격 재시도", 2_000))
+    assert.equal(done.code, 0, done.stderr)
+    assert.equal(closed.local(), undefined)
+
+    const holder = new Queue(join(tmp, "machine", "heavy-slot"), 1, { pid: 999_205, alive: () => true, mode: "machine", slotMax: 4, lock: mem.lock })
+    const opened = launch(["--", "./check.sh"], { ...MACHINE, ORCH_CAPACITY_FORCE: "memory" }, { remote: answers(REFUSED, PASSED), deps: { remoteRetryMs: 100 } })
+    const open = await during(opened, async () => {
+      await until(() => /다시 시도한다/.test(opened.stderr()), "첫 거절")
+      await holder.register(true, 1)
+      process.env.ORCH_CAPACITY_FORCE = "open"
+      assert.equal((await holder.claimMachine(true)).ok, true)
+      await new Promise((resolve) => setTimeout(resolve, 250))
+      assert.equal(opened.sent.length, 1, "맥이 열려 있으면 다시 보내지 않는다")
+      await holder.cleanup()
+    })
+    assert.equal(open.code, 0, open.stderr)
+    assert.notEqual(opened.local(), undefined)
+  })
+
+  test("대기열 밖의 프로세스가 끝나기를 기다리는 동안에도 원격을 다시 시도한다", async () => {
+    setConfig({ remote: REMOTE, heavy: { wait_idle: ["heavy-build"] } })
+    const run = launch(["--", "./check.sh"], FIXED, { remote: answers(REFUSED, PASSED), ps: `${process.pid} 1 node heavy-slot.ts\n4242 1 heavy-build\n`, deps: FAST })
+    const done = await during(run, () => until(() => run.sent.length === 2, "원격 재시도", 2_000))
+    assert.equal(done.code, 0, done.stderr)
+    assert.equal(run.local(), undefined)
+  })
+
+  test("맥에 Gradle 을 시작할 Java 가 없으면 맥 대기열에 서지 않고 원격만 다시 시도한다", async () => {
+    setConfig({ remote: { ...REMOTE, commands: ["gradlew"] } })
+    writeFileSync(join(repo, "gradlew"), "#!/bin/sh\n", { mode: 0o755 })
+    const got = await slot(["--", "./gradlew", "test"], { JAVA_HOME: join(tmp, "missing-jdk") }, { remote: answers(REFUSED, PASSED), java: 127, deps: FAST })
+    assert.equal(got.code, 0, got.stderr)
+    assert.equal(got.started.sent.length, 2)
+    assert.equal(got.started.local(), undefined)
+    assert.equal(existsSync(join(tmp, "slots", "queue.lock")) || entry(join(tmp, "slots")), false)
+  })
+
+  test("맥에 Java 가 없고 원격이 계속 거절하면 대기 한도 뒤에 Java 오류로 끝난다", async () => {
+    setConfig({ remote: { ...REMOTE, commands: ["gradlew"] } })
+    writeFileSync(join(repo, "gradlew"), "#!/bin/sh\n", { mode: 0o755 })
+    const got = await slot(["--", "./gradlew", "test"], { JAVA_HOME: join(tmp, "missing-jdk"), HEAVY_STATE_WAIT: "0.2" }, { remote: REFUSED, java: 127, deps: FAST })
+    assert.equal(got.code, 127, got.stderr)
+    assert.match(got.stderr, /Gradle 을 시작할 Java 를 실행하지 못했다/)
+    assert.ok(got.started.sent.length >= 2)
+    assert.equal(got.started.local(), undefined)
+  })
+
+  test("거듭 거절돼도 안내는 한 번만 내고, 진행 줄에 재시도한 횟수를 붙인다", async () => {
+    setConfig({ remote: REMOTE })
+    const holder = new Queue(join(tmp, "machine", "heavy-slot"), 1, { pid: 999_206, alive: () => true, mode: "machine", slotMax: 4, lock: mem.lock })
+    await holder.register(true, 1)
+    assert.equal((await holder.claimMachine(true)).ok, true)
+    const run = launch(["--", "./check.sh"], { ...MACHINE, ORCH_CAPACITY_FORCE: "open", HEAVY_PROGRESS_SEC: "0.05" }, { remote: REFUSED, deps: FAST })
+    const done = await during(run, async () => {
+      await until(() => run.sent.length >= 4 && /원격 재시도 [1-9]\d*번\)/.test(run.stderr()), "재시도 진행 줄", 3_000)
+      await holder.cleanup()
+    })
+    assert.equal(done.code, 0, done.stderr)
+    assert.equal(done.stderr.match(/메모리가 모자라/g)?.length, 1)
+    const lines = done.stderr.split("\n").filter(Boolean)
+    assert.equal(new Set(lines).size, lines.length, done.stderr)
+  })
+
+  test("기다리는 중이나 다시 보내는 중에 신호를 받으면 바로 끝나고 두 대기열의 등록을 지운다", async () => {
+    setConfig({ remote: REMOTE })
+    const holder = await macBusy()
+    for (const sends of [1, 2]) {
+      const run = launch(["--", "./check.sh"], FIXED, { remote: answers(REFUSED, "hold"), deps: { remoteRetryMs: sends === 1 ? 60_000 : 30 } })
+      const done = await during(run, async () => {
+        await until(() => run.sent.length === sends && (sends === 2 || /heavy-slot: waiting/.test(run.stderr())), "신호를 보낼 때")
+        run.signal("SIGTERM")
+      })
+      assert.equal(done.code, 143, done.stderr)
+      assert.equal(run.local(), undefined)
+      assert.deepEqual([entry(join(tmp, "slots")), entry(hostQueue())], [false, false])
+      rmSync(join(hostQueue(), "retry.state"), { force: true })
+    }
+    await holder.cleanup()
+  })
+
+  test("다시 보낸 시도의 안내는 시작하면 순서대로 내고, 거절되면 버린다", () => {
+    const out: string[] = []
+    const refused = heldOutput((text) => out.push(text))
+    refused.write("메모리가 모자라다\n")
+    assert.deepEqual(out, [])
+    const started = heldOutput((text) => out.push(text))
+    const reader = markerReader("n4", started.write, started.open)
+    reader.feed("npm ci\norch-remote: n4 start\n검사 출력\n")
+    assert.deepEqual(out, ["npm ci\n", "검사 출력\n"])
   })
 })
 
@@ -524,7 +820,7 @@ describe("원격 셸과 결과 해석", () => {
   })
 
   test("시작 전에 75 로 끝나면 원격 메모리가 모자라 거절한 것으로 본다", () => {
-    assert.deepEqual(judge(75, false, null), { kind: "unavailable", reason: "원격 메모리가 모자라 받지 않았다" })
+    assert.deepEqual(judge(75, false, null), { kind: "unavailable", reason: "원격 메모리가 모자라 받지 않았다", refused: true })
     assert.deepEqual(judge(74, false, null), { kind: "unavailable", reason: "검사를 시작하지 못했다(ssh 종료 코드 74)" }, "다른 코드의 이유는 그대로다")
   })
 
