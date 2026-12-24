@@ -44,6 +44,10 @@ export type CloudRecord = {
   // 터미널을 열기 직전의 시각. null 이면 세션이 없다
   launchedAt: number | null
   prAt: number | null
+  // 지시서의 pr_base. 세션에 이 브랜치를 base 로 PR 을 열라고 시켰다. 지시서에 없으면 이 칸도 없다
+  base?: string
+  // 마지막으로 본 PR 의 base. 닫힌 뒤에는 이 브랜치의 이력에서 머지를 찾는다
+  prBase?: string
   endedAt: number | null
   terminal: string | null
   url: string | null
@@ -60,7 +64,7 @@ export type CloudRecord = {
   run: string | null
   ci: CloudCi | null
   // 보낸 알림. 보내지 못하면 적지 않는다
-  notified: { start?: true; ci?: true; ciWait?: true; quiet?: true; idle?: true; overdue?: true; failed?: true }
+  notified: { start?: true; ci?: true; ciWait?: true; quiet?: true; idle?: true; overdue?: true; failed?: true; base?: true }
   // 기한이 지난 뒤 닫힌 PR 까지 든 목록에서 PR 을 찾지 못한 마지막 시각
   closedCheckedAt?: number
   // PR 을 모르는 동안 이 작업의 것이 아니라고 본 PR 번호. 열린 목록에 있었거나 닫힌 PR 까지 든 목록과 대조했다. 머지돼도 다시 조회하지 않는다
@@ -109,7 +113,15 @@ const sentOrder = (value: unknown) => isObject(value) && time(value.at) && text(
 const each = (check: (value: unknown) => boolean) => optional((all) => isObject(all) && Object.values(all).every(check))
 const texts = optional((all) => Array.isArray(all) && all.every(text))
 const problem = (value: unknown) =>
-  sentOrder(value) && isObject(value) && text(value.head) && time(value.count) && optional(time)(value.movedAt) && texts(value.threads) && texts(value.unread) && each(time)(value.sentAt)
+  sentOrder(value) &&
+  isObject(value) &&
+  text(value.head) &&
+  time(value.count) &&
+  optional(time)(value.movedAt) &&
+  texts(value.threads) &&
+  texts(value.unread) &&
+  texts(value.noted) &&
+  each(time)(value.sentAt)
 const pass = (value: unknown) => isObject(value) && text(value.head) && time(value.at) && text(value.mark) && text(value.why) && optional(text)(value.unread)
 
 function valid(row: unknown): row is CloudRecord {
@@ -131,6 +143,7 @@ function valid(row: unknown): row is CloudRecord {
     (row.branchCheckedAt === undefined || time(row.branchCheckedAt)) &&
     optional((head) => isObject(head) && text(head.sha) && time(head.at))(row.branchHead) &&
     optional(text)(row.account) &&
+    [row.base, row.prBase].every(optional(text)) &&
     optional((order) => sentOrder(order) && isObject(order) && text(order.kind))(row.order) &&
     each(problem)(row.problems) &&
     each(pass)(row.passes) &&
@@ -228,7 +241,7 @@ export function cloudLine(row: CloudRecord, now = Date.now()): string {
 
 // ---- 상태 전이 ----
 
-export function newCloudRecord(row: LaunchWait, spec: { path: string; title: string; branch: string; model: string; effort: string | null }, now: number): CloudRecord {
+export function newCloudRecord(row: LaunchWait, spec: { path: string; title: string; branch: string; model: string; effort: string | null; base?: string | null }, now: number): CloudRecord {
   return {
     id: row.id,
     state: "starting",
@@ -241,6 +254,7 @@ export function newCloudRecord(row: LaunchWait, spec: { path: string; title: str
     startedAt: now,
     launchedAt: null,
     prAt: null,
+    ...(spec.base ? { base: spec.base } : {}),
     endedAt: null,
     terminal: null,
     url: null,

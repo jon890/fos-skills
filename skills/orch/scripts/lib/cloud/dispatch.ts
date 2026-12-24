@@ -40,9 +40,23 @@ import { pathOf } from "../paths.ts"
 import { ownsQueueLock } from "../queue/queue-lock.ts"
 import { commonRefOf, readCommonDocument } from "../spec/common-document.ts"
 import { allLiveSpecPaths, liveSpecPaths, siblingSpecs } from "../spec/spec.ts"
-import { readSpecFrontmatter, type SpecFrontmatter } from "../spec/spec-frontmatter.ts"
+import { readSpecFrontmatter, specMeta, type SpecFrontmatter } from "../spec/spec-frontmatter.ts"
 import { boardItemOf, boardMoved, cloudBoardItem, cloudIssue, linkCloudIssue, madeItem, noteWaitBoard, takenItem } from "./board.ts"
-import { cloudEnabled, cloudSpecProblems, cloudTarget, cloudVerdict, featureDocs, MAC_FIX, noteActive, roomLeft, withCloudLock, type CloudAccount, type FeatureDocs, type Verdict } from "./gate.ts"
+import {
+  cloudEnabled,
+  cloudSpecProblems,
+  cloudTarget,
+  cloudVerdict,
+  featureDocs,
+  MAC_FIX,
+  noteActive,
+  prBaseOf,
+  roomLeft,
+  withCloudLock,
+  type CloudAccount,
+  type FeatureDocs,
+  type Verdict,
+} from "./gate.ts"
 import { macWork, remoteWork, type MacWork } from "./mac-work.ts"
 import { cloudPrompt } from "./prompt.ts"
 import { cloudRecords, editCloudRecords, ENABLE_FIX, failCloud, freshId, newCloudRecord, runCloud, sessionRefusal, updateCloudRecord, updateStarting, type CloudRecord } from "./records.ts"
@@ -129,6 +143,7 @@ type Ready = {
   common: string
   dir: string
   base: string
+  defaultBranch: string
   account: CloudAccount
   settings: Parameters<typeof roomLeft>[0]
   limitsNote: string | null
@@ -212,17 +227,18 @@ async function ready(repo: string, row: LaunchWait, now: number, log: Say, readL
   if (clouded) return no(clouded)
   const verdict = cloudVerdict(repo, meta.worker.model, now)
   if (!verdict.ok) return verdict
-  const [problem] = cloudSpecProblems(meta, verdict.base)
+  const [problem] = cloudSpecProblems(meta)
   if (problem) return no(problem.text, "지시서를 고친 뒤 다시 띄운다")
   const known = featureDocs(repo, verdict.base, meta)
   if (!known.ok) return known
+  const base = prBaseOf(meta) ?? verdict.base
   // 지시서를 띄운 뒤 코디네이터의 Run 이 바뀌었을 수 있어 모든 Run 을 본다
   let live: Set<string> | null = null
   const mac = macWork(repo, row.spec!, meta.branch!, () => (live = readLive()))
   if (mac) return no(macReason(mac))
   const active = siblingSpecs(row.spec!, live ?? [])
   const acked = optionValue(row.args, "--lint-ack") !== null
-  const found = lintSpecs({ repo, specs: [row.spec!], active, base: verdict.base, recommend: fixedRecommend(null) }).find((one) => one.blocking && (!acked || one.kind === "클라우드"))
+  const found = lintSpecs({ repo, specs: [row.spec!], active, base, recommend: fixedRecommend(null) }).find((one) => one.blocking && (!acked || one.kind === "클라우드"))
   if (found) return no(`지시서 검사가 막았다: ${renderFinding(found)}`)
   const own = onBoard(repo, row)
   const claim = !own && row.cloud?.issue ? await issueStartRefusal(repo, row.cloud.issue) : await claimStartRefusal(repo, own ?? row.item ?? meta.board.id, { out: log, err: log })
@@ -231,10 +247,10 @@ async function ready(repo: string, row: LaunchWait, now: number, log: Say, readL
   if (common.errors.length) return no(`공통 지시서: ${common.errors[0]}`)
   const remote = remoteWork(repo, meta.branch!)
   if (remote) return no(macReason(remote))
-  const clone = refreshClone(verdict.slug, verdict.base)
+  const clone = refreshClone(verdict.slug, base)
   if (!clone.ok) return clone
   // 주 checkout 이 받아 둔 기준 브랜치는 오래됐을 수 있다. 세션이 시작할 커밋에서 문서를 다시 본다
-  const fresh = featureDocs(clone.dir, verdict.base, meta)
+  const fresh = featureDocs(clone.dir, base, meta)
   if (!fresh.ok) return fresh
   return {
     ok: true,
@@ -245,7 +261,8 @@ async function ready(repo: string, row: LaunchWait, now: number, log: Say, readL
     text,
     common: common.text,
     dir: clone.dir,
-    base: verdict.base,
+    base,
+    defaultBranch: verdict.base,
     account: verdict.account,
     settings: verdict.settings,
     limitsNote: verdict.limitsNote,
@@ -277,7 +294,7 @@ function takeRoom(repo: string, row: LaunchWait, input: Ready, now: number, gate
       if (hold) return { ok: false, reason: hold }
       const { meta, title } = input
       const effort = meta.worker.effort ?? null
-      editCloudRecords(repo, (records) => void records.push(newCloudRecord(own, { path: own.spec!, title, branch: meta.branch!, model: meta.worker.model, effort }, now)))
+      editCloudRecords(repo, (records) => void records.push(newCloudRecord(own, { path: own.spec!, title, branch: meta.branch!, model: meta.worker.model, effort, base: prBaseOf(meta) }, now)))
       rows.splice(at, 1)
       return { ok: true }
     })
@@ -307,7 +324,17 @@ async function startOne(repo: string, row: LaunchWait, input: Ready, deps: Requi
     log(`CLOUD-BOARD-FAIL ${row.id} ${(error as Error).message}`)
   }
   const issue = cloudIssue(repo, item, row.cloud!)
-  const prompt = cloudPrompt({ id: row.id, meta: input.meta, docs: input.docs, title: input.title, body: input.body, common: input.common, base: input.base, issue })
+  const prompt = cloudPrompt({
+    id: row.id,
+    meta: input.meta,
+    docs: input.docs,
+    title: input.title,
+    body: input.body,
+    common: input.common,
+    base: input.base,
+    defaultBranch: input.defaultBranch,
+    issue,
+  })
   const mine = updateStarting(repo, row.id, (record) => {
     record.item = item
     record.itemPending = itemPending
@@ -364,12 +391,33 @@ function requireLock(repo: string, held: string): void {
   if (!ownsQueueLock(replayLock(repo), held)) throw new Error("대기 목록 재시도 잠금을 쥐지 않아 클라우드에서 시작하지 않는다. 다른 실행이 같은 항목을 복구하거나 시작할 수 있다")
 }
 
+// 클라우드에서 시작하지 못해 맥에서 띄울 때도 같은 base 를 쓰게, 띄우기 인자 맨 앞에 지시서의 pr_base 를 적는다.
+// 사람이 --base 를 준 요청은 클라우드 표시를 얻지 못하므로(launch-worker 의 cloudWish) 표시한 항목의 맨 앞 --base 는 여기서 적은 것이다
+function withBase(args: string[], base: string | null): string[] {
+  const own = args[0] === "--base" ? args.slice(2) : args
+  return base ? ["--base", base, ...own] : own
+}
+
+async function syncBases(repo: string, marked: (row: LaunchWait) => unknown): Promise<void> {
+  const next = (row: LaunchWait): string[] | null => {
+    if (!marked(row) || row.cloudOnly) return null
+    const meta = specMeta(row.spec)
+    const args = meta && withBase(row.args, prBaseOf(meta))
+    return args && JSON.stringify(args) !== JSON.stringify(row.args) ? args : null
+  }
+  if (!launchWaits(repo).some(next)) return
+  await editLaunchWaits(repo, (rows) => {
+    for (const row of rows) row.args = next(row) ?? row.args
+  })
+}
+
 // held 는 acquireQueueLock 이 준 재시도 잠금의 값이다. 앞 항목의 시작이 오래 걸리므로 항목마다 다시 확인한다.
 // 표시한 항목을 등록 순서대로 시작한다. 맥의 자리는 보지 않고, 맨 앞이 아니어도 본다. 시작하지 못한 항목은 맥의 차례로 넘긴다
 export async function startCloudWaits(repo: string, held: string, given: CloudDeps = {}): Promise<void> {
   requireLock(repo, held)
   const deps = { now: Date.now, log: () => {}, start: startCloudSession, gate: () => openPrGate(repo), ...given }
   const marked = (row: LaunchWait) => row.cloud && row.spec && row.command === "launch" && !row.outcome && row.claimedAt === undefined
+  await syncBases(repo, marked)
   const waits = launchWaits(repo)
   let rows = waits.filter(marked)
   if (rows.length === 0 && !waits.some((row) => row.cloudOnly)) return
