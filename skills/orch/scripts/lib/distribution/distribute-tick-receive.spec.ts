@@ -7,7 +7,7 @@ import { describe, test } from "node:test"
 import { parseMessage, readRecords } from "./handoff-records.ts"
 import { readSpecFiles } from "../pr/last-pr.ts"
 import { readSpecFrontmatter } from "../spec/spec-frontmatter.ts"
-import { A, B, MIN, T0, FOLDER, SLUG, world, gitA, tick, waitFile, enqueue, items, setItems, box, ghState, ledger, kinds, syncB, handoff } from "../../../tests/helpers/distribute-tick-world.ts"
+import { A, B, MIN, T0, FOLDER, SLUG, world, gitA, tick, waitFile, waits, enqueue, items, setItems, box, ghState, ledger, kinds, syncB, handoff } from "../../../tests/helpers/distribute-tick-world.ts"
 import type { World } from "../../../tests/helpers/distribute-tick-world.ts"
 
 describe("받은 기능과 사람 없는 인스턴스", () => {
@@ -156,6 +156,54 @@ describe("받은 기능과 사람 없는 인스턴스", () => {
     const w = world()
     writeFileSync(w.a.machineConfig, JSON.stringify({ distribute: { instances: [{ id: B.id, unattended: true }] } }))
     enqueue(w.a, "w1", "feat-a", 0, { stage: "implementation 1/1" })
+    assert.deepEqual(kinds(await tick(w.a, 10)), ["DISTRIBUTED"])
+    assert.equal(parseMessage(box(w)[0].subject, box(w)[0].body)?.specs, undefined)
+  })
+
+  // 클라우드에서만 시작하는 띄우기의 대기 항목과 지시서
+  const onlyText = () => specText("loop: {none: 테스트}\ncloud: only", "클라우드 환경을 잰다.")
+  for (const [name, content] of [
+    ["없으면", null],
+    ["비어 있으면", ""],
+    ["형식이 틀리면", "---\nversion: 1\ncloud: 모름\n---\n본문\n"],
+  ] as const) {
+    test(`클라우드에서만 시작하는 작업의 지시서가 ${name} 넘기지 않고 이유를 남기며 한 번만 알리고, 되살리면 본문과 함께 넘긴다`, async () => {
+      const w = world()
+      const file = join(w.a.repo, "w1.md")
+      if (content !== null) writeFileSync(file, content)
+      enqueue(w.a, "w1", "feat-a", 0, { cloudOnly: true })
+      const held = await tick(w.a, 10)
+      assert.deepEqual(kinds(held), ["DISTRIBUTE-HELD"], JSON.stringify(held))
+      assert.match(held.notices[0].text, /^feat-a only-spec /)
+      assert.match(String((waits(w.a)[0] as Record<string, unknown>).distributeNote), /^only-spec .*넘기지 않는다/)
+      assert.deepEqual((await tick(w.a, 11)).notices, [], "같은 이유는 다시 알리지 않는다")
+      assert.deepEqual([box(w).length, ledger(w.a)], [0, []], "인계도 예약도 남기지 않는다")
+      writeFileSync(file, onlyText())
+      assert.deepEqual(kinds(await tick(w.a, 12)), ["DISTRIBUTED"])
+      assert.deepEqual(parseMessage(box(w)[0].subject, box(w)[0].body)?.specs, [onlyText()])
+    })
+  }
+
+  test("같은 기능의 다른 지시서를 읽지 못해 본문이 모두 빠질 때도 클라우드에서만 시작하는 작업은 넘기지 않는다", async () => {
+    const w = world()
+    writeFileSync(join(w.a.repo, "w1.md"), onlyText())
+    enqueue(w.a, "w1", "feat-a", 0, { cloudOnly: true })
+    enqueue(w.a, "w2", "feat-a", 0)
+    const held = await tick(w.a, 10)
+    assert.deepEqual([kinds(held), box(w).length], [["DISTRIBUTE-HELD"], 0])
+    assert.match(held.notices[0].text, /^feat-a only-spec /)
+  })
+
+  test("지시서를 잃은 것을 대기열 단계가 이미 알렸으면 분배는 이유만 남기고 다시 알리지 않는다", async () => {
+    const w = world()
+    enqueue(w.a, "w1", "feat-a", 0, { cloudOnly: true, cloudSpecLost: true })
+    assert.deepEqual([(await tick(w.a, 10)).notices, box(w).length], [[], 0])
+    assert.match(String((waits(w.a)[0] as Record<string, unknown>).distributeNote), /^only-spec /)
+  })
+
+  test("클라우드에 먼저 보내 보는 작업은 지시서를 읽지 못해도 지금처럼 본문 없이 넘긴다", async () => {
+    const w = world()
+    enqueue(w.a, "w1", "feat-a", 0, { cloud: { key: null, issue: null } })
     assert.deepEqual(kinds(await tick(w.a, 10)), ["DISTRIBUTED"])
     assert.equal(parseMessage(box(w)[0].subject, box(w)[0].body)?.specs, undefined)
   })
