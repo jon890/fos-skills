@@ -8,10 +8,12 @@ import { handOverStatePath, stateFile, StateUnavailable, type StateFile } from "
 import { mainCheckout } from "../git.ts"
 import { readLoop, registeredRuns } from "./loop.ts"
 import { run as execute } from "../proc.ts"
+import { sameIdentity } from "../process.ts"
 
 export const LOOP_CALLER_ENV = "ORCH_LOOP_CALLER"
 
 // 틱과 자식의 TZ 가 달라도 같은 값으로 읽게 부르는 쪽의 TZ 는 물려주지 않는다(lib/process.ts 의 identity 와 같다)
+// identity 는 앞뒤 공백 없는 `<lstart> <command>` 로, 그 identity 와 형식이 같다. 틱 사이에 시스템 시간대가 바뀔 수 있어 sameIdentity 로 비교한다
 function processInfo(pid: number): { parent: number; identity: string } | null {
   if (!Number.isInteger(pid) || pid < 1) return null
   const got = execute(["ps", "-p", String(pid), "-o", "ppid=", "-o", "lstart=", "-o", "command="], { env: { LC_ALL: "C", TZ: undefined } })
@@ -25,7 +27,7 @@ function loopAncestor(pid: number, identity: string): boolean {
     seen.add(current)
     const info = processInfo(current)
     if (!info) return false
-    if (current === pid) return info.identity === identity && /orch-loop/.test(info.identity)
+    if (current === pid) return sameIdentity(identity, info.identity) && /orch-loop/.test(info.identity)
     current = info.parent
   }
   return false

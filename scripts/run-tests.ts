@@ -12,6 +12,7 @@
 //   node 테스트와 그 자식 프로세스는 실행별 임시 홈을 쓰고, 실행한 세션의 ORCA, ORCA_*, ORCH_* 변수를 받지 않는다(testEnv).
 //   실행 전후 원래 홈 보드의 내용이나 수정 시각이 달라지면 한 줄로 알리되 실패로 세지 않는다. 다른 세션이 고친 경우가 흔하다.
 //   인자를 주면 그 파일이나 glob, 폴더만 돈다(tsc 는 돌지 않는다). 폴더는 그 아래 *.spec.ts, 나머지는 node 파일이다.
+//   이름에 `[`, `*`, `?` 가 들어도 그 파일이나 폴더가 실제로 있으면 glob 으로 읽지 않는다.
 //   --tsc-only 는 반대로 tsc 만 돌고 테스트는 돌지 않는다. 타입만 확인할 때 쓴다. tsc 줄과 종료 코드는 전체 실행의 tsc 단계와 같다.
 //   --shard I/N 은 node 파일을 파일별 시간 합이 고르게 N 개로 나눠 I 번째(1부터)만 돈다. tsc 는 돌지 않는다(CI 는 --tsc-only 를 따로 돈다).
 //   시간은 test-runner/shard-times.json 에서 읽고, 나누는 규칙과 기록 없는 파일의 처리는 test-runner/shard-times.ts 가 소유한다.
@@ -260,10 +261,11 @@ export function discover(cwd: string): Targets | null {
 }
 
 // 인자를 주면 파일 시스템에서 푼다. git 은 필요 없다.
+// 그 이름의 파일이나 폴더가 실제로 있으면(`app/[id]/page.spec.ts`) 그것을 쓰고, 없을 때만 glob 으로 읽는다.
 export function expand(patterns: string[], cwd: string): Targets {
   const node = new Set<string>()
   for (const pattern of patterns) {
-    const found = /[*?[]/.test(pattern) ? globSync(pattern, { cwd }) : existsSync(resolve(cwd, pattern)) ? [pattern] : []
+    const found = existsSync(resolve(cwd, pattern)) ? [pattern] : /[*?[]/.test(pattern) ? globSync(pattern, { cwd }) : []
     for (const raw of found) {
       const item = clean(raw)
       const full = resolve(cwd, item)
@@ -421,6 +423,10 @@ export function reconcile(files: string[], reported: Set<string>, failures: numb
   return lines
 }
 
+// node --test 는 받은 경로를 glob 으로 읽어 `app/[id]/a.spec.ts` 대신 `app/i/a.spec.ts` 를 돈다. 특수 글자를 글자 그대로 읽게 감싼다.
+// 역슬래시로는 풀리지 않는다(Node 24.24 실측).
+const literalGlob = (file: string) => file.replace(/[*?[]/g, "[$&]")
+
 async function nodePhase(r: Runner, files: string[], concurrency: number, testHome: string, failOnProcess: boolean): Promise<string> {
   const log = join(r.out, "node.log")
   const report = join(r.out, PROCESS_REPORT)
@@ -435,7 +441,7 @@ async function nodePhase(r: Runner, files: string[], concurrency: number, testHo
     "--test-reporter-destination=stdout",
     "--test-reporter=spec",
     "--test-reporter-destination=stderr",
-    ...files,
+    ...files.map(literalGlob),
   ]
   const top = process.env.NODE_COMPILE_CACHE ? undefined : spawnSync("git", ["rev-parse", "--show-toplevel"], { cwd: r.cwd, encoding: "utf8" })
   const root = top?.status === 0 ? top.stdout.trim() : r.cwd

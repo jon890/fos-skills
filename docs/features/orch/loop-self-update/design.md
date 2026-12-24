@@ -72,12 +72,12 @@
 
 옛 루프(부모, 틱 자식이 없는 틱 사이):
 
-1. 생존 타이머를 멈추고 `alive_at` 을 지금으로 한 번 쓴다. 타이머가 남으면 새 루프가 쓴 `loop.json` 을 옛 pid 로 덮어, 옛 루프가 끝난 뒤 생존 판정이 `pid 종료` 를 낸다.
+1. 생존 타이머를 멈추고 `alive_at` 을 지금으로 한 번 쓴다. 타이머가 남으면 새 루프가 쓴 `loop.json` 을 옛 pid 로 덮어, 옛 루프가 끝난 뒤 생존 판정이 `pid 종료` 를 낸다. 쓰기 전에 잠금 주인을 확인해 다른 루프가 쥐었으면 `loop.json` 을 쓰지 않고 `LOOP-HANDOVER-LOST <pid>` 를 쓴 뒤 0 으로 끝난다.
 2. 새 루프를 띄운다. `process.execPath --disable-warning=ExperimentalWarning <새 진입점> <passArgs> --foreground`, `cwd` 는 저장소, `detached: true`, `unref`. stdin 과 stdout 은 버린다. stderr 는 `state/handover.err` 를 새로 만들어 연다. 파일을 열지 못하면 stderr 도 버린다. `--start` 의 자식은 표준 입출력을 모두 버린다. 환경은 지금 프로세스 것에 두 값을 더한다.
    - `ORCH_LOOP_BOUND`: `loop.json` 의 `bound_run`. 키가 없으면 `{}`. 새 루프가 `run-current` 를 다시 부르지 않고 명의를 그대로 적는다(스펙 DECISION8).
    - `ORCH_LOOP_HANDOVER`: `{"from": <옛 pid>, "had_runs": <옛 루프의 hadRuns>}`.
    진입점 파일이 없으면 띄우지 않고 6 의 실패로 간다.
-3. 잠금 파일 내용을 새 pid 로 바꾼다(옆 파일에 쓰고 rename). 이때부터 옛 루프가 끝나며 부르는 `releaseLock` 은 남의 pid 라 지우지 않는다.
+3. 잠금 파일 내용을 새 pid 로 바꾼다(옆 파일에 쓰고 rename). 이때부터 옛 루프가 끝나며 부르는 `releaseLock` 은 남의 pid 라 지우지 않는다. 바꾸기 직전에 잠금 주인을 다시 확인해, 그 사이 다른 루프가 쥐었으면 잠금을 덮어쓰지 않고 새 루프를 끝낸 뒤 1 과 같이 물러난다.
 4. 시작 대기 한도까지 `POLL_MS` 마다 `loop.json` 을 읽는다. `pid` 가 새 pid 면 성공이다. 새 루프가 그 전에 끝나면 실패다.
 5. 성공: loop.log 에 `LOOP-HANDOVER <새 pid> <옛 버전> <새 버전>` 을 쓰고, 등록된 Run 마다 `LOOP-UPDATED` 를 보낸 뒤 `foreground` 가 0 을 낸다. 이 뒤로 `loop.json` 을 쓰지 않는다. 새 루프는 `loop.json` 을 쓴 직후 stderr 가 일반 파일이면 그 서술자를 닫고 `/dev/null` 에 다시 붙인다. 부모는 `handover.err` 를 지운다. 그래서 성공한 루프가 캡처 파일에 계속 쓰지 않는다.
 6. 실패: 새 pid 가 살아 있으면 TERM 을 보낸다. 잠금 내용이 새 pid 거나 비었으면 자기 pid 로 되돌린다(rename, 없으면 `wx` 로 만든다). 잠금에 둘 밖의 살아 있는 루프 pid 가 있으면 그 루프에 맡기고 `LOOP-HANDOVER-LOST <pid>` 를 쓴 뒤 0 으로 끝난다. 아니면 생존 타이머를 다시 켜고 `failed` 에 진입점을 적고 `LOOP-UPDATE-FAIL` 을 보낸 뒤 다음 틱으로 간다.
