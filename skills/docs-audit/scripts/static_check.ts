@@ -25,12 +25,16 @@ import { isMain, spawnSync, splitLines, strip, SPACE, write } from "./text.ts"
 // 여는 줄은 인용이나 목록 표시 뒤에도 올 수 있다. 닫는 줄은 여는 줄과 같은 글자로 그 길이 이상이고 뒤에 글이 없다(CommonMark).
 //   그래서 ```` 블록 안의 ``` 와 ~~~ 블록 안의 ``` 는 블록을 닫지 않는다.
 const FENCE_OPEN = new RegExp(`^((?:${SPACE}|>|[-*+]${SPACE}|\\d+[.)]${SPACE})*)(\`{3,}|~{3,})(.*)$`)
-const FENCE_CLOSE = new RegExp(`^(?:${SPACE}|>)*(\`{3,}|~{3,})${SPACE}*$`)
+const FENCE_INNER = new RegExp(`^${SPACE}*(\`{3,}|~{3,})(.*)$`)
 const QUOTED = new RegExp(`^${SPACE}*>`)
+const QUOTE_MARKS = new RegExp(`^(?:${SPACE}|>)+`)
 const HEADING = new RegExp(`^ {0,3}(#+)${SPACE}+(.*)$`)
 // 모든 칸이 줄표인 줄만 구분선이다. `| -v | 값 |` 은 데이터 행이다
 const TABLE_SEP = new RegExp(`^${SPACE}*\\|${SPACE}*:?-+:?${SPACE}*(?:\\|${SPACE}*:?-+:?${SPACE}*)*\\|?${SPACE}*$`)
 const TABLE_ROW = new RegExp(`^${SPACE}*\\|`)
+const INDENTED = /^(?: {4}| {0,3}\t)/
+// 머리말의 `키:` 줄
+const FRONTMATTER_KEY = /^[^\s#:][^:]*:(?:\s|$)/
 // 표의 열을 세기 전에 역슬래시 이스케이프를 지운다.
 //   `\|` 는 셀 안의 문자이지 열 구분자가 아니다. 지우지 않으면 그 셀이 둘로 세어져
 //   열 수가 실제보다 많아진다. `| `x` | 안의 `\|` 를 센다 |` 와
@@ -119,10 +123,11 @@ function scanFences(lines: string[]): Fences {
     // 인용 안의 블록은 인용이 끝나면 닫힌다
     if (open?.quoted && !QUOTED.test(line)) open = null
     if (open) {
-      const mark = FENCE_OPEN.exec(line)?.[2] ?? ""
+      // 인용 밖에서 연 블록 안의 `> ``` ` 와 `- ``` ` 는 코드의 내용이다
+      const [, mark = "", rest = ""] = FENCE_INNER.exec(open.quoted ? line.replace(QUOTE_MARKS, "") : line) ?? []
       // 블록 안에 같은 펜스가 더 있으면 닫는 줄을 빠뜨린 것일 수 있어 함께 센다
       if (mark.startsWith(open.mark) && !open.quoted) count(mark)
-      if (FENCE_CLOSE.exec(line)?.[1].startsWith(open.mark)) open = null
+      if (mark.startsWith(open.mark) && !strip(rest)) open = null
       else found.inside.push([i + 1, line, open.lang])
       continue
     }
@@ -141,10 +146,11 @@ function scanFences(lines: string[]): Fences {
   return found
 }
 
-// 맨 앞 frontmatter 가 끝나는 줄 번호. 없으면 0 이다
+// 맨 앞 frontmatter 가 끝나는 줄 번호. 없으면 0 이다. 바로 뒤가 비었거나 `키:` 줄이 없으면 구분선으로 시작한 본문이다
 function frontmatterEnd(lines: string[]): number {
-  if (strip(lines[0] ?? "") !== "---") return 0
-  return lines.findIndex((line, i) => i > 0 && strip(line) === "---") + 1
+  if (strip(lines[0] ?? "") !== "---" || !strip(lines[1] ?? "")) return 0
+  const end = lines.findIndex((line, i) => i > 0 && strip(line) === "---")
+  return lines.slice(1, Math.max(end, 1)).some((line) => FRONTMATTER_KEY.test(line)) ? end + 1 : 0
 }
 
 // 이스케이프를 지운 표 행의 칸 수. 끝 파이프는 생략할 수 있다
@@ -169,7 +175,8 @@ export function checkMarkdown(path: string, lines: string[]): string[] {
     if (TABLE_ROW.test(line)) {
       const n = countCells(line)
       if (cols === null) cols = n
-      else if (n !== cols) out.push(`${path}:${lineno}: 표 열 수 불일치 (헤더 ${cols}칸, 이 행 ${n}칸)`)
+      // 구분선 없이 네 칸 들여 쓴 줄은 표가 아니라 코드다
+      else if (n !== cols && (separated || !INDENTED.test(line))) out.push(`${path}:${lineno}: 표 열 수 불일치 (헤더 ${cols}칸, 이 행 ${n}칸)`)
       continue
     }
     cols = null

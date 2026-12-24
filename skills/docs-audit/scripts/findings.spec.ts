@@ -1,7 +1,7 @@
 // findings 가 같은 파일을 두 이름으로 세거나 잘못 준 옵션을 조용히 넘기던 결함의 회귀 테스트. 내보내는 스킬이라 Node 내장 모듈과 이 스킬의 파일만 쓴다.
 
 import assert from "node:assert/strict"
-import { existsSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs"
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { after, test } from "node:test"
@@ -30,6 +30,21 @@ test("심볼릭 링크를 거친 절대 경로도 저장소 안의 상대 경로
   assert.deepEqual(
     rows.map((row) => JSON.parse(row).file),
     ["a.md", "a.md", "없음.md"],
+  )
+})
+
+test("저장소 밖 폴더를 가리키는 링크 아래의 파일은 링크를 거친 이름 하나로 남긴다", () => {
+  const root = repo()
+  const outside = `${root}-outside`
+  mkdirSync(outside)
+  roots.push(outside)
+  writeFileSync(join(outside, "b.md"), "본문\n")
+  symlinkSync(outside, join(root, "ext"))
+  assert.equal(record(root, `ext/b.md:1: 규칙\n${root}/ext/b.md:1: 규칙\n`, ...FULL).code, 0)
+  const rows = readFileSync(join(root, "f.jsonl"), "utf8").split("\n").filter(Boolean)
+  assert.deepEqual(
+    rows.map((row) => JSON.parse(row).file),
+    ["ext/b.md", "ext/b.md"],
   )
 })
 

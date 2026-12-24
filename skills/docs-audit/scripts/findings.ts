@@ -105,10 +105,13 @@ function realParent(path: string): string {
 
 // 저장소 안의 절대 경로는 루트 기준 상대 경로로 바꾼다. 같은 파일이 두 이름으로 세어지지 않게 한다.
 function normalize(file: string, root: string): string {
-  const abs = realParent(isAbsolute(file) ? file : resolve(file))
-  const rel = relative(root, abs)
-  if (rel.startsWith("..") || isAbsolute(rel)) return file
-  return rel.split(sep).join("/")
+  const abs = resolve(file)
+  // 적힌 경로가 이미 저장소 안이면 그 이름을 쓴다. 저장소 안의 링크를 풀면 밖의 경로가 될 수 있다
+  for (const path of [abs, realParent(abs)]) {
+    const rel = relative(root, path)
+    if (!rel.startsWith("..") && !isAbsolute(rel)) return rel.split(sep).join("/")
+  }
+  return file
 }
 
 export function textHash(text: string): string {

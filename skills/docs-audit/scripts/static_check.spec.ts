@@ -45,6 +45,12 @@ describe("코드 블록의 경계", () => {
     assert.deepEqual(lines("# 가\n\n- ```bash\n  ls\n  ```\n"), [])
   })
 
+  test("인용 밖에서 연 블록은 안에 적은 인용과 목록 예시로 닫히거나 어긋나지 않는다", () => {
+    assert.deepEqual(lines("# 가\n\n```md\n> ```bash\n> ls\n> ```\n```\n"), [])
+    assert.deepEqual(lines("# 가\n\n```text\n- ```bash\n```\n"), [])
+    assert.deepEqual(lines("# 가\n\n```md\n> ```\n```\n\n#### 넷\n"), [`t.md:7: ${SKIPPED}`])
+  })
+
   test("코드 블록이 끝난 뒤의 제목은 보고, 안의 제목은 보지 않는다", () => {
     assert.deepEqual(lines("# 가\n\n~~~md\n#### 예시\n~~~\n"), [])
     assert.deepEqual(lines("# 가\n\n````md\n```\n````\n\n#### 넷\n\n```\n```\n"), [`t.md:7: ${SKIPPED}`])
@@ -70,6 +76,11 @@ describe("표", () => {
     assert.deepEqual(lines("| 가 | 나\n| --- | ---\n| 하나 |\n"), ["t.md:3: 표 열 수 불일치 (헤더 2칸, 이 행 1칸)"])
   })
 
+  test("들여 쓴 코드의 상자 그림은 표가 아니고, 목록 안의 표는 계속 본다", () => {
+    assert.deepEqual(lines("# 가\n\n    | 지역 변수 |\n    | 반환 주소 | <- RSP\n\n끝\n"), [])
+    assert.deepEqual(lines("1.  목록\n\n    | 가 | 나 |\n    | --- | --- |\n    | 하나 |\n"), ["t.md:5: 표 열 수 불일치 (헤더 2칸, 이 행 1칸)"])
+  })
+
   test("책임 설명 목록은 - 로 시작하는 행과 끝 파이프 없는 행도 본다", () => {
     const path = "docs/code-architecture.md"
     assert.equal(lines(`${head}| -v | (가, 나, 다) |\n`, path).length, 1)
@@ -81,6 +92,11 @@ describe("제목", () => {
   test("들여쓴 제목과 BOM 뒤의 제목도 제목이다", () => {
     assert.deepEqual(lines("# 가\n\n   #### 넷\n"), [`t.md:3: ${SKIPPED}`])
     assert.deepEqual(lines("\uFEFF# 가\n\n#### 넷\n"), [`t.md:3: ${SKIPPED}`])
+  })
+
+  test("구분선으로 시작한 문서의 제목은 머리말로 넘기지 않는다", () => {
+    assert.deepEqual(lines("---\n\n# 가\n\n참고: 본문이다.\n\n#### 넷\n\n---\n\n끝\n"), [`t.md:7: ${SKIPPED}`])
+    assert.deepEqual(lines("---\n# 가\n#### 넷\n---\n"), [`t.md:3: ${SKIPPED}`])
   })
 
   test("머리말(frontmatter)의 # 주석은 제목이 아니다", () => {
