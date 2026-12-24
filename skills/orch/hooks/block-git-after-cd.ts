@@ -22,6 +22,11 @@
 //     - `cd X && { a; b; } && git push` 처럼 하나뿐인 cd 뒤에 연 묶음 안의 연결은 세지 않는다. cd 가 실패하면 묶음을 통째로 건너뛴다.
 //       그 안의 `|| exit` 도 돌지 않으므로 cd 실패를 막은 것으로 보지 않는다.
 //       `a || cd X && { b; c; }` 처럼 `||` 뒤의 cd 와 파이프에 물린 cd 는 옮기지 않고도 묶음이 돌 수 있어 안의 연결도 센다
+//       `cd X && for ...; do ...; done && git push` 처럼 묶음 대신 쓴 for, while, until, select, if, case 도 안에 cd 가 없으면 같다
+//     - `cd X && { cd Y || exit 1; }; git push` 의 `|| exit` 는 안쪽 cd 만 막는다. 묶음이 닫히면 바깥 cd 로 다시 판정한다
+//     - `if cd X; then ...; fi` 는 cd 가 실패해도 뒤 명령이 돈다. 뒤의 git 쓰기는 따로 본다. else 에 exit 나 return 이 있으면 멈추는 것으로 보고 통과시킨다
+//     - `|| { git push; exit 1; }` 처럼 멈추기 전에 git 쓰기가 있는 묶음은 `|| exit` 로 줄여 읽지 않는다
+//     - 백틱은 `$(...)` 와 같게 읽는다
 //     - 파이프나 `&` 에 물린 `{ }` 묶음은 subshell 에서 돌아 괄호처럼 따로 판정한다
 //     - 괄호 subshell 과 `$(...)` 안의 cd 는 바깥 cwd 를 바꾸지 않는다. 그 안은 따로 판정하고 바깥에서는 지운다
 //     - cd 없이 쓰는 git 쓰기는 Bash 도구의 cwd 에서 돈다. 이 hook 은 보지 않는다
@@ -44,6 +49,11 @@ const SUBSHELL = /\$?\(([^()]*)\)/
 const PIPE = new Set(["|", "|&"])
 // 묶음의 `{` 와 `}`. `${x}` 와 `{a,b}` 의 중괄호는 묶음이 아니다
 const BRACE = /\$\{[^{}]*\}|(?<![^\s;&|(])\{(?=\s)|(?<=[\s;&])\}(?![^\s;&|<>])/g
+// `if cd X; then ...; fi`. 안에 다른 if 나 elif 가 있으면 짝을 가리지 않고 두고, 1번은 cd 가 든 조건, 2번은 else 뒤의 글이다
+const IF_CD =
+  /(?<![^\s;&|({])if\s+((?:cd|pushd)\s(?:[^;&|\n]|&&){0,500})[;\n]\s*then\s(?:(?!\b(?:if|elif|else|fi)\b)[^])*(?:\belse\s((?:(?!\b(?:if|elif|else|fi)\b)[^])*))?(?<=[;\n]\s*)fi(?![^\s;&|<>])/g
+// 묶음처럼 통째로 건너뛰는 제어문의 처음과 끝
+const CONTROL = /(?<![^\s;&|({])(?:(?:for|while|until|select|if|case)(?=\s)|(?:done|fi|esac)(?![^\s;&|<>]))/g
 // 묶음의 `{` 앞에 올 수 있는 글
 const OPENS = /^\s*(?:(?:\{|!|time|if|then|elif|else|while|until|do)\s+)*$/
 
@@ -66,7 +76,14 @@ function standIn(inner: string): string {
 
 // 괄호가 없는 가린 글 한 덩어리를 판정한다. 파이프나 `&` 에 물린 `{ }` 묶음은 안쪽부터 따로 판정하고 지운다.
 function unsafeFlat(input: string): boolean {
-  const text = input.replace(BRACE_GUARD, "|| exit")
+  if (unsafeGroups(input)) return true
+  // 갈래 안은 위에서 봤다. cd 가 실패해 갈래를 건너뛴 채 뒤 명령이 도는지만 더 본다. if 는 이때 0 으로 끝나 `fi && git push` 도 돈다
+  const after = input.replace(IF_CD, (all, cd: string, other = "") => (/\b(?:exit|return)\b/.test(other) ? all : `${cd} && :; :`))
+  return after !== input && unsafeGroups(after)
+}
+
+function unsafeGroups(input: string): boolean {
+  const text = input.replace(BRACE_GUARD, (group) => (GIT_WRITE.test(group) ? group : "|| exit"))
   const errexitSets = pieces(text)
     .map(({ start, end }) => ({ start, segment: text.slice(start, end) }))
     .filter(({ segment }) => ERREXIT.test(segment) || ERREXIT_OFF.test(segment))
@@ -94,7 +111,7 @@ function unsafeFlat(input: string): boolean {
   return unsafeChain(groups.map((group) => group.text).join("{") + text.slice(from), false, groups.length === 1)
 }
 
-// 묶음을 여닫는 중괄호의 자리. 명령 자리에 있고 짝이 닫힌 `{` 만 센다. `echo { ;` 의 글자를 세면 뒤의 연결을 놓친다
+// 묶음과 제어문을 여닫는 자리. 명령 자리에 있고 짝이 닫힌 `{` 만 센다. `echo { ;` 의 글자를 세면 뒤의 연결을 놓친다
 function braceSteps(text: string, parts: { start: number }[]): { at: number; step: number }[] {
   const steps: { at: number; step: number }[] = []
   // 아직 닫히지 않은 `{`. 짝을 찾으면 깊이를 올린다
@@ -112,7 +129,20 @@ function braceSteps(text: string, parts: { start: number }[]): { at: number; ste
     }
     steps.push(brace)
   }
-  return steps
+  const controls: { at: number; step: number }[] = []
+  part = 0
+  for (const { 0: found, index: at } of text.matchAll(CONTROL)) {
+    while (part + 1 < parts.length && parts[part + 1].start <= at) part++
+    const before = text.slice(parts[part].start, at)
+    if (!/^(?:done|fi|esac)$/.test(found)) {
+      if (OPENS.test(before)) controls.push({ at, step: 1 })
+      continue
+    }
+    const start = before.trim() === "" ? controls.pop() : undefined
+    // 안의 cd 는 `if cd` 나 case 의 갈래처럼 이 훅이 cd 로 읽지 않는 자리에 있을 수 있다. 그런 제어문은 묶음으로 봐주지 않는다
+    if (start && !/\b(?:cd|pushd)\s/.test(text.slice(start.at, at))) steps.push(start, { at, step: -1 })
+  }
+  return steps.sort((a, b) => a.at - b.at)
 }
 
 // 연결자로 이은 명령을 차례로 본다. errexit 은 이 글 앞에서 `set -e` 가 켜졌는가, paired 는 중괄호의 짝이 모두 맞는가다
@@ -131,6 +161,8 @@ function unsafeChain(text: string, errexit: boolean, paired = true): boolean {
   let cds = 0
   // cd 까지 오는 길에 cd 를 건너뛰고도 이어질 수 있는 연결자가 있었는가
   let passable = false
+  // 실패하면 지금 묶음을 통째로 건너뛰는 바깥 cd 의 깊이. 안쪽의 `cd Y || exit` 는 이 cd 의 실패를 막지 못한다
+  let outer: number | null = null
   const passBraces = (to: number) => {
     while (braces.length > 0 && braces[0].at < to) {
       depth += braces.shift()?.step ?? 0
@@ -140,6 +172,11 @@ function unsafeChain(text: string, errexit: boolean, paired = true): boolean {
   for (const [index, { join, start, end }] of parts.entries()) {
     const segment = text.slice(start, end)
     passBraces(start)
+    if (outer !== null && !afterCd && depth <= outer) {
+      afterCd = true
+      cdDepth = outer
+      outer = null
+    }
     // cd 뒤에 연 묶음 안인가. 앞에 다른 cd 가 있었으면 이 cd 를 건너뛰고 묶음이 돌 수 있어 안의 연결도 센다
     const inner = depth > cdDepth
     const gated = paired && inner && cds === 1 && !passable
@@ -165,7 +202,10 @@ function unsafeChain(text: string, errexit: boolean, paired = true): boolean {
     else if (ERREXIT_OFF.test(segment)) errexit = false
     if (CD.test(segment)) {
       cds += 1
+      const last = cdDepth
       passBraces(end)
+      if (outer !== null && depth <= outer) outer = null
+      if (afterCd && !unsafe && depth > last) outer ??= last
       cdDepth = depth
       // errexit 은 `&&`, `||` 묶음의 마지막 명령이 실패할 때만 멈춘다. `cd X && a` 의 cd 와 `a && cd X` 의 a 가 실패하면 다음 줄이 돈다
       const next = parts[index + 1]?.join
@@ -187,7 +227,9 @@ function unsafeChain(text: string, errexit: boolean, paired = true): boolean {
 function unsafeGitAfterCd(command: string): boolean {
   const source = stripHeredocs(command)
   // 큰따옴표 안의 명령 치환은 가려져 있다. `D="$(mktemp -d)"` 가 실패할 수 있는 대입으로 보이게 백틱을 남긴다
-  let text = mask(source).replace(/"_+"/g, (quoted, at: number) => (/\$\(|`/.test(source.slice(at, at + quoted.length)) ? '"`' + quoted.slice(2) : quoted))
+  // 백틱은 괄호로 바꿔 명령 치환으로 읽는다. 길이가 그대로라 원문과 자리가 맞는다
+  const masked = mask(source).replace(/(?<!\\)`([^`]*)`/g, "($1)")
+  let text = masked.replace(/"_+"/g, (quoted, at: number) => (/\$\(|`/.test(source.slice(at, at + quoted.length)) ? '"`' + quoted.slice(2) : quoted))
   // 안쪽 괄호부터 따로 판정한다. 바깥에서는 그 안의 cd 를 지우고 git 쓰기가 있었다는 것만 남긴다
   for (let m = SUBSHELL.exec(text); m; m = SUBSHELL.exec(text)) {
     if (unsafeFlat(m[1])) return true
