@@ -16,9 +16,11 @@
 //   2  검사가 돌지 못함
 //
 // 경고 라인은 `: WARN ` 을 담는다. 종료 코드를 바꾸지 않는다.
+// UTF-8 이 아닌 문서는 `<경로>: WARN NOT_UTF8` 줄을 낸다. 깨진 글자 때문에 놓친 위반이 있을 수 있으므로 그 문서는 통과로 보지 않는다.
 //
 // 검사 파일 수를 표준 오류로 낸다. 0 이면 통과가 아니라 종료 코드 2 다.
 
+import { isUtf8 } from "node:buffer"
 import { existsSync, readFileSync, statSync } from "node:fs"
 import { isMain, spawnSync, splitLines, strip, SPACE, write } from "./text.ts"
 
@@ -103,12 +105,10 @@ export function mdFiles(scope: string): string[] {
   return [...new Set(names)]
 }
 
-function readLines(path: string): string[] {
-  return splitLines(
-    readFileSync(path)
-      .toString("utf8")
-      .replace(/^\uFEFF/, ""),
-  )
+// UTF-8 이 아니면 valid 가 false 다. 그래도 줄은 내어 깨지지 않은 자리의 위반을 계속 보게 한다
+function readLines(path: string): { lines: string[]; valid: boolean } {
+  const bytes = readFileSync(path)
+  return { lines: splitLines(bytes.toString("utf8").replace(/^\uFEFF/, "")), valid: isUtf8(bytes) }
 }
 
 type Fences = {
@@ -336,7 +336,8 @@ function run(argv: string[]): number {
   for (const path of mdFiles(scope)) {
     if (!existsSync(path) || !statSync(path).isFile()) continue
     checked += 1
-    const lines = readLines(path)
+    const { lines, valid } = readLines(path)
+    if (!valid) warnings.push(`${path}: WARN NOT_UTF8 UTF-8 이 아니어서 제대로 읽지 못했다. UTF-8 로 바꾼 뒤 다시 검사한다`)
     results.push(...checkMarkdown(path, lines), ...checkPlanRef(path, lines))
     warnings.push(...checkListedItems(path, lines))
   }
