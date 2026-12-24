@@ -100,6 +100,19 @@ describe("산출물 조사와 삭제", () => {
     assert.deepEqual(t.paths(), [])
   })
 
+  test("안쪽에 bare 저장소가 있으면 경로를 알리고 남긴다. 지우기 직전에도 본다", () => {
+    const s = setup()
+    s.file("app/build/a")
+    s.survey()
+    const store = join(s.dir, "app/build/store.git")
+    const head = s.file("app/build/store.git/HEAD")
+    for (const name of ["objects", "refs"]) mkdirSync(join(store, name))
+    const late = s.remove("--apply")
+    assert.ok(late.stdout.includes(`다른 git 저장소가 들어 있다: ${store}`), late.stdout)
+    assert.ok(existsSync(head))
+    assert.ok(s.survey().stdout.includes(`[제외] ${join(s.dir, "app/build")}  다른 git 저장소가 들어 있다: ${store}\n`))
+  })
+
   test("색인의 대소문자가 디스크와 다르거나 경로에 특수 문자가 있어도 추적하는 파일을 찾는다", () => {
     for (const [disk, index] of [
       ["app/build/C.java", "App/Build/C.java"],

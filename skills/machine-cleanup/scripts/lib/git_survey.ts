@@ -27,7 +27,7 @@ export const reportWorktree = (w: Json): boolean => w.class !== "유지" || w.pr
 
 // 도구가 통째로 다시 만드는 폴더. 안의 파일은 이름을 보지 않는다
 const REBUILT_DIRS = new Set(["node_modules", ".venv", "venv", "__pycache__", ".gradle", ".next", ".mypy_cache", ".dart_tool", ".terraform", ".tox", "vendor", "coverage"])
-// 빌드 결과 폴더. 설정 파일 사본이 흔해 보통은 넘기지만, 배포 폴더로도 쓰여 `.env` 류는 사람이 넣었을 수 있다
+// 빌드 결과 폴더. 안에서는 일부러 `.env` 류만 본다. 빌드가 복사한 설정 파일까지 보면 빌드한 워크트리가 거의 다 남는다. `.env` 류는 배포 폴더로 쓰며 사람이 넣었을 수 있다
 const OUTPUT_DIRS = new Set(["build", "dist", "out", "target"])
 const ENV_RE = /^\.env|\.env$/i
 // 안의 파일을 이름과 상관없이 설정으로 보는 폴더

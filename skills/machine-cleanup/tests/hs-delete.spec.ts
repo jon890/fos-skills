@@ -1,7 +1,7 @@
 // hs_delete.ts 가 승인한 것만, 지우기 직전에 다시 확인한 뒤 지우는지 본다(스펙 REQ7, REQ9, REQ10).
 
 import assert from "node:assert/strict"
-import { existsSync, readFileSync, rmSync, symlinkSync, utimesSync } from "node:fs"
+import { existsSync, mkdirSync, readFileSync, rmSync, symlinkSync, utimesSync } from "node:fs"
 import { DatabaseSync } from "node:sqlite"
 import { join } from "node:path"
 import { describe, test } from "node:test"
@@ -291,6 +291,18 @@ describe("워크트리(REQ9)", () => {
       assert.ok(r.stdout.includes(`하위 폴더를 읽지 못함: ${locked}`), r.stdout)
     })
     assert.ok(existsSync(locked))
+  })
+
+  test("안쪽에 bare 저장소가 있으면 경로를 알리고 남긴다", () => {
+    const { box, survey, real } = setup(false)
+    const store = join(real, "nested/store.git")
+    const head = write(join(store, "HEAD"), "ref")
+    for (const name of ["objects", "refs"]) mkdirSync(join(store, name))
+    const why = `남김 ${real}: 다른 git 저장소가 들어 있다: ${store}\n`
+    const r = box.run("hs_delete", ["worktrees", "--survey", survey, ...applyArgs(box), real], { env: box.env({ ...LOCKED, HS_ROOT: box.root }) })
+    assert.ok(r.stdout.includes(why), r.stdout)
+    assert.ok(existsSync(head))
+    assert.deepEqual(box.run("check_worktree", [real]), { code: 1, stdout: why, stderr: "" })
   })
 
   test("check_worktree 는 설정 파일이 있으면 남기고, 없으면 지워도 된다고 하며, 폴더가 아니면 2 다", () => {
