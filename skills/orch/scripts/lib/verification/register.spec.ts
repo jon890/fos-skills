@@ -10,7 +10,7 @@ import { emptyMemoryState, MemoryGitHub } from "../../../tests/fixtures/github-m
 import { assign, merge, pass, putRecord, recordEvents, recordFile, request, stopped } from "../../../tests/fixtures/verification-events.ts"
 import { verifySpec } from "../../../tests/fixtures/verification-specs.ts"
 import { verificationState } from "../../core/verification.ts"
-import type { VerificationEvent } from "../../core/verification.ts"
+import type { VerificationEvent } from "../../core/verifications.schema.ts"
 import type { PrFacts } from "../github/port.ts"
 import { withGitHub } from "../github/port.ts"
 import { withRun } from "../proc.ts"

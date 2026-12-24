@@ -5,7 +5,7 @@ import assert from "node:assert/strict"
 import { utimesSync, writeFileSync } from "node:fs"
 import { join } from "node:path"
 import { describe, test } from "node:test"
-import type { VerificationEvent } from "../core/verification.ts"
+import type { VerificationEvent } from "../core/verifications.schema.ts"
 import { type Row, branches, calls, exists, fx, gone, has, lacks, runSweep, squashMerge, sweepCalls, worktree } from "../../tests/fixtures/cleanup-sweep.ts"
 import { assign, cancel, merge, pass, putRecord, request, stopped } from "../../tests/fixtures/verification-events.ts"
 

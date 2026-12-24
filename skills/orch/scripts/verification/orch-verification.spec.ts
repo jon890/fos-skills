@@ -11,7 +11,7 @@ import { addToRecord, assign, fail, merge, pass, request } from "../../tests/fix
 import type { InProcessResult } from "../../tests/helpers/in-process.ts"
 import { BRANCH, breakRecord, COMMIT, staffed } from "../../tests/helpers/verification-world.ts"
 import type { VerificationWorld } from "../../tests/helpers/verification-world.ts"
-import type { VerificationEvent } from "../core/verification.ts"
+import type { VerificationEvent } from "../core/verifications.schema.ts"
 import { splitNext } from "../lib/help/next.ts"
 import { VERIFICATION_HELP } from "../lib/help/verification.ts"
 import { writeTurn } from "../lib/queue/queue-turn.ts"

@@ -9,7 +9,7 @@ import { assign, choice, merge, pass, putRecord, recordEvents, request, stopped 
 import { verifySpec, workSpec } from "../../../tests/fixtures/verification-specs.ts"
 import { BRANCH, COMMIT, verificationWorld } from "../../../tests/helpers/verification-world.ts"
 import { verificationState } from "../../core/verification.ts"
-import type { VerificationEvent } from "../../core/verification.ts"
+import type { VerificationEvent } from "../../core/verifications.schema.ts"
 import type { PrFacts } from "../../lib/github/port.ts"
 import type { Launch } from "../../lib/launch/launched-workers.schema.ts"
 import { initialState } from "./context.ts"

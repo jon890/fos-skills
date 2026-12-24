@@ -13,7 +13,7 @@ import { addToRecord, assign, merge, pass, putRecord, recordEvents, request } fr
 import { gateIn, queueIn, shell } from "../../tests/helpers/queue-world.ts"
 import type { Done } from "../../tests/helpers/queue-world.ts"
 import { BRANCH, verificationWorld } from "../../tests/helpers/verification-world.ts"
-import type { VerificationEvent } from "../core/verification.ts"
+import type { VerificationEvent } from "../core/verifications.schema.ts"
 import { addNext, MERGE_NEXT } from "../lib/help/queue.ts"
 import { withRun } from "../lib/proc.ts"
 import { holdWith } from "./steps/gate.ts"

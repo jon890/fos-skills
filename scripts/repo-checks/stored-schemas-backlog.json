@@ -5,10 +5,8 @@
     "cloud-sessions.json"
   ],
   "merge": [
-    "verifications"
   ],
   "notices": [
-    "verification-notices.json"
   ],
   "board": [
   ],
