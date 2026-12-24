@@ -5,7 +5,8 @@
 // 한도에 걸리면 사용자에게 묻지 않고 이 명령을 먼저 쓴다(사용자 결정 2026-12-18).
 // 새 worker 는 앞 대화를 모르므로 지시서의 재개 절은 코디네이터가 쓴다.
 // WORKER_ARGS 에 --agent, --model, --effort 가 없으면 지시서의 조합에서 시작하고, 옛 worker 가 걸린 제공자와 이 Run 에서 앞서 걸린 제공자를 건너뛰어 다음 제공자로 띄운다
-// (launch-worker 의 --limited-provider). 앞서 걸린 제공자는 머신 한도 기록(lib/worker/worker-limited.ts)이고 limit-clear 나 24시간 만료로 풀린다. 지시서는 고치지 않는다. 조합을 직접 주면 그 조합으로 띄우고 제공자를 건너뛰지 않는다.
+// (launch-worker 의 --limited-provider). 앞서 걸린 제공자는 머신 한도 기록(lib/worker/worker-limited.ts)이고 limit-clear 나 24시간 만료로 풀린다.
+// 기록의 초기화 시각이 지났거나 걸린 뒤 그 제공자의 계정을 바꿨으면 24시간 안이라도 건너뛰지 않고 실제 한도 값을 따른다. 지시서는 고치지 않는다. 조합을 직접 주면 그 조합으로 띄우고 제공자를 건너뛰지 않는다.
 //     --limited  옛 worker 가 한도에 걸렸다고 알린다. 화면이나 루프의 한도 기록으로 확인한 것과 같게 본다. 실패 뒤의 NEXT 가 이 값을 이어 준다
 //
 // 차례. 1~6 은 아무것도 바꾸지 않는다. 하나라도 걸리면 옛 worker 를 건드리지 않고 멈춘다.
@@ -55,7 +56,8 @@ import { expandArgs } from "../lib/args.ts"
 import { orchWord, scriptPath } from "../lib/commands.ts"
 import { real } from "../lib/fs.ts"
 import { mainCheckout } from "../lib/git.ts"
-import { launchForRetry } from "../lib/launch/launch-history.ts"
+import { launchLimits, type LimitProvider } from "../lib/accounts/launch-limits.ts"
+import { launchForRetry, launchHistory } from "../lib/launch/launch-history.ts"
 import { readLaunch } from "../lib/launch/launched.ts"
 import { closeTerminal, orcaJson } from "../lib/orca.ts"
 import { shortEnv } from "../lib/output.ts"
@@ -68,7 +70,7 @@ import { screenLines } from "../core/screen.ts"
 import { selectionsOf } from "../lib/spec/spec.ts"
 import { readSpecFrontmatter, specDiagnostics } from "../lib/spec/spec-frontmatter.ts"
 import { fillSelectionDefaults, leftTerminals, selectionReject, uncommitted } from "./launch-worker.ts"
-import { limitedDispatches, limitedProviders, recordWorkerLimited } from "../lib/worker/worker-limited.ts"
+import { limitedDispatches, limitedProviders, limitResetPassed, recordWorkerLimited } from "../lib/worker/worker-limited.ts"
 import { renderHelp, usageError } from "../lib/help/format.ts"
 import { launchNext, RELAUNCH } from "../lib/help/worker.ts"
 
@@ -390,20 +392,50 @@ function refused(e: unknown): number {
   return 3
 }
 
+// 옛 worker 가 걸린 한도의 초기화 시각이 지났는지. 기록을 읽지 못하면 지나지 않은 것으로 본다
+function limitReset(t: Target): boolean {
+  try {
+    return !!t.provider && limitResetPassed(t.run, t.provider, t.dispatch, Date.now())
+  } catch {
+    return false
+  }
+}
+
+// dispatch 를 띄울 때 고른 계정. 정리용 기록(readLaunch)은 이 칸을 내지 않아 영구 이력에서 읽는다. 읽지 못하면 모르는 것으로 본다
+function accountsOf(repo: string): Map<string, string> {
+  try {
+    return new Map(launchHistory(repo).flatMap((row) => (row.account ? [[row.dispatch, row.account]] : [])))
+  } catch {
+    return new Map()
+  }
+}
+
 // 건너뛸 제공자. 옛 worker 가 걸린 제공자와 이 Run 에서 앞서 걸린 제공자다. 기록을 읽지 못하면 옛 worker 의 제공자만 본다
+// 초기화 시각이 지났거나 걸린 뒤 계정을 바꾼 제공자는 건너뛰지 않는다. 자식 launch-worker 가 지금 계정의 실제 한도 값으로 판정한다
 function exhaustedProviders(a: Args, t: Target): string[] {
+  const now = Date.now()
+  const limits = launchLimits(false, now)
+  // 띄운 계정을 모두 알고 지금 계정과 다를 때만 바꾼 것으로 본다. 하나라도 모르면 지금처럼 소진으로 본다
+  const accounts = accountsOf(t.repo)
+  const switched = (provider: string, dispatches: string[]): boolean => {
+    const used = dispatches.map((dispatch) => accounts.get(dispatch))
+    if (!used.length || !LIMIT_PROVIDERS.has(provider) || used.some((account) => !account)) return false
+    const current = limits.account(provider as LimitProvider)
+    return current !== null && !used.includes(current)
+  }
   let earlier: string[] = []
   try {
-    earlier = limitedProviders(t.run, Date.now())
+    earlier = limitedProviders(t.run, now, switched)
   } catch {
     /* 기록을 읽지 못해도 다시 띄우기는 막지 않는다 */
   }
-  return [...new Set([...(a.limited && t.provider ? [t.provider] : []), ...earlier])].filter((provider) => LIMIT_PROVIDERS.has(provider))
+  const own = a.limited && t.provider && !limitReset(t) && !switched(t.provider, [t.dispatch]) ? [t.provider] : []
+  return [...new Set([...own, ...earlier])].filter((provider) => LIMIT_PROVIDERS.has(provider))
 }
 
-// 차례 6-2
+// 차례 6-2. 초기화 시각이 지난 한도는 다시 적지 않는다. 적으면 시각을 모르는 새 한도가 되어 24시간을 더 피한다
 function recordLimit(a: Args, t: Target): void {
-  if (!a.limited || !t.provider || limitRecorded(t)) return
+  if (!a.limited || !t.provider || limitRecorded(t) || limitReset(t)) return
   try {
     recordWorkerLimited(Date.now(), { run: t.run, provider: t.provider, dispatch: t.dispatch })
   } catch (e) {
@@ -412,11 +444,10 @@ function recordLimit(a: Args, t: Target): void {
 }
 
 // 띄우는 자식 launch-worker 의 공통 인자
-function childArgs(a: Args, t: Target, retry: boolean): string[] {
+function childArgs(a: Args, t: Target, retry: boolean, skipped: string[]): string[] {
   const args = ["--spec", t.spec, "--repo", t.repo, "--task", t.task, ...(retry ? ["--retry-of", t.dispatch] : []), "--run", t.run]
   if (a.lintAck) args.push("--lint-ack", a.lintAck)
   if (a.gradeAck) args.push("--grade-ack", a.gradeAck)
-  const skipped = choosesWorker(a.passthru) ? [] : exhaustedProviders(a, t)
   if (skipped.length) args.push("--limited-provider", skipped.join(","))
   if (a.notMain !== undefined) args.push("--not-main", a.notMain)
   return args
@@ -429,6 +460,8 @@ function relay(result: { stdout: string; stderr: string }): void {
 
 async function relaunch(given: Args, t: Target, execute: typeof runAsync): Promise<number> {
   let a = given
+  // 검사와 실제 띄우기가 같은 제공자를 건너뛰게 한 번만 정한다
+  let skipped: string[] = []
   const launcher = process.env.LAUNCH_WORKER || scriptPath("launch-worker")
   const env = shortEnv()
   try {
@@ -454,7 +487,8 @@ async function relaunch(given: Args, t: Target, execute: typeof runAsync): Promi
       throw new Refused(`워크트리에 커밋 안 된 변경이 ${dirty.length}개 있다. 새 worker 가 이어받을 변경이면 --dirty-ack <이유> 를 준다`, shown)
     }
     // 6-1. 옛 dispatch 로 이력을 찾게 --retry-of 를 준다. 띄우지 않으므로 Task 상태와 상관없다
-    const pre = await execute(scriptCommand(launcher, [...childArgs(a, t, true), "--preflight", "--", ...a.passthru]), {
+    skipped = choosesWorker(a.passthru) ? [] : exhaustedProviders(a, t)
+    const pre = await execute(scriptCommand(launcher, [...childArgs(a, t, true, skipped), "--preflight", "--", ...a.passthru]), {
       timeoutMs: LAUNCH_MS,
       env,
     })
@@ -525,7 +559,7 @@ async function relaunch(given: Args, t: Target, execute: typeof runAsync): Promi
     )
     return 1
   }
-  const args = childArgs(a, t, taskStatus === "failed" || taskStatus === "blocked")
+  const args = childArgs(a, t, taskStatus === "failed" || taskStatus === "blocked", skipped)
   if (a.watch !== null) args.push("--watch", a.watch)
   if (a.dirtyAck) args.push("--dirty-ack", a.dirtyAck)
   const launched = await execute(scriptCommand(launcher, [...args, "--", ...a.passthru]), {

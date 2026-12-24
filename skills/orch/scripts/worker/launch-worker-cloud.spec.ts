@@ -4,9 +4,10 @@ import { mkdirSync, rmSync, writeFileSync } from "node:fs"
 import { join } from "node:path"
 import { afterEach, beforeEach } from "node:test"
 import { CLOUD_ACCOUNT, accountList } from "../../tests/fixtures/cloud-accounts.ts"
+import { claudeRateLimits, codexUsage, CREATOR } from "../../tests/fixtures/usage-limits.ts"
 import { cloudRow, cloudSpec, PUBLIC_REPO, waitRow } from "../../tests/helpers/cloud-world.ts"
 import { test } from "../../tests/helpers/lock-test.ts"
-import { both, env, gitCommand, hook, launch, lines, spec, state, tmp, useLaunchWorld, withWorldGit, worktree, shown } from "../../tests/helpers/launch-worker-world.ts"
+import { both, command, env, gitCommand, hook, launch, lines, result, spec, state, tmp, useLaunchWorld, withWorldGit, worktree, shown } from "../../tests/helpers/launch-worker-world.ts"
 import { editCloudRecords, type CloudRecord } from "../lib/cloud/records.ts"
 import { editLaunchWaits, launchWaits, REPLAY_ID, type LaunchWait } from "../lib/launch/launch-queue.ts"
 
@@ -251,6 +252,74 @@ for (const [name, on, fails, kept] of [
     assert.equal(/대기 항목 own 를 뺐다/.test(done.stderr), kept.length === 1, both(done))
   })
 }
+
+// ---- 맥에서 쓸 계정의 한도가 모두 찬 때 ----
+
+// 클라우드용 계정의 사용량은 weekly 이고, 이 컴퓨터에서 고른 Claude 와 Codex 계정, Grok 은 모두 소진이다
+const macExhausted = (weekly = 10) => {
+  cloudOpen(weekly)
+  const list = accountList(join(tmp, "account"), { now: Date.now(), weekly })
+  env.ORCH_SYSTEM_CODEX_HOME = join(tmp, "codex-home")
+  codexUsage(env.ORCH_SYSTEM_CODEX_HOME, 100)
+  env.GROK_BIN = "fake-grok"
+  command("fake-grok", () => result(0, JSON.stringify({ status: "ok", period: "weekly", usedPercent: 100, resetsAt: new Date(Date.now() + 3_600_000).toISOString() })))
+  state({
+    account_list: {
+      ...list,
+      codex: { activeAccountId: null, systemDefault: { providerAccountId: CREATOR } },
+      rateLimits: { ...list.rateLimits, claude: claudeRateLimits("daily-account", 100) },
+    },
+  })
+}
+
+for (const [name, only] of [
+  ["cloud: true", undefined],
+  ["cloud: only", true],
+] as const) {
+  test(`맥에서 쓸 계정의 한도가 모두 차도 ${name} 작업은 거절하지 않고 클라우드 대기열에 넣는다`, async () => {
+    macExhausted()
+    mark(name)
+    const done = await start()
+    assert.equal(done.code, 0, both(done))
+    assert.match(done.stdout, /^LAUNCH-QUEUED /m)
+    assert.doesNotMatch(both(done), /USAGE-LIMIT/)
+    assert.deepEqual([macStarts(), lines("make "), waits().map((row) => [row.cloudFirst, row.cloudOnly])], [0, [], [[true, only]]])
+    await start()
+    assert.deepEqual([macStarts(), waits().length], [0, 1], "같은 명령을 다시 불러도 항목은 하나다")
+  })
+}
+
+for (const [name, prepare, args] of [
+  ["클라우드 계정도 기준을 넘었으면", () => macExhausted(95), []],
+  ["맥에서만 되는 인자를 주면", () => macExhausted(), ["--base", "main"]],
+  ["cloud 표시가 없으면", () => (macExhausted(), mark()), []],
+] as const) {
+  test(`맥의 한도가 모두 찬 때 ${name} 지금처럼 거절하고 아무것도 만들지 않는다`, async () => {
+    prepare()
+    const done = await start(...args)
+    assert.equal(done.code, 1, both(done))
+    assert.match(done.stdout, /^USAGE-LIMIT /m)
+    assert.deepEqual([macStarts(), lines("make "), waits()], [0, [], []])
+  })
+}
+
+test("클라우드에서 시작하지 못한 항목을 루프가 맥에서 다시 띄울 때는 맥의 한도로 거절한다", async () => {
+  macExhausted()
+  await start()
+  const [{ id }] = waits()
+  await withWorldGit(() =>
+    editLaunchWaits(tmp, (rows) => {
+      delete rows[0].cloudFirst
+      rows[0].cloudBlocked = "세션을 시작하지 못했다"
+    }),
+  )
+  env[REPLAY_ID] = id
+  const done = await start()
+  delete env[REPLAY_ID]
+  assert.equal(done.code, 1, both(done))
+  assert.match(done.stdout, /^USAGE-LIMIT /m)
+  assert.equal(macStarts(), 0)
+})
 
 // ---- 클라우드에서만 시작하는 지시서(cloud: only) ----
 
