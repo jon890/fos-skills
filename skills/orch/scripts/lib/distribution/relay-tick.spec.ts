@@ -3,7 +3,9 @@
 // 스펙: docs/features/orch/instance-distribution/spec.md 의 REQ20(다시 보내기), REQ23(무응답 표시), REQ24(루프에서 도는 자리).
 import assert from "node:assert/strict"
 import { describe, test } from "node:test"
-import { byEnvironment, notifyAddress, ok, syncA, syncB } from "../../../tests/helpers/handoff-world.ts"
+import { bodyHash } from "../../core/relay.ts"
+import { writeRelay } from "./relay-records.ts"
+import { asMac, byEnvironment, notifyAddress, ok, syncA, syncB } from "../../../tests/helpers/handoff-world.ts"
 import { ask, board, DECISION, idOf, relay, relays, relayTick, relayWorld, subjects, workerState } from "../../../tests/helpers/relay-world.ts"
 
 // 주 Run 에 알린 줄(notices)과 loop.log 에만 남는 줄(RELAY-RESENT 같은)을 함께 본다. 알림 줄은 log 에도 있다
@@ -83,6 +85,26 @@ describe("질문 전달의 다시 보내기", () => {
     ok(await relay(w.b, "close", second, "--answer", "작게"))
     assert.doesNotMatch((JSON.parse((await board(w.b, "steps", "issue-7")).stdout) as Array<{ text: string }>)[1].text, /wait:/)
   })
+
+  for (const [name, change] of [
+    ["맥의 답을 기록한", { state: "answered", answeredBy: "mac", answer: "1시간", answerHash: bodyHash("1시간") }],
+    ["원격 세션의 답으로 질문을 닫은", { state: "closed", answeredBy: "session", closedBy: "session", answer: "1시간" }],
+  ] as const) {
+    test(`${name} 직후 끊겨 보드 단계가 답을 기다리는 표시로 남으면 다음 틱이 원래 표시로 되돌린다`, async () => {
+      const w = await relayWorld()
+      ok(await board(w.b, "step-add", "issue-7", "구현"))
+      const step = async () => (JSON.parse((await board(w.b, "steps", "issue-7")).stdout) as Array<{ text: string }>)[1].text
+      const id = idOf((await ask(w)).stdout)
+      ok(await syncA(w))
+      if (change.state === "answered") ok(await relay(w.a, "answer", id, "--answer", "1시간"))
+      // 기록만 바꾸고 보드를 고치기 전에 끊긴 실행이 남기는 상태다. 맥의 답 메시지는 아직 읽은 것으로 적히지 않았다
+      await asMac(w, w.b, () => writeRelay(w.b.repo, { ...relays(w.b)[0], ...change }))
+      assert.match(await step(), /\[wait: 맥에 질문을 전하고 답을 기다린다\]/)
+      await relayTick(w.b, "run_b", 1)
+      assert.doesNotMatch(await step(), /wait:/)
+      assert.equal(relays(w.b)[0].stepMark, undefined)
+    })
+  }
 
   test("보내지 못한 질문은 다음 틱에 바로 다시 보낸다", async () => {
     const w = await relayWorld()

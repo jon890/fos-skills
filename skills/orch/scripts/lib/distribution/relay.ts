@@ -23,6 +23,7 @@
 //   answerRelay  답 줄 대조와 비공개 낱말 검사 뒤 [orch 답] 을 보내고 카드를 닫는다. 되물음(--followup)은 카드를 열어 둔다
 //   받은 닫힘    기록을 closed 로 바꾸고 카드를 닫는다
 // relayTick: 받음 회신 없이 30분이면 한 번 다시 보내고, 그 뒤 30분이면 한 번 알린다(원격 질문은 보드 단계에 무응답 표시). resendDue 는 바로 보낸다.
+//   질문을 닫은 뒤 보드 단계를 되돌리기 전에 끊긴 기록(닫혔는데 stepMark 가 남음)도 이어서 되돌린다.
 // relaySyncTick: 상주 루프의 분배 단계 맨 앞에서 분배 설정과 관계없이 --sync, relayTick, 주소 변경 알림, 장부 다시 만들기를 한다.
 //
 // 짧은 출력: RELAY-SENT <번호> <환경>, RELAY-SAME <번호>, RELAY-REFUSED <항목|번호> <이유>, RELAY-PRIVATE <항목|번호> <자리>,
@@ -658,6 +659,9 @@ function next(c: Clock, due: boolean | undefined, now: number): "now" | "resend"
 export function relayTick(env: Env, now: number): Lines {
   const lines: Lines = []
   const stamp = iso(now)
+  // 답을 적거나 질문을 닫은 뒤 보드 단계를 되돌리기 전에 끊기면, 닫힌 질문에 stepMark 가 남고 단계는 답을 기다리는 표시로 남는다. 여기서 이어 되돌린다
+  const left = readRelays(env.repo).filter((r) => r.role === "ask" && r.state !== "open" && r.stepMark)
+  for (const item of new Set(left.map((r) => r.item))) lines.push(...settleStep(env, item))
   for (const rec of readRelays(env.repo)) {
     if (rec.role === "ask" && rec.state === "open") {
       const action = next({ sent: rec.sentAt, retried: rec.retriedAt, acked: rec.ackedAt, noticed: rec.unreachableAt }, rec.resendDue, now)
