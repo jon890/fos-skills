@@ -347,7 +347,7 @@ describe("리뷰 worker 준비", () => {
   })
 
   test("한도 때문에 리뷰 모델을 바꿀 때 구현 모델보다 낮은 후보를 건너뛰고, 남는 후보가 없으면 띄우지 않는다", async () => {
-    // Astra 의 대응은 Grok, Fable 순이다. Grok 은 Fable 구현보다 낮아 건너뛴다
+    // Astra 의 대응은 Fable 과 Grok 이다. Grok 은 마지막에 보고, Fable 구현보다 낮아 건너뛴다
     implementedBy("claude", "claude-fable-5-2", "medium")
     const args = chooseReviewer("codex", "gpt-6.3-astra", "medium")
     const none = await reviewLaunch(args, "--limited-provider", "codex,claude")
@@ -357,6 +357,45 @@ describe("리뷰 worker 준비", () => {
     const raised = await reviewLaunch(args, "--limited-provider", "codex")
     assert.equal(raised.code, 0, both(raised))
     assert.match(lines("orca orchestration worker-start").join("\n"), /--agent claude --model fable|--agent claude --model claude-fable-5-2/)
+  })
+
+  // 전체 주간과 Fable 주간의 사용률을 따로 준 Claude 계정과 Codex 계정
+  function usage(used: { codex: number; claude: number; fable?: number }): void {
+    env.ORCH_SYSTEM_CODEX_HOME = join(tmp, "codex-home")
+    codexUsage(env.ORCH_SYSTEM_CODEX_HOME, used.codex)
+    const claude = claudeProfile(env.ORCA_CLAUDE_PROFILES!, used.claude)
+    Object.assign(claude.rateLimits, { fableWeekly: { usedPercent: used.fable ?? 0, resetsAt: Date.now() + 3_600_000 } })
+    state({ accounts: { codex: { activeAccountId: null, systemDefault: { providerAccountId: CREATOR } }, claude }, next_ids: ["ctx_1"], dispatches: { ctx_1: shown("input_accepted") } })
+  }
+
+  test("보안 리뷰는 Claude 가 소진되면 다른 제공자로 바꾸지 않고 워크트리를 만들기 전에 알린다", async () => {
+    implementedBy("codex", "gpt-6.2-sol", "medium")
+    usage({ codex: 0, claude: 100 })
+    const r = await reviewLaunch(chooseReviewer("claude", "claude-sonnet-5-6", "high", "security-review"))
+    assert.deepEqual(lines("orca orchestration worker-start"), [], both(r))
+    assert.equal(r.code, 1, both(r))
+    assert.match(r.stderr, /거부: 보안 리뷰는 Claude 로만 하는데 사용 한도가 남은 Claude 모델이 없다/)
+    assert.match(r.stdout, /^USAGE-LIMIT 한도: sonnet 주간 100%, /m)
+    assert.match(r.stdout, /^USAGE-RESET /m)
+    assert.equal(existsSync(reviewWt), false)
+  })
+
+  test("보안 리뷰는 Codex 가 남아도 Claude 안에서 쓸 수 있는 조합으로 대체한다", async () => {
+    implementedBy("codex", "gpt-6.2-sol", "medium")
+    usage({ codex: 0, claude: 0, fable: 100 })
+    const args = chooseReviewer("claude", "claude-fable-5-2", "medium", "security-review")
+    writeFileSync(spec, readFileSync(spec, "utf8").trimEnd() + " 후보 밖: 사용자 지정.\n")
+    const r = await reviewLaunch(args)
+    assert.equal(r.code, 0, both(r))
+    assert.match(lines("orca orchestration worker-start")[0], /--agent claude --model opus --effort medium/)
+  })
+
+  test("보안이 아닌 리뷰는 구현 등급만 지키면 처음 리뷰 모델보다 낮은 조합으로도 대체한다", async () => {
+    implementedBy("codex", "gpt-6.2-sol", "medium")
+    usage({ codex: 100, claude: 0, fable: 100 })
+    const r = await reviewLaunch(chooseReviewer("codex", "gpt-6.3-astra", "medium"))
+    assert.equal(r.code, 0, both(r))
+    assert.match(lines("orca orchestration worker-start")[0], /--agent claude --model opus --effort medium/)
   })
 
   // PR 전 검증 지시서(lib/review/review.ts 의 「PR 전 검증」)의 검증 대상 줄. 구현 브랜치 feat/impl 의 끝은 prHead 다

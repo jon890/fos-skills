@@ -62,7 +62,9 @@
 //        Grok 은 `grok usage --json` 의 요금제 한도를 읽는다(lib/accounts/grok-limits.ts). 읽지 못하면 `USAGE-UNKNOWN grok <이유>` 한 줄을 내고 그대로 띄운다.
 //        Grok 이 소진되면 지시서 행의 후보를, Codex 나 Claude 가 소진되면 한도 표에 적힌 대응을 순서대로 본다. 본 후보도 소진이면 그 후보의 대응까지 이어서 본다.
 //        한도가 남은 후보가 없어도 지금 클라우드에서 시작할 수 있는 지시서(cloud 칸)는 거절하지 않고 클라우드 대기열에 먼저 넣는다. 클라우드 계정의 한도는 따로다. 넣지 못해 맥에서 띄울 차례가 되면 그때 거절한다.
-//        지시서가 spec 단계를 맡으면 Grok 은 다른 후보를 모두 본 뒤에만 고른다(사용자 결정 2026-12-17).
+//        Codex 나 Claude 에서 시작하면 Grok 은 다른 후보를 모두 본 뒤, 두 제공자가 모두 소진됐을 때만 고른다(usage-limit 스펙 DECISION5).
+//        대체의 대체로 닿은 조합이 처음 조합보다 낮은 등급이면 띄우지 않는다(같은 스펙 DECISION7). 한도 표가 그 모델에 직접 적은 대응과 보안이 아닌 리뷰는 이 등급을 보지 않는다.
+//        행이 security-review 면 Claude 후보로만 바꾼다(worker-model-choice 스펙 REQ3).
 //        --limited-provider 는 relaunch-worker 가 실행 중 한도에 걸린 제공자를 넘기는 값이다. 한도 기록에 아직 보이지 않아도 이번 띄우기에서 소진으로 본다.
 //        풀리는 시각을 모르는 소진(Codex 크레딧)이면 `USAGE-DEPLETED <제공자> <푸는 방법>` 한 줄을 낸다. Orca 경보가 초기화 시각을 알렸으면 그 시각을 함께 보인다.
 //        행 후보로 바꿀 때 effort 는 그 후보 칸의 값이다. 한도로 Grok 이 정해졌는데 지시서 본문에 결제나 잠금 낱말이 있으면 경고 한 줄을 낸다(멈추지 않는다).
@@ -291,6 +293,7 @@ import { lastLaunchOfTask, latestTerminal, launchForRetry, launchHistory, record
 import { candidateOverrideOf, pinnedSelection, riskyWord, routingPin, rowWorkers, selectionVerdict } from "../lib/spec/selection.ts"
 import { MODEL_TABLE, type ModelTable } from "../core/model-table.ts"
 import { limitRowOf } from "../lib/accounts/limit-table.ts"
+import { gradeOf } from "../lib/accounts/model-grade.ts"
 import { launchLimits, type LimitReading } from "../lib/accounts/launch-limits.ts"
 import { terminalRows } from "../lib/worker/sessions.ts"
 import { limitResetAt } from "../lib/worker/worker-limited.ts"
@@ -330,7 +333,7 @@ import { ghTransient, gitTransient, retryLine, type LaunchRetry } from "../lib/l
 import { resolveRepoArg } from "../lib/coordinator/main-coordinator.ts"
 import type { WorkerLease } from "../lib/machine/machine-capacity.ts"
 import { releaseRelaunchesAt } from "../lib/launch/relaunch-hold.ts"
-import { chooseWithinLimits, exhaustedWindows, refusalLines } from "../core/model-limits.ts"
+import { chooseWithinLimits, exhaustedWindows, refusalLines, type LimitEvidence } from "../core/model-limits.ts"
 import { keepHookTrust, pendingSummary, type HookTrust } from "../lib/accounts/codex-hook-trust.ts"
 import type { Candidate } from "../lib/spec/spec.ts"
 import { reservedLine, reserveRequestsOf, withReservedBlock } from "../lib/spec/spec-reserve.ts"
@@ -1024,28 +1027,64 @@ export function decideSettings(
     initial = { ...requested, generation: null }
   } else initial = prepare(requested)
 
+  const unknown = new Set<string>()
+  const depleted = new Set<string>()
+  const evidenceOf = ({ agent, model }: Candidate): LimitEvidence => {
+    if ((agent !== "codex" && agent !== "claude" && agent !== "grok") || !model) return { windows: [] }
+    const found = usage.read(agent, model)
+    const alertedAt = found.windows.some((window) => window.resetsAt === null) || opts.limitedProviders?.includes(agent) ? alertedReset(agent, now) : undefined
+    const evidence = alertedAt ? { ...found, windows: found.windows.map((window) => (window.resetsAt === null ? { ...window, alertedAt } : window)) } : found
+    const when = alertedAt ? `Orca 경보의 초기화 시각은 ${new Date(alertedAt).toISOString()} 다.` : "풀리는 시각을 모른다."
+    if (!depleted.has(agent) && evidence.windows.some((window) => window.resetsAt === null)) {
+      notices.push(`USAGE-DEPLETED ${agent} ${when} 한도가 풀린 것을 확인했으면 ${orchWord()} worker limit-clear ${agent} 로 푼다. 정상 한도가 적힌 새 기록이 생겨도 풀린다`)
+      depleted.add(agent)
+    }
+    // 실행 중 한도에 걸린 제공자다. 한도 기록이 시각까지 알면 그 값을 쓰고, 모르면 이번 띄우기에서만 소진으로 본다
+    if (opts.limitedProviders?.includes(agent)) {
+      if (exhaustedWindows(evidence.windows, now).length) return evidence
+      if (!depleted.has(agent)) {
+        notices.push(`USAGE-DEPLETED ${agent} 이 Run 의 worker 가 실행 중 한도에 걸렸다. ${when} 한도가 풀린 것을 확인했으면 ${orchWord()} worker limit-clear ${agent} 로 푼다`)
+        depleted.add(agent)
+      }
+      return { windows: [{ label: "실행 중 한도", used: null, resetsAt: null, reached: true, ...(alertedAt ? { alertedAt } : {}) }] }
+    }
+    if (evidence.unknown && !unknown.has(agent)) {
+      notices.push(`USAGE-UNKNOWN ${agent} ${evidence.unknown}`)
+      unknown.add(agent)
+    }
+    return evidence
+  }
+
   // 한도 대체 후보(usage-limit 스펙 REQ2). 행 후보는 모델 표의 순서와 그 칸의 effort 를 쓴다.
-  // 후보를 낼 때마다 그 후보의 대응도 줄에 세워, 앞 후보가 모두 소진이면 다음 제공자까지 이어서 본다. 같은 조합은 한 번만 낸다
+  // 후보를 낼 때마다 그 후보의 대응도 줄에 세워, 앞 후보가 모두 소진이면 다음 제공자까지 이어서 본다. 같은 조합은 한 번만 낸다.
+  // 대체의 대체는 처음 조합의 등급(Grok 에서 시작하면 그 행 후보의 등급)보다 낮으면 내지 않는다. 리뷰는 구현 모델의 등급(belowFloor)으로 본다
+  const security = selection.row === "security-review"
+  const reviewing = !security && (selection.row === "review" || reviewPrOfSpec(text) !== null)
   function* alternatives(): Generator<Prepared> {
     const row = rowWorkers(MODEL_TABLE, selection.row)
     const next = (from: Candidate): Candidate[] =>
       from.agent === "grok"
         ? row.filter((worker) => worker.agent !== "grok").map((worker) => ({ ...worker, effort: worker.effort === "기본" ? null : worker.effort }))
         : (limitRowOf(MODEL_TABLE, from)?.same ?? []).map((entry) => ({ ...entry, effort: entry.effort ?? from.effort }))
-    const grokLast = featureStagesOf(text)?.some((stage) => stage.name === "spec") === true
     const seen: Candidate[] = [initial]
-    const queue: Candidate[] = [initial]
+    const queue: { from: Candidate; grade: number | null }[] = [{ from: initial, grade: null }]
     const late: Prepared[] = []
-    for (let from = queue.shift(); from; from = queue.shift()) {
-      for (const candidate of next(from).map(prepare)) {
+    const lower: Prepared[] = []
+    for (let at = queue.shift(); at; at = queue.shift()) {
+      const direct = at.from === initial
+      for (const candidate of next(at.from).map(prepare)) {
         if (seen.some((known) => sameCandidate(known, candidate))) continue
         seen.push(candidate)
-        queue.push(candidate)
-        if (grokLast && candidate.agent === "grok") late.push(candidate)
+        const grade = direct ? gradeOf(MODEL_TABLE, initial.agent === "grok" ? candidate : initial) : at.grade
+        queue.push({ from: candidate, grade })
+        if (security && candidate.agent !== "claude") continue
+        if (!direct && !reviewing && grade !== null && (gradeOf(MODEL_TABLE, candidate) ?? 0) < grade) lower.push(candidate)
+        else if (candidate.agent === "grok") late.push(candidate)
         else yield candidate
       }
     }
-    yield* late
+    // Grok 은 두 제공자가 모두 한도일 때만 쓴다. 등급이 낮아 뺀 조합이라도 한도가 남았으면 그 제공자는 한도가 아니다
+    if (late.length && !lower.some((candidate) => candidate.agent !== "grok" && !exhaustedWindows(evidenceOf(candidate).windows, now).length)) yield* late
   }
   // Codex 는 신뢰를 기다리는 hook 이 있으면 시작 화면에서 멈춘다. 믿을 출처의 hook 은 먼저 신뢰로 기록하고(lib/accounts/codex-hook-trust.ts 의 keepHookTrust),
   // 그래도 남으면 codex 후보를 빼고 같은 등급의 다른 제공자로 띄운다
@@ -1078,43 +1117,13 @@ export function decideSettings(
     hookReason = `Codex hook 신뢰 대기: ${pendingText}`
     warnings.push(`Codex 계정 홈의 hook 이 신뢰를 기다려(${pendingText}) 같은 등급 ${start.agent} ${start.model ?? ""} 로 바꿨다. ${advice}`.replace(/ {2,}/g, " "))
   }
-  const unknown = new Set<string>()
-  const depleted = new Set<string>()
-  const choice = chooseWithinLimits(
-    start,
-    rest,
-    ({ agent, model }) => {
-      if ((agent !== "codex" && agent !== "claude" && agent !== "grok") || !model) return { windows: [] }
-      const found = usage.read(agent, model)
-      const alertedAt = found.windows.some((window) => window.resetsAt === null) || opts.limitedProviders?.includes(agent) ? alertedReset(agent, now) : undefined
-      const evidence = alertedAt ? { ...found, windows: found.windows.map((window) => (window.resetsAt === null ? { ...window, alertedAt } : window)) } : found
-      const when = alertedAt ? `Orca 경보의 초기화 시각은 ${new Date(alertedAt).toISOString()} 다.` : "풀리는 시각을 모른다."
-      if (!depleted.has(agent) && evidence.windows.some((window) => window.resetsAt === null)) {
-        notices.push(`USAGE-DEPLETED ${agent} ${when} 한도가 풀린 것을 확인했으면 ${orchWord()} worker limit-clear ${agent} 로 푼다. 정상 한도가 적힌 새 기록이 생겨도 풀린다`)
-        depleted.add(agent)
-      }
-      // 실행 중 한도에 걸린 제공자다. 한도 기록이 시각까지 알면 그 값을 쓰고, 모르면 이번 띄우기에서만 소진으로 본다
-      if (opts.limitedProviders?.includes(agent)) {
-        if (exhaustedWindows(evidence.windows, now).length) return evidence
-        if (!depleted.has(agent)) {
-          notices.push(`USAGE-DEPLETED ${agent} 이 Run 의 worker 가 실행 중 한도에 걸렸다. ${when} 한도가 풀린 것을 확인했으면 ${orchWord()} worker limit-clear ${agent} 로 푼다`)
-          depleted.add(agent)
-        }
-        return { windows: [{ label: "실행 중 한도", used: null, resetsAt: null, reached: true, ...(alertedAt ? { alertedAt } : {}) }] }
-      }
-      if (evidence.unknown && !unknown.has(agent)) {
-        notices.push(`USAGE-UNKNOWN ${agent} ${evidence.unknown}`)
-        unknown.add(agent)
-      }
-      return evidence
-    },
-    now,
-  )
+  const choice = chooseWithinLimits(start, rest, evidenceOf, now)
   if ("blocked" in choice) {
     notices.push(...refusalLines(choice.blocked))
     const grokChecked = choice.blocked.some((entry) => entry.model.startsWith("grok"))
-    const none =
-      initial.agent === "grok"
+    const none = security
+      ? "보안 리뷰는 Claude 로만 하는데 사용 한도가 남은 Claude 모델이 없다"
+      : initial.agent === "grok"
         ? `Grok 과 행 ${selection.row} 의 다른 후보 모두 사용 한도가 남지 않았다`
         : grokChecked
           ? "같은 등급과 행의 Grok 후보에서 사용 한도가 남은 모델이 없다"
