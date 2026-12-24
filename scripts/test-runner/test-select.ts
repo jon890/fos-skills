@@ -84,8 +84,8 @@ const STRUCTURAL_CHECKS = [
   { path: /^(?:skills|export-only-skills)\/[^/]+\/SKILL\.md$/, tests: ["scripts/repo-checks/plugin-manifest.spec.ts"] },
   // 폴더의 훅 진입 파일을 걸어 본다.
   { path: /^githooks\//, tests: ["githooks/install.spec.ts"] },
-  // 매니페스트가 가리키는 훅 설정의 명령을 읽는다.
-  { path: /^skills\/[^/]+\/hooks\/hooks\.json$/, tests: ["scripts/repo-checks/plugin-manifest.spec.ts"] },
+  // 매니페스트가 가리키는 훅 설정의 명령과 루트 bin/ 의 파일 목록을 읽는다.
+  { path: /^skills\/[^/]+\/hooks\/hooks\.json$|^bin\//, tests: ["scripts/repo-checks/plugin-manifest.spec.ts"] },
   { path: /^skills\/orch\/scripts\/core\/.+\.ts$/, tests: ["skills/orch/tests/structure/core-boundary.spec.ts"] },
   // scripts/ 폴더 전체를 훑는 검사. 어느 파일이 바뀌어도 깨질 수 있다.
   {
@@ -103,7 +103,10 @@ const STRUCTURAL_CHECKS = [
   { path: /^skills\/machine-cleanup\/.+\.md$/, tests: ["skills/machine-cleanup/tests/rm-guard.spec.ts", "skills/machine-cleanup/tests/delete-commands-doc.spec.ts"] },
   { path: /^skills\/machine-cleanup\//, tests: ["skills/machine-cleanup/tests/hs-boundary.spec.ts"] },
   { path: /^(?:README\.md|(?:skills|export-only-skills|docs|extensions)\/.+\.md)$/, tests: ["scripts/docs/doc-script-refs.spec.ts"] },
-  { path: /^skills\/report\/.+\.md$/, tests: ["skills/report/tests/skill-doc.spec.ts"] },
+  // 스킬 문서와 그 문서가 연결한 표기 규칙 문서의 링크를 따라간다.
+  { path: /^(?:skills\/report|export-only-skills\/korean-check\/references)\/.+\.md$/, tests: ["skills/report/tests/skill-doc.spec.ts"] },
+  // 스킬 이름을 변수로 이어 두 스킬의 문서 테스트를 읽는다.
+  { path: /^skills\/(?:browser|report)\/tests\/skill-doc\.spec\.ts$/, tests: ["skills/harness-cleanup/tests/find-test-requirements.spec.ts"] },
   // 옛 스크립트 경로를 저장소 전체에서 찾는 검사.
   { path: /\.(?:md|ts|js|json|py|sh|ya?ml)$/, tests: ["skills/orch/tests/structure/script-folders.spec.ts"] },
   // 지시서 틀과, 틀이 가리키는 다른 스킬의 문서를 읽는다.
