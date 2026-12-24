@@ -48,7 +48,7 @@ export async function prepare(ctx: StepContext, state: StepState): Promise<StepR
   }
   const specsDir = args.specsDir ? (isAbsolute(args.specsDir) ? args.specsDir : join(repo, args.specsDir)) : null
   const scoped = args.guardWorktrees?.get(repo)
-  // Run 범위로 좁힌 정리는 받지 않고 있는 origin/<기준> 을 쓴다
+  // Run 범위로 좁힌 정리는 받지 않고 있는 origin/<기준> 을 쓴다. PR 없이 끝난 워크트리를 지울 때 처음 한 번 받아 그 회차에 함께 쓴다(shared.ts 의 fetchOnce)
   if (scoped) {
     markBase(repo, base, true)
     markRemotes(repo, null)

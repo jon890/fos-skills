@@ -246,6 +246,11 @@ export function fetchAll(repo: string, base: string): string | null {
   return got.baseFailed
 }
 
+// Run 범위로 좁힌 정리처럼 처음에 받지 않은 회차가 처음 필요할 때 한 번 받는다. 실패해도 그 회차에는 다시 받지 않는다. 이번에 받다가 실패했으면 그 이유다
+export function fetchOnce(repo: string, base: string): string | null {
+  return fetchedRefs.has(repo) ? null : fetchAll(repo, base)
+}
+
 // 워크트리 하나를 직접 지우는 명령(remove-worktree.ts, verify-worktree.ts)이 잃을 커밋을 찾는 자리.
 // 지금 있는 원격 추적 ref 로도 잃을 것이 있으면 받지 않는다. 없으면 원격을 받아 보고, 받은 ref 만 근거로 다시 찾는다.
 // 원격마다 한 번만 받고, origin 에서 찾았으면 다른 원격은 받지 않는다. received 를 주면 부른 쪽이 방금 받은 것이라 받지 않는다

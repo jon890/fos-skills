@@ -274,8 +274,10 @@ import {
   BY_NO_PR,
   BY_PR,
   RUN_TIMEOUT_SEC,
+  RemoteProof,
   dirty,
   git,
+  fetchOnce,
   keepMarkReason,
   lockedWorktrees,
   notReceived,
@@ -291,7 +293,7 @@ import {
   worktrees,
 } from "./shared.ts"
 import { HolderLookupError, REAL_HOST, describe, holderPids, holdersOf, onlyIdleShells, sessionEndHooks, stopHolders, waitFree } from "./processes.ts"
-import { stoppedWork, unsaved } from "../remove-worktree.ts"
+import { remoteLoss, stoppedWork, unsaved } from "../remove-worktree.ts"
 import type { StepContext, StepResult, StepState } from "./context.ts"
 import type { Verdict } from "../../lib/worker/worker-state.ts"
 import type { WorkerRow } from "../../lib/cleanup/ownership.ts"
@@ -919,6 +921,11 @@ async function sweepWorktree(s: Sweep, path: string, branch: string, listed: Ter
       m = { ...m, why: `${m.why}. 치우지 않는 이유: ${why}` }
     }
   }
+  // 머지된 PR 로 확인한 것이 아니면 지우기 전에 원격을 받아야 한다. 받는 동안 터미널의 주인이 바뀔 수 있어 아래의 확인보다 먼저 받는다
+  if (m.ok && m.mergedHead === null) {
+    const unread = fetchOnce(repo, args.base)
+    if (unread !== null) log(`원격을 받지 못했다: ${unread}. PR 이 MERGED 인 것만 지우고 나머지는 다음 회차에 다시 판단한다`)
+  }
   // 머지 없이 CLOSED 가 된 내 PR 의 끝난 dispatch 터미널. 워크트리를 남기더라도 터미널은 닫고 dispatch 를 반납한다
   const forced = args.removeKept.has(realPath(path))
   const target = realPath(path)
@@ -1003,6 +1010,12 @@ async function sweepWorktree(s: Sweep, path: string, branch: string, listed: Ter
   if (lost) {
     const reason = `원격에 없는 커밋 ${lost > 0 ? lost : "확인 실패"}`
     return keep(reason, `건너뜀 ${path}: ${reason}`)
+  }
+  // remove-worktree.ts 에 넘겨 워크트리마다 다시 받지 않게 한다. 머지된 PR 로 확인했으면 그 명령이 원격을 보지 않는다
+  const received = m.mergedHead === null ? receivedRefs(repo, args.base) : []
+  if (m.mergedHead === null) {
+    const reason = received.length ? remoteLoss(path, new RemoteProof(repo, received)) : notReceived(repo, args.base, "커밋이")
+    if (reason) return keep(reason, `건너뜀 ${path}: ${reason}`)
   }
   if (orphan) {
     const holders = cwdHolders(path)
@@ -1156,8 +1169,7 @@ async function sweepWorktree(s: Sweep, path: string, branch: string, listed: Ter
   if (nestedWorktrees(repo, path).length) return keep("안에 다른 워크트리가 있다", `건너뜀 ${path}: 안에 다른 워크트리가 있다`)
   const removeArgs = [path, "--delete-branch", ...(m.mergedHead ? ["--merged-head", m.mergedHead] : [])]
   if (args.notMain !== undefined) removeArgs.push("--not-main", args.notMain)
-  // 이번 회차에 받은 것을 넘겨 워크트리마다 다시 받지 않게 한다. Run 범위로 좁힌 정리는 받지 않았으므로 그 명령이 필요할 때 받는다
-  for (const ref of receivedRefs(repo, args.base)) removeArgs.push("--fetched", ref)
+  for (const ref of received) removeArgs.push("--fetched", ref)
   // remove-worktree.ts 는 OMC session-end hook 이 끝나기를 ORCH_HOOK_WAIT 초(기본 180)까지 기다린다
   const injected = removers.getStore()
   const removed = injected ? await injected(removeArgs) : run(scriptCommand(REMOVE, removeArgs), { timeoutSec: args.removeTimeoutSec })

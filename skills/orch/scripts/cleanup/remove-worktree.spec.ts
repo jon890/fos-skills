@@ -1736,6 +1736,61 @@ describe("정리 명령(cleanup-sweep)이 직접 지우는 워크트리", () => 
     assert.equal(fetches.length, 1, fetches.join("\n"))
   })
 
+  describe("Run 범위로 좁힌 정리가 PR 없이 끝난 워크트리를 지울 때", () => {
+    // 코디네이터가 띄워 끝난 worker 의 워크트리 둘. 커밋도 PR 도 없다
+    function finished(): string[] {
+      const names = ["meas-one", "meas-two"]
+      const paths = names.map((name) => sweep.worktree(name, { commits: 0, push: false }))
+      fx.workers = paths.map((path, i) => ({
+        runId: "run_x",
+        dispatchId: `ctx_${i}`,
+        dispatchStatus: "completed",
+        workerState: "succeeded",
+        agentTerminalHandle: `term_${i}`,
+        resource: { worktreeId: `x::${path}`, terminalHandle: `term_${i}`, ownershipState: "owned" },
+      }))
+      fx.allWorkers = fx.workers
+      fx.terminals = [...paths.map((path, i) => ({ handle: `term_${i}`, worktreePath: path })), { handle: "tm", agentIdentity: "codex" }]
+      paths.forEach((path, i) => sweep.inWorld(() => recordLaunch(fx.repo, { dispatch: `ctx_${i}`, terminal: `term_${i}`, worktree: path, run: "run_x", branch: names[i] })))
+      // 다른 메인이 저장소를 맡고 있어 --run 없는 정리가 이 Run 의 워크트리로 좁혀진다
+      fx.runs = { main: [], run_x: fx.workers }
+      const entries = join(fx.repo, ".orch", "state", "loop-runs")
+      mkdirSync(entries, { recursive: true })
+      writeFileSync(join(entries, "main.json"), JSON.stringify({ run: "main", registered_at: "2026-11-17T00:00:00Z", coordinator_terminal: "tm" }))
+      const ok = (body: unknown) => ({ code: 0, stdout: JSON.stringify(body), stderr: "", timedOut: false })
+      fx.answers.set(fx.env.ORCA!, (a) => {
+        if (a[1] === "run-current") return ok({ ok: true, result: { run: { id: "run_x" } } })
+        if (a[1] === "run-list") return ok({ ok: true, result: { runs: [{ id: "main", coordinator_handle: "tm" }, { id: "run_x" }] } })
+        return null
+      })
+      return paths
+    }
+    const fetches = () => fx.gitCalls.filter((call) => / fetch /.test(call))
+
+    test("처음 필요할 때 한 번만 받아 함께 쓴다", async () => {
+      const paths = finished()
+      fx.gitCalls.length = 0
+      const out = await runSweep(["--apply"])
+      for (const path of paths) gone(path, out)
+      assert.equal(fetches().length, 1, fetches().join("\n"))
+    })
+
+    test("원격이 답하지 않으면 한 번만 기다리고, 터미널을 닫기 전에 모두 남긴다", async () => {
+      const paths = finished()
+      fx.gitCalls.length = 0
+      const run = fx.git.run
+      fx.git.run = (args, call) => (args.includes("fetch") ? { code: -1, stdout: "", stderr: "", timedOut: true } : run.call(fx.git, args, call))
+      const out = await runSweep(["--apply"])
+      for (const path of paths) {
+        exists(path, out)
+      }
+      has(out, `건너뜀 ${paths[0]}: 원격 브랜치를 모두 받지 못해 커밋이 원격에 있는지 확인하지 못했다`)
+      assert.equal(fetches().length, 1, fetches().join("\n"))
+      assert.deepEqual(sweep.sweepCalls("terminal close"), [])
+      assert.deepEqual(sweep.sweepCalls("worker-release"), [])
+    })
+  })
+
   test("6시간이 지난 검증 워크트리도 HEAD 가 옮겨졌으면 커밋과 기록을 남긴다", async () => {
     const path = oldVerify("moved")
     sweep.git("-C", path, "commit", "-q", "--allow-empty", "-m", "검증 중에 만든 커밋")
