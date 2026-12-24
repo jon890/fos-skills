@@ -82,7 +82,7 @@ flowchart TD
 | [`machine-cleanup`](skills/machine-cleanup/README.md) | 지정한 컴퓨터의 디스크와 메모리 상태를 확인하고 오래된 파일, 세션, 브랜치를 정리할 때 |
 | [`presentation`](skills/presentation/README.md) | 발표 자료를 HTML 슬라이드로 만들 때 |
 | [`test-speed`](skills/test-speed/README.md) | 느린 테스트를 찾아 확인 범위를 지키며 가볍게 할 때 |
-| [`refactor`](skills/refactor/README.md) | 다음 변경을 어렵게 하는 구조를 찾고, 동작을 보존하는 리팩터링을 검토할 때 |
+| [`refactor`](skills/refactor/README.md) | 고칠 구조 후보를 찾거나, 다음 변경 전에 리팩터링이 필요한지 판단할 때 |
 | [`report`](skills/report/README.md) | 있는 내용을 한눈에 보이는 HTML 보고서로 정리할 때 |
 | [`browser`](skills/browser/README.md) | CLI 나 API 로 안 되는 웹 작업을 브라우저로 끝낼 때 |
 | [`content-preview`](export-only-skills/content-preview/README.md) | 외부에 올릴 글을 등록 전에 미리 볼 때 |

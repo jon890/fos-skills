@@ -9,15 +9,20 @@ import { check, parseHtml } from "./check-report.ts"
 import { classDefNames, dropClassPathStroke } from "./hand-drawn.ts"
 
 const MERMAID_CLI = "@mermaid-js/mermaid-cli@12.2.0"
+// blocks 는 그림으로 바꿀 블록, missed 는 language-mermaid 코드가 있지만 블록으로 읽지 못한 줄 번호다
 function findBlocks(html: string) {
   const blocks: { start: number; end: number; line: number; source: string }[] = []
-  let pre: { start: number; line: number; source: string; state: "before" | "inside" | "after" } | undefined
+  const unread = new Map<number, number>()
+  let pre: { start: number; line: number; source: string; code: number; state: "before" | "inside" | "after" } | undefined
   parseHtml(html, {
     start(tag, attrs, line, offset) {
+      const mermaid = tag === "code" && attrs.some(([name, value]) => name === "class" && value?.split(/\s+/).includes("language-mermaid"))
+      if (mermaid) unread.set(offset, line)
       if (tag === "pre") {
-        pre = { start: offset, line, source: "", state: "before" }
-      } else if (pre?.state === "before" && tag === "code" && attrs.some(([name, value]) => name === "class" && value?.split(/\s+/).includes("language-mermaid"))) {
+        pre = { start: offset, line, source: "", code: -1, state: "before" }
+      } else if (pre?.state === "before" && mermaid) {
         pre.state = "inside"
+        pre.code = offset
       } else {
         pre = undefined
       }
@@ -33,6 +38,7 @@ function findBlocks(html: string) {
       }
       if (tag === "pre" && pre.state === "after") {
         blocks.push({ start: pre.start, end: offset, line: pre.line, source: pre.source.trim() })
+        unread.delete(pre.code)
       }
       pre = undefined
     },
@@ -41,7 +47,7 @@ function findBlocks(html: string) {
       else if (text.trim()) pre = undefined
     },
   })
-  return blocks
+  return { blocks, missed: [...unread.values()] }
 }
 
 function findChrome(): string | undefined {
@@ -137,8 +143,11 @@ function scopeSvgIds(svg: string, svgId: string): string {
 
 function renderFile(file: string): number {
   const html = readFileSync(file, "utf8")
-  const blocks = findBlocks(html)
-  if (blocks.length === 0) return 0
+  const { blocks, missed } = findBlocks(html)
+  for (const line of missed) {
+    write(2, `${file}:${line}: Mermaid 코드 블록을 읽지 못해 그대로 두었다. <pre><code> 안에는 글만 두고 <, > 는 &lt;, &gt; 로 적는다.\n`)
+  }
+  if (blocks.length === 0) return missed.length ? 1 : 0
   const chrome = findChrome()
   if (!chrome) {
     write(2, "설치된 Chrome 을 찾지 못해 Mermaid 코드 블록을 그대로 두었다. REPORT_CHROME_PATH 로 실행 파일을 지정할 수 있다.\n")
@@ -151,7 +160,7 @@ function renderFile(file: string): number {
     writeFileSync(join(dir, "mermaid.json"), JSON.stringify({ look: "handDrawn", htmlLabels: false }))
     const parts: string[] = []
     let offset = 0
-    let failed = false
+    let failed = missed.length > 0
     for (const block of blocks) {
       if (/^\s*(?:flowchart|graph)\b/m.test(block.source) && !/^\s*classDef\s/m.test(block.source)) {
         write(2, `${file}:${block.line}: classDef 로 노드 종류마다 색을 지정한다.\n`)
