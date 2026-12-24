@@ -38,7 +38,7 @@ import { actualOf } from "../../lib/cloud/prompt.ts"
 import { gaveUp, MAX_ORDERS, nextCheckAt, ORDER_GAP_MS, orderStep, retriesUsed, retryDue, SETTLE_MS, unconfirmed, type CloudProblem, type ProblemKind } from "../../lib/cloud/confirm.ts"
 import { syncActive } from "../../lib/cloud/gate.ts"
 import { mergedSince, prFate, pushedBranches, type History } from "../../lib/cloud/merged.ts"
-import { cloudRecords, endCloud, foundPr, seePrs, updateCloudRecord, type CloudCi, type CloudRecord } from "../../lib/cloud/records.ts"
+import { cloudRecords, endCloud, foundPr, seePrs, unfinished, updateCloudRecord, type CloudCi, type CloudRecord } from "../../lib/cloud/records.ts"
 import { INTERRUPTED, resend, sendOrder } from "../../lib/cloud/resend.ts"
 import { ConfigError } from "../../lib/config.ts"
 import { sendNotice } from "../../lib/coordinator/run-notice.ts"
@@ -387,14 +387,17 @@ export async function sendCloudNotices(ctx: CloudPlace, state: CloudPrs, deliver
     // 끝난 PR 은 다시 볼 일이 없어 PR 을 적기 전에 알린다. 알리지 못하면 다음에 다시 찾는다
     if (!pr.open && !noteBase(row, pr)) return true
     const found = updateCloudRecord(repo, row.id, (entry) => {
+      if (!unfinished(entry)) return
       foundPr(entry, pr, now)
       entry.actual = actualOf(pr.body)
       if (!pr.open) entry.ci = closedCi(pr)
     })
-    if (found) noteBase(found, pr)
+    // 목록을 읽는 사이 메인이 끝낸 작업(cloud-done)은 되살리지 않는다
+    if (!found || !unfinished(found)) return true
+    noteBase(found, pr)
     // 열린 PR 은 다음 틱의 CI 감시가 판정한 결과로 알린다
     const fate = pr.merged === null ? null : pr.merged ? "merged" : "closed"
-    if (found && !pr.open && closedNotice(found, pr.number, pr.url, found.ci, fate)) end(found)
+    if (!pr.open && closedNotice(found, pr.number, pr.url, found.ci, fate)) end(found)
     return true
   }
   // 기한 알림에 붙이는 원격 브랜치의 상태
@@ -405,8 +408,11 @@ export async function sendCloudNotices(ctx: CloudPlace, state: CloudPrs, deliver
     return `원격에 브랜치 ${row.branch} 도 없어 시작하지 못했을 수 있다${row.retry ? `. 다시 시도한 횟수 ${row.retry.count}, 마지막 시도: ${row.retry.result}` : ""}`
   }
   const overdue = (row: CloudRecord): void => {
-    updateCloudRecord(repo, row.id, (entry) => Object.assign(entry, { state: "overdue", closedCheckedAt: now }))
-    if (row.notified.overdue) return
+    const kept = updateCloudRecord(repo, row.id, (entry) => {
+      // 목록을 읽는 사이 메인이 끝낸 작업(cloud-done)을 도는 것으로 되돌리지 않는다
+      if (entry.state === "running" || entry.state === "overdue") Object.assign(entry, { state: "overdue", closedCheckedAt: now })
+    })
+    if (row.notified.overdue || kept?.state !== "overdue") return
     const minutes = Math.floor((now - launched(row)) / 60_000)
     send(row, "overdue", "CLOUD-OVERDUE", `시작한 지 ${minutes}분이 지났는데 PR 이 없다. ${branchText(row)}\n${sessionText(row)}`)
   }

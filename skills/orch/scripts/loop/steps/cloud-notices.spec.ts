@@ -8,7 +8,7 @@ import { memoryOf, prsState } from "../../../tests/fixtures/github-spec.ts"
 import { test } from "../../../tests/helpers/lock-test.ts"
 import { boardPath } from "../../lib/board/board-file.ts"
 import { readBoard } from "../../lib/board/board.ts"
-import { cloudFile, cloudRecords, counted, editCloudRecords, updateCloudRecord, type CloudRecord } from "../../lib/cloud/records.ts"
+import { cloudFile, cloudRecords, counted, editCloudRecords, endCloud, updateCloudRecord, type CloudRecord } from "../../lib/cloud/records.ts"
 import { cloudMark } from "../../lib/cloud/prompt.ts"
 import { cloudClone } from "../../lib/cloud/start.ts"
 import { withOutside } from "../../lib/github/outside.ts"
@@ -21,7 +21,7 @@ import { claimPrs, releaseClaim } from "../../lib/queue/pr-claim.ts"
 import { checkCi } from "./ci.ts"
 import { settleConflicts } from "./conflicts.ts"
 import { notifyClouds } from "./cloud-notices.ts"
-import { findCloudPrs } from "./cloud-prs.ts"
+import { findCloudPrs, linkCloudPrs } from "./cloud-prs.ts"
 import { context, initialState, stepContext, type StepState } from "./context.ts"
 import { readOpenPrs } from "./prs.ts"
 
@@ -1305,6 +1305,44 @@ test("첫 push 뒤 30분 동안 새 커밋도 PR 도 없으면 멈췄다고 단�
   await run("fast")
   assert.deepEqual(kinds(), ["CLOUD-IDLE"])
   assert.match(sent[0].body, /31분 동안 새 커밋이 없고 PR 도 없다\. 아직 일하는 중일 수 있다\n[\s\S]*세션 화면을 열어/)
+})
+
+// ---- 틱 도중 메인이 끝낸 작업 ----
+
+const sleeping = (edit: Partial<CloudRecord> = {}) =>
+  seed({ startSignal: true, startSeenAt: Date.now() - 50 * MINUTE, startedAt: Date.now() - 50 * MINUTE, launchedAt: Date.now() - 50 * MINUTE, ...edit })
+// 명령을 부르는 사이 `orch worker cloud-done` 이 끼어든다
+const doneDuring = (when: (argv: string[]) => boolean) => {
+  const answers = world.extra!
+  world.extra = (argv, opts) => {
+    if (when(argv)) updateCloudRecord(world.repo, "a", (row) => endCloud(row, "메인이 끝냈다", Date.now()))
+    return answers(argv, opts)
+  }
+}
+
+test("루프가 fetch 하는 사이 메인이 끝낸 작업은 기한이 지났어도 도는 것으로 되돌리지 않고 알리지 않는다", async () => {
+  sleeping({ launchedAt: Date.now() - 90 * MINUTE })
+  pushed = ["feat/a"]
+  doneDuring((argv) => argv.includes("fetch"))
+  await run("fast")
+  assert.deepEqual([record().state, counted(record()), kinds()], ["ended", false, []])
+})
+
+test("루프가 fetch 하는 사이 메인이 끝낸 작업은 닫힌 목록에서 PR 을 찾아도 되살리지 않는다", async () => {
+  sleeping({ launchedAt: Date.now() - 90 * MINUTE })
+  pushed = ["feat/a"]
+  prs = [merged(3)]
+  doneDuring((argv) => argv.includes("fetch"))
+  await run("fast")
+  assert.deepEqual([record().state, record().note, kinds()], ["ended", "메인이 끝냈다", []])
+})
+
+test("기록을 읽은 뒤 메인이 끝낸 작업은 열린 PR 을 찾아도 되살리지 않는다", async () => {
+  seed()
+  const rows = cloudRecords(world.repo)
+  updateCloudRecord(world.repo, "a", (row) => endCloud(row, "메인이 끝냈다", Date.now()))
+  await world.run(() => linkCloudPrs(world.repo, rows, [{ number: 3, body: cloudMark("a"), branch: "feat/a", url: "https://github.com/octo/app/pull/3" } as never]))
+  assert.deepEqual([record().state, record().pr, counted(record())], ["ended", null, false])
 })
 
 // ---- 독립 리뷰가 찾은 문제 ----

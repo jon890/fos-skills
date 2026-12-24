@@ -44,6 +44,8 @@ export async function linkCloudPrs(repo: string, rows: CloudRecord[], mine: OwnP
       const actual = row.actual ?? actualOf(pr.body)
       if (row.pr === null || row.branch !== pr.branch || (actual && !row.actual)) {
         updateCloudRecord(repo, row.id, (entry) => {
+          // 그 사이 메인이 끝낸 작업(cloud-done)을 되살리지 않는다
+          if (entry.pr === null && !unfinished(entry)) return
           if (entry.pr === null) {
             foundPr(entry, pr, Date.now())
             log(`CLOUD-PR ${row.id} #${pr.number}`)
