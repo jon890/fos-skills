@@ -13,7 +13,9 @@ worker 가 질문이나 보고를 보내면 Orca 메시지가 쉬고 있는 코�
 
 예를 들어 PR 의 CI 가 실패하면 루프가 코디네이터에게 Orca 메시지를 보내고, 코디네이터는 그 메시지를 받아 다시 일을 시작한다.
 
-직접 만든 대기 프로세스, 알림 파일, 터미널에 글자를 입력해 깨우는 방법은 없앴다. 이 결정은 [ADR-012](superseded/012-orch-loop-multi-run.md) 의 알림 파일과, [멈춘 worker](../features/orch/orch-events/flow.md#멈춘-worker) 를 터미널 입력으로 깨우던 방법을 대체한다.
+직접 만든 대기 프로세스, 알림 파일, 터미널에 글자를 입력해 깨우는 방법은 없앴다. [멈춘 worker](../features/orch/orch-events/flow.md#멈춘-worker) 를 다시 움직이게 할 때도 터미널 입력 대신 Orca 메시지를 보낸다.
+
+이 결정은 [ADR-012](superseded/012-orch-loop-multi-run.md) 가 쓰던 방법 하나를 대체한다. 그때는 백그라운드 프로세스가 세션마다 알림 파일을 쓰고, 세션이 그 파일을 읽었다.
 
 ## 왜 필요했나
 

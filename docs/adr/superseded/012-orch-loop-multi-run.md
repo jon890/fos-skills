@@ -2,7 +2,7 @@
 
 - **status**: `superseded`
 - **영역**: `orch`
-- **대체된 부분**: 여러 세션이 루프를 함께 쓰는 결정은 [메인 코디네이터 설계](../../features/orch/orch-main-coordinator/design.md#결정)가 바꿨다. 지금은 저장소마다 세션 하나만 루프를 맡는다. 세션을 깨우는 방법과 알림 파일은 그 전에 [ADR-027](../027-orca-message-wake.md) 이 바꿨다.
+- **대체된 부분**: 여러 세션이 루프를 함께 쓰는 결정은 [메인 코디네이터 설계](../../features/orch/orch-main-coordinator/design.md#결정)가 바꿨다. 지금은 저장소마다 세션 하나만 루프를 맡고 일을 나눠 준다. 세션을 깨우는 방법과 알림 파일은 그 전에 [ADR-027](../027-orca-message-wake.md) 이 바꿨다.
 
 아래는 2026-10-26 당시의 기록이다. 지금 따를 규칙이 아니다.
 
