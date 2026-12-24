@@ -25,6 +25,7 @@ import { approvalsShared, readApprovals } from "../../lib/board/approvals.ts"
 import { boardPath } from "../../lib/board/board-file.ts"
 import { readLaunch } from "../../lib/launch/launched.ts"
 import { readBoard } from "../../lib/board/board.ts"
+import { ledgerSynced } from "../../lib/distribution/distribute.ts"
 import { openRows, readLedger } from "../../lib/distribution/handoff-ledger.ts"
 import { migrateLegacyHandoff, pruneMoves } from "../../lib/cleanup/legacy-handoff.ts"
 import { readRecords } from "../../lib/distribution/handoff-records.ts"
@@ -283,11 +284,14 @@ function relayCandidates(repo: string, cutoff: number): string[] {
   try {
     const items = new Map((readBoard(boardPath(repo)) as Array<Record<string, unknown>>).map((row) => [String(row.id), row]))
     const received = readRecords(repo).filter((r) => r.role === "receive")
-    const open = new Set(openRows(readLedger()).map((row) => row.handoff))
+    const ledger = readLedger()
+    // 장부를 잃었거나 읽지 못하면 빈 장부로 온다. 그때 줄이 없는 것은 끝났다는 뜻이 아니다
+    const synced = ledgerSynced(repo, ledger)
+    const open = new Set(openRows(ledger).map((row) => row.handoff))
     return relayCleanupCandidates(repo, cutoff, {
       itemDone: (item) => !items.has(item) || items.get(item)?.status === "done",
       pulled: (handoff) => received.some((r) => r.id === handoff && r.pullDoneAt !== undefined),
-      handoffEnded: (handoff) => !open.has(handoff),
+      handoffEnded: (handoff) => synced && !open.has(handoff),
     })
   } catch {
     return []

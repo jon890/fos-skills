@@ -1,5 +1,5 @@
 // 없어진 대기 상태를 휴지통으로 옮긴다. 읽지 않은 루프 알림은 성공적으로 전송한 뒤에만 옮긴다.
-import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync } from "node:fs"
+import { cpSync, existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync } from "node:fs"
 import { basename, join } from "node:path"
 import { readState, writeState, type StateSection } from "../lib/state-layout.ts"
 import { readLoop, registeredRuns } from "../lib/coordinator/loop.ts"
@@ -18,7 +18,15 @@ function migrate(state: StateSection, repo: string, trash: string, apply: boolea
     log(`LEGACY-STATE ${file}`)
     if (!apply) return
     mkdirSync(trash, { recursive: true })
-    renameSync(file, join(trash, `${basename(file)}.${Date.now()}.${process.pid}`))
+    const target = join(trash, `${basename(file)}.${Date.now()}.${process.pid}`)
+    try {
+      renameSync(file, target)
+    } catch (e) {
+      // 휴지통이 다른 볼륨이면 rename 이 실패하므로 복사한 뒤 지운다
+      if ((e as NodeJS.ErrnoException).code !== "EXDEV") throw e
+      cpSync(file, target, { recursive: true, verbatimSymlinks: true, preserveTimestamps: true })
+      rmSync(file, { recursive: true })
+    }
   }
   const dir = state.at("loop-events")
   const files = existsSync(dir)

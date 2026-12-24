@@ -311,6 +311,19 @@ describe("맥 사이 인계 기록", () => {
     kept(stay, await sweep())
   })
 
+  test("넘김 장부가 깨졌거나 없으면 전달한 질문 기록을 남기고, 장부에 열린 줄이 없으면 옮긴다", async () => {
+    board([])
+    ledger({ id: "ledger", rows: [{ instance: "x", repo: fx.repo, item: "item-1", handoff: id(1), recordedAt: at }] })
+    const relay = file(`relay/${id(1)}-q1.json`, { version: 1, id: `${id(1)}-q1`, role: "relay", handoff: id(1), state: "answered", updatedAt: at })
+    const saved = join(fx.tmp, "machine/distribute/ledger.json")
+    writeFileSync(saved, readFileSync(saved, "utf8").slice(0, -3))
+    kept([relay], await sweep())
+    rmSync(saved)
+    kept([relay], await sweep())
+    ledger({ id: "ledger", rows: [] })
+    moved([relay], await sweep())
+  })
+
   test("넘김 장부나 보드를 읽지 못하면 남긴다", async () => {
     board("{")
     ledger({ rows: [] })
