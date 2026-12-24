@@ -24,7 +24,7 @@ test("객체 검사와 공통 실행 함수의 정의는 정한 파일만 소유
 test("pid 생존 확인과 실행 응답 읽기는 공통 모듈을 부른다", () => {
   for (const file of ["lib/cleanup/docker.ts", "lib/queue/queue-logs.ts", "lib/launch/resume-lock.ts"]) {
     const text = source.find((row) => row.file === file)!.text
-    assert.match(text, /from ['"](?:\.\/|\.\.\/|\.\.\/lib\/)process\.ts['"]/)
+    assert.match(text, /from ['"](?:\.\/|\.\.\/|\.\.\/lib\/)(?:process|owner-lock)\.ts['"]/)
     assert.doesNotMatch(text, /process\.kill/)
   }
   const send = source.find((row) => row.file === "worker/send-to-worker.ts")!.text

@@ -2,7 +2,9 @@
 // 끝난 dispatch 에 Orca send 를 보내면 Orca 는 같은 세션을 `--resume` 으로 연 새 터미널과 새 Task, dispatch 를 만든다.
 // 이어 띄우기와 겹치면 한 대화가 터미널 둘에서 돈다(2026-12-24 fos-assistant 에서 상주 루프의 충돌 알림과 두 번 겹쳤다).
 //
-// 자리: <orch 루트>/state/resume/<dispatch>/lock. 내용은 { pid, startedAt, terminal } 이고 요청 폴더 형식은 lib/launch/resume.ts 가 갖는다.
+// 자리: <orch 루트>/state/resume/<dispatch>/lock. 내용은 { pid, origin, startedAt, terminal } 이고 요청 폴더 형식은 lib/launch/resume.ts 가 갖는다.
+// origin 은 쥔 프로세스의 시작 시각(epoch ms), startedAt 은 잠금을 만든 시각이다. pid 를 다시 받은 다른 프로세스를 주인으로 보지 않는 데 쓴다.
+// 옛 버전의 잠금에는 origin 이 없다. 그때는 startedAt 보다 늦게 시작한 프로세스를 다른 프로세스로 본다(lib/owner-lock.ts 의 holderAlive).
 // 이미 있으면 그 pid 가 살아 있거나 그 terminal 이 열려 있을 때 거부한다. 둘 다 아니면 옛 폴더를 비우고 새로 잡는다.
 // 낡은 잠금의 회수는 reclaim 파일을 잡은 실행 하나만 하고, 잡은 뒤 잠금을 다시 읽어 판정한다.
 // 지우기 직전에는 판정한 그 잠금인지 다시 본다. 판정하는 사이 앞 실행이 놓고 다른 실행이 새로 잡았을 수 있다. 그 실행은 reclaim 을 보지 않는다.
@@ -23,7 +25,7 @@ import { linkSync, mkdirSync, readdirSync, readFileSync, rmdirSync, rmSync, stat
 import { join } from "node:path"
 import { writeFileAtomic } from "../../../../../modules/kit/atomic-write.ts"
 import { objectOr } from "../../core/json.ts"
-import { alive } from "../process.ts"
+import { holderAlive } from "../owner-lock.ts"
 import { shQuote } from "../py.ts"
 import { stateFile, writeState } from "../state-layout.ts"
 import { terminalRows } from "../worker/sessions.ts"
@@ -38,7 +40,7 @@ const RECLAIM = "reclaim"
 const FRESH_MS = 2_000
 
 const text = (value: unknown): string => (typeof value === "string" ? value : "")
-const pidAlive = (pid: unknown): boolean => typeof pid === "number" && alive(pid)
+const heldAlive = (lock: Json): boolean => typeof lock.pid === "number" && holderAlive(lock.pid, Date.parse(text(lock.startedAt)), typeof lock.origin === "number" ? lock.origin : undefined)
 
 export function openHandles(): Set<string> {
   return new Set(
@@ -55,7 +57,7 @@ function tryLock(dir: string, name: string): boolean {
     const fresh = join(dir, `${name}.new-${randomUUID()}`)
     try {
       mkdirSync(dir, { recursive: true })
-      writeFileSync(fresh, JSON.stringify({ pid: process.pid, startedAt: new Date().toISOString(), terminal: null }))
+      writeFileSync(fresh, JSON.stringify({ pid: process.pid, origin: Math.round(performance.timeOrigin), startedAt: new Date().toISOString(), terminal: null }))
       linkSync(fresh, join(dir, name))
       return true
     } catch (error) {
@@ -107,7 +109,7 @@ export function takeResumeLock(dir: string): LockRefusal | null {
   const guard = join(dir, RECLAIM)
   if (!tryLock(dir, RECLAIM)) {
     const other = readJson(guard)
-    return pidAlive(other.pid)
+    return heldAlive(other)
       ? { reason: "다른 실행이 낡은 잠금을 정리하고 있다", next: "그 실행이 끝난 뒤 같은 명령", code: 3 }
       : { reason: `낡은 잠금을 정리하던 실행이 끝나지 않고 사라졌다(${guard})`, next: `앞 실행의 터미널이 남지 않았는지 확인하고 rm ${shQuote(guard)} 뒤 같은 명령`, code: 3 }
   }
@@ -126,7 +128,7 @@ export function takeResumeLock(dir: string): LockRefusal | null {
     } catch (error) {
       return { reason: `터미널 목록을 읽지 못했다: ${(error as Error).message}`, next: "orca 상태를 확인한 뒤 같은 명령", code: 1 }
     }
-    if (pidAlive(held.pid) || (terminal && open.has(terminal))) {
+    if (heldAlive(held) || (terminal && open.has(terminal))) {
       return {
         reason: `앞 실행이 진행 중이거나 결과 터미널 ${terminal || "-"} 이 열려 있다`,
         next: terminal ? `orca terminal read --terminal ${shQuote(terminal)} --screen 로 확인하고, 에이전트가 붙어 있으면 그 터미널로 잇는다` : "앞 실행이 끝날 때까지 기다린 뒤 같은 명령",
@@ -164,7 +166,7 @@ export function dropResumeLock(dir: string, clear = false): void {
 }
 
 export function resumeRunning(repo: string, dispatch: string): boolean {
-  return stateFile(repo, "resume", dispatch).read((dir) => pidAlive(readJson(join(dir, LOCK)).pid))
+  return stateFile(repo, "resume", dispatch).read((dir) => heldAlive(readJson(join(dir, LOCK))))
 }
 
 export function holdFollowUp(repo: string, dispatch: string): { ok: true; release: () => void } | { ok: false; reason: string; next: string } {

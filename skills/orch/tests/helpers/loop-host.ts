@@ -80,7 +80,7 @@ export class LoopWorld {
   // 이 프로세스의 부모는 실제 부모, 표의 프로세스의 부모는 이 프로세스다. 시작 시각은 고정 값이다
   ps(args: string[]): RunResult {
     if (this.failPs) return done(1, "", "ps: 실패\n")
-    const fields = args.flatMap((arg, i) => (args[i - 1] === "-o" ? arg.split(",").map((f) => f.replace(/=$/, "")) : []))
+    const fields = args.flatMap((arg, i) => (/^-\w*o$/.test(args[i - 1] ?? "") ? arg.split(",").map((f) => f.replace(/=$/, "")) : []))
     const row = (pid: number, command: string, parent: number) =>
       fields.map((f) => (f === "pid" ? String(pid) : f === "ppid" ? String(parent) : f === "lstart" ? "Mon Dec 14 00:00:00 2026" : command)).join(" ")
     const at = args.indexOf("-p")
