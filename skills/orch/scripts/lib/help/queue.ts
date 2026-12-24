@@ -15,7 +15,6 @@ export const QUEUE_GUIDE = `준비됨을 받은 뒤 머지 전 확인
   준비됨 없이 온 worker_done 은 완료가 아니다. 터미널을 닫지 말고 DONE-SUSPECT 알림을 따른다. DONE-RETURNED 면 루프가 되돌린 것이니 기다린다.
 머지
   사용자가 머지까지 맡기지 않았으면 먼저 묻는다. \`orch queue merge\` 로 건다. queue.auto_merge 를 켰으면 루프가 걸므로, 지시서 밖 PR 과 큐에서 빠졌거나 보류를 푼 PR 만 직접 건다.
-  준비된 PR 은 앞 큐가 돌고 있어도 바로 건다. 서로 기대지 않는 PR 은 하나씩 따로 걸어야 앞 큐의 CI 대기에 막히지 않는다.
   머지를 보류할 PR 은 Draft 로 둔다. 큐는 Draft 를 뺀다. Ready 로 바꾸고 다시 건다.
 머지 뒤
   큐가 끝나면 \`orch queue conflicts\` 를 부른다. 충돌과 합친 사본 검사(.orch/hooks/verify-merged.ts, 없으면 검사하지 않는다) 실패는 그 PR 을 만든 worker 가 base 를 merge 해 푼다.
@@ -26,7 +25,7 @@ export const QUEUE_GUIDE = `준비됨을 받은 뒤 머지 전 확인
 export const MERGE: HelpDoc = {
   command: "orch queue merge",
   purpose:
-    "PR 을 순서대로 머지하고 PR 마다 머지 뒤 마무리(queue finish)를 함께 건다. 오래 걸리니 Bash 의 run_in_background 로 건다(& 와 nohup 은 쓰지 않는다). 머지할 순서대로 주고, 앞 PR 에 기대는 PR 은 --chain 으로 묶는다. 작은 PR 도 gh pr merge 대신 이것으로 머지한다. 명령줄에 없는 큐 옵션은 설정 queue 절에서 채운다. 빠진 PR 만 다시 걸어도 마무리는 겹쳐 돌지 않는다. 다른 큐가 돌고 있으면 PR 하나를 준 호출은 그 큐에 PR 을 넘긴다. 그 큐가 CI 를 기다리는 동안 준비되고 겹치지 않으면 먼저 머지하고 JOIN-MERGED 를 낸다. JOIN-DECLINED 나 QUEUE-WAIT 면 차례를 기다려 스스로 처리하니 다시 걸지 않는다. API-WAIT 줄이 나오면 GitHub API 한도를 기다리는 중이니 끄거나 다시 걸지 않는다.",
+    "PR 을 순서대로 머지하고 PR 마다 머지 뒤 마무리(queue finish)를 함께 건다. 오래 걸리니 Bash 의 run_in_background 로 건다(& 와 nohup 은 쓰지 않는다). 머지할 순서대로 주고, 앞 PR 에 기대는 PR 은 --chain 으로 묶는다. 작은 PR 도 gh pr merge 대신 이것으로 머지한다. 명령줄에 없는 큐 옵션은 설정 queue 절에서 채운다. 빠진 PR 만 다시 걸어도 마무리는 겹쳐 돌지 않는다. PR 하나는 도는 큐가 먼저 머지할 수 있다(JOIN-MERGED). API-WAIT, JOIN-DECLINED, QUEUE-WAIT 는 기다리는 중이니 끄거나 다시 걸지 않는다.",
   args: "[옵션] PR[!|~][:머지 전 명령]...",
   options: [
     ["PR! PR~", "남은 일이 없다고 알 때만 !(마지막 PR), 뒤 작업이 남았으면 ~(중간 PR). 없으면 마무리가 판정한다"],
