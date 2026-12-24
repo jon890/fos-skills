@@ -320,6 +320,23 @@ describe("손으로 쓴 release 단계", () => {
   })
 })
 
+test("조회하는 사이 열린 PR 이 붙거나 상태나 merged-pr 가 바뀌면 항목을 고치지 않고 다시 실행을 알린다", async () => {
+  states["100"] = { state: "MERGED", mergeCommit: { oid: commits.release } }
+  states["7"] = { state: "MERGED", mergeCommit: { oid: commits.feature } }
+  states["9"] = { state: "OPEN", mergeCommit: null }
+  const item = { id: "a", status: "doing", pr: "7", "merged-pr": "5", stages: STAGES, worktree: "wb", details: four(3) }
+  for (const change of [{ pr: "7, 9" }, { status: "decide", progress: "A/B 고르기" }, { "merged-pr": "5, 6" }]) {
+    const moved = { ...item, ...change }
+    const r = await release([item], ["--release", "100"], { ORCH_OUTPUT: "short" }, () => writeFileSync(board, JSON.stringify({ items: [moved] })))
+    assert.deepEqual(r.board.a, moved, JSON.stringify(change))
+    assert.equal(r.code, 1)
+    assert.match(r.result.stdout, /BOARD a stale/)
+  }
+  const same = await release([item], ["--release", "100"])
+  assert.equal(same.code, 0, same.result.stderr)
+  assert.equal(same.board.a.status, "done")
+})
+
 test("진입점의 orch board release 가 board-release.ts 를 짧은 출력으로 불러 항목을 끝낸다", async () => {
   const memory = new MemoryGitHub({ prs: states })
   writeFileSync(board, JSON.stringify({ items: [{ id: "a", status: "doing", pr: 7, stages: STAGES, details: four(3) }] }))

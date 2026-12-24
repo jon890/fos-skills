@@ -34,7 +34,7 @@ import { boardHelp } from "../lib/help/board.ts"
 import { expandArgs } from "../lib/args.ts"
 import { boardOwnership, foreignPrs, itemsOfRepo, taggedBoardSteps, boardSteps, prNumbers, linesRev } from "../lib/board/board.ts"
 import { absorbedMergeOps, mergedOps, opArgs, rewriteFirst, sameLinesPlan } from "../lib/board/board-ops.ts"
-import type { BoardOp } from "../../../../modules/work-board/ops.ts"
+import { find, type BoardOp } from "../../../../modules/work-board/ops.ts"
 import { boardFormatProblem } from "../../../../modules/work-board/format.ts"
 import { ConfigError } from "../lib/config.ts"
 import { git } from "../lib/git.ts"
@@ -189,13 +189,18 @@ export function main(argv: string[]): number {
     if (!ancestors.has(merge)) ancestors.set(merge, git(repo, ["merge-base", "--is-ancestor", merge, target], { killSignal: "SIGKILL" }).code === 0)
     return ancestors.get(merge)!
   }
-  // 항목의 동작을 한 트랜잭션으로 쓴다. 읽은 뒤 줄이 바뀌었으면 아무것도 쓰지 않고 다시 실행을 알린다
+  // 항목의 동작을 한 트랜잭션으로 쓴다. 읽은 뒤 줄이 바뀌었거나, 끝낼지 정할 때 본 상태와 PR 칸이 바뀌었으면 아무것도 쓰지 않고 다시 실행을 알린다
   function writeLines(item: Record<string, unknown>, ops: BoardOp[]): "ok" | "stale" | "failed" {
     const id = String(item.id)
-    const done = writeBoard(board, sameLinesPlan(id, linesRev(item), ops))
+    const plan = sameLinesPlan(id, linesRev(item), ops)
+    const done = writeBoard(board, (fresh) => {
+      const now = find(fresh, id)
+      const moved = now && ["status", "pr", "merged-pr"].some((name) => String(now[name] ?? "") !== String(item[name] ?? ""))
+      return moved ? { refuse: { kind: "retry-later", message: `읽은 뒤 ${id} 의 상태나 PR 칸이 바뀌어 저장하지 않았다` } } : plan(fresh)
+    })
     if (!done.result.ok && done.result.refusal.kind === "retry-later") {
       stale = true
-      err(`board-release: ${id} 의 줄이 바뀌어 다시 실행해야 한다`)
+      err(`board-release: ${id} 의 줄이나 상태, PR 칸이 바뀌어 다시 실행해야 한다`)
       brief(withNext(`BOARD ${id} stale`, "`orch board release` 를 같은 옵션으로 다시 부른다"))
       return "stale"
     }
