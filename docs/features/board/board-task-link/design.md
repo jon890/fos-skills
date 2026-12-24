@@ -66,10 +66,7 @@ flowchart TD
 
 ### 보드 항목 칸
 
-| 칸 | 값 | 쓰는 곳 |
-| --- | --- | --- |
-| `task` | `http`·`https` 로 시작하는 업무 주소. 지금 칸 그대로다 | `orch board set --task`, 띄울 때(지시서 주소), 루프의 주소 만들기 |
-| `task-ref` | 업무 번호 문자열. 빈 값이 아니고 공백·줄바꿈이 없다. 어댑터가 맞춘 꼴로 저장한다(`한글-프로젝트/458`, `PROJ-12`) | `orch board set --task-ref`, 띄울 때, PR 연결 때 |
+업무 주소 `task` 와 업무 번호 `task-ref` 를 둔다. 값의 꼴과 쓰는 곳은 [`board.schema.ts`](../../../../modules/work-board/board.schema.ts) 의 `Item` 이 정의한다.
 
 `task-ref` 는 `FIELDS` 에 들어가므로 `board.ts get <id> task-ref`, `orch board get`, `item`, `items` 출력에 함께 나온다.
 
@@ -172,13 +169,9 @@ orch board set <항목> [<상태>] [--task <주소>] [--task-ref <번호>]
 7. `--if-task-ref` 거절(번호가 바뀌었다)과 항목 없음 거절은 실패로 세지 않고 조용히 넘어간다. 다음 틱이 다시 본다.
 8. 끝에 보드에 없거나, done 이거나, 번호가 바뀌었거나, `task` 가 찬 항목의 기록을 지운다.
 
-### 상태 파일 `state/task-links.json`
+### 주소를 채우지 못한 기록
 
-```json
-{ "items": { "<항목 id>": { "ref": "한글-프로젝트/458", "at": "2026-11-13T09:00:00.000Z", "reason": "dooray post get: …" } } }
-```
-
-틱이 옆 파일에 쓴 뒤 이름을 바꾼다(`state/movement.json` 과 같은 쓰기). 깨진 파일은 빈 기록으로 읽고 다음 쓰기에서 고친다. 읽는 곳은 이 단계 하나다.
+칸과 깨진 파일을 읽는 방법은 [`task-links.schema.ts`](../../../../skills/orch/scripts/lib/board/task-links.schema.ts) 가 정의한다. 틱이 옆 파일에 쓴 뒤 이름을 바꾼다. 읽는 곳은 이 단계 하나다.
 
 ### 창
 

@@ -22,11 +22,7 @@
 
 ## 기록
 
-자리: `<orch 루트>/state/verify-worktrees/<이름>.json`.
-내용: `{ name, path(실경로), sha, at(ISO 시각), session, shared }`.
-`session` 은 만든 쪽 세션을 알아보는 값이다. `CLAUDE_CODE_SESSION_ID`, `ORCA_TERMINAL_HANDLE` 가운데 먼저 있는 것이고 없으면 null 이다.
-`shared` 는 HEAD 가 다른 검증 워크트리나 detached 워크트리와 겹친 적이 있는 커밋의 목록이다. 이 칸이 없는 옛 기록은 빈 목록으로 읽는다.
-이름은 `[A-Za-z0-9._-]` 로만 쓰고 `.` 으로 시작하지 않는다. 파일 이름과 폴더 이름이 되기 때문이다.
+기록의 위치, 칸, 이름 규칙, 옛 기록을 읽는 방법은 [`verify-worktrees.schema.ts`](../../../../skills/orch/scripts/lib/cleanup/verify-worktrees.schema.ts) 가 정의한다.
 
 ## 정리 순서
 

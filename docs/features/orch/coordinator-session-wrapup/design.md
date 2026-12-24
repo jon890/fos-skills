@@ -43,7 +43,7 @@
 | 판정할 개선 후보 | [피드백 모으기](../../../../skills/orch/scripts/lib/records/feedback-loop.ts)에서 판정 대상의 이름과 저장소를 읽는다. 알림을 발송하거나 후보 상태를 바꾸는 동작은 호출하지 않는다 |
 | 열린 PR | [보드의 GitHub 조회](../../../../extensions/work-board/bin/github.ts)와 같은 저장소 범위, 조회 인자, 정렬을 공유한다. worker 귀속 판정에 필요한 브랜치가 표시 목록 한도를 벗어나면 그 브랜치를 별도로 조회한다 |
 | 지식 점검 | [지식 후보 읽기](../../../../skills/orch/scripts/lib/records/knowledge-harvest.ts)로 오늘 사실 줄이 적힌 후보의 주제, 상태, id 를 읽고 출처 꼴 예와 적는 안내를 붙인다. 근거는 [지식 거두기 설계](../../knowledge/knowledge-harvest/design.md)다 |
-| 오늘 끝낸 일 | 오늘(한국 시간 06시 경계) 끝낸 보드 항목, 머지된 PR, 완료나 실패로 회신한 받은 요청이다. 보드 항목은 `status` 가 `done` 이고 `stepAt` 이 오늘인 것의 id 와 제목이다. PR 번호는 머지가 확인된 뒤 한 번만 남긴 `state/merged-at/<번호>` 의 시각으로 고르고, 제목은 그 번호가 `merged-pr` 이나 `pr` 에 있는 보드 항목에서 읽는다. GitHub 를 부르지 않는다. 확인 전 로그나 다시 쓴 로그의 수정 시각은 쓰지 않는다. 받은 요청 줄은 `REQ<번호> 「제목」` 이다. 읽기에 실패해도 종료 코드를 바꾸지 않는다. 줄 꼴은 [데이터 형식](../../../data-schema.md)의 세션 마무리 출력이 소유한다 |
+| 오늘 끝낸 일 | 오늘(한국 시간 06시 경계) 끝낸 보드 항목, 머지된 PR, 완료나 실패로 회신한 받은 요청이다. 보드 항목은 `status` 가 `done` 이고 `stepAt` 이 오늘인 것의 id 와 제목이다. PR 번호는 머지가 확인된 뒤 한 번만 남긴 `state/merged-at/<번호>` 의 시각으로 고르고, 제목은 그 번호가 `merged-pr` 이나 `pr` 에 있는 보드 항목에서 읽는다. GitHub 를 부르지 않는다. 확인 전 로그나 다시 쓴 로그의 수정 시각은 쓰지 않는다. 받은 요청 줄은 `REQ<번호> 「제목」` 이다. 읽기에 실패해도 종료 코드를 바꾸지 않는다. 줄 꼴은 [`report.ts`](../../../../skills/orch/scripts/session/report.ts) 의 머리 주석이 정의한다 |
 
 ### 출력과 보드 연결
 
@@ -59,7 +59,7 @@ stdout은 UTF-8 줄 묶음이다. 제목은 `[남은 일]`, `[오류, 끊김 wor
 | 1 | 실제 루프 상태 또는 `FAILED <이유>` | 조회, 정리, 종료 실패가 있다. 부분 실행이면 이미 일어난 결과를 함께 낸다 |
 | 2 | 사용법 오류는 stderr에 표시 | 실행하기 전 인자나 설정이 유효하지 않다 |
 
-구현 PR에서 [데이터 형식](../../../data-schema.md)에 종료 코드, 제목, 항목 문법, 루프 상태를 적는다. 큐 차례 기록의 선택 필드와 이전 버전 읽기 규칙은 `skills/orch/scripts/lib/queue/queue-turn.schema.ts` 가 정의한다. 기존 `status`, `cleanup sweep`, `loop stop` 출력은 각 명령이 계속 소유한다.
+종료 코드, 제목, 항목 문법, 루프 상태는 [세션 마무리 출력](../../../data-schema.md#세션-마무리-출력)이 가리키는 머리 주석이 정의한다. 큐 차례 기록의 선택 필드와 이전 버전 읽기 규칙은 `skills/orch/scripts/lib/queue/queue-turn.schema.ts` 가 정의한다. 기존 `status`, `cleanup sweep`, `loop stop` 출력은 각 명령이 계속 소유한다.
 
 [보드 단축키 상자](../../../../extensions/work-board/hooks/register.js)에서 기존 `fillPrompt`를 호출하는 `세션 끝내기` 단추를 `오늘 마무리` 옆에 둔다. 요청문은 보드를 연 저장소에서 기본 명령을 부른 뒤 출력에 따라 대화로 한 번 보고하게 한다. 종료 결과가 `BUSY`이면 기다렸다 다시 부를지, 강제로 끌지 묻는다. 사용자가 강제 종료를 고른 뒤에만 `--force`를 붙인다. 명령 자체는 사용자에게 질문하거나 보드의 작업 단계, 승인 카드를 고치지 않는다.
 

@@ -54,18 +54,12 @@
 - 대기열: 전체를 돌거나, 플러그인 테스트를 돌거나, 고른 파일이 orch 구조 검사를 빼고 `SELECT_HEAVY_MIN`(기본 20, 설계 DECISION3) 이상이고 `HEAVY_SLOT_HELD` 가 없으면, 실행기가 같은 인자로 `orch slot heavy -- node scripts/run-tests.ts ...` 를 다시 띄우고 그 종료 코드를 낸다. orch 가 없으면 감싸라는 안내와 함께 2 로 끝난다.
 - 출력: 첫 줄에 `골라 돌리기: 바뀐 파일 N개, 고른 테스트 M개` 를 쓴다. 고른 테스트가 0 개이고 tsc 와 플러그인 테스트도 돌 일이 없으면 `골라 돌리기: 고른 테스트 0개, CI 에 맡긴다` 를 쓰고 0 으로 끝난다. 전체로 바꾸면 그 까닭(바뀐 실행 설정 파일)을 쓴다. `--changed --list` 는 돌리지 않고 고른 목록(tsc 와 플러그인 테스트가 돌 일이면 그 줄도)만 내며 대기열을 거치지 않는다. `--changed` 는 파일 인자, `--tsc-only`, `--shard` 와 함께 쓰지 않고(2), 기준을 찾지 못하면 2 로 끝난다.
 
-### 기록 줄(`state/test-times.jsonl`)
+### 기록 줄
 
-한 줄이 실행 하나다.
+한 줄의 칸은 [`test-times.schema.ts`](../../../../skills/orch/scripts/core/test-times.schema.ts), 건너뛴 실행의 기록은 [`test-times-skipped.schema.ts`](../../../../skills/orch/scripts/lib/records/test-times-skipped.schema.ts) 가 정의한다.
 
-```json
-{"v":1,"source":"ci","run":"47630911297","sha":"…","at":"2026-12-06T09:11:31Z","totalSec":712.4,"files":{"skills/orch/tests/launch-worker.spec.ts":161.2},"failed":["…"],"machine":null}
-```
-
-- `totalSec` 은 스펙 DECISION3 의 "모든 shard 의 테스트 시간 합" 이다. `run-tests` 형식은 shard 마다 실행기 끝 줄의 "걸린 시간" 을 더한다. JUnit 형식은 shard 의 실제 걸린 시간이 결과 파일에 없어 testsuite `time` 의 합(파일 시간의 합)을 쓴다. 같은 15분이라도 JUnit 쪽이 더 엄격하므로, JUnit 저장소는 `total_sec` 을 저장소 설정으로 맞춘다(스펙 REQ4). 이 차이를 `docs/data-schema.md` 의 설정 설명에 적는다.
-- `failed` 의 파일은 `files` 에 넣지 않는다(스펙 DECISION13).
-- 로컬 줄은 `source: "local"` 이고 `machine` 에 실행을 시작할 때 잰 `lib/machine-capacity.ts` 의 `observe()` 결과(열림 여부, CPU 여유, 메모리 free)를 적는다. 끝난 뒤에 재면 방금 끝난 테스트 부하가 섞인다. 실행기는 orch 를 import 하지 않으므로 시작할 때 `orch test-times record --probe` 로 재고 그 JSON 을 끝의 `record` 에 넘긴다. 판단은 `source: "ci"` 만 본다.
-- 같은 `run` 은 두 번 쓰지 않는다. 끊긴 실행으로 건너뛴 `run` 도 `state/test-times-skipped.json` 에 8주 동안 기억해 다시 내려받지 않는다.
+- JUnit 형식의 `totalSec` 은 shard 의 실제 걸린 시간이 아니라 파일 시간의 합이라, 같은 15분이라도 `run-tests` 형식보다 엄격하다. JUnit 저장소는 `total_sec` 을 저장소 설정으로 맞춘다(스펙 REQ4). 이 차이를 `docs/data-schema.md` 의 설정 설명에 적는다.
+- 실행기는 orch 를 import 하지 않으므로 이 머신의 상태를 시작할 때 `orch test-times record --probe` 로 재고 그 JSON 을 끝의 `record` 에 넘긴다.
 - 로컬 기록은 인자 없는 전체 실행을 저장소 루트에서 돌 때만 남긴다. `--changed`, `--tsc-only`, `--shard`, 파일 인자 실행은 남기지 않는다. `--background` 로 띄운 전체 실행은 띄운 자식이 같은 조건으로 남긴다. 남기지 못해도(`orch` 없음, 끝 줄 없는 요약) 실행기는 한 줄만 알리고 테스트 결과와 종료 코드를 바꾸지 않는다.
 
 ### 설정(`test_times` 절)

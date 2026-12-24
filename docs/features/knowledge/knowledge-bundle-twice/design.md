@@ -17,8 +17,8 @@
 
 ## 인터페이스와 데이터
 
-- [진행 표시](../../../data-schema.md)의 `state/knowledge.json`에서 `days`의 키를 첫 묶음의 `<날짜>`와 추가 묶음의 `<날짜>-<번호>`로 읽는다. `nightDate`로 날짜를 구하고 해당 날짜의 최대 번호 다음을 배정한다. 키에서 `knowledge-<키>` 카드와 미리보기 경로를 만든다. 기존 날짜 키는 첫 묶음으로 읽어 기존 카드, 승인, 미리보기, 전송 ID를 이어 쓴다.
-- 묶음별로 후보 ID와 사실 줄 수, 승인, 전송 ID와 요청 번호, 최초 Run, 공개 전송 고정본을 둔다. `approved` 또는 `delivery`가 기록된 묶음은 보내기를 시작한 묶음이다. 승인 사용 직후 끊겼다면 복구 기록의 버전과 HTML 해시가 카드의 `used` 기록과 일치할 때 확인본의 후보를 같은 방식으로 제외한다. 후보 파일이 아직 `후보`여도 다시 묶지 않는다. `addCandidate`도 전송 중인 후보에 새 사실을 합치지 않는다. 승인 전에 같은 후보에 더해졌으나 확인본에 없는 사실은 기존 `splitExtra`로 떼어 낸다.
+- 묶음 키와 묶음마다의 칸은 [`knowledge-state.schema.ts`](../../../../skills/orch/scripts/lib/records/knowledge-state.schema.ts)가 정의한다. `nightDate`로 날짜를 구하고 해당 날짜의 최대 번호 다음을 배정한다. 키에서 `knowledge-<키>` 카드와 미리보기 경로를 만든다. 기존 날짜 키는 첫 묶음으로 읽어 기존 카드, 승인, 미리보기, 전송 ID를 이어 쓴다.
+- `approved` 또는 `delivery`가 기록된 묶음은 보내기를 시작한 묶음이다. 승인 사용 직후 끊겼다면 복구 기록의 버전과 HTML 해시가 카드의 `used` 기록과 일치할 때 확인본의 후보를 같은 방식으로 제외한다. 후보 파일이 아직 `후보`여도 다시 묶지 않는다. `addCandidate`도 전송 중인 후보에 새 사실을 합치지 않는다. 승인 전에 같은 후보에 더해졌으나 확인본에 없는 사실은 기존 `splitExtra`로 떼어 낸다.
 - `sendBundle`, `prepareSelfBody`, `selfFactCount`는 날짜 대신 묶음 키로 대조한다. [일반 전송](../../../../skills/orch/scripts/core/knowledge-harvest.ts)과 [공개 전송](../../../../skills/orch/scripts/core/knowledge-public.ts)의 ID는 묶음 키와 승인 버전으로 만들고, 요청 분류는 첫 묶음과 추가 묶음의 두 형식을 읽는다. 공개 요청의 `bundle`에도 같은 키를 넣는다. [공개 수신 검증](../../../../skills/orch/scripts/lib/records/knowledge-public-review.ts)과 [수신 기록](../../../../skills/orch/scripts/lib/records/knowledge-public-store.ts)은 이 키로 보내는 쪽 고정본과 수신 원고를 각각 찾는다.
 - `syncReplies`와 오래된 기록 정리는 묶음마다 처리한다. 회신은 저장된 목적지, Run, 전송 ID로 조회하고 묶음과 후보의 요청 번호를 대조한다. 보관 기한은 키의 날짜 부분으로 계산하고, 전송 재시도나 회신을 기다리는 기록은 보존한다. `closePastCards`는 카드 ID에서 날짜를 읽어 지난 날짜의 열린 카드만 닫는다.
 
@@ -49,4 +49,4 @@
 | DECISION1 | 진행 표시의 키와 소유자 | 기존 지식 기록을 묶음 키로 확장한다. 기존 날짜 키는 그날의 첫 묶음으로 이어 쓴다. | 작성자 | 앞 묶음의 미리보기, 재시도, 회신을 보존하며, 기록 주체와 보관 및 배포 환경이 기존 지식 후보 기능과 같다. 기각: 날짜별 기록을 최신 묶음으로 덮어쓰기(앞 묶음의 승인과 전송 정보를 잃어 다시 보내거나 회신을 대조하기 어렵다), 카드 버전을 묶음 키로 쓰기(승인 전에 미리보기를 다시 올리는 일도 새 전송 기록을 만든다). 보내는 쪽과 받는 쪽이 같은 키를 해석해야 한다. |
 | DECISION2 | 마무리 연결 | 코디네이터가 후보를 적은 다음 기존 묶음과 미리보기 절차를 부른다. | 작성자 | 대화와 출처를 아는 코디네이터가 준비를 맡으면 루프 종료 판정에서 지식 전송이 독립된다. |
 
-구현 시 [기존 지식 후보 스펙](../knowledge-candidates/spec.md#요구사항과-인수-조건)의 하루 한 묶음 규칙과 [기존 설계](../knowledge-candidates/design.md), [지식 점검 스펙](../knowledge-harvest/spec.md#요구사항과-인수-조건)의 마무리 절차를 이 설계에 맞춰 갱신한다. 저장 형식은 [데이터 스키마](../../../data-schema.md), 운영 절차는 `orch knowledge --help`와 [보드 동작](../../../../extensions/work-board/references/behavior.md)에 반영한다. 공유 도메인 규칙은 스펙의 범위를 따른다.
+구현 시 [기존 지식 후보 스펙](../knowledge-candidates/spec.md#요구사항과-인수-조건)의 하루 한 묶음 규칙과 [기존 설계](../knowledge-candidates/design.md), [지식 점검 스펙](../knowledge-harvest/spec.md#요구사항과-인수-조건)의 마무리 절차를 이 설계에 맞춰 갱신한다. 저장 형식은 [`knowledge-state.schema.ts`](../../../../skills/orch/scripts/lib/records/knowledge-state.schema.ts), 운영 절차는 `orch knowledge --help`와 [보드 동작](../../../../extensions/work-board/references/behavior.md)에 반영한다. 공유 도메인 규칙은 스펙의 범위를 따른다.

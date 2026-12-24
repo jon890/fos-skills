@@ -77,7 +77,7 @@ orch request fail <n> --reason <이유> [기존 옵션] [--knowledge ... | --no-
 
 ### 절의 자리와 고정
 
-절은 요청 기록의 새 선택 칸 `knowledge` 에 `{ lines: string[], at }` 으로 닫을 때 한 번 고정한다(스펙 DECISION16). `readRequestStrict` 의 형식 검사가 이 칸을 받게 고친다. 결과 객체의 칸은 늘리지 않는다(스펙 DECISION5). 보이는 자리는 셋이다.
+절은 요청 기록의 선택 칸 `knowledge` 에 닫을 때 한 번 고정한다(스펙 DECISION16). 칸은 [`request.schema.ts`](../../../../skills/orch/scripts/lib/coordinator/request.schema.ts) 가 정의한다. 결과 객체의 칸은 늘리지 않는다(스펙 DECISION5). 보이는 자리는 셋이다.
 
 | 자리 | 꼴 |
 | --- | --- |
@@ -108,7 +108,7 @@ orch request fail <n> --reason <이유> [기존 옵션] [--knowledge ... | --no-
 
 ### 압축 직전 기록과 직후 안내
 
-`hooks.json` 에 `PreCompact` 훅을 더한다. 훅 입력의 `session_id`, `transcript_path`, `trigger` 와 그 순간의 파일 크기를 `<orch 루트>/state/compact/<session_id>.json` 에 쓴다. `session_id` 가 영문, 숫자, `-`, `_` 만으로 된 값이 아니면 쓰지 않는다. 경로 밖에 쓰지 않게 하려는 것이다. Orca 조회 없이 파일만 쓰고, Orca 터미널 handle 이 없는 세션에서는 아무것도 하지 않는다. 쓸 때 7일 지난 기록을 함께 지운다. 실패해도 압축을 막지 않게 늘 0 으로 끝낸다.
+`hooks.json` 에 `PreCompact` 훅을 더한다. 훅 입력과 그 순간의 대화 기록 크기를 세션마다 파일 하나에 쓴다. 위치와 칸은 [`compact-mark.schema.ts`](../../../../skills/orch/scripts/lib/records/compact-mark.schema.ts) 가 정의한다. 쓸 수 있는 세션 id 를 제한한 것은 경로 밖에 쓰지 않게 하려는 것이다. Orca 조회 없이 파일만 쓰고, Orca 터미널 handle 이 없는 세션에서는 아무것도 하지 않는다. 쓸 때 7일 지난 기록을 함께 지운다. 실패해도 압축을 막지 않게 늘 0 으로 끝낸다.
 
 압축 직후 복원 목록(`--collect` 자식)에 `지식 점검` 절을 더한다. 받는 세션은 지금 목록을 받는 코디네이터 세션 그대로다(스펙 DECISION12). 자식은 훅 입력을 받지 않으므로, 부모가 훅 입력의 `session_id` 와 `transcript_path` 를 자식에게 인자로 넘긴다. 지금 `collect` 는 보드 항목이 깨졌거나 절이 하나도 없으면 빈 글을 돌려준다. 코디네이터 Run 이 확인되면 이 절은 늘 나오도록, 보드 절만 빼고 지식 절은 남기게 그 조기 반환을 바꾼다.
 
@@ -127,7 +127,7 @@ orch request fail <n> --reason <이유> [기존 옵션] [--knowledge ... | --no-
 | 항목 | 꼴 |
 | --- | --- |
 | 보는 자리 | `<orch 루트>/from-workers/knowledge/` 아래 모든 일반 파일. 하위 폴더도 본다. 점으로 시작하는 파일과 심볼릭 링크는 뺀다 |
-| 옮김 기록 | `<orch 루트>/state/knowledge-harvest.json`. `{ version: 1, files: { <knowledge/ 기준 상대경로>: { sha256, at, ids: [<후보 id>], none: <이유> \| null } } }`. 지식 후보와 같은 `knowledge/.lock` 잠금 안에서 임시 파일 뒤 이름을 바꿔 쓴다 |
+| 옮김 기록 | 파일마다 옮긴 결과와 내용 지문을 적는다. [`knowledge-harvest.schema.ts`](../../../../skills/orch/scripts/lib/records/knowledge-harvest.schema.ts) 가 정의한다 |
 | 옮기지 않은 파일 | 기록이 없거나 기록의 `sha256` 이 지금 내용과 다른 파일이다. 내용이 바뀌면 다시 보인다 |
 | 표시 명령 | `orch knowledge moved --file <경로> (--id <후보 id>[,...] \| --none <이유>)`. 파일 하나 단위다(스펙 DECISION13). 지금 내용의 지문을 적고 `KNOWLEDGE-MOVED <상대경로> <지문 앞 8자>` 와 0 으로 끝낸다. 폴더 밖 파일, 없는 후보 id 는 1, 빠진 인자는 2 다 |
 | 조회 명령 | `orch knowledge harvest` 가 옮기지 않은 파일을 `KNOWLEDGE-FILE <절대경로>` 줄로 낸다. 점검 묶음과 직후 안내도 같은 함수를 부른다 |
@@ -157,11 +157,11 @@ orch request fail <n> --reason <이유> [기존 옵션] [--knowledge ... | --no-
 
 | 바뀌는 규칙 | 고칠 문서 |
 | --- | --- |
-| 요청 닫기의 새 옵션, 거절 코드, 종료 코드 4, 결과 요약의 지식 절 | `orch request done --help` 와 `orch request fail --help`, [요청 응답](../../../data-schema.md#요청-응답)의 코드 표, 요청 명령의 머리 주석 |
+| 요청 닫기의 새 옵션, 거절 코드, 종료 코드 4, 결과 요약의 지식 절 | `orch request done --help` 와 `orch request fail --help`, [요청 응답](../../../data-schema.md#요청-응답)이 가리키는 오류 코드 주석, 요청 명령의 머리 주석 |
 | 요청 기록의 새 칸 `knowledge` | [메인 코디네이터 설계](../../orch/orch-main-coordinator/design.md)의 "요청 기록" 절 |
 | 세션 마무리의 종료 코드에서 지식 점검 묶음을 뺌 | [세션 마무리 설계](../../orch/coordinator-session-wrapup/design.md)의 출력 절과 세션 마무리 명령의 머리 주석 |
-| 세션 마무리 출력의 새 묶음 | [데이터 형식](../../../data-schema.md)의 "세션 마무리 출력" 표 |
-| orch 루트의 새 파일 `state/knowledge-harvest.json`, `state/compact/<세션>.json` | [데이터 형식](../../../data-schema.md)의 "orch 루트에 더하는 파일" 표 |
+| 세션 마무리 출력의 새 묶음 | [세션 마무리 출력](../../../data-schema.md#세션-마무리-출력)이 가리키는 머리 주석 |
+| orch 루트의 새 파일(옮김 기록, 압축 직전 기록) | [`knowledge-harvest.schema.ts`](../../../../skills/orch/scripts/lib/records/knowledge-harvest.schema.ts), [`compact-mark.schema.ts`](../../../../skills/orch/scripts/lib/records/compact-mark.schema.ts) |
 | `from-workers/knowledge/` 의 보존 | `orch paths --help` 의 `from-workers` 줄과 `folder-retention.ts` 머리 주석 |
 | 지식 후보를 적는 때에 요청 닫기, 세션 마무리, 압축 직후를 더함 | `orch knowledge --help` |
 

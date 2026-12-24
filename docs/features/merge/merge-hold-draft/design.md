@@ -108,7 +108,7 @@ merge:
 
 ### 수정 요청의 Draft
 
-`fix-drafts.json` 은 상태 폴더(`pathOf('state', repo)`)에 두고 owner lock 아래 읽고 쓴다. 항목은 `{ "<host>/<slug>#<PR>": { dispatch, head, nonce, at } }` 이다.
+Draft 로 바꾼 PR 을 `fix-drafts.json` 에 적는다. 칸은 [`fix-drafts.schema.ts`](../../../../skills/orch/scripts/lib/board/fix-drafts.schema.ts) 가 정의한다.
 
 `orch worker send --fix-pr <PR>` 흐름(사용자 결정, 아래 DECISION2):
 

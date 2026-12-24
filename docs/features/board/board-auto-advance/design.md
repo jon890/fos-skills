@@ -177,21 +177,17 @@ orch 의 층 규칙([ADR-028](../../../adr/028-orch-core-layer.md))을 그대로
 
 앞 사건의 단계 목록은 해당 PR 번호가 `pr`·`merged-pr` 필드에 있거나 줄 끝 꼬리표에 든 항목만 보드 도구로 읽는다. 관련 없는 마일스톤 항목은 프로세스를 띄우지 않고, 같은 PR 근거는 한 번 읽은 결과를 함께 쓴다.
 
-### 띄운 기록 `state/step-launches.jsonl`
+### 띄운 기록
 
 worker 를 띄우는 두 곳(`launch-worker.ts`, 후속 지시서를 보내는 `send-to-worker.ts`)이, 지시서의 `보드 항목 id:` 줄(`lib/spec.ts` 의 `boardIdOf`)이 가리키는 항목의 첫 미완료 단계가 `[auto]` 이고 지시서 머리의 `자동 진행 단계: <번호>` 와 같을 때만 한 줄을 덧붙인다. 같은 항목의 다른 실행은 기록하지 않는다.
 
-```json
-{"at": "2026-11-10T07:00:00.000Z", "item": "trait-memory", "number": 4, "step": "4. [auto] PR4 회차 추이 API (계획: …)", "dispatch": "ctx_…", "branch": "feat/x-pr4"}
-```
+줄의 칸은 [`step-launches.schema.ts`](../../../../skills/orch/scripts/lib/advance/step-launches.schema.ts) 가 정의한다.
 
-- `step` 은 꼬리표를 뗀 단계 글이다(위 「단계 글을 비교할 때」). `branch` 는 띄운 worker 의 브랜치이고 모르면 `null` 이다.
 - `dispatch` 와 `branch` 는 「그 단계가 진행 중인가」 를 볼 때도 쓴다. 보드 연결이 실패해 항목의 worktree·branch 필드가 비어 있어도, 띄운 dispatch 가 열려 있거나 그 브랜치에 열린 PR 이 있으면 진행 중이다.
 - 보드에 항목을 연결하는 쓰기(`registerBoard`)와 따로 한다. 그 쓰기가 잠금을 못 잡아 실패해도 기록은 남긴다. 실패하면 「한 번만」 과 멈춤 알림을 함께 잃기 때문이다.
 - 덧붙이기만 한다. 한 줄이 짧아 겹쳐 써도 줄이 섞이지 않는다.
 - 읽는 쪽은 `auto-check`(이미 띄웠는지)와 멈춘 단계 판정(스펙 REQ5)이다.
 - 띄운 것을 코디네이터가 따로 적지 않는다. 지시서 머리에 `보드 항목 id:` 와 `자동 진행 단계:` 를 함께 명시한 실행만 남는다. 그래서 자동 진행 지시서에는 그 줄을 꼭 적는다(`replying.md` 에 적는다).
-- 형식은 `docs/data-schema.md` 「orch 루트에 더하는 파일」 에 행을 더한다.
 
 ### 자동으로 띄운 단계의 줄을 끝내는 법
 
@@ -217,24 +213,17 @@ worker 를 띄우는 두 곳(`launch-worker.ts`, 후속 지시서를 보내는 `
 - 방식: 그 틱에 바로 보낸다. 모아 보내는 목록(`lib/notice-digest.ts` 의 `DIGEST_KINDS`)에 넣지 않는다. 코디네이터가 할 일이 있는 알림이다.
 - payload: 지금의 `source`, `kind`, `pr` 에 `repo`(저장소 기본 checkout 경로)를 더한다. 한 Run 이 여러 저장소의 루프를 맡을 때 어느 저장소의 보드인지 알 수 있다. 제목과 본문은 스펙 꼴 그대로다.
 
-### 알림 기록 `state/step-ready.json`(PR B)
+### 알림 기록 `step-ready.json`(PR B)
 
-```json
-{
-  "notices": {
-    "trait-memory": { "step": "4. [auto] PR4 …", "mark": "auto", "at": 1794000300000, "again": null }
-  }
-}
-```
+항목마다 마지막으로 알린 단계를 적는다. 칸은 [데이터 스키마](../../../data-schema.md)가 가리키는 코드가 정의한다.
 
-- `notices[<항목>]`: 그 항목에 마지막으로 알린 단계 글(꼬리표를 뗀 글), 표시, 시각이다. `again` 은 사용 한도 뒤 다시 알릴 때 쓴 한도 알림 시각이고 처음에는 `null` 이다.
 - 틱 자식이 옆 파일에 쓴 뒤 이름을 바꾼다. 쓰는 쪽은 이 단계 하나다.
-- 2026-11-26 에 기록 자리를 `<머신 폴더>/step-ready.json` 의 보드별 기록(`boards[<보드 실경로>].notices`)으로 옮겼다. 여러 저장소의 루프가 `finish.board` 로 같은 보드를 보면 저장소마다 기록이 따로라 같은 단계 알림이 루프 수만큼 갔다. 위 `notices` 모양은 그대로이고, 보드의 기록이 없으면 저장소의 옛 파일을 이어받는다. 지금 형식은 [`docs/data-schema.md`](../../../data-schema.md) 가 갖는다.
+- 2026-11-26 에 기록 자리를 `<머신 폴더>/step-ready.json` 의 보드별 기록(`boards[<보드 실경로>].notices`)으로 옮겼다. 여러 저장소의 루프가 `finish.board` 로 같은 보드를 보면 저장소마다 기록이 따로라 같은 단계 알림이 루프 수만큼 갔다. 보드의 기록이 없으면 저장소의 옛 파일을 이어받는다.
 - `movement.json` 에 넣지 않는다. 움직임 확인이 그 파일을 통째로 다시 써서 모르는 칸이 지워진다. 움직임 확인은 `pipeline.idle_min` 이 0 이면 돌지 않는데, 이 알림은 그 값과 무관하게 돌아야 한다.
 
 ### 사용 한도 알림 시각 `<머신 폴더>/worker-limited.json`(PR B)
 
-- `at`는 루프가 마지막으로 `WORKER-LIMITED`를 보낸 시각이다. 선택 필드 `checks`는 Run·제공자별 한도 확인 기록이며, 저장 형식은 [데이터 스키마](../../../data-schema.md)의 `worker-limited.json` 행이 소유한다.
+- 칸은 [데이터 스키마](../../../data-schema.md)가 가리키는 코드가 정의한다.
 - 저장소 폴더가 아니라 머신 폴더(`lib/machine.ts` 의 `machineDir`)에 둔다. 사용 한도는 계정에 걸려 저장소를 가리지 않는다. 한 저장소의 worker 가 한도에 걸리면 다른 저장소의 `auto-check` 도 30분 동안 거절한다.
 - 쓰는 쪽: `stalls.ts`가 한도 알림 전송 성공 뒤 제공자별 `checks`와 `at`를 쓴다. 제공자를 모르는 옛 worker는 확인 기록을 만들지 않으며, 다음 단계가 `limitedNotified`의 새 전이를 보고 `at`만 저장한다.
 - 여러 저장소의 루프가 파일 잠금 안에서 최신 기록을 읽고 옆 파일을 rename해 함께 쓴다. `at`는 되돌리지 않는다. 한도 확인은 한 시간마다 보내되 전송 예약은 3분, 한도 기록은 24시간 뒤 만료된다. `orch worker limit-clear`로 해당 Run·제공자의 알림을 끝낼 수 있다. 같은 제공자의 새 한도는 발생 시각부터 주기를 다시 시작한다.

@@ -1,6 +1,6 @@
 # 모델 실측과 성과 배정 기술 설계
 
-[기능 스펙](spec.md)의 설계다. 기록과 상태 파일의 형식은 [저장 모델](../../../data-schema.md#작업-최초-배정과-종료-pr-관측)과 각 파일의 머리 주석이 원본이다.
+[기능 스펙](spec.md)의 설계다. 기록과 상태 파일의 형식은 [저장 모델](../../../data-schema.md#작업-최초-배정과-종료-pr-관측)이 가리키는 코드가 정의한다.
 
 ## 요구사항 연결
 
@@ -34,13 +34,11 @@
 
 ### 기록 항목
 
-칸의 목록은 `routing-log.ts` 의 `RoutingRecord` 가 갖는다. 이름만으로 알 수 없는 기준은 아래와 같다.
+칸과 세는 기준은 [`routing-log.schema.ts`](../../../../skills/orch/scripts/lib/usage/routing-log.schema.ts) 의 `RoutingRecord` 가 정의한다.
 
 - worker 를 띄운 이력이 있는 PR 만 쓴다. 닫힌 PR 이 다시 열려 머지되면 그 줄을 바꾼다.
-- `minutes_to_ready` 는 첫 dispatch 부터 첫 `준비됨` 까지다. `fix_commits_after_review` 는 첫 자동 리뷰 뒤의 커밋 수다.
-- `coordinator_messages` 에는 여러 worker 에 같이 보낸 공지를 넣지 않는다.
 - 본문을 남기지 않는 원칙의 예외는 지시서의 `worker.reason` 하나다. 줄 형식의 옛 지시서는 이유를 읽지 않는다.
-- `size` 는 PR 의 실제 변경량이고 `input_size` 는 맡기기 전 크기다. 순위에는 `input_size` 만 쓴다.
+- 순위에는 PR 의 실제 변경량이 아니라 맡기기 전 크기만 쓴다.
 
 ### 토큰 판독기
 

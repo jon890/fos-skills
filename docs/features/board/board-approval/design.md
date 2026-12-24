@@ -74,49 +74,13 @@ orch board approval add/list/cancel/check → board/board-approval.ts → lib/ap
 
 ### 저장 꼴
 
-위치는 `<orch 루트>/state/approvals.json` 이다. 저장소마다 하나이고, 그 저장소의 모든 Run 이 함께 쓴다(스펙 DECISION23). `finish.board` 가 `<루트>/.orch/board.json` 꼴의 다른 루트 보드를 가리키는 저장소는 그 루트의 `state/approvals.json` 을 쓴다. 보드창이 보드가 있는 루트의 승인 파일을 읽으므로, 카드가 같은 루트에 있어야 창에 보이고 `knowledge send` 가 같은 카드를 찾는다(`lib/board/board-file.ts` 의 `approvalRoot`). 설정이 없거나 보드 위치가 그 꼴이 아니면 저장소 자신의 루트를 쓴다. 같은 보드를 가리키는 저장소 둘이 같은 날 지식 묶음을 만들면 카드 ID(`knowledge-<날짜>`)가 승인 파일 안에서 겹치므로 승인 파일이 저장소 자신의 루트가 아닌 곳에 있는 저장소의 지식 카드 id 는 `knowledge-<저장소 구분 8자>-<묶음 키>` 다(`lib/records/knowledge-card.ts`). 묶음 키, 전송 ID, 미리보기 폴더, 진행 표시의 날짜 키는 그대로다. `docs/data-schema.md` 「orch 루트에 더하는 파일」 에 행을 더한다.
+승인 파일은 저장소마다 하나이고, 그 저장소의 모든 Run 이 함께 쓴다(스펙 DECISION23). `finish.board` 가 `<루트>/.orch/board.json` 꼴의 다른 루트 보드를 가리키는 저장소는 그 루트의 승인 파일을 쓴다. 보드창이 보드가 있는 루트의 승인 파일을 읽으므로, 카드가 같은 루트에 있어야 창에 보이고 `knowledge send` 가 같은 카드를 찾는다(`lib/board/board-file.ts` 의 `approvalRoot`). 설정이 없거나 보드 위치가 그 꼴이 아니면 저장소 자신의 루트를 쓴다. 같은 보드를 가리키는 저장소 둘이 같은 날 지식 묶음을 만들면 카드 ID(`knowledge-<날짜>`)가 승인 파일 안에서 겹치므로 승인 파일이 저장소 자신의 루트가 아닌 곳에 있는 저장소의 지식 카드 id 는 `knowledge-<저장소 구분 8자>-<묶음 키>` 다(`lib/records/knowledge-card.ts`). 묶음 키, 전송 ID, 미리보기 폴더, 진행 표시의 날짜 키는 그대로다. 파일의 위치와 칸은 [`approvals.schema.ts`](../../../../skills/orch/scripts/core/approvals.schema.ts) 가 정의한다.
 
 거절 버튼을 쓰기 전에 같은 승인 파일을 읽는 보드 창, 코디네이터와 루프를 함께 갱신한다. 이전 번들은 새 `declined` 상태를 읽지 못한다.
 
-```json
-{
-  "seq": 12,
-  "entries": [
-    {
-      "id": "post-361-done",
-      "version": 12,
-      "kind": "post",
-      "title": "361 마무리 댓글 등록",
-      "state": "open",
-      "run": "run_67445446b89f",
-      "terminal": "term_b02d94c2-...",
-      "preview": { "path": "/abs/.omc/previews/361-done.html", "sha256": "…" },
-      "item": null, "step": null, "then": "두레이 361 에 댓글 등록",
-      "real": null, "command": null,
-      "links": ["https://github.com/owner/repo/pull/12"],
-      "createdAt": "2026-11-10T03:00:00.000Z",
-      "closedAt": null,
-      "press": null,
-      "note": null,
-      "reason": null
-    }
-  ]
-}
-```
-
-| 칸 | 뜻 |
-| --- | --- |
-| `preview` | `{ path, sha256 }`. `.md` 를 받으면 `path`, `sha256` 은 그것으로 만든 HTML 이고 `source` `{ path, sha256 }` 에 원문을 둔다. 같은 내용인지는 원문 해시로 가르고, `check` 는 둘 다 다시 잰다. HTML 을 만들지 못하면 원문을 그대로 연결하고 이유를 stderr 에 낸다(`lib/board/approval-preview.ts`). `command` 는 null 이고 경로는 `add` 때 절대경로로 바꿔 둔다 |
-| `seq` | 마지막으로 매긴 버전. `add` 마다 1 늘린다. 기록을 7일 뒤 지워도 줄지 않으므로 같은 id 로 다시 올려도 버전이 겹치지 않는다 |
-| `state` | `open`(열림), `approved`(승인, 아직 안 씀), `used`(사용함), `revise`(고쳐 달라), `declined`(보내지 않음), `cancelled`(취소), `replaced`(바뀜) |
-| `real` | `real` 종류만 `{ target, change, rollback }` |
-| `command` | `command` 종류만 채운다. 한글로 시작하거나 명령 꼴이 아닌 한글 문장이면 `add` 가 사용법 오류로 거절하고 `--kind step` 을 안내한다. 다른 머신의 명령일 수 있어 PATH 는 보지 않는다 |
-| `links` | 게시 대상 주소 목록. `add --link` 를 여러 번 받는다. https 주소만 받는다. 칸이 없는 옛 기록은 빈 목록으로 읽는다 |
-| `press` | 창이 쓴다. `{ action, terminal, origin, at, nonce }`. 동작은 `approve`, `revise`, `decline` 중 하나다. `terminal`은 스크립트의 `ORCA_TERMINAL_HANDLE`이고 `origin`은 누름 이벤트의 출처다. 누를 때 만든 `nonce`를 신호에도 싣는다 |
-| `closedAt` | 닫힌 시각. `approved`, `revise`, `declined`는 누른 시각이고 `used`는 `check` 통과 시각이다. 이력의 7일 보관 기준이다 |
-| `declineHandledAt` | 코디네이터가 거절을 마무리한 시각이다. 이 값이 없는 옛 기록과 미처리 기록도 읽는다 |
-| `note` | 수정 요청 글 또는 선택 입력한 거절 이유. 거절 이유가 비어 있으면 `null`이다 |
-| `reason` | `cancel --reason` 의 값 |
+- `.md` 미리보기는 HTML 로 만들어 카드에 연결한다. HTML 을 만들지 못하면 원문을 그대로 연결하고 이유를 stderr 에 낸다(`lib/board/approval-preview.ts`). 미리보기 경로는 `add` 때 절대경로로 바꿔 둔다.
+- `command` 종류의 명령이 한글로 시작하거나 명령 꼴이 아닌 한글 문장이면 `add` 가 사용법 오류로 거절하고 `--kind step` 을 안내한다. 다른 머신의 명령일 수 있어 PATH 는 보지 않는다.
+- `add --link` 는 여러 번 받는다.
 
 상태 바꾸기:
 
