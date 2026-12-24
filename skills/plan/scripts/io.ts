@@ -64,3 +64,17 @@ export function isExpected(error: unknown): error is Error {
   const code = (error as NodeJS.ErrnoException).code
   return typeof code === "string" && (code in ERRNO || code === "ERR_ENCODING_INVALID_ENCODED_DATA" || code.startsWith("E"))
 }
+
+const C_ESCAPES: Record<string, number> = { a: 7, b: 8, t: 9, n: 10, v: 11, f: 12, r: 13, '"': 34, "\\": 92 }
+
+// git 이 줄 단위 출력에서 따옴표로 감싼 경로를 원래 경로로 푼다(core.quotePath). 감싸지 않은 줄은 그대로다
+export function gitPath(line: string): string {
+  if (line.length < 2 || !line.startsWith('"') || !line.endsWith('"')) return line
+  const bytes: Buffer[] = []
+  for (const part of line.slice(1, -1).match(/\\[0-7]{3}|\\[abtnvfr"\\]|[^\\]+|\\/g) ?? []) {
+    if (/^\\[0-7]{3}$/.test(part)) bytes.push(Buffer.from([parseInt(part.slice(1), 8)]))
+    else if (part.length === 2 && part[0] === "\\") bytes.push(Buffer.from([C_ESCAPES[part[1]]]))
+    else bytes.push(Buffer.from(part, "utf8"))
+  }
+  return Buffer.concat(bytes).toString("utf8")
+}

@@ -5,9 +5,11 @@
 // verify_task.ts 와 run_doc_checks.ts 가 모듈로 불러 쓴다. 단독 실행 명령은 없다.
 
 import { escapeRegExp, PyRegExp, pyRepr } from "./pylike.ts"
+import { cellsOf } from "./kit/markdown-tables.ts"
 import { isExpected, readTextFile, ValueError } from "./io.ts"
 import { resolveTargets, searchOrder, subprojects } from "./overlay_paths.ts"
 import { pyInt, pyStrip } from "./kit/py.ts"
+import { bodyText } from "./visible_text.ts"
 
 // 경로가 속한 하위 프로젝트 목록이다. 단일 저장소이거나 정하지 못하면 [null] 이다(루트만 본다)
 export function targets(root: string, paths: string[]): (string | null)[] {
@@ -16,10 +18,11 @@ export function targets(root: string, paths: string[]): (string | null)[] {
   return found.length > 0 ? found : [null]
 }
 
-// `| <name> | <값> |` 행의 값 칸이다. 표가 어느 절에 있든 행 이름으로 찾는다
+// `| <name> | <값> |` 행의 값 칸이다. 표가 어느 절에 있든 행 이름으로 찾는다. 주석과 코드 블록 안의 행은 설정이 아니다.
+// 셋째 칸부터는 값이 아니고, 칸 안의 `\|` 는 `|` 로 읽는다
 export function cell(text: string, name: string): string | null {
-  const found = new PyRegExp(`(?<![^\\n])\\|\\s*${escapeRegExp(name)}\\s*\\|\\s*(.*?)\\s*\\|\\s*(?![^\\n])`).exec(text)
-  return found ? found[1] : null
+  const found = new PyRegExp(`(?<![^\\n])\\|\\s*${escapeRegExp(name)}\\s*\\|.*\\|\\s*(?![^\\n])`).exec(bodyText(text))
+  return found ? (cellsOf(found[0])[1] ?? "") : null
 }
 
 // [값 칸, 찾은 파일의 루트 기준 경로] 를 낸다. 없으면 [null, null] 이다.
