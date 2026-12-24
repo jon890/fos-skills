@@ -297,8 +297,8 @@ import type { Worker } from "../core/routing-candidates.ts"
 import { recordLimitCycles } from "../lib/usage/limit-cycles.ts"
 import { allocateRouting, type RoutingAllocation } from "../lib/usage/routing-allocation.ts"
 import { claimStartRefusal } from "../lib/launch/claim-start.ts"
-import { loopStatus, registeredRuns } from "../lib/coordinator/loop.ts"
-import { cloudEnabled, cloudVerdict, MAC_FIX } from "../lib/cloud/gate.ts"
+import { loopStatus, readLoop, registeredRuns } from "../lib/coordinator/loop.ts"
+import { cloudEnabled, cloudTarget, cloudVerdict, MAC_FIX } from "../lib/cloud/gate.ts"
 import { macWork } from "../lib/cloud/mac-work.ts"
 import { cloudRefusal, sessionRefusal } from "../lib/cloud/records.ts"
 import {
@@ -1591,7 +1591,7 @@ function registerLaunch(a: Args, repo: string, terminal: string | null): Registe
 
 // `cloud` 를 적은 지시서를 클라우드 세션에서 시작할 수 있는지. 표시가 없거나 저장소가 끄고 있으면 null 이라 지금처럼 맥에만 띄운다.
 // 맥의 워크트리나 다른 시작 브랜치가 있어야 하는 인자가 있으면 그 이유를 돌려준다
-function cloudWish(a: Args, repo: string, remote: boolean): { ok: true; model: string } | { ok: false; reason: string } | null {
+function cloudWish(a: Args, argv: string[], repo: string, remote: boolean): { ok: true; model: string } | { ok: false; reason: string } | null {
   const spec = readSpecFrontmatter(readFileSync(a.spec, "utf8"))
   if (spec.format !== "frontmatter" || !spec.meta.cloud || !cloudEnabled(repo)) return null
   const given = [
@@ -1603,6 +1603,9 @@ function cloudWish(a: Args, repo: string, remote: boolean): { ok: true; model: s
     [remote, "원격 선택"],
   ].filter(([on]) => on)
   if (given.length) return { ok: false, reason: `${given.map(([, name]) => name).join(", ")} 이(가) 있어 ${spec.meta.cloud === "only" ? "클라우드에 맡길 수 없다" : "맥에서만 띄운다"}` }
+  // ORCH_DIR 이 한 저장소를 가리키면 다른 저장소의 요청도 그 대기 목록에 들어간다. 그 목록을 처리하는 저장소는 루프 상태에 있다
+  const target = cloudTarget(readLoop(repo)?.repo || repo, { args: argv, cwd: process.cwd() })
+  if (!target.ok) return target
   // 맥에서 이미 도는 일이면 표시하지 않는다. 읽지 못했으면 표시를 두고, 시작 직전에 루프가 다시 본다
   const mac = spec.meta.branch ? macWork(repo, a.spec, spec.meta.branch, () => liveSpecPaths(a.run || null)) : null
   return mac && "found" in mac ? { ok: false, reason: mac.found } : { ok: true, model: spec.meta.worker.model }
@@ -1829,7 +1832,7 @@ async function executeMain(argv: string[], execute: typeof runAsync, admission: 
     : !process.env.ORCA_PAIRING_CODE && (!process.env.ORCA_ENVIRONMENT || process.env.ORCA_ENVIRONMENT === "local")
   // 원격 선택은 admitLaunch 를 거치지 않는다. 클라우드에 맡길 수 없는 only 요청은 이슈, 번호, 워크트리를 만들기 전에 여기서 모두 거절한다
   if (cloudOnlySpec(a.spec)) {
-    const wish = cloudWish(a, retryRepo, !local || remoteSelector !== null)
+    const wish = cloudWish(a, argv, retryRepo, !local || remoteSelector !== null)
     if (wish && !wish.ok) {
       err(`거부: 클라우드에서만 시작하는 지시서(cloud: only)인데 ${wish.reason}. 인자를 빼거나 맥의 작업을 끝낸 뒤 다시 띄운다. ${MAC_FIX}`)
       return 1
@@ -1967,7 +1970,7 @@ async function executeMain(argv: string[], execute: typeof runAsync, admission: 
   const holdLimit = (decided: Decided): boolean => {
     if (!decided.reject?.limited || !local || remoteSelector) return false
     if (cloudTakes === null) {
-      const wish = cloudWish(a, retryRepo, false)
+      const wish = cloudWish(a, argv, retryRepo, false)
       cloudTakes = wish?.ok === true && cloudTurn() && (!!cloudOnlySpec(a.spec) || cloudBlock(retryRepo, wish.model) === null)
     }
     if (cloudTakes) heldLimit = decided
@@ -2023,7 +2026,7 @@ async function executeMain(argv: string[], execute: typeof runAsync, admission: 
   if (gate.deferFinish) {
     const registered = registerLaunch(a, retryRepo, reusedTerminal)
     if (!registered) return 1
-    const wish = cloudWish(a, retryRepo, remoteSelector !== null)
+    const wish = cloudWish(a, argv, retryRepo, remoteSelector !== null)
     const queued = await deferLaunch(retryRepo, { ...launchWaitRequest(a, argv, retryRepo, reusedTerminal, queueRun, registered), ...(wish?.ok ? { cloudPending: true as const } : {}) })
     out(`LAUNCH-QUEUED ${queued.id} ${queued.reason}`)
     return 0
@@ -2142,7 +2145,7 @@ async function executeMain(argv: string[], execute: typeof runAsync, admission: 
   let replayed = false
   // 이 띄우기로 직접 맡긴 지시서의 대기 항목. 시작을 확인한 뒤 뺀다
   let handed: string[] = []
-  const wish = cloudWish(a, retryRepo, remoteSelector !== null)
+  const wish = cloudWish(a, argv, retryRepo, remoteSelector !== null)
   if (wish && !wish.ok) err(`경고: 지시서에 cloud 표시가 있지만 클라우드에서 시작하지 않는다. ${wish.reason}`)
   if (local) {
     const tryCloud = wish?.ok === true && cloudTurn()

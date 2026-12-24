@@ -177,6 +177,24 @@ describe("적기", () => {
     assert.deepEqual(files(), [])
   })
 
+  test("주제나 메모에 유니코드 줄 구분 문자가 들면 사용법 오류로 거절해 읽지 못하는 후보를 만들지 않는다", async () => {
+    const id = idOf((await add("team", "배포 절차", "운영 담당에게 요청한다", "--source", "담당 답")).stdout)
+    for (const mark of ["\u2028", "\u2029"]) {
+      assert.equal((await add("team", `배포${mark}순서`, "운영 담당에게 요청한다")).code, 2)
+      assert.equal((await run(["set", "--id", id, "--status", "뺌", "--note", `이미${mark}있다`])).code, 2)
+    }
+    assert.deepEqual(files(), [`${id}.md`])
+    assert.match((await run(["list"])).stdout, /\t후보\t배포 절차$/m)
+  })
+
+  test("출처에 없음이라고 적으면 출처가 빈 것과 같이 보류로 저장한다", async () => {
+    const r = await add("team", "배포 절차", "운영 담당에게 요청한다", "--source", "없음")
+    assert.equal(r.code, 0, r.stderr)
+    assert.match(r.stdout, /^KNOWLEDGE-ADDED \S+ 보류/m)
+    const merged = await add("team", "배포 절차", "요청은 하루 전에 한다", "--source", " 없음 ")
+    assert.match(merged.stdout, /^KNOWLEDGE-MERGED \S+ 보류/m)
+  })
+
   test("비밀값이나 이메일이 든 칸은 저장하지 않고 칸과 꼴만 알린다", async () => {
     const token = `ghp_${"Z".repeat(36)}`
     const r = await add("team", "주제", `배포 토큰은 ${token} 이다`)
@@ -589,6 +607,13 @@ describe("공개 지식 검색과 원고 확인", () => {
     remote(git, { [docPath("codex-리뷰-설정")]: doc.replace("마지막 확인: 2026-12-16", "마지막 확인: 모름") })
     const r = await run(["search", "--topic", "Codex 리뷰 설정"], repo, publicRunner(git))
     assert.match(r.stdout, /^KNOWLEDGE-PUBLIC-HIT docs\/knowledge\/public\/codex-리뷰-설정\.md 확인 날짜 모름 /)
+  })
+
+  test("public 의 제외 이유와 확인 근거에 유니코드 줄 구분 문자가 들면 사용법 오류로 거절한다", async () => {
+    for (const mark of ["\u2028", "\u2029"]) {
+      assert.equal((await run(["public", "--bundle", "b", "--exclude", "id", "--reason", `이미${mark}있다`])).code, 2)
+      assert.equal((await run(["public", "--bundle", "b", "--version", "1", "--confirm", `공식${mark}문서`])).code, 2)
+    }
   })
 
   test("public 은 확인한 원고 버전 없이 확인을 받지 않고, 없는 묶음이면 1 로 거절한다", async () => {

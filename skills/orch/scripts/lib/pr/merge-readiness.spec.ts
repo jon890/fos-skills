@@ -433,7 +433,7 @@ test("통과한 PR 은 base 와 HEAD 를 받아 로컬 git 으로만 판정하�
   const repo = setup(t)
   putRecord(join(repo, ".orch"), "feat/x", [request(7), assign(7), pass(7, HEAD)])
   const memory = github()
-  const git = gitOnly([{ args: ["--git-common-dir"], code: 1 }, { args: ["--all"], stdout: "base\n" }, { code: 0 }])
+  const git = gitOnly([{ args: ["--git-common-dir"], code: 1 }, { args: ["--all"], stdout: "base\n" }, { args: ["merge-tree"], stdout: `${"e".repeat(40)}\n` }, { code: 0 }])
   const got = await verificationOf(repo, memory, git)
   assert.deepEqual([got.reasons, portCalls(memory)], [[], []])
   assert.ok(judging(git).some((line) => line.includes("fetch")))

@@ -149,7 +149,7 @@ describe("원격 브랜치 삭제 앞의 조회가 한도에 걸린다", () => {
         [true, MERGE],
       ],
     )
-    assert.deepEqual(c.pushes(), ["git push -q origin --delete next"])
+    assert.deepEqual(c.pushes(), [`git push -q --force-with-lease=refs/heads/next:${HEAD} origin --delete next`])
   })
 })
 
@@ -246,6 +246,6 @@ describe("한도에 걸리지 않은 머지", () => {
     assert.doesNotMatch(r.stdout, /^경고: |gh pr /m)
     assert.equal(c.calls().filter((line) => line.startsWith("pulls.list ")).length, 1)
     assert.equal(c.calls().filter((line) => line.startsWith("pulls.view 1 mergeCommit ")).length, 1)
-    assert.deepEqual(c.pushes(), ["git push -q origin --delete feat"])
+    assert.deepEqual(c.pushes(), [LEASED])
   })
 })

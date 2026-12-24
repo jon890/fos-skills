@@ -1,14 +1,18 @@
 // 클라우드 작업의 목록, 끝내기, 준비 명령을 가짜 환경에서 본다. claude 와 실제 git, orca 를 부르지 않는다.
 import assert from "node:assert/strict"
-import { existsSync, mkdirSync, writeFileSync } from "node:fs"
+import { existsSync, mkdirSync, rmSync, writeFileSync } from "node:fs"
 import { basename, join } from "node:path"
-import { afterEach, beforeEach, test } from "node:test"
+import { afterEach, beforeEach, describe, test } from "node:test"
 import { main as orch } from "../../bin/orch.ts"
-import { cloudRow, cloudWorld, type CloudWorld } from "../../tests/helpers/cloud-world.ts"
+import { accountList, CLOUD_ACCOUNT } from "../../tests/fixtures/cloud-accounts.ts"
+import { cloudRow, cloudSpec, cloudWorld, PUBLIC_REPO, type CloudWorld } from "../../tests/helpers/cloud-world.ts"
 import { freshReference, throughEntry } from "../../tests/helpers/entry-start.ts"
 import { inProcess } from "../../tests/helpers/in-process.ts"
+import { both, env, gitCommand, gitRepo, launch, lines, spec, state, tmp, useLaunchWorld, withWorldGit } from "../../tests/helpers/launch-worker-world.ts"
+import { test as lockTest } from "../../tests/helpers/lock-test.ts"
 import { cloudRefusal, cloudRecords, editCloudRecords, type CloudRecord } from "../lib/cloud/records.ts"
 import { cloudClone } from "../lib/cloud/start.ts"
+import { launchWaits } from "../lib/launch/launch-queue.ts"
 import { main } from "./cloud.ts"
 
 const URL = "https://claude.ai/code/session_TEST"
@@ -123,4 +127,51 @@ test("기록이 깨졌으면 목록은 빈 목록 대신 오류를 낸다", () =
   put(cloudRow("a", world.repo))
   edit((rows) => void ((rows[0] as { state: string }).state = "이상한 값"))
   assert.throws(() => world.run(() => main(["list", "--repo", world.repo])), /형식이 틀렸다/)
+})
+
+// ---- 다른 저장소를 대상으로 준 띄우기 ----
+
+describe("ORCH_DIR 로 코디네이터 저장소(tmp)의 대기 목록을 쓰는 띄우기", () => {
+  useLaunchWorld()
+  let other: string
+  beforeEach(() => {
+    other = join(tmp, "other")
+    gitRepo(other)
+    mkdirSync(join(tmp, ".orch/state"), { recursive: true })
+    writeFileSync(join(tmp, ".orch/config.json"), JSON.stringify({ cloud: { enabled: true } }))
+    writeFileSync(join(tmp, ".orch/state/loop.json"), JSON.stringify({ pid: process.pid, run: "run_a", repo: tmp, tick_sec: 300, alive_at: new Date().toISOString() }))
+    writeFileSync(env.ORCH_MACHINE_CONFIG!, JSON.stringify({ cloud: { account: CLOUD_ACCOUNT } }))
+    writeFileSync(join(tmp, "github.json"), JSON.stringify({ state: { repo: { api: PUBLIC_REPO } } }))
+    for (const repo of [tmp, other]) gitCommand(["-C", repo, "remote", "add", "origin", "https://github.com/octo/app.git"])
+    env.ORCH_DIR = join(tmp, ".orch")
+    env.GITHUB_MEMORY = join(tmp, "github.json")
+    state({ account_list: accountList(join(tmp, "account"), { now: Date.now(), weekly: 10 }) })
+  })
+  afterEach(() => rmSync(env.ORCH_MACHINE_CONFIG!, { force: true }))
+  const start = (repo: string, cloud: string) => {
+    cloudSpec(tmp, "spec", { lines: ["branch: feat/a", cloud] })
+    return launch(["--repo", repo, "--name", "a", "--"], false)
+  }
+  const waits = () => withWorldGit(() => launchWaits(tmp))
+  const macStarts = () => lines("orca orchestration worker-start").length
+
+  lockTest("같은 저장소면 클라우드에서 먼저 시작한다", async () => {
+    const done = await start(tmp, "cloud: true")
+    assert.match(done.stdout, /^LAUNCH-QUEUED \S+ 클라우드에서 먼저 시작한다/m, both(done))
+    assert.deepEqual([macStarts(), waits().map((row) => [row.spec, row.cloudFirst])], [0, [[spec, true]]])
+  })
+
+  lockTest("대상이 다른 저장소면 클라우드에서 먼저 시작한다고 알리지 않고 이유를 알린 뒤 맥에서 띄운다", async () => {
+    const done = await start(other, "cloud: true")
+    assert.match(done.stderr, /클라우드에서 시작하지 않는다\. 작업의 대상 저장소\(.*other\)가 .*달라 맥에서만 띄운다/, both(done))
+    assert.doesNotMatch(done.stdout, /클라우드에서 먼저 시작한다/)
+    assert.deepEqual([macStarts(), waits()], [1, []], both(done))
+  })
+
+  lockTest("클라우드에서만 시작하는 지시서의 대상이 다른 저장소면 아무것도 만들지 않고 거절한다", async () => {
+    const done = await start(other, "cloud: only")
+    assert.equal(done.code, 1, both(done))
+    assert.match(done.stderr, /거부: 클라우드에서만 시작하는 지시서\(cloud: only\)인데 작업의 대상 저장소.*`cloud` 줄을 지운다/)
+    assert.deepEqual([macStarts(), lines("make "), waits()], [0, [], []])
+  })
 })

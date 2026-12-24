@@ -26,8 +26,10 @@ import { LIMIT_WAITS, LimitStop, LimitWaits } from "./limit.ts"
 import type { GateReason, GhPr, Pr, StepContext } from "./model.ts"
 import { CheckStop, HeadChanged, NotReady, REJUDGE_LIMIT, Stop } from "./model.ts"
 import type { StepState } from "./model.ts"
+import { longLivedReason } from "../../cleanup/steps/prs.ts"
 import { ownsQueueLock } from "../../lib/queue/queue-lock.ts"
 import { blockUntilMoved, docsOnly, overlapFiles, overlapsDeferred, prFiles } from "./overlap.ts"
+import { dropPending, notePending, rebasePending } from "./pending.ts"
 import { eventContext, field, gatePr, githubBaseMerge, prEnv, prInput, turn } from "./pr.ts"
 import type { GatePr } from "./pr.ts"
 import { restBasedOn } from "./rest.ts"
@@ -51,6 +53,9 @@ export async function processPr(stepContext: StepContext, state: StepState, item
   const p = state.p
   log(`${n} MERGED`)
   state.merged.push([n, kind])
+  state.mergedBases.set(n, p.base)
+  state.sweepBases.add(p.base)
+  notePending(state, n, p.base, kind, "merged")
   recordDeclined(state, declined)
   recordReviewCapAck(state)
   recordLocalAck(state)
@@ -69,7 +74,25 @@ export async function processPr(stepContext: StepContext, state: StepState, item
   // 머지한 뒤의 한도 대기는 원격 브랜치 정리와 머지 커밋 조회를 합쳐 PR 마다 LIMIT_WAITS 번이다. 머지 요청을 보낸 뒤라 asked 다
   const post = { limits: new LimitWaits(stepContext, state, n, true), waited: 0 }
   const branch = !o.keepBranch && !p.cross ? await cleanBranch(stepContext, state, post) : { retargeted: [], deleted: false }
+  if (branch.deleted || branchGone(state)) moveBase(state, p.branch, p.base)
   await afterMerge(stepContext, state, branch, post)
+}
+
+// 앞에서 머지한 PR 의 base 였던 브랜치가 원격에 없는가. GitHub 가 머지하며 스스로 지우면 이 큐의 삭제는 실패로 보인다
+function branchGone(state: StepState): boolean {
+  const { branch, cross } = state.p
+  return !cross && state.sweepBases.has(branch) && git("ls-remote", "--exit-code", "--heads", "origin", `refs/heads/${branch}`).code === 2
+}
+
+// 없어진 브랜치를 base 로 머지한 PR 을 이 PR 의 base 로 옮긴다. 뒤처리가 살아 있는 base 에서 한 번만 돌고 그 PR 번호도 함께 넘어간다.
+// 쌓인 PR 은 아래부터 머지하므로 브랜치가 없어질 때마다 옮기면 마지막 base 까지 따라간다. 큐가 끝나도 이어지게 기록도 옮긴다
+function moveBase(state: StepState, branch: string, base: string): void {
+  state.sweepBases.delete(branch)
+  const prs = [...state.mergedBases].filter(([, from]) => from === branch).map(([pr]) => pr)
+  if (prs.length === 0) return
+  for (const pr of prs) state.mergedBases.set(pr, base)
+  rebasePending(state, prs, base)
+  log(`${state.p.n} 앞에서 ${branch} 에 머지한 PR ${prs.join(" ")} 의 뒤처리를 ${base} 로 옮긴다`)
 }
 
 // 머지한 PR 하나의 뒤 처리가 함께 쓰는 한도 대기. waited 는 지금까지 기다린 횟수다
@@ -268,8 +291,14 @@ async function judgeOnce(stepContext: StepContext, state: StepState, n: string, 
       continue
     }
     const events = await refuseMergeHold(stepContext, state)
+    // 마지막 대조와 여기 사이의 조회 동안에도 base 가 움직일 수 있어 머지 바로 앞에서 다시 본다
+    if (state.p.judgedBase && remoteBase(stepContext, state) !== state.p.judgedBase) {
+      if (judged >= REJUDGE_LIMIT) stop(`${n} 다시 판정을 ${REJUDGE_LIMIT}번 했는데도 base(${state.p.base}) 가 계속 움직인다`)
+      log(`${n} 머지 직전에 base(${state.p.base}) 가 움직였다. 새로 들어온 변경으로 다시 판정한다`)
+      continue
+    }
     turn(stepContext, state, TURN_PHASES.merge)
-    const output = mergeLocked(state, events)
+    const output = mergeLocked(state, events, kind)
     if (output) {
       const merged: Merged = { pr: state.p, kind, declined }
       resume.asked = merged
@@ -282,7 +311,11 @@ async function judgeOnce(stepContext: StepContext, state: StepState, n: string, 
   }
 }
 
+// 머지 결과를 읽지 못하는 동안 경과 시간과 멈추는 명령을 알리는 간격(분). 인증 만료처럼 저절로 풀리지 않는 실패를 사람이 알아채게 한다
+const UNREAD_NOTE_MIN = 5
+
 // 머지 요청을 보낸 뒤 MERGED 인지 확인한다. 한도로 읽지 못하면 앞지르기 시도라도 그 자리에서 기다려 상태를 먼저 본다.
+// 빈 응답은 머지되지 않은 것이 아니라 확인하지 못한 것이다. 상태를 읽을 때까지 이어 묻는다. 오래 걸리면 상주 루프가 QUEUE-STUCK 으로 알린다.
 // 요청 자체가 한도로 거절됐고 PR 이 열려 있으면 AskAgain 이다. 거절된 요청이 실제로는 머지됐을 수 있어 확인 없이 다시 요청하지 않는다
 async function confirmMerged(stepContext: StepContext, state: StepState, output: MergeOutput): Promise<void> {
   const n = state.p.n
@@ -293,23 +326,51 @@ async function confirmMerged(stepContext: StepContext, state: StepState, output:
       .pop() ?? ""
   // 짧은 출력은 gh 의 줄을 따로 내지 않는다. 머지하지 못하면 아래 STOP 의 이유로 붙인다(설계 DECISION21)
   if (last && !short()) out(last)
-  const limits = new LimitWaits(stepContext, state, n, true)
+  let limits = new LimitWaits(stepContext, state, n, true)
   let limited = output.limited
+  let unread = 0
+  let waited = 0
+  let noted = 0
+  const since = performance.now()
   for (;;) {
-    if (limited) await limits.wait(limited, "머지 결과를 확인")
-    let seen = ""
     try {
-      for (let i = 0; i < 3; i++) {
+      if (limited) await limits.wait(limited, "머지 결과를 확인")
+    } catch (error) {
+      // 받아들여진 요청이면 한도도 확인하지 못한 것이다. 여기서 빼면 머지된 PR 의 뒤처리가 빠진다. 거절된 요청은 지금처럼 뺀다
+      if (!(error instanceof LimitStop) || !output.ok) throw error
+      out(`경고: ${n} 머지를 요청했지만 GitHub API 한도가 풀리지 않아 머지됐는지 확인하지 못했다. 확인할 때까지 기다린다. 그만 기다리려면 \`orch queue stop\` 을 쓴다`)
+      limits = new LimitWaits(stepContext, state, n, true)
+      continue
+    }
+    try {
+      for (let open = 0; open < 3;) {
         await nap(stepContext, 5)
-        seen = await field(stepContext, state, n, "state", ".state")
+        waited += 5
+        const seen = await field(stepContext, state, n, "state", ".state")
         if (seen === "MERGED") return
+        if (seen) {
+          open += 1
+          continue
+        }
+        refuseWhenStopping(n)
+        unread += 1
+        if (unread === 1) out(`경고: ${n} 머지를 요청했지만 PR 상태를 읽지 못했다. 머지됐는지 읽을 때까지 다시 확인한다`)
+        const minutes = Math.floor((stepContext.sleepScale === 1 ? (performance.now() - since) / 1000 : waited) / 60)
+        if (minutes >= noted + UNREAD_NOTE_MIN) {
+          noted = minutes
+          out(`경고: ${n} 머지를 요청하고 ${minutes}분째 PR 상태를 읽지 못했다. GitHub 인증과 연결을 확인한다. 그만 기다리려면 \`orch queue stop\` 을 쓴다`)
+        }
+        if (unread % 3 === 0) {
+          await nap(stepContext, 60)
+          waited += 60
+        }
       }
     } catch (error) {
       if (!(error instanceof GhRateLimit)) throw error
       limited = error
       continue
     }
-    if (output.limited && !seen) stop(`${n} GitHub API 한도로 거절된 머지 요청의 결과를 확인하지 못했다`)
+    dropPending(state, [n])
     // 호출은 성공했는데 머지되지 않았다. done 으로 두면 다음 등록이 이미 머지된 PR 로 보고 거절한다
     if (output.ok || output.limited) recordMergeFailed(state)
     if (output.limited) throw new AskAgain()
@@ -346,7 +407,7 @@ const mergeEvent = (state: StepState, step: "attempt" | "done" | "failed"): Veri
 // 검증 기록을 잠근 채 머지한다. 판정에 쓴 사건(events)이 바뀌었으면 머지하지 않고 null 이다.
 // 잠금을 기다린 등록은 여기서 적은 merge 사건을 보고 이미 머지된 PR 인지 안다(lib/verification/store.ts 의 registerVerification).
 // attempt 를 적지 못하면 머지하지 않는다. 머지를 부른 뒤의 기록 실패는 경고만 낸다. 그때 보류로 끝내면 머지된 PR 의 정리가 빠진다
-function mergeLocked(state: StepState, events: VerificationEvent[] | null): MergeOutput | null {
+function mergeLocked(state: StepState, events: VerificationEvent[] | null, kind: Merged["kind"]): MergeOutput | null {
   const { n, ph, branch } = state.p
   let called = false
   try {
@@ -354,6 +415,8 @@ function mergeLocked(state: StepState, events: VerificationEvent[] | null): Merg
       if (!sameEvents(record.events, events)) return null
       record.append(mergeEvent(state, "attempt"))
       called = true
+      // 머지 호출 중에 큐가 끝나도 다음 큐가 머지됐는지 보고 after-queue 를 이어 한다
+      notePending(state, n, state.p.base, kind, "asked")
       let merge: ReturnType<ReturnType<typeof github>["pulls"]["merge"]>
       try {
         merge = github().pulls.merge(n, { method: state.o.method, matchHead: ph })
@@ -456,6 +519,7 @@ async function followBaseMerge(stepContext: StepContext, state: StepState, error
 }
 
 async function readyOnce(stepContext: StepContext, state: StepState, prCommand: string | null): Promise<string[]> {
+  let moved = 0
   const o = state.o
   const p = state.p
   const n = p.n
@@ -551,6 +615,8 @@ async function readyOnce(stepContext: StepContext, state: StepState, prCommand: 
       if (p.ph !== rh) stop(`${n} head 불일치 pr=${p.ph.slice(0, 8)} remote=${rh.slice(0, 8)}`)
     }
     if (!p.judgedBase || remoteBase(stepContext, state) === p.judgedBase) return latest.notes.filter((note) => note.startsWith("BOT-FINDING-DECLINED "))
+    moved += 1
+    if (moved > REJUDGE_LIMIT) stop(`${n} 다시 판정을 ${REJUDGE_LIMIT}번 했는데도 base(${p.base}) 가 계속 움직인다`)
     log(`${n} 판정한 뒤 base(${p.base}) 가 움직였다. 새로 들어온 변경으로 다시 판정한다`)
   }
 }
@@ -646,17 +712,16 @@ export function ownPr(stepContext: StepContext, state: StepState, pr: GhPr): boo
 
 // 머지한 PR 의 원격 브랜치를 지운다. 그 브랜치를 base 로 둔 열린 PR 이 모두 내 PR 이면 먼저 머지한 PR 의 base 로 옮긴다.
 // 지우면 그 브랜치를 base 로 둔 열린 PR 이 닫히므로, 다른 사람의 PR 이 있거나 조회나 옮기기가 실패하면 남긴다.
-// retargeted 에는 base 를 옮긴 PR 을 더한다. 한도를 기다린 뒤(waited)에는 그 사이 올라온 커밋을 지우지 않게 머지한 HEAD 그대로일 때만 지운다
+// 정리 명령이 지키는 브랜치(cleanup/steps/prs.ts 의 longLivedReason)는 남긴다. retargeted 에는 base 를 옮긴 PR 을 더한다.
+// 머지한 뒤 올라온 커밋을 지우지 않게 머지한 HEAD 그대로일 때만 지운다. waited 는 한도를 기다린 뒤인지다
 export function deleteBranch(stepContext: StepContext, state: StepState, retargeted: number[] = [], waited = false): { retargeted: number[]; deleted: boolean } {
   const p = state.p
   const kept = (why: string) => {
     log(`${p.n} ${why} ${p.branch}`)
     return { retargeted, deleted: false }
   }
-  if (p.branch.startsWith("release/")) {
-    log(`${p.n} release 브랜치는 남긴다 ${p.branch}`)
-    return { retargeted, deleted: false }
-  }
+  const longLived = longLivedReason(state.repoDir, p.branch, p.base)
+  if (longLived) return kept(`${longLived}라 남긴다`)
   const based = basedOn(stepContext, state)
   if (based === null) return kept("열린 PR 조회에 실패해 남긴다")
   if (based.length > 0) {
@@ -677,9 +742,10 @@ export function deleteBranch(stepContext: StepContext, state: StepState, retarge
     if (left === null || left.length > 0) return kept("다른 열린 PR 의 base 이거나 조회 실패라 남긴다")
   }
   if (stopping()) return kept(`${stopping()} 를 받아 끝내는 중이라 남긴다`)
-  const deleted = git("push", "-q", ...(waited ? [lease(p)] : []), "origin", "--delete", p.branch).code === 0
+  const deleted = git("push", "-q", lease(p), "origin", "--delete", p.branch).code === 0
   if (deleted) log(`${p.n} 원격 브랜치 삭제 ${p.branch}`)
   else if (waited) out(`경고: ${p.n} 원격 브랜치 ${p.branch} 를 지우지 못했다. 기다리는 동안 새 커밋이 올라왔거나 이미 지워졌을 수 있다`)
+  else log(`${p.n} 원격 브랜치 ${p.branch} 를 지우지 못했다. 머지한 뒤 새 커밋이 올라왔거나 이미 지워졌을 수 있다`)
   git("fetch", "-q", "--prune", "origin")
   return { retargeted, deleted }
 }

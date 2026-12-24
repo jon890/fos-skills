@@ -1,5 +1,5 @@
 import assert from "node:assert/strict"
-import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs"
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { dirname, basename, join } from "node:path"
 import { afterEach, beforeEach } from "node:test"
@@ -114,7 +114,7 @@ test("열려도 상한이면 맨 앞을 보존하고 실패 결과의 알림만 
     }),
     /메일 실패/,
   )
-  assert.equal(launchWaits(repo)[0].outcome?.text, "시작 실패")
+  assert.match(launchWaits(repo)[0].outcome?.text ?? "", /^시작 실패\n\n전체 출력: \S+$/)
   await retryLaunchWaits(repo, "run_a", { replay, notify: () => ({ ok: true, id: "sent" }) })
   assert.equal(attempts, 2)
   assert.deepEqual(launchWaits(repo), [])
@@ -323,7 +323,24 @@ test("다시 시도를 다 쓰면 횟수와 마지막 이유를 한 번만 알�
   assert.equal(failed.length, 1)
   assert.match(failed[0], /잠깐의 문제로 5번 다시 시도했지만 시작하지 못했다\. 마지막 이유: .*Could not resolve host/)
   assert.doesNotMatch(failed[0], /LAUNCH-RETRY/)
+  const saved = readFileSync(/전체 출력: (\S+)/.exec(failed[0])![1], "utf8")
+  assert.match(saved, /거부: origin 을 받지 못했다/)
+  assert.doesNotMatch(saved, /LAUNCH-RETRY/)
   assert.deepEqual(launchWaits(repo), [])
+})
+
+test("다시 시도의 이유에 든 비밀값은 대기 기록과 마지막 알림에서 가린다", async () => {
+  await admitLaunch(repo, request("first"))
+  process.env.ORCH_CAPACITY_FORCE = "open"
+  const secret = `ghp_${"a1B2".repeat(9)}`
+  const world = retryWorld({ first: () => refused({ ...LOST, reason: `Could not resolve host: ${secret}` }) })
+  await world.tick()
+  assert.equal(launchWaits(repo)[0].retry?.reason, "(비밀값이 감지되어 이 줄을 가렸다)")
+  assert.ok(!JSON.stringify(launchWaits(repo)).includes(secret))
+  await editLaunchWaits(repo, (rows) => Object.assign(rows[0].retry!, { count: 5, at: world.now }))
+  await world.tick()
+  assert.match(world.notices[0], /^LAUNCH-WAIT-FAILED [^\n]*\n잠깐의 문제로 5번 .*마지막 이유: \(비밀값이 감지되어/)
+  assert.ok(!world.notices[0].includes(secret))
 })
 
 test("worker 를 시작하는 호출까지 간 실행은 잠깐의 문제라는 줄이 있어도 다시 시도하지 않는다", async () => {
@@ -733,6 +750,120 @@ test("대기 중 띄우기 실패 알림은 경고 줄 뒤에 묻힌 거부 이�
   // 거부 이유 줄이 없으면 예전처럼 출력 끝을 보이고, 출력이 없으면 종료 코드를 보인다
   assert.equal(failureText({ code: 1, stdout: "a", stderr: "b", timedOut: false }), "a\nb")
   assert.equal(failureText({ code: 7, stdout: "", stderr: "", timedOut: false }), "종료 코드 7")
+})
+
+const manyWarnings = Array.from({ length: 200 }, (_, at) => `경고: 지시서 ${at}번 줄의 담당 경로가 없다`).join("\n")
+
+test("거부 줄이 없는 실패 알림은 오류 줄을 맨 앞에 둔다", () => {
+  const first = (line: string) => failureText({ code: 1, stdout: `띄우기를 시작한다\n${line}\n${manyWarnings}`, stderr: "", timedOut: false })
+  for (const line of [
+    "error: runtime_unavailable",
+    "TypeError: x is not a function",
+    '    "code": "selector_not_found",',
+    "code: consumer_fenced",
+    'START-FAIL {"ok":false,"error":{"code":"fixture_stop"}}',
+    "RESUME-FAIL start-agent 시한 안에 claude 가 입력을 받을 화면이 되지 않았다(마지막 상태 draft)",
+  ]) {
+    const text = first(line)
+    assert.equal(text.split("\n")[0], line)
+    assert.ok(text.length <= 4000, String(text.length))
+    assert.ok(text.endsWith("경고: 지시서 199번 줄의 담당 경로가 없다"), text.slice(-80))
+  }
+  // 거부 줄이 있으면 지금처럼 거부 줄이 맨 앞이고, 오류라는 낱말만 있는 줄은 오류 줄이 아니다
+  assert.match(first("error: a\n거부: 이미 있다"), /^거부: 이미 있다\n\n/)
+  for (const line of ["오류 코드 code 를 확인한다", "errors 0", "START-FAILED"]) assert.notEqual(first(line).split("\n")[0], line)
+})
+
+test("실패 알림의 비밀값 꼴은 자르기 전에 가린다", () => {
+  const secret = `ghp_${"a1B2".repeat(8)}`
+  const text = failureText({ code: 1, stdout: `error: push 거절 ${secret}`, stderr: `끝 줄\n${secret}`, timedOut: false })
+  assert.ok(!text.includes("ghp_"), text)
+  assert.match(text, /끝 줄/)
+  // 값이 여러 줄에 걸친 꼴은 줄마다 가려도 남으므로 전체를 가린다
+  for (const stdout of [`비밀번호:\nhunter2-value`, "-----BEGIN RSA PRIVATE KEY-----\nhunter2-value\n-----END RSA PRIVATE KEY-----"]) {
+    assert.ok(!failureText({ code: 1, stdout, stderr: "", timedOut: false }).includes("hunter2"), stdout)
+  }
+})
+
+test("오류 줄이 길어도 출력 끝의 NEXT 와 이어 띄우기 명령이 알림에 남는다", () => {
+  const next = "NEXT orch worker launch --task task_a --run run_a -- --terminal term_new"
+  const text = failureText({ code: 1, stdout: `RESUME-FAIL link 실패했다: ${"x".repeat(6000)}\n${next}`, stderr: "", timedOut: false }, "전체 출력: /s/output.log")
+  assert.match(text, /^RESUME-FAIL link /)
+  assert.ok(text.includes(next), text.slice(-200))
+  assert.ok(text.endsWith("\n\n전체 출력: /s/output.log"))
+  assert.ok(text.length <= 4000, String(text.length))
+})
+
+test("이메일처럼 보이는 git@호스트 는 비밀값이 아니라 실패 원인이 남고, 다른 이메일이 든 줄은 줄째 가린다", () => {
+  const masked = (stdout: string) => failureText({ code: 1, stdout, stderr: "", timedOut: false })
+  for (const line of ["리뷰 PR head 를 받지 못했다(#12): git@github.com: Permission denied (publickey).", "error: ssh://git@github.com/o/r.git 를 읽지 못했다", "fatal: 'git@github.com:o/r.git'"]) {
+    assert.equal(masked(line), line)
+  }
+  for (const line of [
+    "curl -u person@example.com:hunter2token https://example.com",
+    "fatal: 'https://user:hunter(cd12@example.com/x.git'",
+    'START-FAIL {"email":"person@example.com","password":"hunter2"}',
+    "password: hunter2 git@github.com",
+    "fatal: https://user:hunter2git@example.com/x.git",
+  ]) {
+    assert.equal(masked(line), "(비밀값이 감지되어 이 줄을 가렸다)")
+  }
+})
+
+// 알림에 적은 경로의 파일
+const outputFile = (notice: string) => /^전체 출력: (\S+)$/m.exec(notice)?.[1] ?? ""
+
+test("실패한 띄우기의 전체 출력을 상태 폴더에 가려서 남기고 알림에 그 경로를 적는다", async () => {
+  await admitLaunch(repo, request("fail"))
+  process.env.ORCH_CAPACITY_FORCE = "open"
+  const secret = `ghp_${"a1B2".repeat(8)}`
+  const notices: string[] = []
+  await retryLaunchWaits(repo, "run_a", {
+    notify: (_run, kind, text) => {
+      notices.push(`${kind} ${text}`)
+      return { ok: true, id: "sent" }
+    },
+    replay: async () => ({ code: 1, stdout: `첫 줄\nerror: runtime_unavailable\n${secret}`, stderr: manyWarnings, timedOut: false }),
+  })
+  assert.equal(notices.length, 1)
+  assert.match(notices[0], /^LAUNCH-WAIT-FAILED .*\nerror: runtime_unavailable\n/)
+  assert.ok(!notices[0].includes("첫 줄"), "알림에는 출력의 끝만 든다")
+  const file = outputFile(notices[0])
+  assert.ok(file.startsWith(join(repo, ".orch")), file)
+  const saved = readFileSync(file, "utf8")
+  assert.ok(saved.startsWith("첫 줄\nerror: runtime_unavailable\n"), saved.slice(0, 80))
+  assert.ok(saved.trimEnd().endsWith("경고: 지시서 199번 줄의 담당 경로가 없다"))
+  assert.ok(!saved.includes("ghp_"))
+  assert.equal(statSync(file).mode & 0o777, 0o600)
+})
+
+test("전체 출력을 남기지 못해도 실패 알림은 보내고 남기지 못했다고 적는다", async () => {
+  await admitLaunch(repo, request("unsaved"))
+  process.env.ORCH_CAPACITY_FORCE = "open"
+  mkdirSync(join(repo, ".orch", "state"), { recursive: true })
+  writeFileSync(join(repo, ".orch", "state", "resume"), "폴더 자리를 막은 파일")
+  const notices: string[] = []
+  await retryLaunchWaits(repo, "run_a", {
+    notify: (_run, kind, text) => {
+      notices.push(`${kind} ${text}`)
+      return { ok: true, id: "sent" }
+    },
+    replay: async () => ({ code: 1, stdout: "error: runtime_unavailable", stderr: "", timedOut: false }),
+  })
+  assert.equal(notices.length, 1)
+  assert.match(notices[0], /^LAUNCH-WAIT-FAILED .*\nerror: runtime_unavailable\n/)
+  assert.match(notices[0], /전체 출력을 파일로 남기지 못했다/)
+})
+
+test("떴거나 출력이 없는 실행은 출력 파일을 남기지 않는다", async () => {
+  for (const stdout of ["LAUNCHED ctx_started /worktree", ""]) {
+    process.env.ORCH_CAPACITY_FORCE = "memory"
+    await admitLaunch(repo, request("none"))
+    process.env.ORCH_CAPACITY_FORCE = "open"
+    await retryLaunchWaits(repo, "run_a", { notify: () => ({ ok: true, id: "sent" }), replay: async () => ({ code: stdout ? 0 : 1, stdout, stderr: "", timedOut: false }) })
+  }
+  assert.deepEqual(launchWaits(repo), [])
+  assert.ok(!existsSync(join(repo, ".orch", "state", "resume")))
 })
 
 // 판정 줄 없이 끝난 실행: worker-start 직전 표지가 있으면 그 워크트리의 dispatch 를 worker 목록에서 찾는다

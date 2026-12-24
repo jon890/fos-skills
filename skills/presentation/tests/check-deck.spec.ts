@@ -1,7 +1,7 @@
 // presentation 의 check-deck 명령 경계 테스트. 덱 HTML 을 임시 폴더에 쓰고 stdout 줄, stderr, 종료 코드를 본다.
 // 명령은 스킬 폴더 자리로 저장소 루트와 korean-check, browser-driver 를 찾으므로 임시 root 의 스킬 폴더를 main 에 주고, 가짜 드라이버를 둔다.
 // 프로세스를 띄우지 않는다. main 을 직접 부르고 kit/io.ts 의 useIo 로 출력과 자식 실행을 바꿔 끼운다.
-// korean-check 검사기는 그 모듈의 main 을 같은 프로세스에서 부르고, `node --check` 는 vm 의 문법 검사로, 드라이버는 테스트가 정한 응답으로 대신한다.
+// korean-check 검사기는 그 모듈의 main 을 같은 프로세스에서 부르고, 드라이버는 테스트가 정한 응답으로 대신한다.
 // 내보내는 스킬의 테스트라 Node 내장 모듈만 쓴다.
 
 import assert from "node:assert/strict"
@@ -10,7 +10,6 @@ import { tmpdir } from "node:os"
 import { dirname, join } from "node:path"
 import { after, describe, test } from "node:test"
 import { pathToFileURL } from "node:url"
-import { Script } from "node:vm"
 import { DECK_BANNED, main } from "../scripts/check-deck.ts"
 import { useIo } from "../scripts/kit/io.ts"
 
@@ -45,17 +44,6 @@ ${SLIDE(1, true)}${SLIDE(2, false)}<script>var a = 1;</script>
 type Spawned = { status: number; stdout: string; stderr: string }
 // 드라이버 응답. argv 는 드라이버 이름 뒤의 인자다
 type Driver = (argv: string[]) => Spawned
-
-// `node --check <파일>` 대신. 문법 오류면 node 처럼 첫 줄에 `<파일>:<줄>` 을 낸다
-function syntaxCheck(file: string): Spawned {
-  try {
-    new Script(readFileSync(file, "utf8"), { filename: file })
-    return { status: 0, stdout: "", stderr: "" }
-  } catch (error) {
-    const line = /:(\d+)\n/.exec(String((error as Error).stack))?.[1] ?? "1"
-    return { status: 1, stdout: "", stderr: `${file}:${line}\n${(error as Error).message}\n` }
-  }
-}
 
 // korean-check 검사기를 같은 프로세스에서 부른다. 명령이 준 KOREAN_STYLE_RULES 를 그동안만 쓴다
 function styleRun(args: string[], env: NodeJS.ProcessEnv | undefined): Spawned {
@@ -98,7 +86,6 @@ function setup() {
     return path
   }
   const spawn = (command: string, args: string[], opts?: { env?: NodeJS.ProcessEnv }): Spawned => {
-    if (command === process.execPath && args[0] === "--check") return syntaxCheck(args[1])
     if (command === process.execPath && args[0]?.endsWith("korean-style-check.ts")) {
       checkers.push(args[0])
       return styleRun(args.slice(1), opts?.env)
@@ -200,6 +187,72 @@ describe("구조 검사", () => {
     const syntax = s.run([s.write(DECK.replace("var a = 1;", "var = ;"))])
     assert.equal(syntax.code, 1)
     assert.match(syntax.stdout, /^· 장 2개\n\n✗ JS 문법 오류: .*\.js:1\n$/)
+  })
+
+  test("브라우저가 읽지 못하는 최상위 return, await, import 는 문법 오류다", () => {
+    const s = setup()
+    for (const code of ["if (!window.x) return;", "await 1;", 'import a from "data:text/javascript,";']) {
+      const done = s.run([s.write(DECK.replace("var a = 1;", `var a = 1;\n${code}`))])
+      assert.deepEqual([done.code, done.stdout], [1, `· 장 2개\n${bad("JS 문법 오류: deck.js:2")}`], code)
+    }
+  })
+
+  test("닫히지 않은 section 과 template 은 뒤의 장을 삼키므로 여는 줄을 알린다", () => {
+    const s = setup()
+    const section = s.run([s.write(DECK.replace("<h1>안녕 1</h1></section>", "<h1>안녕 1</h1>"))])
+    assert.deepEqual([section.code, section.stdout], [1, `· 장 2개\n${bad("6줄: <section> 가 닫히지 않았다")}`])
+    const template = s.run([s.write(DECK.replace("노트 1</template>", "노트 1"))])
+    assert.deepEqual([template.code, template.stdout], [1, `· 장 2개\n${bad("7줄: <template> 가 닫히지 않았다")}`])
+    const inside = s.run([s.write(DECK.replace("<h1>안녕 2</h1></section>", "<h1>안녕 2</h1>").replace("노트 2</template>", "노트 2</section>"))])
+    assert.deepEqual([inside.code, inside.stdout], [1, `· 장 2개\n${bad("10줄: <template> 가 닫히지 않고 </section> 를 만났다")}`])
+    const stray = s.run([s.write(DECK.replace("노트 2</template>", "노트 2</template></section>"))])
+    assert.deepEqual([stray.code, stray.stdout], [1, `· 장 2개\n${bad("10줄: 여는 태그 없이 </section> 가 나온다")}`])
+  })
+
+  test("다른 요소의 속성 값, 글로 읽는 요소, 주석 안의 글자는 태그로 세지 않는다", () => {
+    const s = setup()
+    for (const markup of [
+      '<div title="<section>">x</div>',
+      '<p title="</section> 를 닫는다">x</p>',
+      "<p title='<template>'>x</p>",
+      "<p title=it's>x</p><p title=it's>y</p>",
+      "<title><section> 태그 소개</title>",
+      "<textarea><section></textarea>",
+      "<xmp></section></xmp>",
+      '<iframe srcdoc="<section>a"></iframe>',
+      "<!-- <section> --!>",
+      "<!--><p>x</p>",
+      "<svg><title/><path d='M0 0'/></svg>",
+      "<svg><text><![CDATA[<section>]]></text></svg>",
+      '<iframe src="data:,"/></iframe>',
+    ]) {
+      const done = s.run([s.write(DECK.replace("<h1>안녕 1</h1>", `${markup}<h1>안녕 1</h1>`))])
+      assert.deepEqual([done.code, done.stdout], [0, "· 장 2개\n통과\n"], markup)
+      // 그 뒤에 빠진 끝 태그는 계속 잡는다
+      const broken = s.run([s.write(DECK.replace("<h1>안녕 1</h1></section>", `${markup}<h1>안녕 1</h1>`))])
+      assert.equal(broken.stdout, `· 장 2개\n${bad("6줄: <section> 가 닫히지 않았다")}`, markup)
+    }
+  })
+
+  test("SVG 밖에서 자체 닫힘으로 쓴 iframe, title, textarea 는 뒤의 장을 삼키므로 알린다", () => {
+    const s = setup()
+    for (const [markup, tag] of [
+      ['<iframe src="data:,"/>', "iframe"],
+      ["<title/>", "title"],
+      ["<svg><title/></svg><textarea/>", "textarea"],
+    ]) {
+      const done = s.run([s.write(DECK.replace("<h1>안녕 1</h1>", `${markup}<h1>안녕 1</h1>`))])
+      assert.deepEqual([done.code, done.stdout], [1, `· 장 2개\n${bad(`6줄: <${tag}/> 는 닫힌 태그가 아니다. </${tag}> 로 닫는다`)}`], markup)
+    }
+  })
+
+  test("주석, script, style, 속성 값 안의 태그와 장 안의 section 은 짝을 흐트러뜨리지 않는다", () => {
+    const s = setup()
+    const body = DECK.replace("body{color:#000}", 'body{content:"<section>"}')
+      .replace("var a = 1;", 'var a = "<template>";')
+      .replace("<h1>안녕 1</h1>", '<!-- </section> --><section title="a > </section>"><h1>안녕 1</h1></section>')
+    const done = s.run([s.write(body)])
+    assert.deepEqual([done.code, done.stdout], [0, "· 장 2개\n통과\n"])
   })
 })
 

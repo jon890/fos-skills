@@ -185,6 +185,9 @@ const VERSION_TIMEOUT_MS = 10000
 const UPDATE_TIMEOUT_MS = 180000
 const QUESTION_HISTORY_LIMIT = 100 // Orca check --all/--peek 의 고정 상한
 const REPLY_LIMIT = 200
+// bin/github.ts 의 PR_LIMIT 와 같은 값. 그 파일은 node 모듈을 불러와 이 훅에서 import 하지 않는다
+export const PR_LIMIT = 100
+const PRS_SHOWN = 30 // 열린 PR 상자가 접지 않고 그리는 PR 수
 const SELF_LIVE_MS = 60000 // 승인 대기가 있을 때 worker 터미널인지 다시 읽는 주기
 const SELF_TIMEOUT_MS = 40000
 const SELF_RETRY_MS = 10000 // worker 여부를 모를 때(조회 실패나 Orca 지연) 한 번 더 확인하기까지의 간격
@@ -208,7 +211,7 @@ let legacyBoard = null
 let raw = ""
 let now = 0
 let doneOpen = false // 완료 칸을 펼친다. 눌러서 펼치고 접는다. 창 메모리에만 둔다
-let folded = new Set() // 접힌 보기에서 요약 줄을 눌러 펼친 목록. 「<항목 id>:<종류>」 (종류: done, todo, workers). 창 메모리에만 둔다
+let folded = new Set() // 접힌 보기에서 요약 줄을 눌러 펼친 목록. 「<항목 id>:<종류>」 (종류: done, todo, workers). 열린 PR 의 나머지는 「live-prs:rest」 다. 창 메모리에만 둔다
 let authorFilter = "" // a: 열린 PR 을 이 작성자의 것만 보인다. 빈 값은 전체다
 
 // 실제 상태. 읽지 못한 원천은 error 에 이유를 남기고 나머지는 그린다.
@@ -478,6 +481,12 @@ export function decisionOf(text) {
   const more = lines.filter((line) => line.startsWith("결정:")).length - 1
   const title = more > 0 ? `${first} 외 ${more}개` : first
   return { title, recommend: recommend ? recommend.slice("권장:".length).trim() : null }
+}
+
+// 열린 PR 목록에서 센 수. 목록이 조회 한도만큼 왔으면 빠진 PR 이 있을 수 있어 + 를 붙인다
+// prs 는 작성자로 거르기 전의 전체 목록이다
+export function prCount(count, prs) {
+  return count + (prs.length >= PR_LIMIT ? "+" : "")
 }
 
 // 열린 PR 의 작성자 목록(가나다순, 중복 없음)
@@ -1108,7 +1117,7 @@ export function statusLine(items, state, freshness = null, approvalCount = 0) {
   if (Array.isArray(state.workers)) parts.push("worker " + state.workers.length)
   if (Array.isArray(state.prs)) {
     const failing = state.prs.filter((pr) => pr.fail > 0).length
-    parts.push("PR " + state.prs.length + (failing > 0 ? "(CI 실패 " + failing + ")" : "") + pausedLabel(freshness?.prsAt))
+    parts.push("PR " + prCount(state.prs.length, state.prs) + (failing > 0 ? "(CI 실패 " + prCount(failing, state.prs) + ")" : "") + pausedLabel(freshness?.prsAt))
   }
   if (count("doing") > 0) parts.push("진행 " + count("doing"))
   if (count("wait") > 0) parts.push("대기 " + count("wait"))
@@ -2621,6 +2630,10 @@ export function register(on) {
     // 작성자 거르기: 지금 열린 PR 에 없는 작성자로 걸러 있으면 전체로 본다
     if (authorFilter && !prAuthors(live.prs).includes(authorFilter)) authorFilter = ""
     const shownPrs = live.prs ? live.prs.filter((pr) => !authorFilter || pr.author === authorFilter) : null
+    const sortedPrs = shownPrs ? sortPullRequests(shownPrs) : []
+    // 많은 PR 이 아래 칸을 밀어내지 않게 PRS_SHOWN 개까지만 그리고, 나머지는 항목의 요약 줄과 같은 단추로 접는다
+    const restPrs = Math.max(0, sortedPrs.length - PRS_SHOWN)
+    if (restPrs > 0) shownFolds.add("live-prs:rest")
     const prView =
       live.prs === null && !live.errors.prs
         ? []
@@ -2628,7 +2641,13 @@ export function register(on) {
             box(
               "live-prs",
               "cyan",
-              "열린 PR  " + (shownPrs ? shownPrs.length + "  ·  머지 가능 " + shownPrs.filter((pr) => mergeVerdict(pr).rank === 0).length + (authorFilter ? "  ·  작성자 @" + authorFilter : "") : "-"),
+              "열린 PR  " +
+                (shownPrs
+                  ? prCount(shownPrs.length, live.prs) +
+                    "  ·  머지 가능 " +
+                    prCount(shownPrs.filter((pr) => mergeVerdict(pr).rank === 0).length, live.prs) +
+                    (authorFilter ? "  ·  작성자 @" + authorFilter : "")
+                  : "-"),
               live.errors.prs
                 ? [dim("pe", "읽지 못했어요: " + live.errors.prs)]
                 : shownPrs.length === 0
@@ -2636,7 +2655,7 @@ export function register(on) {
                   : [
                       // 큐를 쓰는 저장소에서 루프 로그를 읽지 못했을 때만 한 번 알린다. PR 줄마다 「모름」 을 쓰지 않는다
                       ...(live.queue && live.queue.enabled && live.errors.queue ? [dim("qe", "머지 대기 이유를 읽지 못했어요: " + live.errors.queue)] : []),
-                      ...sortPullRequests(shownPrs).map((pr) => {
+                      ...(folded.has("live-prs:rest") ? sortedPrs : sortedPrs.slice(0, PRS_SHOWN)).map((pr) => {
                         const verdict = mergeVerdict(pr)
                         const line = mergeLine(live.queue, pr.number)
                         return Box({
@@ -2682,6 +2701,7 @@ export function register(on) {
                           ],
                         })
                       }),
+                      ...(restPrs > 0 ? [foldButton({ id: "live-prs" }, "rest", "나머지 PR " + restPrs + "개")] : []),
                     ],
             ),
           ]

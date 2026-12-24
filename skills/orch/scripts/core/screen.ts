@@ -44,6 +44,11 @@
 //     찾은 줄 아래에 빈 입력란이나 새 메시지(⏺, ●, •, ■), 상태 줄(✻ 따위)이 있으면 이미 지나간 창이거나 답변 본문이라 세지 않는다.
 //     입력란에 쓰다 만 번호 목록은 선택 창과 구분되지 않아 선택 창으로 본다. 보내면 그 글과 섞이므로 보내지 않는 쪽이 맞다.
 //
+// 다른 계정의 세션(otherAccountPrompt): 이어 띄운 세션이 지금 계정의 것이 아니라는 Claude Code 의 선택 창이 화면 맨 아래에 떠 있는지다.
+//     화면 상태로는 커서가 앞에 붙은 선택지가 입력란의 글로 읽혀 draft 다. 화면 상태는 바꾸지 않고 따로 낸다. 기다려도 풀리지 않으므로 resume 이 멈추는 데 쓴다.
+//     확인한 문구는 OTHER_ACCOUNT 하나다. 선택지 글과 창의 나머지 모양은 확인하지 못해 판정에 쓰지 않는다. 문구가 바뀌면 draft 로 남는다.
+//     선택 창(choicePrompt)과 같이, 문구 아래에 빈 입력란이나 새 메시지, 상태 줄이 있으면 지나간 창이거나 답변 본문이라 세지 않는다. 좁은 화면에서 나뉜 줄은 이어서 본다.
+//
 // 멈춤 해시(stallHash): 마지막 메시지 묶음과, 입력란 위 화면에 있는 오류 줄의 수로 만든다. Codex 의 오류 묶음은 「■ 」 한 줄뿐이라,
 //     이어 가게 한 worker 가 같은 오류로 다시 끝나면 묶음이 앞과 같다. 그때 화면에 오류 줄이 하나 늘어 해시가 바뀐다.
 //     앞 오류 줄이 화면 위로 밀려나 같은 수로 보이면 같은 멈춤으로 센다. 화면이 그만큼 바뀌는 동안 작업 중 화면을 보는 일이 많아 드물다.
@@ -61,6 +66,7 @@ const BLOCK_LIMIT = 40
 
 const PERMISSION = /Do you want to (proceed|make this edit|create)|Would you like to (run|make|apply)|Allow command\?/u
 const LIMIT_REQUEST = /^\s*Request a limit increase\b/u
+const OTHER_ACCOUNT = /\bThis session belongs to another account\b/u
 const OPTION = /^\s*([❯›]\s*)?(\d+)\.\s+\S/u
 const YES_NO = /\((?:y|n)\)\s*$/u
 const WORKING = /esc to interrupt|^\s*• Working \(|^\S\s+[A-Z][a-z]+…/u
@@ -176,10 +182,20 @@ function afterPrompt(line: string): boolean {
   return text === "" || (text !== null && CODEX_PLACEHOLDERS.has(text))
 }
 
+// 화면 맨 아래에 열려 있는 창의 줄. 지나간 창과 답변 본문은 뺀다
+function openPrompt(raw: string[]): string[] {
+  const tail = screenTail(raw)
+  return tail.slice(tail.findLastIndex(afterPrompt) + 1)
+}
+
+// 머리 주석의 「다른 계정의 세션」
+export function otherAccountPrompt(raw: string[]): boolean {
+  return OTHER_ACCOUNT.test(openPrompt(raw).join(" ").replace(/\s+/gu, " "))
+}
+
 // 머리 주석의 「선택 창」. 찾은 줄, 없으면 null
 export function choicePrompt(raw: string[]): string | null {
-  const tail = screenTail(raw)
-  const lines = tail.slice(tail.findLastIndex(afterPrompt) + 1)
+  const lines = openPrompt(raw)
   const phrase = lines.find((line) => PERMISSION.test(line) || LIMIT_REQUEST.test(line))
   if (phrase) return phrase.trim()
   let options: string[] = []
