@@ -372,7 +372,7 @@ test("초기화 시각을 아는 한도는 그 시각까지 기다리고 횟수�
   const world = retryWorld({ first: () => refused({ cause: "limit", reason: "한도가 찼다", resetAt: world.now + 7_200_000 }) })
   for (let i = 0; i < 7; i++) {
     await world.tick()
-    assert.deepEqual(launchWaits(repo)[0].retry, { count: 0, at: world.now + 7_200_000, reason: "한도가 찼다", reset: true })
+    assert.deepEqual(launchWaits(repo)[0].retry, { count: 0, at: world.now + 7_200_000, reason: "한도가 찼다", reset: true, limit: true })
     world.now += 7_200_000
   }
   assert.equal(world.calls.length, 7)

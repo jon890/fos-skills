@@ -71,12 +71,15 @@ export function readRetry(stderr: string): LaunchRetry | null {
 export function nextRetry(previous: RetryWait | undefined, retry: LaunchRetry, now: number): RetryWait | null {
   const count = previous?.count ?? 0
   // 이미 지난 초기화 시각은 믿을 수 없다. 횟수로 세어 쉬지 않고 다시 시도하지 않게 한다
-  if (retry.resetAt !== undefined && retry.resetAt > now) return { count, at: retry.resetAt, reason: retry.reason, reset: true }
+  if (retry.resetAt !== undefined && retry.resetAt > now) return { count, at: retry.resetAt, reason: retry.reason, reset: true, ...(retry.cause === "limit" ? { limit: true as const } : {}) }
   if (count >= RETRY_DELAYS_MS.length) return null
   return { count: count + 1, at: now + RETRY_DELAYS_MS[count], reason: retry.reason }
 }
 
 export const retryWaiting = (row: { retry?: RetryWait }, now: number): boolean => row.retry !== undefined && row.retry.at > now
+
+// 맥 계정의 사용 한도가 풀리기를 기다리는 항목. 클라우드에서는 그 전에도 시작할 수 있다
+export const limitWaiting = (row: { retry?: RetryWait }): boolean => row.retry?.limit === true
 
 // 30분 대기 알림의 막는 이유
 export function retryText(retry: RetryWait): string {

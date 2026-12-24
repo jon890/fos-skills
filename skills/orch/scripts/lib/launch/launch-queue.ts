@@ -193,6 +193,8 @@ function markOnly(repo: string, row: LaunchWait, request: Pick<LaunchRequest, "c
   row.id = freshId(cloudRecords(repo), row.id)
   clearCloud(row)
   delete row.cloudReturned
+  // 맥에서 다시 시도할 시각이다. 남기면 클라우드 시작까지 그때로 미뤄진다
+  delete row.retry
   row.cloudOnly = true
   if (request.cloud) {
     row.cloud = request.cloud

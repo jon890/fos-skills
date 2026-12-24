@@ -18,6 +18,7 @@ import { writeRecord } from "../../lib/distribution/handoff-records.ts"
 import { pathOf } from "../../lib/paths.ts"
 import { saveText } from "../../lib/fs.ts"
 import { admitLaunch, deferLaunch, editLaunchWaits, handToMac, keepOffCloud, launchWaits, queueCloudFirst, REPLAY_ID, type LaunchRequest, type LaunchWait } from "../../lib/launch/launch-queue.ts"
+import { retryLine } from "../../lib/launch/launch-retry.ts"
 import { liveSpecPaths } from "../../lib/spec/spec.ts"
 import { ownMark } from "../../lib/spec/common-document.ts"
 import { readSpecFrontmatter, retargetReceivedSpec } from "../../lib/spec/spec-frontmatter.ts"
@@ -1096,6 +1097,53 @@ test("기다리는 동안 지시서의 cloud 줄을 지우면 클라우드를 �
   await tick()
   await tick()
   assert.deepEqual([replayed, started.length, waiting(), failed()], [["a"], 0, [], []])
+})
+
+// 맥 계정의 한도가 닷새 뒤에 풀려 맥에서는 그때까지 다시 시도하지 않는 상태
+const macLimit = () => ({ count: 0, at: world.now + 5 * 86_400_000, reason: "맥의 한도가 찼다", reset: true, limit: true }) as const
+
+test("맥의 한도를 기다리는 동안 지시서를 only 로 고치면 그 시각을 기다리지 않고 클라우드에서 한 번 시작한다", async () => {
+  macOpen()
+  replay = replayOnly
+  await queue(world.repo, wait("a", { cloud: undefined, retry: macLimit() }))
+  await tick()
+  assert.deepEqual([replayed, started.length], [[], 0], "표시가 없으면 맥의 한도를 기다린다")
+  onlySpec("a")
+  for (let i = 0; i < 3; i++) await tick()
+  assert.deepEqual([replayed, started.length, waiting()], [["a"], 1, []])
+})
+
+test("맥의 한도로 거절된 클라우드 대기 항목은 틱마다 다시 보고, 자리가 나면 맥의 초기화 시각 전에 클라우드에서 시작한다", async () => {
+  macOpen()
+  cloudSpec(world.repo, "a")
+  const { id } = await world.run(() => deferLaunch(world.repo, { ...request("a"), cloudPending: true }))
+  const resetAt = macLimit().at
+  replay = async () => ({ ...answer("", 1), stderr: `${retryLine({ cause: "limit", reason: "맥의 한도가 찼다", resetAt })}\n` })
+  await tick()
+  await tick()
+  assert.deepEqual([replayed, launchWaits(world.repo)[0].retry?.count, failed()], [[id, id], 0, []], "한 틱에 한 번만 보고 횟수로 세지 않는다")
+  // 클라우드에 자리가 난 뒤의 띄우기. 맥의 한도로 거절하지 않고 클라우드에서 먼저 시작할 항목으로 넣는다
+  replay = async (row) => {
+    process.env[REPLAY_ID] = row.id
+    assert.deepEqual(await queueCloudFirst(world.repo, { ...request("a"), cloud: saved }), { id })
+    return answer(`LAUNCH-QUEUED ${id} 클라우드에서 먼저 시작한다`)
+  }
+  await tick()
+  await tick()
+  assert.deepEqual([replayed.length, started.length, waiting()], [3, 1, []])
+})
+
+test("네트워크 문제로 다시 시도를 기다리는 클라우드 대기 항목은 다음 시각까지 다시 보지 않는다", async () => {
+  macOpen()
+  cloudSpec(world.repo, "a")
+  await world.run(() => deferLaunch(world.repo, { ...request("a"), cloudPending: true }))
+  replay = async () => ({ ...answer("", 1), stderr: `${retryLine({ cause: "network", reason: "끊김" })}\n` })
+  await tick()
+  await tick()
+  assert.equal(replayed.length, 1)
+  world.now += 60_000
+  await tick()
+  assert.equal(replayed.length, 2)
 })
 
 for (const [name, spoil] of [

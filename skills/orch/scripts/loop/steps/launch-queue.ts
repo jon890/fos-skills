@@ -64,7 +64,7 @@ import {
   waitsForMac,
   type LaunchWait,
 } from "../../lib/launch/launch-queue.ts"
-import { LAUNCH_RETRY, nextRetry, readRetry, retryText, retryWaiting } from "../../lib/launch/launch-retry.ts"
+import { LAUNCH_RETRY, limitWaiting, nextRetry, readRetry, retryText, retryWaiting } from "../../lib/launch/launch-retry.ts"
 import { reconcileWaitingAssignments, recoverAssignment } from "../../lib/launch/work-assignment.ts"
 import { readLaunch, recordLaunch } from "../../lib/launch/launched.ts"
 import { TURN_BUSY_MS } from "../../lib/machine/launch-turn.ts"
@@ -570,9 +570,10 @@ export async function retryLaunchWaits(
     }
   }
   // 정리를 기다려 미룬 표시한 항목은 맥의 자리를 보기 전에 띄우기를 다시 거친다. 정리가 끝났으면 클라우드 표시를 얻고, 아니면 다시 미룬다
+  // 맥 계정의 한도는 클라우드 시작을 막지 않으므로 초기화 시각을 기다리는 항목도 다시 본다
   const settlePending = async () => {
     if (!cloudEnabled(repo)) return
-    for (const row of launchWaits(repo).filter((entry) => entry.cloudPending && !entry.outcome && entry.claimedAt === undefined && !retryWaiting(entry, clock()))) {
+    for (const row of launchWaits(repo).filter((entry) => entry.cloudPending && !entry.outcome && entry.claimedAt === undefined && (limitWaiting(entry) || !retryWaiting(entry, clock())))) {
       if (specLost(row)) {
         // 띄우기를 다시 부르면 지시서가 없다고 실패해 항목이 빠진다. 되살릴 때까지 남긴다
         const reason = onlyWait("지시서를 읽지 못했다")
