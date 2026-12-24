@@ -1,5 +1,5 @@
 // gh 실행 결과만 캐시한다. 인자와 응답은 호출 기록에 남기지 않는다.
-// 호출 기록 한 줄은 {time, command, endpoint?, durationMs, cacheHit, caller, rateLimited?} 다. endpoint 는 REST 호출의 종류다(apiEndpoint). caller 는 lib/github/gh-caller.ts, 한도 초과 공유 표시는 lib/github/gh-rate-limit.ts 가 정한다.
+// 호출 기록 한 줄은 {time, command, endpoint?, lookup?, durationMs, cacheHit, caller, rateLimited?} 다. endpoint 는 REST 호출의 종류다(apiEndpoint). lookup 은 무엇을 물었는지 구분하는 정해진 이름(GhLookup)이다. caller 는 lib/github/gh-caller.ts, 한도 초과 공유 표시는 lib/github/gh-rate-limit.ts 가 정한다.
 
 import { alive } from "../process.ts"
 import { createHash, randomUUID } from "node:crypto"
@@ -207,7 +207,14 @@ function removeStaleEntries(root: string): void {
 
 const sameStamps = (entry: Scopes | undefined, now: Scopes) => Object.entries(now).every(([name, stamp]) => (entry?.[name] ?? "") === stamp)
 
+// 호출 기록에 남기는 조회 이름. 부르는 쪽이 고르고, 브랜치 이름이나 번호 같은 값이 섞이지 않게 정해진 낱말만 받는다.
+//   heads-batch, numbers-batch  이름별, 번호별 묶음 조회   head-one, number-one  묶음으로 읽지 못해 하나씩 읽은 것
+//   merged-head, pr-state       보드 맞추기의 브랜치별 머지 PR, PR 상태   pr-state-fresh  캐시 없이 읽는 PR 상태
+//   repo-url 은 부르는 쪽이 주지 않아도 저장소 주소 조회에 붙는다
+export type GhLookup = "heads-batch" | "numbers-batch" | "head-one" | "number-one" | "merged-head" | "pr-state" | "pr-state-fresh" | "pr-title" | "pr-files" | "merge-commit" | "open-prs" | "repo-url"
+
 export type BudgetOptions = {
+  lookup?: GhLookup
   lockWaitMs?: number
   passthrough?: boolean
   cacheKey?: string
@@ -382,10 +389,12 @@ export function budgetGh(args: string[], repo: string, identity: unknown, execut
       const now = new Date()
       const command = args[0] === "api" ? (args.includes("graphql") ? "api graphql" : "api") : args.slice(0, 2).join(" ")
       const endpoint = command === "api" ? apiEndpoint(args) : null
+      const lookup = options.lookup ?? (repoUrlOnly(args) ? "repo-url" : undefined)
       const line = JSON.stringify({
         time: now.toISOString(),
         command,
         ...(endpoint ? { endpoint } : {}),
+        ...(lookup ? { lookup } : {}),
         durationMs: Date.now() - start,
         cacheHit: hit,
         caller: ghCaller(),

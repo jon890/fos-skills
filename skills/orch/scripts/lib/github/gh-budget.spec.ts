@@ -634,3 +634,38 @@ test("호출 기록의 REST 종류에는 저장소 이름, 번호, 질의 값, �
   assert.equal(apiEndpoint(["api", "repos/search/releases/contents/rules"]), "repos/*/*/contents/*")
   assert.equal(apiEndpoint(["api", "repos/o/r/collaborators/user/permission"]), "repos/*/*/collaborators/*/permission")
 })
+
+test("호출 기록은 조회 이름만 남기고 인자, 브랜치 이름, 응답을 남기지 않는다", (t) => {
+  const repo = mkdtempSync(join(tmpdir(), "gh-lookup-"))
+  t.after(() => {
+    rmSync(repo, { recursive: true, force: true })
+    delete process.env.ORCH_DIR
+    process.env.ORCH_GH_CACHE = "0"
+  })
+  process.env.ORCH_DIR = join(repo, ".orch")
+  process.env.ORCH_GH_CACHE = "1"
+  const execute = () => ({ code: 0, stdout: "secret-body", stderr: "", timedOut: false })
+  const query = ["api", "graphql", "-f", 'query=query { repository { h0: pullRequests(headRefName: "secret-branch") { nodes { number } } } }']
+  budgetGh(query, repo, "same", execute, { lookup: "heads-batch" })
+  budgetGh(query, repo, "same", execute, { lookup: "heads-batch" })
+  budgetGh(["repo", "view", "--json", "url"], repo, "same", execute)
+  budgetGh(["repo", "view", "--json", "visibility"], repo, "same", execute)
+  const logs = join(repo, ".orch/state/gh/logs")
+  const text = readdirSync(logs)
+    .map((name) => readFileSync(join(logs, name), "utf8"))
+    .join("")
+  const rows = text
+    .trim()
+    .split("\n")
+    .map((line) => JSON.parse(line))
+  assert.deepEqual(
+    rows.map(({ command, lookup, cacheHit }) => [command, lookup, cacheHit]),
+    [
+      ["api graphql", "heads-batch", false],
+      ["api graphql", "heads-batch", true],
+      ["repo view", "repo-url", false],
+      ["repo view", undefined, false],
+    ],
+  )
+  assert.doesNotMatch(text, /secret/)
+})

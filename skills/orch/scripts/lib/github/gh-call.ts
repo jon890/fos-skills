@@ -16,7 +16,7 @@ import type { RateLimitedResult } from "./gh-rate-limit.ts"
 
 export type GhOptions = { host?: string; cwd?: string; timeoutMs?: number; killSignal?: NodeJS.Signals; cache?: boolean; repoFromCwd?: boolean } & Pick<
   BudgetOptions,
-  "cacheKey" | "ttlSeconds" | "refresh" | "prHistory" | "freshSince"
+  "cacheKey" | "ttlSeconds" | "refresh" | "prHistory" | "freshSince" | "lookup"
 >
 const contexts = new Map<string, { root: string; origin: string; expires: number }>()
 // all 은 연결 실패와 한도를, rate-limit 은 한도만 예외로 던진다
@@ -174,7 +174,16 @@ function ghDirect(args: string[], opts: GhOptions): GhResult {
       recordGhNetworkResult(result, host)
       return result
     },
-    { passthrough: opts.cache === false, cacheKey: opts.cacheKey, ttlSeconds: opts.ttlSeconds, refresh: opts.refresh, prHistory: opts.prHistory, freshSince: opts.freshSince, limit },
+    {
+      passthrough: opts.cache === false,
+      cacheKey: opts.cacheKey,
+      ttlSeconds: opts.ttlSeconds,
+      refresh: opts.refresh,
+      prHistory: opts.prHistory,
+      freshSince: opts.freshSince,
+      lookup: opts.lookup,
+      limit,
+    },
   )
   if (retryableErrors.getStore() && result.code !== 0) {
     if (ghRetryable() && ghTransportFailed(result)) throw new GhOffline()
