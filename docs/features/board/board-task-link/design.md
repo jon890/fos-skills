@@ -69,7 +69,7 @@ flowchart TD
 | 칸 | 값 | 쓰는 곳 |
 | --- | --- | --- |
 | `task` | `http`·`https` 로 시작하는 업무 주소. 지금 칸 그대로다 | `orch board set --task`, 띄울 때(지시서 주소), 루프의 주소 만들기 |
-| `task-ref` | 업무 번호 문자열. 빈 값이 아니고 공백·줄바꿈이 없다. 어댑터가 맞춘 꼴로 저장한다(`AI-스마트홈-AI/458`, `PROJ-12`) | `orch board set --task-ref`, 띄울 때, PR 연결 때 |
+| `task-ref` | 업무 번호 문자열. 빈 값이 아니고 공백·줄바꿈이 없다. 어댑터가 맞춘 꼴로 저장한다(`한글-프로젝트/458`, `PROJ-12`) | `orch board set --task-ref`, 띄울 때, PR 연결 때 |
 
 `task-ref` 는 `FIELDS` 에 들어가므로 `board.ts get <id> task-ref`, `orch board get`, `item`, `items` 출력에 함께 나온다.
 
@@ -103,7 +103,7 @@ orch board set <항목> [<상태>] [--task <주소>] [--task-ref <번호>]
 ```json
 {
   "board": {
-    "task": { "adapter": "dooray", "web_url": "https://<사내 두레이>", "project": "AI-스마트홈-AI" }
+    "task": { "adapter": "dooray", "web_url": "https://<사내 두레이>", "project": "한글-프로젝트" }
   }
 }
 ```
@@ -154,7 +154,7 @@ orch board set <항목> [<상태>] [--task <주소>] [--task-ref <번호>]
 
 ### PR 연결 때
 
-- `prTaskRef(repo, title)`: `rulesFrom(finish, repo).taskPattern` 의 첫 묶음을 번호로 읽는다. 번호는 `[\p{L}\p{N}._/-]+` 만 받는다. 마지막 PR 판정의 `extractTaskNumber` 는 영문만 받아 한글 프로젝트 코드(`AI-스마트홈-AI/458`)를 버리므로 쓰지 않는다. 그 뒤 `normalizeRef` 로 맞춘다. 규칙이 없거나 맞지 않거나 설정을 읽지 못하면 `null` 이다.
+- `prTaskRef(repo, title)`: `rulesFrom(finish, repo).taskPattern` 의 첫 묶음을 번호로 읽는다. 번호는 `[\p{L}\p{N}._/-]+` 만 받는다. 마지막 PR 판정의 `extractTaskNumber` 는 영문만 받아 한글 프로젝트 코드(`한글-프로젝트/458`)를 버리므로 쓰지 않는다. 그 뒤 `normalizeRef` 로 맞춘다. 규칙이 없거나 맞지 않거나 설정을 읽지 못하면 `null` 이다.
 - 보드 맞추기: 열린 PR 목록에 `title` 을 더한다. 루프가 넘기는 `--open-prs`(`loop/steps/board.ts`)와 `board-sync.ts` 가 직접 부르는 두 `gh pr list` 의 `--json` 에 `title` 을 넣는다. PR 을 찾아 쓰는 `['set', id, '--pr', …, '--branch', …]` 에 번호가 있으면 `--fill --task-ref <번호>` 를 붙인다.
 - worker 완료 확인: `linkBoardPr(file, number, branch, ref)` 로 넷째 인자를 더한다. `completion-watch.ts` 가 이미 읽은 `pr.title` 로 `prTaskRef` 를 부른다. 인자가 없는 기존 호출은 지금과 같다.
 - PR 칸이 이미 찬 항목은 두 길 모두 PR 을 다시 쓰지 않으므로 번호도 쓰지 않는다(스펙 REQ5).
@@ -175,7 +175,7 @@ orch board set <항목> [<상태>] [--task <주소>] [--task-ref <번호>]
 ### 상태 파일 `state/task-links.json`
 
 ```json
-{ "items": { "<항목 id>": { "ref": "AI-스마트홈-AI/458", "at": "2026-11-13T09:00:00.000Z", "reason": "dooray post get: …" } } }
+{ "items": { "<항목 id>": { "ref": "한글-프로젝트/458", "at": "2026-11-13T09:00:00.000Z", "reason": "dooray post get: …" } } }
 ```
 
 틱이 옆 파일에 쓴 뒤 이름을 바꾼다(`state/movement.json` 과 같은 쓰기). 깨진 파일은 빈 기록으로 읽고 다음 쓰기에서 고친다. 읽는 곳은 이 단계 하나다.
@@ -221,7 +221,7 @@ orch board set <항목> [<상태>] [--task <주소>] [--task-ref <번호>]
 | REQ8 | 설정 문서 검사(`config-docs.spec.ts` 에 `board.task` 단언을 더한다)와 diff 검토 | 문서 표에 `board.task` 와 `state/task-links.json` 이 있는지 |
 | REQ9 | `launch-worker.spec.ts` | 새 제목에 번호 없음, 번호 칸으로 찾기, 번호 칸이 빈 옛 항목의 제목 찾기 |
 
-실제 사내 `dooray` 와 실제 창은 worker 환경에서 확인할 수 없다. 머지 뒤 ai-analysis 보드에서 확인한 것과 남은 것은 [검증 기록](verification.md)에 있다.
+실제 사내 `dooray` 와 실제 창은 worker 환경에서 확인할 수 없다. 머지 뒤 사내 저장소 A 보드에서 확인한 것과 남은 것은 [검증 기록](verification.md)에 있다.
 
 ## 결정
 

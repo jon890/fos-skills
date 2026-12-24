@@ -147,7 +147,7 @@ export const TEST_TIMES_RECORD: HelpDoc = {
 
 export const TEST_TIMES_TOP: HelpDoc = {
   command: "orch test-times top",
-  purpose: "CI 기록의 최근 중앙값이 큰 테스트를 낸다. 느린 테스트 줄이기는 test-speed 스킬이 맡는다.",
+  purpose: "CI 기록의 최근 중앙값이 큰 테스트를 낸다. 줄이기 전후 시간은 orch test-times bench 로 잰다.",
   args: "[--limit N] [--repo DIR]",
   options: [["--limit", "줄 수"], REPO],
   exit: "0 성공, 2 사용법이나 설정 오류",
@@ -159,6 +159,20 @@ export const TEST_TIMES_CHECK: HelpDoc = {
   args: "[--repo DIR]",
   options: [REPO],
   exit: "0 성공, 2 사용법이나 설정 오류",
+}
+
+export const TEST_TIMES_BENCH: HelpDoc = {
+  command: "orch test-times bench",
+  purpose: "고치기 전(기준 커밋)과 뒤(작업 폴더)에서 같은 명령을 번갈아 돌려 시간, CPU 시간, 통과 수를 표로 낸다.",
+  args: "[--base REF] [--runs N] [--repo DIR] [--keep] [--no-slot] -- <명령...>",
+  options: [
+    ["--base", "기준 커밋(기본 origin/main)"],
+    ["--runs", "쪽마다 돌릴 횟수(기본 3)"],
+    ["--repo", "저장소(기본 작업 폴더의 git 최상위)"],
+    ["--keep", "기준 복사본을 남긴다"],
+    ["--no-slot", "orch slot heavy 를 거치지 않는다"],
+  ],
+  exit: "0 모두 성공, 1 실패한 실행 있음, 2 사용법 오류나 기준 복사본 실패",
 }
 
 // `orch distribute --help` 뒤에 붙는 글. 넘기는 명령은 board 묶음에 있어 길을 알리고, 상대를 등록하는 순서를 적는다
@@ -345,7 +359,7 @@ export const RELAY_NEXT: NextRule[] = [
 
 export const TEST_TIMES_NEXT: NextRule[] = [
   [/^TEST-TIMES-INCOMPLETE/, "끝 줄까지 있는 요약을 shard 마다 모두 주어 다시 부른다"],
-  [/^TEST-TIMES-SLOW /, "test-speed 스킬로 줄인다"],
+  [/^TEST-TIMES-SLOW /, "동작을 바꾸지 않고 줄인다. 전후 시간은 `orch test-times bench` 로 재고 줄인 확인은 PR 에 적는다"],
   [/^TEST-TIMES-NONE test_times\.workflow/, "코디네이터가 `orch config set test_times.workflow <workflow 파일 이름>` 을 정한다"],
 ]
 

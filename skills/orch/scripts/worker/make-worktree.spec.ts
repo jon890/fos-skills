@@ -1,11 +1,11 @@
 // make-worktree.ts 와 worktree-deny.ts 를 git 메모리 가짜(modules/testkit/git-memory.ts)의 저장소로 본다. 원격은 가짜 안의 bare 저장소다.
 // 프로세스를 띄우지 않는다. 두 스크립트의 main 을 이 프로세스에서 부르고(tests/helpers/in-process.ts) git 은 메모리 가짜가 답한다.
-// 작업 파일과 info/exclude 는 디스크의 실제 파일이라 설정 파일 복사, exclude 쓰기, 읽기 전용 파일의 쓰기 오류는 실제로 일어난다.
+// 작업 파일과 info/exclude 는 디스크의 실제 파일이라 설정 파일 복사, exclude 쓰기, 파일 쓰기 오류는 실제로 일어난다.
 // Orca 의 표시 설정 조회는 아래 runner 가 답한다(정하지 않으면 실패해 읽지 못한 것으로 본다).
 // 진입점(bin/orch.ts)이 `orch worker worktree`, `orch worker check`, `orch worker deny` 를 어느 스크립트로 푸는지 함수로 본다.
 
 import assert from "node:assert/strict"
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs"
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { afterEach, beforeEach, describe, test } from "node:test"
@@ -361,18 +361,15 @@ describe("deny 규칙을 함수로 부를 때", () => {
   }
 
   test("make-worktree 는 deny 규칙을 쓰다 파일 오류가 나도 경고 한 줄만 내고 워크트리를 낸다", async () => {
-    // /worktrees/ 는 이미 무시하고 info/exclude 는 읽기 전용이라, deny 단계에서 처음으로 쓰기 오류가 난다
-    const exclude = join(repo, ".git/info/exclude")
-    writeFileSync(exclude, "/worktrees/\n")
-    chmodSync(exclude, 0o444)
-    try {
-      const done = await node("make", ["--repo", repo, "--spec", spec, "--name", "x"])
-      assert.equal(done.status, 0, done.stderr)
-      assert.equal(done.stdout.trim(), wt())
-      assert.match(done.stderr, /경고: deny 규칙을 더하지 못했다: /)
-    } finally {
-      chmodSync(exclude, 0o644)
-    }
+    // .claude 가 폴더가 아닌 파일이라 설정을 둘 폴더를 만들 때 예외가 난다. 권한으로 막으면 root 에서는 써진다
+    writeFileSync(join(repo, ".claude"), "")
+    git("-C", repo, "add", ".claude")
+    git("-C", repo, "commit", "-q", "-m", "claude file")
+    git("-C", repo, "push", "-q", "origin", "main")
+    const done = await node("make", ["--repo", repo, "--spec", spec, "--name", "x"])
+    assert.equal(done.status, 0, done.stderr)
+    assert.equal(done.stdout.trim(), wt())
+    assert.match(done.stderr, /경고: deny 규칙을 더하지 못했다: /)
   })
 
   test("make-worktree 는 deny 규칙을 더하지 못하면 경고 한 줄만 내고 워크트리를 낸다", async () => {

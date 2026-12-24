@@ -69,7 +69,7 @@ test("진입 파일은 직접 실행됐는지를 스스로 비교하지 않고 k
     // 변수에 받아 다음 줄에서 비교하는 꼴도 잡도록 줄이 아니라 파일 전체에서 본다
     return /process\.argv(?:\[1\]|\.at\(1\))/.test(readFileSync(join(REPO_ROOT, file), "utf8").replace(/^\s*\/\/.*$/gm, ""))
   })
-  assert.ok(files.includes("skills/test-speed/scripts/bench.ts"))
+  assert.ok(files.includes("skills/pr-review/scripts/review_reply.ts"))
   assert.deepEqual(own, [])
 })
 

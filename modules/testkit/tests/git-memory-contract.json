@@ -3370,6 +3370,111 @@
   {
    "cwd": "m",
    "git": [
+    "merge-tree",
+    "--write-tree",
+    "--name-only",
+    "--no-messages",
+    "--merge-base=right",
+    "main",
+    "right"
+   ],
+   "note": "기준 커밋을 정해 합쳐 본다",
+   "expect": {
+    "code": 0,
+    "stdout": "<c20>\n"
+   }
+  },
+  {
+   "cwd": "m",
+   "git": [
+    "checkout",
+    "-q",
+    "-b",
+    "spaced",
+    "main"
+   ],
+   "note": "공백만 다른 브랜치",
+   "expect": {
+    "code": 0,
+    "stdout": ""
+   }
+  },
+  {
+   "write": "m/v.txt",
+   "text": " 1a\n2\n3\n"
+  },
+  {
+   "cwd": "m",
+   "git": [
+    "add",
+    "-A"
+   ],
+   "note": "공백만 다른 스테이징",
+   "expect": {
+    "code": 0,
+    "stdout": ""
+   }
+  },
+  {
+   "cwd": "m",
+   "git": [
+    "commit",
+    "-q",
+    "-m",
+    "left"
+   ],
+   "note": "공백만 다른 커밋",
+   "expect": {
+    "code": 0,
+    "stdout": ""
+   }
+  },
+  {
+   "cwd": "m",
+   "git": [
+    "cherry",
+    "left",
+    "spaced"
+   ],
+   "note": "cherry 는 공백만 다른 커밋을 같은 변경으로 본다",
+   "expect": {
+    "code": 0,
+    "stdout": "- <c21>\n"
+   }
+  },
+  {
+   "cwd": "m",
+   "git": [
+    "cherry",
+    "left",
+    "right"
+   ],
+   "note": "cherry 는 다른 줄을 바꾼 커밋을 다른 변경으로 본다",
+   "expect": {
+    "code": 0,
+    "stdout": "+ <c22>\n"
+   }
+  },
+  {
+   "cwd": "m",
+   "git": [
+    "log",
+    "--format=%x00%P%x00%s%x00",
+    "--name-only",
+    "--no-renames",
+    "-n",
+    "2",
+    "right"
+   ],
+   "note": "커밋의 부모와 제목과 바뀐 이름",
+   "expect": {
+    "code": 0,
+    "stdout": "\u0000<c23>\u0000right\u0000\n\nb.txt\nv.txt\n\u0000\u0000base\u0000\n\na.txt\nv.txt\n"
+   }
+  },
+  {
+   "cwd": "m",
+   "git": [
     "diff",
     "--name-only",
     "--no-renames",
@@ -3587,7 +3692,7 @@
    "note": "부모가 하나인 커밋",
    "expect": {
     "code": 0,
-    "stdout": "<c20> <c21>\n"
+    "stdout": "<c24> <c25>\n"
    }
   },
   {
@@ -3781,7 +3886,7 @@
    "note": "만든 원격 추적 브랜치",
    "expect": {
     "code": 0,
-    "stdout": "<c22>\n"
+    "stdout": "<c26>\n"
    }
   },
   {
@@ -3920,7 +4025,7 @@
    "note": "HEAD 에 포함된 브랜치를 안전하게 지운다",
    "expect": {
     "code": 0,
-    "stdout": "Deleted branch idle (was <c22:short>).\n"
+    "stdout": "Deleted branch idle (was <c26:short>).\n"
    }
   },
   {
@@ -4449,7 +4554,7 @@
    "note": "첫 부모만 따라간 커밋을 오래된 것부터",
    "expect": {
     "code": 0,
-    "stdout": "<c23>\u0000Merge pull request #1 from me/pr\n"
+    "stdout": "<c27>\u0000Merge pull request #1 from me/pr\n"
    }
   },
   {
@@ -4689,7 +4794,7 @@
    "note": "원격 브랜치 끝",
    "expect": {
     "code": 0,
-    "stdout": "<c23>\trefs/heads/main\n"
+    "stdout": "<c27>\trefs/heads/main\n"
    }
   },
   {
@@ -4703,7 +4808,7 @@
    "note": "커밋 안 폴더의 트리 id",
    "expect": {
     "code": 0,
-    "stdout": "<c24>\n"
+    "stdout": "<c28>\n"
    }
   },
   {
@@ -4717,7 +4822,7 @@
    "note": "커밋 안 파일의 내용 id",
    "expect": {
     "code": 0,
-    "stdout": "<c25>\n"
+    "stdout": "<c29>\n"
    }
   },
   {
@@ -4845,7 +4950,7 @@
    "note": "받은 뒤 폴더의 트리 id",
    "expect": {
     "code": 0,
-    "stdout": "<c26>\n"
+    "stdout": "<c30>\n"
    }
   },
   {
@@ -4858,7 +4963,7 @@
    "note": "저장소 밖에서 경로로 원격을 읽는다",
    "expect": {
     "code": 0,
-    "stdout": "<c27>\trefs/heads/main\n"
+    "stdout": "<c31>\trefs/heads/main\n"
    }
   },
   {
@@ -4942,7 +5047,7 @@
    },
    "expect": {
     "code": 0,
-    "stdout": "<c26>\n"
+    "stdout": "<c30>\n"
    }
   },
   {
@@ -5298,7 +5403,7 @@
    "note": "원격 HEAD 가 가리키는 브랜치",
    "expect": {
     "code": 0,
-    "stdout": "ref: refs/heads/main\tHEAD\n<c28>\tHEAD\n"
+    "stdout": "ref: refs/heads/main\tHEAD\n<c32>\tHEAD\n"
    }
   },
   {
@@ -5768,7 +5873,7 @@
    "note": "커밋의 파일과 내용 id",
    "expect": {
     "code": 0,
-    "stdout": "100644 blob <c29>\tdocs/adr/001-a.md\u0000100644 blob <c30>\tsrc/app.test.ts\u0000100644 blob <c31>\tsrc/lib/save.ts\u0000100644 blob <c32>\ttasks/plan1-a/index.json\u0000100644 blob <c33>\ttasks/plan1-a/phase-01.md\u0000"
+    "stdout": "100644 blob <c33>\tdocs/adr/001-a.md\u0000100644 blob <c34>\tsrc/app.test.ts\u0000100644 blob <c35>\tsrc/lib/save.ts\u0000100644 blob <c36>\ttasks/plan1-a/index.json\u0000100644 blob <c37>\ttasks/plan1-a/phase-01.md\u0000"
    }
   },
   {
@@ -5977,7 +6082,7 @@
    "note": "갈라진 두 브랜치의 공통 조상 모두",
    "expect": {
     "code": 0,
-    "stdout": "<c34>\n"
+    "stdout": "<c38>\n"
    }
   },
   {
@@ -6042,7 +6147,7 @@
    "note": "서로 합친 두 브랜치의 공통 조상 모두",
    "expect": {
     "code": 0,
-    "stdout": "<c35>\n<c36>\n"
+    "stdout": "<c39>\n<c40>\n"
    }
   },
   {
@@ -6056,7 +6161,7 @@
    "note": "조상과의 공통 조상 모두",
    "expect": {
     "code": 0,
-    "stdout": "<c34>\n"
+    "stdout": "<c38>\n"
    }
   },
   {
@@ -6087,7 +6192,7 @@
    "note": "병합 커밋을 뺀 목록",
    "expect": {
     "code": 0,
-    "stdout": "<c35>\n<c36>\n"
+    "stdout": "<c39>\n<c40>\n"
    }
   },
   {

@@ -101,7 +101,7 @@ import { keepOffCloud, launchWaits } from "../lib/launch/launch-queue.ts"
 import { readLaunch } from "../lib/launch/launched.ts"
 import { git } from "../lib/git.ts"
 import { endByHandoff, openRows, readLedger, recordSend } from "../lib/distribution/handoff-ledger.ts"
-import { isRelaySubject, parseRelay, PULL_SUMMARY } from "../core/relay.ts"
+import { isRelaySubject, parseRelay, PULL_SUMMARY, type RelayMessage } from "../core/relay.ts"
 import { closeRelaysOfHandoff, deliverAnswer, handleRelayMessage, markResend, pullHandoff, takeFollowups } from "../lib/distribution/relay.ts"
 import {
   activeHandoff,
@@ -129,11 +129,13 @@ import {
   writeNoticed,
   writeRecord,
   writeSeen,
+  type AddressMessage,
   type Env,
   type HandoffMessage,
   type HandoffPrLink,
   type HandoffRecord,
   type Peer,
+  type ReturnFailedMessage,
   type ReturnReason,
   type VerificationTarget,
 } from "../lib/distribution/handoff-records.ts"
@@ -884,16 +886,16 @@ function restoreReceivedPrRows(env: Env, record: HandoffRecord, files: string[],
 
 function receiveRequest(env: Env, m: HandoffMessage, messageId: string): Outcome {
   let record = readRecord(env.repo, m.id)
-  if (record && record.role !== "receive") return skip(messageId, `인계 ${m.id} 는 이 맥이 보낸 인계다`)
-  if (m.to !== env.selfId) return skip(messageId, `받는 맥(${m.to})이 이 맥(${env.selfId})이 아니다`, true)
+  if (record && record.role !== "receive") return skip(messageId, `인계 ${m.id} 는 이 맥이 보낸 인계다`, "done")
+  if (m.to !== env.selfId) return skip(messageId, `받는 맥(${m.to})이 이 맥(${env.selfId})이 아니다`, "held")
   const issue = parseIssueUrl(m.issue)
-  if (!issue) return skip(messageId, `이슈 주소가 틀렸다: ${m.issue}`)
+  if (!issue) return skip(messageId, `이슈 주소가 틀렸다: ${m.issue}`, "done")
   const here = repoIdentity(env.repo)
   if (!here) {
     say(`HANDOFF-WAIT ${m.id} 이 저장소의 origin 을 읽지 못했다. 다음 --sync 에서 다시 본다`)
     return "retry"
   }
-  if (issue.repo.toLowerCase() !== here) return skip(messageId, `이슈 저장소(${issue.repo})가 이 저장소의 origin(${here})과 다르다`)
+  if (issue.repo.toLowerCase() !== here) return skip(messageId, `이슈 저장소(${issue.repo})가 이 저장소의 origin(${here})과 다르다`, "done")
   if (record) {
     if (!saveVerifications(env, m, messageId)) return "retry"
     if (m.verifications) record.verifiedBranches = m.verifications.map((v) => v.branch)
@@ -1059,11 +1061,11 @@ function reply(env: Env, record: HandoffRecord): Outcome {
 
 function finishSend(env: Env, m: HandoffMessage, messageId: string): Outcome {
   const record = readRecord(env.repo, m.id)
-  if (!record || record.role !== "send") return skip(messageId, `이 맥이 보낸 인계 ${m.id} 의 기록이 없다`)
+  if (!record || record.role !== "send") return skip(messageId, `이 맥이 보낸 인계 ${m.id} 의 기록이 없다`, "done")
   if (record.state === "done") return "done"
   // 환경으로 알아보는 상대는 세션이 다시 떠 주소가 바뀔 수 있다. 기록의 주소가 아니라 상대 id 로 대조한다(보낸 장치는 --sync 가 이미 확인했다)
-  if (record.peer.id !== env.peer.id || (!env.devices.has(env.peer.id) && record.peer.coordinator !== env.peer.coordinator)) return skip(messageId, "회신한 쪽이 지금 등록한 상대가 아니다", true)
-  if (m.issue !== record.issue || m.from !== record.peer.id) return skip(messageId, "회신의 이슈나 보낸 맥이 인계 기록과 다르다")
+  if (record.peer.id !== env.peer.id || (!env.devices.has(env.peer.id) && record.peer.coordinator !== env.peer.coordinator)) return skip(messageId, "회신한 쪽이 지금 등록한 상대가 아니다", "held")
+  if (m.issue !== record.issue || m.from !== record.peer.id) return skip(messageId, "회신의 이슈나 보낸 맥이 인계 기록과 다르다", "done")
   const ctx: ClaimContext = claimContext(env.repo, record.issue)
   const { state } = readClaims(ctx)
   if (state.pending || state.holder?.mac !== record.peer.id) {
@@ -1089,28 +1091,68 @@ function finishSend(env: Env, m: HandoffMessage, messageId: string): Outcome {
   return "done"
 }
 
-function skip(messageId: string, why: string, held = false): Outcome {
+// then 은 거절마다 고른다. done 은 다시 보지 않고, held 는 다음 --sync 에서 다시 본다. 기본값을 두면 빠뜨린 거절이 조용히 끝난다
+function skip(messageId: string, why: string, then: "done" | "held"): Outcome {
   // 보류했던 메시지가 끝 거절로 바뀌면 그 이유는 다시 알린다
-  if (!held || !noticed.has(messageId)) say(`HANDOFF-SKIP ${messageId} ${why}`)
-  if (!held) return "done"
-  noticed.add(messageId)
-  return "held"
+  if (then === "done" || !noticed.has(messageId)) say(`HANDOFF-SKIP ${messageId} ${why}`)
+  if (then === "held") noticed.add(messageId)
+  return then
+}
+
+type InboxMessage = { id: string; subject?: string; body?: string; from_handle?: string; sequence?: number; [key: string]: unknown }
+
+// 받은 메시지의 종류마다 다른 읽는 법과 거절 문구
+type InboundKind<M> = {
+  parse: (subject: string, body: string) => M | null
+  malformed: string
+  // 환경으로 알아보는 상대의 메시지만 받는가
+  byDevice: boolean
+  stranger: (from: string) => string
+}
+// 꼴, 보낸 쪽, 등록한 상대의 확인을 마친 메시지. 종류별 처리는 이것만 받는다
+type Inbound<M> = { messageId: string; sequence: number; message: M; peer: Peer; terminal: string }
+
+const unregistered = (from: string) => `보낸 쪽(${from})이 이 저장소에 등록한 상대 코디네이터가 아니다`
+const HANDOFF: InboundKind<HandoffMessage> = { parse: parseMessage, malformed: "인계 메시지의 꼴이 틀렸다", byDevice: false, stranger: unregistered }
+const ADDRESS: InboundKind<AddressMessage> = {
+  parse: parseAddress,
+  malformed: "주소 변경 메시지의 꼴이 틀렸다",
+  byDevice: true,
+  stranger: (from) => `보낸 쪽(${from})이 환경으로 알아보는 상대(머신 정책 match: "environment")가 아니라 주소를 바꾸지 않는다`,
+}
+const RETURN_FAILED: InboundKind<ReturnFailedMessage> = { parse: parseReturnFailed, malformed: "되돌림 실패 메시지의 꼴이 틀렸다", byDevice: false, stranger: unregistered }
+const RELAY: InboundKind<RelayMessage> = { parse: parseRelay, malformed: "질문 전달 메시지의 꼴이 틀렸다", byDevice: false, stranger: unregistered }
+
+// 받은 메시지를 확인하고, 통과한 것만 handle 에 넘긴다. 꼴과 로컬 메시지는 다시 봐도 같아 끝내고, 모르는 상대는 등록을 고치면 받을 수 있어 보류한다
+function receive<M>(env: Env, row: InboxMessage, kind: InboundKind<M>, handle: (got: Inbound<M>) => Outcome): Outcome {
+  const message = kind.parse(row.subject ?? "", row.body ?? "")
+  if (!message) return skip(row.id, kind.malformed, "done")
+  const from = senderOf(row)
+  const sender = remoteSender(from)
+  if (!sender) return skip(row.id, `보낸 쪽(${from || "없음"})이 다른 맥에서 온 메시지가 아니다`, "done")
+  const peer = peerOfSender(env, sender)
+  if (!peer || (kind.byDevice && !env.devices.has(peer.id))) return skip(row.id, kind.stranger(from), "held")
+  return handle({ messageId: row.id, sequence: row.sequence ?? 0, message, peer, terminal: sender.terminal })
+}
+
+// 처리하다 난 오류는 알리고 다음 --sync 에서 다시 본다
+function waitOnError(label: string, run: () => Outcome): Outcome {
+  try {
+    return run()
+  } catch (e) {
+    say(`HANDOFF-WAIT ${label} ${(e as Error).message}`)
+    return "retry"
+  }
 }
 
 type Latest = Map<string, { sequence: number; terminal: string }>
 
 // 주소 변경. 환경으로 알아보는 상대의 장치에서 온 것만 받아 저장소 경계 설정과 끝나지 않은 기록의 주소를 바꾼다
-function applyAddress(env: Env, subject: string, body: string, from: string, messageId: string, at: { sequence: number; newest: Latest }): Outcome {
-  const m = parseAddress(subject, body)
-  const sender = remoteSender(from)
-  if (!m) return skip(messageId, "주소 변경 메시지의 꼴이 틀렸다")
-  if (!sender) return skip(messageId, `보낸 쪽(${from || "없음"})이 다른 맥에서 온 메시지가 아니다`)
-  const peer = peerOfSender(env, sender)
-  if (!peer || !env.devices.has(peer.id)) return skip(messageId, `보낸 쪽(${from})이 환경으로 알아보는 상대(머신 정책 match: "environment")가 아니라 주소를 바꾸지 않는다`, true)
-  if (m.from !== peer.id || m.to !== env.selfId) return skip(messageId, "주소 변경의 보낸 맥이나 받는 맥이 등록한 값과 다르다", true)
+function applyAddress(env: Env, { message: m, peer, messageId, sequence }: Inbound<AddressMessage>, newest: Latest): Outcome {
+  if (m.from !== peer.id || m.to !== env.selfId) return skip(messageId, "주소 변경의 보낸 맥이나 받는 맥이 등록한 값과 다르다", "held")
   // 보류했다가 다시 보는 옛 주소 변경은, 그 뒤에 온 그 상대의 메시지가 다른 터미널이면 새 주소를 되돌리지 않는다
-  const latest = at.newest.get(peer.id)
-  if (noticed.has(messageId) && latest && latest.sequence > at.sequence && latest.terminal !== m.coordinator) return "done"
+  const latest = newest.get(peer.id)
+  if (noticed.has(messageId) && latest && latest.sequence > sequence && latest.terminal !== m.coordinator) return "done"
   if (!adoptAddress(env, peer, m.coordinator)) {
     say(`HANDOFF-WAIT ${messageId} 저장소 경계 설정의 ${peer.id} 주소를 바꾸지 못했다. 다음 --sync 에서 다시 본다`)
     return "retry"
@@ -1137,17 +1179,11 @@ function adoptAddress(env: Env, peer: Peer, coordinator: string): boolean {
 }
 
 // 되돌림 실패 알림. 이 맥이 넘긴 인계의 상대가 보낸 것만 알린다
-function returnFailed(env: Env, subject: string, body: string, from: string, messageId: string): Outcome {
-  const m = parseReturnFailed(subject, body)
-  const sender = remoteSender(from)
-  if (!m) return skip(messageId, "되돌림 실패 메시지의 꼴이 틀렸다")
-  if (!sender) return skip(messageId, `보낸 쪽(${from || "없음"})이 다른 맥에서 온 메시지가 아니다`)
-  const peer = peerOfSender(env, sender)
-  if (!peer) return skip(messageId, `보낸 쪽(${from})이 이 저장소에 등록한 상대 코디네이터가 아니다`, true)
+function returnFailed(env: Env, { message: m, peer, messageId }: Inbound<ReturnFailedMessage>): Outcome {
   const record = readRecord(env.repo, m.id)
   const missing = `이 맥이 그 상대로 보낸 인계 ${m.id} 의 기록이 없다`
-  if (!record || record.role !== "send") return skip(messageId, missing)
-  if (record.peer.id !== peer.id || m.from !== peer.id || m.to !== env.selfId) return skip(messageId, missing, true)
+  if (!record || record.role !== "send") return skip(messageId, missing, "done")
+  if (record.peer.id !== peer.id || m.from !== peer.id || m.to !== env.selfId) return skip(messageId, missing, "held")
   if (record.pullRequestedAt && !record.pullSettledAt) {
     // 가져오기 요청에 대한 답이다. 커밋과 push 실패는 원격 인스턴스가 다음 --sync 에서 이어 가므로 요청을 다시 보내지 않는다
     record.pullSettledAt = new Date().toISOString()
@@ -1157,7 +1193,13 @@ function returnFailed(env: Env, subject: string, body: string, from: string, mes
   return "done"
 }
 
-type InboxMessage = { id: string; subject?: string; body?: string; from_handle?: string; sequence?: number; [key: string]: unknown }
+// 인계 요청과 회신
+function receiveHandoff(env: Env, { message: m, peer, messageId, sequence, terminal }: Inbound<HandoffMessage>, newest: Latest): Outcome {
+  // 환경으로 알아보는 상대가 새 터미널에서 보냈으면 그 주소로 맞춘다. 걸린 기능 없이 다시 뜬 상대는 주소 변경을 보내지 않으므로 여기서 따라간다. 그 상대가 보낸 가장 나중 메시지일 때만 맞춘다
+  if (env.devices.has(peer.id) && sequence >= (newest.get(peer.id)?.sequence ?? 0) && /^term_[\w-]+$/.test(terminal) && m.from === peer.id && m.to === env.selfId && !adoptAddress(env, peer, terminal))
+    throw new Error(`저장소 경계 설정의 ${peer.id} 주소를 바꾸지 못했다. 다음 --sync 에서 다시 본다`)
+  return m.kind === "request" ? receiveRequest({ ...env, peer }, m, messageId) : finishSend({ ...env, peer }, m, messageId)
+}
 
 // 받은편지함의 인계 요청과 회신을 처리한다. 부르는 쪽은 저장소 인계 잠금(lockFile) 안에서 부른다
 export function syncHandoffs(env: Env, runId: string, opts: { relayOnly?: boolean } = {}): number {
@@ -1178,46 +1220,17 @@ export function syncHandoffs(env: Env, runId: string, opts: { relayOnly?: boolea
   for (const row of messages) {
     const subject = row.subject ?? ""
     if (seen.has(row.id)) continue
-    if (isRelaySubject(subject)) {
-      if (relayMessage(env, row, runId, Boolean(opts.relayOnly)) === "done") {
-        seen.add(row.id)
-        handled++
-      }
-      continue
-    }
-    if (opts.relayOnly) continue
-    const special = subject.startsWith(ADDRESS_SUBJECT) ? applyAddress : subject.startsWith(RETURN_FAILED_SUBJECT) ? returnFailed : null
-    if (!special && !subject.startsWith("[orch 인계")) continue
-    const m = special ? null : parseMessage(subject, row.body ?? "")
-    const from = senderOf(row)
-    const sender = remoteSender(from)
     let outcome: Outcome
-    try {
-      if (special) outcome = special(env, subject, row.body ?? "", from, row.id, { sequence: row.sequence ?? 0, newest })
-      else if (!m) outcome = skip(row.id, "인계 메시지의 꼴이 틀렸다")
-      else if (!sender) outcome = skip(row.id, `보낸 쪽(${from || "없음"})이 다른 맥에서 온 메시지가 아니다`)
-      else {
-        const peer = peerOfSender(env, sender)
-        if (!peer) outcome = skip(row.id, `보낸 쪽(${from})이 이 저장소에 등록한 상대 코디네이터가 아니다`, true)
-        else {
-          touched.add(m.id)
-          // 환경으로 알아보는 상대가 새 터미널에서 보냈으면 그 주소로 맞춘다. 걸린 기능 없이 다시 뜬 상대는 주소 변경을 보내지 않으므로 여기서 따라간다. 그 상대가 보낸 가장 나중 메시지일 때만 맞춘다
-          if (
-            env.devices.has(peer.id) &&
-            (row.sequence ?? 0) >= (newest.get(peer.id)?.sequence ?? 0) &&
-            /^term_[\w-]+$/.test(sender.terminal) &&
-            m.from === peer.id &&
-            m.to === env.selfId &&
-            !adoptAddress(env, peer, sender.terminal)
-          )
-            throw new Error(`저장소 경계 설정의 ${peer.id} 주소를 바꾸지 못했다. 다음 --sync 에서 다시 본다`)
-          outcome = m.kind === "request" ? receiveRequest({ ...env, peer }, m, row.id) : finishSend({ ...env, peer }, m, row.id)
-        }
-      }
-    } catch (e) {
-      say(`HANDOFF-WAIT ${m?.id ?? row.id} ${(e as Error).message}`)
-      outcome = "retry"
-    }
+    if (isRelaySubject(subject)) outcome = receive(env, row, RELAY, (got) => relayMessage(env, got, runId, Boolean(opts.relayOnly)))
+    else if (opts.relayOnly) continue
+    else if (subject.startsWith(ADDRESS_SUBJECT)) outcome = waitOnError(row.id, () => receive(env, row, ADDRESS, (got) => applyAddress(env, got, newest)))
+    else if (subject.startsWith(RETURN_FAILED_SUBJECT)) outcome = waitOnError(row.id, () => receive(env, row, RETURN_FAILED, (got) => returnFailed(env, got)))
+    else if (subject.startsWith("[orch 인계"))
+      outcome = receive(env, row, HANDOFF, (got) => {
+        touched.add(got.message.id)
+        return waitOnError(got.message.id, () => receiveHandoff(env, got, newest))
+      })
+    else continue
     if (outcome === "done") {
       seen.add(row.id)
       handled++
@@ -1243,19 +1256,12 @@ export function syncHandoffs(env: Env, runId: string, opts: { relayOnly?: boolea
   return 0
 }
 
-// 질문 전달 메시지 하나. 보낸 쪽이 등록한 상대 코디네이터인지 인계 메시지와 같은 방법으로 확인한다
-function relayMessage(env: Env, row: InboxMessage, runId: string, offline: boolean): Outcome {
-  const m = parseRelay(row.subject ?? "", row.body ?? "")
-  const from = senderOf(row)
-  const sender = remoteSender(from)
-  if (!m) return skip(row.id, "질문 전달 메시지의 꼴이 틀렸다")
-  if (!sender) return skip(row.id, `보낸 쪽(${from || "없음"})이 다른 맥에서 온 메시지가 아니다`)
-  const peer = peerOfSender(env, sender)
-  if (!peer) return skip(row.id, `보낸 쪽(${from})이 이 저장소에 등록한 상대 코디네이터가 아니다`, true)
+// 질문 전달 메시지 하나
+function relayMessage(env: Env, { message: m, peer, messageId }: Inbound<RelayMessage>, runId: string, offline: boolean): Outcome {
   try {
-    const done = handleRelayMessage(env, { messageId: row.id, message: m, peer, runId, offline })
-    if (done.outcome !== "held" || !noticed.has(row.id)) for (const line of done.lines) say(line)
-    if (done.outcome === "held") noticed.add(row.id)
+    const done = handleRelayMessage(env, { messageId, message: m, peer, runId, offline })
+    if (done.outcome !== "held" || !noticed.has(messageId)) for (const line of done.lines) say(line)
+    if (done.outcome === "held") noticed.add(messageId)
     return done.outcome
   } catch (e) {
     say(`RELAY-WAIT ${m.id} ${(e as Error).message}`)

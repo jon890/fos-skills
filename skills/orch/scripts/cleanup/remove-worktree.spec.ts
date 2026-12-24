@@ -4,10 +4,11 @@
 //   orca, lsof, ps, sleep, docker  node 로 쓴 가짜 실행 파일을 이 프로세스 안에서 평가한다(modules/testkit/inproc-bin.ts)
 //
 // 가짜 sleep 은 부를 때마다 시계(slept)를 1 올리고, gone 에 이른 프로세스를 지운다.
+// 정리 명령(cleanup-sweep.ts)이 워크트리를 지우는 판정도 끝에서 함께 본다. 그 세계는 tests/fixtures/cleanup-sweep.ts 가 소유한다.
 // takeoverAt 에 이르면 worker 행의 소유 상태를 user_owned 로 바꾼다. 기다리는 사이에 사용자가 터미널을 넘겨받은 것이다.
 
 import assert from "node:assert/strict"
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs"
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { basename, delimiter, dirname, join } from "node:path"
 import { afterEach, beforeEach, describe } from "node:test"
@@ -23,6 +24,8 @@ import type { PrFacts } from "../lib/github/types.ts"
 import { withRun, withRunAsync, type RunOptions, type RunResult } from "../lib/proc.ts"
 import { MemoryGitHub, portCallLine } from "../../tests/fixtures/github-memory-model.ts"
 import { callMain } from "../../tests/fixtures/in-process.ts"
+import * as sweep from "../../tests/fixtures/cleanup-sweep.ts"
+import { VERIFY_TTL_MS, readVerifyRecord, verifyPath, writeVerifyRecord } from "../lib/cleanup/verify-records.ts"
 
 const SCRIPT = fileURLToPath(new URL("./remove-worktree.ts", import.meta.url))
 const HOOK = "node /x/oh-my-claudecode/dist/hooks/session-end/worker.js --omc-session-end-worker {}"
@@ -47,6 +50,8 @@ type State = {
   // 가짜 docker 가 답할 컨테이너(docker container inspect 의 행)와 데몬이 꺼졌는지. 부른 인자는 dockerCalls 에 쌓인다
   docker?: { containers: unknown[] }
   dockerDown?: boolean
+  // 가짜 lsof 가 이 종료 코드와 오류로 끝난다
+  lsofFail?: number
 }
 
 let tmp: string
@@ -58,6 +63,8 @@ let env: NodeJS.ProcessEnv
 let memoryGit: MemoryGit
 // 포트를 거치지 않고 gh 실행 파일을 부른 호출
 let ghCalls: string[]
+// 사용자의 git 설정이 status.showUntrackedFiles=no 인 것처럼 답한다. 메모리 가짜는 이 설정을 읽지 않는다
+let hideUntracked: boolean
 
 // 테스트가 git 을 직접 부르는 자리. 메모리 가짜에 보낸다
 function git(...args: string[]): string {
@@ -77,7 +84,11 @@ const argv = process.argv.slice(2)
 
 // 이 테스트의 외부 명령. git 은 메모리 가짜, 가짜 폴더의 실행 파일과 ORCA, DOCKER 경로는 평가, gh 는 기록만 하고 97 로 끝낸다
 function route(argv: string[], opts: RunOptions = {}): RunResult {
-  if (argv[0] === "git") return memoryGit.run(argv.slice(1), { cwd: opts.cwd })
+  if (argv[0] === "git") {
+    const done = memoryGit.run(argv.slice(1), { cwd: opts.cwd })
+    const hidden = hideUntracked && argv.includes("status") && !argv.some((arg) => /^(?:status\.showUntrackedFiles=(?:normal|all)|--untracked-files=(?:normal|all))$/.test(arg))
+    return hidden ? { ...done, stdout: done.stdout.replace(/^\?\? .*\n/gm, "") } : done
+  }
   if (basename(argv[0]) === "gh" || argv[0] === process.env.GH) {
     ghCalls.push(argv.slice(1).join(" "))
     return { code: 97, stdout: "", stderr: `이 테스트는 gh 를 띄우지 않는다: ${argv.slice(1).join(" ")}\n`, timedOut: false }
@@ -94,6 +105,7 @@ beforeEach(() => {
   mkdirSync(bin)
   memoryGit = new MemoryGit()
   ghCalls = []
+  hideUntracked = false
   env = {
     ...process.env,
     PATH: [bin, dirname(process.execPath), process.env.PATH ?? ""].join(delimiter),
@@ -160,7 +172,19 @@ else if (argv[0] === 'ps') console.log(rows.map((c) => c.Id).join('\\n'))
 else if (argv[0] === 'container' && argv[1] === 'inspect') console.log(JSON.stringify(rows))
 `,
   )
-  fake(bin, "lsof", `for (const q of st.procs || []) console.log('p' + q.pid + '\\nn' + q.cwd)\n`)
+  // 실제 lsof 처럼 로캘이 UTF-8 이 아니면 ASCII 밖의 글자를 바이트마다 \xNN 으로 낸다
+  fake(
+    bin,
+    "lsof",
+    `if (st.lsofFail) {
+  console.error('lsof: 실패')
+  process.exit(st.lsofFail)
+}
+const utf8 = /UTF-8$/.test(process.env.LC_ALL || process.env.LC_CTYPE || process.env.LANG || '')
+const shown = (path) => utf8 ? path : [...Buffer.from(path)].map((b) => b < 128 ? String.fromCharCode(b) : '\\\\x' + b.toString(16)).join('')
+for (const q of st.procs || []) console.log('p' + q.pid + '\\nn' + shown(q.cwd))
+`,
+  )
   fake(bin, "ps", `for (const q of st.procs || []) console.log(q.pid + ' ' + (q.ppid ?? 1) + ' ' + q.command)\n`)
   fake(
     bin,
@@ -413,17 +437,90 @@ describe("짧은 출력", () => {
 })
 
 describe("원격에 없는 커밋", () => {
-  test("원격에 같은 제목의 커밋이 있으면 rebase 된 것으로 보고 지운다", async () => {
-    writeFileSync(join(wt, "a.txt"), "a")
+  const TITLE = "fix: 리뷰 반영"
+
+  // 워크트리에 원격에 없는 커밋 하나를 만든다
+  function localCommit(text: string, title = TITLE): void {
+    writeFileSync(join(wt, "a.txt"), text)
     git("-C", wt, "add", "a.txt")
-    git("-C", wt, "commit", "-q", "-m", "fix(x): 같은 제목 (#1)")
-    // 원격의 다른 브랜치에 같은 제목으로 다른 해시의 커밋을 올린다
-    git("-C", repo, "checkout", "-q", "-b", "rebased", "origin/main")
-    git("-C", repo, "commit", "-q", "--allow-empty", "-m", "fix(x): 같은 제목 (#1)")
-    git("-C", repo, "push", "-q", "origin", "rebased")
+    git("-C", wt, "commit", "-q", "-m", title)
+  }
+
+  // 원격의 다른 브랜치에 커밋을 차례로 올린다. 앞에 다른 커밋을 두어 부모와 해시가 워크트리의 커밋과 다르다
+  function remoteCommits(branch: string, commits: { text: string; title?: string }[]): void {
+    git("-C", repo, "checkout", "-q", "-b", branch, "origin/main")
+    git("-C", repo, "commit", "-q", "--allow-empty", "-m", `${branch} 의 앞 커밋`)
+    for (const { text, title } of commits) {
+      writeFileSync(join(repo, "a.txt"), text)
+      git("-C", repo, "add", "a.txt")
+      git("-C", repo, "commit", "-q", "-m", title ?? TITLE)
+    }
+    git("-C", repo, "push", "-q", "origin", branch)
+  }
+
+  test("원격 커밋과 제목은 같고 내용이 다르면 거부하고 워크트리와 브랜치를 남긴다", async () => {
+    localCommit("원격에 없는 내용")
+    remoteCommits("other", [{ text: "다른 작업의 내용" }])
+    const r = await removeWorktree({}, ["--delete-branch"])
+    assert.equal(r.code, 1, r.out)
+    has(r.out, `거부: ${wt} 에 원격에 없는 커밋 1 개`)
+    assert.equal(existsSync(wt), true)
+    git("-C", repo, "rev-parse", "--verify", "refs/heads/feat")
+  })
+
+  test("원격 커밋과 들여쓰기만 다르면 거부하고 워크트리와 브랜치를 남긴다", async () => {
+    localCommit("if a:\n    b()\n    c()\n")
+    remoteCommits("other", [{ text: "if a:\n    b()\nc()\n" }])
+    const r = await removeWorktree({}, ["--delete-branch"])
+    assert.equal(r.code, 1, r.out)
+    has(r.out, `거부: ${wt} 에 원격에 없는 커밋 1 개`)
+    assert.equal(existsSync(wt), true)
+    git("-C", repo, "rev-parse", "--verify", "refs/heads/feat")
+  })
+
+  test("되풀이되는 블록에서 고친 자리만 다르면 거부한다", async () => {
+    const jobs = (changed: number) => [0, 1, 2].map((n) => `job:\n  a\n  b\n  c\n  d: ${n === changed ? 2 : 1}\n  e\n  f\n  g\n`).join("")
+    writeFileSync(join(repo, "a.txt"), jobs(-1))
+    git("-C", repo, "add", "a.txt")
+    git("-C", repo, "commit", "-q", "-m", "base")
+    git("-C", repo, "push", "-q", "origin", "main")
+    git("-C", wt, "reset", "-q", "--hard", "origin/main")
+    localCommit(jobs(2))
+    remoteCommits("other", [{ text: jobs(1) }])
+    const r = await removeWorktree({})
+    assert.equal(r.code, 1, r.out)
+    has(r.out, `거부: ${wt} 에 원격에 없는 커밋 1 개`)
+    assert.equal(existsSync(wt), true)
+  })
+
+  test("rebase 로 해시만 바뀐 커밋이 원격에 있으면 지운다", async () => {
+    localCommit("a", "fix(x): 같은 제목 (#1)")
+    remoteCommits("rebased", [{ text: "a", title: "fix(x): 같은 제목 (#1)" }])
     const r = await removeWorktree({})
     assert.equal(r.code, 0, r.out)
     assert.equal(existsSync(wt), false)
+  })
+
+  test("같은 제목의 원격 커밋이 여러 브랜치에 있어도 내용이 같은 것을 찾아 지운다", async () => {
+    localCommit("a")
+    remoteCommits("rebased", [{ text: "a" }, { text: "b" }])
+    remoteCommits("other", [{ text: "c" }])
+    const r = await removeWorktree({})
+    assert.equal(r.code, 0, r.out)
+    assert.equal(existsSync(wt), false)
+  })
+
+  test("원격 커밋과 비교하지 못하면 거부한다", async (t) => {
+    localCommit("a")
+    remoteCommits("rebased", [{ text: "a" }])
+    const real = memoryGit.run.bind(memoryGit)
+    t.mock.method(memoryGit, "run", (args: string[], call?: { cwd?: string }) =>
+      args.includes("merge-tree") ? { code: 128, stdout: "", stderr: "fatal: 실패\n", timedOut: false as const } : real(args, call),
+    )
+    const r = await removeWorktree({})
+    assert.equal(r.code, 1, r.out)
+    has(r.out, "원격에 없는 커밋 1 개")
+    assert.equal(existsSync(wt), true)
   })
 
   test("squash 머지는 제목이 달라 --merged-head 없이는 거부하고, 주면 지운다", async () => {
@@ -462,6 +559,98 @@ describe("원격에 없는 커밋", () => {
     assert.equal(r.code, 1, r.out)
     has(r.out, "커밋 안 된 변경")
     assert.equal(existsSync(wt), true)
+  })
+})
+
+describe("쓰는 프로세스 조회", () => {
+  test("lsof 가 오류로 끝나면 거부한다. 목록 없이 오류만 낸 1 도 같다", async () => {
+    for (const lsofFail of [1, 2]) {
+      const r = await removeWorktree({ lsofFail })
+      assert.equal(r.code, 1, r.out)
+      has(r.out, "거부: cwd 프로세스 조회 실패")
+      assert.equal(existsSync(wt), true)
+    }
+  })
+
+  test("로캘이 C 여도 한글 경로를 쓰는 프로세스를 찾아 거부한다", async () => {
+    const korean = join(tmp, "한글-작업")
+    git("-C", repo, "worktree", "remove", wt)
+    git("-C", repo, "worktree", "add", "-q", korean, "feat")
+    wt = korean
+    const r = await removeWorktree({ procs: [proc(42, "node server.js")] }, [], { env: { LC_ALL: "C" } })
+    assert.equal(r.code, 1, r.out)
+    has(r.out, "pid 42")
+    assert.equal(existsSync(wt), true)
+  })
+})
+
+describe("git status 가 보이지 않는 파일", () => {
+  function put(root: string, file: string, text = "SECRET=1\n"): void {
+    mkdirSync(dirname(join(root, file)), { recursive: true })
+    writeFileSync(join(root, file), text)
+  }
+
+  beforeEach(() => writeFileSync(join(repo, ".git", "info", "exclude"), ".env*\n*.local.*\nnode_modules/\nbuild/\n.claude/\n.orch/\n"))
+
+  test("status.showUntrackedFiles=no 여도 새 파일이 있으면 거부한다", async () => {
+    hideUntracked = true
+    writeFileSync(join(wt, "draft.txt"), "x")
+    const r = await removeWorktree({})
+    assert.equal(r.code, 1, r.out)
+    has(r.out, "커밋 안 된 변경")
+    assert.equal(existsSync(join(wt, "draft.txt")), true)
+  })
+
+  test("주 checkout 에 없거나 내용이 다른 설정 파일은 이름을 알리고 거부한다. 내용은 내지 않는다", async () => {
+    put(repo, ".env", "SECRET=main\n")
+    put(wt, ".env")
+    put(wt, "web/app.local.yml")
+    const r = await removeWorktree({})
+    assert.equal(r.code, 1, r.out)
+    has(r.out, "설정 파일(git 이 무시한다): .env, web/app.local.yml.")
+    lacks(r.out, "SECRET")
+    assert.equal(existsSync(join(wt, ".env")), true)
+  })
+
+  test("추적하는 파일이 있는 build 폴더 안의 설정 파일도 본다", async () => {
+    put(wt, "tools/build/run.sh", "x")
+    writeFileSync(join(repo, ".git", "info", "exclude"), ".env*\n")
+    git("-C", wt, "add", "-A")
+    git("-C", wt, "commit", "-q", "-m", "도구")
+    git("-C", wt, "push", "-q", "origin", "feat")
+    put(wt, "tools/build/.env")
+    const r = await removeWorktree({})
+    assert.equal(r.code, 1, r.out)
+    has(r.out, "tools/build/.env")
+  })
+
+  test("다시 만들 수 있는 폴더, 주 checkout 과 같은 파일, 링크, orch 가 둔 파일, 견본은 막지 않는다", async () => {
+    put(repo, ".env")
+    put(wt, ".env")
+    put(repo, "shared.env", "x")
+    writeFileSync(join(repo, ".git", "info", "exclude"), ".env*\n*.env\n*.local.*\nnode_modules/\nbuild/\n.claude/\n.orch/\n")
+    symlinkSync(join(repo, "shared.env"), join(wt, "linked.env"))
+    put(wt, "node_modules/pkg/.env")
+    put(wt, "web/build/.env.production")
+    put(wt, ".env.example")
+    put(repo, ".claude/settings.local.json", "{}")
+    put(wt, ".claude/settings.local.json", '{"permissions":{"deny":["x"]}}')
+    put(wt, ".orch/worker-specs/0123/notes.local.md")
+    const r = await removeWorktree({})
+    assert.equal(r.code, 0, r.out)
+    assert.equal(existsSync(wt), false)
+    assert.equal(existsSync(join(repo, "shared.env")), true)
+  })
+
+  test("추적하는 *.local.* 파일은 막지 않는다", async () => {
+    // 메모리 가짜는 무시 규칙에 걸린 추적 파일을 지워진 것으로 본다. 규칙 없이 추적 여부만 본다
+    writeFileSync(join(repo, ".git", "info", "exclude"), "")
+    put(wt, "config/app.local.json", "{}")
+    git("-C", wt, "add", "config/app.local.json")
+    git("-C", wt, "commit", "-q", "-m", "설정")
+    git("-C", wt, "push", "-q", "origin", "feat")
+    const r = await removeWorktree({})
+    assert.equal(r.code, 0, r.out)
   })
 })
 
@@ -707,3 +896,78 @@ describe("Docker 자원", () => {
 })
 
 describe("옛 경로", () => {})
+
+describe("정리 명령(cleanup-sweep)이 직접 지우는 워크트리", () => {
+  const { fx, runSweep, exists, gone } = sweep
+
+  function oldVerify(name: string): string {
+    const path = verifyPath(fx.repo, name)
+    sweep.git("-C", fx.repo, "worktree", "add", "-q", "--detach", path, "origin/main")
+    const sha = sweep.git("-C", path, "rev-parse", "HEAD")
+    writeVerifyRecord(fx.repo, { name, path, sha, at: new Date(Date.now() - VERIFY_TTL_MS - 60_000).toISOString(), session: null })
+    return path
+  }
+
+  function detached(name: string): string {
+    const path = join(fx.tmp, name)
+    sweep.git("-C", fx.repo, "worktree", "add", "-q", "--detach", path, "origin/main")
+    return path
+  }
+
+  test("프로세스 조회가 실패하면 검증, detached, 머지된 워크트리와 남은 폴더를 모두 남기고 이유를 한 줄씩 낸다", async () => {
+    const merged = sweep.worktree("merged")
+    sweep.squashMerge("merged", merged)
+    const residue = join(fx.repo, "worktrees", "repo", "residue")
+    mkdirSync(join(residue, "build"), { recursive: true })
+    const paths = [oldVerify("held"), detached("outside"), merged, residue]
+    fx.answers.set(join(fx.bin, "lsof"), () => ({ code: 2, stdout: "", stderr: "lsof: 첫 줄\n둘째 줄\n", timedOut: false }))
+    for (const args of [[], ["--apply"]]) {
+      const out = await runSweep(args)
+      for (const path of paths) {
+        exists(path, out)
+        const kept = out.split("\n").filter((line) => line.startsWith(`남김 ${path}: `))
+        assert.equal(kept.length, 1, out)
+        has(kept[0], "작업 디렉터리 점유 프로세스를 조회하지 못했다(lsof 종료 코드 2): lsof: 첫 줄 둘째 줄")
+      }
+    }
+  })
+
+  test("로캘을 정하지 않은 환경에서도 UTF-8 로캘로 프로세스를 조회한다", async () => {
+    const path = oldVerify("locale")
+    const locales: (string | undefined)[] = []
+    fx.answers.set(join(fx.bin, "lsof"), (_args, env) => {
+      locales.push(env.LC_ALL)
+      return null
+    })
+    gone(path, await runSweep(["--apply"]))
+    assert.ok(locales.length > 0)
+    for (const locale of locales) assert.match(locale ?? "", /\.UTF-8$/)
+  })
+
+  test("6시간이 지난 검증 워크트리도 HEAD 가 옮겨졌으면 커밋과 기록을 남긴다", async () => {
+    const path = oldVerify("moved")
+    sweep.git("-C", path, "commit", "-q", "--allow-empty", "-m", "검증 중에 만든 커밋")
+    const head = sweep.git("-C", path, "rev-parse", "HEAD")
+    for (const args of [[], ["--apply"]]) {
+      const out = await runSweep(args)
+      exists(path, out)
+      has(out, `남김 검증 워크트리 ${path} (기록 moved): HEAD 가 만든 커밋`)
+      has(out, `${head} 로 움직였다`)
+    }
+    assert.ok(readVerifyRecord(fx.repo, "moved"))
+  })
+
+  test("주 checkout 에 없는 설정 파일이 있으면 터미널을 닫기 전에 남기고 이름을 알린다", async () => {
+    const merged = sweep.mergedWorkerWithTerminal("merged", "succeeded", "completed")
+    const outside = detached("outside")
+    writeFileSync(join(fx.repo, ".git", "info", "exclude"), ".env\n/worktrees/\n")
+    for (const path of [merged, outside]) writeFileSync(join(path, ".env"), "SECRET=1\n")
+    const out = await runSweep(["--run", "run_x", "--apply"])
+    for (const path of [merged, outside]) exists(path, out)
+    has(out, `건너뜀 ${merged}: 주 checkout 에 같은 내용이 없는 설정 파일(git 이 무시한다): .env`)
+    assert.deepEqual(sweep.sweepCalls("terminal close"), [])
+    const all = await runSweep(["--apply"])
+    exists(outside, all)
+    has(all, `건너뜀 detached ${outside}: 주 checkout 에 같은 내용이 없는 설정 파일(git 이 무시한다): .env`)
+  })
+})

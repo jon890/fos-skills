@@ -60,6 +60,8 @@ const STRUCTURE_DIR = "skills/orch/tests/structure/"
 
 // 파일 이름을 직접 참조하지 않는 검사를 바뀐 경로로 고른다.
 const STRUCTURAL_CHECKS = [
+  // 저장소의 모든 글 파일을 읽는 검사. 어느 파일이 바뀌어도 깨질 수 있다.
+  { path: /./, tests: ["scripts/repo-checks/public-names.spec.ts"] },
   { path: { test: (file: string) => TEST_FILE.test(file) || TEST_HELPER_FILE.test(file) }, tests: ["scripts/test-runner/check-no-process-tests.spec.ts"] },
   { path: /^skills\/[^/]+\/scripts\/.+\.ts$/, tests: ["scripts/repo-checks/runtime-policy.spec.ts"] },
   { path: /^skills\/orch\/scripts\/core\/.+\.ts$/, tests: ["skills/orch/tests/structure/core-boundary.spec.ts"] },

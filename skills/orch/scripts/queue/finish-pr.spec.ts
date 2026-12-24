@@ -735,6 +735,233 @@ describe("finish-pr 흐름", { concurrency: 4 }, () => {
     }
   })
 
+  // 연동 요청에 연결된 합친 기능 항목 하나를 두고, 마무리를 돌린 뒤의 항목과 요청 상태를 읽는다
+  function requestItem(c: Ctx, path: Path, left: Json) {
+    const record = requestScene(c)
+    writeFileSync(record, JSON.stringify({ ...JSON.parse(readFileSync(record, "utf8")), delivery_id: "approved", delivery_state: "delivered", response_version: 1 }))
+    const file = join(c.tmp, "board.json")
+    const save = (item: Json) => writeFileSync(file, JSON.stringify({ items: [item] }))
+    const load = (): Json => JSON.parse(readFileSync(file, "utf8")).items[0]
+    save({ ...closingItem(path), id: "req-1", absorbed: ["b"], ...left })
+    Object.assign(c.state, { prs: { 78: { state: "CLOSED" }, 79: { state: "OPEN" } } })
+    c.state.orca = { runs: [{ id: "run_from", coordinator_handle: "term_f" }], terminals: [{ handle: "term_f", agentIdentity: "claude", connected: true }] }
+    const event = join(c.tmp, "event.jsonl")
+    hook(c, recorder(event))
+    return {
+      save,
+      load,
+      // 이 항목에는 받는 쪽 머리 줄이 없어, 요청을 닫으면 보드 반영이 pending 으로 남고 다음 마무리가 연동 요청으로 보지 않는다.
+      // 반영이 끝난 상태로 만들어야 다시 실행한 마무리도 연동 요청의 경로를 탄다
+      settle: () => {
+        const saved = JSON.parse(readFileSync(record, "utf8"))
+        writeFileSync(record, JSON.stringify({ ...saved, board: { ...saved.board, pending: [] } }))
+      },
+      finish: (args = COMPLETE, env = {}, pr = "77") => c.finish([...args, "--board", file], env, pr),
+      states: () => [load().status, JSON.parse(readFileSync(record, "utf8")).state],
+      lasts: () => inputs(event).map((input) => input.last_of_task),
+    }
+  }
+
+  for (const path of ["마무리, PR 줄 있음", "마무리, 기능 단계"] as const) {
+    for (const [name, left] of [
+      ["남은 일이 없으면", {}],
+      ["다른 PR 이 머지 없이 닫혔으면", { pr: "77, 78" }],
+    ] as const) {
+      test(`연동 요청에 연결된 합친 기능 항목의 마무리는 ${name} 항목을 닫고 요청 완료를 보낸다: ${path}`, async (t) => {
+        const it = requestItem(setup(t), path, left)
+        const r = await it.finish()
+        assert.deepEqual([it.states(), it.lasts()], [["done", "done"], [true]], both(r))
+      })
+    }
+
+    for (const name of ["할 일이", "다른 PR 이", "번호 단계가"] as const) {
+      test(`연동 요청에 연결된 합친 기능 항목에 ${name} 남으면 머지한 PR 만 적고 열어 두며, 끝낸 뒤 마무리를 다시 실행하면 닫는다: ${path}`, async (t) => {
+        const [first] = closingItem(path).details
+        const [left, after]: Json[] = {
+          "할 일이": [{ next: [line("비용 확인")] }, { next: [] }],
+          "다른 PR 이": [{ pr: "77, 79" }, { pr: "" }],
+          "번호 단계가": [{ details: [first, line("2. 사람이 확인")] }, { details: [{ ...first, done: true }, line("2. 사람이 확인", true)] }],
+        }[name]
+        const it = requestItem(setup(t), path, left)
+        const r = await it.finish()
+        assert.equal(r.code, 0, both(r))
+        assert.deepEqual(it.states(), ["doing", "accepted"], both(r))
+        assert.match(String(it.load()["merged-pr"]), /77/)
+        assert.equal(it.load().details[0].done, true)
+        // 남은 일이 그대로면 다시 실행해도 닫지 않는다. 두 번 모두 짧은 출력에 이유와 다시 실행할 명령이 남는다
+        const still = await it.finish(COMPLETE, { ORCH_OUTPUT: "short" })
+        assert.deepEqual(it.states(), ["doing", "accepted"], both(still))
+        for (const run of [r, still]) assert.match(run.stdout, /^REQUEST-OPEN R1 보드 req-1 를 열어 두었다\(.+\)\. .*queue finish 77 를 다시 실행한다/m)
+        it.save({ ...it.load(), ...after })
+        const again = await it.finish()
+        assert.deepEqual(
+          [it.states(), it.lasts()],
+          [
+            ["done", "done"],
+            [false, false, true],
+          ],
+          both(again),
+        )
+      })
+    }
+  }
+
+  for (const path of ["마무리, PR 줄 있음", "마무리, 기능 단계"] as const) {
+    test(`같은 업무의 다른 PR 이 열려 있어도 연동 요청의 합친 기능 항목은 남은 일을 끝낸 뒤 다시 실행한 마무리가 닫고, 업무는 완료로 알리지 않는다: ${path}`, async (t) => {
+      const c = setup(t)
+      const it = requestItem(c, path, { next: [line("비용 확인")] })
+      c.state.open = [
+        { number: 77, title: "[PROJ-123] 로그인 고침" },
+        { number: 80, title: "[PROJ-123] 뒷부분" },
+      ]
+      const args = ["--task-pattern", PATTERN]
+      const r = await it.finish(args)
+      assert.deepEqual(it.states(), ["doing", "accepted"], both(r))
+      it.save({ ...it.load(), next: [] })
+      const again = await it.finish(args)
+      has(both(again), "마지막 PR 판정: 중간(업무 PROJ-123, 남은 PR #80")
+      // 항목과 요청은 닫되, 열린 PR 이 남은 업무는 완료로 알리지 않는다
+      assert.deepEqual(
+        [it.states(), it.lasts()],
+        [
+          ["done", "done"],
+          [false, false],
+        ],
+        both(again),
+      )
+    })
+  }
+
+  // 같은 업무의 다른 PR #80 이 열려 있는 상황. 첫 마무리부터 업무의 마지막 PR 이 아니다
+  const openSibling = (c: Ctx) => {
+    c.state.open = [
+      { number: 77, title: "[PROJ-123] 로그인 고침" },
+      { number: 80, title: "[PROJ-123] 뒷부분" },
+    ]
+  }
+  const JUDGE = ["--task-pattern", PATTERN]
+
+  for (const path of ["마무리, PR 줄 있음", "마무리, 기능 단계"] as const) {
+    for (const [name, shape] of [
+      ["합친", {}],
+      ["합치지 않은", { absorbed: undefined }],
+    ] as const) {
+      test(`같은 업무의 다른 PR 이 열려 있으면 연동 요청의 ${name} 기능 항목은 닫되 업무의 마지막 PR 로 알리지 않고 지시서를 남긴다: ${path}`, async (t) => {
+        const c = setup(t)
+        const it = requestItem(c, path, shape)
+        openSibling(c)
+        writeFileSync(join(c.specs, "spec-x.md"), "# x\n업무: PROJ-123\n브랜치: `feat/x`\n")
+        const r = await it.finish([...JUDGE, "--specs-dir", c.specs, "--spec-task-pattern", SPEC_PATTERN])
+        assert.deepEqual([it.states(), it.lasts()], [["done", "done"], [false]], both(r))
+        has(r.stdout, "마지막 PR 판정: 중간(업무 PROJ-123, 남은 PR #80")
+        assert.equal(existsSync(join(c.specs, "spec-x.md")), true)
+        // 이미 닫은 항목의 마무리를 다시 실행해도 같다
+        it.settle()
+        const again = await it.finish(JUDGE)
+        assert.deepEqual(it.lasts(), [false, false], both(again))
+      })
+    }
+
+    test(`다른 PR 이 없는 연동 요청의 기능 항목은 닫고 업무의 마지막 PR 로 알린다: ${path}`, async (t) => {
+      const c = setup(t)
+      const it = requestItem(c, path, { absorbed: undefined })
+      c.state.open = [{ number: 77, title: "[PROJ-123] 로그인 고침" }]
+      const r = await it.finish(JUDGE)
+      assert.deepEqual([it.states(), it.lasts()], [["done", "done"], [true]], both(r))
+    })
+
+    // 판정을 건너뛰거나 하지 못한 경우는 항목을 닫는 조건이 last_of_task 를 정한다. --intermediate 도 이번에 반영해 닫거나 이미 닫은 항목이면 참이다
+    for (const [name, args, listFails] of [
+      ["--complete", ["--complete", ...JUDGE], false],
+      ["--intermediate", ["--intermediate", ...JUDGE], false],
+      ["판정 규칙이 없는 PR", [], false],
+      ["열린 PR 을 읽지 못한 PR", JUDGE, true],
+    ] as const) {
+      test(`${name} 은 다른 PR 이 열려 있어도 연동 요청의 기능 항목을 닫으면 last_of_task 가 참이다: ${path}`, async (t) => {
+        const c = setup(t)
+        const it = requestItem(c, path, {})
+        openSibling(c)
+        c.state.listFails = listFails
+        const r = await it.finish([...args])
+        assert.deepEqual([it.states(), it.lasts()], [["done", "done"], [true]], both(r))
+        it.settle()
+        const again = await it.finish([...args])
+        assert.deepEqual(it.lasts(), [true, true], both(again))
+      })
+    }
+
+    test(`--intermediate 로 다시 실행해 닫는 연동 요청의 항목은 업무의 마지막 PR 로 알리지 않는다: ${path}`, async (t) => {
+      const it = requestItem(setup(t), path, { next: [line("비용 확인")] })
+      await it.finish(["--intermediate"])
+      it.save({ ...it.load(), next: [] })
+      const r = await it.finish(["--intermediate"])
+      assert.deepEqual(
+        [it.states(), it.lasts()],
+        [
+          ["done", "done"],
+          [false, false],
+        ],
+        both(r),
+      )
+    })
+  }
+
+  for (const path of ["마무리, stages 있음", "마무리, stages 없음"] as const) {
+    for (const [name, shape] of [
+      ["합친", {}],
+      ["합치지 않은", { absorbed: undefined }],
+    ] as const) {
+      test(`같은 업무의 다른 PR 이 열려 있으면 연동 요청의 기능이 아닌 ${name} 항목은 열어 두고 업무의 마지막 PR 로 알리지 않는다: ${path}`, async (t) => {
+        const c = setup(t)
+        const it = requestItem(c, path, shape)
+        openSibling(c)
+        const r = await it.finish(JUDGE)
+        assert.deepEqual([it.states(), it.lasts()], [["doing", "accepted"], [false]], both(r))
+      })
+    }
+  }
+
+  test("연동 요청에 연결된 합친 기능 항목에 다른 PR 의 단계가 마지막으로 끝나면 다시 실행할 명령을 알리고, 다시 실행하면 닫는다", async (t) => {
+    const c = setup(t)
+    const it = requestItem(c, "마무리, 기능 단계", { pr: "77, 79", details: [line("1. 기능 docs-consolidate"), line("2. B PR #79 머지")] })
+    await it.finish()
+    c.state.prs = {}
+    const other = await it.finish(COMPLETE, { ORCH_OUTPUT: "short" }, "79")
+    assert.deepEqual(
+      [it.states(), it.load().details.map((d: Json) => d.done)],
+      [
+        ["doing", "accepted"],
+        [true, true],
+      ],
+      both(other),
+    )
+    assert.match(other.stdout, /^REQUEST-OPEN R1 보드 req-1 를 열어 두었다\. .*queue finish 79 를 다시 실행한다/m)
+    const again = await it.finish(COMPLETE, {}, "79")
+    assert.deepEqual(it.states(), ["done", "done"], both(again))
+  })
+
+  test("연동 요청에 연결된 합친 기능 항목의 단계를 PR 둘이 나눠 맡으면 먼저 머지한 PR 도 적고, 마지막 PR 의 마무리가 항목과 요청을 닫는다", async (t) => {
+    const base = closingItem("마무리, 기능 단계")
+    const it = requestItem(setup(t), "마무리, 기능 단계", {
+      pr: "77, 79",
+      workers: [...base.workers, { ...base.workers[0], dispatch: "d_other", worktree: "wt2", branch: "feat/y", pr: 79, "feature-steps": "2" }],
+      details: [line("1. 기능 verify"), line("2. 기능 docs-consolidate")],
+    })
+    const r = await it.finish()
+    assert.deepEqual(
+      [it.states(), it.load().details.map((d: Json) => d.done)],
+      [
+        ["doing", "accepted"],
+        [true, false],
+      ],
+      both(r),
+    )
+    // 79 가 머지된 뒤의 보드. 남은 단계를 이 PR 이 맡은 것으로 두고 마무리한다
+    it.save({ ...it.load(), pr: "77", "merged-pr": "79", workers: [{ ...base.workers[0], "feature-steps": "2" }] })
+    const last = await it.finish()
+    assert.deepEqual(it.states(), ["done", "done"], both(last))
+  })
+
   test("요청 완료를 보내지 못해도 마무리는 FINISH-DONE 이고 다시 보낼 표시를 남기며, 바로 보내는 안내에 지식 옵션 둘을 보인다", async (t) => {
     const c = setup(t)
     const record = requestScene(c)
@@ -2733,8 +2960,19 @@ for (const via of ["마무리", "보드 맞추기"]) {
 }
 
 // 닫지 않는 조건 × 닫힐 수 있는 경로. 모든 칸에서 항목이 남고 남은 일이 그대로인지 본다
-type Path = "보드 맞추기, stages 있음" | "보드 맞추기, stages 없음" | "마무리, stages 있음" | "마무리, stages 없음" | "요청의 답" | "아침 정리"
-const PATHS: Path[] = ["보드 맞추기, stages 있음", "보드 맞추기, stages 없음", "마무리, stages 있음", "마무리, stages 없음", "요청의 답", "아침 정리"]
+const PATHS = [
+  "보드 맞추기, stages 있음",
+  "보드 맞추기, stages 없음",
+  "보드 맞추기, PR 줄 있음",
+  "보드 맞추기, 기능 단계",
+  "마무리, stages 있음",
+  "마무리, stages 없음",
+  "마무리, PR 줄 있음",
+  "마무리, 기능 단계",
+  "요청의 답",
+  "아침 정리",
+] as const
+type Path = (typeof PATHS)[number]
 const line = (text: string, done = false): Json => ({ text, done })
 const LEFT: [string, (item: Json) => Json][] = [
   ["정할 것(decide)이", () => ({ status: "decide", progress: "A안과 B안" })],
@@ -2742,12 +2980,32 @@ const LEFT: [string, (item: Json) => Json][] = [
   ["번호 없는 next 줄이", () => ({ next: [line("비용 확인")] })],
   ["남은 일 줄", (item) => ({ details: [...(item.details as Json[]), line("남은 일: PR #9")] })],
   ["반영하지 않은 다른 PR 이", (item) => ({ pr: item.pr ? "77, 78" : 78 })],
-  ["작업 중 worker", () => ({ workers: [{ role: "follow", worktree: "live", branch: "live", dispatch: "d_live", pr: null, status: "working", at: "2026-12-24" }] })],
+  [
+    "작업 중 worker",
+    (item) => ({ workers: [{ role: "follow", worktree: "live", branch: "live", dispatch: "d_live", pr: null, status: "working", at: "2026-12-24" }, ...((item.workers as Json[]) ?? [])] }),
+  ],
 ]
 function closingItem(path: Path): Json {
   const item = { id: "a", title: "합친 항목", status: "doing" }
   if (path === "요청의 답") return { ...item, "request-to": "other", details: [line("1. [wait: a 완료] 답 확인")] }
   if (path === "아침 정리") return { ...item, status: "wait", stages: "merge=1", details: [line("1. PR 머지", true)] }
+  if (path.endsWith("기능 단계"))
+    return {
+      ...item,
+      feature: "docs/features/rows",
+      pr: 77,
+      workers: [{ role: "impl", worktree: "wt", branch: "feat/x", dispatch: "d_impl", pr: 77, status: "done", at: "2026-12-24", "feature-steps": "1" }],
+      details: [line("1. 기능 docs-consolidate")],
+    }
+  if (path.endsWith("PR 줄 있음"))
+    return {
+      ...item,
+      feature: "docs/features/rows",
+      pr: 77,
+      workers: [{ role: "impl", worktree: "wt", branch: "feat/x", dispatch: "d_impl", pr: 77, status: "done", at: "2026-12-24", "pr-row": "r1" }],
+      "pr-rows": [{ id: "r1", number: 1, name: "저장", requirements: "REQ1", after: "", prs: [{ repo: "", number: 77 }], status: "열림" }],
+      details: [line("1. 기능 technical-design", true)],
+    }
   return { ...item, pr: 77, ...(path.endsWith("있음") ? { stages: "merge=1" } : {}), details: [line("1. PR #77 머지")] }
 }
 async function closeBy(t: TestContext, path: Path, item: Json): Promise<Json> {
@@ -2787,6 +3045,51 @@ for (const path of PATHS) {
   })
 }
 
+for (const [name, left] of [
+  ["할 일이", { next: [line("비용 확인")] }],
+  ["다른 PR 이", { pr: "77, 78" }],
+] as const) {
+  for (const path of ["마무리, PR 줄 있음", "마무리, 기능 단계"] as const) {
+    test(`합친 기능 항목에 ${name} 남으면 항목은 열어 두되 업무의 마지막 PR 로 알리고, 마무리를 다시 실행해도 같다: ${path}`, async (t) => {
+      const c = setup(t)
+      const event = join(c.tmp, "event.jsonl")
+      hook(c, recorder(event))
+      const file = join(c.tmp, "board.json")
+      writeFileSync(file, JSON.stringify({ items: [{ ...closingItem(path), absorbed: ["b"], ...left }] }))
+      Object.assign(c.state, { prs: { 78: { state: "OPEN" } } })
+      const r = await c.finish(["--complete", "--board", file])
+      assert.equal(r.code, 0, both(r))
+      has(both(r), `보드 a doing(합친 항목에 ${"pr" in left ? "반영하지 않은 PR 이 있다" : "번호 단계 밖의 다음 할 일이 있다"})`)
+      // 보드를 닫을지 정하려고 다른 PR 의 상태를 새로 조회하지 않는다
+      assert.deepEqual(
+        c.calls().filter((call) => call.includes("pr view 78")),
+        [],
+      )
+      const again = await c.finish(["--complete", "--board", file])
+      assert.equal(again.code, 0, both(again))
+      assert.deepEqual(
+        inputs(event).map((input) => input.last_of_task),
+        [true, true],
+      )
+      assert.equal(JSON.parse(readFileSync(file, "utf8")).items[0].status, "doing")
+    })
+  }
+}
+
+test("합친 기능 항목의 마무리는 종료를 확인한 worker 의 줄을 작업 중으로 세지 않고 닫으며, 확인하지 못했으면 닫지 않는다", async (t) => {
+  for (const confirmed of [true, false]) {
+    const c = setup(t)
+    c.state.orca = { workers: [{ dispatchId: "d_impl", dispatchStatus: "running", resource: { worktreeId: `repo::${c.wt}` } }] }
+    const file = join(c.tmp, "board.json")
+    const item = closingItem("마무리, PR 줄 있음")
+    writeFileSync(file, JSON.stringify({ items: [{ ...item, absorbed: ["b"], workers: (item.workers as Json[]).map((row) => ({ ...row, status: "working" })) }] }))
+    const r = await c.finish(["--complete", "--board", file, ...(confirmed ? ["--run", "run_1"] : [])], { FAKE_SEND_ENDS: "1" })
+    assert.equal(r.code, 0, both(r))
+    has(both(r), confirmed ? "보드 a done" : "보드 a doing(합친 항목에 worker 가 작업 중이다)")
+    assert.equal(JSON.parse(readFileSync(file, "utf8")).items[0].status, confirmed ? "done" : "doing")
+  }
+})
+
 test("absorbed 가 없는 항목의 결과는 합친 항목의 규칙과 상관없이 지금 그대로다", async (t) => {
   const table: Record<string, string[]> = {}
   for (const path of PATHS) {
@@ -2800,8 +3103,12 @@ test("absorbed 가 없는 항목의 결과는 합친 항목의 규칙과 상관�
   assert.deepEqual(table, {
     "보드 맞추기, stages 있음": ["done", "doing", "done", "doing", "doing", "doing"],
     "보드 맞추기, stages 없음": ["done", "doing", "done", "done", "done", "done"],
+    "보드 맞추기, PR 줄 있음": ["decide", "doing", "done", "done", "done", "done"],
+    "보드 맞추기, 기능 단계": ["done", "doing", "done", "done", "done", "done"],
     "마무리, stages 있음": ["done", "doing", "done", "done", "doing", "done"],
     "마무리, stages 없음": ["done", "doing", "done", "done", "done", "done"],
+    "마무리, PR 줄 있음": ["decide", "doing", "done", "done", "done", "done"],
+    "마무리, 기능 단계": ["done", "doing", "done", "done", "done", "done"],
     "요청의 답": ["done", "done", "done", "done", "done", "doing"],
     "아침 정리": ["decide", "doing", "wait", "wait", "doing", "doing"],
   })
