@@ -53,6 +53,7 @@ const START_PROMPT = [
   "orca orchestration run-current 로 이 세션의 Run 을 확인한다. 세션 시작 훅이 이전 Run 에 묶었으면 그 Run 을 쓰고, 비었으면 orca orchestration run-create 로 만든다.",
   "그 Run 으로 orch loop start --run <Run> 을 부른다. MAIN-EXISTS 가 나오면 넘겨받지 않고 멈춘다.",
   "이어받은 worker 와 열린 요청을 처리한다. 할 일이 없으면 턴을 끝내고 다음 요청을 기다린다.",
+  "사용자가 이 세션을 끝내려 하면 탭을 닫기 전에 orch session wrapup 을 부른다. 탭만 닫으면 상주 루프가 남아 요청이 이 Run 으로 계속 온다.",
 ].join("\n")
 
 export function openMainUsage(options: OpenMainOptions, allowed: boolean): string | null {
