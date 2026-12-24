@@ -109,8 +109,9 @@ function opensSubscript(command: string, at: number): boolean {
 const BODY = "본문"
 const MAX_UNCLOSED = 20
 
-export function stripHeredocs(command: string): string {
-  return readHeredocs(command).text
+// joint 는 줄 잇기(역슬래시 줄바꿈)를 바꿀 글이다. 낱말 가운데서 이은 경로를 읽으려면 빈 글을 준다
+export function stripHeredocs(command: string, joint = " "): string {
+  return readHeredocs(command, false, joint).text
 }
 
 // 본문의 `$( )` 안에 다시 겹친 heredoc 의 본문도 낸다
@@ -121,7 +122,7 @@ export function liveHeredocBodies(command: string): string[] {
 }
 
 // inBody 면 command 는 heredoc 본문이다. 따옴표도 글자이고 `$( )` 와 백틱 안만 명령이다
-function readHeredocs(command: string, inBody = false): { text: string; live: string[] } {
+function readHeredocs(command: string, inBody = false, joint = " "): { text: string; live: string[] } {
   const live: string[] = []
   let out = ""
   let at = 0
@@ -143,7 +144,7 @@ function readHeredocs(command: string, inBody = false): { text: string; live: st
     const value = close === "}" || close === "]"
     if (char === "\\") {
       if (command[at + 1] === "\n") {
-        out += " "
+        out += joint
         at += 2
       } else take(at + 2)
       continue

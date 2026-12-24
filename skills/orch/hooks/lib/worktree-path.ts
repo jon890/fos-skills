@@ -22,6 +22,7 @@ import { homedir } from "node:os"
 import { basename, dirname, isAbsolute, join, normalize, relative, resolve, sep } from "node:path"
 import { git } from "../../scripts/lib/git.ts"
 import { shSplit } from "../../scripts/lib/py.ts"
+import { stripHeredocs } from "../shell-text.ts"
 
 const SEPARATORS = [";", "\n", "&&", "||", "|"]
 const OPTIONS_WITH_VALUE = new Set(["-b", "-B", "--reason"])
@@ -54,8 +55,8 @@ const ENV_WITH_VALUE = new Set(["-u", "--unset", "-C", "--chdir", "-S", "--split
 const ASSIGNMENT = /^[A-Za-z_][A-Za-z0-9_]*=/
 // 조건부 cd 가 늘리는 후보 폴더의 상한. 폴더마다 git 을 부른다
 const MAX_BASES = 4
-// for 의 값이 늘리는 변수 묶음의 상한. 넘으면 그 변수를 모르는 값으로 본다
-const MAX_VARS = 256
+// for 의 값이 늘리는 상태의 상한. 넘으면 그 변수를 모르는 값으로 본다
+const MAX_STATES = 256
 const VARIABLE = /\$\{([A-Za-z_][A-Za-z0-9_]*)\}|\$([A-Za-z_][A-Za-z0-9_]*)/g
 
 function isDirectory(path: string): boolean {
@@ -108,51 +109,38 @@ function loopValues(words: string[], vars: Vars): string[] | null {
   return values
 }
 
-// for 의 값마다 변수 묶음을 하나씩 둔다
-function loopVars(words: string[], list: Vars[]): Vars[] {
+// for 의 값 하나를 따라가는 상태. 폴더와 변수 값이 짝지어 있어야 `cd $r` 뒤의 `$r` 을 다른 폴더와 섞지 않는다
+type State = {
+  vars: Vars
+  // 앞선 cd 를 따라간 폴더. 파이프 안의 cd 처럼 바깥을 바꾸지 않을 수 있으면 옮기기 전 폴더도 함께 둔다
+  bases: string[]
+  // 열린 괄호마다 닫힐 때 돌아갈 폴더. 인자 안의 `$(` 처럼 명령 앞이 아닌 괄호는 null 이고 폴더를 되돌리지 않는다
+  scopes: (string[] | null)[]
+  // 열린 if, while, for, case, `{` 마다 그 앞의 폴더. 안의 cd 는 돌지 않았을 수 있어 else, 다음 갈래, 닫는 낱말에서 다시 후보로 넣는다
+  blocks: string[][]
+}
+
+const merge = (...lists: string[][]) => [...new Set(lists.flat())].slice(0, MAX_BASES)
+
+// for 의 값마다 상태를 하나씩 둔다
+function loopStates(words: string[], states: State[]): State[] {
   const name = words[1]
-  if (!/^[A-Za-z_]\w*$/.test(name ?? "")) return list
-  const values = list.map((vars) => loopValues(words, vars))
-  const out = new Map<string, Vars>()
-  for (const [i, vars] of list.entries()) {
-    for (const value of values[i] ?? [null]) {
-      const next: Vars = new Map(vars).set(name, value)
-      out.set(JSON.stringify([...next]), next)
-      if (out.size > MAX_VARS) return list.map((each) => new Map(each).set(name, null))
+  if (!/^[A-Za-z_]\w*$/.test(name ?? "")) return states
+  const withValue = (state: State, value: string | null): State => ({
+    vars: new Map(state.vars).set(name, value),
+    bases: state.bases,
+    scopes: [...state.scopes],
+    blocks: [...state.blocks],
+  })
+  const out = new Map<string, State>()
+  for (const state of states) {
+    for (const value of loopValues(words, state.vars) ?? [null]) {
+      const next = withValue(state, value)
+      out.set(JSON.stringify([[...next.vars], next.bases, next.scopes, next.blocks]), next)
+      if (out.size > MAX_STATES) return states.map((each) => withValue(each, null))
     }
   }
   return [...out.values()]
-}
-
-type PendingDoc = { delimiter: string; stripTabs: boolean }
-
-// `<<<` 는 한 줄 문자열이라 여기서 나누지 않는다. 구분자 줄은 탭을 뺀 줄 전체와 같아야 한다.
-function readHeredocOp(command: string, start: number): { delimiter: string; stripTabs: boolean; end: number } | null {
-  if (!command.startsWith("<<", start) || command.startsWith("<<<", start)) return null
-  let index = start + 2
-  const stripTabs = command[index] === "-"
-  if (stripTabs) index += 1
-  while (command[index] === " " || command[index] === "\t") index += 1
-  if (index >= command.length || command[index] === "\n") return null
-  let delimiter = ""
-  const quote = command[index]
-  if (quote === "'" || quote === '"') {
-    const close = command.indexOf(quote, index + 1)
-    delimiter = command.slice(index + 1, close < 0 ? command.length : close)
-    index = close < 0 ? command.length : close + 1
-  } else {
-    while (index < command.length && !" \t\n;|&<>".includes(command[index])) {
-      if (command[index] === "\\" && index + 1 < command.length && command[index + 1] !== "\n") {
-        delimiter += command[index + 1]
-        index += 2
-        continue
-      }
-      delimiter += command[index]
-      index += 1
-    }
-  }
-  if (!delimiter) return null
-  return { delimiter, stripTabs, end: index }
 }
 
 // 따옴표 밖에서 낱말 처음의 # 만 주석이다. foo#bar 의 # 는 그 낱말에 남는다.
@@ -162,28 +150,12 @@ function startsComment(command: string, index: number): boolean {
   return " \t\n;|&()<>".includes(command[index - 1])
 }
 
-function consumeHeredocBodies(command: string, start: number, pending: PendingDoc[]): number {
-  let index = start
-  for (const doc of pending) {
-    while (index < command.length) {
-      const nl = command.indexOf("\n", index)
-      const lineEnd = nl < 0 ? command.length : nl
-      const raw = command.slice(index, lineEnd)
-      const line = doc.stripTabs ? raw.replace(/^\t+/, "") : raw
-      index = nl < 0 ? command.length : nl + 1
-      if (line === doc.delimiter) break
-    }
-  }
-  return index
-}
-
 type Segment = { text: string; piped: boolean }
 
-// piped 는 `|` 의 앞이나 뒤에 물린 조각이다
+// command 는 heredoc 본문을 지운 글이다. piped 는 `|` 의 앞이나 뒤에 물린 조각이다
 function splitSegments(command: string): Segment[] {
   const segments: Segment[] = []
   let piped = false
-  const pending: PendingDoc[] = []
   let current = ""
   let quote = ""
   let i = 0
@@ -220,26 +192,9 @@ function splitSegments(command: string): Segment[] {
       i += 1
       continue
     }
-    if (char === "<" && command.startsWith("<<", i) && !command.startsWith("<<<", i)) {
-      const doc = readHeredocOp(command, i)
-      if (doc) {
-        current += command.slice(i, doc.end)
-        pending.push({ delimiter: doc.delimiter, stripTabs: doc.stripTabs })
-        i = doc.end
-        continue
-      }
-    }
     if (startsComment(command, i)) {
       const nl = command.indexOf("\n", i)
       i = nl < 0 ? command.length : nl
-      continue
-    }
-    if (char === "\n" && pending.length > 0) {
-      i = consumeHeredocBodies(command, i + 1, pending)
-      pending.length = 0
-      segments.push({ text: current, piped })
-      piped = false
-      current = ""
       continue
     }
     const separator = SEPARATORS.find((item) => command.startsWith(item, i))
@@ -360,8 +315,8 @@ function worktreeTarget(tokens: string[]): { sub: string; gitDir: string | null;
   return null
 }
 
-// 명령 앞의 제어문과 괄호. 이것을 지나야 뒤의 cd 와 git 이 명령으로 보인다
-const LEAD = /^\s*(?:(?:\{|!|if|then|elif|else|while|until|do|time)(?=\s)|\(|([A-Za-z_][A-Za-z0-9_]*)=\$\()/
+// 명령 앞의 제어문, 함수 이름, 괄호. 제어문이 줄 끝에 홀로 있어도 읽는다. 이것을 지나야 뒤의 cd 와 git 이 명령으로 보인다
+const LEAD = /^\s*(?:(?:\{|!|if|then|elif|else|while|until|do|time)(?=\s|$)|function\s+[\w-]+(?:\s*\(\))?|[\w-]+\s*\(\)|\(|([A-Za-z_][A-Za-z0-9_]*)=\$\()/
 
 // 따옴표 밖에서 짝이 없는 첫 `)` 의 자리(없으면 끝)와, 그 앞에서 닫히지 않은 `(` 의 수
 function closing(text: string): { at: number; opened: number } {
@@ -428,42 +383,42 @@ function targetReason(tokens: string[], unresolved: Set<string>, bases: string[]
 
 // 자리 밖이거나 풀 수 없는 변수가 있으면 거절 사유를 낸다. 통과면 null.
 export function judge(command: string, cwd: string, env: NodeJS.ProcessEnv = process.env): string | null {
-  // 앞선 cd 를 따라간 폴더. 조건문이나 파이프 안의 cd 는 실행되지 않거나 바깥을 바꾸지 않을 수 있어 옮기기 전 폴더도 함께 본다
-  let bases = [cwd]
-  // 변수 값의 묶음들. for 의 값마다 하나이고, for 가 없으면 하나다
-  let assigned: Vars[] = [new Map()]
-  // 묶음과 폴더마다 git 을 다시 부르지 않는다
+  let states: State[] = [{ vars: new Map(), bases: [cwd], scopes: [], blocks: [] }]
+  // 상태와 폴더마다 git 을 다시 부르지 않는다
   const roots = new Map<string, string | null>()
   const rootOf = (directory: string) => {
     const root = roots.has(directory) ? (roots.get(directory) ?? null) : mainRepoRoot(directory)
     roots.set(directory, root)
     return root
   }
-  // 열린 괄호마다 닫힐 때 돌아갈 폴더. 인자 안의 `$(` 처럼 명령 앞이 아닌 괄호는 null 이고 폴더를 되돌리지 않는다
-  const scopes: (string[] | null)[] = []
-  // 열린 if, while, for 마다 그 앞의 폴더. 안의 cd 는 돌지 않았을 수 있어 else 와 fi, done 에서 다시 후보로 넣는다
-  const blocks: string[][] = []
-  const merge = (...lists: string[][]) => [...new Set(lists.flat())].slice(0, MAX_BASES)
   // null 은 괄호가 닫힌 자리다
-  const rest: (Segment | null)[] = splitSegments(command).toReversed()
+  const rest: (Segment | null)[] = splitSegments(stripHeredocs(command, "")).toReversed()
   while (rest.length > 0) {
     const next = rest.pop() ?? null
     if (next === null) {
-      bases = scopes.pop() ?? bases
+      for (const state of states) {
+        const saved = state.scopes.pop()
+        // 연 적 없는 `)` 는 case 의 갈래다. 앞 갈래의 cd 는 돌지 않았다
+        if (saved === undefined) state.bases = merge(state.blocks.at(-1) ?? state.bases, state.bases)
+        else state.bases = saved ?? state.bases
+      }
       continue
     }
     let segment = next.text
     let certain = !next.piped
+    let led = false
     for (let lead = LEAD.exec(segment); lead; lead = LEAD.exec(segment)) {
-      if (lead[1]) for (const vars of assigned) vars.set(lead[1], /\$\(\S*/.exec(segment)?.[0] ?? "")
       const word = lead[0].trim()
-      if (word.endsWith("(")) scopes.push(bases)
-      else if (word === "if" || word === "while" || word === "until") blocks.push(bases)
-      else {
-        if (word === "else" || word === "elif") bases = merge(blocks.at(-1) ?? bases, bases)
-        // 조건의 cd 는 성공해야 then 으로 가므로 옮긴 폴더만 본다
-        if (word !== "elif") certain = false
+      for (const state of states) {
+        const { bases, blocks } = state
+        if (lead[1]) state.vars.set(lead[1], /\$\(\S*/.exec(segment)?.[0] ?? "")
+        if (word.endsWith("(")) state.scopes.push(bases)
+        else if (word === "if" || word === "while" || word === "until" || word === "{") blocks.push(bases)
+        else if (word === "else" || word === "elif") state.bases = merge(blocks.at(-1) ?? bases, bases)
       }
+      // `! cd X` 는 실패했을 때 다음으로 간다
+      if (word === "!") certain = false
+      if (!word.endsWith("(")) led = true
       segment = segment.slice(lead[0].length)
     }
     const { at, opened } = closing(segment)
@@ -472,7 +427,7 @@ export function judge(command: string, cwd: string, env: NodeJS.ProcessEnv = pro
       rest.push({ text: segment.slice(at + 1).replace(/^[^\s)]+/, ""), piped: next.piped }, null)
       segment = segment.slice(0, at)
     }
-    for (let i = 0; i < opened; i++) scopes.push(null)
+    for (let i = 0; i < opened; i++) for (const state of states) state.scopes.push(null)
     let tokens: string[]
     try {
       tokens = shSplit(segment)
@@ -482,36 +437,34 @@ export function judge(command: string, cwd: string, env: NodeJS.ProcessEnv = pro
     while (tokens.length > 0 && ASSIGNMENT.test(tokens[0])) {
       const raw = tokens.shift() ?? ""
       const eq = raw.indexOf("=")
-      for (const vars of assigned) {
+      for (const { vars } of states) {
         const { text, missing } = expand(raw.slice(eq + 1), vars)
         vars.set(raw.slice(0, eq), missing.some((name) => vars.get(name) === null) ? null : text)
       }
     }
     if (tokens.length === 0) continue
+    if (tokens[0] === "case") for (const { blocks, bases } of states) blocks.push(bases)
     if (tokens[0] === "for" || tokens[0] === "select") {
-      blocks.push(bases)
-      assigned = loopVars(tokens, assigned)
+      for (const { blocks, bases } of states) blocks.push(bases)
+      states = loopStates(tokens, states)
     }
-    // read 가 넣는 값은 모른다. 옵션의 값이 이름처럼 보여도 모르는 쪽으로 둔다
-    if (tokens[0] === "read") for (const name of tokens.slice(1)) for (const vars of assigned) vars.set(name, null)
-    if (tokens[0] === "fi" || tokens[0] === "done") bases = merge(blocks.pop() ?? bases, bases)
-    const before = bases
-    let moved: string[] = []
-    for (const vars of assigned) {
+    for (const state of states) {
+      const { vars, bases, blocks } = state
+      // read 가 넣는 값은 모른다. 옵션의 값이 이름처럼 보여도 모르는 쪽으로 둔다
+      if (tokens[0] === "read") for (const name of tokens.slice(1)) vars.set(name, null)
+      if (tokens[0] === "fi" || tokens[0] === "done" || tokens[0] === "esac" || tokens[0] === "}") state.bases = merge(blocks.pop() ?? bases, bases)
       const parts = tokens.map((token) => expand(token, vars))
       const words = parts.map((part) => part.text)
       if (words[0] === "cd" && words.length > 1) {
         const target = words.slice(1).find((word) => !/^-[LPe@-]+$/.test(word)) ?? "~"
-        moved = merge(
-          moved,
-          before.map((base) => resolvePath(base, target)),
-        )
+        const moved = bases.map((base) => resolvePath(base, target))
+        // `do cd $d` 처럼 제어문에 붙은 cd 는 그 폴더가 있는지 모르면 옮기지 못한 경우도 본다
+        state.bases = certain && (!led || moved.every(isDirectory)) ? merge(moved) : merge(bases, moved)
         continue
       }
-      const reason = targetReason(words, new Set(parts.flatMap((part) => part.missing)), before, rootOf, env)
+      const reason = targetReason(words, new Set(parts.flatMap((part) => part.missing)), bases, rootOf, env)
       if (reason) return reason
     }
-    if (moved.length > 0) bases = certain ? moved : merge(before, moved)
   }
   return null
 }
