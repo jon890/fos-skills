@@ -1152,6 +1152,7 @@ export class MemoryGit {
     let nameStatus = false
     // -c. 병합 커밋은 모든 부모와 다른 파일만 낸다
     let combined = false
+    let separated = false
     let firstParent = false
     let reverse = false
     let patch = false
@@ -1176,8 +1177,11 @@ export class MemoryGit {
         include.push(...new Set(repo.refs.values()))
         const head = this.headSha(repo, tree)
         if (head) include.push(head)
-      } else if (a.startsWith("--format=") || a.startsWith("--pretty=format:")) format = a.slice(a.indexOf(a.startsWith("--format=") ? "=" : ":") + 1)
-      else if (a === "-1") limit = 1
+      } else if (a.startsWith("--format=") || a.startsWith("--pretty=format:")) {
+        format = a.slice(a.indexOf(a.startsWith("--format=") ? "=" : ":") + 1)
+        // --pretty=format: 은 커밋 사이에 빈 줄을 넣고, --format= 은 넣지 않는다
+        separated = a.startsWith("--pretty=format:")
+      } else if (a === "-1") limit = 1
       else if (a === "-n") limit = Number(args[++i])
       else if (a === "--name-only") nameOnly = true
       else if (a === "--name-status") nameStatus = true
@@ -1246,7 +1250,7 @@ export class MemoryGit {
           .map((x) => x.path)
         out += header ? `${header}${zero ? "\0" : names.length ? "\n\n" : "\n"}` : ""
         out += names.map((n) => `${n}${zero ? "\0" : "\n"}`).join("")
-        if (!zero && names.length) out += "\n"
+        if (!zero && names.length && separated) out += "\n"
       } else if (patch) {
         const text = this.patch(parent, c.tree)
         out += header ? `${header}\n` : ""
@@ -1665,11 +1669,11 @@ export class MemoryGit {
     return id
   }
 
-  // 커밋의 변경(첫 부모와의 차이)을 내용째 적은 글. 같은 글이면 cherry 가 같은 패치로 본다
+  // 커밋의 변경(첫 부모와의 차이)을 내용째 적은 글. 같은 글이면 cherry 가 같은 패치로 본다. 실제 git 처럼 바뀐 줄의 공백은 빼고 비교한다
   private patchId(sha: string): string {
     const c = this.commit(sha)
     const before = this.treeOf(c.parents[0])
-    return JSON.stringify(this.changes(before, c.tree, null).map(({ path, kind }) => [path, kind, before[path] ?? null, c.tree[path] ?? null]))
+    return JSON.stringify(this.changes(before, c.tree, null).map(({ path, kind }) => [path, kind, before[path] ?? null, hunks(before[path] ?? "", c.tree[path] ?? "").replace(/[ \t]/g, "")]))
   }
 
   // 범위 인자(A..B, --not, --remotes)를 포함과 제외 커밋으로 푼다
@@ -1928,17 +1932,18 @@ export class MemoryGit {
     return ok()
   }
 
-  // merge-tree --write-tree --name-only --no-messages <a> <b>. 작업 트리를 건드리지 않고 합쳐 본다.
+  // merge-tree --write-tree --name-only --no-messages [--merge-base=<커밋>] <a> <b>. 작업 트리를 건드리지 않고 합쳐 본다.
   // 충돌이 없으면 합친 트리 id 한 줄과 0, 있으면 트리 id 와 충돌한 파일 이름 줄과 1 이다(lib/git.ts 의 conflicts 가 읽는 꼴).
   // 충돌은 파일 단위로 본다. 양쪽이 같은 파일을 base 와 다르게, 서로 다르게 바꿨으면 충돌이다. 충돌 때 트리 id 는 실제 git 과 값이 다르다
   cmdMergeTree(args: string[], cwd: string, all: string[]): GitResult {
     const flags = ["--write-tree", "--name-only", "--no-messages"]
-    const revs = args.filter((a) => !flags.includes(a))
+    const given = args.find((a) => a.startsWith("--merge-base="))?.slice("--merge-base=".length)
+    const revs = args.filter((a) => !flags.includes(a) && !a.startsWith("--merge-base="))
     if (revs.length !== 2 || revs.some((a) => a.startsWith("-")) || !flags.every((f) => args.includes(f))) return unsupported(all)
     const { repo, tree } = this.locate(cwd)
     const ours = this.mustResolve(repo, tree, revs[0])
     const theirs = this.mustResolve(repo, tree, revs[1])
-    const base = this.treeOf(this.mergeBase(repo, ours, theirs))
+    const base = this.treeOf(given === undefined ? this.mergeBase(repo, ours, theirs) : this.mustResolve(repo, tree, given))
     const [left, right] = [this.treeOf(ours), this.treeOf(theirs)]
     const merged: Tree = {}
     const conflicted: string[] = []
