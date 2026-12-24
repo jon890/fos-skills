@@ -750,7 +750,7 @@ describe("finish-pr 흐름", { concurrency: 4 }, () => {
     return {
       save,
       load,
-      finish: () => c.finish([...COMPLETE, "--board", file]),
+      finish: (args = COMPLETE, env = {}, pr = "77") => c.finish([...args, "--board", file], env, pr),
       states: () => [load().status, JSON.parse(readFileSync(record, "utf8")).state],
       lasts: () => inputs(event).map((input) => input.last_of_task),
     }
@@ -782,10 +782,10 @@ describe("finish-pr 흐름", { concurrency: 4 }, () => {
         assert.deepEqual(it.states(), ["doing", "accepted"], both(r))
         assert.match(String(it.load()["merged-pr"]), /77/)
         assert.equal(it.load().details[0].done, true)
-        // 남은 일이 그대로면 다시 실행해도 닫지 않고, 다시 실행할 명령을 알린다
-        const still = await it.finish()
+        // 남은 일이 그대로면 다시 실행해도 닫지 않는다. 두 번 모두 짧은 출력에 이유와 다시 실행할 명령이 남는다
+        const still = await it.finish(COMPLETE, { ORCH_OUTPUT: "short" })
         assert.deepEqual(it.states(), ["doing", "accepted"], both(still))
-        has(both(still), "queue finish 77 를 다시 실행하면 항목과 요청을 닫는다")
+        for (const run of [r, still]) assert.match(run.stdout, /^REQUEST-OPEN R1 보드 req-1 를 열어 두었다\(.+\)\. .*queue finish 77 를 다시 실행한다/m)
         it.save({ ...it.load(), ...after })
         const again = await it.finish()
         assert.deepEqual(
@@ -799,6 +799,43 @@ describe("finish-pr 흐름", { concurrency: 4 }, () => {
       })
     }
   }
+
+  for (const path of ["마무리, PR 줄 있음", "마무리, 기능 단계"] as const) {
+    test(`같은 업무의 다른 PR 이 열려 있어도 연동 요청의 합친 기능 항목은 남은 일을 끝낸 뒤 다시 실행한 마무리가 닫는다: ${path}`, async (t) => {
+      const c = setup(t)
+      const it = requestItem(c, path, { next: [line("비용 확인")] })
+      c.state.open = [
+        { number: 77, title: "[PROJ-123] 로그인 고침" },
+        { number: 80, title: "[PROJ-123] 뒷부분" },
+      ]
+      const args = ["--task-pattern", PATTERN]
+      const r = await it.finish(args)
+      assert.deepEqual(it.states(), ["doing", "accepted"], both(r))
+      it.save({ ...it.load(), next: [] })
+      const again = await it.finish(args)
+      has(both(again), "보드 req-1 done")
+      assert.deepEqual(it.states(), ["done", "done"], both(again))
+    })
+  }
+
+  test("연동 요청에 연결된 합친 기능 항목에 다른 PR 의 단계가 마지막으로 끝나면 다시 실행할 명령을 알리고, 다시 실행하면 닫는다", async (t) => {
+    const c = setup(t)
+    const it = requestItem(c, "마무리, 기능 단계", { pr: "77, 79", details: [line("1. 기능 docs-consolidate"), line("2. B PR #79 머지")] })
+    await it.finish()
+    c.state.prs = {}
+    const other = await it.finish(COMPLETE, { ORCH_OUTPUT: "short" }, "79")
+    assert.deepEqual(
+      [it.states(), it.load().details.map((d: Json) => d.done)],
+      [
+        ["doing", "accepted"],
+        [true, true],
+      ],
+      both(other),
+    )
+    assert.match(other.stdout, /^REQUEST-OPEN R1 보드 req-1 를 열어 두었다\. .*queue finish 79 를 다시 실행한다/m)
+    const again = await it.finish(COMPLETE, {}, "79")
+    assert.deepEqual(it.states(), ["done", "done"], both(again))
+  })
 
   test("연동 요청에 연결된 합친 기능 항목의 단계를 PR 둘이 나눠 맡으면 먼저 머지한 PR 도 적고, 마지막 PR 의 마무리가 항목과 요청을 닫는다", async (t) => {
     const base = closingItem("마무리, 기능 단계")
