@@ -90,7 +90,7 @@ export function completeOpenPrChecks<T extends RunResult>(listed: T, view: (args
     let viewed = read(false)
     if (!viewedChecks(viewed) && !stop(viewed)) viewed = read(true)
     const facts = viewedChecks(viewed)
-    if (!facts) return { ...viewed, code: viewed.code || 1, stderr: `PR ${String(row.number)} 의 체크를 모두 읽지 못했다: ${viewed.stderr}` }
+    if (!facts) return { ...viewed, code: viewed.code || 1, stderr: `PR ${String(row.number)} 의 체크를 모두 읽지 못했다: ${viewed.stderr || "응답을 읽을 수 없다"}` }
     row.statusCheckRollup = facts.checks
     if ("headRefOid" in row) row.headRefOid = facts.head
     changed = true

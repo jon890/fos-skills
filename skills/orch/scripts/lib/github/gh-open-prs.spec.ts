@@ -248,6 +248,15 @@ test("잘린 체크를 다시 읽지 못하면 한 번 더 읽고, 그래도 못
   const got = await read("once", once)
   assert.equal(got.ok, true)
   assert.equal(got.data[0].statusCheckRollup.length, 101)
+  assert.match(
+    (
+      await read(
+        "broken",
+        checkServer(101, () => "{}"),
+      )
+    ).error ?? "",
+    /PR 2 의 체크를 모두 읽지 못했다: 응답을 읽을 수 없다/,
+  )
   const http = { ...checkServer(101), viewError: "HTTP 502: Bad Gateway (https://api.github.com/graphql)\n" }
   const failed = await read("http", http)
   assert.equal(failed.ok, false)
