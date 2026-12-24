@@ -389,6 +389,22 @@ function get(values: Values): number {
   return json(result)
 }
 
+// 이미 쓴 번호인지 본다. 번호 파일을 잃으면 1 부터 다시 세므로 앞 요청을 덮지 않게 한다. 기록이나 보관본의 내용이 손상돼도 쓴 번호다.
+// 보관본을 읽지 못하면 번호 파일이 있을 때만 보낸다. 번호 파일까지 없으면 어느 번호를 썼는지 알 수 없다
+function usedNumbers(repo: string): (number: number) => boolean {
+  return requestsDir(repo).read((dir) => {
+    const file = join(dir, "closed.json")
+    let closed: object = {}
+    try {
+      if (existsSync(file)) closed = Object(JSON.parse(readFileSync(file, "utf8")))
+    } catch (error) {
+      if (!existsSync(join(dir, "seq.json")))
+        throw new RequestFailure(1, "REQUEST-IO-FAIL", `번호 파일이 없고 끝난 요청 보관본을 읽지 못해 새 번호를 정하지 못한다: ${file}: ${(error as Error).message}`)
+    }
+    return (number) => requestsDir(repo).read((now) => existsSync(join(now, `${requestId(number)}.json`))) || Object.hasOwn(closed, requestId(number))
+  })
+}
+
 function send(values: Values, timing?: OpenMainClock): number {
   const to = values.to as string | undefined
   const title = values.title as string | undefined
@@ -455,9 +471,9 @@ function send(values: Values, timing?: OpenMainClock): number {
     return 0
   }
   const now = new Date().toISOString()
+  const used = usedNumbers(toRepo)
   let number = allocateNumber(toRepo)
-  // 번호 파일을 잃으면 1 부터 다시 센다. 이미 있는 요청의 번호는 건너뛴다. 손상된 기록도 쓴 번호이고, 보관본을 읽지 못해도 보내기는 막지 않는다
-  while (requestsDir(toRepo).read((dir) => existsSync(join(dir, `${requestId(number)}.json`))) || readRequest(toRepo, number)) number = allocateNumber(toRepo)
+  while (used(number)) number = allocateNumber(toRepo)
   const record = newRecord({ repo: toRepo, number, title: oneLine(title), body, from: { repo: fromRepo, run: fromRun, terminal: process.env.ORCA_TERMINAL_HANDLE || null }, toRun: main.run, now })
   // 기록, 메시지, 첫 보드 쓰기를 답 명령과 같은 요청 잠금 안에서 한다. 메인이 깨어나 곧바로 답해도 첫 보드 쓰기가 그 답을 덮지 않는다
   const opened = openRequest(record, () => requestNotice(main.run, "REQUEST", record, requestText(record)))

@@ -2475,6 +2475,29 @@ test("번호 파일이 사라져도 새 요청이 앞 요청 기록을 덮지 �
   assert.equal(record(receiver, "R2").title, "다른 요청")
 })
 
+test("번호 파일을 잃었을 때 손상된 기록의 번호도 다시 쓰지 않고, 보관본을 읽지 못하면 보내지 않는다", async () => {
+  const dir = join(receiver, ".orch/state/requests")
+  assert.equal((await send()).code, 0)
+  // R1 은 보관본에만 있고 형식이 깨졌다. R2 는 기록 파일이 깨졌다
+  rmSync(join(dir, "R1.json"))
+  writeFileSync(join(dir, "closed.json"), '{"R1": {}}')
+  writeFileSync(join(dir, "R2.json"), "{")
+  rmSync(join(dir, "seq.json"))
+  const next = await send(["--title", "다른 요청"])
+  assert.equal(next.code, 0, next.lines.join("\n"))
+  assert.equal(record(receiver, "R3").title, "다른 요청")
+  assert.equal(readFileSync(join(dir, "R2.json"), "utf8"), "{")
+  rmSync(join(dir, "seq.json"))
+  writeFileSync(join(dir, "closed.json"), "{")
+  const before = sends().length
+  for (let i = 0; i < 2; i++) {
+    const refused = await send(["--title", "셋째 요청"])
+    assert.equal(refused.code, 1, refused.lines.join("\n"))
+    assert.match(refused.lines[0], /^REQUEST-IO-FAIL /)
+  }
+  assert.equal(sends().length, before)
+})
+
 test("끝난 요청 보관본이 손상돼도 새 요청을 보낸다", async () => {
   assert.equal((await send()).code, 0)
   writeFileSync(join(receiver, ".orch/state/requests/closed.json"), "{")
