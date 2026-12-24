@@ -22,7 +22,7 @@ export const AUTH_ENV = [
 const STALE_MS = 30 * 60 * 1000
 // 쉬는 계정은 Orca 가 한 시간 넘게 다시 읽지 않기도 한다(2026-12-24 확인). 이 시간 안의 마지막 값은 idle 로 읽을 때 쓴다
 const IDLE_STALE_MS = 24 * 60 * 60 * 1000
-const WINDOWS = [
+export const WINDOWS = [
   { key: "weekly", label: "주간", model: undefined },
   { key: "session", label: "5시간", model: undefined },
   { key: "fableWeekly", label: "fable 주간", model: "fable" },
@@ -30,15 +30,26 @@ const WINDOWS = [
 
 type Bucket = LimitWindow & { model?: string }
 
+const usageAccount = (limits: Record<string, unknown>, key: "readingAccount" | "attemptedAccount"): unknown => (isObject(limits.usageMetadata) ? limits.usageMetadata[key] : undefined)
+const isHost = (account: unknown, id: string | null): boolean => isObject(account) && account.runtime === "host" && account.accountId === id
+
 // 새 worker 가 쓸 계정의 값만 고른다. 활성 계정의 값이 아니면 쉬는 계정의 값을 본다
-function accountLimits(rateLimits: unknown, id: string | null): Record<string, unknown> | null {
+export function accountLimits(rateLimits: unknown, id: string | null): Record<string, unknown> | null {
   if (!isObject(rateLimits)) return null
   const active = rateLimits.claude
-  const reading = isObject(active) && isObject(active.usageMetadata) ? active.usageMetadata.readingAccount : undefined
-  if (isObject(active) && isObject(reading) && reading.runtime === "host" && reading.accountId === id) return active
+  if (isObject(active) && isHost(usageAccount(active, "readingAccount"), id)) return active
   if (id === null || !Array.isArray(rateLimits.inactiveClaudeAccounts)) return null
   const inactive = rateLimits.inactiveClaudeAccounts.filter(isObject).find((entry) => entry.accountId === id)
   return isObject(inactive?.rateLimits) ? inactive.rateLimits : null
+}
+
+// Orca 가 이 계정을 아예 모르는지. 다시 켜진 Orca 는 쉬는 계정의 값을 잊는다.
+// 읽으려다 실패한 활성 계정은 readingAccount 없이 attemptedAccount 만 남으므로(1.4.315) 모르는 것으로 보지 않는다
+export function limitsForgotten(rateLimits: unknown, id: string): boolean {
+  if (!isObject(rateLimits)) return false
+  const active = rateLimits.claude
+  if (isObject(active) && (["readingAccount", "attemptedAccount"] as const).some((key) => isHost(usageAccount(active, key), id))) return false
+  return Array.isArray(rateLimits.inactiveClaudeAccounts) && !rateLimits.inactiveClaudeAccounts.some((entry) => isObject(entry) && entry.accountId === id)
 }
 
 // idle 은 활성 계정이 아닐 수 있는 계정을 읽을 때 준다. 하루 안의 값을 쓰고, 초기화 시각이 지난 주간 창은 새 주기가 시작돼 여유가 있는 것으로 본다

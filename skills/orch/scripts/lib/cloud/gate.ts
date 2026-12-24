@@ -11,7 +11,7 @@ import { writeFileAtomic } from "../../../../../modules/kit/atomic-write.ts"
 import { repoAllowed } from "../../core/issue-text.ts"
 import { isObject } from "../../core/json.ts"
 import { exhaustedWindows } from "../../core/model-limits.ts"
-import { readClaudeLimits } from "../accounts/claude-limits.ts"
+import { limitsForgotten, readClaudeLimits } from "../accounts/claude-limits.ts"
 import { managedClaudeAccount, readAccountList, type ClaudeAccount } from "../accounts/worker-account.ts"
 import { expandArgs, optionValue } from "../args.ts"
 import { ConfigError } from "../config.ts"
@@ -27,6 +27,7 @@ import { cloudSettings, type CloudSettings } from "../machine/machine-config.ts"
 import { orchDir } from "../paths.ts"
 import type { SpecFrontmatter } from "../spec/spec-frontmatter.ts"
 import { startPhase, unconfirmed } from "./confirm.ts"
+import { memoryNote, recallLimits, rememberLimits } from "./limit-memory.ts"
 import { ACCOUNT_FIX, cloudEnabled, cloudRecords, counted, ENABLE_FIX, type CloudRecord } from "./records.ts"
 
 export { cloudEnabled } from "./records.ts"
@@ -100,20 +101,35 @@ export function cloudAccount(): Verdict<{ account: CloudAccount }> {
   }
 }
 
+const REFRESH_HINT = "Orca 창 아래의 사용량 메뉴를 한 번 열면 다시 읽는다"
+
 // 정해 둔 계정의 한도. 5시간 한도와 그 모델의 주간 한도를 다 썼거나, 전체나 그 모델의 주간 사용량이 기준을 넘었거나, 읽지 못하면 거절한다.
-// 이 계정은 맥이 쓰는 활성 계정이 아닐 때가 많아 하루 안에 읽은 마지막 값까지 쓴다
-export function cloudLimits(settings: CloudSettings, model: string, now: number, data: unknown = undefined): Verdict<{ account: CloudAccount }> {
+// 이 계정은 맥이 쓰는 활성 계정이 아닐 때가 많아 하루 안에 읽은 마지막 값까지 쓴다.
+// Orca 가 이 계정의 값을 잊었을 때만 기억해 둔 값을 같은 기준으로 쓰고, 그 사실을 limitsNote 나 거절 이유에 적는다
+export function cloudLimits(settings: CloudSettings, model: string, now: number, data: unknown = undefined): Verdict<{ account: CloudAccount; limitsNote: string | null }> {
   const list = data === undefined ? readAccountList() : data
   const found = accountIn(settings, list)
   if (!found.ok) return found
   const account = found.account
-  const evidence = readClaudeLimits(account, isObject(list) ? list.rateLimits : null, now, { idle: true })(model)
+  const rateLimits = isObject(list) ? list.rateLimits : null
+  const read = (from: unknown) => readClaudeLimits(account, from, now, { idle: true })(model)
+  let evidence = read(rateLimits)
+  let limitsNote: string | null = null
+  if (!evidence.unknown) rememberLimits(settings.account!, rateLimits, now)
+  else if (limitsForgotten(rateLimits, settings.account!)) {
+    const memory = recallLimits()
+    const remembered = memory ? read(memory.rateLimits) : null
+    if (!memory || !remembered || remembered.unknown) return { ok: false, reason: `클라우드용 계정의 사용량을 읽지 못했다(${evidence.unknown}). ${REFRESH_HINT}` }
+    evidence = remembered
+    limitsNote = memoryNote(memory.readAt)
+  }
+  const from = limitsNote ? `. ${limitsNote}` : ""
   const used = exhaustedWindows(evidence.windows, now)[0]
-  if (used) return { ok: false, reason: `클라우드용 계정의 ${used.label} 한도를 다 썼다` }
+  if (used) return { ok: false, reason: `클라우드용 계정의 ${used.label} 한도를 다 썼다${from}` }
   if (evidence.unknown) return { ok: false, reason: `클라우드용 계정의 사용량을 읽지 못했다(${evidence.unknown})` }
   const over = evidence.windows.find((window) => window.label !== "5시간" && window.used !== null && window.used > settings.weeklyLimit)
-  if (over) return { ok: false, reason: `클라우드용 계정의 ${over.label} 사용량 ${over.used}% 가 기준 ${settings.weeklyLimit}% 를 넘었다` }
-  return { ok: true, account }
+  if (over) return { ok: false, reason: `클라우드용 계정의 ${over.label} 사용량 ${over.used}% 가 기준 ${settings.weeklyLimit}% 를 넘었다${from}` }
+  return { ok: true, account, limitsNote }
 }
 
 // ---- 맥 전체 동시 수 ----
@@ -196,7 +212,7 @@ export async function syncActive(repo: string): Promise<void> {
 // ---- 전체 판단 ----
 
 // 지금 시작할 수 있는지. 띄우기 출력과 시작 직전 확인이 함께 쓴다. 동시 수는 시작할 때 잠금 안에서 다시 센다
-export function cloudVerdict(repo: string, model: string, now = Date.now()): Verdict<{ slug: string; base: string; account: CloudAccount; settings: CloudSettings }> {
+export function cloudVerdict(repo: string, model: string, now = Date.now()): Verdict<{ slug: string; base: string; account: CloudAccount; settings: CloudSettings; limitsNote: string | null }> {
   if (!cloudEnabled(repo)) return { ok: false, reason: "이 저장소의 cloud.enabled 가 꺼져 있다", fix: ENABLE_FIX }
   let settings: CloudSettings
   try {
@@ -215,7 +231,7 @@ export function cloudVerdict(repo: string, model: string, now = Date.now()): Ver
   // GitHub 를 부르는 확인은 마지막에 둔다. 자리나 한도가 없는 동안 틱마다 부르지 않게 하려는 것이다
   const allowed = cloudRepo(repo)
   if (!allowed.ok) return allowed
-  return { ok: true, slug: allowed.slug, base: allowed.base, account: limits.account, settings }
+  return { ok: true, slug: allowed.slug, base: allowed.base, account: limits.account, settings, limitsNote: limits.limitsNote }
 }
 
 // `cloud: only` 인 지시서를 기다려도 클라우드에서 시작할 수 없는 이유와 고칠 방법. 자리, 한도, 읽기 실패처럼 풀릴 수 있는 이유는 null 이다. 네트워크를 쓰므로 잠금 밖에서 부른다
