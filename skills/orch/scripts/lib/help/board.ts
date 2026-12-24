@@ -178,6 +178,7 @@ const APPROVAL_ADD_OPTIONS: [string, string][] = [
   ["--then, --link", "승인 뒤 할 일, https 링크(여러 번)"],
   ["--keep-open", "열린 대기를 그대로 둔다"],
   ["--replace, --replace-kind", "제목이나 미리보기가, 종류가 다른 열린 대기를 바꾼다"],
+  ["--version", "최신 카드가 이 버전이고 거절, 취소, 고쳐 달라는 답이 없을 때만 올린다"],
   ["--run", "Run(기본 지금 Run)"],
   ["--repo", "대상 저장소(기본 작업 폴더)"],
   ["--full", "approval list 의 끝난 기록 표시. add 에는 영향 없다"],
@@ -189,7 +190,7 @@ export const APPROVAL_ADD: HelpDoc = {
     "사용자 승인 대기를 올린다. 외부에 보이는 글, 새 단계, real 작업, 직접 실행할 명령이 대상이다. 같은 일은 같은 id 를 쓴다. worker 는 올리지 못한다. 출력: APPROVAL-ADD <id> <kind> <version> [replaced|kept].",
   args: "<id> --title 제목 --kind post|spec|step|real|command [옵션]",
   options: APPROVAL_ADD_OPTIONS,
-  exit: EXIT,
+  exit: `${EXIT}, 3 --version 조건이 안 맞음(APPROVAL-STALE)`,
 }
 
 export const APPROVAL_LIST: HelpDoc = {
