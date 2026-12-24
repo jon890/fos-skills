@@ -83,8 +83,8 @@ const CASES: Record<string, { deny: string[]; pass: string[] }> = {
     pass: ["gh pr create --body-file docs/body.md", "gh pr view 3"],
   },
   "block-background-wait.ts": {
-    deny: ["orca orchestration check --wait &", "nohup orch wait", 'node "$ORCH_BIN" wait &', "wait-important > out.txt &"],
-    pass: ["orch wait", "sleep 3 & wait", "orch wait triage &"],
+    deny: ["orca orchestration check --wait &", "nohup orca orchestration check --run r --wait", "(orca orchestration check --wait > out.txt) &"],
+    pass: ["orca orchestration check --wait", "orca orchestration check &", "sleep 3 & wait", "orch wait &"],
   },
   "block-git-after-cd.ts": {
     deny: ["cd /x; git push", "pushd /x\ngit -c a=b commit -m x", "(cd /x; git reset --hard)"],
