@@ -382,10 +382,11 @@ export class MemoryGit {
   // 작업 파일을 지키며 커밋의 파일을 from 에서 to 로 바꾼다(실제 git 의 두 갈래 읽기, git help read-tree 의 표).
   // 고친 파일, 다르게 스테이징한 파일, 추적하지 않는 파일을 잃게 되면 아무것도 바꾸지 않고 거절할 글을 돌려준다. 겹치지 않는 변경은 남긴다
   private switchTree(repo: Repo, tree: Worktree, from: Tree, to: Tree, verb: "checkout" | "merge"): string | null {
-    // 스테이징한 변경이 있는데 파일과 폴더의 자리가 겹치면 다루지 않는다
+    // 스테이징한 경로가 다른 파일의 위나 아래 폴더 자리와 겹치면 다루지 않는다. 옮길 것이 없으면 겹쳐도 그대로 둔다
     const paths = { ...from, ...to, ...tree.index }
     const taken = folderSet(paths)
-    if (changes(from, tree.index).length && Object.keys(paths).some((path) => taken.has(path))) return refuse(129, "git-memory: 지원하지 않는다: 파일과 폴더의 자리가 바뀌는 스테이징을 둔 채 옮기기\n")
+    const clash = (path: string) => taken.has(path) || [...folderSet({ [path]: paths[path] })].some((dir) => dir in paths)
+    if (changes(from, to).length && changes(from, tree.index).some(({ path }) => clash(path))) return refuse(129, "git-memory: 지원하지 않는다: 파일과 폴더의 자리가 바뀌는 스테이징을 둔 채 옮기기\n")
     const rules = this.ignoreRules(repo, tree)
     const work = this.workFiles(tree)
     const [staged, dirty, folders, overwritten, removed]: string[][] = [[], [], [], [], []]
@@ -1265,10 +1266,12 @@ export class MemoryGit {
       if (shown >= limit) break
       const c = this.commit(sha)
       const parents = this.parentsOf(repo, sha)
-      const now = pickTree(c.tree, inScope)
-      const before = pickTree(this.treeOf(parents[0]), inScope)
-      let list = (parents.length > 1 && !merges) || !(form || filtered) ? [] : changes(before, now, renames)
-      if (parents.length > 1 && merges === "combined") {
+      // 파일 목록을 쓰지 않는 꼴이면 트리를 비교하지 않는다
+      const listing = Boolean(form || filtered) && (parents.length < 2 || Boolean(merges))
+      const now = listing ? pickTree(c.tree, inScope) : {}
+      const before = listing ? pickTree(this.treeOf(parents[0]), inScope) : {}
+      let list = changes(before, now, renames)
+      if (listing && parents.length > 1 && merges === "combined") {
         const others = parents.slice(1).map((parent) => new Set(changes(pickTree(this.treeOf(parent), inScope), now, renames).map((change) => change.path)))
         list = list.filter((change) => others.every((paths) => paths.has(change.path)))
       }
@@ -1440,13 +1443,13 @@ export class MemoryGit {
     if (rest.length < 2 || (!remove && rest.length !== 2)) return unsupported(all)
     const { url, remote } = this.remoteRepo(repo, rest[0])
     // 보내는 참조에 건 기대 값이 원격과 다르면 거절하고(false), 맞으면 갈라진 이력도 바꿔 쓴다(true). 걸지 않았으면 undefined 다.
-    // 값을 적지 않으면 원격 추적 브랜치의 값, 빈 값이나 0 으로 채운 값이면 원격에 없어야 한다는 뜻이다
+    // 값을 적지 않으면 원격 추적 브랜치의 값, 빈 값이나 0 이 40개인 값이면 원격에 없어야 한다는 뜻이다
     const leaseFor = (dst: string): boolean | undefined => {
       const item = lease.find((given) => [dst, dst.replace(/^refs\/heads\//, "")].includes(given.split(":")[0]))
       if (item === undefined) return undefined
       const expect = item.includes(":") ? item.slice(item.indexOf(":") + 1) : null
       const tracking = `refs/remotes/${rest[0]}/${dst.replace(/^refs\/heads\//, "")}`
-      const value = expect === null ? repo.refs.get(tracking) : /^0*$/.test(expect) ? "" : /^[0-9a-f]{40}$/.test(expect) ? expect : this.mustResolve(repo, tree, expect)
+      const value = expect === null ? repo.refs.get(tracking) : /^(0{40})?$/.test(expect) ? "" : /^[0-9a-f]{40}$/.test(expect) ? expect : (this.resolveRev(repo, tree, expect) ?? unsupported(all))
       return value !== undefined && value === (remote.refs.get(dst) ?? "")
     }
     const stale = (from: string, dst: string) => fail(1, `To ${url}\n ! [rejected]        ${from}${dst.replace(/^refs\/heads\//, "")} (stale info)\nerror: failed to push some refs to '${url}'\n`)
@@ -1558,10 +1561,10 @@ export class MemoryGit {
 
   // ---- worktree ----
 
-  // 목록 순서. 주 워크트리가 먼저이고 연결 워크트리는 이름(.git/worktrees 아래 폴더 이름) 순이다(실제 git 과 같다)
+  // 목록 순서. 주 워크트리가 먼저이고 연결 워크트리는 전체 경로 순이다(실제 git 과 같다)
   private listed(repo: Repo): Worktree[] {
     const main = repo.bare ? [] : repo.worktrees.slice(0, 1)
-    const linked = repo.worktrees.slice(main.length).sort((x, y) => (basename(x.dir) < basename(y.dir) ? -1 : 1))
+    const linked = repo.worktrees.slice(main.length).sort((x, y) => byteOrder(x.dir, y.dir))
     return [...main, ...linked]
   }
 
@@ -1587,7 +1590,7 @@ export class MemoryGit {
       let err = ""
       for (const tree of repo.worktrees.slice(1)) {
         if (existsSync(tree.dir)) continue
-        if (verbose || dry) err += `Removing worktrees/${basename(tree.dir)}: ${PRUNABLE}\n`
+        if (verbose || dry) err += `Removing worktrees/${tree.name}: ${PRUNABLE}\n`
         if (dry) continue
         repo.worktrees.splice(repo.worktrees.indexOf(tree), 1)
         rmSync(this.gitDirOf(repo, tree), { recursive: true, force: true })
@@ -1667,13 +1670,18 @@ export class MemoryGit {
         const holder = repo.worktrees.find((t) => "branch" in t.head && t.head.branch === branch)
         if (holder) return fail(128, `fatal: '${branch}' is already used by worktree at '${holder.dir}'\n`)
       }
+      // git 폴더 이름은 참조에 쓸 수 없는 글자를 "-" 로 바꾼 폴더 이름이다. 드문 꼴은 다루지 않는다
+      const folder = basename(dir)
+        .replace(/^\./, "-")
+        .replace(/[\0-\x20\x7f~^:?*[\\]/g, "-")
+      if (/\.\.|@\{|\.$|\.lock$/.test(folder)) return unsupported(all)
       mkdirSync(dir, { recursive: true })
       const tree = this.treeOf(sha)
       for (const [path, entry] of Object.entries(tree)) writeEntry(dir, path, entry)
       // 폴더 이름이 같은 워크트리가 있으면 실제 git 처럼 번호를 붙인다
       const names = new Set(repo.worktrees.map((one) => one.name))
-      let name = basename(dir)
-      for (let n = 1; names.has(name); n++) name = `${basename(dir)}${n}`
+      let name = folder
+      for (let n = 1; names.has(name); n++) name = `${folder}${n}`
       const gitDir = join(repo.common, "worktrees", name)
       mkdirSync(gitDir, { recursive: true })
       writeFileSync(join(dir, ".git"), `gitdir: ${gitDir}\n`)
@@ -2020,6 +2028,7 @@ export class MemoryGit {
     }
     // 세 갈래 병합. 충돌한 상태는 이 가짜가 다루지 않는다
     const base = this.baseTree(repo, ours, theirs, all)
+    if (message === undefined && /[~^]/.test(revs[0])) return unsupported(all)
     const { merged, conflicted, blended } = mergeTrees(base, before, this.treeOf(theirs), () => unsupported(all))
     if (conflicted.length) return unsupported(all)
     const failed = "Merge with strategy ort failed.\n"
@@ -2030,7 +2039,6 @@ export class MemoryGit {
     const ref = this.findRef(repo, revs[0]) ?? ""
     const kind = ref.startsWith("refs/heads/") ? "branch" : ref.startsWith("refs/remotes/") ? "remote-tracking branch" : ref.startsWith("refs/tags/") ? "tag" : "commit"
     const into = "branch" in tree.head ? tree.head.branch : "HEAD"
-    if (message === undefined && /[~^]/.test(revs[0])) return unsupported(all)
     const subject = message ?? `Merge ${kind} '${revs[0]}'${["main", "master"].includes(into) ? "" : ` into ${into}`}`
     const sha = this.newCommit([ours, theirs], merged, `${subject}\n`)
     repo.objects.add(sha)
