@@ -1,16 +1,43 @@
 // 클라우드 작업의 보드 항목과 이슈를 연결한다. 맥의 worker 와 달리 worker 줄은 만들지 않고 항목의 브랜치만 적는다.
 // 설계: docs/features/orch/cloud-session-launch/design.md 의 「보낼 본문」, 「PR 찾기와 알림」.
 // 보드와 이슈를 고치지 못해도 시작을 막지 않는다. 남은 이슈 key 는 루프가 다음 틱에 다시 연결한다.
+//
+// 기다리는 동안  대기 목록에 들어갈 때 항목을 찾거나 wait 상태로 만들고(raiseWaitItem), 그 일을 대기 항목의 waitBoard 에 적는다.
+//   새 항목에는 단계를 넣지 않는다. 할 단계가 열려 있으면 보드 동기화가 doing 으로 바꿔 도는 일로 보인다. 단계는 시작할 때 넣는다.
+//   클라우드에서 시작하면 cloudBoardItem 이, 맥에서 대신 뜨면 connectWaitItem 이 같은 항목을 잇는다. 세션 없이 끝나면 restWaitItem 이 다시 기다리는 상태로 돌린다.
+//   시작하지 않고 대기 목록에서 빠지면 dropWaitItem 이 이번에 만든 그대로인 항목만 지우고, 있던 항목에는 이번에 적은 브랜치만 지운다.
 import { existsSync, readFileSync } from "node:fs"
+import { find, sameItem, type BoardOp, type Item } from "../../../../../modules/work-board/ops.ts"
+import type { PurePlan } from "../../../../../modules/work-board/store.ts"
 import { boardPath } from "../board/board-file.ts"
-import { defaultMilestones, defaultSteps, needsReopen, newBoardItemId, readBoard, reopened, specTitle, taskRefOf } from "../board/board.ts"
+import { defaultMilestones, defaultSteps, itemSteps, needsReopen, newBoardItemId, readBoard, reopened, specTitle, taskRefOf, untouchedDefaultSteps } from "../board/board.ts"
 import { writeBoard } from "../board/board-file.ts"
-import { linkPreparedIssue, readIssues } from "../board/issues.ts"
-import { itemById, reflectedPrs } from "../../core/board.ts"
-import { specSteps } from "../../core/milestones.ts"
+import { linkPreparedIssue, readIssues, withIssueLock, writeIssues } from "../board/issues.ts"
+import { detailLines, detailText, itemById, reflectedPrs, type BoardItem } from "../../core/board.ts"
+import { boardWorkerRows } from "../../core/board-workers.ts"
+import { issueKey } from "../../core/issue-text.ts"
+import { isObject } from "../../core/json.ts"
+import { milestoneLines, specSteps, stagesText } from "../../core/milestones.ts"
 import { optionValue } from "../args.ts"
+import { featureSpecOf, featureStagesOf } from "../spec/spec.ts"
 import { readSpecFrontmatter, type SpecFrontmatter } from "../spec/spec-frontmatter.ts"
 import { cloudRecords, updateCloudRecord, type CloudRecord } from "./records.ts"
+
+// 대기 항목이 보드에 한 일. status 는 그때의 상태, branch 는 있던 항목에 이번에 적은 브랜치, copy 는 이번에 만든 항목의 만든 직후 모습이다.
+// saved 는 그 항목에 연결한, 띄우기가 준비한 이슈다. 대기 항목의 cloud 칸은 맥의 차례로 넘어가면 지워져 따로 둔다
+export type WaitBoard = { item: string; status: string; branch?: string; copy?: Item; saved?: SavedIssue }
+type SavedIssue = { key: string | null; issue: string | null }
+
+export const validWaitBoard = (value: unknown): boolean =>
+  value === undefined ||
+  (isObject(value) &&
+    typeof value.item === "string" &&
+    typeof value.status === "string" &&
+    (value.branch === undefined || typeof value.branch === "string") &&
+    (value.copy === undefined || (isObject(value.copy) && typeof value.copy.id === "string")) &&
+    (value.saved === undefined || (isObject(value.saved) && [value.saved.key, value.saved.issue].every((one) => one === null || typeof one === "string"))))
+
+type Target = { meta: SpecFrontmatter; text: string; branch: string; known: string | null; name: string }
 
 function write(repo: string, op: Parameters<typeof writeBoard>[1]): void {
   const done = writeBoard(boardPath(repo), op)
@@ -20,6 +47,13 @@ function write(repo: string, op: Parameters<typeof writeBoard>[1]): void {
 export function boardItemOf(repo: string, id: string | null): Record<string, unknown> | undefined {
   if (id === null || !existsSync(boardPath(repo))) return undefined
   return itemById(readBoard(boardPath(repo)), id) as Record<string, unknown> | undefined
+}
+
+// 기다리는 동안 만든 항목. 다른 항목에 합쳐졌으면 흡수한 항목이다. 지운 뒤 같은 id 로 다시 만든 것은 다른 일이라 만든 시각으로 가린다
+export function madeItem(items: BoardItem[], waited: WaitBoard | null | undefined): BoardItem | undefined {
+  if (!waited?.copy) return undefined
+  const item = itemById(items, waited.item)
+  return item?.id === waited.item && item.createdAt !== waited.copy.createdAt ? undefined : item
 }
 
 // 새 항목을 적은 지시서의 이름과 겹치는 다른 일의 보드 항목 id. 겹친 항목에 적으면 그 항목의 이슈, 맡음, 인계와 섞인다.
@@ -33,38 +67,62 @@ export function takenItem(repo: string, meta: SpecFrontmatter, name: string): st
   return String(id)
 }
 
-// 지시서의 보드 항목을 찾거나 만들고 브랜치를 적는다. 보드에 두지 않는 지시서이거나 보드가 없으면 null 이다.
-// known 은 대기 항목이 띄울 때 찾아 둔 항목 id, name 은 띄우기의 --name 이다. 인계와 맡음 확인은 새 항목 지시서에서도 known 을 본다
-export function cloudBoardItem(repo: string, input: { meta: SpecFrontmatter; text: string; branch: string; known: string | null; name: string }, log: (line: string) => void): string | null {
-  const { meta, text, branch, known, name } = input
-  if (meta.board.none || !existsSync(boardPath(repo))) return null
-  // 시작 전 확인 뒤에 같은 이름의 다른 항목이 생겼을 수 있다
-  const taken = takenItem(repo, meta, name)
-  if (taken) throw new Error(`새 항목의 이름이 이미 있는 보드 항목 ${taken} 와 겹친다`)
-  const items = readBoard(boardPath(repo))
+// 지시서의 항목을 찾는다. 없으면 만들 id 만 낸다
+function targetOf(repo: string, items: BoardItem[], { meta, known, name }: Target): { item: BoardItem | undefined; id: string } {
   // 새 항목을 적은 지시서는 맥의 보드 등록과 같은 규칙(같은 이름의 워크트리, 띄우기의 이름)으로 찾는다. known 은 업무나 브랜치가 같은 다른 일이고, 흡수된 옛 id 도 다른 일이다
   const fresh = meta.board.new === true
   const asked = fresh ? (newBoardItemId(repo, name, name) ?? name) : (meta.board.id ?? known ?? name)
   // 기다리는 동안 다른 항목에 합쳐졌으면 흡수한 항목에 적는다
   const item = fresh ? items.find((row) => row.id === asked) : itemById(items, asked)
-  const id = String(item?.id ?? asked)
-  if (item && needsReopen(item, fresh || meta.board.id !== undefined, branch)) {
+  return { item, id: String(item?.id ?? asked) }
+}
+
+const newTitle = (repo: string, items: BoardItem[], { meta, text }: Target, id: string): string => specTitle(text, { items, explicit: meta.board.id, task: taskRefOf(repo, text).task, id })
+
+const hasSteps = (item: BoardItem): boolean => Boolean(item.progress) || itemSteps(item).length > 0
+const linesOf = (value: unknown) => (Array.isArray(value) ? value : [])
+
+// 시작하면 doing 으로 바꾼다. 이번에 만든 항목은 단계가 없으므로 기본 단계를 넣는다. 있던 항목은 단계가 없으면 그대로 둔다
+function startFields(repo: string, item: BoardItem, waited: WaitBoard | null | undefined): Pick<Extract<BoardOp, { kind: "set" }>, "status" | "fields" | "detail"> {
+  if (!waited || item.status !== "wait") return {}
+  if (hasSteps(item)) return { status: "doing" }
+  const seed = waited.copy ? defaultMilestones(repo) : null
+  return seed ? { status: "doing", fields: seed.stages ? { stages: seed.stages } : {}, detail: detailLines([...linesOf(item.details), ...seed.details]) } : {}
+}
+
+// 지시서의 보드 항목을 찾거나 만들고 브랜치를 적는다. 보드에 두지 않는 지시서이거나 보드가 없으면 null 이다.
+// known 은 대기 항목이 띄울 때 찾아 둔 항목 id, name 은 띄우기의 --name 이다. 인계와 맡음 확인은 새 항목 지시서에서도 known 을 본다.
+// waited 는 기다리는 동안 올려 둔 항목이다. 그 항목이 남아 있으면 다시 찾지 않고 그대로 쓴다
+export function cloudBoardItem(repo: string, input: Target & { waited?: WaitBoard | null }, log: (line: string) => void): string | null {
+  const { meta, text, branch, name, waited } = input
+  if (meta.board.none || !existsSync(boardPath(repo))) return null
+  // 시작 전 확인 뒤에 같은 이름의 다른 항목이 생겼을 수 있다
+  const items = readBoard(boardPath(repo))
+  const kept = madeItem(items, waited)
+  const taken = kept ? null : takenItem(repo, meta, name)
+  if (taken) throw new Error(`새 항목의 이름이 이미 있는 보드 항목 ${taken} 와 겹친다`)
+  const { item, id } = kept ? { item: kept, id: String(kept.id) } : targetOf(repo, items, input)
+  if (item && needsReopen(item, meta.board.new === true || meta.board.id !== undefined, branch)) {
     const { fields, detail } = reopened(item, specSteps(text) ?? defaultSteps(repo))
     write(repo, [{ kind: "set", id, status: "doing", fields: { ...fields, branch }, detail }])
     return id
   }
   if (item) {
+    if (item.status === "done") return id
+    const { fields, ...begin } = startFields(repo, item, waited)
     // 여러 PR 을 묶은 항목일 수 있어 이미 적힌 브랜치는 바꾸지 않는다
-    if (item.branch || item.status === "done") return id
+    if (item.branch && !begin.status) return id
     try {
-      write(repo, [{ kind: "set", id, fields: { branch } }])
+      write(repo, [{ kind: "set", id, ...begin, fields: { ...fields, ...(item.branch ? {} : { branch }) } }])
     } catch (error) {
+      // 상태를 바꾸지 못하면 도는 일이 대기로 남는다. 부른 쪽이 다음 틱에 다시 하게 한다
+      if (begin.status) throw error
       log(`CLOUD-BOARD-FAIL ${id} 브랜치를 적지 못했다: ${(error as Error).message}`)
     }
     return id
   }
   const seed = defaultMilestones(repo)
-  const title = specTitle(text, { items, explicit: meta.board.id, task: taskRefOf(repo, text).task, id })
+  const title = newTitle(repo, items, input, id)
   write(repo, [
     {
       kind: "set",
@@ -76,6 +134,96 @@ export function cloudBoardItem(repo: string, input: { meta: SpecFrontmatter; tex
     },
   ])
   return id
+}
+
+// 대기 목록에 들어간 작업의 항목을 찾거나 만든다. 만들 것이 없거나 이름이 다른 일과 겹치면 null 이다. 겹친 이유는 시작 확인이 대기 항목에 적는다.
+// 끝난 항목은 시작할 때 다시 연다. doing 항목에 브랜치를 적으면 worker 가 없는 도는 일로 알려지므로 그것도 시작할 때 적는다
+export function raiseWaitItem(repo: string, input: Target, saved: SavedIssue): WaitBoard | null {
+  if (input.meta.board.none || !existsSync(boardPath(repo)) || takenItem(repo, input.meta, input.name)) return null
+  const items = readBoard(boardPath(repo))
+  const { item, id } = targetOf(repo, items, input)
+  const { branch } = input
+  if (item) {
+    const status = String(item.status)
+    if (item.branch || status === "done" || status === "doing") return { item: id, status }
+    write(repo, [{ kind: "set", id, fields: { branch } }])
+    return { item: id, status, branch }
+  }
+  write(repo, [{ kind: "set", id, status: "wait", createOnly: true, fields: { title: newTitle(repo, items, input, id), branch } }])
+  return { item: id, status: "wait", copy: find({ items: readBoard(boardPath(repo)) as Item[] }, id)!, saved }
+}
+
+// 이슈를 준비한 작업이면 그 이슈와 맡음은 orch 가 연결한 것이라 비교에서 뺀다. 다른 이슈가 붙었으면 다른 내용이 더해진 것이다
+function untouched(now: Item, copy: Item, issue: string | null): boolean {
+  if (now.issue === undefined || issueKey(now.issue) !== issueKey(issue)) return sameItem(now, copy)
+  const { issue: _issue, claim: _claim, ...rest } = now
+  return sameItem(rest as Item, copy)
+}
+
+// 시작하지 않고 대기 목록에서 빠진 작업의 보드를 되돌린다. 만든 항목을 지웠으면 true 다
+export function dropWaitItem(repo: string, waited: WaitBoard): boolean {
+  if (!existsSync(boardPath(repo))) return false
+  const { item: id, copy, branch } = waited
+  let removed = false
+  const plan: PurePlan = (board) => {
+    removed = false
+    const now = find(board, id)
+    if (!now) return []
+    if (copy) {
+      removed = untouched(now, copy, waited.saved?.issue ?? null)
+      return removed ? [{ kind: "del", id }] : []
+    }
+    return branch !== undefined && now.branch === branch && !now.pr && boardWorkerRows(now).length === 0 && now.status === waited.status ? [{ kind: "set", id, fields: { branch: "" } }] : []
+  }
+  write(repo, plan)
+  return removed
+}
+
+// 지운 항목에 연결했던 이슈를 띄우기가 준비한 상태로 되돌린다. 연결된 채로 두면 이슈 동기화가 항목이 없어졌다고 보고 이슈를 닫는다.
+// 준비한 이름(key)으로 돌려놓아 같은 지시서를 다시 띄우면 그 이슈를 쓴다
+export async function releaseWaitIssue(repo: string, { item, saved }: WaitBoard): Promise<void> {
+  if (!saved?.issue) return
+  await withIssueLock(repo, () => {
+    const data = readIssues(repo)
+    const record = data.items[item]
+    if (!record || record.state !== "linked" || issueKey(record.issue) !== issueKey(saved.issue)) return
+    Object.assign(record, { state: "prepared", linkedAt: null, missing: 0 })
+    if (saved.key && saved.key !== item && !data.items[saved.key]) {
+      delete data.items[item]
+      data.items[saved.key] = record
+    }
+    writeIssues(repo, data)
+  })
+}
+
+// 클라우드에서 세션 없이 끝나 다시 기다리는 작업의 항목을 wait 로 돌린다. 이번에 만든 항목은 시작할 때 넣은 기본 단계도 뺀다
+export function restWaitItem(repo: string, waited: WaitBoard): void {
+  if (!existsSync(boardPath(repo))) return
+  const items = readBoard(boardPath(repo))
+  const now = waited.copy ? madeItem(items, waited) : itemById(items, waited.item)
+  if (waited.status !== "wait" || now?.status !== "doing" || now.pr || boardWorkerRows(now).length > 0) return
+  const seed = waited.copy ? untouchedDefaultSteps(repo, now) : null
+  const detail = seed ? detailLines(linesOf(now.details).filter((line) => !seed.details.includes(detailText(line)))) : undefined
+  write(repo, [{ kind: "set", id: String(now.id), status: "wait", ...(seed ? { fields: { stages: "" }, detail } : {}) }])
+}
+
+// 맥에서 대신 뜬 worker 를 기다리는 동안 만든 항목에 잇는다. 그 뒤의 보드 등록(registerBoard)이 같은 워크트리의 이 항목을 찾는다.
+// 기능 단계 지시서는 보드 등록이 단계를 넣으므로 여기서 넣지 않는다
+export function connectWaitItem(repo: string, waited: WaitBoard, worker: { text: string; worktree: string; branch: string; dispatch: string }): void {
+  const item = existsSync(boardPath(repo)) ? madeItem(readBoard(boardPath(repo)), waited) : undefined
+  if (!item || item.status === "done") return
+  const id = String(item.id)
+  const { text, worktree, dispatch } = worker
+  // 워크트리의 브랜치를 읽지 못했으면 항목에 적어 둔 브랜치를 쓴다. 비우고 넘기면 보드 명령이 그 칸을 지운다
+  const branch = worker.branch || String(item.branch ?? "")
+  const ops: BoardOp[] = []
+  if (!hasSteps(item) && !(featureSpecOf(text) !== null && featureStagesOf(text))) {
+    const made = milestoneLines(specSteps(text) ?? defaultSteps(repo))
+    const stages = stagesText(made.stages)
+    ops.push({ kind: "set", id, fields: stages ? { stages } : {}, detail: detailLines([...linesOf(item.details), ...made.details]) })
+  }
+  ops.push({ kind: "worker-add", id, role: "impl", fields: { worktree, ...(branch ? { branch } : {}) }, dispatch })
+  write(repo, ops)
 }
 
 // 본문에 넣을 이슈 주소. 기다리는 동안 루프나 사람이 바꿀 수 있어 보드의 이슈를 먼저 쓰고, 없으면 이슈 기록, 띄울 때 저장한 주소 차례다
@@ -110,7 +258,11 @@ export async function settleCloudBoard(repo: string, row: CloudRecord, log: (lin
     const text = readFileSync(row.spec, "utf8")
     const spec = readSpecFrontmatter(text)
     if (spec.format !== "frontmatter") throw new Error(`지시서를 읽지 못해 보드 항목을 만들지 못했다: ${row.spec}`)
-    item = cloudBoardItem(repo, { meta: spec.meta, text, branch: row.specBranch, known: row.row.item ?? null, name: optionValue(row.row.args, "--name") ?? row.id }, log)
+    item = cloudBoardItem(
+      repo,
+      { meta: spec.meta, text, branch: row.specBranch, known: row.row.item ?? null, name: optionValue(row.row.args, "--name") ?? row.id, waited: (row.row as { waitBoard?: WaitBoard }).waitBoard },
+      log,
+    )
     updateCloudRecord(repo, row.id, (entry) => {
       entry.item = item
       entry.itemPending = false

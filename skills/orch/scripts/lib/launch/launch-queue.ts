@@ -13,6 +13,7 @@
 //   cloudOnly 는 지시서가 `cloud: only` 인 요청이다. 어느 경우에도 맥의 차례에 들지 않고 뒤의 요청도 막지 않는다. 무엇을 기다리는지는 cloudBlocked 에 적는다.
 //   지시서를 고치면 달라지므로 상주 루프가 틱마다 지시서의 현재 값으로 맞춘다(syncCloudOnly).
 //   cloudSpecLost 는 그 지시서를 읽지 못한다고 상주 루프가 이미 알렸다는 표시다. 다시 읽히면 지운다.
+//   waitBoard 는 기다리는 동안 보드에 올린 항목이다(lib/cloud/board.ts 의 「기다리는 동안」). 시작하지 않고 목록에서 빠지면 editLaunchWaits 가 되돌린다.
 //   cloudFailures 는 그 요청이 세션 없이 끝난 횟수다. 한도에 이르면 lib/cloud/dispatch.ts 가 결과를 붙여 한 번 알리고 뺀다.
 // 열린 PR 상한  설정 pipeline.max_open_prs(core/open-pr-limit.ts)가 1 이상일 때만 새 작업(newWork)이 본다. 걸린 항목은 prHold 에 이유를 적고 맥과 클라우드의 차례에서 뺀다.
 //   수는 대기 목록 잠금 안에서 센다. 그래야 맥과 클라우드가 거의 동시에 시작해도 하나만 마지막 자리를 받는다. 열린 PR 목록과 살아 있는 dispatch 는 잠금 앞에서 읽는다(openPrGate).
@@ -27,6 +28,8 @@ import { isObject } from "../../core/json.ts"
 import { limited, limitReason, openPrLimit, takesTurn, unopenedCount, type NewWork, type OpenPrs } from "../../core/open-pr-limit.ts"
 import { LIVE_DISPATCH } from "../../core/workers.ts"
 import { allWorkers, LookupError } from "../cleanup/ownership.ts"
+import { optionValue } from "../args.ts"
+import { dropWaitItem, linkCloudIssue, raiseWaitItem, releaseWaitIssue, validWaitBoard, type WaitBoard } from "../cloud/board.ts"
 import { cloudEnabled, cloudOnlyProblem, MAC_FIX } from "../cloud/gate.ts"
 import { cloudRecords, counted, freshId, sessionRefusal, unfinishedClouds } from "../cloud/records.ts"
 import { loadConfig } from "../config.ts"
@@ -36,7 +39,7 @@ import { github, jsonResult } from "../github/port.ts"
 import { publishWaiting, type LastTry } from "../machine/launch-turn.ts"
 import { finished, readRecords, recordedAtOf } from "../distribution/handoff-records.ts"
 import { limitWaiting, retryWaiting } from "./launch-retry.ts"
-import type { LaunchRequest, LaunchWait } from "./launch-wait-row.ts"
+import type { LaunchRequest, LaunchWait as WaitRow } from "./launch-wait-row.ts"
 import { allLaunches, type Launch } from "./launched.ts"
 import { loopStatus } from "../coordinator/loop.ts"
 import { reviewPrOfSpec, verifySpecOf } from "../review/review.ts"
@@ -57,7 +60,8 @@ export const WAIT_NOTICE_MS = 30 * 60_000
 // 같은 항목의 정리가 단계 줄을 고치기 전에 띄우기가 막힌 이유. 자리는 잡지 않는다(deferLaunch).
 export const FINISH_WAIT_REASON = "같은 보드 항목의 정리(finish)가 돌아 단계가 아직 맞지 않는다. 정리가 끝나면 다시 판정한다"
 
-export type { LaunchRequest, LaunchWait } from "./launch-wait-row.ts"
+export type { LaunchRequest } from "./launch-wait-row.ts"
+export type LaunchWait = WaitRow & { waitBoard?: WaitBoard }
 
 const textOrNone = (value: unknown) => value === undefined || typeof value === "string"
 const cloudFields = (row: Record<string, unknown>) =>
@@ -67,6 +71,7 @@ const cloudFields = (row: Record<string, unknown>) =>
   (row.cloudOnly === undefined || row.cloudOnly === true) &&
   (row.cloudSpecLost === undefined || row.cloudSpecLost === true) &&
   (row.cloudFailures === undefined || Number.isInteger(row.cloudFailures)) &&
+  validWaitBoard(row.waitBoard) &&
   textOrNone(row.cloudBlocked) &&
   textOrNone(row.cloudReturned)
 
@@ -152,8 +157,10 @@ export function nextLaunchWait(rows: LaunchWait[], now = Date.now()): LaunchWait
 export async function editLaunchWaits<T>(repo: string, edit: (rows: LaunchWait[]) => T): Promise<T> {
   const dir = ensure("queue", repo)
   const file = join(dir, "launch-wait.json")
-  return locked(join(dir, "launch-wait.lock"), () => {
+  let dropped: LaunchWait[] = []
+  const done = await locked(join(dir, "launch-wait.lock"), () => {
     const rows = list(file)
+    const raised = rows.filter((row) => row.waitBoard)
     const before = JSON.stringify(rows)
     const result = edit(rows)
     const after = JSON.stringify(rows)
@@ -161,8 +168,71 @@ export async function editLaunchWaits<T>(repo: string, edit: (rows: LaunchWait[]
     if (before !== after) {
       writeFileAtomic(file, after + "\n", { mode: 0o600 })
     }
+    dropped = lowerItems(repo, raised, rows)
     return result
   })
+  for (const row of dropped) await releaseWaitIssue(repo, row.waitBoard!).catch((error: Error) => boardFail(row.id, error))
+  return done
+}
+
+const boardFail = (id: string, error: Error): void => void process.stderr.write(`CLOUD-BOARD-FAIL ${id} 기다리던 작업의 보드 항목을 되돌리지 못했다: ${error.message}\n`)
+
+// 맥에서 떴거나 떴는지 모르는 결과(loop/steps/launch-queue.ts)
+const MAYBE_STARTED: ReadonlySet<string> = new Set(["LAUNCH-WAIT-STARTED", "LAUNCH-WAIT-UNKNOWN"])
+
+// 시작하지 않고 목록에서 빠진 항목의 보드를 되돌리고, 만든 항목을 지운 줄을 돌려준다. 클라우드에서 시작했거나 맥에서 뜬 항목은 그 작업의 것이라 두고,
+// 같은 보드 항목을 쓰는 다른 줄이 남았으면 지우지 않는다. 보드를 고치지 못해도 목록은 이미 바뀌었으므로 던지지 않는다
+function lowerItems(repo: string, raised: LaunchWait[], rows: LaunchWait[]): LaunchWait[] {
+  return raised.filter((row) => {
+    const waited = row.waitBoard
+    if (!waited || MAYBE_STARTED.has(row.outcome?.kind ?? "") || rows.some((entry) => entry === row || entry.id === row.id || entry.waitBoard?.item === waited.item)) return false
+    try {
+      return !unfinishedClouds(repo).some((record) => record.id === row.id) && dropWaitItem(repo, waited)
+    } catch (error) {
+      boardFail(row.id, error as Error)
+      return false
+    }
+  })
+}
+
+// 띄우기가 맥에서 가져간 대기 항목이 뜨지 못했을 때 그 보드 항목을 되돌린다
+export async function lowerWaitItem(repo: string, waited: WaitBoard): Promise<void> {
+  try {
+    if (dropWaitItem(repo, waited)) await releaseWaitIssue(repo, waited)
+  } catch (error) {
+    boardFail(waited.item, error as Error)
+  }
+}
+
+// 클라우드에서 시작할 대기 항목을 보드에 올린다. 띄우기가 등록한 직후(id)와 상주 루프의 클라우드 단계가 부른다. 한 번 올린 항목은 다시 보지 않는다.
+// held 는 다른 맥에 넘긴 일처럼 아직 올리지 않을 항목을 가린다. 보드에 쓰지 못하면 알리고 두어 다음 틱이 다시 한다. 이슈는 이번에 만든 항목에만 연결한다. 연결하지 않으면 이슈 동기화가 그 항목의 이슈를 하나 더 만든다
+export async function raiseCloudWaits(repo: string, log: (line: string) => void, only: { id?: string; held?: (row: LaunchWait, meta: SpecFrontmatter) => boolean } = {}): Promise<void> {
+  const { id, held } = only
+  const fail = (row: string, error: unknown) => log(`CLOUD-BOARD-FAIL ${row} 기다리는 작업을 보드에 올리지 못했다: ${(error as Error).message.split("\n")[0]}`)
+  const waits = (row: LaunchWait) => row.command === "launch" && row.cloud && row.spec && !row.outcome && row.claimedAt === undefined && !row.waitBoard && (id === undefined || row.id === id)
+  try {
+    if (!launchWaits(repo).some(waits)) return
+    const made = await editLaunchWaits(repo, (rows) => {
+      const started = new Set(unfinishedClouds(repo).map((record) => record.id))
+      return rows.filter((row) => {
+        if (!waits(row) || started.has(row.id)) return false
+        try {
+          const text = readFileSync(row.spec!, "utf8")
+          const spec = readSpecFrontmatter(text)
+          if (spec.format !== "frontmatter" || !spec.meta.branch || held?.(row, spec.meta)) return false
+          const waited = raiseWaitItem(repo, { meta: spec.meta, text, branch: spec.meta.branch, known: row.item ?? null, name: optionValue(row.args, "--name") ?? row.id }, row.cloud!)
+          if (waited) row.waitBoard = waited
+          return waited?.copy !== undefined
+        } catch (error) {
+          fail(row.id, error)
+          return false
+        }
+      })
+    })
+    for (const row of made) await linkCloudIssue(repo, row.waitBoard!.item, row.cloud!.key, log).catch((error: Error) => fail(row.id, error))
+  } catch (error) {
+    fail(id ?? "-", error)
+  }
 }
 
 // ---- 열린 PR 상한 ----
@@ -560,7 +630,9 @@ export async function admitLaunch(
   repo: string,
   request: LaunchRequest,
   reserve = reserveWorker,
-): Promise<{ lease: WorkerLease | null; replayed: boolean; handed?: string[] } | { id: string; reason: string }> {
+): Promise<{ lease: WorkerLease | null; replayed: boolean; handed?: string[]; taken?: WaitBoard } | { id: string; reason: string }> {
+  // 맥이 가져간 대기 항목이 보드에 올린 것. 띄우기가 그 항목에 worker 를 잇는다
+  let taken: WaitBoard | undefined
   const replay = process.env[REPLAY_ID]
   delete process.env[REPLAY_ID]
   const only = request.command === "launch" ? cloudOnlySpec(request.spec) : null
@@ -620,13 +692,19 @@ export async function admitLaunch(
       own.claimedAt = Date.now()
       own.claimedBy = process.pid
       own.claimedIdentity = owner
+      taken = own.waitBoard
       if (gate && request.newWork === "pr") noteStart(repo, request.spec)
       return null
     }
     const same = rows.find((row) => sameRequest(row, request))
     if (!failure && !head) {
       // 클라우드 시작을 기다리던 같은 요청을 맥이 가져간다. 항목을 빼야 루프가 같은 작업을 시작하지 못한다. 자리를 잡기 전에는 그대로 둔다
-      if (same && admitted) rows.splice(rows.indexOf(same), 1)
+      if (same && admitted) {
+        taken = same.waitBoard
+        // 목록에서 빠져도 보드를 되돌리지 않는다. 뜨지 못하면 띄우기가 되돌린다
+        delete same.waitBoard
+        rows.splice(rows.indexOf(same), 1)
+      }
       if (gate && admitted && request.newWork === "pr") noteStart(repo, request.spec)
       return null
     }
@@ -675,7 +753,7 @@ export async function admitLaunch(
       return { ...admitted, replayed: false, ...(handed.length ? { handed } : {}) }
     }
     const queued = await editLaunchWaits(repo, (rows) => check(rows, undefined, true))
-    if (!queued) return { ...admitted, replayed: Boolean(replay) }
+    if (!queued) return { ...admitted, replayed: Boolean(replay), ...(taken ? { taken } : {}) }
     admitted.lease?.finish()
     return queued
   } catch (error) {

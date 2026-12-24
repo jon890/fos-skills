@@ -22,13 +22,13 @@ import { handoffHold } from "../distribution/handoff-hold.ts"
 import { lockFile, readRecords } from "../distribution/handoff-records.ts"
 import { locked } from "../flock.ts"
 import { claimStartRefusal, issueStartRefusal } from "../launch/claim-start.ts"
-import { editLaunchWaits, holdStart, keepOffCloud, launchWaits, onlyWait, openPrGate, releaseCloudFirst, type LaunchWait, type OpenPrGate } from "../launch/launch-queue.ts"
+import { editLaunchWaits, holdStart, keepOffCloud, launchWaits, onlyWait, openPrGate, raiseCloudWaits, releaseCloudFirst, type LaunchWait, type OpenPrGate } from "../launch/launch-queue.ts"
 import { pathOf } from "../paths.ts"
 import { ownsQueueLock } from "../queue/queue-lock.ts"
 import { commonRefOf, readCommonDocument } from "../spec/common-document.ts"
 import { allLiveSpecPaths, liveSpecPaths, siblingSpecs } from "../spec/spec.ts"
 import { readSpecFrontmatter, type SpecFrontmatter } from "../spec/spec-frontmatter.ts"
-import { boardItemOf, cloudBoardItem, cloudIssue, linkCloudIssue, takenItem } from "./board.ts"
+import { boardItemOf, cloudBoardItem, cloudIssue, linkCloudIssue, madeItem, restWaitItem, takenItem } from "./board.ts"
 import { cloudEnabled, cloudSpecProblems, cloudTarget, cloudVerdict, MAC_FIX, noteActive, roomLeft, withCloudLock, type CloudAccount, type Verdict } from "./gate.ts"
 import { macWork, remoteWork, type MacWork } from "./mac-work.ts"
 import { cloudPrompt } from "./prompt.ts"
@@ -72,6 +72,11 @@ async function returnRows(repo: string): Promise<void> {
     for (const record of back) {
       const back = record.row.cloudOnly ? onlyAgain(record, records) : macAgain(record)
       if (rows.some((row) => row.id === back.id)) continue
+      try {
+        if (back.waitBoard) restWaitItem(repo, back.waitBoard)
+      } catch (error) {
+        process.stderr.write(`CLOUD-BOARD-FAIL ${back.id} 다시 기다리는 작업의 보드 항목을 돌리지 못했다: ${(error as Error).message}\n`)
+      }
       const at = rows.findIndex((other) => other.registeredAt > back.registeredAt)
       rows.splice(at < 0 ? rows.length : at, 0, back)
     }
@@ -129,7 +134,18 @@ function onBoard(repo: string, row: LaunchWait): string | null {
 
 const nameOf = (row: LaunchWait): string => optionValue(row.args, "--name") ?? row.id
 
+const madeByWait = (repo: string, row: LaunchWait): string | null => {
+  if (!row.waitBoard?.copy || !existsSync(boardPath(repo))) return null
+  const item = madeItem(readBoard(boardPath(repo)), row.waitBoard)
+  return item ? String(item.id) : null
+}
+
+// 기다리는 동안 만든 항목이 있으면 브랜치로도 찾는다. 그 항목이 먼저 찾아져 같은 브랜치를 넘긴 항목을 가리지 않게 한다
+const holdOf = (repo: string, row: LaunchWait, branch: string | undefined) => handoffHold(repo, { item: row.item, branch }) ?? (row.waitBoard?.copy ? handoffHold(repo, { branch }) : null)
+
 function nameTaken(repo: string, row: LaunchWait, meta: SpecFrontmatter): string | null {
+  // 기다리는 동안 올린 항목은 브랜치를 고쳤어도 이 작업의 것이다
+  if (madeByWait(repo, row)) return null
   const taken = takenItem(repo, meta, nameOf(row))
   return taken
     ? `새 항목의 이름이 이미 있는 보드 항목 ${taken} 와 겹친다. 클라우드에서 시작하려면 \`orch worker wait-drop ${row.id}\` 로 빼고, 다른 일이면 다른 --name 으로, 같은 일이면 지시서에 \`board: { id: ${taken} }\` 를 적어 띄운다`
@@ -137,11 +153,13 @@ function nameTaken(repo: string, row: LaunchWait, meta: SpecFrontmatter): string
 }
 
 function heldBy(repo: string, row: LaunchWait, meta: SpecFrontmatter): string | null {
-  const hold = handoffHold(repo, { item: row.item, branch: meta.branch })
+  const hold = holdOf(repo, row, meta.branch)
   if (hold) return `${hold.item} 은 인계 준비 중이다(${hold.handoff})`
   // 인계가 끝나면 보드 항목이 지워져 맡음 확인이 볼 이슈가 없다. 이슈를 아는 요청은 ready 가 이슈에서 맡은 쪽을 보므로, 모르는 요청만 넘긴 기록으로 본다
   try {
-    if (!row.item || row.cloud?.issue || onBoard(repo, row)) return null
+    // 기다리는 동안 만든 항목은 되돌아온 기능이 아니다
+    const own = onBoard(repo, row)
+    if (!row.item || row.cloud?.issue || (own && own !== madeByWait(repo, row))) return null
     // 새 항목의 id 가 띄우기의 이름이면 브랜치가 다른 끝난 인계는 이름만 같은 다른 일이다
     const other = (branch: string) => meta.board.new === true && row.item === nameOf(row) && branch !== meta.branch
     const given = readRecords(repo).find((one) => one.role === "send" && one.state === "done" && one.item === row.item && !other(one.branch))
@@ -173,7 +191,7 @@ async function ready(repo: string, row: LaunchWait, now: number, log: Say, readL
   const { meta } = spec
   const hold = heldBy(repo, row, meta) ?? nameTaken(repo, row, meta)
   // 인계를 시작한 뒤에 등록한 요청은 넘기는 쪽이 표시를 지우지 못했다. 인계가 끝나면 막을 근거가 없어지므로 여기서 지운다
-  const handing = hold ? handoffHold(repo, { item: row.item, branch: meta.branch }) : null
+  const handing = hold ? holdOf(repo, row, meta.branch) : null
   if (handing && readRecords(repo).some((one) => one.id === handing.handoff && one.role === "send")) await keepOffCloud(repo, { ids: row.item ? [row.item] : [], issue: null, branch: meta.branch })
   if (hold) return no(hold)
   // 같은 틱에서 앞 항목이 같은 브랜치로 시작했을 수 있다. 기록은 재시도 잠금을 쥔 이 단계만 만들어, 여기서 보면 자리를 잡을 때까지 그대로다
@@ -261,7 +279,7 @@ async function startOne(repo: string, row: LaunchWait, input: Ready, deps: Requi
   let linked = false
   let itemPending = true
   try {
-    item = cloudBoardItem(repo, { meta: input.meta, text: input.text, branch: input.meta.branch!, known: row.item ?? null, name }, log)
+    item = cloudBoardItem(repo, { meta: input.meta, text: input.text, branch: input.meta.branch!, known: row.item ?? null, name, waited: row.waitBoard }, log)
     itemPending = false
     linked = await linkCloudIssue(repo, item, row.cloud!.key, log)
   } catch (error) {
@@ -331,7 +349,7 @@ export async function startCloudWaits(repo: string, held: string, given: CloudDe
   const deps = { now: Date.now, log: () => {}, start: startCloudSession, gate: () => openPrGate(repo), ...given }
   const marked = (row: LaunchWait) => row.cloud && row.spec && row.command === "launch" && !row.outcome && row.claimedAt === undefined
   const waits = launchWaits(repo)
-  const rows = waits.filter(marked)
+  let rows = waits.filter(marked)
   if (rows.length === 0 && !waits.some((row) => row.cloudOnly)) return
   if (!cloudEnabled(repo)) {
     const reason = "이 저장소의 cloud.enabled 가 꺼져 있다"
@@ -340,6 +358,9 @@ export async function startCloudWaits(repo: string, held: string, given: CloudDe
     })
     return releaseCloudFirst(repo, reason)
   }
+  // 등록할 때 보드에 쓰지 못했거나 이 기능이 생기기 전부터 기다리던 항목이다
+  await raiseCloudWaits(repo, deps.log, { held: (row, meta) => heldBy(repo, row, meta) !== null })
+  rows = launchWaits(repo).filter(marked)
   // 모든 Run 의 조회는 비싸 막힌 항목이 이어지는 동안은 다시 읽지 않는다. 세션 시작은 오래 걸려, 시작한 뒤에는 그 사이 뜬 worker 와의 파일 겹침을 보게 다시 읽는다. 복사본을 받는 사이의 겹침은 보지 않는다
   let live: { specs: Set<string> | null } | undefined
   const readLive = () => (live ??= { specs: allLiveSpecPaths() }).specs

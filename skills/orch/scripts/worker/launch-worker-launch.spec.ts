@@ -8,7 +8,10 @@ import { describe, test } from "node:test"
 import { fileURLToPath } from "node:url"
 import { linkBin } from "../../../../modules/testkit/fake-bin.ts"
 import { launchHistory as launchHistoryImpl, recordHistory as recordHistoryImpl } from "../lib/launch/launch-history.ts"
+import { editLaunchWaits, launchWaits, REPLAY_ID } from "../lib/launch/launch-queue.ts"
 import { recordLaunch as recordLaunchImpl } from "../lib/launch/launched.ts"
+import { cloudSpec } from "../../tests/helpers/cloud-world.ts"
+import { test as lockTest } from "../../tests/helpers/lock-test.ts"
 import { prReadyCases } from "../../tests/fixtures/pr-ready-cases.ts"
 import {
   CLAUDE,
@@ -22,6 +25,7 @@ import {
   launch,
   lines,
   resetLog,
+  shellScript,
   shown,
   spec,
   state,
@@ -1350,5 +1354,52 @@ describe("Orca 의 워크트리 인식", () => {
     r = await launch(["--worktree", worktree, "--", ...CLAUDE])
     assert.equal(r.code, 1, both(r))
     assert.equal(lines("orca orchestration worker-start").length, 1)
+  })
+})
+
+describe("클라우드에서 시작하기를 기다리는 작업의 보드 항목", () => {
+  const start = () => launch(["--repo", tmp, "--name", "a", "--"], false)
+  const items = () => JSON.parse(readFileSync(join(tmp, ".orch/board.json"), "utf8")).items as Record<string, unknown>[]
+  const waits = () => withWorldGit(() => launchWaits(tmp))
+  const wait = async (): Promise<string> => {
+    state({ next_ids: ["ctx_1"], dispatches: { ctx_1: shown("input_accepted") } })
+    env.ORCH_CAPACITY_FORCE = "memory"
+    cloudSpec(tmp, "spec", { lines: ["branch: feat/a", "cloud: true", "board: { new: true }"] })
+    mkdirSync(join(tmp, ".orch"), { recursive: true })
+    writeFileSync(join(tmp, ".orch/config.json"), JSON.stringify({ cloud: { enabled: true } }))
+    writeFileSync(join(tmp, ".orch/board.json"), JSON.stringify({ items: [] }))
+    const done = await start()
+    assert.match(done.stdout, /^LAUNCH-QUEUED /m, both(done))
+    assert.deepEqual(
+      items().map((item) => [item.id, item.status, item.branch]),
+      [["a", "wait", "feat/a"]],
+      both(done),
+    )
+    return waits()[0].id
+  }
+
+  lockTest("대기 목록에 넣을 때 만든 항목에, 맥에서 대신 뜬 worker 가 붙는다", async () => {
+    env[REPLAY_ID] = await wait()
+    env.ORCH_CAPACITY_FORCE = "open"
+    const done = await start()
+    delete env[REPLAY_ID]
+    assert.match(done.stdout, /^LAUNCHED /m, both(done))
+    const [item, ...rest] = items()
+    assert.deepEqual([rest, item.id, item.status, item.branch], [[], "a", "doing", "feat/a"])
+    assert.deepEqual(
+      (item.workers as Record<string, unknown>[]).map((row) => [row.role, row.status]),
+      [["impl", "working"]],
+    )
+  })
+
+  lockTest("같은 명령을 다시 불러 맥이 가져갔지만 워크트리를 만들지 못하면 대기 항목과 보드 항목이 함께 없어진다", async () => {
+    await wait()
+    await withWorldGit(() => editLaunchWaits(tmp, (rows) => void (rows[0].cloudFirst = true)))
+    env.ORCH_CAPACITY_FORCE = "open"
+    shellScript(env.MAKE_WORKTREE!, () => ({ code: 1, stdout: "", stderr: "디스크가 찼다", timedOut: false }))
+    const done = await start()
+    assert.equal(done.code, 1, both(done))
+    assert.match(done.stderr, /디스크가 찼다/)
+    assert.deepEqual([waits(), items()], [[], []])
   })
 })
