@@ -468,6 +468,103 @@ describe("block-git-after-cd", () => {
       assert.equal(await decide(HOOK, command), "deny", command)
   })
 
+  test("앞 명령이 성공하면 건너뛰는 || 뒤의 cd 는 옮기지 못한 것으로 본다", async () => {
+    for (const command of [
+      "a || cd /x && git push",
+      "a || cd /x || exit 1; git push",
+      "a || { cd /x; } && git push",
+      "a || { b && cd /x; } && git push",
+      "set -e\na || cd /x\ngit push",
+      "cd /x || b || cd /y && git push",
+      "a || cd /x && { cd /y || exit 1; }; git push",
+    ])
+      assert.equal(await decide(HOOK, command), "deny", command)
+    for (const command of [
+      "a || { cd /x && git push; }",
+      "a || cd /x && { cd /y || exit 1; } && git push",
+      "a || cd /x && { cd /y || exit 1; git push; }",
+      "cd /x || cd /y && git push",
+      "cd /x && a || cd /y && git push",
+      "cd /x || mkdir /x && cd /x && git push",
+      "[ -d /x ] || git clone u /x && cd /x && git push",
+    ])
+      assert.equal(await decide(HOOK, command), "pass", command)
+  })
+
+  test("제어문 안의 cd || exit 는 바깥 cd 의 실패를 막지 못한다", async () => {
+    for (const command of [
+      "cd /r && if a; then cd /s || exit 1; fi; git push",
+      "cd /r && for f in a; do cd $f || exit 1; done; git push",
+      "cd /r && ls | while read f; do cd $f || exit 1; done; git push",
+      "cd /r && case $x in a) cd s || exit 1;; esac; git push",
+    ])
+      assert.equal(await decide(HOOK, command), "deny", command)
+    for (const command of [
+      "cd /r && if a; then cd /s || exit 1; fi && git push",
+      "cd /r && for f in a; do cd $f || exit 1; git push; done",
+      "cd /r || exit 1; if a; then cd /s || exit 1; fi; git push",
+    ])
+      assert.equal(await decide(HOOK, command), "pass", command)
+  })
+
+  test("if cd 의 else 안에서는 cd 가 실패한 것으로 본다", async () => {
+    for (const command of ["if cd /r; then a; else git push; fi", "if cd /r; then a; else git push; exit 1; fi", "if cd /r && a; then b; else c && git push; fi"])
+      assert.equal(await decide(HOOK, command), "deny", command)
+    for (const command of ["if cd /r; then a; else cd /s && git push; fi", "if cd /r; then a; else cd /s || exit 1; git push; fi", "if cd /r; then git push; else echo no; fi"])
+      assert.equal(await decide(HOOK, command), "pass", command)
+  })
+
+  test("파이프나 & 에 물린 cd 와 exit 는 하위 셸에서 돌아 뒤를 막지 못한다", async () => {
+    for (const command of [
+      "cd /r || exit 1 | cat; git push",
+      "cd /r || { echo no; exit 1; } | cat; git push",
+      "cd /r || { exit 1; } 2>&1 | cat; git push",
+      "cd /r || exit 1 & git push",
+      "cd /r || exit 1 && ls & git push",
+      "cd /r || { exit 1; } & git push",
+      "if cd /r | cat; then ls; fi; git push",
+      "if cd /r | cat; then git push; fi",
+      "if cd /r |& cat; then ls; else exit 1; fi; git push",
+      "if cd /r; then ls; else exit 1; fi | cat; git push",
+      "if cd /r; then ls; else exit 1; fi 2>&1 | cat; git push",
+      "if cd /r; then ls; else exit 1; fi & git push",
+      "ls | if cd /r; then ls; else exit 1; fi; git push",
+      "if cd /r; then ls; fi; ls | if cd /s; then git push; else exit 1; fi",
+    ])
+      assert.equal(await decide(HOOK, command), "deny", command)
+    for (const command of [
+      "cd /r || { echo no; exit 1; } || a; git push",
+      "cd /r || exit 1; ls | cat; git push",
+      "cd /r || exit 1; npm start & git push",
+      "cd /r || { exit 1; } >&2; git push",
+      "cd /r || { exit 1; } &> log; git push",
+      "if cd /r; then ls; else exit 1; fi >&2; git push",
+    ])
+      assert.equal(await decide(HOOK, command), "pass", command)
+  })
+
+  test("continue 와 echo git push 는 봐주지 않는다", async () => {
+    for (const command of [
+      "for d in x y; do if cd $d; then ls; else continue; fi | cat; git push; done",
+      "for d in x y; do cd $d || continue & git push; done",
+      "for d in x y; do cd $d || continue; for e in w; do cd $e || continue; git push; done; cd .. || exit 1; done; git push",
+      "for d in x y; do cd $d || continue; done; git push",
+      "for d in x y; do cd $d || { echo no; continue; }; git push; done",
+      "(cd /r; echo git push) | sh",
+      "{ cd /r; echo git push; } | sh",
+      "sh <(cd /r; echo git push)",
+      "eval $(cd /r; echo git push)",
+      "cd /r; echo git push | sh",
+      "cd /r; echo $(git push)",
+    ])
+      assert.equal(await decide(HOOK, command), "deny", command)
+  })
+
+  test("거절 문구가 || 뒤의 cd 도 막는다고 알린다", async () => {
+    const r = await runHook(HOOK, JSON.stringify({ tool_name: "Bash", tool_input: { command: "[ -d .git ] || cd /r && git commit -m x" } }))
+    assert.match(JSON.parse(r.stdout).hookSpecificOutput.permissionDecisionReason, /`\|\|` 뒤의 cd 도 앞이 성공하면 건너뛰어 막는다/)
+  })
+
   test("다른 도구와 읽지 못한 입력은 통과한다", async () => {
     assert.equal(await decide(HOOK, "cd x; git push", {}, "Read"), "pass")
     const r = await runHook(HOOK, "not json")

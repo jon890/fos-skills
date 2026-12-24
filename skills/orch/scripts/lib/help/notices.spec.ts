@@ -150,6 +150,9 @@ test("한도 화면이나 선택 창 때문에 보내지 못한 알림은 루프
   assert.doesNotMatch(ci, /orch worker send/)
   assert.match(noticeNext("QUEUE-DROPPED", "#7 충돌. ctx_w 에 보내지 못했다(send-to-worker 종료 코드 6). 이 이유를 worker 에게 대신 전한다") ?? "", /이유를 대신 전하고/)
   assert.doesNotMatch(noticeNext("QUEUE-DROPPED", "#7 충돌") ?? "", /대신 전하고/)
+  const unknown = noticeNext("QUEUE-DROPPED", "#7 충돌. ctx_w 에 갔는지 모른다(시간 초과). worker 화면을 확인한 뒤 필요할 때만 전한다") ?? ""
+  assert.match(unknown, /화면을 확인하고 받지 않았을 때만 전한다.*orch queue merge 7/)
+  assert.doesNotMatch(unknown, /대신 전하고/)
 })
 
 test("새 모델 알림은 이름에 점이 있어도 보드에 만든 항목 id 를 가리킨다", () => {
