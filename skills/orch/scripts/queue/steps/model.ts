@@ -163,9 +163,12 @@ export type Pr = {
 export class StepState {
   o: Options
   readonly caller = process.cwd()
-  sweepBase = ""
+  // 정리를 부를 base. 머지한 PR 과 이미 MERGED 인 PR 의 base 만 든다
+  sweepBases = new Set<string>()
   // [번호, code|docs]. after-queue 입력을 만들 때 읽는다
   merged: [string, "code" | "docs"][] = []
+  // 머지한 PR 번호에서 그 PR 의 base 로. after-queue 를 base 마다 낸다
+  mergedBases = new Map<string, string>()
   held: string[] = []
   // 충돌로 뺀 PR. held 에도 든다
   conflicted: string[] = []

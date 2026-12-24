@@ -48,7 +48,8 @@ export async function loadPr(stepContext: StepContext, state: StepState, n: stri
   const st = snapshot?.state ?? (await field(stepContext, state, n, "state", ".state"))
   if (st === "MERGED") {
     log(`${n} 이미 MERGED`)
-    state.sweepBase = state.sweepBase || (await field(stepContext, state, n, "baseRefName", ".baseRefName"))
+    const base = await field(stepContext, state, n, "baseRefName", ".baseRefName")
+    if (base) state.sweepBases.add(base)
     return "merged"
   }
   if (st !== "OPEN") stop(`${n} state=${st || "조회 실패"}`)
@@ -83,7 +84,6 @@ export async function loadPr(stepContext: StepContext, state: StepState, n: stri
   }
   p.base = snapshot?.baseRefName ?? (await field(stepContext, state, n, "baseRefName", ".baseRefName"))
   if (!p.base) stop(`${n} baseRefName 조회 실패`)
-  state.sweepBase = p.base
 
   const req = requiredChecks(state)
   for (const name of o.allowFail) {

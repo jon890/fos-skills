@@ -67,10 +67,12 @@
 //   verify-merged  합친 사본 검사의 자리. 작업 디렉터리는 사본이다. 거부, 실패, 시간 초과는 검사 실패와 같은 STOP 이다.
 //                  hooks/verify-merged.ts 가 있으면 겹침 판정을 켠다
 //   after-merge    7 의 자리
-//   after-queue    큐가 끝난 자리. 실패와 시간 초과면 HOOK-FAIL 줄에 더해 `AFTER-MERGED-FAILED <종료 코드|timeout>` 이다
+//   after-queue    큐가 끝난 자리. 머지한 PR 의 base 마다 한 번 낸다. 실패와 시간 초과면 HOOK-FAIL 줄에 더해 `AFTER-MERGED-FAILED <종료 코드|timeout>` 이다
 //                  내기 전에 주 checkout 이 기준 브랜치에 있으면 origin 을 받아 fast-forward 해, 방금 머지한 스크립트로 돌게 한다(steps/finish.ts 의 syncBaseForHook).
 //                  맞추지 못하면(로컬에만 있는 커밋, 받을 파일과 겹치는 작업 중 변경, fetch 실패) 핸들러를 부르지 않고
 //                  `HOOK-FAIL after-queue base-stale` 과 `AFTER-MERGED-FAILED base-stale` 이다. 주 checkout 이 다른 브랜치면 맞추지 않고 지금처럼 부른다
+//                  머지한 뒤 돌리지 못하고 큐가 끝나면 state/queue-turn/after-queue.json(steps/pending.ts)에 남아 다음 큐가 제 끝에서 이어 한다.
+//                  핸들러가 도는 중에 끝났으면 두 번 돌지 않게 다음 큐가 경고만 내고 종료 코드 3 으로 끝난다
 //   config.json 이 깨졌거나 삭제한 설정 키가 있거나, pipeline.authors 의 타입이나
 //   큐가 낼 이벤트의 hooks.timeouts 값이 틀리면 첫 머지 전에 사용법 오류로 끝난다.
 //   큐 도중에 설정 오류가 나면(핸들러 파일을 그 사이에 더했다 같은 것) 그 자리에서 멈추고 종료 코드 2 다.
@@ -226,7 +228,7 @@
 //                         (예: --sweep-arg --run --sweep-arg run_x --sweep-arg --specs-dir --sweep-arg .orch/specs)
 //   --no-sweep            머지 뒤 cleanup-sweep.ts --apply 를 부르지 않는다
 //
-// 모든 PR 이 머지되면 cleanup-sweep.ts --apply 로 머지된 worktree, 브랜치, 터미널, 지시서를 정리한다.
+// 큐가 끝나면 머지한 PR 과 이미 MERGED 인 PR 의 base 마다 cleanup-sweep.ts --apply 로 머지된 worktree, 브랜치, 터미널, 지시서를 정리한다.
 // 정리가 실패해도 머지 결과는 바뀌지 않으므로 경고만 찍고 종료 코드는 0 이다.
 // CLEANUP_SWEEP 환경 변수로 정리 스크립트 경로를, GH 로 gh 실행 파일을 바꾼다.
 // 정리 스크립트는 확장자로 인터프리터를 고른다(lib/proc.ts 의 scriptCommand). 겹침 판정은 overlap_units.ts 의 overlapVerdict 를 함수로 부른다.
@@ -294,6 +296,7 @@ import { closeJoins, JOIN_DIR_ENV } from "./steps/join.ts"
 import type { StepContext } from "./steps/model.ts"
 import { StepState, Usage } from "./steps/model.ts"
 import { parseArgs, runArg } from "./steps/options.ts"
+import { reportPending, resumePending } from "./steps/pending.ts"
 import { endTurn, turn } from "./steps/pr.ts"
 import { out } from "./steps/runtime.ts"
 import { selectQueue } from "./steps/select.ts"
@@ -303,6 +306,7 @@ const SCRIPT = fileURLToPath(import.meta.url)
 const stepContext: StepContext = { script: SCRIPT, here: dirname(SCRIPT), sleepScale: 1 }
 
 async function runQueue(stepContext: StepContext, state: StepState): Promise<number> {
+  await resumePending(stepContext, state)
   const selected = await selectQueue(stepContext, state)
   Object.assign(state, selected.changes)
   if (selected.kind === "config") return await stopOnConfig(stepContext, state, selected.error)
@@ -341,6 +345,7 @@ export function finishActiveQueue(signal: NodeJS.Signals, stop: typeof stopChild
     () => {
       if (active) {
         closeJoins(active, `큐가 ${signal} 로 끝났다`)
+        reportPending(active)
         dropCopy(stepContext, active)
         endTurn(stepContext, active)
         unlockQueue(active)

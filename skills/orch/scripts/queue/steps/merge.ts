@@ -28,6 +28,7 @@ import type { StepState } from "./model.ts"
 import { longLivedReason } from "../../cleanup/steps/prs.ts"
 import { ownsQueueLock } from "../../lib/queue/queue-lock.ts"
 import { docsOnly, overlapFiles, overlapsDeferred } from "./overlap.ts"
+import { dropPending, notePending } from "./pending.ts"
 import { eventContext, field, gatePr, githubBaseMerge, prEnv, prInput, turn } from "./pr.ts"
 import type { GatePr } from "./pr.ts"
 import { DEFAULT_MAX_WAIT, waitReview } from "./review.ts"
@@ -49,6 +50,9 @@ export async function processPr(stepContext: StepContext, state: StepState, item
   const p = state.p
   log(`${n} MERGED`)
   state.merged.push([n, kind])
+  state.mergedBases.set(n, p.base)
+  state.sweepBases.add(p.base)
+  notePending(state, n, p.base, kind, "merged")
   recordDeclined(state, declined)
   recordReviewCapAck(state)
   recordLocalAck(state)
@@ -250,7 +254,7 @@ async function judgeOnce(stepContext: StepContext, state: StepState, n: string, 
       continue
     }
     turn(stepContext, state, TURN_PHASES.merge)
-    const output = mergeLocked(state, events)
+    const output = mergeLocked(state, events, kind)
     if (output) {
       const merged: Merged = { pr: state.p, kind, declined }
       resume.asked = merged
@@ -299,6 +303,7 @@ async function confirmMerged(stepContext: StepContext, state: StepState, output:
       limited = error
       continue
     }
+    dropPending(state, [n])
     // 호출은 성공했는데 머지되지 않았다. done 으로 두면 다음 등록이 이미 머지된 PR 로 보고 거절한다
     if (output.ok || output.limited) recordMergeFailed(state)
     if (output.limited) throw new AskAgain()
@@ -335,7 +340,7 @@ const mergeEvent = (state: StepState, step: "attempt" | "done" | "failed"): Veri
 // 검증 기록을 잠근 채 머지한다. 판정에 쓴 사건(events)이 바뀌었으면 머지하지 않고 null 이다.
 // 잠금을 기다린 등록은 여기서 적은 merge 사건을 보고 이미 머지된 PR 인지 안다(lib/verification/store.ts 의 registerVerification).
 // attempt 를 적지 못하면 머지하지 않는다. 머지를 부른 뒤의 기록 실패는 경고만 낸다. 그때 보류로 끝내면 머지된 PR 의 정리가 빠진다
-function mergeLocked(state: StepState, events: VerificationEvent[] | null): MergeOutput | null {
+function mergeLocked(state: StepState, events: VerificationEvent[] | null, kind: Merged["kind"]): MergeOutput | null {
   const { n, ph, branch } = state.p
   let called = false
   try {
@@ -343,6 +348,8 @@ function mergeLocked(state: StepState, events: VerificationEvent[] | null): Merg
       if (!sameEvents(record.events, events)) return null
       record.append(mergeEvent(state, "attempt"))
       called = true
+      // 머지 호출 중에 큐가 끝나도 다음 큐가 머지됐는지 보고 after-queue 를 이어 한다
+      notePending(state, n, state.p.base, kind, "asked")
       let merge: ReturnType<ReturnType<typeof github>["pulls"]["merge"]>
       try {
         merge = github().pulls.merge(n, { method: state.o.method, matchHead: ph })

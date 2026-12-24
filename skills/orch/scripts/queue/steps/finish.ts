@@ -9,12 +9,13 @@ import { followBase } from "../../lib/queue/follow-base.ts"
 import type { GitRun } from "../../lib/queue/follow-base.ts"
 import { git, mainCheckout } from "../../lib/git.ts"
 import { oneLine, shortEnv } from "../../lib/output.ts"
-import { NO_LIMIT_MS, runInherit, scriptCommand } from "../../lib/proc.ts"
+import { NO_LIMIT_MS, runInherit, scriptCommand, stopping } from "../../lib/proc.ts"
 import { sendNotice } from "../../lib/coordinator/run-notice.ts"
 import { tellBranchWorker } from "../../lib/pr/tell-worker.ts"
 import type { StepContext, StepResult } from "./model.ts"
 import type { StepState } from "./model.ts"
 import { runArg } from "./options.ts"
+import { dropPending, stagePending } from "./pending.ts"
 import { failLabel, failed, log, out } from "./runtime.ts"
 
 // 머지 뒤 이벤트 결과와 최종 상태 조각을 진입 파일에 넘긴다.
@@ -29,39 +30,58 @@ export async function afterQueue(stepContext: StepContext, state: StepState): Pr
   }
 }
 
-// 이번 실행에서 머지한 PR 이 있으면 after-queue 를 한 번 낸다
+// 머지한 PR 이 있으면 after-queue 를 base 마다 한 번 낸다. 앞 큐가 돌리지 못하고 남긴 PR(steps/pending.ts)도 든다
 async function runAfterMerged(stepContext: StepContext, state: StepState): Promise<void> {
   if (!(state.merged.length > 0 && state.hooks.has("after-queue"))) return
-  const merged = state.merged.map(([n]) => n)
-  const code = state.merged.filter(([, kind]) => kind === "code").map(([n]) => n)
+  const groups = new Map<string, StepState["merged"]>()
+  for (const one of state.merged) {
+    const base = state.mergedBases.get(one[0]) || "main"
+    groups.set(base, [...(groups.get(base) ?? []), one])
+  }
+  state.merged = []
+  for (const [base, prs] of groups) await runForBase(state, base, prs)
+}
+
+async function runForBase(state: StepState, base: string, prs: StepState["merged"]): Promise<void> {
+  // 신호를 받았으면 핸들러가 뜨지 않는다. 기록을 남겨 다음 큐가 이어 하게 한다
+  if (stopping()) return
+  const merged = prs.map(([n]) => n)
+  const code = prs.filter(([, kind]) => kind === "code").map(([n]) => n)
   const mergedPrs = merged.join(" ")
   const codePrs = code.join(" ")
   log(`머지 뒤 명령(머지 ${mergedPrs}, 코드 ${codePrs || "없음"}): hooks/after-queue.ts`)
   const input = { merged_prs: merged.map(Number), code_prs: code.map(Number), held_prs: state.held.map(Number) }
-  const ctx: FireContext = { repo: state.repoDir, base: state.sweepBase, run: null }
-  state.merged = []
+  const ctx: FireContext = { repo: state.repoDir, base, run: null }
   let label: string | null = null
   try {
     const main = mainCheckout(state.repoDir)
     const synced = syncBaseForHook((args) => {
       const done = git(main, args)
       return { code: done.code, out: done.stdout, err: done.stderr }
-    }, state.sweepBase || "main")
+    }, base)
     if (synced.line) log(synced.line)
     if (!synced.run) {
       out("HOOK-FAIL after-queue base-stale")
       label = "base-stale"
     } else {
+      stagePending(state, merged, "started")
       const done = await fire("after-queue", input, ctx)
       if (failed(done)) label = failLabel(done)
     }
   } catch (e) {
     // 설정 오류는 사용법 오류로 올린다. 그 밖의 오류는 머지 결과를 바꾸지 않고 실패로 남긴다
-    if (e instanceof ConfigError) throw e
+    if (e instanceof ConfigError) {
+      // fire 는 핸들러를 띄우기 전에만 설정 오류를 낸다
+      stagePending(state, merged, "merged")
+      out(`경고: 설정 오류로 머지한 PR ${mergedPrs} 의 after-queue 를 돌리지 못했다. 다음 큐가 이어 한다`)
+      throw e
+    }
     process.stderr.write(`after-queue 를 내지 못했다: ${(e as Error)?.message ?? String(e)}\n`)
     out("HOOK-FAIL after-queue error")
     label = "error"
   }
+  // 도는 중에 신호를 받아 끊겼으면 끝까지 돌았는지 모른다. 기록을 남겨 다음 큐가 알리게 한다
+  if (!stopping()) dropPending(state, merged)
   if (label !== null) {
     out(`AFTER-MERGED-FAILED ${label}`)
     state.afterFailed = true
@@ -103,10 +123,16 @@ export function syncBaseForHook(run: GitRun, base: string): { run: boolean; line
 // 머지가 끝난 뒤 cleanup-sweep --apply 로 정리한다. 실패해도 머지 결과는 그대로라 경고만 찍는다
 export async function sweep(stepContext: StepContext, state: StepState): Promise<StepResult<{ kind: "done" | "warning" }>> {
   const sweep = process.env.CLEANUP_SWEEP ?? scriptPath("cleanup-sweep")
+  if (state.sweepBases.size === 0) log("머지한 PR 이 없어 정리를 부르지 않는다")
+  let ok = true
   // 정리의 출력은 이 큐의 출력에 그대로 이어진다. 짧은 출력이면 정리도 짧은 출력이다
-  const done = await runInherit(scriptCommand(sweep, ["--repo", process.cwd(), "--base", state.sweepBase || "main", "--apply", ...state.o.sweepArgs]), { timeoutMs: NO_LIMIT_MS, env: shortEnv() })
-  if (done.code !== 0) out("경고: cleanup-sweep.ts 가 실패했다. 머지 결과는 그대로다")
-  return { kind: done.code === 0 ? "done" : "warning", changes: {} }
+  for (const base of state.sweepBases) {
+    const done = await runInherit(scriptCommand(sweep, ["--repo", process.cwd(), "--base", base, "--apply", ...state.o.sweepArgs]), { timeoutMs: NO_LIMIT_MS, env: shortEnv() })
+    if (done.code === 0) continue
+    ok = false
+    out("경고: cleanup-sweep.ts 가 실패했다. 머지 결과는 그대로다")
+  }
+  return { kind: ok ? "done" : "warning", changes: {} }
 }
 
 // 큐 도중의 설정 오류로 멈춘다. 종료 코드 2 다. 이번 실행에서 머지한 PR 이 있으면 그 전에 after-queue 만 돌린다.
