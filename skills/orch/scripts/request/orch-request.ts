@@ -93,6 +93,7 @@ import {
   openRequest,
   parseRequestId,
   readDelivery,
+  readRequest,
   readRequestStrict,
   changeRequestScope,
   type KnowledgeInput,
@@ -369,7 +370,7 @@ function get(values: Values): number {
   if (to === undefined) {
     if (number === null || deliveryId !== undefined || run !== undefined || rawVersion !== undefined) throw new Usage("받는 쪽 조회는 --repo 와 --id 를 준다")
     const repo = checkout(repoArg, "repo")
-    receiverMain(repo, true)
+    receiverMain(repo, true, number)
     const record = readRequestStrict(repo, number)
     if (record?.repo !== repo) throw new RequestFailure(3, "REQUEST-UNKNOWN", "요청을 찾을 수 없다")
     return json({ ...requestResponse(record), title: record.title, body: record.body, applied_scope_version: record.applied_scope_version ?? 1 })
@@ -394,7 +395,10 @@ function send(values: Values, timing?: OpenMainClock): number {
   const fromRun = (values.run as string | undefined) || null
   if (!to || !title || !oneLine(title)) throw new Usage("send 는 --to 와 --title 을 준다")
   const body = bodyOf(values)
-  const fromRepo = mainCheckout(resolve((values.repo as string | undefined) ?? process.cwd()))
+  const fromPath = resolve((values.repo as string | undefined) ?? process.cwd())
+  // 없는 경로를 보낸 저장소로 적으면 보낸 Run 이 끝난 뒤 답을 받을 메인을 찾지 못한다. 홈 폴더처럼 git 밖에서 보내는 것은 막지 않는다
+  if (!existsSync(fromPath)) throw new RequestFailure(1, "REQUEST-REPO-FAIL", `--repo 경로가 없다: ${fromPath}`)
+  const fromRepo = mainCheckout(fromPath)
   const toRepo = receiverRepo(to, fromRepo)
   const initial = findReceivingMain(toRepo, fromRepo)
   if (initial.main.kind === "unknown") {
@@ -450,7 +454,9 @@ function send(values: Values, timing?: OpenMainClock): number {
     return 0
   }
   const now = new Date().toISOString()
-  const number = allocateNumber(toRepo)
+  let number = allocateNumber(toRepo)
+  // 번호 파일을 잃으면 1 부터 다시 센다. 이미 있는 요청의 번호는 건너뛴다
+  while (readRequestStrict(toRepo, number)) number = allocateNumber(toRepo)
   const record = newRecord({ repo: toRepo, number, title: oneLine(title), body, from: { repo: fromRepo, run: fromRun, terminal: process.env.ORCA_TERMINAL_HANDLE || null }, toRun: main.run, now })
   // 기록, 메시지, 첫 보드 쓰기를 답 명령과 같은 요청 잠금 안에서 한다. 메인이 깨어나 곧바로 답해도 첫 보드 쓰기가 그 답을 덮지 않는다
   const opened = openRequest(record, () => requestNotice(main.run, "REQUEST", record, requestText(record)))
@@ -481,6 +487,9 @@ function answer(action: RequestAction, values: Values, machine: boolean): number
     if (machine) return mainGuard.code === 2 ? jsonError(new Usage("쓰기 제한 옵션을 확인한다")) : jsonError(new RequestFailure(1, "REQUEST-MAIN-GUARD", "받는 저장소의 쓰기 제한을 확인한다"))
     return mainGuard.code
   }
+  // 폴더를 복사하거나 옮긴 저장소에는 다른 저장소가 받은 기록이 남는다. 답하면 그 저장소의 요청이 바뀐다
+  const stored = readRequest(repo, number)
+  if (stored && mainCheckout(stored.repo) !== repo) throw new RequestFailure(3, "REQUEST-UNKNOWN", `${requestId(number)} ${repo} 이 기록은 ${stored.repo} 가 받은 요청이다`)
   const version = values["scope-version"] === undefined ? undefined : scopeVersion(values["scope-version"])
   const filename = values["result-file"]
   let resultFile: RequestResult | undefined
@@ -525,7 +534,7 @@ function answer(action: RequestAction, values: Values, machine: boolean): number
       if (machine) throw new RequestFailure(2, "REQUEST-USAGE", reason, requestId(number))
       throw new Usage(reason)
     }
-    if (machine) throw new RequestFailure(result.code, result.line.split(" ")[0], result.line, requestId(number))
+    if (machine) throw new RequestFailure(result.code, code, result.line, code === "REQUEST-UNKNOWN" ? undefined : requestId(number))
     say(result.line)
     return result.code
   }
