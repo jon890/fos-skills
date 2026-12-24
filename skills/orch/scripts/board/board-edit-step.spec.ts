@@ -229,16 +229,31 @@ test("clear-done 은 단계 번호가 있고 아직 처리하지 않은 카드�
   mkdirSync(dirname(approvals), { recursive: true })
   const card = { version: 1, title: "배포", run: "R", terminal: null, preview: null, item: "a", step: 2, then: null, real: null, command: null }
   const rest = { createdAt: "2026-11-21T00:00:00Z", press: null, note: null, reason: null }
-  const cases: [string, string, number | null, boolean][] = [
-    ["step", "approved", 2, true],
-    ["step", "revise", 2, true],
-    ["post", "open", 2, true],
-    ["post", "approved", 2, true],
-    ["post", "open", null, false],
-    ["step", "used", 2, false],
+  const next = { open: /열린 단계 승인.*approval cancel card/, approved: /승인됐지만 아직 쓰지 않은 카드.*approval check card/, revise: /고쳐 달라고 한 카드.*approval add card/ }
+  const entry = (kind: string, state: string, number: number | null, version = 1) => ({
+    ...card,
+    id: "card",
+    kind,
+    state,
+    step: number,
+    version,
+    ...rest,
+    closedAt: state === "open" ? null : "2026-11-21T01:00:00Z",
+  })
+  // 같은 id 로 다시 올린 카드는 옛 버전이 남는다. 최신 버전의 상태만 본다
+  const cases: [ReturnType<typeof entry>[], keyof typeof next | null][] = [
+    [[entry("step", "approved", 2)], "approved"],
+    [[entry("step", "revise", 2)], "revise"],
+    [[entry("post", "open", 2)], "open"],
+    [[entry("post", "approved", 2)], "approved"],
+    [[entry("post", "open", null)], null],
+    [[entry("step", "used", 2)], null],
+    [[entry("step", "revise", 2), entry("step", "used", 2, 2)], null],
+    [[entry("step", "approved", 2), entry("step", "cancelled", 2, 2)], null],
+    [[entry("step", "revise", 2), entry("step", "open", 2, 2)], "open"],
   ]
-  for (const [kind, state, number, held] of cases) {
-    save([
+  for (const [entries, held] of cases) {
+    const board = [
       {
         id: "a",
         status: "doing",
@@ -247,10 +262,15 @@ test("clear-done 은 단계 번호가 있고 아직 처리하지 않은 카드�
           { text: "2. [ask] 배포", done: false },
         ],
       },
-    ])
-    const closedAt = state === "open" ? null : "2026-11-21T01:00:00Z"
-    writeFileSync(approvals, JSON.stringify({ seq: 1, entries: [{ id: "card", kind, state, ...card, step: number, ...rest, closedAt }] }))
-    if (held) await refused(["clear-done", "a"], /아직 처리하지 않은 카드/)
+    ]
+    save(board)
+    writeFileSync(approvals, JSON.stringify({ seq: entries.length, entries }))
+    if (held) await refused(["clear-done", "a"], next[held])
     else await ok(["clear-done", "a"], "BOARD-CLEAR a 1 0/1")
+    save(board)
+    const all = await orch(["clear-done", "--all"])
+    assert.equal(all.code, 0, all.err)
+    assert.equal(all.out, held ? "BOARD-NONE\n" : "BOARD-CLEAR a 1 0/1\n")
+    if (held) assert.match(all.err, next[held])
   }
 })
