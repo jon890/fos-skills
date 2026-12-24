@@ -18,10 +18,10 @@ const ROOT = join(import.meta.dirname, "..", "..")
 const SKIP = ["docs/features/orch/orch-cli/", "skills/orch/CHANGELOG.md", "docs/adr/"]
 
 // 보드의 요청문(코디네이터에게 보내는 글)에서 orch 스크립트를 파일로 부르는 줄. 요청문은 Markdown 이 아니라 경로 꼴이 다르다.
-// 따옴표로 시작하는 줄만 요청문이다. 주석이 가리키는 경로는 보지 않는다
+// `//` 주석이 가리키는 경로는 보지 않는다
 function oldPromptCalls(rel: string, text: string, joined: string): string[] {
   const prompt = new RegExp(`skills/orch/scripts/(?:[a-z]+/)?(?:${joined})\\.ts|(?<![\\p{L}\\p{N}_])(?:${joined})\\.ts 답장`, "u")
-  return text.split("\n").flatMap((row, i) => (/^\s*["'`]/.test(row) && prompt.test(row) ? [`${rel}:${i + 1}: ${row.trim().slice(0, 120)}`] : []))
+  return text.split("\n").flatMap((row, i) => (prompt.test(row.replace(/(?:^|\s)\/\/.*$/, "")) ? [`${rel}:${i + 1}: ${row.trim().slice(0, 120)}`] : []))
 }
 
 describe("문서가 부르는 스크립트", () => {
@@ -49,10 +49,13 @@ describe("문서가 부르는 스크립트", () => {
     assert.deepEqual(checkScripts(skill), { code: 0, lines: ["OK-SCRIPTS 1"] })
   })
 
-  test("보드 요청문은 어느 따옴표로 써도 옛 꼴을 잡고, 주석의 경로는 잡지 않는다", () => {
+  test("보드 요청문은 어느 따옴표로 쓰고 줄의 어디에서 시작해도 옛 꼴을 잡고, 주석의 경로는 잡지 않는다", () => {
     const call = "node skills/orch/scripts/merge/merge_queue.ts 로 돌려 줘."
-    const text = [`  '${call}',`, `  "${call}",`, `  \`${call}\`,`, `  // ${call}`].join("\n")
-    assert.deepEqual(oldPromptCalls("a.js", text, "merge_queue"), [`a.js:1: '${call}',`, `a.js:2: "${call}",`, `a.js:3: \`${call}\`,`])
+    const rows = [`'${call}',`, `"${call}",`, `\`${call}\`,`, `...(rows.length ? ["${call}"] : []),`, `// ${call}`, `run() // "x" 는 ${call}`]
+    assert.deepEqual(
+      oldPromptCalls("a.js", rows.map((row) => `  ${row}`).join("\n"), "merge_queue"),
+      rows.slice(0, 4).map((row, i) => `a.js:${i + 1}: ${row}`),
+    )
   })
 
   test("문서는 orch 를 새 꼴로 부른다", () => {
