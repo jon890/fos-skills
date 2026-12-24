@@ -11,6 +11,7 @@ import { boardWorkerRows } from "../../core/board-workers.ts"
 import { featureStageOfLine, nextFeatureStage, sameFeatureStage } from "../../core/feature-stages.ts"
 import { boardSteps, prNumbers, readBoard } from "../board/board.ts"
 import { boardPath } from "../board/board-file.ts"
+import { peekFollowState } from "../board/board-follow-state.ts"
 import { loadConfig } from "../config.ts"
 import { github, jsonResult } from "../github/port.ts"
 import { mainCheckout } from "../git.ts"
@@ -102,13 +103,16 @@ function busyOf(repo: string, item: Record<string, unknown>, launches: ReturnTyp
   }
   const prs = jsonResult<Array<{ number: number; headRefName: string }>>(github().pulls.list({ state: "open", limit: 200, fields: "number,headRefName" }, { cwd: repo, cache: false }))
   if (!prs.ok || !Array.isArray(prs.data) || prs.data.some((pr) => !pr || !Number.isInteger(pr.number) || pr.number < 1 || typeof pr.headRefName !== "string" || !pr.headRefName.trim())) return null
+  // 항목에서 제외한 PR(orch board ignore)은 열려 있어도 세지 않는다. 되돌린 PR(auto-undone)은 제외한 PR 이 아니다
+  const links = peekFollowState(repo).prs[String(item.id)]
+  const undone = prNumbers(item["auto-undone"])
   const value = (key: string) => (typeof item[key] === "string" ? (item[key] as string).trim() || null : null)
   return itemBusy(
     { worktree: value("worktree"), branch: value("branch"), pr: [...prNumbers(item.pr)] },
     launches,
     live,
     worktreePaths(repo),
-    prs.data.map((pr) => ({ number: String(pr.number), branch: pr.headRefName })),
+    prs.data.map((pr) => ({ number: String(pr.number), branch: pr.headRefName })).filter((pr) => links?.[pr.number]?.state !== "ignored" || undone.has(pr.number)),
   )
 }
 

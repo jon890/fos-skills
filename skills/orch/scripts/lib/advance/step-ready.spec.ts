@@ -10,6 +10,7 @@ import { collectStages } from "./movement.ts"
 import { featureMergePlan } from "../../core/feature-stages.ts"
 import { readyNotices } from "../../core/step-ready.ts"
 import { noticeNext } from "../help/notices.ts"
+import { setRecord, updateFollowState } from "../board/board-follow-state.ts"
 
 function setup(t: TestContext) {
   const saved = { ...process.env },
@@ -130,4 +131,21 @@ test("앞 사건이 아직 끝나지 않은 [auto] 기능 단계는 알리지 �
   assert.equal(readyNotices({}, boardReadySteps(c.repo, c.live, new Map(), []), 1000, null).fire.length, 0)
   put({ "merged-pr": 99 })
   assert.equal(readyNotices({}, boardReadySteps(c.repo, c.live, new Map(), []), 2000, null).fire.length, 1)
+})
+
+test("항목에서 제외한 PR 이 열려 있어도 바쁘다고 보지 않고, 같은 PR 이 걸린 다른 항목과 되돌린 PR 은 전처럼 바쁘다", (t) => {
+  const c = setup(t)
+  const item = (id: string, extra: Record<string, unknown> = {}) => ({ id, status: "doing", branch: "feat/a", pr: 12, details: ["1. [auto] 다음"], ...extra })
+  c.put([item("a"), item("b"), item("undone", { "auto-undone": ["12"] })])
+  const busy = (...numbers: string[]) =>
+    boardReadySteps(
+      c.repo,
+      c.live,
+      new Map(),
+      numbers.map((number) => ({ number, branch: "feat/a" })),
+    ).map((row) => row.busy)
+  assert.deepEqual(busy("12"), [true, true, true])
+  updateFollowState(c.repo, (state) => ["a", "undone"].forEach((id) => setRecord(state, id, "12", { state: "ignored", mergedAt: "", stages: [], notified: null })))
+  assert.deepEqual(busy("12"), [false, true, true])
+  assert.deepEqual(busy("12", "13"), [true, true, true], "제외하지 않은 PR 은 그대로 센다")
 })

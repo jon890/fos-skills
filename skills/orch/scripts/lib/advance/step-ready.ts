@@ -14,6 +14,7 @@ import { firstPendingStep, mayHaveStepMark, pastEvidence } from "./auto-advance.
 import { prNumbers, readBoard } from "../board/board.ts"
 import type { BoardItem } from "../../core/board.ts"
 import { boardPath } from "../board/board-file.ts"
+import { peekFollowState } from "../board/board-follow-state.ts"
 import { openRows, worktreeOf } from "../../core/movement.ts"
 import { savedText } from "../fs.ts"
 import { stateFile } from "../state-layout.ts"
@@ -39,6 +40,7 @@ export function liveSteps(rows: Record<string, unknown>[]): LiveSteps {
 export function boardReadySteps(repo: string, live: LiveSteps | null, branches: Map<string, string>, prs: OpenStepPrs | null): ReadyStep[] {
   const file = boardPath(repo)
   const items = readBoard(file)
+  const links = peekFollowState(repo).prs
   return [
     ...items.map((item) => {
       const step = item.status === "done" || !mayHaveStepMark(item) ? null : firstPendingStep(file, item)
@@ -48,7 +50,10 @@ export function boardReadySteps(repo: string, live: LiveSteps | null, branches: 
       const early = done !== null && !parseEvidence(step!.body).every((evidence) => (evidence.kind === "event" || evidence.kind === "report") && done(evidence, step!.text))
       const launches = step?.mark === "auto" && !once ? stepLaunches(repo, item.id, step.key) : []
       const text = (key: string) => (typeof item[key] === "string" ? (item[key] as string).trim() || null : null)
-      const busy = !once && live && prs ? itemBusy({ worktree: text("worktree"), branch: text("branch"), pr: [...prNumbers(item.pr)] }, launches, live, branches, prs) : null
+      // 항목에서 제외한 PR(orch board ignore)은 열려 있어도 세지 않는다. 되돌린 PR(auto-undone)은 제외한 PR 이 아니다
+      const undone = prNumbers(item["auto-undone"])
+      const open = prs?.filter((pr) => links[item.id]?.[pr.number]?.state !== "ignored" || undone.has(pr.number))
+      const busy = !once && live && open ? itemBusy({ worktree: text("worktree"), branch: text("branch"), pr: [...prNumbers(item.pr)] }, launches, live, branches, open) : null
       return {
         id: item.id,
         active: ["doing", "wait"].includes(String(item.status)),
