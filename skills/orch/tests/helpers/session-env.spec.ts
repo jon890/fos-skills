@@ -8,8 +8,14 @@ import assert from "node:assert/strict"
 import { readdirSync, readFileSync } from "node:fs"
 import { join } from "node:path"
 import { test } from "node:test"
-import { testEnv } from "../../../../scripts/run-tests.ts"
+import { SESSION_ENV, testEnv } from "../../../../scripts/run-tests.ts"
 import { clearSessionEnv } from "./session-env.ts"
+
+// 불러올 때 session-env.ts 가 지우는 변수를 넣는 소스인지 본다. 함수 안에서 넣는 줄은 들여 써서 빠진다.
+// 지우는 변수의 목록은 실행기의 SESSION_ENV 를 그대로 쓴다
+function setsOnLoad(source: string): boolean {
+  return [...source.matchAll(/^process\.env\.(\w+)\s*(?:\?\?|\|\|)?=(?!=)/gm)].some(([, name]) => SESSION_ENV.test(name))
+}
 
 test("고정 입력을 먼저 불러와도 그 값이 남고, 도우미로 부른 코드에도 보인다", async () => {
   assert.ok(FAKE_GIT)
@@ -21,14 +27,23 @@ test("고정 입력을 먼저 불러와도 그 값이 남고, 도우미로 부�
   assert.deepEqual(seen, ["0", "/dev/null"])
 })
 
-test("in-process.ts 와 불러올 때 ORCA_, ORCH_ 값을 넣는 파일은 session-env.ts 를 맨 먼저 불러온다", () => {
+test("지우는 변수를 넣는 줄을 모두 알아본다", () => {
+  for (const name of ["ORCA", "ORCH_GH_CACHE", "HEAVY_LOCAL", "CLAUDE_CONFIG_DIR", "CODEX_HOME", "GROK_HOME"]) {
+    assert.equal(setsOnLoad(`const a = 1\nprocess.env.${name} = "x"\n`), true, name)
+    assert.equal(setsOnLoad(`process.env.${name} ??= "x"\n`), true, name)
+    assert.equal(setsOnLoad(`function f() {\n  process.env.${name} = "x"\n}\n`), false, name)
+  }
+  assert.equal(setsOnLoad('process.env.MY_ORCH_DIR = "x"\n'), false)
+})
+
+test("in-process.ts 와 불러올 때 ORCA_, ORCH_, 에이전트 설정 폴더 값을 넣는 파일은 session-env.ts 를 맨 먼저 불러온다", () => {
   const root = join(import.meta.dirname, "..")
   const files = ["fixtures", "helpers"].flatMap((dir) =>
     readdirSync(join(root, dir))
       .filter((name) => name.endsWith(".ts") && !name.endsWith(".spec.ts"))
       .map((name) => `${dir}/${name}`),
   )
-  const setters = files.filter((file) => /^process\.env\.(?:ORCA|ORCH)\w*\s*(?:\?\?|\|\|)?=/m.test(readFileSync(join(root, file), "utf8")))
+  const setters = files.filter((file) => setsOnLoad(readFileSync(join(root, file), "utf8")))
   assert.deepEqual(setters, ["fixtures/fake-bin.ts", "fixtures/queue-fake-git.ts"])
   for (const file of ["helpers/in-process.ts", ...setters]) {
     const first = /^(?:import|export)\b.*?["']([^"'\n]+)["']/m.exec(readFileSync(join(root, file), "utf8"))
