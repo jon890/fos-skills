@@ -8,12 +8,23 @@
 // 입력은 stdin 의 hook JSON 이다. 거부할 때만 deny 결정을 stdout 으로 낸다. 읽지 못한 입력은 통과시킨다.
 
 import { judgeShell } from "../scripts/lib/distribution/multi-mac-policy.ts"
-import { hookInvocation } from "./shell-text.ts"
+import { hookInvocation, liveHeredocBodies } from "./shell-text.ts"
+
+function asHeredoc(body: string): string {
+  let end = "EOF"
+  while (body.includes(end)) end += "_"
+  return `cat <<${end}\n${body}\n${end}`
+}
 
 function decide(command: string, cwd: string): string | null {
   try {
-    const verdict = judgeShell(command, { cwd, agent: "claude" })
-    return verdict.allow ? null : verdict.reason
+    // 정책이 읽지 못하는 꼴의 heredoc(한글 구분자, 한 줄에 둘)도 본문의 명령 치환은 실행된다. 정책이 읽는 꼴로 바꿔 하나씩 판정한다
+    const bodies = liveHeredocBodies(command).filter((body) => /\$\(|`/.test(body))
+    for (const text of [command, ...bodies.map(asHeredoc)]) {
+      const verdict = judgeShell(text, { cwd, agent: "claude" })
+      if (!verdict.allow) return verdict.reason
+    }
+    return null
   } catch (err) {
     return `orch 두 맥 경계: 판정하다 예상 밖 오류가 났다: ${err instanceof Error ? err.message : String(err)}`
   }

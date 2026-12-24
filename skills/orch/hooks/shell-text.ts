@@ -4,6 +4,7 @@
 // 그런 글자로 거부하면 정상 호출이 막힌다(2026-10-21 heredoc 본문의 `check --wait` 와 `&` 로 거부된 일이 있었다).
 //
 //     stripHeredocs  heredoc 본문과 끝 표지 줄을 지운다. 여는 줄은 남긴다. 따옴표, 주석, 산술식 안의 `<<` 는 heredoc 이 아니고, `"$( )"` 안은 heredoc 이다
+//     liveHeredocBodies 구분자를 인용하지 않은 heredoc 의 본문들. 셸이 그 안의 `$( )` 와 백틱을 실행한다
 //     literalHeredocs 따옴표 구분자의 `"$(cat <<'EOF' ...)"` 를 replace 가 본문으로 만든 글로 바꾼다. 셸 확장 없이 값을 알 수 있는 꼴이다
 //     stripComments  주석을 지운다. 따옴표 안의 `#` 는 그대로 둔다
 //     stripRedirects 리다이렉션의 연산자와 대상을 같은 길이의 공백으로 바꾼다. 대상 파일 이름을 인자로 읽지 않을 때 쓴다.
@@ -36,17 +37,42 @@ const REDIRECTION = /'[^']*'|"(?:\\.|[^"\\])*"|\\.|(?:&>>?|(?:(?<![^\s;&|()])\d+
 
 export type Piece = { join: string | null; start: number; end: number }
 
+// live 는 구분자를 인용하지 않아 셸이 본문을 펼치는 heredoc 이다
+export type Heredoc = { end: string; tabs: boolean; live: boolean }
+
 // `<<` 바로 뒤의 구분자. 따옴표와 역슬래시는 구분자의 글자가 아니다. 구분자가 없으면 null 이다
-function heredocMark(command: string, at: number): { end: string; tabs: boolean; next: number } | null {
+function heredocMark(command: string, at: number): { mark: Heredoc; next: number } | null {
   const found = /^(-?)[ \t]*((?:\\[^\n]|'[^'\n]*'|"[^"\n]*"|[^ \t\n;&|()<>'"\\])+)/.exec(command.slice(at, at + 1_000))
   if (!found) return null
-  return { end: found[2].replace(/'([^']*)'|"([^"]*)"|\\(.)/g, (_, single, double, one) => single ?? double ?? one), tabs: found[1] === "-", next: at + found[0].length }
+  const end = found[2].replace(/'([^']*)'|"([^"]*)"|\\(.)/g, (_, single, double, one) => single ?? double ?? one)
+  return { mark: { end, tabs: found[1] === "-", live: !/['"\\]/.test(found[2]) }, next: at + found[0].length }
 }
 
-// 셸은 `$( )` 와 백틱 안에서 `EOF)` 처럼 구분자 뒤에 닫는 글자가 있는 줄도 heredoc 의 끝으로 읽는다
-export function closesInside(line: string, end: string, open: readonly string[]): boolean {
-  const close = open.findLast((mark) => mark !== '"')
-  return close !== undefined && line.startsWith(end) && line.includes(close, end.length)
+// at 에서 시작하는 본문을 끝 표지까지 읽는다. close 는 이 heredoc 을 감싼 `$( )` 나 백틱을 닫는 글자다.
+// 구분자를 인용하지 않았으면(live) 셸은 줄 끝의 역슬래시를 먼저 이어 붙인 줄을 표지와 견준다.
+// `$( )` 와 백틱 안에서는 `EOF)` 처럼 표지 뒤에 닫는 글자가 있는 줄도 끝이고, 표지 뒤의 글은 명령이다
+export function heredocBody(command: string, at: number, { end, tabs, live }: Heredoc, close: string | null): { body: string; next: number } {
+  const body: string[] = []
+  while (at < command.length) {
+    let line = ""
+    let stop: number
+    for (;;) {
+      const to = command.indexOf("\n", at)
+      stop = to < 0 ? command.length : to
+      line += command.slice(at, stop)
+      at = to < 0 ? stop : to + 1
+      if (!live || to < 0 || (/\\+$/.exec(command.slice(Math.max(0, stop - 1_000), stop))?.[0].length ?? 0) % 2 === 0) break
+      line = line.slice(0, -1)
+    }
+    if (tabs) line = line.replace(/^\t+/, "")
+    if (line === end) break
+    if (close !== null && line.startsWith(end) && line.includes(close, end.length)) {
+      at = stop - (line.length - end.length)
+      break
+    }
+    body.push(line)
+  }
+  return { body: body.join("\n"), next: at }
 }
 
 // `((` 로 연 산술식이 끝난 다음 자리. `))` 로 닫히지 않으면(겹친 하위 셸) null, 끝까지 닫히지 않으면 undefined 다
@@ -60,11 +86,20 @@ function arithmeticEnd(command: string, at: number): number | null | undefined {
 }
 
 export function stripHeredocs(command: string): string {
+  return readHeredocs(command).text
+}
+
+export function liveHeredocBodies(command: string): string[] {
+  return readHeredocs(command).live
+}
+
+function readHeredocs(command: string): { text: string; live: string[] } {
+  const live: string[] = []
   let out = ""
   let at = 0
   // 열려 있는 `"`, `(`, 백틱을 닫을 글자. 맨 끝이 `"` 일 때만 글자이고 그 밖은 명령이다
   const open: string[] = []
-  let pending: { end: string; tabs: boolean }[] = []
+  let pending: Heredoc[] = []
   // 닫히지 않은 괄호를 한 번 만났으면 다시 끝까지 찾지 않는다
   let balanced = true
   const take = (to: number) => {
@@ -110,24 +145,17 @@ export function stripHeredocs(command: string): string {
         take(at + 3)
         continue
       } else if (command.startsWith("<<", at)) {
-        const mark = heredocMark(command, at + 2)
-        if (mark) pending.push(mark)
-        take(mark?.next ?? at + 2)
+        const found = heredocMark(command, at + 2)
+        if (found) pending.push(found.mark)
+        take(found?.next ?? at + 2)
         continue
       } else if (char === "\n" && pending.length > 0) {
         take(at + 1)
-        for (const { end, tabs } of pending) {
-          while (at < command.length) {
-            const to = command.indexOf("\n", at)
-            const raw = command.slice(at, to < 0 ? command.length : to)
-            const line = tabs ? raw.replace(/^\t+/, "") : raw
-            if (closesInside(line, end, open)) {
-              at += raw.length - line.length + end.length
-              break
-            }
-            at = to < 0 ? command.length : to + 1
-            if (line === end) break
-          }
+        const outer = open.findLast((mark) => mark !== '"') ?? null
+        for (const mark of pending) {
+          const { body, next } = heredocBody(command, at, mark, outer)
+          if (mark.live) live.push(body)
+          at = next
         }
         pending = []
         continue
@@ -135,7 +163,7 @@ export function stripHeredocs(command: string): string {
     }
     take(at + 1)
   }
-  return out
+  return { text: out, live }
 }
 
 const LITERAL_HEREDOC = /"\$\([ \t]*cat[ \t]+<<[ \t]*(['"])([^'"\r\n]+)\1[ \t]*\r?\n([\s\S]*?)^\2\r?\n[ \t]*\)"/gm
@@ -181,11 +209,32 @@ export function pieces(masked: string): Piece[] {
   return out
 }
 
-// 갈래마다 첫 글자나 `$(` 로 갈려 되짚지 않는다. `이름=$(` 는 그 안의 명령이 시작하는 자리다
-const LEAD = /^(?:\s+|(?:[A-Za-z_]\w*\+?=)?\$\(|\(|[A-Za-z_]\w*\+?=(?!\$\()\S*(?=\s)|(?:\{|!|if|then|elif|else|while|until|do|time|env|command|exec)(?=\s))+/
+// 갈래마다 첫 글자로 갈려 되짚지 않는다
+const LEAD = /^(?:\s+|\$?\(|[A-Za-z_]\w*\+?=(?!\$\()\S*(?=\s)|(?:\{|!|if|then|elif|else|while|until|do|time|env|command|exec)(?=\s))+/
+const SUBSTITUTED = /^[A-Za-z_]\w*\+?=\$\(/
 
 export function commandStart(masked: string, { start, end }: Piece): number {
-  return start + (LEAD.exec(masked.slice(start, end))?.[0].length ?? 0)
+  let at = start
+  for (;;) {
+    at += LEAD.exec(masked.slice(at, end))?.[0].length ?? 0
+    const assigned = SUBSTITUTED.exec(masked.slice(at, end))
+    if (!assigned) return at
+    at += assigned[0].length
+    at = afterSubstitution(masked, at, end) ?? at
+  }
+}
+
+// `이름=$(...) 명령` 의 명령 자리. 이 조각에서 닫히지 않거나 뒤에 리다이렉션뿐이면 null 이고, 그때는 `$(` 안이 명령이다
+function afterSubstitution(masked: string, from: number, end: number): number | null {
+  let depth = 1
+  for (let i = from; i < end; i++) {
+    if (masked[i] === "(") depth++
+    else if (masked[i] === ")" && --depth === 0) {
+      const rest = /^\S*\s+(?=[^\s)])(?!\d*[<>])/.exec(masked.slice(i + 1, end))
+      return rest ? i + 1 + rest[0].length : null
+    }
+  }
+  return null
 }
 
 const PREFIXES = new Set(["(", ")", "{", "if", "then", "elif", "else", "while", "until", "do", "!", "time", "env", "command", "exec"])

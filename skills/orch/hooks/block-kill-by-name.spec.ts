@@ -47,6 +47,10 @@ describe("이름으로 프로세스를 끄는 명령", () => {
     "a=(1 # it's )\n2); pkill node",
     "echo ${y:-'}'}; pkill node",
     'echo "${y:-it\'s}"; pkill node',
+    "a=($(cat <<EOF\nit's\nEOF\n)); pkill node",
+    "echo ${x:-$(cat <<EOF\nit's\nEOF\n)}; pkill node",
+    "a=(${x:-(}); pkill node",
+    "a=($(pkill node))",
   ]) {
     test(`막는다: ${command}`, async () => {
       const { code, stdout } = await run(inputOf(command))

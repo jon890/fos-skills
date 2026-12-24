@@ -55,6 +55,10 @@ describe("block-background-wait", () => {
     assert.equal(await decide("# don't\norca orchestration check --wait &"), "deny")
   })
 
+  test("작은따옴표 안의 역슬래시 줄바꿈으로 줄을 나누지 않는다", async () => {
+    assert.equal(await decide("orca orchestration check --filter 'a \\\nb' --wait &"), "deny")
+  })
+
   test("거부 이유는 확장자 없는 명령 이름을 쓴다", async () => {
     const r = await runHook(JSON.stringify({ tool_name: "Bash", tool_input: { command: "wait-important --run r &" } }))
     const reason: string = JSON.parse(r.stdout).hookSpecificOutput.permissionDecisionReason

@@ -130,6 +130,7 @@ test("제어문과 괄호로 감싼 댓글, 공백이 든 대입, 이스케이�
     `(${plain})`,
     `{ ${plain}; }`,
     `GH_TOKEN="a b" ${plain}`,
+    `GH_TOKEN=$(token) ${plain}`,
     `# don't\n${plain}`,
     `gh pr comment 12 --body "$(cat <<'EOF'\n${REQUEST}\nEOF\n)"`,
   ])

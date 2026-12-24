@@ -95,6 +95,21 @@ describe("block-cross-mac 훅", () => {
     assert.equal(decide(command).decision, "pass")
   })
 
+  test("구분자의 꼴과 수에 관계없이 셸이 펼치는 heredoc 본문의 원격 호출은 막는다", () => {
+    const remote = "$(orca terminal list --on peer-mac)"
+    for (const command of [
+      `cat <<EOF\n${remote}\nEOF`,
+      `cat <<끝\n${remote}\n끝`,
+      `cat <<'A' <<B\nx\nA\n${remote}\nB`,
+      `cat <<EOF\n  EOF\n${remote}\nEOF`,
+      `cat <<1\nEOF\n${remote}\n1`,
+      "cat <<끝\n$(ssh 100.64.0.9 ls)\n끝",
+    ])
+      assert.equal(decide(command).decision, "deny", command)
+    assert.equal(decide(`cat <<'끝'\n${remote}\n끝`).decision, "pass")
+    assert.equal(decide("cat <<끝\n$(date)\n끝").decision, "pass")
+  })
+
   test("Bash 가 아닌 도구와 읽지 못한 입력은 통과한다", () => {
     assert.equal(
       inFixture(fx, {}, () => hookOutput("not json")),
