@@ -187,7 +187,7 @@ describe("폴더가 사라진 워크트리 등록", () => {
     age()
     await sweep()
     assert.equal(orca.sent.length, 1)
-    has(orca.sent[0].body, `worktree remove ${path} && `)
+    has(orca.sent[0].body, `worktree remove ${path} || true; } && `)
     lacks(orca.sent[0].body, "prune")
   })
 

@@ -30,9 +30,10 @@ export function orphanItem(repo: string, key: string, entry: Entry): string {
   const lost = entry.lost?.[0]
   const resume = lost ? `${orchWord()} worker resume --dispatch ${lost} --repo ${shQuote(repo)}` : null
   // 폴더가 지워진 워크트리는 그 등록을 지우고 같은 자리에 다시 만들어야 이어 갈 수 있고, 버릴 때는 브랜치 이름을 준다.
-  // prune 은 옮긴 저장소에서 git worktree repair 로 살릴 다른 등록까지 지우므로 쓰지 않는다
+  // prune 은 옮긴 저장소에서 git worktree repair 로 살릴 다른 등록까지 지우므로 쓰지 않는다.
+  // 알린 뒤 그 저장소의 루프가 켜지면 prune 으로 등록이 먼저 지워진다. 그때도 다음 명령으로 넘어가게 한다
   const gone = entry.path && !existsSync(entry.path) ? entry.path : null
-  const unregister = gone ? `git -C ${shQuote(repo)} worktree remove ${shQuote(gone)} && ` : ""
+  const unregister = gone ? `{ git -C ${shQuote(repo)} worktree remove ${shQuote(gone)} || true; } && ` : ""
   const restore = `git -C ${shQuote(repo)} worktree add ${gone ? shQuote(gone) : "<폴더>"} ${shQuote(branch)}`
   const carryOn = gone
     ? `${unregister}${restore}${resume ? ` && ${resume}` : ""}`
