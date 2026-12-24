@@ -45,6 +45,16 @@ export function followAuto(repo: string): boolean {
 
 export const advanceProblem = (plan: FeatureAdvance | AdvanceProblem | null): plan is AdvanceProblem => plan !== null && "problem" in plan
 
+// 이 반영으로 끝나는 항목을 닫을지(finish)를 부른 쪽의 판정대로 담은 동작. 닫지 않으면 단계와 줄은 끝내고 항목은 doing 으로 둔다.
+// PR 줄이 있는 항목은 보드 저장소가 줄로 상태를 다시 정하므로 판정을 settle 로 함께 넘긴다
+export function settledOp({ op, status }: FeatureAdvance, finish: boolean): BoardOp {
+  if (status !== "done" || (op.kind !== "feature-advance" && op.kind !== "pr-row-merge")) return op
+  if (finish) return { ...op, settle: "done" as const }
+  if (op.kind === "pr-row-merge") return { ...op, settle: "doing" as const }
+  const { final: _final, ...rest } = op
+  return { ...rest, status: "doing", settle: "doing" as const }
+}
+
 // 줄이 모두 머지됐고 남는 단계가 없으면 done 이다. closing 은 이번 반영이 끝낼 단계 번호다.
 // 끝나지 않은 단계만 세므로 끝남 여부(false)를 넘긴다. PR 줄이 모두 머지된 뒤 남은 기능 verify, docs-consolidate 를 보드 명령과 같이 센다.
 // 숨기면 PR 마무리가 이 상태로 요청 완료와 지시서 정리를 한다

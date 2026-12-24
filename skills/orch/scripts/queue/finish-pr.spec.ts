@@ -735,6 +735,26 @@ describe("finish-pr 흐름", { concurrency: 4 }, () => {
     }
   })
 
+  for (const [name, left, closes] of [
+    ["남은 일이 없으면 항목을 닫고 요청 완료를 보낸다", {}, true],
+    ["다른 PR 이 머지 없이 닫혔으면 항목을 닫고 요청 완료를 보낸다", { pr: "77, 78" }, true],
+    ["할 일이 남으면 항목과 요청을 열어 둔다", { next: [{ text: "비용 확인", done: false }] }, false],
+  ] as const) {
+    test(`연동 요청에 연결된 합친 기능 항목의 마무리는 ${name}`, async (t) => {
+      const c = setup(t)
+      const record = requestScene(c)
+      const saved = () => JSON.parse(readFileSync(record, "utf8"))
+      writeFileSync(record, JSON.stringify({ ...saved(), delivery_id: "approved", delivery_state: "delivered", response_version: 1 }))
+      const file = join(c.tmp, "board.json")
+      writeFileSync(file, JSON.stringify({ items: [{ ...closingItem("마무리, PR 줄 있음"), id: "req-1", absorbed: ["b"], ...left }] }))
+      Object.assign(c.state, { prs: { 78: { state: "CLOSED" } } })
+      c.state.orca = { runs: [{ id: "run_from", coordinator_handle: "term_f" }], terminals: [{ handle: "term_f", agentIdentity: "claude", connected: true }] }
+      const r = await c.finish([...COMPLETE, "--board", file])
+      assert.equal(JSON.parse(readFileSync(file, "utf8")).items[0].status, closes ? "done" : "doing", both(r))
+      assert.equal(saved().state, closes ? "done" : "accepted", both(r))
+    })
+  }
+
   test("요청 완료를 보내지 못해도 마무리는 FINISH-DONE 이고 다시 보낼 표시를 남기며, 바로 보내는 안내에 지식 옵션 둘을 보인다", async (t) => {
     const c = setup(t)
     const record = requestScene(c)
@@ -2733,8 +2753,19 @@ for (const via of ["마무리", "보드 맞추기"]) {
 }
 
 // 닫지 않는 조건 × 닫힐 수 있는 경로. 모든 칸에서 항목이 남고 남은 일이 그대로인지 본다
-type Path = "보드 맞추기, stages 있음" | "보드 맞추기, stages 없음" | "마무리, stages 있음" | "마무리, stages 없음" | "요청의 답" | "아침 정리"
-const PATHS: Path[] = ["보드 맞추기, stages 있음", "보드 맞추기, stages 없음", "마무리, stages 있음", "마무리, stages 없음", "요청의 답", "아침 정리"]
+const PATHS = [
+  "보드 맞추기, stages 있음",
+  "보드 맞추기, stages 없음",
+  "보드 맞추기, PR 줄 있음",
+  "보드 맞추기, 기능 단계",
+  "마무리, stages 있음",
+  "마무리, stages 없음",
+  "마무리, PR 줄 있음",
+  "마무리, 기능 단계",
+  "요청의 답",
+  "아침 정리",
+] as const
+type Path = (typeof PATHS)[number]
 const line = (text: string, done = false): Json => ({ text, done })
 const LEFT: [string, (item: Json) => Json][] = [
   ["정할 것(decide)이", () => ({ status: "decide", progress: "A안과 B안" })],
@@ -2742,12 +2773,32 @@ const LEFT: [string, (item: Json) => Json][] = [
   ["번호 없는 next 줄이", () => ({ next: [line("비용 확인")] })],
   ["남은 일 줄", (item) => ({ details: [...(item.details as Json[]), line("남은 일: PR #9")] })],
   ["반영하지 않은 다른 PR 이", (item) => ({ pr: item.pr ? "77, 78" : 78 })],
-  ["작업 중 worker", () => ({ workers: [{ role: "follow", worktree: "live", branch: "live", dispatch: "d_live", pr: null, status: "working", at: "2026-12-24" }] })],
+  [
+    "작업 중 worker",
+    (item) => ({ workers: [{ role: "follow", worktree: "live", branch: "live", dispatch: "d_live", pr: null, status: "working", at: "2026-12-24" }, ...((item.workers as Json[]) ?? [])] }),
+  ],
 ]
 function closingItem(path: Path): Json {
   const item = { id: "a", title: "합친 항목", status: "doing" }
   if (path === "요청의 답") return { ...item, "request-to": "other", details: [line("1. [wait: a 완료] 답 확인")] }
   if (path === "아침 정리") return { ...item, status: "wait", stages: "merge=1", details: [line("1. PR 머지", true)] }
+  if (path.endsWith("기능 단계"))
+    return {
+      ...item,
+      feature: "docs/features/rows",
+      pr: 77,
+      workers: [{ role: "impl", worktree: "wt", branch: "feat/x", dispatch: "d_impl", pr: 77, status: "done", at: "2026-12-24", "feature-steps": "1" }],
+      details: [line("1. 기능 docs-consolidate")],
+    }
+  if (path.endsWith("PR 줄 있음"))
+    return {
+      ...item,
+      feature: "docs/features/rows",
+      pr: 77,
+      workers: [{ role: "impl", worktree: "wt", branch: "feat/x", dispatch: "d_impl", pr: 77, status: "done", at: "2026-12-24", "pr-row": "r1" }],
+      "pr-rows": [{ id: "r1", number: 1, name: "저장", requirements: "REQ1", after: "", prs: [{ repo: "", number: 77 }], status: "열림" }],
+      details: [line("1. 기능 technical-design", true)],
+    }
   return { ...item, pr: 77, ...(path.endsWith("있음") ? { stages: "merge=1" } : {}), details: [line("1. PR #77 머지")] }
 }
 async function closeBy(t: TestContext, path: Path, item: Json): Promise<Json> {
@@ -2787,6 +2838,35 @@ for (const path of PATHS) {
   })
 }
 
+test("합친 기능 항목의 마무리는 남은 일을 이유로 알리고 중간 PR 로 보며, 다른 PR 의 상태를 새로 조회하지 않는다", async (t) => {
+  const c = setup(t)
+  const file = join(c.tmp, "board.json")
+  writeFileSync(file, JSON.stringify({ items: [{ ...closingItem("마무리, PR 줄 있음"), absorbed: ["b"], pr: "77, 78" }] }))
+  Object.assign(c.state, { prs: { 78: { state: "OPEN" } } })
+  const r = await c.finish(["--complete", "--board", file])
+  assert.equal(r.code, 0, both(r))
+  has(both(r), "보드 a doing(합친 항목에 반영하지 않은 PR 이 있다)")
+  has(both(r), "마지막 PR 판정: 중간(합친 항목에 반영하지 않은 PR 이 있다)")
+  assert.deepEqual(
+    c.calls().filter((line) => line.includes("pr view 78")),
+    [],
+  )
+})
+
+test("합친 기능 항목의 마무리는 종료를 확인한 worker 의 줄을 작업 중으로 세지 않고 닫으며, 확인하지 못했으면 닫지 않는다", async (t) => {
+  for (const confirmed of [true, false]) {
+    const c = setup(t)
+    c.state.orca = { workers: [{ dispatchId: "d_impl", dispatchStatus: "running", resource: { worktreeId: `repo::${c.wt}` } }] }
+    const file = join(c.tmp, "board.json")
+    const item = closingItem("마무리, PR 줄 있음")
+    writeFileSync(file, JSON.stringify({ items: [{ ...item, absorbed: ["b"], workers: (item.workers as Json[]).map((row) => ({ ...row, status: "working" })) }] }))
+    const r = await c.finish(["--complete", "--board", file, ...(confirmed ? ["--run", "run_1"] : [])], { FAKE_SEND_ENDS: "1" })
+    assert.equal(r.code, 0, both(r))
+    has(both(r), confirmed ? "보드 a done" : "보드 a doing(합친 항목에 worker 가 작업 중이다)")
+    assert.equal(JSON.parse(readFileSync(file, "utf8")).items[0].status, confirmed ? "done" : "doing")
+  }
+})
+
 test("absorbed 가 없는 항목의 결과는 합친 항목의 규칙과 상관없이 지금 그대로다", async (t) => {
   const table: Record<string, string[]> = {}
   for (const path of PATHS) {
@@ -2800,8 +2880,12 @@ test("absorbed 가 없는 항목의 결과는 합친 항목의 규칙과 상관�
   assert.deepEqual(table, {
     "보드 맞추기, stages 있음": ["done", "doing", "done", "doing", "doing", "doing"],
     "보드 맞추기, stages 없음": ["done", "doing", "done", "done", "done", "done"],
+    "보드 맞추기, PR 줄 있음": ["decide", "doing", "done", "done", "done", "done"],
+    "보드 맞추기, 기능 단계": ["done", "doing", "done", "done", "done", "done"],
     "마무리, stages 있음": ["done", "doing", "done", "done", "doing", "done"],
     "마무리, stages 없음": ["done", "doing", "done", "done", "done", "done"],
+    "마무리, PR 줄 있음": ["decide", "doing", "done", "done", "done", "done"],
+    "마무리, 기능 단계": ["done", "doing", "done", "done", "done", "done"],
     "요청의 답": ["done", "done", "done", "done", "done", "doing"],
     "아침 정리": ["decide", "doing", "wait", "wait", "doing", "doing"],
   })

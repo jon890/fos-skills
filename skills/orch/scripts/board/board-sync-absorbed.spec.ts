@@ -3,7 +3,7 @@ import assert from "node:assert/strict"
 import { mkdirSync, writeFileSync } from "node:fs"
 import { join } from "node:path"
 import { test } from "node:test"
-import { load, states, step, sync, run, board, tmp, type Json } from "../../tests/helpers/board-sync-world.ts"
+import { load, states, step, sync, run, board, tmp, worker, type Json } from "../../tests/helpers/board-sync-world.ts"
 
 const merged = (rest: Json = {}): Json => ({
   id: "a",
@@ -121,4 +121,53 @@ test("합친 항목은 단계를 모두 끝냈어도 번호 없는 다음 할 �
   const { stages: _stages, pr: _pr, ...plain } = merged({ details: [step("1. 문서", true)], next: [step("비용 확인", false)] })
   const { board: after } = await sync([plain])
   assert.equal(after.a.status, "doing")
+})
+
+// 합친 기능 항목. 마지막 PR 줄에 #5 가 걸렸다
+const rowsItem = (rest: Json = {}): Json => ({
+  id: "a",
+  title: "합친 기능 항목",
+  status: "doing",
+  feature: "docs/features/a",
+  pr: 5,
+  absorbed: ["b"],
+  details: [step("1. 기능 technical-design", true)],
+  "pr-rows": [{ id: "r1", number: 1, name: "저장", requirements: "REQ1", after: "", prs: [{ repo: "", number: 5 }], status: "열림" }],
+  ...rest,
+})
+const rowStatus = (item: Json) => (item["pr-rows"] as { status: string }[]).map((row) => row.status)
+
+test("합친 기능 항목은 마지막 PR 줄이 머지돼도 할 일이 남으면 닫지 않고, 그 할 일을 끝내면 다음 동기화가 닫는다", async () => {
+  states["5"] = "MERGED"
+  const { board: after } = await sync([rowsItem({ next: [step("비용 확인", false)] })])
+  assert.deepEqual([after.a.status, rowStatus(after.a), after.a["merged-pr"]], ["doing", ["머지됨"], 5])
+  assert.equal((await again()).status, "doing")
+  writeFileSync(board, JSON.stringify({ items: [{ ...load().a, next: [step("비용 확인", true)] }] }))
+  assert.equal((await again()).status, "done")
+})
+
+test("합친 기능 항목은 다른 PR 이 열려 있으면 닫지 않고, 그 PR 이 머지 없이 닫히면 닫는다", async () => {
+  states["5"] = "MERGED"
+  states["6"] = "OPEN"
+  const { board: after } = await sync([rowsItem({ pr: "5, 6" })])
+  assert.deepEqual([after.a.status, after.a.pr, rowStatus(after.a)], ["doing", 6, ["머지됨"]])
+  assert.equal((await again()).status, "doing")
+  states["6"] = "CLOSED"
+  assert.equal((await again()).status, "done")
+})
+
+test("합친 기능 항목에 남은 PR 이 머지 없이 닫힌 것뿐이면 마지막 PR 줄이 머지될 때 바로 닫는다", async () => {
+  states["5"] = "MERGED"
+  states["6"] = "CLOSED"
+  const { board: after } = await sync([rowsItem({ pr: "5, 6" })])
+  assert.equal(after.a.status, "done")
+})
+
+test("합친 기능 항목은 마지막 PR 줄이 머지될 때 worker 가 작업 중이면 닫지 않고, worker 가 끝나면 닫는다", async () => {
+  states["5"] = "MERGED"
+  const { board: after } = await sync([rowsItem({ workers: [worker("impl", "w", "d1", { pr: 5, "pr-row": "r1" })] })])
+  assert.equal(after.a.status, "doing")
+  const ended = await run(["--board", board, "--repo", tmp, "--worker-ends", '{"d1":"done"}'])
+  assert.equal(ended.code, 0, ended.stderr)
+  assert.equal((await again()).status, "done")
 })

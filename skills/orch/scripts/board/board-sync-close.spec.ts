@@ -37,6 +37,16 @@ const request = { left: "PR 마무리가 닫을 연동 요청", closes: false, r
 const foreign = { left: "다른 저장소의 PR", closes: false, foreign: true }
 const absorbed = { left: "합친 항목의 번호 없는 다음 할 일", closes: false, item: { absorbed: ["b"], next: [step("비용 확인", false)] } }
 
+const prRow = (id: string, number: number, pr?: number): Json => ({
+  id,
+  number,
+  name: `PR ${number}`,
+  requirements: "REQ1",
+  after: "",
+  prs: pr ? [{ repo: "", number: pr }] : [],
+  status: pr ? "열림" : "계획 전",
+})
+
 const BRANCHES: Branch[] = [
   {
     name: "리뷰 항목의 대상 PR 머지",
@@ -99,6 +109,23 @@ const BRANCHES: Branch[] = [
     item: { feature: "docs/features/a", pr: "5", details: [step("1. 기능 docs-consolidate", false)], workers: [worker("impl", "w", "d1", { "feature-steps": "1", pr: 5, status: "done" })] },
     states: MERGED,
     rows: [{ left: "", closes: true }, { left: "일반 단계", closes: false, more: [step("2. 확인", false)] }, { left: "남은 일 줄", closes: true, more: [NOTE] }, absorbed],
+  },
+  {
+    name: "마지막 PR 줄의 머지",
+    item: { feature: "docs/features/a", pr: "5", details: [step("1. 기능 technical-design", true)], "pr-rows": [prRow("r1", 1, 5)] },
+    states: MERGED,
+    rows: [
+      { left: "", closes: true },
+      { left: "일반 단계", closes: false, more: [step("2. 확인", false)] },
+      { left: "머지되지 않은 다른 PR 줄", closes: false, item: { "pr-rows": [prRow("r1", 1, 5), prRow("r2", 2)] } },
+      { left: "남은 일 줄", closes: true, more: [NOTE] },
+      { left: "번호 없는 다음 할 일", closes: true, item: { next: [step("비용 확인", false)] } },
+      { left: "다른 열린 PR", closes: true, item: { pr: "5, 6" }, states: { "6": "OPEN" } },
+      absorbed,
+      { left: "합친 항목의 다른 열린 PR", closes: false, item: { absorbed: ["b"], pr: "5, 6" }, states: { "6": "OPEN" } },
+      { left: "합친 항목의 남은 일 줄", closes: false, item: { absorbed: ["b"] }, more: [NOTE] },
+      { left: "합친 항목의 작업 중 worker", closes: false, item: { absorbed: ["b"], ...alive } },
+    ],
   },
   {
     name: "이미 반영한 머지의 배포 성공",

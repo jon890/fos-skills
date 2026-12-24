@@ -43,6 +43,8 @@ import {
   type TableRow,
 } from "./pr-rows.ts"
 import { isBoardPriority } from "./priority.ts"
+import { NOTE, absorbedIds, prNumbers, reflectedPrs } from "../../skills/orch/scripts/core/board.ts"
+import { boardWorkerRows } from "../../skills/orch/scripts/core/board-workers.ts"
 import { featureStageLineHead, featureStageOfLine, nextStageLine, openFeatureStageLine, sameFeatureStage } from "../../skills/orch/scripts/core/feature-stages.ts"
 import { STEP, parseEventTag, stageTag, withEventTag } from "../../extensions/work-board/hooks/event-tags.js"
 import { withStepMark, parseStepMark } from "../../extensions/work-board/hooks/step-marks.js"
@@ -57,6 +59,8 @@ export type WarningKind = "hand-line" | "progress-dropped" | "stage-text" | "mis
 export type Refusal = { kind: RefusalKind; message: string; at?: number }
 export type Warning = { kind: WarningKind; message: string; at?: number }
 type Warn = (kind: WarningKind, message: string) => void
+// PR 줄이 모두 머지된 항목을 닫을지에 대한 부른 쪽의 판정. PR 과 worker 의 지금 상태를 조회한 쪽이 준다. 없으면 항목의 칸만 보고 정한다(settleStatus)
+export type Settle = "done" | "doing"
 
 export type Field = (typeof FIELDS)[number]
 export type Fields = Partial<Record<Field, string>>
@@ -140,13 +144,14 @@ export type BoardOp =
       design?: string
       prRow?: string
       repo?: string
+      settle?: Settle
       guard: Pick<Guard, "rev" | "prRev">
     })
   | (Common & { kind: "pr-rows-apply"; prRows: unknown; design: string; pr?: string; links?: unknown; guard?: Pick<Guard, "design"> })
   | (Common & { kind: "pr-row"; number?: Num; rowId?: string; progress?: string; wait?: string; assign?: string; drop?: boolean; detach?: string; move?: string; merged?: boolean; repo?: string })
   | (Common & { kind: "pr-row-sync"; facts: unknown })
   // row 를 주면 어느 줄에도 없던 PR 을 그 번호의 빈 줄에 걸고 머지한다(lib/board/feature-advance.ts 의 stageRowMerge)
-  | (Common & { kind: "pr-row-merge"; pr: string; repo?: string; row?: number; guard?: Pick<Guard, "prRev"> })
+  | (Common & { kind: "pr-row-merge"; pr: string; repo?: string; row?: number; settle?: Settle; guard?: Pick<Guard, "prRev"> })
 
 // 결과 JSON 과 같은 자료다. CLI 는 이 값을 JSON 한 줄로 낸다
 export type OpValue = Record<string, unknown>
@@ -200,6 +205,7 @@ type A = {
   prRow?: string
   rowPr?: string
   repo?: string
+  settle?: Settle
   rowId?: string
   wait?: string
   assign?: string
@@ -293,6 +299,7 @@ function argsOf(op: BoardOp): A {
         design: op.design,
         prRow: op.prRow,
         repo: op.repo,
+        settle: op.settle,
         fields: {
           ...(op.pr === undefined ? {} : { pr: op.pr }),
           ...(op.feature === undefined ? {} : { feature: op.feature }),
@@ -318,7 +325,7 @@ function argsOf(op: BoardOp): A {
     case "pr-row-sync":
       return { ...base, facts: op.facts }
     case "pr-row-merge":
-      return { ...base, fields: { pr: op.pr }, repo: op.repo, prRow: str(op.row), ifPrRev: op.guard?.prRev }
+      return { ...base, fields: { pr: op.pr }, repo: op.repo, prRow: str(op.row), settle: op.settle, ifPrRev: op.guard?.prRev }
   }
 }
 
@@ -389,6 +396,20 @@ export function stepsOf(item: Item): { steps: Step[]; outside: { mark: number; l
 export function hasOpenNext(item: Record<string, unknown>): boolean {
   const [source] = stepSource(item)
   return normalizeLines(item.next || []).some((line) => !line.done && line.text.trim() !== "" && (source !== "next" || parseStep(line) === null))
+}
+
+// 항목에 남은 일. 없으면 null 이고 닫아도 된다. 합친 항목(absorbed 칸)을 닫는 모든 경로와 아침 정리가 이것 하나로 정한다.
+// 이번에 끝낼 단계는 closing 으로 뺀다. prs 는 남은 PR, working 은 작업 중 worker 가 있는지다. 주지 않으면 항목의 칸만 보고 정한다
+export function leftWork(item: Item, opts: { closing?: Iterable<number>; prs?: string[]; working?: boolean } = {}): string | null {
+  const closing = new Set(opts.closing)
+  const { steps, outside } = stepsOf(item)
+  const reflected = reflectedPrs(item)
+  if (item.status === "decide") return "정할 것이 남았다"
+  if (steps.some((step) => !step.done && !closing.has(step.number))) return "끝나지 않은 단계가 있다"
+  if (outside.some(({ line }) => line.text.startsWith(NOTE))) return "남은 일 줄이 있다"
+  if (hasOpenNext(item)) return "번호 단계 밖의 다음 할 일이 있다"
+  if ((opts.prs ?? [...prNumbers(item.pr)].filter((pr) => !reflected.has(pr))).length > 0) return "반영하지 않은 PR 이 있다"
+  return (opts.working ?? boardWorkerRows(item).some((row) => row.status === "working")) ? "worker 가 작업 중이다" : null
 }
 
 export function itemFingerprint(item: Item): string {
@@ -687,13 +708,13 @@ function applyLinks(item: Item, links: RowLink[]): boolean {
 }
 
 // 표를 적용하고 항목 상태를 맞춘다. 줄이 모두 머지됐고 남은 단계가 없을 때만 done 이다
-function applyDesign(item: Item, raw: unknown, commit: string, mergedPr?: MergedTablePr) {
+function applyDesign(item: Item, raw: unknown, commit: string, mergedPr?: MergedTablePr, settle?: Settle) {
   const table = parseTable(raw)
   if (mergedPr && (hasPrRows(item) || !table.some((row) => row.number === mergedPr.row))) {
     throw new Refused(`처음 만드는 PR 줄 ${mergedPr.row} 에만 설계 PR 을 걸 수 있다`)
   }
   const applied = applyTable(item, table, commit, mergedPr)
-  settleStatus(item)
+  settleStatus(item, settle)
   return { "pr-rows": { created: applied.created.map(briefRow), kept: applied.kept.map(briefRow), removed: applied.removed.map(briefRow), unassigned: applied.unassigned } }
 }
 
@@ -727,9 +748,10 @@ function fixRowPr(item: Item, id: string, row: PrRow, a: A) {
   return { "pr-row": { ...briefRow(row), text: rowText(row), moved: number, from: from.map(briefRow), status: item.status } }
 }
 
-function settleStatus(item: Item): void {
+// 합친 항목은 PR 줄이 모두 머지돼도 다른 작업의 할 일이 남을 수 있어 leftWork 도 본다. 남아 doing 으로 둔 항목은 board-sync 가 나중에 닫는다
+function settleStatus(item: Item, settle: Settle = absorbedIds(item).length > 0 && leftWork(item) !== null ? "doing" : "done"): void {
   if (!hasPrRows(item) || item.status === "decide") return
-  if (rowsItemDone(item, openStepCount(item))) {
+  if (settle === "done" && rowsItemDone(item, openStepCount(item))) {
     item.status = "done"
     delete item.worktree
   } else item.status = "doing"
@@ -1394,9 +1416,12 @@ function apply(a: A, board: Board, warn: Warn, now: Date): boolean | OpValue | U
       lines.push({ text: `${number}. ${add}`, done: false })
     }
     item[source] = lines
-    delete item.progress
-    item.status = a.status
-    if (a.status === "done") delete item.worktree
+    // 합친 항목의 정할 것은 다른 작업의 것일 수 있다. 단계를 끝내도 decide 와 고를 안을 적은 progress 를 둔다
+    if (item.status !== "decide" || absorbedIds(item).length === 0) {
+      delete item.progress
+      item.status = a.status
+      if (a.status === "done") delete item.worktree
+    }
     if (pr) {
       const remaining = (String(item.pr ?? "").match(/\d+/g) ?? []).filter((number) => number !== pr)
       if (remaining.length) item.pr = prValue(remaining.join(", "))
@@ -1413,9 +1438,9 @@ function apply(a: A, board: Board, warn: Warn, now: Date): boolean | OpValue | U
     }
     // 설계 단계 완료와 표의 PR 줄 생성을 같은 저장에 담는다. 줄이 있는 항목의 상태는 줄과 남은 단계로 정한다
     const mergedPr = a.prRow === undefined ? undefined : { row: Number(a.prRow), repo: a.repo!, number: Number(pr) }
-    const applied = a.prRows !== undefined ? applyDesign(item, a.prRows, a.design!, mergedPr) : null
+    const applied = a.prRows !== undefined ? applyDesign(item, a.prRows, a.design!, mergedPr, a.settle) : null
     if (hasPrRows(item)) {
-      settleStatus(item)
+      settleStatus(item, a.settle)
       if (item.status !== "done") {
         delete item["feature-final-pr"]
         delete item["feature-final-report"]
@@ -1454,8 +1479,9 @@ function apply(a: A, board: Board, warn: Warn, now: Date): boolean | OpValue | U
     const rows = mergeRowPr(item, a.repo ?? "", Number(pr))
     if (!rows.length) throw new Refused(`PR #${pr} 가 걸린 PR 줄이 없다: ${id}`)
     movePrToMerged(item, pr)
-    delete item.progress
-    settleStatus(item)
+    // decide 항목의 progress 는 고를 안을 적은 글이다
+    if (item.status !== "decide") delete item.progress
+    settleStatus(item, a.settle)
     if (item.status === "done") item["feature-final-pr"] = prValue(pr)
     return { "pr-row": { merged: rows.filter(rowMerged).map(briefRow), status: item.status } }
   }
