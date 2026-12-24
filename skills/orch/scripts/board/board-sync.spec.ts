@@ -695,10 +695,11 @@ test("다른 저장소 줄의 PR 번호를 적은 사건 단계와 글은 이 �
   }
   const done = () => (load().tag.details as Json[]).map((one) => one.done)
   // 이 저장소에도 우연히 머지된 #9 가 있다
-  const out = await tick(mine, { "7": "MERGED", "9": "MERGED" })
+  const out = await tick({ ...mine, env: { ...mine.env, ORCH_OUTPUT: "short" } }, { "7": "MERGED", "9": "MERGED" })
   assert.deepEqual(done(), [false, true])
-  assert.match(out, /text 갱신 필요: 2 번 단계가 머지된 PR #7/)
-  assert.doesNotMatch(out, /PR #9/)
+  assert.match(out, /BOARD text update-needed 2 PR #7\./)
+  assert.match(out, /BOARD tag event-skipped 1 PR #9 merge: 다른 저장소의 PR/)
+  assert.doesNotMatch(out, /text .*PR #9/)
   // 그 PR 을 연 저장소의 동기화가 끝낸다
   await tick(theirs, { "9": "MERGED" })
   assert.deepEqual(done(), [true, true])
