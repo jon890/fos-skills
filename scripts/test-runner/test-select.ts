@@ -124,6 +124,8 @@ const STRUCTURAL_CHECKS = [
     tests: ["skills/presentation/tests/check-deck.spec.ts", "skills/report/tests/check-report.spec.ts"],
   },
   { path: /^export-only-skills\/korean-check\/scripts\/check\.ts$/, tests: ["skills/report/tests/check-report.spec.ts"] },
+  // 저장 파일의 형식 정의를 모두 찾아 문서의 목차와 대조하는 검사.
+  { path: /\.schema\.ts$/, tests: ["scripts/repo-checks/stored-schemas.spec.ts"] },
   // 내보내는 스킬 목록에 맞는지는 검사 자체가 판단한다.
   { path: /^(?:skills|export-only-skills)\/[^/]+\/.+\.md$/, tests: ["scripts/team-export/exported-neutral-wording.spec.ts"] },
 ]

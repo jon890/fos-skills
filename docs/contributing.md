@@ -205,6 +205,7 @@ orch 스킬이 보드를 고치는 `extensions/work-board/bin/board.ts` 도 여�
 | `scripts/release/skill_changes.ts` | 변경 이력 조각의 이름과 내용 규칙, 조각으로 스킬 버전과 CHANGELOG 를 올리는 코드예요. 검사기와 `bump-plugin-version.ts` 가 같이 써요 |
 | `scripts/release/bump-skill-minor.ts` | 호환성 변경으로 스킬의 minor 를 직접 올려요. 기본은 미리보기이며 `--apply` 로 써요 |
 | `scripts/docs/render-development-loop.ts` | 루트 README 의 Mermaid 원본으로 손그림 SVG 를 다시 그려요 |
+| `scripts/docs/render-schema-index.ts` | 저장 파일 형식의 정의(`*.schema.ts`)를 모아 `docs/data-schema.md` 의 목차를 만들어요. `--check` 는 고치지 않고 다른지만 봐요 |
 | `scripts/docs/render-board-shots.ts` | 예시 데이터로 `/board` 를 띄워 문서의 보드 사진을 다시 찍어요. 사용법은 아래 "보드 사진 다시 찍기" 에 있어요 |
 | `scripts/release/bump-plugin-version.ts` | main 에 들어온 변경 이력 조각과 변경으로 스킬 버전, 플러그인 version, `.claude-plugin/CHANGELOG.md` 를 올려요. `plugin-version.yml` workflow 가 불러요 |
 

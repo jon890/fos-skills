@@ -41,7 +41,8 @@
 | `docs/code-architecture.md` 「디렉터리 배치」, 「모듈 책임」 의 경로 | 저장소의 실제 폴더와 파일 | 자동(`checkPaths`) |
 | `docs/code-architecture.md` 「매니페스트」 의 JSON | `.claude-plugin/marketplace.json` | 의미 |
 | `docs/data-schema.md` 「공통 필드와 이벤트별 필드」 | `skills/orch/scripts/lib/coordinator/events.ts` 머리 주석 | 의미 |
-| `docs/data-schema.md` 「orch 루트에 더하는 파일」 | `skills/orch/scripts/lib/paths.ts` 의 `NAMES` 와 파일을 쓰는 코드 | 경로는 자동(`checkPaths`), 내용은 의미 |
+| `docs/data-schema.md` 「저장 파일 목차」 | 코드 옆 `*.schema.ts` 의 `STORED`. 목차는 `node scripts/docs/render-schema-index.ts` 가 만들고 직접 고치지 않는다 | 자동(`scripts/repo-checks/stored-schemas.spec.ts`) |
+| `docs/data-schema.md` 「orch 루트에 더하는 파일」 | `skills/orch/scripts/lib/paths.ts` 의 `NAMES` 와 파일을 쓰는 코드. 아직 옮기지 않은 형식의 옛 표다. 내용이 틀리면 표를 고치지 않고 schema 파일로 옮긴다 | 경로는 자동(`checkPaths`), 내용은 의미 |
 
 ## 스킬과 보드 README
 
