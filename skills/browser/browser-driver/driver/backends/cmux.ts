@@ -4,7 +4,7 @@ import { READY_TIMEOUT_DEFAULT, WAIT_TIMEOUT_DEFAULT } from "../config.ts"
 import { DriverError, UsageError } from "../errors.ts"
 import { JsonDecodeError, loadJson, normalizeNewlines, parsePyInt, pyDecode, pySplitLines, pyStrip } from "../pylike.ts"
 import { jsValue, run } from "../shell.ts"
-import { Backend } from "./base.ts"
+import { Backend, closeOnFailure } from "./base.ts"
 import { runtimeEnv } from "../runtime.ts"
 import { runtimeSpawnSync } from "../runtime.ts"
 
@@ -75,14 +75,21 @@ export class CmuxBackend extends Backend {
       const timeout = args.length > 1 ? parsePyInt(args[1]) : READY_TIMEOUT_DEFAULT
       const out = this.cmux("browser", "open", args[0])
       const m = /surface=(surface:\p{Nd}+)/u.exec(out)
-      let surface: string
       if (!m) {
         // 환경변수로 지정한 surface 를 마지막 수단으로 쓴다. 출력 형식이 바뀌어도 막히지 않는다.
         const fixed = runtimeEnv().BROWSER_CMUX_SURFACE
         if (!fixed) throw new DriverError(`open 출력에서 surface 를 찾지 못했다. BROWSER_CMUX_SURFACE 로 지정한다.\n${pyStrip(out)}`)
-        surface = CmuxBackend.surface(fixed)
-      } else surface = m[1]
-      this.ready(surface, timeout)
+        // 이 surface 는 여기서 연 것이 아니므로 준비가 실패해도 닫지 않는다
+        const surface = CmuxBackend.surface(fixed)
+        this.ready(surface, timeout)
+        return surface
+      }
+      const surface = m[1]
+      closeOnFailure(
+        surface,
+        () => this.ready(surface, timeout),
+        () => this.cmux("browser", surface, "tab", "close"),
+      )
       return surface
     }
 

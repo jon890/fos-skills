@@ -6,7 +6,7 @@ import { READY_TIMEOUT_DEFAULT, WAIT_TIMEOUT_DEFAULT } from "../config.ts"
 import { eprint } from "../io.ts"
 import { JsonDecodeError, dumpJson, loadJson, parsePyInt, pyPath, pyStrOf, pySuffix, pyTruthy } from "../pylike.ts"
 import { jsValue, run } from "../shell.ts"
-import { Backend } from "./base.ts"
+import { Backend, closeOnFailure } from "./base.ts"
 import { runtimeEnv } from "../runtime.ts"
 
 const B64 = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/"
@@ -119,7 +119,11 @@ export class OrcaBackend extends Backend {
       const create = ["tab", "create", "--url", url]
       if (worktree) create.push("--worktree", worktree)
       const handle = this.call("browserPageId", ...create)
-      this.ready(handle, timeout)
+      closeOnFailure(
+        handle,
+        () => this.ready(handle, timeout),
+        () => this.call("", "tab", "close", "--page", handle),
+      )
       // 어느 워크트리에 열렸는지 알린다. 사용자가 탭을 찾지 못하는 상황을 바로 드러낸다.
       try {
         const where = this.worktree(handle) || "(워크트리 없음)"
