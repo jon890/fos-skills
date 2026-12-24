@@ -1212,11 +1212,12 @@ async function recoveredWithPrBase(name: string, prBase: string, extra: string[]
   writeFileSync(spec, ["---", ...head, ...rest, "---", "# 작업", "", "## 할 일", "", "1. 고친다", ""].join("\n"))
   assert.equal(specMeta(spec)?.pr_base, prBase)
   const row = request(name)
-  assert.ok("id" in (await admitLaunch(repo, { ...row, args: [...row.args, ...extra] })))
+  assert.ok("id" in (await admitLaunch(repo, { ...row, args: extra.some((word) => /^--(?:task|worktree)/.test(word)) ? ["--spec", `${name}.md`, ...extra] : [...row.args, ...extra] })))
   process.env.ORCH_CAPACITY_FORCE = "open"
   const worktree = join(root, `wt-${name}`)
   mkdirSync(join(worktree, ".git"), { recursive: true })
-  if (priorBase) recordLaunch(repo, { dispatch: "ctx_prior", task: null, terminal: null, worktree, run: "run_a", branch: null, spec: null, base: priorBase, base_commit: "9".repeat(40) })
+  if (priorBase)
+    recordLaunch(repo, { dispatch: "ctx_prior", task: "task_prior", terminal: "term_prior", worktree, run: "run_a", branch: null, spec: null, base: priorBase, base_commit: "9".repeat(40) })
   const runner: Runner = (argv) => {
     const answer = (code: number, stdout = ""): RunResult => ({ code, stdout, stderr: "", timedOut: false })
     // 잠금이 이 프로세스의 시작 시각과 명령줄을 읽는다(lib/process.ts 의 identity)
@@ -1246,8 +1247,27 @@ test("복구 기록의 기준 브랜치는 --base 가 pr_base 보다 앞선다",
   assert.deepEqual(await recoveredWithPrBase("given", "feat/all", ["--base", "origin/release"]), { base: "release", base_commit: "b".repeat(40) })
 })
 
-test("이어 쓰는 워크트리의 복구 기록은 pr_base 보다 앞 기록의 기준 브랜치를 지킨다", async () => {
-  assert.deepEqual(await recoveredWithPrBase("kept", "feat/all", [], "feat/old"), { base: "feat/old", base_commit: "c".repeat(40) })
+for (const [name, args] of [
+  ["task", ["--task", "task_prior"]],
+  ["retry", ["--task=task_prior", "--retry-of", "ctx_prior"]],
+  ["terminal", ["--worktree", "wt", "--", "--terminal", "term_prior"]],
+  ["continued", ["--worktree", "wt", "--origin", "returned", "--continued-from", "ctx_prior"]],
+] as [string, string[]][]) {
+  test(`이어 쓰는 요청(${name})의 복구 기록은 pr_base 보다 가리킨 기록의 기준 브랜치를 지킨다`, async () => {
+    assert.deepEqual(await recoveredWithPrBase(name, "feat/all", args, "feat/old"), { base: "feat/old", base_commit: "c".repeat(40) })
+  })
+}
+
+test("새 워크트리의 복구 기록은 같은 경로에 남은 옛 기록의 기준 브랜치를 쓰지 않는다", async () => {
+  assert.deepEqual(await recoveredWithPrBase("fresh", "feat/all", [], "feat/old"), { base: "feat/all", base_commit: "a".repeat(40) })
+})
+
+test("새 워크트리의 pr_base 가 기본 브랜치면 같은 경로에 옛 기록이 남아도 기준 브랜치를 두지 않는다", async () => {
+  assert.deepEqual(await recoveredWithPrBase("freshmain", "main", [], "feat/old"), { base: undefined, base_commit: undefined })
+})
+
+test("--worktree 만 준 요청은 그 경로의 옛 기록이 아니라 pr_base 를 쓴다", async () => {
+  assert.deepEqual(await recoveredWithPrBase("only", "feat/all", ["--worktree", "wt"], "feat/old"), { base: "feat/all", base_commit: "a".repeat(40) })
 })
 
 test("pr_base 가 기본 브랜치면 정상 띄우기와 같이 복구 기록에 기준 브랜치를 두지 않는다", async () => {
