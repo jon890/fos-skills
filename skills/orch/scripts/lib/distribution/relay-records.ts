@@ -17,7 +17,9 @@
 //   resendDue          주소 변경으로 다시 보낼 차례(true). 다음 relayTick 이 보내고 지운다
 //   card, run          맥 쪽 승인 카드 id 와 카드를 올린 주 Run
 //   stepMark           원격 쪽이 바꾼 보드 단계의 번호와 바꾸기 전 표시. 그 항목의 첫 열린 질문만 적는다
-//   deliveredAt        원격 쪽에서 답을 worker 에게 전한 시각. noticedRun 은 전하지 않은 답이나 열린 질문을 마지막으로 알린 주 Run 이다
+//   deliveredAt        원격 쪽에서 답을 worker 에게 전한 시각. noticedRun 은 worker 에게 전하지 못했다고 알린 주 Run 이다.
+//                      답이 있는데 deliveredAt 이 없으면 틱마다 다시 전하고(relay.ts 의 deliverAnswers), noticedRun 이 있으면 다시 알리지 않는다.
+//                      worker 가 끝나기 전에 알렸으면 Run 뒤에 ` retrying` 을 붙이고, 끝났을 때 한 번 더 알린다
 //   blocked            맥 쪽 답이 비공개 낱말 검사에 걸린 횟수. 두 번째부터 원격 세션에서 답하라고 안내한다
 
 import { existsSync, readdirSync, readFileSync } from "node:fs"
