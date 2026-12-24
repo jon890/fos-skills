@@ -1,7 +1,7 @@
 // 클라우드 PR 찾기: 끝나지 않은 클라우드 작업이나, 끝났지만 보드 연결이 남은 작업이 있을 때만 돈다. 저장소 설정을 꺼도 이미 도는 작업은 끝까지 본다.
 //     이번 틱의 내 열린 PR 목록에서 작업의 PR 을 찾아(lib/cloud/track.ts) 기록을 pr-open 으로 바꾸고, PR 본문에 적힌 실제 모델과 effort 를 옮긴다.
 //     보드 항목에는 PR 번호와 실제 브랜치를 적고, 시작할 때 연결하지 못한 이슈를 다시 연결한다. GitHub 는 이슈를 다시 연결할 때만 더 부른다.
-//     첫 CI 결과를 아직 알리지 않은 PR 번호를 cloudFirst 로 넘긴다. CI 감시가 같은 실패를 따로 알리지 않게 하려는 것이다.
+//     첫 CI 결과를 아직 알리지 않은 PR 번호를 cloudFirst 로 넘긴다. CI 감시가 같은 실패를 따로 알리지 않게 하려는 것이다. 그 뒤의 실패는 클라우드 알림 단계(cloud-notices.ts)가 그 PR 을 연 세션에 보낸다.
 //     담당 저장소의 작업은 cloud-covered.ts 가 linkCloudPrs 에 그 저장소의 PR 목록을 주어 돈다. cloudFirst 는 이 저장소의 번호만 담는다.
 import { existsSync } from "node:fs"
 import { settleCloudBoard } from "../../lib/cloud/board.ts"

@@ -11,12 +11,15 @@ import { readBoard } from "../../lib/board/board.ts"
 import { cloudFile, cloudRecords, counted, editCloudRecords, updateCloudRecord, type CloudRecord } from "../../lib/cloud/records.ts"
 import { cloudMark } from "../../lib/cloud/prompt.ts"
 import { cloudClone } from "../../lib/cloud/start.ts"
+import { withOutside } from "../../lib/github/outside.ts"
 import { markMergedAt } from "../../lib/queue/finish-marks.ts"
 import { saveText } from "../../lib/fs.ts"
 import type { RunOptions, RunResult } from "../../lib/proc.ts"
 import type { CiEntry, LoopState } from "../../core/loop.schema.ts"
 import type { TickKind } from "../orch-loop.ts"
+import { claimPrs, releaseClaim } from "../../lib/queue/pr-claim.ts"
 import { checkCi } from "./ci.ts"
+import { settleConflicts } from "./conflicts.ts"
 import { notifyClouds } from "./cloud-notices.ts"
 import { findCloudPrs } from "./cloud-prs.ts"
 import { context, initialState, stepContext, type StepState } from "./context.ts"
@@ -42,6 +45,11 @@ let pushed: string[] | null
 // 세션에 글을 보낸 가짜 claude 의 호출과 그 답
 let resent: { argv: string[]; opts: RunOptions }[]
 let resendReply: RunResult
+// 원격 작업 브랜치의 커밋, 기준 브랜치와 충돌하는 파일, 미해결 스레드 수. threads 가 null 이면 앞 단계가 세지 않았다
+let tip: string
+let clash: string[]
+let threads: number | null
+let github: Record<string, unknown>
 // 틱 자식이 stdout 에 쓴 글. 부모 루프가 loop.log 로 옮긴다
 let logged: string[]
 
@@ -58,6 +66,10 @@ beforeEach(() => {
   remote = []
   pushed = []
   resent = []
+  tip = "1".repeat(40)
+  clash = []
+  threads = 0
+  github = {}
   logged = []
   const write = process.stdout.write.bind(process.stdout) as (...args: unknown[]) => boolean
   mock.method(process.stdout, "write", (...args: unknown[]) => {
@@ -72,7 +84,15 @@ beforeEach(() => {
       return resendReply
     }
     if (argv.includes("for-each-ref") && argv.some((arg) => arg.startsWith("refs/remotes/origin/")))
-      return { code: pushed ? 0 : 128, stdout: (pushed ?? []).map((name) => `refs/remotes/origin/${name}\n`).join(""), stderr: pushed ? "" : "fatal: bad ref", timedOut: false }
+      return {
+        code: pushed ? 0 : 128,
+        stdout: (pushed ?? []).map((name) => `refs/remotes/origin/${name}${argv.some((arg) => arg.includes("%(objectname)")) ? ` ${tip}` : ""}\n`).join(""),
+        stderr: pushed ? "" : "fatal: bad ref",
+        timedOut: false,
+      }
+    if (argv.includes("rev-parse") && argv.includes("refs/remotes/origin/main")) return { code: 0, stdout: `${"0".repeat(40)}\n`, stderr: "", timedOut: false }
+    if (argv.includes("cat-file")) return { code: 0, stdout: "", stderr: "", timedOut: false }
+    if (argv.includes("merge-tree")) return { code: clash.length ? 1 : 0, stdout: `${["f".repeat(40), ...clash].join("\n")}\n`, stderr: "", timedOut: false }
     if (argv.includes("fetch")) {
       fetches.push(argv)
       commits = [...(commits ?? []), ...(remote ?? [])]
@@ -130,12 +150,16 @@ const mergedLogs = () => logged.filter((line) => line.includes("CLOUD-MERGED a P
 const kinds = () => sent.map((one) => one.kind)
 const lists = () => world.github.calls.filter((call) => call.method === "pulls.list").length
 
-async function run(kind: TickKind = "all"): Promise<StepState> {
-  world.github = memoryOf({ state: { user: "octo", prs: prsState(prs), requiredChecks: { main: ["test"] } } })
+// 충돌 처리까지 도는 틱. 충돌과 리뷰를 세션에 보내는 일은 그 단계가 한다
+const relayRun = () => run("all", [settleConflicts])
+
+async function run(kind: TickKind = "all", more: (typeof settleConflicts)[] = []): Promise<StepState> {
+  world.github = memoryOf({ state: { user: "octo", prs: prsState(prs), requiredChecks: { main: ["test"] }, ...github } })
   return world.run(async () => {
     const ctx = { ...stepContext(context(world.repo, "run_a", undefined), ++tick, kind), loaded: { ci } as unknown as LoopState }
     const state = initialState()
-    for (const step of [readOpenPrs, findCloudPrs, checkCi, notifyClouds]) {
+    if (threads !== null) state.threads = new Map(prs.map((one) => [Number(one.number), threads!]))
+    for (const step of [readOpenPrs, findCloudPrs, checkCi, notifyClouds, ...more]) {
       const { errors, ...rest } = await step(ctx, state)
       Object.assign(state, rest)
       Object.assign(state.errors, errors)
@@ -184,7 +208,8 @@ test("Draft PR 의 첫 CI 결과는 Draft 라고 적고, 머지 대신 정할 �
     const { kind, body } = sent.at(-1)!
     assert.equal(kind, "CLOUD-PR-CI")
     assert.match(body, /PR #3 CI (?:통과|실패\(test\))\. Draft 다\n/)
-    assert.match(body, /다음: .*`정할 것` 절.*orch worker cloud-done --id a`.*--resume-remote/)
+    if (result === "SUCCESS") assert.match(body, /다음: .*`정할 것` 절.*orch worker cloud-done --id a`.*--resume-remote/)
+    else assert.match(body, /세션에 고치라고 보냈다[\s\S]*다음: 바로 할 일은 없다.*`정할 것` 절.*orch worker send --dispatch a /)
     assert.doesNotMatch(body, /머지 전 확인/)
     editCloudRecords(world.repo, (rows) => void rows.splice(0))
     ci = undefined
@@ -192,16 +217,20 @@ test("Draft PR 의 첫 CI 결과는 Draft 라고 적고, 머지 대신 정할 �
   assert.equal(sent.length, 2)
 })
 
-test("첫 CI 가 실패해도 알림은 하나이고, 새 커밋의 실패는 지금처럼 CI-FAILED 로 알린다", async () => {
+test("첫 CI 가 실패하면 세션에 보내고 메인이 바로 할 일이 없다고 한 번 알리며, 세션에 보내지 못하면 이유와 이어받는 방법을 알린다", async () => {
   seed()
   prs = [pr(3, { statusCheckRollup: [check("FAILURE")] })]
   await run()
   await run()
   assert.deepEqual(kinds(), ["CLOUD-PR-CI"])
-  assert.match(sent[0].body, /CI 실패\(test\)[\s\S]*--resume-remote/)
+  assert.match(sent[0].body, /CI 실패\(test\)[\s\S]*세션에 고치라고 보냈다\. 메인이 바로 할 일은 없다\n[\s\S]*다음: 바로 할 일은 없다/)
+  assert.equal(resent.length, 1)
+  resendReply = { code: 1, stdout: "", stderr: "Error: session archived", timedOut: false }
   prs = [pr(3, { headRefOid: "b".repeat(40), statusCheckRollup: [check("FAILURE")] })]
   await run()
+  await run()
   assert.deepEqual(kinds(), ["CLOUD-PR-CI", "CI-FAILED"])
+  assert.match(sent[1].body, /CI 실패\(test\): 클라우드 세션에 보내지 못했다\(.*session archived[\s\S]*--resume-remote/)
 })
 
 test("알림을 보내지 못하면 알린 것으로 적지 않고 다음 틱에 다시 보낸다", async () => {
@@ -1030,4 +1059,241 @@ test("계정을 확인한 시간을 빼고 남은 시간만 명령에 준다", a
     clock?.mock.restore()
   }
   assert.ok(clock && resent[0].opts.timeoutMs! <= 20_000)
+})
+
+// ---- 열린 PR 의 문제를 세션에 보내기 ----
+
+const HEADS = ["a", "b", "c", "d"].map((one) => one.repeat(40))
+const failing = (head: string, conclusion = "FAILURE") => [pr(3, { headRefOid: head, statusCheckRollup: [check(conclusion)] })]
+const opened = (edit: Partial<CloudRecord> = {}) => seed({ state: "pr-open", pr: 3, prAt: Date.now(), notified: { start: true, ci: true }, ...edit })
+const orders = () => resent.map(({ argv }) => argv[argv.indexOf("-p") + 1])
+// 보낸 시각과 새 커밋을 본 시각을 앞으로 옮겨 시간이 지난 것처럼 만든다
+const pass = (minutes: number) =>
+  updateCloudRecord(world.repo, "a", (row) => {
+    for (const one of Object.values(row.problems ?? {})) {
+      one.at -= minutes * MINUTE
+      if (one.movedAt !== undefined) one.movedAt -= minutes * MINUTE
+    }
+    for (const one of Object.values(row.passes ?? {})) one.at -= minutes * MINUTE
+  })
+
+test("세션을 시작한 계정으로 보내고, 계정이 없는 옛 기록은 지금 설정한 계정으로 보낸다", async () => {
+  opened({ account: "daily-account" })
+  prs = failing(HEADS[0])
+  await run()
+  assert.match(String(resent[0].opts.env!.CLAUDE_CONFIG_DIR), /-daily$/)
+  assert.deepEqual([record().order?.kind, record().order?.outcome], ["ci", "sent"])
+  assert.match(orders()[0], /^메인이 보내는 추가 지시다\. 하던 일을 멈추지 말고 이어 가면서[^\n]*브랜치와 PR 을 새로 만들지 않는다\.\n\nPR #3 의 CI 가 커밋 a{40} 에서 실패했다\. 실패한 체크: test\n/)
+  editCloudRecords(world.repo, (rows) => void rows.splice(0))
+  opened()
+  await run()
+  assert.doesNotMatch(String(resent[1].opts.env!.CLAUDE_CONFIG_DIR), /-daily$/)
+  // 시작한 계정이 Orca 에서 사라졌으면 다른 계정으로 보내지 않는다
+  editCloudRecords(world.repo, (rows) => void rows.splice(0))
+  opened({ account: "gone-account" })
+  await run()
+  assert.equal(resent.length, 2)
+  assert.match(sent.at(-1)!.body, /세션을 시작한 Claude 계정을 Orca 에서 찾지 못했다/)
+})
+
+test("같은 커밋의 실패는 한 번 보내고, 60분 안에 새 커밋이 없으면 두 번째를 보낸 뒤 그래도 남으면 메인에게 한 번 알린다", async () => {
+  opened()
+  prs = failing(HEADS[0])
+  await run()
+  await run()
+  pass(59)
+  await run()
+  assert.equal(resent.length, 1)
+  pass(2)
+  await run()
+  await run()
+  assert.deepEqual([resent.length, kinds()], [2, []])
+  pass(61)
+  await run()
+  await run()
+  assert.deepEqual([resent.length, kinds()], [2, ["CLOUD-FIX-STUCK"]])
+  assert.match(sent[0].body, /CI 실패\(test\): 세션에 2번 보냈는데 풀리지 않아 더 보내지 않는다[\s\S]*다음: /)
+})
+
+test("커밋이 바뀌어도 실패가 남으면 두 번까지만 보내고, 통과한 것을 보면 처음부터 다시 센다", async () => {
+  opened()
+  for (const head of HEADS) {
+    prs = failing(head)
+    await run()
+  }
+  assert.deepEqual([resent.length, kinds()], [2, ["CLOUD-FIX-STUCK"]])
+  prs = failing(HEADS[3], "SUCCESS")
+  await run()
+  assert.equal(record().problems?.ci, undefined)
+  prs = failing(HEADS[0])
+  await run()
+  assert.deepEqual([resent.length, record().problems?.ci?.count, kinds()], [3, 1, ["CLOUD-FIX-STUCK"]])
+})
+
+test("보내다 멈춘 기록은 다음 틱에 다시 보내지 않고, 첫 결과 알림에는 갔는지 모른다고 적는다", async () => {
+  opened({ notified: { start: true }, problems: { ci: { head: HEADS[0], count: 1, at: Date.now(), outcome: "unknown", result: "보내는 중에 멈춰 결과를 모른다" } } })
+  prs = failing(HEADS[0])
+  await run()
+  await run()
+  assert.deepEqual([resent.length, kinds()], [0, ["CLOUD-PR-CI"]])
+  assert.match(sent[0].body, /세션에 고치라고 보냈다.*갔는지 모른다/)
+})
+
+test("머지 큐가 맡은 PR, 이어받은 워크트리가 있는 PR, 끝난 작업에는 보내지 않는다", async () => {
+  opened()
+  prs = failing(HEADS[0])
+  const claimed = world.run(() => claimPrs(world.repo, "queue", ["3"]))
+  assert.ok(claimed.kind === "ok")
+  await run()
+  assert.equal(resent.length, 0)
+  world.run(() => claimed.claims.forEach(releaseClaim))
+  const answers = world.extra!
+  world.extra = (argv, opts) =>
+    argv.includes("worktree") && argv.includes("list") ? { code: 0, stdout: "worktree /w/a\nbranch refs/heads/feat/a\n", stderr: "", timedOut: false } : answers(argv, opts)
+  await run()
+  assert.equal(resent.length, 0)
+  world.extra = answers
+  updateCloudRecord(world.repo, "a", (row) => Object.assign(row, { state: "ended", endedAt: Date.now() }))
+  await run()
+  assert.equal(resent.length, 0)
+  updateCloudRecord(world.repo, "a", (row) => Object.assign(row, { state: "pr-open", endedAt: null }))
+  await run()
+  assert.equal(resent.length, 1)
+})
+
+test("기준 브랜치에서도 같은 워크플로가 실패하면 세션에 보내지 않고 첫 결과에 이유를 적는다", async () => {
+  opened({ notified: { start: true } })
+  prs = failing(HEADS[0])
+  await withOutside({ baseWorkflowFailed: () => true }, () => run())
+  assert.equal(resent.length, 0)
+  assert.match(sent[0].body, /클라우드 세션에 보내지 않았다: main 에서도 같은 워크플로가 실패한다/)
+})
+
+test("한 틱에 한 세션에만 보내고, 밀린 작업의 첫 결과는 보낸 다음 틱에 알린다", async () => {
+  opened({ notified: { start: true } })
+  editCloudRecords(
+    world.repo,
+    (rows) => void rows.push({ ...cloudRow("b", world.repo), state: "pr-open", pr: 4, prAt: Date.now(), url: "https://claude.ai/code/session_b", notified: { start: true } }),
+  )
+  prs = [...failing(HEADS[0]), pr(4, { headRefName: "feat/b", body: cloudMark("b"), statusCheckRollup: [check("FAILURE")] })]
+  await run()
+  assert.deepEqual([resent.length, kinds()], [1, ["CLOUD-PR-CI"]])
+  await run()
+  assert.deepEqual([resent.length, kinds()], [2, ["CLOUD-PR-CI", "CLOUD-PR-CI"]])
+})
+
+test("충돌한 파일 목록을 그 세션에 보내고 CONFLICT-ORPHAN 으로 알리지 않으며, 풀리면 기록을 지운다", async () => {
+  opened()
+  prs = [pr(3)]
+  clash = ["src/a.ts", "src/b.ts"]
+  await relayRun()
+  await relayRun()
+  assert.deepEqual([resent.length, kinds()], [1, []])
+  assert.match(orders()[0], /기준 브랜치 main 와 충돌한다[^\n]*\n- src\/a\.ts\n- src\/b\.ts\n/)
+  // 새 커밋을 본 뒤 10분은 세션이 마저 풀기를 기다린다
+  prs = [pr(3, { headRefOid: HEADS[1] })]
+  await relayRun()
+  assert.equal(resent.length, 1)
+  pass(11)
+  await relayRun()
+  assert.equal(resent.length, 2)
+  clash = []
+  await relayRun()
+  assert.equal(record().problems?.conflict, undefined)
+})
+
+test("충돌을 세션에 보내지 못하면 CONFLICT-ORPHAN 으로 이유를 알린다", async () => {
+  opened({ url: null })
+  prs = [pr(3)]
+  clash = ["src/a.ts"]
+  await relayRun()
+  await relayRun()
+  assert.deepEqual(kinds(), ["CONFLICT-ORPHAN"])
+  assert.match(sent[0].body, /세션 주소를 몰라 보내지 못했다/)
+})
+
+const COMMENTS = "repos/octo/app/pulls/3/comments?per_page=100"
+const thread = (id: string, author: { __typename: string; login: string }, isResolved = false) => ({
+  id: `T${id}`,
+  isResolved,
+  comments: { nodes: [{ id, author, createdAt: "2026-12-24T00:00:00Z", body: `본문비밀-${id}` }] },
+})
+const line = (id: string, number: number) => ({ node_id: id, html_url: `https://github.com/octo/app/pull/3#discussion_r${number}`, path: `src/${id}.ts`, line: number, body: `본문비밀-${id}` })
+const reviews = (...rows: ReturnType<typeof thread>[]) => {
+  threads = rows.filter((row) => !row.isResolved).length
+  github = {
+    permissions: { octo: "admin", passer: "read" },
+    reviews: { 3: { pr: { headRefOid: String(prs[0].headRefOid), state: "OPEN" }, reviewThreads: rows } },
+    rest: { [COMMENTS]: [rows.map((row, at) => line(row.comments.nodes[0].id, at + 1))] },
+  }
+}
+const OWNER = { __typename: "User", login: "octo" }
+const BOT = { __typename: "Bot", login: "review-bot" }
+const TRUST = { queue: { auto_review: { trusted_bots: [{ login: "review-bot", receipt_marker: "R", reviewed_commit: "commit ([0-9a-f]+)" }] } } }
+
+test("리뷰는 믿는 작성자의 해결되지 않은 스레드의 링크와 위치만 보내고 본문은 옮기지 않는다", async () => {
+  world.config({ cloud: { enabled: true }, ...TRUST })
+  opened()
+  prs = [pr(3)]
+  reviews(thread("own", OWNER), thread("bot", BOT), thread("other", { __typename: "Bot", login: "other-bot" }), thread("passer", { __typename: "User", login: "passer" }), thread("done", OWNER, true))
+  await relayRun()
+  assert.equal(resent.length, 1)
+  const [text] = orders()
+  assert.match(text, /\n- https:\/\/github\.com\/octo\/app\/pull\/3#discussion_r1 src\/own\.ts:1\n- https:\S+#discussion_r2 src\/bot\.ts:2\n/)
+  assert.match(text, /코드로 먼저 확인한다[\s\S]*답글로 이유를 남긴다/)
+  assert.doesNotMatch(text, /본문비밀|other|passer|done/)
+  assert.doesNotMatch(JSON.stringify(record()), /본문비밀/)
+})
+
+test("믿지 않는 작성자의 스레드만 있으면 보내지 않고, 같은 값이면 GitHub 를 다시 읽지 않는다", async () => {
+  opened()
+  prs = [pr(3)]
+  reviews(thread("passer", { __typename: "User", login: "passer" }), thread("bot", BOT))
+  const reads = () => world.github.calls.filter((call) => call.method === "pulls.reviews").length
+  await relayRun()
+  assert.deepEqual([resent.length, reads()], [0, 1])
+  await relayRun()
+  assert.deepEqual([resent.length, reads(), kinds()], [0, 0, []])
+})
+
+test("스레드가 두 번 보낸 뒤에도 남으면 메인에게 한 번 알리고, 앞의 것이 해결되고 새 지적이 생기면 다시 센다", async () => {
+  opened()
+  prs = [pr(3)]
+  reviews(thread("one", OWNER))
+  for (const _ of [1, 2, 3]) {
+    await relayRun()
+    pass(61)
+  }
+  await relayRun()
+  assert.deepEqual([resent.length, kinds()], [2, ["CLOUD-FIX-STUCK"]])
+  reviews(thread("one", OWNER, true))
+  await relayRun()
+  reviews(thread("two", OWNER))
+  await relayRun()
+  pass(61)
+  // 틱 사이에 앞 지적이 해결되고 다른 지적이 생겼다
+  reviews(thread("three", OWNER))
+  await relayRun()
+  assert.deepEqual([resent.length, record().problems?.review?.count], [4, 1])
+})
+
+// ---- 브랜치에 새 커밋이 없는 작업 ----
+
+test("첫 push 뒤 30분 동안 새 커밋도 PR 도 없으면 멈췄다고 단정하지 않고 한 번 알리고, 새 커밋이 오면 다시 기다린다", async () => {
+  seed({ startSignal: true, startSeenAt: Date.now() - 50 * MINUTE, startedAt: Date.now() - 50 * MINUTE, launchedAt: Date.now() - 50 * MINUTE })
+  pushed = ["feat/a"]
+  await run("fast")
+  const wait = (minutes: number) => updateCloudRecord(world.repo, "a", (row) => void (row.branchHead!.at -= minutes * MINUTE))
+  wait(29)
+  await run("fast")
+  tip = "2".repeat(40)
+  await run("fast")
+  wait(29)
+  await run("fast")
+  assert.deepEqual(kinds(), [])
+  wait(2)
+  await run("fast")
+  await run("fast")
+  assert.deepEqual(kinds(), ["CLOUD-IDLE"])
+  assert.match(sent[0].body, /31분 동안 새 커밋이 없고 PR 도 없다\. 아직 일하는 중일 수 있다\n[\s\S]*세션 화면을 열어/)
 })
