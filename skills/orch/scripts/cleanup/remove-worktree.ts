@@ -5,8 +5,13 @@
 // NOT-WORKTREE <경로>, REFUSED <이유 첫 줄>, CLOSED <터미널> 과 Docker 줄의 판정(lib/cleanup/docker.ts 의 dockerShortLine)만 낸다.
 // 거부하는 경우: 그 경로를 쓰는 프로세스가 --wait 초 뒤에도 남았다, 커밋 안 된 변경이 있다,
 // 원격 어디에도 없는 커밋이 있다, HEAD 가 --merged-head 의 조상이 아니다. 이유를 출력한다.
-// 원격에 같은 제목의 커밋이 있으면 rebase 된 것으로 보지만 squash 머지는 제목이 달라 원격에 없는 커밋으로 센다.
-// 그때 --merged-head 를 주면 그 커밋의 조상은 원격에 있는 것으로 센다.
+// 해시가 달라도 원격에 제목과 변경이 모두 같은 커밋이 있으면 rebase 된 것으로 보고 세지 않는다(onRemoteByChange). 공백만 달라도 다른 커밋이다.
+// 제목만 같은 커밋은 센다. squash 머지는 제목이 달라 센다. 그때 --merged-head 를 주면 그 커밋의 조상은 원격에 있는 것으로 센다.
+// 무시된 설정 파일: git status 는 git 이 무시하는 파일을 보이지 않아 `.env` 같은 파일이 말없이 사라졌다. 이름이 설정 파일이고
+//     (isLocalConfig) 주 checkout 의 같은 자리에 같은 내용이 없으면 거부하고 파일 이름을 낸다. 내용은 내지 않는다. 아래는 막지 않는다.
+//       - node_modules, 빌드 결과처럼 다시 만들 수 있는 폴더 안(GENERATED). git 이 추적하는 파일이 있는 폴더는 이름이 같아도 본다
+//       - 심볼릭 링크. 링크를 지워도 원본은 남는다
+//       - orch 가 워크트리에 두는 파일(OWN_FILES). 복사한 뒤 규칙을 더해 주 checkout 의 것과 내용이 다르다
 // 유휴 셸: 점유 프로세스가 OMC session-end hook 뿐이 아니면, 먼저 lib/cleanup/idle-shells.ts 의 idleShellVerdict 로 Orca 기본 셸만 쥐었는지 본다.
 // 닫을 것이면 소유 상태를 다시 읽고 그 터미널을 `orca terminal close` 로 닫은 뒤 셸이 끝나기를 IDLE_GRACE 초까지 기다린다.
 // 살아 있는 dispatch 의 터미널(모든 Run)은 닫지 않는다. 그 워크트리에 끝난 worker dispatch 기록(resource.worktreeId)이 없으면
@@ -36,9 +41,9 @@
 // 거부, 남김 줄 끝에는 lib/help/next.ts 로 `다음: <할 일>` 을 붙인다.
 
 import { guardWrite, MAIN_GUARD_OPTIONS } from "../lib/coordinator/main-guard.ts"
-import { existsSync, realpathSync, statSync } from "node:fs"
+import { existsSync, readdirSync, readFileSync, realpathSync, statSync } from "node:fs"
 import { fileURLToPath } from "node:url"
-import { dirname, resolve } from "node:path"
+import { dirname, join, resolve } from "node:path"
 import { parseArgs } from "node:util"
 import { expandArgs } from "../lib/args.ts"
 import { orchWord } from "../lib/commands.ts"
@@ -68,6 +73,18 @@ const NEEDS_NEXT = /^(?:거부:|남김:|브랜치 남김|없음:|git worktree �
 const HOOK = /--omc-session-end-worker|hooks\/session-end\/worker\.js/
 // 조상을 따라 올라가는 최대 단계. ps 출력의 부모 고리가 꼬여도 끝나게 한다
 const MAX_DEPTH = 50
+// 살펴볼 같은 제목의 원격 커밋 수. 바뀐 파일이 같은 것만 비교하므로 넉넉히 둔다. 그 안에 없으면 원격에 없는 커밋으로 센다
+const MAX_CANDIDATES = 100
+// 다시 만들 수 있는 폴더의 이름. 무시된 설정 파일을 찾을 때 들어가지 않는다
+const GENERATED = new Set(
+  "node_modules build dist out target coverage vendor venv .venv .gradle .next .nuxt .output .svelte-kit .turbo .cache .parcel-cache .tox .terraform .dart_tool Pods DerivedData __pycache__".split(
+    " ",
+  ),
+)
+// orch 가 워크트리에 두는 것. 설정은 worker/make-worktree.ts 가 복사하고 deny 규칙을 더한다. 지시서 사본은 lib/launch/worker-spec-copy.ts 가 둔다
+const OWN_FILES = new Set([".claude/settings.local.json", ".orch/worker-specs"])
+// 거부 줄에 이름을 낼 설정 파일 수
+const CONFIGS_SHOWN = 10
 // 유휴 셸 터미널을 닫은 뒤 그 셸이 끝나기를 기다리는 시간(초)
 const IDLE_GRACE = 10
 
@@ -148,30 +165,114 @@ function hookHolders(holders: string[]): string[] | null {
   })
 }
 
-// 커밋 안 된 변경, --merged-head 와 맞지 않는 HEAD, 원격에 없는 커밋 가운데 걸린 것의 거부 줄. 지워도 되면 null 이다.
+// 사람이 만든 설정으로 보이는 파일 이름. `.env`, `.env.<이름>`, `.envrc`, `<이름>.env`, `*.local.*` 다.
+// `.env.example` 같은 견본은 값이 없어 뺀다. worker 가 무시된 폴더에 받은 다른 저장소에도 흔히 들어 있다
+function isLocalConfig(name: string): boolean {
+  if (/^\.env\.(?:example|sample|template)$/.test(name)) return false
+  return name === ".envrc" || name.startsWith(".env.") || name.endsWith(".env") || name.includes(".local.")
+}
+
+function sameFile(a: string, b: string): boolean {
+  try {
+    return readFileSync(a).equals(readFileSync(b))
+  } catch {
+    return false
+  }
+}
+
+// 머리 주석의 「무시된 설정 파일」 가운데 지우면 사라지는 것의 경로. 찾지 못하면 던진다.
+// git status 가 깨끗한 워크트리에서만 맞다. 그때 추적하지 않는 파일은 모두 git 이 무시하는 파일이다.
+// 추적 여부는 걸린 것이 있을 때 한 번에 묻는다. 보통 워크트리에서 git 을 한 번만 더 부르게 하려는 것이다
+function lostConfigs(target: string, main: string): string[] {
+  const lost: string[] = []
+  let dirs = [""]
+  while (dirs.length) {
+    const files: string[] = []
+    const generated: string[] = []
+    while (dirs.length) {
+      const dir = dirs.pop() as string
+      for (const entry of readdirSync(join(target, dir), { withFileTypes: true })) {
+        const path = dir ? `${dir}/${entry.name}` : entry.name
+        if (entry.name === ".git" || OWN_FILES.has(path)) continue
+        if (entry.isDirectory()) (GENERATED.has(entry.name) ? generated : dirs).push(path)
+        else if (entry.isFile() && isLocalConfig(entry.name) && !sameFile(join(target, path), join(main, path))) files.push(path)
+      }
+    }
+    if (!files.length && !generated.length) break
+    const listed = git(target, ["--literal-pathspecs", "ls-files", "-z", "--", ...files, ...generated])
+    if (listed.code !== 0) throw new Error(listed.stderr.trim())
+    const tracked = listed.stdout.split("\0").filter(Boolean)
+    const names = new Set(tracked)
+    lost.push(...files.filter((file) => !names.has(file)))
+    // 추적하는 파일이 있는 폴더는 소스 폴더다. 그 안도 본다
+    dirs = generated.filter((dir) => tracked.some((file) => file.startsWith(`${dir}/`)))
+  }
+  return lost.sort()
+}
+
+// 워크트리를 지우면 사라지는 파일이 있는 이유. 없으면 null 이다. main 은 주 checkout 이다. cleanup/steps/worktrees.ts 도 부른다.
+// 새 파일은 사용자의 status.showUntrackedFiles 설정과 관계없이 센다
+export function unsaved(target: string, main: string): string | null {
+  const status = git(target, ["-c", "status.showUntrackedFiles=normal", "status", "--porcelain"])
+  if (status.code !== 0) return "커밋 안 된 변경이 있는지 확인하지 못했다"
+  if (status.stdout.trim()) return "커밋 안 된 변경"
+  try {
+    const lost = lostConfigs(target, main)
+    const names = lost.slice(0, CONFIGS_SHOWN).join(", ") + (lost.length > CONFIGS_SHOWN ? ` 외 ${lost.length - CONFIGS_SHOWN}개` : "")
+    return lost.length ? `주 checkout 에 같은 내용이 없는 설정 파일(git 이 무시한다): ${names}. 남길 것은 옮기고 필요 없으면 지운 뒤 다시 정리한다` : null
+  } catch (e) {
+    return `git 이 무시하는 설정 파일을 확인하지 못했다(${(e as Error).message.replace(/\s+/g, " ")})`
+  }
+}
+
+type Listed = { sha: string; parents: string[]; subject: string; files: string }
+
+// log 가 고른 커밋들의 부모, 제목, 바뀐 파일 이름. 읽지 못하면 null 이다
+function listCommits(target: string, args: string[]): Listed[] | null {
+  const listed = git(target, ["log", "--format=%x00%H%x00%P%x00%s%x00", "--name-only", "--no-renames", ...args])
+  if (listed.code !== 0) return null
+  const cells = listed.stdout.split("\0").slice(1)
+  const rows: Listed[] = []
+  for (let i = 0; i + 3 < cells.length; i += 4) rows.push({ sha: cells[i], parents: cells[i + 1].split(" ").filter(Boolean), subject: cells[i + 2], files: cells[i + 3].trim() })
+  return rows
+}
+
+// rebase 로 해시만 바뀐 커밋인지. 원격에 제목이 들고 변경이 같은 커밋이 있으면 true 다. 확인하지 못하면 false 다.
+// 변경이 같은지는 commit 을 원격 커밋의 부모 위에 다시 얹은 트리가 그 원격 커밋의 트리와 같은지로 본다(git merge-tree --merge-base, git 2.40 이상).
+// diff 를 비교하면 공백(git cherry, git patch-id), 되풀이되는 블록에서 고친 자리, 바이너리와 서브모듈의 차이를 놓친다. 트리는 이것을 모두 담는다.
+// 바뀐 파일 이름도 같아야 한다. 합치기 드라이버(.gitattributes 의 merge)가 한쪽 변경을 버린 트리를 같은 것으로 보지 않게 한다.
+// 후보는 commit 의 조상이 아닌 원격 커밋 가운데 메시지에 그 제목이 든 최근 MAX_CANDIDATES 개다. 병합 커밋은 비교하지 않는다.
+// -F 는 제목을 정규식이 아니라 글자 그대로 찾게 해 괄호나 점이 든 제목도 맞게 한다
+function onRemoteByChange(target: string, commit: string): boolean {
+  const own = listCommits(target, ["-1", commit])?.[0]
+  if (!own?.subject || own.parents.length !== 1) return false
+  const found = listCommits(target, ["--remotes", "-F", `--grep=${own.subject}`, "-n", String(MAX_CANDIDATES), "--not", commit]) ?? []
+  return found.some((other) => {
+    if (other.parents.length !== 1 || other.files !== own.files) return false
+    const tree = git(target, ["rev-parse", `${other.sha}^{tree}`])
+    const replayed = git(target, ["merge-tree", "--write-tree", "--name-only", "--no-messages", `--merge-base=${own.parents[0]}`, other.parents[0], commit])
+    return tree.code === 0 && replayed.code === 0 && replayed.stdout.trim() === tree.stdout.trim()
+  })
+}
+
+// 사라질 파일, --merged-head 와 맞지 않는 HEAD, 원격에 없는 커밋 가운데 걸린 것의 거부 줄. 지워도 되면 null 이다.
 // 유휴 셸을 닫기 전에도 부른다. 어차피 거부할 워크트리의 터미널을 먼저 닫지 않으려는 것이다
-function refusal(target: string, mergedHead: string): string | null {
-  const status = git(target, ["status", "--porcelain"])
-  if (status.code !== 0 || status.stdout.trim()) return `거부: ${target} 에 커밋 안 된 변경 또는 상태 조회 실패`
-  if (mergedHead && git(target, ["merge-base", "--is-ancestor", "HEAD", mergedHead]).code !== 0) {
+function refusal(target: string, main: string, mergedHead: string): string | null {
+  const loss = unsaved(target, main)
+  if (loss) return `거부: ${target} 에 ${loss}`
+  if (mergedHead) {
+    // HEAD 가 머지된 커밋의 조상이면 HEAD 의 모든 커밋이 그 조상이라 더 볼 것이 없다
+    if (git(target, ["merge-base", "--is-ancestor", "HEAD", mergedHead]).code === 0) return null
     return `거부: ${target} 의 HEAD 가 머지된 커밋 ${mergedHead} 와 같지도 그 조상도 아니다`
   }
   const commits = git(target, ["rev-list", "HEAD", "--not", "--remotes"])
   if (commits.code !== 0) return "거부: 원격에 없는 커밋 조회 실패"
-  let lost = 0
-  for (const commit of commits.stdout.split("\n").filter((line) => line)) {
-    if (mergedHead && git(target, ["merge-base", "--is-ancestor", commit, mergedHead]).code === 0) continue
-    // rebase 하면 해시가 바뀌어 옛 커밋이 rev-list --not --remotes 에 남는다. 원격 어느 커밋 메시지에든 그 제목이
-    // 들어 있으면 같은 작업으로 보고 세지 않는다. -F 는 제목을 정규식이 아니라 글자 그대로 찾게 해 괄호나 점이 든 제목도 맞게 한다.
-    // squash 머지는 원격 커밋의 제목이 PR 제목이라 맞지 않는다. 그때는 위의 --merged-head 가 조상 관계로 센다.
-    const subject = git(target, ["log", "-1", "--format=%s", commit]).stdout.trim()
-    if (!git(target, ["log", "--remotes", "--format=%H", "-F", `--grep=${subject}`, "-1"]).stdout.trim()) lost++
-  }
+  const lost = commits.stdout.split("\n").filter((commit) => commit && !onRemoteByChange(target, commit)).length
   return lost ? `거부: ${target} 에 원격에 없는 커밋 ${lost} 개` : null
 }
 
 // 머리 주석의 「유휴 셸」. 닫았으면 true 다. 소유 상태를 다시 읽다 남길 이유가 생기면 그 이유를 낸다
-async function closeIdleShells(target: string, pids: string[], mergedHead: string): Promise<boolean | { kept: string } | { refused: string }> {
+async function closeIdleShells(target: string, main: string, pids: string[], mergedHead: string): Promise<boolean | { kept: string } | { refused: string }> {
   const listed = orcaTerminals()
   if (listed === null) {
     out("유휴 셸 터미널을 닫지 않는다: 터미널 목록 조회 실패")
@@ -206,7 +307,7 @@ async function closeIdleShells(target: string, pids: string[], mergedHead: strin
     out("유휴 셸 터미널을 닫지 않는다: 이 워크트리에 끝난 worker dispatch 기록이 없다(사람이 연 셸일 수 있다)")
     return false
   }
-  const refused = refusal(target, mergedHead)
+  const refused = refusal(target, main, mergedHead)
   if (refused) return { refused }
   // 앞의 소유 확인 뒤에 사용자가 넘겨받았을 수 있다. 닫기 바로 앞에서 다시 본다
   const reason = await blocker(target)
@@ -335,7 +436,7 @@ async function executeMain(argv: string[]): Promise<number> {
     const onlyHooks = hooks.length === holders.length
     if (!onlyHooks && !idleTried) {
       idleTried = true
-      const closed = await closeIdleShells(target, holders, mergedHead)
+      const closed = await closeIdleShells(target, repo, holders, mergedHead)
       if (typeof closed === "object" && "refused" in closed) {
         out(closed.refused)
         return 1
@@ -360,7 +461,7 @@ async function executeMain(argv: string[]): Promise<number> {
     waited++
   }
 
-  const refused = refusal(target, mergedHead)
+  const refused = refusal(target, repo, mergedHead)
   if (refused) {
     out(refused)
     return 1
