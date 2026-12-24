@@ -14,7 +14,7 @@
 //   2. 받은편지함의 인계와 질문 전달을 처리한다(board-handoff 의 --sync). GitHub 에 닿지 않는 틱은 질문 전달 제목만 본다(--relay-only).
 //      잠금을 푼 뒤 전하지 않은 맥의 답을 worker 에게 전하고, 받은 가져오기 요청의 되돌림을 한다(runRelayFollowups).
 //   3. 질문, 답, 닫힘 알림, 가져오기 요청의 다시 보내기(lib/distribution/relay.ts 의 relayTick).
-//   4. 지난번에 알린 주 Run(state/relay/notice.json)과 지금 주 Run 이 다르면 답하지 않은 질문의 카드를 지금 주 Run 으로 옮기고 다시 알린다(renotice).
+//   4. 지난번에 알린 주 Run(store/board/relay/notice.json)과 지금 주 Run 이 다르면 답하지 않은 질문의 카드를 지금 주 Run 으로 옮기고 다시 알린다(renotice).
 //   5. GitHub 에 닿는 틱이면 독립 검증 기록을 넣어 보낸 인계(직접 넘긴 것도)에 회신이 없는지 보고 한 번 알린다(noteNoReplies). 다시 보내지는 않는다.
 //   6. GitHub 에 닿는 틱이면 코디네이터 터미널이 바뀐 것을 아직 받지 못한 상대에게 알리고(lib/distribution/address-notice.ts), 장부를 새로 만든 뒤 처음이면 다시 만든다.
 //   알림: HANDOFF-NO-REPLY <항목> <인계 번호> <글>, HANDOFF-RECEIVED/HANDOFF-DONE/HANDOFF-ADDRESS/HANDOFF-RETURN-FAILED/HANDOFF-SKIP(고치면 풀리는 보류만)/HANDOFF-PULL-*, RELAY-QUESTION/RELAY-ANSWER/RELAY-FOLLOWUP/RELAY-CLOSED/RELAY-LATE/
