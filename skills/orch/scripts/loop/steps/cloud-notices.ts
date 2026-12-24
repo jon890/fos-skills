@@ -6,8 +6,12 @@
 //     CLOUD-QUIET                         시작한 지 QUIET_MS 가 지났는데 원격에 지시서의 브랜치도 PR 도 없다. 한 번이고, 멈췄다고 단정하지 않는다.
 //                                         브랜치는 이 컴퓨터가 받아 둔 ref 로 본다. 빠른 틱은 아래의 기준 브랜치 fetch 한 번에 브랜치를 함께 받고,
 //                                         정리를 도는 틱은 정리가 받은 것을 쓴다. PR 목록이나 fetch, ref 를 읽지 못한 틱은 알리지 않고 다음 틱이 다시 본다
+//                                         첫 지시로 브랜치를 먼저 push 하게 한 작업(기록의 startSignal)은 30분을 보지 않는다. 아래의 다시 시도를 다 쓴 뒤에도 브랜치가 없을 때 보낸다
 //     CLOUD-OVERDUE                       기한(머신 설정 cloud.deadline_min) 안에 PR 이 없다. 보내기 전에 닫힌 PR 까지 든 목록을 한 번 읽어 틱 사이에 열리고 머지된 PR 을 찾는다.
 //                                         그때만 GitHub 를 더 부른다
+//     다시 시도(알리지 않는다)            startSignal 이 있는 작업은 시작한 지 10분 뒤에도 원격에 브랜치도 PR 도 없으면 세션에 글을 보낸다(lib/cloud/resend.ts).
+//                                         간격과 횟수는 lib/cloud/confirm.ts 가 정한다. 한 틱에 한 세션만 보내고, PR 목록이나 브랜치를 확인하지 못한 틱은 보내지 않는다.
+//                                         보낼 때가 된 작업이 있으면 정리를 도는 틱도 직접 fetch 한다. 정리의 fetch 가 실패했는지 알 수 없기 때문이다
 //     PR 을 모르는 작업은 기한 전에도, 시작한 뒤 머지했고 열린 목록에서 본 적 없는 PR 이 이 컴퓨터의 근거(lib/cloud/merged.ts)에 있으면
 //                                         같은 목록을 한 번 읽어 틱 사이에 열리고 머지된 PR 을 바로 끝낸다. 대조한 번호는 다시 조회하지 않고,
 //                                         목록을 읽지 못하면 적지 않아 다음 틱이 다시 본다. 후보가 없으면 GitHub 를 더 부르지 않는다.
@@ -16,9 +20,11 @@
 import { apiTarget, ciState, failedCheck, requiredNames } from "../../lib/github/gh.ts"
 import { allOwnPrs, cloudPrOf, type AnyPr } from "../../lib/cloud/track.ts"
 import { actualOf } from "../../lib/cloud/prompt.ts"
+import { gaveUp, nextCheckAt, retryDue, unconfirmed } from "../../lib/cloud/confirm.ts"
 import { syncActive } from "../../lib/cloud/gate.ts"
 import { mergedSince, pushedBranches } from "../../lib/cloud/merged.ts"
 import { cloudRecords, endCloud, foundPr, seePrs, updateCloudRecord, type CloudCi, type CloudRecord } from "../../lib/cloud/records.ts"
+import { resend } from "../../lib/cloud/resend.ts"
 import { ConfigError } from "../../lib/config.ts"
 import { sendNotice } from "../../lib/coordinator/run-notice.ts"
 import { cloudSettings } from "../../lib/machine/machine-config.ts"
@@ -111,20 +117,60 @@ export async function notifyClouds(ctx: StepContext, state: StepState): Promise<
     return { state: judged.state, checks: judged.checks.filter(failedCheck).map((check) => check.name) }
   }
 
+  const launched = (row: CloudRecord) => row.launchedAt ?? row.startedAt
+  // 머신 설정이 틀리면 기한만 보지 못한다. PR 이 열린 작업의 알림은 그대로 한다
+  let deadline: number | undefined
+  const due = (): number => {
+    if (deadline !== undefined) return deadline
+    try {
+      deadline = cloudSettings().deadlineMin * 60_000
+    } catch (error) {
+      if (!(error instanceof ConfigError)) throw error
+      failures.push(`기한을 읽지 못했다: ${oneLine(error)}`)
+      deadline = Infinity
+    }
+    return deadline
+  }
+  // 기한을 알린 뒤에는 한 시간마다 닫힌 PR 까지 다시 본다. 루프가 멈춘 사이 열리고 닫힌 PR 은 열린 목록에 없다
+  const late = (row: CloudRecord) => (row.notified.overdue ? now - (row.closedCheckedAt ?? 0) >= RECHECK_MS : now - launched(row) >= due())
+
   // 브랜치도 PR 도 없는지 볼 때가 된 작업
-  const maybeQuiet = (row: CloudRecord) => row.state === "running" && !row.notified.quiet && !row.notified.overdue && now - (row.launchedAt ?? row.startedAt) >= QUIET_MS
+  const maybeQuiet = (row: CloudRecord) => row.state === "running" && !row.notified.quiet && !row.notified.overdue && (row.startSignal ? gaveUp(row, now) : now - launched(row) >= QUIET_MS)
   // 원격에 있는 작업 브랜치. 이번 틱에 확인하지 못했으면 null 이다
   let pushed: Set<string> | null = null
   const quiet = (row: CloudRecord): void => {
     // 가득 찬 열린 목록에는 이 작업의 PR 이 빠졌을 수 있다
     if (!state.prs.ok || state.prs.full || !maybeQuiet(row) || pushed === null || pushed.has(row.branch)) return
-    const minutes = Math.floor((now - (row.launchedAt ?? row.startedAt)) / 60_000)
-    send(
-      row,
-      "quiet",
-      "CLOUD-QUIET",
-      `시작한 지 ${minutes}분이 지났는데 원격에 브랜치 ${row.branch} 도 PR 도 없다. 아직 일하는 중일 수 있다\n${sessionText(row)}\n다음: 세션 화면을 열어 확인 창이나 질문에서 기다리는지 본다`,
-    )
+    const minutes = Math.floor((now - launched(row)) / 60_000)
+    const text = row.retry
+      ? `시작한 지 ${minutes}분이 지났고 ${row.retry.count}번 다시 시도했는데 원격에 브랜치 ${row.branch} 도 PR 도 없다. 브랜치가 없어 시작하지 못했을 수 있다\n마지막 시도: ${row.retry.result}\n${sessionText(row)}\n다음: 세션 화면을 열어 [다시 시도] 가 있으면 누르고, 확인 창이나 질문에서 기다리는지 본다`
+      : `시작한 지 ${minutes}분이 지났는데 원격에 브랜치 ${row.branch} 도 PR 도 없다. 아직 일하는 중일 수 있다\n${sessionText(row)}\n다음: 세션 화면을 열어 확인 창이나 질문에서 기다리는지 본다`
+    send(row, "quiet", "CLOUD-QUIET", text)
+  }
+
+  // 시작하지 못한 것으로 의심하는 작업 하나에 글을 보낸다. rows 는 이번 틱에 PR 이 없는 것을 본 작업이다
+  const retry = (rows: CloudRecord[]): void => {
+    if (!state.prs.ok || state.prs.full || pushed === null) return
+    const there = pushed
+    // 한 틱에 하나만 보내므로 가장 오래 기다린 작업부터 본다
+    const [row] = rows.filter((one) => retryDue(one, now) && !there.has(one.branch)).sort((a, b) => nextCheckAt(a)! - nextCheckAt(b)!)
+    if (!row) return
+    // 보내기 전에 적는다. 보내다 끊겨도 틱마다 되풀이하지 않는다
+    let claimed = false
+    const noted = updateCloudRecord(repo, row.id, (entry) => {
+      if (!retryDue(entry, now)) return
+      entry.retry = { count: (entry.retry?.count ?? 0) + 1, at: now, result: "보내는 중에 루프가 멈춰 결과를 모른다" }
+      claimed = true
+    })
+    if (!claimed || !noted?.retry) return
+    let result: string
+    try {
+      result = resend(repo, row)
+    } catch (error) {
+      result = `보내지 못했다: ${oneLine(error)}`
+    }
+    log(`CLOUD-RETRY ${row.id} ${noted.retry.count} ${result}`)
+    updateCloudRecord(repo, row.id, (entry) => void (entry.retry && (entry.retry.result = result)))
   }
 
   // 작업 id 마다 머지한 PR 의 후보 번호
@@ -135,9 +181,9 @@ export async function notifyClouds(ctx: StepContext, state: StepState): Promise<
     const waiting = rows.filter((row) => row.state === "running" || row.state === "overdue")
     if (waiting.length === 0) return
     const open = [...state.prs.mine, ...(state.prs.others ?? [])].map((pr) => pr.number)
-    const launched = (row: CloudRecord) => row.launchedAt ?? row.startedAt
-    const branches = [...new Set(waiting.filter(maybeQuiet).map((row) => row.branch))]
-    const { merged, errors: unread, fetched } = mergedSince(repo, Math.min(...waiting.map(launched)), { fetch: ctx.kind === "fast", branches })
+    const branches = [...new Set(waiting.filter((row) => unconfirmed(row) || maybeQuiet(row) || (!row.notified.overdue && late(row))).map((row) => row.branch))]
+    const fetch = ctx.kind === "fast" || waiting.some((row) => retryDue(row, now))
+    const { merged, errors: unread, fetched } = mergedSince(repo, Math.min(...waiting.map(launched)), { fetch, branches })
     failures.push(...unread)
     if (branches.length && fetched) {
       try {
@@ -145,6 +191,11 @@ export async function notifyClouds(ctx: StepContext, state: StepState): Promise<
       } catch (error) {
         failures.push(oneLine(error))
       }
+    }
+    for (const row of waiting) {
+      if (!unconfirmed(row) || !pushed?.has(row.branch)) continue
+      row.startSeenAt = now
+      updateCloudRecord(repo, row.id, (entry) => void (entry.startSeenAt = now))
     }
     const taken = new Set([...open, ...rows.map((row) => row.pr)])
     for (const row of waiting) {
@@ -182,43 +233,38 @@ export async function notifyClouds(ctx: StepContext, state: StepState): Promise<
     if (found && !pr.open && ciNotice(found, pr.number, pr.url, found.ci, true)) end(found)
     return true
   }
+  // 기한 알림에 붙이는 원격 브랜치의 상태
+  const branchText = (row: CloudRecord): string => {
+    if (pushed?.has(row.branch) || row.startSeenAt !== undefined) return `원격에 브랜치 ${row.branch} 가 있다`
+    if (pushed === null) return `원격에 브랜치 ${row.branch} 가 있는지 이번 틱에 확인하지 못했다`
+    return `원격에 브랜치 ${row.branch} 도 없어 시작하지 못했을 수 있다${row.retry ? `. 다시 시도한 횟수 ${row.retry.count}, 마지막 시도: ${row.retry.result}` : ""}`
+  }
   const overdue = (row: CloudRecord): void => {
-    if (fromClosed(row)) return
     updateCloudRecord(repo, row.id, (entry) => Object.assign(entry, { state: "overdue", closedCheckedAt: now }))
     if (row.notified.overdue) return
-    const minutes = Math.floor((now - (row.launchedAt ?? row.startedAt)) / 60_000)
-    send(row, "overdue", "CLOUD-OVERDUE", `시작한 지 ${minutes}분이 지났는데 PR 이 없다. 브랜치 ${row.branch}\n${sessionText(row)}`)
+    const minutes = Math.floor((now - launched(row)) / 60_000)
+    send(row, "overdue", "CLOUD-OVERDUE", `시작한 지 ${minutes}분이 지났는데 PR 이 없다. ${branchText(row)}\n${sessionText(row)}`)
   }
 
   try {
     const rows = cloudRecords(repo)
     if (rows.length === 0 && !ctx.previous[`cloud-notices@${ctx.primary}`]) return {}
-    // 머신 설정이 틀리면 기한만 보지 못한다. PR 이 열린 작업의 알림은 그대로 한다
-    let deadline: number | undefined
-    const due = (): number => {
-      if (deadline !== undefined) return deadline
-      try {
-        deadline = cloudSettings().deadlineMin * 60_000
-      } catch (error) {
-        if (!(error instanceof ConfigError)) throw error
-        failures.push(`기한을 읽지 못했다: ${oneLine(error)}`)
-        deadline = Infinity
-      }
-      return deadline
-    }
-    // 기한을 알린 뒤에는 한 시간마다 닫힌 PR 까지 다시 본다. 루프가 멈춘 사이 열리고 닫힌 PR 은 열린 목록에 없다
-    const late = (row: CloudRecord) => (row.notified.overdue ? now - (row.closedCheckedAt ?? 0) >= RECHECK_MS : now - (row.launchedAt ?? row.startedAt) >= due())
     pickCandidates(rows)
+    const missing: CloudRecord[] = []
     for (const row of rows) {
       if (row.failure !== null && !row.notified.failed) send(row, "failed", "CLOUD-START-FAILED", `클라우드에서 시작하지 못해 맥의 대기 목록으로 되돌렸다: ${row.failure}`)
       if (row.state === "ended" || row.state === "starting") continue
       if (!row.notified.start) send(row, "start", "CLOUD-STARTED", `${modelText(row.model, row.effort)} 로 시작했다. ${row.url ? `세션: ${row.url}` : `세션 주소 모름(${row.note ?? "이유 모름"})`}`)
       if (row.state === "pr-open") tracked(row)
       else if (!state.prs.ok) continue
-      else if (late(row)) overdue(row)
-      else if (candidates.has(row.id) && fromClosed(row)) continue
-      else quiet(row)
+      else if ((late(row) || candidates.has(row.id)) && fromClosed(row)) continue
+      else {
+        if (late(row)) overdue(row)
+        else quiet(row)
+        missing.push(row)
+      }
     }
+    retry(missing)
     if (rows.length > 0) await syncActive(repo)
   } catch (error) {
     failures.push(oneLine(error))

@@ -24,7 +24,8 @@ const FETCH_MS = 60_000
 // 없는 브랜치를 이름 그대로 청하면 fetch 전체가 실패한다. 끝에 `*` 를 붙이면 맞는 것이 없어도 성공한다
 function fetchBase(repo: string, base: string, branches: string[]): void {
   const refs = [`+refs/heads/${base}:refs/remotes/origin/${base}`, ...branches.map((name) => `+refs/heads/${name}*:refs/remotes/origin/${name}*`)]
-  const done = git(repo, ["fetch", "--quiet", "origin", ...refs], { timeoutMs: FETCH_MS })
+  // --prune 은 청한 이름만 정리한다. 원격에서 지운 옛 브랜치의 ref 가 남으면 세션이 시작한 것으로 보인다
+  const done = git(repo, ["fetch", "--quiet", "--prune", "origin", ...refs], { timeoutMs: FETCH_MS })
   if (done.code !== 0) throw new Error(`origin/${base} 를 받지 못했다: ${done.stderr.trim().split("\n")[0] || `종료 코드 ${done.code}`}`)
 }
 
