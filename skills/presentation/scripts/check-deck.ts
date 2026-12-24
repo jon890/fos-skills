@@ -105,18 +105,25 @@ function readText(path: string): string {
   return new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(readFileSync(path)).replace(/\r\n?/g, "\n")
 }
 
-// 짝이 맞지 않는 section 과 template 을 찾는다. 둘 중 하나가 닫히지 않으면 브라우저가 뒤의 장을 그 안에 넣어 화면에서 사라진다.
-// 주석, script, style 안의 태그는 보지 않는다. 줄 번호가 그대로이도록 그 자리를 같은 길이의 공백으로 바꾼다
+// 태그 이름 뒤부터 > 까지. 따옴표는 = 뒤에서만 값을 감싼다. 그 안의 < 와 > 는 태그가 아니다
+const ATTRS = "(?:=\\s*(?:\"[^\"]*\"|'[^']*')|=(?!\\s*[\"'])|[^=>])*>"
+// 안쪽을 태그로 읽지 않는 요소
+const OPAQUE = "script|style|title|textarea|xmp|iframe|noembed|noframes"
+// 앞에서부터 주석, 안쪽을 태그로 읽지 않는 요소, 태그 순으로 읽는다. 이름은 태그일 때만 묶음에 남는다.
+// 자체 닫힘은 SVG 의 <title/> 처럼 안쪽이 없는 것으로 본다
+const TAGS = new RegExp(`<!--(?:-?>|[\\s\\S]*?--!?>)|<(${OPAQUE})(?=[\\s/>])${ATTRS}(?<!/>)[\\s\\S]*?</\\1(?=[\\s/>])[^>]*>|<(/?)([a-z][^\\s/>]*)${ATTRS}`, "gi")
+
+// 짝이 맞지 않는 section 과 template 을 찾는다. 둘 중 하나가 닫히지 않으면 브라우저가 뒤의 장을 그 안에 넣어 화면에서 사라진다
 function unpaired(src: string): string[] {
-  const body = src.replace(/<!--[\s\S]*?-->|<(script|style)\b[^>]*>[\s\S]*?<\/\1\s*>/gi, (all) => all.replace(/[^\n]/g, " "))
   const found: string[] = []
   const open: { tag: string; line: number }[] = []
   let line = 1
   let counted = 0
-  for (const m of body.matchAll(/<(\/?)(section|template)(?=[\s/>])(?:[^"'>]|"[^"]*"|'[^']*')*>/gi)) {
-    for (; counted < m.index; counted++) if (body[counted] === "\n") line++
-    const tag = m[2].toLowerCase()
-    if (!m[1]) {
+  for (const m of src.matchAll(TAGS)) {
+    const tag = m[3]?.toLowerCase()
+    if (tag !== "section" && tag !== "template") continue
+    for (; counted < m.index; counted++) if (src[counted] === "\n") line++
+    if (!m[2]) {
       open.push({ tag, line })
       continue
     }

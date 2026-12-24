@@ -209,6 +209,29 @@ describe("구조 검사", () => {
     assert.deepEqual([stray.code, stray.stdout], [1, `· 장 2개\n${bad("10줄: 여는 태그 없이 </section> 가 나온다")}`])
   })
 
+  test("다른 요소의 속성 값, 글로 읽는 요소, 주석 안의 글자는 태그로 세지 않는다", () => {
+    const s = setup()
+    for (const markup of [
+      '<div title="<section>">x</div>',
+      '<p title="</section> 를 닫는다">x</p>',
+      "<p title='<template>'>x</p>",
+      "<p title=it's>x</p><p title=it's>y</p>",
+      "<title><section> 태그 소개</title>",
+      "<textarea><section></textarea>",
+      "<xmp></section></xmp>",
+      '<iframe srcdoc="<section>a"></iframe>',
+      "<!-- <section> --!>",
+      "<!--><p>x</p>",
+      "<svg><title/><path d='M0 0'/></svg>",
+    ]) {
+      const done = s.run([s.write(DECK.replace("<h1>안녕 1</h1>", `${markup}<h1>안녕 1</h1>`))])
+      assert.deepEqual([done.code, done.stdout], [0, "· 장 2개\n통과\n"], markup)
+      // 그 뒤에 빠진 끝 태그는 계속 잡는다
+      const broken = s.run([s.write(DECK.replace("<h1>안녕 1</h1></section>", `${markup}<h1>안녕 1</h1>`))])
+      assert.equal(broken.stdout, `· 장 2개\n${bad("6줄: <section> 가 닫히지 않았다")}`, markup)
+    }
+  })
+
   test("주석, script, style, 속성 값 안의 태그와 장 안의 section 은 짝을 흐트러뜨리지 않는다", () => {
     const s = setup()
     const body = DECK.replace("body{color:#000}", 'body{content:"<section>"}')
