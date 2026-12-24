@@ -14,7 +14,7 @@
 import { posix } from "node:path"
 import { apiTarget } from "../github/gh.ts"
 import { failureText, github } from "../github/port.ts"
-import type { RepoRef } from "../github/port.ts"
+import type { GhFailure, RepoRef } from "../github/port.ts"
 import { conflicts, git } from "../git.ts"
 import type { RunResult } from "../proc.ts"
 import { makeCommit } from "../records/knowledge-public-publish.ts"
@@ -37,13 +37,32 @@ type Target = { copy: Copy; edit: Edit; digest: string }
 type Pr = { number: number; state: string; title: string; body: string; url: string; base: string; marks: Map<string, string> }
 export type FragmentPrResult = { action: "opened" | "updated" | null; pr: number | null; url: string; names: string[]; holds: string[] }
 
-const oneLine = (text: string): string => text.replace(/\s+/g, " ").trim().slice(0, 200)
+// GitHub 규칙 위반은 안내 주소 뒤에 어긴 규칙을 적어 200자로는 이유가 잘린다
+const oneLine = (text: string): string => text.replace(/\s+/g, " ").trim().slice(0, 500)
 const short = (sha: string): string => sha.slice(0, 7)
 const unique = (names: string[]): string[] => [...new Set(names)].sort()
 
 function must(done: RunResult, what: string): string {
   if (done.code !== 0) throw new Hold(`${what}: ${oneLine(done.stderr) || `종료 코드 ${done.code}`}`)
   return done.stdout
+}
+
+// gh 가 답한 이유. failureText 는 PR 본문까지 든 명령줄을 앞에 두므로 명령 이름만 남긴다.
+// `gh … 종료 코드 124` 꼴은 loop/steps/errors.ts 가 연결 장애를 가를 때 읽는다. 커밋하지 않은 파일 수 경고는 이유가 아니고 수가 바뀔 때마다 새 알림이 되어 뺀다
+function ghReason(failure: GhFailure): string {
+  const command = failure.command.split(" ").slice(0, 3).join(" ")
+  const stderr = failure.stderr.replace(/^Warning: \d+ uncommitted changes?$/gm, "")
+  return oneLine(failureText({ ...failure, command, stderr })).replace(/:$/, "")
+}
+
+// 원격이 push 를 거절한 이유. 커밋은 틱마다 새로 만들어 SHA 가 다르므로 지워야 같은 이유가 같은 글이 된다. 진행률 줄도 뺀다
+function pushReason(pushed: RunResult, commit: string): string {
+  const answer = pushed.stderr
+    .split(/[\r\n]+/)
+    .filter((line) => !/^remote: [^:]+:\s+\d+% \(/.test(line))
+    .join("\n")
+    .replace(/\b[0-9a-f]{7,64}\b/g, (word) => (word.length >= 40 || commit.startsWith(word) ? "<커밋>" : word))
+  return oneLine(answer) || `종료 코드 ${pushed.code}`
 }
 
 function treeEntries(repo: string, commit: string, paths: string[]): Map<string, { mode: string; sha: string }> {
@@ -112,7 +131,7 @@ function marksOf(body: string): Map<string, string> {
 // 갱신 브랜치의 PR. 포크의 같은 이름 브랜치는 뺀다. 번호가 큰 것부터다
 function readPrs(repo: string): Pr[] {
   const got = github().pulls.list({ state: "all", head: FRAGMENT_BRANCH, limit: 100, fields: PR_FIELDS }, { cwd: repo, cache: false })
-  if (!got.ok) throw new Hold(`갱신 PR 을 조회하지 못했다: ${oneLine(failureText(got.failure))}`)
+  if (!got.ok) throw new Hold(`갱신 PR 을 조회하지 못했다: ${ghReason(got.failure)}`)
   if (!Array.isArray(got.value)) throw new Hold("갱신 PR 목록을 읽지 못했다")
   return (got.value as Record<string, unknown>[])
     .filter((row) => row.isCrossRepository !== true)
@@ -212,14 +231,14 @@ function desiredFiles(targets: Target[]): { path: string; text: string }[] {
 function repoRef(repo: string): RepoRef {
   const got = github().repos.info(null, "url", { cwd: repo })
   const ref = got.ok ? apiTarget(String((got.value as { url?: unknown } | null)?.url ?? "")) : null
-  if (!ref) throw new Hold(got.ok ? "저장소 주소를 읽지 못했다" : `저장소 주소를 읽지 못했다: ${oneLine(failureText(got.failure))}`)
+  if (!ref) throw new Hold(got.ok ? "저장소 주소를 읽지 못했다" : `저장소 주소를 읽지 못했다: ${ghReason(got.failure)}`)
   return ref
 }
 
 function push(repo: string, commit: string): void {
   const pushed = git(repo, ["push", "origin", `${commit}:refs/heads/${FRAGMENT_BRANCH}`], NETWORK)
   // 응답만 잃었을 수 있어 원격의 head 로 확인한다. 다른 맥이 먼저 push 했으면 여기서 멈추고 다음 틱이 다시 본다
-  if (pushed.code !== 0 && remoteHead(repo, FRAGMENT_BRANCH) !== commit) throw new Hold(`갱신 브랜치를 push 하지 못했다: ${oneLine(pushed.stderr)}`)
+  if (pushed.code !== 0 && remoteHead(repo, FRAGMENT_BRANCH) !== commit) throw new Hold(`갱신 브랜치를 push 하지 못했다: ${pushReason(pushed, commit)}`)
 }
 
 function sync(repo: string, base: string, sources: string, holds: string[]): Omit<FragmentPrResult, "holds"> {
@@ -278,14 +297,14 @@ function sync(repo: string, base: string, sources: string, holds: string[]): Omi
   }
   if (open) {
     const edited = github().pulls.edit(ref, open.number, { title: open.title, body: editedBody(open.body, targets) }, { cwd: repo })
-    if (!edited.ok) throw new Hold(`갱신 PR #${open.number} 의 본문을 고치지 못했다: ${oneLine(failureText(edited.failure))}`)
+    if (!edited.ok) throw new Hold(`갱신 PR #${open.number} 의 본문을 고치지 못했다: ${ghReason(edited.failure)}`)
     return { action: "updated", pr: open.number, url: open.url, names }
   }
   const created = github().pulls.create(ref, { head: FRAGMENT_BRANCH, base, title: FRAGMENT_PR_TITLE, body: newBody(targets) }, { cwd: repo })
   if (!created.ok) {
     // 다른 맥이 먼저 열었으면 할 일이 없다
     if (readPrs(repo).some((pr) => pr.state === "OPEN")) return none
-    throw new Hold(`갱신 PR 을 열지 못했다: ${oneLine(failureText(created.failure))}`)
+    throw new Hold(`갱신 PR 을 열지 못했다: ${ghReason(created.failure)}`)
   }
   const url = created.value.trim().split("\n").at(-1) ?? ""
   return { action: "opened", pr: Number(/\/pull\/(\d+)/.exec(url)?.[1]) || null, url, names }

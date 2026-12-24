@@ -656,7 +656,7 @@ describe("finish-pr 흐름", { concurrency: 4 }, () => {
     assert.equal(items.find((item) => item.id === "item-2")?.status, "wait", JSON.stringify(items))
   })
 
-  // 받은 요청의 보드 항목(req-<n>)을 마무리한 마지막 PR 은 요청을 완료로 보낸다(ADR-035, 머리 주석의 「요청 완료」)
+  // 받은 요청의 보드 항목(req-<n>)을 마무리한 마지막 PR 은 요청을 완료로 보낸다(finish-pr.ts 머리 주석의 「요청 완료」)
   function requestScene(c: Ctx, state = "accepted"): string {
     const file = join(c.tmp, "board.json")
     writeFileSync(file, JSON.stringify({ items: [{ id: "req-1", status: "wait", title: "요청 R1: 로그인", pr: "#77" }] }))

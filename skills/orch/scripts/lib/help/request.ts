@@ -1,4 +1,4 @@
-// request 묶음의 도움말과 출력 줄의 할 일. 메인 코디네이터끼리 일을 맡기고 답하는 명령이다(ADR-035).
+// request 묶음의 도움말과 출력 줄의 할 일. 메인 코디네이터끼리 일을 맡기고 답하는 명령이다.
 // 출력 줄과 내부 동작은 request/orch-request.ts 머리 주석에, 연동 JSON 의 칸은 docs/data-schema.md 의 「요청 응답」 에 둔다.
 import { renderHelp, usageLine } from "./format.ts"
 import type { HelpDoc } from "./format.ts"

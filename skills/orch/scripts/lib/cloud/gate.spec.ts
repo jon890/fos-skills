@@ -1,13 +1,14 @@
 import assert from "node:assert/strict"
-import { existsSync, mkdirSync, readdirSync, rmSync, symlinkSync, writeFileSync } from "node:fs"
+import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs"
 import { basename, join } from "node:path"
 import { afterEach, beforeEach } from "node:test"
 import { accountList, CLOUD_ACCOUNT } from "../../../tests/fixtures/cloud-accounts.ts"
-import { cloudRow, cloudWorld, type CloudWorld } from "../../../tests/helpers/cloud-world.ts"
+import { cloudRow, cloudSpec, cloudWorld, type CloudWorld } from "../../../tests/helpers/cloud-world.ts"
 import { test } from "../../../tests/helpers/lock-test.ts"
 import { linkedWorktree } from "../../../tests/helpers/repo-git.ts"
 import { saveText } from "../fs.ts"
-import { cloudEnabled, cloudRepo, cloudTarget, cloudVerdict, countActive, noteActive, roomLeft, syncActive, withCloudLock } from "./gate.ts"
+import { readSpecFrontmatter } from "../spec/spec-frontmatter.ts"
+import { cloudEnabled, cloudOnlyProblem, cloudRepo, cloudTarget, cloudVerdict, countActive, featureDocs, noteActive, roomLeft, syncActive, withCloudLock } from "./gate.ts"
 import { cloudFile, editCloudRecords, endCloud, updateCloudRecord } from "./records.ts"
 
 const OPUS = "claude-opus-5-6"
@@ -271,7 +272,7 @@ test("다른 저장소의 기록을 읽지 못하면 경로를 적고 막고, �
   const other = world.addRepo("other")
   await withCloudLock(() => noteActive(other))
   saveText(cloudFile(other), "{")
-  const blocked = roomLeft({ account: "a", max: 2, weeklyLimit: 80, deadlineMin: 60 })
+  const blocked = roomLeft({ account: "a", max: 2, waitingMax: 12, weeklyLimit: 80, deadlineMin: 60 })
   assert.ok(!blocked.ok)
   assert.ok(blocked.reason.includes(join(other, ".orch")))
   rmSync(other, { recursive: true })
@@ -296,7 +297,7 @@ const signal = (id: string, repo: string, minutes: number, edit: Parameters<type
   cloudRow(id, repo, { state: "running", startSignal: true, launchedAt: world.now - minutes * MINUTE, ...edit })
 const wide = () => world.machine({ cloud: { account: CLOUD_ACCOUNT, max: 9 } })
 
-test("다른 저장소에 시작을 확인하지 못한 세션이 있으면 새 시작을 미루고, 시작했거나 끝나면 풀린다", async () => {
+test("시작을 확인하지 못한 세션이 다른 저장소까지 합쳐 둘이면 새 시작을 미루고, 하나만 남으면 풀린다", async () => {
   wide()
   const other = world.addRepo("other")
   add(world.repo, cloudRow("ok", world.repo, { state: "running", startSignal: true, startSeenAt: 1, launchedAt: 1 }))
@@ -307,7 +308,9 @@ test("다른 저장소에 시작을 확인하지 못한 세션이 있으면 새 
   })
   assert.match(reason(), /시작을 확인하지 못한 클라우드 세션이 2개 있다\. 그동안의 상한은 시작을 확인한 1개다/)
   updateCloudRecord(other, "b", (row) => void (row.startSeenAt = world.now))
-  assert.match(reason(), /1개 있다.*2개다/)
+  assert.equal(reason(), "")
+  add(other, signal("d", other, 10))
+  assert.match(reason(), /2개 있다.*2개다/)
   updateCloudRecord(other, "c", (row) => endCloud(row, "끝", 1))
   assert.equal(reason(), "")
 })
@@ -322,17 +325,92 @@ test("시도를 다 쓴 세션, 옛 기록, 루프가 멈춰 오래 남은 세�
   )
   await withCloudLock(() => noteActive(world.repo))
   assert.equal(reason(), "")
-  add(world.repo, signal("trying", world.repo, 60, { retry: { count: 2, at: world.now, result: "글을 보냈다" } }))
-  assert.match(reason(), /1개 있다/)
+  add(world.repo, signal("trying", world.repo, 60, { retry: { count: 2, at: world.now, result: "글을 보냈다" } }), signal("late", world.repo, 20))
+  assert.match(reason(), /2개 있다/)
 })
 
-test("첫 신호를 기다리는 세션은 의심하지 않지만, 4개가 쌓이면 다음 시작을 미룬다", async () => {
-  wide()
+test("첫 신호를 기다리는 세션은 의심하지 않지만, cloud.waiting_max 만큼 쌓이면 다음 시작을 미룬다", async () => {
+  world.machine({ cloud: { account: CLOUD_ACCOUNT, max: 9, waiting_max: 4 } })
   add(world.repo, signal("a", world.repo, 9), signal("b", world.repo, 1), cloudRow("c", world.repo))
   await withCloudLock(() => noteActive(world.repo))
   assert.equal(reason(), "")
   add(world.repo, signal("d", world.repo, 0))
   assert.match(reason(), /시작 확인을 기다리는 클라우드 세션이 4개다/)
+  wide()
+  assert.equal(reason(), "", "적지 않으면 기본값까지 쌓는다")
+  world.machine({ cloud: { account: CLOUD_ACCOUNT, max: 9, waiting_max: 4 } })
   updateCloudRecord(world.repo, "a", (row) => void (row.startSeenAt = world.now))
   assert.equal(reason(), "")
+})
+
+// origin/main 에 있는 문서. null 이면 origin/main 을 읽지 못한다
+function onMain(files: Record<string, string> | null) {
+  const answer = (stdout: string, code = 0) => ({ code, stdout, stderr: "", timedOut: false })
+  world.extra = (argv) => {
+    if (argv.includes("origin/main^{commit}")) return files === null ? answer("", 1) : answer("c0\n")
+    const asked = argv.at(-1)!.startsWith("origin/main:") ? argv.at(-1)!.slice("origin/main:".length) : null
+    if (asked === null) return null
+    const text = files?.[asked]
+    if (text === undefined) return answer("", 128)
+    return answer(argv.includes("cat-file") ? "blob\n" : text)
+  }
+}
+const metaOf = (loop: string) => {
+  const spec = readSpecFrontmatter(readFileSync(cloudSpec(world.repo, "a", { lines: ["cloud: only", `loop: ${loop}`] }), "utf8"))
+  assert.ok(spec.format === "frontmatter")
+  return spec.meta
+}
+const SPEC = "docs/features/pay/spec.md"
+const DESIGN = "docs/features/pay/design.md"
+const CONFIRMED = "# 결제\n\n확인: 2026-12-24\n\n## 목표\n\n- 결제한다.\n"
+const docsOf = (spec = SPEC) => world.run(() => featureDocs(world.repo, "main", metaOf(`{ spec: ${JSON.stringify(spec)}, stages: implementation 2/3 }`)))
+
+test("구현 단계의 스펙과 설계를 기준 브랜치에서 찾고, 설계 문서가 없으면 스펙의 기술 설계 절을 쓴다", () => {
+  onMain({ [SPEC]: CONFIRMED, [DESIGN]: "# 설계\n" })
+  assert.deepEqual(docsOf(), { ok: true, docs: { spec: SPEC, design: DESIGN } })
+  assert.deepEqual(docsOf(`./${SPEC}`), { ok: true, docs: { spec: SPEC, design: DESIGN } })
+  onMain({ [SPEC]: `${CONFIRMED}\n## 기술 설계\n\n- 큐에 넣는다.\n` })
+  assert.deepEqual(docsOf(), { ok: true, docs: { spec: SPEC, design: SPEC } })
+})
+
+test("작업 폴더에만 있는 문서, 확인 줄이 없는 스펙, 저장소 밖의 경로는 이유와 고칠 방법을 함께 준다", () => {
+  mkdirSync(join(world.repo, "docs/features/pay"), { recursive: true })
+  writeFileSync(join(world.repo, SPEC), CONFIRMED)
+  writeFileSync(join(world.repo, DESIGN), "# 설계\n")
+  const blocked = (expected: RegExp, spec?: string) => {
+    const got = docsOf(spec)
+    assert.ok(!got.ok)
+    assert.match(got.reason, expected)
+    assert.ok(got.fix)
+  }
+  onMain({})
+  blocked(/spec\.md` 이 origin\/main 에 없다/)
+  onMain({ [SPEC]: CONFIRMED })
+  blocked(/기술 설계 `docs\/features\/pay\/design\.md` 가 origin\/main 에 없고/)
+  for (const text of ["# 결제\n\n## 목표\n\n확인: 2026-12-24\n", CONFIRMED.replace("12-24", "13-40")]) {
+    onMain({ [SPEC]: text, [DESIGN]: "# 설계\n" })
+    blocked(/`확인: YYYY-MM-DD` 줄이 없다/)
+  }
+  for (const spec of [join(world.repo, SPEC), `~/app/${SPEC}`, `docs/../../${SPEC}`]) blocked(/저장소 안의 경로가 아니다/, spec)
+})
+
+test("기준 브랜치를 읽지 못한 것은 기다리면 풀릴 수 있는 이유로 보고, 작은 작업은 git 을 부르지 않는다", () => {
+  onMain(null)
+  const got = docsOf()
+  assert.ok(!got.ok)
+  assert.equal(got.fix, undefined)
+  world.extra = null
+  assert.deepEqual(
+    world.run(() => featureDocs(world.repo, "main", metaOf("{ none: 작은 변경 }"))),
+    { ok: true, docs: null },
+  )
+  assert.deepEqual(world.refused, [])
+})
+
+test("클라우드에서만 시작하는 구현 지시서는 문서가 기준 브랜치에 없으면 대기 목록에 넣기 전에 이유를 준다", () => {
+  const problem = () => world.run(() => cloudOnlyProblem(world.repo, metaOf(`{ spec: ${SPEC}, stages: implementation }`)))
+  onMain({ [SPEC]: CONFIRMED })
+  assert.match(problem() ?? "", /기술 설계 .* 없다\. 기술 설계를 main 에 머지/)
+  onMain({ [SPEC]: CONFIRMED, [DESIGN]: "# 설계\n" })
+  assert.equal(problem(), null)
 })

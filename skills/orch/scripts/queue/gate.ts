@@ -116,7 +116,8 @@ import { DEFAULT_MAX_WAIT, waitReview } from "./steps/review.ts"
 import { WAIT_NOTE_SEC, waitChecks } from "./steps/checks.ts"
 import type { Judged } from "./steps/checks.ts"
 import { gateConflict, gateReasons, loadPr } from "./steps/gate.ts"
-import type { GateReason, GateWait, StepContext } from "./steps/model.ts"
+import type { GateReason, StepContext } from "./steps/model.ts"
+import { parseGateCheckpoint, type GateCheckpoint } from "./steps/gate-waits.schema.ts"
 import { CheckPending, CheckStop, HeadChanged, Stop, StepState, Usage } from "./steps/model.ts"
 import { DECLINED_BOT_OPTION, parseArgs } from "./steps/options.ts"
 import { followedBaseMerge, gatePr } from "./steps/pr.ts"
@@ -164,13 +165,10 @@ function merged(n: string, sha: string | undefined): never {
   throw new GateMerged(sha)
 }
 
-type Checkpoint = { head: string; waited: GateWait }
-
-function readCheckpoint(file: StateFile): Checkpoint | null {
+// 없거나 JSON 이 아니거나 형식이 틀리면 null 이다. 그 밖의 읽기 오류는 던진다
+function readCheckpoint(file: StateFile): GateCheckpoint | null {
   try {
-    const saved = JSON.parse(savedText(file) ?? "null") as Checkpoint | null
-    if (saved && typeof saved.head === "string" && saved.waited && [saved.waited.ci, saved.waited.idle, saved.waited.settle, saved.waited.review].every((n) => Number.isFinite(n) && n >= 0))
-      return saved
+    return parseGateCheckpoint(JSON.parse(savedText(file) ?? "null"))
   } catch (error) {
     if (!(error instanceof SyntaxError)) throw error
   }
@@ -186,13 +184,14 @@ function checkpointFile(state: StepState): StateFile {
   return stateFile(state.repoDir, "gate-waits", `${key}.json`)
 }
 
-function saveCheckpoint(state: StepState, file: StateFile, before: Checkpoint | null, resume: boolean): void {
+function saveCheckpoint(state: StepState, file: StateFile, before: GateCheckpoint | null, resume: boolean): void {
   if (!resume && !before) return
   withOwnerLock(file.beside(".lock"), () => {
     // 다른 실행이 먼저 기록했으면 그 기록을 보존한다.
     if (JSON.stringify(readCheckpoint(file)) !== JSON.stringify(before)) return
     if (resume) {
-      saveText(file, JSON.stringify({ head: state.p.ph, waited: state.gateWait }))
+      const saved: GateCheckpoint = { head: state.p.ph, waited: state.gateWait }
+      saveText(file, JSON.stringify(saved))
     } else {
       file.read((path) => rmSync(path, { force: true }))
     }
@@ -236,7 +235,7 @@ async function waitReviewRuns(stepContext: StepContext, state: StepState, rememb
 
 async function gate(stepContext: StepContext, state: StepState, n: string, requestReview: boolean): Promise<GateResult> {
   let file: StateFile | undefined
-  let prior: Checkpoint | null = null
+  let prior: GateCheckpoint | null = null
   let last: GateResult | undefined
   const remember = (progress: GateResult) => {
     last = progress

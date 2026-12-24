@@ -130,6 +130,16 @@ describe("blocker", () => {
     ["응답에 터미널 목록이 없다", () => orca.setRules([{ stdout: ok({}) }])],
     ["응답이 실패를 알린다", () => orca.setRules([{ stdout: JSON.stringify({ ok: false, result: {} }) }])],
   ]
+  test("잘린 터미널 목록은 조회 실패다", async () => {
+    const [list, ...rest] = orcaRules([], { run_a: [row("t", "user_owned")] })
+    orca.setRules([list, ...rest])
+    const snapshot = workerSnapshot()
+    await snapshot.all()
+    orca.setRules([{ ...list, stdout: ok({ terminals: [], truncated: true }) }, ...rest])
+    await assert.rejects(snapshot.forWorktree(wt), /잘린 목록/)
+    await assert.rejects(allWorkers(), /잘린 목록/)
+  })
+
   for (const [name, arrange] of failures) {
     test(`조회 실패는 남긴다: ${name}`, async () => {
       arrange()

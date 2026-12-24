@@ -76,7 +76,7 @@ PR2 는 [이슈 추적](../issue-tracking/design.md)의 `lib/issues.ts`(이슈 �
 
 ### 무거운 검사 원격 실행 넓히기(PR1)
 
-저장소 설정 `remote` 절에 아래 키를 더한다. 원본 표는 [설정 스키마](../../../data-schema.md) "config.json 에 더하는 절" 이다.
+저장소 설정 `remote` 절에 아래 키를 더한다. 키의 원본은 `core/config-keys.ts` 와 `core/config-details.ts` 다.
 
 | 키 | 값 | 쓰는 곳 |
 | --- | --- | --- |
@@ -104,7 +104,7 @@ doctor 의 `REMOTE-READY` 목록은 기존 줄(접속, node, 의존성, 비밀�
 
 ### 분배 설정(PR2)
 
-머신 설정(`~/.config/orch/config.json`)에 `distribute` 절을 더한다. 검사는 `core/machine-config.ts` 가 소유하고 원본 표는 [설정 스키마](../../../data-schema.md) "사용자 설정 파일" 이다.
+머신 설정(`~/.config/orch/config.json`)에 `distribute` 절을 더한다. 검사는 `core/machine-config.ts` 가, 형식과 키의 뜻은 `lib/machine/machine-config.schema.ts` 가 소유한다.
 
 | 키 | 값 | 기본 |
 | --- | --- | --- |
@@ -163,7 +163,7 @@ PR2 의 "REQ18 의 단계 조건"(기준 브랜치의 스펙 확인과 기술 �
 
 머신 폴더 `distribute/ledger.json` 은 이 맥이 넘겨 두고 끝나지 않은 기능의 목록이다. 저장소 여럿이 같은 상대를 고르므로 상한은 저장소별 인계 기록이 아니라 이 장부로 센다(스펙 DECISION4).
 
-- 줄: `{ instance, repo, item, issue?, handoff?, recordedAt, endedAt?, endReason? }`. 쓰기는 `distribute/lock` 안에서 다시 읽고 고친 뒤 원자적으로 바꾼다. 소유는 `lib/handoff-ledger.ts` 다.
+- 줄: `{ instance, repo, item, issue?, handoff?, recordedAt, endedAt?, endReason? }`. 쓰기는 `distribute/lock` 안에서 다시 읽고 고친 뒤 원자적으로 바꾼다. 형식은 `lib/distribution/handoff-ledger.schema.ts`, 읽고 쓰기는 `lib/distribution/handoff-ledger.ts` 가 소유한다.
 - 열쇠는 `repo` 와 `item` 이다. 자동 넘김은 고를 때 이슈와 인계 번호 없이 줄을 먼저 쓴다(예약). 이슈를 만들면 같은 잠금 안에서 그 줄에 이슈 주소를 채우고, 송신 함수는 같은 열쇠의 끝나지 않은 줄이 있으면 인계 번호만 채운다. 없을 때만 새 줄을 쓴다. 그래서 한 넘김이 두 줄이 되지 않는다.
 - 인계 번호가 없는 예약은 이슈 닫힘이나 되돌아옴으로 끝낼 수 없다. 그래서 인계 기록이 남기 전에 실패하면 예약을 바로 지우고, 루프가 중간에 죽어 남은 예약은 다음 끝내기 조회가 `recordedAt` 에서 10분이 지났고 같은 항목의 인계 기록이 없으면 지운다.
 - 사람이 `orch board handoff` 로 직접 넘긴 인계도 송신 함수가 같은 장부에 적는다(스펙 DECISION25). PR2 전에 만든 끝나지 않은 보낸 기록은 분배를 켠 저장소의 루프가 장부를 다시 만들 때 함께 옮긴다. 옮기는 명령은 따로 두지 않는다.
@@ -179,13 +179,7 @@ PR2 의 "REQ18 의 단계 조건"(기준 브랜치의 스펙 확인과 기술 �
 
 ### 다시 보내기와 기록 잠금(PR2)
 
-보낸 인계 기록(`state/handoffs/<번호>.json`, role `send`)에 칸을 더한다. 원본 꼴은 `lib/handoff-records.ts` 머리 주석이 소유한다.
-
-| 칸 | 뜻 |
-| --- | --- |
-| `recordedAt` | 기록을 처음 만든 시각. 없는 옛 기록은 `updatedAt` 으로 읽는다 |
-| `retriedAt`, `noticedAt` | 다시 보낸 시각, 무응답을 알린 시각 |
-| `auto` | 루프가 넘겼는지 |
+보낸 인계 기록(role `send`)에 처음 만든 시각, 다시 보낸 시각, 무응답을 알린 시각과 루프가 넘겼는지를 적는다. 칸은 [`handoff.schema.ts`](../../../../skills/orch/scripts/lib/distribution/handoff.schema.ts) 가 정의한다.
 
 루프는 `auto` 인 기록에만 다시 보내기를 한다. 사람이 직접 보낸 인계는 두 맥 스펙 DECISION8 대로 사람이 다시 시도한다.
 회신(송신 상태 `done`)이 없을 때 `recordedAt` 에서 30분이 지나면 같은 번호와 본문으로 한 번 다시 보낸다. 상태가 `recorded`(넘김 댓글이나 전송 전에 멈춘 것)여도 같은 재시도 경로로 이어 간다. `retriedAt` 에서 30분이 지나면 주 Run 에 한 번 알린다. 자동 해제는 하지 않는다.
@@ -280,18 +274,7 @@ Linux 에서는 `lib/memory.ts` 가 `/proc/meminfo` 의 `MemAvailable / MemTotal
 
 `<orch 루트>/state/relay/<질문 번호>.json` 이다. 인계 기록과 같은 저장소 인계 잠금(`lockFile(repo)`) 안에서 다시 읽고 고친다. `--sync` 가 이미 이 잠금을 잡고 돌기 때문이다.
 
-| 칸 | 뜻 |
-| --- | --- |
-| `id`, `role`, `handoff`, `issue`, `item`, `peer` | 질문 번호, `ask`(원격) 또는 `relay`(맥), 인계 번호, 이슈, 보드 항목(원격만), 상대 id |
-| `kind`, `rev`, `body`, `hash` | 질문 종류, 지금 버전, 지금 버전의 본문과 해시 |
-| `worker` | 질문한 worker 의 `dispatch` 와 질문 메시지 id. 코디네이터가 스스로 묻는 질문(머지 보류, 범위 변경)은 없다 |
-| `state` | `open`, `answered`, `closed`. `open` 에서 다른 둘로 한 번만 바뀐다 |
-| `answer`, `answerHash`, `answeredBy` | 적용한 답, 그 해시, `mac`, `session`, `worker`, `pull` 가운데 하나 |
-| `sentAt`, `retriedAt`, `ackedAt`, `unreachableAt` | 원격 쪽 질문의 송신, 다시 보냄, 받음 회신, 무응답 표시 시각. 맥 쪽 답과 원격 쪽 닫힘 알림에도 같은 네 칸을 `answer`, `closed` 접두로 둔다 |
-| `resendDue` | 주소 변경으로 다시 보낼 차례. 다음 `relayTick` 이 보내고 지운다 |
-| `card`, `run` | 맥 쪽 승인 카드 id 와 카드를 올린 주 Run |
-| `stepMark` | 원격 쪽이 바꾼 보드 단계의 번호와 바꾸기 전 상태. 그 항목의 첫 열린 질문만 적는다 |
-| `deliveredAt` | 원격 쪽에서 답을 worker 에게 전한 시각 |
+칸의 뜻과 지우는 때는 [`relay.schema.ts`](../../../../skills/orch/scripts/lib/distribution/relay.schema.ts) 가 정의한다.
 
 - 기록은 원격 쪽에서는 그 보드 항목이 끝나거나 가져오기로 넘어간 뒤, 맥 쪽에서는 넘김 장부의 그 줄이 끝난 뒤 정기 정리가 상태 파일 기한(`state_days`)으로 옮긴다. 그 전에는 지우지 않는다. `cleanup/steps/state.ts` 의 대상에 `state/relay/` 를 더한다.
 - 원격 보드의 결정 필요 표시와 맞추려고, `relay ask` 가 worker 질문을 전하면 그 질문 메시지를 기존 닫은 질문 기록(`lib/questions.ts` 의 `dismissQuestion`, 이유 `relayed <질문 번호>`)에 적는다. 그래서 원격 보드와 루프는 그 질문을 결정 필요로 세지 않고, 보드에는 아래 3 의 기다림 표시만 남는다(스펙 REQ22).

@@ -2,7 +2,8 @@
 
 import assert from "node:assert/strict"
 import { test } from "node:test"
-import { FEATURE, Repo, type Result, VALID_REQ } from "./helpers.ts"
+import { LENGTH_LIMITS } from "../scripts/check_feature.ts"
+import { DESIGN, FEATURE, Repo, type Result, VALID_REQ } from "./helpers.ts"
 // check_feature.ts 가 통과일 때 표준 출력에 내는 결과 요약 줄
 const PASSED = "check_feature: 통과(종료 코드 0)\n"
 
@@ -135,4 +136,65 @@ test("주 checkout 에서 worktrees/ 아래 워크트리의 스펙을 검사해�
     assert.match(result.stdout, /DECISION4: 누가 칸/)
     assert.doesNotMatch(result.stdout, /DECISION3/)
   }
+})
+
+// 본문이 기준 분량의 times 배를 조금 넘는 스펙과 설계
+const LONG_SPEC = (times: number) => VALID_REQ.replace("## 범위\n", `## 범위\n${"가".repeat(LENGTH_LIMITS.스펙 * times)}\n`)
+const LONG_DESIGN = (times: number) => DESIGN.replace("## 책임과 경계\n", `## 책임과 경계\n${"가".repeat(LENGTH_LIMITS["기술 설계"] * times)}\n`)
+const NEW_SPEC = "docs/features/retry/spec.md"
+const NEW_DESIGN = "docs/features/retry/design.md"
+
+test("기준 브랜치에 없던 스펙과 설계가 기준 분량의 두 배를 넘으면 실패한다", () => {
+  const repo = published()
+  repo.file(NEW_SPEC, LONG_SPEC(2))
+  repo.file(NEW_DESIGN, LONG_DESIGN(2))
+  for (const base of [[], ["--base", "origin/main"]]) {
+    const result = repo.run(FEATURE, [NEW_SPEC, "--design", NEW_DESIGN, ...base])
+    assert.equal(result.code, 1, result.stderr)
+    assert.match(result.stdout, /새로 만든 스펙 본문이 [0-9]+자로 기준 2000자의 두 배를 넘는다/)
+    assert.match(result.stdout, /새로 만든 기술 설계 본문이 [0-9]+자로 기준 4000자의 두 배를 넘는다/)
+  }
+  repo.git("add", ".")
+  repo.git("commit", "--quiet", "-m", "new docs")
+  assert.equal(repo.run(FEATURE, [NEW_SPEC]).code, 1)
+})
+
+test("새 스펙이 기준 분량은 넘고 두 배는 넘지 않으면 경고만 낸다", () => {
+  const repo = published()
+  repo.file(NEW_SPEC, LONG_SPEC(1))
+  const result = repo.run(FEATURE, [NEW_SPEC])
+  assert.equal(result.code, 0, result.stdout)
+  assert.match(result.stderr, /경고: 스펙 본문이/)
+})
+
+test("기준 브랜치에 이미 있던 긴 스펙은 더 길어져도 경고만 낸다", () => {
+  const repo = committed(LONG_SPEC(2))
+  repo.git("update-ref", "refs/remotes/origin/main", repo.git("rev-parse", "HEAD").trim())
+  repo.git("symbolic-ref", "refs/remotes/origin/HEAD", "refs/remotes/origin/main")
+  repo.file(SPEC, LONG_SPEC(3))
+  const result = check(repo)
+  assert.equal(result.code, 0, result.stdout)
+  assert.match(result.stderr, /경고: 스펙 본문이/)
+})
+
+test("이름만 바꾼 긴 스펙은 새 문서로 보지 않는다", () => {
+  const repo = committed(LONG_SPEC(2))
+  repo.git("update-ref", "refs/remotes/origin/main", repo.git("rev-parse", "HEAD").trim())
+  repo.git("symbolic-ref", "refs/remotes/origin/HEAD", "refs/remotes/origin/main")
+  repo.file(NEW_SPEC, LONG_SPEC(2))
+  repo.git("rm", "--quiet", SPEC)
+  repo.git("add", ".")
+  assert.equal(repo.run(FEATURE, [NEW_SPEC]).code, 0)
+  repo.git("commit", "--quiet", "-m", "move")
+  const moved = repo.run(FEATURE, [NEW_SPEC])
+  assert.equal(moved.code, 0, moved.stdout)
+  assert.match(moved.stderr, /경고: 스펙 본문이/)
+})
+
+test("기준 브랜치를 알 수 없으면 두 배를 넘는 새 스펙도 경고만 낸다", () => {
+  const repo = committed()
+  repo.file(NEW_SPEC, LONG_SPEC(2))
+  const result = repo.run(FEATURE, [NEW_SPEC])
+  assert.equal(result.code, 0, result.stdout)
+  assert.match(result.stderr, /경고: 스펙 본문이/)
 })

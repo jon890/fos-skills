@@ -73,7 +73,7 @@ GitHub 조회는 구간의 한도를 넘으면 캐시 없이 진행한다. 상�
 | `.orch/store-gate/hold.json` | 되돌린 시각. 있으면 자동으로 옮기지 않는다 | 다시 켜는 명령 |
 | `.orch/store-gate/last.json` | 마지막 결과와 없앤 파일 목록, 못 옮긴 이유와 알린 날짜 | 다음 결과가 덮어쓴다 |
 | `.orch/.keep` 의 줄 | `store`, `store-gate`, `state.moving`, `store.moving`. 이미 있는 줄은 그대로 둔다 | 지우지 않는다 |
-| 머신 폴더 `session-versions/<pid>.json` | 표시를 쓴 시각, 훅의 플러그인 버전, 그 환경에서 `orch` 가 고르는 번들의 버전 | 그 프로세스가 끝난 뒤 다음 쓰기 |
+| 머신 폴더 `session-versions/<pid>.json` | 도는 세션이 쓰는 플러그인 버전. 칸은 [`session-version.schema.ts`](../../../../skills/orch/scripts/lib/machine/session-version.schema.ts)가 정의한다 | 그 프로세스가 끝난 뒤 다음 쓰기 |
 
 `.keep` 은 옛 버전의 정리 명령 때문에 쓴다. 그 명령은 사흘 넘게 바뀌지 않은 모르는 폴더를 휴지통으로 옮기고, `.keep` 에 적힌 이름은 남긴다.
 그 명령이 폴더 안의 오래된 `csv`, `tsv` 를 따로 옮기는 규칙은 `.keep` 이 막지 못한다. `cleanup.data_ext` 가 기본값이면 orch 의 상태 파일은 걸리지 않으므로, `unknown/` 의 사용자 파일에 남는 위험은 받아들인다. 이 설정에 상태 파일의 확장자(`json`, `jsonl`, `log` 등)가 있으면 옮기기를 미루고 알린다. 옮긴 뒤 설정을 바꾸고 옛 버전의 정리 명령을 돌리는 경우와 `--data-ext` 로 직접 주는 경우는 막지 못하며, 휴지통에서 되살릴 수 있어 받아들인다.

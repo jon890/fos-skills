@@ -1,9 +1,10 @@
 // lib/pr/merge-readiness.ts 의 값 읽기만 본다. 조건의 뜻은 core/merge-readiness.spec.ts 가 본다
 import assert from "node:assert/strict"
-import { mkdirSync, writeFileSync } from "node:fs"
+import { existsSync, mkdirSync, realpathSync, writeFileSync } from "node:fs"
 import { join } from "node:path"
 import { test } from "node:test"
 import { fakeRun } from "../../../../../modules/testkit/fake-run.ts"
+import { MemoryGit } from "../../../../../modules/testkit/git-memory.ts"
 import { tempDir } from "../../../../../modules/testkit/temp.ts"
 import { checkReadiness, defaultThreadsCmd, quotaStillActive } from "./merge-readiness.ts"
 import type { PrTarget } from "./merge-readiness.ts"
@@ -11,6 +12,7 @@ import { withGitHub } from "../github/port.ts"
 import { emptyMemoryState, MemoryGitHub } from "../../../tests/fixtures/github-memory-model.ts"
 import type { PrFacts } from "../github/port.ts"
 import { withRun } from "../proc.ts"
+import type { Runner } from "../proc.ts"
 import { assign, pass, putRecord, recordFile, request } from "../../../tests/fixtures/verification-events.ts"
 import { diffNameStatusArgs, GITHUB_PR_FILES_MAX, parseDiffNameStatus } from "./pr-files.ts"
 
@@ -475,6 +477,68 @@ test("연결할 PR 을 조회하지 못하면 통과로 보지 않고 막는다"
   const memory = github({ headRefName: "feat/x", state: "CLOSED", isCrossRepository: false })
   const got = await verificationOf(repo, memory, gitOnly())
   assert.deepEqual([got.reasons[0].code, got.reasons[0].stage], ["verification-lookup", "merge"])
+})
+
+// 앞 통과를 이어 쓰는 설정(queue.verification_carry_over)이 판정까지 이어지는지 git 메모리 가짜로 본다. 규칙은 commit.spec.ts 와 core/merge-readiness.spec.ts 가 본다
+function overlapped(t: Parameters<typeof tempDir>[1], config: unknown) {
+  const root = realpathSync(setup(t))
+  const [origin, repo] = [join(root, "origin.git"), join(root, "a")]
+  const memory = new MemoryGit()
+  const git = (...args: string[]): string => {
+    const done = memory.run(args, { cwd: existsSync(repo) ? repo : root })
+    if (done.code !== 0) throw new Error(`git ${args.join(" ")}: ${done.stderr}`)
+    return done.stdout.trim()
+  }
+  const commit = (text: string) => {
+    writeFileSync(join(repo, "a.ts"), text)
+    git("add", "a.ts")
+    git("commit", "-q", "-m", "작업")
+  }
+  git("init", "-q", "--bare", "-b", "main", origin)
+  git("init", "-q", "-b", "main", repo)
+  git("remote", "add", "origin", origin)
+  commit("1\n2\n3\n")
+  git("checkout", "-q", "-b", "feat/x")
+  commit("a\n2\n3\n")
+  const head = git("rev-parse", "HEAD")
+  git("push", "-q", "origin", "feat/x")
+  git("checkout", "-q", "main")
+  commit("1\n2\nc\n")
+  git("push", "-q", "origin", "main")
+  mkdirSync(join(repo, ".orch"), { recursive: true })
+  if (config !== undefined) writeFileSync(join(repo, ".orch/config.json"), JSON.stringify({ queue: { verification_carry_over: config } }))
+  putRecord(join(repo, ".orch"), "feat/x", [request(7), assign(7), pass(7, head)])
+  const ask = (pr: PrFacts) => {
+    const hub = github({ headRefOid: head, statusCheckRollup: [{ name: "Tests", status: "COMPLETED", conclusion: "SUCCESS" }], ...pr })
+    const run: Runner = (argv, opts = {}) => {
+      assert.equal(argv[0], "git")
+      return memory.run(argv.slice(1), { cwd: opts.cwd, env: opts.env })
+    }
+    return withGitHub(hub, () => withRun(run, () => checkReadiness(target(repo, { head }), { scope: "full", only: ["verification"] }, { retries: 1 }))).then((got) => ({
+      codes: got.reasons.map((r) => r.code),
+      calls: portCalls(hub),
+    }))
+  }
+  return ask
+}
+const ON = { enabled: true, reverify_paths: ["src/auth/**"], reverify_labels: ["security"] }
+
+test("설정을 적지 않았거나 끈 저장소는 겹친 PR 을 지금처럼 다시 검증으로 막고 GitHub 를 부르지 않는다", async (t) => {
+  for (const config of [undefined, { enabled: false }]) assert.deepEqual(await overlapped(t, config)({}), { codes: ["verification-stale"], calls: [] })
+})
+
+test("설정을 켠 저장소는 겹친 PR 을 기준 브랜치만 합치면 되는 것으로 보고, 설정의 라벨과 경로가 있으면 다시 검증으로 막는다", async (t) => {
+  assert.deepEqual((await overlapped(t, ON)({ labels: [] })).codes, ["verification-update"])
+  assert.deepEqual((await overlapped(t, ON)({ labels: [{ name: "Security" }] })).codes, ["verification-stale"])
+  assert.deepEqual((await overlapped(t, { ...ON, reverify_paths: ["*.ts"] })({ labels: [] })).codes, ["verification-stale"])
+})
+
+test("라벨을 읽지 못하면 이어 쓰지 않고 막는다", async (t) => {
+  assert.deepEqual((await overlapped(t, ON)({ labels: null as never })).codes, ["verification-lookup"])
+})
+
+test("경로 없이 켠 설정은 이어 쓰지 않고 설정 오류로 멈춘다", async (t) => {
+  await assert.rejects(async () => overlapped(t, { enabled: true })({}), /reverify_paths/)
 })
 
 // queue.auto_review.skip_authors: 봇 PR 을 리뷰 workflow 가 건너뛰는 저장소. gh 가 준 작성자로 직접 머지와 상주 루프의 물음을 함께 본다

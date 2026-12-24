@@ -12,7 +12,8 @@ import { withRun } from "../../lib/proc.ts"
 import { ConfigError } from "../../lib/config.ts"
 import { watchAuthors } from "../../lib/github/gh.ts"
 import { authorReplies, readWatchState, watchedPrs, watchStep } from "./external-prs.ts"
-import type { Reply, WatchDeps, WatchState } from "./external-prs.ts"
+import type { WatchState } from "./external-prs.schema.ts"
+import type { Reply, WatchDeps } from "./external-prs.ts"
 import type { OtherPr } from "./shared.ts"
 
 const HEAD_A = "a".repeat(40)

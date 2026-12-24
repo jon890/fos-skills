@@ -3,7 +3,7 @@ name: verify
 description: |
   구현한 기능을 스펙·코드·문서와 실제 실행 결과로 독립 검증한다. "기능 검증", "인수 검증", "구현 확인", "verify" 요청이나 implementation 다음 단계에 쓴다. 구현 수정은 implementation 으로 돌려보낸다.
 metadata:
-  version: "0.3.12"
+  version: "0.4.0"
 ---
 
 # verify
@@ -22,7 +22,7 @@ verify 는 코드를 수정하지 않는다.
 | 2 | 검증 계획 대조 | index 의 verification_plan 이 스펙·설계·이번 PR 범위와 대조됐고 누락 사례는 보완됐다 | [`verification-plan.md`](../plan/templates/verification-plan.md) |
 | 3 | 독립 검토 | 구현자가 아닌 검토자의 코드·문서 검토 결과가 있다(코드 리뷰를 PR 자동 리뷰에 맡겼으면 그렇게 적었다) | [위임 계약](../implementation/references/team-spawn.md) |
 | 4 | 실행 검증 | 요구사항마다 정한 경계에서 테스트 방법을 실행했다. 탐색 QA 를 골랐다면 경로별 결과가 있다 | [탐색 QA](references/exploratory-qa.md) (선택) |
-| 5 | 증거 기록 | 요구사항별로 기대값, 실제값, 명령·환경·검증 커밋이 기록됐다 | [`verification-result.md`](templates/verification-result.md) |
+| 5 | 증거 기록 | 요구사항별로 기대값, 실제값, 명령·환경·검증 커밋이 기록됐다. 바뀐 사실마다 맞춘 공통 문서가 있다 | [`verification-result.md`](templates/verification-result.md) |
 | 6 | 반환 판정 | 완료를 막는 결함마다 돌려보낼 단계가 정해졌다 | [인계](../spec/references/feature-docs.md#인계) |
 | 7 | 회신 | 첫 줄이 `완료:` 나 `미완료:` 이고 양식의 증거를 이 스킬을 부른 쪽에 넘겼다 | |
 
@@ -66,11 +66,18 @@ PR 자동 리뷰에 맡겼으면 실행 검증과 문서 검토를 마친 뒤 `�
 
 - 테스트 개수나 리뷰어의 PASS 만으로 인수 조건을 대신하지 않는다.
 - 도메인 규칙이 바뀌었으면 문서, 코드와 지시문, 평가 사례가 같은 규칙을 따르는지 규칙 ID 별로 적는다([단계별 책임](../spec/references/document-ownership.md#단계별-책임)).
+- 공통 문서의 누락을 찾는다. `git diff --name-status "$BASE"...HEAD` 의 폴더, 저장 형식 정의, 기능 사이의 호출 변화를 [바뀐 사실과 맞출 문서](../spec/references/project-docs.md#바뀐-사실과-맞출-문서)와 대조하고, 아래 검사의 종료 코드를 적는다. 빠진 문서가 있거나 1 이면 미완료다.
+
+  ```bash
+  # cwd: 대상 저장소 루트. PLAN_SKILL_DIR 은 형제 plan 번들이다
+  node "$PLAN_SKILL_DIR/scripts/adr-docs.ts" check --changed-since "$BASE"
+  ```
+
 - 변경한 ADR 이 있으면 종류·현재 원본·구현의 의미와 대체 관계를 대조한다([결정 기록의 단계별 책임](../spec/references/document-ownership.md#결정-기록의-단계별-책임)). 타입이 없는 기존 ADR 은 오류가 아니다.
 
 ## 6. 반환 판정
 
-구현 결함은 implementation, 구조·경계 결함은 technical-design, 계획 결함은 plan, 사용자 의도·결정 누락은 spec 으로 돌려보낸다. 수정 뒤 영향받는 검증을 다시 실행하고 새 커밋으로 결과를 갱신한다.
+구현 결함과 공통 문서의 누락은 implementation, 구조·경계 결함은 technical-design, 계획 결함은 plan, 사용자 의도·결정 누락은 spec 으로 돌려보낸다. 수정 뒤 영향받는 검증을 다시 실행하고 새 커밋으로 결과를 갱신한다.
 보안·데이터 손실·잘못된 결과처럼 완료를 막는 코드 발견은 리뷰어의 PASS 여부와 별개로 미완료다. 사소한 범위 밖 개선은 후속으로 남긴다.
 
 ## 7. 회신

@@ -31,6 +31,15 @@ gh pr list --base "$BASE_BRANCH" --state open --limit 200 --json number,headRefN
 
 임시 사본은 오버레이가 정한 작업 공간 위치에 만들고 확인이 끝나면 지운다. 저장소 hook 이 정해진 위치 밖의 worktree 를 막을 수 있다. 합치다 충돌하면 어느 파일인지 사용자에게 올린다. 합친 결과는 plan 브랜치에 커밋하지 않는다.
 
+## 문서 검사
+
+[바뀐 사실과 맞출 문서](../../spec/references/project-docs.md#바뀐-사실과-맞출-문서)를 누적 diff 와 대조해 빠진 문서를 고치고, 아래 검사의 종료 코드를 0 으로 만든다. `$BASE` 는 `origin/$BASE_BRANCH` 다.
+
+```bash
+# cwd: plan 작업 공간(worktree) root
+node "$PLAN_SKILL_DIR/scripts/adr-docs.ts" check --changed-since "$BASE"
+```
+
 ## 원격 검증 목록
 
 계획서를 지우기 전에 plan 디렉터리의 `remote-verification.md`, 4단계에서 phase 「검증」 절에서 뺀 명령, 구현한 쪽이 「미검증」 에 적은 원격 명령을 모은다. 없으면 건너뛴다.
@@ -125,6 +134,6 @@ code-reviewer 발견 중 고치지 않은 것:
 다른 plan 이나 코드에서도 다시 일어날 수 있고, 원인과 회피 방법이 특정 사건을 떠나 일반화되는 실패만 저장소 규칙 후보로 적는다. 계획서 번호는 적지 않는다.
 
 **저장소 규칙 파일, 검사, 코드 구조를 이 단계에서 고치지 않는다.** 위 보고 형식의 「저장소 규칙 후보」 에 적고 PR 본문에 옮긴다. 옮기는 일은 `docs-consolidate` 가 [plan 의 `references/rule-placement.md`](../../plan/references/rule-placement.md) 에 따라 한다.
-후보가 도메인 결정이면 제안하는 넣을 곳을 레포 ADR 로 적는다.
+후보가 제품이나 도메인 정책이면 제안하는 넣을 곳을 spec 의 결정 표나 도메인 문서로 적는다.
 
 이 스킬의 절차 결함은 후보로 적지 않고 개선 후보로 사용자에게 알린다. 동기화되는 사본일 수 있어 스킬 파일을 직접 고치지 않는다.

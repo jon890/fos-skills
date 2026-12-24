@@ -21,9 +21,9 @@
 //   - containers 규칙: label 과 name 을 모두 채운 컨테이너다(준 것만 본다). name 정규식에 이름 붙은 묶음 `pid` 가 있으면
 //     그 PID 의 프로세스가 없을 때만 지운다. 없으면 멈춘 컨테이너만 지운다. 정규식은 이름 전체에 맞춘다
 //   - images 규칙: repository 정규식(전체 일치)에 맞는 태그 가운데, 저장소 이름마다 최근 keep 개와
-//     어느 컨테이너(멈춘 것 포함)든 쓰는 이미지를 남기고 나머지 태그를 지운다. `<none>` 태그는 보지 않는다
+//     어느 컨테이너(멈춘 것 포함)든 쓰는 이미지, 만든 시각을 읽지 못한 이미지를 남기고 나머지 태그를 지운다. `<none>` 태그는 보지 않는다
 //
-// 지우지 않는 것: 라벨 없는 이름 있는 볼륨(컨테이너는 `docker rm -f -v` 로 지워 익명 볼륨만 함께 지운다), build cache,
+// 지우지 않는 것: 라벨 없는 이름 있는 볼륨(컨테이너는 `docker rm -f -v`(멈춘 컨테이너 규칙은 `-f` 없이)로 지워 익명 볼륨만 함께 지운다), build cache,
 // 귀속 없는 dangling 이미지와 볼륨. 전역 정리는 machine-cleanup 스킬이 맡는다.
 //
 // Docker 를 실행하지 못하거나 데몬이 응답하지 않으면 `Docker 정리 건너뜀: <이유>` 한 줄만 내고 돌아온다. 예외를 던지지 않는다.
@@ -58,7 +58,7 @@ import type { RunResult } from "../proc.ts"
 import { existsSync } from "node:fs"
 import { realPath } from "../fs.ts"
 import { allIndexes, updateIndex } from "./docker-index.ts"
-import type { DockerIndex } from "./docker-index.ts"
+import type { DockerIndex } from "./docker-index.schema.ts"
 import { allLaunches } from "../launch/launched.ts"
 import { isLive } from "../worker/worker-state.ts"
 
@@ -105,14 +105,16 @@ function under(child: string, parent: string): boolean {
 }
 export { alive as pidAlive } from "../process.ts"
 
-export type Verdict = { container: Container; remove: boolean; reason: string }
+// stopped 는 멈춰 있어서 지우는 것이다. 판정한 뒤 켜졌으면 데몬이 거절하도록 강제로 지우지 않는다
+export type Verdict = { container: Container; remove: boolean; reason: string; stopped?: boolean }
 
 // 워크트리 귀속 판정. 귀속된 컨테이너만 돌려준다. 늘 지운다
 export function worktreeContainers(containers: Container[], worktrees: string[]): Verdict[] {
   const out: Verdict[] = []
   for (const container of containers) {
     const dir = container.labels[WORKING_DIR]
-    const owner = dir ? worktrees.find((tree) => under(dir, tree)) : undefined
+    // 표식에는 compose 를 띄운 경로가 적혀 링크로 이은 경로일 수 있다
+    const owner = dir ? worktrees.find((tree) => under(dir, tree) || under(realPath(dir), realPath(tree))) : undefined
     if (owner) out.push({ container, remove: true, reason: `compose working_dir 이 지운 워크트리 ${owner} 아래다` })
   }
   return out
@@ -158,7 +160,7 @@ export function ruleContainers(containers: Container[], rules: ContainerRule[], 
       } else if (container.running) {
         out.push({ container, remove: false, reason: `${by}: 실행 중이고 이름에 띄운 PID 가 없다` })
       } else {
-        out.push({ container, remove: true, reason: `${by}: 멈춘 컨테이너` })
+        out.push({ container, remove: true, reason: `${by}: 멈춘 컨테이너`, stopped: true })
       }
       break
     }
@@ -239,9 +241,11 @@ export function ruleImages(images: Image[], containers: Container[], rules: Imag
   }
   const out: ImageVerdict[] = []
   for (const { rule, images: tags } of groups.values()) {
-    // 최근 것이 앞이다. created 는 ISO 8601 이라 문자열 비교로 정렬한다
-    tags.sort((a, b) => (a.created < b.created ? 1 : a.created > b.created ? -1 : 0))
-    tags.forEach((image, i) => {
+    // 최근 것이 앞이다. 이미지마다 시간대 표기가 달라 시각으로 비교한다. 만든 시각을 모르면(0001 년이나 1970 년의 0 값도 그렇다) 최근 것인지 몰라 남긴다
+    const at = (image: Image) => Date.parse(image.created)
+    const known = tags.filter((image) => at(image) > 0).sort((a, b) => at(b) - at(a))
+    for (const image of tags) if (!known.includes(image)) out.push({ image, remove: false, reason: "만든 시각을 읽지 못했다" })
+    known.forEach((image, i) => {
       const user = users.get(image.id)
       if (i < rule.keep) out.push({ image, remove: false, reason: `저장소 ${image.repository} 의 최근 ${rule.keep} 개 안이다` })
       else if (user) out.push({ image, remove: false, reason: `컨테이너 ${user} 가 쓴다` })
@@ -621,14 +625,14 @@ export function dockerCleanup(opts: CleanupOptions): void {
     const sizes = containerSizes(runner, [...reclaimIds])
     const tally: Tally = { containers: [], images: [], volumes: [] }
     const removedIds = new Set<string>()
-    for (const { container, remove, reason } of verdicts) {
+    for (const { container, remove, reason, stopped } of verdicts) {
       const label = `${container.name} (${short(container.id)})`
       if (!remove) {
         opts.log(`Docker 컨테이너 남김 ${label}: ${reason}`)
         continue
       }
       if (opts.apply) {
-        const removed = call(runner, ["rm", "-f", "-v", container.id])
+        const removed = call(runner, ["rm", ...(stopped ? [] : ["-f"]), "-v", container.id])
         if (removed.code !== 0) {
           opts.log(`Docker 컨테이너 남김 ${label}: 삭제 실패 (${firstLine(removed)})`)
           continue

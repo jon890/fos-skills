@@ -48,10 +48,10 @@ import type { Json, MovementSettings, WorkerVerdict, StageVerdict } from "../../
 import { parseMovement, type IdleItemRecord, type IdleRecord, type ScreenMark } from "../../core/movement.schema.ts"
 import { absorbedIds } from "../../core/board-details.ts"
 import { boardWorkerRows } from "../../core/board-workers.ts"
-import { objectOr } from "../../core/json.ts"
 import { firstPendingStep, mayHaveStepMark } from "./auto-advance.ts"
 import { autoAdvanceOf } from "../../core/auto-advance.ts"
 import { stepLaunches } from "./step-launches.ts"
+import { parseWorkerHold, type WorkerHold } from "./worker-hold.schema.ts"
 import type { StageOptions } from "../../core/movement.ts"
 import { createHash } from "node:crypto"
 import { existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, readlinkSync, rmSync, statSync } from "node:fs"
@@ -199,7 +199,7 @@ export function idleNotices(previous: Record<string, IdleRecord>, verdicts: Work
   return { ...idle, records }
 }
 
-// 같은 머신의 다른 저장소에서 메시지를 보내도 루프와 같은 dispatch 기록을 쓴다.
+// 같은 머신의 다른 저장소에서 메시지를 보내도 루프와 같은 dispatch 기록을 쓴다. 형식은 worker-hold.schema.ts 가 정의한다
 function holdFile(dispatch: string): string {
   const key = createHash("sha256").update(dispatch).digest("hex")
   return join(machineDir(), "worker-holds", `${key}.json`)
@@ -207,8 +207,7 @@ function holdFile(dispatch: string): string {
 
 export function workerHold(dispatch: string): string | null {
   try {
-    const { condition } = objectOr(JSON.parse(readFileSync(holdFile(dispatch), "utf8")))
-    return typeof condition === "string" && condition ? condition : null
+    return parseWorkerHold(JSON.parse(readFileSync(holdFile(dispatch), "utf8")))?.condition ?? null
   } catch {
     return null
   }
@@ -221,7 +220,8 @@ export function recordWorkerHold(dispatch: string, condition: string | undefined
     return
   }
   mkdirSync(dirname(file), { recursive: true })
-  writeFileAtomic(file, `${JSON.stringify({ condition })}\n`, { mode: 0o600 })
+  const hold: WorkerHold = { condition }
+  writeFileAtomic(file, `${JSON.stringify(hold)}\n`, { mode: 0o600 })
 }
 
 // Run 마다 열린 dispatch 를 판정한다. rowsOf 는 Run 의 worker 목록을 낸다(루프는 틱 안에서 한 번 읽은 값을 준다).

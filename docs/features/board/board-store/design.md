@@ -1,6 +1,6 @@
 # work-board: 보드 저장소 기술 설계
 
-스펙은 [spec.md](spec.md), 용어는 루트 [`GLOSSARY.md`](../../../../GLOSSARY.md), 장기 결정은 [ADR-044](../../../adr/044-board-store-transaction.md) 다.
+스펙은 [spec.md](spec.md), 용어는 [`docs/glossary.md`](../../../glossary.md), 장기 결정은 [ADR-044](../../../adr/044-board-store-transaction.md) 다.
 잠금 규약 자체(5초 대기, 30초 넘은 잠금 넘겨받기, 권리 파일)는 [ADR-029](../../../adr/029-board-write-lock.md) 와 [보드 명령 설계의 "잠금"](../orch-board-cli/design.md#잠금-pr1) 이 그대로 소유한다.
 
 ## 요구사항 연결

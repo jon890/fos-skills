@@ -10,6 +10,7 @@ import { mkdtempSync, rmSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { dueRepos, loadTurns, otherRepos, saveTurns, skipReason, withReposLock } from "../../lib/cleanup/orphan-repos.ts"
+import type { RepoTurn } from "../../lib/cleanup/orphan-repos.schema.ts"
 import { scriptPath } from "../../lib/commands.ts"
 import { git } from "../../lib/git.ts"
 import { remoteHost } from "../../lib/github/gh-call.ts"
@@ -57,7 +58,7 @@ async function sweepDue(ctx: StepContext, ending: typeof stopping): Promise<void
         log(`orch-loop: ${repo} 건너뜀: ${host} 에 연결하지 못했다`)
         continue
       }
-      const turn: (typeof turns)[string] = { checked_at: iso() }
+      const turn: RepoTurn = { checked_at: iso() }
       turns[repo] = turn
       saveTurns(turns)
       const skipped = await sweepOne(ctx, repo, { ORCH_SWEEP_CACHE: cacheDir, ...hosts.env(host) })

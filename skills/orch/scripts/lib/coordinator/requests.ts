@@ -1,8 +1,8 @@
 // 메인 사이 요청의 기록, 번호, 보드 항목, 메시지 한 벌이다. 판정은 core/main-coordinator.ts 가, 계약은
-// docs/features/orch/orch-main-coordinator/design.md 의 「요청 기록」, 「보드 항목」, 「메시지」 가 소유한다(ADR-035).
+// docs/features/orch/orch-main-coordinator/design.md 의 「요청 기록」, 「보드 항목」, 「메시지」 가 소유한다.
 //
 // 위치: 받는 저장소의 <orch 루트>/state/requests/. seq.json.lock 안에서 전송 식별자를 찾고 번호를 잡아 원본을 만든다.
-//     R<n>.json 이 요청 하나다. 옆 파일에 쓰고 rename 한다. 요청 기록은 받는 저장소에만 있고 보낸 저장소는 보드 항목만 갖는다.
+//     R<n>.json 이 요청 하나다. 형식은 같은 폴더의 request*.schema.ts 가 정의한다. 옆 파일에 쓰고 rename 한다. 요청 기록은 받는 저장소에만 있고 보낸 저장소는 보드 항목만 갖는다.
 //     정기 정리는 끝난 요청을 closed.json(번호에서 기록으로)에 남긴 뒤 R<n>.json 을 휴지통으로 옮긴다. 번호나 전송 식별자로 찾는 조회와 답은
 //     파일이 없으면 이 보관본을 읽는다. 그래서 늦은 답은 REQUEST-CLOSED 를 받고, 다시 온 전송은 새 요청이 되지 않는다. 목록(listRequests)에는 나오지 않는다.
 // 보드: 양쪽 항목 id 는 req-<받는 저장소 이름>-<n> 이다. 보드를 함께 쓰면 받는 쪽 하나만 쓴다. 옛 id 는 기록에서 읽는다.
@@ -18,13 +18,16 @@ import { requestDisplayName } from "../../../../../extensions/work-board/hooks/r
 import { itemObject, readBoard, stepsOf, type PurePlan } from "../../../../../modules/work-board/store.ts"
 import { absorbedIds, detailLines, detailText, prNumbers, type BoardDetail } from "../../core/board.ts"
 import { boardWorkerRows } from "../../core/board-workers.ts"
-import { boardIds, canFinishScope, isClosed, nextRequestState, replyKind, replyTarget, REQUEST_STATES } from "../../core/main-coordinator.ts"
+import { boardIds, canFinishScope, isClosed, nextRequestState, replyKind, replyTarget } from "../../core/main-coordinator.ts"
 import type { RequestAction, RequestState } from "../../core/main-coordinator.ts"
 import { orchWord } from "../commands.ts"
 import { boardItemObject, defaultMilestones, untouchedDefaultSteps } from "../board/board.ts"
 import { boardPath, writeBoard } from "../board/board-file.ts"
 import { leftWork, waitsForItem } from "../board/board-ops.ts"
 import type { BoardOp, Fields } from "../../../../../modules/work-board/ops.ts"
+import { isIntactRequest, isRequest, type PrEvidence, type RequestHistory, type RequestRecord, type RequestResult, type ScopeNotice, type ScopeProposal } from "./request.schema.ts"
+import { parseClosedRequests, type ClosedRequests } from "./request-closed.schema.ts"
+import { parseRequestSeq, type RequestSeq } from "./request-seq.schema.ts"
 import { realPath } from "../fs.ts"
 import { loadFollowups } from "../advance/followups.ts"
 import { findReachableMain, runReachable } from "./main-coordinator.ts"
@@ -37,52 +40,14 @@ import { closingSection, type HarvestLine, isKnowledgeDelivery, SECTION_TITLE, w
 import { isPublicDelivery } from "../../core/knowledge-public.ts"
 import { chosenLines, requestWorkerLines } from "../records/knowledge-harvest.ts"
 
-export type RequestHistory = { at: string; state: RequestState; reason: string | null; run: string | null }
-const DEPLOYMENTS = ["success", "not_required", "unknown"] as const
-type Deployment = (typeof DEPLOYMENTS)[number]
-export type RequestResult = { merged_prs: string[]; deployment: Deployment; summary: string | null }
-export type PrEvidence = { url: string; merge_commit: string; deployment: Deployment; deploy_commit: string | null; deploy_verdict?: "failure" | "timeout" }
-type ScopeProposal = { proposal_id: string; scope_version: number; body: string; decision: "pending" | "accepted" | "rejected"; reason: string | null }
-type ScopeNotice = "to" | "from"
+export { validResult } from "./request.schema.ts"
+export type { PrEvidence, RequestRecord, RequestResult } from "./request.schema.ts"
+
 // 닫을 때의 지식 점검(docs/features/knowledge/knowledge-harvest/design.md 의 「요청 닫기」). 사람이 닫으면 person, 머지 뒤 마무리와 루프는 auto 다
 export type KnowledgeInput = { mode: "person"; ids: string[]; none: string | null } | { mode: "auto" }
 // knowledge 는 모든 동작에서 필수 칸이다. 받음, 보류, 거절은 읽지 않지만 부르는 쪽이 닫기에서 빠뜨리지 않게 기본값을 두지 않는다
 // direct 는 PR 마무리(finish-pr)를 거치지 않은 PR 의 머지 근거다. 완료할 때만 기록하고, 거절되면 남기지 않는다
 type Completion = { scopeVersion?: number; result?: RequestResult; deploymentRequired?: boolean; direct?: PrEvidence[]; knowledge: KnowledgeInput }
-
-export type RequestRecord = {
-  id: string
-  number: number
-  repo: string
-  title: string
-  body: string
-  state: RequestState
-  reason: string | null
-  from: { repo: string; run: string | null; terminal: string | null }
-  to_run: string
-  created_at: string
-  updated_at: string
-  ack_notice_at: string | null
-  board: { to: string; from: string | null; pending?: Array<"to" | "from"> }
-  history: RequestHistory[]
-  delivery_id?: string
-  delivery_state?: "pending" | "delivered"
-  response_version?: number
-  result?: RequestResult
-  pr_evidence?: PrEvidence[]
-  scope_version?: number
-  scope_body?: string
-  scope_proposals?: ScopeProposal[]
-  applied_scope_version?: number
-  pending_scope_notices?: ScopeNotice[]
-  pending_replies?: RequestHistory[]
-  // 마무리의 자동 완료를 보내지 못했을 때 남긴다. 루프의 steps/requests.ts 가 다음 틱에 다시 보낸다
-  pending_done?: { reason: string; at: string } | null
-  // 이 요청으로 올린 기능 항목의 GitHub 이슈 주소(lib/board/issues.ts). 요청 조회와 응답이 보인다
-  issue?: string
-  // 닫을 때 고정한 지식 후보 절. 닫은 뒤 후보를 바꿔도 다시 만들지 않는다(스펙 DECISION16)
-  knowledge?: { lines: string[]; at: string }
-}
 
 export const SOURCE = "orch-request"
 
@@ -118,87 +83,23 @@ function allocateLocked(repo: string, last?: number): number {
   let next = 1
   const text = savedText(file)
   if (text !== null) {
-    const parsed = JSON.parse(text) as { next?: unknown }
-    if (typeof parsed.next === "number" && Number.isSafeInteger(parsed.next) && parsed.next > 0) next = parsed.next
+    const seq = parseRequestSeq(JSON.parse(text))
+    if (seq) next = seq.next
     else if (last !== undefined) throw new Error(`요청 번호 기록이 손상됐다: ${file}`)
   }
   if (last !== undefined && (next <= last || next >= Number.MAX_SAFE_INTEGER)) throw new Error(`요청 번호 기록을 확인한다: ${file}`)
-  write(file, { next: next + 1 })
+  write(file, { next: next + 1 } satisfies RequestSeq)
   return next
-}
-
-function valid(value: unknown): value is RequestRecord {
-  const r = value as RequestRecord
-  return (
-    !!r &&
-    typeof r.id === "string" &&
-    typeof r.number === "number" &&
-    typeof r.title === "string" &&
-    REQUEST_STATES.includes(r.state) &&
-    !!r.from &&
-    typeof r.from.repo === "string" &&
-    (r.from.run === null || typeof r.from.run === "string")
-  )
-}
-
-function validHistory(value: unknown): value is RequestHistory {
-  const h = value as RequestHistory | null
-  return !!h && typeof h.at === "string" && REQUEST_STATES.includes(h.state) && (h.reason === null || typeof h.reason === "string") && (h.run === null || typeof h.run === "string")
-}
-
-function isVersion(value: unknown): value is number {
-  return typeof value === "number" && Number.isSafeInteger(value) && value >= 1
-}
-
-const PR_URL = /^https?:\/\/[^/\s]+\/[^\s?#]+\/pull\/\d+$/
-const DEPLOYMENT_VALUES = "success, not_required, unknown"
-const PR_URL_FORM = "PR URL 형식(https://호스트/소유자/저장소/pull/번호)"
-
-// 맞으면 null 이다. 틀리면 사용 오류에 붙일 문장이고, 틀린 칸 이름과 deployment 허용 값, PR URL 형식을 적는다
-export function validResult(value: unknown): string | null {
-  const record = value && typeof value === "object" && !Array.isArray(value) ? (value as Record<string, unknown>) : null
-  if (!record) return `result 가 객체가 아니다. deployment 는 ${DEPLOYMENT_VALUES} 중 하나이고 merged_prs 는 ${PR_URL_FORM} 이다`
-  const problems: string[] = []
-  const prs = record.merged_prs
-  const prsOk = Array.isArray(prs) && prs.every((url) => typeof url === "string" && PR_URL.test(url)) && new Set(prs).size === prs.length
-  if (!prsOk) problems.push("merged_prs")
-  if (typeof record.deployment !== "string" || !(DEPLOYMENTS as readonly string[]).includes(record.deployment)) problems.push("deployment")
-  if (!(record.summary === null || (typeof record.summary === "string" && !!record.summary.trim()))) problems.push("summary")
-  if (problems.length === 0) return null
-  return `${problems.join(", ")} 칸이 틀렸다. deployment 는 ${DEPLOYMENT_VALUES} 중 하나이고 merged_prs 는 ${PR_URL_FORM} 이다`
-}
-
-function validScope(value: ScopeProposal): boolean {
-  return (
-    !!value &&
-    typeof value.proposal_id === "string" &&
-    !!value.proposal_id.trim() &&
-    isVersion(value.scope_version) &&
-    typeof value.body === "string" &&
-    !!value.body.trim() &&
-    (value.decision === "pending" ? value.reason === null : (value.decision === "accepted" || value.decision === "rejected") && typeof value.reason === "string" && !!value.reason.trim())
-  )
-}
-
-function validEvidence(value: PrEvidence): boolean {
-  return (
-    !!value &&
-    typeof value.url === "string" &&
-    typeof value.merge_commit === "string" &&
-    DEPLOYMENTS.includes(value.deployment) &&
-    (value.deployment === "success" ? typeof value.deploy_commit === "string" && !!value.deploy_commit : value.deploy_commit === null) &&
-    (value.deploy_verdict === undefined || (value.deployment === "unknown" && ["failure", "timeout"].includes(value.deploy_verdict)))
-  )
 }
 
 const archiveFile = (repo: string): StateFile => stateFile(repo, "requests", "closed.json")
 
-function readArchive(repo: string): Record<string, unknown> {
+function readArchive(repo: string): ClosedRequests {
   const raw = savedText(archiveFile(repo))
   if (raw === null) return {}
-  const parsed: unknown = JSON.parse(raw)
-  if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) throw new Error(`끝난 요청 보관본이 손상됐다: ${archiveFile(repo)}`)
-  return parsed as Record<string, unknown>
+  const closed = parseClosedRequests(JSON.parse(raw))
+  if (!closed) throw new Error(`끝난 요청 보관본이 손상됐다: ${archiveFile(repo)}`)
+  return closed
 }
 
 // 요청 기록이나 정리가 남긴 보관본. 둘 다 없으면 undefined 다
@@ -210,7 +111,7 @@ function readRaw(repo: string, number: number): unknown {
 export function readRequest(repo: string, number: number): RequestRecord | null {
   try {
     const parsed = readRaw(repo, number)
-    return valid(parsed) ? parsed : null
+    return isRequest(parsed) ? parsed : null
   } catch {
     return null
   }
@@ -232,7 +133,7 @@ export function readRequestReport(repo: string, number: number): { record: Reque
   } catch (error) {
     return { record: null, error: `${file}: ${(error as Error).message}` }
   }
-  if (!valid(parsed)) return { record: null, error: `요청 기록이 손상됐다: ${file}` }
+  if (!isRequest(parsed)) return { record: null, error: `요청 기록이 손상됐다: ${file}` }
   return { record: parsed, error: null }
 }
 
@@ -243,34 +144,7 @@ export function readRequestStrict(repo: string, number: number): RequestRecord |
 
 function checked(repo: string, number: number, r: unknown): RequestRecord {
   const file = recordFile(repo, number)
-  if (
-    !valid(r) ||
-    r.id !== requestId(number) ||
-    r.number !== number ||
-    typeof r.repo !== "string" ||
-    typeof r.body !== "string" ||
-    !(r.reason === null || typeof r.reason === "string") ||
-    typeof r.to_run !== "string" ||
-    !Array.isArray(r.history) ||
-    !r.history.length ||
-    !r.history.every(validHistory) ||
-    (r.pending_replies !== undefined && (!Array.isArray(r.pending_replies) || !r.pending_replies.every(validHistory))) ||
-    typeof r.board?.to !== "string" ||
-    !(r.board.from === null || typeof r.board.from === "string") ||
-    (r.board.pending !== undefined && (!Array.isArray(r.board.pending) || r.board.pending.some((s) => s !== "to" && s !== "from"))) ||
-    (r.response_version !== undefined && (!Number.isSafeInteger(r.response_version) || r.response_version < 1)) ||
-    (r.knowledge !== undefined && (!r.knowledge || !Array.isArray(r.knowledge.lines) || !r.knowledge.lines.every((line) => typeof line === "string") || typeof r.knowledge.at !== "string")) ||
-    (r.issue !== undefined && (typeof r.issue !== "string" || !/^https:\/\/github\.com\/[\w.-]+\/[\w.-]+\/issues\/[1-9]\d*$/.test(r.issue))) ||
-    (r.result !== undefined && validResult(r.result) !== null) ||
-    (r.pr_evidence !== undefined && (!Array.isArray(r.pr_evidence) || !r.pr_evidence.every(validEvidence))) ||
-    (r.scope_version !== undefined && !isVersion(r.scope_version)) ||
-    (r.scope_body !== undefined && (typeof r.scope_body !== "string" || !r.scope_body.trim())) ||
-    (r.applied_scope_version !== undefined && (!isVersion(r.applied_scope_version) || r.applied_scope_version > (r.scope_version ?? 1))) ||
-    (r.scope_proposals !== undefined && (!Array.isArray(r.scope_proposals) || !r.scope_proposals.every(validScope))) ||
-    (r.pending_scope_notices !== undefined && (!Array.isArray(r.pending_scope_notices) || r.pending_scope_notices.some((side) => side !== "to" && side !== "from"))) ||
-    (r.delivery_id !== undefined &&
-      (typeof r.delivery_id !== "string" || !r.delivery_id.trim() || (r.delivery_state !== "pending" && r.delivery_state !== "delivered") || r.response_version === undefined))
-  ) {
+  if (!isRequest(r) || r.id !== requestId(number) || r.number !== number || !isIntactRequest(r)) {
     throw new Error(`요청 기록이 손상됐다: ${file}`)
   }
   return r

@@ -11,7 +11,8 @@ import { isObject, objectOr } from "../../core/json.ts"
 import { LIVE_DISPATCH } from "../../core/workers.ts"
 import { LIVE_WORKER } from "./worker-state.ts"
 import { readWorkers, workerPage } from "./worker-pages.ts"
-import type { PageRequest, WorkerMemory, WorkerPage } from "./worker-pages.ts"
+import { parseWorkerMemory, type WorkerMemory } from "./worker-lists.schema.ts"
+import type { PageRequest, WorkerPage } from "./worker-pages.ts"
 import { writeBoard } from "../board/board-file.ts"
 import { git } from "../git.ts"
 import { machineDir } from "../machine/machine.ts"
@@ -95,7 +96,7 @@ export function branchWorktree(repo: string, branch: string): { ok: true; found:
   return { ok: true, found: null }
 }
 
-// 끝까지 읽은 행의 기억(worker-pages.ts). 루프의 틱은 프로세스마다 새로 떠서 머신 폴더의 파일에 둔다. 없거나 깨졌으면 끝까지 읽는다
+// 끝까지 읽은 행의 기억(worker-pages.ts). 루프의 틱은 프로세스마다 새로 떠서 머신 폴더의 파일에 둔다. 없거나 깨졌으면 끝까지 읽는다. 형식은 worker-lists.schema.ts 가 정의한다
 const memoryDir = (): string => join(machineDir(), "worker-lists")
 function memoryFile(run: string): string {
   const key = createHash("sha256").update(`${orcaBin()}\0${run}`).digest("hex")
@@ -104,8 +105,7 @@ function memoryFile(run: string): string {
 
 function loadMemory(run: string): WorkerMemory | null {
   try {
-    const { rows, readAt } = objectOr(JSON.parse(readFileSync(memoryFile(run), "utf8")))
-    return Array.isArray(rows) && rows.every((row) => isObject(row) && !!row.dispatchId) && typeof readAt === "number" ? { rows, readAt } : null
+    return parseWorkerMemory(JSON.parse(readFileSync(memoryFile(run), "utf8")))
   } catch {
     return null
   }

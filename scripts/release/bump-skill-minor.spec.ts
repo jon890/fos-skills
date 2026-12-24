@@ -1,4 +1,4 @@
-// 스킬 major 올림 명령(scripts/bump-skill-minor)의 테스트. 임시 폴더의 가짜 스킬로 변경 전후를 본다.
+// 스킬 minor 올림 명령(scripts/bump-skill-minor)의 테스트. 임시 폴더의 가짜 스킬로 변경 전후를 본다.
 // 프로세스를 띄우지 않는다. main 에 임시 root 를 주어 부르고 stdout 과 종료 코드를 본다.
 
 import assert from "node:assert/strict"
@@ -52,13 +52,13 @@ describe("bump-skill-minor 명령", () => {
     assert.equal(read(root, "skills/demo/CHANGELOG.md"), CHANGELOG)
   })
 
-  test("--apply 는 버전을 올리고 기존 절을 보존하고 새 minor 절을 추가한다", (t) => {
+  test("--apply 는 버전을 올리고 새 minor 절을 더한 뒤 기록을 규칙에 맞게 줄인다", (t) => {
     const root = fixture(t)
     const done = bump(root, ["--note", "옛 옵션을 지웠다", "--apply"])
     assert.equal(done.code, 0, done.stderr)
     assert.equal(read(root, "skills/demo/SKILL.md"), SKILL_MD.replace("0.3.1", "0.4.0"))
     const after = read(root, "skills/demo/CHANGELOG.md")
-    assert.equal(after, CHANGELOG.replace("## 0.3.1", "## 0.4.0 (2026-11-09)\n\n- 호환성: 옛 옵션을 지웠다\n\n## 0.3.1"))
+    assert.equal(after, "# CHANGELOG: demo\n\n## 0.4.0 (2026-11-09)\n\n- 호환성: 옛 옵션을 지웠다\n\n## 2.0.0 (2026-10-20)\n\n- 단계를 줄였다\n")
     assert.deepEqual(checkChangelog("demo", after, "0.4.0"), [])
   })
 
@@ -73,16 +73,18 @@ describe("bump-skill-minor 명령", () => {
     assert.equal(command(root, ["demo", "--date", "내일", "--note", "x"]).code, 2)
   })
 
-  test("남은 changes 조각은 경고만 한다", (t) => {
+  test("남은 minor 조각은 경고만 하고 patch 조각은 알리지 않는다", (t) => {
     const root = fixture(t)
-    write(root, "skills/demo/changes/later.patch.md", "- 나중 변경\n")
+    write(root, "skills/demo/changes/later.minor.md", "- 나중 변경\n")
+    write(root, "skills/demo/changes/fix.patch.md", "- 고침\n")
     const done = bump(root, ["--note", "지웠다"])
     assert.equal(done.code, 0, done.stderr)
-    assert.match(done.stdout, /경고: changes\/later\.patch\.md 조각이 남아 있다/)
+    assert.match(done.stdout, /경고: changes\/later\.minor\.md 조각이 남아 있다/)
+    assert.ok(!done.stdout.includes("fix.patch.md"))
   })
 
-  test("planBump 는 현재 버전 절과 metadata.version 이 다르면 멈춘다", (t) => {
-    const root = fixture(t, CHANGELOG.replace("0.3.1", "0.3.0"))
-    assert.throws(() => planBump(root, "demo", { notes: ["x"] }), /첫 버전이 metadata.version 과 다르다/)
+  test("planBump 는 기록의 첫 버전과 metadata.version 이 맞지 않으면 멈춘다", (t) => {
+    const root = fixture(t, CHANGELOG.replace("0.3.1", "0.2.0"))
+    assert.throws(() => planBump(root, "demo", { notes: ["x"] }), /첫 버전이 metadata.version 과 맞지 않는다/)
   })
 })

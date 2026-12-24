@@ -9,7 +9,7 @@ import { inProcess } from "../../../tests/helpers/in-process.ts"
 import { main as routingReport } from "../../routing/routing-report.ts"
 import { canonicalModel, reportRows, UNKNOWN_SOURCE } from "./routing-report.ts"
 import { modelPrices } from "./model-prices.ts"
-import type { RoutingRecord } from "./routing-log.ts"
+import type { RoutingRecord } from "./routing-log.schema.ts"
 
 let dir: string
 beforeEach(() => {

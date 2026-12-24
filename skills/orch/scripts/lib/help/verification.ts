@@ -23,7 +23,8 @@ export const REQUEST: HelpDoc = {
 
 export const STATUS: HelpDoc = {
   command: "orch verification status",
-  purpose: "독립 검증의 상태, 이유, 담당자, 검증한 커밋, 근거와 다음 할 일을 본다. 대상을 주지 않으면 기록이 있는 PR 을 모두 본다.",
+  purpose:
+    "독립 검증의 상태, 이유, 담당자, 검증한 커밋, 근거와 다음 할 일을 본다. 대상을 주지 않으면 기록이 있는 PR 을 모두 본다. 앞 통과를 이어 쓰는 설정(queue.verification_carry_over)을 켠 저장소에서 통과한 PR 하나를 보면 지금도 유효한지, 이어 쓰는지, 다시 검증해야 하는지를 이유와 함께 낸다.",
   args: "[<PR> | --branch <브랜치>] [--json]",
   options: [BRANCH, ["--json", "JSON 한 줄. 대상마다 {branch, pr, status, round, assignee, commit, events}"], REPO],
   exit: "0 읽었다, 1 읽지 못한 기록이 있음, 2 사용법 오류",
@@ -32,7 +33,7 @@ export const STATUS: HelpDoc = {
 export const RESULT: HelpDoc = {
   command: "orch verification result",
   purpose:
-    "독립 검증의 결과를 기록한다. 통과는 지금 담당자만, 진행 중인 검증에만 기록한다. 하위 에이전트로 한 검증은 맡긴 코디네이터가 기록한다. 통과한 뒤 코드가 바뀌거나 기준 브랜치가 같은 파일을 바꾸면 다시 막힌다.",
+    "독립 검증의 결과를 기록한다. 통과는 지금 담당자만, 진행 중인 검증에만 기록한다. 하위 에이전트로 한 검증은 맡긴 코디네이터가 기록한다. 통과한 뒤 코드가 바뀌거나 기준 브랜치가 같은 파일을 바꾸면 다시 막힌다. queue.verification_carry_over 를 켠 저장소는 PR 이 더하고 뺀 줄이 그대로면 기준 브랜치를 합친 커밋의 CI 로 대신하고 앞 통과를 이어 쓴다.",
   args: `${TARGET} --commit <SHA> --verdict pass|fail --required all|missing --blocking none|found --evidence <근거>`,
   options: [
     BRANCH,

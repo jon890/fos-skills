@@ -1,7 +1,8 @@
 // `orch verification` 의 request, status, result, cancel 을 명령으로 부른다. 임시 저장소, 가짜 Orca, GitHub 메모리 모델만 쓴다.
 // 권한과 상태의 모든 칸은 core/verification-commands.spec.ts, 호출자 확인은 lib/verification/caller.spec.ts 가 본다.
 import assert from "node:assert/strict"
-import { existsSync, readFileSync } from "node:fs"
+import { existsSync, readFileSync, writeFileSync } from "node:fs"
+import { join } from "node:path"
 import { describe, test } from "node:test"
 import type { TestContext } from "node:test"
 import { parseArgs } from "node:util"
@@ -10,6 +11,7 @@ import { addToRecord, assign, fail, merge, pass, request } from "../../tests/fix
 import type { InProcessResult } from "../../tests/helpers/in-process.ts"
 import { BRANCH, breakRecord, COMMIT, staffed } from "../../tests/helpers/verification-world.ts"
 import type { VerificationWorld } from "../../tests/helpers/verification-world.ts"
+import type { VerificationEvent } from "../core/verification.ts"
 import { splitNext } from "../lib/help/next.ts"
 import { VERIFICATION_HELP } from "../lib/help/verification.ts"
 import { writeTurn } from "../lib/queue/queue-turn.ts"
@@ -219,7 +221,73 @@ describe("사용법 오류", () => {
   })
 })
 
+// 기준 브랜치가 PR 과 같은 파일(src/a.ts)을 바꿨고 PR 이 더하고 뺀 줄은 그대로인 이력을 답한다. merged 면 겹친 변경이 HEAD 에 이미 있다
+const overlapGit =
+  (merged: boolean) =>
+  (line: string): { code: number; stdout: string; stderr: string; timedOut: false } | undefined => {
+    const ok = (stdout = "") => ({ code: 0, stdout, stderr: "", timedOut: false as const })
+    const tree = "e".repeat(40)
+    if (/ (?:fetch|rev-list|ls-tree) | --is-ancestor /.test(line)) return ok()
+    if (line.includes("merge-base --all")) return ok("mb\n")
+    if (line.includes("merge-tree --write-tree")) return ok(`${tree}\n`)
+    if (line.includes("--literal-pathspecs diff")) return ok("diff --git a/src/a.ts b/src/a.ts\n@@ -1 +1 @@\n-1\n+a\n")
+    if (line.includes("diff --no-renames -z --name-only")) return ok(line.endsWith(`${COMMIT} ${COMMIT}`) || (merged && line.endsWith(`${COMMIT} ${tree}`)) ? "" : "src/a.ts\0")
+    return undefined
+  }
+const CARRY_ON = JSON.stringify({ queue: { required: ["Tests"], verification_carry_over: { enabled: true, reverify_paths: ["src/auth/**"], reverify_labels: ["security"] } } })
+
 describe("조회", () => {
+  const checks = [{ name: "Tests", status: "COMPLETED", conclusion: "SUCCESS" }]
+  const facts = { headRefOid: COMMIT, baseRefName: "main", isDraft: false, url: "https://github.com/o/r/pull/1", statusCheckRollup: checks, labels: [] }
+
+  test("이어 쓰는 설정을 켠 저장소는 통과한 PR 이 지금 이어 쓰는지, 합쳐야 하는지, 다시 검증해야 하는지를 이유와 함께 본다", async (t) => {
+    for (const [merged, over, expected] of [
+      [true, {}, /^ {2}지금 판정: 독립 검증 이어 씀: 기준 브랜치 main 가 PR 이 고친 파일을 바꿨지만 .*\(src\/a\.ts\)$/m],
+      [false, {}, /^ {2}지금 판정: .*기준 브랜치를 합친 커밋의 CI 가 통과하면 앞 독립 검증을 이어 쓴다\. 다음: `orch queue merge 1`/m],
+      [true, { labels: [{ name: "security" }] }, /^ {2}지금 판정: 다시 독립 검증해야 한다\. .*라벨이 있어.*다음: `orch verification request 1/m],
+      [true, { statusCheckRollup: [{ ...checks[0], conclusion: "FAILURE" }] }, /^ {2}지금 판정: 아직 이어 쓰지 않는다\. 이 HEAD 의 CI 가 통과하면/m],
+      [true, { statusCheckRollup: [{ ...checks[0], status: "IN_PROGRESS", conclusion: null }] }, /^ {2}지금 판정: 아직 이어 쓰지 않는다/m],
+      [true, { statusCheckRollup: [] }, /^ {2}지금 판정: 아직 이어 쓰지 않는다/m],
+      [true, { labels: null as never }, /^ {2}지금 판정: 독립 검증을 이어 쓸지 정할 라벨을 읽지 못했다/m],
+    ] as const) {
+      const w = staffed(t, { "1": { ...facts, ...over } })
+      writeFileSync(join(w.orch, "config.json"), CARRY_ON)
+      w.answerGit(overlapGit(merged))
+      w.put(request(1), assign(1), pass(1, COMMIT))
+      const out = done(await w.run(null, "status", "1"))
+      assert.match(out, /^PR 1 feat\/x 상태 통과/)
+      assert.match(out, expected)
+    }
+  })
+
+  test("체크가 없어도 되는 저장소에서 체크 없는 HEAD 는 머지 큐처럼 다시 검증하라고 답한다", async (t) => {
+    const w = staffed(t, { "1": { ...facts, statusCheckRollup: [] } })
+    w.github.state.requiredChecks.main = []
+    const config = JSON.parse(CARRY_ON)
+    writeFileSync(join(w.orch, "config.json"), JSON.stringify({ queue: { ...config.queue, required: undefined, allow_no_checks: true } }))
+    w.answerGit(overlapGit(true))
+    w.put(request(1), assign(1), pass(1, COMMIT))
+    assert.match(done(await w.run(null, "status", "1")), /^ {2}지금 판정: 다시 독립 검증해야 한다\. .*success 로 끝난 CI 체크가 없다/m)
+  })
+
+  test("설정하지 않은 저장소는 통과한 PR 을 보아도 GitHub 와 git 을 더 읽지 않고, 지금 판정을 내지 않는다", async (t) => {
+    const w = staffed(t, { "1": facts })
+    w.put(request(1), assign(1), pass(1, COMMIT))
+    w.gitCalls.length = 0
+    const out = done(await w.run(null, "status", "1"))
+    assert.doesNotMatch(out, /지금 판정/)
+    assert.deepEqual([w.github.calls.length, w.gitCalls.filter((line) => /fetch|diff|merge-base/.test(line))], [0, []])
+  })
+
+  test("앞 통과를 이어 쓰고 머지한 PR 은 그 이유를 보이고, 보통 머지 기록은 지금처럼 보이지 않는다", async (t) => {
+    const w = staffed(t)
+    const [plain, carried] = [merge(1, "attempt"), { ...merge(1, "done"), carried: "PR 이 더하고 뺀 줄은 검증한 때와 같다(src/a.ts)" } as VerificationEvent]
+    w.put(request(1), assign(1), pass(1, COMMIT), plain, carried)
+    const out = done(await w.run(null, "status", "1"))
+    assert.match(out, /머지 done: 앞 통과를 이어 씀, HEAD abc, PR 이 더하고 뺀 줄은 검증한 때와 같다\(src\/a\.ts\)/)
+    assert.doesNotMatch(out, /머지 attempt/)
+  })
+
   test("Run 이 없는 셸에서도 상태, 이유, 담당자, 근거와 다음 할 일을 본다", async (t) => {
     const w = staffed(t)
     w.put(request(1), assign(1), fail(1, COMMIT))

@@ -1,7 +1,7 @@
 // store/workers/work-assignments.json 의 형식. 읽고 쓰는 곳은 lib/launch/work-assignment.ts 다.
 import type { Worker } from "../../core/routing-candidates.ts"
-import type { PolicyCandidate } from "../usage/routing-snapshot.ts"
-import type { DocumentVersion, LaunchHistory } from "./launch-history.ts"
+import type { PolicyCandidate } from "../usage/routing-policy.schema.ts"
+import type { DocumentVersion, LaunchHistory } from "./launch-history.schema.ts"
 
 export const STORED = {
   path: "store/workers/work-assignments.json",

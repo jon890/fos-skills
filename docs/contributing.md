@@ -176,11 +176,11 @@ ORCH_SCRIPTS_DIR="$(git rev-parse --show-toplevel)/skills/orch/scripts" orch loo
 `docs/adr/` 에는 다른 기술이나 구조를 고를 수 있었고 우리 상황 때문에 이것을 골랐다고 한두 문장으로 말할 수 있는 결정만 둬요. 기준은 [ADR-043](adr/043-adr-technical-decisions-only.md) 에 있어요.
 2026-12-24 에 이 기준에 맞지 않는 기록을 지우고 이유를 기능 문서와 이 문서로 옮겼어요. 지운 기록은 `git show 330dbf4:docs/adr/<파일>` 로 봐요.
 
-지운 번호는 다시 쓰지 않아요. 052번까지 썼으니 다음 기록은 053번부터예요. 번호 예약 명령은 남은 파일의 가장 큰 번호 다음을 줘서 지금은 052번을 줘요. 그래서 다음 기록 하나는 이 명령을 쓰지 않아요. 코디네이터가 053번으로 정해 지시서에 적어요. 053번이 main 에 들어간 뒤부터 다시 예약 명령을 써요.
+지운 번호는 다시 쓰지 않아요. 052번까지 썼으니 다음 기록은 053번부터예요. 번호 예약 명령은 남은 파일의 가장 큰 번호 다음을 줘서, 지금은 이미 쓴 047번을 줘요. 그래서 다음 기록 하나는 이 명령을 쓰지 않아요. 코디네이터가 053번으로 정해 지시서에 적어요. 053번이 main 에 들어간 뒤부터 다시 예약 명령을 써요.
 
 ## 스크립트를 쓸 때
 
-언어, 의존, import 범위의 규칙은 [저장소 실행 규칙](code-architecture.md#저장소-실행-규칙)에 있어요. 쓰는 법은 아래를 따라요.
+언어와 npm 의존의 규칙은 [저장소 실행 규칙](code-architecture.md#저장소-실행-규칙)에, import 범위는 [의존 방향](code-architecture.md#의존-방향)에 있어요. 쓰는 법은 아래를 따라요.
 
 - **문법**: Node 의 타입 제거가 지우는 문법만 써요. `enum`, `namespace`, 생성자 매개변수 속성은 쓰지 않아요. 상대 import 에는 `.ts` 를 적고, 타입만 가져오면 `import type` 을 써요.
 - **의존**: 새 npm 의존은 루트 `package.json` 에 정확한 버전으로 적고 `package-lock.json` 을 함께 커밋해요. `node_modules` 는 커밋하지 않아요. 의존을 쓰는 파일은 `scripts/repo-checks/runtime-policy.json` 의 `bare_imports` 에 더해요.
@@ -225,17 +225,18 @@ orch 스킬이 보드를 고치는 `extensions/work-board/bin/board.ts` 도 여�
 | `scripts/repo-checks/sync-kit.ts` | `modules/kit/` 의 원본으로 스킬과 도구의 복사본을 맞춰요. `--check` 로 다른 복사본을 찾아요 |
 | `scripts/repo-checks/runtime-policy.ts` | 남은 Python 과 셸 파일, 허용한 JS 진입을 `scripts/repo-checks/runtime-policy.json` 과 대조해 새 파일을 막아요. 새 스크립트는 TypeScript 로 써요([ADR-025](adr/025-script-runtime-typescript.md)) |
 | `scripts/repo-checks/public-names.ts` | 예시가 아닌 메일 주소, 토큰 모양, 실제 홈 폴더 경로가 저장소 파일에 있으면 막아요 |
+| `scripts/repo-checks/long-blocks.ts` | `docs/` 와 README 에 새로 쓰거나 고친 긴 문단(300자 초과)과 긴 표 칸(150자 초과)을 막아요. 전부터 있던 것은 옆의 `long-blocks.json` 에 적혀 있어 막지 않아요. 문서만 고쳤을 때는 `--changed` 가 고르지 않으니 직접 돌려요 |
 | `scripts/repo-checks/author-mail.ts` | 커밋의 작성자, 커미터, 공동 작성자 메일이 허용한 도메인인지 검사해요. 허용 목록은 파일 안의 상수가 가져요 |
 | `scripts/repo-checks/test-plugin-install.ts` | 격리된 설정 폴더에서 플러그인 설치를 테스트해요 |
 | `scripts/release/check-skill-docs.ts` | 스킬 README 와 CHANGELOG, 변경 이력 조각이 아래 "스킬 README" 와 "버전과 변경 이력" 절의 형식을 따르는지 검사해요 |
 | `scripts/test-runner/check-subcommand-tests.ts` | orch 하위 명령마다 진입점을 함수로 불러 확인하는 테스트가 있는지 세요. 옮기는 중인 자식 프로세스 확인도 함께 세고, 확인이 0 개인 하위 명령을 내요. 테스트를 가볍게 한 뒤 확인에 써요 |
 | `scripts/test-runner/check-no-process-tests.ts` | 테스트 파일과 테스트 도우미가 자식 프로세스를 띄우는지 검사하고 허용 목록과 대조해요. 사용법은 위 "테스트에서 프로세스를 띄우지 않기" 에 있어요 |
-| `scripts/release/skill_changes.ts` | 변경 이력 조각의 이름과 내용 규칙, 조각으로 스킬 버전과 CHANGELOG 를 올리는 코드예요. 검사기와 `bump-plugin-version.ts` 가 같이 써요 |
+| `scripts/release/skill_changes.ts` | 변경 이력 조각의 이름과 내용 규칙, 조각으로 스킬 버전을 올리고 CHANGELOG 를 줄이는 코드예요. 검사기와 `bump-plugin-version.ts` 가 같이 써요 |
 | `scripts/release/bump-skill-minor.ts` | 호환성 변경으로 스킬의 minor 를 직접 올려요. 기본은 미리보기이며 `--apply` 로 써요 |
 | `scripts/docs/render-development-loop.ts` | 루트 README 의 Mermaid 원본으로 손그림 SVG 를 다시 그려요 |
 | `scripts/docs/render-schema-index.ts` | 저장 파일 형식의 정의(`*.schema.ts`)를 모아 `docs/data-schema.md` 의 목차를 만들어요. `--check` 는 고치지 않고 다른지만 봐요 |
 | `scripts/docs/render-board-shots.ts` | 예시 데이터로 `/board` 를 띄워 문서의 보드 사진을 다시 찍어요. 사용법은 아래 "보드 사진 다시 찍기" 에 있어요 |
-| `scripts/release/bump-plugin-version.ts` | main 에 들어온 변경 이력 조각과 변경으로 스킬 버전, 플러그인 version, `.claude-plugin/CHANGELOG.md` 를 올려요. `plugin-version.yml` workflow 가 불러요 |
+| `scripts/release/bump-plugin-version.ts` | main 에 들어온 변경 이력 조각과 변경으로 스킬 버전과 플러그인 version 을 올리고 스킬 CHANGELOG 를 줄여요. `plugin-version.yml` workflow 가 불러요 |
 
 ## 공용 스킬 내보내기
 
@@ -303,9 +304,10 @@ node scripts/docs/render-board-shots.ts
 아래를 함께 고쳐요.
 
 - `.claude-plugin/plugin.json` 의 `skills` 배열
-- `.codex-plugin/plugin.json` 의 `skills` 배열. Codex 에는 완료 보고와 기다리는 중 턴 종료를 검사하는 훅만 등록해요([ADR-007](adr/007-codex-manifest-without-hooks.md))
+- `.codex-plugin/plugin.json` 의 `skills` 배열. Codex 에는 완료 보고와 기다리는 중 턴 종료를 검사하는 훅만 등록해요(이유는 `scripts/repo-checks/plugin-manifest.spec.ts` 머리 주석에 있어요)
 - 루트 README 의 스킬 목록 표
 - 팀에도 내보낼 스킬이면 `scripts/team-export/export-to-team.ts` 의 `SHARED_SKILLS`
+- 처음 `.ts` 를 두는 폴더면 `tsconfig.json` 의 `include`. 빠뜨리면 타입 검사 없이 지나가요
 
 매니페스트의 `skills` 와 `agents` 배열은 이름순으로 둬요. 검토 에이전트를 더하면 Claude 매니페스트의 `agents` 배열만 고쳐요. Codex 매니페스트에는 이 배열을 두지 않아요.
 
@@ -382,73 +384,50 @@ node scripts/docs/render-board-shots.ts
 
 ## 버전과 변경 이력
 
-각 스킬은 `SKILL.md` frontmatter 의 `metadata.version` 과 같은 디렉터리의 `CHANGELOG.md` 로 이력을 남겨요.
+플러그인 버전은 `.claude-plugin/plugin.json` 의 `version` 하나예요. 스킬 버전은 `SKILL.md` 의 `metadata.version` 이고, 새 기능과 바뀐 사용법은 같은 폴더의 `CHANGELOG.md` 에 남겨요.
+둘 다 main 에 머지될 때 `.github/workflows/plugin-version.yml` 이 올려요. 외부에 공개하기 전에는 `0.Y.Z` 를 쓰고 `1.0.0` 은 사람이 정해요. 플러그인 버전을 머지마다 올리는 이유는 [ADR-019](adr/019-plugin-version-auto-bump.md) 에 있어요.
 
-**스킬 버전은 배포 핀이 아니에요.** 무엇이 언제 왜 바뀌었는지 추적하는 데만 써요.
-이 점을 잊으면 태그와 릴리스까지 붙는 과설계로 가요.
+| 등급 | 언제 | PR 이 더하는 조각 | 머지되면 |
+| --- | --- | --- | --- |
+| minor | 새 기능을 더하거나 기존 사용법을 바꿔요 | `<스킬 폴더>/changes/<슬러그>.minor.md` | 스킬과 플러그인의 minor 가 올라요 |
+| patch | 기존 사용법을 유지하며 고쳐요 | 없어요 | 플러그인의 patch 만 올라요. 스킬 버전은 그대로예요 |
 
-외부 공개를 준비하는 동안 플러그인과 스킬은 `0.Y.Z` 로 관리해요. `1.0.0` 은 외부에 공개할 때 사람이 정해요. 기존 버전 절과 `N.x` 요약은 이력에 남겨요.
+플러그인 버전은 머지마다 올라요. 이 값이 바뀌어야 설치한 쪽의 `update` 가 새 복사본을 받아요.
+
+`0.Y.Z` 로 바꾼 것은 사용자 결정이에요(2026-11-26). 팀 안에서 먼저 쓰며 고치는 단계라, 준비 중임이 번호에 드러나야 했어요.
+쓰던 `20.x` 를 계속 올리면 이미 공개한 버전이라 호환성을 지킨다는 뜻으로 읽힐 수 있었어요. 그때 스킬은 `X.Y.Z` 를 `0.(X+1).0` 으로 옮겼어요.
 
 ### 변경 이력 조각
 
-일반 PR 은 무엇이 바뀌었는지 변경 이력 조각 파일에 적어요. 새 버전 번호는 main 에 머지될 때 workflow 가 정해요.
-같은 스킬을 고치는 PR 이 여럿이어도 버전 줄과 CHANGELOG 절로 충돌하지 않게 하려는 것이에요. 근거는 [ADR-023](adr/023-version-at-merge.md) 에 있어요.
+PR 은 버전과 CHANGELOG 를 직접 고치지 않고 조각만 더해요. 같은 스킬을 고치는 PR 끼리 충돌하지 않게 하려는 거예요([ADR-023](adr/023-version-at-merge.md)).
 
-- 조각은 `<스킬 폴더>/changes/<슬러그>.<등급>.md` 예요.
-  - `skills/<이름>`, `export-only-skills/<이름>`, `extensions/<이름>` 이 스킬 폴더예요.
-  - 슬러그는 영문 소문자, 숫자, 하이픈이에요. 두 PR 이 같은 파일을 더하면 충돌하므로 브랜치 이름처럼 PR 마다 겹치지 않게 지어요.
-- 등급은 파일 이름 끝의 `.patch.md` 나 `.minor.md` 둘뿐이에요. 기준은 아래 "등급 기준" 표를 따라요.
-- 내용은 CHANGELOG 항목 그대로 `- ` 줄 1~5개예요. 제목과 버전은 적지 않아요.
-  - 항목은 `~해요` 체로 써요. 이미 쓴 CHANGELOG 항목은 고치지 않아요.
-  - 항목 하나는 `- ` 뒤 160자까지예요. 넘으면 커밋 훅(`pre-commit`)이 커밋을 막고, `scripts/run-tests.ts` 도 테스트를 돌기 전에 1 로 끝나요.
-  - 커밋 훅은 `node githooks/install.ts` 로 걸어요. 안 걸려 있으면 `run-tests.ts` 가 시작할 때 한 줄로 알려요.
-- main 에 머지되면 `plugin-version.yml` 이 조각마다 버전 하나를 머지 순서대로 올려요.
-  - CHANGELOG 맨 위에 `## 0.Y.Z (한국 시간 날짜)` 절을 만들어요.
-  - `SKILL.md` 가 있으면 `metadata.version` 도 바꾸고 조각을 지워요.
-- 한 PR 이 같은 스킬에서 버전과 CHANGELOG 를 직접 올리면서 조각도 더하지 않아요. 버전이 두 번 올라요.
-- 조각이 없는 변경은 스킬 버전이 그대로예요. 플러그인 version 만 patch 로 올라요.
+- 스킬 폴더는 `skills/<이름>`, `export-only-skills/<이름>`, `extensions/<이름>` 이에요. 슬러그는 영문 소문자, 숫자, 하이픈으로 PR 마다 겹치지 않게 지어요.
+- 내용은 `- ` 줄 1~5개, 줄마다 160자까지예요. `~해요` 체로 쓰고 제목과 버전은 적지 않아요. 커밋 훅(`node githooks/install.ts` 로 걸어요)과 `scripts/run-tests.ts` 가 형식을 검사해요.
+- 스킬을 쓰는 사람이 알아야 할 새 기능과 바뀐 사용법만 적어요. 고침, 경위, 실측 수치, 내부 리팩터링은 커밋 메시지와 PR 본문에 적어요.
+- 기존 사용법이 깨지면 `- 호환성:` 으로 시작하는 줄에 깨지는 동작과 새 사용법을 적어요.
+- 예전 규칙으로 더한 `.patch.md` 조각은 기록하지 않고 지워요. 스킬 버전도 올리지 않아요.
 
-### 호환성 변경을 기록하기
+### CHANGELOG
 
-기존 사용법이 깨지면 `.minor.md` 조각에 `- 호환성:` 으로 시작하는 줄을 써요. 깨지는 동작과 새 사용법을 적어요.
+- 머지되면 workflow 가 조각마다 맨 위에 `## 0.Y.Z (한국 시간 날짜)` 절을 하나씩 만들고 조각을 지워요.
+- 절은 최근 20개만 둬요. 넘치는 옛 절은 workflow 가 지우고, 지운 기록은 git 이력과 PR 에서 봐요.
+- 남은 항목의 글은 고치지 않아요.
+- 고침은 기록에 없으므로 스킬 버전의 patch 가 첫 절보다 높을 수 있어요.
+- main 과 충돌하면 충돌 난 글을 직접 고르지 않아요. `git checkout origin/main -- <충돌한 CHANGELOG>` 로 main 의 파일을 받은 뒤 저장소 루트에서 아래 명령을 돌려요. 모든 스킬 기록을 규칙대로 줄여요.
 
-버전을 직접 정해야 할 때는 아래 명령으로 `SKILL.md` 와 CHANGELOG 를 함께 갱신할 수 있어요.
+  ```bash
+  node -e 'import("./scripts/release/skill_changes.ts").then((m) => m.trimChangelogs("."))'
+  ```
+
+- 플러그인과 저장소 루트에는 CHANGELOG 를, 저장소에는 git 태그를 두지 않아요.
+
+형식은 `node scripts/run-tests.ts scripts/release` 가 README 형식과 함께 검사해요.
+
+사람이 호환성 변경으로 스킬 버전을 직접 올려야 할 때만 아래 명령을 써요. 미리보기를 보인 뒤 `--apply` 를 주면 `SKILL.md` 와 CHANGELOG 를 함께 고쳐요. 같은 PR 에 조각을 함께 더하면 버전이 두 번 올라요.
 
 ```bash
 node scripts/release/bump-skill-minor.ts "$SKILL" --note "$NOTE"
 ```
-
-`SKILL` 은 스킬 이름, `NOTE` 는 깨지는 것이에요. 위 명령이 미리보기를 보이고 `--apply` 를 주면 버전 줄과 CHANGELOG 를 함께 고쳐요.
-같은 스킬의 조각이 남아 있으면 머지 뒤 그 조각도 적용돼요.
-
-### 플러그인 버전
-
-플러그인 버전은 `.claude-plugin/plugin.json` 의 `version` 이에요. 평소에는 workflow 가 올려요.
-main 에 머지될 때마다 `.github/workflows/plugin-version.yml` 이 등급을 정해 올리고 `.claude-plugin/CHANGELOG.md` 에 한 줄을 더해요.
-`호환성:` 항목, 적용한 조각, 새 버전 절이 있으면 minor 예요. 그 밖의 변경은 patch 예요. 이 값이 바뀌어야 설치한 쪽의 `update` 가 새 복사본을 받아요.
-근거는 [ADR-038](adr/038-pre-release-versions.md) 에 있어요.
-
-### 등급 기준
-
-| 등급 | 언제 | 예 |
-| --- | --- | --- |
-| minor | 새 기능을 더하거나 기존 사용법을 바꿔요 | 새 명령을 추가해요. 기존 옵션을 없앴다면 `호환성:` 항목에 새 사용법을 적어요 |
-| patch | 기존 사용법을 유지하며 고쳐요 | 오류 메시지를 고치거나 오타를 바로잡아요 |
-
-### CHANGELOG 쓰는 법
-
-**CHANGELOG 에는 스킬을 쓰는 사람이 알아야 할 변화만 적어요.**
-
-- 버전 하나는 `## X.Y.Z (YYYY-MM-DD)` 제목 밑에 목록 항목 몇 개로 써요. 새 명령, 바뀐 동작, 고친 문제가 여기 들어가요. 조각 파일의 내용이 이 항목이 돼요.
-- 기존 사용법이 깨지면 그 항목을 `호환성:` 으로 시작해요.
-- 경위, 실측 수치, 내부 리팩터링, 테스트 추가는 적지 않아요. 커밋 메시지와 PR 본문이 이것을 가져요.
-
-항목 수와 줄 길이의 상한은 `scripts/release/check-skill-docs.ts` 가 소유하고, `node scripts/run-tests.ts scripts/release` 가 README 형식과 함께 검사해요.
-
-이력을 두는 자리와 태그는 아래를 따라요.
-
-- 저장소 루트에는 CHANGELOG 를 두지 않아요. 갱신 지점이 갈려 한쪽이 먼저 낡아요. 플러그인 이력은 workflow 만 쓰는 `.claude-plugin/CHANGELOG.md` 에 둬요.
-- git 태그는 만들지 않아요. 설치한 쪽이 main 의 최신 version 을 받으므로 태그가 아무것도 고정하지 못해요.
 
 ## 단계 이름 변경
 

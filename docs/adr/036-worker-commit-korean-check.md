@@ -1,25 +1,42 @@
-# ADR-036: worker 의 한국어 표기 검사는 워크트리에 건 git 커밋 훅으로 한다
+# ADR-036: worker 가 쓴 한국어 문서의 금지 표현은 에이전트의 훅이 아니라 git 커밋 훅으로 검사한다
 
 - **status**: `accepted`
 - **영역**: `orch`
 - **decision-type**: `architecture`
 - **areas**: `orch, korean-check`
-- **현재 규칙의 원본**: `skills/orch/scripts/lib/commit-check.ts`, `skills/orch/githooks/dispatch.mjs`, `export-only-skills/korean-check/scripts/check-diff.ts` 의 머리 주석. 요구사항은 [worker 모델 선택 스펙](../features/routing/worker-model-choice/spec.md)의 REQ9 다.
-- **결정**: worker 가 커밋하는 한국어 문서의 금지어 검사는 에이전트의 hook 이 아니라 git 의 `pre-commit` 훅으로 한다. `launch-worker` 가 worker 를 띄울 때 그 워크트리에만 걸리는 `core.hooksPath` 를 두고, 훅은 korean-check 의 `check.ts --staged` 로 스테이징한 `.md` 의 더한 줄을 본다. 저장소는 orch 설정 `worker.commit_check` 로 이 검사를 끌 수 있다. Codex 매니페스트의 훅은 [ADR-007](007-codex-manifest-without-hooks.md) 에 따라 완료 보고만 검사한다.
-- **맥락**: 문서가 주 산출물인 일도 Codex worker 에게 맡기려면 Codex 가 쓴 한국어 문서도 금지어 검사를 받아야 한다(스펙 DECISION5).
-  Claude worker 는 편집 직후 도는 hook 으로 검사받지만, Codex 에는 편집 직후 도는 한국어 검사 훅이 없다.
-  2026-11-17 Codex 문서 기준으로 관리 정책이 아닌 hook 은 실행 전에 신뢰 확인을 받아야 하고, 플러그인 hook 은 정의가 같아도 번들의 스크립트가 바뀌면 다시 확인받는다.
-  이 플러그인은 main 에 머지될 때마다 버전이 오르고 스크립트가 바뀐다. 확인을 건너뛰는 실행 인자는 Orca 의 `worker-start` 로 넘길 수 없다.
-  검사는 이 저장소뿐 아니라 orch 로 worker 를 띄우는 다른 저장소에도 걸려야 한다.
-- **대안 기각**:
-  - Codex 매니페스트에 `PreToolUse` hook 을 넣어 `git commit` 을 막는다. 결정 당시에는 갱신할 때마다 신뢰 확인 화면에서 worker 가 멈췄다([ADR-007](007-codex-manifest-without-hooks.md)). 셸 명령 글자에서 커밋을 알아봐야 해서 스크립트 안의 커밋이나 `cd` 뒤의 커밋을 놓친다.
-  - 결정 당시에는 Codex 계정에 훅을 미리 신뢰로 적는 방안도 기각했다. 이후 설치된 플러그인의 훅을 자동으로 신뢰하는 절차를 도입했다([ADR-007](007-codex-manifest-without-hooks.md)).
-  - worker 의 환경 변수(`GIT_CONFIG_*`)로 훅 폴더를 넘긴다. Codex 의 `shell_environment_policy` 가 환경 변수를 빼면 조용히 꺼진다. 같은 이유로 `core.sshCommand` 도 설정 파일에 뒀다.
-  - 공유 `.git/hooks` 나 공유 설정의 `core.hooksPath` 에 건다. 주 checkout 에서 사용자가 하는 커밋까지 바뀌고, 저장소가 이미 쓰는 훅 폴더(husky)와 부딪친다.
-  - 커밋이 아니라 PR 준비 단계(`orch queue gate`)에서 검사한다. 스펙 REQ1 이 커밋 거절을 정했고, 늦게 걸릴수록 이력을 고쳐 써야 한다.
-  - 지시서로 worker 가 커밋 전에 검사기를 직접 돌리게 한다. 저장소의 공통 지시서에 그런 줄을 둘 수는 있지만 강제할 수 없어 빠뜨린 커밋이 그대로 올라간다.
-  - 훅이 플러그인 번들의 검사기를 직접 부른다. 설치 경로에 버전이 들어 있어 갱신 뒤 경로가 없어지면 검사가 조용히 꺼진다. 그래서 워크트리 훅 폴더에 사본을 둔다.
-- **결과**:
-  - 얻는 것: 에이전트 종류와 파일을 만든 방법(편집 도구, 셸, 스크립트)에 상관없이 커밋되는 한국어 문서가 같은 검사를 받는다. Codex 의 신뢰 확인 화면이 뜨지 않는다. 다른 저장소에도 설정 없이 걸린다.
-  - 감당할 것: worker 워크트리에서는 훅 폴더가 바뀌므로 저장소의 기존 훅을 훅 본체가 이어 불러야 한다. 이어 부르는 훅 이름은 정해 둔 목록뿐이다. 대상 저장소의 공유 설정에 `extensions.worktreeConfig` 가 켜진다. 검사기 사본은 워크트리를 만든 때의 규칙이라 오래 둔 워크트리는 새 금지어를 모른다. `--no-verify` 는 막지 못한다. 검사기가 고장 나면 그 워크트리의 `.md` 커밋이 막힌다(스펙 DECISION26). 고장이 드러나는 대신 고칠 때까지 설정으로 꺼야 한다. 훅이 node 로 돌아 PATH 에 node 가 없는 프로세스가 그 워크트리에서 git 을 부르면 실패한다. `git rev-parse --git-path hooks` 가 새 훅 폴더를 가리켜, 그 값으로 훅을 설치하는 도구가 worker 워크트리에서 설치를 돌리면 검사가 꺼지거나 설치가 거부될 수 있다.
-- **확인 방법**: `skills/orch/tests/lib-commit-check.spec.ts` 가 임시 저장소의 연결된 워크트리에서 실제 커밋으로 거절, 통과, 기존 훅 이어 부르기를 본다. `export-only-skills/korean-check/tests/check-diff.spec.ts` 가 `--staged` 의 판정을 본다.
+- **현재 규칙의 원본**: 훅을 거는 일은 [`commit-check.ts`](../../skills/orch/scripts/lib/launch/commit-check.ts), 훅이 하는 일은 [`dispatch.mjs`](../../skills/orch/githooks/dispatch.mjs) 의 머리 주석. 요구사항은 [worker 모델 선택 스펙](../features/routing/worker-model-choice/spec.md)의 REQ9
+
+worker 는 orch 가 일을 맡기려고 띄우는 AI 에이전트 세션이다. Claude Code 나 Codex 가 worker 가 되고, 저장소의 작업 폴더(git worktree)를 하나씩 받는다.
+
+## 무엇을 골랐나
+
+worker 를 띄울 때 그 작업 폴더에만 git 의 `pre-commit` 훅을 건다. 훅은 커밋할 `.md` 파일에서 새로 더한 줄을 검사하고, 쓰지 않기로 한 표현이 있으면 커밋을 거절한다.
+
+검사는 git 이 부르므로 에이전트의 종류와 상관없다. Codex 가 셸 명령으로 만든 문서도 Claude 가 편집 도구로 쓴 문서와 같은 검사를 받는다.
+
+저장소는 orch 설정 `worker.commit_check` 로 끌 수 있다.
+
+## 왜 필요했나
+
+한국어 문서를 쓰는 일도 Codex 에 맡기려고 했다(스펙 DECISION15). Claude Code 는 파일을 고친 직후 도는 훅으로 표현을 검사하는데, Codex 에는 그런 훅이 없었다.
+
+2026-11-17 의 문서에 따르면 Codex 는 플러그인 훅의 스크립트가 바뀔 때마다 그 훅을 믿을지 사람에게 다시 묻는다. 이 플러그인은 머지마다 바뀌고, 확인을 건너뛰는 옵션은 worker 를 띄우는 명령으로 넘길 수 없었다.
+
+orch 를 쓰는 다른 저장소에도 같은 검사가 걸려야 했다.
+
+## 다른 선택지와 고르지 않은 이유
+
+- **Codex 의 훅으로 `git commit` 명령을 막는다.** 당시에는 갱신할 때마다 확인 화면에서 worker 가 멈췄다. 훅을 믿는다고 미리 적어 두는 방법도 그때는 고르지 않았다. 뒤에 훅을 믿는다고 [자동으로 기록하는 기능](../../skills/orch/scripts/lib/accounts/codex-hook-trust.ts)이 생겨 이 문제는 풀렸다. 그래도 명령의 글자만 보므로 스크립트 안에서 하는 커밋을 놓친다.
+- **환경 변수로 훅 폴더를 넘긴다.** Codex 설정이 환경 변수를 빼면 검사가 조용히 꺼진다.
+- **저장소 전체의 훅 폴더에 건다.** 사용자가 직접 하는 커밋까지 바뀌고, husky 처럼 저장소가 쓰던 훅과 부딪친다.
+- **커밋이 아니라 PR 을 준비할 때 검사한다.** 요구사항이 커밋을 거절하는 것이었다(스펙 REQ9). 늦게 걸리면 이미 만든 커밋을 고쳐 써야 한다.
+- **worker 에게 검사기를 직접 돌리라고 지시한다.** 빠뜨려도 막을 수 없다.
+- **검사기의 사본을 두지 않고 플러그인 설치 폴더의 검사기를 부른다.** 설치 경로가 갱신마다 바뀌어 검사가 조용히 꺼진다. 그래서 작업 폴더마다 검사기의 사본을 둔다.
+
+## 감당할 점
+
+- 작업 폴더의 훅 자리를 바꾸므로 저장소가 원래 쓰던 훅은 우리 훅이 이어서 불러야 한다. 이어 부르는 것은 `pre-commit`, `commit-msg`, `pre-push` 처럼 목록에 적은 훅뿐이고, 목록에 없는 훅은 worker 의 작업 폴더에서 돌지 않는다.
+- 작업 폴더마다 다른 git 설정을 두려면 git 의 `extensions.worktreeConfig` 를 켜야 한다. 이 값은 저장소의 모든 작업 폴더가 함께 쓰는 설정에 남는다.
+- 검사기 사본은 worker 를 띄운 때의 것이다. 오래 둔 작업 폴더는 새로 더한 금지 표현을 모른다.
+- `git commit --no-verify` 는 막지 못한다. 다른 도구가 그 폴더에서 훅을 다시 설치하면 검사가 꺼질 수 있다.
+- 검사기가 고장 나면 `.md` 가 든 커밋이 막힌다. 훅이 Node 로 돌아서 `node` 가 아예 없으면 모든 커밋이 막힌다. 조용히 넘어가는 것보다 드러나는 쪽을 골랐다(스펙 DECISION17).

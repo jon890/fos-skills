@@ -13,7 +13,7 @@
 //     LOOP-STALE <repo> <pid> <번들>                   살아 있지만 지금 세션의 user 설치본과 다른 번들이다(doctor 와 같은 판정)
 //     LOOP-DEAD <repo> <이유>                         루프가 없거나 죽었다(lib/coordinator/loop.ts 의 loopStatus. 재확인을 기다리지 않는다)
 //     LOOP-TERMINAL-MISMATCH <Run> registered=<터미널> MAIN=<터미널> ...   메인과 등록 터미널이 달라 루프 시작 명령을 안내한다
-//     MAIN <Run> terminal=<터미널>                   저장소의 메인 코디네이터(lib/coordinator/main-coordinator.ts 의 findMain, ADR-035)
+//     MAIN <Run> terminal=<터미널>                   저장소의 메인 코디네이터(lib/coordinator/main-coordinator.ts 의 findMain)
 //     MAIN-NONE stale=<등록됐지만 살아 있지 않은 Run 을 쉼표로 또는 ->   메인이 없다. Run 에 묶인 터미널의 orch loop start 가 넘겨받는다
 //     MAIN-REBIND <Run> <Run 복구 명령>               stale 이 있을 때 MAIN-NONE 뒤에 낸다. 첫 stale Run 에 다시 묶거나 새 Run 을 만들고 루프를 시작한다
 //     MAIN-UNKNOWN <이유>                             메인을 판정하지 못했다(Orca 조회 실패)
@@ -44,7 +44,8 @@ import { parseArgs } from "node:util"
 import { expandArgs } from "../lib/args.ts"
 import { orchWord } from "../lib/commands.ts"
 import { shQuote } from "../lib/py.ts"
-import { followupLine, openFollowups, parseFollowups, type Followup } from "../core/followups.ts"
+import { followupLine, openFollowups } from "../core/followups.ts"
+import { parseFollowups, type Followup } from "../core/followups.schema.ts"
 import { followupsFile, peekFollowups } from "../lib/advance/followups.ts"
 import { coveredClouds } from "../lib/cloud/gate.ts"
 import { cloudLine, unfinished, unfinishedClouds } from "../lib/cloud/records.ts"

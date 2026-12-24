@@ -15,16 +15,13 @@
 //      반영 알림(BOARD-AUTO)은 루프 보드 단계가 되돌리기 기록에서 만든다(lib/board/board-auto-notice.ts).
 //   5. 실패면 max(deployedAt, attachedAt) 에서 30분이 지났을 때 STEP-CHECK-FAIL <id> <번호> PR #<N>: <마지막 출력 끝 줄> 을 한 번 보내고 멈춘다.
 //
-// 실행 상태: <orch 루트>/state/board-checks.json 의 { checks: { "<보드 실경로>#<항목>#<attachedAt>": Record } }.
-//   열쇠에 단계 번호를 넣지 않는다. clear-done 이 번호를 다시 매겨도 멈춘 확인이 다시 돌지 않게 하려는 것이다. 붙인 시각은 정의마다 다르다.
-//   다시 붙이면 attachedAt 이 바뀌어 새 기록이 되고 처음부터 센다. 보드에 없는 정의의 기록은 쓸 때 지운다.
+// 실행 상태: 상태 파일 board-checks.json. 형식과 열쇠는 lib/advance/board-checks.schema.ts 가 정의한다.
 //   파일 옆 잠금 안에서 읽고 고쳐 rename 한다. 읽지 못하면 그 틱은 돌리지 않는다. 알림은 보낸 뒤에 기록한다(잃는 것보다 한 번 더 받는 쪽).
 import { existsSync } from "node:fs"
 import { writeFileAtomic } from "../../../../../modules/kit/atomic-write.ts"
 import { checkCommand, checkDefProblem, checkPassed, checkWindow, stepBody, stepChecksOf, STEP_CHECK_TIMEOUT_MS } from "../../core/step-check.ts"
 import type { StepCheckDef } from "../../core/step-check.ts"
 import { followupStepPr } from "../../core/followups.ts"
-import { isObject } from "../../core/json.ts"
 import type { GroupOutcome } from "../../core/wait-events.ts"
 import { boardSteps, readBoard } from "../board/board.ts"
 import { writeBoard, boardPath } from "../board/board-file.ts"
@@ -42,24 +39,11 @@ import { boardKey } from "./step-ready.ts"
 import { itemOwners, WAIT_EVENT_MAX_OUTPUT } from "./wait-events.ts"
 import { savedText, withStateLock } from "../fs.ts"
 import { stateFile, type StateFile } from "../state-layout.ts"
+import { emptyRecord, parseBoardChecks, type BoardChecks, type CheckRecord } from "./board-checks.schema.ts"
 
 // 설정 worker.readonly_tools. 확인 명령의 첫 낱말로 받는 등록 도구다(설계 DECISION32)
 export function readonlyTools(repo: string): string[] {
   return readKeys(loadConfig(repo), "worker", ["readonly_tools"]).readonly_tools
-}
-
-export type CheckRecord = {
-  deployedAt: string | null
-  lastRunAt: string | null
-  lastCode: number | null
-  lastOutput: string
-  // 한 번 알린 거절 이유. 같은 이유는 다시 알리지 않는다
-  refused: string | null
-  notified: string | null
-  stopped: boolean
-  passed: boolean
-  // 통과한 미러 줄의 할 일 끝내기. pending 이면 다음 틱에 다시 부른다
-  followup: "pending" | "done" | null
 }
 
 export type MergeInfo = { state: "MERGED" | "OPEN" | "CLOSED"; mergedAt: string | null; mergeCommit: string }
@@ -85,16 +69,11 @@ export type StepChecksResult = { passed: string[]; failed: string[]; refused: st
 const OUTPUT_KEEP = 2000
 export const stepChecksFile = (repo: string): StateFile => stateFile(repo, "board-checks.json")
 const oneLine = (e: unknown) => (e instanceof Error ? e.message : String(e)).replace(/\s+/g, " ").trim()
-const emptyRecord = (): CheckRecord => ({ deployedAt: null, lastRunAt: null, lastCode: null, lastOutput: "", refused: null, notified: null, stopped: false, passed: false, followup: null })
 
 function readRecords(file: StateFile): Record<string, CheckRecord> {
   const text = savedText(file)
   if (text === null) return {}
-  const body: unknown = JSON.parse(text)
-  if (!isObject(body) || !isObject(body.checks)) throw new Error("배포 뒤 확인 상태가 객체가 아니다")
-  const records: Record<string, CheckRecord> = {}
-  for (const [key, value] of Object.entries(body.checks)) if (isObject(value)) records[key] = { ...emptyRecord(), ...(value as Partial<CheckRecord>) }
-  return records
+  return parseBoardChecks(JSON.parse(text)).checks
 }
 
 function defaultMerged(repo: string): (pr: string) => MergeInfo | null {
@@ -323,7 +302,7 @@ export async function checkStepChecks(repo: string, deps: StepChecksDeps): Promi
       }
       // 바뀐 것이 없으면 쓰지 않는다
       if (JSON.stringify(next) === JSON.stringify(current) && existsSync(path)) return
-      writeFileAtomic(path, JSON.stringify({ checks: next }) + "\n")
+      writeFileAtomic(path, JSON.stringify({ checks: next } satisfies BoardChecks) + "\n")
     },
     { waitMs: 15_000, staleMs: 10 * 60_000 },
   )

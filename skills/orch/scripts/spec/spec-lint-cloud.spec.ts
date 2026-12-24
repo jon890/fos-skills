@@ -19,6 +19,8 @@ afterEach(() => world.close())
 const lint = (...specs: string[]) => world.run(() => lintSpecs({ repo: world.repo, specs, recommend: fixedRecommend(null) }))
 const cloudOnly = (found: ReturnType<typeof lintSpecs>) => found.filter((row) => row.kind === "클라우드")
 const overlaps = (found: ReturnType<typeof lintSpecs>) => found.filter((row) => row.kind === "겹침")
+const SPEC = "docs/features/pay/spec.md"
+const DESIGN = "docs/features/pay/design.md"
 const marked = (...lines: string[]) => cloudSpec(world.repo, "a", { lines: ["cloud: true", ...lines] })
 
 test("작은 work 지시서에 표시하면 막는 발견이 없다", () => {
@@ -27,8 +29,12 @@ test("작은 work 지시서에 표시하면 막는 발견이 없다", () => {
 })
 
 for (const [name, lines, expected] of [
-  ["기능 루프", ["loop: { spec: docs/spec.md, stages: implementation }"], /기능 루프/],
-  ["새 기능 루프", ["loop: { new: true }"], /기능 루프/],
+  ["새 기능 루프", ["loop: { new: true }"], /구현 단계만 클라우드에/],
+  ["단계를 적지 않은 기능 루프", [`loop: { spec: ${SPEC} }`], /구현 단계만 클라우드에/],
+  ["기술 설계가 섞인 기능 루프", [`loop: { spec: ${SPEC}, stages: technical-design implementation }`], /구현 단계만 클라우드에/],
+  ["검증이 섞인 기능 루프", [`loop: { spec: ${SPEC}, stages: implementation 2/3 verify }`], /`implementation 2\/3` 처럼 구현만 적고.*검증.*맥에서 따로/],
+  ["검증만 맡는 기능 루프", [`loop: { spec: ${SPEC}, stages: verify }`], /구현 단계만 클라우드에/],
+  ["문서 통합이 섞인 기능 루프", [`loop: { spec: ${SPEC}, stages: implementation 3/3 verify docs-consolidate }`], /구현 단계만 클라우드에/],
   ["Codex 에이전트", ["worker: { agent: codex, model: gpt-5.6, effort: medium, row: impl, reason: 작은 변경 }"], /Claude 만 실행/],
   ["PR 생성 허락 없음", ["permissions: [ push ]"], /pr-create 가 없다/],
   ["work 가 아닌 유형", ["kind: pr", "pr: 3"], /work 만 받는다/],
@@ -41,6 +47,60 @@ for (const [name, lines, expected] of [
     assert.equal(found.length, 1, JSON.stringify(found))
     assert.match(found[0].text, expected)
     assert.ok((found[0].line ?? 0) > 1)
+  })
+}
+
+// 기준 브랜치에 있는 기능 문서에 답한다
+function onMain(files: Record<string, string>) {
+  const listed = world.extra!
+  const answer = (stdout: string, code = 0) => ({ code, stdout, stderr: "", timedOut: false })
+  world.extra = (argv, opts) => {
+    if (argv.includes("origin/main^{commit}")) return answer("c0\n")
+    const last = argv.at(-1)!
+    if (!last.startsWith("origin/main:")) return listed(argv, opts)
+    const text = files[last.slice("origin/main:".length)]
+    if (text === undefined) return answer("", 128)
+    return answer(argv.includes("cat-file") ? "blob\n" : text)
+  }
+}
+const CONFIRMED = "# 결제\n\n확인: 2026-12-24\n\n## 목표\n"
+
+test("확인된 스펙과 설계가 기준 브랜치에 있으면 구현만 맡는 지시서를 막지 않는다", () => {
+  onMain({ [SPEC]: CONFIRMED, [DESIGN]: "# 설계\n" })
+  for (const stages of ["implementation", "implementation 2/3"]) assert.deepEqual(cloudOnly(lint(marked(`loop: { spec: ${SPEC}, stages: ${stages} }`))), [], stages)
+})
+
+test("적힌 차수와 pr_row 가 다르면 막고, 같거나 차수를 생략했으면 막지 않는다", () => {
+  onMain({ [SPEC]: CONFIRMED, [DESIGN]: "# 설계\n" })
+  const found = (row: number, stages: string) => cloudOnly(lint(marked(`board: { id: pay, pr_row: ${row} }`, `loop: { spec: ${SPEC}, stages: ${stages} }`))).filter((one) => one.blocking)
+  const [wrong, ...rest] = found(3, "implementation 2/3")
+  assert.match(wrong.text, /pr_row 는 3 인데 loop\.stages 의 차수는 2\/3/)
+  assert.deepEqual([rest, found(2, "implementation 2/3"), found(3, "implementation")], [[], [], []])
+})
+
+test("pr_row 없이 브랜치의 -prN 이 적힌 차수와 다르면 막고, pr_row 를 적었거나 번호가 같으면 막지 않는다", () => {
+  onMain({ [SPEC]: CONFIRMED, [DESIGN]: "# 설계\n" })
+  const found = (branch: string, stages: string, ...lines: string[]) =>
+    cloudOnly(lint(marked(`branch: ${branch}`, `loop: { spec: ${SPEC}, stages: ${stages} }`, ...lines))).filter((one) => one.blocking)
+  const [wrong, ...rest] = found("feat/pay-pr3", "implementation 2/3")
+  assert.match(wrong?.text ?? "", /브랜치 feat\/pay-pr3 의 PR 번호는 3 인데 loop\.stages 의 차수는 2\/3.*board\.pr_row 를 적거나 브랜치 이름을/)
+  assert.deepEqual(
+    [rest, found("feat/pay-pr2", "implementation 2/3"), found("feat/pay-pr3", "implementation"), found("feat/pay-pr3", "implementation 2/3", "board: { id: pay, pr_row: 2 }")],
+    [[], [], [], []],
+  )
+})
+
+for (const [name, files, expected] of [
+  ["스펙이 확인되지 않았으면", { [SPEC]: "# 결제\n\n## 목표\n", [DESIGN]: "# 설계\n" }, /`확인: YYYY-MM-DD` 줄이 없다\. 사용자가 확인한 스펙을/],
+  ["스펙이 기준 브랜치에 없으면", { [DESIGN]: "# 설계\n" }, /스펙 .* origin\/main 에 없다\. 스펙을 main 에 머지/],
+  ["설계가 기준 브랜치에 없으면", { [SPEC]: CONFIRMED }, /기술 설계 .* origin\/main 에 없고.*기술 설계를 main 에 머지/],
+] as const) {
+  test(`구현 지시서의 ${name} 이유와 고칠 방법을 한 줄로 내고 막는다`, () => {
+    onMain(files)
+    const found = cloudOnly(lint(marked(`loop: { spec: ${SPEC}, stages: implementation 2/3 }`)))
+    assert.equal(found.length, 1, JSON.stringify(found))
+    assert.ok(found[0].blocking && (found[0].line ?? 0) > 1)
+    assert.match(found[0].text, expected)
   })
 }
 

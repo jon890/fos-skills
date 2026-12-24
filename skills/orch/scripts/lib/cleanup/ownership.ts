@@ -166,9 +166,8 @@ export async function allWorkers(onRuns?: (runs: RunInfo[]) => void, known: Read
     throw error
   }
   onRuns?.(ids)
-  const terminals = (await query(["terminal", "list"])).terminals
-  if (!Array.isArray(terminals)) throw new LookupError("터미널 목록 형식 오류")
-  const live = new Set(terminals.map((t) => (isObject(t) ? t.handle : undefined)))
+  const terminals = await listedTerminals()
+  const live = new Set<unknown>(terminals.map((t) => t.handle))
   const cache = new WorkerRunCache()
   const newest = new NewestDispatches((args) => query(args, UNBOUND))
   const mark = ids.length > 0 ? await newest.mark() : null
@@ -296,9 +295,8 @@ export function workerSnapshot(file?: string): {
     async forWorktree(path, related) {
       const rows = await all()
       const target = realPath(path)
-      const terminals = (await query(["terminal", "list"])).terminals
-      if (!Array.isArray(terminals)) throw new LookupError("터미널 목록 형식 오류")
-      const handles = new Set(terminals.filter((t) => isObject(t) && typeof t.worktreePath === "string" && inside(realPath(t.worktreePath), target)).map((t) => t.handle))
+      const terminals = await listedTerminals()
+      const handles = new Set(terminals.filter((t) => typeof t.worktreePath === "string" && inside(realPath(t.worktreePath), target)).map((t) => t.handle))
       const relevant = new Set(
         rows
           .filter((row) => {

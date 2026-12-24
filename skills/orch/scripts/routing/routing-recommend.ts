@@ -3,7 +3,8 @@
 // 종료 코드: 0 조회 성공(판단 보류 포함), 1 조회 실패, 2 사용법 오류.
 import { parseArgs } from "node:util"
 import { expandArgs } from "../lib/args.ts"
-import { readRoutingPolicy, routingRecommendation, type StoredCandidate } from "../lib/usage/routing-policy.ts"
+import { readRoutingPolicy, routingRecommendation } from "../lib/usage/routing-policy.ts"
+import type { StoredCandidate } from "../lib/usage/routing-policy.schema.ts"
 import { workerName } from "../core/routing-score.ts"
 import { SIZE_BUCKETS, type Metric } from "../core/routing-candidates.ts"
 import { renderHelp } from "../lib/help/format.ts"

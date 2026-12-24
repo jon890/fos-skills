@@ -1,15 +1,14 @@
 // 옛 Codex 기록을 나눌 홈 중복 수(model-measurement 스펙 DECISION6). 계약은 docs/features/routing/model-measurement/design.md 의 「옛 Codex 기록 보정」 이다.
 // 고치기 전 판독은 Codex 홈마다 같은 날짜 폴더를 다시 봐서, sessions 가 같은 실제 폴더인 홈 수만큼 같은 rollout 을 더했다.
-// 처음 부를 때 이 맥의 Codex 홈 가운데 sessions 실제 경로가 같은 홈 수의 최댓값을 재어 state/codex-token-factor.json 에 {factor, measured_at} 로 남긴다.
-// 그 뒤로는 읽기만 한다. 나중에 계정을 더해 홈 수가 바뀌어도 옛 기록의 나눗셈이 바뀌지 않게 하려는 것이다.
+// 처음 부를 때 그 홈 수의 최댓값을 재어 codex-token-factor.json 에 남기고, 그 뒤로는 읽기만 한다. 형식은 codex-token-factor.schema.ts 가 정의한다.
 // 파일을 쓰지 못하면 잰 값을 그대로 돌려준다.
 import { existsSync, realpathSync } from "node:fs"
 import { join } from "node:path"
 import { jsonOf, saveText } from "../fs.ts"
 import { stateFile } from "../state-layout.ts"
+import { parseCodexTokenFactor, type CodexTokenFactor } from "./codex-token-factor.schema.ts"
 import { codexHomes } from "./tokens-codex.ts"
 
-export type CodexTokenFactor = { factor: number; measured_at: string }
 const FILE = "codex-token-factor.json"
 
 export function measureCodexFactor(homes = codexHomes()): number {
@@ -27,8 +26,7 @@ export function measureCodexFactor(homes = codexHomes()): number {
 }
 
 export function readCodexFactor(repo: string): CodexTokenFactor | null {
-  const got = jsonOf(stateFile(repo, FILE)) as CodexTokenFactor | null
-  return got && Number.isFinite(got.factor) && got.factor >= 1 && typeof got.measured_at === "string" ? got : null
+  return parseCodexTokenFactor(jsonOf(stateFile(repo, FILE)))
 }
 
 export function codexTokenFactor(repo: string, now = new Date()): number {
@@ -36,8 +34,9 @@ export function codexTokenFactor(repo: string, now = new Date()): number {
   if (saved) return saved.factor
   const factor = measureCodexFactor()
   try {
+    const data: CodexTokenFactor = { factor, measured_at: now.toISOString() }
     // 없는 저장소를 받은 보고서가 그 폴더를 만들지 않는다
-    if (existsSync(repo)) saveText(stateFile(repo, FILE), `${JSON.stringify({ factor, measured_at: now.toISOString() })}\n`)
+    if (existsSync(repo)) saveText(stateFile(repo, FILE), `${JSON.stringify(data)}\n`)
   } catch (e) {
     process.stderr.write(`CODEX-TOKEN-FACTOR-FAIL ${String((e as Error).message).replace(/\s+/g, " ")}\n`)
   }

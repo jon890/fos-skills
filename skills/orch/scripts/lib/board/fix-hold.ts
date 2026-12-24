@@ -1,18 +1,11 @@
 import { randomUUID } from "node:crypto"
-import { isObject } from "../../core/json.ts"
 import { apiTarget } from "../github/gh.ts"
 import { failureText, github, type RepoRef } from "../github/port.ts"
 import { git } from "../git.ts"
 import { withOwnerLock } from "../owner-lock.ts"
 import { saveText, savedText } from "../fs.ts"
 import { stateFile, type StateFile } from "../state-layout.ts"
-
-const SHA = /^[a-f0-9]{40}$/i
-
-const FIX_KEY = /^([^/#]+)\/([^/#]+\/[^/#]+)#([1-9][0-9]*)$/
-
-type FixDraft = { dispatch: string; head: string; nonce: string; at: string }
-type FixDrafts = Record<string, FixDraft>
+import { FIX_KEY, parseFixDrafts, SHA, type FixDrafts } from "./fix-drafts.schema.ts"
 
 function repositoryKey(ref: RepoRef, pr: string | number): string {
   return `${ref.host}/${ref.slug}#${pr}`.toLowerCase()
@@ -21,16 +14,9 @@ function repositoryKey(ref: RepoRef, pr: string | number): string {
 const draftFile = (repo: string): StateFile => stateFile(repo, "fix-drafts.json")
 
 function readDrafts(file: StateFile): FixDrafts {
-  const data: unknown = JSON.parse(savedText(file) ?? "{}")
-  if (
-    !isObject(data) ||
-    Object.entries(data).some(
-      ([key, row]) =>
-        !FIX_KEY.test(key) || !isObject(row) || typeof row.dispatch !== "string" || typeof row.head !== "string" || !SHA.test(row.head) || typeof row.nonce !== "string" || typeof row.at !== "string",
-    )
-  )
-    throw new Error(`수정 요청 Draft 기록을 읽지 못했다: ${file}`)
-  return data as FixDrafts
+  const records = parseFixDrafts(JSON.parse(savedText(file) ?? "{}"))
+  if (!records) throw new Error(`수정 요청 Draft 기록을 읽지 못했다: ${file}`)
+  return records
 }
 
 function writeDrafts(file: StateFile, records: FixDrafts): void {
