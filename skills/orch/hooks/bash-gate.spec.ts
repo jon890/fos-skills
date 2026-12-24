@@ -23,6 +23,7 @@ import { main as brokenCommitSubject } from "./block-broken-commit-subject.ts"
 import { hookOutput as crossMac } from "./block-cross-mac.ts"
 import { main as directMerge } from "./block-direct-merge.ts"
 import { main as gitAfterCd } from "./block-git-after-cd.ts"
+import { main as killByName } from "./block-kill-by-name.ts"
 import { main as reviewCapComment } from "./block-review-cap-comment.ts"
 import { main as sharedPrBody } from "./block-shared-pr-body.ts"
 import { main as unqueuedHeavy } from "./block-unqueued-heavy.ts"
@@ -53,6 +54,7 @@ const MAINS: Record<string, (readInput: () => string) => number | Promise<number
   "block-worktree-path.ts": worktreePath,
   "block-direct-merge.ts": directMerge,
   "block-unqueued-heavy.ts": unqueuedHeavy,
+  "block-kill-by-name.ts": killByName,
 }
 
 // 규칙마다 걸리는 명령과, 비슷하지만 걸리지 않는 명령
@@ -128,6 +130,10 @@ const CASES: Record<string, { deny: string[]; pass: string[] }> = {
   "block-unqueued-heavy.ts": {
     deny: ["./heavy-check all", "cd backend && ./heavy-check all", "bash -c './heavy-check all'", "PATH=/x ./heavy-check all"],
     pass: ["orch slot heavy -- ./heavy-check all", "./heavy-check --version", "grep heavy-check a.txt"],
+  },
+  "block-kill-by-name.ts": {
+    deny: ["pkill -f vitest -n", "killall node", "cd /x && /usr/bin/pkill node", "bash -c 'pkill -f vitest'"],
+    pass: ["rg pkill", "pgrep -f vitest", "echo 'pkill node'", "kill 1234"],
   },
 }
 
