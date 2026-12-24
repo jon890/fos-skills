@@ -12,8 +12,8 @@ import { MODEL_TABLE, type ModelTable, type RowWorker } from "../../core/model-t
 import { gradeReviewers } from "../accounts/model-grade.ts"
 import { loadConfig } from "../config.ts"
 import { LINE_BREAK } from "../../core/text.ts"
-import { isPolicyCandidate, readRoutingSnapshot } from "../usage/routing-snapshot.ts"
-import type { StoredRow } from "../usage/routing-snapshot.ts"
+import { isPolicyCandidate, type StoredRow } from "../usage/routing-policy.schema.ts"
+import { readRoutingSnapshot } from "../usage/routing-snapshot.ts"
 
 // 행의 후보. 표에 없는 행이면 빈 목록이다
 export function rowWorkers(table: ModelTable, row: string | null | undefined): readonly RowWorker[] {
