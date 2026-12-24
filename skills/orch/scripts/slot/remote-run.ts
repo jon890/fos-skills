@@ -3,7 +3,9 @@
 // 묶어 보내는 방식은 skills/machine-cleanup/scripts/remote.ts 를 따른다.
 //
 // 보내는 것: 워크트리에서 git 이 추적하는 파일과 추적하지 않지만 무시 대상이 아닌 파일(`git ls-files -co --exclude-standard`).
-//     지워진 추적 파일은 뺀다. 커밋하지 않은 변경도 그대로 간다(스펙 DECISION16). tar 로 묶어 `ssh -o BatchMode=yes -T <별칭>` 의 표준 입력으로 보낸다.
+//     지워진 추적 파일은 뺀다. 커밋하지 않은 변경도 그대로 간다(스펙 DECISION16).
+//     하위 모듈과 중첩 저장소는 그 안에서 같은 목록을 따로 읽어 파일만 보낸다(packList). 폴더째 묶으면 그 안의 무시 대상(.env 등)과 .git 까지 가고,
+//     .git 때문에 원격의 `git add` 가 실패한다. tar 로 묶어 `ssh -o BatchMode=yes -T <별칭>` 의 표준 입력으로 보낸다.
 // 보내는 명령줄(remoteArgv): 맥에서만 맞는 경로를 원격에서 맞게 바꾼다. 바꿀 수 없으면 heavy-slot 이 원격으로 보내지 않고 맥에서 돌린다.
 //     첫 조각이 이 프로세스의 node(process.execPath)나 이름이 node 인 절대경로면 원격 PATH 의 `node` 로 바꾼다.
 //     워크트리 안 절대경로(`--x=/경로` 의 값 포함)는 작업 폴더 기준 상대 경로(`./` 나 `../` 로 시작)로 바꾼다.
@@ -414,11 +416,12 @@ export function judge(sshCode: number, started: boolean, exitCode: number | null
   return { kind: "unavailable", reason: `검사를 시작하지 못했다(ssh 종료 코드 ${sshCode})` }
 }
 
-// 보낼 파일 목록(워크트리 기준 상대 경로). 지워진 추적 파일은 뺀다
+// 보낼 파일 목록(워크트리 기준 상대 경로). 지워진 추적 파일은 뺀다. 폴더는 넣지 않는다.
+// git 이 폴더 하나로 내는 하위 모듈과 중첩 저장소는 그 안의 목록을 이어 붙인다. 받아 오지 않은 하위 모듈(.git 이 없음)은 보낼 파일이 없다
 type ListGit = (
   file: string,
   args: string[],
-  opts: { encoding: "utf8"; maxBuffer: number },
+  opts: { encoding: "utf8"; maxBuffer: number; env?: NodeJS.ProcessEnv },
 ) => {
   status: number | null
   stdout: string
@@ -426,19 +429,32 @@ type ListGit = (
   error?: Error
 }
 
+// git 훅에서 물려받은 GIT_DIR 류는 바깥 저장소를 가리켜, 중첩 저장소에서도 바깥 목록을 읽게 한다
+function nestedEnv(): NodeJS.ProcessEnv {
+  const { GIT_DIR: _dir, GIT_WORK_TREE: _tree, GIT_INDEX_FILE: _index, GIT_OBJECT_DIRECTORY: _objects, GIT_COMMON_DIR: _common, GIT_PREFIX: _prefix, ...env } = process.env
+  return env
+}
+
 export function packList(worktree: string, listGit: ListGit = spawnSync): string[] {
-  const done = listGit("git", ["-C", worktree, "ls-files", "-co", "--exclude-standard", "-z"], { encoding: "utf8", maxBuffer: 64 * 1024 * 1024 })
-  if (done.status !== 0) throw new Error(`보낼 파일을 읽지 못했다: ${done.stderr || done.error}`)
   const seen = new Set<string>()
-  for (const name of done.stdout.split("\0")) {
-    if (!name || seen.has(name)) continue
-    try {
-      lstatSync(join(worktree, name))
-    } catch {
-      continue
+  const list = (dir: string, env?: NodeJS.ProcessEnv) => {
+    const done = listGit("git", ["-C", dir ? join(worktree, dir) : worktree, "ls-files", "-co", "--exclude-standard", "-z"], { encoding: "utf8", maxBuffer: 64 * 1024 * 1024, env })
+    if (done.status !== 0) throw new Error(`보낼 파일을 읽지 못했다: ${done.stderr || done.error}`)
+    for (const given of done.stdout.split("\0")) {
+      if (!given) continue
+      const name = `${dir && `${dir}/`}${given.replace(/\/$/, "")}`
+      if (seen.has(name)) continue
+      let folder: boolean
+      try {
+        folder = lstatSync(join(worktree, name)).isDirectory()
+      } catch {
+        continue
+      }
+      if (!folder) seen.add(name)
+      else if (existsSync(join(worktree, name, ".git"))) list(name, nestedEnv())
     }
-    seen.add(name)
   }
+  list("")
   return [...seen]
 }
 
