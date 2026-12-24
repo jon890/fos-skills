@@ -340,6 +340,31 @@ describe("gh-review-post", () => {
       assert.equal(post(s, ["o/r", "5", "a.ts", "1", s.write("b2.md", `${REVIEW}/review.\n`), "낱말A"], dry).code, 1)
     })
 
+    test("코드 스팬과 코드 블록 안의 경로와 명령은 막지 않고, 코드 스팬 뒤의 봇 호출은 막는다", (t) => {
+      const s = setup(t)
+      const dry = { DRY_RUN: "1" }
+      const code = "`src/review/Foo.java` 와 `gh pr comment --body /review` 를 본다.\n\n```sh\ngh pr comment --body '@claude'\n```\n"
+      const inline = s.write("i.md", `${REVIEW}${code}`)
+      const passed = post(s, ["--batch", "o/r", "5", s.write("s.md", `${SUMMARY}${code}`), "낱말S", "--", `a.ts:1:${inline}`], dry)
+      assert.equal(passed.code, 0, passed.stderr)
+      for (const text of ["`Foo`/review 다", "`설정` 을 @claude 가 본다", "1. 가\n   ```sh\n   x\n2. @claude 확인"]) {
+        const args = ["--batch", "o/r", "5", s.write("s.md", SUMMARY), "낱말S", "--", `a.ts:1:${s.write("i.md", `${REVIEW}${text}\n`)}`]
+        const blocked = post(s, args, dry)
+        assert.equal(blocked.code, 1, text)
+        assert.match(blocked.stderr, /봇 재트리거 토큰/)
+      }
+    })
+
+    test("GitHub 웹에서 쓴 댓글처럼 줄바꿈이 CRLF 인 본문도 첫 줄의 등급을 읽는다", (t) => {
+      const s = setup(t)
+      const inline = s.write("i.md", REVIEW.replaceAll("\n", "\r\n"))
+      const done = post(s, ["--edit", "o/r", "5", "9", inline, "낱말A"], { DRY_RUN: "1" })
+      assert.equal(done.code, 0, done.stderr)
+      assert.match(done.stdout, /첫 줄 {3}: 🟠 \*\*P2 높음\*\*\n/)
+      const batch = post(s, ["--batch", "o/r", "5", s.write("s.md", SUMMARY), "낱말S", "--", `a.ts:1:${inline}`], { DRY_RUN: "1" })
+      assert.equal(batch.code, 0, batch.stderr)
+    })
+
     test("줄 번호가 정수가 아니면 등록 전에 1", (t) => {
       const s = setup(t)
       for (const line of ["abc", "1e3", "12.0", "0x10"]) {

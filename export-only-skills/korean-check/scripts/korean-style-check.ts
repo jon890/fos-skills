@@ -28,7 +28,7 @@
 //     0  통과. 경고만 있어도 0 이다 (--hook 모드는 위반이 있어도 늘 0 이다. 훅은 작업을 막지 않는다)
 //     1  금지어 발견
 //     2  검사기가 돌지 못함. 매핑 표 파일이 없거나, 표에서 금지어를 추출하지 못했거나,
-//        인자가 없거나 다루지 않는 옵션을 받았거나, 넘긴 경로에 파일이 없는 경우다
+//        인자가 없거나 다루지 않는 옵션을 받았거나, 넘긴 경로에 파일이 없거나 읽지 못한 경우다(권한이 없거나 UTF-8 이 아니다)
 //
 // 편집 직후 자동 검사 (settings.json 은 머신 로컬이라 추적하지 않으므로 여기 남긴다).
 // 하네스 설정의 PostToolUse 훅에 `node <이 파일 경로> --hook` 을 걸면 .md 를 쓸 때마다 검사한다.
@@ -64,7 +64,7 @@
 
 import { existsSync, realpathSync, statSync } from "node:fs"
 import { basename, dirname, join, relative, resolve } from "node:path"
-import { check as checkReadability, findingRows, isFailure, stepFence, type Fence } from "./check-readability.ts"
+import { check as checkReadability, findingRows, isFailure, stepFence, unread, type Fence, type Finding } from "./check-readability.ts"
 import { isMain, readStdin, spawnSync, write } from "./io.ts"
 import { pyJson, pyLen, pyReadText, pySplitLines, pyStrCompare, pyStrip, PY_SPACE } from "./kit/py.ts"
 import { renameSources } from "./renames.ts"
@@ -511,7 +511,15 @@ export function check(paths: string[], rules: string, matchers: Matcher[]): numb
     // 규칙 파일 자신은 건너뛴다 — 매핑 표가 곧 금지어 목록이라 전부 위반으로 잡힌다.
     if (isFile(rules) && sameFile(path, rules)) continue
 
-    const [found, warnings] = scan(path, matchers, advice)
+    let found: string[]
+    let warnings: string[]
+    try {
+      ;[found, warnings] = scan(path, matchers, advice)
+    } catch (error) {
+      unread(path, error)
+      status = 2
+      continue
+    }
     if (found.length || warnings.length) write(1, `${[...found, ...warnings].join("\n")}\n`)
     if (found.length) status = Math.max(status, 1)
   }
@@ -606,9 +614,17 @@ export function runHook(input: string, rules: string, matchers: Matcher[]): obje
   if (typeof target !== "string" || !target.endsWith(".md") || !isFile(target)) return null
   if (isFile(rules) && sameFile(target, rules)) return null
 
-  const [found, warnings] = scan(target, matchers, loadAdvice(rules))
+  let found: string[]
+  let warnings: string[]
+  let readable: Finding[]
+  try {
+    ;[found, warnings] = scan(target, matchers, loadAdvice(rules))
+    readable = checkReadability(target)
+  } catch (error) {
+    unread(target, error)
+    return null
+  }
   // 가독성 실패는 금지어 뒤, 경고는 금지어 검사기의 경고 뒤에 둔다. 실패부터 읽히게 하려는 것이다
-  const readable = checkReadability(target)
   const failed = readable.filter(isFailure)
   const rest = readable.filter((f) => !failed.includes(f))
   const rows = hookRows(target, [...found, ...failed.flatMap((f) => findingRows(f)), ...warnings, ...rest.flatMap((f) => findingRows(f))])

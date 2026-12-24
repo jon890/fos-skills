@@ -3,10 +3,10 @@
 // 명령 경로는 helpers.ts 의 CHECK 상수 하나다.
 
 import assert from "node:assert/strict"
-import { readdirSync, realpathSync } from "node:fs"
+import { readdirSync, realpathSync, writeFileSync } from "node:fs"
 import { join } from "node:path"
 import { describe, test } from "node:test"
-import { CHECK, SKILL_DIR, cleanEnv, run, tempDir, write } from "./helpers.ts"
+import { CHECK, READABILITY, SKILL_DIR, STYLE, cleanEnv, run, tempDir, write } from "./helpers.ts"
 
 const check = (args: string[], opts: { cwd?: string; env?: NodeJS.ProcessEnv } = {}) => run(CHECK, { ...opts, args })
 const PASS = (what: string) => `표기 검사 통과: ${what}\n`
@@ -75,6 +75,31 @@ describe("파일 모드", () => {
   test("인자가 없으면 2 다", () => {
     const done = check([])
     assert.deepEqual([done.code, done.stdout, done.stderr], [2, "", "검사할 파일이나 --text 나 --diff 가 필요하다\n"])
+  })
+  test("UTF-8 이 아니거나 권한이 없어 읽지 못한 파일은 통과(0)나 발견(1)이 아니라 2 이고, 나머지 파일은 끝까지 본다", () => {
+    const dir = tempDir()
+    const broken = join(dir, "euc.md")
+    writeFileSync(broken, Buffer.from([0xb9, 0xae, 0xbc, 0xad, 0x0a])) // EUC-KR 로 쓴 "문서"
+    const locked = write(join(dir, "locked.md"), "잠긴 문서다.\n", 0o000)
+    const bad = write(join(dir, "bad.md"), "장애를 트리아지한다 — 끝.\n")
+    // root 는 권한과 관계없이 읽는다
+    for (const target of process.getuid?.() === 0 ? [broken] : [broken, locked]) {
+      for (const [command, finding] of [
+        [CHECK, "금지어"],
+        [STYLE, "금지어"],
+        [READABILITY, "[DASH]"],
+      ] as const) {
+        const done = run([...command], { args: [target, bad] })
+        assert.equal(done.code, 2, `${command[1]} ${target}: ${done.stderr}`)
+        assert.ok(done.stderr.includes(`읽지 못했다: ${target}`), done.stderr)
+        assert.ok(done.stdout.includes(finding), done.stdout)
+      }
+      for (const command of [STYLE, READABILITY]) {
+        const hook = run([...command], { args: ["--hook"], input: JSON.stringify({ tool_input: { file_path: target } }) })
+        assert.deepEqual([hook.code, hook.stdout], [0, ""], hook.stderr)
+        assert.ok(hook.stderr.includes(`읽지 못했다: ${target}`), hook.stderr)
+      }
+    }
   })
   test("종료 코드는 둘 중 큰 값이다: 금지어 검사기가 2 로 끝나면 가독성 검사도 실패하면 2 다", () => {
     const path = file("고쳤다 — 빠졌다.\n")
