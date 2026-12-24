@@ -337,3 +337,23 @@ test("fetch 가 실패하면 2 로 끝난다", () => {
   assert.equal(r.code, 2)
   assert.ok(r.stderr.includes("git fetch 가 실패했다"), r.stderr)
 })
+
+test("저장소의 하위 폴더에서 불러도 루트 기준 tasks 의 번호를 센다", () => {
+  const c = setup()
+  c.commit("tasks/plan7-a/index.json", "plan7")
+  c.commit("web/app.ts", "web")
+  git(c.repo, "push", "--quiet", "-u", "origin", "HEAD")
+  const r = run(PLAN_NUMBER, { cwd: join(c.repo, "web"), env: c.env, commands: { gh: c.gh } })
+  assert.deepEqual([r.code, last(r.stdout)], [0, "다음 번호: 8"], r.stdout)
+  assert.ok(r.stdout.includes("origin/main 안에 있다"), r.stdout)
+})
+
+test("git 이력을 읽지 못하면 번호를 내지 않고 2 로 끝난다", () => {
+  const c = setup()
+  c.commit("tasks/plan7-a/index.json", "plan7")
+  c.remove("tasks", "삭제")
+  const broken: Command = (args, call) => (args.includes("log") ? { status: 128, stderr: "fatal: bad object" } : memoryCommand(args, call))
+  const { code, out, stderr } = c.scriptWith({ git: broken })
+  assert.deepEqual([code, out], [2, ""])
+  assert.match(stderr, /git 이력을 읽지 못했다.*fatal: bad object/)
+})

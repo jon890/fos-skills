@@ -38,7 +38,7 @@
 // 종료 코드:
 //   0  훑기 성공. 마지막 줄이 다음 번호다
 //   1  옵션에 값이 없다(옛 셸 구현의 `${2:?}` 가 이 코드로 끝났다)
-//   2  인자가 잘못됐거나, 저장소가 아니거나, fetch 가 실패했다.
+//   2  인자가 잘못됐거나, 저장소가 아니거나, fetch 나 이력 읽기가 실패했다.
 //      또는 tasks 이력에 계획 디렉터리가 있는데 이름 형식으로 해석한 번호가 0개다(형식이 저장소와 다르다)
 
 import { capture, isMain, spawnSync, write } from "./io.ts"
@@ -60,7 +60,7 @@ const HELP = `원격 브랜치와 git 이력까지 훑어 이미 쓰인 plan 번
   --allow-empty tasks 이력이 있는데 읽은 번호가 0개여도 1 을 낸다
 
 cwd 는 그 저장소 안이어야 한다.
-종료 코드: 0 성공, 1 옵션에 값이 없다, 2 인자 오류·저장소 아님·fetch 실패·이름 형식 불일치
+종료 코드: 0 성공, 1 옵션에 값이 없다, 2 인자 오류·저장소 아님·fetch 실패·이력 읽기 실패·이름 형식 불일치
 `
 
 type Args = { tasksDir: string; prefix: string; nameRegex: string; allowEmpty: boolean }
@@ -103,11 +103,6 @@ function parseArgs(argv: string[]): Args | number {
   return args
 }
 
-function gitOut(args: string[]): string {
-  const done = capture(["git", ...args])
-  return done.code === 0 ? done.stdout : ""
-}
-
 export function main(argv: string[]): number {
   const parsed = parseArgs(argv)
   if (typeof parsed === "number") return parsed
@@ -140,11 +135,22 @@ export function main(argv: string[]): number {
 
   // 이력은 한 번만 읽는다. ref 마다 git 을 따로 부르지 않는다(원격 ref 가 수백 개인 저장소에서 수 분이 걸렸다).
   // --full-history: 머지 전후 경로가 모두 없어도 중간에 지운 계획서를 빠뜨리지 않는다
-  const log = gitOut(["-c", "core.quotepath=off", "log", "--all", "--full-history", "--no-renames", "--name-status", "--format=%x01%S", "--", tasksDir])
+  // git 은 경로를 cwd 기준으로 읽으므로 저장소 루트에서 부른다. 하위 폴더에서 부르면 이력을 하나도 보지 못한다. 작업 트리가 없는 저장소는 cwd 그대로 쓴다
+  const top = capture(["git", "rev-parse", "--show-toplevel"])
+  const git = top.code === 0 ? ["git", "-C", top.stdout.trimEnd()] : ["git"]
+  const history = capture([...git, "-c", "core.quotepath=off", "log", "--all", "--full-history", "--no-renames", "--name-status", "--format=%x01%S", "--", tasksDir])
+  if (history.code !== 0) {
+    // 못 읽은 이력을 쓰인 번호가 없는 것으로 세면 이미 쓴 번호를 다시 내준다
+    write(2, `git 이력을 읽지 못했다. 번호를 신뢰할 수 없다: ${history.stderr.trim()}\n`)
+    return 2
+  }
+  const log = history.stdout
 
   // main 에 있는 번호는 머지됐지만 아직 지우지 않은 계획이다. 판단이 필요한 것은 main 밖에만 있는 번호다
   const mainRef = capture(["git", "rev-parse", "--verify", "--quiet", "origin/main"]).code === 0 ? "origin/main" : "HEAD"
-  const mainTree = gitOut(["-c", "core.quotepath=off", "ls-tree", "-d", "--name-only", mainRef, `${tasksDir}/`])
+  // 커밋이 없는 저장소는 HEAD 가 없어 실패한다. 그때는 main 에 계획이 없는 것이다
+  const tree = capture([...git, "-c", "core.quotepath=off", "ls-tree", "-d", "--name-only", mainRef, `${tasksDir}/`])
+  const mainTree = tree.code === 0 ? tree.stdout : ""
 
   // 브랜치 이름은 `fe-plan027-login` 이나 `plan/fe-027-login` 이다. 앞에 `feature/` 같은 디렉터리가 붙어도 읽는다
   let heads: string | null = null
