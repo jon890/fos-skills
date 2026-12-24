@@ -455,11 +455,13 @@ function parse(argv: string[]): Args | "help" {
         ? 5
         : ["detail-edit", "step-edit", "get"].includes(positionals[0])
           ? 4
-          : ["item", "items", "del-done", "clear-done"].includes(positionals[0]) || (positionals[0] === "del" && values.exact)
+          : ["item", "items", "del", "del-done", "clear-done"].includes(positionals[0])
             ? 2
             : 3
   if (positionals.length > limit) throw new Error(`모르는 인자: ${positionals.slice(limit).join(" ")}`)
   const [cmd, id, status, text, condition] = positionals
+  // 스크립트의 빈 변수가 홈의 보드를 고치거나 지우지 않게 한다
+  if (values.file === "") throw new Error("--file 이 비었다")
   if (!COMMANDS.includes(cmd)) throw new Error(`cmd 는 ${COMMANDS.join(", ")} 중 하나다: ${cmd}`)
   if (values.priority !== undefined && cmd !== "set") throw new Error("--priority 는 set 에만 쓴다")
   if ((values.fill !== undefined || values["if-task-ref"] !== undefined) && cmd !== "set") throw new Error("--fill, --if-task-ref 는 set 에만 쓴다")
@@ -758,7 +760,7 @@ function read(a: Args, board: Board, io: BoardIo): number {
           index += 1
           const number = key === source ? parseStep(line)?.[0] : undefined
           const check = number === undefined ? undefined : checks.find((one) => one.step === number)
-          io.stdout(check ? lineText(index, line).replace(/\n$/, `${checkMark(check)}\n`) : lineText(index, line))
+          io.stdout(check ? lineText(index, line).replace(/\n$/, () => `${checkMark(check)}\n`) : lineText(index, line))
         }
       }
       // PR 줄은 mark 번호 없이 화면과 같은 글로 낸다. 머지된 줄이 둘 이상이면 한 줄로 묶는다

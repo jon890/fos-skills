@@ -35,6 +35,11 @@ function absorbedLine(item: Item): Line[] {
   return text === null ? [] : [{ text, done: false }]
 }
 
+// 참고 줄의 글. 숫자로 시작해(「3 개 파일」, 「2026 계획」) 단계로 읽히면 앞에 「- 」 를 붙인다
+function noteText(text: string): string {
+  return parseStep({ text, done: false }) === null ? text : `- ${text}`
+}
+
 function put(item: Item, key: string, value: unknown): void {
   if (value === undefined || value === "" || (Array.isArray(value) && value.length === 0)) delete item[key]
   else item[key] = value
@@ -103,13 +108,13 @@ export function mergeSamePr(keep: Item, drop: Item, end: { keep: PrEnd; drop: Pr
     const body = line.text.replace(NUMBER, "")
     if (body === mergeText) continue
     const pr = end.drop.pr
-    const linked = new RegExp(`#${pr}(?!\\d)`).test(body) ? body : PR_WORD.test(body) ? body.replace(PR_WORD, `PR #${pr}`) : `${body} #${pr}`
+    const linked = new RegExp(`#${pr}(?![A-Za-z0-9])`).test(body) ? body : PR_WORD.test(body) ? body.replace(PR_WORD, `PR #${pr}`) : `${body} #${pr}`
     added.push({ text: withTitle(titleOf(drop), (title) => `${next}. ${title}: ${linked}`) ?? `${next}. ${linked}`, done: false })
     numbers.set(number, next++)
   }
   // 단계로 세지 않던 번호 붙은 줄은 번호를 뗀다. 그대로 옮기면 남긴 항목의 단계 번호와 겹친다
   const notes = ["details", "next"].flatMap((key) =>
-    linesOf(drop, key).flatMap((line) => (numberOf(line) === undefined ? [line] : key === dropKey ? [] : [{ ...line, text: line.text.replace(NUMBER, "") }])),
+    linesOf(drop, key).flatMap((line) => (numberOf(line) === undefined ? [line] : key === dropKey ? [] : [{ ...line, text: noteText(line.text.replace(NUMBER, "")) }])),
   )
   const key = keepKey ?? "details"
   // 단계가 next 에 있는 항목이면 참고 줄은 details 에 둔다. next 의 번호 없는 줄은 끝나지 않은 할 일로 세어 항목이 닫히지 않는다
@@ -144,7 +149,7 @@ const refOf = (item: Item): string => String(item["task-ref"] ?? "")
 // 진행 칸에 단계 수(2/5)가 아닌 글이 있으면 정할 내용이다. 합치면 칸이 지워져 줄로 옮긴다
 function progressNote(item: Item): Line[] {
   const text = typeof item.progress === "string" ? item.progress.trim() : ""
-  return text && text !== "auto" && !/^\d+\s*\/\s*\d+$/.test(text) ? [{ text: `${titleOf(item)}에서 정할 것: ${text}`, done: false }] : []
+  return text && text !== "auto" && !/^\d+\s*\/\s*\d+$/.test(text) ? [{ text: noteText(`${titleOf(item)}에서 정할 것: ${text}`), done: false }] : []
 }
 
 // 끝난 줄의 사건 꼬리표를 참고 글로 바꾼다. 꼬리표가 남으면 동기화가 합친 항목의 다른 PR 을 반영하지 않는다
@@ -201,7 +206,7 @@ export function mergeBundle(parts: BundlePart[], title: string, defaults: Readon
       for (const line of linesOf(item, from)) {
         if (from === source && numberOf(line) !== undefined) continue
         // 단계로 세지 않던 번호 붙은 줄은 번호를 뗀다. 그대로 옮기면 단계 번호와 겹친다
-        ;(from === "next" ? todos : notes).push({ ...line, text: line.text.replace(NUMBER, "") })
+        ;(from === "next" ? todos : notes).push({ ...line, text: noteText(line.text.replace(NUMBER, "")) })
       }
     }
     const lead = refOf(merged)
@@ -218,7 +223,7 @@ export function mergeBundle(parts: BundlePart[], title: string, defaults: Readon
         numbers.set(number, stage.merge)
         continue
       }
-      const linked = merging && stage && !new RegExp(`#${link.pr}(?!\\d)`).test(text) ? `${text} #${link.pr}` : text
+      const linked = merging && stage && !new RegExp(`#${link.pr}(?![A-Za-z0-9])`).test(text) ? `${text} #${link.pr}` : text
       const to = add(item, (old) => `${head}${linked.includes(old) ? linked : linked ? `${old}: ${linked}` : old}${ref}`, `${head}${linked}${ref}`)
       numbers.set(number, to)
       if (merging && stage) merges.push(to)
