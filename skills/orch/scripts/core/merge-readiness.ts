@@ -13,6 +13,7 @@ import { judgeMigrations, judgeReview, maxByModule, migrationOf, reviewSkipText,
 import type { Migration, PrAuthor, ReviewConfig, ReviewNote } from "./auto-merge.ts"
 import type { BoardItem } from "./board-details.ts"
 import { prNumbers } from "./board-details.ts"
+import { reflectedPrs } from "./board.ts"
 import { boardWorkerRows } from "./board-workers.ts"
 import { allowedFailures, checkName, currentChecks, failedChecksText, judgeChecks, requiredFor, rulesRequire } from "./checks.ts"
 import type { RequiredRule } from "./config-keys.ts"
@@ -857,10 +858,14 @@ export function matchBoardItems(all: readonly BoardItem[], pr: string, branch: s
       .sort((a, b) => String(a.at ?? "").localeCompare(String(b.at ?? "")))
       .at(-1)
   const byRow = items.filter((i) => open(i) && !byBranch.includes(i) && rowOf(i) !== undefined)
-  for (const i of [...byBranch, ...byRow]) {
+  const matched = [...byBranch, ...byRow]
+  const linkable = matched.filter((i) => !reflectedPrs(i).has(pr))
+  // 되돌린 PR 은 다시 잇지 않는다. 다른 항목이 없으면 이미 아는 항목(pr)으로 알려, PR 마무리가 되돌린 항목인 줄 알고 업무를 끝내지 않게 한다
+  if (matched.length > 0 && linkable.length === 0) return { by: "pr", ids: matched.map(boardId) }
+  for (const i of linkable) {
     const row = rowOf(i)
     if (row) rows[boardId(i)] = row.worktree
   }
-  const ids = [...byBranch, ...byRow].map(boardId)
+  const ids = linkable.map(boardId)
   return ids.length > 0 ? { by: "branch", ids, ...(Object.keys(rows).length > 0 ? { rows } : {}) } : null
 }

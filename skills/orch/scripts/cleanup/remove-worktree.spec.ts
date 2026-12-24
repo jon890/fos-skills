@@ -966,11 +966,29 @@ describe("옛 경로", () => {})
 describe("정리 명령(cleanup-sweep)이 직접 지우는 워크트리", () => {
   const { fx, runSweep, exists, gone } = sweep
 
+  // 메모리 git 은 커밋과 시각을 담은 reflog, 서브모듈 옵션을 모른다. 검증 워크트리마다 HEAD 가 거쳐 간 커밋을 최근 것부터 둔다
+  const headLog = new Map<string, string[]>()
+
+  beforeEach(() => {
+    headLog.clear()
+    const run = fx.git.run.bind(fx.git)
+    fx.git.run = (args, call) => {
+      if (!args.includes("--format=%H %gd"))
+        return run(
+          args.filter((arg) => arg !== "--ignore-submodules=none"),
+          call,
+        )
+      const at = Math.floor((Date.now() - VERIFY_TTL_MS - 60_000) / 1000)
+      return { code: 0, stdout: (headLog.get(args[1]) ?? []).map((sha) => `${sha} HEAD@{${at}}\n`).join(""), stderr: "", timedOut: false }
+    }
+  })
+
   function oldVerify(name: string): string {
     const path = verifyPath(fx.repo, name)
     sweep.git("-C", fx.repo, "worktree", "add", "-q", "--detach", path, "origin/main")
     const sha = sweep.git("-C", path, "rev-parse", "HEAD")
     writeVerifyRecord(fx.repo, { name, path, sha, at: new Date(Date.now() - VERIFY_TTL_MS - 60_000).toISOString(), session: null })
+    headLog.set(path, [sha])
     return path
   }
 
@@ -1014,6 +1032,7 @@ describe("정리 명령(cleanup-sweep)이 직접 지우는 워크트리", () => 
     const path = oldVerify("moved")
     sweep.git("-C", path, "commit", "-q", "--allow-empty", "-m", "검증 중에 만든 커밋")
     const head = sweep.git("-C", path, "rev-parse", "HEAD")
+    headLog.set(path, [head, ...headLog.get(path)!])
     for (const args of [[], ["--apply"]]) {
       const out = await runSweep(args)
       exists(path, out)

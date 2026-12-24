@@ -9,7 +9,7 @@
 // 나이는 파일의 `created`(조사 시각, 초)로 계산한다. 삭제 시점의 시각으로 다시 재면 조사 때 기준에 안 든 폴더가 그사이 나이를 먹어 승인받은 개수보다 많이 지워진다.
 // 지우기 직전에 폴더마다 다시 확인하고, 하나라도 다르면 남기고 이유를 낸다.
 //   1. 경로가 기록 폴더(`projects`) 바로 아래의 실제 폴더이고 심볼릭 링크가 아니다
-//   2. 기록 안의 `cwd` 가 조사 때와 같고 지금도 없다
+//   2. 기록 안의 `cwd` 가 조사 때와 같고 지금도 없다. 폴더 안 다른 기록의 `cwd` 도 모두 없다
 //   3. 폴더 안 파일의 가장 늦은 수정 시각이 조사 때와 같다(그사이 세션이 기록을 이었으면 남긴다)
 // --apply 가 없으면 아무것도 바꾸지 않고 무엇을 할지만 보인다.
 //
@@ -20,7 +20,7 @@ import { readArgs, type Entry } from "./cli.ts"
 import { isMain, readInput, rjust, rstrip, write } from "./io.ts"
 import { pyStrCompare } from "./kit/py.ts"
 import { abspath, basename, dirname, exists, isDir, isSymlink, loadJson, osErrorMessage, parsePyFloat, pyG } from "./pylike.ts"
-import { folderStats, human, readCwd } from "./survey_sessions.ts"
+import { folderStats, human, liveCwd, readCwd } from "./survey_sessions.ts"
 
 const USAGE = `usage: delete_sessions.ts [-h] --older-than-days OLDER_THAN_DAYS [--apply]
                           orphan_json
@@ -69,6 +69,9 @@ export function recheck(item: Json, base: string): string | null {
   if (cwd === null) return "cwd 를 읽을 수 없다"
   if (cwd !== item.cwd) return `cwd 가 조사 때와 다르다: ${cwd}`
   if (exists(cwd)) return `cwd 가 다시 생겼다: ${cwd}`
+  const live = liveCwd(path)
+  if (live?.unreadable) return `읽지 못한 기록이 있어 확인하지 못함: ${live.path}`
+  if (live) return `아직 쓰는 작업 폴더의 기록이 섞여 있다: ${live.path}`
   const [, newest] = folderStats(path)
   if (newest === null || Math.abs(newest - item.newest_mtime) > MTIME_TOLERANCE) return "조사 뒤 수정 시각이 바뀌었다(세션이 기록을 이었다)"
   return null

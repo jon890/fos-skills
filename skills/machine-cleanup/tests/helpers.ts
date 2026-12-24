@@ -6,7 +6,8 @@
 // git 은 메모리 가짜(testkit git-memory), du 는 host.ts 의 같은 프로세스 판이다.
 // 자식의 PATH 는 가짜 폴더와 git, du 자리표시 폴더뿐이다. 이 머신의 docker, gh, colima 가 섞이지 않는다.
 
-import { mkdirSync, writeFileSync } from "node:fs"
+import fs, { mkdirSync, writeFileSync } from "node:fs"
+import { syncBuiltinESMExports } from "node:module"
 import { delimiter, dirname, join } from "node:path"
 import { fakeBin, linkBin, type FakeBin, type FakeRule } from "../../../modules/testkit/fake-bin.ts"
 import { MemoryGit } from "../../../modules/testkit/git-memory.ts"
@@ -24,6 +25,22 @@ export function write(path: string, text = "", mode = 0o644): string {
   mkdirSync(dirname(path), { recursive: true })
   writeFileSync(path, text, { mode })
   return path
+}
+
+// fn 을 부르는 동안 dir 의 목록 읽기만 EACCES 로 실패시킨다. 권한 비트로 막으면 root 에서는 읽힌다
+export function withUnreadable<T>(dir: string, fn: () => T): T {
+  const real = fs.readdirSync
+  fs.readdirSync = ((path: string, ...rest: unknown[]) => {
+    if (path === dir) throw Object.assign(new Error("EACCES"), { code: "EACCES" })
+    return (real as (...args: unknown[]) => unknown)(path, ...rest)
+  }) as typeof real
+  syncBuiltinESMExports()
+  try {
+    return fn()
+  } finally {
+    fs.readdirSync = real
+    syncBuiltinESMExports()
+  }
 }
 
 // 임시 홈과 가짜 실행 파일 폴더. env 의 PATH 는 가짜 폴더와 도구(git, du) 자리표시 폴더뿐이다

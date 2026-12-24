@@ -1,5 +1,5 @@
 import assert from "node:assert/strict"
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs"
+import { chmodSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { after, before, describe } from "node:test"
@@ -75,6 +75,25 @@ describe("loadConfig", () => {
   test("파일이 없으면 빈 객체다", () => {
     assert.deepEqual(loadConfig(repo), {})
     assert.deepEqual(loadConfig(repo, { file: join(tmp, "missing.json") }), {})
+  })
+
+  test("끊긴 링크와 열 수 없는 대상은 없는 설정으로 보지 않고 ConfigError 다", () => {
+    const broken = join(tmp, "broken-link.json")
+    symlinkSync(join(tmp, "no-such-target.json"), broken)
+    const folder = join(tmp, "folder-link.json")
+    symlinkSync(repo, folder)
+    for (const target of [broken, folder]) {
+      assert.throws(
+        () => loadConfig(repo, { file: target }),
+        (e: unknown) => e instanceof ConfigError && e.message.includes(target),
+      )
+      const read = readConfigFile(repo, target)
+      assert.equal(read.exists, true)
+      assert.ok(read.error)
+      assert.throws(() => updateConfig(repo, () => ({}), { file: target }), ConfigError)
+      assert.equal(lstatSync(target).isSymbolicLink(), true)
+    }
+    assert.equal(existsSync(join(tmp, "no-such-target.json")), false)
   })
 
   test("빈 객체 파일은 빈 객체다", () => {
@@ -279,6 +298,30 @@ describe("updateConfig", () => {
     assert.deepEqual(readConfigFile(dir).value, { routing: { review_author: "bot" }, pipeline: { tick_sec: 60 } })
     assert.equal(existsSync(`${target}.lock`), false)
     assert.equal(existsSync(`${target}.${process.pid}.tmp`), false)
+  })
+
+  test("링크면 원본에 원래 권한으로 쓰고 링크를 남긴다", () => {
+    const dir = join(tmp, "update-link")
+    mkdirSync(join(dir, ".orch"), { recursive: true })
+    const original = join(dir, "original.json")
+    writeFileSync(original, '{ "routing": { "review_author": "old" } }')
+    chmodSync(original, 0o600)
+    const link = join(dir, ".orch/config.json")
+    symlinkSync("../original.json", link)
+    updateConfig(dir, () => ({ routing: { review_author: "new" } }))
+    assert.equal(lstatSync(link).isSymbolicLink(), true)
+    assert.deepEqual(JSON.parse(readFileSync(original, "utf8")), { routing: { review_author: "new" } })
+    assert.equal(statSync(original).mode & 0o777, 0o600)
+  })
+
+  test("링크가 아닌 파일도 원래 권한을 지킨다", () => {
+    const target = file("{}")
+    // umask 가 지우는 비트까지 지키는지 본다
+    for (const mode of [0o600, 0o666]) {
+      chmodSync(target, mode)
+      updateConfig(repo, () => ({ routing: {} }), { file: target })
+      assert.equal(statSync(target).mode & 0o777, mode)
+    }
   })
 
   test("깨진 JSON, 변경 함수의 거절과 잠금 실패는 원본을 그대로 둔다", () => {

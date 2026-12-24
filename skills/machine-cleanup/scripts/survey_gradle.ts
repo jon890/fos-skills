@@ -2,7 +2,7 @@
 // Gradle wrapper 버전 사용처, 캐시된 배포판, 실행 중 데몬을 비교해 삭제 후보를 보인다. 읽기 전용이다.
 //
 // 사용법: survey_gradle.ts [루트...]    기본 루트는 ~/projects ~/personal
-// 종료 코드: 0 조사 완료.
+// 종료 코드: 0 조사 완료, 1 실행 중 데몬을 확인하지 못함. 이때는 삭제 후보와 명령을 내지 않는다.
 // 지워도 wrapper 가 필요할 때 다시 받는다.
 //
 // 옛 셸 스크립트의 find, grep, sort 조합과 같은 결과를 낸다. 줄 정렬과 glob 순서는 바이트(UTF-8) 순서다.
@@ -148,7 +148,9 @@ export function main(argv: string[]): number {
   write(1, "\n## 실행 중 데몬 버전\n")
   const running = new Set<string>()
   const pgrep = runText(["pgrep", "-fl", "GradleDaemon"], { timeoutSec: 60, closeStdin: true })
-  if (!pgrep.failure) {
+  // pgrep 은 맞는 프로세스가 없으면 출력 없이 1 로 끝난다. 그 밖의 실패는 데몬이 없다는 뜻이 아니다
+  const daemonsKnown = !pgrep.failure && (pgrep.code === 0 || (pgrep.code === 1 && !pgrep.stderr.trim()))
+  if (daemonsKnown) {
     for (const line of pgrep.stdout.split("\n")) {
       for (const m of line.matchAll(/gradle-[0-9.]+/g)) {
         const v = versionIn(m[0])
@@ -156,10 +158,15 @@ export function main(argv: string[]): number {
       }
     }
   }
-  if (running.size) for (const v of [...running].sort(byteCompare)) write(1, `${v}\n`)
+  if (!daemonsKnown) write(1, "확인하지 못함\n")
+  else if (running.size) for (const v of [...running].sort(byteCompare)) write(1, `${v}\n`)
   else write(1, "없음\n")
 
   write(1, "\n## 삭제 후보 (사용처도 데몬도 없는 버전)\n")
+  if (!daemonsKnown) {
+    write(1, `실행 중 데몬을 확인하지 못해 후보를 내지 않는다: ${pgrep.message || pgrep.stderr.trim() || `pgrep 종료 코드 ${pgrep.code}`}\n`)
+    return 1
+  }
   // 경로는 한 줄에 하나씩, 실제로 있는 것만 낸다. 지우는 명령은 glob 반복문이 아니라 이 경로를 그대로 적은 한 줄이다
   const paths: string[] = []
   for (const v of sorted) {
