@@ -247,7 +247,7 @@ describe("질문 전달의 엇갈림", () => {
     const rename = fs.renameSync
     let writes = 0
     const cut = t.mock.method(fs, "renameSync", (from: fs.PathLike, to: fs.PathLike) => {
-      if (/-q1\.json$/.test(String(to)) && ++writes === 2) throw new Error("끊김")
+      if (String(to).endsWith("-q1.json") && ++writes === 2) throw new Error("끊김")
       rename(from, to)
     })
     syncBuiltinESMExports()
