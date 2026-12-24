@@ -1339,11 +1339,13 @@ function apply(a: A, board: Board, warn: Warn, now: Date): boolean | OpValue | U
     const after = flat(record.after)
     const moved = Object.keys(after).filter((key) => !sameValue(now[key], after[key]))
     if (moved.length) throw new Refused(`반영 뒤 바뀐 것이 있어 되돌리지 않는다: ${moved.map(autoLabel).join(", ")}`)
-    restoreAuto(item, flat(record.before))
     const pr = String(record.pr)
+    const current = String(item.pr ?? "").match(/\d+/g) ?? []
+    restoreAuto(item, flat(record.before))
     if (record.kind === "merge" || record.kind === "link") {
       item["auto-undone"] = [...new Set([...undonePrs(item), pr])]
-      const remaining = (String(item.pr ?? "").match(/\d+/g) ?? []).filter((number) => number !== pr)
+      // 반영 전의 PR 에 그 뒤로 이은 PR 을 더하고 되돌리는 PR 만 뺀다
+      const remaining = [...new Set([...(String(item.pr ?? "").match(/\d+/g) ?? []), ...current])].filter((number) => number !== pr)
       if (remaining.length) item.pr = prValue(remaining.join(", "))
       else delete item.pr
     }
