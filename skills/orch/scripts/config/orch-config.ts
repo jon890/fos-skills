@@ -16,6 +16,7 @@ import { orchContext } from "../lib/bundle.ts"
 import { renderHelp } from "../lib/help/format.ts"
 import { configNext, GET, SET, SHOW, UNSET } from "../lib/help/config.ts"
 import { loopStatus } from "../lib/coordinator/loop.ts"
+import { repoArgProblem } from "../lib/git.ts"
 import { requireMigrated } from "../lib/paths.ts"
 
 const USAGE =
@@ -32,7 +33,7 @@ function parse(args: string[]) {
     json = false,
     literal = false,
     machine = false,
-    repoGiven = false,
+    repoGiven: string | null = null,
     all = false
   const values: string[] = []
   for (let i = 0; i < rest.length; i++) {
@@ -46,13 +47,14 @@ function parse(args: string[]) {
       const value = word === "--repo" ? rest[++i] : word.slice(7)
       if (!value || value.startsWith("--")) throw new UsageError("--repo 에 폴더를 준다")
       repo = resolve(value)
-      repoGiven = true
+      repoGiven = value
     } else if (word.startsWith("--")) throw new UsageError(`모르는 옵션이다: ${word}`)
     else values.push(word)
   }
   // 진입점이 작업 폴더로 채운 --repo(ORCH_CONTEXT 의 repo=cwd)는 사람이 준 값이 아니라 --machine 이면 무시한다.
   // 진입점은 사람이 --repo 를 주면 채우지 않으므로, 이 신호가 있으면 받은 --repo 는 모두 진입점이 붙인 것이다
-  if (machine && repoGiven && orchContext().repo !== "cwd") throw new UsageError("--machine 과 --repo 는 함께 쓰지 않는다")
+  const typed = repoGiven !== null && orchContext().repo !== "cwd" ? repoGiven : null
+  if (machine && typed !== null) throw new UsageError("--machine 과 --repo 는 함께 쓰지 않는다")
   if (machine && all) throw new UsageError("--all 은 저장소 설정에만 쓴다")
   if (verb === "show" ? values.length > 1 : verb === "get" ? values.length !== 1 : verb === "set" ? values.length < 2 || values.length % 2 !== 0 : values.length < 1)
     throw new UsageError("동작에 맞는 인자를 준다")
@@ -64,6 +66,9 @@ function parse(args: string[]) {
   } catch (error) {
     throw new UsageError((error as Error).message)
   }
+  // 없는 폴더를 그대로 쓰면 그 아래에 새 설정을 만들고 대상 저장소는 그대로다. 작업 폴더로 채운 값은 git 밖에서도 돌게 보지 않는다
+  const problem = typed === null ? null : repoArgProblem(typed)
+  if (problem) throw new UsageError(problem)
   return { verb, repo, json, values, paths, machine, all }
 }
 
@@ -95,7 +100,8 @@ function runMachine(verb: string, values: string[], paths: string[][], json: boo
       if (!isObject(raw)) throw new ConfigError("머신 설정의 최상위는 객체여야 한다")
       const next = structuredClone(raw)
       for (const [i, names] of paths.entries()) {
-        if (!machineKnown(names)) throw new ConfigError(`모르는 키: ${names.join(".")}`)
+        // unset 은 저장소 설정과 같이 오타 키와 모르는 절도 지운다
+        if (verb === "set" && !machineKnown(names)) throw new ConfigError(`모르는 키: ${names.join(".")}`)
         const old = getAt(raw, names)
         if (verb === "set") {
           const text = values[i * 2 + 1]
@@ -274,10 +280,15 @@ export async function main(argv: string[] = process.argv.slice(2)): Promise<numb
       const issues = await import("../lib/board/issues.ts")
       const enabled = issueChange.names.length === 1 ? getAt(issueChange.value, ["enabled"]) : issueChange.value
       const before = issueChange.names.length === 1 ? getAt(issueChange.old, ["enabled"]) : issueChange.old
-      if (enabled === true && before !== true) {
-        const count = await issues.recordBaseline(repo)
-        warn(`지금 있는 기능 항목 ${count}개는 기존 항목으로 보고 이슈를 자동으로 만들지 않는다. 필요하면 orch board issue <항목> 로 만든다`)
-      } else if (enabled !== true) await issues.dropBaseline(repo)
+      // 설정은 이미 저장했다. 목록을 못 남겨도 거절(1)로 끝내지 않는다. 처음 이슈를 다루는 쪽이 목록을 남긴다(lib/board/issues.ts 의 baselineOf)
+      try {
+        if (enabled === true && before !== true) {
+          const count = await issues.recordBaseline(repo)
+          warn(`지금 있는 기능 항목 ${count}개는 기존 항목으로 보고 이슈를 자동으로 만들지 않는다. 필요하면 orch board issue <항목> 로 만든다`)
+        } else if (enabled !== true) await issues.dropBaseline(repo)
+      } catch (error) {
+        warn(`설정은 저장했다. ${(error as Error).message}`)
+      }
     }
     const restart = schema.RESTART_KEYS.filter((key) => changes.some((change) => change.changed && within(key, change.names.join("."))))
     if (restart.length > 0) {
