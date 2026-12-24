@@ -45,6 +45,7 @@ export const LAUNCH: HelpDoc = {
     ["--origin, --continued-from", "returned 나 stopped, 이어받는 앞 dispatch"],
     ["--limited-provider", "이번에 건너뛸 제공자"],
     ["--no-pr", "PR 없는 일로 기록한다. 다시 띄울 때도 준다"],
+    ["--open-pr-ack", "초과 이유"],
     ["--preflight", "검사만 한다. --task 와 함께"],
     WATCH,
     ...ACKS,
@@ -181,10 +182,10 @@ export const WAIT_LIST: HelpDoc = {
 export const CLOUD_LIST: HelpDoc = {
   command: "orch worker cloud-list",
   purpose:
-    "클라우드 세션에서 도는 작업과 끝난 작업의 시작 시각, 세션 주소, PR 을 낸다. 10분이 지나도 원격에 브랜치가 없는 작업에는 `시작 확인 안 됨` 과 글을 다시 보낸 횟수, 다음 시각을 붙인다. 세션 주소는 커밋과 PR 에 적지 않는다.",
+    "클라우드 세션에서 도는 작업과 끝난 작업의 시작 시각, 세션 주소, PR 을 낸다. 메인 저장소에서 부르면 함께 맡은 저장소(pipeline.main_repos)의 작업도 끝에 저장소 이름을 붙여 낸다. 맡아 도는 상주 루프가 없는 저장소의 끝나지 않은 작업은 `맡은 상주 루프 없음` 으로 낸다. 끝난 작업이면 그 저장소에서 cloud-done 을 부른다. 10분이 지나도 원격에 브랜치가 없는 작업에는 `시작 확인 안 됨` 과 글을 다시 보낸 횟수, 다음 시각을 붙인다. 세션 주소는 커밋과 PR 에 적지 않는다.",
   args: "[--json] [--repo DIR]",
-  options: [["--json", "JSON 으로 낸다"], REPO],
-  exit: "0 성공, 1 기록 읽기 실패",
+  options: [["--json", "JSON 으로 낸다. repo 칸이 작업의 저장소다"], REPO],
+  exit: "0 성공, 1 읽지 못한 기록이 있다. 읽은 저장소의 작업은 낸다",
 }
 
 export const CLOUD_DONE: HelpDoc = {

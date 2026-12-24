@@ -13,25 +13,43 @@
 //   cloudOnly 는 지시서가 `cloud: only` 인 요청이다. 어느 경우에도 맥의 차례에 들지 않고 뒤의 요청도 막지 않는다. 무엇을 기다리는지는 cloudBlocked 에 적는다.
 //   지시서를 고치면 달라지므로 상주 루프가 틱마다 지시서의 현재 값으로 맞춘다(syncCloudOnly).
 //   cloudSpecLost 는 그 지시서를 읽지 못한다고 상주 루프가 이미 알렸다는 표시다. 다시 읽히면 지운다.
+//   waitBoard 는 기다리는 동안 보드에 올린 항목이다(lib/cloud/board.ts 의 「기다리는 동안」). 시작하지 않고 목록에서 빠지면 editLaunchWaits 가 그 줄을
+//   결과 LAUNCH-WAIT-DROPPED 로 파일에만 남기고, settleWaitBoards 가 보드와 이슈를 되돌린 뒤 지운다. 남긴 줄은 launchWaits 와 다른 고치기에 보이지 않는다.
 //   cloudFailures 는 그 요청이 세션 없이 끝난 횟수다. 한도에 이르면 lib/cloud/dispatch.ts 가 결과를 붙여 한 번 알리고 뺀다.
+// 열린 PR 상한  설정 pipeline.max_open_prs(core/open-pr-limit.ts)가 1 이상일 때만 새 작업(newWork)이 본다. 걸린 항목은 prHold 에 이유를 적고 맥과 클라우드의 차례에서 뺀다.
+//   수는 대기 목록 잠금 안에서 센다. 그래야 맥과 클라우드가 거의 동시에 시작해도 하나만 마지막 자리를 받는다. 열린 PR 목록과 살아 있는 dispatch 는 잠금 앞에서 읽는다(openPrGate).
+//   시작했지만 PR 이 없는 작업은 세 곳에서 읽는다: 준비 중인 띄우기(queue/open-pr-starts.json), 띄운 기록 가운데 살아 있는 dispatch, 클라우드에서 도는 작업.
+//   newWork 와 openPrAck 는 등록할 때 정한 값을 끝까지 쓴다. 워크트리를 만든 뒤 다시 시도하면 인자가 --worktree 로 바뀌어 이어 고치는 일로 보이기 때문이다.
 import { randomUUID } from "node:crypto"
 import { existsSync, readFileSync } from "node:fs"
 import { join } from "node:path"
 import { writeFileAtomic } from "../../../../../modules/kit/atomic-write.ts"
 import { issueKey } from "../../core/issue-text.ts"
 import { isObject } from "../../core/json.ts"
+import { limited, limitReason, openPrLimit, takesTurn, unopenedCount, type NewWork, type OpenPrs } from "../../core/open-pr-limit.ts"
+import { LIVE_DISPATCH } from "../../core/workers.ts"
+import { allWorkers, LookupError } from "../cleanup/ownership.ts"
+import { optionValue } from "../args.ts"
+import { withIssueLock } from "../board/issues.ts"
+import { boardMoved, dropWaitItem, linkCloudIssue, raisable, raiseWaitItem, restWaitItem, validWaitBoard, type WaitBoard } from "../cloud/board.ts"
 import { cloudEnabled, cloudOnlyProblem, MAC_FIX } from "../cloud/gate.ts"
-import { cloudRecords, freshId, sessionRefusal, unfinishedClouds } from "../cloud/records.ts"
+import { cloudRecords, counted, freshId, sessionRefusal, unfinishedClouds, type CloudRecord } from "../cloud/records.ts"
+import { loadConfig } from "../config.ts"
 import { locked } from "../flock.ts"
+import { apiTarget, isOwnPr, ownAuthors } from "../github/gh.ts"
+import { github, jsonResult } from "../github/port.ts"
 import { publishWaiting, type LastTry } from "../machine/launch-turn.ts"
 import { finished, readRecords, recordedAtOf } from "../distribution/handoff-records.ts"
 import { limitWaiting, retryWaiting } from "./launch-retry.ts"
-import type { LaunchRequest, LaunchWait } from "./launch-wait-row.ts"
+import type { LaunchRequest, LaunchWait as WaitRow } from "./launch-wait-row.ts"
+import { allLaunches, type Launch } from "./launched.ts"
 import { loopStatus } from "../coordinator/loop.ts"
+import { reviewPrOfSpec, verifySpecOf } from "../review/review.ts"
 import { reserveWorker, type WorkerLease } from "../machine/machine-capacity.ts"
 import { ensure, pathOf } from "../paths.ts"
-import { branchesOf } from "../spec/spec.ts"
-import { cloudOnlySpec, specMeta, type SpecFrontmatter } from "../spec/spec-frontmatter.ts"
+import { noPrInstruction } from "../spec/completion.ts"
+import { branchesOf, launchBranch } from "../spec/spec.ts"
+import { cloudOnlySpec, readSpecFrontmatter, specMeta, type SpecFrontmatter } from "../spec/spec-frontmatter.ts"
 import { identity, sameIdentity } from "../process.ts"
 
 export const REPLAY_ID = "ORCH_LAUNCH_WAIT_ID"
@@ -44,7 +62,8 @@ export const WAIT_NOTICE_MS = 30 * 60_000
 // 같은 항목의 정리가 단계 줄을 고치기 전에 띄우기가 막힌 이유. 자리는 잡지 않는다(deferLaunch).
 export const FINISH_WAIT_REASON = "같은 보드 항목의 정리(finish)가 돌아 단계가 아직 맞지 않는다. 정리가 끝나면 다시 판정한다"
 
-export type { LaunchRequest, LaunchWait } from "./launch-wait-row.ts"
+export type { LaunchRequest } from "./launch-wait-row.ts"
+export type LaunchWait = WaitRow & { waitBoard?: WaitBoard }
 
 const textOrNone = (value: unknown) => value === undefined || typeof value === "string"
 const cloudFields = (row: Record<string, unknown>) =>
@@ -54,6 +73,7 @@ const cloudFields = (row: Record<string, unknown>) =>
   (row.cloudOnly === undefined || row.cloudOnly === true) &&
   (row.cloudSpecLost === undefined || row.cloudSpecLost === true) &&
   (row.cloudFailures === undefined || Number.isInteger(row.cloudFailures)) &&
+  validWaitBoard(row.waitBoard) &&
   textOrNone(row.cloudBlocked) &&
   textOrNone(row.cloudReturned)
 
@@ -77,6 +97,9 @@ function list(file: string): LaunchWait[] {
           (row.verification === undefined || typeof row.verification === "string") &&
           (row.distributeNote === undefined || typeof row.distributeNote === "string") &&
           cloudFields(row) &&
+          (row.newWork === undefined || row.newWork === "pr" || row.newWork === "no-pr") &&
+          textOrNone(row.openPrAck) &&
+          textOrNone(row.prHold) &&
           (row.spec === null || typeof row.spec === "string") &&
           Number.isFinite(row.registeredAt),
       )
@@ -94,8 +117,15 @@ function list(file: string): LaunchWait[] {
 }
 
 export function launchWaits(repo: string): LaunchWait[] {
-  return list(join(pathOf("queue", repo), "launch-wait.json"))
+  return savedRows(repo).filter((row) => !isDropped(row))
 }
+
+const savedRows = (repo: string): LaunchWait[] => list(join(pathOf("queue", repo), "launch-wait.json"))
+
+// 목록에서 빠졌지만 보드를 아직 되돌리지 않은 줄. 결과를 붙여 두어 이 값을 모르는 옛 버전도 다시 띄우지 않는다
+const DROPPED = "LAUNCH-WAIT-DROPPED"
+const isDropped = (row: LaunchWait): boolean => row.outcome?.kind === DROPPED
+const asDropped = (row: LaunchWait): LaunchWait => ({ ...row, outcome: { kind: DROPPED, text: "시작하지 않고 대기 목록에서 빠졌다" } })
 
 // 이 띄우기가 쓸 검증 등록 번호. 대기열이 다시 부른 것이면 그 항목의, 같은 지시서가 아직 기다리면 그 항목의 번호다. 번호가 없는 옛 항목은 항목 id 가 번호를 대신한다.
 // admitLaunch 와 deferLaunch 가 REPLAY_ID 를 지우므로 그 앞에서 부른다
@@ -113,8 +143,8 @@ function waitingReason(repo: string, reason: string): string {
   return loopStatus(repo, Date.now()).alive ? reason : `${reason}. 상주 루프가 꺼져 있으면 자동으로 다시 띄우지 못한다. orch loop status 로 확인하고 다시 시작한다`
 }
 
-// 맥의 차례를 기다리는 항목. 클라우드에서 아직 시작해 보지 않았거나, 클라우드에서만 시작하거나, 다시 시도할 시각이 되지 않은 항목은 아니다
-export const waitsForMac = (row: LaunchWait, now: number): boolean => !row.outcome && !row.cloudFirst && !row.cloudOnly && !retryWaiting(row, now)
+// 맥의 차례를 기다리는 항목. 클라우드에서 아직 시작해 보지 않았거나, 클라우드에서만 시작하거나, 열린 PR 상한에 걸렸거나, 다시 시도할 시각이 되지 않은 항목은 아니다
+export const waitsForMac = (row: LaunchWait, now: number): boolean => !row.outcome && !row.cloudFirst && !row.cloudOnly && row.prHold === undefined && !retryWaiting(row, now)
 
 // 이 저장소에서 차례를 아직 못 받은 가장 이른 요청을 맥 공용 등록부에 적는다. 없으면 지운다
 export function publishLaunchTurn(repo: string, rows: LaunchWait[], now = Date.now()): void {
@@ -133,14 +163,20 @@ export function nextLaunchWait(rows: LaunchWait[], now = Date.now()): LaunchWait
   return undefined
 }
 
-export async function editLaunchWaits<T>(repo: string, edit: (rows: LaunchWait[]) => T): Promise<T> {
+// left 는 보드를 아직 되돌리지 않은 줄이다. settleWaitBoards 와 lowerWaitItem 만 쓴다.
+// 부르는 쪽이 인계 잠금을 쥐고 있을 수 있다(board/board-handoff.ts 의 handingOver). 이슈 잠금도 같은 파일이라 여기서 이슈를 고치면 영구히 멈춘다. 되돌릴 일만 파일에 남긴다
+export async function editLaunchWaits<T>(repo: string, edit: (rows: LaunchWait[], left: LaunchWait[]) => T): Promise<T> {
   const dir = ensure("queue", repo)
   const file = join(dir, "launch-wait.json")
   return locked(join(dir, "launch-wait.lock"), () => {
-    const rows = list(file)
-    const before = JSON.stringify(rows)
-    const result = edit(rows)
-    const after = JSON.stringify(rows)
+    const all = list(file)
+    const rows = all.filter((row) => !isDropped(row))
+    const left = all.filter(isDropped)
+    const raised = rows.filter((row) => row.waitBoard)
+    const before = JSON.stringify([...rows, ...left])
+    const result = edit(rows, left)
+    left.push(...leftBehind(repo, raised, rows))
+    const after = JSON.stringify([...rows, ...left])
     publishLaunchTurn(repo, rows)
     if (before !== after) {
       writeFileAtomic(file, after + "\n", { mode: 0o600 })
@@ -148,6 +184,323 @@ export async function editLaunchWaits<T>(repo: string, edit: (rows: LaunchWait[]
     return result
   })
 }
+
+// ---- 기다리는 작업의 보드 ----
+
+const boardFail = (id: string, error: unknown): void => void process.stderr.write(`CLOUD-BOARD-FAIL ${id} 기다리던 작업의 보드 항목을 되돌리지 못했다: ${(error as Error).message}\n`)
+
+// 맥에서 떴거나 떴는지 모르는 결과(loop/steps/launch-queue.ts)
+const MAYBE_STARTED: ReadonlySet<string> = new Set(["LAUNCH-WAIT-STARTED", "LAUNCH-WAIT-UNKNOWN"])
+
+// 시작하지 않고 목록에서 빠져 보드를 되돌릴 줄. 클라우드에서 시작했거나 맥에서 뜬 항목은 그 작업의 것이라 뺀다
+function leftBehind(repo: string, raised: LaunchWait[], rows: LaunchWait[]): LaunchWait[] {
+  const gone = raised.filter((row) => row.waitBoard && !MAYBE_STARTED.has(row.outcome?.kind ?? "") && !rows.some((entry) => entry === row || entry.id === row.id))
+  if (gone.length === 0) return []
+  let started = new Set<string>()
+  try {
+    started = new Set(unfinishedClouds(repo).map((record) => record.id))
+  } catch {
+    // 기록이 깨져도 목록은 고친다. settleWaitBoards 가 기록을 다시 읽을 수 있을 때까지 보드를 건드리지 않는다
+  }
+  return gone.filter((row) => !started.has(row.id)).map(asDropped)
+}
+
+// 같은 보드 항목을 쓰는 다른 작업이 클라우드에서 도는지. own 은 이 줄의 기록이다
+const runsOn = (clouds: CloudRecord[], own: string, item: string): boolean =>
+  clouds.some((record) => record.id !== own && (record.item === item || (record.row as LaunchWait).waitBoard?.item === item))
+
+const specMetaOf = (row: LaunchWait): SpecFrontmatter | null => {
+  try {
+    const spec = readSpecFrontmatter(readFileSync(row.spec!, "utf8"))
+    return spec.format === "frontmatter" ? spec.meta : null
+  } catch {
+    return null
+  }
+}
+
+// 지금 보드에서 할 일이 있는 줄. 잠금 앞에서 한 번, 잠금 안에서 한 번 본다. 같은 항목을 쓰는 다른 작업이 남은 줄은 그 작업이 끝날 때까지 미룬다
+function boardWork(repo: string, all: LaunchWait[]): { rest: LaunchWait[]; moved: LaunchWait[]; drop: LaunchWait[] } {
+  const raised = all.filter((row) => row.waitBoard)
+  if (raised.length === 0) return { rest: [], moved: [], drop: [] }
+  const clouds = unfinishedClouds(repo)
+  const free = raised.filter((row) => !runsOn(clouds, row.id, row.waitBoard!.item))
+  const rows = free.filter((row) => !isDropped(row))
+  return {
+    rest: rows.filter((row) => row.waitBoard!.begun),
+    // 맥의 차례로 넘어간 줄은 다시 올리는 확인이 없어 띄우기가 시작할 때 맞춘다
+    moved: rows.filter((row) => {
+      if (!row.cloud || row.outcome || row.claimedAt !== undefined || !row.spec) return false
+      const meta = specMetaOf(row)
+      return meta !== null && boardMoved(row.waitBoard, meta)
+    }),
+    drop: free.filter((row) => isDropped(row) && !all.some((other) => !isDropped(other) && other.waitBoard?.item === row.waitBoard!.item) && !preparing(repo, row)),
+  }
+}
+
+const handoffsOf = (repo: string, { waitBoard }: LaunchWait) =>
+  readRecords(repo).filter((record) => record.role === "send" && (record.item === waitBoard!.item || (Boolean(waitBoard!.saved?.issue) && record.issue === waitBoard!.saved!.issue)))
+// 인계 준비 표시는 보낼지 취소할지 정해지지 않았다
+const preparing = (repo: string, row: LaunchWait): boolean => handoffsOf(repo, row).some((record) => record.state === "preparing")
+// 넘긴 기능의 항목과 이슈는 인계가 정리한다
+const handed = (repo: string, row: LaunchWait): boolean => handoffsOf(repo, row).some((record) => !finished(record) || recordedAtOf(record) > row.registeredAt)
+
+export const waitBoardsPending = (repo: string): boolean => Object.values(boardWork(repo, savedRows(repo))).some((rows) => rows.length > 0)
+
+// 남겨 둔 보드 일을 한다. 세션 없이 끝난 항목을 wait 로 돌리고, 지시서의 board 를 고친 항목은 되돌려 다시 찾게 하고, 빠진 항목을 되돌린다.
+// 이슈 잠금(인계 잠금과 같은 파일)을 잡으므로 그 잠금을 쥔 채 부르지 않는다. 하지 못한 일은 파일에 남아 다음에 다시 한다
+export async function settleWaitBoards(repo: string): Promise<void> {
+  try {
+    if (!waitBoardsPending(repo)) return
+    await withIssueLock(repo, () =>
+      editLaunchWaits(repo, (rows, left) => {
+        const attempt = (row: LaunchWait, act: () => void): boolean => {
+          try {
+            act()
+            return true
+          } catch (error) {
+            boardFail(row.id, error)
+            return false
+          }
+        }
+        const { rest, moved } = boardWork(repo, [...rows, ...left])
+        for (const row of rest) if (attempt(row, () => restWaitItem(repo, row.waitBoard!))) delete row.waitBoard!.begun
+        for (const row of moved) {
+          left.push(asDropped({ ...row }))
+          delete row.waitBoard
+        }
+        for (const row of boardWork(repo, [...rows, ...left]).drop) {
+          const done = attempt(row, () => {
+            if (handed(repo, row)) return
+            restWaitItem(repo, row.waitBoard!)
+            dropWaitItem(repo, row.waitBoard!)
+          })
+          if (done) left.splice(left.indexOf(row), 1)
+        }
+      }),
+    )
+  } catch (error) {
+    boardFail("-", error)
+  }
+}
+
+// 띄우기가 맥에서 가져간 대기 항목이 뜨지 못했거나 그 항목을 쓰지 않을 때 되돌린다. 다시 시도하는 실행이 선점한 줄에서도 뗀다
+export async function lowerWaitItem(repo: string, waited: WaitBoard): Promise<void> {
+  try {
+    await editLaunchWaits(repo, (rows, left) => {
+      for (const row of rows) if (row.claimedBy === process.pid && row.waitBoard?.item === waited.item) delete row.waitBoard
+      left.push(asDropped({ id: randomUUID(), command: "launch", spec: null, args: [], cwd: repo, registeredAt: Date.now(), notifiedAt: null, waitBoard: waited }))
+    })
+  } catch (error) {
+    return boardFail(waited.item, error)
+  }
+  await settleWaitBoards(repo)
+}
+
+// 클라우드에서 시작할 대기 항목을 보드에 올린다. 띄우기가 등록한 직후(id)와 상주 루프의 클라우드 단계가 부른다. 한 번 올린 항목은 다시 보지 않는다.
+// held 는 다른 맥에 넘긴 일처럼 아직 올리지 않을 항목을 가린다. 보드에 쓰지 못하면 알리고 두어 다음 틱이 다시 한다. 이슈는 이번에 만든 항목에만 연결한다. 연결하지 않으면 이슈 동기화가 그 항목의 이슈를 하나 더 만든다
+export async function raiseCloudWaits(repo: string, log: (line: string) => void, only: { id?: string; held?: (row: LaunchWait, meta: SpecFrontmatter) => boolean } = {}): Promise<void> {
+  const { id, held } = only
+  const fail = (row: string, error: unknown) => log(`CLOUD-BOARD-FAIL ${row} 기다리는 작업을 보드에 올리지 못했다: ${(error as Error).message.split("\n")[0]}`)
+  const waits = (row: LaunchWait) => row.command === "launch" && row.cloud && row.spec && !row.outcome && row.claimedAt === undefined && !row.waitBoard && (id === undefined || row.id === id)
+  // 올릴 항목이면 raiseWaitItem 의 입력을 낸다. 보드에 두지 않거나 이름이 겹친 항목은 틱마다 잠금을 잡지 않게 잠금 앞에서도 본다
+  const targetOf = (row: LaunchWait) => {
+    if (!waits(row)) return null
+    const text = readFileSync(row.spec!, "utf8")
+    const spec = readSpecFrontmatter(text)
+    if (spec.format !== "frontmatter" || !spec.meta.branch || held?.(row, spec.meta)) return null
+    const target = { meta: spec.meta, text, branch: spec.meta.branch, known: row.item ?? null, name: optionValue(row.args, "--name") ?? row.id }
+    return raisable(repo, target) ? target : null
+  }
+  const each = <T>(row: LaunchWait, act: () => T): T | null => {
+    try {
+      return act()
+    } catch (error) {
+      fail(row.id, error)
+      return null
+    }
+  }
+  try {
+    const ids = new Set(
+      launchWaits(repo)
+        .filter((row) => each(row, () => targetOf(row)))
+        .map((row) => row.id),
+    )
+    if (ids.size === 0) return
+    const made = await editLaunchWaits(repo, (rows) => {
+      const started = new Set(unfinishedClouds(repo).map((record) => record.id))
+      return rows.filter((row) =>
+        each(row, () => {
+          const target = ids.has(row.id) && !started.has(row.id) ? targetOf(row) : null
+          const waited = target && raiseWaitItem(repo, target, row.cloud!)
+          if (waited) row.waitBoard = waited
+          return waited?.copy !== undefined
+        }),
+      )
+    })
+    for (const row of made) await linkCloudIssue(repo, row.waitBoard!.item, row.cloud!.key, log).catch((error: Error) => fail(row.id, error))
+  } catch (error) {
+    fail(id ?? "-", error)
+  }
+}
+
+// ---- 열린 PR 상한 ----
+
+// live 는 살아 있는 dispatch, recorded 는 live 를 읽기 전에 있던 띄운 기록이다. 그 뒤에 생긴 기록은 살아 있는 것으로 본다
+export type OpenPrGate = { limit: number; open: OpenPrs; recorded: ReadonlySet<string>; live: ReadonlySet<string> }
+
+// 열린 내 PR. 필드가 열린 PR 공유 목록(lib/github/gh-open-prs.ts) 안에 있어 루프와 다른 명령이 받은 응답을 나눠 쓴다. 읽지 못하면 null 이다
+function readOpenPrs(repo: string): OpenPrs | null {
+  try {
+    const got = jsonResult<unknown>(github().pulls.list({ state: "open", limit: 200, fields: "number,author,url,headRefName" }, { cwd: repo }))
+    if (!got.ok || !Array.isArray(got.data)) return null
+    const authors = new Map<string, string[]>()
+    const branches: string[] = []
+    for (const pr of got.data) {
+      const host = isObject(pr) ? apiTarget(String(pr.url ?? ""))?.host : null
+      if (!host) return null
+      if (!authors.has(host)) {
+        const own = ownAuthors(repo, host)
+        if (!own) return null
+        authors.set(host, own)
+      }
+      const login = isObject(pr.author) && typeof pr.author.login === "string" ? pr.author.login : ""
+      if (isOwnPr({ author: { login } }, authors.get(host)!)) branches.push(String(pr.headRefName ?? ""))
+    }
+    return { count: branches.length, branches: new Set(branches) }
+  } catch {
+    return null
+  }
+}
+
+// 상한을 보는 데 쓸 값을 잠금 앞에서 읽는다. 설정을 껐거나 열린 PR 을 읽지 못했으면 null 이고, 그때는 막지 않는다.
+// known 은 루프가 이번 틱에 이미 읽은 열린 PR 이다. null 은 그 틱이 읽지 못했다는 뜻이다
+export async function openPrGate(repo: string, known?: OpenPrs | null): Promise<OpenPrGate | null> {
+  const limit = openPrLimit(loadConfig(repo))
+  if (limit === 0) return null
+  const open = known === undefined ? readOpenPrs(repo) : known
+  if (!open) return null
+  const recorded = new Set(allLaunches(repo).map((row) => row.dispatch))
+  let live = new Set<string>()
+  // 열린 PR 만으로 상한에 이르렀으면 worker 를 조회하지 않는다. 조회하지 못하면 맥과 클라우드의 시작 확인이 같은 까닭으로 스스로 미룬다
+  if (open.count < limit && recorded.size > 0) {
+    try {
+      live = new Set((await allWorkers()).filter((row) => LIVE_DISPATCH.has(String(row.dispatchStatus))).map((row) => String(row.dispatchId)))
+    } catch (error) {
+      if (!(error instanceof LookupError)) throw error
+    }
+  }
+  return { limit, open, recorded, live }
+}
+
+// 상한을 본 띄우기가 자리를 받은 때부터 띄운 기록을 남길 때까지의 표시. 프로세스가 끝나면 세지 않는다
+type Start = { branch: string; pid: number; identity: string }
+const startsFile = (repo: string): string => join(pathOf("queue", repo), "open-pr-starts.json")
+
+function activeStarts(repo: string): Start[] {
+  let rows: unknown
+  try {
+    rows = JSON.parse(readFileSync(startsFile(repo), "utf8"))
+  } catch {
+    return []
+  }
+  const valid = (row: unknown): row is Start => isObject(row) && typeof row.branch === "string" && typeof row.pid === "number" && typeof row.identity === "string"
+  return (Array.isArray(rows) ? rows : []).filter(valid).filter((row) => sameIdentity(row.identity, identity(row.pid)))
+}
+
+// 대기 목록 잠금 안에서만 부른다
+function noteStart(repo: string, spec: string | null): void {
+  const owner = identity(process.pid)
+  if (!owner) throw new Error("띄우기 프로세스를 확인하지 못했다")
+  let branch = spec ?? String(process.pid)
+  try {
+    const found = launchBranch(readFileSync(spec ?? "", "utf8"))
+    if ("branch" in found) branch = found.branch
+  } catch {
+    // 브랜치를 모르면 지시서 경로로 센다
+  }
+  writeFileAtomic(startsFile(repo), `${JSON.stringify([...activeStarts(repo), { branch, pid: process.pid, identity: owner }])}\n`, { mode: 0o600 })
+}
+
+// 지시서로 본 새 작업의 종류. 리뷰와 검증은 null 이다. 등록할 때와 띄운 기록을 남길 때 함께 써서 두 판단이 어긋나지 않는다
+export function newWorkOfSpec(text: string, noPr: boolean): NewWork | null {
+  const spec = readSpecFrontmatter(text)
+  if (spec.format === "frontmatter" ? spec.meta.kind !== "work" : reviewPrOfSpec(text) !== null || verifySpecOf(text)) return null
+  return noPr || noPrInstruction(text) ? "no-pr" : "pr"
+}
+
+// PR 을 여는 작업의 기록인가. opens_pr 이 없는 기록(옛 기록, 후속 지시)은 지시서로 추정한다. 머지를 사람이 하는 지시서도 completion 은 none 이라 지시서를 다시 본다
+function opensPr(launch: Launch): boolean {
+  if (launch.opens_pr !== undefined) return launch.opens_pr
+  if (launch.completion === "none") {
+    const meta = specMeta(launch.spec ?? null)
+    if (meta?.kind !== "work" || meta.merge?.by !== "human") return false
+  }
+  try {
+    return newWorkOfSpec(readFileSync(launch.spec ?? "", "utf8"), false) === "pr"
+  } catch {
+    return launch.completion !== "none"
+  }
+}
+
+function unopened(repo: string, gate: OpenPrGate): number {
+  // 준비 중인 띄우기를 먼저 읽는다. 그 사이 끝난 띄우기는 띄운 기록을 이미 남겼다
+  const starts = activeStarts(repo).map((row) => row.branch)
+  const launched = allLaunches(repo).filter((row) => (!gate.recorded.has(row.dispatch) || gate.live.has(row.dispatch)) && opensPr(row))
+  const clouds = cloudRecords(repo).filter(counted)
+  return unopenedCount(gate.open, [...starts, ...launched.map((row) => row.branch ?? row.worktree), ...clouds.map((row) => row.branch)])
+}
+
+// 대기 목록 잠금 안에서 본 기다리는 이유. row 가 목록에 없으면 맨 뒤에 등록할 요청이다
+function holdReason(repo: string, gate: OpenPrGate | null, rows: LaunchWait[], row: Pick<LaunchRequest, "newWork" | "openPrAck">, started?: number): string | null {
+  if (!gate || !limited(row)) return null
+  const at = rows.indexOf(row as LaunchWait)
+  const now = Date.now()
+  const ahead = (at < 0 ? rows : rows.slice(0, at)).filter((entry) => takesTurn(entry, now)).length
+  return limitReason(gate.limit, gate.open.count, started ?? unopened(repo, gate), ahead)
+}
+
+function setHold(row: LaunchWait, reason: string | null): boolean {
+  if (reason) row.prHold = reason
+  else delete row.prHold
+  return reason !== null
+}
+
+// 클라우드에서 시작하기 직전의 항목. 대기 목록 잠금 안에서 부르고, 걸렸으면 이유를 적고 돌려준다
+export function holdStart(repo: string, gate: OpenPrGate | null, rows: LaunchWait[], row: LaunchWait): string | null {
+  const reason = holdReason(repo, gate, rows, row)
+  setHold(row, reason)
+  return reason
+}
+
+// 기다리는 새 작업의 prHold 를 지금 수로 맞춘다. 자리가 있는 만큼 앞의 항목부터 풀린다.
+// keep 은 이번 틱의 다시 시도가 상한에 걸린 항목이다. 그 실행이 더 새 목록을 봤으므로 표시를 풀지 않는다
+export async function syncOpenPrHold(repo: string, gate: OpenPrGate | null, keep: ReadonlySet<string> = new Set()): Promise<void> {
+  if (!launchWaits(repo).some((row) => row.prHold !== undefined || (gate && limited(row)))) return
+  await editLaunchWaits(repo, (rows) => {
+    const started = gate ? unopened(repo, gate) : 0
+    for (const row of rows) if (!row.outcome && row.claimedAt === undefined && !keep.has(row.id)) setHold(row, holdReason(repo, gate, rows, row, started))
+  })
+}
+
+// 이미 있는 항목에 요청의 상한 값을 옮긴다. newWork 는 옛 항목에만 새로 적고, --open-pr-ack 을 주면 그 항목이 이유와 새 인자를 받는다
+function takeLimit(row: LaunchWait, request: LaunchRequest): void {
+  if (row.claimedAt === undefined && row.newWork === undefined && request.newWork) row.newWork = request.newWork
+  if (request.openPrAck === undefined || row.newWork === undefined || row.openPrAck !== undefined || row.claimedAt !== undefined) return
+  row.openPrAck = request.openPrAck
+  if (row.worktree) {
+    // 워크트리를 만든 뒤 다시 시도하는 항목이다. 처음 명령의 인자로 바꾸면 이미 있는 워크트리를 새로 만들다 실패하므로 이유만 더한다
+    const at = row.args.indexOf("--")
+    row.args = row.args.toSpliced(at < 0 ? row.args.length : at, 0, `--open-pr-ack=${request.openPrAck}`)
+    // 처음 명령으로 부른 요청이 자리를 받으면 워크트리를 다시 만들다 실패한다. 다시 시도할 시각을 지워 이 항목이 차례를 갖게 한다
+    if (!request.worktree) delete row.retry
+  } else {
+    row.args = request.args
+    row.cwd = request.cwd
+  }
+  delete row.prHold
+}
+
+const requestGate = (repo: string, request: LaunchRequest): Promise<OpenPrGate | null> => (request.newWork ? openPrGate(repo) : Promise.resolve(null))
 
 function recordTry(row: LaunchWait, failure: Pick<LastTry, "reason" | "cause" | "retryAt">): void {
   const at = Date.now()
@@ -304,6 +657,7 @@ async function queueCloudOnly(repo: string, request: LaunchRequest, meta: SpecFr
   requireCloud(request)
   const problem = cloudOnlyProblem(repo, meta)
   if (problem) throw new CloudRefused(`클라우드에서만 시작하는 지시서(cloud: only)인데 ${problem}`)
+  const gate = await requestGate(repo, request)
   return editLaunchWaits(repo, (rows) => {
     refuseCloud(repo, request)
     let row = replay ? replayedRow(rows, replay, request) : rows.find((entry) => sameRequest(entry, request))
@@ -312,8 +666,10 @@ async function queueCloudOnly(repo: string, request: LaunchRequest, meta: SpecFr
       row = { ...request, id: randomUUID(), registeredAt: Date.now(), notifiedAt: null }
       rows.push(row)
     }
+    takeLimit(row, request)
     markOnly(repo, row, request)
-    return { id: row.id, reason: waitingReason(repo, "클라우드에서만 시작하는 작업이라 맥에서 띄우지 않고 기다린다") }
+    const hold = holdStart(repo, gate, rows, row)
+    return { id: row.id, reason: waitingReason(repo, hold ?? "클라우드에서만 시작하는 작업이라 맥에서 띄우지 않고 기다린다") }
   })
 }
 
@@ -332,28 +688,35 @@ function replayedRow(rows: LaunchWait[], id: string, request: LaunchRequest): La
 // 맥의 자리를 보지 않고, 상주 루프가 클라우드에서 먼저 시작할 항목으로 넣는다. 부르는 쪽이 루프가 도는지와 지금 시작할 수 있는지를 먼저 본다.
 // 같은 지시서가 이미 맥의 차례를 기다리거나 클라우드에서 되돌아왔으면 null 이다. 부른 쪽은 admitLaunch 로 간다.
 // 클라우드에서만 시작하는 지시서도 null 이다. 부른 쪽의 안내가 시작하지 못하면 맥에서 띄운다고 적으므로 admitLaunch 가 따로 넣는다
-export async function queueCloudFirst(repo: string, request: LaunchRequest & { cloud: NonNullable<LaunchRequest["cloud"]> }): Promise<{ id: string } | null> {
+export async function queueCloudFirst(repo: string, request: LaunchRequest & { cloud: NonNullable<LaunchRequest["cloud"]> }): Promise<{ id: string; hold?: string } | null> {
   if (cloudOnlySpec(request.spec)) return null
   const replay = process.env[REPLAY_ID]
+  const gate = await requestGate(repo, request)
   const queued = await editLaunchWaits(repo, (rows) => {
     refuseCloud(repo, request)
+    const held = (row: LaunchWait) => {
+      const hold = holdStart(repo, gate, rows, row)
+      return { id: row.id, ...(hold ? { hold } : {}) }
+    }
     if (replay) {
       const own = replayedRow(rows, replay, request)
       if (own.cloudReturned !== undefined) return null
+      takeLimit(own, request)
       markCloud(own, request)
       own.cloudFirst = true
-      return { id: own.id }
+      return held(own)
     }
     const same = rows.find((row) => sameRequest(row, request))
+    if (same) takeLimit(same, request)
     // 지시서를 only 에서 true 로 고친 항목이다. 표시를 지우고 새 요청처럼 클라우드에서 먼저 시작해 본다
     if (same?.cloudOnly && same.claimedAt === undefined) {
       markCloud(same, request)
       same.cloudFirst = true
     }
-    if (same) return same.cloudFirst ? { id: same.id } : null
+    if (same) return same.cloudFirst ? held(same) : null
     const row: LaunchWait = { ...request, id: randomUUID(), registeredAt: Date.now(), notifiedAt: null, cloudFirst: true }
     rows.push(row)
-    return { id: row.id }
+    return held(row)
   })
   if (queued) delete process.env[REPLAY_ID]
   return queued
@@ -375,20 +738,44 @@ export async function admitLaunch(
   repo: string,
   request: LaunchRequest,
   reserve = reserveWorker,
-): Promise<{ lease: WorkerLease | null; replayed: boolean; handed?: string[] } | { id: string; reason: string }> {
+): Promise<{ lease: WorkerLease | null; replayed: boolean; handed?: string[]; taken?: WaitBoard } | { id: string; reason: string }> {
+  // 맥이 가져간 대기 항목이 보드에 올린 것. 띄우기가 그 항목에 worker 를 잇는다
+  let taken: WaitBoard | undefined
   const replay = process.env[REPLAY_ID]
   delete process.env[REPLAY_ID]
   const only = request.command === "launch" ? cloudOnlySpec(request.spec) : null
   if (only) return queueCloudOnly(repo, request, only, replay)
   const refusal = request.command === "resume" ? resumeRefusal(request.spec) : null
   if (refusal) throw new CloudRefused(refusal)
+  const waited = replay ? launchWaits(repo).find((row) => row.id === replay) : undefined
+  if (waited?.newWork) request = { ...request, newWork: waited.newWork, ...(waited.openPrAck === undefined ? {} : { openPrAck: waited.openPrAck }) }
+  const gate = await requestGate(repo, request)
   // 차례는 등록 시각 순이다. 다시 시도하는 요청은 등록했던 시각을, 새 요청은 지금을 쓴다
-  const turn = { repo, registeredAt: (replay ? launchWaits(repo).find((row) => row.id === replay)?.registeredAt : undefined) ?? Date.now() }
+  const turn = { repo, registeredAt: waited?.registeredAt ?? Date.now() }
   // 켰거나 도는 작업이 있는 저장소는 자리를 확정할 때마다 대기 목록 잠금 안에서 클라우드 기록을 본다. 루프가 같은 지시서를 시작하는 중일 수 있다
   const cloud = cloudInUse(repo)
+  // 열린 PR 상한에 걸렸으면 대기 목록에 남긴다. 이미 띄우는 중인 같은 요청은 아래의 확인이 다룬다
+  const held = (rows: LaunchWait[]): { id: string; reason: string } | null => {
+    const own = replay ? replayedRow(rows, replay, request) : rows.find((row) => sameRequest(row, request))
+    if (own?.claimedAt !== undefined) return null
+    if (own) takeLimit(own, request)
+    const reason = holdReason(repo, gate, rows, own ?? request)
+    if (!reason) {
+      delete own?.prHold
+      return null
+    }
+    const row: LaunchWait = own ?? { ...request, id: randomUUID(), registeredAt: Date.now(), notifiedAt: null }
+    if (own) markCloud(own, request)
+    else rows.push(row)
+    if (limitWaiting(row)) delete row.retry
+    row.prHold = reason
+    return { id: row.id, reason: replay ? reason : waitingReason(repo, reason) }
+  }
   // admitted 는 맥의 자리를 잡은 뒤인가다
   const check = (rows: LaunchWait[], failure?: Pick<LastTry, "reason" | "cause" | "retryAt">, admitted = false) => {
     if (cloud) refuseCloud(repo, request)
+    const hold = held(rows)
+    if (hold) return hold
     const head = rows.find((row) => waitsForMac(row, Date.now()))
     if (replay) {
       const own = replayedRow(rows, replay, request)
@@ -413,12 +800,20 @@ export async function admitLaunch(
       own.claimedAt = Date.now()
       own.claimedBy = process.pid
       own.claimedIdentity = owner
+      taken = own.waitBoard
+      if (gate && request.newWork === "pr") noteStart(repo, request.spec)
       return null
     }
     const same = rows.find((row) => sameRequest(row, request))
     if (!failure && !head) {
       // 클라우드 시작을 기다리던 같은 요청을 맥이 가져간다. 항목을 빼야 루프가 같은 작업을 시작하지 못한다. 자리를 잡기 전에는 그대로 둔다
-      if (same && admitted) rows.splice(rows.indexOf(same), 1)
+      if (same && admitted) {
+        taken = same.waitBoard
+        // 목록에서 빠져도 보드를 되돌리지 않는다. 뜨지 못하면 띄우기가 되돌린다
+        delete same.waitBoard
+        rows.splice(rows.indexOf(same), 1)
+      }
+      if (gate && admitted && request.newWork === "pr") noteStart(repo, request.spec)
       return null
     }
     if (same?.cloudFirst) {
@@ -441,6 +836,14 @@ export async function admitLaunch(
     rows.push(row)
     return { id: row.id, reason: waitingReason(repo, failure?.reason ?? "이 저장소에 먼저 등록된 요청이 있다") }
   }
+  // 상한에 걸린 요청은 맥의 자리를 잡아 보지 않는다
+  if (gate) {
+    const queued = await editLaunchWaits(repo, (rows) => {
+      if (cloud) refuseCloud(repo, request)
+      return held(rows)
+    })
+    if (queued) return queued
+  }
   if (!replay && !request.reuseTerminal && !request.replaceTerminal && launchWaits(repo).some((row) => !row.outcome)) {
     const queued = await editLaunchWaits(repo, (rows) => check(rows))
     if (queued) return queued
@@ -453,12 +856,12 @@ export async function admitLaunch(
   }
   try {
     const reused = !replay && (admitted.lease === null || admitted.replacing)
-    if (reused || (!replay && !cloud && !existsSync(join(pathOf("queue", repo), "launch-wait.json")))) {
+    if (reused || (!replay && !cloud && !gate && !existsSync(join(pathOf("queue", repo), "launch-wait.json")))) {
       const handed = cloud ? await handToMac(repo, request.spec) : []
       return { ...admitted, replayed: false, ...(handed.length ? { handed } : {}) }
     }
     const queued = await editLaunchWaits(repo, (rows) => check(rows, undefined, true))
-    if (!queued) return { ...admitted, replayed: Boolean(replay) }
+    if (!queued) return { ...admitted, replayed: Boolean(replay), ...(taken ? { taken } : {}) }
     admitted.lease?.finish()
     return queued
   } catch (error) {
@@ -526,12 +929,14 @@ export async function keepOffCloud(repo: string, feature: { ids: string[]; issue
 }
 
 export async function dropLaunchWait(repo: string, id: string): Promise<boolean> {
-  return editLaunchWaits(repo, (rows) => {
+  const done = await editLaunchWaits(repo, (rows) => {
     const at = rows.findIndex((row) => row.id === id && (row.outcome || !launchClaimActive(row)))
     if (at < 0) return false
     rows.splice(at, 1)
     return true
   })
+  await settleWaitBoards(repo)
+  return done
 }
 
 // 분배가 넘긴 기능의 대기 항목을 한 번에 지운다. 결과가 붙었거나 선점된 항목은 띄우기 쪽이 다루므로 두고, 지운 수를 돌려준다

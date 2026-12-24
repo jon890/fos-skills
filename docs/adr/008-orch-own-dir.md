@@ -6,6 +6,7 @@
   경로는 `orch/scripts/lib/paths.ts` 한 곳이 정하고, 루트는 `ORCH_DIR` 환경 변수로 바꾼다.
   옛 위치(`.omc/handoffs/`, `.omc/orch/`, `.claude/orch-overlay.md`, `.claude/orch-finish.json`)는 `orch/bin/orch.ts migrate-orch-dir` 가 한 번 옮기고, 스크립트는 옛 위치를 찾지 않는다.
   사용자 결정 2026-10-23.
+- **산출물 정리(사용자 결정 2026-10-24)**: worker 가 넘긴 handoff 산출물은 묻지 않고 `--apply` 로 휴지통 폴더에 옮긴다. 지우지 않으므로 되살릴 수 있다.
 - **맥락**: `.omc` 는 oh-my-claudecode 의 폴더다. orch 는 그 아래 `handoffs/`, `state/` 에 자기 파일을 두었다.
   oh-my-claudecode 가 없는 환경에서는 경로 관례가 어색했고, `handoff-cleanup.py` 가 `.omc` 전체를 훑어 다른 도구의 파일까지 정리 후보로 삼았다.
   저장소 설정도 사람이 읽는 규칙은 `.claude/orch-overlay.md`, 스크립트가 읽는 값은 `.claude/orch-finish.json` 으로 흩어져 있었다.

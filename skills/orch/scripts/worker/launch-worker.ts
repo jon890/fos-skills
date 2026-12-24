@@ -2,7 +2,7 @@
 //
 // 사용법:
 //     launch-worker.ts --spec FILE (--repo DIR --name NAME | --worktree DIR | --repo DIR --task ID)
-//         [--task ID [--retry-of DISPATCH] [--preflight]] [--base BRANCH] [--resume-remote] [--run ID] [--watch SEC] [--lint-ack REASON] [--dirty-ack REASON] [--grade-ack REASON] -- WORKER_ARGS...
+//         [--task ID [--retry-of DISPATCH] [--preflight]] [--base BRANCH] [--resume-remote] [--run ID] [--watch SEC] [--lint-ack REASON] [--dirty-ack REASON] [--grade-ack REASON] [--open-pr-ack REASON] -- WORKER_ARGS...
 //
 //     --spec           지시서. spec-line 으로 첫 지시 줄을 만든다. 허락 범위(`permissions`, 기존 줄 형식은 `허락:`)가 없으면 거부한다.
 //                      `worker 선택:` 줄(형식은 lib/spec/spec.ts 의 selectionsOf)이 없거나 빠진 요소가 있거나, 그 줄의 에이전트, 모델, effort 가
@@ -29,6 +29,9 @@
 //     --dirty-ack      커밋 안 된 변경이 이어 할 일의 것이라 그대로 띄우는 이유. 빈 값은 사용법 오류다.
 //                      이유는 `dirty-ack: <이유>` 줄로 출력한다. 끊긴 worker 를 이어 띄울 때 쓴다(순서는 orch worker --help)
 //     --grade-ack      리뷰 모델이 구현 모델보다 낮지만 의도한 것이라 그대로 띄우는 이유. 빈 값은 사용법 오류다. 이유는 `grade-ack: <이유>` 줄로 출력한다(0-0-0)
+//     --open-pr-ack    열린 PR 상한(설정 pipeline.max_open_prs)을 이번 한 번만 넘기는 이유. 빈 값은 사용법 오류다. `open-pr-ack: <이유>` 줄로 출력하고
+//                      띄운 기록과 이력의 open_pr_ack, 기다리는 항목의 openPrAck 에 남긴다. 이미 기다리는 같은 지시서에 주면 그 항목이 이유를 받는다.
+//                      --task, --worktree, --resume-remote, --terminal 과 kind 가 work 가 아닌 지시서는 상한을 보지 않아 필요 없다(newWorkOf)
 //     --run            worker-start 와 다시 띄우기에 줄 Run. 없으면 코디네이터에 묶인 Run 이다
 //     --no-pr      PR 없는 작업으로 기록해 완료 근거 경고를 생략한다
 //     --preflight      --task 와 함께 준다. 차례 0~1-1(선택, 모델, Claude 프로필, orch PATH, `허락:` 줄, orch 폴더 이전, worker.commit_check 설정, spec-lint)만 하고
@@ -297,8 +300,9 @@ import type { Worker } from "../core/routing-candidates.ts"
 import { recordLimitCycles } from "../lib/usage/limit-cycles.ts"
 import { allocateRouting, type RoutingAllocation } from "../lib/usage/routing-allocation.ts"
 import { claimStartRefusal } from "../lib/launch/claim-start.ts"
-import { loopStatus, readLoop, registeredRuns } from "../lib/coordinator/loop.ts"
-import { cloudEnabled, cloudTarget, cloudVerdict, MAC_FIX } from "../lib/cloud/gate.ts"
+import { readLoop } from "../lib/coordinator/loop.ts"
+import { boardMoved, connectWaitItem, type WaitBoard } from "../lib/cloud/board.ts"
+import { cloudEnabled, cloudLoop, cloudTarget, cloudVerdict, MAC_FIX } from "../lib/cloud/gate.ts"
 import { macWork } from "../lib/cloud/mac-work.ts"
 import { cloudRefusal, sessionRefusal } from "../lib/cloud/records.ts"
 import {
@@ -306,8 +310,12 @@ import {
   CloudRefused,
   deferLaunch,
   dropHanded,
+  type LaunchRequest,
   launchWaits,
+  lowerWaitItem,
+  newWorkOfSpec,
   queueCloudFirst,
+  raiseCloudWaits,
   REPLAY_FROM,
   REPLAY_ID,
   REPLAY_RUN,
@@ -315,7 +323,6 @@ import {
   START_CALL,
   START_FENCED,
   verificationNumber,
-  type LaunchRequest,
 } from "../lib/launch/launch-queue.ts"
 import { ghTransient, gitTransient, retryLine, type LaunchRetry } from "../lib/launch/launch-retry.ts"
 import { resolveRepoArg } from "../lib/coordinator/main-coordinator.ts"
@@ -326,6 +333,7 @@ import { keepHookTrust, pendingSummary, type HookTrust } from "../lib/accounts/c
 import type { Candidate } from "../lib/spec/spec.ts"
 import { reservedLine, reserveRequestsOf, withReservedBlock } from "../lib/spec/spec-reserve.ts"
 import type { Reserved } from "../lib/spec/spec-reserve.ts"
+import type { NewWork } from "../core/open-pr-limit.ts"
 import { launchSkipsPr } from "../lib/spec/completion.ts"
 import {
   artifactInstruction,
@@ -350,7 +358,7 @@ import { prRowsOf } from "../../../../modules/work-board/pr-rows.ts"
 
 const USAGE = [
   "사용법: launch-worker.ts --spec FILE (--repo DIR --name NAME | --worktree DIR | --repo DIR --task ID)",
-  "            [--task ID [--retry-of DISPATCH] [--preflight]] [--base BRANCH] [--resume-remote] [--run ID] [--watch SEC] [--lint-ack REASON] [--dirty-ack REASON] [--grade-ack REASON]",
+  "            [--task ID [--retry-of DISPATCH] [--preflight]] [--base BRANCH] [--resume-remote] [--run ID] [--watch SEC] [--lint-ack REASON] [--dirty-ack REASON] [--grade-ack REASON] [--open-pr-ack REASON]",
   "            [--origin returned|stopped --continued-from DISPATCH] [--limited-provider claude,codex,grok] -- WORKER_ARGS...",
 ].join("\n")
 // worker-start 는 에이전트가 뜰 때까지, make-worktree 는 fetch 와 worktree add 가 끝날 때까지 기다린다. 기본 60초로는 모자랄 수 있다
@@ -370,7 +378,7 @@ class Stop extends Error {
 // 짧은 출력(진입점의 orch worker launch)의 줄 규칙. 거부 이유는 첫 줄만 판정 줄로 남긴다. ack 줄은 띄운 근거라 그대로다
 const SHORT_RULES: Rule[] = [
   [/^거부: ([^\n]*)/, (m) => `REFUSED ${m[1]}`],
-  [/^((?:lint|dirty|grade)-ack: .*)$/, (m) => m[1]],
+  [/^((?:lint|dirty|grade|open-pr)-ack: .*)$/, (m) => m[1]],
 ]
 
 function out(line: string): void {
@@ -1203,6 +1211,7 @@ type Args = {
   lintAck: string | null
   dirtyAck: string | null
   gradeAck: string | null
+  openPrAck: string | null
   resumeRemote: boolean
   preflight: boolean
   limitedProviders: string[]
@@ -1298,6 +1307,7 @@ function parse(argv: string[]): Args | "help" {
     "lint-ack": { type: "string" },
     "dirty-ack": { type: "string" },
     "grade-ack": { type: "string" },
+    "open-pr-ack": { type: "string" },
     "resume-remote": { type: "boolean", default: false },
     preflight: { type: "boolean", default: false },
     "limited-provider": { type: "string" },
@@ -1305,7 +1315,7 @@ function parse(argv: string[]): Args | "help" {
   } as const
   let values
   try {
-    values = parseArgs({ args: expandArgs(argv.slice(0, split), options, ["lint-ack", "dirty-ack", "grade-ack"]), options }).values
+    values = parseArgs({ args: expandArgs(argv.slice(0, split), options, ["lint-ack", "dirty-ack", "grade-ack", "open-pr-ack"]), options }).values
   } catch (e) {
     throw new Stop(`${USAGE}\nlaunch-worker: ${(e as Error).message}`, 2)
   }
@@ -1322,6 +1332,8 @@ function parse(argv: string[]): Args | "help" {
   if (dirtyAck === "") throw usage("--dirty-ack 에는 그대로 띄우는 이유를 적는다")
   const gradeAck = values["grade-ack"] === undefined ? null : (values["grade-ack"] as string).trim()
   if (gradeAck === "") throw usage("--grade-ack 에는 낮은 리뷰 모델로 띄우는 이유를 적는다")
+  const openPrAck = values["open-pr-ack"] === undefined ? null : (values["open-pr-ack"] as string).trim()
+  if (openPrAck === "") throw usage("--open-pr-ack 에는 열린 PR 상한을 넘기는 이유를 적는다")
   const resumeRemote = values["resume-remote"] as boolean
   if (!values.task && values["retry-of"]) throw usage("--task 와 --retry-of 를 함께 준다")
   if (!!values.origin !== !!values["continued-from"] || (values.origin && !["returned", "stopped"].includes(values.origin as string)))
@@ -1349,6 +1361,7 @@ function parse(argv: string[]): Args | "help" {
     lintAck,
     dirtyAck,
     gradeAck,
+    openPrAck,
     resumeRemote,
     preflight: values.preflight as boolean,
     limitedProviders,
@@ -1531,14 +1544,18 @@ export function missingSpecMessage(spec: string, trashRoot = process.env.ORCH_TR
 
 // lint 는 지시서 검사 함수다. 테스트가 가짜를 넣는다(머리 주석의 「1-1」)
 export async function main(argv: string[], runner?: Runner, asyncRunner: typeof runAsync = runAsync, lint: SpecLint = lintSpecs, random = Math.random): Promise<number> {
-  const admission: { lease?: WorkerLease } = {}
+  const admission: Admission = {}
   const execute = () => executeMain(argv, asyncRunner, admission, lint, random)
   try {
     return await (runner ? withRun(runner, execute) : execute())
   } finally {
     admission.lease?.finish()
+    await admission.lower?.()
   }
 }
+
+// lower 는 맥이 가져온 대기 항목의 보드를 되돌린다. worker 가 뜨면 지운다
+type Admission = { lease?: WorkerLease; lower?: () => Promise<void> }
 
 // 분배가 기다리는 기능을 알아보게 보드 항목과 첫 기능 단계를 함께 적는다. 읽지 못하면 적지 않는다.
 // 지시서에 항목 id 가 없으면 띄울 때의 보드 등록(registerBoard)과 같은 찾기로 기존 항목을 찾는다. 하나로 정해지지 않으면 적지 않는다.
@@ -1612,13 +1629,11 @@ function cloudWish(a: Args, argv: string[], repo: string, remote: boolean): { ok
   return mac && "found" in mac ? { ok: false, reason: mac.found } : { ok: true, model: spec.meta.worker.model }
 }
 
-// 지금 클라우드에서 먼저 시작할 수 없는 이유. 없으면 null 이다. 실제 시작은 이 저장소의 상주 루프만 하므로, 루프가 돌지 않으면 기다리게 하지 않는다
+// 지금 클라우드에서 먼저 시작할 수 없는 이유. 없으면 null 이다. 실제 시작은 이 저장소를 맡은 상주 루프만 하므로, 그 루프가 돌지 않으면 기다리게 하지 않는다
 // 기억한 사용량으로 시작할 수 있다고 판단했으면 tell 로 그 근거를 알린다
 function cloudBlock(repo: string, model: string, tell: (note: string) => void = () => {}): string | null {
-  const loop = loopStatus(repo, Date.now())
-  if (!loop.alive) return `이 저장소의 상주 루프가 돌지 않는다(${loop.reason})`
-  // Run 이 없는 루프는 대기 목록을 처리하지 않는다(loop/steps/launch-queue.ts 의 checkLaunchQueue)
-  if (registeredRuns(repo).length === 0 && !loop.state.run) return "이 저장소의 상주 루프에 Run 이 없어 대기 목록을 처리하지 않는다"
+  const loop = cloudLoop(repo)
+  if (!loop.ok) return loop.reason
   if (handlerFile("before-launch", repo)) return "before-launch 핸들러가 있는 저장소는 맥에서만 띄운다"
   const verdict = cloudVerdict(repo, model)
   if (verdict.ok && verdict.limitsNote) tell(`. ${verdict.limitsNote}`)
@@ -1629,13 +1644,21 @@ function cloudBlock(repo: string, model: string, tell: (note: string) => void = 
 function cloudNote(repo: string, id: string, blocked: string | null, limitsNote: string): string {
   const row = launchWaits(repo).find((entry) => entry.id === id)
   if (!row?.cloud) return row?.cloudReturned ? `. 맥에서만 띄우는 요청이다: ${row.cloudReturned}` : ""
+  if (row.prHold !== undefined) return ""
   if (row.cloudOnly) return blocked === null ? `. 상주 루프가 다음 틱에 시작한다${limitsNote}` : `. 지금 시작하지 못하는 이유: ${blocked}`
   return blocked === null ? `. 클라우드: 상주 루프가 다음 틱에 맥보다 먼저 시작해 본다${limitsNote}` : `. 클라우드에서도 시작하지 않는다: ${blocked}`
+}
+
+// 열린 PR 상한을 보는 새 작업인지. 있는 브랜치나 PR 을 이어 고치는 띄우기와 리뷰, 검증은 쌓인 PR 을 줄이는 일이라 아니다
+function newWorkOf(a: Args, terminal: string | null): NewWork | null {
+  if (a.task || a.worktree || a.resumeRemote || a.continuedFrom || terminal) return null
+  return newWorkOfSpec(readFileSync(a.spec, "utf8"), a.noPr)
 }
 
 function launchWaitRequest(a: Args, argv: string[], repo: string, terminal: string | null, run: string | null, registered: Registered, item?: string | null): LaunchRequest {
   const fields = waitFields(repo, a.spec, a.worktree)
   const picked = item || fields.item
+  const newWork = newWorkOf(a, terminal)
   return {
     command: "launch",
     spec: realPath(a.spec),
@@ -1647,6 +1670,9 @@ function launchWaitRequest(a: Args, argv: string[], repo: string, terminal: stri
     ...(a.worktree ? { worktree: realPath(a.worktree.replace(/^path:/, "")) } : {}),
     ...(terminal ? { reuseTerminal: terminal } : {}),
     ...(registered === "none" ? {} : { verification: registered.number }),
+    ...(newWork ? { newWork } : {}),
+    // 새 작업이 아니어도 넘긴다. 만든 워크트리로 다시 부른 요청이면 기다리는 항목이 이유를 받는다
+    ...(a.openPrAck !== null ? { openPrAck: a.openPrAck } : {}),
   }
 }
 
@@ -1690,6 +1716,7 @@ function worktreeArgs(a: Args, argv: string[], worktree: string): string[] {
     ["--lint-ack", a.lintAck],
     ["--dirty-ack", a.dirtyAck],
     ["--grade-ack", a.gradeAck],
+    ["--open-pr-ack", a.openPrAck],
     ["--limited-provider", a.limitedProviders.join(",") || null],
     ["--origin", a.origin],
     ["--continued-from", a.continuedFrom || null],
@@ -1707,7 +1734,7 @@ function worktreeArgs(a: Args, argv: string[], worktree: string): string[] {
   ]
 }
 
-async function executeMain(argv: string[], execute: typeof runAsync, admission: { lease?: WorkerLease }, lint: SpecLint, random: () => number): Promise<number> {
+async function executeMain(argv: string[], execute: typeof runAsync, admission: Admission, lint: SpecLint, random: () => number): Promise<number> {
   const a = parse(argv)
   if (a === "help") {
     out(USAGE)
@@ -2169,6 +2196,8 @@ async function executeMain(argv: string[], execute: typeof runAsync, admission: 
   let replayed = false
   // 이 띄우기로 직접 맡긴 지시서의 대기 항목. 시작을 확인한 뒤 뺀다
   let handed: string[] = []
+  // 기다리는 동안 보드에 올린 항목. 맥에서 대신 뜬 worker 를 여기에 잇는다
+  let taken: WaitBoard | undefined
   const wish = cloudWish(a, argv, retryRepo, remoteSelector !== null)
   if (wish && !wish.ok) err(`경고: 지시서에 cloud 표시가 있지만 클라우드에서 시작하지 않는다. ${wish.reason}`)
   if (local) {
@@ -2177,10 +2206,16 @@ async function executeMain(argv: string[], execute: typeof runAsync, admission: 
     const blocked = tryCloud ? cloudBlock(retryRepo, wish.model, (note) => (limitsNote = note)) : null
     const base = launchWaitRequest(a, argv, retryRepo, reusedTerminal, queueRun, registered, preparedIssue.item)
     const cloud = { key: preparedIssue.key, issue: preparedIssue.issue }
+    if (base.openPrAck !== undefined) out(`open-pr-ack: ${base.openPrAck}`)
     let capacity: Awaited<ReturnType<typeof admitLaunch>>
     try {
       const first = tryCloud && blocked === null ? await queueCloudFirst(retryRepo, { ...base, cloud }) : null
       if (first) {
+        await raiseCloudWaits(retryRepo, err, { id: first.id })
+        if (first.hold) {
+          out(`LAUNCH-QUEUED ${first.id} ${first.hold}. 열린 PR 이 줄면 상주 루프가 등록한 순서로 띄운다. 클라우드를 먼저 본다`)
+          return 0
+        }
         out(
           `LAUNCH-QUEUED ${first.id} 클라우드에서 먼저 시작한다. 상주 루프가 다음 틱에 시작하고 결과를 알린다. 시작하지 못하면 맥에서 띄운다. ` +
             `루프가 멈췄으면 같은 명령을 다시 불러 맥에서 띄운다${limitsNote}`,
@@ -2196,6 +2231,7 @@ async function executeMain(argv: string[], execute: typeof runAsync, admission: 
       return 1
     }
     if ("id" in capacity) {
+      await raiseCloudWaits(retryRepo, err, { id: capacity.id })
       out(`LAUNCH-QUEUED ${capacity.id} ${capacity.reason}${tryCloud ? cloudNote(retryRepo, capacity.id, blocked, limitsNote) : ""}`)
       return 0
     }
@@ -2203,6 +2239,9 @@ async function executeMain(argv: string[], execute: typeof runAsync, admission: 
     admission.lease = capacity.lease ?? undefined
     replayed = capacity.replayed
     handed = capacity.handed ?? []
+    taken = capacity.taken
+    // 다시 시도하는 실행의 항목은 대기 목록에 남아 있어, 목록에서 빠질 때 되돌린다
+    if (taken && !replayed) admission.lower = () => lowerWaitItem(retryRepo, taken!)
   }
   // make-worktree 는 origin 을 받지 못한 까닭을 내지 않는다. 대기열이 다시 부른 실행은 번호와 워크트리를 만들기 전에 받아 보고 까닭을 알린다
   if (queueReplay && !a.worktree) {
@@ -2644,7 +2683,10 @@ async function executeMain(argv: string[], execute: typeof runAsync, admission: 
       taskHinted = true
     }
     const startFailed = result.code !== 0 && !waiting
-    if (!startFailed) started = true
+    if (!startFailed) {
+      started = true
+      delete admission.lower
+    }
     const DISPATCH_KEYS = "dispatch.id|dispatchId|worker.dispatchId"
     const TASK_KEYS = "dispatch.taskId|taskId|task.id"
     const dispatch = failed?.dispatch ?? jget(result.stdout, DISPATCH_KEYS)
@@ -2717,6 +2759,7 @@ async function executeMain(argv: string[], execute: typeof runAsync, admission: 
       ...(mainGuard.reason ? { not_main: mainGuard.reason } : {}),
       // 허락 줄의 「PR 은 열지 않는다」 도 PR 없는 작업으로 남긴다. 정리가 지시서를 옮긴 뒤 완료 감시가 이 값으로 분류한다
       ...(launchSkipsPr(a.noPr, text) ? { completion: "none" as const } : {}),
+      opens_pr: newWorkOfSpec(text, a.noPr) === "pr",
       dispatch,
       ...(workId ? { work_id: workId } : {}),
       task: task || null,
@@ -2735,6 +2778,7 @@ async function executeMain(argv: string[], execute: typeof runAsync, admission: 
       // 띄울 때 고른 계정 id. 시스템 기본 계정은 system-default 다. 모르면 칸을 두지 않는다. 같은 터미널을 다시 쓰면 앞 기록의 값이다
       ...accountField(reused ? (inherited?.account ?? null) : settings.accountOf(launchFields.agent)),
       ...(gate.acked ? { lint_ack: gate.acked } : {}),
+      ...(a.openPrAck === null ? {} : { open_pr_ack: a.openPrAck }),
       ...(registered === "none" ? {} : { verification: registered.number }),
     }
     try {
@@ -2784,6 +2828,14 @@ async function executeMain(argv: string[], execute: typeof runAsync, admission: 
       if (id) recordStepLaunch(repo, id, dispatch, launchFields.branch || null, autoStep)
     } catch (e) {
       err(`launch-worker: 띄운 단계 기록을 남기지 못했다: ${(e as Error).message}`)
+    }
+    try {
+      const spec = readSpecFrontmatter(text)
+      // 기다리는 사이 지시서의 board 를 고쳤으면 그 항목을 되돌리고 아래 보드 등록이 다시 찾는다
+      if (taken && spec.format === "frontmatter" && boardMoved(taken, spec.meta)) await lowerWaitItem(retryRepo, taken)
+      else if (taken) connectWaitItem(repo, taken, { text, worktree: basename(worktree), branch: launchFields.branch || "", dispatch })
+    } catch (e) {
+      err(`launch-worker: 기다리던 보드 항목에 worker 를 잇지 못했다: ${(e as Error).message}`)
     }
     try {
       const attached = registerBoard(repo, a.spec, worktree, a.name, launchFields.branch || "", dispatch)

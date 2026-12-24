@@ -7,11 +7,11 @@ import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "nod
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { afterEach, beforeEach, test } from "node:test"
-import { cloudRow } from "../../../skills/orch/tests/helpers/cloud-world.ts"
+import { cloudRow, cloudSpec, waitRow } from "../../../skills/orch/tests/helpers/cloud-world.ts"
 import { inProcess } from "../../../skills/orch/tests/helpers/in-process.ts"
 import { repoRunner } from "../../../skills/orch/tests/helpers/repo-git.ts"
 import { main } from "../bin/cloud-sessions.ts"
-import { clockOf, cloudText, parseCloudView } from "../hooks/register.js"
+import { clockOf, cloudText, cloudWaitText, parseCloudView } from "../hooks/register.js"
 
 let repo: string
 beforeEach(() => {
@@ -29,7 +29,7 @@ const view = async () => {
 }
 
 test("끝나지 않은 클라우드 작업만 시작한 순서로 내고, 기록이 없는 저장소는 빈 목록이다", async () => {
-  assert.deepEqual(await view(), { sessions: [], error: null })
+  assert.deepEqual(await view(), { sessions: [], waits: [], error: null })
   const url = "https://claude.ai/code/session_TEST"
   write(
     JSON.stringify([
@@ -50,6 +50,33 @@ test("기록이 깨졌으면 빈 목록과 구별되게 이유를 낸다", async
   write("[{")
   assert.match((await view()).error, /읽지 못했다/)
   assert.throws(() => parseCloudView("{}"), /형식이 달라요/)
+})
+
+test("클라우드에서 시작하기를 기다리는 작업을 제목과 이유와 함께 등록한 순서로 낸다. 맥으로 되돌아왔거나 결과가 붙은 작업은 뺀다", async () => {
+  mkdirSync(join(repo, ".orch/queue"), { recursive: true })
+  const cloud = { key: null, issue: null }
+  const rows = [
+    waitRow("later", repo, { cloud, registeredAt: 2, spec: cloudSpec(repo, "later"), cloudBlocked: "동시 수가 찼다" }),
+    waitRow("held", repo, { cloud, registeredAt: 1, spec: cloudSpec(repo, "held"), cloudBlocked: "동시 수가 찼다", prHold: "열린 PR 이 상한이다" }),
+    waitRow("fresh", repo, { cloud, registeredAt: 3 }),
+    waitRow("mac", repo, { cloudReturned: "세션이 없다" }),
+    waitRow("told", repo, { cloud, outcome: { kind: "LAUNCH-WAIT-FAILED", text: "" } }),
+    waitRow("run", repo, { cloud }),
+  ]
+  writeFileSync(join(repo, ".orch/queue/launch-wait.json"), JSON.stringify(rows))
+  write(JSON.stringify([cloudRow("run", repo, { state: "running" })]))
+  const got = await view()
+  assert.deepEqual(got.waits, [
+    { id: "held", title: "held 작업", reason: "열린 PR 이 상한이다" },
+    { id: "later", title: "later 작업", reason: "동시 수가 찼다" },
+    { id: "fresh", title: "fresh.md", reason: null },
+  ])
+  assert.equal(got.sessions.length, 1)
+  assert.deepEqual(got.waits.slice(1).map(cloudWaitText), ["later 작업  ·  시작 대기  ·  동시 수가 찼다", "fresh.md  ·  시작 대기  ·  다음 확인을 기다려요"])
+  write("[{")
+  const broken = await view()
+  assert.match(broken.error, /읽지 못했다/)
+  assert.equal(broken.waits.length, 4, "기록을 읽지 못해도 기다리는 작업은 보인다")
 })
 
 test("한 줄에는 제목, 상태, 시작 시각, PR 이 있다", () => {

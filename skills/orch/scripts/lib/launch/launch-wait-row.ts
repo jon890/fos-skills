@@ -1,5 +1,6 @@
 // 대기 목록 한 줄의 꼴. 쓰고 읽는 규칙은 launch-queue.ts 가 소유한다.
 // 클라우드 기록(lib/cloud/records.ts)이 되돌릴 항목의 사본을 담으면서 대기 목록을 거꾸로 불러오지 않게 타입만 따로 둔다.
+import type { NewWork } from "../../core/open-pr-limit.ts"
 import type { LastTry } from "../machine/launch-turn.ts"
 
 export type LaunchRequest = {
@@ -22,6 +23,10 @@ export type LaunchRequest = {
   cloudPending?: true
   // 띄우기나 루프가 클라우드에서 시작하지 못한다고 본 이유
   cloudBlocked?: string
+  // 열린 PR 상한(pipeline.max_open_prs)을 보는 새 작업. 옛 항목과, 이어 고치거나 리뷰, 검증하는 띄우기에는 없다
+  newWork?: NewWork
+  // 상한을 이번 한 번만 넘기기로 한 이유(--open-pr-ack)
+  openPrAck?: string
 }
 
 // 시작 전에 잠깐의 문제로 거절돼 다시 시도를 기다리는 상태(launch-retry.ts). count 는 지금까지 잡은 다시 시도의 수, at 은 다음 시각이다.
@@ -40,6 +45,8 @@ export type LaunchWait = LaunchRequest & {
   // 옛 항목에는 없다. 이 칸을 모르는 옛 버전은 다음 시각을 기다리지 않고 바로 다시 시도한다
   retry?: RetryWait
   distributeNote?: string
+  // 열린 PR 상한에 걸려 기다리는 이유. 있는 동안 맥과 클라우드의 차례에 들지 않고 뒤의 요청도 막지 않는다
+  prHold?: string
   // 상주 루프가 클라우드에서 먼저 시작해 볼 요청. 맥의 차례를 기다리지 않고 다른 요청을 막지도 않는다
   cloudFirst?: true
   cloudReturned?: string

@@ -887,6 +887,20 @@ test("클라우드에서 도는 작업을 시작 시각, 세션 주소와 함께
   await ui.unmount()
 })
 
+test("클라우드에서 시작하기를 기다리는 작업만 있어도 상자에 제목과 이유를 보인다", async ($, on) => {
+  const waits = [{ id: "w", title: "문서 고치기", reason: "동시 수가 찼다" }]
+  await start($, on, (argv) =>
+    String(argv[2]).endsWith("/work-board/bin/cloud-sessions.ts")
+      ? { exitCode: 0, stdout: JSON.stringify({ sessions: [], waits, error: null }), stderr: "" }
+      : { exitCode: 1, stdout: "", stderr: "없음" },
+  )
+  const ui = await $.ui.mount({ ...PANE, surface: "terminal" })
+  let found
+  for (let i = 0; i < 50 && !found; i++) found = await ui.find({ type: "Box", key: "live-clouds" })
+  expect(textOf(found as Drawn)).toMatch(/클라우드 작업  0  대기 1[^]*문서 고치기  ·  시작 대기  ·  동시 수가 찼다/)
+  await ui.unmount()
+})
+
 test("클라우드에서 도는 작업이 없으면 상자를 그리지 않는다", async ($, on) => {
   await start($, on, (argv) =>
     String(argv[2]).endsWith("/work-board/bin/cloud-sessions.ts") ? { exitCode: 0, stdout: JSON.stringify({ sessions: [], error: null }), stderr: "" } : { exitCode: 1, stdout: "", stderr: "없음" },

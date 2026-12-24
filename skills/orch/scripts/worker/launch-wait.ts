@@ -30,7 +30,9 @@ export async function main([command, ...args]: string[]): Promise<number> {
               : row.cloudBlocked
                 ? ` 클라우드에서도 시작하지 못함: ${row.cloudBlocked}`
                 : ""
-        console.log(`${row.id} ${new Date(row.registeredAt).toISOString()} ${row.command} ${row.spec ?? row.args.join(" ")}${cloud}`)
+        console.log(
+          `${row.id} ${new Date(row.registeredAt).toISOString()} ${row.command} ${row.spec ?? row.args.join(" ")}${row.prHold ? ` 열린 PR 이 줄기를 기다림: ${row.prHold}` : ""}${row.prHold && row.cloudFirst ? "" : cloud}`,
+        )
       }
     return 0
   }

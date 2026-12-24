@@ -8,6 +8,7 @@ import { dirname, join, resolve } from "node:path"
 import { after, before, test as nodeTest } from "node:test"
 import { fileURLToPath } from "node:url"
 import { PIPELINE } from "../core/config-keys.ts"
+import { openPrLimit } from "../core/open-pr-limit.ts"
 import { refreshSettings } from "../core/refresh.ts"
 import { ConfigError } from "./config.ts"
 import type { Config } from "./config.ts"
@@ -93,6 +94,7 @@ test("표의 value 기본값은 실제 읽는 함수가 쓰는 값과 같다", (
     idle_min: 30,
     idle_exited: true,
     refresh_slots: 0,
+    max_open_prs: openPrLimit({}),
   }
   for (const [key, def] of Object.entries(PIPELINE)) {
     if (def.default.kind !== "value" || key === "main_repos") continue

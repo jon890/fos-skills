@@ -195,6 +195,7 @@ orch config unset <경로>...
 | pipeline | `tick_sec`, `digest_sec` | 타이머 상한 이하의 양수 | `loop/steps/context.ts` 92~99행, `loop/lifecycle.ts` 597행 |
 | pipeline | `ready_slots` | 1 이상의 정수 | `queue/ci-ready.ts` 189~194행 |
 | pipeline | `refresh_slots` | 0 이상의 정수 | `core/refresh.ts` 23~24행 |
+| pipeline | `max_open_prs` | 0 이상의 정수 | `core/open-pr-limit.ts` 의 `openPrLimit` |
 | pipeline | `refresh_worker_paths` | `joined` 꼴이고 `pyRegExp` 로 읽힘. `refresh_slots` 와 상관없이 본다 | `core/refresh.ts` 35~43행 |
 | pipeline | `authors` | 비지 않은 문자열만 든 목록 | `lib/gh.ts` 71~82행 |
 | pipeline | `stall_ticks` | `stallTicks` 가 받음. 이름은 `error`, `idle` | `loop/steps/context.ts` 69~83행 |
