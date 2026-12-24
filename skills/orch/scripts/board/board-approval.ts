@@ -1,5 +1,6 @@
 // 승인 대기의 add <id> --kind --title --run [--preview ...] [--link https://… 여러 번], list [--full], cancel <id> [--reason], check <id> [--version] [--peek].
 // check --peek 는 같은 판정과 APPROVAL-OK/REJECT 를 내고 승인을 사용하지 않는다.
+// add --version <버전> 은 가장 최신 카드가 그 버전이고 거절, 취소, 고쳐 달라는 답이 없을 때만 올린다. 승인 파일 잠금 안에서 본다. 아니면 APPROVAL-STALE <id> <이유> 와 3 이다.
 // 짧은 출력: APPROVAL-ADD <id> <kind> <version> [replaced|kept], APPROVAL(링크가 있으면 줄 끝에 공백으로 이어 적는다), APPROVAL-CANCEL, APPROVAL-OK, APPROVAL-REJECT.
 // command 종류의 --command 가 한글 문장이면 사람 단계(--kind step)로 안내하고 사용법 오류로 끝낸다(core/approvals.ts 의 commandStepRefusal).
 // 같은 id 의 열린 대기와 종류가 다르면 --replace-kind, 같은 종류에서 제목이나 미리보기 내용이 다르면 --replace 가 필요하다. 옵션이 없으면 종료 코드 1 이다.
@@ -8,7 +9,7 @@
 // add 는 옛 <orch>/handoff/ 안의 미리보기를 옮긴 곳을 알리며 2 로 거절한다(lib/cleanup/legacy-handoff.ts).
 // add 는 .orch/previews 밖의 미리보기를 본문과 함께 복사해 복사본을 기록하고 stderr 에 알린다(lib/board/approvals.ts 의 keepPreview).
 // 카드는 finish.board 가 가리키는 루트(<루트>/.orch/board.json 꼴)의 store/board/approvals.json(옛 배치면 state/approvals.json)에 저장한다. 보드창이 그 파일을 읽는다(lib/board/board-file.ts 의 approvalRoot).
-// 종료 코드: 0 반영·통과, 1 거절·조회/저장 실패, 2 사용법 오류. 승인·고쳐 달라를 쓰는 명령은 없다.
+// 종료 코드: 0 반영·통과, 1 거절·조회/저장 실패, 2 사용법 오류, 3 add --version 의 조건이 맞지 않아 올리지 않음. 승인·고쳐 달라를 쓰는 명령은 없다.
 import { guardWrite, MAIN_GUARD_OPTIONS, runRecoveryHint } from "../lib/coordinator/main-guard.ts"
 import { existsSync, readFileSync, realpathSync } from "node:fs"
 import { fileURLToPath } from "node:url"
@@ -21,7 +22,7 @@ import { isMarkdown, PREVIEW_RAW, renderApprovalPreview } from "../lib/board/app
 import { legacyHandoffRefusal } from "../lib/cleanup/legacy-handoff.ts"
 import { parseArgs } from "node:util"
 import { applyAdd, applyCancel, applyUsed, checkVerdict, formatLine, latest, stateReason, validateAdd } from "../core/approvals.ts"
-import type { AddInput, CheckFacts, CheckReason } from "../core/approvals.ts"
+import type { AddInput, AddResult, CheckFacts, CheckReason } from "../core/approvals.ts"
 import type { ApprovalKind, Preview } from "../core/approvals.schema.ts"
 import { bundleKeyFromCard } from "../core/knowledge-bundle-key.ts"
 import { bundleCardId, ownCardKey } from "../lib/records/knowledge-card.ts"
@@ -30,7 +31,7 @@ import { hasSendCandidates } from "../lib/records/knowledge-read.ts"
 import { readKnowledgeState } from "../lib/records/knowledge-due.ts"
 import { saveCardPreview, underLock, writeState } from "../lib/records/knowledge-state.ts"
 import { expandArgs } from "../lib/args.ts"
-import { checkSelfWorkerRetrying, intactSha, keepPreview, previewSha, readApprovals, readSignal, signalWorkers, updateApprovals } from "../lib/board/approvals.ts"
+import { checkSelfWorkerRetrying, intactSha, keepPreview, latestRefusal, previewSha, readApprovals, readSignal, signalWorkers, updateApprovals } from "../lib/board/approvals.ts"
 import type { KeptPreview } from "../lib/board/approvals.ts"
 import { checkDecline, DeclineUsageError } from "../lib/board/approval-decline.ts"
 import { fullAsked } from "../lib/output.ts"
@@ -240,10 +241,15 @@ async function run(argv: string[]): Promise<number> {
       return 1
     }
     if (!(await coordinatorAllowed(repo))) return 1
+    const ifLatest = v.version ? Number(v.version) : null
+    let moved = false
     const add = (key: string | null) =>
-      updateApprovals(
+      updateApprovals<AddResult | { stale: string }>(
         repo,
         (file, now) => {
+          const stale = ifLatest === null ? null : latestRefusal(file, id, ifLatest)
+          // 깨진 파일을 옮긴 뒤에는 카드를 더하지 않아도 새 파일을 쓴다. 쓰지 않으면 버전 번호가 1부터 다시 시작한다
+          if (stale !== null) return { file: moved ? { ...file } : file, result: { stale } }
           const state = key ? readKnowledgeState(repo) : null
           const day = key && state ? state.days[key] : undefined
           const snapshot = day?.snapshot
@@ -288,7 +294,13 @@ async function run(argv: string[]): Promise<number> {
           }
           return { file: result.file, result }
         },
-        { recoverBroken: true, onBroken: (path) => err(`깨진 승인 파일을 옮겼다: ${path}`) },
+        {
+          recoverBroken: true,
+          onBroken: (path) => {
+            moved = true
+            err(`깨진 승인 파일을 옮겼다: ${path}`)
+          },
+        },
       )
     const key = bundleKeyFromCard(id)
     if (key && ownCardKey(repo, id) === null) {
@@ -296,6 +308,10 @@ async function run(argv: string[]): Promise<number> {
       return 2
     }
     const added = key ? underLock(repo, () => add(key)) : add(null)
+    if ("stale" in added) {
+      out(`APPROVAL-STALE ${id} ${added.stale}`)
+      return 3
+    }
     if ("error" in added) {
       err(added.error === "kind" ? kindRefusal(added.openKind, input.kind) : "제목이나 미리보기 내용이 다른 승인 대기가 열려 있다. 다른 항목에 올리거나 --replace 를 준다")
       return 1
