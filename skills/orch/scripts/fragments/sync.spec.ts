@@ -38,8 +38,8 @@ test("빈 --repo 는 지금 폴더의 저장소를 고치지 않고 2 로 끝난
 })
 
 test("다른 Markdown 을 쓰지 못하면 AGENTS.md 가 아니라 그 파일을 오류에 적는다", async (t) => {
-  // 이름이 길어 옆에 만드는 임시 파일이 파일 이름 한도를 넘는다
-  const other = `docs/${"가".repeat(83)}.md`
+  // 이름이 길어 옆에 만드는 임시 파일이 파일 이름 한도를 넘는다. 한도를 리눅스는 바이트로, 맥은 글자로 세어 둘이 같은 ASCII 로 쓴다
+  const other = `docs/${"a".repeat(250)}.md`
   const { root, run } = stale(t, other)
   const got = await run(["--repo", root, "--apply"])
   assert.equal(got.code, 2, got.stdout)

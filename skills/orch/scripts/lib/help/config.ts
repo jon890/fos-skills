@@ -27,7 +27,12 @@ export const SET: HelpDoc = {
   purpose:
     "설정 값을 바꾼다. 여러 쌍은 함께 검사하고 하나라도 거절되면 파일을 바꾸지 않는다. 짝 조건이 있는 키는 한 호출에 준다. 객체 값은 `절.키.하위키` 로 하나만 바꿀 수 있다. 점이 든 이름과 목록 항목은 윗 객체를 --json 으로 바꾼다. 워크트리에서도 주 checkout 의 설정을 바꾼다. worker 는 부르지 않는다.",
   args: "<절.키> <값> [<절.키> <값>...] [--json] [--repo <폴더> | --machine]",
-  options: [["--json", "모든 값을 JSON 으로 읽는다(숫자, true/false, 목록, 객체). 없으면 문자열"], ["--", "`--` 로 시작하는 값은 뒤에 둔다. --json 은 앞에 둔다"], REPO, MACHINE],
+  options: [
+    ["--json", "모든 값을 JSON 으로 읽는다(숫자, true/false, 목록, 객체). 없으면 문자열이다. --machine 은 --json 이 없어도 정수와 true/false 를 그 타입으로 읽는다"],
+    ["--", "`--` 로 시작하는 값은 뒤에 둔다. --json 은 앞에 둔다"],
+    REPO,
+    MACHINE,
+  ],
   exit: EXIT,
 }
 

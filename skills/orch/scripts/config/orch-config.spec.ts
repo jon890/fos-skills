@@ -345,6 +345,10 @@ test("살아 있는 루프와 오래된 생존 기록에서만 재시작을 알�
   assert.doesNotMatch((await ok(["set", "pipeline.tick_sec", "60", "--json"])).stderr, /루프를 다시/)
   assert.match((await ok(["set", "finish.run", "run_test"])).stderr, /--run 없이/)
   assert.match((await ok(["set", "finish.specs_dir", "specs"])).stderr, /--run 없이/)
+  // board.task 는 루프를 어떻게 띄웠든 다시 띄워야 한다
+  const task = (await ok(["set", "board.task", '{"adapter":"url-template","url":"https://example.com/{number}"}', "--json"])).stderr
+  assert.match(task, /board\.task: 루프를 다시 띄워야/)
+  assert.doesNotMatch(task, /--run 없이/)
   assert.doesNotMatch((await ok(["set", "pipeline.digest_sec", "60", "--json"])).stderr, /다시 띄워야/)
   writeFileSync(loop, JSON.stringify({ ...state, alive_at: "2000-01-01T00:00:00Z" }))
   psCommand = "node orch-loop.ts"

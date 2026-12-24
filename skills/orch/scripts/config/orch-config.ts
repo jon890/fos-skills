@@ -302,7 +302,8 @@ export async function main(argv: string[] = process.argv.slice(2)): Promise<numb
     if (restart.length > 0) {
       const status = loopStatus(repo, Date.now())
       if (status.alive || status.recheck) {
-        const condition = restart.includes("pipeline.tick_sec") || restart.includes("pipeline.slow_sec") ? "" : "루프를 --run 없이 띄웠다면 "
+        // finish.run 과 finish.specs_dir 만 루프를 --run 없이 띄웠을 때 설정에서 읽는다
+        const condition = restart.every((key) => key === "finish.run" || key === "finish.specs_dir") ? "루프를 --run 없이 띄웠다면 " : ""
         warn(`${restart.join(", ")}: ${condition}루프를 다시 띄워야 반영된다(orch loop stop 뒤 orch loop start)`)
       }
     }
