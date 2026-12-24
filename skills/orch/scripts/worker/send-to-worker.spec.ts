@@ -141,8 +141,8 @@ let log: string
 let launch: string
 // 가짜 orca 가 받은 인자 배열. 보낸 본문을 원문 그대로 비교한다
 let received: string[][]
-// 이 orchestration 명령이 시간을 넘긴다. answered 면 끝나지 않았을 뿐 응답은 온전하다
-let stalled: { action: string; answered?: boolean } | null
+// 이 orchestration 명령이 시간을 넘긴다. answered 면 끝나지 않았을 뿐 응답은 온전하다. error 면 시간을 넘기지 않고 그 오류 봉투로 실패한다
+let stalled: { action: string; answered?: boolean; error?: { code: string; message: string } } | null
 // 호출 동안 지금 환경 위에 덮는 값. 값이 undefined 인 키는 지운다
 let env: Record<string, string | undefined>
 
@@ -250,6 +250,7 @@ function runner(argv: string[], opts: RunOptions, refuse: Runner): RunResult {
     const { refusal } = readOrcaArgs(args)
     if ((args[1] === "send" || args[1] === "reply") && refusal) return { code: 1, stdout: `${refusal}\n`, stderr: "", timedOut: false }
     if (stalled && args[0] === "orchestration" && args[1] === stalled.action) {
+      if (stalled.error) return { code: 1, stdout: `${JSON.stringify({ ok: false, error: stalled.error }, null, 2)}\n`, stderr: "", timedOut: false }
       const stdout = stalled.answered ? evalNodeBin(argv, { cwd: opts.cwd, env: opts.env }).stdout : ""
       return { code: 124, stdout, stderr: "", timedOut: true }
     }
@@ -454,6 +455,44 @@ describe("Orca 명령 하나의 시간 초과", () => {
       assert.equal(tried("send") + tried("reply"), 0)
     }
   })
+})
+
+describe("Orca 가 이미 반영됐을 수 있다고 답한 보내기", () => {
+  const MAYBE = "The orchestration mutation may already have taken effect; do not assume it failed."
+  const tried = () => received.filter((args) => args[0] === "orchestration" && (args[1] === "send" || args[1] === "reply")).length
+  const cases = [
+    { label: "연결하지 못함", unknown: false, error: { code: "runtime_unavailable", message: "Could not connect to the Orca runtime. Nothing was sent." } },
+    { label: "보낸 뒤 연결이 끊김", unknown: true, error: { code: "runtime_unavailable", message: `The Orca runtime closed the connection before responding. ${MAYBE}` } },
+    { label: "delivery_in_progress", unknown: true, error: { code: "delivery_in_progress", message: "Another delivery of this message is still running." } },
+  ]
+
+  for (const { label, unknown, error } of cases) {
+    test(`살아 있는 worker: ${label} 이면 ${unknown ? "갔는지 몰라 4 다" : "보내지 못해 5 다"}`, async () => {
+      for (const [action, args] of [
+        ["send", ["--no-reply"]],
+        ["reply", ["--reply-to", "m_q"]],
+      ] as const) {
+        state({ dispatches: worker("running"), inbox: [message("m_q", "dispatch:ctx_1", "question", 5)] })
+        stalled = { action, error }
+        received = []
+        // 보낸 글에 같은 말이 있어도 Orca 의 답으로 읽지 않는다
+        const r = await send("--body", `로그: ${MAYBE}`, ...args)
+        assert.equal(r.code, unknown ? 4 : 5, both(r))
+        assert.equal(/글이 갔는지 모른다/.test(r.stdout), unknown)
+        assert.match(r.stdout, new RegExp(error.code))
+        assert.equal(tried(), 1)
+      }
+    })
+
+    lockTest(`끝난 worker: ${label} 이면 새 worker 를 ${unknown ? "띄우지 않고 4 다" : "띄운다"}`, async () => {
+      state({ dispatches: worker("completed"), terminals: [{ handle: "term_w" }], receipt: {} })
+      stalled = { action: "send", error }
+      const r = await send("--spec", join(tmp, "next.md"))
+      if (unknown) assert.equal(r.code, 4, both(r))
+      assert.equal(tried(), 1)
+      assert.equal(lines("launch").length, unknown ? 0 : 1, both(r))
+    })
+  }
 })
 
 describe("한도 화면과 선택 창", () => {

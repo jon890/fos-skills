@@ -36,6 +36,7 @@
 // 머지 큐의 보류 이유는 다시 보내지 않고 QUEUE-DROPPED 로 코디네이터에게 대신 전하라고 알린다(queue/steps/finish.ts 의 tellHeld).
 // 시간 초과(timedOut)는 예외다. 이미 갔을 수 있어 worker 화면을 확인한 뒤 필요할 때만 전하라고 알린다.
 // 글을 넣는 Orca 명령(send, reply)이 시간을 넘기면 갔는지 몰라 4 다. 이 안에서도 --from 을 빼거나 다른 후보로 바꿔 다시 넣지 않고 새 worker 도 띄우지 않는다.
+// 그 명령이 실패했어도 Orca 가 이미 반영됐을 수 있다고 답하거나(보낸 뒤 연결이 끊김) delivery_in_progress 면 같은 4 다. 연결하지 못한 것과 다른 거절은 보내지 않은 것이다.
 // 그 앞의 조회가 시간을 넘기면 보내지 않은 것이라 다른 Orca 오류처럼 5 다. 부른 쪽의 시한(timeoutMs)이 끊은 것은 자리를 가리지 않고 124 다.
 // ORCA, LAUNCH_WORKER 환경 변수로 실행 파일을 바꾼다. --full 조회는 lib/orca.ts 가 붙인다.
 // 다른 orch 스크립트는 프로세스를 띄우지 않고 sendToWorker 를 부른다(아래 「함수로 부르기」). CLI 입구(orch worker send)는 그대로다.
@@ -134,7 +135,10 @@ class OrcaFailed extends Error {
   }
 }
 
-// 글을 넣는 명령이 시간을 넘겨 갔는지 모른다. OrcaFailed 가 아니라서 거절을 받아 다시 보내는 자리들을 그대로 지나간다
+// Orca 가 요청을 보낸 뒤의 오류에 붙이는 글. 같은 runtime_unavailable 이라도 연결하지 못했으면 이 글이 없다
+const MAYBE_APPLIED = "may already have taken effect"
+
+// 글을 넣는 명령이 시간을 넘겼거나 이미 반영됐을 수 있는 오류로 끝나 갔는지 모른다. OrcaFailed 가 아니라서 거절을 받아 다시 보내는 자리들을 그대로 지나간다
 class DeliveryUnknown extends Error {}
 
 // 끝난 worker 에게는 글이 전달되지 않는다. 새 일을 줄 방법을 줄 끝에 붙인다
@@ -223,16 +227,19 @@ function workerOrcaJson(args: string[]): Json {
   return orcaJsonOrThrow(args, { failure: (message, structured) => new OrcaFailed(message, structured) })
 }
 
-// 글을 넣는 명령(send, reply). 시간 초과를 거절과 나누려고 orcaJson 으로 부른다. 시간을 넘겨도 온전한 성공 응답이 있으면 보낸 것이다.
+// 글을 넣는 명령(send, reply). 갔는지 모르는 것을 거절과 나누려고 orcaJson 으로 부른다. 시간을 넘겨도 온전한 성공 응답이 있으면 보낸 것이다.
 // 보낸 글에 든 말을 거절 이유로 읽지 않게 오류에서 인자를 뺀다
 function deliverOrcaJson(args: string[]): Json {
   const command = args.slice(0, 2).join(" ")
   const r = orcaJson<unknown>(args)
   if (r.ok) return objectOr(r.data)
-  if (r.timedOut) throw new DeliveryUnknown(`orca ${command} 이 시간을 넘겨 글이 갔는지 모른다. 자동으로 다시 보내지 않는다. worker 화면을 확인한 뒤 필요할 때만 다시 보낸다`)
+  const full = args.join(" ")
+  const plain = (text: string) => text.replaceAll(full, command).replace(/\s+/g, " ")
   // Orca 의 `코드: 메시지` 가 맨 앞에 있으면 그것만, 없으면 전체를 한 줄로 낸다
-  const [reason] = r.error.split(`. orca ${args.join(" ")}`)
-  throw new OrcaFailed(`orca ${command} 실패: ${reason.replaceAll(args.join(" "), command).replace(/\s+/g, " ")}`, r.rejected === true)
+  const reason = plain(r.error.split(`. orca ${full}`)[0])
+  const why = r.timedOut ? "시간을 넘겨" : plain(r.error).includes(MAYBE_APPLIED) || /^delivery_in_progress\b/.test(reason) ? `실패했지만(${reason}) 이미 반영됐을 수 있어` : null
+  if (why) throw new DeliveryUnknown(`orca ${command} 이 ${why} 글이 갔는지 모른다. 자동으로 다시 보내지 않는다. worker 화면을 확인한 뒤 필요할 때만 다시 보낸다`)
+  throw new OrcaFailed(`orca ${command} 실패: ${reason}`, r.rejected === true)
 }
 
 // 이 터미널이 코디네이터로 묶인 Run. 묶이지 않았거나 읽지 못하면 null 이다
