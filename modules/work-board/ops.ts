@@ -779,9 +779,18 @@ function mergedPrs(item: Item): Set<string> {
   return prNumbers(item["merged-pr"])
 }
 
-// pr 칸을 다시 쓸 때 남길 번호. prNumbers 가 번호로 보지 않는 「492번」, 「PR492」 도 읽는다. 다시 쓰면서 사람이 적은 PR 을 지우지 않기 위해서다
+// pr 칸을 다시 쓸 때 남길 번호. 쉼표나 # 앞에서 나눈 조각마다 읽고, prNumbers 가 하나도 읽지 못한 「492번」, 「PR492」 같은 조각은 글자가 붙은 번호도 읽는다.
+// 다시 쓰면서 사람이 적은 PR 을 지우지 않기 위해서다. 「#492 (2차)」 의 2 는 설명이라 남기지 않는다
 function keptPrs(value: unknown): string[] {
-  return [...new Set([...String(value ?? "").matchAll(/(?<![A-Za-z0-9_])(?:PR)?(\d+)(?![A-Za-z0-9_])/gi)].map((match) => match[1]))]
+  const parts = String(value ?? "").split(/,|\s+(?=#)/)
+  return [
+    ...new Set(
+      parts.flatMap((part) => {
+        const numbers = [...prNumbers(part)]
+        return numbers.length > 0 ? numbers : [...part.matchAll(/(?<![A-Za-z0-9_])(?:PR)?(\d+)(?![A-Za-z0-9_])/gi)].map((match) => match[1])
+      }),
+    ),
+  ]
 }
 
 // 머지한 PR 을 pr 칸에서 빼고 merged-pr 에 더한다

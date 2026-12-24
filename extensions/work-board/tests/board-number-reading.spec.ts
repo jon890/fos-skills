@@ -67,10 +67,24 @@ test("글자가 붙은 PR 칸도 PR 을 잇거나 머지할 때 그 번호를 �
   }
 })
 
+test("PR 칸의 설명에 든 한글 붙은 숫자는 PR 로 남지 않는다", (t) => {
+  for (const pr of ["#492 (2차)", "#492 리뷰2", "#492 (버전2)"]) {
+    const file = board(t, { id: "a", status: "doing", pr, details: [step("1. 기능 spec")], "pr-rows": [row("r1", 1, [{ repo: "", number: 492 }]), row("r2", 2)] })
+    ok(file, { kind: "pr-row-merge", id: "a", pr: "492" })
+    assert.equal(itemOf(file, "a")!.pr, undefined, pr)
+  }
+  const mixed = board(t, { id: "a", status: "doing", pr: "#492번 #495, 500", details: [step("1. 기능 spec")], "pr-rows": [row("r1", 1, [{ repo: "", number: 500 }]), row("r2", 2)] })
+  ok(mixed, { kind: "pr-row-merge", id: "a", pr: "500" })
+  assert.equal(itemOf(mixed, "a")!.pr, "492, 495")
+})
+
 test("PR 이 여럿인 worker 를 배정할 때 머지를 반영하지 않은 PR 이 하나면 그 PR 을 줄에 건다", (t) => {
   const file = board(t, { id: "a", status: "doing", "merged-pr": 492, workers: [{ worktree: "w", role: "impl", status: "working", pr: "492, 495" }], "pr-rows": [row("r1", 1)] })
   ok(file, { kind: "pr-row", id: "a", number: 1, assign: "w" })
   assert.deepEqual(rowsOf(file)[0].prs, [{ repo: "", number: 495 }])
+  // 그 PR 을 줄에서 떼면 worker 의 배정도 풀린다
+  ok(file, { kind: "pr-row", id: "a", number: 1, detach: "495" })
+  assert.equal((itemOf(file, "a")!.workers as Record<string, unknown>[])[0]["pr-row"], undefined)
 })
 
 test("PR 이 여럿인 worker 를 PR 줄에 배정해도 번호를 이어 붙인 PR 이 걸리지 않는다", (t) => {

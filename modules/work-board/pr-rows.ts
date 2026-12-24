@@ -289,6 +289,8 @@ export function setWorkerRow(worker: WorkerRow, move: RowMove): void {
   delete worker["feature-report"]
   // worker-add 는 PR 칸이 번호 하나일 때만 건다. pr-row --assign 은 설명이 붙은 칸(`#492 (v2)`)도 읽고, 머지를 반영하지 않은 번호가 여럿이면 어느 PR 이 이 줄의 것인지 몰라 걸지 않는다
   const link = move.via === "stage" ? typeof worker.pr === "number" : move.via === "worker" ? move.byNumber && typeof worker.pr === "number" : open.length === 1
+  // 머지를 반영한 번호를 빼고 하나만 남긴다. 여럿이면 나중에 그 PR 을 옮기거나 뗄 때 이 worker 의 배정이 따라가지 않는다
+  if (link && move.via === "assign" && own.length > 1) worker.pr = Number(open[0])
   if (link) addRowPr(row, move.repo, move.via === "assign" ? Number(open[0]) : (worker.pr as number))
 }
 
