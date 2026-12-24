@@ -53,6 +53,7 @@ import {
   editLaunchWaits,
   launchClaimActive,
   launchWaits,
+  newWorkOfSpec,
   nextLaunchWait,
   openPrGate,
   publishLaunchTurn,
@@ -291,6 +292,8 @@ async function recordFound(repo: string, run: string, row: LaunchWait, found: Js
     const launch = recorded ?? {
       // 정상 띄우기와 같은 판정으로 PR 없는 작업을 남긴다. 빠지면 완료 감시가 그 완료 보고를 PR 작업으로 보고 되돌린다
       ...(launchSkipsPr(noPrArg(row.args), specText(row.spec)) ? { completion: "none" as const } : {}),
+      opens_pr: newWorkOfSpec(specText(row.spec), noPrArg(row.args)) === "pr",
+      ...(row.openPrAck === undefined ? {} : { open_pr_ack: row.openPrAck }),
       ...(base ? { base } : {}),
       dispatch,
       task: text(found.taskId),

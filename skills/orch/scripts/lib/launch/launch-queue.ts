@@ -24,7 +24,7 @@ import { join } from "node:path"
 import { writeFileAtomic } from "../../../../../modules/kit/atomic-write.ts"
 import { issueKey } from "../../core/issue-text.ts"
 import { isObject } from "../../core/json.ts"
-import { limited, limitReason, openPrLimit, takesTurn, unopenedCount, type OpenPrs } from "../../core/open-pr-limit.ts"
+import { limited, limitReason, openPrLimit, takesTurn, unopenedCount, type NewWork, type OpenPrs } from "../../core/open-pr-limit.ts"
 import { LIVE_DISPATCH } from "../../core/workers.ts"
 import { allWorkers, LookupError } from "../cleanup/ownership.ts"
 import { cloudEnabled, cloudOnlyProblem, MAC_FIX } from "../cloud/gate.ts"
@@ -39,11 +39,12 @@ import { limitWaiting, retryWaiting } from "./launch-retry.ts"
 import type { LaunchRequest, LaunchWait } from "./launch-wait-row.ts"
 import { allLaunches, type Launch } from "./launched.ts"
 import { loopStatus } from "../coordinator/loop.ts"
+import { reviewPrOfSpec, verifySpecOf } from "../review/review.ts"
 import { reserveWorker, type WorkerLease } from "../machine/machine-capacity.ts"
 import { ensure, pathOf } from "../paths.ts"
 import { noPrInstruction } from "../spec/completion.ts"
 import { branchesOf, launchBranch } from "../spec/spec.ts"
-import { cloudOnlySpec, specMeta, type SpecFrontmatter } from "../spec/spec-frontmatter.ts"
+import { cloudOnlySpec, readSpecFrontmatter, specMeta, type SpecFrontmatter } from "../spec/spec-frontmatter.ts"
 import { identity, sameIdentity } from "../process.ts"
 
 export const REPLAY_ID = "ORCH_LAUNCH_WAIT_ID"
@@ -242,8 +243,16 @@ function noteStart(repo: string, spec: string | null): void {
   writeFileAtomic(startsFile(repo), `${JSON.stringify([...activeStarts(repo), { branch, pid: process.pid, identity: owner }])}\n`, { mode: 0o600 })
 }
 
-// PR 을 여는 작업의 기록인가. 머지를 사람이 하는 지시서도 completion 은 none 이라 지시서를 다시 본다
+// 지시서로 본 새 작업의 종류. 리뷰와 검증은 null 이다. 등록할 때와 띄운 기록을 남길 때 함께 써서 두 판단이 어긋나지 않는다
+export function newWorkOfSpec(text: string, noPr: boolean): NewWork | null {
+  const spec = readSpecFrontmatter(text)
+  if (spec.format === "frontmatter" ? spec.meta.kind !== "work" : reviewPrOfSpec(text) !== null || verifySpecOf(text)) return null
+  return noPr || noPrInstruction(text) ? "no-pr" : "pr"
+}
+
+// PR 을 여는 작업의 기록인가. opens_pr 이 없는 옛 기록만 지시서로 추정한다. 머지를 사람이 하는 지시서도 completion 은 none 이라 지시서를 다시 본다
 function opensPr(launch: Launch): boolean {
+  if (launch.opens_pr !== undefined) return launch.opens_pr
   if (launch.completion !== "none") return true
   const meta = specMeta(launch.spec ?? null)
   if (meta?.kind !== "work" || meta.merge?.by !== "human") return false
@@ -297,10 +306,16 @@ export async function syncOpenPrHold(repo: string, gate: OpenPrGate | null, keep
 // 이미 있는 항목에 요청의 상한 값을 옮긴다. newWork 는 옛 항목에만 새로 적고, --open-pr-ack 을 주면 그 항목이 이유와 새 인자를 받는다
 function takeLimit(row: LaunchWait, request: LaunchRequest): void {
   if (row.claimedAt === undefined && row.newWork === undefined && request.newWork) row.newWork = request.newWork
-  if (request.openPrAck === undefined || row.openPrAck !== undefined || row.claimedAt !== undefined) return
+  if (request.openPrAck === undefined || row.newWork === undefined || row.openPrAck !== undefined || row.claimedAt !== undefined) return
   row.openPrAck = request.openPrAck
-  row.args = request.args
-  row.cwd = request.cwd
+  if (row.worktree) {
+    // 워크트리를 만든 뒤 다시 시도하는 항목이다. 처음 명령의 인자로 바꾸면 이미 있는 워크트리를 새로 만들다 실패하므로 이유만 더한다
+    const at = row.args.indexOf("--")
+    row.args = row.args.toSpliced(at < 0 ? row.args.length : at, 0, `--open-pr-ack=${request.openPrAck}`)
+  } else {
+    row.args = request.args
+    row.cwd = request.cwd
+  }
   delete row.prHold
 }
 

@@ -1335,7 +1335,7 @@ describe("열린 PR 상한", () => {
     assert.match(r.stdout, /^open-pr-ack: 운영 장애 수정$/m, both(r))
     assert.match(r.stdout, /LAUNCHED ctx_1/)
     const record = JSON.parse(readFileSync(join(proj, ".orch/state/launched-workers/ctx_1.json"), "utf8"))
-    assert.equal(record.open_pr_ack, "운영 장애 수정")
+    assert.deepEqual([record.open_pr_ack, record.opens_pr], ["운영 장애 수정", true])
   })
 
   test("이유가 빈 --open-pr-ack 은 사용법 오류다", async () => {

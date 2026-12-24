@@ -1369,6 +1369,52 @@ test("기다리던 작업에 상한을 넘기는 이유를 주면 그 항목이 
   assert.deepEqual([row.openPrAck, row.prHold, rest], ["급한 수정", undefined, []])
 })
 
+for (const [name, again] of [
+  ["처음 명령", () => newWork("a")],
+  ["만든 워크트리로 이어 띄우는 명령", (): LaunchRequest => ({ ...request("a"), args: ["--spec", "a.md", "--worktree", "/wt/a"], worktree: "/wt/a" })],
+] as const)
+  test(`워크트리를 만든 뒤 상한에 걸린 작업에 ${name}으로 이유를 주면 만든 워크트리로 이어 띄운다`, async () => {
+    prLimit(1)
+    await withGitHub(openPrs("feat/x"), async () => {
+      const held = await admitLaunch(repo, newWork("a"))
+      assert.ok("id" in held)
+      await editLaunchWaits(repo, (rows) => void Object.assign(rows[0], { worktree: "/wt/a", args: ["--spec", "a.md", "--worktree", "/wt/a", "--", "--agent", "claude"] }))
+      const acked = await admitLaunch(repo, { ...again(), openPrAck: "급한 수정" })
+      assert.ok("id" in acked)
+      assert.equal(acked.id, held.id)
+    })
+    const [row, ...rest] = launchWaits(repo)
+    assert.deepEqual([row.openPrAck, row.prHold, rest], ["급한 수정", undefined, []])
+    assert.deepEqual(row.args, ["--spec", "a.md", "--worktree", "/wt/a", "--open-pr-ack=급한 수정", "--", "--agent", "claude"])
+  })
+
+for (const [name, record, body, counted] of [
+  ["PR 을 연다고 적은 기록은 머지하지 않는 지시서여도 센다", { completion: "none", opens_pr: true }, "머지하지 않는다", true],
+  ["PR 을 열지 않는다고 적은 기록은 세지 않는다", { opens_pr: false }, "", false],
+  ["칸이 없는 옛 기록은 PR 완료를 기다리는 작업이면 센다", {}, "", true],
+  ["칸이 없는 옛 기록은 PR 없는 완료로 남은 작업이면 세지 않는다", { completion: "none" }, "", false],
+] as const)
+  test(`시작한 작업 가운데 ${name}`, async () => {
+    prLimit(1)
+    newWork("live")
+    writeFileSync(join(repo, "live.md"), `# live\n\n${body}\n`)
+    recordLaunch(repo, { dispatch: "ctx_live", worktree: join(root, "live"), terminal: null, run: null, branch: "feat/live", spec: join(repo, "live.md"), ...record })
+    process.env.ORCH_CAPACITY_FORCE = "open"
+    const got = await withLive(["ctx_live"], () => withGitHub(openPrs(), () => admitLaunch(repo, newWork("a"), room)))
+    assert.equal("id" in got, counted)
+    if (!("id" in got)) got.lease?.finish()
+  })
+
+test("띄운 기록을 읽어 다시 써도 PR 을 여는지와 상한을 넘긴 이유가 남고, 옛 기록에는 두 칸이 생기지 않는다", () => {
+  const base = { worktree: join(root, "wt"), terminal: null, run: null }
+  recordLaunch(repo, { ...base, dispatch: "ctx_new", opens_pr: false, open_pr_ack: "급한 수정" })
+  recordLaunch(repo, readLaunch(repo, "ctx_new")!)
+  assert.deepEqual([readLaunch(repo, "ctx_new")?.opens_pr, readLaunch(repo, "ctx_new")?.open_pr_ack], [false, "급한 수정"])
+  recordLaunch(repo, { ...base, dispatch: "ctx_old" })
+  const old = readLaunch(repo, "ctx_old")!
+  assert.deepEqual([old.dispatch, "opens_pr" in old, "open_pr_ack" in old], ["ctx_old", false, false])
+})
+
 test("상한 설정이 없는 저장소는 열린 PR 을 조회하지 않고 바로 자리를 받는다", async () => {
   process.env.ORCH_CAPACITY_FORCE = "open"
   const github = openPrs("feat/x", "feat/y", "feat/z")

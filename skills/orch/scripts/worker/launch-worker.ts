@@ -273,7 +273,7 @@ import { configureShellSshAgent, configureSshAgent } from "../lib/launch/ssh-age
 import { checkWorkerOrch } from "../lib/launch/worker-path.ts"
 import { oldQueueWarnings } from "../lib/verification/old-queue.ts"
 import { assignRegistered, registerSpec } from "../lib/verification/register.ts"
-import { reviewPrOfSpec, verifySpecOf, verifyTargetOfSpec } from "../lib/review/review.ts"
+import { reviewPrOfSpec, verifyTargetOfSpec } from "../lib/review/review.ts"
 import {
   assignedWorkId,
   claimAssignment,
@@ -310,6 +310,7 @@ import {
   deferLaunch,
   dropHanded,
   launchWaits,
+  newWorkOfSpec,
   queueCloudFirst,
   REPLAY_FROM,
   REPLAY_ID,
@@ -330,7 +331,7 @@ import type { Candidate } from "../lib/spec/spec.ts"
 import { reservedLine, reserveRequestsOf, withReservedBlock } from "../lib/spec/spec-reserve.ts"
 import type { Reserved } from "../lib/spec/spec-reserve.ts"
 import type { NewWork } from "../core/open-pr-limit.ts"
-import { launchSkipsPr, noPrInstruction } from "../lib/spec/completion.ts"
+import { launchSkipsPr } from "../lib/spec/completion.ts"
 import {
   artifactInstruction,
   autoStepNumberOf,
@@ -1644,10 +1645,7 @@ function cloudNote(repo: string, id: string, blocked: string | null): string {
 // 열린 PR 상한을 보는 새 작업인지. 있는 브랜치나 PR 을 이어 고치는 띄우기와 리뷰, 검증은 쌓인 PR 을 줄이는 일이라 아니다
 function newWorkOf(a: Args, terminal: string | null): NewWork | null {
   if (a.task || a.worktree || a.resumeRemote || a.continuedFrom || terminal) return null
-  const text = readFileSync(a.spec, "utf8")
-  const spec = readSpecFrontmatter(text)
-  if (spec.format === "frontmatter" ? spec.meta.kind !== "work" : reviewPrOfSpec(text) !== null || verifySpecOf(text)) return null
-  return a.noPr || noPrInstruction(text) ? "no-pr" : "pr"
+  return newWorkOfSpec(readFileSync(a.spec, "utf8"), a.noPr)
 }
 
 function launchWaitRequest(a: Args, argv: string[], repo: string, terminal: string | null, run: string | null, registered: Registered, item?: string | null): LaunchRequest {
@@ -1666,7 +1664,8 @@ function launchWaitRequest(a: Args, argv: string[], repo: string, terminal: stri
     ...(terminal ? { reuseTerminal: terminal } : {}),
     ...(registered === "none" ? {} : { verification: registered.number }),
     ...(newWork ? { newWork } : {}),
-    ...(newWork && a.openPrAck !== null ? { openPrAck: a.openPrAck } : {}),
+    // 새 작업이 아니어도 넘긴다. 만든 워크트리로 다시 부른 요청이면 기다리는 항목이 이유를 받는다
+    ...(a.openPrAck !== null ? { openPrAck: a.openPrAck } : {}),
   }
 }
 
@@ -2741,6 +2740,7 @@ async function executeMain(argv: string[], execute: typeof runAsync, admission: 
       ...(mainGuard.reason ? { not_main: mainGuard.reason } : {}),
       // 허락 줄의 「PR 은 열지 않는다」 도 PR 없는 작업으로 남긴다. 정리가 지시서를 옮긴 뒤 완료 감시가 이 값으로 분류한다
       ...(launchSkipsPr(a.noPr, text) ? { completion: "none" as const } : {}),
+      opens_pr: newWorkOfSpec(text, a.noPr) === "pr",
       dispatch,
       ...(workId ? { work_id: workId } : {}),
       task: task || null,
