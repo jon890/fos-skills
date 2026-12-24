@@ -19,9 +19,9 @@ const read = (path: string): string => readFileSync(join(ROOT, path), "utf8")
 // 폴더마다의 상태 이름. STATE_FOLDERS 와 옮길 목록이 같은 꼴이다
 type Names = Record<string, readonly string[]>
 
-// 잠금을 뺀 상태 이름의 새 배치 경로. 형식을 정의할 대상이다
+// 상태 이름의 새 배치 경로. 폴더 전체가 상태 하나인 `gh` 는 그 안의 파일을 적은 이름(`gh/<파일>`)도 폴더를 겹쳐 적지 않는다
 function statePaths(folders: Names): string[] {
-  return Object.entries(folders).flatMap(([folder, names]) => names.filter((name) => !name.endsWith(".lock")).map((name) => (isWholeFolder(name) ? `store/${name}` : `store/${folder}/${name}`)))
+  return Object.entries(folders).flatMap(([folder, names]) => names.map((name) => (isWholeFolder(name.split("/")[0]) ? `store/${name}` : `store/${folder}/${name}`)))
 }
 
 // 옮길 목록 파일의 글. 폴더는 STATE_FOLDERS 순서이고 빈 목록도 여는 줄과 닫는 줄을 나눈다
@@ -35,12 +35,13 @@ function formatBacklog(folders: readonly string[], backlog: Names): string {
 const within = (path: string, state: string): boolean => path === state || path.startsWith(`${state}/`)
 
 // states 는 상태 파일이나 폴더의 경로, defined 는 schema 파일이 정의한 경로다.
+// 잠금(`.lock`)은 형식을 정의하지 않아도 되고, 정의하면 잠금 이름이나 잠그는 파일의 이름이 states 에 있어야 한다.
 // 형식이 여럿인 폴더를 일부만 옮기면 남은 것을 `<폴더>/<파일>` 로 목록에 적는다. 폴더 이름만 두면 무엇이 남았는지 모른다
 function backlogProblems(states: readonly string[], defined: readonly string[], backlog: readonly string[]): string[] {
-  const known = (path: string) => states.some((state) => within(path, state))
+  const known = (path: string) => states.some((state) => within(path, state) || within(path.replace(/\.lock$/, ""), state))
   return [
     ...states
-      .filter((state) => ![...defined, ...backlog].some((path) => within(path, state)))
+      .filter((state) => !state.endsWith(".lock") && ![...defined, ...backlog].some((path) => within(path, state)))
       .map((state) => `${state}: 형식 정의가 없다. 이 파일을 쓰는 코드 옆에 <이름>.schema.ts 를 만들고 ${COMMAND} 를 돌린다. ${BACKLOG} 에는 더하지 않는다`),
     ...defined
       .filter((path) => path.startsWith("store/") && !known(path))
@@ -185,9 +186,23 @@ describe("검사가 잡는 것", () => {
     assert.equal(backlogProblems(states, seen, seen).length, 1)
   })
 
-  test("이름 앞부분만 같은 경로는 그 폴더의 것으로 보지 않고, 잠금은 대상에서 뺀다", () => {
+  test("잠금은 정의가 없어도 되고, 정의하면 있는 이름인지 본다", () => {
+    const states = ["store/notices/orphans.lock", "store/board/approvals.json"]
+    const approvals = "store/board/approvals.json"
+    assert.deepEqual(backlogProblems(states, [approvals], []), [])
+    assert.deepEqual(backlogProblems(states, [approvals, "store/notices/orphans.lock", "store/board/approvals.json.lock"], []), [])
+    assert.equal(backlogProblems(states, [approvals, "store/notices/none.lock"], []).length, 1)
+  })
+
+  test("폴더 전체가 상태 하나인 gh 도 남은 파일을 목록에 적으면 옮긴 것을 알아본다", () => {
+    const left = statePaths({ gh: ["gh/cache/<키>.json", "gh/rate-limit.json"] })
+    assert.deepEqual(left, ["store/gh/cache/<키>.json", "store/gh/rate-limit.json"])
+    assert.match(backlogProblems(["store/gh"], ["store/gh/cache/<키>.json"], left).join("\n"), /^store\/gh\/cache\/<키>\.json: schema 파일로 옮겼다[^\n]*$/)
+  })
+
+  test("이름 앞부분만 같은 경로는 그 폴더의 것으로 보지 않는다", () => {
     assert.equal(backlogProblems(["store/merge/bot-prs", "store/merge/bot-prs.json"], ["store/merge/bot-prs.json"], []).length, 1)
-    assert.deepEqual(statePaths({ gh: ["gh"], notices: ["orphans.json", "orphans.lock"] }), ["store/gh", "store/notices/orphans.json"])
+    assert.deepEqual(statePaths({ gh: ["gh"], notices: ["orphans.json", "orphans.lock"] }), ["store/gh", "store/notices/orphans.json", "store/notices/orphans.lock"])
   })
 
   test("파일을 다루는 모듈과 다른 모듈을 거친 zod 를 잡고, 타입만 가져오는 import 는 허용한다", () => {
