@@ -229,3 +229,24 @@ test("항목 안의 코드 블록은 같은 글자의 닫는 줄까지 한 항�
     ],
   )
 })
+
+test("바꿔 쓴 항목의 닫히지 않은 코드 블록은 뒤의 공통 규칙을 삼키기 전에 줄 번호로 알린다", () => {
+  const own = (close: string) => `${ownMark()}\n- 우리 방식이다. <!-- orch-rule: read-first -->\n  \`\`\`sh\n  npm test\n${close}`
+  const broken = build(own(""))
+  assert.equal(broken.text, "")
+  assert.match(broken.errors.join("\n"), /^3줄: .*코드 블록이 닫히지 않아/)
+  assert.deepEqual(build(own("  ```\n")).errors, [])
+  // 문서 끝에 붙는 저장소 글은 뒤에 삼킬 규칙이 없다
+  assert.deepEqual(build(`${ownMark()}\n- 저장소 규칙이다.\n  \`\`\`sh\n  npm test\n`).errors, [])
+})
+
+test("이유에 화살표나 꺾쇠가 든 표지도 규칙 이름으로 읽는다", () => {
+  const done = build(`${ownMark()}\n- 우리 방식이다. <!-- orch-rule: status-only keep 이유: test -> check -->\n`)
+  assert.deepEqual(done.errors, [])
+  assert.equal(count(done.text, "orch-rule: status-only -->"), 1)
+  assert.doesNotMatch(done.text, /test -> check/)
+})
+
+test("코드 블록 안의 잇단 빈 줄은 줄이지 않는다", () => {
+  assert.match(build(`${ownMark()}\n- 예시다.\n  \`\`\`\n  a\n\n\n  b\n  \`\`\`\n\n\n\n- 다음이다.\n`).text, / {2}a\n\n\n {2}b\n {2}```\n\n- 다음이다/)
+})
