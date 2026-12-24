@@ -60,8 +60,10 @@ test("진짜 docker 를 띄우지 못하면 뒤따르는 close 의 음수 코드
     child.emit("close", -2, null)
     assert.equal(process.exitCode, 127)
     assert.match(String(write.mock.calls[0].arguments[0]), /실행하지 못했다/)
-    const other = new EventEmitter()
+    // 띄운 뒤에 신호를 전하지 못한 오류는 docker 의 종료 코드를 가리지 않는다
+    const other = Object.assign(new EventEmitter(), { pid: 1 })
     launcher.run("/bin/docker", ["ps"], () => other)
+    other.emit("error", new Error("kill EPERM"))
     other.emit("close", 42, null)
     assert.equal(process.exitCode, 42)
   } finally {

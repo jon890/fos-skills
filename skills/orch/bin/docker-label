@@ -101,8 +101,9 @@ export function run(file, args, start = spawn) {
   for (const signal of ['SIGTERM', 'SIGHUP']) process.on(signal, () => child.kill(signal))
   child.on('error', (e) => {
     process.stderr.write(`docker 래퍼: ${file} 를 실행하지 못했다: ${e.message}\n`)
-    failed = true
-    process.exitCode = 127
+    // 신호를 전하지 못해도 error 가 온다. pid 가 있으면 docker 는 돌고 있으므로 close 의 종료 코드를 쓴다
+    failed = child.pid === undefined
+    if (failed) process.exitCode = 127
   })
   child.on('close', (code, signal) => {
     // 띄우지 못했을 때도 close 가 음수 오류 번호로 온다
