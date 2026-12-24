@@ -15,6 +15,7 @@
 //           skipped, ignored, linked 는 보이지 않는다. 고칠 명령은 held 면 무시나 첫 미완료 기능 단계 끝내기, pending 이면 `orch board follow` 다
 // 되돌린 PR(auto-undone)은 머지 사건에서 뺀다. 항목에서 제외한 PR(연결 기록의 ignored)은 그 항목의 머지, 배포, 배포 뒤 할 일 사건에서 모두 빼고, 배포를 기다릴 PR 로도 세지 않는다.
 // 배포 뒤 확인(checks 칸)이 붙은 열린 단계는 루프가 끝내므로 배포 사건(배포 단계, 배포 뒤 할 일 미러 줄)에서 뺀다.
+//   제외한 PR 을 기다리는 확인은 루프가 돌리지 않으므로 붙지 않은 것으로 본다.
 //
 // 시간 예산: deadline(Date.now() 기준 시각)을 주면 외부 조회 앞마다 넘었는지 보고 EventsTimeout 을 던진다.
 import { stepSource } from "../../../../../modules/work-board/item.ts"
@@ -45,6 +46,7 @@ import { mainCheckout } from "../git.ts"
 import type { RunRow } from "../../core/deploy.ts"
 import type { FollowState } from "./board-follow.schema.ts"
 import { peekFollowState } from "./board-follow-state.ts"
+import { ignoredPrs } from "./board-unmatched.ts"
 import { firstOpenFeatureStep } from "../../core/feature-link.ts"
 import { textOf } from "../fs.ts"
 
@@ -115,8 +117,14 @@ export function collectEvents(src: EventSources): BoardEvent[] {
   // 다른 세션 PR 연결 기록
   const links = items.length && src.links ? src.links() : {}
   const recordsOf = (item: BoardItem) => (Object.hasOwn(links, item.id) ? links[item.id] : {})
-  // 되돌린 PR 도 연결 기록은 ignored 일 수 있다. 그 PR 은 auto-undone 칸의 규칙을 따른다(lib/board/board-unmatched.ts 의 ignoredPrs 와 같다)
-  const isIgnored = (item: BoardItem, pr: string) => recordsOf(item)[pr]?.state === "ignored" && !prNumbers(item["auto-undone"]).has(pr)
+  const isIgnored = (item: BoardItem, pr: string) => ignoredPrs(src.repo, item, links).has(pr)
+  // 루프가 끝낼 확인이 붙은 단계 번호. 제외한 PR 을 기다리는 확인은 루프가 돌리지 않으므로 세지 않는다
+  const checkedSteps = (item: BoardItem) =>
+    new Set(
+      stepChecksOf(item)
+        .filter((one) => !isIgnored(item, one.pr))
+        .map((one) => one.step),
+    )
   const handedOff = (item: BoardItem, pr: string) => Boolean(src.requestItems?.has(item.id) || src.finishing?.(pr))
 
   // 머지: PR 마다 그 PR 을 가리키는 열린 단계 번호
@@ -184,7 +192,7 @@ export function collectEvents(src: EventSources): BoardEvent[] {
       const tag = parseEventTag(step.text)?.event
       return tag ? tag === "deploy" : stageTag(step.text) === "deploy" || kinds.get(step.number) === "deploy"
     }
-    const checked = new Set(stepChecksOf(item).map((one) => one.step))
+    const checked = checkedSteps(item)
     const deploys = open
       .filter((step) => isDeploy(step) && !checked.has(step.number))
       .map((step) => {
@@ -277,7 +285,7 @@ export function collectEvents(src: EventSources): BoardEvent[] {
     const fix = followup.done_at ? null : `orch followup done ${followup.pr}`
     const base = { kind: "deploy" as const, pr: String(followup.pr), at: followup.added_at, text: `PR #${followup.pr} 배포 뒤 확인` }
     const own = followup.board_item ? byId.get(followup.board_item) : undefined
-    const checked = own ? new Set(stepChecksOf(own).map((one) => one.step)) : new Set<number>()
+    const checked = own ? checkedSteps(own) : new Set<number>()
     const step = own ? stepsOf(own).find((one) => !one.done && followupStepPr(one.text) === followup.pr && !checked.has(one.number)) : undefined
     if (own && step && !isIgnored(own, base.pr)) events.push({ ...base, item: own.id, fix: fix ?? stepFix(own.id, step.number) })
     const alone = byId.get(boardItemId(followup.pr))

@@ -9,6 +9,7 @@ import { repoGit } from "../../../tests/helpers/repo-git.ts"
 import { withRun, type Runner } from "../proc.ts"
 import type { BoardItem } from "../../core/board.ts"
 import type { Followup } from "../../core/followups.ts"
+import type { FollowState } from "./board-follow.schema.ts"
 
 const REPO = "/repo"
 const merged = (entries: Record<string, string>) => new Map(Object.entries(entries).map(([pr, at]): [string, Merged] => [pr, { mergedAt: at, mergeCommit: `c${pr}` }]))
@@ -363,6 +364,22 @@ describe("배포 사건", () => {
       ),
     )
     assert.deepEqual(events, [])
+  })
+
+  test("제외한 PR 을 기다리는 확인이 붙은 단계는 루프가 끝내지 않으므로 다른 PR 의 배포 사건을 낸다", () => {
+    const check = { step: 2, run: "gh pr view 1", expect: "MERGED", pr: "11", attachedAt: "2026-12-06T00:00:00Z" }
+    const items: BoardItem[] = [
+      { id: "deploy", status: "doing", pr: "20", stages: "merge=1,deploy=2", details: ["✓ 1. [merge] PR 머지", "2. [deploy] 배포"], checks: [check] },
+      { id: "host", status: "wait", details: ["✓ 1. 구현", "2. [wait] 배포 뒤 확인 (PR 30) · 버전 확인"], checks: [check] },
+    ]
+    const ignored = { "11": { state: "ignored" as const, mergedAt: "", stages: [], notified: null } }
+    const got = (links: FollowState["prs"]) =>
+      collectEvents(sources(items, { deployed: (commit) => commit === "c20", followups: () => [followup({ board_item: "host" })], links: () => links })).map((e) => [e.item, e.pr])
+    assert.deepEqual(got({}), [])
+    assert.deepEqual(got({ deploy: ignored, host: ignored }).sort(), [
+      ["deploy", "20"],
+      ["host", "30"],
+    ])
   })
 
   test("배포 전 PR, 배포 설정이 없는 저장소, 배포를 확인하지 못한 할 일, 끝난 단계는 내지 않는다", () => {
