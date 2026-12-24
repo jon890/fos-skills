@@ -9,6 +9,7 @@ import { describe } from "node:test"
 import { branches, callIn, fx, git, has, inWorld, lacks, remoteBranches, runSweep, save, worktree } from "../../tests/fixtures/cleanup-sweep.ts"
 import { orphanGit } from "../../tests/fixtures/orphan-git.ts"
 import { test } from "../../tests/helpers/repo-path-test.ts"
+import { deleteBranch } from "../lib/cleanup/delete-branch.ts"
 import { recordLaunch } from "../lib/launch/launched.ts"
 import { stateFile } from "../lib/state-layout.ts"
 
@@ -50,6 +51,15 @@ function mergedBranch(name: string): void {
   fx.prs[name] = ["MERGED", git("-C", path, "rev-parse", "HEAD")]
   git("-C", fx.repo, "worktree", "remove", path)
 }
+
+test("다른 브랜치를 가리키는 별칭은 지우지 않는다", () => {
+  worktree("feat-new")
+  git("-C", fx.repo, "symbolic-ref", "refs/heads/feat-old", "refs/heads/feat-new")
+  const tip = git("-C", fx.repo, "rev-parse", "refs/heads/feat-new")
+  const done = inWorld(() => deleteBranch(fx.repo, "feat-old", tip))
+  assert.deepEqual(done, { kind: "refused", reason: "refs/heads/feat-new 를 가리키는 별칭이다" })
+  assert.ok(branches().has("feat-new"))
+})
 
 async function discard(...argv: string[]): Promise<{ code: number; out: string }> {
   save()

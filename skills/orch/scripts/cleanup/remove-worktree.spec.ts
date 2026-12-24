@@ -471,6 +471,30 @@ describe("짧은 출력", () => {
   })
 })
 
+describe("공백이 든 경로의 짧은 출력", () => {
+  test("남긴 줄이 사라지지 않고 경로를 자르지 않는다", async () => {
+    const spaced = join(tmp, "My Work", "wt")
+    git("-C", repo, "worktree", "add", "-q", "--detach", spaced, "origin/main")
+    wt = spaced
+    const kept = await removeWorktree({}, [], { env: { ORCH_OUTPUT: "short", ORCH_SESSION_CWD: spaced } })
+    assert.equal(kept.code, 1, kept.out)
+    has(kept.stdout, `KEPT ${spaced} 이 세션의 기준 폴더`)
+    // 가짜 git 은 worktree lock 을 몰라 목록에 잠금 줄을 끼워 넣는다
+    const run = memoryGit.run.bind(memoryGit)
+    memoryGit.run = (args, call) => {
+      const done = run(args, call)
+      return args.join(" ").endsWith("worktree list --porcelain") ? { ...done, stdout: done.stdout.replace(`worktree ${spaced}\n`, `$&locked /mnt/a 에서 비교 중\n`) } : done
+    }
+    const marked = await removeWorktree({}, [], { env: { ORCH_OUTPUT: "short" } })
+    has(marked.stdout, `KEPT ${spaced} 남김 표시 (/mnt/a 에서 비교 중)`)
+    memoryGit.run = run
+    const done = await removeWorktree({}, [], { env: { ORCH_OUTPUT: "short" } })
+    has(done.stdout, `REMOVED ${spaced}\n`)
+    const again = await removeWorktree({}, [], { env: { ORCH_OUTPUT: "short" } })
+    has(again.stdout, `ABSENT ${spaced}`)
+  })
+})
+
 describe("원격에 없는 커밋", () => {
   const TITLE = "fix: 리뷰 반영"
 
@@ -1001,6 +1025,25 @@ describe("확인한 뒤 브랜치에 생긴 커밋", () => {
     assert.equal(tipOf("feat"), local)
   })
 
+  test("확인한 뒤 detached 워크트리에 생긴 커밋은 가리키는 브랜치가 없어 워크트리를 남긴다", async (t) => {
+    git("-C", wt, "checkout", "-q", "--detach", "origin/main")
+    const real = memoryGit.run.bind(memoryGit)
+    let late = ""
+    t.mock.method(memoryGit, "run", (args: string[], call?: { cwd?: string }) => {
+      const done = real(args, call)
+      // 원격에 없는 커밋을 센 뒤 터미널 소유 상태를 다시 읽는 사이에 다른 세션이 커밋한 것이다
+      if (!late && args.includes("rev-list") && args.includes("HEAD") && args.includes("--remotes")) {
+        assert.equal(real(["-C", wt, "commit", "-q", "--allow-empty", "-m", "늦게 생긴 커밋"]).code, 0)
+        late = real(["-C", wt, "rev-parse", "HEAD"]).stdout.trim()
+      }
+      return done
+    })
+    const r = await removeWorktree({})
+    assert.equal(r.code, 1, r.out)
+    has(r.out, `거부: ${wt} 의 HEAD 가 확인한 뒤 바뀌었다`)
+    assert.equal(git("-C", wt, "rev-parse", "HEAD"), late)
+  })
+
   test("detached 워크트리를 만든 리뷰 브랜치도 확인한 끝 커밋에 그대로 있을 때만 지운다", async (t) => {
     git("-C", wt, "branch", "-m", "review/pr-7")
     git("-C", wt, "checkout", "-q", "--detach", "origin/main")
@@ -1092,6 +1135,67 @@ describe("브랜치를 지우는 push 와 사용자의 git 설정", () => {
       assert.equal(memoryGit.run(["-C", repo, "rev-parse", "--verify", "-q", "refs/heads/feat"]).code, 0)
     })
   }
+})
+
+describe("git status 에 안 보이는 진행 중인 일", () => {
+  // 메모리 가짜는 rebase 를 모른다. 실제 git(2.43)이 `git rebase -i --autostash` 를 첫 줄에서 멈췄을 때 두는 폴더를 만든다.
+  // 커밋 안 된 변경은 autostash 에만 있고 HEAD 는 원격에 있다
+  for (const [name, file] of [
+    ["rebase-merge", "autostash"],
+    ["rebase-apply", "autostash"],
+  ]) {
+    test(`멈춘 rebase(${name})가 있으면 지우지 않는다`, async () => {
+      const state = join(repo, ".git", "worktrees", "wt", name)
+      mkdirSync(state, { recursive: true })
+      writeFileSync(join(state, file), "1".repeat(40))
+      git("-C", wt, "checkout", "-q", "--detach", "origin/main")
+      const r = await removeWorktree({}, ["--delete-branch"])
+      assert.equal(r.code, 1, r.out)
+      has(r.out, `거부: ${wt} 에 진행 중인 rebase`)
+      assert.equal(existsSync(join(state, file)), true)
+    })
+  }
+
+  test("merge --autostash 가 커밋 전에 멈췄으면 지우지 않는다", async () => {
+    // 결과가 HEAD 와 같으면 git status 가 깨끗하다. 커밋 안 된 변경은 MERGE_AUTOSTASH 만 가리킨다
+    const stash = join(repo, ".git", "worktrees", "wt", "MERGE_AUTOSTASH")
+    writeFileSync(stash, "1".repeat(40))
+    git("-C", wt, "checkout", "-q", "--detach", "origin/main")
+    const r = await removeWorktree({}, ["--delete-branch"])
+    assert.equal(r.code, 1, r.out)
+    has(r.out, `거부: ${wt} 에 진행 중인 merge`)
+    assert.equal(existsSync(stash), true)
+  })
+
+  test("멈춘 것이 git am 이면 git am 을 끝내는 명령을 알린다", async () => {
+    const state = join(repo, ".git", "worktrees", "wt", "rebase-apply")
+    mkdirSync(state, { recursive: true })
+    writeFileSync(join(state, "applying"), "")
+    git("-C", wt, "checkout", "-q", "--detach", "origin/main")
+    const r = await removeWorktree({}, ["--delete-branch"])
+    assert.equal(r.code, 1, r.out)
+    has(r.out, "`git am --abort`")
+  })
+
+  test("무시된 폴더 안에 다른 워크트리가 있으면 둘 다 남긴다", async () => {
+    writeFileSync(join(repo, ".git", "info", "exclude"), "inner/\n")
+    const inner = join(wt, "inner", "other")
+    git("-C", repo, "worktree", "add", "-q", "--detach", inner, "origin/main")
+    writeFileSync(join(inner, "draft.txt"), "아직 커밋하지 않았다\n")
+    const r = await removeWorktree({})
+    assert.equal(r.code, 1, r.out)
+    has(r.out, `거부: ${wt} 안에 다른 워크트리가 있다(${inner})`)
+    assert.equal(existsSync(join(inner, "draft.txt")), true)
+  })
+
+  test("안쪽 워크트리의 폴더를 이미 지워 등록만 남았으면 막지 않는다", async () => {
+    const inner = join(wt, "inner")
+    git("-C", repo, "worktree", "add", "-q", "--detach", inner, "origin/main")
+    rmSync(inner, { recursive: true, force: true })
+    const r = await removeWorktree({})
+    assert.equal(r.code, 0, r.out)
+    assert.equal(existsSync(wt), false)
+  })
 })
 
 describe("detached 워크트리의 브랜치", () => {
