@@ -17,9 +17,9 @@ export const CONFIG_DETAILS: Readonly<Record<string, string>> = {
     "합친 사본 검사 명령은 설정이 아니라 .orch/hooks/verify-merged.ts 에 둔다. overlap 은 같은 파일을 고친 PR 이 앞서 머지됐을 때만, code 는 문서만 바꾼 PR 이 아니면 늘, always 는 모두 검사한다",
   "queue.docs_glob": "타입: 비지 않은 문자열이나 그 비지 않은 목록. 코드가 읽는 파일은 넣지 않는다. 겹침과 합친 사본 검사에서 빠진다",
   "queue.up_to_date_when":
-    "overlap 은 require_up_to_date 가 true 여야 한다. 겹침 규칙은 `orch queue overlap --help`. 공용 경로가 잘 나뉜 모노레포이고, 컴파일 의존이 있는 모듈을 unit_groups 로 묶었고, 모든 모듈에 영향을 주는 경로를 shared_paths 에 모두 적었고, 머지 뒤 검사가 따로 있을 때만 쓴다. 겹치지 않으면 합친 상태를 검사하지 않아 런타임 호출만 하는 모듈 쌍, 바뀐 API 를 새로 부르는 PR, 같은 이름 공간의 자원(마이그레이션 번호, 빈 이름, 라우트, 번역 키)을 놓친다. 그런 조합이 있으면 verify_merged_when 을 code 로 둔다. 배포 워크플로가 없으면 머지 뒤 base CI 를 보는 단계가 없다. 깨진 base 는 그 PR 을 되돌리는 PR 로 복구한다",
-  "queue.shared_paths": `타입: 비지 않은 Python 정규식 문자열이나 그 비지 않은 목록(| 로 잇는다). 공용 모듈, 루트 빌드 파일, 계약, CI 설정, 공용 테스트 설정, 마이그레이션을 적는다. ${OVERLAP}`,
-  "queue.shared_groups": `타입: 이름(영문, 숫자, _, -)에서 비지 않은 Python 정규식 문자열이나 그 목록(| 로 잇는다)으로 가는 비지 않은 객체. PR 과 base 가 함께 바꿨을 때만 깨지는 경로를 묶는다. base 에 push CI 가 없으면 shared_paths 를 쓴다. ${OVERLAP}`,
+    "overlap 은 require_up_to_date 가 true 여야 한다. 겹침 규칙은 `orch queue overlap --help`. 공용 경로가 잘 나뉜 모노레포이고, 컴파일 의존이 있는 모듈을 unit_groups 로 묶었고, 한쪽만 바꿔도 다른 모듈이 깨질 수 있는 경로를 shared_paths 에 모두 적었고, 머지 뒤 검사가 따로 있을 때만 쓴다. 겹치지 않으면 합친 상태를 검사하지 않아 런타임 호출만 하는 모듈 쌍, 바뀐 API 를 새로 부르는 PR, 같은 이름 공간의 자원(마이그레이션 번호, 빈 이름, 라우트, 번역 키)을 놓친다. 그런 조합이 있으면 verify_merged_when 을 code 로 둔다. 배포 워크플로가 없으면 머지 뒤 base CI 를 보는 단계가 없다. 깨진 base 는 그 PR 을 되돌리는 PR 로 복구한다",
+  "queue.shared_paths": `타입: 비지 않은 Python 정규식 문자열이나 그 비지 않은 목록(| 로 잇는다). PR 과 base 가운데 한쪽만 바꿔도 다른 모듈이 깨질 수 있는 경로(공용 모듈, 루트 빌드 파일, 계약, 공용 테스트 설정)를 적는다. 여기 맞는 파일을 바꾼 PR 은 base 에 문서 밖 변경이 하나만 들어와도 base 를 합치고 CI 를 다시 돈다. CI 설정과 마이그레이션처럼 양쪽이 함께 바꿨을 때만 깨지는 경로는 shared_groups 에 적는다. ${OVERLAP}`,
+  "queue.shared_groups": `타입: 이름(영문, 숫자, _, -)에서 비지 않은 Python 정규식 문자열이나 그 목록(| 로 잇는다)으로 가는 비지 않은 객체. PR 과 base 가 함께 바꿨을 때만 깨지는 경로(CI 설정, 순번이 겹치는 마이그레이션)를 묶는다. 한쪽만 바꾼 PR 은 이 값 때문에 base 를 다시 합치지 않는다. base 에 push CI 가 없으면 shared_paths 를 쓴다. ${OVERLAP}`,
   "queue.unit_prefix": "타입: 비지 않은 문자열",
   "queue.unit_groups": `타입: [["web","bff"]] 처럼 이름이 둘 이상인 목록의 비지 않은 목록. 쉼표가 든 이름과 중복 단위는 안 된다. 의존이 사슬이면 사슬 전체를 한 묶음으로 적는다. ${OVERLAP}`,
   "queue.update_docs_on_overlap": "true 면 docs_glob 이 있어야 한다",

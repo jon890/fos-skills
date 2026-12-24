@@ -17,7 +17,7 @@ test("어댑터 설정과 번호·주소 변환", () => {
     assert.equal(templateUrl(template, "PROJ-12"), "https://x/browse/PROJ-12")
     assert.equal(templateUrl(template, "X/458"), "https://x/browse/X/458")
   }
-  assert.deepEqual(doorayParts("AI-스마트홈-AI/458"), { project: "AI-스마트홈-AI", number: "458" })
+  assert.deepEqual(doorayParts("한글-프로젝트/458"), { project: "한글-프로젝트", number: "458" })
   for (const ref of ["458", "/1", "X/abc"]) assert.equal(doorayParts(ref), null)
 })
 test("틀린 설정은 거절한다", () => {

@@ -6,7 +6,7 @@
 
 보드의 「결정 필요」 상자를 열면 사용자가 지금 답하거나 판단해야 하는 것만 보인다. Orca 가 자동으로 만드는 worker 상태 알림은 그 worker 의 줄에 상태로 보이고, 저절로 사라진다.
 
-- 배경: 11/02 ai-analysis Run 에서 답하지 않은 「막힘」 25건 가운데 24건이 Orca 자동 알림(「Worker stopped without reporting」 13건, 「Agent hit an error」 11건)이었다. 사용자는 상자에서 무엇을 확인해야 하는지 알 수 없었다.
+- 배경: 11/02 사내 저장소 A Run 에서 답하지 않은 「막힘」 25건 가운데 24건이 Orca 자동 알림(「Worker stopped without reporting」 13건, 「Agent hit an error」 11건)이었다. 사용자는 상자에서 무엇을 확인해야 하는지 알 수 없었다.
 - 자동 알림을 지우려고 답장을 달면 worker 를 깨운다. 11/02 에 계정 한도에 걸린 옛 worker 들이 답장에 깨어나 다시 한도 오류를 냈다.
 
 ## 범위

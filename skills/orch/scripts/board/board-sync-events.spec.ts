@@ -266,7 +266,7 @@ test("PR 제목의 번호는 PR 을 새로 연결할 때 빈 업무 칸에만 �
   mkdirSync(join(tmp, ".orch"), { recursive: true })
   writeFileSync(join(tmp, ".orch/config.json"), JSON.stringify({ finish: { task_pattern: String.raw`\[([^\]]+)\]` } }))
   for (const supplied of [false, true]) {
-    const prs = ["empty", "kept", "linked", "url"].map((headRefName, i) => ({ number: i + 7, headRefName, title: "[AI-스마트홈-AI/458] 고침" }))
+    const prs = ["empty", "kept", "linked", "url"].map((headRefName, i) => ({ number: i + 7, headRefName, title: "[한글-프로젝트/458] 고침" }))
     states.list = prs
     const got = await sync(
       [
@@ -278,7 +278,7 @@ test("PR 제목의 번호는 PR 을 새로 연결할 때 빈 업무 칸에만 �
       supplied ? ["--open-prs", JSON.stringify(prs)] : [],
     )
     assert.equal(got.code, 0, got.result.stderr)
-    assert.equal(got.board.empty["task-ref"], "AI-스마트홈-AI/458")
+    assert.equal(got.board.empty["task-ref"], "한글-프로젝트/458")
     assert.equal(got.board.kept["task-ref"], "P/1")
     assert.equal(got.board.linked["task-ref"], undefined)
     assert.equal(got.board.url["task-ref"], undefined)

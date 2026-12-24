@@ -4,7 +4,7 @@
 
 ## 자료와 범위
 
-- 대상: ai-analysis 저장소의 orch worker PR 486건, 2026-10-22~11-05. 한 저장소만 본 표다.
+- 대상: 사내 저장소 A 의 orch worker PR 486건, 2026-10-22~11-05. 한 저장소만 본 표다.
 - 출처: Orca `orchestration.db`(dispatch, 메시지, 질문 스레드)를 읽기 전용으로 읽고, GitHub PR·리뷰·CI 실행과 Orca 의 Claude·Codex 사용량 파일을 PR 에 이었다. 집계는 그 세션의 `aggregate.py`, `analyze.py` 가 했다.
 - 모델과 effort 는 `worker-start` 의 `launch.effective` 값이다. 한 PR 에 dispatch 가 여럿이면 몫을 나눠 셌다.
 - 「준비」 는 띄운 때부터 `준비됨` status(또는 merge_ready)까지다. 「첫 리뷰 P1·P2」 는 첫 `claude-review` 판정의 실질 지적 수다. 「크기」 는 저장소의 PR 크기 등급(A 가 작다)이다.
