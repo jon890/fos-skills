@@ -1,15 +1,7 @@
 // 보드 항목의 GitHub 이슈를 만들고, 붙이고, 닫는다. 설계: docs/features/orch/issue-tracking/design.md. 판단은 core/issue-text.ts 가 한다.
 // 맡음은 lib/distribution/claims.ts, 보드 쓰기는 work-board 의 board.ts set --issue, 요청 기록은 lib/coordinator/requests.ts 를 부른다.
 //
-// 기록: <orch 루트>/state/issues.json 의 baseline 은 저장소별 기존 항목 목록, items 는 항목별 연결과 상태다.
-//   items 의 열쇠는 항목 id 다. 등록 전에는 기능 폴더나 지시서 원본으로 구분하고 id 를 알게 되면 옮긴다.
-//   state: creating(토큰을 적고 만들기를 불렀다) → prepared(이슈가 있고 보드에 아직 적지 않았다) → linked(보드에 적었다)
-//   handed-off 는 인계로 내린 항목, skipped 는 연결을 보류한 항목이다. 옛 closed 와 closeCommented 는 읽을 때 closures 로 옮긴다.
-//   closures 는 소문자로 맞춘 owner/repo#번호별 닫기 사유와 상태, 완료 댓글의 표지와 작성자, 마지막 보류 이유를 보존한다.
-//   reason: skipped 와 실패의 이유. kind 가 temporary 면 다음에 다시 판단하고, permanent 면 retry 가 정한 때(spec: 스펙 sha 가 바뀜,
-//          words: 낱말 목록이 생김, never)만 다시 판단한다. 같은 이유는 다시 알리지 않는다.
-//   launchText 는 지시서의 제목과 배경 첫 줄을 연결하기 전까지 남긴다. pendingSpecLink 가 있으면 기본 브랜치의 스펙을 찾은 뒤 본문에 링크를 더한다.
-//   그 밖의 칸(lastStatus, mergedPrs, finalPr, missing, project, request, linkedAt, createdAt, updatedAt)은 설계 "이슈 기록" 표와 같다.
+// 기록: 상태 파일 issues.json. 형식과 칸의 뜻은 lib/board/issues.schema.ts 가 정의한다.
 // 잠금: 기록 하나를 읽고 판단하고 GitHub 를 부르는 동안 lib/distribution/handoff-records.ts 의 lockFile 을 lib/flock.ts 의 locked 로 잡는다.
 //   보드 쓰기는 이 잠금 안에서 board.ts 가 자기 잠금을 잡는다. 기록 파일은 옆 파일에 쓰고 이름을 바꾼다.
 //
@@ -44,8 +36,8 @@ import {
   specUrl,
   taskIssueRef,
   taskRepoAllowed,
-  type Skip,
 } from "../../core/issue-text.ts"
+import { emptyIssues, parseIssues, type IssueRecord, type IssuesData, type IssueText, type Reason } from "./issues.schema.ts"
 import { boardPath, writeBoard } from "./board-file.ts"
 import { boardSteps, readBoard, specItemId } from "./board.ts"
 import { claimIssue, ClaimError, claimText, currentLogin, failLine, parseIssueUrl, permissionReader, readClaims, sameSide, syncClaim, TIMED_OUT, type ClaimContext } from "../distribution/claims.ts"
@@ -66,43 +58,6 @@ import { boardNoneOf, featureFolderOf } from "../spec/spec.ts"
 import { readSpecFrontmatter } from "../spec/spec-frontmatter.ts"
 import { stateFile, type StateFile } from "../state-layout.ts"
 
-export type IssueState = "creating" | "prepared" | "linked" | "skipped" | "closed" | "handed-off"
-export type Reason = Skip & { text: string; retry?: "spec" | "words" | "never" }
-export type IssueRecord = {
-  item: string | null
-  feature: { repo: string; folder: string } | null
-  issue: string | null
-  source?: "task" | "explicit"
-  repo?: string
-  taskRef?: string[]
-  token: string | null
-  state: IssueState
-  reason: Reason | null
-  specSha: string | null
-  launchText?: IssueText
-  pendingSpecLink?: true
-  lastStatus: string | null
-  mergedPrs: string | null
-  finalPr: string | null
-  missing: number
-  project: "added" | "failed" | "none" | null
-  request: number | null
-  linkedAt: string | null
-  orphanNotified?: boolean
-  // 완료 닫기의 PR 목록 댓글을 이미 달았다. 닫기가 실패해 다시 할 때 댓글을 또 달지 않는다
-  closeCommented?: boolean
-  createdAt: string
-  updatedAt: string
-}
-type Closure = {
-  closed?: boolean
-  reason?: "completed" | "not planned"
-  comment?: { token: string; login: string; id?: number }
-  legacyComment?: boolean
-  legacyBodies?: string[]
-  hold?: string
-}
-export type IssuesData = { baseline: Record<string, string[]>; items: Record<string, IssueRecord>; closures: Record<string, Closure> }
 // failure 는 이슈 붙이기와 맡음이 GitHub 호출의 실패로 멈췄을 때의 실패 종류다. 띄우기가 다시 시도할지 정할 때 쓴다(lib/launch/launch-retry.ts)
 export type Outcome = { ok: boolean; lines: string[]; issue: string | null; failure?: GhFailure["kind"] }
 
@@ -115,30 +70,10 @@ export const issuesFile = (repo: string): StateFile => stateFile(repo, "issues.j
 export function readIssues(repo: string): IssuesData {
   const file = issuesFile(repo)
   const text = savedText(file)
-  if (text === null) return { baseline: {}, items: {}, closures: {} }
-  const data = JSON.parse(text) as Partial<IssuesData>
-  if (!data || typeof data !== "object") throw new Error(`이슈 기록이 객체가 아니다: ${file}`)
-  const result: IssuesData = { baseline: data.baseline ?? {}, items: data.items ?? {}, closures: data.closures ?? {} }
-  for (const rec of Object.values(result.items)) {
-    const key = issueKey(rec.issue)
-    if (!key) continue
-    rec.source ??= "explicit"
-    if (rec.state !== "closed" && !rec.closeCommented) continue
-    const closure = (result.closures[key] ??= {})
-    if (rec.state === "closed") {
-      closure.closed = true
-      rec.state = "linked"
-    }
-    if (rec.closeCommented && !closure.comment) {
-      closure.legacyComment = true
-      if (rec.mergedPrs) {
-        const body = mergedComment(mergedPrNumbers(rec.mergedPrs))
-        closure.legacyBodies = [...new Set([...(closure.legacyBodies ?? []), body])]
-      }
-    }
-    delete rec.closeCommented
-  }
-  return result
+  if (text === null) return emptyIssues()
+  const data = parseIssues(JSON.parse(text))
+  if (!data) throw new Error(`이슈 기록이 객체가 아니다: ${file}`)
+  return data
 }
 
 export function writeIssues(repo: string, data: IssuesData): void {
@@ -366,8 +301,6 @@ function addToProject(cwd: string, project: NonNullable<IssuesConfig["project"]>
 }
 
 // ---- 만들기와 붙이기 ----
-
-type IssueText = { title: string; background: string }
 
 function directiveIssueText(text: string): IssueText | undefined {
   const spec = readSpecFrontmatter(text)

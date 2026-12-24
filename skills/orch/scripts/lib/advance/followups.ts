@@ -30,8 +30,8 @@
 import { closeSync, existsSync, openSync, readdirSync, readFileSync, renameSync } from "node:fs"
 import { basename, dirname, join } from "node:path"
 import { withOwnerLock } from "../owner-lock.ts"
-import { boardItemId, boardTitle, checkedFollowups, dueFollowups, markDeployed, markDone, markNotified, noticeText, parseFollowups, pruneFollowups, undeployedFollowups } from "../../core/followups.ts"
-import type { Followup } from "../../core/followups.ts"
+import { boardItemId, boardTitle, checkedFollowups, dueFollowups, markDeployed, markDone, markNotified, noticeText, pruneFollowups, undeployedFollowups } from "../../core/followups.ts"
+import { parseFollowups, type Followup, type Followups } from "../../core/followups.schema.ts"
 import { boardPath, writeBoard } from "../board/board-file.ts"
 import { find, itemView, type BoardOp } from "../../../../../modules/work-board/ops.ts"
 import { parseStepMark } from "../../../../../extensions/work-board/hooks/step-marks.js"
@@ -46,7 +46,7 @@ import { launchDetached, scriptCommand } from "../proc.ts"
 import { scriptPath } from "../commands.ts"
 import { askRerun, finishRunning } from "../queue/finish-claim.ts"
 
-export type { Followup } from "../../core/followups.ts"
+export type { Followup } from "../../core/followups.schema.ts"
 
 export const followupsFile = (repo: string): StateFile => stateFile(repo, "followups.json")
 
@@ -109,7 +109,7 @@ function locked<T, R>(repo: string, change: Change<T>, after: (items: Followup[]
       let items = before
       if (got.items !== before) {
         items = pruneFollowups(got.items, Date.now())
-        saveText(file, `${JSON.stringify({ items }, null, 2)}\n`)
+        saveText(file, `${JSON.stringify({ items } satisfies Followups, null, 2)}\n`)
       }
       return after(items, got.value)
     },

@@ -8,14 +8,13 @@
 //
 // 아무것도 하지 않는 경우: 보드가 없는 저장소, 사람 없는 원격 인스턴스, Run 에 묶이지 않은 터미널, worker 터미널, 메인이 아닌 Run.
 // 훅의 제한 시간 안에 끝나도록 START_LIMIT_MS 가 지나면 새 카드 명령을 시작하지 않고 다음 턴에 맡긴다.
-// 올린 기록: 상태 파일 `spec-cards.json` 의 {<카드 id>: {sha, file, main}}. main 은 스펙이 속한 저장소의 main checkout 기준 절대경로다.
-//   같은 내용을 다시 올리지 않는 데와, 워크트리가 지워진 뒤 main checkout 의 확인 줄을 보고 거두는 데 쓴다.
+// 올린 기록: 상태 파일 `spec-cards.json`. 형식은 lib/spec/spec-cards.schema.ts 가 정의한다.
 // 돌려주는 값: 사용자에게 보일 줄. `SPEC-CARD ...` 는 올렸거나 거둔 카드, `SPEC-CARD-FAIL ...` 은 실패다.
 
 import { existsSync, readFileSync, realpathSync } from "node:fs"
 import { basename, dirname, isAbsolute, join, relative, resolve } from "node:path"
-import { emptyFile, latest } from "../../core/approvals.ts"
-import type { ApprovalFile } from "../../core/approvals.ts"
+import { emptyFile, type ApprovalFile } from "../../core/approvals.schema.ts"
+import { latest } from "../../core/approvals.ts"
 import { isUserDecision } from "../../core/decisions.ts"
 import { isObject } from "../../core/json.ts"
 import { payloadOf, recipientOf } from "../../core/message-fields.ts"
@@ -35,7 +34,8 @@ import { orcaJson } from "../orca.ts"
 import { withOwnerLock } from "../owner-lock.ts"
 import { stateFile, StateUnavailable, type StateFile } from "../state-layout.ts"
 import { cardToRaise, isConfirmed, isSpecPath, readDraftSpec, reviewSkippable, specCardId, specThen, workerSpecThen } from "./spec-card.ts"
-import type { CardRecord, Spec } from "./spec-card.ts"
+import type { Spec } from "./spec-card.ts"
+import { parseSpecCards, type CardRecord } from "./spec-cards.schema.ts"
 import { specActivity, specMentions, transcriptLines } from "./spec-transcript.ts"
 
 const ORCA_TIMEOUT_MS = 10_000
@@ -121,10 +121,7 @@ function placeOf(file: string): { name: string; path: string; main: string } | n
   return { name: basename(main), path, main: join(main, path) }
 }
 
-function readRecord(file: StateFile): CardRecord {
-  const parsed = jsonOf(file)
-  return isObject(parsed) ? (parsed as CardRecord) : {}
-}
+const readRecord = (file: StateFile): CardRecord => parseSpecCards(jsonOf(file))
 
 function approvals(repo: string): ApprovalFile {
   try {

@@ -22,7 +22,7 @@
 // 구현 worker: 영구 이력(lib/launch/launch-history.ts)에서 브랜치가 PR head 인 행 가운데 가장 늦은 것이다. 리뷰 브랜치(`review/pr-N`)는 뺀다.
 
 import { basename, join } from "node:path"
-import type { LaunchHistory } from "../launch/launch-history.ts"
+import type { LaunchHistory } from "../launch/launch-history.schema.ts"
 import { reviewPrOfBranch } from "./review.ts"
 import { reviewCandidates } from "../spec/selection.ts"
 import { gradeOf, reviewsAt } from "../accounts/model-grade.ts"

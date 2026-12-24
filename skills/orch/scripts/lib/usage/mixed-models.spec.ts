@@ -8,7 +8,7 @@ import { collectCandidateObservations, collectRoutingCohorts, type CandidateReco
 import { recordCost } from "../../core/task-cost.ts"
 import { modelPrices } from "./model-prices.ts"
 import { mixedCount, reportRows } from "./routing-report.ts"
-import type { RoutingRecord } from "./routing-log.ts"
+import type { RoutingRecord } from "./routing-log.schema.ts"
 import { claudeProjectName, claudeUsage } from "./tokens-claude.ts"
 import { codexUsage } from "./tokens-codex.ts"
 

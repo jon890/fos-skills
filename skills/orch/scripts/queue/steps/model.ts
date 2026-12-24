@@ -2,6 +2,7 @@
 
 import type { StateFile } from "../../lib/fs.ts"
 import type { RequiredRule } from "../../core/config-keys.ts"
+import type { GateWait } from "./gate-waits.schema.ts"
 import type { DeclinedBotDecision, LocalAllowance, Reason } from "../../core/merge-readiness.ts"
 import type { ConfigError } from "../../lib/config.ts"
 
@@ -44,7 +45,6 @@ export class CheckStop extends Stop {
 }
 
 export class CheckPending extends Error {}
-export type GateWait = { ci: number; idle: number; settle: number; review: number }
 
 // PR 하나가 base 와 충돌한다. 머리 주석의 「충돌」 대로 큐에서 빼고 다음 PR 로 간다
 export class Conflict extends Stop {}

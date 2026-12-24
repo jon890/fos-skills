@@ -12,7 +12,6 @@ import {
   emptyFile,
   formatLine,
   latest,
-  parseFile,
   pressExpired,
   prune,
   revertPress,
@@ -20,7 +19,8 @@ import {
   validateAdd,
   waitedText,
 } from "./approvals.ts"
-import type { AddInput, Approval, ApprovalKind, CheckFacts } from "./approvals.ts"
+import { parseFile, type Approval, type ApprovalKind } from "./approvals.schema.ts"
+import type { AddInput, CheckFacts } from "./approvals.ts"
 const now = new Date("2026-11-10T12:00:00Z")
 function input(kind: ApprovalKind = "post"): AddInput {
   return {
