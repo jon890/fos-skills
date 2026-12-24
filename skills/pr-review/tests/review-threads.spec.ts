@@ -29,6 +29,23 @@ function listRule(flags: boolean[], total?: number, patch?: (node: Record<string
   return { match: ["graphql", "owner=o"], stdout: threadsResponse(flags, total, patch) }
 }
 
+// 스레드를 100건씩 나눠 내는 응답. 커서는 다음 페이지가 시작하는 번호다. broken 이면 다음 페이지가 있다면서 커서를 주지 않는다
+function pagedRules(flags: boolean[], opts: { broken?: boolean; patch?: (node: Record<string, unknown>, index: number) => void } = {}): Rule[] {
+  const rules: Rule[] = []
+  for (let start = 0; start < flags.length; start += 100) {
+    const data = JSON.parse(
+      threadsResponse(flags.slice(start, start + 100), flags.length, (node, i) => {
+        node.id = `T${start + i}`
+        opts.patch?.(node, start + i)
+      }),
+    )
+    const more = start + 100 < flags.length
+    data.data.repository.pullRequest.reviewThreads.pageInfo = { hasNextPage: more, endCursor: more && !opts.broken ? `C${start + 100}` : null }
+    rules.unshift({ match: ["graphql", "owner=o", ...(start ? [`after=C${start}`] : [])], stdout: JSON.stringify(data) })
+  }
+  return rules
+}
+
 function variable(argv: string[], name: string): string | undefined {
   return argv.find((a) => a.startsWith(`${name}=`))?.slice(name.length + 1)
 }
@@ -118,12 +135,34 @@ describe("list", () => {
     assert.deepEqual([lines[1].author, lines[1].head], [null, ""])
   })
 
-  test("100건을 넘으면 첫 줄에 경고를 낸다", (t) => {
+  test("100건을 넘으면 다음 페이지의 미해결 스레드까지 낸다", (t) => {
     const s = setup(t)
-    s.gh.setRules([listRule([false], 150)])
+    s.gh.setRules(pagedRules(Array.from({ length: 201 }, (_, i) => i !== 150 && i !== 200)))
+    const done = rt(s, ["list", "o", "r", "1"])
+    assert.equal(done.code, 0, done.stderr)
+    assert.deepEqual(
+      done.stdout
+        .split("\n")
+        .filter(Boolean)
+        .map((l) => JSON.parse(l).id),
+      ["T150", "T200"],
+    )
+    assert.match(variable(s.gh.calls()[0].argv, "query")!, /pageInfo/)
+  })
+
+  test("다음 페이지를 읽지 못해 스레드가 모자라면 첫 줄에 경고를 낸다", (t) => {
+    const s = setup(t)
+    s.gh.setRules(pagedRules(Array(150).fill(false), { broken: true }))
     const done = rt(s, ["list", "o", "r", "1"])
     assert.equal(done.stdout.split("\n")[0], "경고: 스레드 150건 중 100건만 조회했다")
     assert.equal(done.code, 0)
+  })
+
+  test("다음 페이지 조회가 실패하면 앞 페이지만 내지 않고 1", (t) => {
+    const s = setup(t)
+    s.gh.setRules([{ match: ["after=C100"], stderr: "boom\n", code: 1 }, ...pagedRules(Array(150).fill(false))])
+    const done = rt(s, ["list", "o", "r", "1"])
+    assert.deepEqual([done.code, done.stdout, done.stderr], [1, "", "boom\n"])
   })
 
   test("gh 가 실패하면 1 과 gh 의 stderr", (t) => {
@@ -162,6 +201,13 @@ describe("list --count", () => {
     const s = setup(t)
     s.gh.setRules([listRule([false, true])])
     assert.equal(rt(s, ["list-all", "--count", "o", "r", "1"]).stdout, "2\n")
+  })
+
+  test("100건을 넘어도 모든 페이지의 미해결 수를 센다", (t) => {
+    const s = setup(t)
+    s.gh.setRules(pagedRules(Array.from({ length: 150 }, (_, i) => i !== 5 && i !== 149)))
+    const done = rt(s, ["list", "--count", "o", "r", "1"])
+    assert.deepEqual([done.code, done.stdout], [0, "2\n"])
   })
 
   test("조회가 잘렸으면 수를 내지 않고 1", (t) => {
@@ -330,11 +376,23 @@ describe("carried", () => {
     assert.ok(s.gh.calls().length > 0)
   })
 
-  test("스레드가 100건을 넘으면 첫 줄에 경고", (t) => {
+  test("스레드가 100건을 넘으면 다음 페이지에서 미룬 스레드도 낸다", (t) => {
     const s = setup(t)
-    const data = JSON.parse(carriedResponse([["T1", false, ["다음 PR"]]]))
-    data.data.repository.pullRequest.reviewThreads.totalCount = 150
-    s.gh.setRules([{ match: ["graphql"], stdout: JSON.stringify(data) }])
+    const said = (body: string) => ({ author: { login: "bot" }, body, url: "u" })
+    s.gh.setRules(
+      pagedRules(Array(101).fill(true), {
+        patch: (node, i) => {
+          node.comments = { nodes: [said("지적"), said(i === 100 ? "다음 PR 에서 반영한다" : "반영했다")] }
+        },
+      }),
+    )
+    const done = rt(s, ["carried", "o", "r", "7"])
+    assert.deepEqual([done.code, JSON.parse(done.stdout).id], [0, "T100"])
+  })
+
+  test("다음 페이지를 읽지 못해 스레드가 모자라면 첫 줄에 경고", (t) => {
+    const s = setup(t)
+    s.gh.setRules(pagedRules(Array(150).fill(false), { broken: true }))
     assert.equal(rt(s, ["carried", "o", "r", "7"]).stdout.split("\n")[0], "경고: 스레드 150건 중 100건만 조회했다")
   })
 })
