@@ -47,8 +47,8 @@ test("고치지 않고 다시 요청하면 요청마다 한 번만 해 보고 �
 })
 
 // 받는 쪽의 origin/<기본 브랜치> 가 설계가 들어오기 전 커밋일 때 브랜치 없는 인계를 받고, 받은 항목의 PR 줄 번호를 낸다.
-// headKnown 이 거짓이면 받는 쪽에 origin/HEAD 가 없다
-async function receivedRows(base: string, headKnown: boolean) {
+// head 는 받는 쪽의 origin/HEAD 가 가리키는 브랜치다. null 이면 origin/HEAD 가 없다
+async function receivedRows(base: string, head: string | null, prepare: (w: rowsWorld.World) => void = () => {}) {
   const w = rowsWorld.world()
   const { a, b } = w
   const folder = "docs/features/retarget-pr"
@@ -84,15 +84,25 @@ async function receivedRows(base: string, headKnown: boolean) {
   await rowsWorld.tick(a, 10)
   rowsWorld.gitA(w, b.repo, "fetch", "-q", "origin")
   rowsWorld.gitA(w, b.repo, "update-ref", `refs/remotes/origin/${base}`, old)
-  if (headKnown) rowsWorld.gitA(w, b.repo, "symbolic-ref", "refs/remotes/origin/HEAD", `refs/remotes/origin/${base}`)
+  if (head) rowsWorld.gitA(w, b.repo, "symbolic-ref", "refs/remotes/origin/HEAD", `refs/remotes/origin/${head}`)
+  prepare(w)
   await rowsWorld.syncB(w)
   return (rowsWorld.items(b)[0]["pr-rows"] as { number: number }[] | undefined)?.map((row) => row.number)
 }
 
 test("기본 브랜치가 develop 이면 브랜치 없는 인계는 지금 develop 의 설계 표로 줄을 만든다", async () => {
-  assert.deepEqual(await receivedRows("develop", true), [1, 2])
+  assert.deepEqual(await receivedRows("develop", "develop"), [1, 2])
 })
 
 test("기본 브랜치를 알 수 없으면 브랜치 없는 인계는 지금 main 의 설계 표로 줄을 만든다", async () => {
-  assert.deepEqual(await receivedRows("main", false), [1, 2])
+  assert.deepEqual(await receivedRows("main", null), [1, 2])
+})
+
+test("origin/HEAD 가 원격에서 지워진 브랜치를 가리키면 브랜치 없는 인계는 지금 main 의 설계 표로 줄을 만든다", async () => {
+  // 원격의 기본 브랜치가 master 에서 main 으로 바뀌었다. 앞은 prune 해 origin/master 가 없고, 뒤는 옛 origin/master 가 남아 있다
+  assert.deepEqual(await receivedRows("main", "master"), [1, 2])
+  const kept = await receivedRows("main", "master", (w) => {
+    rowsWorld.gitA(w, w.b.repo, "update-ref", "refs/remotes/origin/master", rowsWorld.gitA(w, w.b.repo, "rev-parse", "refs/remotes/origin/main"))
+  })
+  assert.deepEqual(kept, [1, 2])
 })
