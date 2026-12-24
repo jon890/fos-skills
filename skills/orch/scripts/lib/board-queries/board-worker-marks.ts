@@ -4,7 +4,8 @@ import { existsSync } from "node:fs"
 import { ConfigError } from "../config.ts"
 import { real } from "../fs.ts"
 import { judgeWorker, lastCommitMs, latestMtime, movementSettings, openRows, screenMarks, worktreeOf } from "../advance/movement.ts"
-import type { MovementSettings, ScreenMark } from "../advance/movement.ts"
+import type { ScreenMark } from "../../core/movement.schema.ts"
+import type { MovementSettings } from "../advance/movement.ts"
 import { workerRows } from "../worker/workers.ts"
 
 type Json = Record<string, unknown>

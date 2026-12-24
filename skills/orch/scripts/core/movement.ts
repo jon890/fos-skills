@@ -5,6 +5,7 @@ import { createHash } from "node:crypto"
 import { basename } from "node:path"
 import { LIVE_DISPATCH, liveWorkerOn } from "./workers.ts"
 import { objectOr as obj } from "./json.ts"
+import type { IdleRecord, ScreenMark, StageRecord } from "./movement.schema.ts"
 
 export type Json = Record<string, unknown>
 
@@ -12,8 +13,6 @@ export type Json = Record<string, unknown>
 export { DEFAULT_IDLE_MIN } from "./config-keys.ts"
 
 export type MovementSettings = { idleMin: number; exited: boolean }
-
-export type ScreenMark = { hash: string; changedAt: number; background?: string }
 
 export type WorkerVerdict = {
   run: string
@@ -29,18 +28,6 @@ export type WorkerVerdict = {
 }
 
 export type StageVerdict = { id: string; step: string; worktree: string | null; branch: string | null }
-
-export type IdleRecord = {
-  run: string
-  reason: "idle" | "exited"
-  movedAt: number | null
-  // idle 만. 이 멈춤에서 worker 에게 이어 하라는 말을 보냈는지, 그 뒤 코디네이터에게 알렸는지.
-  // 없으면 옛 기록이다. 이미 알린 것으로 본다(idleNotices).
-  nudged?: boolean
-  fired?: boolean
-}
-
-export type StageRecord = { step: string; since: number; fired: boolean }
 
 // worker-list 행의 워크트리 경로. resource.worktreeId 의 `::` 뒤다. 없으면 null
 export function worktreeOf(row: Json): string | null {
@@ -209,37 +196,6 @@ export function stageNotices(
     records[stage.id] = record
   }
   return { records, fire }
-}
-
-// movement.json 의 형식이 맞는 항목만 남긴다
-export function readRecords(value: unknown): {
-  screens: Record<string, ScreenMark>
-  workers: Record<string, IdleRecord>
-  stages: Record<string, StageRecord>
-} {
-  const body = obj(value)
-  const screens: Record<string, ScreenMark> = {}
-  for (const [k, v] of Object.entries(obj(body.screens))) {
-    const e = obj(v)
-    if (typeof e.hash !== "string" || typeof e.changedAt !== "number") continue
-    screens[k] = typeof e.background === "string" && e.background ? { hash: e.hash, changedAt: e.changedAt, background: e.background } : { hash: e.hash, changedAt: e.changedAt }
-  }
-  const workers: Record<string, IdleRecord> = {}
-  for (const [k, v] of Object.entries(obj(body.workers))) {
-    const e = obj(v)
-    if (typeof e.run !== "string" || (e.reason !== "idle" && e.reason !== "exited")) continue
-    const movedAt = typeof e.movedAt === "number" ? e.movedAt : null
-    workers[k] =
-      e.reason === "idle"
-        ? { run: e.run, reason: "idle", movedAt, nudged: typeof e.nudged === "boolean" ? e.nudged : true, fired: typeof e.fired === "boolean" ? e.fired : true }
-        : { run: e.run, reason: "exited", movedAt }
-  }
-  const stages: Record<string, StageRecord> = {}
-  for (const [k, v] of Object.entries(obj(body.stages))) {
-    const e = obj(v)
-    if (typeof e.step === "string" && typeof e.since === "number" && typeof e.fired === "boolean") stages[k] = { step: e.step, since: e.since, fired: e.fired }
-  }
-  return { screens, workers, stages }
 }
 
 // 사람과 코디네이터가 읽는 판정 줄(탭으로 나눈다). 꼴은 stalled-workers.ts 머리 주석의 「출력」 이 소유한다

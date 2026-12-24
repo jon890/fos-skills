@@ -72,11 +72,9 @@ import { handover } from "../lib/worker/sessions.ts"
 import type { Session } from "../lib/worker/sessions.ts"
 import { worktreePaths, workerRows } from "../lib/worker/workers.ts"
 import { log, oneLine } from "./steps/shared.ts"
+import { parsePending, type Pending, type PendingWorker } from "./takeover.schema.ts"
 
 type Json = Record<string, unknown>
-
-type PendingWorker = { dispatch: string; worktree: string }
-type Pending = { from: string[]; workers?: Record<string, PendingWorker[]> }
 
 const pendingFile = (repo: string): StateFile => stateFile(repo, "takeover.json")
 
@@ -91,21 +89,8 @@ function readRecord(file: StateFile): unknown {
   })
 }
 
-function readPending(repo: string): Pending {
-  const record = readRecord(pendingFile(repo))
-  try {
-    const parsed = objectOr(record)
-    const from = Array.isArray(parsed.from) ? parsed.from.filter((r): r is string => typeof r === "string" && r !== "") : []
-    const workers = Object.fromEntries(
-      from.map((run) => {
-        const rows = objectOr(parsed.workers)[run]
-        return [run, Array.isArray(rows) ? rows.filter((row) => isObject(row) && typeof row.dispatch === "string" && typeof row.worktree === "string") : []]
-      }),
-    )
-    return { from, workers }
-  } catch {
-    return { from: [] }
-  }
+function readPending(repo: string): Required<Pending> {
+  return parsePending(readRecord(pendingFile(repo)))
 }
 
 export function pendingRuns(repo: string): string[] {
@@ -119,7 +104,7 @@ function writeRecord(file: StateFile, repo: string, data: unknown): void {
   })
 }
 
-export function writePending(repo: string, runs: string[], workers = readPending(repo).workers ?? {}): void {
+export function writePending(repo: string, runs: string[], workers = readPending(repo).workers): void {
   const from = [...new Set(runs)]
   writeRecord(pendingFile(repo), repo, { from, workers: Object.fromEntries(from.filter((run) => workers[run]?.length).map((run) => [run, workers[run]])) })
 }

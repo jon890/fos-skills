@@ -1,32 +1,16 @@
 import { DEFAULT_TICK_SEC, PIPELINE } from "./config-keys.ts"
 import type { StallTickState } from "./config-keys.ts"
 import { readFrom } from "./config-zone.ts"
+import type { LoopState } from "./loop.schema.ts"
 
 // 기본값은 키 정의 표(config-keys.ts)가 갖는다
 export { DEFAULT_STALL_TICKS, DEFAULT_TICK_SEC } from "./config-keys.ts"
 export type { StallTickState } from "./config-keys.ts"
 export const MIN_DEAD_SEC = 120
 
-export type LoopState = {
-  bundle_version?: string | null
-  pid: number
-  run: string | null
-  runs?: string[]
-  repo: string
-  tick_sec: number
-  started_at: string
-  alive_at: string
-  last_tick: string | null
-  ticks: number
-  errors: Record<string, string | null>
-  [key: string]: unknown
-}
-
 export type LoopStatus = { alive: true; state: LoopState } | { alive: false; reason: string; recheck?: true }
 
-export type RunEntry = { run: string; specs_dir: string | null; registered_at: string; coordinator_terminal: string | null }
-
-// 파일 이름에 쓸 Run. 머리 주석의 「<Run>」
+// 등록 파일 이름에 쓸 Run(core/loop-runs.schema.ts)
 export function runKey(run: string): string {
   return run.replace(/[^A-Za-z0-9_.-]/g, "_")
 }
