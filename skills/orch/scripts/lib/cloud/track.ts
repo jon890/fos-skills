@@ -1,18 +1,50 @@
 // 클라우드 작업의 PR 을 찾는다. PR 본문의 표시가 먼저고, 없으면 지시서의 브랜치와 같고 시작한 뒤에 만든 PR 이다.
 // 설계: docs/features/orch/cloud-session-launch/design.md 의 「PR 찾기와 알림」.
+//
+// 세션 주소  클라우드 환경이 PR 본문 끝에 세션 주소를 붙인다. 공개 저장소에 남지 않게, PR 을 처음 알아볼 때 본문에서 지운다.
+//            목록에서 이미 읽은 본문을 쓰고 주소가 있을 때만 REST 를 한 번 부른다. 고치지 못해도 PR 추적은 그대로 한다.
 import { isObject } from "../../core/json.ts"
 import { apiTarget, isOwnPr, ownAuthors } from "../github/gh.ts"
 import { github, jsonResult } from "../github/port.ts"
 import { cloudMark } from "./prompt.ts"
 import type { CloudRecord } from "./records.ts"
 
-type Pr = { number: number; body: string; branch: string; createdAt?: string }
+type Pr = { number: number; body: string; branch: string; createdAt?: string; url: string }
 
+const ADDRESS = /https:\/\/claude\.ai\/code\/session_[\w-]+(?:\?[^\s)>\]"'`]*)?/
+const LINKED = new RegExp(`\\[([^\\]]*)\\]\\(${ADDRESS.source}\\)`, "g")
+const BARE = new RegExp(ADDRESS.source, "g")
+// 주소를 빼면 남는 것이 세션 표시 문구와 기호뿐인 줄
+const ONLY_ADDRESS = /^[\s\p{P}\p{S}]*(?:Claude-Session|Generated (?:by|with) \[?Claude Code\]?)?[\s\p{P}\p{S}]*$/iu
+
+// 세션 주소만 있는 줄은 지우고, 다른 글이 함께 있는 줄에서는 주소만 뺀다
+export function withoutSessionAddress(body: string): string {
+  return body
+    .split("\n")
+    .flatMap((line) => {
+      if (!ADDRESS.test(line)) return [line]
+      const rest = line.replace(LINKED, "$1").replace(BARE, "")
+      return ONLY_ADDRESS.test(rest) ? [] : [rest]
+    })
+    .join("\n")
+}
+
+function hideSession(pr: Pr): void {
+  const body = withoutSessionAddress(pr.body)
+  const slug = apiTarget(pr.url)?.slug
+  if (body === pr.body || !slug) return
+  const done = github().issues.editBody(slug, pr.number, body, { cache: false })
+  if (!done.ok) process.stderr.write(`cloud: PR #${pr.number} 본문의 세션 주소를 지우지 못했다. 직접 지운다\n`)
+}
+
+// 부르는 쪽은 아직 PR 을 모르는 작업에만 부른다. 찾은 PR 의 본문에서 세션 주소를 지운다(머리 주석의 「세션 주소」)
 export function cloudPrOf<T extends Pr>(row: CloudRecord, prs: T[]): T | undefined {
   const mark = cloudMark(row.id)
   // GitHub 의 시각은 초 단위다. 시작한 초에 만든 PR 을 놓치지 않는다
   const after = Math.floor((row.launchedAt ?? row.startedAt) / 1000) * 1000
-  return prs.find((pr) => pr.body.includes(mark)) ?? prs.find((pr) => pr.branch === row.branch && Date.parse(pr.createdAt ?? "") >= after)
+  const found = prs.find((pr) => pr.body.includes(mark)) ?? prs.find((pr) => pr.branch === row.branch && Date.parse(pr.createdAt ?? "") >= after)
+  if (found) hideSession(found)
+  return found
 }
 
 export type AnyPr = Pr & { open: boolean; url: string; rollup: unknown; head: string; base: string }
