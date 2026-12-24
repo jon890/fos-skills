@@ -40,6 +40,8 @@
 //        큐가 합칠 때마다 HEAD 가 바뀌어 tried 만으로는 막지 못한다. 그 브랜치에 새 커밋이 push 되어 HEAD 가 다르면 다시 판정한다.
 //        머지 큐가 독립 검증이나 로컬 변경 때문에 뺀 PR(state/verification-holds.json, lib/verification/holds.ts)은 같은 HEAD 라도 그 이유가 풀리면 다시 건다.
 //        큐가 뺀 시각이 tried 보다 뒤이고 tried 에서 10분이 지났을 때만이다. 다른 이유로만 멈춘 HEAD 는 이 기록이 없어 다시 걸지 않는다.
+//        머지 큐가 읽지 않은 커밋 때문에 뺀 PR(state/unread-holds.json, lib/queue/unread-hold.ts)은 지금 HEAD 를 확인한 봇 영수증이나 리뷰 체크 성공이 있을 때만 건다.
+//        앞 커밋의 리뷰와 건너뛴 리뷰 체크를 인정하지 않는다. 사람이 다시 건 큐가 시작하면 기록이 지워져 보통 규칙으로 돌아간다.
 //        이 단계가 넘기는 값(known)은 아래다. 그 밖의 값(봇 영수증)은 checkReadiness 가 읽는다.
 //        - 체크: 이번 틱의 롤업(OwnPr.rollup)을 CI 감시가 읽은 필수 체크 이름(ciNames)으로 판단한다(core/checks.ts 의 currentChecks).
 //          CI 감시의 기록(ci)은 보지 않는다. 그 PR 의 base 규칙을 읽지 못했으면 `CI 규칙을 읽지 못했다`, 이번 틱에 이름이 없으면 `CI 없음` 이다.
@@ -91,7 +93,7 @@
 //     5. 순서: queueOrder 로 정하고 첫 PR 의 Run 의 PR 만 남긴다. 빠진 PR 이 lower 인 PR 도 빼고, 남는 집합이 바뀌지 않을 때까지
 //        queueOrder 부터 되풀이한다. 되풀이로 빠진 PR 은 blocked 에 두지 않고 다음 틱에 다시 본다. 묶음은 남은 PR 로 줄이고 둘 미만이면 뺀다
 //     6. 띄우기: 직전에 2 의 프로세스 목록을 한 번 더 읽어, 도는 큐가 있으면 띄우지 않고 2 와 같은 AUTO-MERGE-HELD 줄을 쓴다. 판정하는 사이 코디네이터가 큐를 걸었을 수 있다.
-//        MERGE_WITH_FINISH --repo <repo> --run <Run> --continue-on-hold [--chain a,b]... [--sweep-arg <값>]... <PR>[:<머지 전 명령>]... 를
+//        MERGE_WITH_FINISH --repo <repo> --run <Run> --continue-on-hold [--read-head <PR>:<판정한 HEAD>]... [--chain a,b]... [--sweep-arg <값>]... <PR>[:<머지 전 명령>]... 를
 //        작업 디렉터리 repo, stdin 무시, stdout 과 stderr 는 큐 로그로 분리(detached, unref)해 띄운다. --sweep-arg 는 queue.sweep_args 가
 //        목록일 때 sweepArgs 로 --run 을 큐의 Run 으로 맞춘 항목이다. 머지 전 명령은 beforeCommand 의 명령이다.
 //        띄웠으면 queue 기록에 {pid, log, run, prs, at}, tried[<PR>@<HEAD>] 에 지금 시각을 두고, 건 PR 마다
@@ -121,6 +123,8 @@ import { orchWord, scriptPath } from "../../lib/commands.ts"
 import { github, jsonResult } from "../../lib/github/port.ts"
 import { ghTickOffline, recordGhNetworkResult } from "../../lib/github/gh-tick.ts"
 import { readHookUpdateLimits, updateLimited } from "../../lib/queue/hook-update-limit.ts"
+import { readUnreadHolds, reviewableHeads } from "../../lib/queue/unread-hold.ts"
+import type { UnreadHolds } from "../../lib/queue/unread-hold.schema.ts"
 import { readVerificationHolds, releasedForRetry } from "../../lib/verification/holds.ts"
 import type { VerificationHolds } from "../../lib/verification/verification-holds.schema.ts"
 import type { HookUpdateLimits } from "../../lib/queue/hook-update-limit.schema.ts"
@@ -299,6 +303,7 @@ async function judgeTarget(
   items: BoardItem[],
   limits: HookUpdateLimits,
   holds: VerificationHolds,
+  unread: UnreadHolds,
   seen: Map<number, number>,
 ): Promise<{ wait: string; missing?: boolean; local?: boolean } | { error: string } | { migrations: Migration[]; basis: string }> {
   // 루프의 읽기 함수가 만든 실패 문구. checkReadiness 는 이유 문구를 비공개 낱말로 가리므로 오류 줄에는 이 원문을 쓴다
@@ -346,7 +351,7 @@ async function judgeTarget(
     target,
     {
       scope: "light",
-      auto: { attempted, updateLimited: updateLimited(limits, pr.number, pr.head) },
+      auto: { attempted, updateLimited: updateLimited(limits, pr.number, pr.head), unread: reviewableHeads(ctx.repo, unread, pr) },
       stopAtFirst: true,
       skip: ["migration"],
     },
@@ -586,6 +591,7 @@ async function autoMergeStep(
   // 머지 큐가 base 합치기 요청 한도로 보류한 HEAD(lib/queue/hook-update-limit.ts). 루프는 읽기만 한다
   const limits = readHookUpdateLimits(ctx.repo)
   const holds = readVerificationHolds(ctx.repo)
+  const unread = readUnreadHolds(ctx.repo)
   for (const pr of mine) {
     const target = targets.get(pr.branch)
     if (!target) continue
@@ -597,7 +603,7 @@ async function autoMergeStep(
       log(`AUTO-MERGE-WAIT #${pr.number} ${gap}`)
       continue
     }
-    const judged = await judgeTarget(ctx, pr, names?.get(pr.number), stale, state, board.value, limits, holds, seen)
+    const judged = await judgeTarget(ctx, pr, names?.get(pr.number), stale, state, board.value, limits, holds, unread, seen)
     if ("error" in judged) {
       errors.add(judged.error)
       if (ghTickOffline()) return
@@ -732,6 +738,8 @@ async function autoMergeStep(
     return
   }
   const args = ["--repo", ctx.repo, "--run", queueRun, "--continue-on-hold"]
+  // 판정한 HEAD 를 큐가 처음 확인한 HEAD 로 쓴다. 판정한 뒤 올라온 커밋을 큐가 읽은 것으로 치지 않는다
+  for (const n of order) args.push("--read-head", `${n}:${byNumber.get(n)?.pr.head}`)
   for (const chain of chains) args.push("--chain", chain.join(","))
   for (const arg of sweepArgs(ctx.sweepArgs, queueRun) ?? []) args.push("--sweep-arg", arg)
   for (const n of order) {

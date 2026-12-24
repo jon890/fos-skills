@@ -34,6 +34,17 @@ export class Stop extends Error {}
 
 export class HeadChanged extends Stop {}
 
+// 처음 확인한 HEAD 뒤에 worker 나 사람의 커밋이 섞였다. 아무도 읽지 않은 커밋이라 이 큐는 다시 판정하지 않는다(steps/read-head.ts)
+export class UnreadCommits extends Stop {
+  readonly checked: string
+  readonly head: string
+  constructor(message: string, checked: string, head: string) {
+    super(message)
+    this.checked = checked
+    this.head = head
+  }
+}
+
 // 필수 체크를 기다리다 넘지 못한 보류(실패, 대기 초과, 나타나지 않음). 다른 보류 이유와 한 번에 내려고 이유(reason)를 따로 둔다.
 // 메시지는 `<PR> <이유>` 다. 머지 큐는 이것을 잡아 스레드, 충돌, 통합 테스트 기록의 이유를 함께 모아 STOP 한다(steps/gate.ts)
 export class CheckStop extends Stop {
@@ -94,6 +105,8 @@ export type Options = {
   reviewCapAck?: string
   // 코디네이터가 확인하고 넘기는 로컬 변경(--allow-local)
   allowLocal: (LocalAllowance & { pr: string })[]
+  // 부른 쪽이 확인한 PR 마다의 HEAD(--read-head). 큐가 읽은 HEAD 대신 처음 확인한 HEAD 로 쓴다
+  readHeads: { pr: string; head: string }[]
   wait?: boolean
   maxWait?: number
   notMain?: string
@@ -213,7 +226,7 @@ export class StepState {
   // 앞 독립 검증을 이어 쓰려고 기준 브랜치를 합친 HEAD. 겹친 변경은 이 HEAD 의 CI 만 확인하므로 체크가 없어도 되는 설정을 인정하지 않고 붙기를 기다린다.
   // Pr 은 미룸과 재판정에서 새로 만들어지므로 큐 실행 하나에 둔다
   carryHeads = new Set<string>()
-  // 앞 독립 검증을 이어 쓰는 PR 번호. 큐나 GitHub 가 기준 브랜치를 합친 HEAD 를 carryHeads 에 넣을지 정한다
+  // 앞 독립 검증을 이어 쓰는 PR 번호. 기준 브랜치만 합친 HEAD 를 carryHeads 에 넣을지 정한다
   carrying = new Set<string>()
   // 이어 쓰는 설정을 켰는가. 처음 쓸 때 읽는다(steps/update.ts 의 carriedPass)
   carryOver: boolean | null = null
@@ -281,8 +294,14 @@ export class StepState {
     this.o = opts
   }
 
+  // PR 마다 처음 확인한 HEAD. 큐를 걸 때나 처음 판정할 때 적고, 기준 브랜치만 합친 새 HEAD 로만 옮긴다(steps/read-head.ts)
+  readHeads = new Map<string, string>()
+  // 큐를 걸 때 HEAD 를 읽지 못한 PR 과 이유. 그 뒤 올라온 커밋을 가려낼 수 없어 보류한다
+  unreadableHeads = new Map<string, string>()
+
   // 기준 브랜치만 합친 새 HEAD 를 적는다. 앞 독립 검증을 이어 쓰는 PR 이면 이 HEAD 의 CI 를 꼭 기다린다
   followHead(n: string, head: string): void {
+    this.readHeads.set(n, head)
     if (this.carrying.has(n)) this.carryHeads.add(head)
   }
 

@@ -89,6 +89,7 @@
 | `store/merge/refresh.json` | 상주 루프가 뒤처진 PR 마다 마지막으로 건 최신화를 적어 같은 base 에 두 번 걸지 않고, 아직 CI 가 도는 최신화의 수를 세게 한다. | [`refresh.schema.ts`](../skills/orch/scripts/core/refresh.schema.ts) |
 | `store/merge/review-outage.json` | 리뷰 계정의 사용 한도로 리뷰가 실패한 것을 이미 알린 기록이며, 같은 장애로 다른 PR 이 또 실패해도 다시 알리지 않게 한다. | [`review-outage.schema.ts`](../skills/orch/scripts/lib/review/review-outage.schema.ts) |
 | `store/merge/review-requests.json` | 상주 루프가 내 열린 PR 마다 봇 리뷰를 언제 확인했고 언제 다시 확인할지 적는다. | [`review-requests.schema.ts`](../skills/orch/scripts/loop/steps/review-requests.schema.ts) |
+| `store/merge/unread-holds.json` | 처음 확인한 뒤 올라온 커밋을 아무도 읽지 않아 머지 큐가 보류한 PR 을 적어, 그 HEAD 의 리뷰가 생기거나 사람이 다시 걸 때까지 상주 루프가 걸지 않게 한다. | [`unread-hold.schema.ts`](../skills/orch/scripts/lib/queue/unread-hold.schema.ts) |
 | `store/merge/verification-holds.json` | 머지 큐가 독립 검증이나 로컬에서 고치는 중인 변경 때문에 뺀 PR 을 적어 이유가 풀리면 자동 머지가 같은 HEAD 를 다시 걸게 한다. | [`verification-holds.schema.ts`](../skills/orch/scripts/lib/verification/verification-holds.schema.ts) |
 | `store/merge/verifications/<키>.json` | 독립 검증의 요청, 담당자, 결과와 머지 시도를 HEAD 브랜치마다 일어난 순서대로 적는다. | [`verifications.schema.ts`](../skills/orch/scripts/core/verifications.schema.ts) |
 
@@ -102,7 +103,7 @@
 | `store/notices/decision-pending/<Run>.json` | 사용자 결정 가운데 코디네이터에게 이미 알린 것과 실패한 알림을 다시 낼 시각을 Run 마다 적는다. | [`decision-pending.schema.ts`](../skills/orch/scripts/lib/coordinator/decision-pending.schema.ts) |
 | `store/notices/done-seen/<Run>.json` | 상주 루프가 Run 마다 이미 처리한 완료 보고와, 그 보고로 알리거나 worker 에게 되돌린 dispatch 를 적는다. | [`done-seen.schema.ts`](../skills/orch/scripts/loop/done-seen.schema.ts) |
 | `store/notices/finish-missing.json` | 머지 뒤 마무리가 빠졌다고 `FINISH-MISSING` 으로 이미 알린 PR 을 적어 같은 PR 을 두 번 알리지 않게 한다. | [`finish-missing.schema.ts`](../skills/orch/scripts/loop/steps/finish-missing.schema.ts) |
-| `store/notices/merged-notified.json` | 열린 PR 목록에서 사라진 내 PR 마다 worker 에게 머지를 알린 결과를 적어 같은 PR 을 다시 보지 않게 한다. | [`merged-notified.schema.ts`](../skills/orch/scripts/loop/steps/merged-notified.schema.ts) |
+| `store/notices/merged-notified.json` | 열린 PR 목록에서 사라진 내 PR 마다 worker 에게 머지를 알린 결과와, 머지한 뒤 같은 브랜치에 올라온 커밋을 알린 결과를 적어 다시 알리지 않게 한다. | [`merged-notified.schema.ts`](../skills/orch/scripts/loop/steps/merged-notified.schema.ts) |
 | `store/notices/notice-digest/<Run>.json` | 바로 보내지 않는 루프 알림을 Run 마다 모아 두었다가 주기마다 `DIGEST` 하나로 보내는 대기 목록이다. | [`notice-digest.schema.ts`](../skills/orch/scripts/lib/coordinator/notice-digest.schema.ts) |
 | `store/notices/notice-digest/<Run>.network.json` | GitHub 조회가 연결 장애로 실패하고 있는 호스트를 적어 `NETWORK-DOWN` 과 `NETWORK-UP` 을 장애마다 한 번만 알리게 한다. | [`network-outages.schema.ts`](../skills/orch/scripts/lib/coordinator/network-outages.schema.ts) |
 | `store/notices/notify-conflicts.json` | base 와 충돌한다고 이미 알린 PR 을 HEAD 와 충돌 파일마다 적어 같은 충돌을 두 번 알리지 않게 한다. | [`notify-conflicts.schema.ts`](../skills/orch/scripts/lib/pr/notify-conflicts.schema.ts) |

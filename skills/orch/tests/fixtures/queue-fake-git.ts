@@ -12,6 +12,7 @@ process.env.ORCH_PRIVATE_WORDS ??= '/dev/null'
 // GitHub 는 포트의 메모리 모델이 답한다(github-memory.ts 가 상태 키를 옮긴다).
 // 상태는 FAKE_STATE 의 JSON 이고, 가짜 git 은 받은 인자를 FAKE_LOG 에 한 줄씩 적는다. PR 과 저장소 칸의 뜻은 github-memory.ts 머리 주석에 있다.
 // 가짜 git 은 rev-parse --verify 와 ls-remote 만 상태로 답하고 나머지는 0 으로 끝난다.
+// ls-remote 에 refs/pull/<n>/head 를 물으면 그 PR 의 headRefOid 를 낸다. state._pull_refs_fail 번까지는 128 로 끝난다.
 // diff --name-status 는 state._name_status 를 내고, _name_status_code 가 있으면 그 코드로 끝난다. -C 와 -c 는 명령 앞에서 건너뛴다.
 // diff --name-only 는 _diff_sequence 를 차례로 내거나, 마지막 인자(<ref>@<_base_head> 를 먼저, 다음에 <ref>)로 _diff_files 에서 찾아 낸다.
 //   _diff_fails 면 그 글을 stderr 에 쓰고 1 로 끝나고, _diff_moves_base 면 base 쪽 diff 마다 _base_head 를 base1, base2 ... 로 옮긴다.
@@ -98,6 +99,15 @@ if (args[0] === 'rev-parse' && !args.includes('--verify')) process.exit(128)
 if (args[0] === 'rev-parse' || args[0] === 'ls-remote') {
   const state = JSON.parse(fs.readFileSync(process.env.FAKE_STATE, 'utf8'))
   if (args[0] === 'ls-remote' && state._ls_remote_fails) process.exit(2)
+  const pulls = args.filter((a) => /^refs\\/pull\\/\\d+\\/head$/.test(a))
+  if (pulls.length > 0) {
+    if (state._pull_refs_fail > 0) {
+      fs.writeFileSync(process.env.FAKE_STATE, JSON.stringify({ ...state, _pull_refs_fail: state._pull_refs_fail - 1 }))
+      process.exit(128)
+    }
+    for (const ref of pulls) if (state[ref.split('/')[2]]?.headRefOid) fs.writeSync(1, state[ref.split('/')[2]].headRefOid + '\\t' + ref + '\\n')
+    process.exit(0)
+  }
   const head = state._remote_head ?? process.env.FAKE_REMOTE_HEAD ?? ''
   const base = state._base_head ?? head
   const baseRef = args[0] === 'ls-remote' || args.some((a) => a.endsWith('origin/main'))

@@ -112,6 +112,10 @@ export const NOTICE_NEXT: NextRule[] = [
   [/^QUEUE-DROPPED #(\d+)/, (m) => `이유를 해결하고 \`orch queue merge ${m[1]}\` 로 다시 넣는다`],
   [/^QUEUE-STUCK /, "프로세스가 정말 멈췄는지 확인한 뒤 위 `멈추기:` 명령을 부른다"],
   [/^AUTO-MERGE-END [\s\S]*(?:QUEUE-DONE|JOIN-MERGED)/, "그 보드 항목의 다음 단계를 본다"],
+  [
+    /^AUTO-MERGE-END [\s\S]*JOIN-(?:HELD|DECLINED) (\d+) [\s\S]*(?:새 커밋을 읽고|읽지 않은 커밋이 있다)/,
+    (m) => `새 커밋을 읽고 \`orch queue merge ${m[1]}\` 로 다시 건다. 그 HEAD 의 리뷰가 생기면 루프가 다시 건다`,
+  ],
   [/^AUTO-MERGE-END [\s\S]*(?:QUEUE-DUP|QUEUE-CLAIM-FAIL|JOIN-DECLINED|JOIN-HELD)/, "다른 큐가 맡았거나 루프가 다시 판정한다. 직접 다시 걸지 않는다. 되풀이되면 로그에서 이유를 찾는다"],
   [/^AUTO-MERGE-END /, "로그에서 이유를 찾아 해결하고 `orch queue merge <PR>` 로 다시 건다"],
   [/^AUTO-MERGE-NO-REVIEW /, "기다린다. 리뷰가 생기면 루프가 다시 한다. 계속 없으면 `orch config get queue.auto_review` 를 확인한다"],
@@ -127,6 +131,7 @@ export const NOTICE_NEXT: NextRule[] = [
   [/^STUCK-PRS ([\s\S]*)/, (m) => stuckNext(m[1])],
   [/^MIGRATION-CLASH /, "그 PR 의 worker 에게 `orch queue reserve --again` 으로 번호를 다시 받게 한다"],
   [/^REVIEW-QUOTA /, "기다린다. 풀리면 루프가 다시 요청한다. 급하면 직접 리뷰한다"],
+  [/^BOT-PR-HELD #(\d+) 큐가 읽지 않은 커밋으로 보류했다/, (m) => `새 커밋을 읽고 \`orch queue merge ${m[1]}\` 로 다시 건다. 그 HEAD 의 리뷰가 생기면 루프가 다시 건다`],
   [/^BOT-PR-HELD /, "이유와 로그를 보고 해결한다"],
   [/^FRAGMENT-PR /, "바뀐 내용을 읽고 다른 PR 과 같은 조건으로 머지한다. 받지 않으려면 PR 을 닫는다. 원본이 다시 바뀌기 전에는 열리지 않는다"],
   [/^EXTERNAL-PR-(?:PUSHED|REPLY) /, "PR 을 읽고 리뷰나 답을 할지 정한다. 머지와 정리는 하지 않는다"],

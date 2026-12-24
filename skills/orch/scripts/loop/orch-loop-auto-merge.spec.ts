@@ -323,8 +323,17 @@ function queued(n = 1): string[] {
   return queues[n - 1].args
 }
 
+// 큐에 함께 넘기는 판정한 HEAD. prs 는 PR 인자나 --chain 이 섞인 인자다
+function readHeads(prs: string[]): string[] {
+  return prs.flatMap((arg) => {
+    const n = /^(\d+)(?::|$)/.exec(arg)?.[1]
+    const row = githubRows.find((one) => String(one.number) === n)
+    return row ? ["--read-head", `${n}:${row.headRefOid}`] : []
+  })
+}
+
 function queueArgs(...prs: string[]): string[] {
-  return ["--repo", repo, "--run", RUN, "--continue-on-hold", ...prs]
+  return ["--repo", repo, "--run", RUN, "--continue-on-hold", ...readHeads(prs), ...prs]
 }
 
 function autoMergeState(): Json {
@@ -376,7 +385,7 @@ describe("대상 고르기", () => {
 
     const output = await once({ env: { ORCH_MULTI_MAC_POLICY: policy } })
     const args = queued()
-    assert.deepEqual(args.slice(queueArgs().length).sort(), ["1", "3", "5"], output)
+    assert.deepEqual(args.slice(-3).sort(), ["1", "3", "5"], output)
     assert.deepEqual(output.match(/PEER-PR-SKIP #[0-9]+/g), ["PEER-PR-SKIP #2", "PEER-PR-SKIP #4"])
   })
 
@@ -558,6 +567,37 @@ describe("리뷰", () => {
     config({ queue: { auto_review: { trusted_bots: [BOT_SETTING] } } })
     withReceipt(HEAD_B, [finding(3)])
     assert.match(await once(), /AUTO-MERGE-BASIS #1 .*봇 영수증 chatgpt-codex-connector\(커밋 bbbbbbbb, .*앞 리뷰 인정\(재리뷰할 지적 없음\)\)/)
+    assert.deepEqual(queued(), queueArgs("1"))
+  })
+
+  // 머지 큐가 읽지 않은 커밋(HEAD_A)으로 보류한 PR 이다. 앞 커밋(HEAD_B)의 리뷰로 다시 걸지 않는다
+  const holdUnread = () => write(orchFile("state", "unread-holds.json"), JSON.stringify({ 1: { checked: HEAD_B, head: HEAD_A, at: "2026-12-08T00:00:00Z" } }))
+  const UNREAD_WAIT = /AUTO-MERGE-WAIT #1 큐가 읽지 않은 커밋으로 보류했다\. HEAD aaaaaaaa 의 리뷰나 사람이 다시 걸기를 기다린다/
+
+  test("큐가 읽지 않은 커밋으로 보류한 PR 은 앞 영수증으로 걸지 않고 그 HEAD 의 영수증이 생기면 건다", async () => {
+    config({ queue: { auto_review: { trusted_bots: [BOT_SETTING] } } })
+    holdUnread()
+    withReceipt(HEAD_B)
+    const waited = await once()
+    assert.match(waited, UNREAD_WAIT)
+    assert.doesNotMatch(waited, /AUTO-MERGE-NO-REVIEW/)
+    assert.deepEqual(queues, [])
+
+    withReceipt(HEAD_A)
+    assert.match(await once(), /AUTO-MERGE-BASIS #1 .*봇 영수증 chatgpt-codex-connector\(커밋 aaaaaaaa/)
+    assert.deepEqual(queued(), queueArgs("1"))
+  })
+
+  test("큐가 읽지 않은 커밋으로 보류한 PR 은 건너뛴 리뷰 체크로 걸지 않고 그 HEAD 의 리뷰 체크가 성공하면 건다", async () => {
+    config({ queue: { auto_review: { ...checks, skip_authors: ["release-bot"] } } })
+    const author = { login: "app/release-bot", is_bot: true }
+    holdUnread()
+    github([pr(1)], { views: { 1: { author, statusCheckRollup: reviewCheck("SKIPPED") } } })
+    assert.match(await once(), UNREAD_WAIT)
+    assert.deepEqual(queues, [])
+
+    github([pr(1)], { views: { 1: { author, statusCheckRollup: reviewCheck("SUCCESS") } } })
+    assert.match(await once(), /AUTO-MERGE-BASIS #1 HEAD aaaaaaaa 리뷰 체크 claude-review success/)
     assert.deepEqual(queued(), queueArgs("1"))
   })
 

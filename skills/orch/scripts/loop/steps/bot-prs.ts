@@ -13,8 +13,14 @@
 //     2-1. queue.auto_review 가 없으면 넣지 않고 `BOT-PR-WAIT` 를 로그에 쓴 뒤 오류 이유 `queue.bot_prs 를 쓰려면 queue.auto_review 가 있어야 한다` 를 낸다.
 //        리뷰 설정이 없으면 머지 큐의 검사가 리뷰 조건을 건너뛰어 리뷰 없이 머지되기 때문이다. 자동 머지의 review-config 조건과 같다.
 //     3. 끝나지 않은 항목이 있거나 이 저장소의 다른 머지 큐가 돌면(lib/queue/queue-process.ts 의 repoQueues) 이 틱에는 넣지 않고 `BOT-PR-WAIT` 를 로그에 쓴다.
+//     3-1. 머지 큐가 읽지 않은 커밋으로 보류한 PR(state/unread-holds.json, lib/queue/unread-hold.ts)은 아래 하나일 때만 넣는다. 아니면 빼고 `BOT-PR-WAIT` 를 로그에 쓴다.
+//        HEAD 마다 한 번 BOT-PR-HELD(text `큐가 읽지 않은 커밋으로 보류했다. <이유>`)를 주 Run 에 쓰고 unread[<PR>@<HEAD>] 의 at 에 시각을 둔다.
+//          - 기준 브랜치에 없는 커밋이 모두 그 PR 을 연 봇의 것이다(lib/queue/bot-commits.ts). 커밋 목록을 읽지 못했으면 오류 이유로도 남기고 다음 틱에 다시 읽는다.
+//            아니라는 결과는 그 항목의 mixed 에 두고, 같은 HEAD 의 커밋 목록은 다시 읽지 않는다
+//          - 지금 HEAD 를 확인한 리뷰가 있다. 자동 머지와 같은 조건 표의 review 로 본다. skip_authors 로 건너뛴 리뷰는 인정하지 않는다
+//        사람이 다시 건 큐가 시작하면 보류 기록이 지워져 보통 규칙으로 돌아간다.
 //     4. 넣을 PR 은 core/bot-prs.ts 의 dueBotPrs 가 고른 PR 가운데 기록에 없는 것이다. 모두 큐 하나로
-//        MERGE_WITH_FINISH --repo <repo> [--run <주 Run>] --continue-on-hold [--sweep-arg <값>]... <PR>~... 를 자동 머지와 같이 분리 실행으로 띄운다.
+//        MERGE_WITH_FINISH --repo <repo> [--run <주 Run>] --continue-on-hold [--sweep-arg <값>]... [--read-head <PR>:<판정한 HEAD>]... <PR>~... 를 자동 머지와 같이 분리 실행으로 띄운다.
 //        `orch queue merge` 와 같은 경로라 머지 전 검사와 머지 뒤 마무리를 그대로 한다. `~` 는 업무의 중간 PR 표시다. 봇 PR 은 업무가 없어 업무를 완료하지 않는다.
 //        로그는 state/bot-prs/<YYYYMMDDTHHMMSSZ>.log 다. 띄웠으면 PR 마다 entries[<PR>@<HEAD>] 에 {pid, log, at, end: null, announced} 를 두고
 //        BOT-PR-QUEUED(pr null, text `#<PR>(<작성자>, 열린 지 <분>분)... 를 머지 큐에 넣었다. log=<로그>`)를 주 Run 에 쓴다.
@@ -23,6 +29,11 @@
 
 import { closeSync, openSync, readFileSync } from "node:fs"
 import { dueBotPrs, heldReason, matchesRule } from "../../core/bot-prs.ts"
+import { apiTarget } from "../../lib/github/gh.ts"
+import { checkReadiness } from "../../lib/pr/merge-readiness.ts"
+import { botCommitsOnly } from "../../lib/queue/bot-commits.ts"
+import { readUnreadHolds, reviewableHeads } from "../../lib/queue/unread-hold.ts"
+import type { UnreadHolds } from "../../lib/queue/unread-hold.schema.ts"
 import { sweepArgs } from "../../lib/pr/auto-merge.ts"
 import { scriptPath } from "../../lib/commands.ts"
 import { makeParent } from "../../lib/paths.ts"
@@ -31,7 +42,7 @@ import { stateFile } from "../../lib/state-layout.ts"
 import { launchDetached, scriptCommand } from "../../lib/proc.ts"
 import { repoQueues } from "../../lib/queue/queue-process.ts"
 import { sendNotice } from "../../lib/coordinator/run-notice.ts"
-import { parseBotPrs, type BotPrEntry, type BotPrState } from "./bot-prs.schema.ts"
+import { parseBotPrs, type BotPrEntry, type BotPrState, type BotPrUnread } from "./bot-prs.schema.ts"
 import type { StepContext, StepResult, StepState } from "./context.ts"
 import { ownedPrs } from "../pr-ownership.ts"
 import { reporter } from "./errors.ts"
@@ -100,6 +111,30 @@ function announce(ctx: StepContext, state: BotPrState, rows: Map<number, { row: 
   }
 }
 
+// 보류한 PR 을 아직 넣지 않을 이유(머리 주석의 3-1). 넣어도 되면 null 이다. 같은 HEAD 에서 바뀌지 않는 결과는 known 에 적는다
+async function unreadReason(ctx: StepContext, holds: UnreadHolds, row: OtherPr, known: BotPrUnread, errors: Set<string>): Promise<string | null> {
+  if (!Object.hasOwn(holds, String(row.number))) return null
+  try {
+    const at = apiTarget(row.url)
+    if (!at?.host) return "PR 의 URL 을 읽지 못했다"
+    const target = { number: row.number, branch: row.branch, head: row.head, base: row.base, host: at.host, slug: at.slug }
+    let mixed = known.mixed
+    if (mixed === null) {
+      const own = botCommitsOnly(ctx.repo, { ...target, author: row.author })
+      if (own.ok) return null
+      mixed = own.reason
+      if (own.error) errors.add(`#${row.number} 의 ${mixed}`)
+      else known.mixed = mixed
+    }
+    const unread = reviewableHeads(ctx.repo, holds, target)
+    const reviewed = await checkReadiness({ ...target, repo: ctx.repo, draft: row.draft }, { scope: "light", auto: { attempted: false, unread }, only: ["review"], stopAtFirst: true })
+    return reviewed.reasons.length === 0 ? null : mixed
+  } catch (e) {
+    errors.add(`#${row.number} 의 보류를 풀 수 있는지 읽지 못했다: ${oneLine(e)}`)
+    return `보류를 풀 수 있는지 읽지 못했다: ${oneLine(e)}`
+  }
+}
+
 async function botPrStep(ctx: StepContext, others: OtherPr[], state: BotPrState, errors: Set<string>): Promise<void> {
   // 1. 지난 항목
   const {
@@ -112,7 +147,7 @@ async function botPrStep(ctx: StepContext, others: OtherPr[], state: BotPrState,
   )
   for (const reason of failed) errors.add(reason)
   const open = new Set([...matched, ...unread].map((pr) => `${pr.number}@${pr.head}`))
-  for (const key of Object.keys(state.entries)) if (!open.has(key)) delete state.entries[key]
+  for (const record of [state.entries, state.unread]) for (const key of Object.keys(record)) if (!open.has(key)) delete record[key]
 
   // 2. 끝난 큐
   const listed = processes()
@@ -126,23 +161,43 @@ async function botPrStep(ctx: StepContext, others: OtherPr[], state: BotPrState,
   announce(ctx, state, rows)
 
   // 3. 도는 큐
-  const fresh = due.filter((d) => !Object.hasOwn(state.entries, `${d.row.number}@${d.row.head}`))
-  if (fresh.length === 0) return
+  const waiting = due.filter((d) => !Object.hasOwn(state.entries, `${d.row.number}@${d.row.head}`))
+  if (waiting.length === 0) return
   if (Object.values(state.entries).some((entry) => entry.end === null) || repoQueues(listed, ctx.repo).length > 0) {
-    log(`BOT-PR-WAIT ${fresh.map((d) => `#${d.row.number}`).join(" ")} 도는 머지 큐가 끝나기를 기다린다`)
+    log(`BOT-PR-WAIT ${waiting.map((d) => `#${d.row.number}`).join(" ")} 도는 머지 큐가 끝나기를 기다린다`)
     return
   }
 
   // 리뷰 설정이 없으면 머지 큐의 검사가 리뷰 조건을 건너뛴다. 자동 머지처럼 리뷰 없는 머지를 막으려고 넣지 않는다
   if (!ctx.autoMerge.review) {
-    log(`BOT-PR-WAIT ${fresh.map((d) => `#${d.row.number}`).join(" ")} queue.auto_review 가 없어 넣지 않는다`)
+    log(`BOT-PR-WAIT ${waiting.map((d) => `#${d.row.number}`).join(" ")} queue.auto_review 가 없어 넣지 않는다`)
     errors.add("queue.bot_prs 를 쓰려면 queue.auto_review 가 있어야 한다")
     return
   }
 
+  // 3-1. 읽지 않은 커밋으로 보류한 PR
+  const holds = readUnreadHolds(ctx.repo)
+  const fresh: typeof waiting = []
+  for (const d of waiting) {
+    const key = `${d.row.number}@${d.row.head}`
+    const known = state.unread[key] ?? { at: null, mixed: null }
+    const reason = await unreadReason(ctx, holds, d.row, known, errors)
+    if (reason === null) {
+      fresh.push(d)
+      continue
+    }
+    const text = `큐가 읽지 않은 커밋으로 보류했다. ${reason}`
+    state.unread[key] = known
+    if (known.at !== null) log(`BOT-PR-WAIT #${d.row.number} ${text}`)
+    else if (notify(ctx, "BOT-PR-HELD", d.row.number, text)) known.at = iso()
+  }
+  if (fresh.length === 0) return
+
   // 4. 띄우기
   const args = ["--repo", ctx.repo, ...(ctx.primary ? ["--run", ctx.primary] : []), "--continue-on-hold"]
   if (ctx.primary) for (const arg of sweepArgs(ctx.sweepArgs, ctx.primary) ?? []) args.push("--sweep-arg", arg)
+  // 판정한 뒤 올라온 커밋을 큐가 읽은 것으로 치지 않게 판정한 HEAD 를 넘긴다
+  for (const d of fresh) args.push("--read-head", `${d.row.number}:${d.row.head}`)
   for (const d of fresh) args.push(`${d.row.number}~`)
   const logFile = stateFile(ctx.repo, "bot-prs", `${iso().replace(/[-:]/g, "").replace(/\.\d+/, "")}.log`)
   const fd = logFile.write((path) => {

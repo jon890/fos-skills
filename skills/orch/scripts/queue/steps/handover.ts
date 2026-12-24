@@ -40,13 +40,14 @@ const HOST_FILE = "queue.json"
 const REPLY_FILE = "reply.json"
 
 // 도는 큐와 달라도 넘길 수 있는 옵션. 나머지는 값이 하나라도 다르면 넘기지 않는다. 새 옵션은 여기 적기 전까지 비교 대상이다
-//   PR 마다 주는 것: 넘긴 PR 의 것은 넘김(item, last)에 들거나 ownProblem 이 막고, 도는 큐의 것은 그 큐의 PR 에만 걸린다
+//   PR 마다 주는 것: 넘긴 PR 의 것은 넘김(item, last, head)에 들거나 ownProblem 이 막고, 도는 큐의 것은 그 큐의 PR 에만 걸린다
 //   기다리는 시간과 간격: 넘긴 PR 은 기다리지 않고 머지할 수 있을 때만 머지해 쓰이지 않는다. 받지 않으면 제 큐가 그대로 쓴다
 //   repo, notMain, wait, maxWait: 같은 잠금이면 같은 저장소이고, 나머지는 머지 조건이 아니다. sweepArgs 는 아래 terms 가 Run 을 빼고 비교한다
 const NOT_COMPARED = [
   "items",
   "chains",
   "lastOfTask",
+  "readHeads",
   "allowLocal",
   "declinedBot",
   "checkTimeout",
@@ -201,6 +202,11 @@ export class Handover {
       // HEAD 를 먼저 읽는다. 파일을 읽는 사이 push 되면 도는 큐가 HEAD 가 다르다고 받지 않는다
       head = await field(this.stepContext, state, n, "headRefOid", ".headRefOid")
       if (!head) return this.refuse("PR 의 HEAD 를 읽지 못했다")
+      // 잠금 주인이 바뀌어 다시 넘기는 사이 올라온 커밋을 도는 큐가 머지하지 않게 한다. 제 큐가 차례에 새 커밋을 확인한다
+      const read = state.readHeads.get(n)
+      if (state.unreadableHeads.has(n)) return this.refuse("큐를 걸 때 HEAD 를 읽지 못했다")
+      if (read !== undefined && read !== head) return this.refuse(`처음 확인한 HEAD(${read.slice(0, 8)}) 가 ${head.slice(0, 8)} 로 바뀌었다`)
+      state.readHeads.set(n, head)
       if (withGhRateLimitErrors(() => addsMigration(state))) return this.refuse("마이그레이션을 더하는 PR 이다")
     } catch (error) {
       if (!(error instanceof Usage || error instanceof GhRateLimit)) throw error
