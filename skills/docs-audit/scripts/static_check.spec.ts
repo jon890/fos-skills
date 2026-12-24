@@ -122,6 +122,12 @@ describe("HTML 주석", () => {
     assert.deepEqual(lines("# 가\n\n<!-- 한 줄 -->\n#### 넷\n"), [`t.md:4: ${SKIPPED}`])
   })
 
+  test("들여 쓰지 않은 주석은 목록을 끝내고, 들여 쓴 주석은 목록을 잇는다", () => {
+    const table = "    | 가 | 나 |\n    | --- | --- |\n    | 하나 |\n"
+    assert.deepEqual(lines(`- 항목\n\n<!-- 안내\n메모 -->\n\n${table}`), [])
+    assert.deepEqual(lines(`- 항목\n\n  <!-- 안내\n  메모 -->\n\n${table}`), ["t.md:8: 표 열 수 불일치 (헤더 2칸, 이 행 1칸)"])
+  })
+
   test("닫지 않은 주석과 코드로 적은 주석 표시는 뒤의 위반을 숨기지 않는다", () => {
     assert.deepEqual(lines("# 가\n\n<!-- 안내\n\n#### 넷\n"), [`t.md:5: ${SKIPPED}`])
     assert.deepEqual(lines("# 가\n\n    <!--\n\n#### 넷\n\n글 -->\n"), [`t.md:5: ${SKIPPED}`])

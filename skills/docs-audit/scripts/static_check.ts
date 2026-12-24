@@ -189,6 +189,8 @@ export function checkMarkdown(path: string, lines: string[]): string[] {
     // 주석은 화면에 나오지 않는다. 닫지 않은 주석은 뒤의 위반을 숨기지 않게 주석으로 보지 않는다
     if (lineno > commentEnd && COMMENT_OPEN.test(line)) {
       commentEnd = outside.slice(index + 1).find(([, next]) => next.includes("-->"))?.[0] ?? 0
+      // 들여 쓰지 않은 주석은 목록을 끝낸다
+      if (commentEnd && /^\S/.test(line)) inList = false
     }
     if (lineno <= commentEnd) {
       cols = null
