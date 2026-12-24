@@ -2353,6 +2353,25 @@ describe("merge_queue 머지 결과 확인", () => {
     assert.equal(notes.length, 2, both(r))
   })
 
+  test("머지한 뒤 상태 조회가 한도로 계속 거절돼도 보류하지 않고, 확인한 뒤 머지 뒤 명령을 돌린다", async (t) => {
+    const c = setup(t)
+    const seen = join(c.tmp, "after.jsonl")
+    hook(c, "after-merge", recorder(seen))
+    hook(c, "after-queue", recorder(seen))
+    // 첫 state 조회는 차례를 시작할 때의 것이다. 뒤의 다섯 번은 한 PR 의 대기 상한(3번)을 넘는다
+    const limits = [0, 1, 2, 3, 4].map((i) => ({ at: "pulls.view state", ...(i === 0 ? { skip: 1 } : {}) }))
+    const r = await c.runQueue({ "1": pr(), limits }, ["1"])
+    assert.equal(r.code, 0, both(r))
+    lacks(r.stdout, "STOP 1")
+    assert.equal(count(r.stdout, "API-WAIT 1 "), 5, both(r))
+    assert.equal(count(r.stdout, "경고: 1 머지를 요청했지만 GitHub API 한도가 풀리지 않아"), 1, both(r))
+    assert.deepEqual(
+      inputs(seen).map((input) => input.event),
+      ["after-merge", "after-queue"],
+    )
+    assert.equal(mergedLines(c.log()).length, 1)
+  })
+
   test("상태를 읽었는데 머지되지 않았으면 지금처럼 보류한다", async (t) => {
     const c = setup(t)
     const r = await watchedQueue(c, { "1": pr({ merge_delay: 20 }) }, ["1"], failViews(3))

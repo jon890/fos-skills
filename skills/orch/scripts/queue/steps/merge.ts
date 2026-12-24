@@ -326,14 +326,22 @@ async function confirmMerged(stepContext: StepContext, state: StepState, output:
       .pop() ?? ""
   // 짧은 출력은 gh 의 줄을 따로 내지 않는다. 머지하지 못하면 아래 STOP 의 이유로 붙인다(설계 DECISION21)
   if (last && !short()) out(last)
-  const limits = new LimitWaits(stepContext, state, n, true)
+  let limits = new LimitWaits(stepContext, state, n, true)
   let limited = output.limited
   let unread = 0
   let waited = 0
   let noted = 0
   const since = performance.now()
   for (;;) {
-    if (limited) await limits.wait(limited, "머지 결과를 확인")
+    try {
+      if (limited) await limits.wait(limited, "머지 결과를 확인")
+    } catch (error) {
+      // 받아들여진 요청이면 한도도 확인하지 못한 것이다. 여기서 빼면 머지된 PR 의 뒤처리가 빠진다. 거절된 요청은 지금처럼 뺀다
+      if (!(error instanceof LimitStop) || !output.ok) throw error
+      out(`경고: ${n} 머지를 요청했지만 GitHub API 한도가 풀리지 않아 머지됐는지 확인하지 못했다. 확인할 때까지 기다린다. 그만 기다리려면 \`orch queue stop\` 을 쓴다`)
+      limits = new LimitWaits(stepContext, state, n, true)
+      continue
+    }
     try {
       for (let open = 0; open < 3;) {
         await nap(stepContext, 5)
