@@ -33,9 +33,10 @@ describe("문서의 삭제 명령", () => {
     }
   })
 
-  test("uv 캐시는 실행 중인 uv 를 확인한 뒤 --force 없이 지운다", () => {
+  test("uv 캐시는 실행 중인 uv 를 확인한 뒤 다른 코드 블록에서 --force 없이 지운다", () => {
     const at = commands.findIndex((c) => c.includes("uv cache clean"))
     assert.ok(commands[at - 1].startsWith("pgrep -fl") && !commands[at].includes("--force"))
+    assert.match(targets, /^```bash\nUV_LOCK_TIMEOUT=10 uv cache clean\n```$/m)
   })
 
   test("worktree prune 은 -n 으로 먼저 보인다", () => {

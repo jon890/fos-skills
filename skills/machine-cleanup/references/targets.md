@@ -89,10 +89,15 @@ HOMEBREW_NO_AUTOREMOVE=1 brew cleanup --prune=all
 
 ```bash
 pgrep -fl '(^|/)uvx? |/uv/archive-v0/'
+```
+
+위 명령이 한 줄이라도 내면 여기서 멈추고 보고에 적는다. 아무것도 내지 않았을 때만 아래를 돌린다.
+
+```bash
 UV_LOCK_TIMEOUT=10 uv cache clean
 ```
 
-첫 명령이 한 줄이라도 내면 둘째 명령을 돌리지 않고 보고에 적는다. `uvx` 프로그램은 캐시 안의 환경에서 돈다. uv 는 0.8.19 부터 캐시를 잠가 기다리지만 옛 버전과 `--force` 는 쓰는 중인 환경을 지운다. `--force` 는 쓰지 않는다.
+`uvx` 프로그램은 캐시 안의 환경에서 돈다. uv 는 0.8.19 부터 캐시를 잠가 기다리지만 옛 버전과 `--force` 는 쓰는 중인 환경을 지운다. `--force` 는 쓰지 않는다.
 
 **`npm cache clean --force` 는 `~/.npm/_cacache` 만 비운다.** `~/.npm/_npx` 는 그대로라 종료 코드 0 이어도 확보량이 0 일 수 있다. 확보량은 `~/.npm` 합계가 아니라 `_cacache` 크기로 약속한다.
 
@@ -190,7 +195,7 @@ node "$SKILL_DIR/scripts/docker_cleanup.ts" --runtime "$RUNTIME" --apply "$RUNTI
 ## 프로젝트 산출물
 
 더 이상 쓰지 않는 프로젝트(`(deprecated)` 같은 표시)의 `node_modules`, `build`, `.gradle`, `.next` 는 소스를 남기고 지운다. 확인 필요 등급이고, 프로젝트 단위로 사용자에게 묻는다.
-`$PROJECT` 는 사용자가 고른 프로젝트 경로, `$ARTIFACTS` 는 조사 파일이다. 조사가 `[후보]` 로 낸 목록을 승인받는다. 일부만 승인받았으면 `--path` 로 그 경로만 넘긴다.
+`$PROJECT` 는 사용자가 고른 프로젝트 경로, `$ARTIFACTS` 는 조사 파일이다. 조사가 `[후보]` 로 낸 목록을 승인받는다. `[살펴볼 것: ...]` 이 붙은 줄은 승인 질문에 그 이유를 적는다. 일부만 승인받았으면 `--path` 로 그 경로만 넘긴다.
 
 ```bash
 node "$SKILL_DIR/scripts/survey_artifacts.ts" --json-out "$ARTIFACTS" "$PROJECT"
