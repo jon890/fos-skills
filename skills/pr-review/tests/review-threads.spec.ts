@@ -725,6 +725,19 @@ describe("reply-batch", () => {
     }
   })
 
+  test("스레드가 이미 닫혀 있어도 수정 커밋이 PR 에 없으면 반영했다는 답글을 달지 않는다", (t) => {
+    const s = setup(t)
+    s.gh.setRules([
+      ...replyRules({ T1: { resolved: true } }),
+      { match: ["repos/o/r/pulls/7", ".head.sha"], stdout: HEAD },
+      { match: [`repos/o/r/compare/${FIX}...${HEAD}`, ".status"], stdout: "diverged" },
+    ])
+    const done = rt(s, ["reply-batch", "--repo", "o/r", "--resolve", "--fix-commit", FIX, s.write("map.json", JSON.stringify({ T1: "a" }))])
+    assert.equal(done.code, 1, done.stdout)
+    assert.match(done.stderr, /push 한 뒤 PR head 를 확인/)
+    assert.deepEqual(mutations(s), [])
+  })
+
   test("답글을 낸 사이 원격 head 에서 수정 커밋이 빠지면 스레드를 닫지 않는다", (t) => {
     const s = setup(t)
     const rules = replyRules({ T1: {} })
