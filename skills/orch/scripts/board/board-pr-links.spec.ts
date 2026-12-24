@@ -9,6 +9,7 @@ import { board, load, run, states, step, sync, tmp, worker, type Json } from "..
 import { cloudWorld } from "../../tests/helpers/cloud-world.ts"
 import { test as repoTest } from "../../tests/helpers/lock-test.ts"
 import { boardPath } from "../lib/board/board-file.ts"
+import { setRecord, updateFollowState } from "../lib/board/board-follow-state.ts"
 import { linkBoardPr, readBoard } from "../lib/board/board.ts"
 import { linkCloudPr } from "../lib/cloud/board.ts"
 
@@ -94,6 +95,15 @@ describe("되돌린 PR", () => {
       assert.equal(linkBoardPr(tmp, board, "11", "feat/a"), "a")
       assert.equal(String(load().a.pr), "11")
     }
+  })
+
+  repoTest("완료 보고로 잇는 자리는 항목에서 제외한 PR 을 pr 칸에 넣지 않는다", () => {
+    const item = { id: "a", status: "doing", branch: "feat/a", details: [step("1. 확인", false)] }
+    writeFileSync(board, JSON.stringify({ items: [item] }))
+    updateFollowState(tmp, (state) => setRecord(state, "a", "10", { state: "ignored", mergedAt: "", stages: [], notified: null }))
+    assert.equal(linkBoardPr(tmp, board, "10", "feat/a"), null)
+    assert.deepEqual(load().a, item)
+    assert.equal(linkBoardPr(tmp, board, "11", "feat/a"), "a")
   })
 
   repoTest("클라우드 PR 을 잇는 자리도 되돌린 PR 을 다시 넣지 않고 처음 보는 PR 은 잇는다", () => {

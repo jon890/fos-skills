@@ -23,11 +23,13 @@
 //   빈 글(--progress '')은 그 덮어쓰기를 지운다. 표에서 빠져 번호가 없는 줄은 show --json 의 줄 id 를 --row-id 로 준다. 자동 상태는 루프가 쓴다
 //   --drop 은 표에서 빠진 줄을 치우고 BOARD-PR-ROW <항목> dropped <줄 글> 을 낸다. 머지된 PR 이 걸린 줄과 표에 있는 줄은 거절한다
 // ignore 는 다른 세션 PR 연결 기록(lib/board/board-follow-state.ts)에서 그 PR 을 ignored 로 두고 BOARD-IGNORE <항목> PR #<N> 을 낸다. 이미 항목의 merged-pr 칸에 든 PR 이면 그 칸에서 빼고 줄 끝에 알린다. 단계 표시는 바꾸지 않는다.
+//   그 PR 을 항목에 직접 거는 명령(pr-row 의 --move 와 --assign, step text 와 add-step 의 --on)이 성공하면 제외가 풀리고, 결과 줄 끝에 알린다. 거절된 명령은 풀지 않는다.
+//   이미 그 줄에 걸린 PR 을 다시 --move 하면 보드는 거절하지만 제외를 풀고 성공으로 끝낸다
 // 진입점의 --full 은 모든 줄도 낸다. 종료 코드: 0 성공, 1 거절, 2 사용법·설정 오류.
 import { existsSync, realpathSync, statSync } from "node:fs"
 import { isAbsolute, relative, resolve, sep } from "node:path"
 import { boardRepo, guardWrite, MAIN_GUARD_OPTIONS } from "../lib/coordinator/main-guard.ts"
-import { clearUnmatched, unmatchedRecords, unmatchedLine, unmatchedResolved } from "../lib/board/board-unmatched.ts"
+import { clearUnmatched, releaseIgnored, unmatchedRecords, unmatchedLine, unmatchedResolved } from "../lib/board/board-unmatched.ts"
 import { setRecord, updateFollowState } from "../lib/board/board-follow-state.ts"
 import { parseArgs } from "node:util"
 import { taskAdapter } from "../lib/board/task-adapters.ts"
@@ -43,6 +45,7 @@ import { createBoardIssue, featureRepoOf, noteBeforeBoardCreate, noteDeleting } 
 import { boardPath, writeBoard } from "../lib/board/board-file.ts"
 import { closedToday } from "../lib/board/tidy-state.ts"
 import { otherBoardNotice } from "../lib/board/board-window.ts"
+import { prRowsOf, rowText } from "../../../../modules/work-board/pr-rows.ts"
 import { mainCheckout } from "../lib/git.ts"
 import { fullAsked } from "../lib/output.ts"
 import { readApprovals } from "../lib/board/approvals.ts"
@@ -213,6 +216,16 @@ function readCall(file: string, call: Exclude<BoardCall, { op: BoardOp }>): { co
     stdout: `${JSON.stringify({ id: item.id, field: get.field, ...(got.number === undefined ? {} : { number: got.number }), value: got.value })}\n`,
     stderr: "",
   }
+}
+
+// pr-row --move 나 --assign 으로 줄에 건 PR
+function hungOnRow(file: string, op: Extract<BoardOp, { kind: "pr-row" }>): { pr: string; text: string } | null {
+  if (op.move === undefined && op.assign === undefined) return null
+  const item = readBoardOrEmpty(file).items.find((row) => row.id === op.id)
+  const row = item && prRowsOf(item).find((one) => (op.rowId === undefined ? one.number === Number(op.number) : one.id === op.rowId))
+  if (!item || !row) return null
+  const pr = op.move ?? [...prNumbers(boardWorkerRows(item).find((worker) => worker.worktree === op.assign)?.pr)][0]
+  return pr !== undefined && row.prs.some((one) => one.number === Number(pr)) ? { pr, text: rowText(row) } : null
 }
 
 // 끊김 줄 하나를 끝남으로 접는다. 동작 순서는 board-sync.ts 의 끊김 줄 정리와 같은 foldLostOps 다
@@ -523,14 +536,31 @@ export async function main(argv: string[]): Promise<number> {
     console.log(check.cleared ? `BOARD-CHECK-CLEAR ${check.id} ${check.step}` : `BOARD-CHECK ${check.id} ${check.step} PR #${check.pr}`)
     return 0
   }
-  if (verb === "pr-row") {
+  if (verb === "pr-row" && "op" in call && call.op.kind === "pr-row") {
+    // 사람이 그 PR 을 줄에 직접 걸었으면 제외(orch board ignore)를 푼다. 이미 걸린 PR 을 다시 --move 한 거절도 건 것으로 본다.
+    // 앞 실행이 제외를 풀기 전에 멈췄을 때도 이것으로 다시 푼다. 다른 거절은 걸지 못한 것이라 풀지 않는다
+    const already = result.code !== 0 && call.op.move !== undefined && /이미 이 줄에만 걸려 있다/.test(result.stderr)
+    let released = ""
+    let hung: ReturnType<typeof hungOnRow> = null
+    try {
+      hung = result.code === 0 || already ? hungOnRow(file, call.op) : null
+      if (hung && releaseIgnored(repo, id, hung.pr)) released = `. PR #${hung.pr} 의 제외를 풀었다`
+    } catch (e) {
+      process.stderr.write(`${result.stderr}PR 의 제외를 풀지 못했다. 고친 뒤 orch board pr-row 의 --move 로 같은 줄에 다시 건다: ${(e as Error).message}\n`)
+      return 1
+    }
+    if (already && released && hung) {
+      clearUnmatched(repo, id, hung.pr)
+      console.log(`BOARD-PR-ROW ${id} moved #${hung.pr} ${hung.text}${released}`)
+      return 0
+    }
     process.stderr.write(result.stderr)
     if (result.code !== 0) return result.code
     const row = (JSON.parse(result.stdout) as { "pr-row": { text: string; dropped?: boolean; detached?: number; moved?: number } })["pr-row"]
     // 줄에 걸었으면 못 맞춘 머지가 풀렸다
     if (row.moved !== undefined) clearUnmatched(values.repo ?? process.cwd(), id, String(row.moved))
     const fixed = row.detached !== undefined ? `detached #${row.detached} ` : row.moved !== undefined ? `moved #${row.moved} ` : ""
-    console.log(`BOARD-PR-ROW ${id} ${row.dropped ? "dropped " : ""}${fixed}${row.text}`)
+    console.log(`BOARD-PR-ROW ${id} ${row.dropped ? "dropped " : ""}${fixed}${row.text}${released}`)
     return 0
   }
   if (verb === "undo") {
@@ -609,6 +639,18 @@ export async function main(argv: string[]): Promise<number> {
         `STEP-FORM-WARN ${view.id} ${view.number}: 기능 단계로 읽지 못하는 줄이다. 기능 단계라면 ${FEATURE_STAGE_FORM}으로 고친다(orch board step ${view.id} ${view.number} text "<글>")\n`,
       )
   } else heading = `BOARD-STEP ${view.id} ${view.number} ${action}${view.was !== view.status ? ` status=${view.status}` : ""}`
+  // --on 으로 단계에 직접 건 PR 이면 제외(orch board ignore)를 푼다. 꼬리표는 저장된 줄에서 읽는다
+  if (values.on !== undefined) {
+    const pr = parseEventTag(view.lines.find((line) => line.number === view.number)?.text ?? "")?.pr
+    try {
+      if (pr && releaseIgnored(repo, id, pr)) heading += `. PR #${pr} 의 제외를 풀었다`
+    } catch (e) {
+      process.stderr.write(
+        `단계는 저장했지만 PR #${pr} 의 제외를 풀지 못했다. 고친 뒤 orch board step ${view.id} ${view.number} text "<줄 전체>" --on "${values.on}" 로 다시 건다: ${(e as Error).message}\n`,
+      )
+      return 1
+    }
+  }
   const lines = fullAsked() ? view.lines : verb === "show" ? view.lines.filter((line) => line.number !== null && !line.done) : []
   const unmatched = verb === "show" ? pending(view, unmatchedRecords(values.repo ?? process.cwd())).map((one) => one.line) : []
   console.log([heading, ...unmatched, ...lines.map(lineOut)].join("\n"))
