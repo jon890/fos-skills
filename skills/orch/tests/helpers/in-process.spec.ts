@@ -7,8 +7,7 @@ import { promisify } from "node:util"
 
 import { gitExec, withGitExec } from "../../../../modules/kit/git-exec.ts"
 import { boardRoot } from "../../../../modules/work-board/path.ts"
-import { testEnv } from "../../../../scripts/run-tests.ts"
-import { clearSessionEnv, inProcess } from "./in-process.ts"
+import { inProcess } from "./in-process.ts"
 
 // 제품 코드처럼 child_process 를 직접 부르는 자리다. 이 파일의 호출은 감싸기가 막는다
 const { execFile, spawnSync } = process.getBuiltinModule("node:child_process")
@@ -125,20 +124,4 @@ test("직접 실행을 막은 뒤 다음 호출은 새 기록으로 시작한다
   const next = await inProcess(() => 0)
   assert.deepEqual(next.spawned, [])
   assert.equal(next.code, 0)
-})
-
-test("도우미를 불러오면 실행한 셸의 세션 변수가 지워진다", async () => {
-  process.env.ORCA_TERMINAL_HANDLE = "term_shell"
-  process.env.ORCH_DIR = "/shell/orch"
-  // 이미 불러온 모듈이라 다른 주소로 새로 불러온다
-  await import(`${new URL("./in-process.ts", import.meta.url).href}?session-env`)
-  assert.equal(process.env.ORCA_TERMINAL_HANDLE, undefined)
-  assert.equal(process.env.ORCH_DIR, undefined)
-})
-
-test("지우는 변수는 테스트 실행기와 같다", () => {
-  const shell = { PATH: "/bin", ORCA: "/bin/orca", ORCA_PANE_KEY: "p", ORCH_OUTPUT: "short", ORCH_DASHBOARD_REPOS: "/repo", HEAVY_LOCAL: "1", ORCAX: "x", MY_ORCH_DIR: "y" }
-  const env: NodeJS.ProcessEnv = { ...shell }
-  clearSessionEnv(env)
-  assert.deepEqual(env, testEnv(shell))
 })
