@@ -21,6 +21,7 @@
 //   FORM_FILE        구조 문서의 표나 폴더 그림에 파일을 적었다
 //   FORM_FIELD       스키마 문서에 필드 표나 형식 정의를 적었다
 //   FORM_DEFINITION  스키마 목차의 행에 형식을 정의한 파일로 가는 링크가 없다
+//   FORM_PLACE       용어집을 docs/glossary.md 가 아닌 자리에 만들거나 고쳤다
 //   FORM_TERM        용어집에 `**용어**:` 꼴의 항목이 없다
 //   FORM_ADR         새 ADR 에 정해진 항목이 없다
 //   FORM_MARKER      표시가 없거나, 지워졌거나, 잘못 적혔다
@@ -81,6 +82,15 @@ export function kindByPath(path: string): Kind | null {
   const name = posix.basename(path)
   if (name === "GLOSSARY.md") return "glossary"
   return posix.basename(posix.dirname(path)) === "docs" ? (KIND_BY_NAME[name] ?? null) : null
+}
+
+// 용어집의 자리는 프로젝트마다 docs/glossary.md 하나다. 다른 자리면 옮길 경로를 낸다
+function glossaryMove(kind: string | null | undefined, path: string): string | null {
+  if (kind !== "glossary") return null
+  const dirs = path.split("/").slice(0, -1)
+  const docs = dirs.indexOf("docs")
+  const place = [...(docs < 0 ? dirs : dirs.slice(0, docs)), "docs", "glossary.md"].join("/")
+  return place === path ? null : `용어집의 자리는 ${place} 하나다 → git mv 로 옮기고 이 파일을 가리키던 링크를 고친다`
 }
 
 function markersOf(text: string, hidden: boolean[]): Marker[] {
@@ -382,6 +392,8 @@ export function compareDoc(path: string, text: string, base: { path: string; tex
   const marker = doc.markers[0]
   const oldMarker = old?.markers[0]
   const fail = (line: number, code: string, message: string): FormResult => ({ ...none, violations: [violation(path, line, code, message)] })
+  const move = glossaryMove(marker?.kind ?? oldMarker?.kind ?? byPath, path)
+  if (move) return fail(1, "FORM_PLACE", move)
   if (!marker) {
     if (oldMarker) return fail(1, "FORM_MARKER", `문서 양식: ${oldMarker.kind} → 지운 표시를 되돌린다. 옮긴 문서는 계속 검사한다`)
     if (!byPath) return none
@@ -516,6 +528,8 @@ export function main(argv: string[]): number {
       const kind = given ?? ((doc.markers[0]?.kind ?? kindByPath(path)) as Kind | null)
       if (!kind || !(kind in REQUIRED_SECTIONS)) throw new UsageError(`${written}: 문서 종류를 알 수 없다. --kind 로 준다`)
       const found = formViolations(doc, kind, isDirIn(root))
+      const move = glossaryMove(kind, path)
+      if (move) found.unshift({ path, line: 1, code: "FORM_PLACE", message: move, section: null })
       if (command === "show") {
         for (const v of found) write(1, format(v))
         failed ||= found.length > 0

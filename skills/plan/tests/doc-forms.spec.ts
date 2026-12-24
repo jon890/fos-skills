@@ -101,8 +101,8 @@ describe("새 문서는 양식을 지키면 통과하고 어기면 막는다", (
     ["마이그레이션 폴더로 가는 스키마 목차", "docs/data-schema.md", SCHEMA("| 주문 | [SQL](../db/migration/) |") + mark("data-schema")],
     ["다른 저장소의 정의 파일로 가는 스키마 목차", "docs/data-schema.md", SCHEMA("| 주문 | [SQL](https://git.example.com/a/b/schema.sql) |") + mark("data-schema")],
     ["흐름 문서", "docs/flow.md", FLOW + mark("flow")],
-    ["docs 아래의 용어집", "docs/glossary.md", GLOSSARY + mark("glossary")],
-    ["루트의 용어집", "GLOSSARY.md", GLOSSARY + mark("glossary")],
+    ["용어집", "docs/glossary.md", GLOSSARY + mark("glossary")],
+    ["하위 프로젝트의 용어집", "backend/docs/glossary.md", GLOSSARY + mark("glossary")],
     ["ADR", "docs/adr/001-queue.md", ADR],
   ]
   for (const [name, path, text] of good)
@@ -160,7 +160,7 @@ describe("새 문서는 양식을 지키면 통과하고 어기면 막는다", (
     ["스키마 목차의 행에 링크가 없다", "docs/data-schema.md", SCHEMA("| 주문 | Order |") + mark("data-schema"), "FORM_DEFINITION", /:11: .*주문 → /],
     ["스키마 목차가 설명 문서만 가리킨다", "docs/data-schema.md", SCHEMA("| 주문 | [설명](guide.md) |") + mark("data-schema"), "FORM_DEFINITION", /주문 → /],
     ["흐름 문서에 상세 설계 절이 없다", "docs/flow.md", FLOW.replace("## 상세 설계", "## 기타") + mark("flow"), "FORM_SECTION", /상세 설계 → /],
-    ["용어집에 용어가 없다", "GLOSSARY.md", "# 용어집\n\n나중에 쓴다.\n" + mark("glossary"), "FORM_TERM", /:1: /],
+    ["용어집에 용어가 없다", "docs/glossary.md", "# 용어집\n\n나중에 쓴다.\n" + mark("glossary"), "FORM_TERM", /:1: /],
     ["ADR 에 기각한 대안이 없다", "docs/adr/001-queue.md", ADR.replace(/- \*\*대안 기각[\s\S]*않다\.\n/, ""), "FORM_ADR", /대안 기각 → /],
     ["스키마 목차의 링크를 백틱으로 감쌌다", "docs/data-schema.md", SCHEMA("| 주문 | `[Order](../src/Order.java)` |") + mark("data-schema"), "FORM_DEFINITION", /주문 → /],
     [
@@ -209,6 +209,38 @@ describe("막지 않아야 하는 변경", () => {
     const r = changed({ "docs/code-architecture.md": legacy }, { "docs/code-architecture.md": `${legacy}| \`c.ts\` | 다 |\n` })
     assert.equal(r.code, 0, r.all)
     assert.equal(r.err.match(/FORM_NOT_MOVED/g)?.length, 1)
+  })
+
+  test("용어집을 docs/glossary.md 가 아닌 자리에 만들면 옮길 자리를 알리고 막는다", () => {
+    const places: [string, string][] = [
+      ["GLOSSARY.md", "docs/glossary.md"],
+      ["backend/GLOSSARY.md", "backend/docs/glossary.md"],
+      ["docs/domain/terms.md", "docs/glossary.md"],
+    ]
+    for (const [path, place] of places) {
+      const r = added({ [path]: GLOSSARY + mark("glossary") })
+      assert.equal(r.code, 1, path)
+      assert.deepEqual(codes(r.out), ["FORM_PLACE"], path)
+      assert.ok(r.out[0].startsWith(`${path}:1: `) && r.out[0].includes(` ${place} 하나다`), r.out[0])
+    }
+  })
+
+  test("전부터 있던 루트 용어집은 고치면 막고, 고치지 않으면 통과한다", () => {
+    const before = { "GLOSSARY.md": GLOSSARY }
+    assert.deepEqual(codes(changed(before, { "GLOSSARY.md": `${GLOSSARY}\n**주문**:\n살 것.\n` }).out), ["FORM_PLACE"])
+    assert.equal(changed(before, { "README.md": "# 저장소\n" }).code, 0)
+  })
+
+  test("루트 용어집을 docs/glossary.md 로 옮기면 내용을 다시 써도 통과한다", () => {
+    for (const text of [GLOSSARY, "# 말\n\n- **주문**: 살 것을 모아 한 번에 보내는 단위다.\n"]) {
+      const root = repo({ "GLOSSARY.md": GLOSSARY })
+      git(root, "rm", "-q", "GLOSSARY.md")
+      write(root, { "docs/glossary.md": text })
+      commit(root, "move")
+      const r = check(root)
+      assert.equal(r.code, 0, r.all)
+      assert.match(r.err, /docs\/glossary\.md:1: FORM_NOT_MOVED/)
+    }
   })
 
   test("기능 폴더와 양식 폴더의 같은 이름 문서는 보지 않는다", () => {
@@ -386,6 +418,16 @@ describe("doc-forms.ts 명령", () => {
     const r = call(root, "doc-forms.ts", "adopt", path)
     assert.equal(r.code, 1)
     assert.equal(readFileSync(join(root, path), "utf8"), "# 구조\n")
+  })
+
+  test("show 와 adopt 는 루트 용어집의 옮길 자리를 알리고 파일을 쓰지 않는다", () => {
+    const root = repo({ "GLOSSARY.md": GLOSSARY })
+    for (const command of ["show", "adopt"]) {
+      const r = call(root, "doc-forms.ts", command, "GLOSSARY.md")
+      assert.equal(r.code, 1)
+      assert.deepEqual(codes(r.out), ["FORM_PLACE"])
+    }
+    assert.equal(readFileSync(join(root, "GLOSSARY.md"), "utf8"), GLOSSARY)
   })
 
   test("없는 문서와 모르는 종류는 실행 오류다", () => {

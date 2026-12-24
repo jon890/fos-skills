@@ -1046,8 +1046,8 @@ function checkChangedForms(root: string, ref: string, opts: Options, changes: Ch
     return text
   }
   const base = (path: string) => {
-    // 이름 변경으로 잡히지 않은 이동은 지운 파일 가운데 이름이 같은 하나와 짝짓는다
-    const sameName = [...changes.gone].filter((gone) => posix.basename(gone) === posix.basename(path) && kindByPath(gone) === kindByPath(path))
+    // 이름 변경으로 잡히지 않은 이동은 지운 파일 가운데 이름이 같은 하나와 짝짓는다. GLOSSARY.md 는 docs/glossary.md 로 옮긴다
+    const sameName = [...changes.gone].filter((gone) => posix.basename(gone).toLowerCase() === posix.basename(path).toLowerCase() && kindByPath(gone) === kindByPath(path))
     for (const from of [changes.renamed?.get(path) ?? path, ...(sameName.length === 1 ? sameName : [])]) {
       const text = textAt(from)
       if (text !== null) return { path: from, text }
