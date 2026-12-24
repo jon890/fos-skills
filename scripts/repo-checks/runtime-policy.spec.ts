@@ -296,9 +296,19 @@ describe("checkImports", () => {
   })
 
   test("이름 뒤의 주석에 따옴표, 백틱, 세미콜론이 있어도 여러 줄 문을 읽는다", () => {
-    for (const comment of ["// don't", '// "b" 는 뺀다', "// `b` 는 뺀다", "// b; c", "/* `b`; c */", "/* a */ /* it's */", "/* https://a.test/b */", "/* 설명\n  https://a.test/b */"]) {
+    for (const comment of [
+      "// don't",
+      '// "b" 는 뺀다',
+      "// `b` 는 뺀다",
+      "// b; c",
+      "/* `b`; c */",
+      "/* a */ /* it's */",
+      "/* https://a.test/b */",
+      "/* 설명\n  https://a.test/b */",
+      "/* 설명\n  src/*/",
+    ]) {
       for (const head of ["import", "export"]) {
-        const text = `${head} {\n  a, ${comment}${comment.startsWith("//") ? "\n" : " "}c } from "zod"\n`
+        const text = `${head} {\n  a, ${comment}${comment.startsWith("//") ? "\n" : " "}c } from "zod" /* 끝 */\n`
         assert.deepEqual(checkImports([], [{ path: "fixture.ts", text }]), ["IMPORT fixture.ts:1 zod"], text)
       }
     }
