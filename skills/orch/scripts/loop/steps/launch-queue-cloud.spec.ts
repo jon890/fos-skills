@@ -6,6 +6,8 @@ import { join } from "node:path"
 import { afterEach, beforeEach } from "node:test"
 import { cloudRow, cloudSpec, cloudWorld, waitRow, type CloudWorld } from "../../../tests/helpers/cloud-world.ts"
 import { accountList } from "../../../tests/fixtures/cloud-accounts.ts"
+import { claimMarker, ME } from "../../../tests/helpers/claims-data.ts"
+import { POLICY } from "../../../tests/fixtures/multi-mac.ts"
 import { test } from "../../../tests/helpers/lock-test.ts"
 import { boardPath } from "../../lib/board/board-file.ts"
 import { readBoard } from "../../lib/board/board.ts"
@@ -417,6 +419,30 @@ const board = (...items: Record<string, unknown>[]) =>
 const boardRow = () => world.run(() => readBoard(boardPath(world.repo)))[0] as Record<string, unknown>
 const recordOf = (): CloudRecord => cloudRecords(world.repo)[0]
 const withBoard = (line: string) => cloudSpec(world.repo, "a", { lines: ["cloud: true", `board: { ${line} }`] })
+
+test("같은 이슈를 쓰는 다른 항목이 있어도 새 항목을 적은 지시서는 그 항목을 바꾸지 않고 새로 만든다", async () => {
+  const issue = "https://github.com/octo/app/issues/7"
+  const others = [
+    { id: "past", title: "끝난 일", status: "done", issue },
+    { id: "now", title: "다른 PR", status: "doing", issue },
+  ]
+  board(...others)
+  writeFileSync(join(world.root, "policy.json"), JSON.stringify({ ...POLICY, self: ME }))
+  world.github.state.user = "jon890"
+  world.github.state.permissions = { jon890: "admin" }
+  world.github.state.issues["octo/app#7"] = { title: "이슈", comments: [{ id: 1, ...claimMarker("jon890", ME) }], assignees: [] }
+  await queue(world.repo, wait("a", { spec: withBoard("new: true"), cloud: { key: null, issue } }))
+  await tick()
+  const rows = world.run(() => readBoard(boardPath(world.repo)))
+  assert.deepEqual([rows.map((row) => row.id), recordOf().item], [["past", "now", "a"], "a"])
+  assert.deepEqual(
+    rows.slice(0, 2).map((row) => [row.status, row.branch]),
+    [
+      ["done", undefined],
+      ["doing", undefined],
+    ],
+  )
+})
 
 test("새 항목을 적은 지시서는 --name 으로 보드 항목을 만들고 브랜치를 적으며 worker 줄은 만들지 않는다", async () => {
   board()

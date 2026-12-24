@@ -78,7 +78,8 @@ export async function recoverClouds(repo: string, now: number): Promise<void> {
 
 type Ready = { meta: SpecFrontmatter; title: string; body: string; text: string; common: string; dir: string; base: string; account: CloudAccount; settings: Parameters<typeof roomLeft>[0] }
 
-// 이 요청의 보드 항목. 항목 없이 이슈만 준비한 요청은 그 뒤에 생긴 같은 이슈의 항목으로 본다
+// 맡은 쪽을 확인할 보드 항목. 항목 없이 이슈만 준비한 요청은 같은 이슈의 항목으로 본다.
+// 한 이슈를 여러 항목이 나눠 쓸 수 있어 작업을 적을 항목을 고르는 데는 쓰지 않는다
 function onBoard(repo: string, row: LaunchWait): string | null {
   const own = boardItemOf(repo, row.item ?? null)
   if (own) return String(own.id)
@@ -170,7 +171,7 @@ async function startOne(repo: string, row: LaunchWait, input: Ready, deps: Requi
   let linked = false
   let itemPending = true
   try {
-    item = cloudBoardItem(repo, { meta: input.meta, text: input.text, branch: input.meta.branch!, known: onBoard(repo, row) ?? item, name }, log)
+    item = cloudBoardItem(repo, { meta: input.meta, text: input.text, branch: input.meta.branch!, known: item, name }, log)
     itemPending = false
     linked = await linkCloudIssue(repo, item, row.cloud!.key, log)
   } catch (error) {
