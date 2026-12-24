@@ -61,7 +61,7 @@
 import { isAbsolutePath, pyre, PyRegExp, isRelativeTo, lstripPy, pathParent, posixJoin, pyPath, pyResolve } from "./pylike.ts"
 import { existsSync, statSync } from "node:fs"
 import { basename, dirname, join } from "node:path"
-import { isExpected, isMain, readTextFile as readText, ValueError, write } from "./io.ts"
+import { isExpected, isMain, readTextFile as readText, ValueError, withoutComments, write } from "./io.ts"
 import { type Spec, parseCli, UsageError } from "./kit/cli.ts"
 import { pySplitLines, pyStrCompare, pyStrip } from "./kit/py.ts"
 import { cellsOf, hasCellSeparator, protectCodeSpanPipes, sections } from "./kit/markdown-tables.ts"
@@ -195,7 +195,10 @@ function problemsInGroup(rows: ShapeRow[], watched: boolean, idLike: RegExp | un
     }
     const isHeader = next !== undefined && isDelimiter(next.cells) && next.cells.length === row.cells.length
     const id = row.cells[0]
-    if (lstripPy(row.line).startsWith("|")) {
+    if (!lstripPy(row.line).startsWith("|")) {
+      // Markdown 은 표에 이어진 이런 줄도 행으로 그린다. 표를 읽는 쪽은 모두 건너뛰므로 검사하지 않은 행이 표에 남는다
+      if (header && idLike?.test(id)) rowProblem(problems, scope, row.line, `${row.lineNo}행: ${id}: 표 행이 \`|\` 로 시작하지 않는다`)
+    } else {
       if (idLike?.test(id) && !header) {
         rowProblem(problems, scope, row.line, `${row.lineNo}행: ${id}: 표 행이 머리 행과 구분 줄에서 떨어졌다. 빈 줄 없이 같은 표에 이어 쓴다`)
       } else if (checkPlacement && !idLike?.test(id)) {
@@ -302,8 +305,9 @@ function checkDecisions(body: string, proxyDecisions?: string[], scope?: LineSco
     if (!title) problems.push(`${did}: 무엇을 정했는지 결정 칸이 비었다`)
     if (OPEN_ANSWERS.has(answer.toLowerCase())) problems.push(`${did}: 답이 닫히지 않았다(${answer || "빈칸"}). 사용자에게 묻거나 근거를 남겨 정한다`)
     const proxyDate = PROXY_DECIDER.exec(decider)?.[1]
+    const userDate = /^사용자 (\S+)/.exec(decider)?.[1]
     if (proxyDate && validDate(proxyDate)) proxyDecisions?.push(`대리 결정 ${did} (${decider}) ${title} → ${answer}`)
-    else if (!DECIDER.test(decider))
+    else if (!DECIDER.test(decider) || (userDate && !validDate(userDate.slice(0, 10))))
       rowProblem(
         problems,
         scope,
@@ -397,8 +401,7 @@ function checkSpecBoundary(found: Map<string, string>): string[] {
       continue
     }
     if (EMBEDDED_DESIGN_SECTIONS.has(name)) continue
-    const visible = body.replace(/<!--[\s\S]*?-->/g, "")
-    const content = TABLE_CHECKED.has(name) ? visible.replace(/^[ \t]*\|.*$/gm, "") : visible
+    const content = TABLE_CHECKED.has(name) ? body.replace(/^[ \t]*\|.*$/gm, "") : body
     const prose = content.replace(DOC_LINK, "").replace(MARKDOWN_LINK, "$1 ").replace(URL, "")
     const hit = FILE_LINE.exec(prose) ?? SOURCE_PATH.exec(prose)
     if (hit) warnings.push(`경고: 「${name || "머리"}」 절의 코드 경로(${pathToken(prose, hit.index)})는 코드가 바뀌면 낡는다. 사용자가 보는 동작을 적고 코드 대조는 technical-design 에 맡긴다`)
@@ -414,7 +417,7 @@ function checkLength(kind: keyof typeof LENGTH_LIMITS, found: Map<string, string
   let length = 0
   for (const [name, body] of found) {
     if (kind === "스펙" && (HANDOFF.test(name) || name === "기술 설계")) continue
-    length += pyStrip(body.replace(/<!--[\s\S]*?-->/g, "").replace(MARKDOWN_LINK, "$1")).length
+    length += pyStrip(body.replace(MARKDOWN_LINK, "$1")).length
   }
   const limit = LENGTH_LIMITS[kind]
   if (length <= limit) return []
@@ -423,14 +426,15 @@ function checkLength(kind: keyof typeof LENGTH_LIMITS, found: Map<string, string
 }
 
 function checkHandoff(text: string): string[] {
-  const left = [...sections(text.replace(/<!--[\s\S]*?-->/g, ""))].some(([name, body]) => HANDOFF.test(name) && pyStrip(body) !== "")
+  const left = [...sections(withoutComments(text))].some(([name, body]) => HANDOFF.test(name) && pyStrip(body) !== "")
   return left ? ["스펙에 「설계로 넘길 것」 이 남아 있다. 줄마다 설계의 검증 전략(확인할 예외)이나 결정으로 옮기고 이 절을 지운다"] : []
 }
 
 function checkDomainChanges(rawBody: string, draft = false): string[] {
-  const body = pyStrip(rawBody.replace(pyre(/<!--[\s\S]*?-->/g), ""))
-  if (!body || body.startsWith("도메인 규칙 변경 없음:")) return []
+  const body = pyStrip(rawBody)
+  if (!body) return []
   const rows = [...tableRows(body)].filter((cells) => cells.length > 0 && /(?<![\p{L}\p{N}_])RULE(?:[1-9][0-9]*|(?:-[A-Z0-9]+)+)(?![\p{L}\p{N}_])/u.test(cells[0]))
+  if (rows.length === 0 && /^도메인 규칙 변경 없음:[^\S\n]*\S/.test(body)) return []
   if (rows.length === 0) return ["도메인 규칙 변경 절에 RULE ID 의 변경 표 또는 「도메인 규칙 변경 없음: 이유」 가 필요하다"]
   const problems: string[] = []
   for (const cells of rows) {
@@ -445,7 +449,21 @@ function checkDomainChanges(rawBody: string, draft = false): string[] {
   return problems
 }
 
-export function checkSpec(text: string, draft = false, warnings?: string[], proxyDecisions?: string[], scope?: LineScope): [Set<string>, string[]] {
+// 주석을 뺀 글로 검사할 때 줄 범위도 같은 글로 맞춘다. 주석에서 꺼낸 줄은 글자가 그대로여도 새로 읽는 줄이라 바뀐 줄로 본다
+function visibleScope(rawText: string, scope: LineScope | undefined): LineScope | undefined {
+  if (!scope) return undefined
+  const baseText = withoutComments(scope.baseText)
+  const before = new Set(splitLines(baseText).map(pyStrip))
+  const raw = splitLines(rawText).map(pyStrip)
+  const changed = splitLines(withoutComments(rawText))
+    .map(pyStrip)
+    .filter((line, i) => scope.changed.has(raw[i]) || !before.has(line))
+  return { ...scope, changed: new Set(changed), baseText }
+}
+
+export function checkSpec(rawText: string, draft = false, warnings?: string[], proxyDecisions?: string[], rawScope?: LineScope): [Set<string>, string[]] {
+  const text = withoutComments(rawText)
+  const scope = visibleScope(rawText, rawScope)
   const found = sections(text)
   if (warnings) warnings.push(...checkLength("스펙", found), ...checkStaleSpecDetails(found), ...checkSpecBoundary(found))
   const problems: string[] = []
@@ -470,21 +488,21 @@ export function checkSpec(text: string, draft = false, warnings?: string[], prox
 }
 
 // 설계의 구조·요구사항 연결만 검사한다. 의미와 독립 검토는 판정하지 않는다
-export function checkDesign(rawText: string, requirementIds: Set<string>, inline = false, proxyDecisions?: string[], scope?: LineScope): string[] {
-  let text = rawText
-  if (inline) {
-    const body = sections(text).get("기술 설계") ?? ""
-    text = body.replace(/(?<![^\n])### /g, "## ")
-  }
-  const found = sections(text)
+export function checkDesign(rawText: string, requirementIds: Set<string>, inline = false, proxyDecisions?: string[], rawScope?: LineScope, prRequirementIds = requirementIds): string[] {
+  const visible = withoutComments(rawText)
+  const scope = visibleScope(rawText, rawScope)
+  const designOf = (text: string) => sections(inline ? (sections(text).get("기술 설계") ?? "").replace(/(?<![^\n])### /g, "## ") : text)
+  const found = designOf(visible)
   const problems = [
-    ...tableShapeProblems(rawText, inline ? "inline" : "design", scope),
+    ...tableShapeProblems(visible, inline ? "inline" : "design", scope),
     ...DESIGN_SECTIONS.filter((name) => !found.get(name)).map((name) => `기술 설계의 필수 절이 없거나 비었다: ${name}`),
   ]
-  const prRows = parseDesignPrRows(found.get("PR 나눔"), requirementIds)
+  // PR 나눔 표를 나중에 읽는 쪽은 설계와 스펙의 주석을 빼지 않고 읽는다. 여기서만 통과하지 않게 같은 글과 ID 를 쓴다
+  const prRows = parseDesignPrRows(designOf(rawText).get("PR 나눔"), prRequirementIds)
   if (prRows.kind === "invalid") problems.push(...prRows.problems)
   const linked = new Set<string>()
   const requirements = found.get("요구사항 연결") ?? ""
+  problems.push(...badIdRows(requirements, REQ_LIKE, ID, "REQ1", "REQ9", scope))
   for (const cells of tableRows(requirements)) {
     if (cells.length === 0 || !ID.test(cells[0])) continue
     const rid = cells[0]
@@ -497,6 +515,11 @@ export function checkDesign(rawText: string, requirementIds: Set<string>, inline
   if (unlinked.length) problems.push(`기술 설계에 연결하지 않은 요구사항: ${unlinked.sort(pyStrCompare).join(", ")}`)
   if (found.get("결정")) problems.push(...checkDecisions(found.get("결정")!, proxyDecisions, scope))
   return problems
+}
+
+// 주석 안의 행까지 센 스펙의 요구사항 ID. PR 나눔 표를 나중에 읽는 쪽과 맞춘다
+function rawRequirementIds(specText: string): Set<string> {
+  return new Set([...tableRows(sections(specText).get("요구사항과 인수 조건") ?? "")].map((cells) => cells[0] ?? "").filter((id) => ID.test(id)))
 }
 
 // 저장소 루트 기준 상대 경로를 실제 경로로 바꾼다. 절대 경로와 저장소 밖은 던진다
@@ -566,6 +589,8 @@ function lineScope(base: string, doc: Doc, demoted: string[]): LineScope | undef
   // 문서가 든 폴더에서 돌린다. 주 checkout 에서 돌리면 worktrees/ 아래 문서는 추적하지 않아 바뀐 줄이 없다고 나온다
   const diff = gitOut(dirname(doc.path), ["diff", "-U0", "--no-color", "--no-ext-diff", base, "--", doc.path])
   if (diff.code !== 0) throw new ValueError(`git diff ${base} 를 읽지 못했다: ${diff.stderr.trim()}`)
+  // 읽은 파일이 git 에는 지운 파일이면 색인에 없는 새 파일이다. 바뀐 줄을 가릴 수 없어 모든 줄을 본다
+  if (/^deleted file mode /m.test(diff.stdout.split(/^@@/m)[0])) return undefined
   const baseText = gitOut(dirname(doc.path), ["show", `${base}:./${basename(doc.path)}`]).stdout
   const changed = new Set<string>()
   let hunk = false
@@ -608,7 +633,7 @@ function workerEnvironment(environment: string): string {
 
 // 검증 계획의 구조와 PR 요구사항 연결만 본다. 절차의 충분성·실행 결과는 보지 않는다
 export function checkVerification(text: string, assigned: Set<string>): string[] {
-  const body = sections(text).get("인수 검증 계획") ?? ""
+  const body = sections(withoutComments(text)).get("인수 검증 계획") ?? ""
   if (!body) return ["인수 검증 계획 절이 없거나 비었다"]
   const legacyHeaders = ["요구사항", "준비 조건", "실행 절차", "기대 결과", "실행 환경", "선행 조건", "시점"]
   // 실행 담당 칸은 실행 환경 다음에 온다. 칸이 없는 옛 표는 담당을 검사하지 않고 그대로 받는다
@@ -701,7 +726,7 @@ export function checkPlan(
   if (designValue !== undefined && designValue !== null) {
     try {
       const design = readDoc(root, designValue)
-      problems.push(...checkDesign(design.text, ids, design.key === spec.key, undefined, scopeFor?.(design)))
+      problems.push(...checkDesign(design.text, ids, design.key === spec.key, undefined, scopeFor?.(design), rawRequirementIds(spec.text)))
     } catch (error) {
       if (!isExpected(error)) throw error
       problems.push(`계획의 기술 설계를 읽을 수 없다: ${errorText(error)}`)
@@ -829,8 +854,8 @@ export function run(argv: string[], cwd: string): Run {
     let designSource = designArg === undefined ? siblingDesign(spec) : undefined
     if (designArg !== undefined) {
       const design = readDoc(cwd, designArg)
-      if (design.key !== spec.key) warnings.push(...checkLength("기술 설계", sections(design.text)))
-      problems.push(...checkDesign(design.text, ids, design.key === spec.key, designProxyDecisions, scopeFor(design)))
+      if (design.key !== spec.key) warnings.push(...checkLength("기술 설계", sections(withoutComments(design.text))))
+      problems.push(...checkDesign(design.text, ids, design.key === spec.key, designProxyDecisions, scopeFor(design), rawRequirementIds(spec.text)))
       if (design.path && design.key !== spec.key) designSource = { path: design.path, text: design.text }
     }
     if (spec.path !== undefined) {

@@ -9,6 +9,7 @@
 //     gh pr diff 12 --name-only | node overlay_paths.ts --skill pr-review -
 //
 // PATH 는 변경 파일 경로다. 저장소 루트 기준이고, `-` 를 주면 표준 입력에서 한 줄에 하나씩 읽는다.
+// git 이 한글 경로를 따옴표로 감싸 낸 줄(`"\355...md"`)은 풀어 읽는다.
 // cwd 는 대상 저장소 안이어야 한다. cwd 가 하위 프로젝트 안이면 그것도 판정 근거로 쓴다.
 //
 // 출력은 JSON 이다.
@@ -24,7 +25,7 @@
 //     2  실행하지 못했다. 저장소가 아니거나 --sub 가 하위 프로젝트가 아니다
 
 import { readdirSync, statSync } from "node:fs"
-import { capture, isMain, readStdin, readTextFile, ValueError, write } from "./io.ts"
+import { bodyText, capture, gitPath, isMain, readStdin, readTextFile, ValueError, write } from "./io.ts"
 import { type Spec, parseCli, UsageError } from "./kit/cli.ts"
 import { fnmatchcase, pathParts, pyre, pyResolve } from "./pylike.ts"
 import { pyStrCompare, pyStrip } from "./kit/py.ts"
@@ -97,7 +98,7 @@ export function subprojects(root: string): string[] {
 
 function planPrefix(root: string, sub: string): string | null {
   for (const overlay of overlayFiles(`${root}/${sub}/.claude`)) {
-    const found = PREFIX_ROW.exec(readTextFile(`${root}/${sub}/.claude/${overlay}`))
+    const found = PREFIX_ROW.exec(bodyText(readTextFile(`${root}/${sub}/.claude/${overlay}`)))
     if (found) return found[1]
   }
   return null
@@ -182,7 +183,8 @@ export function main(argv: string[]): number {
       ...readStdin()
         .split("\n")
         .map(pyStrip)
-        .filter((line) => line !== ""),
+        .filter((line) => line !== "")
+        .map(gitPath),
     )
   const cwd = process.cwd()
   let root: string
