@@ -21,7 +21,7 @@
 //                  표지가 없으면 worker-start 전에 멈춘 것이라 지금처럼 실패다. 보드 항목 연결은 하지 않는다.
 // 실행 설정        LAUNCH-WAIT-STARTED 는 「실제 실행: agent= model= effort=」 줄을 함께 보낸다. 값을 확인하지 못하면 「모름」 이다.
 // 알림 방식        LAUNCH-WAIT-LONG 과 LAUNCH-WAIT-STARTED 는 DIGEST 로 모으고(lib/coordinator/notice-digest.ts), 실패와 결과 모름은 바로 보낸다.
-// 클라우드         중단된 클라우드 시작을 맥 재시도보다 먼저 복구하고, 맥 재시도 뒤에 표시한 항목을 시작한다(lib/cloud/dispatch.ts). 정리를 기다려 미룬
+// 클라우드         중단된 클라우드 시작을 맥 재시도보다 먼저 복구하고, 표시한 항목도 맥 재시도보다 먼저 시작한다(lib/cloud/dispatch.ts). 정리를 기다려 미룬
 //                  표시한 항목(cloudPending)은 맥이 막혀 있어도 다시 띄워 본다. 자기 메인이 없는 담당 저장소의 항목은 복구만 하고 시작하지 않는다.
 import { constants } from "node:os"
 import { join } from "node:path"

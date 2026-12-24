@@ -17,7 +17,7 @@ import { cloudClone, type CloudStart, type StartInput } from "../../lib/cloud/st
 import { writeRecord } from "../../lib/distribution/handoff-records.ts"
 import { ensure, pathOf } from "../../lib/paths.ts"
 import { saveText } from "../../lib/fs.ts"
-import { admitLaunch, deferLaunch, editLaunchWaits, launchWaits, REPLAY_ID, type LaunchRequest, type LaunchWait } from "../../lib/launch/launch-queue.ts"
+import { admitLaunch, deferLaunch, editLaunchWaits, launchWaits, queueCloudFirst, REPLAY_ID, type LaunchRequest, type LaunchWait } from "../../lib/launch/launch-queue.ts"
 import { liveSpecPaths } from "../../lib/spec/spec.ts"
 import { ownMark } from "../../lib/spec/common-document.ts"
 import type { RunResult } from "../../lib/proc.ts"
@@ -207,6 +207,31 @@ test("클라우드를 기다리는 항목은 표시 없는 띄우기를 막지 �
   await tick()
   assert.deepEqual([waiting(), started.length, replayed], [[], 0, []])
 })
+
+for (const [name, left] of [
+  ["되돌아온 이유가 있으면", { cloudReturned: "폴더를 신뢰하지 않았다" }],
+  ["클라우드 표시만 지워졌으면", {}],
+] as const) {
+  test(`옛 버전 루프가 cloudFirst 를 남긴 항목에 ${name} 맥에서 한 번 뜬다`, async () => {
+    macOpen()
+    await queue(world.repo, wait("a", { cloud: undefined, cloudFirst: true, ...left }))
+    await tick()
+    await tick()
+    assert.deepEqual([replayed, started.length, waiting()], [["a"], 0, []])
+  })
+
+  test(`옛 버전 루프가 cloudFirst 를 남긴 항목에 ${name} 같은 띄우기를 다시 불러도 맥의 차례를 기다려 한 번만 뜬다`, async () => {
+    await queue(world.repo, wait("a", { cloud: undefined, cloudFirst: true, ...left }))
+    assert.equal(await world.run(() => queueCloudFirst(world.repo, { ...request("a"), cloud: saved })), null)
+    const room = async () => ({ lease: { finish() {} } }) as never
+    const again = await world.run(() => admitLaunch(world.repo, { ...request("a"), cloud: saved }, room))
+    assert.deepEqual(["id" in again && again.id, waiting()], ["a", ["a"]])
+    macOpen()
+    await tick()
+    await tick()
+    assert.deepEqual([replayed.length + started.length, waiting()], [1, []])
+  })
+}
 
 test("루프가 확인하는 사이 띄우기 명령이 항목을 가져가면 클라우드에서 시작하지 않는다", async () => {
   await queue(world.repo, wait("a", { cloudFirst: true }))

@@ -71,6 +71,8 @@ function list(file: string): LaunchWait[] {
     ) {
       throw new Error("띄우기 대기 목록 형식이 틀렸다")
     }
+    // cloudFirst 를 모르는 옛 버전의 루프는 cloud 만 지우고 cloudFirst 를 남긴다. 그대로 두면 맥과 클라우드가 모두 건너뛴다
+    for (const row of rows) if (!row.cloud || row.cloudReturned !== undefined) delete row.cloudFirst
     return rows
   } catch (e) {
     const code = (e as NodeJS.ErrnoException).code
