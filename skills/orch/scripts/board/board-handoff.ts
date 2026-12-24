@@ -100,7 +100,7 @@ import { branchOfPull, readVerification, receiveVerification, unlinkedBranches, 
 import { branchPulls } from "../lib/verification/pulls.ts"
 import { dropLaunchWaitsOfItem, editLaunchWaits, keepOffCloud, launchWaits, type LaunchWait } from "../lib/launch/launch-queue.ts"
 import { readLaunch } from "../lib/launch/launched.ts"
-import { defaultBase, git } from "../lib/git.ts"
+import { defaultBase, git, remoteBranch } from "../lib/git.ts"
 import { baseRefspec, retryRefLock } from "../lib/pr/merge-readiness.ts"
 import { endByHandoff, openRows, readLedger, recordSend } from "../lib/distribution/handoff-ledger.ts"
 import { isRelaySubject, parseRelay, PULL_SUMMARY, type RelayMessage } from "../core/relay.ts"
@@ -785,7 +785,7 @@ function showFile(repo: string, commit: string, file: string): string | null {
   return shown.code === 0 ? shown.stdout : null
 }
 
-// 설계를 읽을 커밋. 브랜치 없는 인계는 저장소의 기본 브랜치다. 기본 브랜치는 origin/HEAD 로 알고, 알 수 없거나 받지 못하면 main 으로 본다. 이 맥에 없으면 받아 온다.
+// 설계를 읽을 커밋. 브랜치 없는 인계는 저장소의 기본 브랜치다. 기본 브랜치는 origin/HEAD 로 알고, 알 수 없거나 원격에서 지워졌으면 main 으로 본다. 이 맥에 없으면 받아 온다.
 // 이름만 적으면 git 이 이름이 같은 태그를 먼저 받으므로 브랜치는 전체 이름으로 받는다. 브랜치를 모르면 커밋 id 로 받는다
 function designCommit(repo: string, branch: string, commit: string): string | null {
   if (commit) {
@@ -793,11 +793,14 @@ function designCommit(repo: string, branch: string, commit: string): string | nu
     const sha = git(repo, ["rev-parse", "--verify", "-q", `${commit}^{commit}`])
     return sha.code === 0 ? sha.stdout.trim() : null
   }
-  // origin/HEAD 는 원격에서 지워진 옛 기본 브랜치를 가리킬 수 있다. 방금 받은 브랜치를 먼저 읽고, 하나도 받지 못했을 때만 전에 받아 둔 것을 읽는다
-  const bases = [...new Set([defaultBase(repo) ?? "main", "main"])]
-  const fetched = bases.find((base) => retryRefLock(() => git(repo, ["fetch", "--quiet", "origin", baseRefspec(base)])).code === 0)
-  for (const base of fetched ? [fetched] : bases) {
-    const sha = git(repo, ["rev-parse", "--verify", "-q", `refs/remotes/origin/${base}^{commit}`])
+  const fetched = (name: string) => retryRefLock(() => git(repo, ["fetch", "--quiet", "origin", baseRefspec(name)])).code === 0
+  const base = defaultBase(repo) ?? "main"
+  // origin/HEAD 는 원격에서 지워진 옛 기본 브랜치를 가리킬 수 있다. 원격에 없다고 확인된 때만 main 을 받아 먼저 읽는다.
+  // 연결 오류나 잠금으로 받지 못한 것이면 전에 받아 둔 기본 브랜치를 읽는다
+  const gone = !fetched(base) && base !== "main" && remoteBranch(repo, base) === false
+  if (gone) fetched("main")
+  for (const name of gone ? ["main", base] : [base, "main"]) {
+    const sha = git(repo, ["rev-parse", "--verify", "-q", `refs/remotes/origin/${name}^{commit}`])
     if (sha.code === 0) return sha.stdout.trim()
   }
   return null
