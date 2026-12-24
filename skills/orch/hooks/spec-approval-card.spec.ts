@@ -487,8 +487,11 @@ describe("worker 의 스펙 확인 요청", () => {
 describe("상태 파일을 옮긴 저장소", () => {
   const saved = (f: ReturnType<typeof fixture>, name: string) => JSON.parse(readFileSync(join(f.root, ".orch/store/board", name), "utf8"))
   const states = (f: ReturnType<typeof fixture>) => (saved(f, "approvals.json") as ApprovalFile).entries.map((card) => card.state)
-  // 옮기던 프로세스가 죽은 저장소. 상태를 여는 쪽은 기다리지 않고 바로 STATE-MOVING 을 받는다
-  const stuck = (f: ReturnType<typeof fixture>, orch: string) => f.write(join(orch, "store-gate/move.json"), "{}")
+  // 옮기던 프로세스가 죽었고 진행 기록도 읽을 수 없어 이어서 끝내지 못하는 저장소. 상태를 여는 쪽은 기다리지 않고 바로 STATE-MOVING 을 받는다
+  const stuck = (f: ReturnType<typeof fixture>, orch: string) => {
+    f.write(join(orch, "store-gate/move.json"), "{}")
+    f.write(join(orch, "state.moving/auto-merge.json"), "{}")
+  }
 
   test("카드와 올린 기록이 새 폴더에 남고, 다시 끝내도 하나이며, 확인 줄이 생기면 거둔다", async () => {
     const f = reviewed()
@@ -514,14 +517,14 @@ describe("상태 파일을 옮긴 저장소", () => {
     assert.deepEqual(states(f), ["open"])
   })
 
-  test("옮기는 중이면 카드를 올리지 않고 실패 한 줄만 보인다", async () => {
+  test("옮기다 멈춰 이어서 끝내지 못하면 카드를 올리지 않고 실패 한 줄만 보인다", async () => {
     const f = reviewed()
     stuck(f, join(f.root, ".orch"))
     assert.match(await f.stop(), /^SPEC-CARD-FAIL .*STATE-MOVING[^\n]*$/)
     assert.deepEqual(f.cards(), [])
   })
 
-  test("보드가 있는 다른 저장소의 상태를 옮기는 중이면 승인 카드가 없는 것으로 보지 않고 실패 한 줄만 보인다", async () => {
+  test("보드가 있는 다른 저장소의 상태가 옮기다 멈춰 있으면 승인 카드가 없는 것으로 보지 않고 실패 한 줄만 보인다", async () => {
     const f = reviewed()
     const other = fixture()
     f.write(join(f.root, ".orch/config.json"), JSON.stringify({ finish: { board: other.board } }))

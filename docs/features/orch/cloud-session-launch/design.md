@@ -65,7 +65,7 @@
 
 ### 기록과 상태
 
-원본은 저장소마다 `cloud-sessions.json` 하나다. [상태 파일 설계](../state-layout/design.md)의 `lib/state-layout.ts` 표의 `workers` 에 이름을 더하고 그 창구로만 읽고 쓴다.
+원본은 저장소마다 `cloud-sessions.json` 하나다. [상태 파일 설계](../state-layout/design.md)의 `lib/state-folders.ts` 표의 `workers` 에 이름을 더하고 그 창구로만 읽고 쓴다.
 중단 뒤 되돌릴 대기 항목의 사본과, 맥 작업과 비교할 시각(시작, PR 열림, 끝남)을 함께 둔다. 끝난 항목도 지우지 않는다.
 
 | 상태 | 뜻 | 동시 수에 센다 |
@@ -212,6 +212,6 @@
 
 | 파일 | 겹치는 작업 |
 | --- | --- |
-| `lib/state-layout.ts`, `lib/coordinator/notice-digest.ts`, `lib/help/`, `docs/data-schema.md`, `extensions/work-board/`, `lib/advance/movement.ts`, `loop/steps/shared.ts` | #1496. `docs/data-schema.md` 와 `lib/help/` 는 #1495 도 고친다 |
+| `lib/state-folders.ts`, `lib/coordinator/notice-digest.ts`, `lib/help/`, `docs/data-schema.md`, `extensions/work-board/`, `lib/advance/movement.ts`, `loop/steps/shared.ts` | #1496. `docs/data-schema.md` 와 `lib/help/` 는 #1495 도 고친다 |
 | `lib/launch/launch-queue.ts`, `loop/steps/launch-queue.ts`, `loop/steps/ci.ts`, `loop/orch-loop.ts`, `worker/launch-worker.ts`, `worker/launch-wait.ts`, `status/orch-status.ts`, `loop/steps/prs.ts`, `board/board-handoff.ts`, `cleanup/steps/specs.ts` | 2026-12-24 기준 없음 |
 | `spec/spec-lint.ts`, `lib/spec/spec-frontmatter.ts`, `lib/machine/machine-capacity.ts`, `core/machine-config.ts`, `core/config-keys.ts`, `lib/accounts/worker-account.ts`, `config/orch-config.ts`, `core/config.ts`, `core/config-schema.ts`, `lib/machine/machine-config.ts`, `lib/args.ts`, `lib/board/board.ts`, `lib/commands.ts`, `lib/flock.ts`, `lib/spec/spec.ts`, `loop/steps/context.ts`, `loop/steps/errors.ts`, `templates/spec-work.md`, `.claude/settings.json`(새) | 2026-12-24 기준 없음 |

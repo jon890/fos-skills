@@ -50,6 +50,38 @@ export function identity(pid: number): string | null {
   return read.stdout.trim()
 }
 
+// ps 의 lstart 를 epoch ms 로. TZ=UTC0, LC_ALL=C 로 부른 결과만 받는다. 읽지 못하면 null
+export function startMs(lstart: string): number | null {
+  const at = Date.parse(`${lstart.trim()} UTC`)
+  return Number.isNaN(at) ? null : at
+}
+
+export const PS_ENV = { TZ: "UTC0", LC_ALL: "C" }
+
+// 확인한 pid 와 시작 시각. 같은 pid 의 시작 시각은 그 프로세스가 사는 동안 바뀌지 않아 한 번만 묻는다
+const confirmed = new Set<string>()
+// ps 의 시각은 초 단위고, 맥이 시계를 맞추면 어긋날 수 있다. 이만큼 넘게 늦게 시작했을 때만 다른 프로세스로 본다
+const START_SLACK_MS = 60_000
+
+// pid 가 origin(performance.timeOrigin, epoch ms)에 시작한 그 프로세스인지. pid 를 물려받은 다른 프로세스면 false 다.
+// 시작 시각을 확인하지 못하면 같은 프로세스로 본다. 죽은 것으로 보면 살아 있는 쪽의 표시나 잠금을 지운다
+export function sameProcess(pid: number, origin: number): boolean {
+  if (!alive(pid)) return false
+  if (pid === process.pid) return Math.abs(origin - performance.timeOrigin) < 1_000
+  const key = `${pid}-${origin}`
+  if (confirmed.has(key)) return true
+  let started: number | null = null
+  try {
+    const read = run([process.env.PS || "ps", "-p", String(pid), "-o", "lstart="], { env: PS_ENV, timeoutMs: 5_000 })
+    started = read.code === 0 ? startMs(read.stdout) : null
+  } catch {
+    /* 확인하지 못했다 */
+  }
+  if (started !== null && started > origin + START_SLACK_MS) return false
+  confirmed.add(key)
+  return true
+}
+
 // pid 파일에 적힌 프로세스가 살아 있는지. 파일이 없거나 정수가 아니면 false 다
 export function pidFileAlive(file: string): boolean {
   let text: string

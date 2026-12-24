@@ -55,6 +55,7 @@ const NOTHING = [
   "REQUEST-NO-ACK",
   "VERIFICATION-CHOICE-MISSING",
   "VERIFICATION-HOLD",
+  "STATE-MOVED",
 ]
 
 export const NOTICE_NEXT: NextRule[] = [
@@ -146,6 +147,8 @@ export const NOTICE_NEXT: NextRule[] = [
   // 루프
   [/^LOOP-UPDATE-FAIL /, "이 세션에서 `orch loop stop` 뒤 `orch loop start`. start 만 부르면 옛 루프가 남을 수 있다"],
   [/^PLUGIN-UPDATE-FAIL /, "이유를 해결하고 플러그인을 직접 갱신한다"],
+  [/^STATE-REVERTED /, "이유와 다른 것을 확인하고, 다시 옮기려면 `orch paths layout enable`"],
+  [/^STATE-MOVE-WAIT /, "세션 때문이면 적힌 세션을 다시 열고, 다른 이유면 그 이유를 해결한다. 옮기는 일은 상주 루프가 한다"],
   [/^LOOP-RESTARTED /, "`orch status` 로 그사이 놓친 일이 있는지 본다"],
   [/^MAIN-TAKEN /, "이 세션은 그 저장소에 쓰는 명령을 멈춘다"],
   [/^NOT-MAIN /, "명령과 이유를 읽고 지금 하는 일과 겹치는지 본다"],
