@@ -1,7 +1,8 @@
 // 보드에서 쓰는 worker 목록. 명령 실행은 호출자가 맡는다.
 
 import { readWorkers, workerPage } from "../worker/worker-pages.ts"
-import type { PageRequest, WorkerMemory } from "../worker/worker-pages.ts"
+import type { WorkerMemory } from "../worker/worker-lists.schema.ts"
+import type { PageRequest } from "../worker/worker-pages.ts"
 
 const LIVE_DISPATCH = new Set(["pending", "dispatched", "running"])
 

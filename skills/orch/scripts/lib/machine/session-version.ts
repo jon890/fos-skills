@@ -1,7 +1,7 @@
 // 도는 세션이 쓰는 플러그인 버전의 표시. 상태 파일을 새 자리로 옮겨도 되는지(두 배치를 모르는 옛 버전의 세션이 남았는지) 볼 때 읽는다.
 // 설계: docs/features/orch/state-layout/design.md 「옮길 조건」
 //
-//   <머신 폴더>/session-versions/<세션 pid>.json   {"marked_at": ISO 시각, "hook": 훅의 플러그인 버전, "orch": 그 환경에서 orch 가 고르는 번들의 버전 | null}
+//   <머신 폴더>/session-versions/<세션 pid>.json   형식은 session-version.schema.ts 가 정의한다
 //
 // 지금 있는 훅이 제 일을 하면서 쓴다. Bash 명령마다 돌아 프로세스를 띄우지 않고, 쓴 지 10분이 지나지 않았으면 파일 시각만 보고 끝낸다.
 // 버전을 알아내는 모듈은 그때만 읽는다. 세션이 도는 동안 버전이 바뀌면 표시에는 길어야 10분 뒤의 명령부터 나타난다.
@@ -14,8 +14,7 @@ import { mkdirSync, readdirSync, readFileSync, rmSync, statSync } from "node:fs"
 import { homedir } from "node:os"
 import { join, resolve } from "node:path"
 import { machineDir } from "./machine.ts"
-
-export type SessionMark = { marked_at: string; hook: string; orch: string | null }
+import { parseSessionMark, type SessionMark } from "./session-version.schema.ts"
 
 const REFRESH_MS = 10 * 60 * 1000
 const OWN_BUNDLE = resolve(import.meta.dirname, "../../../../..")
@@ -43,9 +42,7 @@ async function orchVersion(own: string, env: NodeJS.ProcessEnv): Promise<string 
 
 export function readSessionMark(pid: number, dir = sessionVersionsDir()): SessionMark | null {
   try {
-    const mark = JSON.parse(readFileSync(join(dir, `${pid}.json`), "utf8")) as Partial<SessionMark> | null
-    if (typeof mark?.marked_at !== "string" || typeof mark.hook !== "string") return null
-    return { marked_at: mark.marked_at, hook: mark.hook, orch: typeof mark.orch === "string" ? mark.orch : null }
+    return parseSessionMark(JSON.parse(readFileSync(join(dir, `${pid}.json`), "utf8")))
   } catch {
     return null
   }

@@ -9,7 +9,8 @@ import { inProcess } from "../../../tests/helpers/in-process.ts"
 import { machineProblems } from "../../core/machine-config.ts"
 import { main as memGate } from "../../slot/mem-gate.ts"
 import type { RunResult } from "../proc.ts"
-import { decide, launchBlock, thresholds, type State } from "./machine-capacity.ts"
+import type { State } from "./capacity-state.schema.ts"
+import { decide, launchBlock, thresholds } from "./machine-capacity.ts"
 import { slotMax, workerMax } from "./machine-config.ts"
 
 let root: string

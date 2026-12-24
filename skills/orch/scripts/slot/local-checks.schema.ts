@@ -18,7 +18,7 @@ export type LocalCheck = {
   waited_sec: number
   // 명령의 종료 코드
   code: number
-  // 선 줄(heavy-slot.ts 의 Lane). 이 머신의 공용 대기열에서만 남는다
+  // 선 줄(slot-entry.schema.ts 의 Lane). 이 머신의 공용 대기열에서만 남는다
   lane?: "short" | "long"
 }
 
