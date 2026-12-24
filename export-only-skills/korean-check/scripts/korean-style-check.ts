@@ -14,7 +14,7 @@
 // 실패로 막는 것은 매핑 표의 금지어뿐이다. 문장 구성 규칙은 지침이라 경고로만 알린다.
 // --hook 은 예외로 check-readability.ts 의 발견(낫표, 가운뎃점, 엠대시, 물결표와 경고)도 함께 알린다. 편집 훅 하나로 두 검사기를 돌린다.
 // 검사에서 제외하는 것 — 렌더·표기 대상이 아니거나 이미 구조화된 형식이다.
-// YAML frontmatter, 코드 블록(```, 목록 안에 들여쓴 것 포함), 코드 스팬(`...`),
+// YAML frontmatter, 코드 블록(``` 와 ~~~, 목록과 인용 안의 것 포함), 코드 스팬(`...`),
 // 표 행, 링크 정의 줄, 링크 대상 URL, 자동 링크 URL 이 여기 해당한다.
 // 제목은 검사한다. 제목에 쓴 금지어도 본문과 같은 무게로 읽힌다.
 // 산술식은 제외 목록에 없다. `GPU 수 × (A + B)` 처럼 코드 스팬으로 감싸면 빠진다.
@@ -64,7 +64,7 @@
 
 import { existsSync, realpathSync, statSync } from "node:fs"
 import { basename, dirname, join, relative, resolve } from "node:path"
-import { check as checkReadability, findingRows, isFailure } from "./check-readability.ts"
+import { check as checkReadability, findingRows, isFailure, stepFence, type Fence } from "./check-readability.ts"
 import { isMain, readStdin, spawnSync, write } from "./io.ts"
 import { pyJson, pyLen, pyReadText, pySplitLines, pyStrCompare, pyStrip, PY_SPACE } from "./kit/py.ts"
 import { renameSources } from "./renames.ts"
@@ -171,7 +171,6 @@ const CODE_SPAN = /`[^`]*`/g
 
 // 줄 자체를 건너뛰는 형태.
 const FRONT_MATTER_MARK = /^---[ \t]*$/
-const FENCE = /^[ \t]*```/
 const TABLE_LINE = /^[ \t]*\|/
 const LINK_DEFINITION = /^[ \t]*\[[^\]]+\]:/
 
@@ -433,7 +432,7 @@ export function scan(path: string, matchers: Matcher[], advice: Map<string, stri
   const found: string[] = []
   const warnings: string[] = []
   let inFront = false
-  let inFence = false
+  let fence: Fence | null = null
 
   const lines = pySplitLines(pyReadText(path))
   const allowed = [...COMPOUND_ALLOW, ...loadAllow(path)]
@@ -451,13 +450,10 @@ export function scan(path: string, matchers: Matcher[], advice: Map<string, stri
       return
     }
 
-    // 코드 블록 펜스. 목록 안에 들여쓴 펜스도 토글해야 한다 —
-    // 1열에 고정하면 들여쓴 블록의 내용이 본문으로 검사된다.
-    if (FENCE.test(raw)) {
-      inFence = !inFence
-      return
-    }
-    if (inFence) return
+    // 코드 블록. 여닫는 규칙은 가독성 검사기와 같은 stepFence 가 정한다
+    const step = stepFence(fence, lines, index)
+    fence = step.fence
+    if (step.inside) return
 
     if (TABLE_LINE.test(raw) || LINK_DEFINITION.test(raw)) return
 

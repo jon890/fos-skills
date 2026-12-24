@@ -620,6 +620,22 @@ describe("제외 대상", () => {
   test("닫지 않은 frontmatter 는 끝까지 건너뛴다", () => assertPassed("---\n값 (a (b)) — c\n"))
   test("첫 줄이 아닌 --- 는 frontmatter 가 아니다", () => assertCaught("본문이다.\n---\n값 (a (b)).\n---\n", "NEST"))
   test("들여쓰고 공백이 붙은 코드 펜스도 토글한다", () => assertPassed("- 목록\n\n  ```\n  값 (a (b)) — c\n  ```\n"))
+  test("코드 블록이 끝난 뒤와 한 줄 안에서 닫힌 세 백틱 뒤의 본문은 검사한다", () => {
+    for (const before of [
+      "```npm ci``` 로 설치한다.\n\n",
+      "````md\n```sh\n````\n\n",
+      "```md\n```js\nx\n```\n\n",
+      "~~~md\n```sh\n~~~\n\n",
+      "- ```\n  code\n  ```\n\n",
+      "- ```\n  code\n\n",
+      "> ```\n> code\n\n",
+      "~~~md\n닫지 않은 펜스\n\n",
+    ])
+      assertCaught(`${before}본문 「설정」 이다.\n`, "QUOTE")
+  })
+  test("긴 펜스, 물결표 펜스, 인용과 목록 항목에서 연 펜스 안은 건너뛴다", () => {
+    for (const text of ["````md\n```sh\n「설정」 — a\n```\n````\n", "~~~text\n「설정」 — a\n~~~\n", "> ```\n> 「설정」 — a\n> ```\n", "- ```\n  「설정」\n  ```\n"]) assertPassed(text)
+  })
   test("BOM 이 앞에 오면 frontmatter 로 읽지 않는다", () => assertCaught("\ufeff---\nx (a (b)).\n---\n", "NEST"))
 })
 

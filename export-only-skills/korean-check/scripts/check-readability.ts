@@ -208,7 +208,7 @@ const TAG_OPEN = /(?<!(?<!\\)\\(?:\\\\)*)<[A-Za-z]/
 const MULTILINE_TAG_LINES = 20
 const HTML_TAG = /(?<!(?<!\\)\\(?:\\\\)*)<[A-Za-z][A-Za-z0-9-]*(?:\s+[A-Za-z_:][\w.:-]*(?:\s*=\s*(?:"[^"]*"|'[^']*'|[^\s"'=<>`]+))?)*\s*\/?>/
 // 코드 스팬이 넘지 못하는 줄. 빈 줄, 제목, Setext 제목 밑줄과 구분선, 목록 항목, 표 행, 인용, 펜스, HTML 블록 시작은 새 블록이다
-const BLOCK_START = /^\s*(?:$|<\/?[A-Za-z]|(?:=+|-{2,}|\*{3,}|_{3,})\s*$|#{1,6}(?:\s|$)|[-*+]\s|\d+[.)]\s|\||>|```)/
+const BLOCK_START = /^\s*(?:$|<\/?[A-Za-z]|(?:=+|-{2,}|\*{3,}|_{3,})\s*$|#{1,6}(?:\s|$)|[-*+]\s|\d+[.)]\s|\||>|```|~~~)/
 const HEADING = /^\s*#{1,6}(?:\s|$)/
 
 // tagLeft 는 여러 줄에 걸친 HTML 태그에서 다음 줄부터 더 건너뛸 글자 수다(줄바꿈 포함)
@@ -253,7 +253,7 @@ function linkRefs(lines: string[]): { refs: Set<string>; defs: Set<number>; raws
   const raws = new Set<number>()
   const state: ScanState = { inComment: false, span: "", tagLeft: 0 }
   let inFront = false
-  let inFence = false
+  let fence: Fence | null = null
   let rawEnd = "" // 닫는 태그를 기다리는 HTML 블록
   let inHtml = false // 빈 줄에서 끝나는 HTML 블록
   lines.forEach((raw, index) => {
@@ -265,11 +265,11 @@ function linkRefs(lines: string[]): { refs: Set<string>; defs: Set<number>; raws
       return
     }
     if (inFront) return
-    if (stripped.startsWith("```") && !state.inComment && !rawEnd && !inHtml) {
-      inFence = !inFence
-      return
+    if (!state.inComment && !rawEnd && !inHtml) {
+      const step = stepFence(fence, lines, index)
+      fence = step.fence
+      if (step.inside) return
     }
-    if (inFence) return
     // HTML 블록 줄도 주석 상태는 본문 검사와 같게 따라간다
     const skip = () => void outsideComments(lines, index, state)
     if (rawEnd) {
@@ -295,7 +295,7 @@ function linkRefs(lines: string[]): { refs: Set<string>; defs: Set<number>; raws
     }
     // 앞 줄이 끝난 블록(ATX 제목, 펜스 닫기, Setext 밑줄과 구분선)이어도 정의를 열 수 있다. 진행 중인 문단 뒤는 열 수 없다
     const prev = index > 0 ? lines[index - 1] : ""
-    const opens = index === 0 || !pyStrip(prev) || defs.has(index - 1) || HEADING.test(prev) || pyStrip(prev).startsWith("```") || /^\s*(?:=+|-{2,}|\*{3,}|_{3,})\s*$/.test(prev)
+    const opens = index === 0 || !pyStrip(prev) || defs.has(index - 1) || HEADING.test(prev) || FENCE_LINE.test(pyStrip(prev)) || /^\s*(?:=+|-{2,}|\*{3,}|_{3,})\s*$/.test(prev)
     const def = opens ? refDefAt(lines, index, state) : null
     // 공백뿐인 이름은 정의가 아니다
     if (def?.label) {
@@ -440,6 +440,41 @@ function outsideComments(lines: string[], index: number, state: ScanState): stri
   return out
 }
 
+// 코드 블록 펜스. mark 는 여는 묶음이고, quoted 는 인용 안에서 열렸는지, indent 는 목록 표시와 같은 줄에서 열렸을 때 그 항목 내용이 시작하는 칸이다
+export type Fence = { mark: string; quoted: boolean; indent: number }
+// 인용과 목록 표시 뒤에서도 열린다. 백틱 펜스의 뒷글에는 백틱이 올 수 없다(CommonMark). 한 줄에서 닫힌 세 백틱은 코드 스팬이다
+const FENCE_OPEN = /^(\s*(?:(?:>|[-*+]\s|\d{1,9}[.)]\s)\s*)*)(`{3,}(?!.*`)|~{3,})/
+const FENCE_LINE = /^(?:`{3,}|~{3,})/
+const LIST_MARK = /[-*+.)]/
+const columns = (text: string) => text.replaceAll("\t", "    ").length
+
+// 열린 펜스에서 다음 줄이 코드 블록에 드는지(inside), 닫는 줄인지(closed), 펜스를 담은 인용이나 목록 항목이 끝났는지(left)를 가린다.
+// 같은 글자로 여는 묶음만큼 길고 뒤에 글자가 없는 줄만 닫는다
+function fenceLine(fence: Fence, raw: string): "inside" | "closed" | "left" {
+  const stripped = pyStrip(raw)
+  if (fence.quoted ? !/^(?:[-*+]\s|\d{1,9}[.)]\s)?>/.test(stripped) : stripped !== "" && columns(/^\s*/.exec(raw)![0]) < fence.indent) return "left"
+  const text = fence.quoted ? stripped.replace(/^[\s>]+/, "") : stripped
+  return text.length >= fence.mark.length && text === fence.mark[0].repeat(text.length) ? "closed" : "inside"
+}
+
+// index 줄을 읽은 뒤의 펜스 상태와, 그 줄이 코드 블록(여는 줄과 닫는 줄 포함)인지를 돌려준다
+export function stepFence(fence: Fence | null, lines: string[], index: number): { fence: Fence | null; inside: boolean } {
+  const state = fence && fenceLine(fence, lines[index])
+  if (state === "inside" || state === "closed") return { fence: state === "closed" ? null : fence, inside: true }
+  const open = FENCE_OPEN.exec(lines[index])
+  if (!open) return { fence: null, inside: false }
+  const next = { mark: open[2], quoted: open[1].includes(">"), indent: LIST_MARK.test(open[1]) ? columns(open[1]) : 0 }
+  // 닫지 않은 물결표 펜스는 코드 블록으로 보지 않는다. 뒤의 본문을 모두 건너뛰지 않고 더 검사하는 쪽으로 틀린다
+  if (next.mark[0] === "~") {
+    const end = lines
+      .slice(index + 1)
+      .map((line) => fenceLine(next, line))
+      .find((found) => found !== "inside")
+    if (end !== "closed") return { fence: null, inside: false }
+  }
+  return { fence: next, inside: true }
+}
+
 // 에이전트가 읽는 지침 문서. 사람이 읽는 글이 아니라 QUOTE 와 DOT 을 경고로 낮춘다.
 // 편집 훅이 손대지 않은 줄까지 실패로 알려 에이전트가 범위 밖 문장을 고치지 않게 한다.
 // docs/ 는 사람이 읽는 설계 문서인 저장소가 많아 넣지 않는다.
@@ -498,7 +533,7 @@ function stripNoise(line: string, mark = " "): string {
 // 줄 목록을 검사해 발견 목록을 반환한다. 순서는 만난 차례다. TILDE 는 단락이 끝날 때 더한다.
 export function checkLines(path: string, lines: string[], agentDoc = false): Finding[] {
   const found: Finding[] = []
-  let inFence = false
+  let fence: Fence | null = null
   const comment: ScanState = { inComment: false, span: "", tagLeft: 0 }
   const { refs, defs, raws } = linkRefs(lines)
   let inFront = false
@@ -530,12 +565,14 @@ export function checkLines(path: string, lines: string[], agentDoc = false): Fin
     if (inFront) return
 
     // 코드 블록 안은 통째로 건너뛴다. HTML 주석 안의 펜스 줄은 코드 블록을 열지 않는다.
-    if (stripped.startsWith("```") && !comment.inComment && !raws.has(index)) {
-      inFence = !inFence
-      flush()
-      return
+    if (!comment.inComment && !raws.has(index)) {
+      const step = stepFence(fence, lines, index)
+      fence = step.fence
+      if (step.inside) {
+        flush()
+        return
+      }
     }
-    if (inFence) return
 
     // 주석 밖 글자를 원문에서 먼저 고른다. 코드 스팬을 먼저 지우면 주석 안의 백틱으로 감싼 주석 끝 표시까지 사라진다
     // 참조형 링크와 그 정의 줄은 인라인 링크처럼 기호 검사에서 뺀다
