@@ -470,30 +470,61 @@ async function guarded(key: string, lines: string[], work: () => void | Promise<
   }
 }
 
-// 승인 파일을 읽었지만 내용이 깨졌는지. 권한 오류처럼 읽지 못한 것은 그대로 던진다
-function approvalsBroken(repo: string): boolean {
-  const text = savedText(approvalsFile(repo))
-  if (text === null) return false
+// 깨진 승인 파일의 경로. 멀쩡하거나 없으면 null 이다. 권한 오류처럼 읽지 못한 것은 그대로 던진다
+function brokenApprovals(repo: string): string | null {
+  const file = approvalsFile(repo)
+  const text = savedText(file)
+  if (text === null) return null
   try {
     parseFile(text)
-    return false
+    return null
   } catch {
-    return true
+    return String(file)
   }
+}
+
+// 깨진 승인 파일을 알렸다는 표시. 파일 하나를 모든 묶음이 함께 써서 묶음이 아니라 처리 기록에 둔다. 파일이 멀쩡해지면 지워, 다시 깨지면 다시 알린다
+type StoreNotes = { brokenApprovalsTold?: boolean }
+
+function noteBroken(repo: string, told: boolean): void {
+  if (!!(readStore(repo) as PublicStore & StoreNotes).brokenApprovalsTold === told) return
+  updateStore(repo, (store: PublicStore & StoreNotes) => {
+    if (told) store.brokenApprovalsTold = true
+    else delete store.brokenApprovalsTold
+  })
+}
+
+// 승인 파일이 깨졌으면 참이고, 이유와 할 일을 한 번 알린다. 이번 회차는 카드를 올리지도 승인을 쓰지도 않는다.
+// 카드를 올리는 명령(orch board approval add)은 깨진 파일을 옮기고 새로 시작한다. 그러면 사용자가 거절한 원고의 카드가 다시 올라오고 다른 카드의 승인도 사라진다.
+// 읽지 못한 파일은 묶음마다의 처리가 오류로 알린다
+function waitBroken(ctx: TickContext, lines: string[], flush: () => void): boolean {
+  let file: string | null
+  try {
+    file = brokenApprovals(ctx.repo)
+  } catch {
+    return false
+  }
+  if (file === null) {
+    noteBroken(ctx.repo, false)
+    return false
+  }
+  if ((readStore(ctx.repo) as PublicStore & StoreNotes).brokenApprovalsTold) return true
+  lines.push(
+    withNext(
+      `KNOWLEDGE-PUBLIC-WAIT 승인 파일이 깨져 사용자의 답을 읽을 수 없다: ${file}. 고칠 때까지 카드를 올리지 않고 승인도 쓰지 않는다`,
+      "파일을 열어 JSON 을 고친다. 고치기 전에는 orch board approval add 를 부르지 않는다. 그 명령은 깨진 파일을 옮기고 새로 시작해, 든 답과 승인을 쓰지 못한다",
+    ),
+  )
+  // 줄을 쓴 뒤에 적는다. 그 사이 끊기면 한 번 더 나온다
+  flush()
+  noteBroken(ctx.repo, true)
+  return true
 }
 
 // 원고의 첫 카드를 올린 직후 끊겨 원고에 적지 못한 카드가 있으면 새로 올릴 카드로 적는다. 그래야 그 카드의 답을 찾는다.
 // 원고 버전은 묶음 안에서 겹치지 않아 제목으로 찾는다. 그 카드의 승인은 쓰지 않고 새 카드에서 다시 받는다
 function adoptCard(ctx: TickContext, ports: ReviewPorts, key: string, draft: Draft): boolean {
-  let cards: Approval[]
-  try {
-    cards = cardsOf(ports, cardId(key))
-  } catch (error) {
-    // 깨진 승인 파일은 카드를 올리는 add 가 옮기고 새로 시작한다. 여기서 멈추면 add 까지 가지 못해 회차마다 같은 오류만 난다
-    if (!approvalsBroken(ctx.repo)) throw error
-    return false
-  }
-  const left = cards.filter((c) => c.title === cardTitle(key, draft))
+  const left = cardsOf(ports, cardId(key)).filter((c) => c.title === cardTitle(key, draft))
   if (!left.length) return false
   const version = Math.min(...left.map((c) => c.version))
   return updateStore(ctx.repo, (s) => {
@@ -579,6 +610,8 @@ async function cardOne(ctx: TickContext, ports: ReviewPorts, bundle: StoredBundl
     lines.push(`KNOWLEDGE-PUBLIC-WAIT ${shortId(bundle.key)} 미리보기 파일이 없다`)
     return
   }
+  // 미리보기를 만드는 사이 승인 파일이 깨졌으면 올리지 않는다. 다음 회차가 알린다(waitBroken)
+  if (brokenApprovals(ctx.repo) !== null) return
   const added = await ports.addCard({ id: cardId(bundle.key), title: cardTitle(bundle.key, draft), preview: html, then: "승인한 공개 문서를 PR 하나로 올린다", ifLatest })
   if ("error" in added) {
     // 미리보기를 만들거나 카드를 올리는 동안 답했다. 답은 승인 단계가 다룬다
@@ -792,10 +825,11 @@ async function tickSteps(ctx: TickContext, lines: string[], flush: () => void): 
       for (const bundle of activeBundles(store)) if (bundle.publish?.pr != null) await guarded(bundle.key, lines, () => void lines.push(...collectPr(place, bundle.key).lines))
     }
     draftAll(ctx, ports.base(), lines)
-    await cardAll(ctx, ports, lines)
+    const broken = waitBroken(ctx, lines, flush)
+    if (!broken) await cardAll(ctx, ports, lines)
     for (const bundle of activeBundles(readStore(ctx.repo))) {
       await guarded(bundle.key, lines, async () => {
-        if (bundle.draft?.card) {
+        if (!broken && bundle.draft?.card) {
           const step = await approveOne(ctx, ports, bundle.key)
           if (step.action === "revise") lines.push(`KNOWLEDGE-PUBLIC-REVISE ${bundle.draft.card.id} ${flat(step.note)}`.trim())
           if (step.action === "wait" && step.line) {
