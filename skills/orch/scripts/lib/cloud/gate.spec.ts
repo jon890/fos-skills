@@ -207,6 +207,14 @@ test("기억한 값이 없거나 하루가 지났으면 거절하고 다시 읽�
   assert.match(reason(), MENU)
 })
 
+test("별도 인증 환경 변수 때문에 막혔으면 사용량 메뉴를 열라고 안내하지 않는다", () => {
+  assert.equal(reason(), "")
+  forgotten()
+  process.env.ANTHROPIC_API_KEY = "fake"
+  assert.match(reason(), /별도 인증 환경 변수/)
+  assert.doesNotMatch(reason(), MENU)
+})
+
 test("클라우드용 계정을 바꾸면 앞 계정에서 기억한 값을 쓰지 않는다", () => {
   assert.equal(reason(), "")
   const list = forgotten()

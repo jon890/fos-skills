@@ -43,10 +43,13 @@ export function accountLimits(rateLimits: unknown, id: string | null): Record<st
   return isObject(inactive?.rateLimits) ? inactive.rateLimits : null
 }
 
+const otherAuth = (): boolean => AUTH_ENV.some((key) => process.env[key])
+
 // Orca 가 이 계정을 아예 모르는지. 다시 켜진 Orca 는 쉬는 계정의 값을 잊는다.
-// 읽으려다 실패한 활성 계정은 readingAccount 없이 attemptedAccount 만 남으므로(1.4.315) 모르는 것으로 보지 않는다
+// 읽으려다 실패한 활성 계정은 readingAccount 없이 attemptedAccount 만 남으므로(1.4.315) 모르는 것으로 보지 않는다.
+// 별도 인증 환경에서 막힌 것은 Orca 가 다시 읽어도 풀리지 않아 여기 들지 않는다
 export function limitsForgotten(rateLimits: unknown, id: string): boolean {
-  if (!isObject(rateLimits)) return false
+  if (otherAuth() || !isObject(rateLimits)) return false
   const active = rateLimits.claude
   if (isObject(active) && (["readingAccount", "attemptedAccount"] as const).some((key) => isHost(usageAccount(active, key), id))) return false
   return Array.isArray(rateLimits.inactiveClaudeAccounts) && !rateLimits.inactiveClaudeAccounts.some((entry) => isObject(entry) && entry.accountId === id)
@@ -56,7 +59,7 @@ export function limitsForgotten(rateLimits: unknown, id: string): boolean {
 export function readClaudeLimits(account: ClaudeAccount, rateLimits: unknown, now: number, options: { idle?: boolean } = {}): (model: string) => LimitEvidence {
   const unknown = (reason: string) => () => ({ windows: [], unknown: reason })
   // 호출한 셸의 별도 인증 환경을 새 worker 에서 쓸 값으로 확인할 수 없다.
-  if (AUTH_ENV.some((key) => process.env[key])) return unknown("별도 인증 환경 변수가 있어 새 worker 의 계정을 확인할 수 없다")
+  if (otherAuth()) return unknown("별도 인증 환경 변수가 있어 새 worker 의 계정을 확인할 수 없다")
   const limits = accountLimits(rateLimits, account.id)
   if (!limits) return unknown("Orca 의 한도가 이 계정의 값인지 확인하지 못했다")
   const fresh = typeof limits.updatedAt === "number" && now - limits.updatedAt <= (options.idle ? IDLE_STALE_MS : STALE_MS)

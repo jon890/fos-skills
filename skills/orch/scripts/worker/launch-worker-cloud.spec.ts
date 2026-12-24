@@ -141,6 +141,25 @@ test("클라우드에서 되돌아온 요청을 다시 띄우면 클라우드에
   assert.doesNotMatch(again.stdout, /다음 틱에 시작한다/)
 })
 
+test("클라우드에서 되돌아온 요청의 출력에는 쓰지 않은 클라우드 판단의 읽은 시각을 붙이지 않는다", async () => {
+  cloudOpen()
+  await start()
+  await withWorldGit(() =>
+    editLaunchWaits(tmp, (rows) => {
+      delete rows[0].cloud
+      delete rows[0].cloudFirst
+      rows[0].cloudReturned = "폴더 신뢰를 확인하지 않았다"
+    }),
+  )
+  env.ORCH_CAPACITY_FORCE = "memory"
+  const list = accountList(join(tmp, "account"), { now: Date.now() })
+  list.rateLimits.inactiveClaudeAccounts = []
+  state({ account_list: list })
+  const again = await start()
+  assert.match(again.stdout, /맥에서만 띄우는 요청이다/)
+  assert.doesNotMatch(again.stdout, /읽은 값으로 판단했다/)
+})
+
 test("클라우드에서 되돌아온 요청을 루프가 다시 띄우면, 같은 지시서의 worker 가 있어도 새 확인에 막히지 않고 맥에서 시작한다", async () => {
   enable()
   await start()

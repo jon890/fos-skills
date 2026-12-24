@@ -1626,11 +1626,11 @@ function cloudBlock(repo: string, model: string, tell: (note: string) => void = 
 }
 
 // 맥의 대기 줄에 덧붙이는 클라우드 판단
-function cloudNote(repo: string, id: string, blocked: string | null): string {
+function cloudNote(repo: string, id: string, blocked: string | null, limitsNote: string): string {
   const row = launchWaits(repo).find((entry) => entry.id === id)
   if (!row?.cloud) return row?.cloudReturned ? `. 맥에서만 띄우는 요청이다: ${row.cloudReturned}` : ""
-  if (row.cloudOnly) return blocked === null ? ". 상주 루프가 다음 틱에 시작한다" : `. 지금 시작하지 못하는 이유: ${blocked}`
-  return blocked === null ? ". 클라우드: 상주 루프가 다음 틱에 맥보다 먼저 시작해 본다" : `. 클라우드에서도 시작하지 않는다: ${blocked}`
+  if (row.cloudOnly) return blocked === null ? `. 상주 루프가 다음 틱에 시작한다${limitsNote}` : `. 지금 시작하지 못하는 이유: ${blocked}`
+  return blocked === null ? `. 클라우드: 상주 루프가 다음 틱에 맥보다 먼저 시작해 본다${limitsNote}` : `. 클라우드에서도 시작하지 않는다: ${blocked}`
 }
 
 function launchWaitRequest(a: Args, argv: string[], repo: string, terminal: string | null, run: string | null, registered: Registered, item?: string | null): LaunchRequest {
@@ -2196,7 +2196,7 @@ async function executeMain(argv: string[], execute: typeof runAsync, admission: 
       return 1
     }
     if ("id" in capacity) {
-      out(`LAUNCH-QUEUED ${capacity.id} ${capacity.reason}${tryCloud ? cloudNote(retryRepo, capacity.id, blocked) : ""}${limitsNote}`)
+      out(`LAUNCH-QUEUED ${capacity.id} ${capacity.reason}${tryCloud ? cloudNote(retryRepo, capacity.id, blocked, limitsNote) : ""}`)
       return 0
     }
     if (blocked) err(`경고: 클라우드에서 먼저 시작하지 못해 맥에서 띄운다. ${blocked}`)
