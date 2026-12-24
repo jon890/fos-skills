@@ -181,7 +181,7 @@ import { parseStepMark } from "../../../../extensions/work-board/hooks/step-mark
 import { stageTag, parseEventTag } from "../../../../extensions/work-board/hooks/event-tags.js"
 import { emit, short } from "../lib/output.ts"
 import { lineProblem } from "../../../../extensions/work-board/hooks/line-rules.js"
-import { activityRepo, itemActivity, linkedPrs, prNumber, prSnapshot, workerActivity, type PrSnapshot } from "./board-activity.ts"
+import { activityRepo, itemActivity, itemBranch, linkedPrs, prNumber, prSnapshot, workerActivity, type PrSnapshot } from "./board-activity.ts"
 
 const USAGE = "사용법: board-sync.ts [--board PATH] [--repo DIR] [--dry-run]"
 const LEGACY_AUTO = "자동: "
@@ -534,7 +534,6 @@ export function main(argv: string[]): number {
   const { branches, ownItems, gone, foreign: isForeign, autoAdvance } = activity
   // 다른 저장소의 항목(itemsOfRepo)은 PR 번호가 같아도 판정하지 않는다. 이 저장소의 worker 가 끝낸 항목은 띄우기 이력에 없어도 본다
   const localItems = new Set([...itemsOfRepo(repo, board, items).map((item) => String(item.id)), ...completedItems])
-  const liveBranches = new Set(branches.values())
   if (activity.autoAdvanceError !== null) err(`board-sync: board.auto_advance 를 읽지 못해 사람 차례 상태를 바꾸지 않는다: ${activity.autoAdvanceError}`)
   const root = mainCheckout(repo)
   const runs: { runs: RunRow[] | null } = { runs: null }
@@ -551,7 +550,7 @@ export function main(argv: string[]): number {
     const rows = boardWorkerRows(item).filter((row) => !isForeign(row))
     const linked = [...prNumbers(item.pr)].some((one) => !hasPrGroup(item, one) && !hasFeaturePr(item, one)) && taggedItemSteps(item).length === 0
     const names = rows.filter((row) => !linked || prNumbers(row.pr).size === 0).map((row) => branches.get(row.worktree) || row.branch || "")
-    return linked ? names : [...names, branches.get(String(item.worktree)) || String(item.branch || "")]
+    return linked ? names : [...names, itemBranch(activity, item)]
   }
   const itemPrs = (item: Record<string, unknown>, reviews: Map<string, number | null>): string[] => {
     const foreign = foreignPrsOf(boardWorkerRows(item), isForeign)
@@ -764,8 +763,8 @@ export function main(argv: string[]): number {
     const localRows = workerRows.filter((row) => !isForeign(row))
     const foreignPrs = foreignPrsOf(workerRows, isForeign)
     const absorbed = absorbedIds(item).length > 0
-    const repBranch = branches.get(String(item.worktree)) || String(item.branch || "")
-    const workerNow = (ends = workerEnds) => workerActivity(activity, item, { branch: repBranch, liveBranches, ends })
+    const repBranch = itemBranch(activity, item)
+    const workerNow = (ends = workerEnds) => workerActivity(activity, item, { ends })
     // 합친 항목을 이번 틱에 닫지 못하게 하는 남은 일. 이번에 끝내는 단계와 반영하는 PR, 머지되지 않고 닫힌 PR 은 뺀다
     const mergedLeft = (): string | null => {
       const known = new Set([...reflectedPrs(item), reflected?.pr, autoPr])
@@ -1217,7 +1216,7 @@ export function main(argv: string[]): number {
         const statusSet = [...cmds, ...after].some((op) => op.kind === "set" && op.id === id && ["decide", "doing", "wait", "done"].includes(String(op.status)))
         // 마일스톤이 아닌 항목은 numbers 가 비어 첫 PR 만 state 에 담긴다. 사람 차례는 pr 칸의 PR 을 모두 본다.
         const closing = new Set(stepNumbers([...cmds, ...after], id))
-        const { status: next } = itemActivity(activity, item, { branch: repBranch, liveBranches, ends: workerEnds, skipPrs, snapshot: snapshotFor, elsewhere: foreignPending, closing })
+        const { status: next } = itemActivity(activity, item, { ends: workerEnds, skipPrs, snapshot: snapshotFor, elsewhere: foreignPending, closing })
         if (!statusSet && next) {
           after.push({ kind: "set", id, status: next })
           const why = next === "wait" ? "열린 단계가 모두 사람 차례이고 살아 있는 worker 와 열린 PR 이 없어 wait 로 바꾼다" : "사람 차례만 남은 상태가 아니어서 doing 으로 바꾼다"
