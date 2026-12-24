@@ -44,8 +44,8 @@ export function parseJsArgs(args: string[]): [string, string, bigint | null] {
 // `shot <handle> [path] [--size WxH]` → [handle, path 또는 생략, [너비, 높이] 또는 생략]. 크기는 CSS 픽셀이다
 export function parseShotArgs(args: string[]): any[] {
   const [rest, raw] = splitOption(args, "--size")
-  if (raw === null) return rest
   if (rest.length < 1 || rest.length > 2) throw new UsageError("인자가 모자라거나 남는다. shot <handle> [path] [--size WxH]")
+  if (raw === null) return rest
   const m = /^(\d+)x(\d+)$/i.exec(raw)
   const [w, h] = m ? [Number(m[1]), Number(m[2])] : [0, 0]
   if (w < 1 || h < 1 || w > 16384 || h > 16384) throw new UsageError(`--size 는 WxH 꼴의 1 이상 16384 이하 픽셀이어야 한다 (예: 1280x800): ${raw}`)

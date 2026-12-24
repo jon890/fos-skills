@@ -327,6 +327,28 @@ describe("인자 해석", () => {
     assert.equal(box.run(["url", "²:p1"]).code, 1)
   })
 
+  test("남는 인자는 버리지 않고 2 로 거절하며 백엔드를 부르지 않는다", (t) => {
+    const { box, fake } = ego(t, egoOut(""))
+    const cases: [string[], string][] = [
+      [["close", "1:p1", "1:p2"], "close <handle>"],
+      [["url", "1:p1", "x"], "url <handle>"],
+      [["snap", "1:p1", "x"], "snap <handle>"],
+      [["open", "https://a", "500", "x"], "open <url> [ready_timeout_ms]"],
+      [["nav", "1:p1", "https://a", "500", "x"], "nav <handle> <url> [ready_timeout_ms]"],
+      [["ready", "1:p1", "500", "x"], "ready <handle> [timeout_ms]"],
+      [["waitjs", "1:p1", "true", "500", "x"], "waitjs <handle> <condition> [timeout_ms]"],
+      [["pages", "Profile", "2"], "pages [profile]"],
+      [["spaces", "my", "repo"], "spaces [prefix]"],
+      [["shot", "1:p1", "/tmp/a.png", "x"], "shot <handle> [path] [--size WxH]"],
+    ]
+    for (const [args, usage] of cases) {
+      const done = box.run(args)
+      assert.deepEqual([done.code, done.stdout], [2, ""], args.join(" "))
+      assert.ok(done.stderr.startsWith("인자가 ") && done.stderr.includes(usage), done.stderr)
+    }
+    assert.equal(fake.calls().length, 0)
+  })
+
   test("reset 인자를 검사한다", (t) => {
     const { box, fake, script } = (() => {
       const e = ego(t, egoOut(JSON.stringify({ space: 12, refused: null, res: { closedSpace: true, closedManagedLabels: [] }, closing: [] })))
