@@ -20,7 +20,7 @@
 //   연결 알림(BOARD-AUTO)은 루프 보드 단계가 보드의 되돌리기 기록에서 만든다(lib/board/board-auto-notice.ts). 여기서 보내지 않는다.
 // --dry-run 은 보드, 기록, 커서를 쓰지 않고 알림도 보내지 않는다. 판정을 보이려고 연결한 셈 치고 같은 항목의 다음 PR 도 이어서 판정한다.
 //   항목 생성 시각을 모르면(createdAt, worker 줄, 처음 본 시각 모두 없음) 지난 머지를 거르지 않는다.
-// 출력: PR 마다 `BOARD-FOLLOW <항목> PR #<N> link <단계>[ -> <더한 단계>]|held <이유> <판정 단계>/<첫 미완료 기능 단계>|skip|wait handed-off|wait other-rows`, 끝 줄 `BOARD-FOLLOW-DONE <연결 수>`.
+// 출력: PR 마다 `BOARD-FOLLOW <항목> PR #<N> link <단계>[ -> <더한 단계>]|held <이유> <판정 단계>/<첫 미완료 기능 단계>|skip|wait handed-off`, 끝 줄 `BOARD-FOLLOW-DONE <연결 수>`.
 //   fetch 나 gh 가 실패하면 `BOARD-FOLLOW-SKIP <이유>` 를 내고 0 이다. 종료 코드: 0 성공, 1 보드나 기록을 읽거나 쓰지 못했다, 2 사용법 오류.
 import { existsSync, realpathSync } from "node:fs"
 import { join, resolve } from "node:path"
@@ -42,6 +42,7 @@ import {
   type FileChange,
   type HoldReason,
   type LinkInput,
+  type LinkPlan,
   type SpecChange,
   type StageName,
 } from "../core/feature-link.ts"
@@ -194,14 +195,19 @@ function handled(root: string, item: BoardItem, pr: MergedPr, requests: Set<stri
 // 연결 대상으로 보는 상태
 const followed = (item: Record<string, unknown>): boolean => item.status === "doing" || item.status === "wait"
 
-// 끝낼 구현 단계(numbers)를 맡은 worker 줄이 아직 머지 전인가. 걸린 PR 이 merged-pr 에 없거나, PR 없이 작업 중이다.
-// worker PR 의 머지 반영이 보는 규칙(core/feature-stages.ts 의 implementationHold 의 other-rows)과 같다
-function othersPending(item: BoardItem, steps: BoardStep[], numbers: number[]): boolean {
-  const owned = steps.filter((step) => numbers.includes(step.number) && featureStageOfLine(step.text)?.name === "implementation").map((step) => String(step.number))
+// 끝낼 단계가 마지막 구현 단계이고 그 단계를 맡은 worker 줄이 아직 머지 전이면 PR 만 잇고 단계는 두는 계획으로 바꾼다.
+// 걸린 PR 이 merged-pr 에 없거나, PR 없이 작업 중인 줄이다. worker PR 의 머지 반영(core/feature-stages.ts 의 implementationHold)과 같은 규칙이다
+function heldPlan(item: BoardItem, steps: BoardStep[], plan: LinkPlan): LinkPlan {
+  const finals = steps.filter((step) => {
+    const stage = plan.done.includes(step.number) ? featureStageOfLine(step.text) : undefined
+    return stage?.name === "implementation" && stage.part === stage.total
+  })
+  const numbers = finals.map((step) => String(step.number))
   const merged = prNumbers(item["merged-pr"])
-  return boardWorkerRows(item).some(
-    (row) => !row["feature-report"] && Boolean(row["feature-steps"]?.split(",").some((number) => owned.includes(number))) && (row.pr ? !merged.has(String(row.pr)) : row.status === "working"),
+  const waiting = boardWorkerRows(item).some(
+    (row) => !row["feature-report"] && Boolean(row["feature-steps"]?.split(",").some((number) => numbers.includes(number))) && (row.pr ? !merged.has(String(row.pr)) : row.status === "working"),
   )
+  return waiting ? { ...plan, done: plan.done.filter((number) => !numbers.includes(String(number))), add: null, status: "doing", lastStage: false } : plan
 }
 
 // 연결 쓰기의 계획 함수. 잠금 안에서 받은 항목의 줄 지문이 판정 때(rev)와 다르면 다음 틱에 다시 판정한다.
@@ -233,6 +239,8 @@ export function redesignPlan(id: string, op: BoardOp, applied: string): PurePlan
     if (!item) return [op]
     if (item["pr-rows-design"] === op.design || (op.pr && undonePrs(item).includes(op.pr))) return [op]
     if (String(item["pr-rows-design"] ?? "") !== applied) return { refuse: { kind: "retry-later", message: `읽은 뒤 ${id} 의 설계 반영이 바뀌어 저장하지 않았다` } }
+    // 새 줄이 생기면 끝난 항목도 다시 열린다. 그 사이 닫았거나 결정 대기로 바꾼 항목은 고치지 않는다
+    if (!followed(item)) return { refuse: { kind: "retry-later", message: `읽은 뒤 ${id} 의 상태가 바뀌어 저장하지 않았다` } }
     return [op]
   }
 }
@@ -483,11 +491,6 @@ export function followTick(options: FollowOptions): number {
           out(`BOARD-FOLLOW ${item.id} PR #${pr} held ${verdict.reason} ${record.stages.join("+") || "-"}/${verdict.current ?? "-"}`)
           continue
         }
-        // 같은 구현 단계를 맡은 worker 가 끝나기 전에 그 단계를 끝내면 하지 않은 구현을 두고 verify 로 넘어간다
-        if (verdict.kind === "link" && othersPending(item, steps, verdict.plan.done)) {
-          out(`BOARD-FOLLOW ${item.id} PR #${pr} wait other-rows`)
-          break
-        }
         // 설계 머지는 머지 커밋의 PR 나눔 표를 읽는다. 읽지 못하면 다음 틱에 다시 읽고, 표가 깨졌으면 보류로 알린다
         let table: { rows: unknown[]; commit: string } | undefined
         if (verdict.kind === "redesign" || verdict.stage === "technical-design") {
@@ -532,19 +535,17 @@ export function followTick(options: FollowOptions): number {
           out(`BOARD-FOLLOW ${item.id} PR #${pr} held refused ${record.stages.join("+") || "-"}/${currentStage ?? "-"}`)
           break
         }
-        out(
-          `BOARD-FOLLOW ${item.id} PR #${pr} link ${verdict.stage}${table ? " -> pr-rows" : verdict.plan.add ? ` -> ${verdict.plan.add.replace(/^\[(?:auto|ask)\] 기능 | \(앞 사건[^)]*\)$/g, "")}` : ""}`,
-        )
+        const plan = heldPlan(item, steps, verdict.plan)
+        out(`BOARD-FOLLOW ${item.id} PR #${pr} link ${verdict.stage}${table ? " -> pr-rows" : plan.add ? ` -> ${plan.add.replace(/^\[(?:auto|ask)\] 기능 | \(앞 사건[^)]*\)$/g, "")}` : ""}`)
         if (dryRun) {
           // 판정을 이어서 보이려고 반영한 셈 친다
           linked++
-          const done = new Set(verdict.plan.done)
+          const done = new Set(plan.done)
           steps = steps.map((step) => (done.has(step.number) ? { ...step, done: true } : step))
-          if (verdict.plan.add)
-            steps = [...steps, { number: Math.max(0, ...steps.map((step) => step.number)) + 1, done: false, text: `${Math.max(0, ...steps.map((step) => step.number)) + 1}. ${verdict.plan.add}` }]
+          if (plan.add) steps = [...steps, { number: Math.max(0, ...steps.map((step) => step.number)) + 1, done: false, text: `${Math.max(0, ...steps.map((step) => step.number)) + 1}. ${plan.add}` }]
           continue
         }
-        const wrote = transact(board, linkPlan(item.id, featureLinkOp(item.id, pr, verdict.plan, table), rev), { waitMs: lockWaitMs })
+        const wrote = transact(board, linkPlan(item.id, featureLinkOp(item.id, pr, plan, table), rev), { waitMs: lockWaitMs })
         if (wrote.ok) {
           record.state = "linked"
           linked++
