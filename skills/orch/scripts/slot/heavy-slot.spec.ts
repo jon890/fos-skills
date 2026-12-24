@@ -344,6 +344,11 @@ describe("Queue", () => {
     assert.equal(await claimBehind("{", "2026-12-01T00:00:00Z", "2026-12-01T03:00:00Z"), true)
   })
 
+  test("검사가 죽고 몇 초 만에 다른 프로세스가 pid 를 다시 써도 회수하고, 대기열 명령이면 산 검사로 본다", async () => {
+    assert.equal(await claimBehind(HELD, "2026-12-01T00:00:00Z", "2026-12-01T00:00:05Z"), true)
+    assert.equal(await claimBehind(HELD, "2026-12-01T00:00:00Z", "2026-12-01T00:00:06Z", ok("node /x/bin/orch.ts slot heavy -- pnpm test\n")), false)
+  })
+
   test("등록을 쓰기 전에 시작한 프로세스는 오래 자리를 쥐어도 회수하지 않는다", async () => {
     assert.equal(await claimBehind(HELD, "2026-12-01T03:00:00Z", "2026-12-01T00:00:00Z"), false)
     assert.equal(existsSync(join(slots, "900004242.json")), true)
