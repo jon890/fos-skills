@@ -7,7 +7,7 @@ import assert from "node:assert/strict"
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
-import { afterEach, beforeEach, describe, test } from "node:test"
+import { afterEach, beforeEach, describe, mock, test } from "node:test"
 import { Script } from "node:vm"
 import { main as orch } from "../../bin/orch.ts"
 import { throughEntry } from "../../tests/helpers/entry-start.ts"
@@ -181,6 +181,15 @@ describe("기록 꼴과 add", () => {
     assert.equal(existsSync(join(repo, ".orch", "night-log")), false)
   })
 
+  test("유니코드 줄 구분 문자가 든 글도 거절해 그날 기록이 깨지지 않는다", async () => {
+    for (const mark of ["\u2028", "\u2029"]) {
+      const r = await run(["add", "--section", "ask", "--text", `배포 시각을${mark}언제로 할까`])
+      assert.equal(r.code, 2, r.stdout)
+    }
+    assert.equal((await run(["add", "--section", "handled", "--text", "막힘을 풀었다"])).code, 0)
+    assert.equal((await run(["check"])).code, 0)
+  })
+
   test("사람 없는 원격 인스턴스에서는 add 가 세 절 모두 거절하고 morning 과 check 는 아무것도 하지 않는다", async () => {
     writeFileSync(join(home, "machine.json"), JSON.stringify({ machine: { unattended: true } }))
     for (const section of ["decided", "handled", "ask"]) {
@@ -207,6 +216,43 @@ describe("기록 꼴과 add", () => {
     )
     assert.ok(parsed.ok)
     assert.deepEqual(parsed.record.handled, [{ time: "05:30", text: "CI 실패를 다시 돌렸다" }])
+  })
+})
+
+describe("06시를 넘겨 기다린 add", () => {
+  test("05:59 에 부른 add 가 아침 처리의 잠금을 기다리다 06시를 넘기면 이미 처리한 전날이 아니라 그날 기록에 남긴다", () => {
+    process.env.ORCH_DIR = join(repo, ".orch")
+    mock.timers.enable({ apis: ["Date"], now: new Date("2026-12-11T20:59:50Z") })
+    const lock = inRepo(() => progressFile(repo).beside(".lock"))
+    inRepo(() =>
+      lock.write((path) => {
+        mkdirSync(join(path, ".."), { recursive: true })
+        writeFileSync(path, "아침 처리")
+      }),
+    )
+    // 잠금을 기다리는 사이 시계가 한국 시간 06:00:05 로 가고 아침 처리가 끝나 잠금이 풀린다
+    const wait = mock.method(Atomics, "wait", () => {
+      mock.timers.setTime(new Date("2026-12-11T21:00:05Z").getTime())
+      lock.write((path) => rmSync(path, { force: true }))
+      return "timed-out"
+    })
+    try {
+      const got = inRepo(() => addEntry(repo, "ask", "배포 시각을 언제로 할까"))
+      assert.equal(wait.mock.callCount(), 1)
+      assert.match(got.line, /^NIGHT-ADDED 2026-12-12 ask /)
+    } finally {
+      wait.mock.restore()
+      mock.timers.reset()
+    }
+    const parsed = parseRecord(
+      readFileSync(
+        inRepo(() => recordPath(repo, "2026-12-12")),
+        "utf8",
+      ),
+      "2026-12-12",
+    )
+    assert.ok(parsed.ok)
+    assert.deepEqual(parsed.record.ask, [{ time: "06:00", text: "배포 시각을 언제로 할까" }])
   })
 })
 

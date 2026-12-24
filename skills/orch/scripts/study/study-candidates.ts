@@ -1,6 +1,7 @@
 // 공부 후보(<orch 루트>/study/<slug>.md)를 더하고, 고르고, 상태를 바꾸고, 옛 표 파일을 옮긴다.
 //
 // 이 명령은 파일의 머리 칸만 고치고 본문(자유 메모)은 그대로 둔다. 본문은 에이전트가 파일을 직접 고쳐 쌓는다.
+// add, set, migrate 는 <orch 루트>/study/.lock(modules/file-lock.ts) 안에서 읽고 판단하고 쓴다. 여러 worker 가 함께 불러도 서로의 후보를 덮지 않는다.
 // 파일 형식과 상태 전이는 lib/records/study.ts 머리 주석이, 적는 기준과 고른 뒤의 순서는 lib/help/records.ts 의 도움말이 소유한다.
 //
 // 사용법:
@@ -16,7 +17,8 @@
 //     migrate   옛 표 파일 candidates.md 의 줄마다 `<slug>.md` 를 만들고 옛 파일을 --trash 로 옮긴다. 한 번만 돌린다.
 //               --slug 는 `<표의 번호>=<slug>` 이고 모든 줄에 준다. 상태는 그대로, 적은 날은 옛 파일의 수정 날짜로 적는다.
 //               표 앞뒤의 글은 옮기지 않는다. 규칙은 스킬 문서와 오버레이가 소유한다.
-//               하나라도 못 옮기면(slug 가 빠졌다, 틀렸다, 겹친다, 같은 후보가 이미 있다) 아무 파일도 만들지 않는다
+//               하나라도 못 옮기면(slug 가 빠졌다, 틀렸다, 겹친다, 같은 후보가 이미 있다) 아무 파일도 만들지 않는다.
+//               옛 파일을 옮기기 전에 끊겼으면 같은 명령을 다시 돌린다. 앞 실행이 같은 내용으로 만든 파일은 그대로 두고 마저 옮긴다
 //     --trash   옛 파일을 옮길 폴더. 기본 ~/.Trash/orch-study-<오늘>
 //     --repo    orch 루트를 찾을 저장소. 기본은 작업 디렉터리. 루트는 lib/paths.ts 의 orchDir 이 정한다
 //
@@ -29,16 +31,17 @@
 //
 // 종료 코드:
 //     0  했다
-//     1  하지 않았다. 같은 후보가 있다, 후보가 없다, 바꿀 수 없는 상태다, 옛 파일이 없다, migrate 의 slug 가 빠졌다
+//     1  하지 않았다. 같은 후보가 있다, 후보가 없다, 바꿀 수 없는 상태다, 옛 파일이 없다, migrate 의 slug 가 빠졌다, 잠금을 잡지 못했다
 //     2  사용법 오류
 //
 // 옵션은 고유 접두로 줄여 쓸 수 있다(lib/args.ts).
 
-import { existsSync, mkdirSync, readFileSync, realpathSync, renameSync, statSync } from "node:fs"
+import { existsSync, mkdirSync, readFileSync, realpathSync, statSync } from "node:fs"
 import { homedir } from "node:os"
-import { basename, join } from "node:path"
+import { join, sep } from "node:path"
 import { fileURLToPath } from "node:url"
 import { parseArgs } from "node:util"
+import { LockTimeout, withFileLock } from "../../../../modules/file-lock.ts"
 import { writeFileAtomic } from "../../../../modules/kit/atomic-write.ts"
 import { expandArgs } from "../lib/args.ts"
 import { usageError } from "../lib/help/format.ts"
@@ -53,7 +56,7 @@ import {
   type Status,
   isOpen,
   localDate,
-  oneLine,
+  oneLine as joinLines,
   parseLegacy,
   render,
   sameTopic,
@@ -62,6 +65,7 @@ import {
   validSlug,
   withField,
 } from "../lib/records/study.ts"
+import { moveToTrash } from "../lib/spec/spec.ts"
 
 const OPTIONS = {
   open: { type: "boolean" },
@@ -104,6 +108,17 @@ function usageProblem(verb: string | undefined, problem: string): string {
   // add 는 거절할 때도 적는 기준을 보여야 해서 도움말 전체를 낸다
   if (!doc || verb === "add") return `${help(verb === "add" ? verb : undefined)}\nstudy-candidates: ${problem}`
   return usageError(doc, `study-candidates: ${problem}`)
+}
+
+// 머리 칸은 한 줄이다. 칸을 읽는 정규식의 `.` 이 U+2028, U+2029 에서도 끊겨 이 문자도 빈칸으로 바꾼다
+function oneLine(value: string): string {
+  return joinLines(value.replace(/[\u2028\u2029]/g, " "))
+}
+
+// 후보 폴더의 잠금 안에서 일한다. 폴더가 없으면 만들지 않고 그대로 일한다. 바꿀 후보도 없기 때문이다
+function locked(dir: string, work: () => void): void {
+  if (existsSync(dir)) withFileLock(`${dir}${sep}`, work)
+  else work()
 }
 
 function need(value: string | undefined, name: string): string {
@@ -152,11 +167,13 @@ function add(dir: string, repo: string, values: Values): void {
     "적은 날": localDate(),
   }
   const file = join(dir, `${slug}.md`)
-  const found = clash(scan(dir).candidates, slug, fields["주제"])
-  if (found) throw new Refused(`같은 후보가 이미 있다(${found.values["상태"] ?? "상태 모름"}): ${found.file}`)
-  if (existsSync(file)) throw new Refused(`파일이 이미 있다: ${file}`)
   ensure("study", repo)
-  writeFileAtomic(file, render(fields, values.memo ?? ""))
+  locked(dir, () => {
+    const found = clash(scan(dir).candidates, slug, fields["주제"])
+    if (found) throw new Refused(`같은 후보가 이미 있다(${found.values["상태"] ?? "상태 모름"}): ${found.file}`)
+    if (existsSync(file)) throw new Refused(`파일이 이미 있다: ${file}`)
+    writeFileAtomic(file, render(fields, values.memo ?? ""))
+  })
   process.stdout.write(`ADDED ${slug} ${file}\n`)
 }
 
@@ -205,34 +222,31 @@ function migrate(dir: string, values: Values): void {
     const slug = given.get(row.index) as string
     const [topic, question, origin, ref, state] = row.cells.map(oneLine)
     const file = join(dir, `${slug}.md`)
-    const found = clash(existing, slug, topic)
+    const text = render({
+      주제: topic,
+      질문: question,
+      "생긴 곳": origin,
+      참고: ref,
+      상태: state,
+      "적은 날": localDate(added),
+    })
+    // 앞 실행이 이 줄로 만들고 끊긴 파일이다. 같은 내용이라 다시 써도 달라지지 않는다
+    const resumed = existsSync(file) && readFileSync(file, "utf8") === text
+    const found = clash(resumed ? existing.filter((c) => c.file !== file) : existing, slug, topic)
     const twin = planned.find((p) => p.slug === slug || sameTopic(p.topic, topic))
     if (found) problems.push(`${row.index} 번과 같은 후보가 이미 있다: ${found.file}`)
     else if (twin) problems.push(`${row.index} 번이 앞 줄과 slug 나 주제가 겹친다: ${twin.slug}`)
-    else if (existsSync(file)) problems.push(`${row.index} 번의 파일이 이미 있다: ${file}`)
+    else if (!resumed && existsSync(file)) problems.push(`${row.index} 번의 파일이 이미 있다: ${file}`)
     if (statusOf(state) === null) process.stderr.write(`study-candidates: ${row.index} 번의 상태를 모른다. 그대로 옮긴다: ${state}\n`)
-    planned.push({
-      file,
-      slug,
-      topic,
-      text: render({
-        주제: topic,
-        질문: question,
-        "생긴 곳": origin,
-        참고: ref,
-        상태: state,
-        "적은 날": localDate(added),
-      }),
-    })
+    planned.push({ file, slug, topic, text })
   }
   if (problems.length > 0) throw new Refused(`옮기지 않았다.\n${problems.join("\n")}`)
-  for (const p of planned) writeFileAtomic(p.file, p.text)
-  process.stdout.write(`MIGRATED ${planned.length} ${dir}\n`)
+  // 휴지통을 쓸 수 없으면 후보를 만들기 전에 멈춘다
   const trash = values.trash ?? join(homedir(), ".Trash", `orch-study-${localDate()}`)
   mkdirSync(trash, { recursive: true })
-  let dest = join(trash, basename(legacy))
-  if (existsSync(dest)) dest = join(trash, `candidates-${process.pid}-${Date.now()}.md`)
-  renameSync(legacy, dest)
+  for (const p of planned) writeFileAtomic(p.file, p.text)
+  process.stdout.write(`MIGRATED ${planned.length} ${dir}\n`)
+  const dest = moveToTrash(legacy, trash)
   process.stdout.write(`TRASHED ${legacy} ${dest}\n`)
 }
 
@@ -265,12 +279,16 @@ export function main(argv: string[]): number {
     if (command !== "migrate") warnLegacy(dir)
     if (command === "list") list(dir, values)
     else if (command === "add") add(dir, repo, values)
-    else if (command === "set") set(dir, values)
-    else migrate(dir, values)
+    else if (command === "set") locked(dir, () => set(dir, values))
+    else locked(dir, () => migrate(dir, values))
   } catch (e) {
     if (e instanceof Usage) {
       process.stderr.write(`${usageProblem(command, e.message)}\n`)
       return 2
+    }
+    if (e instanceof LockTimeout) {
+      process.stderr.write(`study-candidates: ${e.message}\n`)
+      return 1
     }
     if (e instanceof Refused) {
       process.stderr.write(`study-candidates: ${studyNext(e.message)}\n`)

@@ -26,6 +26,7 @@ import {
   statusOf,
   textProblem,
   withFact,
+  withField,
   withMemo,
 } from "./knowledge.ts"
 
@@ -181,6 +182,27 @@ describe("묶음과 회신 꼴", () => {
     assert.deepEqual(replyOutcome("failed", "검사 실패", undefined), { action: "set", value: "후보", memo: "보낸 요청이 실패했다: 검사 실패" })
     assert.deepEqual(replyOutcome("rejected", "범위 밖", undefined), { action: "set", value: "뺌: 범위 밖" })
     for (const state of ["sent", "accepted", "held"]) assert.deepEqual(replyOutcome(state, null, undefined), { action: "wait" })
+  })
+
+  test("다른 저장소가 보낸 회신 이유에 유니코드 줄 구분 문자가 들어도 뺀 후보로 다시 읽히고 같은 주제를 막는다", () => {
+    for (const mark of ["\u2028", "\u2029"]) {
+      const sent = parse(render({ ...team, 상태: "보냄: R3 2026-12-12" }, []), "a")
+      assert.ok(sent)
+      const reply = parseReplySummary(`a\t뺌\t이미${mark}있다`).get("a")
+      const outcome = replyOutcome("done", null, reply)
+      assert.ok(outcome.action === "set")
+      const saved = parse(withField(sent.lines, sent, "상태", outcome.value).join("\n"), "a")
+      assert.ok(saved)
+      assert.equal(saved.status, "뺌")
+      assert.equal(saved.values["상태"], "뺌: 이미 있다")
+      const key = keyOf(saved)
+      assert.ok(key)
+      assert.equal(decideAdd([saved], key).action, "dropped")
+    }
+  })
+
+  test("새 후보의 머리 칸에 유니코드 줄 구분 문자가 들어도 주제를 다시 읽는다", () => {
+    assert.equal(parse(render({ ...team, 주제: "배포\u2028절차" }, []), "a")?.values["주제"], "배포 절차")
   })
 
   test("사실 줄 묶음은 메모 줄을 앞 사실에 붙이고, 앞 몇 묶음만 남길 수 있다", () => {
