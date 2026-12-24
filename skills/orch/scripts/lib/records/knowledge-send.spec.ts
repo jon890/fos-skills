@@ -369,6 +369,19 @@ describe("보내기", () => {
     assert.match(status(id), /^넘김: /)
   })
 
+  test("직접 처리할 본문을 만든 뒤 다시 묶으며 겹침 표시가 바뀌어도 처리 결과를 넘김으로 적는다", async () => {
+    const id = add("배포 절차")
+    bundle()
+    const { deps: d } = deps({ findMain: () => ({ kind: "main", run: "run-a", terminal: "self", alive: [] }) })
+    assert.match((await send(d, { chat: true })).lines[0], /^KNOWLEDGE-SELF /)
+    // 처리한 문서가 머지돼 다음 날 겹침 검색에 걸린다
+    writeFileSync(join(repo, ".orch", "config.json"), JSON.stringify({ knowledge: { repo: context, search: ["find"] } }))
+    const search = () => ({ code: 0, stdout: "team/deploy.md\t2026-12-12\n", timedOut: false })
+    bundleStep(repo, { now: new Date("2026-12-13T01:00:00Z"), out: () => {}, warn: () => {}, deps: { contextDir: () => context, search } })
+    assert.match(readFileSync(join(repo, ".orch/knowledge", `${id}.md`), "utf8"), /^겹침: team\/deploy\.md$/m)
+    assert.deepEqual(setStatus(repo, id, "넘김", "https://example.invalid/pr/2"), { ok: true, id, value: "넘김: https://example.invalid/pr/2" })
+  })
+
   test("채팅 승인은 카드를 닫고 전송 ID 끝이 chat 이다", async () => {
     add("배포 절차")
     bundle()
@@ -427,6 +440,41 @@ describe("보내기", () => {
     assert.equal(again.calls.delivers[0].run, "run-a")
     assert.equal(again.calls.delivers[0].deliveryId, failed.calls.delivers[0].deliveryId)
     assert.deepEqual((await send(deps().deps)).lines, ["KNOWLEDGE-ALREADY-SENT R12"])
+  })
+
+  test("앞 묶음이 전송 실패로 재시도를 기다리면 이미 승인받은 다음 날 묶음으로 같은 후보를 또 보내지 않는다", async () => {
+    const both = add("배포 절차")
+    bundle()
+    const later = add("휴가 신청")
+    bundle(undefined, new Date("2026-12-13T01:00:00Z"))
+    assert.equal((await send(deps({ number: null, error: "수신 불가" }).deps)).code, 1)
+
+    const second = deps({ number: 13 })
+    assert.deepEqual(await send(second.deps, { card: "knowledge-2026-12-13" }), { code: 0, lines: ["KNOWLEDGE-SENT R13 1"] })
+    const body = readFileSync(second.calls.delivers[0].bodyFile, "utf8")
+    assert.ok(body.includes(`### ${later}`))
+    assert.ok(!body.includes(`### ${both}`), "재시도할 묶음의 후보는 뺀다")
+    assert.equal(status(both), "후보")
+
+    const first = deps({ number: 12 })
+    assert.equal((await send(first.deps)).code, 0)
+    assert.ok(readFileSync(first.calls.delivers[0].bodyFile, "utf8").includes(`### ${both}`))
+    assert.match(status(both), /^보냄: R12 /)
+  })
+
+  test("보낼 후보가 모두 재시도를 기다리는 앞 묶음에 있으면 승인을 쓰지 않고 멈춘다", async () => {
+    const id = add("배포 절차")
+    bundle()
+    bundle(undefined, new Date("2026-12-13T01:00:00Z"))
+    assert.equal((await send(deps({ number: null, error: "수신 불가" }).deps)).code, 1)
+    const before = readKnowledgeState(repo)
+    const second = deps({ number: 13 })
+    const { code, lines } = await send(second.deps, { card: "knowledge-2026-12-13" })
+    assert.equal(code, 1)
+    assert.match(lines[0], /^KNOWLEDGE-SEND-FAIL /)
+    assert.deepEqual([second.calls.checks, second.calls.delivers.length], [0, 0])
+    assert.deepEqual(readKnowledgeState(repo), before)
+    assert.equal(status(id), "후보")
   })
 
   test("요청 번호가 남은 알림 거절은 보냄으로 바꾸고 회신을 기다린다", async () => {
@@ -488,6 +536,26 @@ describe("보낸 결과 읽기", () => {
       lines.some((l) => l.startsWith("KNOWLEDGE-BUNDLE 2026-12-13 ")),
       lines.join("\n"),
     )
+  })
+
+  test("실패 회신을 진행 표시에만 적고 끊기면 다음 묶음 단계가 회신을 다시 읽어 후보로 되돌린다", async () => {
+    const [a] = await sent()
+    const state = readKnowledgeState(repo)
+    state.days["2026-12-12"].returned = [a]
+    writeState(repo, state)
+    bundle(reply("failed", null, "받는 쪽 검사 실패"), next)
+    assert.equal(status(a), "후보")
+  })
+
+  test("다시 열려 다른 묶음으로 보낸 후보는 요청 번호가 같아도 앞 묶음의 회신으로 바꾸지 않는다", async () => {
+    const [a] = await sent()
+    bundle(reply("failed", null, "받는 쪽 검사 실패"), next)
+    await send(deps({ number: 12 }).deps, { card: "knowledge-2026-12-13" })
+    assert.match(status(a), /^보냄: R12 /)
+    const asked: string[] = []
+    const query: ReplyQuery = (q) => (asked.push(q.deliveryId), { ok: true, state: "accepted", reason: null, summary: null })
+    bundle(query, new Date("2026-12-14T01:00:00Z"))
+    assert.deepEqual(asked, ["knowledge-2026-12-13-3"])
   })
 
   test("거절 회신은 줄이 없는 후보를 모두 뺌과 거절 이유로 바꾼다", async () => {

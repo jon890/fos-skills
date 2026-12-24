@@ -16,8 +16,8 @@ import { main as feedbackCandidates } from "../../feedback/feedback-candidates.t
 import type { GhCall } from "../github/gh-port.ts"
 import { withGhCall } from "../github/gh-port.ts"
 import type { RunResult } from "../proc.ts"
-import { collectFeedback, feedbackRepos, finishedLocal, localFeedbackCount, notifyFeedback, prResult, releasedVersion, sentMarker, trashFinished, versionResult } from "./feedback-loop.ts"
-import { duplicateOf, parse, render } from "./feedback.ts"
+import { collectFeedback, feedbackRepos, finishedLocal, localFeedbackCount, notifyFeedback, prResult, releasedVersion, saveStatus, sentMarker, trashFinished, versionResult } from "./feedback-loop.ts"
+import { type Candidate, duplicateOf, parse, render } from "./feedback.ts"
 
 let root: string, core: string, local: string, merged: string
 let mem: MemoryGit
@@ -552,6 +552,150 @@ test("메시지 뒤 휴지통 이동이 실패해도 같은 알림을 다시 보
   assert.equal(existsSync(`${file}.sent`), true)
   notifyFeedback(collectFeedback(repos), trash, deps)
   assert.equal(count, 1)
+})
+
+const reposOf = () => [
+  { name: "fos-skills", path: core },
+  { name: "sample", path: local },
+]
+const statusOf = (file: string) => parse(readFileSync(file, "utf8"))?.values.상태
+// 메시지 본문을 모으는 가짜 전송. before 는 전송하는 동안 할 일이다
+function sender(before: () => void = () => {}) {
+  const sent: string[] = []
+  return {
+    sent,
+    deps: {
+      findMain: () => ({ kind: "main" as const, run: "run", terminal: "terminal", alive: ["run"] }),
+      notifyRun: (_run: string, _kind: string, body: string) => {
+        before()
+        sent.push(body)
+        return { ok: true as const, id: "sent" }
+      },
+    },
+  }
+}
+
+test("메시지를 보내다 끊기면 보낸 표시가 남지 않아 다음 실행이 다시 보낸다", () => {
+  const file = candidate(local, "accepted", "채택 #2", "core 스킬")
+  const trash = join(root, "trash")
+  // 전송 중에 프로세스가 끝난 것을 예외로 흉내 낸다
+  const cut = sender(() => {
+    throw new Error("끊김")
+  })
+  assert.throws(() => notifyFeedback(collectFeedback(reposOf(), trash), trash, cut.deps), /끊김/)
+  assert.equal(existsSync(sentMarker(file)), false)
+  const again = sender()
+  notifyFeedback(collectFeedback(reposOf(), trash), trash, again.deps)
+  assert.equal(again.sent.length, 1)
+  assert.equal(existsSync(join(trash, "sample", "accepted.md")), true)
+})
+
+test("모아 본 뒤에 바뀌거나 사라진 후보는 옛 글로 되돌리거나 다시 알리지 않는다", () => {
+  const changed = candidate(local, "changed", "채택 #2", "core 스킬")
+  const removed = candidate(local, "removed", "채택 #2", "core 스킬")
+  const shown = candidate(local, "shown", "기각(이유)", "core 스킬")
+  const trash = join(root, "trash")
+  const collected = collectFeedback(reposOf(), trash)
+  candidate(local, "changed", "채택 #7", "core 스킬")
+  rmSync(removed)
+  rmSync(shown)
+  const { sent, deps } = sender()
+  notifyFeedback(collected, trash, deps)
+  assert.equal(statusOf(changed), "채택 #7")
+  assert.equal(existsSync(removed), false)
+  assert.deepEqual(sent, [])
+  assert.deepEqual([changed, removed, shown].map(sentMarker).filter(existsSync), [])
+})
+
+test("보내는 동안 다른 쪽이 옮긴 후보의 전송 표시를 남기지 않는다", () => {
+  const file = candidate(local, "accepted", "채택 #2", "core 스킬")
+  const trash = join(root, "trash")
+  const { deps } = sender(() => rmSync(file))
+  notifyFeedback(collectFeedback(reposOf(), trash), trash, deps)
+  assert.equal(existsSync(sentMarker(file)), false)
+})
+
+test("대표가 다시 다른 후보의 중복이면 마지막 대표의 결과를 기다리고 알린다", () => {
+  const top = candidate(local, "top", "후보", "core 스킬")
+  candidate(local, "middle", "기각(중복: top)", "core 스킬")
+  candidate(core, "leaf", "기각(중복: sample/middle)", "core 스킬")
+  const leaf = () => collectFeedback(reposOf(), join(root, "trash")).rows.find((row) => row.candidate.slug === "leaf")!
+  assert.equal(leaf().group, "버전 대기")
+  candidate(local, "top", "채택 #2", "core 스킬")
+  assert.deepEqual([leaf().group, leaf().pr, leaf().version, leaf().resultStatus], ["보낼 알림", 2, "1.1.0", undefined])
+  candidate(local, "top", "기각(효과 없음)", "core 스킬")
+  assert.equal(leaf().resultStatus, "기각(대표 sample/top: 기각(효과 없음))")
+  rmSync(top)
+  assert.equal(leaf().resultStatus, "기각(대표 없음: sample/top)")
+  // 서로 가리키면 끝이 없으므로 지금처럼 가리킨 후보의 상태를 알린다
+  candidate(local, "top", "기각(중복: middle)", "core 스킬")
+  assert.equal(leaf().group, "보낼 알림")
+})
+
+test("다른 저장소 몫 대표의 PR 이 머지되면 플러그인 버전을 찾지 않고 저장소 PR 로 알린다", () => {
+  gh = () => ok(JSON.stringify({ state: "MERGED", mergeCommit: { oid: "f".repeat(40) } }))
+  candidate(local, "representative", "채택 #9", "이 저장소")
+  candidate(local, "duplicate", "기각(중복: representative)", "core 스킬")
+  const trash = join(root, "trash")
+  const collected = collectFeedback(reposOf(), trash)
+  const row = collected.rows.find((one) => one.candidate.slug === "duplicate")!
+  assert.deepEqual([row.group, row.pr, row.version, row.detail], ["보낼 알림", 9, undefined, undefined])
+  const { sent, deps } = sender()
+  notifyFeedback(collected, trash, deps)
+  assert.deepEqual(sent, ["duplicate: PR #9, 버전 저장소 PR"])
+  assert.equal(statusOf(join(trash, "sample", "duplicate.md")), "반영됨 #9 (저장소 PR)")
+  // 휴지통에 간 그 후보를 대표로 가리키는 후보도 플러그인 버전으로 읽지 않는다
+  candidate(local, "second", "기각(중복: duplicate)", "core 스킬")
+  notifyFeedback(collectFeedback(reposOf(), trash), trash, deps)
+  assert.equal(sent[1], "second: PR #9, 버전 저장소 PR")
+})
+
+test("대표 파일이나 그 폴더를 읽지 못하면 대표가 없다고 기각하지 않고 조회 실패로 남긴다", () => {
+  const file = candidate(local, "representative", "채택 #2", "core 스킬")
+  writeFileSync(file, `${readFileSync(file, "utf8")}손으로 더한 줄\n`)
+  const duplicate = candidate(local, "duplicate", "기각(중복: representative)", "core 스킬")
+  const broken = join(root, "broken")
+  mkdirSync(join(broken, ".orch"), { recursive: true })
+  git(broken, "init", "-q", "-b", "main")
+  writeFileSync(join(broken, ".orch", "feedback"), "파일이므로 읽을 수 없다")
+  candidate(local, "elsewhere", "기각(중복: broken/representative)", "core 스킬")
+  const trash = join(root, "trash")
+  const collected = collectFeedback([...reposOf(), { name: "broken", path: broken }], trash)
+  assert.deepEqual(
+    collected.rows.map((row) => [row.candidate.slug, row.group]),
+    [
+      ["duplicate", "조회 실패"],
+      ["elsewhere", "조회 실패"],
+    ],
+  )
+  const { sent, deps } = sender()
+  notifyFeedback(collected, trash, deps)
+  assert.deepEqual(sent, [])
+  assert.equal(statusOf(duplicate), "기각(중복: representative)")
+})
+
+test("기각 이유의 $ 표현을 바꾸지 않고 상태에 적는다", () => {
+  const reason = "기각(대표 rep: 기각($$ 와 $& 와 $' 를 쓴다))"
+  const file = candidate(local, "duplicate", "기각(중복: rep)", "core 스킬")
+  saveStatus(parse(readFileSync(file, "utf8"), file, "duplicate") as Candidate, reason)
+  assert.equal(statusOf(file), reason)
+})
+
+test("휴지통에 같은 이름이 열 개를 넘어도 가장 나중 대표의 결과를 읽는다", () => {
+  const trash = join(root, "trash")
+  mkdirSync(join(trash, "sample"), { recursive: true })
+  for (const [suffix, status] of [
+    ["", "기각(첫 판정)"],
+    [".9", "기각(아홉째 판정)"],
+    [".10", "반영됨 #2 (1.1.0)"],
+  ]) {
+    const file = candidate(local, "same", status, "core 스킬")
+    writeFileSync(join(trash, "sample", `same.md${suffix}`), readFileSync(file, "utf8"))
+    rmSync(file)
+  }
+  candidate(local, "duplicate", "기각(중복: same)", "core 스킬")
+  const [row] = collectFeedback(reposOf(), trash).rows
+  assert.deepEqual([row.pr, row.version, row.resultStatus], [2, "1.1.0", undefined])
 })
 
 nodeTest("실제 Orca 목록 형식과 읽지 못하는 저장소를 명령에서 표시한다", async () => {
