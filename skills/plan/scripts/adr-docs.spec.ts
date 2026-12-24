@@ -104,3 +104,16 @@ test("기준과 비교할 때 다른 워크트리의 기록을 정리하지 않�
   assert.ok(calls.some((call) => call.startsWith("worktree remove")))
   assert.ok(!calls.some((call) => call.startsWith("worktree prune")), calls.join("\n"))
 })
+
+test("닫지 않은 목록 안 코드 블록은 그 항목에서 끝난다", () => {
+  for (const block of ["- ```sh\n  npm ci\n", "- ~~~글~~~\n\n", "글\n\n    - ```\n"]) {
+    const r = check(repo({ "a.md": `${block}\n다음 [b](gone.md)\n` }))
+    assert.equal(r.code, 1, block)
+    assert.match(r.out.join("\n"), /BROKEN_LINK gone\.md/)
+  }
+})
+
+test("링크의 대상과 제목 안에 든 대괄호는 다른 링크가 아니다", () => {
+  const r = check(repo({ "b.md": "글\n", "app/[id](x)/y.md": "글\n", "a.md": '[a](b.md "[c](d.md) 참고")\n[a](app/[id](x)/y.md)\n' }))
+  assert.deepEqual([r.code, r.out], [0, []])
+})

@@ -52,21 +52,31 @@ test("인라인 코드의 주석 여는 기호는 뒤의 절을 가리지 않는
   refused(check(spec, DESIGN), /설계로 넘길 것/)
 })
 
-test("앞 파이프를 빠뜨린 표 행도 검사한다", () => {
-  refused(check(edited(VALID_REQ, "| REQ2 |", "REQ2 |"), edited(DESIGN, /\| REQ2 .*\n/, "")), /연결하지 않은 요구사항: REQ2/)
-  refused(check(edited(VALID_REQ, "| DECISION2 | 반복 응답 | 200 |", "DECISION2 | 반복 응답 | 미정 |")), /DECISION2: 답이 닫히지 않았다/)
-  refused(check(VALID_REQ, edited(DESIGN, "## 책임과 경계", "REQ7 | 없는 요구 |\n## 책임과 경계")), /스펙에 없는 요구사항 ID/)
+test("앞 파이프를 빠뜨린 표 행을 건너뛰지 않고 알린다", () => {
+  refused(check(edited(VALID_REQ, "| REQ2 |", "REQ2 |"), edited(DESIGN, /\| REQ2 .*\n/, "")), /REQ2: 표 행이 `\|` 로 시작하지 않는다/)
+  refused(check(edited(VALID_REQ, "| DECISION2 | 반복 응답 | 200 |", "DECISION2 | 반복 응답 | 미정 |")), /DECISION2: 표 행이 `\|` 로 시작하지 않는다/)
+  refused(check(VALID_REQ, edited(DESIGN, "## 책임과 경계", "REQ7 | 없는 요구 |\n## 책임과 경계")), /REQ7: 표 행이 `\|` 로 시작하지 않는다/)
 })
 
-test("앞 파이프가 없어도 확인 뒤 바뀐 행을 찾는다", () => {
-  const repo = new Repo("check-feature-", true)
-  repo.file("spec.md", VALID_REQ)
-  repo.git("add", ".")
-  repo.git("commit", "--quiet", "-m", "spec")
-  repo.git("update-ref", "refs/remotes/origin/main", repo.git("rev-parse", "HEAD").trim())
-  repo.git("symbolic-ref", "refs/remotes/origin/HEAD", "refs/remotes/origin/main")
-  repo.file("spec.md", edited(VALID_REQ, "| REQ1 | 권한 | 타 사용자는 거부 |", "REQ1 | 권한 | 모두 허용 |"))
-  refused(repo.run(FEATURE, ["spec.md"]), /REQ1.*바뀌었다/)
+test("표와 떨어진 문단은 ID 와 파이프가 있어도 표 행이 아니다", () => {
+  const spec = edited(VALID_REQ, "## 설계", "\nREQ1 의 상태 값은 open|closed 중 하나다.\n\n## 설계")
+  const done = check(`${spec}\nD-1 은 하루 전이고 답은 예|아니오 로 받는다.\n`)
+  assert.equal(done.code, 0, done.stdout)
+})
+
+test("설계 분량은 주석을 빼고 센다", () => {
+  const design = `${DESIGN}\n<!-- ${"가".repeat(5000)} -->\n`
+  const done = check(VALID_REQ, design)
+  assert.equal(done.code, 0, done.stdout)
+  assert.doesNotMatch(done.stderr, /본문이 .*자로 기준/)
+})
+
+test("PR 나눔 표는 표를 나중에 읽는 쪽과 같이 주석 안의 요구사항까지 맞춰 본다", () => {
+  const spec = edited(VALID_REQ, "## 설계", "\n<!--\n| REQ3 | 알림 | 보낸다 |\n-->\n## 설계")
+  const table = "## PR 나눔\n\n| 번호 | 이름 | 맡는 요구사항 | 앞 PR |\n| --- | --- | --- | --- |\n| 1 | 취소 | REQ1, REQ2 | - |\n"
+  assert.equal(check(VALID_REQ, DESIGN + table).code, 0)
+  refused(check(spec, DESIGN + table), /REQ3/)
+  assert.equal(check(spec, DESIGN).code, 0)
 })
 
 test("결정한 사용자 날짜는 달력에 있어야 한다", () => {

@@ -122,7 +122,7 @@ const inlineDecisions = (line: Line) => line.h2 === "기술 설계" && line.h3 =
 function idRows(text: string, wanted: (line: Line) => boolean, id: RegExp): Map<string, Row> {
   const rows = new Map<string, Row>()
   for (const line of documentLines(text)) {
-    if (!wanted(line) || !hasCellSeparator(line.text)) continue
+    if (!wanted(line) || !pyStrip(line.text).startsWith("|")) continue
     const cells = cellsOf(line.text)
     if (cells.length > 0 && id.test(cells[0]) && !rows.has(cells[0])) rows.set(cells[0], { no: line.no, cells })
   }

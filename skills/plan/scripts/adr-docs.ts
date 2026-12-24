@@ -107,6 +107,7 @@ import { dirname, join, posix, relative, resolve, sep } from "node:path"
 import { isMain, spawnSync, write } from "./io.ts"
 import { searchOrder } from "./overlay_paths.ts"
 import { cell as overlayCell, codes, targets } from "./overlay_values.ts"
+import { fenceReader } from "./visible_text.ts"
 
 export type IndexMode = "generated" | "ids"
 export type Options = {
@@ -239,48 +240,31 @@ export function readOverlayDefaults(root: string): ArgDefaults {
 
 const BOM = /^\uFEFF/
 
-// 여는 펜스. 목록 안에 4칸 넘게 들여 쓴 펜스도 펜스로 본다. 들여쓴 블록 안 예시 링크를 본문으로 읽지 않게 한다.
-// 목록 표시(`1. `)나 인용 표시(`> `)와 같은 줄에서도 연다. 백틱 펜스의 뒤에 백틱이 또 있으면 펜스가 아니라 코드 스팬이다.
-const FENCE = /^((?:\s*(?:>|(?:[-*+]|\d+[.)])(?=\s)))*)\s*(`{3,}(?!.*`)|~{3,})/
-const FENCE_END = /^\s*(`{3,}|~{3,})\s*$/
-const QUOTE = /^(?:\s*>)+/
-
 // 목록 항목의 머리. 목록 안에서 들여 쓴 줄은 코드 블록이 아니라 항목의 이어지는 내용이다.
 const LIST_ITEM = /^ {0,3}(?:[-*+]|\d+[.)])(?:\s|$)/
 const INDENTED = /^(?: {4}|\t)/
 
 // 코드 블록에 든 줄. 펜스 블록과, 빈 줄 뒤 4칸(탭) 들여 쓴 코드 블록이다. 검사(prose)와 supersede 가 같은 판정을 쓴다.
 function hiddenFlags(lines: string[]): boolean[] {
-  let fence: { token: string; quoted: boolean } | null = null
+  const fence = fenceReader()
   let inList = false
   let indented = false
   let prevBlank = true
   return lines.map((raw, index) => {
     const line = index === 0 ? raw.replace(BOM, "") : raw
     const blank = line.trim() === ""
-    let hidden = false
-    // 인용이 끝나면 그 안에서 연 펜스도 끝난다
-    if (fence?.quoted && !QUOTE.test(line)) fence = null
-    if (fence !== null) {
-      const token = FENCE_END.exec(fence.quoted ? line.replace(QUOTE, "") : line)?.[1]
-      if (token && token[0] === fence.token[0] && token.length >= fence.token.length) fence = null
-      prevBlank = blank
-      return true
-    }
+    // 들여쓴 코드 블록 안이거나 그 첫 줄이 목록 표시로 시작하면 펜스를 열지 않는다
     if (indented && !blank && !INDENTED.test(line)) indented = false
-    const open = indented ? null : FENCE.exec(line)
-    if (open) {
-      fence = { token: open[2], quoted: open[1].includes(">") }
-      if (LIST_ITEM.test(line)) inList = true
-      hidden = true
-    } else if (indented) hidden = true
-    else if (!inList && prevBlank && INDENTED.test(line) && !blank) {
-      indented = true
-      hidden = true
-    } else if (LIST_ITEM.test(line)) inList = true
-    else if (!blank && !/^\s/.test(line)) inList = false
+    const startsCode = !inList && prevBlank && !blank && INDENTED.test(line)
+    const fenced = fence(line, !indented && !(startsCode && !/^\s*[`~]/.test(line)))
     prevBlank = blank
-    return hidden
+    if (fenced === "open" && LIST_ITEM.test(line)) inList = true
+    if (fenced) return true
+    if (startsCode) indented = true
+    if (indented) return true
+    if (LIST_ITEM.test(line)) inList = true
+    else if (!blank && !/^\s/.test(line)) inList = false
+    return false
   })
 }
 
@@ -418,9 +402,14 @@ export function linksOf(lines: string[]): Link[] {
     const def = REFERENCE_DEF.exec(line)
     if (def) links.push({ line: i + 1, text: null, target: def[2].replace(/^<|>$/g, "") })
     // 링크 글 안의 대괄호와 이미지도 짝을 맞춰, 바깥 링크와 안쪽 이미지의 대상을 모두 낸다
+    // 대상과 제목 안의 대괄호는 링크가 아니다
+    const destinations: [number, number][] = []
     for (const [start, end] of [...bracketEnds(line)].sort((a, b) => a[0] - b[0])) {
-      const target = line[end + 1] === "(" ? inlineDestination(line, end + 2)?.target : undefined
-      if (target) links.push({ line: i + 1, text: line.slice(start + 1, end), target })
+      if (line[end + 1] !== "(" || destinations.some(([from, to]) => start >= from && start < to)) continue
+      const found = inlineDestination(line, end + 2)
+      if (!found?.target) continue
+      destinations.push([end + 2, found.end])
+      links.push({ line: i + 1, text: line.slice(start + 1, end), target: found.target })
     }
   })
   return links

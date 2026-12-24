@@ -146,7 +146,7 @@ export function main(argv: string[]): number {
 
   // 이력은 한 번만 읽는다. ref 마다 git 을 따로 부르지 않는다(원격 ref 가 수백 개인 저장소에서 수 분이 걸렸다).
   // --full-history: 머지 전후 경로가 모두 없어도 중간에 지운 계획서를 빠뜨리지 않는다
-  // --diff-merges=first-parent: 병합 커밋은 이 옵션이 없으면 이름을 내지 않아, 병합하며 더한 계획서를 빠뜨린다
+  // --diff-merges=first-parent: 병합 커밋은 이 옵션이 없으면 이름을 내지 않아, 병합하며 더한 계획서를 빠뜨린다. git 2.31 부터 있다
   const history = capture([...git, "-c", "core.quotepath=off", "log", "--all", "--full-history", "--no-renames", "--diff-merges=first-parent", "--name-status", "--format=%x01%S", "--", tasksDir])
   if (history.code !== 0) {
     write(2, `git log 가 실패했다. 이력을 보지 못한 번호는 신뢰할 수 없다: ${history.stderr.trim()}\n`)

@@ -140,15 +140,8 @@ export function* tableRows(body: string): Generator<string[]> {
 
 function* tableRowLines(body: string): Generator<{ line: string; cells: string[] }> {
   for (const line of splitLines(body)) {
-    if (isTableRow(line)) yield { line, cells: tableCells(line) }
+    if (lstripPy(line).startsWith("|")) yield { line, cells: tableCells(line) }
   }
-}
-
-// Markdown 은 앞 `|` 를 빠뜨린 줄도 표의 행으로 그린다. ID 로 시작하는 그런 줄을 건너뛰면 검사하지 않은 행이 표에 남는다
-function isTableRow(line: string): boolean {
-  if (lstripPy(line).startsWith("|")) return true
-  const id = hasCellSeparator(line) ? tableCells(line)[0] : ""
-  return REQ_LIKE.test(id) || DECISION_LIKE.test(id)
 }
 
 // --base 를 주면 문서마다 만든다. changed 는 이번 변경이 더하거나 고친 줄(앞뒤 공백 뺌), demoted 는 경고로 낮춘 위반,
@@ -203,7 +196,10 @@ function problemsInGroup(rows: ShapeRow[], watched: boolean, idLike: RegExp | un
     }
     const isHeader = next !== undefined && isDelimiter(next.cells) && next.cells.length === row.cells.length
     const id = row.cells[0]
-    if (isTableRow(row.line)) {
+    if (!lstripPy(row.line).startsWith("|")) {
+      // Markdown 은 표에 이어진 이런 줄도 행으로 그린다. 표를 읽는 쪽은 모두 건너뛰므로 검사하지 않은 행이 표에 남는다
+      if (header && idLike?.test(id)) rowProblem(problems, scope, row.line, `${row.lineNo}행: ${id}: 표 행이 \`|\` 로 시작하지 않는다`)
+    } else {
       if (idLike?.test(id) && !header) {
         rowProblem(problems, scope, row.line, `${row.lineNo}행: ${id}: 표 행이 머리 행과 구분 줄에서 떨어졌다. 빈 줄 없이 같은 표에 이어 쓴다`)
       } else if (checkPlacement && !idLike?.test(id)) {
@@ -493,7 +489,7 @@ export function checkSpec(rawText: string, draft = false, warnings?: string[], p
 }
 
 // 설계의 구조·요구사항 연결만 검사한다. 의미와 독립 검토는 판정하지 않는다
-export function checkDesign(rawText: string, requirementIds: Set<string>, inline = false, proxyDecisions?: string[], rawScope?: LineScope): string[] {
+export function checkDesign(rawText: string, requirementIds: Set<string>, inline = false, proxyDecisions?: string[], rawScope?: LineScope, prRequirementIds = requirementIds): string[] {
   const visible = withoutComments(rawText)
   const scope = visibleScope(rawText, rawScope)
   const designOf = (text: string) => sections(inline ? (sections(text).get("기술 설계") ?? "").replace(/(?<![^\n])### /g, "## ") : text)
@@ -502,8 +498,8 @@ export function checkDesign(rawText: string, requirementIds: Set<string>, inline
     ...tableShapeProblems(visible, inline ? "inline" : "design", scope),
     ...DESIGN_SECTIONS.filter((name) => !found.get(name)).map((name) => `기술 설계의 필수 절이 없거나 비었다: ${name}`),
   ]
-  // PR 나눔 표를 나중에 읽는 쪽은 주석을 빼지 않고 읽는다. 여기서만 통과하지 않게 같은 글을 넘긴다
-  const prRows = parseDesignPrRows(designOf(rawText).get("PR 나눔"), requirementIds)
+  // PR 나눔 표를 나중에 읽는 쪽은 설계와 스펙의 주석을 빼지 않고 읽는다. 여기서만 통과하지 않게 같은 글과 ID 를 쓴다
+  const prRows = parseDesignPrRows(designOf(rawText).get("PR 나눔"), prRequirementIds)
   if (prRows.kind === "invalid") problems.push(...prRows.problems)
   const linked = new Set<string>()
   const requirements = found.get("요구사항 연결") ?? ""
@@ -520,6 +516,11 @@ export function checkDesign(rawText: string, requirementIds: Set<string>, inline
   if (unlinked.length) problems.push(`기술 설계에 연결하지 않은 요구사항: ${unlinked.sort(pyStrCompare).join(", ")}`)
   if (found.get("결정")) problems.push(...checkDecisions(found.get("결정")!, proxyDecisions, scope))
   return problems
+}
+
+// 주석 안의 행까지 센 스펙의 요구사항 ID. PR 나눔 표를 나중에 읽는 쪽과 맞춘다
+function rawRequirementIds(specText: string): Set<string> {
+  return new Set([...tableRows(sections(specText).get("요구사항과 인수 조건") ?? "")].map((cells) => cells[0] ?? "").filter((id) => ID.test(id)))
 }
 
 // 저장소 루트 기준 상대 경로를 실제 경로로 바꾼다. 절대 경로와 저장소 밖은 던진다
@@ -726,7 +727,7 @@ export function checkPlan(
   if (designValue !== undefined && designValue !== null) {
     try {
       const design = readDoc(root, designValue)
-      problems.push(...checkDesign(design.text, ids, design.key === spec.key, undefined, scopeFor?.(design)))
+      problems.push(...checkDesign(design.text, ids, design.key === spec.key, undefined, scopeFor?.(design), rawRequirementIds(spec.text)))
     } catch (error) {
       if (!isExpected(error)) throw error
       problems.push(`계획의 기술 설계를 읽을 수 없다: ${errorText(error)}`)
@@ -854,8 +855,8 @@ export function run(argv: string[], cwd: string): Run {
     let designSource = designArg === undefined ? siblingDesign(spec) : undefined
     if (designArg !== undefined) {
       const design = readDoc(cwd, designArg)
-      if (design.key !== spec.key) warnings.push(...checkLength("기술 설계", sections(design.text)))
-      problems.push(...checkDesign(design.text, ids, design.key === spec.key, designProxyDecisions, scopeFor(design)))
+      if (design.key !== spec.key) warnings.push(...checkLength("기술 설계", sections(withoutComments(design.text))))
+      problems.push(...checkDesign(design.text, ids, design.key === spec.key, designProxyDecisions, scopeFor(design), rawRequirementIds(spec.text)))
       if (design.path && design.key !== spec.key) designSource = { path: design.path, text: design.text }
     }
     if (spec.path !== undefined) {

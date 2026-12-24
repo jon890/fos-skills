@@ -54,3 +54,8 @@ test("ADR 폴더 값에 인라인 코드 없이 폴더를 여럿 적으면 형�
   repo.file(".claude/plan-overlay.md", "| ADR 폴더 | `docs/adr`, `modules/*/docs/adr` |\n")
   assert.deepEqual(readOverlayDefaults(repo.root).adrDirs, ["docs/adr", "modules/*/docs/adr"])
 })
+
+test("코드 블록이 앞에 있어도 뒤의 설정을 읽는다", () => {
+  for (const before of ["1. ```sh\n   npm ci\n   ```\n", "````\n```sh\n<!-- a\n````\n", "`` <!-- `` 를 지운다.\n"])
+    assert.equal(cell(`${before}\n| ${NAME} | \`real\` |\n\n글 -->\n`, NAME), "`real`", before)
+})
