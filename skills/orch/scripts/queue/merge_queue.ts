@@ -237,7 +237,8 @@
 // 정리 스크립트는 확장자로 인터프리터를 고른다(lib/proc.ts 의 scriptCommand). 겹침 판정은 overlap_units.ts 의 overlapVerdict 를 함수로 부른다.
 //
 // PR 조회: PR 상태, Draft, HEAD, 본문, 충돌, 체크는 REST 로 읽고(steps/rest.ts), 읽지 못한 값만 GraphQL 로 읽는다.
-// REST 의 체크에는 GitHub 가 체크 롤업에서 빼는 실행(Copilot 리뷰 같은 것)도 있다. 그런 체크 때문에 막힐 때만 롤업을 GraphQL 로 읽어 맞춰 본다.
+// REST 의 체크에는 GitHub 가 체크 롤업에서 빼는 실행(Copilot 리뷰 같은 것)도 있다. 그런 체크 때문에 막히거나 필수 체크가 그런 실행에만 있을 때 롤업을 GraphQL 로 읽어 맞춰 본다.
+// 통과는 REST 전체나 그 판정에서 방금 읽은 롤업에 막는 것이 없을 때만 난다.
 // 계산 중이거나 모르는 값, 다 읽지 못한 체크 목록은 통과로 보지 않는다. 한 판정에서 읽은 값은 HEAD 와 함께 넘기고 HEAD 가 바뀌면 버린다.
 // 머지 직전의 체크, HEAD, Draft 는 늘 새로 읽는다. GraphQL 의 PR 조회(gh pr view)가 실패하면 MERGE_QUEUE_GH_RETRIES 번(기본 3)까지 MERGE_QUEUE_GH_RETRY_SECONDS 초(기본 10)
 // 간격으로 다시 부른다. 일시 실패로 CI 를 통과한 PR 이 「체크 조회 실패」 로 보류되지 않게 하기 위해서다.

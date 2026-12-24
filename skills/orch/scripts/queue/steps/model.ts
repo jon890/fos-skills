@@ -130,8 +130,9 @@ export type Options = {
   items: string[]
 }
 
-// HEAD 의 체크 가운데 롤업에 있는 것, 롤업에 없는 것, 롤업을 읽지 못해 모르는 것. 값은 체크 이름과 job 번호다
-export type RestProof = { head: string; counted: Set<string>; extra: Set<string>; unsure: Set<string> }
+// HEAD 의 체크 가운데 롤업에 있는 것(counted)과 롤업에 없던 것(extra). retryAt(ms) 전에는 폴링에서 롤업을 다시 읽지 않는다.
+// 막는 쪽으로만 쓴다. 이 값으로 체크를 빼고 통과시키지 않는다
+export type RestProof = { head: string; counted: Set<string>; extra: Set<string>; retryAt: number }
 
 // 앞지르기에 걸린 까닭. update 는 base 최신화, docs 는 문서 PR 의 갱신, clash 는 앞 PR 과의 겹침이다
 type BlockedBy = "update" | "docs" | "clash"

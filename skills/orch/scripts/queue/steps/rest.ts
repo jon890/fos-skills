@@ -25,6 +25,8 @@ const MAX_PAGES = 30
 // 공유 캐시에 두는 초. 체크 롤업의 공유 캐시(lib/github/gh-port.ts 의 rollupTtl)와 같다. 모두 끝난 체크만 길게 둔다
 const TTL_PENDING = 60
 const TTL_DONE = 300
+// 롤업을 읽지 못했거나 필수 체크가 롤업에 아직 없을 때, 기다리는 폴링에서 롤업을 다시 읽기까지의 시간
+const ROLLUP_RETRY_MS = 5 * 60_000
 // gh 가 아직 없는 시각 자리에 내는 값
 const NO_TIME = "0001-01-01T00:00:00Z"
 
@@ -206,53 +208,91 @@ function headRuns(state: StepState, repo: { host: string; slug: string }, head: 
 
 // 체크를 가리키는 값. 롤업과 REST 에서 같다
 const checkKey = (row: Json): string => JSON.stringify([checkName(row), actionsIds(str(row.detailsUrl))?.job ?? null])
+// 롤업에 없던 체크는 결론까지 함께 적는다. 진행 중이던 체크가 실패로 끝나면 다시 맞춰 본다
+const extraKey = (row: Json): string => `${checkKey(row)} ${str(row.conclusion)}`
 
-// REST 의 체크 실행에는 GitHub 가 체크 롤업에서 빼는 것(Copilot 리뷰처럼 GitHub 가 띄운 실행)도 있다. 그것이 실패했거나 도는 중이라고 막지 않게,
-// 막는 체크가 롤업에 있는지 GraphQL 로 맞춰 보고 읽은 롤업으로 판정하게 한다. 막는 체크가 없으면 읽지 않는다.
-// 롤업에 있는 것으로 확인한 체크는 state.restProof 에 남겨, 그 체크가 막는 동안 폴링마다 다시 읽지 않는다.
-// 롤업에 없는 체크를 빼는 것은 다른 까닭으로 어차피 막히는 결과에서만 한다. 통과는 늘 REST 전체나 방금 읽은 롤업으로만 난다.
-// 롤업을 읽지 못하면 REST 의 체크를 그대로 두어 막는다. 새로 읽는 조회(fresh)에서만 다시 맞춰 본다
-function confirmed(state: StepState, n: string, snapshot: CheckSnapshot, fresh: boolean, required: readonly string[]): CheckSnapshot {
+// REST 의 체크 실행에는 GitHub 가 체크 롤업에서 빼는 것(Copilot 리뷰처럼 GitHub 가 띄운 실행)도 있다. 그것이 실패했거나 도는 중이라고 막지 않게 롤업과 맞춰 본다.
+// 통과는 REST 전체에 막는 것이 없거나, 이 판정에서 방금 읽은 롤업에 막는 것이 없을 때만 난다. 그래서 REST 전체나 방금 읽은 롤업만 그대로 낸다.
+// 앞 조회에서 기억한 값(state.restProof)은 롤업을 다시 읽지 않고 막을 때만 쓴다. 이때 확인하지 못한 체크는 빼지 않고 진행 중으로 바꿔 두어(held) 통과가 날 수 없다.
+// 한도로 롤업을 읽지 못하면 GhRateLimit 을 그대로 던져 한도가 풀리기를 기다리게 한다. 롤업에 있는 체크가 이미 막고 있으면 기다리지 않고 그것으로 판정한다.
+// null 이면 롤업을 읽지 못한 것이고 부르는 쪽이 GraphQL 로 다시 읽는다
+function confirmed(state: StepState, n: string, snapshot: CheckSnapshot, fresh: boolean, required: readonly string[]): CheckSnapshot | null {
   const head = snapshot.headRefOid
   const rows = snapshot.statusCheckRollup as Json[]
   const allowed = allowedFailures(state.o.allowFail, required)
-  const pending = (row: Json) => (row.__typename === "StatusContext" ? row.state === "PENDING" : row.status !== "COMPLETED")
+  const pending = (row: Json) => (row.__typename === "StatusContext" ? ["PENDING", "EXPECTED"].includes(str(row.state)) : row.status !== "COMPLETED")
   const failed = (row: Json) => (FAILED_CONCLUSIONS.includes(str(row.conclusion)) || ["FAILURE", "ERROR"].includes(str(row.state))) && !allowed.includes(checkName(row) ?? "")
   const blocking = currentChecks(rows, head).filter((row) => pending(row) || failed(row))
-  if (blocking.length === 0) return snapshot
   let proof = state.restProof.get(n)
-  if (proof?.head !== head) state.restProof.set(n, (proof = { head, counted: new Set(), extra: new Set(), unsure: new Set() }))
-  const { counted, extra, unsure } = proof
+  if (proof?.head !== head) state.restProof.set(n, (proof = { head, counted: new Set(), extra: new Set(), retryAt: 0 }))
+  const { counted, extra } = proof
   // 커밋 상태는 모두 롤업에 든다
-  const real = (row: Json) => row.__typename === "StatusContext" || counted.has(checkKey(row)) || (!fresh && unsure.has(checkKey(row)))
-  const names = new Set(rows.map(checkName))
-  const waiting = required.some((name) => !names.has(name)) || blocking.some((row) => pending(row) && real(row))
-  const newFailure = blocking.some((row) => failed(row) && !real(row) && !extra.has(checkKey(row)))
-  if (blocking.some((row) => failed(row) && real(row)) || (waiting && !newFailure)) {
-    return { headRefOid: head, statusCheckRollup: rows.filter((row) => real(row) || !extra.has(checkKey(row))) }
-  }
+  const real = (row: Json) => row.__typename === "StatusContext" || counted.has(checkKey(row))
+  if (blocking.length > 0 && blocking.every(real)) return snapshot
+  const suspects = blocking.length > 0 ? blocking.filter((row) => failed(row) && !real(row)) : hiddenRequired(state, rows, head, required)
+  if (blocking.length === 0 && suspects.length === 0) return snapshot
+
+  const has = (list: Json[], name: string) => list.some((row) => checkName(row) === name)
+  const waiting = required.some((name) => !has(rows, name)) || blocking.some((row) => pending(row) && real(row))
+  if (waiting && suspects.length === 0) return snapshot
+  const held = { headRefOid: head, statusCheckRollup: rows.map((row) => (suspects.includes(row) ? { ...row, status: "IN_PROGRESS", conclusion: "" } : row)) }
+  if (!fresh && (Date.now() < proof.retryAt || (waiting && suspects.every((row) => extra.has(extraKey(row)))))) return held
+
   const rollup = readRollup(state, n, head, required)
-  const runs = blocking.filter((row) => row.__typename !== "StatusContext").map(checkKey)
-  if (!rollup) {
-    for (const key of runs) unsure.add(key)
-    return snapshot
+  if (!rollup || rollup instanceof GhRateLimit) {
+    // 취소는 새 실행에 밀린 것일 수 있어 확실한 실패로 보지 않는다
+    if (waiting || blocking.some((row) => failed(row) && real(row) && row.conclusion !== "CANCELLED")) {
+      proof.retryAt = rollup?.resetAt ?? Date.now() + ROLLUP_RETRY_MS
+      return held
+    }
+    if (rollup) throw rollup
+    return null
   }
   if (rollup.headRefOid !== head) return rollup
-  const found = new Set((rollup.statusCheckRollup as Json[]).map(checkKey))
-  for (const key of runs) {
-    unsure.delete(key)
-    extra.delete(key)
-    ;(found.has(key) ? counted : extra).add(key)
+  const counts = rollup.statusCheckRollup as Json[]
+  const found = new Set(counts.map(checkKey))
+  for (const row of blocking) {
+    if (row.__typename === "StatusContext") continue
+    if (found.has(checkKey(row))) counted.add(checkKey(row))
+    else extra.add(extraKey(row))
   }
+  // 필수 체크가 롤업에 없으면 나타날 때까지 기다린다. 그동안 폴링마다 다시 읽지 않는다
+  proof.retryAt = suspects.some((row) => required.includes(checkName(row) ?? "") && !has(counts, checkName(row) ?? "")) ? Date.now() + ROLLUP_RETRY_MS : 0
   return rollup
 }
 
-function readRollup(state: StepState, n: string, head: string, required: readonly string[]): CheckSnapshot | null {
+// 롤업에 없는 실행에만 있을 수 있는 필수 체크의 행. GitHub 가 띄운 실행은 event 가 dynamic 이다. 실행을 찾지 못한 것도 넣어 롤업과 맞춰 보게 한다.
+// 실행의 event 는 바뀌지 않으므로 공유 캐시(30초)를 쓴다
+function hiddenRequired(state: StepState, rows: Json[], head: string, required: readonly string[]): Json[] {
+  const run = (row: Json) => actionsIds(str(row.detailsUrl))?.run
+  const byName = required.map((name) => rows.filter((row) => checkName(row) === name))
+  // Actions 밖의 체크와 커밋 상태는 롤업에 든다
+  const unsure = byName.filter((named) => named.length > 0 && named.every((row) => run(row) !== undefined))
+  if (unsure.length === 0) return []
+  const shown = new Set<unknown>()
+  for (const one of eventRuns(state, head)) if (str(one.event) !== "dynamic") shown.add(one.id)
+  return unsure.filter((named) => !named.some((row) => shown.has(run(row)))).flat()
+}
+
+function eventRuns(state: StepState, head: string): Json[] {
+  const repo = restRepo(state)
+  if (!repo) return []
+  try {
+    const got = github().checks.headRuns(repo, head, { cwd: state.o.repo })
+    const body = got.ok ? got.value : null
+    return isObject(body) && Array.isArray(body.workflow_runs) ? body.workflow_runs.filter(isObject) : []
+  } catch (error) {
+    if (error instanceof GhRateLimit) return []
+    throw error
+  }
+}
+
+function readRollup(state: StepState, n: string, head: string, required: readonly string[]): CheckSnapshot | GhRateLimit | null {
   try {
     const got = checkSnapshot(state.o.repo, n, head, true, required)
     return got.ok && got.data?.headRefOid && Array.isArray(got.data.statusCheckRollup) ? got.data : null
   } catch (error) {
-    if (error instanceof GhRateLimit) return null
+    if (error instanceof GhRateLimit) return error
     throw error
   }
 }
