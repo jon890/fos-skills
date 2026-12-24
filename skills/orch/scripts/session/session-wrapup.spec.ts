@@ -520,6 +520,18 @@ describe("남은 일 판정", () => {
     assert.deepEqual(got.sections["남은 일"], [`- task_d1 ${join(repo, "wt", "d1")} PR 열림(feat/a)`])
   })
 
+  test("열린 PR 목록이 조회 한도에 닿으면 잘린 목록으로 PR 이 없다고 보지 않고 FAILED, 종료 코드 1 이다", async () => {
+    rows.r1 = [worker("d1", "completed")]
+    launch("d1", "r1", "feat/a")
+    openPrs = Array.from({ length: 999 }, (_, i) => `other/${i}`)
+    assert.equal((await call()).code, 0)
+    openPrs.push("other/999")
+    const got = await call()
+    assert.equal(got.code, 1)
+    assert.match(got.sections["루프 상태"][0], /^- FAILED 열린 PR 을 읽지 못했다: .*1000/)
+    assert.deepEqual(got.stopCalls, [])
+  })
+
   test("끝난 dispatch 의 띄우기 기록이 깨졌으면 남은 일이 없다고 보지 않고 FAILED, 종료 코드 1 이다. 기록이 없으면 넘어간다", async () => {
     register("r1")
     loopJson(["r1"])

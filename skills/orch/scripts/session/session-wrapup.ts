@@ -102,11 +102,15 @@ function refusedByMain(swept: SweepResult): string | null {
   return /^NOT-MAIN main=(\S+) /m.exec(swept.stderr)?.[1] ?? null
 }
 
+// 열린 PR 을 읽는 한도. 여기에 닿으면 목록이 잘렸을 수 있어 PR 이 없다고 판정하지 않는다
+const OPEN_PR_LIMIT = 1000
+
 function openBranches(repo: string): OpenBranches {
   return () => {
-    const got = jsonResult<unknown>(github().pulls.list({ state: "open", limit: 1000, fields: "headRefName" }, { cwd: repo, cache: false }))
+    const got = jsonResult<unknown>(github().pulls.list({ state: "open", limit: OPEN_PR_LIMIT, fields: "headRefName" }, { cwd: repo, cache: false }))
     if (!got.ok) return { ok: false, error: oneLine(got.error) }
     if (!Array.isArray(got.data)) return { ok: false, error: "gh pr list 의 출력이 목록이 아니다" }
+    if (got.data.length >= OPEN_PR_LIMIT) return { ok: false, error: `조회 한도 ${OPEN_PR_LIMIT}개에 닿아 나머지를 확인하지 못했다` }
     return { ok: true, branches: new Set(got.data.flatMap((row) => (typeof row?.headRefName === "string" ? [row.headRefName] : []))) }
   }
 }
