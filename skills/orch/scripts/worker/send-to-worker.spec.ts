@@ -1172,6 +1172,9 @@ describe("Orca 후속 일과 기록", () => {
       assert.equal(r.code, 1, both(r))
       assert.match(r.stderr, /거부: 같은 지시서가 클라우드에서 도는 중이다/)
       assert.deepEqual([lines("orca orchestration send"), lines("launch")], [[], []])
+      inRepo(() => editCloudRecords(main(), (rows) => void rows.splice(0)))
+      const again = await send("--spec", spec())
+      assert.equal(again.code, 0, `거절한 뒤 이어 띄우기 잠금이 남지 않는다: ${both(again)}`)
     })
 
     lockTest("클라우드 기록을 읽지 못하면 없다고 보지 않고 보내지 않는다", async () => {

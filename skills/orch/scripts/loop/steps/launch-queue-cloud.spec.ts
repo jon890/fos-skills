@@ -171,25 +171,43 @@ for (const [name, change] of [
   })
 }
 
-for (const [name, seen] of [
-  ["로컬 브랜치가 생기면", () => answer("refs/heads/feat/a\n")],
-  ["브랜치를 읽지 못하면", () => answer("", 128)],
+for (const [name, change, reason] of [
+  ["로컬 브랜치가 생기면", { localBranches: ["feat/a"] }, /로컬 브랜치/],
+  ["브랜치를 읽지 못하면", { localBranches: null }, /로컬 브랜치를 읽지 못했다/],
+  ["worker 가 생기면", { live: ["a.md"] }, /worker 가 맥에서 돌고 있다/],
+  ["worker 목록을 읽지 못하면", { live: null }, /목록을 읽지 못했다/],
 ] as const) {
   test(`기록을 쓰는 사이 맥에 같은 일의 ${name} 세션을 만들지 않고 맥의 대기 목록으로 되돌린다`, async () => {
     await queue(world.repo, wait("a"))
     const answers = world.extra!
-    world.extra = (argv, opts) => (argv.includes("for-each-ref") && cloudRecords(world.repo).length > 0 ? seen() : answers(argv, opts))
+    world.extra = (argv, opts) => {
+      // 기록을 쓴 뒤의 첫 조회에서 맥의 상태가 바뀐다
+      if (argv.includes("for-each-ref") && cloudRecords(world.repo).length > 0) Object.assign(world, change, "live" in change && change.live ? { live: [join(world.repo, "a.md")] } : {})
+      return answers(argv, opts)
+    }
     await tick()
     assert.deepEqual([started.length, states(), waiting()], [0, ["a ended"], ["a"]])
     const [row] = launchWaits(world.repo)
     assert.equal(row.cloud, undefined)
-    assert.match(row.cloudReturned!, /로컬 브랜치/)
+    assert.match(row.cloudReturned!, reason)
     await tick()
     assert.deepEqual([started.length, waiting()], [0, ["a"]], "다음 틱에도 클라우드에서 시작하지 않는다")
   })
 }
 
-test("표시한 항목이 여럿이어도 모든 Run 의 worker 목록은 한 틱에 한 번만 읽는다", async () => {
+test("앞 항목의 세션을 시작하는 사이 맥에 뜬 worker 와 같은 파일을 고치는 항목은 같은 틱에서도 시작하지 않는다", async () => {
+  const other = cloudSpec(world.repo, "c", { lines: ['paths: [ "src/b/" ]'] })
+  result = () => {
+    world.live = [other]
+    return STARTED
+  }
+  await queue(world.repo, wait("a"), wait("b", { registeredAt: 1_799_999_000_001 }))
+  await tick()
+  assert.deepEqual([states(), waiting()], [["a running"], ["b"]])
+  assert.match(launchWaits(world.repo)[0].cloudBlocked!, /지시서 검사가 막았다/)
+})
+
+test("시작하지 못한 항목이 여럿이어도 모든 Run 의 worker 목록은 한 틱에 한 번만 읽는다", async () => {
   const answers = world.extra!
   let reads = 0
   world.extra = (argv, opts) => {

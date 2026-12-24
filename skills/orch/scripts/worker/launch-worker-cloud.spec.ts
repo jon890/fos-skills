@@ -117,7 +117,7 @@ test("워크트리를 준비하는 사이 같은 지시서가 클라우드에서
   const done = await start()
   assert.equal(done.code, 1, both(done))
   assert.match(done.stderr, /준비하는 사이 같은 지시서가 클라우드에서 도는 중이다/)
-  assert.match(done.stderr, /워크트리는 남아 있다.*작업은 클라우드에서 돈다. 워크트리와 로컬 브랜치를 치워/)
+  assert.match(done.stderr, /워크트리는 남아 있다.*작업은 클라우드에서 시작했거나 대기 목록으로 돌아가는 중이다. 이 워크트리와 로컬 브랜치를 치워/)
   assert.doesNotMatch(done.stderr, /worker-start 가 종료 코드|--worktree 로 이어 띄운다/)
   assert.equal(lines("make ").length, 1)
   assert.deepEqual(lines("orca orchestration worker-start"), [])

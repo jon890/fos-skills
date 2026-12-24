@@ -74,7 +74,7 @@ export const SEND: HelpDoc = {
     RUN,
     NOT_MAIN,
   ],
-  exit: "0 전달했다, 1 다시 띄우기 실패, 2 사용법이나 지시서 오류, 3 끝난 worker 라 보내지 못했다, 5 Orca 오류, 6 worker 가 한도 화면이나 선택 창에 있어 보내지 않았다",
+  exit: "0 전달했다, 1 거절이나 띄우기 실패, 2 사용법이나 지시서 오류, 3 끝난 worker 라 보내지 못했다, 5 Orca 오류, 6 worker 가 한도 화면이나 선택 창에 있어 보내지 않았다",
 }
 
 export const SCREEN: HelpDoc = {

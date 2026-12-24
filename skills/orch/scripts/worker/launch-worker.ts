@@ -2637,7 +2637,7 @@ async function executeMain(argv: string[], execute: typeof runAsync, admission: 
           (taskHinted
             ? ""
             : cloudTaken
-              ? ". 이 띄우기가 만든 것이고 작업은 클라우드에서 돈다. 워크트리와 로컬 브랜치를 치워 두지 않으면, 클라우드 작업이 맥으로 되돌아왔을 때 같은 이름으로 다시 뜨지 못한다"
+              ? ". 이 띄우기가 만든 것이다. 작업은 클라우드에서 시작했거나 대기 목록으로 돌아가는 중이다. 이 워크트리와 로컬 브랜치를 치워 두지 않으면, 대기 목록으로 돌아왔을 때 맥에서 다시 뜨지 못한다"
               : `\n같은 --name 으로 다시 부르면 make-worktree 가 거부한다. --repo/--name/--base 대신 --worktree 로 이어 띄운다:\n  ${againWith(["--worktree", worktree, ...(a.run ? ["--run", a.run] : [])])}`),
       )
       try {
