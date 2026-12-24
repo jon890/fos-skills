@@ -789,7 +789,9 @@ describe("reply-batch", () => {
   test("map 이 틀리면 gh 를 부르지 않고 2", (t) => {
     const s = setup(t)
     s.write("a.md", "x")
+    s.write("blank.md", " \n")
     const cases: [string, RegExp][] = [
+      ["T1\ta.md\nT2\tblank.md\n", /줄 2: 본문 파일이 비어 있다/],
       ["T1 a.md\n", /줄 1: `THREAD_ID<탭>본문파일` 꼴이 아니다/],
       ["T1\tnope.md\n", /줄 1: 본문 파일을 읽을 수 없다/],
       ["# 비었다\n", /달 답글이 없다/],

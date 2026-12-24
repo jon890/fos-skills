@@ -99,7 +99,9 @@ function isFile(path: string): boolean {
 
 function readBody(path: string, label: string): string {
   if (!isFile(path)) throw new MapError(`${label}: 본문 파일을 읽을 수 없다: ${path}`)
-  return normalizeNewlines(pyDecode(readFileSync(path)))
+  const body = normalizeNewlines(pyDecode(readFileSync(path)))
+  if (!pyStrip(body)) throw new MapError(`${label}: 본문 파일이 비어 있다: ${path}`)
+  return body
 }
 
 // map 을 [{스레드 ID, 본문}] 으로 푼다.
