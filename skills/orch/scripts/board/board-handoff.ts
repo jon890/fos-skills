@@ -102,7 +102,7 @@ import { readLaunch } from "../lib/launch/launched.ts"
 import { git } from "../lib/git.ts"
 import { endByHandoff, openRows, readLedger, recordSend } from "../lib/distribution/handoff-ledger.ts"
 import { isRelaySubject, parseRelay, PULL_SUMMARY, type RelayMessage } from "../core/relay.ts"
-import { closeRelaysOfHandoff, deliverAnswer, handleRelayMessage, markResend, pullHandoff, takeFollowups } from "../lib/distribution/relay.ts"
+import { closeRelaysOfHandoff, deliverAnswers, handleRelayMessage, markResend, pullHandoff } from "../lib/distribution/relay.ts"
 import {
   activeHandoff,
   activeSend,
@@ -1296,11 +1296,11 @@ function relayMessage(env: Env, { message: m, peer, messageId }: Inbound<RelayMe
   }
 }
 
-// --sync 가 잠금을 푼 뒤 할 일. 맥의 답을 질문한 worker 에게 전하고, GitHub 에 닿는 틱이면 넘긴 기능에 남은 대기 항목을 지우고 받은 가져오기 요청의 되돌림을 한다.
+// --sync 가 잠금을 푼 뒤 할 일. 기록에 남은 전하지 않은 답을 질문한 worker 에게 전하고, GitHub 에 닿는 틱이면 넘긴 기능에 남은 대기 항목을 지우고 받은 가져오기 요청의 되돌림을 한다.
 // 되돌림은 받은 기록의 pullRequestedAt 이 있고 pullDoneAt 이 없을 때다. 알린 실패 이유가 비공개 낱말이나 목록 없음이면 사람이 풀 때까지 다시 하지 않는다
 export async function runRelayFollowups(env: Env, runId: string, opts: { relayOnly?: boolean; out?: (line: string) => void } = {}): Promise<void> {
   const out = opts.out ?? say
-  for (const f of takeFollowups()) for (const line of await deliverAnswer(env, f, runId)) out(line)
+  for (const line of await deliverAnswers(env, runId)) out(line)
   if (opts.relayOnly) return
   try {
     await dropHandedWaits(env.repo)
