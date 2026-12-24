@@ -15,7 +15,7 @@ import { loadBotReviewSnapshot, REVIEW_CAP_CONFIRM_PREFIX, reviewRounds } from "
 import type { ReviewTarget } from "../scripts/lib/review/review-bot.ts"
 import { limitStateWait } from "../scripts/lib/state-layout.ts"
 import { activeWorkers } from "../scripts/lib/worker/worker-terminal.ts"
-import { directRun, hookInvocation, mask, pieces, stripHeredocs } from "./shell-text.ts"
+import { commandStart, directRun, hookInvocation, literalHeredocs, mask, pieces, stripHeredocs } from "./shell-text.ts"
 
 const COMMENT_PATH = /(?:^|\/)repos\/([^/]+)\/([^/]+)\/(?:issues|pulls)\/(\d+)\/comments\/?$/
 const PULL_URL = /^https?:\/\/([^/]+)\/([^/]+)\/([^/]+)\/pull\/(\d+)\/?$/
@@ -42,11 +42,13 @@ function unquoteWord(token: string): string | null {
       continue
     }
     if (ch === '"') {
-      const end = token.indexOf('"', i + 1)
-      if (end < 0) return null
+      let end = i + 1
+      while (end < token.length && token[end] !== '"') end += token[end] === "\\" ? 2 : 1
+      if (end >= token.length) return null
       const inner = token.slice(i + 1, end)
-      if (/[$`]/.test(inner)) return null
-      out += inner.replace(/\\(.)/g, "$1")
+      // 역슬래시로 막은 $ 와 백틱은 글자다
+      if (/[$`]/.test(inner.replace(/\\[^]/g, ""))) return null
+      out += inner.replace(/\\([$`"\\])/g, "$1")
       i = end
       continue
     }
@@ -77,7 +79,8 @@ type Token = { raw: string }
 
 function tokensOf(original: string, masked: string, start: number, end: number): Token[] {
   const out: Token[] = []
-  const re = /\S+/g
+  // `(gh ...)`, `x=$(gh ...)` 의 닫는 괄호는 마지막 값의 글자가 아니다. 따옴표 안의 괄호는 가려져 있다
+  const re = /[^\s()]+/g
   re.lastIndex = start
   let match: RegExpExecArray | null
   while ((match = re.exec(masked)) && match.index < end) {
@@ -254,14 +257,17 @@ function cdTarget(dir: string | null, raw: string | undefined): string | null {
 }
 
 export function reviewCommentPosts(command: string, cwd: string): ReviewCommentPost[] {
-  const text = stripHeredocs(command)
+  // 따옴표 구분자의 cat heredoc 은 본문을 알 수 있어 작은따옴표 글로 바꿔 읽는다
+  const text = stripHeredocs(literalHeredocs(command, (body) => `'${body.replaceAll("'", "'\\''")}'`))
   const masked = mask(text)
   const posts: ReviewCommentPost[] = []
   // 앞 조각의 cd 를 따라가 실행 폴더를 정한다. 대상이 리터럴이 아니면 null(모름)이다.
   let dir: string | null = cwd
   for (const piece of pieces(masked)) {
-    const tokens = tokensOf(text, masked, piece.start, piece.end)
-    if (unquoteWord(tokens[0]?.raw ?? "") === "cd") {
+    const start = commandStart(masked, piece)
+    const tokens = tokensOf(text, masked, start, piece.end)
+    // 괄호 안의 cd 는 바깥 명령의 폴더를 바꾸지 않아 따라가지 않는다
+    if (unquoteWord(tokens[0]?.raw ?? "") === "cd" && !masked.slice(piece.start, start).includes("(")) {
       dir = cdTarget(dir, tokens[1]?.raw)
       continue
     }

@@ -10,18 +10,19 @@ import { markCodexSession } from "../scripts/lib/machine/session-version.ts"
 import { limitStateWait } from "../scripts/lib/state-layout.ts"
 import { assignsMergeToHuman, branchesOf } from "../scripts/lib/spec/spec.ts"
 import { activeWorkers } from "../scripts/lib/worker/worker-terminal.ts"
-import { directRun, hookInvocation, mask, pieces, stripHeredocs } from "./shell-text.ts"
+import { commandStart, directRun, hookInvocation, mask, pieces, stripHeredocs } from "./shell-text.ts"
 
-const SEND = /^\s*(?:(?:\w+=\S+|command|env)\s+)*(?:[^\s]+\/)?orca\s+orchestration\s+send(?=\s|$)/
-const OPTIONS = /(?:^|\s)--(type|outcome|from|task-id|dispatch-id)(?:=|\s+)(\S+)/g
+const SEND = /^(?:[^\s]+\/)?orca\s+orchestration\s+send(?=\s|$)/
+const OPTIONS = /(?:^|\s)--(type|outcome|from|task-id|dispatch-id)(?:=|\s+)([^\s()]+)/g
 
 async function blockReason(command: string, cwd: string): Promise<string | null> {
   const text = stripHeredocs(command)
   const masked = mask(text)
   const deadline = Date.now() + 7_000
 
-  for (const { start, end } of pieces(masked)) {
-    const piece = masked.slice(start, end)
+  for (const part of pieces(masked)) {
+    const start = commandStart(masked, part)
+    const piece = masked.slice(start, part.end)
     if (!SEND.test(piece)) continue
     const flags = new Map(
       [...piece.matchAll(OPTIONS)].map((match) => {

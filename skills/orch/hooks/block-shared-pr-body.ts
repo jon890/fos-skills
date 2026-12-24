@@ -2,12 +2,12 @@
 import { realpathSync, statSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { dirname, resolve } from "node:path"
-import { directRun, hookInvocation, mask, pieces, stripHeredocs } from "./shell-text.ts"
+import { commandStart, directRun, hookInvocation, mask, pieces, stripHeredocs } from "./shell-text.ts"
 
 const REPO_OPTION = /(?:(?:--repo(?:=|\s+)|-R(?:=|\s+)?)\S+\s+)*/
-const PR_COMMAND = new RegExp(/^\s*(?:(?:\w+=\S+|command|env)\s+)*(?:\S*\/)?gh\s+/.source + REPO_OPTION.source + /pr\s+/.source + REPO_OPTION.source + /(?:create|new|edit)(?=\s|$)/.source)
+const PR_COMMAND = new RegExp(/^(?:\S*\/)?gh\s+/.source + REPO_OPTION.source + /pr\s+/.source + REPO_OPTION.source + /(?:create|new|edit)(?=\s|$)/.source)
 // gh pr create 는 값을 받지 않는 -d, -e, -f, -w 를 -F 앞에 묶을 수 있다.
-const BODY_FILE = /(?:^|\s)(?:--body-file(?:=|\s+)|-[defw]*F(?:=|\s+)?)(\S+)/g
+const BODY_FILE = /(?:^|\s)(?:--body-file(?:=|\s+)|-[defw]*F(?:=|\s+)?)([^\s()]+)/g
 const CD = /^\s*cd\s+(?:--\s+)?(\S+)\s*$/
 
 function canonical(directory: string): string {
@@ -50,8 +50,10 @@ function unsafeBody(command: string, cwd: string): boolean {
   const text = stripHeredocs(command)
   const masked = mask(text)
   const segments = pieces(masked)
-  for (const [index, { start, end }] of segments.entries()) {
-    const segment = masked.slice(start, end)
+  for (const [index, piece] of segments.entries()) {
+    const { end } = piece
+    let { start } = piece
+    let segment = masked.slice(start, end)
     const cd = CD.exec(segment)
     if (cd) {
       const next = segments[index + 1]?.join
@@ -61,6 +63,8 @@ function unsafeBody(command: string, cwd: string): boolean {
       }
       continue
     }
+    start = commandStart(masked, piece)
+    segment = masked.slice(start, end)
     const prefix = PR_COMMAND.exec(segment)
     if (!prefix) continue
     for (const match of segment.slice(prefix[0].length).matchAll(BODY_FILE)) {
