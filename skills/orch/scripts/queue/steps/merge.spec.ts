@@ -1,13 +1,17 @@
-// 머지 직전에 PR 브랜치를 받다가 다른 프로세스와 ref 잠금이 부딪히거나 이름이 같은 태그가 있어도 큐가 PR 을 빼지 않는지 본다.
+// 머지 직전에 PR 브랜치를 받다가 다른 프로세스와 ref 잠금이 부딪히거나 이름이 같은 태그가 있어도 큐가 PR 을 빼지 않는지,
+// 앞 PR 이 먼저 머지돼 같은 파일이 바뀌면 겹침 검사가 뒤 PR 을 막는지 본다.
 // GitHub 는 메모리 모델, git 은 가짜가 답한다. 프로세스를 띄우지 않는다.
 import assert from "node:assert/strict"
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs"
 import { join } from "node:path"
 import { test } from "node:test"
 import type { TestContext } from "node:test"
+import { MemoryGit } from "../../../../../modules/testkit/git-memory.ts"
 import { tempDir } from "../../../../../modules/testkit/temp.ts"
 import { FAKE_GIT } from "../../../tests/fixtures/queue-fake-git.ts"
+import { memoryLoopRepo, must } from "../../../tests/helpers/loop-tick.ts"
 import { queueIn, shell } from "../../../tests/helpers/queue-world.ts"
+import type { HookFake } from "../../../tests/helpers/queue-world.ts"
 
 const HEAD = "a".repeat(40)
 const LOCK_LOST = `error: cannot lock ref 'refs/remotes/origin/feat': is at ${"1".repeat(40)} but expected ${"2".repeat(40)}`
@@ -75,4 +79,82 @@ test("머지 직전의 PR 브랜치 fetch 가 다른 이유로 실패하면 되�
   const r = await merge(t, 1, "fatal: couldn't find remote ref refs/heads/feat")
   assert.match(r.stdout, /1 원격 브랜치 fetch 실패/)
   assert.equal(r.fetches, 1)
+})
+
+const LINES = "1\n2\n3\n4\n5\n"
+
+// main 에서 함께 갈라져 a.txt 를 바꾼 PR 1 과 2 를 --require-up-to-date 없이 차례로 거는 큐. git 은 메모리 모델이 실제 커밋으로 답한다.
+// GitHub 의 머지는 PR 1 의 after-merge 자리에서 origin/main 을 PR 1 의 커밋으로 옮겨 흉내 낸다. 두 PR 은 a.txt 의 서로 다른 끝을 바꿔 충돌하지 않는다.
+// 메모리 git 은 한 파일 안의 변경을 합치지 못해, 사본에서 합치는 명령은 성공했다고만 답한다
+async function mergeTwo(t: TestContext, args: string[], hooks: Record<string, HookFake> = {}) {
+  const dir = tempDir("queue-two-", t)
+  const repo = join(dir, "repo")
+  const model = new MemoryGit()
+  memoryLoopRepo(model, repo, { "a.txt": LINES })
+  const git = (...call: string[]) => must(model, call, repo).trim()
+  const prs: Record<string, unknown> = {}
+  for (const n of [1, 2]) {
+    git("checkout", "-q", "-b", `feat-${n}`, "main")
+    writeFileSync(join(repo, "a.txt"), n === 1 ? `feat-1\n${LINES}` : `${LINES}feat-2\n`)
+    git("add", "-A")
+    git("commit", "-q", "-m", `feat-${n}`)
+    git("push", "-q", "origin", `feat-${n}`)
+    prs[n] = {
+      state: "OPEN",
+      headRefOid: git("rev-parse", "HEAD"),
+      headRefName: `feat-${n}`,
+      baseRefName: "main",
+      url: `https://git.example.com/owner/repo/pull/${n}`,
+      isCrossRepository: false,
+      mergeable: "MERGEABLE",
+      statusCheckRollup: [{ name: "CI", status: "COMPLETED", conclusion: "SUCCESS" }],
+      mergeCommit: { oid: "c".repeat(40) },
+    }
+  }
+  git("checkout", "-q", "main")
+  const stateFile = join(dir, "state.json")
+  const log = join(dir, "calls.txt")
+  writeFileSync(stateFile, JSON.stringify(prs))
+  const all: Record<string, HookFake> = {
+    "after-merge.ts": (input) => {
+      if (String(JSON.parse(input).pr.number) === "1") git("push", "-q", "origin", "feat-1:main")
+      return { code: 0 }
+    },
+    ...hooks,
+  }
+  mkdirSync(join(repo, ".orch", "hooks"), { recursive: true })
+  writeFileSync(join(repo, ".orch", "config.json"), "{}")
+  for (const file of Object.keys(all)) writeFileSync(join(repo, ".orch", "hooks", file), "")
+  const env: NodeJS.ProcessEnv = { ...process.env, FAKE_STATE: stateFile, FAKE_LOG: log, TMPDIR: dir, MERGE_QUEUE_FAKE_GIT: "", MERGE_QUEUE_SLEEP_SCALE: "0", ORCH_GH_CACHE: "0" }
+  delete env.ORCH_DIR
+  delete env.GH
+  const done = await queueIn(
+    ["--repo", repo, "--threads-cmd", "echo 0", "--no-sweep", "--keep-branch", ...args, "1", "2"],
+    env,
+    { git: (argv, opts) => (argv.includes("merge") && argv.includes("--no-edit") ? { code: 0, stdout: "", stderr: "", timedOut: false } : model.run(argv.slice(1), opts)), bash: shell() },
+    { hooks: all },
+  )
+  const merged = [...readFileSync(log, "utf8").matchAll(/^pulls\.merge (\d+) /gm)].map((found) => found[1])
+  return { ...done, merged, text: done.stdout + done.stderr }
+}
+
+test("--require-up-to-date 가 없어도 --stop-on-overlap 이면 앞 PR 이 먼저 머지돼 같은 파일이 바뀐 뒤 PR 을 막는다", async (t) => {
+  const r = await mergeTwo(t, ["--stop-on-overlap"])
+  assert.equal(r.code, 1, r.text)
+  assert.deepEqual(r.merged, ["1"], r.text)
+  assert.match(r.stdout, /^STOP 2 겹침: a\.txt/m)
+})
+
+test("--require-up-to-date 가 없어도 verify-merged 핸들러가 있으면 앞 PR 의 변경과 합친 사본에서 뒤 PR 을 검사한다", async (t) => {
+  const seen: { pr: string; overlap: string[] }[] = []
+  const r = await mergeTwo(t, [], {
+    "verify-merged.ts": (input) => {
+      const { pr, overlap_files } = JSON.parse(input)
+      seen.push({ pr: String(pr.number), overlap: overlap_files })
+      return { code: 1 }
+    },
+  })
+  assert.deepEqual(seen, [{ pr: "2", overlap: ["a.txt"] }], r.text)
+  assert.equal(r.code, 1, r.text)
+  assert.deepEqual(r.merged, ["1"], r.text)
 })
