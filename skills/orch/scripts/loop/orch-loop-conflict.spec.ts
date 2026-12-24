@@ -72,6 +72,8 @@ let repo: string
 let env: NodeJS.ProcessEnv
 let memoryGit: MemoryGit
 let runGit: Runner
+// 코디네이터에게 CONFLICT-STALLED 를 보낸 뒤에 부른다
+let onNotice: (() => void) | null
 
 function git(cwd: string, ...args: string[]): string {
   return must(memoryGit, args, cwd).trim()
@@ -93,6 +95,7 @@ function orchFile(...parts: string[]): string {
 }
 
 beforeEach(() => {
+  onNotice = null
   tmp = realpathSync(mkdtempSync(join(tmpdir(), "orch-loop-conflict-")))
   env = {
     ...process.env,
@@ -208,7 +211,9 @@ function setupConflict(status: string): string {
 const result = (code: number, stdout = "", stderr = ""): RunResult => ({ code, stdout, stderr, timedOut: false })
 
 function orca(args: string[]): RunResult {
-  return runBody(FAKE_ORCA, [env.ORCA!, ...args], { env })
+  const done = runBody(FAKE_ORCA, [env.ORCA!, ...args], { env })
+  if (args.some((arg) => arg.includes("CONFLICT-STALLED"))) onNotice?.()
+  return done
 }
 
 function hook(input: string): { code: number; stdout: string; stderr: string } {
@@ -376,6 +381,47 @@ describe("끝난 dispatch", () => {
     await once()
     assert.equal(sends().length, 1)
     assert.equal(events().filter((e) => e.kind === "CONFLICT-STALLED").length, 1)
+  })
+
+  test("알린 뒤 기록 쓰기가 계속 실패해도 다시 보내거나 다시 알리지 않고, 쓸 수 있게 되면 기록한다", async () => {
+    setupConflict("completed")
+    send({ relaunch: { code: 1, stdout: "STALLED-START d2 worktree_creating watch=90s,no-signs-of-life" } })
+    const blocked = orchFile("state", `notify-conflicts.json.${process.pid}.tmp`)
+    // 표시(unsure:)를 적은 뒤, 코디네이터에게 알리는 순간부터 쓸 수 없다
+    onNotice = () => mkdirSync(blocked, { recursive: true })
+    await once()
+    await once()
+    await once()
+    assert.equal(events().filter((e) => e.kind === "CONFLICT-STALLED").length, 1)
+    assert.equal(sends().length, 1)
+    assert.deepEqual(Object.keys(record()), [`unsure:${featKey()}`])
+    onNotice = null
+    rmSync(blocked, { recursive: true })
+    await once()
+    assert.deepEqual(record(), { [featKey()]: "d1" })
+    assert.deepEqual(
+      hookInputs().map((input) => input.action),
+      ["stalled"],
+    )
+    assert.equal(events().filter((e) => e.kind === "CONFLICT-STALLED").length, 1)
+    assert.equal(((loopState()?.errors ?? {}) as Json)["told:conflicts"], null)
+  })
+
+  test("표시를 쓰지 못하고 알림도 실패하면 다음 틱에 worker 에게 다시 보내지 않고 알림만 다시 보낸다", async () => {
+    setupConflict("completed")
+    send({ relaunch: { code: 1, stdout: "STALLED-START d2 worktree_creating watch=90s,no-signs-of-life" } })
+    const blocked = orchFile("state", `notify-conflicts.json.${process.pid}.tmp`)
+    mkdirSync(blocked, { recursive: true })
+    onNotice = () => {
+      throw new Error("알림 실패")
+    }
+    await once()
+    onNotice = null
+    const before = events().filter((e) => e.kind === "CONFLICT-STALLED").length
+    await once()
+    await once()
+    assert.equal(sends().length, 1)
+    assert.equal(events().filter((e) => e.kind === "CONFLICT-STALLED").length, before + 1)
   })
 
   test("send-to-worker 가 1 이고 LAUNCHED 줄이 없으면 기록하지 않아 다음 틱이 다시 보낸다", async () => {

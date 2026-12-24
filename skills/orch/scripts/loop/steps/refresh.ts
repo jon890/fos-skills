@@ -33,7 +33,8 @@
 //        갔는지 모르면(lib/pr/conflicts.ts 의 lostReason) 두 번 보내지 않게 value 는 같게 두고 `… 에 합치기가 갔는지 모른다(<이유>)…` 를 쓴다.
 //        코디네이터에게는 그 worker 의 Run 에 CONFLICT-STALLED 로 바로 알린다. 화면을 확인하라는 할 일이 같아 충돌 처리의 이름을 함께 쓴다(할 일은 lib/help/notices.ts).
 //        오류 이유에 합치면 같은 틱의 GitHub 연결 오류와 함께 가려진다. 보낸 자리에서 value 를 `<dispatch> unsure <Run 또는 -> <이유>` 로 적고 알린 뒤 dispatch 만 남겨,
-//        알리지 못했으면 다음 틱에 이 알림만 다시 보낸다. 기록을 쓰지 못했으면 그 자리에서 바로 알린다. 그 Run 이 등록에서 빠졌으면 주 Run 에 보낸다
+//        알리지 못했으면 다음 틱에 이 알림만 다시 보낸다. 그 Run 이 등록에서 빠졌으면 주 Run 에 보낸다.
+//        기록을 쓰지 못한 항목은 루프가 들고 있어(lib/worker/told-notices.ts) 다음 틱에 다시 보내거나 다시 알리지 않고 기록만 다시 쓴다
 //        워크트리나 살아 있는 dispatch 가 없거나 send-to-worker 가 3 이면 value 가 orphan 이고 `REFRESH-ORPHAN #<PR> <이유>: <판정 이유>` 를 로그에만 쓴다.
 //        새 worker 는 띄우지 않는다. 2 면 그 틱의 최신화를 멈추고 `send-to-worker 사용법 오류`, 그 밖의 종료 코드(1 은 메인 가드의 거절처럼 보내기 전에 멈춘 것이다)와 worker 목록을 읽지 못한 것은
 //        기록하지 않고 오류 이유로 둔다. 다음 틱이 다시 본다
@@ -58,7 +59,8 @@ import { reporter } from "./errors.ts"
 import { processes, queueTurns } from "./queue-turns.ts"
 import { iso, log, oneLine, ownerOf, primaryRun, relay } from "./shared.ts"
 import type { CiEntry } from "../../core/loop.schema.ts"
-import type { RefreshRecord } from "../../core/refresh.schema.ts"
+import { parseRefresh, type RefreshRecord, type RefreshRecords } from "../../core/refresh.schema.ts"
+import { readTold, toldErrors } from "../../lib/worker/told-notices.ts"
 import type { Lookup, OwnPr } from "./shared.ts"
 import { sendNotice } from "../../lib/coordinator/run-notice.ts"
 import { sendToWorker } from "../../worker/send-to-worker.ts"
@@ -70,11 +72,10 @@ function reviewWait(ctx: Context, pr: OwnPr): string | null {
 }
 
 // 머리 주석의 「최신화」. 오류가 있으면 이유를 `; ` 로 이어 내고, 없으면 null 이다
-async function refreshBehind(ctx: Context, mine: OwnPr[], ci: Record<string, CiEntry>, base: string, found: Found, lookup: Lookup, noticed: Set<string>): Promise<string | null> {
+async function refreshBehind(ctx: Context, mine: OwnPr[], ci: Record<string, CiEntry>, base: string, found: Found, lookup: Lookup, told: RefreshRecords): Promise<string | null> {
   const settings = ctx.refresh
   if (!settings.upToDate) return "pipeline.refresh_slots 를 켰지만 queue.require_up_to_date 가 false 라 머지 큐가 최신화하지 않는다. 최신화도 하지 않는다"
-  const file = refreshFile(ctx.repo)
-  const records = readRefresh(file)
+  const records = loadRecords(ctx, told)
   const byNumber = new Map(mine.map((pr) => [pr.number, pr]))
   // 아직 알리지 못한 것(tellUnsure)은 PR 이 닫혔어도 알릴 때까지 둔다
   for (const key of Object.keys(records)) if (!byNumber.has(Number(key)) && !UNSURE.test(records[key].value)) delete records[key]
@@ -89,7 +90,7 @@ async function refreshBehind(ctx: Context, mine: OwnPr[], ci: Record<string, CiE
   }).length
   const listed = processes()
   if (!listed) {
-    writeRefresh(file, ctx.repo, records)
+    saveRecords(ctx, records, told)
     return "프로세스 목록을 읽지 못했다"
   }
   const turns = queueTurns(ctx.repo, listed)
@@ -177,36 +178,36 @@ async function refreshBehind(ctx: Context, mine: OwnPr[], ci: Record<string, CiE
       }
       continue
     }
-    const told = await tellRefresh(ctx, pr, base, found.baseSha, judged.reason, lookup)
-    if (told.usage) {
+    const sent = await tellRefresh(ctx, pr, base, found.baseSha, judged.reason, lookup)
+    if (sent.usage) {
       errors.add("send-to-worker 사용법 오류")
       break
     }
-    if (told.error) {
-      errors.add(told.error)
+    if (sent.error) {
+      errors.add(sent.error)
       continue
     }
-    records[String(pr.number)] = { base: found.baseSha, from: pr.head, at, action: "worker", value: told.value }
-    if (told.value === "orphan") {
-      log(`REFRESH-ORPHAN #${pr.number} ${told.why}: ${judged.reason}`)
+    records[String(pr.number)] = { base: found.baseSha, from: pr.head, at, action: "worker", value: sent.value }
+    if (sent.value === "orphan") {
+      log(`REFRESH-ORPHAN #${pr.number} ${sent.why}: ${judged.reason}`)
     } else {
       used += 1
-      log(`REFRESH-WORKER #${pr.number} ${told.value} 에 ${told.why || "합치기를 보냈다"}: ${judged.reason}`)
-      if (told.lost) {
-        records[String(pr.number)].value = `${told.value} unsure ${told.run ?? "-"} ${told.lost}`
+      log(`REFRESH-WORKER #${pr.number} ${sent.value} 에 ${sent.why || "합치기를 보냈다"}: ${judged.reason}`)
+      if (sent.lost) {
+        records[String(pr.number)].value = `${sent.value} unsure ${sent.run ?? "-"} ${sent.lost}`
         // 이 틱이 중간에 끝나도 worker 에게 다시 보내지 않게 바로 적는다
         try {
-          writeRefresh(file, ctx.repo, records)
+          saveRecords(ctx, records, told)
         } catch (e) {
           errors.add(`refresh.json 을 쓰지 못했다: ${oneLine(e)}`)
-          // 파일에 없어 틱 끝의 tellUnsure 가 찾지 못한다
-          noticeUnsure(String(pr.number), records[String(pr.number)], lookup, noticed)
+          // 파일에 없어도 틱 끝의 tellUnsure 와 다음 틱이 보게 한다
+          told[String(pr.number)] = { ...records[String(pr.number)] }
         }
       }
     }
   }
   try {
-    writeRefresh(file, ctx.repo, records)
+    saveRecords(ctx, records, told)
   } catch (e) {
     errors.add(`refresh.json 을 쓰지 못했다: ${oneLine(e)}`)
   }
@@ -249,54 +250,64 @@ async function tellRefresh(
 // 알리지 못한 「갔는지 모름」 의 value. 차례로 dispatch, 알릴 Run, 까닭이다
 const UNSURE = /^(\S+) unsure (\S+) (.+)$/
 
-// 갔는지 모르는 합치기 하나를 코디네이터에게 알리고 value 에 dispatch 만 남긴다. 알릴 것이 없거나 보내지 못했으면 false 다.
-// noticed 는 이 틱에 이미 알린 것이다. 알린 뒤 기록을 쓰지 못해 파일에 표시가 남아도 같은 틱에 두 번 알리지 않는다
-function noticeUnsure(n: string, record: RefreshRecord, lookup: Lookup, noticed: Set<string>): boolean {
+// 기록 파일에, 파일에 적지 못한 항목(told)을 덮어 읽는다. 파일에 더 새 항목이 있으면 told 의 것은 버린다
+function loadRecords(ctx: Context, told: RefreshRecords): RefreshRecords {
+  const records = readRefresh(refreshFile(ctx.repo))
+  for (const [n, record] of Object.entries(told)) {
+    if (records[n] && records[n].at > record.at) delete told[n]
+    else records[n] = { ...record }
+  }
+  return records
+}
+
+// loadRecords 로 읽은 기록을 쓴다. 쓰지 못하면 던지고 told 를 그대로 둔다
+function saveRecords(ctx: Context, records: RefreshRecords, told: RefreshRecords): void {
+  writeRefresh(refreshFile(ctx.repo), ctx.repo, records)
+  for (const n of Object.keys(told)) delete told[n]
+}
+
+// 갔는지 모르는 합치기 하나를 코디네이터에게 알리고 value 에 dispatch 만 남긴다. 알릴 것이 없거나 보내지 못했으면 그대로 둔다.
+// 알린 항목을 told 에도 두어, 기록을 쓰지 못해 파일에 표시가 남아도 두 번 알리지 않는다
+function noticeUnsure(n: string, record: RefreshRecord, lookup: Lookup, told: RefreshRecords): void {
   const [, dispatch, run, why] = UNSURE.exec(record.value) ?? []
-  if (!dispatch) return false
-  const key = `${n} ${record.at} ${record.value}`
-  if (!noticed.has(key)) {
-    const text = `#${n} 의 합치기가 ${dispatch} 에 갔는지 모른다(${why}). 다시 보내지 않는다. worker 화면을 확인한 뒤 필요할 때만 전한다`
-    log(`CONFLICT-STALLED ${text}`)
-    try {
-      sendNotice("CONFLICT-STALLED", Number(n), text, lookup.runs.some((entry) => entry.run === run) ? run : primaryRun(lookup))
-    } catch (e) {
-      log(`orch-loop: Orca 알림을 보내지 못했다: ${oneLine(e)}`)
-      return false
-    }
-    noticed.add(key)
+  if (!dispatch) return
+  const text = `#${n} 의 합치기가 ${dispatch} 에 갔는지 모른다(${why}). 다시 보내지 않는다. worker 화면을 확인한 뒤 필요할 때만 전한다`
+  log(`CONFLICT-STALLED ${text}`)
+  try {
+    sendNotice("CONFLICT-STALLED", Number(n), text, lookup.runs.some((entry) => entry.run === run) ? run : primaryRun(lookup))
+  } catch (e) {
+    log(`orch-loop: Orca 알림을 보내지 못했다: ${oneLine(e)}`)
+    return
   }
   record.value = dispatch
-  return true
+  told[n] = { ...record }
 }
 
 // 기록에 남은 갔는지 모르는 합치기를 모두 알린다(머리 주석의 5). 보내지 못한 것은 기록에 남아 다음 틱이 다시 부른다
-function tellUnsure(ctx: Context, lookup: Lookup, noticed: Set<string>): void {
-  const file = refreshFile(ctx.repo)
-  const records = readRefresh(file)
-  let told = false
-  for (const [n, record] of Object.entries(records)) if (noticeUnsure(n, record, lookup, noticed)) told = true
-  if (told) writeRefresh(file, ctx.repo, records)
+function tellUnsure(ctx: Context, lookup: Lookup, told: RefreshRecords): void {
+  const records = loadRecords(ctx, told)
+  for (const [n, record] of Object.entries(records)) noticeUnsure(n, record, lookup, told)
+  if (Object.keys(told).length > 0) saveRecords(ctx, records, told)
 }
 
 // 알림이나 기록 쓰기가 던져도 이 틱의 결과를 잃지 않게 한다. 열린 PR 을 읽지 못한 틱에도 앞 틱에 보내지 못한 알림은 보낸다
 export async function refreshPrs(ctx: StepContext, state: StepState): Promise<StepResult> {
-  const noticed = new Set<string>()
+  const told = parseRefresh(readTold(ctx.previous, "refresh"))
   const tell = () => {
     try {
-      tellUnsure(ctx, ctx.lookup, noticed)
+      tellUnsure(ctx, ctx.lookup, told)
     } catch (e) {
       log(`orch-loop: 갔는지 모르는 합치기 알림을 정리하지 못했다: ${oneLine(e)}`)
     }
   }
   // base 가 움직이면 새로 거는 최신화가 앞 기록을 덮으므로, 앞 틱에 보내지 못한 알림을 먼저 보낸다
   tell()
-  const result = await refreshOpen(ctx, state, noticed)
+  const result = await refreshOpen(ctx, state, told)
   tell()
-  return result
+  return { ...result, errors: { ...result.errors, ...toldErrors(ctx.previous, "refresh", told) } }
 }
 
-async function refreshOpen(ctx: StepContext, state: StepState, noticed: Set<string>): Promise<StepResult> {
+async function refreshOpen(ctx: StepContext, state: StepState, told: RefreshRecords): Promise<StepResult> {
   const { lookup } = ctx
   const { prs, ci, conflictBase, found } = state
   if (!prs.ok) return {}
@@ -304,7 +315,7 @@ async function refreshOpen(ctx: StepContext, state: StepState, noticed: Set<stri
   // 9-1. 최신화. 충돌 찾기가 받은 base 와 PR HEAD 를 쓴다. 충돌 찾기가 실패한 틱은 건너뛰고 errors.refresh 를 그대로 둔다
   if (ctx.refresh.slots > 0 && (found || prs.mine.length === 0)) {
     try {
-      report("refresh", found ? await refreshBehind(ctx, prs.mine, ci ?? {}, conflictBase, found, lookup, noticed) : null)
+      report("refresh", found ? await refreshBehind(ctx, prs.mine, ci ?? {}, conflictBase, found, lookup, told) : null)
     } catch (e) {
       report("refresh", oneLine(e))
     }

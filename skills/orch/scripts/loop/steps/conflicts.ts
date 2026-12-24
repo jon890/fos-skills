@@ -15,10 +15,11 @@
 //     부모의 생존 타이머가 alive_at 을 쓴다.
 //     클라우드 작업이 연 PR 은 worker 대신 그 PR 을 연 세션에 보낸다(cloud-notices.ts 의 relayOpenProblems). 여기서 읽은 충돌과, 앞 단계가 읽은 미해결 스레드 수를 함께 넘긴다.
 //     (PR, PR HEAD, 충돌 파일) 기록과 pr-conflict 이벤트는 다른 PR 처럼 한 번 남긴다. 계약 머리 자동 합치기로 풀 수 있는 충돌은 그것부터 해 보고, 실패하면 다음 틱에 보낸다.
+//     보내거나 알린 뒤 기록을 쓰지 못한 결과는 루프가 들고 있다가(lib/worker/told-notices.ts) 다음 틱에 기록만 다시 쓴다. 같은 알림을 틱마다 보내지 않는다.
 //     시작 확인 시간 초과는 action stalled 와 CONFLICT-STALLED 로 worker 의 Run 에 Orca 메시지로 쓰고 자동 재전송하지 않는다.
 
 import { concludeConflict, findConflicts, loadNotified, notifiedFile, notifiedKey, resolveConflict } from "../../lib/pr/conflicts.ts"
-import type { Found, OpenPr, WorkerFound } from "../../lib/pr/conflicts.ts"
+import type { ConflictOutcome, Found, OpenPr, WorkerFound } from "../../lib/pr/conflicts.ts"
 import { loadConfig } from "../../lib/config.ts"
 import { contractSettings, onlyContracts } from "../../lib/pr/contract-merge.ts"
 import { cloudOpen } from "./ci.ts"
@@ -31,10 +32,22 @@ import type { StepContext, StepResult, StepState } from "./context.ts"
 import { unreadReason } from "../pr-ownership.ts"
 import { reporter } from "./errors.ts"
 import { log, oneLine, ownerOf, primaryRun } from "./shared.ts"
+import { isObject } from "../../core/json.ts"
+import { readTold, toldErrors } from "../../lib/worker/told-notices.ts"
 import type { Lookup, OwnPr } from "./shared.ts"
 
+// untold 는 갔는지 모른다는 알림을 아직 보내지 못한 것이다
+type Recorded = Extract<ConflictOutcome, { kind: "record" }> & { untold?: true }
+type Told = Record<string, Recorded | undefined>
+
+// 앞 틱이 처리했지만 기록하지 못한 결과. 열쇠는 기록과 같은 notifiedKey 다
+function toldConflicts(previous: Record<string, unknown>): Told {
+  const rows = Object.entries(readTold(previous, "conflicts"))
+  return Object.fromEntries(rows.filter((row): row is [string, Recorded] => isObject(row[1]) && row[1].kind === "record" && typeof row[1].value === "string"))
+}
+
 // 충돌 처리(머리 주석의 「충돌 처리」). 결과는 errors.conflicts 에 둘 이유다
-async function handleConflicts(ctx: StepContext, lookup: Lookup, base: string, found: Found): Promise<string | null> {
+async function handleConflicts(ctx: StepContext, lookup: Lookup, base: string, found: Found, told: Told): Promise<string | null> {
   const { baseSha } = found
   const authors = new Map<string, string[]>()
   const mine: { pr: OpenPr; files: string[] }[] = []
@@ -53,6 +66,8 @@ async function handleConflicts(ctx: StepContext, lookup: Lookup, base: string, f
   const primary = primaryRun(lookup)
   const errors = new Set<string>()
   const clouds = cloudOpen(ctx.repo)
+  const keys = new Set(mine.map(({ pr, files }) => notifiedKey(pr.number, pr.headRefOid, files)))
+  for (const key of Object.keys(told)) if (!keys.has(key) || Object.hasOwn(state, key)) delete told[key]
   for (const { pr, files } of mine) {
     try {
       if (ctx.skipPeerPr(pr.number, pr.headRefName)) continue
@@ -61,7 +76,8 @@ async function handleConflicts(ctx: StepContext, lookup: Lookup, base: string, f
       errors.add(unreadReason(pr.number, e))
       continue
     }
-    if (Object.hasOwn(state, notifiedKey(pr.number, pr.headRefOid, files))) continue
+    const key = notifiedKey(pr.number, pr.headRefOid, files)
+    if (Object.hasOwn(state, key)) continue
     log(`#${pr.number} CONFLICTING ${pr.headRefName}: ${files.join(" ")}`)
     lookup.paths ??= worktreePaths(ctx.repo)
     let path = lookup.paths.get(pr.headRefName)
@@ -93,22 +109,28 @@ async function handleConflicts(ctx: StepContext, lookup: Lookup, base: string, f
       target = owner.found ? { path, row: owner.found.row } : { orphan: "그 워크트리의 dispatch 없음. 새 worker 는 띄우지 않는다" }
     }
     const fireCtx = { repo: ctx.repo, base, run }
-    const outcome = await resolveConflict({ repo: ctx.repo, base, baseSha, pr, files, found: target, run, dryRun: false, out: log })
+    const before = told[key]
+    const outcome: ConflictOutcome = before ?? (await resolveConflict({ repo: ctx.repo, base, baseSha, pr, files, found: target, run, dryRun: false, out: log }))
     if (outcome.kind === "usage") {
       errors.add("send-to-worker 사용법 오류")
       break
     }
     if (outcome.kind !== "record") continue
-    if (outcome.action === "orphan" || outcome.action === "stalled") {
+    if ((!before || before.untold) && (outcome.action === "orphan" || outcome.action === "stalled")) {
       try {
         if (outcome.action === "stalled") sendNotice("CONFLICT-STALLED", pr.number, outcome.reason ?? "", run)
         else sendNotice("CONFLICT-ORPHAN", pr.number, outcome.reason ?? "", run)
       } catch (e) {
         log(`orch-loop: Orca 알림을 보내지 못했다: ${oneLine(e)}`)
+        // 갔을 수 있는 결과는 unsure 표시까지 쓰지 못했어도 다음 틱이 worker 에게 다시 보내지 않고 알림만 다시 보낸다
+        if (outcome.action === "stalled") told[key] = { ...outcome, untold: true }
         continue
       }
     }
+    // 기록을 쓰지 못하면 여기서 던진다. 다음 틱은 worker 와 코디네이터에게 다시 보내지 않고 기록만 다시 쓴다
+    told[key] = { ...outcome, untold: undefined }
     await concludeConflict(notified, fireCtx, pr, files, baseSha, outcome)
+    delete told[key]
   }
   return errors.size > 0 ? [...errors].join("; ") : null
 }
@@ -139,11 +161,12 @@ export async function settleConflicts(ctx: StepContext, state: StepState): Promi
   const conflictBase = defaultBase(ctx.repo) ?? "main"
   let found: Found | null = null
   let problem: string | null = null
+  const told = toldConflicts(ctx.previous)
   try {
     if (prs.mine.length > 0) {
       const got = findConflicts(ctx.repo, conflictBase)
       if (got.ok) found = got
-      problem = got.ok ? await handleConflicts(ctx, lookup, conflictBase, got) : oneLine(got.error)
+      problem = got.ok ? await handleConflicts(ctx, lookup, conflictBase, got, told) : oneLine(got.error)
     }
   } catch (e) {
     problem = oneLine(e)
@@ -158,5 +181,5 @@ export async function settleConflicts(ctx: StepContext, state: StepState): Promi
     }
   }
   report("conflicts", [...(problem ? [problem] : []), ...failed].join("; ") || null)
-  return { errors, conflictBase, found }
+  return { errors: { ...errors, ...toldErrors(ctx.previous, "conflicts", told) }, conflictBase, found }
 }

@@ -57,12 +57,16 @@ function setup(t: TestContext) {
   const reject = () => fake.set({ dispatches: { d1: { ...worker, sendFail: true } } })
   const row = { dispatchId: "d1", dispatchStatus: "running", resource: { worktreeId: `repo::${path}` } }
   const reply = (result: unknown): RunResult => ({ code: 0, stdout: `${JSON.stringify({ ok: true, result })}\n`, stderr: "", timedOut: false })
-  // timeout 이면 Orca 가 메시지를 받은 뒤 보내기의 시간 한도가 지난다. hang 이면 응답하지 않아 그 명령 하나의 한도(60초)에 걸린다.
+  // early 면 보내기 전의 조회에서 전체 시한이 끝난다. timeout 이면 Orca 가 메시지를 받은 뒤 보내기의 시간 한도가 지난다. hang 이면 응답하지 않아 그 명령 하나의 한도(60초)에 걸린다.
   // garbled 면 메시지를 받은 뒤 읽을 수 없는 응답을 낸다. noticeFail 이면 코디네이터에게 보내는 알림이 실패한다. recordFail 이면 그 알림이 간 뒤 refresh.json 을 쓸 수 없게 된다. offline 이면 gh 가 GitHub 에 연결하지 못한다
-  const net = { timeout: false, hang: false, garbled: false, noticeFail: false, recordFail: false, offline: false }
+  const net = { early: false, timeout: false, hang: false, garbled: false, noticeFail: false, recordFail: false, offline: false }
   const notices: string[] = []
   // 임시 파일 자리에 폴더를 두어 refresh.json 의 쓰기만 실패하게 한다
-  const blockRecord = () => mkdirSync(join(repo, ".orch", "state", `refresh.json.${process.pid}.tmp`), { recursive: true })
+  const blocked = join(repo, ".orch", "state", `refresh.json.${process.pid}.tmp`)
+  const blockRecord = () => mkdirSync(blocked, { recursive: true })
+  const freeRecord = () => rmSync(blocked, { recursive: true })
+  // 루프 부모가 틱 사이에 들고 있다가 loop.json 으로 넘기는 errors
+  let previous: Record<string, string | null> = {}
   const runner = (argv: string[], opts: RunOptions, refuse: Runner): RunResult => {
     if (basename(argv[0]) === "git") return git.run(argv.slice(1), { cwd: opts.cwd })
     if (argv[0] === "ps") return { code: 0, stdout: "", stderr: "", timedOut: false }
@@ -76,6 +80,7 @@ function setup(t: TestContext) {
       return reply({ message: { id: "msg_notice" } })
     }
     if (argv[2] === "worker-list") return reply({ workers: [row], page: {} })
+    if (net.early && argv[2] === "worker-show") throw new RunDeadline()
     const done = fake.answer(argv.slice(1))
     if (net.timeout && argv[2] === "send") throw new RunDeadline()
     if (net.hang && argv[2] === "send") return { code: 124, stdout: "", stderr: "", timedOut: true }
@@ -92,14 +97,15 @@ function setup(t: TestContext) {
       async () => {
         if (guarded) registerRun(repo, "run_main", null)
         const runs = [{ run: "r", specsDir: null }]
-        const ctx = { ...context(repo, "r", undefined), primary: null, previous: {}, runs, lookup: { runs, rows: new Map() } } as unknown as StepContext
+        const ctx = { ...context(repo, "r", undefined), primary: null, previous, runs, lookup: { runs, rows: new Map() } } as unknown as StepContext
         const state = {
           prs: unread ? { ok: false } : { ok: true, mine: two ? [pr, pr8] : [pr] },
           ci: { 7: { head, state: "passed" }, 8: { head: head8, state: "passed" } },
           conflictBase: "main",
           found: { ok: true, baseSha, found: [], clean: two ? [listed, listed8] : [listed] },
         } as unknown as StepState
-        await withGhTick(() => refreshPrs(ctx, state))
+        const { errors } = await withGhTick(() => refreshPrs(ctx, state))
+        previous = { ...previous, ...errors }
         return 0
       },
       { runner, env: { ORCA: fake.orca, PS: "ps", GH: "/fake/gh", ORCH_DIR: undefined, ORCH_MACHINE_DIR: join(tmp, "machine"), ORCA_TERMINAL_HANDLE: guarded ? "term_other" : undefined } },
@@ -112,7 +118,7 @@ function setup(t: TestContext) {
     return existsSync(file) ? (JSON.parse(readFileSync(file, "utf8")) as Record<string, { value?: string }>)["7"] : undefined
   }
   const open = () => rmSync(join(repo, ".orch", "state", "loop-runs"), { recursive: true })
-  return { tick, fake, net, record, open, receipt, reject, notices, blockRecord }
+  return { tick, fake, net, record, open, receipt, reject, notices, blockRecord, freeRecord, told: () => previous["told:refresh"] }
 }
 
 // 합치기가 갔는지 모른다고 코디네이터에게 내는 알림
@@ -237,5 +243,47 @@ test("앞 틱에 못 보낸 알림을 보낸 뒤 그 표시를 지우지 못해�
   net.recordFail = true
   await tick()
   assert.deepEqual(notices, [unsure("종료 코드 4")])
+  assert.equal(fake.sent().length, 1)
+})
+
+test("표시를 적은 뒤부터 기록 쓰기가 계속 실패해도 같은 알림은 한 번만 가고, 쓸 수 있게 되면 표시를 지운다", async (t) => {
+  const { tick, fake, net, record, notices, freeRecord, told } = setup(t)
+  net.hang = true
+  net.recordFail = true
+  await tick()
+  await tick()
+  await tick()
+  assert.deepEqual(notices, [unsure("종료 코드 4")])
+  assert.match(record()!.value!, /^d1 unsure /, "파일에는 표시가 남아 있다")
+  freeRecord()
+  net.recordFail = false
+  await tick()
+  await tick()
+  assert.equal(record()?.value, "d1")
+  assert.equal(told(), null)
+  assert.equal(notices.length, 1)
+  assert.equal(fake.sent().length, 1)
+})
+
+test("표시부터 쓰지 못해도 다음 틱에 worker 에게 다시 보내거나 다시 알리지 않는다", async (t) => {
+  const { tick, fake, net, notices, blockRecord, freeRecord, record } = setup(t)
+  net.hang = true
+  blockRecord()
+  await tick()
+  await tick()
+  assert.equal(fake.sent().length, 1)
+  assert.deepEqual(notices, [unsure("종료 코드 4")])
+  freeRecord()
+  await tick()
+  assert.equal(record()?.value, "d1")
+})
+
+test("보내기를 시작하기 전에 전체 시한이 끝났으면 적지도 알리지도 않고 다음 틱이 다시 보낸다", async (t) => {
+  const { tick, fake, net, record, notices } = setup(t)
+  net.early = true
+  assert.match(await tick(), /WATCH-ERROR refresh: #7 를 d1 에 보내지 못했다\(send-to-worker 종료 코드 124\)/)
+  assert.deepEqual([fake.sent().length, record(), notices], [0, undefined, []])
+  net.early = false
+  await tick()
   assert.equal(fake.sent().length, 1)
 })

@@ -10,6 +10,7 @@
 //     cloud(클라우드 작업의 기록 읽기와 보드 연결), cloud-notices(클라우드 작업의 알림 전송), cloud:<이름>(담당 저장소의 클라우드 작업 추적. cloud-covered.ts),
 //     tick(틱 자식이 0 이 아니거나 결과 줄 없이 끝남), slow-tick(느린 틱 자식이 그렇게 끝남. orch-loop.ts 머리 주석의 「느린 단계」), heavy-slot(자리 보유 확인. 알림의 kind 는 HEAVY-SLOT-HELD), test-times(테스트 시간 기록의 CI 조회와 보드 쓰기), stuck-prs(멈춘 PR 확인),
 //     decisions(사용자 결정 알림), waiter(미답변 질문 확인), done(완료 보고 확인), lost(끊긴 worker 확인)이다.
+//     `told:<출처>` 는 오류가 아니라 알렸지만 기록 파일에 적지 못한 것을 다음 틱에 넘기는 값이다(lib/worker/told-notices.ts). 알림을 내지 않는다.
 //     tick 과 slow-tick 만 부모가 판정한다. 출처의 이유가 이전과 다를 때만 Run 에 Orca 메시지로 쓴다. hook 은 `HOOK-FAIL tick <종료 코드, timeout, lock>`,
 //     나머지는 `WATCH-ERROR <출처>: <이유>` 다. 메시지 본문은 이 줄에서 kind 를 뺀 나머지(`tick 1`, `questions: offline`)다.
 //     한 번 성공하면 이유를 지우고, 다시 실패하면 다시 쓴다. loop.log 에는 실패할 때마다 쓴다.
