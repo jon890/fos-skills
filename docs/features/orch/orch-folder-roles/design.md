@@ -37,7 +37,7 @@
 | `spec/spec-lint.ts` | 옛 경로와 방향이 틀린 자리 검사 | 2 |
 | `lib/spec.ts` | `deleteSpecs` 가 지시서 첨부 폴더도 함께 옮긴다 | 2 |
 | `lib/night-log.ts`(새) | 날짜 경계, 기록 꼴, 진행 표시 읽기와 쓰기 | 3 |
-| `night/night-log.ts`(새, `orch night add\|check\|morning`) | 기록 쓰기, 검사, 아침 처리. 카드는 `lib/approvals.ts` 의 `updateApprovals` 로 올린다 | 3 |
+| `night/night-log.ts`(새, `orch night add\|check\|morning`) | 기록 쓰기, 검사, 아침 처리. 카드는 `lib/board/approvals.ts` 의 `updateApprovals` 로 올린다 | 3 |
 | `hooks/night-log-morning.ts`(새) | 처리할 기록이 있다는 안내만 넣는다. 카드를 올리거나 파일을 옮기지 않는다 | 3 |
 
 의존 방향은 지금과 같다. 명령과 정리 단계가 `lib/` 를 부르고, `lib/` 는 `core/` 의 순수 규칙을 부른다. 훅은 `lib/night-log.ts` 의 읽기 함수만 쓰고 Orca 를 부르지 않는다.
