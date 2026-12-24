@@ -563,7 +563,7 @@ describe("run-tests", () => {
 })
 
 describe("테스트 환경", () => {
-  test("실행한 세션의 ORCA, ORCA_*, ORCH_* 변수와 HEAVY_LOCAL 을 모두 빼고 등록 저장소 목록만 빈 값으로 둔다", () => {
+  test("실행한 세션의 ORCA, ORCA_*, ORCH_* 변수, HEAVY_LOCAL, 에이전트 설정 폴더 변수를 모두 빼고 등록 저장소 목록만 빈 값으로 둔다", () => {
     const base = {
       ORCA: "/usr/local/bin/orca",
       ORCA_TERMINAL_HANDLE: "term_a",
@@ -573,6 +573,9 @@ describe("테스트 환경", () => {
       ORCH_DIR: "/home/.orch",
       ORCH_DASHBOARD_REPOS: "/registered-repo",
       HEAVY_LOCAL: "1",
+      CLAUDE_CONFIG_DIR: "/home/.claude",
+      CODEX_HOME: "/home/.codex",
+      GROK_HOME: "/home/.grok",
       HEAVY_SLOT_HELD: "123",
       ORCAX: "keep",
       PATH: "/bin",
