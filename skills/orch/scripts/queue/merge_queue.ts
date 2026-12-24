@@ -73,7 +73,7 @@
 //                  `HOOK-FAIL after-queue base-stale` 과 `AFTER-MERGED-FAILED base-stale` 이다. 주 checkout 이 다른 브랜치면 맞추지 않고 지금처럼 부른다
 //                  머지한 뒤 돌리지 못하고 큐가 끝나면 state/queue-turn/after-queue.json(steps/pending.ts)에 남아 다음 큐가 제 끝에서 이어 한다.
 //                  핸들러가 도는 중에 끝났으면 두 번 돌지 않게 다음 큐가 경고만 내고 종료 코드 3 으로 끝난다.
-//                  같은 큐에서 머지하고 없어진 브랜치가 base 인 묶음은 부르지 않는다. 그 변경은 그 브랜치를 머지한 PR 의 base 로 갔다
+//                  쌓인 PR 처럼 base 브랜치도 이 큐가 머지해 없어졌으면, 그 브랜치를 머지한 base 의 묶음에 넣어 함께 넘긴다
 //   config.json 이 깨졌거나 삭제한 설정 키가 있거나, pipeline.authors 의 타입이나
 //   큐가 낼 이벤트의 hooks.timeouts 값이 틀리면 첫 머지 전에 사용법 오류로 끝난다.
 //   큐 도중에 설정 오류가 나면(핸들러 파일을 그 사이에 더했다 같은 것) 그 자리에서 멈추고 종료 코드 2 다.
@@ -229,7 +229,7 @@
 //                         (예: --sweep-arg --run --sweep-arg run_x --sweep-arg --specs-dir --sweep-arg .orch/specs)
 //   --no-sweep            머지 뒤 cleanup-sweep.ts --apply 를 부르지 않는다
 //
-// 큐가 끝나면 머지한 PR 과 이미 MERGED 인 PR 의 base 마다(같은 큐에서 없어진 브랜치는 빼고) cleanup-sweep.ts --apply 로 머지된 worktree, 브랜치, 터미널, 지시서를 정리한다.
+// 큐가 끝나면 머지한 PR 과 이미 MERGED 인 PR 의 base 마다(이 큐가 머지해 없어진 브랜치는 빼고) cleanup-sweep.ts --apply 로 머지된 worktree, 브랜치, 터미널, 지시서를 정리한다.
 // 정리가 실패해도 머지 결과는 바뀌지 않으므로 경고만 찍고 종료 코드는 0 이다.
 // CLEANUP_SWEEP 환경 변수로 정리 스크립트 경로를, GH 로 gh 실행 파일을 바꾼다.
 // 정리 스크립트는 확장자로 인터프리터를 고른다(lib/proc.ts 의 scriptCommand). 겹침 판정은 overlap_units.ts 의 overlapVerdict 를 함수로 부른다.

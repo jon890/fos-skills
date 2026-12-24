@@ -39,10 +39,7 @@ async function runAfterMerged(stepContext: StepContext, state: StepState): Promi
     groups.set(base, [...(groups.get(base) ?? []), one])
   }
   state.merged = []
-  for (const [base, prs] of groups) {
-    if (state.goneBranches.has(base)) log(`${base} 는 이 큐에서 머지하고 없어진 브랜치라 after-queue 를 부르지 않는다(머지 ${prs.map(([n]) => n).join(" ")})`)
-    else await runForBase(state, base, prs)
-  }
+  for (const [base, prs] of groups) await runForBase(state, base, prs)
 }
 
 const ending = (state: StepState) => (state.stopped ?? stopping()) !== null
@@ -132,10 +129,6 @@ export async function sweep(stepContext: StepContext, state: StepState): Promise
   let ok = true
   // 정리의 출력은 이 큐의 출력에 그대로 이어진다. 짧은 출력이면 정리도 짧은 출력이다
   for (const base of state.sweepBases) {
-    if (state.goneBranches.has(base)) {
-      log(`${base} 는 이 큐에서 머지하고 없어진 브랜치라 정리를 부르지 않는다`)
-      continue
-    }
     const done = await runInherit(scriptCommand(sweep, ["--repo", process.cwd(), "--base", base, "--apply", ...state.o.sweepArgs]), { timeoutMs: NO_LIMIT_MS, env: shortEnv() })
     if (done.code === 0) continue
     ok = false

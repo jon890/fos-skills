@@ -2616,19 +2616,78 @@ describe("merge_queue 여러 base", () => {
     assert.deepEqual(bases, ["main", "develop"])
   })
 
-  test("같은 큐에서 머지하고 지운 브랜치가 base 인 묶음은 건너뛴다", async (t) => {
+  const byBase = (seen: string) => inputs(seen).map((input) => [input.base, input.merged_prs])
+
+  test("쌓인 PR 을 차례로 머지하면 없어진 브랜치의 PR 도 마지막 base 에서 함께 넘긴다", async (t) => {
     const c = setup(t)
     const seen = join(c.tmp, "after.jsonl")
     hook(c, "after-queue", recorder(seen))
     const bases = sweeps(c)
-    const r = await c.runQueue({ "1": pr({ headRefName: "child", baseRefName: "feat" }), "2": pr() }, ["1", "2"])
-    assert.equal(r.code, 0, both(r))
-    assert.deepEqual(
-      inputs(seen).map((input) => [input.base, input.merged_prs]),
-      [["main", [2]]],
-    )
+    const two = await c.runQueue({ "1": pr({ headRefName: "child", baseRefName: "feat" }), "2": pr() }, ["1", "2"])
+    assert.equal(two.code, 0, both(two))
+    assert.deepEqual(byBase(seen), [["main", [1, 2]]])
     assert.deepEqual(bases, ["main"])
-    has(r.stdout, "feat 는 이 큐에서 머지하고 없어진 브랜치라 after-queue 를 부르지 않는다(머지 1)")
+
+    const state = {
+      "3": pr({ headRefName: "top", baseRefName: "mid" }),
+      "4": pr({ headRefName: "mid", baseRefName: "low" }),
+      "5": pr({ headRefName: "low", baseRefName: "develop" }),
+    }
+    const three = await c.runQueue(state, ["3", "4", "5"])
+    assert.equal(three.code, 0, both(three))
+    assert.deepEqual(byBase(seen).slice(1), [["develop", [3, 4, 5]]])
+    assert.deepEqual(bases, ["main", "develop"])
+  })
+
+  test("남은 after-queue 기록도 옮긴 base 로 적어 다음 큐가 한 번에 이어 한다", async (t) => {
+    const c = setup(t)
+    const seen = join(c.tmp, "after.jsonl")
+    const file = join(realpathSync(c.tmp), ".orch", "state", "queue-turn", "after-queue.json")
+    let left = ""
+    hook(c, "after-queue", () => ({ code: 0 }))
+    hook(c, "before-merge", (raw) => {
+      if ((JSON.parse(raw).pr as Json).number === 3) left = readFileSync(file, "utf8")
+      return { code: 0 }
+    })
+    await c.runQueue({ "1": pr({ headRefName: "child", baseRefName: "feat" }), "2": pr(), "3": pr({ headRefName: "d" }) }, ["1", "2", "3"])
+    assert.deepEqual(
+      (JSON.parse(left) as Json[]).map((one) => [one.pr, one.base]),
+      [
+        ["1", "main"],
+        ["2", "main"],
+      ],
+    )
+    writeFileSync(file, left)
+    hook(c, "after-queue", recorder(seen))
+    const next = await c.runQueue({ "4": pr({ headRefName: "e" }) }, ["4"])
+    assert.equal(next.code, 0, both(next))
+    assert.deepEqual(byBase(seen), [["main", [1, 2, 4]]])
+  })
+
+  test("GitHub 가 스스로 지워 큐의 삭제가 실패해도 없어진 브랜치의 PR 을 옮긴다", async (t) => {
+    for (const [lsRemote, expected] of [
+      [2, [["main", [1, 2]]]],
+      [
+        0,
+        [
+          ["feat", [1]],
+          ["main", [2]],
+        ],
+      ],
+    ] as const) {
+      const c = setup(t)
+      const seen = join(c.tmp, "after.jsonl")
+      hook(c, "after-queue", recorder(seen))
+      c.env.MERGE_QUEUE_FAKE_GIT = "0"
+      c.bins.git = (argv, opts) => {
+        if (argv.includes("--delete")) return { ...result(), code: 1 }
+        if (argv.includes("--exit-code")) return { ...result(), code: lsRemote }
+        return runBody(FAKE_GIT, argv, { env: opts.env })
+      }
+      const r = await c.runQueue({ "1": pr({ headRefName: "child", baseRefName: "feat" }), "2": pr() }, ["1", "2"])
+      assert.equal(r.code, 0, both(r))
+      assert.deepEqual(byBase(seen), expected)
+    }
   })
 
   test("지우지 않은 브랜치가 base 인 묶음은 그대로 돌린다", async (t) => {

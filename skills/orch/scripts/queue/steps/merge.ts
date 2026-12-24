@@ -28,7 +28,7 @@ import type { StepState } from "./model.ts"
 import { longLivedReason } from "../../cleanup/steps/prs.ts"
 import { ownsQueueLock } from "../../lib/queue/queue-lock.ts"
 import { docsOnly, overlapFiles, overlapsDeferred } from "./overlap.ts"
-import { dropPending, notePending } from "./pending.ts"
+import { dropPending, notePending, rebasePending } from "./pending.ts"
 import { eventContext, field, gatePr, githubBaseMerge, prEnv, prInput, turn } from "./pr.ts"
 import type { GatePr } from "./pr.ts"
 import { DEFAULT_MAX_WAIT, waitReview } from "./review.ts"
@@ -71,7 +71,7 @@ export async function processPr(stepContext: StepContext, state: StepState, item
   // 머지한 뒤의 한도 대기는 원격 브랜치 정리와 머지 커밋 조회를 합쳐 PR 마다 LIMIT_WAITS 번이다. 머지 요청을 보낸 뒤라 asked 다
   const post = { limits: new LimitWaits(stepContext, state, n, true), waited: 0 }
   const branch = !o.keepBranch && !p.cross ? await cleanBranch(stepContext, state, post) : { retargeted: [], deleted: false }
-  if (branch.deleted || branchGone(state)) forgetBase(state, p.branch)
+  if (branch.deleted || branchGone(state)) moveBase(state, p.branch, p.base)
   await afterMerge(stepContext, state, branch, post)
 }
 
@@ -81,11 +81,15 @@ function branchGone(state: StepState): boolean {
   return !cross && state.sweepBases.has(branch) && git("ls-remote", "--exit-code", "--heads", "origin", `refs/heads/${branch}`).code === 2
 }
 
-// 없어진 브랜치를 base 로 머지한 PR 의 뒤처리는 이 PR 의 base 에서 한 번만 한다. 큐가 끝나도 다음 큐가 그 base 로 돌리지 않게 기록에서 뺀다
-function forgetBase(state: StepState, branch: string): void {
-  state.goneBranches.add(branch)
-  const prs = [...state.mergedBases].filter(([, base]) => base === branch).map(([pr]) => pr)
-  if (prs.length > 0) dropPending(state, prs)
+// 없어진 브랜치를 base 로 머지한 PR 을 이 PR 의 base 로 옮긴다. 뒤처리가 살아 있는 base 에서 한 번만 돌고 그 PR 번호도 함께 넘어간다.
+// 쌓인 PR 은 아래부터 머지하므로 브랜치가 없어질 때마다 옮기면 마지막 base 까지 따라간다. 큐가 끝나도 이어지게 기록도 옮긴다
+function moveBase(state: StepState, branch: string, base: string): void {
+  state.sweepBases.delete(branch)
+  const prs = [...state.mergedBases].filter(([, from]) => from === branch).map(([pr]) => pr)
+  if (prs.length === 0) return
+  for (const pr of prs) state.mergedBases.set(pr, base)
+  rebasePending(state, prs, base)
+  log(`${state.p.n} 앞에서 ${branch} 에 머지한 PR ${prs.join(" ")} 의 뒤처리를 ${base} 로 옮긴다`)
 }
 
 // 머지한 PR 하나의 뒤 처리가 함께 쓰는 한도 대기. waited 는 지금까지 기다린 횟수다

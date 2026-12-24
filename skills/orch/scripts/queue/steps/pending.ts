@@ -77,6 +77,10 @@ export function stagePending(state: StepState, prs: string[], stage: Stage): voi
   change(state, (entries) => entries.map((one) => (prs.includes(one.pr) ? { ...one, stage } : one)))
 }
 
+export function rebasePending(state: StepState, prs: string[], base: string): void {
+  change(state, (entries) => entries.map((one) => (prs.includes(one.pr) ? { ...one, base } : one)))
+}
+
 export function dropPending(state: StepState, prs: string[]): void {
   change(state, (entries) => entries.filter((one) => !prs.includes(one.pr)))
 }
