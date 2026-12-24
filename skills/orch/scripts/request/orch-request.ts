@@ -138,6 +138,7 @@ class Usage extends Error {}
 //     REQUEST-KNOWLEDGE-UNKNOWN        없거나 뺀 지식 후보 ID 다
 //     REQUEST-MAIN-UNKNOWN             받는 메인을 판정하지 못했다
 //     REQUEST-REPO-FAIL                저장소를 찾거나 읽지 못했다
+//     REQUEST-IO-FAIL                  요청 기록이나 번호 파일을 읽거나 쓰지 못했다. 다른 코드에 들지 않는 실패도 이 코드다
 class RequestFailure extends Error {
   readonly status: 1 | 2 | 3 | 4
   readonly code: string

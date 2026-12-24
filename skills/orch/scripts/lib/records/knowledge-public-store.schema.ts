@@ -37,7 +37,7 @@ export type TopicPlan = {
   path: string
   // 그 주제의 후보 id
   candidates: string[]
-  // change 는 게시할 새 본문, existing 은 이미 반영, wait 는 같은 주제의 열린 PR 을 기다린다
+  // change 는 게시할 새 본문, existing 은 이미 반영, wait 는 같은 주제의 열린 PR 이나, 꼴을 읽지 못한 기존 문서가 고쳐지기를 기다린다
   action: "change" | "existing" | "wait"
   // existing 이면 반영한 문서와 커밋, wait 이면 기다리는 이유
   note: string

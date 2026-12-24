@@ -2,7 +2,7 @@
 //
 // 이 명령은 파일의 머리 칸만 고치고 본문(자유 메모)은 그대로 둔다. 본문은 에이전트가 파일을 직접 고쳐 쌓는다.
 // add, set, migrate 는 <orch 루트>/study/.lock(modules/file-lock.ts) 안에서 읽고 판단하고 쓴다. 여러 worker 가 함께 불러도 서로의 후보를 덮지 않는다.
-// 파일 형식과 상태 전이는 lib/records/study.ts 머리 주석이, 적는 기준과 고른 뒤의 순서는 lib/help/records.ts 의 도움말이 소유한다.
+// 파일 형식은 lib/records/study.schema.ts 가, 상태 전이는 lib/records/study.ts 머리 주석이, 적는 기준과 고른 뒤의 순서는 lib/help/records.ts 의 도움말이 소유한다.
 //
 // 사용법:
 //     study-candidates.ts list [--open] [--today | --date YYYY-MM-DD] [--repo DIR]

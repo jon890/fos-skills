@@ -1,5 +1,5 @@
 // 지식 후보 폴더(<orch 루트>/knowledge/)를 읽고, 잠금 안에서 후보를 적고 상태를 바꾼다.
-// 파일 꼴과 판정은 core/knowledge.ts, 명령 인자와 출력 줄은 knowledge/knowledge-candidates.ts, 적는 기준은 lib/help/knowledge.ts 의 도움말이 소유한다.
+// 파일 꼴은 core/knowledge.schema.ts, 판정은 core/knowledge.ts, 명령 인자와 출력 줄은 knowledge/knowledge-candidates.ts, 적는 기준은 lib/help/knowledge.ts 의 도움말이 소유한다.
 //
 // 자리: pathOf('knowledge') 다. 워크트리에서 불러도 주 checkout 의 orch 폴더라, worker 와 코디네이터가 적은 후보가 같은 자리에 같은 꼴로 남는다(스펙 REQ3).
 // 잠금: 후보 파일을 고치는 모든 길은 <orch 루트>/knowledge/.lock 하나(modules/file-lock.ts) 안에서 읽고 판정하고 쓴다.

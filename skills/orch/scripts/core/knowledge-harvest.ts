@@ -1,5 +1,5 @@
 // 요청을 닫을 때와 세션을 마무리할 때 보이는 지식 후보 절의 고르기와 줄 꼴. 파일을 열지 않는 순수 함수다.
-// 후보 파일 꼴은 core/knowledge.ts, 후보 폴더와 보드 읽기는 lib/records/knowledge-harvest.ts 가 소유한다.
+// 후보 파일 꼴은 core/knowledge.schema.ts, 후보 폴더와 보드 읽기는 lib/records/knowledge-harvest.ts 가 소유한다.
 // 근거는 docs/features/knowledge/knowledge-harvest/design.md 의 「절의 자리와 고정」 과 「세션 마무리의 지식 점검 묶음」 이다.
 //
 // 절 꼴(결과 요약 끝):

@@ -2,7 +2,7 @@
 // 명령마다의 처리 표시(store/notes/knowledge.json)는 lib/records/knowledge-state.schema.ts 가 따로 정의한다.
 //
 // 후보 하나가 파일 하나다. `orch knowledge add` 가 만들거나 같은 후보에 사실 줄을 더하고 `orch knowledge set` 이 상태를 고친다. 고치는 길은 모두 knowledge/.lock 잠금 안에서 쓴다.
-// 이름은 `<적은 날>-<층과 정규화한 주제의 sha256 앞 8자>.md` 이고 확장자를 뗀 것이 id 다. 같은 이름이 있으면 `-2`, `-3` 을 붙인다(core/knowledge.ts 의 idBase, freeId).
+// 이름은 `<적은 날>-<층과 정규화한 주제의 sha256 앞 8자>.md` 이고 확장자를 뗀 것이 id 다. 같은 이름이 있으면 `-2`, `-3` 을 붙인다. 보낸 주제를 같은 날 다시 적을 때다(core/knowledge.ts 의 idBase, freeId).
 // 첫 줄이 `---` 이고 다음 `---` 줄까지가 머리다. 머리의 한 줄은 `<칸>: <값>` 이고 칸은 FIELDS 다. 모르는 칸은 읽지 않고 고칠 때도 그대로 둔다(공부 후보와 같다).
 // 머리 뒤 본문은 사실 줄(Fact) 목록이다. 메모는 사실 줄 아래에 `  - 메모: <글>` 들여쓴 줄로 남긴다
 
