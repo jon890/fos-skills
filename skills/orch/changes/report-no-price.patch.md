@@ -1,2 +1,0 @@
-- `orch routing report` 의 표에서 비용을 계산하지 못한 칸이 `단가 없음`, `토큰 기록 없음` 이유와 건수를 보여요. 일부만 계산했으면 중앙값 옆에 빠진 건수를 보여요
-- JSON 출력과 `ROUTING-ROW` 줄에는 이유별 건수를 담은 `estimated_cost_missing` 이 더해졌어요
