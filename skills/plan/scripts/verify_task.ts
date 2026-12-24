@@ -1806,7 +1806,8 @@ export function checkPhasePrompt(
     if (!SHELL.has(language)) continue
     warnings.push(...exitCodeMasking(path, body))
     const pipefail = pyre(/set\s+-[A-Za-z]*o\s+pipefail/).test(body)
-    for (const line of pySplitLines(body)) {
+    // 줄 끝 역슬래시로 이어 쓴 명령은 한 줄로 본다
+    for (const line of pySplitLines(body.replaceAll("\\\n", " "))) {
       if (pyre(/\|\|\s*(?:true|:|exit\s+0)(?:\s|;|$)/).test(line) && runs(line.split("||")[0])) out.push(`${path} — 테스트 실패를 무시하는 명령: ${pyStrip(line)}`)
       const pipes = line.split(/(?<!\|)\|(?!\|)/)
       if (!pipefail && pipes.length > 1 && pyre(/^\s*tee(?![\p{L}\p{N}_])/u).test(pipes.at(-1)!) && runs(pipes[0])) {

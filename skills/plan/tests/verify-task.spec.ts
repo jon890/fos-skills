@@ -625,6 +625,13 @@ test("테스트 실패를 무시하는 명령은 위반이고 선택 검사는 �
   assert.deepEqual(inspect("### 1. `tests/test_app.py`", "pytest\ngrep optional README.md || true", entries).violations, [])
 })
 
+test("줄 끝 역슬래시로 이어 쓴 명령도 실패를 무시하는지 본다", () => {
+  const entries: Entry[] = [["tests/test_app.py", "신규"]]
+  assert.ok(has(inspect("### 1. `tests/test_app.py`", "pytest tests/test_app.py \\\n  || true", entries).violations, "테스트 실패를 무시하는 명령"))
+  assert.ok(has(inspect("### 1. `tests/test_app.py`", "pytest tests/test_app.py \\\n  | tee out.log", entries).warnings, "pipefail"))
+  assert.deepEqual(inspect("### 1. `tests/test_app.py`", "pytest \\\n  tests/test_app.py", entries).violations, [])
+})
+
 test("exit 0 으로 숨기기와 pipefail 없는 tee", () => {
   const entries: Entry[] = [["tests/test_app.py", "신규"]]
   const piped = inspect("### 1. `tests/test_app.py`", "pytest | tee out.log", entries)
