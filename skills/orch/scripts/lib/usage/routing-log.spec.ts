@@ -1063,8 +1063,12 @@ test("한도에 걸린 마무리의 PR 은 워크트리가 이 컴퓨터에 없�
   assert.equal(existsSync(launch().worktree), false)
   failOnce("pulls/7/files", { kind: "rateLimit" })
   await recordRouting(f.dir, 7, "merged")
+  assert.deepEqual(f.rows(), [], "마무리가 크기를 비운 줄을 먼저 적으면 정리가 이미 적은 PR 로 보고 넘긴다")
   await sweepRouting(f.dir, started + FINISH_HOLD_MS)
-  assert.equal(f.rows().length, 1)
+  assert.deepEqual(
+    f.rows().map((row) => [row.pr, row.size?.lines]),
+    [[7, 130]],
+  )
   // 클라우드에서 만든 PR 은 띄운 이력에 브랜치가 없다
   Object.assign(f.state.pr, { number: 9, url: "https://github.com/test/repo/pull/9", headRefName: "fix/cloud" })
   f.save()
