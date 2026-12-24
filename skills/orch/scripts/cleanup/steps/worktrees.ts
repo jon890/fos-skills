@@ -221,7 +221,8 @@
 //
 // 실행 순서 (worktree 마다):
 //     그 경로의 Orca 터미널 close(PR 이 MERGED 이거나 PR 없이 끝난 워크트리일 때만. 머지 없이 CLOSED 가 된 내 PR 이면 그 dispatch 의 터미널만), 끝난 Dispatch release, `remove-worktree.ts --delete-branch --merged-head`,
-//     원격 브랜치 삭제(이미 없으면 통과), 지시서와 PR 본문 파일을 휴지통으로 옮기기.
+//     지시서와 PR 본문 파일을 휴지통으로 옮기기.
+//     원격 브랜치 삭제(이미 없으면 통과)는 워크트리를 모두 본 뒤 모아서 한다(prs.ts 파일 맨 위 설명의 「열린 PR 의 head」).
 //     지시서는 모든 Run 의 살아 있는 dispatch 가 가리키지 않을 때만 옮긴다(specs.ts 의 liveSpecsAllRuns). 그 목록을 읽지 못하면 남긴다.
 //     remove-worktree.ts 는 scriptPath('remove-worktree') 와 lib/proc.ts 의 scriptCommand 로 cleanup/remove-worktree.ts 를 부른다.
 //     기준 브랜치, `release/*`, 다른 열린 PR 의 base 인 브랜치는 지우지 않는다.
@@ -278,7 +279,8 @@ import {
   workersAt,
 } from "./terminals.ts"
 import { closeTerminal as closeOrcaTerminal } from "../../lib/orca.ts"
-import { deleteRemote, ensureCommit, merged, ownPr, prCandidates, protectedReason, remotePlan, unpushed } from "./prs.ts"
+import { deleteRemote, ensureCommit, merged, openHeadsNow, ownPr, prCandidates, protectedReason, remotePlan, unpushed } from "./prs.ts"
+import type { RemotePlan } from "./prs.ts"
 import { deleteSpecFiles, liveSpecsAllRuns, specsKept, trashLaunchedSpecs, unsuccessfulKept } from "./specs.ts"
 import { finishStarted } from "../../lib/queue/finish-marks.ts"
 import { fire } from "../../lib/coordinator/events.ts"
@@ -662,7 +664,8 @@ function closedOwnTerminals(s: Sweep, pr: Pr | null, mine: WorkerRow[], terminal
   return terminalsAt(terminals, path).filter((h) => own.has(h) && !foreign?.has(h))
 }
 
-async function sweepWorktree(s: Sweep, path: string, branch: string, listed: Terminal[]): Promise<void> {
+// 원격 브랜치는 여기서 지우지 않고 지울 계획을 remotes 에 더한다
+async function sweepWorktree(s: Sweep, path: string, branch: string, listed: Terminal[], remotes: RemotePlan[]): Promise<void> {
   const { repo, args, workers, specsDir, log, report } = s
   let terminals = listed
   const name = basename(path)
@@ -970,7 +973,7 @@ async function sweepWorktree(s: Sweep, path: string, branch: string, listed: Ter
       log(`  터미널을 닫은 뒤에도 프로세스 ${pids.length} 개가 남으면 다음 실행으로 미룬다`)
     }
     log(`  worktree 와 로컬 브랜치를 지울 것 ${branch}`)
-    deleteRemote(repo, plan, args.base, false, log)
+    remotes.push(plan)
     if (forced || !(specsKept(s, m.pr) || (m.pr?.state !== "MERGED" && unsuccessfulKept(s, mine)))) {
       const specGuard = specsDir ? await liveSpecsAllRuns(args) : null
       trashLaunchedSpecs(repo, specsDir, path, false, log, specGuard, args.trash)
@@ -1032,7 +1035,7 @@ async function sweepWorktree(s: Sweep, path: string, branch: string, listed: Ter
     return
   }
   report.removed.push(path)
-  deleteRemote(repo, plan, args.base, true, log)
+  remotes.push(plan)
   if (forced || !(specsKept(s, m.pr) || (m.pr?.state !== "MERGED" && unsuccessfulKept(s, mine)))) {
     const specGuard = specsDir ? await liveSpecsAllRuns(args) : null
     trashLaunchedSpecs(repo, specsDir, path, true, log, specGuard, args.trash)
@@ -1043,14 +1046,23 @@ async function sweepWorktree(s: Sweep, path: string, branch: string, listed: Ter
 export async function cleanupWorktrees(ctx: StepContext, state: StepState): Promise<StepResult> {
   const { repo, args, workers, terminals, log } = ctx
   const s: Sweep = { repo, args, workers, log, ...state, marks: lockedWorktrees(repo) }
-  for (const [path, branch] of state.listed) {
-    try {
-      await sweepWorktree(s, path, branch, terminals)
-    } catch (e) {
-      // 쓰는 프로세스를 모르면 그 워크트리만 남기고 다음으로 간다
-      if (!(e instanceof HolderLookupError)) throw e
-      log(`남김 ${path}: ${e.message}`)
-      s.report.skipped.push({ path, reason: e.message })
+  const remotes: RemotePlan[] = []
+  try {
+    for (const [path, branch] of state.listed) {
+      try {
+        await sweepWorktree(s, path, branch, terminals, remotes)
+      } catch (e) {
+        // 쓰는 프로세스를 모르면 그 워크트리만 남기고 다음으로 간다
+        if (!(e instanceof HolderLookupError)) throw e
+        log(`남김 ${path}: ${e.message}`)
+        s.report.skipped.push({ path, reason: e.message })
+      }
+    }
+  } finally {
+    // 도중에 오류로 끝나도 이미 지운 워크트리의 원격 브랜치는 정리한다. 다음 실행은 로컬 브랜치가 없어 찾지 못한다
+    if (remotes.length) {
+      const heads = openHeadsNow(repo)
+      for (const plan of remotes) deleteRemote(repo, plan, heads, args.base, args.apply, log)
     }
   }
   dropVanishedVerify(repo, args, log)
