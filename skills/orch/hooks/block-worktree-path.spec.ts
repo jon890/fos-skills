@@ -229,6 +229,28 @@ describe("block-worktree-path", () => {
       assert.equal(await run(command), null, command)
   })
 
+  test("백틱은 $( ) 처럼 읽어 안의 exit 뒤에도 바깥의 git worktree 를 계속 본다", async () => {
+    const repo = makeRepo(true)
+    const run = (command: string) => outcome({ cwd: repo, tool_input: { command } }, repo)
+    for (const command of ["if a; then echo `b; exit 1`; git worktree add ../out; fi", "if a; then x=`b\nexit 1`; git worktree add ../out; fi", "out=`git worktree add ../out`"])
+      assert.equal(denied(await run(command)), true, command)
+    for (const command of ["if a; then echo `b`; exit 1; git worktree add ../out; fi", `if a; then echo \`b; exit 1\`; git worktree add ${slot(repo)}; fi`, "echo '`'; echo \\`; echo ok"])
+      assert.equal(await run(command), null, command)
+  })
+
+  test("인자 안 명령 치환의 cd 는 바깥 폴더를 바꾸지 않는다", async () => {
+    const repo = makeRepo(true)
+    const plain = makeRepo(false)
+    const run = (command: string, cwd = repo) => outcome({ cwd, tool_input: { command } }, repo)
+    for (const command of [`echo $(ls; cd ${plain}); git worktree add ../x`, `echo \`ls; cd ${plain}\`; git worktree add ../x`, `echo $(ls; cd ${plain} && pwd | cat); git worktree add ../x`])
+      assert.equal(denied(await run(command)), true, command)
+    assert.equal(await run(`echo $(ls; cd ${repo}); git worktree add ../x`, plain), null)
+    // 치환 안에서는 옮긴 폴더로 보고, 바깥 cd 가 옮긴 폴더는 치환이 닫혀도 남는다
+    assert.equal(denied(await run(`echo $(ls; cd ${repo}; git worktree add ../x)`, plain)), true)
+    assert.equal(await run(`cd ${plain} $(ls; pwd); git worktree add ../x`), null)
+    assert.equal(denied(await run(`cd ${plain} $(ls; git worktree add ../x)`)), true)
+  })
+
   test("for 로 여러 저장소를 돌면 값마다 옮긴 폴더에서만 판정한다", async () => {
     const [a, b] = [makeRepo(true), makeRepo(true)]
     const names = `${basename(a)} ${basename(b)}`
