@@ -216,6 +216,29 @@ function costsOf(pr: CandidateRecord, opener: Dispatch, opts: Pick<Opts, "prices
   return parts
 }
 
+// PR 하나의 비용을 토큰을 쓴 후보마다 나눈다(스펙 DECISION5). 순위와 화면의 모델 카드가 함께 쓴다. opened 는 PR 을 연 후보의 몫이다
+export function workerCosts(
+  pr: CandidateRecord,
+  opts: Pick<Opts, "prices" | "factor">,
+  bind: (worker: Worker) => Worker = (worker) => worker,
+): Array<{ worker: Worker; opened: boolean; cost: Value }> {
+  const opener = openerOf(pr)
+  if (!opener) return []
+  const openedBy = bind(workerOf(opener))
+  const shares: Array<{ worker: Worker; costs: Value[] }> = [{ worker: openedBy, costs: [] }]
+  for (const { dispatch, cost } of costsOf(pr, opener, opts)) {
+    const worker = bind(workerOf(dispatch))
+    const share = shares.find((entry) => sameCandidate(entry.worker, worker))
+    if (share) share.costs.push(cost)
+    else shares.push({ worker, costs: [cost] })
+  }
+  return shares.map(({ worker, costs }) => ({
+    worker,
+    opened: worker === openedBy,
+    cost: costs.find((part) => part.value === null) ?? { value: sum(costs.map((part) => part.value ?? 0)) },
+  }))
+}
+
 export function collectRoutingCohorts(
   records: CandidateRecord[],
   assignments: Assignment[],
@@ -270,20 +293,7 @@ export function collectCandidateObservations(
   for (const worker of eligible) entryFor(bind(worker), true)
   for (const pr of prs.values()) {
     if (!include(pr) || mixedRecord(pr)) continue
-    const opener = openerOf(pr)
-    if (!opener) continue
-    const openedBy = entryFor(bind(workerOf(opener)))
-    const byWorker = new Map<typeof openedBy, Value[]>()
-    for (const { dispatch, cost } of costsOf(pr, opener, opts)) {
-      const entry = entryFor(bind(workerOf(dispatch)))
-      const costs = byWorker.get(entry) ?? []
-      costs.push(cost)
-      byWorker.set(entry, costs)
-    }
-    for (const [entry, costs] of byWorker) {
-      const cost = costs.find((part) => part.value === null) ?? { value: sum(costs.map((part) => part.value ?? 0)) }
-      entry.observations.push({ pr, opened: entry === openedBy, cost })
-    }
+    for (const { worker, opened, cost } of workerCosts(pr, opts, bind)) entryFor(worker).observations.push({ pr, opened, cost })
   }
 
   return workers.map(({ worker, eligible, observations }) => {

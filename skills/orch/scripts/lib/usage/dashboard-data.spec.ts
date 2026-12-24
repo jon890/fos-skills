@@ -432,7 +432,7 @@ test("저장소와 종료 기간과 작업 종류를 함께 고르고 지난 기
   assert.deepEqual(empty.active, [])
 })
 
-test("0달러와 6달러를 평균에 넣고 일부 토큰이 빠진 PR은 비용을 미기록으로 표시한다", () => {
+test("평균 비용은 토큰을 쓴 모델마다 나누고 0달러를 넣으며 일부 토큰이 빠진 PR은 미기록으로 표시한다", () => {
   const recent = new Date(NOW - 60_000).toISOString()
   const second = { dispatch: "retry", at: recent, effective: { agent: "codex", model: "gpt-6.2-sol", effort: "low" }, opened_pr: false, tokens: M(500_000) }
   const first = { dispatch: "open", at: recent, effective: opus, opened_pr: true, tokens: M(1_000_000) }
@@ -448,7 +448,7 @@ test("0달러와 6달러를 평균에 넣고 일부 토큰이 빠진 PR은 비�
   const s = snapshot(context)
   const result = taskCardsJson(s, context, a, "this-week", "impl-planned", 0)
   const card = result.cards.find((c) => c.worker.model === opus.model)!
-  assert.deepEqual([card.done_count, card.cost_observed, card.cost_missing, card.average_cost.value, card.insufficient], [3, 2, 1, 3, true])
+  assert.deepEqual([card.done_count, card.cost_observed, card.cost_missing, card.average_cost.value, card.insufficient], [3, 2, 1, 2.5, true])
   assert.deepEqual(
     card.tasks.map((t) => t.cost.value),
     [0, 6, null],
@@ -461,6 +461,8 @@ test("0달러와 6달러를 평균에 넣고 일부 토큰이 빠진 PR은 비�
     retry.tasks.map((t) => t.key),
     ["4"],
   )
+  // 직접 연 PR 의 2달러에 다른 모델이 연 PR 에서 쓴 1달러를 더한다
+  assert.deepEqual([retry.done_count, retry.cost_observed, retry.cost_missing, retry.average_cost.value], [1, 1, 0, 3])
   assert.equal(retry.cohorts[0].by_size.small.cost_per_pr.value, 3)
 })
 
@@ -533,8 +535,6 @@ test("진단은 토큰을 읽지 못한 PR 을 0 으로 세지 않고, 빠진 �
   assert.equal(alpha().share.missing, 1)
 })
 
-test("추천은 존재하는 등록 저장소의 최초 배정과 PR을 합치고 표본이 부족해도 관측값을 보인다", () => {
-  process.env.ORCH_DASHBOARD_REPOS = [a, b, b, empty].join("\n")
 test("옛 Codex 기록의 보정은 tasks 나 report 를 부르기 전과 뒤에 화면과 추천에서 같다", () => {
   process.env.ORCH_DASHBOARD_REPOS = [a, b].join("\n")
   const sessions = join(dir, "home", ".codex", "sessions")
@@ -565,6 +565,8 @@ test("옛 Codex 기록의 보정은 tasks 나 report 를 부르기 전과 뒤에
   assert.deepEqual(read(), expected)
 })
 
+test("추천은 존재하는 등록 저장소의 최초 배정과 PR을 합치고 표본이 부족해도 관측값을 보인다", () => {
+  process.env.ORCH_DASHBOARD_REPOS = [a, b, b, empty].join("\n")
   const started = new Date(NOW - 1000).toISOString()
   write(a, "routing-log.jsonl", [record("test/alpha", 1, started, { input_size: { bucket: "small" }, ci_failures: 0 })])
   write(b, "routing-log.jsonl", [record("test/beta", 1, started, { input_size: { bucket: "medium" }, ci_failures: 1 })])
