@@ -282,6 +282,52 @@ describe("QUOTE, DOT", () => {
     assert.equal(read(["--text", "\\[「설정」] 를 본다.\n\n[「설정」]: https://example.com"]).code, 1)
     assertCaught("\\[「설정」](https://example.com) 를 본다.\n", "QUOTE")
   })
+  test("주소나 제목이 다음 줄에 있는 참조 정의도 링크로 본다", () => {
+    for (const def of [
+      "[「설정」]:\n  https://example.com",
+      "[「설정」]:\n<https://example.com>",
+      '[「설정」]: https://example.com\n  "제목 「설정」 설계·구현"',
+      "[「설정」]:\n  https://example.com\n  '제목 「설정」'",
+      '[「설정」]: https://example.com "제목 「설정」\n설계·구현"',
+      "[「설정」]: https://example.com\n(제목 「설정」)\n[guide]:\nhttps://guide.example",
+    ]) {
+      const done = read(["--text", `[「설정」] 를 본다.\n\n${def}`])
+      assert.deepEqual([done.code, done.stdout], [0, ""], def)
+    }
+  })
+
+  test("여러 줄 정의가 끝난 뒤의 본문 기호는 막는다", () => {
+    for (const def of ["[guide]:\nhttps://example.com", '[guide]: https://example.com\n"제목 <!--"']) {
+      const done = on(`${def}\n본문 「설정」\n`)
+      assert.equal(done.stdout, `${done.path}:3  실패 [QUOTE] ${MSG.QUOTE}\n`, def)
+    }
+  })
+
+  test("다음 줄까지 이어 보아도 정의가 아니면 이름과 본문의 기호를 막는다", () => {
+    for (const [text, lines] of [
+      // 주소가 없다
+      ["[「설정」]:", [1]],
+      ["[「설정」]:\n본문 「설정」 이다.", [1, 2]],
+      // 빈 줄로 끊겼다
+      ["[「설정」]:\n\nhttps://example.com", [1]],
+      ['[「설정」]: https://example.com "제목\n\n「설정」"', [1, 3]],
+      // 제목의 따옴표가 닫히지 않았다. 제목을 주소 다음 줄에서 열었으면 정의는 주소 줄에서 끝난다
+      ['[「설정」]: https://example.com "제목\n「설정」 이다.', [1, 2]],
+      ['[「설정」]: https://example.com\n"제목 「설정」', [2]],
+      // 제목 뒤에 글자가 이어진다
+      ['[「설정」]: https://example.com\n"제목" 「설정」', [2]],
+      // 다음 줄이 새 블록이다
+      ["[「설정」]:\n---", [1]],
+      ["[「설정」]:\n<!--메모-->", [1]],
+      ["[「설정」]:\n<div>", [1]],
+      // 각주의 다음 줄은 주소가 아니라 본문이다
+      ["[^1]:\n「설정」", [2]],
+    ] as [string, number[]][]) {
+      const done = on(`${text}\n`)
+      assert.deepEqual([done.code, done.stdout], [1, lines.map((n) => `${done.path}:${n}  실패 [QUOTE] ${MSG.QUOTE}\n`).join("")], text)
+    }
+  })
+
   test("문단에 이어진 정의 줄은 참조 정의가 아니다", () => {
     assert.equal(read(["--text", "[「설정」] 를 본다.\n\n일반 본문이다.\n[「설정」]: https://example.com"]).code, 1)
     assert.equal(read(["--text", "[「설정」] 를 본다.\n\n[a]: https://a.example\n[「설정」]: https://example.com"]).code, 0)
