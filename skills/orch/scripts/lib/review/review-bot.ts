@@ -499,18 +499,24 @@ export type CapPolicy = { onCap?: ReviewCapHandling; pr?: string | number; canCo
 
 const CONFIRM_PERMISSIONS = new Set(["admin", "maintain", "write"])
 
-// 계정이 저장소에 쓰기 이상 권한(admin, maintain, write)을 가졌는지 GitHub 에 묻는다. 조회가 실패하면 인정하지 않는다.
+// 계정이 저장소에 쓰기 이상 권한(admin, maintain, write)을 가졌는지 GitHub 에 묻는다. 조회가 실패하면 null 이다.
 // 같은 판정 안에서 계정마다 한 번만 묻는다
-export function repoWriter(repo: string, target: Pick<ReviewTarget, "host" | "slug">): (login: string) => boolean {
-  const known = new Map<string, boolean>()
+export function writeAccess(repo: string, target: Pick<ReviewTarget, "host" | "slug">): (login: string) => boolean | null {
+  const known = new Map<string, boolean | null>()
   return (login) => {
     const cached = known.get(login)
     if (cached !== undefined) return cached
     const got = github().repos.permission({ host: target.host, slug: target.slug }, login, { cwd: repo })
-    const allowed = got.ok && got.value !== null && CONFIRM_PERMISSIONS.has(got.value)
+    const allowed = got.ok && got.value !== null ? CONFIRM_PERMISSIONS.has(got.value) : null
     known.set(login, allowed)
     return allowed
   }
+}
+
+// writeAccess 와 같지만 조회가 실패한 계정도 인정하지 않는다
+export function repoWriter(repo: string, target: Pick<ReviewTarget, "host" | "slug">): (login: string) => boolean {
+  const access = writeAccess(repo, target)
+  return (login) => access(login) === true
 }
 
 type CoordinatorCap = { kind: "none" } | { kind: "confirmed" } | { kind: "wait"; wait: string }

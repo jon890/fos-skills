@@ -226,7 +226,8 @@ export function canSet(candidate: Candidate, next: "뺌" | "넘김"): boolean {
 // 입력 칸이 머리 한 줄이나 사실 줄에 들어갈 수 있는지. 들어갈 수 없으면 이유다
 export function textProblem(value: string): string | null {
   if (/\r|\n/.test(value)) return "줄바꿈이 있다"
-  if (value.includes(SEPARATOR)) return `사실 줄 구분자 "${SEPARATOR}" 가 있다`
+  // 줄에 넣으면 앞뒤에 빈칸이 붙어 ` |` 로 끝나거나 `| ` 로 시작해도 구분자가 된다
+  if (` ${value} `.includes(SEPARATOR)) return `사실 줄 구분자 "${SEPARATOR}" 가 있다`
   return null
 }
 

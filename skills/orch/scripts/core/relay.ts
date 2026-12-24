@@ -235,8 +235,8 @@ export function resendAction(t: { sentAt: number | null; retriedAt: number | nul
 
 // ---- 보내기 전 질문 검사 ----
 
-// 이 머신의 절대경로와 홈 경로. URL 안의 경로는 보지 않는다
-const LOCAL_PATH = /(^|[\s(`'"=])(~\/|\/(?:Users|home|tmp|var|private|opt|etc|root|mnt|srv|Volumes)\/)/m
+// 이 머신의 절대경로와 홈 경로, `file://` 주소. 다른 주소 안의 경로와 `server:/opt/…` 처럼 앞에 영문 머신 이름이 붙은 경로는 보지 않는다
+const LOCAL_PATH = /(?:^|[\s(`'"=<「『|]|(?<![\w.-]):)(?:~\/|\/(?:Users|home|tmp|var|private|opt|etc|root|mnt|srv|Volumes)\/)|\bfile:\/\//m
 
 // 질문 본문의 문제. 없으면 빈 목록이다. 비공개 낱말 검사는 부르는 쪽(lib)이 따로 한다
 export function askProblems(kind: RelayKind, body: string): string[] {

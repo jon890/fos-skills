@@ -15,9 +15,8 @@ function isSkipped(path: string, root: string): boolean {
   return pathParts(relativeTo(path, root)).some((part) => SKIP_PARTS.has(part))
 }
 
-// Path.parts 안에서 parts 가 이어진 구간을 찾는다
-function inside(path: string, ...parts: string[]): boolean {
-  const values = pathParts(path)
+// values 안에서 parts 가 이어진 구간을 찾는다
+function inside(values: string[], ...parts: string[]): boolean {
   const width = parts.length
   for (let index = 0; index <= values.length - width; index++) {
     if (parts.every((part, offset) => values[index + offset] === part)) return true
@@ -45,7 +44,9 @@ function isInstruction(path: string): boolean {
 export function isTarget(path: string, root: string, includeReadme = false): boolean {
   if (isSkipped(path, root)) return false
   const name = pathName(path)
-  const parts = pathParts(path)
+  // 루트의 위쪽은 보지 않는다. 저장소가 `.claude/worktrees/` 아래에 있어도 같은 파일이 같은 판정을 받는다.
+  // 루트의 이름은 본다. `~/.claude` 를 루트로 주면 그 아래의 rules 도 대상이다
+  const parts = [pathName(root), ...pathParts(relativeTo(path, root))]
   if (isInstruction(path)) return true
   if (includeReadme && name === "README.md" && pathParent(path) === root) return true
   if (name.endsWith("-overlay.md") && parts.includes(".claude")) return true
@@ -54,9 +55,9 @@ export function isTarget(path: string, root: string, includeReadme = false): boo
   if (relativeTo(path, root) === ORCH_COMMON_SPEC) return true
   if (name === "SKILL.md") return true
   const suffix = pathSuffix(path)
-  if (suffix === ".toml" && inside(path, ".codex", "agents")) return true
+  if (suffix === ".toml" && inside(parts, ".codex", "agents")) return true
   if (suffix !== ".md") return false
-  if (GUIDE_PREFIXES.some((prefix) => inside(path, ...prefix))) return true
+  if (GUIDE_PREFIXES.some((prefix) => inside(parts, ...prefix))) return true
   for (const parent of pathParents(path)) {
     if (parent === root) break
     if (isFile(pjoin(parent, "SKILL.md")) && pathParts(relativeTo(path, parent)).includes("references")) return true

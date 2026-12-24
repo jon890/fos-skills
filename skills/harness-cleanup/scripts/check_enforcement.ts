@@ -11,6 +11,8 @@
 //     0  그 수단이 막는다. 같은 내용의 문장 지침은 지울 수 있다
 //     1  막지 못한다. 문장 지침을 남긴다
 //     2  사용법 오류이거나 검사 명령을 실행하지 못했다. 막는지 알 수 없으므로 문장 지침을 남긴다
+//     128+신호 번호  `lint` 와 `grep` 의 검사 도중 SIGINT, SIGTERM, SIGHUP 을 받았다. 검사 명령이 끝나면 probe 를 지우고 끝난다.
+//                    앞에 낸 판정은 쓰지 않는다. SIGKILL 은 받을 수 없어 probe 가 남는다
 //
 // 「이미 lint 가 잡으니 문장 지침은 지워도 된다」 는 판단은 자주 틀린다.
 // 막는다고 믿은 수단에 구멍이 있으면, 유일한 지침을 지운 셈이 된다.
@@ -20,7 +22,7 @@
 // 방향을 잘못 고르면 「이미 막힌다」 를 「안 막힌다」 로 뒤집어 읽는다.
 //
 
-import { existsSync, mkdirSync, rmdirSync, rmSync, writeFileSync } from "node:fs"
+import { existsSync, lstatSync, mkdirSync, rmdirSync, rmSync, writeFileSync } from "node:fs"
 import { constants } from "node:os"
 import { capture, isMain, readTextReplace, write } from "./io.ts"
 import { pySplitLines, pyStrip } from "../../../modules/kit/py.ts"
@@ -110,10 +112,27 @@ function removeEmpty(dirs: string[]): void {
   }
 }
 
+const STOP_SIGNALS = ["SIGINT", "SIGTERM", "SIGHUP"] as const
+
+// fn 을 도는 동안 받은 종료 신호를 fn 이 끝날 때까지 미룬다. 받는 곳이 없으면 신호가 프로세스를 바로 끝내 finally 가 돌지 않는다.
+// fn 은 동기라 신호의 처리는 그 뒤 이벤트 루프에서 돈다. 그래서 받는 곳을 한 바퀴 뒤에 뗀다
+function holdSignals<T>(fn: () => T): T {
+  const stop = (signal: NodeJS.Signals) => process.exit(128 + constants.signals[signal])
+  for (const signal of STOP_SIGNALS) process.on(signal, stop)
+  try {
+    return fn()
+  } finally {
+    setImmediate(() => {
+      for (const signal of STOP_SIGNALS) process.off(signal, stop)
+    })
+  }
+}
+
 // probe 를 심고 검사 명령을 돌려, 그 검사가 probe 를 잡는지 본다
 function modeProbe(repo: string, mode: string, probe: string, body: string, cmd: string): number {
   const path = pjoin(repo, probe)
-  if (existsSync(path)) {
+  // 끊긴 링크도 이미 있는 것이다. existsSync 는 링크를 따라가 없다고 한다
+  if (lstatSync(path, { throwIfNoEntry: false })) {
     write(2, `이미 있는 파일이다 — 다른 경로를 쓰라: ${probe}\n`)
     return 2
   }
@@ -124,15 +143,19 @@ function modeProbe(repo: string, mode: string, probe: string, body: string, cmd:
   // probe 는 검사가 실제로 훑는 위치에 놓아야 한다. 설정의 include 범위 밖이면 통과가 당연하다.
   const made: string[] = []
   for (let dir = pathParent(path); !existsSync(dir); dir = pathParent(dir)) made.push(dir)
-  let done
-  try {
-    mkdirSync(pathParent(path), { recursive: true })
-    writeFileSync(path, `${body}\n`)
-    done = capture(["/bin/sh", "-c", cmd], { cwd: repo })
-  } finally {
-    rmSync(path, { force: true })
-    removeEmpty(made)
-  }
+  const done = holdSignals(() => {
+    let planted = false
+    try {
+      mkdirSync(pathParent(path), { recursive: true })
+      // wx 는 그사이 생긴 남의 파일을 덮지 않고 던진다. 그때는 지우지도 않는다
+      writeFileSync(path, `${body}\n`, { flag: "wx" })
+      planted = true
+      return capture(["/bin/sh", "-c", cmd], { cwd: repo })
+    } finally {
+      if (planted) rmSync(path, { force: true })
+      removeEmpty(made)
+    }
+  })
 
   const text = done.stdout + done.stderr
   const tail = pySplitLines(text).slice(-30)

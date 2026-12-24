@@ -1,6 +1,7 @@
 // adr-docs 가 문서의 일부를 코드로 잘못 읽어 깨진 링크를 놓치거나 맞는 문서를 막던 입력을 본다.
 
 import assert from "node:assert/strict"
+import { readFileSync, writeFileSync } from "node:fs"
 import { join } from "node:path"
 import { test } from "node:test"
 import { git, memoryCommand, read, run, SCRIPTS_DIR, tempDir, write } from "../tests/helpers.ts"
@@ -121,4 +122,33 @@ test("닫지 않은 목록 안 코드 블록은 그 항목에서 끝난다", () 
 test("링크의 대상과 제목 안에 든 대괄호는 다른 링크가 아니다", () => {
   const r = check(repo({ "b.md": "글\n", "app/[id](x)/y.md": "글\n", "a.md": '[a](b.md "[c](d.md) 참고")\n[a](app/[id](x)/y.md)\n' }))
   assert.deepEqual([r.code, r.out], [0, []])
+})
+
+// CP949 로 적은 `가`
+const CP949 = Buffer.from([0xb0, 0xa1])
+
+test("UTF-8 이 아닌 문서는 경고로 알리고 종료 코드는 바꾸지 않는다", () => {
+  const root = repo({ "a.md": "# 가\n", "docs/b.md": "# 나\n" })
+  writeFileSync(join(root, "a.md"), Buffer.concat([Buffer.from("# "), CP949, Buffer.from("\n")]))
+  const r = check(root)
+  assert.deepEqual([r.code, r.out], [0, []])
+  assert.match(r.err, /^경고: a\.md:1: NOT_UTF8 /m)
+  // 범위 밖의 문서는 알리지 않는다
+  assert.ok(!check(root, ["check", "--scope", "docs"]).err.includes("NOT_UTF8"))
+})
+
+test("supersede 는 UTF-8 이 아닌 문서를 고쳐 글자를 깨뜨리지 않고, 아무것도 쓰지 않은 채 끝난다", () => {
+  const root = repo({
+    "docs/adr/001-a.md": "# ADR-001: 가\n\n- **status**: `accepted`\n",
+    "docs/adr/002-b.md": "# ADR-002: 나\n\n[ADR-001](001-a.md) 을 대체한다.\n",
+    "a.md": "",
+  })
+  const body = Buffer.concat([CP949, Buffer.from("\n\n[옛 결정](docs/adr/001-a.md)\n")])
+  writeFileSync(join(root, "a.md"), body)
+  const before = read(join(root, "docs/adr/001-a.md"))
+  const r = check(root, ["supersede", "docs/adr/001-a.md", "--by", "docs/adr/002-b.md"])
+  assert.equal(r.code, 2, r.err)
+  assert.match(r.err, /a\.md.*UTF-8/)
+  assert.deepEqual(readFileSync(join(root, "a.md")), body)
+  assert.equal(read(join(root, "docs/adr/001-a.md")), before)
 })

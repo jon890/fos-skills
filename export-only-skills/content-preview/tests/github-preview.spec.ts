@@ -16,7 +16,7 @@ const PROG = "generate.ts"
 // ──
 
 const TEMPLATE = readFileSync(join(SCRIPTS_DIR, "github-preview", "template.html"), "utf8")
-// 연쇄 치환 기댓값. 문자열 치환은 $& 같은 표기를 해석하므로 split/join 으로 바꾼다
+// 틀의 자리를 채운 기댓값. 문자열 치환은 $& 같은 표기를 해석하므로 split/join 으로 바꾼다
 const replaceAll = (text: string, from: string, to: string) => text.split(from).join(to)
 const INLINE = /<script>([\s\S]*?)<\/script>/.exec(TEMPLATE)![1]
 const MARKED_URL = /<script src="([^"]*)"/.exec(TEMPLATE)![1]
@@ -73,20 +73,16 @@ describe("github-preview", () => {
     )
   })
 
-  test("연쇄 치환이라 제목 안의 표기도 뒤 단계에서 바뀌고 본문은 마지막에 넣어 그대로 남는다", () => {
-    const done = generate(COMMAND, ["--type", "pr", "--title", "{{REPO}} {{TYPE_LABEL}}", "--repo", "zz/repo", "--md-file", "-"], { input: "{{REPO}} {{TITLE}} {{TYPE_LABEL}} $& $1" })
-    const body = "{{REPO}} {{TITLE}} {{TYPE_LABEL}} $& $1"
-    assert.equal(
-      done.html,
-      fill([
-        ["{{TITLE}}", "{{REPO}} {{TYPE_LABEL}}"],
-        ["{{REPO}}", "zz/repo"],
-        ["{{TYPE_CLASS}}", "pr"],
-        ["{{TYPE_LABEL}}", "Pull Request"],
-        ["{{MD_BODY}}", body],
-      ]),
-    )
+  test("틀의 자리를 한 번만 바꿔 제목, 저장소, 본문에 든 틀 표기는 글자 그대로 남는다", () => {
+    const title = "{{MD_BODY}} {{REPO}} {{TYPE_LABEL}} $&"
+    const repo = "{{TYPE_CLASS}}/{{MD_BODY}}"
+    const body = "{{REPO}} {{TITLE}} {{TYPE_LABEL}} {{없는 자리}} {{UNKNOWN}} $& $1"
+    const done = generate(COMMAND, ["--type", "pr", "--title", title, "--repo", repo, "--md-file", "-"], { input: body })
+    assert.equal(done.code, 0, done.stderr)
+    assert.ok(done.html.includes(`<h1 class="gh-title">${title.replace("&", "&amp;")}</h1>`))
+    assert.ok(done.html.includes(`<div class="gh-repo">${repo}</div>`))
     assert.ok(done.html.includes(`>${body}</script>`))
+    assert.equal(done.html.split(body).length, 2, "본문은 한 번만 들어간다")
   })
 
   test("따옴표와 부호는 이스케이프한다", () => {

@@ -8,7 +8,7 @@
 //
 // 사용법: node "$SKILL_DIR/scripts/check-deck.ts" <deck.html> [--browser]
 //
-// 종료 코드: 0 통과, 1 위반, 2 검사기가 돌지 못함
+// 종료 코드: 0 통과, 1 위반, 2 검사기가 돌지 못함(모르는 옵션 포함)
 
 import { accessSync, constants, existsSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs"
 import { homedir, tmpdir } from "node:os"
@@ -151,9 +151,11 @@ const WORD = "[\\p{L}\\p{N}_]"
 
 export function main(argv: string[], opts: { skill?: string; env?: NodeJS.ProcessEnv } = {}): number {
   const p = paths(opts.skill ?? resolve(import.meta.dirname, ".."), opts.env ?? process.env)
-  const args = argv.filter((a) => !a.startsWith("--"))
+  const args = argv.filter((a) => !a.startsWith("-"))
   const useBrowser = argv.includes("--browser")
-  if (args.length !== 1) {
+  const unknown = argv.filter((a) => a.startsWith("-") && a !== "--browser")
+  if (unknown.length) write(2, `모르는 옵션: ${unknown.join(" ")}\n`)
+  if (unknown.length || args.length !== 1) {
     write(2, "사용법: check-deck.ts <deck.html> [--browser]\n")
     return 2
   }
