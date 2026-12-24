@@ -133,7 +133,7 @@ function stamp(path: string, rel: string): string {
 }
 
 // `status --porcelain -z` 의 경로. 이름 바꿈(R, C)은 옛 경로가 다음 항목이다
-function statusEntries(out: string): { line: string; path: string }[] {
+export function statusEntries(out: string): { line: string; path: string }[] {
   const parts = out.split("\0").filter(Boolean)
   const entries: { line: string; path: string }[] = []
   for (let i = 0; i < parts.length; i++) {

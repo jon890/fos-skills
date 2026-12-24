@@ -194,6 +194,10 @@
 //     끊긴 시각은 heldSince, 없으면 worker-show 의 dispatch.completedAt 이다. 둘 다 없으면 내지 않는다.
 //     자동으로 지우지 않는다(사용자 결정 2026-11-20. 쉬던 worker 는 다음 날 오전까지 기다리기도 한다). 경고라 종료 코드를 바꾸지 않는다.
 //     --run 을 주면 그 Run 의 행만 본다. worker-list 를 읽지 못하면 내지 않는다(--run 이 있으면 worker 판정의 SKIP-WORKERS 가 알린다)
+//     남김 표시(orch cleanup keep)한 워크트리는 내지 않는다
+// 주인 없이 남은 것 판정:
+//     루프가 적은 orphans.json(lib/cleanup/orphan-record.ts)에서 남은 작업이 24시간 넘게 있는 것과 지울 예정인 것을 ORPHAN-KEPT 로 낸다.
+//     남김 표시한 경로, KEPT-LOST 로 낸 경로, 사라진 경로는 뺀다. 경고라 종료 코드를 바꾸지 않는다
 //
 // session-resume 이벤트(--run 을 줄 때, lib/coordinator/events.ts 머리 주석의 「이벤트별 필드」):
 //     loop_alive  --repo 의 주 checkout 에서 상주 루프가 살아 있는지(lib/coordinator/loop.ts 의 loopStatus).
@@ -236,6 +240,7 @@
 //     WORKER-STATE <dispatch> <상태> <근거>       --run 의 살아 있는 dispatch 가운데 user_owned 로 표시된 것의 판정(위 「worker 판정」)
 //     SKIP-WORKERS <이유>                         worker 판정을 하지 못했다
 //     KEPT-LOST <경로> <dispatch> <끊긴 시각>      끊긴 worker 로 남긴 워크트리가 하루 넘게 있다(위 「남긴 끊긴 worker 판정」). 다음 줄에 직접 정리 명령이 온다
+//     ORPHAN-KEPT <경로|branch:이름> <처음 본 시각> 주인 없이 남은 워크트리나 브랜치다(위 「주인 없이 남은 것 판정」). `ORPHAN-KEPT 확인 불가: <이유>` 는 판정을 막는 파일이다
 //     DISTRIBUTE-CONFIG <이유>                   분배를 켠 저장소인데 분배 설정이나 경계 설정이 틀려 넘기지 못한다. 종료 코드에는 영향이 없다
 //     NIGHT-LOG <날짜,...> [지식묶음]           처리하지 않은 밤사이 기록이나 아침 지식 묶음 할 일(lib/records/knowledge-due.ts)이 있다. 다음 줄에 orch night morning 이 온다. 사람 없는 원격 인스턴스는 내지 않는다. 종료 코드에는 영향이 없다
 //     NIGHT-BROKEN <경로> <이유>                 꼴이 깨졌거나 읽지 못한 처리할 밤사이 기록. 고친 뒤 orch night morning 을 돌린다. 종료 코드에는 영향이 없다
@@ -267,7 +272,7 @@
 // 짧은 출력(진입점의 orch doctor, lib/output.ts): 판정 줄과 그 뒤 들여 쓴 고칠 줄(고칠 명령, 새 꼴, 명령)만 낸다. `  안내:` 줄은 --full 이다.
 //
 // 종료 코드:
-//     0  STALE, MISSING, UNANSWERED, INVALID-CONFIG 가 없다(SKIP, UNKNOWN-HOOK, PLUGIN-PATH-MISSING, LOOP-DEAD, LOOP-STALE, WAIT-STALE, WORKER-STATE, KEPT-LOST, LEGACY-REVIEW-KEY, REVIEW-CI-UNSET, DRAFT-CI-RETIRED, RETIRED-TEXT, HANDOFF-RETIRED, PRIVATE-WORDS-MISSING, DISTRIBUTE-CONFIG, DISTRIBUTE-INSTANCE-SKIPPED, FEEDBACK-OPEN, FEEDBACK-OPEN-DELEGATED, FEEDBACK-HELD, QUEUE-STUCK, BOARD-FEATURE-MISSING, STUDY-OPEN, NIGHT-LOG, NIGHT-BROKEN, ORCA-SHAPE, CODEX-OUTDATED, CODEX-HOOK-TRUST-ARG-MISSING, HOOK-*(HOOK-FAIL 포함), CLI-*(CLI-DEPS-MISSING 포함), OLD-CALL, DIRECT-PATH, WAIT-READER 줄은 있을 수 있다)
+//     0  STALE, MISSING, UNANSWERED, INVALID-CONFIG 가 없다(SKIP, UNKNOWN-HOOK, PLUGIN-PATH-MISSING, LOOP-DEAD, LOOP-STALE, WAIT-STALE, WORKER-STATE, KEPT-LOST, ORPHAN-KEPT, LEGACY-REVIEW-KEY, REVIEW-CI-UNSET, DRAFT-CI-RETIRED, RETIRED-TEXT, HANDOFF-RETIRED, PRIVATE-WORDS-MISSING, DISTRIBUTE-CONFIG, DISTRIBUTE-INSTANCE-SKIPPED, FEEDBACK-OPEN, FEEDBACK-OPEN-DELEGATED, FEEDBACK-HELD, QUEUE-STUCK, BOARD-FEATURE-MISSING, STUDY-OPEN, NIGHT-LOG, NIGHT-BROKEN, ORCA-SHAPE, CODEX-OUTDATED, CODEX-HOOK-TRUST-ARG-MISSING, HOOK-*(HOOK-FAIL 포함), CLI-*(CLI-DEPS-MISSING 포함), OLD-CALL, DIRECT-PATH, WAIT-READER 줄은 있을 수 있다)
 //     1  STALE, MISSING, UNANSWERED 나 INVALID-CONFIG 가 있다
 //     2  사용법 오류
 //
@@ -303,6 +308,9 @@ import { distributePlan } from "../lib/distribution/distribute.ts"
 import type { Config } from "../lib/config.ts"
 import { fire, unknownHandlers } from "../lib/coordinator/events.ts"
 import { isFile, real, realPath } from "../lib/fs.ts"
+import { peekFollowups } from "../lib/advance/followups.ts"
+import { GRACE_MS, loadEntries } from "../lib/cleanup/orphan-record.ts"
+import { lockedWorktrees } from "../cleanup/steps/shared.ts"
 import { defaultBase, git as repoGit, mainCheckout } from "../lib/git.ts"
 import { orchContext } from "../lib/bundle.ts"
 import { fragmentDoctorLines } from "../lib/setup/shared-fragments.ts"
@@ -1254,12 +1262,19 @@ function checkWorkers(runId: string, repo: string): string[] {
 
 // 머리 주석의 「남긴 끊긴 worker 판정」. now 는 테스트가 바꾼다
 export function checkHeldWorktrees(runId: string | null, repo: string, now = Date.now()): string[] {
+  const marks = lockedWorktrees(repo)
+  const shown = new Set<string>()
+  const lost = heldLost(runId, repo, now, (path) => marks?.has(path) === true, shown)
+  return [...lost, ...orphanLines(repo, now, (path) => marks?.has(path) === true || shown.has(path))]
+}
+
+function heldLost(runId: string | null, repo: string, now: number, marked: (path: string) => boolean, listed: Set<string>): string[] {
   const got = workerRows(runId, { timeoutMs: WORKERS_TIMEOUT_MS })
   if (!got.ok) return []
   const lines: string[] = []
   for (const path of new Set(worktreePaths(repo).values())) {
     const target = realPath(path)
-    if (target === realPath(repo)) continue
+    if (target === realPath(repo) || marked(target)) continue
     const rows = got.rows.filter((row) => {
       const id = String(isObject(row.resource) ? (row.resource.worktreeId ?? "") : "")
       const at = id.indexOf("::")
@@ -1275,10 +1290,39 @@ export function checkHeldWorktrees(runId: string | null, repo: string, now = Dat
     }
     if (since === null || now - since <= HELD_NOTICE_MS) continue
     const run = typeof held.row.runId === "string" && held.row.runId ? held.row.runId : runId
+    listed.add(target)
     lines.push(
       `KEPT-LOST ${path} ${held.dispatch} ${new Date(since).toISOString().replace(/\.\d{3}Z$/, "Z")}`,
       `  고칠 명령: ${orchWord()} cleanup sweep --repo ${shQuote(repo)}${run ? ` --run ${shQuote(run)}` : ""} --remove-kept ${shQuote(path)} --apply`,
       `  안내: 다시 띄우려면 ${orchWord()} worker resume --dispatch ${shQuote(held.dispatch)}. 다시 띄우지 않을 것이면 위 명령으로 지운다`,
+    )
+  }
+  return lines
+}
+
+// 머리 주석의 「주인 없이 남은 것 판정」. skip 은 남김 표시했거나 KEPT-LOST 로 이미 낸 경로다
+function orphanLines(repo: string, now: number, skip: (path: string) => boolean): string[] {
+  const lines: string[] = []
+  try {
+    peekFollowups(repo)
+  } catch (e) {
+    lines.push(`ORPHAN-KEPT 확인 불가: ${(e as Error).message}`, "  안내: 그 파일을 확인해 내용을 되살리거나 치운 뒤 다시 본다. 그동안 주인 없는 것은 지우지 않는다")
+  }
+  let entries: ReturnType<typeof loadEntries>
+  try {
+    entries = loadEntries(repo)
+  } catch (e) {
+    return [...lines, `ORPHAN-KEPT 확인 불가: ${(e as Error).message.split("\n")[0]}`]
+  }
+  for (const [key, entry] of Object.entries(entries)) {
+    if (entry.path && (skip(entry.path) || !existsSync(entry.path))) continue
+    const waited = entry.verdict === "notify" && entry.first_seen !== undefined && now - Date.parse(entry.first_seen) > GRACE_MS
+    if (!waited && !entry.would_delete_at) continue
+    const name = entry.path ?? entry.branch ?? key.replace(/^branch:/, "")
+    lines.push(
+      `ORPHAN-KEPT ${entry.path ?? key} ${entry.first_seen}`,
+      `  고칠 명령: ${orchWord()} cleanup discard ${shQuote(name)} --repo ${shQuote(repo)}`,
+      `  안내: ${waited ? entry.reasons.join(", ") : "지워도 되는 상태라 지울 예정이다"}. 위 명령은 사라질 것만 보인다${entry.path ? `. 남기려면 ${orchWord()} cleanup keep ${shQuote(entry.path)} --reason <이유>` : ""}`,
     )
   }
   return lines

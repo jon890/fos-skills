@@ -64,6 +64,14 @@ export const KEEP: HelpDoc = {
   exit: "0 했다, 1 못 했거나 NOT-MAIN 거절, 2 사용법 오류",
 }
 
+export const DISCARD: HelpDoc = {
+  command: "orch cleanup discard",
+  purpose: "남은 작업이 있는 워크트리나 브랜치를 버린다. 사라질 것을 먼저 보이고 --confirm 을 줄 때만 지운다. stash 는 남긴다.",
+  args: "<워크트리|브랜치> [--confirm 지문] [--repo DIR] [--base BR] [--not-main 이유]",
+  options: [["--confirm", "미리 보기가 낸 지문. 그 뒤 바뀌었으면 거부한다"], ["--repo", "주 checkout(기본: 대상이나 작업 폴더)"], ["--base", "기준 브랜치(기본 origin/HEAD)"], NOT_MAIN],
+  exit: "0 미리 보였거나 지웠다, 1 거부했거나 못 지웠다, 2 사용법 오류",
+}
+
 export const HANDOFF: HelpDoc = {
   command: "orch cleanup handoff",
   purpose: "orch 작업 폴더의 끝난 산출물을 휴지통 폴더로 옮긴다. 기본은 후보만 보인다.",

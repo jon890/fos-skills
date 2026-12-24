@@ -1,0 +1,285 @@
+#!/usr/bin/env node
+// 남은 작업이 있는 워크트리나 브랜치를 버린다. 사람이 사라질 것을 보고 --confirm <지문> 을 줄 때만 지운다.
+// 사용법과 옵션은 lib/help/cleanup.ts 의 DISCARD 가 갖는다(`orch cleanup discard --help`). 조건과 삭제 순서는
+// docs/features/orch/orphan-cleanup/design.md 의 "명령" 이 갖는다.
+//
+// 주 checkout, 기준 브랜치, release/*, 열린 PR 의 base 는 지우지 않는다. 주인, 남김 표시, 사용 중, 확인 실패가 있어도 지우지 않는다.
+// 커밋 안 된 변경, 기준에 없는 커밋, 남길 무시 파일은 미리 보기에 낸 뒤 지운다. stash 는 지우지 않는다. 프로세스는 끄지 않는다.
+//
+// 종료 코드: 0 미리 보였거나 지웠다, 1 거부했거나 못 지웠다, 2 사용법 오류
+
+import { existsSync, realpathSync, statSync } from "node:fs"
+import { fileURLToPath } from "node:url"
+import { parseArgs } from "node:util"
+import { expandArgs } from "../lib/args.ts"
+import { orchWord } from "../lib/commands.ts"
+import { closeTerminal, holderRows, idleShellVerdict, orcaTerminals } from "../lib/cleanup/idle-shells.ts"
+import { CHECKS, type CheckName } from "../lib/cleanup/orphan-judge.ts"
+import { appendHistory, loadEntries, saveEntries, withOrphanLock } from "../lib/cleanup/orphan-record.ts"
+import { allWorkers, LookupError, rowHandles, sessionBase } from "../lib/cleanup/ownership.ts"
+import { fire } from "../lib/coordinator/events.ts"
+import { guardWrite, MAIN_GUARD_OPTIONS } from "../lib/coordinator/main-guard.ts"
+import { realPath } from "../lib/fs.ts"
+import { defaultBase, git as gitIn, mainCheckout } from "../lib/git.ts"
+import { DISCARD } from "../lib/help/cleanup.ts"
+import { renderHelp, usageError } from "../lib/help/format.ts"
+import { NO_LIMIT_MS, run } from "../lib/proc.ts"
+import { cwdHolders } from "../lib/process.ts"
+import { shQuote } from "../lib/py.ts"
+import { LIVE_DISPATCH } from "../lib/worker/workers.ts"
+import { collectOrphans, statusEntries, type Target } from "./steps/orphan-collect.ts"
+import { forgetLookups, lookupOf } from "./steps/prs.ts"
+import { worktrees } from "./steps/shared.ts"
+import { releaseDispatches } from "./steps/terminals.ts"
+
+const OPTIONS = {
+  ...MAIN_GUARD_OPTIONS,
+  repo: { type: "string" },
+  base: { type: "string" },
+  confirm: { type: "string" },
+  help: { type: "boolean", short: "h" },
+} as const
+
+// 미리 보기에서 한 종류에 이름을 적는 수
+const SHOWN = 50
+// 빈 셸을 닫은 뒤 그 셸이 끝나기를 기다리는 시간(초)
+const IDLE_GRACE = 10
+
+const out = (line: string) => process.stdout.write(`${line}\n`)
+const err = (line: string) => process.stderr.write(`${line}\n`)
+const git = (repo: string, ...args: string[]) => gitIn(repo, args, { timeoutMs: NO_LIMIT_MS })
+const rows = (text: string) => text.split("\n").filter(Boolean)
+
+class Refused extends Error {}
+
+type Where = { path: string } | { branch: string }
+
+function isDir(target: string): boolean {
+  try {
+    return statSync(target).isDirectory()
+  } catch {
+    return false
+  }
+}
+
+// 받은 값이 워크트리 경로인지 브랜치 이름인지 정한다. 워크트리가 쓰는 브랜치는 그 워크트리를 대상으로 삼는다
+function locate(repo: string, given: string): Where {
+  // 주 checkout 을 뺀 워크트리의 [경로, 브랜치]
+  const listed = worktrees(repo).map(([tree, branch]) => [realPath(tree), branch])
+  const path = isDir(given) ? realPath(given) : null
+  if (path === realPath(repo)) throw new Refused("주 checkout 은 버리지 않는다")
+  const tree = path ? listed.find(([at]) => at === path) : undefined
+  if (path && tree) {
+    if (!tree[1]) throw new Refused("detached 워크트리는 대상이 아니다")
+    return { path }
+  }
+  if (git(repo, "rev-parse", "--verify", "-q", `refs/heads/${given}^{commit}`).code !== 0) {
+    throw new Refused(`이 저장소의 워크트리도 로컬 브랜치도 아니다: ${given}`)
+  }
+  if (git(repo, "branch", "--show-current").stdout.trim() === given) throw new Refused("주 checkout 이 쓰는 브랜치는 버리지 않는다")
+  const using = listed.find(([, branch]) => branch === given)
+  return using ? { path: using[0] } : { branch: given }
+}
+
+// 지금 상태를 새로 읽는다. 버리면 안 되는 이유가 있으면 Refused 를 던진다
+async function inspect(repo: string, base: string, where: Where): Promise<Target> {
+  forgetLookups()
+  const branch = "branch" in where ? where.branch : git(where.path, "branch", "--show-current").stdout.trim()
+  if (branch === base || branch.startsWith("release/")) throw new Refused(`기준 브랜치와 release/* 는 버리지 않는다: ${branch}`)
+  const bases = lookupOf(repo).openBases()
+  if (!bases) throw new Refused("열린 PR 의 base 를 읽지 못했다")
+  if (bases.has(branch)) throw new Refused(`열린 PR 의 base 브랜치다: ${branch}`)
+  const collected = await collectOrphans({ repo, base, allWorkers, only: where })
+  if (!collected.ok) throw new Refused(collected.reason)
+  const target = collected.targets[0]
+  if (!target) throw new Refused("대상을 찾지 못했다")
+  if (target.verdict.kind === "owned" || target.verdict.kind === "marked") throw new Refused(target.verdict.reasons.join(", "))
+  const stopped = (Object.keys(CHECKS) as CheckName[]).flatMap((name) => {
+    const check = target.checks[name]
+    if (!check) return [`확인하지 않았다(${name})`]
+    if (check.state === "unknown") return [check.reason]
+    // 남은 작업(work)은 사람이 버리겠다고 한 것이라 막지 않는다
+    return check.state === "block" && CHECKS[name] !== "work" ? [check.reason] : []
+  })
+  if (stopped.length) throw new Refused([...new Set(stopped)].join(", "))
+  return target
+}
+
+function listed(title: string, items: string[]): void {
+  if (!items.length) return
+  out(`${title} ${items.length}개:`)
+  for (const item of items.slice(0, SHOWN)) out(`  ${item}`)
+  if (items.length > SHOWN) out(`  밖 ${items.length - SHOWN}개`)
+}
+
+function preview(repo: string, base: string, target: Target): void {
+  out(`버릴 대상: ${target.path ? `${target.path} (브랜치 ${target.branch})` : `브랜치 ${target.branch}`}, 끝 커밋 ${target.tip.slice(0, 12)}`)
+  listed("기준에 없는 커밋", rows(git(repo, "log", "--format=%h %s", `origin/${base}..refs/heads/${target.branch}`).stdout))
+  if (target.path) {
+    const status = git(target.path, "--no-optional-locks", "status", "--porcelain", "-z", "--untracked-files=all", "--ignore-submodules=none")
+    listed(
+      "커밋 안 된 파일",
+      statusEntries(status.stdout).map((entry) => entry.line),
+    )
+    listed(
+      "status 에 안 보이게 표시한 파일",
+      rows(git(target.path, "ls-files", "-v").stdout)
+        .filter((line) => /^[a-zS] /.test(line))
+        .map((line) => line.slice(2)),
+    )
+    listed("함께 지워지는 남길 무시 파일", target.keptIgnored)
+  }
+  out("stash 는 지우지 않는다")
+  out(`버리려면: ${orchWord()} cleanup discard ${shQuote(target.path ?? target.branch)} --repo ${shQuote(repo)} --confirm ${target.fingerprint}`)
+}
+
+function pause(): void {
+  const done = run(["sleep", "1"])
+  if (done.code !== 0) throw new Error(`sleep 1 이 종료 코드 ${done.code} 로 끝났다: ${done.stderr.trim()}`)
+}
+
+function cwdUsers(path: string): number[] {
+  const found = cwdHolders(path)
+  if (!found.ok) throw new Refused("cwd 프로세스 조회 실패")
+  return found.holders.map((h) => h.pid)
+}
+
+// 그 워크트리의 Orca 빈 셸을 닫고 프로세스가 빠지기를 기다린다
+async function closeShells(path: string): Promise<void> {
+  const all = orcaTerminals()
+  if (all === null) throw new Refused("터미널 목록 조회 실패")
+  const terminals = all.map((t) => (typeof t.worktreePath === "string" ? { ...t, worktreePath: realPath(t.worktreePath) } : t))
+  if (!terminals.some((t) => t.worktreePath === path)) {
+    if (cwdUsers(path).length) throw new Refused("그 경로를 쓰는 프로세스가 있다")
+    return
+  }
+  const holders = holderRows(cwdUsers(path).map(String))
+  if (holders === null) throw new Refused("프로세스 조회 실패")
+  const live = (await allWorkers()).filter((row) => LIVE_DISPATCH.has(String(row.dispatchStatus)))
+  const verdict = idleShellVerdict({ path, terminals, holders, claimed: new Set(live.flatMap((row) => [...rowHandles(row)])) })
+  if ("keep" in verdict) throw new Refused(verdict.keep)
+  for (const handle of verdict.close) {
+    if (!closeTerminal(handle)) throw new Refused(`터미널을 닫지 못했다: ${handle}`)
+    out(`빈 셸 터미널 닫음 ${handle}`)
+  }
+  for (let waited = 0; cwdUsers(path).length; waited++) {
+    if (waited >= IDLE_GRACE) throw new Refused("터미널을 닫은 뒤에도 그 경로를 쓰는 프로세스가 남았다")
+    pause()
+  }
+}
+
+function unchanged(target: Target, confirm: string): Target {
+  if (target.fingerprint !== confirm) throw new Refused("미리 본 뒤 내용이 바뀌었다. --confirm 없이 다시 보고 확인한다")
+  return target
+}
+
+async function remove(repo: string, base: string, where: Where, confirm: string): Promise<number> {
+  const again = async () => unchanged(await inspect(repo, base, where), confirm)
+  let target = await again()
+  const path = target.path
+  if (path) {
+    const verdict = await fire("before-cleanup", { worktree: path, branch: target.branch }, { repo, base, run: null, out })
+    if (verdict.result !== "pass" && verdict.result !== "none") throw new Refused("저장소 핸들러 거부")
+    await again()
+    await closeShells(path)
+    target = await again()
+    // --force 한 번은 남김 표시(lock)한 워크트리를 지우지 않는다
+    const removed = git(repo, "worktree", "remove", "--force", path)
+    if (removed.code !== 0) throw new Refused(removed.stderr.trim().split("\n")[0])
+    out(`removed ${path}`)
+  }
+  const tip = git(repo, "rev-parse", "--verify", "-q", `refs/heads/${target.branch}`).stdout.trim()
+  const deleted = tip === target.tip && git(repo, "branch", "-D", target.branch).code === 0
+  out(deleted ? `deleted branch ${target.branch} (${target.tip})` : `브랜치 남김 ${target.branch}: 끝 커밋이 바뀌었거나 git 이 거부했다`)
+
+  appendHistory(repo, [
+    {
+      at: new Date().toISOString(),
+      event: "discarded",
+      key: target.key,
+      branch: target.branch,
+      tip: target.tip,
+      reason: [...target.verdict.reasons, ...(deleted ? [] : ["브랜치 남김"])].join(", "),
+      path,
+      ignored: target.keptIgnored,
+    },
+  ])
+  const entries = loadEntries(repo)
+  delete entries[target.key]
+  if (deleted) delete entries[`branch:${target.branch}`]
+  saveEntries(repo, entries)
+
+  if (path) {
+    try {
+      await fire("after-cleanup", { removed: [path], skipped: [] }, { repo, base, run: null, out })
+    } catch (e) {
+      err(`cleanup discard: after-cleanup 을 내지 못했다: ${(e as Error).message}`)
+    }
+  }
+  if (target.lost) {
+    try {
+      releaseDispatches(
+        (await allWorkers()).filter((row) => String(row.dispatchId) === target.lost),
+        true,
+        out,
+        "",
+      )
+    } catch (e) {
+      if (!(e instanceof LookupError)) throw e
+      err(`cleanup discard: dispatch ${target.lost} 를 반납하지 못했다: ${e.message}`)
+    }
+  }
+  return deleted ? 0 : 1
+}
+
+export async function main(argv: string[]): Promise<number> {
+  let parsed
+  try {
+    parsed = parseArgs({ args: expandArgs(argv, OPTIONS), options: OPTIONS, allowPositionals: true })
+  } catch (e) {
+    err(usageError(DISCARD, `discard: ${(e as Error).message}`))
+    return 2
+  }
+  const { values, positionals } = parsed
+  if (values.help) {
+    out(renderHelp(DISCARD))
+    return 0
+  }
+  if (positionals.length !== 1 || values.confirm === "") {
+    err(usageError(DISCARD, "discard: 워크트리 경로나 브랜치 하나가 필요하다"))
+    return 2
+  }
+  const [given] = positionals
+  const repo = mainCheckout(values.repo ?? (isDir(given) ? given : process.cwd()))
+  try {
+    const where = locate(repo, given)
+    const path = "path" in where ? where.path : undefined
+    const guard = guardWrite(repo, "cleanup discard", values["not-main"], path ? { worktree: path } : {})
+    if (guard.code !== 0) return guard.code
+    const session = path ? sessionBase(path) : null
+    if (session) throw new Refused(session)
+    const base = values.base || (defaultBase(repo) ?? "main")
+    if (values.confirm === undefined) {
+      preview(repo, base, await inspect(repo, base, where))
+      return 0
+    }
+    const done = await withOrphanLock(repo, () => remove(repo, base, where, values.confirm!))
+    if (!done) throw new Refused("다른 실행이 주인 없는 대상을 판정하고 있다. 잠시 뒤 다시 한다")
+    return done.value
+  } catch (e) {
+    if (!(e instanceof Refused || e instanceof LookupError)) throw e
+    out(`거부: ${e.message}`)
+    return 1
+  }
+}
+
+export function reportError(e: unknown): void {
+  err(`discard: ${(e as Error)?.stack ?? String(e)}`)
+  process.exitCode = 1
+}
+
+if (import.meta.main || (process.argv[1] && existsSync(process.argv[1]) && realpathSync(process.argv[1]) === fileURLToPath(import.meta.url))) {
+  main(process.argv.slice(2)).then((code) => {
+    process.exitCode = code
+  }, reportError)
+}
