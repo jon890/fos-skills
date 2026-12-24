@@ -6,6 +6,12 @@ import { basename, join } from "node:path"
 import { describe, test } from "node:test"
 import { tmp, board, states, run, sync, load, step, worker, git, gitRepo } from "../../tests/helpers/board-sync-world.ts"
 import type { Json } from "../../tests/helpers/board-sync-world.ts"
+import { MemoryGitHub } from "../../tests/fixtures/github-memory-model.ts"
+import { ghArgv } from "../lib/github/gh-port.ts"
+import { withGitHub } from "../lib/github/port.ts"
+import type { PrFacts, PrListQuery, PrRow } from "../lib/github/types.ts"
+import { PrLookup } from "../lib/pr/pr-lookup.ts"
+import { main } from "./board-sync.ts"
 
 describe("board-sync", () => {
   test("리뷰 완료 보고는 PR 이 열려 있어도 리뷰 항목의 남은 단계를 끝낸다", async () => {
@@ -659,5 +665,169 @@ describe("board-sync 마일스톤 항목", () => {
     assert.equal(r.code, 0, r.result.stderr)
     assert.equal("worktree" in r.board.gone, false)
     assert.equal(r.board.here.worktree, basename(tmp))
+  })
+})
+
+describe("board-sync 의 GitHub 조회 묶기", () => {
+  type Options = { batch?: boolean; missingHeads?: string[]; missingNumbers?: number[]; failures?: string[] }
+
+  // batch 가 false 면 저장소 주소를 읽지 못해 브랜치와 PR 을 하나씩 묻는다. 묶기 전과 같은 조회다.
+  // missingHeads, missingNumbers 는 묶음 응답에서 빠지는 이름과 번호, failures 는 하나씩 물어도 실패하는 gh 명령 조각이다
+  class BatchGitHub extends MemoryGitHub {
+    private readonly options: Options
+
+    constructor(prs: Record<string, PrFacts>, options: Options) {
+      super({ prs, repo: options.batch === false ? {} : { url: "https://github.example/owner/repo" } })
+      this.options = options
+      this.pulls = {
+        ...this.pulls,
+        byNumbers: (ref, numbers, withHead, read) =>
+          this.answer("pulls.byNumbers", [ref, numbers, withHead, read], ghArgv.byNumbers(ref, numbers, withHead, read), ref.host, () => {
+            const seen = numbers.filter((n) => prs[n] && !options.missingNumbers?.includes(n))
+            return new Map(seen.map((n) => [n, { state: prs[n].state, ...(read.draft ? { isDraft: prs[n].isDraft ?? false } : {}) }] as const))
+          }),
+      }
+    }
+
+    protected override failureOf(_method: unknown, call: { args: string[] }) {
+      return this.options.failures?.some((part) => call.args.join(" ").includes(part)) ? { kind: "exit" as const, code: 1, stderr: "HTTP 502" } : undefined
+    }
+
+    protected override byHead(head: string): PrRow[] | undefined {
+      return this.options.missingHeads?.includes(head) ? undefined : super.byHead(head)
+    }
+
+    // gh pr list 처럼 만든 시각 역순으로 준다
+    protected override listRows(query: PrListQuery): PrFacts[] | number | undefined {
+      const rows = super.listRows({ ...query, limit: undefined, fields: `${query.fields},createdAt` })
+      return Array.isArray(rows) ? rows.sort((a, b) => String(b.createdAt).localeCompare(String(a.createdAt))).slice(0, query.limit) : rows
+    }
+  }
+
+  const pr = (state: string, headRefName: string, at = 1, isDraft = false): PrFacts => ({
+    state,
+    headRefName,
+    isDraft,
+    title: "제목",
+    createdAt: `2026-01-${String(at).padStart(2, "0")}T00:00:00Z`,
+  })
+
+  async function syncWith(items: Json[], prs: Record<string, PrFacts>, options: Options = {}) {
+    const github = new BatchGitHub(structuredClone(prs), options)
+    writeFileSync(join(tmp, "state.json"), "{}")
+    writeFileSync(board, JSON.stringify({ items }))
+    const result = await run(["--board", board, "--repo", tmp], { command: (args) => withGitHub(github, () => main(args)) })
+    assert.equal(result.code, 0, result.stderr)
+    const methods = github.calls.map(({ method }) => method)
+    const count = (method: string) => methods.filter((one) => one === method).length
+    const byHead = github.calls.filter(({ method, args }) => method === "pulls.list" && (args[0] as PrListQuery).head !== undefined).map(({ args }) => (args[0] as PrListQuery).head)
+    // 새로 연결한 PR 을 캐시 없이 확인하는 조회(noteLinked)는 묶지 않으므로 뺀다
+    const viewed = github.calls
+      .filter(({ method, args }) => method === "pulls.viewJson" && args[1] === "state,isDraft" && (args[2] as { cache?: boolean }).cache !== false)
+      .map(({ args }) => Number(args[0]))
+    return { board: load(), stdout: result.stdout, total: methods.length, count, byHead, viewed }
+  }
+
+  // 묶어 읽은 결과가 하나씩 읽은 결과와 같은지 보고 묶어 읽은 쪽을 돌려준다
+  async function sameAsBefore(items: Json[], prs: Record<string, PrFacts>, options: Options = {}) {
+    const before = await syncWith(items, prs, { ...options, batch: false })
+    const after = await syncWith(items, prs, options)
+    // 두 실행이 초 경계를 넘으면 기록 시각만 달라지므로 시각은 비교하지 않는다
+    const untimed = (value: unknown) => JSON.parse(JSON.stringify(value, (key, item) => (key === "at" || key === "stepAt" ? null : item)))
+    assert.deepEqual(untimed(after.board), untimed(before.board))
+    assert.equal(after.stdout, before.stdout)
+    return after
+  }
+
+  test("브랜치 20개와 PR 20개를 맞출 때 조회는 4번을 넘지 않는다", async () => {
+    const numbers = Array.from({ length: 20 }, (_, i) => i + 1)
+    const items = [
+      ...numbers.map((n) => ({ id: `branch-${n}`, status: "doing", branch: `feat/${n}`, details: ["1. 구현"] })),
+      ...numbers.map((n) => ({ id: `pr-${n}`, status: "doing", pr: 100 + n, details: [`1. 구현 #${100 + n}`] })),
+    ]
+    const prs = Object.fromEntries(numbers.map((n) => [100 + n, pr(n % 2 ? "MERGED" : "OPEN", `other/${n}`)]))
+    const got = await sameAsBefore(items, prs)
+    assert.equal(got.board["pr-1"].status, "done")
+    assert.equal(got.board["pr-2"].status, "doing")
+    // 저장소 주소, 열린 PR 목록, 브랜치 묶음, 번호 묶음이 하나씩이다
+    assert.ok(got.total <= 4, `조회 ${got.total}번`)
+    assert.deepEqual([got.count("repos.info"), got.count("pulls.byHeads"), got.count("pulls.byNumbers"), got.byHead, got.viewed], [1, 1, 1, [], []])
+  })
+
+  test("물을 브랜치와 PR 이 하나뿐이면 저장소 주소를 묻지 않고 바로 읽는다", async () => {
+    const got = await syncWith([{ id: "a", status: "doing", pr: 7, details: ["1. 구현 #7"] }], { 7: pr("MERGED", "feat/a") })
+    assert.equal(got.board.a.status, "done")
+    assert.deepEqual([got.total, got.viewed], [1, [7]])
+  })
+
+  test("PR 이 6개인 브랜치는 다시 읽어 여섯째로 오래된 머지 PR 을 연결한다", async () => {
+    const items = [
+      { id: "a", status: "doing", branch: "feat/a", details: ["1. 구현"] },
+      { id: "b", status: "doing", branch: "feat/b", details: ["1. 구현"] },
+    ]
+    const closed = [2, 3, 4, 5, 6].map((n) => [n, pr("CLOSED", "feat/a", n)] as const)
+    const got = await sameAsBefore(items, { 1: pr("MERGED", "feat/a", 1), ...Object.fromEntries(closed), 7: pr("MERGED", "feat/b", 7) })
+    assert.equal(got.board.a["merged-pr"], 1)
+    assert.equal(got.board.b["merged-pr"], 7)
+    assert.deepEqual(got.byHead, ["feat/a"])
+  })
+
+  test("묶음에서 빠진 브랜치와 PR 만 하나씩 다시 읽어 같은 판정을 낸다", async () => {
+    const items = [
+      { id: "a", status: "doing", branch: "feat/a", details: ["1. 구현"] },
+      { id: "b", status: "doing", branch: "feat/b", details: ["1. 구현"] },
+      { id: "c", status: "doing", pr: 8, details: ["1. 구현 #8"] },
+      { id: "d", status: "doing", pr: 9, details: ["1. 구현 #9"] },
+    ]
+    const prs = { 6: pr("MERGED", "feat/a"), 7: pr("MERGED", "feat/b"), 8: pr("MERGED", "feat/c"), 9: pr("MERGED", "feat/d") }
+    const got = await sameAsBefore(items, prs, { missingHeads: ["feat/a"], missingNumbers: [8] })
+    assert.equal(got.board.a["merged-pr"], 6)
+    assert.equal(got.board.c.status, "done")
+    assert.deepEqual([got.byHead, got.viewed], [["feat/a"], [8]])
+  })
+
+  test("묶음이 실패하면 모두 하나씩 읽고, 그것도 실패한 PR 은 닫지 않는다", async () => {
+    const items = [
+      { id: "a", status: "doing", pr: 8, details: ["1. 구현 #8"] },
+      { id: "b", status: "doing", pr: 9, details: ["✓ 1. 구현"] },
+    ]
+    const got = await sameAsBefore(items, { 8: pr("MERGED", "feat/a"), 9: pr("CLOSED", "feat/b") }, { failures: ["graphql", "pr view 9"] })
+    assert.equal(got.board.a.status, "done")
+    assert.equal(got.board.b.status, "doing")
+    assert.deepEqual(got.viewed, [8, 9])
+  })
+
+  test("Draft 를 푼 PR 은 다음 동기화에서 wait 항목을 doing 으로 되돌린다", async () => {
+    const items = [
+      { id: "a", status: "wait", pr: 8, details: ["1. [ask] 확인", "2. 머지"] },
+      { id: "b", status: "wait", pr: 9, details: ["1. [ask] 확인", "2. 머지"] },
+    ]
+    const draft = await sameAsBefore(items, { 8: pr("OPEN", "feat/a", 1, true), 9: pr("OPEN", "feat/b", 1, true) })
+    assert.deepEqual([draft.board.a.status, draft.board.b.status], ["wait", "wait"])
+    const ready = await sameAsBefore(items, { 8: pr("OPEN", "feat/a", 1, false), 9: pr("OPEN", "feat/b", 1, true) })
+    assert.deepEqual([ready.board.a.status, ready.board.b.status], ["doing", "wait"])
+    assert.deepEqual(ready.viewed, [])
+  })
+
+  test("complete 는 PR 이 5개 찬 이름과 읽지 않은 이름에 null 을 돌려준다", () => {
+    const rows = (head: string, count: number, from: number) => Array.from({ length: count }, (_, i) => [String(from + i), { state: "CLOSED", headRefName: head }] as const)
+    const memory = new MemoryGitHub({ repo: { url: "https://github.example/owner/repo" }, prs: Object.fromEntries([...rows("full", 5, 1), ...rows("four", 4, 11)]) })
+    withGitHub(memory, () => {
+      const prs = new PrLookup("/repo", "number,state")
+      prs.prefetch(["full", "four", "none"])
+      assert.equal(prs.complete("full"), null)
+      assert.equal(prs.complete("four")?.length, 4)
+      assert.deepEqual(prs.complete("none"), [])
+      assert.equal(prs.complete("unread"), null)
+    })
+  })
+
+  test("snapshots 는 draft 를 읽지 못한 번호를 빼고, GraphQL 이 받지 못하는 큰 번호를 묶음에 넣지 않는다", () => {
+    const memory = new MemoryGitHub({ repo: { url: "https://github.example/owner/repo" } })
+    const stdout = JSON.stringify({ data: { repository: { n0: { state: "OPEN", isDraft: true }, n1: { state: "OPEN" }, n2: null } } })
+    memory.failNext("pulls.byNumbers", { kind: "exit", code: 1, stdout })
+    const got = withGitHub(memory, () => new PrLookup("/repo", "number,state").snapshots([41, 42, 43, 20261224145000]))
+    assert.deepEqual([...got], [[41, { state: "OPEN", draft: true }]])
+    assert.deepEqual(memory.calls.at(-1)?.args[1], [41, 42, 43])
   })
 })

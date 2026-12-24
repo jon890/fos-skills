@@ -54,6 +54,22 @@ describe("leak-check", () => {
     assert.ok(done.stdout.includes(":6: "), done.stdout)
   })
 
+  test("한 줄 안에서 닫힌 세 백틱은 블록을 열지 않는다", (t) => {
+    const done = exec("```npm ci``` 로 설치한다.\n\n지금 본문 그대로\n", t)
+    assert.equal(done.code, 1)
+    assert.ok(done.stdout.includes(":3: "), done.stdout)
+  })
+
+  test("CRLF 본문의 코드 블록 안도 건너뛰고 닫은 뒤는 잡는다", (t) => {
+    assert.equal(exec("```\r\n지금 본문 그대로\r\n```\r\n", t).code, 0)
+    const done = exec("```\r\n코드\r\n```\r\n지금 본문 그대로\r\n", t)
+    assert.ok(done.stdout.includes(":4: "), done.stdout)
+  })
+
+  test("자모로 나뉜(NFD) 지시 문구도 잡는다", (t) => {
+    assert.equal(exec("지금 본문 그대로\n".normalize("NFD"), t).code, 1)
+  })
+
   test("인자가 없으면 2", (t) => {
     const scripts = copyScripts(tempDir("leak-check-", t))
     assert.equal(run([process.execPath, join(scripts, "leak-check.ts")]).code, 2)

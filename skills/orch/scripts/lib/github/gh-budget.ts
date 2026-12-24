@@ -1,5 +1,5 @@
 // gh 실행 결과만 캐시한다. 인자와 응답은 호출 기록에 남기지 않는다.
-// 호출 기록 한 줄은 {time, command, endpoint?, durationMs, cacheHit, caller, rateLimited?} 다. endpoint 는 REST 호출의 종류다(apiEndpoint). caller 는 lib/github/gh-caller.ts, 한도 초과 공유 표시는 lib/github/gh-rate-limit.ts 가 정한다.
+// 호출 기록 한 줄은 {time, command, endpoint?, lookup?, durationMs, cacheHit, caller, rateLimited?} 다. endpoint 는 REST 호출의 종류다(apiEndpoint). lookup 은 무엇을 물었는지 구분하는 정해진 이름(GhLookup)이다. caller 는 lib/github/gh-caller.ts, 한도 초과 공유 표시는 lib/github/gh-rate-limit.ts 가 정한다.
 
 import { alive } from "../process.ts"
 import { createHash, randomUUID } from "node:crypto"
@@ -36,6 +36,7 @@ const UNCACHED_READS = new Set(["run download"])
 // 기본 TTL(초). 다른 도구가 바꾼 값은 이 시간이 지난 뒤 보인다. 머지 판정에 쓰는 조회는 이 캐시를 쓰지 않거나 짧게만 쓴다(lib/github/gh.ts).
 //   60      표시와 목록 조회(pr view, pr list, pr checks, run list, run view), REST GET, GraphQL query, 종료 PR 이 없는 기록 조회
 //   300     repo view, 브랜치 규칙 GET. 드물게 바뀐다
+//   86400   url 만 읽는 repo view. gh 가 고르는 기준 저장소가 바뀌면 캐시 키가 달라진다(gh-call.ts 의 baseRemotes). 공개 여부처럼 바뀔 수 있는 필드는 300 이다
 //   86400   종료 PR 을 찾은 pr list --state merged, closed. 지난 결과는 바뀌지 않는다
 // 호출 수를 실측으로 비교할 때는 같은 PR, 같은 시간, 같은 동시 프로세스 조건을 쓴다. 재현하지 못하면 테스트에서 센 수임을 밝힌다.
 function defaultTtl(args: string[], result?: RunResult, prHistory = true): number {
@@ -43,7 +44,7 @@ function defaultTtl(args: string[], result?: RunResult, prHistory = true): numbe
   const command = args.slice(0, 2).join(" ")
   if (READ_COMMANDS.has(command)) {
     if (args.includes("--watch") || args.includes("--web")) return 0
-    if (args[0] === "repo") seconds = 300
+    if (args[0] === "repo") seconds = repoUrlOnly(args) ? 86_400 : 300
     if (
       command === "pr list" &&
       prHistory &&
@@ -74,6 +75,11 @@ function defaultTtl(args: string[], result?: RunResult, prHistory = true): numbe
     if (args.some((arg) => arg.includes("/rules/branches/"))) seconds = 300
   } else return 0
   return seconds
+}
+
+// 저장소 주소만 읽는 repo view 인가. 필드가 하나라도 더 있으면 아니다
+export function repoUrlOnly(args: string[]): boolean {
+  return args[0] === "repo" && args[1] === "view" && option(args, "--json") === "url"
 }
 
 function readOnly(args: string[]): boolean {
@@ -201,7 +207,14 @@ function removeStaleEntries(root: string): void {
 
 const sameStamps = (entry: Scopes | undefined, now: Scopes) => Object.entries(now).every(([name, stamp]) => (entry?.[name] ?? "") === stamp)
 
+// 호출 기록에 남기는 조회 이름. 부르는 쪽이 고르고, 브랜치 이름이나 번호 같은 값이 섞이지 않게 정해진 낱말만 받는다.
+//   heads-batch, numbers-batch  이름별, 번호별 묶음 조회   head-one, number-one  묶음으로 읽지 못해 하나씩 읽은 것
+//   merged-head, pr-state       보드 맞추기의 브랜치별 머지 PR, PR 상태   pr-state-fresh  캐시 없이 읽는 PR 상태
+//   repo-url 은 부르는 쪽이 주지 않아도 저장소 주소 조회에 붙는다
+export type GhLookup = "heads-batch" | "numbers-batch" | "head-one" | "number-one" | "merged-head" | "pr-state" | "pr-state-fresh" | "pr-title" | "pr-files" | "merge-commit" | "open-prs" | "repo-url"
+
 export type BudgetOptions = {
+  lookup?: GhLookup
   lockWaitMs?: number
   passthrough?: boolean
   cacheKey?: string
@@ -376,10 +389,12 @@ export function budgetGh(args: string[], repo: string, identity: unknown, execut
       const now = new Date()
       const command = args[0] === "api" ? (args.includes("graphql") ? "api graphql" : "api") : args.slice(0, 2).join(" ")
       const endpoint = command === "api" ? apiEndpoint(args) : null
+      const lookup = options.lookup ?? (repoUrlOnly(args) ? "repo-url" : undefined)
       const line = JSON.stringify({
         time: now.toISOString(),
         command,
         ...(endpoint ? { endpoint } : {}),
+        ...(lookup ? { lookup } : {}),
         durationMs: Date.now() - start,
         cacheHit: hit,
         caller: ghCaller(),

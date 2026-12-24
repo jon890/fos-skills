@@ -11,6 +11,10 @@
 // 인계 중인 기능    그 기능에 끝나지 않은 맥 사이 인계 기록(준비 표시 포함)이 있으면 띄우지 않고 LAUNCH-WAIT-HANDOFF 로 끝낸다(lib/distribution/handoff-hold.ts).
 // 클라우드 먼저    표시한 항목(lib/cloud/dispatch.ts)은 맥의 자리와 상관없이 맥 재시도보다 먼저 클라우드에서 시작한다. 시작하지 못한 항목은 같은 틱의 맥 재시도가 띄운다.
 //                  아직 클라우드에서 시도하지 않은 항목(cloudFirst)은 맥 재시도가 건너뛴다. 클라우드 시작이 예외로 끝나도 나머지 항목의 맥 재시도는 한다.
+// 클라우드에서만    cloudOnly 항목은 맥 재시도가 보지 않는다. 기다려도 풀리지 않거나 시작을 되풀이해 실패한 항목은 클라우드 시작이 결과를 붙이고, 같은 틱에 한 번 알린 뒤 뺀다.
+//                  담당 저장소처럼 클라우드에서 시작해 볼 루프가 없으면 이유를 적고 남긴다.
+//                  기다리는 동안 지시서를 고쳤을 수 있어 틱의 처음과 맥 재시도 직전에 표시를 지시서의 현재 값으로 맞춘다. 지시서를 읽지 못하면 표시를 그대로 둔다.
+//                  읽지 못한 채 남은 항목은 LAUNCH-WAIT-SPEC 으로 한 번만 알리고(cloudSpecLost), 다시 읽힌 뒤 또 잃으면 다시 알린다. 그동안 30분 알림은 보내지 않는다.
 // 30분 알림        LAUNCH-WAIT-LONG 둘째 줄에 막는 것(이 저장소의 앞 요청이나 마지막으로 뜨지 못한 이유)을 적는다.
 // 실패 알림        LAUNCH-WAIT-FAILED 는 거부 이유 줄(`거부: `, `REFUSED `, `...-REFUSED `)을 맨 앞에 두고 출력 끝을 그 뒤에 붙인다.
 //                  경고 줄로 끝나는 출력의 끝만 보이면 원인이 묻힌다.
@@ -29,6 +33,7 @@ import { readFileSync } from "node:fs"
 import { needsRecovery, recoverClouds, replayLock, startCloudWaits, type CloudDeps } from "../../lib/cloud/dispatch.ts"
 import { cloudEnabled } from "../../lib/cloud/gate.ts"
 import { unfinishedClouds } from "../../lib/cloud/records.ts"
+import { specMeta } from "../../lib/spec/spec-frontmatter.ts"
 import { launchSkipsPr } from "../../lib/spec/completion.ts"
 import { git } from "../../lib/git.ts"
 import { handoffHold } from "../../lib/distribution/handoff-hold.ts"
@@ -46,6 +51,9 @@ import {
   START_CALL,
   START_FENCED,
   WAIT_NOTICE_MS,
+  onlyWait,
+  syncCloudOnly,
+  waitsForMac,
   type LaunchWait,
 } from "../../lib/launch/launch-queue.ts"
 import { reconcileWaitingAssignments, recoverAssignment } from "../../lib/launch/work-assignment.ts"
@@ -311,8 +319,9 @@ const pause = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve,
 // 30분 알림의 둘째 줄. 같은 저장소의 앞 요청이 먼저면 그것을, 아니면 마지막으로 뜨지 못한 이유를 적는다
 function blocker(row: LaunchWait, rows: LaunchWait[]): string {
   const cloud = row.cloudReturned ? `. 맥에서만 띄움: ${row.cloudReturned}` : row.cloudBlocked ? `. 클라우드에서도 시작하지 못함: ${row.cloudBlocked}` : ""
+  if (row.cloudOnly) return `막는 것: 클라우드에서만 시작하는 작업이다. ${row.cloudBlocked ?? "상주 루프가 아직 클라우드에서 시작해 보지 않았다"}`
   if (row.cloudFirst) return "막는 것: 상주 루프가 아직 클라우드에서 시작해 보지 않았다"
-  const ahead = rows.find((entry) => !entry.outcome && !entry.cloudFirst)
+  const ahead = rows.find(waitsForMac)
   if (ahead && ahead.id !== row.id) {
     return `막는 것: 이 저장소에 먼저 등록한 요청 ${ahead.id}${ahead.lastTry ? `(마지막 이유: ${ahead.lastTry.reason})` : ""}${cloud}`
   }
@@ -448,12 +457,37 @@ export async function retryLaunchWaits(
     const target = requestedRun(repo, row, run)
     return { target, from: deps.coordinator ? deps.coordinator(target) : deps.replay ? "" : coordinatorFor(target) }
   }
+  // 클라우드에서만 시작하는데 지시서를 읽지 못하는 항목. 거절하지 않고 남기므로 사람이 알 길은 이 알림뿐이다
+  const specLost = (row: LaunchWait) => Boolean(row.cloudOnly) && row.command === "launch" && !row.outcome && row.claimedAt === undefined && specMeta(row.spec) === null
+  const tellLostSpecs = async () => {
+    for (const row of launchWaits(repo)) {
+      const lost = specLost(row)
+      if (lost === Boolean(row.cloudSpecLost)) continue
+      const text = `${row.id} ${row.spec}\n클라우드에서만 시작하는 작업의 지시서가 없거나 비었거나 형식이 틀리다. 띄우지도 넘기지도 않고 기다린다`
+      if (lost && !notify("LAUNCH-WAIT-SPEC", text, requestedRun(repo, row, run))) continue
+      await update(row.id, (entry) => {
+        if (lost) entry.cloudSpecLost = true
+        else delete entry.cloudSpecLost
+      })
+    }
+  }
   // 정리를 기다려 미룬 표시한 항목은 맥의 자리를 보기 전에 띄우기를 다시 거친다. 정리가 끝났으면 클라우드 표시를 얻고, 아니면 다시 미룬다
   const settlePending = async () => {
     if (!cloudEnabled(repo)) return
     for (const row of launchWaits(repo).filter((entry) => entry.cloudPending && !entry.outcome && entry.claimedAt === undefined)) {
+      if (specLost(row)) {
+        // 띄우기를 다시 부르면 지시서가 없다고 실패해 항목이 빠진다. 되살릴 때까지 남긴다
+        const reason = onlyWait("지시서를 읽지 못했다")
+        if (row.cloudBlocked !== reason) await update(row.id, (entry) => void (entry.cloudBlocked = reason))
+        continue
+      }
       const { target, from } = targetOf(row)
-      if (from === undefined) continue
+      if (from === undefined) {
+        // 맥의 재시도도 보지 않는 항목이라 여기서 이유를 남긴다
+        const reason = onlyWait(`루프가 Run ${target} 의 코디네이터 터미널을 확인하지 못했다`)
+        if (row.cloudOnly && row.cloudBlocked !== reason) await update(row.id, (entry) => void (entry.cloudBlocked = reason))
+        continue
+      }
       settled.add(row.id)
       const running = new Map<string, Promise<Attempt>>()
       await launch(row, target, from, running)
@@ -543,12 +577,16 @@ export async function retryLaunchWaits(
   }
   try {
     await recoverClouds(repo, now)
+    await syncCloudOnly(repo)
+    await tellLostSpecs()
     const rows = launchWaits(repo)
+    const told = new Set(rows.filter((row) => row.outcome).map((row) => row.id))
     for (const row of rows) {
       if (row.outcome) {
         await sendOutcome(row)
       } else if (
         row.notifiedAt === null &&
+        !row.cloudSpecLost &&
         row.claimedAt === undefined &&
         now - row.registeredAt >= WAIT_NOTICE_MS &&
         notify("LAUNCH-WAIT-LONG", `worker 띄우기 대기 30분 ${row.id} ${row.spec ?? row.command}\n${blocker(row, rows)}`, requestedRun(repo, row, run))
@@ -558,7 +596,7 @@ export async function retryLaunchWaits(
         })
       }
     }
-    if (deps.cloud === false) await releaseCloudFirst(repo)
+    if (deps.cloud === false) await releaseCloudFirst(repo, "이 저장소에 자기 상주 루프가 없어 클라우드에서 시작하지 못한다")
     else {
       try {
         await settlePending()
@@ -568,6 +606,9 @@ export async function retryLaunchWaits(
         interrupted = new Set(unfinishedClouds(repo).map((row) => row.id))
       }
     }
+    // 클라우드 시작이 이번 틱에 결과를 붙인 항목. 알림을 보내지 못한 항목은 다음 틱에 다시 보낸다
+    for (const row of launchWaits(repo)) if (row.cloudOnly && row.outcome && !told.has(row.id)) await sendOutcome(row)
+    await syncCloudOnly(repo)
     await retry()
     if (failures.length) throw new Error(failures.join(" | "))
   } finally {

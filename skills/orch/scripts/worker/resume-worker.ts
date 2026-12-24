@@ -71,7 +71,7 @@ import type { Twin } from "../lib/launch/session-twins.ts"
 import { carriedNumber, moveAssignee } from "../lib/verification/register.ts"
 import { launchLimits } from "../lib/accounts/launch-limits.ts"
 import { recordAccountSwitch } from "../lib/usage/account-switches.ts"
-import { admitLaunch, REPLAY_FROM, REPLAY_ID, START_FENCED } from "../lib/launch/launch-queue.ts"
+import { admitLaunch, REPLAY_FROM, REPLAY_ID, resumeRefusal, START_FENCED } from "../lib/launch/launch-queue.ts"
 import type { WorkerLease } from "../lib/machine/machine-capacity.ts"
 import { relinkBoard } from "../lib/board/board-relink.ts"
 import { orca, orcaJson } from "../lib/orca.ts"
@@ -292,6 +292,8 @@ function runningTwin(target: Target, session: string, fresh: string, again: stri
 async function resume(dispatchId: string, runFlag: string | undefined, repo: string, timeoutMs: number, admission: { lease?: WorkerLease }, args: string[]): Promise<number> {
   const replayFrom = process.env[REPLAY_ID] ? process.env[REPLAY_FROM] : undefined
   const target = judge(dispatchId, runFlag, repo)
+  const refusal = resumeRefusal(readLaunch(repo, dispatchId)?.spec ?? null)
+  if (refusal) throw targetFail(refusal, `지시서의 cloud 줄을 지운 뒤 ${orchWord()} worker resume --dispatch ${shQuote(dispatchId)}`)
   if (target.agent === "codex") {
     const checked = checkLaunchSettings({ agent: target.agent, model: target.model, effort: target.effort })
     for (const warning of checked.warnings) emit(`RESUME-WARN ${warning}`)

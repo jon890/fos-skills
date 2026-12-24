@@ -72,6 +72,28 @@ describe("제목과 제외 규칙", () => {
   })
   test("BOM 이 앞에 오면 frontmatter 로 읽지 않는다", () => assertCaught("\ufeff---\ntriggers: 트리아지\n---\n", "트리아지"))
   test("들여쓴 코드 블록도 건너뛴다", () => assertPassed("- 목록\n\n  ```\n  트리아지\n  ```\n"))
+  test("코드 블록이 끝난 뒤와 한 줄 안에서 닫힌 세 백틱 뒤의 본문은 검사한다", () => {
+    for (const before of [
+      "```npm ci``` 로 설치한다.\n\n",
+      "````md\n```sh\n````\n\n",
+      "```md\n```js\nx\n```\n\n",
+      "~~~md\n```sh\n~~~\n\n",
+      "- ```\n  code\n  ```\n\n",
+      "- ```\n  code\n\n",
+      "> ```\n> code\n\n",
+      "~~~md\n닫지 않은 펜스\n\n",
+    ])
+      assertCaught(`${before}장애를 트리아지한다.\n`, "트리아지")
+  })
+  test("긴 펜스, 물결표 펜스, 인용과 목록 항목에서 연 펜스 안은 건너뛴다", () => {
+    for (const text of ["````md\n```sh\n트리아지\n```\n````\n", "~~~text\n트리아지\n~~~\n", "> ```\n> 트리아지\n> ```\n", "- ```\n  트리아지\n  ```\n", "1. ~~~\n\n   트리아지\n   ~~~\n"])
+      assertPassed(text)
+  })
+  test("자모로 나뉜(NFD) 글자도 완성형과 같이 찾고 열은 완성형으로 센다", () => {
+    const done = on("장애를 트리아지한다.\n".normalize("NFD"))
+    assert.equal(done.code, 1)
+    assert.ok(done.stdout.includes('(열 5, 걸린 글자 "트리아지")'), done.stdout)
+  })
   test("링크 대상 URL 은 건너뛰고 링크 문구는 검사한다", () => {
     assertPassed("[문구](https://example.com/트리아지)\n")
     assertCaught("[트리아지](https://example.com/a)\n", "트리아지")
@@ -552,6 +574,10 @@ describe("예외 파일", () => {
   test("적은 문자열은 건너뛴다", () => {
     const done = runIn(makeRepo(`# 게임 콘텐츠 이름\n\n${NAME}\n`), `${NAME} 입장 조건이다.\n`)
     assert.deepEqual([done.code, done.stdout], [0, ""])
+  })
+  test("본문과 예외 파일의 유니코드 정규화가 달라도 맞춘다", () => {
+    assert.equal(runIn(makeRepo(`${NAME}\n`), `${NAME} 입장 조건이다.\n`.normalize("NFD")).code, 0)
+    assert.equal(runIn(makeRepo(`${NAME}\n`.normalize("NFD")), `${NAME} 입장 조건이다.\n`).code, 0)
   })
   test("문자열 밖의 금지어는 그대로 잡는다", () => {
     const done = runIn(makeRepo(`${NAME}\n`), `${NAME} 에서 시험 한다.\n`)

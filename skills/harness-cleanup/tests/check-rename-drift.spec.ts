@@ -96,6 +96,18 @@ describe("대상과 인자", () => {
     )
   })
 
+  test("기준 커밋을 읽지 못하면 통과가 아니라 3", () => {
+    const r = repo(BASE)
+    r.file("skills/s/SKILL.md", BASE.replace("## 옛 절", "## 새 절"))
+    const typo = r.run("check_rename_drift", [r.root, "no-such-commit"])
+    assert.equal(typo.code, 3, typo.stderr)
+    assert.equal(typo.stderr, "기준 커밋을 읽지 못했다: no-such-commit. 커밋 이름과 git 저장소인지 확인한다.\n")
+    const plain = new Repo("hc-drift-")
+    plain.file("skills/s/SKILL.md", BASE)
+    plain.file("skills/s/references/a.md", "옛 절\n")
+    assert.equal(plain.run("check_rename_drift", [plain.root]).code, 3)
+  })
+
   test("references 폴더가 없는 스킬은 건너뛴다", () => {
     const r = repo(BASE, {})
     r.file("skills/s/SKILL.md", BASE.replace("## 옛 절", "## 새 절"))

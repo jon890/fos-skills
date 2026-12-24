@@ -26,6 +26,8 @@ export function withRepoPathGit<T>(body: () => T): T {
       if (["remote get-url origin", "worktree list --porcelain", "symbolic-ref --short HEAD"].includes(command) && !repoTop(argv[2])) {
         return lookup(argv, opts)
       }
+      // 원격이 없는 폴더에서 원격 설정을 찾으면 실제 git 은 출력 없이 1 로 끝난다
+      if (args[0] === "config" && args[1] === "--get-regexp" && !repoTop(argv[2])) return { code: 1, stdout: "", stderr: "", timedOut: false }
     }
     return fallback(argv, opts)
   }, body)

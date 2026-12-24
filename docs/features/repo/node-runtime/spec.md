@@ -81,12 +81,12 @@
 
 | 저장소 | 위치 | 호출 | 영역 |
 | --- | --- | --- | --- |
-| dooray-cli | `.claude/planning-overlay.md:65` | `python3 ~/.claude/skills/planning/scripts/verify_task.py` | plan |
-| fos-accountbook | `.claude/planning-overlay.md:22` | `bash "$SKILL_DIR/scripts/plan_number.sh"` | plan |
-| gersang-lab | `.claude/spec-overlay.md:39`, `.claude/docs-consolidate-overlay.md:17` | `python3 /Users/nhn/personal/fos-skills/korean-check/scripts/korean-style-check.py` | korean-check |
-| fos-study | `.claude/references/blog-writing.md:72~73` | `python3 ~/.claude/scripts/korean-style-check.py`, `check-readability.py` | korean-check |
-| fos-study | `.claude/skills/blog-post-writer/SKILL.md:78` | `bash ~/personal/fos-skills/korean-check/scripts/check.sh` | korean-check |
-| ai-playground-docu-parser | `.claude/skills/release-flow/scripts/_korean_check.sh:7` | `$HOME/.claude/skills/korean-check/scripts/check.sh` | korean-check |
+| CLI 저장소 A | `.claude/planning-overlay.md:65` | `python3 ~/.claude/skills/planning/scripts/verify_task.py` | plan |
+| 개인 저장소 C | `.claude/planning-overlay.md:22` | `bash "$SKILL_DIR/scripts/plan_number.sh"` | plan |
+| 개인 저장소 A | `.claude/spec-overlay.md:39`, `.claude/docs-consolidate-overlay.md:17` | `python3 /Users/me/personal/fos-skills/korean-check/scripts/korean-style-check.py` | korean-check |
+| 개인 저장소 E | `.claude/references/blog-writing.md:72~73` | `python3 ~/.claude/scripts/korean-style-check.py`, `check-readability.py` | korean-check |
+| 개인 저장소 E | `.claude/skills/blog-post-writer/SKILL.md:78` | `bash ~/personal/fos-skills/korean-check/scripts/check.sh` | korean-check |
+| 그 밖의 저장소 | `.claude/skills/release-flow/scripts/_korean_check.sh:7` | `$HOME/.claude/skills/korean-check/scripts/check.sh` | korean-check |
 
 ## 요구사항과 인수 조건
 

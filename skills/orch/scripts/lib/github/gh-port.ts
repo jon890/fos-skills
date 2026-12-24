@@ -12,6 +12,7 @@ import type { GhOptions, GhResult } from "./gh-call.ts"
 import { commentRows } from "../private-words.ts"
 import { NO_LIMIT_MS, runAsync } from "../proc.ts"
 import type {
+  BatchRead,
   CallRead,
   CheckSnapshot,
   GhFailure,
@@ -131,7 +132,7 @@ const BOOLEAN_FIELDS = new Set(["isCrossRepository", "isDraft"])
 const api = (ref: RepoRef, ...rest: string[]) => ["api", "--hostname", ref.host, ...rest]
 const readOpts = (read: Read = {}): GhOptions => ({ ...read })
 // 준 칸만 호출부가 적은 차례 그대로 옮긴다. shape 와 repo 는 gh 인자라 옵션이 아니다
-const CALL_KEYS = new Set(["cwd", "cache", "timeoutMs", "killSignal", "repoFromCwd", "prHistory", "refresh", "host", "cacheKey", "ttlSeconds"])
+const CALL_KEYS = new Set(["cwd", "cache", "timeoutMs", "killSignal", "repoFromCwd", "prHistory", "refresh", "host", "cacheKey", "ttlSeconds", "lookup"])
 const callOpts = (read: CallRead = {}): GhOptions => Object.fromEntries(Object.entries(read).filter(([key, value]) => CALL_KEYS.has(key) && value !== undefined)) as GhOptions
 
 const STATE_FIRST: readonly ListFlag[] = ["state", "head", "base", "search", "author", "limit", "json", "jq"]
@@ -257,17 +258,20 @@ export const ghArgv = {
       opts: callOpts(read),
     }
   },
-  byHeads: (ref: RepoRef, heads: readonly string[], read: { cwd: string }): Invocation => {
+  byHeads: (ref: RepoRef, heads: readonly string[], read: BatchRead): Invocation => {
     const [owner, name] = ref.slug.split("/")
-    return { args: ["api", "graphql", "--hostname", ref.host, "-f", `query=${headsQuery(owner ?? "", name ?? "", heads)}`], opts: { cwd: read.cwd } }
+    return { args: ["api", "graphql", "--hostname", ref.host, "-f", `query=${headsQuery(owner ?? "", name ?? "", heads)}`], opts: callOpts({ cwd: read.cwd, lookup: read.lookup }) }
   },
   closedByHeads: (ref: RepoRef, heads: readonly string[], read: { cwd: string }): Invocation => {
     const [owner, name] = ref.slug.split("/")
     return { args: ["api", "graphql", "--hostname", ref.host, "-f", `query=${closedQuery(owner ?? "", name ?? "", heads)}`], opts: { cwd: read.cwd, timeoutMs: 30_000, cache: false } }
   },
-  byNumbers: (ref: RepoRef, numbers: readonly number[], withHead: boolean, read: { cwd: string }): Invocation => {
+  byNumbers: (ref: RepoRef, numbers: readonly number[], withHead: boolean, read: BatchRead & { draft?: true }): Invocation => {
     const [owner, name] = ref.slug.split("/")
-    return { args: ["api", "graphql", "--hostname", ref.host, "-f", `query=${numbersQuery(owner ?? "", name ?? "", numbers, withHead)}`], opts: { cwd: read.cwd, refresh: true } }
+    return {
+      args: ["api", "graphql", "--hostname", ref.host, "-f", `query=${numbersQuery(owner ?? "", name ?? "", numbers, withHead, read.draft)}`],
+      opts: callOpts({ cwd: read.cwd, refresh: read.draft ? undefined : true, lookup: read.lookup }),
+    }
   },
   replyRows: (ref: RepoRef, n: number | string, kind: ReplyKind, read: { cwd: string }): Invocation => ({
     args: [
