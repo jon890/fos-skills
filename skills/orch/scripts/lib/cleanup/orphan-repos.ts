@@ -12,14 +12,14 @@ import { isObject } from "../../core/json.ts"
 import { loadConfig } from "../config.ts"
 import { loopAncestor } from "../coordinator/main-guard-context.ts"
 import { registeredCheckouts } from "../coordinator/main-coordinator.ts"
-import { lockHolder, lockPid, readText, releaseLock, tryLoopLock } from "../coordinator/loop-lock.ts"
+import { anyLoop, lockHolder, lockPid, loopOf, readText, releaseLock, tryLoopLock } from "../coordinator/loop-lock.ts"
 import { lockFile, loopFile, loopStatus, readLoop } from "../coordinator/loop.ts"
 import { jsonOf, namesIn, plainFile, real, saveText, type StateFile } from "../fs.ts"
 import { defaultBase, mainCheckout } from "../git.ts"
 import { machineDir } from "../machine/machine.ts"
 import { oneLine } from "../output.ts"
 import { legacyPaths } from "../paths.ts"
-import { run } from "../proc.ts"
+import { processes, repoArgOf } from "../queue/queue-process.ts"
 import { stateFile } from "../state-layout.ts"
 
 // 저장소 하나를 다시 볼 때까지의 간격
@@ -34,18 +34,6 @@ export function reposLock(): StateFile {
   return plainFile(join(machineDir(), "orphan-repos.lock"))
 }
 
-// 도는 orch-loop 명령줄. 읽지 못하면 null
-function loopCommands(): string[] | null {
-  const done = run(["ps", "-axww", "-o", "command="], { env: { LC_ALL: "C" } })
-  if (done.code !== 0) return null
-  return done.stdout.split("\n").filter((line) => line.includes("orch-loop"))
-}
-
-// 명령줄의 --repo 값. 경로에 빈칸이 있을 수 있어 다음 옵션 앞까지 읽는다
-function repoArg(command: string): string | null {
-  return /\s--repo[=\s]\s*(.+?)(?=\s+--[a-z]|\s*$)/.exec(command)?.[1] ?? null
-}
-
 // 저장소에 루프가 있거나 없다고 확인하지 못하면 그 이유, 없으면 null.
 // ORCH_DIR 로 다른 폴더를 쓰는 루프는 상태 파일에 보이지 않아 프로세스 목록에서 찾는다
 export function loopPresent(repo: string): string | null {
@@ -54,17 +42,18 @@ export function loopPresent(repo: string): string | null {
     const status = loopStatus(repo, Date.now())
     if (status.alive) return "루프가 돈다"
     if (status.recheck) return `응답이 없는 루프 프로세스가 있다(${status.reason})`
-    const holder = lockHolder(lockFile(repo))
+    const holder = lockHolder(lockFile(repo), loopOf(repo))
     if (holder !== null) return `루프 잠금을 쥔 프로세스가 있다(pid ${holder})`
   } catch (e) {
     return `루프 상태를 읽지 못했다: ${oneLine((e as Error).message)}`
   }
-  const commands = loopCommands()
-  if (commands === null) return "프로세스 목록을 읽지 못했다"
-  const target = real(repo)
-  const other = commands.some((command) => {
-    const given = repoArg(command)
-    return given !== null && (real(given) === target || real(mainCheckout(given)) === target)
+  const list = processes()
+  if (list === null) return "프로세스 목록을 읽지 못했다"
+  const target = real(mainCheckout(repo))
+  const other = list.some(({ command }) => {
+    if (!command.includes("orch-loop")) return false
+    const named = repoArgOf(command)
+    return named !== null && real(named) === target
   })
   return other ? "다른 상태 폴더를 쓰는 루프 프로세스가 있다" : null
 }
@@ -95,9 +84,9 @@ export function otherRepoProblem(repo: string): string | null {
 export async function withReposLock(work: () => Promise<void>): Promise<boolean> {
   const lock = reposLock()
   mkdirSync(machineDir(), { recursive: true })
-  let got = lock.write((path) => tryLoopLock(path))
+  let got = lock.write((path) => tryLoopLock(path, anyLoop))
   // 회수했거나 막 사라진 잠금이면 다시 잡아 본다. 그 사이 다른 루프가 잡으면 넘긴다
-  for (let i = 0; got === "retry" && i < 3; i++) got = lock.write((path) => tryLoopLock(path))
+  for (let i = 0; got === "retry" && i < 3; i++) got = lock.write((path) => tryLoopLock(path, anyLoop))
   if (typeof got !== "object" || got.holder !== null) return false
   try {
     await work()

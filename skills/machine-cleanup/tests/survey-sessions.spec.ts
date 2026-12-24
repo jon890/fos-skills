@@ -4,7 +4,7 @@ import assert from "node:assert/strict"
 import { mkdirSync, readFileSync, symlinkSync, utimesSync } from "node:fs"
 import { join } from "node:path"
 import { describe, test } from "node:test"
-import { Sandbox, write } from "./helpers.ts"
+import { Sandbox, withUnreadable, write } from "./helpers.ts"
 
 const DAY = 86400
 const PS_ARGS = ["pid=,ppid=,etime=,tty=,rss=,pcpu=,command="]
@@ -290,6 +290,37 @@ describe("워크트리가 사라진 대화 기록", () => {
       ["after", gone],
       ["order", join(box.root, "a-gone")],
     ])
+  })
+
+  test("한 폴더에 섞인 기록의 cwd 가 하나라도 남아 있으면 후보가 아니다", () => {
+    const { box, projects, session, run } = setup()
+    const gone = join(box.root, "gone")
+    const live = join(box.root, "live")
+    mkdirSync(live)
+    const liveLine = `${JSON.stringify({ cwd: live })}\n`
+    // 다른 파일, 같은 파일의 50줄 뒤, 하위 폴더의 기록, 읽는 조각(4MiB) 경계에 걸린 값
+    write(join(session("other-file", gone), "b.jsonl"), liveLine)
+    write(join(projects, "same-file", "a.jsonl"), `${JSON.stringify({ cwd: gone })}\n${'{"type":"x"}\n'.repeat(80)}${liveLine}`)
+    write(join(session("nested", gone), "s1/subagents/c.jsonl"), liveLine)
+    const head = `${JSON.stringify({ cwd: gone })}\n`
+    write(join(projects, "boundary", "a.jsonl"), `${head}${"x".repeat((1 << 22) - head.length - 12)}\n${liveLine}`)
+    // 대화 안에 글자로 옮겨 적힌 cwd 는 작업 폴더가 아니다
+    write(join(session("quoted", gone), "b.jsonl"), `${JSON.stringify({ cwd: gone, text: JSON.stringify({ cwd: live }) })}\n`)
+    const file = join(box.root, "o.json")
+    run(["--json-out", file])
+    const data = JSON.parse(readFileSync(file, "utf8")) as { orphans: { path: string }[] }
+    assert.deepEqual(
+      data.orphans.map((o) => o.path.split("/").at(-1)),
+      ["quoted"],
+    )
+  })
+
+  test("읽지 못한 하위 폴더가 있으면 후보에서 빼고 확인하지 못함으로 알린다", () => {
+    const { box, session, run } = setup()
+    const locked = join(session("a", join(box.root, "gone")), "sub")
+    write(join(locked, "b.jsonl"), "{}\n")
+    const out = withUnreadable(locked, run).stdout
+    assert.ok(out.endsWith(`)\n없음\n확인하지 못함 1개. 읽지 못한 경로가 있어 후보에서 뺐다:\n  ${locked}\n`), out)
   })
 
   test("폴더 안 가장 늦은 수정 시각과 전체 크기를 JSON 에 쓴다", () => {

@@ -11,7 +11,8 @@ const COMMAND = main
 // ──
 
 const REVIEW_JQ = '[.[] | {id, body: .body[0:1000], state, author: .user.login, bot: (.user.type == "Bot")}]'
-const COMMENT_JQ = '[.[] | {id, path, line, body: .body[0:500], author: .user.login, bot: (.user.type == "Bot"), in_reply_to_id}]'
+// push 뒤 줄이 바뀐 댓글은 REST 의 line 이 null 이다. 스레드의 line 과 대조할 수 있게 original_line 을 낸다
+const COMMENT_JQ = '[.[] | {id, path, line: (.line // .original_line), body: .body[0:500], author: .user.login, bot: (.user.type == "Bot"), in_reply_to_id}]'
 const ISSUE_JQ = '[.[] | {id, body, author: .user.login, bot: (.user.type == "Bot"), association: .author_association}]'
 const THREAD_LINE = '{"author":"bot","bot":false,"head":"x","id":"T0","line":0,"outdated":false,"path":"a.py","resolved":false}\n'
 

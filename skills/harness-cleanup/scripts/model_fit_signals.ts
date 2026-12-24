@@ -31,7 +31,7 @@ const SIGNALS: Record<string, RegExp> = {
 }
 const SKIP_FILES = new Set(["README.md", "CHANGELOG.md"])
 const SKIP_DIRS = new Set(["tests", "node_modules"])
-const DESCRIPTION = pyre(/(?<![^\n])description:\s*\|?\s*\n?(.*?)\n(?:metadata|---|[\p{L}\p{N}_]+:)/su)
+const DESCRIPTION = pyre(/(?<![^\n])description:\s*\|?\s*\n?(.*?)\n(?:metadata|---|[\p{L}\p{N}_-]+:)/su)
 
 function descriptionLength(skillMd: string): number {
   const match = DESCRIPTION.exec(readTextReplace(skillMd))

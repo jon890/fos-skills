@@ -6,7 +6,12 @@
 //     죽은 pid 의 잠금은 lib/coordinator/events.ts 의 reclaim 으로 회수한다. pid 가 살아 있어도 루프 프로세스(lib/coordinator/loop.ts 의 isLoopProcess)가
 //     아니면 죽은 잠금으로 보고 회수한다. 죽은 루프의 pid 를 다른 프로세스가 다시 받았을 수 있다.
 //     pid 가 살아 있는데 ps 로 판정할 수 없으면(isLoopProcess 가 null) 루프가 쥔 것으로 보고 회수하지 않는다. 잘못 회수하면 루프가 둘이 된다.
+//     그 pid 를 다른 저장소의 루프나 잠금보다 늦게 시작한 프로세스가 받았으면 그것도 죽은 잠금이다.
+//     잠금 셋(loop.lock, loop-runs.lock, takeover.lock)의 내용은 pid 한 줄로 둔다. 옛 버전은 숫자 한 줄이 아닌 잠금을 깨진 것으로 보고 빼앗으므로,
+//     시작 시각을 안에 적으면 두 버전이 함께 도는 동안 루프가 둘이 된다. 쥔 쪽은 잠금을 만들기 전에 시작했으므로 파일의 수정 시각과 비교한다.
+//     옛 버전이 만든 잠금도 같은 방법으로 읽는다.
 //     살아 있는 루프가 쥐고 있으면 LOOP-RUNNING 과 4 다.
+//     루프는 틱마다 시작하기 전에 잠금이 아직 자기 것인지 다시 본다. 다른 루프가 쥐었으면 틱을 돌지 않고 같은 줄과 4 로 끝나고, 없어졌으면 다시 만든다.
 //     넘겨받기 모드의 새 루프는 옛 pid 가 자기 pid 로 바뀔 때까지 기다리고 자기 pid 면 잠금을 얻는다(ADR-032).
 //     --start 는 loopStatus 와 이 잠금을 함께 본다.
 //
@@ -55,9 +60,13 @@
 //     틱 자식은 자기 프로세스 그룹으로 띄운다(lib/proc.ts runAsync 의 group). 부모가 신호를 받으면 그 그룹 전체에 TERM 을 보내고,
 //     TICK_STOP_GRACE_MS 뒤에도 그룹이 남아 있으면 KILL 을 보낸다. 이 유예는 틱 자식이 자기 자식을 끝내는 유예(lib/proc.ts 의
 //     STOP_GRACE_MS)보다 길다. 같으면 틱 자식이 손자(정리 명령 같은 것)에 KILL 을 보내기 전에 부모의 KILL 이 틱 자식에 닿아 손자가 남는다.
-//     부모가 KILL 로 죽으면 신호를 전하지 못한다. 그래서 틱 자식은 PARENT_POLL_MS(2초)마다 시작할 때의 부모 pid 를 보고, process.ppid 가
-//     바뀌었거나 그 pid 가 죽었으면 SIGHUP 을 받은 것처럼 자기 자식을 끝내고 129 로 끝난다. 동기 조회(질문 조회, gh) 중에는 그 조회가
-//     끝난 뒤에 본다. 부모가 없으면 stdout 을 읽는 쪽도 없으므로 그 뒤의 쓰기 오류(EPIPE)는 버린다.
+//     부모가 KILL 로 죽으면 신호를 전하지 못한다. 그래서 틱 자식은 PARENT_POLL_MS(2초)마다 부모가 ORCH_LOOP_PARENT 로 넘긴 pid 를 보고, process.ppid 가
+//     그 pid 와 다르거나 그 pid 가 죽었으면 SIGHUP 을 받은 것처럼 자기 자식을 끝내고 129 로 끝난다. 동기 조회(질문 조회, gh) 중에는 타이머가
+//     돌지 못하므로 단계를 시작하기 전마다 이벤트 루프에 한 번 양보하고 같은 것을 본다(ParentGuard 의 pause). 사라졌으면 다음 단계를 시작하지 않는다.
+//     앞 루프가 남긴 틱: 새로 뜬 루프(넘겨받기가 아닌 시작)는 첫 틱 전에 프로세스 목록을 한 번 읽어 이 저장소의 틱 자식을 찾고, 끝날 때까지 기다린다.
+//     두 틱이 겹치면 같은 조회와 알림이 두 번 나간다. 기다리는 한도는 ORCH_LOOP_OLD_TICK_WAIT_SEC(양수 초, 기본 60)이고, 넘기면 LOOP-OLD-TICK 줄을 남기고
+//     첫 틱을 돈다. 기다리는 동안에도 생존 타이머가 돈다. 넘겨줄 때는 옛 루프가 자기 틱을 모두 끝낸 뒤라 보지 않는다.
+//     부모가 없으면 stdout 을 읽는 쪽도 없으므로 그 뒤의 쓰기 오류(EPIPE)는 버린다.
 //     틱 자식은 loop.json 을 읽기만 한다(이전 errors, ci, stalls 를 보려고). 부모가 결과 줄을 합쳐 last_tick(결과의 tick_at), ticks, errors,
 //     ci 와 stalls(결과에 있을 때만 통째로 바꾼다)를 쓴다.
 //     결과 줄 앞의 출력과 stderr 는 부모가 로그로 옮긴다. 결과 줄을 읽었으면 종료 코드와 상관없이 합친다. 버리면 그 틱이 이미 알린
@@ -99,18 +108,18 @@ import { existsSync } from "node:fs"
 import { basename, join } from "node:path"
 import { fileURLToPath } from "node:url"
 import { homedir } from "node:os"
-import { setTimeout as sleep } from "node:timers/promises"
+import { setImmediate as nextTurn, setTimeout as sleep } from "node:timers/promises"
 import { isObject } from "../core/json.ts"
 import { bundleVersion, currentBundle, ownBundle } from "../lib/bundle.ts"
 import { envMs } from "../lib/env.ts"
 import { notifyAddress } from "../lib/distribution/address-notice.ts"
 import { issueClosed } from "../lib/distribution/distribute.ts"
 import { reclaim } from "../lib/coordinator/events.ts"
-import { createLock, freshEmpty, lockHolder, lockPid, readText, releaseLock, tryLoopLock } from "../lib/coordinator/loop-lock.ts"
+import { createLock, freshEmpty, lockHolder, lockPid, loopOf, readText, releaseLock, tryLoopLock } from "../lib/coordinator/loop-lock.ts"
 import {
   DEFAULT_ALIVE_SEC,
   slowTickLimitMs,
-  isLoopProcess,
+  isStateLoop,
   isRegistered,
   lockFile,
   loopStatus,
@@ -118,6 +127,7 @@ import {
   registeredRuns,
   registerRun,
   runsLockFile,
+  tickPids,
   unregisterRun,
   writeLoop,
 } from "../lib/coordinator/loop.ts"
@@ -134,6 +144,8 @@ import { refreshInChild } from "../lib/config-reference-stamp.ts"
 import { NO_LIMIT_MS, runAsync, scriptCommand, signalCode, STOP_GRACE_MS, stopChildren, stopping } from "../lib/proc.ts"
 import type { RunOptions, RunResult } from "../lib/proc.ts"
 import { alive, signal } from "../lib/process.ts"
+import { holderAlive, modifiedAt } from "../lib/owner-lock.ts"
+import { processes } from "../lib/queue/queue-process.ts"
 import { sendNotice } from "../lib/coordinator/run-notice.ts"
 import { waiterPids } from "../lib/coordinator/waiters.ts"
 import { orchWord } from "../lib/commands.ts"
@@ -209,7 +221,7 @@ async function takeLock(lock: StateFile, repo: string, from: number | null = nul
   lock.write((path) => makeParent(path, repo))
   const deadline = Date.now() + startWaitMs()
   while (Date.now() < deadline) {
-    const got = lock.write((path) => tryLoopLock(path, self, from))
+    const got = lock.write((path) => tryLoopLock(path, loopOf(repo), self, from))
     if (typeof got === "object") return got.holder
     if (got === "wait") await sleep(POLL_MS)
   }
@@ -223,7 +235,7 @@ function runOf(state: LoopState | null, pid: number): string {
 function running(repo: string): { pid: number; run: string } | null {
   const status = loopStatus(repo, Date.now())
   if (status.alive) return { pid: Number(status.state.pid), run: status.state.run || "-" }
-  const holder = lockHolder(lockFile(repo))
+  const holder = lockHolder(lockFile(repo), loopOf(repo))
   return holder === null ? null : { pid: holder, run: runOf(readLoop(repo), holder) }
 }
 
@@ -393,19 +405,20 @@ export function withLockWait<T>(wait: LockWait, action: () => T): T {
   return lockWaits.run(wait, action)
 }
 
-// 잠금을 쥐고 work 를 돈다. 한도 안에 얻지 못하면 null, 얻었으면 work 의 결과를 value 에 담는다. 죽은 pid 와 오래된 빈 잠금은 회수한다.
+// 잠금을 쥐고 work 를 돈다. 한도 안에 얻지 못하면 null, 얻었으면 work 의 결과를 value 에 담는다. 죽은 pid, 다른 프로세스가 다시 받은 pid 와 오래된 빈 잠금은 회수한다.
 // 재진입하지 않는다. 쥔 채 같은 잠금을 다시 잡으면 자기 pid 를 남의 것으로 보고 한도까지 기다린다
 async function holdLock<T>(lock: StateFile, repo: string, waitMs: number, work: () => Promise<T>): Promise<{ value: T } | null> {
   lock.write((path) => makeParent(path, repo))
   const attempt = (path: string): "held" | "retry" | "wait" => {
     if (createLock(path)) return "held"
+    const at = modifiedAt(path)
     const seen = readText(path)
     if (seen === null) return "wait"
     const text = seen.trim()
     const holder = /^\d+$/.test(text) ? Number(text) : Number.NaN
-    const stale = text === "" ? !freshEmpty(path) : !Number.isFinite(holder) || !alive(holder)
+    const stale = text === "" ? !freshEmpty(path) : !Number.isFinite(holder) || !holderAlive(holder, at)
     if (!stale) return "wait"
-    reclaim(path, seen)
+    reclaim(path, seen, at)
     return "retry"
   }
   const deadline = Date.now() + waitMs
@@ -512,7 +525,7 @@ async function restartForHandle(ctx: Context, entrypoint: string, registered: st
 
   if (boundRun() !== run) return null
   // 플러그인 갱신 등으로 잠금 주인이 바뀌었으면 다음 --start 에서 다시 판정한다.
-  if (isLoopProcess(found.pid) !== true || lockPid(lockFile(ctx.repo)) !== found.pid) return null
+  if (isStateLoop(ctx.repo, state) !== true || lockPid(lockFile(ctx.repo)) !== found.pid) return null
   const activity = coordinatorActivity(previous)
   const confirmed = options.takeOver && options.confirmed !== null
   if (!confirmed && (activity.kind === "active" || activity.kind === "unknown")) {
@@ -815,7 +828,7 @@ function loopPid(state: LoopState | null): number | null {
 // checkOwner 가 false 면(--stop --force) 소유 Run 대조만 건너뛰고 나머지 판정은 stopRun 과 같다
 async function runStop(repo: string, run: string, checkOwner: boolean): Promise<RunStopResult> {
   const state = readLoop(repo)
-  if (legacyLoop(state) && state?.run && state.run !== run && isLoopProcess(Number(state.pid)) !== false) {
+  if (legacyLoop(state) && state?.run && state.run !== run && isStateLoop(repo, state) !== false) {
     // 옛 루프는 다른 Run 의 것이다. 그 세션의 루프를 끊지 않는다
     return { kind: "not-registered", run, legacy: { pid: state.pid, run: state.run } }
   }
@@ -873,7 +886,7 @@ export async function stop(repo: string, run: string | null, all: boolean, force
   if (!all) {
     const runs = registeredRuns(repo)
     // 등록이 하나뿐이어도 다른 세션의 Run 일 수 있다. --run 없이는 멈추지 않는다
-    if (runs.length > 0 && isLoopProcess(Number(state?.pid)) !== false) {
+    if (runs.length > 0 && isStateLoop(repo, state) !== false) {
       log(`LOOP-STOP-SHARED ${state?.pid ?? "-"} runs=${runs.map((e) => e.run).join(",")}`)
       log("Run 이 등록된 루프는 --run 없이 멈추지 않는다. 자기 Run 만 빼려면 --stop --run, 모두 멈추려면 --stop --all 이다")
       return 1
@@ -928,8 +941,13 @@ async function processStop(repo: string, left: string | null): Promise<ProcessSt
     const joined = registeredRuns(repo)
     if (joined.length > 0) return { kind: "left", pid: loopPid(readLoop(repo)), run: left, runs: joined.map((e) => e.run) }
   }
-  const candidates = [Number(readLoop(repo)?.pid), lockPid(lockFile(repo))]
-  const verdicts = candidates.map((p) => ({ pid: p, loop: isLoopProcess(p) }))
+  // 다른 저장소의 루프가 그 pid 를 다시 받았으면 신호를 보내지 않는다
+  const [state, lock] = [readLoop(repo), lockFile(repo)]
+  const held = lockPid(lock)
+  const verdicts = [
+    { pid: Number(state?.pid), loop: isStateLoop(repo, state) },
+    { pid: held, loop: lock.read((path) => loopOf(repo)(held, modifiedAt(path))) },
+  ]
   const pid = verdicts.find((v) => v.loop === true)?.pid
   if (pid === undefined) {
     // 루프가 아닌 프로세스에 TERM 을 보내지 않는다(orch-loop.ts 머리 주석의 --stop)
@@ -1075,8 +1093,26 @@ export async function openLoopAs(ctx: Context, self: number, env: NodeJS.Process
   return null
 }
 
+// 앞 루프가 남긴 이 저장소의 틱이 끝나기를 기다린다(머리 주석의 「앞 루프가 남긴 틱」). 목록을 읽지 못하면 기다리지 않는다
+async function waitOldTicks(repo: string): Promise<void> {
+  const left = () => pids.filter((pid) => pid !== process.pid && alive(pid))
+  const pids = tickPids(processes() ?? [], repo)
+  if (left().length === 0) return
+  const waitMs = envMs("ORCH_LOOP_OLD_TICK_WAIT_SEC", 60)
+  log(`앞 루프가 남긴 틱(pid ${left().join(", ")})이 끝나기를 기다린다`)
+  const deadline = Date.now() + waitMs
+  while (left().length > 0 && !exitScope().exiting) {
+    if (Date.now() >= deadline) {
+      log(`LOOP-OLD-TICK ${left().join(",")} 앞 루프의 틱이 ${waitMs / 1000}초 안에 끝나지 않아 함께 돈다`)
+      return
+    }
+    await sleep(POLL_MS)
+  }
+}
+
 export async function foreground(ctx: Context, once: boolean, interval: number, entrypoint: string, tickRunner?: TickRunner): Promise<number> {
-  const runTick: TickRunner = tickRunner ?? ((args, opts) => runAsync(scriptCommand(entrypoint, args), opts))
+  const tickOnce: TickRunner = tickRunner ?? ((args, opts) => runAsync(scriptCommand(entrypoint, args), opts))
+  const runTick: TickRunner = (args, opts) => tickOnce(args, { ...opts, env: { ...opts.env, [PARENT_ENV]: String(process.pid) } })
   let handover: { from: number; had_runs: boolean } | null = null
   try {
     const parsed = JSON.parse(process.env[HANDOVER_ENV] ?? "null")
@@ -1096,11 +1132,12 @@ export async function foreground(ctx: Context, once: boolean, interval: number, 
     if (found.ok) for (const pid of found.pids) log(`WAITER-LEFT ${pid}: 옛 대기를 직접 종료한다: kill ${pid}`)
   }
   const lock = lockFile(ctx.repo)
-  const holder = await takeLock(lock, ctx.repo, handover?.from ?? null)
-  if (holder !== null) {
+  const lostTo = (holder: number): number => {
     log(`LOOP-RUNNING ${holder} run=${runOf(readLoop(ctx.repo), holder)}`)
     return 4
   }
+  const holder = await takeLock(lock, ctx.repo, handover?.from ?? null)
+  if (holder !== null) return lostTo(holder)
   process.on("exit", () => releaseLock(lock))
   // 플러그인 갱신으로 새 번들의 루프가 뜨면 진입점을 거치지 않는다. 이 번들의 기본값으로 설정 참고 파일을 맞춘다(실패해도 루프는 돈다)
   refreshInChild(ctx.repo, fileURLToPath(new URL("..", import.meta.url)))
@@ -1113,6 +1150,11 @@ export async function foreground(ctx: Context, once: boolean, interval: number, 
   // 이 쓰기 전의 stderr(설정 오류로 2 로 끝나는 경우)는 부모가 handover.err 에서 읽는다. 그 뒤로는 캡처 파일에 쓰지 않는다.
   if (handover) releaseHandoverStderr()
   if (runs.length === 0 && !ctx.run) log("경고: Run id 가 없어 질문 확인을 건너뛴다. --run 이나 finish.run 으로 준다")
+  // 잠금을 다른 루프에 잃었으면 그 루프의 loop.json 을 덮지 않는다. 루프는 다음 틱 앞에서 끝난다
+  const save = () => {
+    const owner = lockPid(lock)
+    if (Number.isNaN(owner) || owner === process.pid) writeLoop(ctx.repo, state)
+  }
   let timer: ReturnType<typeof setInterval> | null = null
   const stopTimer = () => {
     if (timer !== null) clearInterval(timer)
@@ -1125,7 +1167,7 @@ export async function foreground(ctx: Context, once: boolean, interval: number, 
       if (missingRepo(ctx.repo)) return
       state.alive_at = iso()
       try {
-        writeLoop(ctx.repo, state)
+        save()
       } catch (e) {
         log(`orch-loop: loop.json 에 alive_at 을 쓰지 못했다: ${oneLine(e)}`)
       }
@@ -1148,10 +1190,12 @@ export async function foreground(ctx: Context, once: boolean, interval: number, 
     slowFactor = slowdown.factor
     return elapsedMs >= period * slowdown.factor
   }
+  // 잠금을 잃어 끝내는 중이다. 이 루프가 끊은 느린 틱을 실패로 알리지 않는다
+  let lost = false
   const runSlow = (n: number): Promise<void> =>
     runTick([...passArgs(ctx), "--tick", "--tick-number", String(n), "--slow"], { cwd: ctx.repo, timeoutMs: slowTickLimitMs(ctx.slowSec as number), group: true })
       .then((done) => {
-        if (missingRepo(ctx.repo)) return
+        if (lost || missingRepo(ctx.repo)) return
         const parsed = tickResult(done)
         const { result } = parsed
         const reason = done.timedOut ? `${Math.round(slowTickLimitMs(ctx.slowSec as number) / 1000)}초를 넘겨 끊었다` : parsed.reason
@@ -1170,7 +1214,7 @@ export async function foreground(ctx: Context, once: boolean, interval: number, 
         state.errors[key] = reason
         dropStaleErrors(state.errors, runs, state.run)
         if (missingRepo(ctx.repo)) return
-        writeLoop(ctx.repo, state)
+        save()
       })
       .catch((e) => log(`orch-loop: 느린 틱을 마무리하지 못했다: ${oneLine(e)}`))
       .finally(() => {
@@ -1178,8 +1222,16 @@ export async function foreground(ctx: Context, once: boolean, interval: number, 
       })
   const pluginHooks = once ? null : watchPluginHookTrust(ctx.repo, log)
   try {
+    if (!handover) await waitOldTicks(ctx.repo)
     for (let n = 1; ; n++) {
       if (missingRepo(ctx.repo)) return signalCode(stopping() ?? "SIGTERM")
+      // 루프 셋 이상이 함께 시작하면 얻은 잠금을 다른 루프가 회수하고 셋째가 새로 만들 수 있다(머리 주석의 「한 저장소에 하나」)
+      const owner = await takeLock(lock, ctx.repo)
+      if (owner !== null) {
+        lost = true
+        if (slow) await exitScope().hooks.stopChildren("SIGTERM", TICK_STOP_GRACE_MS)
+        return lostTo(owner)
+      }
       runs = registeredRuns(ctx.repo).map((entry) => entry.run)
       if (hadRuns && runs.length === 0) {
         if (slow) await slow
@@ -1287,7 +1339,7 @@ export async function foreground(ctx: Context, once: boolean, interval: number, 
       dropStaleErrors(state.errors, runs, state.run)
       if (missingRepo(ctx.repo)) return signalCode(stopping() ?? "SIGTERM")
       state.alive_at = iso()
-      writeLoop(ctx.repo, state)
+      save()
       if (once) return 0
       const next = decide({ ...update, now: Date.now(), busy: update.target ? busyReason(ctx.repo) : null, lastCode: done.code })
       if (next.kind === "wait" && next.reason !== update.waitReason) {
@@ -1406,27 +1458,45 @@ export function missingRepo(repo: string): boolean {
   return true
 }
 
-// 틱 자식의 부모(--foreground)가 사라졌는지. 시작할 때의 부모 pid(start)에서 지금 부모(now)가 바뀌었거나 그 pid 가 죽었으면 사라진 것이다.
+// 틱 자식의 부모(--foreground)가 사라졌는지. 부모가 넘긴 pid(start)에서 지금 부모(now)가 바뀌었거나 그 pid 가 죽었으면 사라진 것이다.
 // 부모가 KILL 로 죽으면 고아가 된 틱 자식은 init 같은 다른 부모 밑으로 옮겨 ppid 가 바뀐다(머리 주석의 「틱 자식」)
 export function parentGone(start: number, now: number, isAlive: (pid: number) => boolean = alive): boolean {
   return now !== start || !isAlive(start)
 }
 
+// --foreground 가 틱 자식에게 자기 pid 를 넘기는 환경 변수. 틱 자식이 부모를 보기 전에 부모가 죽으면 process.ppid 는 이미 다른 부모다
+export const PARENT_ENV = "ORCH_LOOP_PARENT"
+
+// 넘겨받은 부모 pid. 손자에게 물려주지 않게 지운다. 손으로 부른 --tick 처럼 없으면 null 이다
+export function givenParent(): number | null {
+  const given = Number(process.env[PARENT_ENV])
+  delete process.env[PARENT_ENV]
+  return Number.isInteger(given) && given > 0 ? given : null
+}
+
 export type ParentWatch = { ppid: () => number; isAlive: (pid: number) => boolean; everyMs: number }
 
-// 틱 자식이 부모가 사라졌는지 everyMs 마다 보고, 사라졌으면 SIGHUP 을 받은 것처럼 끝낸다(머리 주석의 「틱 자식」). 멈추는 함수를 낸다
-export function watchParent(watch: ParentWatch = { ppid: () => process.ppid, isAlive: alive, everyMs: PARENT_POLL_MS }): () => void {
-  const parent = watch.ppid()
-  const timer = setInterval(() => {
+// stop 은 타이머를 멈춘다. pause 는 단계 사이에 부른다. 이벤트 루프에 한 번 양보해 밀린 신호와 타이머를 받고, 다음 단계를 시작해도 되면 true 다
+export type ParentGuard = { stop: () => void; pause: () => Promise<boolean> }
+
+// 틱 자식이 부모가 사라졌는지 everyMs 마다와 단계 사이마다 보고, 사라졌으면 SIGHUP 을 받은 것처럼 끝낸다(머리 주석의 「틱 자식」)
+export function watchParent(watch: ParentWatch = { ppid: () => process.ppid, isAlive: alive, everyMs: PARENT_POLL_MS }, parent = watch.ppid()): ParentGuard {
+  const check = () => {
     if (!parentGone(parent, watch.ppid(), watch.isAlive)) return
     clearInterval(timer)
     // stdout 을 읽던 부모가 없다. 쓰기 오류가 잡지 않은 예외가 되어 끝내기를 방해하지 않게 버린다
     process.stdout.on("error", () => {})
     process.stderr.on("error", () => {})
     shutDown("SIGHUP")
-  }, watch.everyMs)
+  }
+  const timer = setInterval(check, watch.everyMs)
   timer.unref()
-  return () => clearInterval(timer)
+  const pause = async () => {
+    await nextTurn()
+    if (!exitScope().exiting) check()
+    return !exitScope().exiting
+  }
+  return { stop: () => clearInterval(timer), pause }
 }
 
 function fatal(e: unknown): void {

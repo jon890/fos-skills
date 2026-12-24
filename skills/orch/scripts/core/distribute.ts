@@ -14,6 +14,7 @@
 //   not-ours       이슈를 다른 인스턴스가 맡았다            full      후보 인스턴스가 모두 상한에 찼다
 //   private-words  대기 중인 띄우기의 지시서에 비공개 낱말이 있다(lib 가 낸다)
 //   local-file     지시서 본문이 이 맥에만 있는 파일(저장소 밖의 홈, 임시 폴더나 git 이 무시하는 저장소 안 파일)을 가리킨다(lib 가 낸다)
+//   only-spec      클라우드에서만 시작하는 띄우기가 있는데 지시서를 읽지 못했거나 비었거나 형식이 틀렸다. 표시 없이 넘기면 받는 쪽이 맥에서 띄운다(lib 가 낸다)
 //   no-candidate   경계가 허용하고 등록한 후보가 없다       issue     이슈를 만들거나 맡지 못했다
 //   handoff        인계가 이미 진행 중이거나 보내지 못했다
 
@@ -109,6 +110,10 @@ export type WaitRow = {
   stage?: string
   // 대기 중인 띄우기의 지시서 경로. 분배가 loop none 과 인계 본문을 읽을 때 쓴다. 없을 수 있다
   spec?: string | null
+  // 지시서가 `cloud: only` 인 띄우기. 지시서 본문과 함께가 아니면 넘기지 않는다
+  cloudOnly?: true
+  // 그 지시서를 읽지 못한다고 이미 알렸다
+  cloudSpecLost?: true
   worktree?: string
   claimedAt?: number
   outcome?: unknown

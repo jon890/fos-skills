@@ -10,7 +10,7 @@
 // 종료 코드:
 //     0  그 수단이 막는다. 같은 내용의 문장 지침은 지울 수 있다
 //     1  막지 못한다. 문장 지침을 남긴다
-//     2  사용법 오류
+//     2  사용법 오류이거나 검사 명령을 실행하지 못했다. 막는지 알 수 없으므로 문장 지침을 남긴다
 //
 // 「이미 lint 가 잡으니 문장 지침은 지워도 된다」 는 판단은 자주 틀린다.
 // 막는다고 믿은 수단에 구멍이 있으면, 유일한 지침을 지운 셈이 된다.
@@ -36,7 +36,7 @@ const USAGE = `지침이 금지하는 대상을 다른 수단이 실제로 막�
 종료 코드:
     0  그 수단이 막는다. 같은 내용의 문장 지침은 지울 수 있다
     1  막지 못한다. 문장 지침을 남긴다
-    2  사용법 오류
+    2  사용법 오류이거나 검사 명령을 실행하지 못했다. 막는지 알 수 없으므로 문장 지침을 남긴다
 
 「이미 lint 가 잡으니 문장 지침은 지워도 된다」 는 판단은 자주 틀린다.
 막는다고 믿은 수단에 구멍이 있으면, 유일한 지침을 지운 셈이 된다.
@@ -48,6 +48,14 @@ const USAGE = `지침이 금지하는 대상을 다른 수단이 실제로 막�
 
 // 파일을 고칠 수 있는 우회 경로. Write 와 Edit 만 막아도 이들 중 하나가 남으면 못 막는다
 const BYPASS_TOOLS = ["Bash", "Agent", "Task", "NotebookEdit"]
+// 파일을 바로 고치는 도구. 우회 경로가 없어도 이들 중 하나가 남으면 못 막는다
+const EDIT_TOOLS = ["Write", "Edit", "MultiEdit"]
+// `Bash(rm:*)` 처럼 일부 쓰임만 금지한 항목. 그 도구를 막은 것이 아니다
+const PARTIAL_DENY = /\w+\((?!\*\))[^)]*\)/gu
+// 셸이 명령을 찾지 못하거나(127) 실행하지 못할 때(126) 내는 코드. 검사가 낸 결과가 아니다
+const NOT_RUN_CODES = [126, 127]
+// `check-ignore -v` 는 `!` 로 시작하는 예외 규칙에 걸린 경로도 종료 코드 0 으로 낸다. 그 경로는 무시되지 않는다
+const NEGATED_RULE = /^.*?:\d+:!/u
 
 const ALLOW_KEY = pyre(/^(tools|allowed-tools):(.*)$/iu)
 const DENY_KEY = pyre(/^disallowedTools:(.*)$/iu)
@@ -67,6 +75,12 @@ function git(repo: string, ...args: string[]) {
 function modeGitignore(repo: string, target: string): number {
   let out = `대상: ${target}\n`
   const done = git(repo, "check-ignore", "-v", target)
+  if (done.code === 0 && NEGATED_RULE.test(done.stdout)) {
+    out += `막히지 않는다 — 예외 규칙이 무시를 푼다: ${pyStrip(done.stdout)}\n`
+    out += "판정: gitignore 가 강제하지 않는다. 문장 지침을 남기거나 gitignore 를 고친다.\n"
+    write(1, out)
+    return 1
+  }
   if (done.code === 0) {
     out += `막힌다 — ${pyStrip(done.stdout + done.stderr)}\n`
     out += "판정: gitignore 가 강제한다. 같은 내용의 문장 지침은 지울 수 있다.\n"
@@ -105,6 +119,13 @@ function modeProbe(repo: string, mode: string, probe: string, body: string, cmd:
   if (tail.length) out += `${tail.join("\n")}\n`
   out += "---\n"
   out += `exit code: ${done.code}\n`
+
+  if (NOT_RUN_CODES.includes(done.code)) {
+    out += "판정: 검사 명령을 실행하지 못했다. 막는지 알 수 없다.\n"
+    out += "      명령을 고쳐 다시 돌린다. 그때까지 문장 지침을 남긴다.\n"
+    write(1, out)
+    return 2
+  }
 
   const detected = mode === "grep" ? done.code === 0 : done.code !== 0
   if (detected) {
@@ -154,15 +175,23 @@ function modeTools(repo: string, agent: string): number {
     if (d) deny += d[1]
   }
 
-  const bypass: string[] = []
-  for (const tool of BYPASS_TOOLS) {
-    if (allow && !allow.includes("*") && !toolPattern(tool).test(allow)) continue // 허용 목록 밖이면 애초에 못 쓴다
-    if (toolPattern(tool).test(deny)) continue
-    bypass.push(tool)
-    out += `  우회 가능: ${tool}\n`
+  const denied = deny.replace(PARTIAL_DENY, "")
+  const usable = (tool: string): boolean => {
+    if (allow && !allow.includes("*") && !toolPattern(tool).test(allow)) return false // 허용 목록 밖이면 애초에 못 쓴다
+    return !toolPattern(tool).test(denied)
   }
+  const bypass = BYPASS_TOOLS.filter(usable)
+  for (const tool of bypass) out += `  우회 가능: ${tool}\n`
+  const editors = bypass.length ? [] : EDIT_TOOLS.filter(usable)
+  for (const tool of editors) out += `  수정 가능: ${tool}\n`
 
   out += "---\n"
+  if (editors.length) {
+    out += "판정: 파일을 고치는 도구가 남아 있어 도구 제한이 파일 수정을 막지 못한다.\n"
+    out += "      문장 지침을 지우지 않는다.\n"
+    write(1, out)
+    return 1
+  }
   if (!bypass.length) {
     out += "판정: 파일을 고칠 도구가 남아 있지 않다. 도구 제한이 강제한다.\n"
     write(1, out)

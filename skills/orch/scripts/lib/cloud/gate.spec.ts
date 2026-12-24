@@ -96,8 +96,20 @@ test("주간 사용량이 기준과 같으면 시작하고, 넘으면 시작하�
   assert.equal(reason(), "")
 })
 
-test("한도를 읽지 못하거나 30분보다 오래됐으면 시작하지 않는다", () => {
-  limits({ updatedAt: world.now - 31 * 60_000 })
+test("쉬는 계정의 하루 안에 읽은 값은 쓰고, 그 값이 기준을 넘었으면 시작하지 않는다", () => {
+  limits({ updatedAt: world.now - 23 * 3600_000, weekly: 80 })
+  assert.equal(reason(), "")
+  limits({ updatedAt: world.now - 23 * 3600_000, weekly: 81 })
+  assert.match(reason(), /주간 사용량 81% 가 기준 80%/)
+})
+
+test("쉬는 계정의 주간 초기화 시각이 지났으면 지난 주기의 사용률로 막지 않는다", () => {
+  limits({ updatedAt: world.now - 3_600_000, resetsAt: world.now - 60_000, weekly: 100, session: 100 })
+  assert.equal(reason(), "")
+})
+
+test("한도를 읽지 못하거나 하루보다 오래됐으면 시작하지 않는다", () => {
+  limits({ updatedAt: world.now - 25 * 3600_000 })
   assert.match(reason(), /사용량을 읽지 못했다/)
   limits({ status: "error" })
   assert.match(reason(), /사용량을 읽지 못했다/)

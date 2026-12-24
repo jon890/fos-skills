@@ -18,7 +18,7 @@ import { readArgs, type Entry } from "./cli.ts"
 import { gitRun, isMain, runText, write } from "./io.ts"
 import { pyHead, pySplitLines, pyStrCompare } from "./kit/py.ts"
 import { dumpJson, expanduser, loadJson, parsePyInt, pyResolve } from "./pylike.ts"
-import { DEFAULT_GH_TIMEOUT, findRepos, surveyRepo } from "./lib/git_survey.ts"
+import { DEFAULT_GH_TIMEOUT, findRepos, reportWorktree, surveyRepo } from "./lib/git_survey.ts"
 
 // 판정 함수는 홈서버 조사와 함께 쓰려고 lib/git_survey.ts 로 옮겼다. 예전 import 를 깨지 않으려고 다시 내보낸다
 export { baseRef, classifyBranch, classifyWorktree, findRepos, inUse, judgePr, mergedPrs, parseBranches, parseStashBranches, parseWorktrees, surveyRepo, type Worktree } from "./lib/git_survey.ts"
@@ -65,15 +65,16 @@ const ENTRY: Entry = {
 
 type Json = Record<string, any>
 
-// 실행 중 프로세스의 cwd 목록. lsof 를 한 번만 돌린다
-export function collectCwds(): Set<string> {
+// 실행 중 프로세스의 cwd 목록. lsof 를 한 번만 돌린다. lsof 를 돌리지 못했거나 하나도 읽지 못했으면 null(확인하지 못함)이다
+export function collectCwds(): Set<string> | null {
   const done = runText(["lsof", "-d", "cwd", "-Fn"], { timeoutSec: 60 })
-  if (done.failure) return new Set()
-  return new Set(
+  if (done.failure) return null
+  const cwds = new Set(
     pySplitLines(done.stdout)
       .filter((l) => l.startsWith("n"))
       .map((l) => l.slice(1)),
   )
+  return cwds.size ? cwds : null
 }
 
 export function orcaPaths(): Set<string> | null {
@@ -134,6 +135,7 @@ export function main(argv: string[]): number {
     }
   }
   const cwds = collectCwds()
+  if (cwds === null) write(2, "경고: lsof 로 사용 중인 폴더를 확인하지 못해 워크트리를 제거 후보로 내지 않는다\n")
   const orca = orcaPaths()
   const results: Json[] = []
   for (const repo of repos) {
@@ -142,8 +144,8 @@ export function main(argv: string[]): number {
   }
   const shown: Json[] = []
   for (const r of results) {
-    // gh 확인에 실패한 항목은 분류가 "유지" 여도 남겨, 확인하지 못했다는 사실이 보고에서 빠지지 않게 한다.
-    r.worktrees = r.worktrees.filter((w: Json) => w.class !== "유지" || w.pr_state === "error")
+    // gh, git status, stash 확인에 실패한 항목은 분류가 "유지" 여도 남겨, 확인하지 못했다는 사실이 보고에서 빠지지 않게 한다.
+    r.worktrees = r.worktrees.filter(reportWorktree)
     r.branches = r.branches.filter((b: Json) => b.class !== "유지" || b.pr_state === "error")
     if (r.worktrees.length || r.branches.length) shown.push(r)
   }

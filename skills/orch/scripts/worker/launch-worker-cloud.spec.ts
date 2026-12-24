@@ -4,9 +4,10 @@ import { mkdirSync, rmSync, writeFileSync } from "node:fs"
 import { join } from "node:path"
 import { afterEach, beforeEach } from "node:test"
 import { CLOUD_ACCOUNT, accountList } from "../../tests/fixtures/cloud-accounts.ts"
+import { claudeRateLimits, codexUsage, CREATOR } from "../../tests/fixtures/usage-limits.ts"
 import { cloudRow, cloudSpec, PUBLIC_REPO, waitRow } from "../../tests/helpers/cloud-world.ts"
 import { test } from "../../tests/helpers/lock-test.ts"
-import { both, env, gitCommand, hook, launch, lines, spec, state, tmp, useLaunchWorld, withWorldGit, worktree, shown } from "../../tests/helpers/launch-worker-world.ts"
+import { both, command, env, gitCommand, hook, launch, lines, result, spec, state, tmp, useLaunchWorld, withWorldGit, worktree, shown } from "../../tests/helpers/launch-worker-world.ts"
 import { editCloudRecords, type CloudRecord } from "../lib/cloud/records.ts"
 import { editLaunchWaits, launchWaits, REPLAY_ID, type LaunchWait } from "../lib/launch/launch-queue.ts"
 
@@ -251,3 +252,137 @@ for (const [name, on, fails, kept] of [
     assert.equal(/대기 항목 own 를 뺐다/.test(done.stderr), kept.length === 1, both(done))
   })
 }
+
+// ---- 맥에서 쓸 계정의 한도가 모두 찬 때 ----
+
+// 클라우드용 계정의 사용량은 weekly 이고, 이 컴퓨터에서 고른 Claude 와 Codex 계정, Grok 은 모두 소진이다
+const macExhausted = (weekly = 10) => {
+  cloudOpen(weekly)
+  const list = accountList(join(tmp, "account"), { now: Date.now(), weekly })
+  env.ORCH_SYSTEM_CODEX_HOME = join(tmp, "codex-home")
+  codexUsage(env.ORCH_SYSTEM_CODEX_HOME, 100)
+  env.GROK_BIN = "fake-grok"
+  command("fake-grok", () => result(0, JSON.stringify({ status: "ok", period: "weekly", usedPercent: 100, resetsAt: new Date(Date.now() + 3_600_000).toISOString() })))
+  state({
+    account_list: {
+      ...list,
+      codex: { activeAccountId: null, systemDefault: { providerAccountId: CREATOR } },
+      rateLimits: { ...list.rateLimits, claude: claudeRateLimits("daily-account", 100) },
+    },
+  })
+}
+
+for (const [name, only] of [
+  ["cloud: true", undefined],
+  ["cloud: only", true],
+] as const) {
+  test(`맥에서 쓸 계정의 한도가 모두 차도 ${name} 작업은 거절하지 않고 클라우드 대기열에 넣는다`, async () => {
+    macExhausted()
+    mark(name)
+    const done = await start()
+    assert.equal(done.code, 0, both(done))
+    assert.match(done.stdout, /^LAUNCH-QUEUED /m)
+    assert.doesNotMatch(both(done), /USAGE-LIMIT/)
+    assert.deepEqual([macStarts(), lines("make "), waits().map((row) => [row.cloudFirst, row.cloudOnly])], [0, [], [[true, only]]])
+    await start()
+    assert.deepEqual([macStarts(), waits().length], [0, 1], "같은 명령을 다시 불러도 항목은 하나다")
+  })
+}
+
+for (const [name, prepare, args] of [
+  ["클라우드 계정도 기준을 넘었으면", () => macExhausted(95), []],
+  ["맥에서만 되는 인자를 주면", () => macExhausted(), ["--base", "main"]],
+  ["cloud 표시가 없으면", () => (macExhausted(), mark()), []],
+] as const) {
+  test(`맥의 한도가 모두 찬 때 ${name} 지금처럼 거절하고 아무것도 만들지 않는다`, async () => {
+    prepare()
+    const done = await start(...args)
+    assert.equal(done.code, 1, both(done))
+    assert.match(done.stdout, /^USAGE-LIMIT /m)
+    assert.deepEqual([macStarts(), lines("make "), waits()], [0, [], []])
+  })
+}
+
+test("클라우드에서 시작하지 못한 항목을 루프가 맥에서 다시 띄울 때는 맥의 한도로 거절한다", async () => {
+  macExhausted()
+  await start()
+  const [{ id }] = waits()
+  await withWorldGit(() =>
+    editLaunchWaits(tmp, (rows) => {
+      delete rows[0].cloudFirst
+      rows[0].cloudBlocked = "세션을 시작하지 못했다"
+    }),
+  )
+  env[REPLAY_ID] = id
+  const done = await start()
+  delete env[REPLAY_ID]
+  assert.equal(done.code, 1, both(done))
+  assert.match(done.stdout, /^USAGE-LIMIT /m)
+  assert.equal(macStarts(), 0)
+})
+
+// ---- 클라우드에서만 시작하는 지시서(cloud: only) ----
+
+const nothingMade = () => assert.deepEqual([macStarts(), lines("make "), waits()], [0, [], []])
+
+for (const [name, select] of [
+  ["--environment 로", () => ["--environment", "box"]],
+  [
+    "환경 변수로",
+    () => {
+      env.ORCA_ENVIRONMENT = "box"
+      return []
+    },
+  ],
+] as const) {
+  test(`${name} 원격을 고른 only 작업은 기존 워크트리를 주든 새로 만들든 워크트리를 만들거나 worker 를 시작하지 않고 거절한다`, async () => {
+    cloudOpen()
+    mark("cloud: only")
+    try {
+      const args = select()
+      const fresh = await launch(["--repo", tmp, "--name", "a", "--", ...args], false)
+      assert.equal(fresh.code, 1, both(fresh))
+      assert.match(fresh.stderr, /거부: .*원격 선택.*클라우드에 맡길 수 없다.*`cloud` 줄을 지운다/)
+      nothingMade()
+      // 이 가짜 환경의 워크트리는 자기 저장소라 설정도 그 안에 있다
+      mkdirSync(join(worktree, ".orch"), { recursive: true })
+      writeFileSync(join(worktree, ".orch/config.json"), JSON.stringify({ cloud: { enabled: true } }))
+      const kept = await launch(["--worktree", worktree, "--", ...args], false)
+      assert.equal(kept.code, 1, both(kept))
+      assert.match(kept.stderr, /거부: .*--worktree, 원격 선택/)
+      nothingMade()
+    } finally {
+      delete env.ORCA_ENVIRONMENT
+    }
+    const normal = await start()
+    assert.match(normal.stdout, /^LAUNCH-QUEUED /m, "거절한 띄우기가 정상 띄우기를 막지 않는다")
+    assert.equal(waits()[0].cloudOnly, true)
+  })
+}
+
+test("only 작업에 맥에서만 되는 인자를 주면 이슈나 워크트리를 만들기 전에 거절한다", async () => {
+  cloudOpen()
+  mark("cloud: only")
+  const done = await start("--base", "main")
+  assert.equal(done.code, 1, both(done))
+  assert.match(done.stderr, /거부: .*--base 이\(가\) 있어 클라우드에 맡길 수 없다/)
+  nothingMade()
+})
+
+test("워크트리를 준비하는 사이 지시서가 only 로 바뀌면 worker 를 시작하지 않고, 남은 워크트리를 치우라고 only 에 맞게 안내한다", async () => {
+  enable()
+  writeFileSync(env.ORCH_MACHINE_CONFIG!, JSON.stringify({ cloud: { account: CLOUD_ACCOUNT } }))
+  env.ORCH_CAPACITY_FORCE = "open"
+  mkdirSync(join(tmp, ".orch/hooks"), { recursive: true })
+  writeFileSync(join(tmp, ".orch/hooks/before-launch.ts"), "")
+  hook("before-launch", () => {
+    mark("cloud: only")
+    return { code: 0 }
+  })
+  const done = await start()
+  assert.equal(done.code, 1, both(done))
+  assert.match(done.stderr, /준비하는 사이 지시서가 클라우드에서만 시작하도록/)
+  assert.match(done.stderr, /치워 두지 않으면 클라우드에서도 시작하지 못한다/)
+  assert.doesNotMatch(done.stderr, /맥에서 다시 뜨지 못한다/)
+  assert.equal(macStarts(), 0)
+})

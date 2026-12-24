@@ -128,6 +128,8 @@ function statOrNone(path: string) {
 
 export const isDir = (path: string): boolean => statOrNone(path)?.isDirectory() ?? false
 
+export const isFile = (path: string): boolean => statOrNone(path)?.isFile() ?? false
+
 export const exists = (path: string): boolean => statOrNone(path) !== undefined
 
 export function isSymlink(path: string): boolean {

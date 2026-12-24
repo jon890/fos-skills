@@ -26,7 +26,7 @@
 //     다시 보내는 틱에 전송이 실패하거나 worker 목록을 읽지 못하면 보냈는지, worker 가 끝났는지 모르므로 unsent 를 그대로 둔다. 그동안은 로그의 CI-RESEND 만 남긴다.
 //     보내면 unsent 를 지운다. worker 가 끝났거나 보낼 실패가 없어져(취소만 남음, base 도 실패, 리뷰 한도) 그만두면 새 결과를 CI-FAILED 로 한 번 더 쓴다.
 //     클라우드 작업의 첫 CI 결과(cloud-prs.ts 가 낸 cloudFirst)는 통과든 실패든 클라우드 알림(cloud-notices.ts)이 한 번 알린다. 실패해도 worker 를 찾거나 CI-FAILED 를
-//     쓰지 않고 ci-failed 이벤트만 낸다. 그 뒤의 실패는 다른 PR 처럼 다룬다.
+//     쓰지 않고 ci-failed 이벤트만 낸다. 그 뒤의 실패는 다른 PR 처럼 다룬다. 첫 결과가 취소나 리뷰 한도뿐이면 아래의 cancelledOnly, quotaOnly 를 두어 같은 HEAD 의 뒤이은 실패를 알린다.
 //     실패한 체크가 모두 CANCELLED 면 코디네이터가 일부러 취소한 CI 일 수 있어 worker 에게 보내지 않는다. worker 결과는 `취소만 있음` 이고
 //     CI-FAILED 는 그 PR 의 worker 를 띄운 Run 에 쓴다. 깨워도 바로 할 일이 없어 이 알림만 DIGEST 로 모아 보낸다(lib/coordinator/notice-digest.ts 의 queueDigest).
 //     본문은 `#<PR> <체크 이름>: 취소만 있음` 이라 다시 돌지 않는 PR 을 코디네이터가 안다. 취소만 있는 HEAD 는 항목에 cancelledOnly 를 두고 다음 틱에 다시 판정한다.
@@ -142,6 +142,13 @@ function runOfPr(ctx: Context, pr: OwnPr, lookup: Lookup): string | null {
   return (owner?.ok && owner.found?.run) || primaryRun(lookup)
 }
 
+// 클라우드 PR 의 첫 실패가 취소나 리뷰 계정 한도뿐이면 그 표시 이름. 고칠 실패가 섞였거나 한도를 확인하지 못하면 null 이다
+function firstFailureKind(ctx: StepContext, pr: OwnPr, failed: CiCheck[]): "cancelledOnly" | "quotaOnly" | null {
+  if (cancelledOnly(failed)) return "cancelledOnly"
+  const { names } = reviewQuotaOf(ctx, pr, failed)
+  return failed.every((check) => names.includes(check.name)) ? "quotaOnly" : null
+}
+
 // CI 감시(머리 주석의 「CI 감시」). ci 는 결과 줄에 담을 값, error 는 errors.ci 에 둘 이유다
 // stale 은 규칙을 읽지 못해 이전 판정을 옮긴 PR 이다. 자동 머지가 걸지 않게 한다. names 는 판정한 PR 의 필수 체크 이름이다
 async function watchCi(
@@ -192,6 +199,13 @@ async function watchCi(
       log(`CI-PASSED #${pr.number} ${pr.head.slice(0, 8)}`)
       await fireCi("ci-passed", ctx, pr, judged.checks, names.names, runOfPr(ctx, pr, lookup))
     } else if (entry.state === "failed" && cloudFirst.has(pr.number)) {
+      // 취소나 리뷰 한도만 있는 첫 결과는 코드 실패가 아니다. 표시를 남겨야 같은 커밋에서 뒤이어 난 진짜 실패를 다음 틱이 알린다
+      const failed = judged.checks.filter(failedCheck)
+      const kind = firstFailureKind(ctx, pr, failed)
+      if (kind) {
+        entry[kind] = true
+        if (sameState && before[kind]) continue
+      }
       log(`CI-FAILED #${pr.number} 클라우드 작업의 첫 결과라 클라우드 알림이 알린다`)
       await fireCi("ci-failed", ctx, pr, judged.checks, names.names, primaryRun(lookup))
     } else if (entry.state === "failed") {

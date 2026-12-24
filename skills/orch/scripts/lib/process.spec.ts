@@ -5,9 +5,9 @@ import { mkdirSync, mkdtempSync, realpathSync, rmSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { after, before, describe, test } from "node:test"
-import { alive, cwdHolders } from "./process.ts"
-import { withRun } from "./proc.ts"
-import type { RunResult } from "./proc.ts"
+import { alive, cwdHolders, identity, sameIdentity, sameProcess, withPidTable } from "./process.ts"
+import { childEnv, withRun } from "./proc.ts"
+import type { Runner, RunResult } from "./proc.ts"
 
 let tmp: string
 
@@ -43,6 +43,41 @@ describe("alive", () => {
     // process.kill(0, 0) 은 자기 프로세스 그룹에 보내져 늘 성공한다. 그 성공에 기대지 않는지 본다.
     t.mock.method(process, "kill", () => true)
     for (const pid of [0, -1, 1.5, Number.NaN]) assert.equal(alive(pid), false, `pid ${pid} 가 살아 있다고 나왔다`)
+  })
+})
+
+describe("프로세스 식별", () => {
+  test("저장 형식을 바꾸지 않는다. 옛 버전은 글자가 같아야 살아 있다고 본다", () => {
+    const seen: unknown[] = []
+    const line = "Mon Dec 14 09:00:00 2026 node finish-pr.ts 77"
+    const saved = withRun(
+      (argv, opts) => {
+        seen.push([argv.slice(1), opts?.env])
+        return result({ stdout: `${line}\n` })
+      },
+      () => identity(process.pid),
+    )
+    assert.equal(saved, line)
+    // TZ 를 지워 시스템 시간대로 읽는다. UTC 같은 고정 시간대를 넣으면 옛 버전이 저장하는 값과 글자가 달라진다
+    assert.deepEqual(seen, [[["-p", String(process.pid), "-o", "lstart=", "-o", "command="], { LC_ALL: "C", TZ: undefined }]])
+  })
+
+  test("가장 먼 두 시간대로 적힌 값끼리도 같은 프로세스로 본다", () => {
+    // 로스앤젤레스와 서울은 17시간, 가장 먼 두 시간대(UTC-12 와 UTC+14)는 26시간 차이다
+    assert.equal(sameIdentity("Mon Dec 14 09:00:00 2026 node finish-pr.ts 77", "Sun Dec 13 16:00:00 2026 node finish-pr.ts 77"), true)
+    assert.equal(sameIdentity("Sun Dec 13 12:00:00 2026 node finish-pr.ts 77", "Mon Dec 14 14:00:00 2026 node finish-pr.ts 77"), true)
+  })
+
+  const now = "Mon Dec 14 00:00:00 2026 node finish-pr.ts 77"
+  test("다른 시간대로 적힌 옛 값은 같은 프로세스로 본다", () => {
+    for (const saved of [now, "Mon Dec 14 09:00:00 2026 node finish-pr.ts 77", "Sun Dec 13 16:00:00 2026 node finish-pr.ts 77", "Mon Dec 14 05:45:00 2026 node finish-pr.ts 77"])
+      assert.equal(sameIdentity(saved, now), true, saved)
+  })
+
+  test("명령줄이 다르거나, 시간대 차이로 볼 수 없는 시각이거나, 프로세스가 없으면 다른 프로세스다", () => {
+    for (const saved of ["Mon Dec 14 09:00:00 2026 node other.ts", "Mon Dec 14 09:00:01 2026 node finish-pr.ts 77", "Sat Dec 12 00:00:00 2026 node finish-pr.ts 77", "앞 실행"])
+      assert.equal(sameIdentity(saved, now), false, saved)
+    assert.equal(sameIdentity(now, null), false)
   })
 })
 
@@ -117,4 +152,33 @@ test("캐시 잠금 확인은 ESRCH 만 종료로 보고 알 수 없는 오류�
     throw errno("ESRCH")
   })
   assert.equal(alive(4242, { keepOnUnknownError: true }), false)
+})
+
+// 받은 TZ 로 시작 시각을 적는 ps. TZ 가 없으면 이 맥의 시간대를 쓴다
+const ps: Runner = (_argv, opts = {}) => ({ code: 0, stdout: `시작 시각(${childEnv(opts.env)?.TZ ?? "맥의 시간대"}) node a.ts\n`, stderr: "", timedOut: false })
+
+test("부르는 쪽의 TZ 가 달라도 같은 프로세스를 같은 값으로 읽고, TZ 없이 저장한 옛 값과 같다", (t) => {
+  const saved = process.env.TZ
+  t.after(() => {
+    if (saved === undefined) delete process.env.TZ
+    else process.env.TZ = saved
+  })
+  const read = (tz?: string) => {
+    if (tz === undefined) delete process.env.TZ
+    else process.env.TZ = tz
+    return withRun(ps, () => identity(process.pid))
+  }
+  // 옛 버전은 부르는 쪽의 TZ 를 그대로 물려주었다. 보통은 TZ 가 없어 맥의 시간대로 저장돼 있다
+  const old = "시작 시각(맥의 시간대) node a.ts"
+  assert.deepEqual([read(), read("UTC"), read("America/New_York")], [old, old, old])
+})
+
+test("ps 가 실패한 동안에는 같은 프로세스로 보되 기억하지 않아, 다음에 읽은 시작 시각으로 다시 쓰인 pid 를 알아본다", () => {
+  const started = Date.parse("Thu Dec 24 01:00:00 2026 UTC")
+  let fails = true
+  const answer: Runner = () => (fails ? { code: 1, stdout: "", stderr: "ps: 실패\n", timedOut: false } : { code: 0, stdout: "Thu Dec 24 01:00:00 2026\n", stderr: "", timedOut: false })
+  const ask = () => withPidTable({ signal: () => {} }, () => withRun(answer, () => sameProcess(4243, started - 3_600_000)))
+  assert.equal(ask(), true)
+  fails = false
+  assert.equal(ask(), false)
 })

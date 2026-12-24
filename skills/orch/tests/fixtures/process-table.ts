@@ -1,29 +1,29 @@
 // 프로세스 표의 메모리 가짜. pid 확인(lib/process.ts 의 PidTable)과 ps 조회가 같은 표를 본다.
-// ps 는 루프 판정이 쓰는 세 꼴(command= -p, ppid= lstart= command=, -axww command=)만 답하고 나머지는 null 로 넘긴다.
+// ps 는 묻는 칸(-o 의 pid, ppid, lstart, command)을 차례로 낸다. -p 가 없으면 모든 행이다.
 import { withPidTable } from "../../scripts/lib/process.ts"
 
-export type ProcessRow = { ppid: number; command: string }
+export type ProcessRow = { ppid: number; command: string; lstart: string }
 
 export class ProcessTable {
   readonly rows = new Map<number, ProcessRow>()
   // ps 가 실패한다
   psFails = false
 
-  add(pid: number, command: string, ppid = 1): number {
-    this.rows.set(pid, { ppid, command })
+  // lstart 는 UTC 의 시작 시각이다. 기본은 어느 잠금보다도 이르다
+  add(pid: number, command: string, ppid = 1, lstart = "Thu Jan  1 00:00:00 2026"): number {
+    this.rows.set(pid, { ppid, command, lstart })
     return pid
   }
 
-  ps = (args: string[]): { code: number; stdout: string; stderr: string; timedOut: boolean } | null => {
+  ps = (args: string[]): { code: number; stdout: string; stderr: string; timedOut: boolean } => {
     const answer = (code: number, stdout: string) => ({ code, stdout, stderr: "", timedOut: false })
-    const asked = args.join(" ")
-    const pid = args.includes("-p") ? Number(args[args.indexOf("-p") + 1]) : null
-    if (asked !== "-axww -o command=" && !(pid !== null && args.includes("command="))) return null
     if (this.psFails) return answer(1, "")
-    if (pid === null) return answer(0, [...this.rows.values()].map((row) => `${row.command}\n`).join(""))
+    const fields = args.flatMap((arg, i) => (/^-\w*o$/.test(args[i - 1] ?? "") ? arg.split(",").map((field) => field.replace(/=$/, "")) : []))
+    const line = ([pid, row]: [number, ProcessRow]) => fields.map((field) => (field === "pid" ? pid : row[field as keyof ProcessRow])).join(" ")
+    if (!args.includes("-p")) return answer(0, [...this.rows].map((row) => `${line(row)}\n`).join(""))
+    const pid = Number(args[args.indexOf("-p") + 1])
     const row = this.rows.get(pid)
-    if (!row) return answer(1, "")
-    return answer(0, args.includes("ppid=") ? `${row.ppid} Thu Dec 24 10:00:00 2026 ${row.command}\n` : `${row.command}\n`)
+    return row ? answer(0, `${line([pid, row])}\n`) : answer(1, "")
   }
 
   within<T>(action: () => T): T {

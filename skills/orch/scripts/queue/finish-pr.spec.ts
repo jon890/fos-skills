@@ -12,7 +12,9 @@ import { main as orch } from "../../bin/orch.ts"
 import { main, reportError } from "./finish-pr.ts"
 import { writeBoard } from "../lib/board/board-file.ts"
 import { closeAnswered } from "../lib/coordinator/requests.ts"
-import { beginFinish } from "../lib/queue/finish-claim.ts"
+import { github, withGitHub } from "../lib/github/port.ts"
+import type { GitHub } from "../lib/github/types.ts"
+import { askRerun, beginFinish } from "../lib/queue/finish-claim.ts"
 import { MemoryGit } from "../../../../modules/testkit/git-memory.ts"
 import { run as editBoard } from "../../../../extensions/work-board/tests/board-run.ts"
 import { memoryLoopRepo, must } from "../../tests/helpers/loop-tick.ts"
@@ -252,6 +254,19 @@ function inputs(file: string): Json[] {
         .filter((line) => line)
         .map((line) => JSON.parse(line) as Json)
     : []
+}
+
+// 머지를 기다리는 PR 조회의 답에 사실을 더해 마무리를 돌린다. facts 는 그 조회의 차례(1부터)를 받는다
+function withPrFacts(facts: (nth: number) => Json): (args: string[]) => Promise<number> {
+  return (args) => {
+    const base = github()
+    let nth = 0
+    const viewJson = ((n, fields, read) => {
+      const got = base.pulls.viewJson(n, fields, read)
+      return got.ok && fields.includes("mergeCommit") ? { ...got, value: { ...(got.value as Json), ...facts(++nth) } } : got
+    }) as GitHub["pulls"]["viewJson"]
+    return withGitHub({ ...base, pulls: { ...base.pulls, viewJson } }, () => main(args))
+  }
 }
 
 const DEPLOY = ["--deploy-workflow", "deploy.yml", "--deploy-branch", "main"]
@@ -1258,6 +1273,41 @@ describe("finish-pr 흐름", { concurrency: 4 }, () => {
     lacks(r.stdout + r.stderr, "다시 돌기 표시가 있어")
     assert.equal(starting(c.calls(), "sweep ").length, 1)
     assert.equal(existsSync(marker), false)
+  })
+
+  test("머지를 기다리는 중에 다시 걸리면 그때부터 기한을 다시 재고, 머지 뒤에는 한 번만 돈다", async (t) => {
+    const c = setup(t)
+    const pidFile = join(c.tmp, "queue", "finish-77.pid")
+    const from = Date.now()
+    let asked = false
+    // 처음 기한은 900ms 다. 300ms 에 다시 걸고, 처음 기한을 넘긴 1초에 머지한다
+    const entry = withPrFacts(() => {
+      const spent = Date.now() - from
+      if (spent >= 300 && !asked) {
+        asked = true
+        askRerun(c.repo, "77")
+      }
+      return { state: spent >= 1000 ? "MERGED" : "OPEN" }
+    })
+    const r = await c.finish(["--pid-file", pidFile, "--merge-timeout", "0.015"], {}, "77", entry)
+    assert.equal(r.code, 0, both(r))
+    lacks(r.stdout, "시간이 지났다")
+    has(r.stdout, "머지 대기 기한을 다시 잰다")
+    assert.equal(starting(c.calls(), "sweep ").length, 1, both(r))
+    assert.equal(lastLine(r), "FINISH-DONE")
+  })
+
+  test("다시 건 표시가 머지 직전에 들어와도 마무리는 한 번만 돈다", async (t) => {
+    const c = setup(t)
+    const pidFile = join(c.tmp, "queue", "finish-77.pid")
+    const entry = withPrFacts((nth) => {
+      if (nth === 1) askRerun(c.repo, "77")
+      return { state: "MERGED" }
+    })
+    const r = await c.finish(["--pid-file", pidFile], {}, "77", entry)
+    assert.equal(r.code, 0, both(r))
+    assert.equal(starting(c.calls(), "sweep ").length, 1, both(r))
+    assert.equal(existsSync(join(c.repo, ".orch", "state", "finish-rerun", "77")), false)
   })
 
   test("같은 PR 의 마무리가 돌고 있으면 FINISH-RUNNING 을 내고 아무것도 하지 않으며 그 마무리의 pid 파일을 두고 끝난다", async (t) => {
@@ -2538,6 +2588,49 @@ describe("finish-pr 머지 알림", { concurrency: 4 }, () => {
     has(r.stdout, "notify: worker 끝남: ctx_w (failed)")
   })
 
+  test("fork PR 의 브랜치 이름이 이 컴퓨터의 worker 브랜치와 같아도 그 worker 를 알리거나 멈추지 않고 워크트리, 지시서, 보드 항목을 남긴다", async (t) => {
+    const c = setup(t)
+    stuck(c, "done")
+    const file = join(c.tmp, "board.json")
+    writeFileSync(file, JSON.stringify({ items: [{ id: "mine", status: "doing", branch: "feat/x", worktree: "wt", details: ["1. 구현"] }] }))
+    const board = readFileSync(file, "utf8")
+    const args = ["--run", "run_1", "--complete", "--worker-done-timeout", "0.001", "--specs-dir", c.specs, "--board", file]
+    const r = await c.finish(
+      args,
+      {},
+      "77",
+      withPrFacts(() => ({ isCrossRepository: true })),
+    )
+    assert.equal(r.code, 0, both(r))
+    const calls = c.calls()
+    assert.deepEqual(starting(calls, SEND), [])
+    lacks(calls.join("\n"), "worker-stop")
+    assert.deepEqual(starting(calls, "sweep "), [])
+    assert.equal(existsSync(c.wt), true)
+    assert.equal(c.branchExists(), true)
+    assert.equal(existsSync(join(c.specs, "spec-x.md")), true)
+    assert.equal(readFileSync(file, "utf8"), board)
+    has(r.stdout, "fork PR")
+    // 새 조회 없이 머지를 기다리는 조회에 칸을 더했다
+    has(starting(calls, "gh pr view 77").join("\n"), "isCrossRepository")
+    assert.equal(lastLine(r), "FINISH-DONE")
+  })
+
+  test("fork 의 main 에서 온 PR 은 로컬 main 의 새 커밋을 남은 일로 보지 않는다", async (t) => {
+    const c = setup(t)
+    // 로컬 main 은 이 PR 의 head 뒤에 커밋이 하나 더 있다
+    Object.assign(c.state.pr, { branch: "main", head: c.merge })
+    const r = await c.finish(
+      ["--task-pattern", PATTERN],
+      {},
+      "77",
+      withPrFacts(() => ({ isCrossRepository: true })),
+    )
+    assert.equal(r.code, 0, both(r))
+    has(r.stdout, "마지막 PR 판정: 마지막(")
+    lacks(r.stdout, "로컬 브랜치에 PR 뒤 커밋")
+  })
+
   test("머지를 알린 뒤 시간이 지나도 작업 중인 worker 는 멈추지 않고 남았다고 알린다", async (t) => {
     const c = setup(t)
     stuck(c, "working")
@@ -2776,7 +2869,7 @@ for (const scenario of [
   })
 }
 
-test("PR 줄이 있는 항목에서 어느 줄에도 걸리지 않은 PR 의 마무리는 항목을 끝내지 않고 줄에 배정하라고 알린다", async (t) => {
+test("PR 줄이 있는 항목에서 어느 줄에도 걸리지 않은 PR 의 마무리는 항목을 끝내지 않고 줄에 옮기라고 알린다", async (t) => {
   const c = setup(t)
   const file = join(c.tmp, "board.json")
   // 재설계로 표에서 줄이 빠져 배정이 풀린 worker 의 PR 이다. 설계 단계는 끝났고 남은 PR 줄에는 PR 이 없다
@@ -2795,11 +2888,44 @@ test("PR 줄이 있는 항목에서 어느 줄에도 걸리지 않은 PR 의 마
   writeFileSync(file, JSON.stringify({ items: [before] }))
   const done = await c.finish(["--complete", "--board", file])
   assert.notEqual(done.code, 0, both(done))
-  assert.match(both(done), /어느 PR 줄에도 PR 77 가 걸려 있지 않다.*board pr-row a <번호> --assign <워크트리>/)
+  assert.match(both(done), /어느 PR 줄에도 PR 77 가 걸려 있지 않다.*board pr-row a <번호> --move 77 --merged/)
   const [row] = JSON.parse(readFileSync(file, "utf8")).items
   assert.equal(row.status, "doing")
   assert.deepEqual(row["pr-rows"], before["pr-rows"])
 })
+
+for (const left of [false, true]) {
+  test(`줄에 없던 PR 을 안내대로 옮긴 뒤 다시 마무리하면 ${left ? "다른 줄이 남아 마지막 PR 로 알리지 않는다" : "업무의 마지막 PR 로 알린다"}`, async (t) => {
+    const c = setup(t)
+    const event = join(c.tmp, "event.jsonl")
+    hook(c, recorder(event))
+    const file = join(c.tmp, "board.json")
+    const prRow = (number: number): Json => ({ id: `r${number}`, number, name: `줄 ${number}`, requirements: "REQ1", after: "", prs: [], status: "계획 전" })
+    const item = {
+      id: "a",
+      status: "doing",
+      branch: "feat/x",
+      feature: "docs/features/rows",
+      pr: 77,
+      "pr-rows-design": "docs/features/rows/design.md",
+      "pr-rows": left ? [prRow(1), prRow(2)] : [prRow(1)],
+      details: [line("1. 기능 technical-design", true)],
+    }
+    writeFileSync(file, JSON.stringify({ items: [item] }))
+    const args = ["--complete", "--board", file]
+    const first = await c.finish(args)
+    assert.notEqual(first.code, 0, both(first))
+    const told = /board pr-row a <번호> --move (\d+) --merged/.exec(both(first))
+    assert.ok(told, both(first))
+    const moved = writeBoard(file, [{ kind: "pr-row", id: "a", number: 1, move: told[1], merged: true, repo: c.repo }])
+    assert.equal(moved.code, 0, moved.stderr)
+    const again = await c.finish(args)
+    assert.equal(again.code, 0, both(again))
+    const [saved] = JSON.parse(readFileSync(file, "utf8")).items
+    assert.deepEqual([saved.status, saved["feature-final-pr"]], left ? ["doing", undefined] : ["done", 77])
+    assert.equal(inputs(event).at(-1)?.last_of_task, !left)
+  })
+}
 
 test("마무리의 기능 머지 반영은 되돌리기 기록을 남기고, 되돌린 PR 로 다시 돈 마무리는 보드를 고치지 않고 업무를 닫지 않는다", async (t) => {
   const c = setup(t)
@@ -3102,7 +3228,7 @@ test("absorbed 가 없는 항목의 결과는 합친 항목의 규칙과 상관�
   // 칸의 차례는 LEFT 와 같다
   assert.deepEqual(table, {
     "보드 맞추기, stages 있음": ["done", "doing", "done", "doing", "doing", "doing"],
-    "보드 맞추기, stages 없음": ["done", "doing", "done", "done", "done", "done"],
+    "보드 맞추기, stages 없음": ["done", "doing", "done", "done", "doing", "done"],
     "보드 맞추기, PR 줄 있음": ["decide", "doing", "done", "done", "done", "done"],
     "보드 맞추기, 기능 단계": ["done", "doing", "done", "done", "done", "done"],
     "마무리, stages 있음": ["done", "doing", "done", "done", "doing", "done"],

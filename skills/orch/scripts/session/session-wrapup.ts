@@ -17,7 +17,7 @@
 //     3. 정리: cleanup-sweep --repo <주 checkout> --kill-holders --apply [--run <Run>] 을 자식으로 부르고 출력 줄마다 `- ` 를 붙여 옮긴다.
 //        직접 부른 스크립트는 상세 출력이다. 0 이 아니면 이미 나온 줄을 두고 루프 종료를 시작하지 않는다
 //     4. 남은 일 재확인: 2 와 같은 조회를 정리가 끝난 뒤 다시 한다. 정리 도중 생기거나 끝난 일도 여기서 잡는다
-//     5. 루프: 이 Run 의 등록이나 옛 루프가 없으면 ABSENT, Run 이 없는데 루프가 돌면 UNBOUND, 남은 일이 있고 --force 가 없으면 BUSY,
+//     5. 루프: 이 Run 의 등록 파일이 깨졌거나 끌 루프를 함께 쓰는 등록 파일이 깨졌으면 FAILED, 등록이나 옛 루프가 없으면 ABSENT, Run 이 없는데 루프가 돌면 UNBOUND, 남은 일이 있고 --force 가 없으면 BUSY,
 //        아니면 loop/lifecycle.ts 의 stopRun 결과를 STOPPED, LEFT, ABSENT, FAILED 로 바꾼다
 //     6. 보고(session/report.ts): 보드 대기, 외부 대기, 승인 대기, 판정할 개선 후보, 열린 PR, 지식 점검을 정리 뒤 상태에서 읽는다. 루프 판정에는 쓰지 않는다.
 //        오늘 끝낸 일(doneTodaySection)은 다른 Run의 남은 일 뒤에 찍는다. 이 묶음의 읽기 실패는 종료 코드에 넣지 않는다
@@ -38,16 +38,17 @@ import { parseArgs } from "node:util"
 import { expandArgs } from "../lib/args.ts"
 import { scriptPath } from "../lib/commands.ts"
 import { callerRun } from "../lib/coordinator/main-guard.ts"
-import { isLoopProcess, isRegistered, loopStatus, readLoop, registeredRuns } from "../lib/coordinator/loop.ts"
-import { real } from "../lib/fs.ts"
+import { isLoopProcess, isRegistered, loopStatus, readLoop, registeredRuns, runKey } from "../lib/coordinator/loop.ts"
+import { namesIn, real } from "../lib/fs.ts"
 import { mainCheckout } from "../lib/git.ts"
 import { github, jsonResult } from "../lib/github/port.ts"
-import { allLaunches } from "../lib/launch/launched.ts"
+import { allLaunches, launchUnreadable } from "../lib/launch/launched.ts"
+import { stateFile } from "../lib/state-layout.ts"
 import { runAsync, scriptCommand } from "../lib/proc.ts"
 import { processes } from "../lib/queue/queue-process.ts"
 import { stopRun, type RunStopResult } from "../loop/lifecycle.ts"
 import { SWEEP_TIMEOUT_MS } from "../loop/steps/shared.ts"
-import { procText, processWork, runWork, workerText, type OpenBranches, type ProcLine } from "./remaining.ts"
+import { lostRegistrations, procText, processWork, runWork, workerText, type OpenBranches, type ProcLine } from "./remaining.ts"
 import { DONE_TODAY_TITLE, doneTodaySection, readReport, type ReportSection } from "./report.ts"
 import { renderHelp } from "../lib/help/format.ts"
 import { next, SESSION_WRAPUP, WRAPUP_NEXT } from "../lib/help/tools.ts"
@@ -97,10 +98,12 @@ function otherRuns(repo: string, own: string | null, procs: ProcLine[]): string[
 // 루프가 돌고 있으면 pid 와 Run(등록, 없으면 옛 루프의 run, 그것도 없으면 -)을 붙인다
 function runningLoop(repo: string): string {
   const status = loopStatus(repo, Date.now())
-  if (!status.alive) return ""
+  const state = status.alive ? status.state : readLoop(repo)
+  // 심박만 오래된 루프(머신이 막 깨어났거나 틱이 길다)도 프로세스가 살아 있으면 돌고 있는 것이다
+  if (state === null || (!status.alive && isLoopProcess(Number(state.pid)) !== true)) return ""
   const runs = registeredRuns(repo).map((e) => e.run)
-  const shown = runs.length > 0 ? runs.join(",") : status.state.run || "-"
-  return ` pid=${status.state.pid ?? "-"} runs=${shown}`
+  const shown = runs.length > 0 ? runs.join(",") : state.run || "-"
+  return ` pid=${state.pid ?? "-"} runs=${shown}`
 }
 
 // 이 Run 이 끌 루프를 가졌는가. 등록이 있거나, Run 등록을 모르는 옛 루프가 이 Run 으로 살아 있다
@@ -176,6 +179,13 @@ function collectRemaining(repo: string, caller: Caller): Remaining {
     for (const p of procWork ?? []) if (p.run === other) others.push(`Run ${other} ${procText(p)}`)
   }
 
+  // allLaunches 는 깨진 기록을 빼고 돌려준다. 그 기록으로만 알 수 있는 Run 의 worker 는 위에서 찾지 못한다
+  for (const name of namesIn(stateFile(repo, "launched-workers"))) {
+    if (!name.endsWith(".json") || !launchUnreadable(repo, name.slice(0, -5))) continue
+    otherFailed = true
+    others.push(`확인 실패: 띄우기 기록을 읽지 못했다: ${stateFile(repo, "launched-workers", name)}`)
+  }
+
   if (ownFailed !== null && !own.some((line) => line.startsWith("확인 실패"))) own.push(`확인 실패: ${ownFailed}`)
   return { own, stopped, ownFailed, others, otherFailed }
 }
@@ -220,12 +230,16 @@ export async function main(argv: string[], deps: Deps = {}): Promise<number> {
 
   // 5. 루프
   let loop: Loop
+  const lost = lostRegistrations(repo)
   if (swept.code !== 0) loop = { line: `FAILED 정리가 실패해 루프 종료를 시작하지 않았다${runningLoop(repo)}`, code: 1 }
   else if (caller.kind === "unknown" || run === null) {
     const alive = runningLoop(repo)
     if (!alive) loop = { line: "ABSENT 끌 루프 없음", code: 0 }
     else if (caller.kind === "unknown") loop = { line: `FAILED ${ownFailed}${alive}`, code: 1 }
     else loop = { line: `UNBOUND 세션이 Run에 묶이지 않아 끄지 못했다${alive}`, code: 4 }
+  } else if (lost.length > 0 && (ownsLoop(repo, run) || lost.includes(`${runKey(run)}.json`))) {
+    // 이 Run 의 등록이 깨졌으면 끌 루프가 없다고 할 수 없고, 다른 Run 의 것이면 그 Run 이 쓰는 루프를 끌 수 있다
+    loop = { line: `FAILED Run 등록 파일을 읽지 못했다: ${stateFile(repo, "loop-runs")} 의 ${lost.join(", ")}${runningLoop(repo)}`, code: 1 }
   } else if (!ownsLoop(repo, run)) loop = { line: `ABSENT 끌 루프 없음${runningLoop(repo)}`, code: 0 }
   else if (ownFailed !== null) loop = { line: `FAILED ${ownFailed}`, code: 1 }
   else if (ownBusy && !values.force) loop = { line: "BUSY 남은 일 때문에 루프를 끄지 않았다", code: 3 }

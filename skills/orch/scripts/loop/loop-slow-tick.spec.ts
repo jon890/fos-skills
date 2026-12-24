@@ -9,7 +9,7 @@ import { test } from "node:test"
 import type { TestContext } from "node:test"
 import { tempDir } from "../../../../modules/testkit/temp.ts"
 import type { RunOptions, RunResult } from "../lib/proc.ts"
-import type { TickRunner } from "./lifecycle.ts"
+import { withExit, type TickRunner } from "./lifecycle.ts"
 import { MemoryGitHub } from "../../tests/fixtures/github-memory-model.ts"
 import { ghTickOffline } from "../lib/github/gh-tick.ts"
 import { withGitHub } from "../lib/github/port.ts"
@@ -83,7 +83,7 @@ function startLoop(t: TestContext, loop: Loop, slow: (opts: RunOptions) => Promi
       await sleep(20)
     }
   }
-  return { wait, stop, fast: () => fast }
+  return { wait, stop, done, fast: () => fast }
 }
 
 function gate() {
@@ -118,6 +118,43 @@ test("느린 정리가 도는 동안에도 빠른 틱이 계속 돌고, 정리�
   assert.equal(r.code, 0, r.stdout + r.stderr)
   assert.equal(loop.state().errors["slow-tick@r"], null)
   assert.equal(loop.state().errors["cleanup@r"], null)
+})
+
+test("느린 틱이 도는 동안 다른 루프에 잠금을 잃으면, 느린 틱을 끊고 4 로 끝나며 그것을 실패로 알리지 않는다", async (t) => {
+  const loop = setup(t, { tick_sec: 0.05, slow_sec: 3600 })
+  const cut = gate()
+  const stopped: string[] = []
+  const hooks = {
+    heir: () => null,
+    kill: () => {},
+    stopChildren: async (signal: NodeJS.Signals) => {
+      stopped.push(signal)
+      cut.open()
+      await sleep(20)
+    },
+    exit: () => {},
+  }
+  let slowStarted = false
+  const run = withExit(hooks, () =>
+    startLoop(t, loop, async () => {
+      slowStarted = true
+      await cut.opened
+      return { code: 143, stdout: "", stderr: "", timedOut: false }
+    }),
+  )
+  await run.wait(() => slowStarted && loop.state()?.ticks >= 1, "느린 틱이 시작되지 않았다")
+  // 이 테스트의 부모 프로세스를 잠금을 쥔 다른 루프로 둔다. ps 가 답하지 않으므로 살아 있는 루프로 본다
+  writeFileSync(join(loop.orch, "state", "loop.lock"), String(process.ppid))
+  // 고치지 않은 루프도 끝나게 느린 틱과 등록을 정리한다
+  const giveUp = setTimeout(() => {
+    cut.open()
+    void run.stop()
+  }, 5_000)
+  const r = await run.done
+  clearTimeout(giveUp)
+  assert.equal(r.code, 4, r.stdout + r.stderr)
+  assert.deepEqual(stopped, ["SIGTERM"])
+  assert.deepEqual(loop.notices(), [])
 })
 
 test("slow_sec 이 지나면 정리를 다시 돈다", async (t) => {

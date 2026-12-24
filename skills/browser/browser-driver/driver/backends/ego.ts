@@ -200,13 +200,14 @@ export class EgoBackend extends Backend {
       tail = pyStrip(result.slice(end + END_MARKER.length + 1))
       result = result.slice(0, end)
     }
-    // 알림은 반환값 뒤에 줄바꿈 없이 붙는다. 구분하지 않으면 grep -v 로 알림을 빼는 호출이
+    // 끝 표식이 있으면 두 표식 사이는 모두 반환값이다. 페이지의 글에 알림 표식이 들어 있어도 자르지 않는다.
+    // 끝 표식이 없으면 알림은 반환값 뒤에 줄바꿈 없이 붙는다. 구분하지 않으면 grep -v 로 알림을 빼는 호출이
     // 결과까지 잃는다. 반환값 앞에 붙은 알림도 함께 stderr 로 보낸다.
     const notices: string[] = []
-    for (const part of [head, result]) {
+    for (const part of end >= 0 ? [head] : [head, result]) {
       if (part.includes(NOTICE)) notices.push(pyStrip(part.slice(part.indexOf(NOTICE))))
     }
-    if (result.includes(NOTICE)) result = result.slice(0, result.indexOf(NOTICE))
+    if (end < 0 && result.includes(NOTICE)) result = result.slice(0, result.indexOf(NOTICE))
     if (tail) notices.push(tail)
     if (notices.length) eprint(notices.join("\n"))
     return result
@@ -262,9 +263,12 @@ export class EgoBackend extends Backend {
       //
       // 기본 이름은 프로필 id 를 포함하므로 기존 재사용 규칙을 유지한다.
       // 사용자 지정 이름은 profileId 가 일치할 때만 재사용한다.
-      "const mine = spaces.find((s) => s.ownership === 'agent'\n" +
-      `  && ${profileMatch}\n` +
-      "  && (s.name === base || s.name.startsWith(base + ' #')));\n" +
+      //
+      // 이름이 똑같은 공간을 먼저 고르고, 번호는 아래 make 가 붙이는 ` #2` 부터만 인정한다.
+      // `작업 #1523 확인` 처럼 앞부분만 같은 이름은 다른 작업의 공간이다. 고르면 reset 이 그것을 닫는다.
+      `const usable = spaces.filter((s) => s.ownership === 'agent' && ${profileMatch});\n` +
+      "const numbered = (name) => name.startsWith(base) && /^ #([2-9]|[1-9][0-9]+)$/.test(name.slice(base.length));\n" +
+      "const mine = usable.find((s) => s.name === base) || usable.find((s) => numbered(s.name));\n" +
       "let task = mine ? await taskSpace(mine.id) : null;\n" +
       "let spaceName = mine ? mine.name : base;\n" +
       make
@@ -294,7 +298,9 @@ export class EgoBackend extends Backend {
       // 기본 공간(`browser-driver/<프로필 id>`)은 같은 프로필의 모든 호출자가 나눠 쓴다.
       // 거기서 reset 하면 다른 호출자의 탭까지 닫는다(실측 5건). 이름 준 공간만 허락한다.
       // 이름은 resolve_space 가 검증하므로 공백뿐이거나 줄바꿈이 든 값은 거기서 거절된다.
-      if (resolveSpace() === null) {
+      // 변수에 기본 공간의 이름을 그대로 적어도 같은 공간이므로 --space-id 와 같은 규칙으로 거절한다.
+      const space = resolveSpace()
+      if (space === null || space.startsWith(`${SPACE_PREFIX}/`)) {
         throw new UsageError(
           "기본 공간에서는 reset 하지 않는다. 같은 프로필의 다른 호출자가 연 탭까지 닫기 때문이다. " +
             `${SPACE_ENV} 에 이 작업만의 이름을 주고 다시 부른다. ` +

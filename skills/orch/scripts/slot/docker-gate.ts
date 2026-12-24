@@ -64,8 +64,9 @@ export function otherBuild(): number | null {
 }
 
 // VM 의 여유. 디스크가 가득 차 재지 못했으면 메모리는 null 이다
+// 데몬이 응답하지 않으면 docker 가 TERM 에도 끝나지 않아 빌드 자리를 계속 쥔다. 시간을 넘기면 KILL 로 끝낸다
 export function readRoom(globals: string[]): Room {
-  const done = run(["docker", ...globals, "run", "--rm", "--network", "none", "--entrypoint", "sh", PROBE_IMAGE, "-c", "df -Pk / && cat /proc/meminfo"], { timeoutMs: 120_000 })
+  const done = run(["docker", ...globals, "run", "--rm", "--network", "none", "--entrypoint", "sh", PROBE_IMAGE, "-c", "df -Pk / && cat /proc/meminfo"], { timeoutMs: 120_000, killSignal: "SIGKILL" })
   if (done.code !== 0) {
     if (/no space left on device/i.test(done.stderr)) return { diskGb: 0, memGb: null }
     throw new Error(`Docker VM 의 여유를 읽지 못했다(종료 코드 ${done.code}): ${done.stderr.trim().split("\n")[0]}`)

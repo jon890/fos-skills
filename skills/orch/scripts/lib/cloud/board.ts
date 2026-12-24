@@ -6,7 +6,7 @@ import { boardPath } from "../board/board-file.ts"
 import { defaultMilestones, defaultSteps, needsReopen, newBoardItemId, readBoard, reopened, specTitle, taskRefOf } from "../board/board.ts"
 import { writeBoard } from "../board/board-file.ts"
 import { linkPreparedIssue, readIssues } from "../board/issues.ts"
-import { itemById, prNumbers } from "../../core/board.ts"
+import { itemById, reflectedPrs } from "../../core/board.ts"
 import { specSteps } from "../../core/milestones.ts"
 import { optionValue } from "../args.ts"
 import { readSpecFrontmatter, type SpecFrontmatter } from "../spec/spec-frontmatter.ts"
@@ -97,8 +97,8 @@ export async function linkCloudIssue(repo: string, item: string | null, key: str
 // PR 번호와 실제 브랜치를 보드 항목에 적는다. 이미 다른 PR 을 묶은 항목은 바꾸지 않는다. 할 일이 없거나 적었으면 true 다
 export function linkCloudPr(repo: string, item: string | null, pr: { number: number; branch: string; before: string }): boolean {
   const row = boardItemOf(repo, item)
-  // 보드 동기화가 먼저 찾아 머지까지 반영한 PR 을 다시 적으면 다음 PR 의 칸을 차지한다
-  if (!row || row.status === "done" || row.pr || prNumbers(row["merged-pr"]).has(String(pr.number))) return true
+  // 보드 동기화가 먼저 찾아 머지까지 반영한 PR 이나 되돌린 PR 을 다시 적으면 다음 PR 의 칸을 차지한다
+  if (!row || row.status === "done" || row.pr || reflectedPrs(row).has(String(pr.number))) return true
   write(repo, [{ kind: "set", id: String(row.id), fields: { pr: String(pr.number), ...(!row.branch || row.branch === pr.before ? { branch: pr.branch } : {}) } }])
   return true
 }

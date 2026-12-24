@@ -173,8 +173,16 @@ test("사람 없는 인스턴스로 적은 머신은 worker 상한 기본값이 
   writeFileSync(file, JSON.stringify({ machine: { unattended: true }, capacity: { worker_max: 6 } }))
   assert.equal(workerMax(), 6)
   writeFileSync(file, JSON.stringify({ machine: { unattended: "yes" }, capacity: { worker_max: 6 } }))
-  assert.equal(unattended(), false, "machine 절이 틀리면 그 절만 쓰지 않는다")
+  assert.equal(unattended(), false, "참, 거짓이 아닌 값은 참으로 읽지 않는다")
   assert.equal(workerMax(), 6, "machine 절이 틀려도 capacity 는 그대로 읽는다")
+  for (const wrong of [{ machine: { unattended: true, other: 1 } }, { machine: { unattended: true, disk_free_gb: "x" } }, { machine: { unattended: true }, unknown: {} }]) {
+    writeFileSync(file, JSON.stringify(wrong))
+    assert.equal(unattended(), true, `다른 값이 틀려도 참으로 적혀 있으면 참이다: ${JSON.stringify(wrong)}`)
+    assert.equal(workerMax(), 3)
+    assert.ok(machineProblems(wrong).length > 0, "틀린 값은 지금처럼 INVALID-CONFIG 로 알린다")
+  }
+  writeFileSync(file, "{")
+  assert.equal(unattended(), false, "JSON 이 깨졌으면 읽을 값이 없다")
   assert.deepEqual(machineProblems({ machine: { unattended: "yes", other: 1 } }), [
     "machine.unattended: true 나 false 여야 한다",
     "machine.other: 모르는 키다. unattended, session_keep_days, disk_free_gb 중 하나다",

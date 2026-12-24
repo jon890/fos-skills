@@ -6,7 +6,7 @@
 import { AsyncLocalStorage } from "node:async_hooks"
 import { run } from "../proc.ts"
 import type { RunResult } from "../proc.ts"
-import { budgetGh, readTtl } from "./gh-budget.ts"
+import { budgetGh, readTtl, repoUrlOnly } from "./gh-budget.ts"
 import type { BudgetOptions } from "./gh-budget.ts"
 import { openPrSelection, openPrSnapshotArgs, openPrSnapshotUse, selectOpenPrs, validOpenPrSnapshot } from "./gh-open-prs.ts"
 import { ghTickOffline, ghTickStart, ghTransportFailed, recordGhNetworkResult } from "./gh-tick.ts"
@@ -16,7 +16,7 @@ import type { RateLimitedResult } from "./gh-rate-limit.ts"
 
 export type GhOptions = { host?: string; cwd?: string; timeoutMs?: number; killSignal?: NodeJS.Signals; cache?: boolean; repoFromCwd?: boolean } & Pick<
   BudgetOptions,
-  "cacheKey" | "ttlSeconds" | "refresh" | "prHistory" | "freshSince"
+  "cacheKey" | "ttlSeconds" | "refresh" | "prHistory" | "freshSince" | "lookup"
 >
 const contexts = new Map<string, { root: string; origin: string; expires: number }>()
 // all 은 연결 실패와 한도를, rate-limit 은 한도만 예외로 던진다
@@ -131,6 +131,13 @@ export function gh(args: string[], opts: GhOptions = {}): GhResult {
   return ghDirect(args, opts)
 }
 
+// gh 가 기준 저장소를 고를 때 보는 원격 주소, `gh repo set-default` 의 값, 주소를 바꿔 쓰는 insteadOf 설정. upstream 을 더하거나 기준을 바꾸면 달라진다.
+// 맞는 값이 없으면 git 은 출력 없이 1 로 끝난다. 읽지 못하면 null 이다
+function baseRemotes(repo: string): string | null {
+  const read = git(repo, ["config", "--get-regexp", "^(remote\\..*\\.(url|gh-resolved)|url\\..*\\.insteadof)$"])
+  return read.code === 0 || (read.code === 1 && !read.stderr.trim()) ? read.stdout : null
+}
+
 function ghDirect(args: string[], opts: GhOptions): GhResult {
   if (ghTickOffline()) return { code: 1, stdout: "", stderr: GH_TICK_SKIPPED, timedOut: false, skipped: true }
   const repo = opts.cwd ?? process.cwd()
@@ -139,6 +146,8 @@ function ghDirect(args: string[], opts: GhOptions): GhResult {
     context = { root: mainCheckout(repo), origin: git(repo, ["remote", "get-url", "origin"]).stdout.trim(), expires: Date.now() + 60_000 }
     contexts.set(repo, context)
   }
+  // 저장소 주소는 하루 기억하므로 기준 저장소가 바뀐 것을 키로 알아챈다. 읽지 못하면 캐시를 쓰지 않는다
+  const remotes = repoUrlOnly(args) ? baseRemotes(repo) : undefined
   const identity = [
     ghBin(),
     context.root,
@@ -152,6 +161,8 @@ function ghDirect(args: string[], opts: GhOptions): GhResult {
     process.env.GITHUB_ENTERPRISE_TOKEN,
     // 브랜치에서 PR 을 추론하는 호출은 다른 워크트리와 섞지 않는다.
     args[0] === "pr" && ["view", "checks"].includes(args[1]) && (!args[2] || args[2].startsWith("-")) ? repo : null,
+    // gh 는 로그인한 호스트의 원격만 후보로 보므로 로그인이 바뀐 것도 넣는다
+    ...(remotes ? [remotes, machineAccountKey(process.env)] : []),
   ]
   const env = { ...(opts.host ? { GH_HOST: opts.host } : {}), ...(opts.repoFromCwd ? { GH_REPO: undefined } : {}), ORCH_GH_BUDGET_PARENT: String(process.pid) }
   const host = networkHost(args, opts, context.origin)
@@ -174,7 +185,16 @@ function ghDirect(args: string[], opts: GhOptions): GhResult {
       recordGhNetworkResult(result, host)
       return result
     },
-    { passthrough: opts.cache === false, cacheKey: opts.cacheKey, ttlSeconds: opts.ttlSeconds, refresh: opts.refresh, prHistory: opts.prHistory, freshSince: opts.freshSince, limit },
+    {
+      passthrough: opts.cache === false || remotes === null,
+      cacheKey: opts.cacheKey,
+      ttlSeconds: opts.ttlSeconds,
+      refresh: opts.refresh,
+      prHistory: opts.prHistory,
+      freshSince: opts.freshSince,
+      lookup: opts.lookup,
+      limit,
+    },
   )
   if (retryableErrors.getStore() && result.code !== 0) {
     if (ghRetryable() && ghTransportFailed(result)) throw new GhOffline()

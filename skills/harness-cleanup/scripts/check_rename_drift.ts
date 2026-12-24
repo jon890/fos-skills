@@ -15,6 +15,7 @@
 //     1  드리프트 검출
 //     2  사용법 오류이거나 검사 대상이 없음.
 //        기준 커밋 대비 바뀐 `SKILL.md` 가운데 `references/` 를 가진 것이 없으면 2 다. 검사 실패가 아니다
+//     3  기준 커밋을 읽지 못했다. 이름이 틀렸거나 git 저장소가 아니다. 통과가 아니다
 //
 // 이 저장소에서 네 번 반복된 실패가 대상이다.
 // `SKILL.md` 에서 절 이름, 개념, 주어를 바꾸고 그것을 소유한 `references/*.md` 를 안 고쳤다.
@@ -60,6 +61,7 @@ const USAGE = `\`SKILL.md\` 를 고치고 그것이 위임한 참조 문서를 �
     1  드리프트 검출
     2  사용법 오류이거나 검사 대상이 없음.
        기준 커밋 대비 바뀐 \`SKILL.md\` 가운데 \`references/\` 를 가진 것이 없으면 2 다. 검사 실패가 아니다
+    3  기준 커밋을 읽지 못했다. 이름이 틀렸거나 git 저장소가 아니다. 통과가 아니다
 
 이 저장소에서 네 번 반복된 실패가 대상이다.
 \`SKILL.md\` 에서 절 이름, 개념, 주어를 바꾸고 그것을 소유한 \`references/*.md\` 를 안 고쳤다.
@@ -87,7 +89,7 @@ const PRUNE = new Set([".git", ".omx", "node_modules", "data", "private", "sourc
 
 // diff 줄은 `-` 마커 뒤에 리스트 마커가 또 붙는다 (`-- **이름**...`).
 // 마커를 먼저 벗겨야 헤딩과 굵은 라벨이 줄 머리에 온다.
-const LIST_MARKER = /^ *[-*] +/u
+const LIST_MARKER = /^ *(?:[-*]|\d+[.)]) +/u
 const LABEL = /^(?:#{2,4} (.+)|\*\*([^*]+)\*\*)/u
 const PAREN_TAIL = / *\(.*\)$/u
 
@@ -97,9 +99,17 @@ function git(repo: string, ...args: string[]) {
   return done
 }
 
+// 기준이 이 저장소의 커밋인가. 아니면 `git diff` 가 실패하는데, 그 실패는 「바뀌었고 지운 이름은 없다」 로 읽힌다
+function isCommit(repo: string, base: string): boolean {
+  return git(repo, "rev-parse", "--verify", "--quiet", `${base}^{commit}`).code === 0
+}
+
+// 사용자 git 설정의 색과 외부 diff 는 출력과 종료 코드를 바꾸므로 끈다
+const gitDiff = (repo: string, option: string, base: string, path: string) => git(repo, "diff", "--no-ext-diff", "--no-color", option, base, "--", path)
+
 // 그 경로가 기준 대비 바뀌었는가
 function changed(repo: string, base: string, path: string): boolean {
-  return git(repo, "diff", "--quiet", base, "--", path).code !== 0
+  return gitDiff(repo, "--quiet", base, path).code !== 0
 }
 
 // 기준 커밋에 그 파일이 있었는가
@@ -107,17 +117,24 @@ function existsIn(repo: string, base: string, path: string): boolean {
   return git(repo, "cat-file", "-e", `${base}:${path}`).code === 0
 }
 
+// 끝의 마침표와 콜론은 이름이 아니다. check_references 도 떼고 본다
+const bareLabel = (label: string) => pyStrip(label.replace(/[.:\s]+$/u, "").replace(PAREN_TAIL, ""))
+
+// 줄 머리의 헤딩이나 굵은 라벨. 없으면 null 이다
+function labelOf(line: string): string | null {
+  const m = LABEL.exec(line.replace(LIST_MARKER, ""))
+  return m && pyStrip((m[1] ?? m[2]).replace(PAREN_TAIL, ""))
+}
+
 // `SKILL.md` 에서 사라진 헤딩과 굵은 라벨
 function removedLabels(repo: string, base: string, md: string): string[] {
   // `-` 줄만 읽으므로 맥락 줄 없이(-U0) 받는다. 지운 줄은 맥락 줄 수와 상관없이 같다
-  const diff = git(repo, "diff", "-U0", base, "--", md).stdout
+  const diff = gitDiff(repo, "-U0", base, md).stdout
   const found = new Set<string>()
   for (const line of pySplitLines(diff)) {
     if (!line.startsWith("-") || line.startsWith("---")) continue
-    const text = line.slice(1).replace(LIST_MARKER, "")
-    const m = LABEL.exec(text)
-    if (!m) continue
-    found.add(pyStrip((m[1] ?? m[2]).replace(PAREN_TAIL, "")))
+    const label = labelOf(line.slice(1))
+    if (label && bareLabel(label)) found.add(label)
   }
   return [...found].sort(pyStrCompare)
 }
@@ -175,21 +192,35 @@ export function main(argv: string[]): number {
   }
 
   let scanned = 0
+  let baseChecked = false
   const findings: string[] = []
   for (const md of skillFiles(repo, scope)) {
     const refs = pjoin(pathParent(md), "references")
     if (!isDir(refs)) continue
+    if (!baseChecked && !isCommit(repo, base)) {
+      write(2, `기준 커밋을 읽지 못했다: ${base}. 커밋 이름과 git 저장소인지 확인한다.\n`)
+      return 3
+    }
+    baseChecked = true
     const rel = relativeTo(md, repo)
     if (!changed(repo, base, rel)) continue
     scanned++
 
     const body = readTextReplace(md)
-    for (const label of removedLabels(repo, base, rel)) {
+    const current = new Set(pySplitLines(body).map((line) => bareLabel(labelOf(line) ?? "")))
+    for (const removed of removedLabels(repo, base, rel)) {
+      const bare = bareLabel(removed)
+      // 이름이 그대로이고 끝의 콜론만 바뀐 것은 이름을 바꾼 것이 아니다
+      if (removed !== bare && current.has(bare)) continue
       // 그 이름이 지금도 SKILL.md 에 있으면 이름을 바꾼 것이 아니라 옮긴 것이다.
       // diff 는 이동을 삭제와 추가로 보여주므로 이 가드가 없으면 절 이동마다 오탐이 난다.
-      if (body.includes(label)) continue
+      if (body.includes(removed)) continue
 
-      let owners = referenceDocs(refs).filter((p) => readTextReplace(p).includes(label))
+      // 콜론까지 적은 참조가 있으면 그것만 본다. 없으면 콜론을 뗀 이름으로 찾되, 본문에 남은 낱말이면 이름으로 보지 않는다
+      const holding = (text: string) => referenceDocs(refs).filter((p) => readTextReplace(p).includes(text))
+      const exact = holding(removed)
+      const label = exact.length ? removed : bare
+      let owners = exact.length ? exact : body.includes(bare) ? [] : holding(bare)
 
       // 기준 커밋에 없던 참조 문서는 드리프트 대상이 아니다.
       // 절을 새 참조 파일로 옮기는 것이 이 스킬이 처방하는 정상 작업인데,

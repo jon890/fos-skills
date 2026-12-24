@@ -27,6 +27,7 @@
 //   DISTRIBUTE-RESENT <항목> <인계 번호>, DISTRIBUTE-NO-REPLY <항목> <인계 번호> <글>,
 //   HANDOFF-RECEIVED/HANDOFF-DONE/HANDOFF-ADDRESS/HANDOFF-RETURN-FAILED(인계 명령의 줄 그대로), ADDRESS-NOTICE <글>(lib/distribution/address-notice.ts)
 
+import { randomUUID } from "node:crypto"
 import { existsSync, readFileSync, realpathSync } from "node:fs"
 import { homedir, tmpdir } from "node:os"
 import { basename, isAbsolute, join, relative, sep } from "node:path"
@@ -67,6 +68,7 @@ import { distributeSettings } from "../machine/machine-config.ts"
 import { agentOf } from "../multi-mac/orca-wrapper.ts"
 import { allowedPeers, judgeOrca, loadMachinePolicy, loadRepoConfig, orcaCall, repoConfigPath, repoIdentity, type RepoPeer } from "./multi-mac-policy.ts"
 import { jsonOf, saveText } from "../fs.ts"
+import { readSpecFrontmatter } from "../spec/spec-frontmatter.ts"
 import { ensure, orchDir } from "../paths.ts"
 import { stateFile } from "../state-layout.ts"
 import { matchedEntry, readPrivateWords, repoVisibility } from "../private-words.ts"
@@ -162,6 +164,10 @@ function records(repo: string): HandoffRecord[] | null {
   }
 }
 
+// 이 인계의 이슈가 since 뒤에 이 맥으로 되돌아왔는가
+const returnedAfter = (list: HandoffRecord[], record: HandoffRecord, since: number): boolean =>
+  list.some((r) => r.role === "receive" && r.returned && r.issue === record.issue && recordedAtOf(r) > since)
+
 // 끝나지 않은 줄을 본다. 끝낸 줄 수를 돌려준다.
 //   이 저장소의 줄: 인계 기록으로 본다. 기능이 되돌아왔거나 인계 기록이 사라졌으면 끝내고, 오래된 예약은 지운다. 파일만 읽으므로 틱마다 한다.
 //     다른 저장소의 줄은 기록으로 판단하지 않는다. 저장소마다 orch 폴더(ORCH_DIR)가 다를 수 있어 이 프로세스로는 그 저장소의 기록을 찾지 못할 수 있다
@@ -183,7 +189,7 @@ export function closeLedgerRows(now: number, repo?: string): number {
       }
       const record = list.find((r) => r.id === row.handoff)
       if (!record) ends.push({ handoff: row.handoff, reason: "record-gone" })
-      else if (list.some((r) => r.role === "receive" && r.returned && r.issue === record.issue && recordedAtOf(r) > Date.parse(row.recordedAt))) ends.push({ handoff: row.handoff, reason: "returned" })
+      else if (returnedAfter(list, record, Date.parse(row.recordedAt))) ends.push({ handoff: row.handoff, reason: "returned" })
     }
   }
   // 다른 저장소의 루프가 먼저 잡았으면 이슈 조회는 건너뛴다. 조회는 잠금 밖에서 한다
@@ -222,7 +228,10 @@ export function ledgerSynced(repo: string, ledger: Ledger): boolean {
 
 // 장부를 잃고 새로 만든 뒤 처음이면 이 저장소의 보낸 기록으로 줄을 다시 만든다. 이미 끝난 기능은 다음 끝내기 조회가 이슈 상태로 다시 끝낸다
 export function rebuildLedger(repo: string): void {
-  const sends = readRecords(repo).filter((r) => r.role === "send" && r.state !== "preparing" && r.issue)
+  const list = readRecords(repo)
+  const sends = list.filter((r) => r.role === "send" && r.state !== "preparing" && r.issue)
+  // 되돌아온 인계만 있으면 넣을 줄이 없다. 맞춘 것을 메모에 남기려고 장부 번호는 만든다
+  if (sends.length > 0 && !readLedger().id) editLedger((ledger) => void (ledger.id ||= randomUUID()))
   const ledger = readLedger()
   const memo = readMemo(repo)
   const fresh = !ledger.id || memo.ledger !== ledger.id
@@ -230,6 +239,8 @@ export function rebuildLedger(repo: string): void {
     // 끝나지 않은 인계는 늘 맞춘다. 회신까지 끝난 인계는 장부가 바뀌었을 때만 다시 넣는다
     if (record.state === "done" && !fresh) continue
     if (ledger.rows.some((row) => row.handoff === record.id)) continue
+    // 되돌아온 인계는 넣지 않는다. recordSend 가 같은 항목의 열린 줄을 이어 써서, 지금 넘겨 둔 인계의 줄에 앞 인계의 번호나 시각이 남는다
+    if (returnedAfter(list, record, recordedAtOf(record))) continue
     recordSend({ instance: record.peer.id, repo: repoKey(repo), item: record.item, issue: record.issue, handoff: record.id, recordedAt: new Date(recordedAtOf(record)).toISOString() })
   }
   const id = readLedger().id
@@ -294,7 +305,10 @@ function relayActive(repo: string): boolean {
   const list = records(repo) ?? []
   if (list.some((r) => (r.role === "receive" && !r.pullDoneAt) || (r.role === "send" && (r.state !== "done" || (r.pullRequestedAt !== undefined && !r.pullSettledAt))))) return true
   const key = repoKey(repo)
-  if (openRows(readLedger()).some((row) => row.repo === key)) return true
+  const ledger = readLedger()
+  if (openRows(ledger).some((row) => row.repo === key)) return true
+  // 장부를 잃었으면 회신까지 끝난 보낸 기록만 있어도 이 틱의 rebuildLedger 가 줄을 다시 만든다
+  if (list.some((r) => r.role === "send" && r.state !== "preparing" && r.issue) && !ledgerSynced(repo, ledger)) return true
   return distributePlan(repo).state === "on"
 }
 
@@ -480,15 +494,17 @@ export function reserveInstance(list: Instance[], key: string, item: string, now
   })
 }
 
-type LaunchRead = { texts: string[] } | { failure: "unreadable" | "private-words" }
+type LaunchRead = { texts: string[] } | { failure: "unreadable" | "private-words" | "only-spec" }
 
 // 대기 항목의 지시서 본문. 경로가 없으면 빈 목록이다. 하나라도 비공개 낱말이면 private-words 가 읽기 실패보다 먼저다.
-// 일부만 읽히면 읽은 본문은 넘기지 않는다
-function launchSpecs(rows: Array<{ spec?: string | null }>): LaunchRead {
+// 일부만 읽히면 읽은 본문은 넘기지 않는다. 클라우드에서만 시작하는 띄우기가 있으면 그때 only-spec 이다. 받는 쪽은 본문의 `cloud: only` 로만 그 사실을 안다
+function launchSpecs(rows: Array<{ spec?: string | null; cloudOnly?: true }>): LaunchRead {
+  const only = rows.filter((row) => row.cloudOnly).map((row) => row.spec)
   const paths = [...new Set(rows.map((row) => row.spec).filter((spec): spec is string => typeof spec === "string" && spec !== ""))]
   if (paths.length === 0) return { texts: [] }
   const texts: string[] = []
   let unreadable = false
+  let marksLost = false
   const words = readPrivateWords()
   for (const file of paths) {
     let text: string
@@ -499,8 +515,10 @@ function launchSpecs(rows: Array<{ spec?: string | null }>): LaunchRead {
       continue
     }
     if (matchedEntry(text, words) !== null) return { failure: "private-words" }
+    if (only.includes(file) && readSpecFrontmatter(text).format !== "frontmatter") marksLost = true
     texts.push(text)
   }
+  if (only.length > 0 && (unreadable || marksLost)) return { failure: "only-spec" }
   return unreadable ? { failure: "unreadable" } : { texts }
 }
 
@@ -553,9 +571,10 @@ async function handOver(env: Env, plan: Extract<Plan, { state: "on" }>, waiting:
     if (!(e instanceof Refused) && !(e instanceof ClaimError)) throw e
     return held(e instanceof Refused ? "unpushed" : "remote", oneLine(e))
   }
-  // 지시서를 읽지 못하면 본문 없이 넘긴다. 받는 쪽이 이슈와 기준 브랜치의 스펙으로 지시서를 쓴다. 비공개 낱말은 예약과 이슈보다 먼저 멈춘다
+  // 지시서를 읽지 못하면 본문 없이 넘긴다. 클라우드에서만 시작하는 작업은 넘기지 않는다. 받는 쪽이 이슈와 기준 브랜치의 스펙으로 지시서를 쓴다. 비공개 낱말은 예약과 이슈보다 먼저 멈춘다
   const launch = launchSpecs(waiting.rows)
   if ("failure" in launch && launch.failure === "private-words") return held("private-words", "지시서에 비공개 낱말이 있어 넘기지 않는다")
+  if ("failure" in launch && launch.failure === "only-spec") return held("only-spec", "클라우드에서만 시작하는 작업의 지시서를 모두 읽지 못해 넘기지 않는다. 지시서를 되살리면 다음 틱에 다시 본다")
   const texts = "texts" in launch ? [...new Set(launch.texts)] : []
   // 받는 쪽은 지시서 본문만 받는다. 이 맥에만 있는 파일을 가리키면 받는 worker 가 읽지 못하므로 예약과 이슈보다 먼저 멈춘다
   const isLocal = localPathCheck(repo)
@@ -628,7 +647,9 @@ async function distributeWaiting(env: Env, plan: Extract<Plan, { state: "on" }>,
       await editLaunchWaits(repo, (rows) => {
         for (const row of rows) if (ids.has(row.id)) row.distributeNote = note
       })
-      if (changed) notices.push({ kind: "DISTRIBUTE-HELD", text: `${waiting.item ?? waiting.rows[0].id} ${note}` })
+      // 지시서를 잃은 것은 대기열 단계가 이미 알렸다(loop/steps/launch-queue.ts 의 LAUNCH-WAIT-SPEC)
+      const told = reason === "only-spec" && waiting.rows.some((row) => row.cloudSpecLost)
+      if (changed && !told) notices.push({ kind: "DISTRIBUTE-HELD", text: `${waiting.item ?? waiting.rows[0].id} ${note}` })
     }
   } finally {
     releaseQueueLock(lock, token)

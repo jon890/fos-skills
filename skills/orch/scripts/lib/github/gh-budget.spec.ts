@@ -109,7 +109,9 @@ test("캐시 분류는 읽기만 허용하고 환경 변수로 TTL 과 끄기를
   ])
     assert.equal(readTtl(args), 60)
   assert.equal(readTtl(["api", "repos/o/r/rules/branches/main"]), 300)
-  assert.equal(readTtl(["repo", "view", "--json", "url"]), 300)
+  // 저장소 주소만 하루 기억한다. 공개 여부나 기본 브랜치가 함께 있으면 바뀔 수 있어 300초다
+  assert.equal(readTtl(["repo", "view", "--json", "url"]), 86_400)
+  for (const fields of ["visibility", "defaultBranchRef", "url,visibility"]) assert.equal(readTtl(["repo", "view", "--json", fields]), 300)
   // 이미 찾은 종료 PR 은 하루 동안, 아직 없으면 60초만 기억한다
   const history = ["pr", "list", "--state", "merged", "--head", "feature", "--json", "number"]
   const found = (stdout: string) => ({ code: 0, stdout, stderr: "", timedOut: false })
@@ -631,4 +633,39 @@ test("호출 기록의 REST 종류에는 저장소 이름, 번호, 질의 값, �
   // 이름이 허용 낱말과 같아도 남기지 않는다
   assert.equal(apiEndpoint(["api", "repos/search/releases/contents/rules"]), "repos/*/*/contents/*")
   assert.equal(apiEndpoint(["api", "repos/o/r/collaborators/user/permission"]), "repos/*/*/collaborators/*/permission")
+})
+
+test("호출 기록은 조회 이름만 남기고 인자, 브랜치 이름, 응답을 남기지 않는다", (t) => {
+  const repo = mkdtempSync(join(tmpdir(), "gh-lookup-"))
+  t.after(() => {
+    rmSync(repo, { recursive: true, force: true })
+    delete process.env.ORCH_DIR
+    process.env.ORCH_GH_CACHE = "0"
+  })
+  process.env.ORCH_DIR = join(repo, ".orch")
+  process.env.ORCH_GH_CACHE = "1"
+  const execute = () => ({ code: 0, stdout: "secret-body", stderr: "", timedOut: false })
+  const query = ["api", "graphql", "-f", 'query=query { repository { h0: pullRequests(headRefName: "secret-branch") { nodes { number } } } }']
+  budgetGh(query, repo, "same", execute, { lookup: "heads-batch" })
+  budgetGh(query, repo, "same", execute, { lookup: "heads-batch" })
+  budgetGh(["repo", "view", "--json", "url"], repo, "same", execute)
+  budgetGh(["repo", "view", "--json", "visibility"], repo, "same", execute)
+  const logs = join(repo, ".orch/state/gh/logs")
+  const text = readdirSync(logs)
+    .map((name) => readFileSync(join(logs, name), "utf8"))
+    .join("")
+  const rows = text
+    .trim()
+    .split("\n")
+    .map((line) => JSON.parse(line))
+  assert.deepEqual(
+    rows.map(({ command, lookup, cacheHit }) => [command, lookup, cacheHit]),
+    [
+      ["api graphql", "heads-batch", false],
+      ["api graphql", "heads-batch", true],
+      ["repo view", "repo-url", false],
+      ["repo view", undefined, false],
+    ],
+  )
+  assert.doesNotMatch(text, /secret/)
 })

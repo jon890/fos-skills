@@ -8,7 +8,8 @@
 //   --branch    원격 브랜치 이름 (기본: task 디렉터리 이름)
 //   --base      기준 브랜치. 저장소 설정에서 정한 값을 넘긴다
 //   --tasks-dir 계획서 디렉터리. 저장소 루트 기준 상대 경로이거나 절대 경로 (기본: tasks)
-//               저장소 밖이거나 Git 이 무시하는 폴더면 그 폴더의 index.json 만 보고, 원격 브랜치와 삭제 이력은 보지 않는다
+//               저장소 밖이거나 Git 이 무시하는 폴더면 그 폴더의 index.json 만 보고, 원격 브랜치와 삭제 이력은 보지 않는다.
+//               무시하는 폴더여도 Git 이 추적하는 계획서면 원격 브랜치를 본다
 //   --docs-dir  기획 커밋으로 볼 docs 경로. 여러 번 줄 수 있다 (기본: docs)
 //   --resume    인계된 같은 계획·브랜치의 재개. 구현 변경/열린 PR 만 허용하고 완료·삭제 보호는 유지한다. --branch 가 필요하다
 //   --json      사실을 JSON 으로 출력한다
@@ -20,7 +21,7 @@
 //   2  검사기가 돌지 못함, 또는 사용법 오류
 
 import { existsSync, readdirSync, readFileSync, realpathSync, statSync } from "node:fs"
-import { basename, isAbsolute, join, relative, resolve, sep } from "node:path"
+import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path"
 import { parseArgs } from "node:util"
 import { isMain, spawnSync, write } from "./io.ts"
 import { expandArgs } from "./kit/args.ts"
@@ -90,7 +91,7 @@ const isFile = (path: string) => existsSync(path) && statSync(path).isFile()
 
 function outsideRepo(repo: string, abs: string): boolean {
   const rel = relative(repo, abs)
-  return rel.startsWith("..") || isAbsolute(rel)
+  return rel === ".." || rel.startsWith(`..${sep}`) || isAbsolute(rel)
 }
 
 // check-ignore 종료 코드 0 이 무시하는 경로다. 폴더 규칙은 끝의 / 가 있어야 맞을 수 있다.
@@ -99,14 +100,29 @@ function gitIgnored(repo: string, abs: string): boolean {
   return probe(abs) || (!abs.endsWith("/") && probe(`${abs}/`))
 }
 
-// 절대 경로와, git 경로로 쓸 저장소 상대 경로. 저장소 밖이거나 Git 이 무시하면 git 경로는 null 이다.
+// 링크를 따라간 경로. 없는 경로는 있는 부모까지만 따라간다.
+function realPath(path: string): string {
+  if (existsSync(path)) return realpathSync(path)
+  const parent = dirname(path)
+  return parent === path ? path : join(realPath(parent), basename(path))
+}
+
+// git 이 내는 경로와 대조할 저장소 상대 경로. `./tasks` 는 `tasks` 다.
+const gitRelative = (repo: string, path: string) => relative(repo, resolve(repo, path)).split(sep).join("/") || "."
+
+// 절대 경로와, git 경로로 쓸 저장소 상대 경로. 저장소 밖이면 git 경로는 null 이다.
 function locateTasks(repo: string, tasksDir: string): { abs: string; gitPath: string | null } {
-  const resolved = resolve(repo, tasksDir)
-  const abs = existsSync(resolved) ? realpathSync(resolved) : resolved
-  if (outsideRepo(repo, abs) || gitIgnored(repo, abs)) return { abs, gitPath: null }
-  if (!isAbsolute(tasksDir)) return { abs, gitPath: tasksDir }
-  const rel = relative(repo, abs).split(sep).join("/")
-  return { abs, gitPath: rel }
+  const abs = realPath(resolve(repo, tasksDir))
+  if (outsideRepo(repo, abs)) return { abs, gitPath: null }
+  return { abs, gitPath: gitRelative(repo, isAbsolute(tasksDir) ? abs : tasksDir) }
+}
+
+// 원격과 삭제 이력에 계획서가 없는 폴더인지 본다.
+// 폴더를 무시해도 `!tasks/<계획>/` 같은 예외 규칙이나 git add -f 로 이 계획서는 추적할 수 있다. 찾은 계획서는 그 파일로 다시 본다.
+// --no-index 를 빼면 git 은 추적하는 파일을 무시한다고 답하지 않는다.
+function untracked(repo: string, located: { abs: string; gitPath: string | null }, taskDir: string | null): boolean {
+  if (located.gitPath === null) return true
+  return gitIgnored(repo, located.abs) && (taskDir === null || exec(["git", "check-ignore", "-q", join(taskDir, "index.json")], repo).ok)
 }
 
 // plan 이름이나 그 앞부분으로 task 디렉터리를 찾는다.
@@ -129,7 +145,12 @@ export function findLocal(repo: string, plan: string, tasksDir = "tasks"): strin
 // 이력을 보지 않으면 「plan 을 먼저 돌린다」 로 잘못 안내한다.
 // --all 이라 아직 머지되지 않은 PR 브랜치에서 지운 것도 찾는다.
 export function findDeleted(repo: string, plan: string, tasksDir = "tasks"): [string, string] | null {
-  const out = tryRun(["git", "log", "--all", "--diff-filter=D", "--format=commit %h", "--name-only", "--", `${tasksDir}/*/index.json`], repo)
+  // 병합 커밋으로 합친 브랜치에서 더하고 지운 계획서는 --full-history 가 없으면 이력에서 빠진다.
+  // 같은 커밋에서 비슷한 계획서를 더하면 git 이 이름 바꿈으로 묶어 지운 것으로 내지 않고, 한글 이름은 따옴표로 감싼다.
+  const out = tryRun(
+    ["git", "-c", "core.quotePath=false", "log", "--all", "--full-history", "--no-renames", "--diff-filter=D", "--format=commit %h", "--name-only", "--", `${tasksDir}/*/index.json`],
+    repo,
+  )
   let commit = ""
   for (const line of lines(out ?? "")) {
     if (line.startsWith("commit ")) {
@@ -143,13 +164,20 @@ export function findDeleted(repo: string, plan: string, tasksDir = "tasks"): [st
   return null
 }
 
+// 객체가 아닌 JSON 은 상태를 읽을 수 없다. 그대로 두면 막을 상태가 없는 계획으로 판정한다.
+function indexObject(text: string): Index {
+  const value: unknown = JSON.parse(text)
+  if (value === null || typeof value !== "object" || Array.isArray(value)) throw new Error("JSON 객체가 아니다")
+  return value as Index
+}
+
 // 브랜치에만 있는 task 를 읽는다. plan 이 push 한 직후가 이 상태다.
 export function loadRemoteIndex(repo: string, branch: string, name: string, tasksDir = "tasks"): Index | null {
   // branchFacts 가 방금 fetch 했다. origin/<branch> 는 오래됐을 수 있다.
   const blob = tryRun(["git", "show", `FETCH_HEAD:${tasksDir}/${name}/index.json`], repo)
   if (blob === null) return null
   try {
-    return JSON.parse(blob)
+    return indexObject(blob)
   } catch (error) {
     throw new PrecheckError(`${branch} 의 index.json 을 읽지 못했다: ${(error as Error).message}`)
   }
@@ -157,7 +185,7 @@ export function loadRemoteIndex(repo: string, branch: string, name: string, task
 
 export function parseIndex(path: string): Index {
   try {
-    return JSON.parse(readFileSync(path, "utf8"))
+    return indexObject(readFileSync(path, "utf8"))
   } catch (error) {
     throw new PrecheckError(`${path} 를 읽지 못했다: ${(error as Error).message}`)
   }
@@ -211,22 +239,39 @@ export function branchFacts(repo: string, branch: string, base: string, planPref
     run(["git", "fetch", "--quiet", "origin", `refs/heads/${branch}`], repo)
     head = "FETCH_HEAD"
   }
+  // `origin/<기준>` 으로 줄이면 이름이 같은 로컬 브랜치나 태그가 먼저 잡힌다.
+  const baseRef = `refs/remotes/origin/${base}`
   // 기본 설정에서 git 은 한글 경로를 따옴표와 8진 escape 로 감싼다. 그러면 `.md` 로 끝나는지 판정하지 못한다.
-  const changed = run(["git", "-c", "core.quotePath=false", "diff", "--name-only", `origin/${base}...${head}`], repo)
-  const impl = lines(changed).filter((f) => f && !planPrefixes.some((p) => f.startsWith(p)) && !PLANNING_SUFFIXES.some((s) => f.endsWith(s)))
+  // 이름 바꿈으로 묶으면 새 경로만 나와서, 코드를 docs/ 로 옮긴 변경이 문서로 보인다.
+  const changed = (ref: string) => lines(run(["git", "-c", "core.quotePath=false", "diff", "--no-renames", "--name-only", `${baseRef}...${ref}`], repo))
+  const files = new Set(changed(head))
+  // 계획만 push 하고 구현은 로컬에만 커밋했을 수 있다.
+  if (exists && tryRun(["git", "rev-parse", "--verify", "--quiet", remoteRef], repo) !== null) for (const file of changed(remoteRef)) files.add(file)
+  const impl = [...files].filter((f) => f && !planPrefixes.some((p) => f.startsWith(p)) && !PLANNING_SUFFIXES.some((s) => f.endsWith(s)))
   facts.impl_files = impl
   facts.has_impl_commits = impl.length > 0
   if (!exists) return facts
 
-  const merged = run(["git", "branch", "--remotes", "--contains", "FETCH_HEAD"], repo)
-  facts.merged_into_base = lines(merged).some((line) => [`origin/${base}`, `origin/HEAD -> origin/${base}`].includes(strip(line)))
+  // git branch 는 color.ui=always 면 이름에 색을 넣어 대조가 어긋난다. for-each-ref 는 이 설정을 따르지 않는다.
+  facts.merged_into_base = lines(run(["git", "for-each-ref", "--contains", "FETCH_HEAD", "--format=%(refname)", baseRef], repo)).includes(baseRef)
   return facts
+}
+
+// gh 는 PR 이 없어도 `[]` 를 낸다. 빈 출력이나 배열이 아닌 답은 PR 이 없다는 뜻이 아니라 읽지 못한 것이다.
+function prList(out: string): Pr[] {
+  const value: unknown = JSON.parse(out)
+  if (!Array.isArray(value)) throw new Error("배열이 아니다")
+  return value as Pr[]
 }
 
 export function openPr(repo: string, branch: string): Pr[] {
   const out = tryRun(["gh", "pr", "list", "--head", branch, "--state", "open", "--json", "number,title,url"], repo)
   if (out === null) throw new PrecheckError("gh pr list 가 실패했다. 인증과 GH_HOST 를 확인한다.")
-  return JSON.parse(out || "[]")
+  try {
+    return prList(out)
+  } catch {
+    throw new PrecheckError("gh pr list 의 결과가 올바른 JSON 이 아니다")
+  }
 }
 
 // 이 브랜치로 머지된 PR. squash 머지 뒤 브랜치를 지우면 git 이력에서 계획서를 찾지 못한다.
@@ -238,7 +283,7 @@ export function mergedPr(repo: string, branch: string, required = false): Pr[] {
   const out = tryRun(["gh", "pr", "list", "--head", branch, "--state", "merged", "--json", "number,title,url"], repo)
   if (required && out === null) throw new PrecheckError("재개할 브랜치의 머지된 PR 을 확인하지 못했다. gh 인증과 연결을 확인한다.")
   try {
-    return JSON.parse(out || "[]")
+    return prList(out ?? "")
   } catch {
     if (required) throw new PrecheckError("재개할 브랜치의 PR 결과가 올바른 JSON 이 아니다")
     return []
@@ -351,11 +396,11 @@ export function main(argv: string[]): number {
   let where: string
   let deleted: [string, string] | null
   let mergedPrs: Pr[]
-  // 저장소 밖이거나 Git 이 무시하는 폴더는 원격과 삭제 이력에 계획서가 없다.
-  const localOnly = located.gitPath === null
+  let localOnly: boolean
   try {
     taskDir = findLocal(repo, plan, located.abs)
     name = taskDir ? basename(taskDir) : plan
+    localOnly = untracked(repo, located, taskDir)
     if (localOnly) {
       if (!taskDir) {
         throw new PrecheckError(`'${plan}' 의 index.json 을 ${located.abs}/ 에서 찾지 못했다. 이 폴더는 저장소 밖이거나 Git 이 무시해서 원격 브랜치와 삭제 이력을 보지 않는다.`)
@@ -367,7 +412,7 @@ export function main(argv: string[]): number {
       deleted = null
       mergedPrs = []
     } else {
-      const prefixes = [tasksDir, ...(values["docs-dir"]?.length ? values["docs-dir"] : ["docs"])].map((d) => `${d.replace(/\/+$/, "")}/`)
+      const prefixes = [tasksDir, ...(values["docs-dir"]?.length ? values["docs-dir"] : ["docs"])].map((d) => `${gitRelative(repo, d)}/`)
       const base = resolveBase(repo, values.base)
       branch = branchFacts(repo, values.branch || name, base, prefixes)
       prs = branch.remote_exists ? openPr(repo, branch.branch) : []

@@ -2,15 +2,38 @@
 // 스펙: docs/features/repo/verify-worktree/spec.md 의 REQ3, REQ4. 가짜 실행 파일과 공통 도우미는 fixtures/cleanup-sweep.ts 가 소유한다.
 
 import assert from "node:assert/strict"
+import { randomUUID } from "node:crypto"
 import { existsSync, mkdirSync, readdirSync, writeFileSync } from "node:fs"
 import { join } from "node:path"
-import { describe } from "node:test"
+import { beforeEach, describe } from "node:test"
 import { test } from "../../tests/helpers/repo-path-test.ts"
-import { exists, fx, git, gone, has, lacks, runSweep, runSweepFull } from "../../tests/fixtures/cleanup-sweep.ts"
+import { exists, fx, git, gone, has, inWorld, lacks, runSweep, runSweepFull, worktree } from "../../tests/fixtures/cleanup-sweep.ts"
+import { stateFile } from "../lib/state-layout.ts"
 import { recordLaunch } from "../lib/launch/launched.ts"
-import { VERIFY_TTL_MS, readVerifyRecord, verifyPath, writeVerifyRecord } from "../lib/cleanup/verify-records.ts"
+import { withVerificationLock, verificationFile } from "../lib/verification/store.ts"
+import { VERIFY_MERGED_MS, VERIFY_TTL_MS, readVerifyRecord, verifyPath, writeVerifyRecord } from "../lib/cleanup/verify-records.ts"
 
 const HOUR = 60 * 60 * 1000
+
+// 메모리 git 은 커밋과 시각을 담은 reflog, 서브모듈 옵션을 모른다. 그 두 꼴만 여기서 답한다.
+// headLog 는 워크트리 경로에서 HEAD 가 거쳐 간 [커밋, 몇 ms 전]으로, 최근 것부터 둔다. 없는 경로는 읽지 못한 것이다
+const headLog = new Map<string, [string, number][]>()
+
+beforeEach(() => {
+  headLog.clear()
+  const git = fx.git
+  const run = git.run.bind(git)
+  git.run = (args, call) => {
+    if (!args.includes("--format=%H %gd"))
+      return run(
+        args.filter((arg) => arg !== "--ignore-submodules=none"),
+        call,
+      )
+    const log = headLog.get(args[1])
+    const lines = (log ?? []).map(([sha, ago]) => `${sha} HEAD@{${Math.floor((Date.now() - ago) / 1000)}}\n`)
+    return { code: log ? 0 : 128, stdout: lines.join(""), stderr: "", timedOut: false }
+  }
+})
 
 // 검증 워크트리를 만든다. ageMs 가 있으면 그만큼 전에 만든 기록을 남긴다. null 이면 기록 없이 만든다(옛 워크트리)
 function verifyWorktree(name: string, ageMs: number | null): string {
@@ -19,6 +42,7 @@ function verifyWorktree(name: string, ageMs: number | null): string {
   if (ageMs !== null) {
     const sha = git("-C", path, "rev-parse", "HEAD")
     writeVerifyRecord(fx.repo, { name, path, sha, at: new Date(Date.now() - ageMs).toISOString(), session: "sess-1" })
+    headLog.set(path, [[sha, ageMs]])
   }
   return path
 }
@@ -48,7 +72,7 @@ describe("기록한 검증 워크트리", () => {
   })
 
   test("6시간이 지나지 않았으면 남긴다", async () => {
-    const path = verifyWorktree("fresh", HOUR)
+    const path = verifyWorktree("fresh", HOUR / 2)
     const out = await runSweep(["--apply"])
     exists(path, out)
     has(out, `남김 검증 워크트리 ${path}`)
@@ -89,6 +113,319 @@ describe("기록한 검증 워크트리", () => {
     const out = await runSweep(["--apply"])
     has(out, "검증 워크트리 기록 정리 vanished")
     assert.equal(readVerifyRecord(fx.repo, "vanished"), null)
+  })
+})
+
+describe("6시간을 기다리지 않는 정리", () => {
+  const MINUTE = 60 * 1000
+
+  // 원격에 있지만 기준 브랜치에는 없는 커밋으로 검증 워크트리를 만든다
+  function branchVerify(name: string, ageMs: number): { path: string; sha: string } {
+    const source = worktree(`feat-${name}`)
+    const sha = git("-C", source, "rev-parse", "HEAD")
+    const path = verifyPath(fx.repo, name)
+    git("-C", fx.repo, "worktree", "add", "-q", "--detach", path, sha)
+    writeVerifyRecord(fx.repo, { name, path, sha, at: new Date(Date.now() - ageMs).toISOString(), session: "sess-1" })
+    headLog.set(path, [[sha, ageMs]])
+    return { path, sha }
+  }
+
+  type Step = "request" | "assign" | "result"
+
+  // 검증 하나(round)의 사건을 적는다. 기본은 요청, 담당, 결과가 모두 agoMs 전에 적힌 끝난 검증이다
+  function recordRound(commit: string, agoMs: number, opts: { verdict?: "pass" | "fail"; steps?: Step[]; branch?: string; pr?: number | null } = {}): void {
+    const { verdict = "pass", steps = ["request", "assign", "result"], branch = "feat/result", pr = null } = opts
+    const at = new Date(Date.now() - agoMs).toISOString()
+    const round = `round-${randomUUID()}`
+    const events = {
+      request: { type: "request", source: "command", key: "k", reason: "이유" },
+      assign: { type: "assign", assignee: { kind: "agent", run: "run_x" } },
+      result: { type: "result", commit, verdict, required: "all", blocking: verdict === "pass" ? "none" : "found", evidence: "근거" },
+    } as const
+    inWorld(() => withVerificationLock(fx.repo, branch, (record) => record.append(...steps.map((step) => ({ id: randomUUID(), at, pr, round, ...events[step] })))))
+  }
+
+  // 만든 커밋과 다른 커밋으로 HEAD 를 옮긴다. pushed 면 그 커밋이 원격에 있다
+  function move(path: string, name: string, pushed: boolean, agoMs: number): string {
+    const next = worktree(`next-${name}`, { push: pushed })
+    const sha = git("-C", next, "rev-parse", "HEAD")
+    git("-C", path, "checkout", "-q", "--detach", sha)
+    headLog.set(path, [[sha, agoMs], ...headLog.get(path)!])
+    return sha
+  }
+
+  // 검증 워크트리에서 커밋하고 앞 커밋으로 돌아온다. 그 커밋은 HEAD reflog 에만 남는다
+  function strayCommit(path: string, agoMs: number): string {
+    const before = git("-C", path, "rev-parse", "HEAD")
+    git("-C", path, "commit", "-q", "--allow-empty", "-m", "검증 중에 만든 커밋")
+    const stray = git("-C", path, "rev-parse", "HEAD")
+    git("-C", path, "checkout", "-q", "--detach", before)
+    headLog.set(path, [[before, agoMs], [stray, agoMs], ...headLog.get(path)!])
+    return stray
+  }
+
+  for (const verdict of ["pass", "fail"] as const) {
+    test(`만든 뒤 HEAD 의 결과(${verdict})가 적혔으면 바로 지운다`, async () => {
+      const { path, sha } = branchVerify("result", 10 * MINUTE)
+      recordRound(sha, MINUTE, { verdict })
+      const dry = await runSweep()
+      exists(path, dry)
+      has(dry, `검증 워크트리를 지울 것 ${path}`)
+      const out = await runSweep(["--apply"])
+      gone(path, out)
+      assert.equal(readVerifyRecord(fx.repo, "result"), null)
+    })
+  }
+
+  test("만들기 전에 적힌 결과와 다른 커밋의 결과로는 지우지 않는다", async () => {
+    const { path, sha } = branchVerify("stale", 10 * MINUTE)
+    recordRound(sha, 20 * MINUTE)
+    recordRound(git("-C", fx.repo, "rev-parse", "origin/main"), MINUTE)
+    const out = await runSweep(["--apply"])
+    exists(path, out)
+    has(out, "6시간이 지나지 않았다")
+  })
+
+  test("검증 기록을 읽지 못하면 결과가 없는 것으로 보고 남긴다", async () => {
+    const { path, sha } = branchVerify("broken", 10 * MINUTE)
+    recordRound(sha, MINUTE)
+    verificationFile(fx.repo, "feat/result").write((file) => writeFileSync(file, "{ 깨진 기록"))
+    const out = await runSweep(["--apply"])
+    exists(path, out)
+    has(out, "6시간이 지나지 않았다")
+    has(out, "읽지 못한 검증 기록 1개")
+  })
+
+  test("기준 브랜치에 들어간 HEAD 는 만든 지 1시간이 지나야 지운다", async () => {
+    const before = verifyWorktree("merged-new", VERIFY_MERGED_MS - MINUTE)
+    const after = verifyWorktree("merged-old", VERIFY_MERGED_MS + MINUTE)
+    const out = await runSweep(["--apply"])
+    exists(before, out)
+    gone(after, out)
+  })
+
+  test("기준 브랜치에 없는 HEAD 는 결과가 없으면 1시간이 지나도 남긴다", async () => {
+    const { path } = branchVerify("open", VERIFY_MERGED_MS + MINUTE)
+    exists(path, await runSweep(["--apply"]))
+  })
+
+  test("움직인 HEAD 가 원격에 있으면 6시간 뒤에 지우고, 그 HEAD 의 결과가 있으면 바로 지운다", async () => {
+    const old = branchVerify("moved-old", VERIFY_TTL_MS + HOUR)
+    move(old.path, "moved-old", true, VERIFY_TTL_MS + MINUTE)
+    const fresh = branchVerify("moved-fresh", 10 * MINUTE)
+    recordRound(move(fresh.path, "moved-fresh", true, 5 * MINUTE), MINUTE)
+    const out = await runSweep(["--apply"])
+    gone(old.path, out)
+    gone(fresh.path, out)
+  })
+
+  test("움직인 HEAD 가 원격에 없으면 결과가 있어도 남긴다", async () => {
+    const { path } = branchVerify("moved-local", 10 * MINUTE)
+    recordRound(move(path, "moved-local", false, 5 * MINUTE), MINUTE)
+    const out = await runSweep(["--apply"])
+    exists(path, out)
+    has(out, "로 움직였다")
+  })
+
+  test("일찍 지우거나 HEAD 가 움직였으면 추적 파일 변경은 남기고 산출물은 막지 않는다", async () => {
+    const early = branchVerify("dirty-early", 10 * MINUTE)
+    recordRound(early.sha, MINUTE)
+    const moved = branchVerify("dirty-moved", VERIFY_TTL_MS + HOUR)
+    move(moved.path, "dirty-moved", true, VERIFY_TTL_MS + MINUTE)
+    const built = branchVerify("built-early", 10 * MINUTE)
+    recordRound(built.sha, MINUTE)
+    // 6시간이 지났고 움직이지 않은 것은 예전처럼 추적 파일 변경도 막지 않는다
+    const expired = branchVerify("dirty-expired", VERIFY_TTL_MS + HOUR)
+    writeFileSync(join(early.path, "feat-dirty-early0.txt"), "고침")
+    writeFileSync(join(moved.path, "next-dirty-moved0.txt"), "고침")
+    writeFileSync(join(expired.path, "feat-dirty-expired0.txt"), "고침")
+    writeFileSync(join(built.path, "build-output.txt"), "x")
+    const out = await runSweep(["--apply"])
+    exists(early.path, out)
+    exists(moved.path, out)
+    has(out, `남김 검증 워크트리 ${early.path} (기록 dirty-early): git 이 추적하는 파일에 변경이 있다`)
+    has(out, `남김 검증 워크트리 ${moved.path} (기록 dirty-moved): git 이 추적하는 파일에 변경이 있다`)
+    gone(built.path, out)
+    gone(expired.path, out)
+  })
+
+  test("결과가 있어도 그 경로를 쓰는 프로세스가 있으면 남긴다", async () => {
+    const { path, sha } = branchVerify("busy", 10 * MINUTE)
+    recordRound(sha, MINUTE)
+    fx.held = [path]
+    const out = await runSweep(["--apply"])
+    exists(path, out)
+    has(out, "그 경로를 쓰는 프로세스 1 개")
+  })
+
+  test("같은 커밋의 워크트리가 둘이면 한쪽 결과로 지우지 않고, 6시간이 지나면 지운다", async () => {
+    const one = branchVerify("twin", 10 * MINUTE)
+    const paths = [one.path]
+    for (const [name, age] of [
+      ["twin-b", 10 * MINUTE],
+      ["twin-old", VERIFY_TTL_MS + HOUR],
+    ] as const) {
+      const path = verifyPath(fx.repo, name)
+      git("-C", fx.repo, "worktree", "add", "-q", "--detach", path, one.sha)
+      writeVerifyRecord(fx.repo, { name, path, sha: one.sha, at: new Date(Date.now() - age).toISOString(), session: null })
+      headLog.set(path, [[one.sha, age]])
+      paths.push(path)
+    }
+    recordRound(one.sha, MINUTE)
+    const out = await runSweep(["--apply"])
+    exists(paths[0], out)
+    exists(paths[1], out)
+    gone(paths[2], out)
+    has(out, "HEAD 가 다른 워크트리와 겹친 적이 있어")
+  })
+
+  for (const steps of [["request"], ["request", "assign"]] as Step[][]) {
+    test(`결과 뒤에 같은 브랜치의 재검증이 ${steps.length === 1 ? "대기" : "진행"} 중이면 그 결과로 지우지 않는다`, async () => {
+      const { path, sha } = branchVerify("again", 10 * MINUTE)
+      recordRound(sha, 2 * MINUTE)
+      // PR 번호가 나중에 채워진 기록이 섞여도 같은 브랜치의 검증이다
+      recordRound(sha, MINUTE, { steps, pr: 7 })
+      const out = await runSweep(["--apply"])
+      exists(path, out)
+      has(out, "그 브랜치에 끝나지 않은 검증이 있다")
+    })
+  }
+
+  test("다른 브랜치의 검증이 진행 중인 것은 막지 않는다", async () => {
+    const { path, sha } = branchVerify("other", 10 * MINUTE)
+    recordRound(sha, MINUTE)
+    recordRound(sha, MINUTE, { steps: ["request", "assign"], branch: "feat/other" })
+    gone(path, await runSweep(["--apply"]))
+  })
+
+  test("지금보다 늦은 시각의 결과로는 지우지 않는다", async () => {
+    const { path, sha } = branchVerify("future", 10 * MINUTE)
+    recordRound(sha, -HOUR)
+    exists(path, await runSweep(["--apply"]))
+  })
+
+  test("6시간과 1시간, 결과 시각은 HEAD 를 마지막으로 옮긴 때부터 잰다", async () => {
+    const old = branchVerify("reused", VERIFY_TTL_MS + HOUR)
+    // 옮기기 전에 적힌 그 커밋의 결과도 쓰지 않는다
+    recordRound(move(old.path, "reused", true, MINUTE), 2 * MINUTE)
+    const merged = branchVerify("reused-main", 2 * HOUR)
+    const base = git("-C", fx.repo, "rev-parse", "origin/main")
+    git("-C", merged.path, "checkout", "-q", "--detach", base)
+    headLog.set(merged.path, [[base, MINUTE], ...headLog.get(merged.path)!])
+    const out = await runSweep(["--apply"])
+    exists(old.path, out)
+    exists(merged.path, out)
+  })
+
+  test("HEAD 를 옮긴 기록을 읽지 못하거나 지금 HEAD 와 다르면 6시간이 지나도 남긴다", async () => {
+    const missing = branchVerify("no-log", VERIFY_TTL_MS + HOUR)
+    headLog.delete(missing.path)
+    const empty = branchVerify("empty-log", VERIFY_TTL_MS + HOUR)
+    headLog.set(empty.path, [])
+    const behind = branchVerify("behind-log", VERIFY_TTL_MS + HOUR)
+    headLog.set(behind.path, [["0".repeat(39) + "1", VERIFY_TTL_MS + HOUR]])
+    const out = await runSweep(["--apply"])
+    for (const { path } of [missing, empty, behind]) {
+      exists(path, out)
+      has(out, `남김 검증 워크트리 ${path}`)
+    }
+    has(out, "HEAD 를 옮긴 기록(reflog)을 읽지 못했다")
+  })
+
+  test("워크트리에서 만든 커밋이 어느 브랜치에도 없으면 원격 커밋으로 옮겼어도 남긴다", async () => {
+    const early = branchVerify("stray", 10 * MINUTE)
+    const lost = strayCommit(early.path, 6 * MINUTE)
+    recordRound(move(early.path, "stray", true, 5 * MINUTE), MINUTE)
+    const old = branchVerify("stray-old", VERIFY_TTL_MS + HOUR)
+    strayCommit(old.path, VERIFY_TTL_MS + MINUTE)
+    // 브랜치를 만들어 둔 커밋은 워크트리를 지워도 남는다
+    const kept = branchVerify("stray-kept", VERIFY_TTL_MS + HOUR)
+    git("-C", fx.repo, "branch", "keep-stray", strayCommit(kept.path, VERIFY_TTL_MS + MINUTE))
+    const out = await runSweep(["--apply"])
+    exists(early.path, out)
+    has(out, `HEAD 가 거쳐 간 커밋 ${lost} 이 어느 브랜치에도 없다`)
+    exists(old.path, out)
+    gone(kept.path, out)
+  })
+
+  test("처음 만든 커밋이 강제 푸시로 어느 브랜치에도 없어도 새 커밋의 결과나 6시간으로 지운다", async () => {
+    const early = branchVerify("orphan", 10 * MINUTE)
+    const old = branchVerify("orphan-old", VERIFY_TTL_MS + HOUR)
+    recordRound(move(early.path, "orphan", true, 5 * MINUTE), MINUTE)
+    move(old.path, "orphan-old", true, VERIFY_TTL_MS + MINUTE)
+    for (const name of ["orphan", "orphan-old"]) {
+      git("-C", fx.repo, "worktree", "remove", "--force", join(fx.wts, `feat-${name}`))
+      git("-C", fx.repo, "push", "-q", "origin", "--delete", `feat-${name}`)
+      git("-C", fx.repo, "branch", "-D", `feat-${name}`)
+    }
+    const out = await runSweep(["--apply"])
+    gone(early.path, out)
+    gone(old.path, out)
+  })
+
+  // 같은 커밋의 검증 워크트리를 하나 더 만든다
+  function twin(name: string, sha: string, ageMs: number): string {
+    const path = verifyPath(fx.repo, name)
+    git("-C", fx.repo, "worktree", "add", "-q", "--detach", path, sha)
+    writeVerifyRecord(fx.repo, { name, path, sha, at: new Date(Date.now() - ageMs).toISOString(), session: null })
+    headLog.set(path, [[sha, ageMs]])
+    return path
+  }
+
+  test("겹친 워크트리를 정리가 먼저 지워도 남은 쪽은 앞서 적힌 결과로 지우지 않는다", async () => {
+    const { path, sha } = branchVerify("pair", 10 * MINUTE)
+    const old = twin("pair-old", sha, VERIFY_TTL_MS + HOUR)
+    recordRound(sha, MINUTE)
+    gone(old, await runSweep(["--apply"]))
+    assert.deepEqual(readVerifyRecord(fx.repo, "pair")?.shared, [sha])
+    const out = await runSweep(["--apply"])
+    exists(path, out)
+    has(out, "HEAD 가 다른 워크트리와 겹친 적이 있어")
+  })
+
+  test("겹친 상대가 명령 밖에서 지워져 기록만 남았어도 남은 쪽을 지우지 않는다", async () => {
+    const { path, sha } = branchVerify("left", 10 * MINUTE)
+    git("-C", fx.repo, "worktree", "remove", "--force", twin("left-gone", sha, 10 * MINUTE))
+    recordRound(sha, MINUTE)
+    for (let i = 0; i < 2; i++) exists(path, await runSweep(["--apply"]))
+    assert.equal(readVerifyRecord(fx.repo, "left-gone"), null)
+  })
+
+  test("상대가 같은 커밋을 거쳐 다른 커밋으로 옮겨 갔어도 겹친 것으로 본다", async () => {
+    const { path, sha } = branchVerify("passed", 10 * MINUTE)
+    const other = branchVerify("passer", 10 * MINUTE)
+    headLog.set(other.path, [[other.sha, 3 * MINUTE], [sha, 5 * MINUTE], ...headLog.get(other.path)!])
+    recordRound(sha, 4 * MINUTE)
+    exists(path, await runSweep(["--apply"]))
+  })
+
+  test("겹쳤던 커밋에서 새 커밋으로 옮긴 뒤 적힌 결과로는 지운다", async () => {
+    const { path, sha } = branchVerify("moved-on", 10 * MINUTE)
+    writeVerifyRecord(fx.repo, { ...readVerifyRecord(fx.repo, "moved-on")!, shared: [sha] })
+    recordRound(move(path, "moved-on", true, 5 * MINUTE), MINUTE)
+    gone(path, await runSweep(["--apply"]))
+  })
+
+  test("겹친 것을 적지 못하면 6시간이 지난 쪽도 지우지 않고, dry-run 은 적지 않는다", async () => {
+    const { path, sha } = branchVerify("readonly", 10 * MINUTE)
+    const old = twin("readonly-old", sha, VERIFY_TTL_MS + HOUR)
+    await runSweep()
+    assert.deepEqual(readVerifyRecord(fx.repo, "readonly")?.shared, [])
+    // 원자적 쓰기의 임시 파일 자리를 폴더로 막아 기록을 쓰지 못하게 한다
+    stateFile(fx.repo, "verify-worktrees", "readonly.json").write((file) => mkdirSync(`${file}.${process.pid}.tmp`))
+    const out = await runSweep(["--apply"])
+    exists(path, out)
+    exists(old, out)
+    has(out, "생성 기록에 적지 못했다")
+  })
+
+  test("안쪽에 다른 워크트리가 있으면 남긴다", async () => {
+    const { path } = branchVerify("outer", VERIFY_TTL_MS + HOUR)
+    const inner = join(path, "nested", "inner")
+    git("-C", fx.repo, "worktree", "add", "-q", "--detach", inner, "origin/main")
+    const out = await runSweep(["--apply"])
+    exists(inner, out)
+    has(out, "안에 다른 워크트리가 있다")
   })
 })
 
@@ -170,7 +507,7 @@ describe("워크트리 자리에 남은 폴더", () => {
   test("git 워크트리와 검증 기록이 가리키는 폴더는 남은 폴더로 보지 않는다", async () => {
     const wt = join(fx.repo, "worktrees", "repo", "tmp-check")
     git("-C", fx.repo, "worktree", "add", "-q", "--detach", wt, "origin/main")
-    const fresh = verifyWorktree("fresh-residue", HOUR)
+    const fresh = verifyWorktree("fresh-residue", HOUR / 2)
     const out = await runSweep(["--apply"])
     exists(wt, out)
     exists(fresh, out)

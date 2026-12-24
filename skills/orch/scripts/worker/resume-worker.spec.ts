@@ -25,6 +25,7 @@ import type { RunOptions, RunResult, Runner } from "../lib/proc.ts"
 import { workerPathWithOrch } from "../../tests/fixtures/worker-orch.ts"
 import { main as orch } from "../../bin/orch.ts"
 import { throughEntry } from "../../tests/helpers/entry-start.ts"
+import { cloudSpec } from "../../tests/helpers/cloud-world.ts"
 import { fakePs as identityPs } from "../../tests/helpers/fake-ps.ts"
 import { inProcess } from "../../tests/helpers/in-process.ts"
 import { linkedWorktree, repoGit, repoTop } from "../../tests/helpers/repo-git.ts"
@@ -258,6 +259,23 @@ test("메모리가 모자라면 기존 dispatch 를 건드리지 않고 재개�
   assert.ok(waiting.args.includes("ctx_old"))
   assert.equal(waiting.worktree, worktree)
 })
+
+for (const [name, extra] of [
+  ["직접 부르면", {}],
+  ["대기 목록의 항목을 루프가 다시 부르면", { [REPLAY_ID]: "w1", [REPLAY_FROM]: "term_main" }],
+] as const) {
+  test(`클라우드에서만 시작하는 지시서의 worker 는 resume 을 ${name} 새 터미널을 열지 않고 cloud 줄을 지우라고 안내한다`, async () => {
+    const spec = cloudSpec(root, "only", { lines: ["cloud: only"] })
+    recordLaunch(repo, { dispatch: "ctx_old", task: "task_a", terminal: "term_old", worktree, run: "run_a", spec })
+    const r = await run(["--dispatch", "ctx_old"], extra)
+    assert.equal(r.status, 3, r.stdout + r.stderr)
+    assert.match(r.stdout, /^RESUME-FAIL target .*cloud: only.*맥에서 이어 띄우지 않는다/m)
+    assert.match(r.stdout, /^NEXT 지시서의 cloud 줄을 지운 뒤 .*worker resume --dispatch ctx_old/m)
+    assert.deepEqual(writes(), [])
+    cloudSpec(root, "only", { lines: [] })
+    assert.match((await run()).stdout, /^RESUMED ctx_new /m)
+  })
+}
 
 test("CPU 여유가 없어도 메모리가 넉넉하면 끊긴 worker 를 기다리지 않고 이어 띄운다", async () => {
   const r = await run(["--dispatch", "ctx_old"], { ORCH_CAPACITY_FORCE: "cpu" })
@@ -627,7 +645,7 @@ test("살아 있는 실행이 잡은 잠금은 회수하지 않는다. 동시에
     s.terminals = []
   })
   mkdirSync(reqDir, { recursive: true })
-  writeFileSync(join(reqDir, "lock"), JSON.stringify({ pid: process.pid, startedAt: "2026-01-01T00:00:00Z", terminal: null }))
+  writeFileSync(join(reqDir, "lock"), JSON.stringify({ pid: process.pid, startedAt: new Date().toISOString(), terminal: null }))
   const r = await run()
   assert.equal(r.status, 3)
   assert.match(r.stdout, /^RESUME-FAIL target 앞 실행이 진행 중이거나 결과 터미널 - 이 열려 있다/m)

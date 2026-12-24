@@ -291,9 +291,8 @@ describe("set", () => {
     write({ id: "old", status: "wait", title: "옛 항목", note: { tags: [], n: 2 } })
     ok({ kind: "set", id: "a", status: "doing", next: ["1. 구현"], fields: { pr: "#1" } })
     const text = readFileSync(file, "utf8")
-    const at = /"updatedAt": "([^"]+)"/.exec(text)
-    assert.ok(at, text)
-    assert.match(at[1], /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}[+-]\d{2}:\d{2}$/)
+    // 칸마다 시각을 따로 적으므로 초가 넘어가면 값이 서로 다르다. 형식이 맞는 시각만 <at> 으로 바꿔 비교한다
+    const stamped = text.replace(/"(createdAt|stepAt|updatedAt)": "\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}[+-]\d{2}:\d{2}"/g, '"$1": "<at>"')
     // 한 칸 들여쓰기, 빈 목록은 [], 한글은 그대로, 끝 줄바꿈 없음
     const expected = [
       "{",
@@ -325,7 +324,7 @@ describe("set", () => {
       ' "updatedAt": "<at>"',
       "}",
     ].join("\n")
-    assert.equal(text.replaceAll(at[1], "<at>"), expected)
+    assert.equal(stamped, expected)
   })
 
   test("--pr 과 --merged-pr 은 # 유무와 상관없이 PR 번호 하나는 숫자로, 여럿은 문자열로 저장한다", () => {

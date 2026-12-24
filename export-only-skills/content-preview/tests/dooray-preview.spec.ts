@@ -835,6 +835,17 @@ describe("dooray-preview task, comment", () => {
     }
   })
 
+  test("템플릿의 script 블록을 깨는 다른 꼴도 거부한다 (메신저는 허용)", () => {
+    for (const input of ["a </SCRIPT> b", "a </script > b", "a </script\n> b", "a </script/> b", "a\n</script", "a `<!-- <script>` b"]) {
+      for (const mode of ["task", "comment"]) {
+        const done = generate(COMMAND, ["--mode", mode, "--title", "t", "--md-file", "-"], { input })
+        assert.equal(done.code, 1, input)
+        assert.ok(done.stderr.includes("미리보기가 깨진다"), input)
+      }
+      assert.equal(messenger(input).code, 0, input)
+    }
+  })
+
   test("본문의 </script> 는 거부한다 (메신저는 허용)", () => {
     for (const mode of ["task", "comment"]) {
       const done = generate(COMMAND, ["--mode", mode, "--title", "t", "--md-file", "-"], { input: "a </script> b" })

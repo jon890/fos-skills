@@ -5,7 +5,7 @@
 // git 이 아닌 명령은 거절로 남아 spawned 에 쌓인다.
 
 import assert from "node:assert/strict"
-import { existsSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs"
+import { existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { dirname, join } from "node:path"
 import { afterEach, beforeEach, describe } from "node:test"
@@ -17,6 +17,7 @@ import { inProcess } from "../../tests/helpers/in-process.ts"
 import type { InProcessResult } from "../../tests/helpers/in-process.ts"
 import type { RunOptions, RunResult, Runner } from "../lib/proc.ts"
 import { readVerifyRecord, writeVerifyRecord } from "../lib/cleanup/verify-records.ts"
+import { stateFile } from "../lib/state-layout.ts"
 import { main } from "./verify-worktree.ts"
 
 let tmp = ""
@@ -70,8 +71,22 @@ class RepoGit {
       ?.slice("HEAD ".length)
   }
 
+  // HEAD 가 거쳐 간 커밋 가운데 지금 HEAD 앞의 것. null 이면 reflog 를 읽지 못한다
+  passed: string[] | null = []
+
+  // 메모리 git 은 커밋과 시각을 담은 reflog, 서브모듈 옵션을 모른다. 그 두 꼴만 여기서 답한다
   runner(refuse: Runner): Runner {
-    return (argv: string[], opts: RunOptions = {}): RunResult => (argv[0] === "git" ? this.memory.run(argv.slice(1), { cwd: opts.cwd }) : refuse(argv, opts))
+    return (argv: string[], opts: RunOptions = {}): RunResult => {
+      if (argv[0] !== "git") return refuse(argv, opts)
+      if (!argv.includes("--format=%H %gd"))
+        return this.memory.run(
+          argv.slice(1).filter((arg) => arg !== "--ignore-submodules=none"),
+          { cwd: opts.cwd },
+        )
+      if (!this.passed) return { code: 128, stdout: "", stderr: "fatal", timedOut: false }
+      const lines = [this.run(["rev-parse", "HEAD"], argv[2]), ...this.passed].map((sha) => `${sha} HEAD@{1700000000}\n`)
+      return { code: 0, stdout: lines.join(""), stderr: "", timedOut: false }
+    }
   }
 }
 
@@ -158,7 +173,7 @@ describe("orch worktree verify-remove", () => {
     assert.ok(git.headOf(path) === undefined, "git 의 워크트리 목록에서도 빠져야 한다")
   })
 
-  test("HEAD 가 만든 커밋에서 움직였으면 커밋을 잃지 않게 1 로 거부한다", async () => {
+  test("움직인 HEAD 가 원격에 없으면 커밋을 잃지 않게 1 로 거부한다", async () => {
     assert.equal((await verify("add", "--name", "moved", "--sha", "HEAD")).code, 0)
     const path = join(repo, "worktrees", "repo", "verify-moved")
     git.commitIn(path)
@@ -166,6 +181,105 @@ describe("orch worktree verify-remove", () => {
     assert.equal(r.code, 1)
     assert.match(r.stdout, /^VERIFY-WORKTREE-MOVED /m)
     assert.ok(existsSync(path))
+  })
+
+  test("움직인 HEAD 가 원격 추적 브랜치에 있으면 지우고, 추적 파일 변경이 있으면 거부한다", async () => {
+    const origin = join(tmp, "origin.git")
+    git.run(["init", "-q", "--bare", "-b", "main", origin], tmp)
+    git.run(["remote", "add", "origin", origin])
+    assert.equal((await verify("add", "--name", "pushed", "--sha", "HEAD")).code, 0)
+    const path = join(repo, "worktrees", "repo", "verify-pushed")
+    writeFileSync(join(repo, "code.txt"), "a")
+    git.run(["add", "code.txt"])
+    const next = git.commit()
+    git.run(["push", "-q", "-u", "origin", "main"])
+    git.run(["checkout", "-q", "--detach", next], path)
+    writeFileSync(join(path, "code.txt"), "b")
+    const refused = await verify("remove", "--name", "pushed")
+    assert.equal(refused.code, 1)
+    assert.match(refused.stdout, /^VERIFY-WORKTREE-MOVED /m)
+    assert.match(refused.stderr, /추적하는 파일에 변경이 있다/)
+    assert.ok(existsSync(path))
+    writeFileSync(join(path, "code.txt"), "a")
+    writeFileSync(join(path, "build.log"), "x")
+    const removed = await verify("remove", "--name", "pushed")
+    assert.equal(removed.code, 0, removed.stderr)
+    assert.ok(!existsSync(path))
+    assert.equal(readVerifyRecord(repo, "pushed"), null)
+  })
+
+  test("워크트리에서 만든 커밋이 어느 브랜치에도 없거나 HEAD 기록을 읽지 못하면 거부한다", async () => {
+    assert.equal((await verify("add", "--name", "stray", "--sha", "HEAD")).code, 0)
+    const path = join(repo, "worktrees", "repo", "verify-stray")
+    const start = git.head()
+    git.commitIn(path)
+    const stray = git.run(["rev-parse", "HEAD"], path)
+    git.run(["checkout", "-q", "--detach", start], path)
+    git.passed = [stray, start]
+    const refused = await verify("remove", "--name", "stray")
+    assert.equal(refused.code, 1)
+    assert.match(refused.stderr, new RegExp(`거쳐 간 커밋 ${stray} 이 어느 브랜치에도 없다`))
+    git.passed = null
+    assert.equal((await verify("remove", "--name", "stray")).code, 1)
+    assert.ok(existsSync(path))
+    git.passed = [start]
+    assert.equal((await verify("remove", "--name", "stray")).code, 0)
+  })
+
+  test("같은 커밋으로 만들면 양쪽 기록에 겹쳤다고 적고, 한쪽을 지워도 남는다", async () => {
+    const sha = git.head()
+    for (const name of ["a", "b"]) assert.equal((await verify("add", "--name", name, "--sha", "HEAD")).code, 0)
+    assert.deepEqual(readVerifyRecord(repo, "a")?.shared, [sha])
+    assert.deepEqual(readVerifyRecord(repo, "b")?.shared, [sha])
+    assert.equal((await verify("remove", "--name", "a")).code, 0)
+    assert.deepEqual(readVerifyRecord(repo, "b")?.shared, [sha])
+  })
+
+  test("만든 뒤 같은 커밋으로 옮겨 온 상대에게 지우기 전에 적고, 적지 못하면 지우지 않는다", async () => {
+    const first = git.head()
+    assert.equal((await verify("add", "--name", "a", "--sha", first)).code, 0)
+    const second = git.commit()
+    assert.equal((await verify("add", "--name", "b", "--sha", second)).code, 0)
+    assert.deepEqual(readVerifyRecord(repo, "b")?.shared, [])
+    git.run(["checkout", "-q", "--detach", first], join(repo, "worktrees", "repo", "verify-b"))
+    // 원자적 쓰기의 임시 파일 자리를 폴더로 막아 기록을 쓰지 못하게 한다
+    const blocked = stateFile(repo, "verify-worktrees", "b.json").write((file) => {
+      mkdirSync(`${file}.${process.pid}.tmp`)
+      return `${file}.${process.pid}.tmp`
+    })
+    const refused = await verify("remove", "--name", "a")
+    assert.equal(refused.code, 1)
+    assert.match(refused.stdout, /^VERIFY-WORKTREE-UNMARKED /m)
+    assert.ok(existsSync(join(repo, "worktrees", "repo", "verify-a")))
+    rmSync(blocked, { recursive: true })
+    assert.equal((await verify("remove", "--name", "a")).code, 0)
+    assert.deepEqual(readVerifyRecord(repo, "b")?.shared, [first])
+  })
+
+  test("처음 만든 커밋이 강제 푸시로 어느 브랜치에도 없어도 지운다", async () => {
+    const origin = join(tmp, "origin.git")
+    git.run(["init", "-q", "--bare", "-b", "main", origin], tmp)
+    git.run(["remote", "add", "origin", origin])
+    const base = git.head()
+    const first = git.commit()
+    assert.equal((await verify("add", "--name", "forced", "--sha", first)).code, 0)
+    git.run(["reset", "-q", "--hard", base])
+    const next = git.commit()
+    git.run(["push", "-q", "-u", "origin", "main"])
+    git.run(["checkout", "-q", "--detach", next], join(repo, "worktrees", "repo", "verify-forced"))
+    git.passed = [first]
+    const r = await verify("remove", "--name", "forced")
+    assert.equal(r.code, 0, r.stderr)
+  })
+
+  test("안쪽에 다른 워크트리가 있으면 거부한다", async () => {
+    assert.equal((await verify("add", "--name", "outer", "--sha", "HEAD")).code, 0)
+    const inner = join(repo, "worktrees", "repo", "verify-outer", "inner")
+    git.addWorktree(inner, git.head())
+    const r = await verify("remove", "--name", "outer")
+    assert.equal(r.code, 1)
+    assert.match(r.stdout, /^VERIFY-WORKTREE-INNER /m)
+    assert.ok(existsSync(inner))
   })
 
   test("verify-add 기록이 없는 verify- 워크트리는 worker 것일 수 있어 1 로 거부하고 남긴다", async () => {
