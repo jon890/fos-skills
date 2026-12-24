@@ -5,5 +5,5 @@
 export const STORED = {
   path: "~/.cache/orch/session-reclaim.lock",
   summary: "사라진 orch 워크트리의 대화 기록을 지우는 루프를 머신에 하나로 두는 잠금이다.",
-  cleanup: "회수가 끝나면 지운다. 쥔 루프가 죽어 남은 잠금은 만든 지 30초가 지나면 다음에 온 루프가 넘겨받는다.",
+  cleanup: "회수가 끝나면 지운다. 만든 지 30초가 지난 잠금은 쥔 루프가 살아 있는지 보지 않고 다음에 온 루프가 넘겨받는다.",
 }

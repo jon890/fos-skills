@@ -27,7 +27,7 @@ export type RepoWatch = {
 export type WatchState = {
   // 목록을 마지막으로 읽은 시각(ms). 읽지 못해도 적는다. 읽은 적이 없으면 null 이다
   checked_at: number | null
-  // 첫 목록에 보이던 모델. 기준점이다. 아직 없으면 null 이다
+  // 첫 목록에 보이던 모델에서 loop/model-watch.ts 의 FIRST_COMPARE 를 뺀 것. 기준점이다. 아직 없으면 null 이다
   baseline: string[] | null
   // 마지막으로 읽은 목록. 새로 읽은 목록이 이미 본 세대보다 낡았으면 덮지 않는다
   models: CodexModel[] | null

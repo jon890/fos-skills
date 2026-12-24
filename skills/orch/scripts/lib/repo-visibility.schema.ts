@@ -1,4 +1,4 @@
-// 머신 폴더의 repo-visibility.json 의 형식. 읽고 쓰는 곳은 lib/private-words.ts 다. 쓰는 검사는 worker 커밋 훅, 머지 전 검사, doctor 다.
+// 머신 폴더의 repo-visibility.json 의 형식. 읽고 쓰는 곳은 lib/private-words.ts 다. 쓰는 곳은 worker 커밋 훅, 머지 전 검사, doctor, 두 맥 경계 판정과 분배다.
 // 옆 파일에 쓴 뒤 rename 한다. 잠금은 없다. 쓰지 못해도 다음 조회가 다시 물을 뿐이다.
 // 읽는 함수는 private-words.ts 에 있다. 그 파일은 worker 워크트리의 훅 폴더에 혼자 복사돼 돌아 이 파일을 실행할 때 불러오지 못하고 타입만 가져간다.
 
@@ -8,7 +8,8 @@ export const STORED = {
   cleanup: "지우지 않는다. 읽은 값은 1시간, `unknown` 은 10분이 지나면 다음 조회가 덮는다.",
 }
 
-// unknown 은 읽지 못한 것이다. 부르는 쪽이 공개로 보고 검사한다
+// unknown 은 읽지 못한 것이다. 커밋 훅과 머지 전 검사는 공개로 보고 검사한다.
+// doctor 는 public 일 때만 알리고, 두 맥 경계 판정은 다른 소유자의 저장소가 public 이 아니면 막는다
 export type Visibility = "public" | "private" | "unknown"
 
 export type Remembered = {

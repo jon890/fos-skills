@@ -206,7 +206,7 @@
 
 | 경로 | 담는 것 | 형식 |
 | --- | --- | --- |
-| `peer-boundary.json` | 두 맥 협업과 분배에서 이 저장소가 등록한 상대 목록이다. | [`repo-peers.schema.ts`](../skills/orch/scripts/lib/distribution/repo-peers.schema.ts) |
+| `peer-boundary.json` | orch 루트에 두는, 두 맥 협업과 분배에서 이 저장소가 등록한 상대 목록이다. | [`repo-peers.schema.ts`](../skills/orch/scripts/lib/distribution/repo-peers.schema.ts) |
 | `~/.config/orch/config.json` | 이 맥 하나의 검사와 worker 상한, 사람 없는 인스턴스 여부, 클라우드 세션, 기능 분배를 정하는 머신 설정이다. | [`machine-config.schema.ts`](../skills/orch/scripts/lib/machine/machine-config.schema.ts) |
 | `~/.config/orch/docker-created/<dispatch>.json` | docker 래퍼가 그 dispatch 의 워크트리에서 만든 Docker 자원을 적어 정리가 회수할 근거로 쓴다. | [`docker-index.schema.ts`](../skills/orch/scripts/lib/cleanup/docker-index.schema.ts) |
 | `~/.config/orch/peer-boundary.json` | 이 맥이 다른 맥과 협업할 때 허용하는 상대, 저장소, 코디네이터 주소를 정하는 머신 정책이다. | [`machine-policy.schema.ts`](../skills/orch/scripts/lib/distribution/machine-policy.schema.ts) |

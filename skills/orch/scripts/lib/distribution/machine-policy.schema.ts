@@ -2,7 +2,7 @@
 // 옛 이름 multi-mac.json 은 새 이름이 없을 때만 읽는다. 홈은 os.userInfo() 로 정해 HOME 이나 작업 디렉터리로 바꾸지 못한다.
 // 테스트는 ORCH_MULTI_MAC_POLICY 로 경로를 바꾼다. 훅은 명령 안의 이 대입을 막고, 점검 명령은 이 변수가 있으면 FAIL 을 낸다.
 // 쓰는 곳은 두 맥 경계 훅(hooks/block-cross-mac.ts), orca 래퍼(scripts/lib/multi-mac/orca)와 점검 명령이다. 없거나 틀리면 교차 맥 호출을 모두 막는다.
-// lib/private-words.ts 는 훅 폴더에서 혼자 돌아 이 형식을 거치지 않고 peers[].devices 만 직접 읽는다. 그래서 다른 칸이 틀린 정책에서도 장치 이름을 쓴다.
+// lib/private-words.ts 와 커밋 훅 githooks/dispatch.mjs 는 훅 폴더에서 혼자 돌아 이 형식을 거치지 않고 peers[].devices 만 직접 읽는다. 그래서 다른 칸이 틀린 정책에서도 장치 이름을 쓴다.
 // 등록하는 순서는 `orch distribute --help` 에 있다.
 import { isObject } from "../../core/json.ts"
 

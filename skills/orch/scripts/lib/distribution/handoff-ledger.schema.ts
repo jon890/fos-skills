@@ -6,7 +6,7 @@ import { isObject } from "../../core/json.ts"
 export const STORED = {
   path: "~/.cache/orch/distribute/ledger.json",
   summary: "이 맥이 다른 인스턴스로 넘겨 두고 끝나지 않은 기능을 적어 인스턴스마다의 상한을 모든 저장소가 함께 센다.",
-  cleanup: "끝난 줄은 최근 50개만 남긴다. 장부를 잃으면 각 저장소의 상주 루프가 끝나지 않은 보낸 인계 기록으로 줄을 다시 만든다.",
+  cleanup: "끝난 줄은 최근 50개만 남긴다. 장부를 잃으면 각 저장소의 상주 루프가 보낸 인계 기록으로 줄을 다시 만든다.",
 }
 
 // issue-closed 는 이슈가 닫혔다, returned 는 기능이 이 맥으로 되돌아왔다, record-gone 은 인계 기록이 사라졌다
@@ -24,7 +24,7 @@ export type LedgerRow = {
   issue?: string
   // 인계 번호. 송신 함수가 채운다. 없는 예약은 실패하면 바로 지우고, 루프가 죽어 남으면 RESERVE_STALE_MS 뒤 같은 항목의 인계 기록이 없을 때 지운다
   handoff?: string
-  // 줄을 쓴 ISO 시각
+  // 예약하거나 보낸 ISO 시각. 장부를 잃고 다시 만든 줄은 인계 기록의 시각이다
   recordedAt: string
   // 끝난 ISO 시각과 이유. 끝나지 않은 줄에는 없다
   endedAt?: string

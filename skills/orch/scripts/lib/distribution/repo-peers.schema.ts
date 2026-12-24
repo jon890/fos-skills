@@ -6,7 +6,7 @@ import { isText } from "./machine-policy.schema.ts"
 
 export const STORED = {
   path: "peer-boundary.json",
-  summary: "두 맥 협업과 분배에서 이 저장소가 등록한 상대 목록이다.",
+  summary: "orch 루트에 두는, 두 맥 협업과 분배에서 이 저장소가 등록한 상대 목록이다.",
   cleanup: "코디네이터가 상대를 바꿀 때 고친다. 명령이 지우지 않는다.",
 }
 

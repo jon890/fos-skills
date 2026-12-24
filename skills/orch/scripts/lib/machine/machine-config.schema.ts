@@ -34,6 +34,7 @@ export type Capacity = {
   grow_interval_sec?: number
 }
 
+// 상주 루프의 대화 기록 정리와 디스크 알림은 이 절만 읽는다. 저장소 설정에는 같은 키가 없다
 export type Machine = {
   // 이 머신이 사람이 없는 원격 인스턴스인지. 기본 false. `orch config set machine.unattended true --machine` 으로 적는다.
   // 참이면 capacity.worker_max 의 기본값이 3 이고, 코디네이터는 `orch relay --help` 대로 사용자 결정 질문과 확인 요청을 `orch relay ask` 로 그 기능을 넘긴 맥에 전한다.
