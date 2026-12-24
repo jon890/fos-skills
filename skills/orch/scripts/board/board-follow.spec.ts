@@ -8,6 +8,7 @@ import { fileURLToPath } from "node:url"
 import { MemoryGit } from "../../../../modules/testkit/git-memory.ts"
 import { withRun, type Runner } from "../lib/proc.ts"
 import { callMain } from "../../tests/fixtures/in-process.ts"
+import { tagFirst } from "../../tests/helpers/tag-first-git.ts"
 import { test } from "node:test"
 import { MemoryGitHub } from "../../tests/fixtures/github-memory-model.ts"
 import { withGitHub } from "../lib/github/port.ts"
@@ -812,4 +813,19 @@ test("ignore 가 연결 기록을 읽지 못해 실패하면 못 맞춘 머지 �
   const ignored = await s.edit(["ignore", "feat", "70", "--repo", s.repo, "--board", s.board, "--not-main", "테스트"])
   assert.equal(ignored.status, 1)
   assert.deepEqual(Object.keys(withRun(runner, () => unmatchedRecords(s.repo)).feat), ["70"])
+})
+
+test("원격에 기준 브랜치와 이름이 같은 태그가 있어도 새로 머지된 PR 을 본다", (t) => {
+  const s = setup(t, (repo) => [
+    featureItem(repo, "feat", [
+      ["기능 spec", true],
+      ["[ask] 기능 technical-design", false],
+    ]),
+  ])
+  s.tick()
+  sh(s.dev, "push", "-q", "origin", "HEAD:refs/tags/main")
+  s.merge(11, designOps)
+  tagFirst(t, mem, "main")
+  assert.deepEqual(s.tick(), ["BOARD-FOLLOW feat PR #11 link technical-design -> implementation 1/1", "BOARD-FOLLOW-DONE 1"])
+  assert.equal(sh(s.repo, "rev-parse", "refs/remotes/origin/main"), sh(s.dev, "rev-parse", "HEAD"))
 })

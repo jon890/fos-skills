@@ -34,15 +34,19 @@
 //       6     열린 PR 의 base 다                                           `열린 PR 의 base 다` 로 남긴다
 //       7     열린 PR 의 head 다(지우면 그 PR 이 닫힌다)                   `열린 PR 의 head 다` 로 남긴다
 //       8     MERGED 다                                                    지운다
-//       9     CLOSED 이고 `git merge-base --is-ancestor <headRefOid>        지운다. head 커밋이 로컬에 없으면 먼저 `git fetch -q origin <headRefName>`
+//       9     CLOSED 이고 `git merge-base --is-ancestor <headRefOid>        지운다. head 커밋이 로컬에 없으면 먼저 `git fetch -q origin refs/heads/<headRefName>`
 //             origin/<baseRefName>` 가 0 이다(다른 PR 에 합쳐 닫혔다)        로 받는다. 받지 못하면 `head 커밋을 받지 못했다`,
-//                                                                          origin/<baseRefName> 이 없으면 `base 를 찾지 못했다` 로 남긴다
+//                                                                          원격에 base 가 없으면 `base 를 찾지 못했다` 로 남긴다.
+//                                                                          origin/<baseRefName> 이 원격 끝과 다르면 받고, 받지 못하면
+//                                                                          `base 를 받지 못했다` 로 남긴다
 //       10    그 밖(CLOSED 이고 head 가 base 에 없다. 버린 작업일 수 있다)  `CLOSED 이고 head 가 base 에 없다` 로 남긴다
 import type { Log, Owners } from "./shared.ts"
 import type { StepContext, StepResult, StepState } from "./context.ts"
 import type { PrListQuery } from "../../lib/github/types.ts"
 import { github, jsonResult } from "../../lib/github/port.ts"
 import { git, lines } from "./shared.ts"
+import { git as gitExact } from "../../lib/git.ts"
+import { baseRefspec, retryRefLock } from "../../lib/pr/merge-readiness.ts"
 import { hasCommit, longLivedReason } from "./prs.ts"
 import { isObject } from "../../core/json.ts"
 
@@ -142,6 +146,7 @@ function usedRemoteNames(repo: string, worktreeBranches: Set<string>): Map<strin
 function remoteVerdict(
   repo: string,
   name: string,
+  heads: ReadonlyMap<string, string>,
   tip: string,
   prs: ClosedPr[],
   base: string,
@@ -159,11 +164,17 @@ function remoteVerdict(
   if (open.heads.has(name)) return { keep: "열린 PR 의 head 다" }
   if (pr.state === "MERGED") return { pr }
   if (!hasCommit(repo, tip)) {
-    git(repo, "fetch", "-q", "origin", pr.headRefName)
+    // 이름만 적으면 git 이 이름이 같은 태그를 먼저 받는다
+    git(repo, "fetch", "-q", "origin", `refs/heads/${pr.headRefName}`)
     if (!hasCommit(repo, tip)) return { keep: "head 커밋을 받지 못했다" }
   }
   const target = `refs/remotes/origin/${pr.baseRefName}`
-  if (!pr.baseRefName || git(repo, "rev-parse", "--verify", "-q", target).code !== 0) return { keep: "base 를 찾지 못했다" }
+  const baseTip = heads.get(pr.baseRefName)
+  if (baseTip === undefined) return { keep: "base 를 찾지 못했다" }
+  // 처음의 전체 fetch 가 실패했으면 origin/<base> 가 옛 커밋이다. 그사이 다시 쓴 base 에는 head 가 없을 수 있어 옛 커밋으로 판정하지 않는다
+  if (git(repo, "rev-parse", "--verify", "-q", target).out !== baseTip && retryRefLock(() => gitExact(repo, ["fetch", "-q", "origin", baseRefspec(pr.baseRefName)])).code !== 0) {
+    return { keep: "base 를 받지 못했다" }
+  }
   if (git(repo, "merge-base", "--is-ancestor", tip, target).code === 0) return { pr }
   return { keep: "CLOSED 이고 head 가 base 에 없다" }
 }
@@ -190,7 +201,7 @@ function sweepRemoteBranches(repo: string, base: string, apply: boolean, owners:
   for (const [name, group] of byName) {
     const tip = heads.get(name)
     if (tip === undefined) continue
-    const verdict = remoteVerdict(repo, name, tip, group, base, open, used)
+    const verdict = remoteVerdict(repo, name, heads, tip, group, base, open, used)
     if ("keep" in verdict) {
       log(`원격 브랜치 남김 ${name}: ${verdict.keep}`)
       continue

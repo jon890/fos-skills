@@ -23,11 +23,12 @@ import type { Launch } from "../../lib/launch/launched-workers.schema.ts"
 import { relaunchHoldAt } from "../../lib/launch/relaunch-hold.ts"
 import { cwdAll } from "../../lib/process.ts"
 import { git as gitExact } from "../../lib/git.ts"
+import { baseRefspec, retryRefLock } from "../../lib/pr/merge-readiness.ts"
 import { run } from "../../lib/proc.ts"
 import { branchesOf } from "../../lib/spec/spec.ts"
 import { heldDispatches, isLive } from "../../lib/worker/worker-state.ts"
 import { startedOutsideOrca } from "./processes.ts"
-import { longLivedReason, lookupOf, prCandidates, prList } from "./prs.ts"
+import { hasCommit, longLivedReason, lookupOf, prCandidates, prList } from "./prs.ts"
 import { git, lines, readText, truthy, unquoteGit, type Pr, type Terminal } from "./shared.ts"
 import { externalLaunched, launchedOwn } from "./terminals.ts"
 
@@ -229,7 +230,8 @@ export async function collectOrphans({ repo, base, allWorkers, now = Date.now(),
     return listed.ok ? listed.holders.map((h) => ({ pid: String(h.pid), cwd: h.cwd })) : null
   })
   const processes = once("프로세스", psRows)
-  const fetched = once("origin fetch", () => (git(repo, "fetch", "-q", "origin", base).code === 0 ? true : null))
+  // 이름만 적으면 이름이 같은 태그를 받고 origin/<기준> 은 옛 커밋으로 남는다
+  const fetched = once("origin fetch", () => (retryRefLock(() => gitExact(repo, ["fetch", "-q", "origin", baseRefspec(base)])).code === 0 ? true : null))
   const config = once("설정", () => loadConfig(repo))
   const extraRebuildable = once("cleanup.orphan.rebuildable 설정", () => readKeys(loadConfig(repo), "cleanup", ["orphan"]).orphan?.rebuildable ?? [])
   // 대상마다 같은 docker 조회를 되풀이하지 않는다
@@ -477,7 +479,11 @@ function openPrCheck(repo: string, base: string, branch: string, tip: string, ba
       failed = true
       continue
     }
-    for (const pr of listed.prs) if (countsAsOwn(repo, tip, pr, exact)) prs.push(pr)
+    for (const pr of listed.prs) {
+      if (countsAsOwn(repo, tip, pr, exact)) prs.push(pr)
+      // head 를 받지 못해 조상 관계를 모르는 열린 PR 이다. 없는 것으로 세지 않는다
+      else if (pr.state === "OPEN" && !truthy(pr.isCrossRepository) && truthy(pr.headRefOid) && !hasCommit(repo, String(pr.headRefOid))) failed = true
+    }
   }
   const open = prs.find((pr) => pr.state === "OPEN")
   return { check: open ? block(`열린 PR #${open.number}`) : failed ? unknown("PR 조회 실패") : PASS, prs, failed }

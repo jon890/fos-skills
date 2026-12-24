@@ -142,6 +142,7 @@ import { deployVerdict, parseRuns } from "../core/deploy.ts"
 import type { DeployVerdict, RunRow } from "../core/deploy.ts"
 import { git, mainCheckout } from "../lib/git.ts"
 import { deliveryRequestItems } from "../lib/coordinator/requests.ts"
+import { baseRefspec } from "../lib/pr/merge-readiness.ts"
 import { PrLookup } from "../lib/pr/pr-lookup.ts"
 import { closeUnjudged, hasActiveWorker, holdsClose, judgeLastPr, rulesFrom } from "../lib/pr/last-pr.ts"
 import { boardSettings, eventKinds, eventNumbers, hasPrGroup, prStages, stagesOf } from "../lib/board/milestones.ts"
@@ -373,7 +374,8 @@ function deployedNow(repo: string, num: string, deploy: { workflow: string; bran
   const oid = commit && typeof commit === "object" ? String((commit as { oid?: unknown }).oid ?? "").trim() : ""
   if (!/^[0-9a-f]{7,64}$/.test(oid)) return "wait"
   if (cache.runs === null) {
-    git(repo, ["fetch", "-q", "origin", deploy.branch])
+    // 이름만 적으면 이름이 같은 태그를 받아, 배포된 커밋이 없어 배포를 영영 확인하지 못한다
+    git(repo, ["fetch", "-q", "origin", baseRefspec(deploy.branch)])
     const runs = outside().deployRuns({ branch: deploy.branch, workflow: deploy.workflow }, { cwd: repo })
     cache.runs = runs.code === 0 ? parseRuns(runs.stdout) : []
   }

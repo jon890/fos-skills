@@ -9,6 +9,7 @@ import { test } from "../../../tests/helpers/repo-path-test.ts"
 import { withCleanupGitHub } from "../../../tests/fixtures/cleanup-github.ts"
 import { fx, git, idleShell, inWorld, save, squashMerge, worktree, type Row } from "../../../tests/fixtures/cleanup-sweep.ts"
 import { orphanGit, type OrphanGit } from "../../../tests/fixtures/orphan-git.ts"
+import { tagFirst } from "../../../tests/helpers/tag-first-git.ts"
 import { COMPARE_MAX_FILES } from "../../lib/cleanup/disposable.ts"
 import { followupsFile } from "../../lib/advance/followups.ts"
 import { allWorkers } from "../../lib/cleanup/ownership.ts"
@@ -91,6 +92,34 @@ describe("주인 없는 대상의 수집", () => {
     const target = await of("done")
     assert.equal(target.verdict.kind, "delete", target.verdict.reasons.join(" / "))
     assert.ok(target.fingerprint)
+  })
+
+  test("원격에 기준 브랜치와 이름이 같은 태그가 있어도 지금 기준 브랜치로 커밋이 들어갔는지 본다", async (t) => {
+    const path = worktree("tagged-base")
+    const head = git("-C", path, "rev-parse", "HEAD")
+    const origin = git("-C", fx.repo, "remote", "get-url", "origin")
+    git("-C", origin, "update-ref", "refs/tags/main", "refs/heads/main")
+    git("-C", origin, "update-ref", "refs/heads/main", head)
+    tagFirst(t, fx.git, "main")
+    assert.equal(await kind("tagged-base"), "delete", await reasons("tagged-base"))
+    assert.equal(git("-C", fx.repo, "rev-parse", "refs/remotes/origin/main"), head)
+  })
+
+  test("기준 브랜치를 받지 못하면 옛 기준에 커밋이 있어도 모름이다", async () => {
+    merged("no-fetch")
+    const run = fx.git.run.bind(fx.git)
+    fx.git.run = (args, call) => (args.includes("fetch") ? { code: 128, stdout: "", stderr: "fatal: unable to access\n", timedOut: false } : run(args, call))
+    const target = await of("no-fetch")
+    assert.equal(target.checks.commits?.state, "unknown")
+    assert.notEqual(target.verdict.kind, "delete")
+  })
+
+  test("이름만 비슷한 열린 PR 의 head 를 받지 못하면 PR 이 없다고 보지 않고 모름이다", async () => {
+    worktree("me/variant", { commits: 0, push: false })
+    fx.prs.variant = ["OPEN", "f".repeat(40)]
+    const target = await of("me/variant")
+    assert.equal(target.checks.openPr?.state, "unknown", target.verdict.reasons.join(" / "))
+    assert.notEqual(target.verdict.kind, "delete")
   })
 
   test("squash 머지 뒤 커밋이 더 있으면 남은 작업으로 알린다", async () => {

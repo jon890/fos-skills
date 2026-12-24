@@ -217,7 +217,9 @@ export type DeploySettings = { workflow: string; branch: string }
 export function deployedNow(repo: string, merge: string, deploy: DeploySettings, cache: { runs: RunRow[] | null }): boolean {
   if (!/^[0-9a-f]{7,64}$/i.test(merge)) return false
   if (cache.runs === null) {
-    git(repo, ["fetch", "-q", "origin", deploy.branch])
+    // 이름만 적으면 이름이 같은 태그를 받아, 배포된 커밋이 없어 배포를 영영 확인하지 못한다.
+    // baseRefspec 과 같은 값이다. lib/pr/merge-readiness.ts 를 불러오면 import 가 순환해 여기 적는다
+    git(repo, ["fetch", "-q", "origin", `+refs/heads/${deploy.branch}:refs/remotes/origin/${deploy.branch}`])
     const runs = outside().deployRuns({ branch: deploy.branch, workflow: deploy.workflow }, { cwd: repo })
     cache.runs = runs.code === 0 ? parseRuns(runs.stdout) : []
   }
