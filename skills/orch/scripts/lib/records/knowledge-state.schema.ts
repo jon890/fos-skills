@@ -1,5 +1,5 @@
-// store/notes/knowledge.json 의 형식. 읽는 곳은 lib/records/knowledge-due.ts, 쓰는 곳은 lib/records/knowledge-state.ts 다.
-// 지식 묶음 단계의 진행 표시다. 쓰기는 후보와 같은 knowledge/.lock 잠금 안에서 한다.
+// store/notes/knowledge.json 의 형식. 읽는 곳은 lib/records/knowledge-due.ts 의 readKnowledgeState, 쓰는 곳은 lib/records/knowledge-state.ts 의 writeState 다.
+// 지식 묶음 단계의 진행 표시다. 쓰기는 lib/records/knowledge.ts 가 후보와 같은 knowledge/.lock 잠금 안에서 부른다.
 // 근거는 docs/features/knowledge/knowledge-candidates/design.md 의 「묶음 단계와 진행 표시」 다
 import { isObject } from "../../core/json.ts"
 import { parseBundleKey } from "../../core/knowledge-bundle-key.ts"
@@ -21,7 +21,7 @@ export type PublicDay = {
   candidates: PayloadCandidate[]
 }
 
-// 묶음 확인본의 본문 해시(sha256)와 후보 범위. 후보 범위는 후보 id 마다 사실 줄 수다
+// 묶음 확인본의 본문 해시(sha256)와 후보 범위. 확인본이 없던 옛 첫 카드에서 만든 것은 본문 대신 후보 범위의 JSON 을 해시한다. 후보 범위는 후보 id 마다 사실 줄 수다
 export type BundleSnapshot = { hash: string; candidates: Record<string, number> }
 
 // 카드에 보인 HTML 의 해시(sha256)와 그 카드가 가리키는 확인본
@@ -32,7 +32,7 @@ export type KnowledgeDay = {
   candidates: Record<string, number>
   // 승인을 확인한 카드. 채팅 승인이면 version 이 "chat" 이다. 승인 전이면 null
   approved: { card: string; version: number | "chat" } | null
-  // 전송 ID 와 요청 번호. ID 는 보내기 전에, 번호는 받은 뒤 적는다. 번호를 받기 전에는 number 가 null, 보내기 전에는 전체가 null 이다
+  // 전송 ID 와 요청 번호. ID 는 보내기 전에, 번호는 받은 뒤 적는다. 번호를 받기 전이거나 직접 처리해 요청을 보내지 않은 묶음은 number 가 null, 보내기 전에는 전체가 null 이다
   delivery: { id: string; number: number | null } | null
   // 처음 보낸 Run. 다시 보낼 때도 이 Run 으로 보낸다. 보내기 전이면 null
   run: string | null
@@ -40,7 +40,7 @@ export type KnowledgeDay = {
   public?: PublicDay
   // 실패 회신으로 다시 열린 후보 id
   returned?: string[]
-  // 요청 번호를 후보 상태에 아직 반영하지 않았으면 false, 반영했으면 true 다. 이 칸이 없는 옛 요청은 기존 후보 상태를 유지한다
+  // 요청 번호를 후보 상태에 아직 반영하지 않았으면 false, 반영했거나 직접 처리했으면 true 다. 이 칸이 없는 옛 요청은 기존 후보 상태를 유지한다
   applied?: boolean
   // 채팅에서 확인한 카드 버전
   chatVersion?: number
@@ -54,12 +54,12 @@ export type KnowledgeDay = {
   bindings?: Record<string, BundleBinding>
   // 갱신하기 전의 옛 첫 카드 범위. previewSha 는 그 카드의 미리보기 해시이고, 미리보기가 없었으면 null 이다
   legacy?: { version: number; previewSha: string | null; candidates: Record<string, number> }
-  // 승인을 쓴 직후의 복구 정보. 승인 기록과 진행 표시 사이에서 끊겨도 이 묶음으로 이어 보낸다
+  // 승인을 쓴 직후에 끊겼을 때의 복구 정보. 승인을 쓰기 전에 적고, 승인을 쓰지 못했거나 approved 를 적으면 지운다. 남아 있고 카드가 쓴 상태면 이 확인본으로 이어 보낸다
   pending?: { version: number; binding: BundleBinding }
 }
 
 export type KnowledgeState = {
-  // 마지막으로 회신을 읽은 묶음 날짜(YYYY-MM-DD). 읽은 적이 없으면 null
+  // 보낸 결과 읽기(syncReplies)가 마지막으로 돈 묶음 날짜(YYYY-MM-DD). 읽지 못한 회신이 있어도 바뀐다. 돈 적이 없으면 null
   syncedOn: string | null
   // 열쇠는 그날 첫 묶음이면 `<날짜>`, 두 번째부터 `<날짜>-<순번>` 이다. 날짜는 한국 시간 06시에 바뀐다
   days: Record<string, KnowledgeDay>

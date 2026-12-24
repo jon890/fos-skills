@@ -21,12 +21,12 @@ export type Move = {
 }
 
 export type Moves = {
-  // 처음 옮기기 시작한 시각(ISO 8601 UTC)
+  // 이 파일을 만든 옮기기를 시작한 시각(ISO 8601 UTC). 비어서 지운 뒤 다시 만들면 새 시각이다
   migratedAt: string
   moves: Move[]
 }
 
-// null(파일이 없거나 깨졌다)이면 null 이다. from 이나 to 가 글이 아닌 항목은 빼고, 형식이 다른 칸은 비운다
+// null(파일이 없거나 깨졌다)이면 null 이다. from 이나 to 가 글이 아닌 항목은 뺀다. at 과 trashed 는 검사하지 않는다. migratedAt 과 moves 는 형식이 다르면 비운다
 export function parseMoves(value: unknown): Moves | null {
   if (value === null) return null
   const data = objectOr(value)

@@ -10,11 +10,11 @@ export const STORED = {
 
 export type CompactMark = {
   version: 1
-  // 압축한 세션의 id. 파일 이름과 같고, 영문, 숫자, `-`, `_` 만이 아니면 파일을 쓰지 않는다
+  // 압축한 세션의 id. 파일 이름과 같고, 영문, 숫자, `-`, `_` 만이 아니면 파일을 만들지 않는다
   session_id: string
   // 압축 전 대화 기록 파일의 경로
   transcript_path: string
-  // 훅 입력이 알린 압축의 계기(manual, auto). 없으면 null
+  // 훅 입력이 알린 압축의 계기(`auto` 등). 없으면 null
   trigger: string | null
   // 압축 때 대화 기록 파일의 바이트 수. 읽지 못했으면 null
   size: number | null
@@ -22,7 +22,7 @@ export type CompactMark = {
   at: string
 }
 
-// 다른 세션의 기록이거나 대화 기록 위치가 없으면 null 이다. 나머지 칸은 형식이 다르면 비운다
+// 다른 세션의 기록이거나 대화 기록 위치가 없으면 null 이다. trigger 와 size 는 형식이 다르면 null, at 은 글로 바꾼 값이다
 export function parseCompactMark(value: unknown, sessionId: string): CompactMark | null {
   if (!isObject(value) || value.session_id !== sessionId || typeof value.transcript_path !== "string") return null
   return {

@@ -1,6 +1,6 @@
 // store/gh/rate-limit.json 의 형식. 읽고 쓰는 곳은 lib/github/gh-rate-limit.ts 다.
-// 머신 폴더의 github/rate-limit.json 도 형식이 같다. 그 파일만 machineAccount 칸이 없고 account 에 그 값이 든다.
-// 이 저장소의 파일은 이것만 읽는 옛 버전과 함께 돌 때 쓰려고 적는다. 읽을 때는 둘 다 본다
+// 머신 폴더의 github/rate-limit.json 도 이 형식이다. 머신 폴더의 파일에는 machineAccount 칸이 없고, 같은 값이 account 에 든다.
+// 저장소의 파일만 읽는 옛 버전과 함께 돌 때를 위해 같은 표시를 두 파일에 모두 적는다. 읽을 때도 둘 다 본다
 import { isObject } from "../../core/json.ts"
 
 export const STORED = {

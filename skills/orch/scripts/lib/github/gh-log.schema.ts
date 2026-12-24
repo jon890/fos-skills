@@ -21,7 +21,7 @@ export type GhCall = {
   command: string
   // REST 호출의 종류. 저장소 이름, 번호, SHA, 브랜치 같은 값은 `*` 로 가린다(gh-budget.ts 의 apiEndpoint). REST 호출이 아니거나 종류를 모르면 없다
   endpoint?: string
-  // 부르는 쪽이 이름을 주지 않았으면 없다
+  // 부르는 쪽이 이름을 주지 않았고 저장소 주소 조회도 아니면 없다
   lookup?: GhLookup
   // 잠금을 기다린 시간까지 더한 걸린 시간(ms)
   durationMs: number

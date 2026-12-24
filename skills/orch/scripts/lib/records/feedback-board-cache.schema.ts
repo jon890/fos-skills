@@ -23,7 +23,7 @@ export type FeedbackBoardCache = {
   entries: FeedbackBoardEntry[]
 }
 
-// 시각이나 목록이 없으면 null 이다. 항목의 칸은 검사하지 않는다. 다른 값은 지금 후보와 맞지 않아 세지 않는다
+// 시각이나 목록이 없으면 null 이다. 항목은 검사하지 않는다. 칸의 값이 틀린 항목은 지금 후보와 맞지 않아 세지 않지만, null 인 항목이 있으면 세는 쪽이 오류를 낸다
 export function parseFeedbackBoardCache(value: unknown): FeedbackBoardCache | null {
   return isObject(value) && typeof value.at === "number" && Array.isArray(value.entries) ? { at: value.at, entries: value.entries } : null
 }

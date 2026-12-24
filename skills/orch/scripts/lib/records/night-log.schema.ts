@@ -1,5 +1,5 @@
 // store/notes/night-log.json 의 형식. 읽고 쓰는 곳은 lib/records/night-log.ts 다.
-// 같은 이름 옆 .lock 을 잡고 임시 파일을 쓴 뒤 이름을 바꾼다. 훅과 상주 루프는 알린 날짜 칸만 바꾼다. 사람 없는 원격 인스턴스에서는 쓰지 않는다.
+// 같은 이름 옆 .lock 을 잡고 임시 파일을 쓴 뒤 이름을 바꾼다. 훅과 상주 루프는 알린 날짜 칸만 바꾼다. 사람 없는 원격 인스턴스에서는 쓰지 않는다(instance-distribution 설계 DECISION29).
 // 아래 날짜는 모두 YYYY-MM-DD 이고 한국 시간 06시에 바뀐다(nightDate)
 import { isObject } from "../../core/json.ts"
 
@@ -10,7 +10,7 @@ export const STORED = {
 }
 
 export type RecordProgress = {
-  // 이 기록을 담아 보고한 요약의 id(`summary-<해시 12자>`). 아직 보고하지 않았으면 null
+  // 이 기록을 담아 보고한 요약의 id(`summary-<해시 12자>`). 아직 보고하지 않았으면 null. 옛 파일의 옛 카드 id(`night-summary-<해시 12자>`)는 그대로 읽는다
   summary: string | null
   // 열쇠는 물을 항목의 해시 12자, 값은 보드에 올린 결정 필요 항목의 id 나 옛 질문 카드의 id 다
   asks: Record<string, string>

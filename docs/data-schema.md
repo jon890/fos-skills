@@ -76,8 +76,8 @@
 | 경로 | 담는 것 | 형식 |
 | --- | --- | --- |
 | `store/gh/cache/<키>.json` | orch 가 감싼 gh 읽기 조회의 응답과 만료 시각을 적어 같은 조회를 다시 부르지 않게 한다. | [`gh-cache.schema.ts`](../skills/orch/scripts/lib/github/gh-cache.schema.ts) |
-| `store/gh/cache/scope-<범위>` | gh 응답 캐시의 범위마다 마지막 쓰기를 나타내는 글을 적어, 달라진 범위의 옛 응답을 쓰지 않게 한다. | [`gh-cache-scope.schema.ts`](../skills/orch/scripts/lib/github/gh-cache-scope.schema.ts) |
-| `store/gh/generation` | 저장소의 gh 응답 캐시를 모두 무효로 한 마지막 때를 나타내는 글이다. | [`gh-generation.schema.ts`](../skills/orch/scripts/lib/github/gh-generation.schema.ts) |
+| `store/gh/cache/scope-<범위>` | gh 응답 캐시의 범위마다 쓰기가 있을 때 바뀌는 UUID 를 적어, 쓰기 전에 받은 응답을 돌려주지 않게 한다. | [`gh-cache-scope.schema.ts`](../skills/orch/scripts/lib/github/gh-cache-scope.schema.ts) |
+| `store/gh/generation` | 저장소의 gh 응답 캐시를 모두 무효로 할 때 바뀌는 UUID 를 적어, 그 전에 받은 응답을 돌려주지 않게 한다. | [`gh-generation.schema.ts`](../skills/orch/scripts/lib/github/gh-generation.schema.ts) |
 | `store/gh/logs/<UTC 날짜>.jsonl` | orch 가 감싼 gh 호출마다 명령, 걸린 시간, 캐시 적중, 부른 단계를 한 줄씩 적는다. | [`gh-log.schema.ts`](../skills/orch/scripts/lib/github/gh-log.schema.ts) |
 | `store/gh/rate-limit.json` | 이 저장소의 호출이 받은 GitHub API 한도 초과를 계정, 호스트, 자원마다 적어 풀릴 때까지 gh 를 부르지 않게 한다. | [`gh-rate-limit.schema.ts`](../skills/orch/scripts/lib/github/gh-rate-limit.schema.ts) |
 
@@ -450,7 +450,7 @@ orch 5.2.0은 `queue.before`, `queue.verify_merged`, `queue.after_merged`,
 | --- | --- | --- |
 | `github/budget.json` | 남은 GitHub 한도의 공유 기록. `[{account, host, at, resources}]` 이고 `resources` 는 `gh api rate_limit` 응답의 자원별 `{remaining, limit, reset}` 이다. `account` 는 `rate-limit.json` 과 같은 해시, `at` 은 ms 시각이다. 같은 인증 주체와 호스트가 저장소와 상관없이 1분 동안 나눠 읽고, 머지 전 검사와 머지 큐의 대기, 상주 루프의 느린 틱이 남은 비율로 간격을 늘린다. 형식과 규칙은 `skills/orch/scripts/lib/github/gh-rate-limit.ts` 가 소유한다. 임시 파일을 쓴 뒤 이름을 바꾼다 | 새 기록을 적을 때 1분이 지난 항목을 뺀다. 지워도 된다 |
 | `github/budget-headers.json` | 실제 조회의 응답 헤더로 읽은 남은 한도. 형식과 쓰는 곳은 `github/budget.json` 과 같고 5분 동안 나눠 읽는다 | 새 기록을 적을 때 5분이 지난 항목을 뺀다. 지워도 된다 |
-| `github/rate-limit.json` | GitHub API 한도 초과 공유 표시. `[{account, host, resource, until, at}]` 이고 `account` 는 인증 환경 변수와 gh 로그인 파일의 위치, 고친 시각의 해시 앞 16자(토큰과 로그인 이름은 적지 않는다), `until` 과 `at` 은 ms 시각이다. `until` 까지 이 머신의 모든 저장소에서 같은 인증 주체, 호스트, 자원의 gh 호출을 건너뛴다. 형식은 `skills/orch/scripts/lib/github/gh-rate-limit.ts` 가 소유한다. 임시 파일을 쓴 뒤 이름을 바꾼다 | 새 표시를 적을 때 지난 항목을 뺀다. 지워도 된다. 지우면 다음 한도 초과가 다시 적는다 |
+| `github/rate-limit.json` | GitHub API 한도 초과 공유 표시. `[{account, host, resource, until, at}]` 이고 `account` 는 인증 환경 변수와 gh 로그인 파일의 위치, 고친 시각의 해시 앞 16자(토큰과 로그인 이름은 적지 않는다), `until` 과 `at` 은 ms 시각이다. `until` 까지 이 머신의 모든 저장소에서 같은 인증 주체, 호스트, 자원의 gh 호출을 건너뛴다. 형식은 `skills/orch/scripts/lib/github/gh-rate-limit.schema.ts` 가 소유한다. 임시 파일을 쓴 뒤 이름을 바꾼다 | 새 표시를 적을 때 지난 항목을 뺀다. 지워도 된다. 지우면 다음 한도 초과가 다시 적는다 |
 | `session-versions/<pid>.json` | 도는 세션이 쓰는 플러그인 버전 `{marked_at, hook, orch}`. `hook` 은 훅의 버전, `orch` 는 그 환경에서 `orch` 명령이 고르는 버전(고르지 못하면 `null`)이다. 형식은 `skills/orch/scripts/lib/machine/session-version.ts` 머리 주석이 소유한다 | 그 프로세스가 끝난 뒤 다른 표시를 쓸 때 |
 | `worker-holds/<해시>.json` | `orch worker send` 가 전달한 대기 조건 `{condition}`. 파일 이름은 dispatch id 의 SHA-256 이다. 같은 머신의 루프는 이 기록을 보고 worker 에게 재촉을 보내지 않는다 | 같은 dispatch 에 새 대기 조건 없이 메시지를 전달하면 지운다 |
 | `worker-pauses/<해시>.json` | `orch worker pause` 가 남긴 일시 중지 표시 `{dispatch, run, repo, reason, at, ended?}`. 파일 이름은 dispatch id 의 SHA-256 이다. 뜻과 루프가 하지 않는 일은 `skills/orch/scripts/lib/worker/pause.ts` 머리 주석이 소유한다 | `orch worker unpause` 가 지운다. 그 dispatch 가 끝나거나 해제되면 `repo` 의 루프가 완료 보고를 확인하고 다음 틱에 지운다 |
