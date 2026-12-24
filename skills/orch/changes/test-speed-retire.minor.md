@@ -1,3 +1,0 @@
-- `orch test-times bench -- <명령>` 으로 기준 커밋과 작업 폴더의 테스트 시간을 번갈아 재 비교해요.
-- 호환성: `test-speed` 스킬이 없어졌어요. 전후 비교는 `orch test-times bench` 를 쓰고 줄인 확인은 PR 본문에 적어요.
-- 호환성: `v8-coverage.ts` 와 `ci-runs.ts` 는 없앴어요. 필요하면 git 이력에서 꺼내요.
