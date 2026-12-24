@@ -23,7 +23,7 @@ import { reclaim } from "../coordinator/events.ts"
 import { isLoopProcess } from "../coordinator/loop.ts"
 import { mainCheckout } from "../git.ts"
 import { readSessionMark } from "../machine/session-version.ts"
-import { LEFTOVER } from "../owner-lock.ts"
+import { holderAlive, LEFTOVER, modifiedAt } from "../owner-lock.ts"
 import { orchDir } from "../paths.ts"
 import { alive, pidFileAlive, PS_ENV, startMs } from "../process.ts"
 import { run } from "../proc.ts"
@@ -217,8 +217,11 @@ export function whyNotMove(place: Place, table: Process[] | null = processTable(
 
 type Lock = { name: string; owned: () => boolean; release: () => void }
 
+// 잠금의 pid 가 아직 그 잠금을 쥔 프로세스인지. pid 를 다시 받은 다른 프로세스는 주인이 아니다. since 는 잠금의 수정 시각이다
+type Holds = (pid: number, since: number) => boolean
+
 // pid 를 적는 잠금을 한 번 잡는다. 이 프로세스가 이미 쥐었으면 놓지 않는 잠금으로 낸다. 다른 쪽이 쥐었으면 null
-function takePidLock(place: Place, name: "takeover.lock" | "loop-runs.lock" | "loop.lock", holds: (pid: number) => boolean): Lock | null {
+function takePidLock(place: Place, name: "takeover.lock" | "loop-runs.lock" | "loop.lock", holds: Holds): Lock | null {
   const file = stateFile(place, name)
   const mine = (lock: string) => existsSync(lock) && readFileSync(lock, "utf8").trim() === String(process.pid)
   const owned = () => file.read(mine)
@@ -240,7 +243,7 @@ function takePidLock(place: Place, name: "takeover.lock" | "loop-runs.lock" | "l
       const seen = existsSync(lock) ? readFileSync(lock, "utf8") : null
       if (seen === null) continue
       const pid = Number(seen.trim() || Number.NaN)
-      if (Number.isInteger(pid) ? holds(pid) : holderOf(lock) !== null) return null
+      if (Number.isInteger(pid) ? holds(pid, modifiedAt(lock)) : holderOf(lock) !== null) return null
       if (reclaim(lock, seen) === "wait") return null
     }
     return null
@@ -261,10 +264,10 @@ function takeQueueLock(place: Place): Lock | null {
 
 // 이 루트의 상주 루프가 도는지. 이 프로세스가 쥔 잠금은 세지 않는다
 export function loopRuns(place: Place): boolean {
-  const pid = readState(place, (state) => holderOf(state.at("loop.lock")))
+  const { pid, since } = readState(place, (state) => ({ pid: holderOf(state.at("loop.lock")), since: modifiedAt(state.at("loop.lock")) }))
   // 쥔 쪽을 알 수 없으면 도는 것으로 본다
   if (pid === null || pid === "?") return pid !== null
-  return pid !== process.pid && isLoopProcess(pid) !== false
+  return pid !== process.pid && isLoopProcess(pid, { repo: place.repo, since }) !== false
 }
 
 export type RunMove = { to: Layout; trash: string; handedOver?: readonly string[] }
@@ -280,9 +283,9 @@ export function moveWhenIdle(place: Place, options: RunMove, look: () => Process
   if (early !== null) return { kind: "deferred", reason: early }
   const locks: Lock[] = []
   const takes: [string, () => Lock | null][] = [
-    ["다른 세션이 상주 루프를 넘겨받는 중이다", () => takePidLock(place, "takeover.lock", alive)],
-    ["다른 세션이 상주 루프에 Run 을 등록하는 중이다", () => takePidLock(place, "loop-runs.lock", alive)],
-    ["상주 루프가 돈다", () => takePidLock(place, "loop.lock", (pid) => alive(pid) && isLoopProcess(pid) !== false)],
+    ["다른 세션이 상주 루프를 넘겨받는 중이다", () => takePidLock(place, "takeover.lock", holderAlive)],
+    ["다른 세션이 상주 루프에 Run 을 등록하는 중이다", () => takePidLock(place, "loop-runs.lock", holderAlive)],
+    ["상주 루프가 돈다", () => takePidLock(place, "loop.lock", (pid, since) => isLoopProcess(pid, { repo: place.repo, since }) !== false)],
     ["머지 큐가 돈다", () => takeQueueLock(place)],
   ]
   try {
