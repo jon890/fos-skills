@@ -144,6 +144,27 @@ describe("orch cleanup discard", () => {
     exists(path, done.out)
   })
 
+  test("삭제 직전 PR 조회 동안 생긴 파일이 있으면 지우지 않는다", async () => {
+    const path = leftover("late-file")
+    const { out } = await discard(path)
+    fx.lateFile = join(path, "late.txt")
+    const done = await discard(path, "--confirm", fingerprint(out))
+    assert.equal(done.code, 1, done.out)
+    has(done.out, "미리 본 뒤 내용이 바뀌었다")
+    exists(path, done.out)
+  })
+
+  test("초기화한 서브모듈이 있는 워크트리는 버리지 않는다", async () => {
+    const path = leftover("with-sub")
+    mkdirSync(join(path, "sub"), { recursive: true })
+    writeFileSync(join(path, "sub", ".git"), "gitdir: elsewhere\n")
+    world.gitlinks.set(path, ["sub"])
+    const done = await discard(path)
+    assert.equal(done.code, 1, done.out)
+    has(done.out, "초기화한 서브모듈이 있다: sub")
+    exists(path, done.out)
+  })
+
   test("삭제 직전에 열린 PR 을 다시 읽지 못하면 남긴다", async () => {
     const path = leftover("recheck")
     const { out } = await discard(path)

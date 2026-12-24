@@ -343,6 +343,24 @@ describe("주인 없는 대상의 수집", () => {
     )
   })
 
+  test("초기화한 서브모듈이 있으면 그 확인이 막아 지울 대상이 되지 않는다", async () => {
+    const path = merged("submodule")
+    mkdirSync(join(path, "sub"), { recursive: true })
+    writeFileSync(join(path, "sub", ".git"), "gitdir: elsewhere\n")
+    world.gitlinks.set(path, ["sub"])
+    const target = await of("submodule")
+    assert.deepEqual(target.checks.submodules, { state: "block", reason: "초기화한 서브모듈이 있다: sub" })
+    assert.notEqual(target.verdict.kind, "delete")
+  })
+
+  test("지운 서브모듈의 저장소가 워크트리의 git 폴더에 남아 있으면 지울 대상으로 보지 않는다", async () => {
+    const path = merged("deinit")
+    const dir = git("-C", path, "rev-parse", "--absolute-git-dir")
+    mkdirSync(join(dir, "modules", "sub"), { recursive: true })
+    assert.equal(await kind("deinit"), "keep", await reasons("deinit"))
+    assert.match(await reasons("deinit"), /서브모듈 저장소가 남아 있다/)
+  })
+
   test("기준과 release 브랜치, 열린 PR 의 base 는 대상이 아니다", async () => {
     git("-C", fx.repo, "branch", "release/1.0")
     git("-C", fx.repo, "branch", "parent")

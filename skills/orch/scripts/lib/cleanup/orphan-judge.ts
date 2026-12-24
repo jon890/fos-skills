@@ -7,7 +7,7 @@ export const PASS: Check = { state: "pass" }
 export const block = (reason: string): Check => ({ state: "block", reason })
 export const unknown = (reason: string): Check => ({ state: "unknown", reason })
 
-// owner: 주인이 있다. mark: 남김 표시. busy: 사용 중이라 지우지 못한다. work: 남은 작업이 있다
+// owner: 주인이 있다. mark: 남김 표시. busy: 사용 중이거나 git 이 지키는 것이 있어 지우지 못한다. work: 남은 작업이 있다
 export const CHECKS = {
   liveWorker: "owner",
   disconnect: "owner",
@@ -20,6 +20,7 @@ export const CHECKS = {
   processes: "busy",
   containers: "busy",
   nested: "busy",
+  submodules: "busy",
   changes: "work",
   commits: "work",
   stash: "work",

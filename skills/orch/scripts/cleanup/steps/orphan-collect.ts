@@ -141,7 +141,7 @@ function stamp(path: string, rel: string, rebuildable: ReadonlySet<string>, mark
   }
   if (!stat.isDirectory()) return inner && REBUILDABLE_FILE.test(basename(rel)) ? undefined : mark(`${rel}:${stat.size}:${stat.mtimeMs}`)
   const dir = rel.replace(/\/$/, "")
-  const isIgnored = () => git(path, "check-ignore", "-q", `${dir}/`).code === 0
+  const isIgnored = () => git(path, "check-ignore", "-q", dir).code === 0
   if (inner && rebuildable.has(basename(dir)) && (ignored || isIgnored())) return
   const below = inner ? ignored : isIgnored()
   mark(`${dir}/`)
@@ -323,9 +323,24 @@ export async function collectOrphans({ repo, base, allWorkers, now = Date.now(),
       const mark: Mark = (value) => void hash.update(value).update("\0")
       mark(tip)
       if (!path) {
-        checks.terminals = checks.processes = checks.containers = checks.changes = checks.ignored = PASS
+        checks.terminals = checks.processes = checks.containers = checks.submodules = checks.changes = checks.ignored = PASS
         checks.nested = rebasing.has(branch) ? block("이 브랜치를 rebase 중인 워크트리가 있다") : PASS
       } else {
+        const settings = config()
+        // 사용 중. 파일 상태는 삭제 직전 확인에서 가장 늦게 읽어야 해서 이것을 먼저 본다. 여기서 실패해도 남은 작업은 읽는다
+        try {
+          checks.nested = worktrees.some((tree) => tree.path !== path && inside(tree.path, path)) ? block("안에 다른 워크트리가 있다") : PASS
+          checks.terminals = await terminalCheck(repo, path, mine, here, terminals, holders, allWorkers, now)
+          checks.processes = processCheck(path, here, holders, processes)
+          if (!workers.ok || !settings.ok) checks.containers = unknown(!workers.ok ? workers.reason : (settings as { reason: string }).reason)
+          else {
+            const own = finishedReclaims(reclaimCandidates(repo, { worktree: path }), workers.value, () => true)
+            checks.containers = orphanContainers(path, hasCompose(path), own, docker, { sharedProjects: sharedProjects(settings.value) })
+          }
+        } catch (e) {
+          fail(checks, unknown(`확인하지 못했다 (${(e as Error).message.split("\n")[0]})`))
+        }
+
         // 커밋 안 된 변경
         // 첫 항목의 앞 공백이 잘리면 경로가 어긋나므로 trim 하지 않는 git 으로 읽는다
         const status = gitExact(path, ["--no-optional-locks", "status", "--porcelain", "-z", "--untracked-files=all", "--ignore-submodules=none"])
@@ -342,23 +357,17 @@ export async function collectOrphans({ repo, base, allWorkers, now = Date.now(),
                 ? block(`status 에 안 보이게 표시한 파일 ${hidden.length}개`)
                 : PASS
 
-        const settings = config()
+        // index 의 내용. `MM` 처럼 status 글자가 그대로인 변경과 서브모듈을 여기서 읽는다
+        const staged = gitExact(path, ["ls-files", "--stage", "-z"])
+        checks.submodules = submoduleCheck(path, staged)
+
         const ignored = settings.ok ? classifyIgnored({ worktree: path, main: main.path, rebuildable: rebuildableOf(settings.value) }) : ({ ok: false, reason: settings.reason } as const)
         target.keptIgnored = ignored.ok ? ignored.keep : []
         checks.ignored = !ignored.ok ? unknown(ignored.reason) : ignored.keep.length ? block(`남길 무시 파일 ${ignored.keep.length}개`) : PASS
         mark(status.stdout)
+        mark(staged.stdout)
         const rebuildable = new Set([...REBUILDABLE_DIRS, ...(settings.ok ? rebuildableOf(settings.value) : [])])
         for (const list of [entries.map((e) => e.path), hidden, target.keptIgnored]) for (const rel of list) stamp(path, rel, rebuildable, mark)
-
-        // 사용 중
-        checks.nested = worktrees.some((tree) => tree.path !== path && inside(tree.path, path)) ? block("안에 다른 워크트리가 있다") : PASS
-        checks.terminals = await terminalCheck(repo, path, mine, here, terminals, holders, allWorkers, now)
-        checks.processes = processCheck(path, here, holders, processes)
-        if (!workers.ok || !settings.ok) checks.containers = unknown(!workers.ok ? workers.reason : (settings as { reason: string }).reason)
-        else {
-          const own = finishedReclaims(reclaimCandidates(repo, { worktree: path }), workers.value, () => true)
-          checks.containers = orphanContainers(path, hasCompose(path), own, docker, { sharedProjects: sharedProjects(settings.value) })
-        }
       }
       const mineStash = stashes()
       if (mineStash.ok) for (const title of mineStash.value) if (stashOf(title, branch)) mark(title)
@@ -370,6 +379,19 @@ export async function collectOrphans({ repo, base, allWorkers, now = Date.now(),
     }
   }
   return { ok: true, targets }
+}
+
+// `git worktree remove` 가 거절하는 조건과 같다. --force 는 그 보호를 넘으므로 먼저 본다.
+// 서브모듈 안에만 있는 커밋과 무시 파일은 바깥 status 에 나오지 않는다
+function submoduleCheck(path: string, staged: { code: number; stdout: string }): Check {
+  const dir = git(path, "rev-parse", "--absolute-git-dir")
+  if (dir.code !== 0 || staged.code !== 0) return unknown("서브모듈을 확인하지 못했다")
+  const links = staged.stdout.split("\0").filter((row) => row.startsWith("160000 "))
+  const populated = links.map((row) => row.slice(row.indexOf("\t") + 1)).filter((rel) => existsSync(join(path, rel, ".git")))
+  if (populated.length) return block(`초기화한 서브모듈이 있다: ${populated.join(", ")}`)
+  // deinit 하거나 지운 서브모듈의 저장소는 이 워크트리의 git 폴더에 남는다
+  const modules = join(dir.out, "modules")
+  return existsSync(modules) && readdirSync(modules).length ? block("워크트리의 git 폴더에 서브모듈 저장소가 남아 있다") : PASS
 }
 
 // 이미 확인한 값(특히 남은 작업)은 덮지 않고, 아직 못 읽은 확인에 실패를 넣는다. 모두 읽었으면 통과 하나를 바꾼다

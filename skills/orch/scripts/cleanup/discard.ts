@@ -222,8 +222,9 @@ async function remove(repo: string, base: string, where: Where, confirm: string)
     if (verdict.result !== "pass" && verdict.result !== "none") throw new Refused("저장소 핸들러 거부")
     await again()
     await closeShells(path)
-    target = await again()
+    // gh 를 부르는 동안 생긴 파일을 잃지 않게, 상태를 읽는 확인을 삭제 바로 앞에 둔다
     freshOpenPr(repo, base, target)
+    target = await again()
     // --force 한 번은 남김 표시(lock)한 워크트리를 지우지 않는다
     const removed = git(repo, "worktree", "remove", "--force", path)
     if (removed.code !== 0) throw new Refused(removed.stderr.trim().split("\n")[0])
