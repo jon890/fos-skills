@@ -1,15 +1,5 @@
 {
   "loop": [
-    "config-reference.json",
-    "handover.err",
-    "hooks",
-    "hooks.jsonl",
-    "loop-runs",
-    "loop.json",
-    "loop.log",
-    "main-open.json",
-    "movement.json",
-    "takeover.json"
   ],
   "workers": [
     "cloud-sessions.json",

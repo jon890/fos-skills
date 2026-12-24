@@ -13,7 +13,8 @@ import { notifyLimitChecks, recordWorkerLimited, workerLimitedAt } from "../../l
 import { brokenRow, worktreePaths } from "../../lib/worker/workers.ts"
 import type { StepContext, StepResult, StepState } from "./context.ts"
 import { reporter } from "./errors.ts"
-import { log, oneLine, rowsOf, stallEntries } from "./shared.ts"
+import { stallEntries } from "../../core/loop.schema.ts"
+import { log, oneLine, rowsOf } from "./shared.ts"
 
 export async function notifyStepReady(ctx: StepContext, state: StepState): Promise<StepResult> {
   const { report, errors } = reporter(ctx)

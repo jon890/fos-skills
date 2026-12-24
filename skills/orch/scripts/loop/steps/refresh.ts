@@ -52,7 +52,8 @@ import type { Context, StepContext, StepResult, StepState } from "./context.ts"
 import { reporter } from "./errors.ts"
 import { processes, queueTurns } from "./queue-turns.ts"
 import { iso, log, oneLine, ownerOf, relay } from "./shared.ts"
-import type { CiEntry, Lookup, OwnPr } from "./shared.ts"
+import type { CiEntry } from "../../core/loop.schema.ts"
+import type { Lookup, OwnPr } from "./shared.ts"
 import { sendToWorker } from "../../worker/send-to-worker.ts"
 
 // 머리 주석의 「최신화」 3 의 리뷰 봇 기다리기. 기다릴 이유, 없으면 null 이다

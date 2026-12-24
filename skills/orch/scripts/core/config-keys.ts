@@ -216,7 +216,7 @@ export const DEFAULT_STALL_ERROR_RETRIES = 3
 export const DEFAULT_IDLE_MIN = 30
 export const DEFAULT_REFRESH_SLOTS = 0
 
-// pipeline.stall_ticks 의 키. loop/steps/shared.ts 의 StallState 와 같다(core 는 loop 를 import 하지 못한다)
+// pipeline.stall_ticks 의 키. core/loop.schema.ts 의 StallState 와 같다
 export type StallTickState = "error" | "idle"
 
 // pipeline.stall_ticks 의 기본값(stalls.ts 머리 주석의 「멈춤 확인」). idle 은 백그라운드 에이전트를 기다리는 정상 화면과 구분되지 않아 끈다

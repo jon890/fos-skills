@@ -9,7 +9,7 @@
 //   missing  파일이 없다
 // 갱신(refreshInChild): Git 저장소이고 orch 루트가 있을 때만 확인한다. 루트를 새로 만들지 않는다. 낡았거나 없으면 scripts/config/config-reference.ts 를 띄운다.
 //   체크아웃 번들(번들 루트에 .git)은 orch 가 만든 파일이 이미 있으면 바꾸지 않는다. 고치는 중인 체크아웃과 설치본이 같은 파일을 번갈아 다시 쓰지 않게 한다.
-//   생성기가 쓰지 않고 끝나면 <orch 루트>/state/config-reference.json 에 { stamp, reason, at } 을 남긴다. 같은 지문이면
+//   생성기가 쓰지 않고 끝나면 <orch 루트>/state/config-reference.json 에 그 지문을 남긴다(형식은 config-reference.schema.ts). 같은 지문이면
 //   reason kept(Git 이 추적해 보존)는 번들이 바뀔 때까지, failed 는 RETRY_MS 동안 다시 띄우지 않는다. 명령마다 생성기를 띄워 느려지지 않게 하려는 것이다.
 //   생성기가 실패해도 부른 명령은 계속한다. 이유는 생성기가 stderr 에 낸다.
 import { AsyncLocalStorage } from "node:async_hooks"
@@ -17,6 +17,7 @@ import { spawnSync } from "node:child_process"
 import { createHash } from "node:crypto"
 import { closeSync, existsSync, openSync, readdirSync, readFileSync, readSync, rmSync, statSync, writeFileSync } from "node:fs"
 import { join, resolve } from "node:path"
+import { parseHeld, type Held } from "./config-reference.schema.ts"
 import { mainCheckout } from "./git.ts"
 import { NAMES, orchDir } from "./paths.ts"
 import { stateFile } from "./state-layout.ts"
@@ -84,20 +85,19 @@ export function stampLine(stamp: { stamp: string; version: string }): string {
   return `// ${REFERENCE_MARK} stamp=${stamp.stamp} version=${stamp.version}`
 }
 
-type Held = { stamp: string; reason: "kept" | "failed"; at: number }
 const heldFile = (repo: string) => stateFile(repo, "config-reference.json")
 
 // 생성기가 쓰지 않고 끝난 지문을 남기거나(reason) 지운다(null)
 export function markHeld(repo: string, stamp: string, reason: Held["reason"] | null, now = Date.now()): void {
   if (reason === null) return heldFile(repo).read((file) => rmSync(file, { force: true }))
-  heldFile(repo).write((file) => writeFileSync(file, `${JSON.stringify({ stamp, reason, at: now })}\n`))
+  heldFile(repo).write((file) => writeFileSync(file, `${JSON.stringify({ stamp, reason, at: now } satisfies Held)}\n`))
 }
 
 function held(repo: string, stamp: string, now: number): boolean {
   return heldFile(repo).read((file) => {
     try {
-      const value = JSON.parse(readFileSync(file, "utf8")) as Held
-      return value.stamp === stamp && (value.reason === "kept" || now - value.at < RETRY_MS)
+      const value = parseHeld(JSON.parse(readFileSync(file, "utf8")))
+      return value !== null && value.stamp === stamp && (value.reason === "kept" || now - value.at < RETRY_MS)
     } catch {
       return false
     }
