@@ -248,7 +248,12 @@ export async function notifyMerged(ctx: StepContext, state: StepState): Promise<
     }
     report("merged", problems.length ? problems.join("; ") : null)
   }
-  // 앞 틱에 보내지 못한 것도 여기서 다시 보낸다. GitHub 를 읽지 못한 틱에도 보낸다
-  tellUnsure(ctx, lookup)
+  // 앞 틱에 보내지 못한 것도 여기서 다시 보낸다. GitHub 를 읽지 못한 틱에도 보낸다.
+  // 기록을 쓰지 못해 던져도 이 틱의 결과를 잃지 않게 한다. 기록에 남은 것은 다음 틱이 다시 본다
+  try {
+    tellUnsure(ctx, lookup)
+  } catch (e) {
+    log(`orch-loop: 갔는지 모르는 머지 알림을 정리하지 못했다: ${oneLine(e)}`)
+  }
   return { errors }
 }

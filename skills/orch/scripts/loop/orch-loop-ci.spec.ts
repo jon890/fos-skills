@@ -1,7 +1,7 @@
 // CI 감시를 루프 함수로 실행한다. GitHub와 git은 메모리 모델이 답하고, Orca와 핸들러는 받은 요청을 기록한다.
 
 import assert from "node:assert/strict"
-import { appendFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs"
+import { appendFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, utimesSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { basename, dirname, join } from "node:path"
 import { afterEach, beforeEach, describe, test } from "node:test"
@@ -390,6 +390,40 @@ describe("한도 화면이나 선택 창에 있는 worker", () => {
       JSON.stringify(queuedNotices(orchFile())),
     )
   })
+
+  // 다른 프로세스가 알림 기록의 잠금을 잡고 있다. 기다리는 시간은 시계만 옮긴다.
+  // frees 면 첫 LockTimeout(5초) 뒤에 풀려 오류 알림은 쌓이고, 아니면 틱이 끝날 때까지 남아 loop.log 에만 남는다
+  for (const frees of [true, false])
+    test(`갔는지 모른다는 알림을 보내지도 쌓지도 못해도 이번 틱의 판정을 남겨 다시 보내지 않는다(잠금이 ${frees ? "5초 뒤 풀림" : "틱 내내 남음"})`, async (t) => {
+      await blockedTick()
+      screen(INPUT)
+      github([pr(2, [check("test", "SUCCESS")]), pr(1, [check("test", "FAILURE")])])
+      sendState({ unsure: true, notice_fail: true })
+      const lock = orchFile("state", "notice-digest", "r.json.lock")
+      write(lock, "other")
+      const later = new Date(Date.now() + 3_600_000)
+      utimesSync(lock, later, later)
+      const now = Date.now
+      let waited = 0
+      t.mock.method(Date, "now", () => now() + waited)
+      t.mock.method(Atomics, "wait", (_array: Int32Array, _index: number, _value: number, ms: number) => {
+        if (frees && waited > 5000) rmSync(lock, { force: true })
+        waited += ms
+        return "timed-out"
+      })
+      await once()
+      t.mock.restoreAll()
+      assert.ok(waited >= 5000, "잠금을 기다리지 않았다")
+      const ci = loopCi() as Record<string, Json>
+      assert.equal(ci["2"]?.state, "passed", "앞서 판정한 PR 의 결과가 남는다")
+      assert.deepEqual([ci["1"]?.state, ci["1"]?.unsent], ["failed", undefined])
+      const queued = queuedNotices(orchFile()).some((row) => row.kind === "WATCH-ERROR" && String(row.text).includes(UNSURE))
+      assert.equal(queued, frees)
+      rmSync(lock, { force: true })
+      await once()
+      assert.equal(unsureSends(), 1)
+      assert.equal(received("ci-passed").length, 1)
+    })
 
   test("막혔던 머지 알림을 다시 보냈는데 갔는지 모르면 다시 보내지 않고 한 번 알린다", async () => {
     worker(1, "running")
