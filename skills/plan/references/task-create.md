@@ -59,10 +59,10 @@ squash 머지 뒤에는 git 이력에 계획서가 남지 않아 스크립트가
 
 ## 문서 영향과 ADR
 
-**기능의 구조 결정은 technical-design 이 소유한다.** 이 절은 이번 PR 이 전역 문서(흐름, 코드 구조, 데이터 스키마)나 ADR 을 실제로 바꿀 때만 적용한다.
+**기능의 구조 결정은 technical-design 이 소유한다.** 이 절은 이번 PR 이 공통 문서(제품, 구조, 스키마, 흐름, 용어집)나 ADR 을 실제로 바꿀 때만 적용한다.
 공유 경계나 정책 결정이 열려 있으면 technical-design 으로 돌아가 먼저 해결한다. phase 로 미루지 않는다.
 
-- 없는 문서는 이번 변경이 그 내용을 실제로 소유할 때만 만든다. `docs/code-architecture.md` 를 만들거나 고칠 때는 [예시](examples/code-architecture.md)를 따른다.
+- 맞출 문서는 [바뀐 사실과 맞출 문서](../../spec/references/project-docs.md#바뀐-사실과-맞출-문서)로 찾아 작업과 변경 파일에 넣는다. 양식도 그 문서를 따른다. 없는 문서는 쓸 내용이 생겼을 때만 만든다.
 - ADR 을 만들거나 대체하면 확정한 결정, 종류, 현재 원본, 문서 변경과 확인 사례를 작업에 넣고, [ADR 규칙](../../technical-design/references/adr-rules.md)의 양식과 검사 명령을 따른다.
 
 ### 계획서를 가리키지 않는다

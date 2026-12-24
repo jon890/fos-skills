@@ -35,7 +35,7 @@ disallowedTools: Write, Edit
 계획서는 구현한 PR 에서 지우므로, 그 자리는 머지와 함께 깨진 참조가 된다.
 기존 파일과 식별자의 이름, 측정 기록에 남은 실행 경로는 대상이 아니다.
 - **code-architecture 에 늘어놓은 목록.** → `UPDATE_NEEDED`
-이번 변경이 `code-architecture.md` 에서 고친 줄을 plan 예시의 [디렉터리 책임](../skills/plan/references/examples/code-architecture.md#디렉터리-책임) 절과 대조한다.
+이번 변경이 `code-architecture.md` 에서 고친 줄을 공통 양식의 [여섯 문서](../skills/spec/references/project-docs.md#여섯-문서) 표와 대조한다.
 executor 가 앞줄의 형식을 따라 목록을 덧붙인 경우와 team-lead 가 `UPDATE_NEEDED` 를 반영한 경우가 모두 대상이다.
 
 ## 회신 형식

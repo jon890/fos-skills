@@ -87,7 +87,7 @@ node "$PLAN_SKILL_DIR/scripts/adr-docs.ts" check --scope "$SCOPE" --docs-audit
 
 - `PLAN_REF` 는 `audit-axes.md` 의 「유형별 처리」 와 「예외」 로 분류한다.
 - `WARN` 이 붙은 줄은 종료 코드를 바꾸지 않지만 리포트의 `Warning` 후보로 올린다.
-- `LISTED_ITEMS` 는 [plan 예시의 「디렉터리 책임」](../plan/references/examples/code-architecture.md#디렉터리-책임) 절로 고칠지 판정한다.
+- `LISTED_ITEMS` 는 [공통 양식의 「여섯 문서」](../spec/references/project-docs.md#여섯-문서) 표에서 구조 문서에 적지 않는 것으로 고칠지 판정한다.
 - 오탐으로 판정하려면 그 문서를 렌더링하는 규격이 검사기와 다르다는 근거가 있어야 한다. 근거가 없으면 위반이다. 오탐이면 위치와 근거를 리포트에 적고, 검사기 수정은 이 스킬 저장소의 별도 작업으로 넘긴다.
 
 오버레이가 지정한 코드 대조 명령도 실행한다. 플레이스홀더, 잘못된 작업 디렉터리, 자기참조 때문에 아무것도 검사하지 않고 통과하지 않는지 확인한다.

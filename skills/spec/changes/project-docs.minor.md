@@ -1,0 +1,2 @@
+- 제품, 구조, 스키마, ADR, 흐름, 용어집의 양식과 자리, 옮기는 순서를 `references/project-docs.md` 한곳에 모았어요.
+- 호환성: 저장소에 자기 양식이 있어도 이 양식을 먼저 써요. 제품 문서 양식은 `templates/project-docs/prd.md` 로 옮겼어요.

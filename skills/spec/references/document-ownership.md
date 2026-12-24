@@ -6,7 +6,7 @@
 
 작성 전에 해당 양식을 읽고 실제 기능의 값으로 바꾼다. 예시의 결정, 날짜, 명령은 합의나 실행 증거가 아니다.
 필수 항목은 유지하고 조건부 항목은 필요할 때만 쓴다.
-저장소에 PRD 나 flow 양식이 있으면 그 양식을 우선한다. 새 ADR 의 양식은 [ADR 규칙](../../technical-design/references/adr-rules.md#구조)을 따른다. 기존 문서는 작성 당시 양식을 유지한다.
+제품, 구조, 스키마, 흐름 문서와 ADR, 용어집은 저장소에 다른 양식이 있어도 [공통 양식](project-docs.md)을 따른다. 기존 ADR 은 작성 당시 양식을 유지한다.
 
 | 문서 | 양식 원본 | 갱신할 때 |
 | --- | --- | --- |
@@ -16,9 +16,7 @@
 | 인수 검증 계획 | [plan](../../plan/templates/verification-plan.md) | 준비 조건·실행 절차·기대값이 바뀜 |
 | 인수 검증 결과 | [verify](../../verify/templates/verification-result.md) | 같은 커밋의 실제 실행 결과를 기록 |
 | 문서 대조·공통 후보 | [docs-consolidate](../../docs-consolidate/templates/document-review.md) | 기능 검증 뒤 정합성과 후보를 기록 |
-| PRD | [spec 기본 양식](../templates/product-requirements.md) | 제품 목적·대상·주요 시나리오·범위가 바뀜 |
-| flow | [기술 설계 기본 양식](../../technical-design/templates/system-flow.md) | 시스템 공통 상호작용이 바뀜 |
-| ADR | [기술 설계 양식](../../technical-design/templates/adr.md) | 장기 결정의 맥락, 대안과 선택 이유를 기록하거나 대체함 |
+| 제품, 구조, 스키마, 흐름, ADR, 용어집 | [공통 양식](project-docs.md#여섯-문서) | [바뀐 사실과 맞출 문서](project-docs.md#바뀐-사실과-맞출-문서) |
 | 도메인 문서 | [spec 기본 양식](../templates/domain.md) | 여러 기능이 참조하는 현재 도메인 규칙이 바뀜 |
 | 출력 계약 | [기술 설계 기본 양식](../../technical-design/templates/output-contract.md) | 결과 필드의 의미·허용 값·누락 처리가 바뀜 |
 
@@ -34,13 +32,13 @@
 ## ADR 과 도메인 문서
 
 **ADR 은 「왜 이렇게 결정했나」, 도메인 문서는 「지금 무엇을 따라야 하나」 를 담는다.**
-ADR 은 기술 결정(구조, 개발 절차)의 배경, 대안, 영향만 담는다.
+ADR 은 다른 후보를 두고 고른 기술이나 구조의 배경, 대안, 영향만 담는다.
 제품, 화면, 운영 정책 결정의 원본은 spec 결정 표다. 선택 이유와 기각한 대안도 그 표에 둔다. 여러 기능에 걸리는 정책은 도메인 문서가 갖는다. 이런 정책은 ADR 로 남기지 않는다.
 ADR 이 현재 규칙의 원본 노릇을 하게 두지 않는다. 개발 절차는 해당 절차 문서, 정확한 값은 설정이 소유하고, ADR 과 현재 원본은 서로 링크한다.
 
 ### 결정 기록의 단계별 책임
 
-결정의 종류와 남길 조건은 [ADR 규칙](../../technical-design/references/adr-rules.md#결정-종류와-관심-영역)이 정한다. 별도 ADR 단계는 없고, 기록할 장기 결정이 없으면 ADR 을 만들지 않는다.
+결정의 종류와 남길 조건은 [ADR 규칙](../../technical-design/references/adr-rules.md#결정-종류와-관심-영역)이 정한다. 별도 ADR 단계는 없고, 조건을 모두 채우는 결정이 없으면 ADR 을 만들지 않는다.
 
 | 단계 | 책임 |
 | --- | --- |
