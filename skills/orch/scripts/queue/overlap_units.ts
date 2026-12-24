@@ -32,6 +32,7 @@
 import { existsSync, realpathSync } from "node:fs"
 import { fileURLToPath } from "node:url"
 import { parseArgs } from "node:util"
+import { unquoteGit } from "../cleanup/steps/shared.ts"
 import { expandArgs } from "../lib/args.ts"
 import { git } from "../lib/git.ts"
 import { groupMap, judge, parseSharedGroup, splitGlobs, verdictText } from "../core/overlap.ts"
@@ -46,7 +47,11 @@ const USAGE = usageLine(OVERLAP)
 function gitLines(repo: string, args: string[]): string[] {
   const done = git(repo, args)
   if (done.code !== 0) throw new Error(`git ${args.join(" ")}: ${done.stderr.trim() || `종료 코드 ${done.code}`}`)
-  return done.stdout.split("\n").filter((line) => line)
+  // 한글 경로는 따옴표로 감싸 나와(core.quotePath) 그대로 대조하면 단위와 공용 경로에 맞지 않는다
+  return done.stdout
+    .split("\n")
+    .filter((line) => line)
+    .map(unquoteGit)
 }
 
 // merge-base 이후 양쪽에서 바뀐 파일. 이름 바꾸기는 옛 경로와 새 경로를 따로 센다.
