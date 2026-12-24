@@ -7,7 +7,7 @@ import { launchHistory } from "../launch/launch-history.ts"
 import { implementerOf } from "./review-spec.ts"
 
 export function writeReviewLaunch(worktree: string, repo: string, pr: number, replacementAgent: string | null): void {
-  const ref = git(worktree, ["rev-parse", "--git-path", "orch-review-launch.json"])
+  const ref = git(worktree, ["rev-parse", "--git-path", "review-launch.json"])
   if (ref.code !== 0 || !ref.stdout.trim()) throw new Error("리뷰 워크트리의 Git 경로를 읽지 못했다")
   const file = resolve(worktree, ref.stdout.trim())
   const remote = git(repo, ["remote", "get-url", "origin"])

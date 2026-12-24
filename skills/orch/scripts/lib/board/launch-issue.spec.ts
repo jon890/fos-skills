@@ -178,3 +178,10 @@ test("전체 범위도 지시서의 비공개 배경을 공개 이슈에 쓰지 
   assert.ok(!prepared.lines.join("\n").includes("secret-word"))
   assert.equal(creates(f).length, 0)
 })
+
+test("흡수된 옛 id 를 적은 지시서로 띄우면 합친 항목의 이슈를 쓰고 새 이슈를 만들지 않는다", async () => {
+  const f = issueFixture({ config: { issues: { enabled: true, scope: "all" } }, items: [{ id: "a", title: "합친 항목", status: "doing", absorbed: ["old"], issue: URL7, details: ["1. 문서"] }] })
+  const prepared = await inIssues(f, () => prepareIssue(f.repo, launchIssueInput(f.repo, "# 문서\n\n보드 항목 id: old\n\n## 배경\n\n문서를 고친다.\n")))
+  assert.deepEqual([prepared.ok, prepared.item, prepared.issue], [true, "a", URL7])
+  assert.equal(creates(f).length, 0)
+})

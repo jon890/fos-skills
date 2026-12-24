@@ -42,7 +42,7 @@ export function gitCommand(args: string[], opts: RunOptions = {}) {
     if (current === tmp) return result(128, "", "fatal: not a git repository\n")
   }
   const call = { ...opts, env: { ...env, ...opts.env } }
-  if (args.at(-2) === "--git-path" && args.at(-1) === "orch-review-launch.json") {
+  if (args.at(-2) === "--git-path" && args.at(-1) === "review-launch.json") {
     // MemoryGit 은 --git-path 를 공용 Git 디렉터리로 푼다. 리뷰 표지는 각 워크트리의 관리 폴더에 있다.
     const done = git.run(["-C", dir, "rev-parse", "--absolute-git-dir"], call)
     return done.code === 0 ? { ...done, stdout: `${join(done.stdout.trim(), args.at(-1)!)}\n` } : done

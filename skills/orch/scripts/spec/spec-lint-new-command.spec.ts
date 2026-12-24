@@ -9,7 +9,7 @@ const ENTRY = "skills/orch/scripts/pr/"
 describe("새 orch 명령을 더하는 지시서의 담당 경로", () => {
   test("명령 표에 없는 동작을 적고 담당에 명령 표와 진입 폴더가 없으면 둘 다 알린다", () => {
     const lines = ["# 리뷰 회신 명령", "", "## 할 일", "", "1. `orch pr resolve` 를 더한다"]
-    assert.deepEqual(newCommandGaps(lines, ["skills/review-fix/"]), [{ no: 5, form: "orch pr resolve", missing: [COMMAND_TABLE, ENTRY] }])
+    assert.deepEqual(newCommandGaps(lines, ["skills/pr-review/"]), [{ no: 5, form: "orch pr resolve", missing: [COMMAND_TABLE, ENTRY] }])
   })
 
   test("담당이 명령 표와 그 묶음 폴더를 덮으면 알리지 않는다", () => {

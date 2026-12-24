@@ -75,6 +75,7 @@ import { normalizeNewlines, PY_SPACE, pyDecode, pyHead, pyInt, pyStr, pyStrip } 
 
 const HEAD_LEN = 120
 const PAGE_SIZE = 100
+const COMMENT_PAGE_SIZE = 50
 
 const LIST_QUERY = `
     query($owner:String!, $repo:String!, $num:Int!) {
@@ -83,7 +84,7 @@ const LIST_QUERY = `
           reviewThreads(first:${PAGE_SIZE}) {
             totalCount
             nodes { id isResolved isOutdated path line originalLine
-                    comments(first:1){ nodes{ author{login} body } } }
+                    comments(first:${COMMENT_PAGE_SIZE}){ totalCount nodes{ author{login __typename} viewerDidAuthor body } } }
           }
         }
       }
@@ -96,7 +97,7 @@ const CARRIED_QUERY = `
           reviewThreads(first:${PAGE_SIZE}) {
             totalCount
             nodes { id isResolved path line
-                    comments(first:50){ nodes{ author{login} body url } } }
+                    comments(first:${COMMENT_PAGE_SIZE}){ totalCount nodes{ author{login __typename} viewerDidAuthor body url } } }
           }
         }
       }
@@ -284,6 +285,17 @@ function threadLine(node: Json): unknown {
   return node.line ?? node.originalLine ?? null
 }
 
+// references/reply.md 의 회신 양식이 시작하는 글이다
+const OWN_REPLY = /^(✅ \*\*반영 완료\*\*|🙅 \*\*반영하지 않음\*\*)/
+
+// 스레드의 댓글을 모두 봇이 썼는가. 사람이 답글로 지시했을 수 있으므로 모르거나 다 읽지 못하면 false 다.
+// 이 스킬이 내 계정으로 단 회신은 세지 않는다. 내가 직접 쓴 다른 답글은 지시일 수 있어 사람의 것으로 센다
+function onlyBots(comments: Json): boolean {
+  if (comments.totalCount !== comments.nodes.length) return false
+  const others = comments.nodes.filter((c: Json) => !(c.viewerDidAuthor && OWN_REPLY.test(c.body || "")))
+  return others.length > 0 && others.every((c: Json) => c.author?.__typename === "Bot")
+}
+
 function failure(err: string, out: string): void {
   write(2, `${pyStrip(err) || pyStrip(out)}\n`)
 }
@@ -319,6 +331,7 @@ function cmdList(host: string, owner: string, repo: string, num: string, onlyUnr
       path: node.path,
       line: threadLine(node),
       author: first.author?.login ?? null,
+      bot: onlyBots(node.comments),
       head: pyHead(first.body || "", HEAD_LEN),
     })
   }
@@ -379,6 +392,7 @@ function cmdCarried(host: string, owner: string, repo: string, num: string, mark
       path: node.path,
       line: node.line,
       author: first.author?.login ?? null,
+      bot: onlyBots(node.comments),
       head: pyHead(first.body || "", HEAD_LEN),
       reply_url: hits.at(-1).url ?? null,
     })

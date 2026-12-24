@@ -176,7 +176,8 @@ test("보드 스킬은 매니페스트에 없고 훅은 요청문을 직접 보�
 
 test("시작 요청은 직접 JSON 수정 대신 보드 명령을 안내한다", () => {
   assert.ok(START_PROMPT.includes("orch board"))
-  assert.ok(START_PROMPT.includes("orch board del --done"))
+  assert.match(START_PROMPT, /orch board del --done.*orch board tidy/, "끝난 항목을 비운 다음에 정리한다")
+  assert.match(START_PROMPT, /tidy propose 로 묶어 나에게 한 번에 묻고, 내가 고른 것만 pick/, "묶기는 사용자가 고른 것만 한다")
   assert.ok(!START_PROMPT.includes("board.ts del"))
   assert.ok(START_PROMPT.includes("board.json 은 직접 고치지 마"))
   assert.ok(!START_PROMPT.includes(".omc/board.json 을 오늘 기준으로 갱신"))

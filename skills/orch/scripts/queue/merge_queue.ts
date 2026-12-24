@@ -149,7 +149,7 @@
 //   --last-of-task PR     그 PR 이 task 의 마지막 PR 이다. before-merge 입력의 last_of_task 가 true 다. 여러 번 준다.
 //                         큐에 없는 번호면 사용법 오류다
 //   --method M            merge | squash | rebase. 기본 merge
-//   --threads-cmd CMD     미해결 스레드 수를 정수로 내는 명령. 기본은 형제 스킬 review-fix 의 review_threads.ts
+//   --threads-cmd CMD     미해결 스레드 수를 정수로 내는 명령. 기본은 형제 스킬 pr-review 의 review_threads.ts
 //   --check-timeout MIN   체크 대기 한도(분). 기본 60
 //   --missing-timeout MIN 진행 중인 체크 없이 첫 체크나 필수 체크가 나타나기를 기다리는 시간(분). 기본 5, 0 이면 끈다.
 //                         필수 체크가 빠졌으면 멈출 때 빠진 이름과 PR 에 붙은 체크 이름을 함께 찍는다.

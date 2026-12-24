@@ -1,21 +1,19 @@
-// pr-review 의 gh-host, gh-review-list, gh-review-post, render-comments 명령 경계 테스트.
-// 프로세스를 띄우지 않는다. 각 명령의 main 을 부르고 io.ts 의 useIo 로 출력과 자식 실행(gh, ssh, git)을 가짜로 바꿔 끼운다.
+// pr-review 의 gh-review-list, gh-review-post, render-comments 명령 경계 테스트. 호스트 결정은 gh-host.spec.ts 가 본다.
+// 프로세스를 띄우지 않는다. 각 명령의 main 을 부르고 kit/io.ts 의 useIo 로 출력과 자식 실행(gh, ssh, git)을 가짜로 바꿔 끼운다.
 // stdout 바이트, 가짜 gh 가 받은 인자와 payload, 종료 코드를 본다. GitHub 에는 닿지 않는다.
 
 import assert from "node:assert/strict"
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs"
 import { join } from "node:path"
-import { describe, test } from "node:test"
-import { tempDir } from "../../../modules/testkit/temp.ts"
-import { main as hostMain } from "../scripts/gh-host.ts"
+import { describe, test, type TestContext } from "node:test"
 import { main as listMain } from "../scripts/gh-review-list.ts"
 import { main as postMain } from "../scripts/gh-review-post.ts"
 import { main as renderMain } from "../scripts/render-comments.ts"
-import { useIo } from "../../../modules/kit/io.ts"
+import { useIo } from "../scripts/kit/io.ts"
+import { tempDir } from "./helpers.ts"
 
 // ── 명령 경계: 구현을 바꿀 때 이 묶음만 고친다 ──
 const COMMANDS = {
-  host: () => hostMain(),
   list: listMain,
   post: postMain,
   render: renderMain,
@@ -27,12 +25,12 @@ const ENV_KEYS = ["GH_HOST", "DRY_RUN"]
 const NOTICE = "🤖 이 리뷰는 AI 가 작성했습니다."
 const HUMAN_NOTICE = "🤖 이 리뷰는 AI 가 작성했고, 등록 전에 사람이 확인했습니다."
 
-// gh 규칙: 인자가 match 의 낱말을 모두 가진 첫 규칙의 stdout 과 종료 코드를 낸다. ssh 규칙은 첫 규칙의 stdout 을 낸다
+// gh 규칙: 인자가 match 의 낱말을 모두 가진 첫 규칙의 stdout 과 종료 코드를 낸다
 type Rule = { match: string[]; stdout?: string; code?: number }
 type Call = { argv: string[]; input: string | null; ghHost: string | null }
 type Spawned = { status: number; stdout: string; stderr: string }
 
-function setup(t: { after(fn: () => void): void }, opts: { origin?: string | null } = {}) {
+function setup(t: TestContext, opts: { origin?: string | null } = {}) {
   const root = tempDir("pr-review-", t)
   let rules: Rule[] = []
   const setRules = (next: Rule[]) => {
@@ -40,9 +38,6 @@ function setup(t: { after(fn: () => void): void }, opts: { origin?: string | nul
   }
   setRules([])
   const ghCalls: Call[] = []
-  const sshCalls: { argv: string[] }[] = []
-  let sshRules: { stdout?: string }[] = [{ stdout: "hostname github.com\n" }]
-  const ssh = { calls: () => [...sshCalls], setRules: (next: { stdout?: string }[]) => void (sshRules = next) }
   const repo = join(root, "repo")
   mkdirSync(join(repo, ".git"), { recursive: true })
   const origin = opts.origin === undefined ? "git@github.com:o/r.git" : opts.origin
@@ -57,17 +52,19 @@ function setup(t: { after(fn: () => void): void }, opts: { origin?: string | nul
   const git = (argv: string[]): Spawned => {
     const line = argv.join(" ")
     if (line === "remote get-url origin") return origin === null ? { status: 2, stdout: "", stderr: "error: No such remote 'origin'\n" } : { status: 0, stdout: `${origin}\n`, stderr: "" }
-    if (line === "rev-parse --git-path orch-review-launch.json") return { status: 0, stdout: `${join(repo, ".git", "orch-review-launch.json")}\n`, stderr: "" }
+    if (line === "rev-parse --git-path review-launch.json") return { status: 0, stdout: `${join(repo, ".git", "review-launch.json")}\n`, stderr: "" }
     throw new Error(`테스트가 정하지 않은 git 호출: git ${line}`)
   }
-  const spawn = (command: string, argv: string[], options?: { env?: NodeJS.ProcessEnv }): Spawned => {
-    if (command === "gh") return gh(argv, options?.env)
+  const answer = (command: string, argv: string[], env?: NodeJS.ProcessEnv): Spawned => {
+    if (command === "gh") return gh(argv, env)
     if (command === "git") return git(argv)
-    if (command === "ssh") {
-      sshCalls.push({ argv })
-      return { status: 0, stdout: sshRules[0]?.stdout ?? "", stderr: "" }
-    }
+    if (command === "ssh") return { status: 0, stdout: `hostname ${argv[1]}\n`, stderr: "" }
     throw new Error(`테스트가 정하지 않은 실행: ${command} ${argv.join(" ")}`)
+  }
+  // 실제 spawnSync 처럼 encoding 을 주지 않으면 Buffer 로 낸다
+  const spawn = (command: string, argv: string[], options?: { env?: NodeJS.ProcessEnv; encoding?: string }) => {
+    const done = answer(command, argv, options?.env)
+    return options?.encoding ? done : { ...done, stdout: Buffer.from(done.stdout), stderr: Buffer.from(done.stderr) }
   }
 
   const calls = (): Call[] => [...ghCalls]
@@ -95,47 +92,8 @@ function setup(t: { after(fn: () => void): void }, opts: { origin?: string | nul
     writeFileSync(path, text)
     return path
   }
-  return { root, repo, setRules, ssh, calls, run, write }
+  return { root, repo, setRules, calls, run, write }
 }
-
-describe("gh-host", () => {
-  test("GH_HOST 가 있으면 그것을 낸다", (t) => {
-    const s = setup(t)
-    const done = s.run(COMMANDS.host, [], { GH_HOST: "ghe.example.com" })
-    assert.deepEqual([done.code, done.stdout], [0, "ghe.example.com\n"])
-  })
-
-  test("origin 주소에서 호스트를 읽고 ssh -G 가 되돌린 이름을 쓴다", (t) => {
-    const s = setup(t, { origin: "git@github-personal:o/r.git" })
-    const done = s.run(COMMANDS.host, [])
-    assert.deepEqual([done.code, done.stdout], [0, "github.com\n"])
-    assert.deepEqual(
-      s.ssh.calls().map((c) => c.argv),
-      [["-G", "github-personal"]],
-    )
-  })
-
-  for (const [origin, host] of [
-    ["https://ghe.example.com/o/r.git", "ghe.example.com"],
-    // ssh:// 주소의 사용자 부분은 sed 가 떼지 않는다. 실제로는 ssh -G 가 호스트로 되돌린다
-    ["ssh://git@ghe.example.com/o/r.git", "git@ghe.example.com"],
-    ["git@ghe.example.com:o/r.git", "ghe.example.com"],
-  ]) {
-    test(`주소 ${origin}`, (t) => {
-      const s = setup(t, { origin })
-      s.ssh.setRules([])
-      const done = s.run(COMMANDS.host, [])
-      assert.deepEqual([done.code, done.stdout], [0, `${host}\n`])
-    })
-  }
-
-  test("origin 이 없으면 0 이 아니게 끝난다", (t) => {
-    const s = setup(t, { origin: null })
-    const done = s.run(COMMANDS.host, [])
-    assert.equal(done.code, 2)
-    assert.equal(done.stdout, "")
-  })
-})
 
 describe("gh-review-list", () => {
   const rows = [
@@ -157,6 +115,16 @@ describe("gh-review-list", () => {
       `댓글 3건\n${head}${entry("루트", 1, "alice", "a.ts:10", "첫 줄")}${entry("답글", 2, "bob", "a.ts:10", "x".repeat(50))}${entry("루트", 3, "bob", "b.ts:None", "다른 스레드")}`,
     )
     assert.equal(s.calls()[0].ghHost, "github.com")
+  })
+
+  test("다른 저장소에서 부르면 origin 이 아니라 대상 저장소가 있는 호스트를 조회한다", (t) => {
+    const s = setup(t, { origin: "git@wrong.example:other/repo.git" })
+    s.setRules([
+      { match: ["auth", "status"], stdout: "ghe.example.com\n  ✓ Logged in\n" },
+      { match: ["--slurp"], stdout: pages },
+    ])
+    assert.equal(s.run(COMMANDS.list, ["o/r", "7"]).code, 0)
+    assert.equal(s.calls().at(-1)!.ghHost, "ghe.example.com")
   })
 
   test("--thread 는 루트와 그 답글만 낸다", (t) => {
@@ -226,6 +194,14 @@ describe("gh-review-post", () => {
     const done = post(s, ["--edit", "o/r", "5", "9", body, "낱말A"], { DRY_RUN: "1" })
     assert.equal(done.code, 0, done.stderr)
     assert.match(done.stdout, /첫 줄 {3}: 🔴 \*\*P0 긴급\*\*/)
+  })
+
+  test("호스트를 찾지 못하면 등록하지 않고 1 로 끝난다", (t) => {
+    const s = setup(t, { origin: null })
+    const done = post(s, ["o/r", "5", "a/b.ts", "12", s.write("body.md", REVIEW), "낱말A"])
+    assert.equal(done.code, 1)
+    assert.match(done.stderr, /저장소의 호스트를 찾지 못했습니다/)
+    assert.ok(s.calls().every((call) => call.input === null))
   })
 
   test("DRY_RUN 은 검증만 하고 모드별 머리 줄을 낸다", (t) => {
@@ -469,7 +445,7 @@ describe("gh-review-post", () => {
   ] as const) {
     test(`요약에 한도로 같아진 제공자를 한 번 표시한다 (${repo}, ${pr}, ${sameProviderDueToLimit}, ${repeated})`, (t) => {
       const s = setup(t)
-      writeFileSync(join(s.repo, ".git", "orch-review-launch.json"), JSON.stringify({ repo, pr, sameProviderDueToLimit }))
+      writeFileSync(join(s.repo, ".git", "review-launch.json"), JSON.stringify({ repo, pr, sameProviderDueToLimit }))
       s.setRules([{ match: ["reviews", "POST"], stdout: posted() }])
       const note = "같은 제공자 리뷰(한도)"
       const body = repeated ? `${SUMMARY}\n${note}\n` : SUMMARY
@@ -478,6 +454,23 @@ describe("gh-review-post", () => {
       const payload = JSON.parse(s.calls().find((call) => call.input !== null)!.input!)
       assert.equal(payload.body.split(note).length - 1, expected)
       assert.ok(payload.body.endsWith(NOTICE))
+    })
+  }
+
+  // 옛 버전의 도구는 앞에 다른 낱말이 붙은 이름으로 적었다
+  for (const [name, files, expected] of [
+    ["옛 이름만 있으면 그 파일을 읽는다", { "old-review-launch.json": true }, 1],
+    ["둘 다 있으면 새 이름을 쓴다", { "old-review-launch.json": true, "review-launch.json": false }, 0],
+    ["이름이 다르면 읽지 않는다", { "review-launch.json.bak": true }, 0],
+  ] as const) {
+    test(`리뷰 시작 정보 파일: ${name}`, (t) => {
+      const s = setup(t)
+      for (const [file, sameProviderDueToLimit] of Object.entries(files)) writeFileSync(join(s.repo, ".git", file), JSON.stringify({ repo: "o/r", pr: 5, sameProviderDueToLimit }))
+      s.setRules([{ match: ["reviews", "POST"], stdout: posted() }])
+      const done = post(s, ["--summary", "o/r", "5", s.write("s.md", SUMMARY), "낱말S"])
+      assert.equal(done.code, 0, done.stderr)
+      const payload = JSON.parse(s.calls().find((call) => call.input !== null)!.input!)
+      assert.equal(payload.body.split("같은 제공자 리뷰(한도)").length - 1, expected)
     })
   }
 
