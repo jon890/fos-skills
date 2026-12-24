@@ -4,7 +4,7 @@ import { blankCode } from "../../../../modules/kit/code-fence.ts"
 export const LINE_BREAK: RegExp = /\r\n|[\n\r\v\f\x1c-\x1e\x85\u2028\u2029]/
 
 export function taskFirstLine(text: string): { text: string; line: number } | null {
-  const lines = blankCode(text.split("\n"))
+  const lines = blankCode(text.split(/\r?\n/))
   const at = lines.findIndex((line) => /^##\s+할 일(?:\s.*)?$/.test(line))
   if (at < 0) return null
   let index = at + 1
