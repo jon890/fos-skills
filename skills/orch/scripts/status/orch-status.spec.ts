@@ -459,6 +459,15 @@ describe("orch status", () => {
     assert.match(r.stdout, /^SKIP-STAGES .*r2\.json/m)
   })
 
+  test("등록 파일이 깨졌으면 멈춘 단계가 없어도 이유를 stderr 에 내고 1 이다", async () => {
+    scene()
+    write(".orch/state/loop-runs/r2.json", "{")
+    const r = await status()
+    assert.equal(r.code, 1, r.stdout)
+    assert.match(r.stderr, /orch-status: Run 등록 파일을 읽지 못했다: .*r2\.json/)
+    assert.match(r.stdout, /^RUN r1 /m)
+  })
+
   test("진입점의 orch status 는 작업 폴더 저장소를 채우고 Run 은 채우지 않는다", async () => {
     // 채운 --repo 로 Run 마다의 줄을 내는 것은 위의 테스트들이 main 으로 본다
     const r = await throughEntry((start) => orch(["status"], start), repo, repoRunner)

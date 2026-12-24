@@ -458,7 +458,15 @@ describe("남은 일 판정", () => {
     loopJson(["r1"])
     const got = await call()
     assert.equal(got.code, 1)
-    assert.match(got.sections["루프 상태"][0], /^- FAILED 이 Run 의 등록 파일을 읽지 못했다: .*r1\.json/)
+    assert.match(got.sections["루프 상태"][0], /^- FAILED Run 등록 파일을 읽지 못했다: .*r1\.json/)
+    assert.deepEqual(got.stopCalls, [])
+  })
+
+  test("다른 Run 의 등록 파일이 깨졌으면 그 Run 도 쓰는 루프일 수 있어 끄지 않고 FAILED 와 1 이다", async () => {
+    write(state("loop-runs", "r2.json"), "{")
+    const got = await call(["--force"])
+    assert.equal(got.code, 1)
+    assert.match(got.sections["루프 상태"][0], /^- FAILED Run 등록 파일을 읽지 못했다: .*r2\.json/)
     assert.deepEqual(got.stopCalls, [])
   })
 

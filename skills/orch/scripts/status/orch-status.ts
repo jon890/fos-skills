@@ -32,8 +32,8 @@
 //     STALLED …, STAGE …                              멈춘 worker 와 worker 없이 멈춘 보드 단계. 꼴은 stalled-workers 와 같다(lib/advance/movement.ts 의 workerLine, stageLine)
 //
 // 짧은 출력과 --full 이 같다. 설명 줄이 없다.
-// 종료 코드: 0 읽었다(멈춘 것이 있어도 0. MAIN-UNKNOWN 도 0), 1 worker 목록이나 보드, 배포 뒤 할 일 목록, 받은 요청, 들고 있는 알림을 하나라도 읽지 못했다,
-//     2 사용법(--repo 가 없는 폴더인 것 포함)이나 설정 오류. 받은 요청과 들고 있는 알림의 실패는 판정 줄 없이 stderr 에 이유를 낸다
+// 종료 코드: 0 읽었다(멈춘 것이 있어도 0. MAIN-UNKNOWN 도 0), 1 worker 목록이나 보드, 배포 뒤 할 일 목록, Run 등록, 받은 요청, 들고 있는 알림을 하나라도 읽지 못했다,
+//     2 사용법(--repo 가 없는 폴더인 것 포함)이나 설정 오류. Run 등록, 받은 요청, 들고 있는 알림의 실패는 판정 줄 없이 stderr 에 이유를 낸다
 // 옵션은 고유 접두로 줄여 쓸 수 있다(lib/args.ts).
 
 import { existsSync, readdirSync, statSync } from "node:fs"
@@ -49,10 +49,10 @@ import { readBoard } from "../lib/board/board.ts"
 import { distributeSummary } from "../lib/distribution/distribute.ts"
 import { ConfigError, loadConfig } from "../lib/config.ts"
 import { rawSection } from "../core/config-zone.ts"
-import { jsonOf, namesIn, real } from "../lib/fs.ts"
+import { jsonOf, real } from "../lib/fs.ts"
 import { mainCheckout } from "../lib/git.ts"
 import { staleLoopBundles } from "../lib/coordinator/loop-bundle.ts"
-import { loopStatus, registeredRuns, runKey } from "../lib/coordinator/loop.ts"
+import { loopStatus, registeredRuns } from "../lib/coordinator/loop.ts"
 import { heldLoopUpdates } from "../lib/coordinator/notice-digest.ts"
 import { findMain } from "../lib/coordinator/main-coordinator.ts"
 import { readRebindRun, RUN_LOOKUP_NOTICE, runRebindCommand } from "../lib/coordinator/main-guard.ts"
@@ -62,7 +62,7 @@ import { boardPath } from "../lib/board/board-file.ts"
 import { pauseReason, readPause } from "../lib/worker/pause.ts"
 import { workerRows } from "../lib/worker/workers.ts"
 import { ownWorktree } from "../lib/worker/worktree-scope.ts"
-import { stateFile } from "../lib/state-layout.ts"
+import { lostRegistrations } from "../session/remaining.ts"
 import { oldWorkerReports } from "../loop/takeover.ts"
 import { renderHelp } from "../lib/help/format.ts"
 import { next, STATUS, STATUS_NEXT } from "../lib/help/tools.ts"
@@ -163,6 +163,11 @@ export function main(argv: string[]): number {
   const old = oldWorkerReports(repo)
   for (const line of [...old.lines, ...old.errors]) out(line)
   failed ||= old.errors.length > 0
+  const lost = lostRegistrations(repo)
+  if (lost.length > 0) {
+    failed = true
+    process.stderr.write(`orch-status: Run 등록 파일을 읽지 못했다: ${lost.join(", ")}\n`)
+  }
   const requests = listRequests(repo)
   if (requests.length > 0) out(`REQUESTS open=${openRequests(repo).length}`)
   for (const reason of requestProblems(repo)) {
@@ -239,8 +244,6 @@ export function main(argv: string[]): number {
     if (stages.length > 0) {
       // 다른 Run 의 worker 가 맡은 단계일 수 있어 --run 으로 고르지 않은 등록 Run 도 본다. 하나라도 읽지 못하면 worker 가 없다고 할 수 없다
       const listed = registeredRuns(repo).map((entry) => entry.run)
-      const known = new Set(listed.map((run) => `${runKey(run)}.json`))
-      const lost = namesIn(stateFile(repo, "loop-runs")).filter((name) => name.endsWith(".json") && !known.has(name))
       if (lost.length > 0) throw new Error(`Run 등록 파일을 읽지 못했다: ${lost.join(", ")}`)
       const rest = collect(listed.filter((run) => !runs.includes(run)))
       const unread = [...workers.errors, ...rest.errors][0]

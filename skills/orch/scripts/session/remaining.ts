@@ -24,7 +24,8 @@ import { LIVE_DISPATCH } from "../core/workers.ts"
 import { worktreeOf } from "../core/movement.ts"
 import { launchUnreadable, readLaunch } from "../lib/launch/launched.ts"
 import { orcaJson } from "../lib/orca.ts"
-import { jsonOf } from "../lib/fs.ts"
+import { registeredRuns, runKey } from "../lib/coordinator/loop.ts"
+import { jsonOf, namesIn } from "../lib/fs.ts"
 import { stateFile } from "../lib/state-layout.ts"
 import { isTestCommand, repoArgOf, repoQueues, type Proc } from "../lib/queue/queue-process.ts"
 import { readTurns } from "../lib/queue/queue-turn.ts"
@@ -151,6 +152,14 @@ export function runWork(repo: string, run: string, openBranches: OpenBranches): 
     if (open.has(branch)) busy.push(line(`PR 열림(${branch})`))
   }
   return { ok: true, busy, stopped }
+}
+
+// 읽지 못한 Run 등록 파일. registeredRuns 는 그런 파일을 빼고 돌려주므로, 다른 Run 이 없다고 하기 전에 본다
+export function lostRegistrations(repo: string): string[] {
+  const known = new Set(registeredRuns(repo).map((entry) => `${runKey(entry.run)}.json`))
+  return namesIn(stateFile(repo, "loop-runs"))
+    .filter((name) => name.endsWith(".json") && !known.has(name))
+    .map((name) => String(stateFile(repo, "loop-runs", name)))
 }
 
 type AutoMergeOwners = Map<number, string>
