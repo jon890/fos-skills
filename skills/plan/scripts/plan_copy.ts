@@ -24,8 +24,8 @@
 //   1  원본에 index.json 이 없거나 읽지 못했다, 새 폴더가 이미 있다
 //   2  사용법 오류
 
-import { cpSync, existsSync, mkdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs"
-import { basename, dirname, join, resolve, sep } from "node:path"
+import { copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, readlinkSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs"
+import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path"
 import { parseArgs } from "node:util"
 import { isMain, write } from "./io.ts"
 
@@ -61,6 +61,29 @@ function realTarget(path: string): string {
   return existsSync(path) ? realpathSync(path) : join(realTarget(dirname(path)), basename(path))
 }
 
+// from 의 내용을 이미 만든 폴더 to 에 복사한다. 링크인 폴더 안으로는 들어가지 않고 원본에는 쓰지 않는다.
+// cpSync 를 쓰지 않는 이유: 상대 링크를 원본의 절대 경로로 바꿔 --move 뒤에 끊기고, 서로를 가리키는 링크가 있으면 프로세스가 죽는다
+function copyFolder(from: string, to: string, plan = from): void {
+  for (const entry of readdirSync(from, { withFileTypes: true })) {
+    const source = join(from, entry.name)
+    const dest = join(to, entry.name)
+    if (entry.isDirectory()) {
+      mkdirSync(dest)
+      copyFolder(source, dest, plan)
+    } else if (entry.isFile() || source === join(plan, "index.json")) {
+      // index.json 은 링크여도 내용을 복사한다. 링크로 두면 name 을 맞출 때 링크가 가리키는 파일이 바뀐다
+      copyFileSync(source, dest)
+    } else if (entry.isSymbolicLink()) {
+      const target = readlinkSync(source)
+      const real = resolve(from, target)
+      // 계획 폴더나 그 안을 가리키는 상대 링크는 새 폴더에서도 같은 자리를 가리키게 상대 경로로 둔다.
+      // 밖을 가리키는 상대 링크는 자리가 바뀌면 틀려 절대 경로로 둔다
+      const inner = !isAbsolute(target) && (real === plan || real.startsWith(plan + sep))
+      symlinkSync(inner ? relative(from, real) || "." : real, dest)
+    }
+  }
+}
+
 // 원본 계획을 새 폴더로 복사하고(move 면 옮기고) name 을 맞춘다
 export function copyPlan(source: string, dest: string, move = false): { before: unknown; after: string } {
   if (!existsSync(join(source, "index.json"))) throw new PlanCopyError(`${source}: 계획 폴더가 아니다(index.json 이 없다)`)
@@ -72,8 +95,16 @@ export function copyPlan(source: string, dest: string, move = false): { before: 
   if (to.startsWith(from + sep)) throw new PlanCopyError(`${dest}: 새 폴더를 원본 안에 둘 수 없다`)
   mkdirSync(dirname(to), { recursive: true })
   // 원본이 심볼릭 링크면 링크가 아니라 실제 폴더를 복사한다. 링크를 복사하면 name 을 맞출 때 원본이 바뀐다
-  cpSync(from, to, { recursive: true })
-  const result = alignPlanName(dest)
+  mkdirSync(to)
+  let result
+  try {
+    copyFolder(from, to)
+    result = alignPlanName(dest)
+  } catch (error) {
+    // 방금 만든 폴더만 치운다. 남기면 고친 뒤 다시 돌릴 때 이미 있다며 막힌다
+    rmSync(to, { recursive: true, force: true })
+    throw error
+  }
   if (move) rmSync(source, { recursive: true, force: true })
   return result
 }

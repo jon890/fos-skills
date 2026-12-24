@@ -1,8 +1,10 @@
 // verify_task 가 틀린 계획을 통과시키거나 맞는 계획을 막던 입력을 본다.
 
 import assert from "node:assert/strict"
+import { symlinkSync } from "node:fs"
+import { join } from "node:path"
 import { test } from "node:test"
-import { type Entry, type Extra, git, inspect, type Phase, Repo, verify, writePlan } from "../tests/helpers.ts"
+import { type Entry, type Extra, git, inspect, type Phase, Repo, tempDir, verify, writePlan } from "../tests/helpers.ts"
 import { checkEstimatedSize, checkTestReferences, shellCommands } from "./verify_task.ts"
 
 const SOURCE = "src/a.ts"
@@ -295,4 +297,14 @@ test("원격 검증 표와 인수 검증 계획도 주석 안의 글을 읽지 �
   repo.file("tasks/plan1-x/verification-plan.md", "## 인수 검증 계획\n<!-- tests/old.spec.ts -->\n")
   commit(repo)
   assert.deepEqual(matching(verify(repo, ["plan1-x"]).violations, "tests/old.spec.ts"), [])
+})
+
+test("staged: phase 를 심볼릭 링크를 거친 절대 경로로 줘도 계획 메타데이터를 범위 밖으로 보지 않는다", () => {
+  const repo = new Repo("verify-task-", true)
+  const dir = writePlan(repo, "plan1-x", [{ entries: [[SOURCE, "신규"]] }])
+  repo.file(SOURCE, "export {}\n")
+  repo.git("add", "-A")
+  const link = join(tempDir("verify-link-"), "repo")
+  symlinkSync(repo.root, link)
+  for (const root of [repo.root, link]) assert.deepEqual(verify(repo, ["--staged", `${root}/${dir}/phase-01.md`]).violations, PASSES, root)
 })
