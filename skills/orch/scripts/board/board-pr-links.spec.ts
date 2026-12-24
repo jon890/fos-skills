@@ -112,6 +112,17 @@ describe("되돌린 PR", () => {
     }
   })
 
+  test("낡은 열린 PR 목록에 되돌린 PR 이 남아 있어도 pr 칸에 다시 넣지 않고, 같은 브랜치의 새 PR 은 연결한다", async () => {
+    Object.assign(states, { "9": "MERGED", "10": "MERGED", "11": "OPEN", list: [{ number: 9, headRefName: "feat/a", state: "MERGED" }] })
+    const stale = await sync([undone()], openPrs(10, "feat/a"))
+    assert.equal(stale.code, 0, stale.result.stderr)
+    assert.equal(stale.board.a.pr, undefined)
+    const both = JSON.stringify([10, 11].map((number) => ({ number, title: "후속", headRefName: "feat/a" })))
+    const next = await sync([undone()], ["--open-prs", both])
+    assert.equal(next.code, 0, next.result.stderr)
+    assert.equal(String(next.board.a.pr), "11")
+  })
+
   test("이미 pr 칸에 다시 들어온 되돌린 PR 이 있어도 동기화가 멈추지 않고 뒤 항목을 반영한다", async () => {
     Object.assign(states, { "10": "MERGED", "7": "MERGED" })
     const got = await sync([undone({ pr: 10 }), { id: "b", status: "doing", pr: 7, details: [step("1. PR #7 머지", false)] }])

@@ -1077,8 +1077,10 @@ export function main(argv: string[]): number {
       const rowLinked = new Set<string>()
       const link = (target: string, row: WorkerRow | undefined, keepBranch: boolean): void => {
         // 조회에 실패하면 열린 PR 이 없는 것으로 보고 머지된 PR 만 찾는다
-        let found: Pr | undefined = (q.openPrsKnown() ?? []).find((pr) => pr.headRefName === target)
-        if (!found) {
+        // 목록이 낡으면 이미 반영했거나 되돌린 PR 도 열린 것으로 나온다. 그 PR 은 다시 연결하지 않고, 더 옛 머지도 찾지 않는다
+        const opened = (q.openPrsKnown() ?? []).filter((pr) => pr.headRefName === target)
+        let found: Pr | undefined = opened.find((pr) => !reflectedPrs(item).has(String(pr.number)))
+        if (opened.length === 0) {
           found = q.mergedPrForBranch(target)
           if (found && reflectedPrs(item).has(String(found.number))) found = undefined
         }
@@ -1145,7 +1147,7 @@ export function main(argv: string[]): number {
       const hasNote = (): boolean => details.some((detail) => textOf(detail).startsWith(NOTE))
       if (unreadable && numbers.length > 1) hold = true
       const unlinkedNotice = (one: string): void =>
-        out(`BOARD-SYNC-SKIP ${id} pr-row-unlinked: 머지된 PR #${one} 이 어느 PR 줄에도 걸려 있지 않다. orch board pr-row ${id} <번호> --assign <워크트리> 로 줄에 배정한다`)
+        out(`BOARD-SYNC-SKIP ${id} pr-row-unlinked: 머지된 PR #${one} 이 어느 PR 줄에도 걸려 있지 않다. orch board pr-row ${id} <번호> --move ${one} --merged 로 그 줄에 옮긴다`)
       // 걸린 PR 을 반영하는 틱에도 걸리지 않은 PR 은 계속 알린다
       for (const one of unlinkedMerged) if (one !== num) unlinkedNotice(one)
       if (merged && (requestItems.has(id) || q.finishing(num))) {
