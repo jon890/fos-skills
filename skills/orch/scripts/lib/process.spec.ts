@@ -1,7 +1,7 @@
 // lib/process.ts 의 생존 판정과 작업 디렉터리 점유 판정을 본다. 프로세스를 띄우지 않는다.
 // process.kill 은 t.mock 으로, lsof 는 lib/proc 의 withRun 으로 답한다. 실제 신호와 lsof 동작은 운영체제가 맡는 것으로 본다.
 import assert from "node:assert/strict"
-import { mkdirSync, mkdtempSync, realpathSync, rmSync } from "node:fs"
+import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { after, before, describe, test } from "node:test"
@@ -74,6 +74,22 @@ describe("cwdHolders", () => {
       ],
     })
     assert.deepEqual(calls, [["lsof", "-d", "cwd", "-Fpn"]])
+  })
+
+  test("대소문자가 다른 경로로 물어도 실제 이름을 쥔 프로세스를 찾는다", (t) => {
+    // 대소문자를 가리지 않는 macOS 디스크의 realpath 를 흉내 낸다
+    t.mock.method(realpathSync, "native", (path: string) => path.replace("/case-wt", "/Case-WT"))
+    const listing = `p100\nfcwd\nn${join(tmp, "Case-WT", "sub")}\n`
+    const { value } = withLsof(result({ stdout: listing }), () => cwdHolders(join(tmp, "case-wt")))
+    assert.deepEqual(value, { ok: true, holders: [{ pid: 100, cwd: join(tmp, "Case-WT", "sub") }] })
+  })
+
+  test("lsof 가 낸 경로도 실제 이름으로 맞추고, 경로가 아닌 값은 세지 않는다", () => {
+    const target = realpathSync(mkdtempSync(join(tmp, "named-")))
+    symlinkSync(target, `${target}-link`)
+    const listing = `p100\nfcwd\nn${target}-link\np200\nfcwd\nnunknown\n`
+    assert.deepEqual(withLsof(result({ stdout: listing }), () => cwdHolders(target)).value, { ok: true, holders: [{ pid: 100, cwd: target }] })
+    assert.deepEqual(withLsof(result({ stdout: "p200\nfcwd\nnunknown\n" }), () => cwdHolders(process.cwd())).value, { ok: true, holders: [] })
   })
 
   test("lsof 는 UTF-8 로캘로 불러 한글 경로를 글자 그대로 받는다", () => {

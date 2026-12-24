@@ -102,7 +102,7 @@ export function pidFileAlive(file: string): boolean {
 export const LSOF_ENV = { LC_ALL: process.platform === "darwin" ? "en_US.UTF-8" : "C.UTF-8" }
 
 export function cwdHolders(dir: string): { ok: true; holders: { pid: number; cwd: string }[] } | { ok: false; error: string } {
-  // macOS 의 임시 폴더는 /var 와 /private/var 로 갈리고 lsof 는 실경로를 내므로 dir 을 실경로로 바꿔 비교한다.
+  // macOS 의 임시 폴더는 /var 와 /private/var 로 갈리고, 대소문자가 다른 경로로도 같은 폴더를 연다. dir 과 lsof 가 낸 경로를 모두 실제 이름으로 맞춰 비교한다.
   const target = real(dir)
   const done = run(["lsof", "-d", "cwd", "-Fpn"], { env: LSOF_ENV })
   // lsof 는 맞는 프로세스가 없으면 1 로 끝난다. 그 밖의 종료 코드와, 프로세스 목록 없이 오류만 낸 1 은 안전을 증명하지 못한다.
@@ -115,7 +115,8 @@ export function cwdHolders(dir: string): { ok: true; holders: { pid: number; cwd
     if (line.startsWith("p")) {
       pid = Number(line.slice(1))
     } else if (line.startsWith("n") && pid !== null && Number.isInteger(pid)) {
-      const cwd = line.slice(1)
+      // 절대경로가 아닌 값(lsof 의 안내 글)은 이 프로세스의 작업 폴더에 붙지 않게 그대로 둔다
+      const cwd = line.startsWith("n/") ? real(line.slice(1)) : line.slice(1)
       if (inside(cwd, target)) holders.push({ pid, cwd })
     }
   }

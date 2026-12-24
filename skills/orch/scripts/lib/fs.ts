@@ -7,19 +7,20 @@ import { claimFile, claimStale, LockTimeout, peekLock, replaceStale, withFileLoc
 import { writeFileAtomic } from "../../../../modules/kit/atomic-write.ts"
 
 // 실경로. 없거나 읽지 못하면 절대경로로만 바꾼다.
+// native 는 OS 의 realpath 다. 대소문자를 가리지 않는 macOS 디스크에서 폴더의 실제 이름을 준다. JS 판은 준 글자를 그대로 두어 lsof 의 경로와 어긋난다
 export function real(target: string): string {
   try {
-    return realpathSync(target)
+    return realpathSync.native(target)
   } catch {
     return resolve(target)
   }
 }
 
-// 없는 경로도 실경로로 바꾼다. 있는 앞부분까지 실경로로 풀고 나머지를 붙인다. Python 의 os.path.realpath 와 같다.
+// 없는 경로도 실경로로 바꾼다. 있는 앞부분까지 실경로로 풀고 나머지를 붙인다. native 를 쓰는 이유는 real 과 같다.
 export function realPath(target: string): string {
   const full = resolve(target)
   try {
-    return realpathSync(full)
+    return realpathSync.native(full)
   } catch {
     const parent = dirname(full)
     return parent === full ? full : join(realPath(parent), basename(full))
