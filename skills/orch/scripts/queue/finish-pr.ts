@@ -208,9 +208,10 @@ import { featureBranch } from "../lib/pr/feature-evidence.ts"
 import { pathOf, requireMigrated } from "../lib/paths.ts"
 import { restReleasing } from "../lib/state-layout.ts"
 import { loadFollowups } from "../lib/advance/followups.ts"
+import { retryRefLock } from "../lib/pr/merge-readiness.ts"
 import { cleanupPrHandoff } from "../lib/pr/pr-handoff.ts"
 import { run, runAsync, scriptCommand, withRun } from "../lib/proc.ts"
-import type { Runner } from "../lib/proc.ts"
+import type { Runner, RunResult } from "../lib/proc.ts"
 import { beginFinish, rerunOrRelease, retakeForRerun, takeRerun } from "../lib/queue/finish-claim.ts"
 import { releaseClaim } from "../lib/queue/pr-claim.ts"
 import type { Claim } from "../lib/queue/pr-claim.ts"
@@ -308,7 +309,7 @@ function fail(reason?: string): number {
   return 1
 }
 
-function git(repo: string, args: string[]): { code: number; stdout: string } {
+function git(repo: string, args: string[]): RunResult {
   return run([gitBin(), ...args], { cwd: repo, timeoutMs: RUN_TIMEOUT_MS })
 }
 
@@ -509,7 +510,7 @@ async function cleanupWorker(args: Args, repo: string, branch: string): Promise<
   if (args.baseBranch) sweepArgs.push("--base", args.baseBranch)
   sweepArgs.push(...args.sweepArg)
   for (let attempt = 1; attempt <= CLEANUP_TRIES; attempt++) {
-    if (!args.guardScoped) git(repo, ["fetch", "--prune", "-q", "origin"])
+    if (!args.guardScoped) retryRefLock(() => git(repo, ["fetch", "--prune", "-q", "origin"]))
     const done = await runAsync(scriptCommand(sweep, sweepArgs), { cwd: repo, timeoutMs: SWEEP_TIMEOUT_MS })
     // 옛 명령과 같이 stdout 과 stderr 를 이어 붙인 뒤 줄로 나눈다
     for (const line of (done.stdout + done.stderr).split("\n")) {
@@ -725,7 +726,7 @@ async function waitDeployed(args: Args, repo: string, merge: string): Promise<{ 
   let said = ""
   const isAncestor = (ancestor: string, sha: string) => git(repo, ["merge-base", "--is-ancestor", ancestor, sha]).code === 0
   for (;;) {
-    git(repo, ["fetch", "-q", "origin", branch])
+    retryRefLock(() => git(repo, ["fetch", "-q", "origin", branch]))
     const tipped = git(repo, ["rev-parse", "--verify", "-q", `refs/remotes/origin/${branch}^{commit}`])
     const tip = tipped.code === 0 ? tipped.stdout.trim() : ""
     const done = outside().deployRuns({ branch, workflow: args.deployWorkflow as string }, { cwd: repo, timeoutMs: RUN_TIMEOUT_MS })

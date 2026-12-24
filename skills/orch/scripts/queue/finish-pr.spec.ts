@@ -117,6 +117,8 @@ type Ctx = {
   later: string
   init: string
   hooks: Record<string, HookFake>
+  // 마무리와 정리가 부르는 git. 테스트가 run 을 감싸 실패를 만든다
+  memory: MemoryGit
   git: (...args: string[]) => string
   tidyBoard: (file: string) => Promise<Done>
   syncBoard: (file: string) => Promise<Done>
@@ -187,6 +189,7 @@ function setup(t: TestContext): Ctx {
     later,
     init,
     hooks,
+    memory,
     git,
     tidyBoard: (file) => world.tidyBoard(["--board", file, "--repo", repo], env),
     syncBoard: (file) => world.syncBoard(["--board", file, "--repo", repo], env),
@@ -3372,6 +3375,27 @@ test("합친 기능 항목의 마무리는 작업 중인 리뷰와 검증 worker
     const r = await c.finish(["--complete", "--board", file])
     assert.equal(r.code, 0, both(r))
     assert.equal(JSON.parse(readFileSync(file, "utf8")).items[0].status, "done", `${role}: ${both(r)}`)
+  }
+})
+
+test("정리와 배포 확인의 fetch 가 ref 잠금 충돌이면 다시 받은 뒤에 이어 가고, 다른 실패는 다시 받지 않는다", async (t) => {
+  const lost = `error: cannot lock ref 'refs/remotes/origin/main': is at ${"1".repeat(40)} but expected ${"2".repeat(40)}`
+  for (const [stderr, tries] of [
+    [lost, 3],
+    ["fatal: unable to access", 1],
+  ] as const) {
+    const c = setup(t)
+    const real = c.memory.run.bind(c.memory)
+    const fetches: Record<string, number> = { cleanup: 0, deploy: 0 }
+    c.memory.run = (args, call) => {
+      const kind = args[0] !== "fetch" ? null : args.includes("--prune") ? "cleanup" : args.at(-1) === "main" ? "deploy" : null
+      // 앞의 두 번만 실패한다
+      return kind && ++fetches[kind] <= 2 ? { code: 1, stdout: "", stderr, timedOut: false } : real(args, call)
+    }
+    const r = await c.finish([...COMPLETE, ...DEPLOY])
+    assert.equal(r.code, 0, both(r))
+    assert.equal(starting(c.calls(), "sweep ").length, 1)
+    assert.deepEqual(fetches, { cleanup: tries, deploy: tries }, both(r))
   }
 })
 
