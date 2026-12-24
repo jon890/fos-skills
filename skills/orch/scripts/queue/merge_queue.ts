@@ -553,15 +553,16 @@ function pipedOutputs(): Piped {
 
 // 자식에게 진짜 파이프를 주는 명령줄. Node 의 "pipe" 는 소켓이라 자식이 Linux 에서 /dev/stdout, /dev/stderr 를 열지 못한다.
 // 그래서 bash 가 cat 으로 가는 파이프를 만들고 같은 pid 로 명령을 이어받는다. 큐의 두 출력이 같은 파이프면 자식도 한 파이프를 써서 쓴 순서를 지킨다.
-// cat 은 명령이 신호를 받고 마지막으로 쓰는 줄까지 옮기게 신호를 무시한다
+// 옮기는 쪽은 명령이 신호를 받고 마지막으로 쓰는 줄까지 옮기게 신호를 무시한다. 큐가 끝나 쓸 곳이 없어지면 나머지를 읽어서 버린다.
+// 그러지 않으면 명령이 남긴 백그라운드 작업이 큐가 끝난 뒤 다음 줄을 쓰다 SIGPIPE 로 죽는다. 그 작업이 끝나면 옮기는 쪽도 끝난다
 export function relayArgv(argv: string[], piped: Piped): string[] {
-  const cat = "trap '' HUP INT TERM; exec cat"
+  const cat = "trap '' HUP INT TERM PIPE; cat 2>/dev/null; exec cat >/dev/null 2>&1"
   const out = piped.out ? ` > >(${cat})` : ""
-  const err = piped.same ? " 2>&1" : piped.err ? ` 2> >(${cat} >&2)` : ""
+  const err = piped.same ? " 2>&1" : piped.err ? ` 2> >(exec >&2; ${cat})` : ""
   return ["bash", "-c", `exec "$@"${out}${err}`, "bash", ...argv]
 }
 
-// 자식이 끝난 뒤 백그라운드 손자가 출력을 쥐고 있으면 이만큼 조용할 때, 계속 쓰면 최대 이만큼만 기다린다. 그 뒤 출력도 큐가 도는 동안은 옮긴다
+// 자식이 끝난 뒤 백그라운드 손자가 출력을 쥐고 있으면 이만큼 조용할 때, 계속 쓰면 최대 이만큼만 기다린다. 그 뒤 출력도 큐가 도는 동안은 옮기고, 큐가 끝난 뒤에는 버린다(relayArgv)
 const RELAY_QUIET_MS = 500
 const RELAY_MAX_MS = 2_000
 const relaying = new Set<Promise<unknown>>()

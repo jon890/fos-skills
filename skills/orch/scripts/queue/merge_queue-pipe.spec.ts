@@ -85,10 +85,11 @@ test("닫힌 출력의 fd 는 같은 번호로 /dev/null 을 가리킨다", (t) 
 
 test("파이프인 출력만 받아 옮기고, 두 출력이 같은 파이프면 자식도 한 파이프에 쓴다", () => {
   const line = (piped: Piped) => relayArgv(["tool", "인자 하나"], piped)
-  const cat = "trap '' HUP INT TERM; exec cat"
+  // 큐가 끝난 뒤에도 끝까지 읽어야 백그라운드 작업이 SIGPIPE 로 죽지 않는다
+  const cat = "trap '' HUP INT TERM PIPE; cat 2>/dev/null; exec cat >/dev/null 2>&1"
   assert.deepEqual(line({ out: true, err: false, same: false }), ["bash", "-c", `exec "$@" > >(${cat})`, "bash", "tool", "인자 하나"])
-  assert.equal(line({ out: false, err: true, same: false })[2], `exec "$@" 2> >(${cat} >&2)`)
-  assert.equal(line({ out: true, err: true, same: false })[2], `exec "$@" > >(${cat}) 2> >(${cat} >&2)`)
+  assert.equal(line({ out: false, err: true, same: false })[2], `exec "$@" 2> >(exec >&2; ${cat})`)
+  assert.equal(line({ out: true, err: true, same: false })[2], `exec "$@" > >(${cat}) 2> >(exec >&2; ${cat})`)
   assert.equal(line({ out: true, err: true, same: true })[2], `exec "$@" > >(${cat}) 2>&1`)
 })
 
