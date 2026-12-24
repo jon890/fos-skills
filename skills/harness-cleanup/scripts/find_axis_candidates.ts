@@ -129,6 +129,8 @@ const VALUE = /값은\s*[`"']?([A-Za-z0-9_./:@~-]*[A-Za-z0-9])(?![A-Za-z0-9])(?!
 const NOT_VALUE = /^(?:env|settings|.*\.(?:json|toml|ya?ml|md|sh))$/i
 // 동작마다 `지 않는다` 앞에 오는 말
 const BANNED: Record<string, string> = { Read: "읽", Edit: "(?:수정하|편집하|고치|쓰|덮어쓰)", Bash: "(?:실행하|돌리)" }
+// 문장을 끝내는 금지형. `않으면`, `않고` 처럼 이어지는 꼴은 그 이름을 금지하는지 알 수 없다
+const BAN_END = "지\\s*(?:않는다|않습니다|않아요|않음|않도록 한다|마라|마세요|마십시오|말 것|말아라|말아야 한다)[.!:]?\\s*"
 // 금지한 동작의 낱말. 한 문장에 다른 동작이 함께 있으면 금지 항목 하나로 막지 못한다
 const ACTIONS: Record<string, RegExp> = {
   Read: /읽/,
@@ -644,13 +646,13 @@ function blocksTarget(entry: string, target: string): boolean {
   return base !== "" && !base.includes("*") && (target === base || target.startsWith(`${base}${entryTool(entry) === "Bash" ? " " : "/"}`))
 }
 
-// 이름으로 적은 것이 금지의 목적어인가. `이름 은 (직접) 읽지` 처럼 조사 뒤에 금지형이 바로 오고 앞에 다른 목적어가 없거나,
+// 이름으로 적은 것이 금지의 목적어인가. `이름 은 (직접) 읽지` 처럼 조사 뒤에 금지형이 바로 와서 문장이 끝나고 앞에 다른 목적어가 없거나,
 // `다음은 읽지 않는다` 에 이어지는 목록이어야 한다. 그 밖의 꼴은 참고나 조건으로 적은 이름일 수 있다
 function isObject(sentence: string, targets: string[], tool: string): boolean {
   const head = sentence.slice(0, Math.min(...targets.map((target) => sentence.indexOf(target))))
   const tail = sentence.slice(Math.max(...targets.map((target) => sentence.lastIndexOf(target) + target.length))).replace(/^[/`]+/, "")
-  if (!tail.trim()) return /다음|아래/.test(head)
-  const direct = new RegExp(`^\\s*(?:[가-힣]{1,5})?(?:은|는|을|를)\\s+(?:(?:절대로?|직접|함부로|임의로|다시|손으로)\\s+)*${BANNED[tool]}지\\s*(?:않(?![은을는고]\\s)|마|말)`)
+  if (!tail.trim()) return new RegExp(`(?:다음|아래).*${BANNED[tool]}${BAN_END}\n`).test(head)
+  const direct = new RegExp(`^\\s*(?:[가-힣]{1,5})?(?:은|는|을|를)\\s+(?:(?:절대로?|직접|함부로|임의로|다시|손으로)\\s+)*${BANNED[tool]}${BAN_END}$`)
   return direct.test(tail) && !/[가-힣A-Za-z0-9](?:은|는|을|를)\s/.test(head)
 }
 
