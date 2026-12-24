@@ -97,7 +97,7 @@ pgrep -fl '(^|/)uvx? |/uv/archive-v0/'
 UV_LOCK_TIMEOUT=10 uv cache clean
 ```
 
-`uvx` 프로그램은 캐시 안의 환경에서 돈다. uv 는 0.8.19 부터 캐시를 잠가 기다리지만 옛 버전과 `--force` 는 쓰는 중인 환경을 지운다. `--force` 는 쓰지 않는다.
+`uvx` 프로그램은 캐시 안의 환경에서 돈다. uv 는 0.8.20 부터 `uvx` 가 도는 내내 캐시를 잠가 `uv cache clean` 이 기다리지만 옛 버전과 `--force` 는 쓰는 중인 환경을 지운다. `--force` 는 쓰지 않는다.
 
 **`npm cache clean --force` 는 `~/.npm/_cacache` 만 비운다.** `~/.npm/_npx` 는 그대로라 종료 코드 0 이어도 확보량이 0 일 수 있다. 확보량은 `~/.npm` 합계가 아니라 `_cacache` 크기로 약속한다.
 
