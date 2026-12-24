@@ -68,6 +68,16 @@ describe("git 도우미", () => {
     assert.equal(git(dir, ["config", "--get", "x.y"], env), "z")
   })
 
+  it("git 훅에서 물려받은 저장소 위치가 있어도 cwd 의 저장소에 커밋한다", () => {
+    const root = tempDir()
+    const outer = copyRepo(join(root, "outer")).dir
+    const { dir } = copyRepo(join(root, "r"))
+    const inherited = { ...process.env, GIT_DIR: join(outer, ".git"), GIT_WORK_TREE: outer, GIT_INDEX_FILE: join(outer, ".git", "index"), GIT_PREFIX: "" }
+    git(dir, ["commit", "-q", "--allow-empty", "-m", "x"], gitEnv(inherited))
+    assert.equal(git(outer, ["log", "-1", "--format=%s"]), "init")
+    assert.equal(git(dir, ["log", "-1", "--format=%s"]), "x")
+  })
+
   it("ceiling 을 주면 GIT_CEILING_DIRECTORIES 를 건다", () => {
     assert.equal(gitEnv({}, { ceiling: "/x" }).GIT_CEILING_DIRECTORIES, "/x")
     assert.equal(gitEnv({}).GIT_CEILING_DIRECTORIES, undefined)

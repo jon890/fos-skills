@@ -25,7 +25,7 @@ import { stripTypeScriptTypes } from "node:module"
 import { join, posix, resolve } from "node:path"
 import { isMain } from "../../modules/kit/is-main.ts"
 import { ALLOWLIST, parseAllowlist } from "./no-process-allowlist.ts"
-import { scanLiterals } from "./scan-literals.ts"
+import { blankComments, scanLiterals } from "./scan-literals.ts"
 import { TEST_FILE, TEST_HELPER_FILE } from "./test-select.ts"
 
 export { ALLOWLIST, parseAllowlist }
@@ -61,7 +61,7 @@ function valueNames(clause: string): string[] {
     const m = /^\s*(type\s+)?(\w+)/.exec(part)
     if (m && !m[1]) out.push(m[2])
   }
-  for (const m of outside.matchAll(/\*\s*as\s+\w+|\b\w+\b/g)) out.push(m[0].startsWith("*") ? "*" : m[0])
+  for (const m of outside.matchAll(/\*(?:\s*as\s+\w+)?|\b\w+\b/g)) out.push(m[0].startsWith("*") ? "*" : m[0])
   return out
 }
 
@@ -79,17 +79,20 @@ function runtimeImportsSource(source: string): string {
   }
 }
 
+// 이름 묶음의 길이에 제한이 없도록 앞 문자열이 끝난 곳부터 본다
 export function importsOf(source: string): Import[] {
-  source = runtimeImportsSource(source)
+  source = blankComments(runtimeImportsSource(source))
   const out: Import[] = []
+  let last = 0
   for (const lit of scanLiterals(source)) {
-    const before = source.slice(Math.max(0, lit.start - 400), lit.start)
+    const before = source.slice(last, lit.start)
+    last = lit.end
     const dynamic = /\b(?:import|require)\s*\(\s*$/.test(before)
-    const named = /(?:^|[\n;])\s*(import|export)\s+([^'"`;]*?)\s*from\s*$/.exec(before)
+    const named = /(?:^|[\n;])\s*(import|export)\s+((?:type\s+)?(?:[^\s,{}*'"`;()]+\s*,?\s*)?(?:\*(?:\s*as\s+[^\s,{}*'"`;()]+)?|\{[^}]*\})?)\s*from\s*$/.exec(before)
     const bare = /(?:^|[\n;])\s*import\s*$/.test(before)
     if (dynamic || bare) out.push({ clause: null, from: lit.value, dynamic })
     // `export type { X } from` 은 타입만 넘긴다
-    else if (named) out.push({ clause: named[1] === "export" && /^\s*type\s/.test(named[2]) ? "type x" : named[2], from: lit.value, dynamic: false })
+    else if (named) out.push({ clause: named[1] === "export" && /^\s*type\s/.test(named[2]) ? "type x" : named[2].trimEnd(), from: lit.value, dynamic: false })
   }
   return out
 }

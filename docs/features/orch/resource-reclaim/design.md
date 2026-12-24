@@ -80,13 +80,11 @@ machine-cleanup 은 orch 를 import 하지 않는다.
 | 이름 있는 볼륨은 남긴다 | 머지와 정리 안내의 Docker 자원 반납 | Docker 회수 PR | 라벨 `orch.dispatch` 가 비어 있지 않은 볼륨은 아래 삭제 규칙으로 지운다. 라벨이 없거나 빈 볼륨은 지금처럼 남긴다 |
 | 워크트리가 사라진 대화 기록은 사람 승인으로 지운다 | `skills/machine-cleanup/references/targets.md` 의 워크트리가 사라진 대화 기록 명령. `git-and-sessions.md` 는 그 절차를 가리킨다 | 루프 PR | 보관 기간이 지난 orch 워크트리 기록은 루프가 지운다. 워크트리가 남아 있는 기록과 orch 워크트리가 아닌 기록은 승인 경로에 남긴다 |
 | 실행 중인 컨테이너가 경로를 쓰면 워크트리를 남긴다 | 머지와 정리 안내의 정리, `dockerWorktreeBlocker` | Docker 회수 PR | 이번 회수가 지울 컨테이너는 워크트리를 남기는 이유에서 뺀다. 그 밖 컨테이너는 지금처럼 워크트리를 남긴다 |
-| 머신 설정 키 | `docs/data-schema.md` 의 머신 설정, `skills/orch/scripts/core/machine-config.ts` | 루프 PR | `machine.session_keep_days`, `machine.disk_free_gb` 를 더한다 |
-| 생성 인덱스 형식 | `docs/data-schema.md` | Docker 회수 PR | 아래 인덱스 필드를 스키마 절로 추가한다 |
+| 머신 설정 키 | `skills/orch/scripts/lib/machine/machine-config.schema.ts`, `skills/orch/scripts/core/machine-config.ts` | 루프 PR | `machine.session_keep_days`, `machine.disk_free_gb` 를 더한다 |
+| 생성 인덱스 형식 | `skills/orch/scripts/lib/cleanup/docker-index.schema.ts` | Docker 회수 PR | 아래 인덱스 필드를 정의한다 |
 | compose 라벨 안내 | `skills/orch/templates/spec-common.md` | Docker 회수 PR | 라벨 키와 환경 변수 이름을 안내 줄로 넣는다. 띄우기 때 복사되는 공통 지시서의 원본은 이 템플릿이다 |
 
-두 PR 이 `docs/data-schema.md` 의 서로 다른 절을 고친다.
-동작은 서로 기대지 않는다.
-머지 순서가 바뀌면 그 파일의 글 충돌만 날 수 있다.
+두 PR 이 고치는 형식 파일은 서로 다르고, 동작은 서로 기대지 않는다.
 
 ## 인터페이스와 데이터
 
@@ -156,7 +154,7 @@ doctor 에 새 검사는 두지 않는다.
 인덱스를 잃으면 라벨만 남은 자식 이미지를 지키려고 이미지 회수를 포기해야 한다.
 
 필드는 다음뿐이다.
-정확한 스키마 문장은 구현 PR 이 `docs/data-schema.md` 에 추가한다.
+형식의 원본은 `skills/orch/scripts/lib/cleanup/docker-index.schema.ts` 다.
 
 | 필드 | 내용 |
 | --- | --- |

@@ -74,10 +74,10 @@ export function holderRows(pids: readonly string[]): Holder[] | null {
   return pids.filter((pid) => commands.has(pid)).map((pid) => ({ pid, command: commands.get(pid) as string, hasChildren: parents.has(pid) }))
 }
 
-// `orca terminal list` 의 터미널. 읽지 못하면 null 이다
+// `orca terminal list` 의 터미널. 읽지 못하거나 목록이 잘렸으면 null 이다
 export function orcaTerminals(): ShellTerminal[] | null {
-  const done = orcaJson<{ terminals?: unknown }>(["terminal", "list"])
-  if (!done.ok || typeof done.data !== "object" || done.data === null || !Array.isArray(done.data.terminals)) return null
+  const done = orcaJson<{ terminals?: unknown; truncated?: unknown }>(["terminal", "list", "--limit", "10000"])
+  if (!done.ok || typeof done.data !== "object" || done.data === null || !Array.isArray(done.data.terminals) || done.data.truncated === true) return null
   return done.data.terminals.filter((t): t is ShellTerminal => typeof t === "object" && t !== null && !Array.isArray(t))
 }
 export { closeTerminal } from "../orca.ts"

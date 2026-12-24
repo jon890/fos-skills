@@ -12,17 +12,17 @@ import {
   loadRepoConfig,
   machinePolicyFile,
   environmentPeers,
-  machinePolicyProblems,
   pickConfigFile,
   orcaCall,
   parseGithubRemote,
   parseRemote,
   repoIdentity,
-  repoConfigProblems,
   setRepoCoordinator,
   shellWords,
   type Context,
 } from "./multi-mac-policy.ts"
+import { machinePolicyProblems } from "./machine-policy.schema.ts"
+import { repoConfigProblems } from "./repo-peers.schema.ts"
 import { offline, POLICY, REPO_CONFIG } from "../../../tests/fixtures/multi-mac.ts"
 import { withFull } from "../orca.ts"
 

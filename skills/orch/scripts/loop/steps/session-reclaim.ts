@@ -2,7 +2,7 @@
 // 워크트리 루트가 남아 있거나, orch 를 쓰지 않거나, 주 checkout 을 확인하지 못하면 승인 경로에 남긴다.
 // 보관 일수는 machine.session_keep_days 다. 저장소 설정은 읽지 않는다. false 면 잠금도 목록도 보지 않는다.
 // 나이는 조사 시각(초)으로 재고, 지우기 직전에 processItem 이 cwd 와 mtime 을 다시 본다.
-// 잠금은 ~/.cache/orch/session-reclaim.lock(ORCH_MACHINE_DIR 이 있으면 그 아래)이다. 못 잡으면 그 틱은 건너뛴다.
+// 잠금은 ~/.cache/orch/session-reclaim.lock(ORCH_MACHINE_DIR 이 있으면 그 아래, 형식은 session-reclaim-lock.schema.ts)이다. 못 잡으면 그 틱은 건너뛴다.
 // 지운 개수와 바이트가 있을 때만 `SESSION-RECLAIM 지움 N개 M바이트` 를 남긴다. 실패는 `SESSION-RECLAIM-FAIL` 한 줄이고 state.errors 에 넣지 않는다.
 // 기록 폴더가 없어 realpath 가 실패하면 로그 없이 돌아간다.
 

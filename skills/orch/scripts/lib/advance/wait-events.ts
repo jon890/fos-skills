@@ -11,8 +11,7 @@
 // 결과: 0 이면 `board.ts step <id> <번호>` 로 그 줄만 끝내고 WAIT-EVENT <id> <번호> <이름> 을 주 Run 에 보낸다. 항목 상태는 그대로다.
 //   1 이면 그대로다. 설정에 이름이 없음, 확인할 저장소 없음, 그 밖의 종료 코드, 시간 초과, 출력 초과, 실행 실패, 남은 프로세스는
 //   줄을 그대로 두고 WAIT-EVENT-ERROR <id> <번호> <이름>: <이유> 를 한 번 보낸다.
-// 한 번 알림 기록: <머신 폴더>/wait-events.json 의 { boards: { <보드 실경로>: { "<id>#<줄 글>": <실패 종류> } } }.
-//   잠금 안에서 읽고, 줄을 끝내고, 보내고, 쓴다. 같은 보드를 여러 저장소의 루프가 봐도 기록이 하나다.
+// 한 번 알림 기록: <머신 폴더>/wait-events.json(형식은 wait-events.schema.ts). 잠금 안에서 읽고, 줄을 끝내고, 보내고, 쓴다.
 //   줄이 끝나거나 글이 바뀌면(보드에 그 열린 사건 줄이 없으면) 기록을 지운다. 같은 줄에서 실패 종류가 바뀌면 다시 알린다.
 //   「아직」 이 나오면 기록을 지운다. 그 뒤의 실패는 새 실패로 알린다.
 //   보드 파일이 없어진 기록은 쓸 때 지운다.
@@ -25,7 +24,6 @@ import { withFileLock } from "../../../../../modules/file-lock.ts"
 import { parseStepMark } from "../../../../../extensions/work-board/hooks/step-marks.js"
 import { stageTag } from "../../../../../extensions/work-board/hooks/event-tags.js"
 import { boardWorkerRows } from "../../core/board-workers.ts"
-import { isObject } from "../../core/json.ts"
 import { waitEventOf } from "../../core/step-ready.ts"
 import { waitEventLimitMs, waitEventsOf, waitVerdict } from "../../core/wait-events.ts"
 import type { WaitEvent, WaitFailure, WaitVerdict } from "../../core/wait-events.ts"
@@ -38,6 +36,7 @@ import { machineDir } from "../machine/machine.ts"
 import { boardRepo } from "../coordinator/main-guard.ts"
 import { run, runGroup } from "../proc.ts"
 import { boardKey } from "./step-ready.ts"
+import { parseWaitEventRecords, type WaitEventRecords } from "./wait-events.schema.ts"
 
 export type WaitLine = { id: string; number: number; text: string; name: string; owner: ItemOwner }
 export type WaitEventsOptions = {
@@ -97,8 +96,7 @@ export function waitLines(repo: string, board: string): WaitLine[] {
   return lines
 }
 
-type Records = Record<string, Record<string, WaitFailure>>
-function readRecords(file: string): Records {
+function readRecords(file: string): WaitEventRecords["boards"] {
   let body: unknown
   try {
     body = JSON.parse(readFileSync(file, "utf8"))
@@ -106,13 +104,7 @@ function readRecords(file: string): Records {
     if ((error as NodeJS.ErrnoException).code === "ENOENT") return {}
     throw error
   }
-  if (!isObject(body) || !isObject(body.boards)) throw new Error("사건 대기 알림 기록이 객체가 아니다")
-  const boards: Records = {}
-  for (const [key, value] of Object.entries(body.boards)) {
-    if (!isObject(value) || Object.values(value).some((kind) => typeof kind !== "string")) throw new Error(`사건 대기 알림 기록을 읽지 못했다: ${key}`)
-    boards[key] = value as Record<string, WaitFailure>
-  }
-  return boards
+  return parseWaitEventRecords(body)
 }
 
 // 이름마다 명령을 돌린 판정. 이번 틱에 돌리지 않은 이름은 없다
@@ -210,7 +202,7 @@ export async function checkWaitEvents(repo: string, opts: WaitEventsOptions): Pr
       }
       const kept = Object.fromEntries(Object.entries(boards).filter(([one]) => one !== key && existsSync(one)))
       const next = Object.keys(records).length ? { ...kept, [key]: records } : kept
-      writeFileAtomic(file, JSON.stringify({ boards: next }) + "\n")
+      writeFileAtomic(file, JSON.stringify({ boards: next } satisfies WaitEventRecords) + "\n")
     },
     { waitMs: 15_000, staleMs: 10 * 60_000 },
   )

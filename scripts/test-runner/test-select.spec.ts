@@ -120,6 +120,11 @@ describe("extractRefs", () => {
     assert.deepEqual(refs, ["scripts/repo-checks/runtime-policy.json"])
   })
 
+  test("템플릿 식 안에 짝이 맞지 않는 중괄호가 글자로 들어 있어도 뒤 문자열을 잃지 않는다", () => {
+    const refs = extractRefs("const a = `${xs.map((x) => `}${x}`)}`;\nconst b = `${'{'}`;\nconst c = `${/* } */ f({ k: 1 })} end`;\nimport \"./real.ts\";").map((ref) => ref.text)
+    assert.ok(refs.includes("./real.ts"), JSON.stringify(refs))
+  })
+
   test("주석 안의 경로는 내지 않는다", () => {
     const refs = extractRefs('// "./line.ts"\n/* "./block.ts" */\nconst s = "a//b"; const t = "./real.ts";').map((ref) => ref.text)
     assert.deepEqual(refs, ["a//b", "./real.ts"])
@@ -156,6 +161,41 @@ describe("select", { concurrency: true }, () => {
     const { root, base } = repo(FILES)
     write(root, "skills/a/scripts/preview/generate.ts", "export const g = 1;\n")
     assert.deepEqual(pick(root, base).tests, ["skills/a/tests/preview.spec.ts"])
+  })
+
+  test("폴더가 변수라 파일 이름만 적은 경로는 같은 스킬에 그 이름이 하나뿐일 때 그 파일로 맞춘다", () => {
+    const { root, base } = repo({
+      "skills/o/SKILL.md": "# o\n",
+      "skills/o/scripts/one/run.ts": "export {};\n",
+      "skills/o/scripts/two/run.ts": "export {};\n",
+      "skills/p/SKILL.md": "# p\n",
+      "skills/o/tests/doc.spec.ts": 'readFileSync(join(SKILL, "SKILL.md"));\n',
+      "skills/o/tests/many.spec.ts": 'spawn(join(FOLDER, "run.ts"));\n',
+      "skills/o/scripts/names.ts": 'export const NAMES = ["SKILL.md"];\n',
+      "skills/o/tests/names.spec.ts": 'import "../scripts/names.ts";\n',
+    })
+    write(root, "skills/o/SKILL.md", "# o 2\n")
+    assert.deepEqual(pick(root, base).tests, ["skills/o/tests/doc.spec.ts"])
+    git(root, "checkout", "-q", "--", ".")
+    write(root, "skills/p/SKILL.md", "# p 2\n")
+    assert.deepEqual(pick(root, base).tests, [])
+    git(root, "checkout", "-q", "--", ".")
+    write(root, "skills/o/scripts/one/run.ts", "export const r = 1;\n")
+    assert.deepEqual(pick(root, base).tests, [])
+  })
+
+  test("변수 폴더에서 .. 로 올라가는 조각 경로는 저장소 루트 기준이나 하나뿐인 끝으로 맞춘다", () => {
+    const { root, base } = repo({
+      "docs/features/x/flow.md": "# x\n",
+      "skills/q/references/finish.md": "# q\n",
+      "skills/o/tests/structure/flow.spec.ts": 'readFileSync(join(ORCH, "..", "..", "docs", "features", "x", "flow.md"));\n',
+      "skills/o/tests/structure/finish.spec.ts": 'readFileSync(join(ORCH, "..", "q", "references", "finish.md"));\n',
+    })
+    write(root, "docs/features/x/flow.md", "# x 2\n")
+    assert.deepEqual(pick(root, base).tests, ["skills/o/tests/structure/flow.spec.ts"])
+    git(root, "checkout", "-q", "--", ".")
+    write(root, "skills/q/references/finish.md", "# q 2\n")
+    assert.deepEqual(pick(root, base).tests, ["skills/o/tests/structure/finish.spec.ts"])
   })
 
   test("쿼리를 붙여 새로 불러오는 모듈을 고치면 그 테스트를 고른다", () => {
@@ -235,6 +275,8 @@ describe("select", { concurrency: true }, () => {
     assert.equal(s.full, true)
     assert.deepEqual(s.tests, ["a/tests/x.spec.ts"])
     assert.match(s.reason ?? "", /영향 계산이 실패했다\(읽기 실패\)/)
+    // hooks 모듈에 닿는지 알지 못한 채 빼면 플러그인 테스트만의 실패를 놓친다
+    assert.equal(s.plugin, true)
   })
 
   test("tests/ 폴더 테스트와 스크립트 옆 테스트가 함께 있으면 바뀐 스크립트를 쓰는 테스트를 둘 다 고른다", () => {
@@ -379,23 +421,23 @@ describe("폴더를 훑는 검사 선택", () => {
   const docs = "scripts/docs/doc-script-refs.spec.ts"
   const tests = [wording, folders, steps, core, runtime, dependency, guard, docs]
   const cases = [
-    { name: "스킬 진입 스크립트를 고치면 실행 정책을 검사한다", changed: ["skills/plan/scripts/plan.ts"], expected: [runtime] },
-    { name: "스킬에 중첩 스크립트를 추가하면 실행 정책을 검사한다", changed: ["skills/plan/scripts/lib/nested/new.ts"], expected: [runtime] },
-    { name: "orch 코어 스크립트를 지우면 실행 정책과 코어 경계를 검사한다", deleted: ["skills/orch/scripts/core/old.ts"], expected: [runtime, core] },
+    { name: "스킬 진입 스크립트를 고치면 실행 정책을 검사한다", changed: ["skills/plan/scripts/plan.ts"], expected: [runtime, folders] },
+    { name: "스킬에 중첩 스크립트를 추가하면 실행 정책을 검사한다", changed: ["skills/plan/scripts/lib/nested/new.ts"], expected: [runtime, folders] },
+    { name: "orch 코어 스크립트를 지우면 실행 정책과 코어 경계를 검사한다", deleted: ["skills/orch/scripts/core/old.ts"], expected: [runtime, core, folders] },
     {
       name: "루프 단계를 옮기면 실행 정책과 단계 순서와 파일 배치를 검사한다",
       changed: ["skills/orch/scripts/loop/steps/new.ts"],
       deleted: ["skills/orch/scripts/loop/steps/old.ts"],
       expected: [runtime, steps, folders],
     },
-    { name: "내보내는 스킬의 문서를 고치면 중립 문구를 검사한다", changed: ["skills/plan/references/guide.md"], expected: [docs, wording] },
-    { name: "내보내기 전용 스킬의 문서를 지워도 중립 문구를 검사한다", deleted: ["export-only-skills/korean-check/README.md"], expected: [docs, wording] },
-    { name: "정리 스킬에서 중첩 문서를 지우면 삭제 명령 검사도 고른다", deleted: ["skills/machine-cleanup/references/nested/guide.md"], expected: [docs, wording, guard] },
-    { name: "기여 문서를 바꾸면 참조 경로와 스크립트 설명을 검사한다", changed: ["docs/contributing.md"], expected: [docs, folders] },
+    { name: "내보내는 스킬의 문서를 고치면 중립 문구를 검사한다", changed: ["skills/plan/references/guide.md"], expected: [docs, runtime, wording, folders] },
+    { name: "내보내기 전용 스킬의 문서를 지워도 중립 문구를 검사한다", deleted: ["export-only-skills/korean-check/README.md"], expected: [docs, runtime, wording, folders] },
+    { name: "정리 스킬에서 중첩 문서를 지우면 삭제 명령 검사도 고른다", deleted: ["skills/machine-cleanup/references/nested/guide.md"], expected: [docs, runtime, wording, guard, folders] },
+    { name: "기여 문서를 바꾸면 참조 경로와 스크립트 설명을 검사한다", changed: ["docs/contributing.md"], expected: [docs, runtime, folders] },
     {
-      name: "이름이 비슷해도 검사 경로 밖의 파일이면 구조 검사를 고르지 않는다",
+      name: "이름이 비슷해도 검사 경로 밖의 파일이면 저장소 전체를 훑는 검사만 고른다",
       changed: ["misc/guide.md", "skills/orch/scripts/loop-backup/README.txt", "skills/orch/scripts/core-backup/README.txt", "skills/plan/references/example.ts"],
-      expected: [],
+      expected: [runtime, folders],
     },
   ]
   const skillDocs = "scripts/release/check-skill-docs.spec.ts"
@@ -404,19 +446,59 @@ describe("폴더를 훑는 검사 선택", () => {
   const repoWide = [
     { changed: "scripts/new.py", expected: [runtime] },
     { changed: "docs/tool.sh", expected: [runtime] },
-    { changed: "scripts/new.ts", expected: [runtime] },
-    { changed: "skills/plan/README.md", expected: [skillDocs] },
-    { changed: "skills/browser/browser-driver/README.md", expected: [skillDocs] },
-    { changed: "extensions/work-board/CHANGELOG.md", expected: [skillDocs] },
-    { changed: "skills/new/SKILL.md", expected: [skillDocs, manifest] },
+    { changed: "scripts/new.ts", expected: [runtime, schemas] },
+    { changed: "skills/plan/README.md", expected: [skillDocs, runtime] },
+    { changed: "skills/browser/browser-driver/README.md", expected: [skillDocs, runtime] },
+    { changed: "extensions/work-board/CHANGELOG.md", expected: [skillDocs, runtime] },
+    { changed: "skills/new/SKILL.md", expected: [skillDocs, manifest, runtime] },
     { changed: "skills/orch/scripts/loop/steps/new.schema.ts", expected: [runtime, schemas] },
-    { changed: "skills/plan/references/guide.md", expected: [] },
+    { changed: "skills/plan/references/guide.md", expected: [runtime] },
   ]
   for (const { changed, expected } of repoWide) {
     test(`저장소를 훑는 실행 정책, 스킬 문서, 매니페스트, 저장 형식 검사: ${changed}`, () => {
       const available = [skillDocs, manifest, runtime, schemas]
       const s = select({ changes: { changed: [changed], deleted: [] }, known: [...available, changed], tests: available, read: () => "" })
       assert.deepEqual(s.directTests, expected)
+    })
+  }
+
+  // 폴더를 훑거나 다른 폴더의 파일을 실행해 이름을 직접 적지 않는 검사. 왼쪽 파일을 깨뜨리면 오른쪽 검사가 실패한다.
+  const rules = "export-only-skills/korean-check/references/korean-style.md"
+  const checker = "export-only-skills/korean-check/scripts/check.ts"
+  const breaks: [string, string][] = [
+    ["githooks/commit-msg.ts", "scripts/repo-checks/kit-copies.spec.ts"],
+    ["githooks/commit-msg.ts", "scripts/repo-checks/stored-schemas.spec.ts"],
+    ["githooks/new-hook", "scripts/repo-checks/runtime-policy.spec.ts"],
+    ["githooks/post-commit", "githooks/install.spec.ts"],
+    ["skills/plan/references/guide.md", "scripts/repo-checks/runtime-policy.spec.ts"],
+    ["skills/orch/scripts/session/remaining.ts", "skills/orch/scripts/lib/bundle.spec.ts"],
+    ["skills/orch/scripts/board/auto-check.ts", "skills/orch/scripts/lib/spec/spec.spec.ts"],
+    ["skills/orch/scripts/wait/user-active.ts", "skills/orch/scripts/lib/commands.spec.ts"],
+    ["skills/orch/scripts/lib/guard/gh", "skills/orch/scripts/lib/guard/guard.spec.ts"],
+    ["skills/orch/scripts/board/auto-check.ts", "skills/orch/scripts/lib/state-layout.spec.ts"],
+    ["extensions/work-board/bin/approvals.ts", "skills/orch/scripts/lib/state-layout.spec.ts"],
+    ["skills/orch/hooks/new-hook.ts", "skills/orch/hooks/coordinator-hooks.spec.ts"],
+    ["skills/orch/hooks/new-rule.ts", "skills/orch/hooks/bash-gate.spec.ts"],
+    ["skills/orch/hooks/hooks.json", "scripts/repo-checks/plugin-manifest.spec.ts"],
+    ["bin/new-entry", "scripts/repo-checks/plugin-manifest.spec.ts"],
+    ["export-only-skills/korean-check/references/korean-core.md", "skills/report/tests/skill-doc.spec.ts"],
+    ["skills/report/tests/skill-doc.spec.ts", "skills/harness-cleanup/tests/find-test-requirements.spec.ts"],
+    ["skills/spec/SKILL.md", "skills/orch/tests/structure/script-folders.spec.ts"],
+    ["skills/orch/templates/independent-review.md", "skills/orch/tests/structure/docs-contract.spec.ts"],
+    ["skills/plan/references/plan-lifecycle.md", "skills/orch/tests/structure/docs-contract.spec.ts"],
+    ["docs/contributing.md", "export-only-skills/korean-check/tests/check-diff.spec.ts"],
+    ["skills/machine-cleanup/SKILL.md", "skills/machine-cleanup/tests/hs-boundary.spec.ts"],
+    ["skills/machine-cleanup/references/targets.md", "skills/machine-cleanup/tests/delete-commands-doc.spec.ts"],
+    [checker, "skills/report/scripts/check-report.spec.ts"],
+    ...["dooray-preview", "github-preview", "preview-output", "style-check"].map((name): [string, string] => [checker, `export-only-skills/content-preview/tests/${name}.spec.ts`]),
+    [rules, "githooks/commit-msg.spec.ts"],
+    [rules, "skills/presentation/tests/check-deck.spec.ts"],
+    [rules, "skills/report/tests/check-report.spec.ts"],
+  ]
+  for (const [changed, expected] of breaks) {
+    test(`${changed} 이 바뀌면 ${expected} 를 직접 관련 테스트로 고른다`, () => {
+      const s = select({ changes: { changed: [changed], deleted: [] }, known: [expected, changed], tests: [expected], read: () => "" })
+      assert.deepEqual(s.directTests, [expected])
     })
   }
 
@@ -439,8 +521,8 @@ describe("폴더를 훑는 검사 선택", () => {
     })
     const all = available.map((name) => `skills/orch/tests/structure/${name}`)
     const s = select({ changes: { changed: [changed], deleted: [] }, known: [...all, changed], tests: all, read: () => "" })
-    // core/ 만 훑는 검사와 파일 배치 검사는 따로 등록돼 있다
-    const elsewhere = ["core-boundary.spec.ts", "script-folders.spec.ts"]
+    // core/ 만 훑는 검사는 따로 등록돼 있다
+    const elsewhere = ["core-boundary.spec.ts"]
     assert.deepEqual(
       s.directTests,
       scanning.filter((name) => !elsewhere.includes(name)).map((name) => `skills/orch/tests/structure/${name}`),

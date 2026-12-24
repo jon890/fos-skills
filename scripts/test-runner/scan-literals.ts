@@ -33,8 +33,21 @@ function skipRegex(source: string, i: number): number {
   return i + 1
 }
 
-// 템플릿 식 안의 리터럴은 코드로 읽는다
-export function scanLiterals(source: string): Literal[] {
+// 주석을 같은 길이의 공백으로 바꾼다. 줄과 위치는 그대로다
+export function blankComments(source: string): string {
+  const comments: { start: number; end: number }[] = []
+  scanLiterals(source, comments)
+  let out = ""
+  let at = 0
+  for (const { start, end } of comments) {
+    out += source.slice(at, start) + source.slice(start, end).replace(/[^\n]/g, " ")
+    at = end
+  }
+  return out + source.slice(at)
+}
+
+// 템플릿 식 안의 리터럴은 코드로 읽는다. comments 를 주면 주석의 위치를 담는다
+export function scanLiterals(source: string, comments: { start: number; end: number }[] = []): Literal[] {
   const out: Literal[] = []
   // 템플릿 식 안의 중괄호 깊이. 0 이 되면 템플릿 본문으로 돌아간다
   const templates: number[] = []
@@ -59,10 +72,14 @@ export function scanLiterals(source: string): Literal[] {
     const c = source[i]
     if (c === "/" && source[i + 1] === "/") {
       const nl = source.indexOf("\n", i)
-      i = nl < 0 ? source.length : nl
+      const end = nl < 0 ? source.length : nl
+      comments.push({ start: i, end })
+      i = end
     } else if (c === "/" && source[i + 1] === "*") {
       const close = source.indexOf("*/", i + 2)
-      i = close < 0 ? source.length : close + 2
+      const end = close < 0 ? source.length : close + 2
+      comments.push({ start: i, end })
+      i = end
     } else if (c === "/" && opensRegex(source, i, prev)) {
       i = skipRegex(source, i)
       prev = "/"

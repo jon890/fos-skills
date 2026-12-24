@@ -1,15 +1,8 @@
 // worker 워크트리에서 docker 래퍼(lib/launch/docker-wrapper.ts)가 만든 자원의 생성 인덱스. 정리(lib/cleanup/docker.ts)가 이미지 삭제 근거로 읽는다.
 //
-// 위치: <머신 설정 폴더>/docker-created/<dispatch>.json. 머신 설정 폴더는 lib/machine/machine-config.ts 의 machineConfigPath 의 폴더다
-// (기본 ~/.config/orch). 저장소 state 는 cleanup.state_days 로 옮겨지고 ~/.cache/orch 는 지워져도 되는 값만 두는 곳이라,
-// Docker 가 오래 꺼져 있어도 회수 근거가 남도록 이 자리에 둔다(docs/features/orch/resource-reclaim/design.md 「생성 인덱스」).
-// 내용: { dispatch, repo, worktree, daemon, resources: { containers, images, volumes } }. repo 와 worktree 는 실경로다.
-// daemon 은 자원을 만든 Docker 데몬의 ID(`docker info` 의 ID)다. 정리는 지금 데몬과 같은 인덱스만 회수한다. 다른 데몬에 없는 자원을
-// 이미 지운 것으로 보고 회수 근거를 잃지 않게 하려는 것이다. 한 인덱스에는 한 데몬의 자원만 둔다.
-// containers 와 images 는 전체 ID, volumes 는 볼륨 이름이다. 같은 값은 한 번만 둔다. 형식은 docs/data-schema.md 의 「사용자 설정 파일」 절 아래 표가 소유한다.
-//
-// 쓰기는 파일 옆 잠금(modules/file-lock.ts 의 withFileLock) 안에서 다시 읽고, 임시 파일에 쓴 뒤 같은 폴더에서 이름을 바꾼다.
-// 잠금 안에서만 고쳐 래퍼와 정리가 서로의 기록을 덮지 않는다.
+// 위치: <머신 설정 폴더>/docker-created/<dispatch>.json. 머신 설정 폴더는 lib/machine/machine-config.ts 의 machineConfigPath 의 폴더다(기본 ~/.config/orch).
+// 형식, 필드의 뜻, 이 자리에 두는 이유는 docker-index.schema.ts 가 정한다(설계는 docs/features/orch/resource-reclaim/design.md 「생성 인덱스」).
+// 쓰기는 파일 옆 잠금(modules/file-lock.ts 의 withFileLock) 안에서만 한다. 래퍼와 정리가 서로의 기록을 덮지 않게 하려는 것이다.
 //
 // 내보내는 것:
 //     indexDir        인덱스 폴더
@@ -22,11 +15,8 @@ import { mkdirSync, readdirSync, readFileSync, rmSync } from "node:fs"
 import { dirname, join } from "node:path"
 import { writeFileAtomic } from "../../../../../modules/kit/atomic-write.ts"
 import { withFileLock } from "../../../../../modules/file-lock.ts"
-import { isObject } from "../../core/json.ts"
 import { machineConfigPath } from "../machine/machine-config.ts"
-
-export type DockerResources = { containers: string[]; images: string[]; volumes: string[] }
-export type DockerIndex = { dispatch: string; repo: string; worktree: string; daemon: string; resources: DockerResources }
+import { parseDockerIndex, type DockerIndex, type DockerResources } from "./docker-index.schema.ts"
 
 const KINDS = ["containers", "images", "volumes"] as const
 
@@ -40,34 +30,11 @@ function fileOf(dispatch: string): string | null {
   return join(indexDir(), `${dispatch}.json`)
 }
 
-function strings(value: unknown): string[] {
-  return Array.isArray(value) ? [...new Set(value.filter((x): x is string => typeof x === "string" && x !== ""))] : []
-}
-
-function parse(text: string, dispatch: string): DockerIndex | null {
-  let data: unknown
-  try {
-    data = JSON.parse(text)
-  } catch {
-    return null
-  }
-  if (!isObject(data) || data.dispatch !== dispatch || typeof data.repo !== "string" || typeof data.worktree !== "string") return null
-  if (typeof data.daemon !== "string" || !data.daemon) return null
-  const resources = isObject(data.resources) ? data.resources : {}
-  return {
-    dispatch,
-    repo: data.repo,
-    worktree: data.worktree,
-    daemon: data.daemon,
-    resources: { containers: strings(resources.containers), images: strings(resources.images), volumes: strings(resources.volumes) },
-  }
-}
-
 export function readIndex(dispatch: string): DockerIndex | null {
   const file = fileOf(dispatch)
   if (!file) return null
   try {
-    return parse(readFileSync(file, "utf8"), dispatch)
+    return parseDockerIndex(JSON.parse(readFileSync(file, "utf8")), dispatch)
   } catch {
     return null
   }
