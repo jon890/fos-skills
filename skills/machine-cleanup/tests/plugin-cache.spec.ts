@@ -4,6 +4,7 @@ import assert from "node:assert/strict"
 import { existsSync, mkdirSync, readFileSync, realpathSync, rmSync, symlinkSync, utimesSync } from "node:fs"
 import { join } from "node:path"
 import { describe, test } from "node:test"
+import { sessionStarts } from "../scripts/lib/plugin_cache.ts"
 import { Sandbox, write } from "./helpers.ts"
 
 const OLD = Date.now() / 1000 - 7 * 86400
@@ -272,4 +273,8 @@ describe("delete_plugin_cache", () => {
     assert.equal(done.code, 2)
     assert.ok(done.stderr.includes("형식이 아니다"), done.stderr)
   })
+})
+
+test("설치 경로(claude/versions/<버전>)로 뜬 세션의 시작 시각도 읽는다", () => {
+  assert.deepEqual(sessionStarts("  11  01:00 /Users/x/.local/share/claude/versions/2.1.358\n  12  02:00 /opt/other/versions/2.1.358\n", 1000), [940])
 })

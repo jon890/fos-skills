@@ -4,7 +4,7 @@ import assert from "node:assert/strict"
 import { mkdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs"
 import { join } from "node:path"
 import { describe, test } from "node:test"
-import { Repo, Sandbox } from "./helpers.ts"
+import { memoryGit, Repo, Sandbox } from "./helpers.ts"
 
 const short = (tip: string) => tip.slice(0, 8)
 
@@ -400,5 +400,30 @@ describe("옵션", () => {
     const done = box.run("survey_git", ["-h"])
     assert.equal(done.code, 0)
     assert.ok(done.stdout.startsWith("usage: "))
+  })
+})
+
+describe("조회 실패", () => {
+  test("git status 나 stash 를 읽지 못한 워크트리는 확인하지 못함으로 보이고 제거 후보가 아니다", () => {
+    for (const [command, shown] of [
+      ["status", "변경=확인하지 못함"],
+      ["stash", "stash=확인하지 못함"],
+    ]) {
+      const s = standard()
+      s.box.builtin("git", ({ args, cwd, env }) => (args[2] === command ? { code: 128, stderr: "fatal: index" } : memoryGit.run(args, { cwd, env })))
+      const done = s.run()
+      assert.equal(done.code, 0, done.stderr)
+      assert.ok(!done.stdout.includes("[워크트리 제거 후보"), done.stdout)
+      const line = done.stdout.split("\n").find((l) => l.includes(`${join(s.fx.wts, "wm")} `))
+      assert.ok(line?.includes("[워크트리 유지]") && line.includes(shown), done.stdout)
+    }
+  })
+
+  test("lsof 로 사용 여부를 확인하지 못하면 경고하고 제거 후보로 내지 않는다", () => {
+    const s = standard()
+    s.box.fake("lsof", [{ code: 1 }])
+    const done = s.run()
+    assert.ok(done.stderr.includes("lsof 로 사용 중인 폴더를 확인하지 못해"), done.stderr)
+    assert.ok(!done.stdout.includes("[워크트리 제거 후보"), done.stdout)
   })
 })

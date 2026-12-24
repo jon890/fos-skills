@@ -1,7 +1,7 @@
 // survey_gradle 의 명령 경계 테스트. 임시 HOME 의 ~/.gradle 만 읽고 pgrep 은 가짜 실행 파일이다.
 
 import assert from "node:assert/strict"
-import { mkdirSync, symlinkSync } from "node:fs"
+import { mkdirSync, rmSync, symlinkSync } from "node:fs"
 import { join } from "node:path"
 import { describe, test } from "node:test"
 import { Sandbox, write } from "./helpers.ts"
@@ -142,13 +142,27 @@ describe("실행 중 데몬", () => {
     assert.equal(section(run().stdout, "실행 중 데몬 버전"), "## 실행 중 데몬 버전\n7.6.4\n8.2.0\n")
   })
 
-  test("버전이 없는 줄과 pgrep 이 없는 환경은 없음이다", () => {
+  test("버전이 없는 줄은 없음이다", () => {
     const { box, run, section } = setup()
     box.fake("pgrep", [{ stdout: "1 java GradleDaemon gradle-launcher\n" }])
     assert.equal(section(run().stdout, "실행 중 데몬 버전"), "## 실행 중 데몬 버전\n없음\n")
   })
 
-  test("pgrep 이 실패해도 계속한다", () => {
+  test("pgrep 을 돌리지 못했거나 오류로 끝나면 확인하지 못함이고 삭제 후보를 내지 않는다", () => {
+    for (const rule of [{ code: 3, stderr: "pgrep: cannot get process list" }, { code: 1, stderr: "sysmond service not found" }, null]) {
+      const { box, dirs, run, tail } = setup()
+      dirs("caches/9.8.0")
+      if (rule) box.fake("pgrep", [rule])
+      else rmSync(join(box.fakes, "pgrep"))
+      const done = run()
+      assert.equal(done.code, 1)
+      assert.ok(done.stdout.includes("## 실행 중 데몬 버전\n확인하지 못함\n"), done.stdout)
+      assert.ok(tail(done.stdout, "삭제 후보").includes("후보를 내지 않는다"), done.stdout)
+      assert.ok(!done.stdout.includes("rm -rf"), done.stdout)
+    }
+  })
+
+  test("맞는 프로세스가 없어 pgrep 이 1 로 끝나면 없음이다", () => {
     const { box, run } = setup()
     box.fake("pgrep", [{ code: 1 }])
     const done = run()
