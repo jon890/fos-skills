@@ -25,7 +25,7 @@ import {
 } from "../lib/distribution/handoff-records.ts"
 import { setRepoCoordinator } from "../lib/distribution/multi-mac-policy.ts"
 import { claimMarker, ISSUE, KEY } from "../../tests/helpers/claims-data.ts"
-import { A, B, SUMMARY, asMac, world, handoff, send, syncB, syncA, items, issue, box, ok, holder, gitIn } from "../../tests/helpers/handoff-world.ts"
+import { A, B, SUMMARY, asMac, world, handoff, send, syncB, syncA, items, issue, box, ok, holder, gitIn, type World } from "../../tests/helpers/handoff-world.ts"
 
 describe("맥 사이 인계", () => {
   test("보내기, 받기, 회신, 원본 정리가 이어지고 다시 돌려도 바뀌지 않는다", async () => {
@@ -283,6 +283,50 @@ describe("맥 사이 인계", () => {
     ok(done)
     assert.match(String(done.stdout), /HANDOFF-SKIP msg_1 보낸 쪽\(term_aaaa\)이 다른 맥에서 온 메시지가 아니다/)
     assert.equal(items(w.b).length, 0)
+  })
+})
+
+describe("인계 본문의 보낸 맥과 받는 맥", () => {
+  // 우편함의 마지막 메시지 본문에서 한 줄을 바꾼다
+  const rewrite = (w: World, from: string, to: string) => {
+    const mail = JSON.parse(readFileSync(w.box, "utf8"))
+    const last = mail.messages.at(-1)
+    assert.ok(last.body.includes(`\n${from}\n`))
+    last.body = last.body.replace(`\n${from}\n`, `\n${to}\n`)
+    writeFileSync(w.box, JSON.stringify(mail))
+  }
+
+  test("인계 요청의 from 이 등록한 상대가 아니면 보류하고 한 번만 알리며, 맞으면 받는다", async () => {
+    const w = world()
+    ok(await send(w))
+    rewrite(w, `from: ${A.id}`, "from: env-x")
+    const held = await syncB(w)
+    ok(held)
+    assert.match(String(held.stdout), /^HANDOFF-SKIP msg_1 .*env-x/m)
+    assert.equal(items(w.b).length, 0)
+    assert.equal(holder(w).pending?.to, B.id, "이슈를 맡지 않는다")
+    const again = await syncB(w)
+    assert.doesNotMatch(String(again.stdout), /HANDOFF-SKIP/)
+    assert.match(String(again.stdout), /^HANDOFF-SYNC 0$/m)
+    rewrite(w, "from: env-x", `from: ${A.id}`)
+    assert.match(String((await syncB(w)).stdout), /^HANDOFF-RECEIVED issue-7 /m)
+  })
+
+  test("회신의 to 가 이 맥이 아니면 보류하고 한 번만 알리며, 맞으면 원본을 내린다", async () => {
+    const w = world()
+    ok(await send(w))
+    ok(await syncB(w))
+    rewrite(w, `to: ${A.id}`, "to: env-x")
+    const held = await syncA(w)
+    ok(held)
+    assert.match(String(held.stdout), /^HANDOFF-SKIP msg_2 .*env-x/m)
+    assert.equal(items(w.a).length, 1, "원본을 내리지 않는다")
+    const again = await syncA(w)
+    assert.doesNotMatch(String(again.stdout), /HANDOFF-SKIP/)
+    assert.match(String(again.stdout), /^HANDOFF-SYNC 0$/m)
+    rewrite(w, "to: env-x", `to: ${A.id}`)
+    assert.match(String((await syncA(w)).stdout), /^HANDOFF-DONE feat-a /m)
+    assert.equal(items(w.a).length, 0)
   })
 })
 

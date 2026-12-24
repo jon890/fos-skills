@@ -888,6 +888,8 @@ function receiveRequest(env: Env, m: HandoffMessage, messageId: string): Outcome
   let record = readRecord(env.repo, m.id)
   if (record && record.role !== "receive") return skip(messageId, `인계 ${m.id} 는 이 맥이 보낸 인계다`, "done")
   if (m.to !== env.selfId) return skip(messageId, `받는 맥(${m.to})이 이 맥(${env.selfId})이 아니다`, "held")
+  // 장치나 터미널로 확인한 상대와 본문이 적은 보낸 맥이 다르면 어느 쪽이 맞는지 알 수 없다
+  if (m.from !== env.peer.id) return skip(messageId, `본문의 보낸 맥(${m.from})이 등록한 상대(${env.peer.id})가 아니다`, "held")
   const issue = parseIssueUrl(m.issue)
   if (!issue) return skip(messageId, `이슈 주소가 틀렸다: ${m.issue}`, "done")
   const here = repoIdentity(env.repo)
@@ -1065,6 +1067,7 @@ function finishSend(env: Env, m: HandoffMessage, messageId: string): Outcome {
   if (record.state === "done") return "done"
   // 환경으로 알아보는 상대는 세션이 다시 떠 주소가 바뀔 수 있다. 기록의 주소가 아니라 상대 id 로 대조한다(보낸 장치는 --sync 가 이미 확인했다)
   if (record.peer.id !== env.peer.id || (!env.devices.has(env.peer.id) && record.peer.coordinator !== env.peer.coordinator)) return skip(messageId, "회신한 쪽이 지금 등록한 상대가 아니다", "held")
+  if (m.to !== env.selfId) return skip(messageId, `회신의 받는 맥(${m.to})이 이 맥(${env.selfId})이 아니다`, "held")
   if (m.issue !== record.issue || m.from !== record.peer.id) return skip(messageId, "회신의 이슈나 보낸 맥이 인계 기록과 다르다", "done")
   const ctx: ClaimContext = claimContext(env.repo, record.issue)
   const { state } = readClaims(ctx)
