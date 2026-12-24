@@ -8,8 +8,13 @@
 //     로컬에만 있는 커밋이 있거나 다른 브랜치가 체크아웃돼 있으면 건드리지 않고 이유를 낸다.
 //     기준 브랜치가 뒤처지면 그 위에서 계획한 worker 가 옛 코드를 본다.
 //
+// 기준 브랜치를 받지 못했을 때:
+//     전체 fetch 가 실패하면 기준 브랜치만 다시 받아 본다. 그것도 실패하면 이유를 한 줄로 내고, 그 회차에는
+//     origin/<기준> 에 들어갔는지로 지우는 판정을 하지 않는다(shared.ts 의 git). 원격에서 다시 쓴 기준에는 그 커밋이 없을 수 있다.
+//     PR 이 MERGED 인 것은 기준 브랜치를 보지 않으므로 그대로 정리한다. 다음 회차는 다시 받아 판단한다.
+//
 import type { Args, Log, Report } from "./shared.ts"
-import { RepoError, err, git, lines, worktrees } from "./shared.ts"
+import { RepoError, err, fetchBase, fetchOrigin, git, lines, markBase, worktrees } from "./shared.ts"
 import type { StepContext, StepResult, StepState } from "./context.ts"
 import { defaultBase } from "../../lib/git.ts"
 import { followBase } from "../../lib/queue/follow-base.ts"
@@ -30,6 +35,17 @@ function followRepoBase(repo: string, base: string, apply: boolean, log: Log): v
   else if (got.kind === "failed") log(`기준 브랜치 fast-forward 실패 ${base}: ${got.error}`)
 }
 
+// 원격 추적 브랜치를 모두 받는다. 기준 브랜치를 받지 못했으면 그 이유다
+function fetchAll(repo: string, base: string): string | null {
+  const all = fetchOrigin(repo, "--prune", "origin")
+  markBase(repo, base, all.code === 0)
+  if (all.code === 0) return null
+  // 다른 ref 때문에 늘 실패하는 저장소에서 정리가 멈추지 않게 기준 브랜치만 받아 본다. 시간을 넘겼으면 다시 기다리지 않는다
+  const done = all.timedOut ? all : fetchBase(repo, base)
+  if (done.code === 0) return null
+  return done.timedOut ? "시간 초과" : done.stderr.trim().split("\n")[0] || `종료 코드 ${done.code}`
+}
+
 export async function prepare(ctx: StepContext, state: StepState): Promise<StepResult> {
   const { repo, workers, log } = ctx
   const given = ctx.args
@@ -41,9 +57,12 @@ export async function prepare(ctx: StepContext, state: StepState): Promise<StepR
   }
   const specsDir = args.specsDir ? (isAbsolute(args.specsDir) ? args.specsDir : join(repo, args.specsDir)) : null
   const scoped = args.guardWorktrees?.get(repo)
-  if (!scoped) git(repo, "fetch", "-q", "--prune", "origin")
+  // Run 범위로 좁힌 정리는 받지 않고 있는 origin/<기준> 을 쓴다
+  if (scoped) markBase(repo, base, true)
+  const unread = scoped ? null : fetchAll(repo, base)
   log(`cleanup-sweep ${args.apply ? "apply" : "dry-run"}: ${repo} (base ${base})`)
-  if (!scoped) followRepoBase(repo, base, args.apply, log)
+  if (unread !== null) log(`기준 브랜치를 맞추지 않는다: origin/${base} 을 받지 못했다 (${unread}). 여기에 들어갔는지로 지우는 것은 남기고 다음 회차에 다시 판단한다`)
+  else if (!scoped) followRepoBase(repo, base, args.apply, log)
   // 폴더가 이미 없는 워크트리 등록을 먼저 지운다. 남으면 그 브랜치 삭제가 `used by worktree` 로 거절된다
   // -v 의 목록은 stderr 로 나온다
   const pruned = scoped ? "" : git(repo, "worktree", "prune", "-v", ...(args.apply ? [] : ["-n"])).err

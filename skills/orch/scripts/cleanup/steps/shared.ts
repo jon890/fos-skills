@@ -3,8 +3,10 @@ import type { WorkerRow } from "../../lib/cleanup/ownership.ts"
 import { isObject } from "../../core/json.ts"
 import { readFileSync } from "node:fs"
 import { join, resolve } from "node:path"
-import { run as runCommand } from "../../lib/proc.ts"
+import { run as runCommand, type RunResult } from "../../lib/proc.ts"
 import { realPath } from "../../lib/fs.ts"
+import { git as gitExact } from "../../lib/git.ts"
+import { baseRefspec, retryRefLock } from "../../lib/pr/merge-readiness.ts"
 
 export const RUN_TIMEOUT_SEC = 120
 
@@ -80,8 +82,43 @@ export function run(argv: string[], opts: { cwd?: string; timeoutSec?: number } 
   return { code: done.code, out: done.stdout.trim(), err: done.stderr.trim() }
 }
 
+// 이번 실행에서 받지 못한 `<저장소>\0<기준 브랜치>`. 그 origin/<기준> 은 옛 커밋이고, 원격에서 다시 쓰였으면 거기서 빠진 커밋이 아직 들어 있다
+const staleBases = new Set<string>()
+const baseKey = (repo: string, base: string): string => `${repo}\0${base}`
+
+export function baseIsStale(repo: string, base: string): boolean {
+  return staleBases.has(baseKey(repo, base))
+}
+
+export function markBase(repo: string, base: string, fresh: boolean): void {
+  if (fresh) staleBases.delete(baseKey(repo, base))
+  else staleBases.add(baseKey(repo, base))
+}
+
+// 커밋이 기준에 들어갔는지 묻는 명령. 받지 못한 기준으로 답하지 않게 git 이 실패로 돌려준다.
+// 부르는 단계(branches.ts, reviews.ts, worktrees.ts)는 이 명령이 실패하면 지우지 않는다
+const ASKS_BASE = new Set(["merge-base", "cherry", "rev-list"])
+
+function asksStaleBase(repo: string, args: string[]): boolean {
+  if (!staleBases.size || !ASKS_BASE.has(args[0])) return false
+  return args.some((arg) => arg.split("..").some((rev) => /^(?:refs\/remotes\/)?origin\//.test(rev) && baseIsStale(repo, rev.replace(/^(?:refs\/remotes\/)?origin\//, ""))))
+}
+
 export function git(repo: string, ...args: string[]): { code: number; out: string; err: string } {
+  if (asksStaleBase(repo, args)) return { code: 128, out: "", err: "기준 브랜치를 받지 못해 옛 커밋으로 판단하지 않는다" }
   return run(["git", "-C", repo, ...args])
+}
+
+// origin 에서 받는다. 다른 git 명령과 같은 제한 시간을 쓰고, ref 잠금 충돌이면 다시 받는다
+export function fetchOrigin(repo: string, ...args: string[]): RunResult {
+  return retryRefLock(() => gitExact(repo, ["fetch", "-q", ...args], { timeoutMs: RUN_TIMEOUT_SEC * 1000 }))
+}
+
+// origin/<기준> 을 받고 이번 실행에서 믿어도 되는지 적는다
+export function fetchBase(repo: string, base: string): RunResult {
+  const done = fetchOrigin(repo, "origin", baseRefspec(base))
+  markBase(repo, base, done.code === 0)
+  return done
 }
 
 // 기본 체크아웃을 뺀 [경로, 브랜치] 목록. 브랜치가 없으면 빈 문자열이다.

@@ -13,7 +13,8 @@
 //     예전에 머지된 PR 과 이름만 같은 새 브랜치를 「머지됨」 으로 읽어 일하는 워크트리를 지우지 않으려는 것이다.
 //     이름은 맞는데 이 검사에 걸린 PR 만 있으면 「이름만 같은 PR」 로 보고 PR 없음과 같이 다룬다.
 //     조회 결과는 JSON 으로 읽는다. 빈 목록이면 「PR 없음」 이고, JSON 이 아니거나 필드가 없으면 「조회 실패」 다.
-//     둘 다 머지로 읽지 않는다. PR HEAD 가 로컬에 없으면(머지 큐의 update-branch 로 앞서 간 경우) `refs/pull/<번호>/head` 를 받아 온다.
+//     둘 다 머지로 읽지 않는다. PR HEAD 를 끝내 받지 못해 이 브랜치의 것인지 모르는 PR 도 「조회 실패」 와 같이 다룬다.
+//     PR HEAD 가 로컬에 없으면(머지 큐의 update-branch 로 앞서 간 경우) `refs/pull/<번호>/head` 를 받아 온다.
 //     조회 필드의 title, isDraft, url 은 before-cleanup 의 pr 입력을 채우는 데만 쓰고 판정에는 쓰지 않는다.
 //     author 는 그 입력과, CLOSED PR 이 내 PR 인지 가리는 데 쓴다(prs.ts 파일 맨 위 설명의 「내 PR」).
 //
@@ -30,7 +31,7 @@
 //     그래서 브랜치를 지우기 직전에 열린 PR 의 head 를 새로 읽고(openHeadsNow), 그 이름이 있거나 읽지 못했으면 남긴다.
 //     조회는 지울 브랜치를 모두 모은 뒤 한 번만 한다. 워크트리 정리와 로컬 브랜치 정리가 지울 것이 있을 때 각각 한 번이다.
 //
-import { BY_PR, git, lines, truthy } from "./shared.ts"
+import { BY_PR, baseIsStale, git, lines, run, truthy } from "./shared.ts"
 import { ConfigError } from "../../lib/config.ts"
 import type { Log, Owners, Pr } from "./shared.ts"
 import { PrLookup, cachedMerged, rememberMerged } from "../../lib/pr/pr-lookup.ts"
@@ -116,6 +117,16 @@ export function ensureCommit(repo: string, pr: Pr): void {
   git(repo, "fetch", "-q", "origin", `refs/pull/${pr.number}/head`)
 }
 
+// 그 PR 이 이 브랜치의 것인지. 커밋을 받지 못했거나 git 이 답하지 못했으면 unknown 이고, 부르는 쪽은 PR 이 없는 것으로 세지 않는다
+export type Belongs = "own" | "other" | "unknown"
+
+// a 가 b 의 조상인지. git 은 아니면 1, 커밋이 없거나 읽지 못하면 그 밖의 값으로 끝난다. 확인하지 못했으면 null 이다
+export function isAncestor(repo: string, a: string, b: string): boolean | null {
+  if (!a || !b) return null
+  const code = git(repo, "merge-base", "--is-ancestor", a, b).code
+  return code === 0 ? true : code === 1 ? false : null
+}
+
 // `gh pr view --json commits` 가 돌려주는 PR 의 커밋 해시 집합. 조회가 실패하거나 모양이 다르면 null 이다.
 // update-branch 로 합친 머지 커밋도 목록에 든다. gh 는 커밋을 앞쪽 100 개까지만 준다.
 function prCommitOids(repo: string, pr: Pr): Set<string> | null {
@@ -134,17 +145,23 @@ function prCommitOids(repo: string, pr: Pr): Set<string> | null {
 // PR HEAD 와 정확히 같을 때만 인정하는 것이 기본이다. 다만 머지 큐의 update-branch 로 PR HEAD 가 앞서 가고
 // 저장소가 merge commit 으로 머지하면, 머지 뒤 브랜치의 커밋이 모두 base 에 들어가 0 개이면서 끝 커밋이 PR HEAD 와 다르다.
 // 이때는 끝 커밋이 그 PR 의 커밋 목록에 있을 때만 인정한다. 막 만든 브랜치의 끝 커밋은 base 의 옛 커밋이라 목록에 없다.
-// 목록을 읽지 못하면 인정하지 않는다.
-function belongsTo(repo: string, ref: string, base: string, pr: Pr): boolean {
+// 목록을 읽지 못하면 인정하지 않는다. 열린 PR 이면 모름이다.
+function belongsTo(repo: string, ref: string, base: string, pr: Pr): Belongs {
   const head = pr.headRefOid
-  if (!truthy(head)) return false
+  if (!truthy(head)) return "unknown"
   const tip = git(repo, "rev-parse", "--verify", "-q", `${ref}^{commit}`)
-  if (tip.code !== 0) return false
-  if (tip.out === head) return true
-  const count = git(repo, "rev-list", "--count", `origin/${base}..${ref}`)
-  if (count.code !== 0) return false
-  if (count.out === "" || count.out === "0") return (prCommitOids(repo, pr) ?? new Set()).has(tip.out)
-  return git(repo, "merge-base", "--is-ancestor", ref, String(head)).code === 0
+  if (tip.code !== 0) return "unknown"
+  if (tip.out === head) return "own"
+  // 어느 확인을 할지만 고르고 이 값으로 지우지 않는다. 기준 브랜치를 받지 못한 회차에도 MERGED PR 은 정리하게 shared.ts 의 git 을 거치지 않는다
+  const count = run(["git", "-C", repo, "rev-list", "--count", `origin/${base}..${ref}`])
+  if (count.code !== 0) return "unknown"
+  if (count.out === "" || count.out === "0") {
+    const oids = prCommitOids(repo, pr)
+    if (!oids) return pr.state === "OPEN" ? "unknown" : "other"
+    return oids.has(tip.out) ? "own" : "other"
+  }
+  const inside = isAncestor(repo, ref, String(head))
+  return inside === null ? "unknown" : inside ? "own" : "other"
 }
 
 export function branchTip(repo: string, branch: string): string {
@@ -152,28 +169,30 @@ export function branchTip(repo: string, branch: string): string {
   return tip.code === 0 ? tip.out : ""
 }
 
-// 그 브랜치의 PR. 조회 실패가 있었는지(failed), 이름만 같은 PR 이 있었는지(foreign)도 낸다.
+// 그 브랜치의 PR. 조회 실패나 이 브랜치의 것인지 모르는 PR 이 있었으면 그 이유(failed), 이름만 같은 PR 이 있었는지(foreign)도 낸다.
 // 끝 커밋이 그대로인 브랜치의 MERGED PR 은 남긴 것을 쓰고 gh 를 부르지 않는다(lib/pr/pr-lookup.ts 의 cachedMerged)
-function findPr(repo: string, branch: string, base: string): { pr: Pr | null; failed: boolean; foreign: boolean } {
+function findPr(repo: string, branch: string, base: string): { pr: Pr | null; failed: string | null; foreign: boolean } {
   const tip = branchTip(repo, branch)
   const cached = tip ? cachedMerged(repo, branch, tip) : null
-  if (cached) return { pr: cached, failed: false, foreign: false }
-  let failed = false
+  if (cached) return { pr: cached, failed: null, foreign: false }
+  let failed: string | null = null
   let foreign = false
   for (const [name] of prCandidates(repo, branch)) {
     const listed = prList(repo, name)
     if (!listed.ok) {
-      failed = true
+      failed = "조회 실패"
       continue
     }
     for (const pr of listed.prs) {
       if (truthy(pr.isCrossRepository)) continue
       ensureCommit(repo, pr)
-      if (belongsTo(repo, `refs/heads/${branch}`, base, pr)) {
+      const belongs = belongsTo(repo, `refs/heads/${branch}`, base, pr)
+      if (belongs === "own") {
         if (pr.state === "MERGED") rememberMerged(repo, branch, tip, pr)
         return { pr, failed, foreign }
       }
-      foreign = true
+      if (belongs === "other") foreign = true
+      else failed ??= `#${pr.number} 이 이 브랜치의 것인지 확인하지 못했다`
     }
   }
   return { pr: null, failed, foreign }
@@ -198,7 +217,8 @@ export function merged(repo: string, branch: string, base: string, orphan = fals
   if (pr && pr.state === "MERGED") {
     return { ok: true, mergedHead: truthy(pr.headRefOid) ? String(pr.headRefOid) : null, why: BY_PR, pr }
   }
-  const state = pr ? pr.state : failed ? "조회 실패" : foreign ? "이름만 같은 PR(이 브랜치의 커밋이 아니다)" : "없음"
+  const state = pr ? pr.state : failed ? failed : foreign ? "이름만 같은 PR(이 브랜치의 커밋이 아니다)" : "없음"
+  if (baseIsStale(repo, base)) return { ok: false, mergedHead: null, why: `PR ${state}, origin/${base} 을 받지 못해 머지됐는지 판단하지 않는다`, pr }
   if (orphan) {
     if (pr?.state !== "OPEN" && (pr || !failed) && git(repo, "merge-base", "--is-ancestor", `refs/heads/${branch}`, `refs/remotes/origin/${base}`).code === 0) {
       return { ok: true, mergedHead: null, why: `origin/${base} 에 머지됨`, pr }
@@ -207,6 +227,8 @@ export function merged(repo: string, branch: string, base: string, orphan = fals
   }
   const track = git(repo, "for-each-ref", "--format=%(upstream:track)", `refs/heads/${branch}`).out
   if (track !== "[gone]") return { ok: false, mergedHead: null, why: `PR ${state}, upstream 이 남아 있다`, pr, noPr: !pr && !failed }
+  // 원격 브랜치가 없어도 다른 이름으로 열린 PR 이 있을 수 있다
+  if (!pr && failed) return { ok: false, mergedHead: null, why: `upstream gone, PR ${state}`, pr }
   const cherry = git(repo, "cherry", `origin/${base}`, branch)
   if (cherry.code !== 0) return { ok: false, mergedHead: null, why: "git cherry 실패", pr }
   const plus = lines(cherry.out).filter((line) => line.startsWith("+")).length
@@ -290,13 +312,13 @@ export function openHeadReason(heads: ReadonlySet<string> | null, names: readonl
 
 export type RemotePlan = { names: string[]; expect: string | null }
 
-// 지울 원격 브랜치 이름과, 그 끝점이 가져야 할 커밋. 로컬 브랜치를 지우기 전에 만든다.
+// 지울 원격 브랜치 이름과, 그 끝점이 가져야 할 커밋. 커밋을 읽지 못했으면 null 이고 deleteRemote 가 남긴다. 로컬 브랜치를 지우기 전에 만든다.
 export function remotePlan(repo: string, branch: string, pr: Pr | null): RemotePlan {
   const names = prCandidates(repo, branch)
     .filter(([, exact]) => exact)
     .map(([name]) => name)
   if (pr && !truthy(pr.isCrossRepository) && truthy(pr.headRefName)) names.unshift(String(pr.headRefName))
-  const expect = pr && pr.state === "MERGED" ? (truthy(pr.headRefOid) ? String(pr.headRefOid) : null) : git(repo, "rev-parse", `refs/heads/${branch}`).out
+  const expect = pr && pr.state === "MERGED" ? (truthy(pr.headRefOid) ? String(pr.headRefOid) : null) : branchTip(repo, branch) || null
   return { names: [...new Set(names)], expect }
 }
 
@@ -321,7 +343,11 @@ export function deleteRemote(repo: string, plan: RemotePlan, heads: ReadonlySet<
       continue
     }
     const tip = listed.out.split(/\s+/)[0]
-    if (plan.expect && tip !== plan.expect) {
+    if (!plan.expect) {
+      log(`  원격 브랜치 남김 ${name}: 끝점과 견줄 커밋을 읽지 못했다`)
+      continue
+    }
+    if (tip !== plan.expect) {
       log(`  원격 브랜치 남김 ${name}: 끝점이 머지된 커밋과 다르다`)
       continue
     }

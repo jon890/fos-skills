@@ -5,7 +5,12 @@ import assert from "node:assert/strict"
 import { beforeEach, describe, test } from "node:test"
 import { CLEANUP_GUIDE, CLEANUP_NEXT } from "../../lib/help/cleanup.ts"
 import { nextAction } from "../../lib/help/next.ts"
-import { branches, fx, git, has, lacks, remoteBranches, runSweep } from "../../../tests/fixtures/cleanup-sweep.ts"
+import { withCleanupGitHub } from "../../../tests/fixtures/cleanup-github.ts"
+import { callMain } from "../../../tests/fixtures/in-process.ts"
+import { deleteRemote, forgetLookups, remotePlan } from "./prs.ts"
+import { recordLaunch } from "../../lib/launch/launched.ts"
+import { withRun } from "../../lib/proc.ts"
+import { branches, exists, freshGoneBranch, fx, git, gone, has, inWorld, lacks, remoteBranches, route, runSweep, save, SCRIPT, worktree } from "../../../tests/fixtures/cleanup-sweep.ts"
 
 const LONG_LIVED = ["master", "develop", "dev", "staging", "production", "alpha", "beta", "release/1.0"]
 
@@ -154,4 +159,141 @@ describe("이름이 같은 원격 태그", () => {
     has(CLEANUP_GUIDE, command)
     has(nextAction("원격 브랜치 삭제 실패 feat-tag: 오류", CLEANUP_NEXT) ?? "", command)
   })
+})
+
+const FETCH_FAILED = { code: 128, stdout: "", stderr: "fatal: unable to access\n", timedOut: false }
+const BASE_REF = "+refs/heads/main:refs/remotes/origin/main"
+const STALE = "기준 브랜치를 맞추지 않는다: origin/main 을 받지 못했다"
+
+// 고른 fetch 만 실패시킨다. 돌려준 함수는 되돌린다
+function failFetch(hit: (args: string[]) => boolean): () => void {
+  const run = fx.git.run
+  fx.git.run = (args, call) => (args.includes("fetch") && hit(args) ? FETCH_FAILED : run.call(fx.git, args, call))
+  return () => void (fx.git.run = run)
+}
+
+describe("기준 브랜치를 받지 못한 회차", () => {
+  // name 의 커밋은 이 저장소의 origin/main 에만 있다. 원격의 main 은 그 커밋을 뺀 채 다시 쓰였다
+  function rewritten(name: string): string {
+    const before = git("-C", fx.repo, "rev-parse", "origin/main")
+    const oid = pushCommit("main", "origin/main")
+    git("-C", fx.repo, "fetch", "-q", "origin", BASE_REF)
+    git("-C", fx.repo, "branch", name, oid)
+    const elsewhere = `${fx.tmp}/elsewhere`
+    git("clone", "-q", git("-C", fx.repo, "remote", "get-url", "origin"), elsewhere)
+    git("-C", elsewhere, "push", "-q", "--force", "origin", `${before}:refs/heads/main`)
+    assert.equal(git("-C", fx.repo, "rev-parse", "origin/main"), oid)
+    return oid
+  }
+
+  const cases: [string, string, () => void][] = [
+    [
+      "upstream 이 사라진 브랜치",
+      "feat-gone",
+      () => {
+        git("-C", fx.repo, "config", "branch.feat-gone.remote", "origin")
+        git("-C", fx.repo, "config", "branch.feat-gone.merge", "refs/heads/feat-gone")
+      },
+    ],
+    ["worker 검사용 브랜치", "feat-w-clean", () => inWorld(() => recordLaunch(fx.repo, { dispatch: "ctx_w", branch: "feat-w", worktree: worktree("feat-w"), terminal: null, run: null }))],
+    ["리뷰 브랜치", "pr-7", () => void (fx.prViews["7"] = { state: "CLOSED", headRefOid: "f".repeat(40) })],
+  ]
+  for (const [what, name, prepare] of cases) {
+    test(`옛 기준에만 커밋이 있는 ${what}를 지우지 않고, 이유를 한 줄로 알린다`, async () => {
+      rewritten(name)
+      prepare()
+      failFetch(() => true)
+      const out = await runSweep(["--apply"])
+      assert.ok(branches().has(name), out)
+      assert.equal(out.split(STALE).length, 2, out)
+    })
+  }
+
+  test("Run 이 끝난 워크트리도 옛 기준으로 머지됐다고 보지 않는다", async () => {
+    const oid = rewritten("unused")
+    const path = `${fx.wts}/feat-orphan`
+    git("-C", fx.repo, "worktree", "add", "-q", "-b", "feat-orphan", path, oid)
+    inWorld(() => recordLaunch(fx.repo, { dispatch: "ctx_o", branch: "feat-orphan", worktree: path, terminal: null, run: "old" }))
+    fx.runs = { current: [], old: [{ dispatchId: "ctx_o", dispatchStatus: "completed" }] }
+    failFetch(() => true)
+    const out = await runSweep(["--run", "current", "--apply"])
+    exists(path, out)
+    has(out, "origin/main 을 받지 못해")
+  })
+
+  test("다음 회차에 받으면 다시 판단해 지운다", async () => {
+    const path = freshGoneBranch("feat-next")
+    const restore = failFetch(() => true)
+    exists(path, await runSweep(["--apply"]))
+    restore()
+    gone(path, await runSweep(["--apply"]))
+  })
+
+  test("전체 fetch 만 실패하고 기준 브랜치는 받았으면 그 회차에 판단한다", async () => {
+    const path = freshGoneBranch("feat-partial")
+    failFetch((args) => args.at(-1) !== BASE_REF)
+    const out = await runSweep(["--apply"])
+    lacks(out, STALE)
+    gone(path, out)
+  })
+
+  test("PR 로 머지를 확인한 워크트리는 지금처럼 지운다", async () => {
+    const path = worktree("feat-pr")
+    fx.prs["feat-pr"] = ["MERGED", git("-C", path, "rev-parse", "HEAD")]
+    failFetch(() => true)
+    gone(path, await runSweep(["--apply"]))
+  })
+})
+
+describe("PR 을 읽지 못한 브랜치", () => {
+  // 원격 브랜치가 사라졌고 커밋은 모두 기준에 있어 PR 만이 남길 이유인 워크트리
+  test("이름이 비슷한 열린 PR 의 head 를 받지 못하면 PR 이 없다고 보지 않는다", async () => {
+    const path = freshGoneBranch("me/unsure")
+    fx.prs.unsure = ["OPEN", "f".repeat(40)]
+    const out = await runSweep(["--apply"])
+    exists(path, out)
+    has(out, "PR #1 이 이 브랜치의 것인지 확인하지 못했다")
+  })
+
+  test("이름으로 찾는 PR 조회가 실패하면 PR 이 없다고 보지 않는다", async () => {
+    const path = freshGoneBranch("feat-nogh")
+    for (const name of ["feat-nogh", "feat/nogh"]) fx.ghRaw[name] = "null"
+    const out = await runSweep(["--apply"])
+    exists(path, out)
+    has(out, "PR 조회 실패")
+  })
+})
+
+test("로컬 브랜치의 끝 커밋을 읽지 못하면 원격 브랜치를 끝점 확인 없이 지우지 않는다", async () => {
+  const oid = pushCommit("feat-noread", "origin/main")
+  git("-C", fx.repo, "branch", "feat-noread", "origin/main")
+  const run = fx.git.run.bind(fx.git)
+  fx.git.run = (args, call) => (args.includes("rev-parse") && args.at(-1) === "refs/heads/feat-noread" ? { ...FETCH_FAILED } : run(args, call))
+  const said: string[] = []
+  save()
+  forgetLookups()
+  await inWorld(() => withCleanupGitHub(fx.env, async () => deleteRemote(fx.repo, remotePlan(fx.repo, "feat-noread", null), new Set(), "main", true, (line) => said.push(line))))
+  has(git("-C", fx.repo, "ls-remote", "--heads", "origin", "refs/heads/feat-noread"), oid)
+  has(said.join("\n"), "원격 브랜치 남김 feat-noread")
+})
+
+test("--remote-branches 는 base 를 다른 git 명령과 같은 120초까지 받는다", async () => {
+  fx.ghUser = "me"
+  const oid = pushCommit("feat-slow", "origin/main")
+  const elsewhere = `${fx.tmp}/elsewhere`
+  git("clone", "-q", git("-C", fx.repo, "remote", "get-url", "origin"), elsewhere)
+  git("-C", elsewhere, "commit", "-q", "--allow-empty", "-m", "앞선 base")
+  git("-C", elsewhere, "push", "-q", "origin", "HEAD:refs/heads/main")
+  fx.closedPrs.push({ number: 1, state: "CLOSED", headRefName: "feat-slow", headRefOid: oid, baseRefName: "main", isCrossRepository: false, author: "me" })
+  failFetch((args) => args.includes("--prune"))
+  const limits: unknown[] = []
+  const spy: typeof route = (argv, opts) => {
+    if (argv.at(-1) === BASE_REF) limits.push(opts?.timeoutMs)
+    return route(argv, opts)
+  }
+  save()
+  const argv = ["--repo", fx.repo, "--trash", `${fx.tmp}/trash`, "--wait", "0.01", "--poll-interval", "0.01", "--remote-branches"]
+  await inWorld(() => withRun(spy, () => withCleanupGitHub(fx.env, () => callMain(SCRIPT, argv, { env: fx.env, cwd: fx.tmp }))))
+  assert.ok(limits.length > 0)
+  assert.deepEqual([...new Set(limits)], [120_000])
 })
