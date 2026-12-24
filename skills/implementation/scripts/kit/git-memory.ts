@@ -1011,14 +1011,22 @@ export class MemoryGit {
       .join("")
   }
 
-  private patch(from: Tree, to: Tree): string {
+  private patch(from: Tree, to: Tree, asText = true): string {
     let text = ""
     for (const { path, kind } of this.changes(from, to, null)) {
       text += `diff --git a/${path} b/${path}\n`
+      const [before, after] = [kind === "A" ? "" : from[path], kind === "D" ? "" : to[path]]
+      // NUL 이 든 내용은 줄을 내지 않는다. asText 로 부르는 다른 꼴은 지금까지처럼 글로 본다
+      if (!asText && (before.includes("\0") || after.includes("\0"))) {
+        const mode = kind === "A" ? "new file mode 100644\n" : kind === "D" ? "deleted file mode 100644\n" : ""
+        const ids = `${kind === "A" ? "0000000" : blob(before)}..${kind === "D" ? "0000000" : blob(after)}${kind === "M" ? " 100644" : ""}`
+        text += `${mode}index ${ids}\nBinary files ${kind === "A" ? "/dev/null" : `a/${path}`} and ${kind === "D" ? "/dev/null" : `b/${path}`} differ\n`
+        continue
+      }
       if (kind === "A") text += `new file mode 100644\nindex 0000000..${blob(to[path])}\n--- /dev/null\n+++ b/${path}\n`
       else if (kind === "D") text += `deleted file mode 100644\nindex ${blob(from[path])}..0000000\n--- a/${path}\n+++ /dev/null\n`
       else text += `index ${blob(from[path])}..${blob(to[path])} 100644\n--- a/${path}\n+++ b/${path}\n`
-      text += hunks(kind === "A" ? "" : from[path], kind === "D" ? "" : to[path])
+      text += hunks(before, after)
     }
     return text
   }
@@ -1097,14 +1105,14 @@ export class MemoryGit {
       const head = args.slice(0, dash)
       const flags = head.filter((a) => a.startsWith("-"))
       const commits = head.filter((a) => !a.startsWith("-"))
-      // 두 커밋 사이의 한 경로 패치(diff -U0 [--no-renames] <a> <b> -- <경로...>). 경로는 저장소 최상위 기준이다
+      // 두 커밋 사이의 한 경로 패치(diff -U0 [--no-renames] <a> <b> -- <경로...>). 경로는 저장소 최상위 기준이다. merge-tree 와 write-tree 가 낸 트리 id 도 받는다
       if (commits.length === 2) {
-        if (!flags.includes("-U0") || flags.some((a) => a !== "-U0" && a !== "--no-renames")) return unsupported(all)
+        if (!flags.includes("-U0") || flags.some((a) => !["-U0", "--no-renames", "--no-color", "--no-ext-diff", "--no-textconv"].includes(a))) return unsupported(all)
         const { repo, tree } = this.locate(cwd)
         const specs = args.slice(dash + 1)
         const pick = (files: Tree) => Object.fromEntries(Object.entries(files).filter(([path]) => specs.some((spec) => path === spec || path.startsWith(`${spec.replace(/\/$/, "")}/`))))
-        const [from, to] = commits.map((rev) => pick(this.treeOf(this.mustResolve(repo, tree, rev))))
-        return ok(this.patch(from, to))
+        const [from, to] = commits.map((rev) => pick(this.trees.get(rev) ?? this.treeOf(this.mustResolve(repo, tree, rev))))
+        return ok(this.patch(from, to, false))
       }
       const passive = ["--no-color", "--no-ext-diff", "--text", "--no-textconv"]
       if (commits.length !== 1 || flags.some((a) => a !== "--quiet" && a !== "-U0" && !passive.includes(a))) return unsupported(all)
