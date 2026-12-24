@@ -237,9 +237,9 @@ export async function main(argv: string[], deps: Deps = {}): Promise<number> {
     if (!alive) loop = { line: "ABSENT 끌 루프 없음", code: 0 }
     else if (caller.kind === "unknown") loop = { line: `FAILED ${ownFailed}${alive}`, code: 1 }
     else loop = { line: `UNBOUND 세션이 Run에 묶이지 않아 끄지 못했다${alive}`, code: 4 }
-  } else if (lost.length > 0 && (ownsLoop(repo, run) || lost.some((file) => file.endsWith(`/${runKey(run)}.json`)))) {
+  } else if (lost.length > 0 && (ownsLoop(repo, run) || lost.includes(`${runKey(run)}.json`))) {
     // 이 Run 의 등록이 깨졌으면 끌 루프가 없다고 할 수 없고, 다른 Run 의 것이면 그 Run 이 쓰는 루프를 끌 수 있다
-    loop = { line: `FAILED Run 등록 파일을 읽지 못했다: ${lost.join(", ")}${runningLoop(repo)}`, code: 1 }
+    loop = { line: `FAILED Run 등록 파일을 읽지 못했다: ${stateFile(repo, "loop-runs")} 의 ${lost.join(", ")}${runningLoop(repo)}`, code: 1 }
   } else if (!ownsLoop(repo, run)) loop = { line: `ABSENT 끌 루프 없음${runningLoop(repo)}`, code: 0 }
   else if (ownFailed !== null) loop = { line: `FAILED ${ownFailed}`, code: 1 }
   else if (ownBusy && !values.force) loop = { line: "BUSY 남은 일 때문에 루프를 끄지 않았다", code: 3 }

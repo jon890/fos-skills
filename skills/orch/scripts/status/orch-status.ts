@@ -62,6 +62,7 @@ import { boardPath } from "../lib/board/board-file.ts"
 import { pauseReason, readPause } from "../lib/worker/pause.ts"
 import { workerRows } from "../lib/worker/workers.ts"
 import { ownWorktree } from "../lib/worker/worktree-scope.ts"
+import { stateFile } from "../lib/state-layout.ts"
 import { lostRegistrations } from "../session/remaining.ts"
 import { oldWorkerReports } from "../loop/takeover.ts"
 import { renderHelp } from "../lib/help/format.ts"
@@ -166,7 +167,7 @@ export function main(argv: string[]): number {
   const lost = lostRegistrations(repo)
   if (lost.length > 0) {
     failed = true
-    process.stderr.write(`orch-status: Run 등록 파일을 읽지 못했다: ${lost.join(", ")}\n`)
+    process.stderr.write(`orch-status: Run 등록 파일을 읽지 못했다: ${stateFile(repo, "loop-runs")} 의 ${lost.join(", ")}\n`)
   }
   const requests = listRequests(repo)
   if (requests.length > 0) out(`REQUESTS open=${openRequests(repo).length}`)

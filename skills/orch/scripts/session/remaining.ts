@@ -154,12 +154,10 @@ export function runWork(repo: string, run: string, openBranches: OpenBranches): 
   return { ok: true, busy, stopped }
 }
 
-// 읽지 못한 Run 등록 파일. registeredRuns 는 그런 파일을 빼고 돌려주므로, 다른 Run 이 없다고 하기 전에 본다
+// 읽지 못한 Run 등록 파일(loop-runs/)의 이름. registeredRuns 는 그런 파일을 빼고 돌려주므로, 다른 Run 이 없다고 하기 전에 본다
 export function lostRegistrations(repo: string): string[] {
   const known = new Set(registeredRuns(repo).map((entry) => `${runKey(entry.run)}.json`))
-  return namesIn(stateFile(repo, "loop-runs"))
-    .filter((name) => name.endsWith(".json") && !known.has(name))
-    .map((name) => String(stateFile(repo, "loop-runs", name)))
+  return namesIn(stateFile(repo, "loop-runs")).filter((name) => name.endsWith(".json") && !known.has(name))
 }
 
 type AutoMergeOwners = Map<number, string>
