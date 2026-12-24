@@ -1,3 +1,4 @@
+import { LockTimeout } from "../../../../../modules/file-lock.ts"
 import { noticeOwnerRepo, notifyRun, type NoticeResult } from "./notice-transport.ts"
 import { DIGEST_KINDS, dropLoopUpdates, heldLoopUpdates, queueDigest } from "./notice-digest.ts"
 
@@ -25,7 +26,12 @@ export function sendNotice(kind: string, pr: number | null, text: string, run: s
 // notifyRun 과 같지만 options.repo 가 있고 kind 가 모아 보낼 것이면 보내지 않고 쌓은 뒤 성공으로 돌려준다
 export function deliverNotice(run: string, kind: string, text: string, pr: number | null = null, options: Parameters<typeof notifyRun>[4] = {}): NoticeResult {
   if (options.repo && DIGEST_KINDS.has(kind)) {
-    queueDigest(options.repo, run, kind, text)
+    try {
+      queueDigest(options.repo, run, kind, text)
+    } catch (error) {
+      if (!(error instanceof LockTimeout)) throw error
+      return { ok: false, error: error.message }
+    }
     return { ok: true, id: "digest" }
   }
   return withHeldUpdates(options.repo ?? null, run, (tail) => notifyRun(run, kind, text, pr, { ...options, ...tail }))

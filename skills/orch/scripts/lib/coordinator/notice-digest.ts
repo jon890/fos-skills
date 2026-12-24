@@ -17,6 +17,7 @@
 //   같은 WATCH-ERROR 가 연속 세 번째 틱에(streaks) 그 틱에 바로 한 번 보낸다.
 // 파일의 형식은 notice-digest.schema.ts 와 network-outages.schema.ts 가 정한다.
 import { existsSync, readFileSync } from "node:fs"
+import { LockTimeout } from "../../../../../modules/file-lock.ts"
 import { writeFileAtomic } from "../../../../../modules/kit/atomic-write.ts"
 import { stateFile } from "../state-layout.ts"
 import { saveText, textOf, withStateLock } from "../fs.ts"
@@ -115,6 +116,18 @@ function change(repo: string, run: string, edit: (data: NoticeDigest | null) => 
   })
 }
 
+// change 와 같지만 남은 잠금 때문에 쓰지 못하면 던지지 않고 false 를 낸다. 루프를 끝내거나 이미 보낸 알림을 실패로 알리지 않으려는 자리에 쓴다
+function tryChange(repo: string, run: string, edit: Parameters<typeof change>[2]): boolean {
+  try {
+    change(repo, run, edit)
+    return true
+  } catch (error) {
+    if (!(error instanceof LockTimeout)) throw error
+    console.error(`orch-loop: 알림 기록을 쓰지 못했다: ${error.message}`)
+    return false
+  }
+}
+
 // 모아 보낼 kind 의 알림을 쌓는다
 export function queueDigest(repo: string, run: string, kind: string, text: string, now = Date.now()): void {
   change(repo, run, (saved) => {
@@ -129,7 +142,7 @@ export function queueDigest(repo: string, run: string, kind: string, text: strin
 export function watchStreak(repo: string, key: string, reason: string | null): boolean {
   if (reason === null && !load(repo, "__streaks__")?.streaks[key]) return false
   let due = false
-  change(repo, "__streaks__", (saved) => {
+  tryChange(repo, "__streaks__", (saved) => {
     const data = saved ?? { sent_at: "", items: [], streaks: {} }
     const current = data.streaks[key]
     if (reason === null) {
@@ -147,7 +160,7 @@ export function watchStreak(repo: string, key: string, reason: string | null): b
 
 // 연속 오류의 바로 보내기가 성공한 뒤 불러 같은 오류가 풀릴 때까지 다시 보내지 않게 한다
 export function markStreakSent(repo: string, key: string): void {
-  change(repo, "__streaks__", (data) => {
+  tryChange(repo, "__streaks__", (data) => {
     if (!data?.streaks[key]) return false
     data.streaks[key].sent = true
     return data
@@ -195,7 +208,7 @@ export function heldLoopUpdates(repo: string, run: string): { line: string; coun
 
 // 다른 알림에 붙여 보인 LOOP-UPDATED 를 앞에서부터 count 건 지운다. 그 사이 쌓인 것은 남긴다
 export function dropLoopUpdates(repo: string, run: string, count: number): void {
-  change(repo, run, (data) => {
+  tryChange(repo, run, (data) => {
     if (!data) return false
     let left = count
     data.items = data.items.filter((item) => !(item.kind === "LOOP-UPDATED" && left-- > 0))
@@ -209,6 +222,8 @@ export function flushDigest(repo: string, run: string, intervalSec: number, now 
   const data = load(repo, run)
   if (!data || data.items.length === 0 || onlyLoopUpdates(data.items)) return false
   if (now - Date.parse(data.sent_at) < intervalSec * 1000) return false
+  // 보낸 뒤 기록을 못 지우면 다음 틱이 또 보낸다. 잠금을 잡을 수 있을 때만 보낸다
+  if (!tryChange(repo, run, () => false)) return false
   const sent = notifyRun(run, "DIGEST", digestBody(data.items), null, { body: digestBody(data.items, true) })
   if (!sent.ok) {
     console.log(`NOTICE-FAIL DIGEST ${sent.error}`)
@@ -216,7 +231,7 @@ export function flushDigest(repo: string, run: string, intervalSec: number, now 
   }
   // 보내는 동안 다른 틱이 쌓은 것은 남긴다. 보낸 것만 뺀다
   const gone = data.items.map((item) => JSON.stringify(item))
-  change(repo, run, (saved) => {
+  tryChange(repo, run, (saved) => {
     const items = (saved?.items ?? []).filter((item) => {
       const at = gone.indexOf(JSON.stringify(item))
       if (at >= 0) gone.splice(at, 1)

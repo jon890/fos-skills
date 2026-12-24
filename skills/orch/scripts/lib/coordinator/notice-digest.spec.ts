@@ -237,25 +237,27 @@ test("DIGEST 를 보내는 동안 다른 틱이 쌓은 알림은 지우지 않�
   assert.match(bodies().at(-1)!, /^1건\n.*BOARD-AUTO 보내는 동안 쌓은 알림/)
 })
 
-// 파일을 바꾸는 순간에 다른 틱의 쓰기 other 를 끼운다. 잠금이 있으면 다른 틱은 기다리므로 바꾼 뒤에 쓴다
+// 다른 틱의 쓰기 other 를 잠금을 잡기 직전에 끼운다. 잠금 없이 쓰면 임시 파일을 만들기 직전이다. 어느 쪽이든 그 앞에서 읽은 값으로 쓰면 other 를 덮는다
 function withOtherTick(t: TestContext, name: string, other: () => void, work: () => void): void {
-  const rename = fs.renameSync
+  const { openSync, writeFileSync } = fs
   let left = 1
-  const mocked = t.mock.method(fs, "renameSync", (from: string, to: string) => {
-    if (left > 0 && to.endsWith(name) && !existsSync(`${to}.lock`)) {
-      left -= 1
-      other()
-    }
-    rename(from, to)
-  })
+  const once = (file: unknown) => {
+    const path = String(file)
+    if (left === 0 || !(path.endsWith(`${name}.lock`) || (path.includes(`${name}.`) && path.endsWith(".tmp") && !existsSync(path.replace(/\.\d+\.tmp$/, ".lock"))))) return
+    left = 0
+    other()
+  }
+  const opened = t.mock.method(fs, "openSync", (...args: Parameters<typeof openSync>) => (once(args[0]), openSync(...args)))
+  const written = t.mock.method(fs, "writeFileSync", (...args: Parameters<typeof writeFileSync>) => (once(args[0]), writeFileSync(...args)))
   syncBuiltinESMExports()
   try {
     work()
   } finally {
-    mocked.mock.restore()
+    opened.mock.restore()
+    written.mock.restore()
     syncBuiltinESMExports()
   }
-  if (left > 0) other()
+  assert.equal(left, 0, "다른 틱의 쓰기가 끼지 않았다")
 }
 
 test("두 틱이 함께 쌓거나 지워도 서로의 알림을 덮지 않는다", (t) => {
@@ -285,4 +287,47 @@ test("두 틱이 함께 연속 오류를 세어도 서로의 횟수를 덮지 �
     () => markStreakSent(repo, "a@R"),
   )
   assert.deepEqual([watchStreak(repo, "a@R", "offline"), watchStreak(repo, "b@R", "offline")], [false, false], "보냈다는 표시를 덮으면 같은 오류를 또 보낸다")
+})
+
+// 끝난 틱이 놓지 못한 잠금을 남긴다. 기다리는 시간은 시계만 돌려 실제로 쉬지 않는다
+function leaveLock(t: TestContext, name: string): string {
+  const lock = join(repo, ".orch/state/notice-digest", `${name}.lock`)
+  fs.mkdirSync(join(lock, ".."), { recursive: true })
+  fs.writeFileSync(lock, "999999-dead")
+  fs.utimesSync(lock, new Date(Date.now() + 3600_000), new Date(Date.now() + 3600_000))
+  const now = Date.now
+  let skew = 0
+  t.mock.method(Date, "now", () => now() + skew)
+  t.mock.method(Atomics, "wait", () => ((skew += 1000), "timed-out"))
+  return lock
+}
+
+test("연속 오류 기록의 잠금이 남아 있어도 던지지 않는다. 던지면 상주 루프가 끝난다", (t) => {
+  watchStreak(repo, "tick@R", "offline")
+  const lock = leaveLock(t, "__streaks__.json")
+  assert.equal(watchStreak(repo, "tick@R", "offline"), false)
+  assert.equal(watchStreak(repo, "tick@R", null), false)
+  assert.doesNotThrow(() => markStreakSent(repo, "tick@R"))
+  fs.unlinkSync(lock)
+  assert.equal(watchStreak(repo, "tick@R", "offline"), false)
+  assert.equal(watchStreak(repo, "tick@R", "offline"), true)
+})
+
+test("모아 둔 알림의 잠금이 남아 있으면 DIGEST 를 보내지 않고 남겨, 풀린 뒤 한 번만 보낸다", (t) => {
+  sendNotice("STAGE-STALLED", null, "x", "R", repo)
+  const lock = leaveLock(t, "R.json")
+  assert.equal(flushDigest(repo, "R", 1, Date.now() + 5000), false)
+  assert.equal(flushDigest(repo, "R", 1, Date.now() + 5000), false)
+  assert.deepEqual(kinds(), [])
+  assert.equal(deliverNotice("R", "BOARD-AUTO", "y", null, { repo }).ok, false, "쌓지 못한 알림을 보낸 것으로 답하면 다시 보내지 않는다")
+  fs.unlinkSync(lock)
+  assert.equal(flushDigest(repo, "R", 1, Date.now() + 5000), true)
+  assert.deepEqual(kinds(), ["DIGEST"])
+})
+
+test("붙여 보낸 갱신 안내를 잠금 때문에 지우지 못해도 보낸 알림을 실패로 알리지 않는다", (t) => {
+  sendNotice("LOOP-UPDATED", null, "1.0.0 → 2.0.0", "R", repo)
+  leaveLock(t, "R.json")
+  assert.doesNotThrow(() => sendNotice("CI-FAILED", 7, "CI 실패", "R", repo))
+  assert.deepEqual(kinds(), ["CI-FAILED"])
 })
