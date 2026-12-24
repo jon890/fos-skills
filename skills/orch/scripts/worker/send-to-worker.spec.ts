@@ -1913,7 +1913,7 @@ describe("클라우드 작업에 보내기", () => {
   const put = (edit: Partial<CloudRecord> = {}, repo = world.repo) =>
     world.run(() => editCloudRecords(repo, (rows) => void rows.push(cloudRow("a", repo, { state: "running", url: "https://claude.ai/code/session_fake01", ...edit }))))
   const row = () => cloudRecords(world.repo)[0]
-  const cloud = (...args: string[]) => inProcess(() => world.run(() => cliMain(["--dispatch", "a", "--repo", world.repo, "--not-main", "테스트", ...args])), { cwd: world.repo })
+  const cloud = (...args: string[]) => inProcess(() => world.run(() => cliMain(["--dispatch", "a", "--not-main", "테스트", ...args])), { cwd: world.repo })
 
   lockTest("추가 지시라는 말을 앞에 붙여 그 세션에 보내고, 목록에는 본문 없이 종류와 시각과 결과만 남긴다", async () => {
     put()
@@ -1962,13 +1962,6 @@ describe("클라우드 작업에 보내기", () => {
     assert.equal(wrong.code, 2, both(wrong))
     assert.match(wrong.stderr, /^send-to-worker: 클라우드 작업에는 --no-reply 를 쓰지 않는다[^\n]*\n$/)
     assert.equal((await cloud("--body", " ")).code, 2)
-    assert.deepEqual(told, [])
-  })
-
-  lockTest("맥의 dispatch 에 --repo 를 주면 거절하고 아무것도 보내지 않는다", async () => {
-    const r = await cloud("--body", "x")
-    assert.equal(r.code, 2, both(r))
-    assert.match(r.stderr, /--repo 는 클라우드 작업의 id 를 줄 때만 쓴다/)
     assert.deepEqual(told, [])
   })
 })

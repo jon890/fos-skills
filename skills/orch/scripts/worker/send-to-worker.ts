@@ -3,7 +3,7 @@
 // --reply-to 생략 시 미답변 질문·막힘이 하나면 ID 와 답장 명령을 경고한다. Orca 자동 알림은 이 경고에서 뺀다.
 // answer_conflict/dispatch_inactive 는 닫은 질문으로 기록한다. consumer_fenced 는 --from 없이 재시도한다.
 // stable_pane_required 는 plain reply, question 의 status answer 차례로 시도한다.
-// --dispatch 가 클라우드 작업의 id(orch worker cloud-list)면 Orca 를 부르지 않고 그 세션에 추가 지시로 보낸다(sendCloud). --body, --body-file, --repo, --not-main 만 받는다.
+// --dispatch 가 클라우드 작업의 id(orch worker cloud-list)면 Orca 를 부르지 않고 그 세션에 추가 지시로 보낸다(sendCloud). --body, --body-file, --not-main 만 받는다.
 // 끝난 dispatch 의 질문에 답만 달면 0 이다. --spec 이 있으면 허락/worker 선택을 검사한 한 줄 지시를 send 한다.
 // follow_up/reopened 영수증은 새 Task/dispatch 와 새 worker-show 의 터미널로 띄우기 기록을 남긴다.
 // 실행 설정은 새 dispatch 의 실제 값, 앞 기록 순으로 물려받고 보드와 worker-launched 이벤트도 갱신한다.
@@ -679,7 +679,6 @@ async function recordFollowUp(a: Args, prior: Described, run: string, receipt: J
 
 type Args = {
   notMain?: string
-  repo?: string
   dispatch: string
   fixPr?: string
   takeOver: boolean
@@ -708,8 +707,8 @@ function parse(argv: string[]): Args | "help" | null {
   }
   let values
   try {
-    // `--body "-x"` 처럼 값이 - 로 시작해도 값으로 받는다. --repo 는 클라우드 작업에만 쓰므로 펼칠 접두에 넣지 않아 --re 가 그대로 --reply-to 다
-    values = parseArgs({ args: expandArgs(argv, options, names), options: { ...options, repo: { type: "string" } } }).values as Record<string, string | boolean | undefined>
+    // `--body "-x"` 처럼 값이 - 로 시작해도 값으로 받는다.
+    values = parseArgs({ args: expandArgs(argv, options, names), options }).values as Record<string, string | boolean | undefined>
   } catch (e) {
     err(usageError(SEND, `send-to-worker: ${(e as Error).message}`))
     return null
@@ -747,7 +746,6 @@ function parse(argv: string[]): Args | "help" | null {
   }
   return {
     notMain: text("not-main"),
-    repo: text("repo"),
     dispatch: text("dispatch") as string,
     fixPr: text("fix-pr"),
     takeOver: values["take-over"] === true,
@@ -778,7 +776,7 @@ export async function main(argv: string[]): Promise<number> {
 function cloudWork(a: Args): { repo: string; row: CloudRecord } | null {
   if (a.dispatch.startsWith("ctx_")) return null
   try {
-    const repo = mainCheckout(a.repo ?? current().cwd)
+    const repo = mainCheckout(current().cwd)
     const own = cloudRecords(repo).find((row) => row.id === a.dispatch)
     if (own) return { repo, row: own }
     // 대기 항목의 id 는 UUID 다. 다른 꼴이면 담당 저장소를 읽지 않는다
@@ -794,7 +792,7 @@ function cloudWork(a: Args): { repo: string; row: CloudRecord } | null {
 }
 
 function sendCloud(a: Args, { repo, row }: { repo: string; row: CloudRecord }, body: string): number {
-  const allowed = new Set(["dispatch", "body", "bodyFile", "notMain", "repo"])
+  const allowed = new Set(["dispatch", "body", "bodyFile", "notMain"])
   // 진입점이 채운 --run 은 사람이 준 것이 아니다
   if (orchContext().run !== undefined) allowed.add("run")
   const wrong = Object.entries(a).flatMap(([name, value]) =>
@@ -851,10 +849,6 @@ async function send(argv: string[]): Promise<number> {
   }
   const cloud = cloudWork(a)
   if (cloud) return sendCloud(a, cloud, body)
-  if (a.repo) {
-    err("send-to-worker: --repo 는 클라우드 작업의 id 를 줄 때만 쓴다. 그 저장소에서 이 id 의 작업을 찾지 못했다")
-    return 2
-  }
 
   let described: Described
   let run: string
