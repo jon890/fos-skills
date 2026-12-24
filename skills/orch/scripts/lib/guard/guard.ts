@@ -15,6 +15,7 @@
 //   gh    api graphql 의 인자에 mergePullRequest, updatePullRequestBranch, enablePullRequestAutoMerge 가 든다.
 //         --input 을 주거나 -f/-F/--field/--raw-field 의 값이 @ 로 시작하면(파일에서 읽는다) 내용을 확인할 수 없어 거부한다
 //   api 경로는 앞의 / 와 ? 뒤를 떼고 비교한다. {owner} 같은 gh 자리 표시자도 한 경로 조각으로 본다.
+//   gh 는 전체 주소(https://api.github.com/...)도 받으므로 호스트와 GHES 의 api/v3/, api/ 도 뗀다.
 //
 // 하위 명령은 플래그를 건너뛴 위치 인자로 정한다. `gh pr -R o/r merge 1` 과 `gh -R o/r pr merge 1` 이 모두 pr merge 다.
 // - 로 시작하는 낱말은 플래그다. --name=value 는 한 낱말이다. 값을 받는 플래그는 다음 낱말도 건너뛴다.
@@ -99,7 +100,7 @@ function parse(argv: string[], valueFlags: ReadonlySet<string>): Parsed {
 }
 
 function apiPath(raw: string): string {
-  let path = raw.split("?")[0]
+  let path = raw.split("?")[0].replace(/^https?:\/\/[^/]+\/+(?:api\/(?:v3\/)?)?/i, "")
   while (path.startsWith("/")) path = path.slice(1)
   while (path.endsWith("/")) path = path.slice(0, -1)
   return path
@@ -124,7 +125,8 @@ function checkGh(argv: string[]): string | null {
   const [first, second] = positionals
   if (first === "pr" && (second === "merge" || second === "update-branch" || second === "ready")) return `gh pr ${second} 는 핸들러에서 부를 수 없다`
   if (first !== "api" || second === undefined) return null
-  if (second === "graphql") {
+  const path = apiPath(second)
+  if (path === "graphql") {
     if (flags.some((flag) => flag.name === "--input")) return "gh api graphql --input 은 내용을 확인할 수 없어 핸들러에서 부를 수 없다"
     if (flags.some((flag) => GH_KEY_VALUE_FLAGS.has(flag.name) && fromFile(flag.value))) {
       return "gh api graphql 의 @ 필드는 파일 내용을 확인할 수 없어 핸들러에서 부를 수 없다"
@@ -132,7 +134,6 @@ function checkGh(argv: string[]): string | null {
     const found = GRAPHQL_DENIED.find((name) => argv.some((word) => word.includes(name)))
     return found ? `gh api graphql 의 ${found} 는 핸들러에서 부를 수 없다` : null
   }
-  const path = apiPath(second)
   if (/^repos\/[^/]+\/[^/]+\/pulls\/[^/]+\/update-branch$/.test(path)) return `gh api ${path} 는 핸들러에서 부를 수 없다(base 합치기)`
   if (/^repos\/[^/]+\/[^/]+\/pulls\/[^/]+\/merge$/.test(path)) {
     const method = apiMethod(flags)
