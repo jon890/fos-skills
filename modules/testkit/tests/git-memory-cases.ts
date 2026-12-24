@@ -43,7 +43,7 @@ export class Pair {
     return this.compare(cwd, args, false)
   }
 
-  // 표준 오류까지 같다
+  // 표준 오류까지 같다. 안내(hint:) 문장은 git 버전마다 달라 보지 않는다
   gitErr(cwd: string, ...args: string[]): Done {
     return this.compare(cwd, args, true)
   }
@@ -52,9 +52,16 @@ export class Pair {
     return this.compare(cwd, args, false, input)
   }
 
+  // 종료 코드만 같다. 충돌한 트리 id 처럼 가짜의 값이 다른 출력에 쓴다
+  codes(cwd: string, ...args: string[]): number {
+    const { real, fake } = this.run(cwd, args)
+    assert.equal(fake.code, real.code, `git ${args.join(" ")} (${cwd})`)
+    return real.code
+  }
+
   private compare(cwd: string, args: string[], stderr: boolean, input?: string): Done {
     const { real, fake } = this.run(cwd, args, input)
-    const seen = (done: Done) => (stderr ? done : { code: done.code, stdout: done.stdout })
+    const seen = (done: Done) => (stderr ? { ...done, stderr: done.stderr.replace(/^hint:.*\n/gm, "") } : { code: done.code, stdout: done.stdout })
     assert.deepEqual(seen(fake), seen(real), `git ${args.join(" ")} (${cwd}) 실제 stderr: ${real.stderr} 가짜 stderr: ${fake.stderr}`)
     return real
   }
@@ -301,6 +308,12 @@ export const CASES: Case[] = [
         p.git("wt/sub", "rev-parse", "--path-format=absolute", "--git-path", path)
       }
       for (const cwd of ["a", "wt"]) p.git(cwd, "rev-parse", "--git-path", "index")
+      // 폴더 이름이 같은 워크트리는 번호를 붙여 나눈다
+      p.git("a", "worktree", "add", "-q", "-b", "twin", "<root>/deep/wt")
+      for (const cwd of ["wt", "deep/wt"]) p.git(cwd, "rev-parse", "--path-format=absolute", "--git-path", "index")
+      p.git("deep/wt", "rev-parse", "--git-dir")
+      p.git("a", "worktree", "remove", "<root>/deep/wt")
+      p.git("wt", "rev-parse", "--git-dir")
       p.git("a", "config", "core.hooksPath", "<root>/hooks")
       for (const cwd of ["a", "wt"]) p.git(cwd, "rev-parse", "--git-path", "hooks/pre-commit")
       for (const cwd of ["a", "a/sub", "wt", "wt/sub"]) {
@@ -640,6 +653,123 @@ export const CASES: Case[] = [
     },
   },
   {
+    name: "파일과 폴더가 자리를 바꾸는 add, checkout, reset 이 같다",
+    run: (p) => {
+      p.repo("a", { d: "file\n", "e/x": "x\n", z: "z\n" })
+      p.git("a", "branch", "old")
+      p.unlink("a/d")
+      p.write("a/d/x", "new\n")
+      p.removeDir("a/e")
+      p.write("a/e", "file\n")
+      p.git("a", "status", "--porcelain")
+      p.sameState("a")
+      p.git("a", "ls-files", "--others", "--exclude-standard")
+      p.git("a", "add", "d/x")
+      p.sameState("a")
+      p.git("a", "reset", "-q")
+      p.git("a", "add", "-A")
+      p.sameState("a")
+      p.git("a", "commit", "-q", "-m", "바꾼다")
+      p.git("a", "checkout", "-q", "old")
+      p.sameState("a")
+      p.git("a", "checkout", "-q", "main")
+      p.sameState("a")
+      p.git("a", "reset", "-q", "--hard", "old")
+      p.sameState("a")
+    },
+  },
+  {
+    name: "링크로 바뀐 폴더 너머의 파일을 지우거나 고치지 않는다",
+    run: (p) => {
+      p.repo("a", { "z.txt": "z\n" })
+      p.git("a", "branch", "old")
+      p.write("a/dir/in.txt", "in\n")
+      p.commit("a", "폴더")
+      p.git("a", "branch", "full")
+      const swap = () => {
+        p.move("a/dir", "a/real")
+        p.link("a/dir", "real")
+      }
+      swap()
+      p.sameState("a")
+      p.git("a", "checkout", "-q", "--", "dir/in.txt")
+      p.sameFiles("a")
+      p.removeDir("a/real")
+      swap()
+      p.git("a", "reset", "-q", "--hard", "old")
+      p.sameState("a")
+      p.git("a", "reset", "-q", "--hard", "full")
+      p.removeDir("a/real")
+      swap()
+      p.refuse("a", "rm", "-q", "dir/in.txt")
+    },
+  },
+  {
+    name: "rm 은 고친 파일을 거절하고 이미 없는 파일은 묻지 않는다",
+    run: (p) => {
+      p.repo("a", { "a.txt": "a\n", "b.txt": "b\n", "c.txt": "c\n" })
+      for (const name of ["a", "b", "c"]) p.write(`a/${name}.txt`, "고침\n")
+      p.git("a", "add", "a.txt", "b.txt")
+      p.unlink("a/a.txt")
+      p.git("a", "rm", "-q", "a.txt")
+      p.git("a", "rm", "-q", "b.txt")
+      p.git("a", "rm", "-q", "c.txt")
+      p.sameState("a")
+    },
+  },
+  {
+    name: "안에 든 다른 저장소를 add 하는 것은 지원하지 않는다",
+    run: (p) => {
+      p.repo("a", { "a.txt": "a\n" })
+      p.repo("a/in", { "x.txt": "x\n" })
+      // 이름만 .git 인 폴더는 저장소가 아니다
+      p.write("a/not/.git/HEAD", "x\n")
+      p.write("a/not/y.txt", "y\n")
+      p.git("a", "status", "--porcelain")
+      p.git("a", "add", "a.txt", "not")
+      p.git("a", "ls-files")
+      p.refuse("a", "add", "-A")
+      p.refuse("a", "add", "in")
+      p.refuse("a", "add", ".")
+    },
+  },
+  {
+    name: "같은 파일을 양쪽이 고친 merge 의 결과, 출력, 메시지가 같다",
+    run: (p) => {
+      const rows = (edit: Record<number, string> = {}) => Array.from({ length: 12 }, (_, i) => `${edit[i] ?? `줄 ${i}`}\n`).join("")
+      p.repo("a", { "b.txt": rows(), "a b.txt": rows(), "c.txt": "c\n" })
+      p.git("a", "branch", "topic/x")
+      p.git("a", "branch", "work")
+      p.git("a", "update-ref", "refs/tags/v1", "HEAD")
+      p.writeAll("a", { "b.txt": rows({ 1: "main" }), "a b.txt": rows({ 2: "main" }) })
+      p.commit("a", "main")
+      p.git("a", "checkout", "-q", "topic/x")
+      p.writeAll("a", { "b.txt": rows({ 9: "topic" }), "a b.txt": rows({ 8: "topic" }), "c.txt": "c2\n" })
+      p.commit("a", "topic")
+      p.git("a", "checkout", "-q", "main")
+      p.git("a", "merge", "-q", "topic/x")
+      p.sameState("a")
+      p.git("a", "checkout", "-q", "work")
+      p.git("a", "merge", "-q", "--no-ff", "topic/x")
+      p.git("a", "checkout", "-q", "--detach", "v1")
+      p.git("a", "merge", "-q", "--no-ff", "main")
+      p.sameState("a")
+      p.git("a", "checkout", "-q", "--detach", "v1")
+      p.refuse("a", "merge", "-q", "--no-ff", "main~1")
+      // 되풀이되는 줄을 맞추는 방법에 따라 답이 달라진다. git 버전마다도 다르다(2.43 은 충돌, 2.56 은 합침)
+      p.repo("m", { "x.txt": "3\n3\n5\n" })
+      p.git("m", "branch", "side")
+      p.write("m/x.txt", "3\n5\n3\n5\n")
+      p.commit("m", "ours")
+      p.git("m", "checkout", "-q", "side")
+      p.write("m/x.txt", "3\n3\n28\n5\n")
+      p.commit("m", "theirs")
+      // 이력이 갈라졌으면 --ff-only 는 거절한다
+      p.git("m", "merge", "-q", "--ff-only", "main")
+      p.refuse("m", "merge-tree", "--write-tree", "--name-only", "--no-messages", "main", "side")
+    },
+  },
+  {
     name: "되풀이되는 줄이 있는 변경은 실제 git 과 같은 자리에 내고, 자리를 정할 수 없으면 지원하지 않는다",
     run: (p) => {
       const doc = (...parts: string[]) => parts.map((part) => `## ${part}\n\n본문 ${part}\n`).join("\n")
@@ -666,7 +796,7 @@ export const CASES: Case[] = [
       p.git("m", "checkout", "-q", "side")
       p.write("m/x.txt", "1\n2\n")
       p.commit("m", "지움")
-      assert.equal(p.git("m", "merge-tree", "--write-tree", "--name-only", "--no-messages", "main", "side").code, 1)
+      assert.equal(p.codes("m", "merge-tree", "--write-tree", "--name-only", "--no-messages", "main", "side"), 1)
       p.write("a/0.txt", "x\ny\n")
       p.commit("a", "두 줄")
       p.write("a/0.txt", "y\nx\n")
@@ -759,6 +889,16 @@ export const CASES: Case[] = [
       p.git("a", "add", "-A")
       p.git("a", "status", "--porcelain")
       p.git("a", "diff", "--cached", "-U0")
+      // 권한을 보지 않는 저장소는 색인의 권한을 그대로 둔다
+      p.git("a", "reset", "-q", "--hard")
+      p.git("a", "config", "core.fileMode", "false")
+      p.chmod("a/plain", 0o755)
+      p.chmod("a/run.sh", 0o644)
+      p.write("a/added.sh", "a\n")
+      p.chmod("a/added.sh", 0o755)
+      p.git("a", "status", "--porcelain")
+      p.git("a", "add", "-A")
+      p.git("a", "diff", "--cached", "-U0")
     },
   },
   {
@@ -833,6 +973,9 @@ export const CASES: Case[] = [
       p.gitErr("a", "push", "-q", "--force-with-lease=new2:", "origin", "HEAD~1:refs/heads/new2")
       p.gitErr("a", "push", "-q", "--force-with-lease=new2:HEAD~1", "origin", "--delete", "new2")
       p.git("a", "push", "-q", "--force-with-lease=new2:HEAD", "origin", "--delete", "new2")
+      // 0 으로 채운 값도 없어야 한다는 뜻이다
+      p.gitErr("a", "push", "-q", `--force-with-lease=refs/heads/new3:${"0".repeat(40)}`, "origin", "HEAD:refs/heads/new3")
+      p.gitErr("a", "push", "-q", `--force-with-lease=refs/heads/new3:${"0".repeat(40)}`, "origin", "HEAD~1:refs/heads/new3")
       p.git("a", "ls-remote", "origin")
       // fetch 가 origin/HEAD 를 만드는지는 git 버전마다 달라(2.48 부터) 이름을 정해 본다
       p.git("a", "for-each-ref", "--format=%(refname) %(objectname)", "refs/heads", "refs/remotes/origin/main", "refs/remotes/origin/new")

@@ -33,7 +33,8 @@ type Change = { path: string; kind: "A" | "M" | "D" | "T" | "R"; from?: string; 
 type Commit = { sha: string; parents: string[]; tree: Tree; message: string; time: number; dated: boolean }
 type Head = { branch: string } | { detached: string }
 // reflog 는 HEAD 의 기록(%gs)이고 오래된 것부터 둔다. config 는 워크트리 단위 설정(config.worktree)이고 extensions.worktreeConfig 가 켜졌을 때만 쓴다
-type Worktree = { dir: string; head: Head; index: Tree; fetchHead?: string; reflog: string[]; config?: Map<string, string> }
+// name 은 연결 워크트리의 git 폴더 이름(<common>/worktrees/<name>)이다
+type Worktree = { dir: string; name?: string; head: Head; index: Tree; fetchHead?: string; reflog: string[]; config?: Map<string, string> }
 // config 는 저장소 설정(열쇠는 소문자 섹션과 이름, 가운데 부분은 그대로), symrefs 는 기호 참조(refs/remotes/origin/HEAD 같은 것)다
 type Repo = {
   dir: string
@@ -328,6 +329,8 @@ export class MemoryGit {
 
   // 색인에 있는 경로의 지금 작업 파일. 없거나 폴더면 undefined 다. 위 폴더가 심볼릭 링크로 바뀌었으면 그 안은 없는 것이다
   private workFiles(tree: Worktree, paths = Object.keys(tree.index)): Tree {
+    const repo = this.repos.find((one) => one.worktrees.includes(tree))!
+    const noModes = this.isOff(repo, tree, "core.filemode")
     const folders = new Map<string, boolean>()
     const real = (dir: string): boolean => {
       if (dir === ".") return true
@@ -337,9 +340,20 @@ export class MemoryGit {
     const out: Tree = {}
     for (const path of paths) {
       const entry = real(dirname(path)) ? readEntry(join(tree.dir, path)) : undefined
-      if (entry) out[path] = entry
+      if (!entry) continue
+      // core.fileMode 가 꺼졌으면 디스크의 실행 권한 대신 색인의 것을 쓴다
+      if (noModes && entry.mode !== "120000") entry.mode = tree.index[path]?.mode === "100755" ? "100755" : "100644"
+      out[path] = entry
     }
     return out
+  }
+
+  // 다른 저장소의 최상위 폴더인가. 실제 git 처럼 이름만 .git 인 폴더는 저장소로 보지 않는다. 가짜가 만든 저장소는 디스크에 HEAD 가 없어 목록에서 찾는다
+  private isRepoDir(dir: string): boolean {
+    const inner = join(dir, ".git")
+    const stat = lstat(inner)
+    if (!stat?.isDirectory()) return !!stat?.isFile() && readFileSync(inner, "utf8").startsWith("gitdir: ")
+    return this.repos.some((repo) => repo.dir === dir) || ["HEAD", "objects", "refs"].every((name) => existsSync(join(inner, name)))
   }
 
   // 색인에 없는 작업 파일. 무시한 것은 빼고(ignoredToo 면 넣는다), nested 는 다른 저장소 폴더(안에 .git 이 있다)의 경로(끝에 /)다
@@ -351,12 +365,13 @@ export class MemoryGit {
     const walk = (dir: string) => {
       for (const item of readdirSync(join(tree.dir, dir), { withFileTypes: true })) {
         const path = `${dir}${item.name}`
-        if (item.name === ".git" || path in tree.index) continue
         const isDir = item.isDirectory()
+        // 추적하던 파일 자리에 폴더가 생겼으면 그 안은 새 파일이다
+        if (item.name === ".git" || (path in tree.index && !isDir)) continue
         if (!ignoredToo && rules.ignored(path, isDir)) continue
         if (!isDir) {
           if (item.isFile() || item.isSymbolicLink()) files.push(path)
-        } else if (!tracked.has(path) && existsSync(join(tree.dir, path, ".git"))) nested.push(`${path}/`)
+        } else if (!tracked.has(path) && this.isRepoDir(join(tree.dir, path))) nested.push(`${path}/`)
         else walk(`${path}/`)
       }
     }
@@ -367,6 +382,10 @@ export class MemoryGit {
   // 작업 파일을 지키며 커밋의 파일을 from 에서 to 로 바꾼다(실제 git 의 두 갈래 읽기, git help read-tree 의 표).
   // 고친 파일, 다르게 스테이징한 파일, 추적하지 않는 파일을 잃게 되면 아무것도 바꾸지 않고 거절할 글을 돌려준다. 겹치지 않는 변경은 남긴다
   private switchTree(repo: Repo, tree: Worktree, from: Tree, to: Tree, verb: "checkout" | "merge"): string | null {
+    // 스테이징한 변경이 있는데 파일과 폴더의 자리가 겹치면 다루지 않는다
+    const paths = { ...from, ...to, ...tree.index }
+    const taken = folderSet(paths)
+    if (changes(from, tree.index).length && Object.keys(paths).some((path) => taken.has(path))) return refuse(129, "git-memory: 지원하지 않는다: 파일과 폴더의 자리가 바뀌는 스테이징을 둔 채 옮기기\n")
     const rules = this.ignoreRules(repo, tree)
     const work = this.workFiles(tree)
     const [staged, dirty, folders, overwritten, removed]: string[][] = [[], [], [], [], []]
@@ -382,11 +401,11 @@ export class MemoryGit {
       if (!stat.isDirectory()) lost.push(at)
       else if (this.untracked(repo, tree).files.some((file) => file.startsWith(`${path}/`))) folders.push(path)
     }
-    for (const path of [...new Set([...Object.keys(from), ...Object.keys(to), ...Object.keys(tree.index)])].sort(byteOrder)) {
+    for (const path of Object.keys(paths).sort(byteOrder)) {
       const [now, old, target] = [tree.index[path], from[path], to[path]]
       if (same(old, target) || (now && same(now, target))) continue
       if (now ? !same(now, old) : old && target) staged.push(path)
-      else if (now && (work[path] ? !same(work[path], now) : lstat(join(tree.dir, path)))) dirty.push(path)
+      else if (now && (work[path] ? !same(work[path], now) : inRealFolder(tree.dir, path) && lstat(join(tree.dir, path)))) dirty.push(path)
       else {
         if (!now) guard(path, target ? overwritten : removed)
         if (target) next[path] = writes[path] = target
@@ -602,8 +621,7 @@ export class MemoryGit {
   }
 
   private gitDirOf(repo: Repo, tree: Worktree | null): string {
-    if (!tree || tree.dir === repo.dir) return repo.common
-    return join(repo.common, "worktrees", basename(tree.dir))
+    return tree?.name ? join(repo.common, "worktrees", tree.name) : repo.common
   }
 
   // --git-path 의 실제 자리. 참조, 훅, 설정처럼 워크트리가 함께 쓰는 것은 공용 폴더에, 색인과 HEAD 같은 나머지는 그 워크트리의 git 폴더에 있다
@@ -657,7 +675,9 @@ export class MemoryGit {
     if (args.length === 0) return unsupported(all)
     const { repo, tree } = this.worktreeOf(cwd)
     if (args.length === 1 && (args[0] === "-A" || args[0] === "--all")) {
-      tree.index = this.workFiles(tree, [...Object.keys(tree.index), ...this.untracked(repo, tree).files])
+      const found = this.untracked(repo, tree)
+      if (found.nested.length) return unsupported(all)
+      tree.index = this.workFiles(tree, [...Object.keys(tree.index), ...found.files])
       return ok()
     }
     // -f 는 무시 규칙에 걸린 파일도 넣는다
@@ -665,7 +685,8 @@ export class MemoryGit {
     const paths = force ? args.slice(1) : args
     if (paths.length === 0 || paths.some((a) => a.startsWith("-"))) return unsupported(all)
     // 경로마다 디스크의 내용을 색인에 넣고, 디스크에서 사라진 색인 항목을 뺀다. 폴더(`.` 포함)면 그 아래 모두다
-    const known = [...Object.keys(tree.index), ...this.untracked(repo, tree, force).files]
+    const { files: fresh, nested } = this.untracked(repo, tree, force)
+    const known = [...Object.keys(tree.index), ...fresh]
     const rules = this.ignoreRules(repo, tree)
     const picked = new Set<string>()
     const ignored: string[] = []
@@ -674,6 +695,8 @@ export class MemoryGit {
       const leads = rel.split("/").map((_, i, parts) => parts.slice(0, i + 1).join("/"))
       this.notBeyondLink(tree, rel, arg)
       const found = known.filter((path) => rel === "" || path === rel || path.startsWith(`${rel}/`))
+      // 안에 든 다른 저장소는 서브모듈로 들어간다. 가짜는 다루지 않는다
+      if (nested.some((path) => rel === "" || `${rel}/`.startsWith(path) || path.startsWith(`${rel}/`))) return unsupported(all)
       for (const path of found) picked.add(path)
       const stat = lstat(join(tree.dir, rel))
       if (found.length === 0 && !stat) return fail(128, `fatal: pathspec '${arg}' did not match any files\n`)
@@ -684,7 +707,7 @@ export class MemoryGit {
     }
     const work = this.workFiles(tree, [...picked])
     for (const path of picked) {
-      if (work[path]) tree.index[path] = work[path]
+      if (work[path]) stage(tree.index, path, work[path])
       else delete tree.index[path]
     }
     if (ignored.length === 0) return ok()
@@ -714,10 +737,12 @@ export class MemoryGit {
         picked.push(...under)
       }
     }
-    // 커밋과 다르게 스테이징했거나 고친 파일은 -f 없이 지우지 않는다
+    // 커밋과 다르게 스테이징했거나 고친 파일은 -f 없이 지우지 않는다. 디스크에 이미 없으면 묻지 않는다
     const head = this.treeOf(this.headSha(repo, tree))
+    // 위 폴더가 링크로 바뀌었으면 실제 git 은 링크 너머의 파일을 지운다. 가짜는 밖의 파일을 건드리지 않게 거절한다
+    if (picked.some((path) => !inRealFolder(tree.dir, path) && lstat(join(tree.dir, path)))) return unsupported(all)
     const work = this.workFiles(tree, picked)
-    const kept = picked.filter((path) => !same(tree.index[path], head[path]) || (work[path] && !same(work[path], tree.index[path])))
+    const kept = picked.filter((path) => work[path] && !(same(tree.index[path], head[path]) && same(work[path], tree.index[path])))
     if (kept.length)
       return fail(
         1,
@@ -758,7 +783,7 @@ export class MemoryGit {
         const rel = this.pathIn(tree, cwd, arg)
         const inside = (path: string) => rel === "" || path === rel || path.startsWith(`${rel}/`)
         for (const path of Object.keys(tree.index)) if (inside(path) && !(path in head)) delete tree.index[path]
-        for (const [path, entry] of Object.entries(head)) if (inside(path)) tree.index[path] = entry
+        for (const [path, entry] of Object.entries(head)) if (inside(path)) stage(tree.index, path, entry)
       }
       return ok()
     }
@@ -1023,7 +1048,8 @@ export class MemoryGit {
       const at = parts.findIndex((_, i) => i < parts.length - 1 && !tracked.has(parts.slice(0, i + 1).join("/")))
       return at < 0 ? path : `${parts.slice(0, at + 1).join("/")}/`
     })
-    return [...new Set(shown)].sort(byteOrder)
+    // 추적하던 파일 자리에 생긴 폴더를 접으면 색인의 이름과 같아져 실제 git 은 내지 않는다
+    return [...new Set(shown)].filter((path) => !(path.replace(/\/$/, "") in tree.index)).sort(byteOrder)
   }
 
   private dirty(repo: Repo, tree: Worktree): boolean {
@@ -1241,7 +1267,7 @@ export class MemoryGit {
       const parents = this.parentsOf(repo, sha)
       const now = pickTree(c.tree, inScope)
       const before = pickTree(this.treeOf(parents[0]), inScope)
-      let list = parents.length > 1 && !merges ? [] : changes(before, now, renames)
+      let list = (parents.length > 1 && !merges) || !(form || filtered) ? [] : changes(before, now, renames)
       if (parents.length > 1 && merges === "combined") {
         const others = parents.slice(1).map((parent) => new Set(changes(pickTree(this.treeOf(parent), inScope), now, renames).map((change) => change.path)))
         list = list.filter((change) => others.every((paths) => paths.has(change.path)))
@@ -1414,13 +1440,13 @@ export class MemoryGit {
     if (rest.length < 2 || (!remove && rest.length !== 2)) return unsupported(all)
     const { url, remote } = this.remoteRepo(repo, rest[0])
     // 보내는 참조에 건 기대 값이 원격과 다르면 거절하고(false), 맞으면 갈라진 이력도 바꿔 쓴다(true). 걸지 않았으면 undefined 다.
-    // 값을 적지 않으면 원격 추적 브랜치의 값, 빈 값이면 원격에 없어야 한다는 뜻이다
+    // 값을 적지 않으면 원격 추적 브랜치의 값, 빈 값이나 0 으로 채운 값이면 원격에 없어야 한다는 뜻이다
     const leaseFor = (dst: string): boolean | undefined => {
       const item = lease.find((given) => [dst, dst.replace(/^refs\/heads\//, "")].includes(given.split(":")[0]))
       if (item === undefined) return undefined
       const expect = item.includes(":") ? item.slice(item.indexOf(":") + 1) : null
       const tracking = `refs/remotes/${rest[0]}/${dst.replace(/^refs\/heads\//, "")}`
-      const value = expect === null ? repo.refs.get(tracking) : expect === "" ? "" : /^[0-9a-f]{40}$/.test(expect) ? expect : this.mustResolve(repo, tree, expect)
+      const value = expect === null ? repo.refs.get(tracking) : /^0*$/.test(expect) ? "" : /^[0-9a-f]{40}$/.test(expect) ? expect : this.mustResolve(repo, tree, expect)
       return value !== undefined && value === (remote.refs.get(dst) ?? "")
     }
     const stale = (from: string, dst: string) => fail(1, `To ${url}\n ! [rejected]        ${from}${dst.replace(/^refs\/heads\//, "")} (stale info)\nerror: failed to push some refs to '${url}'\n`)
@@ -1564,7 +1590,7 @@ export class MemoryGit {
         if (verbose || dry) err += `Removing worktrees/${basename(tree.dir)}: ${PRUNABLE}\n`
         if (dry) continue
         repo.worktrees.splice(repo.worktrees.indexOf(tree), 1)
-        rmSync(join(repo.common, "worktrees", basename(tree.dir)), { recursive: true, force: true })
+        rmSync(this.gitDirOf(repo, tree), { recursive: true, force: true })
       }
       return ok("", err)
     }
@@ -1644,11 +1670,15 @@ export class MemoryGit {
       mkdirSync(dir, { recursive: true })
       const tree = this.treeOf(sha)
       for (const [path, entry] of Object.entries(tree)) writeEntry(dir, path, entry)
-      const gitDir = join(repo.common, "worktrees", basename(dir))
+      // 폴더 이름이 같은 워크트리가 있으면 실제 git 처럼 번호를 붙인다
+      const names = new Set(repo.worktrees.map((one) => one.name))
+      let name = basename(dir)
+      for (let n = 1; names.has(name); n++) name = `${basename(dir)}${n}`
+      const gitDir = join(repo.common, "worktrees", name)
       mkdirSync(gitDir, { recursive: true })
       writeFileSync(join(dir, ".git"), `gitdir: ${gitDir}\n`)
       // 실제 git 의 첫 기록: 빈 줄 하나, 브랜치면 그 뒤에 reset 줄이다
-      repo.worktrees.push({ dir, head, index: { ...tree }, reflog: ["branch" in head ? ["", "reset: moving to HEAD"] : [""]].flat() })
+      repo.worktrees.push({ dir, name, head, index: { ...tree }, reflog: ["branch" in head ? ["", "reset: moving to HEAD"] : [""]].flat() })
       return ok()
     }
     if (sub === "remove") {
@@ -1663,7 +1693,7 @@ export class MemoryGit {
       }
       repo.worktrees.splice(at, 1)
       rmSync(dir, { recursive: true, force: true })
-      rmSync(join(repo.common, "worktrees", basename(dir)), { recursive: true, force: true })
+      rmSync(this.gitDirOf(repo, tree), { recursive: true, force: true })
       return ok()
     }
     return unsupported(all)
@@ -1980,8 +2010,7 @@ export class MemoryGit {
     const theirs = this.mustResolve(repo, tree, revs[0])
     if (this.reachable(repo, [ours]).has(theirs)) return ok()
     const before = this.treeOf(ours)
-    const base = this.baseTree(repo, ours, theirs, all)
-    if (ffOnly && !this.reachable(repo, [theirs]).has(ours)) return fail(128, "fatal: Not possible to fast-forward, aborting.\n")
+    if (ffOnly && this.mergeBases(repo, ours, theirs).length && !this.reachable(repo, [theirs]).has(ours)) return fail(128, "fatal: Not possible to fast-forward, aborting.\n")
     if (!noFf && this.reachable(repo, [theirs]).has(ours)) {
       const refused = this.switchTree(repo, tree, before, this.treeOf(theirs), "merge")
       if (refused) return fail(1, refused)
@@ -1990,19 +2019,30 @@ export class MemoryGit {
       return ok()
     }
     // 세 갈래 병합. 충돌한 상태는 이 가짜가 다루지 않는다
-    const { merged, conflicted } = mergeTrees(base, before, this.treeOf(theirs), () => unsupported(all))
+    const base = this.baseTree(repo, ours, theirs, all)
+    const { merged, conflicted, blended } = mergeTrees(base, before, this.treeOf(theirs), () => unsupported(all))
     if (conflicted.length) return unsupported(all)
     const failed = "Merge with strategy ort failed.\n"
     const staged = changes(before, tree.index).map((change) => change.path)
     if (staged.length) return fail(2, `error: Your local changes to the following files would be overwritten by merge:\n  ${staged.join(" ")}\n${failed}`)
     const refused = this.switchTree(repo, tree, before, merged, "merge")
     if (refused) return fail(2, `${refused}${failed}`)
-    const subject = message ?? `Merge ${repo.refs.has(`refs/heads/${revs[0]}`) ? "branch" : "commit"} '${revs[0]}'`
+    const ref = this.findRef(repo, revs[0]) ?? ""
+    const kind = ref.startsWith("refs/heads/") ? "branch" : ref.startsWith("refs/remotes/") ? "remote-tracking branch" : ref.startsWith("refs/tags/") ? "tag" : "commit"
+    const into = "branch" in tree.head ? tree.head.branch : "HEAD"
+    if (message === undefined && /[~^]/.test(revs[0])) return unsupported(all)
+    const subject = message ?? `Merge ${kind} '${revs[0]}'${["main", "master"].includes(into) ? "" : ` into ${into}`}`
     const sha = this.newCommit([ours, theirs], merged, `${subject}\n`)
     repo.objects.add(sha)
     this.moveHead(repo, tree, sha)
     tree.reflog.push(`merge ${revs[0]}: Merge made by the 'ort' strategy.`)
-    return ok()
+    // 실제 git 은 -q 여도 줄 단위로 합친 파일을 알린다
+    return ok(
+      blended
+        .sort(byteOrder)
+        .map((path) => `Auto-merging ${path}\n`)
+        .join(""),
+    )
   }
 
   // merge-tree --write-tree --name-only --no-messages [--merge-base=<커밋>] <a> <b>. 작업 트리를 건드리지 않고 합쳐 본다.
@@ -2592,6 +2632,12 @@ function folderSet(tree: Tree): Set<string> {
   return out
 }
 
+// 색인에 파일 하나를 넣는다. 그 자리의 폴더 안이나 위 폴더 자리에 있던 항목은 뺀다
+function stage(index: Tree, path: string, entry: Entry): void {
+  for (const other of Object.keys(index)) if (other.startsWith(`${path}/`) || path.startsWith(`${other}/`)) delete index[other]
+  index[path] = entry
+}
+
 // 디스크의 파일이나 심볼릭 링크. 없거나 폴더면 undefined 다
 function readEntry(file: string): Entry | undefined {
   const stat = lstat(file)
@@ -2599,10 +2645,16 @@ function readEntry(file: string): Entry | undefined {
   return stat?.isFile() ? { mode: stat.mode & 0o100 ? "100755" : "100644", text: readFileSync(file, "utf8") } : undefined
 }
 
+// path 의 위 폴더가 모두 링크가 아닌 진짜 폴더인가
+function inRealFolder(top: string, path: string): boolean {
+  for (let at = path.indexOf("/"); at >= 0; at = path.indexOf("/", at + 1)) if (!lstat(join(top, path.slice(0, at)))?.isDirectory()) return false
+  return true
+}
+
 // 작업 폴더에 파일 하나를 쓴다. 이미 같으면 그대로 두고, 자리를 막은 파일과 폴더는 치운다
 function writeEntry(top: string, path: string, entry: Entry): void {
   const file = join(top, path)
-  if (same(readEntry(file), entry)) return
+  if (inRealFolder(top, path) && same(readEntry(file), entry)) return
   for (let at = path.indexOf("/"); at >= 0; at = path.indexOf("/", at + 1)) {
     const stat = lstat(join(top, path.slice(0, at)))
     if (stat && !stat.isDirectory()) rmSync(join(top, path.slice(0, at)))
@@ -2615,9 +2667,9 @@ function writeEntry(top: string, path: string, entry: Entry): void {
   if (stat?.isFile() || entry.mode === "100755") chmodSync(file, entry.mode === "100755" ? 0o755 : 0o644)
 }
 
-// 작업 폴더 top 아래 파일 하나를 지우고, 그래서 비게 된 위 폴더도 지운다(실제 git 의 checkout, rm 과 같다)
+// 작업 폴더 top 아래 파일 하나를 지우고, 그래서 비게 된 위 폴더도 지운다(실제 git 의 checkout, rm 과 같다). 위 폴더가 링크로 바뀌었으면 링크 너머는 건드리지 않는다
 function removeFile(top: string, path: string): void {
-  if (lstat(join(top, path))?.isDirectory()) return
+  if (!inRealFolder(top, path) || lstat(join(top, path))?.isDirectory()) return
   rmSync(join(top, path), { force: true })
   for (let dir = dirname(join(top, path)); dir !== top && existsSync(dir) && readdirSync(dir).length === 0; dir = dirname(dir)) rmSync(dir, { recursive: true })
 }
@@ -2725,7 +2777,7 @@ function hunks(before: string, after: string, strict = true): string {
   let text = ""
   // 앞 덩어리까지 늘어난 줄 수
   let grown = 0
-  for (const { start, end, lines: added } of edits(a, lines(after), { strict })) {
+  for (const { start, end, lines: added } of edits(a, lines(after), strict)) {
     const heading = a.slice(0, start).findLast((line) => /^[A-Za-z_$]/.test(line))
     text += `@@ -${range(start, end - start)} +${range(start + grown, added.length)} @@${heading ? ` ${Buffer.from(heading).subarray(0, 80).toString().trimEnd()}` : ""}\n`
     for (const line of a.slice(start, end)) text += `-${line}\n`
@@ -2737,25 +2789,36 @@ function hunks(before: string, after: string, strict = true): string {
 
 type Edit = { start: number; end: number; lines: string[] }
 
-// before 에서 바뀐 구간 목록. [시작, 끝) 줄을 새 줄로 바꾼다. 가장 긴 공통 부분을 남기고, 밀어도 되는 구간은 실제 git 의 자리로 민다.
-// 되풀이되는 줄 때문에 남길 줄이 그래도 여럿이면 실제 git 이 고르는 것을 알 수 없어 strict 면 거절한다. 합치기는 들여쓰기를 보지 않는다(indents 가 false)
-function edits(before: string[], after: string[], { strict = true, indents = true } = {}): Edit[] {
+// before 에서 바뀐 구간 목록. [시작, 끝) 줄을 새 줄로 바꾼다. 실제 git 처럼 앞뒤의 같은 줄을 먼저 떼고 가장 긴 공통 부분을 남긴 뒤, 밀어도 되는 구간을 실제 git 의 자리로 민다.
+// 되풀이되는 줄 때문에 남길 줄이 그래도 여럿이면 실제 git 이 고르는 것을 알 수 없어 strict 면 거절한다
+function edits(before: string[], after: string[], strict = true): Edit[] {
+  let head = 0
+  while (head < before.length && head < after.length && before[head] === after[head]) head++
+  let tail = 0
+  while (tail < before.length - head && tail < after.length - head && before[before.length - 1 - tail] === after[after.length - 1 - tail]) tail++
+  const [a, b] = [before.slice(head, before.length - tail), after.slice(head, after.length - tail)]
   const pick = (kept: number[][]) => {
-    const [gone, added] = [before.map(() => true), after.map(() => true)]
-    for (const [i, j] of kept) gone[i] = added[j] = false
-    compact(before, gone, added, indents)
-    compact(after, added, gone, indents)
-    return { gone, added }
+    const [gone, added] = [before, after].map((rows) => rows.map((_, i) => i >= head && i < rows.length - tail))
+    for (const [i, j] of kept) gone[head + i] = added[head + j] = false
+    return editsOf(before, after, gone, added, true)
   }
-  const { gone, added } = pick(keptLines(before, after))
+  const out = pick(keptLines(a, b))
   if (strict) {
-    const chosen = JSON.stringify({ gone, added })
-    const flip = (pairs: number[][]) => pairs.map(([i, j]) => [before.length - 1 - i, after.length - 1 - j])
+    const flip = (pairs: number[][]) => pairs.map(([i, j]) => [a.length - 1 - i, b.length - 1 - j])
     const swap = (pairs: number[][]) => pairs.map(([j, i]) => [i, j])
-    const [head, tail] = [before.toReversed(), after.toReversed()]
-    const others = [swap(keptLines(after, before)), flip(keptLines(head, tail)), flip(swap(keptLines(tail, head)))]
-    if (others.some((kept) => JSON.stringify(pick(kept)) !== chosen)) return refuse(129, "git-memory: 지원하지 않는다: 되풀이되는 줄 때문에 맞추는 방법이 여럿인 변경\n")
+    const [x, y] = [a.toReversed(), b.toReversed()]
+    const others = [swap(keptLines(b, a)), flip(keptLines(x, y)), flip(swap(keptLines(y, x)))]
+    if (others.some((kept) => JSON.stringify(pick(kept)) !== JSON.stringify(out))) return ambiguous()
   }
+  return out
+}
+
+const ambiguous = (): never => refuse(129, "git-memory: 지원하지 않는다: 되풀이되는 줄 때문에 맞추는 방법이 여럿인 변경\n")
+
+// 바뀐 줄 표시를 자리를 정한 구간 목록으로 바꾼다
+function editsOf(before: string[], after: string[], gone: boolean[], added: boolean[], indents: boolean): Edit[] {
+  compact(before, gone, added, indents)
+  compact(after, added, gone, indents)
   const out: Edit[] = []
   for (let i = 0, j = 0; i < before.length || j < after.length; i++, j++) {
     const [start, from] = [i, j]
@@ -2764,6 +2827,55 @@ function edits(before: string[], after: string[], { strict = true, indents = tru
     if (i > start || j > from) out.push({ start, end: i, lines: after.slice(from, j) })
   }
   return out
+}
+
+// 합치기가 쓰는 구간 목록. 실제 git 의 합치기는 diff 와 달리 드문 줄부터 맞추고(xhistogram.c) 들여쓰기를 보지 않는다
+function mergeEdits(before: string[], after: string[]): Edit[] {
+  const [gone, added] = [before.map(() => true), after.map(() => true)]
+  // before 의 [a0, a1) 과 after 의 [b0, b1) 에서 가장 드문 줄이 든 긴 공통 구간을 남기고 그 앞과 뒤를 따로 맞춘다
+  const match = (a0: number, a1: number, b0: number, b1: number): void => {
+    if (a0 >= a1 || b0 >= b1) return
+    const places = new Map<string, number[]>()
+    for (let i = a0; i < a1; i++) places.set(before[i], [...(places.get(before[i]) ?? []), i])
+    const count = (i: number) => places.get(before[i])!.length
+    let best = { a: 0, b: 0, size: 0 }
+    let rarest = 65
+    let common = false
+    for (let b = b0; b < b1;) {
+      let next = b + 1
+      const found = places.get(after[b]) ?? []
+      common ||= found.length > 0
+      if (found.length <= rarest) {
+        let passed = -1
+        for (const place of found) {
+          if (place <= passed) continue
+          let [i, j, end] = [place, b, place + 1]
+          let rare = found.length
+          while (i > a0 && j > b0 && before[i - 1] === after[j - 1]) {
+            i--
+            j--
+            rare = Math.min(rare, count(i))
+          }
+          while (end < a1 && b + end - place < b1 && before[end] === after[b + end - place]) rare = Math.min(rare, count(end++))
+          next = Math.max(next, b + end - place)
+          passed = end - 1
+          if (best.size < end - i || rare < rarest) {
+            best = { a: i, b: j, size: end - i }
+            rarest = rare
+          }
+        }
+      }
+      b = next
+    }
+    // 같은 줄이 64번 넘게 되풀이되면 실제 git 은 다른 방법으로 바꾼다
+    if (common && rarest > 64) return ambiguous()
+    for (let k = 0; k < best.size; k++) gone[best.a + k] = added[best.b + k] = false
+    if (best.size === 0) return
+    match(a0, best.a, b0, best.b)
+    match(best.a + best.size, a1, best.b + best.size, b1)
+  }
+  match(0, before.length, 0, after.length)
+  return editsOf(before, after, gone, added, false)
 }
 
 // 바뀐 줄 표시(changed)의 덩어리마다 자리를 정한다. 앞뒤 줄이 같아 밀 수 있는 덩어리는 다른 쪽 덩어리(others)와 나란한 자리, 없으면 들여쓰기와 빈 줄로 매긴 점수가 가장 낮은 자리,
@@ -2950,13 +3062,15 @@ function addsToMovedFolder(base: Tree, mover: Tree, moves: Map<string, string>, 
   return Object.keys(other).some((path) => !base[path] && !mover[path] && folders.has(dirname(path)) && !left.has(dirname(path)))
 }
 
-// 두 트리의 세 갈래 합치기. 충돌한 파일의 내용은 실제 git 과 다르다. 다루지 않는 꼴이면 stop 을 부른다
-function mergeTrees(base: Tree, left: Tree, right: Tree, stop: () => never): { merged: Tree; conflicted: string[] } {
+// 두 트리의 세 갈래 합치기. blended 는 줄 단위로 합친 파일이다. 충돌한 파일의 내용은 실제 git 과 다르다. 다루지 않는 꼴이면 stop 을 부른다
+function mergeTrees(base: Tree, left: Tree, right: Tree, stop: () => never): { merged: Tree; conflicted: string[]; blended: string[] } {
   const merged: Tree = {}
+  const blended: string[] = []
   const conflicted: string[] = []
   const clashed: Entry = { mode: "100644", text: "<<<<<<< conflict\n" }
   const put = (path: string, b: Entry | undefined, l: Entry | undefined, r: Entry | undefined): void => {
     const pick = same(l, b) ? r : same(r, b) || same(r, l) ? l : b && l && r ? mergeEntries(b, l, r) : null
+    if (b && l && r && new Set([b.text, l.text, r.text]).size === 3) blended.push(path)
     if (pick === null) {
       conflicted.push(path)
       merged[path] = clashed
@@ -2983,7 +3097,7 @@ function mergeTrees(base: Tree, left: Tree, right: Tree, stop: () => never): { m
   // 한쪽의 파일 자리에 다른 쪽이 폴더를 만들었으면 실제 git 은 파일 이름을 바꿔 두고 충돌로 끝낸다
   const folders = folderSet(merged)
   if (Object.keys(merged).some((path) => folders.has(path))) stop()
-  return { merged, conflicted }
+  return { merged, conflicted, blended }
 }
 
 // 양쪽이 바꾼 파일 하나. 내용과 실행 권한을 따로 합친다. 합치지 못하면 null 이다
@@ -2995,26 +3109,41 @@ function mergeEntries(base: Entry, ours: Entry, theirs: Entry): Entry | null {
   return mode === null || text === null ? null : { mode, text }
 }
 
-// 줄 단위 세 갈래 합치기. 양쪽이 바꾼 구간이 겹치거나 맞닿으면(같은 내용이 아니면) 충돌로 null 이다. git 의 기본 합치기와 같은 기준이다
+// 줄 단위 세 갈래 합치기. 양쪽이 바꾼 구간이 겹치거나 맞닿으면 그 자리를 합친 글이 양쪽에서 같을 때만 넘어가고, 다르면 충돌로 null 이다. git 의 기본 합치기와 같은 기준이다.
+// 되풀이되는 줄을 맞추는 방법에 따라 답이 달라지는 글은 git 버전마다 답이 달라(2.43 은 충돌, 2.56 은 합침) 거절한다
 function mergeLines(base: string, ours: string, theirs: string): string | null {
-  const b = lines(base)
-  const all = [...edits(b, lines(ours), { indents: false }).map((e) => ({ ...e, side: 0 })), ...edits(b, lines(theirs), { indents: false }).map((e) => ({ ...e, side: 1 }))].sort(
-    (x, y) => x.start - y.start || x.end - y.end,
-  )
-  const kept: typeof all = []
-  for (const edit of all) {
-    const last = kept.at(-1)
-    if (last && edit.start <= last.end) {
-      if (last.side !== edit.side && !(last.start === edit.start && last.end === edit.end && JSON.stringify(last.lines) === JSON.stringify(edit.lines))) return null
-      if (last.side !== edit.side) continue
+  const [b, o, t] = [base, ours, theirs].map(lines)
+  const text = mergeBy(b, mergeEdits(b, o), mergeEdits(b, t))
+  return text === mergeBy(b, edits(b, o, false), edits(b, t, false)) ? text : ambiguous()
+}
+
+function mergeBy(b: string[], ...sides: Edit[][]): string | null {
+  // [start, end) 에 한쪽의 구간을 적용한 줄
+  const applied = (list: Edit[], start: number, end: number): string[] => {
+    const out: string[] = []
+    let at = start
+    for (const edit of list) {
+      if (edit.start < start || edit.end > end) continue
+      out.push(...b.slice(at, edit.start), ...edit.lines)
+      at = edit.end
     }
-    kept.push(edit)
+    return [...out, ...b.slice(at, end)]
+  }
+  const groups: Array<{ start: number; end: number; sides: Set<number> }> = []
+  for (const { start, end, side } of sides.flatMap((list, side) => list.map((edit) => ({ ...edit, side }))).sort((x, y) => x.start - y.start || x.end - y.end)) {
+    const last = groups.at(-1)
+    if (last && start <= last.end) {
+      last.end = Math.max(last.end, end)
+      last.sides.add(side)
+    } else groups.push({ start, end, sides: new Set([side]) })
   }
   const out: string[] = []
   let at = 0
-  for (const edit of kept) {
-    out.push(...b.slice(at, edit.start), ...edit.lines)
-    at = edit.end
+  for (const { start, end, sides: touched } of groups) {
+    const texts = [...touched].map((side) => applied(sides[side], start, end))
+    if (texts.length === 2 && JSON.stringify(texts[0]) !== JSON.stringify(texts[1])) return null
+    out.push(...b.slice(at, start), ...texts[0])
+    at = end
   }
   out.push(...b.slice(at))
   const text = out.length ? `${out.join("\n")}\n` : ""
