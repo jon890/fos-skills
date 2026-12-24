@@ -31,32 +31,35 @@
 //        worker 는 지시서와 폴더 위치만 쓰므로, 머지 큐와 마무리만 읽는 옛 설정 칸을 바꿔도 작업을 이어 갈 수 있다.
 //        머지 큐나 마무리(merge-queue, merge_queue, merge-with-finish, finish-pr 의 .sh, .py, .ts)는 확장자를 가리지 않고 찾는다.
 //        명령줄의 `--repo <경로>`(`--repo=<경로>`)가 절대경로이고 주 checkout 이 대상 저장소와 다르면 막지 않고 stderr 에 한 줄 알린다.
-//        `--repo` 가 없거나 상대경로면 어느 저장소인지 알 수 없어 막는다
+//        `--repo` 가 없거나 여럿이거나, 상대경로이거나 없는 경로면 어느 저장소인지 알 수 없어 막는다
 //     4. 핸들러 파일을 쓰고 쓴 키만 설정에서 지운다. 설정의 나머지 키와 순서는 그대로 둔다. 비게 된 절도 남긴다.
 //        설정 파일이나 hooks/ 를 git 이 추적하면 `git add -f` 명령을 보인다. 공개 저장소에 올리면 안 되는 값이 있을 수 있어 커밋하지 않는다
 //     옮기지 못하는 칸은 설정에 남기고 이유를 보인다(종료 코드 1). 다른 칸은 옮긴다.
-//       - 같은 이름의 핸들러 파일이 이미 있다(겹침). 덮지 않는다
+//       - 같은 이름의 핸들러 파일이 이미 있다(겹침). 덮지 않는다. 내용이 만들 것과 같으면 앞서 하다 멈춘 것이라 설정에서 키만 지운다
+//       - hooks 자리에 폴더가 아닌 것이 있다
+//       - 핸들러를 쓰는 사이 설정의 값이 바뀌었다
 //       - 값이 비지 않은 문자열이 아니다
 //       - complete_cmd 는 있는데 task_pattern 이 없다, complete_cmd 를 나누지 못하거나 {number} 가 없다
 //       - task_pattern 을 JS 정규식으로 바꾸지 못했거나 그룹이 없다. JS 정규식으로 고쳐 task_pattern 에 다시 적고 다시 돌린다
 //
 // 짧은 출력(진입점의 orch doctor migrate-hooks, lib/output.ts): HANDLER, WOULD-HANDLER, CONFIG-REMOVED, WOULD-CONFIG-REMOVE,
 // CONFLICT, NOT-MOVED, TRACKED <명령>, NOTHING 줄만 낸다(SHORT_RULES).
-// 종료 코드: 0 옮겼거나 옮길 것이 없다, 1 옮기지 못한 칸이 있다, 2 사용법 오류(옛 위치가 남았거나 설정 파일이 깨졌다), 3 막는 조건이 있다
+// 종료 코드: 0 옮겼거나 옮길 것이 없다, 1 옮기지 못한 칸이 있거나 설정에서 키를 지우지 못했다, 2 사용법 오류(--repo 가 없는 폴더이거나, 옛 위치가 남았거나, 설정 파일이 깨졌다), 3 막는 조건이 있다
 //
 // GIT, PGREP 환경 변수로 실행 파일을 바꾼다.
 
-import { updateConfig } from "../lib/config.ts"
+import { LockTimeout } from "../../../../modules/file-lock.ts"
+import { ConfigError, updateConfig } from "../lib/config.ts"
 import { gitBin, mainCheckout } from "../lib/git.ts"
 import { isObject } from "../core/json.ts"
-import { existsSync, lstatSync, mkdirSync, readFileSync, writeFileSync } from "node:fs"
+import { existsSync, lstatSync, mkdirSync, readFileSync, statSync, writeFileSync } from "node:fs"
 import { dirname, isAbsolute, join, relative } from "node:path"
 import { parseArgs } from "node:util"
 import { expandArgs } from "../lib/args.ts"
 import { isFile, realPath } from "../lib/fs.ts"
 import { ensureIgnored, NAMES, orchDir, requireMigrated } from "../lib/paths.ts"
 import { run } from "../lib/proc.ts"
-import { pyRegExp, shSplit } from "../lib/py.ts"
+import { pyRegExp, shQuote, shSplit } from "../lib/py.ts"
 import { emit } from "../lib/output.ts"
 import type { Rule as ShortRule } from "../lib/output.ts"
 import { renderHelp } from "../lib/help/format.ts"
@@ -106,15 +109,14 @@ function lexists(target: string): boolean {
   }
 }
 
-// 명령줄의 마지막 --repo 값. 없으면 null 이다(parseArgs 처럼 뒤의 값이 이긴다)
-function repoArg(command: string): string | null {
-  const words = shSplit(command)
-  let found: string | null = null
-  for (let i = 0; i < words.length; i++) {
-    if (words[i] === "--repo" && i + 1 < words.length) found = words[++i]
-    else if (words[i].startsWith("--repo=")) found = words[i].slice("--repo=".length)
-  }
-  return found
+// 명령줄의 --repo 가 self 와 다른 저장소인 것이 분명한지. pgrep 은 인자를 따옴표 없이 빈칸으로 이어 보여 값이 어디서 끝나는지 모른다.
+// 그래서 --repo 가 하나뿐이고, 빈칸으로 이어 붙여 본 있는 경로가 모두 다른 저장소일 때만 그렇다고 본다
+function otherRepo(command: string, self: string): boolean {
+  const values = command.split(/(?:^|\s)--repo(?:=|\s+)/).slice(1)
+  if (values.length !== 1 || !isAbsolute(values[0])) return false
+  const words = values[0].split(" ")
+  const paths = words.map((_, i) => words.slice(0, i + 1).join(" ")).filter((path) => existsSync(path))
+  return paths.length > 0 && paths.every((path) => mainCheckout(realPath(path)) !== self)
 }
 
 // --repo 가 root 와 다른 저장소를 가리키는 프로세스는 막지 않는다.
@@ -129,8 +131,7 @@ function processBlockers(root: string): string[] {
     for (const raw of done.stdout.split("\n")) {
       const line = raw.trim()
       if (!line) continue
-      const target = repoArg(line.replace(/^\d+\s+/, ""))
-      if (target !== null && isAbsolute(target) && mainCheckout(realPath(target)) !== self) skipped.push(line)
+      if (otherRepo(line, self)) skipped.push(line)
       else lines.push(line)
     }
     if (lines.length > 0) found.push(`머지 큐나 마무리가 돌고 있다: ${lines.slice(0, 5).join("; ")}`)
@@ -291,6 +292,11 @@ function hookFile(orch: string, event: string): string {
   return join(orch, NAMES.hooks, `${event}.ts`)
 }
 
+// 이 명령이 앞서 쓰고 설정을 지우지 못한 채 멈춘 핸들러인지
+function sameHandler(file: string, body: string): boolean {
+  return isFile(file) && readFileSync(file, "utf8") === body
+}
+
 // [쓸 핸들러, 옮기지 못한 칸의 이유]. 절의 꼴이 틀리면 Usage
 function hookPlan(config: Record<string, unknown>, root: string, orch: string): { writes: HookWrite[]; problems: string[] } {
   const writes: HookWrite[] = []
@@ -300,9 +306,12 @@ function hookPlan(config: Record<string, unknown>, root: string, orch: string): 
     if (!isObject(body)) throw new Usage(`설정 파일의 "${name}" 절은 객체여야 한다`)
     return body
   }
-  const conflict = (file: string, keys: string[]): boolean => {
-    if (!lexists(file)) return false
-    problems.push(overlapLine(file, root, keys))
+  const hooks = join(orch, NAMES.hooks)
+  const blocked = lexists(hooks) && !statSync(hooks, { throwIfNoEntry: false })?.isDirectory()
+  const conflict = (file: string, keys: string[], body: string): boolean => {
+    if (blocked) problems.push(`옮기지 못함 ${keys.join(", ")}: ${rel(hooks, root)} 가 폴더가 아니다`)
+    else if (lexists(file) && !sameHandler(file, body)) problems.push(overlapLine(file, root, keys))
+    else return false
     return true
   }
   const queue = sectionOf("queue")
@@ -315,8 +324,9 @@ function hookPlan(config: Record<string, unknown>, root: string, orch: string): 
       continue
     }
     const file = hookFile(orch, event)
-    if (conflict(file, [name])) continue
-    writes.push({ event, keys: [["queue", key]], file, body: body(value) })
+    const text = body(value)
+    if (conflict(file, [name], text)) continue
+    writes.push({ event, keys: [["queue", key]], file, body: text })
   }
 
   const finishSection = sectionOf("finish")
@@ -355,8 +365,9 @@ function hookPlan(config: Record<string, unknown>, root: string, orch: string): 
     }
     if (argv !== null && regexp !== null) {
       const file = hookFile(orch, "after-deploy")
-      if (!conflict(file, names)) {
-        writes.push({ event: "after-deploy", keys: [["finish", "complete_cmd"]], file, body: afterDeployBody(argv, regexp) })
+      const body = afterDeployBody(argv, regexp)
+      if (!conflict(file, names, body)) {
+        writes.push({ event: "after-deploy", keys: [["finish", "complete_cmd"]], file, body })
       }
     }
   }
@@ -369,11 +380,16 @@ function trackedUnder(root: string, target: string): boolean {
 }
 
 function migrateHooks(repo: string, apply: boolean): number {
+  // 없는 폴더는 설정이 없는 저장소처럼 보인다
+  if (!statSync(repo, { throwIfNoEntry: false })?.isDirectory()) {
+    err(`migrate-hooks: --repo 가 디렉터리가 아니다: ${repo}`)
+    return 2
+  }
   const root = mainCheckout(repo)
   if (!requireMigrated(root, "migrate-hooks", null)) return 2
   const orch = orchDir(root)
   const configPath = join(orch, NAMES.config)
-  if (!isFile(configPath)) {
+  if (!lexists(configPath)) {
     out("옮길 칸이 없다")
     return 0
   }
@@ -395,7 +411,7 @@ function migrateHooks(repo: string, apply: boolean): number {
   }
   if (!apply) {
     for (const w of writes) {
-      out(`만들 핸들러 ${rel(w.file, root)} <- ${keyNames(w).join(", ")}`)
+      if (!isFile(w.file)) out(`만들 핸들러 ${rel(w.file, root)} <- ${keyNames(w).join(", ")}`)
       for (const key of keyNames(w)) out(`설정에서 지울 키 ${key}`)
     }
     for (const line of problems) out(line)
@@ -418,6 +434,10 @@ function migrateHooks(repo: string, apply: boolean): number {
       writeFileSync(w.file, w.body, { encoding: "utf8", flag: "wx" })
     } catch (e) {
       if ((e as NodeJS.ErrnoException).code !== "EEXIST") throw e
+      if (sameHandler(w.file, w.body)) {
+        written.push(w)
+        continue
+      }
       problems.push(overlapLine(w.file, root, keyNames(w)))
       continue
     }
@@ -426,23 +446,38 @@ function migrateHooks(repo: string, apply: boolean): number {
   }
   if (written.length > 0) {
     ensureIgnored(root)
-    // 잠금 밖의 config 를 쓰지 않고, 실제로 옮긴 키만 최신 객체에서 지운다.
-    updateConfig(root, (raw) => {
-      if (!isObject(raw)) throw new Usage("설정 파일의 최상위는 객체여야 한다")
-      const fresh = structuredClone(raw)
-      for (const w of written)
-        for (const [s, k] of w.keys) {
-          if (!isObject(fresh[s])) throw new Usage(`설정 파일의 ${s} 절은 객체여야 한다`)
-          delete fresh[s][k]
-        }
-      return fresh
-    })
-    for (const w of written) for (const [s, k] of w.keys) out(`설정에서 지움 ${s}.${k}`)
+    const planned = config as Record<string, Record<string, unknown>>
+    const removed: string[] = []
+    try {
+      // 잠금 밖의 config 를 쓰지 않고, 실제로 옮긴 키만 최신 객체에서 지운다.
+      updateConfig(root, (raw) => {
+        if (!isObject(raw)) throw new Usage("설정 파일의 최상위는 객체여야 한다")
+        const fresh = structuredClone(raw)
+        for (const w of written)
+          for (const [s, k] of w.keys) {
+            if (!isObject(fresh[s])) throw new Usage(`설정 파일의 ${s} 절은 객체여야 한다`)
+            // 키가 이미 없으면 함께 돌던 다른 실행이 먼저 옮긴 것이다. after-deploy 는 설정에 남는 task_pattern 도 핸들러에 적는다
+            const changed = fresh[s][k] !== undefined && (fresh[s][k] !== planned[s][k] || (k === "complete_cmd" && fresh[s].task_pattern !== planned[s].task_pattern))
+            if (changed) {
+              problems.push(`옮기지 못함 ${s}.${k}: 옮기는 사이 설정 값이 바뀌어 ${rel(w.file, root)} 와 다르다. 둘을 비교해 하나만 남긴 뒤 다시 돌린다`)
+              continue
+            }
+            delete fresh[s][k]
+            removed.push(`${s}.${k}`)
+          }
+        return fresh
+      })
+    } catch (e) {
+      if (!(e instanceof ConfigError || e instanceof LockTimeout)) throw e
+      err(`migrate-hooks: 핸들러는 만들었지만 설정에서 키를 지우지 못했다: ${e.message}. 풀고 다시 돌리면 이어서 지운다`)
+      return 1
+    }
+    for (const key of removed) out(`설정에서 지움 ${key}`)
     const hooksDir = join(orch, NAMES.hooks)
     const trackedConfig = trackedUnder(root, configPath)
     if (trackedConfig || trackedUnder(root, hooksDir)) {
       const paths = [...written.map((w) => rel(w.file, root)), ...(trackedConfig ? [rel(configPath, root)] : [])]
-      out(`추적 파일 git -C ${root} add -f ${paths.join(" ")}  (공개 저장소에 올리면 안 되는 값이 없는지 본 뒤 커밋한다)`)
+      out(`추적 파일 git -C ${shQuote(root)} add -f ${paths.map(shQuote).join(" ")}  (공개 저장소에 올리면 안 되는 값이 없는지 본 뒤 커밋한다)`)
     }
   }
   for (const line of problems) out(line)
