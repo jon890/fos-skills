@@ -126,12 +126,15 @@ export function cloudRules(common: string): string {
 }
 
 export const cloudMark = (id: string): string => `<!-- orch-cloud ${id} -->`
-const ACTUAL = /실행 모델:\s*`?([^\s,`]+)`?(?:\s*,\s*effort:\s*`?([^\s,`.]+)`?)?/
+// 값이 있는 첫 줄만 본다. 그 줄이 문장이어도 뒤의 예시 줄로 넘어가지 않는다
+const ACTUAL_LINE = /실행 모델:\s*`?[^\s,`].*/
+// 모델 값 뒤에는 마침표, 쉼표, 줄 끝만 온다. 말이 더 이어지면 문장이라 모델로 읽지 않는다
+const ACTUAL = /^실행 모델:\s*`?([^\s,`]+?)`?\.?[ \t]*(?:$|,(?:\s*effort:\s*`?([^\s,`.]+))?)/
 
 // 세션이 PR 본문에 적은 실제 모델과 effort. 클라우드 환경이 모델 id 를 적지 못하게 하는 일이 있어 적으라고 시키지는 않는다.
 // `적지 않음(이유)` 같은 문장을 모델로 읽지 않게, 알려진 Claude 모델 이름 꼴이 아니면 null(모름)이다
 export function actualOf(body: string): { model: string; effort: string | null } | null {
-  const found = ACTUAL.exec(body)
+  const found = ACTUAL.exec(ACTUAL_LINE.exec(body)?.[0] ?? "")
   if (!found || parseModel(found[1])?.provider !== "claude") return null
   return { model: found[1], effort: /^[a-z]+$/.test(found[2] ?? "") ? found[2] : null }
 }
