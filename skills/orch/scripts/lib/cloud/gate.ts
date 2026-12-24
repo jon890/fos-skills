@@ -1,5 +1,5 @@
 // 클라우드 세션에서 시작해도 되는지 판단한다. 켜짐, 저장소 허용, 계정 한도, 맥 전체 동시 수, 앞서 시작한 세션의 시작 확인을 본다.
-// 저장소의 클라우드 일을 맡아 도는 상주 루프(cloudLoop)와, 메인 저장소의 목록에 함께 보일 다른 저장소의 기록(coveredClouds, untrackedClouds)도 여기서 찾는다.
+// 저장소의 클라우드 일을 맡아 도는 상주 루프(cloudKeeper)와, 메인 저장소의 목록에 함께 보일 다른 저장소의 기록(coveredClouds, untrackedClouds)도 여기서 찾는다.
 // 설계: docs/features/orch/cloud-session-launch/design.md 의 「설정」, 「기록과 상태」.
 //
 // 맥 전체 수  머신 폴더 cloud/active/ 에 클라우드 작업이 있는 orch 루트를 한 파일씩 적고, 그 루트의 기록을 읽어 센다.
@@ -17,8 +17,8 @@ import { managedClaudeAccount, readAccountList, type ClaudeAccount } from "../ac
 import { expandArgs, optionValue } from "../args.ts"
 import { ConfigError } from "../config.ts"
 import { handlerFile } from "../coordinator/events.ts"
-import { isRegistered, loopStatus, registeredRuns } from "../coordinator/loop.ts"
-import { coveredRepos, findReceivingMain, registeredCheckouts, resolveRepoArg } from "../coordinator/main-coordinator.ts"
+import { loopStatus, registeredRuns } from "../coordinator/loop.ts"
+import { coveredRepos, findMain, registeredCheckouts, resolveRepoArg } from "../coordinator/main-coordinator.ts"
 import { loadMachinePolicy, repoIdentity } from "../distribution/multi-mac-policy.ts"
 import { locked } from "../flock.ts"
 import { real } from "../fs.ts"
@@ -214,26 +214,58 @@ export async function syncActive(repo: string): Promise<void> {
 
 // ---- 맡은 루프 ----
 
-// 이 저장소의 대기 목록과 클라우드 작업을 맡아 도는 상주 루프가 있는지. 자기 루프가 없으면 이 저장소를 함께 맡은 메인의 루프를 본다(loop/steps/launch-queue.ts 의 coveredBy 와 같은 기준).
+// 상주 루프가 살아 있고 Run 이 있는지. Run 이 없는 루프는 대기 목록을 처리하지 않는다(loop/steps/launch-queue.ts 의 checkLaunchQueue)
+function servingLoop(repo: string, now: number): { ok: true } | { ok: false; dead: string | null } {
+  const loop = loopStatus(repo, now)
+  if (!loop.alive) return { ok: false, dead: loop.reason }
+  return registeredRuns(repo).length > 0 || loop.state.run ? { ok: true } : { ok: false, dead: null }
+}
+
+// 클라우드 일을 맡은 쪽.
+//   own      자기 루프나 자기 메인이 있다. idle 은 그 루프가 지금 돌지 않는 이유이고, 돌면 null 이다. 자기 메인이 있으면 루프가 멈춰도 다른 메인이 맡지 않는다
+//   main     함께 맡은 메인 가운데 repo 의 루프가 맡는다
+//   none     맡을 루프가 없다
+//   unknown  읽지 못해 정하지 못했다
+export type CloudKeeper = { kind: "own"; idle: string | null } | { kind: "main"; repo: string } | { kind: "none" | "unknown"; reason: string }
+
+// 이 저장소의 클라우드 작업을 시작하고 추적할 루프를 고른다. 대기열, 추적, 띄우기, 목록이 모두 이 함수로 정한다.
+// 요청을 받을 메인(findReceivingMain)과 달리 루프가 살아 있는 메인만 후보다. 루프가 죽은 메인을 고르면 아무도 시작하지 않는다.
+// 어느 루프가 불러도 답이 같아야 한 루프만 맡는다. 그래서 부른 쪽을 보지 않고, Orca 저장소 목록의 차례와 루프 상태 파일만 본다.
 // ORCH_DIR 이 있으면 요청이 그 폴더의 대기 목록에 들어가 맡은 메인의 루프가 보지 않으므로 자기 루프만 본다
+export function cloudKeeper(repo: string, now = Date.now()): CloudKeeper {
+  const own = servingLoop(repo, now)
+  if (own.ok) return { kind: "own", idle: null }
+  const reason = own.dead === null ? "이 저장소의 상주 루프에 Run 이 없어 대기 목록을 처리하지 않는다" : `이 저장소의 상주 루프가 돌지 않는다(${own.dead})`
+  if (process.env.ORCH_DIR) return { kind: "none", reason }
+  const main = findMain(repo)
+  if (main.kind === "main") return { kind: "own", idle: reason }
+  const unknown = (error: string): CloudKeeper => ({ kind: "unknown", reason: `${reason}. 이 저장소를 맡은 메인을 확인하지 못했다: ${error}` })
+  if (main.kind === "unknown") return unknown(main.error)
+  const listed = registeredCheckouts()
+  if (!listed.ok) return unknown(listed.error)
+  const target = real(repo)
+  const idle: string[] = []
+  for (const via of listed.repos) {
+    if (via === target || !coveredRepos(via).includes(target)) continue
+    const loop = servingLoop(via, now)
+    if (loop.ok) return { kind: "main", repo: via }
+    idle.push(loop.dead === null ? `${basename(via)}: Run 없음` : `${basename(via)}: ${loop.dead}`)
+  }
+  return { kind: "none", reason: idle.length ? `${reason}. 이 저장소를 맡은 메인의 상주 루프도 돌지 않는다(${idle.join(", ")})` : reason }
+}
+
+// 이 저장소의 대기 목록과 클라우드 작업을 맡아 도는 상주 루프가 있는지
 export function cloudLoop(repo: string, now = Date.now()): Verdict {
-  const own = loopStatus(repo, now)
-  // Run 이 없는 루프는 대기 목록을 처리하지 않는다(loop/steps/launch-queue.ts 의 checkLaunchQueue)
-  if (own.alive) return registeredRuns(repo).length > 0 || own.state.run ? { ok: true } : { ok: false, reason: "이 저장소의 상주 루프에 Run 이 없어 대기 목록을 처리하지 않는다" }
-  const reason = `이 저장소의 상주 루프가 돌지 않는다(${own.reason})`
-  if (process.env.ORCH_DIR) return { ok: false, reason }
-  const { main, via } = findReceivingMain(repo, repo)
-  if (main.kind === "unknown") return { ok: false, reason: `${reason}. 이 저장소를 맡은 메인을 확인하지 못했다: ${main.error}` }
-  if (main.kind !== "main" || via === null) return { ok: false, reason }
-  const covering = loopStatus(via, now)
-  if (!covering.alive) return { ok: false, reason: `${reason}. 이 저장소를 맡은 메인(${basename(via)})의 상주 루프도 돌지 않는다(${covering.reason})` }
-  return isRegistered(via, main.run) ? { ok: true } : { ok: false, reason: `${reason}. 이 저장소를 맡은 메인(${basename(via)})의 Run 이 상주 루프에 없다` }
+  const keeper = cloudKeeper(repo, now)
+  if (keeper.kind === "main" || (keeper.kind === "own" && keeper.idle === null)) return { ok: true }
+  return { ok: false, reason: keeper.kind === "own" ? keeper.idle! : keeper.reason }
 }
 
 // ---- 다른 저장소의 기록 ----
 
-// 한 저장소의 기록. 읽지 못했으면 rows 는 비고 error 가 이유다. tag 는 목록 줄 끝에 붙이는 저장소 표시다
-export type CloudsOf = { repo: string; tag: string; rows: CloudRecord[]; error: string | null }
+// 한 저장소의 기록. 읽지 못했으면 rows 는 비고 error 가 이유다. tag 는 그 작업의 목록 줄 끝에 붙이는 저장소 표시다.
+// 끝나지 않은 작업인데 맡아 도는 루프가 없으면 시작도 추적도 멈춰 있으므로 표시에 적는다
+export type CloudsOf = { repo: string; tag: (row: CloudRecord) => string; rows: CloudRecord[]; error: string | null }
 
 // 이 셸의 ORCH_DIR 은 부른 저장소의 것이다. 다른 저장소의 기록과 루프는 기본 자리에서 읽는다
 function atDefaultRoot<T>(action: () => T): T {
@@ -246,10 +278,13 @@ function atDefaultRoot<T>(action: () => T): T {
   }
 }
 
-function cloudsOf(repo: string, note = ""): CloudsOf {
-  const place = { repo, tag: ` [저장소 ${basename(repo)}${note}]` }
+function cloudsOf(repo: string): CloudsOf {
+  const place = { repo, tag: (_row: CloudRecord) => ` [저장소 ${basename(repo)}]` }
   try {
-    return { ...place, rows: cloudRecords(repo), error: null }
+    const rows = cloudRecords(repo)
+    const keeper = rows.some(unfinished) ? cloudKeeper(repo) : null
+    const lost = keeper?.kind === "unknown" ? ", 맡은 상주 루프를 확인하지 못함" : keeper?.kind === "none" || (keeper?.kind === "own" && keeper.idle) ? ", 맡은 상주 루프 없음" : ""
+    return { ...place, tag: (row) => ` [저장소 ${basename(repo)}${unfinished(row) ? lost : ""}]`, rows, error: null }
   } catch (error) {
     return { ...place, rows: [], error: (error as Error).message }
   }
@@ -272,7 +307,7 @@ export function untrackedClouds(repo: string): { places: CloudsOf[]; error: stri
     const found = [...activeRoots().flatMap((root) => (basename(root) === ".orch" ? [real(dirname(root))] : [])), ...(listed.ok ? listed.repos : [])]
     const places = [...new Set(found)]
       .filter((other) => !known.has(other))
-      .map((other) => cloudsOf(other, ", 맡은 상주 루프 없음"))
+      .map((other) => cloudsOf(other))
       .map((place) => ({ ...place, rows: place.rows.filter(unfinished) }))
       .filter((place) => place.error !== null || (place.rows.length > 0 && !cloudLoop(place.repo).ok))
     return { places, error: listed.ok ? null : listed.error }

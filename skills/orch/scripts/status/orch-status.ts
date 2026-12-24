@@ -197,7 +197,7 @@ export function main(argv: string[]): number {
     out(`SKIP-CLOUD ${(e as Error).message.replace(/\s+/g, " ")}`)
   }
   for (const place of coveredClouds(repo)) {
-    for (const row of place.rows.filter(unfinished)) out(`${cloudLine(row)}${place.tag}`)
+    for (const row of place.rows.filter(unfinished)) out(`${cloudLine(row)}${place.tag(row)}`)
     if (place.error === null) continue
     failed = true
     out(`SKIP-CLOUD ${place.repo} ${place.error.replace(/\s+/g, " ")}`)

@@ -34,7 +34,8 @@
 // 알림 방식        LAUNCH-WAIT-LONG 과 LAUNCH-WAIT-STARTED 는 DIGEST 로 모으고(lib/coordinator/notice-digest.ts), 실패와 결과 모름은 바로 보낸다.
 // 클라우드         중단된 클라우드 시작을 맥 재시도보다 먼저 복구하고, 표시한 항목도 맥 재시도보다 먼저 시작한다(lib/cloud/dispatch.ts). 정리를 기다려 미룬
 //                  표시한 항목(cloudPending)은 맥이 막혀 있어도 다시 띄워 본다.
-// 담당 저장소      자기 메인이 있으면 그 루프가 맡는다. 없으면 클라우드 표시한 항목은 맡은 메인(lib/coordinator/main-coordinator.ts 의 findReceivingMain) 하나의 루프만 시작한다.
+// 담당 저장소      자기 메인이 있으면 그 루프가 맡는다. 없으면 클라우드 표시한 항목은 맡은 메인(lib/cloud/gate.ts 의 cloudKeeper. 루프가 살아 있는 메인만 후보다) 하나의 루프만 시작한다.
+//                  그 저장소의 GitHub 연결 실패는 그 호스트에만 표시해(withRepoGithub) 메인 저장소의 단계를 막지 않는다.
 //                  같은 저장소를 맡은 다른 메인의 루프는 표시를 지우지 않고 맥의 차례만 다시 시도한다. 맡은 메인이 바뀌는 사이에는 그 저장소의 재시도 잠금이 한 루프만 시작하게 한다.
 //                  맡은 메인을 찾지 못하면(ORCH_DIR 을 쓰는 루프는 기본 자리에 등록이 없다) 표시를 지워 맥에서 띄운다. 시작한 세션은 cloud-covered.ts 가 추적한다.
 import { constants } from "node:os"
@@ -45,11 +46,13 @@ import { writeFileAtomic } from "../../../../../modules/kit/atomic-write.ts"
 import { findSecret, SECRET_PATTERNS } from "../../core/knowledge-secrets.ts"
 import { needsRecovery, recoverClouds, replayLock, startCloudWaits, type CloudDeps } from "../../lib/cloud/dispatch.ts"
 import type { OpenPrs } from "../../core/open-pr-limit.ts"
-import { cloudEnabled } from "../../lib/cloud/gate.ts"
+import { cloudEnabled, cloudKeeper } from "../../lib/cloud/gate.ts"
 import { unfinishedClouds } from "../../lib/cloud/records.ts"
 import { specMeta } from "../../lib/spec/spec-frontmatter.ts"
 import { launchSkipsPr } from "../../lib/spec/completion.ts"
 import { git } from "../../lib/git.ts"
+import { remoteHost } from "../../lib/github/gh-call.ts"
+import { ghHostTicks } from "../../lib/github/gh-tick.ts"
 import { handoffHold } from "../../lib/distribution/handoff-hold.ts"
 import { launchHistory, recordHistory } from "../../lib/launch/launch-history.ts"
 import {
@@ -84,7 +87,7 @@ import { runAsync, scriptCommand, type RunResult } from "../../lib/proc.ts"
 import { acquireQueueLock, releaseQueueLock } from "../../lib/queue/queue-lock.ts"
 import { LIVE_DISPATCH, workerFor, workerRows } from "../../lib/worker/workers.ts"
 import { DIGEST_KINDS } from "../../lib/coordinator/notice-digest.ts"
-import { coveredRepos, findMain, findReceivingMain, runCoordinators } from "../../lib/coordinator/main-coordinator.ts"
+import { coveredRepos, findMain, runCoordinators } from "../../lib/coordinator/main-coordinator.ts"
 import { repoName } from "../../lib/coordinator/requests.ts"
 import { deliverNotice, notifyRun } from "../../lib/coordinator/run-notice.ts"
 import { real } from "../../lib/fs.ts"
@@ -780,14 +783,22 @@ export async function inCoveredRepo<T>(work: (home: <R>(action: () => R) => R) =
   }
 }
 
-// 담당 저장소의 클라우드 일을 누가 하는지. inCoveredRepo 안에서 부른다. 메인을 읽지 못했으면 이번 틱에는 다른 루프의 것으로 본다
-//   own 자기 메인의 루프, mine 이 루프, other 다른 메인의 루프, none 맡은 메인을 찾지 못했다
+// 담당 저장소의 클라우드 일을 누가 하는지. inCoveredRepo 안에서 부른다. 맡은 쪽을 읽지 못했으면 이번 틱에는 다른 루프의 것으로 본다
+//   own 자기 루프나 자기 메인, mine 이 루프, other 다른 메인의 루프, none 맡은 루프를 찾지 못했다
 export function coveredBy(home: string, repo: string): "own" | "mine" | "other" | "none" {
-  if (findMain(repo).kind !== "none") return "own"
-  const { main, via } = findReceivingMain(repo, repo)
-  if (main.kind === "none") return "none"
-  if (main.kind === "unknown") return "other"
-  return via === null ? "own" : via === real(home) ? "mine" : "other"
+  const keeper = cloudKeeper(repo)
+  if (keeper.kind === "main") return keeper.repo === real(home) ? "mine" : "other"
+  return keeper.kind === "unknown" ? "other" : keeper.kind
+}
+
+// 담당 저장소의 GitHub 를 그 호스트의 표시로 부른다. 연결 실패가 메인 저장소의 단계를 막지 않고, 메인 쪽 호스트의 실패가 다른 호스트의 담당 저장소를 막지 않는다
+export async function withRepoGithub<T>(repo: string, action: () => Promise<T>): Promise<T> {
+  const hosts = ghHostTicks()
+  try {
+    return await hosts.run(remoteHost(git(repo, ["remote", "get-url", "origin"]).stdout.trim()) ?? "github.com", action)
+  } finally {
+    hosts.close()
+  }
 }
 
 // 알림의 첫 줄 끝에 담당 저장소의 이름을 적는다. 첫 낱말은 다음 할 일을 고르는 데 쓰여(lib/help/notices.ts) 앞에 붙이지 않는다
@@ -801,15 +812,19 @@ async function retryCoveredLaunchWaits(repo: string, run: string, ctx: StepConte
     // 클라우드 표시한 항목이 없으면 맡은 메인을 찾느라 Orca 를 부르지 않는다. 그 뒤에 들어온 항목은 다음 틱이 본다
     const by = launchWaits(repo).some(cloudWait) ? coveredBy(ctx.repo, repo) : "other"
     if (by === "own") return
-    await retryLaunchWaits(repo, run, {
-      cloud: by === "mine" ? cloud : by === "none" ? false : "leave",
-      runs: ctx.runs,
-      notify: (target, kind, text, pr, options) => {
-        const named = withRepoName(text, repo)
-        // 담당 저장소의 기본 경로로 재시도하되, 묶음 알림은 메인 루프가 읽는 곳에 기록한다
-        return DIGEST_KINDS.has(kind) ? home(() => deliverNotice(target, kind, named, pr, { ...options, repo: ctx.repo })) : deliverNotice(target, kind, named, pr, options)
-      },
-    })
+    const retry = () =>
+      retryLaunchWaits(repo, run, {
+        cloud: by === "mine" ? cloud : by === "none" ? false : "leave",
+        runs: ctx.runs,
+        notify: (target, kind, text, pr, options) => {
+          const named = withRepoName(text, repo)
+          // 담당 저장소의 기본 경로로 재시도하되, 묶음 알림은 메인 루프가 읽는 곳에 기록한다
+          return DIGEST_KINDS.has(kind) ? home(() => deliverNotice(target, kind, named, pr, { ...options, repo: ctx.repo })) : deliverNotice(target, kind, named, pr, options)
+        },
+      })
+    // 할 일이 없으면 원격 주소도 읽지 않는다
+    if (launchWaits(repo).length > 0 || unfinishedClouds(repo).length > 0) await withRepoGithub(repo, retry)
+    else await retry()
   })
 }
 

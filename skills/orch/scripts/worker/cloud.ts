@@ -1,7 +1,7 @@
 // orch worker cloud-list / cloud-done / cloud-setup 의 진입점이다. 기록은 lib/cloud/records.ts, 시작용 복사본은 lib/cloud/start.ts 가 소유한다.
 // 클라우드 세션은 여기서 시작하지 않는다. 시작은 상주 루프(lib/cloud/dispatch.ts)만 한다.
 import { parseArgs } from "node:util"
-import { cloudAccount, cloudRepo, coveredClouds, untrackedClouds } from "../lib/cloud/gate.ts"
+import { cloudAccount, cloudLoop, cloudRepo, coveredClouds, untrackedClouds } from "../lib/cloud/gate.ts"
 import { cloudLine, cloudRecords, endCloud, unfinished, updateCloudRecord } from "../lib/cloud/records.ts"
 import { makeClone } from "../lib/cloud/start.ts"
 import { guardWrite, MAIN_GUARD_OPTIONS } from "../lib/coordinator/main-guard.ts"
@@ -32,12 +32,15 @@ function list(repo: string, json: boolean): number {
   // 이 저장소의 기록을 읽지 못해도 나머지를 먼저 보이고 그 오류로 끝낸다
   let broken: unknown = null
   try {
-    places.unshift({ repo, tag: "", rows: cloudRecords(repo), error: null })
+    const rows = cloudRecords(repo)
+    places.unshift({ repo, tag: () => "", rows, error: null })
+    const loop = rows.some(unfinished) ? cloudLoop(repo) : null
+    if (loop && !loop.ok) console.error(`이 저장소의 끝나지 않은 작업을 시작하거나 추적하는 상주 루프가 없다: ${loop.reason}`)
   } catch (error) {
     broken = error
   }
   if (json) console.log(JSON.stringify(places.flatMap((place) => place.rows.map(({ row: _row, ...rest }) => ({ ...rest, repo: place.repo })))))
-  else for (const place of places) for (const row of place.rows) console.log(`${cloudLine(row)}${place.tag}`)
+  else for (const place of places) for (const row of place.rows) console.log(`${cloudLine(row)}${place.tag(row)}`)
   if (broken) throw broken
   return failed ? 1 : 0
 }
