@@ -6,7 +6,26 @@ import { dirname, join } from "node:path"
 import { describe, test } from "node:test"
 import { readRecords } from "../lib/distribution/handoff-records.ts"
 import { byEnvironment, handoff, ok, rawBox, send, syncA, syncB, world } from "../../tests/helpers/handoff-world.ts"
-import { ask, cards, DECISION, idOf, relay, relays, relayTick, relayWorld, sent, subjects } from "../../tests/helpers/relay-world.ts"
+import { ask, board, cards, DECISION, idOf, relay, relays, relayTick, relayWorld, sent, subjects, type RelayWorld } from "../../tests/helpers/relay-world.ts"
+
+// 질문 메시지는 나갔지만 명령이 결과를 받기 전에 끊긴 상태를 만든다
+async function cutAsk(w: RelayWorld, call: () => Promise<{ status: number | null; stdout: string }>): Promise<void> {
+  const key = w.a.env.ORCA!
+  const orca = w.orca.get(key)!
+  const before = subjects(w, "[orch 질문] ").length
+  w.orca.set(key, (argv, env) => {
+    const done = orca(argv, env)
+    if (argv.some((arg) => arg.startsWith("[orch 질문] "))) throw new Error("끊김")
+    return done
+  })
+  const got = await call()
+  assert.notEqual(got.status, 0)
+  assert.doesNotMatch(got.stdout, /RELAY-SENT/)
+  w.orca.set(key, orca)
+  assert.equal(subjects(w, "[orch 질문] ").length, before + 1)
+}
+
+const stepText = async (w: RelayWorld): Promise<string> => (JSON.parse((await board(w.b, "steps", "issue-7")).stdout) as Array<{ text: string }>)[1].text
 
 describe("질문 전달의 엇갈림", () => {
   test("원격 세션이 먼저 닫으면 맥의 늦은 답은 적용하지 않고 맥에 RELAY-LATE 를 낸다", async () => {
@@ -194,17 +213,8 @@ describe("질문 전달의 엇갈림", () => {
 
   test("질문을 보낸 직후 끊겨도 기록이 남아, 문장을 바꿔 다시 물은 질문이 새 번호로 맥에 닿는다", async () => {
     const w = await relayWorld()
-    const key = w.a.env.ORCA!
-    const orca = w.orca.get(key)!
-    // 메시지는 나갔지만 명령이 결과를 받기 전에 끊겼다
-    w.orca.set(key, (argv, env) => {
-      const done = orca(argv, env)
-      if (argv.some((arg) => arg.startsWith("[orch 질문] "))) throw new Error("끊김")
-      return done
-    })
-    await ask(w).catch(() => null)
-    w.orca.set(key, orca)
-    assert.equal(subjects(w, "[orch 질문] ").length, 1)
+    ok(await board(w.b, "step-add", "issue-7", "구현"))
+    await cutAsk(w, () => ask(w))
     const again = await ask(w, DECISION.replace("자주 새로 읽는다", "더 자주 새로 읽는다"))
     ok(again)
     ok(await syncA(w))
@@ -217,6 +227,30 @@ describe("질문 전달의 엇갈림", () => {
       relays(w.a).map((rec) => rec.id),
       relays(w.b).map((rec) => rec.id),
     )
+    assert.match(await stepText(w), /\[wait: 맥에 질문을 전하고 답을 기다린다\]/)
+  })
+
+  test("질문을 보낸 직후 끊긴 뒤 같은 질문을 다시 물어도 보드 단계는 답을 기다리는 표시다", async () => {
+    const w = await relayWorld()
+    ok(await board(w.b, "step-add", "issue-7", "구현"))
+    await cutAsk(w, () => ask(w))
+    ok(await ask(w))
+    assert.equal(relays(w.b).length, 1)
+    assert.match(await stepText(w), /\[wait: 맥에 질문을 전하고 답을 기다린다\]/)
+  })
+
+  test("무응답으로 표시한 질문을 고쳐 보내다 끊겨도 보드 단계는 답을 기다리는 표시로 돌아온다", async () => {
+    const w = await relayWorld()
+    ok(await board(w.b, "step-add", "issue-7", "구현"))
+    const id = idOf((await ask(w)).stdout)
+    await relayTick(w.b, "run_b", 31)
+    await relayTick(w.b, "run_b", 62)
+    assert.match(await stepText(w), /\[wait: 맥이 응답하지 않아 답을 기다린다\]/)
+    await cutAsk(w, () => relay(w.b, "ask", "--revise", id, "--question", DECISION.replace("1일", "1주")))
+    ok(await syncA(w))
+    ok(await syncB(w))
+    assert.ok(relays(w.b)[0].ackedAt)
+    assert.match(await stepText(w), /\[wait: 맥에 질문을 전하고 답을 기다린다\]/)
   })
 
   test("인계를 아직 받지 못한 원격에 가져오기가 먼저 닿아도, 인계를 받은 뒤 되돌린다", async () => {

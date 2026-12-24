@@ -317,6 +317,13 @@ export function askRelay(env: Env, opts: AskOptions): Result & { notify?: { disp
   // 끊긴 질문은 resendDue 가 남아 다음 틱이 다시 보내고, 이미 닿았으면 맥이 같은 질문으로 알아본다
   rec.resendDue = true
   writeRelay(env.repo, rec)
+  // 보드 표시도 보내기 전에 바꾼다. 보내다 끊기면 다시 물은 질문은 첫 질문이 아니어서 표시할 기회가 없다.
+  // 고쳐 보낼 때 앞 버전에 무응답 표시가 있으면 새 버전은 무응답 시각을 지우고 다시 세므로 표시도 함께 되돌린다
+  const openOfItem = readRelays(env.repo).filter((r) => r.role === "ask" && r.item === item && r.state === "open")
+  if (previous ? previous.unreachableAt : openOfItem.length === 1) {
+    lines.push(...markStep(env, rec, WAIT_ASKED))
+    writeRelay(env.repo, rec)
+  }
   const sent = sendRelay(env, peer.id, questionMessage(env, rec))
   if (sent.ok) delete rec.resendDue
   else {
@@ -324,15 +331,6 @@ export function askRelay(env: Env, opts: AskOptions): Result & { notify?: { disp
   }
   writeRelay(env.repo, rec)
   if (opts.message) dismissQuestion(opts.message, `relayed ${rec.id}`)
-  const openOfItem = readRelays(env.repo).filter((r) => r.role === "ask" && r.item === item && r.state === "open")
-  if (!previous && openOfItem.length === 1) {
-    lines.push(...markStep(env, rec, WAIT_ASKED))
-    writeRelay(env.repo, rec)
-  } else if (previous?.unreachableAt) {
-    // 앞 버전의 무응답 표시다. 새 버전은 무응답 시각을 지우고 다시 세므로 표시도 함께 되돌린다
-    lines.push(...markStep(env, rec, WAIT_ASKED))
-    writeRelay(env.repo, rec)
-  }
   lines.push(`RELAY-SENT ${rec.id} ${peer.environment}`)
   return { code: 0, lines, ...(worker ? { notify: { dispatch: worker.dispatch, id: rec.id } } : {}) }
 }
