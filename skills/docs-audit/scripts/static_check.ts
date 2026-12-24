@@ -22,9 +22,14 @@
 import { existsSync, readFileSync, statSync } from "node:fs"
 import { isMain, spawnSync, splitLines, strip, SPACE, write } from "./text.ts"
 
-const FENCE = new RegExp(`^${SPACE}*\`\`\``)
-const HEADING = new RegExp(`^(#+)${SPACE}+(.*)$`)
-const TABLE_SEP = new RegExp(`^${SPACE}*\\|${SPACE}*:?-`)
+// 여는 줄은 인용이나 목록 표시 뒤에도 올 수 있다. 닫는 줄은 여는 줄과 같은 글자로 그 길이 이상이고 뒤에 글이 없다(CommonMark).
+//   그래서 ```` 블록 안의 ``` 와 ~~~ 블록 안의 ``` 는 블록을 닫지 않는다.
+const FENCE_OPEN = new RegExp(`^((?:${SPACE}|>|[-*+]${SPACE}|\\d+[.)]${SPACE})*)(\`{3,}|~{3,})(.*)$`)
+const FENCE_CLOSE = new RegExp(`^(?:${SPACE}|>)*(\`{3,}|~{3,})${SPACE}*$`)
+const QUOTED = new RegExp(`^${SPACE}*>`)
+const HEADING = new RegExp(`^ {0,3}(#+)${SPACE}+(.*)$`)
+// 모든 칸이 줄표인 줄만 구분선이다. `| -v | 값 |` 은 데이터 행이다
+const TABLE_SEP = new RegExp(`^${SPACE}*\\|${SPACE}*:?-+:?${SPACE}*(?:\\|${SPACE}*:?-+:?${SPACE}*)*\\|?${SPACE}*$`)
 const TABLE_ROW = new RegExp(`^${SPACE}*\\|`)
 // 표의 열을 세기 전에 역슬래시 이스케이프를 지운다.
 //   `\|` 는 셀 안의 문자이지 열 구분자가 아니다. 지우지 않으면 그 셀이 둘로 세어져
@@ -80,44 +85,96 @@ function git(...args: string[]): Buffer | null {
 export function mdFiles(scope: string): string[] {
   const out = git("ls-files", "-co", "-z", "--exclude-standard", "--", scope !== "." ? scope : "*.md")
   if (out === null) return []
-  return out
+  const names = out
     .toString("utf8")
     .split("\0")
     .filter((n) => n && n.endsWith(".md"))
+  // 병합 충돌 중인 파일은 색인의 단계마다 한 번씩 나온다
+  return [...new Set(names)]
 }
 
 function readLines(path: string): string[] {
-  return splitLines(readFileSync(path).toString("utf8"))
+  return splitLines(
+    readFileSync(path)
+      .toString("utf8")
+      .replace(/^\uFEFF/, ""),
+  )
 }
 
-// 코드 블록 밖의 [줄번호, 줄] 만 낸다.
-function* outsideFence(lines: string[]): Generator<[number, string]> {
-  let inFence = false
+type Fences = {
+  outside: [number, string][]
+  // 코드 블록 안의 [줄번호, 줄, 여는 펜스의 언어]
+  inside: [number, string, string][]
+  // 짝이 맞지 않는 펜스의 글자와 줄 수
+  broken: [string, number][]
+}
+
+// 줄을 코드 블록 안과 밖으로 가른다. 펜스 줄은 어느 쪽에도 넣지 않는다.
+function scanFences(lines: string[]): Fences {
+  const found: Fences = { outside: [], inside: [], broken: [] }
+  const counts = new Map<string, number>()
+  const count = (mark: string) => counts.set(mark[0], (counts.get(mark[0]) ?? 0) + 1)
+  let open: { mark: string; lang: string; quoted: boolean } | null = null
   for (const [i, line] of lines.entries()) {
-    if (FENCE.test(line)) {
-      inFence = !inFence
+    // 인용 안의 블록은 인용이 끝나면 닫힌다
+    if (open?.quoted && !QUOTED.test(line)) open = null
+    if (open) {
+      const mark = FENCE_OPEN.exec(line)?.[2] ?? ""
+      // 블록 안에 같은 펜스가 더 있으면 닫는 줄을 빠뜨린 것일 수 있어 함께 센다
+      if (mark.startsWith(open.mark) && !open.quoted) count(mark)
+      if (FENCE_CLOSE.exec(line)?.[1].startsWith(open.mark)) open = null
+      else found.inside.push([i + 1, line, open.lang])
       continue
     }
-    if (!inFence) yield [i + 1, line]
+    const [, prefix, mark, info] = FENCE_OPEN.exec(line) ?? []
+    // 백틱 블록의 언어 자리에는 백틱이 없다. 한 줄짜리 ```코드``` 는 블록이 아니다
+    if (mark === undefined || (mark[0] === "`" && info.includes("`"))) {
+      found.outside.push([i + 1, line])
+      continue
+    }
+    open = { mark, lang: strip(info).toLowerCase(), quoted: prefix.includes(">") }
+    if (!open.quoted) count(mark)
   }
+  for (const [char, n] of counts) {
+    if (n % 2 || (open && !open.quoted && open.mark[0] === char)) found.broken.push([char.repeat(3), n])
+  }
+  return found
+}
+
+// 맨 앞 frontmatter 가 끝나는 줄 번호. 없으면 0 이다
+function frontmatterEnd(lines: string[]): number {
+  if (strip(lines[0] ?? "") !== "---") return 0
+  return lines.findIndex((line, i) => i > 0 && strip(line) === "---") + 1
+}
+
+// 이스케이프를 지운 표 행의 칸 수. 끝 파이프는 생략할 수 있다
+function countCells(line: string): number {
+  return strip(line.replace(ESCAPE, "")).replace(/^\|/, "").replace(/\|$/, "").split("|").length
 }
 
 // 렌더가 어긋나는 결정적 오류만 본다.
 export function checkMarkdown(path: string, lines: string[]): string[] {
   const out: string[] = []
   let cols: number | null = null
+  let separated = false
   let prevLevel = 0
-  const fences = lines.filter((line) => FENCE.test(line)).length
+  const { outside, broken } = scanFences(lines)
+  const bodyStart = frontmatterEnd(lines)
 
-  for (const [lineno, line] of outsideFence(lines)) {
-    if (TABLE_SEP.test(line)) continue // 구분선은 열 수 비교 대상이 아니지만 표를 끊지도 않는다
+  for (const [lineno, line] of outside) {
+    if (!separated && TABLE_SEP.test(line)) {
+      separated = true
+      continue // 구분선은 열 수 비교 대상이 아니지만 표를 끊지도 않는다
+    }
     if (TABLE_ROW.test(line)) {
-      const n = line.replace(ESCAPE, "").split("|").length - 1
+      const n = countCells(line)
       if (cols === null) cols = n
-      else if (n !== cols) out.push(`${path}:${lineno}: 표 열 수 불일치 (헤더 ${cols - 1}칸, 이 행 ${n - 1}칸)`)
+      else if (n !== cols) out.push(`${path}:${lineno}: 표 열 수 불일치 (헤더 ${cols}칸, 이 행 ${n}칸)`)
       continue
     }
     cols = null
+    separated = false
+    if (lineno <= bodyStart) continue // YAML 주석은 제목이 아니다
 
     const m = HEADING.exec(line)
     if (m) {
@@ -127,7 +184,7 @@ export function checkMarkdown(path: string, lines: string[]): string[] {
     }
   }
 
-  if (fences % 2) out.push(`${path}: 코드 펜스 짝이 안 맞음 (\`\`\` ${fences}개)`)
+  for (const [mark, n] of broken) out.push(`${path}: 코드 펜스 짝이 안 맞음 (${mark} ${n}개)`)
   return out
 }
 
@@ -148,7 +205,7 @@ export function checkPlanRef(path: string, lines: string[]): string[] {
   const parents = path.split("/").slice(0, -1)
   const tasksIndex = parents.indexOf("tasks")
   const ownNames = tasksIndex < 0 ? [] : parents.slice(tasksIndex + 1)
-  for (const [lineno, line] of outsideFence(lines)) {
+  for (const [lineno, line] of scanFences(lines).outside) {
     const names = [...line.matchAll(PLAN_NAME)].filter((m) => {
       if (ownNames.includes(m[0])) return false
       const prefix = line.slice(0, m.index)
@@ -157,18 +214,6 @@ export function checkPlanRef(path: string, lines: string[]): string[] {
     for (const m of [...line.matchAll(PLAN_REF), ...names].sort((a, b) => a.index - b.index)) out.push(`${path}:${lineno}: PLAN_REF 계획서를 번호로 가리킨다 → ${m[0]}`)
   }
   return out
-}
-
-// 코드 블록 안의 [줄번호, 줄, 여는 펜스의 언어] 만 낸다.
-function* fenceLines(lines: string[]): Generator<[number, string, string]> {
-  let lang: string | null = null
-  for (const [i, line] of lines.entries()) {
-    if (FENCE.test(line)) {
-      lang = lang === null ? strip(strip(line).slice(3)).toLowerCase() : null
-      continue
-    }
-    if (lang !== null) yield [i + 1, line, lang]
-  }
 }
 
 // 괄호 안에 쉼표로 셋 이상 늘어놓은 첫 괄호. 없으면 null 이다.
@@ -192,14 +237,15 @@ function isCodeArchitecture(path: string): boolean {
 export function checkListedItems(path: string, lines: string[]): string[] {
   if (!isCodeArchitecture(path)) return []
   const found: [number, string][] = []
-  for (const [lineno, line] of outsideFence(lines)) {
-    if (TABLE_ROW.test(line) && !TABLE_SEP.test(line)) {
-      const cells = strip(line).split(CELL_SEP).slice(1, -1)
+  const { outside, inside } = scanFences(lines)
+  for (const [lineno, line] of outside) {
+    if (TABLE_ROW.test(line)) {
+      const cells = strip(line).split(CELL_SEP).slice(1)
       const hit = listedItems(cells.slice(1).join("|"))
       if (hit) found.push([lineno, hit])
     }
   }
-  for (const [lineno, line, lang] of fenceLines(lines)) {
+  for (const [lineno, line, lang] of inside) {
     if (TREE_FENCE_LANGS.has(lang)) {
       const hit = listedItems(line)
       if (hit) found.push([lineno, hit])
@@ -210,6 +256,16 @@ export function checkListedItems(path: string, lines: string[]): string[] {
 }
 
 export function main(argv: string[]): number {
+  try {
+    return run(argv)
+  } catch (error) {
+    // 잡지 않으면 node 가 1 로 끝나 위반으로 읽힌다
+    write(2, `실행 오류: ${(error as Error).message}\n`)
+    return 2
+  }
+}
+
+function run(argv: string[]): number {
   const adrDir = argv[0] ?? ""
   const scope = argv[1] ?? "."
 

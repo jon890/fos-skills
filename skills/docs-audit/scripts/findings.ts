@@ -34,8 +34,8 @@
 //     2  실행 실패(인자 오류, Git 저장소 밖, 읽지 못한 데이터)
 
 import { createHash } from "node:crypto"
-import { appendFileSync, readFileSync, writeFileSync } from "node:fs"
-import { isAbsolute, relative, resolve, sep } from "node:path"
+import { appendFileSync, readFileSync, realpathSync, writeFileSync } from "node:fs"
+import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path"
 import { isMain, readStdin, spawnSync, splitLines, strip, write } from "./text.ts"
 
 export type Finding = {
@@ -94,9 +94,18 @@ function git(...args: string[]): string | null {
   return done.status === 0 ? strip(done.stdout) : null
 }
 
+// git 이 내는 루트는 심볼릭 링크를 푼 경로다. 파일의 폴더도 풀어야 견줄 수 있다. 파일 자체가 링크면 그 이름을 남긴다
+function realParent(path: string): string {
+  try {
+    return join(realpathSync(dirname(path)), basename(path))
+  } catch {
+    return path
+  }
+}
+
 // 저장소 안의 절대 경로는 루트 기준 상대 경로로 바꾼다. 같은 파일이 두 이름으로 세어지지 않게 한다.
 function normalize(file: string, root: string): string {
-  const abs = isAbsolute(file) ? file : resolve(file)
+  const abs = realParent(isAbsolute(file) ? file : resolve(file))
   const rel = relative(root, abs)
   if (rel.startsWith("..") || isAbsolute(rel)) return file
   return rel.split(sep).join("/")
@@ -127,7 +136,8 @@ export function readFindings(path: string): Finding[] {
 
 function option(argv: string[], name: string): string | undefined {
   const i = argv.indexOf(name)
-  return i < 0 ? undefined : argv[i + 1]
+  // 값을 빠뜨리면 다음 옵션이 값 자리에 온다
+  return i < 0 || argv[i + 1]?.startsWith("--") ? undefined : argv[i + 1]
 }
 
 function record(argv: string[]): number {
@@ -192,9 +202,10 @@ export function summarize(rows: Finding[], by: "rule" | "file" = "rule"): string
 }
 
 function summary(argv: string[]): number {
-  const path = argv.find((arg, i) => !arg.startsWith("--") && argv[i - 1] !== "--by")
-  const by = option(argv, "--by") ?? "rule"
-  if (!path || (by !== "rule" && by !== "file")) {
+  const at = argv.indexOf("--by")
+  const by = at < 0 ? "rule" : argv[at + 1]
+  const [path, ...extra] = at < 0 ? argv : argv.toSpliced(at, 2)
+  if (!path || path.startsWith("--") || extra.length || (by !== "rule" && by !== "file")) {
     write(2, "사용법 오류: summary <파일.jsonl> [--by rule|file]\n")
     return 2
   }
