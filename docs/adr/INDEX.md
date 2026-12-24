@@ -20,7 +20,7 @@
 | [ADR-043](043-adr-technical-decisions-only.md) | repo | ADR 에는 다른 선택지를 두고 고른, 되돌리기 어려운 기술과 구조만 남긴다 | accepted | - |
 | [ADR-044](044-board-store-transaction.md) | board | 보드 변경은 잠금 안에서 계산해 전부 저장하거나 전부 취소한다 | accepted | - |
 | [ADR-045](045-config-key-table.md) | orch | 설정 키의 이름, 값 형식, 기본값은 코드의 표 하나에만 적는다 | accepted | - |
-| [ADR-046](046-github-port-boundary.md) | orch | orch 는 GitHub 을 인터페이스 하나로만 부르고 테스트에서는 메모리 구현으로 바꾼다 | accepted | - |
+| [ADR-046](046-github-port-boundary.md) | orch | orch 는 GitHub 을 인터페이스 하나로 부르고 테스트에서는 메모리 구현으로 바꾼다 | accepted | - |
 
 ## 대체됨
 

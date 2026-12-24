@@ -28,13 +28,17 @@ node scripts/run-tests.ts scripts/release scripts/repo-checks
 
 ## 코드 대조 grep
 
-README 를 마지막으로 고친 뒤 CHANGELOG 에 새 절이 생긴 스킬을 고른다. 그 스킬 README 를 먼저 의미 검사한다.
+README 를 마지막으로 고친 뒤 커밋이 들어온 스킬을 git 이력으로 고른다. 고침은 CHANGELOG 에 없으므로 CHANGELOG 로 고르지 않는다. 그 스킬 README 를 먼저 의미 검사한다.
+테스트, 변경 기록, 봇의 버전 커밋은 세지 않는다. 바뀐 내용은 출력의 커밋 뒤 이력(`git log <커밋>..HEAD -- <스킬 폴더>`)에서 본다.
 
 ```bash
 # cwd: 저장소 루트
 for d in skills/*/; do
   since="$(git log -1 --format=%H -- "${d}README.md")"
-  [ -n "$since" ] && git diff --quiet "$since" HEAD -- "${d}CHANGELOG.md" || echo "${d}README.md"
+  [ -n "$since" ] || { echo "${d}README.md 없음"; continue; }
+  n="$(git log --no-merges --format=%h --invert-grep --grep='^chore(plugin): ' --grep='^chore(skills): ' "$since..HEAD" -- "$d" \
+    ":(exclude)${d}README.md" ":(exclude)${d}CHANGELOG.md" ":(exclude)${d}changes/" ":(exclude)${d}tests/" ":(exclude,glob)${d}**/*.spec.ts" | wc -l)"
+  [ "$n" -eq 0 ] || echo "${d}README.md 커밋 ${n}개 ${since}"
 done
 ```
 

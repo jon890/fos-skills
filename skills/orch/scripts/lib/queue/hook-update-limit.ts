@@ -1,10 +1,7 @@
 // before-merge 의 base 합치기 요청(종료 코드 11, lib/coordinator/events.ts)이 한도를 넘어 보류한 PR 의 기록이다. 머지 큐가 쓰고 상주 루프가 읽는다.
 //
 // 파일: <orch 루트>/state/hook-update-limit.json. 누가 큐를 걸었든(루프의 자동 머지, 코디네이터가 직접 건 큐) 같은 자리에 쓴다.
-//   값: PR 번호(문자열)에서 { head, at, reason } 로 가는 객체다.
-//     head    한도로 보류할 때의 PR HEAD(40자리 SHA). 큐가 마지막으로 합친 HEAD 다
-//     at      보류한 시각(ISO 8601 UTC)
-//     reason  핸들러가 마지막 요청에 낸 이유
+//   형식은 hook-update-limit.schema.ts 가 정의한다.
 //   쓰기는 옆 파일에 쓰고 rename 한다. 없거나 깨졌으면 빈 기록이다. 형식이 틀린 항목은 버린다.
 //
 // 쓰는 때(머지 큐만 쓴다): 읽고 고쳐 쓰는 동안 잠금이 없다. 저장소에 머지 큐는 하나만 돌아(큐 잠금) 쓰는 쪽이 하나라서다.
@@ -20,26 +17,14 @@
 
 import { jsonOf, saveText } from "../fs.ts"
 import { stateFile, type StateFile } from "../state-layout.ts"
-
-export type HookUpdateLimit = { head: string; at: string; reason: string }
-export type HookUpdateLimits = Record<string, HookUpdateLimit>
+import { parseHookUpdateLimits, type HookUpdateLimit, type HookUpdateLimits } from "./hook-update-limit.schema.ts"
 
 export function hookUpdateLimitFile(repo: string): StateFile {
   return stateFile(repo, "hook-update-limit.json")
 }
 
-function isEntry(value: unknown): value is HookUpdateLimit {
-  if (typeof value !== "object" || value === null || Array.isArray(value)) return false
-  const v = value as Record<string, unknown>
-  return typeof v.head === "string" && v.head !== "" && typeof v.at === "string" && typeof v.reason === "string"
-}
-
 export function readHookUpdateLimits(repo: string): HookUpdateLimits {
-  const raw = jsonOf(hookUpdateLimitFile(repo))
-  if (typeof raw !== "object" || raw === null || Array.isArray(raw)) return {}
-  const found: HookUpdateLimits = {}
-  for (const [key, value] of Object.entries(raw)) if (/^\d+$/.test(key) && isEntry(value)) found[key] = value
-  return found
+  return parseHookUpdateLimits(jsonOf(hookUpdateLimitFile(repo)))
 }
 
 // 한도로 보류한 HEAD 인지. 루프의 자동 머지와 최신화가 묻는다

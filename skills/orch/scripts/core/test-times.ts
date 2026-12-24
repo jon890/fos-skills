@@ -7,8 +7,7 @@
 //   junit      JUnit XML. testsuite 하나가 묶음 하나다(Gradle 은 테스트 클래스, Playwright 는 spec 파일). 이름은 file 속성, 없으면 name 속성이다.
 //              failures, errors 속성이 0 보다 크거나 안의 testcase 에 failure, error 가 있으면 실패다. 걸린 시간은 time 속성이다
 //
-// 기록 줄: { v: 1, source: ci | local, run, sha, at, totalSec, files: {<이름>: 초}, failed: [<이름>], machine }
-//   totalSec 은 run-tests 면 shard 마다 끝 줄의 걸린 시간 합, junit 이면 묶음 시간의 합이다. 실패한 묶음은 files 에 넣지 않는다
+// 기록 줄: 형식은 core/test-times.schema.ts 가 정의한다
 //
 // 판단(judge): source ci 줄만 본다. 시각 순으로 놓는다
 //   최근    마지막 samples 개. 파일마다는 그 파일이 든 줄만 센다. since 를 주면 그 시각 뒤 줄만 최근으로 센다(닫힌 보드 항목 다시 열기)
@@ -22,7 +21,7 @@ import { DEFAULT_TEST_TIMES as TABLE_DEFAULT } from "./config-keys.ts"
 import type { TimesFormat } from "./config-keys.ts"
 import { configError, readKeys } from "./config-zone.ts"
 import type { Config } from "./config.ts"
-import { isObject } from "./json.ts"
+import type { Machine, TimesRecord } from "./test-times.schema.ts"
 
 export const DAY_MS = 24 * 60 * 60 * 1000
 // 사용자가 정한 고정값이라 설정 키로 열지 않는다(설계 「설정」)
@@ -46,20 +45,6 @@ export type TestTimesSettings = {
 
 // 키 정의 표(config-keys.ts 의 TEST_TIMES)의 기본값을 다시 내보낸다
 export const DEFAULT_TEST_TIMES: TestTimesSettings = TABLE_DEFAULT
-
-export type Machine = { open: boolean; reason: string | null; cpuIdlePct: number; memFreePct: number } | null
-
-export type TimesRecord = {
-  v: 1
-  source: "ci" | "local"
-  run: string | null
-  sha: string | null
-  at: string
-  totalSec: number
-  files: Record<string, number>
-  failed: string[]
-  machine: Machine
-}
 
 // part 는 run-tests 끝 줄의 `, shard I/N` 이다. 없으면 null(나누지 않은 실행이나 junit)
 export type Shard = { files: Record<string, number>; failed: string[]; totalSec: number; complete: boolean; part: { index: number; count: number } | null }
@@ -156,31 +141,6 @@ export function mergeShards(shards: Shard[], meta: { source: "ci" | "local"; run
   }
   for (const name of failed) delete files[name]
   return { v: 1, source: meta.source, run: meta.run, sha: meta.sha, at: meta.at, totalSec: round(total), files, failed, machine: meta.machine ?? null }
-}
-
-// 기록 줄 하나를 읽는다. 꼴이 틀리면 null 이다(읽을 때 건너뛰고 쓸 때 버린다)
-export function parseRecord(line: string): TimesRecord | null {
-  let data: unknown
-  try {
-    data = JSON.parse(line)
-  } catch {
-    return null
-  }
-  if (!isObject(data) || data.v !== 1 || (data.source !== "ci" && data.source !== "local")) return null
-  if (typeof data.at !== "string" || Number.isNaN(Date.parse(data.at)) || typeof data.totalSec !== "number" || !isObject(data.files)) return null
-  if (!Object.values(data.files).every((sec) => typeof sec === "number")) return null
-  const failed = Array.isArray(data.failed) ? data.failed.filter((name): name is string => typeof name === "string") : []
-  return {
-    v: 1,
-    source: data.source,
-    run: typeof data.run === "string" ? data.run : null,
-    sha: typeof data.sha === "string" ? data.sha : null,
-    at: data.at,
-    totalSec: data.totalSec,
-    files: data.files as Record<string, number>,
-    failed,
-    machine: isObject(data.machine) ? (data.machine as Machine) : null,
-  }
 }
 
 // 8주보다 오래된 줄을 뺀다(스펙 REQ10)

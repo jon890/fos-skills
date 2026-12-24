@@ -3,10 +3,10 @@
 //
 // Codex 매니페스트의 훅 목록(skills/orch/hooks/codex-hooks.json)을 Claude 의 목록과 따로 두는 이유:
 //     Codex 0.163.0 은 Codex 매니페스트가 없으면 Claude 매니페스트와 그 훅을 읽었다. Claude 전용 훅이 바뀌자
-//     Codex worker 가 훅을 믿을지 묻는 화면에서 멈췄다. 그래서 Codex 에는 두 에이전트에서 모두 막아야 하는 훅만 등록한다.
-//       - PreToolUse: 열린 PR 의 완료 보고를 검사한다
-//       - Stop: 기다리는 중에 턴을 끝내려는 worker 를 한 번 되돌린다(2026-12-21, block-idle-stop.ts)
-//     두 에이전트에서 같은 스크립트가 도는지 실제로 확인했다.
+//     Codex worker 가 훅을 믿을지 묻는 화면에서 멈췄다. 그래서 Codex 에는 Codex worker 에 필요한 훅만 등록한다.
+//       - PreToolUse: 열린 PR 의 완료 보고를 검사한다. Claude Code 와 Codex 에서 모두 막아야 하는 것은 이 훅이다
+//       - Stop: 기다리는 중에 턴을 끝내려는 worker 를 한 번 되돌린다. Codex 에만 둔다(2026-12-21, block-idle-stop.ts)
+//     완료 보고 훅의 스크립트를 Codex 에서도 그대로 쓸 수 있는지 Codex 로 확인했다.
 //       - Codex 0.177.3 을 임시 CODEX_HOME 에서 실행했다. 훅이 받는 입력(hook_event_name, tool_name, cwd, tool_input.command)과
 //         막는 응답(permissionDecision: deny)이 Claude Code 와 같았고, 설치 캐시의 훅이 명령 실행을 막았다.
 //         기본 설정에서 hooks 는 켜져 있고 plugin_hooks 는 제거된 기능이었다.
@@ -24,7 +24,6 @@ const ROOT = join(import.meta.dirname, "..", "..")
 const PLUGIN = join(ROOT, ".claude-plugin/plugin.json")
 const MARKETPLACE = join(ROOT, ".claude-plugin/marketplace.json")
 const CODEX_PLUGIN = join(ROOT, ".codex-plugin/plugin.json")
-const CHANGELOG = join(ROOT, ".claude-plugin/CHANGELOG.md")
 
 function load(path: string) {
   return JSON.parse(readFileSync(path, "utf8"))
@@ -143,16 +142,13 @@ describe("플러그인 매니페스트", () => {
   })
 
   // version 은 plugin.json 하나에 X.Y.Z 로 둔다. workflow 가 올리는 곳이 하나여야 한다(ADR-019)
-  test("version 은 plugin.json 에만 있고 플러그인 CHANGELOG 의 첫 절과 같다", () => {
+  test("version 은 plugin.json 에만 있고 플러그인 CHANGELOG 는 두지 않는다", () => {
     const version = load(PLUGIN).version
     assert.match(version, /^\d+\.\d+\.\d+$/)
     const marketplace = load(MARKETPLACE)
     assert.ok(!("version" in marketplace))
     assert.ok(!("version" in marketplace.plugins[0]))
-    const first = readFileSync(CHANGELOG, "utf8")
-      .split("\n")
-      .find((line) => line.startsWith("## "))
-    assert.ok(first?.startsWith(`## ${version} (`), first)
+    assert.ok(!existsSync(join(ROOT, ".claude-plugin/CHANGELOG.md")))
   })
 
   test("이름과 소스", () => {

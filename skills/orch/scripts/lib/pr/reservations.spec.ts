@@ -28,7 +28,7 @@ import {
   writeReservations,
 } from "./reservations.ts"
 import type { Migration } from "./auto-merge.ts"
-import type { Reservation } from "./reservations.ts"
+import type { Reservation } from "./migration-reservations.schema.ts"
 
 const AT = "2026-10-27T00:00:00.000Z"
 const NOW = "2026-10-27T01:00:00.000Z"

@@ -21,7 +21,7 @@
 // 없으면 PR URL 호스트의 gh 현재 사용자다(lib/github/gh.ts 의 ownAuthors). 그 목록을 정하지 못하면 조회 실패다.
 //
 // 충돌한 내 PR 마다 `#<PR> CONFLICTING <브랜치>: 파일...` 을 낸다. (PR, PR HEAD, 충돌 파일) 이 기록에 있으면
-// `이미 알렸다(<값>)` 로 넘어간다. 키는 lib/pr/conflicts.ts 머리 주석의 「알린 기록」 이 소유한다. worker 가 push 해 HEAD 가 바뀌었거나
+// `이미 알렸다(<값>)` 로 넘어간다. 키는 lib/pr/notify-conflicts.schema.ts 가 소유한다. worker 가 push 해 HEAD 가 바뀌었거나
 // 충돌 파일이 달라졌으면 새 충돌이라 다시 알린다. base 만 움직이고 HEAD 와 충돌 파일이 같으면 worker 가 풀고 있는 같은 충돌이라 다시 알리지 않는다. 처음 보면:
 //     1. 그 브랜치의 워크트리(git worktree list)와 그 워크트리의 dispatch(worker-list, 살아 있는 것을 먼저)를 찾는다
 //     2. dispatch 가 살아 있으면 본문을 `send-to-worker --dispatch <id> --body <본문>` 으로 보낸다

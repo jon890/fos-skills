@@ -70,6 +70,7 @@ export function requestBotReview(
   const bot = bots.find((candidate) => candidate.requestComment)
   if (!bot) return { kind: "skip", reason: "요청 댓글(request_comment)을 설정한 믿는 봇이 없다" }
   const key = createHash("sha256").update(`${target.host}/${target.slug}/${target.number}`).digest("hex")
+  // 줄의 모양은 bot-review-requests.schema.ts 가 정의한다
   const file = stateFile(repo, "bot-review-requests", key)
   try {
     return withOwnerLock(file.beside(".lock"), () => {

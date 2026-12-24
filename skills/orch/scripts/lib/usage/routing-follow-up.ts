@@ -3,6 +3,8 @@ import { failureText, github, jsonResult } from "../github/port.ts"
 import type { GhFailure } from "../github/types.ts"
 import { ghTransportError } from "../github/gh-tick.ts"
 import { rateLimited } from "./closed-prs.ts"
+import type { Corrections } from "./routing-corrections.schema.ts"
+import type { FollowUp } from "./routing-log.schema.ts"
 
 export const FOLLOW_UP_MS = 14 * 86_400_000
 const PAGE_SIZE = 100
@@ -12,12 +14,7 @@ const MAX_DETAILS = 50
 const RECHECK_MS = 60 * 60_000
 // 마지막 확인 시각(이 컴퓨터 시계)과 GitHub 의 updated_at 이 어긋나도 PR 이 빠지지 않게 겹쳐 읽는 구간
 const CLOCK_MARGIN_MS = 10 * 60_000
-// final_reason 이 있으면 다시 조회해도 알 수 없는 기록이다. state 는 unavailable 그대로라 실적 집계에서 성공이나 실패로 세지 않는다.
-// listing_range: 관찰 기간이 끝났고 닫힌 PR 목록의 페이지 한도가 그 PR 의 머지 시각까지 이르지 못한다. 시간이 지날수록 더 멀어진다
-export type FollowUp = { state: "observing" | "unavailable" | "complete"; checked_at: string | null; prs: number[]; final_reason?: "listing_range" }
 export type OriginalMerge = { repo: string; pr: number; merged_at: string | null; merge_sha?: string; follow_up?: FollowUp }
-// 머지된 PR 번호마다 수정이나 되돌림을 말한 커밋 글. 머지 뒤에는 바뀌지 않아 한 번만 읽는다
-export type Corrections = Map<number, string[]>
 export type FollowUpUpdate = { original: OriginalMerge; merge_sha?: string; follow_up: FollowUp }
 type Target = { host: string; slug: string }
 type Candidate = { pr: number; merged: number; title: string; body: string }

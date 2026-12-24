@@ -1,78 +1,19 @@
 // 질문 전달 기록의 읽기와 쓰기. 설계: docs/features/orch/instance-distribution/design.md 의 "질문 기록".
 // 흐름은 lib/distribution/relay.ts, 메시지 꼴과 판정은 core/relay.ts 가 소유한다.
 //
-// 기록: <orch 루트>/state/relay/<질문 번호>.json. 원격 인스턴스(role ask)와 맥(role relay)이 같은 꼴을 쓴다.
+// 기록: 상태 폴더 relay/ 의 <질문 번호>.json. 형식과 상태의 뜻은 relay.schema.ts 가, notice.json 은 relay-notice.schema.ts 가 정의한다.
 //   잠금은 인계 기록과 같은 저장소 인계 잠금(lib/distribution/handoff-records.ts 의 lockFile)이다. 바꾸는 쪽은 잠금 안에서 다시 읽고 고친다.
-//   state 는 open 에서 answered(맥의 답) 나 closed(원격 세션, worker, 가져오기의 닫힘) 로 바뀐다. 원격 쪽은 한 번만 바뀐다.
-//   맥 쪽은 답한 뒤에도 늦은 답(RELAY-LATE), 닫힘 알림, 되돌아온 인계로 closed 가 되고, 원격이 더 높은 버전을 보내면 open 으로 다시 열린다.
 //   기록은 그 기능이 끝날 때까지 지우지 않는다. 정리(cleanup/steps/state.ts)는 relayCleanupCandidates 가 고른 기록만 옮긴다.
-// 칸
-//   id, role, handoff, issue, item(원격만), peer(상대 id), kind, rev, body, hash, title(맥만. 이슈 제목)
-//   worker             { dispatch, message } 질문한 worker. 코디네이터가 스스로 묻는 질문은 없다
-//   state, answer, answerHash, answeredBy(mac|session|worker|pull)
-//   followup, followupHash  원격이 받은 되물음
-//   sentAt, retriedAt, ackedAt, unreachableAt     원격 쪽 질문 송신의 시각
-//   answerSentAt, answerRetriedAt, answerAckedAt, answerNoticedAt, answerType   맥 쪽 답 송신의 시각
-//   closedSentAt, closedRetriedAt, closedAckedAt, closedNoticedAt, closedBy     원격 쪽 닫힘 알림의 시각
-//   resendDue          주소 변경으로 다시 보낼 차례(true). 다음 relayTick 이 보내고 지운다
-//   card, run          맥 쪽 승인 카드 id 와 카드를 올린 주 Run
-//   stepMark           원격 쪽이 바꾼 보드 단계의 번호와 바꾸기 전 표시. 그 항목의 첫 열린 질문만 적는다
-//   deliveredAt        원격 쪽에서 답을 worker 에게 전한 시각. noticedRun 은 worker 에게 전하지 못했다고 알린 주 Run 이다.
-//                      답이 있는데 deliveredAt 이 없으면 틱마다 다시 전하고(relay.ts 의 deliverAnswers), noticedRun 이 있으면 다시 알리지 않는다.
-//                      worker 가 끝나기 전에 알렸으면 Run 뒤에 ` retrying` 을 붙이고, 끝났을 때 한 번 더 알린다
-//   blocked            맥 쪽 답이 비공개 낱말 검사에 걸린 횟수. 두 번째부터 원격 세션에서 답하라고 안내한다
 
 import { existsSync, readdirSync, readFileSync } from "node:fs"
 import { join } from "node:path"
-import { isRelayId, type AnswerType, type ClosedBy, type RelayKind } from "../../core/relay.ts"
+import { isRelayId } from "../../core/relay.ts"
 import { jsonOf, saveText, savedText } from "../fs.ts"
 import { handOverStatePath, stateFile, type StateFile } from "../state-layout.ts"
+import { parseRelay, type RelayRecord } from "./relay.schema.ts"
+import { parseRelayNotice, type RelayNotice } from "./relay-notice.schema.ts"
 
-export type RelayState = "open" | "answered" | "closed"
-export type StepMark = { number: number; mark: "auto" | "ask" | "wait" | null; condition: string | null }
-export type RelayRecord = {
-  version: 1
-  id: string
-  role: "ask" | "relay"
-  handoff: string
-  issue: string
-  item?: string
-  peer: string
-  kind: RelayKind
-  rev: number
-  body: string
-  hash: string
-  title?: string
-  worker?: { dispatch: string; message: string }
-  state: RelayState
-  answer?: string
-  answerHash?: string
-  answeredBy?: "mac" | ClosedBy
-  answerType?: AnswerType
-  followup?: string
-  followupHash?: string
-  sentAt?: string
-  retriedAt?: string
-  ackedAt?: string
-  unreachableAt?: string
-  answerSentAt?: string
-  answerRetriedAt?: string
-  answerAckedAt?: string
-  answerNoticedAt?: string
-  closedSentAt?: string
-  closedRetriedAt?: string
-  closedAckedAt?: string
-  closedNoticedAt?: string
-  closedBy?: ClosedBy
-  resendDue?: boolean
-  card?: string
-  run?: string
-  stepMark?: StepMark
-  deliveredAt?: string
-  noticedRun?: string
-  blocked?: number
-  updatedAt: string
-}
+export type { RelayRecord } from "./relay.schema.ts"
 
 const relayFile = (repo: string, name: string): StateFile => stateFile(repo, "relay", name)
 
@@ -83,7 +24,7 @@ export function readRelays(repo: string): RelayRecord[] {
     for (const name of readdirSync(dir)) {
       if (!name.endsWith(".json") || !isRelayId(name.slice(0, -5))) continue
       try {
-        found.push(JSON.parse(readFileSync(join(dir, name), "utf8")) as RelayRecord)
+        found.push(parseRelay(JSON.parse(readFileSync(join(dir, name), "utf8"))))
       } catch {
         // 반쯤 쓴 파일은 없다(rename). 깨진 파일은 건너뛰고 다음 정리에 맡긴다
       }
@@ -96,7 +37,7 @@ export function readRelays(repo: string): RelayRecord[] {
 export function readRelay(repo: string, id: string): RelayRecord | null {
   if (!isRelayId(id)) return null
   const text = savedText(relayFile(repo, `${id}.json`))
-  return text === null ? null : (JSON.parse(text) as RelayRecord)
+  return text === null ? null : parseRelay(JSON.parse(text))
 }
 
 export function writeRelay(repo: string, record: RelayRecord): void {
@@ -106,12 +47,11 @@ export function writeRelay(repo: string, record: RelayRecord): void {
 
 // 루프가 마지막으로 열린 질문을 알린 주 Run. 주 Run 이 바뀌면 카드의 run 을 옮기고 다시 알린다
 export function readNoticeRun(repo: string): string | null {
-  const data = jsonOf(relayFile(repo, "notice.json")) as { run?: unknown } | null
-  return typeof data?.run === "string" ? data.run : null
+  return parseRelayNotice(jsonOf(relayFile(repo, "notice.json")))?.run ?? null
 }
 
 export function writeNoticeRun(repo: string, run: string): void {
-  saveText(relayFile(repo, "notice.json"), JSON.stringify({ run }) + "\n")
+  saveText(relayFile(repo, "notice.json"), JSON.stringify({ run } satisfies RelayNotice) + "\n")
 }
 
 // 정기 정리가 옮길 기록. 원격 쪽은 그 보드 항목이 끝났거나(없거나 done) 가져오기로 넘어갔고, 맥 쪽은 넘김 장부의 그 인계 줄이 끝났으며,

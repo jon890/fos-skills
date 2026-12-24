@@ -11,21 +11,13 @@
 // 다만 앞서 미해결 리뷰로 알린 PR(told)은 스레드가 풀렸는지 모르므로 unknown 이다. 이유가 바뀌었다고 다시 알리지 않는다.
 
 import { currentChecks } from "./checks.ts"
-import { isObject } from "./json.ts"
+import { REASONS } from "./stuck-prs.schema.ts"
+import type { StuckReason, StuckRecord } from "./stuck-prs.schema.ts"
 import type { VerificationStatus } from "./verification.ts"
 
 export const STUCK_MIN = 60
 export const STUCK_MS = STUCK_MIN * 60_000
 
-// 이유와 알림에 쓰는 이름. 순서가 고르는 순서이고 알림에 적는 순서다
-export const REASONS = {
-  conflict: "충돌",
-  threads: "미해결 리뷰",
-  verification: "검증 실패",
-  draft: "Draft 인데 CI 통과",
-  queue: "Ready 인데 머지 큐에 없음",
-} as const
-export type StuckReason = keyof typeof REASONS
 const ORDER = Object.keys(REASONS) as StuckReason[]
 
 export type StuckFacts = {
@@ -109,20 +101,6 @@ export function lastMove(updatedAt: string | undefined, rollup: unknown, head: s
 }
 
 // ---- 되풀이 억제 ----
-
-// prs 는 마지막으로 알린 이유, sentAt 은 마지막으로 보낸 시각(ms)이다. 파일 형식은 docs/data-schema.md 의 stuck-prs.json 이다
-export type StuckRecord = { sentAt: number | null; prs: Record<string, StuckReason> }
-
-export function readStuckRecord(value: unknown): StuckRecord {
-  const raw = isObject(value) ? value : {}
-  const at = Date.parse(text(raw.sent_at))
-  const prs = isObject(raw.prs) ? Object.entries(raw.prs).filter((entry): entry is [string, StuckReason] => typeof entry[1] === "string" && Object.hasOwn(REASONS, entry[1])) : []
-  return { sentAt: Number.isFinite(at) ? at : null, prs: Object.fromEntries(prs) }
-}
-
-export function stuckRecordText(record: StuckRecord): string {
-  return `${JSON.stringify({ sent_at: record.sentAt === null ? null : new Date(record.sentAt).toISOString(), prs: record.prs })}\n`
-}
 
 // kept 는 보내지 않았을 때 남길 기록이고, send 가 있으면 보낸 뒤에 sent 를 남긴다.
 // 새로 멈췄거나 이유가 바뀐 PR 이 있고 마지막 알림에서 STUCK_MS 가 지났을 때만 보낸다. 보낼 때는 지금 멈춘 PR 을 모두 적는다

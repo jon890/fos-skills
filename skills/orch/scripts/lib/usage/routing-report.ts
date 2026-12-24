@@ -9,7 +9,7 @@
 import { canonicalModel, usedModel } from "../../core/model-names.ts"
 import { mixedRecord } from "../../core/routing-candidates.ts"
 import { NO_PRICE, NO_TOKENS, recordCost, recordTokens, type Missing, type Prices } from "../../core/task-cost.ts"
-import type { RoutingRecord, SizeBucket } from "./routing-log.ts"
+import type { RoutingRecord, SizeBucket } from "./routing-log.schema.ts"
 
 export type { Prices } from "../../core/task-cost.ts"
 export type ReviewSummary = { samples: number; means: Record<string, number> }
