@@ -86,11 +86,12 @@ export function kindByPath(path: string): Kind | null {
 
 // 용어집의 자리는 프로젝트마다 docs/glossary.md 하나다. 다른 자리면 옮길 경로를 낸다
 function glossaryMove(kind: string | null | undefined, path: string): string | null {
-  if (kind !== "glossary") return null
+  // 하위 프로젝트의 폴더 이름이 docs 여도 그 아래의 docs/glossary.md 는 맞는 자리다
+  if (kind !== "glossary" || /(?:^|\/)docs\/glossary\.md$/.test(path)) return null
   const dirs = path.split("/").slice(0, -1)
   const docs = dirs.indexOf("docs")
   const place = [...(docs < 0 ? dirs : dirs.slice(0, docs)), "docs", "glossary.md"].join("/")
-  return place === path ? null : `용어집의 자리는 ${place} 하나다 → git mv 로 옮기고 이 파일을 가리키던 링크를 고친다`
+  return `용어집의 자리는 ${place} 하나다 → git mv 로 옮기고 이 파일을 가리키던 링크를 고친다`
 }
 
 function markersOf(text: string, hidden: boolean[]): Marker[] {
@@ -347,20 +348,32 @@ function sizeOf(lines: Line[]): number {
   return lines.filter((line) => !TABLE_RULE.test(line.code ? line.raw : line.text)).reduce((sum, line) => sum + contentOf(line).length, 0)
 }
 
-// 처음 옮길 때 남은 절이 옛 내용 그대로인지 본다. 절 이름과 자리는 양식에 맞춰 바뀌므로 줄로 찾는다.
-// 표, 목록, 코드의 줄이 모두 기준 문서에 있으면 그 줄이 있던 절들의 글자 수 합을, 하나라도 없으면 null 을 낸다
-function movedFrom(sections: Section[], old: Doc): number | null {
-  const places = new Map<string, Set<string>>()
-  for (const section of old.sections) for (const line of section.lines) places.set(contentOf(line), (places.get(contentOf(line)) ?? new Set()).add(section.key))
-  const from = new Set(sections.map((section) => section.key))
-  for (const line of sections.flatMap((section) => section.lines)) {
-    const shaped = line.code ? !/^\s*(?:`{3}|~{3})/.test(line.raw) : (hasCellSeparator(line.text) && !TABLE_RULE.test(line.text)) || /^\s*[-*+]\s/.test(line.text)
-    if (!shaped || contentOf(line) === "") continue
-    const found = places.get(contentOf(line))
-    if (!found) return null
-    for (const key of found) from.add(key)
+// 줄을 다른 문서에서 찾을 때 쓰는 내용. 코드 블록의 첫 줄은 울타리뿐이라 블록 전체로 찾는다
+function evidenceOf(section: Section): Map<number, string> {
+  const out = new Map(section.lines.map((line) => [line.at, contentOf(line)]))
+  for (const block of codeBlocks(section.lines)) out.set(block[0].at, block.map(contentOf).join("\n"))
+  return out
+}
+
+// 처음 옮길 때 남은 절의 위반이 옛 문서의 어느 절에서 왔는지 찾는다. 절 이름과 자리는 양식에 맞춰 바뀌므로 위반이 난 줄로 찾는다.
+// 옛 줄 하나는 한 번만 쓴다. 옛 문서에 없던 위반이 있으면 null 을 낸다
+function sourceFinder(doc: Doc, found: Found[], old: Doc) {
+  const pool = new Map<string, string[]>()
+  for (const section of old.sections) for (const text of evidenceOf(section).values()) if (text) pool.set(text, [...(pool.get(text) ?? []), section.key])
+  const evidence = new Map(doc.sections.flatMap((section) => [...evidenceOf(section)]))
+  return (key: string): Set<string> | null => {
+    const from = new Set(old.sections.some((section) => section.key === key) ? [key] : [])
+    let missing = false
+    for (const line of new Set(found.filter((v) => v.section === key).map((v) => v.line))) {
+      const left = pool.get(evidence.get(line) ?? "") ?? []
+      if (left.length === 0) missing = true
+      else {
+        const known = left.findIndex((name) => from.has(name))
+        from.add(left.splice(Math.max(known, 0), 1)[0])
+      }
+    }
+    return missing ? null : from
   }
-  return sizeOf(old.sections.filter((section) => from.has(section.key)).flatMap((section) => section.lines))
 }
 
 type Measure = { size: number; count: number }
@@ -416,6 +429,10 @@ export function compareDoc(path: string, text: string, base: { path: string; tex
 
   const listed = new Set(marker?.remaining)
   const listedBefore = new Set(oldMarker?.remaining)
+  const sourcesOf = old && !oldMarker ? sourceFinder(doc, found, old) : null
+  const allSources = new Set<string>()
+  let total = 0
+  const sum = (keys: Iterable<string>) => [...keys].reduce((all, key) => all + (before.get(key)?.size ?? 0), 0)
   for (const key of listed) {
     const line = marker!.at
     const size = now.get(key)
@@ -424,17 +441,26 @@ export function compareDoc(path: string, text: string, base: { path: string; tex
       out.push(violation(path, line, "FORM_REMAINING", `${key} → 다 고쳤다. 남은 절 목록에서 지운다`))
       continue
     }
-    const own = doc.sections.filter((section) => section.key === key)
-    const limit = oldMarker ? (listedBefore.has(key) && was ? was.size : null) : old && movedFrom(own, old)
-    if (limit === null) {
-      out.push(violation(path, line, "FORM_REMAINING", `${key} → 남은 절을 새로 더할 수 없다. 그 절의 위반을 고친다`))
+    // 같은 절에 있던 위반이면 수와 글자 수로 비교한다. 처음 옮길 때는 옛 문서의 다른 절에서 온 줄도 받는다
+    const same = was && (oldMarker ? listedBefore.has(key) : was.count > 0) ? was : null
+    const sources = sourcesOf?.(key) ?? null
+    if (!same && !sources) {
+      const why = sourcesOf ? "기준 문서에 없던 위반이 있다. 그 위반을 고치거나, 이름을 바꾼 절이면 옛 줄 그대로 둔다" : "그 절의 위반을 고친다"
+      out.push(violation(path, line, "FORM_REMAINING", `${key} → 남은 절을 새로 더할 수 없다. ${why}`))
       listed.delete(key)
       continue
     }
-    const at = own[0].at
-    if (oldMarker && size.count > was!.count) out.push(violation(path, at, "FORM_REMAINING", `${key} → 위반이 ${was!.count}건에서 ${size.count}건으로 늘었다. 더한 내용을 원본으로 옮긴다`))
+    const grown = same && size.count > same.count && !sources
+    const limit = Math.max(same && !grown ? same.size : 0, sources ? sum(sources) : 0)
+    for (const name of sources ?? [key]) allSources.add(name)
+    total += size.size
+    const at = doc.sections.find((section) => section.key === key)!.at
+    if (grown) out.push(violation(path, at, "FORM_REMAINING", `${key} → 위반이 ${was!.count}건에서 ${size.count}건으로 늘었다. 더한 내용을 원본으로 옮긴다`))
     else if (size.size > limit) out.push(violation(path, at, "FORM_REMAINING", `${key} → 글자 수가 ${limit}자에서 ${size.size}자로 늘었다. 남은 절에는 내용을 더하지 않는다`))
   }
+  // 옛 절 하나를 여러 절로 나누며 저마다 늘리면 절마다 비교해서는 보이지 않는다
+  if (sourcesOf && total > sum(allSources) && !out.some((v) => v.code === "FORM_REMAINING"))
+    out.push(violation(path, marker!.at, "FORM_REMAINING", `남은 절을 모두 더한 글자 수가 ${sum(allSources)}자에서 ${total}자로 늘었다 → 남은 절에는 내용을 더하지 않는다`))
 
   // 옮긴 문서에 다른 PR 이 먼저 넣은 위반은 이 PR 의 몫이 아니다. 기준의 목록에 있던 절은 여기에 들지 않는다
   const inherited = new Map<string, number>()

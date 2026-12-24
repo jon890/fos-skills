@@ -103,6 +103,7 @@ describe("새 문서는 양식을 지키면 통과하고 어기면 막는다", (
     ["흐름 문서", "docs/flow.md", FLOW + mark("flow")],
     ["용어집", "docs/glossary.md", GLOSSARY + mark("glossary")],
     ["하위 프로젝트의 용어집", "backend/docs/glossary.md", GLOSSARY + mark("glossary")],
+    ["폴더 이름이 docs 인 하위 프로젝트의 용어집", "apps/docs/docs/glossary.md", GLOSSARY + mark("glossary")],
     ["ADR", "docs/adr/001-queue.md", ADR],
   ]
   for (const [name, path, text] of good)
@@ -372,6 +373,46 @@ describe("남은 절은 줄어들기만 한다", () => {
     assert.equal(from(moved, before).code, 0)
     assert.match(from(moved.replace("| `b.ts` |", "| `c.ts` |"), before).out.join("\n"), /옛 목록 → 남은 절을 새로/)
     assert.match(from(moved.replace("설명.", "설명. 옮기면서 더 적는다."), before).out.join("\n"), /글자 수가 .* 늘었다/)
+  })
+
+  test("처음 옮길 때 같은 이름의 절은 일부 행만 고치거나 줄여도 목록에 둘 수 있다", () => {
+    const before = doc(two).replace(/<!--[\s\S]*-->/, "")
+    for (const rows of [two.replace("`a.ts`", "`a/`"), two.replace("| 가 |", "| |")]) {
+      const r = from(doc(rows, "옛 목록"), before)
+      assert.equal(r.code, 0, r.all)
+    }
+  })
+
+  test("처음 옮길 때 스키마 목차의 한 행에만 정의 링크를 더해도 나머지는 목록에 둘 수 있다", () => {
+    const file = "docs/data-schema.md"
+    const old = SCHEMA("| 주문 | 주문 엔티티의 설명 |\n| 결제 | 결제 엔티티의 설명 |")
+    const next = old.replace("주문 엔티티의 설명", "[Order](../src/Order.java)") + mark("data-schema", "저장 형식 목차")
+    for (const before of [old, old.replace("## 저장 형식 목차", "## 저장 위치")]) {
+      const r = changed({ [file]: before }, { [file]: next })
+      assert.equal(r.code, 0, r.all)
+    }
+  })
+
+  test("처음 옮길 때도 남은 절의 내용이나 위반을 더하면 막는다", () => {
+    const plain = (text: string) => text.replace(/<!--[\s\S]*-->/, "")
+    // 표 머리가 같은 절이 또 있어도 그 절의 크기는 세지 않는다
+    const twin = "\n## 다른 목록\n\n| 이름 | 역할 |\n| --- | --- |\n| `src/` | 실행 코드를 길게 설명한 행이다 |\n"
+    const before = plain(doc(two)) + twin
+    const after = (text: string) => text.replace("<!--", `${twin}\n<!--`)
+    assert.equal(from(after(doc(two, "옛 목록")), before).code, 0)
+    assert.match(from(after(doc(two, "옛 목록").replace("설명.", "설명. 새로 적은 문장이다.")), before).out.join("\n"), /글자 수가 .* 늘었다/)
+    assert.match(from(after(doc("| `a.ts` | 가 |\n".repeat(3), "옛 목록")), before).out.join("\n"), /위반이 2건에서 3건으로 늘었다/)
+  })
+
+  test("처음 옮길 때 옛 절 하나를 둘로 나누며 저마다 내용을 더하면 막는다", () => {
+    const before = doc(two)
+      .replace(/<!--[\s\S]*-->/, "")
+      .replace("## 옛 목록", "## 디렉터리 책임")
+    const part = (title: string, row: string, text = "") => `\n## ${title}\n${text}\n| 이름 | 역할 |\n| --- | --- |\n${row}\n`
+    const [a, b] = two.trim().split("\n")
+    const split = (text: string) => STRUCTURE + part("앞", a, text) + part("뒤", b, text) + mark("code-architecture", "앞", "뒤")
+    const more = "\n더 적었다.\n"
+    assert.match(from(split(more), before).out.join("\n"), /모두 더한 글자 수가 .* 늘었다/)
   })
 
   test("다른 PR 이 옮긴 문서에 먼저 넣은 위반은 PR 밖 위반으로 알린다", () => {
