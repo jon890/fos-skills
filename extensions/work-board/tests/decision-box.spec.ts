@@ -330,3 +330,7 @@ test("doing 항목의 끝나지 않은 단계가 stepAt 부터 idle_min 넘게 w
   const old = item({ stepAt: undefined })
   assert.equal(workerNoneText(old, stepRows(old), at, 30), "⚙ worker 없음 (wt-a)")
 })
+
+test("'ve 없는 한도 문구와 증액 요청 창도 계정 한도로 줄인다", () => {
+  for (const error of ["You hit your weekly limit", "Request a limit increase from your owner"]) assert.equal(errorSummary({ body: "", payload: { error } }), "계정 한도", error)
+})

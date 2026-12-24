@@ -326,7 +326,7 @@ export function alertNoteText(m) {
 }
 
 // 계정 한도 문구. skills/orch/scripts/lib/worker/sessions.ts 의 LIMIT_LINE 과 같다
-const LIMIT_LINE = /usage limit reached|you['’]ve hit your\b.*\blimit|out of credits/iu
+const LIMIT_LINE = /usage limit reached|you['’]ve hit your\b.*\blimit|^\s*you hit your (?:weekly|daily|monthly|usage) limit\b|^\s*request a limit increase from your\b|out of credits/imu
 
 // 오류 알림의 요약. 분류어(계정 한도, 모델 용량 부족)나, 분류하지 못하면 오류 첫 줄이다(스펙 D14)
 export function errorSummary(m) {
@@ -1220,11 +1220,17 @@ export function pressToast(reason) {
 
 // ---- 읽기 ----
 
+// 실패한 명령의 오류 첫 줄. orch 가 앞에 붙이는 옛 설치본 안내(STALE-BUNDLE)는 실패한 이유가 아니라 건너뛴다
+function firstErrorLine(text) {
+  const lines = text.trim().split("\n")
+  return lines.find((line) => line && !line.startsWith("STALE-BUNDLE ")) || lines[0]
+}
+
 // 창의 명령은 모두 시작 폴더에서 돈다. 세션이 다른 저장소로 cd 해도 git, gh 조회가 그 저장소를 보지 않는다
 async function run($, argv, timeoutMs = COMMAND_TIMEOUT_MS) {
   const cwd = await startFolder($)
   const { exitCode, stdout, stderr, isStdoutTruncated } = await $.process.run(argv, cwd ? { timeoutMs, cwd } : { timeoutMs })
-  if (exitCode !== 0) throw new Error((stderr || stdout || "종료 코드 " + exitCode).trim().split("\n")[0])
+  if (exitCode !== 0) throw new Error(firstErrorLine(stderr || stdout || "종료 코드 " + exitCode))
   if (isStdoutTruncated) throw new Error("명령 출력이 4 MiB 한도에서 잘렸어요")
   return stdout
 }
@@ -1278,6 +1284,7 @@ export async function startFolder($) {
 // 시작 폴더가 워크트리여도 같은 board.json 을 읽도록, 주 checkout 의 root 를 찾는다
 let rootCwd = null
 let rootDir = ""
+let rootRetryAt = Infinity // git 조회가 실패했을 때 다시 찾을 시각. git 저장소가 아니거나 찾았으면 다시 찾지 않는다
 export function mainRoot(commonDir) {
   const dir = String(commonDir || "")
     .trim()
@@ -1286,13 +1293,15 @@ export function mainRoot(commonDir) {
 }
 async function boardRoot($) {
   const cwd = await startFolder($)
-  if (cwd !== rootCwd) {
+  if (cwd !== rootCwd || now >= rootRetryAt) {
+    if (cwd !== rootCwd) feedbackCount = 0
     rootCwd = cwd
-    feedbackCount = 0
+    rootRetryAt = Infinity
     try {
       rootDir = mainRoot(await run($, ["git", "rev-parse", "--path-format=absolute", "--git-common-dir"]))
-    } catch {
+    } catch (failure) {
       rootDir = ""
+      if (!/not a git repository/i.test(String(failure.message || failure))) rootRetryAt = now + LIVE_MS
     }
   }
   return rootDir
@@ -1331,10 +1340,15 @@ async function loadFile($) {
     }
     if (base) candidates = [base + "/" + BOARD_FILE]
   }
+  let unreadable = ""
   for (const candidate of candidates) {
     if (await $.fs.exists(candidate)) {
       found = candidate
-      text = await $.fs.read(candidate)
+      try {
+        text = await $.fs.read(candidate)
+      } catch (failure) {
+        unreadable = String((failure && failure.message) || failure)
+      }
       break
     }
   }
@@ -1350,8 +1364,8 @@ async function loadFile($) {
       }
     }
   }
-  if (resolved.error) {
-    board = { items: [], error: resolved.error }
+  if (resolved.error || unreadable) {
+    board = { items: [], error: resolved.error || unreadable }
     boardPath = ""
     raw = ""
   } else if (!found) {
@@ -1365,6 +1379,8 @@ async function loadFile($) {
       board = JSON.parse(text)
       const problem = boardFormatProblem(board)
       if (problem) board = { items: [], error: problem }
+      // orch 의 보드 읽기처럼 객체가 아닌 항목은 뺀다. 하나가 깨져도 창과 /board 명령이 살아 있어야 한다
+      if (Array.isArray(board?.items)) board.items = board.items.filter((item) => item && typeof item === "object" && !Array.isArray(item))
     } catch (failure) {
       board = { items: [], error: String(failure && failure.message ? failure.message : failure) }
     }
@@ -1859,12 +1875,14 @@ async function pressApproval($, entry, action, note, origin) {
     const root = (await boardRoot($)) || (await startFolder($))
     await run($, approvalArgv($.plugin.root, root, entry, action, note, origin), PRESS_TIMEOUT_MS)
     approvals = { ...approvals, open: approvals.open.filter((e) => !sameApproval(e, entry)) }
+    if (approvalForm && sameApproval(approvalForm, entry)) approvalForm = null
     $.ui.toast(pressLabel[action] + " 보냈어요: " + entry.title)
   } catch (failure) {
+    // 보내는 동안 글칸을 그리지 않아 적은 글이 사라진다. 다시 보낼 수 있게 글칸에 도로 넣는다
+    if (note && approvalForm && sameApproval(approvalForm, entry) && approvalForm.action === action) approvalForm = { ...approvalForm, note }
     $.ui.toast(pressToast(String(failure.message || failure)))
   } finally {
     if (armed?.key === approvalKey(entry, "approve")) armed = null
-    if (approvalForm && sameApproval(approvalForm, entry) && approvalForm.action === "revise") approvalForm = null
     try {
       await loadApprovals($)
     } finally {
@@ -2317,6 +2335,7 @@ export function register(on) {
       // worker 줄. 머리 주석의 workers 설명이 규칙이다. 완료 항목은 작업 중 줄만 그린다(옛 항목의 줄 하나는 그리지 않는다)
       const allRows = workerRowsFor(item, live.workers)
       const working = allRows.filter((row) => row.status === "working" && !(done && row.legacy))
+      const itemPrs = ownPrs(item, live.prs, rootDir)
       const activity = boardActivity(
         done ? working : allRows,
         rows.map((row) => ({ ...row, number: parseStep(row.text)?.number })),
@@ -2336,7 +2355,6 @@ export function register(on) {
           const label = Text({ key, color: "yellow", wrap: "wrap", children: [(row.legacy ? "⚙ worker " : "⚙ ") + workerRowLine(row, itemPrs), ...(row.live ? noteTexts(row.live) : [])] })
           return indent(key, 2, workerActivityLine(item.id + "-" + key, label, activity.workers.get(row)))
         }
-      const itemPrs = ownPrs(item, live.prs, rootDir)
         if (row.status === "lost") return indent(key, 2, Text({ key, color: "red", wrap: "wrap", children: ["⚠ 끊김 " + (ROLE_LABELS[row.role] || row.role) + " " + row.worktree] }))
         return indent(key, 2, Text({ key, dimColor: true, wrap: "wrap", children: ["✓ " + workerRowLine({ ...row, live: null }, itemPrs)] }))
       }
@@ -2558,6 +2576,7 @@ export function register(on) {
                   2,
                   Input({
                     key: "approval-note:" + entry.id + ":" + entry.version,
+                    ...(approvalForm.note ? { value: approvalForm.note } : {}),
                     label: "고칠 내용",
                     placeholder: "무엇을 고칠지 적으세요",
                     submitLabel: "보내기",
@@ -2578,6 +2597,7 @@ export function register(on) {
                   2,
                   Input({
                     key: approvalKey(entry, "decline-note"),
+                    ...(approvalForm.note ? { value: approvalForm.note } : {}),
                     label: "이유 (선택)",
                     placeholder: "보내지 않는 이유를 적을 수 있어요",
                     submitLabel: "보내지 않음 확인",
