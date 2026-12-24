@@ -24,7 +24,7 @@ import { git } from "../../scripts/lib/git.ts"
 import { shSplit } from "../../scripts/lib/py.ts"
 import { stripHeredocs } from "../shell-text.ts"
 
-const SEPARATORS = [";", "\n", "&&", "||", "|"]
+const SEPARATORS = [";;", ";", "\n", "&&", "||", "|"]
 const OPTIONS_WITH_VALUE = new Set(["-b", "-B", "--reason"])
 const WRAPPERS = new Set(["sudo", "env", "command"])
 const SUDO_WITH_VALUE = new Set([
@@ -109,6 +109,24 @@ function loopValues(words: string[], vars: Vars): string[] | null {
   return values
 }
 
+// 남은 조각의 맨 앞이 `|` 로 이어지는가
+const endsPiped = (rest: (Segment | null)[]) => rest.at(-1)?.join === "|"
+
+type Block = {
+  // 묶음 앞의 폴더. 안의 cd 는 돌지 않았을 수 있어 닫을 때 다시 후보로 넣는다
+  before: string[]
+  // if 의 조건을 지난 폴더. 조건의 cd 가 성공하고도 else 로 갈 수 있다
+  tested: string[]
+  // 끝난 갈래마다 남긴 폴더. null 은 case 의 첫 갈래 앞이다
+  ends: string[] | null
+  // 안의 명령이 이 셸에서 꼭 한 번 도는가. 늘 도는 `{ }`, else 가 있는 if, `*)` 가 있는 case 다
+  always: boolean
+  // `&&`, `||`, 파이프, 함수 이름 뒤라 통째로 돌지 않거나 하위 셸에서 돌 수 있는가
+  maybe: boolean
+  // case 가 열린 괄호 수. 갈래의 `)` 를 하위 셸의 `)` 와 가린다. 다른 묶음은 null 이다
+  depth: number | null
+}
+
 // for 의 값 하나를 따라가는 상태. 폴더와 변수 값이 짝지어 있어야 `cd $r` 뒤의 `$r` 을 다른 폴더와 섞지 않는다
 type State = {
   vars: Vars
@@ -116,11 +134,32 @@ type State = {
   bases: string[]
   // 열린 괄호마다 닫힐 때 돌아갈 폴더. 인자 안의 `$(` 처럼 명령 앞이 아닌 괄호는 null 이고 폴더를 되돌리지 않는다
   scopes: (string[] | null)[]
-  // 열린 if, while, for, case, `{` 마다 그 앞의 폴더. 안의 cd 는 돌지 않았을 수 있어 else, 다음 갈래, 닫는 낱말에서 다시 후보로 넣는다
-  blocks: string[][]
+  // 열린 if, while, for, case, `{`
+  blocks: Block[]
 }
 
+// 갈래가 exit 로 끝나면 그 뒤로 이어지는 폴더가 없어 bases 가 빈다
 const merge = (...lists: string[][]) => [...new Set(lists.flat())].slice(0, MAX_BASES)
+
+function openBlock({ bases, blocks, scopes }: State, kind: "{" | "case" | "", maybe: boolean): void {
+  blocks.push({ before: bases, tested: [], ends: kind === "case" ? null : [], always: kind === "{", maybe, depth: kind === "case" ? scopes.length : null })
+}
+
+// 다음 갈래로 간다. 앞 갈래에서 옮긴 폴더는 묶음을 닫을 때 쓴다
+function nextBranch(state: State, last: boolean): void {
+  const block = state.blocks.at(-1)
+  if (!block) return
+  block.ends = block.ends === null ? [] : merge(block.ends, state.bases)
+  block.always ||= last
+  state.bases = merge(block.before, block.tested)
+}
+
+function closeBlock(state: State, piped: boolean): void {
+  const block = state.blocks.pop()
+  if (!block) return
+  const skipped = block.always && !block.maybe && !piped ? [] : merge(block.before, block.tested)
+  state.bases = merge(skipped, block.ends ?? [], state.bases)
+}
 
 // for 의 값마다 상태를 하나씩 둔다
 function loopStates(words: string[], states: State[]): State[] {
@@ -130,7 +169,7 @@ function loopStates(words: string[], states: State[]): State[] {
     vars: new Map(state.vars).set(name, value),
     bases: state.bases,
     scopes: [...state.scopes],
-    blocks: [...state.blocks],
+    blocks: state.blocks.map((block) => ({ ...block })),
   })
   const out = new Map<string, State>()
   for (const state of states) {
@@ -150,12 +189,13 @@ function startsComment(command: string, index: number): boolean {
   return " \t\n;|&()<>".includes(command[index - 1])
 }
 
-type Segment = { text: string; piped: boolean }
+type Segment = { text: string; piped: boolean; join: string }
 
-// command 는 heredoc 본문을 지운 글이다. piped 는 `|` 의 앞이나 뒤에 물린 조각이다
+// command 는 heredoc 본문을 지운 글이다. join 은 앞 구분자이고, piped 는 `|` 의 앞이나 뒤에 물린 조각이다
 function splitSegments(command: string): Segment[] {
   const segments: Segment[] = []
   let piped = false
+  let join = ""
   let current = ""
   let quote = ""
   let i = 0
@@ -199,7 +239,8 @@ function splitSegments(command: string): Segment[] {
     }
     const separator = SEPARATORS.find((item) => command.startsWith(item, i))
     if (separator) {
-      segments.push({ text: current, piped: piped || separator === "|" })
+      segments.push({ text: current, piped: piped || separator === "|", join })
+      join = separator
       piped = separator === "|"
       current = ""
       i += separator.length
@@ -208,7 +249,7 @@ function splitSegments(command: string): Segment[] {
     current += char
     i += 1
   }
-  segments.push({ text: current, piped })
+  segments.push({ text: current, piped, join })
   return segments
 }
 
@@ -391,40 +432,71 @@ export function judge(command: string, cwd: string, env: NodeJS.ProcessEnv = pro
     roots.set(directory, root)
     return root
   }
+  let carried = ""
+  // case 의 갈래 무늬가 올 자리인가
+  let branching = false
+  // 함수 이름만 읽고 묶음을 아직 읽지 않았는가
+  let named = false
   // null 은 괄호가 닫힌 자리다
   const rest: (Segment | null)[] = splitSegments(stripHeredocs(command, "")).toReversed()
   while (rest.length > 0) {
     const next = rest.pop() ?? null
     if (next === null) {
-      for (const state of states) {
-        const saved = state.scopes.pop()
-        // 연 적 없는 `)` 는 case 의 갈래다. 앞 갈래의 cd 는 돌지 않았다
-        if (saved === undefined) state.bases = merge(state.blocks.at(-1) ?? state.bases, state.bases)
-        else state.bases = saved ?? state.bases
-      }
+      for (const state of states) state.bases = state.scopes.pop() ?? state.bases
       continue
     }
     let segment = next.text
-    let certain = !next.piped
+    // `&&` 뒤에서 줄을 바꾸면 빈 조각이 끼므로 그 앞 구분자를 이어받는다
+    const join = carried || next.join
+    carried = segment.trim() === "" && ["&&", "||", "|"].includes(join) ? join : ""
+    const piped = next.piped || join === "|"
+    const maybe = piped || join === "&&" || join === "||"
+    let certain = !piped
     let led = false
+    // 괄호와 묶음의 짜임은 상태마다 같다
+    const inCase = () => states[0].blocks.at(-1)?.depth === states[0].scopes.length
+    if (join === ";;") branching = true
+    // `(a)` 로 쓴 갈래의 여는 괄호는 하위 셸이 아니다
+    if (branching && inCase()) segment = segment.replace(/^\s*\(/, "")
     for (let lead = LEAD.exec(segment); lead; lead = LEAD.exec(segment)) {
       const word = lead[0].trim()
       for (const state of states) {
-        const { bases, blocks } = state
         if (lead[1]) state.vars.set(lead[1], /\$\(\S*/.exec(segment)?.[0] ?? "")
-        if (word.endsWith("(")) state.scopes.push(bases)
-        else if (word === "if" || word === "while" || word === "until" || word === "{") blocks.push(bases)
-        else if (word === "else" || word === "elif") state.bases = merge(blocks.at(-1) ?? bases, bases)
+        if (word.endsWith("(")) state.scopes.push(state.bases)
+        else if (word === "{") openBlock(state, "{", maybe || named)
+        else if (word === "if" || word === "while" || word === "until") openBlock(state, "", maybe)
+        else if (word === "else" || word === "elif") nextBranch(state, word === "else")
+        else if (word === "then") {
+          const block = state.blocks.at(-1)
+          if (block) block.tested = merge(block.tested, state.bases)
+        }
       }
+      // 함수 이름 뒤의 묶음은 부르기 전에는 돌지 않는다. 묶음이 다음 줄에 와도 같다
+      named = /\)$|^function\s/.test(word)
       // `! cd X` 는 실패했을 때 다음으로 간다
       if (word === "!") certain = false
       if (!word.endsWith("(")) led = true
       segment = segment.slice(lead[0].length)
     }
+    if (segment.trim() !== "") named = false
+    if (/^\s*case\s/.test(segment)) {
+      for (const state of states) openBlock(state, "case", maybe)
+      branching = true
+      segment = segment.replace(/(\sin\s+)\(/, "$1")
+    }
     const { at, opened } = closing(segment)
     if (at < segment.length) {
       // 괄호를 닫은 뒤의 글(`X=$(pwd) git ...` 의 git)은 바깥 폴더에서 도는 다음 명령이다
-      rest.push({ text: segment.slice(at + 1).replace(/^[^\s)]+/, ""), piped: next.piped }, null)
+      const after = { text: segment.slice(at + 1).replace(/^[^\s)]+/, ""), piped: next.piped, join: "" }
+      if (branching && inCase()) {
+        // 갈래의 `)` 다. `|` 로 나눈 무늬는 파이프가 아니다
+        branching = false
+        const last = /(?:^|[\s(])\*$/.test(segment.slice(0, at).trimEnd())
+        for (const state of states) nextBranch(state, last)
+        rest.push({ ...after, piped: endsPiped(rest) })
+        continue
+      }
+      rest.push(after, null)
       segment = segment.slice(0, at)
     }
     for (let i = 0; i < opened; i++) for (const state of states) state.scopes.push(null)
@@ -443,16 +515,19 @@ export function judge(command: string, cwd: string, env: NodeJS.ProcessEnv = pro
       }
     }
     if (tokens.length === 0) continue
-    if (tokens[0] === "case") for (const { blocks, bases } of states) blocks.push(bases)
+    if (tokens[0] === "esac") branching = false
     if (tokens[0] === "for" || tokens[0] === "select") {
-      for (const { blocks, bases } of states) blocks.push(bases)
+      for (const state of states) openBlock(state, "", maybe)
       states = loopStates(tokens, states)
     }
     for (const state of states) {
-      const { vars, bases, blocks } = state
+      const { vars } = state
       // read 가 넣는 값은 모른다. 옵션의 값이 이름처럼 보여도 모르는 쪽으로 둔다
       if (tokens[0] === "read") for (const name of tokens.slice(1)) vars.set(name, null)
-      if (tokens[0] === "fi" || tokens[0] === "done" || tokens[0] === "esac" || tokens[0] === "}") state.bases = merge(blocks.pop() ?? bases, bases)
+      if (tokens[0] === "fi" || tokens[0] === "done" || tokens[0] === "esac" || tokens[0] === "}") closeBlock(state, piped || tokens.includes("&"))
+      // 갈래 안에서 조건 없이 끝내면 그 뒤의 명령은 이 갈래에서 오지 않는다
+      if ((tokens[0] === "exit" || tokens[0] === "return") && tokens.length <= 2 && !maybe && state.blocks.length > 0) state.bases = []
+      const { bases } = state
       const parts = tokens.map((token) => expand(token, vars))
       const words = parts.map((part) => part.text)
       if (words[0] === "cd" && words.length > 1) {

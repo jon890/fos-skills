@@ -177,6 +177,43 @@ describe("block-worktree-path", () => {
       for (const command of [text, text.replace(/; /g, "\n").replace(/\b(then|do) |(\{) /g, "$1$2\n")]) assert.equal(await run(command), null, command)
   })
 
+  test("늘 도는 묶음과 끝내는 갈래는 옮긴 폴더만 남기고, 돌지 않을 수 있으면 원래 폴더도 본다", async () => {
+    const repo = makeRepo(true)
+    const other = makeRepo(true)
+    const plain = makeRepo(false)
+    const run = (command: string) => outcome({ cwd: repo, tool_input: { command } }, repo)
+    const add = `git worktree add ${slot(other)}`
+    for (const command of [
+      `{\n  cd ${other}\n  git fetch\n} >/dev/null\n${add}`,
+      `{ cd ${other}; } && ${add}`,
+      `if [ -d s ]; then\n  cd ${other}\nelse\n  exit 1\nfi\n${add}`,
+      `if [ -d s ]; then echo no; exit 1; else cd ${other}; fi; ${add}`,
+      `if [ -d s ]; then cd ${other}; elif [ -d t ]; then cd ${other}; else exit 1; fi; ${add}`,
+      `case $x in\n  a)\n    cd ${other}\n    ;;\n  *)\n    exit 1\n    ;;\nesac\n${add}`,
+    ])
+      assert.equal(await run(command), null, command)
+    for (const command of [
+      `[ -d s ] &&\n{\n  cd ${plain}\n}\ngit worktree add ../x`,
+      `{ cd ${plain}; } | cat; git worktree add ../x`,
+      `ls | { cd ${plain}; }; git worktree add ../x`,
+      `{ cd ${plain}; } &\ngit worktree add ../x`,
+      `{ exit 1; } | cat; git worktree add ../x`,
+      `go()\n{\n  exit 1\n}\ngit worktree add ../x`,
+      `go() { cd ${plain}; }\ngit worktree add ../x`,
+      "if [ -d s ]; then exit 1; fi; git worktree add ../x",
+      "if [ -d s ]; then ls; else [ -d t ] || exit 1; fi; git worktree add ../x",
+      "if [ -d s ]; then (exit 1); else exit 1; fi; git worktree add ../x",
+      `case $x in\n  (a) cd ${plain} ;;\n  (b) git worktree add ../x ;;\nesac`,
+      `case $x in (a) cd ${plain};; (b) git worktree add ../x;; esac`,
+      "case $x in (a) git worktree add ../x;; esac",
+      `case $x in a) (cd ${plain}; ls); git worktree add ../x;; esac`,
+      `(case $x in a) cd ${plain};; esac; git worktree add ../x)`,
+      `case $x in a) case $y in b) ls;; esac; (cd ${plain}); git worktree add ../x;; esac`,
+      `cd ${plain}; case $x in a) cd ${repo}; case $y in b) ls;; esac; (ls); git worktree add ../x;; esac`,
+    ])
+      assert.equal(denied(await run(command)), true, command)
+  })
+
   test("for 로 여러 저장소를 돌면 값마다 옮긴 폴더에서만 판정한다", async () => {
     const [a, b] = [makeRepo(true), makeRepo(true)]
     const names = `${basename(a)} ${basename(b)}`
