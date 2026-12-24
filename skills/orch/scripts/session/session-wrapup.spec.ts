@@ -34,6 +34,8 @@ let messages: Record<string, Json[]>
 let procs: { pid: number; command: string }[]
 let openPrs: string[]
 let calls: string[][]
+// 켜면 `ps -p`(루프 프로세스 확인)만 실패한다
+let psFails: boolean
 
 const ok = (stdout: string): RunResult => ({ code: 0, stdout, stderr: "", timedOut: false })
 const envelope = (result: unknown) => ok(JSON.stringify({ ok: true, result }))
@@ -52,6 +54,7 @@ function fake(argv: string[]): RunResult {
   }
   if (cmd === "orca" && argv.includes("check")) return envelope({ messages: messages[value("--run")] ?? [] })
   if (cmd === "ps" && argv.includes("-Ao")) return ok(procs.map((p) => `${p.pid} ${p.command}`).join("\n") + "\n")
+  if (cmd === "ps" && psFails) return { code: 1, stdout: "", stderr: "ps: 실패\n", timedOut: false }
   if (cmd === "ps") return ok(Number(value("-p")) === loopPid ? "node orch-loop.ts --foreground\n" : "")
   if (cmd === "gh") return ok(JSON.stringify(openPrs.map((headRefName) => ({ headRefName }))))
   if (cmd === "git") return { code: 128, stdout: "", stderr: "fatal: not a git repository\n", timedOut: false }
@@ -181,6 +184,7 @@ beforeEach(() => {
   procs = []
   openPrs = []
   calls = []
+  psFails = false
 })
 
 afterEach(() => {
@@ -408,6 +412,16 @@ describe("세션 마무리의 루프 종료", () => {
       assert.match(got.sections["루프 상태"][0], /^- ABSENT 끌 루프 없음 pid=/)
       assert.deepEqual(got.stopCalls, [])
     }
+  })
+
+  test("ps 가 루프 프로세스를 확인하지 못하면 Run 없는 세션에서 끌 루프가 없다고 내지 않고 FAILED 와 1 이다", async () => {
+    caller = null
+    psFails = true
+    register("r1")
+    write(state("loop.json"), { pid: loopPid, run: "r1", runs: ["r1"], repo, tick_sec: 60, alive_at: "2026-01-01T00:00:00Z" })
+    const got = await call()
+    assert.equal(got.code, 1, got.out)
+    assert.match(got.sections["루프 상태"][0], new RegExp(`^- FAILED ps 로 루프 프로세스인지 확인하지 못했다 pid=${loopPid}`))
   })
 
   test("정리 명령이 0 이 아니면 이미 나온 정리 줄을 두고 루프 종료를 시작하지 않으며 종료 코드 1 이다", async () => {

@@ -136,6 +136,12 @@ function runningLoop(repo: string): string {
   return ` pid=${state.pid ?? "-"} runs=${shown}`
 }
 
+// 심박이 오래된 루프가 아직 도는지 ps 로 확인하지 못했으면 그 pid 다. 확인했으면 null 이다
+function unknownLoop(repo: string): number | null {
+  const pid = Number(readLoop(repo)?.pid)
+  return !loopStatus(repo, Date.now()).alive && isLoopProcess(pid) === null ? pid : null
+}
+
 // 앞선 종료가 이 Run 의 등록만 빼고 끝나지 못했는가. stopRun 은 등록을 뺀 뒤 신호를 보내므로, 시간 초과면 등록 없이 이 Run 을 맡던 루프만 남는다.
 // 남은 등록이나 읽지 못한 등록 파일이 있으면 다른 Run 이 쓰는 루프일 수 있어 아니라고 본다
 function stopUnfinished(repo: string, run: string): boolean {
@@ -283,7 +289,9 @@ export async function main(argv: string[], deps: Deps = {}): Promise<number> {
   if (sweepFailed) loop = { line: `FAILED 정리가 실패해 루프 종료를 시작하지 않았다${runningLoop(repo)}`, code: 1 }
   else if (caller.kind === "unknown" || run === null) {
     const alive = runningLoop(repo)
-    if (!alive) loop = { line: "ABSENT 끌 루프 없음", code: 0 }
+    const unknown = unknownLoop(repo)
+    if (unknown !== null) loop = { line: `FAILED ps 로 루프 프로세스인지 확인하지 못했다 pid=${unknown}`, code: 1 }
+    else if (!alive) loop = { line: "ABSENT 끌 루프 없음", code: 0 }
     else if (caller.kind === "unknown") loop = { line: `FAILED ${ownFailed}${alive}`, code: 1 }
     else loop = { line: `UNBOUND 세션이 Run에 묶이지 않아 끄지 못했다${alive}`, code: 4 }
   } else if (lost.length > 0 && (ownsLoop(repo, run) || lost.includes(`${runKey(run)}.json`))) {
