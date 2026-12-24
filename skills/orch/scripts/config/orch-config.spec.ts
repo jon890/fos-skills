@@ -285,6 +285,22 @@ test("이슈를 켠 뒤 기존 항목 목록을 남기지 못하면 저장한 �
   assert.deepEqual(get(), { issues: { enabled: true } })
 })
 
+test("이슈를 다시 켤 때 보드를 읽지 못하면 예전에 켰을 때의 기존 항목 목록을 남기지 않는다", async () => {
+  mkdirSync(join(repo, ".git"))
+  put({})
+  const board = join(repo, ".orch/board.json")
+  const enable = () => withLocker(memoryLock().lock, () => ok(["set", "issues.enabled", "true", "--json"]))
+  const baseline = () => JSON.parse(readFileSync(join(repo, ".orch/state/issues.json"), "utf8")).baseline
+  writeFileSync(board, '{"items":[]}')
+  await enable()
+  assert.equal(Object.keys(baseline()).length, 1)
+  // 손으로 껐다. 옛 목록이 남으면 그 뒤에 생긴 기능 항목의 이슈를 한꺼번에 만든다
+  put({})
+  writeFileSync(board, "{ broken")
+  await enable()
+  assert.deepEqual(baseline(), {})
+})
+
 test("동시 set 은 두 값을 모두 남긴다", async () => {
   // 다른 set 이 잠금을 쥔 동안 기다리다, 그 set 이 값을 쓰고 잠금을 놓으면 잠금 안에서 파일을 다시 읽어 그 값 위에 쓴다
   await ok(["set", "routing.review_author", "bot"])
