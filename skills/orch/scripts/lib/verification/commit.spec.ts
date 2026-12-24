@@ -220,6 +220,36 @@ describe("검증한 뒤 바뀐 기준 브랜치", () => {
     after.valid(verified)
   })
 
+  test("겹친 문서를 한쪽이 옮겼거나 지웠으면 다시 검증한다", (t) => {
+    const MOVED = { "docs/guide.md": null, "skills/x/guide.md": "안내\n" }
+    const EDITED = { "docs/guide.md": "고친 안내\n" }
+    const BLOCKED = /바꿨다: docs\/guide\.md\. /
+
+    const mine = world(t)
+    const moved = mine.commit(MOVED)
+    mine.base(EDITED)
+    mine.stale(moved, BLOCKED)
+
+    const theirs = world(t)
+    const edited = theirs.commit(EDITED)
+    theirs.base(MOVED)
+    theirs.stale(edited, BLOCKED)
+
+    const after = world(t)
+    const verified = after.commit({ "src/a.ts": "a\n2\n3\n" })
+    after.commit(EDITED)
+    after.base(MOVED)
+    after.stale(verified, BLOCKED)
+
+    // 검증한 뒤 PR 이 지운 문서는 검증한 커밋에는 남아 있고 HEAD 에만 없다
+    const removed = world(t)
+    const before = removed.commit({ "src/a.ts": "a\n2\n3\n" })
+    removed.commit({ "docs/guide.md": null })
+    removed.valid(before)
+    removed.base(EDITED)
+    removed.stale(before, BLOCKED)
+  })
+
   test("문서와 코드가 함께 겹치면 다시 검증하고 이유에는 막는 파일만 적는다", (t) => {
     const w = world(t)
     const verified = w.commit({ "src/a.ts": "a\n2\n3\n", "docs/guide.md": "PR 의 안내\n" })
@@ -240,7 +270,7 @@ describe("검증한 뒤 바뀐 기준 브랜치", () => {
     const w = world(t)
     const verified = w.commit({ "src/a.ts": "a\n2\n3\n" })
     w.base({ "src/a.ts": "1\n2\n바꿈\n" })
-    w.stale(verified, /기준 브랜치를 합친 커밋으로 검증해야 풀리므로/)
+    w.stale(verified, /기준 브랜치를 합친 커밋으로 검증해야 풀리므로, 최신 기준 브랜치를 합친다$/)
     w.mergeAs({ "src/a.ts": "a\n2\n바꿈\n" })
     w.stale(verified, OVERLAP)
     w.valid(w.git("rev-parse", "feat"))
