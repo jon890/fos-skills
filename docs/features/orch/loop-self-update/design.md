@@ -138,7 +138,7 @@ sequenceDiagram
 - `loop.json` 에 `bundle_version`(문자열 또는 null)을 더한다. 루프가 시작할 때 `bundleVersion(ownBundle())` 로 한 번 쓴다. 이 키가 없는 옛 루프는 `-` 로 보인다.
 - `orch loop status`: `LOOP-ALIVE <pid> run=<…> last_tick=<…> alive_at=<…> bundle=<값 또는 ->`.
 - `orch status`: `LOOP-ALIVE <pid> runs=<…> last_tick=<…> bundle=<값 또는 ->`. 두 줄의 앞 칸은 지금과 같다(스펙 DECISION14).
-- `core/loop.ts` 의 `LoopState` 에 `bundle_version?: string | null` 을 더하고 `docs/data-schema.md` 의 `state/loop.json` 행에 키를 적는다.
+- `loop.json` 의 칸은 `skills/orch/scripts/core/loop.schema.ts` 가 정한다.
 
 ## 실패와 일관성
 
