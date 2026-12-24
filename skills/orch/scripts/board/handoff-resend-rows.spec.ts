@@ -1,11 +1,12 @@
-// 이미 맡은 인계가 다시 왔을 때 받는 항목의 PR 줄을 본다. 준비 도구는 distribute-tick-world.ts 에 있다.
+// 인계를 받을 때와 이미 맡은 인계가 다시 왔을 때 받는 항목의 PR 줄을 본다. 준비 도구는 distribute-tick-world.ts 에 있다.
 
 import assert from "node:assert/strict"
 import { mkdirSync, writeFileSync } from "node:fs"
 import { join } from "node:path"
 import { test } from "node:test"
 import { writeBoard } from "../lib/board/board-file.ts"
-import { B, enqueue, gitA, handoff, items, setItems, syncB, tick, world } from "../../tests/helpers/distribute-tick-world.ts"
+import { tagFirst } from "../../tests/helpers/tag-first-git.ts"
+import { B, enqueue, gitA, handoff, items, setItems, syncB, tick, world, type World } from "../../tests/helpers/distribute-tick-world.ts"
 
 const FOLDER = "docs/features/retarget-pr"
 const SPEC = "# 기능\n\n확인: 2026-12-10\n\n## 요구사항과 인수 조건\n\n| ID | 내용 |\n| --- | --- |\n| REQ1 | 한다 |\n"
@@ -28,7 +29,7 @@ const WORK = [
 type Row = { number: number; prs: { number: number; merged?: boolean }[] }
 
 // 2번 줄의 구현을 넘겨 받는 쪽이 맡은 상태를 만든다
-async function received() {
+async function received(prepare: (w: World) => void = () => {}) {
   const w = world()
   writeFileSync(w.a.machineConfig, JSON.stringify({ distribute: { instances: [{ id: B.id, unattended: true }] } }))
   mkdirSync(join(w.a.repo, FOLDER), { recursive: true })
@@ -44,6 +45,7 @@ async function received() {
   writeFileSync(join(w.a.repo, "w1.md"), WORK)
   enqueue(w.a, "w1", "feat-a", 0, { stage: "implementation 2/2" })
   await tick(w.a, 10)
+  prepare(w)
   await syncB(w)
   const rows = () => (items(w.b)[0]["pr-rows"] as Row[]).map((row) => [row.number, ...row.prs.map((pr) => `${pr.number} ${pr.merged === true}`)])
   assert.deepEqual(rows(), [[1], [2]])
@@ -102,4 +104,42 @@ test("재설계로 자리가 바뀐 줄에 이미 걸린 PR 이 머지돼 다시
   assert.deepEqual(rows(), [[1], [2, "101 false"], [3]])
   assert.doesNotMatch(await resend(), /적지 않았다/)
   assert.deepEqual(rows(), [[1], [2, "101 true"], [3]])
+})
+
+test("원격에 태그 main 이 있어도 브랜치 없는 인계는 지금 main 의 설계 표로 줄을 만든다", async (t) => {
+  // received 가 두 줄이 만들어졌는지 확인한다. 받는 쪽의 origin/main 은 설계가 들어오기 전 커밋이다
+  const { w } = await received((w) => {
+    const old = gitA(w, w.a.repo, "rev-parse", "HEAD~1")
+    gitA(w, w.a.repo, "push", "-q", "origin", `${old}:refs/tags/main`)
+    gitA(w, w.b.repo, "fetch", "-q", "origin", "refs/tags/main")
+    gitA(w, w.b.repo, "update-ref", "refs/remotes/origin/main", old)
+    tagFirst(t, w.b.git, "main")
+  })
+  assert.equal(gitA(w, w.b.repo, "rev-parse", "refs/remotes/origin/main"), gitA(w, w.a.repo, "rev-parse", "HEAD"))
+})
+
+test("넘겨받은 브랜치와 이름이 같은 태그가 있어도 그 브랜치 커밋의 설계 표로 줄을 만든다", async (t) => {
+  const w = world()
+  gitA(w, w.a.repo, "push", "-q", "origin", "HEAD:refs/tags/fix/small")
+  gitA(w, w.a.repo, "checkout", "-q", "-b", "fix/small")
+  mkdirSync(join(w.a.repo, FOLDER), { recursive: true })
+  writeFileSync(join(w.a.repo, FOLDER, "spec.md"), SPEC)
+  writeFileSync(join(w.a.repo, FOLDER, "design.md"), DESIGN)
+  gitA(w, w.a.repo, "add", FOLDER)
+  gitA(w, w.a.repo, "commit", "-q", "-m", "feature")
+  gitA(w, w.a.repo, "push", "-q", "origin", "fix/small")
+  setItems(
+    w.a,
+    items(w.a).map((item) => ({ ...item, feature: FOLDER, branch: "fix/small" })),
+  )
+  writeFileSync(join(w.a.repo, ".git", "info", "exclude"), "/.orch/\n/w1.md\n")
+  writeFileSync(join(w.a.repo, "w1.md"), WORK)
+  enqueue(w.a, "w1", "feat-a", 0, { stage: "implementation 2/2" })
+  await tick(w.a, 10)
+  tagFirst(t, w.b.git, "fix/small")
+  await syncB(w)
+  assert.deepEqual(
+    (items(w.b)[0]["pr-rows"] as Row[] | undefined)?.map((row) => row.number),
+    [1, 2],
+  )
 })

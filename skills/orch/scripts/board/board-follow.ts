@@ -3,7 +3,7 @@
 // 루프 보드 단계(loop/steps/board.ts)가 board-sync 다음에 부르고, 진입점은 `orch board follow` 다.
 //
 // 한 번 도는 순서:
-//   1. `git fetch -q origin <기준 브랜치>`. 실패하면 커서를 그대로 두고 끝낸다. 기준 브랜치는 origin/HEAD, 읽지 못하면 main 이다.
+//   1. 기준 브랜치를 전체 이름(refs/heads/…)으로 origin/<기준> 에 받는다. 이름만 적으면 이름이 같은 태그를 받는다. 실패하면 커서를 그대로 두고 끝낸다. 기준 브랜치는 origin/HEAD, 읽지 못하면 main 이다.
 //   2. 커서(연결 기록의 cursor)부터 `origin/<기준>` 의 first-parent 커밋을 읽는다. 처음이면 지금 끝을 커서로 두고 끝낸다.
 //      커서가 기준 브랜치의 조상이 아니면(다시 썼다) 지금 끝으로 옮긴다. --since 는 커서 대신 그 커밋부터 본다.
 //   3. 새 커밋이 있으면 `gh pr list --state merged` 한 번으로 머지 커밋과 PR 을 짝짓는다. 목록에는 커밋을 넣지 않는다.
@@ -62,6 +62,7 @@ import { followAuto, hasFeaturePr, rowChangeLines } from "../lib/board/feature-a
 import { github, jsonResult } from "../lib/github/port.ts"
 import { defaultBase, git, mainCheckout } from "../lib/git.ts"
 import { pathOf } from "../lib/paths.ts"
+import { baseRefspec, retryRefLock } from "../lib/pr/merge-readiness.ts"
 import { pidFileAlive } from "../lib/process.ts"
 import { deliveryRequestItems } from "../lib/coordinator/requests.ts"
 import { sendNotice } from "../lib/coordinator/run-notice.ts"
@@ -347,7 +348,7 @@ export function followTick(options: FollowOptions): number {
     return 0
   }
   const base = defaultBase(root) ?? "main"
-  const fetched = git(root, ["fetch", "-q", "origin", base], { timeoutMs: 60_000 })
+  const fetched = retryRefLock(() => git(root, ["fetch", "-q", "origin", baseRefspec(base)], { timeoutMs: 60_000 }))
   if (fetched.code !== 0) {
     out(`BOARD-FOLLOW-SKIP fetch: ${(fetched.stderr || fetched.stdout).trim().split("\n")[0] || `종료 코드 ${fetched.code}`}`)
     return 0

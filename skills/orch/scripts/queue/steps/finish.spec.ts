@@ -15,7 +15,10 @@ import type { StepContext, StepState } from "./model.ts"
 const OLD = "1".repeat(40)
 const MERGED = "2".repeat(40)
 
-// 머지 큐가 PR 을 머지한 뒤의 주 checkout. 로컬 main 은 OLD, origin/main 은 fetch 뒤에 MERGED 가 된다
+const MAIN = "+refs/heads/main:refs/remotes/origin/main"
+
+// 머지 큐가 PR 을 머지한 뒤의 주 checkout. 로컬 main 은 OLD, origin/main 은 fetch 뒤에 MERGED 가 된다.
+// 원격에 태그 main 이 있는 것으로 본다. 실제 git 처럼 이름만 적은 fetch 는 태그를 받고 0 으로 끝나 origin/main 이 그대로다
 function checkout(o: { branch?: string; fetchErr?: string; localOnly?: boolean; mergeErr?: string } = {}): { git: GitRun; calls: string[]; head: () => string } {
   const calls: string[] = []
   let head = o.localOnly ? "3".repeat(40) : OLD
@@ -27,7 +30,7 @@ function checkout(o: { branch?: string; fetchErr?: string; localOnly?: boolean; 
         return { code: 0, out: `${o.branch ?? "main"}\n`, err: "" }
       case "fetch":
         if (o.fetchErr) return { code: 128, out: "", err: o.fetchErr }
-        remote = MERGED
+        if (args.at(-1) === MAIN) remote = MERGED
         return { code: 0, out: "", err: "" }
       case "rev-parse":
         return { code: 0, out: `${args.includes("HEAD") ? head : remote}\n`, err: "" }
@@ -43,13 +46,13 @@ function checkout(o: { branch?: string; fetchErr?: string; localOnly?: boolean; 
   return { git, calls, head: () => head }
 }
 
-test("머지 뒤 주 checkout 의 main 을 먼저 fast-forward 해 after-queue 가 머지한 스크립트로 돈다", () => {
+test("원격에 태그 main 이 있어도 머지 뒤 주 checkout 의 main 을 먼저 fast-forward 해 after-queue 가 머지한 스크립트로 돈다", () => {
   const c = checkout()
   const got = syncBaseForHook(c.git, "main")
   assert.equal(got.run, true)
   assert.match(got.line ?? "", /기준 브랜치 fast-forward main 11111111\.\.22222222/)
   assert.equal(c.head(), MERGED)
-  assert.deepEqual(c.calls.slice(0, 2), ["branch --show-current", "fetch -q origin main"])
+  assert.deepEqual(c.calls.slice(0, 2), ["branch --show-current", `fetch -q origin ${MAIN}`])
 })
 
 test("작업 중인 변경이 받을 파일과 겹쳐 fast-forward 가 거절되면 옛 스크립트로 돌지 않게 after-queue 를 부르지 않는다", () => {

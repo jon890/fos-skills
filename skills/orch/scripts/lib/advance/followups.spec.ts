@@ -7,14 +7,17 @@ import { join } from "node:path"
 import { test as nodeTest } from "node:test"
 import type { TestContext } from "node:test"
 import { withGitExec } from "../../../../../modules/kit/git-exec.ts"
+import { MemoryGit } from "../../../../../modules/testkit/git-memory.ts"
 import { repoGit } from "../../../tests/helpers/repo-git.ts"
+import { tagFirst } from "../../../tests/helpers/tag-first-git.ts"
+import { withOutside } from "../github/outside.ts"
 import { withRun, type Runner } from "../proc.ts"
 import { markDone, upsertFollowup } from "../../core/followups.ts"
 import type { Followup } from "../../core/followups.ts"
 import { boardWriteSeam } from "../board/board-file.ts"
 import { setRecord, updateFollowState } from "../board/board-follow-state.ts"
 import { OwnerLockBusy, withOwnerLock } from "../owner-lock.ts"
-import { followupDone, followupsFile, followupTick, loadFollowups, updateFollowups, updateWithBoard } from "./followups.ts"
+import { deployedNow, followupDone, followupsFile, followupTick, loadFollowups, updateFollowups, updateWithBoard } from "./followups.ts"
 
 delete process.env.ORCH_DIR
 
@@ -248,4 +251,35 @@ test("확인이 붙은 할 일은 알리지 않되, 항목이 제외한 PR 을 �
   assert.deepEqual(tick(), [])
   updateFollowState(dir, (state) => setRecord(state, "a", "12", { state: "ignored", mergedAt: "", stages: [], notified: null }))
   assert.deepEqual(tick(), [12])
+})
+
+test("배포 브랜치와 이름이 같은 태그가 있어도 배포를 확인하고, 받지 못하면 배포됐다고 보지 않는다", (t) => {
+  const root = realpathSync(mkdtempSync(join(tmpdir(), "followups-deploy-")))
+  t.after(() => rmSync(root, { recursive: true, force: true }))
+  const git = new MemoryGit()
+  const sh = (cwd: string, ...args: string[]): string => {
+    const done = git.run(args, { cwd })
+    assert.equal(done.code, 0, done.stderr)
+    return done.stdout.trim()
+  }
+  const [origin, dev, dir] = ["origin.git", "dev", "repo"].map((name) => join(root, name))
+  sh(root, "init", "-q", "--bare", "-b", "main", origin)
+  sh(root, "clone", "-q", origin, dev)
+  sh(dev, "commit", "-q", "--allow-empty", "-m", "init")
+  sh(dev, "push", "-q", "origin", "HEAD:refs/heads/main")
+  sh(dev, "push", "-q", "origin", "HEAD:refs/tags/main")
+  sh(root, "clone", "-q", origin, dir)
+  sh(dev, "commit", "-q", "--allow-empty", "-m", "merge")
+  sh(dev, "push", "-q", "origin", "HEAD:refs/heads/main")
+  const merge = sh(dev, "rev-parse", "HEAD")
+  tagFirst(t, git, "main")
+  const stdout = JSON.stringify([{ headSha: merge, status: "completed", conclusion: "success" }])
+  const deployed = (offline: boolean) =>
+    withRun(
+      (argv, opts = {}) => (offline && argv.includes("fetch") ? { code: 128, stdout: "", stderr: "fatal: unable to access", timedOut: false } : git.run(argv.slice(1), { cwd: opts.cwd })),
+      () => withOutside({ deployRuns: () => ({ code: 0, stdout, stderr: "", timedOut: false }) }, () => deployedNow(dir, merge, { workflow: "deploy.yml", branch: "main" }, { runs: null })),
+    )
+  assert.equal(deployed(true), false)
+  assert.equal(deployed(false), true)
+  assert.equal(sh(dir, "rev-parse", "refs/remotes/origin/main"), merge)
 })

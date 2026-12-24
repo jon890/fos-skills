@@ -24,6 +24,7 @@ import {
   squashMerge,
   worktree,
 } from "../../tests/fixtures/cleanup-sweep.ts"
+import { tagFirst } from "../../tests/helpers/tag-first-git.ts"
 
 type TakeOver = { row?: Row; entry?: Row; child?: boolean; otherRun?: boolean }
 
@@ -269,6 +270,43 @@ describe("원격 브랜치 정리 (--remote-branches)", () => {
     const out = await runSweep(["--remote-branches", "--apply"])
     has(out, "원격 브랜치 남김 feat-dropped: CLOSED 이고 head 가 base 에 없다")
     assert.ok(remoteBranches().has("feat-dropped"), out)
+  })
+
+  // 다른 체크아웃에서 브랜치를 만들어 main 에 합치고 push 한다. fx.repo 에는 그 커밋이 없고, 정리의 첫 전체 fetch 는 실패한다.
+  // blocked 는 함께 실패시킬 fetch 의 마지막 인자다
+  function foldedElsewhere(name: string, blocked?: string): { dev: string; oid: string } {
+    const dev = join(fx.tmp, "dev")
+    git("clone", "-q", git("-C", fx.repo, "remote", "get-url", "origin"), dev)
+    git("-C", dev, "push", "-q", "origin", `HEAD:refs/tags/${name}`)
+    git("-C", dev, "commit", "-q", "--allow-empty", "-m", name)
+    git("-C", dev, "push", "-q", "origin", `HEAD:refs/heads/${name}`)
+    git("-C", dev, "push", "-q", "origin", "HEAD:refs/heads/main")
+    const run = fx.git.run.bind(fx.git)
+    fx.git.run = (args, call) =>
+      args.includes("fetch") && (args.includes("--prune") || args.at(-1) === blocked) ? { code: 128, stdout: "", stderr: "fatal: unable to access\n", timedOut: false } : run(args, call)
+    return { dev, oid: git("-C", dev, "rev-parse", "HEAD") }
+  }
+
+  test("첫 fetch 가 실패했고 PR 브랜치와 이름이 같은 태그가 있어도 브랜치의 head 와 지금 base 를 받아 판정한다", async (t) => {
+    const { oid } = foldedElsewhere("feat-tagged")
+    tagFirst(t, fx.git, "feat-tagged")
+    closedPr("feat-tagged", oid, "CLOSED", { number: 4 })
+    const out = await runSweep(["--remote-branches", "--apply"])
+    has(out, "원격 브랜치 삭제 feat-tagged (#4 CLOSED)")
+    assert.equal(git("-C", fx.repo, "rev-parse", "refs/remotes/origin/main"), oid)
+  })
+
+  test("base 를 받지 못했으면 다시 쓰기 전의 옛 base 로 지워도 된다고 판정하지 않는다", async () => {
+    const { dev, oid } = foldedElsewhere("feat-stale", "+refs/heads/main:refs/remotes/origin/main")
+    // 이 저장소의 origin/main 에는 head 가 들어 있지만, 원격의 main 은 그 커밋을 뺀 채 다시 쓰였다
+    const run = fx.git.run
+    git("-C", fx.repo, "fetch", "-q", "origin", "refs/heads/main")
+    git("-C", dev, "push", "-q", "--force", "origin", "HEAD~1:refs/heads/main")
+    fx.git.run = run
+    closedPr("feat-stale", oid, "CLOSED", { number: 6 })
+    const out = await runSweep(["--remote-branches", "--apply"])
+    has(out, "원격 브랜치 남김 feat-stale: base 를 받지 못했다")
+    assert.ok(remoteBranches().has("feat-stale"), out)
   })
 
   test("다른 작성자의 PR 브랜치는 남기고 그 작성자의 목록을 부르지 않는다", async () => {

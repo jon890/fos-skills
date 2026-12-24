@@ -6,6 +6,8 @@ import { basename, join } from "node:path"
 import { describe, test } from "node:test"
 import { tmp, board, states, run, sync, load, step, worker, git, gitRepo } from "../../tests/helpers/board-sync-world.ts"
 import type { Json } from "../../tests/helpers/board-sync-world.ts"
+import { tagFirst } from "../../tests/helpers/tag-first-git.ts"
+import { MemoryGit } from "../../../../modules/testkit/git-memory.ts"
 import { MemoryGitHub } from "../../tests/fixtures/github-memory-model.ts"
 import { ghArgv } from "../lib/github/gh-port.ts"
 import { withGitHub } from "../lib/github/port.ts"
@@ -636,6 +638,27 @@ describe("board-sync 마일스톤 항목", () => {
     assert.equal(r.code, 0, r.result.stderr)
     assert.equal(r.board.a.status, "doing")
     assert.deepEqual(r.board.a.details, [step("1. PR", true), step("2. 머지", true), step("3. 배포", true), step("4. 릴리스", false)])
+  })
+
+  test("배포 브랜치와 이름이 같은 태그가 있어도 원격에만 있던 머지 커밋의 배포를 확인한다", async (t) => {
+    mergeSha()
+    const [origin, dev] = [join(tmp, "origin.git"), join(tmp, "dev")]
+    git(tmp, "init", "-q", "--bare", "-b", "main", origin)
+    git(tmp, "remote", "add", "origin", origin)
+    git(tmp, "push", "-q", "origin", "main")
+    git(tmp, "push", "-q", "origin", "HEAD:refs/tags/main")
+    git(tmp, "clone", "-q", origin, dev)
+    git(dev, "commit", "--allow-empty", "-qm", "merge 7")
+    git(dev, "push", "-q", "origin", "HEAD:refs/heads/main")
+    const sha = git(dev, "rev-parse", "HEAD")
+    tagFirst(t, MemoryGit.prototype, "main")
+    config({ board: { done_after: "release" }, finish: { deploy_workflow: "deploy.yml", deploy_branch: "main" } })
+    states["7"] = "MERGED"
+    states["merge:7"] = sha
+    states.runs = [{ headSha: sha, status: "completed", conclusion: "success" }]
+    const r = await sync([{ id: "a", status: "doing", pr: 7, "merged-pr": 7, stages: "pr=1,merge=2,deploy=3,release=4", details: four.map((d, i) => (i < 2 ? { ...d, done: true } : d)) }])
+    assert.equal(r.code, 0, r.result.stderr)
+    assert.deepEqual((r.board.a.details as Json[])[2], step("3. 배포", true))
   })
 
   test("배포가 끝나지 않았으면 [deploy] 단계를 그대로 둔다", async () => {
