@@ -278,6 +278,7 @@ import {
   git,
   keepMarkReason,
   lockedWorktrees,
+  notReceived,
   readText,
   rebasingBranch,
   resourceOf,
@@ -395,9 +396,9 @@ function onRemote(repo: string, base: string, commit: string): boolean {
   return done.code === 0 && done.out !== ""
 }
 
-// HEAD 가 원격에 없다는 이유. 원격 브랜치를 모두 받지 못했으면 있는데도 모를 수 있어 그렇게 적는다
+// HEAD 가 원격에 없다는 이유
 function notOnRemote(repo: string, base: string): string {
-  return trustsAllRemotes(repo, base) ? "HEAD 가 원격에 없다" : "원격 브랜치를 모두 받지 못해 HEAD 가 원격에 있는지 확인하지 못했다"
+  return notReceived(repo, base, "HEAD 가")
 }
 
 // 그 커밋이 PR head 에 들어 있는지. PR 이나 커밋을 읽지 못하면 false 다
@@ -438,8 +439,7 @@ function throwawayOf(repo: string, path: string): Throwaway | null {
 function sweepVerifyOrigin(repo: string, origin: string, args: Args, log: Log): void {
   // 아래 확인보다 먼저 읽는다. 확인하는 사이에 생긴 커밋이 있으면 deleteBranch 가 브랜치를 남긴다
   const tip = branchTip(repo, origin)
-  const kept =
-    protectedReason(repo, origin, args.base) ?? verifyOriginKept(repo, origin) ?? (onRemote(repo, args.base, tip) ? null : "원격 브랜치를 모두 받지 못해 커밋이 원격에 있는지 확인하지 못했다")
+  const kept = protectedReason(repo, origin, args.base) ?? verifyOriginKept(repo, origin) ?? (onRemote(repo, args.base, tip) ? null : notReceived(repo, args.base, "커밋이"))
   if (kept) {
     log(`검증 브랜치 남김 ${origin}: ${kept}`)
     return

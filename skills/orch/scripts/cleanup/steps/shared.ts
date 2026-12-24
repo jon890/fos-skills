@@ -99,10 +99,14 @@ export function markBase(repo: string, base: string, fresh: boolean): void {
 // 저장소마다 이번 실행의 전체 fetch 가 갱신한 원격 추적 ref. `/` 로 끝나면 그 아래 전부다. 적지 않은 저장소는 받지 않고 있는 것을 쓴다
 const ALL_REMOTES = "refs/remotes/"
 const fetchedRefs = new Map<string, string[]>()
+// 전체 fetch 는 성공했지만 remote.origin.fetch 가 모든 브랜치를 받지 않는 저장소
+const narrowRemotes = new Set<string>()
 
-export function markRemotes(repo: string, refs: string[] | null): void {
+export function markRemotes(repo: string, refs: string[] | null, narrow = false): void {
   if (refs) fetchedRefs.set(repo, refs)
   else fetchedRefs.delete(repo)
+  if (narrow) narrowRemotes.add(repo)
+  else narrowRemotes.delete(repo)
 }
 
 // 커밋이 원격에 있다는 근거로 써도 되는 ref. 받지 못한 원격 브랜치는 이미 지워졌거나 다시 쓰였을 수 있어 뺀다. 기준만 따로 받았으면 기준은 든다
@@ -115,6 +119,18 @@ export function trustedRefs(repo: string, base: string): string[] {
 
 export function trustsAllRemotes(repo: string, base: string): boolean {
   return trustedRefs(repo, base).includes(ALL_REMOTES)
+}
+
+// 받은 원격 브랜치에 what 이 없을 때의 이유. 다른 원격 브랜치에는 있을 수 있으면 그 까닭을 적는다
+export function notReceived(repo: string, base: string, what: string): string {
+  if (trustsAllRemotes(repo, base)) return `${what} 원격에 없다`
+  if (narrowRemotes.has(repo)) return `${what} 이번에 받은 원격 브랜치에 없다. remote.origin.fetch 가 모든 브랜치를 받지 않아 다른 원격 브랜치에 있는지는 확인하지 못했다`
+  return `원격 브랜치를 모두 받지 못해 ${what} 원격에 있는지 확인하지 못했다`
+}
+
+// trustedRefs 를 rev-list 와 log 의 인자로 바꾼다
+export function revArgs(refs: string[]): string[] {
+  return refs.map((ref) => (ref === ALL_REMOTES ? "--remotes" : ref.endsWith("/") ? `--remotes=${ref.slice(ALL_REMOTES.length, -1)}` : ref))
 }
 
 // 커밋이 기준에 들어갔는지 묻는 명령. 받지 못한 기준으로 답하지 않게 git 이 실패로 돌려준다.
@@ -141,6 +157,64 @@ export function fetchBase(repo: string, base: string): RunResult {
   const done = fetchOrigin(repo, "origin", baseRefspec(base))
   markBase(repo, base, done.code === 0)
   return done
+}
+
+// refspec 한쪽(`*` 는 하나까지)이 이름에 맞으면 `*` 자리의 글자, 아니면 null 이다
+function captured(pattern: string, name: string): string | null {
+  const at = pattern.indexOf("*")
+  if (at < 0) return pattern === name ? "" : null
+  const [head, tail] = [pattern.slice(0, at), pattern.slice(at + 1)]
+  return name.length >= head.length + tail.length && name.startsWith(head) && name.endsWith(tail) ? name.slice(head.length, name.length - tail.length) : null
+}
+
+// 그 원격의 전체 fetch 가 방금 갱신한 원격 추적 ref. all 이면 그 원격의 모든 브랜치다.
+// 빼는 refspec(^)에 걸린 브랜치의 ref 는 fetch 도 --prune 도 건드리지 않아 옛 값이라 넣지 않는다. 기호 참조는 가리키는 ref 로 충분해 뺀다
+function updatedRefs(repo: string, remote: string): { all: boolean; refs: string[] } {
+  const listed = git(repo, "config", "--get-all", `remote.${remote}.fetch`)
+  const specs = listed.code === 0 ? lines(listed.out).map((spec) => spec.trim().replace(/^\+/, "")) : []
+  const own = `${ALL_REMOTES}${remote}/`
+  const skipped = specs.filter((spec) => spec.startsWith("^")).map((spec) => spec.slice(1))
+  if (!skipped.length && specs.includes(`refs/heads/*:${own}*`)) return { all: true, refs: [own] }
+  const pairs = specs.map((spec) => spec.split(":")).filter(([src, dst]) => src && !src.startsWith("^") && dst)
+  const updated = (ref: string): boolean =>
+    pairs.some(([src, dst]) => {
+      const middle = captured(dst, ref)
+      if (middle === null) return false
+      const name = src.split("*").join(middle)
+      const from = name.startsWith("refs/") ? name : `refs/heads/${name}`
+      return !skipped.some((pattern) => captured(pattern, from) !== null)
+    })
+  const rows = lines(git(repo, "for-each-ref", "--format=%(refname) %(symref)", ALL_REMOTES).out).map((row) => row.split(" "))
+  return { all: false, refs: rows.filter(([ref, symref]) => !symref && updated(ref)).map(([ref]) => ref) }
+}
+
+// failed 는 전체 fetch 가 실패한 이유, baseFailed 는 끝내 기준을 받지 못한 이유다. all 이 아니어도 refs 는 이번에 받은 것이다
+type Received = { all: boolean; refs: string[]; failed: string | null; baseFailed: string | null; timedOut: boolean }
+
+// 원격 하나의 브랜치를 모두 받는다. base 를 주면 전체 fetch 가 실패했거나 기준을 담지 않을 때 기준만 다시 받는다
+function receive(repo: string, remote: string, base: string | null): Received {
+  const done = fetchOrigin(repo, "--prune", remote)
+  const failed = done.code === 0 ? null : fetchError(done)
+  const got = { ...(done.code === 0 ? updatedRefs(repo, remote) : { all: false, refs: [] }), failed, baseFailed: null, timedOut: done.timedOut }
+  const own = `${ALL_REMOTES}${remote}/${base}`
+  if (base === null || got.all || got.refs.includes(own)) return got
+  // 다른 브랜치만 받는 클론에서는 전체 fetch 가 성공해도 기준이 옛 값이라 기준만 받는다.
+  // 다른 ref 때문에 늘 실패하는 저장소에서 정리가 멈추지 않게 하려는 것이기도 하다. 시간을 넘겼으면 다시 기다리지 않는다
+  const again = done.timedOut ? done : fetchBase(repo, base)
+  return again.code === 0 ? { ...got, refs: [...got.refs, own] } : { ...got, baseFailed: fetchError(again), timedOut: again.timedOut }
+}
+
+function fetchError(done: RunResult): string {
+  return done.timedOut ? "시간 초과" : done.stderr.trim().split("\n")[0] || `종료 코드 ${done.code}`
+}
+
+// 정리 회차의 처음에 origin 을 받고 무엇을 믿을지 적는다. 기준 브랜치를 받지 못했으면 그 이유다
+export function fetchAll(repo: string, base: string): string | null {
+  const got = receive(repo, "origin", base)
+  markBase(repo, base, got.baseFailed === null)
+  // 모든 브랜치를 받은 회차에는 다른 원격의 ref 도 있는 것을 쓴다
+  markRemotes(repo, got.all ? [ALL_REMOTES] : got.refs, !got.all && got.failed === null)
+  return got.baseFailed
 }
 
 // 기본 체크아웃을 뺀 [경로, 브랜치] 목록. 브랜치가 없으면 빈 문자열이다.

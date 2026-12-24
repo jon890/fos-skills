@@ -32,7 +32,7 @@
 //     그래서 브랜치를 지우기 직전에 열린 PR 의 head 를 새로 읽고(openHeadsNow), 그 이름이 있거나 읽지 못했으면 남긴다.
 //     조회는 지울 브랜치를 모두 모은 뒤 한 번만 한다. 워크트리 정리와 로컬 브랜치 정리가 지울 것이 있을 때 각각 한 번이다.
 //
-import { BY_PR, baseIsStale, git, lines, run, trustedRefs, trustsAllRemotes, truthy } from "./shared.ts"
+import { BY_PR, baseIsStale, git, lines, revArgs, run, trustedRefs, truthy } from "./shared.ts"
 import { ConfigError } from "../../lib/config.ts"
 import type { Log, Owners, Pr } from "./shared.ts"
 import { PrLookup, cachedMerged, rememberMerged } from "../../lib/pr/pr-lookup.ts"
@@ -267,7 +267,7 @@ export function mergeCommits(repo: string, branch: string, base: string): number
 // 원격 브랜치를 모두 받지 못한 회차에는 받은 것만 원격으로 센다. dir 은 ref 를 읽을 워크트리다
 export function unpushed(repo: string, ref: string, base: string, mergedHead: string | null, byCherry: boolean, dir = repo): number {
   if (byCherry) return 0
-  const args = ["rev-list", ref, "--not", ...(trustsAllRemotes(repo, base) ? ["--remotes"] : trustedRefs(repo, base).filter((name) => !name.endsWith("/")))]
+  const args = ["rev-list", ref, "--not", ...revArgs(trustedRefs(repo, base))]
   if (mergedHead && git(dir, "cat-file", "-e", `${mergedHead}^{commit}`).code === 0) args.push(mergedHead)
   const done = git(dir, ...args)
   return done.code === 0 ? lines(done.out).length : -1

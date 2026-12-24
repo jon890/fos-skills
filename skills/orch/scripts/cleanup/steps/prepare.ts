@@ -13,12 +13,12 @@
 //     그것도 실패하면 이유를 한 줄로 내고, 그 회차에는 origin/<기준> 에 들어갔는지로 지우는 판정을 하지 않는다(shared.ts 의 git). 원격에서 다시 쓴 기준에는 그 커밋이 없을 수 있다.
 //     PR 이 MERGED 인 것은 기준 브랜치를 보지 않으므로 그대로 정리한다. 다음 회차는 다시 받아 판단한다.
 //     이번에 받지 못한 다른 원격 브랜치에 커밋이 있다는 것도 지우는 근거로 쓰지 않는다(shared.ts 의 trustedRefs).
+//     remote.origin.fetch 에 빼는 항목(^)이 있거나 일부 브랜치만 받는 항목이 있으면, 받은 이름만 근거로 쓴다(shared.ts 의 updatedRefs).
 //
 import type { Args, Log, Report } from "./shared.ts"
-import { RepoError, err, fetchBase, fetchOrigin, git, lines, markBase, markRemotes, worktrees } from "./shared.ts"
+import { RepoError, err, fetchAll, git, lines, markBase, markRemotes, worktrees } from "./shared.ts"
 import type { StepContext, StepResult, StepState } from "./context.ts"
 import { defaultBase } from "../../lib/git.ts"
-import { baseRefspec } from "../../lib/pr/merge-readiness.ts"
 import { followBase } from "../../lib/queue/follow-base.ts"
 import { isAbsolute, join } from "node:path"
 import { isLive } from "../../lib/worker/worker-state.ts"
@@ -35,36 +35,6 @@ function followRepoBase(repo: string, base: string, apply: boolean, log: Log): v
   else if (got.kind === "would-update") log(`기준 브랜치를 fast-forward 할 것 ${base} ${got.range}`)
   else if (got.kind === "updated") log(`기준 브랜치 fast-forward ${base} ${got.range}`)
   else if (got.kind === "failed") log(`기준 브랜치 fast-forward 실패 ${base}: ${got.error}`)
-}
-
-// 전체 fetch 가 쓰는 refspec. 앞의 + 는 뗀다. 빼는 refspec(^)이 있으면 무엇을 받는지 단정하지 않고 빈 목록을 낸다
-function refspecs(repo: string): string[] {
-  const listed = git(repo, "config", "--get-all", "remote.origin.fetch")
-  const specs = listed.code === 0 ? lines(listed.out).map((spec) => spec.trim().replace(/^\+/, "")) : []
-  return specs.some((spec) => spec.startsWith("^")) ? [] : specs
-}
-
-const ALL_HEADS = "refs/heads/*:refs/remotes/origin/*"
-
-// 그 refspec 들이 갱신하는 원격 추적 ref(shared.ts 의 trustedRefs)
-function updatedRefs(specs: string[]): string[] {
-  if (specs.includes(ALL_HEADS)) return ["refs/remotes/"]
-  return specs.map((spec) => (spec.split(":")[1] ?? "").replace(/\/\*$/, "/")).filter((ref) => ref.startsWith("refs/remotes/") && !ref.includes("*"))
-}
-
-// 원격 추적 브랜치를 모두 받는다. 기준 브랜치를 받지 못했으면 그 이유다
-function fetchAll(repo: string, base: string): string | null {
-  const all = fetchOrigin(repo, "--prune", "origin")
-  const specs = all.code === 0 ? refspecs(repo) : []
-  markRemotes(repo, updatedRefs(specs))
-  const covered = specs.includes(ALL_HEADS) || specs.includes(baseRefspec(base).slice(1))
-  markBase(repo, base, covered)
-  if (covered) return null
-  // 다른 브랜치만 받는 클론에서는 전체 fetch 가 성공해도 기준이 옛 값이라 기준만 받는다.
-  // 다른 ref 때문에 늘 실패하는 저장소에서 정리가 멈추지 않게 하려는 것이기도 하다. 시간을 넘겼으면 다시 기다리지 않는다
-  const done = all.timedOut ? all : fetchBase(repo, base)
-  if (done.code === 0) return null
-  return done.timedOut ? "시간 초과" : done.stderr.trim().split("\n")[0] || `종료 코드 ${done.code}`
 }
 
 export async function prepare(ctx: StepContext, state: StepState): Promise<StepResult> {
