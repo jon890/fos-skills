@@ -92,21 +92,6 @@
     "night-log.json"
   ],
   "records": [
-    "account-switches.jsonl",
-    "codex-token-factor.json",
-    "common-rules",
-    "launch-history.jsonl",
-    "limit-cycles.json",
-    "limit-stops.jsonl",
-    "local-checks.jsonl",
-    "orphan-history.jsonl",
-    "remote-runs.jsonl",
-    "routing-closed.json",
-    "routing-corrections.json",
-    "routing-log.jsonl",
-    "step-launches.jsonl",
-    "test-times-skipped.json",
-    "test-times.jsonl"
   ],
   "gh": [
     "gh"
