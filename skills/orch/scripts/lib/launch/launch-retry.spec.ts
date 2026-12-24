@@ -24,7 +24,7 @@ import {
   type Launch,
 } from "../../../tests/helpers/launch-worker-world.ts"
 import { launchWaits, REPLAY_ID } from "./launch-queue.ts"
-import { gitTransient, LAUNCH_RETRY, LIMIT_RECHECK_MS, nextRetry, readRetry, RETRY_DELAYS_MS, retryLine, transientOf } from "./launch-retry.ts"
+import { ghTransient, gitTransient, LAUNCH_RETRY, LIMIT_RECHECK_MS, nextRetry, readRetry, RETRY_DELAYS_MS, retryLine, transientOf } from "./launch-retry.ts"
 
 const NOW = Date.parse("2026-01-01T00:00:00Z")
 
@@ -52,6 +52,18 @@ describe("원인 가리기", () => {
   test("git 이 답 없이 시간을 넘기면 잠깐의 문제다", () => {
     assert.equal(gitTransient({ code: 124, stdout: "", stderr: "", timedOut: true })?.cause, "network")
     assert.equal(gitTransient({ code: 0, stdout: "", stderr: "Connection refused", timedOut: false }), null)
+  })
+})
+
+describe("gh 실패 종류로 가리기", () => {
+  test("시간 초과는 글에 원인이 없어도 네트워크 문제이고, 한도를 적었으면 한도가 앞선다", () => {
+    assert.deepEqual(ghTransient("이슈를 읽지 못했다\n", "timeout"), { cause: "network", reason: "이슈를 읽지 못했다" })
+    assert.equal(ghTransient("API rate limit exceeded", "timeout")?.cause, "busy")
+  })
+
+  test("다른 실패 종류는 글로만 가리고, 원인이 없으면 구분하지 못한 실패다", () => {
+    assert.equal(ghTransient("gh: Bad Gateway (HTTP 502)", "exit")?.cause, "network")
+    for (const failure of ["exit", "parse", undefined] as const) assert.equal(ghTransient("이슈를 읽지 못했다", failure), null)
   })
 })
 

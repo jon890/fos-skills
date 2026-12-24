@@ -5,7 +5,7 @@ import { readBoard } from "../board/board.ts"
 import { startCheck, syncClaim } from "../distribution/claims.ts"
 import { activeHandoff, finished, lockFile, readRecords } from "../distribution/handoff-records.ts"
 import { locked } from "../flock.ts"
-import { transientOf, type LaunchRetry } from "./launch-retry.ts"
+import { ghTransient, type LaunchRetry } from "./launch-retry.ts"
 
 // 지시서의 보드 항목이 이슈를 연결했으면 맡음을 판정하고 보드의 맡은 쪽 표시를 이슈에 맞춘다. 시작을 막을 이유가 있으면 그 글, 없으면 null.
 // 띄우기(worker/launch-worker.ts)와 클라우드 시작(lib/cloud/dispatch.ts)이 함께 쓴다. say 는 경고와 맡음 표시 줄을 낼 곳이다.
@@ -57,7 +57,7 @@ export async function claimStartRefusal(
       }
     }
     // 판정(state) 없이 거절됐고 인계 중도 아니면 이슈를 읽지 못한 것이다
-    const cause = !verdict.ok && !verdict.state && !active ? transientOf(verdict.reason) : null
+    const cause = !verdict.ok && !verdict.state && !active ? ghTransient(verdict.reason, verdict.failure) : null
     if (cause) say.retry?.(cause)
     return verdict.ok ? null : verdict.reason
   })

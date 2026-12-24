@@ -105,15 +105,24 @@ export function claimText(state: Pick<ClaimState, "holder" | "pending">): string
 
 // ---- GitHub ----
 
-export class ClaimError extends Error {}
+// failure 는 GitHub 호출이 실패해 던졌을 때의 실패 종류다. 띄우기가 다시 시도할지 정할 때 쓴다(lib/launch/launch-retry.ts)
+export class ClaimError extends Error {
+  readonly failure?: GhFailure["kind"]
+
+  constructor(message: string, failure?: GhFailure["kind"]) {
+    super(message)
+    this.failure = failure
+  }
+}
 
 // 맡음의 GitHub 호출 옵션. 30초 안에 캐시 없이 읽는다
-const read = (cwd: string) => ({ cwd, cache: false, timeoutMs: 30_000 }) as const
+const TIMEOUT_MS = 30_000
+const read = (cwd: string) => ({ cwd, cache: false, timeoutMs: TIMEOUT_MS }) as const
 
 // 실패면 ClaimError 다. 글의 명령줄은 댓글 본문(body= 값)을 뺀 gh 인자다
 function need<T>(got: Got<T>): T {
   if (got.ok) return got.value
-  throw new ClaimError(`${withoutBody(got.failure.command)} 가 실패했다: ${(got.failure.stderr || got.failure.stdout).trim().split("\n")[0]}`)
+  throw new ClaimError(`${withoutBody(got.failure.command)} 가 실패했다: ${failLine(got.failure)}`, got.failure.kind)
 }
 
 // 맡음의 gh 인자에서 body= 값을 뺀다. 본문은 늘 --jq 앞에 온다
@@ -121,8 +130,13 @@ function withoutBody(command: string): string {
   return command.replace(/ body=[\s\S]*?(?= --jq |$)/u, "")
 }
 
-// 옛 호출부의 실패 글과 같은 첫 줄
-const failLine = (f: GhFailure): string => (f.stderr || f.stdout).trim().split("\n")[0]
+// 옛 호출부의 실패 글과 같은 첫 줄. 시간을 넘긴 호출은 출력이 비거나 받다 만 응답이라 stderr 만 덧붙인다
+function failLine(f: GhFailure): string {
+  const first = (text: string) => text.trim().split("\n")[0]
+  if (f.kind !== "timeout") return first(f.stderr || f.stdout)
+  const line = first(f.stderr)
+  return `제한 시간 ${TIMEOUT_MS / 1000}초 안에 답하지 않았다${line ? `: ${line}` : ""}`
+}
 
 export type ClaimContext = { cwd: string; issue: IssueRef; self: SelfMac; login: string }
 
@@ -160,7 +174,7 @@ export function permissionReader(ctx: Pick<ClaimContext, "cwd" | "issue">): (log
     if (!known.has(login)) {
       const done = github().repos.permissionText(ctx.issue.repo, login, read(ctx.cwd))
       if (!done.ok && !/\b404\b|Not Found|is not a user/i.test(done.failure.stderr + done.failure.stdout)) {
-        throw new ClaimError(`${login} 의 저장소 권한을 확인하지 못했다: ${failLine(done.failure)}`)
+        throw new ClaimError(`${login} 의 저장소 권한을 확인하지 못했다: ${failLine(done.failure)}`, done.failure.kind)
       }
       known.set(login, done.ok && WRITE.includes(done.value.trim()))
     }
@@ -251,7 +265,8 @@ export function issueTitle(cwd: string, issue: IssueRef): string {
 
 // ---- worker 시작 전 확인 ----
 
-export type StartVerdict = ({ ok: true; skipped?: string } | { ok: false; reason: string }) & { state?: ClaimState }
+// failure 는 이슈를 읽지 못해 거절했을 때의 GitHub 실패 종류다
+export type StartVerdict = ({ ok: true; skipped?: string } | { ok: false; reason: string; failure?: GhFailure["kind"] }) & { state?: ClaimState }
 
 // 이슈를 연결한 항목은 이 맥이 맡았고 넘기는 중이 아닐 때만 시작한다. activeHandoff 는 끝나지 않은 이 항목의 인계 기록이다
 export function startCheck(cwd: string, item: Record<string, unknown> | undefined, activeHandoff: string | null = null): StartVerdict {
@@ -265,7 +280,7 @@ export function startCheck(cwd: string, item: Record<string, unknown> | undefine
     const next = state.pending || state.holder ? "맡은 쪽과 정한 뒤 다시 띄운다" : `orch board claim ${id} 로 맡겠다고 알린 뒤 다시 띄운다`
     return { ok: false, state, reason: `${id} 의 이슈 ${ctx.issue.url} 를 이 맥(${ctx.self.name})이 맡지 않았다(${claimText(state)}). ${next}` }
   } catch (e) {
-    return { ok: false, reason: `${id} 의 맡음을 확인하지 못해 시작하지 않는다: ${(e as Error).message}` }
+    return { ok: false, reason: `${id} 의 맡음을 확인하지 못해 시작하지 않는다: ${(e as Error).message}`, ...(e instanceof ClaimError && e.failure ? { failure: e.failure } : {}) }
   }
 }
 

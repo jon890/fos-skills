@@ -7,7 +7,12 @@ import { after, describe, test } from "node:test"
 import { claimBody } from "./claims.ts"
 import { writeRecord } from "./handoff-records.ts"
 import { claimStartRefusal as startRefusal, issueStartRefusal } from "../launch/claim-start.ts"
+import { withGitHub } from "../github/port.ts"
+import type { LaunchRetry } from "../launch/launch-retry.ts"
+import { FileIssuesGitHub } from "../../../tests/fixtures/issues-github.ts"
+import type { MemoryFailure, MemoryMethod } from "../../../tests/fixtures/github-memory-model.ts"
 import { claimFixture, claimMarker, inClaim, ISSUE, ME, PEER } from "../../../tests/helpers/claims-fixture.ts"
+import { POLICY } from "../../../tests/fixtures/multi-mac.ts"
 
 const claimStartRefusal = (repo: string, id: string) => startRefusal(repo, id, { out: (line) => void process.stdout.write(`${line}\n`), err: (line) => void process.stderr.write(`${line}\n`) })
 
@@ -126,6 +131,59 @@ describe("worker 시작 전 맡음 확인", () => {
       assert.match((await claimStartRefusal(e.repo, "feat-a")) ?? "", /인계\(ho-20261206000000-abcd\)가 끝나지 않아/)
     })
   })
+})
+
+describe("이슈를 읽지 못한 거절의 다시 시도", () => {
+  // 거절 글과, 띄우기가 대기 작업을 남길 때 쓰는 원인을 함께 받는다. prepare 는 판정 전에 준비 상태를 바꾼다
+  async function judged(
+    comments: Parameters<typeof claimFixture>[0],
+    opts: { item?: Record<string, unknown>; fail?: [MemoryMethod, MemoryFailure]; prepare?: (e: ReturnType<typeof claimFixture>) => void } = {},
+  ): Promise<{ reason: string; retry: LaunchRetry | null }> {
+    const e = claimFixture(comments, {}, opts.item)
+    roots.push(e.root)
+    opts.prepare?.(e)
+    let retry: LaunchRetry | null = null
+    const reason = await inClaim(e, () => {
+      const memory = new FileIssuesGitHub(e.state)
+      if (opts.fail) memory.failNext(...opts.fail)
+      return withGitHub(memory, () => startRefusal(e.repo, "feat-a", { out: () => {}, err: () => {}, retry: (cause) => void (retry = cause) }))
+    })
+    assert.ok(reason, "시작을 거절한다")
+    return { reason, retry }
+  }
+  const mine = [claimMarker("jon890", ME)]
+
+  for (const [name, method] of [
+    ["댓글", "issues.comments"],
+    ["로그인 계정", "repos.currentUser"],
+    ["작성자 권한", "repos.permissionText"],
+  ] as const) {
+    test(`${name} 조회가 시간을 넘기면 네트워크 문제로 다시 시도하고 거절 글에 원인을 적는다`, async () => {
+      const { reason, retry } = await judged(mine, { fail: [method, { kind: "timeout" }] })
+      assert.match(reason, /: 제한 시간 30초 안에 답하지 않았다$/)
+      assert.deepEqual(retry, { cause: "network", reason })
+    })
+  }
+
+  test("연결 실패는 지금처럼 네트워크 문제로 다시 시도한다", async () => {
+    const { retry } = await judged(mine, { fail: ["issues.comments", { kind: "offline" }] })
+    assert.equal(retry?.cause, "network")
+  })
+
+  const handoff = { login: "jon890", body: claimBody({ kind: "handoff", mac: ME.id, name: ME.name, to: PEER.id, toName: PEER.name, handoff: "ho-20261206000000-abcd" }, "jon890") }
+  for (const [name, comments, opts, text] of [
+    ["다른 쪽이 맡은 이슈는", [claimMarker("jon890", PEER)], {}, /맡지 않았다\(맡음: /],
+    ["넘기는 중인 이슈는", [...mine, handoff], {}, /넘기는 중/],
+    ["꼴이 틀린 이슈 링크는", mine, { item: { issue: "https://github.com/jon890/fos-skills/pull/7" } }, /이슈 링크가 없거나 꼴이 틀렸다/],
+    ["self 칸이 없는 머신 정책은", mine, { prepare: (e) => writeFileSync(e.env.ORCH_MULTI_MAC_POLICY!, JSON.stringify({ ...POLICY, self: undefined })) }, /self 칸/],
+    ["인증 거절은", mine, { fail: ["repos.currentUser", { kind: "exit", stderr: "gh: Bad credentials (HTTP 401)\n" }] }, /HTTP 401/],
+  ] as Array<[string, Parameters<typeof judged>[0], Parameters<typeof judged>[1], RegExp]>) {
+    test(`${name} 다시 시도하지 않는다`, async () => {
+      const { reason, retry } = await judged(comments, opts)
+      assert.match(reason, text)
+      assert.equal(retry, null)
+    })
+  }
 })
 
 describe("보드 항목 없이 이슈만 있는 요청의 맡음 확인", () => {
