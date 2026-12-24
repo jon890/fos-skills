@@ -54,7 +54,7 @@ import { objectOr } from "../core/json.ts"
 import { LIVE_DISPATCH } from "../core/workers.ts"
 import { expandArgs } from "../lib/args.ts"
 import { orchWord, scriptPath } from "../lib/commands.ts"
-import { real } from "../lib/fs.ts"
+import { real, realPath } from "../lib/fs.ts"
 import { mainCheckout } from "../lib/git.ts"
 import { launchLimits, type LimitProvider } from "../lib/accounts/launch-limits.ts"
 import { launchForRetry, launchHistory } from "../lib/launch/launch-history.ts"
@@ -263,7 +263,8 @@ async function closeReopenedShells(worktree: string, before: Set<string>): Promi
     }
     for (const row of rows) {
       const handle = text(row.handle)
-      if (!handle || before.has(handle) || failed.has(handle) || row.worktreePath !== worktree || row.agentIdentity) continue
+      if (!handle || before.has(handle) || failed.has(handle) || typeof row.worktreePath !== "string" || row.agentIdentity) continue
+      if (realPath(row.worktreePath) !== realPath(worktree)) continue
       before.add(handle)
       if (closeTerminal(handle, { mode: "result" }).ok) out(`RELAUNCH-SHELL ${handle} Orca 가 다시 연 빈 셸을 닫았다`)
       else failed.add(handle)

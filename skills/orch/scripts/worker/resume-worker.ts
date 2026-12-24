@@ -4,7 +4,7 @@
 //
 // 차례:
 //     1. 잠금을 잡고 대상을 판정한다. limited 면 옛 화면 끝 20줄을 RESUME-SCREEN 으로 남긴다
-//     2. request.json 을 쓰고 같은 워크트리에 새 터미널을 연다. 그 셸이 `node resume-exec.ts <폴더> && . <폴더>/launch.sh` 를 돈다.
+//     2. request.json 을 쓰고 같은 워크트리에 새 터미널을 연다. 그 셸이 `node resume-exec.ts <폴더> --nonce=<nonce> && . <폴더>/launch.sh` 를 돈다.
 //        Codex 면 새 터미널의 셸이 PATH 로 orch 를 못 찾으면(lib/launch/worker-path.ts) 그 줄 앞에 `export PATH=~/.local/bin:"$PATH";` 를 더한다. 깔린 사본도 없으면 find 단계로 멈춘다
 //     3. 새 터미널의 실행기가 자기 계정 환경에서 찾은 세션(found.json)을 기다린다(시한의 3할)
 //     4. 같은 세션이 이미 다른 터미널에서 도는지 본다(lib/launch/session-twins.ts). limited 면 5 뒤에 한 번 더 본다
@@ -53,7 +53,7 @@
 // 사용법 오류는 2 다. 재시도와 자동 대체(새 worker 띄우기)는 하지 않는다.
 //
 // 잠금(<orch 루트>/state/resume/<dispatch>/lock): 이미 있으면 그 pid 가 살아 있거나 그 terminal 이 열려 있을 때 RESUME-FAIL target 이다.
-// 둘 다 아니면 옛 폴더를 비우고 새로 잡는다. 회수는 reclaim 파일을 잡은 실행 하나만 한다(lib/launch/resume-lock.ts). 후속 지시(orch worker send --spec)도 보내는 동안 이 잠금을 쥔다. 그래서 link 실패로 남은 터미널이 열려 있는 동안 같은 세션에 두 번째 프로세스를 띄우지 않는다.
+// 둘 다 아니면 옛 폴더를 비우고 새로 잡는다. 회수는 reclaim 파일을 잡은 실행 하나만 한다(lib/launch/resume-lock.ts). 후속 지시(orch worker send --spec)도 보내는 동안 이 잠금을 쥔다. relaunch 와 겹치지 않게 그 잠금(lib/launch/relaunch-hold.ts 의 lockRelaunch)도 함께 쥔다. 그래서 link 실패로 남은 터미널이 열려 있는 동안 같은 세션에 두 번째 프로세스를 띄우지 않는다.
 
 import { dispatchRepo, guardWrite, MAIN_GUARD_OPTIONS } from "../lib/coordinator/main-guard.ts"
 import { closeTerminal as closeOrcaTerminal } from "../lib/orca.ts"
@@ -68,6 +68,7 @@ import { real } from "../lib/fs.ts"
 import { mainCheckout } from "../lib/git.ts"
 import { dropUndelivered, forgetLaunch, readLaunch, recordLaunch, saveUndelivered } from "../lib/launch/launched.ts"
 import { dropResumeLock, openHandles, setLockTerminal, takeResumeLock } from "../lib/launch/resume-lock.ts"
+import { lockRelaunch, unlockRelaunch } from "../lib/launch/relaunch-hold.ts"
 import { cancelTask, chooseCommands, findTwins, forwardSpec, revivedBy } from "../lib/launch/session-twins.ts"
 import type { Twin } from "../lib/launch/session-twins.ts"
 import { carriedNumber, moveAssignee } from "../lib/verification/register.ts"
@@ -379,7 +380,7 @@ async function resume(dispatchId: string, runFlag: string | undefined, repo: str
     if (!dir) throw new Fail("find", `새 터미널에서 orch 를 부를 수 없다. ${onPath.reason}`, `${orchWord()} doctor install-cli && ${again}`)
     pathPrefix = `export PATH=${shQuote(dir)}:"$PATH"; `
   }
-  const command = `${pathPrefix}${shQuote(process.execPath)} --disable-warning=ExperimentalWarning ${shQuote(execPath)} ${shQuote(dir)} && . ${shQuote(join(dir, "launch.sh"))}`
+  const command = `${pathPrefix}${shQuote(process.execPath)} --disable-warning=ExperimentalWarning ${shQuote(execPath)} ${shQuote(dir)} --nonce=${nonce} && . ${shQuote(join(dir, "launch.sh"))}`
   const created = orcaJson<Json>(["terminal", "create", "--worktree", `path:${target.worktree}`, "--title", "resume", "--command", command])
   const fresh = created.ok ? text(objectOr(created.data.terminal).handle) || text(created.data.handle) : ""
   if (!fresh) throw new Fail("find", `새 터미널을 열지 못했다: ${created.ok ? "응답에 handle 이 없다" : created.error}`, again)
@@ -629,6 +630,8 @@ export async function main(argv: string[] = process.argv.slice(2)): Promise<numb
   if (mainGuard.code !== 0) return mainGuard.code
   const admission: { lease?: WorkerLease } = {}
   try {
+    const holder = lockRelaunch(repo, dispatch)
+    if (holder !== null) throw targetFail(`다른 실행(pid ${holder})이 ${dispatch} 를 다시 띄우고 있다`, "그 실행이 끝난 뒤 같은 명령")
     return await resume(dispatch, values.run, repo, timeoutMs, admission, argv)
   } catch (error) {
     if (!(error instanceof Fail)) {
@@ -641,6 +644,7 @@ export async function main(argv: string[] = process.argv.slice(2)): Promise<numb
     return error.code
   } finally {
     admission.lease?.finish()
+    unlockRelaunch(repo, dispatch)
   }
 }
 

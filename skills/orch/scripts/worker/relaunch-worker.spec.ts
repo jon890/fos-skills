@@ -11,7 +11,7 @@ import { withLocker } from "../lib/flock.ts"
 import { run, withRun, type AsyncRunner } from "../lib/proc.ts"
 import { retryLaunchWaits } from "../loop/steps/launch-queue.ts"
 import { REPLAY_ID } from "../lib/launch/launch-queue.ts"
-import { appendFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs"
+import { appendFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { delimiter, dirname, join } from "node:path"
 import { after, afterEach, before, beforeEach, describe, test } from "node:test"
@@ -53,7 +53,11 @@ if (is('worktree', 'list')) out({ worktrees: [{ path: state.worktree }] })
 if (is('orchestration', 'run-list')) out({ runs: [] })
 if (is('orchestration', 'worker-list')) out({ workers: [] })
 if (is('repo', 'show')) out({ repo: {} })
-if (is('terminal', 'list')) out({ terminals: state.terminals })
+// terminals_default 는 --limit 을 주지 않았을 때, terminals_max 는 언제나 낼 수 있는 가장 큰 수다
+if (is('terminal', 'list')) {
+  const shown = state.terminals.slice(0, Math.min(Number(opt('--limit') || state.terminals_default || 1000), state.terminals_max || Infinity))
+  out({ terminals: shown, truncated: shown.length < state.terminals.length })
+}
 if (is('terminal', 'read')) out({ terminal: { tail: state.screen } })
 if (is('terminal', 'close')) {
   if (state.close_fails) { state.close_fails = false; out({}, 1) }
@@ -318,6 +322,25 @@ describe("띄우기 전 확인", () => {
     assert.equal(r.code, 3, r.out)
     assert.match(r.stdout, /^RELAUNCH-REFUSED .*띄우기 기록이 없다/m)
     assert.deepEqual(touched(orcaCalls()), [])
+  })
+
+  test("잘린 터미널 목록이나 링크로 적은 경로 때문에 워크트리의 다른 터미널을 놓치지 않는다", async () => {
+    writeSpec("claude", "claude-opus-5-5", "medium")
+    const link = join(tmp, "링크 폴더")
+    symlinkSync(wt, link)
+    const old = { handle: "term_old", worktreePath: wt }
+    const cases: [Record<string, unknown>, RegExp][] = [
+      [{ terminals: [old, { handle: "term_user", worktreePath: wt }], terminals_default: 1 }, /옛 worker 밖의 터미널이 있다[\s\S]*term_user/],
+      [{ terminals: [old, { handle: "term_user", worktreePath: wt }], terminals_max: 1 }, /남은 터미널을 확인하지 못했다.*잘렸/],
+      [{ terminals: [old, { handle: "term_user", worktreePath: link }] }, /옛 worker 밖의 터미널이 있다[\s\S]*term_user/],
+    ]
+    for (const [values, refusal] of cases) {
+      state(values)
+      const r = await relaunchFake("LAUNCHED ctx_new", 0)
+      assert.equal(r.code, 3, r.out)
+      assert.match(r.stdout, refusal)
+      assert.deepEqual(touched(orcaCalls()), [])
+    }
   })
 
   test("같은 Task 에 더 새 dispatch 가 있거나 completed 면 거부한다", async () => {

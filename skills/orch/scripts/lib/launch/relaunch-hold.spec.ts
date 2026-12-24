@@ -1,7 +1,7 @@
 // lockRelaunch 의 잡기, 놓기, 죽은 잠금 회수와, 후속 지시가 쓰는 holdFollowUp 을 임시 폴더로 본다. 프로세스를 띄우지 않고 pid 는 가짜 표가 답한다.
 // 여러 실행의 다툼은 죽은 pid 를 확인하는 순간에 다른 실행을 끼워 넣어 만든다.
 import assert from "node:assert/strict"
-import { mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs"
+import { mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, utimesSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { afterEach, beforeEach, test } from "node:test"
@@ -100,6 +100,23 @@ test("옛 버전이 만든 pid 파일 잠금은 살아 있으면 거부하고 �
     null,
   )
   assert.ok(owner().startsWith(`${process.pid} `))
+})
+
+test("앞 실행의 pid 를 다른 프로세스가 다시 받았으면 폴더 잠금과 옛 pid 파일을 모두 회수하고, 앞 실행이 그대로면 거부한다", () => {
+  // 살아 있는 이 프로세스의 pid 로 본다. 이 프로세스보다 한참 전에 시작한 주인은 pid 를 물려준 앞 프로세스다
+  const before = performance.timeOrigin - 3_600_000
+  const old = (path: string) => utimesSync(path, new Date(before), new Date(before))
+  heldBy(process.pid)
+  old(lock)
+  assert.equal(lockRelaunch(repo, "ctx_1"), null)
+  unlockRelaunch(repo, "ctx_1")
+  writeFileSync(lock, `${process.pid}\n`)
+  old(lock)
+  assert.equal(lockRelaunch(repo, "ctx_1"), null)
+  unlockRelaunch(repo, "ctx_1")
+
+  heldBy(process.pid)
+  assert.equal(lockRelaunch(repo, "ctx_1"), process.pid)
 })
 
 test("후속 지시는 다시 띄우거나 이어 띄우는 실행이 있으면 보내지 않고, 놓으면 흔적을 남기지 않는다", () => {
