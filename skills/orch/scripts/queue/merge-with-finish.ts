@@ -31,6 +31,7 @@
 //        끝낸 마무리의 pid 파일은 지우지 않는다. 죽은 pid 는 돌지 않는 것으로 읽히고, 지우다가 그 사이 시작한 마무리의 pid 파일을 지울 수 있다
 //        오래 걸리므로 Bash 도구의 run_in_background 로 건다. 셸의 `&` 나 nohup 은 쓰지 않는다
 //        큐에는 ORCH_QUEUE_JOIN_DIR 로 넘김 폴더(<orch 루트>/state/queue-join/<이 pid>/, queue/steps/join.ts)를 주고, 큐가 끝나면 그 폴더를 지운다
+//        다른 큐가 돌고 있으면 띄운 큐가 잠금을 기다리는 동안 그 큐에 PR 을 넘긴다(queue/steps/handover.ts). 마무리는 넘겨도 여기서 띄운 하나만 돈다
 //     짧은 출력(진입점의 orch queue merge, lib/output.ts)은 `마무리 시작` 줄 대신 `FINISH-STARTED <PR> <로그>`, 이미 돌면 `FINISH-RUNNING <PR> <pid 파일>` 이고,
 //        머지 큐에 신호를 넘겨 그 짧은 줄(MERGED, STOP, QUEUE-DONE 같은 것)이 잇는다. 마무리 로그는 지금 출력 그대로다
 //

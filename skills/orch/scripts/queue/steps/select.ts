@@ -156,8 +156,8 @@ export async function overtake(stepContext: StepContext, state: StepState, i: nu
 }
 
 // 넘겨받은 PR(steps/join.ts) 가운데 기다리지 않고 머지할 수 있는 것을 머지하고 결과를 넘김에 적는다(머리 주석의 「넘김」).
-// 조건은 큐의 뒤 PR 앞지르기와 같은 quick 이고, 지금 HEAD 가 상주 루프가 판정한 HEAD 여야 한다.
-// 넘긴 PR 은 큐의 순서, 보류 목록, 충돌 목록에 넣지 않는다. 머지하지 못하면 넘긴 쪽이 끝나고 상주 루프가 다음 큐로 건다
+// 조건은 큐의 뒤 PR 앞지르기와 같은 quick 이고, 지금 HEAD 가 넘길 때의 HEAD 여야 한다.
+// 넘긴 PR 은 큐의 순서, 보류 목록, 충돌 목록에 넣지 않는다. 머지하지 못하면 상주 루프가 다음 큐로 걸거나, 직접 건 큐가 잠금을 기다렸다가 스스로 처리한다
 async function overtakeJoins(stepContext: StepContext, state: StepState, i: number, deferred: Deferred, handled: Set<number>): Promise<StepResult<Attempt> | null> {
   if (!joinable(state)) return null
   for (const entry of pendingJoins(state)) {
@@ -172,26 +172,34 @@ async function overtakeJoins(stepContext: StepContext, state: StepState, i: numb
     turn(stepContext, state, TURN_PHASES.overtake, entry.pr)
     if (entry.last && !state.o.lastOfTask.includes(m)) state.o.lastOfTask.push(m)
     state.expectHead = entry.head
+    // 이 PR 의 after-merge 가 실패했는지만 넘긴 쪽에 알린다. 이 큐의 종료 코드에는 지금처럼 모두 든다
+    const failedBefore = state.notifyFailed
+    state.notifyFailed = false
     let result: StepResult<Attempt>
+    let notifyFailed = false
     try {
       result = await attempt(stepContext, state, entry.item, "quick")
     } finally {
       state.expectHead = null
+      notifyFailed = state.notifyFailed
+      state.notifyFailed ||= failedBefore
     }
+    const ran = state.commandsDone.get(m)
+    const outcome = ran ? { ran } : {}
     if (result.kind === "config") {
-      settleJoin(state, entry, "declined", "큐가 설정 오류로 멈췄다")
+      settleJoin(state, entry, "declined", "큐가 설정 오류로 멈췄다", outcome)
       return result
     }
     if (result.kind === "merged") {
       log(`${m} 넘겨받은 PR 을 차례 PR ${deferred.n} 보다 먼저 머지했다`)
-      settleJoin(state, entry, "merged")
+      settleJoin(state, entry, "merged", undefined, notifyFailed ? { notifyFailed: true } : {})
     } else if (result.kind === "held") {
       log(`${m} 넘겨받은 PR 을 머지하지 않는다: ${result.reason}`)
-      settleJoin(state, entry, "held", result.reason)
+      settleJoin(state, entry, "held", result.reason, { ...outcome, ...(result.retryable ? { retry: true } : {}), ...(result.changes.conflicted ? { conflict: true } : {}) })
     } else {
       const reason = result.kind === "not-ready" ? result.reason : "앞지르기 중에 다시 미뤘다"
       log(`${m} 앞지르지 않는다: ${reason}`)
-      settleJoin(state, entry, "declined", reason)
+      settleJoin(state, entry, "declined", reason, outcome)
     }
   }
   return null

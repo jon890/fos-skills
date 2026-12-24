@@ -1,20 +1,27 @@
-// 도는 머지 큐에 넘긴 PR(넘김) 한 벌이다. merge-with-finish.ts --join 이 쓰고 머지 큐(merge_queue.ts)가 읽고 결과를 적는다.
+// 도는 머지 큐에 넘긴 PR(넘김) 한 벌이다. merge-with-finish.ts --join(상주 루프)과 잠금을 기다리는 직접 건 큐(steps/handover.ts)가 쓰고,
+// 도는 머지 큐(merge_queue.ts)가 읽고 결과를 적는다.
 //
 // 자리: <orch 루트>/state/queue-join/<merge-with-finish pid>/<PR>.json. merge-with-finish 가 자식 머지 큐를 띄울 때
 //   ORCH_QUEUE_JOIN_DIR 로 그 폴더를 넘기고, 큐가 끝나면 폴더를 지운다. 이 값이 없는 큐(직접 부른 큐, 머지 전 검사)는 넘김을 보지 않는다.
-// 값: { pr, item, head, run, last, pid, at, status, reason }
+// 값: { pr, item, head, run, last, pid, at, status, reason, reply, ran, retry, conflict, notifyFailed }
 //   item    머지 큐 인자(`PR[:머지 전 명령]`). last 는 업무의 마지막 PR 표시(`!`)다
-//   head    상주 루프가 판정한 HEAD. 큐는 지금 HEAD 가 이것과 다르면 머지하지 않는다
+//   head    넘길 때의 HEAD(상주 루프는 판정한 HEAD). 큐는 지금 HEAD 가 이것과 다르면 머지하지 않는다
 //   run     넘긴 PR 지시서의 Run. 큐의 정리 인자 --run 과 다르면 받지 않는다
-//   pid     넘긴 merge-with-finish(--join) 프로세스. 그 PR 의 머지 큐 실행권을 쥐고 있다. 죽었으면 받지 않는다
+//   pid     넘긴 프로세스. merge-with-finish --join 이나 직접 건 큐다. 죽었으면 받지 않는다
 //   status  pending(기다린다), merged, declined(앞지르기 조건에 못 미쳤거나 받지 않았다), held(머지 확인에서 멈췄다)
+//   reply   결과를 한 번 더 적을 파일. 직접 건 큐가 준다. 이 폴더는 받은 큐가 끝나면 지워져 결과를 못 읽을 수 있기 때문이다
+//   아래는 큐가 결과와 함께 적는다. 직접 건 큐가 종료 코드와 다음 처리를 정하는 데 쓴다
+//   ran     머지 전 명령을 끝까지 마친 HEAD 와 base. 넘긴 쪽이 이어 처리할 때 같은 HEAD 에 다시 내지 않는다
+//   retry   held 가운데 큐가 정리 전에 한 번 다시 판정하는 보류(steps/select.ts 의 retryItems)다
+//   conflict      held 의 이유가 충돌이다
+//   notifyFailed  머지했지만 after-merge 가 실패했다(종료 코드 3)
 // 쓰기는 옆 파일에 쓰고 rename 한다.
 //
 // 큐가 넘김을 보는 때(머리 주석의 「넘김」, merge_queue.ts): 차례 PR 의 체크를 기다리는 동안(checks.ts 의 waitChecks)만 본다.
 //   기다리지 않는 큐에 PR 을 덧붙이면 큐 순서와 묶음을 다시 맞춰야 한다(ADR-020 의 「도는 큐에 넘긴 PR」 예외).
 
 import { existsSync, mkdirSync, readdirSync, readFileSync } from "node:fs"
-import { join } from "node:path"
+import { dirname, join } from "node:path"
 import { handOverStatePath } from "../../lib/state-layout.ts"
 import { writeFileAtomic } from "../../../../../modules/kit/atomic-write.ts"
 import { isObject } from "../../core/json.ts"
@@ -34,7 +41,11 @@ export type JoinEntry = {
   at: string
   status: JoinStatus
   reason?: string
-}
+  reply?: string
+} & JoinOutcome
+
+// 결과에 붙는 값(머리 주석의 ran, retry, conflict, notifyFailed)
+export type JoinOutcome = { ran?: { head: string; base: string }; retry?: true; conflict?: true; notifyFailed?: true }
 
 export const JOIN_DIR_ENV = "ORCH_QUEUE_JOIN_DIR"
 
@@ -51,11 +62,26 @@ export function joinFile(dir: string, pr: number | string): string {
 
 function parseEntry(value: unknown): JoinEntry | null {
   if (!isObject(value)) return null
-  const { pr, item, head, run, last, pid, at, status, reason } = value
+  const { pr, item, head, run, last, pid, at, status, reason, reply, ran } = value
   if (!Number.isInteger(pr) || !Number.isInteger(pid) || typeof item !== "string" || typeof head !== "string") return null
   if (typeof run !== "string" || typeof at !== "string" || typeof last !== "boolean") return null
   if (!STATUSES.includes(status as JoinStatus)) return null
-  return { pr: pr as number, item, head, run, last, pid: pid as number, at, status: status as JoinStatus, ...(typeof reason === "string" ? { reason } : {}) }
+  return {
+    pr: pr as number,
+    item,
+    head,
+    run,
+    last,
+    pid: pid as number,
+    at,
+    status: status as JoinStatus,
+    ...(typeof reason === "string" ? { reason } : {}),
+    ...(typeof reply === "string" ? { reply } : {}),
+    ...(isObject(ran) && typeof ran.head === "string" && typeof ran.base === "string" ? { ran: { head: ran.head, base: ran.base } } : {}),
+    ...(value.retry === true ? { retry: true as const } : {}),
+    ...(value.conflict === true ? { conflict: true as const } : {}),
+    ...(value.notifyFailed === true ? { notifyFailed: true as const } : {}),
+  }
 }
 
 // 없거나 깨졌으면 null 이다
@@ -112,16 +138,19 @@ export function refuseJoin(state: StepState, entry: JoinEntry): string | null {
 }
 
 // 결과를 적는다. 쓰지 못하면 경고를 내고 넘긴 쪽은 큐가 끝날 때 끝난다
-export function settleJoin(state: StepState, entry: JoinEntry, status: Exclude<JoinStatus, "pending">, reason?: string): void {
+export function settleJoin(state: StepState, entry: JoinEntry, status: Exclude<JoinStatus, "pending">, reason?: string, outcome: JoinOutcome = {}): void {
   state.joinSeen.add(entry.pr)
+  const settled: JoinEntry = { ...entry, status, ...(reason ? { reason } : {}), ...outcome }
   try {
-    writeJoin(joinFile(state.joinDir, entry.pr), { ...entry, status, ...(reason ? { reason } : {}) })
+    // 넘긴 쪽이 기다리는 자리를 먼저 쓴다. 넘긴 쪽이 끝나 폴더가 없으면 만들지 않는다
+    if (entry.reply && existsSync(dirname(entry.reply))) writeFileAtomic(entry.reply, `${JSON.stringify(settled)}\n`)
+    writeJoin(joinFile(state.joinDir, entry.pr), settled)
   } catch (e) {
     process.stderr.write(`경고: 넘긴 PR ${entry.pr} 의 결과를 쓰지 못했다: ${(e as Error)?.message ?? String(e)}\n`)
   }
 }
 
-// 큐가 끝날 때 아직 기다리는 넘김을 받지 않은 것으로 적는다. 상주 루프가 다음 틱에 다시 판정해 새 큐로 건다
+// 큐가 끝날 때 아직 기다리는 넘김을 받지 않은 것으로 적는다. 상주 루프는 다음 틱에 다시 판정해 새 큐로 걸고, 직접 건 큐는 잠금을 잡아 스스로 처리한다
 export function closeJoins(state: StepState, reason: string): void {
   if (!state.joinDir) return
   state.joinSeen.clear()

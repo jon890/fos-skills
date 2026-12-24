@@ -1,0 +1,357 @@
+// 직접 건 머지 큐 둘이 같은 저장소에서 만나는 경우를 확인한다. 두 큐의 main 을 한 프로세스에서 함께 돌리고 잠금과 넘김은 실제 파일로 본다.
+import assert from "node:assert/strict"
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs"
+import { tmpdir } from "node:os"
+import { join } from "node:path"
+import { describe, test } from "node:test"
+import type { TestContext } from "node:test"
+import type { FakeStateGitHub } from "../../tests/fixtures/github-memory.ts"
+import { portRunner, withFakeState } from "../../tests/fixtures/merge-queue-run.ts"
+import { FAKE_GIT } from "../../tests/fixtures/queue-fake-git.ts"
+import { callIn, shell } from "../../tests/helpers/queue-world.ts"
+import type { Bins, HookFake } from "../../tests/helpers/queue-world.ts"
+import { identity } from "../lib/process.ts"
+import { main } from "./merge_queue.ts"
+
+type Json = Record<string, unknown>
+const RUN_ID = "run_t"
+const BASE = ["--required", "backend", "--missing-timeout", "0", "--no-sweep"]
+const inRun = (run: string) => ["--sweep-arg", "--run", "--sweep-arg", run]
+const ARGS = [...BASE, ...inRun(RUN_ID)]
+
+function setup(t: TestContext) {
+  const dir = realpathSync(mkdtempSync(join(tmpdir(), "queue-handover-")))
+  t.after(() => rmSync(dir, { recursive: true, force: true }))
+  const joins = join(dir, ".orch", "state", "queue-join")
+  mkdirSync(joins, { recursive: true })
+  const stateFile = join(dir, "state.json")
+  const logFile = join(dir, "calls.txt")
+  const env: NodeJS.ProcessEnv = {
+    ...process.env,
+    FAKE_STATE: stateFile,
+    FAKE_LOG: logFile,
+    FAKE_REMOTE_HEAD: "abc",
+    MERGE_QUEUE_FAKE_GIT: "1",
+    MERGE_QUEUE_SLEEP_SCALE: "0",
+    ORCH_GH_CACHE: "0",
+  }
+  delete env.ORCH_DIR
+  delete env.GH
+  delete env.ORCH_QUEUE_JOIN_DIR
+  const bins: Bins = { git: FAKE_GIT, bash: shell() }
+  const hooks: Record<string, HookFake> = {}
+  const log = () => (existsSync(logFile) ? readFileSync(logFile, "utf8") : "")
+
+  const lock = join(dir, ".orch", "state", "merge-queue.lock")
+  const folder = (id: number) => join(joins, String(id))
+
+  // main 을 부른다. id 가 null 이면 merge-with-finish 가 띄우지 않은 큐다. main 은 첫 await 전에 환경 변수를 읽는다.
+  // 큐가 끝나면 merge-with-finish 처럼 넘김 폴더를 지운다
+  function start(args: string[], id: number | null): Promise<number> {
+    if (id === null) delete process.env.ORCH_QUEUE_JOIN_DIR
+    else {
+      mkdirSync(folder(id), { recursive: true })
+      process.env.ORCH_QUEUE_JOIN_DIR = folder(id)
+    }
+    return main(["--repo", dir, "--threads-cmd", "echo 0", ...args], portRunner(true)).finally(() => {
+      if (id !== null) rmSync(folder(id), { recursive: true, force: true })
+    })
+  }
+
+  async function world(state: Json, action: (memory: FakeStateGitHub) => Promise<number[]>) {
+    writeFileSync(stateFile, JSON.stringify(state))
+    rmSync(logFile, { force: true })
+    let codes: number[] = []
+    const done = await callIn(
+      () =>
+        withFakeState("0", async (memory) => {
+          codes = await action(memory)
+          return 0
+        }),
+      env,
+      bins,
+      { hooks },
+    )
+    return { codes, out: done.stdout, err: done.stderr, merged: (log().match(/^pulls\.merge \d+/gm) ?? []).map((line) => Number(line.split(" ")[1])) }
+  }
+
+  // 첫 큐가 잠금을 쥐고 도는 동안 나머지 큐를 건다. 첫 큐의 넘김 폴더는 1001, 나머지는 2001 부터다.
+  // hosted 가 false 면 첫 큐는 merge-with-finish 가 띄우지 않은 큐다. onCall 은 GitHub 를 부를 때마다 불린다
+  function meet(state: Json, first: string[], others: string[][], options: { hosted?: boolean; onCall?: () => void } = {}) {
+    return world(state, async (memory) => {
+      const later: Promise<number>[] = []
+      let calls = 0
+      memory.onEveryCall(() => {
+        options.onCall?.()
+        if (later.length === 0 && existsSync(lock) && ++calls === 3) others.forEach((args, i) => later.push(start(args, 2001 + i)))
+      })
+      const code = await start(first, options.hosted === false ? null : 1001)
+      assert.equal(later.length, others.length, "나머지 큐를 걸기 전에 첫 큐가 끝났다")
+      return [code, ...(await Promise.all(later))]
+    })
+  }
+
+  function hook(event: string, fake: HookFake): void {
+    const at = join(dir, ".orch", "hooks")
+    mkdirSync(at, { recursive: true })
+    writeFileSync(join(at, `${event}.ts`), "")
+    hooks[`${event}.ts`] = fake
+  }
+  const offered = (id: number, n: number) => join(folder(id), `${n}.json`)
+  return { dir, env, lock, folder, offered, stateFile, meet, world, start, hook }
+}
+
+const check = (name: string, over: Json = {}): Json => ({ name, status: "COMPLETED", conclusion: "SUCCESS", ...over })
+const pr = (n: number, over: Json = {}): Json => ({
+  state: "OPEN",
+  statusCheckRollup: [check("backend", { completedAt: new Date(Date.now() - 5 * 60_000).toISOString() })],
+  mergeable: "MERGEABLE",
+  url: `https://git.example.com/owner/repo/pull/${n}`,
+  headRefName: `feat-${n}`,
+  baseRefName: "main",
+  headRefOid: "abc",
+  isCrossRepository: false,
+  ...over,
+})
+// 필수 체크가 조회를 여러 번 한 뒤에 나타난다. 그동안 큐는 CI 를 기다린다
+const waiting = (n: number, left = 14): Json => pr(n, { statusCheckRollup: [], appear: { left, checks: [check("backend")] } })
+
+const SETTINGS = [...BASE, "--require-up-to-date", "--up-to-date-when", "overlap", ...inRun(RUN_ID)]
+const prOf = (input: string) => (JSON.parse(input) as { pr: { number: number } }).pr.number
+const readJson = (file: string) => JSON.parse(readFileSync(file, "utf8")) as Json
+const count = (text: string, part: string) => text.split(part).length - 1
+function deadPid(): number {
+  for (let pid = 4_000_000; ; pid++) {
+    try {
+      process.kill(pid, 0)
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code === "ESRCH") return pid
+    }
+  }
+}
+
+describe("직접 건 머지 큐의 넘김", () => {
+  test("첫 큐의 PR 이 CI 를 기다리는 동안 따로 건 준비된 PR 이 먼저 머지되고, 넘겨서 머지한 것이 출력에 보인다", async (t) => {
+    for (const args of [ARGS, SETTINGS]) {
+      const c = setup(t)
+      const r = await c.meet({ "1": waiting(1), "2": pr(2) }, [...args, "1"], [[...args, "2"]])
+      assert.deepEqual(r.codes, [0, 0], r.out + r.err)
+      assert.deepEqual(r.merged, [2, 1], r.out + r.err)
+      assert.match(r.out, /^JOIN-WAIT 2 pid \d+ 도는 큐에 넘겼다/m)
+      assert.match(r.out, /^JOIN-MERGED 2 /m)
+      assert.equal(existsSync(c.lock), false)
+    }
+  })
+
+  test("두 호출이 동시에 넘겨도 PR 마다 한 번씩만 머지하고, 같은 PR 을 또 걸면 거절한다", async (t) => {
+    const c = setup(t)
+    const r = await c.meet(
+      { "1": waiting(1), "2": pr(2), "3": pr(3) },
+      [...ARGS, "1"],
+      [
+        [...ARGS, "3"],
+        [...ARGS, "2"],
+        [...ARGS, "2"],
+      ],
+    )
+    assert.deepEqual(r.codes, [0, 0, 0, 4], r.out + r.err)
+    assert.deepEqual(r.merged, [2, 3, 1], r.out + r.err)
+  })
+
+  test("받지 않은 PR 은 첫 큐가 끝난 뒤 제 큐가 한 번 머지하고, 사용자가 다시 부르지 않는다", async (t) => {
+    const c = setup(t)
+    const running = pr(2, { statusCheckRollup: [], appear: { left: 20, checks: [check("backend")] } })
+    const r = await c.meet({ "1": waiting(1), "2": running }, [...ARGS, "1"], [[...ARGS, "2"]])
+    assert.deepEqual(r.codes, [0, 0], r.out + r.err)
+    assert.deepEqual(r.merged, [1, 2], r.out + r.err)
+    assert.match(r.out, /^JOIN-DECLINED 2 체크가 끝나지 않았거나 실패했다.*제 큐로 처리한다$/m)
+  })
+
+  test("넘긴 뒤 HEAD 가 바뀐 PR 은 도는 큐가 머지하지 않고 제 큐가 새 HEAD 로 판정한다", async (t) => {
+    const c = setup(t)
+    // PR 에 push 한 것과 같게, 넘김에 적힌 HEAD 를 지금 HEAD 와 다르게 한다
+    const onCall = () => {
+      if (!existsSync(c.offered(1001, 2))) return
+      const entry = readJson(c.offered(1001, 2))
+      if (entry.status === "pending" && entry.head === "abc") writeFileSync(c.offered(1001, 2), JSON.stringify({ ...entry, head: "f".repeat(40) }))
+    }
+    const r = await c.meet({ "1": waiting(1), "2": pr(2) }, [...ARGS, "1"], [[...ARGS, "2"]], { onCall })
+    assert.deepEqual(r.codes, [0, 0], r.out + r.err)
+    assert.deepEqual(r.merged, [1, 2], r.out + r.err)
+    assert.match(r.out, /JOIN-DECLINED 2 HEAD\(abc\) 가 넘길 때 판정한 HEAD\(ffffffff\) 와 다르다/)
+  })
+
+  test("CI 를 기다리지 않고 끝난 큐에 넘긴 PR 은 빠지지 않고 제 큐가 머지한다", async (t) => {
+    const c = setup(t)
+    const r = await c.meet({ "1": pr(1), "2": pr(2) }, [...ARGS, "1"], [[...ARGS, "2"]])
+    assert.deepEqual(r.codes, [0, 0], r.out + r.err)
+    assert.deepEqual(r.merged, [1, 2], r.out + r.err)
+    assert.match(r.out, /^JOIN-DECLINED 2 큐가 끝났다/m)
+  })
+
+  test("앞 큐가 끝나고 다른 큐가 잠금을 잡으면 그 큐에 다시 넘긴다", async (t) => {
+    const c = setup(t)
+    // 3 이 CI 를 기다리는 동안 2 가 잠금 주인이 바뀐 것을 볼 시간을 준다
+    c.env.MERGE_QUEUE_SLEEP_SCALE = "0.001"
+    const r = await c.meet(
+      { "1": pr(1), "2": pr(2), "3": waiting(3) },
+      [...ARGS, "1"],
+      [
+        [...ARGS, "3"],
+        [...ARGS, "2"],
+      ],
+    )
+    assert.deepEqual(r.codes, [0, 0, 0], r.out + r.err)
+    assert.deepEqual(r.merged, [1, 2, 3], r.out + r.err)
+    assert.match(r.out, /2 넘겨받은 PR 을 차례 PR 3 보다 먼저 머지했다/)
+  })
+
+  // 도는 큐가 죽는 것을 흉내 낸다. 첫 큐 대신 잠금과 소개 파일만 두고, 넘김이 오면 잠금 주인을 죽은 pid 로 바꾼다
+  async function orphan(c: ReturnType<typeof setup>, before: () => void, reply?: Json) {
+    return c.world({ "1": waiting(1), "2": pr(2) }, async () => {
+      // 내용이 빈 잠금은 막 잡는 중인 큐로 읽힌다. 소개 파일을 둔 뒤에 주인을 적는다
+      writeFileSync(c.lock, "")
+      const second = c.start([...ARGS, "2"], 2001)
+      mkdirSync(c.folder(1001), { recursive: true })
+      writeFileSync(join(c.folder(1001), "queue.json"), readFileSync(join(c.folder(2001), "queue.json"), "utf8"))
+      writeFileSync(c.lock, JSON.stringify({ pid: process.pid, identity: identity(process.pid) }))
+      for (let i = 0; i < 400 && !existsSync(c.offered(1001, 2)); i++) await new Promise((resolve) => setTimeout(resolve, 5))
+      const entry = readJson(c.offered(1001, 2))
+      before()
+      if (reply) writeFileSync(String(entry.reply), JSON.stringify({ ...entry, ...reply }))
+      rmSync(c.folder(1001), { recursive: true })
+      writeFileSync(c.lock, JSON.stringify({ pid: deadPid(), identity: "죽은 큐" }))
+      return [await second]
+    })
+  }
+
+  test("넘긴 뒤 큐가 결과를 적지 못하고 죽으면 제 큐가 잠금을 회수해 머지한다", async (t) => {
+    const c = setup(t)
+    const r = await orphan(c, () => {})
+    assert.deepEqual(r.codes, [0], r.out + r.err)
+    assert.deepEqual(r.merged, [2], r.out + r.err)
+    assert.match(r.out, /^JOIN-DECLINED 2 도는 큐\(pid \d+\)가 결과 없이 끝났다/m)
+  })
+
+  test("큐가 넘긴 PR 을 머지하고 결과를 적지 못한 채 죽어도 두 번 머지하지 않는다", async (t) => {
+    const c = setup(t)
+    const r = await orphan(c, () => {
+      const state = readJson(c.stateFile)
+      writeFileSync(c.stateFile, JSON.stringify({ ...state, "2": pr(2, { state: "MERGED" }) }))
+    })
+    assert.deepEqual(r.codes, [0], r.out + r.err)
+    assert.deepEqual(r.merged, [], r.out + r.err)
+    assert.match(r.out, /2 이미 MERGED/)
+  })
+
+  test("큐가 끝나 폴더가 지워진 뒤에도 적어 둔 결과를 읽는다", async (t) => {
+    const c = setup(t)
+    const r = await orphan(c, () => {}, { status: "merged" })
+    assert.deepEqual(r.codes, [0], r.out + r.err)
+    assert.deepEqual(r.merged, [], r.out + r.err)
+    assert.match(r.out, /^JOIN-MERGED 2 /m)
+  })
+
+  test("도는 큐가 머지 전 명령까지 마치고 받지 않았으면 제 큐는 같은 HEAD 에 그 명령을 다시 내지 않는다", async (t) => {
+    for (const [reply, calls] of [
+      [{ status: "declined", reason: "base 최신화가 필요하다", ran: { head: "abc", base: "main" } }, 0],
+      [{ status: "held", retry: true, reason: "2 미해결 리뷰 스레드", ran: { head: "abc", base: "main" } }, 0],
+      [{ status: "declined", reason: "base 최신화가 필요하다" }, 1],
+    ] as const) {
+      const c = setup(t)
+      let seen = 0
+      c.hook("before-merge", () => {
+        seen += 1
+        return { code: 0 }
+      })
+      const r = await orphan(c, () => {}, reply)
+      assert.deepEqual(r.codes, [0], r.out + r.err)
+      assert.deepEqual(r.merged, [2], r.out + r.err)
+      assert.equal(seen, calls)
+    }
+  })
+
+  test("마지막 PR 표시는 도는 큐의 before-merge 에 전해지고, after-merge 가 실패하면 넘긴 호출도 3 으로 끝난다", async (t) => {
+    const c = setup(t)
+    const last: [number, unknown][] = []
+    const after: number[] = []
+    c.hook("before-merge", (input) => {
+      last.push([prOf(input), (JSON.parse(input) as Json).last_of_task])
+      return { code: 0 }
+    })
+    c.hook("after-merge", (input) => {
+      after.push(prOf(input))
+      return { code: prOf(input) === 2 ? 1 : 0 }
+    })
+    const others = [
+      ["--last-of-task", "2", ...ARGS, "2"],
+      [...ARGS, "3"],
+    ]
+    const r = await c.meet({ "1": waiting(1), "2": pr(2), "3": pr(3) }, [...ARGS, "1"], others)
+    assert.deepEqual(r.codes, [3, 3, 0], r.out + r.err)
+    assert.deepEqual(last, [
+      [2, true],
+      [3, false],
+      [1, false],
+    ])
+    assert.deepEqual(after, [2, 3, 1])
+  })
+
+  test("도는 큐가 넘긴 PR 을 보류하면 제 큐로 다시 돌리지 않고 같은 이유와 1 로 끝난다", async (t) => {
+    const c = setup(t)
+    const seen: number[] = []
+    c.hook("before-merge", (input) => {
+      seen.push(prOf(input))
+      return { code: prOf(input) === 2 ? 1 : 0 }
+    })
+    const r = await c.meet({ "1": waiting(1), "2": pr(2) }, [...ARGS, "1"], [[...ARGS, "2"]])
+    assert.deepEqual(r.codes, [0, 1], r.out + r.err)
+    assert.deepEqual(r.merged, [1], r.out + r.err)
+    assert.deepEqual(seen, [2, 1])
+    assert.match(r.out, /^JOIN-HELD 2 .*\nSTOP 2 HOOK-/m)
+    assert.match(r.out, /^QUEUE-HELD 2$/m)
+  })
+
+  const MIGRATION = { files: [{ path: "app/V8__x.sql", changeType: "ADDED" }] }
+  const cases: { name: string; reason: RegExp; second: string[]; first?: string[]; hosted?: boolean; migration?: boolean; codes?: number[]; merged?: number[] }[] = [
+    { name: "PR 을 여럿 준 것", second: [...ARGS, "2", "3"], reason: /PR 을 여럿 주었거나 묶었다/, merged: [1, 2, 3] },
+    { name: "--chain 으로 묶은 것", second: [...ARGS, "--chain", "2,3", "2", "3"], reason: /PR 을 여럿 주었거나 묶었다/, merged: [1, 2, 3] },
+    { name: "머지 전 명령을 준 것", second: [...ARGS, "2:true"], reason: /머지 전 명령\(PR:명령\)/ },
+    { name: "마이그레이션을 더하는 PR", second: [...ARGS, "2"], migration: true, reason: /마이그레이션을 더하는 PR 이다/ },
+    { name: "--allow-local", second: [...ARGS, "--allow-local", "2:0123456789ab:확인함", "2"], reason: /--allow-local 는 도는 큐에 전할 수 없다/ },
+    { name: "--review-cap-ack", second: [...ARGS, "--review-cap-ack", "확인함", "2"], reason: /--review-cap-ack 는/ },
+    { name: "--declined-bot", second: [...ARGS, "--declined-bot", "2:PRRC_1:run_a:msg_a", "2"], reason: /--declined-bot 는/, codes: [0, 1], merged: [1] },
+    { name: "--allow-fail", second: [...ARGS, "--allow-fail", "lint", "2"], reason: /--allow-fail 는/ },
+    { name: "Run 이 다른 큐", second: [...BASE, ...inRun("run_other"), "2"], reason: /도는 큐의 Run\(run_t\) 이 이 큐의 Run\(run_other\) 과 다르다/ },
+    { name: "Run 을 모르는 호출", second: [...BASE, "2"], reason: /이 큐의 Run 을 모른다/ },
+    { name: "Run 을 모르는 도는 큐", first: [...BASE, "1"], second: [...ARGS, "2"], reason: /도는 큐의 Run\(없음\)/ },
+    { name: "merge-with-finish 가 띄우지 않은 도는 큐", hosted: false, second: [...ARGS, "2"], reason: /넘김을 받는 큐인지 알 수 없다/ },
+    { name: "도는 큐에만 실패를 허용한 체크가 있는 것", first: [...ARGS, "--allow-fail", "lint", "1"], second: [...ARGS, "2"], reason: /도는 큐와 설정이 다르다\(allowFail\)/ },
+    { name: "머지 방식이 다른 것", second: [...ARGS, "--method", "squash", "2"], reason: /도는 큐와 설정이 다르다\(method\)/ },
+    { name: "앞지르지 않는 큐", first: [...ARGS, "--stop-on-hold", "1"], second: [...ARGS, "--stop-on-hold", "2"], reason: /앞지르지 않는다/ },
+  ]
+  for (const { name, reason, second, first = [...ARGS, "1"], hosted, migration, codes = [0, 0], merged = [1, 2] } of cases) {
+    test(`넘기지 않고 지금처럼 잠금을 기다린다: ${name}`, async (t) => {
+      const c = setup(t)
+      if (migration) writeFileSync(join(c.dir, ".orch", "config.json"), JSON.stringify({ migrations: { dirs: { app: "app" } } }))
+      const state = { "1": waiting(1), "2": pr(2, migration ? MIGRATION : {}), "3": pr(3) }
+      const r = await c.meet(state, first, [second], { hosted })
+      // 믿는 봇 설정이 없어 --declined-bot 은 제 큐에서 보류된다. 옵션이 버려지지 않은 것이다
+      assert.deepEqual(r.codes, codes, r.out + r.err)
+      assert.deepEqual(r.merged, merged, r.out + r.err)
+      assert.equal(count(r.out, "QUEUE-WAIT 도는 큐에 넘기지 않고 기다린다: "), 1, r.out)
+      assert.match(r.out, reason)
+      assert.doesNotMatch(r.out, /JOIN-WAIT/)
+    })
+  }
+
+  test("소개 파일을 쓰지 않는 옛 버전의 큐가 돌면 넘기지 않고 기다린다", async (t) => {
+    const c = setup(t)
+    // 첫 큐가 쓴 소개 파일을 지워 옛 큐처럼 만든다
+    const onCall = () => rmSync(join(c.folder(1001), "queue.json"), { force: true })
+    const r = await c.meet({ "1": waiting(1), "2": pr(2) }, [...ARGS, "1"], [[...ARGS, "2"]], { onCall })
+    assert.deepEqual(r.codes, [0, 0], r.out + r.err)
+    assert.deepEqual(r.merged, [1, 2], r.out + r.err)
+    assert.match(r.out, /넘김을 받는 큐인지 알 수 없다/)
+  })
+})
