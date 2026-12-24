@@ -567,7 +567,7 @@ orch 5.2.0은 `queue.before`, `queue.verify_merged`, `queue.after_merged`,
 | `machine.disk_free_gb` | 0 이상의 유한한 수 | 50 | 홈 폴더 여유 알림 기준(GB, 1024^3). `0` 이면 여유가 음수가 될 수 없어 알림이 나가지 않는다. 음수는 거절한다 |
 | `cloud.account` | Orca 의 Claude 계정 id | 없음(클라우드에서 시작하지 않음) | 클라우드 세션을 시작할 계정. 바꾸면 `orch worker cloud-setup` 을 다시 한다 |
 | `cloud.max` | 양의 안전한 정수 | 2 | 맥 전체에서 동시에 도는 클라우드 작업 수의 상한 |
-| `cloud.waiting_max` | 양의 안전한 정수 | 12 | 시작한 지 10분이 지나지 않아 첫 신호를 기다리는 세션을 쌓아 둘 수. 차면 줄어들 때까지 새로 시작하지 않는다 |
+| `cloud.waiting_max` | 양의 안전한 정수 | 12 | 시작한 지 10분이 지나지 않아 첫 신호를 기다리는 세션을 쌓아 둘 수. 차면 줄어들 때까지 새로 시작하지 않는다. `cloud.max` 가 더 작으면 그 값이 먼저 막는다 |
 | `cloud.weekly_limit` | 0 이상 100 이하의 수 | 80 | 그 계정의 주간 사용량(%)이 이 값을 넘으면 시작하지 않는다 |
 | `cloud.deadline_min` | 양의 안전한 정수 | 60 | 시작한 뒤 이 분 안에 PR 이 없으면 `CLOUD-OVERDUE` 로 알린다 |
 | `distribute.instances` | `[{"id", "max", "unattended"}]` | 없음(넘기지 않고 받기만 함) | 기다리는 기능을 넘길 인스턴스. 적은 순서가 우선순위다. `id` 는 머신 정책의 `peers[].id`, `max` 는 그 인스턴스로 넘겨 두고 끝나지 않은 기능 수의 상한(양의 안전한 정수, 기본 2)이다. `unattended` 는 쓰지 않는 키다. 적혀 있어도 bool 이면 받고 무시한다. 사람이 없는 인스턴스에도 기능 단계와 관계없이 넘기고, 그 인스턴스의 질문은 맥으로 전해진다. `orch config set distribute.instances '<JSON>' --json --machine` 으로 적는다 |
