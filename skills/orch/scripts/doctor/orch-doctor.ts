@@ -1158,7 +1158,7 @@ function missingAdrReservation(repo: string, config: Config): string[] {
   const onDisk = adrDirsOnDisk(repo)
   if (!indexEnabled && !onDisk.some((rel) => adrDirHasNumbered(repo, rel))) return []
   const json = adrDirsJson([...declaredAdrDirs(repo, overlay), ...onDisk])
-  return ["ADR-RESERVE-MISSING ADR 색인 생성 또는 번호 붙은 docs/adr 파일이 있는데 adr.dirs 설정이 없다", `  고칠 명령: ${orchWord()} config set adr.dirs '${json}' --json${repoOption(repo)}`]
+  return ["ADR-RESERVE-MISSING ADR 색인 생성 또는 번호 붙은 docs/adr 파일이 있는데 adr.dirs 설정이 없다", `  고칠 명령: ${orchWord()} config set adr.dirs ${shQuote(json)} --json${repoOption(repo)}`]
 }
 
 function feedbackReviewer(config: unknown): string | null {

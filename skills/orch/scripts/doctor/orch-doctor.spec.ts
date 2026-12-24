@@ -32,6 +32,7 @@ import { sshCommandFor } from "../lib/launch/ssh-agent.ts"
 import { main as installCli } from "./install-cli.ts"
 import { main, reportError } from "./orch-doctor.ts"
 import { splitNext } from "../lib/help/next.ts"
+import { shSplit } from "../lib/py.ts"
 
 const LAUNCHER = fileURLToPath(new URL("../../../../bin/orch", import.meta.url))
 // 안내 줄의 앞 낱말. beforeEach 가 표지 있는 실행기를 PATH 에 두므로 orch 다(lib/commands.ts 의 orchWord)
@@ -1450,6 +1451,15 @@ describe("저장소 판정", () => {
       "admin-api": "modules/admin-api/docs/adr",
       "sensor-api": "modules/sensor-api/docs/adr",
     })
+  })
+
+  test("ADR 폴더 이름에 작은따옴표가 있어도 고칠 명령을 셸에 그대로 붙일 수 있다", async () => {
+    write(join(tmp, "it's", "docs", "adr", "001-a.md"), "# ADR\n")
+    const r = await doctor(["--skip-version", "--skip-questions", "--skill-dir", skill])
+    const command = /^  고칠 명령: (.* config set adr\.dirs .*)$/m.exec(r.stdout)?.[1]
+    assert.ok(command, r.stdout)
+    const words = shSplit(command)
+    assert.deepEqual(JSON.parse(words[words.indexOf("adr.dirs") + 1]), { "it's": "it's/docs/adr" })
   })
 
   test("모듈 폴더의 번호 붙은 ADR 만 있으면 그 폴더만 권하고, 색인 파일만 있으면 알리지 않는다", async () => {
