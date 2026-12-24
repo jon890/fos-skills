@@ -160,7 +160,7 @@ describe("이슈를 읽지 못한 거절의 다시 시도", () => {
   ] as const) {
     test(`${name} 조회가 시간을 넘기면 네트워크 문제로 다시 시도하고 거절 글에 원인을 적는다`, async () => {
       const { reason, retry } = await judged(mine, { fail: [method, { kind: "timeout" }] })
-      assert.match(reason, /: 제한 시간 30초 안에 답하지 않았다$/)
+      assert.match(reason, /: 제한 시간 안에 답하지 않았다$/)
       assert.deepEqual(retry, { cause: "network", reason })
     })
   }

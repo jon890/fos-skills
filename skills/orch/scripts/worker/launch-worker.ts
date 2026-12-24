@@ -316,7 +316,7 @@ import {
   verificationNumber,
   type LaunchRequest,
 } from "../lib/launch/launch-queue.ts"
-import { gitTransient, retryLine, transientOf, type LaunchRetry } from "../lib/launch/launch-retry.ts"
+import { ghTransient, gitTransient, retryLine, type LaunchRetry } from "../lib/launch/launch-retry.ts"
 import { resolveRepoArg } from "../lib/coordinator/main-coordinator.ts"
 import type { WorkerLease } from "../lib/machine/machine-capacity.ts"
 import { releaseRelaunchesAt } from "../lib/launch/relaunch-hold.ts"
@@ -2122,7 +2122,7 @@ async function executeMain(argv: string[], execute: typeof runAsync, admission: 
   for (const line of preparedIssue.lines) out(line)
   if (!preparedIssue.ok) {
     if (!preparedIssue.lines.some((line) => line.startsWith("CLAIM-REFUSED "))) out(`CLAIM-REFUSED 지시서의 이슈를 붙이지 못해 시작하지 않는다. 이슈 줄을 고치거나 지운 뒤 다시 띄운다`)
-    markRetry(transientOf(preparedIssue.lines.filter((line) => line.startsWith("ISSUE-")).join("\n")))
+    markRetry(ghTransient(preparedIssue.lines.filter((line) => line.startsWith("ISSUE-")).join("\n"), preparedIssue.failure))
     return 1
   }
 

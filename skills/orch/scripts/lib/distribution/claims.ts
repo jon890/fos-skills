@@ -116,8 +116,7 @@ export class ClaimError extends Error {
 }
 
 // 맡음의 GitHub 호출 옵션. 30초 안에 캐시 없이 읽는다
-const TIMEOUT_MS = 30_000
-const read = (cwd: string) => ({ cwd, cache: false, timeoutMs: TIMEOUT_MS }) as const
+const read = (cwd: string) => ({ cwd, cache: false, timeoutMs: 30_000 }) as const
 
 // 실패면 ClaimError 다. 글의 명령줄은 댓글 본문(body= 값)을 뺀 gh 인자다
 function need<T>(got: Got<T>): T {
@@ -130,12 +129,12 @@ function withoutBody(command: string): string {
   return command.replace(/ body=[\s\S]*?(?= --jq |$)/u, "")
 }
 
-// 옛 호출부의 실패 글과 같은 첫 줄. 시간을 넘긴 호출은 출력이 비거나 받다 만 응답이라 stderr 만 덧붙인다
-function failLine(f: GhFailure): string {
+// 실패한 gh 의 첫 줄. 시간을 넘긴 호출은 출력이 비거나 받다 만 응답이라 원인을 적고 stderr 만 덧붙인다
+export function failLine(f: GhFailure): string {
   const first = (text: string) => text.trim().split("\n")[0]
   if (f.kind !== "timeout") return first(f.stderr || f.stdout)
   const line = first(f.stderr)
-  return `제한 시간 ${TIMEOUT_MS / 1000}초 안에 답하지 않았다${line ? `: ${line}` : ""}`
+  return `제한 시간 안에 답하지 않았다${line ? `: ${line}` : ""}`
 }
 
 export type ClaimContext = { cwd: string; issue: IssueRef; self: SelfMac; login: string }

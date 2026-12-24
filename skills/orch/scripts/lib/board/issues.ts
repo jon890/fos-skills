@@ -48,7 +48,7 @@ import {
 } from "../../core/issue-text.ts"
 import { boardPath, writeBoard } from "./board-file.ts"
 import { boardSteps, readBoard, specItemId } from "./board.ts"
-import { claimIssue, claimText, currentLogin, parseIssueUrl, permissionReader, readClaims, sameSide, syncClaim, type ClaimContext } from "../distribution/claims.ts"
+import { claimIssue, ClaimError, claimText, currentLogin, failLine, parseIssueUrl, permissionReader, readClaims, sameSide, syncClaim, type ClaimContext } from "../distribution/claims.ts"
 import { ConfigError, loadConfig } from "../config.ts"
 import { locked } from "../flock.ts"
 import { realPath, savedText, saveText } from "../fs.ts"
@@ -103,7 +103,8 @@ type Closure = {
   hold?: string
 }
 export type IssuesData = { baseline: Record<string, string[]>; items: Record<string, IssueRecord>; closures: Record<string, Closure> }
-export type Outcome = { ok: boolean; lines: string[]; issue: string | null }
+// failure 는 이슈 붙이기와 맡음이 GitHub 호출의 실패로 멈췄을 때의 실패 종류다. 띄우기가 다시 시도할지 정할 때 쓴다(lib/launch/launch-retry.ts)
+export type Outcome = { ok: boolean; lines: string[]; issue: string | null; failure?: GhFailure["kind"] }
 
 const ORPHAN_MS = 24 * 60 * 60 * 1000
 
@@ -307,8 +308,6 @@ function machine(): Machine {
 }
 
 const firstLine = (text: string): string => text.trim().split("\n")[0] ?? ""
-// 실패한 gh 의 첫 줄. 옛 호출부의 firstLine(stderr || stdout) 과 같다
-const failLine = (f: GhFailure): string => firstLine(f.stderr || f.stdout)
 
 type Spec = { status: "ok"; text: string; sha: string } | { status: "missing" } | { status: "error"; reason: string }
 
@@ -349,11 +348,11 @@ function createIssue(cwd: string, slug: string, title: string, body: string): { 
   return { ok: true, url }
 }
 
-function issueState(cwd: string, slug: string, number: number): { ok: true; state: string } | { ok: false; reason: string } {
+function issueState(cwd: string, slug: string, number: number): { ok: true; state: string } | { ok: false; reason: string; failure?: GhFailure["kind"] } {
   const done = github().issues.view(slug, number, { cwd, cache: false })
   if (!done.ok) {
     if (done.failure.kind === "parse") return { ok: false, reason: "이슈 응답이 JSON 이 아니다" }
-    return { ok: false, reason: `이슈를 읽지 못했다: ${failLine(done.failure)}` }
+    return { ok: false, reason: `이슈를 읽지 못했다: ${failLine(done.failure)}`, failure: done.failure.kind }
   }
   const data = done.value as { state?: unknown; pull_request?: unknown } | null
   if (data === null) return { ok: false, reason: "이슈 응답이 JSON 이 아니다" }
@@ -418,13 +417,14 @@ function finish(ctx: Ctx, rec: IssueRecord, m: Extract<Machine, { ok: true }>, c
     const cc: ClaimContext = { cwd: ctx.featureRepo, issue, self: m.self, login: currentLogin(ctx.featureRepo) }
     claim = claimIssue(cc)
   } catch (e) {
-    return skip(
+    const skipped = skip(
       ctx,
       rec,
       { text: `맡음을 확인하지 못했다: ${(e as Error).message}`, reason: (e as Error).message, kind: "temporary" },
       skipLine(ctx.label, `맡음을 확인하지 못했다: ${(e as Error).message}`),
       force,
     )
+    return e instanceof ClaimError && e.failure ? { ...skipped, failure: e.failure } : skipped
   }
   if (!claim.ok) {
     if (rec.source === "task") return skip(ctx, rec, { text: claim.reason, reason: claim.reason, kind: "temporary" }, skipLine(ctx.label, claim.reason), false)
@@ -758,7 +758,7 @@ function attachLocked(repo: string, input: AttachInput): Outcome {
   const key = input.key ?? input.item ?? featureKey(input.featureRepo, input.folder ?? "")
   const label = input.item ?? key
   const ctx: Ctx = { repo, data, key, label, featureRepo: input.featureRepo, board: input.board !== false, lines: [] }
-  const refuse = (reason: string): Outcome => ({ ok: false, lines: [`ISSUE-ATTACH-REFUSED ${label}: ${reason}`], issue: null })
+  const refuse = (reason: string, failure?: GhFailure["kind"]): Outcome => ({ ok: false, lines: [`ISSUE-ATTACH-REFUSED ${label}: ${reason}`], issue: null, ...(failure ? { failure } : {}) })
   const cfg = issuesConfig(input.featureRepo)
   if (input.source === "task" && !cfg.linkFromTask) return refuse("설정 issues.link_from_task 가 꺼져 있다")
   const m = machine()
@@ -770,14 +770,14 @@ function attachLocked(repo: string, input: AttachInput): Outcome {
   if (target.repo.toLowerCase() !== slug.toLowerCase()) return refuse(`이슈 저장소(${target.repo})가 기능 폴더 저장소(${slug})와 다르다`)
   const facts = ghRepoFacts(input.featureRepo, slug)
   const allowed = input.source === "task" ? taskRepoAllowed(facts, m.owner) : repoAllowed(facts, m.owner)
-  if (!allowed.ok) return refuse(allowed.reason)
+  if (!allowed.ok) return refuse(allowed.reason, facts.failure)
   if (ctx.board && input.item) {
     const item = boardItem(repo, input.item)
     if (!item) return refuse(`보드에 항목이 없다: ${input.item}`)
     if (typeof item.issue === "string" && item.issue && item.issue.toLowerCase() !== target.url.toLowerCase()) return refuse(`이미 다른 이슈(${item.issue})가 적힌 항목이다`)
   }
   const state = issueState(input.featureRepo, slug, target.number)
-  if (!state.ok) return refuse(state.reason)
+  if (!state.ok) return refuse(state.reason, state.failure)
   if (state.state !== "open") return refuse(`이슈 ${target.url} 가 닫혀 있다`)
   if (input.source === "task") {
     try {
@@ -863,7 +863,7 @@ function attachFromTask(repo: string, input: Omit<AttachInput, "ref">, refs?: st
 // ---- 띄우기 ----
 
 // item 은 준비가 정한 보드 항목 id 다(지시서의 id 나 같은 기능 폴더로 찾은 항목). 띄우기가 시작 전 맡음 검사에 쓴다
-export type Prepared = { ok: boolean; lines: string[]; issue: string | null; key: string | null; item?: string | null }
+export type Prepared = { ok: boolean; lines: string[]; issue: string | null; key: string | null; item?: string | null; failure?: Outcome["failure"] }
 
 export type LaunchInput = { item: string | null; featureRepo: string; folder: string | null; ref: string | null; taskRef?: string[]; specFile?: string; text?: IssueText; noBoard?: boolean }
 
