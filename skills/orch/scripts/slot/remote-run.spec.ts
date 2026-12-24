@@ -54,7 +54,10 @@ test("처음 쓰는 의존성은 잠금 파일 해시 아래에 설치하고 검
   const script = remoteScript(["./check.sh"], "nonce", { lockHash: hash })
   assert.ok(script.includes(`c="$HOME/.cache/orch-remote/deps/${hash}"`))
   assert.match(script, /if \[ ! -d "\$c\/node_modules" \]; then[\s\S]+cp package.json package-lock.json[\s\S]+npm ci --ignore-scripts --no-audit --no-fund/)
-  assert.match(script, /mkdir "\$c" 2>\/dev\/null && mv "\$t\/node_modules" "\$c\/node_modules"[\s\S]+ln -s "\$c\/node_modules" node_modules[\s\S]+'\.\/check.sh'/)
+  assert.match(
+    script,
+    /mkdir -p "\$c" && node -e "fs\.renameSync\(process\.argv\[1\], process\.argv\[2\]\)" "\$t\/node_modules" "\$c\/node_modules"[\s\S]+ln -s "\$c\/node_modules" node_modules[\s\S]+'\.\/check.sh'/,
+  )
 })
 
 test("원격 node 와 JDK 버전이 다르거나 없으면 검사 시작 전에 준비 실패로 끝낸다", () => {
@@ -180,11 +183,11 @@ function webRepo(t: Parameters<typeof tempDir>[1], files: Record<string, string>
 const planOf = (repo: string, dirs = ["web"]) => depsPlan(repo, dirs, (path) => existsSync(join(repo, path)))
 
 test("remote.deps 가 없거나 비었으면 원격 셸 본문은 기록한 본문과 한 글자도 다르지 않다", () => {
-  // 본문을 일부러 바꿨을 때만 새로 만든다. 지금 값은 끝난 검사의 그룹을 끄고 dash 에서 setsid 를 쓰게 바꾼 본문이다
+  // 본문을 일부러 바꿨을 때만 새로 만든다. 지금 값은 node_modules 없이 남은 의존성 캐시 폴더를 다시 채우게 바꾼 본문이다
   const before = [
     [{ lockHash: null }, "0a41b46462df0b9d2ddb34b17c6b153e9c6bd0730d93fa387cc21ca923348af4"],
-    [{ lockHash: "f00", node: "22" }, "47af5072f492895881e7ad71089d6e1e98490992263197d712c83373c37d783e"],
-    [{ lockHash: "f00", node: "22", jdk: "21", browsers: ["chromium"], gradleHash: "h1", dir: "sub" }, "d724774e4d6884e01810dc2bc5a66af5d548b25894ab4732edfde7f152035f10"],
+    [{ lockHash: "f00", node: "22" }, "cab2ed5a3d5e8944ce522730e8475f3941f103e5cbf155e5085606fd1ed84e56"],
+    [{ lockHash: "f00", node: "22", jdk: "21", browsers: ["chromium"], gradleHash: "h1", dir: "sub" }, "05293900677a4c1523141125a6c0d380bffe7178d78c9964e920aacabc986de0"],
   ] as const
   for (const [opts, sha] of before) {
     for (const deps of [undefined, []]) {

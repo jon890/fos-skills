@@ -104,7 +104,7 @@
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, unlinkSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { dirname, join, posix, relative, resolve, sep } from "node:path"
-import { isMain, spawnSync, write } from "./io.ts"
+import { fenceReader, isMain, spawnSync, write } from "./io.ts"
 import { searchOrder } from "./overlay_paths.ts"
 import { cell as overlayCell, codes, targets } from "./overlay_values.ts"
 
@@ -213,7 +213,10 @@ export function readOverlayDefaults(root: string): ArgDefaults {
   }
   const found: ArgDefaults = {}
   const dirs = row("ADR 폴더")
-  if (dirs) found.adrDirs = codes(dirs)
+  if (dirs) {
+    found.adrDirs = codes(dirs)
+    if (!dirs.includes("`") && /[\s,]/.test(dirs)) throw new UsageError(`${PLAN_OVERLAY} 의 ADR 폴더는 폴더마다 백틱으로 감싸 적는다: ${dirs}`)
+  }
   const archive = row("ADR 대체 배치")
   if (archive) {
     if (archive.includes("폴더 없음")) found.flat = true
@@ -234,45 +237,43 @@ export function readOverlayDefaults(root: string): ArgDefaults {
 
 // ---------- Markdown 읽기 ----------
 
-// 목록 안에 4칸 넘게 들여 쓴 펜스도 펜스로 본다. 들여쓴 블록 안 예시 링크를 본문으로 읽지 않게 한다.
-const FENCE = /^\s*(`{3,}|~{3,})/
+const BOM = /^\uFEFF/
 
 // 목록 항목의 머리. 목록 안에서 들여 쓴 줄은 코드 블록이 아니라 항목의 이어지는 내용이다.
 const LIST_ITEM = /^ {0,3}(?:[-*+]|\d+[.)])(?:\s|$)/
 const INDENTED = /^(?: {4}|\t)/
 
+// 코드 블록에 든 줄. 펜스 블록과, 빈 줄 뒤 4칸(탭) 들여 쓴 코드 블록이다. 검사(prose)와 supersede 가 같은 판정을 쓴다.
+function hiddenFlags(lines: string[]): boolean[] {
+  const fence = fenceReader()
+  let inList = false
+  let indented = false
+  let prevBlank = true
+  return lines.map((raw, index) => {
+    const line = index === 0 ? raw.replace(BOM, "") : raw
+    const blank = line.trim() === ""
+    // 들여쓴 코드 블록 안이거나 그 첫 줄이 목록 표시로 시작하면 펜스를 열지 않는다
+    if (indented && !blank && !INDENTED.test(line)) indented = false
+    const startsCode = !inList && prevBlank && !blank && INDENTED.test(line)
+    const fenced = fence(line, !indented && !(startsCode && !/^\s*[`~]/.test(line)))
+    prevBlank = blank
+    if (fenced === "open" && LIST_ITEM.test(line)) inList = true
+    if (fenced) return true
+    if (startsCode) indented = true
+    if (indented) return true
+    if (LIST_ITEM.test(line)) inList = true
+    else if (!blank && !/^\s/.test(line)) inList = false
+    return false
+  })
+}
+
 // 코드 블록 줄을 빈 줄로, 코드 스팬을 빈 글로 바꾼다. 줄 번호는 그대로다.
 //   펜스 블록과, 빈 줄 뒤 4칸(탭) 들여 쓴 코드 블록을 지운다. 목록 안의 들여쓴 줄은 코드 블록으로 보지 않는다.
 //   코드 스팬은 한 문단 안에서 여러 줄에 걸칠 수 있어 줄을 이은 뒤 지운다.
 export function prose(text: string, stripSpans = true): string[] {
-  const out: string[] = []
-  let fence: string | null = null
-  let inList = false
-  let indented = false
-  let prevBlank = true
-  for (const line of text.split(/\r?\n/)) {
-    const blank = line.trim() === ""
-    const m = FENCE.exec(line)
-    if (fence === null && !indented && m) {
-      fence = m[1]
-      out.push("")
-    } else if (fence !== null) {
-      const token = m?.[1]
-      if (token && token[0] === fence[0] && token.length >= fence.length && line.trim() === token) fence = null
-      out.push("")
-    } else if (indented && (blank || INDENTED.test(line))) {
-      out.push("")
-    } else if (!inList && prevBlank && INDENTED.test(line) && !blank) {
-      indented = true
-      out.push("")
-    } else {
-      indented = false
-      if (LIST_ITEM.test(line)) inList = true
-      else if (!blank && !/^\s/.test(line)) inList = false
-      out.push(line)
-    }
-    prevBlank = blank
-  }
+  const lines = text.replace(BOM, "").split(/\r?\n/)
+  const hidden = hiddenFlags(lines)
+  const out = lines.map((line, i) => (hidden[i] ? "" : line))
   if (!stripSpans) return out
   // 여러 줄 코드 스팬: 빈 줄을 넘지 않는 짝 백틱 사이를 지우고 줄 바꿈은 남긴다
   return out
@@ -335,7 +336,8 @@ export function replaceLinks(line: string, fn: (link: InlineLink) => string): st
   return out + line.slice(at)
 }
 // 각주 정의(`[^1]: 설명`)는 링크가 아니다
-const REFERENCE_DEF = /^ {0,3}\[(?!\^)([^\]\n]+)\]:\s*(<[^>]+>|\S+)/
+// 대상 뒤에는 따옴표나 괄호로 감싼 제목만 올 수 있다. `[참고]: 이 문서는 초안이다` 는 정의가 아니라 문장이다
+const REFERENCE_DEF = /^ {0,3}\[(?!\^)([^\]\n]+)\]:\s*(<[^>]+>|\S+)(?=\s*$|\s+(?:"[^"]*"|'[^']*'|\([^)]*\))\s*$)/
 const SETEXT = /^ {0,3}(=+|-+)\s*$/
 const HTML_ANCHOR = /<a\s[^>]*?\b(?:id|name)\s*=\s*["']([^"']+)["']/gi
 // setext 밑줄 앞 줄이 될 수 없는 줄: 빈 줄, 제목, 목록, 표, 인용
@@ -398,7 +400,16 @@ export function linksOf(lines: string[]): Link[] {
   lines.forEach((line, i) => {
     const def = REFERENCE_DEF.exec(line)
     if (def) links.push({ line: i + 1, text: null, target: def[2].replace(/^<|>$/g, "") })
-    for (const l of inlineLinks(line)) links.push({ line: i + 1, text: l.text, target: l.target })
+    // 링크 글 안의 대괄호와 이미지도 짝을 맞춰, 바깥 링크와 안쪽 이미지의 대상을 모두 낸다
+    // 대상과 제목 안의 대괄호는 링크가 아니다
+    const destinations: [number, number][] = []
+    for (const [start, end] of [...bracketEnds(line)].sort((a, b) => a[0] - b[0])) {
+      if (line[end + 1] !== "(" || destinations.some(([from, to]) => start >= from && start < to)) continue
+      const found = inlineDestination(line, end + 2)
+      if (!found?.target) continue
+      destinations.push([end + 2, found.end])
+      links.push({ line: i + 1, text: line.slice(start + 1, end), target: found.target })
+    }
   })
   return links
 }
@@ -1115,7 +1126,8 @@ export function isChanged(v: Violation, changes: Changes) {
   if (v.target && (v.code === "BROKEN_LINK" || v.code === "BROKEN_ANCHOR")) {
     if (changes.gone.has(v.target) || changes.changed.has(v.target)) return true
     // 폴더째 옮겼으면 대상 아래 경로가 지워진 목록에 있다
-    for (const p of changes.gone) if (p.startsWith(`${v.target}/`)) return true
+    // 지운 심볼릭 링크나 서브모듈 안을 가리켰으면 대상의 상위 경로가 있다
+    for (const p of changes.gone) if (p.startsWith(`${v.target}/`) || v.target.startsWith(`${p}/`)) return true
   }
   return false
 }
@@ -1172,9 +1184,9 @@ function baselineViolations(root: string, ref: string, opts: Options): Violation
     const subs = submodulePaths(git(root, ["ls-tree", "-r", "-z", base.trim()]) ?? "")
     return found.filter((v) => !(v.target && (v.code === "BROKEN_LINK" || v.code === "BROKEN_ANCHOR") && insideAny(v.target, subs)))
   } finally {
+    // prune 은 옮겼거나 잠시 뗀 다른 워크트리의 기록까지 지우므로 부르지 않는다
     git(root, ["worktree", "remove", "--force", dir])
     rmSync(resolve(dir, ".."), { recursive: true, force: true })
-    git(root, ["worktree", "prune"])
   }
 }
 
@@ -1327,38 +1339,6 @@ export function runWriteIndex(root: string, opts: Options): string[] {
 type Report = { path: string; line: number; code: string; message: string }
 type LinkEdit = { line: number; target: string }
 
-// prose() 가 본문으로 남기는 줄만 고친다. 펜스와 들여 쓴 코드 블록은 링크가 아니다.
-function hiddenFlags(lines: string[]): boolean[] {
-  const hidden = lines.map(() => false)
-  let fence: string | null = null
-  let inList = false
-  let indented = false
-  let prevBlank = true
-  lines.forEach((line, index) => {
-    const blank = line.trim() === ""
-    const marker = FENCE.exec(line)
-    if (fence === null && !indented && marker) {
-      fence = marker[1]
-      hidden[index] = true
-    } else if (fence !== null) {
-      const token = marker?.[1]
-      if (token && token[0] === fence[0] && token.length >= fence.length && line.trim() === token) fence = null
-      hidden[index] = true
-    } else if (indented && (blank || INDENTED.test(line))) {
-      hidden[index] = true
-    } else if (!inList && prevBlank && INDENTED.test(line) && !blank) {
-      indented = true
-      hidden[index] = true
-    } else {
-      indented = false
-      if (LIST_ITEM.test(line)) inList = true
-      else if (!blank && !/^\s/.test(line)) inList = false
-    }
-    prevBlank = blank
-  })
-  return hidden
-}
-
 // 코드 스팬을 같은 길이의 공백으로 바꾼다. 줄 번호와 글자 위치를 유지한 채 스팬 안 링크를 건너뛴다.
 function maskedLines(lines: string[], hidden: boolean[]): string[] {
   const masked = lines
@@ -1506,7 +1486,7 @@ function setSuperseded(text: string): { text: string; line: number | null; chang
     lines[i] = lines[i].replace(STATUS, "- **status**: `superseded`")
     return { text: lines.join(nl), line: i + 1, changed: true }
   }
-  const heading = lines.findIndex((line, index) => !hidden[index] && /^ {0,3}#{1,6}\s/.test(line))
+  const heading = lines.findIndex((line, index) => !hidden[index] && /^ {0,3}#{1,6}\s/.test(line.replace(BOM, "")))
   const insertAt = heading < 0 ? 0 : heading + 1
   lines.splice(insertAt, 0, "- **status**: `superseded`")
   return { text: lines.join(nl), line: insertAt + 1, changed: true }

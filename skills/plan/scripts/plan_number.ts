@@ -38,9 +38,10 @@
 // 종료 코드:
 //   0  훑기 성공. 마지막 줄이 다음 번호다
 //   1  옵션에 값이 없다(옛 셸 구현의 `${2:?}` 가 이 코드로 끝났다)
-//   2  인자가 잘못됐거나, 저장소가 아니거나, fetch 가 실패했다.
+//   2  인자가 잘못됐거나, 저장소가 아니거나, fetch 나 git log 가 실패했다.
 //      또는 tasks 이력에 계획 디렉터리가 있는데 이름 형식으로 해석한 번호가 0개다(형식이 저장소와 다르다)
 
+import { posix } from "node:path"
 import { capture, isMain, spawnSync, write } from "./io.ts"
 import { looksLikeOption } from "./kit/cli.ts"
 import { planNumbers } from "./plan_numbers.ts"
@@ -99,13 +100,9 @@ function parseArgs(argv: string[]): Args | number {
       i += 1
     }
   }
-  if (args.tasksDir.endsWith("/")) args.tasksDir = args.tasksDir.slice(0, -1)
+  // `./tasks`, `tasks//` 를 git 이 내는 경로의 꼴로 맞춘다
+  if (args.tasksDir !== "") args.tasksDir = posix.normalize(args.tasksDir).replace(/(?<=.)\/$/, "")
   return args
-}
-
-function gitOut(args: string[]): string {
-  const done = capture(["git", ...args])
-  return done.code === 0 ? done.stdout : ""
 }
 
 export function main(argv: string[]): number {
@@ -127,6 +124,11 @@ export function main(argv: string[]): number {
     return 2
   }
 
+  if (/^(?:\/|\.{1,2}(?:\/|$))/.test(tasksDir)) {
+    write(2, `tasks 경로는 저장소 루트 기준의 폴더여야 한다: ${tasksDir}\n`)
+    return 2
+  }
+
   if (capture(["git", "rev-parse", "--git-dir"]).code !== 0) {
     write(2, `git 저장소가 아니다: ${process.cwd()}\n`)
     return 2
@@ -138,13 +140,24 @@ export function main(argv: string[]): number {
     return 2
   }
 
+  // tasks 경로는 저장소 루트 기준이고 cwd 는 하위 폴더일 수 있다. 작업 트리가 없으면(bare) cwd 를 그대로 쓴다
+  const top = capture(["git", "rev-parse", "--show-toplevel"])
+  const git = ["git", ...(top.code === 0 ? ["-C", top.stdout.replace(/\n$/, "")] : [])]
+
   // 이력은 한 번만 읽는다. ref 마다 git 을 따로 부르지 않는다(원격 ref 가 수백 개인 저장소에서 수 분이 걸렸다).
   // --full-history: 머지 전후 경로가 모두 없어도 중간에 지운 계획서를 빠뜨리지 않는다
-  const log = gitOut(["-c", "core.quotepath=off", "log", "--all", "--full-history", "--no-renames", "--name-status", "--format=%x01%S", "--", tasksDir])
+  // --diff-merges=first-parent: 병합 커밋은 이 옵션이 없으면 이름을 내지 않아, 병합하며 더한 계획서를 빠뜨린다. git 2.31 부터 있다
+  const history = capture([...git, "-c", "core.quotepath=off", "log", "--all", "--full-history", "--no-renames", "--diff-merges=first-parent", "--name-status", "--format=%x01%S", "--", tasksDir])
+  if (history.code !== 0) {
+    write(2, `git log 가 실패했다. 이력을 보지 못한 번호는 신뢰할 수 없다: ${history.stderr.trim()}\n`)
+    return 2
+  }
+  const log = history.stdout
 
   // main 에 있는 번호는 머지됐지만 아직 지우지 않은 계획이다. 판단이 필요한 것은 main 밖에만 있는 번호다
   const mainRef = capture(["git", "rev-parse", "--verify", "--quiet", "origin/main"]).code === 0 ? "origin/main" : "HEAD"
-  const mainTree = gitOut(["-c", "core.quotepath=off", "ls-tree", "-d", "--name-only", mainRef, `${tasksDir}/`])
+  const listed = capture([...git, "-c", "core.quotepath=off", "ls-tree", "-d", "--name-only", mainRef, `${tasksDir}/`])
+  const mainTree = listed.code === 0 ? listed.stdout : ""
 
   // 브랜치 이름은 `fe-plan027-login` 이나 `plan/fe-027-login` 이다. 앞에 `feature/` 같은 디렉터리가 붙어도 읽는다
   let heads: string | null = null

@@ -10,8 +10,8 @@
 //
 // 출력(stdout 한 줄):
 //     CLI-INSTALLED <경로>   새로 깔았다
-//     CLI-UPDATED <경로>     표지(fos-skills orch launcher)가 있는 기존 사본을 덮어 갱신했다
-//     CLI-CURRENT <경로>     이미 같은 내용이다
+//     CLI-UPDATED <경로>     표지(fos-skills orch launcher)가 있는 기존 사본을 덮어 갱신했다. 내용은 같고 실행 권한만 없던 사본도 여기다
+//     CLI-CURRENT <경로>     이미 같은 내용이고 실행 권한이 있다
 //     CLI-CONFLICT <경로>    표지가 없는 다른 orch 가 있어 덮지 않았다. 종료 코드 1. 이때 docker 래퍼는 깔지 않는다
 // 이어서 docker 래퍼 줄 하나(stdout):
 //     DOCKER-INSTALLED <경로>, DOCKER-UPDATED <경로>, DOCKER-CURRENT <경로>   뜻은 위와 같다. 표지는 fos-skills docker wrapper 다
@@ -38,6 +38,15 @@ const DOCKER_MARK = "fos-skills docker wrapper"
 
 type Copy = { code: number; line: string; note?: string }
 
+function runnable(file: string): boolean {
+  try {
+    accessSync(file, constants.X_OK)
+    return true
+  } catch {
+    return false
+  }
+}
+
 // source 를 target 에 복사한다. 머리 주석의 판정 줄(prefix 가 CLI 나 DOCKER)을 돌려준다
 function installCopy(source: string, target: string, mark: string, prefix: string, other: string): Copy {
   const text = readFileSync(source, "utf8")
@@ -63,7 +72,7 @@ function installCopy(source: string, target: string, mark: string, prefix: strin
     if (!current.slice(0, 400).includes(mark)) {
       return { code: 1, line: `${prefix}-CONFLICT ${target}`, note: `${target} 는 ${other}다. 덮지 않는다. 지우거나 --target 으로 다른 곳을 준다` }
     }
-    if (current === text) return { code: 0, line: `${prefix}-CURRENT ${target}` }
+    if (current === text && runnable(target)) return { code: 0, line: `${prefix}-CURRENT ${target}` }
     verdict = `${prefix}-UPDATED`
   }
   try {
@@ -81,12 +90,7 @@ function firstDocker(): string | null {
   for (const dir of (process.env.PATH ?? "").split(delimiter)) {
     if (!dir) continue
     const file = join(dir, "docker")
-    try {
-      accessSync(file, constants.X_OK)
-      return file
-    } catch {
-      // 다음 폴더를 본다
-    }
+    if (runnable(file)) return file
   }
   return null
 }
@@ -114,11 +118,14 @@ export function main(argv: string[]): number {
   if (orch.note) process.stderr.write(`install-cli: ${orch.note}\n`)
   if (orch.code !== 0) return orch.code
   const bin = dirname(target)
+  let code = 0
   if (existsSync(WRAPPER)) {
     const dockerTarget = join(bin, "docker")
     const docker = installCopy(WRAPPER, dockerTarget, DOCKER_MARK, "DOCKER", "래퍼가 아닌 docker ")
     if (docker.line) process.stdout.write(`${docker.line}\n`)
     if (docker.note) process.stderr.write(`install-cli: ${docker.note}. docker 라벨은 붙지 않는다\n`)
+    // 판정 줄이 없는 실패는 쓰기 실패다. DOCKER-CONFLICT 는 종료 코드를 바꾸지 않는다
+    if (docker.code !== 0 && !docker.line) code = docker.code
     const first = docker.code === 0 ? firstDocker() : null
     if (first && dirname(first) !== bin && (process.env.PATH ?? "").split(delimiter).includes(bin)) {
       process.stderr.write(`install-cli: PATH 에서 docker 가 ${first} 로 먼저 잡힌다. 셸 설정(~/.zshenv)에서 ${bin} 를 그 폴더보다 앞에 둬야 docker 라벨이 붙는다\n`)
@@ -127,7 +134,7 @@ export function main(argv: string[]): number {
   if (!(process.env.PATH ?? "").split(delimiter).includes(bin)) {
     process.stderr.write(`install-cli: ${bin} 가 PATH 에 없다. 셸 설정(비대화형 셸도 읽는 ~/.zshenv 같은 것)에 export PATH="${bin}:$PATH" 를 더한다\n`)
   }
-  return 0
+  return code
 }
 
 if (import.meta.main || (process.argv[1] && existsSync(process.argv[1]) && realpathSync(process.argv[1]) === fileURLToPath(import.meta.url))) {

@@ -1,11 +1,11 @@
 // PR 조회, 이벤트 입력과 큐 차례 기록.
 
-import type { HeadRun } from "../../core/checks.ts"
 import type { FireContext } from "../../lib/coordinator/events.ts"
 import { baseHead, fetchPrHead } from "../../lib/pr/conflicts.ts"
 import { baseMergesOnly } from "../../lib/pr/feature-evidence.ts"
 import { git as gitIn } from "../../lib/git.ts"
-import { checkSnapshot, currentChecks } from "../../lib/github/gh.ts"
+import { checkSnapshot } from "../../lib/github/gh.ts"
+import type { CheckSnapshot } from "../../lib/github/gh.ts"
 import { github, renderShape } from "../../lib/github/port.ts"
 import { TURN_PHASES, writeTurn, writeTurnAt } from "../../lib/queue/queue-turn.ts"
 import type { QueueTurn } from "../../lib/queue/queue-turn.ts"
@@ -13,11 +13,15 @@ import type { StepContext } from "./model.ts"
 import { HeadChanged } from "./model.ts"
 import type { StepState } from "./model.ts"
 import { runArg } from "./options.ts"
+import { restFields, restPr, restRollup } from "./rest.ts"
+import type { RestPr } from "./rest.ts"
 import { chomp, nap, stop } from "./runtime.ts"
 
-// PR 하나의 필드. 호출이 실패하면 ghRetries 번까지 다시 부르고, 그래도 실패하면 빈 문자열이다
+// PR 하나의 필드. REST 로 먼저 읽고(steps/rest.ts), 읽지 못하면 gh pr view 로 읽는다. 둘 다 실패하면 ghRetries 번까지 다시 부르고, 그래도 실패하면 빈 문자열이다
 export async function field(stepContext: StepContext, state: StepState, n: string, jsonField: string, jq: string): Promise<string> {
   for (let attempt = 1; ; attempt++) {
+    const byRest = restFields(state, n, jsonField)
+    if (byRest) return chomp(renderShape(jq, byRest))
     const got = github().pulls.view(n, jsonField, { shape: jq })
     if (got.ok) return chomp(renderShape(jq, got.value))
     // 종료 코드 0 인데 꼴을 읽지 못한 출력은 옛 명령처럼 그대로 돌려준다
@@ -34,10 +38,14 @@ export type GatePr = {
   baseRefName: string
   mergeable: string
   mergeCommit?: { oid?: string } | null
+  // REST 로 읽었으면 PR 의 나머지 칸도 같은 응답에 있다. loadPr 이 다시 읽지 않는다
+  rest?: RestPr
 }
 
 // 대기 앞뒤로 상태와 HEAD 를 같은 응답에서 읽는다. 공유 캐시는 쓰지 않는다.
 export async function gatePr(stepContext: StepContext, state: StepState, n: string): Promise<GatePr> {
+  const rest = restPr(state, n)
+  if (rest) return { ...rest, rest }
   const raw = await field(stepContext, state, n, "state,headRefOid,headRefName,baseRefName,mergeable,mergeCommit", ".")
   let pr: GatePr | undefined
   try {
@@ -75,17 +83,18 @@ export function githubBaseMerge(state: StepState, pr: GatePr): boolean {
   return done.code === 0 && committers.length > 0 && committers.every((email) => email === GITHUB_COMMITTER)
 }
 
-// 지금 HEAD 의 체크 롤업. HEAD 가 바뀌면 체크를 해석하기 전에 HeadChanged 를 던져 머지 큐가 다시 시도하게 한다.
-// runs 를 주면 새 실행에 밀려 취소된 실행의 체크가 같은 이름의 다른 행을 빼지 못한다(core/checks.ts 의 currentChecks)
-export async function checkRows(stepContext: StepContext, state: StepState, fresh = false, runs: readonly HeadRun[] = []): Promise<Record<string, unknown>[] | null> {
+// 지금 HEAD 의 체크 롤업 그대로. 판정하는 쪽은 currentChecks 로 걸러 쓴다. HEAD 가 바뀌면 체크를 해석하기 전에 HeadChanged 를 던져 머지 큐가 다시 시도하게 한다.
+// 한 번 읽은 값을 부르는 쪽이 변수로 넘겨 쓴다. 같은 결과를 다시 읽지 않는다
+export async function checkRollup(stepContext: StepContext, state: StepState, fresh = false): Promise<CheckSnapshot | null> {
   const { n, ph } = state.p
   for (let attempt = 1; ; attempt++) {
-    const got = checkSnapshot(state.o.repo, n, ph, fresh, state.requiredChecks)
+    const byRest = restRollup(state, n, ph, fresh, state.requiredChecks)
+    const got = byRest ? { ok: true as const, data: byRest } : checkSnapshot(state.o.repo, n, ph, fresh, state.requiredChecks)
     if (got.ok) {
       const pr = got.data
       if (pr === null) return null
       if (!pr.headRefOid || pr.headRefOid !== ph) throw new HeadChanged(`${n} 검사 중 HEAD 가 바뀌었다 checked=${ph.slice(0, 8)} now=${pr.headRefOid?.slice(0, 8) || "?"}`)
-      return currentChecks(pr.statusCheckRollup, pr.headRefOid, runs)
+      return pr
     }
     if (attempt >= state.ghRetries) return null
     await nap(stepContext, state.ghRetrySeconds)

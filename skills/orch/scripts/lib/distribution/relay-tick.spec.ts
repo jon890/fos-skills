@@ -39,6 +39,21 @@ describe("질문 전달의 다시 보내기", () => {
     assert.equal(relays(w.b)[0].unreachableAt, undefined)
   })
 
+  test("무응답으로 표시한 질문을 고쳐 보내 맥이 받으면 보드 단계를 답을 기다리는 표시로 되돌린다", async () => {
+    const w = await relayWorld()
+    ok(await board(w.b, "step-add", "issue-7", "구현"))
+    const id = idOf((await ask(w)).stdout)
+    await relayTick(w.b, "run_b", 31)
+    await relayTick(w.b, "run_b", 62)
+    const step = async () => (JSON.parse((await board(w.b, "steps", "issue-7")).stdout) as Array<{ text: string }>)[1].text
+    assert.match(await step(), /\[wait: 맥이 응답하지 않아 답을 기다린다\]/)
+    ok(await relay(w.b, "ask", "--revise", id, "--question", DECISION.replace("1일", "1주")))
+    ok(await syncA(w))
+    ok(await syncB(w))
+    assert.ok(relays(w.b)[0].ackedAt)
+    assert.match(await step(), /\[wait: 맥에 질문을 전하고 답을 기다린다\]/)
+  })
+
   test("맥이 보낸 답에 받음이 없으면 30분 뒤 다시 보내고, 그 뒤 RELAY-UNACKED 로 한 번 알린다", async () => {
     const w = await relayWorld()
     const id = idOf((await ask(w)).stdout)

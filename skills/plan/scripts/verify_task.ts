@@ -61,7 +61,7 @@
 
 import { existsSync, readdirSync, readFileSync, statSync } from "node:fs"
 import { posix } from "node:path"
-import { capture, isExpected, isMain, readTextFile, spawnSync, ValueError, write } from "./io.ts"
+import { capture, gitPath, isExpected, isMain, readTextFile, spawnSync, ValueError, withoutCommentLines, withoutComments, write } from "./io.ts"
 import { type Spec, parseCli, UsageError } from "./kit/cli.ts"
 import { run as checkFeature, PREREQUISITE_STARTS, VERIFICATION_TIMINGS } from "./check_feature.ts"
 import * as overlayValues from "./overlay_values.ts"
@@ -233,9 +233,10 @@ function manifest(path: string, text: string, out: string[], warnings: string[])
     return []
   }
   const entries: Entry[] = []
-  const lines = pySplitLines(body)
-  for (const [index, line] of lines.entries()) {
-    if (!lstripPy(line).startsWith("|") || TABLE_RULE.test(line) || TABLE_RULE.test(lines[index + 1] ?? "")) continue
+  // 코드 블록 안의 표는 예시다
+  const lines = fences(body)
+  for (const [index, { line, kind }] of lines.entries()) {
+    if (kind !== "text" || !lstripPy(line).startsWith("|") || TABLE_RULE.test(line) || TABLE_RULE.test(lines[index + 1]?.line ?? "")) continue
     if (!line.includes("`")) {
       out.push(`${path} — 변경 파일 행의 경로를 백틱으로 감싼다: ${line}`)
       continue
@@ -264,13 +265,13 @@ function manifest(path: string, text: string, out: string[], warnings: string[])
       continue
     }
     // 옛 표기 `신규·수정` 은 `신규/수정` 으로 읽는다
-    const kind = action[1] === "신규·수정" ? MIXED : action[1]
-    if (kind === MIXED && !isGlob(rel)) {
+    const change = action[1] === "신규·수정" ? MIXED : action[1]
+    if (change === MIXED && !isGlob(rel)) {
       // 구체 경로는 신규인지 수정인지 미리 정할 수 있다. 섞인 묶음만 glob 행에 적는다
       out.push(`${path} — 신규/수정은 glob 행에만 쓴다. 구체 경로는 신규나 수정 가운데 하나로 적는다: ${rel}`)
     }
     if (entries.some(([existing]) => existing === rel)) out.push(`${path} — 변경 파일 중복: ${rel}`)
-    entries.push([rel, kind])
+    entries.push([rel, change])
   }
   if (entries.length === 0) out.push(`${path} — 변경 파일 목록이 비었다`)
   return entries
@@ -391,18 +392,59 @@ export function slotInner(command: Command, configured = process.env.PLAN_COMMAN
   return dash < 0 || dash === command.length - 1 ? null : command.slice(dash + 1)
 }
 
+// 리다이렉션(`2>&1`, `> log`, `&> log`, `< in`)과 그 대상을 뺀 줄이다. 명령의 인자가 아니다.
+// 따옴표 안의 글은 그대로 두고, here-doc(`<<`)과 프로세스 치환(`<(`, `>(`)은 건드리지 않는다
+function withoutRedirects(line: string): string {
+  let out = ""
+  let i = 0
+  // 따옴표나 역슬래시로 묶인 조각의 끝. 묶이지 않은 글자면 바로 다음이다
+  const next = (at: number): number => {
+    if (line[at] === "\\") return at + 2
+    if (line[at] !== '"' && line[at] !== "'") return at + 1
+    let end = at + 1
+    while (end < line.length && line[end] !== line[at]) end += line[at] === '"' && line[end] === "\\" ? 2 : 1
+    return end + 1
+  }
+  while (i < line.length) {
+    const found = /^(?:&>>?|(?:>>|>\||>&|<&|<>|>|<)(?![<(]))[ \t]*(?=[^\s;&|()<>])/.exec(line.slice(i))
+    // `<파일>` 처럼 채우지 않은 자리표시자는 리다이렉션이 아니다. 지우면 셸에서 실행되지 않는 명령이 통과한다
+    const placeholder = /^<[^\s<>;&|()/][^\s<>;&|()]*>(?=[\s;&|)]|$)/.exec(line.slice(i))
+    if (placeholder || !found || (line[i] === "<" && line[i - 1] === "<")) {
+      const end = placeholder ? i + placeholder[0].length : next(i)
+      out += line.slice(i, end)
+      i = end
+      continue
+    }
+    // 앞에 붙은 파일 번호(`2>`)는 낱말 처음에 있을 때만 리다이렉션의 일부다
+    out = out.replace(/(^|[\s;&|()])[0-9]+$/, "$1")
+    i += found[0].length
+    while (i < line.length && !/[\s;&|()<>]/.test(line[i])) i = next(i)
+    out += " "
+  }
+  return out
+}
+
 const ASSIGNMENT = /^[A-Za-z_][A-Za-z_0-9]*=/
+
+// 줄 끝의 역슬래시로 이은 줄을 합친다. 셸은 주석 줄을 다음 줄과 잇지 않는다
+function logicalLines(body: string): string[] {
+  const joined = body.split("\n").reduce((text, line) => {
+    const last = text.slice(text.lastIndexOf("\n") + 1)
+    return last.endsWith("\\") && !/^\s*#/.test(last) ? `${text.slice(0, -1)} ${line}` : `${text}\n${line}`
+  })
+  return pySplitLines(joined)
+}
 
 // 프로그램 위치를 읽는다. 논리 줄 번호도 낸다. echo/grep 에 적힌 테스트 이름은 실행이 아니다
 export function shellCommands(text: string): { line: number; command: Command }[] {
   const out: { line: number; command: Command }[] = []
   for (const { start, language, body } of codeBlocks(text)) {
     if (!SHELL.has(language)) continue
-    pySplitLines(body.replaceAll("\\\n", " ")).forEach((line, index) => {
+    logicalLines(body).forEach((line, index) => {
       const offset = index + 1
       let tokens: string[]
       try {
-        tokens = shlexSplit(line)
+        tokens = shlexSplit(withoutRedirects(line))
       } catch {
         return
       }
@@ -607,6 +649,11 @@ function builtinRunner(command: Command): boolean {
 export function classify(commandIn: Command, entries: Entry[], repo: string, cwd = "", depth = 0): Kind {
   const command = unwrap(commandIn)
   if (command.length === 0) return "other"
+  if (command[0] === "!") {
+    // 부정해도 lint 나 grep 은 테스트가 아니다. 테스트를 부정한 명령은 실패를 기대하므로 테스트 실행으로 세지 않는다
+    const inner = classify(command.slice(1), entries, repo, cwd, depth)
+    return inner === "test" ? "unknown" : inner
+  }
   const program = pathName(command[0])
   const args = command.slice(1)
   if (skipsExecution(args)) return "other"
@@ -720,6 +767,7 @@ const PACKAGE_TEST_VALUE_OPTIONS = new Set([
   "-c",
   "--testTimeout",
   "--test-timeout",
+  "--project",
 ])
 
 // `claude plugin test [dir]` 은 dir(기본은 cwd) 아래의 `*.test.ts` 와 `*.test.tsx` 를 모두 실행한다. 파일 하나를 지정할 수 없다
@@ -739,7 +787,7 @@ export function recursiveDirectoryRunner(commandIn: Command, entries: Entry[] = 
   const program = pathName(command[0])
   const args = command.slice(1)
   if (skipsExecution(args)) return false
-  if (program === "bun") return positional("bun", args)[0] === "test"
+  if (program === "bun") return ["test", "run"].includes(positional("bun", args)[0])
   if (repoTestRunnerArgs(command) !== null) return true
   const registered = repoRunner(command, entries, repo)
   // 등록 접두가 기본 실행기면 그 실행기가 디렉터리를 재귀로 실행할 때만 참이다. node --test 는 아니다
@@ -760,25 +808,27 @@ const BUN_TEST_VALUE_OPTIONS = new Set([
   "--coverage-dir",
   "--coverage-reporter",
   "--seed",
-  "--bail",
   "--max-concurrency",
 ])
 // git grep 에서 값을 따로 받는 옵션이다. 패턴과 경로를 찾을 때 건너뛴다
 const GIT_GREP_VALUE_OPTIONS = new Set(["-e", "-f", "-A", "-B", "-C", "-m", "--max-count", "--max-depth", "--threads", "--open-files-in-pager", "-O"])
 
+// `bun run <스크립트>` 는 다른 패키지 관리자처럼 스크립트를 부른다. `bun test` 는 bun 의 테스트 실행기다
+const bunRun = (command: Command) => pathName(command[0]) === "bun" && positional("bun", command.slice(1))[0] === "run"
+
 // 디렉터리일 수 있는 인자를 낸다. `bun test src/profile` 의 `profile` 처럼 이름이 테스트처럼 보이지 않아도 경로 필터다
 export function directoryArgs(commandIn: Command, entries: Entry[] = [], repo = process.cwd()): string[] {
   const command = unwrap(commandIn)
-  if (command.length && DIRECTORY_PACKAGE_MANAGERS.has(pathName(command[0]))) {
+  if (command.length && (DIRECTORY_PACKAGE_MANAGERS.has(pathName(command[0])) || bunRun(command))) {
     const program = pathName(command[0])
     let args = positional(program, command.slice(1))
-    if (args[0] === "run" || args[0] === "run-script") args = args.slice(1)
+    if (args[0] === "run" || args[0] === "run-script" || (program === "npm" && args[0] === "exec")) args = args.slice(1)
     const rest: string[] = []
     let skip = false
-    // `pnpm playwright test <경로>` 의 `test` 는 하위 명령이라 경로 필터가 아니다
-    for (const arg of args[0] === "playwright" && args[1] === "test" ? args.slice(2) : args.slice(1)) {
+    // `pnpm playwright test <경로>` 의 `test` 와 `pnpm vitest run <경로>` 의 `run` 은 하위 명령이라 경로 필터가 아니다
+    for (const arg of (args[0] === "playwright" && args[1] === "test") || (args[0] === "vitest" && args[1] === "run") ? args.slice(2) : args.slice(1)) {
       if (skip) skip = false
-      else if (PACKAGE_TEST_VALUE_OPTIONS.has(arg)) skip = true
+      else if (PACKAGE_TEST_VALUE_OPTIONS.has(arg) || (program === "bun" && BUN_TEST_VALUE_OPTIONS.has(arg))) skip = true
       else if (!arg.startsWith("-")) rest.push(arg)
     }
     return rest
@@ -797,7 +847,94 @@ export function directoryArgs(commandIn: Command, entries: Entry[] = [], repo = 
   if (runnerArgs !== null) return runnerArgs
   const configuredRunner = repoRunner(command, entries, repo)
   if (configuredRunner && !builtinRunner(configuredRunner.prefix)) return configuredRunner.args
-  return command.filter((arg) => isTest(arg))
+  // 하위 명령 `test` 의 경로는 checkPhasePrompt 가 testSubcommandPaths 로 따로 읽는다
+  return testSubcommandPaths(command, "", entries, repo) ? [] : testPathArgs(command)
+}
+
+// 하위 명령이 `test` 인 실행기와, 그 실행기에서 값을 따로 받는 옵션이다. `test` 는 테스트 폴더 이름과 같지만 경로가 아니고,
+// 옵션과 값을 뺀 나머지가 실행할 폴더나 파일이다. cargo 의 인자는 경로가 아니라 테스트 이름이라 따로 본다
+const TEST_SUBCOMMAND = new Map<string, Set<string>>([
+  [
+    "go",
+    new Set(
+      "-run -skip -bench -benchtime -count -timeout -tags -cpu -parallel -p -o -C -exec -covermode -coverpkg -coverprofile -cpuprofile -memprofile -blockprofile -mutexprofile -trace -fuzz -fuzztime -mod -modfile -ldflags -gcflags -shuffle -vet".split(
+        " ",
+      ),
+    ),
+  ],
+  ["deno", new Set("-c --config --import-map --filter --reporter --junit-path --lock --cert --location --seed --ext".split(" "))],
+  [
+    "dotnet",
+    new Set(
+      "--filter -f --framework -c --configuration -l --logger -o --output -s --settings -r --runtime -v --verbosity --results-directory --collect --blame-hang-timeout -e --environment -a --test-adapter-path -d --diag".split(
+        " ",
+      ),
+    ),
+  ],
+  [
+    "playwright",
+    new Set(
+      "-c --config -g --grep --grep-invert --project --reporter -j --workers --retries --timeout --global-timeout --repeat-each --shard --output --max-failures --trace --tsconfig --ui-host --ui-port".split(
+        " ",
+      ),
+    ),
+  ],
+])
+
+// 하위 명령 `test` 가 실행할 경로를 저장소 루트 기준으로 낸다. 그런 명령이 아니면 null, 전체를 실행하면 빈 목록이다.
+// 패키지 이름처럼 저장소의 경로로 풀지 못한 인자가 있으면 범위를 알 수 없어 unresolved 에 담고 paths 를 비운다
+function testSubcommandPaths(commandIn: Command, cwdIn: string, entries: Entry[], repo: string): { paths: string[]; unresolved: string[] } | null {
+  const command = unwrap(commandIn)
+  const program = command.length ? pathName(command[0]) : ""
+  if (command[1] !== "test") return null
+  if (program === "cargo") return { paths: cwdIn && !command.includes("--workspace") && !command.includes("--all") ? [cwdIn] : [], unresolved: [] }
+  const valueOptions = TEST_SUBCOMMAND.get(program)
+  if (!valueOptions) return null
+  let cwd = cwdIn
+  let args: string[] = []
+  let option = ""
+  for (const arg of command.slice(2)) {
+    // playwright 는 `--` 뒤도 실행할 테스트로 읽는다
+    if ((arg === "--" && program !== "playwright") || (program === "go" && /^--?args$/.test(arg))) break
+    // go 는 `-timeout` 과 `--timeout` 을 같은 옵션으로 읽는다
+    const name = program === "go" ? arg.replace(/^--/, "-") : arg
+    if (option) {
+      if (program === "go" && option === "-C") cwd = posixNormpath(posixJoin(cwd, arg))
+      option = ""
+    } else if (valueOptions.has(name)) option = name
+    else if (!arg.startsWith("-") && !(program === "dotnet" && arg.startsWith("/"))) args.push(arg)
+  }
+  // 솔루션 파일이 담은 프로젝트는 여기서 알 수 없다. 프로젝트 파일은 그 폴더를 실행한다
+  if (program === "dotnet") args = args.filter((arg) => !/\.(?:slnx?|dll)$/.test(arg)).map((arg) => (/\.[a-z]+proj$/.test(arg) ? posixJoin(arg, "..") : arg))
+  if (program === "playwright") args = args.map((arg) => arg.replace(/(?::\d+){1,2}$/, ""))
+  if (!args.length) args = ["."]
+  const paths: string[] = []
+  const unresolved: string[] = []
+  for (const arg of args) {
+    const path = posixNormpath(posixJoin(cwd, program === "go" ? arg.replace(/\/?\.\.\.$/, "") : arg))
+    // go 는 `/...` 를 붙일 때만 아래 폴더까지 실행한다
+    const recursive = program !== "go" || arg.endsWith("...") || arg.endsWith(".go")
+    if (path === "." && recursive) return { paths: [], unresolved: [] }
+    // 테스트 파일 이름은 아직 없어도 경로다
+    const testFile = isTest(path) && CODE_SUFFIXES.has(pathSuffix(path))
+    if (path === "." || testFile || existsSync(`${repo}/${path}`) || entries.some(([rel]) => matches(rel, path) || rel.startsWith(`${path}/`)))
+      paths.push(recursive ? path : posixNormpath(posixJoin(path, "*")))
+    else {
+      // playwright 의 인자는 경로의 일부만 맞아도 되는 필터다
+      const found = program === "playwright" ? entries.filter(([rel]) => rel.includes(arg)).map(([rel]) => rel) : []
+      if (found.length) paths.push(...found)
+      else unresolved.push(arg)
+    }
+  }
+  return { paths: unresolved.length ? [] : paths, unresolved }
+}
+
+// 테스트 경로로 읽을 인자다. bun 과 make 에서 하위 명령이나 목표 이름인 `test` 는 뺀다
+function testPathArgs(command: Command): string[] {
+  const unwrapped = unwrap(command)
+  const program = unwrapped.length ? pathName(unwrapped[0]) : ""
+  if (program === "make" || program === "gmake") return unwrapped.filter((arg) => /[/.]/.test(arg) && isTest(arg))
+  return (program === "bun" || DIRECTORY_PACKAGE_MANAGERS.has(program) ? directoryArgs(command) : command).filter((arg) => isTest(arg))
 }
 
 // `node scripts/run-tests.ts <파일·폴더...>` 의 인자다. 그 명령이 아니면 null 이다. 인자가 없으면 저장소 전체라 빈 목록이다
@@ -994,7 +1131,7 @@ function tableRows(text: string): [number, string[]][] {
 // 시점 열이 없는 옛 형식은 모두 PR 뒤로 읽고 경고만 한다. 진행 중인 계획을 막지 않는다.
 // PR 전 항목이 읽기 전용인지는 명령의 뜻이라 판정하지 않는다. 작성자가 확인한다
 function checkRemoteVerification(path: string, out: string[], warnings: string[]): void {
-  const rows = tableRows(readTextFile(path))
+  const rows = tableRows(withoutComments(readTextFile(path)))
   if (rows.length === 0) {
     out.push(`${path} — 원격 검증 표가 없다`)
     return
@@ -1019,7 +1156,7 @@ function checkRemoteVerification(path: string, out: string[], warnings: string[]
       warnings.push(`${path}:${n} — 명령 칸에 원격 접속이나 push 형태가 있다. 접속 대상과 운영 값 대신 절차 이름이나 저장소 스크립트만 적고, 실행 위치는 저장소 이름만 적는다`)
     }
     const prerequisite = cell("선행 조건")
-    if (!new PyRegExp(`^(?:${REMOTE_PREREQUISITES.join("|")})(?:\\s|$)`).test(prerequisite)) {
+    if (!new PyRegExp(`^(?:${REMOTE_PREREQUISITES.join("|")})(?:\\s|$|[(:])`).test(prerequisite)) {
       const message = `${path}:${n} — 선행 조건은 ${REMOTE_PREREQUISITES.join(", ")} 중 하나로 시작한다: ${prerequisite}`
       ;(legacy ? warnings : out).push(message)
       continue
@@ -1027,7 +1164,7 @@ function checkRemoteVerification(path: string, out: string[], warnings: string[]
     if (legacy) continue
     const timing = cell("시점")
     if (!REMOTE_TIMINGS.includes(timing)) out.push(`${path}:${n} — 시점은 ${REMOTE_TIMINGS.join(" 또는 ")} 이다: ${timing}`)
-    else if (timing === "PR 전" && ["머지", "배포"].includes(prerequisite.split(pyre(/\s+/))[0])) out.push(`${path}:${n} — 머지나 배포가 선행 조건인 검증은 PR 전에 돌릴 수 없다`)
+    else if (timing === "PR 전" && /^(?:머지|배포)/.test(prerequisite)) out.push(`${path}:${n} — 머지나 배포가 선행 조건인 검증은 PR 전에 돌릴 수 없다`)
   }
 }
 
@@ -1285,7 +1422,7 @@ function checkPrScope(path: string, data: Record<string, unknown>, out: string[]
   if (!Array.isArray(deferred)) sink.push(`${path} — deferred 칸이 없다. 뒤로 미룬 일을 적고, 없으면 빈 배열로 둔다${note}`)
   else {
     deferred.forEach((item, i) => {
-      const missing = DEFERRED_KEYS.filter((k) => !isRecord(item) || !pyStrip(pyStrAny(k in item ? item[k] : "")))
+      const missing = DEFERRED_KEYS.filter((k) => !isRecord(item) || !pyStrip(pyStrAny(item[k] ?? "")))
       if (missing.length) sink.push(`${path} — deferred[${i}] 에 ${missing.join(", ")} 가 비었다${note}`)
     })
   }
@@ -1352,6 +1489,8 @@ export function checkEstimatedSize(path: string, entries: Set<string>, repo: str
     }
     // 이동은 같은 이름의 파일을 한쪽에서 지우고 다른 쪽에 새로 만드는 행 한 쌍이다. 내용이 그대로면 저장소 측정에서 0줄이라 둘 다 세지 않는다
     const onlyDeleted = (action: string) => action.includes("삭제") && !action.includes("신규") && !action.includes("수정")
+    // 앞 phase 에서 고친 뒤 지우는 파일도 PR 에서는 파일째 지운다
+    const endsDeleted = (action: string) => action.endsWith("삭제") && !action.includes("신규")
     const onlyAdded = (action: string) => action.includes("신규") && !action.includes("삭제")
     const names = (keep: (action: string) => boolean) => new Set([...files].filter(([, action]) => keep(action)).map(([rel]) => pathName(rel)))
     const deletedNames = names(onlyDeleted),
@@ -1382,7 +1521,7 @@ export function checkEstimatedSize(path: string, entries: Set<string>, repo: str
       total += lines
       totalLines.set(rel, lines)
       // 파일째 지우는 운영 코드는 저장소의 운영 코드 상한이 세지 않는다. 테스트와 문서의 삭제는 그 분류에 센다
-      if (kind === "production" && onlyDeleted(action)) {
+      if (kind === "production" && endsDeleted(action)) {
         removed += lines
         continue
       }
@@ -1433,15 +1572,24 @@ export function checkEstimatedSize(path: string, entries: Set<string>, repo: str
 // 인수 검증 표와 검증 명령에 적은 구체적인 테스트 파일을 추적 파일 및 신규 계획과 대조한다.
 export function checkTestReferences(path: string, text: string, entries: Entry[], repo: string, out: string[]): void {
   // `verify-task*.spec.ts` 같은 glob 을 통째로 잡아야 아래 glob 제외가 걸린다. `[ab]` 는 닫는 괄호까지 있을 때만 glob 으로 본다
-  const refs = (text.match(/(?:[A-Za-z0-9_.@/*?-]|\[[^\]\s]*\])+\.(?:tsx?|jsx?|py|java|kt|mjs|sh|rb)(?![A-Za-z0-9_])/g) ?? []).filter(isTest)
+  const PATH = /(?:[\p{L}\p{N}_.@/*?-]|\[[^\]\s]*\])+\.(?:tsx?|jsx?|py|java|kt|mjs|sh|rb)(?![A-Za-z0-9_])/gu
+  // 경로 앞이나 확장자 뒤에 붙은 한글
+  const GLUED = /^[^/.]*[^\p{ASCII}](?=\p{ASCII})|(?<=\.(?:tsx?|jsx?|py|java|kt|mjs|sh|rb))[^\p{ASCII}]+/u
+  const refs = (text.match(PATH) ?? []).filter(isTest)
   if (!refs.length) return
   const listed = capture(["git", "-C", repo, "ls-files", "-z"])
   if (listed.code !== 0) return
   const tracked = new Set(listed.stdout.split("\0"))
   const planned = entries.filter(([, action]) => action === "신규").map(([rel]) => rel)
+  const known = (ref: string): boolean => {
+    const rel = ref.replace(/^\.\//, "")
+    return !isTest(rel) || isGlob(rel) || [...tracked].some((p) => p === rel || p.endsWith(`/${rel}`)) || planned.some((p) => (isGlob(p) ? matches(rel, p) : p === rel || p.endsWith(`/${rel}`)))
+  }
   for (const ref of new Set(refs)) {
     const rel = ref.replace(/^\.\//, "")
-    if (!isTest(rel) || isGlob(rel) || [...tracked].some((p) => p === rel || p.endsWith(`/${rel}`)) || planned.some((p) => (isGlob(p) ? matches(rel, p) : p === rel || p.endsWith(`/${rel}`)))) continue
+    // `a.spec.ts와b.spec.ts` 처럼 한글이 붙은 글은 나눈 경로로도 찾는다. 한글 폴더나 이름은 나누지 않는다
+    const parts = ref.split(GLUED).filter(isTest)
+    if (known(ref) || (parts.length > 0 && parts.every(known))) continue
     out.push(`${path} — 검증에 적은 테스트 파일이 git 추적 파일이나 신규 계획에 없다: ${rel}`)
   }
 }
@@ -1656,8 +1804,8 @@ function checkPlanNumber(repo: string, tasksDir: string, plan: string, out: stri
   for (const full of refs.code === 0 ? refs.stdout.split(pyre(/\s+/)).filter(Boolean) : []) {
     if (full.endsWith("/HEAD")) continue
     const ref = full.replace(/^refs\/heads\//, "").replace(/^refs\/remotes\//, "")
-    const tree = capture(["git", "-C", repo, "ls-tree", "-d", "--name-only", ref, `${tasksDir}/`])
-    for (const name of tree.stdout.split(pyre(/\s+/)).filter(Boolean)) add(name.slice(name.lastIndexOf("/") + 1), ref)
+    const tree = capture(["git", "-C", repo, "ls-tree", "-d", "-z", "--name-only", ref, `${tasksDir}/`])
+    for (const name of tree.stdout.split("\0").filter(Boolean)) add(name.slice(name.lastIndexOf("/") + 1), ref)
   }
   // 그 계획을 처음 더한 커밋의 날짜. 아직 커밋하지 않았으면 null 이다
   const added = (name: string): string | null => {
@@ -1755,7 +1903,7 @@ export function testException(text: string): string | null {
 
 export function checkPhasePrompt(
   path: string,
-  text: string,
+  rawText: string,
   out: string[],
   entries: Entry[] = [],
   repo: string = process.cwd(),
@@ -1763,7 +1911,10 @@ export function checkPhasePrompt(
   isLastPhase = true,
   deferredSlowE2e: Set<string> = new Set(),
 ): void {
-  const context = section(text, "컨텍스트") || text
+  const text = withoutComments(rawText)
+  // 문단은 빈 줄에서 끝난다. 주석만 든 줄을 빈 줄로 남기면 그 자리에서 끊긴다
+  const evidenceText = withoutCommentLines(rawText)
+  const context = section(evidenceText, "컨텍스트") || evidenceText
   const evidence = pyre(/\*\*근거 문서\*\*\s*:([\s\S]*?)(?=\n\s*\n|$)/).exec(context)
   const docs = evidence ? [...evidence[1].matchAll(DOC_PATH)].map((m) => m[1]) : []
   if (!evidence || docs.length === 0) out.push(`${path} — 근거 문서에 docs/ 경로가 없다`)
@@ -1772,7 +1923,7 @@ export function checkPhasePrompt(
   }
   const work = section(text, "작업 항목")
   const validation = section(text, "검증")
-  if (!/(?<![^\n])### [^\n]+/.test(work)) out.push(`${path} — 작업 항목이 없다`)
+  if (!fences(work).some(({ line, kind }) => kind === "text" && /^### ./.test(line))) out.push(`${path} — 작업 항목이 없다`)
   const numbered = shellCommands(validation)
   const commands = numbered.map((c) => c.command)
   const lineNumbers = numbered.map((c) => c.line)
@@ -1806,7 +1957,7 @@ export function checkPhasePrompt(
     if (!SHELL.has(language)) continue
     warnings.push(...exitCodeMasking(path, body))
     const pipefail = pyre(/set\s+-[A-Za-z]*o\s+pipefail/).test(body)
-    for (const line of pySplitLines(body)) {
+    for (const line of logicalLines(body)) {
       if (pyre(/\|\|\s*(?:true|:|exit\s+0)(?:\s|;|$)/).test(line) && runs(line.split("||")[0])) out.push(`${path} — 테스트 실패를 무시하는 명령: ${pyStrip(line)}`)
       const pipes = line.split(/(?<!\|)\|(?!\|)/)
       if (!pipefail && pipes.length > 1 && pyre(/^\s*tee(?![\p{L}\p{N}_])/u).test(pipes.at(-1)!) && runs(pipes[0])) {
@@ -1848,9 +1999,9 @@ export function checkPhasePrompt(
       pythonTargets.push(...pythonPaths)
       continue
     }
-    const unwrapped = unwrap(command)
-    const candidates = unwrapped.length && DIRECTORY_PACKAGE_MANAGERS.has(pathName(unwrapped[0])) ? directoryArgs(command) : command
-    targeted.push(...candidates.filter((arg) => isTest(arg)))
+    const subcommand = testSubcommandPaths(command, cwd, entries, repo)
+    if (subcommand?.unresolved.length) warnings.push(`${path} — 테스트 명령이 실행할 경로를 판정하지 못했다. 작업 항목의 테스트를 실행하는지 직접 확인한다: ${command.join(" ")}`)
+    targeted.push(...(subcommand?.paths ?? testPathArgs(command)))
   }
   // 디렉터리 인자는 `cd <dir> &&` 를 반영한 저장소 루트 기준 경로로도 대조한다
   const directories: string[] = []
@@ -2002,7 +2153,7 @@ function under(rel: string, directory: string): boolean {
 }
 
 const MARKDOWN_LINK = pyre(/!?\[[^\]\n]*\]\(\s*(<[^>\n]+>|[^\s)]+)/g)
-const REFERENCE_LINK = pyre(/^ {0,3}\[[^\]\n]+\]:\s*(<[^>\n]+>|\S+)/)
+const REFERENCE_LINK = pyre(/^ {0,3}\[(?!\^)[^\]\n]+\]:\s*(<[^>\n]+>|\S+)/)
 
 // phase 안 Markdown 상대 링크를 그 파일 위치 기준으로 풀어 없는 파일이면 위반으로 낸다.
 //
@@ -2113,7 +2264,9 @@ function gitGrepFiles(repo: string, name: string, exclude: Set<string>): string[
   const done = capture(["git", "-C", repo, "grep", "-l", "-w", "-F", "-e", name])
   if (done.code !== 0 && done.code !== 1) return []
   const prefixes = excludePrefixes(exclude)
-  return pySplitLines(done.stdout).filter((rel) => CODE_SUFFIXES.has(pathSuffix(rel)) && !exclude.has(rel) && !prefixes.some((p) => rel.startsWith(p)))
+  return pySplitLines(done.stdout)
+    .map(gitPath)
+    .filter((rel) => CODE_SUFFIXES.has(pathSuffix(rel)) && !exclude.has(rel) && !prefixes.some((p) => rel.startsWith(p)))
 }
 
 const excludePrefixes = (exclude: Set<string>) => [...exclude].filter((rel) => !pathSuffix(rel)).map((rel) => `${rel.replace(/\/+$/, "")}/`)
@@ -2271,9 +2424,9 @@ export function checkImportedTests(phaseEntries: [string, string, Entry[]][], re
   const names = [...new Set(modified.flatMap((rel) => (pathStem(rel) === "index" ? ["index", posix.basename(posix.dirname(rel))] : [pathStem(rel)])))]
   const found = capture(["git", "-C", repo, "grep", "-l", "-F", ...names.flatMap((name) => ["-e", name]), "--", ...IMPORT_TEST_PATHS])
   if (found.code !== 0 && found.code !== 1) return
-  const candidates = pySplitLines(found.stdout).filter(
-    (rel) => isTest(rel) && CODE_SUFFIXES.has(pathSuffix(rel)) && !planned.has(rel) && !plannedGlobs.some((glob) => matches(rel, glob)) && !prefixes.some((p) => rel.startsWith(p)),
-  )
+  const candidates = pySplitLines(found.stdout)
+    .map(gitPath)
+    .filter((rel) => isTest(rel) && CODE_SUFFIXES.has(pathSuffix(rel)) && !planned.has(rel) && !plannedGlobs.some((glob) => matches(rel, glob)) && !prefixes.some((p) => rel.startsWith(p)))
   if (candidates.length > IMPORT_TEST_LIMIT) {
     warnings.push(`${phaseEntries[0][0]} — 수정 파일을 import 하는 테스트 후보가 ${IMPORT_TEST_LIMIT}개를 넘어 자동 대조를 건너뛴다. 테스트 경로를 직접 찾아 변경 파일 표와 비교한다`)
     return
@@ -2365,7 +2518,7 @@ export function main(argv: string[]): number {
   try {
     if (stagedArg !== undefined) {
       const staged = stagedPath(repo, stagedArg, tasksDir)
-      checkStaged(staged, readTextFile(staged), repo, out, warnings)
+      checkStaged(staged, withoutComments(readTextFile(staged)), repo, out, warnings)
     } else {
       if (pathName(plan!) !== plan) throw new ValueError(`plan 은 ${tasksDir}/ 아래 디렉터리 이름이어야 한다`)
       const planDir = pjoin(repo, tasksDir, plan!)
@@ -2395,8 +2548,11 @@ export function main(argv: string[]): number {
       const deferredSlowE2e = new Set<string>()
       let policyPlanned = false
       for (const path of phases) {
-        const text = readTextFile(path)
-        for (const marker of REQUIRED_SECTIONS) if (!text.includes(marker)) out.push(`${path} — 필수 섹션 누락: ${marker}`)
+        const rawText = readTextFile(path).replace(/^\uFEFF/, "")
+        const text = withoutComments(rawText)
+        const body = fences(text).filter(({ kind }) => kind === "text")
+        for (const marker of REQUIRED_SECTIONS)
+          if (!body.some(({ line }) => (marker.startsWith("#") ? line.startsWith(marker) : line.includes(marker)))) out.push(`${path} — 필수 섹션 누락: ${marker}`)
         const entries = manifest(path, text, out, warnings)
         for (const [rel, action] of entries) {
           allFiles.add(rel)
@@ -2414,18 +2570,19 @@ export function main(argv: string[]): number {
         checkCodeSed(path, text, out)
         checkRelativeLinks(path, text, repo, out)
         checkHumanVerification(path, text, out)
-        checkPhasePrompt(path, text, out, entries, repo, warnings, path === phases.at(-1), deferredSlowE2e)
+        checkPhasePrompt(path, rawText, out, entries, repo, warnings, path === phases.at(-1), deferredSlowE2e)
         phaseEntries.push([path, section(text, "작업 항목"), entries])
       }
       const testSink = isRecord(index) && typeof index.created_at === "string" && pyStrCompare(index.created_at, PR_SCOPE_FROM) >= 0 ? out : warnings
       const testEntries = phaseEntries.flatMap(([, , entries]) => entries)
       for (const phase of phases) {
-        const text = readTextFile(phase)
+        const text = withoutComments(readTextFile(phase))
         checkTestReferences(phase, section(text, "검증") + "\n" + section(text, "인수 검증 계획"), testEntries, repo, testSink)
       }
       if (isRecord(index) && typeof index.verification_plan === "string") {
         const verification = pjoin(planDir, index.verification_plan)
-        if (isFile(verification) && !phases.includes(verification)) checkTestReferences(verification, section(readTextFile(verification), "인수 검증 계획"), testEntries, repo, testSink)
+        if (isFile(verification) && !phases.includes(verification))
+          checkTestReferences(verification, section(withoutComments(readTextFile(verification)), "인수 검증 계획"), testEntries, repo, testSink)
       }
       const planRel = `${tasksDir.replace(/\/+$/, "")}/${plan}`
       const [fileLimit, lengthLimit, lineLimit, coreGlobs, classLimit] = repoLimits(repo, planRel, warnings)

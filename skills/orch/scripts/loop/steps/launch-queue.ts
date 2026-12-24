@@ -296,6 +296,12 @@ function requestedRun(repo: string, row: LaunchWait, primary: string): string {
   return row.run || runArgument(row.args) || (row.resumeDispatch && readLaunch(repo, row.resumeDispatch)?.run) || primary
 }
 
+// 알림을 받을 Run. 기다리는 동안 다른 Run 이 메인을 넘겨받아 등록에서 빠졌으면 옛 Run 에는 읽을 코디네이터가 없어 지금 메인으로 보낸다.
+// runs 는 이 루프에 등록된 Run 이다. 클라우드 작업 알림(cloud-notices.ts)도 이 함수를 쓴다. 띄우기의 명의(targetOf)는 바꾸지 않는다
+export function noticeRun<P extends string | null>(run: string | null, runs: readonly { run: string | null }[], primary: P): string | P {
+  return run !== null && runs.some((entry) => entry.run === run) ? run : primary
+}
+
 function manualCommand(row: LaunchWait, target: string): string {
   const run = runArgument(row.args) ? [] : ["--run", target]
   const command = ["orch", "worker", row.command, ...run, ...row.args].map(shQuote).join(" ")
@@ -348,6 +354,8 @@ export async function retryLaunchWaits(
     workers?: (run: string) => Rows
     // false 면 클라우드 세션을 시작하지 않는다
     cloud?: CloudDeps | false
+    // 이 루프에 등록된 Run. 주지 않으면 알림을 요청한 Run 에 그대로 보낸다
+    runs?: readonly { run: string | null }[]
   } = {},
 ): Promise<void> {
   try {
@@ -376,6 +384,10 @@ export async function retryLaunchWaits(
     }
     return false
   }
+  const noticeTo = (row: LaunchWait): string => {
+    const asked = requestedRun(repo, row, run)
+    return deps.runs ? noticeRun(asked, deps.runs, run) : asked
+  }
   const update = (id: string, edit: (row: LaunchWait) => void) =>
     editLaunchWaits(repo, (rows) => {
       const row = rows.find((entry) => entry.id === id)
@@ -383,7 +395,7 @@ export async function retryLaunchWaits(
     })
   const sendOutcome = async (row: LaunchWait) => {
     const outcome = row.outcome
-    if (!outcome || !notify(outcome.kind, `${row.id} ${row.spec ?? row.command}\n${outcome.text}`, requestedRun(repo, row, run))) return
+    if (!outcome || !notify(outcome.kind, `${row.id} ${row.spec ?? row.command}\n${outcome.text}`, noticeTo(row))) return
     await editLaunchWaits(repo, (rows) => {
       const at = rows.findIndex((entry) => entry.id === row.id)
       if (at >= 0) rows.splice(at, 1)
@@ -464,7 +476,7 @@ export async function retryLaunchWaits(
       const lost = specLost(row)
       if (lost === Boolean(row.cloudSpecLost)) continue
       const text = `${row.id} ${row.spec}\n클라우드에서만 시작하는 작업의 지시서가 없거나 비었거나 형식이 틀리다. 띄우지도 넘기지도 않고 기다린다`
-      if (lost && !notify("LAUNCH-WAIT-SPEC", text, requestedRun(repo, row, run))) continue
+      if (lost && !notify("LAUNCH-WAIT-SPEC", text, noticeTo(row))) continue
       await update(row.id, (entry) => {
         if (lost) entry.cloudSpecLost = true
         else delete entry.cloudSpecLost
@@ -589,7 +601,7 @@ export async function retryLaunchWaits(
         !row.cloudSpecLost &&
         row.claimedAt === undefined &&
         now - row.registeredAt >= WAIT_NOTICE_MS &&
-        notify("LAUNCH-WAIT-LONG", `worker 띄우기 대기 30분 ${row.id} ${row.spec ?? row.command}\n${blocker(row, rows)}`, requestedRun(repo, row, run))
+        notify("LAUNCH-WAIT-LONG", `worker 띄우기 대기 30분 ${row.id} ${row.spec ?? row.command}\n${blocker(row, rows)}`, noticeTo(row))
       ) {
         await update(row.id, (entry) => {
           entry.notifiedAt = now
@@ -621,13 +633,14 @@ function restoreOrchDir(previous: string | undefined): void {
   else process.env.ORCH_DIR = previous
 }
 
-async function retryCoveredLaunchWaits(repo: string, run: string, digest: { repo: string; orchDir: string }): Promise<void> {
+async function retryCoveredLaunchWaits(repo: string, run: string, runs: StepContext["runs"], digest: { repo: string; orchDir: string }): Promise<void> {
   const previous = process.env.ORCH_DIR
   delete process.env.ORCH_DIR
   try {
     if (findMain(repo).kind !== "none") return
     await retryLaunchWaits(repo, run, {
       cloud: false,
+      runs,
       notify: (target, kind, text, pr, options) => {
         if (!DIGEST_KINDS.has(kind)) return deliverNotice(target, kind, text, pr, options)
         // 담당 저장소의 기본 경로로 재시도하되, 묶음 알림은 메인 루프가 읽는 곳에 기록한다.
@@ -651,11 +664,11 @@ export async function checkLaunchQueue(ctx: StepContext, _state: StepState): Pro
   for (const repo of new Set([ctx.repo, ...coveredRepos(ctx.repo)])) {
     try {
       if (repo === ctx.repo) {
-        await retryLaunchWaits(repo, ctx.primary)
+        await retryLaunchWaits(repo, ctx.primary, { runs: ctx.runs })
         for (const { run } of ctx.runs) {
           if (run && run !== ctx.primary) await reconcileWaitingAssignments(repo, run, workerRows)
         }
-      } else await retryCoveredLaunchWaits(repo, ctx.primary, digest)
+      } else await retryCoveredLaunchWaits(repo, ctx.primary, ctx.runs, digest)
     } catch (e) {
       const message = oneLine(e)
       log(`LAUNCH-WAIT-ERROR ${message}`)

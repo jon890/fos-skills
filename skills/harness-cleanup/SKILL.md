@@ -5,7 +5,7 @@ description: |
   "하네스 정리", "지침 감사", "프롬프트 교정", "새 모델에 맞춰 지침 줄이기", "사용 기록으로 스킬 평가" 요청에 쓴다.
   제품 문서가 코드와 맞는지는 `docs-audit` 가 맡는다. hook 설정 추가와 코드 수정은 대상이 아니다.
 metadata:
-  version: "0.9.5"
+  version: "0.9.6"
 ---
 
 # harness-cleanup

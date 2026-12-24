@@ -158,6 +158,17 @@ describe("select", { concurrency: true }, () => {
     assert.deepEqual(pick(root, base).tests, ["skills/a/tests/preview.spec.ts"])
   })
 
+  test("쿼리를 붙여 새로 불러오는 모듈을 고치면 그 테스트를 고른다", () => {
+    const files: Record<string, string> = {
+      "ext/board/hooks/register.js": "export const a = 1\n",
+      "ext/board/tests/schedules.spec.ts": 'const module = await import("../hooks/register.js?test=" + ++index)\n',
+      "ext/board/tests/other.spec.ts": "export {}\n",
+    }
+    const known = Object.keys(files)
+    const s = select({ changes: { changed: ["ext/board/hooks/register.js"], deleted: [] }, known, tests: known.filter((file) => TEST_FILE.test(file)), read: (file) => files[file] })
+    assert.deepEqual(s.directTests, ["ext/board/tests/schedules.spec.ts"])
+  })
+
   test("지운 파일: 지운 스크립트를 옛 경로로 가리키던 테스트를 고르고 tsc 를 돈다", () => {
     const { root, base } = repo(FILES)
     rmSync(join(root, "skills/b/scripts/other.ts"))
@@ -387,6 +398,26 @@ describe("폴더를 훑는 검사 선택", () => {
       expected: [],
     },
   ]
+  const skillDocs = "scripts/release/check-skill-docs.spec.ts"
+  const manifest = "scripts/repo-checks/plugin-manifest.spec.ts"
+  const repoWide = [
+    { changed: "scripts/new.py", expected: [runtime] },
+    { changed: "docs/tool.sh", expected: [runtime] },
+    { changed: "scripts/new.ts", expected: [runtime] },
+    { changed: "skills/plan/README.md", expected: [skillDocs] },
+    { changed: "skills/browser/browser-driver/README.md", expected: [skillDocs] },
+    { changed: "extensions/work-board/CHANGELOG.md", expected: [skillDocs] },
+    { changed: "skills/new/SKILL.md", expected: [skillDocs, manifest] },
+    { changed: "skills/plan/references/guide.md", expected: [] },
+  ]
+  for (const { changed, expected } of repoWide) {
+    test(`저장소를 훑는 실행 정책, 스킬 문서, 매니페스트 검사: ${changed}`, () => {
+      const available = [skillDocs, manifest, runtime]
+      const s = select({ changes: { changed: [changed], deleted: [] }, known: [...available, changed], tests: available, read: () => "" })
+      assert.deepEqual(s.directTests, expected)
+    })
+  }
+
   for (const { name, changed = [], deleted = [], expected } of cases) {
     test(name, () => {
       const s = select({ changes: { changed, deleted }, known: [...tests, ...changed], tests, read: () => "" })
@@ -626,6 +657,12 @@ describe("hooks 모듈이 불러오는 파일과 플러그인 테스트", () => 
 
   test("hooks 모듈이 거슬러 불러오는 core 파일이 바뀌면 플러그인 테스트를 고른다", () => {
     assert.equal(run(["skills/a/scripts/lib/workers.ts"]).plugin, true)
+  })
+
+  test("실행 설정이 함께 바뀌어 전체를 돌아도 hooks 모듈이 불러오는 파일이 바뀌었으면 플러그인 테스트를 고른다", () => {
+    const both = run(["package.json", "skills/a/scripts/lib/workers.ts"])
+    assert.deepEqual([both.full, both.plugin], [true, true])
+    assert.equal(run(["package.json", "skills/a/scripts/lib/alone.ts"]).plugin, false)
   })
 
   test("hooks 모듈 진입점과 hooks.json 이 바뀌어도 플러그인 테스트를 고른다", () => {

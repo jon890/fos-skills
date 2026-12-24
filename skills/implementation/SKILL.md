@@ -5,7 +5,7 @@ description: |
   "task 실행해줘", "phase 실행", "agent team 으로 빌드", "implementation" 요청에 쓴다.
   기능 계획의 독립 리뷰와 인수 검증은 verify 가 맡고, PR 과 머지는 이 스킬을 부른 쪽이 정한다. 스펙 없는 계획은 리뷰와 PR 까지 맡는다.
 metadata:
-  version: "0.11.4"
+  version: "0.11.5"
 ---
 # implementation
 

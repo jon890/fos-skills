@@ -19,16 +19,19 @@ import { oneLine, short } from "../../lib/output.ts"
 import { makeParent, pathOf } from "../../lib/paths.ts"
 import { NO_LIMIT_MS, RunDeadline, runInherit, stopping, withRunDeadline } from "../../lib/proc.ts"
 import { TURN_PHASES } from "../../lib/queue/queue-turn.ts"
-import { queueChecks, sortedCheckNames } from "./checks.ts"
+import { sortedCheckNames } from "./checks.ts"
+import type { Judged } from "./checks.ts"
 import { askReadiness, baseChanged, gateReasons, holdWith, loadPr, refuseMergeHold } from "./gate.ts"
 import { LIMIT_WAITS, LimitStop, LimitWaits } from "./limit.ts"
 import type { GateReason, GhPr, Pr, StepContext } from "./model.ts"
 import { CheckStop, HeadChanged, NotReady, REJUDGE_LIMIT, Stop } from "./model.ts"
 import type { StepState } from "./model.ts"
 import { ownsQueueLock } from "../../lib/queue/queue-lock.ts"
-import { docsOnly, overlapFiles, overlapsDeferred } from "./overlap.ts"
+import { blockUntilMoved, docsOnly, overlapFiles, overlapsDeferred, prFiles } from "./overlap.ts"
 import { eventContext, field, gatePr, githubBaseMerge, prEnv, prInput, turn } from "./pr.ts"
 import type { GatePr } from "./pr.ts"
+import { restBasedOn } from "./rest.ts"
+import type { Seen } from "./rest.ts"
 import { DEFAULT_MAX_WAIT, waitReview } from "./review.ts"
 import { chomp, failed, git, log, nap, out, refuseWhenStopping, stop } from "./runtime.ts"
 import { bringUpToDate, mergeForHook, remoteBase } from "./update.ts"
@@ -190,12 +193,35 @@ async function judgeThroughLimits(stepContext: StepContext, state: StepState, n:
         resume.followed = pr.followed
         if (pr.followedHead === pr.ph) resume.freshHead = pr.ph
       }
+      if (error instanceof GhRateLimit) await whileLimited(stepContext, state, n)
       if (error instanceof AskAgain) limits.spend("머지를 요청")
       else await limits.wait(error, "머지 조건을 조회")
       // 필수 체크도 다시 읽는다
       state.ruleChecks = null
     }
   }
+}
+
+// 한도가 풀리기를 기다리기 전에 뒤 PR 을 먼저 본다(머리 주석의 「한도 대기」). 한도는 이 PR 에 필요한 조회 하나에 걸린 것이라,
+// REST 로 읽어 판정을 마칠 수 있는 뒤 PR 까지 세울 까닭이 없다. 필요한 값을 읽지 못한 PR 은 앞지르기에서도 머지되지 않는다.
+// 머지 전 명령을 이미 낸 HEAD, 바꾼 파일을 읽지 못한 PR 에서는 보지 않는다. 앞 PR 에서 끝까지 기다려도 풀리지 않았으면 이 PR 은 바로 빠지므로 볼 것이 없다
+async function whileLimited(stepContext: StepContext, state: StepState, n: string): Promise<void> {
+  const p = state.pr
+  const look = state.whileLimited
+  if (!look || state.limitGaveUp || p?.n !== n || !p.base || p.commandHead !== null || p.hookMergedHead === p.ph) return
+  const files = prFiles(stepContext, state)
+  if (files === null) return
+  const { mode } = state
+  // 한 PR 에서 한 번만 본다
+  state.whileLimited = null
+  state.limitLook = true
+  try {
+    await look(n, files)
+  } finally {
+    state.limitLook = false
+  }
+  state.pr = p
+  state.mode = mode
 }
 
 // 한도를 기다린 뒤 PR 을 다시 읽는다. 기다리는 사이 HEAD 가 바뀌었으면, 큐나 GitHub 가 기준 브랜치를 합친 것일 때만 이어서 판정한다.
@@ -225,7 +251,7 @@ async function judgeOnce(stepContext: StepContext, state: StepState, n: string, 
   for (let judged = 1; ; judged++) {
     if (state.mode === "quick") {
       const clash = overlapsDeferred(stepContext, state)
-      if (clash) throw new NotReady(clash)
+      if (clash) blockUntilMoved(state, "clash", clash)
     }
     const declined = await readyToMerge(stepContext, state, prCommand)
 
@@ -434,8 +460,9 @@ async function readyOnce(stepContext: StepContext, state: StepState, prCommand: 
   const p = state.p
   const n = p.n
   for (;;) {
+    let checks: Judged
     try {
-      await bringUpToDate(stepContext, state)
+      checks = await bringUpToDate(stepContext, state)
     } catch (e) {
       // 체크를 넘지 못해도 스레드, 충돌, 통합 테스트 기록에 걸리는지 함께 보고 이유를 한 번에 낸다
       if (e instanceof CheckStop) {
@@ -445,13 +472,18 @@ async function readyOnce(stepContext: StepContext, state: StepState, prCommand: 
       throw e
     }
 
-    const checks = await queueChecks(stepContext, state)
+    // 방금 기다리며 읽은 체크로 이어서 판정한다. 머지 직전(아래 fresh)에는 새로 읽는다
+    let seen: Seen | undefined = checks ? { rollup: checks.rollup } : undefined
     // 한도로 실패한 리뷰 체크는 아래 알림 줄(자동 리뷰 한도, 코디네이터 리뷰로 대신)로 남는다
     const allowed = (checks?.allowedFailed ?? []).filter((name) => !checks?.quota.includes(name))
     for (const name of sortedCheckNames(allowed).flatMap((name) => name.split("\n"))) {
       if (name) out(`경고: ${n} 실패를 허용한 체크 ${name}`)
     }
-    const gate = await waitForReview(stepContext, state, () => askReadiness(stepContext, state, { requireQuotaConfirmation: true }))
+    const gate = await waitForReview(stepContext, state, () => {
+      const given = seen
+      seen = undefined
+      return askReadiness(stepContext, state, { requireQuotaConfirmation: true }, given)
+    })
     log(`${n} ${gate.summary}`)
     reportCapExceeded(gate.notes)
     if (gate.reasons.length > 0) holdWith(state, gate.reasons)
@@ -485,14 +517,22 @@ async function readyOnce(stepContext: StepContext, state: StepState, prCommand: 
 
     // 같은 HEAD 에는 한 번만 낸다. base 가 움직여 다시 판정해도 HEAD 가 같으면 다시 내지 않는다
     if (p.beforeHead !== p.ph) {
+      const issues = prCommand !== null || state.hooks.has("before-merge")
+      const done = state.commandsDone.get(n)
+      const again = issues && done?.head === p.ph && done.base === p.base
+      // 머지 요청은 GraphQL 이라 한도가 풀리기 전에는 거절될 수 있다. 머지하지 못한 채 기다릴 PR 의 명령을 미리 내지 않는다
+      if (state.limitLook && issues && !again) throw new NotReady("머지 전 명령은 GitHub API 한도가 풀린 뒤 제 차례에 낸다")
       p.beforeHead = p.ph
-      if (prCommand !== null || state.hooks.has("before-merge")) turn(stepContext, state, TURN_PHASES.before)
-      const before = await beforeMerge(stepContext, state, prCommand)
+      if (issues && !again) turn(stepContext, state, TURN_PHASES.before)
+      // 한도로 머지하지 못했거나 앞지르기에서 돌아온 PR 이다. HEAD 와 base 이름이 같으면 이미 마친 명령을 다시 내지 않는다
+      if (again) log(`${n} 머지 전 명령은 이 HEAD 에서 이미 마쳐 다시 내지 않는다`)
+      const before = again ? { update: null } : await beforeMerge(stepContext, state, prCommand)
       // 핸들러가 base 합치기를 요청했다. 합친 뒤 HEAD 가 바뀌어 체크 대기부터 다시 돌고 새 HEAD 에서 before-merge 를 다시 낸다
       if (before.update !== null) {
         await mergeForHook(stepContext, state, before.update)
         continue
       }
+      if (issues) state.commandsDone.set(n, { head: p.ph, base: p.base })
     }
 
     // 같은 HEAD 에 재실행만 생겨도 캐시의 완료 결과로 머지하지 않는다. 머지 전 명령 뒤에 체크를 캐시 없이 다시 읽는다(fresh).
@@ -544,6 +584,7 @@ export async function beforeMerge(stepContext: StepContext, state: StepState, pr
   const n = p.n
   const env = { ...prEnv(stepContext, state), GH_HOST: p.apiHost }
   if (state.hooks.has("before-merge")) {
+    p.commandHead = p.ph
     const ctx = eventContext(stepContext, state)
     const input = { pr: prInput(stepContext, state), owner: p.owner, name: p.repo, last_of_task: o.lastOfTask.includes(n), has_pr_command: prCommand !== null }
     const done = await fire("before-merge", input, ctx)
@@ -552,6 +593,7 @@ export async function beforeMerge(stepContext: StepContext, state: StepState, pr
     if (done.result === "update") return { update: done.reason }
   }
   if (!prCommand) return { update: null }
+  p.commandHead = p.ph
   log(`${n} 머지 전 명령: ${prCommand}`)
   const done = await runInherit(["bash", "-c", prCommand], { env, timeoutMs: NO_LIMIT_MS })
   if (done.code !== 0) stop(`${n} 머지 전 명령 실패`)
@@ -586,6 +628,8 @@ export async function afterMerge(stepContext: StepContext, state: StepState, bra
 
 // 머지한 브랜치를 base 로 둔 열린 PR. 조회하지 못하면 null
 export function basedOn(stepContext: StepContext, state: StepState): GhPr[] | null {
+  const rest = restBasedOn(state, state.p.branch)
+  if (rest) return rest
   const found = github().pulls.list({ state: "open", base: state.p.branch, fields: "number,author,url" }, { cache: false })
   return found.ok && Array.isArray(found.value) ? (found.value as GhPr[]) : null
 }
