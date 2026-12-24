@@ -167,3 +167,60 @@ test("최초 실행에 묶인 내용 해시로만 보존 지시서를 복원한�
   assert.equal(restoreFirstInput(repo, first).reason, "document_version_unverified")
   assert.equal(restoreFirstInput(repo, launch({ spec_todos: 1, spec_files: 1 })).reason, "initial_version_missing")
 })
+
+// 배정 기록만 쓰는 임시 저장소에서 부른다
+async function inAssignments(t: { after(fn: () => void): void }, body: (repo: string) => Promise<void>): Promise<void> {
+  const repo = mkdtempSync(join(tmpdir(), "work-assignment-"))
+  const prior = process.env.ORCH_DIR
+  process.env.ORCH_DIR = join(repo, ".orch")
+  t.after(() => {
+    if (prior === undefined) delete process.env.ORCH_DIR
+    else process.env.ORCH_DIR = prior
+    rmSync(repo, { recursive: true, force: true })
+  })
+  await withRepoPathGit(() => body(repo))
+}
+const asked = (repo: string, extra: Partial<Parameters<typeof claimAssignment>[1]> = {}) => ({
+  spec: join(repo, "spec.md"),
+  text: sample(["src/a.ts"]),
+  worktree: join(repo, "wt"),
+  branch: "feat/a",
+  task: null,
+  previous: null,
+  at: new Date().toISOString(),
+  ...extra,
+})
+
+test("작업 id 없는 옛 기록의 Task 를 다시 띄우는 요청도 앞 시작이 확인 중이면 막고, 그 시작을 정리하면 다시 받는다", async (t) => {
+  await inAssignments(t, async (repo) => {
+    const request = asked(repo, { task: "task_1", previous: "ctx_old" })
+    const first = await claimAssignment(repo, request)
+    assert.ok(first && first !== "pending")
+    assert.equal(await claimAssignment(repo, request), "pending")
+    const held = await releaseStalePending(repo, request, () => assert.fail("방금 시작한 표시는 조회하지 않는다"))
+    assert.match(held.released ? "" : held.reason, /확인 중이다/)
+    assert.equal(workAssignments(repo).length, 1)
+    // 다른 Task 는 막지 않는다
+    assert.notEqual(await claimAssignment(repo, asked(repo, { task: "task_2", previous: "ctx_x", worktree: join(repo, "wt2") })), "pending")
+    await settleAssignment(repo, first, { task: null, dispatch: null, startedAt: null })
+    assert.notEqual(await claimAssignment(repo, request), "pending")
+  })
+})
+
+test("다른 지시서라도 같은 워크트리에 지금 띄우는 중이면 막고, 그 띄우기가 죽었거나 다른 워크트리면 받는다", async (t) => {
+  await inAssignments(t, async (repo) => {
+    const other = asked(repo, { spec: join(repo, "other.md") })
+    const first = await claimAssignment(repo, asked(repo))
+    assert.ok(first && first !== "pending")
+    assert.equal(await claimAssignment(repo, other), "pending")
+    const held = await releaseStalePending(repo, other, () => assert.fail("남의 시작은 조회해서 풀지 않는다"))
+    assert.match(held.released ? "" : held.reason, /spec\.md.*이 워크트리.*띄우는 중/)
+    assert.notEqual(await claimAssignment(repo, asked(repo, { spec: join(repo, "third.md"), worktree: join(repo, "wt2") })), "pending")
+    // 확인하지 못한 표시만 남기고 끝난 띄우기는 다른 지시서를 막지 않는다
+    const file = join(repo, ".orch/state/work-assignments.json")
+    const rows = workAssignments(repo)
+    rows[0].pending!.owner = { pid: 2 ** 22 + 1, identity: "Thu Dec 24 00:00:00 2026 node" }
+    writeFileSync(file, JSON.stringify(rows))
+    assert.notEqual(await claimAssignment(repo, other), "pending")
+  })
+})
