@@ -45,7 +45,15 @@
 //     실제 호스트는 `ssh -G` 의 hostname 이라 다른 별칭으로 같은 호스트를 써도 함께 센다. heavy.local_only 도 remote 와 같은 기본 자리 설정에서 읽는다.
 //     차례가 오면 설정을 다시 읽어 별칭이 같고 여전히 대상일 때만 slot/remote-run.ts 로 보낸다. 끝나면 "heavy-slot: 원격 <별칭>(<hostname>)에서 돌았다" 를 내고
 //     원격 검사의 종료 코드로 끝난다. 원격이 안 되거나(접속, 준비 실패, 도는 중 끊김) 설정이 바뀌었으면 이유를 내고, 처음 부른 시각의 순서로
-//     맥 대기열에 등록해 돈다. 한 번 안 된 검사는 다시 원격으로 보내지 않는다. 시도마다 기록은 remote-run.ts 머리 주석이 소유한다
+//     맥 대기열에 등록해 돈다. 시도마다 기록은 remote-run.ts 머리 주석이 소유한다
+//     접속 실패, 준비 실패, 도는 중 끊김, 설정 바뀜이면 다시 보내지 않는다. 원격 입구가 메모리 부족으로 거절했으면(종료 코드 75) 맥 차례를
+//     기다리는 동안 원격에도 다시 보내, 먼저 되는 쪽에서 한 번만 돈다(retryRemote).
+//       - 원격 호스트마다 REMOTE_RETRY_MS(1분)에 한 검사만 다시 보낸다. 시각은 원격 대기열 폴더의 retry.state 에 두고 거절될 때마다 뒤로 민다(Queue 의 takeRetry).
+//         거절도 워크트리를 묶어 보내기 시작한 뒤에 오고, 방금 시작한 검사가 메모리를 쓰기까지 시간이 걸리기 때문이다
+//       - 원격 자리가 차 있으면 보내지 않고 맥 대기열에 그대로 선다. 원격 대기열에는 등록하지 않아 뒤에 온 검사를 막지 않는다
+//       - 보내는 동안은 맥 등록을 뺀다. 그동안 맥 자리가 나면 뒤의 검사가 쓰고, 다시 거절되면 처음 순서로 맥 대기열에 선다
+//       - when 이 busy 면 맥 상태가 닫혔을 때만 다시 보낸다
+//       - 맥에 Gradle 을 시작할 Java 가 없으면 맥 대기열에 서지 않고 HEAVY_STATE_WAIT 까지 원격에만 다시 보낸다. 그 뒤나, when 이 busy 인데 맥이 열리면 Java 오류로 끝난다
 //     원격으로 보내는 명령줄은 remote-run.ts 의 remoteArgv 가 바꾼다(맥 node 경로는 `node`, 워크트리 안 절대경로는 상대 경로).
 //     바꿀 수 없으면(워크트리 밖 절대경로) 이유를 내고 원격으로 보내지 않는다
 //
@@ -163,6 +171,8 @@ export type ClaimResult = { ok: boolean; why?: "queue" | "busy"; head: boolean; 
 type Allowance = { capacity: number; raisedAt: number; warmUntil?: number; last?: Lane }
 const RAISE_SEC = "120"
 const STATE_WAIT_SEC = "1800"
+// 메모리 부족으로 거절된 검사를 같은 원격 호스트에 다시 보내는 간격(머리 주석의 "원격 실행")
+const REMOTE_RETRY_MS = 60_000
 
 class Usage extends Error {}
 // 잠금을 기다리는 중에 INT 나 TERM 을 받았다. main 이 128+신호 번호로 바꾼다
@@ -445,6 +455,44 @@ export class Queue {
     })
   }
 
+  private retryFile(): string {
+    return join(this.root, "retry.state")
+  }
+
+  // 이 원격 호스트에 다시 보내도 되는 시각(epoch ms). 없거나 깨졌거나, 시계가 되돌아가 간격보다 먼 미래면 0 이다
+  private readRetryAt(everyMs: number): number {
+    try {
+      const at = (JSON.parse(readFileSync(this.retryFile(), "utf8")) as { at?: unknown }).at
+      return typeof at === "number" && at - this.now() <= everyMs ? at : 0
+    } catch {
+      return 0
+    }
+  }
+
+  // 원격이 메모리 부족으로 거절했다. 모든 검사의 다음 재시도를 지금부터 everyMs 뒤로 민다
+  delayRetry(everyMs: number): Promise<void> {
+    return this.lock(() => writeFileSync(this.retryFile(), JSON.stringify({ at: this.now() + everyMs })))
+  }
+
+  // 거절된 검사가 다시 보낼 자리를 잡는다. 못 잡으면 등록을 남기지 않는다. ticket 은 처음 부른 순서다.
+  // 자리와 재시도 시각을 한 잠금 안에서 바꿔, 함께 거절된 검사 가운데 하나만 보낸다
+  async takeRetry(ticket: number, everyMs: number): Promise<boolean> {
+    // 아직이면 잠금 도우미를 띄우지 않는다
+    if (this.now() < this.readRetryAt(everyMs)) return false
+    return this.lock(() => {
+      if (this.now() < this.readRetryAt(everyMs)) return false
+      rmSync(this.entry, { force: true })
+      const rows = this.rows()
+      const limit = Math.min(this.slots, ...rows.map((row) => row.slots))
+      if (rows.filter((row) => row.held || row.ticket < ticket).length >= limit) return false
+      const row: Row = { pid: this.pid, ticket, exclusive: false, held: true, slots: this.slots, held_at: this.now(), command: this.command }
+      this.written = true
+      writeFileSync(this.entry, JSON.stringify(row))
+      writeFileSync(this.retryFile(), JSON.stringify({ at: this.now() + everyMs }))
+      return true
+    })
+  }
+
   private allowanceFile(): string {
     return join(this.root, "allowance.state")
   }
@@ -693,6 +741,8 @@ export type SlotDeps = {
   onSignals: (handler: (signal: NodeJS.Signals) => void) => void
   runRemote: typeof runRemote
   sshHostname: typeof sshHostname
+  // 거절된 검사를 다시 보내는 간격. 테스트만 줄인다
+  remoteRetryMs: number
 }
 
 const REAL: SlotDeps = {
@@ -708,6 +758,7 @@ const REAL: SlotDeps = {
   },
   runRemote,
   sshHostname,
+  remoteRetryMs: REMOTE_RETRY_MS,
 }
 
 let deps: SlotDeps = REAL
@@ -934,14 +985,24 @@ function watchCaller(pollMs: number): void {
 // argv 와 dir 는 원격에서 맞게 바꾼 명령줄과 하위 폴더다(remote-run.ts 의 remoteArgv)
 type RemotePlan = { remote: Remote; worktree: string; cwd: string; argv: string[]; dir: string }
 
-// 원격 실행을 한 번 시도한다(머리 주석의 "원격 실행"). 숫자면 그 종료 코드로 끝내고, fallback 이면 맥 대기열로 돌아간다
-async function tryRemote(plan: RemotePlan, command: string[], heavy: Heavy, pollMs: number): Promise<number | "fallback"> {
+// 원격으로 보낼 검사와 그 호스트의 대기열
+type RemoteLine = { plan: RemotePlan; hostname: string | null; queue: Queue }
+
+function remoteLine(plan: RemotePlan, command: string[]): RemoteLine {
   const alias = plan.remote.host
   const hostname = deps.sshHostname(alias)
-  const base = () => recordBase(plan.worktree, alias, hostname, plan.argv)
   // 자리는 별칭이 가리키는 실제 호스트마다 센다. 다른 별칭으로 같은 호스트를 써도 상한을 함께 센다(스펙 REQ18)
   const key = (hostname ?? alias).toLowerCase().replace(/[^a-z0-9._-]/g, "_")
-  const queue = new Queue(join(machineDir(), "remote-slot", key), plan.remote.slots, { mode: "remote", command: command.join(" "), alive: deps.alive })
+  return { plan, hostname, queue: new Queue(join(machineDir(), "remote-slot", key), plan.remote.slots, { mode: "remote", command: command.join(" "), alive: deps.alive }) }
+}
+
+// 원격에서 돌지 않은 까닭. refused 는 메모리 부족으로 거절된 것이라 다시 보낼 수 있고, fallback 은 다시 보내지 않는다
+type NotRun = "fallback" | "refused"
+
+// 원격 차례를 기다려 한 번 보낸다(머리 주석의 "원격 실행"). 숫자면 그 종료 코드로 끝낸다
+async function tryRemote(line: RemoteLine, command: string[], heavy: Heavy, pollMs: number): Promise<number | NotRun> {
+  const { plan, queue } = line
+  const alias = plan.remote.host
   try {
     await queue.register(false)
     let said = ""
@@ -949,57 +1010,70 @@ async function tryRemote(plan: RemotePlan, command: string[], heavy: Heavy, poll
       if (stopSignal) return stopCode()
       if (await queue.claim()) break
       if (stopSignal) return stopCode()
-      const line = `heavy-slot: 원격 ${alias} 차례를 기다린다(자리 ${queue.lastLimit}개)`
-      if (line !== said) process.stderr.write(`${line}\n`)
-      said = line
+      const text = `heavy-slot: 원격 ${alias} 차례를 기다린다(자리 ${queue.lastLimit}개)`
+      if (text !== said) process.stderr.write(`${text}\n`)
+      said = text
       await pause(pollMs)
     }
     if (queue.lastLimit < plan.remote.slots) {
       process.stderr.write(`heavy-slot: 경고: 원격 ${alias} 를 함께 쓰는 저장소의 remote.slots 가 달라 가장 작은 ${queue.lastLimit} 을 쓴다\n`)
     }
-    let now: Remote | null = null
-    let localOnly: RegExp[] = []
-    try {
-      ;({ remote: now, localOnly } = loadRemote(plan.cwd))
-    } catch {
-      now = null
-    }
-    if (!now || now.host !== alias || !remoteTarget(partsFor(command, heavy), now, localOnly).remote) {
-      const reason = "기다리는 사이 저장소 설정의 remote 가 바뀌었다"
-      record(plan.worktree, { ...base(), result: "mismatch", reason })
-      process.stderr.write(`heavy-slot: ${reason}. 원격 ${alias} 로 보내지 않고 맥에서 돈다\n`)
-      return "fallback"
-    }
-    if (stopSignal) return stopCode()
-    const result = await deps.runRemote(
-      plan.worktree,
-      now,
-      plan.argv,
-      plan.dir,
-      (child) => {
-        running = child
-        // 띄우는 사이에 신호가 왔으면 onSignal 이 끌 프로세스가 없었다. 바로 끈다
-        if (stopSignal && child.pid !== undefined) deps.killGroup(child.pid, "SIGTERM")
-      },
-      guarded,
-    )
-    running = null
-    if (!stopSignal) clearTimeout(killTimer)
-    if (stopSignal) {
-      record(plan.worktree, { ...base(), result: "stopped", reason: `신호 ${stopSignal}` })
-      return stopCode()
-    }
-    if (result.kind === "result") {
-      record(plan.worktree, { ...base(), result: result.code === 0 ? "passed" : "failed", code: result.code })
-      process.stderr.write(`heavy-slot: 원격 ${alias}(${hostname ?? alias})에서 돌았다\n`)
-      return result.code
-    }
-    record(plan.worktree, { ...base(), result: "unavailable", reason: result.reason })
-    process.stderr.write(`heavy-slot: 원격 ${alias} 가 안 돼 맥에서 돈다: ${result.reason}\n`)
-    return "fallback"
+    return await sendRemote(line, command, heavy)
   } finally {
     await queue.cleanup()
   }
+}
+
+// 원격 자리를 쥔 채로 설정을 다시 확인하고 보낸다. again 은 거절된 뒤 다시 보내는 것이다. 또 거절되면 화면에 내지 않고 기록만 남긴다
+async function sendRemote({ plan, hostname, queue }: RemoteLine, command: string[], heavy: Heavy, again = false): Promise<number | NotRun> {
+  const alias = plan.remote.host
+  const base = () => recordBase(plan.worktree, alias, hostname, plan.argv)
+  let now: Remote | null = null
+  let localOnly: RegExp[] = []
+  try {
+    ;({ remote: now, localOnly } = loadRemote(plan.cwd))
+  } catch {
+    now = null
+  }
+  if (!now || now.host !== alias || !remoteTarget(partsFor(command, heavy), now, localOnly).remote) {
+    const reason = "기다리는 사이 저장소 설정의 remote 가 바뀌었다"
+    record(plan.worktree, { ...base(), result: "mismatch", reason })
+    process.stderr.write(`heavy-slot: ${reason}. 원격 ${alias} 로 보내지 않고 맥에서 돈다\n`)
+    return "fallback"
+  }
+  if (stopSignal) return stopCode()
+  const result = await deps.runRemote(
+    plan.worktree,
+    now,
+    plan.argv,
+    plan.dir,
+    (child) => {
+      running = child
+      // 띄우는 사이에 신호가 왔으면 onSignal 이 끌 프로세스가 없었다. 바로 끈다
+      if (stopSignal && child.pid !== undefined) deps.killGroup(child.pid, "SIGTERM")
+    },
+    guarded,
+    again,
+  )
+  running = null
+  if (!stopSignal) clearTimeout(killTimer)
+  if (stopSignal) {
+    record(plan.worktree, { ...base(), result: "stopped", reason: `신호 ${stopSignal}` })
+    return stopCode()
+  }
+  if (result.kind === "result") {
+    record(plan.worktree, { ...base(), result: result.code === 0 ? "passed" : "failed", code: result.code })
+    process.stderr.write(`heavy-slot: 원격 ${alias}(${hostname ?? alias})에서 돌았다\n`)
+    return result.code
+  }
+  record(plan.worktree, { ...base(), result: "unavailable", reason: result.reason })
+  if (result.refused) {
+    await queue.delayRetry(deps.remoteRetryMs)
+    if (!again) process.stderr.write(`heavy-slot: 원격 ${alias} 가 지금은 안 된다: ${result.reason}. 기다리는 동안 원격에 다시 시도한다\n`)
+    return "refused"
+  }
+  process.stderr.write(`heavy-slot: 원격 ${alias} 가 안 돼 맥에서 돈다: ${result.reason}\n`)
+  return "fallback"
 }
 
 function localGradleJava(command: string[], env: NodeJS.ProcessEnv): number {
@@ -1043,17 +1117,48 @@ async function waitAndRun(queue: Queue, exclusive: boolean, heavy: Heavy, comman
     const minute = progressMinute(now - waitStarted, toldMinute, progressMs)
     if (minute === null) return
     toldMinute = minute
-    process.stderr.write(`${waitProgressLine(minute, ahead, reason)}\n${overHeldLine(queue.root, now)}`)
+    const again = remote === "refused" ? `, 원격 재시도 ${retries}번` : ""
+    process.stderr.write(`${waitProgressLine(minute, ahead, `${reason}${again}`)}\n${overHeldLine(queue.root, now)}`)
   }
   // 원격이 안 돼 돌아오면 이 순서로 맥 대기열에 선다(스펙 REQ13)
-  const ticket = newTicket() - (ahead ? DOCS_AHEAD_NS : 0)
+  const calledAt = newTicket()
+  const ticket = calledAt - (ahead ? DOCS_AHEAD_NS : 0)
   watchCaller(pollMs)
-  // 원격을 한 번 시도해 안 됐으면 이 검사는 다시 보내지 않고 맥에서 돈다
-  let remoteTried = false
+  // 원격에 보낸 결과. null 은 아직 보내지 않은 것이다. fallback 이면 다시 보내지 않는다
+  let remote = null as NotRun | null
+  let line = null as RemoteLine | null
+  let retries = 0
+  // 처음 보낸다. 숫자면 그 종료 코드로 끝낸다
+  const firstRemote = async (to: RemotePlan): Promise<number | null> => {
+    line = remoteLine(to, command)
+    const got = await tryRemote(line, command, heavy, pollMs)
+    if (typeof got === "number") return got
+    remote = got
+    return stopSignal ? stopCode() : null
+  }
+  // 메모리 부족으로 거절된 검사를 간격이 지났으면 다시 보낸다(머리 주석의 "원격 실행"). 숫자면 그 종료 코드로 끝내고, sent 면 보냈지만 돌지 않은 것이다.
+  // 맥 자리를 잡지 못했을 때만 부르고, 끝날 때까지 맥 자리를 보지 않으므로 검사는 한쪽에서만 시작한다. local 이면 보내는 동안 맥 등록을 빼고 돌아오면 처음 순서로 다시 선다
+  const retryRemote = async (local: boolean, open?: boolean): Promise<number | "sent" | null> => {
+    if (remote !== "refused" || !line) return null
+    if (line.plan.remote.when === "busy" && (open ?? (await observe()).open)) return null
+    if (stopSignal) return stopCode()
+    if (!(await line.queue.takeRetry(calledAt, deps.remoteRetryMs))) return null
+    try {
+      if (local) await queue.cleanup()
+      retries++
+      const got = await sendRemote(line, command, heavy, true)
+      if (typeof got === "number") return got
+      remote = got
+    } finally {
+      await line.queue.cleanup()
+    }
+    if (stopSignal) return stopCode()
+    if (local) await queue.register(exclusive, ticket)
+    return "sent"
+  }
   if (plan && plan.remote.when === "always") {
-    const got = await tryRemote(plan, command, heavy, pollMs)
-    if (got !== "fallback") return got
-    remoteTried = true
+    const got = await firstRemote(plan)
+    if (got !== null) return got
   }
   if (stopSignal) return stopCode()
   const localEnv = { ...process.env, HEAVY_SLOT_HELD: String(process.pid) }
@@ -1062,8 +1167,22 @@ async function waitAndRun(queue: Queue, exclusive: boolean, heavy: Heavy, comman
   if (javaCode !== 0) {
     if (plan?.remote.when === "busy" && queue.mode === "machine" && !(await observe()).open) {
       if (stopSignal) return stopCode()
-      const got = await tryRemote(plan, command, heavy, pollMs)
-      if (got !== "fallback") return got
+      const got = await firstRemote(plan)
+      if (got !== null) return got
+    }
+    // 이 맥에서는 돌 수 없으므로 맥 대기열에 서지 않고 원격만 기다린다
+    const until = Date.now() + stateLimitMs
+    while (remote === "refused" && Date.now() < until) {
+      // when 이 busy 면 열린 맥에서는 원격으로 보내지 않는다. 기다려도 돌 곳이 없으므로 새로 부른 검사처럼 바로 Java 오류로 끝낸다
+      const open = plan?.remote.when === "busy" && (await observe()).open
+      if (open) break
+      const got = await retryRemote(false, open)
+      if (typeof got === "number") return got
+      if (stopSignal) return stopCode()
+      if (got === null) {
+        noteProgress(0, "이 맥에는 Gradle 을 시작할 Java 가 없다")
+        await pause(pollMs)
+      }
     }
     if (stopSignal) return stopCode()
     process.stderr.write(`heavy-slot: Gradle 을 시작할 Java 를 실행하지 못했다(종료 코드 ${javaCode}). JAVA_HOME 또는 PATH 의 Java 를 확인한다\n`)
@@ -1101,6 +1220,9 @@ async function waitAndRun(queue: Queue, exclusive: boolean, heavy: Heavy, comman
       }
       process.stderr.write(`heavy-slot: waiting for idle: ${busy}\n`)
       await queue.markIdle(true)
+      const got = await retryRemote(true)
+      if (typeof got === "number") return got
+      if (got === "sent") continue
       const started = Date.now()
       await pause(pollMs)
       busyMs += Date.now() - started
@@ -1110,6 +1232,9 @@ async function waitAndRun(queue: Queue, exclusive: boolean, heavy: Heavy, comman
     if (queue.mode === "fixed") {
       if (await queue.claim()) break
       if (stopSignal) return stopCode()
+      const got = await retryRemote(true)
+      if (typeof got === "number") return got
+      if (got === "sent") continue
       process.stderr.write("heavy-slot: waiting\n")
       await pause(pollMs)
       continue
@@ -1118,12 +1243,10 @@ async function waitAndRun(queue: Queue, exclusive: boolean, heavy: Heavy, comman
     const observed = await observe()
     if (stopSignal) return stopCode()
     // remote.when 이 busy 면 맥 상태가 닫혔을 때 맥 대기열 등록을 빼고 원격으로 간다. 자리를 잡으려 할 때마다 다시 본다(스펙 DECISION16, DECISION34)
-    if (plan && !remoteTried && plan.remote.when === "busy" && !observed.open) {
+    if (plan && remote === null && plan.remote.when === "busy" && !observed.open) {
       await queue.cleanup()
-      const got = await tryRemote(plan, command, heavy, pollMs)
-      if (got !== "fallback") return got
-      remoteTried = true
-      if (stopSignal) return stopCode()
+      const got = await firstRemote(plan)
+      if (got !== null) return got
       await queue.register(exclusive, ticket)
       continue
     }
@@ -1137,6 +1260,9 @@ async function waitAndRun(queue: Queue, exclusive: boolean, heavy: Heavy, comman
     if (got.why === "busy") say(`heavy-slot: ${reason}`)
     else say("heavy-slot: waiting")
     noteProgress(queue.waitAhead, reason)
+    const sent = await retryRemote(true, observed.open)
+    if (typeof sent === "number") return sent
+    if (sent === "sent") continue
     const started = Date.now()
     await pause(pollMs)
     if (got.why === "busy" && got.head && got.stateOnly && observed.reason === "cpu") {
