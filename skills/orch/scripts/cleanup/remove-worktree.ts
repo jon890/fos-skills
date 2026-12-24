@@ -51,6 +51,7 @@ import { github } from "../lib/github/port.ts"
 import { closeTerminal, holderRows, idleShellVerdict, orcaTerminals } from "../lib/cleanup/idle-shells.ts"
 import { LookupError, allWorkers, blocker, rowHandles, sessionBase } from "../lib/cleanup/ownership.ts"
 import { LIVE_DISPATCH } from "../lib/worker/workers.ts"
+import { keepMarkReason, lockedWorktrees } from "./steps/shared.ts"
 import { liveReviews, liveVerify, originBranch, reviewKeepReason, reviewPrOfBranch, reviewPrState, verifyOriginKept, verifySpecAt } from "../lib/review/review.ts"
 import { allLiveSpecPaths } from "../lib/spec/spec.ts"
 import { NO_LIMIT_MS, run, withRun } from "../lib/proc.ts"
@@ -296,6 +297,12 @@ async function executeMain(argv: string[]): Promise<number> {
   const base = sessionBase(target)
   if (base) {
     out(`남김: ${base} (${target})`)
+    return 1
+  }
+  const marks = lockedWorktrees(repo)
+  const mark = marks?.get(target)
+  if (!marks || mark !== undefined) {
+    out(`남김: ${marks ? keepMarkReason(mark!) : "남김 표시 확인 실패"} (${target})`)
     return 1
   }
   const branch = git(target, ["branch", "--show-current"]).stdout.trim()
