@@ -34,7 +34,7 @@
 //     - 모든 Run 의 살아 있는 dispatch 가 그 지시서를 쓰지 않는다
 //     - upstream 이 없고 원격에 없는 커밋이 없다(lib/review/review.ts 의 verifyOriginKept)
 // 하나라도 아니면 지우지 않고 `브랜치 남김 <브랜치>: <이유>` 를 낸다. 다른 워크트리가 그 브랜치에 있으면 git 이 거절해 남는다.
-// 위 조건을 확인한 뒤 브랜치에 커밋이 생겼으면 그 커밋이 사라지지 않게 같은 줄로 알리고 남긴다(deleteBranch).
+// 위 조건을 확인한 뒤 브랜치에 커밋이 생겼으면 그 커밋이 사라지지 않게 같은 줄로 알리고 남긴다(lib/cleanup/delete-branch.ts).
 // 워크트리를 지웠으면 브랜치를 남겨도 종료 코드는 0 이다. 환경 변수 GH 로 gh 실행 파일을 바꾼다.
 // 워크트리를 지운 뒤 그 경로에 귀속된 Docker 컨테이너와 compose 네트워크를 지운다(lib/cleanup/docker.ts, 판정은 lib/cleanup/docker.ts 머리 주석).
 // 같은 때 그 워크트리를 쓰던 끝난 dispatch 의 라벨 자원(컨테이너, 이미지, 볼륨)도 회수한다. 모든 Run 의 worker 목록을 읽지 못하면
@@ -53,6 +53,7 @@ import { dirname, isAbsolute, join, resolve } from "node:path"
 import { parseArgs } from "node:util"
 import { expandArgs } from "../lib/args.ts"
 import { orchWord } from "../lib/commands.ts"
+import { deleteBranch } from "../lib/cleanup/delete-branch.ts"
 import { dockerCleanup, dockerShortLine, finishedReclaims, reclaimCandidates, sharedProjects } from "../lib/cleanup/docker.ts"
 import { loadConfig } from "../lib/config.ts"
 import type { Reclaim } from "../lib/cleanup/docker.ts"
@@ -422,50 +423,11 @@ function originKept(repo: string, origin: string, mergedHead: string, verifySpec
   return unique.length ? `원격에 없는 커밋 ${unique.length} 개` : null
 }
 
-// 이 저장소의 워크트리에서 멈춘 `git rebase --update-refs` 가 함께 옮길 브랜치인지. 지우면 그 rebase 를 이어 갈 수 없다.
-// `git branch -D` 는 이것을 보고 거절하지만 push 를 받는 쪽은 보지 않는다. 읽지 못하면 던진다
-function heldByRebase(repo: string, ref: string): boolean {
-  const found = git(repo, ["rev-parse", "--path-format=absolute", "--git-common-dir"])
-  if (found.code !== 0) throw new Error(found.stderr.trim())
-  const common = found.stdout.trim()
-  const trees = join(common, "worktrees")
-  const states = [common, ...(existsSync(trees) ? readdirSync(trees).map((name) => join(trees, name)) : [])].map((dir) => join(dir, "rebase-merge", "update-refs"))
-  return states.some((state) => existsSync(state) && readFileSync(state, "utf8").split("\n").includes(ref))
-}
-
-// 브랜치를 지우는 push 가 사용자의 설정과 훅에 따라 달라지지 않게 한다. `git branch -D` 는 아래를 보지 않는다.
-// 받는 쪽은 -c 를 물려받지 않아 실행 명령에 따로 준다. 다른 워크트리가 체크아웃한 브랜치는 어느 설정에서나 거절하게 한다
-const NO_HOOKS = "core.hooksPath=/dev/null"
-const PUSH_CONFIG = [NO_HOOKS, "push.gpgSign=false", "push.pushOption=", "push.recurseSubmodules=no"]
-const RECEIVE_CONFIG = [NO_HOOKS, "receive.denyDeletes=false", "receive.denyCurrentBranch=refuse", "receive.denyDeleteCurrent=refuse", "receive.autogc=false"]
-const RECEIVE_PACK = `git ${RECEIVE_CONFIG.map((pair) => `-c ${pair}`).join(" ")} receive-pack`
-
-// 브랜치가 확인한 끝 커밋(checked)에 그대로 있을 때만 지우고 결과를 낸다. 이미 없는 브랜치면 아무 줄도 내지 않는다.
-// 이 저장소 자신에게 보내는 push 로 지운다. --force-with-lease 가 옛 값을 확인하며 지워 비교와 삭제 사이에 생긴 커밋도 잃지 않는다.
-// `git branch -D` 는 옛 값을 확인하지 않고, `git update-ref -d` 는 다른 워크트리가 쓰거나 rebase 하는 브랜치도 지운다. 이 push 는 그런 브랜치를 거절한다.
-function deleteBranch(repo: string, branch: string, checked: string): void {
-  const ref = `refs/heads/${branch}`
-  try {
-    if (heldByRebase(repo, ref)) {
-      out(`브랜치 남김 ${branch}: 진행 중인 rebase 가 함께 옮길 브랜치다`)
-      return
-    }
-  } catch (e) {
-    out(`브랜치 남김 ${branch}: 진행 중인 rebase 를 확인하지 못했다(${(e as Error).message})`)
-    return
-  }
-  const done = git(repo, [...PUSH_CONFIG.flatMap((pair) => ["-c", pair]), "push", `--receive-pack=${RECEIVE_PACK}`, `--force-with-lease=${ref}:${checked}`, repo, `:${ref}`])
-  const tip = git(repo, ["rev-parse", "--verify", "-q", ref])
-  if (tip.code !== 0) {
-    if (done.code !== 0) return
-    // `git branch -D` 처럼 추적 설정도 지운다. 없으면 실패하고 할 일이 없다
-    git(repo, ["config", "--remove-section", `branch.${branch}`])
-    out(`deleted branch ${branch}`)
-    return
-  }
-  const why = /\[(?:remote )?rejected\].*\((.*)\)/.exec(done.stderr)?.[1] ?? done.stderr.trim().split("\n")[0]
-  const refused = done.code === 0 ? "git 이 지우지 않았다" : `git 이 거절했다(${why})`
-  out(`브랜치 남김 ${branch}: ${tip.stdout.trim() === checked ? refused : "확인한 뒤 끝 커밋이 바뀌었다"}`)
+// 브랜치를 지우고 결과를 낸다. 이미 없는 브랜치면 아무 줄도 내지 않는다
+function dropBranch(repo: string, branch: string, checked: string): void {
+  const done = deleteBranch(repo, branch, checked)
+  if (done.kind === "deleted") out(`deleted branch ${branch}`)
+  else if (done.kind !== "gone") out(`브랜치 남김 ${branch}: ${done.reason}`)
 }
 
 export const OPTIONS = {
@@ -608,14 +570,14 @@ async function executeMain(argv: string[]): Promise<number> {
   if (values["delete-branch"] && branch) {
     const kept = attachedBranchKept(repo, branch)
     if (kept) out(`브랜치 남김 ${branch}: ${kept}`)
-    else deleteBranch(repo, branch, checked)
+    else dropBranch(repo, branch, checked)
   }
   if (origin) {
     // originKept 가 커밋을 확인하기 전에 읽는다
     const tip = git(repo, ["rev-parse", "--verify", "-q", `refs/heads/${origin}`]).stdout.trim()
     const kept = originKept(repo, origin, mergedHead, verifySpec)
     if (kept) out(`브랜치 남김 ${origin}: ${kept}`)
-    else deleteBranch(repo, origin, tip)
+    else dropBranch(repo, origin, tip)
   }
   // 워크트리는 이미 지웠다. Docker 정리가 무엇으로 실패해도 종료 코드를 바꾸지 않는다
   try {

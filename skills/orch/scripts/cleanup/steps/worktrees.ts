@@ -129,7 +129,7 @@
 //     그 경로의 띄우기 기록(lib/launch/launched.ts) 지시서가 PR 전 검증 지시서면 검증 워크트리다. 리뷰 워크트리와 같은 조건에 아래를 더해 저장소 안팎과 상관없이 지운다.
 //       - 살아 있는 dispatch 가운데 같은 지시서를 쓰는 것이 없다(리뷰의 「같은 번호의 리뷰 지시서」 대신)
 //       - HEAD 가 원격 추적 브랜치 어딘가에 들어 있다. 검증 worker 가 커밋을 남겼으면 지우지 않는다
-//     지운 뒤 그것을 만든 브랜치(originBranch, `verify/<이름>`)가 보호 브랜치가 아니고 upstream 과 원격에 없는 커밋이 없으면 `git branch -D` 로 지운다(lib/review/review.ts 의 verifyOriginKept).
+//     지운 뒤 그것을 만든 브랜치(originBranch, `verify/<이름>`)가 보호 브랜치가 아니고 upstream 과 원격에 없는 커밋이 없으면 지운다(lib/review/review.ts 의 verifyOriginKept). 확인한 뒤 끝 커밋이 바뀌었으면 남긴다(lib/cleanup/delete-branch.ts).
 //     출력은 `검증 워크트리를 지울 것 <경로> (<지시서 이름>)`, `검증 워크트리 삭제 …`, `건너뜀 검증 워크트리 <경로> (<지시서 이름>): <이유>`,
 //     `검증 브랜치 삭제 <브랜치>`, `검증 브랜치 남김 <브랜치>: <이유>` 다.
 //
@@ -292,9 +292,10 @@ import {
   workersAt,
 } from "./terminals.ts"
 import { closeTerminal as closeOrcaTerminal } from "../../lib/orca.ts"
-import { deleteRemote, ensureCommit, merged, openHeadsNow, ownPr, prCandidates, protectedReason, remotePlan, unpushed } from "./prs.ts"
+import { branchTip, deleteRemote, ensureCommit, merged, openHeadsNow, ownPr, prCandidates, protectedReason, remotePlan, unpushed } from "./prs.ts"
 import type { RemotePlan } from "./prs.ts"
 import { deleteSpecFiles, liveSpecsAllRuns, specsKept, trashLaunchedSpecs, unsuccessfulKept } from "./specs.ts"
+import { deleteBranch } from "../../lib/cleanup/delete-branch.ts"
 import { finishStarted } from "../../lib/queue/finish-marks.ts"
 import { fire } from "../../lib/coordinator/events.ts"
 import { launchesAt } from "../../lib/launch/launched.ts"
@@ -401,13 +402,15 @@ function throwawayOf(repo: string, path: string): Throwaway | null {
 
 // 검증 워크트리를 만든 브랜치를 지운다(머리 주석의 「검증 워크트리」)
 function sweepVerifyOrigin(repo: string, origin: string, args: Args, log: Log): void {
+  // 아래 확인보다 먼저 읽는다. 확인하는 사이에 생긴 커밋이 있으면 deleteBranch 가 브랜치를 남긴다
+  const tip = branchTip(repo, origin)
   const kept = protectedReason(repo, origin, args.base) ?? verifyOriginKept(repo, origin)
   if (kept) {
     log(`검증 브랜치 남김 ${origin}: ${kept}`)
     return
   }
-  const done = git(repo, "branch", "-D", origin)
-  log(done.code === 0 ? `검증 브랜치 삭제 ${origin}` : `검증 브랜치 남김 ${origin}: ${done.err}`)
+  const done = deleteBranch(repo, origin, tip)
+  log(done.kind === "deleted" ? `검증 브랜치 삭제 ${origin}` : `검증 브랜치 남김 ${origin}: ${done.reason}`)
 }
 
 // 리뷰나 검증 워크트리를 지운다. 조건은 머리 주석의 「리뷰 워크트리」 와 「검증 워크트리」 가 정한다

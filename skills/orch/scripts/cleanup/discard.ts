@@ -13,6 +13,7 @@ import { fileURLToPath } from "node:url"
 import { parseArgs } from "node:util"
 import { expandArgs } from "../lib/args.ts"
 import { orchWord } from "../lib/commands.ts"
+import { deleteBranch } from "../lib/cleanup/delete-branch.ts"
 import { closeTerminal, holderRows, idleShellVerdict, orcaTerminals } from "../lib/cleanup/idle-shells.ts"
 import { CHECKS, type CheckName } from "../lib/cleanup/orphan-judge.ts"
 import { appendHistory, loadEntries, saveEntries, withOrphanLock } from "../lib/cleanup/orphan-record.ts"
@@ -241,9 +242,9 @@ async function remove(repo: string, base: string, where: Where, confirm: string)
     if (removed.code !== 0) throw new Refused(removed.stderr.trim().split("\n")[0])
     out(`removed ${path}`)
   } else freshOpenPr(repo, base, target)
-  const tip = git(repo, "rev-parse", "--verify", "-q", `refs/heads/${target.branch}`).stdout.trim()
-  const deleted = tip === target.tip && git(repo, "branch", "-D", target.branch).code === 0
-  out(deleted ? `deleted branch ${target.branch} (${target.tip})` : `브랜치 남김 ${target.branch}: 끝 커밋이 바뀌었거나 git 이 거부했다`)
+  const done = deleteBranch(repo, target.branch, target.tip)
+  const deleted = done.kind === "deleted"
+  out(done.kind === "deleted" ? `deleted branch ${target.branch} (${target.tip})` : `브랜치 남김 ${target.branch}: ${done.reason}`)
 
   record(repo, target, deleted)
 

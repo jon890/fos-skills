@@ -142,13 +142,13 @@ Orca 조회에 실패하면 보내지 않고 `notified_at` 도 적지 않아 다
 ### 명령
 
 - `orch cleanup keep <경로> --reason <이유>`, `--release <경로>`, 인자 없이 목록. 다른 도구가 건 lock 도 표시로 본다.
-- `orch cleanup discard <경로|브랜치>` 는 사라질 커밋, 변경 파일, 남길 무시 파일 이름을 보이고 `--confirm <지문>` 이 붙은 명령을 낸다. 미리 보기에는 `status` 에 안 보이는 `assume-unchanged`, `skip-worktree` 파일도 낸다. 주 checkout, 기준, `release/*`, 열린 PR 의 base 는 거부하고, `guardWrite` 와 `sessionBase` 를 거친다. `--confirm` 실행은 지문이 같고 주인, 표시, 사용 중, `모름` 이 하나도 없을 때만 `git worktree remove --force` 와 `git branch -D` 를 한다. 삭제 직전의 열린 PR 조회를 먼저 하고, 상태를 다시 읽는 확인을 지우기 바로 앞에 둔다. stash 는 지우지 않는다.
+- `orch cleanup discard <경로|브랜치>` 는 사라질 커밋, 변경 파일, 남길 무시 파일 이름을 보이고 `--confirm <지문>` 이 붙은 명령을 낸다. 미리 보기에는 `status` 에 안 보이는 `assume-unchanged`, `skip-worktree` 파일도 낸다. 주 checkout, 기준, `release/*`, 열린 PR 의 base 는 거부하고, `guardWrite` 와 `sessionBase` 를 거친다. `--confirm` 실행은 지문이 같고 주인, 표시, 사용 중, `모름` 이 하나도 없을 때만 `git worktree remove --force` 를 하고 브랜치를 지운다. 삭제 직전의 열린 PR 조회를 먼저 하고, 상태를 다시 읽는 확인을 지우기 바로 앞에 둔다. stash 는 지우지 않는다.
 
 ## 실패와 일관성
 
 - **삭제 순서:** 잠금 확인, 직전 조회 전부, `before-cleanup` 이벤트, 직전 조회를 다시(핸들러가 오래 걸릴 수 있다), 빈 셸 닫기, 프로세스가 빠지기를 기다림, 직전 조회를 다시, `remove-worktree.ts`, 브랜치 삭제, 기록. `remove-worktree.ts` 는 프로세스가 하나도 없을 때만 부르고(안에서 오래 기다리지 않게), `--merged-head` 에 판정 때 끝 커밋을 주며 `--delete-branch` 는 쓰지 않는다. 닫은 뒤에 막히면 워크트리는 남고 다음 틱이 다시 판정한다. `remove-worktree.ts` 도 `guardWrite` 를 따로 부르므로, `--other-repo` 의 예외(DECISION10)는 함수 하나로 두고, sweep 이 이 옵션을 넘겨 두 명령이 함께 쓴다. 이 옵션을 받은 `remove-worktree.ts` 는 지운 뒤의 `git worktree prune` 도 건너뛴다. 옮긴 저장소의 옛 등록이 함께 지워지기 때문이다. 프로세스는 끄지 않는다(`--kill-holders` 를 쓰지 않는다).
 - **저장소 핸들러:** `remove-worktree.ts` 는 이벤트를 내지 않으므로 새 단계가 낸다. `before-cleanup` 이 `pass` 나 `none` 이 아니면 워크트리와 터미널을 남긴다. 지운 워크트리는 `after-cleanup` 의 `removed` 에 넣는다. `discard` 도 워크트리를 지우기 전에 같은 이벤트를 낸다.
-- **git 의 마지막 방어:** `-c status.showUntrackedFiles=all` 을 주고 `--force` 를 쓰지 않아 그 사이 생긴 변경과 추적하지 않는 파일이 있으면 git 이 거부한다. 무시 파일은 git 이 막지 않아 직전 분류가 유일한 방어다. 브랜치는 끝 커밋이 판정 때와 같은지 본 뒤 `git branch -D` 로 지운다. 다른 워크트리가 그 브랜치를 rebase 중이면 git 이 거부한다.
+- **git 의 마지막 방어:** `-c status.showUntrackedFiles=all` 을 주고 `--force` 를 쓰지 않아 그 사이 생긴 변경과 추적하지 않는 파일이 있으면 git 이 거부한다. 무시 파일은 git 이 막지 않아 직전 분류가 유일한 방어다. 브랜치는 `lib/cleanup/delete-branch.ts` 가 끝 커밋이 판정 때와 같을 때만 지운다. 비교와 삭제를 git 이 한 번에 하므로 그 사이에 생긴 커밋도 남는다. 다른 워크트리가 그 브랜치를 rebase 중이면 git 이 거부한다.
 - **남는 한계:** Orca 는 터미널의 셸 pid 를 주지 않는다. 터미널이 작업 폴더 밖에서 출력 없는 명령을 돌리고, 다른 워크트리의 Orca 빈 셸이 이 폴더에 들어와 있으면 그 터미널을 빈 셸로 보고 닫을 수 있다. 파일 손실 조건은 따로 확인하므로 잃는 것은 그 명령이다.
 - **보이지 않는 사용자:** 다른 폴더의 세션이 쓰는 워크트리는 프로세스로 보이지 않는다. 유예, 지문, 남김 표시로만 지킨다.
 - **다른 저장소의 루프와 겹칠 때:** 직전 확인 바로 뒤에 대상의 루프가 켜져 유예 없는 삭제를 하면 두 실행이 같은 워크트리를 지우려 할 수 있다. 늦은 쪽은 git 이 실패를 내고 남긴 것으로 끝나, 지운 기록과 `after-cleanup` 은 한 번만 남는다.
