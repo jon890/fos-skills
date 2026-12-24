@@ -12,7 +12,7 @@
 //   1. 이 저장소에 질문 전달이나 인계로 할 일이 있는지 본다. 끝나지 않은 질문 기록, 이 저장소의 끝나지 않은 장부 줄, 가져오기를 마치지 않은 받은 기록,
 //      분배를 켠 설정 가운데 하나라도 있어야 돈다. 저장소 경계 설정이 없으면 돌지 않는다.
 //   2. 받은편지함의 인계와 질문 전달을 처리한다(board-handoff 의 --sync). GitHub 에 닿지 않는 틱은 질문 전달 제목만 본다(--relay-only).
-//      잠금을 푼 뒤 맥의 답을 worker 에게 전하고, 받은 가져오기 요청의 되돌림을 한다(runRelayFollowups).
+//      잠금을 푼 뒤 전하지 않은 맥의 답을 worker 에게 전하고, 받은 가져오기 요청의 되돌림을 한다(runRelayFollowups).
 //   3. 질문, 답, 닫힘 알림, 가져오기 요청의 다시 보내기(lib/distribution/relay.ts 의 relayTick).
 //   4. 지난번에 알린 주 Run(state/relay/notice.json)과 지금 주 Run 이 다르면 답하지 않은 질문의 카드를 지금 주 Run 으로 옮기고 다시 알린다(renotice).
 //   5. GitHub 에 닿는 틱이면 독립 검증 기록을 넣어 보낸 인계(직접 넘긴 것도)에 회신이 없는지 보고 한 번 알린다(noteNoReplies). 다시 보내지는 않는다.
@@ -171,7 +171,8 @@ const returnedAfter = (list: HandoffRecord[], record: HandoffRecord, since: numb
 // 끝나지 않은 줄을 본다. 끝낸 줄 수를 돌려준다.
 //   이 저장소의 줄: 인계 기록으로 본다. 기능이 되돌아왔거나 인계 기록이 사라졌으면 끝내고, 오래된 예약은 지운다. 파일만 읽으므로 틱마다 한다.
 //     다른 저장소의 줄은 기록으로 판단하지 않는다. 저장소마다 orch 폴더(ORCH_DIR)가 다를 수 있어 이 프로세스로는 그 저장소의 기록을 찾지 못할 수 있다
-//   모든 저장소의 줄: 이슈가 닫혔으면 끝낸다. GitHub 조회라 맥 전체에서 CHECK_MS 에 한 번만 한다
+//   모든 저장소의 줄: 이슈가 닫혔으면 끝낸다. GitHub 조회라 맥 전체에서 CHECK_MS 에 한 번만 한다.
+//     저장소 폴더가 없어졌으면 부른 저장소에서 조회한다. 닫힌 것을 확인하지 못하면 남긴다
 export function closeLedgerRows(now: number, repo?: string): number {
   const before = readLedger()
   if (openRows(before).length === 0) return 0
@@ -204,8 +205,8 @@ export function closeLedgerRows(now: number, repo?: string): number {
   if (mine) {
     const ended = new Set(ends.map((end) => end.handoff))
     for (const row of openRows(readLedger())) {
-      if (!row.handoff || !row.issue || ended.has(row.handoff) || !existsSync(row.repo)) continue
-      if (issueClosed(row.repo, row.issue) === true) ends.push({ handoff: row.handoff, reason: "issue-closed" })
+      if (!row.handoff || !row.issue || ended.has(row.handoff)) continue
+      if (issueClosed(existsSync(row.repo) ? row.repo : (repo ?? process.cwd()), row.issue) === true) ends.push({ handoff: row.handoff, reason: "issue-closed" })
     }
   }
   for (const end of ends) endByHandoff(end.handoff, end.reason, new Date(now))
