@@ -5,6 +5,7 @@ import assert from "node:assert/strict"
 import { mkdirSync, writeFileSync } from "node:fs"
 import { join } from "node:path"
 import { describe, test } from "node:test"
+import { CLOSE_RULES, closeBlock, type CloseBasis } from "./board-sync.ts"
 import { git, gitRepo, setStates, step, sync, tmp, worker, type Json } from "../../tests/helpers/board-sync-world.ts"
 
 const NOTE = step("남은 일: PR #9", false)
@@ -232,4 +233,29 @@ test("남은 일이 있는 합친 항목은 단계를 모두 끝냈어도 닫는
   const got = await sync([{ id: "a", title: "항목", status: "doing", absorbed: ["b"], details: [step("1. 구현", true)], next: [step("비용 확인", false)] }])
   assert.equal(got.board.a.status, "doing")
   assert.doesNotMatch(got.result.stdout, /done 으로 바꾼다/)
+})
+
+// 갈래마다 하나만 남아도 닫지 않는 것. 규칙 표에서 이름이 빠지면 여기서 드러난다
+const BLOCKS: Record<keyof typeof CLOSE_RULES, string[]> = {
+  review: ["wait"],
+  report: ["step"],
+  workerSteps: ["prWork", "step"],
+  feature: ["featureStage"],
+  deployed: ["doneAfter"],
+  reflected: ["openPr", "foreignPr", "note", "worker", "doneAfter", "reopened"],
+  judged: ["doneAfter"],
+  unjudged: ["unmet"],
+  merged: ["absorbed", "laterPr", "foreignPr", "step"],
+  allDone: ["openPr", "foreignPr", "absorbed", "worker", "note", "step", "featureStage"],
+  item: ["request", "absorbed"],
+}
+
+describe("닫는 규칙", () => {
+  for (const [by, names] of Object.entries(BLOCKS)) {
+    const block = (left: string | null) => closeBlock({ by, left: Object.fromEntries(names.map((name) => [name, name === left])) } as CloseBasis)
+    test(`${by}: 남은 것이 없으면 닫고, ${names.join(", ")} 가운데 하나만 남아도 닫지 않는다`, () => {
+      assert.equal(block(null), null)
+      for (const name of names) assert.equal(block(name), name)
+    })
+  }
 })
