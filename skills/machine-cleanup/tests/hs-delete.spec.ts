@@ -1,11 +1,11 @@
 // hs_delete.ts 가 승인한 것만, 지우기 직전에 다시 확인한 뒤 지우는지 본다(스펙 REQ7, REQ9, REQ10).
 
 import assert from "node:assert/strict"
-import { existsSync, readFileSync, rmSync, symlinkSync, utimesSync } from "node:fs"
+import { existsSync, mkdirSync, readFileSync, rmSync, symlinkSync, utimesSync } from "node:fs"
 import { DatabaseSync } from "node:sqlite"
 import { join } from "node:path"
 import { describe, test } from "node:test"
-import { memoryGit, Repo, Sandbox, write } from "./helpers.ts"
+import { memoryGit, Repo, Sandbox, withUnreadable, write } from "./helpers.ts"
 import { applyArgs, DAY, fakeProc, hermesDb, nowSec, sampleConfig } from "./hs-helpers.ts"
 import { keptReason, parseImageItem } from "../scripts/hs_delete.ts"
 
@@ -215,10 +215,16 @@ describe("백업과 휴지통(REQ7)", () => {
 })
 
 describe("워크트리(REQ9)", () => {
-  function setup(busy: boolean) {
+  function setup(busy: boolean, ignored: string[] | null = []) {
     const box = new Sandbox("hsd-")
+    // 메모리 git 은 무시된 파일 목록(ls-files --ignored)을 모른다. 그 호출만 대신 답하고, null 이면 실패한다
+    box.builtin("git", ({ args, cwd, env }) => {
+      if (!args.includes("--ignored")) return memoryGit.run(args, { cwd, env })
+      return ignored === null ? { code: 128, stderr: "fatal" } : { stdout: ignored.map((p) => `${p}\0`).join("") }
+    })
     const repo = new Repo(join(box.root, "ops"))
     const tip = repo.commit("init", 1_700_000_000)
+    write(join(repo.dir, ".git/info/exclude"), "nested/\nlocked/\n")
     repo.git("branch", "done")
     const wt = join(box.root, "wt")
     repo.git("worktree", "add", "-q", wt, "done")
@@ -237,6 +243,93 @@ describe("워크트리(REQ9)", () => {
     const r = box.run("hs_delete", ["worktrees", "--survey", survey, ...applyArgs(box), real], { env: box.env({ ...LOCKED, HS_ROOT: box.root }) })
     assert.match(r.stdout, /남김 .*: 안에서 도는 프로세스가 있다/)
     assert.ok(existsSync(real))
+  })
+
+  test("git 이 무시하는 설정 파일이 있거나 목록을 읽지 못하면 이름을 알리고 남긴다", () => {
+    for (const [ignored, reason] of [
+      [["node_modules/a/.env", ".env", "app/config/application-local.yml", "debug.log"], /남김 .*설정 파일이 있다\(\.env, app\/config\/application-local\.yml\)/],
+      ...[
+        ".env-prod",
+        ".env_prod",
+        "secrets/prod.txt",
+        "service-account.json",
+        "auth.json",
+        "kubeconfig",
+        "deploy/build/.env",
+        "out/prod.env",
+        ".envs/prod/db",
+        "token.json",
+        ".htpasswd",
+        "app-firebase-adminsdk-x1.json",
+        "firebase-adminsdk-x1.json",
+        "credentials.json",
+      ].map((name) => [[name], new RegExp(`설정 파일이 있다\\(${name.replaceAll(".", "\\.")}\\)`)]),
+      [null, /남김 .*git 이 무시하는 파일을 확인하지 못함/],
+    ] as [string[] | null, RegExp][]) {
+      const { box, survey, real } = setup(false, ignored)
+      const r = box.run("hs_delete", ["worktrees", "--survey", survey, ...applyArgs(box), real], { env: box.env({ ...LOCKED, HS_ROOT: box.root }) })
+      assert.match(r.stdout, reason)
+      assert.ok(existsSync(real))
+    }
+  })
+
+  test("안쪽에 다른 git 저장소가 있거나 읽지 못한 폴더가 있으면 경로를 알리고 남긴다", () => {
+    const { box, survey, real } = setup(false, ["nested/repo/"])
+    const git = write(join(real, "nested/repo/.git/HEAD"), "ref")
+    const run = () => box.run("hs_delete", ["worktrees", "--survey", survey, ...applyArgs(box), real], { env: box.env({ ...LOCKED, HS_ROOT: box.root }) })
+    assert.ok(run().stdout.includes(`남김 ${real}: 다른 git 저장소가 들어 있다: ${join(real, "nested/repo/.git")}`))
+    assert.ok(existsSync(git))
+    const check = box.run("check_worktree", [real])
+    assert.equal(check.code, 1)
+    assert.ok(check.stdout.includes("다른 git 저장소가 들어 있다"), check.stdout)
+
+    const other = setup(false)
+    const locked = join(other.real, "locked")
+    write(join(locked, "a"), "x")
+    withUnreadable(locked, () => {
+      const r = other.box.run("hs_delete", ["worktrees", "--survey", other.survey, ...applyArgs(other.box), other.real], { env: other.box.env({ ...LOCKED, HS_ROOT: other.box.root }) })
+      assert.ok(r.stdout.includes(`하위 폴더를 읽지 못함: ${locked}`), r.stdout)
+    })
+    assert.ok(existsSync(locked))
+  })
+
+  test("안쪽에 bare 저장소가 있으면 경로를 알리고 남긴다", () => {
+    const { box, survey, real } = setup(false)
+    const store = join(real, "nested/store.git")
+    const head = write(join(store, "HEAD"), "ref")
+    for (const name of ["objects", "refs"]) mkdirSync(join(store, name))
+    const why = `남김 ${real}: 다른 git 저장소가 들어 있다: ${store}\n`
+    const r = box.run("hs_delete", ["worktrees", "--survey", survey, ...applyArgs(box), real], { env: box.env({ ...LOCKED, HS_ROOT: box.root }) })
+    assert.ok(r.stdout.includes(why), r.stdout)
+    assert.ok(existsSync(head))
+    assert.deepEqual(box.run("check_worktree", [real]), { code: 1, stdout: why, stderr: "" })
+  })
+
+  test("check_worktree 는 설정 파일이 있으면 남기고, 없으면 지워도 된다고 하며, 폴더가 아니면 2 다", () => {
+    const kept = setup(false, [".env"])
+    const held = kept.box.run("check_worktree", [kept.real])
+    assert.equal(held.code, 1)
+    assert.ok(held.stdout.includes("설정 파일이 있다(.env)"), held.stdout)
+    const free = setup(false)
+    assert.deepEqual(free.box.run("check_worktree", [free.real]), { code: 0, stdout: `지워도 됨 ${free.real}\n`, stderr: "" })
+    assert.equal(free.box.run("check_worktree", [join(free.box.root, "none")]).code, 2)
+  })
+
+  test("다시 만들 수 있는 무시 파일만 있으면 지운다", () => {
+    const { box, survey, real } = setup(false, [
+      "node_modules/a/config.json",
+      "build/application.yml",
+      "debug.log",
+      ".DS_Store",
+      ".mypy_cache/a/settings.json",
+      ".dart_tool/package_config.json",
+      ".terraform/a.tfstate",
+      ".tox/a/config.py",
+      "vendor/a/config.yml",
+    ])
+    const r = box.run("hs_delete", ["worktrees", "--survey", survey, ...applyArgs(box), real], { env: box.env({ ...LOCKED, HS_ROOT: box.root }) })
+    assert.equal(r.code, 0, r.stderr)
+    assert.ok(!existsSync(real))
   })
 
   test("쓰는 프로세스가 없으면 지운다. 조사 파일에 없는 경로는 거부한다", () => {
@@ -397,6 +490,7 @@ describe("워크트리 다시 확인(REQ9, 리뷰 P2)", () => {
     const { box, survey, w1, w2 } = setup()
     // 앞 워크트리를 지운 직후 뒤 워크트리에서 프로세스가 시작된다
     box.builtin("git", ({ args, cwd, env }) => {
+      if (args.includes("--ignored")) return {}
       const done = memoryGit.run(args, { cwd, env })
       if (args.includes("remove") && args.at(-1) === w1) startProc(box.root, 77, w2)
       return done
