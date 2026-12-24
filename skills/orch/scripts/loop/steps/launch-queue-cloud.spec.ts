@@ -153,6 +153,19 @@ for (const [name, change, reason] of [
   })
 }
 
+test("다른 Run 의 worker 가 맥에서 같은 지시서를 돌고 있으면 클라우드에서 시작하지 않는다", async () => {
+  await queue(world.repo, wait("a", { run: "run_a" }))
+  const answers = world.extra!
+  // 요청의 Run 에는 살아 있는 worker 가 없고, 모든 Run 을 물을 때만 나온다
+  world.extra = (argv, opts) => {
+    if (argv.includes("worker-list") || argv.includes("task-list")) world.live = argv.includes("--run") ? [] : [join(world.repo, "a.md")]
+    return answers(argv, opts)
+  }
+  await tick()
+  assert.deepEqual([started.length, states(), waiting()], [0, [], ["a"]])
+  assert.match(launchWaits(world.repo)[0].cloudBlocked!, /같은 지시서의 worker 가 맥에서 돌고 있다/)
+})
+
 for (const [name, change] of [
   ["worker", () => void (world.live = [join(world.repo, "a.md")])],
   ["로컬 브랜치", () => void (world.localBranches = ["feat/a"])],
