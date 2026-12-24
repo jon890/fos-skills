@@ -234,7 +234,7 @@ const overlapGit =
     if (line.includes("diff --no-renames -z --name-only")) return ok(line.endsWith(`${COMMIT} ${COMMIT}`) || (merged && line.endsWith(`${COMMIT} ${tree}`)) ? "" : "src/a.ts\0")
     return undefined
   }
-const CARRY_ON = JSON.stringify({ queue: { verification_carry_over: { enabled: true, reverify_paths: ["src/auth/**"], reverify_labels: ["security"] } } })
+const CARRY_ON = JSON.stringify({ queue: { required: ["Tests"], verification_carry_over: { enabled: true, reverify_paths: ["src/auth/**"], reverify_labels: ["security"] } } })
 
 describe("조회", () => {
   const checks = [{ name: "Tests", status: "COMPLETED", conclusion: "SUCCESS" }]
@@ -245,6 +245,9 @@ describe("조회", () => {
       [true, {}, /^ {2}지금 판정: 독립 검증 이어 씀: 기준 브랜치 main 가 PR 이 고친 파일을 바꿨지만 .*\(src\/a\.ts\)$/m],
       [false, {}, /^ {2}지금 판정: .*기준 브랜치를 합친 커밋의 CI 가 통과하면 앞 독립 검증을 이어 쓴다\. 다음: `orch queue merge 1`/m],
       [true, { labels: [{ name: "security" }] }, /^ {2}지금 판정: 다시 독립 검증해야 한다\. .*라벨이 있어.*다음: `orch verification request 1/m],
+      [true, { statusCheckRollup: [{ ...checks[0], conclusion: "FAILURE" }] }, /^ {2}지금 판정: 아직 이어 쓰지 않는다\. 이 HEAD 의 CI 가 통과하면/m],
+      [true, { statusCheckRollup: [{ ...checks[0], status: "IN_PROGRESS", conclusion: null }] }, /^ {2}지금 판정: 아직 이어 쓰지 않는다/m],
+      [true, { statusCheckRollup: [] }, /^ {2}지금 판정: 아직 이어 쓰지 않는다/m],
       [true, { labels: null as never }, /^ {2}지금 판정: 독립 검증을 이어 쓸지 정할 라벨을 읽지 못했다/m],
     ] as const) {
       const w = staffed(t, { "1": { ...facts, ...over } })
@@ -255,6 +258,16 @@ describe("조회", () => {
       assert.match(out, /^PR 1 feat\/x 상태 통과/)
       assert.match(out, expected)
     }
+  })
+
+  test("체크가 없어도 되는 저장소에서 체크 없는 HEAD 는 머지 큐처럼 다시 검증하라고 답한다", async (t) => {
+    const w = staffed(t, { "1": { ...facts, statusCheckRollup: [] } })
+    w.github.state.requiredChecks.main = []
+    const config = JSON.parse(CARRY_ON)
+    writeFileSync(join(w.orch, "config.json"), JSON.stringify({ queue: { ...config.queue, required: undefined, allow_no_checks: true } }))
+    w.answerGit(overlapGit(true))
+    w.put(request(1), assign(1), pass(1, COMMIT))
+    assert.match(done(await w.run(null, "status", "1")), /^ {2}지금 판정: 다시 독립 검증해야 한다\. .*success 로 끝난 CI 체크가 없다/m)
   })
 
   test("설정하지 않은 저장소는 통과한 PR 을 보아도 GitHub 와 git 을 더 읽지 않고, 지금 판정을 내지 않는다", async (t) => {

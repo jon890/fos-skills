@@ -524,6 +524,19 @@ describe("앞 통과를 이어 쓰는 설정", () => {
     byPr.refused(moved, DIFFERS)
   })
 
+  test("기준 브랜치에 있던 계획 폴더를 검증한 뒤 통째로 지워도 이어 쓴다", (t) => {
+    const w = world(t)
+    const index = JSON.stringify({ name: "plan-x", phases: [{ file: "phase-01.md" }] })
+    w.base({ [`${PLAN}/index.json`]: index, [`${PLAN}/phase-01.md`]: "1\n" })
+    w.mergeBoth()
+    const verified = w.commit({ "src/a.ts": "a\n2\n3\n" })
+    w.commit({ [`${PLAN}/index.json`]: null, [`${PLAN}/phase-01.md`]: null })
+    w.base({ "src/a.ts": "1\n2\nc\n" })
+    w.carried(verified, ["src/a.ts"], true)
+    w.mergeBoth()
+    w.carried(verified, ["src/a.ts"], false)
+  })
+
   test("검증 뒤에 코드 커밋이나 손댄 병합이 붙으면 이어 쓰지 않고, 문서 커밋만 붙으면 이어 쓴다", (t) => {
     const w = world(t)
     const verified = w.commit({ "src/a.ts": "a\n2\n3\n" })

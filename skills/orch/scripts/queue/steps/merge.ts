@@ -258,6 +258,7 @@ async function rereadPr(stepContext: StepContext, state: StepState, seen: Pr, re
   const ours = now.headRefOid === seen.pushedHead || (resume.followed < REJUDGE_LIMIT && githubBaseMerge(state, now))
   if (!ours) stop(`${seen.n} GitHub API 한도가 풀리기를 기다리는 동안 HEAD 가 바뀌었다 checked=${seen.ph.slice(0, 8)} now=${now.headRefOid.slice(0, 8)}`)
   resume.freshHead = now.headRefOid
+  state.followHead(seen.n, now.headRefOid)
   resume.followed += 1
   return now
 }
@@ -528,6 +529,7 @@ async function followBaseMerge(stepContext: StepContext, state: StepState, error
   log(`${p.n} GitHub 가 기준 브랜치를 합친 HEAD ${current.headRefOid.slice(0, 8)} 에서 검사를 이어 간다(검사하던 HEAD ${p.ph.slice(0, 8)})`)
   p.ph = current.headRefOid
   p.followedHead = current.headRefOid
+  state.followHead(p.n, current.headRefOid)
   p.followed += 1
 }
 

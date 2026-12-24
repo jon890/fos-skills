@@ -75,12 +75,16 @@ export async function contractMerged(stepContext: StepContext, state: StepState)
   return false
 }
 
-// 기준 브랜치와 겹쳐도 앞 독립 검증을 이어 쓰는 통과. 설정을 끈 저장소에서는 묻지 않는다. 다른 이유로 막히면 null 이고 머지 전 검사가 그 이유를 낸다
+// 기준 브랜치와 겹쳐도 앞 독립 검증을 이어 쓰는 통과. 설정을 끈 저장소에서는 묻지 않는다. 다른 이유로 막히면 null 이고 머지 전 검사가 그 이유를 낸다.
+// 이어 쓰는 PR 인지는 state.carrying 에 적는다. 합친 HEAD 에 체크가 없어 막힌 PR 도 든다
 async function carriedPass(stepContext: StepContext, state: StepState, checks: Judged): Promise<CarriedCommit | null> {
   state.carryOver ??= verificationCarryOverOf(loadConfig(state.repoDir)) !== null
   if (!state.carryOver) return null
   const readiness = await askReadiness(stepContext, state, { only: ["verification"], mergesBase: true }, checks ? { rollup: checks.rollup } : undefined)
-  return readiness.reasons.length > 0 ? null : carriedCommit(readiness.snapshot.facts)
+  const carried = carriedCommit(readiness.snapshot.facts)
+  if (carried) state.carrying.add(state.p.n)
+  else state.carrying.delete(state.p.n)
+  return readiness.reasons.length > 0 ? null : carried
 }
 
 // 필수 체크를 기다리고, 켜져 있으면 base 최신화와 문서 PR 갱신을 한다. 마지막에 읽은 체크를 돌려준다
@@ -111,6 +115,11 @@ export async function bringUpToDate(stepContext: StepContext, state: StepState):
       }
     }
     const carried = await carriedPass(stepContext, state, checks)
+    // 합치는 사이 겹쳐 이제야 이어 쓰는 PR 로 알게 된 HEAD 다. 체크가 없어도 되는 저장소라 대기를 지나쳤으므로 체크가 붙기를 다시 기다린다
+    if (checks?.none && state.carrying.has(n) && (p.followedHead === p.ph || p.hookMergedHead === p.ph) && !state.carryHeads.has(p.ph)) {
+      state.carryHeads.add(p.ph)
+      continue
+    }
     const needsBase = carried?.needsBase === true
     if (!(o.upToDate || updateDocs || needsBase)) return checks
     // 비교보다 먼저 읽는다. 그 사이 base 가 움직였으면 나중에 다른 값으로 보여 다시 판정한다
@@ -137,7 +146,6 @@ export async function bringUpToDate(stepContext: StepContext, state: StepState):
     }
     log(`${n} base(${p.base}) 보다 ${behind} 커밋 뒤처졌다. update-branch 후 체크를 다시 기다린다${needsBase ? ". 합친 커밋의 CI 가 통과하면 앞 독립 검증을 이어 쓴다" : ""}`)
     await mergeBaseOnce(stepContext, state)
-    if (carried) state.carryHeads.add(p.ph)
     // 체크를 기다리는 동안 뒤 PR 을 먼저 머지할 수 있게 대기를 미룬다(머리 주석의 「앞지르기」). 바꾼 파일을 읽지 못하면 미루지 않는다
     if (state.mode === "defer") {
       const files = prFiles(stepContext, state)
@@ -180,6 +188,7 @@ export async function mergeBaseOnce(stepContext: StepContext, state: StepState, 
   p.ph = next
   // 한도를 기다린 뒤 처음부터 다시 판정해도 이 HEAD 의 CI 가 붙기를 기다린다
   p.followedHead = next
+  state.followHead(n, next)
 }
 
 // before-merge 핸들러의 base 합치기 요청(종료 코드 11)을 따른다. reason 은 핸들러의 이유다.

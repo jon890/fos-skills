@@ -10,7 +10,7 @@ import { tempDir } from "../../../../../modules/testkit/temp.ts"
 import { assign, pass, putRecord, recordEvents, request } from "../../../tests/fixtures/verification-events.ts"
 import { joinFile, JOIN_DIR_ENV, readJoin, writeJoin } from "./join.ts"
 import { queueIn, shell } from "../../../tests/helpers/queue-world.ts"
-import type { Done } from "../../../tests/helpers/queue-world.ts"
+import type { Bins, Done, HookFake } from "../../../tests/helpers/queue-world.ts"
 
 type Json = Record<string, unknown>
 const check = (name: string, conclusion: string) => ({ name, status: "COMPLETED", conclusion, startedAt: "2026-01-01T00:00:00Z", completedAt: "2026-01-01T00:00:00Z" })
@@ -44,7 +44,7 @@ function world(t: TestContext, queue: Json = ON) {
   at(tmp, "init", "-q", "--bare", "-b", "main", origin)
   at(tmp, "init", "-q", "-b", "main", repo)
   git("remote", "add", "origin", origin)
-  commit("main", text("1", "5", "9"))
+  const start = commit("main", text("1", "5", "9"))
   git("branch", "tmp-base")
   git("checkout", "-q", "-b", "feat")
   const verified = commit("feat", text("PR", "5", "9"))
@@ -97,6 +97,15 @@ function world(t: TestContext, queue: Json = ON) {
     },
     commands,
     moveBase: () => setBase(second),
+    // 겹치는 변경이 아직 올라오지 않은 기준 브랜치로 둔다
+    rewindBase: () => setBase(start),
+    showFirst: () => setBase(first),
+    hooks: {} as Record<string, HookFake>,
+    hook(event: string, fake: HookFake): void {
+      mkdirSync(join(repo, ".orch", "hooks"), { recursive: true })
+      writeFileSync(join(repo, ".orch", "hooks", `${event}.ts`), "")
+      w.hooks[`${event}.ts`] = fake
+    },
     // 마지막 판정이 시작된 뒤 처음 도는 git 앞에서 한 번 부른다
     beforeMerge: null as (() => void) | null,
     change(over: Json): void {
@@ -141,7 +150,7 @@ function world(t: TestContext, queue: Json = ON) {
           _behind_after_update: 1,
         }),
       )
-      return queueIn(["--repo", repo, "--threads-cmd", "echo 0", "--no-sweep", ...args], env, {
+      const bins: Bins = {
         bash: shell(commands),
         git: (argv, opts) => {
           if (w.beforeMerge && readFileSync(logFile, "utf8").includes("isDraft,baseRefName")) {
@@ -154,7 +163,8 @@ function world(t: TestContext, queue: Json = ON) {
           at(origin, "update-ref", "refs/heads/front", front)
           return { ...memory.run(argv.slice(1), { cwd: opts.cwd ?? repo, env: opts.env }), timedOut: false }
         },
-      })
+      }
+      return queueIn(["--repo", repo, "--threads-cmd", "echo 0", "--no-sweep", ...args], env, bins, { hooks: w.hooks })
     },
   }
   return w
@@ -212,6 +222,25 @@ describe("앞 독립 검증을 이어 쓰는 큐", () => {
     assert.equal(r.code, 1, both(r))
     assert.match(r.stdout, /^STOP 1 .*CI 체크가/m, both(r))
     assert.equal(none.merged(), false)
+  })
+
+  test("체크가 없어도 되는 저장소에서 before-merge 가 기준 브랜치를 합치게 해도, 합친 HEAD 에 체크가 붙기를 기다려 이어 쓴다", async (t) => {
+    // 이미 이어 쓰던 PR 과, 합치는 사이 처음 겹친 PR
+    for (const already of [true, false]) {
+      const w = world(t, { ...ON, allow_no_checks: true })
+      if (!already) w.rewindBase()
+      let asked = 0
+      w.hook("before-merge", () => {
+        if (++asked > 1) return { code: 0 }
+        if (already) w.moveBase()
+        else w.showFirst()
+        return { code: 11, stderr: "기준 브랜치를 합친다" }
+      })
+      const next = already ? w.names.again : w.names.merged
+      const r = await w.run({ headRefOid: already ? w.names.merged : w.names.verified, after_update_heads: [next], after_update_left: 4 }, "1")
+      assert.deepEqual([r.code, w.merged(), w.head(), asked], [0, true, next, 2], both(r))
+      assert.match(r.stdout, /VERIFICATION-CARRIED 1 /)
+    }
   })
 
   test("다시 검증하도록 정한 라벨은 처음부터 있어도, 합친 뒤에 붙어도 막는다", async (t) => {

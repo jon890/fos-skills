@@ -16,12 +16,14 @@
 import { randomUUID } from "node:crypto"
 import { parseArgs } from "node:util"
 import type { ParseArgsOptionsConfig } from "node:util"
-import { verificationCarryOverOf } from "../core/queue-settings.ts"
+import { carriedCommit, carriedNote } from "../core/merge-readiness.ts"
+import { allowNoChecksOf, verificationCarryOverOf } from "../core/queue-settings.ts"
 import { isCommit, refuseCancel, refuseRequest, refuseResult, callerRole, requestEvents, VERIFICATION_COMMANDS, verificationNext, verificationState, lastPull } from "../core/verification.ts"
 import type { Assignee, Refusal, VerificationActor, VerificationCaller, VerificationEvent, VerificationState } from "../core/verification.ts"
 import { expandArgs } from "../lib/args.ts"
 import { loadConfig } from "../lib/config.ts"
 import { git, mainCheckout, repoArgProblem } from "../lib/git.ts"
+import { requiredNames } from "../lib/github/gh.ts"
 import { github } from "../lib/github/port.ts"
 import { renderHelp, usageError } from "../lib/help/format.ts"
 import type { HelpDoc } from "../lib/help/format.ts"
@@ -224,7 +226,8 @@ const pullEvents = (branch: string, events: readonly VerificationEvent[], pr: nu
 // 통과한 PR 이 지금 HEAD 와 기준 브랜치에서도 유효한지. 앞 통과를 이어 쓰는 설정(queue.verification_carry_over)을 켠 저장소에서만 GitHub 와 git 을 읽는다.
 // 머지 큐와 같은 조건 표로 묻는다. 읽지 못해도 기록은 보여 준다
 async function currentLine(repo: string, pr: number): Promise<{ text: string; next: string | null } | null> {
-  if (verificationCarryOverOf(loadConfig(repo)) === null) return null
+  const config = loadConfig(repo)
+  if (verificationCarryOverOf(config) === null) return null
   const got = github().pulls.viewJson(pr, "state,headRefOid,headRefName,baseRefName,isDraft,isCrossRepository,url", { cwd: repo, cache: false })
   const seen = (got.ok ? got.value : {}) as Record<string, unknown>
   const [, host = "", slug = ""] = /^https?:\/\/([^/]+)\/([^/]+\/[^/]+)\/pull\//.exec(String(seen.url ?? "")) ?? []
@@ -232,10 +235,15 @@ async function currentLine(repo: string, pr: number): Promise<{ text: string; ne
   if (!got.ok || !(host && head && branch && base)) throw new Error("PR 을 읽지 못했다")
   if (seen.state !== "OPEN") return null
   const target = { repo, number: pr, head, base, branch, host, slug, draft: seen.isDraft === true, cross: seen.isCrossRepository === true }
-  const { reasons, notes } = await checkReadiness(target, { scope: "full", only: ["verification"] })
-  const [reason] = reasons
+  const required = requiredNames(repo, host, slug, base, config)
+  if (!required.ok) throw new Error("필수 체크 규칙을 읽지 못했다")
+  // 이어 쓰는 통과는 합친 커밋의 CI 가 통과해야 한다. ci 조건도 함께 물어 CI 가 끝나지 않은 PR 을 이어 쓴다고 답하지 않는다
+  const { reasons, notes, snapshot } = await checkReadiness(target, { scope: "full", only: ["ci", "verification"] }, { required: required.names, allowNoChecks: allowNoChecksOf(config) })
+  const reason = reasons.find((one) => one.kind === "verification")
   if (reason) return { text: reason.text, next: reason.next ?? null }
-  return { text: notes[0] ?? "앞 통과가 지금 HEAD 와 기준 브랜치에서도 유효하다", next: null }
+  const [ci] = reasons
+  if (ci && carriedCommit(snapshot.facts)) return { text: `아직 이어 쓰지 않는다. 이 HEAD 의 CI 가 통과하면 앞 독립 검증을 이어 쓴다. ${ci.text}`, next: null }
+  return { text: notes.find((note) => carriedNote(note) !== null) ?? "앞 통과가 지금 HEAD 와 기준 브랜치에서도 유효하다", next: null }
 }
 
 async function status(repo: string, target: Target | null, json: boolean): Promise<number> {

@@ -18,8 +18,10 @@
 
 import { randomUUID } from "node:crypto"
 import { readFileSync } from "node:fs"
+import { currentChecks } from "../../core/checks.ts"
 import { isObject, objectOr } from "../../core/json.ts"
 import { dispatchReleased } from "../../core/lost-workers.ts"
+import { carriedCommit } from "../../core/merge-readiness.ts"
 import {
   CHOICE_MISSING,
   hasChoice,
@@ -70,16 +72,21 @@ const STOP_WAIT_MS = 2_000
 // ---- 알림 기록 ----
 
 // sent 는 `<PR>@<HEAD>@<검증 번호>@<이유 종류>` 나 `<PR>@choice` 에서 보낸 시각으로 간다.
+// bare 는 앞 독립 검증을 이어 쓰는 PR 의 HEAD 에 체크가 하나도 없는 것을 처음 본 시각이다(`<PR>@<HEAD>`). CI 가 붙기 전에 재검증하라고 알리지 않으려는 것이다
 // merged 는 머지된 것을 GitHub 에서 확인한 앞 PR 이다. 머지 큐를 거치지 않고 머지한 PR 을 틱마다 다시 조회하지 않으려는 것이다
-type Notices = { sent: Record<string, string>; merged: number[] }
+type Notices = { sent: Record<string, string>; merged: number[]; bare?: Record<string, string> }
+// 체크가 없는 HEAD 를 재검증 대상으로 알리기 전에 CI 가 붙기를 기다리는 시간
+const BARE_WAIT_MS = 10 * 60_000
 
 const noticeFile = (repo: string): StateFile => stateFile(repo, "verification-notices.json")
 
 // 없거나 깨졌으면 빈 기록이다. 같은 알림이 한 번 더 갈 뿐이다
 function readNotices(repo: string): Notices {
-  const { sent, merged } = objectOr(jsonOf(noticeFile(repo)))
+  const { sent, merged, bare } = objectOr(jsonOf(noticeFile(repo)))
+  const times = (value: unknown) => (isObject(value) ? Object.fromEntries(Object.entries(value).filter((entry): entry is [string, string] => typeof entry[1] === "string")) : {})
   return {
-    sent: isObject(sent) ? Object.fromEntries(Object.entries(sent).filter((entry): entry is [string, string] => typeof entry[1] === "string")) : {},
+    sent: times(sent),
+    ...(isObject(bare) ? { bare: times(bare) } : {}),
     merged: Array.isArray(merged) ? merged.filter((pr) => Number.isInteger(pr)) : [],
   }
 }
@@ -344,7 +351,15 @@ function stopEnded(ctx: StepContext, state: StepState, workers: Workers, problem
 // ---- 3. 알림 ----
 
 // 그 PR 이 독립 검증 때문에 막힌 이유. 머지 전 판정과 같은 규칙이다. 통과한 검증만 git 으로 커밋을 확인한다
-async function holdOf(ctx: StepContext, pr: OwnPr, sent: (round: string | null, code: string) => boolean, problems: Set<string>): Promise<{ hold: VerificationHold; round: string | null } | null> {
+// 체크 이름(required)과 체크 없는 HEAD 의 허용은 자동 머지와 같은 값을 준다. 이어 쓰는 통과는 CI 도 보기 때문이다(queue.verification_carry_over)
+async function holdOf(
+  ctx: StepContext,
+  pr: OwnPr,
+  required: string[] | undefined,
+  notices: Notices,
+  sent: (round: string | null, code: string) => boolean,
+  problems: Set<string>,
+): Promise<{ hold: VerificationHold; round: string | null } | null> {
   const first = readVerification(ctx.repo, pr.branch)
   if (first.ok && !first.events?.some((event) => event.type !== "merge")) return null
   const read = linkVerification(ctx.repo, pr.branch)
@@ -356,7 +371,16 @@ async function holdOf(ctx: StepContext, pr: OwnPr, sent: (round: string | null, 
   if (verifiedCommit(read.events, pr.number) === null || sent(round, "verification-stale")) return null
   const { repo } = ctx
   const { number, head, base, branch, host, slug, draft } = pr
-  const [reason] = (await checkReadiness({ repo, number, head, base, branch, host, slug, draft }, { scope: "light", only: ["verification"], mergesBase: true })).reasons
+  const rows = currentChecks(pr.rollup, head)
+  const { reasons, snapshot } = await checkReadiness(
+    { repo, number, head, base, branch, host, slug, draft },
+    { scope: "light", only: ["verification"], mergesBase: true },
+    { known: { checks: { ok: true, value: rows } }, required: required ?? [], allowNoChecks: ctx.allowNoChecks },
+  )
+  const [reason] = reasons
+  const bareKey = `${number}@${head}`
+  const carried = carriedCommit(snapshot.facts) !== null
+  if (!carried || rows.length > 0) delete notices.bare?.[bareKey]
   // 앞 독립 검증을 이어 쓰거나, 머지 큐가 기준 브랜치를 합치면 이어 쓸 PR 은 알리지 않는다(queue.verification_carry_over)
   if (!reason) return null
   // 커밋을 확인하지 못한 것은 다음 틱에 풀릴 수 있다. 보류로 알리지 않고 오류 이유로 낸다
@@ -364,15 +388,25 @@ async function holdOf(ctx: StepContext, pr: OwnPr, sent: (round: string | null, 
     problems.add(`#${number} ${reason.text}`)
     return null
   }
+  if (carried) {
+    // 필수 체크 이름을 모르는 틱에는 CI 가 끝났는지 정할 수 없다
+    if (required === undefined) return null
+    if (rows.length === 0) {
+      const since = ((notices.bare ??= {})[bareKey] ??= iso())
+      if (Date.now() - Date.parse(since) < BARE_WAIT_MS) return null
+    }
+  }
   return { hold: { code: reason.code, text: reason.text, next: reason.next ?? "" }, round }
 }
 
-async function notifyHolds(ctx: StepContext, mine: readonly OwnPr[], notices: Notices, save: () => void, problems: Set<string>): Promise<void> {
+async function notifyHolds(ctx: StepContext, ciNames: StepState["ciNames"], mine: readonly OwnPr[], notices: Notices, save: () => void, problems: Set<string>): Promise<void> {
   const numbers = new Set(mine.map((pr) => String(pr.number)))
   for (const key of Object.keys(notices.sent)) if (!numbers.has(key.slice(0, key.indexOf("@")))) delete notices.sent[key]
+  const heads = new Set(mine.map((pr) => `${pr.number}@${pr.head}`))
+  for (const key of Object.keys(notices.bare ?? {})) if (!heads.has(key)) delete notices.bare![key]
   for (const pr of mine) {
     const keyOf = (round: string | null, code: string) => [pr.number, pr.head, round ?? "-", code].join("@")
-    const found = ctx.skipPeerPr(pr.number, pr.branch) ? null : await holdOf(ctx, pr, (round, code) => Object.hasOwn(notices.sent, keyOf(round, code)), problems)
+    const found = ctx.skipPeerPr(pr.number, pr.branch) ? null : await holdOf(ctx, pr, ciNames?.get(pr.number), notices, (round, code) => Object.hasOwn(notices.sent, keyOf(round, code)), problems)
     if (!found) continue
     const key = keyOf(found.round, found.hold.code)
     if (Object.hasOwn(notices.sent, key)) continue
@@ -521,7 +555,7 @@ export async function syncVerifications(ctx: StepContext, state: StepState): Pro
     }
     stopEnded(ctx, state, workers, problems)
     if (prs.ok) {
-      await notifyHolds(ctx, prs.mine, notices, save, problems)
+      await notifyHolds(ctx, state.ciNames, prs.mine, notices, save, problems)
       try {
         notifyChoices(ctx, state, prs.mine, notices, save, problems)
       } catch (error) {

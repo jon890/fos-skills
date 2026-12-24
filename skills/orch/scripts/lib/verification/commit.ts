@@ -113,7 +113,7 @@ function judge(target: CommitTarget, fetchCommit: (sha: string) => void): string
   if (guarded.length > 0) return refuse("다시 검증하도록 정한 경로를 고쳤다", guarded)
   const blocked = [...new Set([...overlap, ...mixed])]
   const own = new Set(changed(repo, bases[0], verified).filter((file) => !DOCUMENT.test(file) && !removed.has(file)))
-  const landed = new Set(changed(repo, ref, tree).filter((file) => !DOCUMENT.test(file)))
+  const landed = new Set(changed(repo, ref, tree).filter((file) => !DOCUMENT.test(file) && !removed.has(file)))
   const moved = [...own].filter((file) => !landed.has(file)).concat([...landed].filter((file) => !own.has(file)))
   if (moved.length > 0) return refuse("합친 결과에서 PR 이 바꾸는 파일이 검증한 때와 다르다", moved)
   const differs = blocked.filter((file) => own.has(file) && !sameChange(patchOf(repo, bases[0], verified, file), patchOf(repo, ref, tree, file)))
