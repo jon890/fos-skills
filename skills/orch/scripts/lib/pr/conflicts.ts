@@ -7,6 +7,9 @@
 //
 // 알린 기록: <orch 루트>/state/notify-conflicts.json. 형식과 다시 알리는 조건은 notify-conflicts.schema.ts 가 정한다.
 //   파일이 없거나 깨졌으면 빈 기록이다.
+//   `unsure:<열쇠>` 는 worker 에게 갔을 수 있지만 아직 결과를 기록하지 않은 충돌이고, 값은 `<dispatch> <이유>` 다. 상주 루프는 코디네이터에게 알린 뒤에만 기록하므로,
+//   그 알림이 실패하면 다음 처리가 worker 에게 다시 보내지 않고 같은 결과를 다시 낸다. concludeConflict 가 지운다.
+//   이 표시를 쓰지 못하면 stderr 에 남기고 결과는 그대로 낸다. 알림은 나가지만 기록이 없어 다음 처리가 worker 에게 다시 보낼 수 있다.
 //
 // PR 하나의 처리: 부르는 쪽이 기록을 보고, 브랜치의 워크트리와 worker 행을 찾은 뒤(lib/worker/workers.ts) 두 함수를 이 순서로 부른다.
 //   resolveConflict   먼저 계약 머리 자동 합치기(lib/pr/contract-merge.ts)를 본다. config.json 의 contracts 절이 있고, 같은 저장소 PR 이고,
@@ -74,6 +77,7 @@ export type Failure = { ok: false; error: string }
 const PR_LIMITS = [200, 1000] as const
 const PR_FIELDS = "number,title,headRefName,headRefOid,isCrossRepository,isDraft,author,url"
 export const ORPHAN = "orphan"
+const UNSURE = "unsure:"
 
 // origin 을 받고 origin/<base> 의 SHA 를 낸다.
 export function baseHead(repo: string, base: string, env?: RunOptions["env"]): { ok: true; sha: string } | Failure {
@@ -153,10 +157,11 @@ export function loadNotified(file: StateFile): NotifyConflicts {
   return parseNotifyConflicts(jsonOf(file))
 }
 
-// 기록에 key 를 더해 파일 전체를 다시 쓴다. 옛 명령과 같이 키를 정렬하고 두 칸 들여 쓴다.
-export function recordNotified(file: StateFile, key: string, value: string): void {
+// 기록에 key 를 더하거나(value 가 null 이면 지우고) 파일 전체를 다시 쓴다. 옛 명령과 같이 키를 정렬하고 두 칸 들여 쓴다.
+export function recordNotified(file: StateFile, key: string, value: string | null): void {
   const state = loadNotified(file)
-  state[key] = value
+  if (value === null) delete state[key]
+  else state[key] = value
   const sorted = Object.fromEntries(
     Object.keys(state)
       .sort()
@@ -179,6 +184,12 @@ const SHOWN_FILES = 10
 const RELAUNCHED = /^LAUNCHED \S/m
 // 시작은 성공했지만 확인 시간이 넘은 경우도 자동 재전송하지 않는다. 살아 있는 worker 일 수 있다.
 const STALLED_START = /^STALLED-START \S+ \S+ .+/m
+// send-to-worker 의 5 가운데 Orca 가 보내기를 받아들였지만 영수증이 모자란 두 줄이다. 메시지 id 가 없거나(살아 있는 dispatch) 후속 Task 를 확인하지 못했다(끝난 dispatch).
+// 5 의 나머지(Orca 의 거절, 다른 dispatch 가 이어받음)와 종료 코드로는 가리지 못해 문구로 가린다
+const NO_RECEIPT = /^(?:send-to-worker: 새 메시지 id 를 받지 못해|note: 전송은 성공했지만 후속 Task 영수증을 확인하지 못했다)/m
+// send-to-worker 의 5 가운데 보내기 명령이 깨진 응답을 낸 것이다. 메시지는 이미 갔을 수 있다. 시간 초과와 Orca 가 이미 반영됐을 수 있다고 답한 것은 send-to-worker 가 4 로 알린다.
+// Orca 의 거절은 이유가 `runtime_unavailable: …` 처럼 밑줄이 든 오류 코드로 시작한다. `error: …` 같은 일반 글은 코드로 보지 않는다.
+const SEND_UNREAD = /^send-to-worker: orca orchestration send 실패:(?! [a-z][a-z0-9]*(?:_[a-z0-9]+)+(?:[: ]|$))/m
 
 export type Worker = { task: unknown; dispatch: string; terminal: unknown; worktree: string; spec: string | null }
 export type WorkerRow = Record<string, unknown>
@@ -343,6 +354,23 @@ export async function resolveConflict(args: {
       previous = spec.meta
     }
   }
+  // 갔을 수 있는 결과는 부르는 쪽이 기록하기 전에 멈춰도 다시 보내지 않게 여기서 먼저 적는다(머리 주석의 `unsure:`)
+  const unsureFile = notifiedFile(repo)
+  const unsureKey = UNSURE + notifiedKey(number, pr.headRefOid, files)
+  const stalled = (reason: string, value = dispatch): ConflictOutcome => {
+    out(`CONFLICT-STALLED ${number} ${reason}`)
+    return { kind: "record", value, action: "stalled", worker, reason }
+  }
+  const markUnsure = (reason: string): ConflictOutcome => {
+    try {
+      recordNotified(unsureFile, unsureKey, `${dispatch} ${reason}`)
+    } catch (e) {
+      err(`notify-conflicts: #${number} 의 알린 기록을 쓰지 못했다: ${e instanceof Error ? e.message : String(e)}`)
+    }
+    return stalled(reason)
+  }
+  const unsure = dryRun ? undefined : loadNotified(unsureFile)[unsureKey]
+  if (unsure) return stalled(unsure.slice(unsure.indexOf(" ") + 1), unsure.split(" ")[0])
   const sendArgs = ["--dispatch", dispatch]
   if (live) {
     const body = message(number, base, baseSha, files)
@@ -375,13 +403,11 @@ export async function resolveConflict(args: {
   if (verdict.kind === "blocked") return orphaned(out, number, verdict.line, worker, false)
   if (verdict.kind === "stalled") {
     const reason = `${splitNext(verdict.line).head.replace(/^STALLED-START /, "")} 사용자 판단 필요`
-    out(`CONFLICT-STALLED ${number} ${reason}`)
-    return { kind: "record", value: dispatch, action: "stalled", worker, reason }
+    return markUnsure(reason)
   }
   if (verdict.kind === "unknown") {
-    const reason = `${dispatch} 에 충돌 알림이 갔는지 모른다(시간 초과). 다시 보내지 않는다. 사용자 판단 필요`
-    out(`CONFLICT-STALLED ${number} ${reason}`)
-    return { kind: "record", value: dispatch, action: "stalled", worker, reason }
+    const reason = `${dispatch} 에 충돌 알림이 갔는지 모른다(${lostReason(sent)}). 다시 보내지 않는다. 사용자 판단 필요`
+    return markUnsure(reason)
   }
   if (verdict.kind === "failed") {
     out(`  ${dispatch} 에 보내지 못했다(send-to-worker 종료 코드 ${sent.code})`)
@@ -392,7 +418,17 @@ export async function resolveConflict(args: {
   return { kind: "record", value: dispatch, action: live ? "notified" : "resumed", worker, reason: null }
 }
 
-// failed 는 보내기 전에 멈춘 것, unknown 은 시간이 초과돼 갔는지 모르는 것이다
+// 보내기가 끝났지만 갔는지 모르는 까닭. 갔거나 가지 않은 것이 분명하면 null 이다. 다시 띄운 표시(LAUNCHED, STALLED-START)는 보지 않는다.
+// 이미 갔을 수 있어 부르는 쪽은 자동으로 다시 보내지 않는다. 상주 루프의 최신화(loop/steps/refresh.ts)도 쓴다
+export function lostReason(sent: { code: number; stdout: string }): string | null {
+  if (sent.code === TIMED_OUT) return "시간 초과"
+  if (sent.code === 4) return "종료 코드 4"
+  if (sent.code !== 5) return null
+  if (NO_RECEIPT.test(sent.stdout)) return "영수증 확인 실패, 종료 코드 5"
+  return SEND_UNREAD.test(sent.stdout) ? "보내기 응답을 읽지 못함, 종료 코드 5" : null
+}
+
+// failed 는 보내지 못한 것, unknown 은 갔는지 모르는 것(lostReason)이다
 export type SentVerdict =
   | { kind: "usage" }
   | { kind: "blocked"; line: string }
@@ -409,19 +445,22 @@ export function sentVerdict(sent: { code: number; stdout: string }, live: boolea
   // 끝난 worker 의 화면은 저절로 풀리지 않고 상주 루프의 멈춤 확인도 보지 않는다. 살아 있는 worker 는 다음 실행이 다시 보낸다
   if (sent.code === 6 && !live) return { kind: "blocked", line: /^send-to-worker: (.+)$/m.exec(sent.stdout)?.[1] ?? "worker 의 화면이 막혀 보내지 않았다" }
   if (sent.code === 0) return { kind: "delivered", note: "" }
-  if (sent.code === 4) return { kind: "delivered", note: "(갔는지는 확인하지 못했다, 종료 코드 4)" }
   // 살아 있는 dispatch 의 1 은 메인 가드의 거절처럼 보내기 전에 멈춘 것이다. 끝난 dispatch 는 다시 띄우다 멈춘 자리를 출력으로 가린다
   if (!live && (sent.code === 1 || sent.code === TIMED_OUT)) {
     const stalled = STALLED_START.exec(sent.stdout)?.[0]
     if (stalled) return { kind: "stalled", line: stalled }
     if (RELAUNCHED.test(sent.stdout)) return { kind: "delivered", note: `(다시 띄운 뒤 종료 코드 ${sent.code} 로 끝났다)` }
   }
-  return { kind: sent.code === TIMED_OUT ? "unknown" : "failed" }
+  return { kind: lostReason(sent) ? "unknown" : "failed" }
 }
 
 // resolveConflict 의 record 를 기록하고 pr-conflict 를 낸다(머리 주석의 「PR 하나의 처리」).
 export async function concludeConflict(notified: StateFile, ctx: FireContext, pr: OpenPr, files: string[], baseSha: string, outcome: Extract<ConflictOutcome, { kind: "record" }>): Promise<void> {
-  recordNotified(notified, notifiedKey(pr.number, pr.headRefOid, files), outcome.value)
+  const key = notifiedKey(pr.number, pr.headRefOid, files)
+  recordNotified(notified, key, outcome.value)
+  // 명령은 --state 로 다른 파일에 기록할 수 있어 표시는 기본 파일에서 지운다
+  const own = notifiedFile(ctx.repo)
+  if (Object.hasOwn(loadNotified(own), UNSURE + key)) recordNotified(own, UNSURE + key, null)
   try {
     await fire("pr-conflict", { pr: prInput(pr), base_head: baseSha, files, worker: outcome.worker, action: outcome.action }, ctx)
   } catch (e) {
