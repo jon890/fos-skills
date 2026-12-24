@@ -103,7 +103,7 @@
 
 import { AsyncLocalStorage } from "node:async_hooks"
 import { spawn } from "node:child_process"
-import { closeSync, existsSync, openSync, readFileSync, statSync, unlinkSync, writeSync } from "node:fs"
+import { closeSync, existsSync, openSync, readFileSync, statSync, unlinkSync, utimesSync, writeSync } from "node:fs"
 import { basename, join } from "node:path"
 import { fileURLToPath } from "node:url"
 import { homedir } from "node:os"
@@ -276,7 +276,12 @@ async function takeLock(lock: StateFile, repo: string, from: number | null = nul
     const seen = readText(path)
     if (seen === null) return "retry"
     const text = seen.trim()
-    if (text === String(self)) return { holder: null }
+    if (text === String(self)) {
+      // 죽은 루프가 남긴 잠금에 우연히 같은 pid 가 적혀 있을 수 있다. 옛 수정 시각을 두면 다른 루프가 이 프로세스를 주인으로 보지 않는다
+      const now = new Date()
+      utimesSync(path, now, now)
+      return { holder: null }
+    }
     if (from !== null && text === String(from) && isLockLoop(path, repo, from) !== false) return "wait"
     // 루프 프로세스가 아닌 pid 는 죽은 잠금이다. 아래 reclaim 으로 회수한다. 판정할 수 없으면(null) 회수하지 않는다
     if (/^\d+$/.test(text) && isLockLoop(path, repo, Number(text)) !== false) return { holder: Number(text) }

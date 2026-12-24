@@ -4,7 +4,7 @@
 // 여러 Run 의 --start 와 --stop 경합은 orch-loop-process-race.spec.ts 에 있다.
 
 import assert from "node:assert/strict"
-import { existsSync, mkdirSync, rmSync, utimesSync } from "node:fs"
+import { existsSync, mkdirSync, rmSync, statSync, utimesSync } from "node:fs"
 import { join } from "node:path"
 import { setTimeout as sleep } from "node:timers/promises"
 import { describe, test } from "node:test"
@@ -216,6 +216,17 @@ describe("다시 쓰인 pid 의 잠금", () => {
     assert.equal((await loop(["--run", "r", "--foreground", "--once"])).code, 4)
     lockAt("loop.lock", 910_001, BEFORE)
     assert.equal((await loop(["--run", "r", "--foreground", "--once"])).code, 0)
+  })
+
+  test("죽은 루프의 옛 잠금에 새 루프와 같은 pid 가 적혀 있으면 잠금의 시각을 새로 써서, 도는 동안 다른 루프에 빼앗기지 않는다", async () => {
+    const lock = lockAt("loop.lock", process.pid, BEFORE)
+    let during = 0
+    const done = await loop(["--run", "r", "--foreground", "--once"], {}, async () => {
+      during = statSync(lock).mtimeMs
+      return { code: 0, stdout: `${JSON.stringify({ tick_at: new Date().toISOString(), errors: {} })}\n`, stderr: "", timedOut: false }
+    })
+    assert.equal(done.code, 0, done.stdout + done.stderr)
+    assert.ok(during > AFTER.getTime(), `틱이 도는 동안 잠금의 수정 시각: ${new Date(during).toISOString()}`)
   })
 
   test("등록 잠금의 pid 를 다른 프로세스가 받았으면 기다리지 않고 회수해 루프를 띄운다", async () => {
