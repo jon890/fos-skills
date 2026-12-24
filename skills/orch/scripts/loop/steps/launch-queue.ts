@@ -97,23 +97,21 @@ const REASON_LINE = /^(?:거부: |REFUSED |[A-Z]+(?:-[A-Z]+)*-REFUSED )/
 const ERROR_LINE = /error:|"code"\s*:|^\s*code\s*:|^(?:START-FAIL|RESUME-FAIL)(?:\s|$)/i
 const SECRET_LINE = "(비밀값이 감지되어 이 줄을 가렸다)"
 const SECRET_OUTPUT = "(비밀값이 감지되어 출력을 가렸다)"
-const patternOf = (name: string) => SECRET_PATTERNS.filter((row) => row.name === name).map((row) => row.pattern.source)
-// 따로 떨어진 이메일 꼴. `user:암호@호스트` 처럼 앞에 다른 글자가 붙은 것은 값의 시작을 몰라 여기에 들지 않는다
-const LONE_EMAIL = new RegExp(`(?<![^\\s"'<(])(?:${patternOf("email").join("|")})`, "g")
-const PRIVATE_KEY = new RegExp(patternOf("private-key").join("|"))
+// SSH 주소의 `git@호스트`. 이메일 꼴에 걸리지만 비밀값이 아니다. 가리면 `git@github.com: Permission denied` 같은 실패 원인이 사라진다
+const GIT_HOST = /(?<=^|[\s'"]|ssh:\/\/)git@(?=[A-Za-z0-9-]+\.)/gm
+const hasSecret = (text: string) => findSecret(text.replace(GIT_HOST, "")) !== null
+const PRIVATE_KEY = SECRET_PATTERNS.filter((row) => row.name === "private-key")
 
 // 비밀값 꼴이 든 줄을 가린 전체 출력. 꼴 찾기는 값의 범위를 알려 주지 않아 줄째 가린다.
-// 이메일만 꼴이 값 전체라 그 부분만 가린다. 줄째 가리면 `git@github.com: Permission denied` 나 계정이 든 receipt 의 실패 원인이 사라진다.
 // 개인 키와, 줄을 이어야 걸리는 꼴(낱말과 값이 다른 줄)은 어디까지가 값인지 몰라 전체를 가린다
 function maskedOutput(result: RunResult): string {
   const output = [result.stdout.trim(), result.stderr.trim()].filter(Boolean).join("\n")
-  if (PRIVATE_KEY.test(output)) return SECRET_OUTPUT
+  if (PRIVATE_KEY.some(({ pattern }) => pattern.test(output))) return SECRET_OUTPUT
   const masked = output
     .split("\n")
-    .map((line) => line.replace(LONE_EMAIL, "(이메일 가림)"))
-    .map((line) => (findSecret(line) ? SECRET_LINE : line))
+    .map((line) => (hasSecret(line) ? SECRET_LINE : line))
     .join("\n")
-  return findSecret(masked) ? SECRET_OUTPUT : masked
+  return hasSecret(masked) ? SECRET_OUTPUT : masked
 }
 
 // 띄우기 실패 알림 본문. 거부 이유 줄이나 오류 줄을 맨 앞에, saved(전체 출력의 자리를 적은 줄)를 맨 끝에 둔다

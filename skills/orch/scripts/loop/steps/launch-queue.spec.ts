@@ -614,18 +614,19 @@ test("오류 줄이 길어도 출력 끝의 NEXT 와 이어 띄우기 명령이 
   assert.ok(text.length <= 4000, String(text.length))
 })
 
-test("이메일 꼴은 그 부분만 가려 같은 줄의 실패 원인을 남긴다", () => {
+test("이메일처럼 보이는 git@호스트 는 비밀값이 아니라 실패 원인이 남고, 다른 이메일이 든 줄은 줄째 가린다", () => {
   const masked = (stdout: string) => failureText({ code: 1, stdout, stderr: "", timedOut: false })
-  const ssh = masked("리뷰 PR head 를 받지 못했다(#12): git@github.com: Permission denied (publickey).")
-  assert.match(ssh, /받지 못했다\(#12\): .*Permission denied \(publickey\)/)
-  assert.ok(!ssh.includes("@"), ssh)
-  const receipt = masked('START-FAIL {"ok":false,"error":{"code":"fixture_stop"},"account":"person@example.com"}')
-  assert.match(receipt, /^START-FAIL .*fixture_stop/)
-  assert.ok(!receipt.includes("person@"), receipt)
-  // 주소에 든 암호와, 이름이 붙은 비밀값은 이메일처럼 보여도 줄째 가린다
-  for (const line of ["fatal: https://user:hun/ter2@example.com/x.git", "password: hunter2@example.com", `person@example.com ghp_${"a1B2".repeat(8)}`]) {
-    const text = masked(line)
-    assert.ok(!/hun|ter2|ghp_|fatal/.test(text), text)
+  for (const line of ["리뷰 PR head 를 받지 못했다(#12): git@github.com: Permission denied (publickey).", "error: ssh://git@github.com/o/r.git 를 읽지 못했다", "fatal: 'git@github.com:o/r.git'"]) {
+    assert.equal(masked(line), line)
+  }
+  for (const line of [
+    "curl -u person@example.com:hunter2token https://example.com",
+    "fatal: 'https://user:hunter(cd12@example.com/x.git'",
+    'START-FAIL {"email":"person@example.com","password":"hunter2"}',
+    "password: hunter2 git@github.com",
+    "fatal: https://user:hunter2git@example.com/x.git",
+  ]) {
+    assert.equal(masked(line), "(비밀값이 감지되어 이 줄을 가렸다)")
   }
 })
 
