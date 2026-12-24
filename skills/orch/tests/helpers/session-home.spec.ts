@@ -1,7 +1,8 @@
 // 도우미를 빠뜨린 새 테스트가 실제 홈의 대화 기록을 읽거나 지우지 못하게, 테스트 파일의 import 를 따라가 검사한다. 프로세스를 띄우지 않는다.
 // 기록을 지우는 단계(loop/steps/session-reclaim.ts)에 import 로 닿는 테스트는 홈을 임시 폴더로 바꾸는 session-env.ts 에도 닿아야 한다.
 // 루프 진입점(loop/orch-loop.ts)이 그 단계를 불러오므로 루프 틱을 부를 수 있는 테스트가 모두 든다.
-// 한계: 이 검사는 CI 와 전체 실행에서 돈다. 새 파일을 한 번도 검사하지 않고 `node --test` 로 직접 돌리는 순간은 막지 못한다.
+// 이 검사는 CI 와 전체 실행에서 돌고, `run-tests.ts --changed` 도 skills, extensions, modules, scripts 의 .ts 가 바뀌면 고른다(scripts/test-runner/test-select.ts).
+// 한계: 새 파일을 한 번도 검사하지 않고 `node --test` 로 직접 돌리는 순간은 막지 못한다.
 // 경로를 변수로 이어 불러오는 import() 는 따라가지 못한다.
 import assert from "node:assert/strict"
 import { existsSync, globSync, readFileSync } from "node:fs"

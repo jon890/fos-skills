@@ -2556,6 +2556,35 @@ describe("finish-pr 머지 알림", { concurrency: 4 }, () => {
     assert.equal(existsSync(c.wt), false)
   })
 
+  test("routing 기록이 GitHub 조회 한도에 걸리면 줄을 쓰지 않고 나머지 단계를 마친다", async (t) => {
+    const c = setup(t)
+    c.state.routing = {
+      number: 77,
+      url: "https://git.example.com/owner/repo/pull/77",
+      headRefName: "feat/x",
+      state: "MERGED",
+      createdAt: "2026-11-06T01:10:00Z",
+      mergedAt: "2026-11-06T02:00:00Z",
+      closedAt: null,
+    }
+    mkdirSync(join(c.repo, ".orch/state"), { recursive: true })
+    writeFileSync(join(c.repo, ".orch/state/launch-history.jsonl"), JSON.stringify({ dispatch: "ctx_w", at: "2026-11-06T01:00:00Z", worktree: c.wt, branch: "feat/x" }) + "\n")
+    const limited = (args: string[]) => {
+      const base = github()
+      const rest = (() => ({
+        ok: false,
+        failure: { kind: "exit", code: 1, stdout: "", stderr: "gh: API rate limit exceeded (HTTP 403)", command: "gh api" },
+      })) as unknown as GitHub["repos"]["rest"]
+      return withGitHub({ ...base, repos: { ...base.repos, rest } }, () => main(args))
+    }
+    const r = await c.finish(["--complete"], { ORCA_USAGE_DIR: join(c.tmp, "missing-usage") }, "77", limited)
+    assert.equal(r.code, 0, both(r))
+    has(r.stderr, "ROUTING-LOG-FAIL 77 GitHub API 한도에 걸려 적지 않았다")
+    assert.equal(existsSync(join(c.repo, ".orch/state/routing-log.jsonl")), false)
+    assert.equal(existsSync(c.wt), false)
+    assert.match(lastLine(r), /^FINISH-DONE/)
+  })
+
   test("worker 종료를 기다린 뒤 routing 기록을 남기고 정리를 시작한다", async (t) => {
     const c = setup(t)
     live(c)

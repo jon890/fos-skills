@@ -2081,8 +2081,12 @@ test("일반 요청도 PR 근거가 모두 제외한 PR 의 것이면 완료를 
   assert.equal(done.code, 3, done.lines.join("\n"))
   assert.match(done.stdout, /^REQUEST-WORK-REMAINING R1 연결된 PR의 머지 근거가 없다.*다음: .*제외를 풀.*--reason/u)
   assert.notEqual(record(receiver, "R1").state, "done")
-  const closed = await request(["done", "--id", "R1", "--repo", receiver, "--reason", "다른 방법으로 끝냈다", "--no-knowledge", "점검했다"])
-  assert.equal(closed.code, 0, closed.lines.join("\n") + closed.stderr)
+  // 안내한 명령에서 <이유> 자리만 채워 진입점으로 그대로 돌린다. 지식 점검은 둘 가운데 --no-knowledge 를 고른다
+  const shown = done.stdout.match(/ request (done R1 .*?) 로 닫는다/u)?.[1] ?? ""
+  const chosen = shown.replace("--knowledge <후보 id> 나 ", "").replaceAll("<이유>", "다른 방법으로 끝냈다")
+  const args = [...chosen.matchAll(/"([^"]*)"|'([^']*)'|(\S+)/g)].map((m) => m[1] ?? m[2] ?? m[3])
+  const closed = await cli(args)
+  assert.equal(closed.status, 0, closed.stdout + closed.stderr)
   assert.equal(record(receiver, "R1").state, "done")
 })
 
