@@ -17,8 +17,9 @@ import { main as gateMain } from "./gate.ts"
 import { main as queueMain } from "./merge_queue.ts"
 
 type Json = Record<string, unknown>
-// run 은 Actions 실행 번호다. hidden 은 GitHub 가 체크 롤업에서 빼는 실행이다(REST 에만 있다). dynamic 은 GitHub 가 띄웠지만 롤업에 드는 실행이다
-type Check = { name: string; doneAt: number; conclusion?: string; startedAt?: number; run?: number; hidden?: boolean; dynamic?: boolean; workflow?: number }
+// run 은 Actions 실행 번호다. hidden 은 GitHub 가 체크 롤업에서 빼는 실행이다(REST 에만 있다). dynamic 은 GitHub 가 띄웠지만 롤업에 드는 실행이다.
+// cancelledRun 은 체크의 상태와 상관없이 실행이 취소로 끝난 것이다. summary 는 체크 실행의 요약이다
+type Check = { name: string; doneAt: number; conclusion?: string; startedAt?: number; run?: number; hidden?: boolean; dynamic?: boolean; workflow?: number; cancelledRun?: boolean; summary?: string }
 type Pr = {
   files: string[]
   // 체크마다 끝나는 시각(가짜 시계의 초)
@@ -54,6 +55,8 @@ class World extends MemoryGitHub {
   rest: (endpoint: string, value: unknown) => unknown = (_endpoint, value) => value
   // 실행 목록에 든 Actions 실행 번호. undefined 면 전부 들고, null 이면 목록을 읽지 못한다
   listedRuns: readonly number[] | null | undefined = undefined
+  // 체크 행이 아직 없는 Actions 실행. 동시 실행 제한으로 대기하는 새 실행이다
+  extraRuns: Json[] = []
   // 봇 리뷰 응답
   reviewOf: ((row: Row) => MemoryReviews) | null = null
   private versions = 0
@@ -148,11 +151,13 @@ class World extends MemoryGitHub {
             id: check.run,
             workflow_id: check.workflow ?? 1,
             event: check.hidden || check.dynamic ? "dynamic" : "pull_request",
-            status: this.done(check) ? "completed" : "in_progress",
-            conclusion: this.done(check) ? (check.conclusion ?? "SUCCESS").toLowerCase() : null,
+            status: check.cancelledRun || this.done(check) ? "completed" : "in_progress",
+            conclusion: check.cancelledRun ? "cancelled" : this.done(check) ? (check.conclusion ?? "SUCCESS").toLowerCase() : null,
             run_started_at: this.startedAt(check),
           })),
         }
+      if (this.extraRuns.length > 0 && this.listedRuns !== null) (this.state.headRuns[row.head] as { workflow_runs: Json[] }).workflow_runs.push(...this.extraRuns)
+      for (const check of row.checks) if (check.run && check.summary) this.state.checkRuns[`${check.run}0`] = { output: { summary: check.summary } }
       if (this.reviewOf) this.state.reviews[n] = this.reviewOf(row)
       this.state.files[n] = row.files.map((filename) => ({ filename, status: "modified" }))
       this.state.prs[n] = {
@@ -483,8 +488,30 @@ describe("REST 값을 통과로 잘못 읽지 않는다", () => {
   })
 })
 
+// 막고 있다가 뒤의 판정에서 빠지는 체크
+const LATER_DROPPED: [string, Check[]][] = [
+  ["사용 한도로 실패한 리뷰 체크가", [{ name: "review", doneAt: -600, run: 10, workflow: 10, conclusion: "FAILURE", summary: "Claude AI usage limit reached" }]],
+  [
+    "취소된 실행에 진행 중으로 남은 체크가",
+    [
+      { name: "test (${{ matrix.os }})", doneAt: -900, run: 1, conclusion: "CANCELLED", cancelledRun: true },
+      { name: "report", doneAt: Infinity, run: 1, cancelledRun: true },
+      { name: "test (linux)", doneAt: -600, run: 2 },
+    ],
+  ],
+]
+
 // 숨은 실행이 없는 PR 의 GraphQL 과 REST 조회 수. 숨은 필수 체크를 확인하는 조회를 넓히기 전 코드에서 잰 값이다
 const COUNTS: [string, (matrix: () => Check[]) => Check[], number, number][] = [
+  [
+    "한도로 실패한 리뷰 체크가 있다",
+    () => [
+      { name: "CI", doneAt: -600, run: 1 },
+      { name: "review", doneAt: -600, run: 10, workflow: 10, conclusion: "FAILURE", summary: "Claude AI usage limit reached" },
+    ],
+    3,
+    16,
+  ],
   ["모두 통과했다", () => [{ name: "CI", doneAt: -600, run: 1 }], 2, 14],
   [
     "도는 체크를 기다린다",
@@ -505,8 +532,7 @@ const COUNTS: [string, (matrix: () => Check[]) => Check[], number, number][] = [
     11,
   ],
   ["밀린 취소가 있다", (matrix) => matrix(), 3, 15],
-  // 고치기 전에는 REST 15회다. 더한 한 번은 실행 목록이고, 실제로는 취소를 판정하는 조회와 30초 공유 캐시를 나눠 쓴다
-  ["밀린 취소가 있고 필수 체크가 Actions 실행이다", (matrix) => [...matrix().slice(1), { name: "CI", doneAt: -600, run: 2 }], 3, 16],
+  ["밀린 취소가 있고 필수 체크가 Actions 실행이다", (matrix) => [...matrix().slice(1), { name: "CI", doneAt: -600, run: 2 }], 3, 15],
 ]
 
 describe("GitHub 가 체크 롤업에서 빼는 체크", () => {
@@ -612,17 +638,7 @@ describe("GitHub 가 체크 롤업에서 빼는 체크", () => {
   ] as const) {
     test(`필수 체크가 롤업에 없는 실행에만 있으면 새 실행에 밀려 ${name} 체크가 함께 있어도 머지하지 않는다`, async (t) => {
       const [first, second] = cancelledMatrix()
-      const c = setup(t, { "1": pr("1", { checks: [{ ...first, ...old }, second, hiddenCi()] }) })
-      const headRuns = c.world.checks.headRuns
-      c.world.checks = {
-        ...c.world.checks,
-        headRuns: (...args) => {
-          const got = headRuns(...args)
-          const body = got.ok ? (got.value as { workflow_runs: Json[] }) : null
-          for (const run of body?.workflow_runs ?? []) if (run.id === 1) run.conclusion = "cancelled"
-          return got
-        },
-      }
+      const c = setup(t, { "1": pr("1", { checks: [{ ...first, ...old, cancelledRun: true }, second, hiddenCi()] }) })
       const r = await c.queue("--check-timeout", "30", "1")
       assert.deepEqual(c.world.merged(), [], both(r))
       assert.equal(r.code, 1, both(r))
@@ -666,6 +682,55 @@ describe("GitHub 가 체크 롤업에서 빼는 체크", () => {
 
   test("GitHub 가 띄운 실행이라도 롤업에서 통과한 필수 체크는 밀린 취소가 함께 있어도 막지 않는다", async (t) => {
     const c = setup(t, { "1": pr("1", { checks: [...cancelledMatrix(), { name: "CI", doneAt: -600, run: 9, dynamic: true, workflow: 9 }] }) })
+    const r = await c.queue("1")
+    assert.equal(r.code, 0, both(r))
+    assert.deepEqual(c.world.merged(), ["1"])
+  })
+
+  for (const [name, checks] of LATER_DROPPED) {
+    test(`필수 체크가 롤업에 없는 실행에만 있으면 ${name} 함께 있어도 머지하지 않고 300초에 멈춘다`, async (t) => {
+      const c = setup(t, { "1": pr("1", { checks: [...checks, hiddenCi()] }) })
+      const r = await c.queue("--check-timeout", "30", "1")
+      assert.deepEqual(c.world.merged(), [], both(r))
+      assert.equal(r.code, 1, both(r))
+      has(r.stdout, "나타나지 않은 필수 체크 CI")
+      assert.ok(c.world.clock >= 300 && c.world.clock <= 330, `${c.world.clock}초를 기다렸다`)
+      assert.ok(rollups(c.world) <= 6, `롤업 ${rollups(c.world)}`)
+    })
+
+    test(`필수 체크가 롤업에 드는 실행에 있으면 ${name} 함께 있어도 머지한다`, async (t) => {
+      const c = setup(t, { "1": pr("1", { checks: [...checks, { name: "CI", doneAt: -600, run: 9, workflow: 9 }] }) })
+      const r = await c.queue("--check-timeout", "30", "1")
+      assert.equal(r.code, 0, both(r))
+      assert.deepEqual(c.world.merged(), ["1"])
+    })
+  }
+
+  test("한도로 리뷰 실패와 새로 나타난 밀린 취소를 맞춰 보지 못하는 동안 숨은 필수 체크로 머지하지 않는다", async (t) => {
+    const review = LATER_DROPPED[0][1][0]
+    const [old, linux] = cancelledMatrix()
+    const c = setup(t, { "1": pr("1", { comments: 0, checks: [review, hiddenCi()] }) })
+    c.world.limited = (method) => method === "checks.rollup" && rollups(c.world) > 1
+    c.world.before = () => {
+      const row = c.world.rows.get("1")!
+      if (rollups(c.world) > 0 && row.checks.length === 2) row.checks.push({ ...old, cancelledRun: true }, linux)
+    }
+    const r = await c.queue("--check-timeout", "10", "1")
+    assert.equal(r.code, 1, both(r))
+    assert.deepEqual(c.world.merged(), [])
+  })
+
+  test("한도 중에 새 실행이 대기해 필수 체크가 아직 없으면 밀린 취소를 빼지 않고 기다린 뒤 머지한다", async (t) => {
+    const old: Check = { name: "test (${{ matrix.os }})", doneAt: -900, run: 1, conclusion: "CANCELLED" }
+    const c = setup(t, { "1": pr("1", { comments: 0, checks: [old] }) })
+    c.world.extraRuns = [{ id: 2, workflow_id: 1, event: "pull_request", status: "queued", conclusion: null }]
+    c.world.limited = () => c.world.clock < 1200
+    c.world.before = () => {
+      const row = c.world.rows.get("1")!
+      if (c.world.clock < 900 || row.checks.length > 1) return
+      c.world.extraRuns = []
+      row.checks = [old, { name: "CI", startedAt: 900, doneAt: 1000, run: 2 }]
+    }
     const r = await c.queue("1")
     assert.equal(r.code, 0, both(r))
     assert.deepEqual(c.world.merged(), ["1"])
@@ -1029,17 +1094,14 @@ describe("머지 전 검사 --wait", () => {
     assert.equal(c.world.count("graphql", "checks.rollup"), 1)
   })
 
-  test("필수 체크가 롤업에 없는 실행에만 있으면 밀린 취소가 함께 있어도 통과시키지 않는다", async (t) => {
-    const checks: Check[] = [
-      { name: "test (${{ matrix.os }})", doneAt: -900, run: 1, conclusion: "CANCELLED" },
-      { name: "test (linux)", doneAt: -600, run: 2 },
-      { name: "CI", doneAt: -600, run: 9, hidden: true, workflow: 9 },
-    ]
-    const c = setup(t, { "1": pr("1", { checks }) })
-    const r = await c.gate("--wait", "--max-wait", "600", "1")
-    assert.notEqual(r.code, 0, both(r))
-    has(both(r), "나타나지 않은 필수 체크 CI")
-  })
+  for (const [name, others] of [["밀린 취소가", LATER_DROPPED[1][1].filter((check) => check.name !== "report")], ...LATER_DROPPED] as const) {
+    test(`필수 체크가 롤업에 없는 실행에만 있으면 ${name} 함께 있어도 통과시키지 않는다`, async (t) => {
+      const c = setup(t, { "1": pr("1", { checks: [...others, { name: "CI", doneAt: -600, run: 9, hidden: true, workflow: 9 }] }) })
+      const r = await c.gate("--wait", "--max-wait", "600", "1")
+      assert.notEqual(r.code, 0, both(r))
+      has(both(r), "나타나지 않은 필수 체크 CI")
+    })
+  }
 
   test("PR 과 체크 조회의 공유 캐시 키가 실행마다 같다", async (t) => {
     const keys = async () => {
