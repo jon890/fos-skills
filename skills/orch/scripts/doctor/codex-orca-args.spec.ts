@@ -1,6 +1,6 @@
 // orch doctor 의 Codex 기본 인자 판정(scripts/doctor/codex-orca-args.ts). 실제 Orca 데이터 폴더와 codex 는 읽지 않는다.
 import assert from "node:assert/strict"
-import { mkdirSync, writeFileSync } from "node:fs"
+import { mkdirSync, symlinkSync, writeFileSync } from "node:fs"
 import { dirname, join } from "node:path"
 import { DatabaseSync } from "node:sqlite"
 import { afterEach, beforeEach, test } from "node:test"
@@ -108,4 +108,11 @@ test("Orca 가 없거나 파일을 읽지 못하거나 codex 가 없으면 줄�
   delete process.env.CODEX_BIN
   process.env.PATH = join(tmp, "empty")
   assert.deepEqual(codexArgsLines(), [])
+})
+
+test("프로필 폴더 옆에 대상 없는 링크가 있어도 하나뿐인 프로필을 판정한다", () => {
+  const file = profile("only")
+  symlinkSync(join(tmp, "gone"), join(orca, "profiles", "broken"))
+  assert.equal(activeProfile(orca), "only")
+  assert.equal(codexArgsLines()[0], `CODEX-HOOK-TRUST-ARG-MISSING ${file}`)
 })
