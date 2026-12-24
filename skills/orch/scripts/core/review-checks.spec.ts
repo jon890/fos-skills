@@ -45,3 +45,11 @@ test("건너뜀 인정은 건너뛴 실행을 빼고 남은 가장 늦은 실행
     assert.equal(reviewSkipAccepted(rollup.toReversed(), "claude-review"), expected, `${name}(목록 순서 반대)`)
   }
 })
+
+// gh 는 시작하지 않은 실행의 startedAt 을 빈 값 대신 Go 의 영 시각으로 낸다
+test("영 시각으로 온 대기 중 재실행도 옛 success 보다 늦은 것으로 본다", () => {
+  const rollup = [run({ status: "COMPLETED", conclusion: "SUCCESS", startedAt: "2026-11-24T01:00:00Z" }), run({ status: "QUEUED", conclusion: "", startedAt: "0001-01-01T00:00:00Z" })]
+  assert.equal(reviewCheckPassed(rollup, "claude-review"), false)
+  assert.equal(reviewRunning(rollup, "claude-review"), true)
+  assert.equal(reviewCheckPassed([rollup[1], rollup[0]], "claude-review"), false)
+})

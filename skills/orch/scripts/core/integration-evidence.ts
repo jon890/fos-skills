@@ -25,7 +25,7 @@
 // accept 는 기록 커밋 뒤의 예외(base 만 합친 merge, 계획 폴더 삭제, 규칙의 paths 밖만 바꾼 커밋.
 //   lib/pr/feature-evidence.ts 의 acceptsVerifiedCommit)를 받는다.
 
-import { withoutCode } from "../../../../modules/kit/code-fence.ts"
+import { lineKinds, withoutCode } from "../../../../modules/kit/code-fence.ts"
 import { readKeys } from "./config-zone.ts"
 import type { Config } from "./config.ts"
 import { MODULE_MARK } from "./config-keys.ts"
@@ -57,10 +57,36 @@ export function integrationNeeds(files: readonly string[], rules: readonly Integ
   return [...found.values()].sort((a, b) => (a.module === b.module ? (a.command < b.command ? -1 : 1) : a.module < b.module ? -1 : 1))
 }
 
+const LINE_END = /\r\n|\n|\r/
+
+// before 와 after 사이의 글이 코드 블록이나 그 줄에서 닫히는 인라인 코드 안인가. 그 안의 `<!--` 는 주석을 열지 않는다
+function insideCode(before: string, after: string): boolean {
+  const lines = before.split(LINE_END)
+  const start = lines.pop() ?? ""
+  if (lineKinds([...lines, "x"]).at(-1) !== "text") return true
+  const rest = after.split(LINE_END, 1)[0]
+  let at = 0
+  while (true) {
+    const open = /(?<!\\)`+/.exec(start.slice(at))
+    if (!open) return false
+    const from = at + open.index + open[0].length
+    const same = new RegExp(`(?<!\`)${open[0]}(?!\`)`)
+    const close = same.exec(start.slice(from))
+    if (!close) return same.test(rest)
+    at = from + close.index + close[0].length
+  }
+}
+
 // 코드 블록과 HTML 주석 밖의 줄
 function plainLines(body: string): string[] {
-  const text = body.replace(/<!--[\s\S]*?(?:-->|$)/g, (comment) => comment.replace(/[^\r\n]/g, ""))
-  return withoutCode(text.split(/\r\n|\n|\r/))
+  let text = body
+  for (let at = text.indexOf("<!--"); at >= 0; at = text.indexOf("<!--", at + 1)) {
+    if (insideCode(text.slice(0, at), text.slice(at))) continue
+    const close = text.indexOf("-->", at)
+    const end = close < 0 ? text.length : close + 3
+    text = text.slice(0, at) + text.slice(at, end).replace(/[^\r\n]/g, "") + text.slice(end)
+  }
+  return withoutCode(text.split(LINE_END))
 }
 
 // 각 줄이 「검증」 절에 속하는지 표시한다. 같은 제목이 여럿이면 모두 인정한다

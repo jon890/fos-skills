@@ -158,3 +158,23 @@ describe("integrationProblems", () => {
     assert.deepEqual(result.notes, ["통합 테스트 생략 batch: 설정 문구만 바꿨다"])
   })
 })
+
+describe("코드 안의 주석 표시", () => {
+  const body = (...lines: string[]) => ["## 검증", "", ...lines, record("core"), ""].join("\n")
+  const reasons = (text: string) => integrationProblems(text, HEAD, [need("core")]).reasons
+
+  test("코드 블록과 인라인 코드 안의 닫지 않은 주석 표시는 뒤 기록을 지우지 않는다", () => {
+    assert.deepEqual(reasons(body("```html", "<!-- 여는 표시만", "```")), [])
+    assert.deepEqual(reasons(body("본문의 `<!--` 표시를 지운다")), [])
+  })
+
+  test("주석 안의 기록은 코드 표시가 섞여도 인정하지 않는다", () => {
+    const missing = ["통합 테스트 기록 없음: core (./gradlew :core:integrationTest)"]
+    assert.deepEqual(reasons(["## 검증", "<!--", record("core"), "-->"].join("\n")), missing)
+    assert.deepEqual(reasons(["## 검증", "<!--", "```", "-->", "<!--", record("core"), "-->"].join("\n")), missing)
+    assert.deepEqual(reasons(["## 검증", "<!-- ` -->", "<!--", record("core"), "-->", "`"].join("\n")), missing)
+    assert.deepEqual(reasons(["## 검증", "닫지 않은 백틱 ` 뒤 <!--", record("core"), "-->"].join("\n")), missing)
+    assert.deepEqual(reasons(["## 검증", "\\`<!--", record("core"), "`-->"].join("\n")), missing)
+    assert.deepEqual(reasons(["## 검증", "```", record("core"), "```"].join("\n")), missing)
+  })
+})
