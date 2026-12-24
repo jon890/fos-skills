@@ -1,8 +1,10 @@
 import assert from "node:assert/strict"
-import { readFileSync, writeFileSync } from "node:fs"
+import { mkdirSync, readFileSync, writeFileSync } from "node:fs"
 import { join } from "node:path"
 import { describe, it } from "node:test"
+import { orphanGit } from "../../../skills/orch/tests/fixtures/orphan-git.ts"
 import { GIT_CONFIG_FILE, gitEnv } from "../git-config.ts"
+import { MemoryGit } from "../git-memory.ts"
 import { copyRepo, git, templateRepo } from "../git.ts"
 import { tempDir } from "../temp.ts"
 
@@ -75,4 +77,50 @@ describe("git 도우미", () => {
     const { dir } = copyRepo(join(tempDir(), "r"))
     assert.throws(() => git(dir, ["rev-parse", "--verify", "nope"]), /nope/)
   })
+})
+
+// orch 의 무시 파일 분류가 기대는 `check-ignore` 의 답이다. 0 은 무시한다, 1 은 무시하지 않는다.
+// 줄마다 [.git/info/exclude 의 규칙, `build/` 로 물은 답, `build` 로 물은 답]
+const CHECK_IGNORE = [
+  ["build/*", 0, 1],
+  ["build/**", 0, 1],
+  ["build/", 0, 0],
+  ["build", 0, 0],
+] as const
+
+function prepare(dir: string, rule: string): void {
+  writeFileSync(join(dir, ".git", "info", "exclude"), `${rule}\n`)
+  mkdirSync(join(dir, "build"), { recursive: true })
+  writeFileSync(join(dir, "build", ".env"), "x")
+}
+
+describe("무시 폴더를 묻는 check-ignore 의 답", () => {
+  const exit = (dir: string, asked: string): number => {
+    try {
+      git(dir, ["check-ignore", "-q", asked])
+      return 0
+    } catch (e) {
+      return Number(/종료 (\d+)/.exec((e as Error).message)?.[1])
+    }
+  }
+
+  for (const [rule, slashed, bare] of CHECK_IGNORE) {
+    it(`실제 git 은 규칙 ${rule} 에서 build/ 는 ${slashed}, build 는 ${bare} 로 답한다`, () => {
+      const { dir } = copyRepo(join(tempDir(), "r"))
+      prepare(dir, rule)
+      assert.deepEqual([exit(dir, "build/"), exit(dir, "build")], [slashed, bare])
+    })
+
+    it(`orch 의 메모리 git 가짜도 규칙 ${rule} 에서 실제 git 과 같이 답한다`, () => {
+      const dir = tempDir("check-ignore-")
+      const fake = new MemoryGit()
+      orphanGit(fake)
+      fake.run(["init", "-b", "main"], { cwd: dir })
+      prepare(dir, rule)
+      assert.deepEqual(
+        ["build/", "build"].map((asked) => fake.run(["check-ignore", "-q", asked], { cwd: dir }).code),
+        [slashed, bare],
+      )
+    })
+  }
 })
