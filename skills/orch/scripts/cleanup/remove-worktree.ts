@@ -7,6 +7,8 @@
 // 원격 어디에도 없는 커밋이 있다, HEAD 가 --merged-head 의 조상이 아니다. 이유를 출력한다.
 // 해시가 달라도 원격에 제목과 변경이 모두 같은 커밋이 있으면 rebase 된 것으로 보고 세지 않는다(onRemoteByChange). 공백만 달라도 다른 커밋이다.
 // 제목만 같은 커밋은 센다. squash 머지는 제목이 달라 센다. 그때 --merged-head 를 주면 그 커밋의 조상은 원격에 있는 것으로 센다.
+// 숨긴 파일: `git update-index` 의 --skip-worktree 나 --assume-unchanged 로 숨긴 파일은 고쳐도 git status 에 나오지 않는다. 내용이 색인과 다르면
+//     커밋 안 된 변경으로 보고 이름을 낸다(hiddenChanges). 내용이 같거나 sparse checkout 으로 작업 폴더에 없는 파일은 막지 않는다.
 // 무시된 설정 파일: git status 는 git 이 무시하는 파일을 보이지 않아 `.env` 같은 파일이 말없이 사라졌다. 이름이 설정 파일이고
 //     (isLocalConfig) 주 checkout 의 같은 자리에 같은 내용이 없으면 거부하고 파일 이름을 낸다. 내용은 내지 않는다. 아래는 막지 않는다.
 //       - node_modules, 빌드 결과처럼 다시 만들 수 있는 폴더 안(GENERATED). git 이 추적하는 파일이 있는 폴더는 이름이 같아도 본다
@@ -44,7 +46,8 @@
 // 거부, 남김 줄 끝에는 lib/help/next.ts 로 `다음: <할 일>` 을 붙인다.
 
 import { guardWrite, MAIN_GUARD_OPTIONS } from "../lib/coordinator/main-guard.ts"
-import { existsSync, readdirSync, readFileSync, realpathSync, statSync } from "node:fs"
+import { copyFileSync, existsSync, lstatSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, statSync } from "node:fs"
+import { tmpdir } from "node:os"
 import { fileURLToPath } from "node:url"
 import { dirname, join, resolve } from "node:path"
 import { parseArgs } from "node:util"
@@ -87,7 +90,7 @@ const GENERATED = new Set(
 )
 // orch 가 워크트리에 두는 것. 설정은 worker/make-worktree.ts 가 복사하고 deny 규칙을 더한다. 지시서 사본은 lib/launch/worker-spec-copy.ts 가 둔다
 const OWN_FILES = new Set([".claude/settings.local.json", ".orch/worker-specs"])
-// 거부 줄에 이름을 낼 설정 파일 수
+// 거부 줄에 이름을 낼 설정 파일과 숨긴 파일 수
 const CONFIGS_SHOWN = 10
 // 유휴 셸 터미널을 닫은 뒤 그 셸이 끝나기를 기다리는 시간(초)
 const IDLE_GRACE = 10
@@ -223,6 +226,44 @@ function lostConfigs(target: string, main: string): string[] {
   return lost.sort()
 }
 
+function shownNames(names: string[]): string {
+  return names.slice(0, CONFIGS_SHOWN).join(", ") + (names.length > CONFIGS_SHOWN ? ` 외 ${names.length - CONFIGS_SHOWN}개` : "")
+}
+
+// 머리 주석의 「숨긴 파일」 가운데 내용이 색인과 다른 것의 경로. 확인하지 못하면 던진다. git status 가 깨끗한 워크트리에서만 맞다.
+// 색인의 사본에서 숨김 표시를 지우고 git 에게 비교를 맡긴다. 줄바꿈 변환, 실행 권한, 링크를 git status 와 같게 보려는 것이다.
+// 사용자의 색인은 바꾸지 않는다. 색인 파일이 없으면 추적하는 파일이 없어 숨긴 파일도 없다
+function hiddenChanges(target: string): string[] {
+  const read = (args: string[], opts: { index?: string; input?: string } = {}, codes = [0]): RunResult => {
+    const done = gitIn(target, args, { timeoutMs: NO_LIMIT_MS, input: opts.input, env: opts.index ? { GIT_INDEX_FILE: opts.index } : undefined })
+    if (!codes.includes(done.code)) throw new Error(done.stderr.trim())
+    return done
+  }
+  const index = read(["rev-parse", "--path-format=absolute", "--git-path", "index"]).stdout.replace(/\n$/, "")
+  if (!existsSync(index)) return []
+  // `<표시> <모드> <해시> <단계>\t<경로>`. 표시가 소문자면 assume-unchanged, S 나 s 면 skip-worktree 다
+  const hidden = read(["ls-files", "-v", "--stage", "-z"])
+    .stdout.split("\0")
+    .filter((row) => /^[a-zS] /.test(row))
+    // sparse checkout 은 작업 폴더에 두지 않은 파일을 skip-worktree 로 표시한다
+    .filter((row) => !/^s /i.test(row) || lstatSync(join(target, row.slice(row.indexOf("\t") + 1)), { throwIfNoEntry: false }))
+  if (!hidden.length) return []
+  const dir = mkdtempSync(join(tmpdir(), "orch-hidden-"))
+  try {
+    const copy = join(dir, "index")
+    copyFileSync(index, copy)
+    // 같은 내용으로 다시 넣으면 표시가 지워진다
+    read(["update-index", "-z", "--index-info"], { index: copy, input: hidden.map((row) => `${row.slice(2)}\0`).join("") })
+    // 다른 파일이 있으면 1 로 끝나고 `<경로>: needs update` 를 낸다
+    const done = read(["update-index", "--really-refresh"], { index: copy }, [0, 1])
+    const changed = [...done.stdout.matchAll(/^(.*): needs update$/gm)].map((m) => m[1])
+    if (done.code !== 0 && !changed.length) throw new Error(done.stderr.trim())
+    return changed
+  } finally {
+    rmSync(dir, { recursive: true, force: true })
+  }
+}
+
 // 워크트리를 지우면 사라지는 파일이 있는 이유. 없으면 null 이다. main 은 주 checkout 이다. cleanup/steps/worktrees.ts 도 부른다.
 // 새 파일은 사용자의 status.showUntrackedFiles 설정과 관계없이 센다
 export function unsaved(target: string, main: string): string | null {
@@ -230,12 +271,18 @@ export function unsaved(target: string, main: string): string | null {
   if (status.code !== 0) return "커밋 안 된 변경이 있는지 확인하지 못했다"
   if (status.stdout.trim()) return "커밋 안 된 변경"
   try {
+    const hidden = hiddenChanges(target)
+    if (hidden.length)
+      return `커밋 안 된 변경(git status 에 안 보이게 숨긴 파일): ${shownNames(hidden)}. 다음: \`git update-index --no-skip-worktree <파일>\` 과 \`git update-index --no-assume-unchanged <파일>\` 로 다시 보이게 한 뒤 커밋해 push 하거나 버리고 다시 실행한다`
+  } catch (e) {
+    return `커밋 안 된 변경이 있는지 확인하지 못했다(${(e as Error).message.replace(/\s+/g, " ")})`
+  }
+  try {
     const lost = lostConfigs(target, main)
-    const names = lost.slice(0, CONFIGS_SHOWN).join(", ") + (lost.length > CONFIGS_SHOWN ? ` 외 ${lost.length - CONFIGS_SHOWN}개` : "")
     if (!lost.length) return null
     const linked = lost.some((path) => existsSync(join(main, path)) && endsInTarget(target, main, path))
     const warning = linked ? ". 주 checkout 의 링크가 이 워크트리를 가리키는 파일이 있다. 워크트리 안의 원본은 지우지 말고 주 checkout 에 실제 파일로 옮긴다" : ""
-    return `주 checkout 에 같은 내용이 없는 설정 파일(git 이 무시한다): ${names}. 남길 것은 옮기고 필요 없으면 지운 뒤 다시 정리한다${warning}`
+    return `주 checkout 에 같은 내용이 없는 설정 파일(git 이 무시한다): ${shownNames(lost)}. 남길 것은 옮기고 필요 없으면 지운 뒤 다시 정리한다${warning}`
   } catch (e) {
     return `git 이 무시하는 설정 파일을 확인하지 못했다(${(e as Error).message.replace(/\s+/g, " ")})`
   }

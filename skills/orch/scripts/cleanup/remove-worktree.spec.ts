@@ -86,7 +86,7 @@ const argv = process.argv.slice(2)
 // 이 테스트의 외부 명령. git 은 메모리 가짜, 가짜 폴더의 실행 파일과 ORCA, DOCKER 경로는 평가, gh 는 기록만 하고 97 로 끝낸다
 function route(argv: string[], opts: RunOptions = {}): RunResult {
   if (argv[0] === "git") {
-    const done = memoryGit.run(argv.slice(1), { cwd: opts.cwd })
+    const done = memoryGit.run(argv.slice(1), { cwd: opts.cwd, env: opts.env, input: opts.input })
     const hidden = hideUntracked && argv.includes("status") && !argv.some((arg) => /^(?:status\.showUntrackedFiles=(?:normal|all)|--untracked-files=(?:normal|all))$/.test(arg))
     return hidden ? { ...done, stdout: done.stdout.replace(/^\?\? .*\n/gm, "") } : done
   }
@@ -717,6 +717,110 @@ describe("git status 가 보이지 않는 파일", () => {
     git("-C", wt, "push", "-q", "origin", "feat")
     const r = await removeWorktree({})
     assert.equal(r.code, 0, r.out)
+  })
+})
+
+// git update-index 의 --skip-worktree(S), --assume-unchanged(h) 로 git status 에서 숨긴 파일
+describe("git status 에서 숨긴 추적 파일", () => {
+  let marks: Record<string, string>
+  let committed: Record<string, string>
+  // GIT_INDEX_FILE 로 받은 임시 색인에서 표시를 지운 파일
+  let shown: Set<string>
+  let failOn: string | null
+
+  // 메모리 가짜는 색인 파일과 숨김 표시를 모른다. 실제 git(2.43)이 내는 답을 덧씌운다
+  beforeEach(() => {
+    marks = {}
+    committed = { "a.txt": "1\n", "b.txt": "1\n" }
+    shown = new Set()
+    failOn = null
+    for (const [file, text] of Object.entries(committed)) writeFileSync(join(wt, file), text)
+    git("-C", wt, "add", "-A")
+    git("-C", wt, "commit", "-q", "-m", "파일")
+    git("-C", wt, "push", "-q", "origin", "feat")
+    writeFileSync(join(repo, ".git", "index"), "색인")
+    const real = memoryGit.run.bind(memoryGit)
+    memoryGit.run = (args, call = {}) => {
+      const answer = (code: number, stdout = "") => ({ code, stdout, stderr: code > 1 ? "fatal: 실패\n" : "", timedOut: false as const })
+      if (failOn && args.includes(failOn)) return answer(128)
+      if (args.includes("status")) {
+        const done = real(args, call)
+        const visible = done.stdout.split("\n").filter((line) => line && !(line.slice(3) in marks))
+        return { ...done, stdout: visible.map((line) => `${line}\n`).join("") }
+      }
+      // 실제 git 은 숨긴 파일이 달라졌거나 없어도 막지 않고 지운다
+      if (args.includes("worktree") && args.includes("remove") && Object.keys(marks).length) return real([...args.slice(0, -1), "--force", args.at(-1)!], call)
+      if (args.includes("ls-files") && args.includes("-v")) {
+        assert.ok(args.includes("--stage") && args.includes("-z"), args.join(" "))
+        return answer(
+          0,
+          Object.keys(committed)
+            .map((file) => `${marks[file] ?? "H"} 100644 ${"0".repeat(40)} 0\t${file}\0`)
+            .join(""),
+        )
+      }
+      if (args.includes("update-index")) {
+        // 실제 색인을 바꾸면 사용자가 숨긴 표시가 사라진다. 사본만 고쳐야 한다
+        const index = call.env?.GIT_INDEX_FILE
+        assert.ok(index && index !== join(repo, ".git", "index") && readFileSync(index, "utf8") === "색인", `사본이 아닌 색인: ${index}`)
+        if (args.includes("--index-info")) {
+          for (const row of (call.input ?? "").split("\0").filter(Boolean)) {
+            assert.match(row, /^100644 0{40} 0\t/)
+            shown.add(row.split("\t")[1])
+          }
+          return answer(0)
+        }
+        assert.ok(args.includes("--really-refresh"), args.join(" "))
+        const differs = Object.keys(committed).filter((file) => {
+          if (marks[file] === "S" && !shown.has(file)) return false
+          return !existsSync(join(wt, file)) || readFileSync(join(wt, file), "utf8") !== committed[file]
+        })
+        return answer(differs.length ? 1 : 0, differs.map((file) => `${file}: needs update\n`).join(""))
+      }
+      return real(args, call)
+    }
+  })
+
+  for (const [mark, option] of [
+    ["S", "--skip-worktree"],
+    ["h", "--assume-unchanged"],
+  ]) {
+    test(`${option} 로 숨긴 파일을 고쳤으면 이름을 알리고 거부한다`, async () => {
+      marks["a.txt"] = mark
+      writeFileSync(join(wt, "a.txt"), "고친 내용\n")
+      const r = await removeWorktree({})
+      assert.equal(r.code, 1, r.out)
+      has(r.out, `거부: ${wt} 에 커밋 안 된 변경(git status 에 안 보이게 숨긴 파일): a.txt`)
+      has(r.out, "다음: `git update-index --no-skip-worktree <파일>`")
+      lacks(r.out, "b.txt")
+      assert.equal(readFileSync(join(wt, "a.txt"), "utf8"), "고친 내용\n")
+    })
+
+    test(`${option} 로 숨긴 파일의 내용이 색인과 같으면 지운다`, async () => {
+      marks["a.txt"] = mark
+      const r = await removeWorktree({})
+      assert.equal(r.code, 0, r.out)
+      assert.equal(existsSync(wt), false)
+    })
+  }
+
+  test("sparse checkout 으로 작업 폴더에 없는 파일은 수정으로 보지 않는다", async () => {
+    marks["a.txt"] = "S"
+    rmSync(join(wt, "a.txt"))
+    const r = await removeWorktree({})
+    assert.equal(r.code, 0, r.out)
+    assert.equal(existsSync(wt), false)
+  })
+
+  test("숨긴 파일을 확인하지 못하면 거부한다", async () => {
+    marks["a.txt"] = "S"
+    for (const command of ["-v", "--index-info", "--really-refresh"]) {
+      failOn = command
+      const r = await removeWorktree({})
+      assert.equal(r.code, 1, r.out)
+      has(r.out, "커밋 안 된 변경이 있는지 확인하지 못했다")
+      assert.equal(existsSync(wt), true)
+    }
   })
 })
 
