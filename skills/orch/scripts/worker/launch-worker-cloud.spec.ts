@@ -64,6 +64,15 @@ test("맥에 자리가 있어도 표시한 작업은 맥에서 띄우지 않고,
   assert.deepEqual([macStarts(), waits().length], [0, 1], "같은 명령을 다시 불러도 항목은 하나다")
 })
 
+test("Orca 가 잊은 사용량을 기억한 값으로 판단했으면 띄우기 출력에 읽은 시각을 적는다", async () => {
+  cloudOpen()
+  assert.doesNotMatch((await start()).stdout, /읽은 값으로 판단했다/)
+  const list = accountList(join(tmp, "account"), { now: Date.now() })
+  list.rateLimits.inactiveClaudeAccounts = []
+  state({ account_list: list })
+  assert.match((await start()).stdout, /클라우드에서 먼저 시작한다.*\(KST\)에 읽은 값으로 판단했다/)
+})
+
 test("클라우드 사용량이 기준을 넘었으면 맥에서 바로 시작하고 이유를 알린다", async () => {
   cloudOpen(95)
   const done = await start()
