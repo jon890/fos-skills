@@ -92,6 +92,12 @@ const STRUCTURAL_CHECKS = [
     path: /^skills\/orch\/scripts\/.+\.ts$/,
     tests: ["board-approval-docs", "board-approval-static", "board-store-boundary", "check-peek", "core-dedup", "docs-contract", "github-port-static"].map((name) => `${STRUCTURE_DIR}${name}.spec.ts`),
   },
+  // 스크립트 옆에 둔 검사 가운데 묶음 폴더 전체를 훑는 것.
+  { path: /^skills\/orch\/scripts\/.+\.ts$/, tests: ["skills/orch/scripts/lib/bundle.spec.ts"] },
+  // 상태 폴더 경로를 직접 만드는 코드를 찾는 검사.
+  { path: /^(?:skills\/orch|extensions|modules|scripts)\/.+\.(?:ts|js|mjs)$/, tests: ["skills/orch/scripts/lib/state-layout.spec.ts"] },
+  // 훅 폴더의 파일이 모두 등록됐는지 보는 검사. 새 훅은 어느 테스트도 가리키지 않는다.
+  { path: /^skills\/orch\/hooks\/[^/]+\.ts$/, tests: ["skills/orch/hooks/bash-gate.spec.ts", "skills/orch/hooks/coordinator-hooks.spec.ts"] },
   { path: /^skills\/machine-cleanup\/.+\.md$/, tests: ["skills/machine-cleanup/tests/rm-guard.spec.ts", "skills/machine-cleanup/tests/delete-commands-doc.spec.ts"] },
   { path: /^skills\/machine-cleanup\//, tests: ["skills/machine-cleanup/tests/hs-boundary.spec.ts"] },
   { path: /^(?:README\.md|(?:skills|export-only-skills|docs|extensions)\/.+\.md)$/, tests: ["scripts/docs/doc-script-refs.spec.ts"] },
