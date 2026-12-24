@@ -6,7 +6,7 @@
 //   잠금 실패: 5초 대기 대신 대기 0 의 updateConfig 로 잠금 거절과 파일 보존을 본다.
 //   의존 누락: 설치본을 복사해 zod 없이 띄우는 대신, 검사표 읽기 실패를 loadSchema 에 넣어 설치 안내를 보고, loop status 가 zod 를 정적으로 읽지 않는지 import 를 따라가 본다.
 import assert from "node:assert/strict"
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from "node:fs"
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, statSync, utimesSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { dirname, join, resolve } from "node:path"
 import { afterEach, beforeEach, test } from "node:test"
@@ -420,6 +420,24 @@ test("show --all 은 참고 파일을 쓰지 못하면 진입점이 다시 만�
   const shown = await run(["show", "--all"])
   assert.equal(shown.status, 0, shown.stderr)
   assert.match(shown.stderr, new RegExp(`설정 참고 파일을 갱신하지 못했다: .*\\. ${RETRY_MS / 60_000}분 뒤의 orch 실행에서 다시 시도한다`))
+})
+
+test("show --all 은 설정 잠금을 기다리다 그만두면 10분을 기다리라고 하지 않고, 다시 부르면 바로 만든다", async (t) => {
+  put({})
+  const lock = `${file}.lock`
+  writeFileSync(lock, "other")
+  // 잠금을 5초 기다리는 대신 시각을 앞으로 돌린다. 잠금이 낡아 보이지 않게 수정 시각도 늦춘다
+  let now = Date.now()
+  utimesSync(lock, new Date(now + 3600_000), new Date(now + 3600_000))
+  const clock = t.mock.method(Date, "now", () => (now += 1000))
+  const shown = await run(["show", "--all"])
+  clock.mock.restore()
+  assert.equal(shown.status, 0, shown.stderr)
+  assert.match(shown.stderr, /설정 참고 파일을 갱신하지 못했다: 파일 잠금을 .*\. 다음 orch config show --all 이 바로 다시 시도한다/)
+  assert.ok(!shown.stderr.includes("분 뒤의"), shown.stderr)
+  rmSync(lock)
+  assert.equal((await run(["show", "--all"])).stderr, "")
+  assert.ok(existsSync(join(repo, ".orch", "config.reference.jsonc")))
 })
 
 test("거절 뒤의 다음: 은 모르는 절과 지운 키에도 다시 거절되지 않는 안내를 낸다", async () => {
