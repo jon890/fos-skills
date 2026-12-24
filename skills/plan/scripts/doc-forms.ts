@@ -284,8 +284,16 @@ const isClassLike: NameTest = (name) => isClass(name) || (PASCAL_WORDS.test(name
 const isPascal: NameTest = (name) => PASCAL.test(name) && !PRODUCT_NAME.test(name)
 
 // 조사나 서술어가 있으면 이름이 아니라 문장이다
-const SENTENCE_WORD = /[은는을를다]\.?$|[해돼]요\.?$|(?:에서|에게|으로)$|^(?:is|are|must|should|can|may|never|only)$/i
-const isShortName = (text: string) => wordsOf(text).length <= 3 && !wordsOf(text).some((word) => SENTENCE_WORD.test(word))
+const SENTENCE_WORD = /다\.?$|[해돼]요\.?$|(?:에서|에게|으로|[으이하되]면)$|^(?:is|are|must|should|can|may|never|only)$/i
+// `은`, `을` 은 받침 뒤에, `는`, `를` 은 받침 없는 글자 뒤에 붙을 때만 조사다. `마을` 과 `가을` 은 이름이다
+function hasParticle(word: string): boolean {
+  const found = /(.)([은는을를])\.?$/.exec(word)
+  if (!found) return false
+  if (!/[가-힣]/.test(found[1])) return true
+  const closed = (found[1].charCodeAt(0) - 0xac00) % 28 > 0
+  return closed === /[은을]/.test(found[2])
+}
+const isShortName = (text: string) => wordsOf(text).length <= 3 && !wordsOf(text).some((word) => SENTENCE_WORD.test(word) || hasParticle(word))
 
 // 글 전체가 클래스 이름이면 첫 이름을 낸다. `com.shop.OrderService`, `order/OrderService`, `OrderService.create()` 도 받는다.
 // 괄호 안의 클래스는 `주문 서비스(OrderService)` 처럼 짧은 이름 뒤에서 글이 끝날 때만 본다. `인증(JwtAuthFilter)은 …` 은 규칙을 적은 문장이다
@@ -298,7 +306,9 @@ function classIn(cell: string, test: NameTest): string | null {
   const ended = wordsOf(text.slice(text.lastIndexOf(")") + 1)).length === 0
   if (!ended || !groups.every((found) => isShortName(found[1]))) return null
   const inner = wordsOf(groups.map((found) => found[2]).join(" "))
-  return inner.length > 0 && inner.every((word) => named(word, isClass)) ? inner[0] : null
+  // 클래스를 적으라는 칸이면 괄호 안도 `주문(Order)` 처럼 한 낱말인 이름까지 본다
+  const innerTest = test === isPascal ? isPascal : isClass
+  return inner.length > 0 && inner.every((word) => named(word, innerTest)) ? inner[0] : null
 }
 
 const TREE_LANGS = new Set(["", "text", "txt", "plaintext", "tree"])
@@ -308,7 +318,7 @@ const KEPT_FILE =
   /옮기(?:지|면)|옮길 수 없|이동하(?:지|면 안)|옮겨(?:서는|선) 안|바꾸(?:지|면 안)|바꿔(?:서는|선) 안|바꿀 수 없는 파일|(?:이름|경로|자리|위치)[^.]*바꿀 수 없(?!게)|이름을 (?:그대로|유지)|이 이름을 찾|지우(?:지|면 안)|(?:not|never|don't|cannot)\b[^.]*\b(?:move|rename|delete)/i
 const LIST_ENTRY = /^\s*(?:[-*+]|\d+[.)])\s+(.*)$/
 // `←` 는 뺀다. `order.ts  ← 주문을 만든다` 처럼 파일 옆에 역할을 적을 때도 쓴다
-const ARROW = /->|=>|[→⇒↓⬇▼▲▶►◀◄]/
+const ARROW = /[-=─━═]>|[→⇒↓⬇▼▲▶►◀◄▷◁▽△]/
 
 // 절의 이름이 정한 뜻. 하위 절도 위 절의 뜻을 따른다
 const isNaming = (section: Section) => /이름/.test(section.key)
