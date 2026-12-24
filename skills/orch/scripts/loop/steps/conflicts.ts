@@ -63,6 +63,11 @@ async function handleConflicts(ctx: StepContext, lookup: Lookup, base: string, f
     let run = primary
     if (!path) {
       if (clouds.has(pr.number)) {
+        // 목록이 통째로 비었으면 git 이 실패한 것이다. 맥이 이어받았는지 몰라 기록하지 않고 다음 틱에 다시 본다
+        if (lookup.paths.size === 0) {
+          errors.add("워크트리 목록을 읽지 못했다")
+          continue
+        }
         if (!contractsFirst(ctx.repo, pr, files)) {
           await concludeConflict(notified, { repo: ctx.repo, base, run }, pr, files, baseSha, { kind: "record", value: "cloud", action: "notified", worker: null, reason: null })
           continue

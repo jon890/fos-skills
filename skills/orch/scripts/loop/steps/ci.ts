@@ -249,7 +249,11 @@ async function watchCi(
             log(`orch-loop: base CI 를 확인하지 못했다: ${oneLine(e)}`)
           }
         }
-        if (!cancelled && fixable.length > 0 && !baseFailed && clouds.has(pr.number) && !(lookup.paths ??= worktreePaths(ctx.repo)).has(pr.branch)) {
+        const cloud = !cancelled && fixable.length > 0 && !baseFailed && clouds.has(pr.number)
+        if (cloud) lookup.paths ??= worktreePaths(ctx.repo)
+        // 목록이 통째로 비었으면 git 이 실패한 것이다. 맥이 이어받았는지 몰라 아래에서 메인에게만 알린다. 다음 틱에 클라우드 알림이 다시 본다
+        const unsure = cloud && lookup.paths?.size === 0
+        if (cloud && !unsure && !lookup.paths?.has(pr.branch)) {
           log(`CI-FAILED #${pr.number} 클라우드 작업의 PR 이라 그 세션에 보낸다`)
           await fireCi("ci-failed", ctx, pr, judged.checks, names.names, primaryRun(lookup))
           continue
@@ -260,7 +264,9 @@ async function watchCi(
             ? { text: quotaOnlyText(quota.resets), run: runOfPr(ctx, pr, lookup), delivery: "stopped" }
             : baseFailed
               ? { text: `${pr.base} 도 실패`, run: runOfPr(ctx, pr, lookup), delivery: "stopped" }
-              : await tellWorker(ctx, pr, fixable, lookup, quota)
+              : unsure
+                ? { text: "워크트리 목록을 읽지 못해 클라우드 세션에 아직 보내지 않았다. 다음 틱에 다시 본다", run: null, delivery: "unknown" }
+                : await tellWorker(ctx, pr, fixable, lookup, quota)
         if (fixable.length > 0 && quotaNames.length > 0) told.text += `; 리뷰 계정 한도: ${quotaNames.join(", ")}(${resetText(quota.resets)})`
       } catch (e) {
         told = { text: `보내지 못했다(${oneLine(e)})`, run: null, delivery: "unknown" }

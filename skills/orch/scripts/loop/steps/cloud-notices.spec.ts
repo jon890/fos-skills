@@ -50,6 +50,8 @@ let tip: string
 let clash: string[]
 let threads: number | null
 let github: Record<string, unknown>
+// 이 컴퓨터의 워크트리가 연 브랜치. null 이면 git worktree list 가 실패한다
+let worktrees: string[] | null
 // 틱 자식이 stdout 에 쓴 글. 부모 루프가 loop.log 로 옮긴다
 let logged: string[]
 
@@ -70,6 +72,7 @@ beforeEach(() => {
   clash = []
   threads = 0
   github = {}
+  worktrees = ["main"]
   logged = []
   const write = process.stdout.write.bind(process.stdout) as (...args: unknown[]) => boolean
   mock.method(process.stdout, "write", (...args: unknown[]) => {
@@ -91,6 +94,8 @@ beforeEach(() => {
         timedOut: false,
       }
     if (argv.includes("rev-parse") && argv.includes("refs/remotes/origin/main")) return { code: 0, stdout: `${"0".repeat(40)}\n`, stderr: "", timedOut: false }
+    if (argv.includes("worktree") && argv.includes("list"))
+      return { code: worktrees ? 0 : 128, stdout: (worktrees ?? []).map((name) => `worktree /w/${name}\nbranch refs/heads/${name}\n\n`).join(""), stderr: worktrees ? "" : "fatal", timedOut: false }
     if (argv.includes("cat-file")) return { code: 0, stdout: "", stderr: "", timedOut: false }
     if (argv.includes("merge-tree")) return { code: clash.length ? 1 : 0, stdout: `${["f".repeat(40), ...clash].join("\n")}\n`, stderr: "", timedOut: false }
     if (argv.includes("fetch")) {
@@ -1147,12 +1152,10 @@ test("머지 큐가 맡은 PR, 이어받은 워크트리가 있는 PR, 끝난 �
   await run()
   assert.equal(resent.length, 0)
   world.run(() => claimed.claims.forEach(releaseClaim))
-  const answers = world.extra!
-  world.extra = (argv, opts) =>
-    argv.includes("worktree") && argv.includes("list") ? { code: 0, stdout: "worktree /w/a\nbranch refs/heads/feat/a\n", stderr: "", timedOut: false } : answers(argv, opts)
+  worktrees = ["main", "feat/a"]
   await run()
   assert.equal(resent.length, 0)
-  world.extra = answers
+  worktrees = ["main"]
   updateCloudRecord(world.repo, "a", (row) => Object.assign(row, { state: "ended", endedAt: Date.now() }))
   await run()
   assert.equal(resent.length, 0)
@@ -1223,7 +1226,7 @@ const reviews = (...rows: ReturnType<typeof thread>[]) => {
   threads = rows.filter((row) => !row.isResolved).length
   github = {
     permissions: { octo: "admin", passer: "read" },
-    reviews: { 3: { pr: { headRefOid: String(prs[0].headRefOid), state: "OPEN" }, reviewThreads: rows } },
+    reviews: { 3: { pr: { headRefOid: String(prs[0].headRefOid), state: "OPEN", author: OWNER }, reviewThreads: rows } },
     rest: { [COMMENTS]: [rows.map((row, at) => line(row.comments.nodes[0].id, at + 1))] },
   }
 }
@@ -1296,4 +1299,180 @@ test("첫 push 뒤 30분 동안 새 커밋도 PR 도 없으면 멈췄다고 단�
   await run("fast")
   assert.deepEqual(kinds(), ["CLOUD-IDLE"])
   assert.match(sent[0].body, /31분 동안 새 커밋이 없고 PR 도 없다\. 아직 일하는 중일 수 있다\n[\s\S]*세션 화면을 열어/)
+})
+
+// ---- 독립 리뷰가 찾은 문제 ----
+
+const STRANGER = { __typename: "User", login: "passer" }
+const stuckKinds = () => kinds().filter((kind) => kind === "CLOUD-FIX-STUCK").length
+
+test("기준 브랜치의 실패나 취소만 있는 틱이 끼어도 보낸 횟수를 지우지 않아 두 번까지만 보내고 한 번 알린다", async () => {
+  opened()
+  prs = failing(HEADS[0])
+  await run()
+  pass(61)
+  await withOutside({ baseWorkflowFailed: () => true }, () => run())
+  assert.equal(record().problems?.ci?.count, 1)
+  pass(61)
+  await run()
+  assert.equal(resent.length, 2)
+  pass(61)
+  prs = failing(HEADS[0], "CANCELLED")
+  await run()
+  assert.equal(record().problems?.ci?.count, 2)
+  prs = failing(HEADS[0])
+  for (const _ of [1, 2, 3]) {
+    pass(61)
+    await run()
+  }
+  assert.deepEqual([resent.length, kinds()], [2, ["CLOUD-FIX-STUCK"]])
+})
+
+test("리뷰 작성자의 권한을 읽지 못하면 믿지 않는 것으로 보지 않고, 횟수를 남긴 채 다음 틱에 다시 읽는다", async () => {
+  opened()
+  prs = [pr(3)]
+  reviews(thread("one", OWNER))
+  const readable = github
+  await relayRun()
+  pass(61)
+  github = { ...readable, permissions: {} }
+  const state = await relayRun()
+  assert.match(String(Object.values(state.errors).join()), /리뷰 작성자 권한을 읽지 못했다: octo/)
+  assert.deepEqual([record().problems?.review?.count, record().passes?.review], [1, undefined])
+  github = readable
+  await relayRun()
+  assert.deepEqual([resent.length, record().problems?.review?.count], [2, 2])
+})
+
+// known 이 false 면 담당 저장소처럼 미해결 스레드 수를 모른다
+for (const [name, known, others] of [
+  ["미해결 수를 알고 믿지 않는 작성자의 스레드가 없을 때", true, []],
+  ["믿지 않는 작성자의 스레드가 남아 있을 때", true, [thread("passer", STRANGER)]],
+  ["미해결 수를 모를 때", false, []],
+  ["미해결 수를 모르고 믿지 않는 작성자의 스레드도 남아 있을 때", false, [thread("passer", STRANGER)]],
+] as const) {
+  test(`CLOUD-FIX-STUCK 을 알린 뒤에도 앞 지적이 해결되면 새 지적을 처음부터 보낸다: ${name}`, async () => {
+    opened()
+    prs = [pr(3)]
+    const show = (...rows: ReturnType<typeof thread>[]) => {
+      reviews(...rows, ...others)
+      if (!known) threads = null
+    }
+    show(thread("one", OWNER))
+    for (const _ of [1, 2, 3]) {
+      await relayRun()
+      pass(61)
+    }
+    await relayRun()
+    assert.deepEqual([resent.length, stuckKinds()], [2, 1])
+    // 그대로 남아 있으면 되풀이하지 않는다
+    pass(61)
+    await relayRun()
+    assert.deepEqual([resent.length, stuckKinds()], [2, 1])
+    pass(61)
+    show(thread("one", OWNER, true), thread("two", OWNER))
+    await relayRun()
+    assert.deepEqual([resent.length, record().problems?.review?.count, record().problems?.review?.threads], [3, 1, ["two"]])
+    // 새 지적이 아직 없고 믿지 않는 스레드만 남은 틱에도 앞 기록은 지워진다
+    pass(61)
+    show(thread("two", OWNER, true))
+    await relayRun()
+    assert.equal(record().problems?.review, undefined)
+  })
+}
+
+test("알린 뒤에는 같은 스레드를 틱마다 읽지 않는다", async () => {
+  opened()
+  prs = [pr(3)]
+  reviews(thread("one", OWNER))
+  for (const _ of [1, 2, 3]) {
+    await relayRun()
+    pass(61)
+  }
+  await relayRun()
+  await relayRun()
+  assert.equal(world.github.calls.filter((call) => call.method === "pulls.reviews").length, 0)
+})
+
+test("모든 단계를 도는 틱만 있어도 새 커밋이 30분 없으면 알리고, 짧은 틱에는 10분 간격으로만 받는다", async () => {
+  seed({ startSignal: true, startSeenAt: Date.now() - 50 * MINUTE, startedAt: Date.now() - 50 * MINUTE, launchedAt: Date.now() - 50 * MINUTE })
+  pushed = ["feat/a"]
+  await run()
+  assert.equal(record().branchHead?.sha, tip)
+  await run()
+  await run()
+  assert.equal(fetches.length, 1)
+  updateCloudRecord(world.repo, "a", (row) => {
+    row.branchHead!.at -= 31 * MINUTE
+    row.branchCheckedAt! -= 11 * MINUTE
+  })
+  await run()
+  assert.deepEqual([fetches.length, kinds()], [2, ["CLOUD-IDLE"]])
+  updateCloudRecord(world.repo, "a", (row) => void (row.branchCheckedAt! -= 11 * MINUTE))
+  await run()
+  assert.deepEqual([fetches.length, kinds()], [2, ["CLOUD-IDLE"]])
+})
+
+test("워크트리 목록을 읽지 못하면 맥이 이어받지 않은 것으로 보지 않고, 읽은 다음 틱에 보낸다", async () => {
+  opened()
+  prs = failing(HEADS[0])
+  clash = ["src/a.ts"]
+  worktrees = null
+  await relayRun()
+  await relayRun()
+  assert.deepEqual([resent.length, kinds()], [0, ["CI-FAILED"]])
+  assert.match(sent[0].body, /워크트리 목록을 읽지 못해 클라우드 세션에 아직 보내지 않았다/)
+  worktrees = ["main"]
+  await relayRun()
+  assert.deepEqual([resent.length, record().problems?.ci?.count], [1, 1])
+})
+
+test("틱 도중 머지되거나 닫힌 PR 에는 리뷰 지시를 보내지 않는다", async () => {
+  for (const state of ["MERGED", "CLOSED"]) {
+    editCloudRecords(world.repo, (rows) => void rows.splice(0))
+    opened()
+    prs = [pr(3)]
+    reviews(thread("one", OWNER))
+    ;(github.reviews as Record<number, { pr: { state: string } }>)[3].pr.state = state
+    await relayRun()
+    assert.deepEqual([resent.length, kinds()], [0, []], state)
+  }
+})
+
+test("보낸 뒤 PR 작성자가 답글을 단 스레드는 다시 보내지 않고 한 번 알리며, 다른 지적은 이어서 보낸다", async () => {
+  opened()
+  prs = [pr(3)]
+  const answer = (id: number, login: string, at: number) => ({
+    node_id: `reply${id}${login}`,
+    id: 90 + id,
+    in_reply_to_id: id,
+    user: { login },
+    created_at: new Date(at).toISOString(),
+    body: "답글본문",
+  })
+  const show = (rows: ReturnType<typeof thread>[], ...replies: object[]) => {
+    reviews(...rows)
+    const rest = github.rest as Record<string, object[][]>
+    rest[COMMENTS] = [[...rest[COMMENTS][0].map((one, at) => ({ ...one, id: at + 1 })), ...replies]]
+  }
+  const both = [thread("one", OWNER), thread("two", OWNER)]
+  // 보내기 전에 달린 답글과 다른 사람의 답글은 세지 않는다
+  const early = answer(1, "octo", Date.now() - 300 * MINUTE)
+  show(both, early)
+  await relayRun()
+  assert.deepEqual(record().problems?.review?.threads, ["one", "two"])
+  pass(61)
+  show(both, early, answer(1, "octo", Date.now()), answer(2, "passer", Date.now()))
+  await relayRun()
+  assert.deepEqual([resent.length, kinds(), record().problems?.review?.threads], [2, ["CLOUD-REVIEW-ANSWERED"], ["two"]])
+  assert.match(sent[0].body, /#discussion_r1 src\/one\.ts:1\n[\s\S]*다음: 답글의 이유를 읽는다/)
+  assert.doesNotMatch(sent[0].body, /discussion_r2|답글본문|본문비밀/)
+  assert.doesNotMatch(orders()[1], /discussion_r1/)
+  // 남은 것이 답글을 단 스레드뿐이면 더 보내지도, 풀리지 않았다고 알리지도 않는다
+  pass(61)
+  show([both[0], thread("two", OWNER, true)], answer(1, "octo", Date.now()))
+  await relayRun()
+  pass(61)
+  await relayRun()
+  assert.deepEqual([resent.length, kinds()], [2, ["CLOUD-REVIEW-ANSWERED"]])
 })

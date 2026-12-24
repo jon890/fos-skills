@@ -70,7 +70,7 @@ export type CloudRecord = {
   startSignal?: true
   startSeenAt?: number
   retry?: CloudRetry
-  // 다시 시도를 다 쓴 작업의 브랜치를 마지막으로 fetch 한 시각. 실패한 fetch 도 적는다. 틱마다 프로세스가 달라 기록에 둔다
+  // 다시 시도를 다 쓴 작업이나 PR 을 기다리는 작업의 브랜치를 마지막으로 fetch 한 시각. 실패한 fetch 도 적는다. 틱마다 프로세스가 달라 기록에 둔다
   branchCheckedAt?: number
   // 원격 작업 브랜치의 마지막 커밋과 그것을 처음 본 시각
   branchHead?: { sha: string; at: number }
@@ -82,6 +82,8 @@ export type CloudRecord = {
   problems?: Partial<Record<ProblemKind, CloudProblem>>
   // 문제는 있지만 세션이 고칠 것이 없다고 본 HEAD 와 시각, 그때 본 값(mark). 같은 값을 틱마다 다시 조회하지 않는다
   passes?: Partial<Record<ProblemKind, { head: string; at: number; mark: string; why: string }>>
+  // 보낸 뒤 PR 작성자가 답글을 단 리뷰 스레드. 메인에게 알렸고 다시 보내지 않는다
+  answered?: string[]
   // 담당 저장소에서 PR 의 충돌과 리뷰를 마지막으로 본 시각
   openCheckedAt?: number
   // 세션이 없어 항목을 되돌린 이유
@@ -130,6 +132,7 @@ function valid(row: unknown): row is CloudRecord {
     optional((order) => sentOrder(order) && isObject(order) && text(order.kind))(row.order) &&
     each(problem)(row.problems) &&
     each(pass)(row.passes) &&
+    optional((all) => Array.isArray(all) && all.every(text))(row.answered) &&
     optional(time)(row.openCheckedAt) &&
     isObject(row.row) &&
     row.row.id === row.id &&

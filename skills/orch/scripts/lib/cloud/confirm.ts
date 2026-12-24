@@ -56,10 +56,10 @@ export type CloudOrder = { kind: OrderKind; at: number; outcome: OrderOutcome; r
 // reported 는 보내지 못한 이유를, told 는 더 보내지 않는다는 것을 메인에게 알렸다는 표시다
 export type CloudProblem = Omit<CloudOrder, "kind"> & { head: string; count: number; movedAt?: number; threads?: string[]; reported?: true; told?: true }
 
-// 남아 있는 문제를 지금 어떻게 할지. send 는 세션에 보내기, tell 은 그만 보내고 메인에게 알리기다. settleMs 는 새 HEAD 를 본 뒤 기다릴 시간이다
-export function orderStep(seen: CloudProblem | undefined, head: string, now: number, settleMs = 0): "send" | "tell" | "wait" {
+// 남아 있는 문제를 지금 어떻게 할지. send 는 세션에 보내기, tell 은 그만 보내고 메인에게 알리기, told 는 이미 알린 것이다. settleMs 는 새 HEAD 를 본 뒤 기다릴 시간이다
+export function orderStep(seen: CloudProblem | undefined, head: string, now: number, settleMs = 0): "send" | "tell" | "told" | "wait" {
   if (!seen) return "send"
-  if (seen.told) return "wait"
+  if (seen.told) return "told"
   const due = seen.head === head ? now - seen.at >= ORDER_GAP_MS : now - (seen.movedAt ?? now) >= settleMs
   if (!due) return "wait"
   return seen.count >= MAX_ORDERS ? "tell" : "send"

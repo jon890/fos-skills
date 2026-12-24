@@ -122,10 +122,11 @@ test("시작 확인 칸이 없는 옛 기록을 그대로 읽고, 칸의 형식�
     problems: { review: { head: "abc", count: 1, at: 1, outcome: "unknown", result: "", threads: ["T1"] } },
     passes: { ci: { head: "abc", at: 1, mark: "", why: "취소" } },
     openCheckedAt: 1,
+    answered: ["T1"],
   })
   saveText(cloudFile(world.repo), JSON.stringify([filled]))
   assert.deepEqual(cloudRecords(world.repo), [filled])
-  for (const broken of [{ startSignal: "yes" }, { startSeenAt: "1" }, { retry: { count: 1 } }, { account: 1 }, { order: { kind: "main" } }, { problems: { ci: { count: 1 } } }]) {
+  for (const broken of [{ startSignal: "yes" }, { startSeenAt: "1" }, { retry: { count: 1 } }, { account: 1 }, { answered: [1] }, { order: { kind: "main" } }, { problems: { ci: { count: 1 } } }]) {
     saveText(cloudFile(world.repo), JSON.stringify([{ ...old, ...broken }]))
     assert.throws(() => cloudRecords(world.repo), CloudRecordsError)
   }
