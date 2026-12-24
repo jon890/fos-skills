@@ -2,9 +2,8 @@
 // 스펙: docs/features/orch/issue-tracking/spec.md 의 DECISION23, docs/features/orch/instance-distribution/spec.md 의 REQ6.
 import assert from "node:assert/strict"
 import { readFileSync, writeFileSync } from "node:fs"
-import { join } from "node:path"
 import { test } from "node:test"
-import { boardItems, creates, FOLDER, ghState, inIssues, issueFixture, issueRecords, SLUG, type IssueFixture, type IssueOptions } from "../../../tests/helpers/issues-fixture.ts"
+import { boardItems, creates, emptyBaseline, FOLDER, ghState, inIssues, issueFixture, issueRecords, SLUG, type IssueFixture, type IssueOptions } from "../../../tests/helpers/issues-fixture.ts"
 import { ensureIssue, ensureIssueForDistribution, syncIssues } from "./issues.ts"
 
 const DEVICE = "peer-device-name"
@@ -25,7 +24,7 @@ const input = (f: IssueFixture) => ({ item: "feat-a", featureRepo: f.repo, folde
 test("장치 이름만 있고 사용자 목록이 없으면 이슈를 만들지 않고, 목록을 채우면 만든다", async () => {
   const f = withDevice({ words: null })
   // 켜기 전 항목으로 빠지지 않게 빈 목록을 남겨 둔다
-  writeFileSync(join(f.repo, ".orch", "state", "issues.json"), JSON.stringify({ baseline: { [f.repo]: [] }, items: {} }))
+  emptyBaseline(f)
   const ensure = (force: boolean) => inIssues(f, () => ensureIssue(f.repo, { ...input(f), force }))
   const first = await ensure(true)
   assert.equal(first.ok, false)
