@@ -93,6 +93,21 @@ test("쥔 pid 는 살아 있는데 시작 시각과 명령줄을 읽지 못하�
   assert.deepEqual(holderLiveness(owner(41, OTHER_ID), probe({ 41: new Error("pid 41 의 시작 시각과 명령줄을 읽지 못했다") })), { unknown: "pid 41 의 시작 시각과 명령줄을 읽지 못했다" })
 })
 
+claimTest("새로 잡은 실행권은 글자가 같은지만 보는 옛 버전도 살아 있다고 본다", (t) => {
+  const file = join(dir(t), "pr-claims", "queue-1")
+  // ps 처럼 TZ 를 받으면 그 시간대로, 받지 않으면 서울 시간대인 셸로 답한다
+  const ps = (argv: string[], opts: RunOptions = {}) => {
+    const got = fake(argv, opts)
+    return opts.env?.TZ === undefined ? got : { ...got, stdout: got.stdout.replace("10:00:00", "01:00:00") }
+  }
+  withRun(ps, () => {
+    assert.equal(takeClaim(file).kind, "taken")
+    // 옛 버전의 읽기와 비교
+    const old = ps(["ps", "-p", String(process.pid), "-o", "lstart=", "-o", "command="], { env: { LC_ALL: "C" } }).stdout.trim()
+    assert.equal(JSON.parse(readFileSync(join(file, "owner"), "utf8")).identity, old)
+  })
+})
+
 claimTest("다른 시간대의 셸이 적은 옛 실행권도 쥔 프로세스가 살아 있으면 회수하지 않는다", (t) => {
   const file = join(dir(t), "pr-claims", "finish-1")
   plant(file, { pid: OTHER, identity: OTHER_ID.replace("09:00:00", "18:00:00"), token: "other", at: "2026-12-15T09:00:00.000Z", note: "" })

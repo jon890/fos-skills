@@ -51,17 +51,46 @@ describe("프로세스 식별", () => {
   const ps = (_argv: string[], opts: { env?: NodeJS.ProcessEnv } = {}) =>
     result({ stdout: `Mon Dec 14 ${{ UTC0: "00", "Asia/Seoul": "09" }[opts.env?.TZ ?? process.env.TZ ?? "UTC0"]}:00:00 2026 node finish-pr.ts 77\n` })
 
-  test("부르는 셸의 시간대가 달라도 같은 프로세스는 같은 값이다", (t) => {
+  function inShell<T>(tz: string, action: () => T): T {
     const before = process.env.TZ
-    t.after(() => {
+    process.env.TZ = tz
+    try {
+      return withRun(ps, action)
+    } finally {
       if (before === undefined) delete process.env.TZ
       else process.env.TZ = before
-    })
-    const read = (tz: string) => {
-      process.env.TZ = tz
-      return withRun(ps, () => identity(process.pid))
     }
-    assert.equal(read("Asia/Seoul"), read("UTC0"))
+  }
+
+  test("셸의 시간대로 읽는 저장 형식을 바꾸지 않는다. 옛 버전은 글자가 같아야 살아 있다고 본다", () => {
+    const seen: unknown[] = []
+    withRun(
+      (argv, opts) => {
+        seen.push([argv.slice(1), opts?.env])
+        return ps(argv, opts)
+      },
+      () => identity(process.pid),
+    )
+    assert.deepEqual(seen, [[["-p", String(process.pid), "-o", "lstart=", "-o", "command="], { LC_ALL: "C" }]])
+    assert.equal(
+      inShell("Asia/Seoul", () => identity(process.pid)),
+      "Mon Dec 14 09:00:00 2026 node finish-pr.ts 77",
+    )
+  })
+
+  test("시간대가 다른 셸이 읽은 값끼리도 같은 프로세스로 본다", () => {
+    const saved = inShell("Asia/Seoul", () => identity(process.pid))
+    assert.ok(saved)
+    assert.equal(
+      sameIdentity(
+        saved,
+        inShell("UTC0", () => identity(process.pid)),
+      ),
+      true,
+    )
+    // 로스앤젤레스와 서울은 17시간, 가장 먼 두 시간대(UTC-12 와 UTC+14)는 26시간 차이다
+    assert.equal(sameIdentity(saved, "Sun Dec 13 16:00:00 2026 node finish-pr.ts 77"), true)
+    assert.equal(sameIdentity("Sun Dec 13 12:00:00 2026 node finish-pr.ts 77", "Mon Dec 14 14:00:00 2026 node finish-pr.ts 77"), true)
   })
 
   const now = "Mon Dec 14 00:00:00 2026 node finish-pr.ts 77"
