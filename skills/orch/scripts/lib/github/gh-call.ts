@@ -8,7 +8,7 @@ import { run } from "../proc.ts"
 import type { RunResult } from "../proc.ts"
 import { budgetGh, etagStore, readTtl, repoUrlOnly } from "./gh-budget.ts"
 import { conditionalPath, conditionalRun, etagKey, splitHeaders } from "./gh-etag.ts"
-import { openPrSelection, openPrSnapshotArgs, openPrSnapshotUse, selectOpenPrs, validOpenPrSnapshot } from "./gh-open-prs.ts"
+import { completeOpenPrChecks, openPrSelection, openPrSnapshotArgs, openPrSnapshotUse, selectOpenPrs, validOpenPrSnapshot } from "./gh-open-prs.ts"
 import { ghTickOffline, ghTickStart, ghTransportFailed, recordGhNetworkResult } from "./gh-tick.ts"
 import { apiHostname, remoteHost } from "./gh-host.ts"
 import type { GhOptions, GhResult } from "./gh-options.ts"
@@ -97,24 +97,33 @@ function networkHost(args: string[], opts: GhOptions, origin: string): string {
   return selectedRepo?.match(/^([^/]+)\/[^/]+\/[^/]+$/)?.[1] || opts.host || process.env.GH_HOST || remoteHost(origin) || "github.com"
 }
 
+// 다른 조회도 이어서 실패할 까닭(연결 실패, 한도)으로 끝난 결과인가
+function allCallsFail(result: GhResult): boolean {
+  return result.skipped === true || result.rateLimitedUntil !== undefined || ghTransportFailed(result) || rateLimitOutput(`${result.stderr}\n${result.stdout}`) !== null
+}
+
 export function gh(args: string[], opts: GhOptions = {}): GhResult {
   traces.getStore()?.({ args: [...args], opts: { ...opts } })
   const selection = openPrSelection(args)
+  // 체크가 잘린 PR 은 하나씩 다시 읽는다. 목록에 준 캐시 열쇠와 TTL 은 넘기지 않고 저마다의 캐시를 쓴다
+  const complete = (listed: GhResult, viewOpts: GhOptions): GhResult =>
+    selection?.fields.includes("statusCheckRollup")
+      ? completeOpenPrChecks(listed, (args, refresh) => ghDirect(args, { ...viewOpts, cacheKey: undefined, ttlSeconds: undefined, ...(refresh ? { refresh } : {}) }), allCallsFail)
+      : listed
   const use = selection ? openPrSnapshotUse(args, opts, readTtl(args), opts.cache === false ? ghTickStart() : undefined) : null
   const graphql = (): GhResult => {
     if (selection && use) {
+      const shared: GhOptions = { ...opts, cache: true, ...(use.kind === "tick" ? { freshSince: use.freshSince } : {}) }
       const snapshot = ghDirect(openPrSnapshotArgs, {
-        ...opts,
-        cache: true,
+        ...shared,
         cacheKey: "open-pr-snapshot",
         ttlSeconds: (result) => (validOpenPrSnapshot(result) ? readTtl(openPrSnapshotArgs) : 0),
-        ...(use.kind === "tick" ? { freshSince: use.freshSince } : {}),
       })
       if (snapshot.code !== 0) return snapshot
       const selected = selectOpenPrs(snapshot, selection)
-      if (selected) return selected
+      if (selected) return complete(selected, shared)
     }
-    return ghDirect(args, opts)
+    return complete(ghDirect(args, opts), opts)
   }
   if (ghTickOffline()) return graphql()
   // REST 가 한도로 막혔으면 그 한도가 풀리는 시각
