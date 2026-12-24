@@ -224,6 +224,33 @@ test("이미 시작한 큐가 코드 2 로 멈추면 머지된 PR 을 마무리�
   assert.deepEqual(c.signals, [])
 })
 
+describe("merge-with-finish 도움말", () => {
+  test("--help 와 -h 는 자리와 상관없이 도움말만 내고 마무리, 머지 큐, 실행권을 남기지 않는다", async (t) => {
+    const c = setup(t)
+    for (const argv of [
+      ["--help"],
+      ["-h"],
+      ["449", "--help"],
+      ["449", "-h"],
+      ["--help", "449"],
+      ["--repo", c.tmp, "449!", "450", "--help"],
+      ["--no-finish", "449", "-h"],
+      ["--run", "run_a", "--join", "123456", "--join-head", "c".repeat(40), "449", "--help"],
+      // 값 자리에 와도 도움말이다. --run 의 뜻을 물은 호출이 `--help` 라는 Run 으로 머지를 시작하면 안 된다
+      ["449", "--run", "--help"],
+      ["449", "--finish-arg", "--help"],
+    ]) {
+      const r = await c.wrap(argv)
+      assert.equal(r.code, 0, `${argv.join(" ")}: ${both(r)}`)
+      has(r.stdout, "사용법: orch queue merge")
+      lacks(r.stdout, "마무리 시작")
+      assert.equal(existsSync(c.logFile), false, `${argv.join(" ")}: 마무리나 머지 큐를 걸었다`)
+      assert.equal(existsSync(c.logs), false, `${argv.join(" ")}: 마무리 로그 폴더를 만들었다`)
+      assert.equal(existsSync(c.claims), false, `${argv.join(" ")}: 실행권을 잡았다`)
+    }
+  })
+})
+
 describe("merge-with-finish PR 인자 해석", () => {
   test("PR, PR!, PR:명령, PR!:명령 을 나눠 머지 큐에는 ! 를 뗀 인자를, 마무리에는 --complete 를 넘긴다", async (t) => {
     const c = setup(t)
