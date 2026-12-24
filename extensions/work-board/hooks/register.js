@@ -264,7 +264,8 @@ export function countQuestions(stdout, runId) {
 }
 
 // 깨진 JSON 이나 잘린 기록은 조회 오류로 보인다. 임의의 질문 수로 바꾸지 않는다.
-// 질문의 thread 에 worker 쪽으로 간 메시지(받는 쪽이 있고 Run 이 아닌 것)가 있으면 답한 질문이다. 보낸 사람은 Run 이든 코디네이터 터미널이든 보지 않는다(ADR-015).
+// 질문의 thread 에 worker 쪽으로 간 메시지(받는 쪽이 있고 Run 이 아닌 것)가 있으면 답한 질문이다. 보낸 사람은 Run 이든 코디네이터 터미널이든 보지 않는다
+// (이유는 docs/features/board/board-decision-box/spec.md 의 「결정 필요 수를 세는 기준」).
 // ask 는 답을 받을 때까지 막혀 worker 하나에 열린 질문은 하나다. 그래서 같은 worker 의 질문은 가장 늦은 미답변 하나로 묶고 repeats 에 나머지 수를 둔다.
 // worker 열쇠는 keyOf(m), 없으면 질문의 dispatch(payload.dispatchId, 없으면 `dispatch:` 를 뗀 발신자), 그것도 없으면 그 메시지 id(묶지 않음)다.
 // 늦고 이른 것은 created_at 문자열로 비교하고, 같으면 입력 순서가 뒤인 것을 늦은 것으로 본다.
@@ -367,7 +368,7 @@ function dispatchOf(m) {
 // dispatch id 를 알 수 없는 질문은 발신 터미널 handle 이 살아 있는 worker 의 것일 때만 센다.
 // 전체 inbox 대신 Run 의 질문 후보와 그 질문의 worker handle 만 읽는다.
 // Orca 자동 알림(autoAlertKind)은 questions 에 넣지 않고 alerts 로 따로 낸다.
-// 회신은 `dispatch:<그 worker 터미널의 지금 dispatch>` 로 가서 발신 터미널의 inbox 에 나오지 않는다(ADR-015).
+// 회신은 `dispatch:<그 worker 터미널의 지금 dispatch>` 로 가서 발신 터미널의 inbox 에 나오지 않는다.
 // 그래서 질문마다 발신자, payload 의 dispatch, 그 질문이 붙은 살아 있는 worker 의 dispatch 를 읽는다.
 export async function queryQuestions($, runId, active = null) {
   const history = messageRows(await run($, ["orca", "orchestration", "check", "--run", runId, "--all", "--types", "question,escalation", "--full", "--json"]))
@@ -900,7 +901,7 @@ export function checkSummary(pr) {
   return parts.join(" · ")
 }
 
-// decide 항목의 남은 결정 수. 항목마다 details 와 next 의 끝나지 않은 줄을 세고, 줄이 없는 항목은 1 로 센다(ADR-015)
+// decide 항목의 남은 결정 수. 항목마다 details 와 next 의 끝나지 않은 줄을 세고, 줄이 없는 항목은 1 로 센다
 export function decideCount(items) {
   return items
     .filter((item) => item.status === "decide")

@@ -168,7 +168,7 @@ orch config unset <경로>...
 - `knownPath(names: string[]): 'known' | 'unknown' | 'removed'`. `KEYS` 를 따라 내려간다. zod `strictObject` 는 `shape` 의 키, `record` 는 어떤 이름이든 안다. 기존 core 판정인 키는 아래 이름 목록을 함께 적는다(`queue.auto_review` 는 `pass`, `block`, `require`, `feature_head`, 원본은 `core/auto-merge.ts` 의 키 목록).
 - `RESTART_KEYS`: `pipeline.tick_sec`, `finish.run`, `finish.specs_dir`.
 
-절마다 아는 키는 `KEYS` 의 키다. 설정 타입 구역(ADR-045) 뒤로 아는 키의 원본은 키 정의 표(`core/config-keys.ts` 의 `CONFIG_KEYS`)이고, 검사표는 그 표에서 항목을 만든다. 테스트가 검사표의 키와 표의 키가 같은지 본다.
+절마다 아는 키는 `KEYS` 의 키다. 설정 타입 구역([ADR-045](../../../adr/045-config-key-table.md)) 뒤로 아는 키의 원본은 키 정의 표(`core/config-keys.ts` 의 `CONFIG_KEYS`)이고, 검사표는 그 표에서 항목을 만든다. 테스트가 검사표의 키와 표의 키가 같은지 본다.
 
 ### 키별 검사 기준
 
@@ -330,6 +330,6 @@ orch config unset <경로>...
 
 | 결정 | 종류 | ADR | 현재 규칙의 원본 |
 | --- | --- | --- | --- |
-| DECISION11~13, DECISION15 | architecture | [ADR-030](../../../adr/030-plugin-npm-dependencies.md). [ADR-010](../../../adr/superseded/010-orch-typescript.md) 과 [ADR-025](../../../adr/025-script-runtime-typescript.md) 의 "npm 의존을 두지 않는다" 를 일부 대체한다 | `docs/code-architecture.md` "저장소 실행 규칙", 루트 `package.json`, `scripts/runtime-policy.ts` |
+| DECISION11~13, DECISION15 | architecture | [ADR-030](../../../adr/030-plugin-npm-dependencies.md). [ADR-025](../../../adr/025-script-runtime-typescript.md) 의 "npm 의존을 두지 않는다" 를 일부 대체한다 | `docs/code-architecture.md` "저장소 실행 규칙", 루트 `package.json`, `scripts/runtime-policy.ts` |
 
 검사표 자리는 [ADR-028](../../../adr/028-orch-core-layer.md), 잠금은 [ADR-029](../../../adr/029-board-write-lock.md) 를 따른다.

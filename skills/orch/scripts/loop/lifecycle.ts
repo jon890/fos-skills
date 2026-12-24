@@ -12,7 +12,7 @@
 //     옛 버전이 만든 잠금도 같은 방법으로 읽는다.
 //     살아 있는 루프가 쥐고 있으면 LOOP-RUNNING 과 4 다.
 //     루프는 틱마다 시작하기 전에 잠금이 아직 자기 것인지 다시 본다. 다른 루프가 쥐었으면 틱을 돌지 않고 같은 줄과 4 로 끝나고, 없어졌으면 다시 만든다.
-//     넘겨받기 모드의 새 루프는 옛 pid 가 자기 pid 로 바뀔 때까지 기다리고 자기 pid 면 잠금을 얻는다(ADR-032).
+//     넘겨받기 모드의 새 루프는 옛 pid 가 자기 pid 로 바뀔 때까지 기다리고 자기 pid 면 잠금을 얻는다(docs/features/orch/loop-self-update/design.md 의 DECISION1).
 //     --start 는 loopStatus 와 이 잠금을 함께 본다.
 //
 // 등록 잠금: state/loop-runs.lock 은 마지막 Run 을 빼고 TERM 을 보내는 사이에 다른 세션의 --start 가 꺼질 루프에 합류하는 틈을 막는다.

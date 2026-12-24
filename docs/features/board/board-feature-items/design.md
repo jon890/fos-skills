@@ -270,7 +270,7 @@ board.ts feature-advance <id> --pr <N> --done 3,4 [--add "[auto] 기능 implemen
 
 | 바뀐 규칙 | 적용 자리 | 값의 원본 |
 | --- | --- | --- |
-| 보드 항목은 기능 하나의 진행이다. 기능이 아닌 일은 지금 뜻 그대로다 | `core/feature-stages.ts`, `lib/board.ts`, `board/board-sync.ts`, `queue/finish-pr.ts` | [ADR-039](../../../adr/039-board-item-per-feature.md), `orch board --help` 의 "기능 루프 항목" |
+| 보드 항목은 기능 하나의 진행이다. 기능이 아닌 일은 지금 뜻 그대로다 | `core/feature-stages.ts`, `lib/board.ts`, `board/board-sync.ts`, `queue/finish-pr.ts` | [스펙의 결정](spec.md#결정), `orch board --help` 의 "기능 루프 항목" |
 | 지시서 머리 줄 `기능 단계:`, `보드 항목 없음:` | `lib/spec.ts`, `spec-lint.ts` | [작업 틀](../../../../skills/orch/templates/spec-work.md), `spec-lint.ts` 머리 주석 |
 | 사건 대기와 확인 명령 | `lib/wait-events.ts`, 설정 검사 | `orch board step --help`, `orch config --help` |
 | 단계 머지 뒤 다음 단계 알림 | `[auto]` 줄과 `STEP-READY` | `orch spec --help` 의 기능 루프, `STEP-READY` 알림의 `다음:` |
@@ -279,7 +279,7 @@ board.ts feature-advance <id> --pr <N> --done 3,4 [--add "[auto] 기능 implemen
 
 | 순서 | PR | 요구사항 | 고치는 곳 | 의존 |
 | --- | --- | --- | --- | --- |
-| 1 | 항목 단위와 다음 단계 줄 | REQ1, REQ2, REQ5 | work-board 칸과 `feature-advance`, `lib/spec.ts` 의 `기능 단계:`, `core/feature-stages.ts`, `registerBoard` 의 단계 줄, `board-sync` 와 `finish-pr` 의 기능 분기, `spec-lint` 의 `단계`, 보드 안내 「기능 항목」 절, 지시서 쓰기 안내, 기능 루프 안내, [ADR-039](../../../adr/039-board-item-per-feature.md) | `fix/board-r39-bugs` 머지 뒤 |
+| 1 | 항목 단위와 다음 단계 줄 | REQ1, REQ2, REQ5 | work-board 칸과 `feature-advance`, `lib/spec.ts` 의 `기능 단계:`, `core/feature-stages.ts`, `registerBoard` 의 단계 줄, `board-sync` 와 `finish-pr` 의 기능 분기, `spec-lint` 의 `단계`, 보드 안내 「기능 항목」 절, 지시서 쓰기 안내, 기능 루프 안내 | `fix/board-r39-bugs` 머지 뒤 |
 | 2 | 띄울 때 항목 찾기 | REQ3, REQ5 | `core/board-find.ts`, `spec-lint` 의 `보드`(시작 단계 대조 포함), `registerBoard` 의 찾기, `보드 항목 없음:`, 띄우기 안내, 지시서 쓰기 안내 | PR 1(`feature` 칸, 단계 줄) |
 | 3 | 사건 대기 | REQ4, REQ5 | `waitEventOf`, `lib/proc.ts` 의 `runGroup`, `lib/wait-events.ts`, `loop/steps/wait-events.ts`, `loop/orch-loop.ts` 의 느린 틱 목록, 설정 검사, overlay.md, data-schema.md, 보드 안내 「자동 진행 표시」 절 | 없음. PR 1, 2 와 병행할 수 있다 |
 
@@ -289,7 +289,7 @@ board.ts feature-advance <id> --pr <N> --done 3,4 [--add "[auto] 기능 implemen
 
 | 결정 | 종류 | ADR 또는 필요 없음의 이유 | 현재 규칙의 원본 |
 | --- | --- | --- | --- |
-| 보드 항목을 기능 하나의 진행으로 본다 | domain-policy | [ADR-039](../../../adr/039-board-item-per-feature.md). 여러 스킬(orch, work-board, 기능 루프의 단계 스킬)이 따르고 [ADR-018](../../../adr/018-board-milestone-steps.md) 의 done 지점과 맞물린다 | 보드 안내 「기능 항목」 |
+| 보드 항목을 기능 하나의 진행으로 본다 | domain-policy | 필요 없음. [스펙의 결정](spec.md#결정)과 [아래](#기능-단위로-정한-이유)가 이유를 갖는다. 여러 스킬(orch, work-board, 기능 루프의 단계 스킬)이 따르고 [사건 단계 결정](../board-auto-advance/design.md#사건-단계를-이렇게-정한-이유)의 done 지점과 맞물린다 | 보드 안내 「기능 항목」 |
 
 | ID | 결정 | 답 | 누가 | 근거 |
 | --- | --- | --- | --- | --- |
@@ -304,3 +304,17 @@ board.ts feature-advance <id> --pr <N> --done 3,4 [--add "[auto] 기능 implemen
 | DECISION9 | 두 머지 반영 경로 | `board-sync` 와 `finish-pr` 가 같은 `featureMergePlan` 과 `feature-advance` 를 쓴다 | 작성자 | 마무리가 돌면 보드 맞추기는 그 PR 을 넘기고 다시 보지 않는다. 한쪽만 고치면 마무리를 거친 설계 PR 뒤에 다음 단계 줄이 생기지 않는다 |
 | DECISION10 | 기능 항목의 업무 완료 | `after-deploy` 의 `last_of_task` 는 업무 마지막 PR 이면서 기능의 마지막 단계일 때만 참이다 | 작성자 | 두레이 업무는 기능 하나에 연결된다(스펙 DECISION1). 설계 PR 머지로 업무 완료 명령이 돌면 기능이 끝나기 전에 업무가 닫힌다 |
 | DECISION11 | 공유 보드의 사건 대기를 확인하는 저장소 | 항목을 띄운 저장소, 없으면 보드 파일이 든 저장소 하나 | 작성자 | 저장소마다 같은 이름에 다른 명령을 둘 수 있다. 알림 기록의 잠금만으로는 어느 명령으로 확인할지 정해지지 않는다 |
+
+### 기능 단위로 정한 이유
+
+사용자 결정 2026-11-27: 기능 폴더가 있는 일은 보드 항목 하나가 spec 부터 docs-consolidate 까지 따라가고, 마지막 단계 PR 이 머지될 때만 done 이 된다. 기능이 아닌 일은 마일스톤 규칙 그대로다.
+기능 루프는 단계마다 PR 을 내서, 설계 PR 머지로 항목이 done 이 된 뒤 구현 PR 이 이어진 일이 세 건 있었다(요청 R39). 구현 worker 두 개는 보드 항목 없이 떴다.
+
+| 고르지 않은 방법 | 이유 |
+| --- | --- |
+| `board.done_after` 를 구현이 끝날 때까지 늦춘다 | 기능이 아닌 일까지 늦춘다 |
+| 기능 폴더의 산출물로 단계를 추측한다 | 구현 PR 이 여럿일 때 마지막을 알 수 없다. 그래서 지시서 머리에 `기능 단계:` 를 적는다 |
+| 다음 단계 worker 를 자동으로 띄운다 | 스펙 확인 같은 사람 단계를 건너뛴다 |
+
+옛 항목은 옮기지 않아 두 규칙이 한동안 함께 있다.
+설계 문서에 "PR 나눔" 표가 있으면 구현 이후의 진행은 단계 줄 대신 [PR 줄](../board-feature-pr-rows/spec.md)이 보이고, 마지막 PR 줄이 머지될 때 done 이 된다(2026-12-08).

@@ -1,6 +1,6 @@
 // 부모 lifecycle.ts 가 쓰는 옛 번들 판정 상태와 다시 뜰 때의 판정이다. 직접 실행하지 않는다.
 // 실패한 진입점과 처음 발견한 시각은 메모리에만 둔다. 사람이 다시 띄우면 다시 시도하기 위해서다.
-// 넘기기(ADR-032): 생존 타이머 중지 → 잠금 주인 확인 → 새 루프 실행 → 잠금 주인 재확인 → pid 잠금 교체 → 새 loop.json 확인 → 옛 루프 종료.
+// 넘기기(이유는 docs/features/orch/loop-self-update/design.md 의 DECISION1): 생존 타이머 중지 → 잠금 주인 확인 → 새 루프 실행 → 잠금 주인 재확인 → pid 잠금 교체 → 새 loop.json 확인 → 옛 루프 종료.
 // 실패하면 새 루프를 끝내고 잠금을 되찾는다. 환경 값과 진입점 경로, pid 한 줄 잠금은 번들 사이 계약이다.
 // 새 루프의 stderr 는 state/handover.err 로 받는다. 실패하면 마지막 줄을 LOOP-UPDATE-FAIL 알림과 loop.log 에 붙인다.
 // 성공한 새 루프는 loop.json 을 쓴 뒤 releaseHandoverStderr 로 stderr 를 /dev/null 에 붙여, 캡처 파일에 계속 쓰지 않는다.
