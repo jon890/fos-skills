@@ -7,7 +7,7 @@ import { CLOUD_ACCOUNT, accountList } from "../../tests/fixtures/cloud-accounts.
 import { claudeRateLimits, codexUsage, CREATOR } from "../../tests/fixtures/usage-limits.ts"
 import { cloudRow, cloudSpec, PUBLIC_REPO, waitRow } from "../../tests/helpers/cloud-world.ts"
 import { test } from "../../tests/helpers/lock-test.ts"
-import { both, command, env, gitCommand, hook, launch, lines, result, spec, state, tmp, useLaunchWorld, withWorldGit, worktree, shown } from "../../tests/helpers/launch-worker-world.ts"
+import { both, command, env, gitCommand, hook, launch, lines, orcaReply, result, spec, state, tmp, useLaunchWorld, withWorldGit, worktree, shown } from "../../tests/helpers/launch-worker-world.ts"
 import { editCloudRecords, type CloudRecord } from "../lib/cloud/records.ts"
 import { editLaunchWaits, launchWaits, REPLAY_ID, type LaunchWait } from "../lib/launch/launch-queue.ts"
 
@@ -439,4 +439,127 @@ test("워크트리를 준비하는 사이 지시서가 only 로 바뀌면 worker
   assert.match(done.stderr, /치워 두지 않으면 클라우드에서도 시작하지 못한다/)
   assert.doesNotMatch(done.stderr, /맥에서 다시 뜨지 못한다/)
   assert.equal(macStarts(), 0)
+})
+
+// ---- 검사한 뒤 시작하기 전까지 바뀐 것 ----
+
+// 등록과 이슈까지 끝낸 뒤 워크트리를 만들기 전에 도는 Orca 의 저장소 조회. 그 순간에 바뀐 것을 흉내 낸다
+const beforeAdmission = (change: () => void) => {
+  let done = false
+  orcaReply((args) => {
+    if (args[0] === "repo" && args[1] === "show" && !done) {
+      done = true
+      change()
+    }
+    return null
+  })
+}
+
+test("검사하는 사이 같은 지시서가 클라우드에서 시작했으면 워크트리를 만들지 않고 이유를 알리며 거절한다", async () => {
+  enable()
+  env.ORCH_CAPACITY_FORCE = "open"
+  beforeAdmission(() => void running())
+  const done = await start()
+  assert.equal(done.code, 1, both(done))
+  assert.match(done.stderr, /^거부: 같은 지시서가 클라우드에서 도는 중이다\(x, running\)/m)
+  nothingMade()
+})
+
+test("원격 환경에 띄우려는 지시서가 클라우드에서 돌면 워크트리를 만들기 전에 거절한다", async () => {
+  running()
+  env.ORCH_CAPACITY_FORCE = "open"
+  const done = await launch(["--repo", tmp, "--name", "a", "--", "--environment", "box"], false)
+  assert.equal(done.code, 1, both(done))
+  assert.match(done.stderr, /^거부: 같은 지시서가 클라우드에서 도는 중이다/m)
+  nothingMade()
+})
+
+test("워크트리를 준비하는 사이 클라우드 기록을 읽을 수 없게 되면 도는 작업이 없다고 보지 않고 시작하지 않는다", async () => {
+  enable()
+  env.ORCH_CAPACITY_FORCE = "open"
+  running({ spec: join(tmp, "other.md"), branch: "feat/other" })
+  mkdirSync(join(tmp, ".orch/hooks"), { recursive: true })
+  writeFileSync(join(tmp, ".orch/hooks/before-launch.ts"), "")
+  hook("before-launch", () => {
+    writeFileSync(join(tmp, ".orch/state/cloud-sessions.json"), "{")
+    return { code: 0 }
+  })
+  const done = await start()
+  assert.equal(done.code, 1, both(done))
+  assert.equal(lines("make ").length, 1, both(done))
+  assert.equal(macStarts(), 0, both(done))
+})
+
+for (const [name, only] of [
+  ["맥에도 클라우드에도 띄울 수 없는 cloud: true 작업은 미뤄 둔 한도 거절을 낸다", false],
+  ["cloud: only 작업은 맥의 한도와 상관없이 클라우드 대기열에 넣는다", true],
+] as const)
+  test(`맥의 한도가 모두 찬 때 검사하는 사이 상주 루프가 멈추면, ${name}`, async () => {
+    macExhausted()
+    mark(only ? "cloud: only" : "cloud: true")
+    beforeAdmission(() => rmSync(loopFile()))
+    const done = await start()
+    assert.equal(done.code, only ? 0 : 1, both(done))
+    assert.deepEqual([macStarts(), lines("make ")], [0, []], both(done))
+    if (only) assert.deepEqual([/USAGE-LIMIT/.test(done.stdout), waits().map((row) => row.cloudOnly)], [false, [true]], both(done))
+    else assert.deepEqual([/^USAGE-LIMIT /m.test(done.stdout), waits()], [true, []], both(done))
+  })
+
+test("환경 변수로 원격을 고르면 맥의 한도가 모두 찬 작업을 클라우드에 맡긴 것으로 보고 넘어가지 않고 거절한다", async () => {
+  macExhausted()
+  env.ORCA_ENVIRONMENT = "box"
+  const done = await start()
+  delete env.ORCA_ENVIRONMENT
+  assert.equal(done.code, 1, both(done))
+  assert.match(done.stdout, /^USAGE-LIMIT /m)
+  nothingMade()
+})
+
+test("열린 PR 상한에 걸린 클라우드 작업은 곧 시작한다고 알리지 않고 상한 때문에 기다린다고 알린다", async () => {
+  cloudOpen()
+  writeFileSync(join(tmp, ".orch/config.json"), JSON.stringify({ cloud: { enabled: true }, pipeline: { max_open_prs: 1 } }))
+  const row = { author: { login: "octo" }, url: "https://github.com/octo/app/pull/1", headRefName: "feat/x", state: "OPEN" }
+  writeFileSync(env.GITHUB_MEMORY!, JSON.stringify({ state: { user: "octo", repo: { api: PUBLIC_REPO }, prs: { 1: row } } }))
+  const done = await start()
+  assert.equal(done.code, 0, both(done))
+  assert.match(done.stdout, /^LAUNCH-QUEUED \S+ 열린 PR 1개, 상한 1개\. 열린 PR 이 줄면/m)
+  assert.doesNotMatch(done.stdout, /다음 틱에 시작/)
+  assert.deepEqual([macStarts(), lines("make "), waits().length], [0, [], 1])
+})
+
+test("before-launch 핸들러가 있는 저장소는 핸들러를 돌릴 수 없는 클라우드에 맡기지 않고 맥에서 시작한다", async () => {
+  cloudOpen()
+  mkdirSync(join(tmp, ".orch/hooks"), { recursive: true })
+  writeFileSync(join(tmp, ".orch/hooks/before-launch.ts"), "")
+  hook("before-launch", () => ({ code: 0 }))
+  const done = await start()
+  assert.match(done.stderr, /맥에서 띄운다\. before-launch 핸들러가 있는 저장소/, both(done))
+  assert.deepEqual([macStarts(), waits()], [1, []], both(done))
+})
+
+test("맥에서 도는 worker 를 조회하지 못해도 클라우드 표시를 지우지 않고 클라우드 차례를 준다", async () => {
+  cloudOpen()
+  orcaReply((args) => (args[1] === "worker-list" ? result(1, "", "잠깐의 오류") : null))
+  const done = await start()
+  assert.doesNotMatch(done.stderr, /클라우드에서 시작하지 않는다/)
+  assert.deepEqual([macStarts(), waits().map((row) => row.cloudFirst)], [0, [true]], both(done))
+})
+
+test("루프가 맥에서 다시 띄우는 항목은 다른 항목이 클라우드 차례를 기다려도 클라우드로 되돌리지 않는다", async () => {
+  cloudOpen()
+  await start()
+  const [{ id }] = waits()
+  await withWorldGit(() =>
+    editLaunchWaits(tmp, (rows) => {
+      delete rows[0].cloudFirst
+      rows[0].cloudBlocked = "세션을 시작하지 못했다"
+      rows.push(waitRow("other", tmp, { cloudPending: true }))
+    }),
+  )
+  state({ account_list: accountList(join(tmp, "account"), { now: Date.now() }), next_ids: ["ctx_1"], dispatches: { ctx_1: shown("input_accepted") } })
+  env[REPLAY_ID] = id
+  const done = await start()
+  delete env[REPLAY_ID]
+  assert.equal(done.code, 0, both(done))
+  assert.deepEqual([macStarts(), waits().map((row) => row.id)], [1, ["other"]], both(done))
 })
