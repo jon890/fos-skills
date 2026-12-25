@@ -1,7 +1,7 @@
-// 이 터미널이 worker 나 Run 의 메인 코디네이터인지 본다. 권한 화면에 답할 사람이 없는 터미널에서만 거절하는 규칙이 쓴다.
-// 지금은 block-zsh-flags.ts 에 같은 코드가 있다. 한쪽의 판정을 바꾸면 다른 쪽도 함께 바꾼다.
+// 이 터미널이 worker 나 Run 의 메인 코디네이터인지 본다. 권한 화면에 답할 사람이 없는 터미널에서만 거절하는 규칙(block-zsh-flags.ts, block-tool-results.ts)이 함께 쓴다.
 //
 // 아래 순서로 본다. 모두 합쳐 LOOKUP_MS 안에 확인하지 못하면 아니라고 답해 규칙이 통과시키게 한다(fail-open).
+// 부른 프로그램은 시간 안에 끝나지 않으면 KILL 로 끊는다. TERM 으로 끊으면 그것을 무시하는 프로그램이 끝날 때까지 훅이 기다린다.
 //     1. 이 저장소 루프의 등록(coordinator_terminal)이 이 터미널이면, orca 의 run-list 도 그 Run 의 코디네이터를 이 터미널로 답하는가.
 //        등록만으로는 막지 않는다. run-use 로 메인을 옮겨도 등록은 `orch loop start` 때까지 옛 터미널이라, 옛 터미널의 일반 세션을 막게 된다
 //     2. orca 가 아는 살아 있는 worker 인가
@@ -14,26 +14,32 @@
 import type { RunEntry } from "../../scripts/core/loop-runs.schema.ts"
 import { registeredRuns } from "../../scripts/lib/coordinator/loop.ts"
 import { runCoordinators } from "../../scripts/lib/coordinator/main-coordinator.ts"
-import { withRunDeadline } from "../../scripts/lib/proc.ts"
+import { currentRunner, withRun, withRunDeadline } from "../../scripts/lib/proc.ts"
 import { activeWorkers } from "../../scripts/lib/worker/worker-terminal.ts"
 
 const LOOKUP_MS = 7_000
+// worker 조회의 한도보다 이만큼 먼저 KILL 을 보낸다. 조회가 한도에 먼저 돌아오면 훅이 바로 끝나 그 프로그램이 남는다
+const KILL_LEAD_MS = 100
 
 async function isWorkerTerminal(handle: string, deadline: number): Promise<boolean> {
   try {
-    const workers = await activeWorkers([handle], { deadline })
+    const left = deadline - Date.now() - KILL_LEAD_MS
+    if (left <= 0) return false
+    const workers = await withRunDeadline(performance.now() + left, () => activeWorkers([handle], { deadline }))
     return workers.ok && workers.found.has(handle)
   } catch {
     return false
   }
 }
 
-// 남은 시간 안에서만 읽는다. 읽지 못하거나 시간을 넘기면 null 이다
+// 남은 시간 안에서만 읽는다. 읽지 못하거나 시간을 넘기면 null 이다.
+// 공유 한도보다 짧은 제한을 스스로 준 호출(터미널 목록, ps)은 run 이 TERM 으로 끊으므로 여기서 모두 KILL 로 바꾼다
 function within<T>(deadline: number, read: () => T): T | null {
   const left = deadline - Date.now()
   if (left <= 0) return null
   try {
-    return withRunDeadline(performance.now() + left, read)
+    const runner = currentRunner()
+    return withRunDeadline(performance.now() + left, () => withRun((argv, opts) => runner(argv, { ...opts, killSignal: "SIGKILL" }), read))
   } catch {
     return null
   }
@@ -41,7 +47,7 @@ function within<T>(deadline: number, read: () => T): T | null {
 
 function isCoordinatorOf(entries: RunEntry[], handle: string, deadline: number): boolean {
   // --from 이 없으면 거절된 조회가 run-use 로 Run 을 옮길 수 있다(lib/orca.ts)
-  const coordinators = within(deadline, () => runCoordinators(deadline - Date.now(), handle))
+  const coordinators = within(deadline, () => runCoordinators(undefined, handle))
   return coordinators instanceof Map && entries.some((entry) => coordinators.get(entry.run) === handle)
 }
 
