@@ -7,7 +7,9 @@ import { CLEANUP_GUIDE, CLEANUP_NEXT } from "../../lib/help/cleanup.ts"
 import { nextAction } from "../../lib/help/next.ts"
 import { withCleanupGitHub } from "../../../tests/fixtures/cleanup-github.ts"
 import { callMain } from "../../../tests/fixtures/in-process.ts"
-import { deleteRemote, forgetLookups, remotePlan } from "./prs.ts"
+import { deleteRemote, forgetLookups, prefetchHeads, prList, remotePlan } from "./prs.ts"
+import { MemoryGitHub } from "../../../tests/fixtures/github-memory-model.ts"
+import { withGitHub } from "../../lib/github/port.ts"
 import { recordLaunch } from "../../lib/launch/launched.ts"
 import { withRun } from "../../lib/proc.ts"
 import { branches, exists, freshGoneBranch, fx, git, gone, has, inWorld, lacks, remoteBranches, route, runSweep, save, SCRIPT, worktree } from "../../../tests/fixtures/cleanup-sweep.ts"
@@ -466,4 +468,22 @@ test("--remote-branches 는 base 를 다른 git 명령과 같은 120초까지 �
   await inWorld(() => withRun(spy, () => withCleanupGitHub(fx.env, () => callMain(SCRIPT, argv, { env: fx.env, cwd: fx.tmp }))))
   assert.ok(limits.length > 0)
   assert.deepEqual([...new Set(limits)], [120_000])
+})
+
+test("이미 읽은 이름을 빼고 물을 이름이 하나면 묶지 않고, 둘이면 그 둘만 묶는다", (t) => {
+  forgetLookups()
+  t.after(forgetLookups)
+  const memory = new MemoryGitHub({ repo: { url: "https://github.example/owner/repo" } })
+  const asked = (names: string[]) => {
+    const from = memory.calls.length
+    withGitHub(memory, () => {
+      prefetchHeads("/repo", names)
+      for (const name of names) assert.deepEqual(prList("/repo", name), { ok: true, prs: [] })
+    })
+    return memory.calls.slice(from).map(({ method, args }) => (method === "pulls.byHeads" ? [method, args[1]] : [method]))
+  }
+  assert.deepEqual(asked(["read"]), [["pulls.list"]])
+  assert.deepEqual(asked(["read", "one", "one"]), [["pulls.list"]], "저장소 주소도 묻지 않는다")
+  assert.deepEqual(asked(["read", "one", "two", "three"]), [["repos.info"], ["pulls.byHeads", ["two", "three"]]])
+  assert.deepEqual(asked(["read", "one", "two", "three"]), [])
 })
