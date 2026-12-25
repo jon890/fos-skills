@@ -205,7 +205,7 @@
 | `~/.cache/orch/cloud/jobs/<작업 id>.json` | 클라우드 세션을 시작하는 스크립트에 넘기는 실행 폴더, 계정 폴더, claude 인자다. | [`cloud-job.schema.ts`](../skills/orch/scripts/lib/cloud/cloud-job.schema.ts) |
 | `~/.cache/orch/cloud/launch.lock` | 이 맥의 모든 저장소가 클라우드 동시 수를 세고 자리를 잡는 일을 한 번에 하나씩 하게 하는 잠금이다. | [`cloud-launch-lock.schema.ts`](../skills/orch/scripts/lib/cloud/cloud-launch-lock.schema.ts) |
 | `~/.cache/orch/cloud/limits.json` | 클라우드용 계정의 사용 한도를 마지막으로 읽은 값이라, Orca 가 그 계정의 값을 잊었을 때 대신 쓴다. | [`cloud-limits.schema.ts`](../skills/orch/scripts/lib/cloud/cloud-limits.schema.ts) |
-| `~/.cache/orch/cloud/repos/<소유자>__<저장소>/` | 클라우드 세션을 시작할 때만 쓰는 저장소 복사본이다. | [`cloud-repos.schema.ts`](../skills/orch/scripts/lib/cloud/cloud-repos.schema.ts) |
+| `~/.cache/orch/cloud/repos/<소유자>__<저장소>/` | 클라우드 세션을 시작하고 도는 세션에 글을 보낼 때 claude 를 부르는 저장소 복사본이다. | [`cloud-repos.schema.ts`](../skills/orch/scripts/lib/cloud/cloud-repos.schema.ts) |
 | `~/.cache/orch/codex-latest.json` | `orch doctor` 가 GitHub 에서 읽은 Codex CLI 최신 버전을 적어 스킬을 열 때마다 네트워크를 부르지 않게 한다. | [`codex-latest.schema.ts`](../skills/orch/scripts/doctor/codex-latest.schema.ts) |
 | `~/.cache/orch/disk-notice.json` | 디스크 여유가 기준 아래라고 마지막으로 알린 시각을 적어 24시간 안에 다시 알리지 않게 한다. | [`disk-notice.schema.ts`](../skills/orch/scripts/loop/steps/disk-notice.schema.ts) |
 | `~/.cache/orch/distribute/ledger.json` | 이 맥이 다른 인스턴스로 넘겨 두고 끝나지 않은 기능을 적어 인스턴스마다의 상한을 모든 저장소가 함께 센다. | [`handoff-ledger.schema.ts`](../skills/orch/scripts/lib/distribution/handoff-ledger.schema.ts) |

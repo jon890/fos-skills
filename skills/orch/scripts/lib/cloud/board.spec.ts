@@ -337,6 +337,7 @@ test("보드에 올린 일을 적은 칸은 없거나 선택 칸이 빠진 옛 �
     null,
     [],
     { item: "a" },
+    { ...old, item: 1 },
     { ...old, branch: null },
     { ...old, asked: 1 },
     { ...old, copy: {} },

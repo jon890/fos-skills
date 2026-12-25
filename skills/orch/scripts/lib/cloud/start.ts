@@ -45,7 +45,7 @@ export function makeClone(slug: string): Verdict<{ dir: string }> {
   return done.code === 0 ? { ok: true, dir } : { ok: false, reason: `시작용 복사본을 만들지 못했다: ${firstLine(done.stderr)}` }
 }
 
-// 복사본을 원격 기본 브랜치의 지금 커밋에 맞춘다. 앞 시작이 남긴 변경은 버린다. 이 폴더는 시작에만 쓴다
+// 복사본을 원격 기본 브랜치의 지금 커밋에 맞춘다. 앞 시작이 남긴 변경은 버린다. 이 폴더는 세션을 시작하고 글을 보내는 데만 쓴다
 export function refreshClone(slug: string, base: string): Verdict<{ dir: string }> {
   const dir = cloudClone(slug)
   if (!existsSync(join(dir, ".git"))) return { ok: false, reason: "시작용 복사본이 없다. `orch worker cloud-setup` 을 먼저 실행한다" }

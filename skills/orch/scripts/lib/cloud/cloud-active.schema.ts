@@ -5,7 +5,7 @@ import { isObject } from "../../core/json.ts"
 export const STORED = {
   path: "~/.cache/orch/cloud/active/<해시>.json",
   summary: "동시 수에 셀 클라우드 작업이 있는 orch 루트 하나를 적어, 이 맥의 모든 저장소가 그 수를 함께 센다.",
-  cleanup: "셀 작업이 없으면 그 저장소의 루프가 지우고, 루트가 없어졌으면 세는 쪽이 지운다. 폴더를 지우면 루프가 다시 적을 때까지 맥 전체의 수가 적게 세어진다.",
+  cleanup: "셀 작업이 없으면 그 저장소의 클라우드 작업을 맡은 루프가 지우고, 루트가 없어졌으면 세는 쪽이 지운다. 폴더를 지우면 루프가 다시 적을 때까지 맥 전체의 수가 적게 세어진다.",
 }
 
 export type CloudActive = {

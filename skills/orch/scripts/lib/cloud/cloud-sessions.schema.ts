@@ -16,7 +16,7 @@ export const STORED = {
 export type CloudState = "starting" | "running" | "overdue" | "pr-open" | "ended"
 const STATES: readonly string[] = ["starting", "running", "overdue", "pr-open", "ended"] satisfies CloudState[]
 
-// 첫 CI 결과. checks 는 실패한 체크의 이름이다
+// PR 의 CI 결과. 첫 결과를 알린 뒤에는 다시 실패했을 때만 바꾼다. checks 는 실패한 체크의 이름이다
 export type CloudCi = { state: "passed" | "failed" | "pending"; checks: string[] }
 
 // PR 을 이 작업의 것으로 본 근거. mark 는 본문에 한 줄로 있는 작업 표시, address 는 본문에 있던 이 세션의 주소, branch 는 그 밖(브랜치 이름과 만든 시각, 글 안에 든 표시)이다.
@@ -65,7 +65,7 @@ export type CloudProblem = Omit<CloudOrder, "kind"> & {
 }
 
 export type CloudPass = {
-  // 고칠 것이 없다고 본 PR HEAD
+  // 판단할 때의 PR HEAD
   head: string
   at: number
   // 그때 본 값. 같은 값을 틱마다 다시 조회하지 않는다
@@ -136,13 +136,13 @@ export type CloudRecord = {
     ci?: true
     // PR 의 CI 가 오래 끝나지 않는다
     ciWait?: true
-    // 시작한 뒤 움직임이 없다
+    // 시작한 지 오래됐는데 원격에 브랜치도 PR 도 없다
     quiet?: true
     // 이어서 하라고 보낸 뒤에도 새 커밋이 없다
     idle?: true
     // 기한이 지났는데 PR 이 없다
     overdue?: true
-    // 시작하지 못했다
+    // 시작하지 못했다. 클라우드에서만 시작하는 작업(row.cloudOnly)은 알리지 않고 바로 적는다. 되풀이해 실패하면 대기열 단계가 알린다
     failed?: true
     // PR 의 base 가 지시서와 다르다
     base?: true
@@ -168,7 +168,7 @@ export type CloudRecord = {
   order?: CloudOrder
   // 종류마다 세션에 보낸 PR 의 문제. 풀린 것을 보면 지운다
   problems?: Partial<Record<ProblemKind, CloudProblem>>
-  // 문제는 있지만 세션이 고칠 것이 없다고 본 판단
+  // 문제는 있지만 지금 세션에 보내지 않기로 한 판단. 세션이 고칠 것이 없거나, 이미 보냈거나, 더 보내지 않기로 했을 때다
   passes?: Partial<Record<ProblemKind, CloudPass>>
   // 보낸 뒤 PR 작성자가 답글을 단 리뷰 스레드의 id. 메인에게 알렸고 다시 보내지 않는다
   answered?: string[]
@@ -241,7 +241,7 @@ function valid(row: unknown): row is CloudRecord {
 }
 
 // 배열이 아니거나 형식이 틀린 기록이 하나라도 있으면 null 이다. 맞는 것만 골라 읽으면 빠진 작업을 다시 시작한다.
-// 읽은 값을 그대로 돌려주므로 모르는 칸도 든다. actual, ci, notified 와 row 의 안쪽 칸, 지시의 outcome 과 kind 의 값은 확인하지 않는다
+// 읽은 값을 그대로 돌려주므로 모르는 칸도 든다. actual, ci, notified 의 안쪽 칸, row 의 id 말고 다른 칸, 지시의 outcome 과 kind 의 값은 확인하지 않는다
 export function parseCloudRecords(value: unknown): CloudRecord[] | null {
   return Array.isArray(value) && value.every(valid) ? value : null
 }

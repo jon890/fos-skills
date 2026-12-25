@@ -211,6 +211,9 @@ test("기록 하나의 칸 하나만 틀려도 목록 전체를 오류로 본다
   const pass = { head: "abc", at: 1, mark: "", why: "" }
   const problem = { head: "abc", count: 1, at: 1, outcome: "sent", result: "" }
   for (const broken of [
+    ...["id", "spec", "title", "branch", "model"].map((key) => ({ [key]: 1 })),
+    { prOnBoard: undefined },
+    { itemPending: undefined },
     { effort: undefined },
     { pr: "4" },
     { startedAt: null },
@@ -220,6 +223,7 @@ test("기록 하나의 칸 하나만 틀려도 목록 전체를 오류로 본다
     { ci: [] },
     { notified: null },
     { row: { id: "a" } },
+    { row: null },
     { prBy: "someday" },
     { prBy: null },
     { base: null },
@@ -230,7 +234,10 @@ test("기록 하나의 칸 하나만 틀려도 목록 전체를 오류로 본다
     { branchHead: { sha: "abc" } },
     { nudge: { at: 1 } },
     { problems: [] },
+    { problems: { ci: { ...problem, head: undefined } } },
+    { problems: { ci: { ...problem, count: "1" } } },
     { problems: { ci: { ...problem, movedAt: "1" } } },
+    { problems: { review: { ...problem, unread: [1] } } },
     { problems: { review: { ...problem, threads: [1] } } },
     { problems: { review: { ...problem, sentAt: { T1: "1" } } } },
     { problems: { review: { ...problem, noted: "T1" } } },
