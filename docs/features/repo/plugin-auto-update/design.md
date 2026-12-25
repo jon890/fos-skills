@@ -41,7 +41,7 @@
 
 갱신하기 전에 설정 폴더마다 `claude plugin marketplace update` 를 한 번 부른다. 마켓플레이스 사본이 낡아 있으면 `plugin update` 가 옛 버전을 최신으로 본다.
 
-마켓플레이스가 로컬 폴더(`known_marketplaces.json` 의 `directory`)면 Claude 는 그 폴더의 버전을 설치한다. 그래서 그 폴더가 뒤처졌고 고친 것 없는 main 이면 `git pull --ff-only` 를 먼저 돌린다(2026-12-06 에 더함). 이 동작은 스펙 REQ3, DECISION4 와 맞지 않아 어느 쪽이 맞는지 확인이 필요하다.
+마켓플레이스가 로컬 폴더(`known_marketplaces.json` 의 `directory`)면 Claude 는 그 폴더의 버전을 설치한다. 그래서 그 폴더가 뒤처졌고 고친 것 없는 main 이면 `git pull --ff-only` 를 먼저 돌린다(스펙 REQ3, DECISION4).
 
 ### 결과 기록
 
