@@ -117,13 +117,15 @@ function startFields(repo: string, item: BoardItem): Pick<Extract<BoardOp, { kin
 
 // 구현 단계의 배정을 담는 worker 줄의 이름. 지시서의 브랜치마다 하나라 다시 시작해도 같은 줄을 쓴다
 const stageRow = (branch: string): string => `cloud-${branch.replaceAll("/", "-")}`
-export const isStageRow = (worktree: string): boolean => worktree.startsWith("cloud-")
+// 클라우드 작업의 worker 줄로 보이는지. 이름이 같은 꼴인 맥 워크트리의 줄에는 dispatch 가 있다
+export const isStageRow = (row: { worktree: string; dispatch?: unknown }): boolean => row.worktree.startsWith("cloud-") && !row.dispatch
 
-// 클라우드 작업의 worker 줄에 이 브랜치의 PR 을 걸면 안 되는지. 그 작업의 PR 이 다른 브랜치의 다른 번호로 확인됐으면 이 PR 은 남의 것이다.
+// 클라우드 작업의 worker 줄에 이 브랜치의 PR 을 걸면 안 되는지. 그 작업이 다른 번호를 추적하는 동안에는 브랜치가 같아도 걸지 않는다.
+// 끝난 뒤에는 그 작업의 PR 이 다른 브랜치의 번호로 확인됐을 때만 막는다. 같은 브랜치의 PR 은 후속 PR 일 수 있다.
 // 줄의 브랜치는 지시서의 이름 그대로라, 가리지 않으면 보드 동기화가 새 번호로 바꾼 줄에 옛 번호를 다시 건다
 export function otherJobPr(records: CloudRecord[], items: string[], row: { worktree: string }, branch: string, pr: number): boolean {
   const job = latestJob(records, items, (one) => stageRow(one.specBranch) === row.worktree)
-  return job !== undefined && surePr(job) && job.pr !== pr && job.branch !== branch
+  return job !== undefined && job.pr !== null && job.pr !== pr && (job.state === "pr-open" || (surePr(job) && job.branch !== branch))
 }
 
 // pr 칸의 번호 목록. 숫자와 글로 적힌 같은 값을 같게 본다

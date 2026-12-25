@@ -72,7 +72,7 @@ export type CloudRecord = {
   // 이 작업의 PR 로 보드에 자동으로 적은 번호. 클라우드 PR 찾기나 보드 동기화(noteSyncedPr)가 적는다. 적기 전부터 보드에 있던 번호는 사람이 적었을 수 있어 이 칸에 두지 않는다.
   // oldPr 가 있는 동안에는 바꾸지 않는다. 옛 번호를 떼지 못했을 때 이 작업이 적은 것인지 다시 가려야 한다
   boardPr?: number
-  // 번호를 바꾸기 전의 PR(movePr). 보드에서 새 번호로 바꾸거나, 바꾸지 못한 이유를 알린 뒤에 지운다
+  // 번호를 바꾸기 전의 PR(movePr)이나, PR 을 찾기 전에 보드 동기화가 적은 다른 PR(foundPr). 보드에서 새 번호로 바꾸거나, 바꾸지 못한 이유를 알린 뒤에 지운다
   oldPr?: { number: number; branch: string }
   run: string | null
   ci: CloudCi | null
@@ -303,7 +303,9 @@ export function newCloudRecord(row: LaunchWait, spec: { path: string; title: str
   }
 }
 
+// 찾은 PR 을 적는다. 찾기 전에 보드 동기화가 같은 브랜치의 다른 PR 을 보드에 적었으면 그 번호를 oldPr 로 남겨, 번호를 바꾼 때와 같은 규칙으로 보드를 맞추게 한다
 export function foundPr(row: CloudRecord, pr: { number: number; branch: string }, now: number, by?: PrBasis): void {
+  if (row.pr === null && row.boardPr !== undefined && row.boardPr !== pr.number) row.oldPr = { number: row.boardPr, branch: row.specBranch }
   row.state = "pr-open"
   row.pr = pr.number
   if (by) row.prBy = by

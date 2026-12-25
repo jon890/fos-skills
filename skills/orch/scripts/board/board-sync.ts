@@ -1021,7 +1021,7 @@ export function main(argv: string[]): number {
         if (!found || (ownPrs().includes(String(found.number)) && !row?.["feature-steps"] && !(row?.["pr-row"] && !prNumbers(row.pr).has(String(found.number))))) return
         const itemIds = [id, ...absorbedIds(item)]
         // 클라우드 작업의 줄이면 그 작업의 PR 이 아닌 것을 걸지 않는다. 기록을 읽지 못하면 다음 틱에 다시 본다
-        if (row && isStageRow(row.worktree)) {
+        if (row && isStageRow(row)) {
           const jobs = q.cloudJobs()
           if (jobs === null || otherJobPr(jobs, itemIds, row, target, found.number)) return
         }

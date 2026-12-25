@@ -341,6 +341,70 @@ test("구현 단계의 PR 을 처음부터 다른 브랜치에서 찾았으면 �
   assert.equal(workerPr(), 3)
 })
 
+// 자기 PR 을 처음부터 찾는 때. early 는 남의 PR 이 작업을 시작하기 전에 열렸다는 뜻이고, 자기 PR 도 지시서의 브랜치일 수 있다
+for (const [name, early, branch] of [
+  ["함께 열려 있으면", false, "claude/a"],
+  ["시작하기 전에 열렸으면", true, "claude/a"],
+  ["자기 PR 과 브랜치 이름까지 같으면", true, "feat/a"],
+] as const) {
+  test(`남의 PR 이 ${name} 자기 PR 을 처음 찾은 틱에 보드 동기화가 적은 남의 번호를 바꾼다`, async () => {
+    for (const small of [true, false]) {
+      editCloudRecords(world.repo, (rows) => void rows.splice(0))
+      saveBoard(small ? plain() : staged())
+      seed({ item: "one" })
+      prs = [other(early ? { createdAt: "2026-01-01T00:00:00Z" } : {})]
+      sync()
+      assert.deepEqual([item().pr, record().pr, record().boardPr], [3, null, 3])
+      prs = [other({ createdAt: "2026-01-01T00:00:00Z" }), { ...real(), headRefName: branch }]
+      await run()
+      const numbers = () => (small ? [item().pr, texts()[0]] : [item().pr, workerPr(), (item()["pr-rows"] as { prs: { number: number }[] }[])[1].prs.map((one) => one.number)])
+      const want = small ? [9, "1. PR #9 머지"] : [9, 9, [9]]
+      assert.deepEqual([numbers(), record().pr, record().boardPr, record().oldPr, boardWarnings()], [want, 9, 9, undefined, []])
+      sync()
+      await run()
+      assert.deepEqual([numbers(), boardWarnings()], [want, []])
+    }
+  })
+}
+
+for (const first of [false, true]) {
+  test(`보드 동기화가 적은 뒤 사람이 PR 칸을 다른 번호로 고쳤으면 단계도 두고 한 번 알린다(${first ? "자기 PR 을 처음 찾은 때" : "번호를 바꾼 때"})`, async () => {
+    saveBoard(plain())
+    seed({ item: "one" })
+    prs = [other()]
+    sync()
+    if (!first) await run()
+    saveBoard({ ...item(), pr: 5 })
+    prs = first ? [real()] : [real(), other()]
+    await run()
+    await run()
+    assert.deepEqual([record().pr, item().pr, texts()], [9, 5, ["1. PR #3 머지"]])
+    assert.equal(boardWarnings().length, 1)
+    assert.match(boardWarnings()[0], /#3 .*PR 칸/)
+  })
+}
+
+test("사람이 PR 칸을 새 번호로 먼저 고쳤으면 단계의 번호만 맞추고 알리지 않는다", async () => {
+  saveBoard(plain())
+  seed({ item: "one" })
+  prs = [other()]
+  sync()
+  await run()
+  saveBoard({ ...item(), pr: 9 })
+  prs = [real(), other()]
+  await run()
+  assert.deepEqual([item().pr, texts(), boardWarnings()], [9, ["1. PR #9 머지"], []])
+})
+
+test("클라우드 작업 기록이 깨졌어도 이름이 cloud- 로 시작하는 맥 워크트리의 줄에는 PR 을 건다", () => {
+  const board = staged()
+  saveBoard({ ...board, workers: [{ ...board.workers[0], worktree: "cloud-tool", dispatch: "d1" }] })
+  prs = [other()]
+  world.run(() => saveText(stateFile(world.repo, "cloud-sessions.json"), "깨진 글"))
+  sync()
+  assert.equal(workerPr(), 3)
+})
+
 test("클라우드 작업 기록이 깨졌어도 보드 동기화는 번호를 잇는다", () => {
   saveBoard(plain())
   prs = [other()]

@@ -7,6 +7,7 @@
 //     이 작업을 인용만 한 PR 로 바꾸지 않게 처음 찾을 때보다 엄격한 근거만 쓴다(lib/cloud/track.ts 의 surePrOf).
 //     옛 PR 이 닫혀 끝난 기록도 보고, 보드 항목이 끝나지 않았으면 다시 추적한다. 항목이 끝났거나 없으면 새 PR 이 있다고 한 번 알리기만 한다. 표시나 세션 주소로 확인된 기록은 다시 찾지 않고, 목록을 읽지 못한 틱에는 바꾸지 않는다.
 //     번호를 바꾸면 보드의 옛 번호와 「PR 머지」 단계의 번호도 바꾼다(swapOnBoard). 자동으로 적은 번호(기록의 boardPr. 보드 동기화가 먼저 적은 번호도 든다)만 바꾸고, 사람이 적었는지 가릴 수 없으면 두고 오류 알림으로 한 번 알린다.
+//     PR 을 처음 찾았을 때 보드 동기화가 이미 다른 PR 의 번호를 적어 두었으면 그 번호도 같은 규칙으로 바꾼다(lib/cloud/records.ts 의 foundPr).
 //     메인이 끝낸 기록은 보드를 건드리지 않는다. 같은 항목과 지시서 브랜치로 더 늦게 시작한 작업이 있으면 보드 줄이 그 작업의 것이라 쓰지 않고 한 번 알린다(heldBoard).
 //     본문의 세션 주소는 번호와 근거를 적은 뒤에 지우고, 지우지 못했으면 다음 틱에 다시 지운다.
 //     담당 저장소의 작업은 cloud-covered.ts 가 linkCloudPrs 에 그 저장소의 PR 목록을 주어 돈다. cloudFirst 는 이 저장소의 번호만 담는다.
@@ -108,6 +109,8 @@ function swapOps(item: Item, row: CloudRecord, old: { number: number; branch: st
   if (row.boardPr !== old.number) return keep("사람이 적은 번호인지 가릴 수 없어")
   // 이 작업의 worker 줄과 PR 줄에는 settleCloudBoard 가 새 번호를 이미 걸었다. 옛 번호만 있는 줄은 다른 쪽이 붙인 것이다
   if (shared || workers.length || rows.some((one) => !one.prs.some((entry) => samePr(entry, repo, pr)))) return keep("다른 작업이나 줄도 그 번호를 써서")
+  // 옛 번호가 빠지고 새 번호도 없이 다른 값이 있으면 사람이 고친 것이다. 단계만 바꾸면 칸과 단계가 서로 다른 PR 을 가리킨다
+  if (!listed(item, old.number) && !listed(item, pr) && String(item.pr ?? "").trim()) return keep("사람이 PR 칸을 다른 값으로 고쳐")
   const ops: BoardOp[] = []
   const kept: string[] = []
   if (listed(item, old.number)) {
