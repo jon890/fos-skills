@@ -396,6 +396,7 @@ test("리뷰한 커밋이 지금 PR 커밋 목록에 없으면 앞 리뷰를 인
   assert.deepEqual(judge({ comments: [receipt(OLD)], commits: [HEAD] }), {
     ok: false,
     wait: `${BOT.login} 봇이 리뷰한 커밋이 지금 PR 커밋 목록에 없다. 현재 HEAD 의 영수증을 다시 받아야 한다`,
+    unlisted: true,
   })
   assert.equal(judgeTrustedBotReviews(HEAD, { reviews: [], comments: [receipt(OLD)], reviewThreads: [] }, trustedBots!).ok, false)
   assert.ok(judge({ comments: [receipt(HEAD)], commits: [HEAD] }).ok)
