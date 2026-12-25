@@ -12,12 +12,13 @@
 //         어느 Run 이든 살아 있는 dispatch 가 가리키는 지시서는 남긴다. 둘 중 하나라도 읽지 못하면 옮기지 않는다.
 //         다른 Run 의 worker 가 같은 워크트리에서 브랜치를 바꿔 다음 PR 을 하는 동안 옛 브랜치는 머지되고 워크트리가 없어 보인다
 //       - orch 루트 안이다(deleteSpecs)
+//     물을 브랜치의 PR 은 판정하기 전에 한 번에 묶어 읽는다(askedBranches). 묶음으로 읽지 못한 이름만 하나씩 읽는다.
 //     옮기기 전 `워크트리 없는 지시서 판정 <경로>: <근거>` 한 줄을 낸다.
 //     남기는 이유는 `워크트리 없는 지시서 남김 <경로>: <이유>` 로 낸다(기한 안이라 남기는 지시서는 줄 없이 남긴다)
 //
 import type { Args, Log, Pr, Sweep } from "./shared.ts"
 import type { StepContext, StepResult, StepState } from "./context.ts"
-import { branchTip, prList } from "./prs.ts"
+import { branchTip, prefetchHeads, prList } from "./prs.ts"
 import { allLiveSpecPaths, branchesOf, branchUnreadable, deleteSpecs, specCandidates, specsOnBranch } from "../../lib/spec/spec.ts"
 import { basename, dirname, join, resolve } from "node:path"
 import { launchesAt, allLaunches } from "../../lib/launch/launched.ts"
@@ -139,6 +140,18 @@ function followupPending(repo: string, pr: Pr): string | null {
   return loadFollowups(repo).some((f) => f.pr === Number(pr.number) && !f.done_at) ? `PR #${pr.number} 의 배포 뒤 할 일이 남았다` : null
 }
 
+// 판정이 PR 을 물을 브랜치. 브랜치를 읽지 못한 지시서는 묻지 않고, 워크트리가 남은 브랜치를 만나면 그 지시서의 판정이 끝나므로 그 앞까지만 묻는다.
+// 판정은 지시서를 다시 읽는다. 그사이 바뀐 지시서의 이름은 prList 가 하나씩 읽는다
+function askedBranches(files: readonly string[], checkedOut: ReadonlySet<string>): string[] {
+  return files.flatMap((file) => {
+    const text = readText(file)
+    if (text === null || branchUnreadable(text)) return []
+    const branches = branchesOf(text)
+    const end = branches.findIndex((branch) => checkedOut.has(branch))
+    return end < 0 ? branches : branches.slice(0, end)
+  })
+}
+
 // specs.ts 파일 맨 위 설명의 「워크트리 없는 지시서」. 판정 근거는 옮기기 전 한 줄로 낸다
 async function sweepStaleSpecs(repo: string, args: Args, checkedOut: Set<string>, specsDir: string | null, log: Log, specsDays: number, now: number): Promise<void> {
   if (!specsDir) return
@@ -172,8 +185,9 @@ async function sweepStaleSpecs(repo: string, args: Args, checkedOut: Set<string>
       return false
     }
   }
-  for (const name of names) {
-    const file = join(dir, name)
+  const files = names.map((name) => join(dir, name))
+  prefetchHeads(repo, askedBranches(files, checkedOut))
+  for (const file of files) {
     const text = readText(file)
     const unreadable = text === null ? "파일을 읽지 못했다" : branchUnreadable(text)
     if (text === null || unreadable) {
