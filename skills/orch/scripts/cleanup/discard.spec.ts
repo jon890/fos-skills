@@ -105,6 +105,74 @@ describe("orch cleanup discard", () => {
     }
   })
 
+  test("주 checkout 이 다른 브랜치를 쓰고 있어도 그 브랜치, 기준 브랜치, release 브랜치는 거부한다", async () => {
+    git("-C", fx.repo, "branch", "release/1.0", "main")
+    git("-C", fx.repo, "checkout", "-q", "-b", "in-main")
+    for (const [given, reason] of [
+      ["in-main", "주 checkout 이 쓰는 브랜치는 버리지 않는다"],
+      ["main", "기준 브랜치와 release/* 는 버리지 않는다: main"],
+      ["release/1.0", "기준 브랜치와 release/* 는 버리지 않는다: release/1.0"],
+    ]) {
+      const { code, out } = await discard(given)
+      assert.equal(code, 1, out)
+      has(out, reason)
+      assert.ok(branches().has(given))
+    }
+  })
+
+  test("열린 PR 의 base 로 쓰는 브랜치와 base 를 읽지 못한 저장소의 브랜치는 거부한다", async () => {
+    const path = leftover("base-of-pr")
+    fx.openBases = ["base-of-pr"]
+    const used = await discard(path)
+    assert.equal(used.code, 1, used.out)
+    has(used.out, "열린 PR 의 base 브랜치다: base-of-pr")
+    fx.openBases = []
+    fx.ghFailOn = ["baseRefName"]
+    const unread = await discard(path)
+    assert.equal(unread.code, 1, unread.out)
+    has(unread.out, "열린 PR 의 base 를 읽지 못했다")
+    exists(path, unread.out)
+  })
+
+  test("워크트리가 쓰는 브랜치 이름을 주면 그 워크트리와 함께 사라질 파일을 보인다", async () => {
+    const path = leftover("by-name")
+    const { code, out } = await discard("by-name")
+    assert.equal(code, 0, out)
+    has(out, `버릴 대상: ${path} (브랜치 by-name)`)
+    has(out, "draft.txt")
+  })
+
+  test("이 세션의 기준 폴더는 브랜치 이름으로 줘도 거부하고, 막는 명령을 이유 없이 넘으려 하면 지우지 않는다", async () => {
+    const path = leftover("session")
+    const { out } = await discard(path)
+    const confirm = ["--confirm", fingerprint(out)]
+    fx.env.ORCH_SESSION_CWD = path
+    for (const given of [path, "session"]) {
+      const base = await discard(given, ...confirm)
+      assert.equal(base.code, 1, base.out)
+      has(base.out, "이 세션의 기준 폴더")
+      exists(path, base.out)
+    }
+    delete fx.env.ORCH_SESSION_CWD
+    const guarded = await discard(path, ...confirm, "--not-main", " ")
+    assert.equal(guarded.code, 2, guarded.out)
+    has(guarded.out, "NOT-MAIN-REASON")
+    exists(path, guarded.out)
+  })
+
+  test("git 이 워크트리를 지우지 못하면 지웠다고 알리지 않고 브랜치와 기록을 그대로 둔다", async () => {
+    const path = leftover("undeletable")
+    const { out } = await discard(path)
+    const run = fx.git.run.bind(fx.git)
+    fx.git.run = (args, call) => (args.includes("worktree") && args.includes("remove") ? { code: 128, stdout: "", stderr: "fatal: 지울 수 없다\n", timedOut: false } : run(args, call))
+    const done = await discard(path, "--confirm", fingerprint(out))
+    assert.equal(done.code, 1, done.out)
+    has(done.out, "거부: fatal: 지울 수 없다")
+    lacks(done.out, "removed ")
+    exists(path, done.out)
+    assert.ok(branches().has("undeletable"))
+  })
+
   test("저장소의 before-cleanup 핸들러가 거부하면 워크트리를 남긴다", async () => {
     const path = leftover("hooked")
     const { out } = await discard(path)

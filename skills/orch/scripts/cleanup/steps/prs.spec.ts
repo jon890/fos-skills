@@ -2,6 +2,7 @@
 // 가짜 실행 파일, 상태와 공통 도우미는 tests/fixtures/cleanup-sweep.ts 가 소유한다.
 
 import assert from "node:assert/strict"
+import { writeFileSync } from "node:fs"
 import { beforeEach, describe, test } from "node:test"
 import { CLEANUP_GUIDE, CLEANUP_NEXT } from "../../lib/help/cleanup.ts"
 import { nextAction } from "../../lib/help/next.ts"
@@ -12,7 +13,7 @@ import { MemoryGitHub } from "../../../tests/fixtures/github-memory-model.ts"
 import { withGitHub } from "../../lib/github/port.ts"
 import { recordLaunch } from "../../lib/launch/launched.ts"
 import { withRun } from "../../lib/proc.ts"
-import { branches, exists, freshGoneBranch, fx, git, gone, has, inWorld, lacks, remoteBranches, route, runSweep, save, SCRIPT, worktree } from "../../../tests/fixtures/cleanup-sweep.ts"
+import { branches, exists, freshGoneBranch, fx, git, gone, has, inWorld, lacks, remoteBranches, route, runSweep, save, SCRIPT, squashMerge, worktree } from "../../../tests/fixtures/cleanup-sweep.ts"
 
 const LONG_LIVED = ["master", "develop", "dev", "staging", "production", "alpha", "beta", "release/1.0"]
 
@@ -378,11 +379,12 @@ describe("원격 브랜치를 모두 받지 못한 회차의 detached 워크트�
 describe("닫힌 PR 과 열린 PR 이 함께 있는 브랜치", () => {
   // 원격 브랜치가 사라졌고 커밋은 모두 기준에 있다. 같은 이름의 PR 이 둘이다
   const row = (number: number, state: string, headRefOid: string) => ({ number, state, headRefName: "me/both", headRefOid, baseRefName: "main", isCrossRepository: false })
-  function both(closed: string, open: { oid?: string; commits?: boolean }): { path: string; local: string } {
+  function both(closed: string, open: { oid?: string; commits?: boolean; last?: boolean }): { path: string; local: string } {
     const path = freshGoneBranch("me/both")
     const tip = git("-C", path, "rev-parse", "HEAD")
     const oid = open.oid ?? tip
-    fx.ghRaw["me/both"] = JSON.stringify([row(5, "OPEN", oid), row(3, closed, tip)])
+    const rows = [row(5, "OPEN", oid), row(3, closed, tip)]
+    fx.ghRaw["me/both"] = JSON.stringify(open.last ? rows.reverse() : rows)
     return { path, local: tip }
   }
 
@@ -409,6 +411,17 @@ describe("닫힌 PR 과 열린 PR 이 함께 있는 브랜치", () => {
     })
   }
 
+  test("다시 연 옛 PR 이 목록의 뒤에 있어도 먼저 나온 닫힌 PR 만 보고 지우지 않는다", async () => {
+    for (const closed of ["CLOSED", "MERGED"]) {
+      const { path } = both(closed, { last: true })
+      const out = await runSweep(["--apply"])
+      exists(path, out)
+      has(out, "PR OPEN")
+      git("-C", fx.repo, "worktree", "remove", path)
+      git("-C", fx.repo, "branch", "-D", "me/both")
+    }
+  })
+
   test("워크트리 없는 로컬 브랜치도 남긴다", async () => {
     const { path } = both("CLOSED", { oid: "f".repeat(40) })
     git("-C", fx.repo, "worktree", "remove", path)
@@ -418,6 +431,23 @@ describe("닫힌 PR 과 열린 PR 이 함께 있는 브랜치", () => {
 })
 
 describe("PR 을 읽지 못한 브랜치", () => {
+  test("열린 PR 의 head 와 조상 관계를 확인하지 못하면 다른 브랜치의 PR 로 보지 않고 남긴다", async () => {
+    const path = worktree("feat-noancestor")
+    const head = squashMerge("feat-noancestor", path)
+    // 커밋이 기준에 모두 들어가 PR 만이 남길 이유다
+    writeFileSync(`${fx.repo}/feat-noancestor0.txt`, "feat-noancestor")
+    git("-C", fx.repo, "add", "-A")
+    git("-C", fx.repo, "commit", "-q", "-m", "squash")
+    git("-C", fx.repo, "push", "-q", "origin", "main")
+    const later = pushCommit("later", head)
+    fx.prs["feat-noancestor"] = ["OPEN", later]
+    const run = fx.git.run.bind(fx.git)
+    fx.git.run = (args, call) => (args.includes("--is-ancestor") && args.at(-1) === later ? { code: 128, stdout: "", stderr: "fatal: unable to read\n", timedOut: false } : run(args, call))
+    const out = await runSweep(["--apply"])
+    exists(path, out)
+    has(out, "PR #1 이 이 브랜치의 것인지 확인하지 못했다")
+  })
+
   // 원격 브랜치가 사라졌고 커밋은 모두 기준에 있어 PR 만이 남길 이유인 워크트리
   test("이름이 비슷한 열린 PR 의 head 를 받지 못하면 PR 이 없다고 보지 않는다", async () => {
     const path = freshGoneBranch("me/unsure")
@@ -433,6 +463,32 @@ describe("PR 을 읽지 못한 브랜치", () => {
     const out = await runSweep(["--apply"])
     exists(path, out)
     has(out, "PR 조회 실패")
+  })
+})
+
+describe("열린 PR 의 base 목록이 잘린 저장소", () => {
+  // 원격 브랜치가 사라졌고 커밋이 모두 기준에 있어, 다른 열린 PR 의 base 인지만이 남길 이유다
+  beforeEach(() => {
+    // 목록을 한 번에 읽는 조회(lib/pr/pr-lookup.ts 의 openBases)만 실패시키고 이름 하나를 묻는 조회는 둔다
+    fx.ghFailOn = ["baseRefName,headRefName,headRefOid"]
+  })
+
+  test("이름마다 물어 열린 PR 의 base 면 남기고 아니면 치운다", async () => {
+    const parent = freshGoneBranch("parent")
+    const plain = freshGoneBranch("plain")
+    fx.openBases = ["parent"]
+    const out = await runSweep(["--apply"])
+    exists(parent, out)
+    has(out, "다른 열린 PR 의 base 이거나 조회 실패 (parent)")
+    gone(plain, out)
+  })
+
+  test("이름마다 묻는 조회도 실패하면 남긴다", async () => {
+    const path = freshGoneBranch("parent")
+    fx.ghFailOn.push("--base parent")
+    const out = await runSweep(["--apply"])
+    exists(path, out)
+    has(out, "다른 열린 PR 의 base 이거나 조회 실패 (parent)")
   })
 })
 

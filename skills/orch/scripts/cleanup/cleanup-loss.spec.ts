@@ -5,7 +5,7 @@ import assert from "node:assert/strict"
 import { existsSync, mkdirSync, symlinkSync, writeFileSync } from "node:fs"
 import { basename, dirname, join, relative } from "node:path"
 import { describe } from "node:test"
-import { branches, calls, exists, fx, git, gone, has, inWorld, lacks, remoteBranches, runSweep, save, squashMerge, worktree } from "../../tests/fixtures/cleanup-sweep.ts"
+import { branches, calls, exists, freshGoneBranch, fx, git, gone, has, inWorld, lacks, remoteBranches, runSweep, save, squashMerge, worktree } from "../../tests/fixtures/cleanup-sweep.ts"
 import { test } from "../../tests/helpers/repo-path-test.ts"
 import { recordLaunch } from "../lib/launch/launched.ts"
 import { withCleanupGitHub } from "../../tests/fixtures/cleanup-github.ts"
@@ -65,6 +65,23 @@ describe("안에 다른 워크트리가 있는 머지된 워크트리", () => {
     has(out, `건너뜀 ${outer}: 안에 다른 워크트리가 있다`)
     exists(note, out)
     lacks(calls(), "terminal close")
+  })
+
+  test("바깥에 Orca 터미널이 있거나 안쪽만 쓰이고 있으면 --kill-holders 여도 프로세스와 dispatch 를 그대로 두고 남긴다", async () => {
+    const { outer, note } = outerWithInner("feat-outer")
+    fx.workers = [{ dispatchId: "ctx_outer", workerState: "succeeded", agentTerminalHandle: "term_outer", resource: { worktreeId: `x::${outer}` } }]
+    const untouched = async () => {
+      const out = await runSweep(["--run", "run_x", "--kill-holders", "--apply"])
+      has(out, `건너뜀 ${outer}: 안에 다른 워크트리가 있다`)
+      exists(note, out)
+      for (const call of ["kill ", "terminal close", "worker-release"]) lacks(calls(), call)
+    }
+    fx.terminals = [{ handle: "term_outer", worktreePath: outer }]
+    fx.processes = [{ pid: 900_000_852, ppid: 1, cwd: outer, command: "node plugin.js" }]
+    await untouched()
+    fx.terminals = []
+    fx.processes = [{ pid: 900_000_851, ppid: 1, cwd: dirname(note), command: "claude" }]
+    await untouched()
   })
 
   test("--kill-holders 로 바깥의 프로세스를 끈 뒤에도 남긴다", async () => {
@@ -267,6 +284,52 @@ describe("머지 커밋에만 있는 변경", () => {
   })
 })
 
+describe("worker 검사용 브랜치(<worker 브랜치>-clean)", () => {
+  // worker 가 띄워진 feat 와 그 검사용 브랜치 feat-clean. 검사용 브랜치에는 워크트리가 없다
+  function scratch(push = false): void {
+    recordLaunch(fx.repo, { dispatch: "ctx_s", branch: "feat", worktree: worktree("feat"), terminal: null, run: null })
+    git("-C", fx.repo, "worktree", "remove", worktree("feat-clean", { push }))
+  }
+
+  // 그 브랜치의 변경을 해시가 다른 커밋으로 기준 브랜치에 넣는다
+  function pickIntoBase(name: string): void {
+    const parent = git("-C", fx.repo, "commit-tree", git("-C", fx.repo, "rev-parse", "origin/main^{tree}"), "-p", "origin/main", "-m", "앞선 커밋")
+    const picked = git("-C", fx.repo, "commit-tree", git("-C", fx.repo, "rev-parse", `${name}^{tree}`), "-p", parent, "-m", "옮긴 변경")
+    git("-C", fx.repo, "push", "-q", "origin", `${picked}:refs/heads/main`)
+  }
+
+  test("기준 브랜치에 없는 변경이 있으면 남기고, 모든 변경이 다른 커밋으로 들어갔으면 지운다", async () => {
+    scratch()
+    const kept = await runSweep(["--apply"])
+    has(kept, "건너뜀 브랜치 feat-clean: worker 검사용 브랜치지만 base 에 없는 변경이 있다")
+    assert.ok(branches().has("feat-clean"), kept)
+    pickIntoBase("feat-clean")
+    const out = await runSweep(["--apply"])
+    has(out, "브랜치 삭제 feat-clean (worker 검사용 브랜치, 모든 변경이 main 에 있다)")
+    assert.ok(!branches().has("feat-clean"), out)
+  })
+
+  test("원격에도 있거나 원격에 있는지 읽지 못하면 모든 변경이 기준 브랜치에 있어도 남긴다", async () => {
+    scratch(true)
+    pickIntoBase("feat-clean")
+    const pushed = await runSweep(["--apply"])
+    assert.ok(branches().has("feat-clean"), pushed)
+    git("-C", fx.repo, "push", "-q", "origin", "--delete", "feat-clean")
+    git("-C", fx.repo, "branch", "--unset-upstream", "feat-clean")
+    const run = fx.git.run.bind(fx.git)
+    fx.git.run = (args, call) => (args.includes("ls-remote") && args.includes("refs/heads/feat-clean") ? { code: 128, stdout: "", stderr: "fatal: 연결 실패\n", timedOut: false } : run(args, call))
+    const unread = await runSweep(["--apply"])
+    assert.ok(branches().has("feat-clean"), unread)
+  })
+
+  test("이름이 맞지 않는 브랜치는 변경이 모두 기준 브랜치에 있어도 검사용으로 보지 않는다", async () => {
+    scratch()
+    git("-C", fx.repo, "update-ref", "refs/heads/notes", "origin/main")
+    const out = await runSweep(["--apply"])
+    assert.ok(branches().has("notes"), out)
+  })
+})
+
 describe("머지된 PR 과 열린 PR 이 함께 쓰는 브랜치", () => {
   // 삭제 직전에 열린 PR 을 새로 읽는 조회의 필드. 이 조각으로 그 호출만 세거나 실패시킨다
   const FRESH = "headRefName,isCrossRepository"
@@ -309,6 +372,47 @@ describe("머지된 PR 과 열린 PR 이 함께 쓰는 브랜치", () => {
     has(out, "건너뜀 브랜치 feat-local: 열린 PR 을 다시 읽지 못했다")
     assert.ok(remoteBranches().has("feat-tree") && remoteBranches().has("feat-local"), out)
     assert.ok(branches().has("feat-local"), out)
+  })
+
+  test("열린 PR 목록이 한도에서 잘렸으면 목록에 없는 브랜치도 남긴다", async () => {
+    mergedBranch("feat-tree", true)
+    mergedBranch("feat-local", false)
+    fx.openHeads = Array.from({ length: 1000 }, (_, i) => `other-${i}`)
+    const out = await runSweep(["--apply"])
+    assert.ok(remoteBranches().has("feat-tree") && remoteBranches().has("feat-local"), out)
+    assert.ok(branches().has("feat-local"), out)
+  })
+
+  test("이름을 바꿔 본 원격 브랜치는 끝 커밋이 같아도 이 브랜치의 것으로 보고 지우지 않는다", async () => {
+    const path = mergedBranch("me/fix-login", true)
+    const head = git("-C", path, "rev-parse", "HEAD")
+    for (const name of ["fix-login", "fix/login"]) git("-C", fx.repo, "push", "-q", "origin", `${head}:refs/heads/${name}`)
+    const out = await runSweep(["--apply"])
+    gone(path, out)
+    assert.deepEqual(
+      ["me/fix-login", "fix-login", "fix/login"].map((name) => remoteBranches().has(name)),
+      [false, true, true],
+      out,
+    )
+  })
+
+  test("기준 브랜치에 들어갔는지 견주지 못하면 원격이 사라진 브랜치도 남긴다", async () => {
+    git("-C", fx.repo, "worktree", "remove", freshGoneBranch("feat-uncompared"))
+    const run = fx.git.run.bind(fx.git)
+    fx.git.run = (args, call) => (args.includes("cherry") ? { code: 128, stdout: "", stderr: "fatal: 실패\n", timedOut: false } : run(args, call))
+    const out = await runSweep(["--apply"])
+    assert.ok(branches().has("feat-uncompared"), out)
+  })
+
+  test("기준 브랜치에 없는 머지 커밋을 세지 못하면 원격이 사라진 브랜치도 남긴다", async () => {
+    git("-C", fx.repo, "worktree", "remove", freshGoneBranch("feat-uncounted"))
+    const run = fx.git.run.bind(fx.git)
+    fx.git.run = (args, call) =>
+      args.includes("rev-list") && !args.includes("--no-merges") && args.includes("refs/remotes/origin/main..refs/heads/feat-uncounted")
+        ? { code: 128, stdout: "", stderr: "fatal: 실패\n", timedOut: false }
+        : run(args, call)
+    const out = await runSweep(["--apply"])
+    assert.ok(branches().has("feat-uncounted"), out)
   })
 
   test("지울 브랜치가 여럿이어도 단계마다 한 번만 조회하고 모두 지운다", async () => {

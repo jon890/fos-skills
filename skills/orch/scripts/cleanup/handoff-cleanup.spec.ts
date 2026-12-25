@@ -198,6 +198,18 @@ test("실패한 작업의 지시서와 본문을 남기고 성공한 재시도 �
   assert.ok(!existsSync(file) && !existsSync(body))
 })
 
+test("실패한 작업의 지시서는 Run 을 적지 않은 옛 띄우기 기록으로도 찾아 남긴다", async () => {
+  const [recorded, byBranch, other] = ["recorded", "redo", "other"].map((name) => make(`.orch/specs/spec-${name}.md`, spec(name === "recorded" ? "first" : name, "item-done")))
+  const worktree = join(tmp, "old-worktree")
+  make(".orch/state/launched-workers/old.json", JSON.stringify({ dispatch: "old", run: null, worktree, spec: recorded, branch: "redo" }))
+  const tasks = [recorded, byBranch, other].map((file, i) => ({ id: `task-${i}`, status: "failed", spec: file }))
+  const failed = { runId: "A", taskId: "task-0", dispatchId: "old", dispatchStatus: "failed", resource: { worktreeId: `repo::${worktree}` } }
+  await ok(["--apply", "--run", "A"], { FAKE_RUN_TASKS: JSON.stringify({ A: tasks }), FAKE_WORKERS: JSON.stringify([failed]) })
+  assert.ok(existsSync(recorded), "띄우기 기록이 가리키는 지시서")
+  assert.ok(existsSync(byBranch), "띄우기 기록의 브랜치를 적은 지시서")
+  assert.ok(!existsSync(other))
+})
+
 test("띄우기 대기 중인 상대 경로 지시서를 남기고 끝난 요청의 지시서는 옮긴다", async () => {
   const queued = make(".orch/specs/spec-queued.md", spec("queued", "item-done"))
   const finished = make(".orch/specs/spec-finished.md", spec("finished", "item-done"))
@@ -761,8 +773,27 @@ describe("handoff-cleanup", () => {
     assert.equal(existsSync(done), false)
   })
 
-  test("관리 폴더 안의 오래된 csv 는 남기고 일반 폴더의 csv 는 옮긴다", async () => {
-    const protectedFiles = ["study", "feedback", "state", "hooks", "queue", "specs", "bin", "data"].map((name) => make(`.orch/${name}/old.csv`, "후보 데이터", 9))
+  test("끝나지 않은 보드 항목 이름으로 시작하는 폴더는 보드에 그 이름이 적혀 있지 않아도 기한이 지나 옮기지 않는다", async () => {
+    const [doing, done] = ["item-doing-report", "item-done-report"].map((name) => {
+      const file = make(`.orch/${name}/body.md`, "본문", 30)
+      age(dirname(file), 30)
+      return file
+    })
+    const r = await ok(["--apply"])
+    assert.equal(existsSync(doing), true, r.stdout)
+    assert.equal(existsSync(done), false, r.stdout)
+  })
+
+  test("공통 지시서와 지시서 이름이 아닌 문서는 끝난 브랜치를 적었어도 옮기지 않는다", async () => {
+    const kept = ["spec-common.md", "notes.md", "spec-finished.md.bak"].map((name) => make(`.orch/specs/${name}`, spec("finished", "item-done")))
+    const moved = make(".orch/specs/spec-finished.md", spec("finished", "item-done"))
+    const r = await ok(["--apply"])
+    for (const file of kept) assert.equal(existsSync(file), true, `${file}\n${r.stdout}`)
+    assert.equal(existsSync(moved), false, r.stdout)
+  })
+
+  test("관리 폴더와 모든 깊이의 bin 폴더 안의 오래된 csv 는 남기고 일반 폴더의 csv 는 옮긴다", async () => {
+    const protectedFiles = ["study", "feedback", "state", "hooks", "queue", "specs", "bin", "data", "scratch/bin"].map((name) => make(`.orch/${name}/old.csv`, "후보 데이터", 9))
     const ordinary = make(".orch/scratch/study/old.csv", "추출 데이터", 9)
     const dry = await ok(["--folder-days", "100"])
     assert.match(dry.stdout, /후보 \.orch\/scratch\/study\/old.csv/)
@@ -1065,6 +1096,13 @@ describe("handoff-cleanup", () => {
       assert.equal(existsSync(gone), false)
       assert.equal(existsSync(join(trash, ".orch/from-workers/pending/gone-worker/body.md")), true)
       for (const target of [alive, fresh]) assert.equal(existsSync(target), true, target)
+    })
+
+    test("워크트리 목록을 읽지 못하면 pending 폴더의 주인이 없다고 보지 않고 남긴다", async () => {
+      const pending = make(".orch/from-workers/pending/gone-worker/body.md", "대기", 9)
+      age(join(orch, "from-workers/pending/gone-worker"), 9)
+      await ok(["--apply"], { FAKE_RUN_TASKS: "{}", FAKE_WORKTREE_LIST_FAILS: "1" })
+      assert.equal(existsSync(pending), true)
     })
 
     test("--run 이면 pending 폴더를 옮기지 않는다", async () => {

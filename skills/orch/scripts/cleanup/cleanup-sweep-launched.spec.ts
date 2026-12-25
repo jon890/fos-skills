@@ -284,6 +284,28 @@ describe("PR 없이 끝난 워크트리", () => {
     }
   })
 
+  test("PR 을 읽지 못한 워크트리는 PR 없이 끝난 것으로 보지 않고 남긴다", async () => {
+    const path = worktree("feat-pr-unread", { commits: 0 })
+    ownTerminal(path)
+    fx.ghRaw["feat-pr-unread"] = "null"
+    const out = await runSweep(["--run", "run_x", "--apply"])
+    exists(path, out)
+    lacks(calls(), "terminal close")
+  })
+
+  test("base 보다 앞선 커밋을 세지 못하면 남긴다", async () => {
+    const path = worktree("feat-uncounted", { commits: 0 })
+    ownTerminal(path)
+    const run = fx.git.run.bind(fx.git)
+    fx.git.run = (args, call) =>
+      args.includes("rev-list") && args.includes("--count") && args.includes("origin/main..refs/heads/feat-uncounted")
+        ? { code: 128, stdout: "", stderr: "fatal: 실패\n", timedOut: false }
+        : run(args, call)
+    const out = await runSweep(["--run", "run_x", "--apply"])
+    exists(path, out)
+    has(out, "치우지 않는 이유:")
+  })
+
   test("커밋 안 된 변경이 있으면 남긴다", async () => {
     const path = worktree("meas-4", { commits: 0, push: false })
     writeFileSync(join(path, "wip.txt"), "x")
@@ -335,6 +357,37 @@ describe("PR 없이 끝난 워크트리", () => {
     has(pending, "worker 띄우기 대기 중 (resume-wait)")
     writeFileSync(file, JSON.stringify([{ ...row, outcome: { kind: "LAUNCH-WAIT-FAILED", text: "시작 실패" } }]))
     gone(path, await runSweep(["--run", "run_x", "--apply"]))
+  })
+
+  test("worker 띄우기를 기다리는 워크트리는 터미널을 닫지 않고, 정리하는 사이에 기다리기 시작했거나 detached 여도 남긴다", async () => {
+    const path = worktree("queued")
+    squashMerge("queued", path)
+    ownTerminal(path)
+    const detached = join(fx.wts, "queued-detached")
+    git("-C", fx.repo, "worktree", "add", "-q", "--detach", detached, "origin/main")
+    fx.workers.push({ dispatchId: "ctx_d", dispatchStatus: "completed", workerState: "succeeded", resource: { worktreeId: `x::${detached}` } })
+    const queue = join(fx.repo, ".orch", "queue")
+    mkdirSync(queue, { recursive: true })
+    const wait = (...paths: string[]) =>
+      writeFileSync(
+        join(queue, "launch-wait.json"),
+        JSON.stringify(paths.map((worktree, i) => ({ id: `wait-${i}`, command: "resume", spec: null, args: [], cwd: fx.repo, worktree, registeredAt: Date.now() }))),
+      )
+    wait(path, detached)
+    const queued = await runSweep(["--run", "run_x", "--apply"])
+    has(queued, `남김 ${path}: worker 띄우기 대기 중 (wait-0)`)
+    has(queued, `남김 ${detached}: worker 띄우기 대기 중 (wait-1)`)
+    exists(detached, queued)
+    lacks(calls(), "terminal close")
+    wait(detached)
+    // 터미널을 닫고 프로세스가 빠지기를 기다리는 사이에 새 worker 가 그 워크트리를 기다린다
+    fx.answers.set(join(fx.bin, "orca"), (args) => {
+      if (args[0] === "terminal" && args[1] === "close") wait(path, detached)
+      return null
+    })
+    const late = await runSweep(["--run", "run_x", "--apply"])
+    has(late, `남김 ${path}: worker 띄우기 대기 중 (wait-0)`)
+    exists(path, late)
   })
 
   test("클라우드에서 끝나지 않은 작업의 지시서는 정리가 지킬 목록에 넣고, 끝나면 뺀다", () => {
@@ -570,6 +623,17 @@ describe("상태 파일 보존 기한", () => {
     for (const target of kept) exists(target, out)
   })
 
+  test("PR 이 끝났어도 마무리가 돌고 있거나 그 PR 의 브랜치를 모르면 마무리 표시를 남긴다", async () => {
+    worktree("other-work", { push: false })
+    for (const pr of ["63", "64", "65"]) fx.prViews[pr] = { state: "MERGED", headRefName: `done-${pr}` }
+    delete fx.prViews["65"].headRefName
+    const marks = ["63", "64", "65"].map((pr) => file(`state/finish-started/${pr}`, "2026-10-01T10:00:00Z\n"))
+    file("queue/finish-63.pid", String(process.pid))
+    file("state/pr-claims/finish-64/owner", "{}")
+    const out = await runSweep(["--apply", "--trash", join(fx.tmp, "trash")])
+    for (const mark of marks) exists(mark, out)
+  })
+
   test("미리 보기 뒤 다시 열린 PR 의 로그와 마무리 표시는 남긴다", async () => {
     fx.env.ORCH_GH_CACHE = "1"
     fx.env.ORCH_GH_CACHE_TTL_SECONDS = "600"
@@ -650,6 +714,19 @@ describe("상태 파일 보존 기한", () => {
     has(out, "PR 1 의 worker 가 아직 살아 있다")
     ownTerminal(path)
     gone(review, await runSweep(["--apply", "--trash", trash]))
+  })
+
+  test("워크트리의 PR 을 읽지 못하면 살아 있는 worker 의 것인지 몰라 머지된 PR 의 from-workers 를 남긴다", async () => {
+    const path = worktree("feat-unread")
+    ownTerminal(path, { status: "dispatched", state: "running" })
+    fx.workers[0].taskId = "task_o"
+    fx.tasks = [{ id: "task_o", status: "dispatched", spec: "리뷰 지적을 반영한다" }]
+    fx.ghRaw["feat-unread"] = "null"
+    fx.prViews["1"] = { state: "MERGED" }
+    const review = file("from-workers/pr-1/review.md", "검토", 0)
+    const out = await runSweep(["--apply", "--trash", join(fx.tmp, "trash")])
+    exists(review, out)
+    has(out, "살아 있는 worker 의 PR 을 조회하지 못했다")
   })
 
   test("살아 있는 worker 의 워크트리가 여럿이어도 산출물의 PR 확인은 브랜치 이름을 한 번에 묻는다", async () => {

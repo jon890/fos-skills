@@ -26,9 +26,9 @@ function failMoves(code: string | null): void {
   syncBuiltinESMExports()
 }
 
-function migrate(): void {
+function migrate(apply = true): void {
   const git = (argv: string[]) => ({ code: argv.includes("rev-parse") ? 0 : 1, stdout: argv.includes("rev-parse") ? `${repo}/.git\n` : "", stderr: "", timedOut: false })
-  withRun(git, () => migrateLegacyNotices(repo, trash, true, (line) => logs.push(line)))
+  withRun(git, () => migrateLegacyNotices(repo, trash, apply, (line) => logs.push(line)))
 }
 
 const digest = () => (JSON.parse(readFileSync(state("notice-digest/R.json"), "utf8")) as { items: { kind: string; text: string }[] }).items.map(({ kind, text }) => [kind, text])
@@ -101,4 +101,28 @@ test("읽은 자리를 적지 못하면 알림을 쌓지 않고 남긴 이유를
   assert.ok(existsSync(state("loop-events/R.jsonl")))
   assert.equal(existsSync(state("notice-digest/R.json")), false)
   assert.equal(existsSync(state("wait")), false, "다른 정리는 계속한다")
+})
+
+test("어느 Run 의 알림인지 하나로 정하지 못하면 옛 알림 파일과 읽은 자리를 남긴다", () => {
+  // 옛 파일 이름은 Run 이름의 특수 문자를 밑줄로 바꿔 두 Run 이 같은 이름이 된다
+  const register = (file: string, run: string) => writeFileSync(state(`loop-runs/${file}.json`), JSON.stringify({ run, handle: null, registered_at: new Date().toISOString() }))
+  register("a", "x/1")
+  register("b", "x:1")
+  for (const name of ["x_1", "unknown"]) {
+    writeFileSync(state(`loop-events/${name}.jsonl`), JSON.stringify({ seq: 1, kind: "OLD", text: "row" }))
+    writeFileSync(state(`loop-events/${name}.cursor`), "0")
+  }
+  migrate()
+  for (const name of ["x_1", "unknown"]) {
+    assert.ok(logs.includes(`LEGACY-STATE-KEEP ${state(`loop-events/${name}.jsonl`)}: Run 을 알 수 없다`), logs.join("\n"))
+    for (const ext of ["jsonl", "cursor"]) assert.ok(existsSync(state(`loop-events/${name}.${ext}`)), `${name}.${ext}`)
+  }
+})
+
+test("미리 보기는 옛 알림을 쌓지도 옮기지도 않는다", () => {
+  migrate(false)
+  assert.ok(logs.includes("LEGACY-NOTICE R: 1"), logs.join("\n"))
+  assert.equal(existsSync(state("notice-digest/R.json")), false)
+  assert.equal(readFileSync(state("loop-events/R.cursor"), "utf8"), "1")
+  for (const rel of ["loop-events/R.jsonl", "wait/a.json"]) assert.ok(existsSync(state(rel)), rel)
 })
