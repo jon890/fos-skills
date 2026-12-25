@@ -107,7 +107,7 @@ export const CONFIG_DETAILS: Readonly<Record<string, string>> = {
     "label(키 나 키=값)과 name(이름 전체에 맞는 정규식) 중 하나 이상, 둘 다면 둘 다 맞아야 한다. name 에 이름 붙은 묶음 pid 가 있으면 그 프로세스가 없을 때만, 없으면 멈춘 컨테이너만 지운다. 검사 스크립트는 표식과 <이름>-<PID> 이름을 함께 붙인다",
   "docker.images": "repository(저장소 이름 전체 정규식)와 keep(남길 최근 태그 수). 컨테이너가 쓰는 이미지는 남긴다",
   "docker.shared_projects":
-    "이름이 정확히 같은 것만 맞아 fos-local-<슬롯> 은 지워진다. 이름 있는 볼륨도 지우지 않고 이름과 크기만 정리 출력에 낸다. compose 의 프로젝트 라벨이 없는 볼륨은 가리지 못해 지울 수 있다. 적지 않으면 그 프로젝트를 만든 워크트리의 정리가 컨테이너와 볼륨을 지울 수 있다",
+    "이름이 정확히 같은 것만 맞아 fos-local-<슬롯> 은 지워진다. 이름 있는 볼륨도 지우지 않고 이름과 크기만 정리 출력에 낸다. compose 의 프로젝트 라벨이 없는 이름 있는 볼륨은 여기에 적지 않아도 지우지 않는다. 적지 않으면 그 프로젝트를 만든 워크트리의 정리가 컨테이너와 볼륨을 지울 수 있다",
 
   "test_times.workflow": `.github/workflows 아래 파일 이름. 기준 브랜치에 push 로 돈 실행만 보고 skipped 로 끝난 job 이 있는 실행은 건너뛴다. ${NEW_BUNDLE}`,
   "test_times.artifact": "gh run download --pattern 에 주는 glob. 결과 파일의 artifact 이름과 다르면 기록을 찾지 못한다",
