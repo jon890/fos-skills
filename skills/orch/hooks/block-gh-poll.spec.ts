@@ -7,7 +7,7 @@ import { describe, test, type TestContext } from "node:test"
 import { tempDir } from "../../../modules/testkit/temp.ts"
 import { inProcess } from "../tests/helpers/in-process.ts"
 import { linkedWorktree, repoRunner } from "../tests/helpers/repo-git.ts"
-import { main } from "./block-gh-poll.ts"
+import { main, shortPolls } from "./block-gh-poll.ts"
 
 function makeRepo(t: TestContext, orch = true): string {
   const repo = tempDir("gh-poll-hook-", t)
@@ -70,6 +70,7 @@ const DENIED: Record<string, string[]> = {
     "while true; do gh pr checks 27; sleep 1m; done",
     "while true; do gh pr checks 27; sleep 1m 30s; done",
     "while true; do gh pr checks 27; sleep .5; done",
+    "while true; do gh pr checks 27; sleep 0; done",
     "gh run watch 5 --interval=119",
     "gh run watch 5 -i60",
   ],
@@ -79,6 +80,8 @@ const DENIED: Record<string, string[]> = {
     "while true; do if ! gh pr checks 27; then sleep 60; continue; fi; sleep 60; done",
     "while true; do case $(gh run view 5) in queued) sleep 60;; in_progress | 'x y') sleep 60;; *) sleep 5;; esac; done",
     "while true; do gh pr checks 27; if [ -f done ]; then sleep 200; break; fi; sleep 15; done",
+    "while true; do gh pr checks 27 && sleep 60 || sleep 90; done",
+    "while true; do if gh pr checks 27; then sleep 60; exit 0; fi; sleep 60; done",
   ],
   "case 의 이름표가 예약어와 같아도 막는다": [
     'while true; do s=$(gh run view 5); case "$s" in completed|done) break;; esac; sleep 30; done',
@@ -89,6 +92,7 @@ const DENIED: Record<string, string[]> = {
     'timeout "$T" gh pr checks 27 --watch',
     "timeout ${T:-600} gh run watch 5",
     "stdbuf -oL gh run watch 5",
+    "stdbuf -o L gh run watch 5",
     "while true; do setsid -f gh pr checks 27; sleep 30; done",
   ],
   "gh 의 watch 에 간격을 적지 않으면 기본값으로 보고 막는다": [
@@ -114,6 +118,10 @@ const PASSED: Record<string, string[]> = {
     "while true; do gh pr checks 27; if [ -f a ]; then sleep 60; sleep 60; fi; done",
     "while true; do gh pr checks 27; if [ -f a ]; then sleep 200; [ -f b ] && break; fi; sleep 5; done",
     "while true; do gh pr checks 27; [ -f a ] && continue; sleep 120; done",
+    "while true; do if sleep 100 && gh pr checks 27; then break; else sleep 60; fi; done",
+    "while true; do if sleep 90; gh pr checks 27; then sleep 10; else sleep 60; fi; done",
+    "while true; do gh pr checks 27; if [ -f a ]; then sleep 200; [ -f b ] && \\\n break; fi; sleep 5; done",
+    "while true; do gh pr checks 27; (cd a || exit 1); sleep 60; sleep 60; done",
   ],
   "간격을 알 수 없는 반복": [
     "while true; do gh pr checks 27; sleep $WAIT; done",
@@ -175,12 +183,28 @@ describe("PR 과 CI 상태의 반복 조회", () => {
     assert.notEqual(await denial(inputOf(command, worktree), worktree), null)
     assert.notEqual(await denial(inputOf(`cd ${orch} && ${command}`, plain), plain), null)
     assert.notEqual(await denial(inputOf(`cd "$DIR" && ${command}`, orch), orch), null)
+    for (const text of [`cd ${orch} && ${command} &`, `while true; do (cd ${plain} && gh pr checks 1); (cd ${orch} && gh pr checks 2); sleep 5; done`])
+      assert.notEqual(await denial(inputOf(text, plain), plain), null, text)
     for (const [text, cwd] of [
       [`cd ${plain} && ${command}`, orch],
       [`(cd ${orch} && ls); ${command}`, plain],
       [`${command}; cd ${orch}`, plain],
+      [`cd ${plain} && ${command} > log 2>&1 &`, orch],
+      [`cd ${orch} && ls & ${command}`, plain],
+      [`cd ${orch} | cat; ${command}`, plain],
     ])
       assert.equal(await denial(inputOf(text, cwd), cwd), null, text)
+  })
+
+  // 사전 확인이 이 판정을 훅 프로세스에서 부르므로 멈추면 다른 규칙의 거절까지 사라진다
+  test("case 갈래에 따옴표가 많은 낱말이 있어도 바로 판정한다", () => {
+    const data = JSON.stringify(Object.fromEntries(Array.from({ length: 2_000 }, (_, i) => [`k${i}`, i])))
+    for (const word of [`'${data}'`, data.replaceAll("{", "")]) {
+      const started = performance.now()
+      const polls = shortPolls(`while true; do s=$(gh run view 5); case "$s" in completed) data=${word}; break;; esac; sleep 30; done`, "/")
+      assert.equal(polls[0]?.seconds, 30)
+      assert.ok(performance.now() - started < 2_000)
+    }
   })
 
   test("Bash 가 아닌 도구와 읽지 못한 입력은 막지 않는다", async (t) => {

@@ -6,7 +6,7 @@
 //
 // 판정: 명령을 단순 명령으로 나눠(block-unqueued-heavy.ts 의 Lexer) 아래 둘 가운데 하나면 막는다.
 //     1. for, while, until 안에서 상태를 묻고, 같은 반복문의 sleep 이 한 바퀴에 가장 길어도 120초보다 짧다.
-//        이어서 도는 sleep 은 더하고, if 와 case 는 가장 오래 자는 갈래로 본다. continue 로 끝나는 갈래는 그 뒤의 sleep 을 더하지 않는다.
+//        이어서 도는 sleep 은 더하고, if 와 case 는 가장 오래 자는 갈래로 본다. continue, break, exit 로 끝나는 갈래는 그 뒤의 sleep 과 더하지 않는다.
 //        상태를 묻는 명령은 `gh pr checks|view|status`, `gh run list|view`, `gh api` 의 GET 가운데 경로에
 //        check-runs, check-suites, commits/*/status, actions/runs, pulls/<번호> 가 든 것이다. pulls/<번호>/reviews 처럼 그 아래 경로도 본다.
 //        while 과 until 의 조건은 바퀴마다 돌아 안으로 보고, for 의 목록은 한 번만 돌아 보지 않는다.
@@ -15,12 +15,12 @@
 //        반복문 안에 있어도 이 간격으로만 본다. 간격이 120초 이상인 watch 를 다시 띄우는 반복은 막지 않는다.
 //     `$( )` 와 `sh -c '글'` 안도 명령으로 본다. 따옴표 안의 글, 주석, heredoc 본문은 보지 않는다.
 //     걸리는 조회가 있을 때만 그 조회가 도는 폴더의 저장소가 orch 저장소인지 본다(lib/worktree-path.ts 의 repoUsesOrch). 아니면 통과시킨다.
-//     실행 폴더는 앞선 cd 를 따라간다. 괄호 안이나 파이프에 물린 cd 는 바깥 폴더를 바꾸지 않고, 옮길 폴더가 없거나 값에 변수가 있으면 세션 폴더로 본다.
+//     실행 폴더는 앞선 cd 를 따라간다. 괄호 안이나 `&` 로 띄운 묶음, 파이프에 물린 cd 는 바깥 폴더를 바꾸지 않고, 옮길 폴더가 없거나 값에 변수가 있으면 세션 폴더로 본다.
 //     한도는 저장소와 상관없이 함께 쓰므로 `-R` 로 다른 저장소를 물어도 막는다.
 //
 // 간격을 알 수 없으면 통과시킨다: sleep 이나 간격의 값이 변수일 때, 묻는 반복문의 sleep 이 그 안의 다른 반복문에 있을 때.
 //
-// 판정하지 못하는 것: 스크립트 파일 안의 반복, 셸 함수로 감싼 조회, 변수에 든 명령, eval, xargs, 셸에 넘기는 heredoc 본문, `watch` 명령, `$( )` 안의 case, zsh 의 repeat,
+// 판정하지 못하는 것: 스크립트 파일 안의 반복, 셸 함수로 감싼 조회, 변수에 든 명령, eval, xargs, 셸에 넘기는 heredoc 본문, `watch` 명령, `( )` 와 `$( )` 안의 case(Lexer 가 이름표의 `)` 를 괄호의 끝으로 읽는다), zsh 의 repeat,
 //     sleep 없이 되풀이하는 조회, run_in_background 로 한 번씩 다시 띄우는 조회.
 // 무심코 부르는 것을 막는 장치이고 보안 경계가 아니다.
 //
@@ -94,10 +94,12 @@ const UNIT: Record<string, number> = { "": 1, s: 1, m: 60, h: 3_600, d: 86_400 }
 // `sleep 1m 30s` 처럼 값이 여럿이면 더한다. 변수나 치환이 있으면 NaN 이다
 function sleepSeconds(args: string[]): number {
   if (args.length === 0) return NaN
-  return args.reduce((sum, arg) => {
+  const total = args.reduce((sum, arg) => {
     const found = /^(\d+\.?\d*|\.\d+)([smhd]?)$/.exec(arg)
     return sum + (found ? Number(found[1]) * UNIT[found[2]] : NaN)
   }, 0)
+  // 0 이면 sleep 이 없는 반복과 구분하지 못한다
+  return Math.max(1, total)
 }
 
 type Words = (typeof Lexer.prototype.commands)[number]["words"]
@@ -110,20 +112,21 @@ function innermost(words: Words): { words: Words; script: string | null } {
   const wrapper = /^(?:setsid|stdbuf)$/.test(basename(last[0].text))
   const duration = last[0].text.startsWith("$") && /^g?timeout$/.test(basename(inner.at(-2)?.[0].text ?? ""))
   if (!wrapper && !duration) return { words: last, script }
-  const next = last.findIndex((word, i) => i > 0 && !word.text.startsWith("-"))
+  // `stdbuf -o L` 은 옵션의 값을 띄어 쓴다
+  const next = last.findIndex((word, i) => i > 0 && !word.text.startsWith("-") && !/^-[ioe]$/.test(last[i - 1].text))
   return next < 0 ? { words: [], script } : innermost(last.slice(next))
 }
 
 type Poll = { name: string; seconds: number; dir: string }
 
-// 갈래나 묶음 하나에서 자는 시간. longest 는 끝난 갈래 가운데 가장 긴 것, ended 는 지금 갈래가 continue, break 로 끝났는가다
-type Block = { kind: "if" | "case" | "{"; scope: number; now: number; longest: number; ended: boolean }
+// 갈래나 묶음 하나에서 자는 시간. start 는 어느 갈래로 가든 도는 if 조건에서 잔 시간, longest 는 끝난 갈래 가운데 가장 긴 것, ended 는 지금 갈래가 continue, break 로 끝났는가다
+type Block = { kind: "if" | "case" | "{"; scope: number; start: number; now: number; longest: number; ended: boolean }
 
 // 반복문 하나. 한 바퀴에 자는 시간을 가장 오래 자는 갈래로 센다. 알 수 없으면 NaN 이고, Math.max 와 덧셈이 그대로 옮긴다
 class Loop {
   // 바퀴마다 도는 자리에 들어왔는가. for 는 do 부터다
   running: boolean
-  asked: { name: string; dir: string } | null = null
+  readonly asked: { name: string; dir: string }[] = []
   readonly outer: Loop | null
   private now = 0
   private longest = 0
@@ -152,7 +155,12 @@ class Loop {
   }
 
   open(kind: Block["kind"], scope: number): void {
-    this.blocks.push({ kind, scope, now: 0, longest: 0, ended: false })
+    this.blocks.push({ kind, scope, start: 0, now: 0, longest: 0, ended: false })
+  }
+
+  // if 의 조건이 끝났다
+  then(): void {
+    if (this.block?.kind === "if") this.block.start = this.block.now
   }
 
   // 다음 갈래로 넘어간다
@@ -160,17 +168,19 @@ class Loop {
     const { block } = this
     if (block?.kind !== kind) return
     block.longest = Math.max(block.longest, block.ended ? 0 : block.now)
-    block.now = 0
+    block.now = block.start
     block.ended = false
   }
 
   close(kind: Block["kind"]): void {
     if (this.block?.kind !== kind) return
     this.branch(kind)
-    this.add(this.blocks.pop()?.longest ?? 0)
+    const { longest, start } = this.block
+    this.blocks.pop()
+    this.add(Math.max(longest, start))
   }
 
-  // continue 와 break. always 는 `&&` 나 `||` 뒤가 아니라 이 갈래에서 반드시 도는가다
+  // 이 바퀴나 반복이 끝난다. again 은 다음 바퀴로 가는 continue 인가, always 는 `&&` 나 `||` 뒤가 아니라 이 갈래에서 반드시 도는가다
   leave(again: boolean, always: boolean): void {
     if (again)
       this.longest = Math.max(
@@ -182,27 +192,39 @@ class Loop {
 }
 
 const LOOPS = new Set(["for", "select", "while", "until"])
-const LEADING = new Set(["then", "!", "time"])
-// `case` 의 이름표 `a)`, `a | "b")`
-const LABEL = /(?:"[^"]*"|'[^']*'|[^\s;&|()])+[ \t]*(?:\|[ \t]*(?:"[^"]*"|'[^']*'|[^\s;&|()])+[ \t]*)*\)/y
+const LEADING = new Set(["!", "time"])
+const LEAVING = new Set(["continue", "break", "exit", "return"])
+// `case` 의 이름표 `a)`, `a | "b")`. 갈래마다 받는 첫 글자가 달라 되짚지 않는다. 겹치면 따옴표가 많은 명령에서 훅이 멈춘다
+const LABEL = /(?:"[^"]*"|'[^']*'|[^\s;&|()"'])+[ \t]*(?:\|[ \t]*(?:"[^"]*"|'[^']*'|[^\s;&|()"'])+[ \t]*)*\)/y
 
 function isLabel(command: string, at: number): boolean {
   LABEL.lastIndex = at
   return LABEL.test(command)
 }
 
+// 명령 바로 앞의 연결자를 볼 글
+const textBefore = (command: string, start: number) =>
+  command
+    .slice(Math.max(0, start - 100), start)
+    .replaceAll("\\\n", " ")
+    .trimEnd()
+
+// 괄호나 명령 치환(scope) 하나의 상태. loops 의 첫 칸은 그 괄호를 감싼 반복문이고 나머지는 안에서 열린 반복문이다
+// back 은 `&` 로 띄운 묶음 안에서 cd 했을 때 묶음이 끝나면 돌아갈 폴더, chained 는 `&&` 와 `||` 로 이은 묶음에서 앞서 잔 시간이다
+type Scope = { loops: (Loop | null)[]; dir: string; back: string | null; chained: number }
+
 // command 의 되풀이하는 조회를 polls 에 모은다. outer 는 이 글을 돌리는 바깥 반복문, session 은 세션 폴더다
 function collect(command: string, outer: Loop | null, cwd: string, session: string, polls: Poll[]): void {
   const lexer = Lexer.read(command)
   if (!lexer) return
   const found: Loop[] = []
-  // 괄호나 명령 치환(scope)마다 열린 반복문과 실행 폴더. loops 의 첫 칸은 그 괄호를 감싼 반복문이다
-  const scopes = new Map<number, { loops: (Loop | null)[]; dir: string }>()
-  const at = (scope: number) => {
+  const scopes = new Map<number, Scope>()
+  const at = (scope: number): Scope => {
     let state = scopes.get(scope)
     if (!state) {
       const parent = lexer.parents.get(scope)
-      state = parent === null || parent === undefined ? { loops: [outer], dir: cwd } : { loops: [current(parent)], dir: at(parent).dir }
+      const top = parent === null || parent === undefined
+      state = { loops: [top ? outer : current(parent)], dir: top ? cwd : at(parent).dir, back: null, chained: 0 }
       scopes.set(scope, state)
     }
     return state
@@ -210,9 +232,16 @@ function collect(command: string, outer: Loop | null, cwd: string, session: stri
   const current = (scope: number): Loop | null => at(scope).loops.findLast((loop) => loop === null || loop.running) ?? null
 
   // 명령 치환 안의 명령이 그것을 감싼 명령보다 먼저 담긴다. 적힌 순서로 봐야 `until [ "$(gh ...)" ]` 의 조회가 반복문 안에 든다
-  for (const { words: all, scope, detached } of lexer.commands.toSorted((a, b) => a.words[0].start - b.words[0].start)) {
+  const commands = lexer.commands.toSorted((a, b) => a.words[0].start - b.words[0].start)
+  for (const [index, { words: all, scope, detached }] of commands.entries()) {
     const state = at(scope)
     const { loops } = state
+    const before = textBefore(command, all[0].start)
+    if (!/(?:&&|\||\|&)$/.test(before)) {
+      state.chained = 0
+      state.dir = state.back ?? state.dir
+      state.back = null
+    }
     let words = all
     const block = current(scope)?.block
     if (block?.kind === "case" && block.scope === scope && words.length === 1 && isLabel(command, words[0].start)) {
@@ -239,7 +268,8 @@ function collect(command: string, outer: Loop | null, cwd: string, session: stri
       } else if (word === "done") {
         if (loops.length > 1) loops.pop()
         words = []
-      } else if (word === "if" || word === "{") loop?.open(word, scope)
+      } else if (word === "then") loop?.then()
+      else if (word === "if" || word === "{") loop?.open(word, scope)
       else if (word === "elif" || word === "else") loop?.branch("if")
       else if (word === "fi") loop?.close("if")
       else if (word === "}") loop?.close("{")
@@ -258,26 +288,34 @@ function collect(command: string, outer: Loop | null, cwd: string, session: stri
     const { words: inner, script } = innermost(executed(words).words)
     if (script !== null) collect(script, loop, state.dir, session, polls)
     const [program = "", ...args] = inner.map((word) => word.text)
-    if (program === "cd" && !detached) {
+    if (program === "cd") {
+      const next = commands[index + 1]?.words[0].start ?? command.length
+      const joined = /(?:&&|\|\|)$/.test(textBefore(command, next)) && !/(?:^|[^|])\|&?$/.test(before)
+      // 파이프에 물린 cd 는 뒤 명령의 폴더를 바꾸지 않는다. `&` 로 띄운 묶음의 cd 는 그 묶음 안에서만 이어진다
+      if (detached && !joined) continue
+      if (detached) state.back ??= state.dir
       const target = args.find((arg) => !/^-[LPe@-]+$/.test(arg)) ?? "~"
       const moved = resolvePath(state.dir, target)
       state.dir = target === "-" || /[$`]/.test(target) || !existsSync(moved) ? session : moved
-    } else if (program === "continue" || program === "break") {
-      const before = command.slice(Math.max(0, all[0].start - 50), all[0].start).trimEnd()
-      loop?.leave(program === "continue", !/(?:&&|\|\|)$/.test(before))
+    } else if (LEAVING.has(program)) {
+      // 괄호 안에서는 그 괄호만 끝난다
+      if (loops.length > 1) loop?.leave(program === "continue", !/(?:&&|\|\|)$/.test(before))
     } else if (basename(program) === "sleep") {
-      loop?.add(sleepSeconds(args))
+      const seconds = sleepSeconds(args)
+      // `a && sleep 60 || sleep 90` 은 하나만 돈다
+      loop?.add(before.endsWith("||") ? Math.max(0, seconds - state.chained) : seconds)
+      state.chained = Math.max(state.chained, seconds)
       // 안쪽 반복문이 몇 바퀴 도는지 몰라 바깥 반복문의 간격은 알 수 없다
       for (let up = loop?.outer; up; up = up.outer) up.unknown()
     } else if (/(?:^|\/)gh$/.test(program)) {
       const asked = askedBy(args)
       if (!asked) continue
       if (asked.watch !== null) polls.push({ name: asked.name, seconds: asked.watch, dir: state.dir })
-      else for (let up = loop; up; up = up.outer) up.asked ??= { name: asked.name, dir: state.dir }
+      else for (let up = loop; up; up = up.outer) up.asked.push({ name: asked.name, dir: state.dir })
     }
   }
   // 자지 않는 반복은 여러 PR 을 한 번씩 도는 것일 수 있어 뺀다
-  for (const { asked, seconds } of found) if (asked && seconds > 0) polls.push({ ...asked, seconds })
+  for (const { asked, seconds } of found) if (seconds > 0) polls.push(...asked.map((one) => ({ ...one, seconds })))
 }
 
 // 120초보다 짧은 간격으로 되풀이하는 조회들. 저장소는 보지 않는다
