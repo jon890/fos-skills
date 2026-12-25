@@ -1148,7 +1148,12 @@ export function decideSettings(
   }
   const { chosen, reason } = choice
   const { agent, model, effort, generation } = chosen
-  if (hookWarning) warnings.push(hookWarning(`같은 등급 ${[agent, model].filter(Boolean).join(" ")} 로 바꿨다`))
+  if (hookWarning) {
+    const [from, to] = [gradeOf(MODEL_TABLE, initial), gradeOf(MODEL_TABLE, chosen)]
+    // 등급이 높아졌거나 표에 없어 견줄 수 없으면 등급을 말하지 않는다
+    const grade = from === null || to === null || to > from ? "" : to === from ? "같은 등급 " : "등급이 낮은 "
+    warnings.push(hookWarning(`${grade}${[agent, model].filter(Boolean).join(" ")} 로 바꿨다`))
+  }
   // 결제나 잠금 경로의 일도 한도 때문에 멈추지 않고 Grok 으로 대체한다(usage-limit 스펙 DECISION11). 대체 사실은 이 경고와 candidateOverride 기록으로 보인다
   const risky = reason && agent === "grok" && requested.agent !== "grok" ? riskyWord(text) : null
   if (risky) {

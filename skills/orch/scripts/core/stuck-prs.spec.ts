@@ -145,6 +145,12 @@ describe("마지막 움직임과 도는 CI", () => {
     assert.equal(lastMove(updated, [check({})], HEAD, ["2026-12-24T10:00:00Z"]), Date.parse("2026-12-24T10:00:00Z"))
   })
 
+  test("밀리초로 적은 시각도 함께 세고, PR 갱신보다 이르면 바꾸지 않는다", () => {
+    const updated = Date.parse("2026-12-24T08:00:00Z")
+    assert.equal(lastMove("2026-12-24T08:00:00Z", [], HEAD, [updated + MIN, "2026-12-24T07:00:00Z"]), updated + MIN)
+    assert.equal(lastMove("2026-12-24T08:00:00Z", [], HEAD, [updated - MIN]), updated)
+  })
+
   test("PR 갱신 시각을 읽지 못하면 다른 시각이 있어도 모르는 것이다", () => {
     for (const at of [undefined, "", "x"]) assert.equal(lastMove(at, [check({})], HEAD), null)
   })

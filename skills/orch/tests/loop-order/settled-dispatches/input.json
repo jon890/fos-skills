@@ -54,6 +54,13 @@
         "stdout": "{\"ok\":true,\"result\":{\"repos\":[]}}\n"
       },
       {
+        "args": [
+          "worktree",
+          "ps"
+        ],
+        "stdout": "{\"ok\":true,\"result\":{\"worktrees\":[],\"truncated\":false}}\n"
+      },
+      {
         "stdout": "{\"ok\":true,\"result\":{\"messages\":[],\"workers\":[],\"runs\":[],\"page\":{},\"message\":{\"id\":\"notice\"},\"scope\":{\"source\":\"all\"}}}\n"
       }
     ],

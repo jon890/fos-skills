@@ -753,11 +753,12 @@ describe("시작 전 모델 한도", () => {
     writeFileSync(spec, `# 일\n허락: push\nworker 선택: \`${agent}\` \`${model}\` effort \`${effort}\`. 행: ${row}. 이유: 테스트.${outside}`)
   const OUTSIDE = " 후보 밖: 사용자 지정."
 
-  for (const [model, effort, row, outside] of [
-    ["gpt-6.3-astra", "medium", "hard-design", ""],
-    ["gpt-6.3-astra", "medium", "impl-hard", ""],
-    ["gpt-6.2-sol", "high", "impl-explore", OUTSIDE],
-    ["gpt-6.2-sol", "medium", "impl-explore", ""],
+  // grade 는 요청한 모델의 등급과 견준 말이다. grok-4.7 은 3등급이고 astra 는 4, sol high 는 3, sol medium 은 2등급이다
+  for (const [model, effort, row, outside, grade] of [
+    ["gpt-6.3-astra", "medium", "hard-design", "", "등급이 낮은 "],
+    ["gpt-6.3-astra", "medium", "impl-hard", "", "등급이 낮은 "],
+    ["gpt-6.2-sol", "high", "impl-explore", OUTSIDE, "같은 등급 "],
+    ["gpt-6.2-sol", "medium", "impl-explore", "", ""],
   ] as const) {
     test(`Claude 가 모두 소진되고 Codex 가 hook 승인을 기다리면 Grok 으로 띄운다: ${row} ${model} ${effort}`, async () => {
       hookWait({ claude: 100, fable: 100 })
@@ -768,7 +769,9 @@ describe("시작 전 모델 한도", () => {
       assert.equal(override(r)?.agent, "grok")
       assert.match(override(r)?.reason ?? "", /^한도: /)
       // 처음 고른 Claude 가 아니라 실제로 띄운 조합을 적는다
-      assert.match(r.stderr, /^경고: Codex 계정 홈의 hook 이 신뢰를 기다려\(x@market 1개\(untrusted\)\) 같은 등급 grok grok-4\.7 로 바꿨다\. .* codex 를 한 번 열어/m)
+      const warning = r.stderr.split("\n").find((line) => line.startsWith("경고: Codex 계정 홈의 hook")) ?? ""
+      assert.ok(warning.startsWith(`경고: Codex 계정 홈의 hook 이 신뢰를 기다려(x@market 1개(untrusted)) ${grade}grok grok-4.7 로 바꿨다. `), r.stderr)
+      assert.match(warning, / codex 를 한 번 열어/)
       assert.doesNotMatch(r.stderr, /claude .*로 바꿨다/)
     })
   }

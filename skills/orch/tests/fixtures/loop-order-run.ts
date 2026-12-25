@@ -39,7 +39,7 @@ function cases(): Record<string, Input> {
           { args: ['check', 'r1'], stdout: envelope({ messages: [question] }) },
           { args: ['check', 'r2'], stdout: envelope({ messages: [] }) },
           { args: ['terminal', 'read'], stdout: envelope({ lines: [] }) },
-          { args: ['repo', 'list'], stdout: envelope({ repos: [] }) },
+          { args: ['repo', 'list'], stdout: envelope({ repos: [] }) }, { args: ['worktree', 'ps'], stdout: envelope({ worktrees: [], truncated: false }) },
           { stdout: envelope({ messages: [], workers: [], runs: [], message: { id: 'notice' }, page: {}, scope: { source: 'all' } }) },
         ],
         gh: offline ? [{ code: 1, stderr: 'offline\n' }] : [
@@ -57,7 +57,7 @@ function cases(): Record<string, Input> {
     { args: ['worker-list', 'r2'], stdout: envelope({ workers: [], page: {}, scope: { source: 'flag' } }) },
     { args: ['check', '--all'], stdout: envelope({ messages: [] }) },
     { args: ['check', 'r1'], stdout: envelope({ messages: Array.from({ length: 6 }, (_, i) => ({ ...question, id: `q${i}`, from_handle: `term_r1-${i}`, dispatch_id: `d-r1-${i}` })) }) },
-    { args: ['repo', 'list'], stdout: envelope({ repos: [] }) },
+    { args: ['repo', 'list'], stdout: envelope({ repos: [] }) }, { args: ['worktree', 'ps'], stdout: envelope({ worktrees: [], truncated: false }) },
     { stdout: envelope({ messages: [], workers: [], runs: [], page: {}, message: { id: 'notice' }, scope: { source: 'all' } }) },
   ]
   settled.rules.gh = [{ args: ['pr', 'list'], stdout: '[]\n' }, { stdout: '[]\n' }]
