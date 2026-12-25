@@ -179,6 +179,7 @@ describe("worker 가 저장된 도구 출력을 셸로 읽는 명령", () => {
     ["옮겨 간 폴더에서 -I 로 뺀 eza", "cd <설정>/projects/-repo && eza --tree -I tool-results"],
     ["옮겨 간 폴더에서 -I 로 뺀 du", "cd <설정>/projects && du -h -I tool-results"],
     ["세션 폴더에서 -I 로 뺀 tree", `cd <설정>/${SESSION} && tree -I tool-results`],
+    ["세션 폴더에서 -- 를 둔 실행 도구로 감싸 -I 로 뺀 tree", `cd <설정>/${SESSION} && env -- tree -I tool-results`],
     ["세션 폴더에서 등호로 붙여 뺀 eza", `cd <설정>/${SESSION} && eza --tree --ignore-glob=tool-results`],
     ["옮겨 간 폴더에서 묶어 쓴 옵션에 줄 길이를 주고 이름을 찾는 rg", "cd <설정>/projects/-repo && rg -nM 200 tool-results s1.jsonl"],
     ["옮겨 간 폴더에서 묶어 쓴 옵션에 종류를 주고 이름을 찾는 rg", "cd <설정>/projects/-repo && rg -nt json tool-results"],

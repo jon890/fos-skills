@@ -201,12 +201,11 @@ function savedOutput(command: string, cwd: string | null, folders: string[], var
     const values = words.map(valueOf)
     const dir = dirOf(scope)
     const { texts, picked, places } = readingOf(values, program)
-    const operands = values.includes("--") ? values.indexOf("--") : values.length
     for (const [i, value] of values.entries()) {
       const attached = /^-[\w-]*=([^]*)$/.exec(value)?.[1]
       const named = (attached ?? value) === FOLDER
-      // `-` 하나, `--` 와 그 뒤의 낱말, `-` 로 시작하는 검색어는 값을 받는 옵션이 아니다
-      const optionValue = attached !== undefined || (i - 1 < operands && !texts.has(i - 1) && /^-./.test(values[i - 1] ?? ""))
+      // `-` 와 `--`, `--` 바로 다음 낱말, `-` 로 시작하는 검색어는 값을 받는 옵션이 아니다. 실행 도구의 `--` 도 있어 그 뒤를 모두 빼지는 않는다
+      const optionValue = attached !== undefined || (values[i - 2] !== "--" && !texts.has(i - 1) && /^-(?!-?$)/.test(values[i - 1] ?? ""))
       const path = texts.has(i) || (named && optionValue) ? null : pathOf(attached ?? value, dir)
       if (path !== null && isSaved(path, folders, named)) return path
     }
