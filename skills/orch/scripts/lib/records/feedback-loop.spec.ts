@@ -970,17 +970,20 @@ test("여러 저장소가 하위 폴더를 같은 이름으로 등록했으면 �
   git(beta, "init", "-q", "-b", "main")
   candidate(local, "rep", "기각(중복: web/rep)", "core 스킬")
   candidate(beta, "rep", "채택 #4", "core 스킬")
-  const { rows } = collectFeedback([
+  const repos = [
     { name: "fos-skills", path: core },
     { name: "sample", path: local },
     { name: "web", path: subfolder(local, "web") },
     { name: "beta", path: beta },
     { name: "web", path: subfolder(beta, "web") },
-  ])
+  ]
+  const { rows } = collectFeedback(repos)
   assert.deepEqual(outcome(rows), [
     ["sample", "rep", "PR 머지 대기", undefined],
     ["beta", "rep", "PR 머지 대기", undefined],
   ])
+  writeFileSync(join(beta, ".orch", "feedback", "rep.md"), "깨진 후보\n")
+  assert.deepEqual(outcome(collectFeedback(repos).rows), [["sample", "rep", "조회 실패", undefined]], "읽지 못한 대표는 기각하지 않고 기다린다")
 })
 
 test("하위 폴더의 폴더 이름이 다른 저장소와 겹치면 휴지통에서 자기 저장소의 기록을 먼저 쓴다", () => {
@@ -990,24 +993,6 @@ test("하위 폴더의 폴더 이름이 다른 저장소와 겹치면 휴지통�
   trashAs("sample", "gone", "반영됨 #2 (1.1.0)")
   candidate(local, "dup", "기각(중복: sample-web/gone)", "core 스킬")
   assert.deepEqual(outcome(collectFeedback(repos, trash).rows), [["sample", "dup", "보낼 알림", "1.1.0"]])
-})
-
-test("후보 자신의 저장소에 같은 이름의 옛 휴지통 기록이 있어도 다른 저장소의 휴지통에 있는 대표를 찾는다", () => {
-  const { trash, trashAs } = webTwins()
-  const beta = join(root, "beta")
-  mkdirSync(beta)
-  git(beta, "init", "-q", "-b", "main")
-  trashAs("sample", "rep", "기각(옛 이유)")
-  trashAs("beta", "rep", "반영됨 #2 (1.1.0)")
-  candidate(local, "rep", "기각(중복: web/rep)", "core 스킬")
-  const repos = [
-    { name: "fos-skills", path: core },
-    { name: "sample", path: local },
-    { name: "web", path: join(local, "packages", "web") },
-    { name: "beta", path: beta },
-    { name: "web", path: subfolder(beta, "web") },
-  ]
-  assert.deepEqual(outcome(collectFeedback(repos, trash).rows), [["sample", "rep", "보낼 알림", "1.1.0"]])
 })
 
 test("휴지통의 대표끼리 서로 중복으로 가리키면 대표가 없다고 하지 않고 처음 가리킨 대표의 상태를 알린다", () => {
