@@ -2,7 +2,8 @@
 // 2026-12-07 ai-analysis: Orca 가 다시 연 빈 셸 하나로 대기열의 이어 받기가 「터미널이 남아 있다」 로 거부돼 빠졌다
 import assert from "node:assert/strict"
 import { test } from "node:test"
-import { realpathSync } from "node:fs"
+import { realpathSync, symlinkSync } from "node:fs"
+import { join } from "node:path"
 import { tempDir } from "../../../../modules/testkit/temp.ts"
 import { closeIdleShells, type IdleShellIo } from "./launch-worker.ts"
 import type { Holder, ShellTerminal } from "../lib/cleanup/idle-shells.ts"
@@ -44,6 +45,15 @@ test("에이전트 없는 빈 셸만 남은 워크트리는 띄우기 전에 그
   assert.deepEqual(result, ["t1"])
   assert.deepEqual(closed, ["t1"])
   assert.match(stdout, /^LAUNCH-SHELL t1 /m)
+})
+
+test("Orca 가 링크로 적은 경로를 줘도 같은 워크트리의 빈 셸을 닫는다", () => {
+  const wt = realpathSync(tempDir())
+  const link = join(realpathSync(tempDir()), "link")
+  symlinkSync(wt, link)
+  const { io, closed } = world([{ handle: "t1", title: "Terminal 1", worktreePath: link }], [zsh("11")])
+  assert.deepEqual(captured(() => closeIdleShells(wt, "", io)).result, ["t1"])
+  assert.deepEqual(closed, ["t1"])
 })
 
 test("에이전트 터미널이나 일하는 프로세스가 있으면 아무것도 닫지 않아 뒤의 검사가 지금처럼 거부한다", () => {
