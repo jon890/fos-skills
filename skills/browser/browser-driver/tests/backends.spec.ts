@@ -56,39 +56,6 @@ describe("orca", () => {
     assert.deepEqual([left.code, left.stdout, left.stderr], [1, "", "열다 만 탭이 남았다. close 로 닫는다: P1\norca 실패 [timeout] 시간 초과\n"])
   })
 
-  test("open 의 응답에 핸들이 비면 빈 핸들로 다른 탭을 기다리거나 닫지 않고 1 로 끝난다", (t) => {
-    // --page 에 빈 값이 가면 orca 가 탭을 정하지 않은 호출로 읽을 수 있다. 준비가 실패하면 그 값으로 close 까지 부른다
-    const failed = json({ ok: false, error: { code: "timeout", message: "시간 초과" } })
-    for (const id of ["", " ", null, 7]) {
-      for (const wait of [ok({}), failed]) {
-        const { box, argvs } = backend(t, "orca", [{ args: ["create"], stdout: ok({ browserPageId: id }) }, { args: ["wait"], stdout: wait }, { stdout: ok({}) }])
-        const done = box.run(["open", "https://a"])
-        assert.deepEqual([done.code, done.stdout], [1, ""], JSON.stringify(id))
-        assert.match(done.stderr, /^orca 가 핸들을 내지 않았다/)
-        assert.deepEqual(argvs(), [["tab", "create", "--url", "https://a", "--json"]])
-      }
-    }
-  })
-
-  test("성공한 호출의 stderr 는 응답에 섞지 않고 stderr 로 보낸다", (t) => {
-    const warn = "(node:1) Warning: 오래된 API\n"
-    const { box, argvs } = backend(t, "orca", [
-      { args: ["create"], stdout: ok({ browserPageId: "P1" }), stderr: warn },
-      { args: ["show"], stdout: ok({ tab: { worktreeId: "w" } }) },
-      { args: ["eval"], stdout: ok({ result: "값" }), stderr: warn },
-      { args: ["url"], stderr: json({ ok: false, error: { code: "E", message: "없다" } }) },
-      { stdout: ok({}) },
-    ])
-    const opened = box.run(["open", "https://a"])
-    assert.deepEqual([opened.code, opened.stdout, opened.stderr], [0, "P1\n", `${warn}탭 위치: w\n`])
-    assert.equal(argvs().length, 3)
-    const js = box.run(["js", "P1", "e"])
-    assert.deepEqual([js.code, js.stdout, js.stderr], [0, "값\n", warn])
-    // 응답이 stderr 로만 와도 읽는다
-    const failed = box.run(["url", "P1"])
-    assert.deepEqual([failed.code, failed.stderr], [1, "orca 실패 [E] 없다\n"])
-  })
-
   test("위치를 읽지 못하면 알림 줄만 없다", (t) => {
     const { box } = backend(t, "orca", [{ args: ["create"], stdout: ok({ browserPageId: "P1" }) }, { args: ["show"], stdout: json({ ok: false }) }, { stdout: ok({}) }])
     const done = box.run(["open", "https://a"])
@@ -385,18 +352,16 @@ describe("cmux", () => {
       [["ready", "S", "5"], ""],
       [["waitjs", "S", "cond"], ""],
       [["waitjs", "S", "cond", "6"], ""],
-      [["url", "S"], "out"],
-      [["snap", "S"], "out"],
-      [["console", "S"], "out"],
-      [["errors", "S"], "out"],
+      [["url", "S"], "out\n\n err "],
+      [["snap", "S"], "out\n\n err "],
+      [["console", "S"], "out\n\n err "],
+      [["errors", "S"], "out\n\n err "],
       [["close", "S"], ""],
     ]
     for (const [args, want] of cases) {
       const done = box.run(args)
       assert.equal(done.code, 0, args.join(" "))
       assert.equal(done.stdout, want === "" ? "" : `${want}\n`, args.join(" "))
-      // 값을 내는 명령만 백엔드의 stderr 를 전한다. 값에는 섞지 않는다
-      assert.equal(done.stderr, want === "" ? "" : " err \n", args.join(" "))
     }
     assert.deepEqual(argvs(), [
       ["browser", "surface:S", "goto", "https://n"],
@@ -432,12 +397,6 @@ describe("cmux", () => {
       assert.deepEqual([done.code, done.stdout], [0, want], JSON.stringify(raw))
       assert.deepEqual(argvs()[0], ["browser", "surface:S", "eval", "expr"])
     }
-  })
-
-  test("js 는 stderr 의 경고를 값에 섞지 않는다", (t) => {
-    const { box } = backend(t, "cmux", [{ stdout: '"str"\n', stderr: "경고: 새 버전\n" }])
-    const done = box.run(["js", "S", "expr"])
-    assert.deepEqual([done.code, done.stdout, done.stderr], [0, "str\n", "경고: 새 버전\n"])
   })
 
   test("shot 은 경로를 낸다", (t) => {

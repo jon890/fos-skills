@@ -3,7 +3,7 @@
 import { READY_TIMEOUT_DEFAULT, WAIT_TIMEOUT_DEFAULT } from "../config.ts"
 import { DriverError, UsageError } from "../errors.ts"
 import { JsonDecodeError, loadJson, normalizeNewlines, parsePyInt, pyDecode, pySplitLines, pyStrip } from "../pylike.ts"
-import { jsValue, passStderr, run } from "../shell.ts"
+import { jsValue, run } from "../shell.ts"
 import { Backend, closeOnFailure } from "./base.ts"
 import { runtimeEnv } from "../runtime.ts"
 import { runtimeSpawnSync } from "../runtime.ts"
@@ -40,26 +40,13 @@ export class CmuxBackend extends Backend {
     return commands
   }
 
-  // 값을 내는 명령에 쓴다. 성공했으면 stderr 는 값에 섞지 않는다
-  private value(...args: string[]): string {
-    const { stdout, stderr } = this.call(args)
-    passStderr(stderr)
-    return rstripNewlines(stdout)
-  }
-
   private cmux(...args: string[]): string {
-    const { stdout, stderr } = this.call(args)
-    return stdout + stderr
-  }
-
-  private call(args: string[]): { stdout: string; stderr: string } {
     const done = runtimeSpawnSync(this.binary, args, { stdio: ["inherit", "pipe", "pipe"], maxBuffer: 1 << 30, env: runtimeEnv() })
     if (done.error) throw done.error
     const decode = (bytes: Buffer | null) => normalizeNewlines(pyDecode(bytes ?? Buffer.alloc(0)))
-    const stdout = decode(done.stdout)
-    const stderr = decode(done.stderr)
-    if (done.status !== 0) throw new DriverError(pyStrip(stdout + stderr))
-    return { stdout, stderr }
+    const out = decode(done.stdout) + decode(done.stderr)
+    if (done.status !== 0) throw new DriverError(pyStrip(out))
+    return out
   }
 
   private static surface(handle: string): string {
@@ -132,7 +119,7 @@ export class CmuxBackend extends Backend {
 
     if (cmd === "js") {
       // eval 은 Promise 를 기다린다 (실측). 객체는 여백을 넣어 내므로 파싱해 형식을 맞춘다.
-      const raw = this.value("browser", surface, "eval", args[1])
+      const raw = rstripNewlines(this.cmux("browser", surface, "eval", args[1]))
       try {
         return jsValue(loadJson(raw))
       } catch (error) {
@@ -153,9 +140,9 @@ export class CmuxBackend extends Backend {
       return null
     }
 
-    if (cmd === "url") return this.value("browser", surface, "url")
+    if (cmd === "url") return rstripNewlines(this.cmux("browser", surface, "url"))
 
-    if (cmd === "snap") return this.value("browser", surface, "snapshot")
+    if (cmd === "snap") return rstripNewlines(this.cmux("browser", surface, "snapshot"))
 
     if (cmd === "shot") {
       // screenshot 은 `OK <경로>` 를 낸다 (실측). 경로만 남겨 다른 백엔드와 형식을 맞춘다.
@@ -164,9 +151,9 @@ export class CmuxBackend extends Backend {
       return out
     }
 
-    if (cmd === "console") return this.value("browser", surface, "console", "list")
+    if (cmd === "console") return rstripNewlines(this.cmux("browser", surface, "console", "list"))
 
-    if (cmd === "errors") return this.value("browser", surface, "errors", "list")
+    if (cmd === "errors") return rstripNewlines(this.cmux("browser", surface, "errors", "list"))
 
     if (cmd === "close") {
       this.cmux("browser", surface, "tab", "close")
