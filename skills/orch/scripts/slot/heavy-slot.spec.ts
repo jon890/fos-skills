@@ -1790,6 +1790,35 @@ describe("필요한 메모리", () => {
     now = T
   })
 
+  test("자리를 쥔 채 죽은 검사가 좀비로 남거나 그 pid 를 다른 프로그램이 다시 쓰면, 원격으로 보낼지 볼 때도 자리를 잡을 때도 그 몫을 세지 않는다", async () => {
+    root.left(5)
+    const dead = 900_004_242
+    for (const [state, line] of [
+      ["Z", `${dead} Mon Nov 30 23:59:50 2026 node /x/bin/orch.ts slot heavy -- make\n`],
+      ["S", `${dead} Tue Dec  1 03:00:00 2026 vim notes.md\n`],
+    ]) {
+      mkdirSync(join(root.dir, "proc", String(dead)), { recursive: true })
+      writeFileSync(join(root.dir, "proc", String(dead), "stat"), `${dead} (node) ${state} 1 ${dead} ${dead} 0\n`)
+      const file = join(slots, `${dead}.json`)
+      const wrote = new Date("2026-12-01T00:00:00Z")
+      mkdirSync(slots, { recursive: true })
+      await withPidTable({ signal: () => {} }, () =>
+        withRun(
+          () => ok(line),
+          async () => {
+            const mine = new Queue(slots, 0, { pid: 101, needGb: 4, mode: "machine", slotMax: 4, raiseMs: 0, lock: mem.lock, proc: join(root.dir, "proc") })
+            await mine.register(false, 2)
+            writeFileSync(file, JSON.stringify({ pid: dead, ticket: 1, held: true, held_at: 1, exclusive: false, slots: 0, lane: "short", need_gb: 4 }))
+            utimesSync(file, wrote, wrote)
+            assert.equal(mine.judge()?.ok, true, `${state} 판단`)
+            assert.equal((await mine.claimMachine(true)).ok, true, `${state} 자리`)
+            await mine.cleanup()
+          },
+        ),
+      )
+    }
+  })
+
   test("맨 앞 검사가 메모리를 기다리면 허용량이 남아 있어도 뒤 검사가 줄이 달라도 앞지르지 않는다", async () => {
     root.left(10)
     const one = queue(90)
