@@ -343,6 +343,35 @@ for (const [name, told] of [
   })
 }
 
+for (const [name, told] of [
+  ["첫 CI 결과를 알린 뒤", true],
+  ["첫 CI 결과를 알리기 전에", false],
+] as const) {
+  test(`${name} 닫혀 끝난 PR 을 같은 번호로 다시 열면 다시 추적해 CI 실패를 그 세션에 보낸다`, async () => {
+    seed({ state: "pr-open", pr: 3, prBy: "mark", prAt: Date.now() - MINUTE, ...(told ? { ci: { state: "passed", checks: [] }, notified: { start: true, ci: true } } : {}) })
+    prs = [pr(3, { state: "CLOSED" })]
+    await run()
+    await run()
+    assert.deepEqual([record().state, kinds()], ["ended", told ? [] : ["CLOUD-PR-CLOSED"]])
+    prs = [pr(3)]
+    await run()
+    assert.deepEqual([record().state, record().pr, record().endedAt, record().note], ["pr-open", 3, null, null])
+    prs = [pr(3, { statusCheckRollup: [check("FAILURE")] })]
+    await run()
+    assert.deepEqual([resent.length, kinds()], [1, told ? [] : ["CLOUD-PR-CLOSED", "CLOUD-PR-CI"]])
+  })
+}
+
+test("메인이 끝낸 작업의 PR 은 닫혔다가 다시 열려도 되살리지 않는다", async () => {
+  seed({ state: "pr-open", pr: 3, prBy: "mark", prAt: Date.now() - MINUTE })
+  updateCloudRecord(world.repo, "a", (row) => endCloud(row, "메인이 끝냈다", Date.now()))
+  prs = [pr(3, { state: "CLOSED" })]
+  await run()
+  prs = [pr(3)]
+  await run()
+  assert.deepEqual([record().state, record().note, kinds()], ["ended", "메인이 끝냈다", []])
+})
+
 test("닫혔다는 알림을 보내지 못하면 끝내지 않고 다음 틱에 다시 보낸다", async () => {
   seed({ state: "pr-open", pr: 3 })
   refuseSend = true

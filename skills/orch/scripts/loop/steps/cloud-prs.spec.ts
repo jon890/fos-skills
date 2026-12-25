@@ -12,7 +12,7 @@ import { cloudMark } from "../../lib/cloud/prompt.ts"
 import { runKey } from "../../lib/coordinator/loop.ts"
 import { savedText, saveText } from "../../lib/fs.ts"
 import { stateFile } from "../../lib/state-layout.ts"
-import { cloudRecords, editCloudRecords, endCloud, updateCloudRecord, type CloudRecord } from "../../lib/cloud/records.ts"
+import { cloudRecords, editCloudRecords, endCloud, PR_GONE, updateCloudRecord, type CloudRecord } from "../../lib/cloud/records.ts"
 import { checkCi } from "./ci.ts"
 import { notifyClouds } from "./cloud-notices.ts"
 import { findCloudPrs, linkCloudPrs, settleBodies } from "./cloud-prs.ts"
@@ -176,6 +176,34 @@ for (const state of ["MERGED", "CLOSED"]) {
     assert.deepEqual([linked(), record().endedAt, record().note], [["pr-open", 9, "mark", "claude/a"], null, null])
   })
 }
+
+// 자기 PR 이 닫혀 루프가 끝낸 기록
+const closedOwn = () => {
+  seed({ state: "pr-open", pr: 9, prBy: "mark", prAt: Date.now() - MINUTE, item: "one", prOnBoard: true, notified: { start: true, ci: true }, ci: { state: "passed", checks: [] } })
+  updateCloudRecord(world.repo, "a", (row) => endCloud(row, PR_GONE, Date.now()))
+}
+
+test("닫혔다가 같은 번호로 다시 열린 PR 은 보드 항목이 끝났으면 다시 추적하지 않는다", async () => {
+  closedOwn()
+  prs = [real()]
+  saveBoard(plain({ status: "done", pr: "9" }))
+  await run()
+  assert.equal(record().state, "ended")
+  saveBoard(plain({ pr: "9" }))
+  await run()
+  assert.deepEqual([linked(), kinds()], [["pr-open", 9, "mark", "claude/a"], []])
+})
+
+test("닫혔다가 다시 열린 PR 은 보드를 읽지 못한 틱에는 그대로 두고, 읽은 틱에 다시 추적한다", async () => {
+  closedOwn()
+  prs = [real()]
+  world.run(() => writeFileSync(boardPath(world.repo), "깨진 글"))
+  await run()
+  assert.equal(record().state, "ended")
+  saveBoard(plain({ pr: "9" }))
+  await run()
+  assert.equal(record().state, "pr-open")
+})
 
 test("메인이 끝낸 작업은 담당 판정이 읽을 번호만 바꾸고 되살리거나 알리지 않는다", async () => {
   seed({ state: "pr-open", pr: 3, prBy: "branch", prAt: 1, prOnBoard: true })
