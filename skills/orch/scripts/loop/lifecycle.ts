@@ -875,6 +875,8 @@ function printRunStop(repo: string, result: RunStopResult, quietIdle = false): n
 // orch-loop.ts 머리 주석의 --stop. run 을 주면 그 Run 만 빼고, 남은 Run 이 없을 때만 루프를 멈춘다
 export async function stop(repo: string, run: string | null, all: boolean, force = false): Promise<number> {
   if (run !== null) return printRunStop(repo, await runStop(repo, run, !force))
+  // 등록은 있는데 도는 루프가 없었다
+  let idle = false
   if (!all) {
     const runs = registeredRuns(repo)
     const found = runs.length > 0 ? findLoop(repo) : null
@@ -884,6 +886,7 @@ export async function stop(repo: string, run: string | null, all: boolean, force
       log("Run 이 등록된 루프는 --run 없이 멈추지 않는다. 자기 Run 만 빼려면 --stop --run, 모두 멈추려면 --stop --all 이다")
       return 1
     }
+    idle = found !== null
   } else if (!force) {
     // --all 도 다른 Run 의 등록은 지우지 않는다. 등록이 모두 부른 세션의 Run 일 때만 지우고 멈춘다
     const runs = registeredRuns(repo).map((e) => e.run)
@@ -895,6 +898,8 @@ export async function stop(repo: string, run: string | null, all: boolean, force
   for (const entry of registeredRuns(repo)) {
     unregisterRun(repo, entry.run)
   }
+  // 루프를 다시 찾지 않는다. 그사이 잠금을 쥔 새 루프에 신호를 보내게 된다
+  if (idle) return printRunStop(repo, { kind: "not-running" })
   return stopProcess(repo, null)
 }
 

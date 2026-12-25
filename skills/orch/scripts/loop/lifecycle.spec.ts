@@ -473,6 +473,22 @@ describe("멈추기", () => {
       }
     })
 
+  test("--run 없는 --stop 이 루프가 없다고 본 뒤에 새 루프가 잠금을 쥐면 그 루프를 멈추지 않는다", async (t) => {
+    const pid = world.loopProcess()
+    runningLoop(999_999_999, { runs: ["r1"], run: "r1" })
+    register("r2")
+    // 잠금을 읽은 다음 앞 루프의 pid 를 볼 때 새 루프가 잠금을 쥔다
+    const isAlive = world.isAlive.bind(world)
+    t.mock.method(world, "isAlive", (target: number) => {
+      if (target === 999_999_999) write(orchFile("state", "loop.lock"), String(pid))
+      return isAlive(target)
+    })
+    const r = await loop(["--stop"])
+    assert.equal(r.code, 0, r.stdout + r.stderr)
+    assert.equal(r.stdout.trim(), "LOOP-NOT-RUNNING")
+    assert.deepEqual(world.signals(pid), [])
+  })
+
   test("죽은 앞 루프의 기록이 남은 채 새 루프가 뜨는 중이면 멈추지 않았다는 줄에 죽은 pid 가 아니라 새 루프의 pid 를 낸다", async () => {
     const pid = world.loopProcess()
     runningLoop(999_999_999, { runs: ["r1"], run: "r1" })
