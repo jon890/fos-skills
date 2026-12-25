@@ -793,7 +793,7 @@ test("git 저장소가 아닌 폴더에서 열린 PR 목록을 읽어도 .orch �
   assert.deepEqual(readdirSync(folder), [])
 })
 
-test("git 이 실패해도 그 폴더나 조상에 .git 이 있으면 저장소로 보고 캐시한다", (t) => {
+test("git 이 실패해도 .orch 를 둘 폴더에 .git 이 있으면 저장소로 보고 캐시한다", (t) => {
   const repo = mkdtempSync(join(tmpdir(), "gh-dubious-"))
   const folder = mkdtempSync(join(tmpdir(), "gh-git-dir-"))
   const saved = { ORCH_DIR: process.env.ORCH_DIR, ORCH_GH_CACHE: process.env.ORCH_GH_CACHE, GIT_DIR: process.env.GIT_DIR }
@@ -818,10 +818,49 @@ test("git 이 실패해도 그 폴더나 조상에 .git 이 있으면 저장소�
   }
   withRun(refused, () => {
     assert.equal(callsIn(repo), 1)
-    assert.equal(callsIn(join(repo, "sub")), 1)
+    // git 이 실패하면 .orch 를 둘 자리가 하위 폴더 자신이라 만들지 않는다
+    assert.equal(callsIn(join(repo, "sub")), 3)
+    assert.deepEqual(readdirSync(join(repo, "sub")), [])
     // GIT_DIR 이 있다는 것만으로는 저장소로 보지 않는다
     process.env.GIT_DIR = join(folder, "missing")
     assert.equal(callsIn(folder), 3)
   })
   assert.deepEqual(readdirSync(folder), [])
 })
+
+// 조상의 .git 을 git 이 쓰지 못하는 네 경우와, 쓰는 경우. git 이 쓰지 못하면 .orch 를 둘 자리는 조회한 폴더 자신이다
+for (const [name, prepare] of [
+  ["빈 폴더", (home: string) => void mkdirSync(join(home, ".git"))],
+  ["가리키는 곳이 없는 파일", (home: string) => writeFileSync(join(home, ".git"), "gitdir: /missing/worktrees/gone\n")],
+  ["소유자가 다른 저장소", (home: string, mem: MemoryGit) => void mem.run(["-C", home, "init", "-q"])],
+  ["GIT_CEILING_DIRECTORIES 로 막은 저장소", (home: string, mem: MemoryGit) => (mem.run(["-C", home, "init", "-q"]), void (process.env.GIT_CEILING_DIRECTORIES = home))],
+  ["정상 저장소", (home: string, mem: MemoryGit) => void mem.run(["-C", home, "init", "-q"])],
+] as const) {
+  const usable = name === "정상 저장소"
+  test(`조상의 .git 이 ${name}이면 하위 폴더의 조회는 ${usable ? "그 저장소의 .orch 를 쓴다" : ".orch 를 만들지 않는다"}`, (t) => {
+    const home = realpathSync(mkdtempSync(join(tmpdir(), "gh-home-")))
+    const keys = ["ORCH_DIR", "ORCH_GH_CACHE", "GIT_CEILING_DIRECTORIES"]
+    const saved = keys.map((key) => [key, process.env[key]] as const)
+    t.after(() => {
+      rmSync(home, { recursive: true, force: true })
+      for (const [key, value] of saved) {
+        if (value === undefined) delete process.env[key]
+        else process.env[key] = value
+      }
+    })
+    delete process.env.ORCH_DIR
+    process.env.ORCH_GH_CACHE = "1"
+    const notes = join(home, "work/notes")
+    mkdirSync(notes, { recursive: true })
+    const mem = new MemoryGit()
+    prepare(home, mem)
+    const git: Runner = (argv, opts) => (usable ? mem.run(argv.slice(1), { cwd: opts.cwd }) : { code: 128, stdout: "", stderr: "fatal: not a git repository\n", timedOut: false })
+    let calls = 0
+    withRun(git, () => {
+      for (let i = 0; i < 2; i++) budgetGh(["pr", "list", "--json", "number"], notes, "same", () => ({ code: 0, stdout: String(++calls), stderr: "", timedOut: false }))
+    })
+    assert.equal(calls, usable ? 1 : 2)
+    assert.deepEqual(readdirSync(notes), [])
+    assert.equal(existsSync(join(home, ".orch")), usable)
+  })
+}
