@@ -163,7 +163,9 @@ function target(dispatch: string, run: string, repoArg: string | null): Target {
   if (text(latest.id) && text(latest.id) !== dispatch) {
     const newer = text(latest.id)
     if (LIVE_DISPATCH.has(text(latest.status)))
-      throw new Refused(`새 worker 가 이미 떠 있다(같은 Task 의 dispatch ${newer}, 상태 ${text(latest.status)}). 다시 띄우지 않는다. orch worker status 로 그 worker 를 본다`)
+      throw new Refused(
+        `새 worker 가 이미 떠 있다(같은 Task 의 dispatch ${newer}, 상태 ${text(latest.status)}). 다시 띄우지 않는다. orca orchestration worker-show --dispatch ${newer} 로 그 worker 를 본다`,
+      )
     throw new Refused(`같은 Task 에 더 새 dispatch ${newer} 가 있다. 그 dispatch 로 다시 부른다`)
   }
   if (status === "completed") throw new Refused(`dispatch ${dispatch} 는 completed 다. PR 이 열려 있으면 ${orchWord()} worker continue --dispatch ${shQuote(dispatch)} 를 쓴다`)

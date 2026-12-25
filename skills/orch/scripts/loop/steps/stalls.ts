@@ -5,7 +5,8 @@
 //     lastError 가 있으면 error 멈춤이고, 한도 문구면 사용 한도다. 움직임 확인에 넘길 화면은 없다. worker-show 를 읽지 못하면 화면을 읽지 못한 것과 같다.
 //     저장소에 worker-stalled 핸들러가 있으면 그것이 다시 시도시킬지와 횟수를 정한다(templates/hook.ts, 이유는 docs/features/orch/orch-events/flow.md 의 「멈춘 worker」). 핸들러가 없으면 코어 기본이 돈다:
 //     state=error 멈춤마다 pipeline.stall_error_retries(기본 3, 0 이면 끈다)번까지 `orch worker send` 로 「계속 진행해」 를 보낸다(lib/worker/stall-retry.ts).
-//     상한에 닿았거나 error 가 아닌 멈춤이면 코디네이터에게 알린다. 일시 중지한 worker(lib/worker/pause.ts)에게도 보내지 않고 코디네이터에게 알린다.
+//     갔는지 모르면(lib/pr/conflicts.ts 의 lostReason) 보낸 것과 같게 본다. worker 가 이어 가고 있을 수 있어 멈췄다고 바로 알리지 않고, 화면이 그대로면 같은 횟수 안에서 다시 시도한다.
+//     확실히 보내지 못했거나 상한에 닿았거나 error 가 아닌 멈춤이면 코디네이터에게 알린다. 일시 중지한 worker(lib/worker/pause.ts)에게도 보내지 않고 코디네이터에게 알린다.
 //     사용 한도 화면은 stall_ticks 와 무관하게 한도 멈춤마다 WORKER-LIMITED 알림을 한 번 쓰고 state/limit-stops.jsonl 에 한 줄 남긴다. 알림은 사용자에게 묻지 말고
 //     `orch worker relaunch --dispatch <id>` 로 다음 제공자에 넘긴 뒤 결과만 알리라고 안내한다(사용자 결정 2026-12-18). 쓸 제공자가 없을 때만 사용자에게 알린다.
 //     터미널 worker 와 구조화 worker 의 안내가 같다. 루프는 입력하지 않는다.
@@ -43,6 +44,7 @@ import { fire } from "../../lib/coordinator/events.ts"
 import { defaultBase } from "../../lib/git.ts"
 import { orcaJson } from "../../lib/orca.ts"
 import { stateFile } from "../../lib/state-layout.ts"
+import { lostReason } from "../../lib/pr/conflicts.ts"
 import { run as runCommand } from "../../lib/proc.ts"
 import type { LimitStop } from "./limit-stops.schema.ts"
 import { shQuote } from "../../lib/py.ts"
@@ -207,14 +209,17 @@ async function watchStalls(
   return { stalls, errors }
 }
 
-// 핸들러가 없을 때의 코어 기본(lib/worker/stall-retry.ts). 다시 진행시켰으면 true 다. 보내지 못하면 알림으로 넘긴다
+// 핸들러가 없을 때의 코어 기본(lib/worker/stall-retry.ts). 다시 진행시켰거나 갔는지 모르면 true 다. 보내지 못하면 알림으로 넘긴다
 function coreRetry(ctx: Context, dispatch: string, entry: Stall, runId: string): boolean {
   // 일시 중지한 worker 를 「계속 진행해」 로 다시 움직이지 않는다. 오류는 코디네이터가 본다
   if (readPause(dispatch)) return false
   try {
     return retryStalled(ctx.repo, { dispatch, state: entry.state, since: entry.since }, ctx.stallErrorRetries, (id, body) => {
-      const done = runCommand([process.execPath, "--disable-warning=ExperimentalWarning", ORCH_BIN, "worker", "send", "--dispatch", id, "--body", body])
-      if (done.code !== 0) throw new Error(`worker send 가 ${done.code} 로 끝났다: ${oneLine(done.stderr || done.stdout)}`)
+      // lostReason 이 긴 출력의 문구를 읽는다. 그 출력은 stderr 에 문맥 줄도 내므로 이유가 든 stdout 을 앞에 둔다
+      const done = runCommand([process.execPath, "--disable-warning=ExperimentalWarning", ORCH_BIN, "worker", "send", "--full", "--dispatch", id, "--body", body])
+      const lost = lostReason(done)
+      if (lost) log(`orch-loop: ${runId} ${id} 에 이어 하라는 말이 갔는지 모른다(${lost}). 화면이 그대로면 다시 시도한다`)
+      else if (done.code !== 0) throw new Error(`worker send 가 ${done.code} 로 끝났다: ${oneLine(`${done.stdout}\n${done.stderr}`.trim())}`)
     })
   } catch (e) {
     log(`orch-loop: ${runId} ${dispatch} 를 다시 진행시키지 못했다: ${oneLine(e)}`)

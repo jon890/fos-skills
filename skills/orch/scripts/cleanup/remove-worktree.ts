@@ -9,6 +9,7 @@
 // 진행 중인 rebase: 멈춘 동안 git status 가 깨끗하고 HEAD 가 원격에 있을 수 있지만, 커밋 안 된 변경은 rebase 폴더의 autostash 만 가리킨다.
 //     `git merge --autostash` 가 커밋 전에 멈춰도 같다. 그 변경은 MERGE_AUTOSTASH 만 가리킨다.
 // 브랜치 없는 워크트리는 지우기 바로 앞에서 HEAD 를 다시 읽는다. 확인한 뒤 생긴 커밋은 워크트리와 함께 사라진다.
+// 쓰는 프로세스는 지우기 바로 앞에서도 한 번 더 본다. 기다림이 끝난 뒤 원격을 받는 동안 시작한 것이 있으면 다시 기다리지 않고 거부한다.
 // 원격 확인: 지금 있는 원격 추적 ref 로 잃을 커밋이 없어 보여도, 지우기 전에 원격을 한 번 받아 받은 ref 만 근거로 다시 센다(steps/shared.ts 의 RemoteProof).
 //     받는 동안 생긴 커밋과 파일을 잃지 않게, 받았으면 HEAD, 커밋, 사라질 파일을 처음부터 다시 본다(settledRefusal).
 //     아직 fetch 하지 않은 저장소에는 원격에서 지워졌거나 다시 쓰인 브랜치의 옛 커밋이 남아 있다. 받지 못하면 지우지 않고 이유와 할 일을 낸다.
@@ -76,7 +77,7 @@ import { RemoteProof, isRemoteRef, keepMarkReason, lockedWorktrees, revArgs, und
 import { liveReviews, liveVerify, originBranch, reviewKeepReason, reviewPrOfBranch, reviewPrState, verifyOriginKept, verifySpecAt } from "../lib/review/review.ts"
 import { allLiveSpecPaths } from "../lib/spec/spec.ts"
 import { NO_LIMIT_MS, run, withRun } from "../lib/proc.ts"
-import type { Runner } from "../lib/proc.ts"
+import type { RunOptions, Runner } from "../lib/proc.ts"
 import type { RunResult } from "../lib/proc.ts"
 import { cwdHolders } from "../lib/process.ts"
 import { emit, short } from "../lib/output.ts"
@@ -145,9 +146,12 @@ function err(line: string): void {
   process.stderr.write(`${line}\n`)
 }
 
-// 옛 명령은 git 호출에 시간 제한을 두지 않았다. 큰 워크트리의 remove 가 기본 60초에 끊기지 않게 한다
-function git(repo: string, args: string[]): RunResult {
-  return gitIn(repo, args, { timeoutMs: NO_LIMIT_MS })
+// 옛 명령은 git 호출에 시간 제한을 두지 않았다. 큰 워크트리의 remove 가 기본 60초에 끊기지 않게 한다.
+// blob 을 나중에 받는 partial clone 에서는 비교만 해도 git 이 안에서 fetch 하고 자동 gc 를 백그라운드로 남긴다. 그 gc 의 작업 폴더가
+// 워크트리라, 지우기 바로 앞의 조회가 폴더를 쓰는 다른 프로세스로 본다. 그래서 이 호출에서만 끈다. -c 는 git 이 안에서 띄우는 fetch 에도 넘어간다.
+// gc.auto=0 은 maintenance 를 여전히 띄워 쓰지 않는다
+function git(repo: string, args: string[], opts: Pick<RunOptions, "env" | "input"> = {}): RunResult {
+  return gitIn(repo, ["-c", "maintenance.auto=false", ...args], { ...opts, timeoutMs: NO_LIMIT_MS })
 }
 
 function isDir(target: string): boolean {
@@ -156,6 +160,14 @@ function isDir(target: string): boolean {
   } catch {
     return false
   }
+}
+
+// 그 경로를 쓰는 pid. 조회하지 못하면 거부 줄을 내고 null 이다
+function usingPids(target: string): string[] | null {
+  const listing = cwdHolders(target)
+  if (listing.ok) return [...new Set(listing.holders.map((h) => String(h.pid)))].sort()
+  out("거부: cwd 프로세스 조회 실패")
+  return null
 }
 
 // 1초 쉰다. setTimeout 이 아니라 sleep 명령을 부른다. 테스트가 PATH 앞의 가짜 sleep 으로 시계를 넘기기 때문이다.
@@ -259,7 +271,7 @@ function pathBytes(shown: string): Buffer {
 // 사용자의 색인은 바꾸지 않는다. 색인 파일이 없으면 추적하는 파일이 없어 숨긴 파일도 없다
 function hiddenChanges(target: string): string[] {
   const read = (args: string[], opts: { index?: string; input?: string } = {}, codes = [0]): RunResult => {
-    const done = gitIn(target, args, { timeoutMs: NO_LIMIT_MS, input: opts.input, env: opts.index ? { GIT_INDEX_FILE: opts.index } : undefined })
+    const done = git(target, args, { input: opts.input, env: opts.index ? { GIT_INDEX_FILE: opts.index } : undefined })
     if (!codes.includes(done.code)) throw new Error(done.stderr.trim())
     return done
   }
@@ -535,7 +547,8 @@ async function executeMain(argv: string[]): Promise<number> {
     out(`없음: ${target}`)
     return 1
   }
-  const common = git(target, ["rev-parse", "--path-format=absolute", "--git-common-dir"])
+  // 객체를 읽지 않아 blob 을 받을 일이 없다. 메인 가드 앞의 이 호출은 자동 gc 를 끄는 인자 없이 부른다
+  const common = gitIn(target, ["rev-parse", "--path-format=absolute", "--git-common-dir"], { timeoutMs: NO_LIMIT_MS })
   if (common.code !== 0) {
     out(`git worktree 가 아니다: ${target}`)
     return 1
@@ -577,12 +590,8 @@ async function executeMain(argv: string[]): Promise<number> {
   let grace = 0
   let idleTried = false
   for (;;) {
-    const listing = cwdHolders(target)
-    if (!listing.ok) {
-      out("거부: cwd 프로세스 조회 실패")
-      return 1
-    }
-    const holders = [...new Set(listing.holders.map((h) => String(h.pid)))].sort()
+    const holders = usingPids(target)
+    if (holders === null) return 1
     if (holders.length === 0) break
     const hooks = hookHolders(holders)
     if (hooks === null) {
@@ -623,6 +632,13 @@ async function executeMain(argv: string[]): Promise<number> {
     return 1
   }
   if (!(await owned())) return 1
+  // 위의 대기가 끝난 뒤 원격을 받는 동안(원격마다 최대 2분) 이 폴더를 쓰기 시작한 프로세스가 있을 수 있다
+  const late = usingPids(target)
+  if (late === null) return 1
+  if (late.length) {
+    out(`거부: ${target} 를 쓰는 프로세스 ${late.length} 개 (pid ${late.join(", ")})가 확인하는 사이에 시작했다. 다음: 그 프로세스가 끝난 뒤 다시 실행한다`)
+    return 1
+  }
   // 브랜치에 있는 커밋은 워크트리를 지워도 남고, 브랜치는 아래에서 끝 커밋이 그대로일 때만 지운다
   if (!git(target, ["branch", "--show-current"]).stdout.trim() && git(target, ["rev-parse", "--verify", "-q", "HEAD"]).stdout.trim() !== checked) {
     out(`거부: ${target} 의 HEAD 가 확인한 뒤 바뀌었다. 다음: 다시 실행한다`)

@@ -17,10 +17,13 @@ import type { ScreenState } from "../../core/screen.ts"
 import { objectOr } from "../../core/json.ts"
 import { real } from "../fs.ts"
 import { orcaJson } from "../orca.ts"
+import { lostReason } from "../pr/conflicts.ts"
 import { run as runCommand } from "../proc.ts"
 import { terminalRows } from "../worker/sessions.ts"
 import { LIVE_DISPATCH, workerRows } from "../worker/workers.ts"
 import { sendToWorker } from "../../worker/send-to-worker.ts"
+import { allLaunches, saveUndelivered } from "./launched.ts"
+import type { Undelivered } from "./launched-workers.schema.ts"
 
 type Json = Record<string, unknown>
 const SEND_TIMEOUT_MS = 45_000
@@ -159,12 +162,38 @@ export function cancelTask(task: string): string | null {
   return done.ok ? null : `후속 Task ${task} 를 취소하지 못했다: ${done.error}`
 }
 
-// 닫거나 옮긴 쪽이 받았던 후속 지시서를 남은 worker 에게 보낸다. 보냈으면 null, 아니면 이유다
-export async function forwardSpec(repo: string, run: string, to: string, from: string, spec: string | null): Promise<string | null> {
-  if (!spec) return "지시서 기록이 없다"
+// 지시를 전했다고 확인하지 못한 이유. unsure 면 이미 갔을 수 있어, 알리는 쪽은 그냥 다시 보내라고 하지 않고 worker 화면을 먼저 확인하라고 한다
+export type NotForwarded = { why: string; unsure: boolean }
+
+// 이 지시를 이미 보냈지만 갔는지 모른다는 표시. since 없이 notified 만 있는 항목이다.
+// 끝났는지 기다리다 알린 항목(loop/steps/resume-twins.ts 의 waitEnding)은 늘 since 를 함께 갖는다
+const maybeForwarded = (entry: Undelivered): boolean => entry.notified === true && entry.since === undefined
+
+// from 의 지시를 적어 둔 기록에 위 표시를 남긴다. 쓰지 못해도 결과는 그대로 낸다. 알림은 나가지만 그것도 실패하면 다음 틱이 다시 보낼 수 있다
+function markForwarded(repo: string, from: string): void {
+  try {
+    for (const launch of allLaunches(repo)) {
+      const entry = launch.undelivered?.find((one) => one.dispatch === from)
+      if (entry) saveUndelivered(repo, launch, { ...entry, since: undefined, notified: true })
+    }
+  } catch (error) {
+    process.stderr.write(`경고: ${from} 의 지시가 갔는지 모른다는 표시를 쓰지 못했다: ${(error as Error).message}\n`)
+  }
+}
+
+// 닫거나 옮긴 쪽이 받았던 후속 지시서를 남은 worker 에게 보낸다. 보냈으면 null, 아니면 이유다.
+// 갔는지 모르면(lib/pr/conflicts.ts 의 lostReason) 기록에 표시한다. 부르는 쪽의 알림이 실패해 다음 틱이 다시 불러도 보내지 않고 이유만 낸다
+export async function forwardSpec(repo: string, run: string, to: string, from: string, spec: string | null): Promise<NotForwarded | null> {
+  if (!spec) return { why: "지시서 기록이 없다", unsure: false }
+  if (allLaunches(repo).some((launch) => launch.undelivered?.some((entry) => entry.dispatch === from && maybeForwarded(entry)))) return { why: "앞서 보낸 결과를 확인하지 못했다", unsure: true }
   const body = `이 대화가 다른 dispatch(${from})로도 열려 있어 그쪽을 끝냈다. 그쪽이 받은 후속 지시서 ${spec} 를 읽고, 워크트리에 남은 변경을 확인한 뒤 이어서 처리한다.`
   const sent = await sendToWorker(["--dispatch", to, "--run", run, "--no-reply", "--body", body], { cwd: repo, timeoutMs: SEND_TIMEOUT_MS })
-  return sent.code === 0 ? null : `종료 코드 ${sent.code}`
+  if (sent.code === 0) return null
+  // 5 는 Orca 가 받아들인 것(sent 줄이 있는데 메시지 id 가 없다)만 갔는지 모르는 것으로 본다. 나머지 5 에는 거절이 섞여 있어 지금처럼 다시 보낸다
+  const lost = sent.code === 5 && !/^sent: /m.test(sent.stdout) ? null : lostReason(sent)
+  if (!lost) return { why: `종료 코드 ${sent.code}`, unsure: false }
+  markForwarded(repo, from)
+  return { why: lost, unsure: true }
 }
 
 // 사람이 고를 때 보일 줄. 두 터미널의 화면을 보는 명령과 닫는 명령이다

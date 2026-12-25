@@ -13,6 +13,7 @@ import { cloudMark } from "../../lib/cloud/prompt.ts"
 import { cloudRecords, editCloudRecords, updateCloudRecord, type CloudRecord } from "../../lib/cloud/records.ts"
 import { cloudClone, type CloudStart, type StartInput } from "../../lib/cloud/start.ts"
 import { ghNetworkObservations, ghTickOffline, withGhTick } from "../../lib/github/gh-tick.ts"
+import { boardPath } from "../../lib/board/board-file.ts"
 import type { LoopState } from "../../core/loop.schema.ts"
 import { registerRun } from "../../lib/coordinator/loop.ts"
 import { editLaunchWaits, launchWaits } from "../../lib/launch/launch-queue.ts"
@@ -573,4 +574,35 @@ test("끝난 기록만 남아 목록을 읽지 못하면 같은 이유를 유지
   now({ ...pr(9, "a", "SUCCESS"), headRefName: "claude/a" })
   await track()
   assert.deepEqual([linked(), previous["cloud:repo@run_hub"]], [[["a", "pr-open", 9, "mark"]], null])
+})
+
+const writeBoard = (text: string) => world.run(() => writeFileSync(boardPath(world.repo), text))
+const BOARD = JSON.stringify({ items: [{ id: "one", title: "일", status: "doing", pr: 3 }] })
+
+test("보드를 읽지 못한 동안에는 끝난 기록 때문에 아무것도 부르지 않고, 보드가 돌아온 틱에 바로 자기 PR 로 바꾼다", async () => {
+  seed(world.repo, "a", gone({ item: "one" }))
+  writeBoard("{")
+  now({ ...pr(9, "a", "SUCCESS"), headRefName: "claude/a" })
+  for (let tick = 0; tick < 2; tick++) {
+    await track()
+    assert.deepEqual([linked(), orca, world.github.calls, fetches], [[["a", "ended", 3, "branch"]], [], [], []])
+  }
+  writeBoard(BOARD)
+  await track()
+  assert.deepEqual([linked(), listCalls()], [[["a", "pr-open", 9, "mark"]], 1])
+})
+
+test("다른 기록 때문에 목록을 읽은 틱에도 보드를 읽지 못한 기록에는 시각을 적지 않는다", async () => {
+  seed(world.repo, "a", gone({ item: "one" }))
+  // 항목이 없는 작업은 보드를 보지 않는다
+  seed(world.repo, "b", gone({ pr: 4 }))
+  writeBoard("{")
+  now({ ...pr(9, "a", "SUCCESS"), headRefName: "claude/a" })
+  await track()
+  assert.deepEqual([cloudRecords(world.repo).map((row) => row.openCheckedAt !== undefined), listCalls()], [[false, true], 1])
+  await track()
+  assert.equal(listCalls(), 0)
+  writeBoard(BOARD)
+  await track()
+  assert.deepEqual([linked()[0], listCalls()], [["a", "pr-open", 9, "mark"], 1])
 })

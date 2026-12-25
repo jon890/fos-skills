@@ -5,7 +5,24 @@ import { afterEach, beforeEach } from "node:test"
 import { cloudRow, cloudSpec, cloudWorld, type CloudWorld } from "../../../tests/helpers/cloud-world.ts"
 import { test } from "../../../tests/helpers/lock-test.ts"
 import { savedText, saveText } from "../fs.ts"
-import { cloudFile, cloudRecords, CloudRecordsError, cloudRefusal, counted, editCloudRecords, endCloud, failCloud, foundPr, leftEnded, movePr, unfinishedClouds, updateCloudRecord } from "./records.ts"
+import {
+  cloudFile,
+  cloudRecords,
+  CloudRecordsError,
+  cloudRefusal,
+  counted,
+  editCloudRecords,
+  endCloud,
+  failCloud,
+  foundPr,
+  leftEnded,
+  movePr,
+  noteSyncedPr,
+  PR_GONE,
+  unfinishedClouds,
+  updateCloudRecord,
+  type CloudRecord,
+} from "./records.ts"
 
 let world: CloudWorld
 beforeEach(() => {
@@ -164,4 +181,28 @@ test("번호를 바꾸면 옛 PR 에서 본 것을 지우고, 옛 PR 이 닫혀 
   const none = cloudRow("a", world.repo)
   movePr(none, { number: 9, branch: "claude/a" }, 5, "mark", true)
   assert.equal(none.pr, null)
+})
+
+test("보드 동기화가 이은 번호는 그 항목과 브랜치로 가장 늦게 시작한 작업에만 적는다", () => {
+  const base = { item: "one", state: "running", launchedAt: 1, branch: "feat/a", specBranch: "feat/a" } as const
+  const noted = (edits: Partial<CloudRecord>[], items = ["one"]) => {
+    editCloudRecords(world.repo, (rows) => void rows.splice(0, rows.length, ...edits.map((edit, at) => cloudRow(`r${at}`, world.repo, { ...base, startedAt: at + 1, ...edit }))))
+    noteSyncedPr(world.repo, items, "feat/a", 3)
+    return cloudRecords(world.repo).map((row) => row.boardPr)
+  }
+  assert.deepEqual(noted([{}, {}]), [undefined, 3])
+  // 세션을 만들지 못한 작업은 이어받은 것이 아니다
+  assert.deepEqual(noted([{}, { state: "ended", failure: "실패" }]), [3, undefined])
+  assert.deepEqual(noted([{ pr: 3, state: "ended", note: PR_GONE }]), [3])
+  // 합친 항목의 옛 id 로 적힌 작업
+  assert.deepEqual(noted([{}], ["two", "one"]), [3])
+  for (const edit of [
+    { item: "two" },
+    { branch: "b", specBranch: "b" },
+    { launchedAt: null },
+    { pr: 9 },
+    { pr: 3, oldPr: { number: 3, branch: "feat/a" } },
+    { pr: 3, state: "ended", note: "메인이 끝냈다" },
+  ] as const)
+    assert.deepEqual(noted([edit]), [undefined], JSON.stringify(edit))
 })

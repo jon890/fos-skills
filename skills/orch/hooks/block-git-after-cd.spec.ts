@@ -95,10 +95,23 @@ describe("block-git-after-cd 의 time, if !, case", () => {
   })
 
   test("되풀이한 긴 명령도 제한 시간 안에 판정한다", async () => {
-    for (const unit of ["continue ", "a || { b; continue; }; ", "for x in $(ls) cd; do a; done; ", "case x in a) cd /r && b;; esac; "]) {
-      const started = performance.now()
-      await reasonOf(`${unit.repeat(8_000)}; cd /r && git push`)
-      assert.ok(performance.now() - started < 3_000, unit)
+    // 되풀이 수는 처리 시간이 길이의 제곱으로 늘면 1초를 넘고, 지금 구현은 0.2초 안팎에 끝나는 크기다. 짧은 `continue` 는 그만큼 더 되풀이한다.
+    // 다른 프로세스 때문에 잠깐 느려진 것은 다시 재어 거른다. 제곱으로 느는 구현은 세 번 모두 넘는다
+    const units: [string, number][] = [
+      ["continue ", 40_000],
+      ["a || { b; continue; }; ", 4_000],
+      ["for x in $(ls) cd; do a; done; ", 4_000],
+      ["case x in a) cd /r && b;; esac; ", 4_000],
+    ]
+    for (const [unit, times] of units) {
+      const command = `${unit.repeat(times)}; cd /r && git push`
+      const spent: number[] = []
+      do {
+        const started = performance.now()
+        await reasonOf(command)
+        spent.push(performance.now() - started)
+      } while (spent.at(-1)! >= 1_000 && spent.length < 3)
+      assert.ok(spent.at(-1)! < 1_000, `${unit}: ${spent.map(Math.round).join(", ")}ms`)
     }
   })
 })

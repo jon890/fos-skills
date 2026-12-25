@@ -13,18 +13,25 @@ import { throughEntry } from "../../tests/helpers/entry-start.ts"
 import { inProcess } from "../../tests/helpers/in-process.ts"
 import { repoGit } from "../../tests/helpers/repo-git.ts"
 import { sendOrcaRun, type FakeDispatch, type SendOrcaRun } from "../../tests/helpers/send-orca-fake.ts"
+import { RunDeadline } from "../lib/proc.ts"
 import type { RunOptions, Runner } from "../lib/proc.ts"
 import { ownMark } from "../lib/spec/common-document.ts"
 import { main as pauseMain } from "./pause-worker.ts"
 import { main as sendMain } from "./send-to-worker.ts"
 
+// 글을 넣는 orca 명령의 응답을 바꾼다. null 이면 send-orca-fake 가 답한다
+type Answer = { stdout: string; code?: number; timedOut?: true } | "deadline"
 let repo: string, bins: ReturnType<typeof fakeRun>, send: SendOrcaRun, env: Record<string, string | undefined>
+let answers: { send?: Answer; show?: Answer } = {}
+let shown = false
 
 beforeEach((t) => {
   repo = tempDir("pause-worker-", t)
   bins = fakeRun({ orca: [], gh: [] })
   send = sendOrcaRun()
   env = { ORCH_DIR: join(repo, ".orch"), GIT_CEILING_DIRECTORIES: repo, ORCA: "orca", GH: "gh", ORCH_MACHINE_DIR: join(repo, "machine"), ORCA_TERMINAL_HANDLE: undefined }
+  answers = {}
+  shown = false
   worker()
 })
 
@@ -32,12 +39,36 @@ function worker(extra: FakeDispatch = {}): void {
   send.set({ dispatches: { d1: { status: "running", run: "R", worktree: repo, handle: "term1", ...extra }, d2: { status: "running", run: "R", worktree: repo, handle: "term2" } } })
 }
 
-const runner = (argv: string[], opts: RunOptions, refuse: Runner) => send.runner((args, o) => (args[0] === "orca" || args[0] === "gh" ? bins.run(args, o) : repoGit(refuse)(args, o)))(argv, opts)
+const orcaRun = (argv: string[], opts: RunOptions, refuse: Runner) => send.runner((args, o) => (args[0] === "orca" || args[0] === "gh" ? bins.run(args, o) : repoGit(refuse)(args, o)))(argv, opts)
+function runner(argv: string[], opts: RunOptions, refuse: Runner) {
+  const show = argv[2] === "worker-show" && send.sent().length === 0 ? answers.show : undefined
+  const answer = argv[0] === "orca" && argv[2] === "send" ? answers.send : show
+  // 첫 worker-show 는 pause-worker 가 부른다. 시한은 그 뒤 보내기 함수 안의 조회에서 끝난다
+  if (show && !shown) {
+    shown = true
+    return orcaRun(argv, opts, refuse)
+  }
+  if (answer === "deadline") throw new RunDeadline()
+  if (answer) return { code: answer.code ?? 0, stdout: answer.stdout, stderr: "", timedOut: answer.timedOut === true }
+  return orcaRun(argv, opts, refuse)
+}
 async function call(main: (argv: string[]) => Promise<number>, args: string[]) {
   const done = await inProcess(() => main(args), { cwd: repo, env, runner })
   return { code: done.code, stdout: done.stdout.trim(), stderr: done.stderr }
 }
 const run = (...args: string[]) => call(pauseMain, args)
+
+const refusal = (code: string): Answer => ({ code: 1, stdout: JSON.stringify({ ok: false, error: { code, message: "fake" } }) })
+// Orca 가 글을 받았을 수 있는 응답
+const UNSURE: [string, Answer][] = [
+  ["Orca 시간 초과", { code: 124, stdout: "", timedOut: true }],
+  ["보내기를 시작한 뒤의 시한", "deadline"],
+  ["delivery_in_progress", refusal("delivery_in_progress")],
+  ["agent_session_operation_unknown", refusal("agent_session_operation_unknown")],
+  ["깨진 JSON", { stdout: "{" }],
+  ["메시지 id 없음", { stdout: JSON.stringify({ ok: true, result: {} }) }],
+]
+const markedReason = () => (JSON.parse(readFileSync(join(repo, "machine", "worker-pauses", marks()[0]), "utf8")) as { reason: string }).reason
 
 // 남은 표시. 머신 폴더는 테스트마다 다르다
 function marks(): string[] {
@@ -98,6 +129,85 @@ test("중지 메시지를 보내지 못하면 표시를 남기지 않고, 이미
   assert.equal(unpause.code, 1)
   assert.match(unpause.stdout, /^UNPAUSE-FAIL d1 /)
   assert.equal(marks().length, 1, "재개를 알리지 못했는데 표시를 지웠다")
+})
+
+for (const [label, answer] of UNSURE) {
+  test(`중지 글이 갔는지 모르면(${label}) 표시를 남기고 따로 알리며, 푸는 명령이 재개 글을 보낸다`, async () => {
+    answers = { send: answer }
+    const unsure = await run("pause", "--dispatch", "d1", "--reason", "이유")
+    assert.equal(marks().length, 1, `worker 가 글을 받고 기다릴 수 있는데 표시를 지웠다: ${unsure.stdout}`)
+    assert.equal(unsure.code, 4, unsure.stdout + unsure.stderr)
+    assert.match(unsure.stdout, /^PAUSE-UNSURE d1 .*갔는지 모른다.*화면을 확인/)
+
+    answers = {}
+    const resumed = await run("unpause", "--dispatch", "d1")
+    assert.equal(resumed.stdout, "UNPAUSED d1")
+    assert.match(send.sent().at(-1)!.body, /^일시 중지를 푼다\./)
+    assert.deepEqual(marks(), [])
+  })
+
+  test(`재개 글이 갔는지 모르면(${label}) 표시를 남기고 따로 알리며, 다시 부르면 풀린다`, async () => {
+    await run("pause", "--dispatch", "d1", "--reason", "이유")
+    answers = { send: answer }
+    const unsure = await run("unpause", "--dispatch", "d1")
+    assert.equal(unsure.code, 4, unsure.stdout + unsure.stderr)
+    assert.match(unsure.stdout, /^UNPAUSE-UNSURE d1 .*갔는지 모른다.*orch worker unpause --dispatch d1/)
+    assert.equal(marks().length, 1)
+
+    answers = {}
+    assert.equal((await run("unpause", "--dispatch", "d1")).stdout, "UNPAUSED d1")
+    assert.deepEqual(marks(), [])
+  })
+}
+
+test("이미 멈춘 worker 에게 다시 보낸 중지 글이 갔는지 모르면 새 이유로 남긴다", async () => {
+  await run("pause", "--dispatch", "d1", "--reason", "앞 이유")
+  answers = { send: refusal("delivery_in_progress") }
+  assert.equal((await run("pause", "--dispatch", "d1", "--reason", "새 이유")).code, 4)
+  assert.equal(markedReason(), "새 이유")
+})
+
+test("보내기 전에 시한이 끝났거나 Orca 가 거절하면 표시를 남기지 않는다", async () => {
+  for (const [set, why] of [
+    [{ show: "deadline" }, /보내기 전에 시한이 끝났다/],
+    [{ send: refusal("runtime_unavailable") }, /runtime_unavailable/],
+  ] as const) {
+    answers = set
+    shown = false
+    const failed = await run("pause", "--dispatch", "d1", "--reason", "이유")
+    assert.equal(failed.code, 1, failed.stdout + failed.stderr)
+    assert.match(failed.stdout, /^PAUSE-FAIL d1 /)
+    assert.match(failed.stdout, why)
+    assert.deepEqual(marks(), [])
+  }
+})
+
+test("보내기가 거절되면 stderr 의 상관없는 경고보다 거절 이유를 먼저 보인다", async () => {
+  await run("pause", "--dispatch", "d1", "--reason", "rebase 를 멈춘다")
+  answers = { send: refusal("runtime_unavailable") }
+  // 이유에 rebase 가 있으면 보내기가 stderr 에 경고를 낸다
+  const failed = await run("pause", "--dispatch", "d1", "--reason", "rebase 를 멈춘다")
+  assert.equal(failed.code, 1, failed.stdout + failed.stderr)
+  assert.match(failed.stdout, /^PAUSE-FAIL d1 worker send 가 5 로 끝났다: send-to-worker: orca orchestration send 실패: runtime_unavailable.*WARN: /)
+})
+
+test("갔는지 모른다는 줄은 누구의 종료 코드인지와 Orca 가 답한 이유, 그대로 다시 부를 명령을 적는다", async () => {
+  const reason = "it's 취약점 대응"
+  const pause = `orch worker pause --dispatch d1 --reason 'it'"'"'s 취약점 대응' --not-main '확인 중'`
+  const unpause = "orch worker unpause --dispatch d1 --not-main '확인 중'"
+  const call = (command: "pause" | "unpause") => run(command, "--dispatch", "d1", ...(command === "pause" ? ["--reason", reason] : []), "--not-main", "확인 중")
+  await call("pause")
+  for (const command of ["pause", "unpause"] as const) {
+    answers = { send: refusal("delivery_in_progress") }
+    const unsure = await call(command)
+    assert.equal(unsure.code, 4, unsure.stdout + unsure.stderr)
+    assert.ok(unsure.stdout.includes("(안에서 부른 worker send 의 결과: 종료 코드 4. 이유: delivery_in_progress: fake)"), unsure.stdout)
+    for (const again of command === "pause" ? [pause, unpause] : [unpause]) assert.ok(unsure.stdout.includes(`\`${again}\``), unsure.stdout)
+    // Orca 가 답하지 않았으면 이유를 적지 않는다
+    answers = { send: { code: 124, stdout: "", timedOut: true } }
+    const silent = await call(command)
+    assert.ok(silent.stdout.includes("(안에서 부른 worker send 의 결과: 시간 초과)"), silent.stdout)
+  }
 })
 
 test("끝난 worker 는 일시 중지하지 않고, 남은 표시는 푸는 명령이 지운다", async () => {

@@ -32,12 +32,13 @@ import type { GateReason, GhPr, Pr, StepContext } from "./model.ts"
 import { CheckStop, HeadChanged, NotReady, REJUDGE_LIMIT, Stop } from "./model.ts"
 import type { StepState } from "./model.ts"
 import { longLivedReason } from "../../cleanup/steps/prs.ts"
+import { retryRefLock } from "../../lib/pr/pr-files.ts"
 import { ownsQueueLock } from "../../lib/queue/queue-lock.ts"
 import { blockUntilMoved, docsOnly, fetchOrigin, overlapFiles, overlapsDeferred, prFiles } from "./overlap.ts"
 import { dropPending, notePending, rebasePending } from "./pending.ts"
-import { eventContext, field, followedBaseMerge, gatePr, prEnv, prInput, turn } from "./pr.ts"
+import { eventContext, field, gatePr, prEnv, prInput, turn } from "./pr.ts"
 import type { GatePr } from "./pr.ts"
-import { checkReadHead, noteHandedUnread, refuseUnread, unreadCommits } from "./read-head.ts"
+import { checkReadHead, noteHandedUnread, refuseUnread, Unconfirmed, unreadCommits } from "./read-head.ts"
 import { restBasedOn } from "./rest.ts"
 import type { Seen } from "./rest.ts"
 import { DEFAULT_MAX_WAIT, waitReview } from "./review.ts"
@@ -82,7 +83,8 @@ export async function processPr(stepContext: StepContext, state: StepState, item
     out(`경고: ${n} 독립 검증 보류 기록을 지우지 못했다: ${(e as Error)?.message ?? String(e)}`)
   }
   // 머지 뒤 원격 추적 브랜치를 갱신해야 remove-worktree.ts 가 워크트리 커밋을 원격에 있다고 본다
-  fetchOrigin("origin")
+  // fetch.prune 과 remote.origin.pruneTags 를 함께 켠 저장소에서는 이 fetch 도 push 하지 않은 로컬 태그를 지운다. 이 실행에서만 끈다
+  retryRefLock(() => git("-c", "remote.origin.pruneTags=false", "fetch", "-q", "origin"))
   // 머지한 뒤의 한도 대기는 원격 브랜치 정리와 머지 커밋 조회를 합쳐 PR 마다 LIMIT_WAITS 번이다. 머지 요청을 보낸 뒤라 asked 다
   const post = { limits: new LimitWaits(stepContext, state, n, true), waited: 0 }
   const branch = !o.keepBranch && !p.cross ? await cleanBranch(stepContext, state, post) : { retargeted: [], deleted: false }
@@ -259,13 +261,14 @@ async function whileLimited(stepContext: StepContext, state: StepState, n: strin
 }
 
 // 한도를 기다린 뒤 PR 을 다시 읽는다. 기다리는 사이 HEAD 가 바뀌었으면, 기준 브랜치만 합친 것일 때만 이어서 판정한다.
-// 그 밖의 새 커밋은 이 큐에 걸 때 본 것이 아니라 뺀다. 정리 전 재판정에도 넣지 않는다
+// 그 밖의 새 커밋은 이 큐에 걸 때 본 것이 아니라 뺀다. 정리 전 재판정에도 넣지 않는다. 원격을 받지 못해 가려내지 못했을 때만 재판정에 넣는다
 async function rereadPr(stepContext: StepContext, state: StepState, seen: Pr, resume: Resume): Promise<GatePr> {
   state.pr = seen
   const now = await gatePr(stepContext, state, seen.n)
   if (now.state !== "OPEN" || now.headRefOid === seen.ph) return now
-  const ours = now.headRefOid === seen.pushedHead || (resume.followed < REJUDGE_LIMIT && followedBaseMerge(state, now))
-  if (!ours) throw unreadCommits(state, "GitHub API 한도가 풀리기를 기다리는 동안", seen.ph, now)
+  const what = "GitHub API 한도가 풀리기를 기다리는 동안"
+  const ours = now.headRefOid === seen.pushedHead || (resume.followed < REJUDGE_LIMIT && refuseUnread(state, what, seen.ph, now) === "base")
+  if (!ours) throw unreadCommits(state, what, seen.ph, now)
   resume.freshHead = now.headRefOid
   state.followHead(seen.n, now.headRefOid)
   resume.followed += 1
@@ -541,9 +544,12 @@ export async function readyToMerge(stepContext: StepContext, state: StepState, p
 // 검사 중 HEAD 가 바뀌었다. 새 커밋이 모두 기준 브랜치만 합친 것(머지 큐나 상주 루프 최신화의 update-branch,
 // 다른 맥의 루프 포함)면 새 HEAD 를 검사 대상으로 삼고 돌아온다. 새 CI 가 붙기를 기다리고 before-merge 도 새 HEAD 에서 다시 낸다.
 // 합치기 말고 다른 커밋이 섞였거나 합치며 내용을 바꿨으면 UnreadCommits 로 보류하고 다시 판정하지 않는다. 앞 커밋으로 되돌렸거나 REJUDGE_LIMIT 번 넘게 이어 갔으면 HeadChanged 로 보류해 정리 전에 한 번 더 본다.
+// 원격을 받지 못해 가려내지 못한 것도 HeadChanged 다.
 // 앞지르기 시도(quick)는 새 CI 를 기다리지 않으므로 아직 준비되지 않은 것으로 보고 제 차례에 다시 본다
 async function followBaseMerge(stepContext: StepContext, state: StepState, error: HeadChanged): Promise<void> {
   const p = state.p
+  // 큐가 합친 뒤의 확인에서 이미 원격을 받지 못했다. 검사하던 HEAD 부터 다시 보면 계약 합치기를 읽지 않은 커밋으로 본다
+  if (error instanceof Unconfirmed) throw error
   const current = await gatePr(stepContext, state, p.n)
   if (current.state !== "OPEN" || current.headRefOid === p.ph) throw error
   if (refuseUnread(state, "검사 중", p.ph, current) !== "base" || p.followed >= REJUDGE_LIMIT) throw error
@@ -814,7 +820,8 @@ export function deleteBranch(stepContext: StepContext, state: StepState, retarge
   if (deleted) log(`${p.n} 원격 브랜치 삭제 ${p.branch}`)
   else if (waited) out(`경고: ${p.n} 원격 브랜치 ${p.branch} 를 지우지 못했다. 기다리는 동안 새 커밋이 올라왔거나 이미 지워졌을 수 있다`)
   else log(`${p.n} 원격 브랜치 ${p.branch} 를 지우지 못했다. 머지한 뒤 새 커밋이 올라왔거나 이미 지워졌을 수 있다`)
-  fetchOrigin("--prune", "origin")
+  // 위 processPr 의 fetch 처럼 로컬 태그를 지우지 않게 한다
+  retryRefLock(() => git("-c", "remote.origin.pruneTags=false", "fetch", "-q", "--prune", "origin"))
   if (!deleted) tellLateCommits(state)
   return { retargeted, deleted }
 }
