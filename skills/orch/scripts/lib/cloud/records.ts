@@ -187,7 +187,7 @@ export function movePr(row: CloudRecord, pr: { number: number; branch: string },
   if (rest) row.state = "ended"
   else Object.assign(row, { endedAt: null, note: null })
   Object.assign(row, { prOnBoard: rest, actual: null, ci: null, ...(main ? {} : { oldPr: old }) })
-  for (const key of ["prBase", "problems", "passes", "answered", "openCheckedAt"] as const) delete row[key]
+  for (const key of ["readyAt", "prBase", "problems", "passes", "answered", "openCheckedAt"] as const) delete row[key]
   for (const key of ["ci", "ciWait", "base"] as const) delete row.notified[key]
 }
 

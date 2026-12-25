@@ -100,6 +100,9 @@ export type CloudRecord = {
   launchedAt: number | null
   // PR 을 찾은 시각
   prAt: number | null
+  // Draft 였던 PR 을 마지막으로 Ready 가 된 뒤 처음 본 시각. null 이면 마지막으로 본 PR 이 Draft 다. 없으면 Draft 인 것을 본 적이 없거나 이 칸이 생기기 전의 기록이라 prAt 을 쓴다.
+  // 첫 CI 결과를 알린 뒤에는 고치지 않는다
+  readyAt?: number | null
   // 지시서의 pr_base. 세션에 이 브랜치를 base 로 PR 을 열라고 시켰다. 지시서에 없으면 이 칸도 없다
   base?: string
   // 마지막으로 본 PR 의 base. 닫힌 뒤에는 이 브랜치의 이력에서 머지를 찾는다
@@ -137,7 +140,7 @@ export type CloudRecord = {
     start?: true
     // 첫 CI 결과나, CI 를 알리기 전에 닫힌 PR
     ci?: true
-    // PR 의 CI 가 오래 끝나지 않는다
+    // PR 의 CI 가 오래 끝나지 않는다. Draft 에서 Ready 로 바뀌면 지워 한 번 더 알릴 수 있게 한다
     ciWait?: true
     // 시작한 지 오래됐는데 원격에 브랜치도 PR 도 없다
     quiet?: true
@@ -216,6 +219,7 @@ function valid(row: unknown): row is CloudRecord {
     maybe(isObject)(row.actual) &&
     maybe(isObject)(row.ci) &&
     isObject(row.notified) &&
+    optional(maybe(time))(row.readyAt) &&
     (row.closedCheckedAt === undefined || time(row.closedCheckedAt)) &&
     (row.seenPrs === undefined || (Array.isArray(row.seenPrs) && row.seenPrs.every(time))) &&
     (row.startSignal === undefined || row.startSignal === true) &&
