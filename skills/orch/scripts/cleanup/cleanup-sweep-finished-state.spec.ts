@@ -190,6 +190,7 @@ describe("worker 와 Run 의 기록", () => {
       dir("resume/ctx_open", { lock: { ...dead, terminal: "term_open" } }),
       dir("resume/ctx_alive", { lock: { pid: process.pid, terminal: null } }),
       dir("resume/ctx_broken", { lock: "{" }),
+      dir("resume/ctx_no_pid", { lock: { terminal: null } }),
       dir("resume/ctx_recent", { lock: dead }, 2),
     ]
     const out = await sweep()
@@ -275,13 +276,21 @@ describe("맥 사이 인계 기록", () => {
   }
 
   test("되돌아온 기능의 이슈를 아직 닫지 않았으면 보낸 기록과 받은 기록을 남기고, 닫은 뒤에 옮긴다", async () => {
-    board([{ id: "item-2", status: "done" }])
-    ledger({ id: "ledger", rows: [{ instance: "x", repo: fx.repo, item: "item-1", handoff: id(1), recordedAt: at, endedAt: at, endReason: "returned" }] })
+    board([
+      { id: "item-2", status: "done" },
+      { id: "item-4", status: "done" },
+    ])
+    ledger({ id: "ledger", rows: [{ instance: "x", repo: fx.repo, item: "item-1", handoff: id(1), recordedAt: at, endedAt: at, endReason: "returned", issue: ISSUE }] })
     issues(false)
-    const pair = [handoff(1, "send", "done", { issue: ISSUE }), handoff(2, "receive", "replied", { issue: ISSUE, returned: true })]
-    kept(pair, await sweep())
+    const records = [
+      handoff(1, "send", "done", { issue: ISSUE }),
+      handoff(2, "receive", "replied", { issue: ISSUE, returned: true }),
+      handoff(3, "receive", "replied", { issue: ISSUE, returned: true, pullDoneAt: at }),
+      handoff(4, "receive", "replied", { issue: ISSUE }),
+    ]
+    kept(records, await sweep())
     issues(true)
-    moved(pair, await sweep())
+    moved(records, await sweep())
   })
 
   test("다른 맥에서 이슈가 닫혀 장부의 줄이 끝났으면 같은 이슈의 인계를 모두 옮긴다", async () => {
@@ -322,6 +331,24 @@ describe("맥 사이 인계 기록", () => {
     kept([relay], await sweep())
     ledger({ id: "ledger", rows: [] })
     moved([relay], await sweep())
+  })
+
+  test("받은 쪽이 물은 질문 기록은 그 항목이 끝났거나 인계를 가져갔을 때만 옮기고, 보낸 쪽이 전달한 기록은 장부의 줄이 열려 있으면 남긴다", async () => {
+    board([
+      { id: "item-1", status: "doing" },
+      { id: "item-2", status: "done" },
+      { id: "item-4", status: "doing" },
+    ])
+    ledger({ id: "ledger", rows: [{ instance: "x", repo: fx.repo, item: "item-5", handoff: id(5), recordedAt: at }] })
+    const relay = (n: number, role: string, extra: Record<string, unknown> = {}) =>
+      file(`relay/${id(n)}-q1.json`, { version: 1, id: `${id(n)}-q1`, role, handoff: id(n), state: "answered", updatedAt: at, ...extra })
+    handoff(1, "receive", "replied")
+    handoff(4, "receive", "replied", { pullDoneAt: at })
+    const ended = [relay(2, "ask", { item: "item-2" }), relay(3, "ask", { item: "item-3" }), relay(4, "ask", { item: "item-4" })]
+    const stay = [relay(1, "ask", { item: "item-1" }), relay(5, "relay")]
+    const out = await sweep()
+    moved(ended, out)
+    kept(stay, out)
   })
 
   test("넘김 장부나 보드를 읽지 못하면 남긴다", async () => {
