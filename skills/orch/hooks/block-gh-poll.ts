@@ -124,30 +124,48 @@ function innermost(words: Word[], from: number): { words: Word[]; script: Word |
 
 type Poll = { name: string; seconds: number; dir: string }
 
-// 조회(이름과 폴더)마다 물은 횟수. 조회마다 하나씩 적으면 겹친 반복문에서 수가 제곱으로 는다.
-// 끝나는 갈래에서 물은 횟수만 빼야 하므로, 같은 조회를 이미 적었다고 건너뛰지 않는다.
-// 열쇠 앞의 turn 은 그때까지 나온 `continue 2` 이상의 수다. 그 앞에 물은 것은 바깥 반복문이 repeated 로 옮겨, 뒤에 물은 같은 조회에서 빼면 안 된다
-type Asks = Map<string, number>
-
 const askOf = (name: string, dir: string) => JSON.stringify([name, dir])
-
-// 글을 이어 붙여 만들면 Map 에서 찾을 때마다 느려 겹친 반복문에서 몇 배가 걸린다
-const keyOf = (turn: number, ask: string) => JSON.stringify([turn, ask])
 
 function pollOf(ask: string, seconds: number): Poll {
   const [name, dir] = JSON.parse(ask) as [string, string]
   return { name, seconds, dir }
 }
 
-function tally(asks: Asks, ask: string, times: number): void {
-  const total = (asks.get(ask) ?? 0) + times
-  if (total > 0) asks.set(ask, total)
-  else asks.delete(ask)
-}
+// 조회(이름과 폴더)마다 물은 횟수. 조회마다 하나씩 적으면 겹친 반복문에서 수가 제곱으로 는다.
+// 끝나는 갈래에서 물은 횟수만 빼야 하므로, 같은 조회를 이미 적었다고 건너뛰지 않는다
+class Asks {
+  // 열쇠는 `continue 2` 이상이 이 조회를 repeated 로 옮긴 가장 바깥 반복문의 깊이다. 옮기지 않았으면 Infinity 다
+  private readonly groups = new Map<number, Map<string, number>>()
 
-function moveAll(from: Asks, to: Asks): void {
-  for (const [ask, times] of from) tally(to, ask, times)
-  from.clear()
+  get empty(): boolean {
+    return [...this.groups.values()].every((counts) => counts.size === 0)
+  }
+
+  *[Symbol.iterator](): Generator<{ ask: string; times: number; moved: number }> {
+    for (const [moved, counts] of this.groups) for (const [ask, times] of counts) yield { ask, times, moved }
+  }
+
+  add(ask: string, times: number, moved = Infinity): void {
+    let counts = this.groups.get(moved)
+    if (!counts) this.groups.set(moved, (counts = new Map()))
+    const total = (counts.get(ask) ?? 0) + times
+    if (total > 0) counts.set(ask, total)
+    else counts.delete(ask)
+  }
+
+  moveTo(to: Asks): void {
+    for (const { ask, times, moved } of this) to.add(ask, times, moved)
+    this.groups.clear()
+  }
+
+  // depth 까지의 반복문이 이 조회를 옮겼다고 적는다. 더 바깥까지 옮긴 것은 그대로 둔다
+  markMoved(depth: number): void {
+    for (const [moved, counts] of this.groups) {
+      if (moved <= depth) continue
+      this.groups.delete(moved)
+      for (const [ask, times] of counts) this.add(ask, times, depth)
+    }
+  }
 }
 
 // 갈래의 끝. 끝나는 반복문의 수다. 0 은 이어진다, continue 와 break 는 1, `break 2` 는 2, exit 와 return 은 Infinity 다
@@ -180,6 +198,8 @@ type Block = {
 class Loop {
   // 바퀴마다 도는 자리에 들어왔는가. for 는 do 부터다
   running: boolean
+  // 같은 괄호 안에서 몇 번째로 겹친 반복문인가. 가장 바깥이 1 이다
+  private readonly depth: number
   readonly outer: Loop | null
   // 같은 괄호 안에서 이 반복문을 감싼 반복문. exit 는 이것까지 끝낸다
   private readonly enclosing: Loop | null
@@ -188,12 +208,13 @@ class Loop {
   private lost = false
   private readonly blocks: Block[] = []
   // 갈래 밖에서 물은 것과, continue 로 다음 바퀴에도 묻는 것이 확실한 것
-  readonly asks: Asks = new Map()
-  private readonly repeated: Asks = new Map()
+  readonly asks = new Asks()
+  private readonly repeated = new Asks()
 
   constructor(outer: Loop | null, enclosing: Loop | null, running: boolean) {
     this.outer = outer
     this.enclosing = enclosing
+    this.depth = (enclosing?.depth ?? 0) + 1
     this.running = running
   }
 
@@ -208,7 +229,7 @@ class Loop {
   // 되풀이해 묻는 것. 반복문을 다 읽은 뒤에 본다
   get asked(): string[] {
     const all = [this.repeated, this.asks, ...this.blocks.flatMap(({ asks, kept }) => [asks, kept])]
-    return [...new Set(all.flatMap((asks) => [...asks.keys()].map((key) => (JSON.parse(key) as [number, string])[1])))]
+    return [...new Set(all.flatMap((asks) => [...asks].map(({ ask }) => ask)))]
   }
 
   // 조건에서 물은 것은 그 갈래로 가지 않아도 묻는다. 조건을 감싼 갈래의 것으로 둔다
@@ -221,8 +242,8 @@ class Loop {
     else this.now += seconds
   }
 
-  ask(key: string): void {
-    tally(this.holder, key, 1)
+  ask(one: string): void {
+    this.holder.add(one, 1)
   }
 
   // 안쪽 반복문이 몇 바퀴 도는지 몰라 이 반복문과 그 바깥의 간격은 알 수 없다. 이미 모르면 그 바깥도 모른다
@@ -235,18 +256,15 @@ class Loop {
   }
 
   // 안에서 읽은 것을 옮긴다. inside 는 명령 치환 하나를 따로 읽은 반복문이다
-  take(inside: Loop, turn: number): void {
+  take(inside: Loop): void {
     if (inside.lost) this.unknown()
     this.add(inside.now)
     if (inside.now !== 0) this.outer?.unknown()
-    for (const one of inside.asked) {
-      const key = keyOf(turn, one)
-      for (const up of outward<Loop>(this)) up.ask(key)
-    }
+    for (const one of inside.asked) for (const up of outward<Loop>(this)) up.ask(one)
   }
 
   open(kind: Block["kind"], scope: number, sure: End): void {
-    this.blocks.push({ kind, scope, sure, body: kind === "{", hasElse: false, start: 0, now: 0, longest: 0, end: 0, every: Infinity, asks: new Map(), kept: new Map() })
+    this.blocks.push({ kind, scope, sure, body: kind === "{", hasElse: false, start: 0, now: 0, longest: 0, end: 0, every: Infinity, asks: new Asks(), kept: new Asks() })
   }
 
   // if 의 조건이 끝났다
@@ -262,7 +280,7 @@ class Loop {
     if (block?.kind !== kind) return
     block.longest = Math.max(block.longest, block.end ? 0 : block.now)
     block.every = Math.min(block.every, block.end)
-    moveAll(block.asks, block.kept)
+    block.asks.moveTo(block.kept)
     block.now = block.start
     block.end = 0
     block.body = body
@@ -276,34 +294,44 @@ class Loop {
     this.branch(kind, true)
     this.blocks.pop()
     this.add(Math.max(block.longest, block.start))
-    moveAll(block.kept, this.holder)
+    block.kept.moveTo(this.holder)
     // 어느 갈래로 가든 빠져나가면 감싼 갈래도 여기서 끝난다
     if (kind === "{" || hasElse) this.finish(Math.min(block.every, block.sure))
   }
 
   // count 는 `continue 2` 의 숫자다. 안쪽에서 잔 시간은 안쪽에만 있어 지나는 반복문 모두에 적는다
   again(count: number): void {
+    const last = Math.max(1, this.depth - count + 1)
+    this.nextRound(last)
+    for (let up = this.enclosing; up && up.depth >= last; up = up.enclosing) up.nextRound(last)
+  }
+
+  // last 는 다음 바퀴로 넘어가는 가장 바깥 반복문의 깊이다
+  private nextRound(last: number): void {
     this.longest = Math.max(
       this.longest,
       this.blocks.reduce((sum, { now }) => sum + now, this.now),
     )
-    for (const holder of [this, ...this.blocks]) moveAll(holder.asks, this.repeated)
-    if (count > 1) this.enclosing?.again(count - 1)
+    for (const holder of [this, ...this.blocks]) holder.asks.moveTo(this.repeated)
+    // 앞 갈래에서 물은 것은 여기 남지만, last 까지의 바깥 반복문에서는 방금 옮겨졌다
+    if (this.depth > last) for (const { kept } of this.blocks) kept.markMoved(last)
   }
 
   // 지금 갈래가 반드시 end 로 끝난다. 여기서 물은 것은 끝나는 반복문들이 다시 묻지 않는다
   finish(end: End): void {
     if (end === 0) return
-    const dropped: Asks = new Map()
-    moveAll((this.block ?? this).asks, dropped)
+    const dropped = new Asks()
+    ;(this.block ?? this).asks.moveTo(dropped)
     if (this.block) this.block.end = end
-    if (dropped.size === 0) return
+    if (dropped.empty) return
     for (let up = this.enclosing, left = end - 1; up && left > 0; up = up.enclosing, left--) up.forget(dropped)
   }
 
-  // 안쪽 반복문이 도는 동안 이 반복문의 갈래는 바뀌지 않는다. 안쪽에서 물은 것은 지금 갈래에 있거나, `continue 2` 로 이미 옮겨져 없다
+  // 안쪽 반복문이 도는 동안 이 반복문의 갈래는 바뀌지 않는다. 안쪽에서 물은 것은 지금 갈래에 있거나, `continue 2` 로 이미 옮겨져 없다.
+  // 옮겨진 것까지 빼면 그 뒤에 물은 같은 조회가 대신 빠진다
   private forget(dropped: Asks): void {
-    for (const [ask, times] of dropped) tally(this.holder, ask, -times)
+    const { holder } = this
+    for (const { ask, times, moved } of dropped) if (this.depth < moved) holder.add(ask, -times)
   }
 }
 
@@ -329,7 +357,6 @@ const startOf = ({ words, known }: Command) => (known ? known.from + 1 : words[0
 
 class Collector {
   readonly polls: Poll[] = []
-  private turn = 0
   // 대상을 모르는 cd 가 돌아가는 세션 폴더
   private readonly session: string
   private readonly sorted = new Map<Lexer, Command[]>()
@@ -381,7 +408,7 @@ class Collector {
       known.set(key, summary)
       yield this.read(lexer, this.indexAt(lexer, start + 1), this.indexAt(lexer, end), scope, summary, dir)
     }
-    if (summary) loop?.take(summary, this.turn)
+    if (summary) loop?.take(summary)
   }
 
   // lexer 의 명령을 적힌 순서로 first 부터 last 앞까지 읽는다. root 는 그것을 감싼 괄호다
@@ -511,10 +538,7 @@ class Collector {
         // 괄호 안에서는 그 괄호만 끝난다
         if (loops.length === 1) continue
         const count = /^[1-9]\d*$/.test(args[0]) ? Number(args[0]) : 1
-        if (program === "continue") {
-          loop?.again(count)
-          if (count > 1) this.turn++
-        }
+        if (program === "continue") loop?.again(count)
         const end = program === "continue" ? 1 : program === "break" ? count : Infinity
         loop?.finish(Math.min(end, sure()))
         if (before.endsWith("&&")) left = end
@@ -530,8 +554,8 @@ class Collector {
         if (!asked) continue
         if (asked.watch !== null) this.polls.push({ name: asked.name, seconds: asked.watch, dir: state.dir })
         else {
-          const key = keyOf(this.turn, askOf(asked.name, state.dir))
-          for (let up = loop; up; up = up.outer) up.ask(key)
+          const one = askOf(asked.name, state.dir)
+          for (let up = loop; up; up = up.outer) up.ask(one)
         }
       }
     }
