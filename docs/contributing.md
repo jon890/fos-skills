@@ -71,6 +71,7 @@ node scripts/run-tests.ts --changed --changed-all  # 고른 검사를 모두 돌
   - 컴퓨터가 바빠도 같은 묶음을 돌고, 대기열은 거치지 않아요. 전체를 로컬에서 돌리려면 `--changed-all` 을 줘요.
   - 실행 설정의 목록은 `scripts/test-runner/test-select.ts` 의 `RUNTIME_FILES` 가 가져요.
 - `.claude-plugin/` 아래나 `SKILL.md`, `*.test.ts`, hooks 모듈(`hooks.json` 의 `modules`)이 거슬러 불러오는 파일을 바꿨으면 `claude plugin test .` 도 같은 결과 폴더에서 돌아요. hooks 모듈에서 못 읽는 `node:` 모듈을 불러오면 플러그인 테스트에서만 드러나요.
+  - 실행 설정을 함께 바꿨으면 플러그인 테스트도 로컬에서 돌지 않고 CI 에 맡겨요. 로컬에서 돌리려면 `--changed-all` 을 줘요.
 - 고른 테스트가 60개를 넘거나 1분 평균 부하가 사용 가능한 CPU 수 이상이면 대기열을 건너뛰고 직접 관련 테스트를 한 파일씩 돌리면서 타입 검사도 해요. 나머지 검사는 CI 에 맡겨요.
 - 전체를 돌거나, 플러그인 테스트를 돌거나, 실행할 파일이 20개 이상이면 스스로 `orch slot heavy` 대기열을 거쳐요. 밖에서 감싸지 않아도 돼요.
 - 플러그인 테스트가 들었거나 `--local` 을 주면 대기열이 원격 인스턴스로 보내지 않고 이 맥에서 돌아요. 원격에는 `claude` 가 없을 수 있고, 시간이나 캐시를 재는 검증은 이 맥에서 해야 하기 때문이에요.
@@ -106,7 +107,7 @@ node scripts/run-tests.ts --changed --changed-all  # 고른 검사를 모두 돌
 - 프로세스 교체, 잠금 다툼, 종료 신호처럼 운영체제가 맡는 동작은 그렇게 동작한다고 봐요. 우리 코드의 판단만 함수로 뽑아 테스트해요.
 - orch 하위 명령의 실행 경로는 진입점이 그 하위 명령을 함수로 찾아 부르는 확인으로 지켜요. 하위 명령마다 하나씩 있는지는 `scripts/test-runner/check-subcommand-tests.ts` 가 세요.
 - `scripts/test-runner/check-no-process-tests.ts` 가 테스트 파일과 테스트 도우미를 검사해요. CI 에서도 돌아요. 지금 프로세스를 띄우는 파일은 `scripts/test-runner/no-process-allowlist.txt` 에 있고, 이 목록은 줄기만 해요.
-  - 테스트 파일이나 테스트 도우미가 바뀌면 로컬의 `--changed` 도 이 검사를 골라요.
+  - 테스트 파일, 테스트 도우미, 허용 목록이 바뀌면 로컬의 `--changed` 도 이 검사를 골라요.
   - 실행기는 허용 목록 밖 테스트가 자식 프로세스를 띄우려 하면 호출을 막고 실패로 세요. 결과 폴더의 `no-process.jsonl`에 테스트 파일과 명령을 남기고 요약에 호출 건수를 적어요. 호출만 조사할 때는 `--record-on-process`로 기록만 할 수 있어요.
   - 목록에 없는 파일이 프로세스를 띄우면 `NEW` 로 실패해요.
   - 목록의 파일을 옮겨 더는 띄우지 않으면 `STALE` 로 실패해요. `--prune` 으로 목록에서 빼요.

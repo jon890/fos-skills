@@ -200,6 +200,15 @@ test("orch board undo 는 마지막 자동 반영을 되돌리고, 되돌릴 것
   const refused = await orch(["undo", "x"])
   assert.equal(refused.code, 1)
   assert.match(refused.out, /^BOARD-UNDO-REFUSED x: 되돌릴 자동 반영이 없다/)
+
+  // 줄을 고쳐 끝난 뒤 새로 적은 칸은 지금 값으로 두고 줄 끝에 적는다
+  const line = (number: number, prs: unknown[]) => ({ id: `r${number}`, number, name: `줄 ${number}`, requirements: [], after: [], prs, status: "계획 전" })
+  save([{ id: "y", status: "doing", title: "작업", worktree: "w", pr: 5, "merged-pr": 6, "pr-rows": [line(1, [{ repo: "", number: 5 }]), line(2, [])] }])
+  const mark = (...args: string[]) => assert.equal(markBoard([...args, "--file", file], { stdout: () => {}, stderr: (text) => errors.push(text), env: {}, cwd: repo }), 0, errors.join(""))
+  mark("pr-row-merge", "y", "--pr", "5", "--auto", "merge:5")
+  mark("pr-row", "y", "2", "--move", "6")
+  mark("set", "y", "--worktree", "w2")
+  await ok(["undo", "y"], "BOARD-UNDO y merge PR #5 (지금 값으로 둔 칸: worktree)")
 })
 test("orch board worker-dismiss 는 끊김 줄만 끝남으로 접고, 끊김이 아닌 줄과 없는 줄, dispatch 없는 줄, 보고로 세어지는 줄은 거절한다", async () => {
   const row = (worktree: string, dispatch: string | null, status: string) => ({

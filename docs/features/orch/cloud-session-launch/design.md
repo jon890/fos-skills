@@ -20,7 +20,8 @@
 
 | 모듈 | 맡는 것 |
 | --- | --- |
-| `lib/cloud/records.ts`(새) | 기록의 형식과 상태 전이. 다른 모듈은 이 파일을 직접 쓰지 않는다 |
+| [`lib/cloud/cloud-sessions.schema.ts`](../../../../skills/orch/scripts/lib/cloud/cloud-sessions.schema.ts) | 기록의 형식과, 읽은 값이 그 형식인지의 확인 |
+| `lib/cloud/records.ts`(새) | 기록을 읽고 쓰는 일과 상태 전이. 다른 모듈은 기록 파일을 직접 쓰지 않는다 |
 | `lib/cloud/gate.ts`(새) | 시작해도 되는지의 판단. 켜짐, 저장소 허용, 동시 수, 한도, 앞서 시작한 세션의 시작 확인 |
 | `lib/cloud/confirm.ts` | 세션이 일을 시작했는지의 판단. 의심하는 때, 다시 시도할 때, 새 시작을 막을 때. PR 의 문제를 다시 보낼지도 정한다(`orderStep`) |
 | `lib/cloud/resend.ts` | 이미 있는 세션에 글을 보낸다. 다시 시작하라는 글과 추가 지시가 함께 쓴다 |

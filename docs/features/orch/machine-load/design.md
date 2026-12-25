@@ -47,7 +47,7 @@
 - 표본: `os.cpus()` 의 코어별 누적 시간 합(user, nice, sys, idle, irq), 시각, 부팅 시각(`Date.now()` 에서 `os.uptime()` 을 뺀 값을 초 단위로 내린 것). `os.cpus()` 는 macOS 커널 집계(host_processor_info)를 읽어 `top` 과 같은 출처다. `ps` 의 %CPU 합은 짧은 프로세스를 세지 않아 쓰지 않는다. 2026-12-06 에 같은 시간대의 `top` 과 비교해 노는 비율이 3~4%p 안에서 맞았다.
 - 저장: `capacity/samples.json`([형식](../../../../skills/orch/scripts/lib/machine/capacity-samples.schema.ts))에 최근 3분 표본을 둔다. 쓰기는 `capacity/lock` 잠금 아래에서 한다(heavy-slot 의 `locked` 를 `lib/flock.ts` 로 옮겨 함께 쓴다). 부팅 시각이 지금과 다른 표본은 버린다.
 - CPU 여유: 가장 새 표본과 60초 이상 앞선 표본 가운데 가장 새 것의 차이로 센다. 그런 표본이 없으면 가장 오래된 표본과 비교하되, 이 짧은 창으로는 닫힘으로만 바꾸고 열림으로는 바꾸지 않는다. 남은 표본이 없으면(부르는 간격이 3분을 넘거나 첫 호출) 잠금 밖에서 5초씩 두 번 재고, 두 측정의 낮은 여유를 60초 창 대신 써서 열림도 판단한다. 상주 루프처럼 몇 분 간격으로만 불러도 한가한 맥이 열리게 하려는 것이다. 이때 `log.jsonl` 줄에 `shortCheck: true` 를 남긴다.
-- 메모리 free: macOS 는 `mem-gate.ts` 가 쓰는 `memory_pressure` 의 free percentage(한 번 0.01초)를 읽는 함수를 내보내 함께 쓴다. Linux 는 `/proc/meminfo` 의 `MemAvailable / MemTotal` 과 자기 cgroup 부터 루트까지의 메모리 상한에 남은 비율(비울 수 있는 파일 캐시는 쓴 양에서 뺀다) 가운데 가장 작은 값을 쓴다([여러 인스턴스 설계 DECISION14](../instance-distribution/design.md#결정)). 그 밖의 플랫폼과 `/proc/meminfo` 를 읽지 못한 Linux 는 `os.freemem()` 을 `os.totalmem()` 으로 나눠 센다.
+- 메모리 free: macOS 는 `mem-gate.ts` 가 쓰는 `memory_pressure` 의 free percentage(한 번 0.01초)를 읽는 함수를 내보내 함께 쓴다. Linux 는 장비 전체의 여유와 cgroup 메모리 한도에 남은 여유 가운데 가장 작은 값을 쓴다([여러 인스턴스 설계 DECISION14](../instance-distribution/design.md#결정)). 그 밖의 플랫폼과 `/proc/meminfo` 를 읽지 못한 Linux 는 `os.freemem()` 을 `os.totalmem()` 으로 나눠 센다.
 - 상태: `capacity/state.json`([형식](../../../../skills/orch/scripts/lib/machine/capacity-state.schema.ts)). 스펙의 "맥 상태 판단" 규칙으로 바꾼다. 파일이 없거나, 마지막 표본이 2분보다 오래됐으면 닫힘에서 다시 시작한다. 낡은 열림을 이어 가지 않게 하려는 것이다.
 - 기준값은 환경 변수(`ORCH_CAPACITY_*`), 머신 설정, 기본값 순서로 읽는다(`lib/machine/capacity-limits.ts`).
 - 판단할 때마다 `capacity/log.jsonl`([형식](../../../../skills/orch/scripts/lib/machine/capacity-log.schema.ts))에 한 줄을 더하고 하루 지난 줄은 지운다. load 는 판단에 쓰지 않고 기준을 다시 정할 근거로만 남긴다.
@@ -70,7 +70,7 @@
 - 맥 상태는 `queue.lock` 을 잡기 전에 `observe()` 로 읽고 그 결과를 자리 잡기에 넘긴다. 대기열 잠금 안에서 표본을 기다리지 않는다.
 - 허용량: 대기열 폴더의 `allowance.state`([형식](../../../../skills/orch/scripts/slot/slot-allowance.schema.ts))의 `capacity` 와 `raisedAt`. `queue.lock` 아래에서만 읽고 쓴다. 아래에서 "앞 무게" 는 잡힌 무게 합과 내 앞에 기다리는 무게 합을 더한 값이고, "한도" 는 `capacity` 와 `slot_max` 가운데 작은 값이다. 자리를 잡는 규칙:
   1. 지금처럼 exclusive 와 같은 워크트리 규칙을 먼저 본다.
-  2. 맥 상태가 닫힘이면 `capacity` 를 잡힌 무게 합으로 낮추고 잡지 않는다(예외는 6). 이유 `heavy-slot: 맥이 바쁘다(CPU 여유 <n>%, 메모리 free <n>%)` 를 낸다.
+  2. 맥 상태가 닫힘이면 `capacity` 를 잡힌 무게 합으로 낮추고 잡지 않는다(예외는 6). 이유 `heavy-slot: 이 컴퓨터가 바쁘다(CPU 여유 <n>%, 메모리 free <n>%)` 를 낸다. 메모리 여유가 cgroup 한도에서 나왔으면 그 한도를 붙인다.
   3. 열림이고 앞 무게에 내 무게를 더한 값이 한도 이하면 잡는다. 반납된 자리를 이어받는 경우다. 2분 간격을 보지 않는다.
   4. 열림이고 넘치면, 내가 맨 앞이고 `raisedAt` 에서 2분이 지났고 잡힌 무게 합에 내 무게를 더한 값이 `slot_max` 이하일 때 `capacity` 를 그 합으로 올리고 `raisedAt` 을 적은 뒤 잡는다. 아니면 기다린다. 맨 앞만 늘릴 수 있어 뒤의 가벼운 검사가 무거운 검사를 앞지르지 않는다.
   5. exclusive 는 잡힌 것이 없고 3 이나 4 를 채울 때 잡는다. 무게는 `slot_max` 로 센다.

@@ -661,7 +661,7 @@ export const DOCKER = {
   shared_projects: valued(
     composeProjectNames,
     [] as string[],
-    "여러 작업이 돌려 써서 머지 뒤 정리가 컨테이너와 네트워크를 지우지 않는 compose 프로젝트 이름 목록. 정확한 이름만 맞춘다",
+    "여러 작업이 돌려 써서 머지 뒤 정리가 컨테이너, 네트워크, 이름 있는 볼륨을 지우지 않는 compose 프로젝트 이름 목록. 정확한 이름만 맞춘다",
     nullMeans("빈 목록과 같다"),
   ),
 } as const satisfies SectionKeys

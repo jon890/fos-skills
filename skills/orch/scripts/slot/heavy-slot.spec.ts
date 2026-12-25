@@ -863,7 +863,7 @@ describe("wait_idle", () => {
     await until(() => run.stderr().includes("waiting for idle"), "wait_idle 대기")
     await until(() => row().idle === true, "idle 표시")
     busy = false
-    await until(() => run.stderr().includes("맥이 바쁘다"), "맥 상태 대기")
+    await until(() => run.stderr().includes("이 컴퓨터가 바쁘다"), "맥 상태 대기")
     assert.deepEqual([row().idle, row().lane], [undefined, "long"])
     run.signal("SIGTERM")
     assert.equal((await run.done).code, 143)
@@ -1152,14 +1152,14 @@ describe("맥 상태 방식의 자리 잡기", () => {
   })
 
   test("진행 줄에 기다린 분, 앞에 있는 개수, 이유를 적는다", () => {
-    assert.equal(waitProgressLine(2, 1, "맥이 바쁘다(CPU 여유 5%, 메모리 free 50%)"), "heavy-slot: 2분째 차례를 기다린다(앞 1개, 맥이 바쁘다(CPU 여유 5%, 메모리 free 50%))")
+    assert.equal(waitProgressLine(2, 1, "이 컴퓨터가 바쁘다(CPU 여유 5%, 메모리 free 50%)"), "heavy-slot: 2분째 차례를 기다린다(앞 1개, 이 컴퓨터가 바쁘다(CPU 여유 5%, 메모리 free 50%))")
   })
 
   test("자리를 못 잡으면 진행 줄에 쓸 앞 개수와 이유를 남긴다", async () => {
     const closed = queue(101)
     await closed.register(false)
     assert.equal((await closed.claimMachine(false)).ok, false)
-    assert.deepEqual([closed.waitAhead, closed.waitReason], [0, "맥이 바쁘다"])
+    assert.deepEqual([closed.waitAhead, closed.waitReason], [0, "이 컴퓨터가 바쁘다"])
     await closed.cleanup()
 
     const holder = queue(201, 1, { slotMax: 1 })
@@ -1526,14 +1526,14 @@ describe("맥 상태 방식의 실행", () => {
     const run = launch(["--", "true"], {
       env: baseEnv({ MEM_GATE: gate, ORCH_CAPACITY_FORCE: "cpu", HEAVY_POLL: "0.01", HEAVY_PROGRESS_SEC: "0.05", HEAVY_STATE_WAIT: "30" }),
     })
-    const line = (minute: number) => `${minute}분째 차례를 기다린다(앞 0개, 맥이 바쁘다(CPU 여유 5%, 메모리 free 50%))`
+    const line = (minute: number) => `${minute}분째 차례를 기다린다(앞 0개, 이 컴퓨터가 바쁘다(CPU 여유 5%, 메모리 free 50%))`
     await until(() => run.stderr().includes(line(1)), "1분째 진행 줄")
     await until(() => run.stderr().includes(line(2)), "2분째 진행 줄")
     run.signal("SIGTERM")
     const done = await run.done
     assert.equal(done.code, 143)
     assert.equal(done.stderr.split("\n").filter((row) => row.includes(` ${line(1)}`)).length, 1)
-    assert.match(done.stderr, /heavy-slot: 맥이 바쁘다\(CPU 여유 5%, 메모리 free 50%\)/)
+    assert.match(done.stderr, /heavy-slot: 이 컴퓨터가 바쁘다\(CPU 여유 5%, 메모리 free 50%\)/)
     assert.deepEqual(run.spawned, [])
     await holder.cleanup()
   })
@@ -1544,7 +1544,7 @@ describe("맥 상태 방식의 실행", () => {
     assert.equal(cpu.code, 0, cpu.stderr)
     assert.match(cpu.stderr, /도는 검사가 없어 CPU 가 바빠도 시작한다\(CPU 여유 5%, 메모리 free 50%\)/)
     const mem = launch(["--", "true"], { env: baseEnv({ ...env, ORCH_CAPACITY_FORCE: "memory" }) })
-    await until(() => mem.stderr().includes("맥이 바쁘다"), "메모리 대기")
+    await until(() => mem.stderr().includes("이 컴퓨터가 바쁘다"), "메모리 대기")
     assert.deepEqual(mem.spawned, [])
     mem.signal("SIGTERM")
     await mem.done
@@ -1598,7 +1598,7 @@ describe("맥 상태 방식의 실행", () => {
     assert.equal((await holder.claimMachine(true)).ok, true)
     const cpu = await slot(["--", "true"], { env: baseEnv({ MEM_GATE: gate, ORCH_CAPACITY_FORCE: "cpu", HEAVY_POLL: "0.02", HEAVY_STATE_WAIT: "0.1", HEAVY_RAISE_SEC: "0" }) })
     assert.equal(cpu.code, 0, cpu.stderr)
-    assert.match(cpu.stderr, /heavy-slot: 맥이 바쁘다\(CPU 여유 5%, 메모리 free 50%\)/)
+    assert.match(cpu.stderr, /heavy-slot: 이 컴퓨터가 바쁘다\(CPU 여유 5%, 메모리 free 50%\)/)
     assert.match(cpu.stderr, /맥 상태 대기가 0분을 넘어 CPU 기준을 넘긴다/)
     const blocked = launch(["--", "true"], { env: baseEnv({ MEM_GATE: gate, ORCH_CAPACITY_FORCE: "memory", HEAVY_POLL: "0.02", HEAVY_STATE_WAIT: "0.1", HEAVY_RAISE_SEC: "0" }) })
     await new Promise((resolve) => setTimeout(resolve, 300))
@@ -1619,7 +1619,7 @@ describe("맥 상태 방식의 실행", () => {
     let slept = 0
     t.mock.method(Date, "now", () => now() + slept)
     const run = launch(["--", "true"], { env: baseEnv({ MEM_GATE: gate, ORCH_CAPACITY_FORCE: "cpu", HEAVY_POLL: "0.1", HEAVY_RAISE_SEC: "0" }) })
-    await until(() => run.stderr().includes("맥이 바쁘다"), "맥 상태 대기")
+    await until(() => run.stderr().includes("이 컴퓨터가 바쁘다"), "맥 상태 대기")
     await new Promise((resolve) => setTimeout(resolve, 30))
     slept = 8 * 3600 * 1000
     await new Promise((resolve) => setTimeout(resolve, 400))
