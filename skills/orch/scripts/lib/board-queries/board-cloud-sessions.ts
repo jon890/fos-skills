@@ -1,4 +1,4 @@
-// 보드에 표시할 클라우드 작업을 읽는다. 파일만 읽고 gh 와 orca 를 부르지 않는다. 기록 형식은 lib/cloud/records.ts, 대기 목록은 lib/launch/launch-queue.ts 가 소유한다.
+// 보드에 표시할 클라우드 작업을 읽는다. 파일만 읽고 gh 와 orca 를 부르지 않는다. 기록 형식은 lib/cloud/cloud-sessions.schema.ts, 읽고 쓰는 일과 상태 전이는 lib/cloud/records.ts, 대기 목록은 lib/launch/launch-queue.ts 가 소유한다.
 //
 // 출력: {"sessions": [{"id", "title", "state", "startedAt"(ISO), "url", "pr"}], "waits": [{"id", "title", "reason"}], "error": null | "<읽지 못한 이유>"}
 //     sessions 는 끝나지 않은 작업만 시작한 순서대로 넣는다. 지금 설정과 상관없이 낸다. 끈 뒤에도 도는 작업은 끝까지 보인다.
