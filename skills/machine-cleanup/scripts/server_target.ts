@@ -42,7 +42,7 @@ const SETTING = /서버\s*설정(?:\s*파일)?[*_`]*\s*[:：][*_]*\s*(.*)$/
 const OLD_SETTING = /오버레이[*_`]*\s*[:：][*_]*\s*(.+)$/
 // 줄이 "서버 설정" 으로 시작하면 설명 문장이 아니라 설정 줄이다
 const STRICT = /^\s*(?:[-*+]\s+)?[*_`]*서버\s*설정/
-const NAMED = /서버\s*설정|오버레이/
+const NAMED = /서버\s*설정/
 // 경로로 보이는 값. `docker/npm 은 뺀다` 같은 설명은 아니다
 const PATHISH = /^["'`[(<]*(?:\/|~\/|\.{1,2}\/|\$)|\.md\b|^[\w.-]+(?:\/[\w.-]+)+$/
 // 줄 안의 절대 경로로 적은 Markdown 파일
@@ -57,14 +57,21 @@ const pathIn = (value: string): string | null => {
 // 개인 오버레이 본문에서 설정 파일 경로를 모두 찾는다. `~/` 는 이 컴퓨터의 홈으로 푼다.
 // 설정 줄인데 절대 경로를 읽지 못한 줄은 bad 다. 말없이 넘기면 설정이 있는 서버를 설정 없는 서버로 다룬다.
 // "서버 설정" 으로 시작하지 않는 줄은 설명 문장일 수 있어, 값이 경로처럼 보일 때만 bad 로 본다.
-// 그 밖에 적힌 Markdown 파일은 maybe 다. 설정인지는 파일을 읽어야 안다. named 는 설정을 말하는 줄에 있다는 뜻이다
-export type Pointers = { paths: string[]; bad: string[]; maybe: { path: string; line: string; named: boolean }[] }
+// 그 밖에 적힌 Markdown 파일은 maybe 다. 설정인지는 파일을 읽어야 안다(withMaybe).
+// near 는 그 파일이 설정과 얼마나 가까운 자리에 적혔는지다. named 는 "서버 설정" 을 말하는 줄,
+// hinted 는 "오버레이" 를 말하는 줄이나 "서버 설정" 제목 아래, other 는 그 밖이다
+export type Pointers = { paths: string[]; bad: string[]; maybe: { path: string; near: "named" | "hinted" | "other" }[] }
 export function pointers(text: string, home: string): Pointers {
   const full = (path: string): string => (path.startsWith("~/") ? `${home}/${path.slice(2)}` : path)
   const paths = new Set<string>()
   const bad: string[] = []
   const maybe: Pointers["maybe"] = []
-  for (const line of text.split("\n")) {
+  // "서버 설정" 제목의 깊이. 그 절 안이 아니면 0 이다
+  let section = 0
+  for (const line of text.split(/\r?\n/)) {
+    const depth = /^(#{1,6})\s/.exec(line)?.[1].length
+    if (depth && NAMED.test(line)) section = depth
+    else if (depth && depth <= section) section = 0
     const value = (SETTING.exec(line) ?? OLD_SETTING.exec(line))?.[1]
     const path = value === undefined ? null : pathIn(value)
     if (path) paths.add(full(path))
@@ -74,24 +81,27 @@ export function pointers(text: string, home: string): Pointers {
     }
     // 감싸지 않은 값은 줄 끝까지가 한 경로다. 그 안의 경로를 또 읽지 않는다
     if (path && value!.trim() === path) continue
-    for (const m of line.matchAll(MD_PATH)) maybe.push({ path: full(m[1]), line: line.trim(), named: NAMED.test(line) })
+    for (const m of line.matchAll(MD_PATH)) maybe.push({ path: full(m[1]), near: NAMED.test(line) ? "named" : section || line.includes("오버레이") ? "hinted" : "other" })
   }
   return { paths: [...paths], bad, maybe: maybe.filter((m) => !paths.has(m.path)) }
 }
 
-// 설정 줄의 꼴이 아니어도 본문에 적힌 설정 파일은 등록된 것으로 본다. 말없이 넘기면 그 서버가 설정 없는 서버가 된다
+// 설정을 쓰려다 틀린 흔적. json 블록, JSON 항목, host 줄이다
+const DRAFT = /^\s*(?:```|~~~)\s*json|(?:^|[{,])\s*"[^"\n]+"\s*:|^\s*host\s*[:=]/im
+
+// 설정 줄의 꼴이 아니어도 본문에 적힌 설정 파일은 등록된 것으로 본다. 등록한 파일이 틀렸으면 readEntry 가 이유를 내고 삭제가 막힌다.
+// 말없이 넘기면 그 서버가 설정 없는 서버가 된다. 설정과 무관한 문서 링크만 넘긴다
 function withMaybe({ paths, bad, maybe }: Pointers): { paths: string[]; bad: string[] } {
-  const found = new Set(paths)
-  const unread = new Set(bad)
-  for (const { path, line, named } of maybe) {
+  const isConfig = ({ path, near }: Pointers["maybe"][number]): boolean => {
+    if (near === "named") return true
     try {
       const text = readFileSync(path, "utf8")
-      if (/^```json/m.test(text) && /"host"\s*:/.test(text)) found.add(path)
+      return near === "hinted" ? !text.trim() || DRAFT.test(text) : /^```json/m.test(text) && /"host"\s*:/.test(text)
     } catch {
-      if (named) unread.add(line)
+      return near === "hinted"
     }
   }
-  return { paths: [...found], bad: [...unread] }
+  return { paths: [...new Set([...paths, ...maybe.filter(isConfig).map((m) => m.path)])], bad: [...new Set(bad)] }
 }
 
 // 첫 ```json 블록을 읽는다
@@ -121,7 +131,7 @@ const problemOf = (value: Json): string => {
   }
 }
 
-const badLine = (line: string): Entry => ({ path: "개인 오버레이", names: null, error: `설정 줄에서 절대 경로를 읽지 못했거나 그 파일이 없다(${line})` })
+const badLine = (line: string): Entry => ({ path: "개인 오버레이", names: null, error: `설정 줄에서 절대 경로를 읽지 못했다(${line})` })
 
 function readEntry(path: string): Entry {
   try {

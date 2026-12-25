@@ -113,7 +113,7 @@ describe("server_target 명령", () => {
 
   test("설정 줄의 경로를 읽지 못하거나, 같은 항목이 두 번 있거나, 별칭 항목이 틀렸으면 설정 없는 서버로 넘기지 않는다(REQ3)", async () => {
     const cases: [(f: Flow) => void, RegExp][] = [
-      [(f) => f.overlay("서버 설정: infra/web.md"), /설정 줄에서 절대 경로를 읽지 못했거나 그 파일이 없다\(서버 설정: infra\/web\.md\)/],
+      [(f) => f.overlay("서버 설정: infra/web.md"), /설정 줄에서 절대 경로를 읽지 못했다\(서버 설정: infra\/web\.md\)/],
       [(f) => f.configs('```json\n{ "host": "web", "owned_images": [{ "pattern": "a", "owner": "b" }], "owned_images": [] }\n```\n'), /같은 항목이 두 번 있다: owned_images/],
       [(f) => f.configs({ host: "other", alias: ["web"] }), /alias: 모르는 항목이다.*이 서버의 설정인지 확인하지 못했다/],
       [(f) => f.configs({ host: "other", aliases: "web" }), /aliases: .*목록이어야 한다/],
@@ -146,6 +146,45 @@ describe("server_target 명령", () => {
     const gone = new Flow()
     gone.overlay("서버 설정은 `/없는/web.md` 에 있다")
     assert.equal((await gone.target()).code, 3)
+  })
+
+  test("서버 설정을 말하는 줄의 파일이 설정 꼴이 아니거나 host 가 틀리면 설정 없음으로 넘기지 않고 막는다(REQ3)", async () => {
+    const run = async (line: string, body: string) => {
+      const f = new Flow()
+      f.overlay(line.replaceAll("FILE", write(f.file("web.md"), body)))
+      const r = await f.target()
+      return { code: r.code, state: f.json("target.json").state, stderr: r.stderr, path: f.file("web.md") }
+    }
+    const broken: [string, RegExp][] = [
+      ['```json\n{ "hots": "web" }\n```\n', /host 가 없거나/],
+      ['{ "host": "web" }\n', /json 코드 블록이 없다/],
+      ['```json\n{ "host": "web", }\n```\n', /JSON 을 읽지 못했다/],
+      ["", /json 코드 블록이 없다/],
+    ]
+    for (const line of ["서버 설정 파일은 `FILE` 에 있다", "| 서버 설정 | `FILE` |", "## 서버 설정\n### 운영\n- web: `FILE`", "web 오버레이 파일: FILE", "서버 설정: `/P/web.md`, `FILE`"])
+      for (const [body, reason] of broken) {
+        const r = await run(line, body)
+        assert.deepEqual([r.code, r.state], [3, "error"], `${line} ${body}`)
+        assert.match(r.stderr, reason, line)
+        assert.ok(r.stderr.includes(r.path), "고칠 파일을 알린다")
+      }
+    for (const line of ["정리 순서는 `FILE` 을 본다", "이 오버레이의 배경은 `FILE` 에 있다", "## 서버 설정\n- 배경: `FILE`\n", "## 서버 설정\n없음\n## 참고\n- `FILE`"])
+      assert.deepEqual((({ code, state }) => [code, state])(await run(line, "# 배경\n\n그냥 문서다.\n")), [0, "none"], line)
+  })
+
+  test("개인 오버레이의 줄바꿈이 CRLF 여도 LF 와 같은 결과를 낸다(REQ3)", async () => {
+    for (const eol of ["\n", "\r\n"])
+      for (const [entry, code, state] of [
+        ['"host": "web"', 0, "ok"],
+        ['"hots": "web"', 3, "error"],
+      ] as const)
+        for (const line of ["서버 설정: FILE", "서버 설정: `FILE`", "- web 오버레이: FILE", "서버 설정은 `FILE` 에 있다"]) {
+          const f = new Flow()
+          const file = write(f.file("web.md"), ["```json", `{ ${entry} }`, "```", ""].join(eol))
+          f.overlay(["앞 줄", line.replace("FILE", file), "뒷 줄"].join(eol))
+          assert.equal((await f.target()).code, code, JSON.stringify([eol, entry, line]))
+          assert.equal(f.json("target.json").state, state)
+        }
   })
 
   test("known_hosts 의 키로 같은 서버인 것을 알고, 서버의 키 파일과 어긋나면 모름으로 막는다(REQ3)", async () => {
