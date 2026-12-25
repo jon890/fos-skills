@@ -160,12 +160,14 @@ lib 는 조건을 더하거나 빼지 않고 표를 따로 돌지 않는다. 호
 | `threads` | 미해결 리뷰 스레드 수 | 스레드 명령 | light |
 | `reviewRollup` | 리뷰 체크를 볼 롤업 | 캐시 없이 읽는다. 리뷰 설정이 있을 때만 읽는다 | light |
 | `author` | PR 을 연 계정의 이름과 봇인지 | `queue.auto_review.skip_authors` 가 있고 리뷰 체크마다 건너뜀을 인정할 수 있을 때만 | light |
+| `foreignCommits` | PR 을 연 봇의 것이 아닌 커밋과 그 까닭. 없으면 null | GitHub REST 와 git(`lib/queue/bot-commits.ts`). `author` 가 `skip_authors` 의 봇일 때만 | light |
 | `reviewQuota` | 리뷰 계정의 사용 한도로 실패한 리뷰 체크 이름 | 실패한 리뷰 체크의 실행 요약, 없으면 job 로그 | light |
 | `inheritedReviewQuota` | 이 PR 의 앞 상태에서 확인한, 아직 풀리지 않은 한도 | 지금 HEAD 에 리뷰 상태가 없을 때 | light |
 | `reviewQuotaConfirmed` | 쓰기 권한이 있는 사람이 지금 HEAD 에 확인 댓글을 남겼는지 | `requireQuotaConfirmation` 일 때 PR 댓글 | light |
 | `receipts` | 믿는 봇의 영수증 목록이나 봇이 거절한 이유 | `lib/review/review-bot.ts`. 리뷰 체크가 이미 성공했고 넘긴 지적(`declinedBot`)이 없으면 읽지 않는다 | light |
 
 - `labels` 를 읽는 때는 둘이다. `queue.required_rules` 에 `when.label` 이 있을 때와, 앞 독립 검증을 이어 쓸지 보는데 설정에 다시 검증할 라벨이 있을 때다.
+- `foreignCommits` 는 같은 HEAD 면 한 실행에서 다시 읽지 않는다. 읽지 못한 결과는 기억하지 않아 다음 확인 때 다시 읽는다.
 - `reviewQuota` 의 한도 문구는 core 의 `REVIEW_QUOTA_PHRASES` 다. 읽지 못한 체크는 한도로 보지 않고 실패 그대로 둔다.
 
 **파일과 충돌**
@@ -255,10 +257,16 @@ HEAD 변경(`head`)은 표의 조건이 아니다. 값이 snapshot 에 들어올
 **리뷰 조건**
 
 - 리뷰 설정이 없으면 9번은 보지 않고, 루프만 7번에 걸린다. 반영하지 않을 지적(`declinedBot`)을 넘겼으면 설정이 없어도 9번을 본다. 7번은 스레드를 조회하기 전에 본다(DECISION11).
-- `queue.auto_review.skip_authors` 의 봇이 연 PR 은 리뷰 체크가 `SKIPPED` 여도 통과한다. 리뷰 workflow 가 봇 PR 을 일부러 건너뛰는 저장소용이다.
+- `queue.auto_review.skip_authors` 의 봇이 열고 그 봇의 커밋만 있는 PR 은 리뷰 체크가 `SKIPPED` 여도 통과한다. 리뷰 workflow 가 봇 PR 을 일부러 건너뛰는 저장소용이다.
   - 체크마다 건너뛴 실행을 빼고 가장 늦게 시작한 실행으로 본다. 남은 실행이 없거나 성공이면 인정한다. 앞서 실패했거나 도는 리뷰를 뒤의 건너뜀이 가리지 않게 하려는 것이다.
   - 실패, 취소, 도는 중, 없는 체크는 그대로 막는다. 다른 조건도 그대로 본다.
   - 봇 이름은 `botLogin` 으로 다듬어 비교하고, 계정 종류가 봇일 때만 인정한다. 이름만 같은 사람 계정이 통과하지 않게 하려는 것이다.
+  - 봇의 커밋인지는 [읽지 않은 커밋 설계](../unread-commits/design.md)의 규칙으로 본다. 기준 브랜치만 합친 커밋은 내용이 git 의 자동 합치기와 같으면 세지 않는다.
+  - 다른 커밋이 섞였으면 건너뜀을 인정하지 않고 지금 HEAD 의 리뷰를 기다린다(스펙 DECISION17). 이유에 "봇이 아닌 커밋이 있어 리뷰가 필요하다" 와 커밋 앞자리가 든다.
+    - 이유의 `code` 는 리뷰가 없을 때와 같은 `review-missing` 이다. 큐의 리뷰 요청과 루프의 `AUTO-MERGE-NO-REVIEW` 알림이 그대로 돈다.
+    - 앞 커밋의 영수증은 인정하지 않는다. 그 위에 기준 브랜치만 합쳤을 때만 인정한다.
+    - 커밋에 연결된 GitHub 계정이 없거나 커밋이 250개 이상이면 누구의 것인지 알 수 없다. 이때도 리뷰를 기다린다.
+  - 커밋 목록을 읽지 못하면 `lookup` 이유로 막는다.
   - 인정한 작성자와 체크는 `basis` 와 `notes` 에 같은 글로 남긴다. `basis` 는 루프 로그에만 나오기 때문이다.
 - 리뷰 계정의 사용 한도로 리뷰하지 못한 PR 은 묻는 곳마다 다르게 다룬다. 한도로 실패한 리뷰 체크는 `ci` 의 실패로 세지 않는다. 믿는 봇이 한도에 걸렸다는 댓글만 남긴 때도 같다.
   - 루프는 막는다(`review-quota`). 리뷰 없이 자동 머지되지 않게 한다.
