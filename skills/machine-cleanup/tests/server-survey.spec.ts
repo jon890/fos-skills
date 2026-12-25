@@ -315,8 +315,6 @@ describe("일부만 적은 서버", () => {
       ["하나씩", "묶음", "묶음", "하나씩"],
       "이름을 알면 그 이미지만 하나씩 고른다",
     )
-    f.configs({ host: "web", checkout: "/srv/app", lock: "/srv/ops.lock", configured_images: { compose: ["compose.yaml"], content_tags: [{ name: "a", files: ["f"], length: 12 }] } })
-    assert.equal((await picks(["${IMAGE:?없음}"]))[0][1], "묶음", "content_tags 가 그 이름을 정한다")
     f.server.files.delete("/srv/ops.lock")
     assert.deepEqual(
       (await picks([])).map(([name]) => name),
@@ -324,6 +322,21 @@ describe("일부만 적은 서버", () => {
       "잠금 파일이 없으면 방금 받은 이미지를 남긴다",
     )
     assert.equal(f.json("clearance.json").image_grace_sec, 86400)
+  })
+
+  test("content_tags 를 적은 서버에서도 변수로 시작하는 이미지 이름이 있으면 후보를 하나씩 고르게 하고 이유를 알린다(REQ3)", async () => {
+    for (const name of ["${API_IMAGE:?없음}", "${REGISTRY}/web:${TAG}"]) {
+      const f = new Flow()
+      images(f)
+      f.server.node = "24.1.0"
+      f.server.files.set("/srv/ops.lock", "x")
+      f.configs({ host: "web", checkout: "/srv/app", lock: "/srv/ops.lock", configured_images: { compose: ["compose.yaml"], content_tags: [{ name: "ci", files: ["f"], length: 12 }] } })
+      f.script = () => ({ stdout: JSON.stringify({ sessions: backups.sessions, configured_refs: { refs: ["mine:1"], unresolved: [name] } }) })
+      const r = await f.classify()
+      const rows = readFileSync(f.file("images.tsv"), "utf8").trim().split("\n")
+      assert.ok(rows.length && rows.every((l) => l.split("\t")[2] === "하나씩"), rows.join("\n"))
+      assert.ok(r.stdout.includes(`이름을 풀지 못한 이미지가 있어(${name})`), r.stdout)
+    }
   })
 
   test("서버의 조사 스크립트가 실패하면 모든 삭제를 막는다(REQ3)", async () => {

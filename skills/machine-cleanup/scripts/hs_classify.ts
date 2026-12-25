@@ -290,12 +290,12 @@ export function blockedOf(survey: Json, target: Pick<Target, "state" | "problems
 const locksDeploy = (survey: Json, cfg: Json): boolean => Boolean(cfg.lock) && !survey.lock_missing
 
 // 이름을 풀지 못한 설정 가운데 이 이미지일 수 있는 것. 변수 앞에 적힌 글자가 이미지 이름의 앞부분과 같으면 그럴 수 있다.
-// 이름을 통째로 변수로 적은 것은 어느 이미지나 될 수 있다. content_tags 를 적은 서버는 그 이름을 content_tags 가 정한다
-function unresolvedFor(image: Json, unresolved: string[], contentTags: boolean): string[] {
+// 변수로 시작하는 이름은 어느 이미지나 될 수 있다. content_tags 가 정하는 이름인지는 설정만 보고 알 수 없다
+function unresolvedFor(image: Json, unresolved: string[]): string[] {
   const names = [...(image.tags ?? []), ...(image.repos ?? []).map((r: string) => `${r}:`)].map(canonical)
   return unresolved.filter((ref) => {
     const head = canonical(ref.slice(0, ref.indexOf("$")))
-    return head ? names.some((n) => n.startsWith(head)) : !contentTags
+    return !head || names.some((n) => n.startsWith(head))
   })
 }
 
@@ -309,7 +309,7 @@ function gradeImage(image: Json, survey: Json, cfg: Json, own: string[]): Grade 
   if (grade.grade === "유지") return grade
   // 배포 잠금을 모르는 서버에서는 배포가 막 받은 이미지를 남긴다
   if (!locksDeploy(survey, cfg) && isRecent(image, survey.now)) return RECENT
-  const unresolved = unresolvedFor(image, survey.docker.unresolved_refs ?? [], Boolean(cfg.configured_images.content_tags?.length))
+  const unresolved = unresolvedFor(image, survey.docker.unresolved_refs ?? [])
   if (unresolved.length) return { ...grade, reason: `${grade.reason}. 설정에서 이름을 풀지 못한 이미지가 있어(${unresolved.join(", ")}) 그것인지 확인한다`, single: true }
   return canPullAgain(image, containerd, own) ? grade : { ...grade, single: true }
 }
