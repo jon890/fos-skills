@@ -17,6 +17,8 @@ const MERGED = { "5": "MERGED", "info:5": { title: "[P-1] 일", headRefName: "fe
 type Row = {
   // 남은 일. 비었으면 아무것도 남지 않은 기준 줄이다
   left: string
+  // 닫는 까닭이 이 갈래가 보지 않아서가 아닐 때 적는다
+  why?: string
   closes: boolean
   item?: Json
   // 기준 항목의 단계 뒤에 더하는 줄
@@ -176,7 +178,7 @@ const BRANCHES: Branch[] = [
       checkers,
       { left: "다른 열린 PR", closes: false, item: { pr: "5, 6" }, states: { "6": "OPEN" } },
       foreign,
-      { left: "그 저장소가 이미 반영한 다른 저장소의 PR", closes: true, item: { "merged-pr": "5, 7" }, foreign: true },
+      { left: "그 저장소가 이미 반영한 다른 저장소의 PR", closes: true, why: "남은 일이 아니어서 닫는다", item: { "merged-pr": "5, 7" }, foreign: true },
       { left: "이번 틱에 되살린 worker", closes: false, item: { workers: [worker("impl", "w2", "d2", { status: "lost" })] }, args: ["--worker-revivals", '{"d2":"working"}'] },
     ],
   },
@@ -237,7 +239,7 @@ const BRANCHES: Branch[] = [
       { left: "같은 업무의 다른 PR", closes: false, states: { open: [{ number: 9, title: "[P-1] 뒤 PR" }] } },
       { left: "다른 열린 PR", closes: false, item: { pr: "5, 6" }, states: { "6": "OPEN" } },
       { left: "머지 없이 닫힌 다른 PR", closes: true, item: { pr: "5, 6" }, states: { "6": "CLOSED" } },
-      { left: "이미 머지된 다른 PR", closes: true, item: { pr: "5, 6" }, states: { "6": "MERGED" } },
+      { left: "이미 머지된 다른 PR", closes: true, why: "남은 일이 아니어서 닫는다", item: { pr: "5, 6" }, states: { "6": "MERGED" } },
       foreign,
     ],
   },
@@ -297,7 +299,7 @@ async function closed(branch: Branch, row: Row): Promise<Json> {
 for (const branch of BRANCHES) {
   describe(`닫는 갈래: ${branch.name}`, () => {
     for (const row of branch.rows) {
-      const name = row.left === "" ? "남은 일이 없으면 닫는다" : `${row.left}: ${row.closes ? "이 갈래는 보지 않아 닫는다" : "남아 있으면 닫지 않는다"}`
+      const name = row.left === "" ? "남은 일이 없으면 닫는다" : `${row.left}: ${row.closes ? (row.why ?? "이 갈래는 보지 않아 닫는다") : "남아 있으면 닫지 않는다"}`
       test(name, async () => {
         const got = await closed(branch, row)
         assert.equal(got.status === "done", row.closes, JSON.stringify(got))

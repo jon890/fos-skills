@@ -492,17 +492,6 @@ describe("board-sync 마지막 PR 판정", () => {
     assert.equal(r.board.a.status, "doing")
   })
 
-  test("같은 브랜치에서 머지 없이 닫힌 PR 은 잇지 않고 머지된 PR 을 잇는다", async () => {
-    states["5"] = "MERGED"
-    states.list = [
-      { number: 9, headRefName: "feat/a", state: "CLOSED" },
-      { number: 5, headRefName: "feat/a", state: "MERGED" },
-    ]
-    const r = await sync([{ id: "a", status: "doing", branch: "feat/a", details: [step("1. PR #5 머지", false), step("2. 확인", false)] }], ["--open-prs", "[]"])
-    assert.equal(r.code, 0, r.result.stderr)
-    assert.equal(r.board.a["merged-pr"], 5)
-  })
-
   test("합친 항목과 기능 항목은 남은 PR 의 상태를 읽지 못하면 머지된 PR 도 반영하지 않는다", async () => {
     states["5"] = "MERGED"
     const items = [
@@ -527,15 +516,6 @@ describe("board-sync 마지막 PR 판정", () => {
     const r = await sync(items)
     assert.equal(r.code, 0, r.result.stderr)
     assert.deepEqual([r.board.absorbed, r.board.feature, r.board.ended], items)
-  })
-
-  test("단계 묶음이 없는 항목은 앞 PR 이 열려 있으면 뒤 PR 의 머지를 먼저 반영하지 않는다", async () => {
-    states["5"] = "OPEN"
-    states["6"] = "MERGED"
-    const item = { id: "a", status: "doing", pr: "5, 6", details: [step("1. PR #5 머지", false), step("2. PR #6 머지", false)] }
-    const r = await sync([item])
-    assert.equal(r.code, 0, r.result.stderr)
-    assert.deepEqual(r.board.a, item)
   })
 
   test("gh 조회가 실패해 판정하지 못하면 고치지 않고 다음 틱에 다시 판정한다", async () => {

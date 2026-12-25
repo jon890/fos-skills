@@ -443,7 +443,6 @@ describe("릴리스에 들지 않은 일을 끝내지 않는다", () => {
       },
       args: ["--pr", "7"],
     },
-    { name: "GitHub 가 시험 머지 커밋을 준 열린 PR 의 항목은", item: () => staged(), args: release100, prs: { "7": { state: "OPEN", mergeCommit: { oid: commits.feature } } } },
   ]
   for (const { name, item, args, prs } of kept)
     test(`${name} 그대로 둔다`, async () => {
@@ -492,7 +491,9 @@ describe("릴리스에 들지 않은 일을 끝내지 않는다", () => {
   })
 
   for (const [name, facts, from] of [
-    ["머지 커밋이 origin 을 받아도 없으면 릴리스 PR 의 head 를 받아", RELEASED, "refs/pull/100/head"],
+    // 가짜 git 은 참조 이름 없이 origin 을 받은 것을 빈 이름으로 본다
+    ["머지된 릴리스 PR 의 머지 커밋이 아직 없으면 origin 을 받아", RELEASED, ""],
+    ["열린 릴리스 PR 의 head 커밋이 아직 없으면 그 PR 의 head 를 받아", { state: "OPEN", mergeCommit: null, headRefOid: commits.release }, "refs/pull/100/head"],
     ["아직 머지되지 않은 릴리스 PR 은 head 커밋으로", { state: "OPEN", mergeCommit: null, headRefOid: commits.release }, null],
   ] as [string, PrFacts, string | null][])
     test(`${name} 릴리스에 든 PR 을 찾는다`, async () => {

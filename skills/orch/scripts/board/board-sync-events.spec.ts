@@ -629,7 +629,7 @@ describe("사건 단계의 조건", () => {
     assert.deepEqual(doneOf(r.board.a), [false])
   })
 
-  test("시각이 지난 대기라도 이미 끝난 단계는 다시 쓰지 않고, 사건 번호로 묶인 단계는 그 사건이 끝낸다", async () => {
+  test("시각이 지난 대기라도 이미 끝난 단계는 다시 쓰지 않고, PR 의 머지를 기다리는 단계는 시각이 지나도 끝내지 않는다", async () => {
     setStates({ "8": "OPEN" })
     const due = "[wait: 2020-01-01 00:00] 확인"
     const items = [
