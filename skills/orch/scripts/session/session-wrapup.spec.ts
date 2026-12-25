@@ -323,6 +323,16 @@ describe("세션 마무리의 루프 종료", () => {
     assert.equal(existsSync(state("loop-runs", "r1.json")), false)
   })
 
+  test("루프가 죽었는데 r2 의 등록이 남아 있으면 LEFT 에 루프가 돌지 않는다고 적고 죽은 pid 를 내지 않는다", async () => {
+    register("r1")
+    register("r2")
+    write(state("loop.json"), { pid: 99_999_999, run: "r1", runs: ["r1", "r2"], repo, tick_sec: 3600, alive_at: "2026-01-01T00:00:00Z" })
+    const got = await call([], { stop: "real" })
+    assert.equal(got.code, 0)
+    assert.deepEqual(got.sections["루프 상태"], ["- LEFT 이 Run은 뺐다. 다른 Run의 등록이 남았지만 도는 루프는 없다 pid=- runs=r2"])
+    assert.deepEqual([existsSync(state("loop-runs", "r1.json")), existsSync(state("loop-runs", "r2.json"))], [false, true])
+  })
+
   test("루프가 없으면 ABSENT 끌 루프 없음과 정리 결과를 내고 종료 코드 0 이다. 두 번 불러도 같다", async () => {
     const first = await call()
     const second = await call()
