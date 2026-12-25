@@ -1,6 +1,6 @@
 // 쓰기가 비우는 캐시 범위의 분류와, 그 분류로 budgetGh 가 남기고 비우는 캐시를 본다. 실제 GitHub 는 부르지 않는다
 import assert from "node:assert/strict"
-import { existsSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs"
+import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs"
 import { join } from "node:path"
 import type { TestContext } from "node:test"
 import { tempDir } from "../../../../../modules/testkit/temp.ts"
@@ -26,19 +26,20 @@ function setup(t: TestContext) {
   apply(set)
   t.after(() => apply(saved))
   let calls = 0
-  // 실제로 실행하면 새 번호를, 캐시로 답하면 앞 번호를 돌려준다
-  const call = (args: string[], options: BudgetOptions = {}, during?: () => void) =>
+  // 실제로 실행하면 새 번호를, 캐시로 답하면 앞 번호를 돌려준다. during 은 gh 가 도는 도중에 부른다
+  const call = (args: string[], options: BudgetOptions = {}, during?: () => void, code = 0) =>
     budgetGh(
       args,
       repo,
       "same",
       () => {
         during?.()
-        return { code: 0, stdout: String(++calls), stderr: "", timedOut: false }
+        return { code, stdout: String(++calls), stderr: "", timedOut: false }
       },
       options,
     ).stdout
-  return { cache: join(repo, ".orch/state/gh/cache"), call, count: () => calls }
+  const cache = join(repo, ".orch/state/gh/cache")
+  return { cache, call, count: () => calls, entries: () => readdirSync(cache).filter((name) => name.endsWith(".json")) }
 }
 
 const view = (n: number, fields: string) => ["pr", "view", String(n), "--json", fields]
@@ -47,6 +48,7 @@ const REPO = ["repo", "view", "--json", "url"]
 const COMMENT = ghArgv.comment(REF, 7, "확인", CWD).args
 const MERGE = ghArgv.merge(7, { method: "merge", matchHead: "abc" }).args
 const UPDATE = ghArgv.updateBranch(REF, 7).args
+const RERUN = ["api", "-X", "POST", "repos/o/r/actions/runs/5/rerun-failed-jobs"]
 
 test("PR 7 에 댓글을 달면 PR 7 과 목록의 캐시만 비우고 PR 8 의 캐시는 남긴다", (t) => {
   const { call } = setup(t)
@@ -64,10 +66,25 @@ for (const [what, write] of [
   ["머지", MERGE],
   ["update-branch", UPDATE],
   ["base 변경", ghArgv.editBase(7, "main").args],
+  ["-B 로 준 base 변경", ["pr", "edit", "7", "-B", "main"]],
 ] as const) {
   test(`PR 7 의 ${what} 뒤에는 다른 PR 의 상태, 충돌, 변경 파일을 다시 읽고 제목만 읽은 캐시는 남긴다`, (t) => {
     const { call } = setup(t)
-    const fresh = ["state", "mergeStateStatus", "mergeable", "files", "commits", "baseRefName", "headRefOid", "statusCheckRollup", "title,state"].map((fields) => view(8, fields))
+    const fresh = [
+      "state",
+      "mergeStateStatus",
+      "mergeable",
+      "files",
+      "commits",
+      "baseRefName",
+      "headRefOid",
+      "statusCheckRollup",
+      "closedAt",
+      "mergedAt",
+      "updatedAt",
+      "reviewDecision",
+      "title,state",
+    ].map((fields) => view(8, fields))
     const steady = view(8, "title,headRefName")
     const before = fresh.map((args) => call(args))
     const kept = call(steady)
@@ -80,13 +97,30 @@ for (const [what, write] of [
 test("무엇을 바꾸는지 모르는 쓰기는 저장소 캐시를 모두 비운다", (t) => {
   const unknown = [
     ["api", "graphql", "-f", "query=mutation { x }"],
+    ["api", "graphql", "-f", "query=query { a }", "-f", "query=mutation { x }"],
     ["api", "-X", "PATCH", "repos/o/r/issues/comments/99", "-f", "body=x"],
-    ["api", "-X", "POST", "repos/o/r/actions/runs/5/rerun-failed-jobs"],
+    RERUN,
+    ["api", "-X", "PUT", "repos/o/r/pulls/7/merge"],
+    ["api", "-X", "PATCH", "repos/o/r/pulls/7", "-f", "base=main"],
     ["api", "-X", "PATCH", "repos/o/r/issues/7", "-f", "state=closed"],
     ["api", "-X", "PATCH", "repos/o/r/issues/7", "--input", "body.json"],
+    // 제목과 함께 다른 필드나 파일을 주면 제목만 고치는 쓰기가 아니다
+    ...[
+      ["-f", "state=closed"],
+      ["-F", "state=closed"],
+      ["--field", "state=closed"],
+      ["--raw-field", "state=closed"],
+      ["-fstate=closed"],
+      ["-Fstate=closed"],
+      ["--field=state=closed"],
+      ["--raw-field=state=closed"],
+      ["--input", "body.json"],
+      ["--input=body.json"],
+    ].map((more) => ["api", "-X", "PATCH", "repos/o/r/issues/7", "-f", "title=x", ...more]),
     ["pr", "merge", "--squash"],
     ["pr", "close", "7"],
     ["issue", "create", "--title", "x"],
+    ["issue", "create", "--title", "repos/o/r/issues/7/comments"],
   ]
   for (const args of unknown) assert.equal(writeScopes(args), null, args.join(" "))
   const { call } = setup(t)
@@ -107,6 +141,111 @@ test("쓰기가 실패하거나 쓰는 동안 읽은 응답이 있어도 쓴 PR 
   // 읽기가 끝나기 전에 쓰기가 끼어들면 그 응답은 남기지 않는다
   const raced = call(view(7, "title"), {}, () => call(COMMENT, { passthrough: true }))
   assert.notEqual(call(view(7, "title")), raced)
+})
+
+// 읽기와 쓰기가 겹치는 순서를 가짜 gh 안에서 만든다. 쓰기는 앞과 뒤에 한 번씩 비우고, 한쪽만 빠져도 아래 테스트가 떨어진다.
+// 앞을 비우지 않으면 "쓰기 전에 시작한 읽기", 뒤를 비우지 않으면 "쓰는 도중에 시작해 끝난 읽기" 가 옛 값을 낸다
+for (const [what, write] of [
+  ["PR 7 만 바꾸는 쓰기", COMMENT],
+  ["무엇을 바꾸는지 모르는 쓰기", RERUN],
+] as const) {
+  const reads = [view(7, "state"), view(7, "title"), LIST]
+
+  test(`읽는 도중에 ${what}가 시작해 끝나면 그 읽기의 응답을 다시 쓰지 않는다`, (t) => {
+    const { call } = setup(t)
+    for (const read of reads) {
+      const raced = call(read, {}, () => call([...write], { passthrough: true }))
+      assert.notEqual(call(read), raced, read.join(" "))
+    }
+  })
+
+  test(`${what}의 도중에 시작해 끝난 읽기의 응답은 쓰기가 끝난 뒤 다시 쓰지 않는다`, (t) => {
+    const { call } = setup(t)
+    for (const read of reads) {
+      let during = ""
+      call([...write], { passthrough: true }, () => {
+        during = call(read)
+        assert.equal(call(read), during, "쓰는 도중의 응답이 캐시에 남지 않아 뒤의 확인이 뜻을 잃는다")
+      })
+      assert.notEqual(call(read), during, read.join(" "))
+    }
+  })
+
+  test(`${what}의 앞에 시작한 읽기가 쓰는 도중에 응답을 남겨도 그 응답을 쓰지 않는다`, (t) => {
+    const { cache, call, entries } = setup(t)
+    const old = call(view(7, "state"))
+    const [file] = entries()
+    const late = readFileSync(join(cache, file), "utf8")
+    let during = ""
+    call([...write], { passthrough: true }, () => {
+      // 앞에서 시작한 읽기가 이제야 파일을 쓴 순서를 만든다
+      writeFileSync(join(cache, file), late)
+      during = call(view(7, "state"))
+    })
+    assert.notEqual(during, old, "쓰기가 이미 반영됐을 수 있는데 쓰기 전의 응답을 썼다")
+  })
+
+  test(`${what}가 실패하거나 예외로 끝나도 그 앞과 도중에 읽은 응답을 다시 쓰지 않는다`, (t) => {
+    const { call } = setup(t)
+    const failures: Array<(during: () => void) => void> = [
+      (during) => void call([...write], { passthrough: true }, during, 1),
+      (during) =>
+        assert.throws(
+          () =>
+            call([...write], { passthrough: true }, () => {
+              during()
+              throw new Error("gh 를 띄우지 못했다")
+            }),
+          /gh 를 띄우지 못했다/,
+        ),
+    ]
+    for (const fail of failures) {
+      const before = call(view(7, "state"))
+      let during = ""
+      fail(() => {
+        during = call(view(7, "state"))
+      })
+      const after = call(view(7, "state"))
+      assert.notEqual(during, before)
+      assert.notEqual(after, during)
+      assert.notEqual(after, before)
+    }
+  })
+}
+
+test("읽는 도중에 좁은 쓰기가 끝나면 응답을 파일로도 남기지 않아 범위 표시를 모르는 옛 버전도 읽지 못한다", (t) => {
+  const { call, entries } = setup(t)
+  call(view(7, "state"), {}, () => call(COMMENT, { passthrough: true }))
+  assert.deepEqual(entries(), [])
+})
+
+test("좁은 쓰기는 범위 표시가 있는 캐시 파일도 쓴 PR 의 것이면 지우고 다른 PR 의 것은 남긴다", (t) => {
+  const { call, entries } = setup(t)
+  call(view(8, "state"))
+  const kept = entries()
+  call(view(7, "state"))
+  assert.equal(entries().length, 2)
+  call(COMMENT, { passthrough: true })
+  assert.deepEqual(entries(), kept)
+})
+
+test("범위 표시를 하나라도 바꾸지 못하면 저장소 캐시를 모두 다시 읽는다", (t) => {
+  const { cache, call } = setup(t)
+  // 표시 자리에 폴더가 있어 any 표시만 바꾸지 못한다
+  mkdirSync(join(cache, "scope-any"), { recursive: true })
+  const list = call(LIST)
+  assert.equal(call(LIST), list)
+  call(COMMENT, { passthrough: true })
+  assert.notEqual(call(LIST), list, "표시를 바꾸지 못한 범위의 옛 목록을 썼다")
+})
+
+test("method 없이 본문만 준 REST 호출도 쓰기로 보고 쓴 PR 의 캐시를 비운다", (t) => {
+  const { call } = setup(t)
+  for (const write of [ghArgv.issueComment("o/r", 7, "확인", {}).args, ["api", "repos/o/r/issues/7/labels", "--input", "labels.json"]]) {
+    const before = call(view(7, "state"))
+    call(write, { passthrough: true })
+    assert.notEqual(call(view(7, "state")), before, write.join(" "))
+  }
 })
 
 test("머지 판정처럼 캐시를 끈 조회와 새로 읽는 조회는 남은 캐시가 있어도 매번 실행한다", (t) => {
@@ -172,6 +311,7 @@ test("조회와 쓰기의 범위를 인자로 분류한다", () => {
   assert.deepEqual(readScopes(ghArgv.files(REF, 7, "lines").args), ["pr-7", "branches"])
   assert.deepEqual(readScopes(ghArgv.issueComments("o/r", 7, {}).args), ["pr-7"])
   assert.deepEqual(readScopes(ghArgv.headRuns(REF, "abc", CWD).args), ["any"])
+  assert.deepEqual(readScopes(["pr", "list", "--search", "repos/o/r/pulls/7/comments"]), ["any"], "검색어는 조회할 경로가 아니다")
   assert.deepEqual(writeScopes(ghArgv.setDraft(REF, 7, true, CWD).args), ["pr-7", "any"])
   assert.deepEqual(writeScopes(ghArgv.editPr(REF, 7, { title: "t", body: "b" }, CWD).args), ["pr-7", "any"])
   assert.deepEqual(writeScopes(ghArgv.issueEditBody("o/r", 7, "b", {}).args), ["pr-7", "any"])
