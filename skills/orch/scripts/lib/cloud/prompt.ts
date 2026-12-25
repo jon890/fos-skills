@@ -203,7 +203,7 @@ export function cloudPrompt({ id, meta, docs, title, body, common, base, default
     "커밋, PR 제목, PR 본문에 이 세션의 주소와 사용자 컴퓨터의 경로(`/Users/`, `~/`)를 적지 않는다.",
     "`rm` 이 든 명령을 쓰지 않고, 세션에 저장소를 추가하거나(`add_repo` 등) 플러그인을 설치하는 도구를 부르지 않는다. 승인을 기다리며 세션이 멈추고 눌러 줄 사람이 없다. 임시 폴더와 임시 워크트리는 그대로 둔다. 저장소 파일은 `git rm` 으로 지운다.",
     "이 환경에는 `orch`, `orca` 명령과 사용자 컴퓨터의 파일이 없다. 그것을 쓰라는 규칙은 건너뛰고, 건너뛴 규칙을 PR 본문에 적는다.",
-    `fos-skills 플러그인도 없다. 지시가 fos-skills 스킬의 문서나 스크립트를 말하는데 작업 저장소에 그 파일이 없으면, 저장소 밖의 새 임시 폴더에 \`git clone --depth 1 ${PLUGIN_REPOSITORY}\` 로 받아 읽는다. 받은 파일은 커밋하지 않는다. clone 도 실패하면 그 파일 없이 할 수 있는 데까지 하고, 하지 못한 일을 PR 본문에 적는다.`,
+    `fos-skills 플러그인도 없다. 지시가 fos-skills 스킬의 문서나 스크립트를 말하는데(설치 경로로 적혀 있어도 같다) 작업 저장소에 그 파일이 없으면, 저장소 밖의 새 임시 폴더에 \`git clone --depth 1 ${PLUGIN_REPOSITORY}\` 로 받아 읽는다. 받은 파일은 커밋하지 않는다. clone 도 실패하면 그 파일 없이 할 수 있는 데까지 하고, 하지 못한 일을 PR 본문에 적는다.`,
   ]
   return `# ${title}
 
