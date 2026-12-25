@@ -7,7 +7,8 @@ import { overlayMarkdown, sampleConfig } from "./hs-helpers.ts"
 import { write } from "./helpers.ts"
 import { FakeServer, Flow, KEY_A, KEY_B } from "./server-helpers.ts"
 import { compareKeys, parseKeys } from "../scripts/lib/same_server.ts"
-import { jsonBlock, pointers } from "../scripts/server_target.ts"
+import { looksLikeConfig, pointers } from "../scripts/lib/config_pointers.ts"
+import { jsonBlock } from "../scripts/server_target.ts"
 
 describe("설정 줄 읽기", () => {
   test("서버마다 한 줄씩 두고, 전부터 쓰던 「<이름> 오버레이」 줄도 읽는다(REQ5)", () => {
@@ -170,6 +171,34 @@ describe("server_target 명령", () => {
       }
     for (const line of ["정리 순서는 `FILE` 을 본다", "이 오버레이의 배경은 `FILE` 에 있다", "## 서버 설정\n- 배경: `FILE`\n", "## 서버 설정\n없음\n## 참고\n- `FILE`"])
       assert.deepEqual((({ code, state }) => [code, state])(await run(line, "# 배경\n\n그냥 문서다.\n")), [0, "none"], line)
+  })
+
+  test("서버 설정 제목 안에 하위 제목이나 코드 블록이 있어도 그 절의 틀린 설정을 막는다(REQ3)", async () => {
+    for (const middle of ["### 홈서버 설정\n- 없음\n### 웹", "### 홈서버\n### 웹 서버 설정\n### 웹", "```sh\n# 주석\n```", "~~~\n## 예\n~~~"])
+      for (const body of ['```json\n{ "hots": "web" }\n```\n', null]) {
+        const f = new Flow()
+        const file = body === null ? "/없는/web.md" : write(f.file("web.md"), body)
+        f.overlay(`## 서버 설정\n${middle}\n- \`${file}\``)
+        assert.equal((await f.target()).code, 3, `${middle} ${body}`)
+      }
+  })
+
+  test("서버 설정을 말하는 줄이나 그 제목 아래에 절대 경로가 아닌 파일을 적으면 고칠 줄을 알리고 막는다(REQ3)", () => {
+    for (const line of ["서버 설정은 `infra/web.md` 에 있다", "서버 설정은 `$HOME/infra/web.md` 에 있다", "| 서버 설정 | infra/web.md |", "서버 설정: `/P/a.md`, `infra/b.md`"])
+      assert.deepEqual(pointers(line, "/h").bad, [line])
+    assert.deepEqual(pointers("## 서버 설정\n- web: `infra/web.md`", "/h").bad, ["- web: `infra/web.md`"])
+    assert.deepEqual(pointers("서버 설정은 `/P/my infra/web.md` 에 있다", "/h").maybe, [{ path: "/P/my infra/web.md", near: "named" }])
+    assert.deepEqual(pointers("서버 설정은 [web.md](/P/web.md)에 있다", "/h"), { paths: [], bad: [], maybe: [{ path: "/P/web.md", near: "named" }] })
+    assert.deepEqual(pointers("서버 설정의 꼴은 https://example.com/a.md 를 본다\n브라우저 오버레이는 `docs/b.md` 를 본다\n정리 순서는 `docs/c.md` 를 본다", "/h"), { paths: [], bad: [], maybe: [] })
+  })
+
+  test("설정과 무관한 문서의 JSON 예제 때문에 정상 서버를 막지 않고, 항목 이름의 오타는 설정으로 본다(REQ3)", () => {
+    const doc = '# 배경\n```json\n{ "image": "a", "ports": [1] }\n```\n'
+    for (const near of ["section", "hinted", "other"] as const) assert.ok(!looksLikeConfig(doc, near), near)
+    assert.ok(!looksLikeConfig('{ "host": "localhost", "port": 3306 }', "other"))
+    for (const text of ['{ "host": "web" }', '{ "host": "web", "owned_imagse": [] }', '{ "host": "web", "docker": {}, "lock": "/x", }']) assert.ok(looksLikeConfig(text, "other"), text)
+    for (const text of ['{ "hots": "web" }', '{ "hostname": "web" }', '{ "onwed_images": [] }', "host: web\n", ""]) assert.ok(looksLikeConfig(text, "section"), text)
+    assert.equal(pointers("이 오버레이의 배경은 `/P/doc.md` 에 있다", "/h").maybe[0].near, "other", "자기 자신을 말하는 줄이다")
   })
 
   test("개인 오버레이의 줄바꿈이 CRLF 여도 LF 와 같은 결과를 낸다(REQ3)", async () => {

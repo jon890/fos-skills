@@ -12,7 +12,7 @@
 // 설정은 개인 오버레이(overlay_path.ts 가 고르는 파일)의 아래 꼴 줄이 가리키는 파일이다. 서버마다 한 줄씩 둔다.
 //   서버 설정: <설정 파일의 절대 경로>
 //   <이름> 오버레이: <설정 파일의 절대 경로>      전부터 쓰던 꼴이다. 같은 뜻으로 읽는다
-// 설정 줄에서 절대 경로를 읽지 못하면 설정을 찾지 못한 것으로 본다(state 는 error 다).
+// 다른 꼴로 적힌 것은 lib/config_pointers.ts 가 찾는다. 절대 경로를 읽지 못하면 설정을 찾지 못한 것으로 본다(state 는 error 다).
 // 설정 파일 안의 첫 ```json 코드 블록이 값이다. 항목은 lib/server_config.ts 가 검사한다.
 // 어느 서버의 설정인지는 값의 `host` 와 `aliases` 로 정한다(lib/same_server.ts). --overlay 를 주면 그 파일만 본다.
 //
@@ -29,6 +29,7 @@ import { homedir } from "node:os"
 import { parseArgs } from "node:util"
 import { isMain, write } from "./io.ts"
 import { findOverlay, moveHint } from "./overlay_path.ts"
+import { configFiles } from "./lib/config_pointers.ts"
 import { endpointOf, parseKeys, sameServer, type Reached } from "./lib/same_server.ts"
 import { ConfigError, duplicateKey, isHostName, isObj, namesReadable, validate, type Json } from "./lib/server_config.ts"
 import { probe, type Probe } from "./lib/server_probe.ts"
@@ -36,73 +37,6 @@ import { digest, type Target } from "./lib/server_state.ts"
 import { openSession, SessionError } from "./lib/session.ts"
 
 const USAGE = "usage: server_target.ts (--host NAME | --local) [--overlay FILE] --json-out FILE\n       server_target.ts --list\n"
-
-// 줄 앞에 번호, 인용 기호, 서버 이름이 있어도 설정 줄로 읽는다
-const SETTING = /서버\s*설정(?:\s*파일)?[*_`]*\s*[:：][*_]*\s*(.*)$/
-const OLD_SETTING = /오버레이[*_`]*\s*[:：][*_]*\s*(.+)$/
-// 줄이 "서버 설정" 으로 시작하면 설명 문장이 아니라 설정 줄이다
-const STRICT = /^\s*(?:[-*+]\s+)?[*_`]*서버\s*설정/
-const NAMED = /서버\s*설정/
-// 경로로 보이는 값. `docker/npm 은 뺀다` 같은 설명은 아니다
-const PATHISH = /^["'`[(<]*(?:\/|~\/|\.{1,2}\/|\$)|\.md\b|^[\w.-]+(?:\/[\w.-]+)+$/
-// 줄 안의 절대 경로로 적은 Markdown 파일
-const MD_PATH = /(?:^|[\s"'`(|:：<[])((?:\/(?!\/)|~\/)[^\s"'`)|<>\]]+\.md)\b/g
-
-// 줄의 값에서 경로를 읽는다. 백틱이나 따옴표로 감쌌으면 그 안, 아니면 줄 끝까지다
-const pathIn = (value: string): string | null => {
-  const path = (/^(["'`])(.+?)\1/.exec(value)?.[2] ?? value).trim()
-  return /^(?:\/|~\/)/.test(path) ? path : null
-}
-
-// 개인 오버레이 본문에서 설정 파일 경로를 모두 찾는다. `~/` 는 이 컴퓨터의 홈으로 푼다.
-// 설정 줄인데 절대 경로를 읽지 못한 줄은 bad 다. 말없이 넘기면 설정이 있는 서버를 설정 없는 서버로 다룬다.
-// "서버 설정" 으로 시작하지 않는 줄은 설명 문장일 수 있어, 값이 경로처럼 보일 때만 bad 로 본다.
-// 그 밖에 적힌 Markdown 파일은 maybe 다. 설정인지는 파일을 읽어야 안다(withMaybe).
-// near 는 그 파일이 설정과 얼마나 가까운 자리에 적혔는지다. named 는 "서버 설정" 을 말하는 줄,
-// hinted 는 "오버레이" 를 말하는 줄이나 "서버 설정" 제목 아래, other 는 그 밖이다
-export type Pointers = { paths: string[]; bad: string[]; maybe: { path: string; near: "named" | "hinted" | "other" }[] }
-export function pointers(text: string, home: string): Pointers {
-  const full = (path: string): string => (path.startsWith("~/") ? `${home}/${path.slice(2)}` : path)
-  const paths = new Set<string>()
-  const bad: string[] = []
-  const maybe: Pointers["maybe"] = []
-  // "서버 설정" 제목의 깊이. 그 절 안이 아니면 0 이다
-  let section = 0
-  for (const line of text.split(/\r?\n/)) {
-    const depth = /^(#{1,6})\s/.exec(line)?.[1].length
-    if (depth && NAMED.test(line)) section = depth
-    else if (depth && depth <= section) section = 0
-    const value = (SETTING.exec(line) ?? OLD_SETTING.exec(line))?.[1]
-    const path = value === undefined ? null : pathIn(value)
-    if (path) paths.add(full(path))
-    else if (value !== undefined && (STRICT.test(line) || PATHISH.test(value))) {
-      bad.push(line.trim())
-      continue
-    }
-    // 감싸지 않은 값은 줄 끝까지가 한 경로다. 그 안의 경로를 또 읽지 않는다
-    if (path && value!.trim() === path) continue
-    for (const m of line.matchAll(MD_PATH)) maybe.push({ path: full(m[1]), near: NAMED.test(line) ? "named" : section || line.includes("오버레이") ? "hinted" : "other" })
-  }
-  return { paths: [...paths], bad, maybe: maybe.filter((m) => !paths.has(m.path)) }
-}
-
-// 설정을 쓰려다 틀린 흔적. json 블록, JSON 항목, host 줄이다
-const DRAFT = /^\s*(?:```|~~~)\s*json|(?:^|[{,])\s*"[^"\n]+"\s*:|^\s*host\s*[:=]/im
-
-// 설정 줄의 꼴이 아니어도 본문에 적힌 설정 파일은 등록된 것으로 본다. 등록한 파일이 틀렸으면 readEntry 가 이유를 내고 삭제가 막힌다.
-// 말없이 넘기면 그 서버가 설정 없는 서버가 된다. 설정과 무관한 문서 링크만 넘긴다
-function withMaybe({ paths, bad, maybe }: Pointers): { paths: string[]; bad: string[] } {
-  const isConfig = ({ path, near }: Pointers["maybe"][number]): boolean => {
-    if (near === "named") return true
-    try {
-      const text = readFileSync(path, "utf8")
-      return near === "hinted" ? !text.trim() || DRAFT.test(text) : /^```json/m.test(text) && /"host"\s*:/.test(text)
-    } catch {
-      return near === "hinted"
-    }
-  }
-  return { paths: [...new Set([...paths, ...maybe.filter(isConfig).map((m) => m.path)])], bad: [...new Set(bad)] }
-}
 
 // 첫 ```json 블록을 읽는다
 export function jsonBlock(text: string): unknown {
@@ -152,7 +86,7 @@ export function registered(home: string): Registered {
   if (!found) return { paths: [], bad: [] }
   if ("error" in found) return { error: `개인 오버레이 자리를 확인하지 못했다: ${found.path} (${found.error})` }
   if ("moveTo" in found) return { error: moveHint(found) }
-  return withMaybe(pointers(readFileSync(found.path, "utf8"), home))
+  return configFiles(readFileSync(found.path, "utf8"), home)
 }
 
 // 등록된 설정의 목록과 내용의 해시. 읽지 못한 파일도 그 사실이 들어간다
