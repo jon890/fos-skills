@@ -726,6 +726,27 @@ describe("선택 정책과 영구 이력", () => {
     assert.match(raised.stderr, /후보 밖/)
   })
 
+  // 정리와 PR 갈무리는 기록의 기준 브랜치로 머지됐는지 본다
+  const recordedLaunch = () => JSON.parse(readFileSync(join(tmp, ".orch/state/launched-workers/ctx_1.json"), "utf8"))
+
+  test("같은 터미널에 다시 이은 worker 의 기록에 앞 기록의 계정과 기준 브랜치를 물려준다", async () => {
+    select()
+    recordLaunch(tmp, prior({ account: "account_1", base: "release/1" }))
+    state({ next_ids: ["ctx_1"], terminals: [{ handle: "term_new", worktreePath: worktree }], dispatches: { ctx_1: shown("input_accepted") } })
+    const r = await launch(["--repo", tmp, "--task", "task_1", "--", "--terminal", "term_new"], false)
+    assert.equal(r.code, 0, both(r))
+    assert.deepEqual([recordedLaunch().account, recordedLaunch().base], ["account_1", "release/1"])
+  })
+
+  test("앞 worker 를 이어 맡은 띄우기는 그 뒤 지시서의 pr_base 가 바뀌었어도 워크트리가 갈라진 기준 브랜치를 남긴다", async () => {
+    cloudSpec(tmp, "spec", { lines: ["branch: feat/a", "pr_base: design/x"] })
+    recordLaunch(tmp, prior({ base: "release/1" }))
+    state({ next_ids: ["ctx_1"], dispatches: { ctx_1: shown("input_accepted") } })
+    const r = await launch(["--repo", tmp, "--task", "task_1", "--origin", "returned", "--continued-from", "ctx_old"], false)
+    assert.equal(r.code, 0, both(r))
+    assert.equal(recordedLaunch().base, "release/1")
+  })
+
   for (const mode of ["task-retry", "resume-terminal", "terminal"] as const) {
     test(`옛 선택 줄의 행 누락은 이미 띄운 지시서의 ${mode} 경로에서 호환한다`, async () => {
       select()
