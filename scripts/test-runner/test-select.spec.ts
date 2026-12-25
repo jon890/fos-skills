@@ -802,7 +802,7 @@ describe("영역 대표 테스트", () => {
     assert.deepEqual(broken.quickTests, areaTests(tests, known, times, read))
   })
 
-  // 폴더를 새로 만들어 대표가 빠지거나, 대표가 느린 테스트로만 채워지면 여기서 걸린다
+  // 폴더를 새로 만들어 대표가 빠지면 여기서 걸린다. 대표의 시간은 보지 않는다
   test("이 저장소에서 실행 설정만 바꾸면 테스트가 있는 모든 영역의 대표와 타입 검사가 선택된다", () => {
     const root = fileURLToPath(new URL("../../", import.meta.url))
     const all = globSync("{.claude,skills,export-only-skills,extensions,modules,scripts,githooks}/**/*.{ts,js,json}", { cwd: root, exclude: (name) => name.includes("node_modules") })

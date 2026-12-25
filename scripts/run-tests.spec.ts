@@ -544,6 +544,22 @@ describe("run-tests", () => {
     assert.deepEqual(done.out.trim().split("\n"), ["골라 돌리기: 바뀐 파일 1개, 고른 테스트 2개", "scripts/repo-checks/runtime-policy.spec.ts", "skills/a/tests/lib.spec.ts", "tsc"])
   })
 
+  // 시간 기록이 대표 선택까지 전달되지 않으면 이름순으로 앞선 느린 테스트가 대표가 된다
+  test("실행 설정을 바꾼 --changed --list 는 저장소의 시간 기록으로 고른 영역 대표와 tsc 를 보여 준다", async () => {
+    const root = gitRepo({
+      "tsconfig.json": "{}\n",
+      "skills/a/tests/a-slow.spec.ts": PASS,
+      "skills/a/tests/b-quick.spec.ts": PASS,
+      "scripts/test-runner/shard-times.json": JSON.stringify({ files: { "skills/a/tests/a-slow.spec.ts": 30, "skills/a/tests/b-quick.spec.ts": 0.5 } }),
+    })
+    git(root, "add", "-A")
+    git(root, "commit", "-qm", "init")
+    write(root, "tsconfig.json", '{"x":1}\n')
+    const done = await runner(root, ["--changed", "--list", "--base", "HEAD"])
+    assert.equal(done.code, 0, done.out + done.err)
+    assert.deepEqual(done.out.trim().split("\n").slice(1), ["skills/a/tests/b-quick.spec.ts", "tsc"])
+  })
+
   test("테스트 도중 부모가 등록한 대시보드 저장소를 읽지 않는다", async () => {
     const root = tempDir()
     write(root, "t/a.spec.mjs", PASS)
