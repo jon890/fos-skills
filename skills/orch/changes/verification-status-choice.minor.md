@@ -1,2 +1,0 @@
-- `orch verification status` 가 독립 검증이 필요한지 누가 골랐는지 보여요. 요청이 없는 PR 은 필요 없음, 필요, 선택 없음으로 나눠 보여요.
-- `orch verification status --json` 에 마지막 선택을 담은 `choice` 칸이 생겼어요.
