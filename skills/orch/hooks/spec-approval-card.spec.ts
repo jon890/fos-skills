@@ -3,7 +3,7 @@
 
 import assert from "node:assert/strict"
 import { createHash } from "node:crypto"
-import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs"
+import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { dirname, join } from "node:path"
 import { fileURLToPath } from "node:url"
@@ -17,6 +17,7 @@ import { linkedWorktree, repoGit } from "../tests/helpers/repo-git.ts"
 import { applyPress } from "../scripts/core/approvals.ts"
 import type { Approval, ApprovalFile } from "../scripts/core/approvals.ts"
 import type { RunOptions, RunResult, Runner } from "../scripts/lib/proc.ts"
+import { callCaptured } from "../scripts/lib/coordinator/captured-call.ts"
 import { MARKER_TEXT } from "../scripts/lib/state-layout.ts"
 import { transcriptLines } from "../scripts/lib/spec/spec-transcript.ts"
 import { APPROVAL_CMD } from "./approval-env.ts"
@@ -25,6 +26,9 @@ import { main } from "./spec-approval-card.ts"
 const SCRIPTS = fileURLToPath(new URL("../scripts", import.meta.url))
 const envelope = (result: unknown) => JSON.stringify({ ok: true, result })
 const ORCA = "fake-orca"
+// 카드 명령의 출력 가로채기(captured-call.ts)는 처음 부를 때 한 번 설치된다. inProcess 가 write 를 바꾸면 가로채지 못하므로
+// 테스트 전에 설치하고 stop 은 passOutput 으로 부른다
+callCaptured(() => 0, { timeoutMs: 1000 })
 
 type SpecParts = { answer?: string; second?: boolean; confirmed?: boolean; goal?: string }
 function specText({ answer = "소유자만", second = false, confirmed = false, goal = "소유자가 예약 작업을 취소할 수 있다." }: SpecParts = {}): string {
@@ -100,7 +104,7 @@ function fixture() {
       output += text
       done()
     }
-    const result = await inProcess(() => main(() => JSON.stringify(payload), collect), { cwd: root, env: { ...env, ...extra }, runner })
+    const result = await inProcess(() => main(() => JSON.stringify(payload), collect), { cwd: root, env: { ...env, ...extra }, runner, passOutput: true })
     assert.deepEqual(result.spawned, [])
     assert.equal(result.code, 0, "훅은 늘 0 으로 끝난다")
     return output.trim() ? String(JSON.parse(output).systemMessage) : ""
@@ -213,6 +217,15 @@ describe("메인 세션이 쓴 스펙", () => {
     assert.match(lines[1], /^SPEC-CARD-FAIL .* 원문을 연결했다/)
     assert.equal(f.cards()[0].preview!.path.endsWith("spec.md"), true)
     assert.equal(f.cards()[0].preview!.source, undefined)
+  })
+
+  test("훅이 올린 카드에 옆 문서를 담지 못하면 빠진 문서를 알린다", async () => {
+    const f = reviewed()
+    writeFileSync(join(dirname(f.spec), "design.md"), "가".repeat(400_000))
+    symlinkSync(f.spec, join(dirname(f.spec), "flow.md"))
+    const [raised, ...missed] = (await f.stop()).split("\n")
+    assert.match(raised, /승인 카드를 올렸다$/)
+    assert.deepEqual(missed.map((line) => /^SPEC-CARD-FAIL docs\/features\/cancel\/spec\.md 본문 후보를 복사하지 않았다.*: (?:.*\/)?([^/]+)$/.exec(line)?.[1]).sort(), ["design.md", "flow.md"])
   })
 
   test("결정의 답이 비어 있는 쓰는 중인 스펙은 올리지 않는다", async () => {

@@ -21,7 +21,7 @@ import { payloadOf, recipientOf } from "../../core/message-fields.ts"
 import { dispatchOf } from "../../core/questions.ts"
 import type { Message } from "../../core/questions.ts"
 import { boardApproval } from "../../board/board-approval.ts"
-import { PREVIEW_RAW } from "../board/approval-preview.ts"
+import { BODY_SKIPPED, PREVIEW_RAW } from "../board/approval-preview.ts"
 import { readApprovals } from "../board/approvals.ts"
 import { boardPath } from "../board/board-file.ts"
 import { findMain } from "../coordinator/main-coordinator.ts"
@@ -206,6 +206,8 @@ export async function raiseSpecCards(input: { cwd: string; terminal: string; tra
     }
     remember(plan.id, row)
     lines.push(`SPEC-CARD ${plan.id} ${path} 승인 카드를 올렸다`)
+    // 카드에서 빠진 본문 문서를 알린다. 훅이 add 의 stderr 를 버리므로 여기서 내지 않으면 승인하는 사람이 모른다
+    for (const line of done.stderr.split("\n")) if (line.startsWith(BODY_SKIPPED)) lines.push(`SPEC-CARD-FAIL ${path} ${line}`)
     // HTML 로 만들지 못한 카드는 원문 해시만 있다. 이유는 add 의 stderr 줄에 있다
     const card = latest(approvals(repo), plan.id)
     if (card?.preview && !card.preview.source) lines.push(`SPEC-CARD-FAIL ${path} ${done.stderr.split("\n").find((line) => line.startsWith(PREVIEW_RAW)) ?? PREVIEW_RAW}`)

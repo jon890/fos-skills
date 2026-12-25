@@ -12,6 +12,8 @@ import { findPreviewGenerators } from "./preview-generators.ts"
 
 // 원문을 연결한 채 올렸다는 줄의 머리. 스펙 카드 훅이 이 줄을 사용자에게 보인다
 export const PREVIEW_RAW = "미리보기를 HTML 로 만들지 못해 원문을 연결했다"
+// 본문 문서를 카드에 담지 못했다는 줄의 머리. 같은 훅이 이 줄도 보인다
+export const BODY_SKIPPED = "본문 후보를 복사하지 않았다"
 const MAX_BYTES = 1024 * 1024
 const SOURCE_SLOT = '<script type="text/markdown" id="src">{{MD_BODY}}</script>'
 // 틀의 렌더 스크립트보다 먼저 돈다. 그 스크립트는 id="src" 의 textContent 를 marked 로 그린다.
