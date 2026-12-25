@@ -606,6 +606,7 @@ function direct(t: TestContext) {
         throw new Error("연결이 끊겼다")
       }),
     fail: (failure: MemoryFailure) => world.github.failNext("pulls.viewJson", failure),
+    pulls: () => world.github.pulls,
   }
   const at = (branch: string) => join(world.root, branch)
   const id = (one: Worker) => `d-${one.branch}`
@@ -807,5 +808,27 @@ test("머지 알림의 조회가 예외로 끝나도 같은 틱에 머지 뒤 �
   assert.deepEqual(
     c.notices.map((one) => one.text.slice(0, one.text.indexOf(" 에 "))),
     ["#7 머지한 뒤 브랜치 feat-7"],
+  )
+})
+
+test("한 worker 에게 머지 알림이 갔는지 모르는 틱이 다음 PR 의 조회에서 예외로 끝나도 그 worker 에게 다시 보내지 않는다", async (t) => {
+  const c = direct(t)
+  c.workers.push({ branch: "feat-2", run: "run_a" })
+  c.prs[2] = c.merge("feat-2")
+  c.send = "lost"
+  const breaks = () => {
+    const pulls = c.pulls()
+    const view = pulls.viewJson
+    pulls.viewJson = ((n, fields, read) => {
+      if (String(n) === "2") throw new Error("연결이 끊겼다")
+      return view(n, fields, read)
+    }) as typeof view
+  }
+  assert.match((await c.tick([1, 2], [], breaks)) ?? "", /연결이 끊겼다/)
+  c.send = "ok"
+  assert.equal(await c.tick([1, 2]), null)
+  assert.deepEqual(
+    c.sent.map((one) => one.dispatch),
+    ["dispatch:d-feat-1", "dispatch:d-feat-2"],
   )
 })
