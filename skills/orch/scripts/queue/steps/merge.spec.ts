@@ -1,5 +1,6 @@
 // 머지 직전에 PR 브랜치를 받다가 다른 프로세스와 ref 잠금이 부딪히거나 이름이 같은 태그가 있어도 큐가 PR 을 빼지 않는지,
 // 앞 PR 이 먼저 머지돼 같은 파일이 바뀌면 겹침 검사가 뒤 PR 을 막는지, 머지한 뒤 이름이 같은 원격 태그를 남기고 브랜치만 지우는지 본다.
+// 한도를 기다린 뒤의 재판정, 머지 결과의 기록, 원격 브랜치 정리의 조건도 여기서 본다.
 // GitHub 는 메모리 모델, git 은 가짜가 답한다. 프로세스를 띄우지 않는다.
 import assert from "node:assert/strict"
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs"
@@ -11,14 +12,14 @@ import { tempDir } from "../../../../../modules/testkit/temp.ts"
 import { FAKE_GIT } from "../../../tests/fixtures/queue-fake-git.ts"
 import { addToRecord, choice, recordEvents, recordFile } from "../../../tests/fixtures/verification-events.ts"
 import { memoryLoopRepo, must } from "../../../tests/helpers/loop-tick.ts"
+import { both, CI, ok, pr, stepsWorld } from "../../../tests/helpers/queue-steps.ts"
+import { queueIn, shell } from "../../../tests/helpers/queue-world.ts"
+import type { HookFake } from "../../../tests/helpers/queue-world.ts"
 import { ConfigError } from "../../lib/config.ts"
 import { stopChildren } from "../../lib/proc.ts"
 import type { RunResult } from "../../lib/proc.ts"
-import { both, CI, ok, pr, stepsWorld } from "../../../tests/helpers/queue-steps.ts"
 import { deleteBranch } from "./merge.ts"
 import type { StepContext, StepState } from "./model.ts"
-import { queueIn, shell } from "../../../tests/helpers/queue-world.ts"
-import type { HookFake } from "../../../tests/helpers/queue-world.ts"
 
 const HEAD = "a".repeat(40)
 const LOCK_LOST = `error: cannot lock ref 'refs/remotes/origin/feat': is at ${"1".repeat(40)} but expected ${"2".repeat(40)}`

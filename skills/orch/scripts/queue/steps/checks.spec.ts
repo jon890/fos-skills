@@ -3,10 +3,10 @@ import assert from "node:assert/strict"
 import { join } from "node:path"
 import { describe, test } from "node:test"
 import type { TestContext } from "node:test"
-import { joinFile, writeJoin } from "./join.ts"
-import { main as gate } from "../gate.ts"
 import { portRunner } from "../../../tests/fixtures/merge-queue-run.ts"
 import { both, CI, ok, pr, stepsWorld } from "../../../tests/helpers/queue-steps.ts"
+import { main as gate } from "../gate.ts"
+import { joinFile, writeJoin } from "./join.ts"
 
 test("기준 브랜치를 합쳐 HEAD 가 바뀌면 규칙이 더하는 필수 체크도 새 HEAD 에서 다시 구해 기다린다", async (t) => {
   const w = stepsWorld(t, { queue: { required_rules: [{ when: { label: "full" }, require: "e2e" }] } })
