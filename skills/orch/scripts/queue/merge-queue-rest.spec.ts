@@ -279,6 +279,8 @@ function setup(t: TestContext, prs: Record<string, Pr>, config: Json = {}) {
   mkdirSync(join(dir, ".orch"), { recursive: true })
   mkdirSync(join(dir, ".git"))
   writeFileSync(join(dir, ".orch", "config.json"), JSON.stringify(config))
+  // 한 테스트가 여러 번 부르면 앞 가짜 시계를 먼저 걷는다. 겹쳐 덮으면 테스트가 끝나도 앞의 가짜가 남아 뒤 테스트의 호출까지 겹겹이 기록한다
+  t.mock.reset()
   const world = new World(prs)
   // 큐가 자는 시간(SCALE 배)만큼 시계를 넘기고 바로 깨운다. 그 밖의 타이머는 그대로다
   const real = { now: Date.now, timeout: globalThis.setTimeout }
