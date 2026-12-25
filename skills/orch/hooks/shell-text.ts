@@ -23,21 +23,54 @@
 //     commandCall    commandWords 의 낱말과, 그 명령을 감싼 `env -C <폴더>`(`--chdir`)의 폴더를 바깥쪽부터 낸다
 //     hookCommand    stdin 의 hook JSON 에서 Bash 명령을 읽는다. 읽지 못한 입력이나 Bash 가 아닌 도구는 null 이다.
 //                    command 가 문자열이 아니면 빈 문자열이다. hook 은 null 이면 통과시킨다. 테스트는 text 로 입력을 넘긴다
+//     replaceQuoted  따옴표로 묶은 글마다 replace 가 만든 글로 바꾼다. 이스케이프는 보지 않아 `\"` 의 따옴표도 여는 따옴표로 읽는다
+//     MAX_PATH       파일 경로의 최대 길이. 이보다 긴 낱말은 프로그램 이름이나 경로가 아니다
+//     folderMover    cd 로 옮긴 폴더를 내는 함수를 만든다
 //     directRun      hook 파일을 node 로 바로 띄웠는가. 테스트가 import 할 때는 false 라 main 을 부르지 않는다
 
 import { readFileSync } from "node:fs"
 import { isMain } from "../../../modules/kit/is-main.ts"
 
-// 줄 잇기(역슬래시 줄바꿈)는 지운 뒤라 `\\[^\n]` 가 이스케이프 한 글자다
-export const QUOTED = /'[^']*'|"(?:\\[^\n]|[^"\\])*"/g
+// 훅은 제한 시간을 넘기면 판정 없이 통과한다. 그래서 여기의 해석은 어떤 글에서도 길이에 비례해 끝나야 한다.
+// 정규식은 자리마다 앞으로 끝까지 읽고 실패하지 않게, 되풀이는 같은 글을 다시 읽지 않게 쓴다
+
 // 이스케이프, 따옴표, 주석을 앞에서부터 한 번에 읽는다. 따로 찾으면 주석의 아포스트로피(`# don't`)나 `\'` 를 따옴표의 시작으로 읽어 뒤 명령을 가린다
 const LITERAL = /\\[^\n]|\$'(?:\\[^]|[^'\\])*'|'[^']*'|"(?:\\[^\n]|[^"\\])*"|(?<![^\s;&|()])#[^\n]*/g
-const REDIRECT = /\d*>&\d*-?|&>>?|<&\d*-?/g
+// 숫자의 처음에서만 맞춘다. 숫자 자리마다 다시 읽으면 긴 숫자에서 시간이 제곱으로 는다
+const REDIRECT = /(?:(?<!\d)\d+)?>&\d*-?|&>>?|<&\d*-?/g
 const CONTINUED = /(&&|\|\||\|)([ \t]*\n)+/g
 const OPERATOR = /&&|\|\||\|&|;|\n|\||&/g
 
 // 앞의 세 갈래는 따옴표와 이스케이프라 그대로 둔다. 숫자는 낱말 전체가 숫자일 때만 파일 기술자다
 const REDIRECTION = /'[^']*'|"(?:\\.|[^"\\])*"|\\.|(?:&>>?|(?:(?<![^\s;&|()])\d+)?(?:<<<|<<-?|<>|<&|<|>>|>\||>&|>))[ \t]*(?:[^\s;&|()<>'"\\]|\\.|'[^']*'|"(?:\\.|[^"\\])*")*/g
+
+export const MAX_PATH = 4_096
+
+// from 부터 바깥으로 나가며 하나씩 낸다. 겹친 수만큼 부르면 호출 스택이 넘쳐 반복문으로 돈다
+export function* outward<T extends { readonly outer: T | null }>(from: T): Generator<T> {
+  for (let at: T | null = from; at; at = at.outer) yield at
+}
+
+// cd 로 옮긴 폴더. 경로가 될 수 없을 만큼 길면 옮기지 않은 것으로 본다. `cd a` 를 되풀이하면 폴더가 끝없이 길어진다.
+// 같은 곳에서 같은 곳으로 옮긴 답은 기억한다. cd 마다 긴 경로를 다시 정리하지 않으려는 것이다
+export function folderMover(join: (from: string, target: string) => string): (from: string, target: string) => string {
+  const known = new Map<string, Map<string, string>>()
+  return (from, target) => {
+    let moves = known.get(from)
+    if (!moves) {
+      if (known.size > 10_000) known.clear()
+      moves = new Map()
+      known.set(from, moves)
+    }
+    let moved = moves.get(target)
+    if (moved === undefined) {
+      moved = join(from, target)
+      if (moved.length > MAX_PATH) moved = from
+      moves.set(target, moved)
+    }
+    return moved
+  }
+}
 
 export type Piece = { join: string | null; start: number; end: number }
 
@@ -66,7 +99,9 @@ export function heredocBody(command: string, at: number, { end, tabs, live }: He
       stop = to < 0 ? command.length : to
       const raw = command.slice(at, stop)
       at = to < 0 ? stop : to + 1
-      const continued = live && to >= 0 && (/\\+$/.exec(raw.slice(-1_000))?.[0].length ?? 0) % 2 === 1
+      let slashes = 0
+      while (live && to >= 0 && slashes < 1_000 && raw[raw.length - 1 - slashes] === "\\") slashes++
+      const continued = slashes % 2 === 1
       joined.push(continued ? raw.slice(0, -1) : raw)
       if (!continued) break
     }
@@ -83,30 +118,45 @@ export function heredocBody(command: string, at: number, { end, tabs, live }: He
   return { body: body.join("\n"), next: at, closed }
 }
 
-// `((` 로 연 산술식이 끝난 다음 자리. `))` 로 닫히지 않으면(겹친 하위 셸) null, 끝까지 닫히지 않으면 undefined 다
-function arithmeticEnd(command: string, at: number): number | null | undefined {
-  let depth = 0
+// `((` 로 연 산술식이 끝난 다음 자리. `))` 로 닫히지 않으면(겹친 하위 셸) null, 끝까지 닫히지 않으면 undefined 다.
+// known 에는 지나온 안쪽 괄호의 답도 적는다. 겹친 괄호마다 끝까지 다시 찾지 않는다
+function arithmeticEnd(command: string, at: number, known: Map<number, number | null | undefined>): number | null | undefined {
+  if (known.has(at)) return known.get(at)
+  const open: number[] = []
   for (let i = at; i < command.length; i++) {
     if (command[i] === "\\") i++
     else if (command[i] === "'" || command[i] === '"') {
       // 따옴표 속 괄호는 세지 않는다. 산술식이 아니라 `(((a)); echo "(")` 같은 하위 셸일 수 있다
       const quote = command[i++]
       while (i < command.length && command[i] !== quote) i += quote === '"' && command[i] === "\\" ? 2 : 1
-    } else if (command[i] === "(") depth++
-    else if (command[i] === ")" && --depth === 0) return command[i - 1] === ")" ? i + 1 : null
+    } else if (command[i] === "(") open.push(i)
+    else if (command[i] === ")") {
+      known.set(open.pop() ?? at, command[i - 1] === ")" ? i + 1 : null)
+      if (open.length === 0) return known.get(at)
+    }
   }
+  for (const start of open) known.set(start, undefined)
   return undefined
 }
 
-// `[` 가 `a[1<<1]=9` 나 `a=([1<<1]=9)` 의 첨자를 여는가. 셸은 대입의 첨자 안에서만 `<<` 를 연산자로 읽지 않는다
-function opensSubscript(command: string, at: number): boolean {
-  if (!/(?:^|[\s;&|()])(?:[A-Za-z_]\w*)?$/.test(command.slice(Math.max(0, at - 200), at))) return false
-  let depth = 0
-  for (let i = at; i < Math.min(command.length, at + 1_000) && command[i] !== "\n"; i++) {
-    if (command[i] === "[") depth++
-    else if (command[i] === "]" && --depth === 0) return /^\+?=/.test(command.slice(i + 1, i + 3))
+// `[` 가 `a[1<<1]=9` 나 `a=([1<<1]=9)` 의 첨자를 여는가. 셸은 대입의 첨자 안에서만 `<<` 를 연산자로 읽지 않는다.
+// 첨자는 한 줄 안에서 닫힌다. `[` 마다 끝을 다시 찾지 않게 짝을 한 번에 찾는다
+function subscripts(command: string): (at: number) => boolean {
+  let ends: Map<number, number> | null = null
+  return (at) => {
+    if (!ends) {
+      ends = new Map()
+      let open: number[] = []
+      for (const { 0: found, index } of command.matchAll(/[[\]\n]/g)) {
+        if (found === "[") open.push(index)
+        else if (found === "\n") open = []
+        else ends.set(open.pop() ?? -1, index)
+      }
+    }
+    const end = ends.get(at)
+    if (end === undefined || end >= at + 1_000 || !/^\+?=/.test(command.slice(end + 1, end + 3))) return false
+    return /(?:^|[\s;&|()])(?:[A-Za-z_]\w*)?$/.test(command.slice(Math.max(0, at - 200), at))
   }
-  return false
 }
 
 const BODY = "본문"
@@ -154,6 +204,10 @@ function readHeredocs(command: string, inBody = false, joint = " "): { text: str
   let unclosed = 0
   // 끝 표지를 찾지 못한 heredoc. 같은 것을 다시 찾지 않고, 많으면 더 찾지 않는다
   const missing = new Set<string>()
+  const arithmetic = new Map<number, number | null | undefined>()
+  const opensSubscript = subscripts(command)
+  // open 에 든 `"` 와 BODY 의 개수
+  let literals = open.length
   const take = (to: number) => {
     out += command.slice(at, to)
     at = to
@@ -177,19 +231,21 @@ function readHeredocs(command: string, inBody = false, joint = " "): { text: str
       else if (inBrace && char === "}") braces.pop()
       // 안쪽 따옴표가 글자인지 새 따옴표인지는 연산자와 셸마다 다르다
       else if (inBrace && (char === '"' || char === "'")) unsure = true
-    } else if (close === ")" && char === "c" && CASE.test(command.slice(Math.max(0, at - 1), at + 5)) && open.some((mark) => mark === '"' || mark === BODY)) {
+    } else if (close === ")" && char === "c" && CASE.test(command.slice(Math.max(0, at - 1), at + 5)) && literals > 0) {
       // 패턴의 `)` 를 `$( )` 의 끝으로 읽는다
       unsure = true
     }
-    if (char === close) open.pop()
-    else if (char === "`") open.push("`")
+    if (char === close) {
+      open.pop()
+      if (char === '"') literals--
+    } else if (char === "`") open.push("`")
     else if (!quoted && (command.startsWith("${", at) || command.startsWith("$[", at))) {
       open.push(command[at + 1] === "{" ? "}" : "]")
       take(at + 2)
       continue
     } else if (command.startsWith("$(", at) || (char === "(" && !quoted && !value)) {
       const from = char === "$" ? at + 1 : at
-      const end = unclosed < MAX_UNCLOSED && command.startsWith("((", from) ? arithmeticEnd(command, from) : null
+      const end = unclosed < MAX_UNCLOSED && command.startsWith("((", from) ? arithmeticEnd(command, from, arithmetic) : null
       if (end) {
         take(end)
         continue
@@ -199,8 +255,10 @@ function readHeredocs(command: string, inBody = false, joint = " "): { text: str
       take(from + 1)
       continue
     } else if (!quoted) {
-      if (char === '"') open.push('"')
-      else if (char === "'") {
+      if (char === '"') {
+        open.push('"')
+        literals++
+      } else if (char === "'") {
         const ansi = command[at - 1] === "$"
         let end = at + 1
         while (end < command.length && command[end] !== "'") end += ansi && command[end] === "\\" ? 2 : 1
@@ -209,7 +267,7 @@ function readHeredocs(command: string, inBody = false, joint = " "): { text: str
       } else if (value) {
         // 첨자 안에 겹친 `[` 만 센다. `${ }` 안의 괄호, `#`, `<<` 는 글자다
         if (char === "[" && close === "]") open.push("]")
-      } else if (char === "[" && opensSubscript(command, at)) open.push("]")
+      } else if (char === "[" && opensSubscript(at)) open.push("]")
       else if (char === "#" && (at === 0 || /[\s;&|()]/.test(command[at - 1]))) {
         const end = command.indexOf("\n", at)
         take(end < 0 ? command.length : end)
@@ -247,13 +305,69 @@ function readHeredocs(command: string, inBody = false, joint = " "): { text: str
   return { text: out, live, expansions, sure }
 }
 
-const LITERAL_HEREDOC = /"\$\([ \t]*cat[ \t]+<<[ \t]*(['"])([^'"\r\n]+)\1[ \t]*\r?\n([\s\S]*?)^\2\r?\n[ \t]*\)"/gm
+const LITERAL_OPEN = /"\$\([ \t]*cat[ \t]+<<[ \t]*(['"])([^'"\r\n]+)\1[ \t]*\r?\n/g
+// 끝 표지 한 줄과 바로 다음의 `)"`
+const LITERAL_CLOSE = /^([^'"\r\n]+)\r?\n[ \t]*\)"/gm
 
 export function literalHeredocs(command: string, replace: (body: string) => string): string {
+  LITERAL_OPEN.lastIndex = 0
+  if (!LITERAL_OPEN.test(command)) return command
   const quoteStarts = new Set([...command.matchAll(LITERAL)].filter((match) => match[0][0] === '"').map((match) => match.index))
-  return command.replace(LITERAL_HEREDOC, (all, _quote: string, delimiter: string, body: string, index: number) =>
-    !quoteStarts.has(index) || body.split(/\r?\n/).includes(delimiter) ? all : replace(body.replace(/\n+$/, "")),
-  )
+  // 표지마다 닫는 자리. 여는 자리마다 끝까지 찾지 않게 미리 모은다. used 는 지나간 개수다
+  const closes = new Map<string, { used: number; ends: { from: number; to: number }[] }>()
+  for (const { 0: all, 1: mark, index } of command.matchAll(LITERAL_CLOSE)) {
+    const known = closes.get(mark) ?? { used: 0, ends: [] }
+    known.ends.push({ from: index, to: index + all.length })
+    closes.set(mark, known)
+  }
+  let out = ""
+  let done = 0
+  LITERAL_OPEN.lastIndex = 0
+  for (let open = LITERAL_OPEN.exec(command); open; open = LITERAL_OPEN.exec(command)) {
+    const start = LITERAL_OPEN.lastIndex
+    const found = closes.get(open[2])
+    while (found && found.used < found.ends.length && found.ends[found.used].from < start) found.used++
+    const end = found?.ends[found.used]
+    if (!end) {
+      LITERAL_OPEN.lastIndex = open.index + 1
+      continue
+    }
+    LITERAL_OPEN.lastIndex = end.to
+    const body = command.slice(start, end.from)
+    if (!quoteStarts.has(open.index) || body.split(/\r?\n/).includes(open[2])) continue
+    let last = body.length
+    while (body[last - 1] === "\n") last--
+    out += command.slice(done, open.index) + replace(body.slice(0, last))
+    done = end.to
+  }
+  return out + command.slice(done)
+}
+
+const DOUBLE = /"(?:\\[^\n]|[^"\\])*/y
+
+export function replaceQuoted(text: string, replace: (inner: string) => string): string {
+  let out = ""
+  let done = 0
+  // 닫히지 않은 `"` 는 역슬래시 줄바꿈이나 글의 끝까지 읽고 실패한다. 그 사이의 `"` 도 같은 자리에서 실패하므로 다시 읽지 않는다
+  let unclosed = 0
+  for (let at = 0; at < text.length; at++) {
+    if (text[at] !== "'" && (text[at] !== '"' || at < unclosed)) continue
+    let end = text.indexOf("'", at + 1)
+    if (text[at] === '"') {
+      DOUBLE.lastIndex = at
+      DOUBLE.test(text)
+      end = DOUBLE.lastIndex
+      if (text[end] !== '"') {
+        unclosed = end
+        continue
+      }
+    }
+    if (end < 0) continue
+    out += text.slice(done, at) + replace(text.slice(at + 1, end))
+    done = end + 1
+    at = end
+  }
+  return out + text.slice(done)
 }
 
 export function stripComments(text: string): string {
@@ -329,25 +443,26 @@ const PREFIX_VALUE_FLAGS: Record<string, readonly string[]> = {
 
 export function commandCall(piece: string): { words: string[]; chdirs: string[] } {
   const chdirs: string[] = []
-  const words = (piece.match(/[()]|(?:[^\s()"'\\]|\\.|"(?:\\.|[^"\\])*"|'[^']*')+/g) ?? []).map((word) =>
-    word.replace(/'([^']*)'|"((?:\\.|[^"\\])*)"/g, (_, single, double) => single ?? double).replace(/\\(.)/g, "$1"),
-  )
-  while (words.length) {
-    if (/^[A-Za-z_]\w*=/.test(words[0])) {
-      words.shift()
+  const words = (piece.match(/[()]|(?:[^\s()"'\\]|\\.|"(?:\\.|[^"\\])*"|'[^']*')+/g) ?? []).map((word) => replaceQuoted(word, (inner) => inner).replace(/\\(.)/g, "$1"))
+  let at = 0
+  while (at < words.length) {
+    if (/^[A-Za-z_]\w*=/.test(words[at])) {
+      at++
       continue
     }
-    if (!PREFIXES.has(words[0])) break
-    const prefix = words.shift() ?? ""
+    if (!PREFIXES.has(words[at])) break
+    const prefix = words[at++]
     const valued = PREFIX_VALUE_FLAGS[prefix] ?? []
-    while (words[0]?.startsWith("-")) {
-      const [flag, value] = words.splice(0, valued.includes(words[0]) ? 2 : 1)
+    while (words[at]?.startsWith("-")) {
+      const flag = words[at]
+      const value = valued.includes(flag) ? words[at + 1] : undefined
+      at += valued.includes(flag) ? 2 : 1
       if (prefix !== "env") continue
       const chdir = flag === "-C" || flag === "--chdir" ? value : /^(?:--chdir=|-C)(.+)$/.exec(flag)?.[1]
       if (chdir) chdirs.push(chdir)
     }
   }
-  return { words, chdirs }
+  return { words: words.slice(at), chdirs }
 }
 
 export function commandWords(piece: string): string[] {

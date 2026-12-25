@@ -14,40 +14,54 @@
 //     다른 실행 도구가 감싼 setsid. `case` 의 `(pkill)` 과 따옴표 친 패턴은 실행되지 않아도 막는다.
 // 무심코 부르는 것을 막는 장치이고 보안 경계가 아니다.
 
-import { basename } from "node:path"
-import { executed, layers, Lexer } from "./block-unqueued-heavy.ts"
+import { closedChain, commandAt, layers, Lexer, programName, Scripts, type Word } from "./block-unqueued-heavy.ts"
 import { directRun, hookCommand } from "./shell-text.ts"
 
 const KILLERS = new Set(["pkill", "killall"])
 
-type Words = (typeof Lexer.prototype.commands)[number]["words"]
+// 한 명령을 읽는 동안 `sh -c` 의 글과 그 답을 기억한다
+type Known = { scripts: Scripts; answers: Map<Lexer, string | null> }
 
 // 낱말로 나눈 명령 하나가 부르는 pkill, killall. 없으면 null 이다
-function killerOf(all: Words): string | null {
-  const { words } = executed(all)
-  const first = words[0]?.text
-  const past = (from: number) => words.findIndex((word, i) => i >= from && !word.text.startsWith("-"))
+function killerOf(words: Word[], known: Known): string | null {
+  let { at } = commandAt(words)
+  const pastOptions = () => {
+    at++
+    while (words[at]?.text.startsWith("-")) at++
+  }
   // `function 이름 { 명령` 은 본문의 첫 명령까지 한 묶음이다
-  if (first === "function") return killerOf(words.slice(2))
-  if (first === "setsid") return past(1) < 0 ? null : killerOf(words.slice(past(1)))
-  if (first === "trap") return past(1) < 0 ? null : killerIn(words[past(1)].text)
-  const { layers: inner, script } = layers(words)
-  return inner.map((layer) => basename(layer[0].text)).find((name) => KILLERS.has(name)) ?? (script === null ? null : killerIn(script))
+  for (; words[at]?.text === "function" || words[at]?.text === "setsid"; at = commandAt(words, at).at) {
+    if (words[at].text === "function") at += 2
+    else pastOptions()
+  }
+  if (words[at]?.text === "trap") {
+    pastOptions()
+    return at < words.length ? killerIn(known.scripts.read(words[at]), known) : null
+  }
+  const { starts, script } = layers(words, at)
+  return starts.map((start) => programName(words[start].text)).find((name) => KILLERS.has(name)) ?? (script === null ? null : killerIn(known.scripts.read(script), known))
 }
 
 // `case` 의 패턴 `pkill)`, `pkill | killall)` 은 실행되지 않는다. 괄호 밖(scope 0)에서 짝 없이 닫는 괄호는 이 자리뿐이다
-const CASE_PATTERN = /[\w./-]+[ \t]*(?:\|[ \t]*[\w./-]+[ \t]*)*\)/y
+const CASE_PATTERN = /[\w./-]+[ \t]*(?:\|[ \t]*[\w./-]+[ \t]*)*/y
 
-function casePattern(command: string, words: Words, scope: number): boolean {
-  if (scope !== 0 || words.length !== 1) return false
-  CASE_PATTERN.lastIndex = words[0].start
-  return CASE_PATTERN.test(command)
+// 실행되는 명령 가운데 처음 나온 pkill, killall. 없거나 셸도 돌리지 못할 글이면 null 이다.
+// 바깥에서 이미 읽은 명령 치환(inner)은 words 가 비어 지나간다. 거기에 있었으면 바깥에서 먼저 나왔다
+function killerIn(lexer: Lexer | null, known: Known = { scripts: new Scripts(), answers: new Map() }): string | null {
+  if (!lexer) return null
+  let answer = known.answers.get(lexer)
+  if (answer === undefined) {
+    answer = firstKiller(lexer, known)
+    known.answers.set(lexer, answer)
+  }
+  return answer
 }
 
-// 실행되는 명령 가운데 처음 나온 pkill, killall. 없거나 셸도 돌리지 못할 글이면 null 이다
-function killerIn(command: string): string | null {
-  for (const { words, scope } of Lexer.read(command)?.commands ?? []) {
-    const found = casePattern(command, words, scope) ? null : killerOf(words)
+function firstKiller(lexer: Lexer, known: Known): string | null {
+  const closed = closedChain(lexer.src, CASE_PATTERN)
+  for (const { words, scope } of lexer.commands) {
+    const pattern = scope === 0 && words.length === 1 && closed(words[0].start)
+    const found = pattern ? null : killerOf(words, known)
     if (found) return found
   }
   return null
@@ -60,7 +74,7 @@ const reasonOf = (name: string) =>
 // 훅 입력을 읽어 막을 때만 거절 JSON 을 낸다. 늘 0 이다. 테스트는 readInput 으로 입력을 넘겨 이 프로세스에서 부른다
 export function main(readInput?: () => string): number {
   const command = hookCommand(readInput?.())
-  const found = command === null ? null : killerIn(command)
+  const found = command === null ? null : killerIn(Lexer.read(command))
   if (found === null) return 0
   const decision = { hookEventName: "PreToolUse", permissionDecision: "deny", permissionDecisionReason: reasonOf(found) }
   process.stdout.write(JSON.stringify({ hookSpecificOutput: decision }) + "\n")

@@ -218,7 +218,9 @@ export function orcaCall(argv: Word[], env: Record<string, Word | undefined> = {
     } else if (!FLAG_ONLY.has(name) && i + 1 < argv.length && !argv[i + 1].text.startsWith("-")) {
       value = argv[++i]
     }
-    options.set(name, [...(options.get(name) ?? []), value ?? { text: "", dynamic: false }])
+    const values = options.get(name)
+    if (values) values.push(value ?? { text: "", dynamic: false })
+    else options.set(name, [value ?? { text: "", dynamic: false }])
   }
   const found: Array<{ via: string; value: Word }> = []
   for (const name of REMOTE_OPTIONS) for (const value of options.get(name) ?? []) if (!isLocal(value)) found.push({ via: name, value })
@@ -266,17 +268,24 @@ export const INBOX_LOOKUP_LIMIT = 2000
 // 훅은 orca 를 PATH 로 부른다. 래퍼가 앞에 있어도 inbox 는 교차 맥 호출이 아니라 그대로 진짜 orca 로 넘어간다.
 // 래퍼의 판정(multi-mac/orca-wrapper.ts 의 route)은 진짜 orca 와 자식의 작업 폴더를 준다
 export function inboxSender(id: string, orca = process.env.ORCA || "orca", cwd?: string): string | null {
+  return senderIn(inboxMessages(orca, cwd), id)
+}
+
+function inboxMessages(orca = process.env.ORCA || "orca", cwd?: string): unknown[] {
   const done = probe(orca, ["orchestration", "inbox", "--json", "--limit", String(INBOX_LOOKUP_LIMIT)], { cwd, timeout: 5_000, maxBuffer: 64 * 1024 * 1024 })
-  if (done.status !== 0) return null
+  if (done.status !== 0) return []
   try {
     const messages = (JSON.parse(done.stdout) as { result?: { messages?: unknown } }).result?.messages
-    if (!Array.isArray(messages)) return null
-    const found = messages.find((m) => isObject(m) && m.id === id) as Record<string, unknown> | undefined
-    const from = found?.from ?? found?.from_handle
-    return typeof from === "string" && from !== "" ? from : null
+    return Array.isArray(messages) ? (messages as unknown[]) : []
   } catch {
-    return null
+    return []
   }
+}
+
+function senderIn(messages: unknown[], id: string): string | null {
+  const found = messages.find((m) => isObject(m) && m.id === id) as Record<string, unknown> | undefined
+  const from = found?.from ?? found?.from_handle
+  return typeof from === "string" && from !== "" ? from : null
 }
 
 // 다른 맥에서 온 메일의 보낸 쪽 꼴. lib/distribution/handoff-records.ts 의 remoteSender 와 같다
@@ -393,7 +402,7 @@ const GUARDED_VARS: ReadonlySet<string> = new Set([
 ])
 const REMOTE_MARK = /--(?:on|environment|host|pairing-code)\b|ORCA_ENVIRONMENT/
 // 함수 정의(`f() {`)와 case 갈래(`case x in a)`, `(a)`, `a)`)의 머리. 따옴표 안을 가린 글에서 찾는다. 따옴표 밖에 = 가 있으면 대입일 수 있어 갈래로 보지 않는다
-const BLOCK_HEAD = /^(?:\s*(?:function\s+[^\s(){}]+\s*(?:\(\s*\))?\s*[{(]|[^\s(){}=]+\s*\(\s*\)\s*[{(]|(?:case\s+\S+\s+in\s+)?\(?[^\s()=]+\s*\)))+/
+const BLOCK_HEAD = /^(?:\s*(?:function\s+[^\s(){}]+\s*(?:\(\s*\)\s*)?[{(]|[^\s(){}=]+\s*\(\s*\)\s*[{(]|(?:case\s+\S+\s+in\s+)?\(?[^\s()=]+\s*\)))+/
 const ASSIGN = /^([A-Za-z_]\w*)=(.*)$/s
 // NAME=값 의 이름과 = 가 따옴표 밖에 있으면 대입이다. 값의 따옴표(NAME="값")는 상관없고, 'NAME=값' 은 글자 인자다
 const isAssign = (w: Word) => !w.quoted || w.text.indexOf("=") < (w.plain ?? 0)
@@ -565,7 +574,7 @@ export function unquotedHeredocBodies(command: string): string[] {
 // 긴 연산자를 먼저 둔다. `>>` 가 `>|`, `>>&` 보다 먼저 맞으면 대상 낱말이 orca 인자로 남는다.
 const REDIRECT_WORD = /^(\d*(?:<<<|<<-|<<|<>|&>>|>>&|&>|[<>]&|>\||>>?|<))(.*)$/
 // shell-text.ts mask 가 `&` 를 연산자로 나누지 않으려고 지우는 리다이렉트와 같다. fd 복제(2>&1)는 여기서 파일 이름이 없다.
-const MASKED_REDIRECT = /^(?:\d*>&\d*-?|&>>?|<&\d*-?)/
+const MASKED_REDIRECT = /(?:\d*>&\d*-?|&>>?|<&\d*-?)/y
 
 // 따옴표가 연산자 뒤에만 있으면(`>"$파일"`) 리다이렉트다. 낱말 전체가 따옴표면(`'>'`) 글자 인자다.
 function redirectOf(w: Word): { rest: string } | null {
@@ -667,9 +676,12 @@ function blankMaskedRedirectTargets(original: string, piece: string): string {
       i = nl < 0 ? original.length : nl
       continue
     }
-    const matched = MASKED_REDIRECT.exec(original.slice(i))
+    MASKED_REDIRECT.lastIndex = i
+    const matched = MASKED_REDIRECT.exec(original)
     if (!matched) {
       i++
+      // 이어진 숫자는 어디서 시작해도 같은 답이다. 숫자마다 끝까지 다시 읽지 않는다
+      if (/\d/.test(c)) while (i < original.length && /\d/.test(original[i])) i++
       continue
     }
     const op = matched[0]
@@ -705,13 +717,45 @@ function guardedEnv(env: Record<string, Word>): string | null {
   return null
 }
 
-export function shellFindings(command: string, depth = 0): ShellFinding[] {
-  if (depth > MAX_DEPTH) return [{ kind: "deny", reason: "명령 치환이 너무 깊어 확인할 수 없다" }]
+// 이미 다 읽은 글마다 찾은 것과, 그 안에서 명령 치환을 따라 들어간 겹의 수
+type Findings = Map<string, { found: ShellFinding[]; height: number }>
+
+export const shellFindings = (command: string): ShellFinding[] => [...eachFinding(command, new Map())]
+
+// 찾는 대로 하나씩 낸다. 막을 것을 찾으면 남은 글을 읽지 않는다.
+// 치환 안의 heredoc 은 치환으로도 본문으로도 읽혀 겹마다 두 배로 늘므로, 같은 글은 한 번만 읽는다
+function* eachFinding(command: string, known: Findings, depth = 0): Generator<ShellFinding, number> {
+  if (depth > MAX_DEPTH) {
+    yield { kind: "deny", reason: "명령 치환이 너무 깊어 확인할 수 없다" }
+    return Infinity
+  }
+  const before = known.get(command)
+  if (before && depth + before.height <= MAX_DEPTH) {
+    yield* before.found
+    return before.height
+  }
+  const found: ShellFinding[] = []
+  const height = yield* collected(findingsOf(command, known, depth), found)
+  known.set(command, { found, height })
+  return height
+}
+
+function* collected(findings: Generator<ShellFinding, number>, into: ShellFinding[]): Generator<ShellFinding, number> {
+  for (;;) {
+    const { done, value } = findings.next()
+    if (done) return value
+    into.push(value)
+    yield value
+  }
+}
+
+function* findingsOf(command: string, known: Findings, depth: number): Generator<ShellFinding, number> {
   const subs = substitutions(stripHeredocs(command))
-  const out: ShellFinding[] = subs.inner.flatMap((inner) => shellFindings(inner, depth + 1))
+  let height = 0
+  for (const inner of subs.inner) height = Math.max(height, 1 + (yield* eachFinding(inner, known, depth + 1)))
   // 구분자를 인용하지 않은 heredoc 본문은 셸이 명령 치환을 실행한다. 본문의 작은따옴표는 글자일 뿐이라 지우고 치환을 찾는다
   for (const body of unquotedHeredocBodies(command)) {
-    out.push(...substitutions(body.replaceAll("'", " ")).inner.flatMap((inner) => shellFindings(inner, depth + 1)))
+    for (const inner of substitutions(body.replaceAll("'", " ")).inner) height = Math.max(height, 1 + (yield* eachFinding(inner, known, depth + 1)))
   }
   const text = subs.text
   const masked = maskText(text)
@@ -725,11 +769,11 @@ export function shellFindings(command: string, depth = 0): ShellFinding[] {
       .join("")
     const visible = blankMaskedRedirectTargets(slice, piece)
     // 첫 낱말에 변수가 있고 원격 지정 글자가 있으면 머리를 떼지 않는다. 실행 파일 자리가 변수인 원격 호출로 보아 아래에서 막는다
-    const dynamicHead = /^[\s({]*\S*\$/.test(visible) && REMOTE_MARK.test(visible)
+    const dynamicHead = /^[\s({]*(?![\s({])\S*\$/.test(visible) && REMOTE_MARK.test(visible)
     const raw = visible
       .slice(dynamicHead ? 0 : (BLOCK_HEAD.exec(masked.slice(start, end))?.[0].length ?? 0))
       .replace(/^[\s({]+/, "")
-      .replace(/[)}\s]+$/, "")
+      .replace(/(?<![)}\s])[)}\s]+$/, "")
     const words = shellWords(raw)
     const env: Record<string, Word> = {}
     let head = 0
@@ -751,13 +795,13 @@ export function shellFindings(command: string, depth = 0): ShellFinding[] {
         const name = m ? m[1] : w.text
         if (!GUARDED_VARS.has(name)) continue
         if (m && name === "ORCA_ENVIRONMENT" && isLocal({ text: m[2], dynamic: w.dynamic })) continue
-        out.push({ kind: "deny", reason: `\`${name}\` 를 셸 변수로 바꾸면 뒤 호출의 대상과 정책을 확인할 수 없다` })
+        yield { kind: "deny", reason: `\`${name}\` 를 셸 변수로 바꾸면 뒤 호출의 대상과 정책을 확인할 수 없다` }
       }
       continue
     }
     if (!first) {
       const name = Object.keys(env).find((n) => GUARDED_VARS.has(n) && !(n === "ORCA_ENVIRONMENT" && isLocal(env[n])))
-      if (name) out.push({ kind: "deny", reason: `\`${name}\` 를 셸 변수로 두면 뒤 호출의 대상과 정책을 확인할 수 없다` })
+      if (name) yield { kind: "deny", reason: `\`${name}\` 를 셸 변수로 두면 뒤 호출의 대상과 정책을 확인할 수 없다` }
       continue
     }
     // 실행 위치의 낱말(조각 머리, 또는 env, timeout 같은 실행기 뒤)은 따옴표로 감싸도 실행 파일이다.
@@ -773,7 +817,7 @@ export function shellFindings(command: string, depth = 0): ShellFinding[] {
     let found: ShellFinding | null = null
     // ssh <목적지> orca ... 는 목적지에서 orca 를 실행한다. 원격 셸이 orca 보다 앞이면 목적지를 먼저 검사하고,
     // 뒤의 orca 인자도 같은 규칙으로 판정한다(상대가 아닌 서버로 가는 원격 호출도 닫힌 쪽으로 둔다)
-    if (remoteAt >= 0 && (at < 0 || remoteAt < at)) out.push({ kind: "remote-shell", program: basename(words[remoteAt].text), argv: words.slice(remoteAt + 1) })
+    if (remoteAt >= 0 && (at < 0 || remoteAt < at)) yield { kind: "remote-shell", program: basename(words[remoteAt].text), argv: words.slice(remoteAt + 1) }
     if (at >= 0) {
       // env X=Y orca 처럼 앞에 둔 대입도 orca 의 환경이다
       for (const w of words.slice(head, at)) {
@@ -783,16 +827,16 @@ export function shellFindings(command: string, depth = 0): ShellFinding[] {
       // 인자 사이의 리다이렉트와 그 대상(> $파일, 2> err)은 orca 인자가 아니다
       found = { kind: "orca", argv: withoutRedirects(words.slice(at + 1)), env }
     } else if (remoteAt >= 0) continue
-    else if (first.dynamic && REMOTE_MARK.test(raw)) out.push({ kind: "deny", reason: "실행 파일 자리가 변수나 명령 치환이라 orca 원격 호출인지 확인할 수 없다. 실행 파일 이름을 글자 그대로 적는다" })
+    else if (first.dynamic && REMOTE_MARK.test(raw)) yield { kind: "deny", reason: "실행 파일 자리가 변수나 명령 치환이라 orca 원격 호출인지 확인할 수 없다. 실행 파일 이름을 글자 그대로 적는다" }
     else if (shell && /\borca\b/.test(raw) && REMOTE_MARK.test(raw)) {
-      out.push({ kind: "deny", reason: `\`${basename(shell.text)}\` 를 거친 orca 원격 호출은 인자를 확인할 수 없다. orca 를 직접 부른다` })
+      yield { kind: "deny", reason: `\`${basename(shell.text)}\` 를 거친 orca 원격 호출은 인자를 확인할 수 없다. orca 를 직접 부른다` }
     }
     if (!found) continue
     const guarded = guardedEnv(env)
-    if (guarded) out.push({ kind: "deny", reason: `\`${guarded}\` 로 두 맥 경계가 읽는 대상이나 파일을 바꾸지 않는다` })
-    out.push(found)
+    if (guarded) yield { kind: "deny", reason: `\`${guarded}\` 로 두 맥 경계가 읽는 대상이나 파일을 바꾸지 않는다` }
+    yield found
   }
-  return out
+  return height
 }
 
 // 원격 셸 인자의 목적지(URL 의 호스트, user@host:경로 의 host)가 보호한 상대의 이름, id, 주소와 같은가. 정책이 없으면 볼 목록이 없다
@@ -893,9 +937,9 @@ export function destinations(program: string, argv: Word[]): { hosts: string[]; 
 
 // ssh 설정(Host 별칭, HostName, ProxyJump)과 명령의 -F, -o, -J 를 거친 실제 접속 호스트를 `ssh -G` 로 읽는다. 접속은 하지 않는다.
 // 읽지 못하면 빈 목록이다
-export function sshResolved(sshArgs: string[], host: string): string[] {
+export function sshResolved(sshArgs: string[], host: string, timeout = 3_000): string[] {
   if (!host || host.startsWith("-")) return []
-  const done = probe("ssh", ["-G", ...sshArgs, host], { timeout: 3_000 })
+  const done = probe("ssh", ["-G", ...sshArgs, host], { timeout })
   if (done.status !== 0) return []
   return done.stdout.split("\n").flatMap((line) => {
     const [key, ...rest] = line.trim().split(/\s+/)
@@ -921,13 +965,71 @@ export function remoteShellTarget(argv: Word[], policy: Loaded<MachinePolicy>, p
   return null
 }
 
-export function judgeShell(command: string, ctx: Context): Verdict {
-  for (const found of shellFindings(command)) {
+// ssh -G 를 한 명령에서 부를 수 있는 시간의 합. 넘기면 조회에 실패했을 때처럼 풀지 못한 이름으로 둔다
+const SSH_BUDGET_MS = 5_000
+
+// 명령 하나를 판정하는 동안 같은 것을 다시 조회하지 않게 한다. 되풀이한 호출마다 git, ssh, orca 를 띄우면 훅의 제한 시간을 넘긴다
+function lookups(ctx: Context): { ctx: Context; resolve: (sshArgs: string[], host: string) => string[]; known: Findings } {
+  const once = <T>(make: () => T) => {
+    let made: { value: T } | null = null
+    return () => (made ??= { value: make() }).value
+  }
+  const policy = once(() => ctx.policy ?? loadMachinePolicy())
+  const repo = once(() => (ctx.repo === undefined ? repoIdentity(ctx.cwd) : ctx.repo))
+  const repoConfig = once(() => ctx.repoConfig ?? loadRepoConfig(repoConfigPath(ctx.cwd)))
+  const visibility = once(() => (ctx.visibility ?? quickVisibility)(ctx.cwd))
+  const privateWords = once(() => ctx.privateWords ?? readPrivateWords())
+  const inbox = once(() => inboxMessages())
+  const hosts = new Map<string, string[]>()
+  let left = SSH_BUDGET_MS
+  return {
+    known: new Map(),
+    ctx: {
+      cwd: ctx.cwd,
+      agent: ctx.agent,
+      visibility,
+      sender: ctx.sender ?? ((id) => senderIn(inbox(), id)),
+      get policy() {
+        return policy()
+      },
+      get repo() {
+        return repo()
+      },
+      get repoConfig() {
+        return repoConfig()
+      },
+      get privateWords() {
+        return privateWords()
+      },
+    },
+    resolve: (sshArgs, host) => {
+      const key = JSON.stringify([sshArgs, host])
+      let found = hosts.get(key)
+      if (found === undefined) {
+        const started = performance.now()
+        found = left > 0 ? sshResolved(sshArgs, host, Math.ceil(Math.min(3_000, left))) : []
+        left -= performance.now() - started
+        hosts.set(key, found)
+      }
+      return found
+    },
+  }
+}
+
+export const judgeShell = (command: string, ctx: Context): Verdict => shellJudge(ctx)(command)
+
+// 여러 글을 차례로 판정할 때 조회한 것을 함께 쓴다
+export function shellJudge(given: Context): (command: string) => Verdict {
+  const found = lookups(given)
+  return (command) => judgeWith(command, found)
+}
+
+function judgeWith(command: string, { ctx, resolve, known }: ReturnType<typeof lookups>): Verdict {
+  for (const found of eachFinding(command, known)) {
     if (found.kind === "deny") return deny(found.reason)
     if (found.kind === "remote-shell") {
       const policy = ctx.policy ?? loadMachinePolicy()
-      ctx.policy = policy
-      const hit = remoteShellTarget(found.argv, policy, found.program)
+      const hit = remoteShellTarget(found.argv, policy, found.program, resolve)
       if (hit === DYNAMIC_TARGET) return deny(`\`${found.program}\` 의 목적지가 변수나 명령 치환이라 보호한 상대 맥인지 확인할 수 없다. 목적지를 글자 그대로 적는다`)
       if (hit) return deny(`\`${found.program}\` 로 보호한 상대 맥(${hit})에 접속하지 않는다`)
       continue
