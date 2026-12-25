@@ -43,7 +43,7 @@ const USAGE = "usage: server_target.ts (--host NAME | --local) [--overlay FILE] 
 class BlockError extends ConfigError {}
 
 // JSON 으로 보이는 글. json 이라고 적은 코드 블록, 따옴표로 감싼 항목 이름, 중괄호 뒤의 항목 이름이다. 여는 줄의 꼴은 따지지 않는다
-const JSON_LIKE = /^[\s>*+\-\d.)]*(?:`{3,}|~{3,})[^\n]*json|["'“‘][\w-]+["'”’]\s*[:：]|\{\s*[\w-]+\s*[:：]/im
+const JSON_LIKE = /^(?:[^\S\n]|[>*+\-\d.)])*(?:`{3,}|~{3,})[^\n]*json|["'“‘][\w-]+["'”’]\s*[:：]|\{\s*[\w-]+\s*[:：]/im
 
 // ```json 블록 하나를 읽는다. 그 밖에 JSON 으로 보이는 글이 있으면 어느 것이 설정인지 모르므로 읽지 않는다
 export function jsonBlock(text: string): unknown {
@@ -52,7 +52,7 @@ export function jsonBlock(text: string): unknown {
     const none = "```json 코드 블록이 없다. 설정은 줄 맨 앞의 ```json 으로 여는 코드 블록 하나에 적는다"
     throw JSON_LIKE.test(text) ? new BlockError(none) : new ConfigError(none)
   }
-  const rest = text.replace(m[0], m[0].replace(/[^\n]/g, ""))
+  const rest = text.slice(0, m.index) + m[0].replace(/[^\n]/g, "") + text.slice(m.index + m[0].length)
   const other = JSON_LIKE.exec(rest)
   if (other) {
     // 두 자리를 모두 알린다. 한쪽만 알리면 그쪽이 진짜 설정일 때 그것을 지우게 된다

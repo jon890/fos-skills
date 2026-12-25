@@ -36,6 +36,18 @@ describe("설정 줄 읽기", () => {
     assert.deepEqual(configFiles(lines.join("\n"), "/h"), { paths: [], unsure: lines })
   })
 
+  test("JSON 이 둘이면 앞뒤에 가로줄이나 목록 기호가 있어도 두 자리의 줄 번호를 정확히 알린다", () => {
+    const one = '```json\n{ "host": "web" }\n```\n'
+    const two = '~~~json\n{ "host": "old" }\n~~~\n'
+    for (const [text, first, second] of [
+      [`---\ntitle: x\n---\n\n${one}\n${two}`, 5, 9],
+      [`${one}\n---\n\n${two}`, 1, 7],
+      [`${two}\n-\n\n${one}`, 1, 7],
+      [`> ${one}\n${one}`, 1, 5],
+    ] as const)
+      assert.throws(() => jsonBlock(text), new RegExp(`JSON 이 ${first}번째 줄과 ${second}번째 줄에 있어`), text)
+  })
+
   test("JSON 블록이 없으면 형식 오류다", () => {
     assert.throws(() => jsonBlock("# 제목\n값 없음\n"), /json 코드 블록이 없다/)
   })

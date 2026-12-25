@@ -225,27 +225,27 @@ export function configuredSection(cfg: Json): Omit<ConfiguredImages, "problems">
 
 export type BackupRule = { key: string; re: RegExp; keep: string }
 
-// 보관 규칙 문서의 `## SECTION` 절. 어느 단계든 다음 제목 줄에서 끝난다
+// 보관 규칙 문서의 `## SECTION` 절. body 는 제목으로 보이는 첫 줄 앞까지, under 는 그 뒤부터 확실한 다음 절의 제목 앞까지다.
+// 그 사이에 코드 블록이나 주석의 기호가 있으면 `#` 줄이 그 안의 글일 수 있어, 문서 끝까지 under 로 본다
 const HEADING = /^\s*(?:#|=+\s*$|-+\s*$)/
-const NEXT_SECTION = /^\s*#{1,2}(?!#)/
+const NEXT_SECTION = /^ {0,3}#{1,2}(?=[ \t\r]|$)/
+const LITERAL = /`{3}|~{3}|<!--|<pre/i
 function ruleSection(markdown: string, section: string): { body: string[]; under: string[] } {
   const lines = nfc(markdown).split("\n")
   const start = lines.indexOf(`## ${nfc(section)}`)
   if (start < 0) return { body: [], under: [] }
-  const until = (from: string[], re: RegExp): string[] => {
-    const end = from.findIndex((line) => re.test(line))
-    return end < 0 ? from : from.slice(0, end)
+  const after = lines.slice(start + 1)
+  const indexOf = (re: RegExp): number => {
+    const at = after.findIndex((line) => re.test(line))
+    return at < 0 ? after.length : at
   }
-  const body = until(lines.slice(start + 1), HEADING)
-  const rest = lines.slice(start + 1 + body.length)
-  // 코드 블록이 열린 채 끝났으면 그 안의 `#` 줄에서 끝난 것이다. 진짜 다음 절이 어디인지 모르므로 끝까지 본다
-  const open = body.filter((line) => /^\s*(?:`{3}|~{3})/.test(line)).length % 2 === 1
-  return { body, under: open ? rest : until(rest, NEXT_SECTION) }
+  const [end, next] = [indexOf(HEADING), indexOf(NEXT_SECTION)]
+  return { body: after.slice(0, end), under: after.slice(end, indexOf(LITERAL) < next ? undefined : next) }
 }
 
 // 보관 규칙 문서의 `## SECTION` 절 표를 읽는다. 첫 칸이 `용도/` 인 줄만 규칙이고 마지막 칸이 보관 규칙이다.
 // `{서비스}` 같은 자리는 아무 이름과 맞는다. 자리가 없는 용도를 먼저 본다. 절이 없으면 빈 목록이다.
-// 하위 제목이나 열린 코드 블록 뒤에 규칙이 더 있어도 빈 목록이다. 일부만 읽으면 나머지가 지키던 백업이 말없이 "표에 없음" 이 된다
+// under 에 규칙이 더 있어도 빈 목록이다. 일부만 읽으면 나머지가 지키던 백업이 말없이 "표에 없음" 이 된다
 export function backupRules(markdown: string, section: string): BackupRule[] {
   const { body, under } = ruleSection(markdown, section)
   return readRows(under).length ? [] : readRows(body).sort((a, b) => Number(a.key.includes("{")) - Number(b.key.includes("{")))
@@ -269,7 +269,9 @@ function readRows(lines: string[]): BackupRule[] {
 
 // 표에 `용도/` 가 아니라 `용도` 로 적힌 이름. 규칙으로 읽히지 않아 "표에 없음" 이 되므로 따로 가려낸다
 export const slashless = (markdown: string, section: string, label: string): boolean =>
-  ruleSection(markdown, section).body.some((line) => line.trim().replace(/^\|/, "").split("|")[0].trim() === `\`${nfc(label)}\``)
+  Object.values(ruleSection(markdown, section))
+    .flat()
+    .some((line) => line.trim().replace(/^\|/, "").split("|")[0].trim() === `\`${nfc(label)}\``)
 
 export const ruleFor = (label: string, rules: BackupRule[]): BackupRule | null => rules.find((r) => r.re.test(nfc(label))) ?? null
 

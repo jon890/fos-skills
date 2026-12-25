@@ -78,7 +78,7 @@ describe("백업 규칙", () => {
   const table = (key: string, keep: string): string => `| 용도 | a | b | 보관 |\n| --- | --- | --- | --- |\n| \`${key}/\` | a | b | ${keep} |\n`
 
   test("다음 절의 제목이 어느 단계든 그 아래 표를 이 절의 규칙으로 읽지 않는다", () => {
-    for (const next of ["# 예전", "## 예전", "##\u00A0예전", " ## 예전", "##"]) {
+    for (const next of ["# 예전", "## 예전", " ## 예전", "##"]) {
       const text = `## 백업\n\n${table("{서비스}", "최신 7개")}\n${next}\n\n${table("ops", "명시적 정리로 최신 1개")}| \`bare\` | a | b | 최신 1개 |\n`
       assert.equal(ruleFor("ops", backupRules(text, "백업"))?.keep, "최신 7개", next)
       assert.ok(!slashless(`\n${text}`, "백업", "bare"), next)
@@ -103,6 +103,22 @@ describe("백업 규칙", () => {
     const text = `## 백업\n\n${table("db", "최신 7개")}\n\`\`\`sh\n# 매일 3시\nprune\n\`\`\`\n\n${table("ops", "매일 정리가 최신 5개")}`
     assert.deepEqual(backupRules(text, "백업"), [])
     assert.equal(backupRules(text.replace("# 매일", "매일"), "백업").length, 2)
+  })
+
+  test("제목인지 확실하지 않은 `#` 줄 뒤에 규칙이 더 있으면 표를 읽지 못한 것으로 본다", () => {
+    const unsure = ["#524 업무에서 정했다", "##\u00A0예전", "    # 매일", "- ```sh\n  # 매일 3시\n  ```", "<!--\n# 예전\n-->", "<pre>\n# 예전\n</pre>", "~~~\n```\n# x\n```\n~~~"]
+    for (const middle of unsure) {
+      const text = `## 백업\n\n${table("db", "최신 7개")}\n${middle}\n\n${table("ops", "매일 정리가 최신 5개")}`
+      assert.deepEqual(backupRules(text, "백업"), [], middle)
+    }
+    // 뒤에 규칙이 없으면 막지 않는다
+    assert.equal(backupRules(`## 백업\n\n${table("db", "최신 7개")}\n#524 업무에서 정했다\n\n## 예전\n`, "백업").length, 1)
+  })
+
+  test("하위 제목 아래에 끝의 `/` 없이 적은 용도도 `/` 를 빠뜨린 것으로 알아본다", () => {
+    const text = `## 백업\n\n${table("db", "최신 7개")}\n### 배포\n\n| \`ops\` | a | b | 매일 정리가 최신 5개 |\n\n## 예전\n| \`old\` | a | b | c |\n`
+    assert.ok(slashless(text, "백업", "ops"))
+    assert.ok(!slashless(text, "백업", "old"))
   })
 
   test("절이 없으면 다른 절의 표에서 규칙을 읽지 않는다", () => {
