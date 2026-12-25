@@ -273,13 +273,13 @@ describe("기록 정리", () => {
 describe("앞서 띄운 큐", () => {
   const record = (log: string, over: Partial<NonNullable<AutoMergeState["queue"]>> = {}) => ({ pid: 7, log, run: "run_main", prs: [1], at: AT, announced: true, ...over })
 
-  test("큐의 끝 줄은 마지막 QUEUE-DONE 이나 QUEUE-HELD, 없으면 STOP, 걸지 못한 이유 순서로 고른다", (t) => {
+  test("큐의 끝 줄은 마지막 QUEUE-DONE 이나 QUEUE-HELD, 없으면 STOP 이나 걸지 못한 이유로 고른다", (t) => {
     const root = tempDir("queue-end-line-", t)
     const file = join(root, "q.log")
     for (const [text, end] of [
       ["STOP #1 충돌\nQUEUE-DONE 1\n정리: 끝\n", "QUEUE-DONE 1"],
       ["QUEUE-HELD #1\nSTOP #1 충돌\n", "QUEUE-HELD #1"],
-      ["QUEUE-DUP #1\nSTOP #1 충돌\n정리: 끝\n", "STOP #1 충돌"],
+      ["STOP #1 충돌\n정리: 끝\n", "STOP #1 충돌"],
       ["QUEUE-CLAIM-FAIL #1\n정리: 끝\n", "QUEUE-CLAIM-FAIL #1"],
       ["사용법\n", "끝 줄 없음"],
     ]) {
@@ -316,7 +316,8 @@ describe("앞서 띄운 큐", () => {
     w.record({ queue: record(w.log("q", "QUEUE-DONE 1\n"), { announced: false }), tried: { [`1@${HEAD}`]: AT } })
     w.orca.fail = ["send"]
     await w.tick()
-    assert.deepEqual([w.notices, w.state().queue?.announced], [[], false])
+    // 끝 알림은 보내 보지도 않는다
+    assert.deepEqual([w.notices, w.state().queue?.announced, w.orca.calls.filter((name) => name === "send").length], [[], false, 1])
     w.orca.fail = []
     w.ps = [w.line(7)]
     await w.tick()
@@ -326,6 +327,17 @@ describe("앞서 띄운 큐", () => {
       [["AUTO-MERGE", "run_main"]],
     )
     assert.equal(w.state().queue?.announced, true)
+  })
+
+  test("큐가 끝났다고 알리지 못하면 기록을 남겨 다음 틱에 한 번 알리고, 그때까지 새 큐를 걸지 않는다", async (t) => {
+    const w = step(t, [own(1), own(2)])
+    w.record({ queue: record(w.log("q", "QUEUE-DONE 1\n")), tried: { [`1@${HEAD}`]: AT } })
+    w.orca.fail = ["send"]
+    await w.tick()
+    assert.deepEqual([w.queued(), w.state().queue?.pid], [[], 7])
+    w.orca.fail = []
+    await w.tick()
+    assert.deepEqual([w.kinds("AUTO-MERGE-END").length, w.queued()], [1, [["2"]]])
   })
 })
 

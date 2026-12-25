@@ -398,7 +398,7 @@ describe("보충: 등록하지 않을 것과 등록하지 못한 것", () => {
     assert.deepEqual([gaps?.size, w.events()], [0, before])
   })
 
-  test("같은 브랜치의 앞 PR 을 닫은 뒤 작업 표시가 있는 새 PR 을 열어도, 머지한 앞 PR 의 다른 지시서는 옮기지 않는다", async (t) => {
+  test("같은 브랜치의 앞 PR 을 머지한 뒤 작업 표시가 있는 새 PR 을 열어도, 앞 PR 의 다른 지시서는 옮기지 않는다", async (t) => {
     const w = loop(t, { open: [own(2, { body: cloudMark("job0") })] })
     const done = w.write("specs/spec-done.md", workSpec(BRANCH, "위험하다"))
     const spec = w.write("specs/spec-cloud.md", workSpec(BRANCH, null))

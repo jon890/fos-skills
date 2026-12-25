@@ -2154,6 +2154,15 @@ test("클라우드에서만 시작하는 항목은 한 틱에 알림을 되풀�
   assert.deepEqual(failed.events, ["LAUNCH-WAIT-FAILED lost"], "보내지 못한 결과는 다음 틱에 다시 보낸다")
 })
 
+test("다른 실행이 띄우는 중인 클라우드 전용 항목은 지시서가 없어도 지시서를 잃었다고 알리지 않는다", async () => {
+  orchConfig(cloudOn)
+  await admitLaunch(repo, request("first"))
+  await edit(0, { cloudOnly: true, ...claimed(true) })
+  const world = ordered()
+  await world.tick()
+  assert.deepEqual([world.events, names()], [[], ["first"]])
+})
+
 test("틱이 도는 사이 지시서를 클라우드에서만 시작하도록 고치면 맥에서 띄우지 않는다", async () => {
   orchConfig(cloudOn)
   cloudSpec(repo, "second", { lines: ["cloud: true"] })
