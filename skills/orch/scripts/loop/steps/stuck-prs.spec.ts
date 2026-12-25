@@ -3,14 +3,16 @@
 import assert from "node:assert/strict"
 import { existsSync, mkdirSync, readFileSync, utimesSync, writeFileSync } from "node:fs"
 import { dirname, join } from "node:path"
+import { describe } from "node:test"
 import type { TestContext } from "node:test"
 import { tempDir } from "../../../../../modules/testkit/temp.ts"
 import { test } from "../../../tests/helpers/repo-path-test.ts"
 import { memoryOf } from "../../../tests/fixtures/github-spec.ts"
 import type { VerificationEvent } from "../../core/verifications.schema.ts"
 import type { LaunchWait } from "../../lib/launch/launch-wait-row.ts"
-import { cloudFile, foundPr, newCloudRecord } from "../../lib/cloud/records.ts"
+import { cloudFile, foundPr, movePr, newCloudRecord } from "../../lib/cloud/records.ts"
 import type { CloudRecord } from "../../lib/cloud/records.ts"
+import type { OrderOutcome } from "../../lib/cloud/cloud-sessions.schema.ts"
 import { followStateFile, setRecord, updateFollowState } from "../../lib/board/board-follow-state.ts"
 import { saveText } from "../../lib/fs.ts"
 import { withGitHub } from "../../lib/github/port.ts"
@@ -332,6 +334,92 @@ test("클라우드 세션이 고치는 중인 PR 은 빼고, 첫 CI 결과까지
   save()
   await tick([pr(1)])
   assert.equal(sent.length, 1)
+})
+
+describe("클라우드 세션에 고치라고 보낸 PR", () => {
+  // PR #1 을 세 시간 전에 찾고 첫 CI 결과까지 알려, 잡고 있는 것으로 세지 않는 기록이다
+  function cloud(repo: string, edit: (record: CloudRecord) => void, number = 1): void {
+    const row = { id: "c1", at: ago(300) } as unknown as LaunchWait
+    const record = newCloudRecord(row, { path: "/spec.md", title: "t", branch: `feat/${number}`, model: "m", effort: null }, Date.now() - 300 * MIN)
+    foundPr(record, { number, branch: `feat/${number}` }, Date.now() - 180 * MIN)
+    record.notified.ci = true
+    edit(record)
+    saveText(cloudFile(repo), JSON.stringify([record]))
+  }
+  const sentAgo = (minutes: number, outcome: OrderOutcome = "sent") => ({ at: Date.now() - minutes * MIN, outcome, result: "결과" })
+  const order = (minutes: number, outcome?: OrderOutcome) => (record: CloudRecord) => void (record.order = { kind: "main", ...sentAgo(minutes, outcome) })
+  const problem = (minutes: number, outcome?: OrderOutcome) => (record: CloudRecord) => void (record.problems = { review: { head: HEAD, count: 1, ...sentAgo(minutes, outcome) } })
+
+  for (const [name, record] of [
+    ["order", order],
+    ["problems", problem],
+  ] as const) {
+    test(`${name}: 보낸 직후에는 알리지 않고 한 시간이 지나도 그대로면 알린다`, async (t) => {
+      const { repo, tick, sent, gh } = setup(t)
+      for (const minutes of [0, 59]) {
+        cloud(repo, record(minutes))
+        await tick([pr(1)])
+        assert.equal(sent.length, 0, `${minutes}분`)
+      }
+      cloud(repo, record(61))
+      await tick([pr(1)])
+      assert.equal(sent.length, 1)
+      assert.match(sent[0].body, /#1 61분/)
+      assert.deepEqual(gh, [])
+    })
+
+    test(`${name}: 보내지 못한 것은 세지 않고, 갔는지 모르는 것은 센다`, async (t) => {
+      const { repo, tick, sent } = setup(t)
+      cloud(repo, record(5, "unknown"))
+      await tick([pr(1)])
+      assert.equal(sent.length, 0)
+      cloud(repo, record(5, "failed"))
+      await tick([pr(1)])
+      assert.equal(sent.length, 1)
+      assert.match(sent[0].body, /#1 3시간/)
+    })
+  }
+
+  test("한쪽을 보내지 못했어도 다른 쪽에 보낸 시각은 센다", async (t) => {
+    const { repo, tick, sent } = setup(t)
+    cloud(repo, (record) => {
+      order(5, "failed")(record)
+      problem(10)(record)
+    })
+    await tick([pr(1)])
+    assert.equal(sent.length, 0)
+  })
+
+  test("다른 PR 과 끝난 작업의 기록은 세지 않는다", async (t) => {
+    const { repo, tick, sent } = setup(t)
+    cloud(repo, order(5), 2)
+    await tick([pr(1), pr(2)])
+    assert.equal(sent.length, 1)
+    assert.match(sent[0].body, /#1 3시간/)
+    assert.doesNotMatch(sent[0].body, /#2 /)
+    const ended = setup(t)
+    cloud(ended.repo, (record) => {
+      order(5)(record)
+      record.state = "ended"
+    })
+    await ended.tick([pr(1)])
+    assert.equal(ended.sent.length, 1)
+  })
+
+  test("작업의 PR 번호가 바뀌면 옛 PR 에 보낸 시각을 새 PR 의 것으로 세지 않는다", async (t) => {
+    const { repo, tick, sent } = setup(t)
+    cloud(
+      repo,
+      (record) => {
+        order(5)(record)
+        movePr(record, { number: 1, branch: "feat/1" }, Date.now() - 2 * MIN, "mark", false)
+        record.notified.ci = true
+      },
+      2,
+    )
+    await tick([pr(1)])
+    assert.equal(sent.length, 1)
+  })
 })
 
 test("CI 가 도는 PR 과 필수 체크 규칙을 읽지 못한 PR 은 알리지 않는다", async (t) => {
