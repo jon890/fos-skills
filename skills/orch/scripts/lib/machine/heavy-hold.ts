@@ -8,11 +8,14 @@
 // 판정: 등록이 held 이고 held_at 이 수이고 pid 가 살아 있고 지금 - held_at 이 상한(초)을 넘으면 오래 쥔 것이다.
 // held_at 이 없는 등록(이 기록을 남기기 전 heavy-slot 이 잡은 자리)과 읽지 못한 파일은 건너뛴다.
 //
+// 메모리를 오래 기다린 등록(memoryAlerts)도 여기서 찾는다. 얼마나 기다렸는지는 heavy-slot.ts 가 세어 등록에 mem_alert 를 적고, 여기서는 읽기만 한다.
+//
 // 상한: HEAVY_HOLD_MAX(양수 초). 없거나 양수가 아니면 DEFAULT_HOLD_MAX_SEC(1800, 30분)다.
 
 import { readdirSync, readFileSync } from "node:fs"
 import { join } from "node:path"
 import { alive } from "../process.ts"
+import type { MemAlert } from "../../slot/slot-entry.schema.ts"
 
 export const DEFAULT_HOLD_MAX_SEC = 1800
 
@@ -24,28 +27,50 @@ export function holdMaxSec(): number {
   return Number.isFinite(value) && value > 0 ? value : DEFAULT_HOLD_MAX_SEC
 }
 
-// dir 의 등록 가운데 maxSec 보다 오래 자리를 쥔 것. 오래 쥔 차례(held_at 이 앞선 것부터)다. 폴더가 없으면 빈 목록이다
-// worktrees 를 주면 등록의 worktree 가 그 안에 있는 것만 낸다. 맥 공용 대기열에서 자기 저장소의 검사만 알리려는 것이다
-export function overHeld(dir: string, maxSec: number, now: number, isAlive: (pid: number) => boolean = alive, worktrees?: Set<string>): Held[] {
+// dir 의 읽을 수 있는 등록. 폴더가 없으면 빈 목록이다
+function rowsOf(dir: string): { pid: number; row: Record<string, unknown> }[] {
   let names: string[]
   try {
     names = readdirSync(dir).filter((name) => /^\d+\.json$/.test(name))
   } catch {
     return []
   }
-  const found: Held[] = []
-  for (const name of names) {
-    let row: Record<string, unknown>
+  return names.flatMap((name) => {
     try {
-      row = JSON.parse(readFileSync(join(dir, name), "utf8"))
+      const row = JSON.parse(readFileSync(join(dir, name), "utf8")) as Record<string, unknown> | null
+      return row !== null && typeof row === "object" ? [{ pid: Number(name.slice(0, -".json".length)), row }] : []
     } catch {
-      continue
+      return []
     }
-    if (row === null || typeof row !== "object" || row.held !== true || typeof row.held_at !== "number") continue
-    const pid = Number(name.slice(0, -".json".length))
-    if (now - row.held_at <= maxSec * 1000 || !isAlive(pid)) continue
-    if (worktrees && !(typeof row.worktree === "string" && worktrees.has(row.worktree))) continue
+  })
+}
+
+const within = (row: Record<string, unknown>, worktrees?: Set<string>): boolean => !worktrees || (typeof row.worktree === "string" && worktrees.has(row.worktree))
+
+// dir 의 등록 가운데 maxSec 보다 오래 자리를 쥔 것. 오래 쥔 차례(held_at 이 앞선 것부터)다. 폴더가 없으면 빈 목록이다
+// worktrees 를 주면 등록의 worktree 가 그 안에 있는 것만 낸다. 맥 공용 대기열에서 자기 저장소의 검사만 알리려는 것이다
+export function overHeld(dir: string, maxSec: number, now: number, isAlive: (pid: number) => boolean = alive, worktrees?: Set<string>): Held[] {
+  const found: Held[] = []
+  for (const { pid, row } of rowsOf(dir)) {
+    if (row.held !== true || typeof row.held_at !== "number") continue
+    if (now - row.held_at <= maxSec * 1000 || !isAlive(pid) || !within(row, worktrees)) continue
     found.push({ pid, heldAt: row.held_at, command: typeof row.command === "string" ? row.command : "", ...(typeof row.worktree === "string" ? { worktree: row.worktree } : {}) })
   }
   return found.sort((a, b) => a.heldAt - b.heldAt || a.pid - b.pid)
+}
+
+// id 는 검사 하나를 가리킨다. 다시 등록해도 같다
+export type MemoryAlert = MemAlert & { id: string; pid: number }
+
+// dir 의 등록 가운데 메모리를 오래 기다렸다고 적힌 산 검사. 온 차례다. worktrees 는 overHeld 와 같다
+export function memoryAlerts(dir: string, isAlive: (pid: number) => boolean = alive, worktrees?: Set<string>): MemoryAlert[] {
+  return rowsOf(dir)
+    .flatMap(({ pid, row }) => {
+      const alert = row.mem_alert as Partial<MemAlert> | null | undefined
+      if (typeof row.ticket !== "number" || !alert || typeof alert.command !== "string" || typeof alert.need !== "string" || typeof alert.left !== "string") return []
+      if (!isAlive(pid) || !within(row, worktrees)) return []
+      return [{ ticket: row.ticket, one: { id: `${pid}@${row.ticket}`, pid, command: alert.command, need: alert.need, left: alert.left } }]
+    })
+    .sort((a, b) => a.ticket - b.ticket)
+    .map(({ one }) => one)
 }

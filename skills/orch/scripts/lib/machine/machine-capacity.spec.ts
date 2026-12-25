@@ -47,6 +47,16 @@ describe("decide", () => {
     assert.equal(decide(open(), input(20, 50, 60, 180), T0, LIMITS).open, false)
     assert.equal(decide(open(), input(40, 50, 60, 180), T0, LIMITS).open, true)
   })
+  test("메모리로 닫혔으면 CPU 만으로 본 상태를 cpuOpen 에 따로 적고, 열림과 닫힘이 같으면 적지 않는다", () => {
+    const memory = decide(open(), input(60, 30), T0, LIMITS)
+    assert.deepEqual([memory.open, memory.cpuOpen], [false, true])
+    assert.equal(decide(memory, input(20, 30), T0, LIMITS).cpuOpen, true, "CPU 15% 와 30% 사이에서는 유지한다")
+    const both = decide(memory, input(10, 30), T0, LIMITS)
+    assert.equal("cpuOpen" in both, false)
+    assert.equal("cpuOpen" in decide(both, input(20, 30), T0, LIMITS), false)
+    assert.equal("cpuOpen" in decide(open(), input(60, 50), T0, LIMITS), false)
+    assert.equal("cpuOpen" in decide(closed(), input(20, 50), T0, LIMITS), false)
+  })
   test("상태가 바뀔 때만 changedAt 이 바뀐다", () => {
     assert.equal(decide(open(T0 - 5000), input(20, 50), T0, LIMITS).changedAt, T0 - 5000)
     assert.equal(decide(open(T0 - 5000), input(5, 50), T0, LIMITS).changedAt, T0)

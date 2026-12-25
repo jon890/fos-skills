@@ -1,6 +1,7 @@
 // 머신 폴더 heavy-slot/<pid>.json 의 형식. 검사 하나의 등록이다. 쓰는 곳은 slot/heavy-slot.ts 의 Queue 이고 queue.lock 아래에서만 고친다. 순서와 자리 판정의 규칙도 그 파일에 있다.
 // remote-slot/<호스트>/<pid>.json(remote-slot-entry.schema.ts)과 이미지 빌드 대기열 docker-build-slot/(slot/docker-slot.ts)의 등록도 이 형식이다.
-// 상주 루프와 차례를 기다리는 검사는 잠금 없이 held, held_at, command, worktree 만 읽어 자리를 오래 쥔 검사를 알린다(lib/machine/heavy-hold.ts)
+// 상주 루프와 차례를 기다리는 검사는 잠금 없이 held, held_at, command, worktree 만 읽어 자리를 오래 쥔 검사를 알린다(lib/machine/heavy-hold.ts).
+// 상주 루프는 mem_alert, ticket, worktree 로 메모리를 오래 기다린 검사도 알린다. 메모리 대기(slot/mem-gate.ts)는 held, held_at, need_gb, started_at 을 잠금 없이 읽는다
 
 export const STORED = {
   path: "~/.cache/orch/heavy-slot/<pid>.json",
@@ -34,7 +35,16 @@ export type SlotEntry = {
   held_at?: number
   // 명령줄을 공백으로 이은 글. 자리를 잡아야 생긴다
   command?: string
+  // 저장소 설정 heavy.memory_gb 가 정한 필요한 메모리(GB). 적지 않은 명령이면 없다. 판단은 lib/machine/memory-need.ts 가 한다
+  need_gb?: number
+  // 메모리 대기까지 끝나 명령을 시작한 시각(epoch ms). need_gb 가 있을 때만 적는다. 뒤 검사가 이 검사의 몫을 언제까지 남겨 둘지 센다
+  started_at?: number
+  // 메모리 때문에 기다린 시간이 HEAVY_MEM_ALERT_SEC(기본 15분)에 이르면 한 번 적는다. 상주 루프가 읽어 알린다(lib/machine/heavy-hold.ts 의 memoryAlerts)
+  mem_alert?: MemAlert
 }
+
+// command 는 명령줄, need 와 left 는 필요한 양과 그때 남은 양을 사람이 읽는 글로 적은 것이다
+export type MemAlert = { command: string; need: string; left: string }
 
 // 꼭 있어야 하는 칸의 형식이 다르거나 파일 이름의 pid 와 다르면 던진다. 나머지 칸은 확인하지 않는다. file 은 오류 글에 넣을 경로다
 export function parseSlotEntry(value: unknown, pid: number, file: string): SlotEntry {

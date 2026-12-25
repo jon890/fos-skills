@@ -15,6 +15,8 @@ export type Observed = {
   open: boolean
   // 닫힌 까닭. 열렸으면 null 이다
   reason: Reason
+  // 메모리를 빼고 CPU 만으로 본 열림. open 과 다를 때만 붙는다(capacity-state.schema.ts)
+  cpuOpen?: boolean
   // CPU 가 논 비율(%). 정수로 반올림한 값이다
   cpuIdlePct: number
   // 메모리 free 비율(%). 읽지 못하면 0 이다

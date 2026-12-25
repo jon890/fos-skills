@@ -6,7 +6,7 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { dirname, join } from "node:path"
 import { after, test } from "node:test"
-import { linuxFree } from "./memory.ts"
+import { linuxFree, memoryBudget } from "./memory.ts"
 
 const roots: string[] = []
 after(() => {
@@ -98,4 +98,13 @@ test("tmpfs 와 shmem 이 든 file 칸은 여유로 세지 않는다", () => {
   const stat = `file ${5 * GIB}\nshmem ${4 * GIB}\ninactive_file 0\nactive_file ${1 * GIB}\nslab_unreclaimable ${1 * GIB}\n`
   const root = fixture({ "proc/meminfo": MEMINFO, "proc/self/cgroup": `0::/${OWN}\n`, ...group(OWN, String(8 * GIB), 7 * GIB), [`sys/fs/cgroup/${OWN}/memory.stat`]: stat })
   assert.equal(linuxFreePct(root), 25)
+})
+
+test("memoryBudget 은 한도가 있을 때만 나오고, 장비 전체의 여유가 더 작으면 그 여유를 남은 양으로 낸다", () => {
+  const files = { "proc/meminfo": MEMINFO, "proc/self/cgroup": `0::/${OWN}\n`, ...group(OWN, String(10 * GIB), 6 * GIB) }
+  assert.deepEqual(memoryBudget("linux", fixture(files)), { leftBytes: 4 * GIB, maxBytes: 10 * GIB })
+  const low = MEMINFO.replace(/MemAvailable:\s+\d+/, `MemAvailable:   ${2 * 1024 * 1024}`)
+  assert.deepEqual(memoryBudget("linux", fixture({ ...files, "proc/meminfo": low })), { leftBytes: 2 * GIB, maxBytes: 10 * GIB })
+  assert.equal(memoryBudget("darwin", fixture(files)), null)
+  assert.equal(memoryBudget("linux", fixture({ ...files, ...group(OWN, "max", 6 * GIB) })), null)
 })

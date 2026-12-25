@@ -11,6 +11,9 @@
 //            옛 커널처럼 없는 칸은 0 으로 센다
 //   가장 작은 값이 cgroup 에서 나왔으면 그 상한을 limitBytes 로 함께 낸다. 기다리는 이유에 어느 쪽이 모자란지 보이려는 것이다
 //   /proc/meminfo 를 읽지 못하면 그 밖의 플랫폼처럼 센다. cgroup 파일을 읽지 못한 그룹은 건너뛴다(v1 이나 권한 없음).
+// memoryBudget 은 같은 파일들에서 비율 대신 남은 바이트를 낸다. 명령마다 필요한 메모리를 적은 검사(lib/machine/memory-need.ts)가 쓴다.
+//   숫자 상한이 있는 cgroup 이 하나라도 있는 Linux 에서만 나온다. leftBytes 는 상한마다 남은 양과 장비의 MemAvailable 가운데 가장 작은 값이라,
+//   비율을 구한 한도와 장비 전체의 여유를 모두 지킨다. maxBytes 는 상한들과 MemTotal 가운데 가장 작은 값이다. 그 밖의 플랫폼과 상한 없는 Linux 는 null 이다
 // 테스트용 환경 변수: ORCH_MEMORY_PLATFORM 은 플랫폼을, ORCH_MEMORY_ROOT 는 Linux 의 루트 폴더를 바꾼다. 따로 띄운 프로세스(mem-gate)가 고정본을 읽게 한다.
 // 그 밖: free 는 os.freemem() 을 os.totalmem() 으로 나눈 백분율(내림), swap 은 0 이다.
 // 읽지 못하면 null 이다.
@@ -35,8 +38,14 @@ function text(file: string): string | null {
   }
 }
 
-// root 는 테스트가 고정본 폴더로 바꾼다. 읽지 못하면 null 이다
-export function linuxFree(root = process.env.ORCH_MEMORY_ROOT || "/"): Free | null {
+// 한도 하나의 크기와 남은 양(바이트)
+export type Budget = { leftBytes: number; maxBytes: number }
+
+export const memoryRoot = (): string => process.env.ORCH_MEMORY_ROOT || "/"
+const memoryPlatform = (): string => process.env.ORCH_MEMORY_PLATFORM || process.platform
+
+// 장비 전체와, 자기 cgroup 부터 루트까지 숫자 상한이 있는 그룹. /proc/meminfo 를 읽지 못하면 null 이다
+function linuxLimits(root: string): { machine: Budget; groups: Budget[] } | null {
   const meminfo = text(join(root, "proc/meminfo"))
   const kb = (name: string) => {
     const found = new RegExp(`^${name}:\\s*(\\d+)\\s*kB`, "m").exec(meminfo ?? "")
@@ -45,8 +54,7 @@ export function linuxFree(root = process.env.ORCH_MEMORY_ROOT || "/"): Free | nu
   const total = kb("MemTotal")
   const available = kb("MemAvailable")
   if (total === null || available === null || total <= 0) return null
-  let ratio = available / total
-  let limitBytes: number | undefined
+  const groups: Budget[] = []
   const own = /^0::(\/.*)$/m.exec(text(join(root, "proc/self/cgroup")) ?? "")?.[1].trim()
   if (own) {
     const top = join(root, "sys/fs/cgroup")
@@ -56,16 +64,36 @@ export function linuxFree(root = process.env.ORCH_MEMORY_ROOT || "/"): Free | nu
       if (Number.isFinite(max) && max > 0 && Number.isFinite(current)) {
         const stat = text(join(dir, "memory.stat")) ?? ""
         const reclaimable = RECLAIMABLE.reduce((sum, name) => sum + Number(new RegExp(`^${name}\\s+(\\d+)$`, "m").exec(stat)?.[1] ?? 0), 0)
-        const left = Math.max(0, max - Math.max(0, current - reclaimable)) / max
-        if (left < ratio) {
-          ratio = left
-          limitBytes = max
-        }
+        groups.push({ leftBytes: Math.max(0, max - Math.max(0, current - reclaimable)), maxBytes: max })
       }
       if (dir === top) break
     }
   }
+  return { machine: { leftBytes: available * 1024, maxBytes: total * 1024 }, groups }
+}
+
+// root 는 테스트가 고정본 폴더로 바꾼다. 읽지 못하면 null 이다
+export function linuxFree(root = memoryRoot()): Free | null {
+  const limits = linuxLimits(root)
+  if (limits === null) return null
+  let ratio = limits.machine.leftBytes / limits.machine.maxBytes
+  let limitBytes: number | undefined
+  for (const group of limits.groups) {
+    const left = group.leftBytes / group.maxBytes
+    if (left < ratio) {
+      ratio = left
+      limitBytes = group.maxBytes
+    }
+  }
   return { freePct: Math.floor(ratio * 100), ...(limitBytes === undefined ? {} : { limitBytes }) }
+}
+
+// 메모리 한도가 있는 Linux 의 남은 양과 한도(머리 주석의 memoryBudget). 한도가 없거나 Linux 가 아니면 null 이다
+export function memoryBudget(platform = memoryPlatform(), root = memoryRoot()): Budget | null {
+  const limits = platform === "linux" ? linuxLimits(root) : null
+  if (limits === null || limits.groups.length === 0) return null
+  const all = [limits.machine, ...limits.groups]
+  return { leftBytes: Math.min(...all.map((one) => one.leftBytes)), maxBytes: Math.min(...all.map((one) => one.maxBytes)) }
 }
 
 // 사람이 읽는 여유. cgroup 의 상한에서 나온 값이면 그 상한을 붙인다
@@ -73,7 +101,7 @@ export function freeText(free: Free): string {
   return `${free.freePct}%${free.limitBytes === undefined ? "" : `(이 계정의 한도 ${(free.limitBytes / 1024 ** 3).toFixed(1)}GB 기준)`}`
 }
 
-export function readMemory(platform: string = process.env.ORCH_MEMORY_PLATFORM || process.platform): Memory | null {
+export function readMemory(platform: string = memoryPlatform()): Memory | null {
   if (platform !== "darwin") {
     const linux = platform === "linux" ? linuxFree() : null
     if (linux !== null) return { ...linux, swapMb: 0 }
