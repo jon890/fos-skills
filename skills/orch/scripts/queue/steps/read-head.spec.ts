@@ -56,7 +56,14 @@ function world(t: TestContext) {
     )
     assert.equal(done.code, 0, done.stderr)
   }
-  return { state, pr, read, head, inside, holds: () => Object.entries(readUnreadHolds(repo)).map(([n, hold]) => [n, hold.checked, hold.head]) }
+  const holds = async () => {
+    let found: string[][] = []
+    await inside(() => {
+      found = Object.entries(readUnreadHolds(repo)).map(([n, hold]) => [n, hold.checked, hold.head])
+    })
+    return found
+  }
+  return { state, pr, read, head, inside, holds }
 }
 
 for (const [who, joinReturns] of [
@@ -70,7 +77,7 @@ for (const [who, joinReturns] of [
       assert.equal(noteHandedUnread(w.state, w.read), false)
       settleUnconfirmed(w.state, "1", new Error("HEAD 가 다르다"))
     })
-    assert.deepEqual(w.holds(), joinReturns ? [] : [["1", w.read, w.head]])
+    assert.deepEqual(await w.holds(), joinReturns ? [] : [["1", w.read, w.head]])
   })
 }
 
@@ -81,7 +88,7 @@ test("정리 전 재판정이 남았으면 적지 않고, 다른 PR 의 설정 �
     settleUnconfirmed(w.state, "1", new Error("보류"))
     settleUnconfirmed(w.state, "2", new Error("보류"))
   })
-  assert.deepEqual(w.holds(), [])
+  assert.deepEqual(await w.holds(), [])
   await w.inside(() => settleUnconfirmed(w.state, "2", new ConfigError("설정 오류")))
-  assert.deepEqual(w.holds(), [["1", w.read, w.head]])
+  assert.deepEqual(await w.holds(), [["1", w.read, w.head]])
 })
