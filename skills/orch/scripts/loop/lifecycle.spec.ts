@@ -469,9 +469,9 @@ describe("멈추기", () => {
     assert.equal(registered("r1"), false)
   })
 
-  test("맡은 Run 이 없는 루프는 Run 에 묶이지 않은 세션도 --stop --all 로 멈춘다", async () => {
+  test("맡던 Run 의 등록이 모두 빠진 루프는 Run 에 묶이지 않은 세션도 --stop --all 로 멈춘다", async () => {
     const pid = world.loopProcess()
-    runningLoop(pid, {})
+    runningLoop(pid, { run: "r1", runs: ["r1"] })
     const r = await loop(["--stop", "--all"], { FAKE_ORCA_CALLER: "" })
     assert.equal(r.code, 0, r.stdout + r.stderr)
     assert.deepEqual(world.signals(pid), ["SIGTERM"])
