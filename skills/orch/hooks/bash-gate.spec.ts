@@ -30,6 +30,7 @@ import { main as unqueuedHeavy } from "./block-unqueued-heavy.ts"
 import { main as workerDone } from "./block-worker-done.ts"
 import { main as workerTerminalSend } from "./block-worker-terminal-send.ts"
 import { main as worktreePath } from "./block-worktree-path.ts"
+import { main as zshFlags } from "./block-zsh-flags.ts"
 import { BASH_RULES, matchingRules, type BashRule } from "./lib/bash-rules.ts"
 import { main as requireSpecLine } from "./require-spec-line.ts"
 
@@ -55,6 +56,7 @@ const MAINS: Record<string, (readInput: () => string) => number | Promise<number
   "block-direct-merge.ts": directMerge,
   "block-unqueued-heavy.ts": unqueuedHeavy,
   "block-kill-by-name.ts": killByName,
+  "block-zsh-flags.ts": zshFlags,
 }
 
 // 규칙마다 걸리는 명령과, 비슷하지만 걸리지 않는 명령
@@ -135,6 +137,10 @@ const CASES: Record<string, { deny: string[]; pass: string[] }> = {
     deny: ["pkill -f vitest -n", "killall node", "cd /x && /usr/bin/pkill node", "bash -c 'pkill -f vitest'"],
     pass: ["rg pkill", "pgrep -f vitest", "echo 'pkill node'", "kill 1234"],
   },
+  "block-zsh-flags.ts": {
+    deny: ['for f in ${(f)"$(git ls-files)"}; do echo "$f"; done', 'echo "${(j:,:)names}"'],
+    pass: ["echo '${(f)x}'", 'x=(a b); echo "${x[@]}" $((1 + 2))'],
+  },
 }
 
 let fx: Fixture
@@ -210,7 +216,7 @@ describe("bash-gate 의 판정", () => {
   })
 
   test("평소 명령은 어떤 규칙도 띄우지 않는다", () => {
-    for (const command of ["ls", "git status", "git log --oneline -3", "cat a | sort", "npm test", "gh pr view 3", "sed -n 1,3p src/sync.ts"]) {
+    for (const command of ["ls", "git status", "git log --oneline -3", "cat a | sort", "npm test", "gh pr view 3", "sed -n 1,3p src/sync.ts", 'x=(a b); echo "${x[@]}" $((1 + 2))']) {
       assert.deepEqual(matchingRules(inputOf(command)), [], command)
     }
   })
