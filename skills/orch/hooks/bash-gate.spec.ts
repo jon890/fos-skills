@@ -326,7 +326,8 @@ const LONG: Record<string, Long[]> = {
   "block-worktree-path.ts": of("x=$x$x;", "for i in 1; do ", "cd a;", "cd $x;", "cd -;"),
   "block-direct-merge.ts": [...of("1", ")", "((", "( ", "cd a;"), { each: (i) => `cd d${i};`, count: 40 }],
   "block-unqueued-heavy.ts": [...NESTED, ...of("{ ", ["${x:-", "}"], "env --watch ")],
-  "block-kill-by-name.ts": [...NESTED, ...of("| a", "! ", "env ", "nohup ", "function f { ")],
+  // 백틱이 섞이면 바깥에서 읽은 명령 치환을 `sh -c` 의 글에서 다시 읽는다. 답을 기억하지 않으면 겹마다 두 배가 된다
+  "block-kill-by-name.ts": [...NESTED, { unit: ['sh -c "$(echo `ls`; ', ')"'], count: 24 }, ...of("| a", "! ", "env ", "nohup ", "function f { ")],
   "block-tool-results.ts": [...NESTED, ...of("x=$x$x;", "{ "), { unit: ['x="$(sh -c "$(', ')")"'], count: 40 }],
   "block-gh-poll.ts": [...NESTED, ...of("if ", "fi ", "{ ")],
 }
