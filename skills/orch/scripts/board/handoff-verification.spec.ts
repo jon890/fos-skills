@@ -13,9 +13,12 @@ import { verificationHold } from "../core/verification.ts"
 import type { VerificationEvent } from "../core/verifications.schema.ts"
 import { claimContext, claimIssue, releaseIssue } from "../lib/distribution/claims.ts"
 import { formatMessage, parseMessage, readRecords, writeRecord, type HandoffMessage } from "../lib/distribution/handoff-records.ts"
+import { editCloudRecords } from "../lib/cloud/records.ts"
 import { recordLaunch } from "../lib/launch/launched.ts"
 import { registerVerification, withVerificationLock } from "../lib/verification/store.ts"
+import { cloudRow } from "../../tests/helpers/cloud-world.ts"
 import { ISSUE } from "../../tests/helpers/claims-data.ts"
+import { captured, handoffEnv, sendHandoff } from "./board-handoff.ts"
 import { peerPrFilter } from "../loop/pr-ownership.ts"
 
 const HEAD = "a".repeat(40)
@@ -408,5 +411,129 @@ describe("메시지 형식", () => {
       field([{ version: 1, branch: "", events: [] }]),
     ]
     for (const body of bodies) assert.equal(read({ subject: v2.subject, body }), null, body)
+  })
+})
+
+describe("함께 넘길 브랜치를 고른다", () => {
+  const targets = (w: World) => (readRecords(w.a.repo)[0].verificationTargets ?? []).map(({ branch, prs }) => [branch, ...prs])
+  const queue = (w: World, rows: Array<Record<string, unknown>>) => {
+    mkdirSync(join(orch(w.a), "queue"), { recursive: true })
+    writeFileSync(
+      join(orch(w.a), "queue", "launch-wait.json"),
+      JSON.stringify(rows.map((row, at) => ({ id: `w${at}`, command: "launch", args: [], cwd: w.a.repo, registeredAt: 1, notifiedAt: null, ...row }))),
+    )
+  }
+  const specFile = (w: World, name: string) => {
+    const file = join(w.root, `${name}.md`)
+    writeFileSync(file, `# 일\n\n브랜치: \`feat/${name}\`\n`)
+    return file
+  }
+
+  test("이 기능의 worker, 클라우드 세션, 대기 지시서, 함께 넘기는 지시서, PR 줄의 브랜치만 PR 번호와 함께 적는다", async () => {
+    const w = world()
+    const elsewhere = join(w.root, "elsewhere")
+    putPulls(w, { "14": { headRefName: "feat/pr" } })
+    putRecord(orch(w.a), "feat/pr", [request(12)])
+    editItem(w.a, {
+      workers: [
+        { role: "impl", worktree: "a", branch: "", status: "done" },
+        { role: "impl", worktree: "b", branch: "feat/both", pr: 12, status: "done" },
+        { role: "impl", worktree: "c", branch: "feat/away", pr: 31, status: "done" },
+      ],
+      // 12 는 두 저장소에 다 있다. 이 저장소를 경로로 적은 줄도 이 저장소의 PR 이다
+      ...prRow({ repo: "", number: 12 }, { repo: elsewhere, number: 12 }, { repo: elsewhere, number: 31 }, { repo: w.a.repo, number: 14 }, { repo: "", number: 0 }, { repo: "", number: 1.5 }),
+    })
+    const cloud = (id: string, pr: number, edit: Record<string, unknown>) => cloudRow(id, w.a.repo, { state: "ended", item: "feat-a", branch: `feat/${id}`, pr, prBy: "mark", ...edit })
+    await asMac(w, w.a, () => editCloudRecords(w.a.repo, (rows) => void rows.push(cloud("cloud", 21, {}), cloud("cloud-other", 22, { item: "x" }), cloud("cloud-guess", 23, { prBy: "branch" }))))
+    queue(w, [
+      { item: "feat-a", spec: specFile(w, "wait") },
+      { item: "feat-b", spec: specFile(w, "wait-other") },
+    ])
+    const specs = ["브랜치: `feat/spec`\n", "", "브랜치 줄이 없는 지시서\n"]
+    const done = await asMac(w, w.a, () => captured(() => sendHandoff(handoffEnv(w.a.repo, w.a.board), "feat-a", "mac-b", "넘긴다.", { specs })).value)
+    assert.equal(done.code, 0)
+    assert.deepEqual(targets(w), [["feat/x"], ["feat/both"], ["feat/wait"], ["feat/cloud", 21], ["feat/spec"], ["feat/pr", 12, 14]])
+    assert.deepEqual(readRecords(w.a.repo)[0].specs, [specs[0], specs[2]], "빈 지시서는 보내지 않는다")
+  })
+
+  test("넘길 브랜치가 없으면 목록을 적지 않고, 검증 기록이 없으면 회신을 기다리는 시각을 적지 않는다", async () => {
+    const w = world()
+    editItem(w.a, { branch: "" })
+    ok(await send(w))
+    const [record] = readRecords(w.a.repo)
+    assert.deepEqual([record.verificationTargets, record.messageVersion, record.sentAt], [undefined, undefined, undefined])
+    const verified = world()
+    putRecord(orch(verified.a), "feat/x", [request(1)])
+    assert.equal((await send(verified, { FAKE_ORCA_FAIL: "1" })).status, 1)
+    assert.deepEqual([readRecords(verified.a.repo)[0].messageVersion, readRecords(verified.a.repo)[0].verifiedBranches], [2, ["feat/x"]], "보내지 못했어도 닿았을 수 있어 적는다")
+    ok(await send(verified))
+    assert.ok(readRecords(verified.a.repo)[0].sentAt)
+  })
+
+  test("다시 보낼 때는 앞에서 고른 브랜치를 쓰고, 목록이 없는 옛 기록이면 지금 항목과 지시서에서 다시 고른다", async () => {
+    const w = world()
+    putRecord(orch(w.a), "feat/w", [request(1)])
+    putRecord(orch(w.a), "feat/spec", [request(2)])
+    editItem(w.a, { workers: [{ role: "impl", worktree: "wt", branch: "feat/w", status: "done" }] })
+    assert.equal((await send(w, { FAKE_ORCA_FAIL: "1" })).status, 1)
+    editItem(w.a, { workers: [] })
+    ok(await send(w))
+    assert.deepEqual(sentBranches(w), ["feat/w"])
+    editItem(w.a, { workers: [{ role: "impl", worktree: "wt", branch: "feat/w", status: "done" }] })
+    await asMac(w, w.a, () => writeRecord(w.a.repo, { ...readRecords(w.a.repo)[0], verificationTargets: undefined, specs: ["브랜치: `feat/spec`\n"] }))
+    ok(await send(w))
+    assert.deepEqual(sentBranches(w, 1), ["feat/w", "feat/spec"])
+    assert.deepEqual(targets(w), [["feat/x"], ["feat/w"], ["feat/spec"]])
+  })
+
+  test("다른 저장소의 PR 에 독립 검증 기록이 있으면 보내지 않고, 머지 큐가 적은 사건만 있으면 보낸다", async () => {
+    const w = world()
+    const elsewhere = join(w.root, "elsewhere")
+    editItem(w.a, prRow({ repo: elsewhere, number: 30 }))
+    putRecord(join(elsewhere, ".orch"), "feat/away", [request(30)])
+    const refused = await send(w)
+    assert.match(String(refused.stdout), /^HANDOFF-REFUSED 다른 저장소의 PR 30 에 독립 검증 기록이 있다/m)
+    assert.deepEqual([box(w).length, readRecords(w.a.repo).length], [0, 0])
+    putRecord(join(elsewhere, ".orch"), "feat/away", [merge(30, "attempt")])
+    ok(await send(w))
+  })
+
+  test("GitHub 가 PR 의 브랜치 이름을 비워 답하면 보내지 않는다", async () => {
+    const w = world()
+    editItem(w.a, prRow({ repo: "", number: 12 }))
+    for (const headRefName of ["", null, 7]) {
+      putPulls(w, { "12": { headRefName } })
+      assert.match(String((await send(w)).stdout), /^HANDOFF-REFUSED PR 12 의 브랜치를 읽지 못했다/m)
+    }
+    assert.equal(box(w).length, 0)
+  })
+
+  test("포크가 연 같은 이름의 PR 은 맡을 사람이 없다고 알리지 않고, PR 을 읽지 못하면 브랜치로 알린다", async () => {
+    const pull = { headRefName: "feat/x-3", state: "OPEN", closedAt: null, isCrossRepository: true }
+    for (const [fail, expected] of [
+      [[], /^(?![^]*HANDOFF-UNOWNED)/],
+      [["pr list"], /^HANDOFF-UNOWNED ho-\S+ feat\/x-3 의 PR\(조회 실패\) 은 .*mac-b 도 자동으로 맡지 않는다/m],
+    ] as const) {
+      const w = world()
+      editItem(w.a, { workers: [{ role: "impl", worktree: "wt", branch: "feat/x-3", status: "done" }] })
+      putPulls(w, { "13": pull })
+      writeFileSync(w.gh, JSON.stringify({ ...JSON.parse(readFileSync(w.gh, "utf8")), fail }))
+      const done = await send(w)
+      ok(done)
+      assert.match(String(done.stdout), expected)
+    }
+  })
+
+  test("사람이 다시 보내면 회신 없음을 이번에도 알리게 하고, 루프가 다시 보내면 알린 표시를 둔다", async () => {
+    const w = world()
+    putRecord(orch(w.a), "feat/x", [request(1)])
+    ok(await send(w))
+    const noticedAt = "2026-12-24T00:00:00.000Z"
+    const mark = () => asMac(w, w.a, () => writeRecord(w.a.repo, { ...readRecords(w.a.repo)[0], noticedAt }))
+    await mark()
+    await asMac(w, w.a, () => captured(() => sendHandoff(handoffEnv(w.a.repo, w.a.board), "feat-a", "mac-b", undefined, { auto: true })))
+    assert.equal(readRecords(w.a.repo)[0].noticedAt, noticedAt)
+    ok(await send(w))
+    assert.equal(readRecords(w.a.repo)[0].noticedAt, undefined)
   })
 })

@@ -2,12 +2,13 @@
 // 맨 아래 테스트는 브랜치 없는 인계가 저장소의 기본 브랜치에서 설계 표를 읽는지 본다.
 // 스펙: docs/features/orch/instance-distribution/spec.md 의 REQ24, DECISION42. 요청 없이 동기화만 할 때는 handoff-pull.spec.ts 가 본다.
 import assert from "node:assert/strict"
-import { mkdirSync, writeFileSync } from "node:fs"
+import { mkdirSync, readFileSync, writeFileSync } from "node:fs"
 import { join } from "node:path"
 import { test, type TestContext } from "node:test"
+import { fileURLToPath } from "node:url"
 import { readRecords } from "../lib/distribution/handoff-records.ts"
 import * as rowsWorld from "../../tests/helpers/distribute-tick-world.ts"
-import { byEnvironment, handoff, ok, syncA, syncB } from "../../tests/helpers/handoff-world.ts"
+import { B, byEnvironment, handoff, items, ok, script, SUMMARY, syncA, syncB, world } from "../../tests/helpers/handoff-world.ts"
 import { relayWorld, subjects } from "../../tests/helpers/relay-world.ts"
 
 const FAILED = "[orch 되돌림 실패] "
@@ -157,4 +158,69 @@ test("develop 의 ref 잠금 파일이 남아 있으면 받아 둔 develop 의 �
 
 test("네트워크가 완전히 끊겨 원격에 브랜치가 있는지 모르면 받아 둔 develop 의 설계 표를 읽는다", async (t) => {
   assert.deepEqual(await receivedWhenFetchFails(t, "fatal: unable to access the remote\n", Infinity, true), { rows: [1, 2], asked: 1 })
+})
+
+test("함께 쓸 수 없는 인자는 사용법 오류로 끝나고 기록, 보드, 메시지를 바꾸지 않는다", async () => {
+  const w = world()
+  const files = () => [readFileSync(w.a.board, "utf8"), readFileSync(w.box, "utf8"), readRecords(w.a.repo).length]
+  const before = files()
+  const item = ["feat-a"]
+  const on = ["--on", B.environment]
+  const summary = ["--summary", SUMMARY]
+  const pull = ["--pull", "ho-20261224000000-abcd"]
+  const run = ["--run", "run_a"]
+  const combos = [
+    [],
+    item,
+    run,
+    [...item, ...summary],
+    [...item, ...on, ...summary, "feat-b"],
+    [...item, ...on, ...summary, "--sync"],
+    [...item, ...on, ...summary, "--prepare"],
+    [...item, ...on, ...summary, "--cancel"],
+    [...item, ...on, ...summary, "--relay-only"],
+    [...on, ...summary],
+    [...item, "--prepare"],
+    ["--prepare", ...on],
+    [...item, "--prepare", ...on, "--sync"],
+    ["--return"],
+    [...item, "feat-b", "--return"],
+    ...[["--sync"], on, summary, ["--prepare"], ["--cancel"], pull, ["--relay-only"]].map((more) => [...item, "--return", ...more]),
+    ...[item, ["--return"], ["--sync"], on, summary, ["--prepare"], ["--cancel"], ["--relay-only"]].map((more) => [...pull, ...more]),
+    ...[item, on, summary, ["--prepare"], ["--cancel"]].map((more) => ["--sync", ...run, ...more]),
+  ]
+  for (const args of combos) {
+    const done = await handoff(w.a, ...args)
+    assert.equal(done.status, 2, `${args.join(" ")}: ${done.stdout}`)
+    assert.match(String(done.stderr), /^사용법: board-handoff\.ts/m)
+  }
+  assert.deepEqual(files(), before)
+})
+
+test("Run 없는 --sync 는 받은편지함을 읽지 않고 이유를 알리며, --help 는 사용법만 낸다", async () => {
+  const w = world()
+  const done = await handoff(w.a, "--sync")
+  assert.equal(done.status, 1)
+  assert.match(String(done.stdout), /^HANDOFF-REFUSED --sync 는 코디네이터 Run 의 받은편지함을 읽는다/m)
+  const help = await handoff(w.a, "--help")
+  ok(help)
+  assert.match(String(help.stdout), /사용법: /)
+  assert.equal(readRecords(w.a.repo).length, 0)
+})
+
+test("저장소와 보드를 주지 않으면 지금 폴더의 것을, 주면 준 것을 쓰고, 우회 이유가 비었으면 아무것도 하지 않는다", async () => {
+  const command = fileURLToPath(new URL("./board-handoff.ts", import.meta.url))
+  const w = world()
+  const args = ["feat-a", "--prepare", "--on", B.environment]
+  const blank = await script(w, w.a, command, [...args, "--not-main", ""])
+  assert.notEqual(blank.status, 0)
+  assert.equal(readRecords(w.a.repo).length, 0)
+  ok(await script(w, w.a, command, args))
+  assert.equal(readRecords(w.a.repo).length, 1)
+
+  const away = world()
+  const board = join(away.a.repo, ".orch", "other-board.json")
+  writeFileSync(board, JSON.stringify({ items: [{ ...items(away.a)[0], id: "feat-z" }] }))
+  ok(await script(away, { ...away.a, repo: away.b.repo }, command, ["feat-z", "--prepare", "--on", B.environment, "--repo", away.a.repo, "--board", board]))
+  assert.deepEqual([readRecords(away.a.repo).length, readRecords(away.b.repo).length], [1, 0])
 })
