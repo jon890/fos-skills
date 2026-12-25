@@ -98,6 +98,16 @@ describe("worker 가 저장된 도구 출력을 셸로 읽는 명령", () => {
     ["세션 폴더로 옮긴 뒤 괄호 안의 상대 경로", `cd <설정>/${SESSION}; (cat tool-results/abc.txt)`],
     ["위 폴더에서 find 로 고른 파일", "find <설정>/projects -path '*/tool-results/*' -name abc.txt -exec sed -n 1,40p {} +"],
     ["위 폴더에서 glob 으로 고른 검색", "rg x <설정>/projects --glob='**/tool-results/*.txt'"],
+    ["옮겨 간 projects 에서 glob 으로 고른 검색", "cd <설정>/projects && rg foo -g '**/tool-results/*.txt'"],
+    ["숫자를 찾는 grep", 'f=<출력>/abc.txt; grep -c 404 "$f"'],
+    ["개수를 준 grep", 'f=<출력>/abc.txt; grep -A 3 -m 1 x "$f"'],
+    ["검색어를 옵션으로 준 grep", 'f=<출력>/abc.txt; grep -ne x "$f"'],
+    ["확장 정규식 grep", 'f=<출력>/abc.txt; grep -E x "$f"'],
+    ["-e 를 붙인 jq", "jq -e . <출력>/abc.json"],
+    ["파일 목록만 내는 rg", "rg --files <출력>"],
+    ["find 가 시작하는 폴더", "find <출력> ! -name x -exec cat {} +"],
+    ["돌아온 뒤의 절대 경로", "cd /tmp; cd -; cat <출력>/abc.txt"],
+    ["모르는 곳에서 다시 세션 폴더로 옮긴 뒤의 상대 경로", `cd -; cd <설정>/${SESSION}; cat tool-results/abc.txt`],
     ["기본값이 있는 설정 폴더 변수", `cat "\${CLAUDE_CONFIG_DIR:-$HOME/.claude}/${SESSION}/tool-results/abc.txt"`],
     ["메시지 옵션과 이름이 같은 다른 명령의 옵션", "cat -b <출력>/abc.txt"],
     ["커밋 메시지 파일로 읽는 경로", "git commit -F <출력>/abc.txt"],
@@ -132,6 +142,25 @@ describe("worker 가 저장된 도구 출력을 셸로 읽는 명령", () => {
     ["find 의 -prune 으로 뺀 폴더", "find <설정>/projects -path '*/tool-results' -prune -o -name '*.jsonl' -print"],
     ["rg 의 느낌표 glob 으로 뺀 폴더", "rg x <설정>/projects -g '!**/tool-results/**'"],
     ["rg 의 --glob= 으로 뺀 폴더", "rg x <설정>/projects --glob='!**/tool-results/**'"],
+    ["find 의 -not 으로 뺀 절대 경로", 'find <설정>/projects -name "*.jsonl" -not -path "$HOME/.claude/projects/*/tool-results/*"'],
+    ["find 의 -prune 으로 뺀 절대 경로", 'find <설정>/projects/-repo -path <설정>/projects/-repo/s1/tool-results -prune -o -name "*.jsonl" -print'],
+    ["find 의 괄호로 묶어 뺀 폴더", 'find <설정>/projects -name "*.jsonl" ! \\( -path "*/subagents/*" -o -path "*/tool-results/*" \\)'],
+    ["옮겨 간 폴더에서 rg 의 glob 으로 뺀 폴더", 'cd <설정>/projects/-repo && rg -l foo -g "!**/tool-results/**"'],
+    ["옮겨 간 폴더에서 --exclude-dir 로 뺀 폴더", "cd <설정>/projects/-repo && grep -rl foo --exclude-dir=tool-results ."],
+    ["옮겨 간 폴더에서 띄어 쓴 --exclude 로 뺀 폴더", "cd <설정>/projects/-repo && grep -rl foo --exclude tool-results ."],
+    ["옮겨 간 폴더에서 이름을 찾는 grep", "cd <설정>/projects/-repo; grep -n tool-results s1.jsonl"],
+    ["옮겨 간 폴더에서 개수를 주고 이름을 찾는 grep", "cd <설정>/projects/-repo; grep -A 3 tool-results s1.jsonl"],
+    ["옮겨 간 폴더에서 -e 로 이름을 찾는 grep", "cd <설정>/projects/-repo; grep -e tool-results s1.jsonl"],
+    ["옮겨 간 폴더에서 xargs 로 이름을 찾는 grep", "cd <설정>/projects/-repo; ls | xargs grep -l tool-results"],
+    ["옮겨 간 폴더의 목록에서 이름을 빼는 grep", "cd <설정>/projects/-repo; ls | grep -v tool-results"],
+    ["검색어 자리의 경로", "rg '<출력>/abc.txt' docs"],
+    ["cd - 로 돌아온 뒤의 검색", `cd <설정>/${SESSION} && ls subagents; cd - >/dev/null; rg -n tool-results skills`],
+    ["cd - 로 돌아온 뒤의 상대 경로", `cd <설정>/${SESSION} && ls subagents; cd -; cat tool-results/abc.txt`],
+    ["OLDPWD 로 돌아온 뒤의 상대 경로", `cd <설정>/${SESSION}; cd "$OLDPWD"; cat tool-results/abc.txt`],
+    ["popd 로 돌아온 뒤의 상대 경로", `pushd <설정>/${SESSION}; popd; cat tool-results/abc.txt`],
+    ["인자 없는 cd 로 홈에 간 뒤의 상대 경로", `cd <설정>/${SESSION}; cd; cat tool-results/abc.txt`],
+    ["모르는 변수로 옮긴 뒤의 상대 경로", `cd <설정>/${SESSION}; cd "$NOWHERE"; cat tool-results/abc.txt`],
+    ["옮겨 간 폴더에서 모르는 변수로 시작하는 경로", `cd <설정>/${SESSION}; cat "$NOWHERE/tool-results/abc.txt"`],
     ["실행 도구로 감싼 echo", "timeout 5 echo <출력>/abc.txt"],
     ["파이프에 물려 바깥을 옮기지 않은 cd", `cd <설정>/${SESSION} | cat; cat tool-results/abc.txt`],
     ["반복문이 다시 쓴 변수", 'f=<출력>/abc.txt; echo "$f"; for f in docs/a docs/b; do cat "$f"; done'],
@@ -191,14 +220,12 @@ describe("메인 코디네이터가 저장된 도구 출력을 셸로 읽는 명
     assert.ok(!bin.calls().some((call) => call.argv.includes("worker-list")))
   })
 
-  test("등록이 옛 터미널이어도 orca 가 그 Run 의 코디네이터라고 하면 막고, 조회에 이 터미널의 명의를 준다", async () => {
+  test("등록이 옛 터미널이어도 orca 가 그 Run 의 코디네이터라고 하면 막고, 조회가 Run 을 옮기지 않는다", async () => {
     const { bin, deny } = await mainScene("term_old")
     assert.match(await deny(), /메인 코디네이터/)
-    const listed = bin
-      .calls()
-      .map((call) => call.argv)
-      .filter((args) => args.includes("run-list"))
-    assert.ok(listed.length > 0 && listed.every((args) => args[args.indexOf("--from") + 1] === MAIN))
+    const calls = bin.calls().map((call) => call.argv)
+    assert.ok(calls.some((args) => args.includes("run-list")))
+    assert.ok(!calls.some((args) => args.includes("run-use")))
   })
 
   test("다른 폴더로 옮겨 가도 세션을 띄운 저장소의 메인이면 막는다", async () => {
