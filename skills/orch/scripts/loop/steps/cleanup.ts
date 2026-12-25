@@ -58,16 +58,14 @@ export function sweepVerdict(done: { code: number; timedOut: boolean }, wallMs: 
   return { kind: "error", reason: sleptBefore ? `${base} (잠자기 뒤 다시 실패)` : base }
 }
 
-// 알림 한 줄에 붙이는 이유의 길이
-const REASON_MAX = 400
 const joined = (reasons: string[]) => (reasons.length > 0 ? oneLine([...new Set(reasons)].join("; ")) : null)
 
 // 실패한 정리의 이유를 조회 한도와 그 밖으로 나눈다(머리 주석의 「실패의 이유」). 이유 목록은 정리가 끝까지 돌고 2 로 끝났을 때만 믿는다
 export function sweepReasons(done: { code: number; timedOut: boolean; stderr: string }, failures: string[] | null): { limited: string | null; other: string | null } {
   if (done.code === 0 || done.timedOut) return { limited: null, other: null }
-  if (done.code === 2 && failures !== null) return { limited: joined(failures.filter(rateLimited)), other: joined(failures.filter((why) => !rateLimited(why)))?.slice(0, REASON_MAX) ?? null }
+  if (done.code === 2 && failures !== null) return { limited: joined(failures.filter(rateLimited)), other: joined(failures.filter((why) => !rateLimited(why))) }
   const line = lines(done.stderr).findLast((one) => one.startsWith("cleanup-sweep: "))
-  return { limited: null, other: line?.slice("cleanup-sweep: ".length).slice(0, REASON_MAX) || null }
+  return { limited: null, other: line?.slice("cleanup-sweep: ".length) || null }
 }
 
 function stageOf(cacheDir: string): string | null {

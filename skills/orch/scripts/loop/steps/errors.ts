@@ -16,7 +16,8 @@
 //     한 번 성공하면 이유를 지우고, 다시 실패하면 다시 쓴다. loop.log 에는 실패할 때마다 쓴다.
 //     하네스는 백그라운드 명령의 stderr 를 알리지 않으므로 실패도 Run 메시지로 보낸다. 틱마다 같은 실패로 코디네이터를 깨우지 않으려고 억제한다.
 //     Run 메시지의 HOOK-FAIL 은 tick 핸들러의 것만이다. worker-question 핸들러의 실패는 loop.log 의 HOOK-FAIL 줄로만 남는다.
-//     자세한 이유(detail)는 알림과 로그에 그대로 붙이고, 이전 이유와 견줄 때는 숫자가 든 낱말을 가린다(stableReason). 시각이나 개수만 달라진 같은 실패를 새 실패로 보지 않게 한다.
+//     자세한 이유(detail)는 알림과 로그에 DETAIL_MAX 자까지 붙이고, 이전 이유와 견줄 때는 숫자가 든 낱말을 가린다(stableReason). 시각이나 개수만 달라진 같은 실패를 새 실패로 보지 않게 한다.
+//     연속 횟수는 detail 을 뺀 이유로 센다. 자세한 이유가 틱마다 바뀌어도 이어지는 고장은 세 번째 틱에 바로 알린다.
 //
 // 조회 한도: GitHub 조회 한도 때문에만 하지 못한 일(limited)은 고장이 아니다. loop.log 에 `WATCH-LIMITED <출처>: …` 만 남기고 알리지 않는다. 앞 오류와 연속 횟수도 그대로 둔다.
 //     errors 의 `<출처>-limited@<Run>` 은 알리지 않을 기한(ISO)이다. 처음 한도에 걸린 틱에 한도 표시의 재설정 시각으로 한 번 정하고, 뒤 틱이 늘리지 않는다.
@@ -87,6 +88,10 @@ export function stableReason(reason: string): string {
   return reason.replace(/(?<!\S)(?<!종료 코드 |HTTP )\S*\d\S*/g, "#")
 }
 
+// 알림에 붙이는 자세한 이유의 길이. 견주는 이유는 가린 뒤에 KEY_MAX 자로 자른다. 먼저 자르면 자릿수에 따라 끝이 달라진다
+const DETAIL_MAX = 400
+const KEY_MAX = 2000
+
 // 처음 한도에 걸린 틱에 정하는 기한(ms). 머리 주석의 「조회 한도」
 function limitDeadline(why: string, now: number): number {
   const at = rateLimitedAt(why)
@@ -94,7 +99,15 @@ function limitDeadline(why: string, now: number): number {
 }
 
 // detail 은 reason 뒤에 붙는 자세한 이유다. limited 는 조회 한도 때문에 하지 못한 이유이고, startedAt 은 그 일을 시작한 때다(기본 지금)
-type ReportOptions = { run?: string | null; kind?: string; text?: string; logged?: boolean; output?: string; detail?: string | null; limited?: { why: string; startedAt?: number } | null }
+type ReportOptions = {
+  run?: string | null
+  kind?: string
+  text?: string
+  logged?: boolean
+  output?: string
+  detail?: string | null
+  limited?: { why: string; startedAt?: number } | null
+}
 export type Report = (source: string, reason: string | null, opts?: ReportOptions) => void
 
 // 단계 하나가 쓰는 기록기. report 는 그 자리에서 로그와 알림을 내고, errors 는 그 단계가 결과로 돌려줄 오류 이유다.
@@ -111,8 +124,10 @@ export function reporter(ctx: StepContext): { report: Report; errors: Record<str
     const key = keyOf(source, run)
     const limitKey = keyOf(`${source}${LIMITED}`, run)
     const kind = opts.kind ?? "WATCH-ERROR"
-    let reason = given !== null && opts.detail ? `${given}: ${stableReason(opts.detail)}` : given
-    let text = opts.text ?? `${source}: ${given}${opts.detail ? `: ${opts.detail}` : ""}`
+    // 연속 횟수를 세는 이유다
+    let steady = given
+    let reason = given !== null && opts.detail ? `${given}: ${stableReason(opts.detail).slice(0, KEY_MAX)}` : given
+    let text = opts.text ?? `${source}: ${given}${opts.detail ? `: ${opts.detail.slice(0, DETAIL_MAX)}` : ""}`
     if (opts.limited) {
       const { why, startedAt = Date.now() } = opts.limited
       const saved = Date.parse(String(previous[limitKey]))
@@ -122,8 +137,8 @@ export function reporter(ctx: StepContext): { report: Report; errors: Record<str
       log(`WATCH-LIMITED ${source}: GitHub 조회 한도 때문에 건너뛰었다. ${at === undefined ? "풀리는 시각을 모른다" : `${new Date(at).toISOString()} 에 풀린다`}: ${why}`)
       if (reason === null) {
         if (startedAt < deadline) return
-        reason = "GitHub 조회 한도가 재설정 시각을 넘겨서도 풀리지 않는다"
-        text = `${source}: ${reason}: ${why}`
+        steady = reason = "GitHub 조회 한도가 재설정 시각을 넘겨서도 풀리지 않는다"
+        text = `${source}: ${reason}: ${why.slice(0, DETAIL_MAX)}`
       }
     }
     // 연결 장애를 가릴 때는 자세한 이유를 보지 않는다. 함께 있는 다른 실패가 연결 장애로 가려지지 않게 한다
@@ -135,7 +150,7 @@ export function reporter(ctx: StepContext): { report: Report; errors: Record<str
       (source === "prs" || ghTransportError(diagnostic) || /이번 틱에 GitHub 에 연결하지 못해 gh 호출을 건너뛰었다|gh .+ 종료 코드 124/.test(diagnostic))
     if (!opts.limited && !network && typeof previous[limitKey] === "string") errors[limitKey] = null
     // 연결 장애의 전송은 틱 끝에서 호스트마다 한 번만 한다. 이 줄은 로그용이다.
-    const streak = kind === "WATCH-ERROR" && run ? watchStreak(ctx.repo, key, network ? null : reason) : false
+    const streak = kind === "WATCH-ERROR" && run ? watchStreak(ctx.repo, key, network ? null : steady) : false
     if (reason === null) {
       errors[key] = null
       return

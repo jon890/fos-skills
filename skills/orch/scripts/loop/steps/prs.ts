@@ -32,7 +32,7 @@ export function openPrs(repo: string, foreignConfig?: Config): Prs {
     if (!target || !host) return { ok: false, error: `PR #${pr.number} 의 URL 을 읽지 못했다` }
     if (!authors.has(host)) {
       const own = readOwnAuthors(repo, host, foreignConfig)
-      if (!own.authors) return { ok: false, error: `내 PR 의 작성자를 정하지 못했다(${host} 의 gh api user 실패). config.json 의 pipeline.authors 로 준다${own.why}` }
+      if (!own.authors) return { ok: false, error: `내 PR 의 작성자를 정하지 못했다(${host} 의 gh api user 실패). config.json 의 pipeline.authors 로 준다`, cause: own.why }
       authors.set(host, own.authors)
     }
     const login = isObject(pr.author) && typeof pr.author.login === "string" ? pr.author.login : ""
@@ -87,9 +87,11 @@ export async function readOpenPrs(ctx: StepContext, _state: StepState): Promise<
   } catch (e) {
     prs = { ok: false, error: oneLine(e) }
   }
-  const why = prs.ok ? null : oneLine(prs.error)
+  const error = prs.ok ? null : oneLine(prs.error)
+  const cause = prs.ok || !prs.cause ? null : oneLine(prs.cause)
+  const why = [error, cause].filter((text) => text !== null).join(": ")
   // 실패는 gh 호출 하나에서 오므로 한도와 다른 실패가 섞이지 않는다
-  if (why !== null && rateLimited(why)) report("prs", null, { limited: { why, startedAt } })
-  else report("prs", why)
+  if (rateLimited(why)) report("prs", null, { limited: { why, startedAt } })
+  else report("prs", error, { detail: cause })
   return { errors, prs }
 }

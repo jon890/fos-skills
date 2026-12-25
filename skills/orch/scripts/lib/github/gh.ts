@@ -168,13 +168,13 @@ export function ownAuthors(repo: string, host: string, config = loadConfig(repo)
   return readOwnAuthors(repo, host, config).authors
 }
 
-// ownAuthors 와 같고, 정하지 못했으면 부르는 쪽이 알릴 글(why)을 함께 준다. 조회 한도 같은 원인이 그 글에 남아야 고장과 가릴 수 있다
+// ownAuthors 와 같고, 정하지 못했으면 gh 의 실패 글(why)을 함께 준다. 조회 한도 같은 원인이 남아야 고장과 가릴 수 있다. 빈 답이면 빈 글이다
 export function readOwnAuthors(repo: string, host: string, config = loadConfig(repo)): { authors: string[]; why?: undefined } | { authors: null; why: string } {
   const { authors } = readKeys(config, "pipeline", ["authors"])
   if (authors !== undefined && authors.length > 0) return { authors }
   const got = github().repos.currentUser(host, { cwd: repo })
   if (got.ok && got.value) return { authors: [got.value] }
-  return { authors: null, why: got.ok ? "" : `: ${failureText(got.failure)}` }
+  return { authors: null, why: got.ok ? "" : failureText(got.failure) }
 }
 
 // 감시만 할 외부 작성자 목록. config.json 의 pipeline.watch_authors 다. 없으면 빈 목록이고 감시하지 않는다.

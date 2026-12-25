@@ -76,6 +76,37 @@ test("정리 실패 알림에 이유가 있고, 시각과 개수만 다른 같�
   assert.equal(sentEvents().length, 1, JSON.stringify(sentEvents()))
 })
 
+test("긴 이유도 자릿수만 바뀐 같은 실패면 한 번만 쌓고, 알림 글은 잘라서 보낸다", async () => {
+  let n = 9
+  sweep(() => ({ reasons: [`요청이 ${(n *= 11)} ms 뒤 끊겼다: ${"가나다라 ".repeat(200)}`] }))
+  for (let i = 0; i < 4; i++) await once()
+  assert.equal(queuedEvents().length, 1, JSON.stringify(queuedEvents()))
+  assert.equal(sentEvents().length, 1, JSON.stringify(sentEvents()))
+  assert.ok(texts(queuedEvents())[0].length < 450)
+})
+
+test("이유가 틱마다 번갈아 바뀌어도 이어지는 정리 실패는 세 번째 틱에 바로 알린다", async () => {
+  let n = 0
+  sweep(() => ({ reasons: [`gh pr list 가 종료 코드 1 로 끝났다: HTTP ${n++ % 2 ? 504 : 502}`] }))
+  for (let i = 0; i < 4; i++) await once()
+  assert.equal(sentEvents().length, 1, JSON.stringify(sentEvents()))
+})
+
+test("내 PR 의 작성자 조회가 다른 이유로 실패하면 원인을 붙여 알리고, 숫자만 다르면 되풀이해 쌓지 않는다", async () => {
+  for (const id of ["A1B2", "C3D4", "E5F6"]) {
+    github({
+      state: { user: "me" },
+      lists: [{ query: {}, rows: [MINE] }],
+      failures: { "repos.currentUser": Array.from({ length: 20 }, () => ({ kind: "exit" as const, code: 1, stderr: `HTTP 401 요청 ${id}\n` })) },
+    })
+    await once()
+  }
+  const rows = (all: Json[]) => texts(all).filter((text) => text.startsWith("prs:"))
+  assert.equal(rows(queuedEvents()).length, 1, JSON.stringify(queuedEvents()))
+  assert.match(rows(queuedEvents())[0], /내 PR 의 작성자를 정하지 못했다.*HTTP 401 요청 A1B2/)
+  assert.equal(rows(sentEvents()).length, 1)
+})
+
 test("HTTP 상태나 이유가 바뀌면 새 실패로 알린다", async () => {
   let status = 502
   sweep(() => ({ reasons: [`gh pr list 가 종료 코드 1 로 끝났다: HTTP ${status}`] }))

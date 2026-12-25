@@ -409,7 +409,7 @@ export function ownersOf(repo: string, onFail: (why: string) => void): Owners {
       else {
         const own = readOwnAuthors(repo, host)
         found = own.authors
-        if (!own.authors) onFail(`${host} 의 gh api user 실패. config.json 의 pipeline.authors 로 준다${own.why}`)
+        if (!own.authors) onFail(`${host} 의 gh api user 실패. config.json 의 pipeline.authors 로 준다${own.why && `: ${own.why}`}`)
       }
     } catch (e) {
       if (!(e instanceof ConfigError)) throw e
