@@ -53,7 +53,7 @@
 //       - 원격 자리가 차 있으면 보내지 않고 맥 대기열에 그대로 선다. 원격 대기열에는 등록하지 않아 뒤에 온 검사를 막지 않는다
 //       - 보내는 동안은 맥 등록을 뺀다. 그동안 맥 자리가 나면 뒤의 검사가 쓰고, 다시 거절되면 처음 순서로 맥 대기열에 선다
 //       - when 이 busy 면 맥 상태가 닫혔을 때만 다시 보낸다
-//       - 맥에 Gradle 을 시작할 Java 가 없으면 맥 대기열에 서지 않고 HEAVY_STATE_WAIT 까지 원격에만 다시 보낸다. 그 뒤나, when 이 busy 인데 맥이 열리면 Java 오류로 끝난다
+//       - 맥에 Gradle 을 시작할 Java 가 없으면 맥 대기열에 서지 않고 HEAVY_STATE_WAIT 까지(잠든 시간은 세지 않는다) 원격에만 다시 보낸다. 그 뒤나, when 이 busy 인데 맥이 열리면 Java 오류로 끝난다
 //     원격으로 보내는 명령줄은 remote-run.ts 의 remoteArgv 가 바꾼다(맥 node 경로는 `node`, 워크트리 안 절대경로는 상대 경로).
 //     바꿀 수 없으면(워크트리 밖 절대경로) 이유를 내고 원격으로 보내지 않는다
 //
@@ -1206,8 +1206,9 @@ async function waitAndRun(queue: Queue, exclusive: boolean, heavy: Heavy, comman
       if (got !== null) return got
     }
     // 이 맥에서는 돌 수 없으므로 맥 대기열에 서지 않고 원격만 기다린다
-    const until = Date.now() + stateLimitMs
-    while (remote === "refused" && Date.now() < until) {
+    let waitedMs = 0
+    while (remote === "refused" && waitedMs < stateLimitMs) {
+      const started = Date.now()
       // when 이 busy 면 열린 맥에서는 원격으로 보내지 않는다. 기다려도 돌 곳이 없으므로 새로 부른 검사처럼 바로 Java 오류로 끝낸다
       const open = plan?.remote.when === "busy" && (await observe()).open
       if (open) break
@@ -1218,6 +1219,8 @@ async function waitAndRun(queue: Queue, exclusive: boolean, heavy: Heavy, comman
         noteProgress(0, "이 맥에는 Gradle 을 시작할 Java 가 없다")
         await pause(pollMs)
       }
+      // 다시 보내는 데 걸린 시간도 센다. 얼마나 걸릴지 모르므로 쉬려던 시간 자리에 1분을 준다
+      waitedMs += pausedMs(started, got === null ? pollMs : PAUSE_SLACK_MS)
     }
     if (stopSignal) return stopCode()
     process.stderr.write(`heavy-slot: Gradle 을 시작할 Java 를 실행하지 못했다(종료 코드 ${javaCode}). JAVA_HOME 또는 PATH 의 Java 를 확인한다\n`)

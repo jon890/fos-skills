@@ -294,7 +294,7 @@ describe("merge-with-finish 종료 코드", () => {
     assert.equal(queueCode(143, null), 143)
   })
 
-  // 진입점이 거는 lib/stdout-pipe.ts 는 읽는 쪽이 닫히면 process.exit(0) 을 부른다. Node 는 exit 처리기가 바꾼 exitCode 로 끝난다
+  // Node 는 exit 처리기가 바꾼 exitCode 로 끝난다
   class Exiting extends EventEmitter {
     exitCode: number | string | null | undefined = undefined
     exit(code: number): number | string | null | undefined {
