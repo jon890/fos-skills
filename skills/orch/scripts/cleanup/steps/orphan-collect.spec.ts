@@ -249,10 +249,11 @@ describe("주인 없는 대상의 수집", () => {
     assert.deepEqual(target.lost, ["ctx_lost"])
   })
 
-  test("남김 표시한 워크트리는 알리지 않는다", async () => {
-    const path = worktree("marked")
-    world.locks.set(path, "보관")
+  test("남김 표시한 워크트리는 이유를 적지 않았어도 알리지 않는다", async () => {
+    world.locks.set(worktree("marked"), "보관")
+    world.locks.set(merged("marked-bare"), "")
     assert.equal(await kind("marked"), "marked")
+    assert.equal(await kind("marked-bare"), "marked")
   })
 
   test("worker 목록을 읽지 못하면 지울 대상이 아니다", async () => {

@@ -408,7 +408,9 @@ describe("머지된 PR 과 열린 PR 이 함께 쓰는 브랜치", () => {
     git("-C", fx.repo, "worktree", "remove", freshGoneBranch("feat-uncounted"))
     const run = fx.git.run.bind(fx.git)
     fx.git.run = (args, call) =>
-      args.includes("rev-list") && args.includes("refs/remotes/origin/main..refs/heads/feat-uncounted") ? { code: 128, stdout: "", stderr: "fatal: 실패\n", timedOut: false } : run(args, call)
+      args.includes("rev-list") && !args.includes("--no-merges") && args.includes("refs/remotes/origin/main..refs/heads/feat-uncounted")
+        ? { code: 128, stdout: "", stderr: "fatal: 실패\n", timedOut: false }
+        : run(args, call)
     const out = await runSweep(["--apply"])
     assert.ok(branches().has("feat-uncounted"), out)
   })

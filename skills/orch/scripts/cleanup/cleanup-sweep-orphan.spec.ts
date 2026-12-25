@@ -37,6 +37,23 @@ test("PR 이 없어도 기록한 브랜치가 기준 브랜치에 들어갔으�
   gone(directory, out)
 })
 
+test("머지 없이 닫은 PR 의 커밋 일부만 기준에 들어갔으면 나머지 커밋이 든 원격 브랜치는 지울 것으로 내지 않는다", async () => {
+  const directory = worktree("closed-ahead")
+  launch("closed-ahead", directory)
+  fx.runs = { current: [], old: [{ dispatchId: "dispatch-closed-ahead", dispatchStatus: "completed" }] }
+  const landed = git("-C", directory, "rev-parse", "HEAD")
+  git("-C", directory, "push", "-q", "origin", "HEAD:main")
+  git("-C", directory, "commit", "-q", "--allow-empty", "-m", "기준에 없는 커밋")
+  git("-C", directory, "push", "-q", "origin", "closed-ahead")
+  const head = git("-C", directory, "rev-parse", "HEAD")
+  fx.prs["closed-ahead"] = ["CLOSED", head]
+  fx.prCommits["1"] = [landed, head]
+  git("-C", directory, "reset", "-q", "--hard", landed)
+  const out = await runSweep(scoped)
+  has(out, "worktree 와 로컬 브랜치를 지울 것 closed-ahead")
+  has(out, "원격 브랜치 남김 closed-ahead: 끝점이 머지된 커밋과 다르다")
+})
+
 test("기록한 브랜치가 기준 브랜치에 들어갔어도 열린 PR 이 있거나 PR 을 읽지 못하면 남긴다", async () => {
   const directory = worktree("reused-base", { commits: 0, push: false })
   launch("reused-base", directory)

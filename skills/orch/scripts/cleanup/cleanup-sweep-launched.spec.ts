@@ -284,6 +284,15 @@ describe("PR 없이 끝난 워크트리", () => {
     }
   })
 
+  test("PR 을 읽지 못한 워크트리는 PR 없이 끝난 것으로 보지 않고 남긴다", async () => {
+    const path = worktree("feat-pr-unread", { commits: 0 })
+    ownTerminal(path)
+    fx.ghRaw["feat-pr-unread"] = "null"
+    const out = await runSweep(["--run", "run_x", "--apply"])
+    exists(path, out)
+    lacks(calls(), "terminal close")
+  })
+
   test("base 보다 앞선 커밋을 세지 못하면 남긴다", async () => {
     const path = worktree("feat-uncounted", { commits: 0 })
     ownTerminal(path)
