@@ -268,6 +268,7 @@ import {
   selectionsOf,
 } from "../lib/spec/spec.ts"
 import { computedDefault, riskyGrokChoice, routingPin, rowWorkers, selectionVerdict } from "../lib/spec/selection.ts"
+import { fnmatchRegExp } from "../core/fnmatch.ts"
 import { MODEL_TABLE } from "../core/model-table.ts"
 import { canonicalEffort, canonicalModel, sameCandidate } from "../core/model-names.ts"
 import { readRoutingSnapshot, snapshotTop } from "../lib/usage/routing-snapshot.ts"
@@ -500,65 +501,13 @@ function field(line: string, name: string): string | null {
   return stripped.slice(name.length + 1)
 }
 
-// Python fnmatch.translate 를 옮겼다. 대소문자를 가리고 `*` 와 `?` 는 `/` 도 받는다.
+// glob 마다 만든 정규식을 기억한다. 바꾸는 규칙은 core/fnmatch.ts 가 갖는다
 const PATTERNS = new Map<string, RegExp>()
-
-// 대괄호 안의 글자(inner)를 `u` 정규식의 글자 묶음으로 바꾼다. Python fnmatch 처럼 거꾸로 된 범위는 양 끝까지 지우고, 범위를 만들지 않는 하이픈은 글자로 둔다.
-// JavaScript 는 `[]` 를 아무 글자와도 맞지 않는 것으로, `[^]` 를 모든 글자와 맞는 것으로 읽으므로 묶음에 든 `]` 는 이스케이프한다
-function bracketSource(inner: string): string {
-  const chars = [...inner]
-  const chunks: string[][] = []
-  let start = 0
-  // 범위를 만드는 하이픈에서 나눈다. 범위의 끝 글자는 다음 범위의 시작이 되지 못해 셋을 건너뛴다
-  for (let at = chars.indexOf("-", chars[0] === "!" ? 2 : 1); at >= 0; at = chars.indexOf("-", at + 3)) {
-    chunks.push(chars.slice(start, at))
-    start = at + 1
-  }
-  if (start < chars.length || chunks.length === 0) chunks.push(chars.slice(start))
-  else chunks.at(-1)!.push("-")
-  for (let k = chunks.length - 1; k > 0; k--) {
-    const [left, right] = [chunks[k - 1], chunks[k]]
-    if (left.at(-1)!.codePointAt(0)! > right[0].codePointAt(0)!) chunks.splice(k - 1, 2, [...left.slice(0, -1), ...right.slice(1)])
-  }
-  const set = chunks.map((chunk) => chunk.join("").replace(/[\\\]^-]/g, "\\$&")).join("-")
-  if (set === "") return "(?!)"
-  if (set === "!") return "."
-  return set.startsWith("!") ? `[^${set.slice(1)}]` : `[${set}]`
-}
-
-function translate(pattern: string): RegExp {
-  let out = ""
-  let i = 0
-  while (i < pattern.length) {
-    const c = pattern[i]
-    i += 1
-    if (c === "*") {
-      out += ".*"
-      while (pattern[i] === "*") i += 1
-    } else if (c === "?") {
-      out += "."
-    } else if (c === "[") {
-      let j = i
-      if (pattern[j] === "!") j += 1
-      if (pattern[j] === "]") j += 1
-      while (j < pattern.length && pattern[j] !== "]") j += 1
-      if (j >= pattern.length) {
-        out += "\\["
-      } else {
-        out += bracketSource(pattern.slice(i, j))
-        i = j + 1
-      }
-    } else {
-      out += c.replace(/[.*+?^${}()|[\]\\/]/g, "\\$&")
-    }
-  }
-  return new RegExp(`^(?:${out})$`, "su")
-}
 
 function matchesGlob(name: string, pattern: string): boolean {
   let re = PATTERNS.get(pattern)
   if (!re) {
-    re = translate(pattern)
+    re = fnmatchRegExp(pattern)
     PATTERNS.set(pattern, re)
   }
   return re.test(name)

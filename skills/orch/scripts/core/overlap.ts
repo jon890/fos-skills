@@ -3,8 +3,9 @@
 // overlap_units.ts 머리 주석이 소유한다.
 //
 // 공용 경로 정규식은 Python re 의 글자로 받는다(lib/py.ts 의 pyRegExp). 옛 overlap_units.py 를 부르던 설정이 그대로 통하게 하려는 것이다.
-// 문서 glob 은 Python fnmatch.fnmatchcase 와 같다. `*` 가 `/` 도 넘고 대소문자를 가린다.
+// 문서 glob 은 Python fnmatch.fnmatchcase 와 같다(core/fnmatch.ts). `*` 가 `/` 도 넘고 대소문자를 가린다.
 
+import { fnmatchRegExp } from "./fnmatch.ts"
 import { pyRegExp } from "./regexp.ts"
 
 // 이유에 이름을 적는 개수. 넘으면 「외 N」 으로 줄인다
@@ -50,54 +51,8 @@ export function groupMap(groups: readonly (readonly string[])[]): Map<string, st
   return mapping
 }
 
-// 대괄호 안의 글자(inner)를 `u` 정규식의 글자 묶음으로 바꾼다. Python fnmatch 처럼 거꾸로 된 범위는 양 끝까지 지우고, 범위를 만들지 않는 하이픈은 글자로 둔다.
-// JavaScript 는 `[]` 를 아무 글자와도 맞지 않는 것으로, `[^]` 를 모든 글자와 맞는 것으로 읽으므로 묶음에 든 `]` 는 이스케이프한다
-function bracketSource(inner: string): string {
-  const chars = [...inner]
-  const chunks: string[][] = []
-  let start = 0
-  // 범위를 만드는 하이픈에서 나눈다. 범위의 끝 글자는 다음 범위의 시작이 되지 못해 셋을 건너뛴다
-  for (let at = chars.indexOf("-", chars[0] === "!" ? 2 : 1); at >= 0; at = chars.indexOf("-", at + 3)) {
-    chunks.push(chars.slice(start, at))
-    start = at + 1
-  }
-  if (start < chars.length || chunks.length === 0) chunks.push(chars.slice(start))
-  else chunks.at(-1)!.push("-")
-  for (let k = chunks.length - 1; k > 0; k--) {
-    const [left, right] = [chunks[k - 1], chunks[k]]
-    if (left.at(-1)!.codePointAt(0)! > right[0].codePointAt(0)!) chunks.splice(k - 1, 2, [...left.slice(0, -1), ...right.slice(1)])
-  }
-  const set = chunks.map((chunk) => chunk.join("").replace(/[\\\]^-]/g, "\\$&")).join("-")
-  if (set === "") return "(?!)"
-  if (set === "!") return "."
-  return set.startsWith("!") ? `[^${set.slice(1)}]` : `[${set}]`
-}
-
-// Python fnmatch.translate 의 규칙으로 glob 을 정규식으로 바꾼다. 닫히지 않은 `[` 는 글자 그대로다.
-function globRegExp(pattern: string): RegExp {
-  let out = ""
-  for (let i = 0; i < pattern.length; i++) {
-    const ch = pattern[i]
-    if (ch === "*") out += ".*"
-    else if (ch === "?") out += "."
-    else if (ch === "[") {
-      let j = i + 1
-      if (pattern[j] === "!") j++
-      if (pattern[j] === "]") j++
-      while (j < pattern.length && pattern[j] !== "]") j++
-      if (j >= pattern.length) {
-        out += "\\["
-        continue
-      }
-      out += bracketSource(pattern.slice(i + 1, j))
-      i = j
-    } else out += ch.replace(/[.*+?^${}()|[\]\\/]/g, "\\$&")
-  }
-  return new RegExp(`^${out}$`, "su")
-}
-
 export function isDoc(path: string, docsGlobs: readonly string[]): boolean {
-  return docsGlobs.some((pattern) => globRegExp(pattern).test(path))
+  return docsGlobs.some((pattern) => fnmatchRegExp(pattern).test(path))
 }
 
 // 쉼표로 나눈 목록. 빈 조각은 버린다. --docs-glob 과 --unit-group 의 값을 읽는다.

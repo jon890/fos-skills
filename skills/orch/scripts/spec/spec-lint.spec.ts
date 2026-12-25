@@ -2561,11 +2561,9 @@ describe("틀린 지시서를 통과시키거나 맞는 지시서를 막지 않�
     assert.doesNotMatch(folder.stdout, /맞는 파일이 저장소에 없다/)
   })
 
-  test("담당 glob 의 대괄호가 ] 로 시작하거나 범위가 거꾸로여도 맞는 파일을 찾는다", () => {
-    for (const glob of ["src/net/[!]a]lient.ts", "src/net/[z-ac]lient.ts"]) {
-      const r = lint([spec("spec-a", `담당: \`${glob}\``)])
-      assert.doesNotMatch(r.stdout, /맞는 파일이 저장소에 없다/, glob)
-    }
+  test("담당 glob 의 대괄호를 Python fnmatch 의 규칙으로 읽어 맞는 파일을 찾는다", () => {
+    const found = lint([spec("spec-a", "담당: `src/net/[!]a]lient.ts`")])
+    assert.doesNotMatch(found.stdout, /맞는 파일이 저장소에 없다/)
     const none = lint([spec("spec-a", "담당: `src/net/[!]c]lient.ts`")])
     assert.match(none.stdout, /맞는 파일이 저장소에 없다/)
   })

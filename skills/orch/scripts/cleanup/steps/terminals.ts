@@ -5,6 +5,7 @@ import { RUN_TIMEOUT_SEC, resourceOf, run, truthy } from "./shared.ts"
 import type { WorkerRow } from "../../lib/cleanup/ownership.ts"
 import { basename } from "node:path"
 import { closeTerminal as closeOrcaTerminal, orcaBin, withFull } from "../../lib/orca.ts"
+import { fnmatchRegExp } from "../../core/fnmatch.ts"
 import { idleShellVerdict } from "../../lib/cleanup/idle-shells.ts"
 import { isFinished, isLive } from "../../lib/worker/worker-state.ts"
 import { isObject } from "../../core/json.ts"
@@ -75,50 +76,9 @@ export function closeTerminals(handles: string[], apply: boolean, log: Log, what
   }
 }
 
-// 대괄호 안의 글자(inner)를 `u` 정규식의 글자 묶음으로 바꾼다. Python fnmatch 처럼 거꾸로 된 범위는 양 끝까지 지우고, 범위를 만들지 않는 하이픈은 글자로 둔다.
-// JavaScript 는 `[]` 를 아무 글자와도 맞지 않는 것으로, `[^]` 를 모든 글자와 맞는 것으로 읽으므로 묶음에 든 `]` 는 이스케이프한다
-function bracketSource(inner: string): string {
-  const chars = [...inner]
-  const chunks: string[][] = []
-  let start = 0
-  // 범위를 만드는 하이픈에서 나눈다. 범위의 끝 글자는 다음 범위의 시작이 되지 못해 셋을 건너뛴다
-  for (let at = chars.indexOf("-", chars[0] === "!" ? 2 : 1); at >= 0; at = chars.indexOf("-", at + 3)) {
-    chunks.push(chars.slice(start, at))
-    start = at + 1
-  }
-  if (start < chars.length || chunks.length === 0) chunks.push(chars.slice(start))
-  else chunks.at(-1)!.push("-")
-  for (let k = chunks.length - 1; k > 0; k--) {
-    const [left, right] = [chunks[k - 1], chunks[k]]
-    if (left.at(-1)!.codePointAt(0)! > right[0].codePointAt(0)!) chunks.splice(k - 1, 2, [...left.slice(0, -1), ...right.slice(1)])
-  }
-  const set = chunks.map((chunk) => chunk.join("").replace(/[\\\]^-]/g, "\\$&")).join("-")
-  if (set === "") return "(?!)"
-  if (set === "!") return "."
-  return set.startsWith("!") ? `[^${set.slice(1)}]` : `[${set}]`
-}
-
-// Python fnmatch 와 같은 glob 판정. `*` 와 `?` 는 `/` 에도 맞고, 닫는 `]` 가 없는 `[` 는 글자 그대로다.
+// --agent-glob 의 판정. 규칙은 core/fnmatch.ts 가 갖는다
 export function globMatch(name: string, pattern: string): boolean {
-  let re = ""
-  for (let i = 0; i < pattern.length; i++) {
-    const c = pattern[i]
-    if (c === "*") re += ".*"
-    else if (c === "?") re += "."
-    else if (c === "[") {
-      let j = i + 1
-      if (pattern[j] === "!") j++
-      if (pattern[j] === "]") j++
-      while (j < pattern.length && pattern[j] !== "]") j++
-      if (j >= pattern.length) {
-        re += "\\["
-        continue
-      }
-      re += bracketSource(pattern.slice(i + 1, j))
-      i = j
-    } else re += c.replace(/[.*+?^${}()|[\]\\/]/g, "\\$&")
-  }
-  return new RegExp(`^${re}$`, "su").test(name)
+  return fnmatchRegExp(pattern).test(name)
 }
 
 // 하위 에이전트 워크트리이고 그 경로를 쓰는 프로세스가 빈 로그인 셸뿐인지.
