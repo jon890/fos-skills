@@ -234,7 +234,7 @@ describe("remote_survey 명령", () => {
   test("설정에 적은 항목의 절만 나온다(REQ3)", () => {
     const h = fakeServer()
     const s = survey(h, ["--no-fetch"])
-    assert.deepEqual(Object.keys(s).sort(), ["backups", "configured_refs", "git", "hermes", "sessions"])
+    assert.deepEqual(Object.keys(s).sort(), ["backups", "configured_refs", "git", "hermes", "owned_links", "sessions"])
     assert.deepEqual(s.configured_refs, { refs: ["alpine", "browser:v2"], unresolved: ["ghcr.io/me/web:${TAG:?태그}"] })
     assert.deepEqual(s.backups.rows.map((r: any) => [r.label, r.rule]).sort(), [
       ["db", "최신 1개"],

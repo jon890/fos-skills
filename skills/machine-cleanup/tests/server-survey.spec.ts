@@ -239,6 +239,9 @@ describe("일부만 적은 서버", () => {
     backups: { root: "/srv/backup", rules_found: false, rows: [{ label: "old", rule: null, rule_key: null, entries: [], size: 5, complete: true }] },
   }
 
+  // 링크를 거치지 않는 지킬 경로의 조사 결과
+  const straight = (paths: string[]) => Object.fromEntries(paths.map((path) => [path, []]))
+
   test("백업만 적으면 공통 후보에 백업을 더하고, 적지 않은 항목은 이유와 함께 건너뛴다(REQ3)", async () => {
     const f = new Flow()
     f.server.node = "24.1.0"
@@ -261,7 +264,7 @@ describe("일부만 적은 서버", () => {
     f.server.files.set("/var/cache/apt/x", "x")
     const owned = ["~/.npm", "~/.local/share/pnpm/keep", "~/.local/share/Trash", "/var/cache", "/var/log/journal", "/srv/backup/old"]
     f.configs({ host: "web", backup: { root: "/srv/backup" }, owned_paths: owned.map((path) => ({ path, owner: "타이머" })) })
-    f.script = () => ({ stdout: JSON.stringify(backups) })
+    f.script = () => ({ stdout: JSON.stringify({ ...backups, owned_links: straight(owned) }) })
     const r = await f.classify()
     assert.equal(r.code, 0, r.stdout)
     const c = f.json("clearance.json")
@@ -278,7 +281,7 @@ describe("일부만 적은 서버", () => {
     f.configs({ host: "web", repos: [{ path: "/srv/app" }], owned_paths: owned.map((path) => ({ path, owner: "배포" })) })
     const wt = (path: string) => ({ path, class: "제거 후보", branch: "b", dirty: 0, in_use: false, age_days: 9 })
     const git = { cwd_check: "ok", repos: [{ path: "/srv/app", repo: "/srv/app", fetch: "완료", base: "origin/main", branches: [], worktrees: [wt("/srv/wt/deploy"), wt("/srv/wt/done")] }] }
-    f.script = () => ({ stdout: JSON.stringify({ sessions: backups.sessions, git }) })
+    f.script = () => ({ stdout: JSON.stringify({ sessions: backups.sessions, git, owned_links: straight(owned) }) })
     const r = await f.classify()
     assert.equal(r.code, 0, r.stdout)
     assert.deepEqual([f.json("clearance.json").worktrees, f.json("clearance.json").caches], [["/srv/wt/done"], []])
@@ -297,7 +300,7 @@ describe("일부만 적은 서버", () => {
       f.configs({ host: "web", repos: [{ path: "/srv/app" }], owned_paths: [{ path: "/srv/wt/사진".normalize(mine), owner: "배포" }] })
       const wt = (at: string) => ({ path: at, class: "제거 후보", branch: "b", dirty: 0, in_use: false, age_days: 9 })
       const git = { cwd_check: "ok", repos: [{ path: "/srv/app", repo: "/srv/app", fetch: "완료", base: "origin/main", branches: [], worktrees: [wt(path), wt("/srv/wt/done")] }] }
-      f.script = () => ({ stdout: JSON.stringify({ sessions: backups.sessions, git }) })
+      f.script = () => ({ stdout: JSON.stringify({ sessions: backups.sessions, git, owned_links: straight([path.normalize(mine)]) }) })
       assert.equal((await f.classify()).code, 0)
       assert.deepEqual(f.json("clearance.json").worktrees, ["/srv/wt/done"], `설정 ${mine}, 서버 ${theirs}`)
     }
@@ -320,8 +323,9 @@ describe("일부만 적은 서버", () => {
     f.server.node = "24.1.0"
     f.trash("old.zip")
     f.server.files.set("/srv/wt/deploy/x", "x")
-    f.configs({ host: "web", owned_paths: ["/srv/wt/deploy", "/srv/wt/depoly"].map((path) => ({ path, owner: "배포" })) })
-    f.script = () => ({ stdout: JSON.stringify({ sessions: backups.sessions }) })
+    const owned = ["/srv/wt/deploy", "/srv/wt/depoly"]
+    f.configs({ host: "web", owned_paths: owned.map((path) => ({ path, owner: "배포" })) })
+    f.script = () => ({ stdout: JSON.stringify({ sessions: backups.sessions, owned_links: straight(owned) }) })
     const r = await f.classify()
     assert.equal(r.code, 0, r.stdout)
     assert.match(r.stdout, /지킬 경로가 서버에 없다: \/srv\/wt\/depoly/)

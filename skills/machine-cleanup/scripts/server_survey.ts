@@ -22,7 +22,9 @@ import { join } from "node:path"
 import { parseArgs } from "node:util"
 import { isMain, write, type RunResult } from "./io.ts"
 import { sendScript } from "./remote.ts"
+import { snapPlaces, TRASH, WHOLE } from "./server_classify.ts"
 import { foreignEngine, isConfigured, parseRef, recentPulls, taggedAt } from "./lib/image_refs.ts"
+import type { OwnedLinks, RealPaths } from "./lib/owned_paths.ts"
 import { needsNode, type Json } from "./lib/server_config.ts"
 import { probe } from "./lib/server_probe.ts"
 import { hasNode, loadTarget, MIN_NODE_MAJOR, type Target } from "./lib/server_state.ts"
@@ -31,10 +33,20 @@ import { COMMON_LOCK, COMMON_LOCK_FAILED, openSession, type Session, SessionErro
 const USAGE = "usage: server_survey.ts TARGET --json-out FILE [--no-fetch] [--no-check-prs] [--no-disk-tree]\n"
 
 export const SYSTEM_PATHS = ["/tmp", "/var/tmp", "/var/cache/apt", "/var/log"]
-export const COMMON_HOME_PATHS = ["~/.local/share/Trash", "~/.npm"]
+export const COMMON_HOME_PATHS = [TRASH, "~/.npm"]
 // 설정 파일이 있는 서버에서만 보는 자리
 export const CONFIG_HOME_PATHS = ["~/.local/share/pnpm", "~/.cache"]
-const TRASH = "~/.local/share/Trash"
+const EXISTS = '[ -e "$1" ] || [ -L "$1" ]'
+// 사용자마다 홈에 둔 snap 리비전의 데이터. 있으면 `=경로`, 볼 권한이 없어 있는지 모르면 `?경로` 를 낸다. 없는 것이 확인되면 내지 않는다
+export const SNAP_HOMES = `if [ -e "$3" ] && [ ! -r "$3" ]; then printf '?%s\\0' "$3"; fi
+for h in "$3"/* "$4"; do
+  [ -e "$h" ] || continue
+  at="$h/snap/$1/$2"
+  if [ -e "$at" ] || [ -L "$at" ]; then printf '=%s\\0' "$at"; continue; fi
+  d="$at"
+  while [ ! -e "$d" ] && [ ! -L "$d" ]; do d="\${d%/*}"; done
+  [ -x "$d" ] || printf '?%s\\0' "$at"
+done`
 const DU_SEC = 600
 const SWAP_TOP = 10
 const TOOLS = ["docker", "npm", "pnpm", "journalctl", "snap", "timeout", "nice"]
@@ -200,7 +212,7 @@ export class Surveyor {
   }
 
   private expand(path: string): string {
-    return path.startsWith("~/") ? `${this.target.home}/${path.slice(2)}` : path
+    return expandIn(this.target, path)
   }
 
   // 오래 걸릴 수 있는 명령. 서버의 timeout 이 먼저 끝내 연결은 살아 있다
@@ -350,7 +362,7 @@ export class Surveyor {
 
   // 경로 하나의 크기. 없으면 null. 인자 하나씩 따로 잰다(한 번에 넘기면 겹치는 경로를 빼고 센다)
   private async sizeOf(path: string): Promise<{ size: number | null; complete: boolean } | null> {
-    const there = await this.s.run(["sh", "-c", '[ -e "$1" ] || [ -L "$1" ]', "sh", path])
+    const there = await this.s.run(["sh", "-c", EXISTS, "sh", path])
     if (there.failure) throw new SectionError(there.message)
     if (there.code !== 0) return null
     const done = await this.slow(["du", "-sk", path], DU_SEC)
@@ -365,13 +377,6 @@ export class Surveyor {
     ]
     const sizes = await Promise.all(items.map((i) => this.sizeOf(this.expand(i.path))))
     return items.flatMap((item, i) => (sizes[i] ? [{ ...item, ...sizes[i] }] : [])).sort((a, b) => (b.size ?? 0) - (a.size ?? 0))
-  }
-
-  // 설정의 owned_paths 와 정리할 자리의, 링크를 따라간 실제 경로
-  async realPaths(): Promise<Record<string, string>> {
-    const paths = ["~", ...COMMON_HOME_PATHS, ...CONFIG_HOME_PATHS, ...SYSTEM_PATHS, "/var/log/journal", ...this.config!.owned_paths.map((o: Json) => o.path)]
-    const reals = await Promise.all(paths.map((p) => this.s.text(["readlink", "-f", p === "~" ? this.target.home : this.expand(p)])))
-    return Object.fromEntries(paths.flatMap((p, i) => (reals[i]?.startsWith("/") ? [[p, reals[i].replace(/\n$/, "")]] : [])))
   }
 
   // 폴더 바로 아래의 이름. 폴더가 없으면 빈 목록이다
@@ -427,14 +432,63 @@ export class Surveyor {
     return parseJournal((await this.s.text(["journalctl", "--disk-usage"])) ?? "")
   }
 
+  private async snapHomes(snap: Json): Promise<Json> {
+    const done = await this.s.run(["sh", "-c", SNAP_HOMES, "sh", snap.name, snap.revision, "/home", "/root"])
+    if (done.failure || done.code !== 0) return {}
+    const found = done.stdout.split("\0")
+    const of = (mark: string): string[] => found.filter((line) => line.startsWith(mark)).map((line) => line.slice(1))
+    return { homes: of("="), unseen_homes: of("?") }
+  }
+
   async snaps(): Promise<Json[]> {
     return Promise.all(
       parseSnaps((await this.s.text(["snap", "list", "--all"])) ?? "").map(async (s) => {
         const size = await this.s.text(["stat", "-c", "%s", `/var/lib/snapd/snaps/${s.name}_${s.revision}.snap`])
-        return { ...s, size: size === null ? null : Number(size) }
+        return { ...s, size: size === null ? null : Number(size), ...(this.config?.owned_paths ? await this.snapHomes(s) : {}) }
       }),
     )
   }
+}
+
+const expandIn = (target: Target, path: string): string => (path === "~" ? target.home : path.startsWith("~/") ? `${target.home}/${path.slice(2)}` : path)
+
+// 링크를 따라간 실제 경로. 확인하지 못했으면 null. 아직 없는 경로면 readlink 가 답하는 상위 폴더까지 올라가 나머지를 붙인다
+async function realOf(s: Session, path: string): Promise<string | null> {
+  for (let at = path; at; at = at.slice(0, at.lastIndexOf("/"))) {
+    const real = (await s.text(["readlink", "-f", at]))?.replace(/\n$/, "")
+    // UTF-8 이 아닌 이름은 U+FFFD 로 바뀌어 다른 자리로 보인다
+    if (!real?.startsWith("/") || real.includes("\uFFFD")) continue
+    if (at === path) return real
+    // 여기부터 정말 없어야 한다. 있으면 그 안을 보지 못한 것이다
+    return (await s.run(["sh", "-c", EXISTS, "sh", at])).code === 1 ? `${real}${path.slice(at.length)}` : null
+  }
+  return null
+}
+
+// 홈의 끝에 `/` 가 붙어 있으면 `//` 가 생긴다. readlink 의 답과 견주려고 맞춘다
+const plainIn = (target: Target, path: string): string =>
+  expandIn(target, path)
+    .replace(/\/+/g, "/")
+    .replace(/(.)\/$/, "$1")
+
+// 설정의 owned_paths 와 정리할 자리의 실제 경로. 확인하지 못한 것은 null 이다.
+// 볼 권한이 없는 다른 사용자의 홈은 구하지 않고 적힌 자리만 비교한다. 모두 null 이면 snap 이 늘 남는다
+export async function realPaths(s: Session, target: Target, snaps: Json[] = []): Promise<RealPaths> {
+  const paths = [
+    "~",
+    "~/.cache",
+    ...SYSTEM_PATHS,
+    ...Object.values(WHOLE).flat(),
+    ...snaps.flatMap((snap) => snapPlaces({ ...snap, unseen_homes: [] })),
+    ...target.config!.owned_paths.map((o: Json) => o.path),
+  ]
+  return Object.fromEntries(await Promise.all(paths.map(async (p) => [p, await realOf(s, plainIn(target, p))])))
+}
+
+// Node 가 없는 서버에서는 거치는 자리를 구하지 못한다(remote_survey.ts 의 walkLinks). 실제 경로가 적힌 그대로여서
+// 링크를 하나도 거치지 않는 것이 확인된 지킬 경로만 빈 목록이고, 나머지는 모르는 것(null)이다
+export function straightOnly(target: Target, reals: RealPaths): OwnedLinks {
+  return Object.fromEntries(target.config!.owned_paths.map(({ path }: Json) => [path, reals[path] === plainIn(target, path) ? [] : null]))
 }
 
 type Skipped = { section: string; reason: string }
@@ -451,7 +505,14 @@ const section = async (fn: () => Promise<any>): Promise<any> => {
 // 설정에 적은 항목을 서버의 Node 로 조사한다
 function configSections(target: Target, args: string[]): Json {
   const config = target.config!
-  const sections = ["sessions", ...(config.backup ? ["backups"] : []), ...(config.repos ? ["git"] : []), ...(config.hermes ? ["hermes"] : []), ...(config.configured_images ? ["configured_refs"] : [])]
+  const sections = [
+    "sessions",
+    ...(config.backup ? ["backups"] : []),
+    ...(config.repos ? ["git"] : []),
+    ...(config.hermes ? ["hermes"] : []),
+    ...(config.configured_images ? ["configured_refs"] : []),
+    ...(config.owned_paths ? ["owned_links"] : []),
+  ]
   const all = (error: string): Json => Object.fromEntries(sections.map((s) => [s, { error }]))
   const dir = mkdtempSync(join(tmpdir(), "mc-config-"))
   try {
@@ -493,7 +554,11 @@ export async function survey(target: Target, digest: string, opts: { args: strin
     if (data.docker?.pulls_unknown && !(config?.configured_images && config.lock && !data.lock_missing))
       skip("이미지를 받은 기록", "docker events 를 읽지 못해 방금 받은 이미지가 후보에 있을 수 있다. 삭제할 때 다시 읽고, 그때도 읽지 못하면 남긴다")
     data.paths = await section(() => s.paths())
-    if (config?.owned_paths) data.real_paths = await s.realPaths()
+    if (config && s.tools.has("snap")) data.snaps = await section(() => s.snaps())
+    if (config?.owned_paths) {
+      data.real_paths = await realPaths(session, target, Array.isArray(data.snaps) ? data.snaps : [])
+      if (!hasNode(target)) data.owned_links = straightOnly(target, data.real_paths)
+    }
     data.trash = await section(() => s.trash())
     if (Array.isArray(data.trash)) data.trash_unlisted = await section(() => s.trashUnlisted(data.trash))
     if (s.tools.has("journalctl")) data.journal = await section(() => s.journal())
@@ -502,7 +567,6 @@ export async function survey(target: Target, digest: string, opts: { args: strin
     if (config) {
       data.cache_dirs = await section(() => s.cacheDirs())
       data.home_dirs = await section(() => s.homeDirs())
-      if (s.tools.has("snap")) data.snaps = await section(() => s.snaps())
     }
     if (opts.diskTree) data.disks = await section(() => s.diskTree())
     data.tools = [...s.tools]

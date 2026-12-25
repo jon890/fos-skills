@@ -12,6 +12,8 @@
 // `정상(마지막 매일 정리 뒤에 생김)` 이나 `원인 확인 필요: <용도>` 를 붙인다.
 // 「명시적 정리」 백업은 보관 칸의 「최신 N개」 를 keep 으로 붙여 server_delete.ts backup --keep N 으로 지우게 한다.
 // 보관 규칙 표에 없는 백업 용도는 「표에 올릴 용도」 로 따로 낸다. 관리자 권한이 필요한 정리는 사용자 터미널용 명령 문자열만 낸다.
+// 설정의 owned_paths 가 링크로 거치는 자리도 지킨다. 어디를 거치는지 모르는 지킬 경로가 하나라도 있으면(옛 조사 파일이면 모두 모른다)
+// 통째로 비우거나 지우는 자리를 후보로 내지 않고 그 이유를 보인다.
 // 메모리 절은 제안만 낸다. 조사만 하는 저장소(survey_only)의 항목은 승인 후보에 넣지 않는다.
 // Hermes 세션은 부모·자식 트리 단위로 보고, 트리 안에 assistant 에 연결된 세션이나 30일 안에 활동한 세션이 있으면 트리 전체를 뺀다.
 // 연결 조회가 실패했으면 Hermes 후보를 하나도 내지 않는다. 후보는 출처(source)별 묶음으로 보이고, 사람이 다시 이어 쓰는
@@ -32,7 +34,7 @@ import { readFileSync, writeFileSync } from "node:fs"
 import { parseArgs } from "node:util"
 import { isMain, write } from "./io.ts"
 import { canonical, fromRemoteRegistry, parseRef, RECENT_SEC } from "./lib/image_refs.ts"
-import { pathOwner, plainPath } from "./lib/owned_paths.ts"
+import { keepReason, pathOwner, plainPath, type RealPaths, unsurePaths } from "./lib/owned_paths.ts"
 import { type Json, OPTIONAL_ITEMS } from "./lib/server_config.ts"
 import { type Blocked, type Clearance, digest, loadTarget, type Target } from "./lib/server_state.ts"
 import { shq } from "./lib/session.ts"
@@ -317,28 +319,51 @@ function gradeImage(image: Json, survey: Json, cfg: Json, own: string[]): Grade 
   return canPullAgain(image, containerd, own) ? grade : { ...grade, single: true }
 }
 
-const TRASH = "~/.local/share/Trash"
-const TOOL_CACHES: [string, string][] = [
+export const TRASH = "~/.local/share/Trash"
+export const TOOL_CACHES: [string, string][] = [
   ["npm", "~/.npm"],
   ["pnpm", "~/.local/share/pnpm"],
 ]
-// 명령 하나로 통째로 비우거나 항목을 지우는 자리
-const WHOLE = new Set([TRASH, "/var/cache/apt", ...TOOL_CACHES.map(([, path]) => path)])
+// 명령 하나로 통째로 비우거나 항목을 지우는 자리와, 그때 실제로 비워지는 폴더. 안쪽 폴더만 다른 곳의 링크일 수 있다
+export const WHOLE: Record<string, string[]> = {
+  [TRASH]: [TRASH, `${TRASH}/files`, `${TRASH}/info`],
+  "~/.npm": ["~/.npm", "~/.npm/_cacache"],
+  "~/.local/share/pnpm": ["~/.local/share/pnpm", "~/.local/share/pnpm/store"],
+  "/var/cache/apt": ["/var/cache/apt", "/var/cache/apt/archives"],
+  "/var/log/journal": ["/var/log/journal", "/run/log/journal"],
+}
+// `snap remove --revision` 이 지우는 자리. 다른 사용자의 홈에 있는 것도 지운다. 그 자리(homes)를 조사하지 못했으면 홈 전체를 본다
+export const snapPlaces = (s: Json): string[] => [
+  `/snap/${s.name}/${s.revision}`,
+  `/var/snap/${s.name}/${s.revision}`,
+  `~/snap/${s.name}/${s.revision}`,
+  `/var/lib/snapd/snaps/${s.name}_${s.revision}.snap`,
+  ...(s.homes ?? ["/home", "/root"]),
+  ...(s.unseen_homes ?? []),
+]
 const kept = (reason: string): Grade => ({ grade: "유지", reason })
 
 export function classify(survey: Json, target: Pick<Target, "host" | "uid" | "state" | "problems" | "config" | "names">): Json {
   const cfg = target.config ?? {}
   const owned: Json[] = cfg.owned_paths ?? []
   const home: string = survey.home ?? ""
-  const ownerOf = (path: string, whole = false) => pathOwner(path, owned, home, whole, survey.real_paths)
+  const reals: RealPaths = survey.real_paths ?? {}
+  // 통째로 비우거나 지우는 자리를 남기는 이유. 지워도 되면 null
+  const keepOf = (...places: string[]): string | null => keepReason(places, owned, home, true, reals, survey.owned_links)
+  // root 바로 아래의 폴더를 남기는 이유. root 가 다른 곳의 링크면 폴더가 실제로 있는 자리는 그쪽이다
+  const keepIn = (root: string, name: string): string | null => {
+    const path = `${root}/${name}`
+    const real = reals[root] && `${reals[root]}/${name}`
+    return keepReason([path], owned, home, false, real === undefined ? reals : { ...reals, [path]: real }, survey.owned_links)
+  }
   const lastPrune: number | null = survey.last_daily_prune ?? null
   const blocked = blockedOf(survey, target)
   const docker = survey.docker ?? {}
   const images = (docker.unused_images ?? []).map((i: Json) => ({ ...i, ...gradeImage(i, survey, cfg, target.names) }))
   const backups = (survey.backups?.rows ?? []).map((r: Json) => {
-    const owner = r.owner ?? ownerOf(`${survey.backups.root}/${r.label}`, true)
-    const grade = owner ? kept(`${owner} 가 소유한다`) : r.misread ? kept(`보관 규칙 표에 \`${r.label}\` 로 적혀 있어 규칙을 읽지 못했다. \`${r.label}/\` 로 고친다`) : backupGrade(r.rule)
-    return { ...r, ...grade, over: owner || r.misread ? grade.reason : (null as string | null) }
+    const keep = r.kept ?? keepOf(`${survey.backups.root}/${r.label}`)
+    const grade = keep ? kept(keep) : r.misread ? kept(`보관 규칙 표에 \`${r.label}\` 로 적혀 있어 규칙을 읽지 못했다. \`${r.label}/\` 로 고친다`) : backupGrade(r.rule)
+    return { ...r, ...grade, over: keep || r.misread ? grade.reason : (null as string | null) }
   })
   for (const b of backups) if (b.grade === "유지" && b.over === null) b.over = backupOverRetention(b, lastPrune)
   // 같은 경로가 기본 목록과 owned_paths 에 모두 있으면 소유한 줄만 남긴다
@@ -347,37 +372,39 @@ export function classify(survey: Json, target: Pick<Target, "host" | "uid" | "st
   const paths = rows
     .filter((p) => p.owner || !ownedRows.has(plainPath(p.path, home)))
     .map((p) => {
-      const graded: Json = { ...p, ...pathGrade({ ...p, owner: p.owner ?? ownerOf(p.path, WHOLE.has(p.path)) }) }
+      const keep = !p.owner && WHOLE[p.path] ? keepOf(...WHOLE[p.path]) : null
+      const graded: Json = { ...p, ...(keep ? kept(keep) : pathGrade({ ...p, owner: p.owner ?? pathOwner(p.path, owned, home, false, reals, survey.owned_links) })) }
       const tool = TOOL_CACHES.find(([, path]) => path === p.path)?.[0]
       if (tool && graded.command && !(survey.tools ?? []).includes(tool)) return { ...graded, command: undefined, reason: `${graded.reason}. ${tool} 명령을 찾지 못해 건너뛴다` }
       // 막힌 서버에는 직접 돌릴 정리 명령을 보이지 않는다
       return blocked.length ? { ...graded, command: undefined } : graded
     })
   const homeDirs = (Array.isArray(survey.home_dirs?.rows) ? survey.home_dirs.rows : []).map((d: Json) => {
-    const owner = ownerOf(`~/${d.name}`)
-    return { ...d, ...(owner ? kept(`${owner} 가 소유한다`) : homeDirGrade(d)) }
+    const keep = keepIn("~", d.name)
+    return { ...d, ...(keep ? kept(keep) : homeDirGrade(d)) }
   })
   // 옮긴 시각을 모르면 같은 이름의 다른 파일로 바뀌었는지 삭제 직전에 확인하지 못한다
+  const trashKeep = keepOf(...WHOLE[TRASH])
   const trash = (Array.isArray(survey.trash) ? survey.trash : []).map((t: Json) => ({
     ...t,
-    keep: ownerOf(TRASH, true) ? "설정의 owned_paths 가 소유한다" : t.moved ? null : "옮긴 시각을 몰라 지우지 않는다",
+    keep: trashKeep ? trashKeep : t.moved ? null : "옮긴 시각을 몰라 지우지 않는다",
   }))
   const sudo: string[] = []
   for (const p of paths) if (p.sudo && p.command) sudo.push(sudoCommand(target, p.command))
-  if (survey.journal && typeof survey.journal === "string" && !ownerOf("/var/log/journal", true)) sudo.push(sudoCommand(target, "journalctl --vacuum-size=1G"))
+  if (survey.journal && typeof survey.journal === "string" && !keepOf(...WHOLE["/var/log/journal"])) sudo.push(sudoCommand(target, "journalctl --vacuum-size=1G"))
   for (const s of Array.isArray(survey.snaps) ? survey.snaps : [])
-    if (/^[a-z0-9_-]+$/.test(s.name) && /^x?\d+$/.test(s.revision)) sudo.push(sudoCommand(target, `snap remove ${s.name} --revision=${s.revision}`))
+    if (/^[a-z0-9_-]+$/.test(s.name) && /^x?\d+$/.test(s.revision) && !keepOf(...snapPlaces(s))) sudo.push(sudoCommand(target, `snap remove ${s.name} --revision=${s.revision}`))
   const repos = (survey.git?.repos ?? []).map((r: Json) => {
     const patterns: RegExp[] = (r.build_worktrees ?? []).map((p: string) => globRe(p.startsWith("~/") ? `${survey.home}/${p.slice(2)}` : p))
     const build = (r.worktrees ?? []).filter((w: Json) => patterns.some((re) => re.test(w.path)))
     // git 이 아니라 설정이 소유한 워크트리다. 삭제 스크립트도 조사 파일의 이 분류를 본다
     const worktrees = (r.worktrees ?? []).map((w: Json) => {
-      const owner = ownerOf(w.path, true)
-      return owner ? { ...w, class: `유지(${owner} 가 소유한다)` } : w
+      const keep = keepReason([w.path], owned, home, true, w.real === undefined ? reals : { ...reals, [w.path]: w.real }, survey.owned_links)
+      return keep ? { ...w, class: `유지(${keep})` } : w
     })
     return { ...r, ...(r.worktrees ? { worktrees } : {}), build_worktrees_found: build.map((w: Json) => w.path) }
   })
-  const cacheDirs = (Array.isArray(survey.cache_dirs) ? survey.cache_dirs : []).map((d: Json) => ({ ...d, owner: ownerOf(`~/.cache/${d.name}`) }))
+  const cacheDirs = (Array.isArray(survey.cache_dirs) ? survey.cache_dirs : []).map((d: Json) => ({ ...d, keep: keepIn("~/.cache", d.name) }))
   const hermes = survey.hermes ? hermesCandidates(survey.hermes, survey.now) : { candidates: [] }
   return {
     blocked,
@@ -388,6 +415,7 @@ export function classify(survey: Json, target: Pick<Target, "host" | "uid" | "st
     paths,
     // 조사는 서버에 있는 경로만 낸다. 적힌 경로가 거기 없으면 지키려던 곳이 아닐 수 있다
     owned_missing: Array.isArray(survey.paths) ? owned.map((o) => o.path).filter((path) => !rows.some((p) => p.owner && p.path === path)) : [],
+    owned_unsure: unsurePaths(owned, survey.owned_links),
     home_dirs: homeDirs,
     cache_dirs: cacheDirs,
     trash,
@@ -512,6 +540,10 @@ export function report(survey: Json, target: Pick<Target, "label" | "state" | "c
   for (const p of c.paths)
     out.push(`- [${p.grade}${p.sudo ? ", sudo" : ""}] ${p.path}: ${human(p.size)}${p.complete ? "" : " (권한 없는 곳 제외)"}. ${p.reason}${p.command && !p.sudo ? `. 명령: ${p.command}` : ""}`)
   for (const path of c.owned_missing) out.push(`- 지킬 경로가 서버에 없다: ${path}. 설정의 owned_paths 에 오타가 있는지, 볼 권한이 없거나 한글의 저장 방식(NFC, NFD)이 다른지 확인한다`)
+  for (const path of c.owned_unsure)
+    out.push(
+      `- 지킬 경로가 어디를 거치는지 확인하지 못했다: ${path}. 통째로 비우거나 지우는 자리를 모두 남긴다. 링크가 서로를 가리키거나 UTF-8 이 아닌 이름을 가리키면 고치고, 볼 권한이 없으면 볼 수 있는 상위 폴더까지만 적는다. 서버에 Node 24 이상이 없으면 링크 대신 실제 경로를 적는다. 모두 아니면 다시 조사한다`,
+    )
   if (target.config) reportConfigPaths(out, survey, c)
   out.push("\n## 휴지통 (확인 필요, 오늘 옮긴 것은 권하지 않는다)")
   for (const t of c.trash) out.push(`- ${t.name}: ${human(t.size)}, 옮긴 시각 ${t.moved || "모름"}${t.keep ? `. ${t.keep}` : ""}`)
@@ -541,7 +573,7 @@ function reportConfigPaths(out: string[], survey: Json, c: Json): void {
   for (const d of c.home_dirs) out.push(`- [${d.grade}${d.copy ? ", 사본" : ""}] ~/${d.name}: ${human(d.size)}. ${d.reason}`)
   if (!c.home_dirs.length && !err(survey.home_dirs)) out.push("- 없음")
   out.push("\n## ~/.cache 하위 (확인 필요)")
-  for (const d of c.cache_dirs.slice(0, 15)) out.push(`- ${d.owner ? "[유지] " : ""}${d.name}: ${human(d.size)}${d.owner ? `. ${d.owner} 가 소유한다` : ""}`)
+  for (const d of c.cache_dirs.slice(0, 15)) out.push(`- ${d.keep ? "[유지] " : ""}${d.name}: ${human(d.size)}${d.keep ? `. ${d.keep}` : ""}`)
 }
 
 function reportGit(out: string[], survey: Json, c: Json): void {

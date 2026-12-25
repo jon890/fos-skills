@@ -204,9 +204,10 @@ function sampleSurvey(root: string) {
       ],
     },
     cache_dirs: [],
+    owned_links: { "~/ci/logs": [] },
     trash: [],
     journal: "1.2G",
-    snaps: [{ name: "core", revision: "17", size: 1 }],
+    snaps: [{ name: "core", revision: "17", size: 1, homes: [] }],
     git: {
       cwd_check: "완료",
       repos: [

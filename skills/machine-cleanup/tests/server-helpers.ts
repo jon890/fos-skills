@@ -44,6 +44,8 @@ export class FakeServer {
   // 링크와 가리키는 실제 경로
   links = new Map<string, string>()
   snaps = "Name Version Rev Tracking Publisher Notes\n"
+  // 다른 사용자의 홈에 있는 snap 데이터(server_survey.ts 의 SNAP_HOMES 의 출력)
+  snapHomes = ""
   // 접속하지 못하거나 잠금을 얻지 못할 때의 종료 코드
   refuse: number | null = null
   lockRefuse: number | null = null
@@ -148,6 +150,7 @@ export class FakeServer {
     if (script.includes("ssh_host_")) return { stdout: this.hostKeys }
     if (script.startsWith("command -v")) return { code: this.tools.has(last) ? 0 : 1 }
     if (script.startsWith("[ -e")) return { code: this.exists(last) ? 0 : 1 }
+    if (script.includes("/snap/$1/$2")) return { stdout: this.snapHomes }
     if (script.includes("/status")) return { stdout: "Name:\tjava\nPid:\t10\nVmSwap:\t  2048 kB\nName:\tidle\nPid:\t11\nVmSwap:\t 0 kB\n" }
     return { code: 127 }
   }
