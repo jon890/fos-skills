@@ -842,9 +842,22 @@ const skipAsks: [string, ReadinessAsk][] = [
   ["직접 머지", full],
   ["상주 루프", loop],
 ]
-function judgeSkip(ask: ReadinessAsk, rows: unknown[], author: { login: string; bot: boolean } | null, review = skipReview) {
+function judgeSkip(
+  ask: ReadinessAsk,
+  rows: unknown[],
+  author: { login: string; bot: boolean } | null,
+  review = skipReview,
+  foreignCommits: FactValues["foreignCommits"] = { ok: true, value: null },
+  more: FactValues = {},
+) {
   // 리뷰 조건만 보도록 ci 조건의 체크는 통과로 둔다. 이전 커밋의 한도 기록은 없다
-  const facts: FactValues = { reviewRollup: { ok: true, value: rows, head: HEAD }, inheritedReviewQuota: { ok: true, value: [] }, ...(author ? { author: { ok: true, value: author } } : {}) }
+  const facts: FactValues = {
+    reviewRollup: { ok: true, value: rows, head: HEAD },
+    inheritedReviewQuota: { ok: true, value: [] },
+    ...(author ? { author: { ok: true, value: author } } : {}),
+    foreignCommits,
+    ...more,
+  }
   return judgeReadiness(snap(facts), { ...policy, review }, ask)
 }
 
@@ -938,6 +951,7 @@ test("건너뛴 리뷰를 인정해도 미해결 스레드와 충돌은 그대�
   const facts: FactValues = {
     reviewRollup: { ok: true, value: [reviewRow("SKIPPED")], head: HEAD },
     author: { ok: true, value: releaseBot },
+    foreignCommits: { ok: true, value: null },
     threads: { ok: true, value: "1" },
     mergeable: { ok: true, value: "CONFLICTING" },
   }
@@ -945,4 +959,55 @@ test("건너뛴 리뷰를 인정해도 미해결 스레드와 충돌은 그대�
     judgeReadiness(snap(facts), { ...policy, review: skipReview }, full).reasons.map((r) => r.kind),
     ["threads", "conflict"],
   )
+})
+
+// 봇의 PR 에 섞인 다른 사람의 커밋. 앞 커밋 bbbbbbbb 는 worker 커밋보다 앞이라 heads 에 없다
+const mixed = { reason: "다른 작성자(worker)의 커밋 cccccccc 이 섞였다", unsure: false, heads: [HEAD, "d".repeat(40)] }
+const botReceipt = (commit: string, over: object = {}) => ({ body: "", at: "2026-12-25T00:00:00Z", commit, receiptBot: "codex", ...over })
+const skipWithBot = { ...skipReview, trustedBots: [{ login: "codex", receiptMarker: "표지", reviewedCommit: /(x)/ }] } as typeof skipReview
+
+for (const [who, ask] of skipAsks) {
+  test(`${who}: 정한 봇의 PR 이어도 봇이 아닌 커밋이 섞였으면 건너뛴 리뷰를 인정하지 않고 커밋을 적는다`, () => {
+    const judged = judgeSkip(ask, [reviewRow("SKIPPED")], releaseBot, skipReview, { ok: true, value: mixed })
+    assert.deepEqual(
+      judged.reasons.map((r) => [r.code, r.text]),
+      [["review-missing", "봇이 아닌 커밋이 있어 리뷰가 필요하다(다른 작성자(worker)의 커밋 cccccccc 이 섞였다). HEAD aaaaaaaa 에 리뷰 체크(Review) 성공이 없다"]],
+    )
+    assert.deepEqual([judged.basis, judged.notes], [null, []])
+    assert.deepEqual(judgeSkip(ask, [reviewRow("SUCCESS")], releaseBot, skipReview, { ok: true, value: mixed }).reasons, [])
+  })
+
+  test(`${who}: 봇의 것인지 확인하지 못한 커밋도 리뷰를 기다린다`, () => {
+    const judged = judgeSkip(ask, [reviewRow("SKIPPED")], releaseBot, skipReview, { ok: true, value: { reason: "커밋이 250개 이상이다", unsure: true, heads: [HEAD] } })
+    assert.match(judged.reasons[0]?.text ?? "", /^봇의 것인지 확인하지 못한 커밋이 있어 리뷰가 필요하다\(커밋이 250개 이상이다\)/)
+  })
+
+  test(`${who}: 봇이 아닌 커밋이 섞인 PR 은 그 커밋까지 확인한 봇 영수증만 인정한다`, () => {
+    const codes = (value: object) =>
+      judgeSkip(ask, [reviewRow("SKIPPED")], releaseBot, skipWithBot, { ok: true, value: mixed }, { receipts: { ok: true, value: value as never } }).reasons.map((r) => r.code)
+    assert.deepEqual(codes({ receipts: [botReceipt(HEAD)] }), [])
+    // 기준 브랜치만 합치기 전 커밋의 리뷰다
+    assert.deepEqual(codes({ receipts: [botReceipt("d".repeat(40), { earlier: true })] }), [])
+    assert.deepEqual(codes({ receipts: [botReceipt("b".repeat(40), { earlier: true })] }), ["review-missing"])
+    // 상한에 닿아 코디네이터가 확인 댓글로 넘긴 PR 이다
+    assert.deepEqual(codes({ receipts: [botReceipt(HEAD, { capAck: true, capConfirmed: true })] }), [])
+    assert.deepEqual(codes({ rejected: "봇이 지적을 남겼다" }), ["review-wait"])
+  })
+
+  test(`${who}: 커밋 목록을 읽지 못하면 통과시키지 않고 조회 실패로 막는다`, () => {
+    const judged = judgeSkip(ask, [reviewRow("SKIPPED")], releaseBot, skipReview, { ok: false, error: "#7 의 커밋 작성자를 확인하지 못했다: HTTP 502" })
+    assert.deepEqual(
+      judged.reasons.map((r) => [r.code, r.text]),
+      [["lookup", "#7 의 커밋 작성자를 확인하지 못했다: HTTP 502"]],
+    )
+  })
+}
+
+test("커밋 목록은 목록에 있는 봇의 건너뛴 리뷰를 인정하려 할 때만 읽는다", () => {
+  const need = (rows: unknown[], author: { login: string; bot: boolean }, review = skipReview) => judgeSkip(full, rows, author, review, undefined, { foreignCommits: undefined }).need
+  assert.deepEqual(need([reviewRow("SKIPPED")], releaseBot), ["foreignCommits"])
+  assert.deepEqual(need([reviewRow("SUCCESS")], releaseBot), [])
+  assert.deepEqual(need([reviewRow("FAILURE")], releaseBot), [])
+  assert.deepEqual(need([reviewRow("SKIPPED")], { login: "app/other-bot", bot: true }), [])
+  assert.deepEqual(need([reviewRow("SKIPPED")], releaseBot, { checks: ["Review"], maxRounds: 5 }), [])
 })

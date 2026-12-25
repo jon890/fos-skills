@@ -1,9 +1,11 @@
 // 머지 전 검사와 머지 큐가 봇 리뷰가 끝나기를 기다리는 공통 경로.
 
-import type { Reason } from "../../core/merge-readiness.ts"
+import { reviewsAny } from "../../core/merge-readiness.ts"
+import type { Reason, ReadinessSnapshot } from "../../core/merge-readiness.ts"
 import type { TrustedReviewBot } from "../../core/auto-merge.ts"
 import { autoMergeConfig, DEFAULT_GATE_REVIEW_REQUEST_AFTER_SEC, DEFAULT_REVIEW_MAX_ROUNDS } from "../../core/auto-merge.ts"
 import { loadConfig } from "../../lib/config.ts"
+import { acceptedHeads } from "../../lib/pr/merge-readiness.ts"
 import { queuePollSeconds } from "../../lib/github/gh-budget.ts"
 import { botRereviewAwaited, botReviewInProgress, declinedFindingIds, judgeTrustedBotReviews, loadBotReviewSnapshot, openedByBot, reviewCapLine, reviewRounds } from "../../lib/review/review-bot.ts"
 import { requestBotReview } from "../../lib/review/review-request.ts"
@@ -17,9 +19,10 @@ export type ReviewWaitResult = { reasons: GateReason[]; notes: string[]; pending
 
 // 머리 주석의 「봇 리뷰 대기」. 더 기다리면 풀릴 수 있는 리뷰 이유만 남았는가
 // 머지 큐에서 봇이 연 PR 에 요청도 영수증도 없으면 request 다. 버전 봇 PR 처럼 작성자가 리뷰 요청을 달 주체가 없다
-type ReviewWaitStatus = { status: "wait" | "rereview" | "refresh" | "request" | "stop" } | { status: "cap"; rounds: number; limit: number; needsCoordinator?: true }
+// rereview 의 request 는 리뷰를 요청할 주체가 없는 PR 이라 큐가 요청해야 한다는 뜻이다
+type ReviewWaitStatus = { status: "wait" | "refresh" | "request" | "stop" } | { status: "rereview"; request: boolean } | { status: "cap"; rounds: number; limit: number; needsCoordinator?: true }
 
-function reviewWaitState(state: StepState, reasons: readonly Reason[], bots: readonly TrustedReviewBot[], gate: boolean, maxRounds: number): ReviewWaitStatus {
+function reviewWaitState(state: StepState, reasons: readonly Reason[], bots: readonly TrustedReviewBot[], gate: boolean, maxRounds: number, heads: readonly string[] | undefined): ReviewWaitStatus {
   const ready = reasons.filter((r) => r.stage === "ready")
   if (!gate && reasons.some((r) => r.stage === "merge")) return { status: "stop" }
   if (ready.length === 0 || !ready.every((r) => r.kind === "review")) return { status: "stop" }
@@ -33,17 +36,21 @@ function reviewWaitState(state: StepState, reasons: readonly Reason[], bots: rea
   if (counted.capped && counted.lastHasFindings) return { status: "cap", rounds: counted.rounds, limit: counted.limit }
   if (botRereviewAwaited(p.ph, snapshot.data, bots, allowed, maxRounds)) {
     if (gate && counted.capped) return { status: "cap", rounds: counted.rounds, limit: counted.limit, needsCoordinator: true }
-    return { status: "rereview" }
+    // 봇 PR 에 섞인 커밋이 앞 리뷰의 지적을 고쳤다. 루프는 봇 PR 에 재리뷰를 요청하지 않는다
+    return { status: "rereview", request: heads !== undefined && !gate && openedByBot(snapshot.data) }
   }
   const judged = judgeTrustedBotReviews(p.ph, snapshot.data, bots, allowed, maxRounds)
-  if (!judged.ok) return { status: judged.pending ? "wait" : "stop" }
+  if (!judged.ok) {
+    if (judged.pending) return { status: "wait" }
+    return { status: heads && judged.unlisted && !gate && openedByBot(snapshot.data) ? "request" : "stop" }
+  }
   if (bots.some((bot) => botReviewInProgress(p.ph, snapshot.data, bot))) return { status: "wait" }
-  if (judged.receipts.length > 0) return { status: "refresh" }
+  if (judged.receipts.some((note) => !heads || reviewsAny(note, heads))) return { status: "refresh" }
   return { status: !gate && openedByBot(snapshot.data) && ready.some((r) => r.code === "review-missing") ? "request" : "stop" }
 }
 
 // 머리 주석의 「봇 리뷰 대기」. 한도 안에 풀리지 않으면 pending 이유를 붙여 돌려준다
-export async function waitReview<T extends ReviewWaitResult & { reasons: Reason[] }>(
+export async function waitReview<T extends ReviewWaitResult & { reasons: Reason[]; snapshot?: ReadinessSnapshot }>(
   stepContext: StepContext,
   state: StepState,
   first: T,
@@ -76,7 +83,8 @@ export async function waitReview<T extends ReviewWaitResult & { reasons: Reason[
   const stop = async () => (attempt > 0 && readiness.reasons.some((r) => r.kind === "review") ? await read() : readiness)
   for (;;) {
     refuseWhenStopping(state.p.n)
-    const decided = reviewWaitState(state, readiness.reasons, bots, Boolean(gate), maxRounds)
+    const heads = acceptedHeads(readiness.snapshot)
+    const decided = reviewWaitState(state, readiness.reasons, bots, Boolean(gate), maxRounds, heads)
     const status = decided.status
     // 진행 표시를 따로 읽는 사이 리뷰가 끝났으면 최신 영수증으로 한 번 더 판정한다.
     if (status === "refresh") return await read()
@@ -88,11 +96,12 @@ export async function waitReview<T extends ReviewWaitResult & { reasons: Reason[
       return { ...readiness, reasons: [reason, ...readiness.reasons] }
     }
     if (status === "stop") return await stop()
-    if (status === "request") {
-      if (botPrRequested || !bots.some((bot) => bot.requestComment)) return await stop()
+    const canRequestHere = !botPrRequested && bots.some((bot) => bot.requestComment)
+    if (status === "request" && !canRequestHere) return await stop()
+    if (status === "request" || (decided.status === "rereview" && decided.request && canRequestHere)) {
       botPrRequested = true
       const p = state.p
-      const result = requestBotReview(state.repoDir, { host: p.apiHost, slug: `${p.owner}/${p.repo}`, number: p.n }, p.ph, bots, "loop", maxRounds)
+      const result = requestBotReview(state.repoDir, { host: p.apiHost, slug: `${p.owner}/${p.repo}`, number: p.n }, p.ph, bots, "loop", maxRounds, { heads })
       if (result.kind === "capped") {
         log(reviewCapLine(p.n, result.rounds, result.limit))
         if (result.judgment) return await read()
@@ -100,8 +109,9 @@ export async function waitReview<T extends ReviewWaitResult & { reasons: Reason[
       }
       if (result.kind === "failed" || result.kind === "exhausted") process.stderr.write(`경고: #${p.n} ${result.reason}\n`)
       if (result.kind === "skip" || result.kind === "already" || result.kind === "quota") noteSkip(p.n, result.reason)
-      if (result.kind !== "posted") return await stop()
-      log(`BOT-REVIEW-REQUEST #${p.n} ${p.ph.slice(0, 8)}`)
+      // 재리뷰는 앞서 한 요청의 결과가 올 수 있어 새로 달지 않았어도 기다린다
+      if (result.kind !== "posted" && (status === "request" || result.kind === "exhausted")) return await stop()
+      if (result.kind === "posted") log(`BOT-REVIEW-REQUEST #${p.n} ${p.ph.slice(0, 8)}`)
     }
     if (state.mode === "quick") {
       // 이미 머지 전 명령을 낸 HEAD 면 걸린 이유를 돌려줘 보류하게 한다(gate.ts 의 holdWith). 제 차례에 다시 보면 명령이 같은 HEAD 에서 두 번 돈다
@@ -117,7 +127,7 @@ export async function waitReview<T extends ReviewWaitResult & { reasons: Reason[
     if (canRequest && (status === "rereview" || requestChecked)) untilRequest = 0
     if (untilRequest <= 0 && left > 0 && !capHeld) {
       const p = state.p
-      const result = requestBotReview(state.repoDir, { host: p.apiHost, slug: `${p.owner}/${p.repo}`, number: p.n }, p.ph, bots, "gate", maxRounds)
+      const result = requestBotReview(state.repoDir, { host: p.apiHost, slug: `${p.owner}/${p.repo}`, number: p.n }, p.ph, bots, "gate", maxRounds, { heads })
       requestChecked = true
       if (result.kind === "capped") {
         log(reviewCapLine(p.n, result.rounds, result.limit))
