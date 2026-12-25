@@ -116,7 +116,9 @@ class Disk {
       ? this.f.delete("trash", "--apply", "old.zip")
       : kind === "캐시"
         ? this.f.delete("cache", "--apply", "npm")
-        : this.f.delete("worktrees", "--survey", this.f.file("git.json"), "--apply", this.wt)
+        : kind === "pnpm 캐시"
+          ? this.f.delete("cache", "--apply", "pnpm")
+          : this.f.delete("worktrees", "--survey", this.f.file("git.json"), "--apply", this.wt)
 }
 
 const linked = (path: string): boolean => {
@@ -209,16 +211,20 @@ describe("지킬 경로가 거치는 링크", () => {
     assert.deepEqual(d.f.json("clearance.json").worktrees, [])
   })
 
-  test("npm 캐시의 안쪽 폴더가 지킬 폴더 안의 링크면 npm 캐시를 비우지 않는다", async () => {
-    const d = new Disk()
-    const inner = join(d.home, ".npm/_cacache")
-    renameSync(inner, d.at("data/npm"))
-    d.link(d.at("data/npm"), inner)
-    const { places } = await d.owned(d.at("data")).places()
-    assert.deepEqual(
-      places,
-      ALL.filter((p) => p !== "npm 캐시"),
-    )
+  test("npm 이나 pnpm 캐시의 안쪽 폴더가 지킬 폴더 안의 링크면 그 캐시를 비우지 않는다", async () => {
+    for (const [name, place] of [
+      ["npm 캐시", ".npm/_cacache"],
+      ["pnpm 캐시", ".local/share/pnpm/store"],
+    ]) {
+      const d = new Disk()
+      renameSync(join(d.home, place), d.at("data/inner"))
+      d.link(d.at("data/inner"), join(d.home, place))
+      const { places } = await d.owned(d.at("data")).places()
+      assert.deepEqual(
+        places,
+        ALL.filter((p) => p !== name),
+      )
+    }
   })
 
   test("owned_paths 가 없거나 링크를 거치지 않으면 모두 그대로 후보다", async () => {
@@ -245,6 +251,41 @@ describe("관리자 명령", () => {
     const d = new Disk().snap()
     d.link("/var/snap/core/16/none", d.at("ops/current"))
     assert.doesNotMatch((await d.owned(d.at("ops/current/pid")).places()).text, snap)
+  })
+
+  test("다른 사용자의 홈에 그 리비전의 데이터가 있거나 볼 권한이 없고, 지킬 경로가 그곳이면 snap 을 지우는 명령을 내지 않는다", async () => {
+    const text = async (homes: string, ...owned: string[]): Promise<string> => {
+      const d = new Disk().snap()
+      d.f.server.snapHomes = homes
+      // /root 는 안을 볼 수 없다
+      const before = d.f.server.before
+      d.f.server.before = (argv) => {
+        const last = argv.at(-1)!
+        if (argv[0] === "readlink" && last.startsWith("/root/")) return { code: 1 }
+        return argv[0] === "sh" && argv[2].startsWith("[ -e") && last === "/root" ? { code: 0 } : before(argv)
+      }
+      return (await d.owned(...owned).places()).text
+    }
+    const there = "=/home/user/snap/core/16\0"
+    for (const path of ["/home/user", "/home/user/snap/core/16/keep"]) assert.doesNotMatch(await text(there, path), snap, path)
+    assert.doesNotMatch(await text("?/root/snap/core/16\0", "/root/snap/core"), snap)
+    // 데이터가 없는 것이 확인된 홈과, 볼 수 없지만 지킬 경로와 겹치지 않는 홈은 막지 않는다
+    assert.match(await text("", "/home/user"), snap)
+    assert.match(await text("?/root/snap/core/16\0", "/home/user"), snap)
+  })
+
+  test("다른 사용자의 홈을 조사하지 못했으면 홈 안의 경로를 지키는 서버에서 snap 을 지우는 명령을 내지 않는다", async () => {
+    const d = new Disk().snap()
+    const before = d.f.server.before
+    d.f.server.before = (argv) => (argv[0] === "sh" && argv[2].includes("/snap/$1/$2") ? { code: 1 } : before(argv))
+    assert.doesNotMatch((await d.owned("/home/user/keep").places()).text, snap)
+    assert.match((await d.owned("/opt/none").places()).text, snap)
+  })
+
+  test("다른 사용자의 snap 폴더가 지킬 폴더 안의 링크면 snap 을 지우는 명령을 내지 않는다", async () => {
+    const d = new Disk().snap().real("/home/user/snap/core/16", "/opt/ci/core/16")
+    d.f.server.snapHomes = "=/home/user/snap/core/16\0"
+    assert.doesNotMatch((await d.owned("/opt/ci").places()).text, snap)
   })
 
   test("/snap 이 다른 곳의 링크고 지킬 경로가 그곳이면 snap 을 지우는 명령을 내지 않는다", async () => {
@@ -354,6 +395,8 @@ describe("조사한 뒤에 생긴 링크", () => {
   test("조사한 뒤 정리할 자리가 지킬 경로를 품은 폴더의 링크로 바뀌면 삭제를 거부한다", async () => {
     for (const [kind, place] of [
       ["캐시", ".npm"],
+      ["캐시", ".npm/_cacache"],
+      ["pnpm 캐시", ".local/share/pnpm/store"],
       ["휴지통", ".local/share/Trash/files"],
     ]) {
       const d = new Disk()
@@ -362,8 +405,8 @@ describe("조사한 뒤에 생긴 링크", () => {
       d.link(d.at("big"), join(d.home, place))
       const r = await d.remove(kind)
       assert.equal(r.code, 5, r.stdout)
-      assert.match(r.stderr, /배포 가 소유한다\(owned_paths\)/)
-      assert.deepEqual([d.f.server.text("rm -rf"), d.f.server.text("npm cache")], [[], []])
+      assert.ok(r.stderr.includes(`배포 가 소유한다(owned_paths): ~/${place}`), r.stderr)
+      assert.deepEqual([d.f.server.text("rm -rf"), d.f.server.text("npm cache"), d.f.server.text("pnpm store")], [[], [], []])
     }
   })
 

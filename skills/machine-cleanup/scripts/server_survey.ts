@@ -37,6 +37,16 @@ export const COMMON_HOME_PATHS = [TRASH, "~/.npm"]
 // 설정 파일이 있는 서버에서만 보는 자리
 export const CONFIG_HOME_PATHS = ["~/.local/share/pnpm", "~/.cache"]
 const EXISTS = '[ -e "$1" ] || [ -L "$1" ]'
+// 사용자마다 홈에 둔 snap 리비전의 데이터. 있으면 `=경로`, 볼 권한이 없어 있는지 모르면 `?경로` 를 낸다. 없는 것이 확인되면 내지 않는다
+export const SNAP_HOMES = `if [ -e "$3" ] && [ ! -r "$3" ]; then printf '?%s\\0' "$3"; fi
+for h in "$3"/* "$4"; do
+  [ -e "$h" ] || continue
+  at="$h/snap/$1/$2"
+  if [ -e "$at" ] || [ -L "$at" ]; then printf '=%s\\0' "$at"; continue; fi
+  d="$at"
+  while [ ! -e "$d" ] && [ ! -L "$d" ]; do d="\${d%/*}"; done
+  [ -x "$d" ] || printf '?%s\\0' "$at"
+done`
 const DU_SEC = 600
 const SWAP_TOP = 10
 const TOOLS = ["docker", "npm", "pnpm", "journalctl", "snap", "timeout", "nice"]
@@ -422,11 +432,19 @@ export class Surveyor {
     return parseJournal((await this.s.text(["journalctl", "--disk-usage"])) ?? "")
   }
 
+  private async snapHomes(snap: Json): Promise<Json> {
+    const done = await this.s.run(["sh", "-c", SNAP_HOMES, "sh", snap.name, snap.revision, "/home", "/root"])
+    if (done.failure || done.code !== 0) return {}
+    const found = done.stdout.split("\0")
+    const of = (mark: string): string[] => found.filter((line) => line.startsWith(mark)).map((line) => line.slice(1))
+    return { homes: of("="), unseen_homes: of("?") }
+  }
+
   async snaps(): Promise<Json[]> {
     return Promise.all(
       parseSnaps((await this.s.text(["snap", "list", "--all"])) ?? "").map(async (s) => {
         const size = await this.s.text(["stat", "-c", "%s", `/var/lib/snapd/snaps/${s.name}_${s.revision}.snap`])
-        return { ...s, size: size === null ? null : Number(size) }
+        return { ...s, size: size === null ? null : Number(size), ...(this.config?.owned_paths ? await this.snapHomes(s) : {}) }
       }),
     )
   }
@@ -453,9 +471,17 @@ const plainIn = (target: Target, path: string): string =>
     .replace(/\/+/g, "/")
     .replace(/(.)\/$/, "$1")
 
-// 설정의 owned_paths 와 정리할 자리의 실제 경로. 확인하지 못한 것은 null 이다
+// 설정의 owned_paths 와 정리할 자리의 실제 경로. 확인하지 못한 것은 null 이다.
+// 볼 권한이 없는 다른 사용자의 홈은 구하지 않고 적힌 자리만 비교한다. 모두 null 이면 snap 이 늘 남는다
 export async function realPaths(s: Session, target: Target, snaps: Json[] = []): Promise<RealPaths> {
-  const paths = ["~", "~/.cache", ...SYSTEM_PATHS, ...Object.values(WHOLE).flat(), ...snaps.flatMap(snapPlaces), ...target.config!.owned_paths.map((o: Json) => o.path)]
+  const paths = [
+    "~",
+    "~/.cache",
+    ...SYSTEM_PATHS,
+    ...Object.values(WHOLE).flat(),
+    ...snaps.flatMap((snap) => snapPlaces({ ...snap, unseen_homes: [] })),
+    ...target.config!.owned_paths.map((o: Json) => o.path),
+  ]
   return Object.fromEntries(await Promise.all(paths.map(async (p) => [p, await realOf(s, plainIn(target, p))])))
 }
 

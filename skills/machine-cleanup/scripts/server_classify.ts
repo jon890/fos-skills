@@ -332,12 +332,14 @@ export const WHOLE: Record<string, string[]> = {
   "/var/cache/apt": ["/var/cache/apt", "/var/cache/apt/archives"],
   "/var/log/journal": ["/var/log/journal", "/run/log/journal"],
 }
-// `snap remove --revision` 이 지우는 자리
+// `snap remove --revision` 이 지우는 자리. 다른 사용자의 홈에 있는 것도 지운다. 그 자리(homes)를 조사하지 못했으면 홈 전체를 본다
 export const snapPlaces = (s: Json): string[] => [
   `/snap/${s.name}/${s.revision}`,
   `/var/snap/${s.name}/${s.revision}`,
   `~/snap/${s.name}/${s.revision}`,
   `/var/lib/snapd/snaps/${s.name}_${s.revision}.snap`,
+  ...(s.homes ?? ["/home", "/root"]),
+  ...(s.unseen_homes ?? []),
 ]
 const kept = (reason: string): Grade => ({ grade: "유지", reason })
 

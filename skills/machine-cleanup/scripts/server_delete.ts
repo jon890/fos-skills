@@ -42,7 +42,7 @@ import { TOOL_CACHES, TRASH, WHOLE } from "./server_classify.ts"
 import { realPaths, straightOnly } from "./server_survey.ts"
 import { sourcesDigest } from "./server_target.ts"
 import { foreignEngine, isConfigured, parseRef, RECENT_SEC, recentPulls, taggedAt } from "./lib/image_refs.ts"
-import { keepReason } from "./lib/owned_paths.ts"
+import { keepReason, pathOwner } from "./lib/owned_paths.ts"
 import type { Json } from "./lib/server_config.ts"
 import { probe } from "./lib/server_probe.ts"
 import { type Clearance, digest, hasNode, loadTarget, readClearance, type Target } from "./lib/server_state.ts"
@@ -141,8 +141,11 @@ async function ownedNow(s: Session, target: Target, places: string[]): Promise<s
   if (!owned.length) return null
   const reals = await realPaths(s, target)
   const links = hasNode(target) ? surveyAgain(target, "--only-owned")?.owned_links : straightOnly(target, reals)
-  const reason = keepReason(places, owned, target.home, true, reals, links)
-  return reason && `${reason}(owned_paths)`
+  for (const place of places) {
+    const owner = pathOwner(place, owned, target.home, true, reals, links)
+    if (owner !== null) return `${owner} 가 소유한다(owned_paths): ${place}`
+  }
+  return keepReason(places, owned, target.home, true, reals, links)
 }
 
 async function images(s: Session, items: string[], apply: boolean, graceSec: number, refs: string[]): Promise<number> {
