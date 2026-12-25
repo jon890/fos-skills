@@ -489,17 +489,16 @@ test("줄을 고치지 않고 바로 되돌리면 줄이 모두 머지된 항목
 
 test("결정 필요 항목을 닫은 머지 반영은 뒤에 줄을 고쳤어도 되돌리면 다시 결정 필요로 돌아온다", () => {
   const close: BoardOp = { kind: "feature-advance", id: "a", pr: "70", done: "", status: "done", guard: {}, auto: merge70 }
-  for (const [fix, rows] of [
-    [detach(2, "88"), ["77m", "60m"]],
-    [move(1, "88"), ["77m 88m", "60m"]],
+  for (const [fix, last, rows] of [
+    [detach(2, "88"), undefined, ["77m", "60m"]],
+    [move(1, "88"), 88, ["77m 88m", "60m"]],
   ] as const) {
     seed({ status: "decide", pr: 70, "merged-pr": "60, 77, 88", progress: "1안과 2안", "pr-rows": [row(1, merged(77)), row(2, merged(60), merged(88))] })
     ok(close)
     ok(fix)
     assert.equal(state()[0], "done")
     ok(undo)
-    const [status, , worktree, prs] = state()
-    assert.deepEqual([status, worktree, prs, readBoard(file).items[0].progress], ["decide", "w", rows, "1안과 2안"])
+    assert.deepEqual([...state(), readBoard(file).items[0].progress], ["decide", last, "w", rows, "1안과 2안"])
   }
 })
 

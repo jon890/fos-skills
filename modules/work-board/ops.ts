@@ -1463,7 +1463,7 @@ function apply(a: A, board: Board, warn: Warn, now: Date): boolean | OpValue | U
         if (!("status" in before)) item.status = "doing"
       } else if (record.rowsFixed && before.status !== "decide" && absorbedIds(item).length === 0) {
         // 줄을 고쳐 이 반영이 없었어도 끝났을 항목이 됐으면 다시 열지 않는다. 줄을 고치지 않았으면 기록대로 돌린다.
-        // decide 항목은 줄이 모두 머지돼도 스스로 끝나지 않으므로(settleStatus) 이 반영이 없었으면 decide 로 남는다
+        // decide 항목은 PR 줄이 모두 머지된 것만으로 끝나지 않으므로(settleStatus) 줄을 고쳤어도 기록대로 decide 로 돌린다
         item.status = "done"
         if ("worktree" in before) delete item.worktree
       }
