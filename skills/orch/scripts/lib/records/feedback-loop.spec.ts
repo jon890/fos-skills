@@ -5,7 +5,7 @@
 import assert from "node:assert/strict"
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
-import { join } from "node:path"
+import { join, relative } from "node:path"
 import { afterEach, beforeEach, test as nodeTest } from "node:test"
 import { MemoryGit } from "../../../../../modules/testkit/git-memory.ts"
 import { main as orch } from "../../../bin/orch.ts"
@@ -16,7 +16,20 @@ import { main as feedbackCandidates } from "../../feedback/feedback-candidates.t
 import type { GhCall } from "../github/gh-port.ts"
 import { withGhCall } from "../github/gh-port.ts"
 import type { RunResult } from "../proc.ts"
-import { collectFeedback, feedbackRepos, finishedLocal, localFeedbackCount, notifyFeedback, prResult, releasedVersion, saveStatus, sentMarker, trashFinished, versionResult } from "./feedback-loop.ts"
+import {
+  collectFeedback,
+  feedbackRepos,
+  finishedLocal,
+  localFeedbackCount,
+  notifyFeedback,
+  pendingFeedback,
+  prResult,
+  releasedVersion,
+  saveStatus,
+  sentMarker,
+  trashFinished,
+  versionResult,
+} from "./feedback-loop.ts"
 import { type Candidate, duplicateOf, parse, render } from "./feedback.ts"
 
 let root: string, core: string, local: string, merged: string
@@ -49,9 +62,11 @@ function git(repo: string, ...args: string[]): string {
 // 테스트 저장소는 갈래 없이 한 줄이라 첫 부모 경로가 곧 전체 경로다. 범위의 커밋 가운데 그 경로를 바꾼 것을 오래된 것부터 낸다
 function pathLog(args: string[], cwd: string | undefined): RunResult | null {
   if (args[0] !== "log" || !args.includes("--first-parent")) return null
-  const file = args[args.indexOf("--") + 1]
+  // git log 의 경로는 저장소 루트가 아니라 부른 폴더 기준이다
+  const top = mem.run(["rev-parse", "--show-toplevel"], { cwd }).stdout.trim()
+  const file = relative(top, join(cwd ?? top, args[args.indexOf("--") + 1]))
   const range = args.find((a) => a.includes(".."))
-  if (!range || !file) return null
+  if (!range) return null
   const listed = mem.run(["log", "--name-only", "--format=%H", range], { cwd })
   if (listed.code !== 0) return listed
   const touched: string[] = []
@@ -734,4 +749,316 @@ nodeTest("실제 Orca 목록 형식과 읽지 못하는 저장소를 명령에�
   assert.match(done.stdout, /판정할 core 후보/)
   assert.match(done.stdout, /READ-FAIL broken/)
   assert.equal(readFileSync(join(local, ".orch", "feedback", "new.md"), "utf8"), before)
+})
+
+// Orca 에는 저장소와 그 하위 폴더가 따로 등록될 수 있다. 둘은 git 루트가 같아 후보 폴더도 하나다
+const subfolder = (repo: string, name: string): string => {
+  const path = join(repo, "packages", name)
+  mkdirSync(path, { recursive: true })
+  return path
+}
+
+test("저장소와 하위 폴더가 함께 등록되면 후보를 한 번만 모으고 알림도 실패 없이 한 번만 고친다", () => {
+  const sub = { name: "sample-web", path: subfolder(local, "web") }
+  const repos = [{ name: "fos-skills", path: core }, sub, { name: "sample", path: local }]
+  candidate(local, "accepted", "채택 #2", "core 스킬")
+  writeFileSync(join(local, ".orch", "feedback", "old.md"), "옛 메모\n")
+  const collected = collectFeedback(repos)
+  assert.deepEqual(
+    collected.rows.map((row) => [row.repo.name, row.candidate.slug, row.group]),
+    [["sample", "accepted", "보낼 알림"]],
+    "하위 폴더가 먼저 나와도 git 루트로 등록한 쪽을 남긴다",
+  )
+  assert.deepEqual(collected.errors, ["sample\t읽지 못한 후보 형식: old.md"])
+  const asked: string[] = []
+  const lines = notifyFeedback(collected, join(root, "trash"), {
+    findMain: (repo) => {
+      asked.push(repo)
+      return { kind: "main", run: "run", terminal: "terminal", alive: ["run"] }
+    },
+    notifyRun: () => ({ ok: true, id: "message" }),
+  })
+  assert.deepEqual(asked, [local])
+  assert.deepEqual(lines, ["UPDATED sample\taccepted\t반영됨 #2 (1.1.0)", "MESSAGE-SENT sample 1", `TRASHED sample\taccepted\t${join(root, "trash", "sample", "accepted.md")}`])
+})
+
+test("git 루트가 등록되지 않고 하위 폴더 둘만 등록되면 먼저 나온 쪽으로 한 번만 모은다", () => {
+  candidate(local, "new", "후보", "core 스킬")
+  const { rows } = collectFeedback([
+    { name: "fos-skills", path: core },
+    { name: "sample-web", path: subfolder(local, "web") },
+    { name: "sample-api", path: subfolder(local, "api") },
+  ])
+  assert.deepEqual(
+    rows.map((row) => [row.repo.name, row.candidate.slug]),
+    [["sample-web", "new"]],
+  )
+})
+
+test("보드는 하위 폴더가 함께 등록된 저장소의 후보를 한 번만 세고, 루트와 하위 폴더 어느 쪽에서 열어도 자기 후보로 센다", () => {
+  const own = subfolder(core, "tool")
+  const web = subfolder(local, "web")
+  const repos = [
+    { name: "tool", path: own },
+    { name: "fos-skills", path: core },
+    { name: "sample-web", path: web },
+    { name: "sample", path: local },
+  ]
+  candidate(core, "own-core", "후보", "core 스킬")
+  candidate(core, "own-local", "후보", "이 저장소")
+  candidate(local, "core-new", "후보", "core 스킬")
+  candidate(local, "mine", "후보", "이 저장소")
+  candidate(local, "ready", "채택 #2", "core 스킬")
+  collectFeedback(repos)
+  assert.equal(localFeedbackCount(core, repos), 4, "core 후보 둘, 이 저장소 몫 하나, 보낼 알림 하나")
+  assert.equal(localFeedbackCount(local, repos), 1)
+  assert.equal(localFeedbackCount(web, repos), 1)
+})
+
+test("세션 마무리의 후보 목록은 하위 폴더가 함께 등록돼도 후보와 읽지 못한 파일을 한 번만 낸다", () => {
+  const repos = [
+    { name: "tool", path: subfolder(core, "tool") },
+    { name: "fos-skills", path: core },
+    { name: "sample-web", path: subfolder(local, "web") },
+    { name: "sample", path: local },
+  ]
+  candidate(core, "own-core", "후보", "core 스킬")
+  candidate(core, "own-local", "후보", "이 저장소")
+  writeFileSync(join(core, ".orch", "feedback", "old.md"), "옛 메모\n")
+  candidate(local, "core-new", "후보", "core 스킬")
+  const found = pendingFeedback(core, repos)
+  assert.deepEqual(
+    found.rows.map((row) => [row.repo.name, row.candidate.slug]),
+    [
+      ["fos-skills", "own-core"],
+      ["fos-skills", "own-local"],
+      ["sample", "core-new"],
+    ],
+  )
+  assert.deepEqual(
+    found.errors.map((error) => [error.repo.name, error.here]),
+    [["fos-skills", true]],
+  )
+})
+
+test("중복 후보가 대표를 하위 폴더로 등록한 이름으로 적었어도 같은 대표를 찾는다", () => {
+  const trash = join(root, "trash")
+  const repos = [
+    { name: "fos-skills", path: core },
+    { name: "sample", path: local },
+    { name: "sample-web", path: subfolder(local, "web") },
+  ]
+  candidate(local, "rep", "채택 #4", "core 스킬")
+  candidate(core, "live", "기각(중복: sample-web/rep)", "core 스킬")
+  // 하위 폴더 이름으로 알린 옛 대표는 휴지통에서도 그 폴더 이름 아래에 있다
+  mkdirSync(join(trash, "web"), { recursive: true })
+  writeFileSync(join(trash, "web", "gone.md"), readFileSync(candidate(local, "gone", "기각(이유)", "core 스킬"), "utf8"))
+  rmSync(join(local, ".orch", "feedback", "gone.md"))
+  candidate(core, "trashed", "기각(중복: sample-web/gone)", "core 스킬")
+  const rows = collectFeedback(repos, trash).rows.filter((row) => row.repo.name === "fos-skills")
+  assert.deepEqual(
+    rows.map((row) => [row.candidate.slug, row.group, row.resultStatus]),
+    [
+      ["live", "PR 머지 대기", undefined],
+      ["trashed", "보낼 알림", "기각(대표 sample-web/gone: 기각(이유))"],
+    ],
+  )
+})
+
+test("fos-skills 가 하위 폴더로 등록되고 루트가 다른 이름이어도 그 PR 은 플러그인 버전으로 알린다", () => {
+  candidate(core, "rep", "채택 #2", "이 저장소")
+  candidate(core, "dup", "기각(중복: rep)", "core 스킬")
+  const { rows } = collectFeedback([
+    { name: "fos-skills", path: subfolder(core, "tool") },
+    { name: "fos-root", path: core },
+  ])
+  assert.deepEqual(
+    rows.map((row) => [row.repo.name, row.candidate.slug, row.group, row.version]),
+    [
+      ["fos-root", "dup", "보낼 알림", "1.1.0"],
+      ["fos-root", "rep", "저장소 몫", undefined],
+    ],
+  )
+})
+
+test("대표를 적은 이름이 여러 저장소의 하위 폴더에 있으면 그 후보가 실제로 있는 저장소에서 대표를 찾는다", () => {
+  const beta = join(root, "beta")
+  mkdirSync(beta)
+  git(beta, "init", "-q", "-b", "main")
+  const repos = [
+    { name: "fos-skills", path: core },
+    { name: "sample", path: local },
+    { name: "web", path: subfolder(local, "web") },
+    { name: "beta", path: beta },
+    { name: "web", path: subfolder(beta, "web") },
+  ]
+  candidate(beta, "rep", "채택 #4", "core 스킬")
+  candidate(core, "dup", "기각(중복: web/rep)", "core 스킬")
+  const { rows } = collectFeedback(repos)
+  assert.deepEqual(
+    rows.map((row) => [row.repo.name, row.candidate.slug, row.group]),
+    [
+      ["fos-skills", "dup", "PR 머지 대기"],
+      ["beta", "rep", "PR 머지 대기"],
+    ],
+  )
+})
+
+test("하위 폴더와 폴더 이름이 같은 다른 저장소의 휴지통 기록은 대표로 쓰지 않는다", () => {
+  const trash = join(root, "trash")
+  const web = join(root, "web")
+  mkdirSync(web)
+  git(web, "init", "-q", "-b", "main")
+  mkdirSync(join(trash, "web"), { recursive: true })
+  writeFileSync(join(trash, "web", "gone.md"), readFileSync(candidate(web, "gone", "기각(다른 저장소의 이유)", "core 스킬"), "utf8"))
+  rmSync(join(web, ".orch", "feedback", "gone.md"))
+  candidate(local, "dup", "기각(중복: gone)", "core 스킬")
+  const { rows } = collectFeedback(
+    [
+      { name: "fos-skills", path: core },
+      { name: "sample", path: local },
+      { name: "sample-web", path: subfolder(local, "web") },
+      { name: "web", path: web },
+    ],
+    trash,
+  )
+  assert.deepEqual(
+    rows.map((row) => [row.repo.name, row.candidate.slug, row.resultStatus]),
+    [["sample", "dup", "기각(대표 없음: gone)"]],
+  )
+})
+
+// 하위 폴더를 web 으로 등록한 sample 과, 이름도 폴더도 web 인 다른 저장소가 함께 등록된 상황이다
+function webTwins(): { web: string; repos: { name: string; path: string }[]; trash: string; trashAs: (dir: string, slug: string, status: string) => void } {
+  const trash = join(root, "trash")
+  const web = join(root, "web")
+  mkdirSync(web)
+  git(web, "init", "-q", "-b", "main")
+  const repos = [
+    { name: "fos-skills", path: core },
+    { name: "sample", path: local },
+    { name: "web", path: subfolder(local, "web") },
+    { name: "web", path: web },
+  ]
+  const trashAs = (dir: string, slug: string, status: string) => {
+    const file = candidate(join(root, "draft"), slug, status, "core 스킬")
+    mkdirSync(join(trash, dir), { recursive: true })
+    writeFileSync(join(trash, dir, `${slug}.md`), readFileSync(file, "utf8"))
+  }
+  return { web, repos, trash, trashAs }
+}
+const outcome = (rows: ReturnType<typeof collectFeedback>["rows"]) => rows.map((row) => [row.repo.name, row.candidate.slug, row.group, row.resultStatus ?? row.version])
+
+test("대표를 적은 이름의 저장소가 따로 있으면, 하위 폴더를 그 이름으로 등록한 저장소의 같은 이름 후보보다 그 저장소의 휴지통 기록을 쓴다", () => {
+  const { repos, trash, trashAs } = webTwins()
+  trashAs("web", "rep", "반영됨 #2 (1.1.0)")
+  candidate(local, "rep", "기각(중복: web/rep)", "core 스킬")
+  assert.deepEqual(outcome(collectFeedback(repos, trash).rows), [["sample", "rep", "보낼 알림", "1.1.0"]])
+})
+
+test("대표를 적은 이름의 저장소에서 그 파일을 읽지 못하면 다른 저장소의 같은 이름 후보로 판정하지 않고 조회 실패로 남긴다", () => {
+  const { web, repos, trash } = webTwins()
+  mkdirSync(join(web, ".orch", "feedback"), { recursive: true })
+  writeFileSync(join(web, ".orch", "feedback", "rep.md"), "깨진 후보\n")
+  candidate(local, "rep", "기각(중복: web/rep)", "core 스킬")
+  assert.deepEqual(outcome(collectFeedback(repos, trash).rows), [["sample", "rep", "조회 실패", undefined]])
+})
+
+test("여러 저장소가 하위 폴더를 같은 이름으로 등록했으면 후보 자신이 아니라 다른 저장소의 대표를 찾는다", () => {
+  const beta = join(root, "beta")
+  mkdirSync(beta)
+  git(beta, "init", "-q", "-b", "main")
+  candidate(local, "rep", "기각(중복: web/rep)", "core 스킬")
+  candidate(beta, "rep", "채택 #4", "core 스킬")
+  const repos = [
+    { name: "fos-skills", path: core },
+    { name: "sample", path: local },
+    { name: "web", path: subfolder(local, "web") },
+    { name: "beta", path: beta },
+    { name: "web", path: subfolder(beta, "web") },
+  ]
+  const { rows } = collectFeedback(repos)
+  assert.deepEqual(outcome(rows), [
+    ["sample", "rep", "PR 머지 대기", undefined],
+    ["beta", "rep", "PR 머지 대기", undefined],
+  ])
+  writeFileSync(join(beta, ".orch", "feedback", "rep.md"), "깨진 후보\n")
+  assert.deepEqual(outcome(collectFeedback(repos).rows), [["sample", "rep", "조회 실패", undefined]], "읽지 못한 대표는 기각하지 않고 기다린다")
+})
+
+test("하위 폴더의 폴더 이름이 다른 저장소와 겹치면 휴지통에서 자기 저장소의 기록을 먼저 쓴다", () => {
+  const { repos, trash, trashAs } = webTwins()
+  repos[2].name = "sample-web"
+  trashAs("web", "gone", "기각(다른 저장소의 이유)")
+  trashAs("sample", "gone", "반영됨 #2 (1.1.0)")
+  candidate(local, "dup", "기각(중복: sample-web/gone)", "core 스킬")
+  assert.deepEqual(outcome(collectFeedback(repos, trash).rows), [["sample", "dup", "보낼 알림", "1.1.0"]])
+})
+
+test("휴지통의 대표끼리 서로 중복으로 가리키면 대표가 없다고 하지 않고 처음 가리킨 대표의 상태를 알린다", () => {
+  const { repos, trash, trashAs } = webTwins()
+  trashAs("sample", "one", "기각(중복: two)")
+  trashAs("sample", "two", "기각(중복: one)")
+  candidate(local, "dup", "기각(중복: one)", "core 스킬")
+  assert.deepEqual(outcome(collectFeedback(repos, trash).rows), [["sample", "dup", "보낼 알림", "기각(대표 one: 기각(중복: two))"]])
+})
+
+test("서로 중복으로 가리키는 후보는 다른 저장소가 하위 폴더를 같은 이름으로 등록했어도 순환으로 끝낸다", () => {
+  const { web, repos, trash } = webTwins()
+  candidate(web, "a", "기각(중복: b)", "core 스킬")
+  candidate(web, "b", "기각(중복: a)", "core 스킬")
+  candidate(local, "a", "채택 #2", "core 스킬")
+  const rows = collectFeedback(repos, trash).rows.filter((row) => row.repo.name === "web")
+  assert.deepEqual(outcome(rows), [
+    ["web", "a", "보낼 알림", "기각(대표 b: 기각(중복: a))"],
+    ["web", "b", "보낼 알림", "기각(대표 a: 기각(중복: b))"],
+  ])
+})
+
+test("먼저 등록된 하위 폴더의 이름으로 휴지통에 옮겨 둔 옛 대표도 찾는다", () => {
+  const { trash, trashAs } = webTwins()
+  trashAs("web", "gone", "반영됨 #2 (1.1.0)")
+  candidate(local, "dup", "기각(중복: gone)", "core 스킬")
+  const repos = [
+    { name: "fos-skills", path: core },
+    { name: "sample-web", path: join(local, "packages", "web") },
+    { name: "sample", path: local },
+  ]
+  assert.deepEqual(outcome(collectFeedback(repos, trash).rows), [["sample", "dup", "보낼 알림", "1.1.0"]])
+})
+
+test("ORCH_DIR 이 절대경로라 저장소들이 후보 폴더를 함께 써도 대표의 PR 은 적힌 이름의 저장소에서 조회한다", () => {
+  const before = process.env.ORCH_DIR
+  process.env.ORCH_DIR = join(root, "draft", ".orch")
+  try {
+    candidate(join(root, "draft"), "rep", "채택 #2", "이 저장소")
+    candidate(join(root, "draft"), "dup", "기각(중복: sample/rep)", "core 스킬")
+    const asked: unknown[] = []
+    gh = (args, opts) => {
+      asked.push(opts.cwd)
+      return defaultGh(args, opts)
+    }
+    const { rows } = collectFeedback([
+      { name: "fos-skills", path: core },
+      { name: "sample", path: local },
+    ])
+    assert.deepEqual(outcome(rows), [
+      ["fos-skills", "dup", "보낼 알림", undefined],
+      ["fos-skills", "rep", "저장소 몫", undefined],
+    ])
+    assert.deepEqual(asked, [local])
+  } finally {
+    if (before === undefined) delete process.env.ORCH_DIR
+    else process.env.ORCH_DIR = before
+  }
+})
+
+test("따라간 대표가 저장소 이름 없이 다음 대표를 적었으면 이름이 같은 다른 저장소가 아니라 같은 폴더에서 찾는다", () => {
+  const { web, repos, trash } = webTwins()
+  candidate(core, "dup", "기각(중복: web/one)", "core 스킬")
+  candidate(local, "one", "기각(중복: two)", "core 스킬")
+  candidate(local, "two", "반영됨 #2 (1.1.0)", "core 스킬")
+  candidate(web, "two", "기각(관계없는 이유)", "core 스킬")
+  const rows = collectFeedback([repos[0], repos[3], repos[1], repos[2]], trash).rows.filter((row) => row.candidate.slug === "dup")
+  assert.deepEqual(outcome(rows), [["fos-skills", "dup", "보낼 알림", "1.1.0"]])
 })

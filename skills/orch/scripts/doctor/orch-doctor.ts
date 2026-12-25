@@ -336,7 +336,7 @@ import { fragmentDoctorLines } from "../lib/setup/shared-fragments.ts"
 import { isRegistered, loopStatus, readLoop, recheckMs, registeredRuns } from "../lib/coordinator/loop.ts"
 import { orchDir, pathOf } from "../lib/paths.ts"
 import { acceptedPr, isCore, isHeld, isOpen as feedbackOpen, scan as scanFeedback, type Candidate as FeedbackCandidate } from "../lib/records/feedback.ts"
-import { feedbackRepos, prResult, sentMarker } from "../lib/records/feedback-loop.ts"
+import { feedbackFolders, feedbackRepos, prResult, sentMarker } from "../lib/records/feedback-loop.ts"
 import { moveToTrash } from "../lib/spec/spec.ts"
 import { isOpen, scan as scanStudy } from "../lib/records/study.ts"
 import { run, withRun } from "../lib/proc.ts"
@@ -1201,9 +1201,9 @@ function checkFeedback(repo: string, config: unknown): { lines: string[]; trash:
   let count = found.candidates.filter((candidate) => counted(candidate) && (coreRepo || !isCore(candidate))).length + (coreRepo ? found.legacy.length : 0)
   if (coreRepo) {
     try {
-      for (const other of feedbackRepos()) {
-        if (mainCheckout(other.path) === repo) continue
-        const remote = scanFeedback(pathOf("feedback", other.path))
+      for (const { dir: otherDir, repo: other } of feedbackFolders(feedbackRepos())) {
+        if (realPath(otherDir) === realPath(dir)) continue
+        const remote = scanFeedback(otherDir)
         const withHeld = delegated || feedbackReviewer(readConfigFile(other.path).value) !== null
         count += remote.candidates.filter((candidate) => counted(candidate, withHeld) && isCore(candidate)).length + remote.legacy.length
       }
