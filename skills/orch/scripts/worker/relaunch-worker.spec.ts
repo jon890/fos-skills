@@ -1398,8 +1398,6 @@ describe("사용법", () => {
       [...good, "--grade-ack", " "],
       [...good, "--watch", "1m"],
       [...good, "--", "--task", "task_2"],
-      [...good, "--", "--model", "claude-opus-5-5"],
-      [...good, "--", "--agent", "claude"],
     ]) {
       const r = await inRelaunch(() => main(args, execute))
       assert.equal(r.code, 2, `${args.join(" ")}\n${r.stderr}`)
@@ -1426,6 +1424,7 @@ describe("사용법", () => {
 
   test("에이전트나 모델 가운데 하나만 주거나 relaunch 가 정하는 옵션을 주면 사용법 오류다", async () => {
     assert.equal((await relaunch([], ["--agent", "claude"])).code, 2)
+    assert.equal((await relaunch([], ["--model", "claude-opus-5-5"])).code, 2)
     assert.equal((await relaunch([], ["--effort", "high"])).code, 2)
     assert.equal((await relaunch([], ["--agent", "claude", "--model", "m", "--terminal", "t"])).code, 2)
     assert.deepEqual(orcaCalls(), [])
