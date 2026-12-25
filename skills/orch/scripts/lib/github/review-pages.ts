@@ -46,7 +46,13 @@ export type ReviewPageRequest = { read: Connection[]; cursors: Partial<Record<Co
 export type ReviewPageFetch = (request: ReviewPageRequest) => Record<string, unknown> | undefined
 
 // branch 와 files 는 첫 리뷰 한 번으로 끝내는 PR 인지 정하는 데 쓴다(lib/review/review-once.ts)
-export type ReviewPages = { ok: true; data: ReviewNodes; open: boolean; branch?: string; files?: PrFiles } | { ok: false; wait: string }
+// cause 는 gh 의 실패 글이다. 시각처럼 부를 때마다 바뀌는 값이 들 수 있어 판정과 안내에 쓰는 wait 와 나눈다
+export type ReviewPages = { ok: true; data: ReviewNodes; open: boolean; branch?: string; files?: PrFiles } | { ok: false; wait: string; cause?: string }
+
+// 읽지 못한 결과에 gh 의 실패 글을 붙인다. failure 가 없으면 그대로다
+export function withCause(pages: ReviewPages, failure: { stdout: string; stderr: string } | undefined): ReviewPages {
+  return pages.ok || !failure ? pages : { ...pages, cause: failure.stderr || failure.stdout }
+}
 
 function addedOrEdited(row: Record<string, unknown>, timeline: readonly unknown[]): boolean {
   if (typeof row.updatedAt === "string" && row.updatedAt !== row.createdAt) return true

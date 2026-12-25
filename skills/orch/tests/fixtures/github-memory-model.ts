@@ -13,7 +13,7 @@ import { ghArgv } from '../../scripts/lib/github/gh-port.ts'
 import type { Invocation } from '../../scripts/lib/github/gh-port.ts'
 import { createHash } from 'node:crypto'
 import type { CheckSnapshot, GhFailure, GitHub, Got, IssueComment, PrFacts, PrListQuery, PrRow, PrText, PrTextKind, RateLimits } from '../../scripts/lib/github/types.ts'
-import { CONNECTIONS, readReviewPages } from '../../scripts/lib/github/review-pages.ts'
+import { CONNECTIONS, readReviewPages, withCause } from '../../scripts/lib/github/review-pages.ts'
 import { CLOSED_FIELDS, CLOSED_PAGE } from '../../scripts/lib/github/pr-queries.ts'
 import type { Connection, ReviewPageRequest } from '../../scripts/lib/github/review-pages.ts'
 
@@ -284,11 +284,14 @@ export class MemoryGitHub implements GitHub {
         : files
     }),
     texts: (ref, n, kind) => this.answer('pulls.texts', [ref, n, kind], ghArgv.texts(ref, n, kind), ref.host, () => this.state.texts[String(n)]?.[kind] ?? []),
-    reviews: (ref, n, head, read) => readReviewPages((request) => {
-      const failure = this.enter('pulls.reviews', [ref, n, head, request], ghArgv.reviewPage(ref, n, request, read), ref.host)
-      if (failure) return undefined
-      return this.reviewPage(n, request)
-    }, head),
+    reviews: (ref, n, head, read) => {
+      let failure: GhFailure | null = null
+      const pages = readReviewPages((request) => {
+        failure = this.enter('pulls.reviews', [ref, n, head, request], ghArgv.reviewPage(ref, n, request, read), ref.host)
+        return failure ? undefined : this.reviewPage(n, request)
+      }, head)
+      return withCause(pages, failure ?? undefined)
+    },
     unresolvedThreads: async (ref, pr, command) => {
       // gh 구현처럼 스레드 명령의 한도 오류는 늘 GhRateLimit 으로 던지고 stderr 는 그대로 흘린다
       const args = [ref, pr, command]

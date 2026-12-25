@@ -1,11 +1,15 @@
-// 상주 루프가 GitHub 조회 한도로 건너뛴 정리와 조회(열린 PR, 필수 체크 규칙, 외부 PR 답글)를 고장으로 알리지 않는지 본다(loop/steps/errors.ts 머리 주석의 「조회 한도」).
+// 상주 루프가 GitHub 조회 한도로 건너뛴 정리와 조회(열린 PR, 필수 체크 규칙, 외부 PR 답글, 클라우드 PR 의 리뷰)를 고장으로 알리지 않는지 본다(loop/steps/errors.ts 머리 주석의 「조회 한도」).
 // 정리는 cleanup-sweep 처럼 이유를 ORCH_SWEEP_CACHE 폴더의 failures.json 에 적는 가짜다. Orca 와 GitHub 에는 닿지 않는다.
 import assert from "node:assert/strict"
-import { readFileSync, writeFileSync } from "node:fs"
+import { existsSync, readFileSync, writeFileSync } from "node:fs"
 import { join } from "node:path"
 import { test } from "node:test"
-import { MINE, config, events, github, loopState, logText, once, orchFile, queuedEvents, script, sentEvents, useLoopHarness, write } from "../../tests/helpers/loop-harness.ts"
+import { MemoryGit } from "../../../../modules/testkit/git-memory.ts"
+import type { MemoryFailure, MemoryMethod } from "../../tests/fixtures/github-memory-model.ts"
+import { cloudRow } from "../../tests/helpers/cloud-world.ts"
+import { MINE, config, events, github, loopState, logText, once, orchFile, portCalls, queuedEvents, repo, script, sentEvents, useGit, useLoopHarness, write } from "../../tests/helpers/loop-harness.ts"
 import type { Json } from "../../tests/helpers/loop-harness.ts"
+import { memoryLoopRepo, must } from "../../tests/helpers/loop-tick.ts"
 
 useLoopHarness()
 
@@ -174,6 +178,56 @@ test("내 PR 의 작성자 조회가 한도에 걸린 것도 알리지 않는다
 const limitFailure = (until: string) => ({ kind: "exit" as const, code: 1, stderr: `RATE-LIMITED ${until} graphql: API rate limit already exceeded.\n` })
 const OUTSIDE = { ...MINE, author: { login: "alice" } }
 const outside = (number: number) => ({ ...OUTSIDE, number, url: `https://github.com/o/r/pull/${number}` })
+const repeat = (failure: MemoryFailure) => Array.from({ length: 20 }, () => failure)
+
+// 열린 PR 을 추적하는 클라우드 작업 기록 하나. 이미 있으면 그대로 둔다
+const cloudFile = () => orchFile("state", "cloud-sessions.json")
+function cloud(): void {
+  if (existsSync(cloudFile())) return
+  const at = Date.now() - 10 * MIN
+  const row = { state: "pr-open", pr: 1, prBy: "mark", prAt: at, startedAt: at, launchedAt: at, url: "https://claude.ai/code/session_fake01", notified: { start: true, ci: true } } as const
+  write(cloudFile(), JSON.stringify([cloudRow("c", repo, row)]))
+}
+let head: string
+function gitRepo(): void {
+  if (existsSync(join(repo, ".git"))) return
+  const git = useGit(new MemoryGit())
+  memoryLoopRepo(git, repo)
+  must(git, ["push", "-q", "origin", "HEAD:refs/heads/feat/c"], repo)
+  head = must(git, ["rev-parse", "HEAD"], repo).trim()
+}
+// 쓰기 권한이 있는 사람들(logins)의 해결되지 않은 스레드가 하나씩 달린 열린 클라우드 PR. failures 는 메서드마다의 실패다
+function reviewed(failures: Partial<Record<MemoryMethod, MemoryFailure[]>>, logins = ["me"]): void {
+  gitRepo()
+  cloud()
+  const at = later(0)
+  const row = {
+    ...MINE,
+    title: "PR 1",
+    headRefName: "feat/c",
+    headRefOid: head,
+    baseRefName: "main",
+    isDraft: false,
+    isCrossRepository: false,
+    state: "OPEN",
+    body: "<!-- orch-cloud c -->",
+    createdAt: at,
+    updatedAt: at,
+    statusCheckRollup: [],
+  }
+  const reviewThreads = logins.map((login, n) => ({ id: `T${n}`, isResolved: false, comments: { nodes: [{ id: `C${n}`, author: { __typename: "User", login }, createdAt: at, body: "지적" }] } }))
+  github({
+    state: {
+      user: "me",
+      requiredChecks: { main: [] },
+      permissions: Object.fromEntries(logins.map((login) => [login, "write"])),
+      reviews: { 1: { pr: { headRefOid: head, state: "OPEN", author: { __typename: "User", login: "me" } }, reviewThreads } },
+      rest: { "repos/o/r/pulls/1/comments?per_page=100": [logins.map((_, n) => ({ node_id: `C${n}`, id: n, html_url: `${MINE.url}#discussion_r${n}`, path: "src/a.ts", line: 1 }))] },
+    },
+    lists: [{ query: {}, rows: [row] }],
+    failures,
+  })
+}
 const LIMITED_STEPS = {
   ci: (until: string) =>
     github({ state: { user: "me" }, lists: [{ query: {}, rows: [{ ...MINE, baseRefName: "main" }] }], failures: { "repos.requiredChecks": Array.from({ length: 20 }, () => limitFailure(until)) } }),
@@ -181,6 +235,7 @@ const LIMITED_STEPS = {
     config({ pipeline: { watch_authors: ["*"] } })
     github({ state: { user: "me" }, lists: [{ query: {}, rows: [outside(8)] }], failures: { "pulls.replyRows": Array.from({ length: 20 }, () => limitFailure(until)) } })
   },
+  conflicts: (until: string) => reviewed({ "pulls.reviews": repeat(limitFailure(until)) }),
 }
 const errorsFrom = (rows: Json[], source: string) => texts(rows).filter((text) => text.startsWith(`${source}: `))
 
@@ -220,4 +275,46 @@ test("외부 PR 하나는 한도에 걸리고 다른 하나는 고장이면 고�
   assert.match(told ?? "", /^external-prs: #9: gh api \S+ 가 종료 코드 1 로 끝났다: HTTP 502: Bad Gateway/)
   assert.doesNotMatch(told ?? "", /#8|RATE-LIMITED/)
   assert.match(logText(), /WATCH-LIMITED external-prs: .*#8: /)
+})
+
+for (const [name, method, stderr] of [
+  ["스레드의 링크를", "repos.rest", "HTTP 403: API rate limit exceeded for user ID 7"],
+  ["작성자의 권한을", "repos.permission", "HTTP 403: API rate limit exceeded for user ID 7"],
+] as const)
+  test(`클라우드 PR 의 리뷰 ${name} 한도 때문에만 읽지 못하면 알리지 않는다`, async () => {
+    reviewed({ [method]: repeat({ kind: "exit", code: 1, stderr }) })
+    for (let i = 0; i < 3; i++) await once()
+    assert.deepEqual(errorsFrom(events(), "conflicts"), [])
+    assert.match(logText(), /WATCH-LIMITED conflicts: .*#1 의 리뷰 .*API rate limit exceeded/)
+  })
+
+test("클라우드 PR 의 리뷰를 다른 이유로 읽지 못하면 알리고, 요청 번호와 시각만 다르면 되풀이해 쌓지 않는다", async () => {
+  for (const id of ["A1B2", "C3D4", "E5F6"]) {
+    reviewed({ "pulls.reviews": repeat({ kind: "exit", code: 1, stderr: `HTTP 502 요청 ${id} ${later(0)}` }) })
+    await once()
+  }
+  assert.equal(errorsFrom(queuedEvents(), "conflicts").length, 1, JSON.stringify(queuedEvents()))
+  assert.match(errorsFrom(queuedEvents(), "conflicts")[0], /#1 의 리뷰 스레드를 읽지 못했다/)
+  assert.equal(errorsFrom(sentEvents(), "conflicts").length, 1)
+})
+
+test("리뷰 작성자 하나의 권한은 한도로, 다른 하나는 고장으로 읽지 못하면 고장을 알린다", async () => {
+  reviewed({ "repos.permission": [limitFailure(later(40 * MIN)), { kind: "exit", code: 1, stderr: "HTTP 502" }] }, ["me", "you"])
+  await once()
+  assert.match(errorsFrom(events(), "conflicts")[0] ?? "", /#1 의 리뷰 작성자 권한을 읽지 못했다: me, you/)
+})
+
+test("적어 둔 권한 조회의 한도가 풀릴 시각을 지나면 10분을 기다리지 않고 다시 읽어, 옛 이유로 한도가 풀리지 않는다고 알리지 않는다", async () => {
+  reviewed({ "repos.permission": repeat(limitFailure(later(5 * MIN))) })
+  await once()
+  await once()
+  assert.equal(portCalls("repos.permission").length, 1, "한도가 남은 동안에는 다시 읽지 않는다")
+  // 5분이 지난 것처럼 기록과 기한의 시각을 앞으로 옮긴다
+  const text = readFileSync(cloudFile(), "utf8")
+  write(cloudFile(), text.replace(/RATE-LIMITED [\d:.TZ-]+/, `RATE-LIMITED ${later(-MIN)}`))
+  expire("conflicts-limited@r")
+  reviewed({})
+  await once()
+  assert.equal(portCalls("repos.permission").length, 2)
+  assert.deepEqual(errorsFrom(events(), "conflicts"), [])
 })

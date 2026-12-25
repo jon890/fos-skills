@@ -1,7 +1,7 @@
 import { createHash } from "node:crypto"
 import { DEFAULT_REVIEW_MAX_ROUNDS } from "../../core/auto-merge.ts"
 import type { ReviewCapHandling, ReviewNote, TrustedReviewBot } from "../../core/auto-merge.ts"
-import { github } from "../github/port.ts"
+import { failureText, github } from "../github/port.ts"
 import { firstReviewOnly, type FirstReviewOnly } from "./review-once.ts"
 import { botReviewAssigned, timelineCommit } from "../../core/review-timeline.ts"
 import type { Actor, Comment, ReviewNodes, ReviewTimelineItem, Thread } from "../github/review-pages.ts"
@@ -12,7 +12,8 @@ export type BotReviewData = ReviewNodes & { firstReviewOnly?: FirstReviewOnly }
 export type ReviewTarget = { host: string; slug: string; number: string | number }
 // unlisted 는 봇이 리뷰한 커밋이 force-push 로 PR 에서 빠져 그 영수증을 쓸 수 없다는 뜻이다
 type TrustedReview = { ok: true; receipts: ReviewNote[] } | { ok: false; wait: string; pending?: true; unlisted?: true }
-type BotReviewSnapshot = { ok: true; data: BotReviewData; open: boolean } | { ok: false; wait: string }
+// cause 는 gh 의 실패 글이다. 판정은 읽지 않는다(lib/github/review-pages.ts)
+type BotReviewSnapshot = { ok: true; data: BotReviewData; open: boolean } | { ok: false; wait: string; cause?: string }
 
 // gh pr view 는 봇 login 에서 [bot] 을 빼고 계정 종류도 내보내지 않는다.
 // GraphQL 에서 계정 종류와 줄 댓글의 해결 여부를 읽고, 모든 페이지를 다 읽어야 판정한다.
@@ -577,8 +578,8 @@ export type CapPolicy = { onCap?: ReviewCapHandling; pr?: string | number; canCo
 const CONFIRM_PERMISSIONS = new Set(["admin", "maintain", "write"])
 
 // 계정이 저장소에 쓰기 이상 권한(admin, maintain, write)을 가졌는지 GitHub 에 묻는다. 조회가 실패하면 null 이다.
-// 같은 판정 안에서 계정마다 한 번만 묻는다
-export function writeAccess(repo: string, target: Pick<ReviewTarget, "host" | "slug">): (login: string) => boolean | null {
+// 같은 판정 안에서 계정마다 한 번만 묻는다. onFailure 는 조회가 실패한 까닭을 받는다
+export function writeAccess(repo: string, target: Pick<ReviewTarget, "host" | "slug">, onFailure?: (why: string) => void): (login: string) => boolean | null {
   const known = new Map<string, boolean | null>()
   return (login) => {
     const cached = known.get(login)
@@ -586,6 +587,7 @@ export function writeAccess(repo: string, target: Pick<ReviewTarget, "host" | "s
     const got = github().repos.permission({ host: target.host, slug: target.slug }, login, { cwd: repo })
     const allowed = got.ok && got.value !== null ? CONFIRM_PERMISSIONS.has(got.value) : null
     known.set(login, allowed)
+    if (allowed === null) onFailure?.(got.ok ? "답에 권한이 없다" : failureText(got.failure))
     return allowed
   }
 }

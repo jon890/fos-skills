@@ -6,6 +6,7 @@ import { basename, join } from "node:path"
 import { afterEach, beforeEach } from "node:test"
 import { cloudRow, cloudSpec, cloudWorld, waitRow, type CloudWorld } from "../../../tests/helpers/cloud-world.ts"
 import { memoryOf, type ListAnswer } from "../../../tests/fixtures/github-spec.ts"
+import type { MemoryMethod } from "../../../tests/fixtures/github-memory-model.ts"
 import { inProcess } from "../../../tests/helpers/in-process.ts"
 import { test } from "../../../tests/helpers/lock-test.ts"
 import { cloudLoop } from "../../lib/cloud/gate.ts"
@@ -582,12 +583,12 @@ test("끝난 지 오래됐거나, 자기 PR 로 확인됐거나, 메인이 끝�
   assert.deepEqual([orca, world.github.calls, fetches], [[], [], []])
 })
 
-test("담당 저장소의 작성자 조회가 한도에 걸려 시각만 바뀌면 같은 이유로 보고 되풀이해 알리지 않는다", async () => {
+test("담당 저장소의 작성자 조회가 고장 나 시각만 바뀌면 같은 이유로 보고 되풀이해 알리지 않는다", async () => {
   seed(world.repo, "a")
   open(world.repo, pr(3, "a", "SUCCESS"))
   const reasons = new Set<unknown>()
   for (const minute of [1, 2]) {
-    const failure = { kind: "exit" as const, code: 1, stderr: `RATE-LIMITED 2026-12-24T15:0${minute}:00.000Z core: API rate limit already exceeded.\n` }
+    const failure = { kind: "exit" as const, code: 1, stderr: `HTTP 502 2026-12-24T15:0${minute}:00.000Z\n` }
     world.github = memoryOf({ state: { user: "octo", requiredChecks: { main: ["test"] } }, lists, failures: { "repos.currentUser": Array.from({ length: 9 }, () => failure) } })
     const { errors } = await world.run(() => trackCoveredClouds(ctxOf(hub, "run_hub"), initialState()))
     previous = { ...previous, ...errors }
@@ -595,6 +596,51 @@ test("담당 저장소의 작성자 조회가 한도에 걸려 시각만 바뀌�
   }
   assert.equal(reasons.size, 1, JSON.stringify([...reasons]))
   assert.match(String([...reasons][0]), /내 PR 의 작성자를 정하지 못했다/)
+})
+
+const LIMIT_KEY = "cloud:repo-limited@run_hub"
+// methods 의 조회가 모두 40분 뒤에 풀리는 한도로 실패하는 틱
+const limitedTick = async (...methods: MemoryMethod[]) => {
+  const failure = { kind: "exit" as const, code: 1, stderr: `RATE-LIMITED ${new Date(Date.now() + 40 * MINUTE).toISOString()} core: API rate limit already exceeded.\n` }
+  world.github = memoryOf({
+    state: { user: "octo", requiredChecks: { main: ["test"] } },
+    lists,
+    failures: Object.fromEntries(methods.map((method) => [method, Array.from({ length: 9 }, () => failure)])),
+  })
+  const { errors } = await world.run(() => trackCoveredClouds(ctxOf(hub, "run_hub"), initialState()))
+  previous = { ...previous, ...errors }
+}
+for (const [name, method] of [
+  ["열린 PR", "pulls.list"],
+  ["작성자", "repos.currentUser"],
+  ["필수 체크 규칙", "repos.requiredChecks"],
+] as const)
+  test(`담당 저장소의 ${name} 조회가 한도 때문에만 실패하면 알리지 않고, 처음 정한 기한이 지나면 알린다`, async () => {
+    // 필수 체크를 설정에 적지 않아야 GitHub 에서 읽는다
+    world.config({ cloud: { enabled: true } })
+    seed(world.repo, "a", { state: "pr-open", pr: 3, prBy: "mark" })
+    open(world.repo, pr(3, "a", "SUCCESS"))
+    await limitedTick(method)
+    const deadline = previous[LIMIT_KEY]
+    assert.equal(typeof deadline, "string", JSON.stringify(previous))
+    for (const _ of [1, 2]) await limitedTick(method)
+    assert.deepEqual([previous["cloud:repo@run_hub"] ?? null, previous[LIMIT_KEY], sent], [null, deadline, []])
+    previous[LIMIT_KEY] = new Date(Date.now() - MINUTE).toISOString()
+    await limitedTick(method)
+    assert.match(String(previous["cloud:repo@run_hub"]), /조회 한도가 재설정 시각을 넘겨서도 풀리지 않는다/)
+  })
+
+test("담당 저장소의 한도가 풀리거나 그 저장소를 담당에서 빼면 한도의 기한을 지운다", async () => {
+  seed(world.repo, "a", { state: "pr-open", pr: 3, prBy: "mark" })
+  open(world.repo, pr(3, "a", "SUCCESS"))
+  await limitedTick("pulls.list")
+  await track()
+  assert.equal(previous[LIMIT_KEY], null)
+  await limitedTick("pulls.list")
+  assert.equal(typeof previous[LIMIT_KEY], "string")
+  cover(hub)
+  await track()
+  assert.equal(previous[LIMIT_KEY], null)
 })
 
 test("끝난 기록만 남아 목록을 읽지 못하면 같은 이유를 유지하고 다음 틱에 다시 읽는다", async () => {

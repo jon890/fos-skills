@@ -12,7 +12,8 @@ import { ghBin } from "./gh.ts"
 import { NO_LIMIT_MS } from "../proc.ts"
 import { completePullFiles } from "../pr/pr-files.ts"
 import { readJobLog } from "./action-job-log.ts"
-import { repoWriter } from "../review/review-bot.ts"
+import { loadTrustedBotReviews, repoWriter, writeAccess } from "../review/review-bot.ts"
+import { REVIEW_LOOKUP_FAILURE } from "./review-pages.ts"
 import { activeReviewRuns } from "../review/review-runs.ts"
 
 type Call = { args: string[]; opts: GhOptions }
@@ -30,6 +31,27 @@ function calls<T>(results: GhResult[], action: () => T): { value: T; calls: Call
   }, action)
   return { value, calls: seen }
 }
+
+test("봇 리뷰를 읽지 못하면 막는 판정과 글은 그대로 두고, gh 의 실패 글을 cause 에 따로 준다", () => {
+  const limit = "RATE-LIMITED 2026-12-25T01:00:00.000Z graphql: API rate limit already exceeded."
+  const target = { host: "github.com", slug: "o/r", number: 7 }
+  const got = calls([failed(limit)], () => loadTrustedBotReviews("/repo", target, "a".repeat(40), []))
+  assert.deepEqual(got.value, { ok: false, wait: REVIEW_LOOKUP_FAILURE, cause: limit })
+  // 답은 왔지만 PR 이 없으면 gh 의 실패가 아니다
+  const empty = calls([ok("{}")], () => loadTrustedBotReviews("/repo", target, "a".repeat(40), []))
+  assert.deepEqual(empty.value, { ok: false, wait: REVIEW_LOOKUP_FAILURE })
+})
+
+test("쓰기 권한을 읽지 못하면 모른다고 답하고, 실패한 까닭을 계정마다 한 번 준다", () => {
+  const whys: string[] = []
+  const got = calls([failed("HTTP 502")], () => {
+    const access = writeAccess("/repo", { host: "github.com", slug: "o/r" }, (why) => void whys.push(why))
+    return [access("octo"), access("octo")]
+  })
+  assert.deepEqual(got.value, [null, null])
+  assert.equal(whys.length, 1)
+  assert.match(whys[0], /종료 코드 1 로 끝났다: HTTP 502/)
+})
 
 describe("lib/github/gh.ts 의 얇은 함수", () => {
   test("currentUser 는 host 와 cwd 를 그대로 넘겨 api user 의 login 을 읽고, 실패하거나 비면 null 이다", () => {

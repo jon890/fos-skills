@@ -26,7 +26,8 @@
 //     열린 PR 을 읽지 못한 틱은 ci, conflicts, external-prs 를 건너뛰므로 이미 지난 기한을 지운다(prs.ts 의 readOpenPrs). 남겨 두면 뒤에 걸린 새 한도를 바로 알린다.
 //     남은 기한은 둔다. 지우면 이어지는 한도를 계속 미룬다. 느린 틱은 이 단계들을 원래 돌지 않으므로 지우지 않는다.
 //     한도와 다른 실패가 함께 있으면 다른 실패를 알리고 한도는 로그에만 남긴다. 이유가 여럿인 출처는 잇기 전에 나눈다(splitLimited).
-//     지금 쓰는 출처는 cleanup, prs, ci, conflicts, external-prs 다.
+//     원인을 뺀 이유에는 한도일 때만 원인을 붙인다(limitCause). 늘 붙이면 요청 번호만 바뀐 같은 실패를 틱마다 다시 알린다.
+//     지금 쓰는 출처는 cleanup, prs, ci, conflicts, external-prs, cloud-notices, cloud:<이름> 이다. cloud 는 한도를 받을 일이 없다. 이슈 연결의 실패는 loop.log 에만 남는다.
 
 import { markStreakSent, watchStreak } from "../../lib/coordinator/notice-digest.ts"
 import { MAX_MARK_MS, rateLimited, rateLimitedAt, UNKNOWN_RESET_MS } from "../../lib/github/gh-rate-limit.ts"
@@ -74,6 +75,11 @@ export const COVERED_CLOUD_SOURCE = "cloud:"
 // 출처 뒤에 붙어 조회 한도의 기한 키를 만든다(머리 주석의 「조회 한도」)
 const LIMITED = "-limited"
 const shared = (source: string) => SHARED_SOURCES.has(source.endsWith(LIMITED) ? source.slice(0, -LIMITED.length) : source) || source.startsWith(COVERED_CLOUD_SOURCE)
+
+// 출처의 조회 한도 기한을 두는 errors 키. run 은 주 Run 이다
+export const limitKeyOf = (source: string, run: string | null) => `${source}${LIMITED}${run ? `@${run}` : ""}`
+// 이유 뒤에 붙일 원인. 조회 한도일 때만 붙인다(머리 주석의 「조회 한도」)
+export const limitCause = (why: string) => (rateLimited(why) ? `: ${oneLine(why)}` : "")
 
 // 지난 오류 키를 지운다(머리 주석의 「오류 줄 억제」). runs 는 등록된 Run, primary 는 주 Run 이다
 export function dropStaleErrors(errors: Record<string, string | null>, runs: string[], primary: string | null): void {
@@ -129,7 +135,7 @@ export function reportReasons(report: Report, source: string, reasons: string[],
 // 건너뛰는 단계의 출처들에 남은 지난 기한을 지우는 errors 조각. 모두 공유 출처라 키는 주 Run 이다(머리 주석의 「조회 한도」)
 export function clearLimits(ctx: StepContext, sources: string[]): Record<string, null> {
   if (ctx.kind === "slow") return {}
-  const keys = sources.map((source) => `${source}${LIMITED}${ctx.primary ? `@${ctx.primary}` : ""}`)
+  const keys = sources.map((source) => limitKeyOf(source, ctx.primary))
   return Object.fromEntries(keys.filter((key) => Date.parse(String(ctx.previous[key])) <= Date.now()).map((key) => [key, null]))
 }
 

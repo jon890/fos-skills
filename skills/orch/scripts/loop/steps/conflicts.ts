@@ -25,13 +25,12 @@ import { contractSettings, onlyContracts } from "../../lib/pr/contract-merge.ts"
 import { cloudOpen } from "./ci.ts"
 import { relayOpenProblems, sendToRun } from "./cloud-notices.ts"
 import { apiTarget, isOwnPr, readOwnAuthors } from "../../lib/github/gh.ts"
-import { rateLimited } from "../../lib/github/gh-rate-limit.ts"
 import { defaultBase } from "../../lib/git.ts"
 import { sendNotice } from "../../lib/coordinator/run-notice.ts"
 import { branchWorktree, worktreePaths } from "../../lib/worker/workers.ts"
 import type { StepContext, StepResult, StepState } from "./context.ts"
 import { unreadReason } from "../pr-ownership.ts"
-import { reporter, reportReasons } from "./errors.ts"
+import { limitCause, reporter, reportReasons } from "./errors.ts"
 import { log, oneLine, ownerOf, primaryRun } from "./shared.ts"
 import { isObject } from "../../core/json.ts"
 import { readTold, toldErrors } from "../../lib/worker/told-notices.ts"
@@ -57,11 +56,7 @@ async function handleConflicts(ctx: StepContext, lookup: Lookup, base: string, f
     if (!host) return [`#${item.pr.number} 의 PR URL 을 읽지 못했다: ${JSON.stringify(item.pr.url ?? null)}`]
     if (!authors.has(host)) {
       const own = readOwnAuthors(ctx.repo, host)
-      if (!own.authors) {
-        // 원인은 조회 한도일 때만 붙인다. 늘 붙이면 요청 번호만 바뀐 같은 실패를 틱마다 다시 알린다
-        const cause = rateLimited(own.why) ? `: ${oneLine(own.why)}` : ""
-        return [`내 PR 의 작성자를 정하지 못했다(${host} 의 gh api user 실패). config.json 의 pipeline.authors 로 준다${cause}`]
-      }
+      if (!own.authors) return [`내 PR 의 작성자를 정하지 못했다(${host} 의 gh api user 실패). config.json 의 pipeline.authors 로 준다${limitCause(own.why)}`]
       authors.set(host, own.authors)
     }
     if (isOwnPr({ author: { login: item.pr.author?.login ?? "" } }, authors.get(host) ?? [])) mine.push(item)
