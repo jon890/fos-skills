@@ -1,20 +1,20 @@
 // server_target.ts 가 접속한 서버의 설정을 찾고, 틀리거나 모르면 막는지 본다(스펙 REQ1, REQ3, REQ4, REQ5).
 
 import assert from "node:assert/strict"
-import { rmSync, writeFileSync } from "node:fs"
+import { rmSync } from "node:fs"
 import { describe, test } from "node:test"
 import { overlayMarkdown, sampleConfig } from "./hs-helpers.ts"
 import { write } from "./helpers.ts"
 import { FakeServer, Flow, KEY_A, KEY_B } from "./server-helpers.ts"
 import { compareKeys, parseKeys } from "../scripts/lib/same_server.ts"
-import { looksLikeConfig, pointers } from "../scripts/lib/config_pointers.ts"
+import { configFiles } from "../scripts/lib/config_pointers.ts"
 import { jsonBlock } from "../scripts/server_target.ts"
 
 describe("설정 줄 읽기", () => {
   test("서버마다 한 줄씩 두고, 전부터 쓰던 「<이름> 오버레이」 줄도 읽는다(REQ5)", () => {
     const text = "# 맥\n- 앱 A 는 빼기\nmy-infra 오버레이: ~/infra/.claude/cleanup.md\n서버 설정: `/x/y.md`\n- 서버 설정: /x/y.md\n오버레이: 설명일 뿐이다\n"
-    assert.deepEqual(pointers(text, "/Users/me"), { paths: ["/Users/me/infra/.claude/cleanup.md", "/x/y.md"], bad: [], maybe: [] })
-    assert.deepEqual(pointers('서버 설정: `/a.md` (웹 서버)\n**서버 설정**: "/b.md"\n서버 설정 파일: /c d.md', "/h"), { paths: ["/a.md", "/b.md", "/c d.md"], bad: [], maybe: [] })
+    assert.deepEqual(configFiles(text, "/Users/me"), { paths: ["/Users/me/infra/.claude/cleanup.md", "/x/y.md"], unsure: [] })
+    assert.deepEqual(configFiles('서버 설정: `/a.md` (웹 서버)\n**서버 설정**: "/b.md"\n서버 설정 파일: /c d.md', "/h"), { paths: ["/a.md", "/b.md", "/c d.md"], unsure: [] })
     for (const line of [
       "1. 서버 설정: /P/c.md",
       "> 서버 설정: /P/c.md",
@@ -25,13 +25,13 @@ describe("설정 줄 읽기", () => {
       "**web 오버레이**: /P/c.md",
       "1. web 오버레이: /P/c.md",
     ])
-      assert.deepEqual(pointers(line, "/h"), { paths: ["/P/c.md"], bad: [], maybe: [] }, line)
-    assert.deepEqual(pointers("이 오버레이: 팀/개인 규칙을 덮는다\n## 서버 설정\n서버 설정은 따로 둔다", "/h"), { paths: [], bad: [], maybe: [] })
+      assert.deepEqual(configFiles(line, "/h"), { paths: ["/P/c.md"], unsure: [] }, line)
+    assert.deepEqual(configFiles("이 오버레이: 팀/개인 규칙을 덮는다\n## 서버 설정\n서버 설정은 따로 둔다", "/h"), { paths: [], unsure: [] })
   })
 
   test("설정 줄인데 절대 경로를 읽지 못하면 그 줄을 따로 낸다(REQ3)", () => {
     const lines = ["서버 설정: infra/web.md", "서버 설정: [web](/P/cfg.md)", "- 서버 설정: $HOME/web.md", "서버 설정:", "my-infra 오버레이: infra/web.md"]
-    assert.deepEqual(pointers(lines.join("\n"), "/h"), { paths: [], bad: lines, maybe: [] })
+    assert.deepEqual(configFiles(lines.join("\n"), "/h"), { paths: [], unsure: lines })
   })
 
   test("JSON 블록이 없으면 형식 오류다", () => {
@@ -114,7 +114,7 @@ describe("server_target 명령", () => {
 
   test("설정 줄의 경로를 읽지 못하거나, 같은 항목이 두 번 있거나, 별칭 항목이 틀렸으면 설정 없는 서버로 넘기지 않는다(REQ3)", async () => {
     const cases: [(f: Flow) => void, RegExp][] = [
-      [(f) => f.overlay("서버 설정: infra/web.md"), /설정 줄에서 절대 경로를 읽지 못했다\(서버 설정: infra\/web\.md\)/],
+      [(f) => f.overlay("서버 설정: infra/web.md"), /설정인지 확인하지 못한 줄이 있다\(서버 설정: infra\/web\.md\)/],
       [(f) => f.configs('```json\n{ "host": "web", "owned_images": [{ "pattern": "a", "owner": "b" }], "owned_images": [] }\n```\n'), /같은 항목이 두 번 있다: owned_images/],
       [(f) => f.configs({ host: "other", alias: ["web"] }), /alias: 모르는 항목이다.*이 서버의 설정인지 확인하지 못했다/],
       [(f) => f.configs({ host: "other", aliases: "web" }), /aliases: .*목록이어야 한다/],
@@ -129,76 +129,80 @@ describe("server_target 명령", () => {
     }
   })
 
-  test("설정 줄의 꼴이 아니어도 개인 오버레이에 적힌 설정 파일을 찾고, 설명 문장은 막지 않는다(REQ3)", async () => {
-    const config = '```json\n{ "host": "web" }\n```\n'
-    for (const text of ["## 서버 설정\n- web: `FILE`", "| web 오버레이 | `FILE` |", "web 오버레이 파일: FILE", "서버 설정: `/P/other.md`, `FILE`", "서버 설정은 `FILE` 에 있다"]) {
-      const f = new Flow()
-      f.known.set("other.example.com", KEY_B)
-      const file = f.file("web.md")
-      writeFileSync(file, config)
-      f.overlay(text.replace("FILE", file).replace("/P/other.md", file))
-      assert.equal((await f.target()).code, 0, text)
-      assert.equal(f.json("target.json").state, "ok", text)
-    }
-    const prose = new Flow()
-    prose.overlay("홈서버 설정: 도커 이미지는 빼기\n웹 서버 설정: nginx, tomcat\n오버레이: docker/npm 은 정리하지 않는다\n오버레이: CI/CD 는 뺀다\n참고: `/없는/파일.md`")
-    assert.equal((await prose.target()).code, 0)
-    assert.equal(prose.json("target.json").state, "none")
-    const gone = new Flow()
-    gone.overlay("서버 설정은 `/없는/web.md` 에 있다")
-    assert.equal((await gone.target()).code, 3)
+  // 개인 오버레이 한 벌로 대상을 확인한다. FILE 은 body 를 적은 파일이다. body 가 null 이면 파일이 없다
+  const lookup = async (overlay: string, body: string | null) => {
+    const f = new Flow()
+    const file = body === null ? "/없는/web.md" : write(f.file("web.md"), body)
+    f.overlay(overlay.replaceAll("FILE", file))
+    const r = await f.target()
+    return { code: r.code, state: f.json("target.json").state, stderr: r.stderr }
+  }
+  const OTHER_SHAPES = [
+    "## 서버 설정\n- web: `FILE`",
+    "## 서버 설정\n### 홈서버 설정\n### 웹\n- FILE",
+    "```ls``` 로 본다\n## 서버 설정\n- `FILE`",
+    "| web | `FILE` |",
+    "web 오버레이 파일: FILE",
+    "서버 설정은 [FILE](https://git.example.com/infra/web.md) 에 있다",
+    "서버 설정은 [web](file://FILE) 에 있다",
+    "웹 서버는 `cat FILE` 로 본다",
+    "- `web: FILE`",
+    "이 오버레이는 웹 서버용이고 값은 `FILE` 에 있다",
+  ]
+
+  test("설정 파일을 안내한 줄과 다르게 적으면 파일이 맞든 틀리든 없든 설정 없음으로 넘기지 않고, 고칠 줄을 알리고 막는다(REQ3)", async () => {
+    for (const overlay of OTHER_SHAPES)
+      for (const body of ['```json\n{ "host": "web" }\n```\n', '```json\n{ "hots": "web" }\n```\n', null]) {
+        const r = await lookup(overlay, body)
+        assert.deepEqual([r.code, r.state], [3, "error"], `${overlay} ${body}`)
+        assert.match(r.stderr, /설정인지 확인하지 못한 줄이 있다\(.*설정이면 "서버 설정: <절대 경로>" 한 줄로 적고/, overlay)
+      }
   })
 
-  test("서버 설정을 말하는 줄의 파일이 설정 꼴이 아니거나 host 가 틀리면 설정 없음으로 넘기지 않고 막는다(REQ3)", async () => {
-    const run = async (line: string, body: string) => {
-      const f = new Flow()
-      f.overlay(line.replaceAll("FILE", write(f.file("web.md"), body)))
-      const r = await f.target()
-      return { code: r.code, state: f.json("target.json").state, stderr: r.stderr, path: f.file("web.md") }
-    }
-    const broken: [string, RegExp][] = [
-      ['```json\n{ "hots": "web" }\n```\n', /host 가 없거나/],
-      ['{ "host": "web" }\n', /json 코드 블록이 없다/],
-      ['```json\n{ "host": "web", }\n```\n', /JSON 을 읽지 못했다/],
-      ["", /json 코드 블록이 없다/],
+  test("설정 파일의 따옴표나 JSON 이 깨져 있어도 설정과 무관한 문서로 보지 않는다(REQ3)", async () => {
+    for (const body of [
+      "```json\n{ “host”: “web” }\n```",
+      "```json\n{ 'host': 'web' }\n```",
+      '```json\n{ host: "web" }\n```',
+      "```json\n{}\n```",
+      '{ "hots": "web" }',
+      "host: web",
+      "| lock | /srv/ops.lock |",
+      "",
+    ])
+      assert.equal((await lookup("값은 `FILE` 에 있다", body)).code, 3, body)
+  })
+
+  test("가리킨 파일을 읽었고 설정 항목이 없으면 막지 않는다(REQ3)", async () => {
+    for (const overlay of [...OTHER_SHAPES.filter((x) => !x.includes("://")), "이 오버레이의 배경은 `FILE` 에 있다", "참고: [배경](FILE), FILE."])
+      assert.deepEqual((({ code, state }) => [code, state])(await lookup(overlay, "# 배경\n\n호스트 이름과 잠금을 설명한다.\n")), [0, "none"], overlay)
+  })
+
+  test("절대 경로로 읽을 수 없는 파일을 가리키는 줄은 확인할 수 없으므로 막는다(REQ3)", () => {
+    for (const line of [
+      "서버 설정은 `infra/web.md` 에 있다",
+      "서버 설정은 `$HOME/infra/web.md` 에 있다",
+      "- web: infra/web.md",
+      "서버 설정은 https://example.com:8080/a.md 를 본다",
+      "서버 설정은 /없는/web.yaml 에 있다",
+      "서버 설정: `/P/a.md`, `infra/b.md`",
+    ])
+      assert.deepEqual(configFiles(line, "/h").unsure, [line])
+    assert.deepEqual(configFiles('```json\n{ "host": "web" }\n```', "/h").unsure, ["본문에 바로 적은 JSON 값"])
+  })
+
+  test("파일을 가리키지 않는 설명 문장은 막지 않는다(REQ3)", async () => {
+    const lines = [
+      "홈서버 설정: 도커 이미지는 빼기",
+      "웹 서버 설정: nginx, tomcat",
+      "오버레이: docker/npm 은 정리하지 않는다",
+      "오버레이: CI/CD 는 뺀다",
+      "서버 설정은 웹 / DB 로 나눈다",
+      "## 서버 설정",
+      "서버 설정은 CLAUDE 지침에 적지 않는다",
+      "~/Library/Caches/app 은 빼기",
     ]
-    for (const line of ["서버 설정 파일은 `FILE` 에 있다", "| 서버 설정 | `FILE` |", "## 서버 설정\n### 운영\n- web: `FILE`", "web 오버레이 파일: FILE", "서버 설정: `/P/web.md`, `FILE`"])
-      for (const [body, reason] of broken) {
-        const r = await run(line, body)
-        assert.deepEqual([r.code, r.state], [3, "error"], `${line} ${body}`)
-        assert.match(r.stderr, reason, line)
-        assert.ok(r.stderr.includes(r.path), "고칠 파일을 알린다")
-      }
-    for (const line of ["정리 순서는 `FILE` 을 본다", "이 오버레이의 배경은 `FILE` 에 있다", "## 서버 설정\n- 배경: `FILE`\n", "## 서버 설정\n없음\n## 참고\n- `FILE`"])
-      assert.deepEqual((({ code, state }) => [code, state])(await run(line, "# 배경\n\n그냥 문서다.\n")), [0, "none"], line)
-  })
-
-  test("서버 설정 제목 안에 하위 제목이나 코드 블록이 있어도 그 절의 틀린 설정을 막는다(REQ3)", async () => {
-    for (const middle of ["### 홈서버 설정\n- 없음\n### 웹", "### 홈서버\n### 웹 서버 설정\n### 웹", "```sh\n# 주석\n```", "~~~\n## 예\n~~~"])
-      for (const body of ['```json\n{ "hots": "web" }\n```\n', null]) {
-        const f = new Flow()
-        const file = body === null ? "/없는/web.md" : write(f.file("web.md"), body)
-        f.overlay(`## 서버 설정\n${middle}\n- \`${file}\``)
-        assert.equal((await f.target()).code, 3, `${middle} ${body}`)
-      }
-  })
-
-  test("서버 설정을 말하는 줄이나 그 제목 아래에 절대 경로가 아닌 파일을 적으면 고칠 줄을 알리고 막는다(REQ3)", () => {
-    for (const line of ["서버 설정은 `infra/web.md` 에 있다", "서버 설정은 `$HOME/infra/web.md` 에 있다", "| 서버 설정 | infra/web.md |", "서버 설정: `/P/a.md`, `infra/b.md`"])
-      assert.deepEqual(pointers(line, "/h").bad, [line])
-    assert.deepEqual(pointers("## 서버 설정\n- web: `infra/web.md`", "/h").bad, ["- web: `infra/web.md`"])
-    assert.deepEqual(pointers("서버 설정은 `/P/my infra/web.md` 에 있다", "/h").maybe, [{ path: "/P/my infra/web.md", near: "named" }])
-    assert.deepEqual(pointers("서버 설정은 [web.md](/P/web.md)에 있다", "/h"), { paths: [], bad: [], maybe: [{ path: "/P/web.md", near: "named" }] })
-    assert.deepEqual(pointers("서버 설정의 꼴은 https://example.com/a.md 를 본다\n브라우저 오버레이는 `docs/b.md` 를 본다\n정리 순서는 `docs/c.md` 를 본다", "/h"), { paths: [], bad: [], maybe: [] })
-  })
-
-  test("설정과 무관한 문서의 JSON 예제 때문에 정상 서버를 막지 않고, 항목 이름의 오타는 설정으로 본다(REQ3)", () => {
-    const doc = '# 배경\n```json\n{ "image": "a", "ports": [1] }\n```\n'
-    for (const near of ["section", "hinted", "other"] as const) assert.ok(!looksLikeConfig(doc, near), near)
-    assert.ok(!looksLikeConfig('{ "host": "localhost", "port": 3306 }', "other"))
-    for (const text of ['{ "host": "web" }', '{ "host": "web", "owned_imagse": [] }', '{ "host": "web", "docker": {}, "lock": "/x", }']) assert.ok(looksLikeConfig(text, "other"), text)
-    for (const text of ['{ "hots": "web" }', '{ "hostname": "web" }', '{ "onwed_images": [] }', "host: web\n", ""]) assert.ok(looksLikeConfig(text, "section"), text)
-    assert.equal(pointers("이 오버레이의 배경은 `/P/doc.md` 에 있다", "/h").maybe[0].near, "other", "자기 자신을 말하는 줄이다")
+    assert.deepEqual(configFiles(lines.join("\n"), "/h"), { paths: [], unsure: [] })
   })
 
   test("개인 오버레이의 줄바꿈이 CRLF 여도 LF 와 같은 결과를 낸다(REQ3)", async () => {
@@ -207,7 +211,7 @@ describe("server_target 명령", () => {
         ['"host": "web"', 0, "ok"],
         ['"hots": "web"', 3, "error"],
       ] as const)
-        for (const line of ["서버 설정: FILE", "서버 설정: `FILE`", "- web 오버레이: FILE", "서버 설정은 `FILE` 에 있다"]) {
+        for (const line of ["서버 설정: FILE", "서버 설정: `FILE`", "- web 오버레이: FILE"]) {
           const f = new Flow()
           const file = write(f.file("web.md"), ["```json", `{ ${entry} }`, "```", ""].join(eol))
           f.overlay(["앞 줄", line.replace("FILE", file), "뒷 줄"].join(eol))

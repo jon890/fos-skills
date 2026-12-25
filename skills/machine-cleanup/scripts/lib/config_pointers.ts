@@ -1,110 +1,63 @@
-// 개인 오버레이 본문에서 서버 설정 파일을 찾는다. 안내하는 꼴은 `서버 설정: <절대 경로>` 줄 하나지만,
-// 다르게 적힌 것을 말없이 넘기면 설정이 있는 서버를 설정 없는 서버로 다루고 지키던 것이 정리 후보가 된다.
+// 개인 오버레이 본문에서 서버 설정 파일을 찾는다. 설정으로 등록하는 것은 아래 두 꼴의 줄뿐이다.
+//   서버 설정: <절대 경로>
+//   <이름> 오버레이: <절대 경로>
 //
-// 적힌 자리마다 다르게 본다.
-//   named   "서버 설정" 을 말하는 줄. 적힌 파일은 모두 설정이어야 한다
-//   section "서버 설정" 제목 아래. 설정을 쓰려던 파일이면 설정이다
-//   hinted  "오버레이" 를 말하는 줄. section 과 같지만 상대 경로는 설명으로 본다
-//   other   그 밖. 설정의 꼴이 맞는 파일만 설정이다
-// 설정으로 본 파일이 틀렸거나 없으면 읽는 쪽(server_target.ts readEntry)이 이유를 내고 삭제가 막힌다.
+// 그 밖의 글에서 설정을 짐작하지 않는다. 설정을 다르게 적었을 수 있는 줄은 unsure 로 내고, 부르는 쪽이 삭제를 막는다.
+// 말없이 넘기면 설정이 있는 서버를 설정 없는 서버로 다루고, 설정이 지키던 것이 정리 후보가 된다.
+// `.md` 파일을 가리키는 줄과 "서버 설정", "오버레이" 를 말하며 파일을 가리키는 줄이 그 대상이다.
+// 가리킨 파일을 모두 읽었고 설정 항목이 없을 때만 넘긴다. 파일을 가리키지 않는 설명은 보지 않는다.
 
 import { readFileSync } from "node:fs"
 import { TOP } from "./server_config.ts"
 
-type Near = "named" | "section" | "hinted" | "other"
-// paths 는 설정 줄이 가리키는 파일, bad 는 절대 경로를 읽지 못한 줄, maybe 는 파일을 읽어야 설정인지 아는 것이다
-export type Pointers = { paths: string[]; bad: string[]; maybe: { path: string; near: Near }[] }
+const SETTING = /(?:서버\s*설정(?:\s*파일)?|오버레이)[*_`]*\s*[:：][*_]*\s*(.*)$/
+// 줄이 "서버 설정:" 으로 시작하면 값이 무엇이든 설정을 등록하려던 줄이다
+const STRICT = /^\s*(?:[-*+]\s+)?[*_`]*서버\s*설정(?:\s*파일)?[*_`]*\s*[:：]/
+const NAMED = /서버\s*설정|오버레이/
+const ABSOLUTE = /^(?:\/(?![/\s])|~\/)/
+// 줄 안에서 절대 경로가 시작하는 자리. `infra/web.md`, `$HOME/web.md`, 웹 주소의 가운데는 아니다
+const START = /(?<![\w가-힣.~$}/-])(?:~\/|\/(?![/\s]))/g
+const JSON_VALUE = /(?:```|~~~)\s*json|\{\s*["'“‘]?\w+["'”’]?\s*[:：]/i
+const ITEM = new RegExp(`(?<![\\w.-])(?:${Object.keys(TOP).join("|")})["'”’\`*]*\\s*[:：=|]`, "i")
 
-const NAMED = /서버\s*설정/
-// "이 오버레이" 는 이 글 자신이다
-const HINTED = /(?<!(?:^|[^가-힣])이\s*)오버레이/
-// 줄 앞에 번호, 인용 기호, 서버 이름이 있어도 설정 줄로 읽는다
-const SETTING = /서버\s*설정(?:\s*파일)?[*_`]*\s*[:：][*_]*\s*(.*)$/
-const OLD_SETTING = /오버레이[*_`]*\s*[:：][*_]*\s*(.+)$/
-// 줄이 "서버 설정" 으로 시작하면 설명 문장이 아니라 설정 줄이다
-const STRICT = /^\s*(?:[-*+]\s+)?[*_`]*서버\s*설정/
-// 경로로 보이는 값. `docker/npm 은 뺀다` 같은 설명은 아니다
-const PATHISH = /^["'`[(<]*(?:\/|~\/|\.{1,2}\/|\$)|\.md\b|^[\w.-]+(?:\/[\w.-]+)+$/
-// 줄에 적힌 Markdown 파일. 감싼 것은 공백까지 한 경로로 읽는다
-const MD_FILE = /`([^`]+\.md)`|"([^"]+\.md)"|'([^']+\.md)'|([^\s"'`|()<>[\]:：]+\.md)(?![\w-])/g
-
-const isAbsolute = (path: string): boolean => /^(?:\/(?!\/)|~\/)/.test(path)
-
-// 줄의 값에서 경로를 읽는다. 백틱이나 따옴표로 감쌌으면 그 안, 아니면 줄 끝까지다
-const pathIn = (value: string): string | null => {
-  const path = (/^(["'`])(.+?)\1/.exec(value)?.[2] ?? value).trim()
-  return isAbsolute(path) ? path : null
+// 줄이 가리키는 파일마다, 절대 경로로 읽을 수 있는 후보. 경로에 공백이 있을 수 있어 긴 것부터 본다. 후보가 없으면 읽을 수 없는 파일이다
+function pointed(line: string): string[][] {
+  const starts = [...line.matchAll(START)].map((m) => m.index)
+  const ends = [...line.matchAll(/\.md(?![\w-])/gi)].map((m) => m.index + 3)
+  const files = ends.map((end) => starts.filter((at) => at < end).map((at) => line.slice(at, end)))
+  if (!NAMED.test(line)) return files
+  // 설정을 말하는 줄에서는 확장자가 다른 절대 경로도 본다
+  const paths = starts.map((at) => /^[^\s"'`()[\]<>|,가-힣]+/.exec(line.slice(at))![0])
+  return [...files, ...paths.filter((path) => !/\.md\b/i.test(path)).map((path) => [path])]
 }
 
-// `~/` 는 이 컴퓨터의 홈으로 푼다
-export function pointers(text: string, home: string): Pointers {
-  const full = (path: string): string => (path.startsWith("~/") ? `${home}/${path.slice(2)}` : path)
-  const paths = new Set<string>()
-  const bad = new Set<string>()
-  const maybe: Pointers["maybe"] = []
-  // "서버 설정" 제목의 깊이. 그 절 안이 아니면 0 이다. 절 안의 더 깊은 제목은 절을 바꾸지 않는다
-  let section = 0
-  let fenced = false
-  for (const line of text.split(/\r?\n/)) {
-    if (/^\s*(?:```|~~~)/.test(line)) fenced = !fenced
-    const depth = fenced ? 0 : (/^(#{1,6})\s/.exec(line)?.[1].length ?? 0)
-    if (depth && depth <= section) section = 0
-    if (depth && !section && NAMED.test(line)) section = depth
-
-    const value = (SETTING.exec(line) ?? OLD_SETTING.exec(line))?.[1]
-    const path = value === undefined ? null : pathIn(value)
-    if (path) paths.add(full(path))
-    else if (value !== undefined && (STRICT.test(line) || PATHISH.test(value))) {
-      bad.add(line.trim())
+// 읽었고 설정 항목이 없다고 확인한 파일인지
+function harmless(candidates: string[]): boolean {
+  for (const path of candidates)
+    try {
+      const text = readFileSync(path, "utf8")
+      return Boolean(text.trim()) && !JSON_VALUE.test(text) && !ITEM.test(text)
+    } catch {
       continue
     }
-    // 감싸지 않은 값은 줄 끝까지가 한 경로다. 그 안의 경로를 또 읽지 않는다
-    if (path && value!.trim() === path) continue
-    const near: Near = NAMED.test(line) ? "named" : section ? "section" : HINTED.test(line) ? "hinted" : "other"
-    // 링크의 글자(`[글자](경로)`)는 경로가 아니다
-    for (const m of line.replace(/\[[^\]]*\]\(/g, "(").matchAll(MD_FILE)) {
-      const file = m.slice(1).find((x) => x !== undefined)!
-      if (isAbsolute(file)) maybe.push({ path: full(file), near })
-      else if ((near === "named" || near === "section") && !/^\/\/|:\/\//.test(file)) bad.add(line.trim())
-    }
-  }
-  return { paths: [...paths], bad: [...bad], maybe: maybe.filter((m) => !paths.has(m.path)) }
+  return false
 }
 
-// 두 낱말이 글자 몇 개를 넣고 빼고 바꾸거나 이웃한 둘을 맞바꾸면 같아지는지 센다
-function typos(a: string, b: string): number {
-  const d = Array.from({ length: a.length + 1 }, (_, i) => Array.from({ length: b.length + 1 }, (_x, j) => (i && j ? 0 : i + j)))
-  for (let i = 1; i <= a.length; i++)
-    for (let j = 1; j <= b.length; j++) {
-      d[i][j] = Math.min(d[i - 1][j] + 1, d[i][j - 1] + 1, d[i - 1][j - 1] + (a[i - 1] === b[j - 1] ? 0 : 1))
-      if (i > 1 && j > 1 && a[i - 1] === b[j - 2] && a[i - 2] === b[j - 1]) d[i][j] = Math.min(d[i][j], d[i - 2][j - 2] + 1)
-    }
-  return d[a.length][b.length]
-}
-
-// 설정의 항목 이름이거나 그 오타로 보이는지
-const isField = (key: string): boolean => key.startsWith("host") || Object.keys(TOP).some((name) => typos(key, name) <= (name.length < 8 ? 1 : 2))
-
-// 이 글이 서버 설정인지, 적힌 자리에 맞춰 본다. 항목 이름만 보므로 JSON 이 깨져 있어도 안다
-export function looksLikeConfig(text: string, near: Near): boolean {
-  const keys = [...text.matchAll(/"([^"\n]+)"\s*:/g)].map((m) => m[1].toLowerCase())
-  if (near === "other") {
-    const rest = keys.filter((k) => k !== "host")
-    return keys.length > rest.length && (!rest.length || rest.some(isField))
+// paths 는 등록된 설정 파일, unsure 는 설정인지 확인하지 못한 줄이다. `~/` 는 이 컴퓨터의 홈으로 푼다
+export function configFiles(text: string, home: string): { paths: string[]; unsure: string[] } {
+  const full = (path: string): string => path.replace(/^~(?=\/)/, home)
+  const paths = new Set<string>()
+  const unsure = new Set<string>()
+  if (JSON_VALUE.test(text)) unsure.add("본문에 바로 적은 JSON 값")
+  for (const line of text.split(/\r?\n/)) {
+    const value = SETTING.exec(line)?.[1]
+    // 백틱이나 따옴표로 감쌌으면 그 안, 아니면 줄 끝까지가 경로다
+    const path = value && (/^(["'`])(.+?)\1/.exec(value)?.[2] ?? value).trim()
+    const listed = path && ABSOLUTE.test(path) ? path : ""
+    if (listed) paths.add(full(listed))
+    const rest = listed ? line.replace(listed, "") : line
+    const wrong = !listed && value !== undefined && (STRICT.test(line) || /^\S*\/\S*$/.test(path!))
+    if (wrong || !pointed(rest).every((files) => harmless(files.map(full)))) unsure.add(line.trim())
   }
-  return !text.trim() || keys.some(isField) || /^\s*(?:host|aliases)\s*[:=]/im.test(text)
-}
-
-// 본문이 가리키는 설정 파일과, 절대 경로를 읽지 못한 줄
-export function configFiles(text: string, home: string): { paths: string[]; bad: string[] } {
-  const { paths, bad, maybe } = pointers(text, home)
-  const isConfig = ({ path, near }: Pointers["maybe"][number]): boolean => {
-    if (near === "named") return true
-    try {
-      return looksLikeConfig(readFileSync(path, "utf8"), near)
-    } catch {
-      return near !== "other"
-    }
-  }
-  return { paths: [...new Set([...paths, ...maybe.filter(isConfig).map((m) => m.path)])], bad }
+  return { paths: [...paths], unsure: [...unsure] }
 }

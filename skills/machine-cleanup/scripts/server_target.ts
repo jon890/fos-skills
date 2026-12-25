@@ -12,7 +12,7 @@
 // 설정은 개인 오버레이(overlay_path.ts 가 고르는 파일)의 아래 꼴 줄이 가리키는 파일이다. 서버마다 한 줄씩 둔다.
 //   서버 설정: <설정 파일의 절대 경로>
 //   <이름> 오버레이: <설정 파일의 절대 경로>      전부터 쓰던 꼴이다. 같은 뜻으로 읽는다
-// 다른 꼴로 적힌 것은 lib/config_pointers.ts 가 찾는다. 절대 경로를 읽지 못하면 설정을 찾지 못한 것으로 본다(state 는 error 다).
+// 다른 꼴로 적힌 것은 읽지 않는다. 설정일 수 있는 줄이 있으면 state 는 error 다(lib/config_pointers.ts).
 // 설정 파일 안의 첫 ```json 코드 블록이 값이다. 항목은 lib/server_config.ts 가 검사한다.
 // 어느 서버의 설정인지는 값의 `host` 와 `aliases` 로 정한다(lib/same_server.ts). --overlay 를 주면 그 파일만 본다.
 //
@@ -65,7 +65,11 @@ const problemOf = (value: Json): string => {
   }
 }
 
-const badLine = (line: string): Entry => ({ path: "개인 오버레이", names: null, error: `설정 줄에서 절대 경로를 읽지 못했다(${line})` })
+const unsureLine = (line: string): Entry => ({
+  path: "개인 오버레이",
+  names: null,
+  error: `설정인지 확인하지 못한 줄이 있다(${line}). 설정이면 "서버 설정: <절대 경로>" 한 줄로 적고, 아니면 줄을 지우거나 파일 이름을 확장자 없이 적는다`,
+})
 
 function readEntry(path: string): Entry {
   try {
@@ -80,10 +84,10 @@ function readEntry(path: string): Entry {
 }
 
 // 등록된 설정 파일. 개인 오버레이 자리를 확인하지 못하면 이유를 돌려준다
-type Registered = { paths: string[]; bad: string[] } | { error: string }
+type Registered = { paths: string[]; unsure: string[] } | { error: string }
 export function registered(home: string): Registered {
   const found = findOverlay(home)
-  if (!found) return { paths: [], bad: [] }
+  if (!found) return { paths: [], unsure: [] }
   if ("error" in found) return { error: `개인 오버레이 자리를 확인하지 못했다: ${found.path} (${found.error})` }
   if ("moveTo" in found) return { error: moveHint(found) }
   return configFiles(readFileSync(found.path, "utf8"), home)
@@ -91,7 +95,7 @@ export function registered(home: string): Registered {
 
 // 등록된 설정의 목록과 내용의 해시. 읽지 못한 파일도 그 사실이 들어간다
 export function sourcesDigest(home: string, overlay: string | null): string {
-  const list: Registered = overlay ? { paths: [overlay], bad: [] } : registered(home)
+  const list: Registered = overlay ? { paths: [overlay], unsure: [] } : registered(home)
   if ("error" in list) return digest(list.error)
   const read = (path: string): string => {
     try {
@@ -100,7 +104,7 @@ export function sourcesDigest(home: string, overlay: string | null): string {
       return String((error as NodeJS.ErrnoException).code ?? error)
     }
   }
-  return digest(JSON.stringify([list.bad, list.paths.map((path) => [path, read(path)])]))
+  return digest(JSON.stringify([list.unsure, list.paths.map((path) => [path, read(path)])]))
 }
 
 export type Resolved = { state: Target["state"]; problems: string[]; path: string | null; config: Json | null; notes: string[] }
@@ -182,8 +186,8 @@ export async function main(argv: string[]): Promise<number> {
   const home = process.env.HOME || homedir()
   // 해시를 먼저 구한다. 읽는 사이에 설정이 바뀌면 삭제할 때 다른 것으로 드러난다
   const sources = sourcesDigest(home, values.overlay ?? null)
-  const list: Registered = values.overlay ? { paths: [values.overlay], bad: [] } : registered(home)
-  const entries = "error" in list ? [] : [...list.paths.map(readEntry), ...list.bad.map(badLine)]
+  const list: Registered = values.overlay ? { paths: [values.overlay], unsure: [] } : registered(home)
+  const entries = "error" in list ? [] : [...list.paths.map(readEntry), ...list.unsure.map(unsureLine)]
   if (values.list) {
     if ("error" in list) {
       write(2, `${list.error}\n`)
