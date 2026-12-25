@@ -154,19 +154,29 @@ test("orch doctor 는 오래된 거절을 화면에 낸 뒤에 지우고, --dry-
   noteRejection(["orchestration", "run-list", "--from", "x"], { code: 1, stdout: "", stderr: "Unknown flag --from for command: orchestration run-list", timedOut: false }, Date.now() - 2 * DAY - HOUR)
   const home = tempDir("orca-flags-home-")
   const env = { HOME: home, CLAUDE_CONFIG_DIR: `${home}/claude`, ORCA_USER_DATA_PATH: `${home}/orca`, PATH: home, ORCH_MACHINE_DIR: process.env.ORCH_MACHINE_DIR }
+  const told = /^ORCA-FLAG-REJECTED orchestration run-list --from /m
+  // 알림이 나가는 순간 남아 있던 기록의 수. 지운 뒤에 내면 그 사이 끊겼을 때 알림 없이 사라진다
+  let kept = -1
   const doctor = (...args: string[]) =>
     inProcess(
-      () =>
-        withProbe(
+      () => {
+        const write = process.stdout.write.bind(process.stdout) as (...rest: unknown[]) => boolean
+        process.stdout.write = ((...rest: unknown[]) => {
+          if (told.test(String(rest[0]))) kept = readRejectedFlags().length
+          return write(...rest)
+        }) as typeof process.stdout.write
+        return withProbe(
           () => ({ status: 127, stdout: "" }),
           () => main(["--skip-version", "--skip-questions", "--repo", home, ...args]),
-        ),
+        )
+      },
       { env, cwd: home },
     )
-  const told = /^ORCA-FLAG-REJECTED orchestration run-list --from /m
   assert.match((await doctor("--dry-run")).stdout, told)
   assert.equal(readRejectedFlags().length, 1)
+  kept = -1
   assert.match((await doctor()).stdout, told)
+  assert.equal(kept, 1)
   assert.deepEqual(readRejectedFlags(), [])
   assert.doesNotMatch((await doctor()).stdout, told)
 })
