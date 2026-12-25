@@ -934,6 +934,22 @@ describe("띄우기", () => {
       assert.deepEqual(lines("orca orchestration worker-start"), [])
     })
 
+    lockTest("기다리는 동안 같은 브랜치가 원격에 생겼으면 대기열이 다시 부른 띄우기도 워크트리를 만들기 전에 거부한다", async () => {
+      const proj = projWithRemote("feat/b")
+      state({ next_ids: ["ctx_1"], dispatches: { ctx_1: shown("input_accepted") } })
+      env.ORCH_CAPACITY_FORCE = "memory"
+      const queued = await launch(["--repo", proj, "--name", "feat", "--", ...CODEX])
+      assert.match(queued.stdout, /^LAUNCH-QUEUED /m, both(queued))
+      gitCommand(["-C", proj, "push", "-q", "origin", "HEAD:refs/heads/feat/b"])
+      env.ORCH_CAPACITY_FORCE = "open"
+      env[REPLAY_ID] = withWorldGit(() => launchWaits(proj))[0].id
+      const r = await launch(["--repo", proj, "--name", "feat", "--", ...CODEX])
+      delete env[REPLAY_ID]
+      assert.equal(r.code, 1, both(r))
+      assert.match(r.stderr, /^거부: 원격 브랜치 origin\/feat\/b 가 이미 있는데/m)
+      assert.deepEqual([lines("make"), lines("orca orchestration worker-start")], [[], []])
+    })
+
     test("원격에 없는 브랜치를 --resume-remote 로 띄우면 바로 거부하고 옵션을 뺀 명령을 보인다", async () => {
       const proj = projWithRemote("feat/b")
       state({ next_ids: ["ctx_1"], dispatches: { ctx_1: shown("input_accepted") } })
@@ -1247,6 +1263,24 @@ describe("Orca 의 워크트리 인식", () => {
     assert.ok(!readFileSync(spec, "utf8").includes("orch-reserved"))
   })
 
+  test("Orca 에 등록되지 않은 저장소면 예약할 번호가 없는 지시서도 워크트리를 만들지 않는다", async () => {
+    gitRepo(worktree)
+    state({ next_ids: ["ctx_1"], repo_missing: true })
+    const r = await launch(["--repo", worktree, "--name", "x", "--", ...CLAUDE])
+    assert.equal(r.code, 1, both(r))
+    assert.deepEqual([lines("make "), lines("orca orchestration worker-start")], [[], []])
+  })
+
+  test("워크트리를 만드는 명령이 실패로 끝났으면 경로를 냈어도 그 자리에 시작하지 않는다", async () => {
+    gitRepo(worktree)
+    state({ next_ids: ["ctx_1"], dispatches: { ctx_1: shown("input_accepted") } })
+    shellScript(env.MAKE_WORKTREE!, () => ({ code: 1, stdout: `${worktree}\n`, stderr: "설정 파일을 복사하지 못했다", timedOut: false }))
+    const r = await launch(["--repo", worktree, "--name", "x", "--", ...CLAUDE])
+    assert.equal(r.code, 1, both(r))
+    assert.match(r.stderr, /설정 파일을 복사하지 못했다/)
+    assert.deepEqual(lines("orca orchestration worker-start"), [])
+  })
+
   test("등록 여부를 읽지 못하면 경고하고 띄운다", async () => {
     gitRepo(worktree)
     state({ next_ids: ["ctx_1"], dispatches: { ctx_1: shown("input_accepted") }, repo_show_fails: true })
@@ -1496,6 +1530,15 @@ describe("시작 직전과 직후의 실패", () => {
     const r = await run("--watch", "1")
     assert.equal(r.code, 1, both(r))
     assert.match(r.stdout, /^STALLED-START ctx_1 .*screen=unknown/m)
+  })
+
+  test("시작했다는 응답에 dispatch 가 없으면 어느 worker 인지 모르므로 떴다고 알리지 않는다", async () => {
+    state(once)
+    orcaReply((args) => (args[1] === "worker-start" ? result(0, JSON.stringify({ ok: true, result: { launch: {} } })) : null))
+    const r = await launch(["--worktree", worktree, "--", ...CLAUDE])
+    assert.equal(r.code, 1, both(r))
+    assert.match(r.stderr, /dispatch id 를 읽지 못했다/)
+    assert.doesNotMatch(r.stdout, /LAUNCHED/)
   })
 })
 

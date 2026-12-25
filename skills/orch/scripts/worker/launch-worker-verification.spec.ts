@@ -221,6 +221,14 @@ describe("대기열", () => {
 })
 
 describe("등록 실패", () => {
+  test("검증 worker 가 시작에 실패하면 담당자로 적지 않고 대기로 남긴다", async () => {
+    writeFileSync(spec, verifySpec("pr: 7"))
+    state({ start_fail_receipt: { error: { code: "start_failed" }, dispatchId: "ctx_1", taskId: "task_1", failedStage: "agent_readiness" } })
+    const done = await run(["--worktree", worktree, "--run", "run_a", "--dirty-ack", "테스트"])
+    assert.equal(done.code, 1, both(done))
+    assert.deepEqual([status(7).status, dispatchOf(7)], ["waiting", null])
+  })
+
   test("PR 을 읽지 못하거나 기록이 깨졌으면 띄우지 않고 이유와 할 일을 낸다", async () => {
     delete github.state.prs["7"]
     const unread = await start("ctx_1", verifySpec("pr: 7"))

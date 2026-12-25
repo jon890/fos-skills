@@ -1116,29 +1116,52 @@ describe("시작 전 모델 한도", () => {
     assert.deepEqual([lines("make "), started()], [[], ""])
   })
 
-  test("추첨한 뒤 계정이 계속 바뀌면 worker 를 시작하지 않는다", async () => {
+  test("검사하는 사이 바뀐 계정까지 모두 소진이면 앞 계정의 여유를 믿지 않고 워크트리를 만들기 전에 멈춘다", async () => {
     gitRepo(worktree)
-    const { account } = codex(0)
-    state(once)
-    const sol = { agent: "codex", model: "gpt-6.2-sol", effort: "medium" }
-    mkdirSync(env.ORCH_MACHINE_DIR!, { recursive: true })
-    const row = { id: "impl-explore", default_candidate: sol, distribution: "ready", policy_version: "p", candidates: [{ ...sol, rank: 1, ratio: 1 }] }
-    writeFileSync(join(env.ORCH_MACHINE_DIR!, "routing-policy.json"), JSON.stringify({ recalculated_at: 1, catalog: [sol], rows: [row] }))
-    writeFileSync(spec, PLANNED + "\n브랜치: feat/limit\n")
-    let made = false
-    const usual = env.MAKE_WORKTREE!
-    shellScript(usual, () => {
-      mkdirSync(join(tmp, "new"), { recursive: true })
-      made = true
-      accountsKeepChanging(account)
-      return result(0, `${join(tmp, "new")}\n`)
-    })
-    const r = await launch(["--repo", worktree, "--name", "limit"], false)
-    assert.equal(made, true, both(r))
+    grok(100)
+    const { account } = codex(100)
+    const before = { activeAccountId: null, systemDefault: { providerAccountId: "old-creator" } }
+    state({ ...once, accounts: { codex: account, claude: claudeProfile(env.ORCA_CLAUDE_PROFILES!, 100) }, account_schedule: { codex: [before, account] } })
+    writeFileSync(spec, PLANNED.replace("행: impl-explore", "행: design") + "\n브랜치: feat/limit\n")
+    const r = await launch(["--repo", worktree, "--name", "limit", "--", ...SOL], false)
     assert.equal(r.code, 1, both(r))
-    assert.match(r.stderr, /거부: Orca 의 선택 계정이 검사 중 계속 바뀌었다/)
-    assert.equal(started(), "")
+    assert.match(both(r), /^USAGE-LIMIT 한도: gpt-6\.2-sol 주간/m)
+    assert.deepEqual([lines("make "), started()], [[], ""])
   })
+
+  const exhaust = (account: unknown) => {
+    codex(100)
+    state({ ...once, accounts: { codex: account, claude: claudeProfile(env.ORCA_CLAUDE_PROFILES!, 100) } })
+  }
+
+  for (const [name, change, reason] of [
+    ["계정이 계속 바뀌면", accountsKeepChanging, /거부: Orca 의 선택 계정이 검사 중 계속 바뀌었다/],
+    ["그 계정과 대신할 모델의 한도가 모두 차면", exhaust, /^USAGE-LIMIT 한도: gpt-6\.2-sol 주간/m],
+  ] as const)
+    test(`추첨한 뒤 ${name} worker 를 시작하지 않는다`, async () => {
+      gitRepo(worktree)
+      const { account } = codex(0)
+      grok(100)
+    state(once)
+      const sol = { agent: "codex", model: "gpt-6.2-sol", effort: "medium" }
+      mkdirSync(env.ORCH_MACHINE_DIR!, { recursive: true })
+      const row = { id: "impl-explore", default_candidate: sol, distribution: "ready", policy_version: "p", candidates: [{ ...sol, rank: 1, ratio: 1 }] }
+      writeFileSync(join(env.ORCH_MACHINE_DIR!, "routing-policy.json"), JSON.stringify({ recalculated_at: 1, catalog: [sol], rows: [row] }))
+      writeFileSync(spec, PLANNED + "\n브랜치: feat/limit\n")
+      let made = false
+      const usual = env.MAKE_WORKTREE!
+      shellScript(usual, () => {
+        mkdirSync(join(tmp, "new"), { recursive: true })
+        made = true
+        change(account)
+        return result(0, `${join(tmp, "new")}\n`)
+      })
+      const r = await launch(["--repo", worktree, "--name", "limit"], false)
+      assert.equal(made, true, both(r))
+      assert.equal(r.code, 1, both(r))
+      assert.match(both(r), reason)
+      assert.equal(started(), "")
+    })
 
   test("워크트리 선택 거절 뒤 다시 부르기 전에 계정이 바뀌면 다시 부르지 않고 배정을 풀어 준다", async () => {
     gitRepo(worktree)
