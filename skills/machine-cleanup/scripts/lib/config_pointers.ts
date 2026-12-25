@@ -8,6 +8,7 @@
 // 가리킨 파일을 모두 읽었고 설정 항목도 다른 파일을 가리키는 말도 없을 때만 넘긴다. 파일을 가리키지 않는 설명은 보지 않는다.
 
 import { readFileSync } from "node:fs"
+import { codeOf, HIDDEN, lineAt, nfc } from "./plain_text.ts"
 import { TOP } from "./server_config.ts"
 
 const SETTING = /(?:서버\s*설정(?:\s*파일)?|오버레이)[*_`]*\s*[:：][*_]*\s*(.*)$/
@@ -31,9 +32,9 @@ function pointed(line: string): string[][] {
   return [...files, ...paths.filter((path) => !/\.md\b/i.test(path)).map((path) => [path])]
 }
 
-// 눈에 같아 보이는 글로 맞춘다. 보이지 않는 글자를 빼고 자모로 풀린 한글(NFD)을 모은다. 이모지에 붙는 U+FE0F 는 흔해 그대로 둔다.
+// 눈에 같아 보이는 글로 맞춘다. 보이지 않는 글자를 빼고 자모로 풀린 한글(NFD)을 모은다.
 // 막을지 볼 때만 쓴다. 맞춘 줄로 설정을 등록하면 적힌 것과 다른 경로를 연다
-const plain = (text: string): string => text.replace(/(?!\uFE0F)\p{Default_Ignorable_Code_Point}/gu, "").normalize("NFC")
+const plain = (text: string): string => nfc(text.replace(HIDDEN, ""))
 
 // 확인하지 못한 글이다. NUL 과 U+FFFD 는 UTF-8 이 아닌 글이고, 다른 파일이나 설정을 말하면 그쪽에 진짜 설정이 있을 수 있다
 const ELSEWHERE = /[\0\uFFFD]|\.md(?![\w-])|서버\s*설정|오버레이/i
@@ -50,9 +51,6 @@ function harmless(candidates: string[]): boolean {
     }
   return false
 }
-
-export const lineAt = (text: string, index: number): number => text.slice(0, index).split("\n").length
-export const codeOf = (char: string): string => `U+${char.codePointAt(0)!.toString(16).toUpperCase().padStart(4, "0")}`
 
 // paths 는 등록된 설정 파일, unsure 는 설정인지 확인하지 못한 줄이다. `~/` 는 이 컴퓨터의 홈으로 푼다
 export function configFiles(raw: string, home: string): { paths: string[]; unsure: string[] } {

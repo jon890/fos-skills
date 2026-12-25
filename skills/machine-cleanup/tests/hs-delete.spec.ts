@@ -107,6 +107,19 @@ describe("백업(REQ7)", () => {
     }
   })
 
+  test("owned_paths 와 백업 루트의 한글이 다른 방식(NFC, NFD)으로 저장됐어도 소유한 백업을 지우지 않는다", () => {
+    const box = new Sandbox("hsd-")
+    const cfg = sampleConfig(box.root)
+    delete cfg.backup.rules
+    delete cfg.backup.section
+    const root = join(box.root, "보관")
+    write(join(root, "db/a"), "x")
+    const cfgFile = write(join(box.root, "cfg.json"), JSON.stringify({ ...cfg, backup: { root }, owned_paths: [{ path: `${root}/db`.normalize("NFD"), owner: "타이머" }] }))
+    const r = box.run("hs_delete", ["backup", "--config", cfgFile, ...applyArgs(box, "db")], { env: box.env(LOCKED) })
+    assert.match(r.stderr, /거부 db: 타이머 가 소유한다/)
+    assert.ok(existsSync(join(root, "db/a")))
+  })
+
   test("명시적 정리 용도는 --keep 이 없거나 규칙보다 적으면 폴더째 지우지 않는다(묶음 8)", () => {
     const b = backups()
     const bare = b.run([...applyArgs(b.box, "ops")])

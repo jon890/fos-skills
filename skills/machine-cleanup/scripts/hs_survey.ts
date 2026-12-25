@@ -25,6 +25,7 @@ import { DatabaseSync } from "node:sqlite"
 import { parseArgs } from "node:util"
 import { isMain, runText, write } from "./io.ts"
 import { pathOwner } from "./lib/owned_paths.ts"
+import { brokenAt, hiddenAt, nfc } from "./lib/plain_text.ts"
 import { isSystemFolder } from "./lib/server_config.ts"
 import { DEFAULT_GH_TIMEOUT, reportWorktree, surveyRepo } from "./lib/git_survey.ts"
 import { claudeProjectsDir, dirSizes, expandLogDirs, findOrphanSessions, isAgent, parsePs } from "./lib/session_survey.ts"
@@ -225,14 +226,17 @@ export function configuredSection(cfg: Json): Omit<ConfiguredImages, "problems">
 export type BackupRule = { key: string; re: RegExp; keep: string }
 
 // 보관 규칙 문서의 `## SECTION` 절 표를 읽는다. 첫 칸이 `용도/` 인 줄만 규칙이고 마지막 칸이 보관 규칙이다.
-// `{서비스}` 같은 자리는 아무 이름과 맞는다. 자리가 없는 용도를 먼저 본다. 절이 없으면 빈 목록이다
+// `{서비스}` 같은 자리는 아무 이름과 맞는다. 자리가 없는 용도를 먼저 본다. 절이 없으면 빈 목록이다.
+// 절에 깨지거나 보이지 않는 글자가 있어도 빈 목록이다. 용도나 보관 칸을 잘못 읽으면 자동 정리가 소유한 백업이 후보가 된다
 export function backupRules(markdown: string, section: string): BackupRule[] {
-  const lines = markdown.split("\n")
-  const start = lines.indexOf(`## ${section}`)
+  const lines = nfc(markdown).split("\n")
+  const start = lines.indexOf(`## ${nfc(section)}`)
   if (start < 0) return []
+  const next = lines.findIndex((line, i) => i > start && line.startsWith("## "))
+  const body = lines.slice(start + 1, next < 0 ? undefined : next)
+  if (brokenAt(body.join("\n")) ?? hiddenAt(body.join("\n"))) return []
   const rules: BackupRule[] = []
-  for (const line of lines.slice(start + 1)) {
-    if (line.startsWith("## ")) break
+  for (const line of body) {
     const cells = line
       .trim()
       .replace(/^\||\|$/g, "")
@@ -248,11 +252,14 @@ export function backupRules(markdown: string, section: string): BackupRule[] {
 
 // 표에 `용도/` 가 아니라 `용도` 로 적힌 이름. 규칙으로 읽히지 않아 "표에 없음" 이 되므로 따로 가려낸다
 export const slashless = (markdown: string, section: string, label: string): boolean => {
-  const body = markdown.split(`\n## ${section}\n`)[1]?.split("\n## ")[0] ?? ""
-  return body.split("\n").some((line) => line.trim().replace(/^\|/, "").split("|")[0].trim() === `\`${label}\``)
+  const body =
+    nfc(markdown)
+      .split(`\n## ${nfc(section)}\n`)[1]
+      ?.split("\n## ")[0] ?? ""
+  return body.split("\n").some((line) => line.trim().replace(/^\|/, "").split("|")[0].trim() === `\`${nfc(label)}\``)
 }
 
-export const ruleFor = (label: string, rules: BackupRule[]): BackupRule | null => rules.find((r) => r.re.test(label)) ?? null
+export const ruleFor = (label: string, rules: BackupRule[]): BackupRule | null => rules.find((r) => r.re.test(nfc(label))) ?? null
 
 // 경로 아래 파일 크기 합. 읽지 못한 곳이 있으면 complete 가 false 다(du 와 달리 장치를 넘지 않는 것은 보지 않는다)
 export function treeSize(path: string): { size: number | null; complete: boolean } {
@@ -343,8 +350,10 @@ export function backupRootProblem(cfg: Json): string | null {
   // 링크를 따라간 실제 자리도 백업 폴더여야 한다
   if (isSystemFolder(root)) return `백업 루트가 시스템 폴더나 홈 폴더를 가리킨다(${root})`
   for (const path of ["~", cfg.checkout, cfg.lock, cfg.hermes?.data, ...(cfg.repos ?? []).map((r: Json) => r.path)]) {
-    const inside = path === undefined ? null : real(expandHome(path))
-    if (inside !== null && (root === "/" || inside === root || inside.startsWith(`${root}/`))) return `백업 루트 아래에 다른 용도의 폴더가 있다: ${path === "~" ? "홈 폴더" : path}`
+    if (path === undefined) continue
+    // 열리지 않는 경로도 적힌 글자로 본다. 저장 방식(NFC, NFD)만 다른 이름일 수 있다
+    const [inside, top] = [nfc(real(expandHome(path)) ?? expandHome(path)), nfc(root)]
+    if (top === "/" || inside === top || inside.startsWith(`${top}/`)) return `백업 루트 아래에 다른 용도의 폴더가 있다: ${path === "~" ? "홈 폴더" : path}`
   }
   return null
 }
@@ -355,7 +364,8 @@ function backupsSection(cfg: Json): Json {
   if (problem) return { root: cfg.backup.root, error: problem, rows: [] }
   const rules = readRules(cfg)
   // 규칙을 적었는데 읽지 못하면 규칙이 지키는 백업까지 후보가 된다
-  if (cfg.backup.rules !== undefined && !rules.length) return { root: cfg.backup.root, error: `보관 규칙 표를 읽지 못했다(${cfg.backup.rules}, 절 ${cfg.backup.section})`, rows: [] }
+  if (cfg.backup.rules !== undefined && !rules.length)
+    return { root: cfg.backup.root, error: `보관 규칙 표를 읽지 못했다(${cfg.backup.rules}, 절 ${cfg.backup.section}). 표에 깨지거나 보이지 않는 글자가 있어도 읽지 않는다`, rows: [] }
   let labels: string[]
   try {
     labels = readdirSync(root)
@@ -393,7 +403,7 @@ function backupsSection(cfg: Json): Json {
       mtime: mtimeOf(dir),
       rule: rule?.keep ?? null,
       rule_key: rule?.key ?? null,
-      misread: rule === null && slashless(doc, cfg.backup.section, label),
+      misread: rule === null && doc !== "" && slashless(doc, cfg.backup.section, label),
     }
   })
   return { root: cfg.backup.root, rules_found: rules.length > 0, rows: rows.sort((a, b) => (b.size ?? 0) - (a.size ?? 0)) }

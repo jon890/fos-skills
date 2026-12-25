@@ -65,6 +65,15 @@ describe("백업 규칙(homeserver-cleanup 에서 옮김)", () => {
     assert.ok(!slashless("\n## 백업\n| `dbx` | a | b | 최신 1개 |\n## 끝\n| `y` |\n", "백업", "y"))
   })
 
+  test("보관 규칙 표의 한글이 풀려(NFD) 있어도 규칙을 읽고, 표에 깨지거나 보이지 않는 글자가 있으면 읽지 못한 것으로 본다", () => {
+    const nfd = backupRules(md.normalize("NFD"), "백업")
+    assert.equal(ruleFor("db", nfd)?.keep, "최신 7개")
+    assert.equal(ruleFor("사진", backupRules(md.replace("`db/`", "`사진/`".normalize("NFD")), "백업"))?.keep, "최신 7개")
+    assert.equal(ruleFor("사진".normalize("NFD"), backupRules(md.replace("`db/`", "`사진/`"), "백업"))?.keep, "최신 7개")
+    for (const char of ["\u200B", "\uFFFD", "\0"]) assert.deepEqual(backupRules(md.replace("`db", `\`d${char}b`), "백업"), [], JSON.stringify(char))
+    assert.equal(backupRules(`${md}\u200B`, "백업").length, nfd.length, "다른 절의 글자는 보지 않는다")
+  })
+
   test("절이 없으면 다른 절의 표에서 규칙을 읽지 않는다", () => {
     assert.deepEqual(backupRules("## 다른 절\n| `db/` | a | b | c |\n", "백업"), [])
   })
@@ -179,6 +188,16 @@ describe("hs_survey 명령", () => {
     const s = survey(h, ["--no-fetch"])
     assert.match(s.backups.error, /백업 루트 아래에 다른 용도의 폴더가 있다/)
     assert.deepEqual(s.backups.rows, [])
+  })
+
+  test("백업 루트 아래의 운영 폴더를 다른 방식(NFD)으로 적었거나 그 폴더가 아직 없어도 백업 조사는 실패다(REQ3)", () => {
+    const h = homeserver()
+    const root = join(h.box.root, "보관")
+    mkdirSync(join(root, "app"), { recursive: true })
+    h.cfg.backup = { root }
+    h.cfg.lock = join(root, "app/deploy.lock").normalize("NFD")
+    writeFileSync(h.cfgFile, JSON.stringify(h.cfg))
+    assert.match(survey(h, ["--no-fetch"]).backups.error, /백업 루트 아래에 다른 용도의 폴더가 있다/)
   })
 
   test("조사 전후로 파일 목록이 같다(REQ5)", () => {

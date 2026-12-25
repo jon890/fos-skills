@@ -29,7 +29,8 @@ import { homedir } from "node:os"
 import { parseArgs } from "node:util"
 import { isMain, write } from "./io.ts"
 import { findOverlay, moveHint } from "./overlay_path.ts"
-import { codeOf, configFiles, lineAt } from "./lib/config_pointers.ts"
+import { configFiles } from "./lib/config_pointers.ts"
+import { brokenAt, hiddenAt } from "./lib/plain_text.ts"
 import { endpointOf, parseKeys, sameServer, type Reached } from "./lib/same_server.ts"
 import { ConfigError, duplicateKey, isHostName, isObj, namesReadable, validate, type Json } from "./lib/server_config.ts"
 import { probe, type Probe } from "./lib/server_probe.ts"
@@ -73,7 +74,11 @@ const unsureLine = (line: string): Entry => ({
 
 function readEntry(path: string): Entry {
   try {
-    const value = jsonBlock(readFileSync(path, "utf8"))
+    const text = readFileSync(path, "utf8")
+    // 지킬 경로나 이미지 이름의 글자가 서버의 것과 달라지면, 알림 없이 정리 후보가 된다
+    const odd = brokenAt(text) ?? hiddenAt(text)
+    if (odd) return { path, names: null, error: odd }
+    const value = jsonBlock(text)
     if (!isObj(value) || !isHostName(value.host)) return { path, names: null, error: "host 가 없거나 ssh 접속 이름이 아니다" }
     const aliases: unknown[] = Array.isArray(value.aliases) ? value.aliases : []
     const entry: Entry = { path, names: [value.host, ...aliases.filter(isHostName)], value }
@@ -91,12 +96,9 @@ export function registered(home: string): Registered {
   if ("error" in found) return { error: `개인 오버레이 자리를 확인하지 못했다: ${found.path} (${found.error})` }
   if ("moveTo" in found) return { error: moveHint(found) }
   const text = readFileSync(found.path, "utf8")
-  // UTF-16 은 글자 사이에 NUL 이 끼고, 다른 인코딩은 읽지 못한 글자가 U+FFFD 가 된다. 어느 줄도 설정 줄로 보이지 않는다
-  const broken = /[\0\uFFFD]/.exec(text)
-  if (broken)
-    return {
-      error: `개인 오버레이를 읽지 못했다: ${found.path}. ${lineAt(text, broken.index)}번째 줄에 읽지 못한 글자(${codeOf(broken[0])})가 있다. 다른 인코딩이면 UTF-8 로 다시 저장하고, 이미 UTF-8 이면 그 글자를 고치거나 지운다`,
-    }
+  // 저장 방식이 다르면 어느 줄도 설정 줄로 보이지 않는다
+  const broken = brokenAt(text)
+  if (broken) return { error: `개인 오버레이를 읽지 못했다: ${found.path}. ${broken}` }
   return configFiles(text, home)
 }
 

@@ -1,7 +1,7 @@
 // server_target.ts 가 접속한 서버의 설정을 찾고, 틀리거나 모르면 막는지 본다(스펙 REQ1, REQ3, REQ4, REQ5).
 
 import assert from "node:assert/strict"
-import { rmSync, writeFileSync } from "node:fs"
+import { readFileSync, rmSync, writeFileSync } from "node:fs"
 import { join } from "node:path"
 import { describe, test } from "node:test"
 import { overlayMarkdown, sampleConfig } from "./hs-helpers.ts"
@@ -330,6 +330,43 @@ describe("server_target 명령", () => {
       f.overlay(`목록: ${file}`)
       assert.equal((await f.target()).code, 3, JSON.stringify(body))
     }
+  })
+
+  // 소유한 경로를 하나 적은 설정 파일을 save 가 고친 대로 저장하고 대상을 확인한다
+  async function configSavedAs(save: (text: string) => string | Buffer): Promise<{ code: number | null; state: string; stderr: string }> {
+    const f = new Flow()
+    const [file] = f.configs({ host: "web", owned_paths: [{ path: "/srv/wt/사진", owner: "배포" }] })
+    writeFileSync(file, save(readFileSync(file, "utf8")))
+    const r = await f.target()
+    return { code: r.code, state: f.json("target.json").state, stderr: r.stderr }
+  }
+
+  test("설정 파일이 EUC-KR 이나 UTF-16 이거나 경로에 보이지 않는 글자가 끼었으면 막고, 몇 번째 줄의 어떤 글자인지 알린다(REQ3)", async () => {
+    // "사진" 만 EUC-KR 인 파일. 나머지 한글은 뺀다
+    const eucKrPath = (text: string): Buffer => {
+      const [head, tail] = text.replace("가상 서버 설정", "web").replace("설명.", "note").replace("배포", "deploy").split("사진")
+      return Buffer.concat([Buffer.from(head), Buffer.from([0xbb, 0xe7, 0xc1, 0xf8]), Buffer.from(tail)])
+    }
+    for (const [save, where] of [
+      [eucKrPath, "10번째 줄에 읽지 못한 글자(U+FFFD)"],
+      [(text: string) => utf16(text).subarray(2), "1번째 줄에 읽지 못한 글자(U+0000)"],
+      [(text: string) => text.replace("사진", "사\u200B진"), "10번째 줄에 보이지 않는 글자(U+200B)"],
+      [(text: string) => text.replace("사진", "사진\u2060"), "10번째 줄에 보이지 않는 글자(U+2060)"],
+    ] as const) {
+      const r = await configSavedAs(save)
+      assert.deepEqual([r.code, r.state], [3, "error"], where)
+      assert.ok(r.stderr.includes(where), r.stderr)
+    }
+  })
+
+  test("설정 파일 맨 앞의 BOM, 흔한 이모지, NFD 한글, JSON 의 \\u200b 표기는 막지 않는다(REQ3, REQ5)", async () => {
+    for (const save of [
+      (text: string) => `\uFEFF${text}`,
+      (text: string) => text.replace("설명.", "⚠️ 설명"),
+      (text: string) => text.normalize("NFD"),
+      (text: string) => text.replace("사진", "사\\u200b진"),
+    ])
+      assert.equal((await configSavedAs(save)).state, "ok")
   })
 
   test("known_hosts 의 키로 같은 서버인 것을 알고, 서버의 키 파일과 어긋나면 모름으로 막는다(REQ3)", async () => {

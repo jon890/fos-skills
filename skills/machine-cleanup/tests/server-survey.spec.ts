@@ -286,6 +286,23 @@ describe("일부만 적은 서버", () => {
     assert.match(r.stdout, /- \[유지\] ci: .*배포 가 소유한다/)
   })
 
+  test("owned_paths 의 한글이 서버의 폴더와 다른 방식(NFC, NFD)으로 저장됐어도 소유한 워크트리를 남긴다(REQ3)", async () => {
+    for (const [mine, theirs] of [
+      ["NFD", "NFC"],
+      ["NFC", "NFD"],
+    ]) {
+      const f = new Flow()
+      f.server.node = "24.1.0"
+      const path = "/srv/wt/사진".normalize(theirs)
+      f.configs({ host: "web", repos: [{ path: "/srv/app" }], owned_paths: [{ path: "/srv/wt/사진".normalize(mine), owner: "배포" }] })
+      const wt = (at: string) => ({ path: at, class: "제거 후보", branch: "b", dirty: 0, in_use: false, age_days: 9 })
+      const git = { cwd_check: "ok", repos: [{ path: "/srv/app", repo: "/srv/app", fetch: "완료", base: "origin/main", branches: [], worktrees: [wt(path), wt("/srv/wt/done")] }] }
+      f.script = () => ({ stdout: JSON.stringify({ sessions: backups.sessions, git }) })
+      assert.equal((await f.classify()).code, 0)
+      assert.deepEqual(f.json("clearance.json").worktrees, ["/srv/wt/done"], `설정 ${mine}, 서버 ${theirs}`)
+    }
+  })
+
   test("설정에서 이름을 풀지 못한 이미지가 있거나 다시 받을 수 없으면 하나씩 고르게 한다(REQ3)", async () => {
     const f = new Flow()
     images(f)
