@@ -387,6 +387,23 @@ test("머지한 PR 을 뗀 줄을 다시 고쳐도 새로 적지 않은 문구�
   assert.deepEqual([second.id, second.number, second.progress?.text], ["r1", 2, "옛 문구"])
 })
 
+test("머지한 PR 을 뗀 줄에 사람이 적었다가 지운 문구는 되돌려도 살아나지 않는다", () => {
+  const text = (fields: { progress?: string; wait?: string }): BoardOp => ({ kind: "pr-row", id: "a", number: 1, ...fields })
+  const progress = { text: "옛 문구", status: "계획 전" }
+  for (const ops of [
+    [text({ progress: "새 문구" }), move(2, "77"), text({ progress: "" })],
+    [text({ progress: "새 문구" }), move(1, "88", false), text({ progress: "" })],
+    [text({ wait: "새 기다림" }), move(2, "77"), text({ wait: "", progress: "" })],
+    [text({ progress: "새 문구", wait: "새 기다림" }), move(1, "77"), detach(1, "77")],
+  ]) {
+    seed({ pr: 70, "merged-pr": 77, "pr-rows": [{ ...row(1, open(70)), progress }, row(2)] })
+    for (const op of [rowMerge, detach(1, "70"), ...ops, undo]) ok(op)
+    const [first] = readBoard(file).items[0]["pr-rows"] as { progress?: { text: string }; "wait-note"?: string }[]
+    assert.notEqual(first.progress?.text, "새 문구")
+    assert.equal(first["wait-note"], undefined)
+  }
+})
+
 test("머지한 PR 을 떼고 다른 PR 로 다시 끝낸 항목은 되돌려도 그 PR 이 마지막 PR 로 남는다", () => {
   const progress = { text: "옛 문구", status: "계획 전" }
   // 문구가 있던 줄에 건 PR 이 끝냈다

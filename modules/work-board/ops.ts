@@ -1234,7 +1234,9 @@ function followText(before: Snap, after: Snap, now: Snap): void {
     delete before[key]
     delete after[key]
     if (!row) continue
-    before[key] = { ...row, progress: row.progress ?? was.progress, "wait-note": row["wait-note"] ?? was["wait-note"] }
+    // 뒤 값이 빈 칸만 반영이 지운 문구다. 사람이 적었다가 지운 문구는 돌리지 않는다
+    const text = (field: "progress" | "wait-note") => row[field] ?? (then[field] === null ? was[field] : null)
+    before[key] = { ...row, progress: text("progress"), "wait-note": text("wait-note") }
     after[key] = row
   }
 }
@@ -1427,7 +1429,7 @@ function apply(a: A, board: Board, warn: Warn, now: Date): boolean | OpValue | U
     const after = flat(record.after)
     const before = flat(record.before)
     followText(before, after, now)
-    // PR 줄이 있는 항목의 기록에 상태가 없으면 항목을 끝내며 이 칸들을 바꾼 것은 줄을 고친 일이다. 뒤에 바뀌었으면 거절하지 않고 지금 값을 둔다
+    // PR 줄이 있는 항목의 기록에 상태가 없으면 이 칸들은 대개 줄을 고쳐 항목을 끝낼 때 바뀐 것이다. 뒤에 바뀌었으면 거절하지 않고 지금 값을 둔다
     if (hasPrRows(item) && !("status" in after))
       for (const key of ROW_FIX_FIELDS) {
         // 반영이 직접 지운 마지막 PR 은 앞 값을 잃지 않게 전처럼 거절한다
