@@ -204,6 +204,7 @@ export const NOTICE_NEXT: NextRule[] = [
   [/^HEAVY-SLOT-HELD /, "명령줄과 PID 로 어느 worker 의 검사인지 찾아 끝났는지 묻는다. 끊을지는 사용자에게 묻는다"],
   [/^LIMIT-CHECK (\S+?):?(?:\s|$)/, (m) => `풀린 것을 확인했을 때만 \`orch worker limit-clear ${m[1]}\``],
   // 루프
+  [/^LOOP-UNSAVED /, "본문의 이유를 해결한다. 디스크가 가득 찼으면 공간을 비운다. 다시 쓸 수 있으면 루프가 스스로 이어 가므로 다시 띄우지 않는다"],
   [/^LOOP-UPDATE-FAIL /, "이 세션에서 `orch loop stop` 뒤 `orch loop start`. start 만 부르면 옛 루프가 남을 수 있다"],
   [/^PLUGIN-UPDATE-FAIL /, "이유를 해결하고 플러그인을 직접 갱신한다"],
   [/^STATE-REVERTED /, "이유와 다른 것을 확인하고, 다시 옮기려면 `orch paths layout enable`"],
