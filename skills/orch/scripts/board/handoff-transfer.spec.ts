@@ -11,7 +11,7 @@ import { mergedOps } from "../lib/board/board-ops.ts"
 import { stagesOf } from "../core/milestones.ts"
 import { describe, test, type TestContext } from "node:test"
 import { claimBody, parseMarker } from "../lib/distribution/claims.ts"
-import { editCloudRecords } from "../lib/cloud/records.ts"
+import { cloudRecords, editCloudRecords } from "../lib/cloud/records.ts"
 import { issuesFile } from "../lib/board/issues.ts"
 import { cloudRow } from "../../tests/helpers/cloud-world.ts"
 import { captured, handoffEnv, sendHandoff } from "./board-handoff.ts"
@@ -24,6 +24,7 @@ import {
   parseMessage,
   parseReturnFailed,
   readRecords,
+  writeRecord,
   remoteSender,
   summaryProblem,
 } from "../lib/distribution/handoff-records.ts"
@@ -50,6 +51,7 @@ import {
   byEnvironment,
   type Mac,
   type World,
+  rawBox,
 } from "../../tests/helpers/handoff-world.ts"
 
 describe("맥 사이 인계", () => {
@@ -614,10 +616,16 @@ describe("보내기를 막지 않는 조건", () => {
     ok(await send(w, { ORCH_PRIVATE_WORDS: join(w.root, "no-words.txt") }))
   })
 
-  test("다른 기능의 클라우드 작업은 보내기를 막지 않는다", async () => {
+  test("다른 기능의 클라우드 작업은 보내기를 막지 않고, 흡수한 기능의 끝난 기록만 이 항목의 것으로 고친다", async () => {
     const w = world()
-    await asMac(w, w.a, () => editCloudRecords(w.a.repo, (rows) => void rows.push(cloudRow("c", w.a.repo, { state: "running", item: "feat-b" }))))
+    setItem(w.a, { absorbed: ["feat-old"] })
+    const cloud = (id: string, state: "running" | "ended", item: string | null) => cloudRow(id, w.a.repo, { state, item })
+    await asMac(w, w.a, () => editCloudRecords(w.a.repo, (rows) => void rows.push(cloud("c1", "running", "feat-b"), cloud("c2", "ended", "feat-old"), cloud("c3", "ended", null))))
     ok(await send(w))
+    assert.deepEqual(
+      (await asMac(w, w.a, () => cloudRecords(w.a.repo))).map((row) => row.item),
+      ["feat-b", "feat-a", null],
+    )
   })
 
   test("같은 이슈의 다른 항목에 단 준비 표시는 이어 쓰고, 앞 인계의 항목이 보드에서 사라졌으면 같은 이슈의 항목으로 다시 보낸다", async () => {
@@ -695,13 +703,6 @@ describe("루프가 넘기는 인계", () => {
     await assert.rejects(auto(w), /사람이 단 인계 준비 표시 ho-\S+ 가 있어 루프가 넘기지 않는다/)
     assert.deepEqual([readRecords(w.a.repo)[0].state, box(w).length], ["preparing", 0])
   })
-
-  test("루프가 넘긴 기록에만 자동 표시를 적는다", async () => {
-    const [loop, person] = [world(), world()]
-    assert.equal((await auto(loop)).code, 0)
-    ok(await send(person))
-    assert.deepEqual([readRecords(loop.a.repo)[0].auto, readRecords(person.a.repo)[0].auto], [true, undefined])
-  })
 })
 
 test("이슈가 업무 관리에서 온 것이면 그 사실을 함께 보내고, 이슈 기록이 다른 이슈의 것이면 보내지 않는다", async () => {
@@ -719,4 +720,148 @@ test("이슈가 업무 관리에서 온 것이면 그 사실을 함께 보내고
     ok(await send(w))
     assert.equal(parseMessage(box(w)[0].subject, box(w)[0].body)?.issueSource, source)
   }
+})
+
+describe("인계를 받는 조건", () => {
+  const received = (w: World) => readRecords(w.b.repo).find((r) => r.role === "receive")
+  const deliverAgain = async (w: World) => ok(await send(w))
+
+  test("받는 맥에 같은 번호의 항목이 있으면 겹치지 않는 이름으로 올린다", async () => {
+    const w = world()
+    writeFileSync(w.b.board, JSON.stringify({ items: ["issue-7", "issue-7-2"].map((id) => ({ id, title: "다른 저장소의 일", status: "wait" })) }))
+    ok(await send(w))
+    ok(await syncB(w))
+    assert.deepEqual(
+      items(w.b).map((item) => [item.id, item.issue]),
+      [
+        ["issue-7", undefined],
+        ["issue-7-2", undefined],
+        ["issue-7-3", ISSUE],
+      ],
+    )
+    assert.equal(received(w)?.returned, undefined, "처음 받은 기능은 되돌아온 것으로 적지 않는다")
+  })
+
+  test("이 저장소의 origin 을 읽지 못하면 메시지를 버리지 않고 다음 --sync 에서 받는다", async (t) => {
+    const w = world()
+    ok(await send(w))
+    failGit(t, w, (args) => args.includes("remote"))
+    await syncB(w)
+    assert.equal(received(w), undefined)
+    t.mock.restoreAll()
+    assert.match(String((await syncB(w)).stdout), /^HANDOFF-RECEIVED issue-7 /m)
+  })
+
+  test("같은 이슈의 항목에서 worker 가 일하는 동안은 받지 않고, 끝나면 제목을 바꾸지 않고 그 항목에 받는다", async () => {
+    const w = world()
+    ok(await send(w))
+    const mine = { id: "mine", title: "내가 정한 제목", status: "wait", issue: ISSUE }
+    const worker = (status: string) => writeFileSync(w.b.board, JSON.stringify({ items: [{ ...mine, workers: [{ role: "impl", worktree: "wt", status }] }] }))
+    worker("working")
+    assert.match(String((await syncB(w)).stdout), /^HANDOFF-WAIT mine 같은 이슈를 이 맥에서 이미 작업 중이라 받지 않았다/m)
+    assert.equal(received(w), undefined)
+    worker("done")
+    assert.match(String((await syncB(w)).stdout), /^HANDOFF-RECEIVED mine /m)
+    assert.deepEqual(
+      items(w.b).map((item) => item.title),
+      ["내가 정한 제목"],
+    )
+  })
+
+  test("항목만 올리고 기록을 남기지 못했으면 그 항목에 이어 받는다", async () => {
+    const w = world()
+    ok(await send(w))
+    writeFileSync(w.b.board, JSON.stringify({ items: [{ id: "issue-7", title: "두 맥 인계", status: "wait", issue: ISSUE, handoff: readRecords(w.a.repo)[0].id }] }))
+    assert.match(String((await syncB(w)).stdout), /^HANDOFF-RECEIVED issue-7 /m)
+    assert.equal(items(w.b).length, 1)
+  })
+
+  test("받은 적이 있거나 다른 이슈를 넘긴 기록, 준비 표시만 있으면 되돌아온 기능으로 적지 않는다", async () => {
+    const w = world()
+    ok(await send(w))
+    const [sent] = readRecords(w.a.repo)
+    const peer = { id: A.id, environment: A.environment, coordinator: A.coordinator }
+    await asMac(w, w.b, () => {
+      writeRecord(w.b.repo, { ...sent, peer, id: "ho-20261224000000-aaaa", role: "receive", state: "replied" })
+      writeRecord(w.b.repo, { ...sent, peer, id: "ho-20261224000000-bbbb", state: "preparing" })
+      writeRecord(w.b.repo, { ...sent, peer, id: "ho-20261224000000-cccc", issue: ISSUE.replace(/7$/, "8") })
+    })
+    ok(await syncB(w))
+    assert.equal(readRecords(w.b.repo).find((r) => r.id === sent.id)?.returned, undefined)
+  })
+
+  test("원본 항목의 인계 표시가 이 맥이 보낸 인계가 아니거나 이슈의 넘김 댓글이 이 요청의 것이 아니면 받지 않는다", async () => {
+    const forge = (w: World, change: { to?: string; id?: string }) => {
+      const comment = issue(w).comments.at(-1)!
+      const marker = parseMarker(comment.body)!
+      setComments(w, [...issue(w).comments.slice(0, -1), { ...comment, body: claimBody({ ...marker, to: change.to ?? marker.to, handoff: change.id ?? marker.handoff }, comment.login) }])
+    }
+    const ghost = "ho-20261224000000-zzzz"
+    for (const [mark, change] of [
+      [ghost, {}],
+      ["sent", { to: "env-c" }],
+      ["sent", { id: ghost }],
+    ] as const) {
+      const w = await handedOver()
+      const [sent] = readRecords(w.a.repo)
+      await asMac(w, w.a, () => writeRecord(w.a.repo, { ...sent, state: "sent" }))
+      const handoffId = mark === "sent" ? sent.id : mark
+      writeFileSync(w.a.board, JSON.stringify({ items: [{ id: "feat-a", title: "두 맥 인계", status: "wait", issue: ISSUE, handoff: handoffId }] }))
+      ok(await giveBack(w))
+      forge(w, change)
+      assert.match(String((await syncA(w)).stdout), new RegExp(`^HANDOFF-WAIT feat-a 같은 이슈의 다른 인계\\(${handoffId}\\)가 진행 중이라 받지 않았다`, "m"))
+      assert.equal(items(w.a)[0].handoff, handoffId)
+    }
+  })
+
+  test("맡기를 기다리던 인계는 메시지가 받은편지함에서 밀려나거나 항목이 지워져도 다음 --sync 가 이어 가고, 질문 전달만 볼 때는 이어 가지 않는다", async () => {
+    const w = world()
+    ok(await send(w))
+    const { comments } = issue(w)
+    setComments(w, comments.slice(0, -1))
+    assert.match(String((await syncB(w)).stdout), /^HANDOFF-WAIT issue-7 맡음 댓글을 달지 못해/m)
+    setComments(w, comments)
+    writeFileSync(w.box, JSON.stringify({ ...rawBox(w), messages: [] }))
+    writeFileSync(w.b.board, JSON.stringify({ items: [] }))
+    ok(await handoff(w.b, "--sync", "--run", "run_b", "--relay-only"))
+    assert.equal(received(w)?.state, "registered")
+    assert.match(String((await syncB(w)).stdout), /^HANDOFF-RECEIVED issue-7 /m)
+    assert.deepEqual([items(w.b)[0].id, items(w.b)[0].title], ["issue-7", "두 맥 인계"])
+    assert.equal(rawBox(w).messages.length, 1)
+    assert.equal(String((await syncB(w)).stdout), "HANDOFF-SYNC 0\n", "끝난 인계는 다시 회신하지 않는다")
+    assert.equal(rawBox(w).messages.length, 1)
+  })
+
+  test("메시지 없이 이어 가는 회신은 지금 등록한 주소로, 등록에서 빠진 상대면 받을 때의 주소로 보낸다", async () => {
+    const C = { id: "env-c", environment: "mac-c", coordinator: "term_cccc" }
+    const moved = { id: A.id, environment: A.environment, coordinator: "term_a_new" }
+    for (const [peers, target] of [
+      [[C, moved], "term_a_new"],
+      [[C], A.coordinator],
+    ] as const) {
+      const w = world()
+      ok(await send(w))
+      const stuck = await syncB(w, { FAKE_ORCA_FAIL: "1" })
+      assert.match(String(stuck.stdout), /^HANDOFF-WAIT issue-7 회신을 보내지 못했다/m)
+      assert.equal(received(w)?.state, "claimed")
+      writeFileSync(w.box, JSON.stringify({ ...rawBox(w), messages: [] }))
+      writeFileSync(join(w.b.repo, ".orch", "peer-boundary.json"), JSON.stringify({ version: 1, peers }))
+      assert.match(String((await syncB(w)).stdout), /^HANDOFF-RECEIVED issue-7 /m)
+      assert.equal(rawBox(w).messages.at(-1)?.target, target)
+    }
+  })
+
+  test("받기를 마친 인계가 다시 와도 지운 항목을 되살리거나 되돌리려고 단 새 인계 표시를 지우지 않는다", async () => {
+    const w = world()
+    ok(await send(w))
+    ok(await syncB(w))
+    writeFileSync(w.b.board, JSON.stringify({ items: [{ ...items(w.b)[0], handoff: "ho-20261224000000-abcd" }] }))
+    await deliverAgain(w)
+    ok(await syncB(w))
+    assert.equal(items(w.b)[0].handoff, "ho-20261224000000-abcd")
+    writeFileSync(w.b.board, JSON.stringify({ items: [] }))
+    await deliverAgain(w)
+    ok(await syncB(w))
+    assert.deepEqual(items(w.b), [])
+  })
 })

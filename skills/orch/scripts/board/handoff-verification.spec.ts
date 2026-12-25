@@ -311,6 +311,21 @@ describe("검증 없이 넘긴 다른 브랜치", () => {
 })
 
 describe("받는 맥의 저장", () => {
+  test("이미 받은 인계가 새 검증 기록과 함께 다시 와도 저장하지 못하면 회신하지 않고, 저장하면 넘겨받은 브랜치를 적는다", async () => {
+    const w = world()
+    ok(await send(w))
+    ok(await syncB(w))
+    const received = () => readRecords(w.b.repo)[0]
+    assert.equal(received().verifiedBranches, undefined)
+    putRecord(orch(w.a), "feat/x", [request(1)])
+    ok(await send(w))
+    writeFileSync(putRecord(orch(w.b), "feat/x", []), "{")
+    assert.doesNotMatch(String((await syncB(w)).stdout), /HANDOFF-RECEIVED/)
+    putRecord(orch(w.b), "feat/x", [])
+    assert.match(String((await syncB(w)).stdout), /^HANDOFF-RECEIVED /m)
+    assert.deepEqual([types(w.b), received().verifiedBranches], [["request"], ["feat/x"]])
+  })
+
   test("저장하지 못하면 맡지 않고 처음 한 번 알리며, 고친 뒤 다시 받으면 맡는다", async () => {
     const w = world()
     putRecord(orch(w.a), "feat/x", [request(1)])

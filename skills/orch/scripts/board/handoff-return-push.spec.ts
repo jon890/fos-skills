@@ -4,7 +4,7 @@
 import assert from "node:assert/strict"
 import { readFileSync, writeFileSync } from "node:fs"
 import { join } from "node:path"
-import { describe, test } from "node:test"
+import { describe, test, type TestContext } from "node:test"
 import { readRecords } from "../lib/distribution/handoff-records.ts"
 import { boardCli, gitIn, handoff, syncA, ok, rawBox, handedOver, giveBack, pullAsked, remoteLog } from "../../tests/helpers/handoff-world.ts"
 
@@ -109,4 +109,78 @@ describe("넘겨받은 기능을 원래 맥으로 되돌릴 때 하던 변경을
     assert.equal(remoteLog(w), "work")
     assert.match(rawBox(w).messages.at(-1)!.subject, /^\[orch 되돌림 실패\] /)
   })
+})
+
+// 맞는 git 명령만 실패로 답한다. 나머지는 메모리 git 이 답한다
+function failGit(t: TestContext, w: Awaited<ReturnType<typeof handedOver>>, matches: (args: string[]) => boolean): void {
+  const run = w.git.run
+  t.mock.method(w.git, "run", function (this: typeof w.git, args: string[], call?: Parameters<typeof run>[1]) {
+    return matches(args) ? { code: 128, stdout: "", stderr: "fatal: 가짜 실패\n" } : run.call(this, args, call)
+  })
+}
+
+describe("하던 변경을 읽거나 커밋하지 못하면 push 와 인계를 하지 않는다", () => {
+  const cases: Array<{ name: string; fails: (args: string[]) => boolean }> = [
+    { name: "워크트리 상태", fails: (args) => args.includes("status") },
+    { name: "스테이징한 파일 이름", fails: (args) => args.includes("--cached") && args.includes("--name-only") },
+    { name: "스테이징한 차이", fails: (args) => args.includes("--cached") && args.includes("-U0") },
+    { name: "진행 중 커밋", fails: (args) => args.includes("commit") },
+    { name: "push 할 커밋의 메시지", fails: (args) => args.includes("log") && args.includes("--format=%B") },
+    { name: "push 할 커밋의 파일 이름", fails: (args) => args.includes("log") && args.includes("--name-only") },
+    { name: "push 할 커밋의 차이", fails: (args) => args.includes("log") && args.includes("-p") },
+  ]
+  for (const { name, fails } of cases)
+    test(name, async (t) => {
+      const w = await handedOver()
+      writeFileSync(join(w.wtB, "half.txt"), "하던 일\n")
+      failGit(t, w, (args) => fails(args) && !args.includes(w.a.repo))
+      const back = await giveBack(w)
+      assert.equal(back.status, 1, String(back.stderr))
+      assert.match(String(back.stdout), /^HANDOFF-RETURN-FAILED issue-7 ho-\S+ /m)
+      assert.match(rawBox(w).messages.at(-1)!.body, /^reason: commit$/m)
+      assert.equal(readFileSync(join(w.wtB, "half.txt"), "utf8"), "하던 일\n")
+      assert.equal(readRecords(w.b.repo).find((r) => r.role === "receive")?.pullDoneAt, undefined)
+      t.mock.restoreAll()
+      assert.equal(remoteLog(w), "work")
+    })
+
+  test("워크트리 목록을 읽지 못하면 워크트리가 없는 브랜치로 보지 않는다", async (t) => {
+    const w = await handedOver()
+    writeFileSync(join(w.wtB, "half.txt"), "하던 일\n")
+    failGit(t, w, (args) => args.includes("worktree") && args.includes("list"))
+    const back = await giveBack(w)
+    assert.equal(back.status, 1)
+    assert.match(String(back.stdout), /^HANDOFF-REFUSED 워크트리 목록을 읽지 못했다: fatal/m)
+    t.mock.restoreAll()
+    ok(await giveBack(w))
+    assert.equal(remoteLog(w), "wip: issue-7 원래 맥으로 되돌림")
+  })
+})
+
+test("워크트리를 지운 브랜치에 push 하지 않은 커밋이 있으면 그 브랜치의 커밋을 push 한다", async () => {
+  const w = await handedOver()
+  gitIn(w, w.wtB, "commit", "-q", "--allow-empty", "-m", "home work")
+  gitIn(w, w.b.repo, "worktree", "remove", "--force", w.wtB)
+  gitIn(w, w.b.repo, "commit", "-q", "--allow-empty", "-m", "다른 일")
+  ok(await giveBack(w))
+  assert.equal(remoteLog(w), "home work")
+})
+
+test("이미 GitHub 에 있는 커밋은 원격 추적 브랜치가 없어도 비공개 낱말 검사로 되돌림을 막지 않는다", async () => {
+  const w = await handedOver()
+  writeFileSync(join(w.wtB, "config.txt"), "secretword 설정\n")
+  gitIn(w, w.wtB, "add", "-A")
+  gitIn(w, w.wtB, "commit", "-q", "--no-verify", "-m", "올린 커밋")
+  gitIn(w, w.wtB, "push", "-q", "origin", "feat/x")
+  gitIn(w, w.b.repo, "update-ref", "-d", "refs/remotes/origin/feat/x")
+  gitIn(w, w.wtB, "commit", "-q", "--allow-empty", "-m", "home work")
+  ok(await giveBack(w))
+  assert.equal(remoteLog(w), "home work")
+})
+
+test("사람이 있는 인스턴스는 비공개 낱말 목록이 없어도 되돌린다", async () => {
+  const w = await handedOver()
+  writeFileSync(w.b.env.ORCH_MACHINE_CONFIG!, JSON.stringify({ machine: {} }))
+  pullAsked(w)
+  ok(await handoff({ ...w.b, env: { ...w.b.env, ORCH_PRIVATE_WORDS: join(w.root, "no-words.txt") } }, "issue-7", "--return"))
 })

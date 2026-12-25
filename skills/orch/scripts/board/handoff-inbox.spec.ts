@@ -6,6 +6,7 @@ import assert from "node:assert/strict"
 import { readFileSync, writeFileSync } from "node:fs"
 import { describe, test } from "node:test"
 import { bodyHash, formatRelay } from "../core/relay.ts"
+import { boardWriteSeam } from "../lib/board/board-file.ts"
 import { formatAddress, formatMessage, formatReturnFailed, readNoticed, readRecords, readSeen, writeRecord, type HandoffRecord } from "../lib/distribution/handoff-records.ts"
 import { readRelays } from "../lib/distribution/relay-records.ts"
 import { claimMarker, issuesState, ISSUE, KEY } from "../../tests/helpers/claims-data.ts"
@@ -123,6 +124,14 @@ describe("확인을 마친 뒤 갈래마다 보는 조건", () => {
   const other = { id: "env-c", environment: "mac-c", coordinator: "term_cccc" }
   const addressMismatch = "주소 변경의 보낸 맥이나 받는 맥이 등록한 값과 다르다"
   const cases: Array<{ name: string; record?: Partial<HandoffRecord>; mail: Mail; why: string; then: "끝냄" | "보류" }> = [
+    { name: "되돌림 실패: 그 번호의 기록이 아예 없으면 끝낸다", record: { id: "ho-20261224000000-wxyz" }, mail: failed({}), why: missing, then: "끝냄" },
+    { name: "인계 회신: 그 번호의 기록이 아예 없으면 끝낸다", record: { id: "ho-20261224000000-wxyz" }, mail: KINDS.인계, why: `이 맥이 보낸 인계 ${ID} 의 기록이 없다`, then: "끝냄" },
+    {
+      name: "인계 회신: 이슈가 인계 기록과 다르면 끝낸다",
+      mail: formatMessage({ kind: "reply", id: ID, issue: ISSUE.replace(/7$/, "8"), branch: "feat/x", commit: "a".repeat(40), ...route, summary: "" }),
+      why: "회신의 이슈나 보낸 맥이 인계 기록과 다르다",
+      then: "끝냄",
+    },
     { name: "주소 변경: 보낸 맥이 등록한 값과 다르면 보류한다", mail: formatAddress({ ...route, from: "env-z", coordinator: "term_b_new" }), why: addressMismatch, then: "보류" },
     { name: "주소 변경: 받는 맥이 이 맥이 아니면 보류한다", mail: formatAddress({ ...route, to: "env-z", coordinator: "term_b_new" }), why: addressMismatch, then: "보류" },
     { name: "되돌림 실패: 이 맥이 받은 인계면 끝낸다", record: { role: "receive", state: "replied" }, mail: failed({}), why: missing, then: "끝냄" },
@@ -270,4 +279,168 @@ describe("받은편지함을 도는 순서와 처리 도중의 오류", () => {
       }
       assert.deepEqual(await marks(w), { seen: [], noticed: [] })
     })
+})
+
+describe("회신을 받아 원본을 정리하는 조건", () => {
+  const board = (w: World) => JSON.parse(readFileSync(w.a.board, "utf8")).items as Array<Record<string, unknown>>
+  const comments = (w: World, login: string, mac: typeof A) => {
+    writeFileSync(
+      w.gh,
+      JSON.stringify(
+        issuesState(
+          { [KEY]: { title: "두 맥 인계", comments: [{ id: 1, ...claimMarker(login, mac) }], assignees: ["jon890", "other"] } },
+          { permissions: { jon890: "admin", Jon890: "admin", other: "write" } },
+        ),
+      ),
+    )
+  }
+
+  test("장치로 알아보는 상대는 기록의 주소가 옛 것이어도 회신을 받고, 터미널로 알아보는 상대면 보류한다", async () => {
+    const old = { peer: { id: B.id, environment: B.environment, coordinator: "term_b_old" } }
+    const byDevice = await sentWorld(old)
+    deliver(byDevice, KINDS.인계)
+    assert.deepEqual(await sync(byDevice), [`HANDOFF-DONE feat-a ${ID} 원본 항목을 내렸다`, "HANDOFF-SYNC 1"])
+    const byTerminal = await sentWorld(old)
+    writeFileSync(byTerminal.a.env.ORCH_MULTI_MAC_POLICY!, readFileSync(world().a.env.ORCH_MULTI_MAC_POLICY!, "utf8"))
+    deliver(byTerminal, KINDS.인계)
+    await rejects(byTerminal, "회신한 쪽이 지금 등록한 상대가 아니다", "보류")
+  })
+
+  test("이슈를 이 맥이 다시 맡고 있으면 회신이 와도 원본 항목을 내리지 않는다", async () => {
+    const w = await sentWorld()
+    comments(w, "jon890", A)
+    deliver(w, KINDS.인계)
+    assert.match((await sync(w))[0], /^HANDOFF-WAIT feat-a 회신은 왔지만 이슈의 맡은 쪽이 아직 받는 맥이 아니다/)
+    assert.deepEqual([board(w).length, (await sentRecord(w)).state], [1, "sent"])
+  })
+
+  test("받은 맥이 다른 계정이면 이 맥의 계정만 담당자에서 빼고, 같은 계정이면 그대로 둔다", async () => {
+    for (const [login, expected] of [
+      ["other", ["other"]],
+      ["Jon890", ["jon890", "other"]],
+    ] as const) {
+      const w = await sentWorld()
+      comments(w, login, B)
+      deliver(w, KINDS.인계)
+      assert.match((await sync(w))[0], /^HANDOFF-DONE /)
+      assert.deepEqual(JSON.parse(readFileSync(w.gh, "utf8")).issues[KEY].assignees, expected)
+    }
+  })
+
+  test("원본 항목이 이미 없으면 인계를 끝내고, 보드에 쓰지 못하면 끝내지 않고 다음 --sync 에서 다시 본다", async () => {
+    const gone = await sentWorld()
+    writeFileSync(gone.a.board, JSON.stringify({ items: [] }))
+    deliver(gone, KINDS.인계)
+    assert.deepEqual(await sync(gone), [`HANDOFF-DONE feat-a ${ID} 원본 항목이 이미 없다`, "HANDOFF-SYNC 1"])
+    const w = await sentWorld()
+    deliver(w, KINDS.인계)
+    boardWriteSeam.before = () => ({ ok: false, refusal: { kind: "invalid", message: "거절" }, warnings: [] })
+    try {
+      assert.match((await sync(w))[0], /^HANDOFF-WAIT feat-a 원본 항목을 내리지 못했다/)
+    } finally {
+      delete boardWriteSeam.before
+    }
+    assert.equal((await sentRecord(w)).state, "sent")
+    assert.deepEqual(await sync(w), [`HANDOFF-DONE feat-a ${ID} 원본 항목을 내렸다`, "HANDOFF-SYNC 1"])
+  })
+
+  test("끝난 인계의 회신이 다시 오면 읽은 것으로만 적는다", async () => {
+    const w = await sentWorld({ state: "done" })
+    deliver(w, KINDS.인계)
+    assert.deepEqual(await sync(w), ["HANDOFF-SYNC 1"])
+    assert.equal(board(w)[0].handoff, ID, "그 사이 같은 표시가 남은 항목을 지우지 않는다")
+  })
+})
+
+describe("보낸 터미널로 상대의 주소를 맞추는 조건", () => {
+  const coordinator = (w: World) => {
+    const { peer, peers } = peerConfig(w.a)
+    return (peer ?? peers?.[0])?.coordinator
+  }
+
+  test("나중에 온 메시지가 인계와 상관없는 글이면 인계를 보낸 터미널로 맞춘다", async () => {
+    const w = await sentWorld()
+    deliver(w, { ...KINDS.인계, from: `term_b_new on ${B.device}` }, { subject: "작업 상태", body: "다른 세션의 글", from: `term_b_worker on ${B.device}` })
+    await sync(w)
+    assert.equal(coordinator(w), "term_b_new")
+  })
+
+  test("본문의 보낸 맥이나 받는 맥이 틀린 메시지, 터미널이 아닌 곳에서 온 메시지로는 바꾸지 않는다", async () => {
+    const reply = (change: Partial<typeof route>) => formatMessage({ kind: "reply", id: ID, issue: ISSUE, branch: "feat/x", commit: "a".repeat(40), ...route, ...change, summary: "" })
+    for (const mail of [
+      { ...reply({ from: "env-z" }), from: `term_b_new on ${B.device}` },
+      { ...reply({ to: "env-z" }), from: `term_b_new on ${B.device}` },
+      { ...reply({}), from: `pane-1 on ${B.device}` },
+    ]) {
+      const w = await sentWorld()
+      deliver(w, mail)
+      await sync(w)
+      assert.equal(coordinator(w), B.coordinator)
+    }
+  })
+
+  test("보류한 주소 변경 뒤에 온 메시지가 그 새 터미널에서 온 것이면 주소를 바꾼다", async () => {
+    const w = await sentWorld()
+    const known = readFileSync(w.a.env.ORCH_MULTI_MAC_POLICY!, "utf8")
+    writeFileSync(w.a.env.ORCH_MULTI_MAC_POLICY!, known.replace(B.device, "DEVICE-OLD"))
+    deliver(w, KINDS["주소 변경"])
+    await sync(w)
+    writeFileSync(w.a.env.ORCH_MULTI_MAC_POLICY!, known)
+    deliver(w, KINDS["주소 변경"], { ...KINDS["되돌림 실패"], from: `term_b_new on ${B.device}` })
+    assert.equal((await sync(w))[0], "HANDOFF-ADDRESS env-b term_bbbb term_b_new")
+  })
+
+  test("주소를 바꿀 때 다른 상대로 보낸 인계와 끝난 인계의 주소는 그대로 둔다", async () => {
+    const w = await sentWorld()
+    const record = await sentRecord(w)
+    const other = { id: "env-c", environment: "mac-c", coordinator: "term_cccc" }
+    await asMac(w, w.a, () => {
+      writeRecord(w.a.repo, { ...record, id: "ho-20261224000000-cccc", peer: other })
+      writeRecord(w.a.repo, { ...record, id: "ho-20261224000000-dddd", state: "done" })
+    })
+    deliver(w, KINDS["주소 변경"])
+    await sync(w)
+    assert.deepEqual((await asMac(w, w.a, () => readRecords(w.a.repo))).map((r) => [r.id.slice(-4), r.peer.coordinator]).sort(), [
+      ["abcd", "term_b_new"],
+      ["cccc", "term_cccc"],
+      ["dddd", "term_bbbb"],
+    ])
+  })
+})
+
+describe("받은편지함을 읽는 조건", () => {
+  const answer = (w: World, result: Record<string, unknown>) => {
+    const inner = w.orca.get(w.a.env.ORCA!)!
+    w.orca.set(w.a.env.ORCA!, (argv, env) => (argv[1] === "inbox" ? { code: result.ok ? 0 : 1, stdout: JSON.stringify(result), stderr: "", timedOut: false } : inner(argv, env)))
+  }
+
+  test("받은편지함을 읽지 못하면 처리한 메시지가 없다고 하지 않고 실패로 알린다", async () => {
+    const w = await sentWorld()
+    answer(w, { ok: false, error: { code: "busy", message: "읽지 못했다" } })
+    const done = await handoff(w.a, "--sync", "--run", "run_a")
+    assert.equal(done.status, 1)
+    assert.match(String(done.stdout), /^HANDOFF-REFUSED 받은편지함을 읽지 못했다: /m)
+    assert.doesNotMatch(String(done.stdout), /HANDOFF-SYNC/)
+  })
+
+  test("제목, 본문, 순서가 빠진 메시지가 섞여도 나머지를 처리하고, 목록이 없으면 메시지가 없는 것으로 본다", async () => {
+    const w = await sentWorld()
+    const row = (id: string, extra: Record<string, unknown>) => ({ id, from_handle: FROM_B, ...extra })
+    answer(w, { ok: true, result: { messages: [row("msg_1", {}), row("msg_2", { subject: KINDS.인계.subject }), row("msg_3", { ...KINDS["되돌림 실패"] })] } })
+    assert.deepEqual(
+      (await sync(w)).map((line) => line.split(" ").slice(0, 2).join(" ")),
+      ["HANDOFF-SKIP msg_2", "HANDOFF-RETURN-FAILED feat-a", "HANDOFF-SYNC 2"],
+    )
+    assert.equal((await sentRecord(w)).pullSettledAt, undefined, "가져오기를 요청하지 않은 인계에는 답을 받았다고 적지 않는다")
+    answer(w, { ok: true, result: {} })
+    assert.deepEqual(await sync(w), ["HANDOFF-SYNC 0"])
+  })
+
+  test("--relay-only 가 아니면 받은 질문의 이슈 제목을 GitHub 에서 읽는다", async () => {
+    const w = await sentWorld()
+    const body = "결정: 캐시 만료 시간"
+    deliver(w, formatRelay({ type: "question", id: QUESTION, rev: 1, handoff: ID, issue: ISSUE, ...route, kind: "decision", hash: bodyHash(body), body }))
+    await sync(w)
+    assert.equal(await asMac(w, w.a, () => readRelays(w.a.repo)[0].title), "두 맥 인계")
+  })
 })
