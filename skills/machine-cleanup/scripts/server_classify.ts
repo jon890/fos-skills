@@ -530,7 +530,9 @@ export function report(survey: Json, target: Pick<Target, "label" | "state" | "c
     out.push(`- [${p.grade}${p.sudo ? ", sudo" : ""}] ${p.path}: ${human(p.size)}${p.complete ? "" : " (권한 없는 곳 제외)"}. ${p.reason}${p.command && !p.sudo ? `. 명령: ${p.command}` : ""}`)
   for (const path of c.owned_missing) out.push(`- 지킬 경로가 서버에 없다: ${path}. 설정의 owned_paths 에 오타가 있는지, 볼 권한이 없거나 한글의 저장 방식(NFC, NFD)이 다른지 확인한다`)
   for (const path of c.owned_unsure)
-    out.push(`- 지킬 경로가 어디를 거치는지 확인하지 못했다: ${path}. 통째로 비우거나 지우는 자리를 모두 남긴다. 서로를 가리키는 링크를 고치거나, 볼 권한이 있는 상위 폴더까지만 적는다`)
+    out.push(
+      `- 지킬 경로가 어디를 거치는지 확인하지 못했다: ${path}. 통째로 비우거나 지우는 자리를 모두 남긴다. 링크가 서로를 가리키면 고치고, 볼 권한이 없으면 볼 수 있는 상위 폴더까지만 적는다. 서버에 Node 24 이상이 없으면 링크 대신 실제 경로를 적는다. 모두 아니면 다시 조사한다`,
+    )
   if (target.config) reportConfigPaths(out, survey, c)
   out.push("\n## 휴지통 (확인 필요, 오늘 옮긴 것은 권하지 않는다)")
   for (const t of c.trash) out.push(`- ${t.name}: ${human(t.size)}, 옮긴 시각 ${t.moved || "모름"}${t.keep ? `. ${t.keep}` : ""}`)

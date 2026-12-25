@@ -457,8 +457,10 @@ export async function straightOnly(s: Session, target: Target): Promise<OwnedLin
     }
     return false
   }
+  // 홈의 끝에 `/` 가 붙어 있으면 `//` 가 생긴다. readlink 의 답과 견주려고 맞춘다
+  const plain = (path: string): string => expandIn(target, path).replace(/\/+/g, "/").replace(/\/$/, "")
   const paths: string[] = target.config!.owned_paths.map((o: Json) => o.path)
-  return Object.fromEntries(await Promise.all(paths.map(async (p) => [p, (await straight(expandIn(target, p).replace(/\/+$/, ""))) ? [] : null])))
+  return Object.fromEntries(await Promise.all(paths.map(async (p) => [p, (await straight(plain(p))) ? [] : null])))
 }
 
 type Skipped = { section: string; reason: string }

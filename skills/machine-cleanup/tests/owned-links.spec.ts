@@ -81,11 +81,16 @@ class Disk {
 
   private script(body: string): Result {
     const { box } = this.f
-    const config = write(this.f.file("cfg.json"), JSON.stringify(this.f.json("target.json").config))
+    write(this.f.file("config.json"), JSON.stringify(this.f.json("target.json").config))
     const env = box.env({ HOME: this.home, HS_ROOT: box.root, MACHINE_CLEANUP_LOCK_HELD: "1" })
-    if (!body.includes("remote_delete.ts")) return box.run("remote_survey", ["--config", config, "--no-fetch", "--no-check-prs", ...(body.includes("--only-owned") ? ["--only-owned"] : [])], { env })
-    const args = ["worktrees", "--config", config, "--survey", this.f.file("git.json"), "--clearance", this.f.file("clearance.json"), "--apply", "--", this.wt]
-    return box.run("remote_delete", args, { env })
+    const [, name, rest] = /(remote_survey|remote_delete)\.ts'? (.*)/s.exec(body.replaceAll("'\\''", "'"))!
+    // 보낸 인자를 그대로 쓴다. 파일은 함께 보낸 것(input/N-이름)이어야 서버에 있다
+    const args = [...rest.matchAll(/'([^']*)'/g)].map(([, arg], i, all) => {
+      if (!["--config", "--survey", "--clearance"].includes(all[i - 1]?.[1])) return arg
+      assert.match(arg, /^input\/\d+-(config|git|clearance)\.json$/)
+      return this.f.file(arg.replace(/^input\/\d+-/, ""))
+    })
+    return box.run(name, [...args, ...(name === "remote_survey" ? ["--no-fetch", "--no-check-prs"] : [])], { env })
   }
 
   // 분류가 후보로 낸 자리
@@ -154,6 +159,16 @@ describe("지킬 경로가 거치는 링크", () => {
     d.link(d.at("data/app"), d.at("big/hop"))
     const { places } = await d.owned(d.at("big/hop/pid")).places()
     assert.ok(!places.includes("휴지통"), places.join(", "))
+  })
+
+  test("~/.cache 가 다른 곳의 링크고 지킬 경로가 그곳의 하위 폴더를 거치면 그 폴더를 남긴다", async () => {
+    const d = new Disk()
+    const cache = join(d.home, ".cache")
+    renameSync(cache, d.at("big"))
+    d.link(d.at("big"), cache)
+    d.link(d.at("data/app"), d.at("big/ci/hop"))
+    const { places } = await d.owned(d.at("big/ci/hop/pid")).places()
+    assert.ok(!places.includes("~/.cache 하위"), places.join(", "))
   })
 
   test("링크 대상의 `..` 으로 되돌아 나온 워크트리도 후보가 되지 않는다", async () => {
@@ -234,6 +249,22 @@ describe("조사한 뒤에 생긴 링크", () => {
     })
   }
 
+  test("조사한 뒤 정리할 자리가 지킬 경로를 품은 폴더의 링크로 바뀌면 삭제를 거부한다", async () => {
+    for (const [kind, place] of [
+      ["캐시", ".npm"],
+      ["휴지통", ".local/share/Trash/files"],
+    ]) {
+      const d = new Disk()
+      assert.deepEqual((await d.owned(d.at("big/keep")).places()).places, ALL)
+      renameSync(join(d.home, place), d.at("big"))
+      d.link(d.at("big"), join(d.home, place))
+      const r = await d.remove(kind)
+      assert.equal(r.code, 5, r.stdout)
+      assert.match(r.stderr, /배포 가 소유한다\(owned_paths\)/)
+      assert.deepEqual([d.f.server.text("rm -rf"), d.f.server.text("npm cache")], [[], []])
+    }
+  })
+
   test("지우기 직전에 거치는 자리를 다시 구하지 못하면 휴지통과 캐시 삭제를 거부한다", async () => {
     const d = new Disk()
     await d.owned(d.at("data/app")).places()
@@ -304,6 +335,14 @@ describe("Node 가 없는 서버", () => {
     const { places } = await d.owned(d.at("data/app"), d.at("none/deep/x")).places()
     assert.deepEqual(places, rest)
     assert.equal((await d.remove("캐시")).code, 0)
+  })
+
+  test("홈의 끝에 `/` 가 붙어 있어도 링크를 거치는 것으로 보지 않는다", async () => {
+    const d = new Disk(null)
+    d.f.server.home = `${d.home}/`
+    await d.owned("~/proj/logs", `${d.at("data/app")}/`).places()
+    assert.deepEqual(d.f.json("survey.json").owned_links, { "~/proj/logs": [], [`${d.at("data/app")}/`]: [] })
+    assert.deepEqual(d.f.json("clearance.json").caches, ["npm", "pnpm"])
   })
 
   test("지킬 경로가 링크를 거치면 어디인지 구하지 못하므로 후보를 내지 않고, 조사한 뒤에 생긴 링크면 삭제를 거부한다", async () => {
