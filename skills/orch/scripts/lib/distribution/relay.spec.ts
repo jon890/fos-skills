@@ -71,6 +71,19 @@ for (const [name, lost] of LOST) {
   })
 }
 
+test("갔는지 모르는 답은 주 Run 이 바뀌어 다시 알릴 때도 화면을 먼저 확인하라고 한다", async () => {
+  const { w, id, state } = await answered()
+  state.reply = LOST[0][1]
+  await relayTick(w.b, "run_b", 1)
+  const again = told(await relayTick(w.b, "run_b2", 2), id)
+  assert.deepEqual(
+    again.map((n) => n.kind),
+    ["RELAY-ANSWER"],
+  )
+  assert.match(again[0].text, /갔는지 모른다.*받지 않았을 때만/)
+  assert.equal(state.bodies.length, 1)
+})
+
 test("거절돼 알린 답을 다시 보내다 갔는지 모르게 되면 확인하라고 새로 알리고 멈춘다", async () => {
   const { w, id, state } = await answered()
   state.reply = () => failed("send_failed", "거절")

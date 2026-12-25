@@ -759,7 +759,8 @@ export function renotice(env: Env, runId: string, told: Set<string> = new Set())
       }
       lines.push(`RELAY-QUESTION ${rec.id} ${peer?.environment ?? rec.peer} ${rec.issue}`)
     } else if (undelivered(rec)) {
-      lines.push(`RELAY-ANSWER ${rec.id} ${rec.item ?? "-"}`)
+      const line = `RELAY-ANSWER ${rec.id} ${rec.item ?? "-"}`
+      lines.push(rec.noticedRun?.endsWith(UNSURE) ? unsureLine(line, rec.id, "앞서 보낸 결과를 확인하지 못했다") : line)
     }
   }
   return lines
@@ -819,6 +820,9 @@ export async function deliverAnswers(env: Env, runId: string): Promise<Lines> {
 const RETRYING = " retrying"
 // noticedRun 의 뒤에 붙으면 worker 에게 보낸 답이 갔는지 모른다고 알린 것이다. 이미 갔을 수 있어 다시 보내지 않는다. worker 가 끝나면 RETRYING 처럼 한 번 더 알린다
 const UNSURE = " unsure"
+const deliveredMark = (id: string) => `\`orch relay show ${id} --delivered\` 를 부른다`
+const unsureLine = (told: string, id: string, why: string) =>
+  `${told} worker 에게 갔는지 모른다(${oneLine(why)}). 다시 보내지 않는다. worker 화면을 확인하고 받지 않았을 때만 \`orch relay show ${id}\` 의 답을 직접 전한다. 받았거나 전했으면 ${deliveredMark(id)}`
 
 async function deliverAnswer(env: Env, rec: RelayRecord, runId: string): Promise<Lines> {
   const told = `RELAY-ANSWER ${rec.id} ${rec.item ?? "-"}`
@@ -848,11 +852,10 @@ async function deliverAnswer(env: Env, rec: RelayRecord, runId: string): Promise
     return [`RELAY-DELIVERED ${rec.id} ${dispatch}`]
   }
   unsure ||= lost !== null
-  const mark = `\`orch relay show ${rec.id} --delivered\` 를 부른다`
+  const mark = deliveredMark(rec.id)
   const line = `${told} worker 에게 ${unsure ? "갔는지 모른다" : "전하지 못했다"}(${oneLine(why)}). `
   if (asker.state === "ended") return failed(env, rec.id, runId, `${line}${there === true || unsure ? "답이 반영됐는지 먼저 보고, 아니면 " : ""}코디네이터가 다시 띄운 worker 에게 전하고 ${mark}`)
-  if (lost)
-    return failed(env, rec.id, `${runId}${UNSURE}`, `${line}다시 보내지 않는다. worker 화면을 확인하고 받지 않았을 때만 \`orch relay show ${rec.id}\` 의 답을 직접 전한다. 받았거나 전했으면 ${mark}`)
+  if (lost) return failed(env, rec.id, `${runId}${UNSURE}`, unsureLine(told, rec.id, lost))
   if (rec.noticedRun) return []
   return failed(env, rec.id, `${runId}${RETRYING}`, `${line}다음 틱부터 알림 없이 다시 전한다. 코디네이터가 직접 전했으면 ${mark}`)
 }
