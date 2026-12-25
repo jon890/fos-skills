@@ -142,14 +142,17 @@ describe("orch cleanup discard", () => {
     has(out, "draft.txt")
   })
 
-  test("이 세션의 기준 폴더는 거부하고, 막는 명령을 이유 없이 넘으려 하면 지우지 않는다", async () => {
+  test("이 세션의 기준 폴더는 브랜치 이름으로 줘도 거부하고, 막는 명령을 이유 없이 넘으려 하면 지우지 않는다", async () => {
     const path = leftover("session")
     const { out } = await discard(path)
     const confirm = ["--confirm", fingerprint(out)]
     fx.env.ORCH_SESSION_CWD = path
-    const base = await discard(path, ...confirm)
-    assert.equal(base.code, 1, base.out)
-    has(base.out, "이 세션의 기준 폴더")
+    for (const given of [path, "session"]) {
+      const base = await discard(given, ...confirm)
+      assert.equal(base.code, 1, base.out)
+      has(base.out, "이 세션의 기준 폴더")
+      exists(path, base.out)
+    }
     delete fx.env.ORCH_SESSION_CWD
     const guarded = await discard(path, ...confirm, "--not-main", " ")
     assert.equal(guarded.code, 2, guarded.out)

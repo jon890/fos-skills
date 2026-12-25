@@ -89,7 +89,9 @@ test("프로세스가 빠지기를 기다리는 사이 새 dispatch 나 프로�
   const live = { dispatchId: "dispatch-late", dispatchStatus: "running", resource: { worktreeId: `x::${directory}` } }
   const taken = await during((state) => void ((state.runs as Record<string, unknown[]>).late = [live]))
   has(taken, "살아 있는 dispatch 가 경로를 쓴다 (dispatch-late)")
-  await during((state) => void (state.processes = [{ pid: 900_000_861, ppid: 1, cwd: directory, command: "node server.js" }]))
+  const used = await during((state) => void (state.processes = [{ pid: 900_000_861, ppid: 1, cwd: directory, command: "node server.js" }]))
+  has(used, "건너뜀: 그 경로를 쓰는 프로세스 1 개")
+  lacks(used, "남은 프로세스를 끄지 않는다")
   lacks(calls(), "kill ")
 })
 

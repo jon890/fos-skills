@@ -308,7 +308,7 @@ describe("리뷰 흔적", () => {
     git("-C", fx.repo, "update-ref", "refs/heads/verify/vf", own)
     const out = await runSweep(["--apply"])
     assert.ok(!existsSync(path), out)
-    has(out, "검증 브랜치 남김 verify/vf:")
+    has(out, "검증 브랜치 남김 verify/vf: 원격에 없는 커밋 1 개")
     assert.equal(git("-C", fx.repo, "rev-parse", "refs/heads/verify/vf"), own)
   })
 

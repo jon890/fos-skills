@@ -573,6 +573,7 @@ describe("워크트리 자리에 남은 폴더", () => {
     const out = await runSweep(["--apply"])
     exists(plain, out)
     exists(recorded, out)
+    lacks(out, "워크트리 자리에 남은 폴더")
     lacks(out, "남은 폴더 옮김")
     assert.ok(readVerifyRecord(fx.repo, "own-git-record"), out)
   })
