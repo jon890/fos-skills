@@ -29,10 +29,18 @@ export function setRecord(state: FollowState, id: string, pr: string, record: Li
   state.prs[id][pr] = record
 }
 
-// PR 들을 그 항목에서 제외한 것(ignored)으로 적는다. 이미 있는 기록은 머지 시각 같은 다른 칸을 둔다. 인계를 받는 board/board-handoff.ts 가 쓴다
-export function addIgnored(repo: string, id: string, prs: readonly string[]): void {
-  if (prs.length === 0) return
+// 그 항목에서 제외한 PR(orch board ignore 의 기록) 번호. 기록을 그대로 읽으므로 되돌린 PR(auto-undone)도 제외했으면 든다. 깨진 파일은 던진다
+export function ignoredRecords(repo: string, id: string): string[] {
+  const state = peekFollowState(repo)
+  return Object.keys(state.prs[id] ?? {}).filter((pr) => state.prs[id][pr].state === "ignored")
+}
+
+// PR 들을 그 항목에서 제외한 것으로 적는다. 이미 있는 기록은 머지 시각 같은 다른 칸을 둔다. 인계를 받는 board/board-handoff.ts 가 쓴다.
+// only 면 목록에 없는 제외 기록을 지운다. 지운 PR 은 처음 보는 PR 과 같아진다(lib/board/board-unmatched.ts 의 releaseIgnored)
+export function receiveIgnored(repo: string, id: string, prs: readonly string[], only: boolean): void {
+  if (prs.length === 0 && (!only || ignoredRecords(repo, id).length === 0)) return
   updateFollowState(repo, (state) => {
+    for (const [pr, record] of Object.entries(state.prs[id] ?? {})) if (only && record.state === "ignored" && !prs.includes(pr)) delete state.prs[id][pr]
     for (const pr of prs) {
       const record = state.prs[id]?.[pr]
       if (record) record.state = "ignored"
