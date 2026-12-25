@@ -156,7 +156,7 @@ describe("server_target 명령", () => {
       for (const body of ['```json\n{ "host": "web" }\n```\n', '```json\n{ "hots": "web" }\n```\n', null]) {
         const r = await lookup(overlay, body)
         assert.deepEqual([r.code, r.state], [3, "error"], `${overlay} ${body}`)
-        assert.match(r.stderr, /설정인지 확인하지 못한 곳이 있다\(.*설정이면 "서버 설정: <절대 경로>" 한 줄로 새로 적고/, overlay)
+        assert.match(r.stderr, /설정인지 확인하지 못한 곳이 있다\(.*설정이면 "서버 설정: <절대 경로>" 한 줄로 새로 적는다/, overlay)
       }
   })
 
@@ -213,7 +213,7 @@ describe("server_target 명령", () => {
     ]) {
       const r = await lookup(line, null)
       assert.equal(r.code, 3, line)
-      assert.match(r.stderr, /아니면 지운다\. U\+ 로 알린 글자가 없고 "서버 설정:" 으로 시작하지 않는 줄은 파일 이름과 경로만 지워도 된다/)
+      assert.match(r.stderr, /설정이 아니면 줄을 지우거나, U\+ 로 알린 글자와 파일 이름, 경로를 빼고 새로 적는다/)
       assert.equal((await lookup(line.replace(path, ""), null)).code, 0, line)
     }
     assert.deepEqual(configFiles("- `${WORK:-/tmp}` 는 뺀다", "/h").unsure, [])
@@ -282,7 +282,7 @@ describe("server_target 명령", () => {
   test("개인 오버레이의 한글이 자모로 풀려(NFD) 저장됐으면 설정 없음으로 넘기지 않고, 막고 고칠 줄을 알린다(REQ3)", async () => {
     const r = await savedAs((text) => text.normalize("NFD"))
     assert.deepEqual([r.code, r.state], [3, "error"])
-    assert.match(r.stderr, /2번째 줄의 보이지 않거나 풀어 쓴 글자 U\+1109 를 지우거나 줄을 새로 적는다/)
+    assert.match(r.stderr, /2번째 줄의 보이지 않거나 풀어 쓴 글자 U\+1109/)
   })
 
   test("설정 줄에 폭 없는 공백 같은 보이지 않는 글자가 끼었으면 그 글자를 알리고 막는다(REQ3)", async () => {
@@ -293,6 +293,18 @@ describe("server_target 명령", () => {
     }
     // 글자를 지우면 경로가 옆 글자에 붙는 줄
     for (const line of ["web 서버 설정\u200B/P/web.conf", "web: /P/web.md\u200Bweb server", "서버 설정: `/P/a.conf` (웹)\u200B"]) assert.notDeepEqual(configFiles(line, "/h").unsure, [], line)
+  })
+
+  test("보이지 않는 글자로 막힌 줄은 안내한 대로, 설정이면 한 줄로 새로 적고 아니면 그 글자를 빼고 새로 적으면 풀린다(REQ3)", async () => {
+    const stuck = await savedAs((text) => text.replace("서버 설정: ", "web 서버 설정\u200B"))
+    assert.equal(stuck.code, 3)
+    assert.match(stuck.stderr, /2번째 줄의 보이지 않거나 풀어 쓴 글자 U\+200B\)\. 설정이면 "서버 설정: <절대 경로>" 한 줄로 새로 적는다\. 설정이 아니면/)
+    assert.doesNotMatch(stuck.stderr, /U\+200B 를 지/, "설정인 줄에서 글자만 지우면 경로가 옆 글자에 붙는다")
+    assert.equal((await savedAs((text) => text)).state, "ok")
+    for (const line of ["- 👩‍💻 이 오버레이는 개인용이다", `## ${"개인 오버레이".normalize("NFD")}`]) {
+      assert.equal((await lookup(line, null)).code, 3, line)
+      assert.equal((await lookup(line.normalize("NFC").replaceAll("\u200D", ""), null)).code, 0, line)
+    }
   })
 
   test("흔한 이모지와 파일 맨 앞의 BOM, 설정과 무관한 줄의 보이지 않는 글자는 막지 않고, 설정 파일의 이름은 적힌 글자 그대로 연다(REQ3)", async () => {

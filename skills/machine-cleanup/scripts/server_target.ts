@@ -68,7 +68,7 @@ const problemOf = (value: Json): string => {
 const unsureLine = (line: string): Entry => ({
   path: "개인 오버레이",
   names: null,
-  error: `설정인지 확인하지 못한 곳이 있다(${line}). 설정이면 "서버 설정: <절대 경로>" 한 줄로 새로 적고, 아니면 지운다. U+ 로 알린 글자가 없고 "서버 설정:" 으로 시작하지 않는 줄은 파일 이름과 경로만 지워도 된다`,
+  error: `설정인지 확인하지 못한 곳이 있다(${line}). 설정이면 "서버 설정: <절대 경로>" 한 줄로 새로 적는다. 설정이 아니면 줄을 지우거나, U+ 로 알린 글자와 파일 이름, 경로를 빼고 새로 적는다("서버 설정:" 으로 시작하는 줄은 지운다)`,
 })
 
 function readEntry(path: string): Entry {

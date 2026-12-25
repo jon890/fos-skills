@@ -76,7 +76,7 @@ export function configFiles(raw: string, home: string): { paths: string[]; unsur
     const same = plain(rest)
     if (same !== rest && (NAMED.test(same) || /\.md(?![\w-])/i.test(same))) {
       const odd = [...rest].find((char, at) => char !== [...same][at])!
-      unsure.add(`${n + 1}번째 줄의 보이지 않거나 풀어 쓴 글자 ${codeOf(odd)} 를 지우거나 줄을 새로 적는다`)
+      unsure.add(`${n + 1}번째 줄의 보이지 않거나 풀어 쓴 글자 ${codeOf(odd)}`)
     }
   }
   return { paths: [...paths], unsure: [...unsure] }
