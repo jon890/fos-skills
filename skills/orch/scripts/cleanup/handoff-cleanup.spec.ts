@@ -792,8 +792,8 @@ describe("handoff-cleanup", () => {
     assert.equal(existsSync(moved), false, r.stdout)
   })
 
-  test("관리 폴더 안의 오래된 csv 는 남기고 일반 폴더의 csv 는 옮긴다", async () => {
-    const protectedFiles = ["study", "feedback", "state", "hooks", "queue", "specs", "bin", "data"].map((name) => make(`.orch/${name}/old.csv`, "후보 데이터", 9))
+  test("관리 폴더와 모든 깊이의 bin 폴더 안의 오래된 csv 는 남기고 일반 폴더의 csv 는 옮긴다", async () => {
+    const protectedFiles = ["study", "feedback", "state", "hooks", "queue", "specs", "bin", "data", "scratch/bin"].map((name) => make(`.orch/${name}/old.csv`, "후보 데이터", 9))
     const ordinary = make(".orch/scratch/study/old.csv", "추출 데이터", 9)
     const dry = await ok(["--folder-days", "100"])
     assert.match(dry.stdout, /후보 \.orch\/scratch\/study\/old.csv/)
