@@ -1,0 +1,107 @@
+// Orca 가 인자를 모른다고 거절한 호출을 머신 폴더의 orca-rejected-flags.json 에 남긴다. 형식은 orca-rejected-flags.schema.ts 가 정의한다.
+// Orca 가 갱신되며 옵션을 없애면 부르는 쪽은 조회 실패로만 알고 조용히 넘어간다. 2026-12-25 에 run-list 의 --from 이 그렇게 실패해
+// 메인 세션의 Bash 훅이 아무것도 막지 않았다. `orch doctor` 가 이 기록을 읽어 알린다(doctor/orca-flags.ts).
+//
+// 거절의 꼴(Orca 1.4.321 실측). 종료 코드는 1 이고 error.code 는 모두 invalid_argument 다. 값이 빠지거나 틀린 거절도 코드가 같아 메시지로 가린다.
+//   모르는 옵션  `Unknown flag --bogus for command: orchestration run-list`
+//   모르는 명령  `Unknown command: orchestration nosuch`   남는 위치 인자도 이 꼴이고 뒤에 그 인자가 붙는다
+//   --json 이면 stdout 의 봉투에, 아니면 stderr 의 `error: invalid_argument: ` 줄에 있다.
+//
+// 보는 호출: proc.ts 의 run, runAsync 로 orcaBin() 을 실제로 띄운 것이다. lib/orca.ts 가 watchFailures 로 등록하므로 그 모듈을 불러온 프로세스만 본다.
+// 적지 않는 호출: 다른 Orca 로 보내는 것(REMOTE). 상대가 옛 버전이라 거절했을 수 있고, 여기 설치된 Orca 로는 고쳐졌는지 알 수 없다.
+//
+// 훅에서도 부르므로 잠금을 기다리지 않는다. 다른 프로세스가 쓰는 중이면 적지 않고, 다음 거절이 적는다.
+// 테스트 프로세스와 그 자식은 ORCH_MACHINE_DIR 로 폴더를 받았을 때만 읽고 쓴다. 가짜 orca 의 거절이 실제 머신 폴더에 남지 않게 하려는 것이다.
+
+import { mkdirSync, readFileSync } from "node:fs"
+import { dirname, join } from "node:path"
+import { withFileLock } from "../../../../modules/file-lock.ts"
+import { writeFileAtomic } from "../../../../modules/kit/atomic-write.ts"
+import { isTestProcess } from "../../../../modules/kit/real-home-guard.ts"
+import { objectOr } from "../core/json.ts"
+import { machineDir } from "./machine/machine.ts"
+import { parseRejectedFlags, type RejectedFlag } from "./orca-rejected-flags.schema.ts"
+import type { RunResult } from "./proc.ts"
+
+const REMOTE = ["--on", "--environment", "--pairing-code"]
+const WORD = /^[a-z][a-z-]{0,39}$/
+const UNKNOWN_FLAG = /^Unknown flag (--[a-z][a-z-]{0,39}) for command: ([a-z][a-z -]{0,79})$/
+// 거절 응답은 1KB 를 넘지 않는다. 큰 출력을 다시 읽어 부르는 쪽을 늦추지 않는다
+const MAX_OUTPUT = 64 * 1024
+const DROP_WAIT_MS = 1_000
+
+export type Rejection = Pick<RejectedFlag, "command" | "flag">
+
+function rejectedFile(): string | null {
+  if (!process.env.ORCH_MACHINE_DIR && isTestProcess(process)) return null
+  return join(machineDir(), "orca-rejected-flags.json")
+}
+
+function invalidArgument({ stdout, stderr }: RunResult): string {
+  if (stdout.length <= MAX_OUTPUT && stdout.includes("invalid_argument")) {
+    try {
+      const error = objectOr(objectOr(JSON.parse(stdout)).error)
+      return error.code === "invalid_argument" && typeof error.message === "string" ? error.message : ""
+    } catch {
+      /* 봉투가 아니면 stderr 를 본다 */
+    }
+  }
+  return stderr.length <= MAX_OUTPUT ? (/^error: invalid_argument: (.*)$/m.exec(stderr)?.[1] ?? "") : ""
+}
+
+// args 는 실행 파일을 뺀 인자다. 인자를 모른다는 거절이 아니면 null 이다
+export function rejectionOf(args: string[], done: RunResult): Rejection | null {
+  const names = args.map((arg) => arg.split("=", 1)[0])
+  if (names.some((name) => REMOTE.includes(name))) return null
+  const message = invalidArgument(done)
+  const unknown = UNKNOWN_FLAG.exec(message)
+  if (unknown) return names.includes(unknown[1]) ? { command: unknown[2], flag: unknown[1] } : null
+  if (!message.startsWith("Unknown command: ")) return null
+  // 메시지에는 위치 인자의 값도 있어, 우리가 부른 앞 두 낱말만 적는다
+  const command = args.slice(0, 2)
+  if (!WORD.test(command[0] ?? "")) return null
+  return { command: command.filter((word) => WORD.test(word)).join(" "), flag: null }
+}
+
+export function readRejectedFlags(): RejectedFlag[] {
+  const file = rejectedFile()
+  return file ? readRows(file) : []
+}
+
+function readRows(file: string): RejectedFlag[] {
+  try {
+    return parseRejectedFlags(JSON.parse(readFileSync(file, "utf8")))
+  } catch {
+    return []
+  }
+}
+
+// 읽고 고쳐 쓴다. 잠금을 waitMs 안에 잡지 못하거나 쓰지 못하면 던진다
+function update(file: string, waitMs: number, change: (rows: RejectedFlag[]) => RejectedFlag[]): void {
+  mkdirSync(dirname(file), { recursive: true })
+  withFileLock(file, () => writeFileAtomic(file, JSON.stringify(change(readRows(file)), null, 2) + "\n"), { waitMs })
+}
+
+// watchFailures 가 부른다. 쓰지 못해 던진 오류는 proc.ts 가 버린다
+export function noteRejection(args: string[], done: RunResult, now = Date.now()): void {
+  const found = rejectionOf(args, done)
+  const file = found && rejectedFile()
+  if (!file) return
+  const version = process.env.ORCA_APP_VERSION || null
+  update(file, 0, (rows) => {
+    const same = (row: RejectedFlag) => row.command === found.command && row.flag === found.flag
+    const first = rows.find(same)?.first ?? now
+    return [...rows.filter((row) => !same(row)), { ...found, version, first, last: now }]
+  })
+}
+
+// gone 이 참인 줄을 지운다. 그 사이 다시 거절됐을 수 있어 잠근 뒤에 읽은 줄로 판정한다. 지우지 못하면 다음 doctor 가 지운다
+export function dropRejectedFlags(gone: (row: RejectedFlag) => boolean): void {
+  const file = rejectedFile()
+  if (!file) return
+  try {
+    update(file, DROP_WAIT_MS, (rows) => rows.filter((row) => !gone(row)))
+  } catch {
+    /* 알림은 이미 정했다 */
+  }
+}
