@@ -132,6 +132,20 @@ describe("mem-gate", () => {
     assert.equal((await gate({ env: { ...env, HEAVY_NEED_PID: String(second) } })).code, 0)
   })
 
+  test("끝난 pid 의 등록이 남아 있어도 그 몫을 세지 않는다", async () => {
+    const root = memoryRoot(join(tmp, "root"), { limitGb: 10, leftGb: 5 })
+    const queue = join(tmp, "queue")
+    mkdirSync(queue)
+    const put = (pid: number, heldAt: number) => writeFileSync(join(queue, `${pid}.json`), JSON.stringify({ pid, held: true, held_at: heldAt, need_gb: 4 }))
+    put(process.pid, 101)
+    const env = { ORCH_MEMORY_PLATFORM: "linux", ORCH_MEMORY_ROOT: root.dir, MAX_WAIT: "0", HEAVY_NEED_GB: "4", HEAVY_NEED_QUEUE: queue, HEAVY_NEED_PID: String(process.pid) }
+    // 운영체제가 쓰지 않는 큰 번호라 늘 끝난 pid 다
+    put(999_999_999, 100)
+    assert.equal((await gate({ env })).code, 0)
+    put(process.ppid, 100)
+    assert.equal((await gate({ env })).code, 1)
+  })
+
   test("free 가 EASY_FREE_PCT 이상이면 swap 이 커도 통과한다", async () => {
     const r = await gate({ frees: [40], swapMb: 30000 })
     assert.deepEqual([r.code, r.sleeps], [0, 0], r.stderr)

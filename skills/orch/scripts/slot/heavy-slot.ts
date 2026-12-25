@@ -23,6 +23,7 @@
 //     exclusive 와 같은 워크트리 규칙은 두 줄을 합친 등록 순서로 본다. 먼저 온 exclusive 가 기다리면 두 줄 모두 그 뒤의 검사가 기다린다
 //     양보: 다른 줄의 맨 앞이 기다리면, 그 줄에 도는 것이 없고 내 줄에는 있을 때와, 두 줄의 형편이 같고 마지막에 잡은 줄(allowance.state 의 last)이 내 줄일 때 잡지 않는다
 //     맨 앞이 wait_idle 로 다른 프로세스를 기다리는 동안(등록의 idle)은 자리를 잡으려 하지 않으므로 양보하지 않는다
+//     나보다 늦게 온 맨 앞이 메모리가 모자라 시작할 수 없을 때도 양보하지 않는다. 양보하면 둘 다 멈춘다. 먼저 온 맨 앞이면 아래 "필요한 메모리" 대로 앞지르지 않는다
 //     lane 이 없는 등록은 두 줄을 모르는 옛 버전이다. short 로 세되 양보하지 않는다. 옛 버전은 앞의 등록을 모두 기다려 서로 멈출 수 있다
 // 문서만 바꾼 검사: 바뀐 파일이 모두 Markdown 이면(docsOnly) 등록 순서를 DOCS_AHEAD_MIN(30분)만큼 앞당긴다. 그 안에 온 검사는 기다리는 exclusive 도 앞지르고,
 //     그보다 오래 기다린 검사는 앞지르지 않아 문서 검사가 이어져도 밀리기만 하지 않는다. normal 이고 짧은 줄이며 무게 1 이고 heavy.normal, heavy.require_slot 에 맞지 않는 명령만 그렇다.
@@ -146,6 +147,7 @@ import { execCommand, killGroup, run, scriptCommand, signalCode } from "../lib/p
 import { shellCall } from "../core/shell-args.ts"
 import { alive, PS_ENV, startMs } from "../lib/process.ts"
 import { scriptPath } from "../lib/commands.ts"
+import { writeFileAtomic } from "../../../../modules/kit/atomic-write.ts"
 import { locked as lockedFile } from "../lib/flock.ts"
 import type { LockStop } from "../lib/flock.ts"
 import { memLimit } from "../lib/machine/capacity-limits.ts"
@@ -458,7 +460,7 @@ export class Queue {
       if (this.memAlert) row.mem_alert = this.memAlert
       this.written = true
       this.idle = false
-      writeFileSync(this.entry, JSON.stringify(row))
+      this.writeEntry(row)
     })
   }
 
@@ -473,12 +475,17 @@ export class Queue {
     this.idle = idle
   }
 
+  // mem-gate 와 상주 루프는 잠금 없이 등록을 읽는다. 이름을 바꿔 써서 반쯤 쓴 등록의 몫을 빠뜨리지 않게 한다
+  private writeEntry(row: SlotEntry): void {
+    writeFileAtomic(this.entry, JSON.stringify(row))
+  }
+
   // 자기 등록의 칸을 고친다
   private edit(change: (row: SlotEntry) => void): Promise<void> {
     return this.lock(() => {
       const row = JSON.parse(readFileSync(this.entry, "utf8")) as SlotEntry
       change(row)
-      writeFileSync(this.entry, JSON.stringify(row))
+      this.writeEntry(row)
     })
   }
 
@@ -528,7 +535,7 @@ export class Queue {
         own.held = true
         own.held_at = this.now()
         own.command = this.command
-        writeFileSync(this.entry, JSON.stringify(own))
+        this.writeEntry(own)
       }
       return ready
     })
@@ -570,7 +577,7 @@ export class Queue {
       if (rows.filter((row) => row.held || row.ticket < ticket).length >= limit) return false
       const row: SlotEntry = { pid: this.pid, ticket, exclusive: false, held: true, slots: this.slots, held_at: this.now(), command: this.command }
       this.written = true
-      writeFileSync(this.entry, JSON.stringify(row))
+      this.writeEntry(row)
       this.writeRetryAt(this.now() + everyMs)
       return true
     })
@@ -642,13 +649,23 @@ export class Queue {
       const shares = held.flatMap((row) => (row.need_gb === undefined ? [] : [{ pid: row.pid, needGb: row.need_gb, startedAt: row.started_at }]))
       const need = own.need_gb === undefined ? null : judgeNeed(own.need_gb, shares, this.now())
       const memoryShort = need ? !need.ok : memoryClosed
+      // rows 가운데 지금 메모리로 시작할 수 없는 검사가 있는지. 쉬는(idle) 검사는 자리를 잡으려 하지 않으므로 뺀다
+      const lacksMemory = (rows: SlotEntry[]): boolean => {
+        const eager = rows.filter((row) => !row.idle)
+        const most = Math.max(...eager.map((row) => row.need_gb ?? -1))
+        const front = most >= 0 ? judgeNeed(most, shares, this.now()) : null
+        return front?.ok === false || (memoryClosed && eager.some((row) => row.need_gb === undefined || front === null))
+      }
       // 맨 앞이고 안전 상한에도 막히지 않았을 때만 메모리를 기다리는 것으로 센다
       const waits = { ...(memoryShort && head && heldWeight + this.weightOf(own) <= this.slotMax ? { memory: true as const } : {}), ...(need ? { need } : {}) }
       // 다른 줄의 맨 앞에 양보한다. exclusive 는 앞의 검사를 모두 기다리고 lane 없는 옛 등록도 그러하므로 양보하면 서로 멈춘다
       const rival = active.find((row) => laneOfRow(row) !== this.lane)
       if (rival && rival.lane !== undefined && !rival.idle && !rival.exclusive && !waiting.slice(0, waiting.indexOf(rival)).some((row) => row.exclusive)) {
         const rivalHeld = held.some((row) => laneOfRow(row) !== this.lane)
-        if (heldInLane === rivalHeld ? allowance.last === this.lane : heldInLane) return { ...blocked("다른 줄의 차례"), ...waits }
+        // 늦게 온 상대가 메모리 때문에 시작하지 못하면 양보하지 않는다. 상대보다 먼저 온 검사가 메모리를 기다려도 상대는 시작하지 못한다.
+        // 나도 메모리가 모자라면 어차피 시작하지 못하므로 그대로 양보한다. % 기준만 쓰는 컴퓨터는 늘 이쪽이라 순서가 바뀌지 않는다
+        const stuck = !memoryShort && !ahead.includes(rival) && lacksMemory(active.slice(0, active.indexOf(rival) + 1))
+        if (!stuck && (heldInLane === rivalHeld ? allowance.last === this.lane : heldInLane)) return { ...blocked("다른 줄의 차례"), ...waits }
       }
       // 줄마다 하나는 CPU 가 바빠도 돌린다. 오래 걸리는 일이나 대기열 밖의 일이 끝나기를 짧은 검사가 기다리지 않게 한다(스펙 DECISION20, DECISION37)
       const first = !open && cpuBusy && head && !heldInLane
@@ -664,10 +681,8 @@ export class Queue {
         return { ok: false, why: "busy", head, stateOnly, ...waits }
       }
       // 먼저 등록한 검사가 메모리를 기다리면 앞지르지 않는다. 메모리 기준이 검사마다 달라 뒤 검사만 통과할 수 있다
-      const eager = active.filter((row) => ahead.includes(row) && !row.idle)
-      const most = Math.max(...eager.map((row) => row.need_gb ?? -1))
-      const front = most >= 0 ? judgeNeed(most, shares, this.now()) : null
-      if (front?.ok === false || (memoryClosed && eager.some((row) => row.need_gb === undefined || front === null))) return blocked("앞선 검사가 메모리를 기다린다", eager.length)
+      const front = active.filter((row) => ahead.includes(row))
+      if (lacksMemory(front)) return blocked("앞선 검사가 메모리를 기다린다", front.filter((row) => !row.idle).length)
       // 남겨 둔 자리의 기한이 지났으면 잡힌 무게 합으로 낮춘다
       if (allowance.warmUntil !== undefined && this.now() >= allowance.warmUntil) {
         allowance = { capacity: Math.min(allowance.capacity, heldWeight), raisedAt: allowance.raisedAt, last: allowance.last }
@@ -689,7 +704,7 @@ export class Queue {
       own.held = true
       own.held_at = this.now()
       own.command = this.command
-      writeFileSync(this.entry, JSON.stringify(own))
+      this.writeEntry(own)
       return { ok: true, head, ...(first ? { first } : {}) }
     })
   }

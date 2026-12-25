@@ -11,7 +11,7 @@
 // 진입점(bin/orch.ts)이 `orch slot heavy -- <명령>` 을 slot/heavy-slot.ts 로 푸는지 함수로 본다.
 
 import assert from "node:assert/strict"
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, unlinkSync, utimesSync, writeFileSync } from "node:fs"
+import { closeSync, existsSync, mkdirSync, mkdtempSync, openSync, readdirSync, readFileSync, realpathSync, rmSync, unlinkSync, utimesSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { basename, join } from "node:path"
 import { afterEach, beforeEach, describe, test, type TestContext } from "node:test"
@@ -1823,6 +1823,126 @@ describe("필요한 메모리", () => {
     assert.equal((await back.claimMachine(true, { memoryClosed: true })).ok, false)
     await front.cleanup()
     assert.equal((await back.claimMachine(true, { memoryClosed: true })).ok, true)
+  })
+
+  // 짧은 줄이 마지막에 돌아 last 가 short 로 남고, 도는 검사는 없는 상태
+  const lastShort = async () => {
+    const before = queue(90, 0)
+    await before.register(false, 1)
+    assert.equal((await before.claimMachine(true)).ok, true)
+    await before.cleanup()
+  }
+
+  test("늦게 온 다른 줄의 맨 앞이 메모리가 모자라 시작할 수 없으면 양보하지 않는다", async () => {
+    await lastShort()
+    const light = queue(101, 0)
+    const large = queue(102, 4, { lane: "long" })
+    await light.register(false, 2)
+    await large.register(false, 3)
+    assert.equal((await large.claimMachine(true)).ok, false)
+    assert.equal((await light.claimMachine(true)).ok, true)
+  })
+
+  test("늦게 온 다른 줄의 맨 앞이 필요한 메모리를 적지 않았고 % 기준으로 닫혔어도 양보하지 않는다", async () => {
+    root.left(3)
+    await lastShort()
+    const light = queue(101, 0)
+    const other = queue(102, undefined, { lane: "long" })
+    await light.register(false, 2)
+    await other.register(false, 3)
+    assert.equal((await other.claimMachine(false, { memoryClosed: true })).ok, false)
+    assert.equal((await light.claimMachine(true, { memoryClosed: true })).ok, true)
+  })
+
+  test("늦게 온 다른 줄의 맨 앞이 그보다 먼저 온 내 줄의 뒤 검사 때문에 메모리를 기다려도 양보하지 않는다", async () => {
+    await lastShort()
+    const light = queue(101, 0)
+    const large = queue(102, 4)
+    const other = queue(103, 0, { lane: "long" })
+    for (const [at, each] of [light, large, other].entries()) await each.register(false, 2 + at)
+    assert.equal((await other.claimMachine(true)).ok, false)
+    assert.equal((await light.claimMachine(true)).ok, true)
+  })
+
+  test("늦게 온 다른 줄의 맨 앞이 메모리로 시작할 수 있으면 지금처럼 양보한다", async () => {
+    root.left(5)
+    await lastShort()
+    const light = queue(101, 0)
+    const large = queue(102, 4, { lane: "long" })
+    await light.register(false, 2)
+    await large.register(false, 3)
+    assert.equal((await light.claimMachine(true)).why, "queue")
+    assert.equal((await large.claimMachine(true)).ok, true)
+  })
+
+  test("먼저 온 다른 줄의 맨 앞이 메모리를 기다리면 가벼운 검사는 기다린다", async () => {
+    await lastShort()
+    const large = queue(101, 4, { lane: "long" })
+    const light = queue(102, 0)
+    await large.register(false, 2)
+    await light.register(false, 3)
+    assert.equal((await large.claimMachine(true)).ok, false)
+    assert.equal((await light.claimMachine(true)).ok, false)
+  })
+
+  test("wait_idle 로 쉬는 앞 검사는 메모리가 모자라도 뒤 검사를 막지 않는다", async () => {
+    const large = queue(101, 4, { lane: "long" })
+    const light = queue(102, 0)
+    await large.register(false, 1)
+    await light.register(false, 2)
+    assert.equal((await light.claimMachine(true)).ok, false)
+    await large.markIdle(true)
+    assert.equal((await light.claimMachine(true)).ok, true)
+  })
+
+  test("다시 등록해도 메모리 알림 표시가 남는다", async () => {
+    const large = queue(101, 4)
+    const alert = () => JSON.parse(readFileSync(large.entry, "utf8")).mem_alert
+    await large.register(false, 1)
+    await large.alertMemory({ need: "4GB 와 여유 1GB", left: "3.9GB" })
+    const before = alert()
+    assert.equal(before.need, "4GB 와 여유 1GB")
+    await large.cleanup()
+    await large.register(false, 1)
+    assert.deepEqual(alert(), before)
+  })
+
+  test("등록은 이름을 바꿔 고쳐 잠금 없이 읽는 쪽이 반쯤 쓴 내용을 보지 않는다", async () => {
+    const first = queue(101, 4)
+    await first.register(false, 1)
+    root.left(9)
+    // 고치기 전에 연 파일은 고친 뒤에도 옛 내용 그대로다. 제자리에 쓰면 새 내용으로 바뀐다
+    const kept = async (change: () => Promise<unknown>) => {
+      const old = readFileSync(first.entry, "utf8")
+      const fd = openSync(first.entry, "r")
+      try {
+        await change()
+        assert.equal(readFileSync(fd, "utf8"), old)
+        assert.notEqual(readFileSync(first.entry, "utf8"), old)
+      } finally {
+        closeSync(fd)
+      }
+    }
+    await kept(() => first.claimMachine(true))
+    await kept(() => first.markStarted())
+    assert.deepEqual(
+      readdirSync(slots).filter((name) => name.startsWith("101")),
+      ["101.json"],
+    )
+  })
+
+  test("같은 줄에 도는 검사가 있어도 % 기준의 메모리로만 닫혔으면 0GB 검사가 시작한다", async () => {
+    config(tmp, { memory_gb: { light: 0 } })
+    const holder = new Queue(machineSlots(), 0, { pid: 900_999_012, alive: () => true, mode: "machine", slotMax: 4, lock: mem.lock })
+    await holder.register(false)
+    assert.equal((await holder.claimMachine(true)).ok, true)
+    const run = launch(["--", "true", "light"], { env: env({ ORCH_CAPACITY_FORCE: "memory" }) })
+    await until(() => run.command() !== undefined || run.stderr().includes("이 컴퓨터가 바쁘다"), "시작이나 대기")
+    const busy = run.stderr().includes("이 컴퓨터가 바쁘다")
+    if (busy) await stop(run)
+    assert.equal(busy, false, run.stderr())
+    assert.equal((await run.done).code, 0)
+    await holder.cleanup()
   })
 
   test("CPU 로 닫혔으면 필요한 메모리가 넉넉해도 CPU 기준을 따르고, 메모리가 모자라면 바로 시작하는 예외도 쓰지 않는다", async () => {
