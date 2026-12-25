@@ -35,6 +35,7 @@ const DROP_WAIT_MS = 1_000
 
 export type Rejection = Pick<RejectedFlag, "command" | "flag" | "remote" | "passed">
 
+// 폴더는 lib/machine/machine.ts 의 machineDir 과 같다. lib 맨 위 파일은 하위 폴더를 import 하지 않아 여기서 구한다
 function rejectedFile(): string | null {
   if (!process.env.ORCH_MACHINE_DIR && isTestProcess(process)) return null
   return join(process.env.ORCH_MACHINE_DIR || join(homedir(), ".cache", "orch"), "orca-rejected-flags.json")
