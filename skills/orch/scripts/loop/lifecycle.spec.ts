@@ -265,7 +265,7 @@ test("부모 pid 로 쓸 수 없는 값을 받은 틱은 부모가 사라진 것
 const registered = (run: string) => existsSync(orchFile("state", "loop-runs", `${run}.json`))
 const register = (run: string, at = "2026-01-01T00:00:00.000Z") => write(orchFile("state", "loop-runs", `${run}.json`), JSON.stringify({ run, specs_dir: null, registered_at: at }))
 
-// 도는 루프의 loop.json. runs 를 undefined 로 주면 Run 등록을 모르는 옛 루프다
+// 도는 루프의 loop.json.
 function runningLoop(pid: number, fields: Json): void {
   const now = new Date().toISOString()
   write(
@@ -297,36 +297,14 @@ describe("도는 루프에 합류하기", () => {
     assert.equal(registered("r2"), false)
   })
 
-  test("죽은 옛 루프의 기록이 남은 채 새 루프가 뜨는 중이면 옛 루프로 보지 않고 새 루프에 합류한다", async () => {
+  test("죽은 앞 루프의 기록이 남은 채 새 루프가 뜨는 중이면 새 루프에 합류한다", async () => {
     const pid = world.loopProcess()
-    runningLoop(999_999_999, { runs: undefined, run: "r1" })
+    runningLoop(999_999_999, { runs: ["r1"], run: "r1" })
     write(orchFile("state", "loop.lock"), String(pid))
     setTimeout(() => runningLoop(pid, { bound_run: null }), 100)
     const r = await loop(["--run", "r2", "--start"], { FAKE_ORCA_CALLER: "r2" })
     assert.equal(r.code, 0, r.stdout + r.stderr)
     assert.equal(registered("r2"), true)
-  })
-
-  test("띄우는 사이 옛 루프가 잠금을 쥐었으면 띄우기 전에 쓴 등록을 남기지 않는다", async () => {
-    world.holdStart()
-    const started = loop(["--run", "r2", "--start"], { FAKE_ORCA_CALLER: "r2" })
-    while (world.spawnedEnv.length === 0) await sleep(10)
-    const pid = world.loopProcess()
-    runningLoop(pid, { runs: undefined, run: "r1" })
-    write(orchFile("state", "loop.lock"), String(pid))
-    world.releaseStart()
-    const r = await started
-    assert.equal(r.code, 4, r.stdout + r.stderr)
-    assert.equal(registered("r2"), false)
-    assert.equal(world.isAlive(pid), true)
-  })
-
-  test("옛 루프가 이미 맡은 Run 을 다시 시작하면 그 Run 의 등록을 지우지 않는다", async () => {
-    runningLoop(world.loopProcess(), { runs: undefined, run: "r1" })
-    register("r1")
-    const r = await loop(["--run", "r1", "--start"], { FAKE_ORCA_CALLER: "r1" })
-    assert.equal(r.code, 4, r.stdout + r.stderr)
-    assert.equal(registered("r1"), true)
   })
 
   test("자식이 다른 루프에 잠금을 진 직후 그 루프도 끝났으면 합류하지 않고 시작 실패로 끝난다", async () => {
@@ -445,28 +423,20 @@ describe("넘겨받기", () => {
 describe("멈추기", () => {
   useLoopHarness()
 
-  test("Run 등록을 모르는 옛 루프는 그 루프를 띄운 Run 의 세션만 멈춘다", async () => {
-    for (const args of [
-      ["--run", "r1", "--stop"],
-      ["--stop", "--all"],
-    ]) {
-      const pid = world.loopProcess()
-      runningLoop(pid, { runs: undefined, run: "r1" })
-      const refused = await loop(args, { FAKE_ORCA_CALLER: "r2" })
-      assert.equal(refused.code, 5, refused.stdout + refused.stderr)
-      assert.deepEqual(world.signals(pid), [])
-      const stopped = await loop(args, { FAKE_ORCA_CALLER: "r1" })
-      assert.equal(stopped.code, 0, stopped.stdout + stopped.stderr)
-      assert.deepEqual(world.signals(pid), ["SIGTERM"])
-    }
-  })
-
-  test("이미 끝난 옛 루프의 기록이 다른 Run 이어도 자기 Run 의 등록을 뺀다", async () => {
-    runningLoop(999_999_999, { runs: undefined, run: "r2" })
+  test("loop.json 에 runs 가 없어도 다른 Run 의 등록이 남아 있으면 --force 없이 멈추지 않는다", async () => {
+    const pid = world.loopProcess()
+    runningLoop(pid, { runs: undefined, run: "r2" })
     register("r1")
-    const r = await loop(["--run", "r1", "--stop"], { FAKE_ORCA_CALLER: "r1" })
-    assert.equal(r.code, 0, r.stdout + r.stderr)
-    assert.equal(registered("r1"), false)
+    for (const [args, code, line] of [
+      [["--run", "r2", "--stop"], 0, "LOOP-NOT-REGISTERED run=r2"],
+      [["--run", "r1", "--stop"], 5, `LOOP-STOP-FOREIGN ${pid} runs=r1 caller=r2`],
+      [["--stop", "--all"], 5, `LOOP-STOP-FOREIGN ${pid} runs=r1 caller=r2`],
+    ] as const) {
+      const r = await loop([...args], { FAKE_ORCA_CALLER: "r2" })
+      assert.equal(r.code, code, r.stdout + r.stderr)
+      assert.equal(r.stdout.split("\n")[0], line)
+    }
+    assert.deepEqual([world.signals(pid), registered("r1")], [[], true])
   })
 
   test("맡던 Run 의 등록이 모두 빠진 루프는 Run 에 묶이지 않은 세션도 --stop --all 로 멈춘다", async () => {

@@ -18,7 +18,7 @@
 //        직접 부른 스크립트는 상세 출력이다. 0 이 아니면 이미 나온 줄을 두고 루프 종료를 시작하지 않는다.
 //        부른 Run 이 메인이 아니라 쓰기 권한 검사가 정리를 시작 전에 거절한 것(NOT-MAIN)만 예외다. 정리를 건너뛰고 4 로 간다. 메인을 확인하지 못한 거절은 실패다
 //     4. 남은 일 재확인: 2 와 같은 조회를 정리가 끝난 뒤 다시 한다. 정리 도중 생기거나 끝난 일도 여기서 잡는다
-//     5. 루프: 이 Run 의 등록 파일이 깨졌거나 끌 루프를 함께 쓰는 등록 파일이 깨졌으면 FAILED, 등록이나 옛 루프가 없으면 ABSENT, Run 이 없는데 루프가 돌면 UNBOUND, 남은 일이 있고 --force 가 없으면 BUSY,
+//     5. 루프: 이 Run 의 등록 파일이 깨졌거나 끌 루프를 함께 쓰는 등록 파일이 깨졌으면 FAILED, 등록이 없으면 ABSENT, Run 이 없는데 루프가 돌면 UNBOUND, 남은 일이 있고 --force 가 없으면 BUSY,
 //        아니면 loop/lifecycle.ts 의 stopRun 결과를 STOPPED, LEFT, ABSENT, FAILED 로 바꾼다.
 //        앞서 부른 종료가 등록만 빼고 시간 초과로 끝났으면(stopUnfinished) 다시 부를 때 ABSENT 로 끝내지 않고 stopRun 이 이어서 끈다
 //     6. 보고(session/report.ts): 보드 대기, 외부 대기, 승인 대기, 판정할 개선 후보, 열린 PR, 지식 점검을 정리 뒤 상태에서 읽는다. 루프 판정에는 쓰지 않는다.
@@ -125,7 +125,7 @@ function otherRuns(repo: string, own: string | null, procs: ProcLine[]): string[
   return [...runs].sort()
 }
 
-// 루프가 돌고 있으면 pid 와 Run(등록, 없으면 옛 루프의 run, 그것도 없으면 -)을 붙인다
+// 루프가 돌고 있으면 pid 와 Run(등록, 없으면 loop.json 의 run, 그것도 없으면 -)을 붙인다
 function runningLoop(repo: string): string {
   const status = loopStatus(repo, Date.now())
   const state = status.alive ? status.state : readLoop(repo)
@@ -142,11 +142,9 @@ function unknownLoop(repo: string): number | null {
   return !loopStatus(repo, Date.now()).alive && isLoopProcess(pid) === null ? pid : null
 }
 
-// 이 Run 이 끌 루프를 가졌는가. 등록이 있거나, 앞선 종료가 끝나지 못했거나, Run 등록을 모르는 옛 루프가 이 Run 으로 살아 있다
+// 이 Run 이 끌 루프를 가졌는가. 등록이 있거나, 앞선 종료가 끝나지 못했다
 function ownsLoop(repo: string, run: string): boolean {
-  if (isRegistered(repo, run) || stopUnfinished(repo, run)) return true
-  const state = readLoop(repo)
-  return state !== null && !Array.isArray(state.runs) && state.run === run && isLoopProcess(Number(state.pid)) !== false
+  return isRegistered(repo, run) || stopUnfinished(repo, run)
 }
 
 type Loop = { line: string; code: 0 | 1 | 3 | 4 }
@@ -158,10 +156,7 @@ function stopLine(result: RunStopResult, repo: string): Loop {
     case "left":
       return { line: `LEFT 이 Run은 뺐지만 다른 Run 때문에 루프는 계속 돈다 pid=${result.pid ?? "-"} runs=${result.runs.join(",")}`, code: 0 }
     case "not-registered":
-      return {
-        line: `ABSENT 끌 루프 없음${result.legacy ? ` pid=${String(result.legacy.pid ?? "-")} runs=${String(result.legacy.run || "-")}` : runningLoop(repo)}`,
-        code: 0,
-      }
+      return { line: `ABSENT 끌 루프 없음${runningLoop(repo)}`, code: 0 }
     case "not-running":
       return { line: "ABSENT 끌 루프 없음", code: 0 }
     case "foreign":

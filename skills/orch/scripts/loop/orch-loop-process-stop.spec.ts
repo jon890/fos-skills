@@ -8,7 +8,6 @@ import { join } from "node:path"
 import { describe, test } from "node:test"
 import { tmp, repo, orca, alive, legacyRun, orchFile, write, config, loop, once, jsonl, argsOf, loopState, logText, useLoopHarness, world } from "../../tests/helpers/loop-harness.ts"
 import type { Json } from "../../tests/helpers/loop-harness.ts"
-import { splitNext } from "../lib/help/next.ts"
 
 useLoopHarness()
 
@@ -178,38 +177,6 @@ describe("--start, --status, --stop", () => {
     assert.equal(stopped.code, 0, stopped.stdout + stopped.stderr)
     assert.equal(stopped.stdout.trim(), "LOOP-NOT-RUNNING")
     assert.equal(readFileSync(orchFile("state", "loop-events", "r2.jsonl"), "utf8"), row)
-  })
-
-  test("Run 등록을 모르는 옛 루프에는 Run 을 더하지 않고 안내 줄을 내며, 다른 Run 의 --stop --run 은 그 루프를 멈추지 않는다", async () => {
-    const pid = world.loopProcess()
-    const now = new Date().toISOString()
-    write(orchFile("state", "loop.json"), JSON.stringify({ pid, run: "r1", repo, tick_sec: 300, started_at: now, alive_at: now, last_tick: null, ticks: 0, errors: {} }))
-    const again = await loop(["--run", "r2", "--start"])
-    assert.equal(again.code, 4, again.stdout + again.stderr)
-    assert.match(again.stdout, new RegExp(`^LOOP-RUNNING ${pid} run=r1$`, "m"))
-    assert.match(again.stdout, /^안내: 이 루프는 Run 등록을 모르는 옛 orch 로 띄운 루프다/m)
-    assert.equal(existsSync(orchFile("state", "loop-runs", "r2.json")), false)
-    const stop = await loop(["--run", "r2", "--stop"], { FAKE_ORCA_CALLER: "r2" })
-    assert.equal(stop.code, 0, stop.stdout + stop.stderr)
-    assert.match(stop.stdout, /^LOOP-NOT-REGISTERED run=r2$/m)
-    assert.equal(world.isAlive(pid), true)
-  })
-
-  test("짧은 출력은 옛 루프 안내 대신 LOOP-LEGACY 판정 줄을 내고 안내 줄을 내지 않는다", async () => {
-    const pid = world.loopProcess()
-    const now = new Date().toISOString()
-    write(orchFile("state", "loop.json"), JSON.stringify({ pid, run: "r1", repo, tick_sec: 300, started_at: now, alive_at: now, last_tick: null, ticks: 0, errors: {} }))
-    const again = await loop(["--run", "r2", "--start"], { ORCH_OUTPUT: "short" })
-    assert.equal(again.code, 4, again.stdout + again.stderr)
-    const lines = again.stdout
-      .trim()
-      .split("\n")
-      .map((line) => splitNext(line))
-    assert.deepEqual(
-      lines.map((line) => line.head),
-      [`LOOP-RUNNING ${pid} run=r1`, `LOOP-LEGACY ${pid} run=r1`],
-    )
-    assert.match(lines[1].action ?? "", /orch loop stop/, "판정 줄 끝에 할 일을 붙인다")
   })
 
   test("마지막 Run 의 등록이 사라지면 다음 틱 전에 LOOP-EMPTY 로 끝난다", async () => {

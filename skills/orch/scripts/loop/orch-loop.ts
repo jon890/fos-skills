@@ -33,7 +33,7 @@
 //                    살아 있는 루프가 없을 때의 등록은 registered_at 을 지금으로 새로 쓴다(lifecycle.ts 머리 주석의 「Run」).
 //                    자식이 4(다른 --start 가 띄운 루프가 먼저 잠금을 쥐었다)로 끝나면 그 루프가 살아 있는지 다시 보고, 있으면 아래 합류와 같다.
 //                    살아 있는 루프가 있으면 보통 합류한다. 그 Run 이 아직 등록되지 않았으면 등록하고 LOOP-JOINED <pid> run=<Run id> 와 0.
-//                    다만 그 루프의 묶인 Run(loop.json 의 bound_run)이 이 Run 과 다르거나 bound_run 이 없으면(옛 루프, 명의를 읽지 못한 루프)
+//                    다만 그 루프의 묶인 Run(loop.json 의 bound_run)이 이 Run 과 다르거나 bound_run 이 없으면(명의를 읽지 못한 루프)
 //                    등록하지 않고 LOOP-START-FENCED <Run> <묶인 Run 또는 unknown> loop 와 `안내: …` 한 줄, 5 다. 막 뜨는 루프는 loop.json 을
 //                    쓸 때까지 같은 한도로 기다려 판정한다
 //                    그 루프가 막 뜨는 중(loop.json 의 pid 가 아직 그 루프의 것이 아니다)이면 이미 등록된 Run 이어도 registered_at 을
@@ -46,22 +46,19 @@
 //                    옛 핸들의 코디네이터가 일하는 중이면(loop/takeover.ts 의 coordinatorActivity) 다시 띄우지 않고 LOOP-REPLACE-HELD <옛 핸들> <이유>,
 //                    LOOP-REBIND <앞 터미널로 되돌리는 run-use>, TAKEOVER-WITH 와 6 이다. --take-over --confirmed 를 주면 그래도 옮긴다.
 //                    옮길 때 옛 터미널이 살아 있으면 먼저 LOOP-HANDLE-MOVED 를 보낸다. 실패하면 NOTICE-FAIL LOOP-HANDLE-MOVED 줄을 내고 옮긴다.
-//                    Run 등록을 모르는 옛 루프(loop.json 에 runs 가 없다)면 등록하지 않고 LOOP-RUNNING 과 4 이고, Run 이 다르면
-//                    `안내: …` 한 줄을 더 낸다. 그 루프를 띄운 세션이 --stop 뒤 새 orch 로 다시 띄워야 한다.
-//                    짧은 출력(진입점의 orch loop …, lib/output.ts)은 `안내:` 줄을 내지 않고, 옛 루프 안내만 `LOOP-LEGACY <pid> run=<그 루프의 Run>` 으로 낸다
+//                    짧은 출력(진입점의 orch loop …, lib/output.ts)은 `안내:` 줄을 내지 않는다
 //                    0, 4, 6 으로 끝날 때 이 터미널이 연 세션으로 기록돼 있으면 그 기록을 지운다. 정리 실패는 종료 코드를 바꾸지 않는다.
 //     --stop         --run 을 주면 그 Run 의 등록만 지운다. 다른 Run 이 남으면 루프를 멈추지 않고
 //                    LOOP-LEFT <pid> run=<Run id> runs=<남은 Run 목록> 와 0, 등록돼 있지 않았으면 LOOP-NOT-REGISTERED run=<Run id> 와 0.
-//                    옛 루프가 다른 Run 의 것이면 멈추지 않고 LOOP-NOT-REGISTERED 와 안내 줄, 0 이다.
 //                    옛 알림 파일은 --stop 에서 건드리지 않고 cleanup/legacy-notices.ts 가 전달한 뒤 휴지통으로 옮긴다.
 //                    --run 이 없고 finish.run 도 없으면 등록된 Run 이 하나라도 있을 때 멈추지 않고 LOOP-STOP-SHARED <pid> runs=<목록> 와 1 이다.
 //                    등록이 하나여도 다른 세션의 Run 일 수 있어, 다른 세션의 루프를 끊지 않으려는 것이다. --all 을 주면 모두 지우고 멈춘다.
-//                    Run 대조: --run 의 Run 이 등록돼 있거나(옛 루프면 loop.json 의 run 이 그 Run 이다) --all 의 등록이 하나라도 있으면,
+//                    Run 대조: --run 의 Run 이 등록돼 있거나 --all 의 등록이 하나라도 있으면,
 //                    부른 세션의 Run(lib/coordinator/main-guard.ts 의 callerRun, run-current)이 그 Run 들과 모두 같을 때만 멈춘다.
 //                    다르거나 세션이 Run 에 묶이지 않았거나 읽지 못하면 등록도 지우지 않고 LOOP-STOP-FOREIGN <pid> runs=<목록> caller=<Run, - 또는 unknown>,
 //                    LOOP-STOP-NOTIFY <그 Run 의 코디네이터에게 알리는 명령(lib/coordinator/run-guidance.ts 의 ownerNotice)> 과 `안내: …` 한 줄, 5 다.
 //                    다른 세션이 doctor 안내를 복사해 --all 로 남의 루프를 멈추고 등록까지 지운 일이 있었다(2026-11-27).
-//                    --force 를 주면 대조하지 않는다. 사람이 일부러 멈출 때만 쓴다. Run 기록이 없는 루프는 대조하지 않고 지금처럼 멈춘다.
+//                    --force 를 주면 대조하지 않는다. 사람이 일부러 멈출 때만 쓴다. 등록이 하나도 없는 루프는 대조하지 않고 멈춘다.
 //                    등록을 뺀 뒤 신호를 보내기 직전에 다른 세션이 합류했으면 멈추지 않고 LOOP-LEFT <pid> run=<Run id> runs=<목록> 와 0 이다.
 //                    남은 Run 이 없으면 아래처럼 루프 프로세스를 멈춘다.
 //                    loop.json 의 pid 에 TERM 을 보내고 20초까지 끝나기를 기다린다. LOOP-STOPPED <pid> 와 0,
