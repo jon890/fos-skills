@@ -1,7 +1,8 @@
-// PR 번호의 묶음 조회가 일부만 성공했을 때를 본다. 정리가 쓰는 전체 흐름은 cleanup/cleanup-sweep-state.spec.ts 가 본다
+// PR 번호와 이름의 묶음 조회가 일부만 성공했을 때를 본다. 정리가 쓰는 전체 흐름은 cleanup/cleanup-sweep-state.spec.ts 가 본다
 import assert from "node:assert/strict"
 import { test } from "node:test"
 import { MemoryGitHub } from "../../../tests/fixtures/github-memory-model.ts"
+import { parseHeads } from "../github/pr-queries.ts"
 import { withGitHub } from "../github/port.ts"
 import { PrLookup } from "./pr-lookup.ts"
 
@@ -48,4 +49,23 @@ test("GH_REPO 가 있으면 기준 저장소를 묻지 않고 GH_REPO 의 저장
 
 test("실패한 묶음 조회의 출력을 읽지 못하면 아무 상태도 담지 않고 다시 묻지 않는다", () => {
   for (const stdout of ["", "{", '{"message":"Bad gateway"}']) assert.deepEqual(lookup(stdout), { states: [], calls: ["repos.info", "pulls.byNumbers"] })
+})
+
+test("묶음 응답에서 읽지 못한 이름은 빈 목록으로도 담지 않고 정상 이름만 담는다", () => {
+  const pr = { number: 7, state: "OPEN" }
+  const names = ["good", "bad", "empty"]
+  const parsed = (repository: Record<string, unknown>) => [...parseHeads({ data: { repository: { h0: { nodes: [pr] }, h2: { nodes: [] }, ...repository } } }, names)]
+  // PR 이 정말 없는 이름은 빈 목록으로 담는다. 담지 않은 이름은 부르는 쪽이 하나씩 다시 읽는다
+  const rest = [
+    ["good", [pr]],
+    ["empty", []],
+  ]
+  const broken: [string, Record<string, unknown>][] = [
+    ["별칭 없음", {}],
+    ["별칭이 null", { h1: null }],
+    ["nodes 가 null", { h1: { nodes: null } }],
+    ["nodes 에 null", { h1: { nodes: [pr, null] } }],
+  ]
+  for (const [why, repository] of broken) assert.deepEqual(parsed(repository), rest, why)
+  for (const data of [null, {}, { data: null }, { data: { repository: null } }]) assert.deepEqual([...parseHeads(data, names)], [], JSON.stringify(data))
 })
