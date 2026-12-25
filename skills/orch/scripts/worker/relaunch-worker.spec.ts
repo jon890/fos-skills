@@ -1359,6 +1359,10 @@ describe("옛 worker 를 멈춘 뒤 새 worker 를 띄우기까지", () => {
     assert.equal((await relaunch([], [], fake)).code, 0)
     assert.doesNotMatch(launcherCalls().join("\n"), /--limited-provider/)
     assert.equal(existsSync(file), false)
+    state(finished)
+    const failed = await relaunch([], [], { ...fake, FAKE_LAUNCH_OUT: "" })
+    assert.match(failed.stdout, /^RELAUNCH-FAIL launch .*NEXT /m)
+    assert.doesNotMatch(failed.stdout, /--limited/, "한도로 끝나지 않은 worker 를 한도로 적는 명령을 주지 않는다")
     rmSync(log)
     state(finished)
     assert.equal((await relaunch(["--limited"], [], fake)).code, 0)
@@ -1401,6 +1405,7 @@ describe("사용법", () => {
       assert.equal(r.code, 2, `${args.join(" ")}\n${r.stderr}`)
       assert.match(r.stderr, /relaunch-worker: /)
     }
+    assert.equal((await inRelaunch(() => main(["--help"], execute))).code, 0, "도움말은 오류가 아니다")
     assert.deepEqual(orcaCalls(), [])
   })
 
