@@ -13,7 +13,7 @@
 //   서버 설정: <설정 파일의 절대 경로>
 //   <이름> 오버레이: <설정 파일의 절대 경로>      전부터 쓰던 꼴이다. 같은 뜻으로 읽는다
 // 다른 꼴로 적힌 것은 읽지 않는다. 설정일 수 있는 줄이 있으면 state 는 error 다(lib/config_pointers.ts).
-// 설정 파일 안의 첫 ```json 코드 블록이 값이다. 항목은 lib/server_config.ts 가 검사한다.
+// 설정 파일 안의 ```json 코드 블록 하나가 값이다. JSON 이 더 있으면 어느 것이 설정인지 몰라 state 는 error 다. 항목은 lib/server_config.ts 가 검사한다.
 // 어느 서버의 설정인지는 값의 `host` 와 `aliases` 로 정한다(lib/same_server.ts). --overlay 를 주면 그 파일만 본다.
 //
 // 대상 파일의 state
@@ -30,7 +30,7 @@ import { parseArgs } from "node:util"
 import { isMain, write } from "./io.ts"
 import { findOverlay, moveHint } from "./overlay_path.ts"
 import { configFiles } from "./lib/config_pointers.ts"
-import { oddAt } from "./lib/plain_text.ts"
+import { lineAt, oddAt, ODD_SPACE } from "./lib/plain_text.ts"
 import { endpointOf, parseKeys, sameServer, type Reached } from "./lib/same_server.ts"
 import { ConfigError, duplicateKey, isHostName, isObj, namesReadable, validate, type Json } from "./lib/server_config.ts"
 import { probe, type Probe } from "./lib/server_probe.ts"
@@ -39,10 +39,22 @@ import { openSession, SessionError } from "./lib/session.ts"
 
 const USAGE = "usage: server_target.ts (--host NAME | --local) [--overlay FILE] --json-out FILE\n       server_target.ts --list\n"
 
-// 첫 ```json 블록을 읽는다
+// 설정으로 읽을 블록이 하나로 정해지지 않았다
+class BlockError extends ConfigError {}
+
+// JSON 으로 보이는 글. json 이라고 적은 코드 블록, 따옴표로 감싼 항목 이름, 중괄호 뒤의 항목 이름이다. 여는 줄의 꼴은 따지지 않는다
+const JSON_LIKE = /^[\s>*+\-\d.)]*(?:`{3,}|~{3,})[^\n]*json|["'“‘][\w-]+["'”’]\s*[:：]|\{\s*[\w-]+\s*[:：]/im
+
+// ```json 블록 하나를 읽는다. 그 밖에 JSON 으로 보이는 글이 있으면 어느 것이 설정인지 모르므로 읽지 않는다
 export function jsonBlock(text: string): unknown {
   const m = /^```json[ \t]*\r?\n([\s\S]*?)^```/m.exec(text)
-  if (!m) throw new ConfigError("```json 코드 블록이 없다")
+  if (!m) {
+    const none = "```json 코드 블록이 없다. 설정은 줄 맨 앞의 ```json 으로 여는 코드 블록 하나에 적는다"
+    throw JSON_LIKE.test(text) ? new BlockError(none) : new ConfigError(none)
+  }
+  const rest = text.replace(m[0], m[0].replace(/[^\n]/g, ""))
+  const other = JSON_LIKE.exec(rest)
+  if (other) throw new BlockError(`설정 블록 밖의 ${lineAt(rest, other.index + other[0].search(/\S/))}번째 줄에도 JSON 이 있다. 어느 것이 설정인지 모르므로 \`\`\`json 코드 블록 하나만 남긴다`)
   let value: unknown
   try {
     value = JSON.parse(m[1])
@@ -55,8 +67,8 @@ export function jsonBlock(text: string): unknown {
 }
 
 // 설정 파일 하나. names 가 없으면 어느 서버의 설정인지 모른다. 이름을 읽는 항목이 틀렸으면 namesError 가 있다.
-// odd 면 이상한 글자가 있어 이름도, 지킬 경로도 믿을 수 없는 파일이다
-type Entry = { path: string; names: string[] | null; value?: unknown; error?: string; namesError?: string; odd?: boolean }
+// unsafe 면 이상한 글자가 있거나 설정 블록이 하나로 정해지지 않아, 이름도 지킬 경로도 믿을 수 없는 파일이다
+type Entry = { path: string; names: string[] | null; value?: unknown; error?: string; namesError?: string; unsafe?: boolean }
 
 const problemOf = (value: Json): string => {
   try {
@@ -76,15 +88,15 @@ const unsureLine = (line: string): Entry => ({
 function readEntry(path: string): Entry {
   try {
     const text = readFileSync(path, "utf8")
-    const odd = oddAt(text)
-    if (odd) return { path, names: null, error: odd, odd: true }
+    const odd = oddAt(text) ?? oddAt(text, ODD_SPACE)
+    if (odd) return { path, names: null, error: odd, unsafe: true }
     const value = jsonBlock(text)
     if (!isObj(value) || !isHostName(value.host)) return { path, names: null, error: "host 가 없거나 ssh 접속 이름이 아니다" }
     const aliases: unknown[] = Array.isArray(value.aliases) ? value.aliases : []
     const entry: Entry = { path, names: [value.host, ...aliases.filter(isHostName)], value }
     return namesReadable(value) ? entry : { ...entry, namesError: problemOf(value) }
   } catch (error) {
-    return { path, names: null, error: error instanceof ConfigError ? error.message : `파일을 읽지 못했다(${(error as NodeJS.ErrnoException).code ?? error})` }
+    return { path, names: null, unsafe: error instanceof BlockError, error: error instanceof ConfigError ? error.message : `파일을 읽지 못했다(${(error as NodeJS.ErrnoException).code ?? error})` }
   }
 }
 
@@ -127,8 +139,8 @@ export function resolveConfig(entries: Entry[], reached: Reached): Resolved {
   const mine = answers.filter((e) => e.answer === "same")
   const problem = (problems: string[], path: string | null = null): Resolved => ({ state: "error", problems, path, config: null, notes: [] })
   // 어느 서버의 설정이든 막는다. 다른 서버의 것으로 보여도 이 서버의 설정일 수 있다
-  const odd = entries.filter((e) => e.odd)
-  if (odd.length) return problem(odd.map((e) => `${e.path}: ${e.error}`))
+  const unsafe = entries.filter((e) => e.unsafe)
+  if (unsafe.length) return problem(unsafe.map((e) => `${e.path}: ${e.error}`))
   if (mine.length > 1) return problem([`이 서버를 가리키는 설정이 여럿이다: ${mine.map((e) => e.path).join(", ")}. 하나만 남긴다`])
   if (mine.length === 1) {
     try {

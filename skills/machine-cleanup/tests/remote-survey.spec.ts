@@ -75,6 +75,36 @@ describe("백업 규칙", () => {
     assert.ok(slashless(bare.normalize("NFD"), "백업", "사진") && slashless(bare, "백업".normalize("NFD"), "사진".normalize("NFD")))
   })
 
+  const table = (key: string, keep: string): string => `| 용도 | a | b | 보관 |\n| --- | --- | --- | --- |\n| \`${key}/\` | a | b | ${keep} |\n`
+
+  test("다음 절의 제목이 어느 단계든 그 아래 표를 이 절의 규칙으로 읽지 않는다", () => {
+    for (const next of ["# 예전", "## 예전", "##\u00A0예전", " ## 예전", "##"]) {
+      const text = `## 백업\n\n${table("{서비스}", "최신 7개")}\n${next}\n\n${table("ops", "명시적 정리로 최신 1개")}| \`bare\` | a | b | 최신 1개 |\n`
+      assert.equal(ruleFor("ops", backupRules(text, "백업"))?.keep, "최신 7개", next)
+      assert.ok(!slashless(`\n${text}`, "백업", "bare"), next)
+    }
+  })
+
+  test("하위 제목 아래에 규칙이 더 있으면 일부만 읽지 않고 표를 읽지 못한 것으로 본다", () => {
+    for (const next of ["### 배포", "#### 배포", "배포\n===", "배포\n---"]) {
+      const text = `## 백업\n\n${table("db", "최신 7개")}\n${next}\n\n${table("ops", "매일 정리가 최신 5개")}`
+      assert.deepEqual(backupRules(text, "백업"), [], next)
+      assert.deepEqual(backupRules(`## 백업\n\n${next}\n\n${table("ops", "최신 5개")}`, "백업"), [], next)
+    }
+    // 규칙이 없는 하위 절은 막지 않는다. 다음 `##` 절의 표도 상관없다
+    const plain = `## 백업\n\n${table("db", "최신 7개")}\n### 복구\n\n| 순서 | 할 일 |\n| --- | --- |\n| 1 | 멈춘다 |\n\n## 예전\n\n${table("ops", "최신 1개")}`
+    assert.deepEqual(
+      backupRules(plain, "백업").map((r) => r.key),
+      ["db"],
+    )
+  })
+
+  test("코드 블록 안의 `#` 줄에서 절이 끝나 뒤의 규칙을 잃을 수 있으면 표를 읽지 못한 것으로 본다", () => {
+    const text = `## 백업\n\n${table("db", "최신 7개")}\n\`\`\`sh\n# 매일 3시\nprune\n\`\`\`\n\n${table("ops", "매일 정리가 최신 5개")}`
+    assert.deepEqual(backupRules(text, "백업"), [])
+    assert.equal(backupRules(text.replace("# 매일", "매일"), "백업").length, 2)
+  })
+
   test("절이 없으면 다른 절의 표에서 규칙을 읽지 않는다", () => {
     assert.deepEqual(backupRules("## 다른 절\n| `db/` | a | b | c |\n", "백업"), [])
   })

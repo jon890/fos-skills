@@ -522,6 +522,20 @@ describe("실행 차단(REQ12, 리뷰 P2)", () => {
   })
 })
 
+describe("백업 루트와 링크", () => {
+  test("아직 없는 운영 경로를 다른 링크로 적었어도 백업 루트 아래면 지우지 않는다", () => {
+    const box = new Sandbox("hsd-")
+    const root = join(box.root, "srv/backup")
+    const file = write(join(root, "old/x"), "x")
+    symlinkSync(root, join(box.root, "ops"))
+    const cfg = write(join(box.root, "cfg.json"), JSON.stringify({ host: "h", backup: { root }, lock: join(box.root, "ops/old/deploy.lock") }))
+    const r = box.run("remote_delete", ["backup", "--config", cfg, ...applyArgs(box, "old")], { env: box.env(LOCKED) })
+    assert.equal(r.code, 1)
+    assert.match(r.stderr, /거부: 백업 루트 아래에 다른 용도의 폴더가 있다/)
+    assert.ok(existsSync(file))
+  })
+})
+
 // 연결 조회가 도는 동안 대상 세션이 활동한 것처럼 세션 DB 를 고치는 가짜 조회
 const LINKED_TOUCHES = `
 const { DatabaseSync } = require('node:sqlite')

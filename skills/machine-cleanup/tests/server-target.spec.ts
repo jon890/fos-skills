@@ -440,6 +440,69 @@ describe("server_target 명령", () => {
     assert.match(r.stdout, /읽지 못한 설정이 있다/)
   })
 
+  test("설정 파일에 JSON 이 둘 이상 있으면 여는 줄을 어떻게 적었든 어느 것이 설정인지 모르므로 막고, 그 줄을 알린다(REQ3)", async () => {
+    const json = (host: string): string => JSON.stringify({ host }, null, 2)
+    const block = (open: string, body: string, close = "```"): string => `${open}\n${body}\n${close}\n`
+    const real = block("```json", json("other"))
+    const extra = [
+      ...["``` json", "```JSON", "```jsonc", "````json", "```"].map((open) => block(open, json("web"), open.startsWith("````") ? "````" : "```")),
+      block("~~~json", json("web"), "~~~"),
+      block("~~~", json("web"), "~~~"),
+      block("  ```json", json("web"), "  ```"),
+      block("> ```json", json("web"), "> ```"),
+      block("```", '"owned_paths": []'),
+      block("```js", "{ host: 'web' }"),
+      block("```", `{\n  // 웹 서버\n  "host": "web"\n}`),
+      json("web"),
+      `<!--\n${real}-->\n`,
+    ]
+    for (const other of extra)
+      for (const text of [`${other}\n${real}`, `${real}\n${other}`]) {
+        const f = new Flow()
+        for (const name of ["other", "other.example.com"]) f.known.set(name, KEY_B)
+        f.configs(`# 서버\n\n${text}`)
+        const r = await f.target()
+        assert.deepEqual([r.code, f.json("target.json").state, f.json("target.json").config], [3, "error", null], text)
+        assert.match(r.stderr, /config-0\.md: .*코드 블록/, text)
+      }
+  })
+
+  test("JSON 블록이 하나로 정해지지 않은 설정 파일이 있으면 이 서버의 설정을 따로 찾았어도 막는다(REQ3)", async () => {
+    const f = new Flow()
+    f.configs({ host: "web" }, `${overlayMarkdown({ host: "other" })}\n~~~json\n{ "host": "web", "owned_paths": [] }\n~~~\n`)
+    const r = await f.target()
+    assert.equal(r.code, 3)
+    assert.match(r.stderr, /config-1\.md: .*\d+번째 줄에도 JSON 이 있다/)
+  })
+
+  test("JSON 이 아닌 코드 블록과 설명이 함께 있어도 설정 블록 하나를 그대로 읽는다(REQ5)", async () => {
+    const f = new Flow()
+    f.configs(`# 서버\n\n\`\`\`text\n서버 설정: /x/web.md\n\`\`\`\n\n- \`host\`: 접속 이름, \`\${HOME}\` 은 쓰지 않는다\n\n${overlayMarkdown({ host: "web" })}\n~~~sh\nls\n~~~\n`)
+    const r = await f.target()
+    assert.equal(r.code, 0, r.stderr)
+    assert.deepEqual(f.json("target.json").config, { host: "web" })
+  })
+
+  test("설정 파일에 일반 공백과 다른 공백이나 빈칸처럼 보이는 글자가 있으면 막고 줄을 알린다(REQ3)", async () => {
+    for (const [char, code] of [
+      ["\u00A0", "U+00A0"],
+      ["\u2800", "U+2800"],
+      ["\u3000", "U+3000"],
+      ["\u2028", "U+2028"],
+      ["\uFFF9", "U+FFF9"],
+      ["\uFE0F", "U+FE0F"],
+    ]) {
+      const f = new Flow()
+      f.configs({ host: "web", owned_images: [{ pattern: `app${char}*`, owner: "배포" }] })
+      const r = await f.target()
+      assert.equal(r.code, 3, code)
+      assert.ok(r.stderr.includes(`(${code})`) && /\d+번째 줄/.test(r.stderr), r.stderr)
+    }
+    const fine = new Flow()
+    fine.configs(`\uFEFF${overlayMarkdown({ host: "web" })}\n⚠️ 1️⃣ 메모\n`)
+    assert.equal((await fine.target()).code, 0)
+  })
+
   test("--overlay 로 준 설정이 다른 서버의 것이면 막는다", async () => {
     const f = new Flow()
     f.known.set("other.example.com", KEY_B)

@@ -225,15 +225,35 @@ export function configuredSection(cfg: Json): Omit<ConfiguredImages, "problems">
 
 export type BackupRule = { key: string; re: RegExp; keep: string }
 
-// 보관 규칙 문서의 `## SECTION` 절 표를 읽는다. 첫 칸이 `용도/` 인 줄만 규칙이고 마지막 칸이 보관 규칙이다.
-// `{서비스}` 같은 자리는 아무 이름과 맞는다. 자리가 없는 용도를 먼저 본다. 절이 없으면 빈 목록이다
-export function backupRules(markdown: string, section: string): BackupRule[] {
+// 보관 규칙 문서의 `## SECTION` 절. 어느 단계든 다음 제목 줄에서 끝난다
+const HEADING = /^\s*(?:#|=+\s*$|-+\s*$)/
+const NEXT_SECTION = /^\s*#{1,2}(?!#)/
+function ruleSection(markdown: string, section: string): { body: string[]; under: string[] } {
   const lines = nfc(markdown).split("\n")
   const start = lines.indexOf(`## ${nfc(section)}`)
-  if (start < 0) return []
+  if (start < 0) return { body: [], under: [] }
+  const until = (from: string[], re: RegExp): string[] => {
+    const end = from.findIndex((line) => re.test(line))
+    return end < 0 ? from : from.slice(0, end)
+  }
+  const body = until(lines.slice(start + 1), HEADING)
+  const rest = lines.slice(start + 1 + body.length)
+  // 코드 블록이 열린 채 끝났으면 그 안의 `#` 줄에서 끝난 것이다. 진짜 다음 절이 어디인지 모르므로 끝까지 본다
+  const open = body.filter((line) => /^\s*(?:`{3}|~{3})/.test(line)).length % 2 === 1
+  return { body, under: open ? rest : until(rest, NEXT_SECTION) }
+}
+
+// 보관 규칙 문서의 `## SECTION` 절 표를 읽는다. 첫 칸이 `용도/` 인 줄만 규칙이고 마지막 칸이 보관 규칙이다.
+// `{서비스}` 같은 자리는 아무 이름과 맞는다. 자리가 없는 용도를 먼저 본다. 절이 없으면 빈 목록이다.
+// 하위 제목이나 열린 코드 블록 뒤에 규칙이 더 있어도 빈 목록이다. 일부만 읽으면 나머지가 지키던 백업이 말없이 "표에 없음" 이 된다
+export function backupRules(markdown: string, section: string): BackupRule[] {
+  const { body, under } = ruleSection(markdown, section)
+  return readRows(under).length ? [] : readRows(body).sort((a, b) => Number(a.key.includes("{")) - Number(b.key.includes("{")))
+}
+
+function readRows(lines: string[]): BackupRule[] {
   const rules: BackupRule[] = []
-  for (const line of lines.slice(start + 1)) {
-    if (line.startsWith("## ")) break
+  for (const line of lines) {
     const cells = line
       .trim()
       .replace(/^\||\|$/g, "")
@@ -244,17 +264,12 @@ export function backupRules(markdown: string, section: string): BackupRule[] {
     const pattern = m[1].replace(/[.+^$()|[\]\\*?]/g, "\\$&").replace(/\{[^}]+\}/g, ".+")
     rules.push({ key: m[1], re: new RegExp(`^${pattern}$`), keep: cells[cells.length - 1] })
   }
-  return rules.sort((a, b) => Number(a.key.includes("{")) - Number(b.key.includes("{")))
+  return rules
 }
 
 // 표에 `용도/` 가 아니라 `용도` 로 적힌 이름. 규칙으로 읽히지 않아 "표에 없음" 이 되므로 따로 가려낸다
-export const slashless = (markdown: string, section: string, label: string): boolean => {
-  const body =
-    nfc(markdown)
-      .split(`\n## ${nfc(section)}\n`)[1]
-      ?.split("\n## ")[0] ?? ""
-  return body.split("\n").some((line) => line.trim().replace(/^\|/, "").split("|")[0].trim() === `\`${nfc(label)}\``)
-}
+export const slashless = (markdown: string, section: string, label: string): boolean =>
+  ruleSection(markdown, section).body.some((line) => line.trim().replace(/^\|/, "").split("|")[0].trim() === `\`${nfc(label)}\``)
 
 export const ruleFor = (label: string, rules: BackupRule[]): BackupRule | null => rules.find((r) => r.re.test(nfc(label))) ?? null
 
@@ -328,7 +343,12 @@ export function readRules(cfg: Json): { rules: BackupRule[]; error?: string; ref
   const odd = oddAt(doc ?? "")
   if (odd) return { rules: [], refused: `보관 규칙 표를 읽지 못했다. ${cfg.backup.rules} 의 ${odd}` }
   const rules = backupRules(doc ?? "", cfg.backup.section)
-  return rules.length ? { rules } : { rules, error: `보관 규칙 표를 읽지 못했다. ${cfg.backup.rules} 와 그 안의 "## ${cfg.backup.section}" 절을 확인한다` }
+  return rules.length
+    ? { rules }
+    : {
+        rules,
+        error: `보관 규칙 표를 읽지 못했다. ${cfg.backup.rules} 와 그 안의 "## ${cfg.backup.section}" 절을 확인한다. 표는 절 제목 바로 아래에 두고, 하위 제목(###)이나 코드 블록으로 나누지 않는다`,
+      }
 }
 
 const real = (path: string): string | null => {
@@ -339,10 +359,19 @@ const real = (path: string): string | null => {
   }
 }
 
+// 링크를 따라간 경로. 아직 없는 경로면 있는 상위 폴더까지 올라가 링크를 푼다
+const realPlace = (path: string): string => {
+  for (let at = path.replace(/(.)\/+$/, "$1"), tail = ""; at; tail = at.slice(at.lastIndexOf("/")) + tail, at = at.slice(0, at.lastIndexOf("/"))) {
+    const found = real(at)
+    if (found !== null) return tail ? `${found.replace(/\/$/, "")}${tail}` : found
+  }
+  return path
+}
+
 // 통째로 지울 경로를 설정의 owned_paths 가 소유하는지. 양쪽 모두 링크를 따라간 자리까지 본다
 export function ownerOnDisk(path: string, cfg: Json): string | null {
   const owned: Json[] = cfg.owned_paths ?? []
-  const reals = Object.fromEntries(["~", path, ...owned.map((o) => o.path)].map((p) => [p, real(expandHome(p)) ?? expandHome(p)]))
+  const reals = Object.fromEntries(["~", path, ...owned.map((o) => o.path)].map((p) => [p, realPlace(expandHome(p))]))
   return pathOwner(path, owned, homeDir(), true, reals)
 }
 
@@ -357,7 +386,7 @@ export function backupRootProblem(cfg: Json): string | null {
   for (const path of ["~", cfg.checkout, cfg.lock, cfg.hermes?.data, ...(cfg.repos ?? []).map((r: Json) => r.path)]) {
     if (path === undefined) continue
     // 열리지 않는 경로도 적힌 글자로 본다. 저장 방식(NFC, NFD)만 다른 이름일 수 있다
-    const inside = nfc(real(expandHome(path)) ?? expandHome(path))
+    const inside = nfc(realPlace(expandHome(path)))
     if (tops.some((top) => top === "/" || inside === top || inside.startsWith(`${top}/`))) return `백업 루트 아래에 다른 용도의 폴더가 있다: ${path === "~" ? "홈 폴더" : path}`
   }
   return null
