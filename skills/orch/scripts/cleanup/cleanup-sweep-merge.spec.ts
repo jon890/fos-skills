@@ -395,6 +395,24 @@ describe("머지 판정과 기본 정리", () => {
     assert.ok(branches().has("feat-a"))
   })
 
+  test("dry-run 은 지울 것으로 낸 로컬 브랜치와 원격 브랜치, 끝난 dispatch 를 그대로 둔다", async () => {
+    const path = mergedWorkerWithTerminal("feat-used", "succeeded", "completed")
+    git("-C", path, "push", "-q", "origin", "feat-used")
+    const bare = worktree("feat-bare")
+    fx.prs["feat-bare"] = ["MERGED", git("-C", bare, "rev-parse", "HEAD")]
+    git("-C", fx.repo, "worktree", "remove", bare)
+    const out = await runSweep(["--run", "run_x"])
+    has(out, "dispatch 를 release 할 것 ctx_s")
+    lacks(calls(), "worker-release")
+    lacks(calls(), "terminal close")
+    has(out, "브랜치를 지울 것 feat-bare")
+    assert.ok(branches().has("feat-bare") && branches().has("feat-used"), out)
+    has(out, "원격 브랜치를 지울 것 feat-bare")
+    has(out, "원격 브랜치를 지울 것 feat-used")
+    assert.ok(remoteBranches().has("feat-bare") && remoteBranches().has("feat-used"), out)
+    exists(path, out)
+  })
+
   test("OPEN PR 의 worktree 는 남긴다", async () => {
     const path = worktree("feat-b")
     fx.prs["feat-b"] = ["OPEN", git("-C", path, "rev-parse", "HEAD")]
