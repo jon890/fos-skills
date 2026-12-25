@@ -152,6 +152,11 @@ export function rateLimitedAt(text: string): number | undefined {
   return Number.isFinite(time) ? time : undefined
 }
 
+// 조회 한도로 거절된 실패 글인지. 실제 거절과 표시 때문에 실행하지 않은 호출을 모두 가린다
+export function rateLimited(text: string): boolean {
+  return rateLimitOutput(text) !== null || rateLimitedAt(text) !== undefined
+}
+
 // 표시 때문에 실행하지 않은 호출의 결과. 기존 한도 판정(rateLimitOutput)도 한도 초과로 읽는다
 export function rateLimitedResult(mark: RateLimitMark): RateLimitedResult {
   return {

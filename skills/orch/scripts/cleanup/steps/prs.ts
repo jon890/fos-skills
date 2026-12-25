@@ -39,7 +39,7 @@ import { BY_PR, baseIsStale, git, lines, revArgs, run, trustedRefs, truthy } fro
 import { ConfigError } from "../../lib/config.ts"
 import type { Log, Owners, Pr } from "./shared.ts"
 import { PrLookup, cachedMerged, rememberMerged } from "../../lib/pr/pr-lookup.ts"
-import { apiTarget, isOwnPr, ownAuthors } from "../../lib/github/gh.ts"
+import { apiTarget, isOwnPr, readOwnAuthors } from "../../lib/github/gh.ts"
 import { github, jsonResult } from "../../lib/github/port.ts"
 import { isObject } from "../../core/json.ts"
 import { defaultBase } from "../../lib/git.ts"
@@ -407,8 +407,9 @@ export function ownersOf(repo: string, onFail: (why: string) => void): Owners {
       if (!view.ok) onFail(view.error)
       else if (!host) onFail(`gh repo view 의 URL 을 읽지 못했다: ${JSON.stringify(url)}`)
       else {
-        found = ownAuthors(repo, host)
-        if (!found) onFail(`${host} 의 gh api user 실패. config.json 의 pipeline.authors 로 준다`)
+        const own = readOwnAuthors(repo, host)
+        found = own.authors
+        if (!own.authors) onFail(`${host} 의 gh api user 실패. config.json 의 pipeline.authors 로 준다${own.why && `: ${own.why}`}`)
       }
     } catch (e) {
       if (!(e instanceof ConfigError)) throw e

@@ -563,6 +563,21 @@ test("끝난 지 오래됐거나, 자기 PR 로 확인됐거나, 메인이 끝�
   assert.deepEqual([orca, world.github.calls, fetches], [[], [], []])
 })
 
+test("담당 저장소의 작성자 조회가 한도에 걸려 시각만 바뀌면 같은 이유로 보고 되풀이해 알리지 않는다", async () => {
+  seed(world.repo, "a")
+  open(world.repo, pr(3, "a", "SUCCESS"))
+  const reasons = new Set<unknown>()
+  for (const minute of [1, 2]) {
+    const failure = { kind: "exit" as const, code: 1, stderr: `RATE-LIMITED 2026-12-24T15:0${minute}:00.000Z core: API rate limit already exceeded.\n` }
+    world.github = memoryOf({ state: { user: "octo", requiredChecks: { main: ["test"] } }, lists, failures: { "repos.currentUser": Array.from({ length: 9 }, () => failure) } })
+    const { errors } = await world.run(() => trackCoveredClouds(ctxOf(hub, "run_hub"), initialState()))
+    previous = { ...previous, ...errors }
+    reasons.add(previous["cloud:repo@run_hub"])
+  }
+  assert.equal(reasons.size, 1, JSON.stringify([...reasons]))
+  assert.match(String([...reasons][0]), /내 PR 의 작성자를 정하지 못했다/)
+})
+
 test("끝난 기록만 남아 목록을 읽지 못하면 같은 이유를 유지하고 다음 틱에 다시 읽는다", async () => {
   seed(world.repo, "a", gone())
   lists.push({ query: {}, cwd: world.repo, failure: { kind: "exit", code: 1, stderr: "HTTP 502" } })

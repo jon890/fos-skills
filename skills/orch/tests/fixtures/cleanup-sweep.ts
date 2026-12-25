@@ -84,6 +84,7 @@ export type Fixture = {
   openHeads: string[]
   // gh 인자를 이은 문자열에 이 조각이 들면 그 호출이 실패한다
   ghFailOn: string[]
+  ghFailText: string
   lateOpen: string[]
   lateFile: string
   // `terminal read --screen` 이 줄 화면. handle 에서 화면 줄로. 없는 handle 은 빈 화면이다
@@ -249,6 +250,7 @@ beforeEach(() => {
   fx.prAuthors = {}
   fx.openHeads = []
   fx.ghFailOn = []
+  fx.ghFailText = ''
   fx.lateOpen = []
   fx.lateFile = ""
   fx.screens = {}
@@ -425,6 +427,7 @@ export function save(): void {
       pr_authors: fx.prAuthors,
       open_heads: fx.openHeads,
       gh_fail_on: fx.ghFailOn,
+      gh_fail_text: fx.ghFailText,
       late_open: fx.lateOpen,
       late_file: fx.lateFile,
       screens: fx.screens,

@@ -17,13 +17,18 @@
 //     다음 회차가 성공하면 둘 다 지워 알리지 않는다. 다음 회차도 실패하면 잠자기 여부와 상관없이 WATCH-ERROR 로 알린다.
 //     잠자기가 아닌 시간 초과는 이유에 그때 돌던 정리 단계를 붙인다(`종료 코드 124 (시간 초과, 단계 remote-branches)`).
 //     단계는 cleanup-sweep 이 ORCH_SWEEP_CACHE 폴더의 stage 파일에 적는다(cleanup/cleanup-sweep.ts 의 markStage)
+//
+// 실패의 이유: 정리가 2 로 끝나면 같은 폴더의 이유 목록(lib/cleanup/sweep-failures.ts)을 읽는다(sweepReasons). 모두 GitHub 조회 한도면 알리지 않고,
+//     다른 이유가 섞였으면 그것만 알린다(errors.ts 머리 주석의 「조회 한도」). 목록이 없으면 stderr 의 마지막 `cleanup-sweep: ` 줄을 알림에 붙인다
 
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs"
 import { join } from "node:path"
 import { tmpdir } from "node:os"
 import { pruneFixDrafts } from "../../lib/board/fix-hold.ts"
 import { sendOrphanNotice } from "../../lib/cleanup/orphan-notice.ts"
+import { clearSweepFailures, readSweepFailures } from "../../lib/cleanup/sweep-failures.ts"
 import { orchWord, scriptPath } from "../../lib/commands.ts"
+import { rateLimited } from "../../lib/github/gh-rate-limit.ts"
 import { stateFile } from "../../lib/state-layout.ts"
 import { jsonOf, saveText } from "../../lib/fs.ts"
 import { runAsync, scriptCommand } from "../../lib/proc.ts"
@@ -51,6 +56,16 @@ export function sweepVerdict(done: { code: number; timedOut: boolean }, wallMs: 
   if (slept && !sleptBefore) return { kind: "slept", reason: `${base} (잠자기 ${Math.round((wallMs - monoMs) / 60_000)}분)` }
   if (done.timedOut && !slept) return { kind: "error", reason: `${base} (시간 초과${stage ? `, 단계 ${stage}` : ""})` }
   return { kind: "error", reason: sleptBefore ? `${base} (잠자기 뒤 다시 실패)` : base }
+}
+
+const joined = (reasons: string[]) => (reasons.length > 0 ? oneLine([...new Set(reasons)].join("; ")) : null)
+
+// 실패한 정리의 이유를 조회 한도와 그 밖으로 나눈다(머리 주석의 「실패의 이유」). 이유 목록은 정리가 끝까지 돌고 2 로 끝났을 때만 믿는다
+export function sweepReasons(done: { code: number; timedOut: boolean; stderr: string }, failures: string[] | null): { limited: string | null; other: string | null } {
+  if (done.code === 0 || done.timedOut) return { limited: null, other: null }
+  if (done.code === 2 && failures !== null) return { limited: joined(failures.filter(rateLimited)), other: joined(failures.filter((why) => !rateLimited(why))) }
+  const line = lines(done.stderr).findLast((one) => one.startsWith("cleanup-sweep: "))
+  return { limited: null, other: line?.slice("cleanup-sweep: ".length) || null }
 }
 
 function stageOf(cacheDir: string): string | null {
@@ -165,6 +180,7 @@ export async function sweepRuns(ctx: StepContext, state: StepState): Promise<Ste
         }
         if (specsDir) args.push("--specs-dir", specsDir)
         rmSync(join(cacheDir, "stage"), { force: true })
+        clearSweepFailures(cacheDir)
         const wallStart = Date.now()
         const monoStart = process.hrtime.bigint()
         const done = await runAsync(scriptCommand(sweep, args), { cwd: ctx.repo, timeoutMs: SWEEP_TIMEOUT_MS, env: { ORCH_SWEEP_CACHE: cacheDir } })
@@ -174,6 +190,13 @@ export async function sweepRuns(ctx: StepContext, state: StepState): Promise<Ste
         relayApprovalExpired(ctx.repo, done.stdout)
         if (i === 0) await sendOrphanNotice(ctx.repo, run).catch((e) => log(`orch-loop: 주인 없는 워크트리를 알리지 못했다: ${oneLine(e)}`))
         const sleptKey = run ? `cleanup-slept@${run}` : "cleanup-slept"
+        const why = sweepReasons(done, readSweepFailures(cacheDir))
+        const limited = why.limited === null ? null : { why: why.limited, startedAt: wallStart }
+        if (limited !== null && why.other === null) {
+          if (typeof ctx.previous[sleptKey] === "string") errors[sleptKey] = null
+          report("cleanup", null, { run, limited })
+          continue
+        }
         const verdict = sweepVerdict(done, Date.now() - wallStart, monoMs, stageOf(cacheDir), typeof ctx.previous[sleptKey] === "string")
         if (verdict.kind === "slept") {
           log(`WATCH-SLEPT cleanup: ${verdict.reason}`)
@@ -181,7 +204,7 @@ export async function sweepRuns(ctx: StepContext, state: StepState): Promise<Ste
           continue
         }
         if (typeof ctx.previous[sleptKey] === "string") errors[sleptKey] = null
-        report("cleanup", verdict.kind === "ok" ? null : verdict.reason, { run, output: done.stderr || done.stdout })
+        report("cleanup", verdict.kind === "ok" ? null : verdict.reason, { run, output: done.stderr || done.stdout, detail: why.other, limited })
       } catch (e) {
         report("cleanup", oneLine(e), { run })
       }

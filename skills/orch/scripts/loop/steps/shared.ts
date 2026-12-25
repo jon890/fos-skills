@@ -84,8 +84,9 @@ export type OwnPr = {
 // 내 PR 이 아닌 열린 PR. 봇 PR 단계(bot-prs.ts)와 외부 PR 감시(external-prs.ts)만 쓴다. createdAt, updatedAt 을 읽지 못했으면 빈 문자열이다
 export type OtherPr = { number: number; author: string; branch: string; base: string; head: string; draft: boolean; createdAt: string; updatedAt: string; url: string }
 
-// full 은 조회 한도까지 찬 목록이다. 없는 PR 을 닫혔다고 보지 않는다. at 은 목록을 읽은 시각(ms)이다
-export type Prs = { ok: true; mine: OwnPr[]; others?: OtherPr[]; full?: boolean; at?: number } | { ok: false; error: string }
+// full 은 조회 한도까지 찬 목록이다. 없는 PR 을 닫혔다고 보지 않는다. at 은 목록을 읽은 시각(ms)이다.
+// cause 는 error 가 밝히지 않은 gh 의 실패 글이다. 시각처럼 틱마다 바뀌는 값이 들 수 있어 error 와 나눈다
+export type Prs = { ok: true; mine: OwnPr[]; others?: OtherPr[]; full?: boolean; at?: number } | { ok: false; error: string; cause?: string }
 
 // 이번 틱이 맡는 Run. 앞이 주 Run 이다. 등록된 Run 이 없으면 --run(또는 finish.run) 하나이거나, 그것도 없으면 Run 없는 한 칸이다
 export type TickRun = { run: string | null; specsDir: string | null }

@@ -40,6 +40,7 @@ export type LoopState = {
   ticks: number
   // 출처마다 마지막으로 알린 오류 이유. 성공했거나, 알림을 보내지 못했거나, GitHub 연결 장애면 null 이다. 키는 `<출처>@<Run>` 이고, 공유 출처는 `<출처>@<주 Run>`, Run 이 없으면 출처 이름 그대로다.
   // 출처 목록과 알리는 때, 키를 지우는 때는 loop/steps/errors.ts 머리 주석의 「오류 줄 억제」 가 정한다.
+  // `<출처>-limited@<Run>` 은 오류가 아니라, GitHub 조회 한도로 하지 못한 일을 알리지 않을 기한(ISO)이다. 한도에 걸리지 않으면 null 이다(errors.ts 머리 주석의 「조회 한도」).
   // `told:<출처>` 는 오류가 아니라, 알렸지만 기록 파일에 적지 못한 것의 JSON 이다(lib/worker/told-notices.ts)
   errors: Record<string, string | null>
   // PR 번호마다 검사 상태. 열린 PR 을 읽지 못한 틱은 앞 값을 둔다

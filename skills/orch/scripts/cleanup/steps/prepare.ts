@@ -63,8 +63,9 @@ export async function prepare(ctx: StepContext, state: StepState): Promise<StepR
   for (const line of lines(pruned)) log(`prune: ${line}`)
   const report: Report = { removed: [], skipped: [] }
   const owners = ownersOf(repo, (why) => {
-    err(`cleanup-sweep: ${repo}: 내 PR 의 작성자를 정하지 못해 원격 브랜치 정리와 CLOSED PR 의 터미널 정리를 하지 않는다: ${why}`)
-    state.code = 2
+    const failure = `내 PR 의 작성자를 정하지 못해 원격 브랜치 정리와 CLOSED PR 의 터미널 정리를 하지 않는다: ${why}`
+    err(`cleanup-sweep: ${repo}: ${failure}`)
+    state.failures.push(failure)
   })
   if (args.apply && !scoped) await sweepRouting(repo)
   // scoped 는 실제 이름이고 git 은 등록할 때 쓴 경로를 준다

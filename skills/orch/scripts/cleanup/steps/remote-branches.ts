@@ -176,12 +176,12 @@ function remoteVerdict(
   return { keep: "CLOSED 이고 head 가 base 에 없다" }
 }
 
-// --remote-branches. 후보를 모두 읽은 뒤에 지운다. 하나라도 읽지 못하면 아무것도 지우지 않고 false 다
+// --remote-branches. 후보를 모두 읽은 뒤에 지운다. 하나라도 읽지 못하면 아무것도 지우지 않고 그 이유를, 끝까지 했으면 null 을 돌려준다
 // worktreeBranches 는 워크트리 정리 뒤 남은 워크트리의 브랜치다
-function sweepRemoteBranches(repo: string, base: string, apply: boolean, owners: Owners, worktreeBranches: Set<string>, log: Log): boolean {
-  const skipped = (why: string): boolean => {
+function sweepRemoteBranches(repo: string, base: string, apply: boolean, owners: Owners, worktreeBranches: Set<string>, log: Log): string | null {
+  const skipped = (why: string): string => {
     log(`원격 브랜치 정리 건너뜀: ${why}`)
-    return false
+    return `원격 브랜치 정리 건너뜀: ${why}`
   }
   const authors = owners()
   if (!authors) return skipped("내 PR 의 작성자를 정하지 못했다")
@@ -212,11 +212,14 @@ function sweepRemoteBranches(repo: string, base: string, apply: boolean, owners:
     const done = git(repo, "push", "-q", `--force-with-lease=refs/heads/${name}:${tip}`, "origin", "--delete", `refs/heads/${name}`)
     log(done.code === 0 ? `원격 브랜치 삭제 ${name} ${tag}` : `원격 브랜치 삭제 실패 ${name}: ${done.err}`)
   }
-  return true
+  return null
 }
 
 export async function cleanupRemoteBranches(ctx: StepContext, state: StepState): Promise<StepResult> {
   const { repo, args, log } = ctx
-  if (args.remoteBranches && !sweepRemoteBranches(repo, args.base, args.apply, state.owners, state.remaining, log)) return { code: 2 }
+  if (!args.remoteBranches) return {}
+  const failure = sweepRemoteBranches(repo, args.base, args.apply, state.owners, state.remaining, log)
+  // 작성자를 정하지 못한 이유는 prepare.ts 가 원인과 함께 이미 넣었다
+  if (failure !== null && (state.owners() !== null || state.failures.length === 0)) state.failures.push(failure)
   return {}
 }

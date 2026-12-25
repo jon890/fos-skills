@@ -416,6 +416,48 @@ describe("원격 브랜치 정리 (--remote-branches)", () => {
     lacks(calls(), "--author")
   })
 
+  // 상주 루프가 읽는 이유 목록(lib/cleanup/sweep-failures.ts). 정리가 쓰지 않았으면 null 이다
+  function failures(): string[] | null {
+    const file = join(fx.env.ORCH_SWEEP_CACHE!, "failures.json")
+    return existsSync(file) ? (JSON.parse(readFileSync(file, "utf8")) as string[]) : null
+  }
+  const LIMITED = "RATE-LIMITED 2026-12-24T15:42:42.659Z graphql: API rate limit already exceeded."
+
+  test("조회 한도로 원격 브랜치 정리를 건너뛰면 지우지 않고 2 로 끝나며 상주 루프에 그 이유만 넘긴다", async () => {
+    fx.env.ORCH_SWEEP_CACHE = join(fx.tmp, "tick")
+    mkdirSync(fx.env.ORCH_SWEEP_CACHE)
+    closedPr("feat-limit", remoteOnly("feat-limit"), "MERGED")
+    fx.ghFailOn = ["--state open --limit 1000"]
+    fx.ghFailText = LIMITED
+    const out = await runSweep(["--remote-branches", "--apply"], { code: 2 })
+    has(out, "원격 브랜치 정리 건너뜀")
+    assert.ok(remoteBranches().has("feat-limit"), out)
+    const [why, ...rest] = failures() ?? []
+    assert.match(why, /^원격 브랜치 정리 건너뜀: gh pr list --state open .* 로 끝났다: RATE-LIMITED 2026-12-24T15:42:42\.659Z /)
+    assert.deepEqual(rest, [])
+    // 한도가 풀리면 다음 정리가 지운다
+    fx.ghFailOn = []
+    has(await runSweep(["--remote-branches", "--apply"]), "원격 브랜치 삭제 feat-limit")
+    assert.deepEqual(failures(), [])
+  })
+
+  test("작성자 조회가 한도에 걸리면 그 원인을 이유 하나로 넘기고, 다른 실패는 따로 넘긴다", async () => {
+    fx.env.ORCH_SWEEP_CACHE = join(fx.tmp, "tick")
+    mkdirSync(fx.env.ORCH_SWEEP_CACHE)
+    closedPr("feat-limit2", remoteOnly("feat-limit2"), "MERGED")
+    fx.ghFailOn = ["api user"]
+    fx.ghFailText = LIMITED
+    mkdirSync(join(fx.repo, ".orch"), { recursive: true })
+    writeFileSync(join(fx.repo, ".orch/config.json"), JSON.stringify({ docker: { images: "틀린 값" } }))
+    const done = await runSweepFull(["--remote-branches", "--apply"], { code: 2 })
+    has(done.stderr, LIMITED)
+    assert.ok(remoteBranches().has("feat-limit2"), done.stdout)
+    const reasons = failures() ?? []
+    assert.equal(reasons.length, 2, JSON.stringify(reasons))
+    assert.match(reasons[0], /^내 PR 의 작성자를 정하지 못해 .*api user.*RATE-LIMITED /)
+    assert.match(reasons[1], /^Docker 정리를 하지 않는다: /)
+  })
+
   test("옵션이 없으면 작성자도 닫힌 PR 도 읽지 않는다", async () => {
     fx.ghUser = ""
     closedPr("feat-m4", remoteOnly("feat-m4"), "MERGED")

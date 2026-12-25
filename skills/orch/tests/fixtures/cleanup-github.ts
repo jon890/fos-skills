@@ -8,7 +8,7 @@
 //   late_open  head 이름. 열린 PR 만 head 로 다시 묻는 조회(삭제 직전 확인)에만 열린 PR 이 보인다
 //   late_file  파일 경로. 삭제 직전 확인의 조회를 받는 동안 그 파일을 만든다
 //   gh_user    현재 사용자. 빈 값이면 그 조회가 실패한다
-//   gh_fail    모든 호출이 실패한다. gh_fail_on 은 포트가 만든 gh 명령줄에 그 조각이 들면 실패한다. graphql_fail 은 묶음 조회만 실패한다
+//   gh_fail    모든 호출이 실패한다. gh_fail_on 은 포트가 만든 gh 명령줄에 그 조각이 들면 gh_fail_text 를 표준 오류로 내고 실패한다. graphql_fail 은 묶음 조회만 실패한다
 // 호출은 끝난 뒤 `<메서드> <인자>` 줄(github-memory-model.ts 의 portCallLine)로 FAKE_LOG 에 붙는다.
 import { appendFileSync, existsSync, readFileSync, writeFileSync } from 'node:fs'
 import { ghArgv } from '../../scripts/lib/github/gh-port.ts'
@@ -39,7 +39,7 @@ export class CleanupGitHub extends MemoryGitHub {
   protected override failureOf(method: MemoryMethod, call: Invocation): MemoryFailure | undefined {
     if (this.st.gh_fail) return FAIL
     const line = call.args.join(' ')
-    if ((this.st.gh_fail_on ?? []).some((part: string) => line.includes(part))) return FAIL
+    if ((this.st.gh_fail_on ?? []).some((part: string) => line.includes(part))) return { ...FAIL, stderr: this.st.gh_fail_text ?? '' }
     if (this.st.graphql_fail && (method === 'pulls.byHeads' || method === 'pulls.byNumbers' || method === 'pulls.closedByHeads')) return FAIL
     return undefined
   }

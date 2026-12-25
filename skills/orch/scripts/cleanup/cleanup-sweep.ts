@@ -1,11 +1,13 @@
 // 정리 단계를 순서대로 실행하고 저장소별 결과를 모은다. 기본은 dry-run 이다.
-// ORCH_SWEEP_CACHE 가 있으면 들어가는 단계 이름을 그 폴더의 stage 파일에 덮어쓴다(markStage). 루프가 시간 초과를 알릴 때 어느 단계였는지 적는다
+// ORCH_SWEEP_CACHE 가 있으면 들어가는 단계 이름을 그 폴더의 stage 파일에 덮어쓴다(markStage). 루프가 시간 초과를 알릴 때 어느 단계였는지 적는다.
+// 끝까지 돌면 2 로 끝내는 이유의 목록도 같은 폴더에 쓴다(lib/cleanup/sweep-failures.ts)
 import type { Args, Log, Terminal } from "./steps/shared.ts"
 import { ConfigError } from "../lib/config.ts"
 import { RepoError, err } from "./steps/shared.ts"
 import type { Runner } from "../lib/proc.ts"
 import type { StepContext, StepState } from "./steps/context.ts"
 import type { WorkerRow } from "../lib/cleanup/ownership.ts"
+import { writeSweepFailures } from "../lib/cleanup/sweep-failures.ts"
 import { cleanupBranches } from "./steps/branches.ts"
 import { cleanupDocker } from "./steps/docker.ts"
 import { cleanupFeedback } from "./steps/feedback.ts"
@@ -42,7 +44,7 @@ function markStage(name: string): void {
   }
 }
 
-async function sweepRepo(repo: string, args: Args, workers: WorkerRow[], terminals: Terminal[], log: Log): Promise<number> {
+async function sweepRepo(repo: string, args: Args, workers: WorkerRow[], terminals: Terminal[], log: Log, failures: string[]): Promise<void> {
   const ctx: StepContext = { repo, args, workers, terminals, log }
   const state: StepState = {
     report: { removed: [], skipped: [] },
@@ -51,18 +53,18 @@ async function sweepRepo(repo: string, args: Args, workers: WorkerRow[], termina
     specsDir: null,
     owners: () => null,
     workerBranches: new Set(allLaunches(repo).flatMap((launch) => (launch.branch ? [launch.branch] : []))),
-    code: 0,
+    failures,
   }
   if (args.otherRepo) {
     markStage("orphans")
     Object.assign(state, await cleanupOrphans(ctx, state))
-    return state.code
+    return
   }
   markStage("prepare")
   Object.assign(state, await prepare(ctx, state))
   markStage("worktrees")
   Object.assign(state, await cleanupWorktrees(ctx, state))
-  if (ctx.args.guardWorktrees?.has(repo)) return state.code
+  if (ctx.args.guardWorktrees?.has(repo)) return
   markStage("branches")
   Object.assign(state, await cleanupBranches(ctx, state))
   markStage("reviews")
@@ -79,7 +81,7 @@ async function sweepRepo(repo: string, args: Args, workers: WorkerRow[], termina
   Object.assign(state, await cleanupFeedback(ctx, state))
   markStage("docker")
   Object.assign(state, await cleanupDocker(ctx, state))
-  if (!ctx.args.apply) return state.code
+  if (!ctx.args.apply) return
   markStage("after-cleanup")
   try {
     // 실패와 시간 초과는 HOOK-FAIL 줄만 남긴다. 정리의 2 는 사용법 오류와 저장소 조회 실패를 뜻한다.
@@ -87,7 +89,6 @@ async function sweepRepo(repo: string, args: Args, workers: WorkerRow[], termina
   } catch (e) {
     process.stderr.write(`cleanup-sweep: after-cleanup 을 내지 못했다: ${(e as Error)?.message ?? String(e)}\n`)
   }
-  return state.code
 }
 
 export function main(argv: string[], runner?: Runner): Promise<number> {
@@ -101,21 +102,22 @@ async function executeMain(argv: string[]): Promise<number> {
   const session = await prepareSession(argv)
   if ("code" in session) return session.code
   const { repos, args, workers, terminals, log, brief, tally } = session
-  let code = 0
+  const failures: string[] = []
   for (const repo of repos) {
     try {
-      if ((await sweepRepo(repo, args, workers, terminals, log)) !== 0) code = 2
+      await sweepRepo(repo, args, workers, terminals, log, failures)
     } catch (e) {
       if (!(e instanceof RepoError || e instanceof ConfigError)) throw e
       err(`cleanup-sweep: ${e.message}`)
-      code = 2
+      failures.push(e.message)
     }
   }
   if (brief) {
     const next = !args.apply && tally.removed > 0 ? "지울 것을 확인하고 같은 명령에 --apply 를 붙인다" : null
     process.stdout.write(`${withNext(`${args.apply ? "SWEEP" : "SWEEP-DRY"} ${tally.removed} ${tally.kept}`, next)}\n`)
   }
-  return code
+  writeSweepFailures(failures)
+  return failures.length > 0 ? 2 : 0
 }
 
 export function reportError(e: unknown): void {
