@@ -195,14 +195,15 @@ export const digested = (run: string, kind: string): { kind: string; text: strin
 
 // 새 루프는 끝날 때까지, 다른 루프는 계속 살아 있는 것으로 답한다. 이미 끝난 pid 에 보낸 것까지 보낸 신호를 남긴다.
 // term 은 새 루프가 TERM 을 받은 뒤의 동작이다. dies 는 바로 끝나고, lingers 는 살아 있는지 한 번 더 물은 뒤 끝나고,
-// ignores 는 KILL 을 받아야 끝난다. ignores 는 기다림 상한을 실제로 기다리지 않게 TERM 뒤에 살아 있는지 물으면 시계를 5초 앞으로 옮긴다
-export function processTable(t: TestContext, term: "dies" | "lingers" | "ignores" = "dies"): { signals: [number, string | number][]; heirAlive: () => boolean } {
+// ignores 는 KILL 을 받아야 끝나고, remains 는 KILL 을 받은 뒤에도 아직 살아 있는 것으로 보인다.
+// ignores 와 remains 는 기다림 상한을 실제로 기다리지 않게 TERM 뒤에 살아 있는지 물으면 시계를 5초 앞으로 옮긴다
+export function processTable(t: TestContext, term: "dies" | "lingers" | "ignores" | "remains" = "dies"): { signals: [number, string | number][]; heirAlive: () => boolean } {
   const signals: [number, string | number][] = []
   const live = new Set([HEIR_PID, OTHER_PID])
   const kill = process.kill.bind(process)
   let probes = Infinity
   let ahead = 0
-  if (term === "ignores") {
+  if (term === "ignores" || term === "remains") {
     const clock = Date.now.bind(Date)
     t.mock.method(Date, "now", () => clock() + ahead)
   }
@@ -213,7 +214,7 @@ export function processTable(t: TestContext, term: "dies" | "lingers" | "ignores
     if (sig === 0) {
       if (signals.length > 0) ahead = 5_000
       if (pid === HEIR_PID && (probes -= 1) < 0) live.delete(pid)
-    } else if (term === "dies" || sig === "SIGKILL") live.delete(pid)
+    } else if (term === "dies" || (term !== "remains" && sig === "SIGKILL")) live.delete(pid)
     else if (term === "lingers") probes = 1
     return true
   })
