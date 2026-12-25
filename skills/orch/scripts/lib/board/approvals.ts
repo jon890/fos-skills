@@ -120,7 +120,8 @@ export type KeptPreview = { path: string; sha256: string; copied: string[]; skip
 // 본문이라도 하위 폴더, 링크, 한도를 넘는 파일은 복사하지 않고 skipped 로 알린다. 원본은 건드리지 않는다.
 // 미리보기나 본문 하나라도 바뀌면 폴더가 달라 앞 버전 복사본을 덮지 않는다. 카드가 닫히면 정기 정리가 <id>/ 를 통째로 옮긴다.
 // previews 폴더 안의 미리보기는 그대로 둔다. 읽지 못하면 null.
-export function keepPreview(repo: string, id: string, source: string): KeptPreview | null {
+// asked 는 사람이 --body 로 고른 옆 파일의 이름이다. 관계를 묻지 않고 본문으로 본다.
+export function keepPreview(repo: string, id: string, source: string, asked: string[] = []): KeptPreview | null {
   const sha256 = previewSha(source)
   if (!sha256) return null
   const dir = pathOf("previews", repo)
@@ -130,11 +131,12 @@ export function keepPreview(repo: string, id: string, source: string): KeptPrevi
     unrelated: string[] = []
   const from = dirname(source)
   const relation = bodyRelation({ dir: resolve(from), name: basename(source), text: readFileSync(source, "utf8") })
+  const chosen = new Set(asked.map((name) => name.normalize("NFC")))
   for (const entry of readdirSync(from, { withFileTypes: true }).sort((a, b) => a.name.localeCompare(b.name))) {
     if (entry.name === basename(source) || !entry.name.endsWith(".md")) continue
     const file = join(from, entry.name)
     const readable = entry.isFile() && lstatSync(file).size <= BODY_COPY_MAX_BYTES
-    if (!relation.named(entry.name) && !(readable && relation.embeds(textOrEmpty(file)))) {
+    if (!chosen.has(entry.name.normalize("NFC")) && !relation.named(entry.name) && !(readable && relation.embeds(textOrEmpty(file)))) {
       unrelated.push(file)
       continue
     }

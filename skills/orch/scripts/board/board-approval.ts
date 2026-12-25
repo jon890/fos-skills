@@ -1,4 +1,4 @@
-// 승인 대기의 add <id> --kind --title --run [--preview ...] [--link https://… 여러 번], list [--full], cancel <id> [--reason], check <id> [--version] [--peek].
+// 승인 대기의 add <id> --kind --title --run [--preview ... [--body ... 여러 번]] [--link https://… 여러 번], list [--full], cancel <id> [--reason], check <id> [--version] [--peek].
 // check --peek 는 같은 판정과 APPROVAL-OK/REJECT 를 내고 승인을 사용하지 않는다.
 // add --version <버전> 은 가장 최신 카드가 그 버전이고 거절, 취소, 고쳐 달라는 답이 없을 때만 올린다. 승인 파일 잠금 안에서 본다. 아니면 APPROVAL-STALE <id> <이유> 와 3 이다.
 // 짧은 출력: APPROVAL-ADD <id> <kind> <version> [replaced|kept], APPROVAL(링크가 있으면 줄 끝에 공백으로 이어 적는다), APPROVAL-CANCEL, APPROVAL-OK, APPROVAL-REJECT.
@@ -9,7 +9,8 @@
 // post 종류는 content-preview 생성기가 head 에 넣는 표지(CONTENT_PREVIEW_MARK)가 없는 미리보기를 종료 코드 1 로 거절하고 같은 설치본의 생성기 절대 경로로 만드는 명령을 stderr 한 줄로 안내한다(lib/board/preview-generators.ts).
 // add 는 옛 <orch>/handoff/ 안의 미리보기를 옮긴 곳을 알리며 2 로 거절한다(lib/cleanup/legacy-handoff.ts).
 // add 는 .orch/previews 밖의 미리보기를 본문과 함께 복사해 복사본을 기록하고 stderr 에 알린다(lib/board/approvals.ts 의 keepPreview).
-// 옆의 *.md 가운데 미리보기와 관계를 알 수 없는 것은 복사하지 않고, 개수와 함께 남기는 방법을 stderr 한 줄로 알린다.
+// 옆의 *.md 가운데 미리보기와 관계를 알 수 없는 것은 복사하지 않고, 개수와 복사시키는 방법(--body)을 stderr 한 줄로 알린다.
+// --body 는 미리보기와 같은 폴더의 .md 를 본문으로 고른다. 그런 파일이 아니거나 --preview 가 없으면 2 로 거절한다.
 // 카드는 finish.board 가 가리키는 루트(<루트>/.orch/board.json 꼴)의 store/board/approvals.json(옛 배치면 state/approvals.json)에 저장한다. 보드창이 그 파일을 읽는다(lib/board/board-file.ts 의 approvalRoot).
 // 종료 코드: 0 반영·통과, 1 거절·조회/저장 실패, 2 사용법 오류, 3 add --version 의 조건이 맞지 않아 올리지 않음. 승인·고쳐 달라를 쓰는 명령은 없다.
 import { guardWrite, MAIN_GUARD_OPTIONS, runRecoveryHint } from "../lib/coordinator/main-guard.ts"
@@ -33,7 +34,6 @@ import { hasSendCandidates } from "../lib/records/knowledge-read.ts"
 import { readKnowledgeState } from "../lib/records/knowledge-due.ts"
 import { saveCardPreview, underLock, writeState } from "../lib/records/knowledge-state.ts"
 import { expandArgs } from "../lib/args.ts"
-import { pathOf } from "../lib/paths.ts"
 import { checkSelfWorkerRetrying, intactSha, keepPreview, latestRefusal, previewSha, readApprovals, readSignal, signalWorkers, updateApprovals } from "../lib/board/approvals.ts"
 import type { KeptPreview } from "../lib/board/approvals.ts"
 import { checkDecline, DeclineUsageError } from "../lib/board/approval-decline.ts"
@@ -49,6 +49,7 @@ const OPTIONS = {
   title: { type: "string" },
   kind: { type: "string" },
   preview: { type: "string" },
+  body: { type: "string", multiple: true },
   item: { type: "string" },
   step: { type: "string" },
   then: { type: "string" },
@@ -79,15 +80,15 @@ function madeByContentPreview(path: string): boolean {
   const end = html.indexOf("</head>")
   return end >= 0 && html.slice(0, end).includes(CONTENT_PREVIEW_MARK)
 }
-// 게시할 본문이 빠졌으면 알아볼 수 있게 이름을 몇 개 함께 적는다. previews 폴더 안의 미리보기는 옮기지 않으므로 거기에 둔 본문은 이름과 상관없이 남는다
+// 게시할 본문이 빠졌으면 알아볼 수 있게 이름을 몇 개 함께 적는다. 미리보기를 옮기게 하지 않는다. 스펙 카드의 기본 할 일은 미리보기 경로로 정해진다
 const NOTICE_NAMES = 3
-function unrelatedNotice(files: string[], home: string): string {
+function unrelatedNotice(files: string[]): string {
   const more = files.length > NOTICE_NAMES ? ` 외 ${files.length - NOTICE_NAMES}개` : ""
   const names = files
     .slice(0, NOTICE_NAMES)
     .map((file) => basename(file))
     .join(", ")
-  return `미리보기와 관계를 알 수 없어 옆 문서 ${files.length}개를 복사하지 않았다(${names}${more}). 게시할 본문이 있으면 미리보기와 함께 ${home}/ 에 복사하고 그 미리보기로 다시 올린다`
+  return `미리보기와 관계를 알 수 없어 옆 문서 ${files.length}개를 복사하지 않았다(${names}${more}). 게시할 본문이 있으면 같은 명령에 --body <파일> 을 더해 다시 올린다`
 }
 // Markdown 원문 옆에 HTML 을 만들어 카드에 연결한다. 만들지 못해도 카드는 원문으로 올린다
 function htmlPreview(kept: KeptPreview, title: string, source: string): Preview {
@@ -201,6 +202,12 @@ async function run(argv: string[]): Promise<number> {
       err(legacy)
       return 2
     }
+    const bodies = (v.body ?? []).map((body) => resolve(body))
+    const stray = bodies.find((body) => !preview || body === preview || !body.endsWith(".md") || dirname(body) !== dirname(preview) || !existsSync(body))
+    if (stray) {
+      err(`--body 는 --preview 와 같은 폴더에 있는 .md 파일이다: ${stray}`)
+      return 2
+    }
     const input: AddInput = {
       id,
       title: v.title ?? "",
@@ -299,12 +306,17 @@ async function run(argv: string[]): Promise<number> {
               writeState(repo, state)
               return { file: result.file, result }
             }
-            const kept = keepPreview(repo, id, input.preview.path)
+            const kept = keepPreview(
+              repo,
+              id,
+              input.preview.path,
+              bodies.map((body) => basename(body)),
+            )
             if (!kept) throw new Error(`미리보기 파일을 읽지 못했다: ${input.preview.path}`)
             if (kept.sha256 !== input.preview.sha256) throw new Error("등록하는 동안 미리보기가 바뀌었다. 파일을 확인하고 다시 올린다")
             if (kept.path !== input.preview.path) err(`미리보기를 복사했다: ${kept.path}${kept.copied.length ? ` (본문 ${kept.copied.length}개 함께)` : ""}`)
             for (const skipped of kept.skipped) err(`본문 후보를 복사하지 않았다(링크, 폴더, 한도 초과): ${skipped}`)
-            if (kept.unrelated.length) err(unrelatedNotice(kept.unrelated, join(pathOf("previews", repo), id)))
+            if (kept.unrelated.length) err(unrelatedNotice(kept.unrelated))
             result.entry.preview = isMarkdown(kept.path) ? htmlPreview(kept, input.title, input.preview.path) : { path: kept.path, sha256: kept.sha256 }
           }
           return { file: result.file, result }

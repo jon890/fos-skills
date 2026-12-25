@@ -1152,7 +1152,7 @@ function crowded(f: ReturnType<typeof fixture>, files: Record<string, string>) {
   const dir = join(f.root, "tmp/session")
   mkdirSync(dir, { recursive: true })
   for (const [name, text] of Object.entries(files)) writeFileSync(join(dir, name), text)
-  const add = (preview: string, kind = "post") => f.run(["add", "cab", "--title", "제목", "--kind", kind, "--preview", join(dir, preview), "--run", "R", "--replace"])
+  const add = (preview: string, kind = "post", extra: string[] = []) => f.run(["add", "cab", "--title", "제목", "--kind", kind, "--preview", join(dir, preview), "--run", "R", "--replace", ...extra])
   const copyDir = () => {
     const preview = f.read().entries.at(-1)!.preview!
     return resolve(preview.source?.path ?? preview.path, "..")
@@ -1202,18 +1202,18 @@ test("미리보기가 담은 본문은 이름이 달라도 복사하고, 그 본
     f.clean()
   }
 })
-test("스펙 카드는 스펙이 링크한 설계 문서만 함께 복사한다", async () => {
+test("스펙 카드는 옆의 설계 문서와 스펙이 링크한 문서만 함께 복사한다", async () => {
   const f = fixture()
   try {
-    const s = crowded(f, { "spec.md": "# 데모\n\n[설계](design.md#결정)를 본다. `notes.md` 는 이름만 적었다\n", "design.md": "# 설계", "notes.md": "메모" })
+    const s = crowded(f, { "spec.md": "# 데모\n\n[근거](evidence.md#실측)를 본다. `notes.md` 는 이름만 적었다\n", "design.md": "# 설계", "evidence.md": "# 근거", "notes.md": "메모" })
     const added = await s.add("spec.md", "spec")
     assert.equal(added.code, 0, added.err)
-    assert.deepEqual(s.bodies(), ["design.md", "spec.md"])
+    assert.deepEqual(s.bodies(), ["design.md", "evidence.md", "spec.md"])
   } finally {
     f.clean()
   }
 })
-test("관계를 알 수 없어 복사하지 않은 문서는 개수와 이름을 한 줄로 알리고, 안내한 폴더에 두면 함께 남는다", async () => {
+test("관계를 알 수 없어 복사하지 않은 문서는 개수와 이름을 한 줄로 알리고, 안내대로 --body 로 고르면 함께 복사한다", async () => {
   const f = fixture()
   try {
     const s = crowded(f, { "approval.html": marked("<p>메신저 글</p>"), "a.md": "가", "b.md": "나", "c.md": "다", "d.md": "라" })
@@ -1223,13 +1223,29 @@ test("관계를 알 수 없어 복사하지 않은 문서는 개수와 이름을
     const notices = result.err.split("\n").filter((line) => line.includes("관계를 알 수 없"))
     assert.equal(notices.length, 1, result.err)
     assert.match(notices[0], /4개.*a\.md, b\.md, c\.md 외 1개/)
-    const home = join(f.root, ".orch/previews/cab")
-    assert.ok(notices[0].includes(`${home}/`), notices[0])
-    for (const name of ["approval.html", "a.md"]) writeFileSync(join(home, name), readFileSync(join(s.dir, name)))
-    const again = await f.run(["add", "cab", "--title", "제목", "--kind", "post", "--preview", join(home, "approval.html"), "--run", "R"])
+    assert.match(notices[0], /같은 명령에 --body <파일> 을 더해/)
+    const again = await s.add("approval.html", "post", ["--body", join(s.dir, "a.md"), "--body", join(s.dir, "d.md")])
     assert.equal(again.code, 0, again.err)
-    assert.equal(again.err, "")
-    assert.deepEqual(s.bodies(), ["a.md"])
+    assert.match(again.err, /본문 2개 함께/)
+    assert.match(again.err, /2개.*b\.md, c\.md\)/)
+    assert.deepEqual(s.bodies(), ["a.md", "d.md"])
+  } finally {
+    f.clean()
+  }
+})
+test("--body 로 옆의 .md 가 아닌 것을 주면 카드를 올리지 않고 이유를 알린다", async () => {
+  const f = fixture()
+  try {
+    const s = crowded(f, { "approval.html": marked("<p>글</p>"), "note.txt": "글" })
+    mkdirSync(join(s.dir, "sub"))
+    writeFileSync(join(s.dir, "sub/inner.md"), "하위")
+    for (const body of ["missing.md", "note.txt", "sub/inner.md"]) {
+      const result = await s.add("approval.html", "post", ["--body", join(s.dir, body)])
+      assert.equal(result.code, 2, body)
+      assert.ok(result.err.includes(join(s.dir, body)), result.err)
+    }
+    assert.equal((await f.run(["add", "a", "--title", "제목", "--kind", "command", "--command", "ls", "--body", "a.md", "--run", "R"])).code, 2)
+    assert.ok(!existsSync(f.file))
   } finally {
     f.clean()
   }

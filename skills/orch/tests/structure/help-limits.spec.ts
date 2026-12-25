@@ -90,6 +90,7 @@ const APPROVAL: Record<string, string[]> = {
     "title",
     "kind",
     "preview",
+    "body",
     "item",
     "step",
     "then",

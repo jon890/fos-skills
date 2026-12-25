@@ -17,6 +17,11 @@ test("content-preview 의 두 틀이 담은 본문을 알아보고, 틀의 다�
     assert.ok(own.embeds(body), generator)
     assert.ok(!own.embeds("<body>"), generator)
     assert.ok(!own.embeds("- `$&` 와"), "줄의 일부만 같다")
+    const bom = relation(
+      "all.html",
+      html.replace(body, () => `\uFEFF${body}`),
+    )
+    assert.ok(bom.embeds(`\uFEFF${body}`), "BOM 으로 시작하는 본문")
   }
 })
 test("빈 문서는 담긴 본문으로 보지 않는다", () => {
@@ -28,10 +33,14 @@ test("preview 와 body 의 짝, 확장자만 다른 이름을 본문으로 본�
     ["preview.2.html", "body.2.md"],
     ["pr-preview-login.html", "pr-body-login.md"],
     ["reply.html", "reply.md"],
+    ["reply-preview.html", "reply.md"],
+    ["spec.md", "design.md"],
+    ["답글.html".normalize("NFC"), "답글.md".normalize("NFD")],
   ])
     assert.ok(relation(preview).named(body), `${preview} ${body}`)
   assert.ok(!relation("preview.html").named("body.2.md"))
   assert.ok(!relation("approval.html").named("body.md"))
+  assert.ok(!relation("plan.md").named("design.md"))
 })
 test("링크한 문서만 관계로 보고, 이름만 적었거나 다른 폴더를 가리키는 것은 보지 않는다", () => {
   const text = ["[가](a.md) [나](./b.md#절 '제목') [다](<c d.md>)", "[라]: e.md", `[마](${encodeURIComponent("설계")}.md)`, "`f.md` 와 g.md", "[바](../h.md) [사](https://example.com/i.md)"].join("\n")
