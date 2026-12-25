@@ -153,3 +153,24 @@ test("머지 전 명령이 도는 동안 base 에 같은 번호가 들어오면 
     assert.equal(c.merged().length, 1 - code)
   }
 })
+
+test("SQL 과 그 스크립트 설정(.sql.conf)을 함께 더하거나, 머지된 SQL 에 설정만 더하거나, SQL 만 옮긴 PR 은 머지한다", async (t) => {
+  const row = { changeType: "ADDED", status: "added" }
+  for (const files of [
+    [
+      { path: "app/V6__x.sql", ...row },
+      { path: "app/V6__x.sql.conf", ...row },
+    ],
+    [{ path: "app/V5__a.sql.conf", ...row }],
+    [{ path: "app/sub/V5__a.sql", changeType: "RENAMED", status: "renamed", previous: "app/V5__a.sql" }],
+  ]) {
+    const c = setup(t)
+    const tree = files[0].path.includes("sub") ? ["app/V5__a.sql", "app/V5__a.sql.conf"] : ["app/V5__a.sql"]
+    c.write({ 1: { ...c.pr(""), files }, _tree_paths: [...tree, "app/V9__b.sql"] })
+    const gate = await c.gate("1")
+    assert.equal(gate.code, 0, gate.stdout + gate.stderr)
+    const queue = await c.queue("1")
+    assert.equal(queue.code, 0, queue.stdout + queue.stderr)
+    assert.deepEqual(c.merged(), ["pulls.merge 1"])
+  }
+})

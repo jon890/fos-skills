@@ -194,3 +194,27 @@ test("한 PR 이 SQL 과 Java 에 같은 번호를 더하면 걸지 않는다", 
   const got = await tick(t, { prs: { 1: "db/api/V6__x.sql" }, extra: "java/V6__X.java" })
   assert.deepEqual([got.merged, got.clashes], [[], [[1, "api V6: 이 PR 의 다른 파일(db/api/V6__x.sql)과 같은 번호"]]], got.output)
 })
+
+test("이미 머지된 마이그레이션을 옮기기만 했거나 base 와 같은 경로면 남은 예약과 다른 열린 PR 의 같은 번호로 막지 않는다", async (t) => {
+  const moved = { status: "renamed", previous_filename: "db/api/V2__a.sql" }
+  const reserved = await tick(t, { prs: { 1: "db/api/sub/V2__a.sql" }, moved, reserved: { branch: "feat-merged", label: "V2" } })
+  assert.deepEqual([reserved.merged, reserved.clashes], [["1"], []], reserved.output)
+  const open = await tick(t, { prs: { 1: "db/api/V2__a.sql", 2: "db/api/V2__a.sql" } })
+  assert.deepEqual([open.merged, open.clashes], [["1", "2"], []], open.output)
+})
+
+test("옮기면서 번호를 새로 바꾼 파일은 예약과 같은 번호면 막는다", async (t) => {
+  const moved = { status: "renamed", previous_filename: "db/api/V2__a.sql" }
+  const got = await tick(t, { prs: { 1: "db/api/V5__a.sql" }, moved, reserved: { branch: "feat-x", label: "V5" } })
+  assert.deepEqual([got.merged, got.clashes], [[], [[1, "api V5: feat-x 의 예약과 같은 번호"]]], got.output)
+})
+
+test("SQL 의 스크립트 설정(.sql.conf)은 번호로 비교하지 않는다. 꺼진 저장소는 그대로다", async (t) => {
+  const pair = await tick(t, { prs: { 1: "db/api/V10__x.sql" }, extra: "db/api/V10__x.sql.conf" })
+  assert.deepEqual([pair.merged, pair.clashes], [["1"], []], pair.output)
+  const only = { prs: { 1: "db/api/V2__a.sql.conf" } }
+  const added = await tick(t, only)
+  assert.deepEqual([added.merged, added.clashes], [["1"], []], added.output)
+  const off = await tick(t, { ...only, outOfOrder: false })
+  assert.deepEqual([off.merged, off.clashes], [[], [[1, "api V2: base 최고 V9 이하"]]], off.output)
+})

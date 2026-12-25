@@ -9,7 +9,7 @@
 // 조회 실패(ok: false)는 그 값을 쓰는 조건 가운데 출력 순서가 가장 앞인 조건 자리에 lookup 이유 하나로 낸다.
 
 import { underPublic } from "./knowledge-public.ts"
-import { judgeMigrations, judgeReview, migrationsOf, needsVacated, remainingBase, reviewSkipText, skipsReview } from "./auto-merge.ts"
+import { judgeMigrations, judgeReview, migrationsOf, needsVacated, reviewSkipText, skipsReview } from "./auto-merge.ts"
 import type { PrAuthor, ReviewConfig, ReviewNote } from "./auto-merge.ts"
 import type { BoardItem } from "./board-details.ts"
 import { prNumbers } from "./board-details.ts"
@@ -690,10 +690,9 @@ export const CONDITIONS: readonly Condition[] = [
       const mine = migrationsOf(value(ctx, "files") ?? [], dirs)
       if (mine.length === 0) return {}
       const outOfOrder = ctx.policy.migrationsOutOfOrder === true
-      const listed = migrationsOf(value(ctx, "baseMigrations") ?? [], dirs)
-      const base = outOfOrder ? remainingBase(mine, listed, value(ctx, "vacatedPaths") ?? []) : listed
+      const base = migrationsOf(value(ctx, "baseMigrations") ?? [], dirs)
       return {
-        reasons: judgeMigrations(ctx.pr.number, mine, base, [], [], outOfOrder).clashes.map((clash) =>
+        reasons: judgeMigrations(ctx.pr.number, mine, base, [], [], outOfOrder, value(ctx, "vacatedPaths")).clashes.map((clash) =>
           reason(this, "migration", `${clash.module} ${clash.label}: ${clash.reason}. 기존 예약 인자로 orch queue reserve ... --again --rename 을 실행해 새 번호를 받고 파일 이름을 바꾼다`),
         ),
       }

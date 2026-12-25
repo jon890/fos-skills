@@ -39,8 +39,10 @@
 //                      예약은 lower 다. lower 항목은 열린 PR 이면 pr 에 번호, 예약이면 pr 이 null 이고 branch 에 예약한 브랜치를 둔다
 //                      migrations.out_of_order 가 true 면 lower 를 내지 않는다. 낮은 번호를 나중에 머지해도 적용되기 때문이다.
 //                      이때는 한 PR 이 같은 번호를 두 파일에 써도 clash 다. 뒤에 나온 파일에 한 번 낸다
-//   - remainingBase    base 의 마이그레이션 가운데 이 PR 이 머지된 뒤에도 다른 파일로 남는 것. migrations.out_of_order 가 true 일 때 judgeMigrations 에 넘긴다.
-//                      이미 머지된 파일을 옮기기만 한 PR 이 자기 옛 파일과 겹치지 않게, 이 PR 이 지우거나 옮긴 경로(vacated)와 경로가 똑같은 파일을 뺀다
+//                      true 일 때의 비교에서 빼는 것은 셋이다. SQL 의 스크립트 설정(`.sql.conf`)은 짝이 되는 SQL 과 늘 번호가 같아 뺀다.
+//                      base 의 파일 가운데 이 PR 이 지우거나 옮긴 것(vacated)과 경로가 똑같은 것은, 옮기기만 한 PR 이 자기 옛 파일과 겹치지 않게 뺀다.
+//                      그렇게 뺀 base 파일과 같은 번호인 이 PR 의 파일은 새 번호가 아니므로 다른 열린 PR, 예약과도 비교하지 않는다.
+//                      머지된 브랜치의 예약은 다음 orch queue reserve 때까지 남는다
 //   - needsVacated     vacated 를 읽어야 하는가. 이 PR 과 같은 번호의 다른 파일이 base 에 있을 때만 그렇다
 //   - blockedByBase    base 최고 이하의 번호를 막는다. migrations.out_of_order 가 true 면 base 에 같은 번호가 있을 때만 막는다.
 //                      머지 전 검사, 머지 큐, 상주 루프(judgeMigrations)와 번호 예약(lib/pr/reservations.ts 의 choose)이 함께 쓴다
@@ -375,32 +377,51 @@ export function blockedByBase(mine: Numbered, base: Migration[], outOfOrder: boo
   return max && compareVersion(mine.version, max.version) <= 0 ? `base 최고 ${max.label} 이하` : null
 }
 
-export function remainingBase(mine: Migration[], base: Migration[], vacated: readonly string[]): Migration[] {
+// Flyway 가 짝이 되는 SQL 에 붙이는 설정 파일
+const comparable = (found: Migration): boolean => !found.path.endsWith(".sql.conf")
+
+// base 의 파일 가운데 이 PR 이 머지된 뒤에도 다른 파일로 남는 것
+function remainingBase(mine: Migration[], base: Migration[], vacated: readonly string[]): Migration[] {
   const gone = new Set([...vacated, ...mine.map((m) => m.path)])
   return base.filter((found) => !gone.has(found.path))
 }
 
 export function needsVacated(mine: Migration[], base: Migration[]): boolean {
-  const rest = remainingBase(mine, base, [])
-  return mine.some((m) => blockedByBase(m, rest, true) !== null)
+  const rest = remainingBase(mine, base.filter(comparable), [])
+  return mine.filter(comparable).some((m) => blockedByBase(m, rest, true) !== null)
 }
 
 // vacated 를 읽지 못했을 때의 이유. 이미 적용된 SQL 에 새 번호를 주면 한 번 더 적용될 수 있어 번호를 다시 받으라고 하지 않는다
 export const VACATED_UNREAD = "base 에 같은 번호의 마이그레이션이 있는데 이 PR 이 지우거나 옮긴 파일을 읽지 못했다. 이미 머지된 마이그레이션을 옮긴 것인지 먼저 확인한다"
 
 // 이 PR 의 마이그레이션마다 본다. base 가 막으면 그 이유 하나만 낸다. 다른 PR 이나 예약과 같은 번호여도 번호를 다시 정해야 하는 것은 같다
-export function judgeMigrations(pr: number, mine: Migration[], base: Migration[], others: OpenMigrations[], reserved: ReservedMigrations[], outOfOrder: boolean): MigrationJudgement {
+// vacated 는 needsVacated 일 때 부르는 쪽이 읽어 넘긴다. outOfOrder 일 때만 쓴다
+export function judgeMigrations(
+  pr: number,
+  added: Migration[],
+  listed: Migration[],
+  others: OpenMigrations[],
+  reserved: ReservedMigrations[],
+  outOfOrder: boolean,
+  vacated: readonly string[] = [],
+): MigrationJudgement {
+  const compared = (migrations: Migration[]) => (outOfOrder ? migrations.filter(comparable) : migrations)
+  const mine = compared(added)
+  const inBase = compared(listed)
+  const base = outOfOrder ? remainingBase(mine, inBase, vacated) : listed
+  const dropped = inBase.filter((found) => !base.includes(found))
+  const carried = (m: Migration) => outOfOrder && dropped.some((found) => sameVersion(found, m))
   const judgement: MigrationJudgement = { clashes: [], lower: [] }
   const baseMax = maxByModule(base)
   const rest = others.filter((other) => other.pr !== pr)
-  const holders = [...rest.map((other) => ({ pr: other.pr, branch: null, migrations: other.migrations })), ...reserved.map((r) => ({ pr: null, branch: r.branch, migrations: r.migrations }))]
+  const holders = [...rest.map((other) => ({ pr: other.pr, branch: null, migrations: compared(other.migrations) })), ...reserved.map((r) => ({ pr: null, branch: r.branch, migrations: r.migrations }))]
   for (const [i, m] of mine.entries()) {
     const twin = outOfOrder ? mine.slice(0, i).find((other) => sameVersion(other, m)) : undefined
     if (twin) judgement.clashes.push({ module: m.module, label: m.label, reason: `이 PR 의 다른 파일(${twin.path})과 같은 번호` })
     const blocked = blockedByBase(m, base, outOfOrder)
     if (blocked !== null) {
       judgement.clashes.push({ module: m.module, label: m.label, reason: blocked })
-    } else {
+    } else if (!carried(m)) {
       for (const holder of holders) {
         if (!holder.migrations.some((o) => sameVersion(o, m))) continue
         const reason = holder.pr === null ? `${holder.branch} 의 예약과 같은 번호` : `#${holder.pr} 과 같은 번호`

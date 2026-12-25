@@ -199,6 +199,10 @@ describe("judgeMigrations", () => {
   })
 
   describe("out_of_order", () => {
+    // base 의 파일은 PR 의 파일과 경로가 다르다
+    const at = (m: Migration, path: string): Migration => ({ ...m, path })
+    const base = ["V2", "V12"].map((label) => at(mig("api", label), `db/api/${label}__base.sql`))
+
     // 최고는 V12 이고 V2 와 V12 사이가 비었다
     test("base 최고보다 낮아도 같은 번호가 없으면 clash 가 아니다", () => {
       assert.deepEqual(judgeMigrations(30, [mig("api", "V5"), mig("api", "V1")], base, [], [], true), { clashes: [], lower: [] })
@@ -232,6 +236,37 @@ describe("judgeMigrations", () => {
         ],
         lower: [],
       })
+    })
+
+    const others = [{ pr: 31, migrations: [mig("api", "V2"), mig("api", "V20")] }]
+    const reserved = [{ branch: "feat/x", migrations: [mig("api", "V2"), mig("api", "V21")] }]
+
+    test("이미 base 에 있던 번호를 옮기기만 했거나 base 와 같은 경로면 다른 PR, 예약과 비교하지 않는다", () => {
+      const moved = at(mig("api", "V2"), "db/api/sub/V2__base.sql")
+      assert.deepEqual(judgeMigrations(30, [moved], base, others, reserved, true, [base[0].path]).clashes, [])
+      assert.deepEqual(judgeMigrations(30, [base[0]], base, others, reserved, true).clashes, [])
+    })
+
+    test("옮기면서 새로 더한 같은 번호와, 옮긴 PR 이 새로 더한 다른 번호는 막는다", () => {
+      const moved = at(mig("api", "V2"), "db/api/sub/V2__base.sql")
+      const got = judgeMigrations(30, [moved, mig("api", "V2"), mig("api", "V20"), mig("api", "V21")], base, others, reserved, true, [base[0].path])
+      assert.deepEqual(
+        got.clashes.map((clash) => `${clash.label} ${clash.reason}`),
+        [`V2 이 PR 의 다른 파일(${moved.path})과 같은 번호`, "V20 #31 과 같은 번호", "V21 feat/x 의 예약과 같은 번호"],
+      )
+    })
+
+    test("base 에 스크립트 설정만 있는 번호를 새로 더하면 다른 PR 과 비교한다", () => {
+      const conf = at(mig("api", "V20"), "db/api/V20__base.sql.conf")
+      assert.equal(judgeMigrations(30, [mig("api", "V20")], [...base, conf], others, [], true).clashes.length, 1)
+    })
+
+    test("스크립트 설정은 비교하지 않고, 그 SQL 이 다른 PR 과 같은 번호면 한 번만 막는다", () => {
+      const conf = (m: Migration) => at(m, `${m.path}.conf`)
+      const sql = mig("api", "V20")
+      assert.deepEqual(judgeMigrations(30, [sql, conf(sql), conf(base[0])], base, [{ pr: 31, migrations: [mig("api", "V20"), conf(mig("api", "V20"))] }], [], true).clashes, [
+        { module: "api", label: "V20", reason: "#31 과 같은 번호" },
+      ])
     })
   })
 })

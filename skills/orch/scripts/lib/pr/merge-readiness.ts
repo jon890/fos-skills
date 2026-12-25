@@ -496,7 +496,7 @@ function vacatedOf(files: PrFile[] | null): string[] | null {
   return files.flatMap((file) => (file.status === "removed" ? [file.filename] : file.status === "renamed" && file.previous_filename ? [file.previous_filename] : []))
 }
 
-// PR 이 지우거나 옮겨 base 에서 없어지는 경로(core/auto-merge.ts 의 remainingBase). 읽지 못하면 null 이다. 상주 루프가 쓴다
+// PR 이 지우거나 옮겨 base 에서 없어지는 경로(core/auto-merge.ts 의 judgeMigrations). 읽지 못하면 null 이다. 상주 루프가 쓴다
 export function readVacatedPaths(target: PrTarget): string[] | null {
   return vacatedOf(changedFiles({ target, read: {} }))
 }

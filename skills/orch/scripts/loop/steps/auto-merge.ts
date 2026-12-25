@@ -91,7 +91,7 @@
 //        옛 since 로 바로 알리지 않게 한다. migrations.before 에 그 모듈의 명령이 없으면(beforeCommand)
 //        `#<PR> 의 모듈 <모듈> 에 migrations.before 규칙이 없다` 로 걸지 않는다.
 //        migrations.out_of_order 가 true 면 base 와 같은 번호, 다른 PR 이나 예약과 같은 번호만 clash 이고 lower 가 없어 기다리지 않는다.
-//        이 PR 이 지우거나 옮긴 base 파일은 비교에서 뺀다. 같은 번호가 base 에 있을 때만 pulls files 로 그 경로를 읽고,
+//        이 PR 이 지우거나 옮긴 base 파일은 비교에서 빼고, 옮기기만 한 번호는 예약, 다른 PR 과도 비교하지 않는다(judgeMigrations). 같은 번호가 base 에 있을 때만 pulls files 로 그 경로를 읽고,
 //        읽지 못하면 MIGRATION-CLASH 대신 오류 이유로 내고 그 PR 을 걸지 않는다. 5 도 번호로 순서를 바꾸거나 묶지 않는다
 //     5. 순서: queueOrder 로 정하고 첫 PR 의 Run 의 PR 만 남긴다. 빠진 PR 이 lower 인 PR 도 빼고, 남는 집합이 바뀌지 않을 때까지
 //        queueOrder 부터 되풀이한다. 되풀이로 빠진 PR 은 blocked 에 두지 않고 다음 틱에 다시 본다. 묶음은 남은 PR 로 줄이고 둘 미만이면 뺀다
@@ -119,7 +119,7 @@ import { fileURLToPath } from "node:url"
 import { currentChecks } from "../../core/checks.ts"
 import { isObject } from "../../core/json.ts"
 import type { Fact, Facts } from "../../core/merge-readiness.ts"
-import { beforeCommand, judgeMigrations, migrationOf, migrationsOf, needsVacated, queueOrder, remainingBase, reservedFor, sweepArgs, VACATED_UNREAD, watchedDirs } from "../../lib/pr/auto-merge.ts"
+import { beforeCommand, judgeMigrations, migrationOf, migrationsOf, needsVacated, queueOrder, reservedFor, sweepArgs, VACATED_UNREAD, watchedDirs } from "../../lib/pr/auto-merge.ts"
 import type { Migration, MigrationJudgement, OpenMigrations, ReservedMigrations } from "../../lib/pr/auto-merge.ts"
 import type { BoardItem } from "../../lib/board/board.ts"
 import { orchWord, scriptPath } from "../../lib/commands.ts"
@@ -651,17 +651,14 @@ async function autoMergeStep(
     } else {
       for (const c of migrating) {
         const reserved = reservedFor(c.pr.branch, read.reserved, read.openByBranch)
-        let base = read.baseFiles.get(c.pr.base) ?? []
-        if (ctx.autoMerge.outOfOrder) {
-          const vacated = needsVacated(c.migrations, base) ? readVacatedPaths(prTarget(ctx.repo, c.pr)) : []
-          if (vacated === null) {
-            errors.add(`#${c.pr.number} ${VACATED_UNREAD}`)
-            candidates = candidates.filter((other) => other !== c)
-            continue
-          }
-          base = remainingBase(c.migrations, base, vacated)
+        const base = read.baseFiles.get(c.pr.base) ?? []
+        const vacated = ctx.autoMerge.outOfOrder && needsVacated(c.migrations, base) ? readVacatedPaths(prTarget(ctx.repo, c.pr)) : []
+        if (vacated === null) {
+          errors.add(`#${c.pr.number} ${VACATED_UNREAD}`)
+          candidates = candidates.filter((other) => other !== c)
+          continue
         }
-        judgements.set(c.pr.number, judgeMigrations(c.pr.number, c.migrations, base, read.others.get(c.pr.base) ?? [], reserved, ctx.autoMerge.outOfOrder))
+        judgements.set(c.pr.number, judgeMigrations(c.pr.number, c.migrations, base, read.others.get(c.pr.base) ?? [], reserved, ctx.autoMerge.outOfOrder, vacated))
       }
     }
   }
