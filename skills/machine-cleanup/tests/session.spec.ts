@@ -96,6 +96,7 @@ describe("셸 인용과 잠금 순서", () => {
     assert.equal(lockPrefix({}), "flock -E 76 -w 300 '/'")
     const both = lockPrefix({ path: "~/ops.lock" })
     assert.match(both, /^flock -E 76 -w 300 '\/' sh -c '.*' mc "\$HOME"\/'ops\.lock'$/)
+    assert.match(both, /! \[ -e "\$p" \] && ! \[ -L "\$p" \]; do .*\[ -L "\$l" \]/, "가리키는 곳을 볼 수 없는 링크를 없는 파일로 보지 않는다")
     assert.match(both, /\[ -e "\$l" \].*\[ -r "\$l" \] \|\| exit 77; exec 9<"\$l"; flock -E 75 -w 300 9 /, "파일이 있을 때만 읽기로 열어 잠근다")
     assert.match(both, /"\$l" -ef \/proc\/self\/fd\/9/, "잠근 것이 지금 그 자리에 있는 파일인지 본다")
   })

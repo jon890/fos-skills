@@ -44,9 +44,10 @@ export const DEPLOY_LOCK_ENV = "MACHINE_CLEANUP_DEPLOY_LOCK"
 const WITH_DEPLOY_LOCK = [
   `l=$1; shift; unset ${DEPLOY_LOCK_ENV}`,
   "for n in 1 2 3; do",
-  // 있는 폴더가 나올 때까지 올라간다. 그 폴더를 볼 수 있으면 잠금 파일은 정말 없는 것이다
-  'p=${l%/*}; while [ -n "$p" ] && ! [ -e "$p" ]; do p=${p%/*}; done',
-  '{ [ -e "$l" ] || ! [ -x "$p/" ]; } || exec "$@"',
+  // 있는 폴더가 나올 때까지 올라간다. 그 폴더를 볼 수 있으면 잠금 파일은 정말 없는 것이다.
+  // 링크는 가리키는 곳을 볼 수 없어도 -e 가 거짓이라, 거기서 멈춰 없는 것으로 보지 않는다
+  'p=${l%/*}; while [ -n "$p" ] && ! [ -e "$p" ] && ! [ -L "$p" ]; do p=${p%/*}; done',
+  '{ [ -e "$l" ] || [ -L "$l" ] || ! [ -x "$p/" ]; } || exec "$@"',
   `[ -r "$l" ] || exit ${LOCK_UNUSABLE}`,
   'exec 9<"$l"',
   `flock -E ${LOCK_FAILED} -w ${LOCK_WAIT_SEC} 9 || exit`,
@@ -66,7 +67,7 @@ export const lockFailure = (code: number, lock: Lock): string | null =>
     : code === LOCK_FAILED
       ? `설정의 잠금을 ${LOCK_WAIT_SEC}초 안에 얻지 못했다(${lock.path})`
       : code === LOCK_UNUSABLE && lock.path
-        ? `설정의 잠금 파일을 읽을 권한이 없다(${lock.path})`
+        ? `설정의 잠금 파일이 있는지 확인하지 못했거나 읽을 권한이 없다(${lock.path})`
         : null
 
 export class SessionError extends Error {
