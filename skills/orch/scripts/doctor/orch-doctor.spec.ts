@@ -1805,6 +1805,27 @@ describe("저장소 판정", () => {
     assert.match(r.stdout, new RegExp(`FEEDBACK-OPEN 2 ${core}`))
   })
 
+  test("fos-skills doctor는 다른 저장소와 그 하위 폴더가 함께 등록돼도 core 후보와 옛 메모를 한 번만 센다", async () => {
+    const core = join(tmp, "fos-skills"),
+      other = join(tmp, "sample"),
+      sub = join(other, "packages", "web")
+    write(join(core, ".orch", "feedback", ".keep"), "")
+    write(join(other, ".orch", "feedback", "old.md"), "옛 메모\n")
+    mkdirSync(sub, { recursive: true })
+    assert.equal(mem.run(["init", "-q", "-b", "main"], { cwd: other }).code, 0)
+    const r = await doctor(["--skip-version", "--skip-questions", "--skill-dir", skill, "--repo", core], {
+      env: {
+        FAKE_REPOS: JSON.stringify([
+          { path: core, displayName: "fos-skills" },
+          { path: sub, displayName: "sample-web" },
+          { path: other, displayName: "sample" },
+        ]),
+      },
+    })
+    assert.equal(r.code, 0, r.stderr)
+    assert.match(r.stdout, new RegExp(`FEEDBACK-OPEN 1 ${core}`))
+  })
+
   test("fos-skills doctor는 다른 저장소의 옛 메모도 센다", async () => {
     const core = join(tmp, "fos-skills"),
       other = join(tmp, "sample")

@@ -8,7 +8,8 @@ import { type FeedbackBoardCache, type FeedbackBoardEntry, parseFeedbackBoardCac
 import { acceptedPr, duplicateOf, isCore, parse, scan, type Candidate } from "./feedback.ts"
 import { remoteHost } from "../github/gh.ts"
 import { github, jsonResult } from "../github/port.ts"
-import { jsonOf, saveText } from "../fs.ts"
+import { jsonOf, real, realPath, saveText } from "../fs.ts"
+import { mainCheckout } from "../git.ts"
 import { pathOf } from "../paths.ts"
 import { stateFile } from "../state-layout.ts"
 import { orcaJson } from "../orca.ts"
@@ -28,6 +29,23 @@ function canonical(path: string): string {
   } catch {
     return path
   }
+}
+
+// 후보 폴더 하나와 그것을 함께 쓰는 등록 저장소들. Orca 에는 저장소와 그 하위 폴더, 워크트리가 따로 등록될 수 있고 이들의 후보 폴더는 하나다.
+// repo 는 git 루트로 등록한 저장소이고, 그런 등록이 없으면 먼저 나온 것이다. repos 는 등록된 순서다.
+export type FeedbackFolder = { dir: string; repo: FeedbackRepo; repos: FeedbackRepo[] }
+// 저장소마다 후보 폴더를 도는 곳은 모두 이 목록을 돈다. 등록된 이름마다 읽으면 같은 후보를 두 번 센다
+export function feedbackFolders(repos: FeedbackRepo[]): FeedbackFolder[] {
+  const byDir = new Map<string, FeedbackRepo[]>()
+  for (const repo of repos) {
+    // 링크로 같은 곳을 가리키는 폴더도 하나로 본다
+    const key = realPath(pathOf("feedback", repo.path))
+    byDir.set(key, [...(byDir.get(key) ?? []), repo])
+  }
+  return [...byDir.values()].map((shared) => {
+    const repo = shared.find((row) => real(row.path) === mainCheckout(row.path)) ?? shared[0]
+    return { dir: pathOf("feedback", repo.path), repo, repos: shared }
+  })
 }
 
 // collect/notify의 마지막 분류만 기록한다. 후보 파일과 메시지는 건드리지 않는다.
@@ -55,15 +73,16 @@ export function localFeedbackCount(repoPath: string, repos: FeedbackRepo[] = fee
   if (cache && time - cache.at >= 0 && time - cache.at <= BOARD_CACHE_MS) entries = cache.entries
   const sendable = new Set(entries.map((row) => `${row.repo}\t${row.slug}\t${row.status}`))
   let count = 0
-  for (const repo of coreBoard ? repos : repos.filter((row) => canonical(row.path) === current)) {
-    const dir = pathOf("feedback", repo.path)
+  for (const { dir, repo, repos: shared } of feedbackFolders(coreBoard ? repos : repos.filter((row) => canonical(row.path) === current))) {
     if (!existsSync(dir)) continue
+    // 하위 폴더에서 열었어도 이 저장소의 것이다. 남긴 쪽(repo)의 경로만 보면 다른 저장소로 읽힌다
+    const own = shared.some((row) => canonical(row.path) === current)
     for (const candidate of scan(dir).candidates) {
       const status = candidate.values.상태
       if (existsSync(sentMarker(candidate.file))) continue
-      if (status === "후보" && (coreBoard ? isCore(candidate) || canonical(repo.path) === current : !isCore(candidate))) count++
+      if (status === "후보" && (coreBoard ? isCore(candidate) || own : !isCore(candidate))) count++
       // 중복으로 기각한 core 후보는 받은 알림이 아니라 대표의 결과를 기다리는 후보다(스펙 DECISION20). 보낼 수 있을 때만 아래에서 센다
-      else if ((status.startsWith("반영됨 ") || (status.startsWith("기각(") && !(isCore(candidate) && duplicateOf(candidate)))) && canonical(repo.path) === current) count++
+      else if ((status.startsWith("반영됨 ") || (status.startsWith("기각(") && !(isCore(candidate) && duplicateOf(candidate)))) && own) count++
       else if (coreBoard && isCore(candidate) && sendable.has(`${canonical(repo.path)}\t${candidate.slug}\t${status}`)) count++
     }
   }
@@ -83,9 +102,8 @@ export function pendingFeedback(repoPath: string, repos: FeedbackRepo[]): Pendin
   const coreBoard = core !== undefined && canonical(core.path) === current
   const here = repos.find((row) => canonical(row.path) === current) ?? { name: basename(current), path: current }
   const out: PendingFeedback = { rows: [], errors: [] }
-  for (const repo of coreBoard ? [here, ...repos.filter((row) => row !== here)] : [here]) {
-    const own = repo === here
-    const dir = pathOf("feedback", repo.path)
+  for (const { dir, repo, repos: shared } of feedbackFolders(coreBoard ? [here, ...repos.filter((row) => row !== here)] : [here])) {
+    const own = shared.includes(here)
     if (!existsSync(dir)) continue
     try {
       readdirSync(dir)
@@ -204,8 +222,8 @@ export function collectFeedback(repos = feedbackRepos(), trash = feedbackTrash()
   // 읽지 못한 폴더의 저장소 이름과 읽지 못한 후보의 key 다. 대표가 여기 있으면 없는 것으로 보지 않는다
   const unreadRepos = new Set<string>()
   const unread = new Set<string>()
-  for (const repo of repos) {
-    const dir = pathOf("feedback", repo.path)
+  const folders = feedbackFolders(repos)
+  for (const { dir, repo } of folders) {
     if (!existsSync(dir)) continue
     try {
       readdirSync(dir)
@@ -222,13 +240,26 @@ export function collectFeedback(repos = feedbackRepos(), trash = feedbackTrash()
     }
   }
   const bySlug = new Map(all.map((item) => [`${item.repo.name}/${item.candidate.slug}`, item]))
+  // 대표를 `<저장소 이름>/<slug>` 로 적은 값의 key. 같은 폴더를 쓰는 다른 등록 이름으로 적었으면 모을 때 남긴 저장소의 이름으로 바꾼다
+  const keyOf = (written: string): string => {
+    const slash = written.lastIndexOf("/")
+    const name = written.slice(0, slash)
+    const folder = folders.find((row) => row.repo.name === name) ?? folders.find((row) => row.repos.some((repo) => repo.name === name))
+    return folder ? `${folder.repo.name}/${written.slice(slash + 1)}` : written
+  }
   const fromTrash = (key: string): { repo: FeedbackRepo; candidate: Candidate } | null => {
     const slash = key.lastIndexOf("/")
     if (slash < 0) return null
-    const repo = repos.find((row) => row.name === key.slice(0, slash))
-    if (!repo) return null
-    const slug = key.slice(slash + 1)
-    const dir = join(trash, basename(repo.path))
+    const folder = folders.find((row) => row.repo.name === key.slice(0, slash))
+    if (!folder) return null
+    // 휴지통은 경로의 폴더 이름으로 나뉜다. 남긴 저장소의 것을 먼저 보고, 다른 등록 경로로 옮긴 옛 기록도 본다
+    for (const repo of new Set([folder.repo, ...folder.repos])) {
+      const candidate = trashed(join(trash, basename(repo.path)), key.slice(slash + 1))
+      if (candidate) return { repo: folder.repo, candidate }
+    }
+    return null
+  }
+  const trashed = (dir: string, slug: string): Candidate | null => {
     try {
       const names = readdirSync(dir)
         .filter((name) => name === `${slug}.md` || new RegExp(`^${slug}\\.md\\.(?:[2-9]|[1-9]\\d+)$`).test(name))
@@ -239,7 +270,7 @@ export function collectFeedback(repos = feedbackRepos(), trash = feedbackTrash()
         if (!candidate) continue
         const status = candidate.values.상태
         // 저장소 몫 대표는 채택 상태 그대로 옮겨진다(trashFinished). 휴지통에 있어도 폴더에 있을 때와 같은 결과를 알린다
-        if (status.startsWith("기각(") || (isCore(candidate) ? status.startsWith("반영됨 ") : acceptedPr(candidate))) return { repo, candidate }
+        if (status.startsWith("기각(") || (isCore(candidate) ? status.startsWith("반영됨 ") : acceptedPr(candidate))) return candidate
       }
     } catch {
       /* 휴지통에 대표 기록이 없으면 계속 기다린다 */
@@ -252,7 +283,7 @@ export function collectFeedback(repos = feedbackRepos(), trash = feedbackTrash()
   const representativeOf = (item: Item, duplicate: string): { name: string; found: Item | null; unread: boolean } => {
     const seen = new Set([`${item.repo.name}/${item.candidate.slug}`])
     let name = duplicate
-    let key = duplicate.includes("/") ? duplicate : `${item.repo.name}/${duplicate}`
+    let key = duplicate.includes("/") ? keyOf(duplicate) : `${item.repo.name}/${duplicate}`
     let first: Item | null = null
     for (;;) {
       if (seen.has(key)) return { name: duplicate, found: first ?? item, unread: false }
@@ -262,8 +293,8 @@ export function collectFeedback(repos = feedbackRepos(), trash = feedbackTrash()
       first ??= found
       const next = found && duplicateOf(found.candidate)
       if (!next) return { name, found, unread: false }
-      key = next.includes("/") ? next : `${found.repo.name}/${next}`
-      name = key
+      name = next.includes("/") ? next : `${found.repo.name}/${next}`
+      key = keyOf(name)
     }
   }
   const prCache = new Map<string, ReturnType<typeof prResult>>()
@@ -314,7 +345,7 @@ export function collectFeedback(repos = feedbackRepos(), trash = feedbackTrash()
       else if (result.state === "unknown") rows.push({ ...base, group: "조회 실패", pr: number, detail: result.error })
       else if (result.state === "open") rows.push({ ...base, group: "PR 머지 대기", pr: number })
       // 다른 저장소의 PR 은 플러그인 버전에 들지 않는다. 머지되면 저장소 PR 로 알린다
-      else if (canonical(prRepo.path) !== canonical(core.path)) rows.push({ ...base, group: "보낼 알림", pr: number })
+      else if (mainCheckout(prRepo.path) !== mainCheckout(core.path)) rows.push({ ...base, group: "보낼 알림", pr: number })
       else {
         const version = versionCache.get(result.sha!) ?? versionResult(core.path, result.sha!)
         versionCache.set(result.sha!, version)

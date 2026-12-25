@@ -16,7 +16,20 @@ import { main as feedbackCandidates } from "../../feedback/feedback-candidates.t
 import type { GhCall } from "../github/gh-port.ts"
 import { withGhCall } from "../github/gh-port.ts"
 import type { RunResult } from "../proc.ts"
-import { collectFeedback, feedbackRepos, finishedLocal, localFeedbackCount, notifyFeedback, prResult, releasedVersion, saveStatus, sentMarker, trashFinished, versionResult } from "./feedback-loop.ts"
+import {
+  collectFeedback,
+  feedbackRepos,
+  finishedLocal,
+  localFeedbackCount,
+  notifyFeedback,
+  pendingFeedback,
+  prResult,
+  releasedVersion,
+  saveStatus,
+  sentMarker,
+  trashFinished,
+  versionResult,
+} from "./feedback-loop.ts"
 import { type Candidate, duplicateOf, parse, render } from "./feedback.ts"
 
 let root: string, core: string, local: string, merged: string
@@ -734,4 +747,134 @@ nodeTest("실제 Orca 목록 형식과 읽지 못하는 저장소를 명령에�
   assert.match(done.stdout, /판정할 core 후보/)
   assert.match(done.stdout, /READ-FAIL broken/)
   assert.equal(readFileSync(join(local, ".orch", "feedback", "new.md"), "utf8"), before)
+})
+
+// Orca 에는 저장소와 그 하위 폴더가 따로 등록될 수 있다. 둘은 git 루트가 같아 후보 폴더도 하나다
+const subfolder = (repo: string, name: string): string => {
+  const path = join(repo, "packages", name)
+  mkdirSync(path, { recursive: true })
+  return path
+}
+
+test("저장소와 하위 폴더가 함께 등록되면 후보를 한 번만 모으고 알림도 실패 없이 한 번만 고친다", () => {
+  const sub = { name: "sample-web", path: subfolder(local, "web") }
+  const repos = [{ name: "fos-skills", path: core }, sub, { name: "sample", path: local }]
+  candidate(local, "accepted", "채택 #2", "core 스킬")
+  writeFileSync(join(local, ".orch", "feedback", "old.md"), "옛 메모\n")
+  const collected = collectFeedback(repos)
+  assert.deepEqual(
+    collected.rows.map((row) => [row.repo.name, row.candidate.slug, row.group]),
+    [["sample", "accepted", "보낼 알림"]],
+    "하위 폴더가 먼저 나와도 git 루트로 등록한 쪽을 남긴다",
+  )
+  assert.deepEqual(collected.errors, ["sample\t읽지 못한 후보 형식: old.md"])
+  const asked: string[] = []
+  const lines = notifyFeedback(collected, join(root, "trash"), {
+    findMain: (repo) => {
+      asked.push(repo)
+      return { kind: "main", run: "run", terminal: "terminal", alive: ["run"] }
+    },
+    notifyRun: () => ({ ok: true, id: "message" }),
+  })
+  assert.deepEqual(asked, [local])
+  assert.deepEqual(lines, ["UPDATED sample\taccepted\t반영됨 #2 (1.1.0)", "MESSAGE-SENT sample 1", `TRASHED sample\taccepted\t${join(root, "trash", "sample", "accepted.md")}`])
+})
+
+test("git 루트가 등록되지 않고 하위 폴더 둘만 등록되면 먼저 나온 쪽으로 한 번만 모은다", () => {
+  candidate(local, "new", "후보", "core 스킬")
+  const { rows } = collectFeedback([
+    { name: "fos-skills", path: core },
+    { name: "sample-web", path: subfolder(local, "web") },
+    { name: "sample-api", path: subfolder(local, "api") },
+  ])
+  assert.deepEqual(
+    rows.map((row) => [row.repo.name, row.candidate.slug]),
+    [["sample-web", "new"]],
+  )
+})
+
+test("보드는 하위 폴더가 함께 등록된 저장소의 후보를 한 번만 세고, 루트와 하위 폴더 어느 쪽에서 열어도 자기 후보로 센다", () => {
+  const own = subfolder(core, "tool")
+  const web = subfolder(local, "web")
+  const repos = [
+    { name: "tool", path: own },
+    { name: "fos-skills", path: core },
+    { name: "sample-web", path: web },
+    { name: "sample", path: local },
+  ]
+  candidate(core, "own-core", "후보", "core 스킬")
+  candidate(core, "own-local", "후보", "이 저장소")
+  candidate(local, "core-new", "후보", "core 스킬")
+  candidate(local, "mine", "후보", "이 저장소")
+  candidate(local, "ready", "채택 #2", "core 스킬")
+  collectFeedback(repos)
+  assert.equal(localFeedbackCount(core, repos), 4, "core 후보 둘, 이 저장소 몫 하나, 보낼 알림 하나")
+  assert.equal(localFeedbackCount(local, repos), 1)
+  assert.equal(localFeedbackCount(web, repos), 1)
+})
+
+test("세션 마무리의 후보 목록은 하위 폴더가 함께 등록돼도 후보와 읽지 못한 파일을 한 번만 낸다", () => {
+  const repos = [
+    { name: "tool", path: subfolder(core, "tool") },
+    { name: "fos-skills", path: core },
+    { name: "sample-web", path: subfolder(local, "web") },
+    { name: "sample", path: local },
+  ]
+  candidate(core, "own-core", "후보", "core 스킬")
+  candidate(core, "own-local", "후보", "이 저장소")
+  writeFileSync(join(core, ".orch", "feedback", "old.md"), "옛 메모\n")
+  candidate(local, "core-new", "후보", "core 스킬")
+  const found = pendingFeedback(core, repos)
+  assert.deepEqual(
+    found.rows.map((row) => [row.repo.name, row.candidate.slug]),
+    [
+      ["fos-skills", "own-core"],
+      ["fos-skills", "own-local"],
+      ["sample", "core-new"],
+    ],
+  )
+  assert.deepEqual(
+    found.errors.map((error) => [error.repo.name, error.here]),
+    [["fos-skills", true]],
+  )
+})
+
+test("중복 후보가 대표를 하위 폴더로 등록한 이름으로 적었어도 같은 대표를 찾는다", () => {
+  const trash = join(root, "trash")
+  const repos = [
+    { name: "fos-skills", path: core },
+    { name: "sample", path: local },
+    { name: "sample-web", path: subfolder(local, "web") },
+  ]
+  candidate(local, "rep", "채택 #4", "core 스킬")
+  candidate(core, "live", "기각(중복: sample-web/rep)", "core 스킬")
+  // 하위 폴더 이름으로 알린 옛 대표는 휴지통에서도 그 폴더 이름 아래에 있다
+  mkdirSync(join(trash, "web"), { recursive: true })
+  writeFileSync(join(trash, "web", "gone.md"), readFileSync(candidate(local, "gone", "기각(이유)", "core 스킬"), "utf8"))
+  rmSync(join(local, ".orch", "feedback", "gone.md"))
+  candidate(core, "trashed", "기각(중복: sample-web/gone)", "core 스킬")
+  const rows = collectFeedback(repos, trash).rows.filter((row) => row.repo.name === "fos-skills")
+  assert.deepEqual(
+    rows.map((row) => [row.candidate.slug, row.group, row.resultStatus]),
+    [
+      ["live", "PR 머지 대기", undefined],
+      ["trashed", "보낼 알림", "기각(대표 sample-web/gone: 기각(이유))"],
+    ],
+  )
+})
+
+test("fos-skills 가 하위 폴더로 등록되고 루트가 다른 이름이어도 그 PR 은 플러그인 버전으로 알린다", () => {
+  candidate(core, "rep", "채택 #2", "이 저장소")
+  candidate(core, "dup", "기각(중복: rep)", "core 스킬")
+  const { rows } = collectFeedback([
+    { name: "fos-skills", path: subfolder(core, "tool") },
+    { name: "fos-root", path: core },
+  ])
+  assert.deepEqual(
+    rows.map((row) => [row.repo.name, row.candidate.slug, row.group, row.version]),
+    [
+      ["fos-root", "dup", "보낼 알림", "1.1.0"],
+      ["fos-root", "rep", "저장소 몫", undefined],
+    ],
+  )
 })
