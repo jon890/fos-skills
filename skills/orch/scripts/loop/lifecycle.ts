@@ -928,7 +928,7 @@ async function stopProcess(repo: string, left: string | null, quietIdle = false)
 
 // 이 저장소에서 도는 루프. loop.json 의 pid 와 잠금의 pid 를 함께 본다. 막 뜨는 루프는 잠금만 쥐었고 loop.json 은 없거나 아직 앞 루프의 것이다.
 // 다른 저장소의 루프가 그 pid 를 다시 받았으면 이 저장소의 루프로 보지 않는다
-function findLoop(repo: string): { kind: "running" | "unknown-process"; pid: number } | { kind: "not-running" } {
+function findLoop(repo: string): { kind: "running"; pid: number } | { kind: "unknown-process"; pid: number } | { kind: "not-running" } {
   const [state, lock] = [readLoop(repo), lockFile(repo)]
   const held = lockPid(lock)
   const verdicts = [
