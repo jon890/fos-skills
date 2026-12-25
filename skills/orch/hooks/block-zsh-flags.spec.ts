@@ -1,11 +1,13 @@
-// worker 세션의 zsh 괄호 플래그 확장만 막고, 셸이 펼치지 않는 글과 사람이 앞에 있는 세션은 통과시키는지 본다.
+// worker 와 메인 코디네이터 터미널의 zsh 괄호 플래그 확장만 막고, 셸이 펼치지 않는 글과 orch 를 쓰지 않는 세션은 통과시키는지 본다.
 // 가짜 orca 는 이 프로세스에서 평가한다. 프로세스를 띄우지 않는다.
 import assert from "node:assert/strict"
-import { mkdtempSync, rmSync } from "node:fs"
+import { mkdirSync, mkdtempSync, rmSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { after, before, describe, test } from "node:test"
 import { evalNodeBin } from "../../../modules/testkit/inproc-bin.ts"
+import type { RunOptions, Runner } from "../scripts/lib/proc.ts"
+import { registerRun } from "../scripts/lib/coordinator/loop.ts"
 import { fakeBin, type FakeBin } from "../tests/fixtures/fake-bin.ts"
 import { inProcess } from "../tests/helpers/in-process.ts"
 import { repoRunner } from "../tests/helpers/repo-git.ts"
@@ -100,7 +102,7 @@ describe("worker 의 zsh 괄호 플래그 확장", () => {
     test(`막지 않는다: ${command}`, async () => assert.equal(await reasonOf(inputOf(command)), ""))
   }
 
-  test("사람이 앞에 있는 세션과 worker 인지 확인하지 못한 세션은 막지 않는다", async () => {
+  test("orch 를 쓰지 않는 세션과 worker 인지 확인하지 못한 세션은 막지 않는다", async () => {
     assert.equal(await reasonOf(inputOf(FLAGGED), { handle: "term_coordinator" }), "")
     assert.equal(await reasonOf(inputOf(FLAGGED), { handle: "" }), "")
     assert.equal(await reasonOf(inputOf(FLAGGED), { bin: broken }), "")
@@ -120,5 +122,104 @@ describe("worker 의 zsh 괄호 플래그 확장", () => {
 
   test("Bash 가 아닌 도구와 읽지 못한 입력은 막지 않는다", async () => {
     for (const input of [inputOf(FLAGGED, "Read"), "not json", "null", ""]) assert.equal(await reasonOf(input), "")
+  })
+})
+
+describe("메인 코디네이터 터미널의 zsh 괄호 플래그 확장", () => {
+  const MAIN = "term_main"
+  const listOf = (...runs: [string, string][]) => [
+    { args: ["worker-list"], stdout: JSON.stringify({ ok: true, result: { workers: [], page: {}, scope: { source: "all" } } }) },
+    { args: ["run-list"], stdout: JSON.stringify({ ok: true, result: { runs: runs.map(([id, coordinator_handle]) => ({ id, coordinator_handle })) } }) },
+  ]
+  let count = 0
+
+  // 등록 하나가 든 저장소와, 그 저장소를 보는 가짜 orca
+  async function scene(registered: string | null, rules = listOf(["run_main", MAIN])) {
+    const repo = join(root, `repo-${count++}`)
+    mkdirSync(join(repo, ".git"), { recursive: true })
+    const bin = fakeBin(repo, "orca", rules)
+    const runner = (argv: string[], opts: RunOptions, refuse: Runner) =>
+      argv[0] === bin.path ? evalNodeBin(argv, { cwd: opts.cwd, env: opts.env, input: opts.input }) : repoRunner(argv, opts, refuse)
+    const env = { ORCH_DIR: undefined, CLAUDE_PROJECT_DIR: undefined, ORCA: bin.path, ORCA_TERMINAL_HANDLE: MAIN }
+    if (registered !== null) {
+      const { code, stderr } = await inProcess(() => (registerRun(repo, "run_main", null, false, registered), 0), { cwd: repo, env, runner })
+      assert.equal(code, 0, stderr)
+    }
+    const deny = async (cwd = repo, extra: Record<string, string> = {}, command = FLAGGED) => {
+      const input = JSON.stringify({ tool_name: "Bash", tool_input: { command }, cwd })
+      const { code, stdout } = await inProcess(() => main(() => input), { cwd, env: { ...env, ...extra }, runner })
+      assert.equal(code, 0)
+      return stdout === "" ? "" : String(JSON.parse(stdout).hookSpecificOutput.permissionDecisionReason)
+    }
+    return { repo, bin, deny }
+  }
+
+  test("등록과 orca 가 모두 이 터미널을 코디네이터라고 하면 worker 를 묻지 않고 막는다", async () => {
+    const { bin, deny } = await scene(MAIN)
+    const reason = await deny()
+    assert.match(reason, /메인 코디네이터/)
+    assert.match(reason, /while IFS= read -r/)
+    assert.ok(!bin.calls().some((call) => call.argv.includes("worker-list")))
+  })
+
+  test("등록이 옛 터미널이어도 orca 가 그 Run 의 코디네이터라고 하면 막는다", async () => {
+    const { bin, deny } = await scene("term_old")
+    assert.match(await deny(), /메인 코디네이터/)
+    // 거절된 조회가 Run 을 옮기지 않게 명의를 준다
+    const listed = bin
+      .calls()
+      .map((call) => call.argv)
+      .filter((args) => args.includes("run-list"))
+    assert.ok(listed.length > 0 && listed.every((args) => args[args.indexOf("--from") + 1] === MAIN))
+  })
+
+  test("다른 폴더로 옮겨 가도 세션을 띄운 저장소의 메인이면 막는다", async () => {
+    const { repo, deny } = await scene(MAIN)
+    const elsewhere = join(root, "elsewhere")
+    mkdirSync(elsewhere, { recursive: true })
+    assert.match(await deny(elsewhere, { CLAUDE_PROJECT_DIR: repo }), /메인 코디네이터/)
+  })
+
+  test("등록된 Run 이 없으면 run-list 를 묻지 않고 통과시킨다", async () => {
+    const { bin, deny } = await scene(null)
+    assert.equal(await deny(), "")
+    assert.ok(!bin.calls().some((call) => call.argv.includes("run-list")))
+  })
+
+  test("등록된 Run 의 코디네이터가 다른 터미널이면 통과시킨다", async () => {
+    const { deny } = await scene("term_other", listOf(["run_main", "term_other"], ["run_unregistered", MAIN]))
+    assert.equal(await deny(), "")
+  })
+
+  test("등록은 이 터미널이어도 orca 가 다른 터미널을 코디네이터라고 하면 통과시킨다", async () => {
+    const { repo, deny } = await scene(MAIN, listOf(["run_main", "term_new"]))
+    assert.equal(await deny(), "")
+    const other = join(root, "other-session")
+    mkdirSync(other, { recursive: true })
+    assert.equal(await deny(repo, { CLAUDE_PROJECT_DIR: other }), "")
+  })
+
+  test("등록은 이 터미널이어도 orca 에 그 Run 이 없으면 통과시킨다", async () => {
+    const { repo, deny } = await scene(MAIN, listOf())
+    assert.equal(await deny(), "")
+    const other = join(root, "other-session")
+    mkdirSync(other, { recursive: true })
+    assert.equal(await deny(repo, { CLAUDE_PROJECT_DIR: other }), "")
+  })
+
+  for (const registered of [MAIN, "term_old"]) {
+    test(`코디네이터를 확인하지 못하면 통과시킨다: 등록 ${registered}`, async () => {
+      const { deny } = await scene(registered, [
+        { args: ["worker-list"], stdout: "", code: 1 },
+        { args: ["run-list"], stdout: "", code: 1 },
+      ])
+      assert.equal(await deny(), "")
+    })
+  }
+
+  test("메인 터미널이어도 걸리는 확장이 없으면 orca 를 부르지 않는다", async () => {
+    const { bin, deny } = await scene(MAIN)
+    assert.equal(await deny(undefined, {}, "git status && echo '${(f)x}'"), "")
+    assert.equal(bin.calls().length, 0)
   })
 })
