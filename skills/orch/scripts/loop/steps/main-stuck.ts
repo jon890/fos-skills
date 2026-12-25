@@ -8,10 +8,12 @@
 // 받는 곳: 이 컴퓨터의 알림(macOS 이고 사람 없는 인스턴스가 아닐 때)과, 저장소 경계 설정에 등록한 상대 컴퓨터의 코디네이터다.
 //     메인 Run 메일함에는 보내지 않는다. 멈춘 세션은 읽지 못한다.
 // 한 번만: 머신 폴더의 main-stuck.json(형식은 main-stuck.schema.ts)에 터미널, 시작 시각, 알린 곳을 적는다. 여러 저장소의 루프가 한 메인을 맡아도 한 번만 간다.
-//     보내지 못한 곳에는 다음 틱이 다시 보낸다. 멈춤이 풀리면 줄을 지운다. 시작 시각이 다르면 새 멈춤이다.
+//     잠금 안에서 보낼 곳을 먼저 적고, 보내기는 잠금 밖에서 한다. 느린 전송이 잠금을 오래 잡아 다른 루프가 넘겨받는 일을 막는다.
+//     보내지 못한 곳에는 간격(retryMs)을 늘려 가며 다시 보낸다. 갔는지 알 수 없으면(시간 초과 등) UNSURE_MAX 번까지만 보낸다.
+//     멈춤이 풀리면 줄을 지운다. 시작 시각이 다르면 새 멈춤이다.
 // 허락을 기다리는 명령의 내용은 비밀값이 있을 수 있어 알림과 로그에 넣지 않는다. 화면에 대신 답하지 않는다.
 //
-// 로그: MAIN-STUCK-SENT <터미널> <받는 곳>, MAIN-STUCK-FAIL <받는 곳> <이유>, MAIN-STUCK-NOWHERE <터미널>, MAIN-STUCK-SKIP <이유>
+// 로그: MAIN-STUCK-SENT <터미널> <받는 곳>, MAIN-STUCK-FAIL <받는 곳> <이유>, MAIN-STUCK-UNSURE <받는 곳> <이유>, MAIN-STUCK-NOWHERE <터미널>, MAIN-STUCK-SKIP <이유>
 
 import { readFileSync } from "node:fs"
 import { basename, join } from "node:path"
@@ -35,13 +37,23 @@ export type WaitKind = "permission" | "question"
 // 화면 종류마다 알리기까지의 시간(ms). null 이면 그 화면은 알리지 않는다
 export const LIMIT_MS: Record<WaitKind, number | null> = { permission: 5 * 60_000, question: null }
 
-// 이 컴퓨터 안의 호출과 다른 컴퓨터로 보내는 호출의 시간 제한. 잠금을 잡은 채 부르므로 LOCK.staleMs 보다 짧게 둔다
 const LOCAL_TIMEOUT_MS = 10_000
 const PEER_TIMEOUT_MS = 30_000
-const LOCK = { waitMs: 2_000, staleMs: 120_000 }
+// 잠금 안에서 부르는 것은 worktree ps 하나(LOCAL_TIMEOUT_MS)뿐이라 잠금의 낡음 기준(기본 30초)을 넘지 않는다
+const LOCK = { waitMs: 2_000 }
+
+// 갔는지 알 수 없는 전송을 되풀이하는 한도
+export const UNSURE_MAX = 3
+
+// count 번 보내고 다시 보내기까지의 간격(ms). 10분에서 시작해 두 배씩, 한 시간까지 늘린다.
+// 상대 컴퓨터가 꺼져 있는 동안 틱마다 전송 시간 제한만큼 뒤 단계가 늦어지지 않게 한다
+export function retryMs(count: number): number {
+  return Math.min(60, 10 * 2 ** (count - 1)) * 60_000
+}
 
 export type Wait = { kind: WaitKind; since: number; repo: string | null }
-export type Sent = { ok: true } | { ok: false; error: string }
+// unsure 는 상대가 받았는지 알 수 없는 실패다
+export type Sent = { ok: true } | { ok: false; error: string; unsure: boolean }
 export type Target = { id: string; send: (wait: Wait, repo: string) => Sent }
 
 export type MainStuckDeps = {
@@ -54,7 +66,7 @@ export type MainStuckDeps = {
   targets: () => Target[]
   read: () => MainStuck
   write: (next: MainStuck) => void
-  lock: (work: () => void) => void
+  lock: <T>(work: () => T) => T
   log: (line: string) => void
 }
 
@@ -86,46 +98,78 @@ export function watchMainStuck(deps: MainStuckDeps): void {
     const limit = wait ? deps.limits[wait.kind] : null
     return wait !== undefined && limit !== null && deps.nowMs() - wait.since >= limit
   }
-  const waits = deps.readWaits()
-  if (typeof waits === "string") return deps.log(`MAIN-STUCK-SKIP ${oneLine(waits)}`)
+  const seen = deps.readWaits()
+  if (typeof seen === "string") return deps.log(`MAIN-STUCK-SKIP ${oneLine(seen)}`)
+  const late = [...seen.values()].some(overdue)
   // 보통 틱은 멈춘 세션도 지울 기록도 없어 여기서 끝난다
-  if (![...waits.values()].some(overdue) && Object.keys(deps.read().stuck).length === 0) return
-  deps.lock(() => {
+  if (!late && Object.keys(deps.read().stuck).length === 0) return
+  const terminal = late ? mainTerminal(deps) : null
+  const targets = terminal !== null && overdue(seen.get(terminal)) ? deps.targets() : []
+  if (terminal !== null && overdue(seen.get(terminal)) && targets.length === 0) deps.log(`MAIN-STUCK-NOWHERE ${terminal}`)
+
+  const claimed = deps.lock(() => {
     // 잠금을 기다리는 사이 다른 루프가 새 멈춤을 알렸을 수 있다. 앞에서 읽은 목록으로 그 기록을 지우지 않게 다시 읽는다
     const now = deps.readWaits()
-    if (typeof now === "string") return deps.log(`MAIN-STUCK-SKIP ${oneLine(now)}`)
-    const before = deps.read()
-    const record: MainStuck = { stuck: Object.fromEntries(Object.entries(before.stuck).filter(([terminal, row]) => now.get(terminal)?.since === row.since)) }
-    if (Object.keys(record.stuck).length !== Object.keys(before.stuck).length) deps.write(record)
-    if (![...now.values()].some(overdue)) return
-    const main = deps.findMain()
-    if (main.kind === "unknown") return deps.log(`MAIN-STUCK-SKIP ${oneLine(main.error)}`)
-    if (main.kind !== "main") return
-    const wait = now.get(main.terminal)
-    if (!overdue(wait)) return
-    const targets = deps.targets()
-    if (targets.length === 0) return deps.log(`MAIN-STUCK-NOWHERE ${main.terminal}`)
-    for (const target of targets) {
-      const told = record.stuck[main.terminal]?.told ?? []
-      if (told.includes(target.id)) continue
-      const sent = target.send(wait, wait.repo ?? basename(deps.repo))
-      if (!sent.ok) {
-        deps.log(`MAIN-STUCK-FAIL ${target.id} ${oneLine(sent.error)}`)
-        continue
-      }
-      // 보낼 때마다 적는다. 다음 곳에 보내다 끊겨도 이미 알린 곳에 다시 보내지 않는다
-      record.stuck[main.terminal] = { since: wait.since, told: [...told, target.id] }
-      deps.write(record)
-      deps.log(`MAIN-STUCK-SENT ${main.terminal} ${target.id}`)
+    if (typeof now === "string") {
+      deps.log(`MAIN-STUCK-SKIP ${oneLine(now)}`)
+      return null
     }
+    const before = deps.read()
+    const record: MainStuck = { stuck: Object.fromEntries(Object.entries(before.stuck).filter(([key, row]) => now.get(key)?.since === row.since)) }
+    const wait = terminal === null ? undefined : now.get(terminal)
+    const due = terminal !== null && overdue(wait) ? claim(record, terminal, wait, targets, deps.nowMs()) : []
+    if (due.length > 0 || Object.keys(record.stuck).length !== Object.keys(before.stuck).length) deps.write(record)
+    return wait && due.length > 0 ? { wait, due } : null
   })
+  if (terminal === null || claimed === null) return
+  for (const target of claimed.due) {
+    const sent = target.send(claimed.wait, claimed.wait.repo ?? basename(deps.repo))
+    if (sent.ok) deps.log(`MAIN-STUCK-SENT ${terminal} ${target.id}`)
+    else deps.log(`${sent.unsure ? "MAIN-STUCK-UNSURE" : "MAIN-STUCK-FAIL"} ${target.id} ${oneLine(sent.error)}`)
+    deps.lock(() => settle(deps, terminal, claimed.wait.since, target.id, sent))
+  }
+}
+
+function mainTerminal(deps: MainStuckDeps): string | null {
+  const main = deps.findMain()
+  if (main.kind === "unknown") deps.log(`MAIN-STUCK-SKIP ${oneLine(main.error)}`)
+  return main.kind === "main" ? main.terminal : null
+}
+
+// 지금 보낼 곳을 고르고 보내기 시작했다고 record 에 적는다. 다른 루프는 이 기록을 보고 같은 곳에 보내지 않는다
+function claim(record: MainStuck, terminal: string, wait: Wait, targets: Target[], now: number): Target[] {
+  const row = record.stuck[terminal] ?? { since: wait.since, told: [], tried: {} }
+  const due = targets.filter(({ id }) => {
+    const tried = row.tried[id]
+    return !row.told.includes(id) && (!tried || now - tried.at >= retryMs(tried.count))
+  })
+  if (due.length === 0) return due
+  for (const { id } of due) row.tried[id] = { at: now, count: (row.tried[id]?.count ?? 0) + 1, unsure: row.tried[id]?.unsure ?? 0 }
+  record.stuck[terminal] = row
+  return due
+}
+
+// 보낸 결과를 적는다. 그사이 멈춤이 풀려 줄이 없어졌으면 적지 않는다
+function settle(deps: MainStuckDeps, terminal: string, since: number, id: string, sent: Sent): void {
+  const record = deps.read()
+  const row = record.stuck[terminal]
+  const tried = row?.tried[id]
+  if (!row || row.since !== since || !tried) return
+  if (!sent.ok && sent.unsure) tried.unsure += 1
+  if (!sent.ok && tried.unsure < UNSURE_MAX) {
+    if (sent.unsure) deps.write(record)
+    return
+  }
+  delete row.tried[id]
+  row.told.push(id)
+  deps.write(record)
 }
 
 function sendLocal(wait: Wait, repo: string): Sent {
   // 글은 스크립트에 끼우지 않고 인자로 넘긴다
   const script = ["on run argv", 'display notification (item 1 of argv) with title (item 2 of argv) sound name "Ping"', "end run"]
   const done = run(["osascript", ...script.flatMap((line) => ["-e", line]), stuckText(wait, repo), `orch: ${repo} 메인 세션이 멈췄다`], { timeoutMs: LOCAL_TIMEOUT_MS })
-  return done.code === 0 ? { ok: true } : { ok: false, error: done.stderr || `종료 코드 ${done.code}` }
+  return done.code === 0 ? { ok: true } : { ok: false, unsure: done.timedOut, error: done.stderr || `종료 코드 ${done.code}` }
 }
 
 export function notifyTargets(repo: string, platform: NodeJS.Platform = process.platform): Target[] {
@@ -145,7 +189,9 @@ export function notifyTargets(repo: string, platform: NodeJS.Platform = process.
       id: peer.id,
       send: (wait, name) => {
         const body = noticeBody("MAIN-STUCK", `${self} 컴퓨터의 ${stuckText(wait, name)}`)
-        return orcaJson(["orchestration", "send", "--on", peer.environment, "--to", peer.coordinator, "--subject", `MAIN-STUCK ${self} ${name}`, "--body", body], { timeoutMs: PEER_TIMEOUT_MS })
+        const done = orcaJson(["orchestration", "send", "--on", peer.environment, "--to", peer.coordinator, "--subject", `MAIN-STUCK ${self} ${name}`, "--body", body], { timeoutMs: PEER_TIMEOUT_MS })
+        // 거절이라는 답을 받은 것만 가지 않은 것으로 본다(lib/coordinator/notice-transport.ts 의 noticeOutcome 과 같은 기준)
+        return done.ok ? { ok: true } : { ok: false, unsure: done.timedOut === true || !done.rejected, error: done.error }
       },
     })
   }
