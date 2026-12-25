@@ -64,6 +64,24 @@ describe("거절 알아보기", () => {
     assert.equal(rejectionOf(["terminal", "send", "--text", text], rejected(`Unknown flag ${text} for command: terminal send`)), null)
   })
 
+  test("사람이 -- 뒤에 적은 옵션의 거절은 오타일 수 있어 빼고, orch 가 채운 옵션의 거절은 남긴다", () => {
+    const argv = process.argv
+    const start = ["orchestration", "worker-start", "--title", "x", "--model", "opus"]
+    const unknown = (flag: string) => rejected(`Unknown flag ${flag} for command: orchestration worker-start`)
+    try {
+      for (const given of [["--title", "x"], ["--title=x"]]) {
+        process.argv = [...argv.slice(0, 2), "--spec", "a.md", "--", ...given]
+        assert.equal(rejectionOf(start, unknown("--title")), null, given[0])
+        assert.equal(rejectionOf(start, unknown("--model"))?.flag, "--model")
+      }
+      // -- 앞의 옵션은 orch 의 것이다
+      process.argv = [...argv.slice(0, 2), "--title", "x"]
+      assert.equal(rejectionOf(start, unknown("--title"))?.flag, "--title")
+    } finally {
+      process.argv = argv
+    }
+  })
+
   test("다른 Orca 로 보내는 호출의 거절은 따로 표시한다", () => {
     for (const remote of [["--on", "peer"], ["--on=peer"], ["--environment", "peer"], ["--pairing-code", "x"]])
       assert.equal(rejectionOf([...RUN_LIST, ...remote], UNKNOWN_FROM)?.remote, true, remote[0])
