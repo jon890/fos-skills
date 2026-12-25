@@ -534,6 +534,56 @@ describe("백업 루트와 링크", () => {
     assert.match(r.stderr, /거부: 백업 루트 아래에 다른 용도의 폴더가 있다/)
     assert.ok(existsSync(file))
   })
+
+  // 백업 루트의 old 안에 루트 밖(run/app)을 가리키는 링크 run 이 있다. ops 는 백업 루트를 가리키는 링크다
+  function linked(): { box: Sandbox; at: (path: string) => string; remove: (cfg: object) => ReturnType<Sandbox["run"]> } {
+    const box = new Sandbox("hsd-")
+    const at = (path: string): string => join(box.root, path)
+    write(at("srv/backup/old/state.json"), "{}")
+    write(at("run/app/pid"), "1")
+    symlinkSync(at("run/app"), at("srv/backup/old/run"))
+    symlinkSync(at("srv/backup"), at("ops"))
+    const remove = (cfg: object) => {
+      const file = write(at("cfg.json"), JSON.stringify({ host: "h", backup: { root: at("srv/backup") }, ...cfg }))
+      return box.run("remote_delete", ["backup", "--config", file, ...applyArgs(box, "old")], { env: box.env(LOCKED) })
+    }
+    return { box, at, remove }
+  }
+
+  // 적힌 글자가 백업 루트 아래인 꼴과, 다른 링크로 들어와 백업 루트를 거쳐 나가는 꼴
+  for (const lock of ["srv/backup/old/run/deploy.lock", "ops/old/run/deploy.lock"])
+    for (const exists of [false, true])
+      test(`백업 루트 안의 링크를 거쳐 밖을 가리키는 잠금 파일이 ${exists ? "이미 있어도" : "아직 없어도"} 지우지 않고 어느 경로 때문인지 알린다(${lock})`, () => {
+        const { at, remove } = linked()
+        if (exists) write(at("run/app/deploy.lock"), "")
+        const r = remove({ lock: at(lock) })
+        assert.equal(r.code, 1, r.stdout + r.stderr)
+        assert.ok(r.stderr.includes(`거부: 백업 루트 아래에 다른 용도의 폴더가 있다: ${at(lock)}`), r.stderr)
+        assert.ok(existsSync(at("srv/backup/old/state.json")))
+      })
+
+  test("가리키는 폴더가 아직 없는 링크로 적은 잠금 파일도 백업 루트 아래면 지우지 않는다", () => {
+    const { at, remove } = linked()
+    symlinkSync(at("srv/backup/old/gone"), at("current"))
+    const r = remove({ lock: at("current/deploy.lock") })
+    assert.equal(r.code, 1, r.stdout + r.stderr)
+    assert.match(r.stderr, /링크를 따라가면 .*srv\/backup\/old\/gone\/deploy\.lock/)
+  })
+
+  test("백업 루트와 무관한 링크로 적은 잠금 파일은 백업 정리를 막지 않는다", () => {
+    const { at, remove } = linked()
+    symlinkSync(at("run/app"), at("current"))
+    const r = remove({ lock: at("current/deploy.lock") })
+    assert.equal(r.code, 0, r.stdout + r.stderr)
+    assert.ok(!existsSync(at("srv/backup/old")) && existsSync(at("run/app/pid")))
+  })
+
+  test("지킬 경로를 다른 링크로 들어와 백업 폴더를 거쳐 나가게 적었어도 그 백업 폴더를 지우지 않는다", () => {
+    const { at, remove } = linked()
+    const r = remove({ owned_paths: [{ path: at("ops/old/run/pid"), owner: "배포" }] })
+    assert.match(r.stdout + r.stderr, /배포/)
+    assert.ok(existsSync(at("srv/backup/old/state.json")))
+  })
 })
 
 // 연결 조회가 도는 동안 대상 세션이 활동한 것처럼 세션 DB 를 고치는 가짜 조회

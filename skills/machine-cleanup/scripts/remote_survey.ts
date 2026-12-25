@@ -20,11 +20,12 @@
 
 import { existsSync, lstatSync, readdirSync, readFileSync, readlinkSync, realpathSync, statSync } from "node:fs"
 import { homedir } from "node:os"
+import { posix } from "node:path"
 import { createHash } from "node:crypto"
 import { DatabaseSync } from "node:sqlite"
 import { parseArgs } from "node:util"
 import { isMain, runText, write } from "./io.ts"
-import { pathOwner } from "./lib/owned_paths.ts"
+import { pathOwner, plainPath } from "./lib/owned_paths.ts"
 import { nfc, oddAt } from "./lib/plain_text.ts"
 import { isSystemFolder } from "./lib/server_config.ts"
 import { DEFAULT_GH_TIMEOUT, reportWorktree, surveyRepo } from "./lib/git_survey.ts"
@@ -368,20 +369,37 @@ const real = (path: string): string | null => {
   }
 }
 
-// 링크를 따라간 경로. 아직 없는 경로면 있는 상위 폴더까지 올라가 링크를 푼다
-const realPlace = (path: string): string => {
-  for (let at = path.replace(/(.)\/+$/, "$1"), tail = ""; at; tail = at.slice(at.lastIndexOf("/")) + tail, at = at.slice(0, at.lastIndexOf("/"))) {
-    const found = real(at)
-    if (found !== null) return tail ? `${found.replace(/\/$/, "")}${tail}` : found
+// 경로가 거치는 자리 모두. 적힌 글자에서 시작해 앞의 링크부터 하나씩 푼다. 아직 없는 경로도 있는 상위 폴더의 링크까지 푼다.
+// 거치는 폴더 하나라도 지우면 그 경로를 쓸 수 없으므로, 마지막 자리만 보지 않는다. 40 은 리눅스가 링크를 따라가는 한도다
+function places(path: string): string[] {
+  const out = [path]
+  for (let at: string | null = path; out.length <= 40; out.push(at)) {
+    at = followFirstLink(at)
+    if (at === null) break
   }
-  return path
+  return out
 }
 
-// 통째로 지울 경로를 설정의 owned_paths 가 소유하는지. 양쪽 모두 링크를 따라간 자리까지 본다
+function followFirstLink(path: string): string | null {
+  for (let end = path.indexOf("/", 1); ; end = path.indexOf("/", end + 1)) {
+    const head = end < 0 ? path : path.slice(0, end)
+    try {
+      return posix.resolve(posix.dirname(head), readlinkSync(head)) + path.slice(head.length)
+    } catch {
+      // 링크가 아니거나 없다
+    }
+    if (end < 0) return null
+  }
+}
+
+// 통째로 지울 경로를 설정의 owned_paths 가 소유하는지. 양쪽 모두 거치는 자리를 다 본다
 export function ownerOnDisk(path: string, cfg: Json): string | null {
-  const owned: Json[] = cfg.owned_paths ?? []
-  const reals = Object.fromEntries(["~", path, ...owned.map((o) => o.path)].map((p) => [p, realPlace(expandHome(p))]))
-  return pathOwner(path, owned, homeDir(), true, reals)
+  const owned = (cfg.owned_paths ?? []).flatMap((o: Json) => places(expandHome(o.path)).map((at) => ({ ...o, path: at })))
+  for (const at of places(expandHome(path))) {
+    const owner = pathOwner(at, owned, homeDir(), true)
+    if (owner !== null) return owner
+  }
+  return null
 }
 
 // 백업 루트 아래에 홈이나 운영 폴더가 있으면 그 이유. 바로 아래 폴더가 정리 후보가 되어 홈이나 checkout 을 지울 수 있다
@@ -390,13 +408,14 @@ export function backupRootProblem(cfg: Json): string | null {
   if (root === null) return null
   // 링크를 따라간 실제 자리도 백업 폴더여야 한다
   if (isSystemFolder(root)) return `백업 루트가 시스템 폴더나 홈 폴더를 가리킨다(${root})`
-  // 루트를 링크로 적었으면 아직 없는 경로는 링크 쪽 글자로 시작한다
-  const tops = [root, expandHome(cfg.backup.root).replace(/\/+$/, "")].map(nfc)
+  // 저장 방식(NFC, NFD)만 다른 이름은 열리지 않으므로 적힌 글자도 맞춰 비교한다
+  const placesOf = (path: string): string[] => places(expandHome(path)).map((at) => plainPath(at, homeDir()))
+  const tops = placesOf(cfg.backup.root)
   for (const path of ["~", cfg.checkout, cfg.lock, cfg.hermes?.data, ...(cfg.repos ?? []).map((r: Json) => r.path)]) {
     if (path === undefined) continue
-    // 열리지 않는 경로도 적힌 글자로 본다. 저장 방식(NFC, NFD)만 다른 이름일 수 있다
-    const inside = nfc(realPlace(expandHome(path)))
-    if (tops.some((top) => top === "/" || inside === top || inside.startsWith(`${top}/`))) return `백업 루트 아래에 다른 용도의 폴더가 있다: ${path === "~" ? "홈 폴더" : path}`
+    const at = placesOf(path)
+    const inside = at.find((p) => tops.some((top) => top === "/" || p === top || p.startsWith(`${top}/`)))
+    if (inside !== undefined) return `백업 루트 아래에 다른 용도의 폴더가 있다: ${path === "~" ? "홈 폴더" : path}${inside === at[0] ? "" : `(링크를 따라가면 ${inside})`}`
   }
   return null
 }

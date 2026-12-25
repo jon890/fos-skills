@@ -70,7 +70,7 @@ function backup(cfg: Json, labels: string[], apply: boolean, keep: number | null
   // 지우기 직전에 보관 규칙 표를 다시 읽는다. 승인 묶음의 문구와 달리 폴더째 지우는 일을 막는다
   const problem = backupRootProblem(cfg)
   if (problem) {
-    write(2, `거부: ${problem}. 설정의 backup.root 를 고친다\n`)
+    write(2, `거부: ${problem}. 설정의 backup.root 나 알린 경로를 고친다\n`)
     return 1
   }
   const { rules, error, refused } = readRules(cfg)
