@@ -2,7 +2,7 @@
 // launch-worker.spec.ts 에서 나눈 파일이다. 공유 준비와 도우미는 launch-worker-world.ts 에 있다.
 
 import assert from "node:assert/strict"
-import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs"
+import { appendFileSync, existsSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs"
 import { dirname, join, resolve } from "node:path"
 import { describe, test } from "node:test"
 import { fileURLToPath } from "node:url"
@@ -1251,7 +1251,7 @@ describe("Orca 의 워크트리 인식", () => {
     writeFileSync(spec, "# 일\n\n브랜치: `feat/x`\n허락: push 는 허락했다.\n번호 예약: sql analysis-api x\n")
     const reserve = join(tmp, "reserve.sh")
     shellScript(reserve, () => {
-      appendFileSync(log, "reserve\n")
+      appendFileSync(log, "reserve 호출\n")
       return result(0)
     })
     env.RESERVE_MIGRATION = reserve
@@ -1496,6 +1496,31 @@ describe("시작 직전과 직후의 실패", () => {
     const r = await launch(["--repo", worktree, "--task", "task_1", "--", ...CLAUDE])
     assert.equal(r.code, 0, both(r))
     assert.equal(calls, 2)
+  })
+
+  test("맥의 동시 띄우기 자리는 worker-start 를 부르기 전에 시작한 것으로 적고, 뜨면 그 dispatch 를 적는다", async () => {
+    const seat = () => {
+      const dir = join(env.ORCH_MACHINE_DIR!, "worker-launch")
+      const rows = readdirSync(dir).filter((name) => name.startsWith("start-"))
+      return rows.map((name) => JSON.parse(readFileSync(join(dir, name), "utf8")) as { startedAt: number | null; dispatch: string | null })
+    }
+    state(once)
+    let calling: ReturnType<typeof seat> = []
+    orcaReply((args) => {
+      if (args[1] === "worker-start") calling = seat()
+      return null
+    })
+    const r = await run()
+    assert.equal(r.code, 0, both(r))
+    // 여기서 끊기면 시작했는지 모르므로 다음 띄우기가 이 자리를 비우지 않는다
+    assert.deepEqual(
+      calling.map((row) => [row.startedAt !== null, row.dispatch]),
+      [[true, null]],
+    )
+    assert.deepEqual(
+      seat().map((row) => row.dispatch),
+      ["ctx_1"],
+    )
   })
 
   test("Orca 가 dispatch 를 running 으로 답하면 단계가 늦어도 일하는 것으로 본다", async () => {
