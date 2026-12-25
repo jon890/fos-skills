@@ -242,36 +242,46 @@ export function collectFeedback(repos = feedbackRepos(), trash = feedbackTrash()
   }
   const bySlug = new Map(all.map((item) => [`${item.repo.name}/${item.candidate.slug}`, item]))
   const isUnread = (key: string) => unread.has(key) || unreadRepos.has(key.slice(0, key.lastIndexOf("/")))
-  // 휴지통은 등록 경로의 폴더 이름으로 나뉜다. 적힌 이름의 것, 남긴 저장소의 것 순서로 보고, 다른 등록 경로로 옮긴 옛 기록도 본다.
-  // 다른 저장소와 폴더 이름이 겹치는 등록 경로는 적힌 이름일 때만 본다. 누구의 기록인지 모르기 때문이다
+  // 휴지통은 등록 경로의 폴더 이름으로 나뉜다. 적힌 이름의 것, 남긴 저장소의 것, 다른 등록 경로로 옮긴 옛 기록 순서로 본다.
+  // 다른 저장소와 폴더 이름이 겹치면 누구의 기록인지 모른다. 그런 경로는 적힌 이름일 때만, 남긴 저장소의 것이 없을 때 본다
   const fromTrash = (folder: FeedbackFolder, name: string, slug: string): Item | null => {
-    const written = [folder.repo, ...folder.repos].find((repo) => repo.name === name)
     const others = folders.filter((row) => row !== folder).flatMap((row) => row.repos.map((repo) => basename(repo.path)))
-    const looked = [...(written ? [written] : []), folder.repo, ...folder.repos.filter((repo) => !others.includes(basename(repo.path)))]
+    const own = folder.repos.filter((repo) => !others.includes(basename(repo.path)))
+    const written = [folder.repo, ...folder.repos].filter((repo) => repo.name === name).slice(0, 1)
+    const looked = [...written.filter((repo) => own.includes(repo)), folder.repo, ...own, ...written]
     for (const dir of new Set(looked.map((repo) => basename(repo.path)))) {
       const candidate = trashed(join(trash, dir), slug)
       if (candidate) return { repo: folder.repo, candidate }
     }
     return null
   }
-  // `<저장소 이름>/<slug>` 나 from 저장소의 `<slug>` 로 적은 대표. 같은 폴더를 쓰는 다른 등록 이름으로 적었어도 찾는다.
-  // 그 이름의 저장소가 여럿이면 대표가 실제로 있는 쪽을 고른다. key 는 남긴 저장소의 이름으로 맞춘 값이다
-  const locate = (written: string, from: FeedbackRepo): { key: string; found: Item | null; unread: boolean } => {
-    const slash = written.lastIndexOf("/")
-    const slug = written.slice(slash + 1)
-    const name = slash < 0 ? from.name : written.slice(0, slash)
-    const kept = folders.filter((row) => (slash < 0 ? row.repo === from : row.repo.name === name))
-    const named = slash < 0 ? kept : [...kept, ...folders.filter((row) => !kept.includes(row) && row.repos.some((repo) => repo.name === name))]
+  type Located = { key: string; found: Item | null; unread: boolean }
+  // 이름이 맞는 폴더들에서 살아 있는 후보, 읽지 못한 후보, 휴지통 순서로 찾는다. seen 의 후보는 이미 지나온 것이라 다른 것이 없을 때만 고른다
+  const locateIn = (named: FeedbackFolder[], name: string, slug: string, seen: ReadonlySet<string>): Located | null => {
     const keys = named.map((row) => `${row.repo.name}/${slug}`)
-    const live = keys.find((key) => bySlug.has(key) && !isUnread(key))
-    if (live) return { key: live, found: bySlug.get(live)!, unread: false }
+    const live = keys.filter((key) => bySlug.has(key) && !isUnread(key))
+    const pick = (key: string): Located => ({ key, found: bySlug.get(key)!, unread: false })
+    const fresh = live.find((key) => !seen.has(key))
+    if (fresh) return pick(fresh)
     const blocked = keys.find(isUnread)
     if (blocked) return { key: blocked, found: null, unread: true }
+    // 폴더가 하나면 지나온 후보가 곧 적힌 대표다. 서로 가리키는 중복으로 끝낸다
+    if (live.length && named.length === 1) return pick(live[0])
     for (const folder of named) {
       const found = fromTrash(folder, name, slug)
       if (found) return { key: `${folder.repo.name}/${slug}`, found, unread: false }
     }
-    return { key: keys[0] ?? written, found: null, unread: false }
+    return live.length ? pick(live[0]) : null
+  }
+  // `<저장소 이름>/<slug>` 나 from 저장소의 `<slug>` 로 적은 대표. key 는 남긴 저장소의 이름으로 맞춘 값이다.
+  // 이름이 맞는 저장소를 먼저 보고, 거기 없으면 같은 폴더를 쓰는 다른 등록 이름으로 적은 것으로 본다
+  const locate = (written: string, from: FeedbackRepo, seen: ReadonlySet<string>): Located => {
+    const slash = written.lastIndexOf("/")
+    const slug = written.slice(slash + 1)
+    const name = slash < 0 ? from.name : written.slice(0, slash)
+    const kept = folders.filter((row) => (slash < 0 ? row.repo === from : row.repo.name === name))
+    const aliased = slash < 0 ? [] : folders.filter((row) => !kept.includes(row) && row.repos.some((repo) => repo.name === name))
+    return locateIn(kept, name, slug, seen) ?? locateIn(aliased, name, slug, seen) ?? { key: `${name}/${slug}`, found: null, unread: false }
   }
   const trashed = (dir: string, slug: string): Candidate | null => {
     try {
@@ -296,7 +306,7 @@ export function collectFeedback(repos = feedbackRepos(), trash = feedbackTrash()
   const representativeOf = (item: Item, duplicate: string): { name: string; found: Item | null; unread: boolean } => {
     const seen = new Set([`${item.repo.name}/${item.candidate.slug}`])
     let name = duplicate
-    let at = locate(duplicate, item.repo)
+    let at = locate(duplicate, item.repo, seen)
     let first: Item | null = null
     for (;;) {
       if (seen.has(at.key)) return { name: duplicate, found: first ?? item, unread: false }
@@ -307,7 +317,7 @@ export function collectFeedback(repos = feedbackRepos(), trash = feedbackTrash()
       const next = found && duplicateOf(found.candidate)
       if (!next) return { name, found, unread: false }
       name = next.includes("/") ? next : `${found.repo.name}/${next}`
-      at = locate(next, found.repo)
+      at = locate(next, found.repo, seen)
     }
   }
   const prCache = new Map<string, ReturnType<typeof prResult>>()
