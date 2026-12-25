@@ -337,6 +337,8 @@ const LONG: Record<string, Long[]> = {
     { unit: ["while a; do gh pr view 3; ", "; break 9999; done"], count: 2_400 },
     // `continue 2` 마다 조회를 따로 적으면 바깥 반복문마다 는다
     { unit: ["while a; do gh pr view 3; continue 2; ", "; done"], count: 4_400 },
+    // continue 마다 열린 묶음을 모두 본다
+    { each: (i) => (i === 0 ? "while a; do " : "{ continue; "), count: 11_000 },
   ],
 }
 

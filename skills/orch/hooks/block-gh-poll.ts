@@ -153,13 +153,16 @@ class Asks {
     else counts.delete(ask)
   }
 
+  // continue 마다 열린 묶음 모두에 부르고 거의 모두 비어 있다. 빈 것은 바로 돌아간다
   moveTo(to: Asks): void {
+    if (this.groups.size === 0) return
     for (const { ask, times, moved } of this) to.add(ask, times, moved)
     this.groups.clear()
   }
 
   // depth 까지의 반복문이 이 조회를 옮겼다고 적는다. 더 바깥까지 옮긴 것은 그대로 둔다
   markMoved(depth: number): void {
+    if (this.groups.size === 0) return
     for (const [moved, counts] of this.groups) {
       if (moved <= depth) continue
       this.groups.delete(moved)
