@@ -9,6 +9,7 @@
 // 진행 중인 rebase: 멈춘 동안 git status 가 깨끗하고 HEAD 가 원격에 있을 수 있지만, 커밋 안 된 변경은 rebase 폴더의 autostash 만 가리킨다.
 //     `git merge --autostash` 가 커밋 전에 멈춰도 같다. 그 변경은 MERGE_AUTOSTASH 만 가리킨다.
 // 브랜치 없는 워크트리는 지우기 바로 앞에서 HEAD 를 다시 읽는다. 확인한 뒤 생긴 커밋은 워크트리와 함께 사라진다.
+// 쓰는 프로세스는 지우기 바로 앞에서도 한 번 더 본다. 기다림이 끝난 뒤 원격을 받는 동안 시작한 것이 있으면 다시 기다리지 않고 거부한다.
 // 원격 확인: 지금 있는 원격 추적 ref 로 잃을 커밋이 없어 보여도, 지우기 전에 원격을 한 번 받아 받은 ref 만 근거로 다시 센다(steps/shared.ts 의 RemoteProof).
 //     받는 동안 생긴 커밋과 파일을 잃지 않게, 받았으면 HEAD, 커밋, 사라질 파일을 처음부터 다시 본다(settledRefusal).
 //     아직 fetch 하지 않은 저장소에는 원격에서 지워졌거나 다시 쓰인 브랜치의 옛 커밋이 남아 있다. 받지 못하면 지우지 않고 이유와 할 일을 낸다.
@@ -156,6 +157,14 @@ function isDir(target: string): boolean {
   } catch {
     return false
   }
+}
+
+// 그 경로를 쓰는 pid. 조회하지 못하면 거부 줄을 내고 null 이다
+function usingPids(target: string): string[] | null {
+  const listing = cwdHolders(target)
+  if (listing.ok) return [...new Set(listing.holders.map((h) => String(h.pid)))].sort()
+  out("거부: cwd 프로세스 조회 실패")
+  return null
 }
 
 // 1초 쉰다. setTimeout 이 아니라 sleep 명령을 부른다. 테스트가 PATH 앞의 가짜 sleep 으로 시계를 넘기기 때문이다.
@@ -577,12 +586,8 @@ async function executeMain(argv: string[]): Promise<number> {
   let grace = 0
   let idleTried = false
   for (;;) {
-    const listing = cwdHolders(target)
-    if (!listing.ok) {
-      out("거부: cwd 프로세스 조회 실패")
-      return 1
-    }
-    const holders = [...new Set(listing.holders.map((h) => String(h.pid)))].sort()
+    const holders = usingPids(target)
+    if (holders === null) return 1
     if (holders.length === 0) break
     const hooks = hookHolders(holders)
     if (hooks === null) {
@@ -623,6 +628,13 @@ async function executeMain(argv: string[]): Promise<number> {
     return 1
   }
   if (!(await owned())) return 1
+  // 위의 대기가 끝난 뒤 원격을 받는 동안(원격마다 최대 2분) 이 폴더를 쓰기 시작한 프로세스가 있을 수 있다
+  const late = usingPids(target)
+  if (late === null) return 1
+  if (late.length) {
+    out(`거부: ${target} 를 쓰는 프로세스 ${late.length} 개 (pid ${late.join(", ")})가 확인하는 사이에 시작했다. 다음: 그 프로세스가 끝난 뒤 다시 실행한다`)
+    return 1
+  }
   // 브랜치에 있는 커밋은 워크트리를 지워도 남고, 브랜치는 아래에서 끝 커밋이 그대로일 때만 지운다
   if (!git(target, ["branch", "--show-current"]).stdout.trim() && git(target, ["rev-parse", "--verify", "-q", "HEAD"]).stdout.trim() !== checked) {
     out(`거부: ${target} 의 HEAD 가 확인한 뒤 바뀌었다. 다음: 다시 실행한다`)
