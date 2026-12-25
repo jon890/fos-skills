@@ -4,7 +4,7 @@ import { posix } from "node:path"
 import { nfc } from "./plain_text.ts"
 import type { Json } from "./server_config.ts"
 
-const under = (path: string, dir: string): boolean => path === dir || path.startsWith(`${dir}/`)
+export const under = (path: string, dir: string): boolean => path === dir || path.startsWith(`${dir}/`)
 
 // `~/`, 겹친 `/`, 끝의 `/`, 풀어 쓴 한글(NFD)을 맞춰 같은 자리를 같은 글자로 만든다. 비교할 때만 쓴다
 export const plainPath = (path: string, home: string): string => nfc(posix.normalize(path === "~" || path.startsWith("~/") ? `${home}${path.slice(1)}` : path).replace(/(.)\/+$/, "$1"))

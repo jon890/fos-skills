@@ -20,12 +20,11 @@
 
 import { existsSync, lstatSync, readdirSync, readFileSync, readlinkSync, realpathSync, statSync } from "node:fs"
 import { homedir } from "node:os"
-import { posix } from "node:path"
 import { createHash } from "node:crypto"
 import { DatabaseSync } from "node:sqlite"
 import { parseArgs } from "node:util"
 import { isMain, runText, write } from "./io.ts"
-import { pathOwner, plainPath } from "./lib/owned_paths.ts"
+import { pathOwner, plainPath, under } from "./lib/owned_paths.ts"
 import { nfc, oddAt } from "./lib/plain_text.ts"
 import { isSystemFolder } from "./lib/server_config.ts"
 import { DEFAULT_GH_TIMEOUT, reportWorktree, surveyRepo } from "./lib/git_survey.ts"
@@ -363,43 +362,62 @@ export function readRules(cfg: Json): { rules: BackupRule[]; error?: string; ref
 
 const real = (path: string): string | null => {
   try {
-    return realpathSync(path)
+    // native 가 아니면 링크 대상의 `..` 을 글자로만 지운다
+    return realpathSync.native(path)
   } catch {
     return null
   }
 }
 
-// 경로가 거치는 자리 모두. 적힌 글자에서 시작해 앞의 링크부터 하나씩 푼다. 아직 없는 경로도 있는 상위 폴더의 링크까지 푼다.
-// 거치는 폴더 하나라도 지우면 그 경로를 쓸 수 없으므로, 마지막 자리만 보지 않는다. 40 은 리눅스가 링크를 따라가는 한도다
-function places(path: string): string[] {
-  const out = [path]
-  for (let at: string | null = path; out.length <= 40; out.push(at)) {
-    at = followFirstLink(at)
-    if (at === null) break
-  }
-  return out
-}
-
-function followFirstLink(path: string): string | null {
-  for (let end = path.indexOf("/", 1); ; end = path.indexOf("/", end + 1)) {
-    const head = end < 0 ? path : path.slice(0, end)
-    try {
-      return posix.resolve(posix.dirname(head), readlinkSync(head)) + path.slice(head.length)
-    } catch {
-      // 링크가 아니거나 없다
+// 커널처럼 앞에서부터 한 마디씩 걸으며 링크를 푼다. 링크 대상의 `..` 은 글자로 지우지 않고 그때까지 푼 자리에서 올라간다.
+// passed 는 걸으며 지난 링크와 `..` 으로 되돌아 나온 폴더다. 그 자리를 지우면 마지막 자리(end)가 밖이어도 경로를 쓸 수 없다.
+// 아직 없는 마디는 적힌 대로 둔다. 리눅스의 한도인 40번 넘게 링크가 이어지면 어디를 거치는지 모르므로 endless 다
+export function walkLinks(path: string): { end: string; passed: string[]; endless: boolean } {
+  const parts = (p: string): string[] => p.split("/").filter((part) => part !== "" && part !== ".")
+  const rest = parts(path)
+  const passed: string[] = []
+  let cur = ""
+  let links = 0
+  for (let part = rest.shift(); part !== undefined; part = rest.shift()) {
+    if (part === "..") {
+      passed.push(cur || "/")
+      cur = cur.slice(0, Math.max(cur.lastIndexOf("/"), 0))
+      continue
     }
-    if (end < 0) return null
+    const here = `${cur}/${part}`
+    const to = linkTarget(here)
+    if (to === null) {
+      cur = here
+      continue
+    }
+    if (++links > 40) return { end: path, passed, endless: true }
+    passed.push(here)
+    if (to.startsWith("/")) cur = ""
+    rest.unshift(...parts(to))
+  }
+  return { end: cur || "/", passed, endless: false }
+}
+
+function linkTarget(path: string): string | null {
+  try {
+    return readlinkSync(path)
+  } catch {
+    return null
   }
 }
 
-// 통째로 지울 경로를 설정의 owned_paths 가 소유하는지. 양쪽 모두 거치는 자리를 다 본다
+// 통째로 지울 경로를 설정의 owned_paths 가 소유하는지. 소유한 경로가 그 안을 거치기만 해도 소유한 것으로 본다
 export function ownerOnDisk(path: string, cfg: Json): string | null {
-  const owned = (cfg.owned_paths ?? []).flatMap((o: Json) => places(expandHome(o.path)).map((at) => ({ ...o, path: at })))
-  for (const at of places(expandHome(path))) {
-    const owner = pathOwner(at, owned, homeDir(), true)
-    if (owner !== null) return owner
-  }
-  return null
+  const owned: Json[] = cfg.owned_paths ?? []
+  const walks = new Map(["~", path, ...owned.map((o) => o.path as string)].map((p) => [p, walkLinks(expandHome(p))]))
+  const direct = pathOwner(path, owned, homeDir(), true, Object.fromEntries([...walks].map(([p, w]) => [p, w.end])))
+  if (direct !== null) return direct
+  const dirs = [path, walks.get(path)!.end].map((p) => plainPath(p, homeDir()))
+  const through = owned.find((o) => {
+    const { passed, endless } = walks.get(o.path)!
+    return endless || passed.some((p) => dirs.some((dir) => under(plainPath(p, homeDir()), dir)))
+  })
+  return through?.owner ?? null
 }
 
 // 백업 루트 아래에 홈이나 운영 폴더가 있으면 그 이유. 바로 아래 폴더가 정리 후보가 되어 홈이나 checkout 을 지울 수 있다
@@ -409,14 +427,17 @@ export function backupRootProblem(cfg: Json): string | null {
   // 링크를 따라간 실제 자리도 백업 폴더여야 한다
   if (isSystemFolder(root)) return `백업 루트가 시스템 폴더나 홈 폴더를 가리킨다(${root})`
   // 저장 방식(NFC, NFD)만 다른 이름은 열리지 않으므로 적힌 글자도 맞춰 비교한다
-  const placesOf = (path: string): string[] => places(expandHome(path)).map((at) => plainPath(at, homeDir()))
-  const tops = placesOf(cfg.backup.root)
+  const plain = (path: string): string => plainPath(path, homeDir())
+  const tops = [root, cfg.backup.root].map(plain)
+  const unknown = (path: string): string => `링크가 서로를 가리키거나 너무 길게 이어져 어디를 거치는지 알 수 없다: ${path}`
   for (const path of ["~", cfg.checkout, cfg.lock, cfg.hermes?.data, ...(cfg.repos ?? []).map((r: Json) => r.path)]) {
     if (path === undefined) continue
-    const at = placesOf(path)
-    const inside = at.find((p) => tops.some((top) => top === "/" || p === top || p.startsWith(`${top}/`)))
-    if (inside !== undefined) return `백업 루트 아래에 다른 용도의 폴더가 있다: ${path === "~" ? "홈 폴더" : path}${inside === at[0] ? "" : `(링크를 따라가면 ${inside})`}`
+    const { end, passed, endless } = walkLinks(expandHome(path))
+    const inside = [path, end, ...passed].map(plain).find((p) => tops.some((top) => top === "/" || under(p, top)))
+    if (inside !== undefined) return `백업 루트 아래에 다른 용도의 폴더가 있다: ${path === "~" ? "홈 폴더" : path}${inside === plain(path) ? "" : `(링크를 따라가면 ${inside})`}`
+    if (endless) return unknown(path)
   }
+  for (const { path } of cfg.owned_paths ?? []) if (walkLinks(expandHome(path)).endless) return unknown(path)
   return null
 }
 

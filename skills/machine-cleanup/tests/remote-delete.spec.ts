@@ -1,7 +1,7 @@
 // remote_delete.ts 가 승인한 것만, 지우기 직전에 다시 확인한 뒤 지우는지 본다(스펙 REQ7, REQ9, REQ10).
 
 import assert from "node:assert/strict"
-import { existsSync, mkdirSync, readFileSync, rmSync, symlinkSync, utimesSync } from "node:fs"
+import { existsSync, mkdirSync, readFileSync, rmSync, symlinkSync, utimesSync, realpathSync } from "node:fs"
 import { DatabaseSync } from "node:sqlite"
 import { join } from "node:path"
 import { describe, test } from "node:test"
@@ -568,6 +568,54 @@ describe("백업 루트와 링크", () => {
     const r = remove({ lock: at("current/deploy.lock") })
     assert.equal(r.code, 1, r.stdout + r.stderr)
     assert.match(r.stderr, /링크를 따라가면 .*srv\/backup\/old\/gone\/deploy\.lock/)
+  })
+
+  const kept = ({ at, remove }: ReturnType<typeof linked>, cfg: object, why: RegExp): void => {
+    const r = remove(cfg)
+    assert.match(r.stdout + r.stderr, why)
+    assert.ok(existsSync(at("srv/backup/old/state.json")), r.stdout)
+  }
+
+  test("링크 대상에 `..` 이 있어도 실제로 거치는 백업 폴더를 알아보고 지우지 않는다", () => {
+    const f = linked()
+    const { at } = f
+    write(at("srv/backup/tool/x"), "x")
+    write(at("run/app/deploy.lock"), "")
+    symlinkSync(at("srv/backup/tool"), at("side"))
+    // `..` 앞이 링크라, 글자로만 지우면 백업 루트 밖으로 보인다
+    symlinkSync(`${at("side")}/../old`, at("into"))
+    assert.equal(realpathSync.native(at("into")), realpathSync.native(at("srv/backup/old")))
+    // 백업 폴더에 들어갔다가 `..` 으로 나온다. 마지막 자리는 밖이지만 old 를 지우면 열리지 않는다
+    symlinkSync(`${at("srv/backup/old")}/../../../run/app`, at("through"))
+    assert.equal(realpathSync.native(at("through/deploy.lock")), realpathSync.native(at("run/app/deploy.lock")))
+    for (const link of ["into", "through"]) {
+      kept(f, { lock: at(`${link}/deploy.lock`) }, /백업 루트 아래에 다른 용도의 폴더가 있다/)
+      kept(f, { checkout: at(link) }, /백업 루트 아래에 다른 용도의 폴더가 있다/)
+      kept(f, { owned_paths: [{ path: at(link), owner: "배포" }] }, /배포/)
+    }
+  })
+
+  test("링크 대상에 `..` 이 있어도 백업 루트를 거치지 않으면 백업 정리를 막지 않는다", () => {
+    const { at, remove } = linked()
+    write(at("other/deep/x"), "x")
+    write(at("other/backup/x"), "x")
+    symlinkSync(at("other/deep"), at("srv/link"))
+    // 글자로만 지우면 srv/backup 으로 보이지만 실제로는 other/backup 이다
+    symlinkSync(`${at("srv/link")}/../backup`, at("current"))
+    assert.equal(realpathSync.native(at("current")), realpathSync.native(at("other/backup")))
+    const r = remove({ lock: at("current/deploy.lock"), owned_paths: [{ path: at("current/keep"), owner: "배포" }] })
+    assert.equal(r.code, 0, r.stdout + r.stderr)
+    assert.ok(!existsSync(at("srv/backup/old")) && existsSync(at("other/backup/x")))
+  })
+
+  test("링크가 서로를 가리켜 어디를 거치는지 모르면 지우지 않고 어느 경로 때문인지 알린다", () => {
+    const f = linked()
+    symlinkSync(f.at("b"), f.at("a"))
+    symlinkSync(f.at("a"), f.at("b"))
+    assert.throws(() => realpathSync.native(f.at("a")), /ELOOP/)
+    const why = new RegExp(`어디를 거치는지 알 수 없다: ${f.at("a/deploy.lock")}`)
+    kept(f, { lock: f.at("a/deploy.lock") }, why)
+    kept(f, { owned_paths: [{ path: f.at("a/deploy.lock"), owner: "배포" }] }, why)
   })
 
   test("백업 루트와 무관한 링크로 적은 잠금 파일은 백업 정리를 막지 않는다", () => {
