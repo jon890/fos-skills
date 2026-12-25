@@ -325,6 +325,24 @@ test("추적하던 PR 이 머지됐는지 확인하지 못하면 닫혔거나 �
   }
 })
 
+for (const [name, told] of [
+  ["첫 CI 결과를 알린 뒤", true],
+  ["첫 CI 결과를 알리기 전에", false],
+] as const) {
+  test(`${name} 루프의 GitHub 계정이 바뀌어 열린 PR 이 남의 것으로 읽혀도 끝내거나 닫혔다고 알리지 않고, 계정이 돌아오면 이어서 본다`, async () => {
+    seed({ state: "pr-open", pr: 3, prBy: "mark", prAt: Date.now() - MINUTE, notified: { start: true, ...(told ? { ci: true } : {}) } })
+    prs = [pr(3)]
+    github = { user: "another" }
+    await run()
+    await run("fast")
+    assert.deepEqual([record().state, record().pr, kinds(), fetches.length, lists()], ["pr-open", 3, [], 0, 1])
+    github = {}
+    prs = [pr(3, { statusCheckRollup: [check("FAILURE")] })]
+    await run()
+    assert.deepEqual([record().state, resent.length], ["pr-open", 1])
+  })
+}
+
 test("닫혔다는 알림을 보내지 못하면 끝내지 않고 다음 틱에 다시 보낸다", async () => {
   seed({ state: "pr-open", pr: 3 })
   refuseSend = true
