@@ -21,10 +21,11 @@
 // 허락 화면을 줄이는 편의 장치다. 읽는지 확실하지 않으면 통과시키고, 셸을 더 정교하게 흉내 내지 않는다.
 //
 // 읽지 않는데도 막는 것: 그 밖의 명령에 글로 넘긴 경로(`jq --arg`), 파일이 있는지만 보는 `[ -f <경로> ]`,
-//     이름만 보거나 지우는 ls, stat, rm, 이 폴더로 옮기는 cd.
+//     이름만 보거나 지우는 ls, stat, rm, 이 폴더로 옮기는 cd,
+//     세션 폴더에서 묶어 쓴 옵션의 값 뒤에 적은 검색어(`rg -nM 200 tool-results`).
 // 읽는데도 놓치는 것: 스크립트 글 안의 경로(`python3 -c`, eval, 셸에 넘기는 heredoc 본문), heredoc 본문의 `$( )`, `echo <경로> | xargs cat`,
 //     명령 치환, 배열, `${D%/}` 같은 확장, read 로 만든 경로, 낱말 가운데 붙은 경로(`dd if=`, `grep -f<경로>`), 경로 여럿을 한 변수에 넣은 것, 설정 폴더에서 시작하는 `find -L`, 붙여 쓴 `-g<무늬>` 로 고른 것,
-//     스크립트 없이 쓴 `jq < <경로>`(파일을 스크립트 자리로 본다), 세션 폴더에서 옵션 바로 뒤에 이름만 적은 폴더(`rg --files tool-results`). 갈래마다 다르게 대입한 변수와 갈래 안의 cd 는 마지막 것만 본다.
+//     스크립트 없이 쓴 `jq < <경로>`(파일을 스크립트 자리로 본다), 세션 폴더에서 옵션 바로 뒤에 이름만 적은 폴더(`rg --files tool-results`, `cp -r tool-results <곳>`). 갈래마다 다르게 대입한 변수와 갈래 안의 cd 는 마지막 것만 본다.
 //     `tool-results` 를 변수로 쪼갠 이름은 사전 확인이 뺀다.
 //
 // 입력은 stdin 의 hook JSON 이다. 거부할 때만 deny 결정을 stdout 으로 낸다. 읽지 못한 입력은 통과시킨다.
@@ -203,8 +204,8 @@ function savedOutput(command: string, cwd: string | null, folders: string[], var
     for (const [i, value] of values.entries()) {
       const attached = /^-[\w-]*=([^]*)$/.exec(value)?.[1]
       const named = (attached ?? value) === FOLDER
-      // `-` 와 `--` 는 값을 받는 옵션이 아니다
-      const optionValue = attached !== undefined || /^-(?!-?$)/.test(values[i - 1] ?? "")
+      // `-` 와 `--`, `-` 로 시작하는 검색어는 값을 받는 옵션이 아니다
+      const optionValue = attached !== undefined || (!texts.has(i - 1) && /^-(?!-?$)/.test(values[i - 1] ?? ""))
       const path = texts.has(i) || (named && optionValue) ? null : pathOf(attached ?? value, dir)
       if (path !== null && isSaved(path, folders, named)) return path
     }

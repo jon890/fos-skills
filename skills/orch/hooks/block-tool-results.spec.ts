@@ -122,6 +122,8 @@ describe("worker 가 저장된 도구 출력을 셸로 읽는 명령", () => {
     ["세션 폴더로 옮긴 뒤 폴더 이름만 적은 검색", `cd <설정>/${SESSION} && grep -rn x tool-results`],
     ["다른 심볼릭 링크를 거친 세션 폴더에서 폴더 이름만 적은 검색", `cd <다른 프로필>/${SESSION} && rg -n x tool-results`],
     ["세션 폴더에서 -- 뒤에 폴더 이름만 적은 검색", `cd <설정>/${SESSION} && grep -rn x -- tool-results`],
+    ["세션 폴더에서 -- 뒤의 옵션처럼 생긴 검색어로 찾는 검색", `cd <설정>/${SESSION} && grep -rn -- --timeout tool-results`],
+    ["세션 폴더에서 -e 로 준 옵션처럼 생긴 검색어로 찾는 검색", `cd <설정>/${SESSION} && rg -n -e --timeout tool-results`],
     ["세션 폴더에서 한 번 더 옮긴 뒤의 파일 이름", `cd <설정>/${SESSION}; cd -P tool-results; cat abc.txt`],
     ["세션 폴더에서 옵션 바로 뒤에 적은 파일", `cd <설정>/${SESSION} && head -v tool-results/abc.txt`],
     ["projects 폴더에서 glob 으로 고른 상대 경로", "cd <설정>/projects && cat */*/tool-results/abc.txt"],
