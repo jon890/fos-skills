@@ -1102,3 +1102,21 @@ test("보드를 함께 쓰는 저장소는 feature-repo 가 자기인 기능 항
     ["done", "doing"],
   )
 })
+
+test("머지 꼬리표가 모두 끝난 항목의 다른 저장소 PR 은 이 저장소의 같은 번호 PR 이 머지돼도 옮기지 않는다", async () => {
+  const mine = repoWith(join(tmp, "mine"), ["d-mine"])
+  writeFileSync(join(mine.repo, "state.json"), JSON.stringify({ "9": "MERGED" }))
+  const item = {
+    id: "a",
+    status: "doing",
+    pr: "9",
+    "merged-pr": "7",
+    details: [step("1. 머지 (#7 merge)", true), step("2. 확인", false)],
+    workers: [worker("impl", "mine", "d-mine", { status: "done", pr: 7 }), worker("impl", "theirs", "d-theirs", { status: "done", pr: 9 })],
+  }
+  writeFileSync(board, JSON.stringify({ items: [item] }))
+  const got = await run(["--board", board, "--repo", mine.repo, "--open-prs", "[]"], { env: mine.env })
+  assert.equal(got.code, 0, got.stderr)
+  assert.equal(load().a.pr, "9")
+  assert.equal(load().a["merged-pr"], "7")
+})

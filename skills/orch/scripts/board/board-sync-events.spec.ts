@@ -262,6 +262,33 @@ describe("갱신 필요 알림의 반복", () => {
     assert.match((await shortRun()).stdout, /update-needed 1 PR #481/)
   })
 })
+test("보드에서 사라졌다가 다시 생긴 항목은 갱신 필요를 다시 알리고, dry-run 은 사라진 항목의 기록을 지우지 않는다", async () => {
+  states["7"] = "MERGED"
+  const item = { id: "a", status: "doing", details: [step("1. #7 반영 확인", false)] }
+  const other = { id: "b", status: "doing", details: [step("1. 구현", false)] }
+  const told = async (items: Json[], extra: string[] = []) => /갱신 필요/.test((await sync(items, extra)).result.stdout)
+  assert.equal(await told([other, item]), true)
+  await told([other], ["--dry-run"])
+  assert.equal(await told([other, item]), false)
+  await told([other])
+  assert.equal(await told([other, item]), true)
+})
+
+test("못 맞춘 머지 기록은 그 항목의 단계로만 정리하고, dry-run 은 기록을 지우지 않는다", async () => {
+  states["7"] = "MERGED"
+  const other = { id: "b", status: "doing", details: [step("1. 구현", true), step("2. [ask] 확인", true)] }
+  const file = join(tmp, ".orch/state/board-unmatched.json")
+  const records = () => Object.keys(JSON.parse(readFileSync(file, "utf8")).items)
+  const first = await sync([other, { id: "a", status: "doing", pr: "7", details: [step("1. 확인", false)] }])
+  assert.match(first.result.stdout, /BOARD-UNMATCHED a PR #7/)
+  assert.deepEqual(records(), ["a"])
+  await sync([other], ["--dry-run"])
+  assert.deepEqual(records(), ["a"])
+  const gone = await sync([other])
+  assert.equal(gone.code, 0, gone.result.stderr)
+  assert.deepEqual(records(), [])
+})
+
 test("PR 제목의 번호는 PR 을 새로 연결할 때 빈 업무 칸에만 저장한다", async () => {
   mkdirSync(join(tmp, ".orch"), { recursive: true })
   writeFileSync(join(tmp, ".orch/config.json"), JSON.stringify({ finish: { task_pattern: String.raw`\[([^\]]+)\]` } }))
@@ -545,7 +572,7 @@ describe("머지 꼬리표가 모두 끝난 항목의 후속 머지", () => {
 
   for (const [name, extra, state] of [
     ["끝나지 않은 머지 꼬리표가 남았으면 기록하지 않는다", { details: [...details, step("3. 머지 (#9 merge)", false)] }, { "9": "OPEN" }],
-    ["이미 기록한 PR 은 pr 칸에 그대로 둔다", { pr: "7" }, {}],
+    ["이미 기록한 PR 은 pr 칸에 그대로 둔다", { pr: "8", "merged-pr": "7, 8" }, {}],
     ["꼬리표가 가리키는 PR 은 후속 머지로 보지 않는다", { pr: "7", "merged-pr": undefined }, { "7": "MERGED" }],
     ["열린 후속 PR 이 있으면 같은 브랜치의 다른 머지를 찾지 않는다", { pr: "9", branch: "feat/a" }, { "9": "OPEN", list: [{ number: 8, headRefName: "feat/a", state: "MERGED" }] }],
   ] as [string, Json, Json][]) {

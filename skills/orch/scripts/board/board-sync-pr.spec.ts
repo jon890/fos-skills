@@ -515,10 +515,18 @@ describe("board-sync 마지막 PR 판정", () => {
         details: [step("1. 기능 docs-consolidate", false)],
         workers: [worker("impl", "w", "d1", { pr: 5, "feature-steps": "1", status: "done" })],
       },
+      {
+        id: "ended",
+        status: "doing",
+        feature: "docs/features/a",
+        pr: "5, 6",
+        details: [step("1. 기능 spec", true), step("2. 확인", false)],
+        workers: [worker("impl", "w", "d2", { pr: 5, "feature-steps": "1", status: "done" })],
+      },
     ]
     const r = await sync(items)
     assert.equal(r.code, 0, r.result.stderr)
-    assert.deepEqual([r.board.absorbed, r.board.feature], items)
+    assert.deepEqual([r.board.absorbed, r.board.feature, r.board.ended], items)
   })
 
   test("단계 묶음이 없는 항목은 앞 PR 이 열려 있으면 뒤 PR 의 머지를 먼저 반영하지 않는다", async () => {
@@ -981,6 +989,12 @@ describe("board-sync 의 GitHub 조회 묶기", () => {
     assert.equal(got.board.a["merged-pr"], 6)
     assert.equal(got.board.c.status, "done")
     assert.deepEqual([got.byHead, got.viewed], [["feat/a"], [8]])
+  })
+
+  test("묶어 읽은 PR 가운데 머지 없이 닫힌 PR 은 잇지 않는다", async () => {
+    const items = ["feat/a", "feat/b"].map((branch, i) => ({ id: branch, status: "doing", branch, details: [step(`1. PR #${i + 5} 머지`, false), step("2. 확인", false)] }))
+    const { board } = await sameAsBefore(items, { "5": pr("MERGED", "feat/a", 1), "9": pr("CLOSED", "feat/a", 2), "6": pr("MERGED", "feat/b") })
+    assert.equal(board["feat/a"]["merged-pr"], 5)
   })
 
   test("묶음이 실패하면 모두 하나씩 읽고, 그것도 실패한 PR 은 닫지 않는다", async () => {

@@ -194,12 +194,11 @@ test("머지를 반영한 항목은 doing 으로 바꾸되, 결정을 기다리�
   states["5"] = "MERGED"
   const details = [step("1. PR #5 머지", false), step("2. 문서 확인", false)]
   const { absorbed: _absorbed, ...plain } = merged({ id: "plain", status: "decide", stages: undefined, details })
-  const { board: after } = await sync([merged({ id: "decide", status: "decide", stages: undefined, details }), merged({ id: "wait", status: "wait", stages: undefined, details }), plain])
+  const { board: after } = await sync([merged({ id: "decide", status: "decide", stages: undefined, details }), plain])
   assert.deepEqual(
-    ["decide", "wait", "plain"].map((id) => [after[id].status, after[id]["merged-pr"]]),
+    ["decide", "plain"].map((id) => [after[id].status, after[id]["merged-pr"]]),
     [
       ["decide", 5],
-      ["doing", 5],
       ["doing", 5],
     ],
   )

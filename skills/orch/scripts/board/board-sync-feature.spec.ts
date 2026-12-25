@@ -6,7 +6,7 @@ import { join } from "node:path"
 import { test } from "node:test"
 import { statusLine } from "../../../../extensions/work-board/hooks/register.js"
 import { run as editBoard } from "../../../../extensions/work-board/tests/board-run.ts"
-import { tmp, board, states, run, mergeCommit, sync, load, step, worker } from "../../tests/helpers/board-sync-world.ts"
+import { tmp, board, states, run, mergeCommit, sync, load, step, worker, gitRepo } from "../../tests/helpers/board-sync-world.ts"
 import type { Json } from "../../tests/helpers/board-sync-world.ts"
 
 test("설계 PR 머지를 반영하고 같은 틱을 다시 돌려도 다음 단계는 하나다", async () => {
@@ -426,4 +426,38 @@ test("담당 줄이 이미 끝난 것으로 적힌 보고는 이번 틱의 끝�
   assert.equal(got.code, 0, got.result.stderr)
   assert.equal((got.board.a.details as Json[])[0].done, true)
   assert.equal((got.board.a.workers as Json[])[0]["feature-report"], "done")
+})
+
+test("클라우드 작업 기록을 읽지 못하면 기능 단계 줄에 PR 을 걸지 않고 다음 틱에 다시 본다", async () => {
+  states["78"] = "OPEN"
+  mkdirSync(join(tmp, ".orch/state"), { recursive: true })
+  writeFileSync(join(tmp, ".orch/state/cloud-sessions.json"), "{")
+  const item = { id: "a", status: "doing", feature: "docs/features/a", workers: [worker("impl", "cloud-feat-a", "", { "feature-steps": "1" })], details: [step("1. 기능 spec", false)] }
+  const got = await sync([item], ["--open-prs", JSON.stringify([{ number: 78, headRefName: "feat/a" }])])
+  assert.equal(got.code, 0, got.result.stderr)
+  assert.match(got.result.stderr, /클라우드 작업 기록을 읽지 못해/)
+  assert.equal(got.board.a.pr, undefined)
+  assert.equal((got.board.a.workers as Json[])[0].pr, null)
+})
+
+test("머지 반영 뒤 항목을 닫거나 다른 단계를 끝낸 틱의 변경은 그 머지의 되돌리기 기록에 넣지 않는다", async () => {
+  states["77"] = "MERGED"
+  const details = [step("1. PR #77 머지", false), step("2. 확인", false)]
+  const first = await sync([
+    { id: "close", status: "doing", pr: 77, details },
+    { id: "step", status: "doing", pr: 77, details },
+  ])
+  assert.equal(first.code, 0, first.result.stderr)
+  const { close, step: other } = first.board
+  assert.equal((close["auto-undo"] as Json).pr, "77")
+  // 사람이 남은 단계를 끝냈고, 다른 항목에는 시각이 지난 대기와 정리된 워크트리가 있다
+  gitRepo()
+  const next = await sync([
+    { ...close, details: [step("1. PR #77 머지", true), step("2. 확인", true)] },
+    { ...other, worktree: "removed", details: [...(other.details as Json[]), step("3. [wait: 2020-01-01 00:00] 답", false)] },
+  ])
+  assert.equal(next.code, 0, next.result.stderr)
+  assert.equal(next.board.close.status, "done")
+  assert.equal((next.board.step.details as Json[])[2].done, true)
+  assert.deepEqual([next.board.close["auto-undo"], next.board.step["auto-undo"]], [close["auto-undo"], other["auto-undo"]])
 })

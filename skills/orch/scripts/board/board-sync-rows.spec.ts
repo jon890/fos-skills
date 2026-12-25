@@ -241,6 +241,16 @@ describe("사람 차례만 남은 항목", () => {
     assert.equal(got.board.ready.status, "doing", "ready")
   })
 
+  test("PR 상태를 다시 읽지 못해도 목록에 적힌 draft 로 wait 항목을 둔다", async () => {
+    const got = await sync(
+      [{ id: "draft", status: "wait", branch: "feat/draft", details: line("1. [wait: 회신] 답") }],
+      ["--open-prs", JSON.stringify([{ number: 21, headRefName: "feat/draft", title: "초안", isDraft: true }])],
+    )
+    assert.equal(got.code, 0, got.result.stderr)
+    assert.equal(got.board.draft.pr, 21)
+    assert.equal(got.board.draft.status, "wait")
+  })
+
   test("기능 머지 틱은 doing 으로 남고, 다음 틱에 사람 차례만 남으면 wait 가 된다", async () => {
     states["77"] = "MERGED"
     mergeCommit("77")
@@ -541,6 +551,20 @@ const lastRowItem = (extra: Json = {}): Json => {
   }
 }
 const exclude = (pr: string, id = "a") => withRun(repoRunner, () => updateFollowState(tmp, (state) => setRecord(state, id, pr, { state: "ignored", mergedAt: "", stages: [], notified: null })))
+
+test("근거 없는 PR 만 남은 항목도 시각 대기를 끝내고, 다른 항목이 앞에 있어도 그 PR 의 기록을 남긴다", async () => {
+  states["101"] = "MERGED"
+  const item = lastRowItem({ pr: "101" })
+  const details = [...(item.details as Json[]), step("3. [wait: 2020-01-01 00:00] 확인", false)]
+  let got = await sync([
+    { id: "first", status: "doing", details: [step("1. 구현", false)] },
+    { ...item, details },
+  ])
+  got = await sync(Object.values(got.board))
+  assert.equal(got.code, 0, got.result.stderr)
+  assert.equal((got.board.a.details as Json[])[2].done, true)
+  assert.deepEqual(Object.keys(unmatchedRecords(tmp).a ?? {}), ["101"])
+})
 
 test("근거 없는 PR 과 마지막 줄의 PR 이 같은 틱에 머지돼 항목이 done 이 돼도 근거 없는 PR 을 한 번 알린 뒤 기록을 지운다", async () => {
   states["101"] = "MERGED"

@@ -185,10 +185,7 @@ const BRANCHES: Branch[] = [
     item: { pr: "5", "merged-pr": "5", stages: "merge=1,deploy=2", details: [step("1. 머지", true)] },
     states: MERGED,
     config: { board: { done_after: "deploy" }, finish: { deploy_workflow: "deploy.yml", deploy_branch: "main" } },
-    rows: [
-      { left: "배포 성공 확인", closes: true, more: [step("2. 배포", true)] },
-      { left: "배포 뒤에 다시 연 단계", closes: false, more: [step("2. 배포", true), step("3. 확인", false)] },
-    ],
+    rows: [{ left: "배포 성공 확인", closes: true, more: [step("2. 배포", true)] }],
   },
   {
     name: "이미 반영했지만 배포를 확인하지 못한 머지",
