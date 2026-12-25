@@ -172,6 +172,10 @@
 //     빠진 키가 있으면 ORCA-SHAPE 줄과 안내 줄을 낸다. Orca 가 자동 갱신으로 출력 형식을 바꾸면 스크립트는 오류 없이 빈 값으로 판정한다.
 //     orca 를 10초 안에 읽지 못했거나 행이 없으면 판정하지 않는다(다른 판정이 조회 실패를 알린다). 경고라 종료 코드를 바꾸지 않는다.
 //
+// Orca 거절 판정(늘 본다):
+//     orch 의 호출을 Orca 가 모르는 옵션이나 명령이라며 거절한 기록이 있으면 ORCA-FLAG-REJECTED 한 줄을 낸다. 고쳐진 기록은 알리지 않고 지우고, 오래된 기록은 한 번 알린 뒤 지운다. 지우기는 출력이 다 나간 뒤에 한다.
+//     --dry-run 이면 지우지 않는다. 기록하는 호출과 지우는 조건은 lib/orca-rejected-flags.ts 와 orca-flags.ts 머리 주석이 소유한다. 경고라 종료 코드를 바꾸지 않는다.
+//
 // Codex CLI 판정(늘 본다):
 //     `codex` 명령이 있는 머신에서 설치 버전이 GitHub 최신 릴리스보다 낮으면 CODEX-OUTDATED 와 다음 줄에 갱신 명령을 낸다.
 //     codex 가 없거나 버전·최신을 읽지 못하면 아무 줄도 내지 않는다. 판정과 출처는 codex-version.ts 머리 주석이 소유한다. 경고라 종료 코드를 바꾸지 않는다.
@@ -270,6 +274,7 @@
 //     BOARD-FEATURE-MISSING <항목> <경로>         feature 폴더가 없다(위 「저장소 판정」). 후보가 있으면 같은 줄에 경로를 바꾸는 명령이 온다. 여럿이면 후보 목록도 온다
 //     STUDY-OPEN <개수> <폴더>                    글을 쓰지도 빼지도 않은 공부 후보가 있다(위 「공부 후보 판정」)
 //     ORCA-SHAPE worker-list <키,키>              worker-list 행에 orch 가 읽는 키가 없다(위 「Orca 형식 판정」). 다음 줄에 안내가 온다
+//     ORCA-FLAG-REJECTED <명령> <옵션> <처음> 부터, 마지막 <시각>, Orca <버전>  설치된 Orca 가 그 옵션을 받지 않는다(위 「Orca 거절 판정」). 원인이 다를 수 있으면 옵션 뒤 괄호에 그 까닭이 온다. 여럿이면 `; ` 로 잇는다
 //     CLI-MISSING <경로>, CLI-STALE <경로>        ~/.local/bin/orch 가 없거나 낡았다(위 「orch 명령 판정」). 다음 줄에 고칠 명령이 온다
 //     CLI-NOT-ON-PATH <폴더>                      그 폴더가 셸 PATH 에 없다. 다음 줄에 셸 설정 안내가 온다
 //     OLD-CALL <파일>:<줄> <옛 이름>              저장소 파일이 진입점 옛 꼴로 부른다(위 「옛 꼴과 직접 경로 판정」). 다음 줄에 새 꼴이 온다
@@ -284,7 +289,7 @@
 // 짧은 출력(진입점의 orch doctor, lib/output.ts): 판정 줄과 그 뒤 들여 쓴 고칠 줄(고칠 명령, 새 꼴, 명령)만 낸다. `  안내:` 줄은 --full 이다.
 //
 // 종료 코드:
-//     0  STALE(`자동갱신` 은 있을 수 있다), MISSING, UNANSWERED, INVALID-CONFIG 가 없다(SKIP, UNKNOWN-HOOK, PLUGIN-PATH-MISSING, LOOP-DEAD, LOOP-STALE, WAIT-STALE, WORKER-STATE, KEPT-LOST, ORPHAN-KEPT, LEGACY-REVIEW-KEY, REVIEW-CI-UNSET, DRAFT-CI-RETIRED, RETIRED-TEXT, HANDOFF-RETIRED, PRIVATE-WORDS-MISSING, DISTRIBUTE-CONFIG, DISTRIBUTE-INSTANCE-SKIPPED, FEEDBACK-OPEN, FEEDBACK-OPEN-DELEGATED, FEEDBACK-HELD, QUEUE-STUCK, BOARD-FEATURE-MISSING, STUDY-OPEN, NIGHT-LOG, NIGHT-BROKEN, ORCA-SHAPE, CODEX-OUTDATED, CODEX-HOOK-TRUST-ARG-MISSING, HOOK-*(HOOK-FAIL 포함), CLI-*(CLI-DEPS-MISSING 포함), OLD-CALL, DIRECT-PATH, WAIT-READER 줄은 있을 수 있다)
+//     0  STALE(`자동갱신` 은 있을 수 있다), MISSING, UNANSWERED, INVALID-CONFIG 가 없다(SKIP, UNKNOWN-HOOK, PLUGIN-PATH-MISSING, LOOP-DEAD, LOOP-STALE, WAIT-STALE, WORKER-STATE, KEPT-LOST, ORPHAN-KEPT, LEGACY-REVIEW-KEY, REVIEW-CI-UNSET, DRAFT-CI-RETIRED, RETIRED-TEXT, HANDOFF-RETIRED, PRIVATE-WORDS-MISSING, DISTRIBUTE-CONFIG, DISTRIBUTE-INSTANCE-SKIPPED, FEEDBACK-OPEN, FEEDBACK-OPEN-DELEGATED, FEEDBACK-HELD, QUEUE-STUCK, BOARD-FEATURE-MISSING, STUDY-OPEN, NIGHT-LOG, NIGHT-BROKEN, ORCA-SHAPE, ORCA-FLAG-REJECTED, CODEX-OUTDATED, CODEX-HOOK-TRUST-ARG-MISSING, HOOK-*(HOOK-FAIL 포함), CLI-*(CLI-DEPS-MISSING 포함), OLD-CALL, DIRECT-PATH, WAIT-READER 줄은 있을 수 있다)
 //     1  `자동갱신` 이 아닌 STALE, MISSING, UNANSWERED 나 INVALID-CONFIG 가 있다
 //     2  사용법 오류
 //
@@ -354,6 +359,7 @@ import { emit } from "../lib/output.ts"
 import { checkInstallPaths } from "../lib/install-record.ts"
 import { codexOutdatedLines } from "./codex-version.ts"
 import { codexArgsLines } from "./codex-orca-args.ts"
+import { checkOrcaFlags } from "./orca-flags.ts"
 import { hookTrustLines } from "./trust-hooks.ts"
 import type { Visibility } from "../lib/private-words.ts"
 import { privateWordsPath, readListedWords, repoVisibility } from "../lib/private-words.ts"
@@ -1805,7 +1811,8 @@ async function executeMain(argv: string[]): Promise<number> {
       ? [loop.alive ? `LOOP-DEAD ${repo} run ${runId} 미등록` : `LOOP-DEAD ${repo} ${loop.reason}`, `  ${orchWord()} loop start --repo ${shQuote(repo)} --run ${shQuote(runId as string)}`]
       : []
   const workerLines = [...(runId ? checkWorkers(runId, repo) : []), ...checkHeldWorktrees(runId, repo)]
-  const shapeLines = checkOrcaShape()
+  const orcaFlags = checkOrcaFlags()
+  const shapeLines = [...checkOrcaShape(), ...orcaFlags.lines]
   const codexLines = [...(await codexOutdatedLines()), ...codexArgsLines(), ...hookTrustLines(repo, { dryRun: values["dry-run"], quietOk: true })]
   // 짧은 출력(진입점의 orch doctor)은 판정 줄과 들여 쓴 고칠 줄만 낸다. `  안내:` 줄은 --full 이다(lib/output.ts 의 emit)
   emit(
@@ -1813,8 +1820,9 @@ async function executeMain(argv: string[]): Promise<number> {
     [],
     { fix: true },
   )
-  // 파이프로 가는 출력은 늦게 나갈 수 있어 다 나간 것을 확인한 뒤에 옮긴다. 읽는 쪽이 끊겼으면 옮기지 않는다
+  // 파이프로 가는 출력은 늦게 나갈 수 있어 다 나간 것을 확인한 뒤에 옮기고 지운다. 읽는 쪽이 끊겼으면 그대로 둔다
   const delivered = !values["dry-run"] && (await new Promise<boolean>((done) => process.stdout.write("", (error) => done(!error))))
+  if (delivered) orcaFlags.forget()
   const untrashed = delivered ? feedback.trash() : []
   if (untrashed.length) emit(doctorNext(untrashed).join("\n"), [], { fix: true })
 

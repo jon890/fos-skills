@@ -25,10 +25,14 @@
 import { mkdirSync, readdirSync, readFileSync, realpathSync, statSync } from "node:fs"
 import { basename, dirname, join, normalize } from "node:path"
 import { git } from "../scripts/lib/git.ts"
-import { RunDeadline, run } from "../scripts/lib/proc.ts"
+import { noteRejection } from "../scripts/lib/orca-rejected-flags.ts"
+import { RunDeadline, run, watchFailures } from "../scripts/lib/proc.ts"
 import type { RunResult } from "../scripts/lib/proc.ts"
 import { createRoot, repoUsesOrch } from "./lib/worktree-path.ts"
 import { directRun } from "./shell-text.ts"
+
+// 이 훅은 lib/orca.ts 를 거치지 않는다. Orca 가 옵션을 거절해 git 으로 넘어간 것을 orch doctor 가 알리게 한다
+watchFailures({ bin: () => "orca", seen: noteRejection })
 
 const ORCA_TIMEOUT_MS = 45_000
 

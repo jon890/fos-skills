@@ -147,6 +147,7 @@ describe("스크립트 폴더", () => {
       "loop/pr-ownership.ts": "충돌 알림과 자동 머지 단계가 같은 PR 담당 판정을 쓰도록 한다. 직접 실행하지 않는다",
       "doctor/codex-version.ts": "orch-doctor 가 낡은 Codex CLI 를 판정할 때 부르는 모듈이다. 직접 실행하지 않는다",
       "doctor/codex-orca-args.ts": "orch-doctor 가 Orca 의 Codex 기본 인자를 판정할 때 부르는 모듈이다. 직접 실행하지 않는다",
+      "doctor/orca-flags.ts": "orch-doctor 가 Orca 가 거절한 옵션을 판정할 때 부르는 모듈이다. 직접 실행하지 않는다",
       "session/remaining.ts": "session-wrapup 이 루프를 끌지 정하는 남은 일 판정 모듈이다. 직접 실행하지 않는다",
       "session/report.ts": "session-wrapup 이 정리 뒤에 읽는 보고 묶음 모듈이다. 직접 실행하지 않는다",
       "loop/lifecycle.ts": "orch-loop 가 부르는 루프의 시작·멈춤·잠금과 틱 자식을 띄우는 부모다. 직접 실행하지 않는다",

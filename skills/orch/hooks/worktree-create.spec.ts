@@ -7,7 +7,7 @@ import { tmpdir } from "node:os"
 import { basename, join } from "node:path"
 import { after, describe, test } from "node:test"
 import { fileURLToPath } from "node:url"
-import type { RunResult, Runner } from "../scripts/lib/proc.ts"
+import { reportFailure, type RunResult, type Runner } from "../scripts/lib/proc.ts"
 import { inProcess } from "../tests/helpers/in-process.ts"
 import { repoGit } from "../tests/helpers/repo-git.ts"
 import { main } from "./worktree-create.ts"
@@ -59,12 +59,12 @@ describe("worktree-create", () => {
     }
   }
 
-  async function run(repo: string, payload: unknown, scene: Scene = {}) {
+  async function run(repo: string, payload: unknown, scene: Scene = {}, env: Record<string, string> = {}) {
     const calls: Call[] = []
     const text = typeof payload === "string" ? payload : JSON.stringify(payload)
     const r = await inProcess(() => main(() => text), {
       cwd: repo,
-      env: { ORCH_DIR: undefined },
+      env: { ORCH_DIR: undefined, ...env },
       runner: runnerFor(scene, calls),
     })
     assert.deepEqual(r.spawned, [], r.spawned.map((argv) => argv.join(" ")).join("\n"))
@@ -162,6 +162,32 @@ describe("worktree-create", () => {
     assert.match(r.stderr, /orca 로 만들지 못해 git 으로 만든다 \(path=None\)/)
     const add = r.calls.find((call) => gitArgs(call)[0] === "worktree" && gitArgs(call)[1] === "add")
     assert.deepEqual(gitArgs(add ?? { argv: [] }), ["worktree", "add", "-b", "worktree-probe", target, "HEAD"])
+  })
+
+  test("orca 가 옵션을 거절하면 git 으로 만들고, 거절을 기록하지 못해도 결과가 같다", async () => {
+    const message = "Unknown flag --no-parent for command: worktree create"
+    const rejected = done(1, JSON.stringify({ ok: false, error: { code: "invalid_argument", message } }))
+    // 실제로 띄운 orca 가 거절한 것과 같은 길로 결과를 낸다
+    const orca = (argv: string[]) => reportFailure(argv, rejected, Infinity)
+    const machine = realpathSync(mkdtempSync(join(tmpdir(), "hook-create-")))
+    trash.push(machine)
+    // 파일 아래에는 폴더를 만들 수 없다
+    const blocked = join(machine, "blocked")
+    writeFileSync(blocked, "")
+    for (const folder of [machine, join(blocked, "machine")]) {
+      const repo = makeRepo(true)
+      const r = await run(repo, { name: "probe", cwd: repo }, { orca }, { ORCH_MACHINE_DIR: folder })
+      assert.equal(r.code, 0, r.stderr)
+      assert.equal(r.stdout, `${orcaSlot(repo, "probe")}\n`)
+      assert.equal(r.stderr, "worktree-create: orca 로 만들지 못해 git 으로 만든다 (path=None)\n")
+      assert.ok(r.calls.some((call) => gitArgs(call)[1] === "add"))
+    }
+    const rows = JSON.parse(readFileSync(join(machine, "orca-rejected-flags.json"), "utf8")) as { command: string; flag: string }[]
+    assert.deepEqual(
+      rows.map(({ command, flag }) => [command, flag]),
+      [["worktree create", "--no-parent"]],
+    )
+    assert.equal(readFileSync(blocked, "utf8"), "")
   })
 
   test("orca 가 없거나 시간을 넘기면 메시지 없이 git 으로 넘어간다", async () => {
