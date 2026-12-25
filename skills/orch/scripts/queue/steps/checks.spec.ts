@@ -18,6 +18,20 @@ test("기준 브랜치를 합쳐 HEAD 가 바뀌면 규칙이 더하는 필수 �
   assert.deepEqual(w.merged(), ["1 new"], both(r))
 })
 
+for (const [what, checks, required, args] of [
+  ["체크 대기 한도", [{ name: "CI", status: "IN_PROGRESS" }], "CI", ["--check-timeout", "5"]],
+  ["나타나지 않은 필수 체크의 한도", CI, "CI,e2e", ["--missing-timeout", "5"]],
+] as const) {
+  test(`${what}에 닿으면 공유 캐시의 옛 체크로 멈추지 않고 새로 읽어 정한다`, async (t) => {
+    const w = stepsWorld(t)
+    const r = await w.run({ 1: pr(1, { statusCheckRollup: checks }) }, "--required", required, ...args, "1")
+    assert.match(r.stdout, /^STOP 1 (체크 대기 5분 초과|진행 중인 체크가 없는데 필수 체크가 5분째)/m, both(r))
+    // 멈춘 뒤 다른 이유를 모으는 조회는 체크를 읽지 않는다
+    const reads = w.calls().filter((line) => line.startsWith("checks.rollup "))
+    assert.match(reads.at(-1) ?? "", /"refresh":true/)
+  })
+}
+
 test("앞지르기에서 체크가 실패한 PR 은 큐에서 빼지 않고 제 차례에 다시 봐, 그 사이 통과했으면 머지한다", async (t) => {
   const w = stepsWorld(t)
   w.before = (method, args) => {
