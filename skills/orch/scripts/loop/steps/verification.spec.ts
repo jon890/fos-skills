@@ -451,7 +451,7 @@ describe("클라우드 지시서에 미리 적은 독립 검증 선택", () => {
 
   // 막는 지적으로 끝난 뒤 닫힌 PR 의 검증 기록
   const blocked = (pr: number) => [request(pr), assign(pr), fail(pr, COMMIT, "r1", "found")]
-  const REASON = /지시서에 필요 없음을 적었지만 .*다른 PR #\d+ .*`orch verification request 2 .*통과한 뒤 `orch queue merge 2`\. 필요 없으면 바로/s
+  const REASON = /지시서에 필요 없음을 적었지만 .*(?:다른 PR #\d+ |연 PR 을 모른다).*`orch verification request 2 .*통과한 뒤 `orch queue merge 2`\. 필요 없으면 바로/s
 
   test("필요 없음은 이 작업의 첫 PR 에만 적는다. 다른 PR 이나 그 검증 기록이 있으면 GitHub 에 묻지 않고 이유와 할 일을 한 번 알린다", async (t) => {
     const LATER = "claude/second"
@@ -475,6 +475,7 @@ describe("클라우드 지시서에 미리 적은 독립 검증 선택", () => {
           putRecord(w.orch, LATER, blocked(3))
         },
       ],
+      ["앞 작업이 PR 번호 없이 끝나, 뒤늦게 연 PR 이 있는지 모른다", (w) => w.records({ startedAt: 2, pr: 2 }, { startedAt: 1, state: "ended", launchedAt: 1, pr: null, prBy: undefined })],
       ["번호를 바꾸기 전의 PR 이 남아 있다", (w) => w.records({ pr: 2, oldPr: { number: 1, branch: LATER } })],
       ["다른 이름의 브랜치로 연 PR 이 열려 있다", (w) => (w.open = [second(BRANCH), own(3, { branch: LATER, body: MARK })])],
       ["같은 브랜치의 다른 PR 이 열려 있다", (w) => (w.open = [second(BRANCH), own(3)])],
