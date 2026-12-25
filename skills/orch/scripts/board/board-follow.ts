@@ -450,7 +450,9 @@ export function followTick(options: FollowOptions): number {
           Object.defineProperty(current.since, item.id, { value: stamp, enumerable: true, configurable: true, writable: true })
         }
       }
-      const ids = new Set(items.map((item) => item.id))
+      // 틱이 보드를 읽은 뒤 인계로 받은 항목의 기록을 지우지 않게 지금 보드로 정한다. 읽기는 보드 잠금을 잡지 않는다.
+      // 항목을 더하는 쪽은 보드를 먼저 쓰고 기록을 적으므로, 이 잠금 안에서 보이는 기록의 항목은 보드에 이미 있다
+      const ids = new Set(readBoard(board).map((item) => item.id))
       for (const id of Object.keys(current.prs)) if (!ids.has(id)) delete current.prs[id]
       for (const id of Object.keys(current.since)) if (!ids.has(id)) delete current.since[id]
     }
