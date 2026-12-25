@@ -36,6 +36,7 @@
 //                  again 이고 설명이 다르면, 다시 정할 예약(ownReservation)의 번호가 아직 유효할 때만 번호를 유지하고 설명과 경로만 바꾼다.
 //                  그 번호가 무효면 새로 정한다. 예약이 여럿인데 againLabel 이 없으면 ReserveRejected 다(새 번호를 잡지 않는다).
 //                  설명이 같은 예약의 번호가 base 최고 이하가 됐거나 다른 브랜치의 열린 PR 이나 다른 예약과 같은 번호면 새로 정한다(renewed).
+//                  outOfOrder(migrations.out_of_order)면 base 최고보다 낮은 것은 무효가 아니고 base 에 같은 번호가 있을 때만 무효다.
 //                  예약의 경로가 이번에 받은 폴더와 종류로 만든 경로와 다르면(SQL 로 받고 Java 로 다시 부름) 새로 정한다(renewed).
 //                  새로 정할 때는 base 최고, 열린 PR 이 더한 그 모듈 파일, 다시 정하는 예약을 뺀 남은 예약을 모두 센다.
 //                  같은 브랜치의 열린 PR 파일도 세되, 다시 정하는 예약과 같은 (모듈, 번호)인 마이그레이션이나 같은 경로의 ADR 하나는 뺀다.
@@ -44,7 +45,7 @@
 //   - prune        gone 이 true 인 항목만 지운다. null(판정 못 함)과 false 는 남긴다. 지우면 그 번호가 다시 나가기 때문이다
 
 import { isObject } from "../../core/json.ts"
-import { compareVersion } from "./auto-merge.ts"
+import { blockedByBase, compareVersion, sameVersion } from "./auto-merge.ts"
 import type { Migration } from "./auto-merge.ts"
 import { adrDateName, adrDirs, adrFileNumber } from "../../core/reservations.ts"
 import { savedText, saveText } from "../fs.ts"
@@ -264,10 +265,6 @@ export function nextVersion(module: string, taken: Migration[]): { version: numb
   return { version: [next], label: `V${next}` }
 }
 
-function same(a: { module: string; version: number[] }, b: { module: string; version: number[] }): boolean {
-  return a.module === b.module && compareVersion(a.version, b.version) === 0
-}
-
 // 다시 정할 예약. again 에 옛 번호(label)를 주면 그 브랜치와 모듈에서 그 번호의 예약이다. 없거나 둘 이상이면 ReserveRejected 다.
 // 번호가 없으면 설명이 같은 항목이다. again 이고 설명이 다르면, 그 브랜치와 모듈의 예약이 하나일 때만 그 항목이다.
 // 여럿이면 어느 파일을 바꿀지 정하지 않고 ReserveRejected 로 후보 번호를 보인다. 새 번호를 잡으면 쓰지 않는 예약이 남기 때문이다.
@@ -405,6 +402,8 @@ export function choose(input: {
   baseMax: Migration | null
   // 기준 브랜치의 그 모듈 파일 전부. 날짜 꼴은 최고만 보면 더 낮은 날의 같은 설명을 놓친다. 없으면 baseMax 만 본다.
   baseFiles?: Migration[]
+  // migrations.out_of_order. true 면 예약의 번호가 base 최고보다 낮아도 유효하고, baseFiles 에 같은 번호가 있을 때만 무효다. ADR 에는 주지 않는다
+  outOfOrder?: boolean
   open: { branch: string; migrations: Migration[] }[]
   reservations: Reservation[]
 }): { reservation: Reservation; reused: boolean; renewed: boolean; list: Reservation[] } {
@@ -458,11 +457,15 @@ export function choose(input: {
     }
     return { reservation, reused: false, renewed: mine !== null && !input.again, list: [...rest, reservation] }
   }
+  // 예약의 번호가 무효인가. base 가 막거나 다른 브랜치의 열린 PR 이나 다른 예약과 같다
+  const invalid =
+    mine !== null &&
+    (blockedByBase(mine, baseFiles, input.outOfOrder === true) !== null ||
+      open.some((o) => o.branch !== branch && o.migrations.some((m) => sameVersion(m, mine))) ||
+      rest.some((r) => sameVersion(r, mine)))
   // 설명만 바뀐 --again. 번호가 아직 이 브랜치 것이면 유지하고 경로의 설명만 바꾼다. 무효면 아래 재배정으로 내려간다.
   if (mine && input.again && mine.name !== name && reservationDir(mine.path) === input.dir.replace(/\/+$/, "") && sameFileKind(mine.path, kind)) {
-    const stale = base !== null && compareVersion(mine.version, base.version) <= 0
-    const clash = open.some((o) => o.branch !== branch && o.migrations.some((m) => same(m, mine))) || rest.some((r) => same(r, mine))
-    if (!stale && !clash) {
+    if (!invalid) {
       const keepAdrPrefix = kind === "adr" ? Boolean(adrFileNumber(mine.path)?.prefix) : undefined
       const reservation: Reservation = { ...mine, name, path: migrationPath(input.dir, mine.label, name, kind, keepAdrPrefix) }
       return { reservation, reused: false, renewed: false, list: [...rest, reservation] }
@@ -470,18 +473,16 @@ export function choose(input: {
   }
 
   if (mine && !input.again) {
-    const stale = base !== null && compareVersion(mine.version, base.version) <= 0
     const keepAdrPrefix = kind === "adr" ? Boolean(adrFileNumber(mine.path)?.prefix) : undefined
     const moved = mine.path !== migrationPath(input.dir, mine.label, name, kind, keepAdrPrefix)
-    const clash = open.some((o) => o.branch !== branch && o.migrations.some((m) => same(m, mine))) || rest.some((r) => same(r, mine))
-    if (!stale && !clash && !moved) return { reservation: mine, reused: true, renewed: false, list: reservations }
+    if (!invalid && !moved) return { reservation: mine, reused: true, renewed: false, list: reservations }
   }
 
   const taken: Migration[] = base ? [base] : []
   let skippedOwn = false
   for (const o of open) {
     for (const m of o.migrations) {
-      if (!skippedOwn && mine && o.branch === branch && (kind === "adr" ? m.path === mine.path : same(m, mine))) {
+      if (!skippedOwn && mine && o.branch === branch && (kind === "adr" ? m.path === mine.path : sameVersion(m, mine))) {
         skippedOwn = true
         continue
       }
