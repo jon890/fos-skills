@@ -157,6 +157,26 @@ describe("머지 판정과 기본 정리", () => {
       assert.ok(existsSync(join(specs, "spec-nopr-old2.md")))
     })
 
+    test("PR 을 읽지 못했거나, 같은 이름의 다른 저장소 PR 만 머지됐거나, 로컬 브랜치가 머지된 끝점과 다르면 지시서를 남긴다", async () => {
+      const { specs, trash } = setup()
+      const old = new Date(Date.now() - 4 * 86_400_000)
+      const spec = (branch: string, stamp?: Date) => {
+        const file = join(specs, `spec-${branch}.md`)
+        writeFileSync(file, `브랜치: \`${branch}\`\n`)
+        if (stamp) utimesSync(file, stamp, stamp)
+        return file
+      }
+      const pr = (branch: string, state: string, isCrossRepository = false) => ({ number: 31, state, headRefOid: "a".repeat(40), headRefName: branch, isCrossRepository })
+      fx.ghRaw["unread"] = "null"
+      fx.ghRaw["forked"] = JSON.stringify([pr("forked", "MERGED", true)])
+      fx.ghRaw["both-ways"] = JSON.stringify([pr("both-ways", "MERGED"), pr("both-ways", "CLOSED")])
+      fx.prs["again"] = ["MERGED", "a".repeat(40)]
+      git("-C", fx.repo, "update-ref", "refs/heads/again", "origin/main")
+      const kept = [spec("unread", old), spec("forked"), spec("both-ways"), spec("again", old)]
+      const out = await runSweep(sweepArgs(trash, ["--apply"]))
+      for (const file of kept) assert.ok(existsSync(file), `${file}\n${out}`)
+    })
+
     test("보존 기한이 지난 지시서도 worker 띄우기를 기다리는 동안은 남긴다", async () => {
       const { specs, trash } = setup()
       const old = new Date(Date.now() - 4 * 86_400_000)
@@ -528,6 +548,17 @@ describe("머지 판정과 기본 정리", () => {
     const out = await runSweep(["--run", "run_x", "--apply"])
     exists(path, out)
     has(out, "살아 있는 worker ctx_s")
+    lacks(calls(), "terminal close")
+  })
+
+  test("경로를 모르는 살아 있는 worker 가 그 워크트리의 터미널을 쓰면 머지됐어도 닫지 않고 남긴다", async () => {
+    const path = worktree("busy-terminal")
+    squashMerge("busy-terminal", path)
+    fx.allWorkers = [{ runId: "run_other", dispatchId: "ctx_busy", dispatchStatus: "running", agentTerminalHandle: "term_busy" }]
+    fx.terminals = [{ handle: "term_busy", worktreePath: path }]
+    const out = await runSweep(["--apply"])
+    exists(path, out)
+    has(out, "ctx_busy")
     lacks(calls(), "terminal close")
   })
 

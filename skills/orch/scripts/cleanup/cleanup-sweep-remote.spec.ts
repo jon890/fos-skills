@@ -83,6 +83,7 @@ describe("끝난 dispatch 의 user_takeover 터미널 (--close-own-taken-over)",
   const cases: Record<string, TakeOver> = {
     "other-run": { otherRun: true },
     running: { row: { dispatchStatus: "dispatched", workerState: "ready" } },
+    failed: { row: { dispatchStatus: "failed", workerState: "failed", projection: { stage: { detail: "settled" } } } },
     "other-reason": { row: { resource: { retainedReason: "external_terminal" } } },
     agent: { entry: { agentIdentity: "claude" } },
     child: { child: true },
@@ -394,6 +395,15 @@ describe("원격 브랜치 정리 (--remote-branches)", () => {
     assert.ok(remoteBranches().has("feat-lb"), out)
   })
 
+  test("남은 로컬 브랜치를 읽지 못하면 쓰는 브랜치인지 몰라 아무것도 지우지 않고 2 로 끝난다", async () => {
+    closedPr("feat-lb", remoteOnly("feat-lb"), "MERGED")
+    const run = fx.git.run.bind(fx.git)
+    fx.git.run = (args, call) => (args.includes("--format=%(refname:short)%00%(upstream)") ? { code: 128, stdout: "", stderr: "fatal: 읽을 수 없다\n", timedOut: false } : run(args, call))
+    const out = await runSweep(["--remote-branches", "--apply"], { code: 2 })
+    has(out, "원격 브랜치 정리 건너뜀: 로컬 브랜치를 읽지 못했다")
+    assert.ok(remoteBranches().has("feat-lb"), out)
+  })
+
   test("열린 PR 이 limit 만큼 읽히면 목록이 잘렸을 수 있어 건너뛰고 2 로 끝난다", async () => {
     closedPr("feat-many", remoteOnly("feat-many"), "MERGED", { number: 9 })
     fx.openHeads = Array.from({ length: 1000 }, (_, i) => `open-${i}`)
@@ -574,6 +584,19 @@ describe("머지 없이 CLOSED 가 된 PR 의 터미널", () => {
     has(done.stderr, "내 PR 의 작성자를 정하지 못해")
     lacks(calls(), "terminal close")
     lacks(calls(), "worker-release")
+  })
+
+  test("다른 Run 의 worker 가 이어 쓰는 터미널이거나 끝났는지 모르는 dispatch 가 있으면 CLOSED PR 의 터미널을 닫지 않는다", async () => {
+    const path = closedWorktree("closed-shared")
+    fx.allWorkers = [{ runId: "run_other", dispatchId: "ctx_o", dispatchStatus: "completed", agentTerminalHandle: "term_c" }]
+    const shared = await runSweep(["--run", "run_x", "--apply"])
+    exists(path, shared)
+    lacks(calls(), "terminal close")
+    fx.allWorkers = []
+    fx.workers.push({ dispatchId: "ctx_unsure", dispatchStatus: "dispatched", workerState: "abandoned", resource: { worktreeId: `x::${path}` } })
+    const unsure = await runSweep(["--run", "run_x", "--remove-kept", path, "--apply"])
+    exists(path, unsure)
+    lacks(calls(), "terminal close")
   })
 
   test("--run 이 없으면 CLOSED PR 의 터미널을 닫지 않는다", async () => {
