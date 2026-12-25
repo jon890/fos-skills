@@ -17,12 +17,12 @@
 // 테스트 프로세스와 그 자식은 ORCH_MACHINE_DIR 로 폴더를 받았을 때만 읽고 쓴다. 가짜 orca 의 거절이 실제 머신 폴더에 남지 않게 하려는 것이다.
 
 import { mkdirSync, readFileSync } from "node:fs"
+import { homedir } from "node:os"
 import { dirname, join } from "node:path"
 import { withFileLock } from "../../../../modules/file-lock.ts"
 import { writeFileAtomic } from "../../../../modules/kit/atomic-write.ts"
 import { isTestProcess } from "../../../../modules/kit/real-home-guard.ts"
 import { objectOr } from "../core/json.ts"
-import { machineDir } from "./machine/machine.ts"
 import { parseRejectedFlags, type RejectedFlag } from "./orca-rejected-flags.schema.ts"
 import type { RunResult } from "./proc.ts"
 
@@ -37,7 +37,7 @@ export type Rejection = Pick<RejectedFlag, "command" | "flag" | "remote" | "pass
 
 function rejectedFile(): string | null {
   if (!process.env.ORCH_MACHINE_DIR && isTestProcess(process)) return null
-  return join(machineDir(), "orca-rejected-flags.json")
+  return join(process.env.ORCH_MACHINE_DIR || join(homedir(), ".cache", "orch"), "orca-rejected-flags.json")
 }
 
 function invalidArgument({ stdout, stderr }: RunResult): string {
