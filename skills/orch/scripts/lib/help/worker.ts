@@ -331,7 +331,10 @@ const LAUNCH_RULES: NextRule[] = [
   [/^LAUNCH-WAITING-PERSON /, TRUST],
   [/^START-FAIL [\s\S]*agent-trust-workspace/, TRUST],
   [/^START-FAIL [\s\S]*agent-update-prompt/, `\`orca terminal read\` 로 화면을 보고 업데이트를 건너뛰는 선택지를 고른 뒤 사용자에게 알린다. ${REJOIN}`],
-  [/^START-FAIL [\s\S]*agent-hooks-review-prompt/, `사용자에게 그 Codex 홈에서 hook 을 검토하게 한다. 대신 신뢰하지 않는다. ${REJOIN}. 기다리지 않으려면 같은 등급의 claude 로 다시 띄운다`],
+  [
+    /^START-FAIL [\s\S]*agent-hooks-review-prompt/,
+    `사용자에게 그 Codex 홈에서 hook 을 검토하게 한다. 대신 신뢰하지 않는다. ${REJOIN}. 기다리지 않으려면 \`orch routing models --limits\` 의 대체 순서에 있는 claude 로 다시 띄운다`,
+  ],
   [
     /^START-FAIL [\s\S]*consumer_fenced/,
     "launch 에 `--run <Run>` 을 붙여 다시 부른다. `--name` 으로 띄웠으면 워크트리가 이미 있으므로 `--name`, `--base` 대신 `--worktree <만든 경로>` 를 준다. 그래도 거절되면 다른 터미널이 그 Run 을 쥔 것이다. `orca orchestration run-list` 로 살아 있는 다른 Run 을 보고, `run-use` 가 그 Run 들의 메일을 끊는다고 알려 사용자가 고른 뒤에만 `orca orchestration run-use --id <Run>` 을 부른다",

@@ -73,7 +73,7 @@
 //        직접 고른 모델(후보 밖:)에도 한도 검사를 한다. 세대 고정 규칙은 원래 모델에만 적용한다.
 //        codex 후보는 그 계정 홈에서 `codex app-server` 의 hooks/list 로 신뢰를 기다리는 hook(untrusted, modified)이 있는지 본다(lib/accounts/codex-hook-trust.ts).
 //        있으면 설치된 플러그인과 그 홈 hooks.json 의 hook 을 먼저 신뢰로 기록하고(keepHookTrust, HOOK-* 줄을 stdout 에 낸다) 다시 읽는다.
-//        그래도 남으면 codex 가 「Hooks need review」 에서 멈추므로 codex 후보를 빼고 같은 등급의 다음 후보로 바꾸며, 경고 한 줄에 사람이 신뢰를 고를 방법을 적는다.
+//        그래도 남으면 codex 가 「Hooks need review」 에서 멈추므로 codex 후보를 빼고 한도 표의 `same` 칸 순서에서 다음 후보로 바꾸며(등급이 낮은 모델도 있다. usage-limit 스펙 DECISION7), 경고 한 줄에 사람이 신뢰를 고를 방법을 적는다.
 //        기록에는 candidateOverride 의 이유로 남긴다. 다른 후보가 없으면 1 로 멈춘다. 상태를 읽지 못하면 codex 를 그대로 띄운다.
 //     0-1. 최종 모델과 effort 를 검사한다. relaunch-worker 는 abandon 전에 launch-worker --preflight 를 불러 같은 검사를 한다.
 //     0-2. --agent claude 면 지금 선택된 Orca 의 Claude 프로필에 plugins 링크와 settings.json 이 있는지 본다(lib/accounts/claude-profile.ts).
@@ -1095,7 +1095,7 @@ export function decideSettings(
     if (late.length && !lower.some((candidate) => candidate.agent !== "grok" && usable(candidate))) yield* late
   }
   // Codex 는 신뢰를 기다리는 hook 이 있으면 시작 화면에서 멈춘다. 믿을 출처의 hook 은 먼저 신뢰로 기록하고(lib/accounts/codex-hook-trust.ts 의 keepHookTrust),
-  // 그래도 남으면 codex 후보를 빼고 같은 등급의 다른 제공자로 띄운다
+  // 그래도 남으면 codex 후보를 빼고 한도 표의 `same` 칸 순서에서 다음 제공자로 띄운다. 그 칸에는 등급이 낮은 모델도 있다
   let hookTrust: HookTrust | null = null
   const hooksPending = (candidate: Candidate): boolean => {
     if (remote || candidate.agent !== "codex") return false
@@ -1121,7 +1121,7 @@ export function decideSettings(
     const home = codexHome("codex")?.home ?? "~/.codex"
     const pendingText = pendingSummary(hookTrust!.pending)
     const advice = `사람이 CODEX_HOME="${home}" codex 를 한 번 열어 「Hooks need review」 에서 hook 을 검토하고 신뢰를 고르면 다시 codex 로 띄운다`
-    if (others.length === 0) return reject(`Codex 계정 홈의 hook 이 신뢰를 기다려(${pendingText}) codex 가 시작 화면에서 멈춘다. 같은 등급에 다른 제공자가 없다. ${advice}`, 1)
+    if (others.length === 0) return reject(`Codex 계정 홈의 hook 이 신뢰를 기다려(${pendingText}) codex 가 시작 화면에서 멈춘다. 한도 표의 순서에 대신 띄울 Claude 모델이 없다. ${advice}`, 1)
     ;[start] = others
     rest = () => all.filter((c) => c !== start)
     hookReason = `Codex hook 신뢰 대기: ${pendingText}`
@@ -2713,7 +2713,7 @@ async function executeMain(argv: string[], execute: typeof runAsync, admission: 
       }
       if (output.includes("agent-hooks-review-prompt")) {
         err(
-          "Codex 가 hook 신뢰 확인 화면에서 멈췄다. 그 계정 홈의 어떤 플러그인이든 hook 이 바뀌면 다시 묻는다. 사람이 그 홈으로 codex 를 한 번 열어 hook 을 검토하고 신뢰를 고르기 전까지는 같은 등급 claude 로 띄운다",
+          "Codex 가 hook 신뢰 확인 화면에서 멈췄다. 그 계정 홈의 어떤 플러그인이든 hook 이 바뀌면 다시 묻는다. 사람이 그 홈으로 codex 를 한 번 열어 hook 을 검토하고 신뢰를 고르기 전까지는 한도 표의 대체 순서에 있는 claude 로 띄운다",
         )
       }
       const { code, message } = startErrorFields(result.stdout)
