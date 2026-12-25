@@ -14,6 +14,7 @@ import { readKeys } from "../../core/config-zone.ts"
 import { botLogin } from "../../core/config-keys.ts"
 import { autoMergeConfig, DEFAULT_REVIEW_MAX_ROUNDS, VACATED_UNREAD, watchedDirs } from "../../core/auto-merge.ts"
 import { actionsIds, checkName, currentChecks, FAILED_CONCLUSIONS, FAILED_STATES, hasCancelled, headCheckRows, rollupMissesCompletedRun, rulesRequire } from "../../core/checks.ts"
+import type { PrAuthor } from "../../core/auto-merge.ts"
 import type { RequiredRule } from "../../core/config-keys.ts"
 import { cleanLog } from "../../core/ci-log.ts"
 import { isUserDecision } from "../../core/decisions.ts"
@@ -83,6 +84,9 @@ type RestReads = {
 export type ReadOptions = {
   // 이미 읽은 값이나 그 값을 읽는 함수. 함수는 core 가 그 값을 달라고 할 때만 불리고, undefined 를 돌려주면 여기의 방법으로 읽는다
   known?: Known
+  // 봇 PR 단계가 준다(loop/steps/bot-prs.ts). 열린 PR 목록에서 읽은 작성자와, 같은 HEAD 에서 전에 확인한 섞인 커밋이다. 있으면 조회하지 않는다
+  author?: PrAuthor
+  foreignCommits?: ForeignCommits
   // 머지 큐와 머지 전 검사가 준다(queue/steps/rest.ts)
   rest?: RestReads
   // gh 조회의 cwd. 머지 큐는 --repo 값을 그대로 넘긴다. 없으면 target.repo 다
@@ -584,6 +588,7 @@ const READERS: { [K in FactName]: (c: ReadContext) => Fact<Facts[K]> | Promise<F
   },
   // gh 는 GitHub App 작성자를 login `app/<이름>`, is_bot true 로 준다. 계정 종류가 없으면 사람으로 본다
   author(c) {
+    if (c.read.author) return { ok: true, value: c.read.author }
     const got = github().pulls.view(c.target.number, "author", { cwd: c.read.ghRepo ?? c.target.repo })
     const author = got.ok ? (got.value as { author?: unknown } | null)?.author : null
     if (!isObject(author) || typeof author.login !== "string" || !author.login) return fail(`#${c.target.number} 의 작성자 조회 실패`)
@@ -591,6 +596,7 @@ const READERS: { [K in FactName]: (c: ReadContext) => Fact<Facts[K]> | Promise<F
   },
   // author 가 건너뜀을 인정할 봇일 때만 core 가 달라고 한다. 봇 이름의 꼴은 REST 의 커밋 작성자와 같게 맞춘다(lib/github/rest-pr.ts 의 authorOf)
   foreignCommits(c) {
+    if (c.read.foreignCommits) return { ok: true, value: c.read.foreignCommits }
     const { repo, number, head, base, host, slug } = c.target
     const known = c.snapshot.facts.author
     if (!known?.ok) return fail(`#${number} 의 작성자 없이 커밋을 물었다`)
