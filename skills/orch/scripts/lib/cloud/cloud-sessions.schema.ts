@@ -41,9 +41,11 @@ export type CloudOrder = {
   outcome: OrderOutcome
   // 사람이 읽을 결과
   result: string
+  // 이 지시에 앞서 실제로 보냈거나 갔는지 모르는 마지막 지시의 시각(ms). 이 지시가 실패해도 남는다. 없으면 앞서 보낸 것이 없거나 이 칸이 생기기 전의 기록이다
+  priorSentAt?: number
 }
 
-export type CloudProblem = Omit<CloudOrder, "kind"> & {
+export type CloudProblem = Omit<CloudOrder, "kind" | "priorSentAt"> & {
   // 보낼 때의 PR HEAD
   head: string
   // 이 문제를 보낸 횟수
@@ -226,7 +228,7 @@ function valid(row: unknown): row is CloudRecord {
     optional((by) => BASES.includes(by))(row.prBy) &&
     optional(time)(row.boardPr) &&
     optional((old) => isObject(old) && time(old.number) && text(old.branch))(row.oldPr) &&
-    optional((order) => sentOrder(order) && isObject(order) && text(order.kind))(row.order) &&
+    optional((order) => sentOrder(order) && isObject(order) && text(order.kind) && optional(time)(order.priorSentAt))(row.order) &&
     each(problem)(row.problems) &&
     each(pass)(row.passes) &&
     texts(row.answered) &&

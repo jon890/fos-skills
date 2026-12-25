@@ -52,14 +52,25 @@ export const resend = (repo: string, row: CloudRecord): string => sendText(repo,
 // 시작한 뒤 멈춘 것으로 의심하는 세션에 이어서 하라고 보낸다. 결과는 resend 와 같다
 export const nudge = (repo: string, row: CloudRecord): string => sendText(repo, row, nudgeText(row.branch)).result
 
-// 추가 지시를 보낸다. 보내기 전에 기록하고 결과를 뒤에 채운다. 기록에는 본문을 남기지 않는다
+// 추가 지시를 보낸다. 보내기 전에 기록하고 결과를 뒤에 채운다. 기록에는 본문을 남기지 않는다.
+// 기록을 덮기 전에 앞서 보낸 시각을 priorSentAt 으로 옮긴다. 이 지시가 실패해도 멈춘 PR 확인(loop/steps/stuck-prs.ts)이 그 시각을 센다
 export function sendOrder(repo: string, row: CloudRecord, kind: OrderKind, text: string): SendResult {
   const at = Date.now()
-  updateCloudRecord(repo, row.id, (entry) => void (entry.order = { kind, at, outcome: "unknown", result: INTERRUPTED }))
+  let prior: number | undefined
+  updateCloudRecord(repo, row.id, (entry) => {
+    prior = entry.order?.outcome === "failed" ? entry.order.priorSentAt : entry.order?.at
+    entry.order = { kind, at, outcome: "unknown", result: INTERRUPTED, ...(prior === undefined ? {} : { priorSentAt: prior }) }
+  })
   const sent = sendText(repo, row, `${ORDER_HEAD}\n\n${text}`)
   if (sent.outcome === "failed" && row.account === undefined) sent.result += ". 시작한 계정의 기록이 없어 지금 설정한 계정을 썼다"
   updateCloudRecord(repo, row.id, (entry) => {
-    if (entry.order?.at === at && entry.order.kind === kind) Object.assign(entry.order, sent)
+    if (!entry.order) return
+    if (entry.order.at === at && entry.order.kind === kind) Object.assign(entry.order, sent)
+    // 보내는 사이 다른 지시가 기록을 덮었으면, 결과를 모르던 이 시각이 보낸 시각으로 옮겨져 있다. 실패했으니 그 앞의 시각으로 되돌린다
+    else if (sent.outcome === "failed" && entry.order.priorSentAt === at) {
+      if (prior === undefined) delete entry.order.priorSentAt
+      else entry.order.priorSentAt = prior
+    }
   })
   return sent
 }

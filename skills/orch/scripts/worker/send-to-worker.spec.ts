@@ -2260,6 +2260,26 @@ describe("클라우드 작업에 보내기", () => {
     assert.match(cloudLine(row()), / 마지막 지시 메인 \S+Z 갔는지 모름\(/)
   })
 
+  lockTest("보내지 못한 지시는 앞서 보낸 시각을 남기고, 보내는 사이 다른 지시가 기록을 덮어도 실패한 시각은 남기지 않는다", async () => {
+    put()
+    assert.equal((await cloud("--body", "첫째")).code, 0)
+    const first = row().order!.at
+    assert.ok(!("priorSentAt" in row().order!))
+    reply = { code: 1, stdout: "", stderr: "Error: archived", timedOut: false }
+    assert.equal((await cloud("--body", "둘째")).code, 1)
+    assert.deepEqual([row().order?.outcome, row().order?.priorSentAt], ["failed", first])
+    assert.match(cloudLine(row()), / 마지막 지시 메인 \S+Z 보내지 못함\(/)
+    // 셋째를 보내는 사이 루프가 넷째를 적었다. 셋째는 그때 결과를 몰라 보낸 시각으로 적혔다
+    const extra = world.extra!
+    world.extra = (argv, opts) => {
+      const got = extra(argv, opts)
+      if (argv[0] === "claude") editCloudRecords(world.repo, ([one]) => void (one.order = { kind: "ci", at: one.order!.at + 1, outcome: "unknown", result: "", priorSentAt: one.order!.at }))
+      return got
+    }
+    assert.equal((await cloud("--body", "셋째")).code, 1)
+    assert.deepEqual([row().order?.kind, row().order?.priorSentAt], ["ci", first])
+  })
+
   lockTest("담당 저장소의 작업은 메인 저장소에서 --repo 없이 부르면 찾아 보내고, --repo 는 사용법 오류다", async () => {
     const hub = world.addRepo("hub")
     world.config({ pipeline: { main_repos: [world.repo] } }, hub)

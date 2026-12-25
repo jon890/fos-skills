@@ -135,7 +135,7 @@ test("시작 확인 칸이 없는 옛 기록을 그대로 읽고, 칸의 형식�
   Object.assign(filled, {
     branchHead: { sha: "abc", at: 1 },
     account: "id",
-    order: { kind: "main", at: 1, outcome: "sent", result: "글을 보냈다" },
+    order: { kind: "main", at: 2, outcome: "failed", result: "보내지 못했다", priorSentAt: 1 },
     problems: { review: { head: "abc", count: 1, at: 1, outcome: "unknown", result: "", threads: ["T1"], unread: ["T2"], sentAt: { T1: 1 } } },
     passes: { ci: { head: "abc", at: 1, mark: "", why: "취소", unread: "이유" } },
     openCheckedAt: 1,
@@ -152,6 +152,7 @@ test("시작 확인 칸이 없는 옛 기록을 그대로 읽고, 칸의 형식�
     { account: 1 },
     { answered: [1] },
     { order: { kind: "main" } },
+    { order: { kind: "main", at: 2, outcome: "failed", result: "", priorSentAt: "1" } },
     { problems: { ci: { count: 1 } } },
     { boardPr: "3" },
     { oldPr: { number: 3 } },
