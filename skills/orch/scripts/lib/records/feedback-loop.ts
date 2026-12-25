@@ -267,7 +267,8 @@ export function collectFeedback(repos = feedbackRepos(), trash = feedbackTrash()
     if (blocked) return { key: blocked, found: null, unread: true }
     // 폴더가 하나면 지나온 후보가 곧 적힌 대표다. 서로 가리키는 중복으로 끝낸다
     if (live.length && named.length === 1) return pick(live[0])
-    for (const folder of named) {
+    const passed = (folder: FeedbackFolder) => seen.has(`${folder.repo.name}/${slug}`)
+    for (const folder of [...named.filter((row) => !passed(row)), ...named.filter(passed)]) {
       const found = fromTrash(folder, name, slug)
       if (found) return { key: `${folder.repo.name}/${slug}`, found, unread: false }
     }
