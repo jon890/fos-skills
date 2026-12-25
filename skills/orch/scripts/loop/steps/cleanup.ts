@@ -8,6 +8,7 @@
 //     `APPROVAL-EXPIRED <카드 id> <Run> <제목>` 줄(lib/cleanup/folder-retention.ts 의 expireApprovals)은 그 카드의 Run 에 APPROVAL-EXPIRED 알림으로 옮긴다.
 //     모아 보내는 종류다(lib/coordinator/notice-digest.ts). 같은 카드는 한 번만 보내고(approval-expired.schema.ts),
 //     보낸 지 EXPIRED_KEEP_DAYS(승인 파일의 기록 보관 기간과 같은 7일)가 지난 항목은 같은 단계에서 지운다.
+//     공개 지식 카드는 직접 다시 올리지 말라고 적고, 루프가 다시 묻지 않는 경우의 할 일은 loop.log 의 줄에서 보게 한다(expiredNext).
 //     루프는 승인 모듈을 가져오지 않는다(tests/structure/board-approval-docs.spec.ts)
 //
 // 잠자기: 정리가 0 이 아니게 끝났는데 그동안 벽시계가 단조 시계(hrtime)보다 SLEEP_GAP_MS 넘게 더 갔으면 Mac 이 잠든 것으로 본다(sweepVerdict).
@@ -90,6 +91,14 @@ function relayFinishMissing(repo: string, stdout: string, run: string | null): v
   }
 }
 
+// 공개 지식의 게시 카드 id(lib/records/knowledge-public-review.ts 의 cardId)
+const PUBLIC_CARD = /^knowledge-public-[0-9a-f]{8}$/
+
+function expiredNext(id: string): string {
+  if (!PUBLIC_CARD.test(id)) return "아직 필요하면 카드를 다시 올린다"
+  return "이 카드는 직접 다시 올리지 않는다. 승인했던 카드는 상주 루프가 새 카드로 다시 묻지만, 이미 한 번 새로 올린 원고면 새 카드를 올리지 않는다. orch paths state/loop.log 가 내는 파일에서 그때는 KNOWLEDGE-PUBLIC-CLOSED 줄에 적힌 할 일을 따르고, 고치기를 눌렀던 카드는 KNOWLEDGE-PUBLIC-REVISE 줄의 의견을 따른다"
+}
+
 // lib/cleanup/folder-retention.ts 의 expireApprovals 가 낸 APPROVAL-EXPIRED 줄을 카드의 Run 에 알린다. 같은 카드 id 는 한 번만 보낸다
 export function relayApprovalExpired(repo: string, stdout: string, nowMs = Date.now()): void {
   const found = lines(stdout)
@@ -109,7 +118,7 @@ export function relayApprovalExpired(repo: string, stdout: string, nowMs = Date.
   for (const [, id, run, title] of found) {
     if (Object.hasOwn(seen, id)) continue
     try {
-      sendNotice("APPROVAL-EXPIRED", null, `승인 카드 ${id}(${title})는 누른 뒤 확인 단계 없이 기한이 지나 정리가 닫았다. 아직 필요하면 카드를 다시 올린다`, run, repo)
+      sendNotice("APPROVAL-EXPIRED", null, `승인 카드 ${id}(${title})는 누른 뒤 확인 단계 없이 기한이 지나 정리가 닫았다. ${expiredNext(id)}`, run, repo)
       seen[id] = new Date(nowMs).toISOString()
       changed = true
     } catch (e) {

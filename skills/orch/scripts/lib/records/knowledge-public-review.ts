@@ -8,6 +8,7 @@
 //   4. 카드   원고를 content-preview 로 그려 post 카드를 올린다. 카드 버전, 미리보기 해시, 원고 해시를 묶는다
 //   5. 승인   승인 소비 전에 예정 게시 버전과 해시를 적고 카드를 쓴다. 재시작하면 소비 기록과 미리보기 해시로 같은 작업만 잇는다
 //             카드가 원고와 어긋나면 원고 버전마다 한 번 새 카드를 올린다. 거절하거나 취소한 카드는 이유와 할 일만 한 번 남긴다
+//             누른 답을 처리하지 못한 채 기한이 지나 닫힌 카드는 취소가 아니다. 승인이면 새 카드로 다시 묻고, 고치기면 적은 의견을 그대로 따른다
 // 원격 호출(git, GitHub, 카드)은 잠금 밖에서 하고, 결과는 처리 기록 잠금 안에서 rev 를 대조해 쓴다.
 
 import { splitNext, withNext } from "../help/next.ts"
@@ -290,8 +291,18 @@ export function previewMarkdown(draft: Draft): string {
 type CardNotes = { reissued?: boolean; told?: string; answered?: number; missed?: boolean }
 const notesOf = (draft: Draft): Draft & CardNotes => draft
 
-// 원고와 어긋나 새로 올릴 카드인지. 미리보기 해시를 비워 두어, 새 카드를 올리기 전에 옛 카드가 승인돼도 원고와 맞지 않는다
+// 원고와 어긋나거나 승인의 기한이 지나 새로 올릴 카드인지. 미리보기 해시를 비워 두어, 새 카드를 올리기 전에 옛 카드가 승인돼도 원고와 맞지 않는다
 const isVoid = (card: Draft["card"]): boolean => card?.previewSha === ""
+
+// 누른 답을 처리하지 못한 채 기한이 지나 정리가 닫은 카드(applyExpire)에서 사용자가 눌렀던 것. 그 밖의 카드는 null 이다.
+// 직접 취소는 열린 카드만 닫아 press 가 없다. 이유 글이 expired 여도 여기서 갈린다
+function expiredPress(card: Approval): "approve" | "revise" | null {
+  if (card.state !== "cancelled" || card.reason !== "expired" || !card.press) return null
+  return card.press.action === "decline" ? null : card.press.action
+}
+
+// 새 카드로 덮지 않을 답이 있는지. 기한이 지난 승인은 거절이 아니라서 새 카드로 다시 묻는다
+const hasAnswer = (card: Approval): boolean => isAnswered(card) && expiredPress(card) !== "approve"
 
 // 원고가 따를 카드. 새로 올릴 차례인 카드는 저장한 버전부터 최신까지에서 사용자가 답한 카드를 최신 카드보다 먼저 본다.
 // 카드를 올린 직후 끊기면 저장한 버전보다 새 카드가 남고, 사용자는 그 카드에 답한다.
@@ -303,9 +314,9 @@ function currentCard(ports: ReviewPorts, draft: Draft & { card: NonNullable<Draf
   const answered = notesOf(draft).answered
   if (answered !== undefined) {
     const seen = cards.find((c) => c.version === answered) ?? null
-    if (!seen || isAnswered(seen)) return seen
+    if (!seen || hasAnswer(seen)) return seen
   }
-  return newestOf(cards.filter((c) => c.version >= version && isAnswered(c))) ?? newestOf(cards)
+  return newestOf(cards.filter((c) => c.version >= version && hasAnswer(c))) ?? newestOf(cards)
 }
 
 const cardsOf = (ports: ReviewPorts, id: string): Approval[] => ports.cards?.(id) ?? [ports.card(id)].filter((c) => c !== null)
@@ -540,8 +551,8 @@ async function keepAnswer(ctx: TickContext, ports: ReviewPorts, key: string, dra
   if (!draft.card || !isVoid(draft.card)) return false
   const card = currentCard(ports, { ...draft, card: draft.card })
   const noted = notesOf(draft).answered
-  if (card && !isAnswered(card)) {
-    // 신호를 보내지 못해 답이 되돌려졌다
+  if (card && !hasAnswer(card)) {
+    // 신호를 보내지 못해 답이 되돌려졌거나, 옛 버전이 기한이 지난 승인을 답으로 적었다
     if (noted !== undefined) note(ctx, key, draft, { answered: undefined })
     return false
   }
@@ -576,7 +587,9 @@ async function cardOne(ctx: TickContext, ports: ReviewPorts, bundle: StoredBundl
   if (!draft || !draft.files.length || (draft.card && !isVoid(draft.card)) || draft.hash === "") return
   if (!draft.card && adoptCard(ctx, ports, bundle.key, draft)) return cardOne(ctx, ports, readStore(ctx.repo).bundles[bundle.key], lines)
   // 바꿀 카드의 버전은 답을 보기 전에 읽는다. 그 뒤에 온 답은 카드를 올릴 때 잠금 안에서 걸린다
-  const ifLatest = draft.card ? ports.card(draft.card.id)?.version : undefined
+  // 기한이 지난 승인은 취소 상태라 버전을 주면 잠금 안에서 거절된다. 닫힌 카드에는 답이 더 올 수 없어 버전 없이 올린다
+  const newest = draft.card ? ports.card(draft.card.id) : null
+  const ifLatest = newest && expiredPress(newest) !== "approve" ? newest.version : undefined
   // 새 카드를 올리기 전에 사용자가 옛 카드에 답했다. 답은 승인 단계가 다룬다
   if (await keepAnswer(ctx, ports, bundle.key, draft, lines)) return
   // 승인을 쓰기 전이거나, 열린 PR 의 내용이 바뀌어 새 승인이 필요할 때만 카드를 올린다
@@ -628,7 +641,7 @@ async function cardOne(ctx: TickContext, ports: ReviewPorts, bundle: StoredBundl
 // line 은 로그에 한 번만 남길 줄이다. 줄을 쓴 뒤에 logged 를 불러야 다음 회차에 되풀이하지 않는다
 export type ApprovalStep = { action: "wait"; why: string; line?: string; logged?: () => void } | { action: "go"; version: number; hash: string } | { action: "revise"; note: string }
 
-// 카드가 원고와 어긋났다. 원고 버전마다 한 번만 새 카드를 올리게 하고, 새 카드도 어긋나면 할 일을 한 번 알린다
+// 카드가 원고와 어긋났거나 승인의 기한이 지났다. 원고 버전마다 한 번만 새 카드를 올리게 하고, 새 카드도 어긋나면 할 일을 한 번 알린다
 function mismatched(ctx: TickContext, key: string, draft: Draft, card: Approval, what: string): ApprovalStep {
   if (isVoid(draft.card)) return { action: "wait", why: "새 카드를 올리기를 기다린다" }
   if (notesOf(draft).reissued) return tellOnce(ctx, key, draft, card, `${what}. 이 원고의 카드는 이미 한 번 새로 올렸다`)
@@ -638,6 +651,8 @@ function mismatched(ctx: TickContext, key: string, draft: Draft, card: Approval,
     // 사용자가 지금 보는 카드의 버전을 적어, 새 카드가 올라온 뒤에도 그 카드의 답을 찾는다
     b.draft.card = { ...b.draft.card, version: card.version, previewSha: "" }
     notesOf(b.draft).reissued = true
+    // 바뀔 카드에 한 알림이다. 남기면 카드 기록이 지워졌을 때 이미 알린 것으로 보고 말없이 멈춘다
+    delete notesOf(b.draft).told
     // 옛 카드로 적어 둔 예정 게시를 되돌린다. 남기면 새 카드를 올리지 못한다
     if (b.publish?.state === "reserved") releasePublish(b)
     b.rev += 1
@@ -646,6 +661,26 @@ function mismatched(ctx: TickContext, key: string, draft: Draft, card: Approval,
   if (!voided) return { action: "wait", why: "원고가 바뀌었다" }
   const why = `${what}. 새 카드를 올린다`
   return { action: "wait", why, line: `KNOWLEDGE-PUBLIC-WAIT ${shortId(key)} ${why}` }
+}
+
+// 새 카드를 이미 한 번 올린 원고의 카드를 누가 같은 내용으로 다시 올렸으면 그 카드를 원고의 카드로 적는다. 적지 않으면 사용자가 그 카드를 승인해도 게시가 멈춘다.
+// 제목(원고 버전)과 미리보기 해시가 적어 둔 것과 같고 미리보기 파일도 그대로일 때만이다. 승인을 쓸 때의 확인은 새로 적은 버전으로 모두 다시 한다.
+// 새 카드를 아직 올릴 수 있는 원고는 바꾸지 않는다. 버전이 다르면 새 카드로 다시 묻는다
+function followAgain(ctx: TickContext, key: string, draft: Draft, card: Approval): boolean {
+  const saved = draft.card
+  if (!saved || isVoid(saved) || !notesOf(draft).reissued) return false
+  // 아직 누르지 않았거나(open) 승인만 한 카드다. 승인은 이유가 null 이다
+  if (card.version <= saved.version || ![null, "아직 누르지 않음"].includes(stateReason(card))) return false
+  if (card.kind !== "post" || card.title !== cardTitle(key, draft)) return false
+  if (card.preview?.sha256 !== saved.previewSha || previewSha(card.preview.path) !== saved.previewSha) return false
+  return updateStore(ctx.repo, (s) => {
+    const b = s.bundles[key]
+    if (!b || !sameCard(b.draft, draft)) return false
+    b.draft.card = { ...b.draft.card, version: card.version }
+    delete notesOf(b.draft).told
+    b.rev += 1
+    return true
+  })
 }
 
 // 카드를 올렸는데 승인 파일에 그 기록이 없다. 답을 알 수 없어 새 카드를 올리지 않으므로, 할 일을 알리지 않으면 이 묶음은 까닭 없이 멈춘 것으로 보인다.
@@ -665,7 +700,7 @@ function missing(ctx: TickContext, key: string, draft: Draft, card: NonNullable<
 
 // 새 카드를 올리지 않는 이유와 할 일. 같은 카드의 같은 이유는 한 번만 알린다
 function tellOnce(ctx: TickContext, key: string, draft: Draft, card: Approval, why: string): ApprovalStep {
-  return tellMark(ctx, key, draft, card, why, `${card.version} ${isAnswered(card) ? card.state : "mismatch"}`)
+  return tellMark(ctx, key, draft, card, why, `${card.version} ${expiredPress(card) ? "expired" : isAnswered(card) ? card.state : "mismatch"}`)
 }
 
 function tellMark(ctx: TickContext, key: string, draft: Draft, card: { id: string; version: number }, why: string, mark: string): ApprovalStep {
@@ -692,12 +727,15 @@ export async function approveOne(ctx: TickContext, ports: ReviewPorts, key: stri
   const card = currentCard(ports, { ...draft, card: draft.card })
   if (!card) return missing(ctx, key, draft, draft.card)
   const pressed = stateReason(card)
+  const late = expiredPress(card)
   // 거절, 취소, 고쳐 달라는 답을 어긋남보다 먼저 본다. 닫힌 카드의 미리보기는 정리가 옮겨 어긋난 것처럼 보인다
-  if (pressed === "고쳐 달라") return { action: "revise", note: card.note ?? "" }
+  if (pressed === "고쳐 달라" || late === "revise") return { action: "revise", note: card.note ?? "" }
+  if (late === "approve") return mismatched(ctx, key, draft, card, "승인한 지 오래되어 기한이 지났다")
   if (isAnswered(card)) {
     const reason = flat([card.note, card.reason].filter(Boolean).join(", "))
     return tellOnce(ctx, key, draft, card, `${pressed === "보내지 않음" ? "거절됨" : "취소됨"}: ${reason || "이유 없음"}`)
   }
+  if (followAgain(ctx, key, draft, card)) return approveOne(ctx, ports, key)
   if (card.version !== draft.card.version) return mismatched(ctx, key, draft, card, "카드 버전이 원고와 다르다")
   if (card.preview?.sha256 !== draft.card.previewSha || previewSha(card.preview.path) !== draft.card.previewSha) return mismatched(ctx, key, draft, card, "미리보기가 바뀌었다")
   if (card.state === "used" && bundle.publish?.state === "reserved" && bundle.publish.version === draft.version && bundle.publish.hash === draft.hash) {
