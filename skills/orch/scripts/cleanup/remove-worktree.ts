@@ -77,7 +77,7 @@ import { RemoteProof, isRemoteRef, keepMarkReason, lockedWorktrees, revArgs, und
 import { liveReviews, liveVerify, originBranch, reviewKeepReason, reviewPrOfBranch, reviewPrState, verifyOriginKept, verifySpecAt } from "../lib/review/review.ts"
 import { allLiveSpecPaths } from "../lib/spec/spec.ts"
 import { NO_LIMIT_MS, run, withRun } from "../lib/proc.ts"
-import type { Runner } from "../lib/proc.ts"
+import type { RunOptions, Runner } from "../lib/proc.ts"
 import type { RunResult } from "../lib/proc.ts"
 import { cwdHolders } from "../lib/process.ts"
 import { emit, short } from "../lib/output.ts"
@@ -146,9 +146,12 @@ function err(line: string): void {
   process.stderr.write(`${line}\n`)
 }
 
-// 옛 명령은 git 호출에 시간 제한을 두지 않았다. 큰 워크트리의 remove 가 기본 60초에 끊기지 않게 한다
-function git(repo: string, args: string[]): RunResult {
-  return gitIn(repo, args, { timeoutMs: NO_LIMIT_MS })
+// 옛 명령은 git 호출에 시간 제한을 두지 않았다. 큰 워크트리의 remove 가 기본 60초에 끊기지 않게 한다.
+// blob 을 나중에 받는 partial clone 에서는 비교만 해도 git 이 안에서 fetch 하고 자동 gc 를 백그라운드로 남긴다. 그 gc 의 작업 폴더가
+// 워크트리라, 지우기 바로 앞의 조회가 폴더를 쓰는 다른 프로세스로 본다. 그래서 이 호출에서만 끈다. -c 는 git 이 안에서 띄우는 fetch 에도 넘어간다.
+// gc.auto=0 은 maintenance 를 여전히 띄워 쓰지 않는다
+function git(repo: string, args: string[], opts: Pick<RunOptions, "env" | "input"> = {}): RunResult {
+  return gitIn(repo, ["-c", "maintenance.auto=false", ...args], { ...opts, timeoutMs: NO_LIMIT_MS })
 }
 
 function isDir(target: string): boolean {
@@ -268,7 +271,7 @@ function pathBytes(shown: string): Buffer {
 // 사용자의 색인은 바꾸지 않는다. 색인 파일이 없으면 추적하는 파일이 없어 숨긴 파일도 없다
 function hiddenChanges(target: string): string[] {
   const read = (args: string[], opts: { index?: string; input?: string } = {}, codes = [0]): RunResult => {
-    const done = gitIn(target, args, { timeoutMs: NO_LIMIT_MS, input: opts.input, env: opts.index ? { GIT_INDEX_FILE: opts.index } : undefined })
+    const done = git(target, args, { input: opts.input, env: opts.index ? { GIT_INDEX_FILE: opts.index } : undefined })
     if (!codes.includes(done.code)) throw new Error(done.stderr.trim())
     return done
   }
@@ -544,7 +547,8 @@ async function executeMain(argv: string[]): Promise<number> {
     out(`없음: ${target}`)
     return 1
   }
-  const common = git(target, ["rev-parse", "--path-format=absolute", "--git-common-dir"])
+  // 객체를 읽지 않아 blob 을 받을 일이 없다. 메인 가드 앞의 이 호출은 자동 gc 를 끄는 인자 없이 부른다
+  const common = gitIn(target, ["rev-parse", "--path-format=absolute", "--git-common-dir"], { timeoutMs: NO_LIMIT_MS })
   if (common.code !== 0) {
     out(`git worktree 가 아니다: ${target}`)
     return 1

@@ -182,6 +182,34 @@ test("보내기 전에 시한이 끝났거나 Orca 가 거절하면 표시를 �
   }
 })
 
+test("보내기가 거절되면 stderr 의 상관없는 경고보다 거절 이유를 먼저 보인다", async () => {
+  await run("pause", "--dispatch", "d1", "--reason", "rebase 를 멈춘다")
+  answers = { send: refusal("runtime_unavailable") }
+  // 이유에 rebase 가 있으면 보내기가 stderr 에 경고를 낸다
+  const failed = await run("pause", "--dispatch", "d1", "--reason", "rebase 를 멈춘다")
+  assert.equal(failed.code, 1, failed.stdout + failed.stderr)
+  assert.match(failed.stdout, /^PAUSE-FAIL d1 worker send 가 5 로 끝났다: send-to-worker: orca orchestration send 실패: runtime_unavailable.*WARN: /)
+})
+
+test("갔는지 모른다는 줄은 누구의 종료 코드인지와 Orca 가 답한 이유, 그대로 다시 부를 명령을 적는다", async () => {
+  const reason = "it's 취약점 대응"
+  const pause = `orch worker pause --dispatch d1 --reason 'it'"'"'s 취약점 대응' --not-main '확인 중'`
+  const unpause = "orch worker unpause --dispatch d1 --not-main '확인 중'"
+  const call = (command: "pause" | "unpause") => run(command, "--dispatch", "d1", ...(command === "pause" ? ["--reason", reason] : []), "--not-main", "확인 중")
+  await call("pause")
+  for (const command of ["pause", "unpause"] as const) {
+    answers = { send: refusal("delivery_in_progress") }
+    const unsure = await call(command)
+    assert.equal(unsure.code, 4, unsure.stdout + unsure.stderr)
+    assert.ok(unsure.stdout.includes("(안에서 부른 worker send 의 결과: 종료 코드 4. 이유: delivery_in_progress: fake)"), unsure.stdout)
+    for (const again of command === "pause" ? [pause, unpause] : [unpause]) assert.ok(unsure.stdout.includes(`\`${again}\``), unsure.stdout)
+    // Orca 가 답하지 않았으면 이유를 적지 않는다
+    answers = { send: { code: 124, stdout: "", timedOut: true } }
+    const silent = await call(command)
+    assert.ok(silent.stdout.includes("(안에서 부른 worker send 의 결과: 시간 초과)"), silent.stdout)
+  }
+})
+
 test("끝난 worker 는 일시 중지하지 않고, 남은 표시는 푸는 명령이 지운다", async () => {
   await run("pause", "--dispatch", "d1", "--reason", "이유")
   worker({ status: "completed" })

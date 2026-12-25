@@ -566,6 +566,25 @@ describe("원격에 없는 커밋", () => {
     assert.equal(existsSync(wt), false)
   })
 
+  // 메모리 가짜는 partial clone 을 모른다. 실제 git(2.43)은 없는 blob 을 받은 뒤 maintenance.auto 가 꺼져 있지 않으면 gc 를 워크트리에 남긴다
+  test("blob 을 나중에 받는 partial clone 에서 비교하느라 부른 git 이 gc 를 남기지 않아 지운다", async (t) => {
+    localCommit("a")
+    remoteCommits("rebased", [{ text: "a" }])
+    const real = memoryGit.run.bind(memoryGit)
+    let compared = 0
+    t.mock.method(memoryGit, "run", (args: string[], call?: { cwd?: string }) => {
+      if (args.includes("merge-tree")) {
+        compared++
+        if (!args.includes("maintenance.auto=false")) writeFileSync(stateFile, JSON.stringify({ ...JSON.parse(readFileSync(stateFile, "utf8")), procs: [proc(77, "git gc --auto")] }))
+      }
+      return real(args, call)
+    })
+    const r = await removeWorktree({})
+    assert.equal(r.code, 0, r.out)
+    assert.ok(compared > 0)
+    assert.equal(existsSync(wt), false)
+  })
+
   test("같은 제목의 원격 커밋이 여러 브랜치에 있어도 내용이 같은 것을 찾아 지운다", async () => {
     localCommit("a")
     remoteCommits("rebased", [{ text: "a" }, { text: "b" }])

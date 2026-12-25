@@ -51,7 +51,7 @@ export const WORKTREE: HelpDoc = {
     ["--delete-branch", "열린 PR 이 없으면 로컬 브랜치도 지운다"],
     ["--merged-head", "머지된 PR 의 head SHA. 그 조상 커밋은 원격에 있는 것으로 본다. squash 머지라 거절되면 PR 이 MERGED 인 것을 확인하고 묻지 않고 준다"],
     ["--fetched", "방금 받은 원격 추적 ref. 다시 받지 않는다. sweep 이 넘긴다"],
-    ["--wait", "그 경로를 쓰는 프로세스를 기다리는 초(기본 0). OMC session-end hook 은 ORCH_HOOK_WAIT(180)초까지"],
+    ["--wait", "그 경로를 쓰는 프로세스를 기다리는 초(기본 0). OMC session-end hook 은 ORCH_HOOK_WAIT(180)초까지. 원격을 확인하는 사이 시작한 프로세스는 기다리지 않고 거부한다"],
     NOT_MAIN,
   ],
   exit: "0 지웠다, 1 거부하거나 남겼다, 2 인자 오류",
