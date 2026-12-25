@@ -67,6 +67,8 @@ export class FakeServer {
       queueMicrotask(() => exit(code, null))
     }
     const locked = args.at(-1)!.includes("flock ")
+    // 설정의 잠금은 연결을 열 때 그 파일이 있어야 잡힌다
+    const deployLock = locked && args.at(-1)!.includes("flock -E 75") && [...this.files.keys()].some((f) => args.at(-1)!.includes(f))
     const refused = this.refuse ?? (locked ? this.lockRefuse : null)
     return {
       write: (line) => {
@@ -75,7 +77,7 @@ export class FakeServer {
         const [command_, mark] = [line.slice(0, line.indexOf(" </dev/null; ")), /mc-[0-9a-f]+-\d+/.exec(line)![0]]
         const argv = (command_.match(/(?:'(?:[^']|'\\'')*'|\\')+/g) ?? []).map(unquote)
         this.ran.push(argv)
-        const r = this.before(argv) ?? this.answer(argv)
+        const r = this.before(argv) ?? (argv[2]?.includes("DEPLOY_LOCK") ? { stdout: deployLock ? "1" : "" } : this.answer(argv))
         if (r.hang) return
         if (r.drop) return close(255)
         queueMicrotask(() => {

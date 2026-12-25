@@ -35,25 +35,37 @@ export const shq = (text: string): string => `'${text.replace(/'/g, `'\\''`)}'`
 // `~/` 로 시작하면 대상 컴퓨터의 $HOME 아래로 푼다
 export const shPath = (path: string): string => (path.startsWith("~/") ? `"$HOME"/${shq(path.slice(2))}` : shq(path))
 
-// 없는 잠금 파일을 flock 에 넘기면 빈 파일이 생겨, 틀린 경로도 다음 조사부터 배포 잠금으로 보인다. 공통 잠금을 얻은 뒤 있는지 본다.
-// 폴더를 볼 권한이 없으면 있는지 알 수 없으므로 flock 에 맡겨 실패하게 한다
-const IF_LOCKABLE = '{ [ -e "$l" ] || ! [ -x "${l%/*}/" ]; }'
+// 설정의 잠금을 실제로 잡았으면 그 안에서 도는 명령에 1 로 넘어간다
+export const DEPLOY_LOCK_ENV = "MACHINE_CLEANUP_DEPLOY_LOCK"
+
+// 설정의 잠금을 잡고 뒤의 명령을 돌린다. 파일이 없으면 만들지 않고 그대로 돌린다. 만들면 틀린 경로도 다음 조사부터 배포 잠금으로 보인다.
+// 기다리는 동안 앞 배포가 파일을 지웠거나 다시 만들었으면 잡은 것은 아무도 보지 않는 옛 파일이다. 그때는 처음부터 다시 본다.
+// 폴더를 볼 권한이 없으면 있는지 알 수 없으므로 읽지 못하는 것으로 보고 멈춘다
+const WITH_DEPLOY_LOCK = [
+  `l=$1; shift; unset ${DEPLOY_LOCK_ENV}`,
+  "for n in 1 2 3; do",
+  '{ [ -e "$l" ] || ! [ -x "${l%/*}/" ]; } || exec "$@"',
+  `[ -r "$l" ] || exit ${LOCK_UNUSABLE}`,
+  'exec 9<"$l"',
+  `flock -E ${LOCK_FAILED} -w ${LOCK_WAIT_SEC} 9 || exit`,
+  `[ "$l" -ef /proc/self/fd/9 ] && export ${DEPLOY_LOCK_ENV}=1 && exec "$@"`,
+  `done; exit ${LOCK_FAILED}`,
+]
+  .join("; ")
+  .replace("do; ", "do ")
 
 // 명령 앞에 붙일 잠금. 순서를 늘 공통 잠금, 설정 잠금으로 두어 서로 기다리지 않게 한다
-export function lockPrefix(lock: Lock): string {
-  const flock = (code: number, path: string) => `flock -E ${code} -w ${LOCK_WAIT_SEC} ${path}`
-  return [
-    flock(COMMON_LOCK_FAILED, shPath(COMMON_LOCK)),
-    ...(lock.path ? [`sh -c ${shq(`l=$1; shift; ${IF_LOCKABLE} && exec ${flock(LOCK_FAILED, '"$l"')} "$@"; exec "$@"`)} mc ${shPath(lock.path)}`] : []),
-  ].join(" ")
-}
+export const lockPrefix = (lock: Lock): string =>
+  `flock -E ${COMMON_LOCK_FAILED} -w ${LOCK_WAIT_SEC} ${shPath(COMMON_LOCK)}${lock.path ? ` sh -c ${shq(WITH_DEPLOY_LOCK)} mc ${shPath(lock.path)}` : ""}`
 
 export const lockFailure = (code: number, lock: Lock): string | null =>
   code === COMMON_LOCK_FAILED
     ? `이 서버에서 다른 정리가 돌고 있어 ${LOCK_WAIT_SEC}초 안에 잠금을 얻지 못했다`
     : code === LOCK_FAILED
       ? `설정의 잠금을 ${LOCK_WAIT_SEC}초 안에 얻지 못했다(${lock.path})`
-      : null
+      : code === LOCK_UNUSABLE && lock.path
+        ? `설정의 잠금 파일을 읽을 권한이 없다(${lock.path})`
+        : null
 
 export class SessionError extends Error {
   readonly code: number

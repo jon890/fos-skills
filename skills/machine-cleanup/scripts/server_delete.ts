@@ -37,10 +37,10 @@ import { parseArgs } from "node:util"
 import { isMain, write } from "./io.ts"
 import { sendScript } from "./remote.ts"
 import { sourcesDigest } from "./server_target.ts"
-import { foreignEngine, isConfigured, parseRef, recentPulls, taggedAt } from "./lib/image_refs.ts"
+import { foreignEngine, isConfigured, parseRef, RECENT_SEC, recentPulls, taggedAt } from "./lib/image_refs.ts"
 import { probe } from "./lib/server_probe.ts"
 import { type Clearance, digest, hasNode, loadTarget, readClearance, type Target } from "./lib/server_state.ts"
-import { type Lock, openSession, type Session, SessionError, SSH_FAILED } from "./lib/session.ts"
+import { DEPLOY_LOCK_ENV, type Lock, openSession, type Session, SessionError, SSH_FAILED } from "./lib/session.ts"
 
 export const BLOCKED = 5
 
@@ -94,6 +94,18 @@ async function freshReason(s: Session, image: Image, graceSec: number): Promise<
   return Math.max(tagged ?? 0, created) > now - graceSec ? `받거나 만든 지 ${graceSec / 3600}시간이 안 됐다` : null
 }
 
+// 받은 지 얼마 안 된 이미지를 남길 시간. 승인 파일이 0 이어도 지금 배포 잠금을 잡지 못했으면 배포가 곧 쓸 이미지를 받고 있을 수 있다.
+// --apply 는 이 연결이 실제로 잡은 잠금을, dry-run 은 잠금 파일이 있는지를 본다
+async function graceNow(s: Session, clearance: Clearance, target: Target, apply: boolean): Promise<number> {
+  if (clearance.image_grace_sec) return clearance.image_grace_sec
+  const path = target.config?.lock as string | undefined
+  if (!path) return RECENT_SEC
+  const held = apply
+    ? (await s.text(["sh", "-c", `printf %s "$${DEPLOY_LOCK_ENV}"`])) === "1"
+    : (await s.run(["test", "-e", path.startsWith("~/") ? `${target.home}/${path.slice(2)}` : path])).code === 0
+  return held ? 0 : RECENT_SEC
+}
+
 // 배포가 그사이 바꿨을 수 있어, 설정이 가리키는 이미지를 지우기 직전에 다시 읽는다. 읽지 못하면 null
 function currentRefs(target: Target): string[] | null {
   if (!hasNode(target)) return null
@@ -112,7 +124,7 @@ function currentRefs(target: Target): string[] | null {
   }
 }
 
-async function images(s: Session, items: string[], apply: boolean, clearance: Clearance, refs: string[]): Promise<number> {
+async function images(s: Session, items: string[], apply: boolean, graceSec: number, refs: string[]): Promise<number> {
   const count = { removed: 0, kept: 0, failed: 0, missing: 0 }
   const keep = (ref: string, reason: string) => {
     write(1, `남김 ${ref}: ${reason}\n`)
@@ -152,7 +164,7 @@ async function images(s: Session, items: string[], apply: boolean, clearance: Cl
       keep(ref, "지금 설정이 가리킨다")
       continue
     }
-    const fresh = await freshReason(s, image, clearance.image_grace_sec)
+    const fresh = await freshReason(s, image, graceSec)
     if (fresh) {
       keep(ref, fresh)
       continue
@@ -374,7 +386,7 @@ export async function main(argv: string[]): Promise<number> {
         const foreign = await foreignEngine(session)
         if (foreign) return refuse(`docker 명령이 이 서버가 아닌 엔진을 가리킨다(${foreign})`)
         const refs = target.config?.configured_images ? currentRefs(target) : []
-        return refs === null ? refuse("설정이 가리키는 이미지를 다시 읽지 못했다") : await images(session, items, apply, clearance, refs)
+        return refs === null ? refuse("설정이 가리키는 이미지를 다시 읽지 못했다") : await images(session, items, apply, await graceNow(session, clearance, target, apply), refs)
       }
       if (kind === "trash") return await trash(session, items, apply, clearance, target)
       if (kind === "cache") return await cache(session, items, apply)

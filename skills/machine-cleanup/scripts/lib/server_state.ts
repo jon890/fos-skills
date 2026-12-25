@@ -66,7 +66,7 @@ export type Clearance = {
   blocked: Blocked[]
   // `태그=이미지ID` 나 이미지 ID
   images: string[]
-  // 받거나 태그를 붙인 지 이 시간이 안 된 이미지는 삭제 직전에도 남긴다. 0 이면 보지 않는다
+  // 받거나 태그를 붙인 지 이 시간이 안 된 이미지는 삭제 직전에도 남긴다. 0 이면 배포 잠금을 잡은 동안에는 보지 않는다
   image_grace_sec: number
   trash: { name: string; moved: string }[]
   caches: string[]

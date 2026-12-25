@@ -113,6 +113,35 @@ describe("이미지", () => {
     assert.deepEqual(removed(f), [])
   })
 
+  test("조사 때 있던 잠금 파일이 지울 때 없으면 24시간이 안 된 이미지를 남기고, 있으면 지운다(REQ3)", async () => {
+    const flow = async () => {
+      const f = new Flow()
+      f.server.node = "24.0.0"
+      f.server.images = [
+        { id: ID("a"), tags: ["pulled:1"] },
+        { id: ID("b"), tags: ["tagged:1"], lastTag: at(NOW - 60) },
+        { id: ID("c"), tags: ["old:1"] },
+      ]
+      f.server.events = [{ Action: "pull", time: NOW - 60, Actor: { ID: "pulled:1" } }]
+      f.server.files.set("/srv/ops.lock", "x")
+      f.configs({ host: "web", checkout: "/srv/app", lock: "/srv/ops.lock", configured_images: { compose: ["compose.yaml"] } })
+      f.script = () => ({ stdout: JSON.stringify({ sessions, configured_refs: { refs: ["app:1"], unresolved: [] } }) })
+      assert.equal((await f.classify()).code, 0)
+      return f
+    }
+    const items = [item("pulled:1", "a"), item("tagged:1", "b"), item("old:1", "c")]
+    const gone = await flow()
+    gone.server.files.delete("/srv/ops.lock")
+    assert.match((await gone.delete("images", ...items)).stdout, /남김 pulled:1: .*24시간.*\n남김 tagged:1: .*24시간.*\n지울 것 old:1/, "dry-run 도 같은 답이다")
+    const r = await gone.delete("images", "--apply", ...items)
+    assert.match(r.stdout, /남김 pulled:1: .*24시간.*\n남김 tagged:1: .*24시간/)
+    assert.deepEqual(removed(gone), ["docker image rm old:1"])
+    assert.ok(!gone.server.files.has("/srv/ops.lock"))
+    const held = await flow()
+    await held.delete("images", "--apply", ...items)
+    assert.equal(removed(held).length, 3)
+  })
+
   test("앞 이미지를 지우는 동안 뒤 이미지를 컨테이너가 쓰게 되면 남긴다", async () => {
     const f = await ready()
     f.server.before = (a) => {
