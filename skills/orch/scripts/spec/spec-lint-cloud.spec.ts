@@ -21,9 +21,11 @@ const cloudOnly = (found: ReturnType<typeof lintSpecs>) => found.filter((row) =>
 const overlaps = (found: ReturnType<typeof lintSpecs>) => found.filter((row) => row.kind === "겹침")
 const SPEC = "docs/features/pay/spec.md"
 const DESIGN = "docs/features/pay/design.md"
-const marked = (...lines: string[]) => cloudSpec(world.repo, "a", { lines: ["cloud: true", ...lines] })
+// 독립 검증 여부를 적은 지시서. 적지 않으면 경고가 하나 붙는다
+const CHOSEN = "merge: { verification: 결제 경로 }"
+const marked = (...lines: string[]) => cloudSpec(world.repo, "a", { lines: ["cloud: true", CHOSEN, ...lines] })
 
-test("작은 work 지시서에 표시하면 막는 발견이 없다", () => {
+test("작은 work 지시서에 표시하면 막는 발견이 없고, 독립 검증이 필요하다고 적어도 막지 않는다", () => {
   assert.deepEqual(cloudOnly(lint(marked())), [])
   assert.deepEqual(cloudOnly(lint(marked("pr_base: main"))), [], "기본 브랜치를 적은 것은 막지 않는다")
 })
@@ -39,7 +41,6 @@ for (const [name, lines, expected] of [
   ["PR 생성 허락 없음", ["permissions: [ push ]"], /pr-create 가 없다/],
   ["work 가 아닌 유형", ["kind: pr", "pr: 3"], /work 만 받는다/],
   ["번호 예약", ["reserve: { requests: [ { kind: adr, module: docs, name: x } ] }"], /번호 예약/],
-  ["독립 검증", ["merge: { verification: 결제 경로 }"], /독립 검증/],
   ["기본 브랜치가 아닌 시작 브랜치", ["pr_base: release/1"], /기본 브랜치 main 에서 시작/],
 ] as const) {
   test(`${name}: 표시를 막고 그 줄을 알린다`, () => {
@@ -49,6 +50,32 @@ for (const [name, lines, expected] of [
     assert.ok((found[0].line ?? 0) > 1)
   })
 }
+
+test("검증 지시서 자체는 독립 검증 칸과 상관없이 클라우드에 맡기지 못한다", () => {
+  const found = cloudOnly(lint(cloudSpec(world.repo, "a", { lines: ["cloud: true", "kind: verify", "pr: 3"] })))
+  assert.ok(!found.some((row) => row.text.includes("자동 머지되지 않는다")), "받지 않는 칸을 적으라고 하지 않는다")
+  assert.ok(
+    found.some((row) => row.text.startsWith("verify 지시서는 클라우드에 맡길 수 없다")),
+    JSON.stringify(found),
+  )
+})
+
+test("독립 검증이 필요한지 적지 않은 클라우드 지시서는 막지 않고 cloud 줄에 한 번 경고한다", () => {
+  for (const [cloud, fix] of [
+    ["cloud: only", /필요 없으면 `merge\.no_verification` 에/],
+    ["cloud: true", /필요 없으면 `cloud: only` 로 바꾸고 `merge\.no_verification` 에/],
+  ] as const) {
+    const found = cloudOnly(lint(cloudSpec(world.repo, "a", { lines: [cloud] })))
+    assert.deepEqual([found.length, found[0]?.blocking], [1, false], JSON.stringify(found))
+    assert.match(found[0].text, /자동 머지되지 않는다/)
+    assert.match(found[0].text, fix)
+    assert.match(found[0].text, /필요하면 `merge\.verification` 에 이유를 적는다$/)
+    assert.ok((found[0].line ?? 0) > 1)
+  }
+  for (const merge of ["merge: { no_verification: 문서만 고친다 }", CHOSEN]) assert.deepEqual(cloudOnly(lint(cloudSpec(world.repo, "a", { lines: ["cloud: only", merge] }))), [], merge)
+  world.config({})
+  assert.deepEqual(cloudOnly(lint(cloudSpec(world.repo, "a"))), [], "클라우드를 끈 저장소에서는 알리지 않는다")
+})
 
 // 기준 브랜치에 있는 기능 문서에 답한다
 function onMain(files: Record<string, string>) {
@@ -106,7 +133,7 @@ for (const [name, files, expected] of [
 
 test("맥에만 있는 경로는 막지 않고 줄마다 경고한다", () => {
   const body = "\n`~/notes/a.md` 를 본다\n/Users/someone/b 를 본다\n`.orch/specs/c.md` 를 본다\nsrc/a/x.ts 를 고친다\n"
-  const found = cloudOnly(lint(cloudSpec(world.repo, "a", { body })))
+  const found = cloudOnly(lint(cloudSpec(world.repo, "a", { lines: ["cloud: true", CHOSEN], body })))
   assert.deepEqual(
     found.map((row) => [row.blocking, /`([^`]+)`/.exec(row.text)?.[1]]),
     [
@@ -292,7 +319,7 @@ test("지시서가 지워진 기록은 건너뛰고, 기록을 읽지 못하면 
   const gone = cloudSpec(world.repo, "run")
   editCloudRecords(world.repo, (rows) => void rows.push(cloudRow("run", world.repo)))
   rmSync(gone)
-  const spec = cloudSpec(world.repo, "a")
+  const spec = marked()
   assert.deepEqual(cloudOnly(lint(spec)), [])
   saveText(cloudFile(world.repo), "{")
   assert.match(cloudOnly(lint(spec)).find((row) => row.blocking)?.text ?? "", /겹치는지 볼 수 없다/)

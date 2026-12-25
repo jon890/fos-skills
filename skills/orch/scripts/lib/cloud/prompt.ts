@@ -170,6 +170,9 @@ const stageLines = (meta: SpecFrontmatter, docs: FeatureDocs): string[] => [
   "스펙과 설계에 없는 결정이 필요하면 고르지 않는다. 그 결정 없이 할 수 있는 데까지 구현하고 PR 을 Draft 로 둔다. PR 본문의 `정할 것` 절에 정할 내용, 고를 수 있는 안, 권장안, 남은 일을 적는다.",
 ]
 
+// 플러그인이 없는 세션이 스킬 파일을 받을 공개 저장소. .claude-plugin/plugin.json 의 repository 와 같은지 테스트가 확인한다
+export const PLUGIN_REPOSITORY = "https://github.com/jon890/fos-skills"
+
 // base 는 시작 브랜치이자 PR 의 base 다. defaultBranch 와 다르면 저장소 규칙이 말하는 기본 브랜치보다 앞선다고 적는다.
 // docs 는 gate.ts 의 featureDocs 가 확인한 문서다. 작은 작업이면 null 이다
 export type PromptInput = { id: string; meta: SpecFrontmatter; docs: FeatureDocs | null; title: string; body: string; common: string; base: string; defaultBranch?: string; issue: string | null }
@@ -198,8 +201,9 @@ export function cloudPrompt({ id, meta, docs, title, body, common, base, default
     "PR 을 연 뒤 CI 결과를 보고, 실패하면 원인을 고쳐 같은 브랜치에 push 한다.",
     "PR 을 머지하지 않고 자동 머지도 켜지 않는다.",
     "커밋, PR 제목, PR 본문에 이 세션의 주소와 사용자 컴퓨터의 경로(`/Users/`, `~/`)를 적지 않는다.",
-    "`rm` 이 든 명령을 쓰지 않는다. 승인을 기다리며 세션이 멈추고 눌러 줄 사람이 없다. 임시 폴더와 임시 워크트리는 그대로 둔다. 저장소 파일은 `git rm` 으로 지운다.",
+    "`rm` 이 든 명령을 쓰지 않고, 세션에 저장소를 추가하거나(`add_repo` 등) 플러그인을 설치하는 도구를 부르지 않는다. 승인을 기다리며 세션이 멈추고 눌러 줄 사람이 없다. 임시 폴더와 임시 워크트리는 그대로 둔다. 저장소 파일은 `git rm` 으로 지운다.",
     "이 환경에는 `orch`, `orca` 명령과 사용자 컴퓨터의 파일이 없다. 그것을 쓰라는 규칙은 건너뛰고, 건너뛴 규칙을 PR 본문에 적는다.",
+    `fos-skills 플러그인도 없다. 지시가 fos-skills 스킬의 문서나 스크립트를 말하는데(설치 경로로 적혀 있어도 같다) 작업 저장소에 그 파일이 없으면, 저장소 밖의 새 임시 폴더에 \`git clone --depth 1 ${PLUGIN_REPOSITORY}\` 로 받아 읽는다. 받은 파일은 커밋하지 않는다. clone 도 실패하면 그 파일 없이 할 수 있는 데까지 하고, 하지 못한 일을 PR 본문에 적는다.`,
   ]
   return `# ${title}
 

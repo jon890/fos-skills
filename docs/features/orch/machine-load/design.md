@@ -19,7 +19,7 @@
 | REQ9 | PR3. 루프가 끊긴 worker 를 알릴 때(`WORKER-LOST`) 그 워크트리를 작업 폴더로 둔 부모 없는 프로세스를 찾아 PID, 명령줄, `kill <pid>` 를 붙인다 |
 | REQ10 | PR3. `lib/worker-state.ts` 의 실패 이유 분류에서 `process_exited` 를 오류에서 빼고 끊김(lost)으로 본다. 정리 도구의 남김 규칙은 그대로 따른다 |
 | REQ11 | PR4. heavy-slot 이 저장소 설정 `remote` 절의 대상 명령이면 원격 실행기로 보낸다. 묶어 보내고 원격 임시 폴더에서 돈 뒤 지우는 방식은 machine-cleanup 의 `remote.ts` 를 따른다 |
-| REQ12 | PR4. `remote.commands` 정규식에 맞고 `heavy.local_only`(macOS 전용 분류)에 맞지 않는 명령만 원격 대상이다. `remote` 절이 없으면 원격 경로를 타지 않는다 |
+| REQ12 | PR4. `remote.commands` 정규식에 맞고 `heavy.local_only`(macOS 전용 검사와 git 이력을 읽는 검사)에 맞지 않는 명령만 원격 대상이다. `remote` 절이 없으면 원격 경로를 타지 않는다 |
 | REQ13 | PR4. 원격 실행기의 종료 코드로 "원격이 안 됨"(접속 255, 준비 실패 전용 코드)과 검사 결과를 나눈다. 안 됨이면 처음 순서로 맥 대기열에 선다. 메모리 부족 거절(75)이면 기다리는 동안 원격을 다시 시도한다(DECISION14) |
 | REQ14 | PR4. `orch doctor` 와 무거운 검사 안내(`orch slot --help`)가 원격 대상 저장소의 준비 목록(node 버전, lockfile 설치 명령, 비밀값 필요 여부, 별칭)을 낸다 |
 | REQ16 | PR4. 원격 호스트는 실행 직전에 저장소 설정을 다시 읽은 `remote.host` 하나뿐이다. 옵션과 환경 변수로 바꾸는 경로를 만들지 않는다 |
@@ -105,7 +105,7 @@
 | --- | --- | --- |
 | `heavy` | `weights` | 새 키(PR1) |
 | `heavy` | `slots` | 고정 자리 수 대기열에서만 쓴다. 맥 공용 대기열에서는 경고하고 무시한다(PR1) |
-| `heavy` | `local_only` | 새 키(PR4). 원격으로 보내지 않을 명령 정규식 |
+| `heavy` | `local_only` | 새 키(PR4). 원격으로 보내지 않을 명령 정규식. macOS 전용 검사와, 기준 브랜치나 앞 커밋을 읽는 검사를 적는다 |
 | `remote` | `host`, `commands`, `when`, `slots`, `node`, `secrets` | 새 절(PR4). `when` 은 `always`(기본) 나 `busy`. `node`, `secrets` 는 준비 목록(REQ14)에 쓴다 |
 
 ### worker 대기 목록(PR2)
@@ -147,6 +147,9 @@ REQ10 의 `process_exited` 는 행만으로 사람이나 코디네이터가 터�
 원격 스크립트는 `mktemp -d` 에 풀고 trap 으로 지운다. 의존성은 `~/.cache/orch-remote/deps/<lockfile sha256>` 에 설치해 두고 링크로 쓴다. 하위 폴더의 의존성은 [remote.deps](../instance-distribution/design.md#무거운-검사-원격-실행-넓히기pr1) 가 정한다. 준비 단계 실패는 종료 코드 70, 접속 실패는 255 로 "원격이 안 됨" 이다. 시작 표시 없이 75 로 끝나면 원격 입구가 메모리가 모자라 거절한 것이고, 맥 대기열로 돌아와 기다리면서 원격을 다시 시도한다.
 끝 표시(DECISION11)에는 실행마다 만든 난수를 넣어 검사 출력이 표시를 흉내 내지 못하게 한다. 표시 줄은 화면에 내지 않는다.
 명령이 끝까지 돌면 그 종료 코드를 그대로 돌려주고, 출력 끝에 `heavy-slot: 원격 <별칭>(<hostname>)에서 돌았다` 를 낸다.
+
+원격은 푼 폴더에 커밋이 없는 새 git 저장소를 만든다. `origin/main` 이나 앞 커밋과 비교하는 검사(Gradle spotless 의 `ratchetFrom` 등)는 원격에서 늘 실패하고, 그 실패가 검사 결과로 보고된다.
+이런 검사는 `heavy.local_only` 에 적어 맥에서 돌린다. 이력을 보내지 않는 설계는 그대로 둔다(메인 결정 2026-12-25).
 
 heavy-slot 은 부른 시각의 순서 번호를 먼저 잡고, 원격이 안 되면 그 번호로 맥 대기열에 등록한다(REQ13). 접속 실패, 준비 실패, 도는 중 끊김, 설정 바뀜이면 다시 보내지 않는다.
 메모리 부족으로 거절된 검사는 맥 자리를 잡지 못할 때마다 원격 재시도 시각이 됐는지 본다. 됐으면 원격 자리를 잡고 맥 등록을 뺀 뒤 설정을 다시 확인하고 보낸다. 다시 거절되면 처음 번호로 맥 대기열에 선다.

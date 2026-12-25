@@ -84,15 +84,19 @@ describe("거절된 호출을 살아 있는 터미널로 다시 보내기", () =
     ["worker-list", []],
     ["worker-show", ["--dispatch", "ctx_a"]],
   ] as const) {
-    test(`--from 을 받지 않는 ${verb} 는 옵션 없이 그 터미널 명의로 다시 보내 성공한다`, () => {
+    test(`--from 을 받지 않는 ${verb} 는 옵션 없이 그 터미널 명의로 다시 보내 성공하고, Run 목록도 그 명의로 묻는다`, () => {
       const previous = process.env.ORCA_TERMINAL_HANDLE
       const at = join(dir, `rebind-${verb}`)
       const seen: (string | undefined)[] = []
+      const listed: (string | undefined)[] = []
       const terminals = [{ handle: "live", connected: true, worktreePath: at }]
       process.env.ORCA = fakeCommand(join(at, "orca"), (args, opts) => {
         if (args[0] === "terminal") return { stdout: JSON.stringify({ ok: true, result: { terminals } }) }
-        if (args[1] === "run-list") return { stdout: JSON.stringify({ ok: true, result: { runs: [] } }) }
         const handle = opts?.env?.ORCA_TERMINAL_HANDLE ?? process.env.ORCA_TERMINAL_HANDLE
+        if (args[1] === "run-list") {
+          listed.push(handle)
+          return { stdout: JSON.stringify({ ok: true, result: { runs: [] } }) }
+        }
         seen.push(handle)
         const refused = unknownFlag(args)
         if (refused) return refused
@@ -102,6 +106,7 @@ describe("거절된 호출을 살아 있는 터미널로 다시 보내기", () =
       try {
         assert.deepEqual(orcaJson(["orchestration", verb, ...extra], { cwd: at }), { ok: true, data: { read: verb } })
         assert.deepEqual(seen, ["dead", "live"])
+        assert.deepEqual(listed, ["live"])
       } finally {
         process.env.ORCA = fake.path
         if (previous === undefined) delete process.env.ORCA_TERMINAL_HANDLE

@@ -109,6 +109,8 @@ const LIB_TOP = [
   "git",
   "install-record",
   "orca",
+  "orca-rejected-flags",
+  "orca-rejected-flags.schema",
   "output",
   "owner-lock",
   "paths",

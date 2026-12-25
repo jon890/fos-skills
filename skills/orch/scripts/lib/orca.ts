@@ -25,13 +25,17 @@ import "./multi-mac/orca-direct.ts"
 import { resolve, sep } from "node:path"
 import { shQuote } from "./py.ts"
 import { isObject, objectOr } from "../core/json.ts"
-import { run } from "./proc.ts"
+import { noteRejection } from "./orca-rejected-flags.ts"
+import { run, watchFailures } from "./proc.ts"
 import type { RunOptions, RunResult } from "./proc.ts"
 import { hasFrom, pickLiveHandle, readConnected, rememberHandle, runToRebind, senderRejection, type ListedRun } from "./terminal-rebind.ts"
 
 export function orcaBin(): string {
   return process.env.ORCA || "orca"
 }
+
+// orca() 를 거치지 않고 orcaBin() 을 run, runAsync 로 바로 부르는 호출의 거절도 함께 적는다
+watchFailures({ bin: orcaBin, seen: noteRejection })
 
 // 값이 자유로운 글인 Orca 옵션
 const TEXT_OPTIONS: ReadonlySet<string> = new Set(["--subject", "--body", "--question", "--options"])

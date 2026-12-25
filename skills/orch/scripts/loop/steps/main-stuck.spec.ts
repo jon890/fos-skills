@@ -10,21 +10,7 @@ import type { MainResult } from "../../lib/coordinator/main-coordinator.ts"
 import { run, withRun } from "../../lib/proc.ts"
 import type { RunResult } from "../../lib/proc.ts"
 import { parseMainStuck, type MainStuck } from "./main-stuck.schema.ts"
-import {
-  CLAIM_WAIT_MS,
-  findMainWithin,
-  LIMIT_MS,
-  notifyTargets,
-  readWaits,
-  retryMs,
-  SETTLE_WAIT_MS,
-  stuckText,
-  UNSURE_MAX,
-  waitsOf,
-  watchMainStuck,
-  type MainStuckDeps,
-  type Wait,
-} from "./main-stuck.ts"
+import { CLAIM_WAIT_MS, findMainWithin, notifyTargets, readWaits, retryMs, SETTLE_WAIT_MS, stuckText, UNSURE_MAX, waitsOf, watchMainStuck, type MainStuckDeps, type Wait } from "./main-stuck.ts"
 
 const MIN = 60_000
 const T0 = Date.parse("2026-12-24T15:50:00Z")
@@ -44,7 +30,7 @@ const agent = (address: string, state: string, toolName: string | null, program:
 const ps = (...agents: unknown[]) => ({ worktrees: [{ repo: "shop", path: "/work/shop", agents }], truncated: false })
 
 const permission = (since = T0) => agent(MAIN, "waiting", "Bash", { state: "blocked", kind: "permission", message: `approve Bash: ${SECRET}` }, since)
-const question = agent(MAIN, "waiting", "AskUserQuestion", { state: "blocked", kind: "question", message: "answer: 어느 쪽으로 할까요?" })
+const question = (since = T0) => agent(MAIN, "waiting", "AskUserQuestion", { state: "blocked", kind: "question", message: "answer: 어느 쪽으로 할까요?" }, since)
 const longCommand = agent(MAIN, "working", "Bash", { state: "working", message: "Sleeping" })
 // 질문 화면을 Esc 로 닫은 뒤. state 는 waiting 으로 남지만 programStatus 는 idle 이다
 const dismissed = agent(MAIN, "waiting", "AskUserQuestion", { state: "idle" })
@@ -68,7 +54,6 @@ function scene(over: Partial<MainStuckDeps> = {}) {
   const deps: MainStuckDeps = {
     repo: "/work/shop",
     nowMs: () => world.now,
-    limits: LIMIT_MS,
     readWaits: () => waitsOf(world.screen),
     findMain: (): MainResult => {
       world.mains += 1
@@ -118,28 +103,47 @@ test("긴 명령을 돌리는 중이면 몇 시간이 지나도 알리지 않는
   assert.equal(world.mains, 0, "멈춘 세션이 없으면 메인을 찾는 조회도 하지 않는다")
 })
 
-test("사용자의 답을 기다리는 질문 화면은 기준 시간이 없으면 알리지 않는다", () => {
+test("질문 화면에서 5분이 지나면 답을 고르라고 한 번씩 알린다", () => {
   const { world, sent, tick } = scene()
-  world.screen = ps(question)
-  world.now = T0 + 600 * MIN
+  world.screen = ps(question())
+  world.now = T0 + 5 * MIN - 1
   tick()
-  assert.equal(LIMIT_MS.question, null)
   assert.deepEqual(sent, [])
+  world.now = T0 + 5 * MIN
+  tick()
+  world.now = T0 + 300 * MIN
+  tick()
+  const text = "shop 저장소의 메인 세션이 2026-12-25 00:50(KST)부터 질문 화면에서 멈춰 있다. Orca 에서 그 세션을 열고 답을 고른다."
+  assert.deepEqual(sent, [
+    { to: "local", text },
+    { to: "office", text },
+  ])
 })
 
-test("질문 화면에 기준 시간을 주면 그 시간 뒤에 답을 고르라고 알린다", () => {
-  const { world, sent, tick } = scene({ limits: { permission: 5 * MIN, question: 30 * MIN } })
-  world.screen = ps(question)
-  world.now = T0 + 29 * MIN
+test("질문에 답한 뒤 새 질문에서 또 5분 멈추면 다시 한 번씩 알린다", () => {
+  const { world, sent, tick } = scene()
+  world.screen = ps(question())
   tick()
-  assert.deepEqual(sent, [])
-  world.now = T0 + 30 * MIN
+  assert.equal(sent.length, 2)
+  world.screen = ps(longCommand)
+  world.now = T0 + 6 * MIN
   tick()
-  assert.match(sent[0].text, /질문 화면에서 멈춰 있다.*답을 고른다/)
+  world.screen = ps(question(T0 + 20 * MIN))
+  world.now = T0 + 25 * MIN - 1
+  tick()
+  assert.equal(sent.length, 2)
+  world.now = T0 + 25 * MIN
+  tick()
+  world.now = T0 + 300 * MIN
+  tick()
+  assert.deepEqual(
+    sent.map((row) => row.to),
+    ["local", "office", "local", "office"],
+  )
 })
 
 test("질문 화면을 Esc 로 닫은 뒤 상태가 waiting 으로 남아도 멈춤으로 보지 않는다", () => {
-  const { world, sent, tick } = scene({ limits: { permission: 5 * MIN, question: 5 * MIN } })
+  const { world, sent, tick } = scene()
   world.screen = ps(dismissed)
   world.now = T0 + 60 * MIN
   tick()

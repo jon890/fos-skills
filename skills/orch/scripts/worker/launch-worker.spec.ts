@@ -164,7 +164,7 @@ describe("거부와 사용법", () => {
     state({ next_ids: ["ctx_1"], start_errors: ["Agent startup blocked: agent-hooks-review-prompt"] })
     const r = await launch(["--worktree", worktree, "--", ...CODEX])
     assert.equal(r.code, 1, both(r))
-    assert.match(r.stderr, /^Codex 가 hook 신뢰 확인 화면에서 멈췄다\..*신뢰를 고르기 전까지는 같은 등급 claude 로 띄운다/m)
+    assert.match(r.stderr, /^Codex 가 hook 신뢰 확인 화면에서 멈췄다\..*신뢰를 고르기 전까지는 한도 표의 대체 순서에 있는 claude 로 띄운다/m)
     assert.doesNotMatch(r.stderr, /marketplace upgrade/)
   })
 
@@ -730,14 +730,14 @@ describe("시작 전 모델 한도", () => {
     assert.equal(override(r), undefined)
   })
 
-  test("hook 신뢰를 기다리는데 같은 등급에 다른 제공자가 없으면 워크트리를 만들기 전에 멈춘다", async () => {
+  test("hook 신뢰를 기다리는데 한도 표에 대신 띄울 모델이 없으면 워크트리를 만들기 전에 멈춘다", async () => {
     codexWithHook("untrusted")
     state(once)
-    // 선택 표의 어느 행에도 없는 모델이라 한도 표에서 같은 등급 후보를 찾지 못한다
+    // 선택 표의 어느 행에도 없는 모델이라 한도 표에서 대체 후보를 찾지 못한다
     writeFileSync(spec, PLANNED.replace("gpt-6.2-sol", "gpt-9-test") + " 후보 밖: 사용자 지정.")
     const r = await launch(["--worktree", worktree, "--", "--agent", "codex", "--model", "gpt-9-test", "--effort", "medium"], false)
     assert.equal(r.code, 1, both(r))
-    assert.match(r.stderr, /^거부: Codex 계정 홈의 hook 이 신뢰를 기다려\(x@market 1개\(untrusted\)\).*같은 등급에 다른 제공자가 없다/m)
+    assert.match(r.stderr, /^거부: Codex 계정 홈의 hook 이 신뢰를 기다려\(x@market 1개\(untrusted\)\).*한도 표의 순서에 대신 띄울 Claude 모델이 없다/m)
     assert.deepEqual(lines("orca orchestration worker-start"), [])
   })
 
@@ -868,7 +868,7 @@ describe("시작 전 모델 한도", () => {
       env,
       { node: () => result(0, JSON.stringify({ result: { data: [{ hooks: [pending] }] } })), codex: () => result(1), git: (argv, opts) => gitCommand(argv.slice(1), opts) },
     )
-    assert.match(text, /^Codex 계정 홈의 hook 이 신뢰를 기다려.*같은 등급에 다른 제공자가 없다/)
+    assert.match(text, /^Codex 계정 홈의 hook 이 신뢰를 기다려.*한도 표의 순서에 대신 띄울 Claude 모델이 없다/)
   })
 
   for (const short of [false, true]) {

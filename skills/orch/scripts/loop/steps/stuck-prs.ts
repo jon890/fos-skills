@@ -6,7 +6,8 @@
 //     - 큐에 든 PR 은 도는 머지 큐의 차례 기록과 자동 머지가 건 큐, 넘긴 PR, 살아 있는 프로세스가 머지 큐 실행권을 쥔 PR 이다.
 //         앞 큐를 기다리는 큐는 차례 기록이 없고 실행권만 있다. 큐가 도는데 어느 PR 을 맡았는지 모르면 모르는 것으로 본다
 //     - 클라우드 세션에 고치라고 보낸 시각도 마지막 움직임이다. 그때부터 다시 한 시간을 센다(메인 결정 2026-12-25).
-//         갔는지 모르는 것도 세고, 보내지 못한 것은 세지 않는다. 세면 아무도 고치지 않는 PR 의 알림이 늦어진다
+//         갔는지 모르는 것도 세고, 보내지 못한 것은 세지 않는다. 세면 아무도 고치지 않는 PR 의 알림이 늦어진다.
+//         뒤 지시를 보내지 못했으면 그 앞에 보낸 시각(order 의 earlier)을 센다
 //     - PR 을 잡고 있는 쪽은 아래와 같다. 잡은 쪽이 없고 읽지 못한 것이 있으면 모르는 것으로 본다
 //         그 PR 이 걸린 보드 항목이 wait 이나 decide 다. 그 PR 을 제외한 항목(orch board ignore)은 세지 않는다. 되돌린 PR(auto-undone)은 제외한 PR 이 아니다
 //         클라우드 세션이 아직 고치는 중이다. PR 을 열고 첫 CI 결과까지 알린 세션은 세지 않는다. 그 기록은 머지될 때까지 남아, 세면 클라우드 PR 을 하나도 알리지 못한다
@@ -27,7 +28,7 @@ import { findBoardItems, readBoard } from "../../lib/board/board.ts"
 import { boardPath } from "../../lib/board/board-file.ts"
 import { peekFollowState } from "../../lib/board/board-follow-state.ts"
 import { ignoredPrs } from "../../lib/board/board-unmatched.ts"
-import { unfinishedClouds } from "../../lib/cloud/records.ts"
+import { orderTimes, unfinishedClouds } from "../../lib/cloud/records.ts"
 import type { CloudRecord } from "../../lib/cloud/records.ts"
 import { sendNotice } from "../../lib/coordinator/run-notice.ts"
 import { jsonOf, saveText } from "../../lib/fs.ts"
@@ -147,8 +148,8 @@ function workerBusy(ctx: StepContext, state: StepState, pr: OwnPr, screens: () =
 
 // 이 작업의 세션에 지금 PR 을 고치라고 보낸 시각(ms). PR 번호가 바뀌면 problems 는 지워지지만 order 는 남아, 지금 PR 을 찾기 전에 보낸 order 는 뺀다
 function orderedAt(row: CloudRecord): number[] {
-  const order = row.order && row.order.at >= (row.prAt ?? 0) ? [row.order] : []
-  return [...order, ...Object.values(row.problems ?? {})].filter((sent) => sent.outcome !== "failed").map((sent) => sent.at)
+  const problems = Object.values(row.problems ?? {}).filter((sent) => sent.outcome !== "failed")
+  return [...orderTimes(row).filter((at) => at >= (row.prAt ?? 0)), ...problems.map((sent) => sent.at)]
 }
 
 function factsOf(ctx: StepContext, state: StepState, mine: readonly OwnPr[]): StuckFacts[] {

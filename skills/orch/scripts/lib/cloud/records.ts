@@ -19,7 +19,7 @@ import { withOwnerLock } from "../owner-lock.ts"
 import { launchBranch } from "../spec/spec.ts"
 import { cloudOnlySpec } from "../spec/spec-frontmatter.ts"
 import { stateFile, type StatePlace } from "../state-layout.ts"
-import { parseCloudRecords, type CloudRecord, type CloudState, type PrBasis } from "./cloud-sessions.schema.ts"
+import { parseCloudRecords, type CloudRecord, type CloudState, type OrderKind, type OrderOutcome, type PrBasis } from "./cloud-sessions.schema.ts"
 import { orderText, startText } from "./confirm.ts"
 
 export type { CloudCi, CloudRecord, CloudState, PrBasis } from "./cloud-sessions.schema.ts"
@@ -190,6 +190,30 @@ export function movePr(row: CloudRecord, pr: { number: number; branch: string },
   for (const key of ["prBase", "problems", "passes", "answered", "openCheckedAt"] as const) delete row[key]
   for (const key of ["ci", "ciWait", "base"] as const) delete row.notified[key]
 }
+
+// 세션에 보낼 지시를 결과를 모르는 것으로 적고 그 시각을 돌려준다. 앞 지시는 덮이므로 실패하지 않은 앞 시각을 earlier 로 옮긴다.
+// 결과를 채울 때 시각으로 지시를 가리므로, 앞 지시와 같은 밀리초에 시작해도 다른 시각을 준다
+export function startOrder(row: CloudRecord, kind: OrderKind, result: string, now: number): number {
+  const earlier = orderTimes(row)
+  const at = Math.max(now, (row.order?.at ?? 0) + 1)
+  row.order = { kind, at, outcome: "unknown", result, ...(earlier.length ? { earlier } : {}) }
+  return at
+}
+
+// at 에 시작한 지시의 결과를 채운다. 보내는 사이 다른 지시가 기록을 덮었으면 earlier 만 고친다.
+// 실패했으면 자기 시각만 빼고, 아니면 그보다 앞선 시각은 더 쓸 일이 없어 지운다. 그래서 목록에는 실패하지 않은 마지막 지시와 결과가 나지 않은 지시만 남는다
+export function settleOrder(row: CloudRecord, at: number, sent: { outcome: OrderOutcome; result: string }): void {
+  const { order } = row
+  if (!order) return
+  if (order.at === at) Object.assign(order, sent)
+  else if (!order.earlier?.includes(at)) return
+  const left = (order.earlier ?? []).filter((time) => (sent.outcome === "failed" ? time !== at : time >= at))
+  if (left.length) order.earlier = left
+  else delete order.earlier
+}
+
+// 보냈거나 갔는지 모르는 지시의 시각(ms). 실패한 지시는 들지 않는다
+export const orderTimes = (row: CloudRecord): number[] => [...(row.order?.earlier ?? []), ...(row.order && row.order.outcome !== "failed" ? [row.order.at] : [])]
 
 // 옛 PR 이 닫혀 끝난 뒤 번호만 바꾸고 되살리지 않은 기록인지. 끝난 뒤에 번호를 찾은 때는 그때뿐이다
 export const leftEnded = (row: CloudRecord): boolean => prGone(row) && row.prAt !== null && row.endedAt !== null && row.endedAt < row.prAt

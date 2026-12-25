@@ -4,7 +4,7 @@ import { isObject } from "../../core/json.ts"
 
 export const STORED = {
   path: "~/.cache/orch/main-stuck.json",
-  summary: "메인 세션이 허락 화면에서 멈췄다고 알린 곳을 적어 같은 멈춤을 다시 알리지 않게 한다.",
+  summary: "메인 세션이 허락 화면이나 질문 화면에서 멈췄다고 알린 곳을 적어 같은 멈춤을 다시 알리지 않게 한다.",
   cleanup: "멈춤이 풀리면 다음 빠른 틱이 그 터미널의 줄을 지운다. 파일이 지워지면 아직 멈춰 있는 세션을 한 번 더 알린다.",
 }
 

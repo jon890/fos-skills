@@ -23,6 +23,11 @@
 // lib/multi-mac/orca-direct.ts 가 orca 래퍼의 판정을 이 프로세스에서 하려고 쓴다. 주입한 실행 함수(withRun)에는 원래 인자가 그대로 간다.
 // 그 함수가 쓴 시간도 자식의 시간 제한에 넣는다. 동기 함수라 runAsync 에서도 판정하는 동안은 이벤트 루프가 멈춘다.
 //
+// watchFailures 로 등록한 함수는 run 과 runAsync 가 실제로 띄운 자식 가운데 정한 실행 파일이 0 이 아닌 코드로 끝난 것만 본다. 거절 기록(lib/orca-rejected-flags.ts)에 쓴다.
+// 등록 자리는 하나라 한 프로세스에서 나중에 등록한 것이 앞의 것을 대신한다.
+// 결과를 돌려주기 직전에 부르고, 그 함수가 던지거나 받은 결과를 고쳐도 돌려줄 결과는 그대로다. 시간 제한까지 WATCH_RESERVE_MS 가 남지 않았으면 부르지 않는다.
+// 띄우지 않고 끝난 호출, 시간을 넘긴 호출, 주입한 실행 함수가 답한 호출, runInherit 는 보지 않는다.
+//
 // 테스트는 withRun(run 용)과 withRunAsync(runAsync 용)로 실행 함수를 바꿔 넣는다. 가짜 orca 같은 동기 가짜를 같은 프로세스에서
 // 평가해 node 를 새로 띄우지 않게 하려는 것이다. lib 이 runAsync 를 직접 불러도(ownership.ts 의 Orca 조회) 주입을 거친다.
 //
@@ -278,6 +283,26 @@ export function routeLaunches(router: LaunchRouter): void {
   launchRouter = router
 }
 
+// bin 은 볼 실행 파일이고 seen 의 args 는 실행 파일을 뺀 인자다. seen 은 동기로 짧게 끝나야 한다
+export type FailureWatcher = { bin: () => string; seen: (args: string[], result: RunResult) => void }
+const WATCH_RESERVE_MS = 100
+let failureWatcher: FailureWatcher | null = null
+
+export function watchFailures(watcher: FailureWatcher | null): void {
+  failureWatcher = watcher
+}
+
+// deadline 은 이 호출의 시간 제한이 끝나는 performance.now() 값이다. 받은 결과를 그대로 돌려준다
+export function reportFailure(argv: string[], result: RunResult, deadline: number): RunResult {
+  if (result.code === 0 || result.timedOut || !failureWatcher || deadline - performance.now() < WATCH_RESERVE_MS) return result
+  try {
+    if (argv[0] === failureWatcher.bin()) failureWatcher.seen(argv.slice(1), { ...result })
+  } catch {
+    // 보는 쪽의 오류로 원래 호출을 실패로 만들지 않는다
+  }
+  return result
+}
+
 type LaunchFailure = (err: NodeJS.ErrnoException, stdout: string, stderr: string) => RunResult
 export type Launch = { done: RunResult } | { argv: string[]; timeoutMs: number; failure: LaunchFailure }
 
@@ -299,6 +324,7 @@ export function runProcess(argv: string[], opts: RunOptions = {}): RunResult {
   const maxBuffer = opts.maxBuffer ?? DEFAULT_MAX_BUFFER
   const launch = planLaunch(argv, opts)
   if ("done" in launch) return launch.done
+  const deadline = performance.now() + launch.timeoutMs
   const done = spawnSync(launch.argv[0], launch.argv.slice(1), {
     cwd: opts.cwd,
     env: childEnv(opts.env),
@@ -308,7 +334,7 @@ export function runProcess(argv: string[], opts: RunOptions = {}): RunResult {
     maxBuffer,
     encoding: "utf8",
   })
-  return syncResult(argv, done, maxBuffer, launch.failure)
+  return reportFailure(argv, syncResult(argv, done, maxBuffer, launch.failure), deadline)
 }
 
 export type SyncDone = { status: number | null; signal: NodeJS.Signals | null; error?: Error; stdout?: string | null; stderr?: string | null }
@@ -358,6 +384,7 @@ function runAsyncProcess(argv: string[], opts: RunOptions, stopAtDeadline: boole
   if (stopSignal) return Promise.resolve({ code: signalCode(stopSignal), stdout: "", stderr: stoppedReason(argv, stopSignal), timedOut: false })
   const launch = planLaunch(argv, opts)
   if ("done" in launch) return Promise.resolve(launch.done)
+  const deadline = performance.now() + launch.timeoutMs
   return new Promise((resolve) => {
     const out: Buffer[] = []
     const err: Buffer[] = []
@@ -378,7 +405,7 @@ function runAsyncProcess(argv: string[], opts: RunOptions, stopAtDeadline: boole
       clearTimeout(killTimer)
       clearTimeout(pipeTimer)
       opts.signal?.removeEventListener("abort", terminate)
-      resolve(result)
+      resolve(reportFailure(argv, result, deadline))
     }
 
     const group = opts.group ?? false

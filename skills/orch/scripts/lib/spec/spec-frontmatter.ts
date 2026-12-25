@@ -55,7 +55,7 @@ const yaml = () => deps().yaml
 
 // git check-ref-format --branch 이 받는 이름인지. 프로세스를 띄우지 않으려고 규칙을 옮겼다(git-check-ref-format(1)).
 // 마디가 비거나(앞뒤 /, //) . 으로 시작하거나 .lock 으로 끝나면 안 되고, 이름은 - 로 시작하거나 . 으로 끝나면 안 된다
-function validBranch(name: string): boolean {
+export function validBranch(name: string): boolean {
   if (name === "@" || name === "HEAD" || name.startsWith("-") || name.endsWith(".")) return false
   if (/[\x00-\x20\x7f~^:?*[\\]|\.\.|@\{/.test(name)) return false
   return name.split("/").every((part) => part !== "" && !part.startsWith(".") && !part.endsWith(".lock"))
@@ -109,6 +109,8 @@ function buildSchema(z: typeof Z) {
         ready_when: text.optional(),
         // 독립 검증이 필요한 이유. 있으면 띄울 때 검증을 등록하고 통과할 때까지 머지하지 않는다
         verification: text.optional(),
+        // 독립 검증이 필요 없는 이유. 스스로 고를 수 없는 클라우드 세션 대신 맡기는 쪽이 미리 적는다. 루프가 그 작업의 PR 에 선택으로 기록한다(loop/steps/verification.ts)
+        no_verification: text.optional(),
       })
       .optional(),
     // 모델 비교 실험의 이름과 후보. 줄 형식 `experiment:` 줄(lib/spec/spec.ts 의 experimentOf)과 같은 값이다.
@@ -184,6 +186,15 @@ function kindProblems(meta: SpecFrontmatter): Problem[] {
   }
   if (meta.merge?.verification !== undefined && meta.kind !== "work" && meta.kind !== "pr") {
     found.push({ path: ["merge", "verification"], message: "독립 검증이 필요한 이유(`merge.verification`)는 work 와 pr 지시서에만 적는다" })
+  }
+  if (meta.merge?.no_verification !== undefined) {
+    const path = ["merge", "no_verification"]
+    if (meta.merge.verification !== undefined) {
+      found.push({ path, message: "독립 검증이 필요한 이유(`merge.verification`)와 필요 없는 이유(`merge.no_verification`)를 함께 적지 않는다. 하나만 남긴다" })
+    }
+    if (meta.cloud !== "only") {
+      found.push({ path, message: "독립 검증이 필요 없는 이유(`merge.no_verification`)는 `cloud: only` 인 지시서에만 적는다. 맥의 worker 는 준비됨 보고에서 스스로 고른다" })
+    }
   }
   if (meta.permissions.includes("pr-ready") && meta.merge?.ready_when === undefined) {
     found.push({ path: ["permissions", meta.permissions.indexOf("pr-ready")], message: "`pr-ready` 는 `merge.ready_when` 이 있을 때만 적는다" })
@@ -494,6 +505,18 @@ export function specMeta(file: string | null): SpecFrontmatter | null {
 export function cloudOnlySpec(file: string | null): SpecFrontmatter | null {
   const meta = specMeta(file)
   return meta?.cloud === "only" ? meta : null
+}
+
+// 독립 검증이 필요한지 적지 않은 클라우드 지시서에 알릴 글. 알릴 것이 없으면 null 이다. 막을 이유가 아니라 `orch spec lint` 의 경고로 쓴다
+export function verificationChoiceNotice({ cloud, merge }: Pick<SpecFrontmatter, "cloud" | "merge">): string | null {
+  if (cloud === undefined || merge?.verification !== undefined || merge?.no_verification !== undefined) return null
+  const only = cloud === "only"
+  return [
+    "독립 검증이 필요한지 적지 않았다",
+    `${only ? "이" : "클라우드에서 시작하면 이"} 작업의 PR 은 자동 머지되지 않는다`,
+    `필요 없으면 ${only ? "" : "`cloud: only` 로 바꾸고 "}\`merge.no_verification\` 에 이유를 적는다`,
+    "필요하면 `merge.verification` 에 이유를 적는다",
+  ].join(". ")
 }
 
 export function specDiagnostics(result: Extract<FrontmatterRead, { format: "invalid" }>, file?: string): string[] {

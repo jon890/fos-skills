@@ -10,9 +10,10 @@ import { test } from "../../../tests/helpers/repo-path-test.ts"
 import { memoryOf } from "../../../tests/fixtures/github-spec.ts"
 import type { VerificationEvent } from "../../core/verifications.schema.ts"
 import type { LaunchWait } from "../../lib/launch/launch-wait-row.ts"
-import { cloudFile, foundPr, movePr, newCloudRecord } from "../../lib/cloud/records.ts"
+import { cloudFile, cloudRecords, foundPr, movePr, newCloudRecord } from "../../lib/cloud/records.ts"
 import type { CloudRecord } from "../../lib/cloud/records.ts"
 import type { OrderOutcome } from "../../lib/cloud/cloud-sessions.schema.ts"
+import { sendOrder } from "../../lib/cloud/resend.ts"
 import { followStateFile, setRecord, updateFollowState } from "../../lib/board/board-follow-state.ts"
 import { saveText } from "../../lib/fs.ts"
 import { withGitHub } from "../../lib/github/port.ts"
@@ -388,6 +389,48 @@ describe("클라우드 세션에 고치라고 보낸 PR", () => {
     })
     await tick([pr(1)])
     assert.equal(sent.length, 0)
+  })
+
+  for (const [minutes, outcome, count] of [
+    [30, "sent", 0],
+    [30, "unknown", 0],
+    [61, "sent", 1],
+  ] as const) {
+    test(`뒤 지시를 보내지 못해도 앞서 보낸 시각부터 센다: ${minutes}분 전 ${outcome}`, async (t) => {
+      const { repo, tick, sent } = setup(t)
+      cloud(repo, order(minutes, outcome))
+      // 세션 주소가 없는 기록이라 명령을 부르지 않고 실패한다. 이어서 또 실패해도 앞 시각이 남는다
+      for (const text of ["둘째", "셋째"]) assert.equal(sendOrder(repo, cloudRecords(repo)[0], "main", text).outcome, "failed")
+      assert.equal(cloudRecords(repo)[0].order?.outcome, "failed")
+      await tick([pr(1)])
+      assert.equal(sent.length, count)
+      if (count) assert.match(sent[0].body, /#1 61분/)
+    })
+  }
+
+  test("보내지 못한 지시만 있으면 그 시각을 세지 않는다", async (t) => {
+    const { repo, tick, sent } = setup(t)
+    cloud(repo, () => {})
+    for (const text of ["첫째", "둘째"]) assert.equal(sendOrder(repo, cloudRecords(repo)[0], "main", text).outcome, "failed")
+    await tick([pr(1)])
+    assert.equal(sent.length, 1)
+    assert.match(sent[0].body, /#1 3시간/)
+  })
+
+  test("PR 번호가 바뀐 뒤의 지시가 실패하면 옛 PR 에 보낸 시각을 세지 않는다", async (t) => {
+    const { repo, tick, sent } = setup(t)
+    cloud(
+      repo,
+      (record) => {
+        order(5)(record)
+        movePr(record, { number: 1, branch: "feat/1" }, Date.now() - 2 * MIN, "mark", false)
+        record.notified.ci = true
+      },
+      2,
+    )
+    assert.equal(sendOrder(repo, cloudRecords(repo)[0], "main", "x").outcome, "failed")
+    await tick([pr(1)])
+    assert.equal(sent.length, 1)
   })
 
   test("다른 PR 과 끝난 작업의 기록은 세지 않는다", async (t) => {
