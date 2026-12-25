@@ -289,10 +289,10 @@ export function launchedEvents(events: readonly VerificationEvent[], pr: number 
 export const hasChoice = (events: readonly VerificationEvent[] | null, pr: number): boolean => events?.some((event) => event.type === "choice" && event.pr === pr) ?? false
 
 // 지시서에 미리 적은 선택을 이 PR 의 선택으로 적어도 되는가. 이미 있는 선택은 덮지 않고, 어느 PR 의 것인지 모르는 사건이 있으면 기다린다.
-// "필요 없음" 은 검증이 하나라도 있으면 적지 않는다. "필요" 는 취소하지 않은 검증이 등록돼 있을 때만 적는다. 검증 없이 선택만 남으면 자동 머지가 열린다
+// "필요 없음" 은 이 PR 에 검증이 하나라도 있거나 다른 PR 의 사건이 있으면 적지 않는다. "필요" 는 취소하지 않은 검증이 등록돼 있을 때만 적는다. 검증 없이 선택만 남으면 자동 머지가 열린다
 export function canChooseAhead(events: readonly VerificationEvent[] | null, pr: number, choice: "needed" | "not-needed"): boolean {
   if (events?.some((event) => event.pr === null)) return false
-  if (choice === "not-needed") return !events?.some((event) => event.pr === pr && event.type !== "merge")
+  if (choice === "not-needed") return !events?.some((event) => event.pr !== pr || event.type !== "merge")
   return events !== null && !hasChoice(events, pr) && !["none", "cancelled"].includes(verificationState(events, pr).status)
 }
 
