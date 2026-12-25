@@ -1,16 +1,24 @@
-// 자동 머지가 기준 브랜치의 마이그레이션 번호를 읽는 부분만 본다. 틱 전체는 loop/orch-loop-auto-merge.spec.ts 가 본다
+// 자동 머지 단계(auto-merge.ts)만 부른다. 틱 전체에서 다른 단계와 함께 도는 동작은 loop/orch-loop-auto-merge.spec.ts 가 본다
 import assert from "node:assert/strict"
-import { mkdirSync, realpathSync, writeFileSync } from "node:fs"
-import { join } from "node:path"
-import { test } from "node:test"
+import { existsSync, mkdirSync, readFileSync, realpathSync, writeFileSync } from "node:fs"
+import { dirname, join } from "node:path"
+import { describe, test } from "node:test"
+import type { TestContext } from "node:test"
 import { MemoryGit } from "../../../../../modules/testkit/git-memory.ts"
 import { tempDir } from "../../../../../modules/testkit/temp.ts"
 import { MemoryGitHub } from "../../../tests/fixtures/github-memory-model.ts"
+import { choice, putRecord } from "../../../tests/fixtures/verification-events.ts"
+import { noticeHead } from "../../../tests/helpers/notice-head.ts"
+import { verificationWorld } from "../../../tests/helpers/verification-world.ts"
 import { autoMergeConfig } from "../../core/auto-merge.ts"
 import { withGitHub } from "../../lib/github/port.ts"
-import { withRun } from "../../lib/proc.ts"
-import type { Runner, RunResult } from "../../lib/proc.ts"
-import { migrationContext } from "./auto-merge.ts"
+import { currentRunner, withDetached, withRun } from "../../lib/proc.ts"
+import type { Detached, Runner, RunResult } from "../../lib/proc.ts"
+import type { AutoMergeState } from "./auto-merge.schema.ts"
+import { migrationContext, queueEndLine, runAutoMerge } from "./auto-merge.ts"
+import { initialState } from "./context.ts"
+import type { StepContext, StepState } from "./context.ts"
+import type { OwnPr } from "./shared.ts"
 
 const fail = (stderr: string): RunResult => ({ code: 1, stdout: "", stderr, timedOut: false })
 
@@ -67,4 +75,516 @@ test("fetch 가 ref 잠금 충돌로 실패하면 다시 받고, 다른 실패�
 test("기준 브랜치의 목록을 읽지 못하면 번호가 없다고 보지 않는다", (t) => {
   const { got } = baseRead(t, "db/api/V7__a.sql", (argv) => (argv.includes("ls-tree") ? fail("boom") : undefined))
   assert.match(got.ok ? "" : got.error, /db\/api 를 읽지 못했다/)
+})
+
+const HEAD = "a".repeat(40)
+const HEAD_B = "b".repeat(40)
+const AT = "2026-12-01T00:00:00.000Z"
+const LATER = "2026-12-01T01:00:00.000Z"
+const PASSED = [{ __typename: "CheckRun", name: "test", status: "COMPLETED", conclusion: "SUCCESS" }]
+const ok = (stdout = ""): RunResult => ({ code: 0, stdout, stderr: "", timedOut: false })
+
+function own(number: number, over: Partial<OwnPr> = {}): OwnPr {
+  return {
+    number,
+    title: null,
+    body: "",
+    branch: `feat-${number}`,
+    head: HEAD,
+    author: "me",
+    draft: false,
+    base: "main",
+    url: `https://github.com/o/r/pull/${number}`,
+    host: "github.com",
+    slug: "o/r",
+    rollup: PASSED,
+    ...over,
+  }
+}
+
+type Notice = { kind: string; pr: number | null; run: string; text: string }
+
+// 이번 틱의 내 열린 PR 로 단계만 부른다. PR 은 모두 지시서에 있고 CI, 리뷰 체크, 독립 검증 선택을 통과한 채 시작한다
+function step(t: TestContext, open: OwnPr[], extra: Record<string, unknown> = {}) {
+  const w = verificationWorld(t, {})
+  const config = { queue: { auto_merge: true, auto_review: { review_checks: ["test"] } }, ...extra }
+  const write = (file: string, text: string): void => {
+    const path = join(w.repo, file)
+    mkdirSync(dirname(path), { recursive: true })
+    writeFileSync(path, text)
+  }
+  write(".orch/config.json", JSON.stringify(config))
+  for (const pr of open) {
+    putRecord(w.orch, pr.branch, [choice(pr.number)])
+    w.github.state.prs[pr.number] = { headRefName: pr.branch, headRefOid: pr.head, baseRefName: pr.base, state: "OPEN", isCrossRepository: false, files: [], statusCheckRollup: pr.rollup as never }
+  }
+  const spec = (dir: string, ...branches: string[]) => write(`${dir}/spec-a.md`, ["# 일", "", ...branches.map((branch) => `- 브랜치: \`${branch}\``), ""].join("\n"))
+  spec("specs", ...open.map((pr) => pr.branch))
+  const file = join(w.orch, "state", "auto-merge.json")
+  const notices: Notice[] = []
+  const queues: { pid: number; args: string[] }[] = []
+  const world = {
+    ...w,
+    open,
+    write,
+    spec,
+    runs: [{ run: "run_main", specsDir: "specs" }] as StepContext["runs"],
+    threads: ok("0\n"),
+    // 단계가 읽을 때마다의 ps 줄. 마지막 것은 되풀이한다. null 이면 목록을 읽지 못한다
+    ps: [""] as (string | null)[],
+    // 큐를 띄우지 못하게 한다
+    launchError: "",
+    notices,
+    queues,
+    // 단계가 읽을 앞 기록
+    record: (state: Partial<AutoMergeState>) => write(".orch/state/auto-merge.json", JSON.stringify(state)),
+    state: () => (existsSync(file) ? JSON.parse(readFileSync(file, "utf8")) : null) as AutoMergeState,
+    // 띄운 큐마다의 PR 인자. --join 이면 받을 큐의 pid 를 앞에 붙인다
+    queued: () =>
+      queues.map(({ args }) => [
+        ...(args.includes("--join") ? [`join ${args[args.indexOf("--join") + 1]}`] : []),
+        ...args.filter((arg) => /^\d+$/.test(arg) && args[args.indexOf(arg) - 1] !== "--join"),
+      ]),
+    kinds: (kind: string) => notices.filter((notice) => notice.kind === kind),
+    // 앞 틱이 띄운 큐의 로그와 ps 줄
+    log: (name: string, text: string) => {
+      write(`.orch/state/auto-merge/${name}.log`, text)
+      return join(w.orch, "state", "auto-merge", `${name}.log`)
+    },
+    line: (pid: number, command = "node /o/queue/merge-with-finish.ts") => `${pid} ${command} --repo ${w.repo} --run run_main 1\n`,
+    async tick(over: Partial<StepState> = {}, ctxOver: Partial<StepContext> = {}) {
+      const ctx = {
+        repo: w.repo,
+        runs: world.runs,
+        primary: "run_main",
+        previous: {},
+        autoMerge: autoMergeConfig(config),
+        skipPeerPr: () => false,
+        allowNoChecks: false,
+        ...ctxOver,
+      } as unknown as StepContext
+      const state: StepState = { ...initialState(), prs: { ok: true, mine: world.open }, ciNames: new Map(world.open.map((pr) => [pr.number, ["test"]])), verificationGaps: new Map(), ...over }
+      const { errors = {}, threads } = await w.as(null, () => {
+        const outer = currentRunner()
+        const runner: Runner = (argv, opts) => {
+          if (argv[0] === "bash" && String(argv[2]).includes("review_threads.ts")) return world.threads
+          if (argv.includes("-Ao")) {
+            const listed = world.ps.length > 1 ? world.ps.shift() : world.ps[0]
+            return typeof listed === "string" ? ok(listed) : fail("ps 실패")
+          }
+          const done = outer(argv, opts)
+          if (argv[0] === "orca" && argv[2] === "send" && done.code === 0) {
+            const value = (flag: string): string => argv[argv.indexOf(flag) + 1]
+            const { kind, pr } = JSON.parse(value("--payload")) as { kind: string; pr: number | null }
+            notices.push({ kind, pr, run: value("--to").replace("run:", ""), text: noticeHead(value("--body")) })
+          }
+          return done
+        }
+        const launch = async (argv: string[]): Promise<Detached> => {
+          if (world.launchError) return { ok: false, error: world.launchError }
+          const pid = 80_000 + queues.length
+          assert.ok(
+            argv.some((arg) => arg.includes("merge-with-finish")),
+            argv.join(" "),
+          )
+          // --repo 와 그 값은 늘 같다
+          queues.push({ pid, args: argv.slice(argv.indexOf("--repo") + 2) })
+          return { ok: true, pid }
+        }
+        return withDetached(launch, () => withRun(runner, () => runAutoMerge(ctx, state)))
+      })
+      return { error: errors["auto-merge@run_main"], threads }
+    },
+  }
+  return world
+}
+
+describe("걸 PR 고르기", () => {
+  test("통과한 PR 을 걸고 읽은 미해결 스레드 수를 뒤 단계에 넘긴다", async (t) => {
+    const w = step(t, [own(1)])
+    const { error, threads } = await w.tick()
+    assert.deepEqual([error, w.queued(), threads?.get(1)], [null, [["1"]], 0])
+  })
+
+  test("이번 틱에 필수 체크 이름을 읽지 못한 PR 은 롤업이 모두 통과여도 걸지 않는다", async (t) => {
+    const w = step(t, [own(1)])
+    await w.tick({ ciNames: new Map() })
+    assert.deepEqual(w.queued(), [])
+  })
+
+  test("필수 체크 가운데 롤업에 없는 것이 있으면 걸지 않는다", async (t) => {
+    const w = step(t, [own(1)])
+    await w.tick({ ciNames: new Map([[1, ["test", "build"]]]) })
+    assert.deepEqual(w.queued(), [])
+  })
+
+  test("스레드 명령이 0 을 내고 실패했으면 스레드가 없다고 보지 않고 오류로 알린다", async (t) => {
+    const w = step(t, [own(1)])
+    w.threads = { ...ok("0\n"), code: 1 }
+    const { error } = await w.tick()
+    assert.deepEqual(w.queued(), [])
+    assert.match(String(error), /#1 의 미해결 스레드를 읽지 못했다\(종료 코드 1\)/)
+  })
+
+  test("로컬 변경이 아닌 이유로 기다리는 PR 은 AUTO-MERGE-LOCAL-WORK 로 알리지 않는다", async (t) => {
+    const w = step(t, [own(1, { draft: true })])
+    await w.tick()
+    assert.deepEqual([w.queued(), w.notices], [[], []])
+  })
+
+  test("열린 PR 을 읽지 못한 틱은 아무것도 하지 않고 앞 틱의 오류를 그대로 둔다", async (t) => {
+    const w = step(t, [own(1)])
+    const { error } = await w.tick({ prs: { ok: false, error: "offline" } })
+    assert.deepEqual([error, w.queued(), w.state()], [undefined, [], null])
+  })
+})
+
+describe("기록 정리", () => {
+  test("열린 목록에서 빠진 PR 의 기록만 지워, 다시 열린 PR 은 같은 HEAD 로도 다시 건다", async (t) => {
+    const w = step(t, [own(1)])
+    const entries = (n: number): Partial<AutoMergeState> => ({
+      ready: { [n]: { head: HEAD, at: AT } },
+      blocked: { [n]: { head: HEAD, since: AT, fired: true } },
+      localWork: { [n]: AT },
+      tried: { [`${n}@${HEAD}`]: AT },
+      clashes: { [`${n}@${HEAD}`]: "x" },
+      unreviewed: { [`${n}@${HEAD}`]: AT },
+    })
+    w.record(entries(1))
+    w.open = []
+    await w.tick()
+    const { queue, joins, ...rest } = w.state()
+    assert.deepEqual([queue, joins, ...Object.values(rest)], [null, [], {}, {}, {}, {}, {}, {}])
+    w.open = [own(1)]
+    await w.tick()
+    assert.deepEqual(w.queued(), [["1"]])
+  })
+
+  test("같은 HEAD 의 준비 시각은 그대로 두어 먼저 준비된 PR 부터 걸고, HEAD 가 바뀐 PR 의 시각은 새로 적는다", async (t) => {
+    const w = step(t, [own(1), own(2), own(3)])
+    w.record({ ready: { 1: { head: HEAD, at: LATER }, 2: { head: HEAD, at: AT }, 3: { head: HEAD_B, at: AT } } })
+    await w.tick()
+    assert.deepEqual(w.queued(), [["2", "1", "3"]])
+    const { ready } = w.state()
+    assert.deepEqual([ready[1].at, ready[2].at, ready[3].head], [LATER, AT, HEAD])
+  })
+})
+
+describe("앞서 띄운 큐", () => {
+  const record = (log: string, over: Partial<NonNullable<AutoMergeState["queue"]>> = {}) => ({ pid: 7, log, run: "run_main", prs: [1], at: AT, announced: true, ...over })
+
+  test("큐의 끝 줄은 마지막 QUEUE-DONE 이나 QUEUE-HELD, 없으면 STOP, 걸지 못한 이유 순서로 고른다", (t) => {
+    const root = tempDir("queue-end-line-", t)
+    const file = join(root, "q.log")
+    for (const [text, end] of [
+      ["STOP #1 충돌\nQUEUE-DONE 1\n정리: 끝\n", "QUEUE-DONE 1"],
+      ["QUEUE-HELD #1\nSTOP #1 충돌\n", "QUEUE-HELD #1"],
+      ["QUEUE-DUP #1\nSTOP #1 충돌\n정리: 끝\n", "STOP #1 충돌"],
+      ["QUEUE-CLAIM-FAIL #1\n정리: 끝\n", "QUEUE-CLAIM-FAIL #1"],
+      ["사용법\n", "끝 줄 없음"],
+    ]) {
+      writeFileSync(file, text)
+      assert.equal(queueEndLine(file), end)
+    }
+    assert.equal(queueEndLine(join(root, "none.log")), "로그 없음")
+  })
+
+  test("pid 를 다른 프로세스가 다시 받았거나 다른 pid 의 큐만 남았으면 끝난 큐로 알린다", async (t) => {
+    for (const line of [(w: ReturnType<typeof step>) => w.line(7, "vim"), (w: ReturnType<typeof step>) => w.line(8).replace(w.repo, "/other")]) {
+      const w = step(t, [own(1)])
+      w.record({ queue: record(w.log("q", "QUEUE-DONE 1\n")), tried: { [`1@${HEAD}`]: AT } })
+      w.ps = [line(w)]
+      await w.tick()
+      assert.deepEqual(
+        w.kinds("AUTO-MERGE-END").map(({ text }) => text.split(" log=")[0]),
+        ["QUEUE-DONE 1"],
+      )
+      assert.equal(w.state().queue, null)
+    }
+  })
+
+  test("걸지 못하고 끝난 큐는 그 큐가 적은 tried 만 지운다. 그 뒤에 다시 건 시각은 남긴다", async (t) => {
+    const w = step(t, [own(1), own(2)])
+    w.record({ queue: record(w.log("q", "QUEUE-DUP #1\n"), { prs: [1, 2] }), tried: { [`1@${HEAD}`]: AT, [`2@${HEAD}`]: LATER } })
+    await w.tick()
+    assert.deepEqual(w.queued(), [["1"]])
+    assert.equal(w.state().tried[`2@${HEAD}`], LATER)
+  })
+
+  test("알리지 못한 큐 시작은 다음 틱에 한 번 다시 알리고, 그때까지 큐가 끝나도 끝을 먼저 알리지 않는다", async (t) => {
+    const w = step(t, [own(1)])
+    w.record({ queue: record(w.log("q", "QUEUE-DONE 1\n"), { announced: false }), tried: { [`1@${HEAD}`]: AT } })
+    w.orca.fail = ["send"]
+    await w.tick()
+    assert.deepEqual([w.notices, w.state().queue?.announced], [[], false])
+    w.orca.fail = []
+    w.ps = [w.line(7)]
+    await w.tick()
+    await w.tick()
+    assert.deepEqual(
+      w.notices.map(({ kind, run }) => [kind, run]),
+      [["AUTO-MERGE", "run_main"]],
+    )
+    assert.equal(w.state().queue?.announced, true)
+  })
+})
+
+describe("도는 큐에 넘기기", () => {
+  // PR 9 를 건 큐(pid 7)가 도는 저장소
+  function joining(t: TestContext, open: OwnPr[], state: Partial<AutoMergeState> = {}) {
+    const w = step(t, open)
+    w.record({ queue: { pid: 7, log: w.log("q", ""), run: "run_main", prs: [9], at: AT, announced: true }, ...state })
+    w.ps = [w.line(7)]
+    return w
+  }
+  const handed = (w: ReturnType<typeof step>, log = "", over: Partial<AutoMergeState["joins"][number]> = {}) => ({
+    pid: 20,
+    log: w.log("j", log),
+    run: "run_main",
+    pr: 2,
+    head: HEAD_B,
+    at: AT,
+    ...over,
+  })
+
+  test("준비된 시각 순서로 넘기고, 시각이 같으면 번호 순서다", async (t) => {
+    const at = (time: string) => ({ head: HEAD, at: time })
+    const w = joining(t, [own(3), own(2), own(1)], { ready: { 1: at(LATER), 2: at(AT), 3: at(AT) } })
+    await w.tick()
+    assert.deepEqual(w.queued(), [
+      ["join 7", "2"],
+      ["join 7", "3"],
+      ["join 7", "1"],
+    ])
+  })
+
+  test("도는 넘김은 기록에 남겨 HEAD 가 바뀌어도 두 번 넘기지 않고, 다른 PR 은 넘긴다", async (t) => {
+    const w = joining(t, [own(2), own(3)])
+    w.record({ ...w.state(), joins: [handed(w)] })
+    w.ps = [w.line(7) + w.line(20)]
+    await w.tick()
+    assert.deepEqual(w.queued(), [["join 7", "3"]])
+    assert.deepEqual(
+      w.state().joins.map(({ pr }) => pr),
+      [2, 3],
+    )
+  })
+
+  test("다른 Run 의 PR 은 넘기지 않는다", async (t) => {
+    const w = joining(t, [own(1), own(2)])
+    w.spec("specs", "feat-1")
+    w.spec("other", "feat-2")
+    w.runs = [...w.runs, { run: "run_other", specsDir: "other" }]
+    await w.tick()
+    assert.deepEqual(w.queued(), [["join 7", "1"]])
+  })
+
+  test("판정하는 사이 큐가 끝났으면 넘기지 않는다. 다른 pid 의 큐나 pid 를 다시 받은 프로세스는 그 큐가 아니다", async (t) => {
+    for (const again of [() => "", (w: ReturnType<typeof step>) => w.line(8), (w: ReturnType<typeof step>) => w.line(7, "vim")]) {
+      const w = joining(t, [own(1)])
+      w.ps = [w.line(7), again(w)]
+      const { error } = await w.tick()
+      assert.deepEqual([error, w.queued(), w.state().tried], [null, [], {}])
+    }
+  })
+
+  test("넘기기 직전에 프로세스 목록을 읽지 못하거나 띄우지 못하면 오류로 알리고 넘긴 것으로 적지 않는다", async (t) => {
+    const unread = joining(t, [own(1)])
+    unread.ps = [unread.line(7), null]
+    assert.equal((await unread.tick()).error, "프로세스 목록을 읽지 못했다")
+    const w = joining(t, [own(1)])
+    w.launchError = "ENOENT"
+    assert.equal((await w.tick()).error, "merge-with-finish 를 띄우지 못했다: ENOENT")
+    for (const { state } of [unread, w]) assert.deepEqual([state().joins, state().tried], [[], {}])
+  })
+
+  test("끝난 넘김은 끝 줄을 알리고 지운다. pid 를 다른 프로세스가 다시 받은 것도 끝난 것이다", async (t) => {
+    for (const [text, end] of [
+      ["JOIN-MERGED #2\n정리: 끝\n", "JOIN-MERGED #2"],
+      ["QUEUE-DUP #2\n정리: 끝\n", "QUEUE-DUP #2"],
+      ["사용법\n", "끝 줄 없음"],
+    ]) {
+      const w = joining(t, [])
+      w.record({ ...w.state(), joins: [handed(w, text)] })
+      w.ps = [w.line(7) + w.line(20, "vim")]
+      await w.tick()
+      assert.deepEqual(
+        w.kinds("AUTO-MERGE-END").map((notice) => [notice.pr, notice.text.split(" log=")[0]]),
+        [[2, end]],
+      )
+      assert.deepEqual(w.state().joins, [])
+    }
+  })
+
+  test("끝을 알리지 못한 넘김은 남겨 다음 틱에 알린다", async (t) => {
+    const w = joining(t, [])
+    w.record({ ...w.state(), joins: [handed(w)] })
+    w.orca.fail = ["send"]
+    await w.tick()
+    assert.equal(w.state().joins.length, 1)
+    w.orca.fail = []
+    await w.tick()
+    assert.deepEqual([w.kinds("AUTO-MERGE-END").length, w.state().joins], [1, []])
+  })
+
+  test("머지하지 못한 넘김은 그 넘김이 적은 tried 만 지운다", async (t) => {
+    for (const [tried, queued] of [
+      [AT, [["join 7", "2"]]],
+      [LATER, []],
+    ] as const) {
+      const w = joining(t, [own(2)])
+      w.record({ ...w.state(), tried: { [`2@${HEAD}`]: tried }, joins: [handed(w, "JOIN-REFUSED #2\n", { head: HEAD })] })
+      await w.tick()
+      assert.deepEqual(w.queued(), queued)
+    }
+  })
+})
+
+describe("띄우기 직전", () => {
+  test("다른 머지 큐가 돌면 판정하지 않고 끝낸다", async (t) => {
+    const w = step(t, [own(1)])
+    w.ps = [w.line(8), ""]
+    await w.tick()
+    assert.deepEqual([w.queued(), w.github.calls], [[], []])
+  })
+
+  test("판정하는 사이 다른 큐가 돌기 시작했으면 띄우지 않고 건 것으로 적지 않는다", async (t) => {
+    const w = step(t, [own(1)])
+    w.ps = ["", w.line(8)]
+    const { error } = await w.tick()
+    assert.deepEqual([error, w.queued(), w.state().queue, w.state().tried], [null, [], null, {}])
+  })
+
+  test("프로세스 목록을 읽지 못하면 처음이든 띄우기 직전이든 걸지 않고 오류로 알린다", async (t) => {
+    for (const ps of [[null], ["", null]]) {
+      const w = step(t, [own(1)])
+      w.ps = ps
+      assert.deepEqual([(await w.tick()).error, w.queued()], ["프로세스 목록을 읽지 못했다", []])
+    }
+  })
+
+  test("큐를 띄우지 못하면 오류로 알리고 건 것으로 적지 않아 다음 틱에 다시 건다", async (t) => {
+    const w = step(t, [own(1)])
+    w.launchError = "ENOENT"
+    assert.equal((await w.tick()).error, "merge-with-finish 를 띄우지 못했다: ENOENT")
+    assert.deepEqual([w.state().queue, w.state().tried, w.notices.filter(({ kind }) => kind === "AUTO-MERGE")], [null, {}, []])
+    w.launchError = ""
+    await w.tick()
+    assert.deepEqual(w.queued(), [["1"]])
+  })
+
+  test("설정의 정리 인자를 큐의 Run 에 맞춰 넘긴다", async (t) => {
+    const w = step(t, [own(1)])
+    await w.tick({}, { sweepArgs: ["--run", "run_old", "--keep"] })
+    assert.deepEqual(w.queues[0].args.slice(5, -1), ["--sweep-arg", "--run", "--sweep-arg", "run_main", "--sweep-arg", "--keep"])
+  })
+
+  test("기록을 쓰지 못하거나 판정이 예외로 끝나면 오류로 알린다", async (t) => {
+    const unsaved = step(t, [own(1)])
+    mkdirSync(join(unsaved.orch, "state", "auto-merge.json"), { recursive: true })
+    assert.match(String((await unsaved.tick()).error), /^auto-merge\.json 을 쓰지 못했다/)
+    const broken = step(t, [own(1)])
+    const skipPeerPr = () => {
+      throw new Error("담당을 읽지 못했다")
+    }
+    assert.deepEqual([(await broken.tick({}, { skipPeerPr })).error, broken.queued()], ["담당을 읽지 못했다", []])
+  })
+})
+
+describe("마이그레이션", () => {
+  const added = (...labels: string[]) => labels.map((label) => ({ path: `db/api/${label}__x.sql`, changeType: "ADDED" }))
+  const reserve = (w: ReturnType<typeof step>, ...rows: [string, string][]) =>
+    w.write(
+      ".orch/state/migration-reservations.json",
+      JSON.stringify({ reservations: rows.map(([branch, label]) => ({ module: "api", version: [Number(label.slice(1))], label, branch, name: "x", path: `db/api/${label}__x.sql`, at: AT })) }),
+    )
+
+  // files 는 PR 마다 더한 마이그레이션이다. base 에는 V2 가 있다
+  function migrating(t: TestContext, files: Record<number, string[]>, migrations: Record<string, unknown> = {}) {
+    const w = step(
+      t,
+      Object.keys(files).map((n) => own(Number(n))),
+      { migrations: { dirs: { api: "db/api" }, ...migrations } },
+    )
+    for (const [n, labels] of Object.entries(files)) w.github.state.prs[n].files = added(...labels) as never
+    w.answerGit((line) => (/ fetch /.test(line) ? ok() : / ls-tree /.test(line) ? ok("db/api/V2__a.sql\n") : undefined))
+    return w
+  }
+
+  test("한 브랜치가 여러 번호를 예약했으면 뒤에 적은 더 낮은 번호도 기다린다", async (t) => {
+    const w = migrating(t, { 1: ["V5"] })
+    reserve(w, ["other", "V6"], ["other", "V4"])
+    await w.tick()
+    assert.deepEqual([w.queued(), Object.keys(w.state().blocked)], [[], ["1"]])
+  })
+
+  test("이 PR 브랜치의 예약과 함께 있어도 다른 브랜치의 더 낮은 예약은 기다린다", async (t) => {
+    const w = migrating(t, { 1: ["V5"] })
+    reserve(w, ["feat-1", "V5"], ["other", "V4"])
+    await w.tick()
+    assert.deepEqual(w.queued(), [])
+  })
+
+  test("열린 PR 의 번호를 읽지 못하면 마이그레이션 PR 만 빼고 나머지는 건다", async (t) => {
+    const w = migrating(t, { 1: ["V5"], 2: [] })
+    w.github.failNext("pulls.list", { kind: "exit", code: 1, stderr: "HTTP 502" })
+    const { error } = await w.tick()
+    assert.deepEqual(w.queued(), [["2"]])
+    assert.match(String(error), /HTTP 502/)
+  })
+
+  test("다른 열린 PR 의 잘린 파일 목록을 다시 읽지 못하면 번호가 없다고 보지 않는다", async (t) => {
+    const w = migrating(t, { 1: ["V5"] })
+    const files = Array.from({ length: 100 }, (_, i) => ({ path: `notes/${i}.md`, changeType: "ADDED" }))
+    w.github.state.prs[8] = { headRefName: "feat-8", baseRefName: "main", state: "OPEN", files: files as never }
+    const { error } = await w.tick()
+    assert.deepEqual(w.queued(), [])
+    assert.ok(error)
+  })
+
+  test("한 브랜치에서 연 PR 이 여럿이면 어느 PR 에 더한 번호든 그 브랜치의 예약에서 뺀다", async (t) => {
+    const w = migrating(t, { 1: ["V5"] })
+    reserve(w, ["other", "V4"])
+    w.github.state.prs[8] = { headRefName: "other", baseRefName: "dev", state: "OPEN", files: added("V4") as never }
+    w.github.state.prs[9] = { headRefName: "other", baseRefName: "main", state: "OPEN", files: [] }
+    await w.tick()
+    assert.deepEqual(w.queued(), [["1"]])
+  })
+
+  test("base 와 번호가 같은 PR 의 옮긴 파일을 읽지 못하면 그 PR 만 빼고 오류로 알린다", async (t) => {
+    const w = migrating(t, { 1: ["V2"], 2: ["V5"] }, { out_of_order: true })
+    const { error } = await w.tick()
+    assert.deepEqual(w.queued(), [["2"]])
+    assert.match(String(error), /^#1 base 에 같은 번호의 마이그레이션이 있는데/)
+  })
+
+  test("번호 순서를 지키는 저장소는 옮긴 파일을 읽지 않고 base 와 같은 번호를 MIGRATION-CLASH 로 알린다", async (t) => {
+    const w = migrating(t, { 1: ["V2"] })
+    const { error } = await w.tick()
+    assert.deepEqual([error, w.queued(), w.kinds("MIGRATION-CLASH").length], [null, [], 1])
+  })
+
+  test("모듈에 머지 전 명령 규칙이 없는 PR 만 빼고 오류로 알린다", async (t) => {
+    const w = migrating(t, { 1: ["V5"], 2: [] }, { before: { web: "make web" } })
+    const { error } = await w.tick()
+    assert.deepEqual([error, w.queued()], ["#1 의 모듈 api 에 migrations.before 규칙이 없다", [["2"]]])
+  })
+
+  test("낮은 번호를 기다리는 PR 은 머지 전 명령 규칙이 없다고 알리지 않는다", async (t) => {
+    const w = migrating(t, { 1: ["V5"] }, { before: { web: "make web" } })
+    reserve(w, ["other", "V4"])
+    assert.equal((await w.tick()).error, null)
+  })
+
+  test("막힘이 풀렸거나 HEAD 가 바뀐 PR 은 기다린 시각을 옛 것으로 세지 않는다", async (t) => {
+    const w = migrating(t, { 1: ["V5"], 2: ["V6"] })
+    const old = (head: string) => ({ head, since: AT, fired: false })
+    reserve(w, ["other", "V5"])
+    w.github.state.prs[1].files = added("V4") as never
+    w.record({ blocked: { 1: old(HEAD), 2: old(HEAD_B) } })
+    await w.tick()
+    const { blocked } = w.state()
+    assert.deepEqual([Object.keys(blocked), blocked[2].head, blocked[2].since > AT], [["2"], HEAD, true])
+    assert.deepEqual([w.kinds("MIGRATION-BLOCKED"), w.queued()], [[], [["1"]]])
+  })
 })
