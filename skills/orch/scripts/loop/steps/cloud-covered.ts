@@ -5,6 +5,8 @@
 //     부르는 양     볼 작업이 없으면 기록만 읽고 끝낸다. Orca, GitHub, git 을 부르지 않는다. 열린 PR 은 세션이 돌거나 PR 이 열린 작업이 있을 때와 아래의 끝난 기록 때문에만 읽는다.
 //     끝난 기록     브랜치 이름만으로 찾은 PR 이 닫혀 끝난 기록은 자기 PR 이 늦게 열릴 수 있어, 끝난 뒤 LATE_MS 까지만 OPEN_CHECK_MS 간격으로 열린 PR 을 읽는다.
 //                   읽은 시각은 openCheckedAt 에 적는다. 읽지 못했으면 적지 않아 다음 틱에 다시 읽는다. 다시 추적하는 판단은 cloud-prs.ts 의 settleBodies 가 한다.
+//                   그 판단은 보드 항목을 본다. 보드를 읽지 못하면 번호를 바꾸지 못하므로 그 기록 때문에는 PR 을 읽지 않고 시각도 적지 않는다.
+//                   그래서 보드가 깨져 있는 동안 조회가 늘지 않고, 보드가 돌아온 틱에 바로 다시 본다.
 //     PR 번호       PR 목록, CI 판정, 필수 체크 이름은 저장소마다 새로 만들어 메인 저장소의 틱 상태에 합치지 않는다. 번호가 같아도 섞이지 않는다.
 //                   알림의 payload 는 PR 번호를 메인 저장소의 것으로 읽으므로 비우고, 번호와 주소는 본문에만 적는다.
 //     CI 판정       클라우드 작업이 연 PR 만 CI 감시(ci.ts)와 같은 함수로 판정한다. 첫 결과는 알리고, 실패는 그 PR 을 연 세션에 보낸다. 다른 PR 의 CI 감시는 이 루프의 일이 아니다.
@@ -14,6 +16,7 @@
 import { currentChecks, hasCancelled } from "../../core/checks.ts"
 import { allowNoChecksOf } from "../../core/queue-settings.ts"
 import { autoMergeConfig } from "../../core/auto-merge.ts"
+import { boardItemOf } from "../../lib/cloud/board.ts"
 import { cloudRecords, editCloudRecords, prGone, updateCloudRecord, type CloudRecord } from "../../lib/cloud/records.ts"
 import { loadConfig } from "../../lib/config.ts"
 import { coveredRepos } from "../../lib/coordinator/main-coordinator.ts"
@@ -42,7 +45,17 @@ const checkDue = (row: CloudRecord, now: number) => now - (row.openCheckedAt ?? 
 
 // 옛 PR 이 닫혀 끝났지만 그 PR 이 남의 것일 수 있어 자기 PR 을 더 찾을 기록
 const seeking = (row: CloudRecord, now: number) => prGone(row) && row.prBy === "branch" && now - (row.endedAt ?? 0) < LATE_MS
-const seekDue = (row: CloudRecord, now: number) => seeking(row, now) && checkDue(row, now)
+// 자기 PR 을 찾으면 번호를 바꿀 수 있는지. 보드를 읽지 못하면 settleBodies 가 바꾸지 않는다. 항목이 없는 작업은 보드를 보지 않는다
+function movable(repo: string, row: CloudRecord): boolean {
+  try {
+    boardItemOf(repo, row.item)
+    return true
+  } catch (error) {
+    log(`CLOUD-PR-WAIT ${repoName(repo)} ${row.id} 보드를 읽지 못해 자기 PR 을 찾지 않는다: ${oneLine(error)}`)
+    return false
+  }
+}
+const seekDue = (repo: string, row: CloudRecord, now: number) => seeking(row, now) && checkDue(row, now) && movable(repo, row)
 
 // 클라우드 작업이 연 PR 만 판정한다
 function judge(repo: string, prs: Prs, allowNoChecks: boolean, failures: string[]): CloudPrs {
@@ -103,13 +116,13 @@ function relayOpen(place: CloudPlace, mine: OwnPr[], deliver: SendCloud): string
 // 이 루프가 볼 작업이 있는지. 기록만 보고 없으면 Orca 도 부르지 않는다
 const due = (ctx: StepContext, repo: string) => {
   const now = Date.now()
-  return cloudRecords(repo).some((row) => linkable(row) || untold(row) || seekDue(row, now)) && coveredBy(ctx.repo, repo) === "mine"
+  return cloudRecords(repo).some((row) => linkable(row) || untold(row) || seekDue(repo, row, now)) && coveredBy(ctx.repo, repo) === "mine"
 }
 
 async function track(ctx: StepContext, repo: string, deliver: SendCloud): Promise<string[]> {
   const rows = cloudRecords(repo)
   const now = Date.now()
-  const seek = rows.some((row) => seekDue(row, now))
+  const seek = rows.some((row) => seekDue(repo, row, now))
   const failures: string[] = []
   const config = loadConfig(repo)
   let prs: Prs = { ok: false, error: "열린 PR 을 읽을 작업이 없다" }
@@ -117,8 +130,8 @@ async function track(ctx: StepContext, repo: string, deliver: SendCloud): Promis
     prs = openPrs(repo, config)
     if (!prs.ok) failures.push(`열린 PR 을 읽지 못했다: ${oneLine(prs.error)}`)
   }
-  // 한 목록을 함께 쓰므로 간격이 남은 기록에도 적는다. 기록마다 다른 틱에 읽으면 조회가 늘어난다
-  if (prs.ok && seek) editCloudRecords(repo, (all) => all.filter((row) => seeking(row, now)).forEach((row) => void (row.openCheckedAt = now)))
+  // 한 목록을 함께 쓰므로 간격이 남은 기록에도 적는다. 기록마다 다른 틱에 읽으면 조회가 늘어난다. 보드를 읽지 못한 기록은 뺀다
+  if (prs.ok && seek) editCloudRecords(repo, (all) => all.filter((row) => seeking(row, now) && movable(repo, row)).forEach((row) => void (row.openCheckedAt = now)))
   if (prs.ok) settleBodies(repo, prs.mine)
   // settleBodies 가 다시 추적하게 한 기록도 이번 틱에 보드와 잇는다
   const unlinked = await linkCloudPrs(repo, cloudRecords(repo).filter(linkable), prs.ok ? prs.mine : [])
