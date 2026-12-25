@@ -195,6 +195,18 @@ for (const [source, limit] of Object.entries(LIMITED_STEPS))
     assert.match(errorsFrom(events(), source)[0] ?? "", /: GitHub 조회 한도가 재설정 시각을 넘겨서도 풀리지 않는다: .*RATE-LIMITED /)
   })
 
+test("열린 PR 을 읽지 못해 단계를 건너뛴 사이 지난 기한으로 새 한도를 바로 알리지 않는다", async () => {
+  LIMITED_STEPS.ci(later(40 * MIN))
+  await once()
+  expire("ci-limited@r")
+  github({ state: { user: "me" }, lists: [{ query: {}, failure: limitFailure(later(20 * MIN)) }] })
+  await once()
+  LIMITED_STEPS.ci(later(50 * MIN))
+  await once()
+  assert.deepEqual(errorsFrom(events(), "ci"), [])
+  assert.ok(Date.parse(String(errorsOf()["ci-limited@r"])) > Date.now())
+})
+
 test("외부 PR 하나는 한도에 걸리고 다른 하나는 고장이면 고장만 알린다", async () => {
   config({ pipeline: { watch_authors: ["*"] } })
   github({

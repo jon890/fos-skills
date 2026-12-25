@@ -3,7 +3,7 @@
 //     그래서 머지 큐 뒤의 notify-conflicts 와 틱이 차례로 실행될 때 같은 (PR, PR HEAD, 충돌 파일) 을 두 번 보내지 않는다. 둘이 겹쳐 돌면
 //     둘 다 기록을 읽은 뒤 보내므로 두 번 보낼 수 있다(기록 파일에 잠금이 없다). 새 worker 는 띄우지 않는다.
 //     내 열린 PR 이 없으면 git fetch 없이 끝낸다. 열린 PR 을 읽지 못한 틱은 건너뛴다.
-//     1. lib/pr/conflicts.ts 의 findConflicts(base 는 origin/HEAD 가 가리키는 브랜치, 없으면 main). 실패하면 `WATCH-ERROR conflicts: …`
+//     1. lib/pr/conflicts.ts 의 findConflicts(base 는 origin/HEAD 가 가리키는 브랜치, 없으면 main). 실패하면 `WATCH-ERROR conflicts: …`. 조회 한도는 따로 나눈다(errors.ts 머리 주석의 「조회 한도」)
 //     2. 내 PR 만 남긴다. 상대 맥 설정이 있으면 이 맥이 맡은 PR 만 처리한다. 작성자를 정하지 못하면 `WATCH-ERROR conflicts: …` 를 쓴다
 //     3. 기록에 있는 (PR, PR HEAD, 충돌 파일) 은 넘어간다. 아니면 브랜치의 워크트리와 worker 행(lib/worker/workers.ts)을 찾아 resolveConflict 와
 //        concludeConflict 를 부른다. 워크트리나 dispatch 가 없으면 orphan 이다. worker-list 를 읽지 못하면 그 PR 은 기록하지 않고
@@ -24,7 +24,8 @@ import { loadConfig } from "../../lib/config.ts"
 import { contractSettings, onlyContracts } from "../../lib/pr/contract-merge.ts"
 import { cloudOpen } from "./ci.ts"
 import { relayOpenProblems, sendToRun } from "./cloud-notices.ts"
-import { apiTarget, isOwnPr, ownAuthors } from "../../lib/github/gh.ts"
+import { apiTarget, isOwnPr, readOwnAuthors } from "../../lib/github/gh.ts"
+import { rateLimited } from "../../lib/github/gh-rate-limit.ts"
 import { defaultBase } from "../../lib/git.ts"
 import { sendNotice } from "../../lib/coordinator/run-notice.ts"
 import { branchWorktree, worktreePaths } from "../../lib/worker/workers.ts"
@@ -55,9 +56,13 @@ async function handleConflicts(ctx: StepContext, lookup: Lookup, base: string, f
     const host = apiTarget(item.pr.url)?.host
     if (!host) return [`#${item.pr.number} 의 PR URL 을 읽지 못했다: ${JSON.stringify(item.pr.url ?? null)}`]
     if (!authors.has(host)) {
-      const own = ownAuthors(ctx.repo, host)
-      if (!own) return [`내 PR 의 작성자를 정하지 못했다(${host} 의 gh api user 실패). config.json 의 pipeline.authors 로 준다`]
-      authors.set(host, own)
+      const own = readOwnAuthors(ctx.repo, host)
+      if (!own.authors) {
+        // 원인은 조회 한도일 때만 붙인다. 늘 붙이면 요청 번호만 바뀐 같은 실패를 틱마다 다시 알린다
+        const cause = rateLimited(own.why) ? `: ${oneLine(own.why)}` : ""
+        return [`내 PR 의 작성자를 정하지 못했다(${host} 의 gh api user 실패). config.json 의 pipeline.authors 로 준다${cause}`]
+      }
+      authors.set(host, own.authors)
     }
     if (isOwnPr({ author: { login: item.pr.author?.login ?? "" } }, authors.get(host) ?? [])) mine.push(item)
   }

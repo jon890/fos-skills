@@ -23,6 +23,7 @@
 //     errors 의 `<출처>-limited@<Run>` 은 알리지 않을 기한(ISO)이다. 처음 한도에 걸린 틱에 한도 표시의 재설정 시각으로 한 번 정하고, 뒤 틱이 늘리지 않는다.
 //     표시의 시각이 UNKNOWN_RESET_MS 안이면 시각을 몰라 적은 어림값일 수 있어 MAX_MARK_MS 뒤로 정한다(lib/github/gh-rate-limit.ts).
 //     기한이 지난 뒤 시작한 일도 한도에 걸리면 WATCH-ERROR 로 알린다. 한도에 걸리지 않은 틱이 기한을 지운다.
+//     열린 PR 을 읽지 못한 틱은 ci, conflicts, external-prs 를 건너뛰므로 그 기한도 지운다(prs.ts 의 readOpenPrs). 남겨 두면 뒤에 걸린 새 한도를 바로 알린다.
 //     한도와 다른 실패가 함께 있으면 다른 실패를 알리고 한도는 로그에만 남긴다. 이유가 여럿인 출처는 잇기 전에 나눈다(splitLimited).
 //     지금 쓰는 출처는 cleanup, prs, ci, conflicts, external-prs 다.
 
@@ -122,6 +123,12 @@ export function splitLimited(reasons: string[]): { limited: string | null; other
 export function reportReasons(report: Report, source: string, reasons: string[], startedAt: number): void {
   const { limited, other } = splitLimited(reasons)
   report(source, other, { limited: limited === null ? null : { why: limited, startedAt } })
+}
+
+// 건너뛰는 단계의 출처들에 남은 기한을 지우는 errors 조각. 모두 공유 출처라 키는 주 Run 이다(머리 주석의 「조회 한도」)
+export function clearLimits(ctx: StepContext, sources: string[]): Record<string, null> {
+  const keys = sources.map((source) => `${source}${LIMITED}${ctx.primary ? `@${ctx.primary}` : ""}`)
+  return Object.fromEntries(keys.filter((key) => typeof ctx.previous[key] === "string").map((key) => [key, null]))
 }
 
 // 단계 하나가 쓰는 기록기. report 는 그 자리에서 로그와 알림을 내고, errors 는 그 단계가 결과로 돌려줄 오류 이유다.
