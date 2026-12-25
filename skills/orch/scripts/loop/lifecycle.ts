@@ -244,18 +244,6 @@ function running(repo: string): { pid: number; run: string } | null {
   return holder === null ? null : { pid: holder, run: runOf(readLoop(repo), holder) }
 }
 
-// 옛 루프는 loop.json 에 runs 가 없다. Run 등록을 들인 ADR-012 전의 번들이다
-function legacyLoop(state: LoopState | null, pid?: number): boolean {
-  return state !== null && !Array.isArray(state.runs) && (pid === undefined || Number(state.pid) === pid)
-}
-
-const LEGACY_HINT = "안내: 이 루프는 Run 등록을 모르는 옛 orch 로 띄운 루프다. 그 루프를 띄운 세션이 --stop 한 뒤 새 orch 로 --start 하면 여러 Run 을 함께 맡는다"
-
-// 옛 루프 안내. 짧은 출력(진입점의 orch loop …)은 안내 줄을 내지 않으므로, 정상 루프의 LOOP-RUNNING 과 가리게 판정 줄로 낸다
-function legacyHint(pid: unknown, run: unknown): void {
-  log(short() ? `LOOP-LEGACY ${pid ?? "-"} run=${run || "-"}` : LEGACY_HINT)
-}
-
 // 살아 있는 루프에 이 Run 을 더한다. 이미 맡고 있거나 Run 이 없으면 전처럼 LOOP-RUNNING 이다(orch-loop.ts 머리 주석의 --start).
 // raced 는 띄운 자식이 다른 --start 의 루프에 잠금을 져 4 로 끝난 경우다. 이 Run 은 띄우기 전에 등록했으므로 합류로 본다.
 // rejoin 은 살아 있는 루프가 없을 때 이 --start 가 이미 있던 등록을 새로 쓴 경우다(머리 주석의 「Run」). 그사이 뜬 루프에 합류로 본다.
@@ -266,13 +254,6 @@ async function joinLoop(ctx: Context, found: { pid: number; run: string }, raced
   const state = readLoop(ctx.repo)
   const starting = state === null || Number(state.pid) !== found.pid
   const registered = ctx.run ? isRegistered(ctx.repo, ctx.run) : false
-  if (ctx.run && legacyLoop(state, found.pid)) {
-    // 옛 루프는 등록을 읽지 않는다. 띄우기 전에 쓴 등록을 남기지 않는다
-    if (raced) unregisterRun(ctx.repo, ctx.run)
-    log(`LOOP-RUNNING ${found.pid} run=${found.run}`)
-    if (found.run !== ctx.run) legacyHint(found.pid, found.run)
-    return 4
-  }
   if (ctx.run && (raced || rejoin || !registered)) {
     // 루프는 띄운 터미널의 명의로 조회한다. 묶인 Run 이 다르거나 모르면 이 Run 의 질문을 읽지 못하니 합류하지 않는다(머리 주석의 「명의」)
     const bound = await loopBound(ctx.repo, found.pid)
@@ -810,8 +791,7 @@ function announceAddress(repo: string): void {
 export type RunStopResult =
   | { kind: "stopped"; pid: number }
   | { kind: "left"; pid: number | null; run: string; runs: string[] }
-  // legacy 는 다른 Run 의 옛 루프라 멈추지 않은 경우의 그 루프 pid 와 Run 이다
-  | { kind: "not-registered"; run: string; legacy: { pid: unknown; run: unknown } | null }
+  | { kind: "not-registered"; run: string }
   | { kind: "not-running" }
   | { kind: "foreign"; pid: number | null; runs: string[]; caller: Caller }
   | { kind: "unknown-process"; pid: number }
@@ -843,11 +823,7 @@ function loopPid(state: LoopState | null): number | null {
 // resume 이면 끝나지 못한 종료를 이어서 한다. --stop --run 은 이어서 끄지 않고 등록이 없으면 전처럼 LOOP-NOT-REGISTERED 다
 async function runStop(repo: string, run: string, checkOwner: boolean, resume = false): Promise<RunStopResult> {
   const state = readLoop(repo)
-  if (legacyLoop(state) && state?.run && state.run !== run && isStateLoop(repo, state) !== false) {
-    // 옛 루프는 다른 Run 의 것이다. 그 세션의 루프를 끊지 않는다
-    return { kind: "not-registered", run, legacy: { pid: state.pid, run: state.run } }
-  }
-  const owned = isRegistered(repo, run) || (legacyLoop(state) && state?.run === run)
+  const owned = isRegistered(repo, run)
   // 호출자 조회는 orca 라 느릴 수 있어 등록 잠금 밖에서 한다. 등록이 없던 Run 도 미리 읽어 둔다.
   // 잠금을 기다리는 사이 다른 세션이 그 Run 을 등록하면 잠금 안에서 다시 본 등록으로 소유를 판정해야 하기 때문이다
   const caller = checkOwner ? foreignCaller([run]) : null
@@ -859,7 +835,7 @@ async function runStop(repo: string, run: string, checkOwner: boolean, resume = 
     const removed = unregisterRun(repo, run) || unfinished
     const left = registeredRuns(repo)
     // 등록돼 있지 않던 Run 은 루프를 멈추지 않는다. Run 없이 띄운 루프는 --run 없는 --stop 으로 멈춘다
-    if (!removed && !legacyLoop(state)) return { kind: "not-registered", run, legacy: null }
+    if (!removed) return { kind: "not-registered", run }
     if (left.length > 0) return { kind: "left", pid: loopPid(state), run, runs: left.map((e) => e.run) }
     return processStop(repo, run)
   })
@@ -871,7 +847,6 @@ function printRunStop(repo: string, result: RunStopResult, quietIdle = false): n
   switch (result.kind) {
     case "not-registered":
       log(`LOOP-NOT-REGISTERED run=${result.run}`)
-      if (result.legacy) legacyHint(result.legacy.pid, result.legacy.run)
       return 0
     case "foreign":
       return printForeign(repo, result.pid, result.runs, result.caller)
@@ -911,7 +886,6 @@ export async function stop(repo: string, run: string | null, all: boolean, force
   } else if (!force) {
     // --all 도 다른 Run 의 등록은 지우지 않는다. 등록이 모두 부른 세션의 Run 일 때만 지우고 멈춘다
     const runs = registeredRuns(repo).map((e) => e.run)
-    if (runs.length === 0 && legacyLoop(state) && typeof state?.run === "string" && state.run) runs.push(state.run)
     if (runs.length > 0) {
       const caller = foreignCaller(runs)
       if (caller !== null) return printForeign(repo, loopPid(state), runs, caller)

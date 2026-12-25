@@ -99,7 +99,7 @@ describe("stopRun 의 결과 타입", () => {
     loopJson(loopPid, ["r1"])
     register("r1")
     caller = "rx"
-    assert.deepEqual(await call("rx"), { kind: "not-registered", run: "rx", legacy: null })
+    assert.deepEqual(await call("rx"), { kind: "not-registered", run: "rx" })
     assert.ok(registered("r1"))
   })
 
@@ -198,7 +198,7 @@ describe("stopRun 의 결과 타입", () => {
         rmSync(lock)
       }, 300)
       const { sent, stop } = signals()
-      assert.deepEqual(await stop("r1"), { kind: "not-registered", run: "r1", legacy: null })
+      assert.deepEqual(await stop("r1"), { kind: "not-registered", run: "r1" })
       assert.deepEqual(sent, [])
       assert.equal(readFileSync(state("loop-runs", "r2.json"), "utf8"), text)
       assert.equal(registered("r1"), false)
