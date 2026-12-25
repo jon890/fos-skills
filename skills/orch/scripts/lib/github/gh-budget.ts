@@ -142,10 +142,24 @@ function mayKeepState(repo: string): boolean {
 
 // 저장소의 gh 상태 폴더. 캐시와 기록을 둔다. 배치가 바뀔 수 있어 구간마다 지금 경로를 받는다. gh 는 구간 밖에서 실행한다.
 // 상태를 둘 자리가 아니거나(mayKeepState), 폴더를 쓸 수 없거나 상태를 옮기는 중이라 구간을 열지 못하면 캐시와 표시 없이 gh 를 부른다. 캐시가 없다고 GitHub 조회를 실패로 만들지 않는다
-type GhState = { <T>(work: (root: string) => T, otherwise: T): T; release(work: (root: string) => void): void }
+type GhState = {
+  <T>(work: (root: string) => T, otherwise: T): T
+  release(work: (root: string) => void): void
+  // 쓰기의 앞뒤에서 저장한 응답을 무효로 한다. work 는 끝냈으면 true 를 낸다
+  invalidate(work: (root: string) => boolean): void
+  // 저장한 응답을 써도 되는가. 끝내지 못한 무효화가 있으면 여기서 다시 한다
+  settled(root: string): boolean
+}
+
+// 저장한 응답을 무효로 하지 못한 orch 루트. 상태 폴더를 열지 못했거나, 세대를 바꾸지도 응답을 지우지도 못한 때다.
+// 끝낼 때까지 이 프로세스는 그 루트에 저장한 응답을 쓰지 않는다. 파일로 남길 수 없는 때라 다른 프로세스는 모른다. 그쪽은 남은 유지 시간까지 옛 응답을 볼 수 있다
+const unsettled = new Set<string>()
+
 function ghState(repo: string): GhState {
   const dir = stateFile(repo, "gh")
-  let open = mayKeepState(repo)
+  const kept = mayKeepState(repo)
+  const place = orchDir(repo)
+  let open = kept
   const state: GhState = (work, otherwise) => {
     if (!open) return otherwise
     try {
@@ -162,6 +176,22 @@ function ghState(repo: string): GhState {
     } catch {
       /* 호출 결과를 유지한다. */
     }
+  }
+  state.invalidate = (work) => {
+    if (!kept) return
+    unsettled.add(place)
+    // 상태를 옮기는 중이라 열지 못했으면 이 프로세스가 다음 구간을 열 때 먼저 한다(state-layout.ts 의 release)
+    let ran = false
+    state.release((root) => {
+      ran = true
+      if (work(root)) unsettled.delete(place)
+    })
+    // 한 번 기다렸으면 이 호출에서는 다시 기다리지 않는다
+    if (!ran) open = false
+  }
+  state.settled = (root) => {
+    if (unsettled.has(place) && invalidate(root)) unsettled.delete(place)
+    return !unsettled.has(place)
   }
   return state
 }
@@ -180,12 +210,28 @@ function generation(root: string): string {
   }
 }
 
-function invalidate(root: string): void {
+function renewGeneration(root: string): boolean {
   try {
-    writeFileAtomic(join(root, "generation"), randomUUID(), { mode: 0o600 })
+    return writeFileAtomic(join(root, "generation"), randomUUID(), { mode: 0o600 })
   } catch {
-    /* 캐시 폴더를 쓸 수 없어도 호출 결과를 유지한다. */
+    return false
   }
+}
+
+// 저장한 응답을 모두 무효로 한다. 세대를 바꾸지 못하면 응답을 지운다. 지우기는 디스크가 가득 차도 된다. 둘 다 못 하면 false 다.
+// 읽는 중인 조회는 세대가 그대로라 나중에 옛 응답을 남길 수 있다. 그 조회의 잠금을 먼저 지워 남기지 못하게 한다(budgetGh 의 ownsLock)
+function invalidate(root: string): boolean {
+  if (renewGeneration(root)) return true
+  let cleared = false
+  try {
+    rmSync(join(root, "lock"), { recursive: true, force: true })
+    clearCache(root)
+    cleared = true
+  } catch {
+    /* 지우지 못해도 호출 결과를 유지한다. */
+  }
+  // 지우면서 자리가 났을 수 있다
+  return renewGeneration(root) || cleared
 }
 
 const scopeFile = (root: string, name: string) => join(root, "cache", `scope-${name}`)
@@ -203,14 +249,16 @@ function scopeStamps(root: string, names: readonly string[]): Scopes {
   )
 }
 
-// 쓰기가 바꾸는 범위의 표시를 바꾼다. 하나라도 못 바꾸면 모두 비운다
-function invalidateScopes(root: string, names: readonly string[]): void {
+// 쓰기가 바꾸는 범위의 표시를 바꾼다. 하나라도 못 바꾸면 모두 비운다. 비우지도 못하면 false 다
+function invalidateScopes(root: string, names: readonly string[]): boolean {
+  let done = true
   try {
     for (const name of names) writeFileAtomic(scopeFile(root, name), randomUUID(), { mode: 0o600 })
   } catch {
-    invalidate(root)
+    done = invalidate(root)
   }
   removeStaleEntries(root)
+  return done
 }
 
 // 표시가 달라졌거나 만료돼 쓸 수 없게 된 캐시 파일을 지운다. 표시를 모르는 옛 버전이 읽지 않게 하려는 것이다.
@@ -291,10 +339,18 @@ function tryLock(root: string): boolean {
   return true
 }
 
-// 자기 잠금만 놓는다. 놓지 못한 채 늦게 부르면 그사이 다른 프로세스가 회수하고 새로 잡았을 수 있다
+// 아직 자기 잠금인가. 세대를 바꾸지 못한 쓰기가 지웠거나(invalidate), 다른 프로세스가 회수하고 새로 잡았을 수 있다
+function ownsLock(root: string): boolean {
+  try {
+    return Number(readFileSync(join(root, "lock", "pid"), "utf8")) === process.pid
+  } catch {
+    return false
+  }
+}
+
+// 자기 잠금만 놓는다
 function unlock(root: string): void {
-  const lock = join(root, "lock")
-  if (Number(readFileSync(join(lock, "pid"), "utf8")) === process.pid) rmSync(lock, { recursive: true, force: true })
+  if (ownsLock(root)) rmSync(join(root, "lock"), { recursive: true, force: true })
 }
 
 // 캐시 파일 한 개를 응답으로 쓸 수 있는가. 세대와 범위 표시(scopes)가 같고 만료 전이며, freshSince 를 주면 그 시각 뒤에 실행을 시작한 응답이어야 한다.
@@ -348,7 +404,7 @@ export function budgetGh(args: string[], repo: string, identity: unknown, execut
   try {
     let usable = state((root) => {
       mkdirSync(join(root, "cache"), { recursive: true, mode: 0o700 })
-      return true
+      return state.settled(root)
     }, false)
     const deadline = Date.now() + Math.min(options.lockWaitMs ?? 65_000, runDeadlineLeft() ?? Infinity)
     while (ttl > 0 && usable) {
@@ -387,15 +443,16 @@ export function budgetGh(args: string[], repo: string, identity: unknown, execut
     }
     // 쓰기 실패도 서버에서 반영됐을 수 있어 실행하기 전에 비운다. 무엇을 바꾸는지 모르면 저장소 전체를 비운다.
     if (writable)
-      state((root) => {
+      state.invalidate((root) => {
         if (touched) return invalidateScopes(root, touched)
-        invalidate(root)
+        const done = invalidate(root)
         try {
           clearCache(root)
         } catch {
           /* 저장소 쓰기 권한이 바뀌어도 gh 는 실행한다. */
         }
-      }, undefined)
+        return done
+      })
     const fetched = Date.now()
     ;({ notModified, ...result } = execute())
     if (limit && result.code !== 0) result = markRateLimit(state, limit, result)
@@ -406,8 +463,12 @@ export function budgetGh(args: string[], repo: string, identity: unknown, execut
         const entry: Entry = { expires: Date.now() + seconds * 1000, fetched, generation: epoch, scopes, result }
         const text = JSON.stringify(entry)
         state((root) => {
-          // 읽는 동안 이 조회가 기대는 범위가 바뀌었으면 옛 응답일 수 있어 남기지 않는다
-          if (sameStamps(scopes, scopeStamps(root, Object.keys(scopes)))) writeFileAtomic(join(root, "cache", `${key}.json`), text, { mode: 0o600 })
+          // 읽는 동안 이 조회가 기대는 범위가 바뀌었거나 쓰기가 잠금을 지웠으면 옛 응답일 수 있어 남기지 않는다
+          if (!ownsLock(root) || !sameStamps(scopes, scopeStamps(root, Object.keys(scopes)))) return
+          const file = join(root, "cache", `${key}.json`)
+          writeFileAtomic(file, text, { mode: 0o600 })
+          // 저장하는 사이 쓰기가 잠금을 지웠으면 그 쓰기가 이 파일을 보지 못했을 수 있다
+          if (!ownsLock(root)) rmSync(file, { force: true })
         }, undefined)
       } catch {
         /* 캐시 저장 실패는 호출 성공을 바꾸지 않는다. */
@@ -417,11 +478,7 @@ export function budgetGh(args: string[], repo: string, identity: unknown, execut
   } finally {
     // 쓰기가 끝나기 전에 시작한 읽기도 다음 호출에서 다시 조회하게 한다.
     // 잠금은 놓을 때의 자리에서 푼다. gh 가 도는 사이 상태가 옮겨졌으면 잠금도 함께 옮겨졌다
-    if (!hit && !limited && writable)
-      state((root) => {
-        if (touched) invalidateScopes(root, touched)
-        else invalidate(root)
-      }, undefined)
+    if (!hit && !limited && writable) state.invalidate((root) => (touched ? invalidateScopes(root, touched) : invalidate(root)))
     if (locked) state.release(unlock)
     try {
       const now = new Date()
