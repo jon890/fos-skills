@@ -315,6 +315,20 @@ describe("도는 루프에 합류하기", () => {
     assert.equal(registered("r2"), true)
   })
 
+  test("띄우는 사이 다른 Run 명의의 루프가 잠금을 쥐었으면 띄우기 전에 쓴 등록을 남기지 않는다", async () => {
+    world.holdStart()
+    const started = loop(["--run", "r2", "--start"], { FAKE_ORCA_CALLER: "r2" })
+    await until(() => world.spawnedEnv.length > 0, "자식을 띄우지 않았다")
+    const pid = world.loopProcess()
+    runningLoop(pid, { runs: ["r1"], run: "r1", bound_run: "r1" })
+    write(orchFile("state", "loop.lock"), String(pid))
+    world.releaseStart()
+    const r = await started
+    assert.equal(r.code, 5, r.stdout + r.stderr)
+    assert.equal(registered("r2"), false)
+    assert.equal(world.isAlive(pid), true)
+  })
+
   test("자식이 다른 루프에 잠금을 진 직후 그 루프도 끝났으면 합류하지 않고 시작 실패로 끝난다", async () => {
     world.holdStart()
     const started = loop(["--run", "r1", "--start"])
