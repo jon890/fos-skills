@@ -10,6 +10,7 @@ import { throughEntry } from "../../../tests/helpers/entry-start.ts"
 import { main as orch } from "../../../bin/orch.ts"
 import { apiEndpoint, budgetGh, pollSeconds, queuePollSeconds, readTtl } from "./gh-budget.ts"
 import { gh } from "./gh.ts"
+import { withRun } from "../proc.ts"
 import type { RunOptions, RunResult, Runner } from "../proc.ts"
 
 import { createHash } from "node:crypto"
@@ -765,5 +766,62 @@ test("git 저장소가 아닌 폴더에서도 한도 초과 표시를 머신 폴
   assert.equal(call().rateLimitedUntil, reset)
   assert.equal(call().rateLimitedUntil, reset)
   assert.equal(calls, 1, "표시가 있는데 gh 를 실행했다")
+  assert.deepEqual(readdirSync(folder), [])
+})
+
+test("git 저장소가 아닌 폴더에서 열린 PR 목록을 읽어도 .orch 를 만들지 않는다", async (t) => {
+  const top = mkdtempSync(join(tmpdir(), "gh-no-repo-open-"))
+  t.after(() => rmSync(top, { recursive: true, force: true }))
+  const folder = join(top, "folder")
+  mkdirSync(folder)
+  let calls = 0
+  const runner = (argv: string[]): RunResult => {
+    if (argv[0] === "git") return { code: 128, stdout: "", stderr: "fatal: not a git repository\n", timedOut: false }
+    calls++
+    return { code: 0, stdout: "[]", stderr: "", timedOut: false }
+  }
+  const env = { GH: "gh", ORCH_GH_CACHE: "1", ORCH_DIR: undefined, ORCH_MACHINE_DIR: join(top, "machine"), ORCH_GH_CACHE_TTL_SECONDS: undefined }
+  const done = await inProcess(
+    () => {
+      process.stdout.write(gh(["pr", "list", "--state", "open", "--json", "number,headRefName"], { cwd: folder }).stdout)
+      return 0
+    },
+    { runner, env },
+  )
+  assert.equal(done.stdout.trim(), "[]", done.stderr)
+  assert.ok(calls > 0)
+  assert.deepEqual(readdirSync(folder), [])
+})
+
+test("git 이 실패해도 그 폴더나 조상에 .git 이 있으면 저장소로 보고 캐시한다", (t) => {
+  const repo = mkdtempSync(join(tmpdir(), "gh-dubious-"))
+  const folder = mkdtempSync(join(tmpdir(), "gh-git-dir-"))
+  const saved = { ORCH_DIR: process.env.ORCH_DIR, ORCH_GH_CACHE: process.env.ORCH_GH_CACHE, GIT_DIR: process.env.GIT_DIR }
+  t.after(() => {
+    for (const dir of [repo, folder]) rmSync(dir, { recursive: true, force: true })
+    for (const [key, value] of Object.entries(saved)) {
+      if (value === undefined) delete process.env[key]
+      else process.env[key] = value
+    }
+  })
+  delete process.env.ORCH_DIR
+  delete process.env.GIT_DIR
+  process.env.ORCH_GH_CACHE = "1"
+  mkdirSync(join(repo, ".git"))
+  mkdirSync(join(repo, "sub"))
+  // 폴더 소유자가 다르면 git 은 저장소 안에서도 128 로 끝난다
+  const refused = (): RunResult => ({ code: 128, stdout: "", stderr: "fatal: detected dubious ownership in repository\n", timedOut: false })
+  const callsIn = (dir: string) => {
+    let calls = 0
+    for (let i = 0; i < 3; i++) budgetGh(["pr", "list", "--json", "number"], dir, "same", () => ({ code: 0, stdout: String(++calls), stderr: "", timedOut: false }))
+    return calls
+  }
+  withRun(refused, () => {
+    assert.equal(callsIn(repo), 1)
+    assert.equal(callsIn(join(repo, "sub")), 1)
+    // GIT_DIR 이 있다는 것만으로는 저장소로 보지 않는다
+    process.env.GIT_DIR = join(folder, "missing")
+    assert.equal(callsIn(folder), 3)
+  })
   assert.deepEqual(readdirSync(folder), [])
 })

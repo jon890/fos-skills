@@ -4,8 +4,9 @@
 import { alive } from "../process.ts"
 import { createHash, randomUUID } from "node:crypto"
 import { appendFileSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs"
-import { isAbsolute, join } from "node:path"
+import { dirname, isAbsolute, join } from "node:path"
 import { writeFileAtomic } from "../../../../../modules/kit/atomic-write.ts"
+import { real } from "../fs.ts"
 import { git } from "../git.ts"
 import { expandUser, orchDir } from "../paths.ts"
 import { stateFile, StateUnavailable, type StateFile } from "../state-layout.ts"
@@ -120,20 +121,29 @@ export function queuePollSeconds(attempt: number, min = 60, max = 300, expectedL
 // 날짜(YYYY-MM-DD)마다 하나인 호출 기록
 export const ghLogFile = (repo: string, date: string): StateFile => stateFile(repo, "gh", "logs", `${date}.jsonl`)
 
+// dir 이나 그 조상에 .git(파일이나 폴더)이 있는가. lib/git.ts 의 gitMayFind 는 GIT_DIR 이 있으면 늘 참이라 여기서 쓰지 않는다
+function underGit(dir: string): boolean {
+  for (let current = real(dir); ; current = dirname(current)) {
+    if (existsSync(join(current, ".git"))) return true
+    if (dirname(current) === current) return false
+  }
+}
+
 // 상태를 둘 수 있는 자리인가. git 저장소가 아닌 폴더에는 orch 루트를 새로 만들지 않는다. 그런 폴더에서 부른 진단이나 조회가 `.orch` 를 남기지 않게 한다.
 // 이미 있는 루트와, ORCH_DIR 의 절대경로로 따로 정한 루트는 그대로 쓴다. 상대경로는 그 폴더 안에 생기므로 기본 자리와 같게 본다.
+// 소유자가 다른 폴더처럼 git 이 실패하는 저장소도 있어 .git 이 보이면 저장소로 본다. 보이지 않는 것(bare 저장소, GIT_DIR)만 git 에 묻는다.
 // 머신 폴더의 한도 초과 표시는 이 판정과 상관없이 읽고 쓴다
 function mayKeepState(repo: string): boolean {
   if (isAbsolute(expandUser(process.env.ORCH_DIR ?? "")) || existsSync(orchDir(repo))) return true
-  return git(repo, ["rev-parse", "--git-dir"]).code === 0
+  return underGit(repo) || git(repo, ["rev-parse", "--git-dir"]).code === 0
 }
 
 // 저장소의 gh 상태 폴더. 캐시와 기록을 둔다. 배치가 바뀔 수 있어 구간마다 지금 경로를 받는다. gh 는 구간 밖에서 실행한다.
 // 상태를 둘 자리가 아니거나(mayKeepState), 폴더를 쓸 수 없거나 상태를 옮기는 중이라 구간을 열지 못하면 캐시와 표시 없이 gh 를 부른다. 캐시가 없다고 GitHub 조회를 실패로 만들지 않는다
 type GhState = { <T>(work: (root: string) => T, otherwise: T): T; release(work: (root: string) => void): void }
-function ghState(repo: string, keep = mayKeepState(repo)): GhState {
+function ghState(repo: string): GhState {
   const dir = stateFile(repo, "gh")
-  let open = keep
+  let open = mayKeepState(repo)
   const state: GhState = (work, otherwise) => {
     if (!open) return otherwise
     try {
@@ -303,8 +313,7 @@ export function apiEndpoint(args: string[]): string | null {
 
 export function budgetGh(args: string[], repo: string, identity: unknown, execute: () => RunResult & { notModified?: true }, options: BudgetOptions = {}): RateLimitedResult {
   const start = Date.now()
-  // 부른 쪽이 캐시 열쇠를 정한 조회(PR 검사 스냅샷 등)는 아직 저장소 밖에도 캐시를 둔다. gh.spec.ts 의 캐시 테스트가 git 저장소가 아닌 폴더에서 이 동작을 쓴다
-  const state = ghState(repo, options.cacheKey !== undefined || mayKeepState(repo))
+  const state = ghState(repo)
   const limit = options.limit && process.env.ORCH_GH_CACHE !== "0" && !exemptFromMark(args) ? options.limit : undefined
   let limited = false
   let notModified: true | undefined
