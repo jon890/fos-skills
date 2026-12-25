@@ -1270,6 +1270,12 @@ test("옛 claude 의 --plugin-dir 를 읽지 못해도 이어 띄우고, 한도�
   assert.equal(r.status, 0, r.stdout + r.stderr)
   assert.equal(calls("terminal", "create")[0].request!.pluginDir, null)
   psFails = false
+  // Orca 가 준 플러그인 폴더가 아니어도 옛 worker 가 쓰던 값을 그대로 쓴다
+  view = "/opt/view"
+  rmSync(logFile)
+  setState(() => {})
+  assert.equal((await run()).status, 0)
+  assert.equal(calls("terminal", "create")[0].request!.pluginDir, view)
   rmSync(logFile)
   lost()
   assert.equal((await run()).status, 0)
@@ -1309,6 +1315,19 @@ test("새 터미널의 실행기가 시한 안에 답하지 않으면 새 터미
 test("새 터미널의 실행기가 늦게 답해도 시한 안이면 이어 띄운다", async () => {
   setState((s) => (s.found = null))
   setTimeout(() => writeFileSync(join(reqDir, "found.json"), JSON.stringify(baseState().found)), 100)
+  const r = await run()
+  assert.equal(r.status, 0, r.stdout + r.stderr)
+  assert.match(r.stdout, /^RESUMED ctx_new term_new sess-1$/m)
+})
+
+test("에이전트가 늦게 붙어도 시한 안이면 기다렸다가 잇는다", async (t) => {
+  const later = setTimeout
+  t.mock.method(globalThis, "setTimeout", (done: () => void, ms = 0) => later(done, ms / 100))
+  setState((s) => (s.newIdentity = null))
+  later(() => {
+    const s = JSON.parse(readFileSync(stateFile, "utf8")) as State
+    writeFileSync(stateFile, JSON.stringify({ ...s, newIdentity: "claude" }))
+  }, 150)
   const r = await run()
   assert.equal(r.status, 0, r.stdout + r.stderr)
   assert.match(r.stdout, /^RESUMED ctx_new term_new sess-1$/m)

@@ -2164,9 +2164,9 @@ describe("Orca 후속 일과 기록", () => {
     const [next, other] = rowsNow()
     writeFileSync(waitFile(), JSON.stringify([next, other, { ...next, id: "claimed", claimedAt: 1, claimedBy: 1, claimedIdentity: "x" }]))
     stalled = { action: "send", deadline: true, once: true }
-    const r = await sendTimed("--spec", join(tmp, "next.md"))
+    await sendTimed("--spec", join(tmp, "next.md"))
     assert.equal(noticed().length, 1)
-    assert.doesNotMatch(r.stderr, /claimed/)
+    assert.equal(rowsNow().find((row) => row.id === "claimed")?.notifiedAt, null, "알리지 않은 항목을 알린 것으로 적지 않는다")
     assert.match(noticed()[0], /--to run:run_item /)
   })
 
