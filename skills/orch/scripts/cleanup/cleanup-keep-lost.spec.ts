@@ -117,6 +117,37 @@ describe("끊긴 worker 의 워크트리", () => {
     lacks(calls(), "worker-release")
   })
 
+  test("Orca 가 거둘 수 있다고 적었어도 끊긴 worker 의 dispatch 는 반납하지 않는다", async () => {
+    const path = mergedWorktree("feat-reclaimable")
+    rows(lostRow(path, "ctx_lost", { terminalState: "reclaimable", resource: { worktreeId: `x::${path}`, ownershipState: "owned" } }))
+    const out = await runSweep(["--run", "run_x", "--apply"])
+    has(out, `남김 ${path}: 끊긴 worker ctx_lost`)
+    lacks(calls(), "worker-release")
+  })
+
+  test("끝난 Run 의 워크트리도 기록한 dispatch 가 끊겼으면 남긴다", async () => {
+    const path = mergedWorktree("feat-old-run")
+    recordLaunch(fx.repo, { dispatch: "ctx_lost", branch: "feat-old-run", worktree: path, run: "old", terminal: null })
+    fx.runs = { current: [], old: [lostRow(path)] }
+    const out = await runSweep(["--run", "current", "--apply"])
+    has(out, `남김 ${path}: 끊긴 worker ctx_lost`)
+    exists(path, out)
+  })
+
+  test("--remove-kept 를 줘도 끝났는지 모르는 dispatch 가 있으면 detached 워크트리와 끝난 Run 의 워크트리를 남긴다", async () => {
+    const unsure = (path: string, dispatch: string): Row => ({ dispatchId: dispatch, dispatchStatus: "dispatched", workerState: "abandoned", resource: { worktreeId: `x::${path}` } })
+    const detached = join(fx.wts, "detached")
+    git("-C", fx.repo, "worktree", "add", "-q", "--detach", detached, "origin/main")
+    const orphan = mergedWorktree("feat-unsure")
+    recordLaunch(fx.repo, { dispatch: "ctx_o", branch: "feat-unsure", worktree: orphan, run: "old", terminal: null })
+    fx.runs = { current: [unsure(detached, "ctx_d")], old: [unsure(orphan, "ctx_o")] }
+    const out = await runSweep(["--run", "current", "--remove-kept", detached, "--remove-kept", orphan, "--apply"])
+    for (const path of [detached, orphan]) {
+      has(out, `남김 ${path}: 끝나지 않은 dispatch 상태를 확인하지 못했다`)
+      exists(path, out)
+    }
+  })
+
   test("--run 없는 정리도 모든 Run 의 행으로 남긴다", async () => {
     const path = mergedWorktree("feat-lost")
     fx.allWorkers = [lostRow(path)]

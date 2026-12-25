@@ -12,6 +12,8 @@ import { orphanGit, type OrphanGit } from "../../../tests/fixtures/orphan-git.ts
 import { tagFirst } from "../../../tests/helpers/tag-first-git.ts"
 import { COMPARE_MAX_FILES } from "../../lib/cleanup/disposable.ts"
 import { followupsFile } from "../../lib/advance/followups.ts"
+import { recordLaunch } from "../../lib/launch/launched.ts"
+import { holdRelaunch } from "../../lib/launch/relaunch-hold.ts"
 import { allWorkers } from "../../lib/cleanup/ownership.ts"
 import { withRun } from "../../lib/proc.ts"
 import { saveText } from "../../lib/fs.ts"
@@ -539,5 +541,176 @@ describe("주인 없는 대상의 수집", () => {
     assert.equal(target.verdict.unknown, true)
     assert.match(target.verdict.reasons.join(" / "), /rebuildable/)
     assert.deepEqual(target.droppedDirs, [])
+  })
+
+  test("워크트리 경로가 없는 살아 있는 dispatch 도 띄우기 기록이나 그 경로의 터미널로 찾아 주인으로 센다", async () => {
+    const byRecord = merged("by-record")
+    const byTerminal = merged("by-terminal")
+    recordLaunch(fx.repo, { dispatch: "ctx_record", branch: "by-record", worktree: byRecord, run: "run_a", terminal: null })
+    fx.terminals = [{ handle: "term_live", worktreePath: byTerminal }]
+    const live = { dispatchStatus: "dispatched", workerState: "working", runId: "run_a", resource: { ownershipState: "owned" } }
+    fx.allWorkers = [
+      { ...live, dispatchId: "ctx_record" },
+      { ...live, dispatchId: "ctx_terminal", agentTerminalHandle: "term_live" },
+    ]
+    for (const [branch, dispatch] of [
+      ["by-record", "ctx_record"],
+      ["by-terminal", "ctx_terminal"],
+    ]) {
+      const target = await of(branch)
+      assert.equal(target.verdict.kind, "owned", target.verdict.reasons.join(" / "))
+      assert.deepEqual(target.checks.liveWorker, { state: "block", reason: `살아 있는 dispatch (${dispatch})` })
+    }
+  })
+
+  test("머지된 PR 의 배포 뒤 할 일이 끝나지 않았으면 지울 대상이 아니다", async () => {
+    merged("follow")
+    saveText(followupsFile(fx.repo), JSON.stringify({ items: [{ pr: 1, text: "배포 확인" }] }))
+    assert.notEqual(await kind("follow"), "delete")
+    assert.match(await reasons("follow"), /PR #1 의 후속 검증 대기/)
+  })
+
+  test("이름만 비슷한 열린 PR 이 이 브랜치의 끝 커밋을 담고 있으면 주인이 있다고 본다", async () => {
+    const path = worktree("me/covered", { commits: 0, push: false })
+    fx.prs.covered = ["OPEN", git("-C", path, "rev-parse", "HEAD")]
+    assert.equal(await kind("me/covered"), "owned", await reasons("me/covered"))
+  })
+
+  test("끝난 worker 의 터미널을 사용자가 넘겨받았으면 빈 셸이어도 남긴다", async () => {
+    const path = merged("taken")
+    const shell = shellAt(path)
+    fx.allWorkers = [
+      {
+        dispatchId: "ctx_done",
+        dispatchStatus: "completed",
+        workerState: "succeeded",
+        runId: "run_a",
+        agentTerminalHandle: shell.handle,
+        resource: { ownershipState: "user_owned", retainedReason: "user_takeover", terminalHandle: shell.handle },
+      },
+    ]
+    assert.equal(await kind("taken"), "keep", await reasons("taken"))
+    assert.match(await reasons("taken"), /사용자 보유 터미널/)
+  })
+
+  test("터미널 목록에 없는 셸이 그 폴더를 쓰면 남긴다", async () => {
+    const path = merged("hidden-shell")
+    fx.processes = idleShell(path).processes
+    assert.equal(await kind("hidden-shell"), "keep", await reasons("hidden-shell"))
+    assert.match(await reasons("hidden-shell"), /셸 수가 터미널 수와 다르다/)
+  })
+
+  test("사람이 본 뒤 남긴 무시 폴더의 안쪽 파일이 바뀌거나 stash 가 생기면 지문이 달라진다", async () => {
+    const path = merged("changed")
+    writeFileSync(join(fx.repo, ".git", "info", "exclude"), "data/\n")
+    mkdirSync(join(path, "data", "deep"), { recursive: true })
+    // 파일이 많은 폴더는 안의 파일 이름을 내지 않고 폴더째 남긴다
+    for (let i = 0; i <= COMPARE_MAX_FILES; i++) writeFileSync(join(path, "data", `${i}`), "a")
+    writeFileSync(join(path, "data", "deep", "notes.txt"), "a")
+    const seen = await of("changed")
+    assert.ok(seen.keptIgnored.includes("data/") && !seen.keptIgnored.includes("data/deep/notes.txt"))
+    writeFileSync(join(path, "data", "deep", "notes.txt"), "bbbb")
+    const edited = (await of("changed")).fingerprint
+    assert.notEqual(edited, seen.fingerprint)
+    world.stashes = ["On changed: 새 stash"]
+    const stashed = await of("changed")
+    assert.equal(stashed.checks.stash?.state, "block")
+    assert.notEqual(stashed.fingerprint, edited)
+  })
+
+  // 답을 바꿀 git 명령. 첫 인자 하나로 가릴 수 없는 것은 함께 있어야 할 인자를 모두 적는다
+  function gitAnswers(words: string[], done: ReturnType<typeof answer>): void {
+    const run = fx.git.run.bind(fx.git)
+    fx.git.run = (args, call) => (words.every((word) => args.includes(word)) ? done : run(args, call))
+  }
+
+  for (const [what, words, check] of [
+    ["커밋 안 된 변경을", ["status", "--porcelain"], "changes"],
+    ["숨긴 파일을", ["ls-files", "-v"], "changes"],
+    ["색인의 서브모듈을", ["ls-files", "--stage"], "submodules"],
+    ["워크트리의 git 폴더를", ["rev-parse", "--absolute-git-dir"], "submodules"],
+    ["기준에 없는 커밋을", ["cherry"], "commits"],
+  ] as const) {
+    test(`${what} 읽지 못하면 남은 것이 없다고 보지 않고 모름으로 남긴다`, async () => {
+      // 기준에 없는 커밋은 머지된 PR 이 없을 때만 센다
+      if (check === "commits") worktree("unreadable")
+      else merged("unreadable")
+      gitAnswers([...words], answer(128, "", "fatal: 읽을 수 없다\n"))
+      const target = await of("unreadable")
+      assert.equal(target.checks[check]?.state, "unknown", target.verdict.reasons.join(" / "))
+      assert.notEqual(target.verdict.kind, "delete")
+    })
+  }
+
+  test("기준에 없는 머지 커밋이 있으면 나머지 커밋이 모두 기준에 있어도 남은 작업으로 알린다", async () => {
+    worktree("merge-only")
+    gitAnswers(["cherry"], answer(0, `- ${"a".repeat(40)}\n`))
+    assert.equal(await kind("merge-only"), "delete", await reasons("merge-only"))
+    // git cherry 는 머지 커밋을 내지 않는다
+    gitAnswers(["rev-list", "--no-merges"], answer(0, "0\n"))
+    assert.equal(await kind("merge-only"), "notify")
+    assert.match(await reasons("merge-only"), /base 에 없는 커밋이 있다/)
+  })
+
+  test("머지 없이 닫은 PR 의 커밋은 기준에 들어간 것으로 보지 않는다", async () => {
+    const path = worktree("closed-work")
+    fx.prs["closed-work"] = ["CLOSED", git("-C", path, "rev-parse", "HEAD")]
+    assert.equal(await kind("closed-work"), "notify", await reasons("closed-work"))
+    assert.match(await reasons("closed-work"), /base 에 없는 커밋이 있다/)
+  })
+
+  test("PR 을 읽지 못하면 커밋이 모두 기준에 있어도 지울 대상이 아니다", async () => {
+    worktree("pr-unread", { commits: 0, push: false })
+    worktree("pr-none", { commits: 0, push: false })
+    fx.ghRaw["pr-unread"] = "null"
+    const target = await of("pr-unread")
+    assert.equal(await kind("pr-none"), "delete", await reasons("pr-none"))
+    assert.deepEqual(target.checks.openPr, { state: "unknown", reason: "PR 조회 실패" })
+    assert.notEqual(target.verdict.kind, "delete")
+  })
+
+  test("다시 만들 수 있는 폴더 안에 있어도 다른 워크트리를 품고 있으면 남긴다", async () => {
+    const path = merged("outer-cache")
+    writeFileSync(join(fx.repo, ".git", "info", "exclude"), "node_modules/\n")
+    git("-C", fx.repo, "worktree", "add", "-q", "-b", "inner-cache", join(path, "node_modules", "inner"), "origin/main")
+    const target = await of("outer-cache")
+    assert.deepEqual(target.checks.nested, { state: "block", reason: "안에 다른 워크트리가 있다" })
+    assert.notEqual(target.verdict.kind, "delete")
+  })
+
+  test("띄우기를 기다리는 worker 가 쓸 워크트리나 브랜치는 주인이 있다고 보고, 지시서를 읽지 못하면 모름으로 남긴다", async () => {
+    const path = merged("waiting")
+    mkdirSync(join(fx.repo, ".orch", "queue"), { recursive: true })
+    mkdirSync(join(fx.repo, ".orch", "specs"), { recursive: true })
+    const wait = (row: Row) =>
+      writeFileSync(join(fx.repo, ".orch", "queue", "launch-wait.json"), JSON.stringify([{ id: "wait-1", command: "launch", cwd: fx.repo, args: [], spec: null, registeredAt: Date.now(), ...row }]))
+    const spec = join(fx.repo, ".orch", "specs", "spec-other-name.md")
+    const queued = { state: "block", reason: "worker 띄우기 대기 중 (wait-1)" }
+
+    wait({ command: "resume", worktree: path })
+    assert.deepEqual((await of("waiting")).checks.launchWait, queued)
+    wait({ spec })
+    assert.equal((await of("waiting")).checks.launchWait?.state, "unknown")
+    writeFileSync(spec, "브랜치: `waiting`\n")
+    const target = await of("waiting")
+    assert.deepEqual(target.checks.launchWait, queued)
+    assert.equal(target.verdict.kind, "owned")
+    // 결과가 난 요청은 더 기다리지 않는다
+    wait({ spec, outcome: { kind: "launched", text: "ok" } })
+    assert.equal(await kind("waiting"), "delete", await reasons("waiting"))
+  })
+
+  test("멈춘 worker 를 같은 워크트리에 다시 띄우려고 잡아 둔 동안은 주인이 있다고 본다", async () => {
+    const path = merged("relaunch")
+    holdRelaunch(fx.repo, { dispatch: "ctx_old", worktree: path } as Parameters<typeof holdRelaunch>[1])
+    const target = await of("relaunch")
+    assert.deepEqual(target.checks.launchWait, { state: "block", reason: "다시 띄우기를 기다리는 중" })
+    assert.equal(target.verdict.kind, "owned")
+  })
+
+  test("사람이 이름을 주어도 기준 브랜치와 release 브랜치는 대상이 되지 않는다", async () => {
+    git("-C", fx.repo, "update-ref", "refs/heads/release/1", git("-C", fx.repo, "rev-parse", "origin/main"))
+    git("-C", fx.repo, "checkout", "-q", "-b", "away")
+    for (const branch of ["main", "release/1"]) assert.deepEqual(await collect({ branch }), [], branch)
   })
 })

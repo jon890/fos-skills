@@ -1,10 +1,10 @@
 import assert from "node:assert/strict"
-import { writeFileSync } from "node:fs"
+import { readFileSync, writeFileSync } from "node:fs"
 import { dirname, join } from "node:path"
 import { test } from "../../tests/helpers/repo-path-test.ts"
 import { fakeBin } from "../../../../modules/testkit/fake-bin.ts"
 import { recordLaunch } from "../lib/launch/launched.ts"
-import { calls, exists, fx, gone, has, lacks, runSweep, squashMerge, worktree } from "../../tests/fixtures/cleanup-sweep.ts"
+import { calls, exists, fx, git, gone, has, lacks, runSweep, squashMerge, worktree } from "../../tests/fixtures/cleanup-sweep.ts"
 
 function launch(name: string, directory: string): void {
   recordLaunch(fx.repo, { dispatch: `dispatch-${name}`, branch: name, worktree: directory, run: "old", terminal: null })
@@ -35,6 +35,55 @@ test("PR 이 없어도 기록한 브랜치가 기준 브랜치에 들어갔으�
   const out = await runSweep(apply)
   has(out, "origin/main 에 머지됨")
   gone(directory, out)
+})
+
+test("기록한 브랜치가 기준 브랜치에 들어갔어도 열린 PR 이 있거나 PR 을 읽지 못하면 남긴다", async () => {
+  const directory = worktree("reused-base", { commits: 0, push: false })
+  launch("reused-base", directory)
+  fx.runs = { current: [], old: [{ dispatchId: "dispatch-reused-base", dispatchStatus: "completed" }] }
+  fx.prs["reused-base"] = ["OPEN", git("-C", directory, "rev-parse", "HEAD")]
+  const open = await runSweep(apply)
+  has(open, `남김 ${directory}: PR OPEN, origin/main 에 머지됐는지 확인하지 못했다`)
+  exists(directory, open)
+  fx.prs = {}
+  fx.ghRaw["reused-base"] = "null"
+  const unread = await runSweep(apply)
+  has(unread, `남김 ${directory}: PR 조회 실패`)
+  exists(directory, unread)
+})
+
+test("프로세스가 빠지기를 기다리는 사이 새 dispatch 나 프로세스가 끝난 Run 의 워크트리를 쓰기 시작하면 끄지 않고 남긴다", async () => {
+  const directory = orphan("taken-again")
+  const file = join(fx.tmp, "state.json")
+  // 두 번째로 프로세스를 볼 때는 터미널과 dispatch 를 이미 확인한 뒤다
+  const during = async (change: (state: Record<string, unknown>) => void) => {
+    let seen = 0
+    fx.answers.set(join(fx.bin, "lsof"), () => {
+      if (++seen !== 2) return null
+      const state = JSON.parse(readFileSync(file, "utf8"))
+      change(state)
+      writeFileSync(file, JSON.stringify(state))
+      return null
+    })
+    const out = await runSweep([...apply, "--kill-holders"])
+    exists(directory, out)
+    return out
+  }
+  const live = { dispatchId: "dispatch-late", dispatchStatus: "running", resource: { worktreeId: `x::${directory}` } }
+  const taken = await during((state) => void ((state.runs as Record<string, unknown[]>).late = [live]))
+  has(taken, "살아 있는 dispatch 가 경로를 쓴다 (dispatch-late)")
+  await during((state) => void (state.processes = [{ pid: 900_000_861, ppid: 1, cwd: directory, command: "node server.js" }]))
+  lacks(calls(), "kill ")
+})
+
+test("경로를 모르는 다른 Run 의 dispatch 가 기록한 터미널을 쓰고 있으면 남긴다", async () => {
+  const directory = worktree("shared-terminal")
+  recordLaunch(fx.repo, { dispatch: "dispatch-shared", branch: "shared-terminal", worktree: directory, run: "old", terminal: "term_shared" })
+  squashMerge("shared-terminal", directory)
+  fx.runs = { current: [], next: [{ dispatchId: "replacement", dispatchStatus: "running", agentTerminalHandle: "term_shared" }] }
+  const out = await runSweep(apply)
+  has(out, "살아 있는 dispatch 가 경로를 쓴다 (replacement)")
+  exists(directory, out)
 })
 
 test("띄우기 기록이 없거나 다른 브랜치의 기록만 남았으면 머지된 워크트리도 남긴다", async () => {
