@@ -59,7 +59,9 @@ function world(t: TestContext, queue: Json = ON) {
   git("add", "b.ts")
   git("commit", "-q", "-m", "앞 PR")
   const front = git("rev-parse", "HEAD")
-  const names = { front, verified, first, second, merged, again }
+  // PR 과 겹치지 않는 기준 브랜치(front)를 합친 HEAD
+  const beside = mergeOf(verified, front)
+  const names = { front, verified, first, second, merged, again, beside }
   for (const [name, sha] of Object.entries(names)) {
     git("update-ref", `refs/heads/tmp-${name}`, sha)
     git("push", "-q", "origin", `tmp-${name}`)
@@ -102,6 +104,7 @@ function world(t: TestContext, queue: Json = ON) {
     // 겹치는 변경이 아직 올라오지 않은 기준 브랜치로 둔다
     rewindBase: () => setBase(start),
     showFirst: () => setBase(first),
+    showBeside: () => setBase(front),
     hooks: {} as Record<string, HookFake>,
     hook(event: string, fake: HookFake): void {
       mkdirSync(join(repo, ".orch", "hooks"), { recursive: true })
@@ -328,6 +331,22 @@ describe("앞 독립 검증을 이어 쓰는 큐", () => {
     assert.match(r.stdout, /API-RESUME 1 /, both(r))
     assert.deepEqual([r.code, w.merged(), w.head(), asked], [0, true, w.names.merged, 2], both(r))
     assert.match(r.stdout, /VERIFICATION-CARRIED 1 /)
+  })
+
+  test("체크가 없어도 되는 저장소에서 한도를 기다리는 사이 다른 곳이 겹치지 않는 기준 브랜치를 합쳤으면, 없는 체크를 기다리지 않고 머지한다", async (t) => {
+    const w = world(t, { ...ON, allow_no_checks: true })
+    w.rewindBase()
+    let asked = 0
+    w.hook("before-merge", () => {
+      if (++asked > 1) return { code: 0 }
+      w.showBeside()
+      w.limitOnce("checks.rollup", { headRefOid: w.names.beside, statusCheckRollup: [] })
+      return { code: 0 }
+    })
+    const r = await w.run({ statusCheckRollup: [] }, "1")
+    assert.match(r.stdout, /API-RESUME 1 /, both(r))
+    assert.deepEqual([r.code, w.merged(), w.head()], [0, true, w.names.beside], both(r))
+    assert.doesNotMatch(r.stdout, /VERIFICATION-CARRIED/)
   })
 
   test("머지 전 명령을 도는 사이나 머지 직전에 기준 브랜치가 같은 파일을 또 바꾸면, 다시 합치고 CI 를 본 뒤 머지한다", async (t) => {

@@ -362,7 +362,7 @@ describe("GitHub API 한도를 기다린 뒤", () => {
     const r = await w.run({ 1: pr(1), 2: pr(2), limits }, "1", "2")
     assert.match(r.stdout, /^STOP 1 GitHub API 한도로 머지 결과를 확인하지 못했다/m, both(r))
     assert.match(r.stdout, /^STOP 2 .*앞 PR 에서 기다렸지만/m, both(r))
-    assert.deepEqual([w.merged(), w.count("pulls.merge")], [["1 abc"], 1])
+    assert.equal(w.count("pulls.merge"), 1)
   })
 
   test("새 HEAD 가 아닌 PR 에 체크가 하나도 없으면 체크를 기다리지 않고 바로 뺀다", async (t) => {
@@ -798,6 +798,7 @@ describe("신호를 받아 끝내는 중인 큐", () => {
       const p = { n: "1", ph: "abc", branch: "feat-1", base: "main" }
       const state = { o: {}, p, pr: p, repoDir: w.dir, authors: new Map() } as unknown as StepState
       const r = await w.within({ 1: pr(1), _based: based }, async () => {
+        await stopChildren("SIGTERM", 0)
         assert.deepEqual(deleteBranch({} as StepContext, state), { retargeted: [], deleted: false })
         return 0
       })

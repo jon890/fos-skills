@@ -34,7 +34,7 @@ export const pr = (n: number, over: Json = {}): Json => ({
   ...over,
 })
 
-// 상태 파일로 답하는 가짜 git 과 GitHub 로 큐를 돌린다. before 는 GitHub 호출마다 부르고, 거기서 바꾼 상태는 다음 호출부터 보인다. fails 가 참인 GitHub 호출은 실패하고, git 이 값을 낸 호출은 가짜 git 으로 가지 않는다
+// 상태 파일로 답하는 가짜 git 과 GitHub 로 큐를 돌린다. before 는 GitHub 호출마다 부르고, 거기서 바꾼 상태는 다음 호출부터 보인다(pulls.updateBranch 는 뒤에 상태를 다시 써 그 앞에서 바꾼 것이 사라진다). fails 가 참인 GitHub 호출은 실패하고, git 이 값을 낸 호출은 가짜 git 으로 가지 않는다
 export function stepsWorld(t: TestContext, config: Json = {}) {
   const dir = tempDir("queue-steps-", t)
   mkdirSync(join(dir, ".orch", "hooks"), { recursive: true })
@@ -65,7 +65,12 @@ export function stepsWorld(t: TestContext, config: Json = {}) {
     git: (_args: string[]): RunResult | undefined => undefined,
     calls: () => (existsSync(logFile) ? readFileSync(logFile, "utf8").split("\n") : []),
     count: (method: string) => w.calls().filter((line) => line.startsWith(`${method} `)).length,
-    merged: () => w.calls().flatMap((line) => /^pulls\.merge (\d+) .*"matchHead":"(\w+)"/.exec(line)?.slice(1).join(" ") ?? []),
+    // 머지 요청을 받아 실제로 MERGED 가 된 PR 과 그 요청의 HEAD. 요청한 차례대로다. 요청만 셀 때는 count("pulls.merge") 를 쓴다
+    merged: () =>
+      w
+        .calls()
+        .flatMap((line) => /^pulls\.merge (\d+) .*"matchHead":"(\w+)"/.exec(line)?.slice(1).join(" ") ?? [])
+        .filter((one) => (state()[one.split(" ")[0]] as Json).state === "MERGED"),
     set: (over: Json) => writeFileSync(stateFile, JSON.stringify({ ...state(), ...over })),
     change: (n: number, over: Json) => writeFileSync(stateFile, JSON.stringify({ ...state(), [n]: { ...(state()[n] as Json), ...over } })),
     hook(event: string, fake: HookFake): void {
