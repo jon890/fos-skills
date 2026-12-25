@@ -19,6 +19,7 @@ import {
   command,
   env,
   gitCommand,
+  gitRepo,
   hook,
   launch,
   lines,
@@ -1267,6 +1268,32 @@ describe("worker 셸의 orch 판정", () => {
       assert.match(r.stdout, /^COMMIT-CHECK-SKIP 원격 환경의 worker 라 걸지 않는다$/m)
     })
   }
+
+  for (const [name, vars, args, remote] of [
+    ["--environment 로 고른 원격", {}, ["--environment", "box"], true],
+    ["이름이 local 이어도 --on 으로 고른 원격", {}, ["--on", "local"], true],
+    ["ORCA_ENVIRONMENT 로 고른 원격", { ORCA_ENVIRONMENT: "box" }, [], true],
+    ["ORCA_PAIRING_CODE 로 고른 원격", { ORCA_PAIRING_CODE: "code" }, [], true],
+    ["--environment local", {}, ["--environment", "local"], false],
+    ["ORCA_ENVIRONMENT=local", { ORCA_ENVIRONMENT: "local" }, [], false],
+  ] as const)
+    test(`이 컴퓨터에 자리가 없으면 ${name} 작업은 ${remote ? "기다리지 않고 바로 띄운다" : "대기열에서 기다린다"}`, async () => {
+      gitRepo(worktree)
+      Object.assign(env, vars, { ORCH_CAPACITY_FORCE: "memory" })
+      state({ next_ids: ["ctx_1"], screen: probeScreen("/r/bin/orch", "/r/bin/node"), dispatches: { ctx_1: shown("input_accepted") } })
+      const r = await launch(["--worktree", worktree, "--", ...CLAUDE, ...args])
+      assert.equal(r.code, 0, both(r))
+      assert.equal(lines("orca orchestration worker-start").length, remote ? 1 : 0, both(r))
+      assert.equal(/^LAUNCH-QUEUED /m.test(r.stdout), !remote, both(r))
+    })
+
+  test("원격에 띄우는 저장소는 이 컴퓨터의 Orca 에 등록돼 있지 않아도 띄운다", async () => {
+    gitRepo(worktree)
+    state({ next_ids: ["ctx_1"], repo_missing: true, screen: probeScreen("/r/bin/orch", "/r/bin/node"), dispatches: { ctx_1: shown("input_accepted") } })
+    const r = await launch(["--repo", worktree, "--name", "x", "--", ...CLAUDE, "--environment", "box"])
+    assert.equal(r.code, 0, both(r))
+    assert.equal(lines("orca orchestration worker-start").length, 1)
+  })
 
   test("원격의 node 경로에 공백이 있어도 확인 줄을 읽어 띄운다", async () => {
     withoutOrchOnPath(false)
