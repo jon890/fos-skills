@@ -8,6 +8,7 @@
 // queue.auto_review.on_cap 이 coordinator 면 그 새 지적은 사람 판단 필요 대신 coordinatorCapState 의 안내를 내고,
 // 지금 HEAD 의 코디네이터 확인 댓글이 있으면 종료 코드 0 이다.
 // 상한 전이고 request_comment 가 있으면 루프와 같은 요청을 단다.
+// queue.auto_review.skip_authors 의 봇 PR 에 다른 커밋이 섞였으면 머지 큐처럼 그 커밋까지 확인한 영수증만 인정한다. 앞 커밋의 깨끗한 영수증이 있어도 요청한다.
 // 요청하지 않으면 `요청하지 않는다: <까닭>` 이나 `이미 요청했다: <까닭>` 한 줄을 낸다(lib/review/review-request.ts 의 reason).
 // 믿는 봇이 없거나 설정이 잘못되면 종료 코드 2 다. 믿는 봇이 없으면 이 PR 에 리뷰한 봇과 코디네이터가 넣을 설정 명령도 낸다.
 // 조회가 실패하면 종료 코드 1 이다.
@@ -20,6 +21,7 @@ import { apiTarget } from "../lib/github/gh.ts"
 import { failureText, github } from "../lib/github/port.ts"
 import { mainCheckout, repoArgProblem } from "../lib/git.ts"
 import { oneLine } from "../lib/output.ts"
+import { readAcceptedHeads } from "../lib/pr/merge-readiness.ts"
 import { renderHelp, usageLine } from "../lib/help/format.ts"
 import { withNext } from "../lib/help/next.ts"
 import { REVIEW_REQUEST } from "../lib/help/queue.ts"
@@ -38,12 +40,12 @@ function judgmentLine(rounds: number, limit: number, needed: boolean): string | 
 function request(repo: string, pr: string): number {
   const review = autoMergeConfig(loadConfig(repo)).review
   const bots = review?.trustedBots
-  const viewed = github().pulls.viewJson(pr, "headRefOid,url", { cwd: repo })
+  const viewed = github().pulls.viewJson(pr, review?.skipAuthors?.length ? "headRefOid,url,headRefName,baseRefName,isDraft" : "headRefOid,url", { cwd: repo })
   if (!viewed.ok) {
     console.error(failureText(viewed.failure))
     return 1
   }
-  const data = viewed.value as { headRefOid?: unknown; url?: unknown }
+  const data = viewed.value as { headRefOid?: unknown; url?: unknown; headRefName?: unknown; baseRefName?: unknown; isDraft?: unknown }
   const head = typeof data.headRefOid === "string" ? data.headRefOid.toLowerCase() : ""
   const url = typeof data.url === "string" ? data.url : ""
   if (!/^[0-9a-f]{40}$/.test(head)) {
@@ -83,7 +85,16 @@ function request(repo: string, pr: string): number {
     console.log(`리뷰 ${counted.rounds}/${counted.limit}회차라 요청할 수 있지만 request_comment 가 없다. 다음: 코디네이터가 queue.auto_review 의 request_comment 를 설정한다`)
     return 0
   }
-  const result = requestBotReview(repo, target, head, bots, "loop", maxRounds)
+  let heads: string[] | undefined
+  if (review.skipAuthors?.length) {
+    const accepted = readAcceptedHeads({ repo, ...located, number: Number(pr), head, branch: String(data.headRefName ?? ""), base: String(data.baseRefName ?? ""), draft: data.isDraft === true })
+    if (!accepted.ok) {
+      console.error(withNext(accepted.error, "잠시 뒤 다시 실행한다"))
+      return 1
+    }
+    heads = accepted.heads
+  }
+  const result = requestBotReview(repo, target, head, bots, "loop", maxRounds, { heads })
   if (result.kind === "capped") return reportCap(result.rounds, result.limit, judgmentLine(result.rounds, result.limit, result.judgment))
   if (result.kind === "posted") {
     console.log(`BOT-REVIEW-REQUEST #${pr} ${head.slice(0, 8)}`)

@@ -4,9 +4,9 @@ import assert from "node:assert/strict"
 import { mkdirSync, mkdtempSync, rmSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
-import { after, before, describe, test } from "node:test"
+import { after, before, describe, mock, test } from "node:test"
 import { evalNodeBin } from "../../../modules/testkit/inproc-bin.ts"
-import type { RunOptions, Runner } from "../scripts/lib/proc.ts"
+import type { RunOptions, RunResult, Runner } from "../scripts/lib/proc.ts"
 import { registerRun } from "../scripts/lib/coordinator/loop.ts"
 import { fakeBin, type FakeBin } from "../tests/fixtures/fake-bin.ts"
 import { inProcess } from "../tests/helpers/in-process.ts"
@@ -221,5 +221,65 @@ describe("메인 코디네이터 터미널의 zsh 괄호 플래그 확장", () =
     const { bin, deny } = await scene(MAIN)
     assert.equal(await deny(undefined, {}, "git status && echo '${(f)x}'"), "")
     assert.equal(bin.calls().length, 0)
+  })
+})
+
+// TERM 을 무시하는 프로그램은 KILL 로 끊어야만 시간 제한에 끝난다. 실제 실행에서 그 신호를 정하는 값(run 은 killSignal, runAsync 는 group)을 본다.
+describe("부른 프로그램이 TERM 을 무시할 때", () => {
+  const HANDLE = "term_stubborn"
+  const KILLED: RunResult = { code: 124, stdout: "", stderr: "", timedOut: true }
+  const REJECTED: RunResult = { code: 1, stdout: JSON.stringify({ ok: false, error: { code: "consumer_fenced", message: "다른 터미널이 읽는다" } }), stderr: "", timedOut: false }
+  let count = 0
+
+  // answer 가 답하지 않은 orca 호출은 끝나지 않는 프로그램이다. KILL 이 아닌 방법으로 끊으려 하면 waited 에 남는다
+  async function hang(registered: string | null, answer: (argv: string[]) => RunResult | null = () => null) {
+    const repo = join(root, `stubborn-${count++}`)
+    mkdirSync(join(repo, ".git"), { recursive: true })
+    const env = { ORCH_DIR: undefined, CLAUDE_PROJECT_DIR: undefined, ORCA: "/stubborn/orca", ORCA_TERMINAL_HANDLE: HANDLE }
+    const calls: { argv: string[]; timeoutMs: number | undefined }[] = []
+    const waited: string[] = []
+    const stubborn = (argv: string[], opts: RunOptions, kills: boolean): RunResult => {
+      calls.push({ argv, timeoutMs: opts.timeoutMs })
+      const quick = answer(argv)
+      if (quick) return quick
+      if (!kills || !opts.timeoutMs) waited.push(argv.slice(1, 3).join(" "))
+      return KILLED
+    }
+    const runner = (argv: string[], opts: RunOptions, refuse: Runner) => (argv[0] === env.ORCA ? stubborn(argv, opts, opts.killSignal === "SIGKILL") : repoRunner(argv, opts, refuse))
+    const asyncRunner = async (argv: string[], opts: RunOptions, sync: Runner) => (argv[0] === env.ORCA ? stubborn(argv, opts, opts.group === true) : sync(argv, opts))
+    if (registered !== null) {
+      const { code, stderr } = await inProcess(() => (registerRun(repo, "run_main", null, false, registered), 0), { cwd: repo, env, runner })
+      assert.equal(code, 0, stderr)
+    }
+    const input = JSON.stringify({ tool_name: "Bash", tool_input: { command: FLAGGED }, cwd: repo })
+    const { code, stdout } = await inProcess(() => main(() => input), { cwd: repo, env, runner, asyncRunner })
+    assert.equal(code, 0)
+    assert.ok(calls.length > 0)
+    for (const { timeoutMs } of calls) assert.ok(timeoutMs !== undefined && timeoutMs > 0 && timeoutMs <= 7_000, `${timeoutMs}ms`)
+    return { stdout, waited, asked: calls.map(({ argv }) => argv.slice(1, 3).join(" ")) }
+  }
+
+  test("worker 조회를 KILL 로 끊고 통과시킨다", async () => {
+    assert.deepEqual(await hang(null), { stdout: "", waited: [], asked: ["orchestration worker-list"] })
+  })
+
+  test("남은 시간을 읽는 사이 시계가 넘어가도 Run 목록 조회를 KILL 로 끊고 통과시킨다", async () => {
+    const now = Date.now
+    let ticks = 0
+    // 부를 때마다 1ms 씩 더 간다. 따로 계산한 남은 시간이 공유 한도보다 짧아지는 경우다
+    const clock = mock.method(Date, "now", () => now() + ticks++)
+    try {
+      const { stdout, waited, asked } = await hang(HANDLE)
+      assert.deepEqual({ stdout, waited }, { stdout: "", waited: [] })
+      assert.ok(asked.includes("orchestration run-list"))
+    } finally {
+      clock.mock.restore()
+    }
+  })
+
+  test("거절된 조회 뒤의 터미널 목록처럼 더 짧은 제한을 가진 호출도 KILL 로 끊는다", async () => {
+    const { stdout, waited, asked } = await hang(HANDLE, (argv) => (argv.includes("run-list") ? REJECTED : null))
+    assert.deepEqual({ stdout, waited }, { stdout: "", waited: [] })
+    assert.ok(asked.includes("terminal list"))
   })
 })
