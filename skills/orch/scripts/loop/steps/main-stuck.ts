@@ -1,4 +1,4 @@
-// 빠른 틱의 메인 멈춤 알림. 메인 세션이 실행 허락 화면에서 LIMIT_MS 넘게 멈춰 있으면 화면 밖으로 한 번 알린다.
+// 빠른 틱의 메인 멈춤 알림. 메인 세션이 실행 허락 화면이나 질문 화면에서 LIMIT_MS 넘게 멈춰 있으면 화면 밖으로 한 번 알린다.
 // 설계와 재현 기록의 요약: docs/features/orch/main-stuck-alert/design.md
 //
 // 신호: `orca worktree ps --json` 의 agents[] 에서 programStatus 가 state blocked 이고 kind 가 permission(허락) 이나 question(질문)인 것이다.
@@ -34,8 +34,8 @@ import { log, oneLine } from "./shared.ts"
 
 export type WaitKind = "permission" | "question"
 
-// 화면 종류마다 알리기까지의 시간(ms). null 이면 그 화면은 알리지 않는다
-export const LIMIT_MS: Record<WaitKind, number | null> = { permission: 5 * 60_000, question: null }
+// 화면 종류마다 알리기까지의 시간(ms). 질문 화면도 허락 화면과 같다(사용자 결정 2026-12-25)
+export const LIMIT_MS: Record<WaitKind, number> = { permission: 5 * 60_000, question: 5 * 60_000 }
 
 const LOCAL_TIMEOUT_MS = 10_000
 const PEER_TIMEOUT_MS = 30_000
@@ -64,7 +64,7 @@ export type Target = { id: string; send: (wait: Wait, repo: string) => Sent }
 export type MainStuckDeps = {
   repo: string
   nowMs: () => number
-  limits: Record<WaitKind, number | null>
+  limits: Record<WaitKind, number>
   // 화면에서 답을 기다리는 터미널마다의 상태. 읽지 못하면 이유다
   readWaits: () => Map<string, Wait> | string
   findMain: () => MainResult
@@ -123,10 +123,7 @@ export function findMainWithin(find: () => MainResult, limitMs = FIND_MAIN_MS): 
 }
 
 export function watchMainStuck(deps: MainStuckDeps): void {
-  const overdue = (wait: Wait | undefined): wait is Wait => {
-    const limit = wait ? deps.limits[wait.kind] : null
-    return wait !== undefined && limit !== null && deps.nowMs() - wait.since >= limit
-  }
+  const overdue = (wait: Wait | undefined): wait is Wait => wait !== undefined && deps.nowMs() - wait.since >= deps.limits[wait.kind]
   const seen = deps.readWaits()
   if (typeof seen === "string") return deps.log(`MAIN-STUCK-SKIP ${oneLine(seen)}`)
   const late = [...seen.values()].some(overdue)
