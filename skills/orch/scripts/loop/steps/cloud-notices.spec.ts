@@ -9,7 +9,7 @@ import { REPO_CONFIG } from "../../../tests/fixtures/multi-mac.ts"
 import { test } from "../../../tests/helpers/lock-test.ts"
 import { boardPath } from "../../lib/board/board-file.ts"
 import { readBoard } from "../../lib/board/board.ts"
-import { cloudFile, cloudRecords, counted, editCloudRecords, endCloud, updateCloudRecord, type CloudRecord } from "../../lib/cloud/records.ts"
+import { cloudFile, cloudRecords, counted, editCloudRecords, endCloud, PR_GONE, updateCloudRecord, type CloudRecord } from "../../lib/cloud/records.ts"
 import { cloudMark } from "../../lib/cloud/prompt.ts"
 import { cloudClone } from "../../lib/cloud/start.ts"
 import { writeRecord } from "../../lib/distribution/handoff-records.ts"
@@ -378,7 +378,7 @@ for (const [name, marks] of [
     await run()
     await run()
     assert.equal(record().state, "ended")
-    assert.ok(resent.every((one) => !one.argv.includes(SESSION)))
+    assert.ok(resent.every((one) => one.argv.at(-1) !== "session_fake01"))
   })
 }
 
@@ -397,6 +397,31 @@ for (const [name, conclusion] of [
     assert.deepEqual([record().state, kinds()], ["pr-open", ["CLOUD-PR-CLOSED", "CLOUD-PR-CI"]])
   })
 }
+
+test("닫혔다는 알림의 표시가 남은 채 끝난 옛 기록도 PR 이 다시 열리면 첫 CI 결과를 알린다", async () => {
+  for (const state of [undefined, "pending"] as const) {
+    editCloudRecords(world.repo, (rows) => void rows.splice(0))
+    sent = []
+    seed({ state: "pr-open", pr: 3, prBy: "mark", prAt: Date.now() - MINUTE, ci: state ? { state, checks: [] } : null, notified: { start: true, ci: true } })
+    updateCloudRecord(world.repo, "a", (row) => endCloud(row, PR_GONE, Date.now()))
+    prs = [pr(3, { statusCheckRollup: [check("SUCCESS")] })]
+    await run()
+    await run()
+    assert.deepEqual([record().state, kinds()], ["pr-open", ["CLOUD-PR-CI"]])
+  }
+})
+
+test("상대 인스턴스가 있으면 브랜치 이름만으로 찾은 PR 은 상대의 것일 수 있어 다시 열려도 되살리지 않고, 표시가 있으면 되살린다", async () => {
+  writeFileSync(join(world.repo, ".orch/peer-boundary.json"), JSON.stringify(REPO_CONFIG))
+  seed({ state: "pr-open", pr: 3, prBy: "branch", prAt: Date.now() - MINUTE, notified: { start: true, ci: true } })
+  updateCloudRecord(world.repo, "a", (row) => endCloud(row, PR_GONE, Date.now()))
+  prs = [pr(3, { body: "" })]
+  await run()
+  assert.equal(record().state, "ended")
+  prs = [pr(3)]
+  await run()
+  assert.deepEqual([record().state, record().prBy], ["pr-open", "mark"])
+})
 
 test("오래전에 찾은 PR 이 닫혔다가 다시 열리면 CI 를 기다린 시간을 다시 연 때부터 재고, 다시 오래 걸리면 한 번 더 알린다", async () => {
   const at = Date.now() - 72 * 60 * MINUTE

@@ -196,6 +196,8 @@ export function reopenPr(row: CloudRecord, now: number): void {
   Object.assign(row, { state: "pr-open", endedAt: null, note: null, prAt: now })
   delete row.readyAt
   delete row.notified.ciWait
+  // 첫 CI 결과를 알린 기록의 ci 는 passed 나 failed 다. 아니면 닫혔다는 알림이 남긴 표시라 지워 첫 결과를 알리게 한다
+  if (row.ci?.state !== "passed" && row.ci?.state !== "failed") delete row.notified.ci
 }
 
 // 세션에 보낼 지시를 결과를 모르는 것으로 적고 그 시각을 돌려준다. 앞 지시는 덮이므로 실패하지 않은 앞 시각을 earlier 로 옮긴다.
