@@ -2705,6 +2705,35 @@ describe("finish-pr 머지 알림", { concurrency: 4 }, () => {
     lacks(r.stdout, "머지를 알렸다")
   })
 
+  test("Orca 가 머지 알림을 받았지만 메시지 id 가 없으면(종료 코드 5) 갔을 수 있어 worker 가 끝나기를 기다린다", async (t) => {
+    const c = setup(t)
+    live(c)
+    const entry = around((argv, answer) => {
+      const done = answer()
+      return argv[1] === "send" ? { ...done, stdout: `${JSON.stringify({ ok: true, result: {} })}\n` } : done
+    })
+    const r = await c.finish(["--run", "run_1", "--complete"], { FAKE_SEND_ENDS: "1" }, "77", entry)
+    assert.equal(r.code, 0, both(r))
+    assert.equal(starting(c.calls(), SEND).length, 1)
+    has(r.stdout, "notify: ctx_w 에 PR #77 머지 알림이 갔는지 모른다(영수증 확인 실패, 종료 코드 5)")
+    has(r.stdout, "notify: worker 끝남: ctx_w (completed)")
+    lacks(r.stdout, "머지를 알리지 못했다")
+  })
+
+  test("머지 알림을 넣기 전에 시한이 끝나면 보내지 못한 것이라 기다리지 않는다", async (t) => {
+    const c = setup(t)
+    live(c)
+    const entry = around((argv, answer) => {
+      if (argv[1] === "worker-show") throw new RunDeadline()
+      return answer()
+    })
+    const r = await c.finish(["--run", "run_1", "--complete", "--worker-done-timeout", "0.001"], {}, "77", entry)
+    assert.equal(r.code, 0, both(r))
+    assert.deepEqual(starting(c.calls(), SEND), [])
+    has(r.stdout, "notify: ctx_w 에 머지를 알리지 못했다(종료 코드 124). 기다리지 않고 정리한다")
+    lacks(r.stdout, "갔는지 모른다")
+  })
+
   test("머지 알림이 갔는지 모르는 worker 를 멈추면 머지 알림 뒤에 멈췄다고 하지 않는다", async (t) => {
     const c = setup(t)
     live(c)
