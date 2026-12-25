@@ -243,11 +243,12 @@ export function collectFeedback(repos = feedbackRepos(), trash = feedbackTrash()
   const bySlug = new Map(all.map((item) => [`${item.repo.name}/${item.candidate.slug}`, item]))
   // `<저장소 이름>/<slug>` 로 적은 대표. key 는 적힌 등록 이름을 남긴 저장소의 이름으로 바꾼 값이고, found 의 repo 는 적힌 이름의 저장소다.
   // 같은 이름이 여러 폴더에 있으면 남긴 저장소의 이름인 쪽, 먼저 나온 쪽 순서로 보고 대표가 있는 첫 폴더를 쓴다.
-  // seen 은 지나온 후보의 key 다. 남긴 저장소의 이름으로 다시 만나면 순환이고, 다른 등록 이름이면 그 이름을 쓰는 다음 폴더를 본다
-  const locate = (written: string, seen: ReadonlySet<string>): { key: string; found: Item | null; unread: boolean } => {
+  // seen 은 지나온 후보의 key 다. 남긴 저장소의 이름으로 다시 만나면 순환이고, 다른 등록 이름이면 그 이름을 쓰는 다음 폴더를 본다.
+  // from 은 저장소 이름 없이 적은 대표를 먼저 찾을 폴더다
+  const locate = (written: string, seen: ReadonlySet<string>, from?: FeedbackFolder): { key: string; found: Item | null; unread: boolean; folder?: FeedbackFolder } => {
     const slash = written.lastIndexOf("/")
     const [name, slug] = [written.slice(0, slash), written.slice(slash + 1)]
-    const kept = folders.filter((row) => row.repo.name === name)
+    const kept = from ? [from] : folders.filter((row) => row.repo.name === name)
     let passed: string | null = null
     for (const folder of new Set([...kept, ...folders.filter((row) => row.repos.some((repo) => repo.name === name))])) {
       const key = `${folder.repo.name}/${slug}`
@@ -260,7 +261,7 @@ export function collectFeedback(repos = feedbackRepos(), trash = feedbackTrash()
       const repo = [folder.repo, ...folder.repos].find((row) => row.name === name)!
       // 휴지통은 등록 경로의 폴더 이름으로 나뉜다. 마지막은 한 폴더를 두 번 읽던 때의 notify 가 옮긴 자리다
       const candidate = bySlug.get(key)?.candidate ?? trashed(folder.repo, slug) ?? trashed(repo, slug) ?? trashed(folder.repos[0], slug)
-      if (candidate) return { key, found: { repo, candidate }, unread: false }
+      if (candidate) return { key, found: { repo, candidate }, unread: false, folder }
     }
     return { key: passed ?? written, found: null, unread: false }
   }
@@ -299,7 +300,7 @@ export function collectFeedback(repos = feedbackRepos(), trash = feedbackTrash()
       const next = found && duplicateOf(found.candidate)
       if (!next) return { name, found, unread: false }
       name = next.includes("/") ? next : `${found.repo.name}/${next}`
-      at = locate(name, seen)
+      at = locate(name, seen, next.includes("/") ? undefined : at.folder)
     }
   }
   const prCache = new Map<string, ReturnType<typeof prResult>>()

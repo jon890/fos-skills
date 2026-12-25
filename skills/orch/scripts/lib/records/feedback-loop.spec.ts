@@ -1052,3 +1052,13 @@ test("ORCH_DIR 이 절대경로라 저장소들이 후보 폴더를 함께 써�
     else process.env.ORCH_DIR = before
   }
 })
+
+test("따라간 대표가 저장소 이름 없이 다음 대표를 적었으면 이름이 같은 다른 저장소가 아니라 같은 폴더에서 찾는다", () => {
+  const { web, repos, trash } = webTwins()
+  candidate(core, "dup", "기각(중복: web/one)", "core 스킬")
+  candidate(local, "one", "기각(중복: two)", "core 스킬")
+  candidate(local, "two", "반영됨 #2 (1.1.0)", "core 스킬")
+  candidate(web, "two", "기각(관계없는 이유)", "core 스킬")
+  const rows = collectFeedback([repos[0], repos[3], repos[1], repos[2]], trash).rows.filter((row) => row.candidate.slug === "dup")
+  assert.deepEqual(outcome(rows), [["fos-skills", "dup", "보낼 알림", "1.1.0"]])
+})
