@@ -180,11 +180,19 @@ function generation(root: string): string {
   }
 }
 
+// 세대를 바꿔 저장한 응답을 모두 무효로 한다. 디스크가 가득 차 세대를 적지 못하면 응답을 지운다. 지우기는 디스크가 가득 차도 된다.
+// 지우면서 자리가 났을 수 있어 세대를 한 번 더 적는다. 지우지도 못하면 옛 응답이 남은 유지 시간까지 쓰일 수 있다
 function invalidate(root: string): void {
+  const renew = () => writeFileAtomic(join(root, "generation"), randomUUID(), { mode: 0o600 })
   try {
-    writeFileAtomic(join(root, "generation"), randomUUID(), { mode: 0o600 })
+    renew()
   } catch {
-    /* 캐시 폴더를 쓸 수 없어도 호출 결과를 유지한다. */
+    try {
+      clearCache(root)
+      renew()
+    } catch {
+      /* 캐시 폴더를 쓸 수 없어도 호출 결과를 유지한다. */
+    }
   }
 }
 
