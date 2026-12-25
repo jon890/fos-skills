@@ -502,7 +502,29 @@ function field(line: string, name: string): string | null {
 
 // Python fnmatch.translate 를 옮겼다. 대소문자를 가리고 `*` 와 `?` 는 `/` 도 받는다.
 const PATTERNS = new Map<string, RegExp>()
-const NEVER = /(?!)/
+
+// 대괄호 안의 글자(inner)를 `u` 정규식의 글자 묶음으로 바꾼다. Python fnmatch 처럼 거꾸로 된 범위는 양 끝까지 지우고, 범위를 만들지 않는 하이픈은 글자로 둔다.
+// JavaScript 는 `[]` 를 아무 글자와도 맞지 않는 것으로, `[^]` 를 모든 글자와 맞는 것으로 읽으므로 묶음에 든 `]` 는 이스케이프한다
+function bracketSource(inner: string): string {
+  const chars = [...inner]
+  const chunks: string[][] = []
+  let start = 0
+  // 범위를 만드는 하이픈에서 나눈다. 범위의 끝 글자는 다음 범위의 시작이 되지 못해 셋을 건너뛴다
+  for (let at = chars.indexOf("-", chars[0] === "!" ? 2 : 1); at >= 0; at = chars.indexOf("-", at + 3)) {
+    chunks.push(chars.slice(start, at))
+    start = at + 1
+  }
+  if (start < chars.length || chunks.length === 0) chunks.push(chars.slice(start))
+  else chunks.at(-1)!.push("-")
+  for (let k = chunks.length - 1; k > 0; k--) {
+    const [left, right] = [chunks[k - 1], chunks[k]]
+    if (left.at(-1)!.codePointAt(0)! > right[0].codePointAt(0)!) chunks.splice(k - 1, 2, [...left.slice(0, -1), ...right.slice(1)])
+  }
+  const set = chunks.map((chunk) => chunk.join("").replace(/[\\\]^-]/g, "\\$&")).join("-")
+  if (set === "") return "(?!)"
+  if (set === "!") return "."
+  return set.startsWith("!") ? `[^${set.slice(1)}]` : `[${set}]`
+}
 
 function translate(pattern: string): RegExp {
   let out = ""
@@ -523,22 +545,14 @@ function translate(pattern: string): RegExp {
       if (j >= pattern.length) {
         out += "\\["
       } else {
-        let stuff = pattern.slice(i, j).replaceAll("\\", "\\\\")
+        out += bracketSource(pattern.slice(i, j))
         i = j + 1
-        if (stuff.startsWith("!")) stuff = `^${stuff.slice(1)}`
-        else if (stuff.startsWith("^")) stuff = `\\${stuff}`
-        out += `[${stuff}]`
       }
     } else {
       out += c.replace(/[.*+?^${}()|[\]\\/]/g, "\\$&")
     }
   }
-  try {
-    return new RegExp(`^(?:${out})$`, "s")
-  } catch {
-    // `[z-a]` 처럼 범위가 거꾸로 된 패턴이다. Python 은 이것을 아무것과도 맞지 않는 패턴으로 바꾼다
-    return NEVER
-  }
+  return new RegExp(`^(?:${out})$`, "su")
 }
 
 function matchesGlob(name: string, pattern: string): boolean {

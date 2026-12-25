@@ -2561,6 +2561,15 @@ describe("틀린 지시서를 통과시키거나 맞는 지시서를 막지 않�
     assert.doesNotMatch(folder.stdout, /맞는 파일이 저장소에 없다/)
   })
 
+  test("담당 glob 의 대괄호가 ] 로 시작하거나 범위가 거꾸로여도 맞는 파일을 찾는다", () => {
+    for (const glob of ["src/net/[!]a]lient.ts", "src/net/[z-ac]lient.ts"]) {
+      const r = lint([spec("spec-a", `담당: \`${glob}\``)])
+      assert.doesNotMatch(r.stdout, /맞는 파일이 저장소에 없다/, glob)
+    }
+    const none = lint([spec("spec-a", "담당: `src/net/[!]c]lient.ts`")])
+    assert.match(none.stdout, /맞는 파일이 저장소에 없다/)
+  })
+
   test("한쪽이 저장소의 절대경로로 적은 같은 파일도 겹침으로 막는다", () => {
     const r = lint([spec("spec-a", `담당: \`${join(repo, "src/net/client.ts")}\``), spec("spec-b", "담당: `src/net/client.ts`")])
     assert.equal(r.code, 1, r.stdout)
