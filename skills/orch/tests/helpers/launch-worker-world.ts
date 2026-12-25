@@ -141,6 +141,11 @@ if (joined.length) {
   fs.writeSync(1, 'Unknown flag ' + joined[0] + '\\n')
   process.exit(1)
 }
+// 실제 Orca 의 run-list 는 --from 을 받지 않는다
+if (is('orchestration', 'run-list') && args.includes('--from')) {
+  fs.writeSync(1, JSON.stringify({ ok: false, error: { code: 'invalid_argument', message: 'Unknown flag --from for command: orchestration run-list' } }) + '\\n')
+  process.exit(1)
+}
 if (state.main_guard && is('orchestration', 'run-list')) out({ runs: [{ id: 'main', coordinator_handle: 'tm' }] })
 if (is('orchestration', 'run-list')) out({ runs: state.capacity_runs || [] })
 if (state.main_guard && is('orchestration', 'run-current')) out({ run: { id: 'other' } })

@@ -4,6 +4,7 @@ import { matchRule, type FakeRule, type FakeCall, type FakeBin } from "../../../
 import { childEnv, currentRunner, runAsync, withRun, withRunAsync, type RunOptions, type Runner, type RunResult } from "../../scripts/lib/proc.ts"
 import { test as repoTest } from "./repo-path-test.ts"
 import { runBody } from "../fixtures/node-body.ts"
+import { unknownFlag } from "./orca-flags.ts"
 
 const commands = new Map<string, Runner>()
 
@@ -17,13 +18,14 @@ export function fakeNodeCommand(file: string, body: string): string {
   return fakeCommand(file, (args, opts) => runBody(body, [file, ...args], opts))
 }
 
+// orca 는 규칙을 보기 전에 실제 Orca 가 받지 않는 옵션을 거절한다
 export function fakeCommandRules(dir: string, name: string, rules: FakeRule[], { recordEnv = [] }: { recordEnv?: string[] } = {}): FakeBin {
   const calls: FakeCall[] = []
   let current = rules
   const path = fakeCommand(join(dir, name), (argv, opts) => {
     const env = childEnv(opts?.env) ?? process.env
     calls.push({ argv, env: Object.fromEntries(recordEnv.map((key) => [key, env[key] ?? null])), cwd: resolve(opts?.cwd ?? process.cwd()) })
-    const { code = 0, stdout = "", stderr = "" } = matchRule(current, argv) ?? {}
+    const { code = 0, stdout = "", stderr = "" } = (name === "orca" ? unknownFlag(argv) : null) ?? matchRule(current, argv) ?? {}
     return { code, stdout, stderr }
   })
   return {

@@ -22,6 +22,7 @@ import { inProcess, testReport } from "./in-process.ts"
 import type { InProcessOptions, InProcessResult } from "./in-process.ts"
 import { repoGit } from "./repo-git.ts"
 import { noticeHead } from "./notice-head.ts"
+import { unknownFlag } from "./orca-flags.ts"
 
 export const LOOP_SCRIPT = fileURLToPath(new URL("../../scripts/loop/orch-loop.ts", import.meta.url))
 
@@ -60,6 +61,8 @@ export function fakeOrca(state: OrcaState = {}): FakeOrca {
         if (basename(argv[0]) !== "orca" && argv[0] !== process.env.ORCA) return refuse(argv, opts)
         const args = argv.slice(1)
         calls.push(args)
+        const refused = unknownFlag(args)
+        if (refused) return refused
         const st = fake.state
         if (st.fail) return fail("offline\n")
         const sub = args[1]
