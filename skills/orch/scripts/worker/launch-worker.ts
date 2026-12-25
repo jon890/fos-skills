@@ -1131,14 +1131,11 @@ export function decideSettings(
   if ("blocked" in choice) {
     if (hookWarning) warnings.push(hookWarning("codex 로 띄우지 않는다"))
     notices.push(...refusalLines(choice.blocked))
-    const grokChecked = choice.blocked.some((entry) => entry.model.startsWith("grok"))
     const none = security
       ? "보안 리뷰는 Claude 로만 하는데 사용 한도가 남은 Claude 모델이 없다"
       : initial.agent === "grok"
         ? `Grok 과 행 ${selection.row} 의 다른 후보 모두 사용 한도가 남지 않았다`
-        : grokChecked
-          ? "한도 표의 대체 모델과 행의 Grok 후보에서 사용 한도가 남은 모델이 없다"
-          : "한도 표의 대체 모델에서 사용 한도가 남은 모델이 없다"
+        : "한도 표의 순서에서 고를 수 있는 모델이 모두 사용 한도에 걸렸다"
     // 한 모델은 소진된 창이 모두 풀려야 쓸 수 있다
     const retryAt = Math.min(...choice.blocked.map((entry) => Math.max(...entry.windows.map((window) => window.resetsAt ?? Infinity))))
     return {

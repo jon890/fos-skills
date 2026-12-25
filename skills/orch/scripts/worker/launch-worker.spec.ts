@@ -903,7 +903,7 @@ describe("시작 전 모델 한도", () => {
     writeFileSync(spec, PLANNED.replace("행: impl-explore", "행: design") + "\n브랜치: feat/limit\n")
     const r = await launch(["--repo", worktree, "--name", "limit", "--", ...SOL], false)
     assert.equal(r.code, 1, both(r))
-    assert.match(r.stdout, /^REFUSED 한도 표의 대체 모델/m)
+    assert.match(r.stdout, /^REFUSED 한도 표의 순서에서/m)
     assert.match(r.stdout, /^USAGE-LIMIT 한도: gpt-6\.2-sol 주간/m)
     assert.match(r.stdout, /^USAGE-LIMIT 한도: opus 주간/m)
     assert.match(r.stdout, /^USAGE-RESET /m)
