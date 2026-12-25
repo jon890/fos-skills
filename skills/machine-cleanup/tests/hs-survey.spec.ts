@@ -3,7 +3,7 @@
 
 import assert from "node:assert/strict"
 import { createHash } from "node:crypto"
-import { mkdirSync, readdirSync, rmSync, symlinkSync, writeFileSync } from "node:fs"
+import { mkdirSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs"
 import { join } from "node:path"
 import { describe, test } from "node:test"
 import { Repo, Sandbox, write } from "./helpers.ts"
@@ -72,6 +72,10 @@ describe("백업 규칙(homeserver-cleanup 에서 옮김)", () => {
     assert.equal(ruleFor("사진".normalize("NFD"), backupRules(md.replace("`db/`", "`사진/`"), "백업"))?.keep, "최신 7개")
     for (const char of ["\u200B", "\uFFFD", "\0"]) assert.deepEqual(backupRules(md.replace("`db", `\`d${char}b`), "백업"), [], JSON.stringify(char))
     assert.equal(backupRules(`${md}\u200B`, "백업").length, nfd.length, "다른 절의 글자는 보지 않는다")
+    assert.equal(backupRules(md.replace("\n\n|", "\n\n👩\u200D💻 담당\n\n|"), "백업").length, nfd.length, "표가 아닌 줄의 글자는 보지 않는다")
+    assert.equal(backupRules(md, "백업".normalize("NFD")).length, nfd.length, "절 이름도 맞춰 읽는다")
+    const bare = "\n## 백업\n| `사진` | a | b | 최신 1개 |\n"
+    assert.ok(slashless(bare.normalize("NFD"), "백업", "사진") && slashless(bare, "백업".normalize("NFD"), "사진".normalize("NFD")))
   })
 
   test("절이 없으면 다른 절의 표에서 규칙을 읽지 않는다", () => {
@@ -198,6 +202,23 @@ describe("hs_survey 명령", () => {
     h.cfg.lock = join(root, "app/deploy.lock").normalize("NFD")
     writeFileSync(h.cfgFile, JSON.stringify(h.cfg))
     assert.match(survey(h, ["--no-fetch"]).backups.error, /백업 루트 아래에 다른 용도의 폴더가 있다/)
+    const linked = join(h.box.root, "linked")
+    symlinkSync(root, linked)
+    h.cfg.backup = { root: `${linked}/` }
+    h.cfg.lock = join(linked, "app/deploy.lock")
+    writeFileSync(h.cfgFile, JSON.stringify(h.cfg))
+    assert.match(survey(h, ["--no-fetch"]).backups.error, /백업 루트 아래에 다른 용도의 폴더가 있다/, "루트를 링크로 적어도 같다")
+  })
+
+  test("보관 규칙 표에 보이지 않는 글자가 있으면 몇 번째 줄인지 알리고 백업 조사는 실패다(REQ3)", () => {
+    const h = homeserver()
+    const doc = join(h.cfg.checkout, "docs/rules.md")
+    writeFileSync(doc, readFileSync(doc, "utf8").replace("`db/`", "`d\u200Bb/`"))
+    const line =
+      readFileSync(doc, "utf8")
+        .split("\n")
+        .findIndex((l) => l.includes("\u200B")) + 1
+    assert.ok(survey(h, ["--no-fetch"]).backups.error.includes(`${line}번째 줄에 보이지 않는 글자(U+200B)가 있다`))
   })
 
   test("조사 전후로 파일 목록이 같다(REQ5)", () => {

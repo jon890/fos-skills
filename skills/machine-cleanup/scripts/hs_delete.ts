@@ -48,11 +48,9 @@ const lockHeld = (): boolean => process.env.MACHINE_CLEANUP_LOCK_HELD === "1"
 const run = (argv: string[], timeoutSec = 120) => runText(argv, { timeoutSec, closeStdin: true })
 
 // 승인한 용도를 보관 규칙과 맞춰 본다. 지울 수 없으면 거부 이유, 지울 수 있으면 남길 개수(null 이면 폴더째)
-export function backupPlan(rule: BackupRule | null, rulesRead: boolean, keep: number | null): { keep: number | null } | { refuse: string } {
-  if (!rulesRead) {
-    // 표를 못 읽으면 조사도 모든 용도를 「표에 없음」 으로 냈다. 개수를 지키는 용도일 수 있어 폴더째 지우지 않는다
-    return keep === null ? { refuse: "보관 규칙 표를 읽지 못해 폴더째 지우지 않는다. 남길 개수를 --keep N 으로 넘긴다" } : { keep }
-  }
+export function backupPlan(rule: BackupRule | null, unread: string | null, keep: number | null): { keep: number | null } | { refuse: string } {
+  // 표를 못 읽으면 자동 정리가 소유했거나 더 많이 남겨야 하는 용도인지 모른다. 개수를 넘겨도 지우지 않는다
+  if (unread) return { refuse: `보관 규칙 표를 읽지 못해 지우지 않는다. ${unread}. 고친 뒤 다시 조사한다` }
   if (rule === null) return { keep }
   const grade = backupGrade(rule.keep)
   if (grade.grade === "유지") return { refuse: `자동 정리가 소유한다(${rule.keep})` }
@@ -75,8 +73,7 @@ function backup(cfg: Json, labels: string[], apply: boolean, keep: number | null
     write(2, `거부: ${problem}. 설정의 backup.root 를 고친다\n`)
     return 1
   }
-  const rules = readRules(cfg)
-  const rulesRead = cfg.backup.rules === undefined || rules.length > 0
+  const { rules, problem: unread } = readRules(cfg)
   let bad = 0
   for (const label of labels) {
     if (!LABEL_RE.test(label)) {
@@ -104,7 +101,7 @@ function backup(cfg: Json, labels: string[], apply: boolean, keep: number | null
       bad += 1
       continue
     }
-    const plan = backupPlan(ruleFor(label, rules), rulesRead, keep)
+    const plan = backupPlan(ruleFor(label, rules), unread, keep)
     if ("refuse" in plan) {
       write(2, `거부 ${label}: ${plan.refuse}\n`)
       bad += 1

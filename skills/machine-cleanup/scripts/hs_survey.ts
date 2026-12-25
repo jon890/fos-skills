@@ -225,18 +225,22 @@ export function configuredSection(cfg: Json): Omit<ConfiguredImages, "problems">
 
 export type BackupRule = { key: string; re: RegExp; keep: string }
 
-// 보관 규칙 문서의 `## SECTION` 절 표를 읽는다. 첫 칸이 `용도/` 인 줄만 규칙이고 마지막 칸이 보관 규칙이다.
-// `{서비스}` 같은 자리는 아무 이름과 맞는다. 자리가 없는 용도를 먼저 본다. 절이 없으면 빈 목록이다.
-// 절에 깨지거나 보이지 않는 글자가 있어도 빈 목록이다. 용도나 보관 칸을 잘못 읽으면 자동 정리가 소유한 백업이 후보가 된다
-export function backupRules(markdown: string, section: string): BackupRule[] {
+// 문서에서 `## SECTION` 절의 표 줄만 남기고 나머지는 빈 줄로 둔다. 줄 번호는 문서와 같다
+function ruleTable(markdown: string, section: string): string {
   const lines = nfc(markdown).split("\n")
   const start = lines.indexOf(`## ${nfc(section)}`)
-  if (start < 0) return []
   const next = lines.findIndex((line, i) => i > start && line.startsWith("## "))
-  const body = lines.slice(start + 1, next < 0 ? undefined : next)
-  if (brokenAt(body.join("\n")) ?? hiddenAt(body.join("\n"))) return []
+  return lines.map((line, i) => (start >= 0 && i > start && (next < 0 || i < next) && line.includes("|") ? line : "")).join("\n")
+}
+
+// 보관 규칙 문서의 `## SECTION` 절 표를 읽는다. 첫 칸이 `용도/` 인 줄만 규칙이고 마지막 칸이 보관 규칙이다.
+// `{서비스}` 같은 자리는 아무 이름과 맞는다. 자리가 없는 용도를 먼저 본다. 절이 없으면 빈 목록이다.
+// 표에 깨지거나 보이지 않는 글자가 있어도 빈 목록이다. 용도나 보관 칸을 잘못 읽으면 자동 정리가 소유한 백업이 후보가 된다
+export function backupRules(markdown: string, section: string): BackupRule[] {
+  const table = ruleTable(markdown, section)
+  if (brokenAt(table) ?? hiddenAt(table)) return []
   const rules: BackupRule[] = []
-  for (const line of body) {
+  for (const line of table.split("\n")) {
     const cells = line
       .trim()
       .replace(/^\||\|$/g, "")
@@ -322,10 +326,16 @@ const mtimeOf = (path: string): number | null => {
 export const rulesPath = (cfg: Json): string | null =>
   cfg.backup.rules === undefined ? null : /^[/~]/.test(cfg.backup.rules) ? expandHome(cfg.backup.rules) : `${expandHome(cfg.checkout)}/${cfg.backup.rules}`
 
-export function readRules(cfg: Json): BackupRule[] {
+// problem 은 설정에 표를 적었는데 읽지 못한 이유다. 이때는 어느 백업이 규칙에 걸리는지 몰라 조사도 삭제도 하지 않는다
+export function readRules(cfg: Json): { rules: BackupRule[]; problem: string | null } {
   const path = rulesPath(cfg)
-  const doc = path === null ? null : readText(path)
-  return doc === null ? [] : backupRules(doc, cfg.backup.section)
+  if (path === null) return { rules: [], problem: null }
+  const doc = readText(path)
+  if (doc === null) return { rules: [], problem: `${cfg.backup.rules} 를 열지 못했다` }
+  const rules = backupRules(doc, cfg.backup.section)
+  if (rules.length) return { rules, problem: null }
+  const table = ruleTable(doc, cfg.backup.section)
+  return { rules, problem: `${cfg.backup.rules} 의 ${brokenAt(table) ?? hiddenAt(table) ?? `"## ${cfg.backup.section}" 절이 없거나 규칙 줄이 없다`}` }
 }
 
 const real = (path: string): string | null => {
@@ -349,11 +359,13 @@ export function backupRootProblem(cfg: Json): string | null {
   if (root === null) return null
   // 링크를 따라간 실제 자리도 백업 폴더여야 한다
   if (isSystemFolder(root)) return `백업 루트가 시스템 폴더나 홈 폴더를 가리킨다(${root})`
+  // 루트를 링크로 적었으면 아직 없는 경로는 링크 쪽 글자로 시작한다
+  const tops = [root, expandHome(cfg.backup.root).replace(/\/+$/, "")].map(nfc)
   for (const path of ["~", cfg.checkout, cfg.lock, cfg.hermes?.data, ...(cfg.repos ?? []).map((r: Json) => r.path)]) {
     if (path === undefined) continue
     // 열리지 않는 경로도 적힌 글자로 본다. 저장 방식(NFC, NFD)만 다른 이름일 수 있다
-    const [inside, top] = [nfc(real(expandHome(path)) ?? expandHome(path)), nfc(root)]
-    if (top === "/" || inside === top || inside.startsWith(`${top}/`)) return `백업 루트 아래에 다른 용도의 폴더가 있다: ${path === "~" ? "홈 폴더" : path}`
+    const inside = nfc(real(expandHome(path)) ?? expandHome(path))
+    if (tops.some((top) => top === "/" || inside === top || inside.startsWith(`${top}/`))) return `백업 루트 아래에 다른 용도의 폴더가 있다: ${path === "~" ? "홈 폴더" : path}`
   }
   return null
 }
@@ -362,10 +374,9 @@ function backupsSection(cfg: Json): Json {
   const root = expandHome(cfg.backup.root)
   const problem = backupRootProblem(cfg)
   if (problem) return { root: cfg.backup.root, error: problem, rows: [] }
-  const rules = readRules(cfg)
+  const { rules, problem: unread } = readRules(cfg)
   // 규칙을 적었는데 읽지 못하면 규칙이 지키는 백업까지 후보가 된다
-  if (cfg.backup.rules !== undefined && !rules.length)
-    return { root: cfg.backup.root, error: `보관 규칙 표를 읽지 못했다(${cfg.backup.rules}, 절 ${cfg.backup.section}). 표에 깨지거나 보이지 않는 글자가 있어도 읽지 않는다`, rows: [] }
+  if (unread) return { root: cfg.backup.root, error: `보관 규칙 표를 읽지 못했다. ${unread}`, rows: [] }
   let labels: string[]
   try {
     labels = readdirSync(root)
