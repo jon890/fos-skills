@@ -13,6 +13,7 @@ import { selectionsOf } from "../../scripts/lib/spec/spec.ts"
 import { workerPathWithOrch } from "../fixtures/worker-orch.ts"
 import { launchRunner, serve } from "../fixtures/launch-worker-run.ts"
 import { callIn, type Bins, type HookFake } from "./queue-world.ts"
+import { REFUSES_FROM } from "./orca-flags.ts"
 import { MemoryGit } from "../../../../modules/testkit/git-memory.ts"
 import { withLocker } from "../../scripts/lib/flock.ts"
 import { withRun, type RunOptions, type RunResult } from "../../scripts/lib/proc.ts"
@@ -139,6 +140,11 @@ if (state.fail) {
 const joined = args.filter((a) => a.startsWith('--') && a.includes(' '))
 if (joined.length) {
   fs.writeSync(1, 'Unknown flag ' + joined[0] + '\\n')
+  process.exit(1)
+}
+// 실제 Orca 가 --from 을 받지 않는 명령이다(orca-flags.ts)
+if (args[0] === 'orchestration' && ${JSON.stringify(REFUSES_FROM)}.includes(args[1]) && args.includes('--from')) {
+  fs.writeSync(1, JSON.stringify({ ok: false, error: { code: 'invalid_argument', message: 'Unknown flag --from for command: orchestration ' + args[1] } }) + '\\n')
   process.exit(1)
 }
 if (state.main_guard && is('orchestration', 'run-list')) out({ runs: [{ id: 'main', coordinator_handle: 'tm' }] })

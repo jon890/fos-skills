@@ -39,16 +39,16 @@ export type MainResult = MainVerdict | { kind: "unknown"; error: string }
 
 const PAGE_LIMIT = "100"
 
-// from 이 있으면 그 터미널 명의로 읽는다. 호출자가 핸들을 정한 것이라 여기서 다시 고르지 않는다.
+// from 이 있으면 그 터미널 명의로 한 번만 읽는다. 거절돼도 핸들을 다시 고르거나 Run 을 옮기지 않는다(lib/orca.ts 의 asTerminal).
 export function runCoordinators(timeoutMs?: number, from?: string): Map<string, string> | string {
   const found = new Map<string, string>()
   const seen = new Set<string>()
   let cursor: string | null = null
   for (;;) {
-    const got: { ok: true; data: Json } | { ok: false; error: string } = orcaJson<Json>(
-      ["orchestration", "run-list", ...(from ? ["--from", from] : []), "--limit", PAGE_LIMIT, ...(cursor ? ["--cursor", cursor] : [])],
-      timeoutMs === undefined ? undefined : { timeoutMs },
-    )
+    const got: { ok: true; data: Json } | { ok: false; error: string } = orcaJson<Json>(["orchestration", "run-list", "--limit", PAGE_LIMIT, ...(cursor ? ["--cursor", cursor] : [])], {
+      ...(timeoutMs === undefined ? {} : { timeoutMs }),
+      ...(from ? { asTerminal: from } : {}),
+    })
     if (!got.ok) return got.error
     const runs = got.data?.runs
     if (!Array.isArray(runs)) return "run-list 의 runs 가 배열이 아니다"

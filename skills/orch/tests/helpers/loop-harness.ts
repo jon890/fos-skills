@@ -28,6 +28,7 @@ import type { HookExec } from "../../scripts/lib/coordinator/events.ts"
 import type { RunOptions, RunResult, Runner } from "../../scripts/lib/proc.ts"
 import { evalNodeBin, isNodeBin } from "../../../../modules/testkit/inproc-bin.ts"
 import { fakeBin } from "../fixtures/fake-bin.ts"
+import { unknownFlag } from "./orca-flags.ts"
 import type { FakeBin } from "../fixtures/fake-bin.ts"
 import { memoryCalls, withMemorySpec, writeMemorySpec } from "../fixtures/github-spec.ts"
 import type { MemoryCall } from "../fixtures/github-spec.ts"
@@ -148,6 +149,8 @@ export function fakeOrcaCall(argv: string[], callEnv: NodeJS.ProcessEnv): RunRes
   const out = (value: unknown, code = 0) => done(code, JSON.stringify(value) + "\n")
   const reply = (result: unknown) => out({ ok: true, result })
   const flag = (name: string) => (argv.includes(name) ? argv[argv.indexOf(name) + 1] : null)
+  const refused = unknownFlag(argv)
+  if (refused) return refused
   if (st.fail) return done(1, "", "offline\n")
   const sub = argv[1]
   if (sub === "send") return st.send_fail || (st.send_fail_runs || []).includes(flag("--to")) ? done(1) : reply({ message: { id: "notice" } })
