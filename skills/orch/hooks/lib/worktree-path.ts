@@ -17,7 +17,7 @@
 // `for 이름 in 낱말...` 의 낱말을 글자 그대로 알면 값마다 판정하고, 모르면 그 이름은 값을 알 수 없는 변수다. `{1..3}` 은 셸처럼 펼친다. `read` 가 넣는 이름과, 그런 변수를 옮긴 변수도 같다.
 // 값을 알 수 없는 `$변수` 가 대상에 남으면, 그 세그먼트의 저장소가 orch 일 때만 거부하고 뒤 세그먼트는 보지 않는다.
 
-import { existsSync, realpathSync, statSync } from "node:fs"
+import { accessSync, constants, lstatSync, realpathSync, statSync } from "node:fs"
 import { homedir } from "node:os"
 import { basename, dirname, isAbsolute, join, normalize, relative, resolve, sep } from "node:path"
 import { git } from "../../scripts/lib/git.ts"
@@ -85,30 +85,76 @@ export function resolvePath(base: string, extra: string): string {
 
 export const enterFolder = folderMover(resolvePath)
 
-// 폴더마다 ask 로 저장소를 묻되, `.git` 을 가진 같은 폴더 아래면 앞의 답을 쓴다. ask 는 git 을 띄우므로 cd 가 많은 명령에서 부를 때마다 묻지 않는다
+// git 이 저장소를 찾을 때 보는 환경 변수. 값이 있으면 같은 저장소 안에서도 폴더마다 답이 다를 수 있다
+const DISCOVERY_ENV = ["GIT_DIR", "GIT_COMMON_DIR", "GIT_WORK_TREE", "GIT_CEILING_DIRECTORIES"]
+
+// git 이 들어갈 수 있는 폴더면 심볼릭 링크를 푼 자리. 없거나, 폴더가 아니거나, 권한이 없으면 null 이다
+function enterable(directory: string): string | null {
+  try {
+    const folder = realpathSync(directory || ".")
+    accessSync(folder, constants.X_OK)
+    return isDirectory(folder) ? folder : null
+  } catch {
+    return null
+  }
+}
+
+// 가리키는 곳이 없는 링크도 있는 것으로 본다. git 은 그런 HEAD 도 저장소의 것으로 읽는다
+function isThere(path: string): boolean {
+  try {
+    lstatSync(path)
+    return true
+  } catch {
+    return false
+  }
+}
+
+function sameDevice(one: string, other: string): boolean {
+  try {
+    return statSync(one).dev === statSync(other).dev
+  } catch {
+    return false
+  }
+}
+
+// 폴더마다 ask 로 저장소를 묻되, git 이 같은 저장소를 찾는 폴더면 앞의 답을 쓴다. ask 는 git 을 띄우므로 cd 가 많은 명령에서 부를 때마다 묻지 않는다.
+// 답이 다를 수 있는 폴더끼리 답을 나눠 쓰면 막을 명령이 통과한다. 그래서 git 처럼 링크를 푼 자리에서 위로 찾고, 파일시스템이 바뀌면 멈춘다.
+// git 이 들어갈 수 없는 폴더는 저장소가 아니다
 export function rootFinder(ask: (directory: string) => string | null): (directory: string) => string | null {
-  const holders = new Map<string, string>()
+  const answers = new Map<string, string | null>()
+  const holders = new Map<string, string | null>()
   const known = new Map<string, string | null>()
-  let refused = false
-  const holderOf = (directory: string): string => {
+  const alone = DISCOVERY_ENV.some((name) => process.env[name])
+  // `.git` 이나 HEAD 를 가진 가장 가까운 폴더. 없으면 null 이다
+  const holderOf = (folder: string): string | null => {
     const passed: string[] = []
-    let at = directory
-    while (!holders.has(at) && !existsSync(join(at, ".git")) && !existsSync(join(at, "HEAD")) && dirname(at) !== at) {
+    let at = folder
+    let holder: string | null | undefined
+    while (holder === undefined) {
       passed.push(at)
-      at = dirname(at)
+      const up = dirname(at)
+      if (holders.has(at)) holder = holders.get(at) ?? null
+      else if (isThere(join(at, ".git")) || isThere(join(at, "HEAD"))) holder = at
+      else if (up === at || !sameDevice(at, up)) holder = null
+      at = up
     }
-    // 위로 가도 저장소가 없으면 git 에게 그 폴더로 묻는다. 없는 폴더의 답은 모두 같다
-    const holder = holders.get(at) ?? (dirname(at) === at ? "" : at)
-    for (const one of [at, ...passed]) holders.set(one, holder)
+    for (const one of passed) holders.set(one, holder)
     return holder
   }
-  return (directory) => {
-    // git 이 없는 폴더에 답하지 않는 것을 한 번 봤으면 다른 없는 폴더로 다시 묻지 않는다
-    const key = existsSync(directory) ? holderOf(directory) || directory : `missing ${directory}`
-    if (!known.has(key) && key.startsWith("missing ") && refused) return null
+  const find = (directory: string): string | null => {
+    const folder = enterable(directory)
+    if (folder === null) return null
+    const key = (alone ? null : holderOf(folder)) ?? folder
     if (!known.has(key)) known.set(key, ask(directory))
-    refused ||= key.startsWith("missing ") && known.get(key) === null
     return known.get(key) ?? null
+  }
+  return (directory) => {
+    let answer = answers.get(directory)
+    if (answer === undefined) {
+      answer = find(directory)
+      answers.set(directory, answer)
+    }
+    return answer
   }
 }
 
