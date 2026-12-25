@@ -1,0 +1,76 @@
+// orch doctor 의 Orca 거절 판정(doctor/orca-flags.ts). 실제 orca 와 머신 폴더는 쓰지 않는다.
+import assert from "node:assert/strict"
+import { afterEach, beforeEach, test } from "node:test"
+import { tempDir } from "../../../../modules/testkit/temp.ts"
+import { doctorNext } from "../lib/help/doctor.ts"
+import { readRejectedFlags } from "../lib/orca-rejected-flags.ts"
+import { reportFailure, withRun, type RunResult } from "../lib/proc.ts"
+import { orcaFlagLines } from "./orca-flags.ts"
+
+const DAY = 24 * 60 * 60 * 1000
+let saved: NodeJS.ProcessEnv
+beforeEach(() => {
+  saved = { ...process.env }
+  process.env.ORCH_MACHINE_DIR = tempDir("orca-flags-")
+  process.env.ORCA_APP_VERSION = "1.4.321"
+  delete process.env.ORCA
+})
+afterEach(() => {
+  process.env = saved
+})
+
+// 실제로 띄운 orca 가 거절한 것과 같은 길로 기록한다
+function reject(args: string[], message: string): void {
+  const stdout = JSON.stringify({ ok: false, error: { code: "invalid_argument", message } })
+  reportFailure(["orca", ...args], { code: 1, stdout, stderr: "", timedOut: false }, performance.now() + 60_000)
+}
+const rejectFrom = () => reject(["orchestration", "run-list", "--from", "term_secret"], "Unknown flag --from for command: orchestration run-list")
+
+type Command = { path: string[]; aliases: string[][]; flags: string[] }
+const runList = (...flags: string[]): Command => ({ path: ["orchestration", "run-list"], aliases: [], flags: ["help", "json", ...flags] })
+
+// 설치된 Orca 가 commands 를 받는다고 답할 때의 판정. null 이면 agent-context 를 읽지 못한다
+function lines(commands: Command[] | null, options: Parameters<typeof orcaFlagLines>[0] = {}): { out: string[]; calls: string[][] } {
+  const calls: string[][] = []
+  const answer = (argv: string[]): RunResult => {
+    calls.push(argv)
+    return commands ? { code: 0, stdout: JSON.stringify({ schemaVersion: 1, commands }), stderr: "", timedOut: false } : { code: 1, stdout: "", stderr: "", timedOut: false }
+  }
+  return { out: withRun(answer, () => orcaFlagLines(options)), calls }
+}
+
+test("Orca 가 옵션을 거절한 호출이 있으면 명령, 옵션, 시각, 버전과 할 일을 한 줄로 알린다", () => {
+  rejectFrom()
+  reject(["orchestration", "nosuch"], "Unknown command: orchestration nosuch")
+  const { out } = lines([runList("limit")])
+  assert.equal(out.length, 1)
+  const when = String.raw`\d{4}-\d\d-\d\d \d\d:\d\d 부터, 마지막 \d{4}-\d\d-\d\d \d\d:\d\d, Orca 1\.4\.321`
+  assert.match(out[0], new RegExp(`^ORCA-FLAG-REJECTED orchestration run-list --from ${when}; orchestration nosuch \\(명령\\) ${when}$`))
+  assert.doesNotMatch(out[0], /term_secret/)
+  assert.match(doctorNext(out)[0], /다음: .*orch 를 갱신한다/)
+})
+
+test("거절된 기록이 없으면 orca 를 부르지 않고 아무 줄도 내지 않는다", () => {
+  assert.deepEqual(lines([]), { out: [], calls: [] })
+})
+
+test("설치된 Orca 가 그 옵션이나 명령을 다시 받으면 알리지 않고 기록을 지운다", () => {
+  rejectFrom()
+  reject(["account", "remove"], "Unknown command: account remove")
+  const accepted = [runList("from"), { path: ["account", "rm"], aliases: [["account", "remove"]], flags: ["help"] }]
+  assert.deepEqual(lines(accepted).out, [])
+  assert.deepEqual(readRejectedFlags(), [])
+})
+
+test("마지막 거절이 이틀을 넘으면 지우고, 그 전에는 agent-context 를 읽지 못해도 알린다", () => {
+  rejectFrom()
+  assert.equal(lines(null, { now: Date.now() + 2 * DAY - 60_000 }).out.length, 1)
+  assert.deepEqual(lines(null, { now: Date.now() + 2 * DAY + 60_000 }).out, [])
+  assert.deepEqual(readRejectedFlags(), [])
+})
+
+test("--dry-run 이면 고쳐진 기록을 알리지 않되 지우지도 않는다", () => {
+  rejectFrom()
+  assert.deepEqual(lines([runList("from")], { dryRun: true }).out, [])
+  assert.equal(readRejectedFlags().length, 1)
+})
