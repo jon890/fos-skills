@@ -9,9 +9,9 @@
 //     메인 Run 메일함에는 보내지 않는다. 멈춘 세션은 읽지 못한다.
 // 한 번만: 머신 폴더의 main-stuck.json(형식은 main-stuck.schema.ts)에 터미널, 시작 시각, 알린 곳을 적는다. 여러 저장소의 루프가 한 메인을 맡아도 한 번만 간다.
 //     잠금 안에서 보낼 곳을 먼저 적고, 보내기는 잠금 밖에서 한다. 느린 전송이 잠금을 오래 잡아 다른 루프가 넘겨받는 일을 막는다.
-//     보내지 못한 곳에는 간격(retryMs)을 늘려 가며 다시 보낸다. 갔는지 알 수 없으면(시간 초과 등) UNSURE_MAX 번까지만 보낸다.
+//     보내지 못한 곳(거절, 두 맥 경계의 거부, orca 없음)에는 간격(retryMs)을 늘려 가며 계속 다시 보낸다. 갔는지 알 수 없으면(시간 초과 등) UNSURE_MAX 번까지만 보낸다.
 //     멈춤이 풀리면 줄을 지운다. 시작 시각이 다르면 새 멈춤이다.
-// 허락을 기다리는 명령의 내용은 비밀값이 있을 수 있어 알림과 로그에 넣지 않는다. 화면에 대신 답하지 않는다.
+// 허락을 기다리는 명령의 내용은 비밀값이 있을 수 있어 알림과 로그에 넣지 않는다. 목록 조회의 실패 이유에는 Orca 출력이 섞여 종료 코드만 남긴다(failReason). 화면에 대신 답하지 않는다.
 //
 // 로그: MAIN-STUCK-SENT <터미널> <받는 곳>, MAIN-STUCK-FAIL <받는 곳> <이유>, MAIN-STUCK-UNSURE <받는 곳> <이유>, MAIN-STUCK-UNSAVED <터미널> <이유>, MAIN-STUCK-NOWHERE <터미널>, MAIN-STUCK-SKIP <이유>
 
@@ -27,7 +27,7 @@ import { noticeBody } from "../../lib/help/notices.ts"
 import { unattended } from "../../lib/machine/machine-config.ts"
 import { machineDir } from "../../lib/machine/machine.ts"
 import { orcaJson } from "../../lib/orca.ts"
-import { run } from "../../lib/proc.ts"
+import { run, RunDeadline, runDeadlineLeft, withRunDeadline } from "../../lib/proc.ts"
 import type { StepContext, StepResult, StepState } from "./context.ts"
 import { parseMainStuck, type MainStuck } from "./main-stuck.schema.ts"
 import { log, oneLine } from "./shared.ts"
@@ -39,6 +39,8 @@ export const LIMIT_MS: Record<WaitKind, number | null> = { permission: 5 * 60_00
 
 const LOCAL_TIMEOUT_MS = 10_000
 const PEER_TIMEOUT_MS = 30_000
+// 메인을 찾는 조회(run-list 의 모든 쪽과 terminal list)를 더한 한도. 조회마다의 기본 60초를 그대로 쓰면 Orca 가 느릴 때 뒤 단계가 오래 막힌다
+const FIND_MAIN_MS = 10_000
 // 잠금 안에서 부르는 것은 worktree ps 하나(LOCAL_TIMEOUT_MS)뿐이라 잠금의 낡음 기준(기본 30초)을 넘지 않는다.
 // 보낼 곳을 적는 잠금은 못 잡으면 다음 틱에 다시 하면 되므로 짧게 기다린다.
 // 결과를 적는 잠금은 못 잡으면 같은 알림이 또 가므로, 다른 루프가 잠금을 잡는 한도(LOCAL_TIMEOUT_MS)보다 길게 기다린다
@@ -96,6 +98,27 @@ export function stuckText(wait: Wait, repo: string): string {
   return `${repo} 저장소의 메인 세션이 ${at}(KST)부터 ${screen}에서 멈춰 있다. Orca 에서 그 세션을 열고 ${press}.`
 }
 
+// 로그에 남길 조회 실패 이유. orcaJson 의 error 에는 Orca 출력의 앞부분이 있고, 그 안에 허락을 기다리는 명령이나 화면 글이 있을 수 있다
+export function failReason(what: string, error: string): string {
+  const code = /종료 코드 (\d+) 로 끝났다/.exec(error)?.[1]
+  return code ? `${what}(종료 코드 ${code})` : what
+}
+
+export function readWaits(): Map<string, Wait> | string {
+  const got = orcaJson<unknown>(["worktree", "ps", "--limit", "10000"], { timeoutMs: LOCAL_TIMEOUT_MS })
+  return got.ok ? waitsOf(got.data) : failReason("Orca 세션 목록을 읽지 못했다", got.error)
+}
+
+// 조회를 모두 더해 limitMs 안에 메인을 찾는다. 넘기면 unknown 이다
+export function findMainWithin(find: () => MainResult, limitMs = FIND_MAIN_MS): MainResult {
+  try {
+    return withRunDeadline(performance.now() + Math.min(limitMs, runDeadlineLeft() ?? limitMs), find)
+  } catch (error) {
+    if (error instanceof RunDeadline) return { kind: "unknown", error: "시간 초과" }
+    throw error
+  }
+}
+
 export function watchMainStuck(deps: MainStuckDeps): void {
   const overdue = (wait: Wait | undefined): wait is Wait => {
     const limit = wait ? deps.limits[wait.kind] : null
@@ -104,11 +127,15 @@ export function watchMainStuck(deps: MainStuckDeps): void {
   const seen = deps.readWaits()
   if (typeof seen === "string") return deps.log(`MAIN-STUCK-SKIP ${oneLine(seen)}`)
   const late = [...seen.values()].some(overdue)
+  const recorded = Object.keys(deps.read().stuck).length > 0
   // 보통 틱은 멈춘 세션도 지울 기록도 없어 여기서 끝난다
-  if (!late && Object.keys(deps.read().stuck).length === 0) return
+  if (!late && !recorded) return
   const terminal = late ? mainTerminal(deps) : null
-  const targets = terminal !== null && overdue(seen.get(terminal)) ? deps.targets() : []
-  if (terminal !== null && overdue(seen.get(terminal)) && targets.length === 0) deps.log(`MAIN-STUCK-NOWHERE ${terminal}`)
+  const mine = terminal !== null && overdue(seen.get(terminal))
+  // 오래 기다리는 세션이 메인이 아니고 지울 기록도 없다
+  if (!mine && !recorded) return
+  const targets = mine ? deps.targets() : []
+  if (mine && targets.length === 0) deps.log(`MAIN-STUCK-NOWHERE ${terminal}`)
 
   const claimed = deps.lock(() => {
     // 잠금을 기다리는 사이 다른 루프가 새 멈춤을 알렸을 수 있다. 앞에서 읽은 목록으로 그 기록을 지우지 않게 다시 읽는다
@@ -142,7 +169,7 @@ export function watchMainStuck(deps: MainStuckDeps): void {
 
 function mainTerminal(deps: MainStuckDeps): string | null {
   const main = deps.findMain()
-  if (main.kind === "unknown") deps.log(`MAIN-STUCK-SKIP ${oneLine(main.error)}`)
+  if (main.kind === "unknown") deps.log(`MAIN-STUCK-SKIP ${failReason("메인 세션을 찾지 못했다", main.error)}`)
   return main.kind === "main" ? main.terminal : null
 }
 
@@ -193,15 +220,17 @@ export function notifyTargets(repo: string, platform: NodeJS.Platform = process.
     log(`MAIN-STUCK-SKIP 상대 컴퓨터에 알리지 못한다: ${oneLine(problem)}`)
     return targets
   }
-  const self = policy.value.self.id
+  // 받은 사람이 어느 컴퓨터의 Orca 를 열지 알 수 있게 id 가 아니라 이름을 쓴다
+  const self = policy.value.self.name
   for (const peer of config.value.peers) {
     targets.push({
       id: peer.id,
       send: (wait, name) => {
         const body = noticeBody("MAIN-STUCK", `${self} 컴퓨터의 ${stuckText(wait, name)}`)
         const done = orcaJson(["orchestration", "send", "--on", peer.environment, "--to", peer.coordinator, "--subject", `MAIN-STUCK ${self} ${name}`, "--body", body], { timeoutMs: PEER_TIMEOUT_MS })
-        // 거절이라는 답을 받은 것만 가지 않은 것으로 본다(lib/coordinator/notice-transport.ts 의 noticeOutcome 과 같은 기준)
-        return done.ok ? { ok: true } : { ok: false, unsure: done.timedOut === true || !done.rejected, error: done.error }
+        // 거절이라는 답을 받았거나 orca 를 실행하지 않은 것만 가지 않은 것으로 본다.
+        // noticeOutcome(lib/coordinator/notice-transport.ts)은 notRun 도 모르는 것으로 둔다. 요청 기록은 모르는 것으로 남아야 루프가 다시 전달한다
+        return done.ok ? { ok: true } : { ok: false, unsure: !done.notRun && (done.timedOut === true || !done.rejected), error: done.error }
       },
     })
   }
@@ -217,11 +246,8 @@ export function notifyMainStuck(ctx: StepContext, _state: StepState): StepResult
       repo: ctx.repo,
       nowMs: () => Date.now(),
       limits: LIMIT_MS,
-      readWaits: () => {
-        const got = orcaJson<unknown>(["worktree", "ps", "--limit", "10000"], { timeoutMs: LOCAL_TIMEOUT_MS })
-        return got.ok ? waitsOf(got.data) : got.error
-      },
-      findMain: () => findMain(ctx.repo),
+      readWaits,
+      findMain: () => findMainWithin(() => findMain(ctx.repo)),
       targets: () => notifyTargets(ctx.repo),
       read: () => {
         try {

@@ -7,10 +7,24 @@ import { join } from "node:path"
 import { afterEach, test } from "node:test"
 import { LockTimeout } from "../../../../../modules/file-lock.ts"
 import type { MainResult } from "../../lib/coordinator/main-coordinator.ts"
-import { withRun } from "../../lib/proc.ts"
+import { run, withRun } from "../../lib/proc.ts"
 import type { RunResult } from "../../lib/proc.ts"
 import { parseMainStuck, type MainStuck } from "./main-stuck.schema.ts"
-import { CLAIM_WAIT_MS, LIMIT_MS, notifyTargets, retryMs, SETTLE_WAIT_MS, stuckText, UNSURE_MAX, waitsOf, watchMainStuck, type MainStuckDeps, type Wait } from "./main-stuck.ts"
+import {
+  CLAIM_WAIT_MS,
+  findMainWithin,
+  LIMIT_MS,
+  notifyTargets,
+  readWaits,
+  retryMs,
+  SETTLE_WAIT_MS,
+  stuckText,
+  UNSURE_MAX,
+  waitsOf,
+  watchMainStuck,
+  type MainStuckDeps,
+  type Wait,
+} from "./main-stuck.ts"
 
 const MIN = 60_000
 const T0 = Date.parse("2026-12-24T15:50:00Z")
@@ -273,9 +287,9 @@ test("Orca 목록이나 메인을 읽지 못하면 기록을 그대로 두고 �
   failed.tick()
   assert.deepEqual(failed.lines, ["MAIN-STUCK-SKIP orca 가 끝났다"])
   assert.deepEqual(failed.world.record.stuck[MAIN].told, ["local"])
-  const unknown = scene({ findMain: () => ({ kind: "unknown", error: "run-list 실패" }) })
+  const unknown = scene({ findMain: () => ({ kind: "unknown", error: `orca terminal list 가 종료 코드 1 로 끝났다: ${SECRET}` }) })
   unknown.tick()
-  assert.deepEqual(unknown.lines, ["MAIN-STUCK-SKIP run-list 실패"])
+  assert.deepEqual(unknown.lines, ["MAIN-STUCK-SKIP 메인 세션을 찾지 못했다(종료 코드 1)"])
   assert.deepEqual(unknown.sent, [])
 })
 
@@ -283,6 +297,52 @@ test("알릴 곳이 하나도 없으면 로그에 남긴다", () => {
   const { lines, tick } = scene({ targets: () => [] })
   tick()
   assert.deepEqual(lines, [`MAIN-STUCK-NOWHERE ${MAIN}`])
+})
+
+test("목록 조회가 실패하면 Orca 가 낸 글은 버리고 종료 코드만 로그 이유로 쓴다", () => {
+  const failed = (done: Partial<RunResult>) =>
+    withRun(
+      () => ({ code: 1, stdout: "", stderr: "", timedOut: false, ...done }),
+      () => readWaits(),
+    )
+  assert.equal(failed({ stdout: SECRET, stderr: SECRET }), "Orca 세션 목록을 읽지 못했다(종료 코드 1)")
+  assert.equal(failed({ code: 0, stdout: `{"ok":true,"result":${SECRET}` }), "Orca 세션 목록을 읽지 못했다")
+  assert.equal(failed({ code: 0, stdout: JSON.stringify({ ok: false, error: { code: "x", message: SECRET } }) }), "Orca 세션 목록을 읽지 못했다")
+})
+
+test("메인을 찾는 조회들은 한도 하나를 나눠 쓰고, 넘기면 이 틱의 판정을 그만둔다", () => {
+  const limits: (number | undefined)[] = []
+  const result = withRun(
+    (_argv, opts) => {
+      limits.push(opts?.timeoutMs)
+      return { code: 0, stdout: "", stderr: "", timedOut: false }
+    },
+    () =>
+      findMainWithin(() => {
+        run(["orca", "first"])
+        const until = performance.now() + 60
+        while (performance.now() < until);
+        run(["orca", "second"])
+        return { kind: "none", stale: [] }
+      }, 50),
+  )
+  assert.deepEqual(result, { kind: "unknown", error: "시간 초과" })
+  assert.equal(limits.length, 1, "한도를 넘기면 다음 조회를 띄우지 않는다")
+  assert.ok(limits[0] !== undefined && limits[0] <= 50)
+})
+
+test("메인이 아닌 세션만 오래 기다리면 기록 파일을 잠그지 않고 끝낸다", () => {
+  let locks = 0
+  const { lines, sent, tick } = scene({
+    findMain: () => ({ kind: "main", run: "run_1", terminal: "term_other", alive: ["run_1"] }),
+    lock: (work) => {
+      locks += 1
+      return work()
+    },
+  })
+  tick()
+  assert.equal(locks, 0)
+  assert.deepEqual([lines, sent], [[], []])
 })
 
 test("Orca 목록이 잘렸거나 형식이 다르면 멈춤이 없다고 보지 않고 이유를 낸다", () => {
@@ -311,7 +371,7 @@ test("사람 없는 인스턴스면 이 컴퓨터의 알림을 빼고, macOS 알
   const policy = join(root, "policy.json")
   writeFileSync(
     policy,
-    JSON.stringify({ version: 1, role: "personal", owner: "someone", self: { id: "home", name: "home" }, peers: [{ id: "office", names: ["office-env"], addresses: [] }], repos: [] }),
+    JSON.stringify({ version: 1, role: "personal", owner: "someone", self: { id: "mac-a1", name: "거실 맥" }, peers: [{ id: "office", names: ["office-env"], addresses: [] }], repos: [] }),
   )
   const before = { policy: process.env.ORCH_MULTI_MAC_POLICY, dir: process.env.ORCH_DIR, machine: process.env.ORCH_MACHINE_CONFIG }
   process.env.ORCH_MULTI_MAC_POLICY = policy
@@ -334,6 +394,20 @@ test("사람 없는 인스턴스면 이 컴퓨터의 알림을 빼고, macOS 알
         ["local", "office"],
       )
       for (const target of targets) assert.equal(target.send(wait, "shop").ok, true)
+      const failures: [Partial<RunResult>, boolean, string][] = [
+        [{ code: 126, stderr: "orch 두 맥 경계: 허용 저장소가 아니다\n" }, false, "두 맥 경계의 거부는 보내지 않은 것이다"],
+        [{ code: 127, stderr: "orch 두 맥 경계: PATH 에서 래퍼가 아닌 진짜 orca 를 찾지 못했다\n" }, false, "orca 가 없으면 보내지 않은 것이다"],
+        [{ code: 1, stdout: JSON.stringify({ ok: false, error: { code: "denied" } }) }, false, "거절 답을 받으면 보내지 않은 것이다"],
+        [{ code: 127, stderr: "node: not found" }, true, "실행한 orca 가 스스로 낸 127 은 알 수 없다"],
+        [{ code: 124, timedOut: true }, true, "시간 초과는 알 수 없다"],
+      ]
+      for (const [done, unsure, why] of failures) {
+        const sent = withRun(
+          () => ({ code: 0, stdout: "", stderr: "", timedOut: false, ...done }),
+          () => targets[1].send(wait, "shop"),
+        )
+        assert.equal(!sent.ok && sent.unsure, unsure, why)
+      }
       assert.deepEqual(
         notifyTargets(repo, "linux").map((target) => target.id),
         ["office"],
@@ -356,6 +430,8 @@ test("사람 없는 인스턴스면 이 컴퓨터의 알림을 빼고, macOS 알
   const remote = calls.find((argv) => argv.includes("--on"))!
   assert.equal(local.at(-1), "orch: shop 메인 세션이 멈췄다")
   assert.deepEqual(remote.slice(remote.indexOf("--on"), remote.indexOf("--subject")), ["--on", "office-env", "--to", "term_office"])
-  assert.match(remote[remote.indexOf("--body") + 1], /^home 컴퓨터의 shop 저장소의 메인 세션이 2026-12-25 00:50\(KST\)부터 .*다음: .*사용자에게 바로 전한다/)
+  assert.equal(remote[remote.indexOf("--subject") + 1], "MAIN-STUCK 거실 맥 shop")
+  assert.ok(!remote.join(" ").includes("mac-a1"), "받은 사람이 모르는 컴퓨터 id 를 쓰지 않는다")
+  assert.match(remote[remote.indexOf("--body") + 1], /^거실 맥 컴퓨터의 shop 저장소의 메인 세션이 2026-12-25 00:50\(KST\)부터 .*다음: .*사용자에게 바로 전한다/)
   assert.ok(!JSON.stringify(calls).includes(SECRET))
 })
