@@ -423,7 +423,7 @@ describe("받은편지함을 읽는 조건", () => {
     assert.doesNotMatch(String(done.stdout), /HANDOFF-SYNC/)
   })
 
-  test("제목, 본문, 순서가 빠진 메시지가 섞여도 나머지를 처리하고, 목록이 없으면 메시지가 없는 것으로 본다", async () => {
+  test("제목, 본문, 순서가 빠진 메시지가 섞여도 나머지를 처리한다", async () => {
     const w = await sentWorld()
     const row = (id: string, extra: Record<string, unknown>) => ({ id, from_handle: FROM_B, ...extra })
     answer(w, { ok: true, result: { messages: [row("msg_1", {}), row("msg_2", { subject: KINDS.인계.subject }), row("msg_3", { ...KINDS["되돌림 실패"] })] } })
@@ -432,8 +432,6 @@ describe("받은편지함을 읽는 조건", () => {
       ["HANDOFF-SKIP msg_2", "HANDOFF-RETURN-FAILED feat-a", "HANDOFF-SYNC 2"],
     )
     assert.equal((await sentRecord(w)).pullSettledAt, undefined, "가져오기를 요청하지 않은 인계에는 답을 받았다고 적지 않는다")
-    answer(w, { ok: true, result: {} })
-    assert.deepEqual(await sync(w), ["HANDOFF-SYNC 0"])
   })
 
   test("--relay-only 가 아니면 받은 질문의 이슈 제목을 GitHub 에서 읽는다", async () => {

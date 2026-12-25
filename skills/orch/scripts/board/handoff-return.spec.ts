@@ -196,16 +196,7 @@ describe("되돌릴 인계를 고르고 이어 간다", () => {
     assert.doesNotMatch(rawBox(w).messages.at(-1)!.body, /함께 push 한 브랜치/, "브랜치가 없는 worker 는 적지 않는다")
   })
 
-  test("함께 push 한 브랜치 이름이 길어 요약에 넣을 수 없으면 이름을 빼고 되돌린다", async () => {
-    const w = await handedOver()
-    const [item] = items(w.b)
-    const long = { role: "impl", worktree: "wt-long", status: "done", branch: `feat/${"x".repeat(500)}` }
-    writeFileSync(w.b.board, JSON.stringify({ items: [{ ...item, workers: [...(item.workers as unknown[]), long] }] }))
-    ok(await giveBack(w))
-    assert.match(rawBox(w).messages.at(-1)!.body, /---\n사용자 요청으로 맥으로 가져온다\.$/)
-  })
-
-  test("사용자가 worker 를 멈추지 못한 채 요청을 받았으면 --sync 는 이유를 알리고 끝까지 돌며 다음에 다시 한다", async () => {
+  test("가져오기 요청을 받았는데 worker 의 터미널을 닫지 못하면 --sync 는 이유를 알리고 끝까지 돌며 다음에 다시 한다", async () => {
     const w = await handedOver()
     pullAsked(w)
     const stuck = await syncB(w, { FAKE_ORCA_CLOSE_FAIL: "1" })

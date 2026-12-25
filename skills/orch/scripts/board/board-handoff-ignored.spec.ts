@@ -341,6 +341,8 @@ test("되돌아온 인계를 맡지 못한 동안 새 번호와 함께 다시 �
   writeFileSync(w.gh, state)
   await ignore(w, w.a, "issue-7", "12")
   await ignore(w, w.b, "issue-7", "14")
+  // 새 번호가 든 메시지를 앞 메시지보다 먼저 처리하게 한다. 앞 메시지가 남아 있으면 그 메시지로 이미 맡는다
+  writeFileSync(w.box, JSON.stringify({ ...rawBox(w), messages: [] }))
   ok(await giveBack(w))
   assert.match(String((await syncA(w)).stdout), /^HANDOFF-RECEIVED issue-7 /m)
   assert.deepEqual(await ignored(w, w.a, "issue-7"), ["12", "14"])

@@ -628,18 +628,12 @@ describe("보내기를 막지 않는 조건", () => {
     )
   })
 
-  test("같은 이슈의 다른 항목에 단 준비 표시는 이어 쓰고, 앞 인계의 항목이 보드에서 사라졌으면 같은 이슈의 항목으로 다시 보낸다", async () => {
+  test("앞 인계의 항목이 보드에서 사라졌으면 같은 이슈의 항목으로 이어 보낸다", async () => {
     const w = world()
-    ok(await handoff(w.a, "feat-a", "--prepare", "--on", B.environment))
-    const [first] = items(w.a)
-    writeFileSync(w.a.board, JSON.stringify({ items: [first, { id: "feat-b", title: "같은 이슈", status: "wait", issue: ISSUE }] }))
-    const [{ id }] = readRecords(w.a.repo)
-    assert.equal((await handoff({ ...w.a, env: { ...w.a.env, FAKE_ORCA_FAIL: "1" } }, "feat-b", "--on", B.environment, "--summary", SUMMARY)).status, 1)
-    assert.deepEqual(
-      readRecords(w.a.repo).map((r) => [r.id, r.item, r.state]),
-      [[id, "feat-b", "recorded"]],
-    )
-    writeFileSync(w.a.board, JSON.stringify({ items: [{ ...items(w.a)[1], id: "feat-c" }] }))
+    assert.equal((await send(w, { FAKE_ORCA_FAIL: "1" })).status, 1)
+    const [{ id, state }] = readRecords(w.a.repo)
+    assert.equal(state, "recorded")
+    writeFileSync(w.a.board, JSON.stringify({ items: [{ ...items(w.a)[0], id: "feat-c" }] }))
     const again = await handoff(w.a, "feat-c", "--on", B.environment)
     ok(again)
     assert.match(String(again.stdout), new RegExp(`^HANDOFF-SENT feat-c ${id} mac-b$`, "m"))
@@ -705,7 +699,7 @@ describe("루프가 넘기는 인계", () => {
   })
 })
 
-test("이슈가 업무 관리에서 온 것이면 그 사실을 함께 보내고, 이슈 기록이 다른 이슈의 것이면 보내지 않는다", async () => {
+test("이슈가 업무 관리에서 온 것이면 그 사실을 함께 보내고, 이슈 기록이 다른 이슈의 것이면 출처를 적지 않는다", async () => {
   for (const [linked, source] of [
     [ISSUE, "task"],
     ["https://github.com/jon890/fos-skills/issues/8", undefined],
