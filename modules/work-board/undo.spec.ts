@@ -332,6 +332,8 @@ test("반영이 직접 바꾼 줄이나 칸, 사람이 문구를 고친 줄이 �
     [[row(1, open(70)), row(2)], [rowMerge, { ...design, pr: undefined, auto: undefined }], "pr-row:r1"],
     // 머지 표시가 붙은 줄에 사람이 문구를 적은 뒤 다른 줄을 고쳤다
     [[row(1, open(88)), row(2)], [fieldMerge, move(1, "70"), text("r1"), move(2, "77")], "pr-row:r1"],
+    // 머지가 닫은 항목의 줄을 고쳤다가 제자리에 놓은 뒤 워크트리를 적었다
+    [[row(1, merged(77), open(70))], [rowMerge, detach(1, "70"), move(1, "70"), { kind: "set", id: "a", fields: { worktree: "w2" } }], "worktree"],
     // 상태를 바꿔 닫은 반영 뒤에 워크트리를 적었다
     [
       [row(1, merged(77))],
@@ -387,21 +389,35 @@ test("머지한 PR 을 뗀 줄을 다시 고쳐도 새로 적지 않은 문구�
   assert.deepEqual([second.id, second.number, second.progress?.text], ["r1", 2, "옛 문구"])
 })
 
-test("머지한 PR 을 뗀 줄에 사람이 적었다가 지운 문구는 되돌려도 살아나지 않는다", () => {
+test("머지한 PR 을 뗀 줄에서 사람이 지운 문구 자리는 되돌려도 빈 채로 남는다", () => {
   const text = (fields: { progress?: string; wait?: string }): BoardOp => ({ kind: "pr-row", id: "a", number: 1, ...fields })
   const progress = { text: "옛 문구", status: "계획 전" }
   for (const ops of [
+    [text({ progress: "새 문구" }), text({ progress: "" })],
+    [text({ wait: "새 기다림" }), text({ wait: "", progress: "" })],
+    [text({ progress: "", wait: "" })],
     [text({ progress: "새 문구" }), move(2, "77"), text({ progress: "" })],
     [text({ progress: "새 문구" }), move(1, "88", false), text({ progress: "" })],
     [text({ wait: "새 기다림" }), move(2, "77"), text({ wait: "", progress: "" })],
     [text({ progress: "새 문구", wait: "새 기다림" }), move(1, "77"), detach(1, "77")],
   ]) {
-    seed({ pr: 70, "merged-pr": 77, "pr-rows": [{ ...row(1, open(70)), progress }, row(2)] })
+    // 사람이 쓰지 않은 칸은 머지 전 값으로 돌아오므로, 기다림을 쓴 순서에만 옛 기다림을 둔다
+    const wait = ops.some((op) => op.kind === "pr-row" && op.wait !== undefined) ? { "wait-note": "옛 기다림" } : {}
+    seed({ pr: 70, "merged-pr": 77, "pr-rows": [{ ...row(1, open(70)), progress, ...wait }, row(2)] })
     for (const op of [rowMerge, detach(1, "70"), ...ops, undo]) ok(op)
     const [first] = readBoard(file).items[0]["pr-rows"] as { progress?: { text: string }; "wait-note"?: string }[]
-    assert.notEqual(first.progress?.text, "새 문구")
-    assert.equal(first["wait-note"], undefined)
+    assert.deepEqual([first.progress, first["wait-note"]], [undefined, undefined], JSON.stringify(ops))
   }
+
+  // 머지가 지우지 않은 문구는 고쳤다가 같은 글로 돌려놓으면 되돌려도 남는다
+  const kept = { text: "옛 문구", status: "리뷰 중" }
+  seed({ pr: 70, "pr-rows": [{ ...row(1, open(70), open(88)), progress: kept, "wait-note": "옛 기다림" }, row(2)] })
+  ok(rowMerge)
+  ok(text({ wait: "새 기다림" }))
+  ok(text({ wait: "옛 기다림" }))
+  ok(undo)
+  const [first] = readBoard(file).items[0]["pr-rows"] as Record<string, unknown>[]
+  assert.deepEqual([first.progress, first["wait-note"]], [kept, "옛 기다림"])
 })
 
 test("머지한 PR 을 떼고 다른 PR 로 다시 끝낸 항목은 되돌려도 그 PR 이 마지막 PR 로 남는다", () => {
@@ -449,6 +465,51 @@ test("PR 줄이 없는 항목은 반영이 비운 워크트리를 다시 적었�
   ok({ kind: "set", id: "a", fields: { worktree: "w2" } })
   const refused = transact(file, () => [undo])
   assert.match(refused.ok ? "되돌렸다" : refused.refusal.message, /worktree 칸/)
+})
+
+test("줄을 고치지 않고 바로 되돌리면 줄이 모두 머지된 항목도 반영 전 상태와 워크트리로 돌아간다", () => {
+  const rows = [row(1, merged(77)), row(2, merged(60))]
+  seed({ pr: 70, "merged-pr": "60, 77", "pr-rows": rows })
+  ok({ kind: "feature-advance", id: "a", pr: "70", done: "", final: true, status: "done", guard: {}, auto: merge70 })
+  assert.deepEqual(state().slice(0, 3), ["done", 70, undefined])
+  ok(undo)
+  assert.deepEqual(state(), ["doing", undefined, "w", ["77m", "60m"]])
+
+  seed({ status: "done", pr: 70, "merged-pr": "60, 77", "pr-rows": rows })
+  ok({ kind: "set", id: "a", fields: { pr: "", "merged-pr": "60, 77, 70", worktree: "" }, auto: merge70 })
+  ok(undo)
+  assert.deepEqual(state(), ["done", undefined, "w", ["77m", "60m"]])
+
+  // 반영이 직접 비운 워크트리를 다시 적었으면 거절한다
+  ok({ kind: "set", id: "a", fields: { pr: "88", worktree: "" }, auto: { kind: "link", pr: "88", extend: false } })
+  ok({ kind: "set", id: "a", fields: { worktree: "w2" } })
+  const refused = transact(file, () => [undo])
+  assert.match(refused.ok ? "되돌렸다" : refused.refusal.message, /worktree 칸/)
+})
+
+test("줄을 고쳐 끝난 뒤 새로 적은 워크트리는 두고, 되돌린 결과에 그 칸을 적는다", () => {
+  for (const [worktree, kept] of [
+    ["w2", ["worktree"]],
+    ["w", undefined],
+  ] as const) {
+    seed({ pr: 70, "merged-pr": 77, "pr-rows": [row(1, open(70)), row(2, merged(77), open(88))], details: [{ text: "1. 기능 technical-design", done: true }] })
+    ok(rowMerge)
+    ok(detach(2, "88"))
+    assert.equal(state()[0], "done")
+    ok({ kind: "set", id: "a", fields: { worktree } })
+    // 같은 반영이 기록을 늘려도 줄을 고쳤다는 표시는 남는다
+    ok({ kind: "set", id: "a", fields: { progress: "1/2" }, auto: merge70 })
+    const done = transact(file, () => [undo])
+    assert.ok(done.ok)
+    assert.deepEqual((done.outcomes[0].value as { undone: { kept?: string[] } }).undone.kept, kept)
+    assert.deepEqual(state(), ["doing", undefined, worktree, ["70", "77m"]])
+  }
+
+  // 줄을 고쳤어도 항목이 끝나지 않아 기록에 없는 칸은 적지 않는다
+  seed({ pr: 70, "merged-pr": 77, "pr-rows": [row(1, open(70)), row(2), row(3)] })
+  for (const op of [rowMerge, move(2, "77")]) ok(op)
+  const done = transact(file, () => [undo])
+  assert.deepEqual(done.ok && done.outcomes[0].value, { undone: { id: "a", kind: "merge", pr: "70" } })
 })
 
 test("머지가 지운 마지막 PR 을 다른 PR 이 새로 적었으면 되돌리기를 거절한다", () => {

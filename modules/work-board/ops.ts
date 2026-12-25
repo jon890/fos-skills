@@ -1215,7 +1215,7 @@ export function recordAuto(item: Item, pre: Snap, flag: AutoFlag, now: Date): vo
     if (matches) delete item["auto-undo"]
     return
   }
-  item["auto-undo"] = { kind: flag.kind, pr: flag.pr, at: matches ? old.at : localIso(now), before: nested(before), after: nested(after) }
+  item["auto-undo"] = { kind: flag.kind, pr: flag.pr, at: matches ? old.at : localIso(now), before: nested(before), after: nested(after), ...(matches && old.rowsFixed ? { rowsFixed: true } : {}) }
 }
 
 // 줄을 고쳐 항목이 끝날 때 상태와 함께 바뀌는 칸
@@ -1287,7 +1287,19 @@ function recordRowFix(item: Item, pre: Snap, moved?: string): void {
     // 이미 마지막 PR 이 적혀 있으면 fixRowPr 가 줄을 다시 끝낸 PR 을 적지 않으므로, 되돌릴 때 그 PR 이 남게 앞 값으로 적는다
     before["feature-final-pr"] = prValue(moved)
   }
-  item["auto-undo"] = { ...record, before: nested(before), after: nested(after) }
+  item["auto-undo"] = { ...record, before: nested(before), after: nested(after), rowsFixed: true }
+}
+
+// 사람이 줄의 문구 칸을 썼으면(pr-row --progress, --wait) 반영이 지운 옛 문구를 기록에서 비운다. 그 칸을 다시 비웠을 때 되돌리기가 옛 문구를 살리지 않는다.
+// 반영이 지우지 않은 칸과 뒤 값은 그대로 두어, 거절하는 조건은 바뀌지 않는다
+function forgetText(item: Item, row: PrRow, fields: ("progress" | "wait-note")[]): void {
+  const record = autoRecord(item)
+  const key = `pr-row:${row.id}`
+  const [was, then] = [record?.before.fields[key], record?.after.fields[key]] as (RowCore | null | undefined)[]
+  if (!record || !was || !then) return
+  const cleared = fields.filter((field) => then[field] === null)
+  const next = { ...was, ...Object.fromEntries(cleared.map((field) => [field, null])) }
+  item["auto-undo"] = { ...record, before: { ...record.before, fields: { ...record.before.fields, [key]: next } } }
 }
 
 function autoLabel(key: string): string {
@@ -1429,11 +1441,13 @@ function apply(a: A, board: Board, warn: Warn, now: Date): boolean | OpValue | U
     const after = flat(record.after)
     const before = flat(record.before)
     followText(before, after, now)
-    // PR 줄이 있는 항목의 기록에 상태가 없으면 이 칸들은 대개 줄을 고쳐 항목을 끝낼 때 바뀐 것이다. 뒤에 바뀌었으면 거절하지 않고 지금 값을 둔다
-    if (hasPrRows(item) && !("status" in after))
+    // 줄을 고친 기록에 상태가 없으면 이 칸들은 줄을 고쳐 항목을 끝낼 때 바뀐 것이다. 뒤에 바뀌었으면 거절하지 않고 지금 값을 두고, 둔 칸을 결과에 적는다
+    const kept: string[] = []
+    if (record.rowsFixed && !("status" in after))
       for (const key of ROW_FIX_FIELDS) {
         // 반영이 직접 지운 마지막 PR 은 앞 값을 잃지 않게 전처럼 거절한다
         if (sameValue(now[key], after[key]) || (key === "feature-final-pr" && after[key] === null)) continue
+        if (key in after && !sameValue(now[key], before[key])) kept.push(key)
         delete before[key]
         delete after[key]
       }
@@ -1447,9 +1461,8 @@ function apply(a: A, board: Board, warn: Warn, now: Date): boolean | OpValue | U
       if (!rowsItemDone(item, openStepCount(item))) {
         // 상태가 기록에 없으면 반영 뒤 줄을 고쳐 끝난 항목이다. 줄이나 단계가 다시 열렸으면 doing 이다
         if (!("status" in before)) item.status = "doing"
-      } else if (absorbedIds(item).length === 0 && (!("status" in before) || "feature-final-pr" in before)) {
-        // 줄 머지로 끝난 뒤 줄을 고쳐 이 반영이 없었어도 끝났을 항목이 됐으면 다시 열지 않는다.
-        // 줄 머지는 마지막 PR 도 함께 적는다. 상태만 바꿔 닫은 반영은 기록대로 돌린다
+      } else if (record.rowsFixed && absorbedIds(item).length === 0) {
+        // 줄을 고쳐 이 반영이 없었어도 끝났을 항목이 됐으면 다시 열지 않는다. 줄을 고치지 않았으면 기록대로 돌린다
         item.status = "done"
         if ("worktree" in before) delete item.worktree
       }
@@ -1474,7 +1487,7 @@ function apply(a: A, board: Board, warn: Warn, now: Date): boolean | OpValue | U
       )
     }
     delete item["auto-undo"]
-    return { undone: { id, kind: record.kind, pr } }
+    return { undone: { id, kind: record.kind, pr, ...(kept.length ? { kept } : {}) } }
   }
   if (a.cmd === "step-check") {
     const item = find(board, id)
@@ -1674,6 +1687,7 @@ function apply(a: A, board: Board, warn: Warn, now: Date): boolean | OpValue | U
       if (wait) row["wait-note"] = wait
       else delete row["wait-note"]
     }
+    forgetText(item, row, [...(a.fields.progress !== undefined ? (["progress"] as const) : []), ...(a.wait !== undefined ? (["wait-note"] as const) : [])])
     if (a.assign !== undefined) {
       const worker = workerRowsOf(item).find((one) => one.worktree === a.assign)
       if (!worker) throw new Refused(`worker 줄이 없다: ${id} ${a.assign}`)
