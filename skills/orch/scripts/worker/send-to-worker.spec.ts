@@ -2158,12 +2158,15 @@ describe("Orca 후속 일과 기록", () => {
     assert.match(r.stdout, /대기 항목 claimed 는 이미 띄우는 중이라 붙잡지 못했다/)
   })
 
-  lockTest("붙잡은 대기 항목은 보낸 dispatch 의 Run 이 아니라 그 항목의 Run 에 알린다", async () => {
+  lockTest("붙잡은 대기 항목만 보낸 dispatch 의 Run 이 아니라 그 항목의 Run 에 알린다", async () => {
     follow("follow_up", { receipt: { message: { id: "msg_notice" } } })
     queued(false, { run: "run_item" })
+    const [next, other] = rowsNow()
+    writeFileSync(waitFile(), JSON.stringify([next, other, { ...next, id: "claimed", claimedAt: 1, claimedBy: 1, claimedIdentity: "x" }]))
     stalled = { action: "send", deadline: true, once: true }
-    await sendTimed("--spec", join(tmp, "next.md"))
+    const r = await sendTimed("--spec", join(tmp, "next.md"))
     assert.equal(noticed().length, 1)
+    assert.doesNotMatch(r.stderr, /claimed/)
     assert.match(noticed()[0], /--to run:run_item /)
   })
 
