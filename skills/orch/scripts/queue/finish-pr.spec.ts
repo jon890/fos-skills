@@ -3604,6 +3604,20 @@ test("배포 브랜치와 이름이 같은 태그가 있어도 origin 의 끝 �
   has(r.stdout, `배포 판정: 뒤 커밋 ${c.later} 에 포함됨`, both(r))
 })
 
+test("pruneTags 를 켠 저장소에서도 push 하지 않은 로컬 태그를 지우지 않게 받는다", async (t) => {
+  // 메모리 가짜는 태그를 정리하지 않는다. 실제 git 이 이 설정으로 태그를 지우지 않는 것은 부르는 인자로 본다
+  const c = setup(t)
+  const real = c.memory.run.bind(c.memory)
+  const pruned: string[] = []
+  c.memory.run = (args, call) => {
+    if (args.includes("fetch") && args.includes("--prune")) pruned.push(args.join(" "))
+    return real(args, call)
+  }
+  const r = await c.finish(COMPLETE)
+  assert.equal(r.code, 0, both(r))
+  assert.deepEqual([...new Set(pruned)], ["-c remote.origin.pruneTags=false fetch -q --prune origin"])
+})
+
 test("정리와 배포 확인의 fetch 가 ref 잠금 충돌이면 다시 받은 뒤에 이어 가고, 다른 실패는 다시 받지 않는다", async (t) => {
   const lost = `error: cannot lock ref 'refs/remotes/origin/main': is at ${"1".repeat(40)} but expected ${"2".repeat(40)}`
   for (const [stderr, tries] of [
@@ -3614,7 +3628,7 @@ test("정리와 배포 확인의 fetch 가 ref 잠금 충돌이면 다시 받은
     const real = c.memory.run.bind(c.memory)
     const fetches: Record<string, number> = { cleanup: 0, deploy: 0 }
     c.memory.run = (args, call) => {
-      const kind = args[0] !== "fetch" ? null : args.includes("--prune") ? "cleanup" : args.at(-1) === baseRefspec("main") ? "deploy" : null
+      const kind = !args.includes("fetch") ? null : args.includes("--prune") ? "cleanup" : args.at(-1) === baseRefspec("main") ? "deploy" : null
       // 앞의 두 번만 실패한다
       return kind && ++fetches[kind] <= 2 ? { code: 1, stdout: "", stderr, timedOut: false } : real(args, call)
     }

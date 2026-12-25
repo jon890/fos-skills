@@ -524,7 +524,8 @@ async function cleanupWorker(args: Args, repo: string, branch: string): Promise<
   if (args.baseBranch) sweepArgs.push("--base", args.baseBranch)
   sweepArgs.push(...args.sweepArg)
   for (let attempt = 1; attempt <= CLEANUP_TRIES; attempt++) {
-    if (!args.guardScoped) retryRefLock(() => git(repo, ["fetch", "--prune", "-q", "origin"]))
+    // remote.origin.pruneTags 를 켠 저장소에서는 --prune 이 push 하지 않은 로컬 태그까지 지운다. 이 실행에서만 끈다
+    if (!args.guardScoped) retryRefLock(() => git(repo, ["-c", "remote.origin.pruneTags=false", "fetch", "-q", "--prune", "origin"]))
     const done = await runAsync(scriptCommand(sweep, sweepArgs), { cwd: repo, timeoutMs: SWEEP_TIMEOUT_MS })
     // 옛 명령과 같이 stdout 과 stderr 를 이어 붙인 뒤 줄로 나눈다
     for (const line of (done.stdout + done.stderr).split("\n")) {

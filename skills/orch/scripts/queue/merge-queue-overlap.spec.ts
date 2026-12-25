@@ -258,6 +258,20 @@ describe("merge_queue 겹침", () => {
     assert.match(r.stdout, /^\d\d:\d\d 1 겹침: a\.txt b\.txt$/m)
   })
 
+  test("pruneTags 를 켠 저장소에서도 머지한 뒤 push 하지 않은 로컬 태그를 지우지 않게 받는다", async (t) => {
+    // 메모리 가짜는 태그를 정리하지 않는다. 실제 git 이 이 설정으로 태그를 지우지 않는 것은 부르는 인자로 본다
+    const c = setup(t)
+    c.branches({ "c.txt": "c\n" }, { "d.txt": "d\n" })
+    const pruned: string[] = []
+    c.during.broken = (args) => {
+      if (args.includes("--prune") && args.includes("fetch")) pruned.push(args.join(" "))
+      return null
+    }
+    const r = await c.runQueue([])
+    assert.equal(r.code, 0, both(r))
+    assert.deepEqual(pruned, ["-c remote.origin.pruneTags=false fetch -q --prune origin"])
+  })
+
   test("겹치지 않으면 머지한다", async (t) => {
     const c = setup(t)
     c.branches({ "a.txt": `${FIVE}feat\n` }, { "b.txt": "b2\n" })

@@ -32,6 +32,7 @@ import type { GateReason, GhPr, Pr, StepContext } from "./model.ts"
 import { CheckStop, HeadChanged, NotReady, REJUDGE_LIMIT, Stop } from "./model.ts"
 import type { StepState } from "./model.ts"
 import { longLivedReason } from "../../cleanup/steps/prs.ts"
+import { retryRefLock } from "../../lib/pr/pr-files.ts"
 import { ownsQueueLock } from "../../lib/queue/queue-lock.ts"
 import { blockUntilMoved, docsOnly, fetchOrigin, overlapFiles, overlapsDeferred, prFiles } from "./overlap.ts"
 import { dropPending, notePending, rebasePending } from "./pending.ts"
@@ -824,7 +825,8 @@ export function deleteBranch(stepContext: StepContext, state: StepState, retarge
   if (deleted) log(`${p.n} 원격 브랜치 삭제 ${p.branch}`)
   else if (waited) out(`경고: ${p.n} 원격 브랜치 ${p.branch} 를 지우지 못했다. 기다리는 동안 새 커밋이 올라왔거나 이미 지워졌을 수 있다`)
   else log(`${p.n} 원격 브랜치 ${p.branch} 를 지우지 못했다. 머지한 뒤 새 커밋이 올라왔거나 이미 지워졌을 수 있다`)
-  fetchOrigin("--prune", "origin")
+  // remote.origin.pruneTags 를 켠 저장소에서는 --prune 이 push 하지 않은 로컬 태그까지 지운다. 이 실행에서만 끈다
+  retryRefLock(() => git("-c", "remote.origin.pruneTags=false", "fetch", "-q", "--prune", "origin"))
   if (!deleted) tellLateCommits(state)
   return { retargeted, deleted }
 }
