@@ -183,8 +183,8 @@ describe("캐시 밖의 설정 경로", () => {
   test("doctor 는 고른 경로와 근거를 설명한다", (t) => {
     const { lay, put, run } = checkout(t)
     const expected = put()
-    lay.box.systemPath = false
-    const done = run(["doctor"], { BROWSER_DRIVER: "ego", PATH: "" })
+    lay.box.fake("ego-browser")
+    const done = run(["doctor"], { BROWSER_DRIVER: "ego" })
     assert.equal(done.code, 0, done.stderr)
     assert.ok(done.stdout.includes(`설정 파일: ${expected}\n`))
     assert.ok(done.stdout.includes("설정 판정: 설치 캐시 밖에서 플러그인 데이터 설정 후보가 하나\n"))
@@ -194,6 +194,7 @@ describe("캐시 밖의 설정 경로", () => {
     const { lay, put, run } = checkout(t)
     put("a-m")
     put("z-m")
+    lay.box.fake("ego-browser")
     const done = run(["doctor"], { BROWSER_DRIVER: "ego" })
     assert.equal(done.code, 0)
     assert.ok(done.stdout.includes("설정 파일: (없음, 자동 감지로 돈다)\n"))

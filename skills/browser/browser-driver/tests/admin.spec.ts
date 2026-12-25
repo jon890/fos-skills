@@ -66,7 +66,7 @@ describe("doctor", () => {
     ["doctor-agent-browser", { "agent-browser": [] }, {}, undefined, 0],
     ["doctor-agent-browser-cdp", { "agent-browser": [] }, {}, { cdpPort: 9222 }, 0],
     ["doctor-pinned", { "ego-browser": [], orca: [], cmux: [], "agent-browser": [] }, { BROWSER_DRIVER: "cmux" }, undefined, 0],
-    ["doctor-bogus", { orca: [] }, { BROWSER_DRIVER: "bogus" }, undefined, 0],
+    ["doctor-bogus", { orca: [] }, { BROWSER_DRIVER: "bogus" }, undefined, 2],
     ["doctor-ego-profile", { "ego-browser": [] }, { BROWSER_EGO_PROFILE: "Profile 2" }, undefined, 0],
     ["doctor-ego-purpose", { "ego-browser": [] }, { BROWSER_EGO_PURPOSE: "work" }, { egoProfiles: { work: "Profile 3" } }, 0],
     ["doctor-ego-default-profile", { "ego-browser": [] }, {}, { egoProfiles: { default: "Profile 9" } }, 0],
@@ -84,6 +84,19 @@ describe("doctor", () => {
       golden("admin.json", key, done.stdout)
     })
   }
+
+  test("고른 백엔드가 설치돼 있지 않으면 첫 조작처럼 2 로 끝난다", (t) => {
+    const env = setup(t, { orca: [] }, { BROWSER_DRIVER: "cmux" })
+    const config = setup(t, { orca: [] })
+    config.setConfig({ driver: "cmux" })
+    for (const box of [env, config]) {
+      const done = box.run(["doctor"])
+      assert.deepEqual([done.code, done.stderr], [2, ""])
+      const refused = box.run(["open", "about:blank"])
+      assert.equal(refused.code, 2)
+      assert.ok(done.stdout.includes("판정: cmux (") && done.stdout.includes(refused.stderr), done.stdout)
+    }
+  })
 
   test("설정 파일이 있으면 (없음) 표시가 빠진다", (t) => {
     const box = setup(t, { orca: [] })

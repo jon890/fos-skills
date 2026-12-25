@@ -158,11 +158,11 @@ export function configValue(key: string): unknown {
     data = loadJson(pyReadText(configPath()))
   } catch (error) {
     if (error instanceof JsonDecodeError) throw new UsageError(`${configPath()} 를 읽지 못했다: ${error.message}`)
+    if ((error as NodeJS.ErrnoException).code === "ERR_ENCODING_INVALID_ENCODED_DATA") throw new UsageError(`${configPath()} 를 읽지 못했다: UTF-8 이 아니다`)
     if ((error as NodeJS.ErrnoException).code) throw new UsageError(`${configPath()} 를 읽지 못했다: ${osErrorMessage(error, configPath())}`)
     throw error
   }
-  // 객체가 아니면 data.get 이 AttributeError 로 끝난다
-  if (!(data instanceof Map)) throw new TypeError(`'${typeof data}' object has no attribute 'get'`)
+  if (!(data instanceof Map)) throw new UsageError(`${configPath()} 를 읽지 못했다: 최상위가 JSON 객체가 아니다`)
   const value = data.get(key)
   return pyTruthy(value) ? value : null
 }

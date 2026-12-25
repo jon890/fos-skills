@@ -2,12 +2,12 @@
 
 import { mkdirSync, renameSync, symlinkSync, unlinkSync } from "node:fs"
 import { dirname } from "node:path"
-import { BACKENDS, DEPRECATED_BACKENDS, DEPRECATED_MARK, EGO_INSTALL_URL, resolveBackendName } from "./backends/index.ts"
+import { BACKENDS, DEPRECATED_BACKENDS, DEPRECATED_MARK, EGO_INSTALL_URL, resolveBackendName, usableBackend } from "./backends/index.ts"
 import { COMMANDS } from "./commands.ts"
 import { configPath, configResolution } from "./config.ts"
 import { EXIT_USAGE, UsageError } from "./errors.ts"
 import { print } from "./io.ts"
-import { exists, isSymlink, pyExpanduser, pyHomePrefix, pyPath, pyResolve, pyStrCompare, shQuote, which } from "./pylike.ts"
+import { exists, isSymlink, pyExpanduser, pyHomePrefix, pyPath, pyResolve, pyStrCompare, pyStrOf, shQuote, which } from "./pylike.ts"
 import { runtimeEnv } from "./runtime.ts"
 
 export function cmdDoctor(): number {
@@ -57,7 +57,16 @@ export function cmdDoctor(): number {
     print(`  ${error.message}`)
     return EXIT_USAGE
   }
-  print(`판정: ${typeof name === "string" ? name : String(name)} (${source})`)
+  print(`판정: ${pyStrOf(name)} (${source})`)
+  // 고른 백엔드를 쓸 수 없으면 첫 조작이 2 로 끝난다. 진단도 같은 이유와 종료 코드로 알린다
+  let code = 0
+  try {
+    usableBackend(name, source)
+  } catch (error) {
+    if (!(error instanceof UsageError)) throw error
+    print(`  ${error.message}`)
+    code = EXIT_USAGE
+  }
   if (name !== "ego") {
     if (BACKENDS.get("ego")!.available()) {
       print("  권고: 로그인 세션이 필요한 자동화는 ego 가 맞다. 설치돼 있으니 driver 를 ego 로 두는 것을 권한다.")
@@ -65,7 +74,7 @@ export function cmdDoctor(): number {
       print(`  권고: 로그인 세션이 필요한 자동화는 ego lite 가 맞다. ${EGO_INSTALL_URL} 에서 설치하길 권한다.`)
     }
   }
-  return 0
+  return code
 }
 
 // 심링크가 아닌 실제 파일이면 `.bak.{pid}` 로 옮기고 백업 경로를 돌려준다.

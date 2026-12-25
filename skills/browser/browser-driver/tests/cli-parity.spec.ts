@@ -79,8 +79,9 @@ test("환경과 설정은 호출마다 격리되고 중첩·예외 뒤 복원된
 
 test("처리하지 못한 오류는 CLI 처럼 Traceback 머리와 1 로 끝난다", (t) => {
   const box = new Box(t)
-  box.setConfig("[1]")
-  const direct = box.run(["driver"])
+  box.env.BROWSER_DRIVER = "orca"
+  box.fake("orca")
+  const direct = box.run(["ready", "P", "x"])
   golden("cli-parity.json", "unhandled", JSON.stringify({ code: direct.code, head: direct.stderr.split("\n").slice(0, 2).join("\n") }))
 })
 
