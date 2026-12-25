@@ -155,6 +155,11 @@ function runner(argv: string[], opts: RunOptions, refuse: Runner): RunResult {
   if (argv[0] === join(tmp, "orca")) {
     const done = evalNodeBin(argv, { cwd: opts.cwd, env: opts.env, input: opts.input })
     const state = JSON.parse(readFileSync(join(tmp, "orca.json"), "utf8")) as Json
+    // 알림이 간 뒤 기록을 쓰지 못하는 때를 만든다
+    if (done.code === 0 && argv[2] === "send" && state.break_record) {
+      rmSync(state.break_record)
+      mkdirSync(join(state.break_record, "dir"), { recursive: true })
+    }
     // 메인이 이 알림에 곧바로 답하려 해도 보낸 쪽이 요청 잠금을 쥐고 있어 기다리는지 남긴다
     if (done.code === 0 && argv[2] === "send" && state.reject_on_request && argv.some((a) => a.startsWith("새 요청 · ")))
       writeFileSync(join(tmp, "notice-lock"), String(existsSync(join(state.reject_on_request, ".orch/state/requests/R1.json.lock"))))
@@ -1840,6 +1845,10 @@ test("보내는 요청의 본문 파일이 옛 handoff/ 면 새 폴더를 알리
   const result = await cli(["send", "--to", receiver, "--repo", sender, "--run", "rA", "--title", "고침", "--body-file", old])
   assert.equal(result.status, 2, result.stderr)
   assert.match(result.stderr, /옛 handoff\/ 는 더 읽지 않는다/)
+  // 옛 폴더는 --repo 로 준 저장소의 것이고, --repo 가 없으면 작업 폴더의 것이다
+  const args = ["send", "--to", receiver, "--run", "rA", "--title", "고침", "--body-file", old]
+  assert.equal((await request([...args, "--repo", sender], receiver)).code, 2)
+  assert.equal((await request(args, sender)).code, 2)
   assert.deepEqual(sends(), [], "요청을 보내지 않는다")
 })
 
@@ -2635,7 +2644,7 @@ test("연동 명령에 받지 않는 옵션이나 읽지 못할 번호를 주면
     [answerArgs(["--decision", "later"]), /--decision/],
     [["answer-scope", "--repo", receiver, "--json"], /요청 번호/],
     ...["R0", huge, "아홉"].map((id): [string[], RegExp] => [swap(answerArgs(), "R1", id), /요청 번호/]),
-    ...["0", "1x", "-1", "1.5", huge].map((version): [string[], RegExp] => [proposeArgs(["--proposal-id", "b", `--scope-version=${version}`]), /--scope-version/]),
+    ...["0", "1x", "-1", "1.5", "1e0", huge].map((version): [string[], RegExp] => [proposeArgs(["--proposal-id", "b", `--scope-version=${version}`]), /--scope-version/]),
     [["mark-scope-applied", "--id", "R1", "--repo", receiver], /--scope-version/],
     ...["R0", huge, "아홉"].map((id): [string[], RegExp] => [getArgs(["--id", id]), /--id/]),
     ...["-1", "1x", huge].map((version): [string[], RegExp] => [getArgs(["--id", "R1", `--after-version=${version}`]), /--after-version/]),
@@ -2821,6 +2830,13 @@ test("전달을 확인하지 못한 연동 요청을 같은 식별자로 다시 
   assert.equal(sends().length, 1)
 })
 
+test("연동 요청을 알린 뒤 기록하지 못하면 실패와 함께 요청 번호를 알린다", async () => {
+  const state = JSON.parse(readFileSync(join(tmp, "orca.json"), "utf8")) as Json
+  orca({ ...state, break_record: join(receiver, ".orch/state/requests/R1.json") })
+  const got = await machine(sendArgs())
+  assert.deepEqual([got.code, got.value.code, got.value.id], [1, "REQUEST-SEND-FAIL", "R1"], JSON.stringify(got.value))
+})
+
 test("받는 저장소가 git 저장소가 아니면 --to 경로를 알리고 보내지 않는다", async () => {
   const plain = join(tmp, "plain")
   mkdirSync(plain)
@@ -3000,13 +3016,15 @@ test("마무리가 근거를 남긴 PR 은 요약이 없고 origin 을 읽지 �
 })
 
 test("받는 저장소의 origin 을 읽지 못하면 직접 머지한 PR 을 다른 저장소의 것으로 보지 않고 다시 부르라고 알린다", async () => {
-  origin = null
-  const { done, before, calls } = await doneWithDirectPr(MERGED, { deployment: "not_required", summary: "고쳤다" })
-  assert.equal(done.code, 1)
-  assert.match(done.lines[0], /^REQUEST-PR-LOOKUP-FAIL .*origin/)
-  assert.doesNotMatch(done.stderr, /REQUEST-PR-OTHER-REPO/)
-  assert.equal(calls.length, 0)
-  assert.equal(file(receiver, "R1"), before)
+  for (const address of [null, "https://github.com/"]) {
+    origin = address
+    const { done, before, calls } = await doneWithDirectPr(MERGED, { deployment: "not_required", summary: "고쳤다" })
+    assert.equal(done.code, 1, done.stdout)
+    assert.match(done.lines[0], /^REQUEST-PR-LOOKUP-FAIL .*origin/)
+    assert.doesNotMatch(done.stderr, /REQUEST-PR-OTHER-REPO/)
+    assert.equal(calls.length, 0)
+    assert.equal(file(receiver, "R1"), before)
+  }
 })
 
 test("머지됐다는데 머지 커밋이 없으면 근거로 쓰지 않고 다시 부르라고 알린다", async () => {
@@ -3028,6 +3046,8 @@ test("직접 머지한 PR 을 적어 실패로 닫아도 머지 근거를 남기
   const again = await closeWith("fail", [], result)
   assert.equal(again.got.value.code, "REQUEST-CLOSED")
   assert.deepEqual(again.github.calls, [])
+  const absent = await machine(["done", "--id", "R9", "--repo", receiver, "--result-file", resultFile(result), "--no-knowledge", "점검했다", "--json"])
+  assert.deepEqual([absent.code, absent.value.code], [3, "REQUEST-UNKNOWN"])
 })
 
 test("배포 설정이 있는 저장소는 배포 성공 없이 완료하지 못하고, 실패로는 닫는다", async () => {
