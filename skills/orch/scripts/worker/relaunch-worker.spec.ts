@@ -26,6 +26,7 @@ import { claudeProfile, codexUsage, CREATOR } from "../../tests/fixtures/usage-l
 import { workerPathWithOrch } from "../../tests/fixtures/worker-orch.ts"
 import { fakePs } from "../../tests/helpers/fake-ps.ts"
 import { FAKE_LINT_ENV, fakeLintValue } from "../../tests/fixtures/fake-spec-lint.ts"
+import { WORKER_HELP } from "../lib/help/worker.ts"
 
 const LAUNCH = fileURLToPath(new URL("./launch-worker.ts", import.meta.url))
 
@@ -391,6 +392,10 @@ describe("띄우기 전 확인", () => {
     const r = await relaunch()
     assert.equal(r.code, 3, r.out)
     assert.match(r.stdout, /^RELAUNCH-REFUSED 새 worker 가 이미 떠 있다\(같은 Task 의 dispatch ctx_newer, 상태 running\)/m)
+    assert.match(r.stdout, /orca orchestration worker-show --dispatch ctx_newer 로 그 worker 를 본다/)
+    // 거절 글이 안내하는 orch worker 명령은 모두 실제로 있어야 한다
+    for (const [, name] of readFileSync(new URL("./relaunch-worker.ts", import.meta.url), "utf8").matchAll(/orch(?:Word\(\)\})? worker ([a-z-]+)/g))
+      assert.ok(`worker ${name}` in WORKER_HELP, `없는 명령 orch worker ${name}`)
   })
 
   test("살아 있는 dispatch 의 화면이 사용 한도가 아니면 거부하고, --working-ack 이면 넘긴다", async () => {
