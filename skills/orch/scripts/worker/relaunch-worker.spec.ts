@@ -924,6 +924,13 @@ describe("다시 띄우기의 갈래", () => {
     assert.ok(!existsSync(holdFile()))
   })
 
+  test("자식이 대기 목록에 섰다는 줄을 내고도 실패로 끝나면 띄우지 못한 것으로 알린다", async () => {
+    writeSpec("claude", "claude-opus-5-5", "medium")
+    const r = await relaunchFake("LAUNCH-QUEUED wait_1 자리 없음", 1)
+    assert.equal(r.code, 1, r.out)
+    assert.match(r.stdout, /^RELAUNCH-FAIL launch /m)
+  })
+
   test("자식이 대기 목록에 서면 대기 결과를 내고 워크트리 보존 표시를 남긴다", async () => {
     writeSpec("claude", "claude-opus-5-5", "medium")
     const r = await relaunchFake("LAUNCH-QUEUED wait_id 맥 전체 worker 상한", 0)
