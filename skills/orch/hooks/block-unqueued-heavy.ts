@@ -43,6 +43,9 @@ type Word = { start: number; text: string; shown: string }
 type Command = { words: Word[]; scope: number; detached: boolean }
 
 const BLANK = /[ \t\r]/
+// 낱말이 끝나는 글자. `\s` 를 쓰지 않는다. 셸은 U+00A0 같은 특수 공백을 낱말의 일부로 읽고,
+// BLANK 와 줄바꿈이 아닌 글자에서 멈추면 list 가 건너뛰지 못해 빈 낱말을 끝없이 쌓는다
+const WORD_END = /[ \t\r\n;&|()<>]/
 const REDIRECT = /(?:&>>?|<<<|<<-?|<>|<&|>&|>>|>\||<|>)/y
 
 class Unclosed extends Error {}
@@ -169,7 +172,7 @@ export class Lexer {
         const part = this.double(scope)
         add(part, prose(part))
       } else if (this.substitution(scope, add)) continue
-      else if (/[\s;&|()<>]/.test(char) || (char === "`" && this.at > start)) {
+      else if (WORD_END.test(char) || (char === "`" && this.at > start)) {
         // 여는 백틱은 substitution 이 읽었다. 여기 남은 것은 바깥을 닫는 백틱이다
         break
       } else {

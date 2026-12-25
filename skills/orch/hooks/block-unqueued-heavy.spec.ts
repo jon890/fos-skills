@@ -8,7 +8,7 @@ import { after, before, describe, test } from "node:test"
 import { compileHeavy } from "../scripts/core/heavy.ts"
 import { classify, laneOf, weightOf } from "../scripts/slot/heavy-slot.ts"
 import { inProcess } from "../tests/helpers/in-process.ts"
-import { main, unqueuedHeavy } from "./block-unqueued-heavy.ts"
+import { Lexer, main, unqueuedHeavy } from "./block-unqueued-heavy.ts"
 import { matchingRules } from "./lib/bash-rules.ts"
 
 // 도움말(orch slot heavy --help)의 예시에, 쓰는 저장소의 light 에 있는 `cd` 와 `echo` 를 더했다
@@ -192,6 +192,61 @@ describe("막지 않는 명령", () => {
 
   test("따옴표가 닫히지 않아 셸도 돌리지 못하는 글은 통과한다", () => {
     for (const command of ["./gradlew 'test", './gradlew "test', "./gradlew $(test", "./gradlew $'a\\'"]) passes(command)
+  })
+})
+
+describe("셸 글을 낱말로 나누기", () => {
+  // 나아가지 않는 자리가 있으면 메모리가 다 찰 때까지 돌아 훅 전체가 죽는다. 그 전에 던져 실패로 보인다
+  function readForward(command: string): Lexer | null {
+    const proto = Lexer.prototype as any
+    const { word } = proto
+    proto.word = function (this: any, ...args: unknown[]) {
+      const from = this.at
+      const got = word.apply(this, args)
+      if (this.at <= from) throw new Error(`${from} 에서 나아가지 않는다: ${JSON.stringify(command)}`)
+      return got
+    }
+    try {
+      return Lexer.read(command)
+    } finally {
+      proto.word = word
+    }
+  }
+
+  test("셸이 구분 글자로 보지 않는 특수 공백은 낱말의 일부로 읽는다", () => {
+    for (const space of ["\u00a0", "\u202f", "\u3000"]) {
+      const words = readForward(`echo a${space}b ${space} c`)?.commands[0].words.map((word) => word.text)
+      assert.deepEqual(words, ["echo", `a${space}b`, space, "c"])
+      passes(`cd . && echo a${space}b`)
+      assert.equal(wrappedOf(`echo a${space}b; ./gradlew test`), `echo a${space}b; orch slot heavy -- ./gradlew test`)
+    }
+  })
+
+  test("어떤 글자가 어느 자리에 있어도 앞으로 나아간다", () => {
+    const spaces = Array.from({ length: 0x10000 }, (_, code) => String.fromCharCode(code)).filter((char) => /\s/.test(char))
+    const ascii = Array.from({ length: 128 }, (_, code) => String.fromCharCode(code))
+    const chars = [...new Set([...spaces, ...ascii])]
+    for (const char of chars)
+      for (const command of [
+        char,
+        `a${char}b`,
+        `a ${char} b`,
+        `"$(a${char}b)"`,
+        `\`a${char}b\``,
+        `$(\`${char}\`)`,
+        `(a;${char}b)`,
+        `x=(${char})`,
+        `cat <<E${char}\nE\n`,
+        `a <${char}b >${char}`,
+        `"${char}`,
+        `\${${char}}`,
+      ])
+        readForward(command)
+    // 셸에서 뜻이 있는 글자를 섞은 글. 값이 늘 같게 만들어 실패를 다시 볼 수 있다
+    const parts = ["a", " ", "\n", "\t", "\u00a0", "\u3000", "\\", "'", '"', "`", "$", "$(", "${", "((", "(", ")", "{", "}", "<", ">", "<<", "<(", "&", "|", ";", "#", "=", "1"]
+    let seed = 1
+    const next = () => (seed = (seed * 48_271) % 2_147_483_647)
+    for (let i = 0; i < 20_000; i++) readForward(Array.from({ length: 1 + (next() % 12) }, () => parts[next() % parts.length]).join(""))
   })
 })
 

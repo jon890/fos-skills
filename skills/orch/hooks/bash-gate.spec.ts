@@ -233,6 +233,14 @@ describe("bash-gate 의 판정", () => {
     assert.match(reasonOf(got.stdout), /^orch: `cd X;`[^]*\n\norch: 커밋 제목에/)
   })
 
+  test("특수 공백이 따옴표 밖에 있어도 다른 규칙의 거절을 낸다", async () => {
+    for (const space of ["\u00a0", "\u202f", "\u3000"])
+      for (const command of [`gh pr merge 5 --squash; sleep 5; for f in a; do echo${space}$f; done`, `cd . && echo a${space}b; gh pr merge 5`]) {
+        const got = await gate(inputOf(command), { run: callRule })
+        assert.match(reasonOf(got.stdout), /orch queue merge/, command)
+      }
+  })
+
   test("평소 명령은 어떤 규칙도 띄우지 않는다", () => {
     for (const command of [
       "ls",
