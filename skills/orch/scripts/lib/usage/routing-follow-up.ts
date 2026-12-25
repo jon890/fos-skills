@@ -31,8 +31,8 @@ function refersTo(text: string, original: OriginalMerge, target: Target): boolea
       return link[3].toLowerCase() === "pull" ? `#${link[4]}` : link[4]
     })
     .replace(/([\w.-]+\/[\w.-]+)#(\d+)/g, (_, repo: string, pr: string) => (repo.toLowerCase() === target.slug.toLowerCase() ? `#${pr}` : ""))
-  // 뒤에 영문자가 이어지면 16진 id 나 색 값(#49dfc2)이라 번호로 보지 않는다(core/board.ts 의 prSteps 와 같은 규칙). 한국어 조사는 이어져도 된다
-  return new RegExp(`(?:^|[^\\w/])#${original.pr}(?![0-9A-Za-z])`).test(references) || (!!original.merge_sha && new RegExp(`\\b${original.merge_sha}\\b`, "i").test(references))
+  // 뒤에 영문자나 `_` 가 이어지면 16진 id 나 색 값(#49dfc2) 같은 이름이라 번호로 보지 않는다. 한국어 조사는 이어져도 된다
+  return new RegExp(`(?:^|[^\\w/])#${original.pr}(?!\\w)`).test(references) || (!!original.merge_sha && new RegExp(`\\b${original.merge_sha}\\b`, "i").test(references))
 }
 
 // 원 PR 자신의 커밋. 통합 브랜치의 PR 에는 원 PR 의 머지 커밋(GitHub 가 정한 첫 줄)이나 squash 커밋(PR 제목과 번호)이 그대로 들어 있다.
