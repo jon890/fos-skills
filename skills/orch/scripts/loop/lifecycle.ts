@@ -815,28 +815,29 @@ export function stopRun(repo: string, run: string): Promise<RunStopResult> {
   return runStop(repo, run, true, true)
 }
 
-function loopPid(state: LoopState | null): number | null {
-  return state?.pid ?? null
+// 멈추지 않았다고 알릴 때 적는 루프의 pid. 도는 루프가 없으면 loop.json 에 남은 앞 루프의 것이다
+function loopPid(repo: string): number | null {
+  const found = findLoop(repo)
+  return found.kind === "not-running" ? (readLoop(repo)?.pid ?? null) : found.pid
 }
 
 // checkOwner 가 false 면(--stop --force) 소유 Run 대조만 건너뛰고 나머지 판정은 같다.
 // resume 이면 끝나지 못한 종료를 이어서 한다. --stop --run 은 이어서 끄지 않고 등록이 없으면 전처럼 LOOP-NOT-REGISTERED 다
 async function runStop(repo: string, run: string, checkOwner: boolean, resume = false): Promise<RunStopResult> {
-  const state = readLoop(repo)
   const owned = isRegistered(repo, run)
   // 호출자 조회는 orca 라 느릴 수 있어 등록 잠금 밖에서 한다. 등록이 없던 Run 도 미리 읽어 둔다.
   // 잠금을 기다리는 사이 다른 세션이 그 Run 을 등록하면 잠금 안에서 다시 본 등록으로 소유를 판정해야 하기 때문이다
   const caller = checkOwner ? foreignCaller([run]) : null
-  if (owned && caller !== null) return { kind: "foreign", pid: loopPid(state), runs: [run], caller }
+  if (owned && caller !== null) return { kind: "foreign", pid: loopPid(repo), runs: [run], caller }
   const held = await holdRuns(repo, async (): Promise<RunStopResult> => {
     // 잠금 안에서 판정해야 그사이 합류한 Run 의 루프를 끄지 않는다
     const unfinished = resume && stopUnfinished(repo, run)
-    if (caller !== null && (unfinished || isRegistered(repo, run))) return { kind: "foreign", pid: loopPid(readLoop(repo)), runs: [run], caller }
+    if (caller !== null && (unfinished || isRegistered(repo, run))) return { kind: "foreign", pid: loopPid(repo), runs: [run], caller }
     const removed = unregisterRun(repo, run) || unfinished
     const left = registeredRuns(repo)
     // 등록돼 있지 않던 Run 은 루프를 멈추지 않는다. Run 없이 띄운 루프는 --run 없는 --stop 으로 멈춘다
     if (!removed) return { kind: "not-registered", run }
-    if (left.length > 0) return { kind: "left", pid: loopPid(state), run, runs: left.map((e) => e.run) }
+    if (left.length > 0) return { kind: "left", pid: loopPid(repo), run, runs: left.map((e) => e.run) }
     return processStop(repo, run)
   })
   return held === null ? { kind: "busy", lock: String(runsLockFile(repo)) } : held.value
@@ -888,7 +889,7 @@ export async function stop(repo: string, run: string | null, all: boolean, force
     const runs = registeredRuns(repo).map((e) => e.run)
     if (runs.length > 0) {
       const caller = foreignCaller(runs)
-      if (caller !== null) return printForeign(repo, loopPid(readLoop(repo)), runs, caller)
+      if (caller !== null) return printForeign(repo, loopPid(repo), runs, caller)
     }
   }
   for (const entry of registeredRuns(repo)) {
@@ -945,7 +946,7 @@ function findLoop(repo: string): { kind: "running"; pid: number } | { kind: "unk
 async function processStop(repo: string, left: string | null): Promise<ProcessStop> {
   if (left !== null) {
     const joined = registeredRuns(repo)
-    if (joined.length > 0) return { kind: "left", pid: loopPid(readLoop(repo)), run: left, runs: joined.map((e) => e.run) }
+    if (joined.length > 0) return { kind: "left", pid: loopPid(repo), run: left, runs: joined.map((e) => e.run) }
   }
   // 루프가 아니거나 루프인지 모르는 프로세스에 TERM 을 보내지 않는다(orch-loop.ts 머리 주석의 --stop)
   const found = findLoop(repo)

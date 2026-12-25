@@ -473,6 +473,25 @@ describe("멈추기", () => {
       }
     })
 
+  test("죽은 앞 루프의 기록이 남은 채 새 루프가 뜨는 중이면 멈추지 않았다는 줄에 죽은 pid 가 아니라 새 루프의 pid 를 낸다", async () => {
+    const pid = world.loopProcess()
+    runningLoop(999_999_999, { runs: ["r1"], run: "r1" })
+    write(orchFile("state", "loop.lock"), String(pid))
+    register("r1")
+    register("r2")
+    for (const [args, code, line] of [
+      [["--stop", "--all"], 5, `LOOP-STOP-FOREIGN ${pid} runs=r1,r2 caller=r1`],
+      [["--run", "r2", "--stop"], 5, `LOOP-STOP-FOREIGN ${pid} runs=r2 caller=r1`],
+      [["--run", "r1", "--stop"], 0, `LOOP-LEFT ${pid} run=r1 runs=r2`],
+    ] as const) {
+      const r = await loop([...args], { FAKE_ORCA_CALLER: "r1" })
+      assert.equal(r.code, code, r.stdout + r.stderr)
+      assert.equal(r.stdout.split("\n")[0], line)
+      assert.doesNotMatch(r.stdout, /999999999/)
+    }
+    assert.deepEqual([world.signals(pid), registered("r2")], [[], true])
+  })
+
   test("맡던 Run 의 등록이 모두 빠진 루프는 Run 에 묶이지 않은 세션도 --stop --all 로 멈춘다", async () => {
     const pid = world.loopProcess()
     runningLoop(pid, { run: "r1", runs: ["r1"] })
