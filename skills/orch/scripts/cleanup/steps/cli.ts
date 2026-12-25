@@ -15,7 +15,7 @@
 //                   이름이 다른 것도 든다)를 --trash 로 옮긴다. 띄우기 기록에는 상태 파일 보존 기한이 따로 적용된다. 어느 Run 이든 살아 있는 dispatch 가 가리키는 지시서는 남긴다
 //                   워크트리가 먼저 지워져 위 순회가 만나지 못한 지시서도 치운다(specs.ts 파일 맨 위 설명의 「워크트리 없는 지시서」)
 //     --kill-holders  processes.ts 파일 맨 위 설명의 「남은 프로세스 끄기」
-//     --agent-glob  worktrees.ts 파일 맨 위 설명의 「하위 에이전트 워크트리」
+//     --agent-glob  효과가 없다. 옛 명령이 사용법 오류로 끝나지 않게 값까지 받고 읽지 않는다
 //     --close-own-taken-over
 //                   worktrees.ts 파일 맨 위 설명의 「넘겨받은 터미널」 조건을 모두 채우면 닫고 정리한다. 없으면 남긴다
 //     --remove-kept 커밋 안 된 변경, 원격에 없는 커밋, 살아 있는 worker, 터미널 소유 확인은 그대로 막는다.
@@ -90,7 +90,7 @@ export const SWEEP_OPTIONS = {
   run: { type: "string" },
   "specs-dir": { type: "string" },
   "kill-holders": { type: "boolean", default: false },
-  "agent-glob": { type: "string", default: "agent-*" },
+  "agent-glob": { type: "string" },
   "close-own-taken-over": { type: "boolean", default: false },
   "remove-kept": { type: "string", multiple: true },
   "remote-branches": { type: "boolean", default: false },
@@ -243,7 +243,6 @@ export async function prepareSession(argv: string[]): Promise<Session | { code: 
     run,
     specsDir,
     killHolders: values["kill-holders"],
-    agentGlob: values["agent-glob"],
     closeOwnTakenOver: values["close-own-taken-over"],
     removeKept: new Set((values["remove-kept"] ?? []).map((path) => realPath(path))),
     remoteBranches: values["remote-branches"],

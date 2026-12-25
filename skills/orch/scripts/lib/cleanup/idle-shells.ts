@@ -4,7 +4,7 @@
 // 닫았을 때도 그 탭에 같은 셸을 다시 연다. 이 셸이 워크트리를 작업 디렉터리로 쥐고 있으면 `git worktree remove` 앞의 점유 확인이
 // 거부한다. 어느 dispatch 의 것도 아니어서 cleanup-sweep.ts 의 남은 프로세스 끄기도 건너뛰었다(2026-11-04 ai-analysis).
 //
-// 사용처: cleanup-sweep.ts(끝난 워크트리의 남은 셸, 확인하지 못한 터미널), remove-worktree.ts(점유 프로세스 대기 전),
+// 사용처: cleanup-sweep.ts(끝난 워크트리의 남은 셸), remove-worktree.ts(점유 프로세스 대기 전),
 //         launch-worker.ts(--worktree 로 띄우기 전 남은 터미널 검사 앞).
 //
 // 판정(idleShellVerdict, 위에서부터 처음 걸린 것이 남길 이유다):

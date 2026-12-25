@@ -277,18 +277,15 @@ describe("하위 에이전트 워크트리와 사용자 보유 터미널", () =>
     lacks(calls(), "terminal close")
   })
 
-  test("glob 밖의 빈 셸은 여전히 누구 것인지 모른다", async () => {
-    const path = agentWithShell("feat-a3")
-    const out = await runSweep(["--run", "run_x", "--apply"])
-    exists(path, out)
-    has(out, "터미널 소유 상태 조회 실패")
-  })
-
-  test("--agent-glob 이 패턴을 바꾼다", async () => {
+  test("--agent-glob 은 받기만 하고, 폴더 이름이 맞아도 모든 Run 을 읽지 못하면 남긴다", async () => {
     const path = agentWithShell("sub-a4")
+    const args = ["--run", "run_x", "--agent-glob", "sub-*", "--apply"]
+    const kept = await runSweep(args)
+    exists(path, kept)
+    has(kept, "터미널 소유 상태 조회 실패")
+    lacks(calls(), "terminal close")
     fx.scope = "all"
-    const out = await runSweep(["--run", "run_x", "--agent-glob", "sub-*", "--apply"])
-    gone(path, out)
+    gone(path, await runSweep(args))
   })
 
   test("다른 Run 의 worker 로 확인된 터미널이 있는 하위 에이전트 경로는 남긴다", async () => {

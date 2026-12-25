@@ -63,7 +63,6 @@ const SWEEP_RULES: [RegExp, (m: RegExpExecArray, ctx: SweepContext) => string | 
   [/^검증 워크트리 기록 정리 (\S+): /, (m) => `REMOVED verify-record:${m[1]}`],
   [/^원격 브랜치 삭제 (\S+)/, (m) => `REMOVED remote:${m[1]}`],
   [/(?:^|\s)닫음 (\S+)/, (m) => `REMOVED terminal:${m[1]}`],
-  [/^빈 셸을 닫았다: (\S+)/, (m) => `REMOVED terminal:${m[1]}`],
   [/^dispatch release (\S+)/, (m) => `REMOVED dispatch:${m[1]}`],
   [/^(?:지시서|PR 본문) (?:삭제|옮김) (\/.+?|\S+)(?: -> .*)?$/, (m) => `REMOVED ${m[1]}`],
   [/^지시서 첨부 옮김 (\/.+?|\S+)(?: -> .*)?$/, (m) => `REMOVED ${m[1]}`],

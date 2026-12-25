@@ -194,21 +194,6 @@
 //       - HEAD 가 원격 추적 브랜치 어딘가에 들어 있다. 아니면 그 커밋이 사라진다
 //     저장소 폴더 안(`worktrees/` 아래 같은 곳)의 detached 워크트리는 코디네이터가 쓰는 것일 수 있어 건드리지 않는다.
 //
-// 하위 에이전트 워크트리 (--agent-glob):
-//     하위 에이전트가 만든 워크트리에는 Orca 가 빈 셸 터미널을 띄운다. 그 터미널은 어느 Run 의 worker 도 아니다.
-//     --run 을 줬는데 모든 Run 의 worker 를 읽지 못하면 그 터미널을 「다른 Run 의 것인지 확인하지 못한 터미널」 로 보고
-//     경로를 건너뛰어, 하위 에이전트 워크트리가 머지된 뒤에도 남았다.
-//     폴더 이름이 glob 에 맞고, 그 경로를 쓰는 프로세스가 모두 자식 없는 로그인 셸이면 그 터미널은 빈 셸로 보고
-//     다른 Run 의 것으로 세지 않는다. claude 나 node 가 도는 worker 터미널은 이 조건에 걸리지 않는다.
-//     다른 Run 의 worker 로 확인된 터미널은 그대로 건너뛴다. 터미널을 닫는 조건(PR 이 MERGED)은 같다.
-//     glob 은 Python fnmatch 와 같게 `*`, `?`, `[...]`, `[!...]` 를 받고 대소문자를 가린다.
-//
-// 빈 셸 (--run 을 줬는데 모든 Run 의 worker 를 읽지 못하고, 이 Run 의 dispatch 가 쓴 워크트리의 PR 이 MERGED 일 때):
-//     코디네이터가 끝난 worker 터미널을 닫으면 Orca 가 그 탭에 에이전트 없는 셸(「Terminal 1」)을 다시 연다.
-//     남은 터미널이 모두 `agentIdentity` 가 없고, 그 경로를 쓰는 프로세스가 모두 자식 없는 로그인 셸이며
-//     터미널마다 셸이 하나씩 있으면 빈 셸로 보고 `빈 셸을 닫았다: term_…` 를 남긴 뒤 정리를 이어 간다.
-//     하나라도 확인하지 못하면 건너뛴다. --apply 가 없으면 닫지 않고 닫을 것만 낸다.
-//
 // 넘겨받은 터미널 (--close-own-taken-over 와 --run):
 //     worker 가 끝나 claude 가 빠진 뒤 그 터미널에 입력이 들어가면 Orca 가 `user_owned` / `user_takeover` 로 기록한다.
 //     사용자가 의도해 넘겨받은 것과 이 자동 기록은 Orca 의 필드로 구분할 수 없어, 기본은 남긴다.
@@ -232,7 +217,7 @@
 //     --run 과 다른 Run 의 worker 가 쥔 터미널이 그 경로에 있으면 그 경로를 통째로 건너뛴다. 그 Run 의 코디네이터가 정리한다.
 //     호출 터미널의 바인딩과 관계없이 `run-list` 를 따라 Run 마다 `worker-list --run` 으로 읽어 합친다.
 //     터미널 소유 확인과 같은 행을 정리 실행 내내 쓴다. 삭제 직전에는 해당 경로와 새로 갱신된 Run 만 다시 읽는다.
-//     그 조회가 실패하면 이 Run worker 의 터미널만 닫고, 다른 터미널이 있는 경로는 건너뛴다.
+//     그 조회가 실패하면 빈 셸만 있어도 터미널을 닫지 않고 그 경로를 남긴다. 누구의 터미널인지 모른다.
 //
 // 실행 순서 (worktree 마다):
 //     그 경로의 Orca 터미널 close(PR 이 MERGED 이거나 PR 없이 끝난 워크트리일 때만. 머지 없이 CLOSED 가 된 내 PR 이면 그 dispatch 의 터미널만), 끝난 Dispatch release, `remove-worktree.ts --delete-branch --merged-head`,
@@ -246,7 +231,7 @@
 //
 // 이벤트 (--apply 일 때만. 핸들러가 바깥에 부작용을 낼 수 있어 dry-run 에서는 내지 않는다):
 //     before-cleanup  워크트리 하나가 지울 대상으로 판정되고(소유, 미커밋 변경, 원격에 없는 커밋 확인을 통과)
-//                     `정리` 줄을 낸 직후, 그 경로의 터미널을 닫기 앞에서 낸다. 빈 셸 닫기는 그보다 앞이다.
+//                     `정리` 줄을 낸 직후, 그 경로의 터미널을 닫기 앞에서 낸다.
 //                     터미널을 닫고 dispatch 를 반납한 뒤에 거부되면 터미널 없는 워크트리가 남기 때문이다.
 //                     입력은 worktree(절대경로), branch, pr(찾았으면), worker(그 경로의 worker 행 가운데 dispatchId 가 있는 첫 행.
 //                     없으면 넣지 않는다)다. 거부하면 `HOOK-REJECT` 줄에, 실패하거나 시간을 넘기면 `HOOK-FAIL` 줄에 더해
@@ -273,7 +258,6 @@ import type { Args, Json, Log, Pr, Report, Sweep, Terminal, VerifyOverlaps } fro
 import {
   BY_NO_PR,
   BY_PR,
-  RUN_TIMEOUT_SEC,
   RemoteProof,
   dirty,
   git,
@@ -299,22 +283,7 @@ import type { Verdict } from "../../lib/worker/worker-state.ts"
 import type { WorkerRow } from "../../lib/cleanup/ownership.ts"
 import { allLiveSpecPaths, moveToTrash } from "../../lib/spec/spec.ts"
 import { basename, join } from "node:path"
-import {
-  closeForClosedPr,
-  closeTerminals,
-  emptyShells,
-  externalLaunched,
-  foreignAt,
-  foreignHandles,
-  idleAgentPath,
-  launchedOwn,
-  liveTerminals,
-  releaseDispatches,
-  takenOverOwn,
-  terminalsAt,
-  workersAt,
-} from "./terminals.ts"
-import { closeTerminal as closeOrcaTerminal } from "../../lib/orca.ts"
+import { closeForClosedPr, closeTerminals, externalLaunched, foreignAt, foreignHandles, launchedOwn, liveTerminals, releaseDispatches, takenOverOwn, terminalsAt, workersAt } from "./terminals.ts"
 import { branchTip, deleteRemote, ensureCommit, merged, openHeadReason, openHeadsNow, ownPr, prCandidates, protectedReason, remotePlan, unpushed } from "./prs.ts"
 import type { RemotePlan } from "./prs.ts"
 import { deleteSpecFiles, liveSpecsAllRuns, specsKept, trashLaunchedSpecs, unsuccessfulKept } from "./specs.ts"
@@ -1059,21 +1028,7 @@ async function sweepWorktree(s: Sweep, path: string, branch: string, listed: Ter
     const reason = `살아 있는 worker ${live.map((w) => String(w.dispatchId ?? "?")).join(", ")}`
     return keep(reason, `건너뜀 ${path}: ${reason}`)
   }
-  let theirs = foreignAt(args, mine, terminals, path)
-  if (theirs.length && args.foreign === null && idleAgentPath(args, path)) {
-    log(`  ${path}: 하위 에이전트 워크트리의 빈 셸 터미널이라 다른 Run 의 것으로 세지 않는다`)
-    theirs = []
-  }
-  if (theirs.length && args.foreign === null && byDone && emptyShells(path, theirs, terminals)) {
-    // 코디네이터가 worker 터미널을 닫으면 Orca 가 그 탭에 빈 셸을 다시 연다. 어느 Run 의 것도 아니다
-    for (const handle of theirs) {
-      if (args.apply) log(closeOrcaTerminal(handle, { checkResponse: false, timeoutMs: RUN_TIMEOUT_SEC * 1000 }) ? `  빈 셸을 닫았다: ${handle}` : `  빈 셸 닫기 실패 ${handle}`)
-      else log(`  빈 셸을 닫을 것: ${handle}`)
-    }
-    const closed = new Set<unknown>(theirs)
-    terminals = terminals.filter((t) => !closed.has(t.handle))
-    theirs = []
-  }
+  const theirs = foreignAt(args, mine, terminals, path)
   if (theirs.length) {
     const what = args.foreign !== null ? "다른 Run 의 worker 터미널" : "다른 Run 의 것인지 확인하지 못한 터미널"
     const reason = `${what} ${theirs.join(", ")}`
