@@ -95,6 +95,7 @@ export const NOTICE_NEXT: NextRule[] = [
     (m) =>
       `worker 를 해제하지 않고 PR 과 근거를 확인한다. \`orca orchestration worker-show\` 의 terminal.title 이 Working 이면 기다린다. 일이 남았으면 \`orch worker continue --dispatch ${m[1]}\`, 끝났으면 \`orch queue --help\` 의 머지 전 확인을 한다`,
   ],
+  [/^RESUME-TWIN [\s\S]*갔는지 모른다/, 'worker 화면을 확인하고 받지 않았을 때만 남은 worker 에게 `orch worker send --dispatch <id> --no-reply --body "<지시서 경로와 할 일>"` 로 전한다'],
   [/^RESUME-TWIN [\s\S]*전하지 못했다/, '남은 worker 에게 `orch worker send --dispatch <id> --no-reply --body "<지시서 경로와 할 일>"` 로 전한다'],
   [/^RESUME-TWIN /, "두 터미널의 화면을 보고 원래 Task 에 이은 쪽을 남긴다. 다른 쪽이 사용자가 연 터미널일 수 있으면 닫기 전에 사용자에게 묻는다"],
   [/^OLD-RUN-WORKER /, "마지막 보고를 읽는다. 그 worker 의 턴이 끝났으면 이 메인 세션에서 `orch loop start` 를 다시 불러 옮긴다"],
@@ -263,7 +264,7 @@ export const NOTICE_NEXT: NextRule[] = [
   [/^RELAY-UNACKED /, REMOTE_SESSION],
   [/^RELAY-FOLLOWUP (\S+)/, (m) => `되물음의 답을 넣어 \`orch relay ask --revise ${m[1]} --question-file <파일>\``],
   [/^HANDOFF-PULL-UNANSWERED /, ""],
-  [/^RELAY-ANSWER \S+ \S+ worker 에게 전하지 못했다/, ""],
+  [/^RELAY-ANSWER \S+ \S+ worker 에게 (?:전하지 못했다|갔는지 모른다)/, ""],
   [/^RELAY-ANSWER (\S+)/, (m) => `\`orch relay show ${m[1]}\` 의 답으로 이어 간다. worker 의 질문이면 다시 띄운 worker 에게 답을 보내고 \`orch relay show ${m[1]} --delivered\``],
   [
     /^HANDOFF-RECEIVED \S+ (\S+)/,

@@ -81,7 +81,7 @@ else if (has('terminal', 'read')) {
   if (s.twinSettled) { say({ state: 'succeeded', alreadySettled: true }); process.exit(0) }
   s.twins = s.twins.filter((w) => w.dispatchId !== val('--dispatch')); save(); say({})
 } else if (has('task-update')) say({})
-else if (has('orchestration', 'send')) { if (s.fail.send) fail('send failed'); say({ message: { id: 'msg_1' } }) }
+else if (has('orchestration', 'send')) { if (s.fail.send) fail(s.fail.send === 'lost' ? 'the request may already have taken effect' : 'send failed'); say({ message: { id: 'msg_1' } }) }
 else if (has('run-current')) say({ run: null })
 else if (has('worker-abandon')) {
   if (s.fail.abandon) fail('abandon failed')
@@ -1003,6 +1003,16 @@ test("이미 돌던 터미널을 이으면 후속 dispatch 가 받았던 지시�
   const failed = await run()
   assert.equal(failed.status, 0, failed.stdout + failed.stderr)
   assert.match(failed.stdout, /^RESUME-WARN .*전하지 못했다.*\/specs\/next\.md/m)
+  assert.doesNotMatch(failed.stdout, /갔는지 모른다/)
+})
+
+test("후속 지시서가 갔는지 모르면 worker 화면을 확인하고 받지 않았을 때만 보내라고 한다", async () => {
+  revived((s) => (s.fail.send = "lost"))
+  const r = await run()
+  assert.equal(r.status, 0, r.stdout + r.stderr)
+  assert.match(r.stdout, /^RESUME-WARN .*갔는지 모른다.*화면을 확인하고 받지 않았을 때만.*\/specs\/next\.md.* worker send --dispatch ctx_new/m)
+  assert.doesNotMatch(r.stdout, /전하지 못했다/)
+  for (const dispatch of ["ctx_old", "ctx_new"]) assert.equal(readLaunch(repo, dispatch)!.undelivered, undefined)
 })
 
 test("이미 돌던 터미널의 Task 연결이 실패하면 터미널을 닫지 않고 후속 지시서 경로를 알린다", async () => {

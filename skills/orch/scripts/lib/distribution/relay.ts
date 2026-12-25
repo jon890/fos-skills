@@ -16,6 +16,7 @@
 //   받은 답      open 일 때만 적용한다. 되물음은 기록을 닫지 않는다
 //   deliverAnswers  맥의 답이 있고 deliveredAt 이 없는 기록을 틱마다 찾아 질문한 worker 에게 전한다. 답을 적은 직후 끊겨도 다음 틱이 이어 간다.
 //                보내기 전에 worker 의 메일함을 보아 이미 있는 답은 다시 보내지 않는다. 전하지 못하면 RELAY-ANSWER 로 한 번 알리고, 살아 있는 동안 알림 없이 다시 보낸다.
+//                보낸 답이 갔는지 모르면(lib/pr/conflicts.ts 의 lostReason) 다시 보내지 않는다. 확인할 일을 한 번 알리고 틱마다 메일함만 보아, 늦게 보이면 전한 것으로 적는다.
 //                그 worker 가 끝나면 한 번 더 알리고 멈춘다. 그 답은 코디네이터가 맡는다
 //   받은 가져오기 열린 질문을 pull 로 닫아 알린 뒤 잠금 밖에서 PR3 의 되돌림을 부른다
 // 맥 쪽
@@ -73,6 +74,7 @@ import { deliverLockFile, lockFile, readRecord, readRecords, recordedAtOf, write
 import { unattended } from "../machine/machine-config.ts"
 import { orcaJson } from "../orca.ts"
 import { pathOf } from "../paths.ts"
+import { lostReason } from "../pr/conflicts.ts"
 import { findingsText, readListedWords, readPrivateWords, textFindings } from "../private-words.ts"
 import { locked } from "../flock.ts"
 import { dismissQuestion } from "../coordinator/questions.ts"
@@ -765,10 +767,10 @@ export function renotice(env: Env, runId: string, told: Set<string> = new Set())
 
 // ---- worker 에게 전하기(잠금 밖) ----
 
-// `orch worker send`(worker/send-to-worker.ts)를 짧은 출력으로 부른다. 시간 초과는 예전 자식 실행처럼 1 이다
-export async function workerSend(args: string[]): Promise<{ code: number; out: string }> {
+// `orch worker send`(worker/send-to-worker.ts)를 짧은 출력으로 부른다. 시간 초과는 예전 자식 실행처럼 1 이다. lost 는 갔는지 모르는 까닭이다
+export async function workerSend(args: string[]): Promise<{ code: number; out: string; lost: string | null }> {
   const done = await sendToWorker(args, { short: true, timeoutMs: 10 * 60_000 })
-  return { code: done.timedOut ? 1 : done.code, out: done.stdout.trim() }
+  return { code: done.timedOut ? 1 : done.code, out: done.stdout.trim(), lost: lostReason(done) }
 }
 
 // 짧은 출력에 REPLIED(깨운 것)나 SENT 줄이 있을 때만 전한 것으로 본다. no-wake 나 ENDED 는 끝난 dispatch 라 코디네이터가 다시 띄운 worker 에게 전한다.
@@ -815,6 +817,8 @@ export async function deliverAnswers(env: Env, runId: string): Promise<Lines> {
 
 // noticedRun 의 뒤에 붙으면 worker 가 끝나기 전에(또는 상태를 모른 채) 알린 것이다. 그 worker 가 끝나면 코디네이터가 맡아야 해 한 번 더 알린다
 const RETRYING = " retrying"
+// noticedRun 의 뒤에 붙으면 worker 에게 보낸 답이 갔는지 모른다고 알린 것이다. 이미 갔을 수 있어 다시 보내지 않는다. worker 가 끝나면 RETRYING 처럼 한 번 더 알린다
+const UNSURE = " unsure"
 
 async function deliverAnswer(env: Env, rec: RelayRecord, runId: string): Promise<Lines> {
   const told = `RELAY-ANSWER ${rec.id} ${rec.item ?? "-"}`
@@ -822,14 +826,20 @@ async function deliverAnswer(env: Env, rec: RelayRecord, runId: string): Promise
   const { dispatch, message } = rec.worker
   const asker = askerOf(dispatch)
   // 끝난 worker 의 답은 이미 알려 코디네이터가 맡았다
-  if (asker.state === "ended" && rec.noticedRun && !rec.noticedRun.endsWith(RETRYING)) return []
+  let unsure = rec.noticedRun?.endsWith(UNSURE) === true
+  if (asker.state === "ended" && rec.noticedRun && !unsure && !rec.noticedRun.endsWith(RETRYING)) return []
   const body = `질문 ${rec.id} 에 맥에서 사용자가 답했다.\n\n${rec.answer ?? ""}`.trim()
   const there = asker.state === "unknown" ? { error: asker.error } : inMailbox(dispatch, asker.handle, body)
   let why: string | null = null
+  let lost: string | null = null
   if (typeof there === "object") why = there.error
+  else if (!there && unsure) why = "앞서 보낸 결과를 확인하지 못했다"
   else if (!there) {
     const sent = await workerSend(["--dispatch", dispatch, "--body", body, "--reply-to", message, "--run", runId])
-    if (!delivered(sent.out)) why = sent.out || `종료 ${sent.code}`
+    if (!delivered(sent.out)) {
+      lost = sent.lost
+      why = lost ?? (sent.out || `종료 ${sent.code}`)
+    }
   } else if (asker.state === "ended") why = "답은 메일함에 이미 있지만 worker 가 끝나 읽었는지 알 수 없다"
   if (why === null) {
     await edit(env, rec.id, (now) => {
@@ -837,9 +847,12 @@ async function deliverAnswer(env: Env, rec: RelayRecord, runId: string): Promise
     })
     return [`RELAY-DELIVERED ${rec.id} ${dispatch}`]
   }
+  unsure ||= lost !== null
   const mark = `\`orch relay show ${rec.id} --delivered\` 를 부른다`
-  const line = `${told} worker 에게 전하지 못했다(${oneLine(why)}). `
-  if (asker.state === "ended") return failed(env, rec.id, runId, `${line}${there === true ? "답이 반영됐는지 먼저 보고, 아니면 " : ""}코디네이터가 다시 띄운 worker 에게 전하고 ${mark}`)
+  const line = `${told} worker 에게 ${unsure ? "갔는지 모른다" : "전하지 못했다"}(${oneLine(why)}). `
+  if (asker.state === "ended") return failed(env, rec.id, runId, `${line}${there === true || unsure ? "답이 반영됐는지 먼저 보고, 아니면 " : ""}코디네이터가 다시 띄운 worker 에게 전하고 ${mark}`)
+  if (lost)
+    return failed(env, rec.id, `${runId}${UNSURE}`, `${line}다시 보내지 않는다. worker 화면을 확인하고 받지 않았을 때만 \`orch relay show ${rec.id}\` 의 답을 직접 전한다. 받았거나 전했으면 ${mark}`)
   if (rec.noticedRun) return []
   return failed(env, rec.id, `${runId}${RETRYING}`, `${line}다음 틱부터 알림 없이 다시 전한다. 코디네이터가 직접 전했으면 ${mark}`)
 }
