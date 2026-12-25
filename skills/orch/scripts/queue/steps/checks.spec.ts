@@ -1,0 +1,88 @@
+// 머지 큐가 CI 체크를 읽고 기다리는 조건을 본다. 체크 판정의 규칙은 core/checks.spec.ts, 큐 전체의 대기 순서는 ../merge-queue.spec.ts 가 본다.
+import assert from "node:assert/strict"
+import { describe, test } from "node:test"
+import type { TestContext } from "node:test"
+import { both, CI, pr, stepsWorld } from "../../../tests/helpers/queue-steps.ts"
+
+test("기준 브랜치를 합쳐 HEAD 가 바뀌면 규칙이 더하는 필수 체크도 새 HEAD 에서 다시 구해 기다린다", async (t) => {
+  const w = stepsWorld(t, { queue: { required_rules: [{ when: { label: "full" }, require: "e2e" }] } })
+  const later = CI.map((check) => ({ ...check, name: "e2e" }))
+  let updated = false
+  w.before = (method) => {
+    if (updated || w.count("pulls.updateBranch") === 0 || method !== "pulls.view") return
+    updated = true
+    // 합친 HEAD 에 CI 가 먼저 붙고 e2e 는 한참 뒤에 붙는다
+    w.change(1, { labels: [{ name: "full" }], statusCheckRollup: CI, appear: { left: 8, checks: later } })
+  }
+  const r = await w.run({ 1: pr(1, { labels: [] }), _behind: 1 }, "--required", "CI", "--require-up-to-date", "--missing-timeout", "30", "1")
+  assert.deepEqual(w.merged(), ["1 new"], both(r))
+})
+
+test("앞지르기에서 체크가 실패한 PR 은 큐에서 빼지 않고 제 차례에 다시 봐, 그 사이 통과했으면 머지한다", async (t) => {
+  const w = stepsWorld(t)
+  w.before = (method, args) => {
+    if (method === "checks.rollup" && args[0] === "1" && w.calls().filter((line) => line.startsWith("checks.rollup 1 ")).length === 4) w.change(1, { statusCheckRollup: CI })
+    if (method === "pulls.merge") w.change(2, { statusCheckRollup: CI })
+  }
+  const waiting = pr(1, { statusCheckRollup: [{ name: "CI", status: "IN_PROGRESS" }] })
+  const failing = pr(2, { statusCheckRollup: [{ ...CI[0], conclusion: "FAILURE" }] })
+  const r = await w.run({ 1: waiting, 2: failing }, "--required", "CI", "--require-up-to-date", "--up-to-date-when", "overlap", "1", "2")
+  assert.match(r.stdout, /2 앞지르지 않는다: 체크가 끝나지 않았거나 실패했다/, both(r))
+  assert.deepEqual(w.merged(), ["1 abc", "2 abc"], both(r))
+})
+
+// 단계 없이 취소된 필수 체크는 실행이 시작되기 전에 취소된 것이라 한 번 다시 돌린다
+describe("단계 없이 취소된 필수 체크", () => {
+  const url = (job: number) => `https://git.example.com/owner/repo/actions/runs/20/job/${job}`
+  const cancelled = { ...CI[0], conclusion: "CANCELLED", detailsUrl: url(201) }
+  const world = (t: TestContext, checks: object[], over: object = {}) => {
+    const w = stepsWorld(t)
+    const given = {
+      1: pr(1, { statusCheckRollup: checks, after_rerun: CI }),
+      _runs: { 20: { status: "completed", run_attempt: 1 } },
+      _jobs: { 201: { steps: [] }, 202: { steps: [] } },
+      ...over,
+    }
+    return { w, run: (...args: string[]) => w.run(given, ...args, "1") }
+  }
+
+  test("허용한 실패가 섞여 있어도 다시 돌려 통과하면 머지한다", async (t) => {
+    const { w, run } = world(t, [cancelled, { ...CI[0], name: "lint", conclusion: "FAILURE" }])
+    const r = await run("--required", "CI", "--allow-fail", "lint")
+    assert.deepEqual([w.count("checks.rerunFailed"), w.merged()], [1, ["1 abc"]], both(r))
+  })
+
+  test("이미 다시 도는 중이면 또 돌리지 않고 결과를 기다린다", async (t) => {
+    const { w, run } = world(t, [cancelled], { _runs: { 20: { status: "in_progress", run_attempt: 2 } } })
+    w.before = (method) => {
+      if (method === "checks.rollup" && w.count("checks.rollup") === 4) w.change(1, { statusCheckRollup: CI })
+    }
+    const r = await run("--required", "CI")
+    assert.deepEqual([w.count("checks.rerunFailed"), w.merged()], [0, ["1 abc"]], both(r))
+  })
+
+  const failed = { ...cancelled, name: "test", conclusion: "FAILURE", detailsUrl: url(202) }
+  for (const [what, checks, over] of [
+    ["코드 실패가 섞여 있으면", [cancelled, failed], {}],
+    ["필수가 아닌 체크도 취소됐으면", [cancelled, { ...cancelled, name: "extra", detailsUrl: url(202) }], {}],
+    ["Actions 실행이 아니면", [{ ...cancelled, detailsUrl: "https://ci.example.com/1" }], {}],
+    ["실행을 읽지 못하면", [cancelled], { _runs: {} }],
+    ["job 을 읽지 못하면", [cancelled], { _jobs: {} }],
+    ["단계를 돌다 취소됐으면", [cancelled], { _jobs: { 201: { steps: [{ name: "build" }] } } }],
+  ] as const) {
+    test(`${what} 다시 돌리지 않고 실패로 멈춘다`, async (t) => {
+      const { w, run } = world(t, [...checks], over)
+      const r = await run("--required", "CI,test")
+      assert.match(r.stdout, /^STOP 1 실패한 체크/m, both(r))
+      assert.deepEqual([w.count("checks.rerunFailed"), w.merged()], [0, []])
+    })
+  }
+
+  test("다시 돌리는 요청이 거절되면 결과를 기다리지 않고 실패로 멈춘다", async (t) => {
+    const { w, run } = world(t, [cancelled])
+    w.fails = (method) => method === "checks.rerunFailed"
+    const r = await run("--required", "CI")
+    assert.match(r.stdout, /^STOP 1 실패한 체크/m, both(r))
+    assert.equal(w.count("checks.rerunFailed"), 1)
+  })
+})
