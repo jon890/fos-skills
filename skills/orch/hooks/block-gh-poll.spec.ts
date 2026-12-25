@@ -188,6 +188,8 @@ const PASSED: Record<string, string[]> = {
     "while :; do [ -f d ] || { sleep 5; continue; }; case $(gh run view 5) in ok) exit 0;; *) exit 1;; esac; done",
     "while :; do [ -f d ] || { sleep 5; continue; }; gh pr checks 5 && exit 0 || exit 1; done",
     "while :; do if [ -f d ]; then gh pr checks 5 && exit 0 ||\n exit 1; fi; sleep 5; done > log 2>&1 &",
+    "while :; do [ -f d ] || { sleep 5; continue; }; gh pr checks 5 \\\n  && exit 0 \\\n  || exit 1; done",
+    "while :; do [ -f d ] || { sleep 5; continue; }; gh pr checks 5 | (cat)\nexit 0; done",
     "while :; do [ -f d ] || { sleep 5; continue; }; gh pr checks 5 && exit 0 || { echo no; exit 1; }; done",
   ],
   "상태가 아닌 것을 묻거나 쓰는 반복": [

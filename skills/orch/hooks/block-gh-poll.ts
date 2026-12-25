@@ -25,7 +25,7 @@
 //
 // 판정하지 못하는 것: 스크립트 파일 안의 반복, 셸 함수로 감싼 조회, 변수에 든 명령, eval, xargs, 셸에 넘기는 heredoc 본문, `watch` 명령, `( )` 와 `$( )` 안의 case(Lexer 가 이름표의 `)` 를 괄호의 끝으로 읽는다), zsh 의 repeat,
 //     sleep 없이 되풀이하는 조회, run_in_background 로 한 번씩 다시 띄우는 조회.
-//     끝나지 않는데 끝난다고 보고 놓치는 것: 파이프에 물리거나 `&` 로 띄운 `{ }` 와 반복문 안의 exit 나 `break 2`, 반복문 안에서 정의한 함수의 return,
+//     끝나지 않는데 끝난다고 보고 놓치는 것: 파이프에 물리거나 `&` 로 띄운 exit 나 `break 2`(그 서브셸만 끝난다), 반복문 안에서 정의한 함수의 return,
 //     안쪽 반복문을 끝낼 수 있는 break 나 while 조건 뒤의 exit 나 `break 2`, 안쪽 반복문의 `continue 2` 뒤에 적힌 조회, `&&` 와 break 사이의 주석.
 // 무심코 부르는 것을 막는 장치이고 보안 경계가 아니다.
 //
@@ -328,7 +328,8 @@ function collect(command: string, outer: Loop | null, cwd: string, session: stri
     }
     // 이 명령의 끝을 갈래의 끝으로 볼 수 있는 한도(Block 의 sure). 앞의 제어문 뒤에 있으면 그 갈래 안에서 반드시 돈다
     // Lexer 는 `(( ))` 를 명령으로 담지 않는다. `&& exit 0; (( n < 9 )) || exit 1` 을 이어진 것으로 보지 않게 사이의 글도 본다
-    const either = left && /^[^;&|\n(]*\|\|\s*$/.test(command.slice(commands[index - 1].words[0].start, all[0].start)) ? left : 0
+    const joined = () => command.slice(commands[index - 1].words[0].start, all[0].start).replaceAll("\\\n", " ")
+    const either = left && !detached && /^[^;&|\n(]*\|\|\s*$/.test(joined()) ? left : 0
     left = 0
     const sure = (): End => (words !== all || !/(?:&&|\|)$/.test(before) ? Infinity : either)
     for (;;) {
@@ -381,8 +382,8 @@ function collect(command: string, outer: Loop | null, cwd: string, session: stri
       const moved = resolvePath(state.dir, target)
       state.dir = target === "-" || /[$`]/.test(target) || !existsSync(moved) ? session : moved
     } else if (LEAVING.has(program)) {
-      // 괄호 안이나 `&` 로 띄운 묶음, 파이프에서는 그것만 끝난다
-      if (loops.length === 1 || detached) continue
+      // 괄호 안에서는 그 괄호만 끝난다
+      if (loops.length === 1) continue
       const count = /^[1-9]\d*$/.test(args[0]) ? Number(args[0]) : 1
       if (program === "continue") loop?.again(count)
       const end = program === "continue" ? 1 : program === "break" ? count : Infinity
