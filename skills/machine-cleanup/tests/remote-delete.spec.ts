@@ -158,6 +158,19 @@ describe("백업(REQ7)", () => {
       }
   })
 
+  test("보관 규칙 절 뒤의 `#` 제목 아래에 적힌 규칙이 지키던 백업은 미리 보기에서도 지울 것으로 내지 않는다", () => {
+    const b = backups()
+    write(join(b.cfg.backup.root, "release/a/x"), "x")
+    const rule = (key: string, keep: string): string => `| \`${key}/\` | a | b | ${keep} |\n`
+    write(join(b.cfg.checkout, b.cfg.backup.rules), `## 백업\n\n${rule("db", "최신 7개")}\n# 배포본\n\n${rule("release", "최신 3개")}`)
+    for (const args of [dryArgs(b.box, "release"), applyArgs(b.box, "release")]) {
+      const r = b.run(args)
+      assert.equal(r.code, 1, r.stdout + r.stderr)
+      assert.match(r.stderr, /거부 release: 보관 규칙 표를 읽지 못했다.*7번째 줄의 규칙/)
+      assert.ok(existsSync(join(b.cfg.backup.root, "release/a/x")))
+    }
+  })
+
   test("--keep 은 backup 에만, 1 이상의 정수로 받는다", () => {
     const b = backups()
     assert.equal(b.run(["--keep", "0", "ops"]).code, 2)

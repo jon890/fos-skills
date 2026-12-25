@@ -58,7 +58,7 @@ export function jsonBlock(text: string): unknown {
     // 두 자리를 모두 알린다. 한쪽만 알리면 그쪽이 진짜 설정일 때 그것을 지우게 된다
     const [first, second] = [lineAt(text, m.index), lineAt(rest, other.index + other[0].search(/\S/))].sort((a, b) => a - b)
     throw new BlockError(
-      `JSON 이 ${first}번째 줄과 ${second}번째 줄에 있어 어느 것이 설정인지 모른다. 두 곳을 비교해 지금 쓰는 설정만 \`\`\`json 코드 블록 하나로 남긴다. 설명 글이면 항목 이름의 따옴표를 뺀다`,
+      `JSON 이 ${first}번째 줄과 ${second}번째 줄에 있어 어느 것이 설정인지 모른다. 두 곳을 비교해 지금 쓰는 설정만 \`\`\`json 코드 블록 하나로 남긴다. 설명 글이면 항목 이름의 따옴표, 중괄호, 콜론을 뺀다`,
     )
   }
   let value: unknown

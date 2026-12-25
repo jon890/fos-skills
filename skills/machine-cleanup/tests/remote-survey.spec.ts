@@ -77,12 +77,33 @@ describe("백업 규칙", () => {
 
   const table = (key: string, keep: string): string => `| 용도 | a | b | 보관 |\n| --- | --- | --- | --- |\n| \`${key}/\` | a | b | ${keep} |\n`
 
-  test("다음 절의 제목이 어느 단계든 그 아래 표를 이 절의 규칙으로 읽지 않는다", () => {
-    for (const next of ["# 예전", "## 예전", "##"]) {
-      const text = `## 백업\n\n${table("{서비스}", "최신 7개")}\n${next}\n\n${table("ops", "명시적 정리로 최신 1개")}| \`bare\` | a | b | 최신 1개 |\n`
-      assert.equal(ruleFor("ops", backupRules(text, "백업"))?.keep, "최신 7개", next)
-      assert.ok(!slashless(`\n${text}`, "백업", "bare"), next)
+  test("다음 `## ` 절의 표를 이 절의 규칙으로 읽지 않는다", () => {
+    const text = `## 백업\n\n${table("{서비스}", "최신 7개")}\n## 예전\n\n${table("ops", "명시적 정리로 최신 1개")}| \`bare\` | a | b | 최신 1개 |\n`
+    assert.equal(ruleFor("ops", backupRules(text, "백업"))?.keep, "최신 7개")
+    assert.ok(!slashless(`\n${text}`, "백업", "bare"))
+  })
+
+  test("절이 끝난 뒤 다음 `## ` 절 앞이나 제목이 같은 다른 절에 읽지 않은 규칙이 있으면 그 줄을 알리며 막는다", () => {
+    const db = table("db", "최신 7개")
+    const release = table("release", "최신 3개")
+    for (const next of ["# 배포본", "##\t배포본", "##", "### 배포본", "## 다른 절\n\n## 백업", "## 다른 절\n\n### 백업"]) {
+      const text = `## 백업\n\n${db}\n${next}\n\n${release}`
+      const at = text.split("\n").findIndex((line) => line.includes("release/")) + 1
+      assert.deepEqual(backupRules(text, "백업"), [], next)
+      assert.match(sectionProblem(text, "백업")!, new RegExp(`^${at}번째 줄의 규칙.*규칙 줄은 절 안에 남긴다`), next)
     }
+    // 앞에 있는 같은 제목의 절도 본다
+    assert.match(sectionProblem(`# 백업\n\n${release}\n## 백업\n\n${db}`, "백업")!, /^5번째 줄의 규칙/)
+    // 규칙 꼴의 줄이 없으면 막지 않는다
+    assert.equal(backupRules(`# 백업\n\n안내\n\n## 백업\n\n${db}\n# 부록\n\n| a | b |\n`, "백업").length, 1)
+  })
+
+  test("줄 끝이 CRLF 인 문서도 같은 규칙으로 읽고 막는다", () => {
+    const text = `## 백업\n\n${table("db", "최신 7개")}\n## 예전\n\n${table("ops", "최신 1개")}`
+    const crlf = (t: string): string => t.replaceAll("\n", "\r\n")
+    assert.deepEqual(backupRules(crlf(text), "백업"), backupRules(text, "백업"))
+    assert.equal(backupRules(crlf(text), "백업").length, 1)
+    assert.match(sectionProblem(crlf(text.replace("## 예전", "# 예전")), "백업")!, /^11번째 줄의 규칙/)
   })
 
   test("하위 제목 아래에 규칙이 더 있으면 일부만 읽지 않고 표를 읽지 못한 것으로 본다", () => {
@@ -143,9 +164,9 @@ describe("백업 규칙", () => {
     }
   })
 
-  test("하위 제목 아래의 규칙 때문에 막을 때 그 제목의 줄을 알린다", () => {
+  test("하위 제목 아래의 규칙 때문에 막을 때 읽지 않은 규칙의 줄을 알린다", () => {
     const text = `## 백업\n\n${table("db", "최신 7개")}\n### 배포\n\n${table("ops", "최신 5개")}`
-    assert.match(sectionProblem(text, "백업")!, /^7번째 줄의 제목 아래에.*규칙 줄은 절 안에 남긴다/)
+    assert.match(sectionProblem(text, "백업")!, /^11번째 줄의 규칙.*규칙 줄은 절 안에 남긴다/)
   })
 
   test("하위 제목 아래에 끝의 `/` 없이 적은 용도도 `/` 를 빠뜨린 것으로 알아본다", () => {

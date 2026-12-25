@@ -225,26 +225,42 @@ export function configuredSection(cfg: Json): Omit<ConfiguredImages, "problems">
 
 export type BackupRule = { key: string; re: RegExp; keep: string }
 
-// 보관 규칙 문서의 `## SECTION` 절. body 는 제목으로 보이는 첫 줄 앞까지, under 는 그 뒤부터 다음 `#`, `##` 제목 앞까지다.
+// 보관 규칙 문서의 `## SECTION` 절. body 는 제목으로 보이는 첫 줄 앞까지다.
+// unread 는 규칙으로 읽지 않지만 사람이 이 절의 규칙으로 적었을 수 있는 줄이다. body 뒤부터 다음 `## ` 절 앞까지와, 제목이 같은 다른 절이다.
+// 거기에 규칙 꼴의 줄이 있으면 problem 으로 막는다.
+//
 // 코드 블록, HTML, 제목이 아닐 수 있는 `#` 줄이 있으면 절이 어디서 끝나는지 알 수 없다. 끝을 짐작하지 않고 problem 으로 막는다.
 // 코드 블록과 HTML 블록은 줄 맨 앞(빈칸, 목록과 인용 기호 뒤)에서만 시작한다. 줄 중간의 `<db>` 나 `<br>` 은 뒤의 제목을 가리지 않는다
 const HEADING = /^(?:#|\s*=+\s*$|\s*-+\s*$)/
-const NEXT_SECTION = /^#{1,2}(?=[ \t\r]|$)/
-const UNSURE = /^(?:[\s>*+-]|\d+[.)])*(?:`{3}|~{3}|<[!?/a-z])|^\s+#|^#{1,6}[^# \t\r]|^#{7}/i
-function ruleSection(markdown: string, section: string): { body: string[]; under: string[]; problem: string | null } {
-  const lines = nfc(markdown).split("\n")
-  const start = lines.indexOf(`## ${nfc(section)}`) + 1
-  if (!start) return { body: [], under: [], problem: null }
-  const next = lines.findIndex((line, i) => i >= start && NEXT_SECTION.test(line))
-  const all = lines.slice(start, next < 0 ? undefined : next)
-  const unsure = all.findIndex((line) => UNSURE.test(line))
-  const heading = all.findIndex((line) => HEADING.test(line))
-  const [body, under] = heading < 0 ? [all, []] : [all.slice(0, heading), all.slice(heading)]
+const NEXT_SECTION = /^#{1,2}(?=[ \t]|$)/
+const UNSURE = /^(?:[\s>*+-]|\d+[.)])*(?:`{3}|~{3}|<[!?/a-z])|^\s+#|^#{1,6}[^# \t]|^#{7}/i
+function ruleSection(markdown: string, section: string): { body: string[]; unread: string[]; problem: string | null } {
+  const lines = nfc(markdown).split(/\r?\n/)
+  const title = nfc(section)
+  const start = lines.indexOf(`## ${title}`) + 1
+  if (!start) return { body: [], unread: [], problem: null }
+  const find = (from: number, test: (line: string) => boolean): number => {
+    const at = lines.findIndex((line, i) => i >= from && test(line))
+    return at < 0 ? lines.length : at
+  }
+  const end = find(start, (line) => HEADING.test(line))
+  const again = lines.flatMap((line, i) => (i !== start - 1 && /^\s*#+\s/.test(line) && line.replace(/^[\s#]+|[\s#]+$/g, "") === title ? [i + 1] : []))
+  const unread = [end, ...again].flatMap((from) =>
+    lines
+      .slice(
+        from,
+        find(from, (line) => line.startsWith("## ")),
+      )
+      .map((line, i) => ({ line, at: from + i + 1 })),
+  )
+  const unsure = find(start, (line) => UNSURE.test(line))
+  const missed = unread.find(({ line }) => readRows([line]).length)
   let problem: string | null = null
-  if (unsure >= 0)
-    problem = `${start + unsure + 1}번째 줄 때문에 절이 어디서 끝나는지 알 수 없다. 코드 블록, HTML, 주석이면 그것만 절 밖으로 옮기고 규칙 줄은 절 안에 남긴다. # 줄이면 제목은 줄 맨 앞에 # 과 일반 공백으로 다시 쓰고, 제목이 아닌 글은 # 을 뺀다`
-  else if (readRows(under).length) problem = `${start + heading + 1}번째 줄의 제목 아래에 규칙이 더 있다. 규칙 줄은 절 안에 남긴다. 절 제목 바로 아래의 표 하나로 모은다`
-  return { body, under, problem }
+  if (unsure < find(start, (line) => NEXT_SECTION.test(line)))
+    problem = `${unsure + 1}번째 줄 때문에 절이 어디서 끝나는지 알 수 없다. 코드 블록, HTML, 주석이면 그것만 절 밖으로 옮기고 규칙 줄은 절 안에 남긴다. # 줄이면 제목은 줄 맨 앞에 # 과 일반 공백으로 다시 쓰고, 제목이 아닌 글은 # 을 뺀다`
+  else if (missed)
+    problem = `${missed.at}번째 줄의 규칙을 읽지 않았다. 절이 그 앞의 제목에서 끝났거나 제목이 같은 절이 또 있다. 규칙 줄은 절 안에 남긴다. 절 제목 바로 아래의 표 하나로 모은다. 보관 규칙이 아닌 표면 그 앞의 제목을 "## " 로 시작하는 다른 이름으로 적는다`
+  return { body: lines.slice(start, end), unread: unread.map(({ line }) => line), problem }
 }
 
 // 절을 일부만 읽게 되어 막는 까닭. 없으면 null
@@ -276,8 +292,8 @@ function readRows(lines: string[]): BackupRule[] {
 
 // 표에 `용도/` 가 아니라 `용도` 로 적힌 이름. 규칙으로 읽히지 않아 "표에 없음" 이 되므로 따로 가려낸다
 export function slashless(markdown: string, section: string, label: string): boolean {
-  const { body, under } = ruleSection(markdown, section)
-  return [...body, ...under].some((line) => line.trim().replace(/^\|/, "").split("|")[0].trim() === `\`${nfc(label)}\``)
+  const { body, unread } = ruleSection(markdown, section)
+  return [...body, ...unread].some((line) => line.trim().replace(/^\|/, "").split("|")[0].trim() === `\`${nfc(label)}\``)
 }
 
 export const ruleFor = (label: string, rules: BackupRule[]): BackupRule | null => rules.find((r) => r.re.test(nfc(label))) ?? null

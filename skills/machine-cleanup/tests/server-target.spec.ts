@@ -45,7 +45,7 @@ describe("설정 줄 읽기", () => {
       [`${two}\n-\n\n${one}`, 1, 7],
       [`> ${one}\n${one}`, 1, 5],
     ] as const)
-      assert.throws(() => jsonBlock(text), new RegExp(`JSON 이 ${first}번째 줄과 ${second}번째 줄에 있어`), text)
+      assert.throws(() => jsonBlock(text), new RegExp(`JSON 이 ${first}번째 줄과 ${second}번째 줄에 있어.*중괄호, 콜론을 뺀다`), text)
   })
 
   test("JSON 블록이 없으면 형식 오류다", () => {
