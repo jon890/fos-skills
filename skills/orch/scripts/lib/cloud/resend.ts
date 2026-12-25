@@ -11,7 +11,7 @@ import { repoIdentity } from "../distribution/multi-mac-policy.ts"
 import { run } from "../proc.ts"
 import type { OrderKind, OrderOutcome } from "./cloud-sessions.schema.ts"
 import { cloudAccount } from "./gate.ts"
-import { updateCloudRecord, type CloudRecord } from "./records.ts"
+import { settleOrder, startOrder, updateCloudRecord, type CloudRecord } from "./records.ts"
 import { cloudClone } from "./start.ts"
 
 const SEND_MS = 30_000
@@ -54,12 +54,12 @@ export const nudge = (repo: string, row: CloudRecord): string => sendText(repo, 
 
 // 추가 지시를 보낸다. 보내기 전에 기록하고 결과를 뒤에 채운다. 기록에는 본문을 남기지 않는다
 export function sendOrder(repo: string, row: CloudRecord, kind: OrderKind, text: string): SendResult {
-  const at = Date.now()
-  updateCloudRecord(repo, row.id, (entry) => void (entry.order = { kind, at, outcome: "unknown", result: INTERRUPTED }))
+  let at: number | undefined
+  updateCloudRecord(repo, row.id, (entry) => void (at = startOrder(entry, kind, INTERRUPTED, Date.now())))
   const sent = sendText(repo, row, `${ORDER_HEAD}\n\n${text}`)
   if (sent.outcome === "failed" && row.account === undefined) sent.result += ". 시작한 계정의 기록이 없어 지금 설정한 계정을 썼다"
   updateCloudRecord(repo, row.id, (entry) => {
-    if (entry.order?.at === at && entry.order.kind === kind) Object.assign(entry.order, sent)
+    if (at !== undefined) settleOrder(entry, at, sent)
   })
   return sent
 }

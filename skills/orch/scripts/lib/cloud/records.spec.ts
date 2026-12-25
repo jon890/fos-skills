@@ -1,10 +1,11 @@
 import assert from "node:assert/strict"
 import { readFileSync, writeFileSync } from "node:fs"
 import { join } from "node:path"
-import { afterEach, beforeEach } from "node:test"
+import { afterEach, beforeEach, describe } from "node:test"
 import { cloudRow, cloudSpec, cloudWorld, type CloudWorld } from "../../../tests/helpers/cloud-world.ts"
 import { test } from "../../../tests/helpers/lock-test.ts"
 import { savedText, saveText } from "../fs.ts"
+import type { OrderOutcome } from "./cloud-sessions.schema.ts"
 import {
   cloudFile,
   cloudRecords,
@@ -18,7 +19,10 @@ import {
   leftEnded,
   movePr,
   noteSyncedPr,
+  orderTimes,
   PR_GONE,
+  settleOrder,
+  startOrder,
   unfinishedClouds,
   updateCloudRecord,
   type CloudRecord,
@@ -135,7 +139,7 @@ test("시작 확인 칸이 없는 옛 기록을 그대로 읽고, 칸의 형식�
   Object.assign(filled, {
     branchHead: { sha: "abc", at: 1 },
     account: "id",
-    order: { kind: "main", at: 1, outcome: "sent", result: "글을 보냈다" },
+    order: { kind: "main", at: 2, outcome: "failed", result: "보내지 못했다", earlier: [1] },
     problems: { review: { head: "abc", count: 1, at: 1, outcome: "unknown", result: "", threads: ["T1"], unread: ["T2"], sentAt: { T1: 1 } } },
     passes: { ci: { head: "abc", at: 1, mark: "", why: "취소", unread: "이유" } },
     openCheckedAt: 1,
@@ -152,6 +156,7 @@ test("시작 확인 칸이 없는 옛 기록을 그대로 읽고, 칸의 형식�
     { account: 1 },
     { answered: [1] },
     { order: { kind: "main" } },
+    { order: { kind: "main", at: 2, outcome: "failed", result: "", earlier: ["1"] } },
     { problems: { ci: { count: 1 } } },
     { boardPr: "3" },
     { oldPr: { number: 3 } },
@@ -159,6 +164,61 @@ test("시작 확인 칸이 없는 옛 기록을 그대로 읽고, 칸의 형식�
     saveText(cloudFile(world.repo), JSON.stringify([{ ...old, ...broken }]))
     assert.throws(() => cloudRecords(world.repo), CloudRecordsError)
   }
+})
+
+describe("겹쳐 보낸 지시의 시각", () => {
+  type Step = { type: "start" | "end"; at: number }
+  // 단계마다, 남은 가장 늦은 시각이 실패로 확인되지 않은 지시 가운데 가장 늦은 것인지 본다. 보내는 중인 지시도 센다
+  function replay(steps: readonly Step[], outcomes: readonly OrderOutcome[], now: (index: number) => number): CloudRecord {
+    const row = cloudRow("a", "/repo")
+    const started: { at: number; failed: boolean }[] = []
+    for (const { type, at: index } of steps) {
+      if (type === "start") started[index] = { at: startOrder(row, "main", "", now(index)), failed: false }
+      else {
+        settleOrder(row, started[index].at, { outcome: outcomes[index], result: "" })
+        started[index].failed = outcomes[index] === "failed"
+      }
+      const alive = started.filter((one) => !one.failed).map((one) => one.at)
+      assert.equal(Math.max(0, ...orderTimes(row)), Math.max(0, ...alive), JSON.stringify({ steps, outcomes, type, index }))
+    }
+    return row
+  }
+  const start = (at: number): Step => ({ type: "start", at })
+  const end = (at: number): Step => ({ type: "end", at })
+
+  // 0 만 실제로 보냈고 1(A), 2(B), 3(C)은 모두 실패한다
+  for (const [name, steps] of [
+    ["셋이 겹침", [start(0), end(0), start(1), start(2), start(3), end(1), end(2), end(3)]],
+    ["A 가 실패한 뒤 C 를 시작", [start(0), end(0), start(1), start(2), end(1), start(3), end(2), end(3)]],
+  ] as const) {
+    test(`${name}: 모두 실패하면 실제로 보낸 첫 지시의 시각이 남는다`, () => {
+      const row = replay(steps, ["sent", "failed", "failed", "failed"], (index) => 100 + index)
+      assert.deepEqual(orderTimes(row), [100])
+    })
+  }
+
+  test("세 지시의 시작과 끝 순서와 결과를 어떻게 섞어도 실패하지 않은 가장 늦은 시각이 남고 목록이 늘지 않는다", () => {
+    const orders: Step[][] = []
+    const extend = (steps: Step[], next: number, open: number[]): void => {
+      if (next === 3 && open.length === 0) return void orders.push(steps)
+      if (next < 3) extend([...steps, start(next)], next + 1, [...open, next])
+      for (const at of open)
+        extend(
+          [...steps, end(at)],
+          next,
+          open.filter((one) => one !== at),
+        )
+    }
+    extend([], 0, [])
+    assert.equal(orders.length, 15)
+    const all: OrderOutcome[] = ["sent", "failed", "unknown"]
+    for (const steps of orders)
+      for (const a of all)
+        for (const b of all)
+          for (const c of all)
+            // 같은 밀리초에 시작한 지시도 가린다
+            for (const now of [(index: number) => 100 + index, () => 100]) assert.ok(orderTimes(replay(steps, [a, b, c], now)).length <= 1)
+  })
 })
 
 test("선택 칸이 하나도 없는 옛 기록과 모르는 칸은 읽은 그대로이고, 다른 칸을 고쳐 써도 남는다", () => {
