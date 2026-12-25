@@ -798,6 +798,91 @@ test("CI 대기 알림은 빠진 필수 체크와 끝나지 않은 체크를 구
   assert.match(sent[1].body, /끝나지 않았다\. 끝나지 않은 체크가 있다\n/)
 })
 
+// Draft 와 Ready 를 오가는 PR 의 CI 대기. minutes 는 지금까지 흐른 시간이다
+const waitingPr = (prAge = 0) => {
+  const start = Date.now()
+  let minutes = 0
+  mock.method(Date, "now", () => start + minutes * MINUTE)
+  seed({ state: "pr-open", pr: 3, launchedAt: start - prAge * MINUTE, prAt: start - prAge * MINUTE })
+  const running = (since: number) => ({ ...check(null, "lint"), startedAt: new Date(start + since * MINUTE).toISOString() })
+  return {
+    running,
+    at: async (when: number, isDraft: boolean, statusCheckRollup: unknown[] = []) => {
+      minutes = when
+      prs = [pr(3, { isDraft, statusCheckRollup })]
+      await run()
+      return kinds().length
+    },
+  }
+}
+const LIGHT = check("SUCCESS", "lint")
+
+test("Draft 에 필수 체크나 체크가 없는 것은 오래 지나도 CI 대기로 알리지 않는다", async () => {
+  const { at } = waitingPr()
+  for (const rollup of [[LIGHT], []]) for (const when of [0, 61, 300]) assert.equal(await at(when, true, rollup), 0)
+})
+
+test("Draft 에서 Ready 로 바뀐 PR 은 Ready 로 처음 본 때부터 60분을 재고, 루프가 다시 떠도 그 시각이 남는다", async () => {
+  const { at } = waitingPr()
+  assert.equal(await at(0, true, [LIGHT]), 0)
+  assert.equal(await at(90, false, [LIGHT]), 0, "Ready 로 바뀐 직후")
+  tick = 0
+  ci = undefined
+  assert.equal(await at(149, false, [LIGHT]), 0)
+  assert.equal(await at(150, false, [LIGHT]), 1)
+  assert.equal(await at(300, false, [LIGHT]), 1, "같은 상태에서는 되풀이하지 않는다")
+  assert.equal(sent[0].kind, "CLOUD-CI-WAIT")
+  assert.match(sent[0].body, /PR #3 을 Ready 로 본 지 60분이 지났는데 CI 가 끝나지 않았다\. 나타나지 않은 필수 체크: test\n/)
+})
+
+test("Ready 에서 Draft 로 돌아갔다가 다시 Ready 가 되면 마지막으로 Ready 가 된 때부터 잰다", async () => {
+  const { at } = waitingPr()
+  for (const [when, draft, count] of [
+    [0, true, 0],
+    [10, false, 0],
+    [50, true, 0],
+    [80, false, 0],
+    [139, false, 0],
+    [140, false, 1],
+  ] as const)
+    assert.equal(await at(when, draft, [LIGHT]), count, `${when}분`)
+})
+
+test("Draft 에 나타난 체크가 60분 넘게 돌면 필수 체크 이야기 없이 한 번 알리고, Ready 로 바뀐 뒤 다시 오래 걸리면 한 번 더 알린다", async () => {
+  const { at, running } = waitingPr()
+  assert.equal(await at(59, true, [running(0)]), 0)
+  assert.equal(await at(60, true, [running(0)]), 1)
+  assert.equal(await at(130, true, [running(0)]), 1)
+  assert.match(sent[0].body, /PR #3 은 Draft 이고, 나타난 체크가 60분이 지나도 끝나지 않았다\nhttps[\s\S]*다음: /)
+  assert.doesNotMatch(sent[0].body, /필수 체크/)
+  assert.equal(await at(140, false, [running(0)]), 1)
+  assert.equal(await at(200, false, [running(0)]), 2)
+  assert.equal(await at(300, false, [running(0)]), 2)
+  assert.deepEqual(kinds(), ["CLOUD-CI-WAIT", "CLOUD-CI-WAIT"])
+})
+
+test("Draft 를 연 지 오래됐어도 새 push 로 막 시작한 체크는 알리지 않고, 그 체크가 60분 넘게 돌면 알린다", async () => {
+  const { at, running } = waitingPr(300)
+  assert.equal(await at(5, true, [running(0)]), 0)
+  assert.equal(await at(60, true, [running(0)]), 1)
+  assert.match(sent[0].body, /나타난 체크가 60분이 지나도/)
+})
+
+test("시작 시각을 모르는 Draft 의 체크는 PR 을 찾은 때부터 잰다", async () => {
+  const { at } = waitingPr(59)
+  const queued = { ...check(null, "lint"), status: "QUEUED", startedAt: "0001-01-01T00:00:00Z" }
+  assert.equal(await at(0, true, [queued]), 0)
+  assert.equal(await at(1, true, [queued]), 1)
+})
+
+test("옛 버전이 Draft 에서 이미 알린 기록도 Ready 로 바뀐 뒤 오래 걸리면 알린다", async () => {
+  const { at } = waitingPr(100)
+  updateCloudRecord(world.repo, "a", (row) => void (row.notified.ciWait = true))
+  assert.equal(await at(0, true, [LIGHT]), 0)
+  assert.equal(await at(10, false, [LIGHT]), 0)
+  assert.equal(await at(70, false, [LIGHT]), 1)
+})
+
 // 첫 지시로 브랜치를 먼저 push 하게 한 작업
 const seedSignal = (minutes: number, edit: Partial<CloudRecord> = {}) => seed({ startSignal: true, launchedAt: Date.now() - minutes * MINUTE, ...edit })
 const edit = (change: (row: CloudRecord) => void, id = "a") => void updateCloudRecord(world.repo, id, change)

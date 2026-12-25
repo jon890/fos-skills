@@ -7,6 +7,8 @@
 //                                         없으면 닫힌 PR 까지 든 목록을 틱에 한 번 읽어 머지 시각과 상태를 믿는다. 목록을 읽지 못하면 끝내지 않고 다음 틱에 다시 본다
 //     CLOUD-PR-BASE                       세션이 지시한 base(지시서의 pr_base)와 다른 base 로 PR 을 열었다. 처음 볼 때 한 번이다. 그 뒤에 코디네이터가 바꾼 base 는 알리지 않고 기록만 고친다
 //     CLOUD-CI-WAIT                       PR 을 찾은 지 CI_WAIT_MS 가 지났는데 첫 CI 가 계속 대기 중이다(워크플로 승인 대기, 필수 체크 누락, 체크 없음). 한 번이다.
+//                                         Draft 였다가 Ready 가 된 PR 은 마지막으로 Ready 가 된 것을 처음 본 때(기록의 readyAt)부터 잰다. 필수 체크를 Ready 뒤에만 내는 저장소가 있다.
+//                                         그래서 Draft 에서는 필수 체크 누락과 체크 없음을 세지 않고, 나타난 체크가 CI_WAIT_MS 넘게 돌 때만 보낸다. Draft 에서 보냈어도 Ready 가 되면 한 번 더 보낼 수 있다.
 //                                         그 뒤 CI 가 끝나면 CLOUD-PR-CI 도 보낸다. 필수 체크 규칙을 읽지 못한 틱은 판단하지 않는다
 //     CLOUD-QUIET                         시작한 지 QUIET_MS 가 지났는데 원격에 지시서의 브랜치도 PR 도 없다. 한 번이고, 멈췄다고 단정하지 않는다.
 //                                         브랜치를 볼 작업이 있으면 어느 틱이든 기준 브랜치와 함께 직접 fetch 한다. 정리의 fetch 는 실패했는지 알 수 없어,
@@ -63,7 +65,8 @@ import { INTERRUPTED, nudge, resend, sendOrder } from "../../lib/cloud/resend.ts
 import { ConfigError } from "../../lib/config.ts"
 import { sendNotice } from "../../lib/coordinator/run-notice.ts"
 import { isObject } from "../../core/json.ts"
-import type { CiCheck } from "../../core/checks.ts"
+import { currentChecks, type CiCheck } from "../../core/checks.ts"
+import { ciRunning } from "../../core/stuck-prs.ts"
 import { git } from "../../lib/git.ts"
 import { github } from "../../lib/github/port.ts"
 import { outside } from "../../lib/github/outside.ts"
@@ -83,7 +86,7 @@ import { log, oneLine, type OwnPr } from "./shared.ts"
 const RECHECK_MS = 60 * 60_000
 // 브랜치도 PR 도 없는 작업을 알리기까지의 시간. PR 이 없을 때의 기한(cloud.deadline_min)보다 이르다
 const QUIET_MS = 30 * 60_000
-// PR 을 찾은 뒤 첫 CI 가 끝나기를 기다리는 시간
+// PR 을 찾거나 Ready 가 된 뒤 첫 CI 가 끝나기를 기다리는 시간. Draft 에서는 체크 하나가 도는 시간이다
 const CI_WAIT_MS = 60 * 60_000
 // 다시 시도를 다 쓰고 알린 작업 때문에 fetch 하는 간격. 네트워크가 나쁘면 fetch 하나가 1분까지 틱을 잡는다
 const USED_UP_FETCH_MS = 10 * 60_000
@@ -186,6 +189,7 @@ export async function sendCloudNotices(ctx: CloudPlace, state: CloudPrs, deliver
       return
     }
     noteBase(row, pr)
+    noteDraft(row, pr)
     const entry = state.ci?.[String(pr.number)]
     if (!entry || entry.head !== pr.head) return
     if (entry.state === "passed" && !state.ciStale.has(pr.number)) solved(repo, row, "ci")
@@ -220,8 +224,36 @@ export async function sendCloudNotices(ctx: CloudPlace, state: CloudPrs, deliver
     else if (ci.state !== "pending") ciNotice(row, pr.number, pr.url, ci, pr.draft ? "draft" : "open")
     else if (!row.notified.ciWait && !state.ciStale.has(pr.number)) ciWait(row, pr)
   }
+  // Draft 에서 Ready 로 바뀐 것을 처음 본 시각을 적는다. 첫 CI 결과를 알린 뒤에는 쓸 일이 없어 적지 않는다
+  const noteDraft = (row: CloudRecord, pr: OwnPr): void => {
+    if (row.notified.ci || (pr.draft ? row.readyAt === null : row.readyAt !== null)) return
+    const edit = (entry: CloudRecord): void => {
+      entry.readyAt = pr.draft ? null : now
+      // Ready 에서 도는 CI 는 Draft 에서 알린 것과 다르다
+      if (!pr.draft) delete entry.notified.ciWait
+    }
+    edit(row)
+    updateCloudRecord(repo, row.id, edit)
+  }
+  // Draft 의 체크는 새 push 로 막 시작했을 수 있어 체크가 시작한 때부터 잰다. 시작 시각을 모르면 PR 을 찾은 때부터 잰다
+  const draftWait = (row: CloudRecord, pr: OwnPr, found: number): void => {
+    const running = currentChecks(pr.rollup, pr.head).filter((check) => ciRunning([check], pr.head))
+    if (running.length === 0) return
+    const since = Math.min(...running.map((check) => Math.max(found, Date.parse(String(check.startedAt)) || 0)))
+    const minutes = Math.floor((now - since) / 60_000)
+    if (minutes * 60_000 < CI_WAIT_MS) return
+    send(
+      row,
+      "ciWait",
+      "CLOUD-CI-WAIT",
+      `PR #${pr.number} 은 Draft 이고, 나타난 체크가 ${minutes}분이 지나도 끝나지 않았다\n${pr.url}\n다음: PR 의 Checks 와 저장소의 Actions 화면에서 승인을 기다리거나 멈춘 실행이 있는지 본다`,
+      pr.number,
+    )
+  }
   const ciWait = (row: CloudRecord, pr: OwnPr): void => {
-    const minutes = Math.floor((now - (row.prAt ?? row.launchedAt ?? row.startedAt)) / 60_000)
+    const found = row.prAt ?? row.launchedAt ?? row.startedAt
+    if (pr.draft) return draftWait(row, pr, found)
+    const minutes = Math.floor((now - Math.max(found, row.readyAt ?? 0)) / 60_000)
     if (minutes * 60_000 < CI_WAIT_MS) return
     const required = state.ciNames?.get(pr.number) ?? []
     const { checks } = ciState(pr.rollup, required, pr.head, ctx.allowNoChecks)
@@ -231,7 +263,7 @@ export async function sendCloudNotices(ctx: CloudPlace, state: CloudPrs, deliver
       row,
       "ciWait",
       "CLOUD-CI-WAIT",
-      `PR #${pr.number} 을 찾은 지 ${minutes}분이 지났는데 CI 가 끝나지 않았다. ${why}\n${pr.url}\n다음: PR 의 Checks 와 저장소의 Actions 화면에서 승인을 기다리는 실행, 빠진 필수 체크, 시작하지 않은 워크플로가 있는지 본다`,
+      `PR #${pr.number} 을 ${row.readyAt ? "Ready 로 본" : "찾은"} 지 ${minutes}분이 지났는데 CI 가 끝나지 않았다. ${why}\n${pr.url}\n다음: PR 의 Checks 와 저장소의 Actions 화면에서 승인을 기다리는 실행, 빠진 필수 체크, 시작하지 않은 워크플로가 있는지 본다`,
       pr.number,
     )
   }
