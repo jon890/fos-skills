@@ -5,7 +5,7 @@
 // 그 밖의 글에서 설정을 짐작하지 않는다. 설정을 다르게 적었을 수 있는 줄은 unsure 로 내고, 부르는 쪽이 삭제를 막는다.
 // 말없이 넘기면 설정이 있는 서버를 설정 없는 서버로 다루고, 설정이 지키던 것이 정리 후보가 된다.
 // `.md` 파일을 가리키는 줄과 "서버 설정", "오버레이" 를 말하며 파일을 가리키는 줄이 그 대상이다.
-// 가리킨 파일을 모두 읽었고 설정 항목이 없을 때만 넘긴다. 파일을 가리키지 않는 설명은 보지 않는다.
+// 가리킨 파일을 모두 읽었고 설정 항목도 다른 파일을 가리키는 말도 없을 때만 넘긴다. 파일을 가리키지 않는 설명은 보지 않는다.
 
 import { readFileSync } from "node:fs"
 import { TOP } from "./server_config.ts"
@@ -31,31 +31,40 @@ function pointed(line: string): string[][] {
   return [...files, ...paths.filter((path) => !/\.md\b/i.test(path)).map((path) => [path])]
 }
 
-// 확인하지 못한 글이다. NUL 은 UTF-16 처럼 다른 인코딩이고, 다른 파일이나 설정을 말하면 그쪽에 진짜 설정이 있을 수 있다
-const ELSEWHERE = /\0|\.md(?![\w-])|서버\s*설정|오버레이/i
+// 눈에 같아 보이는 글로 맞춘다. 보이지 않는 글자를 빼고 자모로 풀린 한글(NFD)을 모은다. 이모지에 붙는 U+FE0F 는 흔해 그대로 둔다.
+// 막을지 볼 때만 쓴다. 맞춘 줄로 설정을 등록하면 적힌 것과 다른 경로를 연다
+const plain = (text: string): string => text.replace(/(?!\uFE0F)\p{Default_Ignorable_Code_Point}/gu, "").normalize("NFC")
+
+// 확인하지 못한 글이다. NUL 과 U+FFFD 는 UTF-8 이 아닌 글이고, 다른 파일이나 설정을 말하면 그쪽에 진짜 설정이 있을 수 있다
+const ELSEWHERE = /[\0\uFFFD]|\.md(?![\w-])|서버\s*설정|오버레이/i
 
 // 읽었고 설정 항목이 없다고 확인한 파일인지
 function harmless(candidates: string[]): boolean {
   for (const path of candidates)
     try {
       const text = readFileSync(path, "utf8")
-      return Boolean(text.trim()) && ![JSON_VALUE, ITEM, ELSEWHERE].some((re) => re.test(text))
+      // 글자를 빼면 옆 글자에 붙어 안 보이는 것도 있어 원래 글도 본다
+      return Boolean(text.trim()) && ![JSON_VALUE, ITEM, ELSEWHERE].some((re) => re.test(text) || re.test(plain(text)))
     } catch {
       continue
     }
   return false
 }
 
+export const lineAt = (text: string, index: number): number => text.slice(0, index).split("\n").length
+export const codeOf = (char: string): string => `U+${char.codePointAt(0)!.toString(16).toUpperCase().padStart(4, "0")}`
+
 // paths 는 등록된 설정 파일, unsure 는 설정인지 확인하지 못한 줄이다. `~/` 는 이 컴퓨터의 홈으로 푼다
-// 자모로 풀린 한글(NFD)과 폭 없는 공백은 눈으로 구별되지 않으므로 맞춘 뒤 찾는다. 경로도 바뀌어 파일을 못 읽으면 부르는 쪽이 막는다
 export function configFiles(raw: string, home: string): { paths: string[]; unsure: string[] } {
-  const text = raw.normalize("NFC").replaceAll("\u200B", "")
+  const text = raw.replace(/^\uFEFF/, "")
   const full = (path: string): string => path.replace(/^~(?=\/)/, home)
   const paths = new Set<string>()
   const unsure = new Set<string>()
-  const json = JSON_VALUE.exec(text)
-  if (json) unsure.add(`${text.slice(0, json.index).split("\n").length}번째 줄부터 적힌 JSON 값`)
-  for (const line of text.split(/\r?\n/)) {
+  for (const body of [text, plain(text)]) {
+    const json = JSON_VALUE.exec(body)
+    if (json) unsure.add(`${lineAt(body, json.index)}번째 줄부터 적힌 JSON 값`)
+  }
+  for (const [n, line] of text.split(/\r?\n/).entries()) {
     const value = SETTING.exec(line)?.[1]
     // 백틱이나 따옴표로 감쌌으면 그 안, 아니면 줄 끝까지가 경로다
     const path = value && (/^(["'`])(.+?)\1/.exec(value)?.[2] ?? value).trim()
@@ -64,6 +73,11 @@ export function configFiles(raw: string, home: string): { paths: string[]; unsur
     const rest = listed ? line.replace(listed, "") : line
     const wrong = !listed && value !== undefined && (STRICT.test(line) || /^(?:[$~]|\.{1,2}\/|\S*\/\S*$)/.test(path!))
     if (wrong || !pointed(rest).every((files) => harmless(files.map(full)))) unsure.add(line.trim())
+    const same = plain(rest)
+    if (same !== rest && (NAMED.test(same) || /\.md(?![\w-])/i.test(same))) {
+      const odd = [...rest].find((char, at) => char !== [...same][at])!
+      unsure.add(`${n + 1}번째 줄의 보이지 않거나 풀어 쓴 글자 ${codeOf(odd)} 를 지우거나 줄을 새로 적는다`)
+    }
   }
   return { paths: [...paths], unsure: [...unsure] }
 }

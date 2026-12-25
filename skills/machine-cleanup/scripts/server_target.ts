@@ -29,7 +29,7 @@ import { homedir } from "node:os"
 import { parseArgs } from "node:util"
 import { isMain, write } from "./io.ts"
 import { findOverlay, moveHint } from "./overlay_path.ts"
-import { configFiles } from "./lib/config_pointers.ts"
+import { codeOf, configFiles, lineAt } from "./lib/config_pointers.ts"
 import { endpointOf, parseKeys, sameServer, type Reached } from "./lib/same_server.ts"
 import { ConfigError, duplicateKey, isHostName, isObj, namesReadable, validate, type Json } from "./lib/server_config.ts"
 import { probe, type Probe } from "./lib/server_probe.ts"
@@ -68,7 +68,7 @@ const problemOf = (value: Json): string => {
 const unsureLine = (line: string): Entry => ({
   path: "개인 오버레이",
   names: null,
-  error: `설정인지 확인하지 못한 곳이 있다(${line}). 설정이면 "서버 설정: <절대 경로>" 한 줄로 적고, 아니면 지운다. "서버 설정:" 으로 시작하지 않는 줄은 파일 이름과 경로만 지워도 된다`,
+  error: `설정인지 확인하지 못한 곳이 있다(${line}). 설정이면 "서버 설정: <절대 경로>" 한 줄로 새로 적고, 아니면 지운다. U+ 로 알린 글자가 없고 "서버 설정:" 으로 시작하지 않는 줄은 파일 이름과 경로만 지워도 된다`,
 })
 
 function readEntry(path: string): Entry {
@@ -92,7 +92,11 @@ export function registered(home: string): Registered {
   if ("moveTo" in found) return { error: moveHint(found) }
   const text = readFileSync(found.path, "utf8")
   // UTF-16 은 글자 사이에 NUL 이 끼고, 다른 인코딩은 읽지 못한 글자가 U+FFFD 가 된다. 어느 줄도 설정 줄로 보이지 않는다
-  if (/[\0\uFFFD]/.test(text)) return { error: `개인 오버레이를 읽지 못했다: ${found.path}. UTF-8 로 다시 저장한다` }
+  const broken = /[\0\uFFFD]/.exec(text)
+  if (broken)
+    return {
+      error: `개인 오버레이를 읽지 못했다: ${found.path}. ${lineAt(text, broken.index)}번째 줄에 읽지 못한 글자(${codeOf(broken[0])})가 있다. 다른 인코딩이면 UTF-8 로 다시 저장하고, 이미 UTF-8 이면 그 글자를 고치거나 지운다`,
+    }
   return configFiles(text, home)
 }
 

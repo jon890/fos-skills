@@ -156,7 +156,7 @@ describe("server_target 명령", () => {
       for (const body of ['```json\n{ "host": "web" }\n```\n', '```json\n{ "hots": "web" }\n```\n', null]) {
         const r = await lookup(overlay, body)
         assert.deepEqual([r.code, r.state], [3, "error"], `${overlay} ${body}`)
-        assert.match(r.stderr, /설정인지 확인하지 못한 곳이 있다\(.*설정이면 "서버 설정: <절대 경로>" 한 줄로 적고/, overlay)
+        assert.match(r.stderr, /설정인지 확인하지 못한 곳이 있다\(.*설정이면 "서버 설정: <절대 경로>" 한 줄로 새로 적고/, overlay)
       }
   })
 
@@ -213,7 +213,7 @@ describe("server_target 명령", () => {
     ]) {
       const r = await lookup(line, null)
       assert.equal(r.code, 3, line)
-      assert.match(r.stderr, /아니면 지운다\. "서버 설정:" 으로 시작하지 않는 줄은 파일 이름과 경로만 지워도 된다/)
+      assert.match(r.stderr, /아니면 지운다\. U\+ 로 알린 글자가 없고 "서버 설정:" 으로 시작하지 않는 줄은 파일 이름과 경로만 지워도 된다/)
       assert.equal((await lookup(line.replace(path, ""), null)).code, 0, line)
     }
     assert.deepEqual(configFiles("- `${WORK:-/tmp}` 는 뺀다", "/h").unsure, [])
@@ -259,35 +259,65 @@ describe("server_target 명령", () => {
     return { code: r.code, state: f.json("target.json").state, stderr: r.stderr }
   }
 
-  test("개인 오버레이가 UTF-16 이나 EUC-KR 로 저장됐으면 설정 없음으로 넘기지 않고, UTF-8 로 다시 저장하라고 알리고 막는다(REQ3)", async () => {
-    const utf16 = (text: string): Buffer => Buffer.from(`\uFEFF${text}`, "utf16le")
-    const eucKr = (text: string): Buffer => Buffer.concat([Buffer.from([0xbc, 0xad, 0xb9, 0xf6, 0x20, 0xbc, 0xb3, 0xc1, 0xa4]), Buffer.from(text.slice(text.indexOf(":")))])
-    for (const save of [utf16, (text: string) => utf16(text).swap16(), eucKr]) {
+  const utf16 = (text: string): Buffer => Buffer.from(`\uFEFF${text}`, "utf16le")
+  // EUC-KR 의 "서버 설정" 뒤에 나머지 글을 붙인다
+  const eucKr = (text: string): Buffer => Buffer.concat([Buffer.from([0xbc, 0xad, 0xb9, 0xf6, 0x20, 0xbc, 0xb3, 0xc1, 0xa4]), Buffer.from(text.slice(text.indexOf(":")))])
+
+  test("개인 오버레이가 UTF-16 이나 EUC-KR 로 저장됐거나 깨진 글자가 있으면 막고, 몇 번째 줄을 어떻게 고칠지 알린다(REQ3)", async () => {
+    for (const [save, where] of [
+      [utf16, "1번째 줄에 읽지 못한 글자(U+FFFD)"],
+      [(text: string) => utf16(text).swap16(), "1번째 줄에 읽지 못한 글자(U+FFFD)"],
+      [(text: string) => utf16(text).subarray(2), "1번째 줄에 읽지 못한 글자(U+0000)"],
+      [eucKr, "1번째 줄에 읽지 못한 글자(U+FFFD)"],
+      [(text: string) => `${text}- 깨진 이름 \uFFFD.txt`, "3번째 줄에 읽지 못한 글자(U+FFFD)"],
+    ] as const) {
       const r = await savedAs(save)
-      assert.deepEqual([r.code, r.state], [3, "error"])
-      assert.match(r.stderr, /machine-cleanup\.md.*UTF-8 로 다시 저장한다/)
+      assert.deepEqual([r.code, r.state], [3, "error"], where)
+      assert.ok(r.stderr.includes(where), r.stderr)
+      assert.match(r.stderr, /UTF-8 로 다시 저장하고, 이미 UTF-8 이면 그 글자를 고치거나 지운다/)
     }
+    assert.equal((await savedAs((text) => `${text}- 깨진 이름 .txt`)).code, 0, "안내대로 글자를 지우면 풀린다")
   })
 
-  test("개인 오버레이의 한글이 자모로 풀려(NFD) 저장돼도 설정 줄을 읽는다(REQ3)", async () => {
-    assert.deepEqual((({ code, state }) => [code, state])(await savedAs((text) => text.normalize("NFD"))), [0, "ok"])
-  })
-
-  test("설정 줄에 폭 없는 공백이 끼어 있어도 읽는다(REQ3)", async () => {
-    for (const [from, to] of [
-      ["서버 설정", "서버\u200B 설정"],
-      ["서버 설정", "서\u200B버 설\u200B정"],
-      ["설정: ", "설정\u200B: \u200B"],
-    ])
-      assert.deepEqual((({ code, state }) => [code, state])(await savedAs((text) => text.replace(from, to))), [0, "ok"], JSON.stringify(to))
-  })
-
-  test("글자를 맞춘 경로로 설정 파일을 읽지 못하면 설정 없음으로 넘기지 않고 막는다(REQ3)", async () => {
-    const r = await savedAs((text) => text, "w\u200Beb.conf")
+  test("개인 오버레이의 한글이 자모로 풀려(NFD) 저장됐으면 설정 없음으로 넘기지 않고, 막고 고칠 줄을 알린다(REQ3)", async () => {
+    const r = await savedAs((text) => text.normalize("NFD"))
     assert.deepEqual([r.code, r.state], [3, "error"])
-    assert.match(r.stderr, /web\.conf: 파일을 읽지 못했다\(ENOENT\)/)
-    // 파일 시스템에 따라 같은 파일로 찾거나 못 찾는다. 어느 쪽이든 설정 없음은 아니다
-    assert.notEqual((await savedAs((text) => text, "웹.conf".normalize("NFD"))).state, "none")
+    assert.match(r.stderr, /2번째 줄의 보이지 않거나 풀어 쓴 글자 U\+1109 를 지우거나 줄을 새로 적는다/)
+  })
+
+  test("설정 줄에 폭 없는 공백 같은 보이지 않는 글자가 끼었으면 그 글자를 알리고 막는다(REQ3)", async () => {
+    for (const code of [0x200b, 0x200c, 0x200d, 0x200e, 0x2060, 0x00ad, 0x3164]) {
+      const r = await savedAs((text) => text.replace("서버 설정", `서버${String.fromCodePoint(code)} 설정`))
+      assert.deepEqual([r.code, r.state], [3, "error"], code.toString(16))
+      assert.ok(r.stderr.includes(`2번째 줄의 보이지 않거나 풀어 쓴 글자 U+${code.toString(16).toUpperCase().padStart(4, "0")}`), r.stderr)
+    }
+    // 글자를 지우면 경로가 옆 글자에 붙는 줄
+    for (const line of ["web 서버 설정\u200B/P/web.conf", "web: /P/web.md\u200Bweb server", "서버 설정: `/P/a.conf` (웹)\u200B"]) assert.notDeepEqual(configFiles(line, "/h").unsure, [], line)
+  })
+
+  test("흔한 이모지와 파일 맨 앞의 BOM, 설정과 무관한 줄의 보이지 않는 글자는 막지 않고, 설정 파일의 이름은 적힌 글자 그대로 연다(REQ3)", async () => {
+    for (const save of [
+      (text: string) => `\uFEFF${text}`,
+      (text: string) => `\uFEFF${text.slice(text.indexOf("서버"))}`,
+      (text: string) => `${text}- ⚠️ 이 오버레이는 웹 서버용이다\n- 앱\u200B A 는 빼기\n- ${"다운로드 폴더".normalize("NFD")}는 빼기\n`,
+    ])
+      assert.equal((await savedAs(save)).state, "ok")
+    assert.deepEqual(configFiles(`\uFEFF⚠️ 이 오버레이는 웹 서버용이다\n- 앱\u200B A 는 빼기\n서버 설정: /P/${"웹".normalize("NFD")}.conf`, "/h"), {
+      paths: [`/P/${"웹".normalize("NFD")}.conf`],
+      unsure: [],
+    })
+    for (const name of ["w\u200Beb.conf", "웹.conf".normalize("NFD")]) assert.equal((await savedAs((text) => text, name)).state, "ok", name)
+  })
+
+  test("가리킨 목록 파일의 저장 방식이 다르거나 보이지 않는 글자가 끼어도 무관한 문서로 보지 않는다(REQ3)", async () => {
+    const list = "웹 서버 설정: /P/web.conf\n"
+    for (const body of ["웹: /P/web.md\u200Bweb server\n", list.normalize("NFD"), list.replace("서버", "서버\u2060"), eucKr(list), utf16(list)]) {
+      const f = new Flow()
+      const file = write(f.file("list.md"), "")
+      writeFileSync(file, body)
+      f.overlay(`목록: ${file}`)
+      assert.equal((await f.target()).code, 3, JSON.stringify(body))
+    }
   })
 
   test("known_hosts 의 키로 같은 서버인 것을 알고, 서버의 키 파일과 어긋나면 모름으로 막는다(REQ3)", async () => {
