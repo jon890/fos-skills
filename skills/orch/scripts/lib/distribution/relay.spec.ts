@@ -146,7 +146,7 @@ test("갔는지 모르는 답의 worker 가 끝난 뒤 주 Run 이 바뀌어도 
 })
 
 test("갔는지 모르는 답은 주 Run 이 바뀌어 다시 알릴 때도 화면을 먼저 확인하라고 한다", async () => {
-  const { w, state, tick } = await answered()
+  const { state, tick } = await answered()
   state.reply = LOST[0][1]
   await tick("run_b", 1)
   const again = await tick("run_b2", 2)
@@ -159,7 +159,7 @@ test("갔는지 모르는 답은 주 Run 이 바뀌어 다시 알릴 때도 화�
 })
 
 test("거절돼 알린 답을 다시 보내다 갔는지 모르게 되면 확인하라고 새로 알리고 멈춘다", async () => {
-  const { w, state, tick } = await answered()
+  const { state, tick } = await answered()
   state.reply = () => failed("send_failed", "거절")
   assert.match((await tick("run_b", 1))[0].text, /다음 틱부터 알림 없이 다시 전한다/)
   state.reply = LOST[0][1]
