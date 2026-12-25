@@ -579,6 +579,15 @@ const ANSWERS = [
 for (const [state, over, said] of ANSWERS) {
   // 고쳐 달라는 답은 고칠 때까지 회차마다 알린다
   const later = (lines: string[]) => (state === "revise" ? assert.match(lines.join("\n"), said) : assert.deepEqual(lines, []))
+  // 카드 기록이 지워진 뒤의 두 회차. 거절과 취소는 이미 할 일을 알렸고, 고쳐 달라는 답은 아직 알리지 않아 한 번 알린다
+  const afterErased = async (tick: () => Promise<string[]>) => {
+    const next = await tick()
+    if (state === "revise") {
+      assert.equal(next.length, 1, next.join("\n"))
+      assert.match(next[0], /^KNOWLEDGE-PUBLIC-CLOSED \S+ v1 카드 기록이 없다\. 사용자가 카드 v1 에 답했지만 그 내용을 알 수 없다\. .* 다음: orch knowledge public /)
+    } else assert.deepEqual(next, [])
+    assert.deepEqual(await tick(), [])
+  }
 
   test(`어긋난 카드를 새로 올리기 전에 ${state} 로 답하면 새 카드를 올리지 않는다`, async () => {
     const t = await openCard()
@@ -590,6 +599,7 @@ for (const [state, over, said] of ANSWERS) {
     // 닫힌 카드는 7일 뒤 지워진다
     t.card.approval = null
     assert.deepEqual(await t.tick(), [])
+    await afterErased(t.tick)
     assert.equal(t.card.adds, 1)
   })
 
@@ -614,6 +624,7 @@ for (const [state, over, said] of ANSWERS) {
     // 카드의 기록이 지워져도 다시 올리지 않는다
     t.card.approval = null
     assert.deepEqual(await t.tick(), [])
+    await afterErased(t.tick)
     assert.equal(t.card.adds, 1)
   })
 
@@ -641,6 +652,17 @@ for (const [state, over, said] of ANSWERS) {
     assert.equal(t.card.adds, 2)
   })
 }
+
+test("새 카드로 바꿀 차례에 카드 기록이 지워지면 이유와 할 일을 한 번 알리고 새 카드를 올리지 않는다", async () => {
+  const t = await openCard()
+  t.tamper()
+  await t.tick()
+  t.card.approval = null
+  const log = [...(await t.tick()), ...(await t.tick()), ...(await t.tick()), ...(await t.tick())]
+  assert.equal(log.length, 1, log.join("\n"))
+  assert.match(log[0], /^KNOWLEDGE-PUBLIC-CLOSED \S+ v1 카드 기록이 없다\. 사용자의 답을 알 수 없다\. 새 카드를 올리지 않는다\. 다음: orch knowledge public --bundle \S+ --edit /)
+  assert.equal(t.card.adds, 1)
+})
 
 test("거절 신호를 보내지 못해 답이 되돌려지면 새 카드를 다시 올린다", async () => {
   const t = await openCard()

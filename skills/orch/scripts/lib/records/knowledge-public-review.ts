@@ -285,8 +285,9 @@ export function previewMarkdown(draft: Draft): string {
 
 // 원고 버전마다 새 카드를 올렸는지와, 할 일을 이미 알린 카드(`<카드 버전> <이유>`). 원고에 함께 저장해 새 버전이 되면 사라진다.
 // answered 는 새 카드를 올리기 전에 사용자가 답한 카드의 버전이다. 카드 기록이 지워져도 답했다는 것을 안다.
+// missed 는 새 카드로 바꿀 차례에 카드 기록이 없는 것을 한 회차 봤다는 표시다.
 // 옛 기록에는 없다. 없으면 올린 적도 알린 적도 없는 것이다
-type CardNotes = { reissued?: boolean; told?: string; answered?: number }
+type CardNotes = { reissued?: boolean; told?: string; answered?: number; missed?: boolean }
 const notesOf = (draft: Draft): Draft & CardNotes => draft
 
 // 원고와 어긋나 새로 올릴 카드인지. 미리보기 해시를 비워 두어, 새 카드를 올리기 전에 옛 카드가 승인돼도 원고와 맞지 않는다
@@ -648,11 +649,18 @@ function mismatched(ctx: TickContext, key: string, draft: Draft, card: Approval,
 }
 
 // 카드를 올렸는데 승인 파일에 그 기록이 없다. 답을 알 수 없어 새 카드를 올리지 않으므로, 할 일을 알리지 않으면 이 묶음은 까닭 없이 멈춘 것으로 보인다.
-// 닫힌 카드는 7일 뒤 지워진다. 그 전에 할 일을 알렸으면 되풀이하지 않는다. 새로 올릴 차례(isVoid)인 카드는 아직 알리지 않는다
+// 닫힌 카드는 7일 뒤 지워진다. 그 전에 할 일을 알렸으면 되풀이하지 않는다. 새로 올릴 차례(isVoid)인 카드는 다음 회차에도 기록이 없으면 알린다
 function missing(ctx: TickContext, key: string, draft: Draft, card: NonNullable<Draft["card"]>): ApprovalStep {
   const why = "카드 기록이 없다"
-  if (isVoid(card) || notesOf(draft).told !== undefined) return { action: "wait", why }
-  return tellMark(ctx, key, draft, card, `${why}. 사용자의 답을 알 수 없다`, `${card.version} missing`)
+  const { told, answered, missed } = notesOf(draft)
+  if (told !== undefined) return { action: "wait", why }
+  if (isVoid(card) && !missed) {
+    note(ctx, key, draft, { missed: true })
+    return { action: "wait", why }
+  }
+  // 새 카드를 올리기 전에 온 답은 적어 두므로, 답했다는 것은 안다
+  const lost = answered === undefined ? "사용자의 답을 알 수 없다" : `사용자가 카드 v${answered} 에 답했지만 그 내용을 알 수 없다`
+  return tellMark(ctx, key, draft, card, `${why}. ${lost}`, `${card.version} missing`)
 }
 
 // 새 카드를 올리지 않는 이유와 할 일. 같은 카드의 같은 이유는 한 번만 알린다
