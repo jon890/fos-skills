@@ -13,7 +13,7 @@ import { readLaunch, recordLaunch } from "../lib/launch/launched.ts"
 import { withRun } from "../lib/proc.ts"
 import type { RunOptions, RunResult } from "../lib/proc.ts"
 import { repoGit, repoTop } from "../../tests/helpers/repo-git.ts"
-import { moveWorkers, notifyOldWorkers, oldWorkerReports, pendingRuns, settlePending, writePending } from "./takeover.ts"
+import { announce, coordinatorActivity, judgeActivity, moveWorkers, notifyMoved, notifyOldWorkers, oldWorkerReports, pendingRuns, settlePending, writePending } from "./takeover.ts"
 
 const out = (value: unknown, code = 0): RunResult => ({ code, stdout: `${JSON.stringify(value)}\n`, stderr: "", timedOut: false })
 // 가짜가 모르는 명령. 테스트마다 비었는지 본다
@@ -24,8 +24,13 @@ const refuse = (argv: string[]): RunResult => (refused.push(argv), { code: 127, 
 
 // orca.json 의 상태로 답하는 가짜 orca. 받은 인자는 calls 에 남긴다
 let orcaCalls: string[][] = []
+// 테스트가 바꿔 끼운 답. 하위 명령 이름(`orca <묶음> <이름>` 의 이름, 도움말은 "help")마다 하나다
+let answers: Record<string, RunResult> = {}
+const offline = out({ ok: false, error: { code: "x", message: "offline" } }, 1)
 function fakeOrca(argv: string[]): RunResult {
   orcaCalls.push(argv)
+  const answer = answers[argv.includes("--help") ? "help" : argv[1]]
+  if (answer) return answer
   const st = JSON.parse(readFileSync(join(tmp, "orca.json"), "utf8"))
   const value = (flag: string) => argv[argv.indexOf(flag) + 1]
   if (argv[0] === "terminal" && argv[1] === "list") return out({ ok: true, result: { terminals: st.terminals } })
@@ -75,6 +80,7 @@ beforeEach(() => {
   process.env.GIT_CEILING_DIRECTORIES = tmp
   process.env.ORCA = join(tmp, "orca")
   orcaCalls = []
+  answers = {}
   refused = []
   worktrees = "ok"
   delete process.env.ORCH_DIR
@@ -98,6 +104,17 @@ const row = (dispatch: string, path: string, handle: string): Json => ({
 
 function calls(): string[][] {
   return orcaCalls
+}
+
+// 이름이 name 인 orca 호출. 도움말 조회는 뺀다
+const called = (name: string) => orcaCalls.filter((argv) => argv[1] === name && !argv.includes("--help"))
+
+// scene() 이 만든 orca.json 을 고친다
+function editOrca(edit: (state: Json) => void): void {
+  const file = join(tmp, "orca.json")
+  const state = JSON.parse(readFileSync(file, "utf8"))
+  edit(state)
+  writeFileSync(file, JSON.stringify(state))
 }
 
 function scene(): string {
@@ -313,5 +330,304 @@ test(
     assert.deepEqual(oldWorkerReports(repo).errors, ["OLD-RUN-READ-FAIL worktrees fatal: 잠깐 읽지 못함"])
     worktrees = "ok"
     assert.equal(moveWorkers(repo, pendingRuns(repo), "r_new").lines[0], "WORKER-MOVED h1 d1 new_h1")
+  }),
+)
+
+test(
+  "넘겨받는 Run 자신의 worker 는 옮길 목록에 들어 있어도 끊지 않는다",
+  world(() => {
+    scene()
+    assert.deepEqual(moveWorkers(repo, ["r_old"], "r_old"), { lines: [], remaining: [], workers: {} })
+    assert.deepEqual(called("worker-abandon"), [])
+  }),
+)
+
+test(
+  "옮길 Run 이 없으면 터미널 목록을 읽지 못해도 실패로 알리지 않는다",
+  world(() => {
+    scene()
+    answers.list = offline
+    assert.deepEqual(moveWorkers(repo, [], "r_new"), { lines: [], remaining: [], workers: {} })
+  }),
+)
+
+test(
+  "터미널 목록을 읽지 못하면 worker 를 끊지 않고 넘겨받는 Run 을 뺀 모두를 남긴다",
+  world(() => {
+    scene()
+    answers.list = offline
+    const moved = moveWorkers(repo, ["r_old", "r_new"], "r_new")
+    assert.match(moved.lines[0], /^WORKER-LIST-FAIL terminals /)
+    assert.deepEqual(moved.remaining, ["r_old"])
+    assert.deepEqual(called("worker-abandon"), [])
+  }),
+)
+
+test(
+  "dispatch id 를 읽지 못한 행은 건너뛰고, 워크트리를 읽지 못한 행은 지금 폴더의 worker 로 보지 않는다",
+  world(() => {
+    const a = scene()
+    editOrca((state) => {
+      state.workers.r_old = [{ ...row("", a, "h1"), dispatchId: 5 }, row("", a, "h1"), { ...row("d5", a, "h1"), resource: {} }]
+    })
+    const cwd = process.cwd()
+    process.chdir(a)
+    try {
+      assert.deepEqual(moveWorkers(repo, ["r_old"], "r_new").lines, ["WORKER-OTHER-REPO h1 d5 -"])
+    } finally {
+      process.chdir(cwd)
+    }
+    assert.deepEqual(called("worker-abandon"), [])
+  }),
+)
+
+test(
+  "에이전트가 없거나 끊긴 터미널의 worker 는 끊지 않고 남긴다",
+  world(() => {
+    for (const terminal of [{ handle: "h1" }, { handle: "h1", agentIdentity: "claude", connected: false }, { handle: "h9", agentIdentity: "claude" }]) {
+      const a = scene()
+      editOrca((state) => {
+        state.terminals = [terminal]
+        state.workers.r_old = [row("d1", a, "h1")]
+      })
+      const moved = moveWorkers(repo, ["r_old"], "r_new")
+      assert.deepEqual(moved.lines, ["WORKER-NOT-MOVED - d1 터미널 없음"])
+      assert.deepEqual(moved.workers, { r_old: [{ dispatch: "d1", worktree: a }] })
+    }
+    assert.deepEqual(called("worker-abandon"), [])
+  }),
+)
+
+test(
+  "화면을 읽지 못한 worker 는 쉬는 것으로 보지 않고 끊지 않는다",
+  world(() => {
+    scene()
+    answers.read = offline
+    assert.equal(moveWorkers(repo, ["r_old"], "r_new").lines[0], "WORKER-NOT-MOVED h1 d1 작업 중(unknown)")
+    assert.deepEqual(called("worker-abandon"), [])
+  }),
+)
+
+test(
+  "띄우기 기록의 브랜치나 워크트리가 지금과 다르면 그 지시서로 이어 붙이지 않는다",
+  world(() => {
+    scene()
+    const recorded = readLaunch(repo, "d1")!
+    for (const wrong of [{ branch: "feat/b" }, { worktree: join(repo, "worktrees", "b") }]) {
+      recordLaunch(repo, { ...recorded, ...wrong })
+      assert.equal(moveWorkers(repo, ["r_old"], "r_new").lines[0], "WORKER-NOT-MOVED h1 d1 지시서 모름", JSON.stringify(wrong))
+    }
+    assert.deepEqual(called("worker-abandon"), [])
+  }),
+)
+
+test(
+  "브랜치를 적지 않은 띄우기 기록도 워크트리가 같으면 그 지시서를 쓴다",
+  world(() => {
+    scene()
+    recordLaunch(repo, { ...readLaunch(repo, "d1")!, branch: null })
+    assert.equal(moveWorkers(repo, ["r_old"], "r_new").lines[0], "WORKER-MOVED h1 d1 new_h1")
+  }),
+)
+
+test(
+  "자기 띄우기 기록의 지시서를 같은 브랜치의 더 새 기록보다 먼저 쓴다",
+  world(() => {
+    scene()
+    const own = readLaunch(repo, "d1")!
+    const newer = join(tmp, "spec-newer.md")
+    writeFileSync(newer, "# newer\n브랜치: `feat/a`\n")
+    recordLaunch(repo, { ...own, dispatch: "d_newer", spec: newer })
+    moveWorkers(repo, ["r_old"], "r_new")
+    assert.equal(readLaunch(repo, "new_h1")?.spec, own.spec)
+  }),
+)
+
+test(
+  "worker-start 가 --terminal 과 --worktree 를 모두 받는다고 답할 때만 앞 dispatch 를 끊는다",
+  world(() => {
+    scene()
+    const help = (stdout: string, code = 0): RunResult => ({ code, stdout, stderr: "", timedOut: false })
+    for (const answer of [help("--worktree <sel>"), help("--terminal <handle>"), help("--terminal <handle> --worktree <sel>", 1)]) {
+      answers.help = answer
+      assert.equal(moveWorkers(repo, ["r_old"], "r_new").lines[0], "WORKER-NOT-MOVED h1 d1 CLI 가 이어 붙이기를 모른다", answer.stdout)
+    }
+    assert.deepEqual(called("worker-abandon"), [])
+  }),
+)
+
+test(
+  "앞 dispatch 를 끊지 못하면 새 dispatch 를 띄우지 않는다",
+  world(() => {
+    scene()
+    answers["worker-abandon"] = offline
+    const moved = moveWorkers(repo, ["r_old"], "r_new")
+    assert.match(moved.lines[0], /^WORKER-NOT-MOVED h1 d1 abandon 실패: /)
+    assert.deepEqual(called("worker-start"), [])
+    assert.equal(readLaunch(repo, "d1")?.run, "r_old")
+  }),
+)
+
+test(
+  "worker-start 가 실패했거나 새 dispatch id 를 답하지 않으면 옮긴 것으로 적지 않고 남긴다",
+  world(() => {
+    const a = scene()
+    editOrca((state) => (state.workers.r_old = [row("d1", a, "h1")]))
+    for (const answer of [out({ ok: true, result: { dispatch: { id: "new_h1" } } }, 1), out({ ok: true, result: { dispatch: { id: 5 } } }), out({ ok: true, result: {} })]) {
+      answers["worker-start"] = answer
+      const moved = moveWorkers(repo, ["r_old"], "r_new")
+      assert.match(moved.lines[0], /^WORKER-MOVE-FAIL h1 /, answer.stdout)
+      assert.deepEqual(moved.remaining, ["r_old"])
+      assert.deepEqual(moved.workers, { r_old: [{ dispatch: "d1", worktree: a }] })
+      assert.equal(readLaunch(repo, "d1")?.run, "r_old")
+    }
+  }),
+)
+
+test(
+  "새 dispatch id 와 task id 를 답의 다른 칸에서도 읽고, task id 가 없으면 비워 둔다",
+  world(() => {
+    for (const [result, task] of [
+      [{ dispatch: { id: "" }, dispatchId: "new_h1", taskId: "t9" }, "t9"],
+      [{ dispatchId: "new_h1" }, null],
+    ] as const) {
+      scene()
+      answers["worker-start"] = out({ ok: true, result })
+      assert.equal(moveWorkers(repo, ["r_old"], "r_new").lines[0], "WORKER-MOVED h1 d1 new_h1")
+      assert.equal(readLaunch(repo, "new_h1")?.task, task)
+    }
+  }),
+)
+
+test(
+  "추적 기록이 없는 Run 도 이 저장소의 살아 있는 worker 만 찾아 마지막 보고를 보인다",
+  world(() => {
+    const a = scene()
+    editOrca((state) => {
+      state.workers.r_old.unshift({ dispatchStatus: "running", resource: { worktreeId: `w::${a}` } })
+      state.inboxes = { "run:r_old": [null, { id: "m1", type: "status", from_handle: "dispatch:d2", body: "반쯤 했다" }] }
+    })
+    writePending(repo, ["r_old"])
+    const { lines, errors } = oldWorkerReports(repo)
+    assert.deepEqual(errors, [])
+    assert.equal(lines.length, 2)
+    assert.match(lines[0], / dispatch=d1 .* 마지막 보고=-$/)
+    assert.match(lines[1], / dispatch=d2 .* 마지막 보고=status m1 반쯤 했다$/)
+  }),
+)
+
+test(
+  "두 dispatch 가 함께 쓴 터미널의 id 없는 보고는 어느 쪽에도 붙이지 않고, 같은 dispatch 의 행이 겹치면 붙인다",
+  world(() => {
+    scene()
+    const b = join(repo, "worktrees", "b")
+    writePending(repo, ["r_old"])
+    for (const [first, expected] of [
+      [{ ...row("d_before", b, "h2"), dispatchStatus: "completed" }, "-"],
+      [row("d2", b, "h2"), "status m1 누구의 것인가"],
+    ] as const) {
+      editOrca((state) => {
+        state.workers.r_old = [first, row("d2", b, "h2")]
+        state.inboxes = { "run:r_old": [{ id: "m1", type: "status", from_handle: "h2", body: "누구의 것인가" }] }
+      })
+      assert.deepEqual(
+        oldWorkerReports(repo).lines.map((line) => line.split("마지막 보고=")[1]),
+        [expected],
+      )
+    }
+  }),
+)
+
+test(
+  "옛 Run 의 worker 목록이나 메일함을 읽지 못하면 보고가 없는 것으로 보지 않고 실패를 알린다",
+  world(() => {
+    const a = scene()
+    writePending(repo, ["r_gone"], { r_gone: [{ dispatch: "d1", worktree: a }] })
+    const gone = oldWorkerReports(repo)
+    assert.equal(gone.lines.length, 1, "추적하던 worker 는 그대로 보인다")
+    assert.match(gone.errors.join("\n"), /^OLD-RUN-READ-FAIL r_gone workers .*offline/)
+    writePending(repo, ["r_old"])
+    for (const answer of [offline, out({ ok: true, result: {} })]) {
+      answers.inbox = answer
+      const { lines, errors } = oldWorkerReports(repo)
+      assert.equal(lines.length, 2)
+      assert.match(errors.join("\n"), /^OLD-RUN-READ-FAIL r_old inbox [^\n]+$/, answer.stdout)
+    }
+    editOrca((state) => (state.workers.r_old = []))
+    assert.deepEqual(oldWorkerReports(repo), { lines: [], errors: [] }, "볼 worker 가 없으면 메일함을 읽지 않는다")
+  }),
+)
+
+test(
+  "워크트리 목록을 읽지 못해도 살아 있는 worker 가 모두 추적 기록에 있으면 실패로 알리지 않는다",
+  world(() => {
+    const a = scene()
+    editOrca((state) => (state.workers.r_old = [row("d1", a, "h1")]))
+    writePending(repo, ["r_old"], { r_old: [{ dispatch: "d1", worktree: a }] })
+    worktrees = "fail"
+    assert.deepEqual(oldWorkerReports(repo).errors, [])
+  }),
+)
+
+test(
+  "옛 Run 의 worker 알림을 보내지 못하면 보낸 것으로 적지 않고 다음에 다시 보낸다",
+  world(() => {
+    scene()
+    writePending(repo, ["r_old"])
+    answers.send = offline
+    assert.match(notifyOldWorkers(repo, "r_new").join("\n"), /^NOTICE-FAIL OLD-RUN-WORKER /)
+    answers = {}
+    const failed = called("send").length
+    assert.deepEqual(notifyOldWorkers(repo, "r_new"), [])
+    assert.equal(called("send").length, failed + 1)
+  }),
+)
+
+test(
+  "앞 메인에게는 사용자 확인을 받고 넘겨받은 때만 알리고, 알림 실패를 결과에 남긴다",
+  world(() => {
+    scene()
+    const main = "MAIN-TAKEN r_new from=r_old"
+    assert.deepEqual(announce(repo, "r_new", ["r_old"], null, "r_old"), [main], "메인이 없어 자동으로 넘겨받았다")
+    assert.deepEqual(announce(repo, "r_new", ["r_old"], "네", null), [main], "알릴 앞 메인이 없다")
+    assert.deepEqual(called("send"), [])
+    assert.deepEqual(announce(repo, "r_new", ["r_old"], "네", "r_old"), [main])
+    const [sent] = called("send")
+    assert.equal(sent[sent.indexOf("--to") + 1], "run:r_old")
+    answers.send = offline
+    const [, failed] = announce(repo, "r_new", ["r_old"], "네", "r_old")
+    assert.match(failed ?? "", /^NOTICE-FAIL MAIN-TAKEN /)
+  }),
+)
+
+test("앞 코디네이터 터미널은 끝난 것만 없는 것으로 보고, 일하는 화면이거나 마지막 출력 시각을 모르면 일하는 것으로 본다", () => {
+  const now = 10_000_000
+  const quiet = { agentIdentity: "claude", connected: true, status: "running", lastOutputAt: 1 }
+  const kind = (row: Json, screen: string | null = "idle") => judgeActivity({ ...quiet, ...row }, screen, now, 60_000).kind
+  assert.equal(kind({}), "idle")
+  assert.equal(kind({ status: "exited" }), "gone")
+  assert.equal(kind({}, "working"), "active")
+  assert.equal(kind({}, "permission"), "active")
+  for (const lastOutputAt of [undefined, "1", Number.NaN, 0]) assert.equal(kind({ lastOutputAt }), "active", String(lastOutputAt))
+})
+
+test(
+  "출력이 멈춘 앞 코디네이터의 화면을 읽지 못하면 쉬는 것으로 보지 않는다",
+  world(() => {
+    scene()
+    editOrca((state) => (state.terminals = [{ handle: "h1", agentIdentity: "claude", lastOutputAt: 1 }]))
+    assert.equal(coordinatorActivity("h1").kind, "idle")
+    answers.read = offline
+    assert.equal(coordinatorActivity("h1").kind, "unknown")
+  }),
+)
+
+test(
+  "앞 코디네이터에게 옮긴 것을 알렸으면 이유가 없고, 알리지 못했으면 이유를 돌려준다",
+  world(() => {
+    scene()
+    assert.equal(notifyMoved("h1", "h2", "r_old", repo), null)
+    answers.send = offline
+    assert.match(notifyMoved("h1", "h2", "r_old", repo) ?? "", /offline/)
   }),
 )

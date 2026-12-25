@@ -224,6 +224,46 @@ test("orch 표시가 없거나 ORCH_DIR 이 주 checkout 자신이면 지우지 
   assert.equal(classifyOrchWorktree(cwd, { ORCH_DIR: join(main, "custom") }, probe(main)), "delete")
 })
 
+// 어느 폴더에서 물어도 주 checkout 의 git 이라고 답한다. 경로와 폴더를 보는 조건만 가른다
+const found = (main: string, over: Partial<WorktreeProbe> = {}): WorktreeProbe => ({ gitCommon: () => join(main, ".git"), existsDir, ...over })
+
+test("orch 가 만든 워크트리 자리의 사라진 폴더만 지우고, 워크트리가 남았거나 자리가 다르면 지우지 않는다", () => {
+  const root = tempRoot()
+  const { main, cwd } = layout(root)
+  assert.equal(classifyOrchWorktree(cwd, {}, found(main)), "delete")
+  mkdirSync(join(main, "worktrees", "repo", "live"), { recursive: true })
+  for (const kept of [
+    join(main, "worktrees", "repo", "live", "gone"),
+    join(main, "src", "repo", "gone"),
+    join(main, "worktrees", "other", "gone"),
+    join(main, "worktrees", "repo"),
+    join(root, "worktrees", "repo", "gone"),
+  ]) {
+    assert.equal(classifyOrchWorktree(kept, {}, found(main)), "skip", kept)
+  }
+  assert.equal(classifyOrchWorktree(cwd, {}, found(main, { gitCommon: () => join(main, "repo.git") })), "skip", "주 checkout 의 .git 폴더가 아니다")
+})
+
+test("남은 상위 폴더가 하나도 없으면 지우지 않는다", () => {
+  const { main, cwd } = layout(tempRoot())
+  assert.equal(classifyOrchWorktree(cwd, { ORCH_DIR: join(main, "state") }, found(main, { existsDir: () => false })), "skip")
+})
+
+test("ORCH_DIR 은 홈과 상대 경로를 푼 자리가 주 checkout 안일 때만 orch 저장소로 본다", () => {
+  const root = tempRoot()
+  const { main, cwd } = layout(root)
+  rmSync(join(main, ".orch"), { recursive: true })
+  const saved = process.env.HOME
+  process.env.HOME = join(root, "home")
+  try {
+    assert.equal(classifyOrchWorktree(cwd, { ORCH_DIR: "state" }, found(main)), "delete")
+    for (const outside of ["~", "~/state", root, join(root, "state")]) assert.equal(classifyOrchWorktree(cwd, { ORCH_DIR: outside }, found(main)), "skip", outside)
+  } finally {
+    if (saved === undefined) delete process.env.HOME
+    else process.env.HOME = saved
+  }
+})
+
 test("목록에 없는 기록 폴더는 지우지 않고 디스크에 남긴다", () => {
   const root = tempRoot()
   const { cwd, projects } = layout(root)
@@ -320,6 +360,15 @@ test("머신 설정 절이 틀리면 지우지 않고 설정 건너뜀을 남긴
   )
   assert.equal(removed, false)
   assert.match(lines[0], /SESSION-RECLAIM-SKIP config/)
+})
+
+test("보관 일수를 읽다 난 설정 아닌 오류는 삼키지 않는다", () => {
+  const io = harness({
+    keepDays: () => {
+      throw new TypeError("읽기 실패")
+    },
+  })
+  assert.throws(() => runSessionReclaim(io), TypeError)
 })
 
 test("잠금을 못 잡으면 지우지 않고 잠금 건너뜀을 남긴다", () => {
