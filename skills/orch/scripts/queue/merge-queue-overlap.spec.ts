@@ -9,8 +9,11 @@ import { MemoryGit } from "../../../../modules/testkit/git-memory.ts"
 import { conflictGit } from "../../tests/helpers/conflict-git.ts"
 import { memoryLoopRepo, must } from "../../tests/helpers/loop-tick.ts"
 import { withPidTable } from "../lib/process.ts"
-import { readUnreadHolds } from "../lib/queue/unread-hold.ts"
+import { checkReadiness } from "../lib/pr/merge-readiness.ts"
+import { readUnreadHolds, reviewableHeads } from "../lib/queue/unread-hold.ts"
+import { BOT_SETTING, receipt } from "../../tests/fixtures/codex-review.ts"
 import { MemoryGitHub } from "../../tests/fixtures/github-memory-model.ts"
+import { memoryFromFakeState } from "../../tests/fixtures/github-memory.ts"
 import { withDetached } from "../lib/proc.ts"
 import { withGitHub } from "../lib/github/port.ts"
 import { runBotPrs } from "../loop/steps/bot-prs.ts"
@@ -1057,6 +1060,111 @@ describe("merge_queue 검사 중 들어온 기준 브랜치 합치기", () => {
     return { failed: () => failed }
   }
 
+  // 원격이 돌아온 뒤 상주 루프가 앞 커밋(commit)의 봇 영수증으로 PR 1 을 다시 걸 수 있는가
+  async function requeued(c: Ctx, commit: string): Promise<boolean> {
+    c.during.broken = () => null
+    c.git(["fetch", "-q", "origin"])
+    mkdirSync(join(c.repo, ".orch"), { recursive: true })
+    writeFileSync(join(c.repo, ".orch", "config.json"), JSON.stringify({ queue: { auto_review: { trusted_bots: [BOT_SETTING] } } }))
+    const row = c.state()["1"] as Json
+    const head = now(c)
+    const memory = memoryFromFakeState({ "1": { ...row, bot_review: { comments: [receipt(commit)], commits: [commit, head] } } }, "0")
+    let passed: boolean | null = null
+    const failed = { code: 1, stdout: "", stderr: "", timedOut: false }
+    const done = await callIn(
+      async () => {
+        const pr = { number: 1, head, base: "main", branch: "feat", host: "git.example.com", slug: "owner/repo" }
+        const unread = reviewableHeads(c.repo, readUnreadHolds(c.repo), pr)
+        const judged = await withGitHub(memory, () =>
+          checkReadiness({ ...pr, repo: c.repo, draft: false }, { scope: "light", auto: { attempted: false, unread }, only: ["review"], stopAtFirst: true }),
+        )
+        passed = judged.reasons.length === 0
+        if (!passed) assert.equal(judged.reasons[0].code, "review-unread", JSON.stringify(judged.reasons))
+        return 0
+      },
+      c.env,
+      { git: (argv, opts) => ({ ...c.model.run(argv.slice(1), { ...opts, cwd: opts.cwd ?? c.repo }), timedOut: false }), orca: () => failed },
+      { cwd: c.repo },
+    )
+    assert.equal(done.code, 0, both(done))
+    assert.notEqual(passed, null)
+    return passed!
+  }
+
+  // PR 2 를 더한다. PR 1 을 뺀 뒤 제 차례를 받는다
+  function second(c: Ctx): void {
+    const state = c.state()
+    c.git(["push", "-q", "origin", "main:refs/heads/feat-2"])
+    c.writeState({ ...state, "2": { ...(state["1"] as Json), url: "https://git.example.com/owner/repo/pull/2", headRefName: "feat-2", headRefOid: c.git(["rev-parse", "main"]) } })
+  }
+
+  const holdOf = (c: Ctx) => {
+    const hold = readUnreadHolds(c.repo)["1"]
+    return hold ? { checked: hold.checked, head: hold.head } : null
+  }
+
+  for (const [who, added, again] of [
+    ["기준 브랜치만 합친 PR 은 앞 리뷰로 다시 걸린다", "merge", true],
+    ["내용을 바꿔 합친 PR 은 앞 리뷰로 걸리지 않는다", "edited", false],
+  ] as const) {
+    test(`확인하지 못해 뺀 뒤 뒤 PR 의 차례에서 SIGTERM 으로 끝나도 기록이 남아, ${who}`, async (t) => {
+      const c = setup(t)
+      c.branches({ "c.txt": "c\n" }, { "d.txt": "d\n" })
+      const old = now(c)
+      const next = baseMerge(c, added)
+      offline(c, next, 1)
+      second(c)
+      let left: ReturnType<typeof holdOf> | undefined
+      hook(c, "before-merge", async (raw) => {
+        if ((JSON.parse(raw) as { pr: { number: number } }).pr.number === 1) {
+          c.git(["push", "-q", "origin", `${next}:refs/heads/feat`])
+          patchPr(c, { headRefOid: next })
+          return { code: 0 }
+        }
+        // 실제로는 exit 에서 프로세스가 끝난다. 그 순간의 기록을 본다
+        await finishActiveQueue(
+          "SIGTERM",
+          async () => {},
+          () => (left = holdOf(c)),
+        )
+        // 이 테스트에서는 본문이 이어 도므로 더 판정하지 못하게 모든 git 을 막는다
+        c.during.broken = () => OFFLINE
+        return { code: 143 }
+      })
+      const r = await c.runQueue([], ["2"])
+      assert.deepEqual(left, { checked: old, head: old }, both(r))
+      assert.equal(c.merged(), false)
+      assert.equal(await requeued(c, old), again)
+    })
+  }
+
+  for (const [who, added, again] of [
+    ["기준 브랜치만 합친 PR 은 앞 리뷰로 다시 걸린다", "merge", true],
+    ["내용을 바꿔 합친 PR 은 앞 리뷰로 걸리지 않는다", "edited", false],
+    ["worker 의 커밋이 올라온 PR 은 앞 리뷰로 걸리지 않는다", "fix", false],
+  ] as const) {
+    test(`재판정까지 두 번 받지 못한 뒤 원격이 돌아왔을 때, ${who}`, async (t) => {
+      const c = setup(t)
+      c.branches({ "c.txt": "c\n" }, { "d.txt": "d\n" })
+      const old = now(c)
+      const next = baseMerge(c, added)
+      moveHeadOnce(c, next)
+      let failed = 0
+      // 새 HEAD 의 커밋도 아직 받지 못했다
+      c.during.broken = (args) => {
+        if (now(c) !== next) return null
+        if (takesBase(args)) failed += 1
+        else if (args.includes("push") || !(args.some((arg) => arg.includes(next)) || (isFetch(args) && args.at(-1) === "refs/heads/feat"))) return null
+        return OFFLINE
+      }
+      const r = await c.runQueue([])
+      assert.equal(failed, 2, both(r))
+      assert.equal(c.merged(), false)
+      assert.deepEqual(holdOf(c), { checked: old, head: old }, both(r))
+      assert.equal(await requeued(c, old), again)
+    })
+  }
+
   test("다른 브랜치의 이름이 겹쳐 모든 브랜치를 받지 못해도, 기준 브랜치만 합친 PR 을 머지한다", async (t) => {
     const c = setup(t)
     c.branches({ "c.txt": "c\n" }, { "d.txt": "d\n" })
@@ -1072,9 +1180,9 @@ describe("merge_queue 검사 중 들어온 기준 브랜치 합치기", () => {
 
   for (const [who, added, merges] of [
     ["기준 브랜치만 합쳤으면 머지한다", "merge", true],
-    ["내용을 바꿔 합쳤으면 적어 보류한다", "edited", false],
+    ["내용을 바꿔 합쳤으면 새 HEAD 로 적어 보류한다", "edited", false],
   ] as const) {
-    test(`기준 브랜치를 한 번 받지 못하면 적지 않고 빼 두었다가 정리 전에 다시 판정해, ${who}`, async (t) => {
+    test(`기준 브랜치를 한 번 받지 못하면 읽은 HEAD 로 적고 빼 두었다가 정리 전에 다시 판정해, ${who}`, async (t) => {
       const c = setup(t)
       c.branches({ "c.txt": "c\n" }, { "d.txt": "d\n" })
       const old = now(c)
@@ -1082,20 +1190,18 @@ describe("merge_queue 검사 중 들어온 기준 브랜치 합치기", () => {
       moveHeadOnce(c, next)
       const net = offline(c, next, 1)
       // PR 2 는 PR 1 을 뺀 뒤 제 차례에 멈춘다. 그때의 보류 기록을 본다
-      const state = c.state()
-      c.git(["push", "-q", "origin", "main:refs/heads/feat-2"])
-      c.writeState({ ...state, "2": { ...(state["1"] as Json), url: "https://git.example.com/owner/repo/pull/2", headRefName: "feat-2", headRefOid: c.git(["rev-parse", "main"]) } })
+      second(c)
       let between: unknown = null
       c.threads.count = (env) => {
         if (env.PR !== "2") return 0
-        between ??= readUnreadHolds(c.repo)
+        between ??= holdOf(c)
         return 1
       }
       const r = await c.runQueue(["--threads-cmd", THREADS], ["2"])
       assert.equal(net.failed(), 1, both(r))
       has(r.stdout, `STOP 1 검사 중 HEAD 가 바뀌었다 checked=${old.slice(0, 8)} now=${next.slice(0, 8)}. 원격을 받지 못해 새 커밋을 확인하지 못했다`)
       has(r.stdout, "1 보류 사유를 다시 판정한다")
-      assert.deepEqual(between, {}, both(r))
+      assert.deepEqual(between, { checked: old, head: old }, both(r))
       assert.equal(c.merged(), merges, both(r))
       assert.equal(readUnreadHolds(c.repo)["1"]?.head, merges ? undefined : next)
     })
@@ -1121,7 +1227,7 @@ describe("merge_queue 검사 중 들어온 기준 브랜치 합치기", () => {
     ["정리 전 재판정에서도", []],
     ["재판정이 없는 --stop-on-hold 에서", ["--stop-on-hold"]],
   ] as const) {
-    test(`${when} 기준 브랜치를 받지 못하면 머지하지 않고, 상주 루프가 다시 걸지 않게 적는다`, async (t) => {
+    test(`${when} 기준 브랜치를 받지 못하면 머지하지 않고, 읽은 HEAD 로 적는다`, async (t) => {
       const c = setup(t)
       c.branches({ "c.txt": "c\n" }, { "d.txt": "d\n" })
       const old = now(c)
@@ -1132,14 +1238,14 @@ describe("merge_queue 검사 중 들어온 기준 브랜치 합치기", () => {
       assert.equal(r.code, 1, both(r))
       has(r.stdout, "원격을 받지 못해 새 커밋을 확인하지 못했다")
       assert.equal(c.merged(), false)
-      const { at: _at, ...hold } = readUnreadHolds(c.repo)["1"]
-      assert.deepEqual(hold, { checked: old, head: next })
+      assert.deepEqual(holdOf(c), { checked: old, head: old })
     })
   }
 
   test("다시 판정하다 확인하기 전에 다른 까닭으로 멈춰도, 확인하지 못한 커밋을 적어 둔다", async (t) => {
     const c = setup(t)
     c.branches({ "c.txt": "c\n" }, { "d.txt": "d\n" })
+    const old = now(c)
     const next = baseMerge(c, "edited")
     moveHeadOnce(c, next)
     c.during.broken = (args) => {
@@ -1152,7 +1258,7 @@ describe("merge_queue 검사 중 들어온 기준 브랜치 합치기", () => {
     assert.equal(r.code, 1, both(r))
     has(r.stdout, "1 보류 사유를 다시 판정한다")
     assert.equal(c.merged(), false)
-    assert.equal(readUnreadHolds(c.repo)["1"]?.head, next, both(r))
+    assert.deepEqual(holdOf(c), { checked: old, head: old }, both(r))
   })
 
   test("기준 브랜치를 받지 못해도 PR 에 합치기가 아닌 커밋이 있으면 지금처럼 바로 적어 보류한다", async (t) => {

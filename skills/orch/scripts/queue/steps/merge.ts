@@ -38,7 +38,7 @@ import { blockUntilMoved, docsOnly, fetchOrigin, overlapFiles, overlapsDeferred,
 import { dropPending, notePending, rebasePending } from "./pending.ts"
 import { eventContext, field, gatePr, prEnv, prInput, turn } from "./pr.ts"
 import type { GatePr } from "./pr.ts"
-import { checkReadHead, isUnconfirmed, noteHandedUnread, refuseUnread, settleUnconfirmed, unreadCommits } from "./read-head.ts"
+import { checkReadHead, noteHandedUnread, refuseUnread, Unconfirmed, unreadCommits } from "./read-head.ts"
 import { restBasedOn } from "./rest.ts"
 import type { Seen } from "./rest.ts"
 import { DEFAULT_MAX_WAIT, waitReview } from "./review.ts"
@@ -54,13 +54,7 @@ export async function processPr(stepContext: StepContext, state: StepState, item
   // 콜론 뒤가 비면 일회성 명령은 돌리지 않는다. 콜론이 없으면 null 이다
   const prCommand = colon >= 0 ? item.slice(colon + 1) : null
   state.retryHeld.delete(n)
-  let done: Merged | null
-  try {
-    done = await judgeThroughLimits(stepContext, state, n, prCommand)
-  } catch (e) {
-    settleUnconfirmed(state, n, e)
-    throw e
-  }
+  const done = await judgeThroughLimits(stepContext, state, n, prCommand)
   if (!done) return
   const { kind, declined } = done
   const p = state.p
@@ -555,7 +549,7 @@ export async function readyToMerge(stepContext: StepContext, state: StepState, p
 async function followBaseMerge(stepContext: StepContext, state: StepState, error: HeadChanged): Promise<void> {
   const p = state.p
   // 큐가 합친 뒤의 확인에서 이미 원격을 받지 못했다. 검사하던 HEAD 부터 다시 보면 계약 합치기를 읽지 않은 커밋으로 본다
-  if (isUnconfirmed(state)) throw error
+  if (error instanceof Unconfirmed) throw error
   const current = await gatePr(stepContext, state, p.n)
   if (current.state !== "OPEN" || current.headRefOid === p.ph) throw error
   if (refuseUnread(state, "검사 중", p.ph, current) !== "base" || p.followed >= REJUDGE_LIMIT) throw error
