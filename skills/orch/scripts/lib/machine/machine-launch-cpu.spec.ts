@@ -82,7 +82,7 @@ test("실제로 재서 CPU 로 닫힌 맥에서도 새 worker 가 자리를 받�
   const busyMac = async () => {
     last = await observe(now, {
       cpuTimes: () => ({ busy: (busy += 100), idle: 0 }),
-      memory: () => 80,
+      memory: () => ({ freePct: 80 }),
       boot: () => 1,
       load: () => 50,
       sleep: async () => {
