@@ -135,7 +135,6 @@
     "skills/machine-cleanup/tests/docker-cleanup.spec.ts": 8.1,
     "skills/machine-cleanup/tests/docker-images.spec.ts": 12.2,
     "skills/machine-cleanup/tests/docker-volumes.spec.ts": 17.9,
-    "skills/machine-cleanup/tests/hs-overlay.spec.ts": 1,
     "skills/machine-cleanup/tests/internals.spec.ts": 0.8,
     "skills/machine-cleanup/tests/overlay-path.spec.ts": 2.5,
     "skills/machine-cleanup/tests/plugin-cache.spec.ts": 6.6,
