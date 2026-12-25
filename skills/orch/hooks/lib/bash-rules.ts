@@ -12,6 +12,7 @@
 import { readFileSync, statSync } from "node:fs"
 import { createRequire } from "node:module"
 import { dirname, join, resolve } from "node:path"
+import type { shortPolls } from "../block-gh-poll.ts"
 import type { unqueuedHeavy } from "../block-unqueued-heavy.ts"
 
 // text 는 searchText 가 만든 글, command 는 원문, cwd 는 명령이 도는 폴더다
@@ -101,6 +102,19 @@ function needsUnqueuedHeavy(_text: string, command: string, cwd: string): boolea
   }
 }
 
+const GH_POLL = all(/gh/, /pr|run|api/, /watch|sleep/, /watch|for|while|until/)
+
+// `gh` 와 `sleep` 이 든 명령은 흔하고 대부분 되풀이해 묻지 않는다. 낱말이 맞으면 규칙의 판정을 그대로 불러(자식을 띄우지 않는다) 걸릴 때만 규칙을 띄운다
+function needsGhPoll(text: string, command: string, cwd: string): boolean {
+  if (!GH_POLL(text)) return false
+  try {
+    const rule = createRequire(import.meta.url)("../block-gh-poll.ts") as { shortPolls: typeof shortPolls }
+    return rule.shortPolls(command, cwd).length > 0
+  } catch {
+    return true
+  }
+}
+
 export const BASH_RULES: readonly BashRule[] = [
   { file: "block-cross-mac.ts", needs: needsCrossMac },
   { file: "block-shared-pr-body.ts", needs: all(/gh/, /pr/, /create|new|edit/, /-[defw]*F|--body-file/) },
@@ -119,6 +133,7 @@ export const BASH_RULES: readonly BashRule[] = [
   { file: "block-kill-by-name.ts", needs: all(/pkill|killall/) },
   { file: "block-zsh-flags.ts", needs: (_text, command) => command.includes("${(") },
   { file: "block-tool-results.ts", needs: all(/tool-results/) },
+  { file: "block-gh-poll.ts", needs: needsGhPoll },
 ]
 
 // 원문, 따옴표와 역슬래시를 뺀 글 두 벌을 이어 낸다. 줄 잇기는 규칙마다 공백으로 바꾸거나 지우므로 둘 다 둔다

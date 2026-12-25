@@ -22,6 +22,7 @@ import { main as backgroundWait } from "./block-background-wait.ts"
 import { main as brokenCommitSubject } from "./block-broken-commit-subject.ts"
 import { hookOutput as crossMac } from "./block-cross-mac.ts"
 import { main as directMerge } from "./block-direct-merge.ts"
+import { main as ghPoll } from "./block-gh-poll.ts"
 import { main as gitAfterCd } from "./block-git-after-cd.ts"
 import { main as killByName } from "./block-kill-by-name.ts"
 import { main as reviewCapComment } from "./block-review-cap-comment.ts"
@@ -59,6 +60,7 @@ const MAINS: Record<string, (readInput: () => string) => number | Promise<number
   "block-kill-by-name.ts": killByName,
   "block-zsh-flags.ts": zshFlags,
   "block-tool-results.ts": toolResults,
+  "block-gh-poll.ts": ghPoll,
 }
 
 // 규칙마다 걸리는 명령과, 비슷하지만 걸리지 않는 명령
@@ -147,6 +149,16 @@ const CASES: Record<string, { deny: string[]; pass: string[] }> = {
     deny: ['D="$HOME/.claude/projects/-repo/session/tool-results"; sed -n 1,40p "$D/abc.txt"', "grep -n x ~/.claude/projects/-repo/session/tool-results/abc.txt"],
     pass: ["cat .claude/projects/-repo/session/tool-results/abc.txt", "echo ~/.claude/projects/-repo/session/tool-results/abc.txt"],
   },
+  "block-gh-poll.ts": {
+    deny: [
+      'for i in $(seq 1 180); do gh api "repos/o/r/commits/$H/check-runs" | grep -q x && break; sleep 15; done',
+      'until [ "$(gh pr checks 27 | wc -l)" = 0 ]; do sleep 45; done',
+      "while true; do gh run list; sleep 5; done",
+      "gh pr checks 27 --watch",
+      "gh run watch 5 --interval 30",
+    ],
+    pass: ["while true; do gh pr view 27; sleep 120; done", "until [ -f done ]; do sleep 5; done; gh pr view 27", "gh pr checks 27 --watch --interval 120", "echo 'gh run watch 5'"],
+  },
 }
 
 let fx: Fixture
@@ -221,8 +233,31 @@ describe("bash-gate 의 판정", () => {
     assert.match(reasonOf(got.stdout), /^orch: `cd X;`[^]*\n\norch: 커밋 제목에/)
   })
 
+  test("특수 공백이 따옴표 밖에 있어도 다른 규칙의 거절을 낸다", async () => {
+    for (const space of ["\u00a0", "\u202f", "\u3000"])
+      for (const command of [`gh pr merge 5 --squash; sleep 5; for f in a; do echo${space}$f; done`, `cd . && echo a${space}b; gh pr merge 5`]) {
+        const got = await gate(inputOf(command), { run: callRule })
+        assert.match(reasonOf(got.stdout), /orch queue merge/, command)
+      }
+  })
+
   test("평소 명령은 어떤 규칙도 띄우지 않는다", () => {
-    for (const command of ["ls", "git status", "git log --oneline -3", "cat a | sort", "npm test", "gh pr view 3", "sed -n 1,3p src/sync.ts", 'x=(a b); echo "${x[@]}" $((1 + 2))']) {
+    for (const command of [
+      "ls",
+      "git status",
+      "git log --oneline -3",
+      "cat a | sort",
+      "npm test",
+      "gh pr view 3",
+      "sed -n 1,3p src/sync.ts",
+      'x=(a b); echo "${x[@]}" $((1 + 2))',
+      "gh run list",
+      "for p in 1 2; do gh pr view $p; done",
+      "until [ -f done ]; do sleep 5; done; gh pr view 27",
+      "while true; do gh pr view 27; sleep 120; done",
+      "gh pr checks 27 --watch --interval 120",
+      "gh pr create --title 'feat: watch mode' --body x",
+    ]) {
       assert.deepEqual(matchingRules(inputOf(command)), [], command)
     }
   })
