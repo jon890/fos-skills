@@ -24,6 +24,7 @@ import {
   hook,
   launch,
   lines,
+  log,
   orcaReply,
   resetLog,
   result,
