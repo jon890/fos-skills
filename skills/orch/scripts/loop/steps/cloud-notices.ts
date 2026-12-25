@@ -58,7 +58,7 @@ import {
 } from "../../lib/cloud/confirm.ts"
 import { syncActive } from "../../lib/cloud/gate.ts"
 import { mergedSince, prFate, pushedBranches, type History } from "../../lib/cloud/merged.ts"
-import { cloudRecords, endCloud, foundPr, movedHead, seePrs, unfinished, updateCloudRecord, type CloudCi, type CloudRecord } from "../../lib/cloud/records.ts"
+import { cloudRecords, endCloud, foundPr, movedHead, PR_GONE, seePrs, unfinished, updateCloudRecord, type CloudCi, type CloudRecord } from "../../lib/cloud/records.ts"
 import { INTERRUPTED, nudge, resend, sendOrder } from "../../lib/cloud/resend.ts"
 import { ConfigError } from "../../lib/config.ts"
 import { sendNotice } from "../../lib/coordinator/run-notice.ts"
@@ -172,7 +172,7 @@ export async function sendCloudNotices(ctx: CloudPlace, state: CloudPrs, deliver
     updateCloudRecord(repo, row.id, (entry) => void (entry.prBase = pr.base))
     return true
   }
-  const end = (row: CloudRecord) => void updateCloudRecord(repo, row.id, (entry) => endCloud(entry, "PR 이 닫혔거나 머지됐다", now))
+  const end = (row: CloudRecord) => void updateCloudRecord(repo, row.id, (entry) => endCloud(entry, PR_GONE, now))
 
   // 열린 목록에서 추적하는 PR
   const tracked = (row: CloudRecord): void => {

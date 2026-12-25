@@ -101,6 +101,8 @@ import { endCountsAsReport, boardWorkerRows, hasOpenPr, rowsReviewPr, superseded
 //
 // done 이 아닌 항목의 pr 칸이 비었으면 worktree 브랜치(없으면 저장한 branch)로 PR 을 연결한다.
 // 후속 단계가 남아 비운 머지 PR 은 merged-pr 에 기록해 다시 연결하지 않는다.
+// 브랜치로 이은 번호가 클라우드 작업의 것이면 보드에 저장한 뒤 그 작업의 기록(cloud-sessions.json 의 boardPr)에도 적는다. 작업의 PR 이 바뀌었을 때
+//     루프가 자동으로 적은 번호만 새 번호로 바꾸게 하려는 것이다(loop/steps/cloud-prs.ts). 잇기 전부터 항목에 있던 번호는 적지 않는다. 적지 못해도 동기화는 성공이다.
 // 보드를 함께 쓰는 다른 저장소의 항목은 PR 번호가 같아도 고치지 않는다. feature-repo 칸이 없고 이 저장소가 띄운 줄도 없으면 보드 파일이 있는 저장소의 항목으로 본다.
 // 여러 저장소가 한 항목에 worker 줄을 두면 연결 키는 (줄의 저장소, PR 번호)다. 이 저장소의 PR 은 이 저장소가 띄운 줄(lib/board/board.ts 의 boardOwnership)에만
 // 잇고, 다른 저장소의 구현·후속 줄만 있으면 대표 브랜치로도 잇지 않는다. 다른 저장소 줄의 PR 번호는 이 저장소에서 조회하지 않고, pr 칸을 다시 쓸 때 남긴다.
@@ -183,6 +185,8 @@ import { featurePlanProblem, finalFeatureStageFinished, isFeatureItem } from "..
 import { outside } from "../lib/github/outside.ts"
 import { mergeStageHold, type ChangedFile, type MergeStageHold } from "../core/merge-stage.ts"
 import { boardPath } from "../lib/board/board-file.ts"
+import { isStageRow, otherJobPr, prWritten } from "../lib/cloud/board.ts"
+import { cloudRecords, noteSyncedPr, type CloudRecord } from "../lib/cloud/records.ts"
 import { transact } from "../../../../modules/work-board/store.ts"
 import { boardFormatProblem } from "../../../../modules/work-board/format.ts"
 import { find, normalizeItem, type BoardOp, type Fields, type Item } from "../../../../modules/work-board/ops.ts"
@@ -244,6 +248,8 @@ type Decision = {
   reflected: { pr: string; steps: BoardStep[] } | null
   // 머지됐지만 PR 줄을 고를 근거가 없어 반영하지 않은 PR. 코디네이터에게 한 번 알리도록 적는다(lib/board/board-unmatched.ts)
   unpicked: string[]
+  // 이번에 처음 적는 PR 번호와 그것을 찾은 브랜치. 클라우드 작업의 번호면 저장한 뒤 그 기록에 적는다
+  linked: { pr: number; branch: string; items: string[] }[]
 }
 
 // 조회표에 없는 질문이 잠금 안의 판정에서 나왔다. 그 항목은 다음 틱에 다시 판정한다
@@ -667,6 +673,16 @@ export function main(argv: string[]): number {
           look.ask("follow-links", () => followLinks(repo)),
         ),
       finishing: (pr: string): boolean => look.ask(`finishing:${pr}`, () => pidFileAlive(join(pathOf("queue", repo), `finish-${pr}.pid`))),
+      // 클라우드 작업의 기록. 읽지 못한 이유는 한 번 알리고 null 이다
+      cloudJobs: (): CloudRecord[] | null =>
+        look.ask("cloud-records", () => {
+          try {
+            return cloudRecords(repo)
+          } catch (e) {
+            err(`board-sync: 클라우드 작업 기록을 읽지 못해 그 작업의 worker 줄에 PR 을 잇지 않는다: ${(e as Error).message}`)
+            return null
+          }
+        }),
       taskRef: (title: string): string | null => look.ask(`task-ref:${title}`, () => prTaskRef(repo, title)),
       // 기능 단계 반영은 안에서 gh 와 git 으로 설계 표를 읽는다. 입력이 같으면 결과가 같으므로 입력 전체를 키로 둔다
       // 머지 PR 의 바뀐 파일(core/merge-stage.ts). 읽지 못하면 null 이고 막지 않는다
@@ -703,7 +719,7 @@ export function main(argv: string[]): number {
     const { stateFor, snapshotFor } = q
     // 이 저장소가 맡지 않는 항목이다. 아무것도 쓰지 않는다
     const unpicked: string[] = []
-    const skip = (): Decision => ({ skip: true, cmds: [], finish: false, logs, notice: null, reflected: null, unpicked })
+    const skip = (): Decision => ({ skip: true, cmds: [], finish: false, logs, notice: null, reflected: null, unpicked, linked: [] })
     const cmds: BoardOp[] = []
     const after: BoardOp[] = []
     // 갈래는 끝낼 단계(after), 반영한 PR(reflected), 닫자는 근거(bases)만 낸다. 닫을지와 닫는 동작은 갈래가 끝난 뒤 한곳에서 정한다
@@ -723,6 +739,7 @@ export function main(argv: string[]): number {
     let autoPr: string | null = null
     // 이번 틱에 PR 을 잇는 동작. 머지 반영이 아니라 되돌리기 표시를 붙이지 않는다
     const links = new Set<BoardOp>()
+    const linked: Decision["linked"] = []
     const pushLink = (op: BoardOp): void => {
       links.add(op)
       cmds.push(op)
@@ -773,7 +790,7 @@ export function main(argv: string[]): number {
       cmds.push({ kind: "set", id, fields: { worktree: "" } })
     // 머지나 보고를 반영하지 못해 다음 틱으로 미룰 때 쓸 결정. 단계는 두고, 앞에서 정한 worker 줄과 워크트리 칸은 저장한다. 그 사실은 단계 판정과 무관하다
     const rowOps = [...cmds]
-    const rowsOnly = (): Decision => ({ skip: false, cmds: extendUndo(item, rowOps), finish: false, logs, notice: null, reflected: null, unpicked })
+    const rowsOnly = (): Decision => ({ skip: false, cmds: extendUndo(item, rowOps), finish: false, logs, notice: null, reflected: null, unpicked, linked: [] })
     const old = (Array.isArray(item.details) ? item.details : []) as Detail[]
     const reportSteps = !SKIP_STATUS.has(String(item.status)) && old.some((detail) => isWorkerReportStep(textOf(detail))) ? itemSteps(item) : []
     const reportStep = reportSteps.find((step) => !step.done && isWorkerReportStep(step.text))
@@ -1002,8 +1019,15 @@ export function main(argv: string[]): number {
         }
         // 항목 pr 칸에 이미 있는 번호라도 기능 단계를 맡은 줄과, PR 줄을 맡았는데 아직 이 PR 이 없는 worker 줄에는 걸어야 한다. 빠지면 머지돼도 그 단계나 줄이 끝나지 않는다
         if (!found || (ownPrs().includes(String(found.number)) && !row?.["feature-steps"] && !(row?.["pr-row"] && !prNumbers(row.pr).has(String(found.number))))) return
+        const itemIds = [id, ...absorbedIds(item)]
+        // 클라우드 작업의 줄이면 그 작업의 PR 이 아닌 것을 걸지 않는다. 기록을 읽지 못하면 다음 틱에 다시 본다
+        if (row && isStageRow(row)) {
+          const jobs = q.cloudJobs()
+          if (jobs === null || otherJobPr(jobs, itemIds, row, target, found.number)) return
+        }
         const number = String(found.number)
         const list = [...new Set([...prNumbers(item.pr), number])].join(", ")
+        if (!prWritten(item, root, found.number)) linked.push({ pr: found.number, branch: target, items: itemIds })
         item.pr = list
         q.noteLinked(found)
         const ref = q.taskRef(found.title ?? "")
@@ -1304,7 +1328,7 @@ export function main(argv: string[]): number {
     )
     // 단계를 끝내거나 항목을 닫는 묶음은 다른 일의 반영이라 머지 기록에 더하지 않는다
     if (!reflectPr && !finish && !commands.some((op) => op.kind === "step" || op.kind === "feature-advance")) commands = extendUndo(item, commands)
-    return { skip: false, cmds: commands, finish, logs, notice: staleNotice, reflected, unpicked }
+    return { skip: false, cmds: commands, finish, logs, notice: staleNotice, reflected, unpicked, linked }
   }
 
   const look = new Lookups()
@@ -1380,6 +1404,13 @@ export function main(argv: string[]): number {
     }
     rememberUnpicked(id, used.unpicked)
     if (used.skip || used.cmds.length === 0) continue
+    for (const one of used.linked) {
+      try {
+        noteSyncedPr(repo, one.items, one.branch, one.pr)
+      } catch (error) {
+        err(`board-sync: ${id} 에 자동으로 적은 PR #${one.pr} 을 클라우드 작업 기록에 남기지 못했다: ${(error as Error).message}`)
+      }
+    }
     // PR 나눔 표를 적용했으면 생긴 줄과 남긴 줄을 로그에 남긴다
     for (const outcome of result.outcomes) if (outcome.value) for (const line of rowChangeLines(id, JSON.stringify(outcome.value))) out(line)
     if (used.reflected && !used.finish) {
