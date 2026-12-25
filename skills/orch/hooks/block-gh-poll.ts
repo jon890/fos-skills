@@ -11,6 +11,8 @@
 //        check-runs, check-suites, commits/*/status, actions/runs, pulls/<번호> 가 든 것이다. pulls/<번호>/reviews 처럼 그 아래 경로도 본다.
 //        while 과 until 의 조건은 바퀴마다 돌아 안으로 보고, for 의 목록은 한 번만 돌아 보지 않는다.
 //        안쪽 반복문에서 물어도 바깥 반복문이 되풀이하는 것으로 본다.
+//        물은 갈래가 반드시 break, exit, return 으로 끝나면 한 번만 묻는 것이라 세지 않는다. 기다렸다가 끝에 한 번 묻는 반복이다.
+//        조회가 if 와 case 의 조건에 있거나, 물은 뒤 continue 로 다음 바퀴에 갈 수 있으면 되풀이로 본다.
 //     2. `gh pr checks --watch` 나 `gh run watch` 의 간격이 120초보다 짧다. 간격을 적지 않으면 gh 의 기본값(10초, 3초)으로 본다.
 //        반복문 안에 있어도 이 간격으로만 본다. 간격이 120초 이상인 watch 를 다시 띄우는 반복은 막지 않는다.
 //     `$( )` 와 `sh -c '글'` 안도 명령으로 본다. 따옴표 안의 글, 주석, heredoc 본문은 보지 않는다.
@@ -119,21 +121,49 @@ function innermost(words: Words): { words: Words; script: string | null } {
 
 type Poll = { name: string; seconds: number; dir: string }
 
-// 갈래나 묶음 하나에서 자는 시간. start 는 어느 갈래로 가든 도는 if 조건에서 잔 시간, longest 는 끝난 갈래 가운데 가장 긴 것, ended 는 지금 갈래가 continue, break 로 끝났는가다
-type Block = { kind: "if" | "case" | "{"; scope: number; start: number; now: number; longest: number; ended: boolean }
+type Ask = { name: string; dir: string }
+
+// 갈래의 끝. 0 은 이어진다, 1 은 이 바퀴나 이 반복문이 끝난다(continue, break), 2 는 바깥 반복문까지 끝난다(exit, return)
+type End = 0 | 1 | 2
+
+// 갈래나 묶음 하나
+type Block = {
+  kind: "if" | "case" | "{"
+  scope: number
+  // `&&` 나 `||` 뒤가 아니라 반드시 도는가
+  always: boolean
+  // 갈래의 몸통인가. if 의 조건과 case 가 견주는 값에서는 거짓이다
+  body: boolean
+  hasElse: boolean
+  // 어느 갈래로 가든 도는 if 조건에서 잔 시간, 지금 갈래에서 잔 시간, 끝난 갈래 가운데 가장 긴 것
+  start: number
+  now: number
+  longest: number
+  // 지금 갈래의 끝과, 끝난 갈래 모두에 맞는 끝
+  end: End
+  every: End
+  // 지금 갈래에서 물은 것과, 끝났지만 빠져나가지 않은 갈래에서 물은 것
+  asks: Ask[]
+  kept: Ask[]
+}
 
 // 반복문 하나. 한 바퀴에 자는 시간을 가장 오래 자는 갈래로 센다. 알 수 없으면 NaN 이고, Math.max 와 덧셈이 그대로 옮긴다
 class Loop {
   // 바퀴마다 도는 자리에 들어왔는가. for 는 do 부터다
   running: boolean
-  readonly asked: { name: string; dir: string }[] = []
   readonly outer: Loop | null
+  // 같은 괄호 안에서 이 반복문을 감싼 반복문. exit 는 이것까지 끝낸다
+  private readonly enclosing: Loop | null
   private now = 0
   private longest = 0
   private readonly blocks: Block[] = []
+  // 갈래 밖에서 물은 것과, continue 로 다음 바퀴에도 묻는 것이 확실한 것
+  asks: Ask[] = []
+  private readonly repeated: Ask[] = []
 
-  constructor(outer: Loop | null, running: boolean) {
+  constructor(outer: Loop | null, enclosing: Loop | null, running: boolean) {
     this.outer = outer
+    this.enclosing = enclosing
     this.running = running
   }
 
@@ -145,49 +175,84 @@ class Loop {
     return this.blocks.at(-1)
   }
 
+  // 되풀이해 묻는 것. 반복문을 다 읽은 뒤에 본다
+  get asked(): Ask[] {
+    return [...this.repeated, ...this.asks, ...this.blocks.flatMap(({ asks, kept }) => [...asks, ...kept])]
+  }
+
   add(seconds: number): void {
     if (this.block) this.block.now += seconds
     else this.now += seconds
+  }
+
+  // 조건에서 물은 것은 그 갈래로 가지 않아도 묻는다. 조건을 감싼 갈래의 것으로 둔다
+  ask(one: Ask): void {
+    const holder = this.blocks.findLast(({ body }) => body) ?? this
+    holder.asks.push(one)
   }
 
   unknown(): void {
     this.longest = NaN
   }
 
-  open(kind: Block["kind"], scope: number): void {
-    this.blocks.push({ kind, scope, start: 0, now: 0, longest: 0, ended: false })
+  open(kind: Block["kind"], scope: number, always: boolean): void {
+    this.blocks.push({ kind, scope, always, body: kind === "{", hasElse: false, start: 0, now: 0, longest: 0, end: 0, every: 2, asks: [], kept: [] })
   }
 
   // if 의 조건이 끝났다
   then(): void {
-    if (this.block?.kind === "if") this.block.start = this.block.now
+    if (this.block?.kind !== "if") return
+    this.block.start = this.block.now
+    this.block.body = true
   }
 
-  // 다음 갈래로 넘어간다
-  branch(kind: Block["kind"]): void {
+  // 다음 갈래로 넘어간다. body 는 조건 없이 바로 몸통인가다
+  branch(kind: Block["kind"], body: boolean): void {
     const { block } = this
     if (block?.kind !== kind) return
-    block.longest = Math.max(block.longest, block.ended ? 0 : block.now)
+    block.longest = Math.max(block.longest, block.end ? 0 : block.now)
+    block.every = Math.min(block.every, block.end) as End
+    block.kept.push(...block.asks)
+    block.asks = []
     block.now = block.start
-    block.ended = false
+    block.end = 0
+    block.body = body
+    if (kind === "if" && body) block.hasElse = true
   }
 
   close(kind: Block["kind"]): void {
-    if (this.block?.kind !== kind) return
-    this.branch(kind)
-    const { longest, start } = this.block
+    const { block } = this
+    if (block?.kind !== kind) return
+    const { hasElse } = block
+    this.branch(kind, true)
     this.blocks.pop()
-    this.add(Math.max(longest, start))
+    this.add(Math.max(block.longest, block.start))
+    for (const one of block.kept) this.ask(one)
+    // 어느 갈래로 가든 빠져나가면 감싼 갈래도 여기서 끝난다
+    if (block.every && block.always && (kind === "{" || hasElse)) this.finish(block.every)
   }
 
-  // 이 바퀴나 반복이 끝난다. again 은 다음 바퀴로 가는 continue 인가, always 는 `&&` 나 `||` 뒤가 아니라 이 갈래에서 반드시 도는가다
-  leave(again: boolean, always: boolean): void {
-    if (again)
+  // continue, break, exit. always 는 `&&` 나 `||` 뒤가 아니라 이 갈래에서 반드시 도는가다
+  leave(program: string, always: boolean): void {
+    if (program === "continue") {
       this.longest = Math.max(
         this.longest,
         this.blocks.reduce((sum, { now }) => sum + now, this.now),
       )
-    if (this.block && always) this.block.ended = true
+      for (const holder of [this, ...this.blocks]) this.repeated.push(...holder.asks.splice(0))
+    }
+    if (always) this.finish(program === "exit" || program === "return" ? 2 : 1)
+  }
+
+  // 지금 갈래가 반드시 끝난다. 여기서 물은 것은 다시 묻지 않는다
+  private finish(end: End): void {
+    const dropped = (this.block ?? this).asks.splice(0)
+    if (this.block) this.block.end = end
+    if (end === 2) for (let up = this.enclosing; up; up = up.enclosing) up.forget(dropped)
+  }
+
+  private forget(dropped: Ask[]): void {
+    for (const holder of [this, ...this.blocks]) holder.asks = holder.asks.filter((one) => !dropped.includes(one))
   }
 }
 
@@ -244,10 +309,16 @@ function collect(command: string, outer: Loop | null, cwd: string, session: stri
     }
     let words = all
     const block = current(scope)?.block
-    if (block?.kind === "case" && block.scope === scope && words.length === 1 && isLabel(command, words[0].start)) {
-      current(scope)?.branch("case")
-      continue
+    if (block?.kind === "case" && block.scope === scope) {
+      if (words.length === 1 && isLabel(command, words[0].start)) {
+        current(scope)?.branch("case", true)
+        continue
+      }
+      // 첫 이름표는 `case 값 in a)` 로 case 와 한 묶음이라 뒤 명령부터 몸통이다
+      block.body = true
     }
+    // 앞의 제어문 뒤에 있으면 그 갈래 안에서 반드시 돈다
+    const always = () => words !== all || !/(?:&&|\|)$/.test(before)
     for (;;) {
       const first = words[0]
       // 따옴표를 친 낱말은 예약어가 아니다
@@ -255,7 +326,7 @@ function collect(command: string, outer: Loop | null, cwd: string, session: stri
       const loop = current(scope)
       if (LOOPS.has(word)) {
         const conditional = word === "while" || word === "until"
-        const opened = new Loop(loop, conditional)
+        const opened = new Loop(loop, loops.length > 1 ? loop : null, conditional)
         loops.push(opened)
         // select 는 사람의 입력을 기다린다
         if (word !== "select") found.push(opened)
@@ -269,13 +340,13 @@ function collect(command: string, outer: Loop | null, cwd: string, session: stri
         if (loops.length > 1) loops.pop()
         words = []
       } else if (word === "then") loop?.then()
-      else if (word === "if" || word === "{") loop?.open(word, scope)
-      else if (word === "elif" || word === "else") loop?.branch("if")
+      else if (word === "if" || word === "{") loop?.open(word, scope, always())
+      else if (word === "elif" || word === "else") loop?.branch("if", word === "else")
       else if (word === "fi") loop?.close("if")
       else if (word === "}") loop?.close("{")
       else if (word === "esac") loop?.close("case")
       else if (word === "case") {
-        loop?.open("case", scope)
+        loop?.open("case", scope, always())
         words = []
       } else if (word === "function") {
         // `function 이름 { 명령` 은 본문의 첫 명령까지 한 묶음이다
@@ -299,7 +370,7 @@ function collect(command: string, outer: Loop | null, cwd: string, session: stri
       state.dir = target === "-" || /[$`]/.test(target) || !existsSync(moved) ? session : moved
     } else if (LEAVING.has(program)) {
       // 괄호 안에서는 그 괄호만 끝난다
-      if (loops.length > 1) loop?.leave(program === "continue", !/(?:&&|\|\|)$/.test(before))
+      if (loops.length > 1) loop?.leave(program, always())
     } else if (basename(program) === "sleep") {
       const seconds = sleepSeconds(args)
       // `a && sleep 60 || sleep 90` 은 하나만 돈다
@@ -311,7 +382,10 @@ function collect(command: string, outer: Loop | null, cwd: string, session: stri
       const asked = askedBy(args)
       if (!asked) continue
       if (asked.watch !== null) polls.push({ name: asked.name, seconds: asked.watch, dir: state.dir })
-      else for (let up = loop; up; up = up.outer) up.asked.push({ name: asked.name, dir: state.dir })
+      else {
+        const one = { name: asked.name, dir: state.dir }
+        for (let up = loop; up; up = up.outer) up.ask(one)
+      }
     }
   }
   // 자지 않는 반복은 여러 PR 을 한 번씩 도는 것일 수 있어 뺀다
