@@ -84,6 +84,8 @@ export function judgeNeed(needGb: number, shares: Share[], now = Date.now()): Ne
 // 대기열 폴더에서 self 보다 먼저 자리를 잡은 산 검사의 몫. 잠금 없이 읽는다. 자리를 잡고 기다리는 검사끼리 서로의 몫을 기다리며 멈추지 않게 앞선 것만 센다.
 // 끝난 검사의 등록은 다음 검사가 자리를 잡으려 할 때까지 남는다. 좀비와 다른 프로그램이 물려받은 pid 도 대기열과 같은 기준(entry-alive.ts)으로 뺀다
 export function earlierShares(dir: string, self: number, isAlive?: EntryAlive): Share[] {
+  // 한도가 없으면 judgeNeed 가 몫을 쓰지 않는다. 버릴 값을 구하려고 ps 를 부르지 않는다
+  if (memoryBudget() === null) return []
   type Row = { held?: unknown; held_at?: unknown; need_gb?: unknown; started_at?: unknown }
   const rows: { pid: number; row: Row; since?: number }[] = []
   let names: string[] = []

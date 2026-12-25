@@ -82,4 +82,11 @@ describe("앞서 자리를 잡은 검사의 몫", () => {
     const both = read([`${EARLIER} ${AFTER} vim notes.md`, `${OTHER} ${BEFORE} ${SLOT}`])
     assert.deepEqual([both.shares, both.ok, both.asked.length], [[{ pid: OTHER, needGb: 4 }], false, 1])
   })
+
+  test("메모리 한도가 없는 컴퓨터는 몫을 쓰지 않으므로 ps 를 부르지 않는다", () => {
+    process.env.ORCH_MEMORY_PLATFORM = "darwin"
+    put(EARLIER, 100)
+    const mac = read([`${EARLIER} ${BEFORE} ${SLOT}`])
+    assert.deepEqual([mac.shares, mac.ok, mac.asked], [[], undefined, []])
+  })
 })
