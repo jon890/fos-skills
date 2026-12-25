@@ -54,7 +54,13 @@ export function jsonBlock(text: string): unknown {
   }
   const rest = text.replace(m[0], m[0].replace(/[^\n]/g, ""))
   const other = JSON_LIKE.exec(rest)
-  if (other) throw new BlockError(`설정 블록 밖의 ${lineAt(rest, other.index + other[0].search(/\S/))}번째 줄에도 JSON 이 있다. 어느 것이 설정인지 모르므로 \`\`\`json 코드 블록 하나만 남긴다`)
+  if (other) {
+    // 두 자리를 모두 알린다. 한쪽만 알리면 그쪽이 진짜 설정일 때 그것을 지우게 된다
+    const [first, second] = [lineAt(text, m.index), lineAt(rest, other.index + other[0].search(/\S/))].sort((a, b) => a - b)
+    throw new BlockError(
+      `JSON 이 ${first}번째 줄과 ${second}번째 줄에 있어 어느 것이 설정인지 모른다. 두 곳을 비교해 지금 쓰는 설정만 \`\`\`json 코드 블록 하나로 남긴다. 설명 글이면 항목 이름의 따옴표를 뺀다`,
+    )
+  }
   let value: unknown
   try {
     value = JSON.parse(m[1])
@@ -82,7 +88,7 @@ const problemOf = (value: Json): string => {
 const unsureLine = (line: string): Entry => ({
   path: "개인 오버레이",
   names: null,
-  error: `설정인지 확인하지 못한 곳이 있다(${line}). 설정이면 "서버 설정: <절대 경로>" 한 줄로 새로 적는다. 설정이 아니면 줄을 지우거나, U+ 로 알린 글자와 파일 이름, 경로를 빼고 새로 적는다("서버 설정:" 으로 시작하는 줄은 지운다)`,
+  error: `설정인지 확인하지 못한 곳이 있다(${line}). 설정이면 "서버 설정: <절대 경로>" 한 줄로 새로 적는다. 경로는 / 나 ~/ 로 시작해야 읽는다. 설정이 아니면 줄을 지우거나, U+ 로 알린 글자와 파일 이름, 경로를 빼고 새로 적는다("서버 설정:" 으로 시작하는 줄은 지운다)`,
 })
 
 function readEntry(path: string): Entry {

@@ -299,7 +299,7 @@ describe("server_target 명령", () => {
   test("보이지 않는 글자로 막힌 줄은 안내한 대로, 설정이면 한 줄로 새로 적고 아니면 그 글자를 빼고 새로 적으면 풀린다(REQ3)", async () => {
     const stuck = await savedAs((text) => text.replace("서버 설정: ", "web 서버 설정\u200B"))
     assert.equal(stuck.code, 3)
-    assert.match(stuck.stderr, /2번째 줄의 보이지 않거나 풀어 쓴 글자 U\+200B\)\. 설정이면 "서버 설정: <절대 경로>" 한 줄로 새로 적는다\. 설정이 아니면/)
+    assert.match(stuck.stderr, /2번째 줄의 보이지 않거나 풀어 쓴 글자 U\+200B\)\. 설정이면 "서버 설정: <절대 경로>" 한 줄로 새로 적는다\. 경로는 \/ 나 ~\/ 로 시작해야 읽는다\. 설정이 아니면/)
     assert.doesNotMatch(stuck.stderr, /U\+200B 를 지/, "설정인 줄에서 글자만 지우면 경로가 옆 글자에 붙는다")
     assert.equal((await savedAs((text) => text)).state, "ok")
     for (const line of ["- 개인\u200D용 오버레이다", `## ${"개인 오버레이".normalize("NFD")}`]) {
@@ -464,6 +464,10 @@ describe("server_target 명령", () => {
         const r = await f.target()
         assert.deepEqual([r.code, f.json("target.json").state, f.json("target.json").config], [3, "error", null], text)
         assert.match(r.stderr, /config-0\.md: .*코드 블록/, text)
+        // 진짜 설정이 앞에 있든 뒤에 있든 두 자리를 모두 알린다
+        const lines = `# 서버\n\n${text}`.split("\n")
+        const told = /JSON 이 (\d+)번째 줄과 (\d+)번째 줄/.exec(r.stderr)
+        if (told) assert.ok(Number(told[1]) < Number(told[2]) && [told[1], told[2]].some((n) => lines[Number(n) - 1] === "```json"), text)
       }
   })
 
@@ -472,7 +476,7 @@ describe("server_target 명령", () => {
     f.configs({ host: "web" }, `${overlayMarkdown({ host: "other" })}\n~~~json\n{ "host": "web", "owned_paths": [] }\n~~~\n`)
     const r = await f.target()
     assert.equal(r.code, 3)
-    assert.match(r.stderr, /config-1\.md: .*\d+번째 줄에도 JSON 이 있다/)
+    assert.match(r.stderr, /config-1\.md: JSON 이 5번째 줄과 11번째 줄에 있어/)
   })
 
   test("JSON 이 아닌 코드 블록과 설명이 함께 있어도 설정 블록 하나를 그대로 읽는다(REQ5)", async () => {
