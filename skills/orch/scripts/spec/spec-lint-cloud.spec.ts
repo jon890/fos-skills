@@ -268,6 +268,24 @@ test("PR 이 열린 클라우드 작업이 여럿이어도 PR 조회는 목록 �
   assert.deepEqual(reads(), ["pulls.list", "pulls.view"])
 })
 
+test("GitHub 에서 머지된 것으로 확인된 PR 의 작업은 기록이 아직 끝나지 않았어도 겹침에서 빼고, PR 을 한 번만 읽는다", () => {
+  cloudRun(1, ['paths: [ "src/run/b.ts" ]'])
+  pullRequest(1, ["src/run/a.ts", "src/run/b.ts"])
+  world.github.state.prs["1"].state = "MERGED"
+  assert.deepEqual(
+    lint(pathsSpec("next", "src/run/b.ts")).filter((row) => row.kind.startsWith("겹침")),
+    [],
+  )
+  assert.deepEqual(githubCalls(), ["pulls.list", "pulls.view"])
+})
+
+test("머지되지 않고 닫힌 PR 의 작업과 겹치면 고친 파일로 막는다", () => {
+  cloudRun(1)
+  pullRequest(1, ["src/run/a.ts"])
+  world.github.state.prs["1"].state = "CLOSED"
+  assert.match(overlaps(lint(pathsSpec("same", "src/run/a.ts")))[0]?.text ?? "", /클라우드 작업 run 에서 고친 `src\/run\/a\.ts`/)
+})
+
 test("PR 에 바뀐 파일이 0개면 선언한 경로로 막는다", () => {
   cloudRun(1)
   pullRequest(1, [])
