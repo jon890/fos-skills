@@ -16,9 +16,9 @@ export const SPEC_GUIDE = `기능 루프(새 사용자 동작, 도메인 판단�
   관련 기능이 끝나 공통화 후보가 모였거나 사용자가 정리를 요청하면 docs-consolidate 의 공통화를 따로 맡긴다.
 지시서 쓰기
   templates/spec-work.md 를 \`orch paths --ensure specs\` 폴더의 spec-<워크트리 이름>.md 로 복사해 채운다. 남의 PR 리뷰는 orch spec review <PR>, 인수 검증은 templates/spec-verify.md 를 쓴다.
-  클라우드에 맡기면 독립 검증 여부도 적는다. 삭제, 저장 형식, 머지 판정, 권한, 비밀값은 merge.verification, 그 밖은 merge.no_verification.
+  클라우드에 맡기면 검증 여부도 적는다. 삭제, 저장 형식, 머지 판정, 권한, 비밀값은 merge.verification, 그 밖은 cloud: only 와 merge.no_verification.
   같은 파일이나 화면, 문서를 고치는 일은 앞 PR 이 머지된 뒤에 맡긴다. lint 는 paths 의 겹침만 찾는다.
-  git fetch origin 뒤 이번에 띄울 지시서를 모두 orch spec lint 에 함께 넘긴다.
+  git fetch origin 뒤 띄울 지시서를 orch spec lint 에 함께 넘긴다.
 `
 
 const LINT: HelpDoc = {

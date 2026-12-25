@@ -52,7 +52,8 @@ for (const [name, lines, expected] of [
 }
 
 test("검증 지시서 자체는 독립 검증 칸과 상관없이 클라우드에 맡기지 못한다", () => {
-  const found = cloudOnly(lint(cloudSpec(world.repo, "a", { lines: ["cloud: true", "kind: verify", "pr: 3"] }))).filter((row) => row.blocking)
+  const found = cloudOnly(lint(cloudSpec(world.repo, "a", { lines: ["cloud: true", "kind: verify", "pr: 3"] })))
+  assert.ok(!found.some((row) => row.text.includes("자동 머지되지 않는다")), "받지 않는 칸을 적으라고 하지 않는다")
   assert.ok(
     found.some((row) => row.text.startsWith("verify 지시서는 클라우드에 맡길 수 없다")),
     JSON.stringify(found),

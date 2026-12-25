@@ -58,7 +58,7 @@ import { isQueueCommand, processes } from "../../lib/queue/queue-process.ts"
 import { readTurns } from "../../lib/queue/queue-turn.ts"
 import { reviewPrOfSpec, verifyTargetOfSpec } from "../../lib/review/review.ts"
 import { context as questionContext, readyOf } from "../../lib/spec/completion.ts"
-import { readSpecFrontmatter, specMeta } from "../../lib/spec/spec-frontmatter.ts"
+import { readSpecFrontmatter, specMeta, validBranch } from "../../lib/spec/spec-frontmatter.ts"
 import { verificationNeedOf, workerRoleOf } from "../../lib/spec/spec.ts"
 import { assignRegistered, pullState, registerFrom, registerSpecChoice } from "../../lib/verification/register.ts"
 import { linkVerification, readVerification, verificationRecords, withVerificationLock } from "../../lib/verification/store.ts"
@@ -180,13 +180,24 @@ function verifiedPull(spec: string | null | undefined, open: readonly Open[], pr
   return open.find((pr) => (number === null ? pr.branch === branch : pr.number === number)) ?? null
 }
 
-// 클라우드 세션이 지시서와 다른 이름의 브랜치로 연 PR 의 검증 표시. 띄울 때의 등록은 지시서의 브랜치에 있어 이 PR 을 막지 못한다
-function renamedNeed(clouds: readonly CloudRecord[], { number, branch }: OwnPr): { path: string; reason: string }[] {
-  const work = clouds.find((row) => row.pr === number)
-  if (!work || work.specBranch === branch) return []
-  const text = specText(work.spec)
-  const need = text === null ? null : verificationNeedOf(text)
-  return need?.branch === work.specBranch ? [{ path: realPath(work.spec), reason: need.reason }] : []
+// 클라우드 세션이 지시서와 다른 이름의 브랜치로 연 PR 에 옮겨 적을 검증. 띄울 때의 등록은 지시서의 브랜치에 있어 이 PR 을 막지 못한다.
+// 지시서는 그 뒤에 지우거나 바꿔 썼을 수 있어 등록한 기록을 먼저 본다. 거기서 취소했으면 옮기지 않는다.
+// 막는 쪽이라 surePr 가 아닌 작업도 본다. 대신 다른 일의 브랜치면 작업 표시를 본문에 인용한 PR 로 보고 뺀다
+function renamedNeeds(ctx: StepContext, clouds: readonly CloudRecord[], { number, branch }: OwnPr, eventsOf: (branch: string) => Events): { path: string; reason: string }[] {
+  const { repo } = ctx
+  const works = clouds.filter((row) => row.pr === number && row.specBranch !== branch)
+  const needs = works.flatMap((work) => {
+    const path = realPath(work.spec)
+    const events = eventsOf(work.specBranch)
+    const asked = requestsOf(events, "spec", path).at(-1)
+    if (asked) return verificationState(events, asked.pr).status === "cancelled" ? [] : [{ path, reason: asked.reason }]
+    const text = specText(work.spec)
+    const need = text === null ? null : verificationNeedOf(text)
+    return need?.branch === work.specBranch ? [{ path, reason: need.reason }] : []
+  })
+  if (needs.length === 0) return []
+  const others = clouds.some((row) => row.specBranch === branch) || specTargets(repo, ctx.runs).targets.has(branch) || allLaunches(repo).some((launch) => launch.branch === branch)
+  return others ? [] : needs
 }
 
 function supplement(
@@ -229,8 +240,9 @@ function supplement(
   if (unread.length > 0) throw new Error(`지시서를 읽지 못했다: ${unread.join("; ")}`)
   const kept = new Set<number>()
   for (const pr of mine) {
-    const own = specs.filter((one) => one.branch === pr.branch && (one.pr ?? pr.number) === pr.number)
-    for (const spec of [...own, ...renamedNeed(clouds, pr)]) {
+    const found: { path: string; reason: string }[] = specs.filter((one) => one.branch === pr.branch && (one.pr ?? pr.number) === pr.number)
+    guard(pr.branch, () => void found.push(...renamedNeeds(ctx, clouds, pr, eventsOf)))
+    for (const spec of found) {
       const known = records.find(({ branch }) => branch === pr.branch)
       if (known && requestsOf(known.events, "spec", spec.path).some((event) => event.pr === pr.number)) continue
       guard(pr.branch, () => {
@@ -301,18 +313,34 @@ function supplement(
   return gaps
 }
 
-// 대상을 올바르게 적은 줄. 값이 틀리면 누구의 것인지 모르는 줄이라 맞지 않는다
-const NAME = String.raw`\w[\w.-]*(?:/\w[\w.-]*)*`
-const wholeLine = (keys: string, value: string) => new RegExp(String.raw`^${keys}:[ \t]*(["']?)${value}\1[ \t\r]*(?:#.*)?$`, "m")
-const BRANCH_LINE = wholeLine("branch", NAME)
-const TARGET_LINES = [wholeLine("target", String.raw`${NAME}(?:[ \t]+[0-9a-f]{7,40})?`), wholeLine("pr", String.raw`[1-9]\d*`)]
+// 프론트매터의 맨 바깥 칸에 적힌 값 하나하나. 본문의 예시는 보지 않는다. 읽어 내지 못한 글이라 YAML 로 풀지 않고 줄로 본다.
+// 닫지 않은 프론트매터는 어디까지인지 몰라 빈 목록이다
+function frontValues(text: string, key: string): string[] {
+  const front = /^\uFEFF?---[ \t]*\r?\n([\s\S]*?)^---[ \t]*\r?$/m.exec(text)
+  if (!front || front.index !== 0) return []
+  return [...front[1].matchAll(new RegExp(`^${key}:(.*)$`, "gm"))].map(([, value]) =>
+    value
+      .replace(/[ \t]#.*$/, "")
+      .trim()
+      .replace(/^(["'])(.*)\1$/, "$2"),
+  )
+}
 
-// 읽어 내지 못한 지시서가 이 PR 의 것일 수 있는가. 글에 브랜치 이름이나 `pr:` 번호가 있거나, 누구의 것인지 올바르게 적은 줄이 없으면 참이다.
+// YAML 의 기호로 시작하거나 글이 아닌 값은 브랜치 이름이 아니다
+const isBranch = (value: string): boolean => validBranch(value) && !/^[&*!|>{}[\]%@`,?#"']|^(?:null|true|false|[\d.]+)$/i.test(value)
+const isTarget = (value: string): boolean => {
+  const [branch, commit, ...rest] = value.split(/[ \t]+/)
+  return isBranch(branch) && rest.length === 0 && (commit === undefined || /^[0-9a-f]{7,40}$/.test(commit))
+}
+
+// 읽어 내지 못한 지시서가 이 PR 의 것일 수 있는가. 글에 브랜치 이름이나 `pr:` 번호가 있거나, 누구의 것인지 올바르게 적은 칸이 없으면 참이다.
 // 검증 지시서의 `branch:` 는 검증하는 쪽의 브랜치라 대상으로 보지 않는다. 종류를 모르면 검증 지시서로 본다
 function mayConcern(text: string, { number, branch }: OwnPr): boolean {
   if (text.includes(branch) || new RegExp(`^pr:.*\\b${number}\\b`, "m").test(text)) return true
-  const known = /^kind:[ \t]*["']?(?:work|pr)\b/m.test(text)
-  return !(known ? [BRANCH_LINE] : TARGET_LINES).some((line) => line.test(text))
+  const kinds = frontValues(text, "kind")
+  const work = kinds.length === 1 && ["work", "pr"].includes(kinds[0])
+  const known = work ? frontValues(text, "branch").map(isBranch) : [...frontValues(text, "target").map(isTarget), ...frontValues(text, "pr").map((value) => /^[1-9]\d*$/.test(value))]
+  return known.length === 0 || known.includes(false)
 }
 
 // 클라우드 작업의 지시서가 미리 적은 선택을 그 작업의 PR 에 적는다. gaps 는 이번 틱에 등록할 검증을 다 확인하지 못한 브랜치고,
@@ -321,7 +349,7 @@ function chooseAhead(ctx: StepContext, mine: readonly OwnPr[], clouds: readonly 
   const { repo } = ctx
   for (const pr of mine) {
     const { number, branch } = pr
-    const work = clouds.find((row) => row.pr === number)
+    const work = clouds.find((row) => row.pr === number && surePr(row))
     // 작업 표시를 본문에 인용한 다른 PR 도 그 작업의 PR 로 잡힐 수 있어(lib/cloud/track.ts 의 prBasis) 지시서의 브랜치인지도 본다
     if (!work || work.specBranch !== branch || gaps.has(branch)) continue
     // 띄운 뒤 다른 일로 바꿔 쓰거나 cloud 표시를 뺀 지시서의 칸은 이 PR 의 것이 아니다
@@ -616,14 +644,12 @@ export async function syncVerifications(ctx: StepContext, state: StepState): Pro
     let saved = JSON.stringify(notices)
     const save = () => void (saved = writeNotices(ctx.repo, saved, notices))
     if (prs.ok) {
-      // 이 맥이 띄운 클라우드 작업 가운데 PR 이 확실한 것. 늦게 시작한 것이 먼저다. 읽지 못해도 지시서의 브랜치와 같은 PR 의 등록은 그대로 하므로 자동 머지를 멈추지 않는다
+      // 이 맥이 띄운 클라우드 작업. 늦게 시작한 것이 먼저다. 읽지 못해도 지시서의 브랜치와 같은 PR 의 등록은 그대로 하므로 자동 머지를 멈추지 않는다
       let clouds: CloudRecord[] = []
       try {
-        clouds = cloudRecords(ctx.repo)
-          .filter(surePr)
-          .sort((a, b) => b.startedAt - a.startedAt)
+        clouds = cloudRecords(ctx.repo).sort((a, b) => b.startedAt - a.startedAt)
       } catch (error) {
-        problems.add(`클라우드 작업의 독립 검증 선택을 확인하지 못했다: ${oneLine(error)}`)
+        problems.add(`클라우드 작업의 독립 검증 선택을 확인하지 못했다. 지시서와 다른 이름의 브랜치로 연 클라우드 PR 은 검증이 필요해도 막지 못했을 수 있다: ${oneLine(error)}`)
       }
       // 대상을 모르면 등록만 못 한다. 이미 있는 기록의 중단과 알림은 그대로 한다
       try {

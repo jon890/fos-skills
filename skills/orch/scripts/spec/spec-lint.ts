@@ -1537,7 +1537,8 @@ function lint(
       cloudOn ??= cloudEnabled(repo.root)
       if (cloudOn) {
         errors.push(...cloudSpecProblems(document.meta, defaultBranch).map(({ path, text }) => draft(spec.name, document.line(path), "클라우드", text)))
-        const notice = verificationChoiceNotice(document.meta)
+        // 구현이 아닌 지시서는 위에서 막히고, 두 칸을 받지도 않는다
+        const notice = document.meta.kind === "work" ? verificationChoiceNotice(document.meta) : null
         if (notice) warnings.push(draft(spec.name, document.line(["cloud"]), "클라우드", notice))
         // 이어받는 띄우기의 source 는 작업 브랜치라 쓰지 않는다. 세션은 늘 기본 브랜치에서 시작한다
         const docs = featureDocs(repo.root, defaultBranch, document.meta)
