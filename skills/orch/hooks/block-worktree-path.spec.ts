@@ -3,7 +3,7 @@
 // hook 의 main 을 이 프로세스에서 부르고 stdin 대신 입력 글을 넘긴다. 워크트리와 git 프로세스는 만들지 않는다.
 
 import assert from "node:assert/strict"
-import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync } from "node:fs"
+import { chmodSync, mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { basename, dirname, join } from "node:path"
 import { after, describe, test } from "node:test"
@@ -12,6 +12,7 @@ import { linkedWorktree, repoRunner } from "../tests/helpers/repo-git.ts"
 import { main as gitAfterCd } from "./block-git-after-cd.ts"
 import { main } from "./block-worktree-path.ts"
 import { BASH_RULES } from "./lib/bash-rules.ts"
+import { rootFinder } from "./lib/worktree-path.ts"
 
 type Decision = { hookSpecificOutput: { hookEventName: string; permissionDecision: string; permissionDecisionReason: string } }
 
@@ -282,6 +283,57 @@ describe("block-worktree-path", () => {
     assert.equal(await outcome({ cwd: link, tool_input: { command: `git worktree add ${target}` } }, repo), null)
     assert.equal(await outcome({ cwd: link, tool_input: { command: `git worktree add ${join(link, target)}` } }, repo), null)
     for (const outside of ["worktrees/other/probe", "../x"]) assert.equal(denied(await outcome({ cwd: link, tool_input: { command: `git worktree add ${outside}` } }, repo)), true, outside)
+  })
+
+  test("다른 저장소를 가리키는 링크 폴더를 함께 써도 폴더마다 제 저장소로 판정한다", async () => {
+    const [repo, plain] = [makeRepo(true), makeRepo(false)]
+    mkdirSync(join(repo, "backend"))
+    mkdirSync(join(plain, "sub"))
+    symlinkSync(join(repo, "backend"), join(plain, "link"))
+    symlinkSync(repo, join(plain, "rtop"))
+    symlinkSync(join(plain, "sub"), join(repo, "plink"))
+    for (const [command, cwd, deny] of [
+      ["git worktree add ../z; git -C link worktree add ../../z", plain, true],
+      ["git worktree add ../z; git -C rtop worktree add ../z", plain, true],
+      ["git -C plink worktree add ../../z; git worktree add ../z", repo, true],
+      ["git -C plink worktree add ../../z", repo, false],
+      ["git worktree add ../z; git -C sub worktree add ../../z", plain, false],
+      ["git -C backend worktree add ../../z", repo, true],
+    ] as const)
+      assert.equal(denied(await outcome({ tool_name: "Bash", tool_input: { command }, cwd }, cwd)), deny, command)
+  })
+
+  test("저장소를 찾은 답은 git 이 같은 답을 내는 폴더끼리만 나눠 쓴다", (t) => {
+    const repo = makeRepo(true)
+    for (const name of ["sub/deep", "locked", "bare"]) mkdirSync(join(repo, name), { recursive: true })
+    writeFileSync(join(repo, "file.txt"), "")
+    symlinkSync("refs/heads/main", join(repo, "bare", "HEAD"))
+    chmodSync(join(repo, "locked"), 0o600)
+    t.after(() => chmodSync(join(repo, "locked"), 0o700))
+    // 저장소 맨 위에서만 답하는 git 이다. 다른 폴더의 null 이 맨 위로 옮겨 오면 떨어진다
+    const asksOf = (folders: string[]) => {
+      const asked: string[] = []
+      const rootOf = rootFinder((dir) => (asked.push(dir), dir === repo ? repo : null))
+      return { answers: folders.map((name) => rootOf(join(repo, name))), asked: asked.length }
+    }
+    // 같은 저장소 안의 폴더는 한 번만 묻는다
+    assert.deepEqual(asksOf([".", "sub", "sub/deep"]), { answers: [repo, repo, repo], asked: 1 })
+    // 파일, 없는 폴더에는 묻지 않는다. root 로 돌면 locked 에도 들어갈 수 있다
+    const closed = ["file.txt", "none", ...(process.getuid?.() === 0 ? [] : ["locked"])]
+    assert.deepEqual(asksOf([...closed, "."]), { answers: [...closed.map(() => null), repo], asked: 1 })
+    // 가리키는 곳이 없는 HEAD 도 다른 저장소의 표시다
+    assert.deepEqual(asksOf(["bare", "."]), { answers: [null, repo], asked: 2 })
+    // 저장소를 찾는 방법을 바꾸는 환경 변수가 있으면 폴더마다 묻는다
+    for (const name of ["GIT_DIR", "GIT_CEILING_DIRECTORIES"]) {
+      const before = process.env[name]
+      process.env[name] = join(repo, "sub")
+      try {
+        assert.deepEqual(asksOf(["sub", "."]), { answers: [null, repo], asked: 2 }, name)
+      } finally {
+        if (before === undefined) delete process.env[name]
+        else process.env[name] = before
+      }
+    }
   })
 
   test("move 의 둘째 경로만 자리와 비교한다", async () => {

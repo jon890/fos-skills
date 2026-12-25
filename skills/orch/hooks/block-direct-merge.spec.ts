@@ -2,7 +2,7 @@
 // hook 의 main 을 이 프로세스에서 부르고 stdin 대신 입력 글을 넘긴다. 저장소 위치와 origin 을 묻는 git 은 가짜가 답하고, gh 는 부르지 않는다.
 
 import assert from "node:assert/strict"
-import { mkdirSync } from "node:fs"
+import { mkdirSync, symlinkSync, writeFileSync } from "node:fs"
 import { join } from "node:path"
 import { describe, test, type TestContext } from "node:test"
 import { tempDir } from "../../../modules/testkit/temp.ts"
@@ -213,6 +213,43 @@ describe("block-direct-merge", () => {
     assert.equal((await verdict(`env -C ${plain} make && gh pr merge 12`, orch)).decision, "deny")
     assert.equal((await verdict(`env -C ${orch} make && gh pr merge 12`, plain)).decision, "pass")
     assert.equal((await verdict(`cd ${orch} && env -C sub gh pr merge 12`, plain)).decision, "deny")
+  })
+
+  test("다른 저장소를 가리키는 링크 폴더를 함께 써도 폴더마다 제 저장소로 정한다", async (t) => {
+    const [repo, plain] = [makeRepo(t), makeRepo(t, false)]
+    mkdirSync(join(plain, "sub"))
+    mkdirSync(join(repo, "backend"))
+    symlinkSync(join(plain, "sub"), join(repo, "plink"))
+    symlinkSync(plain, join(repo, "ptop"))
+    symlinkSync(join(repo, "backend"), join(plain, "link"))
+    symlinkSync(repo, join(plain, "rtop"))
+    for (const [command, cwd, decision] of [
+      ["cd plink; gh pr merge 3", repo, "deny"],
+      ["cd plink && gh pr merge 3 && cd .. && gh pr merge 4", repo, "deny"],
+      ["cd ptop; gh pr merge 3", repo, "deny"],
+      ["cd ptop && gh pr merge 3 && cd .. && gh pr merge 4", repo, "deny"],
+      ["cd link && gh pr merge 3", plain, "deny"],
+      ["gh pr merge 3; cd link; gh pr merge 4", plain, "deny"],
+      ["gh pr merge 3; cd rtop; gh pr merge 4", plain, "deny"],
+      ["cd plink && gh pr merge 3", repo, "pass"],
+      ["gh pr merge 3 --repo a/b; cd plink && gh pr merge 4", repo, "pass"],
+      ["cd ptop && gh pr merge 3", repo, "pass"],
+      // 링크가 없는 폴더
+      ["cd backend; gh pr merge 3", repo, "deny"],
+      ["cd backend && gh pr merge 3 && cd .. && gh pr merge 4", repo, "deny"],
+      ["cd sub; gh pr merge 3; cd ..; gh pr merge 4", plain, "pass"],
+    ])
+      assert.equal((await verdict(command, cwd)).decision, decision, command)
+  })
+
+  test("git 이 들어갈 수 없는 곳을 먼저 봐도 저장소의 머지를 거부한다", async (t) => {
+    const repo = makeRepo(t)
+    writeFileSync(join(repo, "file.txt"), "")
+    symlinkSync(join(repo, "none"), join(repo, "dangling"))
+    for (const target of ["file.txt", "dangling", "none"]) {
+      assert.equal((await verdict(`cd ${target}; gh pr merge 3`, repo)).decision, "deny", target)
+      assert.equal((await verdict(`gh pr merge 3 --repo a/b; cd ${target} && gh pr merge 4`, repo)).decision, "pass", target)
+    }
   })
 
   test("orch 저장소에 연결된 워크트리에서도 거부한다", async (t) => {

@@ -34,13 +34,19 @@ import { homedir } from "node:os"
 import { basename, dirname, isAbsolute, join, relative, resolve } from "node:path"
 import { repoIdOf } from "../scripts/lib/multi-mac/session-repo.ts"
 import { shellCall } from "../scripts/core/shell-args.ts"
-import { directRun, heredocBody, hookInvocation, type Heredoc } from "./shell-text.ts"
+import { directRun, heredocBody, hookInvocation, MAX_PATH, type Heredoc } from "./shell-text.ts"
 
-// text 는 따옴표를 푼 낱말, shown 은 정규식에 댈 글, start 는 원문의 자리다
-type Word = { start: number; text: string; shown: string }
+// 명령 치환 하나. lexer.commands 의 first 부터 last 앞까지가 그 안의 명령이고 scope 가 그 괄호다. start 와 end 는 lexer.src 의 자리다.
+// left 는 그 안에서 열렸지만 본문이 닫는 괄호 뒤에 오는 heredoc 이다
+export type Inner = { lexer: Lexer; first: number; last: number; scope: number; start: number; end: number; left: readonly Heredoc[] }
+// 글에서 명령 치환이 있는 자리
+type Span = { from: number; to: number; inner: Inner }
+// text 는 따옴표를 푼 낱말, shown 은 정규식에 댈 글, start 는 원문의 자리다. spans 는 text 에 그대로 든 명령 치환이다
+export type Word = { start: number; text: string; shown: string; spans: readonly Span[] }
 // scope 는 괄호나 명령 치환 하나다. cd 는 그 안에서만 이어진다
 // detached 는 파이프에 물렸거나 `&` 로 띄운 명령이다. 서브셸에서 돌아 cd 가 뒤 명령에 남지 않는다
-type Command = { words: Word[]; scope: number; detached: boolean }
+// known 이 있으면 명령이 아니라, 이 글을 낱말로 가진 바깥 명령을 읽을 때 이미 읽은 명령 치환이 있는 자리다. words 는 비어 있다
+export type Command = { words: Word[]; scope: number; detached: boolean; known?: Span }
 
 const BLANK = /[ \t\r]/
 // 낱말이 끝나는 글자. `\s` 를 쓰지 않는다. 셸은 U+00A0 같은 특수 공백을 낱말의 일부로 읽고,
@@ -50,23 +56,82 @@ const REDIRECT = /(?:&>>?|<<<|<<-?|<>|<&|>&|>>|>\||<|>)/y
 
 class Unclosed extends Error {}
 
-// 셸 글을 단순 명령으로 나눈다. 따옴표가 닫히지 않아 셸도 돌리지 못할 글이면 null 이다
+// 겹친 만큼 깊어지는 일을 재귀 대신 차례로 한다. 재귀로 하면 괄호가 수천 겹인 명령에서 호출 스택이 넘친다.
+// 단계는 안쪽 단계를 yield 하고, 그 값을 돌려받아 이어 간다
+export type Step<T> = Generator<Step<unknown>, T, any>
+
+export function run<T>(first: Step<T>): T {
+  const steps: Step<unknown>[] = [first]
+  let value: unknown
+  for (;;) {
+    const { done, value: next } = steps[steps.length - 1].next(value)
+    if (!done) {
+      steps.push(next)
+      value = undefined
+      continue
+    }
+    steps.pop()
+    if (steps.length === 0) return next as T
+    value = next
+  }
+}
+
+const NO_SPANS: readonly Span[] = []
+
+// 셸 글을 단순 명령으로 나눈다. 따옴표가 닫히지 않아 셸도 돌리지 못할 글이면 null 이다.
+// 큰따옴표 글을 `sh -c` 의 글로 다시 읽을 때, 그 안의 명령 치환은 바깥에서 이미 읽었다. spans 로 받아 다시 읽지 않는다.
+// 겹마다 다시 읽으면 `sh -c "$(sh -c "$(...)")"` 의 시간이 겹마다 두 배가 된다
 export class Lexer {
   private at = 0
   private inBacktick = false
   private readonly heredocs: Heredoc[] = []
   readonly commands: Command[] = []
   readonly parents = new Map<number, number | null>()
-  private readonly src: string
+  readonly src: string
+  // 명령 치환마다 그 안의 명령이 놓인 차례
+  private readonly ranges = new Map<number, { first: number; last: number }>()
+  // 첫 명령의 차례마다, 다른 폴더나 변수로 다시 읽어 답을 아는 명령 치환
+  private readonly reread = new Map<number, number[]>()
+  private readonly known: Map<number, Span>
+  // 지금 낱말에서 읽은 명령 치환과 src 의 자리
+  private inners: Span[] = []
+  // heredoc 본문을 건너뛴 횟수와, 백틱 안에서 글자로 읽은 백틱의 수. 명령 치환을 따로 떼어 읽어도 같은지 볼 때 쓴다
+  private skipped = 0
+  private ticks = 0
+  // 자리마다 그 앞에 있는 공백의 수
+  private blanks: Uint32Array | null = null
 
-  constructor(src: string) {
+  constructor(src: string, spans: readonly Span[] = NO_SPANS) {
     this.src = src
+    this.known = new Map(spans.map((span) => [span.from, span]))
   }
 
-  static read(src: string): Lexer | null {
-    const lexer = new Lexer(src)
+  // 규칙이 명령 치환 하나를 다시 읽었다고 적는다
+  answered(scope: number): void {
+    const { first } = this.ranges.get(scope) ?? {}
+    if (first === undefined) return
+    const scopes = this.reread.get(first)
+    if (scopes) scopes.push(scope)
+    else this.reread.set(first, [scope])
+  }
+
+  // index 에서 시작하고 아직 들어가지 않은 명령 치환 가운데 답을 아는 것. outer 는 그것을 감싼, 이미 들어간 괄호다.
+  // 겹친 명령 치환을 다시 읽을 때 안쪽을 겹마다 또 읽지 않고 답을 쓰려는 것이다
+  answeredAt(index: number, last: number, entered: (scope: number) => boolean): { scope: number; outer: number; last: number } | null {
+    for (const scope of this.reread.get(index)?.slice(-8).reverse() ?? []) {
+      const range = this.ranges.get(scope)
+      if (!range || range.last > last || entered(scope)) continue
+      let outer = this.parents.get(scope) ?? null
+      while (outer !== null && !entered(outer)) outer = this.parents.get(outer) ?? null
+      if (outer !== null) return { scope, outer, last: range.last }
+    }
+    return null
+  }
+
+  static read(src: string, spans?: readonly Span[]): Lexer | null {
+    const lexer = new Lexer(src, spans)
     try {
-      lexer.list(null, 0, null)
+      run(lexer.list(null, 0, null))
       return lexer
     } catch (error) {
       if (error instanceof Unclosed) return null
@@ -75,7 +140,7 @@ export class Lexer {
   }
 
   // close 를 만날 때까지 명령을 모은다
-  private list(close: ")" | "`" | null, scope: number, parent: number | null): void {
+  private *list(close: ")" | "`" | null, scope: number, parent: number | null): Step<void> {
     this.parents.set(scope, parent)
     let words: Word[] = []
     // 다음 낱말이 리다이렉션의 대상이면 그 연산자다
@@ -111,23 +176,23 @@ export class Lexer {
         this.at++
         this.skipHeredocs(close)
       } else if (char === "#") this.skipTo("\n")
-      else if (char === "(" && (this.src[this.at + 1] === "(" || this.src[this.at - 1] === "=")) this.balanced("(", ")", scope)
+      else if (char === "(" && (this.src[this.at + 1] === "(" || this.src[this.at - 1] === "=")) yield this.balanced("(", ")", scope)
       else if (words.length > 0 && this.src.startsWith("()", this.at)) {
         // 함수 정의다. 이름을 버리고 본문을 명령으로 읽는다
         words = []
         this.at += 2
       } else if (char === "(") {
         this.at++
-        this.list(")", this.parents.size, scope)
+        yield this.list(")", this.parents.size, scope)
       } else if (this.operator()) redirect = this.takeOperator()
       else if (/[;&|)]/.test(char)) {
         const operator = /^(?:&&|\|\||\|&|.)/.exec(this.src.slice(this.at, this.at + 2))?.[0] ?? char
         end(operator)
         this.at += operator.length
       } else {
-        const word = this.word(scope)
+        const word: Word = yield this.word(scope)
         // 바로 뒤에 리다이렉션이 붙은 숫자는 인자가 아니라 파일 기술자 번호다
-        const descriptor = /^\d+$/.test(word.text) && /[<>]/.test(this.src[this.at] ?? "")
+        const descriptor = /[<>]/.test(this.src[this.at] ?? "") && /^\d+$/.test(word.text)
         if (redirect === "<<" || redirect === "<<-") this.heredocs.push({ end: word.text, tabs: redirect === "<<-", live: !/['"\\]/.test(this.src.slice(word.start, this.at)) })
         else if (redirect === null && !descriptor) words.push(word)
         redirect = null
@@ -150,37 +215,50 @@ export class Lexer {
     return found
   }
 
-  private word(scope: number): Word {
+  private *word(scope: number): Step<Word> {
     const start = this.at
+    const outer = this.inners
+    this.inners = []
+    const spans: Span[] = []
     let text = ""
     let shown = ""
-    const add = (part: string, seen = part) => {
-      text += part
-      shown += seen
-    }
     while (this.at < this.src.length) {
       const char = this.src[this.at]
       const next = this.src[this.at + 1]
       if (char === "\\") {
-        if (next !== "\n") add(next ?? "")
+        if (next !== "\n") {
+          text += next ?? ""
+          shown += next ?? ""
+        }
         this.at += 2
       } else if (char === "'" || (char === "$" && next === "'")) {
         const part = this.single(char === "$")
-        add(part, prose(part))
+        text += part
+        shown += prose(part)
       } else if (char === '"' || (char === "$" && next === '"')) {
         this.at += char === "$" ? 2 : 1
-        const part = this.double(scope)
-        add(part, prose(part))
-      } else if (this.substitution(scope, add)) continue
-      else if (WORD_END.test(char) || (char === "`" && this.at > start)) {
-        // 여는 백틱은 substitution 이 읽었다. 여기 남은 것은 바깥을 닫는 백틱이다
-        break
+        const part: Part = yield this.double(scope)
+        for (const span of part.spans) spans.push({ ...span, from: span.from + text.length, to: span.to + text.length })
+        text += part.text
+        shown += part.blank ? "_" : part.text
       } else {
-        add(char)
-        this.at++
+        const part: Part | null = this.substitutes(char, next) ? yield this.substitution(scope) : null
+        if (part) {
+          for (const span of part.spans) spans.push({ ...span, from: span.from + text.length, to: span.to + text.length })
+          text += part.text
+          shown += part.shown
+        } else if (WORD_END.test(char) || (char === "`" && this.at > start)) {
+          // 여는 백틱은 substitution 이 읽었다. 여기 남은 것은 바깥을 닫는 백틱이다
+          break
+        } else {
+          text += char
+          shown += char
+          this.at++
+        }
       }
     }
-    return { start, text, shown }
+    this.inners = outer
+    return { start, text, shown, spans: spans.length > 0 ? spans : NO_SPANS }
   }
 
   private single(ansi: boolean): string {
@@ -194,46 +272,117 @@ export class Lexer {
     return this.src.slice(from, to)
   }
 
-  private double(scope: number): string {
+  private *double(scope: number): Step<Part> {
+    const spans: Span[] = []
     let text = ""
+    let blank = false
     while (this.src[this.at] !== '"') {
       if (this.at >= this.src.length) throw new Unclosed()
-      if (this.src[this.at] === "\\") {
-        const next = this.src[this.at + 1] ?? ""
-        text += next === "\n" ? "" : /["\\$`]/.test(next) ? next : `\\${next}`
+      const char = this.src[this.at]
+      const next = this.src[this.at + 1] ?? ""
+      if (char === "\\") {
+        const part = next === "\n" ? "" : /["\\$`]/.test(next) ? next : `\\${next}`
+        blank ||= /\s/.test(part)
+        text += part
         this.at += 2
-      } else if (!this.substitution(scope, (part) => (text += part), true)) text += this.src[this.at++]
+        continue
+      }
+      const part: Part | null = this.substitutes(char, next) ? yield this.substitution(scope, true) : null
+      if (part) {
+        for (const span of part.spans) spans.push({ ...span, from: span.from + text.length, to: span.to + text.length })
+        blank ||= part.blank
+        text += part.text
+      } else {
+        blank ||= /\s/.test(char)
+        text += char
+        this.at++
+      }
     }
     this.at++
-    return text
+    return { text, shown: "", blank, spans }
+  }
+
+  // substitution 이 읽을 수도 있는 자리인가. 글자마다 단계를 만들지 않게 먼저 본다
+  private substitutes(char: string, next: string | undefined): boolean {
+    return char === "`" || (char === "$" && (next === "(" || next === "{")) || ((char === "<" || char === ">") && next === "(")
   }
 
   // `$( )`, 백틱, `<( )` 안의 명령도 모은다. 그 자리의 값은 알 수 없어 원문을 두고, 정규식에는 `_` 로 보인다
-  private substitution(scope: number, add: (part: string, seen: string) => void, quoted = false): boolean {
+  private *substitution(scope: number, quoted = false): Step<Part | null> {
     const start = this.at
     const rest = this.src.slice(start, start + 3)
+    const read = this.inners.length
     if (rest === "$((") {
       // `$((1<<2))` 의 `<<` 는 heredoc 이 아니다
       this.at++
-      this.balanced("(", ")", scope, quoted)
+      yield this.balanced("(", ")", scope, quoted)
     } else if (rest.startsWith("${")) {
       this.at++
-      this.balanced("{", "}", scope, quoted)
-    } else if (/^[$<>]\(/.test(rest)) {
-      this.at += 2
-      this.list(")", this.parents.size, scope)
-    } else if (rest[0] === "`" && !this.inBacktick) {
-      this.at++
-      this.inBacktick = true
-      this.list("`", this.parents.size, scope)
-      this.inBacktick = false
-    } else return false
-    add(this.src.slice(start, this.at), rest.startsWith("${") ? this.src.slice(start, this.at) : "_")
-    return true
+      yield this.balanced("{", "}", scope, quoted)
+    } else {
+      const tick = rest[0] === "`"
+      if (tick && this.inBacktick) {
+        this.ticks++
+        return null
+      }
+      const known = this.known.get(start)
+      if (known) {
+        this.at = known.to
+        this.commands.push({ words: [], scope, detached: false, known })
+        this.inners.push({ from: start, to: this.at, inner: known.inner })
+        this.heredocs.push(...known.inner.left)
+      } else {
+        const first = this.commands.length
+        const inside = this.parents.size
+        const { inners, skipped, ticks, inBacktick } = this
+        const pending = this.heredocs.length
+        this.inners = []
+        this.at += tick ? 1 : 2
+        if (tick) this.inBacktick = true
+        yield this.list(tick ? "`" : ")", inside, scope)
+        this.ranges.set(inside, { first, last: this.commands.length })
+        this.inBacktick = inBacktick
+        this.inners = inners
+        // 바깥의 heredoc 이나 백틱에 따라 다르게 읽은 것은 떼어 읽은 것과 다를 수 있다
+        const alone = (pending === 0 || this.skipped === skipped) && this.ticks === ticks
+        if (alone) this.inners.push({ from: start, to: this.at, inner: { lexer: this, first, last: this.commands.length, scope: inside, start, end: this.at, left: this.heredocs.slice(pending) } })
+      }
+    }
+    const part = this.raw(start, read)
+    return { ...part, shown: rest.startsWith("${") ? part.text : "_" }
+  }
+
+  // start 부터 지금까지의 원문과 그 안의 명령 치환. 긴 명령 치환은 다시 읽을 일이 없어 줄여 적는다. 겹마다 원문을 두면 메모리와 시간이 제곱으로 는다
+  private raw(start: number, read: number): Part {
+    const spans: Span[] = []
+    let text = ""
+    let done = start
+    let blank = this.hasBlank(start, this.at)
+    for (const { from, to, inner } of this.inners.slice(read)) {
+      text += this.src.slice(done, from)
+      const at = text.length
+      if (to - from <= MAX_PATH) text += this.src.slice(from, to)
+      else {
+        text += this.src[from] === "`" ? "` `" : `${this.src[from]}( )`
+        blank = true
+      }
+      spans.push({ from: at, to: text.length, inner })
+      done = to
+    }
+    text += this.src.slice(done, this.at)
+    return { text, shown: "", blank, spans }
+  }
+
+  private hasBlank(from: number, to: number): boolean {
+    if (!this.blanks) {
+      this.blanks = new Uint32Array(this.src.length + 1)
+      for (let i = 0; i < this.src.length; i++) this.blanks[i + 1] = this.blanks[i] + (/\s/.test(this.src[i]) ? 1 : 0)
+    }
+    return this.blanks[Math.min(to, this.src.length)] > this.blanks[from]
   }
 
   // 따옴표, 명령 치환, 배열의 주석에 든 괄호는 세지 않는다. 큰따옴표 안(quoted)에서는 작은따옴표가 글자다
-  private balanced(open: string, close: string, scope: number, quoted = false): void {
+  private *balanced(open: string, close: string, scope: number, quoted = false): Step<void> {
     let depth = 0
     do {
       const char = this.src[this.at]
@@ -241,10 +390,10 @@ export class Lexer {
       if (char === "\\") this.at += 2
       else if (char === '"') {
         this.at++
-        this.double(scope)
+        yield this.double(scope)
       } else if (!quoted && (char === "'" || this.src.startsWith("$'", this.at))) this.single(char === "$")
       else if (!quoted && open === "(" && char === "#" && /[\s(]/.test(this.src[this.at - 1] ?? "")) this.skipTo("\n")
-      else if ((char === "$" || char === "`") && this.substitution(scope, () => {}, quoted)) continue
+      else if ((char === "$" || char === "`") && this.substitutes(char, this.src[this.at + 1]) && (yield this.substitution(scope, quoted))) continue
       else {
         if (char === open) depth++
         else if (char === close) depth--
@@ -259,9 +408,13 @@ export class Lexer {
   }
 
   private skipHeredocs(close: string | null): void {
+    if (this.heredocs.length > 0) this.skipped++
     for (const heredoc of this.heredocs.splice(0)) this.at = heredocBody(this.src, this.at, heredoc, close).next
   }
 }
+
+// 낱말의 한 부분. shown 은 정규식에 댈 글이고, blank 는 원문에 공백이 있는가다
+type Part = { text: string; shown: string; blank: boolean; spans: readonly Span[] }
 
 const prose = (text: string) => (/\s/.test(text) ? "_" : text)
 
@@ -278,57 +431,106 @@ const ASSIGNMENT = /^[A-Za-z_]\w*\+?=/
 
 const replacesPath = ({ text }: Word) => text.startsWith("PATH=") && !/\$(?:PATH\b|\{PATH\})/.test(text)
 
-type Executed = { words: Word[]; safe: boolean }
-
-// 앞의 대입과 셸 키워드를 뺀다. 남은 첫 낱말 앞이 `orch slot heavy --` 를 끼울 자리이고, safe 는 그 자리에서 orch 를 찾을 수 있는가다
-export function executed(all: Word[]): Executed {
-  let words = all
+// 앞의 대입과 셸 키워드를 뺀 첫 낱말의 자리. 명령이 없으면 끝이다. safe 는 그 자리에서 orch 를 찾을 수 있는가다
+export function commandAt(all: Word[], from = 0): { at: number; safe: boolean } {
+  let at = from
   let safe = true
-  while (words.length > 0) {
-    const { text } = words[0]
+  while (at < all.length) {
+    const { text } = all[at]
     if (ASSIGNMENT.test(text)) {
-      if (replacesPath(words[0])) safe = false
-      words = words.slice(1)
-    } else if (CONTROL.has(text)) words = words.slice(1)
+      if (replacesPath(all[at])) safe = false
+      at++
+    } else if (CONTROL.has(text)) at++
     else if (text === "time" || text === "command" || text === "exec") {
-      const options = words.slice(1).findIndex((word) => !word.text.startsWith("-"))
-      if (options < 0) return { words: [], safe }
-      if (options > 0 && text !== "time") {
+      let next = at + 1
+      while (next < all.length && all[next].text.startsWith("-")) next++
+      if (next === all.length) return { at: next, safe }
+      if (next > at + 1 && text !== "time") {
         // command -v 는 명령을 돌리지 않는다. exec -a 는 다음 낱말이 값이다
-        if (text === "command" && /[vV]/.test(words[1].text)) return { words: [], safe }
+        if (text === "command" && /[vV]/.test(all[at + 1].text)) return { at: all.length, safe }
         safe = false
-        words = words.slice(1 + options + (words[options].text === "-a" ? 1 : 0))
-      } else words = words.slice(1 + options)
+        at = next + (all[next - 1].text === "-a" ? 1 : 0)
+      } else at = next
     } else break
   }
-  return { words, safe }
+  return { at: Math.min(at, all.length), safe }
 }
 
-// 실행 도구를 한 겹씩 벗긴 명령들. 첫 칸이 적힌 그대로다. script 는 `sh -c` 의 글이다
-export function layers(words: Word[]): { layers: Word[][]; script: string | null } {
-  const out: Word[][] = []
-  let rest = words
-  while (rest.length > 0) {
-    out.push(rest)
-    const program = basename(rest[0].text)
-    const shell = shellCall(rest.map((word) => word.text))
-    if (shell?.inline) return { layers: out, script: rest[shell.at]?.text ?? null }
-    if (shell) {
-      rest = rest.slice(shell.at)
-    } else if (RUNNERS.has(program)) {
+// commandAt 의 자리부터의 낱말. words 의 첫 낱말 앞이 `orch slot heavy --` 를 끼울 자리다
+export function executed(all: Word[]): { words: Word[]; safe: boolean } {
+  const { at, safe } = commandAt(all)
+  return { words: at === 0 ? all : all.slice(at), safe }
+}
+
+// 실행 파일의 이름. 경로가 될 수 없는 긴 글은 그대로 둔다
+export const programName = (text: string) => (text.length > MAX_PATH ? text : basename(text))
+
+// 실행 도구를 한 겹씩 벗긴 명령마다 첫 낱말의 자리. 첫 칸이 적힌 그대로다. script 는 `sh -c` 의 글이다.
+// 겹마다 낱말 목록을 만들지 않는다. `nohup nohup ...` 에서 메모리와 시간이 제곱으로 는다
+export function layers(words: Word[], from = 0): { starts: number[]; script: Word | null } {
+  const starts: number[] = []
+  let at = from
+  while (at < words.length) {
+    starts.push(at)
+    const program = programName(words[at].text)
+    // 셸의 옵션과 그 값까지만 본다. 옵션이 아닌 낱말이 이어지면 그 뒤는 셸 호출을 읽는 데 쓰지 않는다
+    let end = at + 1
+    while (program.endsWith("sh") && end < words.length && (/^[-+]/.test(words[end].text) || /^[-+]/.test(words[end - 1].text))) end++
+    const shell = words[at].text.length > MAX_PATH || !program.endsWith("sh") ? null : shellCall(words.slice(at, end + 1).map((word) => word.text))
+    if (shell?.inline) return { starts, script: words[at + shell.at] ?? null }
+    if (shell) at += shell.at
+    else if (RUNNERS.has(program)) {
       const valued = RUNNER_VALUE_FLAGS[program] ?? []
-      let i = 1
-      while (rest[i] && (/^(?:-|\d+(?:\.\d+)?[smhd]?$)/.test(rest[i].text) || (program === "env" && ASSIGNMENT.test(rest[i].text)))) i += valued.includes(rest[i].text) ? 2 : 1
-      rest = rest.slice(i)
+      at++
+      while (words[at] && (/^(?:-|\d+(?:\.\d+)?[smhd]?$)/.test(words[at].text) || (program === "env" && ASSIGNMENT.test(words[at].text)))) at += valued.includes(words[at].text) ? 2 : 1
     } else break
   }
-  return { layers: out, script: null }
+  return { starts, script: null }
 }
 
-// `orch slot heavy ...`. 실행 파일은 `node .../orch.ts` 나 변수로도 부른다
-function inSlot(words: Word[]): boolean {
-  const at = words.findIndex((word) => word.text === "slot")
-  return at > 0 && at <= 2 && words[at + 1]?.text === "heavy" && /(?:^|\/)orch(?:\.ts)?$|^\$/.test(words[at - 1].text)
+// `a | b | c)` 처럼 `|` 로 이은 이름 끝에 `)` 가 있는가를 자리마다 답한다. chain 은 `)` 앞까지 맞추는 sticky 정규식이다.
+// 이름마다 끝까지 다시 읽지 않게, 한 번 읽은 이름들의 답을 기억한다
+export function closedChain(command: string, chain: RegExp): (at: number) => boolean {
+  let from = 0
+  let to = 0
+  return (at) => {
+    if (at < from || at >= to) {
+      chain.lastIndex = at
+      from = at
+      to = chain.test(command) ? chain.lastIndex : at
+    }
+    return at < to && command[to] === ")"
+  }
+}
+
+// `sh -c` 처럼 낱말의 글을 명령으로 다시 읽는다. 같은 글은 한 번만 읽는다. 겹마다 다시 읽으면 겹친 `sh -c` 의 시간이 겹마다 두 배가 된다
+export class Scripts {
+  private readonly words = new WeakMap<Word, Lexer | null>()
+  private readonly texts = new Map<string, Lexer | null>()
+  private readonly prepare: (text: string) => string
+
+  // prepare 는 글을 읽기 전에 길이를 바꾸지 않고 고친다
+  constructor(prepare: (text: string) => string = (text) => text) {
+    this.prepare = prepare
+  }
+
+  read(word: Word): Lexer | null {
+    const known = this.words.get(word)
+    if (known !== undefined) return known
+    // 줄여 적은 명령 치환이 있으면 글이 같아도 속은 다를 수 있다
+    const whole = word.spans.every(({ from, to, inner }) => to - from === inner.end - inner.start)
+    let lexer = whole ? this.texts.get(word.text) : undefined
+    if (lexer === undefined) lexer = Lexer.read(this.prepare(word.text), word.spans)
+    if (whole) this.texts.set(word.text, lexer)
+    this.words.set(word, lexer)
+    return lexer
+  }
+}
+
+// at 에서 시작하는 명령이 `orch slot heavy ...` 인가. 실행 파일은 `node .../orch.ts` 나 변수로도 부른다
+function inSlot(words: Word[], at: number): boolean {
+  const slot = [at, at + 1, at + 2].find((i) => words[i]?.text === "slot") ?? at
+  return slot > at && words[slot + 1]?.text === "heavy" && /(?:^|\/)orch(?:\.ts)?$|^\$/.test(words[slot - 1].text)
 }
 
 type Rules = { required: RegExp[]; light: RegExp[] }
@@ -372,45 +574,160 @@ function rulesOf(dir: string): Rules | null {
 // 걸린 명령. dir 는 설정을 읽은 폴더, wrapped 는 감싼 명령 전체이고 안전하게 감쌀 수 없으면 null 이다
 export type Unqueued = { dir: string; wrapped: string | null }
 
-type Hit = { at: number; safe: boolean; dir: string }
+type Hit = { index: number; at: number; safe: boolean; dir: string }
 
-function hitsIn(command: string, cwd: string, rulesAt: (dir: string) => Rules | null): Hit[] {
-  const lexer = Lexer.read(command)
-  if (!lexer) return []
-  const dirs = new Map<number, string>()
-  const dirOf = (scope: number): string => {
-    const known = dirs.get(scope)
-    if (known !== undefined) return known
-    const parent = lexer.parents.get(scope)
-    const dir = parent === null || parent === undefined ? cwd : dirOf(parent)
-    dirs.set(scope, dir)
-    return dir
+// Lexer 하나를 읽는 상태. dirs 는 괄호마다 지금 폴더, bases 는 그 괄호에 들어갈 때의 폴더다.
+// start 는 cd 의 대상을 모를 때 돌아가는 폴더이고, returns 는 그렇게 돌아간 명령의 차례다
+type Frame = { start: string; dirs: Map<number, string>; bases: Map<number, string>; hits: Hit[]; returns: number[] }
+
+// 차례대로 적은 수 가운데 first 부터 last 앞까지에 드는 것이 있는가
+function within<T>(list: T[], first: number, last: number, indexOf: (one: T) => number): boolean {
+  for (let i = list.length - 1; i >= 0 && indexOf(list[i]) >= first; i--) if (indexOf(list[i]) < last) return true
+  return false
+}
+
+// 명령 치환 하나를 다시 읽은 답. lostPath 와 returned 는 그 안에 PATH 를 바꾼 명령과 대상을 모르는 cd 가 있었는가다
+type Answer = { hit: boolean; lostPath: boolean; returned: boolean }
+
+class Judge {
+  private readonly rulesAt: (dir: string) => Rules | null
+  private readonly frames = new Map<Lexer, Frame>()
+  // 다른 폴더에서 다시 본 명령 치환의 답
+  private readonly known = new Map<string, Answer>()
+  private readonly scripts = new Scripts()
+  private readonly ids = new Map<Lexer, number>()
+
+  constructor(rulesAt: (dir: string) => Rules | null) {
+    this.rulesAt = rulesAt
   }
-  const hits: Hit[] = []
-  // 앞선 명령이 PATH 를 통째로 바꿨다. 그 뒤에서는 orch 를 찾을 수 있다고 볼 수 없다
-  let lostPath = false
-  for (const { words: all, scope, detached } of lexer.commands) {
-    const dir = dirOf(scope)
-    const { words, safe } = executed(all)
-    if (words.length === 0 ? !safe : /^(?:export|declare|typeset)$/.test(words[0].text) && words.some(replacesPath)) lostPath = true
-    if (words.length === 0) continue
-    if (words[0].text === "cd" || words[0].text === "pushd") {
-      if (detached) continue
-      const target = words.slice(1).find((word) => !/^-[LPe@-]+$/.test(word.text))?.text ?? "~"
-      const moved = resolve(dir, expandHome(target))
-      dirs.set(scope, target === "-" || /[$`]/.test(target) || !existsSync(moved) ? cwd : moved)
-      continue
+
+  hitsIn(lexer: Lexer | null, cwd: string): Hit[] {
+    return lexer ? this.read(lexer, 0, lexer.commands.length, 0, cwd, cwd, true).hits : []
+  }
+
+  private hitsScript(script: Word, dir: string): boolean {
+    const lexer = this.scripts.read(script)
+    if (!lexer) return false
+    const key = this.keyOf(lexer, 0, dir, dir)
+    let answer = this.known.get(key)
+    if (!answer) {
+      const { hits, lostPath, returned } = this.read(lexer, 0, lexer.commands.length, 0, dir, dir)
+      answer = { hit: hits.length > 0, lostPath, returned }
+      this.known.set(key, answer)
     }
-    const { layers: inner, script } = layers(words)
-    if (inner.some(inSlot)) continue
-    const rules = rulesAt(dir)
-    if (!rules) continue
-    const texts = inner.map((layer) => layer.map((word) => word.shown).join(" "))
-    const matches = (patterns: RegExp[]) => texts.some((text) => patterns.some((pattern) => pattern.test(text)))
-    const found = (matches(rules.required) && !matches(rules.light)) || (script !== null && hitsIn(script, dir, rulesAt).length > 0)
-    if (found) hits.push({ at: words[0].start, safe: safe && !lostPath, dir })
+    return answer.hit
   }
-  return hits
+
+  private keyOf(lexer: Lexer, scope: number, dir: string, start: string): string {
+    const id = this.ids.get(lexer) ?? this.ids.size
+    this.ids.set(lexer, id)
+    return JSON.stringify([id, scope, dir, start])
+  }
+
+  // lexer 의 first 부터 last 앞까지를 본다. root 는 그것을 감싼 괄호이고 base 는 거기에 들어갈 때의 폴더다.
+  // exact 면 걸린 명령마다 자리를 낸다. 아니면 명령 치환 하나에 걸린 것이 여럿이어도 하나로 낼 수 있다
+  private read(lexer: Lexer, first: number, last: number, root: number, base: string, start: string, exact = false): { hits: Hit[]; lostPath: boolean; returned: boolean } {
+    const frame: Frame = { start, dirs: new Map([[root, base]]), bases: new Map([[root, base]]), hits: [], returns: [] }
+    const outer = this.frames.get(lexer)
+    this.frames.set(lexer, frame)
+    const { dirs, bases, hits } = frame
+    const dirOf = (scope: number): string => {
+      const entered: number[] = []
+      let at = scope
+      while (!dirs.has(at)) {
+        entered.push(at)
+        at = lexer.parents.get(at) ?? root
+      }
+      const dir = dirs.get(at) ?? base
+      for (const one of entered) {
+        dirs.set(one, dir)
+        bases.set(one, dir)
+      }
+      return dir
+    }
+    // 앞선 명령이 PATH 를 통째로 바꿨다. 그 뒤에서는 orch 를 찾을 수 있다고 볼 수 없다
+    let lostPath = false
+    for (let index = first; index < last; index++) {
+      const inner = lexer.answeredAt(index, last, (one) => dirs.has(one))
+      const answer = inner && this.known.get(this.keyOf(lexer, inner.scope, dirs.get(inner.outer) ?? base, start))
+      if (inner && answer && !(exact && answer.hit)) {
+        if (answer.hit) hits.push({ index, at: 0, safe: false, dir: dirs.get(inner.outer) ?? base })
+        if (answer.returned) frame.returns.push(index)
+        lostPath ||= answer.lostPath
+        index = inner.last - 1
+        continue
+      }
+      const { words: all, scope, detached, known } = lexer.commands[index]
+      const dir = dirOf(scope)
+      if (known) {
+        if (this.hitsInner(known.inner, dir, start)) hits.push({ index, at: 0, safe: false, dir })
+        continue
+      }
+      const { words, safe } = executed(all)
+      if (words.length === 0 ? !safe : /^(?:export|declare|typeset)$/.test(words[0].text) && words.some(replacesPath)) lostPath = true
+      if (words.length === 0) continue
+      if (words[0].text === "cd" || words[0].text === "pushd") {
+        if (detached) continue
+        const target = words.slice(1).find((word) => !/^-[LPe@-]+$/.test(word.text))?.text ?? "~"
+        const moved = target === "-" || /[$`]/.test(target) || target.length > MAX_PATH ? null : resolve(dir, expandHome(target))
+        const found = moved !== null && existsSync(moved)
+        dirs.set(scope, found ? moved : start)
+        if (!found) frame.returns.push(index)
+        continue
+      }
+      const { starts, script } = layers(words)
+      if (starts.some((at) => inSlot(words, at))) continue
+      const rules = this.rulesAt(dir)
+      if (!rules) continue
+      const matches = matcher(words, starts)
+      const found = (matches(rules.required) && !matches(rules.light)) || (script !== null && this.hitsScript(script, dir))
+      if (found) hits.push({ index, at: words[0].start, safe: safe && !lostPath, dir })
+    }
+    if (outer) this.frames.set(lexer, outer)
+    else this.frames.delete(lexer)
+    return { hits, lostPath, returned: frame.returns.length > 0 }
+  }
+
+  // 바깥에서 이미 읽은 명령 치환에 걸리는 명령이 있는가. 같은 폴더에서 읽었으면 그 답을 쓴다
+  private hitsInner({ lexer, first, last, scope }: Inner, dir: string, start: string): boolean {
+    if (first === last) return false
+    const frame = this.frames.get(lexer)
+    if (frame?.bases.get(scope) === dir && (frame.start === start || !within(frame.returns, first, last, (index) => index))) return within(frame.hits, first, last, ({ index }) => index)
+    const key = this.keyOf(lexer, scope, dir, start)
+    let answer = this.known.get(key)
+    if (!answer) {
+      const { hits, lostPath, returned } = this.read(lexer, first, last, scope, dir, start)
+      answer = { hit: hits.length > 0, lostPath, returned }
+      this.known.set(key, answer)
+      lexer.answered(scope)
+    }
+    return answer.hit
+  }
+}
+
+// 벗긴 겹마다의 글 가운데 하나라도 정규식에 맞는지 본다. 겹의 글은 모두 첫 겹의 뒷부분이라, 첫 겹에서 찾고 나머지는 처음 자리에서만 맞춘다.
+// `^` 는 글의 처음에서만 맞으므로 답이 같다. 앞을 되돌아보는 정규식은 겹마다 앞이 달라 따로 댄다
+function matcher(words: Word[], starts: number[]): (patterns: RegExp[]) => boolean {
+  const text = words.map((word) => word.shown).join(" ")
+  const offsets: number[] = []
+  let layer = 0
+  let offset = 0
+  for (let i = 0; layer < starts.length; i++) {
+    if (i === starts[layer]) {
+      offsets.push(offset)
+      layer++
+    }
+    offset += words[i].shown.length + 1
+  }
+  return (patterns) =>
+    patterns.some((pattern) => {
+      if (pattern.test(text)) return true
+      const rest = pattern.source.includes("(?<") ? pattern : new RegExp(pattern.source, "y")
+      return offsets.slice(1).some((from) => {
+        rest.lastIndex = 0
+        return rest.test(text.slice(from))
+      })
+    })
 }
 
 const WRAP = "orch slot heavy -- "
@@ -423,13 +740,18 @@ export function unqueuedHeavy(command: string, cwd: string): Unqueued | null {
     return known.get(dir) ?? null
   }
   if (!rulesAt(cwd) && !/cd|pushd/.test(command)) return null
-  const hits = hitsIn(command, cwd, rulesAt)
+  const hits = new Judge(rulesAt).hitsIn(Lexer.read(command), cwd)
   if (hits.length === 0) return null
   let wrapped: string | null = null
   if (hits.every((hit) => hit.safe)) {
-    wrapped = command
-    for (const { at } of hits.toSorted((a, b) => b.at - a.at)) wrapped = wrapped.slice(0, at) + WRAP + wrapped.slice(at)
-    if (hitsIn(wrapped, cwd, rulesAt).length > 0) wrapped = null
+    const parts: string[] = []
+    let done = 0
+    for (const { at } of hits.toSorted((a, b) => a.at - b.at)) {
+      parts.push(command.slice(done, at), WRAP)
+      done = at
+    }
+    wrapped = parts.join("") + command.slice(done)
+    if (new Judge(rulesAt).hitsIn(Lexer.read(wrapped), cwd).length > 0) wrapped = null
   }
   return { dir: hits[0].dir, wrapped }
 }

@@ -7,12 +7,13 @@
 // 판정 중 예외는 거부로 바꾼다. hook 이 죽으면 Claude Code 는 막지 않고 명령을 실행한다.
 // 입력은 stdin 의 hook JSON 이다. 거부할 때만 deny 결정을 stdout 으로 낸다. 읽지 못한 입력은 통과시킨다.
 
-import { judgeShell } from "../scripts/lib/distribution/multi-mac-policy.ts"
+import { shellJudge } from "../scripts/lib/distribution/multi-mac-policy.ts"
 import { hookInvocation, liveHeredocBodies } from "./shell-text.ts"
 
 function asHeredoc(body: string): string {
-  let end = "EOF"
-  while (body.includes(end)) end += "_"
+  // 본문에 없는 구분자. 본문에 든 가장 긴 `EOF___` 보다 하나 길다
+  const longest = (body.match(/EOF_*/g) ?? []).reduce((most, word) => Math.max(most, word.length - "EOF".length), -1)
+  const end = `EOF${"_".repeat(longest + 1)}`
   return `cat <<${end}\n${body}\n${end}`
 }
 
@@ -20,8 +21,9 @@ function decide(command: string, cwd: string): string | null {
   try {
     // 정책이 읽지 못하는 꼴의 heredoc(한글 구분자, 한 줄에 둘)도 본문의 명령 치환은 실행된다. 정책이 읽는 꼴로 바꿔 하나씩 판정한다
     const bodies = liveHeredocBodies(command).filter((body) => /\$\(|`/.test(body))
+    const judge = shellJudge({ cwd, agent: "claude" })
     for (const text of [command, ...bodies.map(asHeredoc)]) {
-      const verdict = judgeShell(text, { cwd, agent: "claude" })
+      const verdict = judge(text)
       if (!verdict.allow) return verdict.reason
     }
     return null

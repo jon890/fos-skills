@@ -200,9 +200,9 @@ describe("셸 글을 낱말로 나누기", () => {
   function readForward(command: string): Lexer | null {
     const proto = Lexer.prototype as any
     const { word } = proto
-    proto.word = function (this: any, ...args: unknown[]) {
+    proto.word = function* (this: any, ...args: unknown[]): Generator {
       const from = this.at
-      const got = word.apply(this, args)
+      const got = yield word.apply(this, args)
       if (this.at <= from) throw new Error(`${from} 에서 나아가지 않는다: ${JSON.stringify(command)}`)
       return got
     }

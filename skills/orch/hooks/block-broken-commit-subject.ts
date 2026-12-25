@@ -9,7 +9,7 @@ import { spawnSync } from "node:child_process"
 import { readFileSync } from "node:fs"
 import { homedir } from "node:os"
 import { resolve } from "node:path"
-import { commandStart, directRun, literalHeredocs, mask, pieces, stripHeredocs } from "./shell-text.ts"
+import { commandStart, directRun, folderMover, literalHeredocs, mask, pieces, stripHeredocs } from "./shell-text.ts"
 
 function broken(message: string): boolean {
   const subject = message.split(/\r?\n/, 1)[0].trimStart()
@@ -56,11 +56,19 @@ const spawnGit: GitRun = (args, { cwd, timeoutMs }) => {
 // 훅 한 번의 git 실행과 마감 시각. main 이 부를 때마다 다시 정한다
 let runGit: GitRun = spawnGit
 let deadline = Date.now() + 2_000
+let answers = new Map<string, string | null>()
 function git(cwd: string, prefix: string[], args: string[]): string | null {
   const remaining = deadline - Date.now()
   if (remaining <= 0) return null
-  const result = runGit([...prefix, ...args], { cwd, timeoutMs: remaining })
-  return result.code === 0 ? result.stdout : null
+  // `git push` 를 되풀이한 명령에서 같은 조회를 다시 띄우지 않는다
+  const key = JSON.stringify([cwd, prefix, args])
+  let answer = answers.get(key)
+  if (answer === undefined) {
+    const result = runGit([...prefix, ...args], { cwd, timeoutMs: remaining })
+    answer = result.code === 0 ? result.stdout : null
+    answers.set(key, answer)
+  }
+  return answer
 }
 
 // 삭제·태그 일괄 전송과 알 수 없는 옵션은 대상을 확정할 수 없어 검사하지 않는다.
@@ -124,6 +132,8 @@ function messageText(command: string): { text: string; literals: Map<string, str
   return { text: stripHeredocs(known), literals }
 }
 
+const into = folderMover((from, dir) => resolve(from, dir))
+
 function rejection(command: string, initialCwd: string): string | null {
   const { text, literals } = messageText(command)
   const masked = mask(text)
@@ -133,28 +143,30 @@ function rejection(command: string, initialCwd: string): string | null {
     const start = commandStart(masked, piece)
     const args = words(text.slice(start, start + masked.slice(start, piece.end).trimEnd().length))
     // 환경 변수, command/env, 셸 제어문 앞부분만 벗긴다. echo 의 git 문구는 명령이 아니다.
-    while (args.length && (/^[A-Za-z_]\w*=/.test(args[0] ?? "") || ["command", "env", "exec", "if", "then", "else", "!", "time"].includes(args[0] ?? ""))) args.shift()
-    if (args[0] === "cd" || args[0] === "pushd") {
-      const target = args[1] === "--" ? args[2] : args[1]
+    // 앞에서 하나씩 빼면 낱말마다 목록 전체를 옮긴다. 읽은 자리만 옮긴다
+    let at = 0
+    while (at < args.length && (/^[A-Za-z_]\w*=/.test(args[at] ?? "") || ["command", "env", "exec", "if", "then", "else", "!", "time"].includes(args[at] ?? ""))) at++
+    if (args[at] === "cd" || args[at] === "pushd") {
+      const target = args[at + 1] === "--" ? args[at + 2] : args[at + 1]
       cwd =
         cwd && target && !target.startsWith("-")
-          ? resolve(
+          ? into(
               cwd,
               target.replace(/^~(?=\/|$)/, () => homedir()),
             )
           : null
       continue
     }
-    if (!/(?:^|\/)git$/.test(args.shift() ?? "")) continue
+    if (!/(?:^|\/)git$/.test(args[at++] ?? "")) continue
     const prefix: string[] = []
     let gitCwd = cwd
-    while (args[0]?.startsWith("-")) {
-      const flag = args.shift()!
+    while (args[at]?.startsWith("-")) {
+      const flag = args[at++]!
       if (flag === "-C") {
-        const dir = args.shift()
-        gitCwd = gitCwd && dir !== null && dir !== undefined ? resolve(gitCwd, dir) : null
+        const dir = args[at++]
+        gitCwd = gitCwd && dir !== null && dir !== undefined ? into(gitCwd, dir) : null
       } else if (flag === "-c" || flag === "--git-dir" || flag === "--work-tree") {
-        const value = args.shift()
+        const value = args[at++]
         if (value == null) {
           gitCwd = null
           break
@@ -166,13 +178,13 @@ function rejection(command: string, initialCwd: string): string | null {
         break
       }
     }
-    const action = args.shift()
-    const sources = action === "push" ? pushSources(args) : null
+    const action = args[at++]
+    const sources = action === "push" ? pushSources(args.slice(at)) : null
     if (sources && gitCwd && unpushedBroken(gitCwd, prefix, sources)) {
       return "orch: 미전송 커밋의 제목에 글자 \\n\\n 이나 셸·파이썬 코드가 있다. " + "메시지를 파일로 쓰고 `git commit --amend -F <파일>` 이나 `git rebase` 로 고친 뒤 push 한다."
     }
     if (action !== "commit") continue
-    for (let i = 0; i < args.length; i++) {
+    for (let i = at; i < args.length; i++) {
       const flag = args[i]
       if (flag === "--") break
       if (["--author", "--date", "--cleanup", "--trailer", "--fixup", "--squash", "-C", "-c", "--reuse-message", "--reedit-message", "-t", "--template", "--pathspec-from-file"].includes(flag ?? "")) {
@@ -205,6 +217,7 @@ const commitReason = "orch: 커밋 제목에 글자 \\n\\n 이나 셸·파이썬
 // 훅 입력을 읽어 막을 때만 거절 JSON 을 낸다. 늘 0 이다. 테스트는 readInput 으로 입력을, gitRun 으로 가짜 git 을 넘겨 이 프로세스에서 부른다
 export function main(readInput: () => string = () => readFileSync(0, "utf8"), gitRun: GitRun = spawnGit): number {
   runGit = gitRun
+  answers = new Map()
   deadline = Date.now() + 2_000
   // cwd 는 Claude 가 넘긴 작업 폴더를 우선한다. hook 프로세스의 cwd 와 다를 수 있다.
   let reason: string | null = null

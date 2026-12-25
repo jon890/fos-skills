@@ -23,9 +23,10 @@
 //
 // 입력은 stdin 의 hook JSON 이다. 거부할 때만 deny 결정을 stdout 으로 낸다. 읽지 못한 입력은 통과시킨다.
 
+import { existsSync } from "node:fs"
 import { readyCommand } from "../scripts/core/verification.ts"
 import { git } from "../scripts/lib/git.ts"
-import { createRoot, repoUsesOrch, resolvePath } from "./lib/worktree-path.ts"
+import { createRoot, enterFolder, repoUsesOrch, rootFinder } from "./lib/worktree-path.ts"
 import { commandCall, directRun, hookInvocation, mask, pieces, stripHeredocs, stripRedirects } from "./shell-text.ts"
 
 const PULL_URL = /^https?:\/\/[^/]+\/([^/]+\/[^/]+)\/pull\/\d+/
@@ -43,7 +44,7 @@ const REASON =
 
 // 원격 주소나 [HOST/]OWNER/REPO 의 끝 두 조각. GitHub 은 대소문자를 구분하지 않는다
 function slugOf(value: string): string | null {
-  return /([^/:]+\/[^/]+?)(?:\.git)?\/?$/.exec(value.trim())?.[1].toLowerCase() ?? null
+  return /(?<![^/:])([^/:]+\/[^/]+?)(?:\.git)?\/?$/.exec(value.trim())?.[1].toLowerCase() ?? null
 }
 
 type MergeCall = { named: string | null }
@@ -67,13 +68,29 @@ function mergeCall(args: string[]): MergeCall | null {
   return { named: repo && !/[$`]/.test(repo) ? slugOf(repo) : null }
 }
 
-function bypassesQueue(dir: string, named: string | null): boolean {
-  const root = createRoot(dir)
-  if (!root || !repoUsesOrch(root)) return false
-  if (named === null) return true
-  const origin = git(root, ["remote", "get-url", "origin"], { timeoutMs: 3_000 })
-  return origin.code === 0 && slugOf(origin.stdout) === named
+// dir 에서 named 의 PR 을 머지하면 머지 큐를 건너뛰는가. git 을 부르므로 같은 저장소는 한 번만 묻는다
+function queueBypass(): (dir: string, named: string | null) => boolean {
+  const rootOf = rootFinder((dir) => {
+    const root = createRoot(dir)
+    return root && repoUsesOrch(root) ? root : null
+  })
+  const origins = new Map<string, string | null>()
+  return (dir, named) => {
+    const root = rootOf(dir)
+    if (root === null || named === null) return root !== null
+    let slug = origins.get(root)
+    if (slug === undefined) {
+      const origin = git(root, ["remote", "get-url", "origin"], { timeoutMs: 3_000 })
+      slug = origin.code === 0 ? slugOf(origin.stdout) : null
+      origins.set(root, slug)
+    }
+    return slug === named
+  }
 }
+
+// `cd a; cd b; ...` 는 cd 마다 옮긴 폴더와 옮기지 못한 폴더로 갈려 폴더의 수가 두 배로 는다.
+// 이보다 많으면 없는 폴더를 뺀다. 없는 폴더로는 옮길 수 없고 거기서는 머지도 되지 않는다
+const MANY_FOLDERS = 32
 
 // cd 의 옵션(-L, -P, -e, -@)과 `--` 를 건너뛴 첫 인자. `cd -` 의 `-` 는 옵션이 아니다
 function cdTarget(args: string[]): string | undefined {
@@ -86,15 +103,22 @@ export function mergesDirectly(command: string, cwd: string): boolean {
   const masked = mask(text)
   const parts = pieces(masked)
   // 변수처럼 대상을 모르면 세션 폴더로 본다
-  const move = (dir: string, target: string | undefined) => (!target || target === "-" || /[$`]/.test(target) ? cwd : resolvePath(dir, target))
+  const move = (dir: string, target: string | undefined) => (!target || target === "-" || /[$`]/.test(target) ? cwd : enterFolder(dir, target))
+  const bypassesQueue = queueBypass()
+  const exists = new Map<string, boolean>()
+  const real = (dirs: Set<string>): Set<string> => {
+    if (dirs.size <= MANY_FOLDERS) return dirs
+    for (const dir of dirs) if (!exists.has(dir)) exists.set(dir, existsSync(dir))
+    return new Set([...dirs].filter((dir) => exists.get(dir)))
+  }
   // now 는 지금 명령이 돌 수 있는 폴더, before 는 이어 온 `&&` 가운데 하나가 실패했을 때 남아 있을 폴더다
   let now = new Set([cwd])
   let before = new Set<string>()
   // 열린 괄호마다 들어가기 전의 상태를 쌓아 두고, 닫힐 때 되돌린다
   const outer: [Set<string>, Set<string>][] = []
   for (const [index, { join, start, end }] of parts.entries()) {
-    if (join !== "&&" && !PIPE.has(join)) {
-      now = new Set([...now, ...before])
+    if (join !== "&&" && !PIPE.has(join) && before.size > 0) {
+      now = real(new Set([...now, ...before]))
       before = new Set()
     }
     const shape = masked.slice(start, end)
@@ -107,8 +131,8 @@ export function mergesDirectly(command: string, cwd: string): boolean {
       // 파이프에 물린 cd 는 subshell 에서 돌아 뒤 명령의 폴더를 바꾸지 않는다
       if (!PIPE.has(join) && !PIPE.has(parts[index + 1]?.join)) {
         // `a || cd X` 는 cd 없이도 성공해 이어진 `&&` 뒤가 원래 폴더에서 돌 수 있다
-        before = new Set([...before, ...now])
-        now = new Set(join === "||" ? [...now, ...moved] : moved)
+        before = real(new Set([...before, ...now]))
+        now = real(new Set(join === "||" ? [...now, ...moved] : moved))
       }
     } else if (/(?:^|\/)gh$/.test(words[0] ?? "")) {
       const call = mergeCall(words.slice(1))

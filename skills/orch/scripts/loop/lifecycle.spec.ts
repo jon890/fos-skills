@@ -13,7 +13,7 @@ import { setImmediate as nextTurn, setTimeout as sleep } from "node:timers/promi
 import { tempDir } from "../../../../modules/testkit/temp.ts"
 import { fakePs } from "../../tests/helpers/fake-ps.ts"
 import { chain, fakeOrca, loopCall } from "../../tests/helpers/loop-inproc.ts"
-import { alive, config, events, logText, loop, loopState, once, orca, orchFile, orcaCalls, repo as harnessRepo, useLoopHarness, world, write } from "../../tests/helpers/loop-harness.ts"
+import { alive, config, env, events, logText, loop, loopState, once, orca, orchFile, orcaCalls, repo as harnessRepo, sessions, useLoopHarness, world, write } from "../../tests/helpers/loop-harness.ts"
 import type { Json } from "../../tests/helpers/loop-harness.ts"
 import { repoGit } from "../../tests/helpers/repo-git.ts"
 import { withPidTable } from "../lib/process.ts"
@@ -315,18 +315,19 @@ describe("도는 루프에 합류하기", () => {
     assert.equal(registered("r2"), true)
   })
 
-  test("띄우는 사이 다른 Run 명의의 루프가 잠금을 쥐었으면 띄우기 전에 쓴 등록을 남기지 않는다", async () => {
+  test("띄우는 사이 다른 Run 의 명의로 묶인 루프가 잠금을 쥐었으면 합류하지 않고 띄우기 전에 쓴 등록을 지운다", async () => {
     world.holdStart()
     const started = loop(["--run", "r2", "--start"], { FAKE_ORCA_CALLER: "r2" })
     await until(() => world.spawnedEnv.length > 0, "자식을 띄우지 않았다")
+    assert.equal(registered("r2"), true)
     const pid = world.loopProcess()
     runningLoop(pid, { runs: ["r1"], run: "r1", bound_run: "r1" })
     write(orchFile("state", "loop.lock"), String(pid))
     world.releaseStart()
     const r = await started
     assert.equal(r.code, 5, r.stdout + r.stderr)
-    assert.equal(registered("r2"), false)
-    assert.equal(world.isAlive(pid), true)
+    assert.match(r.stdout, /^LOOP-START-FENCED r2 r1 loop$/m)
+    assert.deepEqual([registered("r2"), world.isAlive(pid)], [false, true])
   })
 
   test("자식이 다른 루프에 잠금을 진 직후 그 루프도 끝났으면 합류하지 않고 시작 실패로 끝난다", async () => {
@@ -463,6 +464,115 @@ describe("멈추기", () => {
       assert.equal(r.stdout.split("\n")[0], line)
     }
     assert.deepEqual([world.signals(pid), registered("r1")], [[], true])
+  })
+
+  for (const [title, previous] of [
+    ["loop.json 에 죽은 앞 루프의 기록이 남은 채", true],
+    ["loop.json 없이", false],
+  ] as const)
+    test(`${title} 새 루프가 뜨는 중이면 --run 없는 --stop 은 등록된 Run 을 지우지도 새 루프를 멈추지도 않는다`, async () => {
+      const pid = world.loopProcess()
+      if (previous) runningLoop(999_999_999, { runs: ["r1"], run: "r1" })
+      write(orchFile("state", "loop.lock"), String(pid))
+      register("r2")
+      // ps 가 실패해 루프인지 모를 때도 같다
+      for (const failPs of [false, true]) {
+        world.failPs = failPs
+        const r = await loop(["--stop"])
+        assert.equal(r.code, 1, r.stdout + r.stderr)
+        assert.equal(r.stdout.split("\n")[0], `LOOP-STOP-SHARED ${pid} runs=r2`)
+        assert.deepEqual([world.signals(pid), registered("r2")], [[], true])
+      }
+    })
+
+  test("--run 없는 --stop 이 루프가 없다고 본 뒤에 새 루프가 잠금을 쥐면 그 루프를 멈추지 않는다", async (t) => {
+    const pid = world.loopProcess()
+    runningLoop(999_999_999, { runs: ["r1"], run: "r1" })
+    register("r2")
+    // 잠금을 읽은 다음 앞 루프의 pid 를 볼 때 새 루프가 잠금을 쥔다
+    const isAlive = world.isAlive.bind(world)
+    t.mock.method(world, "isAlive", (target: number) => {
+      if (target === 999_999_999) write(orchFile("state", "loop.lock"), String(pid))
+      return isAlive(target)
+    })
+    const r = await loop(["--stop"])
+    assert.equal(r.code, 0, r.stdout + r.stderr)
+    assert.equal(r.stdout.trim(), "LOOP-NOT-RUNNING")
+    assert.deepEqual([world.signals(pid), registered("r2")], [[], true])
+  })
+
+  test("--start 가 띄운 자식이 잠금을 쥐기 전에 --run 없는 --stop 을 불러도 함께 등록된 Run 이 빠지지 않고 새 루프가 모두 맡는다", async () => {
+    config({ pipeline: { tick_sec: 3600 } })
+    orca(alive("r1", "r2"))
+    register("r1")
+    register("r2")
+    world.holdStart()
+    let stopped = -1
+    let left: boolean[] = []
+    const started = await sessions(async (session) => {
+      const starting = session(["--run", "r1", "--start"], { FAKE_ORCA_CALLER: "r1" })
+      while (world.spawnedEnv.length === 0) await sleep(10)
+      stopped = await session(["--stop"])
+      left = ["r1", "r2"].map(registered)
+      world.releaseStart()
+      assert.equal(await starting, 0)
+    })
+    assert.equal(stopped, 0, started.stdout + started.stderr)
+    assert.match(started.stdout, /^LOOP-NOT-RUNNING$/m)
+    assert.deepEqual(left, [true, true])
+    assert.deepEqual(loopState()?.runs, ["r2", "r1"])
+  })
+
+  test("루프가 죽었는데 다른 Run 의 등록이 남아 있으면 --stop --run 은 죽은 pid 대신 - 를 적는다", async () => {
+    runningLoop(999_999_999, { runs: ["r1", "r2"], run: "r1" })
+    register("r1")
+    register("r2")
+    const r = await loop(["--run", "r1", "--stop"], { FAKE_ORCA_CALLER: "r1" })
+    assert.equal(r.code, 0, r.stdout + r.stderr)
+    assert.equal(r.stdout.trim(), "LOOP-LEFT - run=r1 runs=r2")
+    assert.deepEqual(["r1", "r2"].map(registered), [false, true])
+  })
+
+  for (const [title, joins] of [
+    ["부른 세션의 Run 을 조회하는", "run-current"],
+    ["신호를 보낼 루프를 찾는", "ps"],
+  ] as const)
+    test(`--stop --all 이 ${title} 사이 다른 Run 이 등록하면 그 등록을 지우지도 루프를 멈추지도 않는다`, async () => {
+      const pid = world.loopProcess()
+      runningLoop(pid, { runs: ["r1"], run: "r1" })
+      register("r1")
+      const r = await world.host(() =>
+        loopCall(["--repo", harnessRepo, "--stop", "--all"], {
+          env,
+          runner: (argv, opts, refuse) => {
+            if (argv.includes(joins)) register("r2")
+            if (argv.includes("run-current")) return { code: 0, stdout: JSON.stringify({ ok: true, result: { run: { id: "r1" } } }), stderr: "", timedOut: false }
+            return argv[0] === "ps" ? world.ps(argv.slice(1)) : repoGit(refuse)(argv, opts)
+          },
+        }),
+      )
+      assert.equal(r.code, 0, r.stdout + r.stderr)
+      assert.equal(r.stdout.trim(), `LOOP-LEFT ${pid} run=r1 runs=r2`)
+      assert.deepEqual([world.signals(pid), registered("r1"), registered("r2")], [[], false, true])
+    })
+
+  test("죽은 앞 루프의 기록이 남은 채 새 루프가 뜨는 중이면 멈추지 않았다는 줄에 죽은 pid 가 아니라 새 루프의 pid 를 낸다", async () => {
+    const pid = world.loopProcess()
+    runningLoop(999_999_999, { runs: ["r1"], run: "r1" })
+    write(orchFile("state", "loop.lock"), String(pid))
+    register("r1")
+    register("r2")
+    for (const [args, code, line] of [
+      [["--stop", "--all"], 5, `LOOP-STOP-FOREIGN ${pid} runs=r1,r2 caller=r1`],
+      [["--run", "r2", "--stop"], 5, `LOOP-STOP-FOREIGN ${pid} runs=r2 caller=r1`],
+      [["--run", "r1", "--stop"], 0, `LOOP-LEFT ${pid} run=r1 runs=r2`],
+    ] as const) {
+      const r = await loop([...args], { FAKE_ORCA_CALLER: "r1" })
+      assert.equal(r.code, code, r.stdout + r.stderr)
+      assert.equal(r.stdout.split("\n")[0], line)
+      assert.doesNotMatch(r.stdout, /999999999/)
+    }
+    assert.deepEqual([world.signals(pid), registered("r2")], [[], true])
   })
 
   test("맡던 Run 의 등록이 모두 빠진 루프는 Run 에 묶이지 않은 세션도 --stop --all 로 멈춘다", async () => {

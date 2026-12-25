@@ -13,12 +13,13 @@
 // 입력은 stdin 의 hook JSON 이다. 거부할 때만 deny 결정을 stdout 으로 낸다. 읽지 못한 입력은 통과시킨다.
 // 진입점 bash-gate.ts 가 이 파일을 node 로 띄운다. 판정 범위를 넓히면 lib/bash-rules.ts 의 사전 확인도 함께 넓힌다.
 
-import { directRun, hookCommand, QUOTED, stripComments, stripHeredocs } from "./shell-text.ts"
+import { directRun, hookCommand, replaceQuoted, stripComments, stripHeredocs } from "./shell-text.ts"
 
-const CHECK_WAIT = /\borchestration\s+check\b.*\s--wait\b/
+const CHECK = /\borchestration\s+check\b/
+const WAIT = /\s--wait\b/
 const DETACH = /(^|[\s;|&(])(nohup|setsid|disown)\b/
 // 리다이렉션(`2>&1`, `>&2`, `&>`, `&>>`)과 `&&` 를 지운 뒤 남은 `&` 가 백그라운드 실행이다
-const NOT_BACKGROUND = /\d*>&\d*-?|&>>?|&&|\|&/g
+const NOT_BACKGROUND = /(?:(?<!\d)\d+)?>&\d*-?|&>>?|&&|\|&/g
 // Python 의 str.splitlines 가 나누는 줄 경계
 const LINE_BREAK = /\r\n|[\n\r\v\f\x1c-\x1e\x85\u2028\u2029]/
 
@@ -30,9 +31,11 @@ const REASON =
 function backgroundedWait(command: string): boolean {
   // heredoc 본문은 명령이 아니라 입력이고 주석은 실행되지 않아 보지 않는다. 작은따옴표 안에 남은 역슬래시 줄바꿈은 줄을 나누지 않게 지운다
   for (const line of stripComments(stripHeredocs(command)).replaceAll("\\\n", " ").split(LINE_BREAK)) {
-    if (!CHECK_WAIT.test(line)) continue
+    // 두 낱말을 정규식 하나로 찾으면 `orchestration check` 가 되풀이될 때마다 줄 끝까지 다시 읽는다
+    const check = CHECK.exec(line)
+    if (!check || !WAIT.test(line.slice(check.index + check[0].length))) continue
     // 따옴표 안의 `&` 는 인자라 백그라운드 실행이 아니다
-    const bare = line.replace(QUOTED, "''")
+    const bare = replaceQuoted(line, () => "''")
     if (DETACH.test(bare) || bare.replace(NOT_BACKGROUND, " ").includes("&")) return true
   }
   return false

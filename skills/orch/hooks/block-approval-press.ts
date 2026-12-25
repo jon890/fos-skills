@@ -13,7 +13,8 @@
 
 import { directRun, hookCommand, mask, pieces, stripHeredocs } from "./shell-text.ts"
 
-const SCRIPT = /\b(?:node|tsx|bun|deno)\b[^]*?approvals\.ts/d
+const RUNTIME = /\b(?:node|tsx|bun|deno)\b/
+const SCRIPT = "approvals.ts"
 // press 낱말 하나. 따옴표 하나로 감싼 것도 낱말이다(`'press'`). 앞뒤 따옴표는 같아야 한다
 const VERB = /(?<![\w.-])(["']?)(press)\1(?![\w-])/g
 
@@ -27,9 +28,11 @@ function callsPress(command: string): boolean {
   const masked = mask(text)
   for (const { start, end } of pieces(masked)) {
     const piece = text.slice(start, end)
-    const script = SCRIPT.exec(piece)
-    const from = script?.indices?.[0]?.[1]
-    if (from === undefined) continue
+    // 둘을 정규식 하나로 찾으면 스크립트가 없을 때 실행 파일 이름마다 조각 끝까지 다시 읽는다
+    const runtime = RUNTIME.exec(piece)
+    const script = runtime ? piece.indexOf(SCRIPT, runtime.index + runtime[0].length) : -1
+    if (script < 0) continue
+    const from = script + SCRIPT.length
     for (const m of piece.slice(from).matchAll(VERB)) {
       const at = start + from + m.index + m[1].length
       // 따옴표 없는 press 는 가린 글에서도 press 다. 따옴표 하나로만 감싼 press 는 가린 글에서 따옴표 안쪽이 지워져 있다

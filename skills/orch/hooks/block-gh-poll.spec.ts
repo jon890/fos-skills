@@ -1,7 +1,7 @@
 // PR 과 CI 의 상태를 짧은 간격으로 되풀이해 묻는 명령만 막고, 한 번 묻는 명령과 간격을 알 수 없는 명령은 통과시키는지 본다.
 // hook 의 main 을 이 프로세스에서 부르고 stdin 대신 입력 글을 넘긴다. 저장소 위치를 묻는 git 은 가짜가 답하고 gh 는 부르지 않는다.
 import assert from "node:assert/strict"
-import { mkdirSync } from "node:fs"
+import { mkdirSync, symlinkSync } from "node:fs"
 import { join } from "node:path"
 import { describe, test, type TestContext } from "node:test"
 import { tempDir } from "../../../modules/testkit/temp.ts"
@@ -250,6 +250,20 @@ describe("PR 과 CI 상태의 반복 조회", () => {
       [`cd ${orch} | cat; ${command}`, plain],
     ])
       assert.equal(await denial(inputOf(text, cwd), cwd), null, text)
+  })
+
+  test("다른 저장소를 가리키는 링크 폴더를 함께 써도 폴더마다 제 저장소로 본다", async (t) => {
+    const [plain, orch] = [makeRepo(t, false), makeRepo(t)]
+    mkdirSync(join(orch, "backend"))
+    mkdirSync(join(plain, "sub"))
+    symlinkSync(join(orch, "backend"), join(plain, "link"))
+    symlinkSync(orch, join(plain, "top"))
+    symlinkSync(join(plain, "sub"), join(orch, "plink"))
+    const watch = "gh pr checks 3 --watch"
+    for (const text of [`${watch}; cd link; ${watch}`, `${watch}; cd top; ${watch}`]) assert.notEqual(await denial(inputOf(text, plain), plain), null, text)
+    assert.notEqual(await denial(inputOf(`cd plink; ${watch}; cd ..; ${watch}`, orch), orch), null)
+    assert.equal(await denial(inputOf(`cd plink; ${watch}`, orch), orch), null)
+    assert.equal(await denial(inputOf(`${watch}; cd sub; ${watch}`, plain), plain), null)
   })
 
   // 사전 확인이 이 판정을 훅 프로세스에서 부르므로 멈추면 다른 규칙의 거절까지 사라진다
