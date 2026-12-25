@@ -31,7 +31,7 @@
 import { readFileSync, writeFileSync } from "node:fs"
 import { parseArgs } from "node:util"
 import { isMain, write } from "./io.ts"
-import { canonical, fromRemoteRegistry, RECENT_SEC } from "./lib/image_refs.ts"
+import { canonical, fromRemoteRegistry, parseRef, RECENT_SEC } from "./lib/image_refs.ts"
 import { pathOwner, plainPath } from "./lib/owned_paths.ts"
 import { type Json, OPTIONAL_ITEMS } from "./lib/server_config.ts"
 import { type Blocked, type Clearance, digest, loadTarget, type Target } from "./lib/server_state.ts"
@@ -295,7 +295,10 @@ function unresolvedFor(image: Json, unresolved: string[]): string[] {
   const names = [...(image.tags ?? []), ...(image.repos ?? []).map((r: string) => `${r}:`)].map(canonical)
   return unresolved.filter((ref) => {
     const head = canonical(ref.slice(0, ref.indexOf("$")))
-    return !head || names.some((n) => n.startsWith(head))
+    if (!head) return true
+    // digest 로 적은 이미지는 태그가 달라도 같은 저장소의 것이면 그 이미지일 수 있다
+    const repo = ref.includes("@") ? parseRef(head.split("@")[0])[0] : head
+    return names.some((n) => n.startsWith(repo === head ? head : `${repo}:`))
   })
 }
 

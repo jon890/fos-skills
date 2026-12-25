@@ -324,6 +324,33 @@ describe("일부만 적은 서버", () => {
     assert.equal(f.json("clearance.json").image_grace_sec, 86400)
   })
 
+  test("digest 나 태그의 일부를 변수로 적은 이미지도 같은 저장소의 후보를 하나씩 고르게 한다(REQ3)", async () => {
+    const f = new Flow()
+    f.server.images = [
+      { id: ID("a"), tags: ["ghcr.io/x/app:v1"], digests: ["ghcr.io/x/app@sha256:1"] },
+      { id: ID("b"), tags: [], digests: ["ghcr.io/x/app@sha256:2"] },
+      { id: ID("c"), tags: ["ghcr.io/x/app2:v1"], digests: ["ghcr.io/x/app2@sha256:3"] },
+    ]
+    f.server.node = "24.1.0"
+    f.server.files.set("/srv/ops.lock", "x")
+    f.configs({ host: "web", checkout: "/srv/app", lock: "/srv/ops.lock", configured_images: { compose: ["compose.yaml"] } })
+    for (const [name, picks] of [
+      ["ghcr.io/x/app@${DIGEST}", ["하나씩", "하나씩", "묶음"]],
+      ["ghcr.io/x/app:v1@${DIGEST}", ["하나씩", "하나씩", "묶음"]],
+      ["ghcr.io/x/app:${TAG}@sha256:2", ["하나씩", "하나씩", "묶음"]],
+      ["ghcr.io/x/app:v${N}", ["하나씩", "묶음", "묶음"]],
+    ] as const) {
+      f.script = () => ({ stdout: JSON.stringify({ sessions: backups.sessions, configured_refs: { refs: ["mine:1"], unresolved: [name] } }) })
+      await f.classify()
+      const rows = readFileSync(f.file("images.tsv"), "utf8").trim().split("\n")
+      assert.deepEqual(
+        rows.map((l) => l.split("\t")[2]),
+        picks,
+        name,
+      )
+    }
+  })
+
   test("content_tags 를 적은 서버에서도 변수로 시작하는 이미지 이름이 있으면 후보를 하나씩 고르게 하고 이유를 알린다(REQ3)", async () => {
     for (const name of ["${API_IMAGE:?없음}", "${REGISTRY}/web:${TAG}"]) {
       const f = new Flow()
