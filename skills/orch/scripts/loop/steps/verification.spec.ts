@@ -407,6 +407,19 @@ describe("보충: 등록하지 않을 것과 등록하지 못한 것", () => {
     await w.tick()
     assert.equal(w.state(2).status, "none")
   })
+
+  test("닫힌 앞 PR 을 머지된 것으로 기억하지 않아, 다음 틱에 읽은 앞 PR 의 지시서도 새 PR 로 옮긴다", async (t) => {
+    const w = loop(t, { open: [own(2)] })
+    w.github.state.prs[1] = { state: "CLOSED" }
+    const specs = ["specs/spec-first.md", "specs/spec-second.md"]
+    w.put(...specs.map((spec, at) => asSpec(request(1, `r${at}`), join(w.repo, spec))))
+    for (const spec of specs) {
+      w.write(spec, workSpec(BRANCH, "위험하다"))
+      await w.tick()
+    }
+    const moved = w.events().filter((event) => event.type === "request" && event.pr === 2)
+    assert.equal(moved.length, 2)
+  })
 })
 
 describe("클라우드 지시서에 미리 적은 독립 검증 선택", () => {
