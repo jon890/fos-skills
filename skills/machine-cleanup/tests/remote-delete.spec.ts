@@ -1,7 +1,7 @@
 // remote_delete.ts 가 승인한 것만, 지우기 직전에 다시 확인한 뒤 지우는지 본다(스펙 REQ7, REQ9, REQ10).
 
 import assert from "node:assert/strict"
-import { existsSync, mkdirSync, readFileSync, rmSync, symlinkSync, utimesSync, realpathSync } from "node:fs"
+import { chmodSync, existsSync, mkdirSync, readFileSync, rmSync, symlinkSync, utimesSync, realpathSync } from "node:fs"
 import { DatabaseSync } from "node:sqlite"
 import { join } from "node:path"
 import { describe, test } from "node:test"
@@ -631,6 +631,38 @@ describe("백업 루트와 링크", () => {
     const why = new RegExp(`어디를 거치는지 알 수 없다: ${f.at("a/deploy.lock")}`)
     kept(f, { lock: f.at("a/deploy.lock") }, why)
     kept(f, { owned_paths: [{ path: f.at("a/deploy.lock"), owner: "배포" }] }, why)
+  })
+
+  test("권한이 없어 어디를 거치는지 모르는 운영 경로나 지킬 경로가 있으면 지우지 않고 어느 경로 때문인지 알린다", { skip: process.getuid?.() === 0 && "root 는 권한과 관계없이 읽는다" }, () => {
+    const f = linked()
+    mkdirSync(f.at("closed"))
+    // 백업 폴더를 가리키지만 closed 안을 볼 수 없어 링크인지도 모른다
+    symlinkSync(f.at("srv/backup/old"), f.at("closed/h"))
+    chmodSync(f.at("closed"), 0o000)
+    try {
+      const why = new RegExp(`권한이 없거나 읽지 못해 어디를 거치는지 알 수 없다: ${f.at("closed/h")}`)
+      kept(f, { hermes: { container: "agent", data: f.at("closed/h"), delete: ["x"], linked: ["y"] } }, why)
+      kept(f, { owned_paths: [{ path: f.at("closed/h"), owner: "배포" }] }, why)
+    } finally {
+      chmodSync(f.at("closed"), 0o755)
+    }
+  })
+
+  test("운영 경로의 링크가 UTF-8 이 아닌 이름을 가리키면 지우지 않고 어느 경로 때문인지 알린다", () => {
+    const f = linked()
+    symlinkSync(Buffer.concat([Buffer.from(`${f.at("srv")}/`), Buffer.from([0xb9, 0xe8, 0xc6, 0xf7])]), f.at("current"))
+    kept(f, { lock: f.at("current/deploy.lock") }, new RegExp(`UTF-8 이 아니어서 어디를 거치는지 알 수 없다: ${f.at("current/deploy.lock")}`))
+  })
+
+  test("백업 루트가 UTF-8 이 아닌 이름의 폴더를 가리키는 링크면 실제로 어디인지 모르므로 지우지 않는다", { skip: process.platform === "darwin" && "macOS 는 그런 이름의 폴더를 만들지 못한다" }, () => {
+    const { at, remove } = linked()
+    const dir = Buffer.concat([Buffer.from(`${at("srv")}/`), Buffer.from([0xb9, 0xe8, 0xc6, 0xf7])])
+    mkdirSync(dir)
+    symlinkSync(dir, at("bk"))
+    write(at("bk/old/x"), "x")
+    const r = remove({ backup: { root: at("bk") } })
+    assert.ok(r.stderr.includes(`어디를 거치는지 알 수 없다: ${at("bk")}`), r.stdout + r.stderr)
+    assert.ok(existsSync(at("bk/old/x")))
   })
 
   test("백업 루트와 무관한 링크로 적은 잠금 파일은 백업 정리를 막지 않는다", () => {

@@ -20,13 +20,13 @@
 //
 // 종료 코드: 0 조사 완료, 2 인자나 CONFIG 오류.
 
-import { existsSync, lstatSync, readdirSync, readFileSync, readlinkSync, realpathSync, statSync } from "node:fs"
+import { existsSync, lstatSync, readdirSync, readFileSync, readlinkSync, statSync } from "node:fs"
 import { homedir } from "node:os"
 import { createHash } from "node:crypto"
 import { DatabaseSync } from "node:sqlite"
 import { parseArgs } from "node:util"
 import { isMain, runText, write } from "./io.ts"
-import { type OwnedLinks, pathOwner, plainPath, under, unsureReason } from "./lib/owned_paths.ts"
+import { keepReason, type OwnedLinks, plainPath, under } from "./lib/owned_paths.ts"
 import { nfc, oddAt } from "./lib/plain_text.ts"
 import { isSystemFolder } from "./lib/server_config.ts"
 import { DEFAULT_GH_TIMEOUT, reportWorktree, surveyRepo } from "./lib/git_survey.ts"
@@ -378,26 +378,17 @@ export function readRules(cfg: Json): { rules: BackupRule[]; error?: string; ref
       }
 }
 
-const real = (path: string): string | null => {
-  try {
-    // native 가 아니면 링크 대상의 `..` 을 글자로만 지운다
-    return realpathSync.native(path)
-  } catch {
-    return null
-  }
-}
-
 // 커널처럼 앞에서부터 한 마디씩 걸으며 링크를 푼다. 링크 대상의 `..` 은 글자로 지우지 않고 그때까지 푼 자리에서 올라간다.
 // passed 는 걸으며 지난 링크와 `..` 으로 되돌아 나온 폴더다. 그 자리를 지우면 마지막 자리(end)가 밖이어도 경로를 쓸 수 없다.
-// 아직 없는 마디는 적힌 대로 둔다. 리눅스의 한도인 40번 넘게 링크가 이어지면 어디를 거치는지 모르므로 endless 다.
-// 권한이 없어 링크인지 보지 못한 마디도 적힌 대로 두고 계속 걷는다. 그 뒤로 어디를 거치는지는 모르므로 denied 다
-export function walkLinks(path: string): { end: string; passed: string[]; endless: boolean; denied: boolean } {
+// 아직 없는 마디는 적힌 대로 둔다. unknown 은 어디를 거치는지 모르는 이유다. null 이 아니면 end 와 passed 는 일부일 뿐이다.
+// 권한이 없거나 이름이 깨진 마디를 만나도 적힌 대로 두고 계속 걷는다. 거기까지 지난 자리도 비교에 쓴다
+export function walkLinks(path: string): { end: string; passed: string[]; unknown: string | null } {
   const parts = (p: string): string[] => p.split("/").filter((part) => part !== "" && part !== ".")
   const rest = parts(path)
   const passed: string[] = []
   let cur = ""
   let links = 0
-  let denied = false
+  let unknown: string | null = null
   for (let part = rest.shift(); part !== undefined; part = rest.shift()) {
     if (part === "..") {
       passed.push(cur || "/")
@@ -405,34 +396,45 @@ export function walkLinks(path: string): { end: string; passed: string[]; endles
       continue
     }
     const here = `${cur}/${part}`
-    const to = linkTarget(here)
-    if (typeof to !== "string") {
-      if (to === undefined) denied = true
+    const { to, why } = linkTarget(here)
+    unknown ??= why
+    if (to === null) {
       cur = here
       continue
     }
-    if (++links > 40) return { end: path, passed, endless: true, denied }
+    // 리눅스의 한도다
+    if (++links > 40) return { end: path, passed, unknown: "링크가 서로를 가리키거나 너무 길게 이어져" }
     passed.push(here)
     if (to.startsWith("/")) cur = ""
     rest.unshift(...parts(to))
   }
-  return { end: cur || "/", passed, endless: false, denied }
+  return { end: cur || "/", passed, unknown }
 }
 
-// 링크의 대상. 링크가 아니거나 없는 것이면 null, 확인하지 못했으면 undefined
-function linkTarget(path: string): string | null | undefined {
+// 링크의 대상. 링크가 아니거나 없는 것이면 to 가 null 이고, 확인하지 못했으면 why 가 그 이유다
+function linkTarget(path: string): { to: string | null; why: string | null } {
   try {
-    return readlinkSync(path)
+    const bytes = readlinkSync(path, { encoding: "buffer" })
+    const to = bytes.toString("utf8")
+    // UTF-8 이 아닌 글자는 U+FFFD 로 바뀌어, 있는 폴더도 없는 것으로 보인다
+    return Buffer.from(to).equals(bytes) ? { to, why: null } : { to: null, why: "링크가 가리키는 이름이 UTF-8 이 아니어서" }
   } catch (error) {
-    return ["EINVAL", "ENOENT", "ENOTDIR"].includes((error as NodeJS.ErrnoException).code ?? "") ? null : undefined
+    const known = ["EINVAL", "ENOENT", "ENOTDIR"].includes((error as NodeJS.ErrnoException).code ?? "")
+    return { to: null, why: known ? null : "볼 권한이 없거나 읽지 못해" }
   }
+}
+
+// 링크를 따라간 실제 경로. 확인하지 못했으면 null
+const realOf = (path: string): string | null => {
+  const { end, unknown } = walkLinks(expandHome(path))
+  return unknown === null ? end : null
 }
 
 // 설정의 owned_paths 마다 거치는 자리. 아직 없는 경로는 있는 데까지 푼 것이다
 export function ownedLinks(cfg: Json): OwnedLinks {
   const places = (path: string): string[] | null => {
-    const { end, passed, endless, denied } = walkLinks(expandHome(path))
-    return endless || denied ? null : passed.length ? [...passed, end] : []
+    const { end, passed, unknown } = walkLinks(expandHome(path))
+    return unknown !== null ? null : passed.length ? [...passed, end] : []
   }
   return Object.fromEntries((cfg.owned_paths ?? []).map((o: Json) => [o.path, places(o.path)]))
 }
@@ -441,30 +443,32 @@ export function ownedLinks(cfg: Json): OwnedLinks {
 // 소유한 경로가 그 안을 거치기만 해도, 소유한 경로 가운데 어디를 거치는지 모르는 것이 있어도 남긴다
 export function ownerOnDisk(path: string, cfg: Json): string | null {
   const owned: Json[] = cfg.owned_paths ?? []
-  const reals = Object.fromEntries(["~", path, ...owned.map((o) => o.path as string)].map((p) => [p, walkLinks(expandHome(p)).end]))
-  const links = ownedLinks(cfg)
-  const owner = pathOwner(path, owned, homeDir(), true, reals, links)
-  return owner === null ? unsureReason(owned, links) : `${owner} 가 소유한다`
+  const reals = Object.fromEntries(["~", path, ...owned.map((o) => o.path as string)].map((p) => [p, realOf(p)]))
+  return keepReason([path], owned, homeDir(), true, reals, ownedLinks(cfg))
 }
 
 // 백업 루트 아래에 홈이나 운영 폴더가 있으면 그 이유. 바로 아래 폴더가 정리 후보가 되어 홈이나 checkout 을 지울 수 있다
 export function backupRootProblem(cfg: Json): string | null {
-  const root = real(expandHome(cfg.backup.root))
-  if (root === null) return null
+  if (!existsSync(expandHome(cfg.backup.root))) return null
+  const { end: root, unknown: lost } = walkLinks(expandHome(cfg.backup.root))
+  const unsure = (path: string, why: string): string => `${why} 어디를 거치는지 알 수 없다: ${path}`
+  if (lost !== null) return unsure(cfg.backup.root, lost)
   // 링크를 따라간 실제 자리도 백업 폴더여야 한다
   if (isSystemFolder(root)) return `백업 루트가 시스템 폴더나 홈 폴더를 가리킨다(${root})`
   // 저장 방식(NFC, NFD)만 다른 이름은 열리지 않으므로 적힌 글자도 맞춰 비교한다
   const plain = (path: string): string => plainPath(path, homeDir())
   const tops = [root, cfg.backup.root].map(plain)
-  const unknown = (path: string): string => `링크가 서로를 가리키거나 너무 길게 이어져 어디를 거치는지 알 수 없다: ${path}`
   for (const path of ["~", cfg.checkout, cfg.lock, cfg.hermes?.data, ...(cfg.repos ?? []).map((r: Json) => r.path)]) {
     if (path === undefined) continue
-    const { end, passed, endless } = walkLinks(expandHome(path))
+    const { end, passed, unknown } = walkLinks(expandHome(path))
     const inside = [path, end, ...passed].map(plain).find((p) => tops.some((top) => top === "/" || under(p, top)))
     if (inside !== undefined) return `백업 루트 아래에 다른 용도의 폴더가 있다: ${path === "~" ? "홈 폴더" : path}${inside === plain(path) ? "" : `(링크를 따라가면 ${inside})`}`
-    if (endless) return unknown(path)
+    if (unknown !== null) return unsure(path, unknown)
   }
-  for (const { path } of cfg.owned_paths ?? []) if (walkLinks(expandHome(path)).endless) return unknown(path)
+  for (const { path } of cfg.owned_paths ?? []) {
+    const { unknown } = walkLinks(expandHome(path))
+    if (unknown !== null) return unsure(path, unknown)
+  }
   return null
 }
 
@@ -595,7 +599,7 @@ function gitSection(cfg: Json, opts: { fetch: boolean; checkPrs: boolean; ghTime
       result.branches = result.branches.filter((b: Json) => b.class !== "유지" || b.pr_state === "error")
     }
     // 링크를 거쳐 적힌 워크트리는 지킬 경로가 거치는 자리와 글자가 다르다
-    if (cfg.owned_paths) result.worktrees = result.worktrees.map((w: Json) => ({ ...w, real: walkLinks(w.path).end }))
+    if (cfg.owned_paths) result.worktrees = result.worktrees.map((w: Json) => ({ ...w, real: realOf(w.path) }))
     repos.push({ ...entry, ...result, path: r.path, repo: path })
   }
   // 같은 uid 라도 다른 namespace(컨테이너 안)나 dumpable 이 꺼진 프로세스는 cwd 를 읽지 못한다. 이름을 보여 사람이 판단하게 한다

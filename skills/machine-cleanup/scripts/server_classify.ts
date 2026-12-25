@@ -34,7 +34,7 @@ import { readFileSync, writeFileSync } from "node:fs"
 import { parseArgs } from "node:util"
 import { isMain, write } from "./io.ts"
 import { canonical, fromRemoteRegistry, parseRef, RECENT_SEC } from "./lib/image_refs.ts"
-import { pathOwner, plainPath, unsurePaths, unsureReason } from "./lib/owned_paths.ts"
+import { keepReason, pathOwner, plainPath, type RealPaths, unsurePaths } from "./lib/owned_paths.ts"
 import { type Json, OPTIONAL_ITEMS } from "./lib/server_config.ts"
 import { type Blocked, type Clearance, digest, loadTarget, type Target } from "./lib/server_state.ts"
 import { shq } from "./lib/session.ts"
@@ -324,30 +324,42 @@ export const TOOL_CACHES: [string, string][] = [
   ["npm", "~/.npm"],
   ["pnpm", "~/.local/share/pnpm"],
 ]
-// 휴지통 항목이 실제로 든 폴더. 휴지통 안에서 이 폴더만 다른 곳의 링크일 수 있다
-export const TRASH_PARTS = [`${TRASH}/files`, `${TRASH}/info`]
-// 명령 하나로 통째로 비우거나 항목을 지우는 자리
-const WHOLE = new Set([TRASH, "/var/cache/apt", ...TOOL_CACHES.map(([, path]) => path)])
+// 명령 하나로 통째로 비우거나 항목을 지우는 자리와, 그때 실제로 비워지는 폴더. 안쪽 폴더만 다른 곳의 링크일 수 있다
+export const WHOLE: Record<string, string[]> = {
+  [TRASH]: [TRASH, `${TRASH}/files`, `${TRASH}/info`],
+  "~/.npm": ["~/.npm", "~/.npm/_cacache"],
+  "~/.local/share/pnpm": ["~/.local/share/pnpm", "~/.local/share/pnpm/store"],
+  "/var/cache/apt": ["/var/cache/apt", "/var/cache/apt/archives"],
+  "/var/log/journal": ["/var/log/journal", "/run/log/journal"],
+}
+// `snap remove --revision` 이 지우는 자리
+export const snapPlaces = (s: Json): string[] => [
+  `/snap/${s.name}/${s.revision}`,
+  `/var/snap/${s.name}/${s.revision}`,
+  `~/snap/${s.name}/${s.revision}`,
+  `/var/lib/snapd/snaps/${s.name}_${s.revision}.snap`,
+]
 const kept = (reason: string): Grade => ({ grade: "유지", reason })
 
 export function classify(survey: Json, target: Pick<Target, "host" | "uid" | "state" | "problems" | "config" | "names">): Json {
   const cfg = target.config ?? {}
   const owned: Json[] = cfg.owned_paths ?? []
   const home: string = survey.home ?? ""
-  const ownerOf = (path: string, whole = false, real?: string) =>
-    pathOwner(path, owned, home, whole, real === undefined ? survey.real_paths : { ...survey.real_paths, [path]: real }, survey.owned_links)
-  const unsure = unsureReason(owned, survey.owned_links)
+  const reals: RealPaths = survey.real_paths ?? {}
   // 통째로 비우거나 지우는 자리를 남기는 이유. 지워도 되면 null
-  const keepOf = (path: string, whole: boolean, real?: string): string | null => {
-    const owner = ownerOf(path, whole, real)
-    return owner === null ? unsure : `${owner} 가 소유한다`
+  const keepOf = (...places: string[]): string | null => keepReason(places, owned, home, true, reals, survey.owned_links)
+  // root 바로 아래의 폴더를 남기는 이유. root 가 다른 곳의 링크면 폴더가 실제로 있는 자리는 그쪽이다
+  const keepIn = (root: string, name: string): string | null => {
+    const path = `${root}/${name}`
+    const real = reals[root] && `${reals[root]}/${name}`
+    return keepReason([path], owned, home, false, real === undefined ? reals : { ...reals, [path]: real }, survey.owned_links)
   }
   const lastPrune: number | null = survey.last_daily_prune ?? null
   const blocked = blockedOf(survey, target)
   const docker = survey.docker ?? {}
   const images = (docker.unused_images ?? []).map((i: Json) => ({ ...i, ...gradeImage(i, survey, cfg, target.names) }))
   const backups = (survey.backups?.rows ?? []).map((r: Json) => {
-    const keep = r.kept ?? keepOf(`${survey.backups.root}/${r.label}`, true)
+    const keep = r.kept ?? keepOf(`${survey.backups.root}/${r.label}`)
     const grade = keep ? kept(keep) : r.misread ? kept(`보관 규칙 표에 \`${r.label}\` 로 적혀 있어 규칙을 읽지 못했다. \`${r.label}/\` 로 고친다`) : backupGrade(r.rule)
     return { ...r, ...grade, over: keep || r.misread ? grade.reason : (null as string | null) }
   })
@@ -358,42 +370,39 @@ export function classify(survey: Json, target: Pick<Target, "host" | "uid" | "st
   const paths = rows
     .filter((p) => p.owner || !ownedRows.has(plainPath(p.path, home)))
     .map((p) => {
-      const whole = WHOLE.has(p.path)
-      const owner = p.owner ?? ownerOf(p.path, whole)
-      const graded: Json = { ...p, ...(whole && !owner && unsure ? kept(unsure) : pathGrade({ ...p, owner })) }
+      const keep = !p.owner && WHOLE[p.path] ? keepOf(...WHOLE[p.path]) : null
+      const graded: Json = { ...p, ...(keep ? kept(keep) : pathGrade({ ...p, owner: p.owner ?? pathOwner(p.path, owned, home, false, reals, survey.owned_links) })) }
       const tool = TOOL_CACHES.find(([, path]) => path === p.path)?.[0]
       if (tool && graded.command && !(survey.tools ?? []).includes(tool)) return { ...graded, command: undefined, reason: `${graded.reason}. ${tool} 명령을 찾지 못해 건너뛴다` }
       // 막힌 서버에는 직접 돌릴 정리 명령을 보이지 않는다
       return blocked.length ? { ...graded, command: undefined } : graded
     })
   const homeDirs = (Array.isArray(survey.home_dirs?.rows) ? survey.home_dirs.rows : []).map((d: Json) => {
-    const keep = keepOf(`~/${d.name}`, false)
+    const keep = keepIn("~", d.name)
     return { ...d, ...(keep ? kept(keep) : homeDirGrade(d)) }
   })
   // 옮긴 시각을 모르면 같은 이름의 다른 파일로 바뀌었는지 삭제 직전에 확인하지 못한다
-  const trashKeep = [TRASH, ...TRASH_PARTS].some((path) => ownerOf(path, true)) ? "설정의 owned_paths 가 소유한다" : unsure
+  const trashKeep = keepOf(...WHOLE[TRASH])
   const trash = (Array.isArray(survey.trash) ? survey.trash : []).map((t: Json) => ({
     ...t,
     keep: trashKeep ? trashKeep : t.moved ? null : "옮긴 시각을 몰라 지우지 않는다",
   }))
   const sudo: string[] = []
   for (const p of paths) if (p.sudo && p.command) sudo.push(sudoCommand(target, p.command))
-  if (survey.journal && typeof survey.journal === "string" && !keepOf("/var/log/journal", true)) sudo.push(sudoCommand(target, "journalctl --vacuum-size=1G"))
+  if (survey.journal && typeof survey.journal === "string" && !keepOf(...WHOLE["/var/log/journal"])) sudo.push(sudoCommand(target, "journalctl --vacuum-size=1G"))
   for (const s of Array.isArray(survey.snaps) ? survey.snaps : [])
-    if (/^[a-z0-9_-]+$/.test(s.name) && /^x?\d+$/.test(s.revision)) sudo.push(sudoCommand(target, `snap remove ${s.name} --revision=${s.revision}`))
+    if (/^[a-z0-9_-]+$/.test(s.name) && /^x?\d+$/.test(s.revision) && !keepOf(...snapPlaces(s))) sudo.push(sudoCommand(target, `snap remove ${s.name} --revision=${s.revision}`))
   const repos = (survey.git?.repos ?? []).map((r: Json) => {
     const patterns: RegExp[] = (r.build_worktrees ?? []).map((p: string) => globRe(p.startsWith("~/") ? `${survey.home}/${p.slice(2)}` : p))
     const build = (r.worktrees ?? []).filter((w: Json) => patterns.some((re) => re.test(w.path)))
     // git 이 아니라 설정이 소유한 워크트리다. 삭제 스크립트도 조사 파일의 이 분류를 본다
     const worktrees = (r.worktrees ?? []).map((w: Json) => {
-      const keep = keepOf(w.path, true, w.real)
+      const keep = keepReason([w.path], owned, home, true, w.real === undefined ? reals : { ...reals, [w.path]: w.real }, survey.owned_links)
       return keep ? { ...w, class: `유지(${keep})` } : w
     })
     return { ...r, ...(r.worktrees ? { worktrees } : {}), build_worktrees_found: build.map((w: Json) => w.path) }
   })
-  // ~/.cache 가 다른 곳의 링크면 하위 폴더가 실제로 있는 자리는 그쪽이다
-  const cacheRoot: string | undefined = survey.real_paths?.["~/.cache"]
-  const cacheDirs = (Array.isArray(survey.cache_dirs) ? survey.cache_dirs : []).map((d: Json) => ({ ...d, keep: keepOf(`~/.cache/${d.name}`, false, cacheRoot && `${cacheRoot}/${d.name}`) }))
+  const cacheDirs = (Array.isArray(survey.cache_dirs) ? survey.cache_dirs : []).map((d: Json) => ({ ...d, keep: keepIn("~/.cache", d.name) }))
   const hermes = survey.hermes ? hermesCandidates(survey.hermes, survey.now) : { candidates: [] }
   return {
     blocked,
@@ -531,7 +540,7 @@ export function report(survey: Json, target: Pick<Target, "label" | "state" | "c
   for (const path of c.owned_missing) out.push(`- 지킬 경로가 서버에 없다: ${path}. 설정의 owned_paths 에 오타가 있는지, 볼 권한이 없거나 한글의 저장 방식(NFC, NFD)이 다른지 확인한다`)
   for (const path of c.owned_unsure)
     out.push(
-      `- 지킬 경로가 어디를 거치는지 확인하지 못했다: ${path}. 통째로 비우거나 지우는 자리를 모두 남긴다. 링크가 서로를 가리키면 고치고, 볼 권한이 없으면 볼 수 있는 상위 폴더까지만 적는다. 서버에 Node 24 이상이 없으면 링크 대신 실제 경로를 적는다. 모두 아니면 다시 조사한다`,
+      `- 지킬 경로가 어디를 거치는지 확인하지 못했다: ${path}. 통째로 비우거나 지우는 자리를 모두 남긴다. 링크가 서로를 가리키거나 UTF-8 이 아닌 이름을 가리키면 고치고, 볼 권한이 없으면 볼 수 있는 상위 폴더까지만 적는다. 서버에 Node 24 이상이 없으면 링크 대신 실제 경로를 적는다. 모두 아니면 다시 조사한다`,
     )
   if (target.config) reportConfigPaths(out, survey, c)
   out.push("\n## 휴지통 (확인 필요, 오늘 옮긴 것은 권하지 않는다)")

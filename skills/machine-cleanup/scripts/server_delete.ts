@@ -38,11 +38,11 @@ import { join } from "node:path"
 import { parseArgs } from "node:util"
 import { isMain, write } from "./io.ts"
 import { sendScript } from "./remote.ts"
-import { TOOL_CACHES, TRASH, TRASH_PARTS } from "./server_classify.ts"
+import { TOOL_CACHES, TRASH, WHOLE } from "./server_classify.ts"
 import { realPaths, straightOnly } from "./server_survey.ts"
 import { sourcesDigest } from "./server_target.ts"
 import { foreignEngine, isConfigured, parseRef, RECENT_SEC, recentPulls, taggedAt } from "./lib/image_refs.ts"
-import { pathOwner, unsureReason } from "./lib/owned_paths.ts"
+import { keepReason } from "./lib/owned_paths.ts"
 import type { Json } from "./lib/server_config.ts"
 import { probe } from "./lib/server_probe.ts"
 import { type Clearance, digest, hasNode, loadTarget, readClearance, type Target } from "./lib/server_state.ts"
@@ -139,13 +139,10 @@ function currentRefs(target: Target): string[] | null {
 async function ownedNow(s: Session, target: Target, places: string[]): Promise<string | null> {
   const owned: Json[] = target.config?.owned_paths ?? []
   if (!owned.length) return null
-  const links = hasNode(target) ? surveyAgain(target, "--only-owned")?.owned_links : await straightOnly(s, target)
   const reals = await realPaths(s, target)
-  for (const place of places) {
-    const owner = pathOwner(place, owned, target.home, true, reals, links)
-    if (owner !== null) return `${owner} 가 소유한다(owned_paths): ${place}`
-  }
-  return unsureReason(owned, links)
+  const links = hasNode(target) ? surveyAgain(target, "--only-owned")?.owned_links : straightOnly(target, reals)
+  const reason = keepReason(places, owned, target.home, true, reals, links)
+  return reason && `${reason}(owned_paths)`
 }
 
 async function images(s: Session, items: string[], apply: boolean, graceSec: number, refs: string[]): Promise<number> {
@@ -413,7 +410,7 @@ export async function main(argv: string[]): Promise<number> {
         return refs === null ? refuse("설정이 가리키는 이미지를 다시 읽지 못했다") : await images(session, items, apply, await graceNow(session, clearance, target, apply), refs)
       }
       if (kind === "trash" || kind === "cache") {
-        const places = kind === "trash" ? [TRASH, ...TRASH_PARTS] : TOOL_CACHES.filter(([tool]) => items.includes(tool)).map(([, path]) => path)
+        const places = kind === "trash" ? WHOLE[TRASH] : TOOL_CACHES.filter(([tool]) => items.includes(tool)).flatMap(([, path]) => WHOLE[path])
         const owned = await ownedNow(session, target, places)
         if (owned) return refuse(owned)
         return kind === "trash" ? await trash(session, items, apply, clearance, target) : await cache(session, items, apply)

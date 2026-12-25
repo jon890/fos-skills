@@ -60,6 +60,18 @@ class Disk {
     mkdirSync(dirname(path), { recursive: true })
     symlinkSync(to, path)
   }
+  // 이전 리비전이 남은 snap 하나. 관리자 명령의 후보다
+  snap(): this {
+    this.f.server.tools.add("snap")
+    this.f.server.snaps += "core 1 16 latest canonical disabled\ncore 2 17 latest canonical -\n"
+    return this
+  }
+  // 서버의 `readlink -f` 가 path 에 to 라고 답한다. 임시 폴더 밖의 링크를 흉내 낸다
+  real(path: string, to: string): this {
+    const before = this.f.server.before
+    this.f.server.before = (argv) => (argv[0] === "readlink" && argv.at(-1) === path ? { stdout: `${to}\n` } : before(argv))
+    return this
+  }
   // 지킬 경로를 적은 설정. 저장소도 함께 적는다
   owned(...paths: string[]): this {
     this.f.configs({ host: "web", repos: [{ path: this.at("app") }], ...(paths.length ? { owned_paths: paths.map((path) => ({ path, owner: "배포" })) } : {}) })
@@ -148,7 +160,7 @@ describe("지킬 경로가 거치는 링크", () => {
         ALL.filter((p) => p !== name),
         text,
       )
-      assert.match(text, /배포 가 소유한다|설정의 owned_paths 가 소유한다/)
+      assert.match(text, /배포 가 소유한다/)
     })
 
   test("휴지통의 files 가 다른 곳의 링크고 지킬 경로가 그곳을 거치면 휴지통을 비우지 않는다", async () => {
@@ -197,6 +209,18 @@ describe("지킬 경로가 거치는 링크", () => {
     assert.deepEqual(d.f.json("clearance.json").worktrees, [])
   })
 
+  test("npm 캐시의 안쪽 폴더가 지킬 폴더 안의 링크면 npm 캐시를 비우지 않는다", async () => {
+    const d = new Disk()
+    const inner = join(d.home, ".npm/_cacache")
+    renameSync(inner, d.at("data/npm"))
+    d.link(d.at("data/npm"), inner)
+    const { places } = await d.owned(d.at("data")).places()
+    assert.deepEqual(
+      places,
+      ALL.filter((p) => p !== "npm 캐시"),
+    )
+  })
+
   test("owned_paths 가 없거나 링크를 거치지 않으면 모두 그대로 후보다", async () => {
     assert.deepEqual((await new Disk().owned().places()).places, ALL)
     const { places, text } = await new Disk().owned("/opt/none").places()
@@ -204,6 +228,84 @@ describe("지킬 경로가 거치는 링크", () => {
     assert.doesNotMatch(text, /어디를 거치는지 확인하지 못했다/)
     const d = new Disk()
     assert.deepEqual((await d.owned(d.at("data/app"), join(d.home, "proj/logs")).places()).places, ALL)
+  })
+})
+
+describe("관리자 명령", () => {
+  const snap = /snap remove core --revision=16/
+
+  test("지킬 경로와 무관한 snap 의 이전 리비전은 지우는 명령을 낸다", async () => {
+    const d = new Disk().snap()
+    assert.match((await d.owned(d.at("data/app"), "/var/snap/core/17").places()).text, snap)
+    assert.match((await new Disk().snap().owned().places()).text, snap)
+  })
+
+  test("지킬 경로가 snap 리비전의 폴더이거나 링크로 거치면 그 리비전을 지우는 명령을 내지 않는다", async () => {
+    for (const path of ["/snap", "/var/snap/core/16/state", "~/snap/core", "/var/lib/snapd"]) assert.doesNotMatch((await new Disk().snap().owned(path).places()).text, snap, path)
+    const d = new Disk().snap()
+    d.link("/var/snap/core/16/none", d.at("ops/current"))
+    assert.doesNotMatch((await d.owned(d.at("ops/current/pid")).places()).text, snap)
+  })
+
+  test("/snap 이 다른 곳의 링크고 지킬 경로가 그곳이면 snap 을 지우는 명령을 내지 않는다", async () => {
+    const d = new Disk().snap().real("/snap/core/16", "/opt/snaps/core/16")
+    assert.doesNotMatch((await d.owned("/opt/snaps").places()).text, snap)
+  })
+
+  test("apt 와 journal 이 함께 비우는 폴더를 지키면 그 명령을 내지 않는다", async () => {
+    const commands = async (path: string): Promise<string[]> => {
+      const d = new Disk().real("/var/cache/apt/archives", "/opt/archives")
+      d.f.server.files.set("/var/cache/apt/archives/x", "x")
+      const { text } = await d.owned(path).places()
+      return ["apt-get clean", "journalctl --vacuum"].filter((command) => text.includes(command))
+    }
+    assert.deepEqual(await commands("/opt/none"), ["apt-get clean", "journalctl --vacuum"])
+    assert.deepEqual(await commands("/opt/archives/keep"), ["journalctl --vacuum"])
+    assert.deepEqual(await commands("/run/log/journal"), ["apt-get clean"])
+  })
+})
+
+describe("UTF-8 이 아닌 이름", () => {
+  // EUC-KR 로 저장된 폴더 이름. 문자열로 읽으면 U+FFFD 로 바뀌어 없는 폴더로 보인다
+  const garbled = (d: Disk): Buffer => Buffer.concat([Buffer.from(`${d.at("data")}/`), Buffer.from([0xb9, 0xe8, 0xc6, 0xf7])])
+
+  test("지킬 경로의 링크가 그런 폴더를 가리키면 통째로 지우는 자리를 후보로 내지 않는다", async () => {
+    const d = new Disk().snap()
+    mkdirSync(d.at("ops"))
+    symlinkSync(garbled(d), d.at("ops/current"))
+    const { places, text } = await d.owned(d.at("ops/current/pid")).places()
+    assert.deepEqual(places, [])
+    assert.match(text, /지킬 경로가 어디를 거치는지 확인하지 못했다: .*ops\/current\/pid/)
+    assert.doesNotMatch(text, /ssh -t/)
+  })
+
+  test("조사한 뒤 지킬 경로의 링크가 그런 폴더를 가리키게 되면 휴지통, 캐시, 워크트리 삭제를 거부한다", async () => {
+    const d = new Disk()
+    assert.deepEqual((await d.owned(d.at("ops/current/pid")).places()).places, ALL)
+    mkdirSync(d.at("ops"))
+    symlinkSync(garbled(d), d.at("ops/current"))
+    for (const kind of ["휴지통", "캐시", "워크트리"]) {
+      const r = await d.remove(kind)
+      assert.notEqual(r.code, 0, r.stdout)
+      assert.match(r.stderr, /어디를 거치는지 확인하지 못했다/)
+    }
+    assert.ok(existsSync(d.wt))
+    assert.deepEqual([d.f.server.text("rm -rf"), d.f.server.text("npm cache")], [[], []])
+  })
+
+  test("정리할 자리가 그런 폴더의 링크면 실제로 어디인지 모르므로 남기고 삭제도 거부한다", async () => {
+    for (const node of ["24.1.0", null]) {
+      const d = new Disk(node)
+      const npm = join(d.home, ".npm")
+      assert.ok((await d.owned(d.at("data/app")).places()).places.includes("npm 캐시"))
+      d.real(npm, `${d.at("data")}/\uFFFD\uFFFD`)
+      const r = await d.remove("캐시")
+      assert.equal(r.code, 5, r.stdout)
+      const { places, text } = await d.places()
+      assert.ok(!places.includes("npm 캐시"), places.join(", "))
+      assert.match(text, /~\/\.npm: .*정리할 자리가 실제로 어디인지 확인하지 못했다/)
+      assert.ok(places.includes("휴지통"))
+    }
   })
 })
 
@@ -282,7 +384,7 @@ describe("어디를 거치는지 모르는 지킬 경로", () => {
   const why = /지킬 경로가 어디를 거치는지 확인하지 못했다: /
 
   test("링크가 서로를 가리키면 통째로 지우는 자리를 하나도 후보로 내지 않고 이유를 알린다", async () => {
-    const d = new Disk()
+    const d = new Disk().snap()
     d.link(d.at("b"), d.at("a"))
     d.link(d.at("a"), d.at("b"))
     const { places, text } = await d.owned(d.at("data/app"), d.at("a/pid")).places()

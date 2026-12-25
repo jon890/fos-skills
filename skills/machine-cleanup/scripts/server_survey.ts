@@ -22,9 +22,9 @@ import { join } from "node:path"
 import { parseArgs } from "node:util"
 import { isMain, write, type RunResult } from "./io.ts"
 import { sendScript } from "./remote.ts"
-import { TRASH, TRASH_PARTS } from "./server_classify.ts"
+import { snapPlaces, TRASH, WHOLE } from "./server_classify.ts"
 import { foreignEngine, isConfigured, parseRef, recentPulls, taggedAt } from "./lib/image_refs.ts"
-import type { OwnedLinks } from "./lib/owned_paths.ts"
+import type { OwnedLinks, RealPaths } from "./lib/owned_paths.ts"
 import { needsNode, type Json } from "./lib/server_config.ts"
 import { probe } from "./lib/server_probe.ts"
 import { hasNode, loadTarget, MIN_NODE_MAJOR, type Target } from "./lib/server_state.ts"
@@ -434,33 +434,35 @@ export class Surveyor {
 
 const expandIn = (target: Target, path: string): string => (path === "~" ? target.home : path.startsWith("~/") ? `${target.home}/${path.slice(2)}` : path)
 
-const readLink = async (s: Session, path: string): Promise<string | null> => {
-  const real = await s.text(["readlink", "-f", path])
-  return real?.startsWith("/") ? real.replace(/\n$/, "") : null
+// 링크를 따라간 실제 경로. 확인하지 못했으면 null. 아직 없는 경로면 readlink 가 답하는 상위 폴더까지 올라가 나머지를 붙인다
+async function realOf(s: Session, path: string): Promise<string | null> {
+  for (let at = path; at; at = at.slice(0, at.lastIndexOf("/"))) {
+    const real = (await s.text(["readlink", "-f", at]))?.replace(/\n$/, "")
+    // UTF-8 이 아닌 이름은 U+FFFD 로 바뀌어 다른 자리로 보인다
+    if (!real?.startsWith("/") || real.includes("\uFFFD")) continue
+    if (at === path) return real
+    // 여기부터 정말 없어야 한다. 있으면 그 안을 보지 못한 것이다
+    return (await s.run(["sh", "-c", EXISTS, "sh", at])).code === 1 ? `${real}${path.slice(at.length)}` : null
+  }
+  return null
 }
 
-// 설정의 owned_paths 와 정리할 자리의, 링크를 따라간 실제 경로
-export async function realPaths(s: Session, target: Target): Promise<Record<string, string>> {
-  const paths = ["~", ...COMMON_HOME_PATHS, ...TRASH_PARTS, ...CONFIG_HOME_PATHS, ...SYSTEM_PATHS, "/var/log/journal", ...target.config!.owned_paths.map((o: Json) => o.path)]
-  const reals = await Promise.all(paths.map((p) => readLink(s, expandIn(target, p))))
-  return Object.fromEntries(paths.flatMap((p, i) => (reals[i] === null ? [] : [[p, reals[i]]])))
+// 홈의 끝에 `/` 가 붙어 있으면 `//` 가 생긴다. readlink 의 답과 견주려고 맞춘다
+const plainIn = (target: Target, path: string): string =>
+  expandIn(target, path)
+    .replace(/\/+/g, "/")
+    .replace(/(.)\/$/, "$1")
+
+// 설정의 owned_paths 와 정리할 자리의 실제 경로. 확인하지 못한 것은 null 이다
+export async function realPaths(s: Session, target: Target, snaps: Json[] = []): Promise<RealPaths> {
+  const paths = ["~", "~/.cache", ...SYSTEM_PATHS, ...Object.values(WHOLE).flat(), ...snaps.flatMap(snapPlaces), ...target.config!.owned_paths.map((o: Json) => o.path)]
+  return Object.fromEntries(await Promise.all(paths.map(async (p) => [p, await realOf(s, plainIn(target, p))])))
 }
 
 // Node 가 없는 서버에서는 거치는 자리를 구하지 못한다(remote_survey.ts 의 walkLinks). 실제 경로가 적힌 그대로여서
 // 링크를 하나도 거치지 않는 것이 확인된 지킬 경로만 빈 목록이고, 나머지는 모르는 것(null)이다
-export async function straightOnly(s: Session, target: Target): Promise<OwnedLinks> {
-  const straight = async (path: string): Promise<boolean> => {
-    // 아직 없는 경로면 readlink 가 답하는 상위 폴더까지 올라간다. 거기부터 정말 없어야 한다. 있으면 그 안을 보지 못한 것이다
-    for (let at = path; at; at = at.slice(0, at.lastIndexOf("/"))) {
-      const real = await readLink(s, at)
-      if (real !== null) return real === at && (at === path || (await s.run(["sh", "-c", EXISTS, "sh", at])).code === 1)
-    }
-    return false
-  }
-  // 홈의 끝에 `/` 가 붙어 있으면 `//` 가 생긴다. readlink 의 답과 견주려고 맞춘다
-  const plain = (path: string): string => expandIn(target, path).replace(/\/+/g, "/").replace(/\/$/, "")
-  const paths: string[] = target.config!.owned_paths.map((o: Json) => o.path)
-  return Object.fromEntries(await Promise.all(paths.map(async (p) => [p, (await straight(plain(p))) ? [] : null])))
+export function straightOnly(target: Target, reals: RealPaths): OwnedLinks {
+  return Object.fromEntries(target.config!.owned_paths.map(({ path }: Json) => [path, reals[path] === plainIn(target, path) ? [] : null]))
 }
 
 type Skipped = { section: string; reason: string }
@@ -526,9 +528,10 @@ export async function survey(target: Target, digest: string, opts: { args: strin
     if (data.docker?.pulls_unknown && !(config?.configured_images && config.lock && !data.lock_missing))
       skip("이미지를 받은 기록", "docker events 를 읽지 못해 방금 받은 이미지가 후보에 있을 수 있다. 삭제할 때 다시 읽고, 그때도 읽지 못하면 남긴다")
     data.paths = await section(() => s.paths())
+    if (config && s.tools.has("snap")) data.snaps = await section(() => s.snaps())
     if (config?.owned_paths) {
-      data.real_paths = await realPaths(session, target)
-      if (!hasNode(target)) data.owned_links = await straightOnly(session, target)
+      data.real_paths = await realPaths(session, target, Array.isArray(data.snaps) ? data.snaps : [])
+      if (!hasNode(target)) data.owned_links = straightOnly(target, data.real_paths)
     }
     data.trash = await section(() => s.trash())
     if (Array.isArray(data.trash)) data.trash_unlisted = await section(() => s.trashUnlisted(data.trash))
@@ -538,7 +541,6 @@ export async function survey(target: Target, digest: string, opts: { args: strin
     if (config) {
       data.cache_dirs = await section(() => s.cacheDirs())
       data.home_dirs = await section(() => s.homeDirs())
-      if (s.tools.has("snap")) data.snaps = await section(() => s.snaps())
     }
     if (opts.diskTree) data.disks = await section(() => s.diskTree())
     data.tools = [...s.tools]
