@@ -70,13 +70,14 @@ function setup(
 }
 // orca 는 덧씌우기가 먼저 받고 나머지는 규칙이 받는다. gh 도 규칙이 받는다. git 은 저장소 위치만 답한다(이 폴더는 저장소 밖이다)
 const runner = (argv: string[], opts: RunOptions, refuse: Runner) => send.runner((args, o) => (args[0] === "orca" || args[0] === "gh" ? bins.run(args, o) : repoGit(refuse)(args, o)))(argv, opts)
-async function run(...args: string[]) {
+const run = (...args: string[]) => runIn(repo, ...args)
+async function runIn(cwd: string, ...args: string[]) {
   // lib/proc.ts 를 거치지 않는 git(modules/kit/git-exec.ts)도 띄우지 않는다. 보드 위치를 찾는 최상위 조회는 임시 폴더로 답해
   // 사용자 홈의 보드를 읽지 않게 하고, 그 밖의 호출은 기록해 아래에서 실패로 본다
   const direct: string[][] = []
   const gitExec = (argv: string[]) =>
     argv.join(" ") === "rev-parse --show-toplevel" ? { code: 0, stdout: `${repo}\n`, stderr: "" } : (direct.push(argv), { code: 128, stdout: "", stderr: "not a git repository" })
-  const done = await inProcess(() => withGitExec(gitExec, () => continueMain(args)), { cwd: repo, env, runner })
+  const done = await inProcess(() => withGitExec(gitExec, () => continueMain(args)), { cwd, env, runner })
   assert.deepEqual(direct, [], "git-exec 로 부른 git")
   // 거절된 후속 지시를 다시 띄우는 launch-worker 만 거절로 남는다. 그 밖의 명령은 가짜가 받아야 한다
   assert.deepEqual(
@@ -168,6 +169,37 @@ test("기록에 없는 dispatch 는 CONTINUE-SKIP 이고 --dispatch 가 없으�
   const usage = await run()
   assert.equal(usage.code, 2)
   assert.match(usage.stderr, /--dispatch 가 필요하다/)
+})
+test("띄운 기록은 있는데 worker 의 저장소를 확인하지 못하면 없는 dispatch 라고 하지 않고 실패로 알린다", async () => {
+  setup()
+  bins.setRules("orca", [{ args: ["worker-show"], code: 1, stdout: JSON.stringify({ ok: false, error: { code: "runtime_unavailable", message: "fake" } }) }])
+  const r = await run("--dispatch", "d1")
+  assert.equal(r.code, 1, r.stdout + r.stderr)
+  assert.match(r.stderr, /^MAIN-TARGET-UNKNOWN /)
+  assert.deepEqual([r.stdout, sent()], ["", []])
+})
+test("다른 폴더에서 --repo 를 주면 그 저장소의 기록으로 이어 맡긴다", async () => {
+  setup()
+  env.ORCH_DIR = undefined
+  const elsewhere = join(repo, "elsewhere")
+  mkdirSync(elsewhere)
+  bins.setRules("orca", [
+    { args: ["worker-show"], stdout: result({ dispatch: { id: "d1", runId: "R", status: "completed" }, worker: { worktreeId: join(repo, "gone") } }) },
+    { args: ["dispatch-show"], stdout: result({ dispatch: null }) },
+  ])
+  const missing = await runIn(elsewhere, "--dispatch", "d1")
+  assert.equal(missing.code, 3, missing.stdout + missing.stderr)
+  const r = await runIn(elsewhere, "--dispatch", "d1", "--repo", repo)
+  assert.equal(r.stdout, "CONTINUED d1 d2 task2 pr=#7", r.stderr)
+  assert.equal(sent().length, 1)
+})
+test("메인을 우회하는 이유가 비었으면 이어 맡기지 않고, --help 는 사용법만 낸다", async () => {
+  setup()
+  const refused = await run("--dispatch", "d1", "--not-main", " ")
+  assert.equal(refused.code, 2, refused.stdout + refused.stderr)
+  assert.equal(refused.stdout, "")
+  assert.equal((await run("--help")).code, 0)
+  assert.deepEqual(sent(), [])
 })
 test("PR 을 열기 전에 끝난 dispatch 는 남은 할 일을 후속 지시로 보내고 횟수를 적는다", async () => {
   setup({ prs: [] })
