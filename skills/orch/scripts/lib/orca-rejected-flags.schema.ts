@@ -4,7 +4,7 @@ import { isObject } from "../core/json.ts"
 export const STORED = {
   path: "~/.cache/orch/orca-rejected-flags.json",
   summary: "Orca 가 모른다고 거절한 orch 의 호출을 명령과 옵션마다 한 줄씩 적어 `orch doctor` 가 알리게 한다.",
-  cleanup: "설치된 Orca 가 그 옵션이나 명령을 다시 받으면 `orch doctor` 가 그 줄을 지운다. 마지막 거절이 이틀을 넘은 줄은 한 번 알리면서 지운다.",
+  cleanup: "설치된 Orca 가 그 옵션이나 명령을 다시 받으면 `orch doctor` 가 그 줄을 지운다. 마지막 거절이 이틀을 넘은 줄은 한 번 알린 뒤 지운다.",
 }
 
 // 옵션의 값과 본문은 비밀값일 수 있어 어느 칸에도 적지 않는다

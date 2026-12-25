@@ -173,7 +173,7 @@
 //     orca 를 10초 안에 읽지 못했거나 행이 없으면 판정하지 않는다(다른 판정이 조회 실패를 알린다). 경고라 종료 코드를 바꾸지 않는다.
 //
 // Orca 거절 판정(늘 본다):
-//     orch 의 호출을 Orca 가 모르는 옵션이나 명령이라며 거절한 기록이 있으면 ORCA-FLAG-REJECTED 한 줄을 낸다. 고쳐진 기록은 알리지 않고 지우고, 오래된 기록은 한 번 알리면서 지운다.
+//     orch 의 호출을 Orca 가 모르는 옵션이나 명령이라며 거절한 기록이 있으면 ORCA-FLAG-REJECTED 한 줄을 낸다. 고쳐진 기록은 알리지 않고 지우고, 오래된 기록은 한 번 알린 뒤 지운다. 지우기는 출력이 다 나간 뒤에 한다.
 //     --dry-run 이면 지우지 않는다. 기록하는 호출과 지우는 조건은 lib/orca-rejected-flags.ts 와 orca-flags.ts 머리 주석이 소유한다. 경고라 종료 코드를 바꾸지 않는다.
 //
 // Codex CLI 판정(늘 본다):
@@ -359,7 +359,7 @@ import { emit } from "../lib/output.ts"
 import { checkInstallPaths } from "../lib/install-record.ts"
 import { codexOutdatedLines } from "./codex-version.ts"
 import { codexArgsLines } from "./codex-orca-args.ts"
-import { orcaFlagLines } from "./orca-flags.ts"
+import { checkOrcaFlags } from "./orca-flags.ts"
 import { hookTrustLines } from "./trust-hooks.ts"
 import type { Visibility } from "../lib/private-words.ts"
 import { privateWordsPath, readListedWords, repoVisibility } from "../lib/private-words.ts"
@@ -1811,7 +1811,8 @@ async function executeMain(argv: string[]): Promise<number> {
       ? [loop.alive ? `LOOP-DEAD ${repo} run ${runId} 미등록` : `LOOP-DEAD ${repo} ${loop.reason}`, `  ${orchWord()} loop start --repo ${shQuote(repo)} --run ${shQuote(runId as string)}`]
       : []
   const workerLines = [...(runId ? checkWorkers(runId, repo) : []), ...checkHeldWorktrees(runId, repo)]
-  const shapeLines = [...checkOrcaShape(), ...orcaFlagLines({ dryRun: values["dry-run"] })]
+  const orcaFlags = checkOrcaFlags()
+  const shapeLines = [...checkOrcaShape(), ...orcaFlags.lines]
   const codexLines = [...(await codexOutdatedLines()), ...codexArgsLines(), ...hookTrustLines(repo, { dryRun: values["dry-run"], quietOk: true })]
   // 짧은 출력(진입점의 orch doctor)은 판정 줄과 들여 쓴 고칠 줄만 낸다. `  안내:` 줄은 --full 이다(lib/output.ts 의 emit)
   emit(
@@ -1819,8 +1820,9 @@ async function executeMain(argv: string[]): Promise<number> {
     [],
     { fix: true },
   )
-  // 파이프로 가는 출력은 늦게 나갈 수 있어 다 나간 것을 확인한 뒤에 옮긴다. 읽는 쪽이 끊겼으면 옮기지 않는다
+  // 파이프로 가는 출력은 늦게 나갈 수 있어 다 나간 것을 확인한 뒤에 옮기고 지운다. 읽는 쪽이 끊겼으면 그대로 둔다
   const delivered = !values["dry-run"] && (await new Promise<boolean>((done) => process.stdout.write("", (error) => done(!error))))
+  if (delivered) orcaFlags.forget()
   const untrashed = delivered ? feedback.trash() : []
   if (untrashed.length) emit(doctorNext(untrashed).join("\n"), [], { fix: true })
 

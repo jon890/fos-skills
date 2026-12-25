@@ -69,7 +69,7 @@ export function rejectionOf(args: string[], done: RunResult): Rejection | null {
   const message = invalidArgument(done)
   const unknown = UNKNOWN_FLAG.exec(message)
   if (unknown) return names.includes(unknown[1]) ? { command: unknown[2], flag: unknown[1], extra: false, remote, passed: passedThrough(unknown[2], unknown[1]) } : null
-  const missing = /^Unknown command: (.*)/.exec(message)?.[1].trim()
+  const missing = /^Unknown command: (.*)/s.exec(message)?.[1]
   if (!missing) return null
   // 메시지에는 위치 인자의 값도 있어, 우리가 부른 앞 두 낱말만 적는다
   const words = args.slice(0, 2)

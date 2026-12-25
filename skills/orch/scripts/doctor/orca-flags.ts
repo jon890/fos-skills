@@ -3,7 +3,7 @@
 //
 // 설치된 Orca 가 다시 받는 기록은 알리지 않고 지운다. `orca agent-context --json` 에 그 명령이 있고 그 옵션을 받으면 그렇다. 읽지 못하면 이 조건은 보지 않는다.
 //   남은 인자 때문에 거절된 기록(extra)은 명령이 있어도 거절되므로 이 조건으로 지우지 않는다.
-// 마지막 거절이 KEEP_MS(이틀)보다 오래된 기록은 orch 가 그 옵션을 더 쓰지 않게 된 것으로 보고, 한 번 알리면서 지운다. 알리지 않은 거절이 주말 사이에 사라지지 않게 한다.
+// 마지막 거절이 KEEP_MS(이틀)보다 오래된 기록은 orch 가 그 옵션을 더 쓰지 않게 된 것으로 보고, 한 번 알린 뒤 지운다. 알리지 않은 거절이 주말 사이에 사라지지 않게 한다.
 // 종료 코드에 영향이 없는 경고다.
 import { isObject } from "../core/json.ts"
 import { orca } from "../lib/orca.ts"
@@ -41,15 +41,18 @@ function doubts({ extra, remote, passed }: RejectedFlag): string {
 
 const describe = (row: RejectedFlag): string => `${row.command} ${row.flag ?? "(명령)"}${doubts(row)} ${kst(row.first)} 부터, 마지막 ${kst(row.last)}${row.version ? `, Orca ${row.version}` : ""}`
 
-export function orcaFlagLines({ dryRun = false, now = Date.now() }: { dryRun?: boolean; now?: number } = {}): string[] {
-  if (readRejectedFlags().length === 0) return []
+// lines 는 알릴 줄이고, forget 은 고쳐진 기록과 오래된 기록을 지운다. 알리지 못한 기록이 사라지지 않게 부르는 쪽은 lines 가 다 나간 뒤에 forget 을 부른다
+export function checkOrcaFlags(now = Date.now()): { lines: string[]; forget: () => void } {
+  if (readRejectedFlags().length === 0) return { lines: [], forget: () => {} }
   const accepted = acceptedFlags()
   const fixed = ({ command, flag, extra }: RejectedFlag): boolean => {
     const flags = accepted?.get(command)
     return !!flags && !extra && (flag === null || flags.has(flag.slice(2)))
   }
-  // 지우기 전에 읽는다. 이 뒤에 새로 거절된 줄은 마지막 시각이 now 근처라 오래된 줄로 지워지지 않는다
   const told = readRejectedFlags().filter((row) => !fixed(row))
-  if (!dryRun) dropRejectedFlags((row) => fixed(row) || now - row.last > KEEP_MS)
-  return told.length ? [`ORCA-FLAG-REJECTED ${told.map(describe).join("; ")}`] : []
+  return {
+    lines: told.length ? [`ORCA-FLAG-REJECTED ${told.map(describe).join("; ")}`] : [],
+    // told 를 읽은 뒤에 거절된 줄은 마지막 시각이 now 근처라 오래된 줄로 지워지지 않는다
+    forget: () => dropRejectedFlags((row) => fixed(row) || now - row.last > KEEP_MS),
+  }
 }

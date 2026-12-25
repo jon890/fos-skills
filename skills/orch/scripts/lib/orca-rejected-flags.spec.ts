@@ -58,6 +58,9 @@ describe("거절 알아보기", () => {
     const args = ["orchestration", "worker-list", "--limit", "100"]
     const want = { command: "orchestration worker-list", flag: null, extra: true, remote: false, passed: false }
     assert.deepEqual(rejectionOf(args, rejected("Unknown command: orchestration worker-list 100")), want)
+    // 남은 인자가 비었거나 줄바꿈으로 시작한다
+    assert.deepEqual(rejectionOf(args, rejected("Unknown command: orchestration worker-list ")), want)
+    assert.deepEqual(rejectionOf(args, rejected("Unknown command: orchestration worker-list \nabc")), want)
     assert.deepEqual(rejectionOf(args, rejected("Unknown command: orchestration worker-list")), { ...want, extra: false })
   })
 

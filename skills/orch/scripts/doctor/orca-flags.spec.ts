@@ -2,10 +2,13 @@
 import assert from "node:assert/strict"
 import { afterEach, beforeEach, test } from "node:test"
 import { tempDir } from "../../../../modules/testkit/temp.ts"
+import { inProcess } from "../../tests/helpers/in-process.ts"
+import { withProbe } from "../lib/distribution/multi-mac-policy.ts"
 import { doctorNext } from "../lib/help/doctor.ts"
-import { readRejectedFlags } from "../lib/orca-rejected-flags.ts"
+import { noteRejection, readRejectedFlags } from "../lib/orca-rejected-flags.ts"
 import { reportFailure, withRun, type RunResult } from "../lib/proc.ts"
-import { orcaFlagLines } from "./orca-flags.ts"
+import { checkOrcaFlags } from "./orca-flags.ts"
+import { main } from "./orch-doctor.ts"
 
 const DAY = 24 * 60 * 60 * 1000
 let saved: NodeJS.ProcessEnv
@@ -29,14 +32,16 @@ const rejectFrom = () => reject(["orchestration", "run-list", "--from", "term_se
 type Command = { path: string[]; aliases: string[][]; flags: string[] }
 const runList = (...flags: string[]): Command => ({ path: ["orchestration", "run-list"], aliases: [], flags: ["help", "json", ...flags] })
 
-// 설치된 Orca 가 commands 를 받는다고 답할 때의 판정. null 이면 agent-context 를 읽지 못한다
-function lines(commands: Command[] | null, options: Parameters<typeof orcaFlagLines>[0] = {}): { out: string[]; calls: string[][] } {
+// 설치된 Orca 가 commands 를 받는다고 답할 때의 판정. null 이면 agent-context 를 읽지 못한다. 줄이 다 나간 것으로 보고 기록도 지운다. unsent 면 지우지 않는다
+function lines(commands: Command[] | null, { now, unsent = false }: { now?: number; unsent?: boolean } = {}): { out: string[]; calls: string[][] } {
   const calls: string[][] = []
   const answer = (argv: string[]): RunResult => {
     calls.push(argv)
     return commands ? { code: 0, stdout: JSON.stringify({ schemaVersion: 1, commands }), stderr: "", timedOut: false } : { code: 1, stdout: "", stderr: "", timedOut: false }
   }
-  return { out: withRun(answer, () => orcaFlagLines(options)), calls }
+  const found = withRun(answer, () => checkOrcaFlags(now))
+  if (!unsent) found.forget()
+  return { out: found.lines, calls }
 }
 
 test("Orca 가 옵션을 거절한 호출이 있으면 명령, 옵션, 시각, 버전과 할 일을 한 줄로 알린다", () => {
@@ -56,7 +61,9 @@ test("설치된 Orca 를 조회하는 동안 새로 기록된 거절은 지우�
     reject(["terminal", "list", "--limit", "1"], "Unknown flag --limit for command: terminal list")
     return { code: 0, stdout: JSON.stringify({ commands: [runList("from")] }), stderr: "", timedOut: false }
   }
-  assert.match(withRun(answer, () => orcaFlagLines()).join("\n"), /^ORCA-FLAG-REJECTED terminal list --limit [^;]*$/)
+  const found = withRun(answer, () => checkOrcaFlags())
+  found.forget()
+  assert.match(found.lines.join("\n"), /^ORCA-FLAG-REJECTED terminal list --limit [^;]*$/)
   assert.deepEqual(
     readRejectedFlags().map((row) => row.flag),
     ["--limit"],
@@ -108,11 +115,11 @@ test("agent-context 를 읽지 못해도 알리고, 이틀이 지나지 않은 �
   assert.equal(readRejectedFlags().length, 1)
 })
 
-test("이틀이 지난 거절은 한 번 알리면서 지워 다음 doctor 에는 나오지 않는다", () => {
+test("이틀이 지난 거절은 한 번 알린 뒤 지워 다음 doctor 에는 나오지 않는다", () => {
   rejectFrom()
   const now = Date.now() + 3 * DAY
-  // --dry-run 은 알리기만 한다
-  assert.match(lines([runList()], { now, dryRun: true }).out[0], /run-list --from/)
+  // 출력이 끊겼거나 --dry-run 이면 지우지 않아 다음에 다시 알린다
+  assert.match(lines([runList()], { now, unsent: true }).out[0], /run-list --from/)
   assert.match(lines([runList()], { now }).out[0], /run-list --from/)
   assert.deepEqual(readRejectedFlags(), [])
   assert.deepEqual(lines([runList()], { now }).out, [])
@@ -124,8 +131,42 @@ test("이틀이 지났어도 설치된 Orca 가 다시 받는 옵션은 알리�
   assert.deepEqual(readRejectedFlags(), [])
 })
 
-test("--dry-run 이면 고쳐진 기록을 알리지 않되 지우지도 않는다", () => {
+test("알림이 나가는 사이 다시 거절된 오래된 기록은 지우지 않는다", () => {
   rejectFrom()
-  assert.deepEqual(lines([runList("from")], { dryRun: true }).out, [])
+  const found = withRun(
+    () => ({ code: 1, stdout: "", stderr: "", timedOut: false }),
+    () => checkOrcaFlags(Date.now() + 3 * DAY),
+  )
+  assert.equal(found.lines.length, 1)
+  noteRejection(["orchestration", "run-list", "--from", "x"], { code: 1, stdout: "", stderr: "Unknown flag --from for command: orchestration run-list", timedOut: false }, Date.now() + 3 * DAY)
+  found.forget()
   assert.equal(readRejectedFlags().length, 1)
+})
+
+test("고쳐진 기록도 출력이 끊겼거나 --dry-run 이면 지우지 않는다", () => {
+  rejectFrom()
+  assert.deepEqual(lines([runList("from")], { unsent: true }).out, [])
+  assert.equal(readRejectedFlags().length, 1)
+})
+
+test("orch doctor 는 오래된 거절을 화면에 낸 뒤에 지우고, --dry-run 이면 남긴다", async () => {
+  const HOUR = 60 * 60 * 1000
+  noteRejection(["orchestration", "run-list", "--from", "x"], { code: 1, stdout: "", stderr: "Unknown flag --from for command: orchestration run-list", timedOut: false }, Date.now() - 2 * DAY - HOUR)
+  const home = tempDir("orca-flags-home-")
+  const env = { HOME: home, CLAUDE_CONFIG_DIR: `${home}/claude`, ORCA_USER_DATA_PATH: `${home}/orca`, PATH: home, ORCH_MACHINE_DIR: process.env.ORCH_MACHINE_DIR }
+  const doctor = (...args: string[]) =>
+    inProcess(
+      () =>
+        withProbe(
+          () => ({ status: 127, stdout: "" }),
+          () => main(["--skip-version", "--skip-questions", "--repo", home, ...args]),
+        ),
+      { env, cwd: home },
+    )
+  const told = /^ORCA-FLAG-REJECTED orchestration run-list --from /m
+  assert.match((await doctor("--dry-run")).stdout, told)
+  assert.equal(readRejectedFlags().length, 1)
+  assert.match((await doctor()).stdout, told)
+  assert.deepEqual(readRejectedFlags(), [])
+  assert.doesNotMatch((await doctor()).stdout, told)
 })
