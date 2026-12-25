@@ -156,9 +156,9 @@ let received: string[][]
 // 이 orchestration 명령이 시간을 넘긴다. answered 면 끝나지 않았을 뿐 응답은 온전하다. error 면 시간을 넘기지 않고 그 오류 봉투로 실패한다
 // deadline 이면 그 명령에서 부른 쪽의 시한이 끝난다
 let stalled: { action: string; answered?: boolean; error?: { code: string; message: string }; deadline?: true; once?: true } | null
-// 호출 동안 지금 환경 위에 덮는 값. 값이 undefined 인 키는 지운다
 // 가짜 git 이 답할, 워크트리가 지금 연 브랜치. 비우면 저장소 밖으로 답한다
 let openBranch: string
+// 호출 동안 지금 환경 위에 덮는 값. 값이 undefined 인 키는 지운다
 let env: Record<string, string | undefined>
 
 before(() => {

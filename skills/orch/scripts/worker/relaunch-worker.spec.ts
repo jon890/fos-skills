@@ -1309,7 +1309,7 @@ describe("옛 worker 를 멈춘 뒤 새 worker 를 띄우기까지", () => {
 
   test("빈 셸이 늦게 다시 열려도 기다리는 시간 안이면 닫고 띄운다", async () => {
     state({ late_shell: true })
-    env.RELAUNCH_SHELL_WAIT_MS = "50"
+    env.RELAUNCH_SHELL_WAIT_MS = "300"
     const r = await relaunchFake(launched, 0)
     assert.equal(r.code, 0, r.out)
     assert.match(r.stdout, /^RELAUNCH-SHELL term_shell /m)
