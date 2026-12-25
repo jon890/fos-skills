@@ -122,6 +122,7 @@ import { parseGateCheckpoint, type GateCheckpoint } from "./steps/gate-waits.sch
 import { CheckPending, CheckStop, HeadChanged, Stop, StepState, Usage } from "./steps/model.ts"
 import { DECLINED_BOT_OPTION, parseArgs } from "./steps/options.ts"
 import { followedBaseMerge, gatePr } from "./steps/pr.ts"
+import type { GatePr } from "./steps/pr.ts"
 import { log, nap, slowedPoll, stop } from "./steps/runtime.ts"
 import { readQueueEnv } from "./steps/setup.ts"
 
@@ -242,8 +243,10 @@ async function gate(stepContext: StepContext, state: StepState, n: string, reque
     last = progress
   }
   const inspect = async (): Promise<GateResult> => {
+    // 대기를 시작하기 직전에 읽은 PR. 대기의 첫 확인이 한 번만 쓴다. 다시 시도하면 비어 있어 새로 읽는다
+    let current: GatePr | undefined
     if (!file) {
-      const current = await gatePr(stepContext, state, n)
+      current = await gatePr(stepContext, state, n)
       if (current.state === "MERGED") merged(n, current.mergeCommit?.oid)
       await loadPr(stepContext, state, n, current)
       if (autoMergeConfig(loadConfig(state.repoDir)).review === null) {
@@ -259,13 +262,13 @@ async function gate(stepContext: StepContext, state: StepState, n: string, reque
       try {
         stepContext.recordWait = () => recordGateWait(state.repoDir, n, process.env.ORCA_TERMINAL_HANDLE || "")
         try {
-          return await waitGate(stepContext, state, remember, requestReview)
+          return await waitGate(stepContext, state, remember, requestReview, current)
         } finally {
           delete stepContext.recordWait
         }
       } catch (error) {
         if (!(error instanceof HeadChanged)) throw error
-        const current = await gatePr(stepContext, state, n)
+        current = await gatePr(stepContext, state, n)
         if (current.state === "MERGED") merged(n, current.mergeCommit?.oid)
         if (current.state !== "OPEN" || !followedBaseMerge(state, current)) throw error
         log(`${n} 기준 브랜치를 합친 HEAD ${current.headRefOid.slice(0, 8)} 에서 검사를 이어 간다`)
@@ -345,8 +348,10 @@ async function waitingPr(stepContext: StepContext, state: StepState) {
   return pr
 }
 
-async function waitGate(stepContext: StepContext, state: StepState, remember: (progress: GateResult) => void, requestReview: boolean): Promise<GateResult> {
-  if ((await waitingPr(stepContext, state)).mergeable === "CONFLICTING") return { reasons: [gateConflict(state)], notes: [] }
+// current 는 부르는 쪽이 방금 읽은 PR 이다. 충돌이 없다고 답했으면 다시 읽지 않는다. 아직 계산하는 중이거나 충돌이면 다시 읽어 확인한다.
+// 그 뒤에 바뀐 HEAD 와 상태는 체크를 읽은 뒤와 판정을 마친 뒤의 waitingPr 가 새로 읽어 찾는다
+async function waitGate(stepContext: StepContext, state: StepState, remember: (progress: GateResult) => void, requestReview: boolean, current?: GatePr): Promise<GateResult> {
+  if (current?.mergeable !== "MERGEABLE" && (await waitingPr(stepContext, state)).mergeable === "CONFLICTING") return { reasons: [gateConflict(state)], notes: [] }
   const running = state.p.draft ? null : await waitReviewRuns(stepContext, state, remember)
   if (running) return running
   let ci: GateReason | null = null
