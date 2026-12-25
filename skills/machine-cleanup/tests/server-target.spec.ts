@@ -114,7 +114,7 @@ describe("server_target 명령", () => {
 
   test("설정 줄의 경로를 읽지 못하거나, 같은 항목이 두 번 있거나, 별칭 항목이 틀렸으면 설정 없는 서버로 넘기지 않는다(REQ3)", async () => {
     const cases: [(f: Flow) => void, RegExp][] = [
-      [(f) => f.overlay("서버 설정: infra/web.md"), /설정인지 확인하지 못한 줄이 있다\(서버 설정: infra\/web\.md\)/],
+      [(f) => f.overlay("서버 설정: infra/web.md"), /설정인지 확인하지 못한 곳이 있다\(서버 설정: infra\/web\.md\)/],
       [(f) => f.configs('```json\n{ "host": "web", "owned_images": [{ "pattern": "a", "owner": "b" }], "owned_images": [] }\n```\n'), /같은 항목이 두 번 있다: owned_images/],
       [(f) => f.configs({ host: "other", alias: ["web"] }), /alias: 모르는 항목이다.*이 서버의 설정인지 확인하지 못했다/],
       [(f) => f.configs({ host: "other", aliases: "web" }), /aliases: .*목록이어야 한다/],
@@ -155,7 +155,7 @@ describe("server_target 명령", () => {
       for (const body of ['```json\n{ "host": "web" }\n```\n', '```json\n{ "hots": "web" }\n```\n', null]) {
         const r = await lookup(overlay, body)
         assert.deepEqual([r.code, r.state], [3, "error"], `${overlay} ${body}`)
-        assert.match(r.stderr, /설정인지 확인하지 못한 줄이 있다\(.*설정이면 "서버 설정: <절대 경로>" 한 줄로 적고/, overlay)
+        assert.match(r.stderr, /설정인지 확인하지 못한 곳이 있다\(.*설정이면 "서버 설정: <절대 경로>" 한 줄로 적고/, overlay)
       }
   })
 
@@ -188,7 +188,35 @@ describe("server_target 명령", () => {
       "서버 설정: `/P/a.md`, `infra/b.md`",
     ])
       assert.deepEqual(configFiles(line, "/h").unsure, [line])
-    assert.deepEqual(configFiles('```json\n{ "host": "web" }\n```', "/h").unsure, ["본문에 바로 적은 JSON 값"])
+    assert.deepEqual(configFiles('```json\n{ "host": "web" }\n```', "/h").unsure, ["1번째 줄부터 적힌 JSON 값"])
+  })
+
+  test("가리킨 파일이 진짜 설정을 다시 가리키는 목록이거나 UTF-16 으로 저장됐으면 설정 없음으로 넘기지 않는다(REQ3)", async () => {
+    const utf16 = [...'```json\n{ "host": "web" }\n```\n'].join("\0")
+    for (const line of ["서버 설정은 `FILE` 에 있다", "| 서버 설정 | `FILE` |", "목록: FILE"])
+      for (const body of ["- 웹: /P/real.md", "웹 오버레이: /P/real.conf", utf16]) assert.equal((await lookup(line, body)).code, 3, `${line} ${JSON.stringify(body)}`)
+  })
+
+  test("설정 줄의 값이 절대 경로로 풀리지 않는 경로면 뒤에 설명이 붙어도 막는다(REQ3)", () => {
+    for (const value of ["$HOME/infra/web.conf (웹 서버)", "${HOME}/my infra/web.conf", "./web.conf 를 읽는다", "../web.conf 를 읽는다", "~me/web.conf 를 읽는다"])
+      for (const name of ["web 오버레이", "1. 서버 설정"]) assert.deepEqual(configFiles(`${name}: ${value}`, "/h").unsure, [`${name}: ${value}`])
+  })
+
+  test("막힌 줄은 안내한 대로 파일 이름과 경로만 지우면 풀리고, 셸 변수는 JSON 값으로 보지 않는다(REQ3)", async () => {
+    for (const [line, path] of [
+      ["- `*.md` 파일은 지우지 않는다", "*.md"],
+      ["- 앱 정리 기준은 `docs/apps.md` 를 본다", "docs/apps.md"],
+      ["- 도커 오버레이 폴더(/var/lib/docker/overlay2)는 직접 지우지 않는다", "/var/lib/docker/overlay2"],
+      ["이 오버레이를 고치면 /fos-skills:machine-cleanup 을 다시 돌린다", "/fos-skills:machine-cleanup"],
+      ["web 오버레이: ./web.conf 를 읽는다", "./web.conf"],
+    ]) {
+      const r = await lookup(line, null)
+      assert.equal(r.code, 3, line)
+      assert.match(r.stderr, /아니면 지운다\. "서버 설정:" 으로 시작하지 않는 줄은 파일 이름과 경로만 지워도 된다/)
+      assert.equal((await lookup(line.replace(path, ""), null)).code, 0, line)
+    }
+    assert.deepEqual(configFiles("- `${WORK:-/tmp}` 는 뺀다", "/h").unsure, [])
+    assert.deepEqual(configFiles('앞 줄\n{ "host": "web" }', "/h").unsure, ["2번째 줄부터 적힌 JSON 값"])
   })
 
   test("파일을 가리키지 않는 설명 문장은 막지 않는다(REQ3)", async () => {

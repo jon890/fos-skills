@@ -17,7 +17,7 @@ const NAMED = /서버\s*설정|오버레이/
 const ABSOLUTE = /^(?:\/(?![/\s])|~\/)/
 // 줄 안에서 절대 경로가 시작하는 자리. `infra/web.md`, `$HOME/web.md`, 웹 주소의 가운데는 아니다
 const START = /(?<![\w가-힣.~$}/-])(?:~\/|\/(?![/\s]))/g
-const JSON_VALUE = /(?:```|~~~)\s*json|\{\s*["'“‘]?\w+["'”’]?\s*[:：]/i
+const JSON_VALUE = /(?:```|~~~)\s*json|(?<!\$)\{\s*["'“‘]?\w+["'”’]?\s*[:：]/i
 const ITEM = new RegExp(`(?<![\\w.-])(?:${Object.keys(TOP).join("|")})["'”’\`*]*\\s*[:：=|]`, "i")
 
 // 줄이 가리키는 파일마다, 절대 경로로 읽을 수 있는 후보. 경로에 공백이 있을 수 있어 긴 것부터 본다. 후보가 없으면 읽을 수 없는 파일이다
@@ -31,12 +31,15 @@ function pointed(line: string): string[][] {
   return [...files, ...paths.filter((path) => !/\.md\b/i.test(path)).map((path) => [path])]
 }
 
+// 확인하지 못한 글이다. NUL 은 UTF-16 처럼 다른 인코딩이고, 다른 파일이나 설정을 말하면 그쪽에 진짜 설정이 있을 수 있다
+const ELSEWHERE = /\0|\.md(?![\w-])|서버\s*설정|오버레이/i
+
 // 읽었고 설정 항목이 없다고 확인한 파일인지
 function harmless(candidates: string[]): boolean {
   for (const path of candidates)
     try {
       const text = readFileSync(path, "utf8")
-      return Boolean(text.trim()) && !JSON_VALUE.test(text) && !ITEM.test(text)
+      return Boolean(text.trim()) && ![JSON_VALUE, ITEM, ELSEWHERE].some((re) => re.test(text))
     } catch {
       continue
     }
@@ -48,7 +51,8 @@ export function configFiles(text: string, home: string): { paths: string[]; unsu
   const full = (path: string): string => path.replace(/^~(?=\/)/, home)
   const paths = new Set<string>()
   const unsure = new Set<string>()
-  if (JSON_VALUE.test(text)) unsure.add("본문에 바로 적은 JSON 값")
+  const json = JSON_VALUE.exec(text)
+  if (json) unsure.add(`${text.slice(0, json.index).split("\n").length}번째 줄부터 적힌 JSON 값`)
   for (const line of text.split(/\r?\n/)) {
     const value = SETTING.exec(line)?.[1]
     // 백틱이나 따옴표로 감쌌으면 그 안, 아니면 줄 끝까지가 경로다
@@ -56,7 +60,7 @@ export function configFiles(text: string, home: string): { paths: string[]; unsu
     const listed = path && ABSOLUTE.test(path) ? path : ""
     if (listed) paths.add(full(listed))
     const rest = listed ? line.replace(listed, "") : line
-    const wrong = !listed && value !== undefined && (STRICT.test(line) || /^\S*\/\S*$/.test(path!))
+    const wrong = !listed && value !== undefined && (STRICT.test(line) || /^(?:[$~]|\.{1,2}\/|\S*\/\S*$)/.test(path!))
     if (wrong || !pointed(rest).every((files) => harmless(files.map(full)))) unsure.add(line.trim())
   }
   return { paths: [...paths], unsure: [...unsure] }
