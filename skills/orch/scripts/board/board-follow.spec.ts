@@ -112,7 +112,7 @@ function setup(t: { after(fn: () => void): void }, items: Record<string, unknown
   }
   const sent: string[] = []
   const lines: string[] = []
-  const tick = (extra: { dryRun?: boolean; since?: string; lockWaitMs?: number; run?: string | null } = {}) => {
+  const tick = (extra: { dryRun?: boolean; since?: string; lockWaitMs?: number; run?: string | null; now?: () => Date } = {}) => {
     lines.length = 0
     const code = withRun(runner, () =>
       withGitHub(github, () =>
@@ -723,6 +723,26 @@ test("연결할 항목이 저장 직전에 없어졌으면 저장소가 「항�
   const result = transact(s.board, linkPlan("feat", op, "x"))
   assert.equal(result.ok, false)
   if (!result.ok) assert.deepEqual([result.refusal.kind, result.refusal.message], ["no-item", "항목이 없다: feat"])
+})
+
+test("틱이 보드를 읽은 뒤에 생긴 항목의 연결 기록은 지우지 않고, 지금 보드에 없는 항목의 기록만 지운다", (t) => {
+  const s = setup(t, (repo) => [featureItem(repo, "feat", [["기능 spec", true]])])
+  s.tick()
+  const ignored = { state: "ignored" as const, mergedAt: "", stages: [], notified: null }
+  updateFollowState(s.repo, (state) => setRecord(state, "gone", "11", { ...ignored }))
+  // now 는 틱이 보드와 연결 기록을 읽은 바로 뒤에 불린다. 그 사이 인계를 받아 항목과 제외 기록이 생긴 것으로 둔다
+  let received = false
+  const now = () => {
+    if (!received) {
+      received = true
+      s.setBoard([s.item("feat"), { id: "issue-7", title: "받은 항목", status: "wait" }])
+      updateFollowState(s.repo, (state) => setRecord(state, "issue-7", "12", { ...ignored }))
+    }
+    return new Date()
+  }
+  s.tick({ now })
+  assert.equal(received, true)
+  assert.deepEqual(peekFollowState(s.repo).prs, { "issue-7": { "12": ignored } })
 })
 
 test("보드 잠금을 기다리다 시간이 지나면 연결을 보류로 두고, 사유는 「보드 잠금을」 으로 시작한다", (t) => {
