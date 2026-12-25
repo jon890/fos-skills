@@ -1271,6 +1271,16 @@ describe("끝난 dispatch", () => {
     assert.deepEqual(lines("orca orchestration reply"), [])
   })
 
+  test("보낼 글 없이 --spec 만 주면 남은 질문에 빈 답을 달지 않고, 본문 파일이 비었으면 아무것도 보내지 않는다", async () => {
+    state({ dispatches: worker("completed"), terminals: [{ handle: "term_w" }], inbox: [message("m_q", "dispatch:ctx_1", "question", 5)] })
+    assert.equal((await send("--spec", join(tmp, "next.md"))).code, 0)
+    assert.deepEqual(lines("orca orchestration reply"), [])
+    rmSync(log)
+    writeFileSync(join(tmp, "empty.md"), "\n")
+    assert.equal((await send("--body-file", join(tmp, "empty.md"))).code, 2)
+    assert.deepEqual([...lines("orca orchestration reply"), ...lines("orca orchestration send"), ...lines("launch")], [])
+  })
+
   test("--reply-to 와 --spec 을 주면 답을 단 뒤 이어 띄운다", async () => {
     state({ dispatches: worker("completed"), terminals: [{ handle: "term_w" }] })
     const r = await send("--body", "답", "--reply-to", "m_esc", "--spec", join(tmp, "next.md"))
