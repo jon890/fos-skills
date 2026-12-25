@@ -2,7 +2,6 @@
   "loop": [
   ],
   "workers": [
-    "cloud-sessions.json"
   ],
   "merge": [
   ],

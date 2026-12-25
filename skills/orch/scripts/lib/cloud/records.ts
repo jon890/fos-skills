@@ -1,4 +1,4 @@
-// 클라우드 세션에서 도는 작업의 기록. 형식과 상태 전이를 이 파일이 소유하고, 다른 모듈은 cloud-sessions.json 을 직접 쓰지 않는다.
+// 클라우드 세션에서 도는 작업의 기록. 읽고 쓰는 일과 상태 전이를 이 파일이 소유하고, 다른 모듈은 cloud-sessions.json 을 직접 쓰지 않는다. 형식은 cloud-sessions.schema.ts 에 있다.
 // 설계: docs/features/orch/cloud-session-launch/design.md 의 「기록과 상태」.
 //
 // 상태  starting  자리를 잡고 시작하는 중
@@ -11,7 +11,6 @@
 import { existsSync, readFileSync } from "node:fs"
 import { readKeys } from "../../core/config-zone.ts"
 import { issueKey } from "../../core/issue-text.ts"
-import { isObject } from "../../core/json.ts"
 import { ConfigError, loadConfig } from "../config.ts"
 import { savedText, saveText, real } from "../fs.ts"
 import type { LaunchWait } from "../launch/launch-wait-row.ts"
@@ -20,172 +19,28 @@ import { withOwnerLock } from "../owner-lock.ts"
 import { launchBranch } from "../spec/spec.ts"
 import { cloudOnlySpec } from "../spec/spec-frontmatter.ts"
 import { stateFile, type StatePlace } from "../state-layout.ts"
-import { orderText, startText, type CloudNudge, type CloudOrder, type CloudProblem, type CloudRetry, type ProblemKind } from "./confirm.ts"
+import { parseCloudRecords, type CloudRecord, type CloudState, type PrBasis } from "./cloud-sessions.schema.ts"
+import { orderText, startText } from "./confirm.ts"
 
-export type CloudState = "starting" | "running" | "overdue" | "pr-open" | "ended"
-const STATES: readonly string[] = ["starting", "running", "overdue", "pr-open", "ended"] satisfies CloudState[]
+export type { CloudCi, CloudRecord, CloudState, PrBasis } from "./cloud-sessions.schema.ts"
+
 const COUNTED: ReadonlySet<CloudState> = new Set(["starting", "running", "overdue"])
-
-// 첫 CI 결과. checks 는 실패한 체크의 이름이다
-export type CloudCi = { state: "passed" | "failed" | "pending"; checks: string[] }
-
-// PR 을 이 작업의 것으로 본 근거. mark 는 본문에 한 줄로 있는 작업 표시, address 는 본문에 있던 이 세션의 주소, branch 는 그 밖(브랜치 이름과 만든 시각, 글 안에 든 표시)이다.
-// branch 는 상대 인스턴스의 PR 일 수 있어 추적과 알림에만 쓰고 담당 판정(loop/pr-ownership.ts)에는 쓰지 않는다
-export type PrBasis = "mark" | "address" | "branch"
-const BASES: readonly unknown[] = ["mark", "address", "branch"] satisfies PrBasis[]
-
-export type CloudRecord = {
-  // 대기 항목의 id. 세션 이름(orch-<id>)과 PR 본문의 표시에 쓴다
-  id: string
-  state: CloudState
-  spec: string
-  title: string
-  // 지시서의 브랜치. PR 을 찾으면 그 PR 의 실제 브랜치로 고친다
-  branch: string
-  model: string
-  effort: string | null
-  // 세션이 PR 본문에 적은 실제 모델과 effort. null 은 모름이다
-  actual: { model: string; effort: string | null } | null
-  startedAt: number
-  // 터미널을 열기 직전의 시각. null 이면 세션이 없다
-  launchedAt: number | null
-  prAt: number | null
-  // 지시서의 pr_base. 세션에 이 브랜치를 base 로 PR 을 열라고 시켰다. 지시서에 없으면 이 칸도 없다
-  base?: string
-  // 마지막으로 본 PR 의 base. 닫힌 뒤에는 이 브랜치의 이력에서 머지를 찾는다
-  prBase?: string
-  endedAt: number | null
-  terminal: string | null
-  url: string | null
-  pr: number | null
-  // 없으면 이 칸이 생기기 전의 기록이다. 클라우드 PR 찾기(loop/steps/cloud-prs.ts)가 다음 틱에 채운다
-  prBy?: PrBasis
-  // 보드 항목과, 아직 보드에 연결하지 못한 이슈 기록의 이름(lib/board/issues.ts 의 key)
-  item: string | null
-  issueKey: string | null
-  // 보드 항목을 만들지 못했다. 다음 틱에 다시 만든다. 보드에 두지 않는 작업이면 false 다
-  itemPending: boolean
-  // 지시서에 적힌 브랜치. branch 를 PR 의 실제 이름으로 고친 뒤에도 보드의 옛 이름을 알아본다
-  specBranch: string
-  // PR 번호를 보드에 적었는지
-  prOnBoard: boolean
-  // 이 작업의 PR 로 보드에 자동으로 적은 번호. 클라우드 PR 찾기나 보드 동기화(noteSyncedPr)가 적는다. 적기 전부터 보드에 있던 번호는 사람이 적었을 수 있어 이 칸에 두지 않는다.
-  // oldPr 가 있는 동안에는 바꾸지 않는다. 옛 번호를 떼지 못했을 때 이 작업이 적은 것인지 다시 가려야 한다
-  boardPr?: number
-  // 번호를 바꾸기 전의 PR(movePr)이나, PR 을 찾기 전에 보드 동기화가 적은 다른 PR(foundPr). 보드에서 새 번호로 바꾸거나, 바꾸지 못한 이유를 알린 뒤에 지운다
-  oldPr?: { number: number; branch: string }
-  run: string | null
-  ci: CloudCi | null
-  // 보낸 알림. 보내지 못하면 적지 않는다
-  notified: { start?: true; ci?: true; ciWait?: true; quiet?: true; idle?: true; overdue?: true; failed?: true; base?: true }
-  // 기한이 지난 뒤 닫힌 PR 까지 든 목록에서 PR 을 찾지 못한 마지막 시각
-  closedCheckedAt?: number
-  // PR 을 모르는 동안 이 작업의 것이 아니라고 본 PR 번호. 열린 목록에 있었거나 닫힌 PR 까지 든 목록과 대조했다. 머지돼도 다시 조회하지 않는다
-  seenPrs?: number[]
-  // 시작 확인(confirm.ts). 첫 지시로 브랜치를 먼저 push 하게 한 시작에만 startSignal 이 있고, 없으면 옛 기록이라 확인하지 않는다.
-  // startSeenAt 은 원격에서 그 브랜치를 처음 본 시각, retry 는 다시 시도한 횟수와 마지막 시각, 결과다
-  startSignal?: true
-  startSeenAt?: number
-  retry?: CloudRetry
-  // 다시 시도를 다 쓴 작업이나 PR 을 기다리는 작업의 브랜치를 마지막으로 fetch 한 시각. 실패한 fetch 도 적는다. 틱마다 프로세스가 달라 기록에 둔다
-  branchCheckedAt?: number
-  // 원격 작업 브랜치의 마지막 커밋과 그것을 처음 본 시각
-  branchHead?: { sha: string; at: number }
-  // 그 커밋에서 멈춘 것으로 의심해 이어서 하라고 보낸 글. 새 커밋을 보면 notified.idle 과 함께 지운다
-  nudge?: CloudNudge
-  // 세션을 시작한 Orca 계정의 id. 없으면 이 칸이 생기기 전의 기록이다. 메일 주소는 적지 않는다
-  account?: string
-  // 도는 세션에 마지막으로 보낸 지시. 본문은 적지 않는다
-  order?: CloudOrder
-  // 종류마다 세션에 보낸 PR 의 문제. 풀린 것을 보면 지운다
-  problems?: Partial<Record<ProblemKind, CloudProblem>>
-  // 문제는 있지만 세션이 고칠 것이 없다고 본 HEAD 와 시각, 그때 본 값(mark). 같은 값을 틱마다 다시 조회하지 않는다.
-  // unread 는 리뷰 작성자의 권한을 읽지 못한 이유다. 있으면 더 짧은 간격으로 다시 조회한다
-  passes?: Partial<Record<ProblemKind, { head: string; at: number; mark: string; why: string; unread?: string }>>
-  // 보낸 뒤 PR 작성자가 답글을 단 리뷰 스레드. 메인에게 알렸고 다시 보내지 않는다
-  answered?: string[]
-  // 담당 저장소에서 PR 의 충돌과 리뷰를 마지막으로 본 시각. 브랜치 이름만으로 찾은 PR 이 닫혀 끝난 기록에는 자기 PR 을 찾으려고 열린 PR 목록을 마지막으로 읽은 시각을 적는다
-  openCheckedAt?: number
-  // 세션이 없어 항목을 되돌린 이유
-  failure: string | null
-  // 끝난 이유
-  note: string | null
-  // 되돌릴 대기 항목의 사본. returning 이면 아직 대기 목록에 넣지 않았다
-  row: LaunchWait
-  returning: boolean
-}
 
 export class CloudRecordsError extends Error {}
 
 const FILE = "cloud-sessions.json"
 export const cloudFile = (place: StatePlace) => stateFile(place, FILE)
 
-const text = (value: unknown): value is string => typeof value === "string"
-const maybe = (check: (value: unknown) => boolean) => (value: unknown) => value === null || check(value)
-const time = (value: unknown) => typeof value === "number" && Number.isFinite(value)
-const optional = (check: (value: unknown) => boolean) => (value: unknown) => value === undefined || check(value)
-const sentOrder = (value: unknown) => isObject(value) && time(value.at) && text(value.outcome) && text(value.result)
-const each = (check: (value: unknown) => boolean) => optional((all) => isObject(all) && Object.values(all).every(check))
-const texts = optional((all) => Array.isArray(all) && all.every(text))
-const problem = (value: unknown) =>
-  sentOrder(value) &&
-  isObject(value) &&
-  text(value.head) &&
-  time(value.count) &&
-  optional(time)(value.movedAt) &&
-  texts(value.threads) &&
-  texts(value.unread) &&
-  texts(value.noted) &&
-  each(time)(value.sentAt)
-const pass = (value: unknown) => isObject(value) && text(value.head) && time(value.at) && text(value.mark) && text(value.why) && optional(text)(value.unread)
-
-function valid(row: unknown): row is CloudRecord {
-  return (
-    isObject(row) &&
-    [row.id, row.spec, row.title, row.branch, row.model].every(text) &&
-    STATES.includes(row.state as string) &&
-    time(row.startedAt) &&
-    [row.launchedAt, row.prAt, row.endedAt, row.pr].every(maybe(time)) &&
-    [row.effort, row.terminal, row.url, row.item, row.issueKey, row.run, row.failure, row.note].every(maybe(text)) &&
-    maybe(isObject)(row.actual) &&
-    maybe(isObject)(row.ci) &&
-    isObject(row.notified) &&
-    (row.closedCheckedAt === undefined || time(row.closedCheckedAt)) &&
-    (row.seenPrs === undefined || (Array.isArray(row.seenPrs) && row.seenPrs.every(time))) &&
-    (row.startSignal === undefined || row.startSignal === true) &&
-    (row.startSeenAt === undefined || time(row.startSeenAt)) &&
-    (row.retry === undefined || (isObject(row.retry) && time(row.retry.count) && time(row.retry.at) && text(row.retry.result))) &&
-    (row.branchCheckedAt === undefined || time(row.branchCheckedAt)) &&
-    optional((head) => isObject(head) && text(head.sha) && time(head.at))(row.branchHead) &&
-    optional((sent) => isObject(sent) && time(sent.at) && text(sent.result))(row.nudge) &&
-    optional(text)(row.account) &&
-    [row.base, row.prBase].every(optional(text)) &&
-    optional((by) => BASES.includes(by))(row.prBy) &&
-    optional(time)(row.boardPr) &&
-    optional((old) => isObject(old) && time(old.number) && text(old.branch))(row.oldPr) &&
-    optional((order) => sentOrder(order) && isObject(order) && text(order.kind))(row.order) &&
-    each(problem)(row.problems) &&
-    each(pass)(row.passes) &&
-    texts(row.answered) &&
-    optional(time)(row.openCheckedAt) &&
-    isObject(row.row) &&
-    row.row.id === row.id &&
-    typeof row.returning === "boolean" &&
-    typeof row.prOnBoard === "boolean" &&
-    typeof row.itemPending === "boolean" &&
-    text(row.specBranch)
-  )
-}
-
 function parse(raw: string | null, where: string): CloudRecord[] {
   if (raw === null) return []
-  let rows: unknown
+  let value: unknown
   try {
-    rows = JSON.parse(raw)
+    value = JSON.parse(raw)
   } catch (error) {
     throw new CloudRecordsError(`클라우드 작업 기록을 읽지 못했다(${where}): ${(error as Error).message}`)
   }
-  if (!Array.isArray(rows) || !rows.every(valid)) throw new CloudRecordsError(`클라우드 작업 기록의 형식이 틀렸다(${where})`)
+  const rows = parseCloudRecords(value)
+  if (!rows) throw new CloudRecordsError(`클라우드 작업 기록의 형식이 틀렸다(${where})`)
   return rows
 }
 

@@ -7,16 +7,13 @@ import { writeFileAtomic } from "../../../../../modules/kit/atomic-write.ts"
 import { isObject } from "../../core/json.ts"
 import { accountLimits, WINDOWS } from "../accounts/claude-limits.ts"
 import { machineDir } from "../machine/machine.ts"
-
-type Saved = { accountId: string; readAt: number; windows: Record<string, unknown> }
+import { parseCloudLimits, type CloudLimits } from "./cloud-limits.schema.ts"
 
 export const limitMemoryFile = (): string => join(machineDir(), "cloud", "limits.json")
 
-function load(): Saved | null {
+function load(): CloudLimits | null {
   try {
-    const saved: unknown = JSON.parse(readFileSync(limitMemoryFile(), "utf8"))
-    if (!isObject(saved) || typeof saved.accountId !== "string" || typeof saved.readAt !== "number" || !isObject(saved.windows)) return null
-    return { accountId: saved.accountId, readAt: saved.readAt, windows: saved.windows }
+    return parseCloudLimits(JSON.parse(readFileSync(limitMemoryFile(), "utf8")))
   } catch {
     return null
   }
@@ -38,7 +35,7 @@ export function rememberLimits(id: string, rateLimits: unknown, now: number): vo
   )
   try {
     mkdirSync(dirname(limitMemoryFile()), { recursive: true })
-    writeFileAtomic(limitMemoryFile(), JSON.stringify({ accountId: id, readAt, windows } satisfies Saved), { mode: 0o600 })
+    writeFileAtomic(limitMemoryFile(), JSON.stringify({ accountId: id, readAt, windows } satisfies CloudLimits), { mode: 0o600 })
   } catch {
     // 기억하지 못해도 방금 읽은 값으로 하는 판단은 맞다
   }

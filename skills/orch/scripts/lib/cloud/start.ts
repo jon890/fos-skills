@@ -18,6 +18,7 @@ import { git } from "../git.ts"
 import { machineDir } from "../machine/machine.ts"
 import { closeTerminal, orcaJson } from "../orca.ts"
 import { shQuote } from "../py.ts"
+import type { CloudJob } from "./cloud-job.schema.ts"
 import type { CloudAccount, Verdict } from "./gate.ts"
 
 const RUN_SCRIPT = fileURLToPath(new URL("../../worker/cloud-run.ts", import.meta.url))
@@ -25,7 +26,7 @@ const FETCH_MS = 120_000
 export const START_WAIT_MS = 60_000
 const POLL_MS = 1_000
 
-export type CloudJob = { cwd: string; configDir: string; args: string[] }
+export type { CloudJob } from "./cloud-job.schema.ts"
 export const EXIT_MARK = "__ORCH_CLOUD_EXIT__"
 
 // ---- 시작용 복사본 ----
