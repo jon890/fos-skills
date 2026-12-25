@@ -160,7 +160,10 @@ function specText(file: string): string | null {
 // 검증을 맡겼는지, 어느 브랜치의 것인지 알 수 없는 지시서의 글은 unsure 에 더한다
 function verifiedPull(spec: string | null | undefined, open: readonly Open[], problems: Set<string>, unsure: string[]): Open | null {
   const text = spec ? specText(spec) : null
-  if (text !== null && readSpecFrontmatter(text).format === "invalid") unsure.push(text)
+  if (text !== null && readSpecFrontmatter(text).format === "invalid") {
+    problems.add(`지시서 형식이 틀려 검증 지시서인지 보지 못했다: ${spec}`)
+    unsure.push(text)
+  }
   if (text === null || workerRoleOf(text) !== "verify") return null
   const number = reviewPrOfSpec(text)
   let branch: string | undefined
@@ -285,8 +288,13 @@ function supplement(
   return gaps
 }
 
-// 읽어 내지 못한 지시서가 이 브랜치의 것일 수 있는가. 글에 브랜치 이름이 있거나, 브랜치를 적은 줄이 없어 누구의 것인지 모르면 참이다
-const mayConcern = (text: string, branch: string): boolean => text.includes(branch) || !/^(?:branch|target):[ \t]*\S/m.test(text)
+// 읽어 내지 못한 지시서가 이 PR 의 것일 수 있는가. 글에 브랜치 이름이나 `pr:` 번호가 있거나, 누구의 것인지 적은 줄이 없으면 참이다.
+// 검증 지시서의 `branch:` 는 검증하는 쪽의 브랜치라 대상으로 보지 않는다. 종류를 모르면 검증 지시서로 본다
+function mayConcern(text: string, { number, branch }: OwnPr): boolean {
+  if (text.includes(branch) || new RegExp(`^pr:.*\\b${number}\\b`, "m").test(text)) return true
+  const known = /^kind:[ \t]*["']?(?:work|pr)\b/m.test(text)
+  return !(known ? /^branch:[ \t]*["']?\w/m : /^(?:target|pr):[ \t]*["']?\w/m).test(text)
+}
 
 // 클라우드 작업의 지시서가 미리 적은 "필요 없음" 을 그 작업의 PR 에 적는다. gaps 는 이번 틱에 등록할 검증을 다 확인하지 못한 브랜치고,
 // unsure 는 검증이 필요하다고 적었을 수 있는데 읽어 내지 못한 지시서의 글이다
@@ -295,7 +303,8 @@ function chooseAhead(ctx: StepContext, mine: readonly OwnPr[], gaps: ReadonlyMap
   const clouds = cloudRecords(repo)
     .filter(surePr)
     .sort((a, b) => b.startedAt - a.startedAt)
-  for (const { number, branch } of mine) {
+  for (const pr of mine) {
+    const { number, branch } = pr
     const work = clouds.find((row) => row.pr === number)
     // 작업 표시를 본문에 인용한 다른 PR 도 그 작업의 PR 로 잡힐 수 있어(lib/cloud/track.ts 의 prBasis) 지시서의 브랜치인지도 본다
     if (!work || work.specBranch !== branch || gaps.has(branch)) continue
@@ -305,8 +314,8 @@ function chooseAhead(ctx: StepContext, mine: readonly OwnPr[], gaps: ReadonlyMap
     const meta = cloudOnlySpec(work.spec)
     const reason = meta?.branch === branch ? meta.merge?.no_verification : undefined
     if (reason === undefined) continue
-    if (unsure.some((text) => mayConcern(text, branch))) {
-      problems.add(`#${number} 이 브랜치의 것일 수 있는 지시서를 읽어 내지 못해, 지시서에 적은 독립 검증 선택을 기록하지 않았다`)
+    if (unsure.some((text) => mayConcern(text, pr))) {
+      problems.add(`#${number} 이 PR 의 것일 수 있는 지시서를 읽어 내지 못해, 지시서에 적은 독립 검증 선택을 기록하지 않았다`)
       continue
     }
     try {

@@ -318,7 +318,7 @@ describe("클라우드 지시서에 미리 적은 독립 검증 선택", () => {
       const { gaps, error } = await w.tick()
       assert.deepEqual([w.events(), w.gate(), gaps?.size], [[], [false, null], 0])
       assert.match(String(error), /지시서 형식이 틀려/)
-      assert.match(String(error), /#1 이 브랜치의 것일 수 있는 지시서를 읽어 내지 못해/)
+      assert.match(String(error), /#1 이 PR 의 것일 수 있는 지시서를 읽어 내지 못해/)
       w.write("specs/spec-b.md", workSpec("feat/other", null))
       await w.tick()
       assert.deepEqual(w.gate(), [true, null])
@@ -333,8 +333,33 @@ describe("클라우드 지시서에 미리 적은 독립 검증 선택", () => {
     const w = cloud(t, only)
     w.waits({ id: "wait-1", spec: w.write("verify-specs/bad.md", verifySpec("target: -bad", "검증")) })
     const { error } = await w.tick()
-    assert.match(String(error), /검증 지시서의 대상을 읽지 못했다.*#1 이 브랜치의 것일 수 있는/s)
+    assert.match(String(error), /검증 지시서의 대상을 읽지 못했다.*#1 이 PR 의 것일 수 있는/s)
     assert.deepEqual(w.gate(), [false, null])
+  })
+
+  test("PR 번호로 대상을 적은 검증 지시서의 형식이 틀리면 알리고 기록하지 않는다. 다른 PR 의 것이면 기록한다", async (t) => {
+    // 검증 지시서의 branch 는 대상이 아니라 검증하는 쪽의 브랜치다
+    const broken = (line: string) => verifySpec(line, "검증").replace("kind: verify\n", "kind: verify\nunknown_key: 1\n")
+    const put = {
+      wait: (w: ReturnType<typeof cloud>, spec: string) => w.waits({ id: "wait-1", spec }),
+      live: (w: ReturnType<typeof cloud>, spec: string) => {
+        w.verifier("ctx_v", { spec })
+        w.orca.workers = [live("ctx_v")]
+      },
+    }
+    for (const place of [put.wait, put.live]) {
+      for (const [line, chosen] of [
+        ["pr: 1", false],
+        ["pr:", false],
+        ["pr: 12", true],
+      ] as const) {
+        const w = cloud(t, only)
+        place(w, w.write("verify-specs/bad.md", broken(line)))
+        const { error } = await w.tick()
+        assert.match(String(error), /지시서 형식이 틀려 검증 지시서인지 보지 못했다/)
+        assert.deepEqual(w.gate(), [chosen, null], line)
+      }
+    }
   })
 
   test("작업 표시를 인용해 그 작업의 PR 로 잡힌 다른 브랜치의 PR 에는 기록하지 않는다", async (t) => {
