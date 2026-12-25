@@ -23,6 +23,7 @@ import { readLaunch, recordLaunch } from "../../lib/launch/launched.ts"
 import { launchInProcess } from "../../../tests/helpers/launch-worker-inproc.ts"
 import { inProcess } from "../../../tests/helpers/in-process.ts"
 import { loopCall } from "../../../tests/helpers/loop-inproc.ts"
+import { unknownFlag } from "../../../tests/helpers/orca-flags.ts"
 import { inprocAsyncRunner } from "../../../tests/fixtures/orch-script-inproc.ts"
 import { main as orch } from "../../../bin/orch.ts"
 import { freshReference, SCRIPTS, startScript } from "../../../tests/helpers/entry-start.ts"
@@ -784,8 +785,9 @@ for (const [name, record] of [
   })
 }
 
-async function lookupCoordinator(ambiguous: boolean): Promise<{ value: string | undefined; lists: string[][]; used: boolean }> {
+async function lookupCoordinator(ambiguous: boolean): Promise<{ value: string | undefined; lists: string[][]; handles: (string | undefined)[]; used: boolean }> {
   const calls: string[][] = []
+  const handles: (string | undefined)[] = []
   const envelope = (result: unknown) => JSON.stringify({ ok: true, result })
   const terminals = ambiguous
     ? [
@@ -798,7 +800,11 @@ async function lookupCoordinator(ambiguous: boolean): Promise<{ value: string | 
     const args = argv.slice(1)
     calls.push(args)
     if (args[0] === "terminal") return { code: 0, stdout: envelope({ terminals, truncated: false }), stderr: "", timedOut: false }
-    if (args.includes("run-list") && args.includes("--from")) {
+    const unknown = unknownFlag(args)
+    if (unknown) return unknown
+    const handle = _opts.env?.ORCA_TERMINAL_HANDLE ?? process.env.ORCA_TERMINAL_HANDLE
+    if (args.includes("run-list")) handles.push(handle)
+    if (args.includes("run-list") && handle === "term_live") {
       return { code: 0, stdout: envelope({ runs: [{ id: "run_loop", coordinator_handle: "term_coordinator" }] }), stderr: "", timedOut: false }
     }
     if (args.includes("run-list")) {
@@ -830,6 +836,7 @@ async function lookupCoordinator(ambiguous: boolean): Promise<{ value: string | 
   return {
     value: value === "unset" ? undefined : value,
     lists: calls.filter((args) => args.includes("run-list")),
+    handles,
     used: calls.some((args) => args.includes("run-use")),
   }
 }
@@ -838,7 +845,7 @@ test("루프의 코디네이터 조회가 낡은 핸들로 거절되면 이 저�
   const found = await lookupCoordinator(false)
   assert.equal(found.value, "term_coordinator")
   assert.equal(found.lists.length, 2)
-  assert.equal(found.lists[1][found.lists[1].indexOf("--from") + 1], "term_live")
+  assert.deepEqual(found.handles, ["term_old", "term_live"])
   assert.equal(found.used, false)
 })
 

@@ -4,7 +4,8 @@ import { mkdtempSync, rmSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { after, before, describe } from "node:test"
-import { test } from "../../tests/helpers/command-test.ts"
+import { fakeCommand, test } from "../../tests/helpers/command-test.ts"
+import { unknownFlag } from "../../tests/helpers/orca-flags.ts"
 import { orca, orcaBin, orcaJson, orcaJsonOrThrow, closeTerminal, repoVisibility, repoVisibilityActions, withFull } from "./orca.ts"
 import { fakeCommandRules } from "../../tests/fixtures/fake-bin.ts"
 import type { FakeBin } from "../../tests/fixtures/fake-bin.ts"
@@ -75,6 +76,39 @@ describe("orca", () => {
       [["terminal", "list"]],
     )
   })
+})
+
+describe("거절된 호출을 살아 있는 터미널로 다시 보내기", () => {
+  for (const [verb, extra] of [
+    ["check", ["--run", "run_a", "--peek"]],
+    ["worker-list", []],
+    ["worker-show", ["--dispatch", "ctx_a"]],
+  ] as const) {
+    test(`--from 을 받지 않는 ${verb} 는 옵션 없이 그 터미널 명의로 다시 보내 성공한다`, () => {
+      const previous = process.env.ORCA_TERMINAL_HANDLE
+      const at = join(dir, `rebind-${verb}`)
+      const seen: (string | undefined)[] = []
+      const terminals = [{ handle: "live", connected: true, worktreePath: at }]
+      process.env.ORCA = fakeCommand(join(at, "orca"), (args, opts) => {
+        if (args[0] === "terminal") return { stdout: JSON.stringify({ ok: true, result: { terminals } }) }
+        if (args[1] === "run-list") return { stdout: JSON.stringify({ ok: true, result: { runs: [] } }) }
+        const handle = opts?.env?.ORCA_TERMINAL_HANDLE ?? process.env.ORCA_TERMINAL_HANDLE
+        seen.push(handle)
+        const refused = unknownFlag(args)
+        if (refused) return refused
+        return handle === "live" ? { stdout: JSON.stringify({ ok: true, result: { read: verb } }) } : { code: 1, stdout: JSON.stringify({ ok: false, error: { code: "no_active_sender_terminal" } }) }
+      })
+      process.env.ORCA_TERMINAL_HANDLE = "dead"
+      try {
+        assert.deepEqual(orcaJson(["orchestration", verb, ...extra], { cwd: at }), { ok: true, data: { read: verb } })
+        assert.deepEqual(seen, ["dead", "live"])
+      } finally {
+        process.env.ORCA = fake.path
+        if (previous === undefined) delete process.env.ORCA_TERMINAL_HANDLE
+        else process.env.ORCA_TERMINAL_HANDLE = previous
+      }
+    })
+  }
 })
 
 describe("orcaJson 의 실패 이유", () => {
