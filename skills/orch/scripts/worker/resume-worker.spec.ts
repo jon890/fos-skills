@@ -266,6 +266,15 @@ test("메모리가 모자라면 기존 dispatch 를 건드리지 않고 재개�
   assert.equal(waiting.command, "resume")
   assert.ok(waiting.args.includes("ctx_old"))
   assert.equal(waiting.worktree, worktree)
+  assert.equal(waiting.replaceTerminal, "term_old")
+})
+
+test("이미 끝난 dispatch 의 재개를 대기 목록에 두면 옛 터미널의 자리를 이어받는다고 적지 않는다", async () => {
+  lost()
+  const r = await run(["--dispatch", "ctx_old"], { ORCH_CAPACITY_FORCE: "memory" })
+  assert.match(r.stdout, /^LAUNCH-QUEUED /m, r.stdout + r.stderr)
+  const [waiting] = JSON.parse(readFileSync(join(repo, ".orch", "queue", "launch-wait.json"), "utf8"))
+  assert.equal(waiting.replaceTerminal, undefined)
 })
 
 const boardRow = (dispatch: string) => ({ role: "impl", dispatch, worktree: "old", branch: "feat/old", pr: null, status: "lost", at: "2026-12-01T00:00:00Z", endedAt: "2026-12-01T01:00:00Z" })
@@ -830,12 +839,14 @@ const OTHER_ACCOUNT = [" This session belongs to another account", "", " ❯ 1. 
 for (const [taskStatus, retry] of [
   ["ready", ""],
   ["failed", " --retry-of ctx_old"],
+  ["blocked", " --retry-of ctx_old"],
 ]) {
   test(`start-agent: 다른 계정의 세션이라는 창이 뜨면 고르지 않고 바로 멈추고 launch 로 이어받게 한다(Task ${taskStatus})`, async () => {
     recordLaunch(repo, { dispatch: "ctx_old", task: "task_a", terminal: "term_old", worktree, run: "run_a", spec: "/specs/old.md" })
     setState((s) => {
       s.newScreen = OTHER_ACCOUNT
       s.tasks[0].status = taskStatus
+      s.tasks.unshift({ id: "task_else", status: taskStatus === "ready" ? "failed" : "ready" })
     })
     const started = Date.now()
     const r = await run(["--dispatch", "ctx_old", "--timeout-ms", "60000"])
