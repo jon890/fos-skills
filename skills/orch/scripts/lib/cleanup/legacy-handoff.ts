@@ -5,7 +5,7 @@
 //     - judge 가 지금 규칙(lib/cleanup/folder-retention.ts 의 handoffCandidates)으로 정리할 것이라 고른 항목은 휴지통 <trash>/handoff/<상대 경로> 로,
 //       나머지는 <orch>/from-workers/ 의 같은 상대 경로로 파일마다 옮긴다. 파일 이름으로 방향을 가려 나누지 않는다(스펙 DECISION16).
 //     - judge 가 null 이면(PR 상태를 읽지 못했다) 휴지통으로 보내지 않고 모두 새 자리로 옮긴다. 아무것도 잃지 않고, 새 자리의 정리가 다음에 판정한다.
-//     - 새 자리에 같은 이름이 있으면 확장자 앞에 번호를 넣는다(body.md -> body.2.md). keepPreview 가 옆의 *.md 본문을 그대로 알아보게 하려는 것이다.
+//     - 새 자리에 같은 이름이 있으면 확장자 앞에 번호를 넣는다(body.md -> body.2.md). keepPreview 가 옆의 *.md 를 본문 후보로 보게 하려는 것이다.
 //     - 미리 보기(apply 거짓)는 줄만 낸다. 옮긴 뒤 빈 폴더를 지우고, 옛 폴더가 비면 그 폴더도 지운다. 옮기지 못한 파일이 있으면 옛 폴더는 남는다.
 //     - 옛 폴더를 모두 옮겨 지운 뒤 빈 표지(from-workers-moved.schema.ts)를 만든다. 표지가 있는데 옛 폴더가 다시 생겼으면 경고 줄을 먼저 낸다.
 // 줄(긴 꼴. 짧은 줄은 cleanup/steps/output.ts 와 handoff-cleanup.ts 의 규칙이 바꾼다):

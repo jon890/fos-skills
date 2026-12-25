@@ -20,7 +20,7 @@ import { repoGit } from "../../tests/helpers/repo-git.ts"
 import { applyAdd, applyPress } from "../core/approvals.ts"
 import type { AddInput, ApprovalFile } from "../core/approvals.ts"
 import { FOLDER_DAYS, PREVIEW_GRACE_MS, previewCandidates } from "../lib/cleanup/folder-retention.ts"
-import { BODY_COPY_MAX_BYTES, checkSelfWorkerRetrying, previewSha, updateApprovals } from "../lib/board/approvals.ts"
+import { BODY_COPY_MAX_BYTES, BODY_COPY_MAX_FILES, checkSelfWorkerRetrying, previewSha, updateApprovals } from "../lib/board/approvals.ts"
 import type { SelfCheck } from "../lib/board/approvals.ts"
 import { sha256 } from "../core/knowledge-public.ts"
 import type { KnowledgeState } from "../lib/records/knowledge-state.schema.ts"
@@ -1143,6 +1143,166 @@ test("previews 폴더 밖의 미리보기는 본문과 함께 복사본을 기�
         .map((c) => c.path),
       [join(previews, "cab")],
     )
+  } finally {
+    f.clean()
+  }
+})
+// 세션 임시 폴더처럼 다른 일의 문서가 함께 있는 폴더를 만들고, 카드의 복사본 폴더에 든 이름을 돌려주는 도우미
+function crowded(f: ReturnType<typeof fixture>, files: Record<string, string>) {
+  const dir = join(f.root, "tmp/session")
+  mkdirSync(dir, { recursive: true })
+  for (const [name, text] of Object.entries(files)) writeFileSync(join(dir, name), text)
+  const add = (preview: string, kind = "post", extra: string[] = []) => f.run(["add", "cab", "--title", "제목", "--kind", kind, "--preview", join(dir, preview), "--run", "R", "--replace", ...extra])
+  const copyDir = () => {
+    const preview = f.read().entries.at(-1)!.preview!
+    return resolve(preview.source?.path ?? preview.path, "..")
+  }
+  return {
+    dir,
+    add,
+    copyDir,
+    bodies: () =>
+      readdirSync(copyDir())
+        .filter((name) => name.endsWith(".md"))
+        .sort(),
+  }
+}
+const embedded = (body: string) => marked(`<script type="text/markdown" id="src">${body}</script>`)
+test("같은 폴더에 있는 다른 일의 문서는 복사하지 않고, 그 문서가 바뀌어도 복사본 폴더를 새로 만들지 않는다", async () => {
+  const f = fixture()
+  try {
+    const s = crowded(f, { "preview.html": embedded("# 올릴 글\n\n본문이다\n"), "body.md": "# 올릴 글\n\n본문이다\n", "memo.md": "다른 일의 메모", "spec-login.md": "다른 worker 의 지시문" })
+    assert.equal((await s.add("preview.html")).code, 0)
+    assert.deepEqual(s.bodies(), ["body.md"])
+    const first = s.copyDir()
+    writeFileSync(join(s.dir, "memo.md"), "고친 메모")
+    assert.equal((await s.add("preview.html")).code, 0)
+    assert.equal(s.copyDir(), first)
+    assert.equal(readFileSync(join(s.dir, "memo.md"), "utf8"), "고친 메모")
+  } finally {
+    f.clean()
+  }
+})
+test("미리보기가 담은 본문은 이름이 달라도 복사하고, 그 본문이 바뀐 미리보기는 새 폴더에 복사한다", async () => {
+  const f = fixture()
+  try {
+    // 본문 둘을 한 파일로 이어 붙여 미리보기를 만들고 등록은 각자의 파일로 하는 꼴(content-preview 의 「본문이 여럿일 때」)
+    const page = (reply: string) => embedded(`# 1. 첫 댓글\n첫 본문\n둘째 줄\n\n# 2. 답글\n${reply}\n`)
+    const s = crowded(f, { "all.html": page("답글 v1"), "comment-1.md": "첫 본문\r\n둘째 줄\r\n", "reply.md": "답글 v1\n", "memo.md": "첫 본문과 상관없는 메모" })
+    assert.equal((await s.add("all.html")).code, 0)
+    assert.deepEqual(s.bodies(), ["comment-1.md", "reply.md"])
+    const first = s.copyDir()
+    writeFileSync(join(s.dir, "all.html"), page("답글 v2"))
+    writeFileSync(join(s.dir, "reply.md"), "답글 v2\n")
+    assert.equal((await s.add("all.html")).code, 0)
+    assert.notEqual(s.copyDir(), first)
+    assert.equal(readFileSync(join(first, "reply.md"), "utf8"), "답글 v1\n")
+    assert.equal(readFileSync(join(s.copyDir(), "reply.md"), "utf8"), "답글 v2\n")
+  } finally {
+    f.clean()
+  }
+})
+test("임시 폴더의 Markdown 미리보기는 링크한 옆 문서만 함께 복사한다", async () => {
+  const f = fixture()
+  try {
+    const s = crowded(f, { "plan.md": "# 데모\n\n[근거](evidence.md#실측)를 본다. `notes.md` 는 이름만 적었다\n", "evidence.md": "# 근거", "notes.md": "메모" })
+    const added = await s.add("plan.md", "spec")
+    assert.equal(added.code, 0, added.err)
+    assert.deepEqual(s.bodies(), ["evidence.md", "plan.md"])
+  } finally {
+    f.clean()
+  }
+})
+test("관계를 알 수 없어 복사하지 않은 문서는 개수와 이름을 한 줄로 알리고, 안내대로 --body 로 고르면 함께 복사한다", async () => {
+  const f = fixture()
+  try {
+    const s = crowded(f, { "approval.html": marked("<p>메신저 글</p>"), "a.md": "가", "b.md": "나", "c.md": "다", "d.md": "라" })
+    const result = await s.add("approval.html")
+    assert.equal(result.code, 0, result.err)
+    assert.deepEqual(s.bodies(), [])
+    const notices = result.err.split("\n").filter((line) => line.includes("관계를 알 수 없"))
+    assert.equal(notices.length, 1, result.err)
+    assert.match(notices[0], /4개.*a\.md, b\.md, c\.md 외 1개/)
+    assert.match(notices[0], /같은 명령에 --body <파일> 을 더해/)
+    const again = await s.add("approval.html", "post", ["--body", join(s.dir, "a.md"), "--body", join(s.dir, "d.md")])
+    assert.equal(again.code, 0, again.err)
+    assert.match(again.err, /본문 2개 함께/)
+    assert.match(again.err, /2개.*b\.md, c\.md\)/)
+    assert.deepEqual(s.bodies(), ["a.md", "d.md"])
+  } finally {
+    f.clean()
+  }
+})
+test("--body 로 옆의 .md 가 아닌 것을 주면 카드를 올리지 않고 이유를 알린다", async () => {
+  const f = fixture()
+  try {
+    const s = crowded(f, { "approval.html": marked("<p>글</p>"), "note.txt": "글" })
+    mkdirSync(join(s.dir, "sub"))
+    writeFileSync(join(s.dir, "sub/inner.md"), "하위")
+    mkdirSync(join(s.dir, "folder.md"))
+    writeFileSync(join(s.dir, "big.md"), "x".repeat(BODY_COPY_MAX_BYTES + 1))
+    symlinkSync(join(s.dir, "sub/inner.md"), join(s.dir, "link.md"))
+    for (const body of ["missing.md", "note.txt", "sub/inner.md", "folder.md", "big.md", "link.md", "note.txt/x.md", `${"글".repeat(300)}.md`]) {
+      const result = await s.add("approval.html", "post", ["--body", join(s.dir, body)])
+      assert.equal(result.code, 2, body)
+      assert.ok(result.err.includes(join(s.dir, body)), result.err)
+    }
+    assert.equal((await f.run(["add", "a", "--title", "제목", "--kind", "command", "--command", "ls", "--body", "a.md", "--run", "R"])).code, 2)
+    assert.ok(!existsSync(f.file))
+  } finally {
+    f.clean()
+  }
+})
+test("기능 폴더의 옆 문서가 한도를 넘으면 설계와 링크한 문서를 먼저 복사하고 넘친 문서를 알린다", async () => {
+  const f = fixture()
+  try {
+    const dir = join(f.root, "docs/features/orch/demo")
+    mkdirSync(dir, { recursive: true })
+    writeFileSync(join(dir, "spec.md"), "# 데모\n\n[근거](z-linked.md)\n")
+    for (const name of ["design.md", "z-linked.md", ...Array.from({ length: BODY_COPY_MAX_FILES }, (_, n) => `a-${n}.md`)]) writeFileSync(join(dir, name), name)
+    const added = await f.run(["add", "cab", "--title", "제목", "--kind", "spec", "--preview", join(dir, "spec.md"), "--run", "R"])
+    assert.equal(added.code, 0, added.err)
+    const names = readdirSync(resolve(f.read().entries.at(-1)!.preview!.path, ".."))
+    assert.ok(names.includes("design.md") && names.includes("z-linked.md"), names.join())
+    assert.equal(added.err.split("\n").filter((line) => line.includes("한도 초과")).length, 2)
+  } finally {
+    f.clean()
+  }
+})
+test("링크를 거친 경로로 준 --body 도 같은 폴더의 본문으로 받는다", async () => {
+  const f = fixture()
+  try {
+    const s = crowded(f, { "approval.html": marked("<p>글</p>"), "a.md": "글" })
+    const alias = join(f.root, "alias")
+    symlinkSync(s.dir, alias)
+    const added = await s.add("approval.html", "post", ["--body", join(alias, "a.md")])
+    assert.equal(added.code, 0, added.err)
+    assert.deepEqual(s.bodies(), ["a.md"])
+  } finally {
+    f.clean()
+  }
+})
+test("--keep-open 으로 올린 카드는 본문을 복사시키는 옵션을 따로 안내하고, 열린 카드를 그대로 두면 복사하지 않았다고 알린다", async () => {
+  const f = fixture()
+  try {
+    const s = crowded(f, { "approval.html": marked("<p>글</p>"), "a.md": "글" })
+    const args = ["add", "cab", "--title", "제목", "--kind", "post", "--preview", join(s.dir, "approval.html"), "--run", "R"]
+    const first = await f.run([...args, "--keep-open"])
+    assert.match(first.err, /--keep-open 대신 --replace 와 --body <파일> 을 더해/)
+    const kept = await f.run([...args, "--keep-open", "--body", join(s.dir, "a.md")])
+    assert.match(kept.out, /kept$/)
+    assert.match(kept.err, /복사하지 않았다.*--keep-open 대신 --replace/)
+    assert.equal((await f.run([...args, "--replace", "--body", join(s.dir, "a.md")])).code, 0)
+    assert.deepEqual(s.bodies(), ["a.md"])
+  } finally {
+    f.clean()
+  }
+})
+test("옆 문서가 없거나 모두 관계있으면 복사하지 않은 문서를 알리지 않는다", async () => {
+  const f = fixture()
+  try {
+    const s = crowded(f, { "preview.html": marked("<p>글</p>"), "body.md": "글" })
+    assert.doesNotMatch((await s.add("preview.html")).err, /관계를 알 수 없/)
   } finally {
     f.clean()
   }
