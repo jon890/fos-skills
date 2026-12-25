@@ -13,9 +13,9 @@
 //   쓰는 양을 먼저 읽고 남은 양을 나중에 읽는다. 사이에 늘어난 만큼 남은 양이 작게 보여 더 기다리는 쪽이 된다
 // 필요한 양을 적지 않은 검사는 몫이 없다.
 
-import { readdirSync, readFileSync } from "node:fs"
+import { readdirSync, readFileSync, statSync } from "node:fs"
 import { join } from "node:path"
-import { alive } from "../process.ts"
+import { entryChecker, type EntryAlive } from "./entry-alive.ts"
 import { memoryBudget, memoryRoot, type Budget } from "./memory.ts"
 
 const GB = 1024 ** 3
@@ -81,10 +81,13 @@ export function judgeNeed(needGb: number, shares: Share[], now = Date.now()): Ne
   return { ...budget, needGb, shareBytes, ok: budget.leftBytes - shareBytes >= wanted, never: wanted > budget.maxBytes }
 }
 
-// 대기열 폴더에서 self 보다 먼저 자리를 잡은 산 검사의 몫. 잠금 없이 읽는다. 자리를 잡고 기다리는 검사끼리 서로의 몫을 기다리며 멈추지 않게 앞선 것만 센다
-export function earlierShares(dir: string, self: number, isAlive: (pid: number) => boolean = alive): Share[] {
+// 대기열 폴더에서 self 보다 먼저 자리를 잡은 산 검사의 몫. 잠금 없이 읽는다. 자리를 잡고 기다리는 검사끼리 서로의 몫을 기다리며 멈추지 않게 앞선 것만 센다.
+// 끝난 검사의 등록은 다음 검사가 자리를 잡으려 할 때까지 남는다. 좀비와 다른 프로그램이 물려받은 pid 도 대기열과 같은 기준(entry-alive.ts)으로 뺀다
+export function earlierShares(dir: string, self: number, isAlive?: EntryAlive): Share[] {
+  // 한도가 없으면 judgeNeed 가 몫을 쓰지 않는다. 버릴 값을 구하려고 ps 를 부르지 않는다
+  if (memoryBudget() === null) return []
   type Row = { held?: unknown; held_at?: unknown; need_gb?: unknown; started_at?: unknown }
-  const rows: { pid: number; row: Row }[] = []
+  const rows: { pid: number; row: Row; since?: number }[] = []
   let names: string[] = []
   try {
     names = readdirSync(dir).filter((name) => /^\d+\.json$/.test(name))
@@ -93,18 +96,25 @@ export function earlierShares(dir: string, self: number, isAlive: (pid: number) 
   }
   for (const name of names) {
     try {
-      const row = JSON.parse(readFileSync(join(dir, name), "utf8")) as Row | null
-      if (row !== null && typeof row === "object") rows.push({ pid: Number(name.slice(0, -".json".length)), row })
+      const file = join(dir, name)
+      const since = statSync(file, { throwIfNoEntry: false })?.mtimeMs
+      const row = JSON.parse(readFileSync(file, "utf8")) as Row | null
+      if (row !== null && typeof row === "object") rows.push({ pid: Number(name.slice(0, -".json".length)), row, since })
     } catch {
       // 쓰는 중이거나 깨진 등록
     }
   }
   const mine = rows.find((one) => one.pid === self)?.row.held_at
-  return rows.flatMap(({ pid, row }) => {
-    if (pid === self || row.held !== true || typeof row.need_gb !== "number" || !isAlive(pid)) return []
+  const earlier = rows.flatMap(({ pid, row, since }) => {
+    if (pid === self || row.held !== true || typeof row.need_gb !== "number") return []
     if (typeof mine === "number" && typeof row.held_at === "number" && (row.held_at > mine || (row.held_at === mine && pid > self))) return []
-    return [{ pid, needGb: row.need_gb, ...(typeof row.started_at === "number" ? { startedAt: row.started_at } : {}) }]
+    return [{ since, share: { pid, needGb: row.need_gb, ...(typeof row.started_at === "number" ? { startedAt: row.started_at } : {}) } }]
   })
+  const isLive = entryChecker(
+    earlier.map(({ since, share }) => ({ pid: share.pid, since })),
+    isAlive,
+  )
+  return earlier.flatMap(({ share }) => (isLive(share.pid) ? [share] : []))
 }
 
 const gb = (bytes: number): string => `${(bytes / GB).toFixed(1)}GB`

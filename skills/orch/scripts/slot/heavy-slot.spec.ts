@@ -1790,6 +1790,35 @@ describe("필요한 메모리", () => {
     now = T
   })
 
+  test("자리를 쥔 채 죽은 검사가 좀비로 남거나 그 pid 를 다른 프로그램이 다시 쓰면, 원격으로 보낼지 볼 때도 자리를 잡을 때도 그 몫을 세지 않는다", async () => {
+    root.left(5)
+    const dead = 900_004_242
+    for (const [state, line] of [
+      ["Z", `${dead} Mon Nov 30 23:59:50 2026 node /x/bin/orch.ts slot heavy -- make\n`],
+      ["S", `${dead} Tue Dec  1 03:00:00 2026 vim notes.md\n`],
+    ]) {
+      mkdirSync(join(root.dir, "proc", String(dead)), { recursive: true })
+      writeFileSync(join(root.dir, "proc", String(dead), "stat"), `${dead} (node) ${state} 1 ${dead} ${dead} 0\n`)
+      const file = join(slots, `${dead}.json`)
+      const wrote = new Date("2026-12-01T00:00:00Z")
+      mkdirSync(slots, { recursive: true })
+      await withPidTable({ signal: () => {} }, () =>
+        withRun(
+          () => ok(line),
+          async () => {
+            const mine = new Queue(slots, 0, { pid: 101, needGb: 4, mode: "machine", slotMax: 4, raiseMs: 0, lock: mem.lock, proc: join(root.dir, "proc") })
+            await mine.register(false, 2)
+            writeFileSync(file, JSON.stringify({ pid: dead, ticket: 1, held: true, held_at: 1, exclusive: false, slots: 0, lane: "short", need_gb: 4 }))
+            utimesSync(file, wrote, wrote)
+            assert.equal(mine.judge()?.ok, true, `${state} 판단`)
+            assert.equal((await mine.claimMachine(true)).ok, true, `${state} 자리`)
+            await mine.cleanup()
+          },
+        ),
+      )
+    }
+  })
+
   test("맨 앞 검사가 메모리를 기다리면 허용량이 남아 있어도 뒤 검사가 줄이 달라도 앞지르지 않는다", async () => {
     root.left(10)
     const one = queue(90)
@@ -1873,6 +1902,17 @@ describe("필요한 메모리", () => {
     await large.register(false, 3)
     assert.equal((await light.claimMachine(true)).why, "queue")
     assert.equal((await large.claimMachine(true)).ok, true)
+  })
+
+  test("macOS 에서 메모리로 닫혔으면 나도 시작할 수 없으므로, 늦게 온 다른 줄의 맨 앞에 지금처럼 양보하고 다른 줄의 차례로 기다린다", async () => {
+    process.env.ORCH_MEMORY_PLATFORM = "darwin"
+    await lastShort()
+    const mine = queue(101)
+    const rival = queue(102, undefined, { lane: "long" })
+    await mine.register(false, 2)
+    await rival.register(false, 3)
+    const got = await mine.claimMachine(false, { memoryClosed: true })
+    assert.deepEqual([got.ok, got.why, got.memory, mine.waitReason], [false, "queue", true, "다른 줄의 차례"])
   })
 
   test("먼저 온 다른 줄의 맨 앞이 메모리를 기다리면 가벼운 검사는 기다린다", async () => {
@@ -2002,6 +2042,22 @@ describe("필요한 메모리", () => {
     await clock.reach(30)
     assert.deepEqual(row().mem_alert, { command: "true large", need: "4GB 와 여유 1GB", left: "3.9GB" })
     await stop(run)
+  })
+
+  test("알림을 적은 뒤에도 계속 메모리를 기다리면 다시 적지 않아, 처음 적은 남은 양이 그대로다", async (t) => {
+    config(tmp, { memory_gb: { large: 4 } })
+    const clock = rests(t)
+    const run = launch(["--", "true", "large"], { env: env({ ORCH_CAPACITY_FORCE: "open", HEAVY_POLL: "30" }) })
+    // 실패해도 띄운 검사를 멈춘다. 남겨 두면 테스트 프로세스가 끝나지 않는다
+    try {
+      await clock.reach(30)
+      assert.equal(row().mem_alert.left, "3.9GB")
+      root.left(3.5)
+      await clock.reach(33)
+      assert.equal(row().mem_alert.left, "3.9GB")
+    } finally {
+      await stop(run)
+    }
   })
 
   test("자리를 잡은 뒤 메모리 대기에서 기다린 시간도 세고, CPU 로 기다린 시간은 세지 않는다", async () => {
