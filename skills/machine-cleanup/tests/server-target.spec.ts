@@ -9,6 +9,7 @@ import { write } from "./helpers.ts"
 import { FakeServer, Flow, KEY_A, KEY_B } from "./server-helpers.ts"
 import { compareKeys, parseKeys } from "../scripts/lib/same_server.ts"
 import { configFiles } from "../scripts/lib/config_pointers.ts"
+import { oddAt } from "../scripts/lib/plain_text.ts"
 import { jsonBlock } from "../scripts/server_target.ts"
 
 describe("설정 줄 읽기", () => {
@@ -265,16 +266,16 @@ describe("server_target 명령", () => {
 
   test("개인 오버레이가 UTF-16 이나 EUC-KR 로 저장됐거나 깨진 글자가 있으면 막고, 몇 번째 줄을 어떻게 고칠지 알린다(REQ3)", async () => {
     for (const [save, where] of [
-      [utf16, "1번째 줄에 읽지 못한 글자(U+FFFD)"],
-      [(text: string) => utf16(text).swap16(), "1번째 줄에 읽지 못한 글자(U+FFFD)"],
-      [(text: string) => utf16(text).subarray(2), "1번째 줄에 읽지 못한 글자(U+0000)"],
-      [eucKr, "1번째 줄에 읽지 못한 글자(U+FFFD)"],
-      [(text: string) => `${text}- 깨진 이름 \uFFFD.txt`, "3번째 줄에 읽지 못한 글자(U+FFFD)"],
+      [utf16, "1번째 줄에 깨졌거나 보이지 않는 글자(U+FFFD)"],
+      [(text: string) => utf16(text).swap16(), "1번째 줄에 깨졌거나 보이지 않는 글자(U+FFFD)"],
+      [(text: string) => utf16(text).subarray(2), "1번째 줄에 깨졌거나 보이지 않는 글자(U+0000)"],
+      [eucKr, "1번째 줄에 깨졌거나 보이지 않는 글자(U+FFFD)"],
+      [(text: string) => `${text}- 깨진 이름 \uFFFD.txt`, "3번째 줄에 깨졌거나 보이지 않는 글자(U+FFFD)"],
     ] as const) {
       const r = await savedAs(save)
       assert.deepEqual([r.code, r.state], [3, "error"], where)
       assert.ok(r.stderr.includes(where), r.stderr)
-      assert.match(r.stderr, /UTF-8 로 다시 저장하고, 이미 UTF-8 이면 그 글자를 고치거나 지운다/)
+      assert.match(r.stderr, /UTF-8 로 다시 저장하고, 이미 UTF-8 이면 그 글자를 지운다/)
     }
     assert.equal((await savedAs((text) => `${text}- 깨진 이름 .txt`)).code, 0, "안내대로 글자를 지우면 풀린다")
   })
@@ -301,7 +302,7 @@ describe("server_target 명령", () => {
     assert.match(stuck.stderr, /2번째 줄의 보이지 않거나 풀어 쓴 글자 U\+200B\)\. 설정이면 "서버 설정: <절대 경로>" 한 줄로 새로 적는다\. 설정이 아니면/)
     assert.doesNotMatch(stuck.stderr, /U\+200B 를 지/, "설정인 줄에서 글자만 지우면 경로가 옆 글자에 붙는다")
     assert.equal((await savedAs((text) => text)).state, "ok")
-    for (const line of ["- 👩‍💻 이 오버레이는 개인용이다", `## ${"개인 오버레이".normalize("NFD")}`]) {
+    for (const line of ["- 개인\u200D용 오버레이다", `## ${"개인 오버레이".normalize("NFD")}`]) {
       assert.equal((await lookup(line, null)).code, 3, line)
       assert.equal((await lookup(line.normalize("NFC").replaceAll("\u200D", ""), null)).code, 0, line)
     }
@@ -311,7 +312,7 @@ describe("server_target 명령", () => {
     for (const save of [
       (text: string) => `\uFEFF${text}`,
       (text: string) => `\uFEFF${text.slice(text.indexOf("서버"))}`,
-      (text: string) => `${text}- ⚠️ 이 오버레이는 웹 서버용이다\n- 앱\u200B A 는 빼기\n- ${"다운로드 폴더".normalize("NFD")}는 빼기\n`,
+      (text: string) => `${text}- ⚠️ 👩‍💻 이 오버레이는 웹 서버용이다\n- 앱\u200B A 는 빼기\n- ${"다운로드 폴더".normalize("NFD")}는 빼기\n`,
     ])
       assert.equal((await savedAs(save)).state, "ok")
     assert.deepEqual(configFiles(`\uFEFF⚠️ 이 오버레이는 웹 서버용이다\n- 앱\u200B A 는 빼기\n서버 설정: /P/${"웹".normalize("NFD")}.conf`, "/h"), {
@@ -348,11 +349,11 @@ describe("server_target 명령", () => {
       return Buffer.concat([Buffer.from(head), Buffer.from([0xbb, 0xe7, 0xc1, 0xf8]), Buffer.from(tail)])
     }
     for (const [save, where] of [
-      [eucKrPath, "10번째 줄에 읽지 못한 글자(U+FFFD)"],
-      [(text: string) => utf16(text).subarray(2), "1번째 줄에 읽지 못한 글자(U+0000)"],
-      [(text: string) => text.replace("사진", "사\u200B진"), "10번째 줄에 보이지 않는 글자(U+200B)"],
-      [(text: string) => text.replace("사진", "사진\u2060"), "10번째 줄에 보이지 않는 글자(U+2060)"],
-      [(text: string) => text.replace("사진", "사진\u0085"), "10번째 줄에 보이지 않는 글자(U+0085)"],
+      [eucKrPath, "10번째 줄에 깨졌거나 보이지 않는 글자(U+FFFD)"],
+      [(text: string) => utf16(text).subarray(2), "1번째 줄에 깨졌거나 보이지 않는 글자(U+0000)"],
+      [(text: string) => text.replace("사진", "사\u200B진"), "10번째 줄에 깨졌거나 보이지 않는 글자(U+200B)"],
+      [(text: string) => text.replace("사진", "사진\u2060"), "10번째 줄에 깨졌거나 보이지 않는 글자(U+2060)"],
+      [(text: string) => text.replace("사진", "사진\u0085"), "10번째 줄에 깨졌거나 보이지 않는 글자(U+0085)"],
     ] as const) {
       const r = await configSavedAs(save)
       assert.deepEqual([r.code, r.state], [3, "error"], where)
@@ -360,31 +361,40 @@ describe("server_target 명령", () => {
     }
   })
 
-  test("이상한 글자가 든 설정도 이름을 읽을 수 있으면 여럿인지 세고, 다른 서버의 설정이면 넘긴다. 이름 칸이 이상하면 막는다(REQ3)", async () => {
-    const zwj = (config: object): string => overlayMarkdown(config).replace("설명.", "👩\u200D💻 담당")
-    const run = async (...items: (object | string)[]) => {
+  test("이상한 글자가 든 설정 파일이 하나라도 있으면 어느 서버의 것이든 막고, --list 도 그 줄을 알린다(REQ3)", async () => {
+    const odd = /번째 줄에 깨졌거나 보이지 않는 글자\(U\+200B\)/
+    const web = { host: "web", owned_images: [{ pattern: "app", owner: "배포" }] }
+    const example = overlayMarkdown({ host: "other" })
+    for (const items of [
+      [overlayMarkdown({ host: "other" }).replace("설명", "설\u200B명")],
+      [overlayMarkdown(web).replace("설명", "설\u200B명"), { host: "web" }],
+      [{ host: "web" }, overlayMarkdown({ host: "other", aliases: ["we\u200Bb"] })],
+      [{ host: "web" }, overlayMarkdown({ host: "other", "alia\u200Bses": ["web"] })],
+      [{ host: "web" }, overlayMarkdown({ host: "we\u200Bb" })],
+      [overlayMarkdown(web).replace("```json", "```json\u200B") + example],
+      [overlayMarkdown(web).replace("```json", "\u200B```json") + example],
+    ]) {
       const f = new Flow()
       for (const name of ["other", "other.example.com"]) f.known.set(name, KEY_B)
       f.configs(...items)
       const r = await f.target()
-      return { code: r.code, state: f.json("target.json").state, stderr: r.stderr }
+      assert.deepEqual([r.code, f.json("target.json").state], [3, "error"], JSON.stringify(items))
+      assert.match(r.stderr, odd)
+      assert.match((await f.run("server_target", ["--list"])).stdout, odd)
     }
-    const two = await run(zwj({ host: "web", owned_paths: [{ path: "/srv/wt", owner: "배포" }] }), { host: "web" })
-    assert.deepEqual([two.code, two.state], [3, "error"])
-    assert.match(two.stderr, /이 서버를 가리키는 설정이 여럿이다/)
-    const other = await run(zwj({ host: "other" }))
-    assert.deepEqual([other.code, other.state], [0, "none"], other.stderr)
-    for (const text of [overlayMarkdown({ host: "other", aliases: ["we\u200Bb"] }), overlayMarkdown({ host: "other", "alia\u200Bses": ["web"] }), overlayMarkdown({ host: "oth\u200Ber" })]) {
-      const r = await run(text)
-      assert.deepEqual([r.code, r.state], [3, "error"], text)
-      assert.match(r.stderr, /번째 줄에 보이지 않는 글자\(U\+200B\)/)
-    }
+  })
+
+  test("이모지를 연결하는 U+200D 와 U+FE0F 만 정상이고, 다른 자리의 U+200D 와 제어 문자는 이상한 글자로 본다(REQ3)", () => {
+    for (const text of ["👩‍💻 담당", "👩🏽‍💻", "🏳️‍🌈", "👨‍👩‍👧", "⚠️", "\uFEFF첫 줄", "탭\t과\r\n줄바꿈", "한글".normalize("NFD")]) assert.equal(oddAt(text), null, JSON.stringify(text))
+    for (const text of ["a\u200Db", "👩\u200D", "\u200D💻", "👩\u200Db", "👩\u200B💻", "가\uFEFF", "\n\uFEFF", "a\u0001", "a\u007F", "a\u0085", "a\0", "\uFFFD", "\u3164"])
+      assert.match(oddAt(text) ?? "", /번째 줄에/, JSON.stringify(text))
+    assert.match(oddAt("a\nb\n가\u200B")!, /^3번째 줄에 깨졌거나 보이지 않는 글자\(U\+200B\)/)
   })
 
   test("설정 파일 맨 앞의 BOM, 흔한 이모지, NFD 한글, JSON 의 \\u200b 표기는 막지 않는다(REQ3, REQ5)", async () => {
     for (const save of [
       (text: string) => `\uFEFF${text}`,
-      (text: string) => text.replace("설명.", "⚠️ 설명"),
+      (text: string) => text.replace("설명.", "⚠️ 👩‍💻 설명"),
       (text: string) => text.normalize("NFD"),
       (text: string) => text.replace("사진", "사\\u200b진"),
     ])

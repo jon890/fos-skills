@@ -25,7 +25,7 @@ import { DatabaseSync } from "node:sqlite"
 import { parseArgs } from "node:util"
 import { isMain, runText, write } from "./io.ts"
 import { pathOwner } from "./lib/owned_paths.ts"
-import { brokenAt, hiddenAt, nfc } from "./lib/plain_text.ts"
+import { nfc, oddAt } from "./lib/plain_text.ts"
 import { isSystemFolder } from "./lib/server_config.ts"
 import { DEFAULT_GH_TIMEOUT, reportWorktree, surveyRepo } from "./lib/git_survey.ts"
 import { claudeProjectsDir, dirSizes, expandLogDirs, findOrphanSessions, isAgent, parsePs } from "./lib/session_survey.ts"
@@ -225,22 +225,15 @@ export function configuredSection(cfg: Json): Omit<ConfiguredImages, "problems">
 
 export type BackupRule = { key: string; re: RegExp; keep: string }
 
-// 문서에서 `## SECTION` 절의 표 줄만 남기고 나머지는 빈 줄로 둔다. 줄 번호는 문서와 같다
-function ruleTable(markdown: string, section: string): string {
+// 보관 규칙 문서의 `## SECTION` 절 표를 읽는다. 첫 칸이 `용도/` 인 줄만 규칙이고 마지막 칸이 보관 규칙이다.
+// `{서비스}` 같은 자리는 아무 이름과 맞는다. 자리가 없는 용도를 먼저 본다. 절이 없으면 빈 목록이다
+export function backupRules(markdown: string, section: string): BackupRule[] {
   const lines = nfc(markdown).split("\n")
   const start = lines.indexOf(`## ${nfc(section)}`)
-  const next = lines.findIndex((line, i) => i > start && line.startsWith("## "))
-  return lines.map((line, i) => (start >= 0 && i > start && (next < 0 || i < next) && line.includes("|") ? line : "")).join("\n")
-}
-
-// 보관 규칙 문서의 `## SECTION` 절 표를 읽는다. 첫 칸이 `용도/` 인 줄만 규칙이고 마지막 칸이 보관 규칙이다.
-// `{서비스}` 같은 자리는 아무 이름과 맞는다. 자리가 없는 용도를 먼저 본다. 절이 없으면 빈 목록이다.
-// 표에 깨지거나 보이지 않는 글자가 있어도 빈 목록이다. 용도나 보관 칸을 잘못 읽으면 자동 정리가 소유한 백업이 후보가 된다
-export function backupRules(markdown: string, section: string): BackupRule[] {
-  const table = ruleTable(markdown, section)
-  if (brokenAt(table) ?? hiddenAt(table)) return []
+  if (start < 0) return []
   const rules: BackupRule[] = []
-  for (const line of table.split("\n")) {
+  for (const line of lines.slice(start + 1)) {
+    if (line.startsWith("## ")) break
     const cells = line
       .trim()
       .replace(/^\||\|$/g, "")
@@ -326,16 +319,16 @@ const mtimeOf = (path: string): number | null => {
 export const rulesPath = (cfg: Json): string | null =>
   cfg.backup.rules === undefined ? null : /^[/~]/.test(cfg.backup.rules) ? expandHome(cfg.backup.rules) : `${expandHome(cfg.checkout)}/${cfg.backup.rules}`
 
-// problem 은 설정에 표를 적었는데 읽지 못한 이유다. 이때는 어느 백업이 규칙에 걸리는지 몰라 조사도 삭제도 하지 않는다
-export function readRules(cfg: Json): { rules: BackupRule[]; problem: string | null } {
+// 설정에 표를 적었는데 읽지 못하면 어느 백업이 규칙에 걸리는지 모른다. error 는 설정이 틀렸을 수 있어 조사 실패이고,
+// refused 는 문서에 이상한 글자가 있어 백업 삭제만 거부한다
+export function readRules(cfg: Json): { rules: BackupRule[]; error?: string; refused?: string } {
   const path = rulesPath(cfg)
-  if (path === null) return { rules: [], problem: null }
+  if (path === null) return { rules: [] }
   const doc = readText(path)
-  if (doc === null) return { rules: [], problem: `${cfg.backup.rules} 를 열지 못했다` }
-  const rules = backupRules(doc, cfg.backup.section)
-  if (rules.length) return { rules, problem: null }
-  const table = ruleTable(doc, cfg.backup.section)
-  return { rules, problem: `${cfg.backup.rules} 의 ${brokenAt(table) ?? hiddenAt(table) ?? `"## ${cfg.backup.section}" 절이 없거나 규칙 줄이 없다`}` }
+  const odd = oddAt(doc ?? "")
+  if (odd) return { rules: [], refused: `보관 규칙 표를 읽지 못했다. ${cfg.backup.rules} 의 ${odd}` }
+  const rules = backupRules(doc ?? "", cfg.backup.section)
+  return rules.length ? { rules } : { rules, error: `보관 규칙 표를 읽지 못했다. ${cfg.backup.rules} 와 그 안의 "## ${cfg.backup.section}" 절을 확인한다` }
 }
 
 const real = (path: string): string | null => {
@@ -374,9 +367,9 @@ function backupsSection(cfg: Json): Json {
   const root = expandHome(cfg.backup.root)
   const problem = backupRootProblem(cfg)
   if (problem) return { root: cfg.backup.root, error: problem, rows: [] }
-  const { rules, problem: unread } = readRules(cfg)
+  const { rules, ...unread } = readRules(cfg)
   // 규칙을 적었는데 읽지 못하면 규칙이 지키는 백업까지 후보가 된다
-  if (unread) return { root: cfg.backup.root, error: `보관 규칙 표를 읽지 못했다. ${unread}`, rows: [] }
+  if (unread.error ?? unread.refused) return { root: cfg.backup.root, ...unread, rows: [] }
   let labels: string[]
   try {
     labels = readdirSync(root)

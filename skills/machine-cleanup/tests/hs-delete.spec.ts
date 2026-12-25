@@ -142,16 +142,17 @@ describe("백업(REQ7)", () => {
 
   test("승인 뒤 보관 규칙 표를 읽지 못하게 되면 --keep 이 있어도 지우지 않고 고칠 곳을 알린다", () => {
     for (const [spoil, why] of [
-      [(doc: string) => rmSync(doc), /docs\/rules\.md 를 열지 못했다/],
-      [(doc: string) => write(doc, RULES.replace("`ops/`", "`op\u200Bs/`")), /5번째 줄에 보이지 않는 글자\(U\+200B\)/],
-      [(doc: string) => write(doc, RULES.replace("## 백업", "## 보관")), /"## 백업" 절이 없거나 규칙 줄이 없다/],
+      [(doc: string) => rmSync(doc), /docs\/rules\.md 와 그 안의 "## 백업" 절을 확인한다/],
+      [(doc: string) => write(doc, RULES.replace("`ops/`", "`op\u200Bs/`")), /5번째 줄에 깨졌거나 보이지 않는 글자\(U\+200B\)/],
+      [(doc: string) => write(doc, `${RULES}\n##\u200B 예전 백업\n| \`ops/\` | a | b | 명시적 정리로 최신 1개 |\n`), /9번째 줄에 깨졌거나 보이지 않는 글자/],
+      [(doc: string) => write(doc, RULES.replace("## 백업", "## 보관")), /"## 백업" 절을 확인한다/],
     ] as const)
       for (const keep of [[], ["--keep", "1"]]) {
         const b = backups()
         spoil(join(b.cfg.checkout, b.cfg.backup.rules))
         const r = b.run([...keep, ...applyArgs(b.box, "ops")])
         assert.equal(r.code, 1)
-        assert.match(r.stderr, /거부 ops: 보관 규칙 표를 읽지 못해 지우지 않는다/)
+        assert.match(r.stderr, /거부 ops: 보관 규칙 표를 읽지 못했다/)
         assert.match(r.stderr, why)
         assert.ok(["d1", "d2", "d3", "d4"].every((n) => existsSync(b.ops(n))))
       }

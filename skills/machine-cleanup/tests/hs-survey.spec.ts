@@ -65,14 +65,11 @@ describe("백업 규칙(homeserver-cleanup 에서 옮김)", () => {
     assert.ok(!slashless("\n## 백업\n| `dbx` | a | b | 최신 1개 |\n## 끝\n| `y` |\n", "백업", "y"))
   })
 
-  test("보관 규칙 표의 한글이 풀려(NFD) 있어도 규칙을 읽고, 표에 깨지거나 보이지 않는 글자가 있으면 읽지 못한 것으로 본다", () => {
+  test("보관 규칙 표의 한글이나 설정의 절 이름이 풀려(NFD) 있어도 규칙을 읽는다", () => {
     const nfd = backupRules(md.normalize("NFD"), "백업")
     assert.equal(ruleFor("db", nfd)?.keep, "최신 7개")
     assert.equal(ruleFor("사진", backupRules(md.replace("`db/`", "`사진/`".normalize("NFD")), "백업"))?.keep, "최신 7개")
     assert.equal(ruleFor("사진".normalize("NFD"), backupRules(md.replace("`db/`", "`사진/`"), "백업"))?.keep, "최신 7개")
-    for (const char of ["\u200B", "\uFFFD", "\0"]) assert.deepEqual(backupRules(md.replace("`db", `\`d${char}b`), "백업"), [], JSON.stringify(char))
-    assert.equal(backupRules(`${md}\u200B`, "백업").length, nfd.length, "다른 절의 글자는 보지 않는다")
-    assert.equal(backupRules(md.replace("\n\n|", "\n\n👩\u200D💻 담당\n\n|"), "백업").length, nfd.length, "표가 아닌 줄의 글자는 보지 않는다")
     assert.equal(backupRules(md, "백업".normalize("NFD")).length, nfd.length, "절 이름도 맞춰 읽는다")
     const bare = "\n## 백업\n| `사진` | a | b | 최신 1개 |\n"
     assert.ok(slashless(bare.normalize("NFD"), "백업", "사진") && slashless(bare, "백업".normalize("NFD"), "사진".normalize("NFD")))
@@ -210,15 +207,18 @@ describe("hs_survey 명령", () => {
     assert.match(survey(h, ["--no-fetch"]).backups.error, /백업 루트 아래에 다른 용도의 폴더가 있다/, "루트를 링크로 적어도 같다")
   })
 
-  test("보관 규칙 표에 보이지 않는 글자가 있으면 몇 번째 줄인지 알리고 백업 조사는 실패다(REQ3)", () => {
+  test("보관 규칙 문서 어디에든 이상한 글자가 있으면 줄을 알리고 백업만 후보로 내지 않는다. 이모지는 괜찮다(REQ3)", () => {
     const h = homeserver()
     const doc = join(h.cfg.checkout, "docs/rules.md")
-    writeFileSync(doc, readFileSync(doc, "utf8").replace("`db/`", "`d\u200Bb/`"))
-    const line =
-      readFileSync(doc, "utf8")
-        .split("\n")
-        .findIndex((l) => l.includes("\u200B")) + 1
-    assert.ok(survey(h, ["--no-fetch"]).backups.error.includes(`${line}번째 줄에 보이지 않는 글자(U+200B)가 있다`))
+    const text = readFileSync(doc, "utf8")
+    for (const spoiled of [text.replace("`db/`", "`d\u200Bb/`"), `${text}\n##\u200B 예전 백업\n`, `${text}\n설명\uFFFD\n`]) {
+      writeFileSync(doc, spoiled)
+      const { backups } = survey(h, ["--no-fetch"])
+      assert.match(backups.refused, /docs\/rules\.md 의 \d+번째 줄에 깨졌거나 보이지 않는 글자/)
+      assert.deepEqual([backups.error, backups.rows], [undefined, []], "조사 실패가 아니라 다른 정리는 막지 않는다")
+    }
+    writeFileSync(doc, `👩‍💻 담당\n\n${text}`)
+    assert.equal(survey(h, ["--no-fetch"]).backups.rows.length, 2)
   })
 
   test("조사 전후로 파일 목록이 같다(REQ5)", () => {

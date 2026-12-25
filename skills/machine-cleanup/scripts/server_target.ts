@@ -30,7 +30,7 @@ import { parseArgs } from "node:util"
 import { isMain, write } from "./io.ts"
 import { findOverlay, moveHint } from "./overlay_path.ts"
 import { configFiles } from "./lib/config_pointers.ts"
-import { brokenAt, hiddenAt } from "./lib/plain_text.ts"
+import { oddAt } from "./lib/plain_text.ts"
 import { endpointOf, parseKeys, sameServer, type Reached } from "./lib/same_server.ts"
 import { ConfigError, duplicateKey, isHostName, isObj, namesReadable, validate, type Json } from "./lib/server_config.ts"
 import { probe, type Probe } from "./lib/server_probe.ts"
@@ -55,8 +55,8 @@ export function jsonBlock(text: string): unknown {
 }
 
 // 설정 파일 하나. names 가 없으면 어느 서버의 설정인지 모른다. 이름을 읽는 항목이 틀렸으면 namesError 가 있다.
-// odd 는 깨지거나 보이지 않는 글자다. 지킬 경로나 이미지 이름이 서버의 것과 달라질 수 있어 이 서버의 설정이면 막는다
-type Entry = { path: string; names: string[] | null; value?: unknown; error?: string; namesError?: string; odd?: string }
+// odd 면 이상한 글자가 있어 이름도, 지킬 경로도 믿을 수 없는 파일이다
+type Entry = { path: string; names: string[] | null; value?: unknown; error?: string; namesError?: string; odd?: boolean }
 
 const problemOf = (value: Json): string => {
   try {
@@ -74,18 +74,17 @@ const unsureLine = (line: string): Entry => ({
 })
 
 function readEntry(path: string): Entry {
-  let odd: string | undefined
   try {
     const text = readFileSync(path, "utf8")
-    const hidden = hiddenAt(text)
-    odd = brokenAt(text) ?? (hidden ? `${hidden}. 서버의 이름에 정말 있는 글자면 JSON 값 안에 \\u200b 처럼 적는다` : undefined)
+    const odd = oddAt(text)
+    if (odd) return { path, names: null, error: odd, odd: true }
     const value = jsonBlock(text)
-    if (!isObj(value) || !isHostName(value.host)) return { path, names: null, error: odd ?? "host 가 없거나 ssh 접속 이름이 아니다" }
+    if (!isObj(value) || !isHostName(value.host)) return { path, names: null, error: "host 가 없거나 ssh 접속 이름이 아니다" }
     const aliases: unknown[] = Array.isArray(value.aliases) ? value.aliases : []
-    const entry: Entry = { path, names: [value.host, ...aliases.filter(isHostName)], value, odd }
-    return namesReadable(value) ? entry : { ...entry, namesError: odd ?? problemOf(value) }
+    const entry: Entry = { path, names: [value.host, ...aliases.filter(isHostName)], value }
+    return namesReadable(value) ? entry : { ...entry, namesError: problemOf(value) }
   } catch (error) {
-    return { path, names: null, error: error instanceof ConfigError ? (odd ?? error.message) : `파일을 읽지 못했다(${(error as NodeJS.ErrnoException).code ?? error})` }
+    return { path, names: null, error: error instanceof ConfigError ? error.message : `파일을 읽지 못했다(${(error as NodeJS.ErrnoException).code ?? error})` }
   }
 }
 
@@ -98,7 +97,7 @@ export function registered(home: string): Registered {
   if ("moveTo" in found) return { error: moveHint(found) }
   const text = readFileSync(found.path, "utf8")
   // 저장 방식이 다르면 어느 줄도 설정 줄로 보이지 않는다
-  const broken = brokenAt(text)
+  const broken = oddAt(text, /[\0\uFFFD]/)
   if (broken) return { error: `개인 오버레이를 읽지 못했다: ${found.path}. ${broken}` }
   return configFiles(text, home)
 }
@@ -127,8 +126,10 @@ export function resolveConfig(entries: Entry[], reached: Reached): Resolved {
   })
   const mine = answers.filter((e) => e.answer === "same")
   const problem = (problems: string[], path: string | null = null): Resolved => ({ state: "error", problems, path, config: null, notes: [] })
+  // 어느 서버의 설정이든 막는다. 다른 서버의 것으로 보여도 이 서버의 설정일 수 있다
+  const odd = entries.filter((e) => e.odd)
+  if (odd.length) return problem(odd.map((e) => `${e.path}: ${e.error}`))
   if (mine.length > 1) return problem([`이 서버를 가리키는 설정이 여럿이다: ${mine.map((e) => e.path).join(", ")}. 하나만 남긴다`])
-  if (mine[0]?.odd) return problem([`${mine[0].path}: ${mine[0].odd}`], mine[0].path)
   if (mine.length === 1) {
     try {
       const unread = answers.filter((e) => !e.names).map((e) => `읽지 못한 설정이 있다. 이 서버의 설정은 찾았으므로 계속한다. ${e.path}: ${e.error}`)

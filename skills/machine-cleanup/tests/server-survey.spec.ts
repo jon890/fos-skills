@@ -303,6 +303,18 @@ describe("일부만 적은 서버", () => {
     }
   })
 
+  test("보관 규칙 문서에 이상한 글자가 있으면 백업만 지우지 않고 휴지통 정리는 막지 않는다(REQ3)", async () => {
+    const f = new Flow()
+    f.server.node = "24.1.0"
+    f.trash("old.zip")
+    f.configs({ host: "web", backup: { root: "/srv/backup" } })
+    f.script = () => ({ stdout: JSON.stringify({ sessions: backups.sessions, backups: { root: "/srv/backup", refused: "보관 규칙 표를 읽지 못했다. 5번째 줄", rows: [] } }) })
+    const r = await f.classify()
+    assert.equal(r.code, 0, r.stdout)
+    assert.match(r.stdout, /백업은 지우지 않는다\. 보관 규칙 표를 읽지 못했다\. 5번째 줄/)
+    assert.deepEqual([f.json("clearance.json").backups, f.json("clearance.json").trash.length], [[], 1])
+  })
+
   test("owned_paths 에 적은 경로가 서버에 없으면 알리고, 정리는 막지 않는다(REQ3)", async () => {
     const f = new Flow()
     f.server.node = "24.1.0"

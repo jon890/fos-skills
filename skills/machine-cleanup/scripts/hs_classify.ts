@@ -597,6 +597,7 @@ function reportBackups(out: string[], survey: Json, c: Json): void {
   const err = isErr
   out.push(`\n## 백업 루트 ${survey.backups.root ?? ""}`)
   if (err(survey.backups)) out.push(`읽지 못함: ${err(survey.backups)}`)
+  else if (survey.backups.refused) out.push(`백업은 지우지 않는다. ${survey.backups.refused}`)
   else {
     if (!survey.backups.rules_found) out.push("설정에 보관 규칙 표가 없어 모든 용도를 하나씩 묻는다")
     out.push("| 등급 | 용도 | 항목 | 크기 | 「백업」 표의 보관 | 판정 |")
