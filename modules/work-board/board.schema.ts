@@ -97,6 +97,8 @@ export type AutoRecord = {
   at: string
   before: Nested
   after: Nested
+  // 반영 뒤 사람이 pr-row --detach, --move 로 줄을 고쳤으면 true. 되돌릴 때 줄을 고친 일이 바꾼 상태와 칸을 지킨다. 없으면 고치지 않은 것이다
+  rowsFixed?: boolean
 }
 
 // 항목의 worker 줄 하나. 같은 워크트리로 다시 띄우면 이 줄을 바꾸고 역할은 유지한다. 브랜치는 줄의 값이며 열쇠에 넣지 않는다.

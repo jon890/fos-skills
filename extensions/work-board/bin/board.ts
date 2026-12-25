@@ -82,9 +82,9 @@
 //   다른 종류나 PR 이면 앞 기록을 버린다. before 와 after 가 같아진 줄과 칸은 뺀다.
 //   --auto-extend <종류>:<PR> 는 기록의 종류와 PR 이 같고 at 에서 1시간 안이고 명령 직전 값이 기록의 after 와 모두 같을 때만 기록에 더한다. 아니면 쓰기만 한다.
 //   auto-undone 칸(되돌린 PR 번호 목록)의 PR 로 --auto merge|link 가 오면 거절하고, feature-advance 는 그 PR 을 merged-pr 처럼 무시한다.
-//   undo 는 기록의 줄과 칸 가운데 지금 값이 after 와 다른 것이 있으면 거절한다. 기록에 없는 줄과 칸은 보지 않는다.
+//   undo 는 기록의 줄과 칸 가운데 지금 값이 after 와 다른 것이 있으면 거절한다. 기록에 없는 줄과 칸은 보지 않는다. pr-row --detach, --move 로 줄을 고친 뒤의 예외는 references/behavior.md 가 적는다.
 //   되돌리면 줄과 칸을 before 로 돌리고, merge 와 link 는 PR 을 auto-undone 에 더하고 pr 칸에서 뺀 뒤 기록을 지운다. 진행률 없는 doing 거절은 적용하지 않는다.
-//   결과 JSON: {"undone": {"id", "kind", "pr"}}. 항목을 만드는 set 과 worker-add 는 createdAt 에 만든 시각을 남긴다.
+//   결과 JSON: {"undone": {"id", "kind", "pr"}}. 거절하지 않고 지금 값으로 둔 칸이 있으면 kept 에 이름을 적는다. 항목을 만드는 set 과 worker-add 는 createdAt 에 만든 시각을 남긴다.
 //
 // 배포 뒤 확인: step-check 는 항목의 checks 칸(목록)에 { step, run, expect, pr, attachedAt } 하나를 단계마다 둔다(docs/features/board/board-follow/design.md 「배포 뒤 확인」).
 //   사건 단계(줄 끝 꼬리표, [merge] 같은 앞 표시, stages 칸이 가리키는 줄)에는 붙이지 않는다. 보드 맞추기가 사건으로 먼저 끝내기 때문이다.
