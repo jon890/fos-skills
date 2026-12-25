@@ -62,7 +62,7 @@
 //                    다른 세션이 doctor 안내를 복사해 --all 로 남의 루프를 멈추고 등록까지 지운 일이 있었다(2026-11-27).
 //                    --force 를 주면 대조하지 않는다. 사람이 일부러 멈출 때만 쓴다. 등록이 하나도 없는 루프는 대조하지 않고 멈춘다.
 //                    등록을 뺀 뒤 신호를 보내기 직전에 등록을 다시 본다(--all 도 같고 --force 를 준 --all 은 보지 않는다).
-//                    다른 세션이 합류했으면 멈추지 않고 LOOP-LEFT <pid> run=<Run id> runs=<목록> 와 0 이다.
+//                    다른 세션이 합류했으면 멈추지 않고 LOOP-LEFT <pid> run=<Run id> runs=<목록> 와 0 이다. --all 이 뺀 등록이 없었으면 run 은 - 다.
 //                    남은 Run 이 없으면 아래처럼 루프 프로세스를 멈춘다.
 //                    loop.json 의 pid 에 TERM 을 보내고 20초까지 끝나기를 기다린다. LOOP-STOPPED <pid> 와 0,
 //                    루프가 없으면 LOOP-NOT-RUNNING 과 0, 20초 뒤에도 살아 있으면 LOOP-STOP-TIMEOUT <pid> 와 1.
