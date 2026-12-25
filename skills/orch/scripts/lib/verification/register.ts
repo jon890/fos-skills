@@ -5,7 +5,19 @@
 import { randomUUID } from "node:crypto"
 import { readFileSync } from "node:fs"
 import { basename } from "node:path"
-import { assignEvents, canChooseAhead, lastMerge, launchedEvents, lastPull, registerEvents, requestsOf, sameAssignee, verificationState, verifySpecRegistered } from "../../core/verification.ts"
+import {
+  assignEvents,
+  canChooseAhead,
+  lastChoice,
+  lastMerge,
+  launchedEvents,
+  lastPull,
+  registerEvents,
+  requestsOf,
+  sameAssignee,
+  verificationState,
+  verifySpecRegistered,
+} from "../../core/verification.ts"
 import type { RegisterSource } from "../../core/verification.ts"
 import type { Assignee, VerificationActor, VerificationEvent } from "../../core/verifications.schema.ts"
 import { realPath } from "../fs.ts"
@@ -78,8 +90,8 @@ export function registerChoice(repo: string, target: { branch: string; pr: numbe
       prState: (pr) => pullState(repo, pr),
       add(events, pr) {
         const by = { kind: "worker" as const, dispatch }
-        const last = events.findLast((event) => event.type === "choice" && event.pr === pr)
-        const same = last?.type === "choice" && last.choice === choice && last.dispatch === dispatch
+        const last = lastChoice(events, pr)
+        const same = last !== null && last.choice === choice && last.dispatch === dispatch
         const { at, newId } = stamp()
         const added: VerificationEvent[] = same ? [] : [{ id: newId(), at, pr, type: "choice", choice, dispatch, by }]
         if (choice === "needed") added.push(...registerEvents(events, pr, { source: "ready", key: dispatch, reason: "준비됨 보고에서 독립 검증이 필요하다고 골랐다", by, assignee: null, at, newId }))

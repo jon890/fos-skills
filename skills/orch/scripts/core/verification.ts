@@ -285,8 +285,14 @@ export function launchedEvents(events: readonly VerificationEvent[], pr: number 
   return asked.some((event) => event.round === round) || assignee === null || status === "stopped" ? assignEvents(events, pr, input) : []
 }
 
+type ChoiceEvent = VerificationEvent & { type: "choice" }
+// 이 PR 에 독립 검증이 필요한지 고른 사건 가운데 따를 것. 여러 번 골랐으면 마지막 것이다. 고르지 않았으면 null 이다.
+// 자동 머지의 판정(hasChoice), 준비됨의 등록, 조회가 모두 이 함수로 읽는다
+export const lastChoice = (events: readonly VerificationEvent[] | null, pr: number | null): ChoiceEvent | null =>
+  events?.findLast((event): event is ChoiceEvent => event.type === "choice" && event.pr === pr) ?? null
+
 // 이 PR 에 독립 검증이 필요한지 한 번이라도 골랐는가. 고른 뒤 커밋이 붙어도 그대로다(스펙 REQ15)
-export const hasChoice = (events: readonly VerificationEvent[] | null, pr: number): boolean => events?.some((event) => event.type === "choice" && event.pr === pr) ?? false
+export const hasChoice = (events: readonly VerificationEvent[] | null, pr: number): boolean => lastChoice(events, pr) !== null
 
 // 지시서에 미리 적은 선택을 이 PR 의 선택으로 적어도 되는가. 이미 있는 선택은 덮지 않고, 어느 PR 의 것인지 모르는 사건이 있으면 기다린다.
 // "필요 없음" 은 이 PR 에 검증이 하나라도 있거나 다른 PR 의 사건이 있으면 적지 않는다. "필요" 는 취소하지 않은 검증이 등록돼 있을 때만 적는다. 검증 없이 선택만 남으면 자동 머지가 열린다
