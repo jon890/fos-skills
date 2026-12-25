@@ -1002,3 +1002,53 @@ test("휴지통의 대표끼리 서로 중복으로 가리키면 대표가 없�
   candidate(local, "dup", "기각(중복: one)", "core 스킬")
   assert.deepEqual(outcome(collectFeedback(repos, trash).rows), [["sample", "dup", "보낼 알림", "기각(대표 one: 기각(중복: two))"]])
 })
+
+test("서로 중복으로 가리키는 후보는 다른 저장소가 하위 폴더를 같은 이름으로 등록했어도 순환으로 끝낸다", () => {
+  const { web, repos, trash } = webTwins()
+  candidate(web, "a", "기각(중복: b)", "core 스킬")
+  candidate(web, "b", "기각(중복: a)", "core 스킬")
+  candidate(local, "a", "채택 #2", "core 스킬")
+  const rows = collectFeedback(repos, trash).rows.filter((row) => row.repo.name === "web")
+  assert.deepEqual(outcome(rows), [
+    ["web", "a", "보낼 알림", "기각(대표 b: 기각(중복: a))"],
+    ["web", "b", "보낼 알림", "기각(대표 a: 기각(중복: b))"],
+  ])
+})
+
+test("먼저 등록된 하위 폴더의 이름으로 휴지통에 옮겨 둔 옛 대표도 찾는다", () => {
+  const { trash, trashAs } = webTwins()
+  trashAs("web", "gone", "반영됨 #2 (1.1.0)")
+  candidate(local, "dup", "기각(중복: gone)", "core 스킬")
+  const repos = [
+    { name: "fos-skills", path: core },
+    { name: "sample-web", path: join(local, "packages", "web") },
+    { name: "sample", path: local },
+  ]
+  assert.deepEqual(outcome(collectFeedback(repos, trash).rows), [["sample", "dup", "보낼 알림", "1.1.0"]])
+})
+
+test("ORCH_DIR 이 절대경로라 저장소들이 후보 폴더를 함께 써도 대표의 PR 은 적힌 이름의 저장소에서 조회한다", () => {
+  const before = process.env.ORCH_DIR
+  process.env.ORCH_DIR = join(root, "draft", ".orch")
+  try {
+    candidate(join(root, "draft"), "rep", "채택 #2", "이 저장소")
+    candidate(join(root, "draft"), "dup", "기각(중복: sample/rep)", "core 스킬")
+    const asked: unknown[] = []
+    gh = (args, opts) => {
+      asked.push(opts.cwd)
+      return defaultGh(args, opts)
+    }
+    const { rows } = collectFeedback([
+      { name: "fos-skills", path: core },
+      { name: "sample", path: local },
+    ])
+    assert.deepEqual(outcome(rows), [
+      ["fos-skills", "dup", "보낼 알림", undefined],
+      ["fos-skills", "rep", "저장소 몫", undefined],
+    ])
+    assert.deepEqual(asked, [local])
+  } finally {
+    if (before === undefined) delete process.env.ORCH_DIR
+    else process.env.ORCH_DIR = before
+  }
+})

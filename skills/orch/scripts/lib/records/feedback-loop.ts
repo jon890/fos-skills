@@ -241,15 +241,9 @@ export function collectFeedback(repos = feedbackRepos(), trash = feedbackTrash()
     }
   }
   const bySlug = new Map(all.map((item) => [`${item.repo.name}/${item.candidate.slug}`, item]))
-  // 휴지통은 등록 경로의 폴더 이름으로 나뉜다. 남긴 저장소의 것을 먼저 보고, 없으면 적힌 이름의 것을 본다
-  const fromTrash = ({ repo, repos: shared }: FeedbackFolder, name: string, slug: string): Item | null => {
-    const written = shared.find((row) => row.name === name) ?? repo
-    const candidate = trashed(join(trash, basename(repo.path)), slug) ?? trashed(join(trash, basename(written.path)), slug)
-    return candidate && { repo, candidate }
-  }
-  // `<저장소 이름>/<slug>` 로 적은 대표. 적힌 등록 이름은 남긴 저장소의 이름으로 바꿔 key 로 돌려준다.
+  // `<저장소 이름>/<slug>` 로 적은 대표. key 는 적힌 등록 이름을 남긴 저장소의 이름으로 바꾼 값이고, found 의 repo 는 적힌 이름의 저장소다.
   // 같은 이름이 여러 폴더에 있으면 남긴 저장소의 이름인 쪽, 먼저 나온 쪽 순서로 보고 대표가 있는 첫 폴더를 쓴다.
-  // seen 은 지나온 후보의 key 다. 후보 자신을 고르면 다른 폴더의 읽지 못한 대표를 기다리지 않게 되므로, 다른 것이 없을 때만 돌려준다
+  // seen 은 지나온 후보의 key 다. 남긴 저장소의 이름으로 다시 만나면 순환이고, 다른 등록 이름이면 그 이름을 쓰는 다음 폴더를 본다
   const locate = (written: string, seen: ReadonlySet<string>): { key: string; found: Item | null; unread: boolean } => {
     const slash = written.lastIndexOf("/")
     const [name, slug] = [written.slice(0, slash), written.slice(slash + 1)]
@@ -259,15 +253,19 @@ export function collectFeedback(repos = feedbackRepos(), trash = feedbackTrash()
       const key = `${folder.repo.name}/${slug}`
       if (seen.has(key)) {
         passed ??= key
+        if (kept.includes(folder)) break
         continue
       }
       if (unread.has(key) || unreadRepos.has(folder.repo.name)) return { key, found: null, unread: true }
-      const found = bySlug.get(key) ?? fromTrash(folder, name, slug)
-      if (found) return { key, found, unread: false }
+      const repo = [folder.repo, ...folder.repos].find((row) => row.name === name)!
+      // 휴지통은 등록 경로의 폴더 이름으로 나뉜다. 마지막은 한 폴더를 두 번 읽던 때의 notify 가 옮긴 자리다
+      const candidate = bySlug.get(key)?.candidate ?? trashed(folder.repo, slug) ?? trashed(repo, slug) ?? trashed(folder.repos[0], slug)
+      if (candidate) return { key, found: { repo, candidate }, unread: false }
     }
     return { key: passed ?? written, found: null, unread: false }
   }
-  const trashed = (dir: string, slug: string): Candidate | null => {
+  const trashed = (repo: FeedbackRepo, slug: string): Candidate | null => {
+    const dir = join(trash, basename(repo.path))
     try {
       const names = readdirSync(dir)
         .filter((name) => name === `${slug}.md` || new RegExp(`^${slug}\\.md\\.(?:[2-9]|[1-9]\\d+)$`).test(name))
