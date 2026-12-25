@@ -217,6 +217,7 @@
 | `~/.cache/orch/heavy-slot/allowance.state` | 맥 공용 무거운 검사 대기열이 지금 동시에 돌려도 된다고 보는 무게 합과 마지막으로 늘린 시각이다. | [`slot-allowance.schema.ts`](../skills/orch/scripts/slot/slot-allowance.schema.ts) |
 | `~/.cache/orch/heavy-slot/queue.lock` | 맥 공용 무거운 검사 대기열의 등록, 자리 잡기, 반납을 한 번에 하나씩 하게 하는 잠금이다. | [`slot-lock.schema.ts`](../skills/orch/scripts/slot/slot-lock.schema.ts) |
 | `~/.cache/orch/limit-cleared.json` | `orch worker limit-clear <제공자>` 를 부른 마지막 시각이라, 풀리는 시각을 모르는 Codex 크레딧 소진 가운데 이 시각까지의 기록을 새 띄우기가 풀린 것으로 본다. | [`limit-cleared.schema.ts`](../skills/orch/scripts/lib/worker/limit-cleared.schema.ts) |
+| `~/.cache/orch/main-stuck.json` | 메인 세션이 허락 화면에서 멈췄다고 알린 곳을 적어 같은 멈춤을 다시 알리지 않게 한다. | [`main-stuck.schema.ts`](../skills/orch/scripts/loop/steps/main-stuck.schema.ts) |
 | `~/.cache/orch/model-watch.json` | 루프가 하루 한 번 읽은 Codex 모델 목록과 새 모델, 모델 표의 낡은 행을 저장소마다 어디까지 알렸는지 적는다. | [`model-watch.schema.ts`](../skills/orch/scripts/loop/model-watch.schema.ts) |
 | `~/.cache/orch/orphan-repos.json` | 루프가 꺼진 다른 저장소의 주인 없는 것을 대신 볼 때 저장소마다 마지막으로 본 시각을 적어 오래 못 본 순서로 보게 한다. | [`orphan-repos.schema.ts`](../skills/orch/scripts/lib/cleanup/orphan-repos.schema.ts) |
 | `~/.cache/orch/orphan-repos.lock` | 루프가 꺼진 다른 저장소를 대신 보는 루프를 머신에 하나로 두는 잠금이다. | [`orphan-repos-lock.schema.ts`](../skills/orch/scripts/lib/cleanup/orphan-repos-lock.schema.ts) |
