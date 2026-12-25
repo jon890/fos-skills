@@ -140,6 +140,85 @@ test("캐시 분류는 읽기만 허용하고 환경 변수로 TTL 과 끄기를
   delete process.env.ORCH_GH_CACHE_TTL_SECONDS
 })
 
+// GraphQL 질의 글로 읽기인지 가린다. 이름은 headsQuery 와 같은 꼴로 넣는다
+const graphqlArgs = (query: string) => ["api", "graphql", "-f", `query=${query}`]
+const headNamed = (name: string) => `query { repository(owner: "o", name: "r") { h0: pullRequests(headRefName: ${JSON.stringify(name)}) { nodes { number } } } }`
+
+const MUTATION_ONLY_IN_STRINGS = [
+  headNamed("fix/mutation-x"),
+  headNamed("mutation"),
+  headNamed('a"mutation"b'),
+  headNamed("a\\mutation"),
+  headNamed('mutation\\"'),
+  headNamed("mutation\\"),
+  headNamed("a#mutation"),
+  'query { a(b: "", c: "mutation") }',
+  'query { a(b: """mutation\n"mutation" # mutation""") }',
+  'query { a(b: """x \\""" mutation""") }',
+  'query { a(b: """""", c: "mutation") }',
+  'query { a } # 따옴표 하나 " 가 든 주석\n query B { b(c: "mutation") }',
+]
+
+const MAYBE_MUTATION = [
+  "mutation { x }",
+  "query A { a } mutation B { x }",
+  'query A { a(b: "x") } mutation B { x(c: "y") }',
+  'query A { a(b: "\\"") } mutation B { x(c: "\\"") }',
+  'query A { a(b: "\\\\") } mutation B { x(c: "\\\\") }',
+  'query A { a(b: "") } mutation B { x(c: "") }',
+  'query A { a(b: "#") } mutation B { x }',
+  // 주석 안의 따옴표가 다음 줄의 mutation 을 문자열로 가리지 않는다
+  'query A { a } # "\nmutation B { x } # "',
+  'query A { a } # """\rmutation B { x } # """',
+  'query A { a(b: """x""") } mutation B { x(c: """y""") }',
+  'query A { a(b: """x \\""" y""") } mutation B { x(c: """z""") }',
+  'query A { a(b: """""") } mutation B { x(c: """""") }',
+  // 확실하지 않으면 쓰기로 본다: 주석의 낱말, 닫히지 않은 문자열, 줄이 바뀐 문자열
+  "query { a } # mutation",
+  'query { a(b: "mutation) }',
+  'query { a(b: "x',
+  'query { a(b: """mutation \\""") }',
+  'query { a(b: "x\nmutation") }',
+]
+
+test("GraphQL 문자열 값 안의 mutation 은 세지 않고, 밖에 있거나 확실하지 않으면 쓰기로 본다", (t) => {
+  const saved = { ORCH_GH_CACHE: process.env.ORCH_GH_CACHE, ORCH_GH_CACHE_TTL_SECONDS: process.env.ORCH_GH_CACHE_TTL_SECONDS }
+  t.after(() => {
+    for (const [key, value] of Object.entries(saved)) {
+      if (value === undefined) delete process.env[key]
+      else process.env[key] = value
+    }
+  })
+  process.env.ORCH_GH_CACHE = "1"
+  delete process.env.ORCH_GH_CACHE_TTL_SECONDS
+  for (const query of MUTATION_ONLY_IN_STRINGS) assert.equal(readTtl(graphqlArgs(query)), 60, query)
+  for (const query of MAYBE_MUTATION) assert.equal(readTtl(graphqlArgs(query)), 0, query)
+})
+
+test("이름에 mutation 이 든 질의는 저장소 캐시를 비우지 않고, 진짜 mutation 은 비운다", (t) => {
+  const repo = mkdtempSync(join(tmpdir(), "gh-mutation-"))
+  const saved = { ORCH_DIR: process.env.ORCH_DIR, ORCH_GH_CACHE: process.env.ORCH_GH_CACHE, ORCH_GH_CACHE_TTL_SECONDS: process.env.ORCH_GH_CACHE_TTL_SECONDS }
+  t.after(() => {
+    rmSync(repo, { recursive: true, force: true })
+    for (const [key, value] of Object.entries(saved)) {
+      if (value === undefined) delete process.env[key]
+      else process.env[key] = value
+    }
+  })
+  process.env.ORCH_DIR = join(repo, ".orch")
+  process.env.ORCH_GH_CACHE = "1"
+  delete process.env.ORCH_GH_CACHE_TTL_SECONDS
+  let calls = 0
+  const run = (args: string[]) => budgetGh(args, repo, "same", () => ({ code: 0, stdout: String(++calls), stderr: "", timedOut: false })).stdout
+  const show = () => run(["pr", "view", "7"])
+  assert.equal(show(), "1")
+  assert.equal(run(graphqlArgs(headNamed("fix/mutation-x"))), "2")
+  assert.equal(show(), "1", "읽기는 다른 조회의 캐시를 비우지 않는다")
+  assert.equal(run(graphqlArgs(headNamed("fix/mutation-x"))), "2", "같은 질의는 캐시로 답한다")
+  assert.equal(run(graphqlArgs('query A { a(b: "x") } mutation B { x(c: "y") }')), "3")
+  assert.equal(show(), "4", "쓰기 뒤에는 다시 읽는다")
+})
+
 test("적중, 만료, 쓰기 뒤 무효화, 실패 재시도와 일별 기록", (t) => {
   const repo = mkdtempSync(join(tmpdir(), "gh-budget-"))
   t.after(() => {

@@ -38,6 +38,16 @@ const READ_COMMANDS = new Set(["pr view", "pr list", "pr checks", "run list", "r
 // GitHub 의 상태를 바꾸지 않지만 결과를 캐시하지 않는 명령. 쓰기로 세지 않아 저장소 gh 캐시를 비우지 않는다(lib/records/test-times.ts 의 artifact 내려받기)
 const UNCACHED_READS = new Set(["run download"])
 
+// GraphQL 의 주석, 여러 줄 문자열, 문자열. 여러 줄 문자열은 `\"""` 만 탈출로 보고, 문자열은 줄을 넘지 못한다
+const GRAPHQL_TOKENS = /#[^\n\r]*|"""(?:\\"""|(?!\\?""")[\s\S])*"""|"(?!"")(?:\\.|[^"\\\n\r])*"/g
+
+// 질의 글에 mutation 이 들었을 수 있는가. 브랜치 이름처럼 문자열 값 안에 있는 낱말은 세지 않는다.
+// 확실하지 않으면 쓰기로 본다. 주석의 낱말은 그대로 세고, 닫히지 않은 따옴표가 남으면 어디까지가 문자열인지 몰라 쓰기로 본다
+function mayMutate(query: string): boolean {
+  const rest = query.replace(GRAPHQL_TOKENS, (token) => (token.startsWith("#") ? token.replaceAll('"', " ") : " "))
+  return /"|\bmutation\b/.test(rest)
+}
+
 // 기본 TTL(초). 다른 도구가 바꾼 값은 이 시간이 지난 뒤 보인다. 머지 판정에 쓰는 조회는 이 캐시를 쓰지 않거나 짧게만 쓴다(lib/github/gh.ts).
 //   60      표시와 목록 조회(pr view, pr list, pr checks, run list, run view), REST GET, GraphQL query, 종료 PR 이 없는 기록 조회
 //   300     repo view, 브랜치 규칙 GET. 드물게 바뀐다
@@ -74,7 +84,7 @@ function defaultTtl(args: string[], result?: RunResult, prHistory = true): numbe
     if (graphql) {
       // query 파일, stdin, 축약 query, mutation 여부를 확신할 수 없으면 실행한다.
       const fields = args.filter((arg) => arg.startsWith("query="))
-      if (fields.length !== 1 || !/^query=\s*(query\b|\{)/.test(fields[0]) || /\bmutation\b/.test(fields[0])) return 0
+      if (fields.length !== 1 || !/^query=\s*(query\b|\{)/.test(fields[0]) || mayMutate(fields[0])) return 0
       if (method && method !== "POST" && method !== "GET") return 0
     } else if ((method && method !== "GET") || (!method && query !== undefined) || args.includes("--input")) return 0
     if (args.some((arg) => arg.includes("/rules/branches/"))) seconds = 300
