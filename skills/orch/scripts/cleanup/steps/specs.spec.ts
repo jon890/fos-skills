@@ -68,10 +68,11 @@ describe("지시서의 브랜치를 묶어 묻기", () => {
     has(out, "spec-6.md: 브랜치 open-6 에 열린 PR 이 있다")
   }
 
-  test("워크트리 없는 지시서가 여럿이어도 GitHub 를 한 번만 부른다", async () => {
+  test("워크트리 없는 지시서가 여럿이어도 PR 은 한 번에 조회한다", async () => {
     six()
     judged(await sweep())
-    assert.deepEqual([sweepCalls(BATCH).length, sweepCalls(ONE).length], [1, 0], calls())
+    // 저장소 주소(repos.info)는 묶음 조회에 필요해 실행마다 한 번 읽는다
+    assert.deepEqual([sweepCalls(BATCH).length, sweepCalls(ONE).length, sweepCalls("repos.info").length], [1, 0, 1], calls())
   })
 
   test("묶음 조회가 실패하면 이름마다 읽고 판정은 같다", async () => {
