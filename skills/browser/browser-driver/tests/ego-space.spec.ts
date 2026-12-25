@@ -344,6 +344,15 @@ describe("pages 와 reset", () => {
     assert.ok(lines.at(-3)!.startsWith('공간 47 는 닫지 않았다: "작업" 은 다른 프로필(Profile 2)의 공간이다.'), done.stderr)
   })
 
+  test("reset 이 같은 프로필에 남긴 이름이 같은 공간도 알린다", (t) => {
+    // 사용자가 제어권을 가져간 동안 open 이 `작업 #2` 를 만들고, 그 뒤 제어권이 돌아온 경우다
+    const spaces = [space("작업", { id: 3 }), space("작업 #2", { id: 4 }), space("작업 #3", { id: 5, ownership: "user" }), space("작업 #2 후속", { id: 6 })]
+    const { done } = exec(t, ["reset"], { BROWSER_EGO_SPACE: "작업" }, spaces)
+    assert.deepEqual([done.code, done.stdout], [0, "3:p1\tabout:blank\n"])
+    const lines = done.stderr.trimEnd().split("\n")
+    assert.deepEqual(lines.slice(1), ['공간 4 는 닫지 않았다: "작업 #2" 은 이름이 같은 다른 공간이다. 이 작업이 연 것이면 reset --space-id 4 로 닫는다', "reset 대상 공간: 3", "공간 3 를 닫았다"])
+  })
+
   test("pages 와 reset 은 관계없는 공간을 만들거나 쓰지 않는다", (t) => {
     const spaces = [space("browser-driver/Default"), space("작업", { ownership: "user" })]
     for (const cmd of ["pages", "reset"]) {

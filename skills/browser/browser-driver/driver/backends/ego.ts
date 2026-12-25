@@ -317,13 +317,14 @@ export class EgoBackend extends Backend {
         ;[want, source] = resolveProfile()
       }
       eprint(`reset 대상 프로필: ${pyTruthy(want) ? pyStrOf(want) : "(ego 의 기본 프로필)"} — ${source || "아무 호출자도 정하지 않았다"}`)
+      // 닫는 것은 공간 하나다. 사용자가 제어권을 가져갔다 돌려주면 같은 프로필에도 `작업` 과 `작업 #2` 가 함께 남는다.
       // 프로필은 open 과 reset 이 따로 해석한다. open 에만 용도를 준 공간은 여기서 잡히지 않으므로 남았다고 알린다.
       // 프로필을 인자로 준 호출은 환경변수를 바꿔도 같은 프로필에서 돌므로 공간 id 로 닫는 길을 알린다
       pick =
         "let refused = null;\n" +
         this.spaceJs(want, false) +
-        "const others = spaces.filter((s) => s.ownership === 'agent' && s.profileId && s.profileId !== prof.id\n" +
-        "  && (s.name === base || numbered(s.name))).map((s) => [s.id, s.name, s.profileId]);\n"
+        "const others = spaces.filter((s) => s.ownership === 'agent' && s.profileId && !(mine && s.id === mine.id)\n" +
+        "  && (s.name === base || numbered(s.name))).map((s) => [s.id, s.name, s.profileId === prof.id ? null : s.profileId]);\n"
     } else {
       // id 로 고르면 이름과 프로필 해석을 거치지 않는다. 사용자가 제어권을 가져간 공간과
       // 기본 공간은 닫지 않는다. 판정은 이 id 의 공간 하나를 보고 그 결과를 돌려준다.
@@ -365,7 +366,8 @@ export class EgoBackend extends Backend {
     const res = result.get("res") as Map<string, any> | null
     const noteOthers = () => {
       for (const [id, name, owner] of (result.get("others") ?? []) as [unknown, string, unknown][]) {
-        eprint(`공간 ${pyStrOf(id)} 는 닫지 않았다: "${name}" 은 다른 프로필(${pyStrOf(owner)})의 공간이다. 이 작업이 연 것이면 reset --space-id ${pyStrOf(id)} 로 닫는다`)
+        const why = owner === null ? "이름이 같은 다른 공간" : `다른 프로필(${pyStrOf(owner)})의 공간`
+        eprint(`공간 ${pyStrOf(id)} 는 닫지 않았다: "${name}" 은 ${why}이다. 이 작업이 연 것이면 reset --space-id ${pyStrOf(id)} 로 닫는다`)
       }
     }
     if (res === null) {
@@ -373,7 +375,7 @@ export class EgoBackend extends Backend {
       noteOthers()
       return null
     }
-    // 마지막 줄은 이 공간을 닫았는지 남겼는지다(help 의 계약). 다른 프로필 안내는 그 앞에 낸다
+    // 마지막 줄은 이 공간을 닫았는지 남겼는지다(help 의 계약). 남은 다른 공간의 안내는 그 앞에 낸다
     noteOthers()
     const space = pyStrOf(result.get("space"))
     eprint(`reset 대상 공간: ${space}`)
