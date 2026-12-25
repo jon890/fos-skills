@@ -260,10 +260,31 @@ export function collectFeedback(repos = feedbackRepos(), trash = feedbackTrash()
       if (unread.has(key) || unreadRepos.has(folder.repo.name)) return { key, found: null, unread: true }
       const repo = [folder.repo, ...folder.repos].find((row) => row.name === name)!
       // 휴지통은 등록 경로의 폴더 이름으로 나뉜다. 마지막은 한 폴더를 두 번 읽던 때의 notify 가 옮긴 자리다
-      const candidate = bySlug.get(key)?.candidate ?? trashed(folder.repo, slug) ?? trashed(repo, slug) ?? trashed(folder.repos[0], slug)
-      if (candidate) return { key, found: { repo, candidate }, unread: false, folder }
+      const live = bySlug.get(key)?.candidate
+      if (live) return { key, found: { repo, candidate: live }, unread: false, folder }
+      const records = [folder.repo, repo, folder.repos[0]].flatMap((row) => {
+        const candidate = trashed(row, slug)
+        return candidate ? [{ candidate, shared: sharedTrash(folder, row) }] : []
+      })
+      const own = records.find((record) => !record.shared)
+      if (own) return { key, found: { repo, candidate: own.candidate }, unread: false, folder }
+      // 어느 저장소의 기록인지 모르면 남의 결과를 알리지도, 대표가 없다고 기각하지도 않는다.
+      // 읽지 못한 대표처럼 여기서 멈춘다. 다음 폴더로 넘어가면 이름만 같은 다른 후보의 결과를 알릴 수 있다
+      if (records.length) return { key, found: null, unread: true }
     }
     return { key: passed ?? written, found: null, unread: false }
+  }
+  // 휴지통의 폴더 이름만으로는 어느 저장소의 기록인지 모른다. 등록된 다른 저장소도 같은 이름으로 옮길 수 있으면 true 다.
+  // 정리와 doctor 는 git 루트의 이름으로, notify 는 남긴 저장소의 이름으로 옮긴다. 루트를 나중에 등록했거나
+  // 한 폴더를 두 번 읽던 때에 옮긴 기록은 먼저 등록된 이름에 있다. 하위 폴더나 워크트리의 이름을 찾을 때는 등록된 이름을 모두 본다
+  const sharedTrash = (folder: FeedbackFolder, repo: FeedbackRepo): boolean => {
+    const name = basename(repo.path)
+    const isRoot = real(repo.path) === mainCheckout(repo.path)
+    return folders.some((other) => {
+      if (other === folder) return false
+      const registered = isRoot ? [other.repo, other.repos[0]] : other.repos
+      return registered.some((row) => basename(row.path) === name) || other.repos.some((row) => basename(mainCheckout(row.path)) === name)
+    })
   }
   const trashed = (repo: FeedbackRepo, slug: string): Candidate | null => {
     const dir = join(trash, basename(repo.path))
@@ -327,7 +348,7 @@ export function collectFeedback(repos = feedbackRepos(), trash = feedbackTrash()
     const representative = resolved?.found ?? null
     const source = representative ?? item
     if (resolved?.unread) {
-      rows.push({ ...base, group: "조회 실패", detail: `대표 후보 ${resolved.name}을 읽지 못했다` })
+      rows.push({ ...base, group: "조회 실패", detail: `대표 후보 ${resolved.name}을 읽지 못했거나, 휴지통 기록이 어느 저장소의 것인지 알 수 없다` })
       continue
     }
     if (duplicate && !representative) {

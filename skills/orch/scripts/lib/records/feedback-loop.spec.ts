@@ -1027,6 +1027,102 @@ test("먼저 등록된 하위 폴더의 이름으로 휴지통에 옮겨 둔 옛
   assert.deepEqual(outcome(collectFeedback(repos, trash).rows), [["sample", "dup", "보낼 알림", "1.1.0"]])
 })
 
+test("먼저 등록된 하위 폴더와 폴더 이름이 같은 다른 저장소가 있으면 그 휴지통 기록으로 알리거나 기각하지 않고 조회 실패로 남긴다", () => {
+  const { repos, trash, trashAs } = webTwins()
+  trashAs("web", "gone", "기각(다른 저장소의 이유)")
+  candidate(local, "dup", "기각(중복: gone)", "core 스킬")
+  const [fos, sample, sub, web] = repos
+  sub.name = "sample-web"
+  assert.deepEqual(outcome(collectFeedback([fos, sub, sample, web], trash).rows), [["sample", "dup", "조회 실패", undefined]])
+  assert.deepEqual(outcome(collectFeedback([fos, sub, web], trash).rows), [["sample-web", "dup", "조회 실패", undefined]], "git 루트가 등록되지 않아도 같다")
+})
+
+test("대표를 하위 폴더로 등록한 이름으로 적었어도 폴더 이름만 같은 다른 저장소의 휴지통 기록으로 알리지 않는다", () => {
+  const { repos, trash, trashAs } = webTwins()
+  repos[2].name = "sample-web"
+  trashAs("web", "gone", "기각(다른 저장소의 이유)")
+  candidate(local, "dup", "기각(중복: sample-web/gone)", "core 스킬")
+  assert.deepEqual(outcome(collectFeedback(repos, trash).rows), [["sample", "dup", "조회 실패", undefined]])
+})
+
+test("다른 저장소가 하위 폴더로만 등록됐어도 그 git 루트의 폴더 이름으로 옮긴 휴지통 기록으로 알리지 않는다", () => {
+  const { web, repos, trash, trashAs } = webTwins()
+  trashAs("web", "gone", "기각(다른 저장소의 이유)")
+  candidate(local, "dup", "기각(중복: gone)", "core 스킬")
+  const [fos, sample, sub] = repos
+  const other = { name: "web-api", path: subfolder(web, "api") }
+  assert.deepEqual(outcome(collectFeedback([fos, sub, sample, other], trash).rows), [["sample", "dup", "조회 실패", undefined]])
+})
+
+test("git 루트의 폴더 이름이 같은 두 저장소는 휴지통 기록이 누구 것인지 몰라 조회 실패로 남긴다", () => {
+  const { web, trash, trashAs } = webTwins()
+  const twin = join(root, "b", "web")
+  mkdirSync(twin, { recursive: true })
+  git(twin, "init", "-q", "-b", "main")
+  trashAs("web", "gone", "기각(다른 저장소의 이유)")
+  candidate(twin, "dup", "기각(중복: gone)", "core 스킬")
+  const repos = [
+    { name: "fos-skills", path: core },
+    { name: "web", path: web },
+    { name: "web-b", path: twin },
+  ]
+  assert.deepEqual(outcome(collectFeedback(repos, trash).rows), [["web-b", "dup", "조회 실패", undefined]])
+})
+
+test("다른 저장소가 같은 이름의 하위 폴더로만 등록됐으면 git 루트의 휴지통 기록도 조회 실패로 남긴다", () => {
+  const { web, repos, trash, trashAs } = webTwins()
+  trashAs("web", "gone", "기각(다른 저장소의 이유)")
+  candidate(web, "dup", "기각(중복: gone)", "core 스킬")
+  const [fos, , sub, root] = repos
+  sub.name = "sample-web"
+  assert.deepEqual(outcome(collectFeedback([fos, sub, root], trash).rows), [["web", "dup", "조회 실패", undefined]])
+})
+
+test("다른 저장소가 하위 폴더 뒤에 루트까지 등록했어도 하위 폴더 이름으로 옮긴 기록을 git 루트의 것으로 알리지 않는다", () => {
+  const { web, repos, trash, trashAs } = webTwins()
+  trashAs("web", "gone", "기각(다른 저장소의 이유)")
+  candidate(web, "dup", "기각(중복: gone)", "core 스킬")
+  const [fos, sample, sub, own] = repos
+  sub.name = "sample-web"
+  assert.deepEqual(outcome(collectFeedback([fos, sub, sample, own], trash).rows), [["web", "dup", "조회 실패", undefined]])
+})
+
+test("주인을 모르는 휴지통 기록을 만나면 이름이 같은 다음 저장소의 후보로 넘어가지 않고 조회 실패로 남긴다", () => {
+  const { repos, trash, trashAs } = webTwins()
+  const beta = join(root, "beta")
+  mkdirSync(beta)
+  git(beta, "init", "-q", "-b", "main")
+  trashAs("web", "rep", "기각(이유)")
+  candidate(beta, "rep", "채택 #4", "core 스킬")
+  candidate(core, "dup", "기각(중복: web/rep)", "core 스킬")
+  const [fos, sample, sub] = repos
+  const rows = collectFeedback([fos, sample, sub, { name: "beta", path: beta }, { name: "web", path: subfolder(beta, "web") }], trash).rows
+  assert.deepEqual(outcome(rows.filter((row) => row.candidate.slug === "dup")), [["fos-skills", "dup", "조회 실패", undefined]])
+})
+
+test("폴더 이름이 겹쳐도 휴지통에 그 대표의 기록이 없으면 대표가 없다고 알린다", () => {
+  const { repos, trash } = webTwins()
+  const [fos, sample, sub, web] = repos
+  sub.name = "sample-web"
+  candidate(local, "dup", "기각(중복: gone)", "core 스킬")
+  assert.deepEqual(outcome(collectFeedback([fos, sub, sample, web], trash).rows), [["sample", "dup", "보낼 알림", "기각(대표 없음: gone)"]])
+})
+
+test("워크트리가 먼저 등록돼 그 폴더 이름으로 휴지통에 옮겨 둔 옛 대표도 찾는다", () => {
+  const { trash, trashAs } = webTwins()
+  const tree = join(root, "sample-fix")
+  git(local, "commit", "-q", "--allow-empty", "-m", "initial")
+  git(local, "worktree", "add", "-q", "-b", "fix", tree)
+  trashAs("sample-fix", "gone", "반영됨 #2 (1.1.0)")
+  candidate(local, "dup", "기각(중복: gone)", "core 스킬")
+  const repos = [
+    { name: "fos-skills", path: core },
+    { name: "fix", path: tree },
+    { name: "sample", path: local },
+  ]
+  assert.deepEqual(outcome(collectFeedback(repos, trash).rows), [["sample", "dup", "보낼 알림", "1.1.0"]])
+})
+
 test("ORCH_DIR 이 절대경로라 저장소들이 후보 폴더를 함께 써도 대표의 PR 은 적힌 이름의 저장소에서 조회한다", () => {
   const before = process.env.ORCH_DIR
   process.env.ORCH_DIR = join(root, "draft", ".orch")
