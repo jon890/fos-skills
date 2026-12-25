@@ -211,6 +211,7 @@ describe("ciState", () => {
       fake.setRules(RULES)
     })
     const repo = mkdtempSync(join(dir, "snapshot-ttl-"))
+    mkdirSync(join(repo, ".orch"))
     const set = (status: string, conclusion: string | null) => fake.setRules([{ stdout: JSON.stringify({ headRefOid: "head", statusCheckRollup: [run("test", conclusion, status)] }) }])
     const read = () => checkSnapshot(repo, "7", "head")
     set("IN_PROGRESS", null)
@@ -245,6 +246,7 @@ describe("ciState", () => {
       fake.setRules(RULES)
     })
     const repo = mkdtempSync(join(dir, "snapshot-missing-"))
+    mkdirSync(join(repo, ".orch"))
     const set = (statusCheckRollup: unknown[]) => fake.setRules([{ stdout: JSON.stringify({ headRefOid: "head", statusCheckRollup }) }])
     const completed = run("test", "SUCCESS")
     const incomplete = [completed]
@@ -273,6 +275,7 @@ describe("ciState", () => {
       fake.setRules(RULES)
     })
     const repo = mkdtempSync(join(dir, "snapshots-"))
+    mkdirSync(join(repo, ".orch"))
     const set = (head: string, conclusion: string) => fake.setRules([{ args: ["pr", "view"], stdout: JSON.stringify({ headRefOid: head, statusCheckRollup: [run("test", conclusion)] }) }])
     set("old", "FAILURE")
     const old = checkSnapshot(repo, "7", "old")
