@@ -239,7 +239,7 @@ lib 는 조건을 더하거나 빼지 않고 표를 따로 돌지 않는다. 호
 | 7 | 13 | `review` | 리뷰 설정이 없다(`review-config`) | merge | light, 루프만 |
 | 8 | 3 | `threads` | 미해결 리뷰 스레드가 있다 | ready | light |
 | 9 | 5 | `review` | 지금 HEAD 에 인정할 리뷰가 없다. 큐가 읽지 않은 커밋으로 보류한 PR 이면 `review-unread` 다 | ready. Draft PR 이면 merge | light |
-| 10 | 7 | `migration` | 마이그레이션 번호가 base 의 번호 이하다 | ready | light. 루프는 묻지 않는다(DECISION5) |
+| 10 | 7 | `migration` | 마이그레이션 번호가 base 의 번호 이하다. `migrations.out_of_order` 가 `true` 면 base 에 같은 번호가 있다 | ready | light. 루프는 묻지 않는다(DECISION5) |
 | 11 | 4 | `conflict`, `mergeable` | base 와 충돌하거나, 충돌하는지 알 수 없다 | ready | full |
 | 12 | 6 | `evidence` | 통합 테스트 기록이 없거나 맞지 않는다 | ready | full |
 | 13 | 8 | `private` | 비공개 낱말이 있다 | ready | full |
