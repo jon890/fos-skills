@@ -42,6 +42,8 @@ import type { BranchRecord, VerificationHold } from "../../core/verification.ts"
 import type { Assignee, VerificationEvent } from "../../core/verifications.schema.ts"
 import { cloudRecords, surePr } from "../../lib/cloud/records.ts"
 import type { CloudRecord } from "../../lib/cloud/records.ts"
+import { cloudMark } from "../../lib/cloud/prompt.ts"
+import { surePrOf } from "../../lib/cloud/track.ts"
 import { findMain } from "../../lib/coordinator/main-coordinator.ts"
 import { realPath } from "../../lib/fs.ts"
 import { sendNotice } from "../../lib/coordinator/run-notice.ts"
@@ -181,23 +183,32 @@ function verifiedPull(spec: string | null | undefined, open: readonly Open[], pr
 }
 
 // 클라우드 세션이 지시서와 다른 이름의 브랜치로 연 PR 에 옮겨 적을 검증. 띄울 때의 등록은 지시서의 브랜치에 있어 이 PR 을 막지 못한다.
-// 지시서는 그 뒤에 지우거나 바꿔 썼을 수 있어 등록한 기록을 먼저 본다. 거기서 취소했으면 옮기지 않는다.
-// 막는 쪽이라 surePr 가 아닌 작업도 본다. 대신 다른 일의 브랜치면 작업 표시를 본문에 인용한 PR 로 보고 뺀다
-function renamedNeeds(ctx: StepContext, clouds: readonly CloudRecord[], { number, branch }: OwnPr, eventsOf: (branch: string) => Events): { path: string; reason: string }[] {
+// 지시서는 그 뒤에 지우거나 바꿔 썼을 수 있어 등록한 기록을 먼저 본다. 거기서 취소했으면 옮기지 않는다. 이미 머지한 앞 PR 의 요청이면 지금 지시서를 본다.
+// 막는 쪽이라 surePr 가 아닌 작업도 본다. works 는 이 PR 을 연 것으로 적힌, 지시서의 브랜치가 다른 작업이다
+function renamedNeeds(
+  ctx: StepContext,
+  works: readonly CloudRecord[],
+  clouds: readonly CloudRecord[],
+  pr: OwnPr,
+  eventsOf: (branch: string) => Events,
+  merged: (events: Events, before: number) => boolean,
+): { path: string; reason: string }[] {
   const { repo } = ctx
-  const works = clouds.filter((row) => row.pr === number && row.specBranch !== branch)
-  const needs = works.flatMap((work) => {
+  // 표시를 코드 블록 같은 곳에 인용한 PR 이 다른 일의 브랜치면 그 일의 PR 이다. 이 작업의 PR 이 확실하면 맥에서 이어받은 브랜치라도 막는다
+  const quoted = (work: CloudRecord) => work.prBy === "mark" && pr.body.includes(cloudMark(work.id)) && !surePrOf(work, [pr])
+  const others = () => clouds.some((row) => row.specBranch === pr.branch) || specTargets(repo, ctx.runs).targets.has(pr.branch) || allLaunches(repo).some((launch) => launch.branch === pr.branch)
+  return works.flatMap((work) => {
+    if (quoted(work) && others()) return []
     const path = realPath(work.spec)
     const events = eventsOf(work.specBranch)
     const asked = requestsOf(events, "spec", path).at(-1)
-    if (asked) return verificationState(events, asked.pr).status === "cancelled" ? [] : [{ path, reason: asked.reason }]
+    if (asked && !(asked.pr !== null && asked.pr !== pr.number && merged(events, asked.pr))) {
+      return verificationState(events, asked.pr).status === "cancelled" ? [] : [{ path, reason: asked.reason }]
+    }
     const text = specText(work.spec)
     const need = text === null ? null : verificationNeedOf(text)
     return need?.branch === work.specBranch ? [{ path, reason: need.reason }] : []
   })
-  if (needs.length === 0) return []
-  const others = clouds.some((row) => row.specBranch === branch) || specTargets(repo, ctx.runs).targets.has(branch) || allLaunches(repo).some((launch) => launch.branch === branch)
-  return others ? [] : needs
 }
 
 function supplement(
@@ -239,9 +250,19 @@ function supplement(
   for (const line of invalid) problems.add(`지시서 형식이 틀려 독립 검증 표시를 보지 못했다: ${line}`)
   if (unread.length > 0) throw new Error(`지시서를 읽지 못했다: ${unread.join("; ")}`)
   const kept = new Set<number>()
+  // 요청이 있던 앞 PR 이 머지됐는가. 열려 있으면 거짓이고, 읽지 못하면 던진다. GitHub 에 물은 답은 notices.merged 에 남겨 한 번만 묻는다
+  const merged = (events: Events, before: number): boolean => {
+    if (open.some((one) => one.number === before)) return false
+    if (lastMerge(events, before)?.step === "done") return true
+    const status = notices.merged.includes(before) ? "MERGED" : pullState(repo, before)
+    if (status === null) throw new Error(`앞 PR ${before} 이 머지됐는지 읽지 못했다`)
+    if (status === "MERGED") kept.add(before)
+    return status === "MERGED"
+  }
   for (const pr of mine) {
     const found: { path: string; reason: string }[] = specs.filter((one) => one.branch === pr.branch && (one.pr ?? pr.number) === pr.number)
-    guard(pr.branch, () => void found.push(...renamedNeeds(ctx, clouds, pr, eventsOf)))
+    const works = clouds.filter((row) => row.pr === pr.number && row.specBranch !== pr.branch)
+    if (works.length > 0) guard(pr.branch, () => void found.push(...renamedNeeds(ctx, works, clouds, pr, eventsOf, merged)))
     for (const spec of found) {
       const known = records.find(({ branch }) => branch === pr.branch)
       if (known && requestsOf(known.events, "spec", spec.path).some((event) => event.pr === pr.number)) continue
@@ -252,12 +273,7 @@ function supplement(
         const events = linked.events ?? []
         const before = requestsOf(events, "spec", spec.path).at(-1)?.pr
         if (before === null || before === pr.number) return
-        if (before !== undefined && !open.some((one) => one.number === before)) {
-          if (lastMerge(events, before)?.step === "done") return
-          const status = notices.merged.includes(before) ? "MERGED" : pullState(repo, before)
-          if (status === null) throw new Error(`앞 PR ${before} 이 머지됐는지 읽지 못했다`)
-          if (status === "MERGED") return void kept.add(before)
-        }
+        if (before !== undefined && merged(events, before)) return
         registerFrom(repo, { branch: pr.branch, pr: pr.number }, { source: "spec", key: spec.path, reason: spec.reason })
         log(`VERIFICATION-REGISTERED #${pr.number} 지시서 ${spec.path}`)
       })

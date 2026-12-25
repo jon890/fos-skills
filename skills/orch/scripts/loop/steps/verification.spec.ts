@@ -14,6 +14,7 @@ import { hasChoice, verificationHold, verificationState } from "../../core/verif
 import { parseVerification, renderVerification } from "../../core/verifications.schema.ts"
 import type { VerificationEvent } from "../../core/verifications.schema.ts"
 import type { CloudRecord } from "../../lib/cloud/records.ts"
+import { cloudMark } from "../../lib/cloud/prompt.ts"
 import { writeRecord } from "../../lib/distribution/handoff-records.ts"
 import { registerSpec } from "../../lib/verification/register.ts"
 import type { PrFacts } from "../../lib/github/port.ts"
@@ -357,7 +358,45 @@ describe("클라우드 지시서에 미리 적은 독립 검증 선택", () => {
     assert.equal(gone.held(), "verification-waiting")
   })
 
-  test("띄울 때 등록한 검증을 취소했거나, 다른 일의 브랜치에서 연 PR 이면 옮겨 막지 않는다", async (t) => {
+  // 작업 표시를 코드 블록에 인용한 본문. 표시 한 줄이 있어 prBy 는 mark 로 적힌다
+  const quoted = `예시\n\`\`\`\n${cloudMark("job0")}\n\`\`\`\n`
+
+  test("루프가 등록하기 전에 맥에서 이어받았어도, 그 작업이 연 PR 이면 필요를 적은 검증으로 막는다", async (t) => {
+    for (const [prBy, body] of [
+      ["mark", cloudMark("job0")],
+      ["mark", ""],
+      ["address", ""],
+      ["branch", `\`${cloudMark("job0")}\``],
+    ] as const) {
+      const w = await renamed(t, { prBy })
+      w.open = [own(1, { branch: "claude/renamed", body })]
+      w.write("specs/spec-mac.md", workSpec("claude/renamed", null))
+      w.launch({ dispatch: "ctx_mac", terminal: "term_mac", spec: join(w.repo, "specs/spec-mac.md"), branch: "claude/renamed" })
+      await w.tick()
+      assert.equal(w.held(), "verification-waiting", `${prBy} ${body}`)
+    }
+  })
+
+  test("같은 지시서로 머지한 앞 PR 의 요청은 옮기지 않고 지금 지시서의 칸을 따른다", async (t) => {
+    for (const [now, held] of [
+      [only, null],
+      [needed, "verification-waiting"],
+    ] as const) {
+      const w = await renamed(t)
+      w.put({ ...request(9), source: "spec", key: w.spec } as VerificationEvent, merge(9, "done"))
+      w.write("specs/spec-cloud.md", w.text(now))
+      await w.tick()
+      assert.equal(w.held(), held)
+    }
+  })
+
+  test("클라우드 작업과 상관없는 PR 은 인계 기록이 깨져도 자동 머지에서 빼지 않는다", async (t) => {
+    const w = cloud(t, only, { pr: 9 })
+    w.write(".orch/state/handoffs/ho-20261224000000-abcd.json", "{")
+    assert.equal((await w.tick()).gaps?.size, 0)
+  })
+
+  test("띄울 때 등록한 검증을 취소했거나, 표시를 인용한 다른 일의 PR 이면 옮겨 막지 않는다", async (t) => {
     const cancelled = await renamed(t)
     cancelled.put(...cancelled.events(), cancel(null))
     await cancelled.tick()
@@ -369,6 +408,7 @@ describe("클라우드 지시서에 미리 적은 독립 검증 선택", () => {
     const other = await renamed(t)
     other.records({ branch: "claude/renamed" }, { pr: null, prBy: undefined, branch: "claude/renamed", specBranch: "claude/renamed" })
     for (const w of [spec, launch, other]) {
+      w.open = [own(1, { branch: "claude/renamed", body: quoted })]
       await w.tick()
       assert.deepEqual(recordEvents(w.orch, "claude/renamed"), [])
     }
