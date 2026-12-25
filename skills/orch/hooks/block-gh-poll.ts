@@ -143,8 +143,8 @@ class Loop {
   }
 
   add(seconds: number): void {
-    const target = this.block ?? this
-    target.now += seconds
+    if (this.block) this.block.now += seconds
+    else this.now += seconds
   }
 
   unknown(): void {
@@ -269,7 +269,7 @@ function collect(command: string, outer: Loop | null, cwd: string, session: stri
       loop?.add(sleepSeconds(args))
       // 안쪽 반복문이 몇 바퀴 도는지 몰라 바깥 반복문의 간격은 알 수 없다
       for (let up = loop?.outer; up; up = up.outer) up.unknown()
-    } else if (basename(program) === "gh") {
+    } else if (/(?:^|\/)gh$/.test(program)) {
       const asked = askedBy(args)
       if (!asked) continue
       if (asked.watch !== null) polls.push({ name: asked.name, seconds: asked.watch, dir: state.dir })
