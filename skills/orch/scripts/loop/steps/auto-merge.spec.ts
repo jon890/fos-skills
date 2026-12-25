@@ -375,7 +375,7 @@ describe("도는 큐에 넘기기", () => {
     w.record({ ...w.state(), joins: [handed(w)] })
     w.ps = [w.line(7) + w.line(20)]
     await w.tick()
-    assert.deepEqual(w.queued(), [["join 7", "3"]])
+    assert.deepEqual([w.queued(), w.kinds("AUTO-MERGE-END")], [[["join 7", "3"]], []])
     assert.deepEqual(
       w.state().joins.map(({ pr }) => pr),
       [2, 3],
@@ -428,15 +428,34 @@ describe("도는 큐에 넘기기", () => {
     }
   })
 
-  test("끝을 알리지 못한 넘김은 남겨 다음 틱에 알린다", async (t) => {
+  test("끝을 알리지 못한 넘김은 다시 걸지 않은 채 남겨 다음 틱에 알린다", async (t) => {
     const w = joining(t, [])
-    w.record({ ...w.state(), joins: [handed(w)] })
+    w.record({ ...w.state(), tried: { [`2@${HEAD_B}`]: AT }, joins: [handed(w)] })
+    w.open = [own(2, { head: HEAD_B })]
     w.orca.fail = ["send"]
     await w.tick()
-    assert.equal(w.state().joins.length, 1)
+    assert.deepEqual([w.state().joins.length, w.state().tried, w.queued()], [1, { [`2@${HEAD_B}`]: AT }, []])
+    w.open = []
     w.orca.fail = []
     await w.tick()
     assert.deepEqual([w.kinds("AUTO-MERGE-END").length, w.state().joins], [1, []])
+  })
+
+  test("로그를 읽지 못하는 끝난 큐와 넘김도 한 번 알리고 기록을 비운다", async (t) => {
+    const w = joining(t, [])
+    const { queue } = w.state()
+    w.record({ queue: { ...queue!, log: "/none/q.log" }, joins: [handed(w, "", { log: "/none/j.log" })] })
+    w.ps = [""]
+    assert.equal((await w.tick()).error, null)
+    await w.tick()
+    assert.deepEqual(
+      w.notices.map(({ kind, pr, text }) => [kind, pr, text]),
+      [
+        ["AUTO-MERGE-END", 2, "로그 없음 log=/none/j.log"],
+        ["AUTO-MERGE-END", null, "로그 없음 log=/none/q.log"],
+      ],
+    )
+    assert.deepEqual([w.state().queue, w.state().joins], [null, []])
   })
 
   test("머지하지 못한 넘김은 그 넘김이 적은 tried 만 지운다", async (t) => {
@@ -599,4 +618,59 @@ describe("마이그레이션", () => {
     assert.deepEqual([Object.keys(blocked), blocked[2].head, blocked[2].since > AT], [["2"], HEAD, true])
     assert.deepEqual([w.kinds("MIGRATION-BLOCKED"), w.queued()], [[], [["1"]]])
   })
+})
+
+// 알리지 못한 것을 알렸다고 적으면 코디네이터가 끝내 모른다
+describe("알림을 보내지 못한 틱", () => {
+  const added = (label: string) => [{ path: `db/api/${label}__x.sql`, changeType: "ADDED" }] as never
+  const migrations = { migrations: { dirs: { api: "db/api" } } }
+  const base = (line: string) => (/ fetch /.test(line) ? ok() : / ls-tree /.test(line) ? ok("db/api/V2__a.sql\n") : undefined)
+  const cases: [string, (t: TestContext) => ReturnType<typeof step>][] = [
+    ["AUTO-MERGE", (t) => step(t, [own(1)])],
+    [
+      "AUTO-MERGE-LOCAL-WORK",
+      (t) => {
+        const w = step(t, [own(1)])
+        w.worktree("impl", "feat-1")
+        w.answerGit((line) => (/ status /.test(line) ? ok(" M src/a.ts\n") : undefined))
+        return w
+      },
+    ],
+    ["AUTO-MERGE-NO-REVIEW", (t) => step(t, [own(1)], { queue: { auto_merge: true, auto_review: { review_checks: ["review"] } } })],
+    [
+      "MIGRATION-CLASH",
+      (t) => {
+        const w = step(t, [own(1)], migrations)
+        w.github.state.prs[1].files = added("V2")
+        w.answerGit(base)
+        return w
+      },
+    ],
+    [
+      "MIGRATION-BLOCKED",
+      (t) => {
+        const w = step(t, [own(1)], migrations)
+        w.github.state.prs[1].files = added("V5")
+        w.github.state.prs[8] = { headRefName: "other", baseRefName: "main", state: "OPEN", files: added("V4") }
+        w.answerGit(base)
+        w.record({ blocked: { 1: { head: HEAD, since: AT, fired: false } } })
+        return w
+      },
+    ],
+  ]
+  for (const [kind, prepare] of cases)
+    test(`${kind} 를 보내지 못하면 다음 틱에 다시 보내고, 보낸 뒤에는 되풀이하지 않는다`, async (t) => {
+      const w = prepare(t)
+      w.orca.fail = ["send"]
+      await w.tick()
+      assert.equal(w.orca.calls.filter((name) => name === "send").length, 1)
+      w.orca.fail = []
+      w.ps = [kind === "AUTO-MERGE" ? w.line(80_000) : ""]
+      await w.tick()
+      await w.tick()
+      assert.deepEqual(
+        w.notices.map((notice) => notice.kind),
+        [kind],
+      )
+    })
 })

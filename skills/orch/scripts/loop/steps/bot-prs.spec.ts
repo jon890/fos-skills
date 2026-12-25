@@ -245,6 +245,20 @@ describe("읽지 않은 커밋으로 보류한 PR", () => {
     ]
   }
 
+  test("넣지 않는 이유를 알리지 못하면 다음 틱에 다시 알리고, 알린 뒤에는 되풀이하지 않는다", async (t) => {
+    const w = step(t, [botPr(1)])
+    w.hold(1)
+    w.github.state.rest["repos/o/r/pulls/1/commits?per_page=100"] = [
+      [{ sha: HEAD, author: WORKER, committer: WORKER, commit: { author: { name: "x", email: "x@example.com" } }, parents: [{ sha: OLD_HEAD }] }],
+    ]
+    w.orca.fail = ["send"]
+    await w.tick()
+    w.orca.fail = []
+    await w.tick()
+    await w.tick()
+    assert.deepEqual([w.kinds(), w.queues], [["BOT-PR-HELD"], []])
+  })
+
   for (const [name, broken] of [
     ["기준 브랜치를", /fetch -q origin \+?refs\/heads\/main/],
     ["PR 의 HEAD 를", /cat-file -e a+\^\{commit\}|fetch -q origin refs\/heads\/release-please--1/],
@@ -259,25 +273,30 @@ describe("읽지 않은 커밋으로 보류한 PR", () => {
       assert.deepEqual([w.said(), w.queues, w.state().unread[`1@${HEAD}`].mixed], [[], [], null])
     })
 
-  test("보류를 풀 수 있는지 보다가 예외가 나면 넣지 않고 오류로 알린다", async (t) => {
-    const w = step(t, [botPr(1)])
+  test("보류를 풀 수 있는지 보다가 예외가 나면 그 PR 만 넣지 않고 오류로 알린다", async (t) => {
+    const w = step(t, [botPr(1), botPr(2)])
     w.hold(1)
     w.github.onCall("repos.rest", 1, () => {
       throw new Error("가짜 예외")
     })
     assert.match(String(await w.tick()), /#1 의 보류를 풀 수 있는지 읽지 못했다: .*가짜 예외/)
-    assert.deepEqual([w.said(), w.queues], [[], []])
+    assert.deepEqual([w.kinds(), w.queued()], [["BOT-PR-QUEUED"], [["2~"]]])
   })
 })
 
 describe("예외와 기록", () => {
-  test("리뷰 조건을 읽다가 예외가 나면 넣지 않고 오류로 알린다", async (t) => {
-    const w = step(t, [botPr(1)], { auto_review: { ...REVIEW, skip_authors: ["release-bot"] } })
+  test("리뷰 조건을 읽다가 예외가 나면 그 PR 만 넣지 않고 오류로 알린다", async (t) => {
+    const w = step(t, [botPr(1), botPr(2)], { auto_review: { ...REVIEW, skip_authors: ["release-bot"] } })
+    w.github.state.prs[2] = {
+      author: { login: BOT, is_bot: true } as never,
+      headRefOid: HEAD,
+      statusCheckRollup: [{ __typename: "CheckRun", name: "test", status: "COMPLETED", conclusion: "SUCCESS" }] as never,
+    }
     w.github.onCall("pulls.view", 1, () => {
       throw new Error("가짜 예외")
     })
     assert.match(String(await w.tick()), /#1 의 리뷰 조건을 읽지 못했다: .*가짜 예외/)
-    assert.deepEqual([w.said(), w.queues], [[], []])
+    assert.deepEqual([w.kinds(), w.queued()], [["BOT-PR-QUEUED"], [["2~"]]])
   })
 
   test("기록을 쓰지 못하면 오류로 알린다", async (t) => {

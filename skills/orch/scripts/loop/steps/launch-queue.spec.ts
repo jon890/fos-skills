@@ -2154,6 +2154,39 @@ test("클라우드에서만 시작하는 항목은 한 틱에 알림을 되풀�
   assert.deepEqual(failed.events, ["LAUNCH-WAIT-FAILED lost"], "보내지 못한 결과는 다음 틱에 다시 보낸다")
 })
 
+test("30분 대기나 잃은 지시서를 알리지 못하면 다음 틱에 다시 알리고, 알린 뒤에는 되풀이하지 않는다", async () => {
+  orchConfig(cloudOn)
+  for (const [kind, over] of [
+    ["LAUNCH-WAIT-LONG", { registeredAt: Date.now() - WAIT_NOTICE_MS }],
+    ["LAUNCH-WAIT-SPEC", { cloudOnly: true }],
+  ] as [string, Partial<Wait>][]) {
+    await admitLaunch(repo, request("first"))
+    await edit(0, over)
+    const world = ordered()
+    world.unsent = kind
+    await assert.rejects(world.tick(), /메일 실패/)
+    world.unsent = ""
+    await world.tick()
+    await world.tick()
+    assert.deepEqual(world.events, [`${kind} first`, `${kind} first`])
+    await editLaunchWaits(repo, (rows) => void rows.splice(0))
+  }
+})
+
+test("증원 간격을 기다리는 사이 다른 실행이 가져간 항목은 띄우지 않는다", async () => {
+  await queued("first", "second")
+  const world = ordered(
+    {},
+    {
+      sleep: async () => {
+        await edit(0, claimed(true))
+      },
+    },
+  )
+  await world.tick()
+  assert.deepEqual([world.events, names()], [["first", "LAUNCH-WAIT-STARTED first"], ["second"]])
+})
+
 test("다른 실행이 띄우는 중인 클라우드 전용 항목은 지시서가 없어도 지시서를 잃었다고 알리지 않는다", async () => {
   orchConfig(cloudOn)
   await admitLaunch(repo, request("first"))
