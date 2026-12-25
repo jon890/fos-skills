@@ -477,6 +477,50 @@ describe("여러 작업이 돌려 쓰는 compose 프로젝트", () => {
     assert.equal(blocker([]), null)
     assert.match(String(blocker([`${WT}/conf`])), /fos-local-h/)
   })
+
+  // 라벨은 d1 이고 붙은 컨테이너가 없는 볼륨. project 는 compose 가 붙인 프로젝트 라벨이다
+  const volume = (name: string, project?: string, size?: string): Vol => ({ name, labels: { "orch.dispatch": "d1", ...(project ? { "com.docker.compose.project": project } : {}) }, size })
+  const volumeRemoved = (calls: string[][]) => calls.filter((c) => c[0] === "volume" && c[1] === "rm").map((c) => c[2])
+
+  test("선언한 프로젝트의 볼륨은 붙은 컨테이너가 없어도 남겨 이름과 크기를 내고, 다른 프로젝트와 프로젝트를 모르는 볼륨은 지운다", () => {
+    // worktrees 를 주면 워크트리 삭제 직후, 비우면 매번 도는 정리의 회수다
+    for (const worktrees of [[WT], []]) {
+      const d1 = reclaimOf("d1", { volumes: ["fos-local_db", "fos-local_new", "fos-local-slot1_db", "plain"] }, WT)
+      const index = fakeIndex([d1])
+      const state: State = {
+        containers: [],
+        volumes: [volume("fos-local_db", "fos-local", "1.5MB"), volume("fos-local_new", "fos-local"), volume("fos-local-slot1_db", "fos-local-slot1", "1kB"), volume("plain")],
+      }
+      const { lines, calls } = run(state, { worktrees, reclaim: [d1], sharedProjects: ["fos-local"], updateIndex: index.update })
+      assert.deepEqual(volumeRemoved(calls), ["fos-local-slot1_db", "plain"])
+      assert.deepEqual(lines, [
+        "Docker 볼륨 남김 fos-local_db: compose 프로젝트 fos-local 는 config.json 의 docker.shared_projects 에 있다 (1.5MB)",
+        "Docker 볼륨 남김 fos-local_new: compose 프로젝트 fos-local 는 config.json 의 docker.shared_projects 에 있다 (크기를 알 수 없음)",
+        "Docker 볼륨 삭제 fos-local-slot1_db: 라벨 orch.dispatch=d1 가 붙었다",
+        "Docker 볼륨 삭제 plain: 라벨 orch.dispatch=d1 가 붙었다",
+        "Docker 회수 요약: 컨테이너 0 0B, 이미지 0 0B, 볼륨 2 1.0kB(일부 크기를 알 수 없음). VM 디스크 파일은 줄지 않는다",
+      ])
+    }
+  })
+
+  test("선언한 프로젝트의 볼륨은 미리 보기에서도 지울 것으로 내지 않는다", () => {
+    const { lines } = run({ containers: [], volumes: [volume("fos-local_db", "fos-local", "1.5MB")] }, { apply: false, reclaim: [reclaimOf("d1", undefined, WT)], sharedProjects: ["fos-local"] })
+    assert.deepEqual(lines, ["Docker 볼륨 남김 fos-local_db: compose 프로젝트 fos-local 는 config.json 의 docker.shared_projects 에 있다 (1.5MB)"])
+  })
+
+  test("선언해서 남긴 볼륨은 인덱스에서 빼, 다음 정리가 같은 볼륨을 다시 알리지 않는다", () => {
+    const state: State = { containers: [], volumes: [volume("fos-local_db", "fos-local", "1.5MB")] }
+    for (const first of [reclaimOf("d1", { volumes: ["fos-local_db"] }, WT), reclaimOf("d1", undefined, WT)]) {
+      const index = fakeIndex([first])
+      const kept = run(state, { worktrees: [], reclaim: [first], sharedProjects: ["fos-local"], updateIndex: index.update })
+      assert.equal(kept.lines.length, 1)
+      // 띄우기 기록까지 옮겨진 뒤의 정리다
+      const saved = index.store.get("d1") ?? null
+      assert.equal(saved, null)
+      const next = run(state, { worktrees: [], reclaim: reclaimCandidates("/repo", { indexes: saved ? [saved] : [], launches: [] }), sharedProjects: ["fos-local"], updateIndex: index.update })
+      assert.deepEqual([next.lines, next.calls], [[], []])
+    }
+  })
 })
 
 describe("라벨 회수", () => {

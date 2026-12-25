@@ -17,6 +17,9 @@
 //     컨테이너는 `orch.created` 가 그 dispatch 이거나, 인덱스에 ID 가 있고 `orch.dispatch` 가 그 dispatch 일 때 지운다.
 //     이미지는 인덱스에 ID 가 있고 `orch.dispatch` 가 그 dispatch 이며 남은 컨테이너가 쓰지 않을 때 지운다.
 //     볼륨은 `orch.dispatch` 가 그 dispatch 이고 남은 컨테이너가 마운트하지 않을 때 지운다. 빈 값 라벨은 어느 dispatch 와도 맞지 않는다.
+//     다만 볼륨의 `com.docker.compose.project` 가 `docker.shared_projects` 에 있으면 지우지 않고 이름과 크기를 낸다(사용자 결정 2026-12-25).
+//     공용 DB 를 잠시 내려 둔 사이 데이터가 사라지지 않게 하려는 것이다. 지울 일이 없으므로 인덱스에서 빼서, 인덱스만으로 찾은 dispatch 는 다음 정리가 다시 내지 않는다.
+//     그 라벨이 없는 볼륨(`docker volume create` 로 만든 것)은 어느 프로젝트가 쓰는지 몰라 다른 볼륨처럼 지운다
 //     이미지 라벨은 자식 컨테이너와 자식 이미지에 복사되므로 `orch.dispatch` 만으로는 컨테이너와 이미지를 지우지 않는다
 //   - containers 규칙: label 과 name 을 모두 채운 컨테이너다(준 것만 본다). name 정규식에 이름 붙은 묶음 `pid` 가 있으면
 //     그 PID 의 프로세스가 없을 때만 지운다. 없으면 멈춘 컨테이너만 지운다. 정규식은 이름 전체에 맞춘다
@@ -27,7 +30,7 @@
 // 귀속 없는 dangling 이미지와 볼륨. 전역 정리는 machine-cleanup 스킬이 맡는다.
 //
 // Docker 를 실행하지 못하거나 데몬이 응답하지 않으면 `Docker 정리 건너뜀: <이유>` 한 줄만 내고 돌아온다. 예외를 던지지 않는다.
-// 이때 생성 인덱스는 그대로 두어 다음 정리가 다시 회수한다. apply 일 때 지웠거나 이미 없는 자원만 인덱스에서 빼고,
+// 이때 생성 인덱스는 그대로 두어 다음 정리가 다시 회수한다. apply 일 때 지웠거나 이미 없거나 앞으로도 지우지 않을 자원만 인덱스에서 빼고,
 // 남길 것이 없고 워크트리도 없으면 인덱스 파일을 지운다.
 // 생성 인덱스는 지금 Docker 데몬(`docker info` 의 ID)이 만든 것만 회수한다. 데몬이 다르거나 ID 를 읽지 못하면 그 dispatch 를 건너뛰고 인덱스를 그대로 둔다.
 // 출력 줄은 아래다. dry-run(apply false)이면 `삭제` 대신 `지울 것` 이다.
@@ -35,7 +38,7 @@
 //   Docker 네트워크 삭제 <이름>: <근거>                    Docker 네트워크 남김 <이름>: <이유>
 //   Docker 이미지 삭제 <저장소>:<태그>: <근거>             Docker 이미지 남김 <저장소>:<태그>: <이유>        (규칙)
 //   Docker 이미지 삭제 <저장소>:<태그> (<id 12자>): <근거>  Docker 이미지 남김 <저장소>:<태그> (<id 12자>): <이유> (라벨)
-//   Docker 볼륨 삭제 <이름>: <근거>                        Docker 볼륨 남김 <이름>: <이유>
+//   Docker 볼륨 삭제 <이름>: <근거>                        Docker 볼륨 남김 <이름>: <이유>        (shared_projects 면 이유 뒤에 ` (<크기>)`)
 //   Docker 인덱스 남김 <dispatch>: <이유>
 //   라벨 없어 남김 <저장소>:<태그> (<id 12자>) <크기>
 //   Docker 회수 요약: 컨테이너 <개수> <크기>, 이미지 <개수> <크기>, 볼륨 <개수> <크기>. VM 디스크 파일은 줄지 않는다
@@ -120,6 +123,8 @@ export function worktreeContainers(containers: Container[], worktrees: string[])
   return out
 }
 
+const sharedReason = (project: string): string => `compose 프로젝트 ${project} 는 config.json 의 docker.shared_projects 에 있다`
+
 // 귀속된 컨테이너(owned) 가운데 여러 작업이 돌려 써서 남길 것의 ID 와 이유. trees 는 지운(지울) 워크트리다.
 // 먼저 만든 워크트리의 working_dir 표식이 바뀌지 않은 컨테이너에 그대로 남아, 귀속만으로는 지금 누가 쓰는지 알 수 없다
 export function keptContainers(containers: Container[], owned: Container[], trees: string[], shared: string[], gone: (path: string) => boolean): Map<string, string> {
@@ -133,7 +138,7 @@ export function keptContainers(containers: Container[], owned: Container[], tree
     const project = container.labels[PROJECT]
     if (!project) continue
     if (shared.includes(project)) {
-      out.set(container.id, `compose 프로젝트 ${project} 는 config.json 의 docker.shared_projects 에 있다`)
+      out.set(container.id, sharedReason(project))
       continue
     }
     const other = others.find((c) => c.labels[PROJECT] === project)
@@ -418,7 +423,7 @@ export type CleanupOptions = {
   rules?: DockerRules
   // 라벨 회수를 맡길 끝난 dispatch(finishedReclaims 의 결과)
   reclaim?: Reclaim[]
-  // 컨테이너와 네트워크를 지우지 않을 compose 프로젝트 이름(config.json 의 docker.shared_projects)
+  // 컨테이너, 네트워크, 이름 있는 볼륨을 지우지 않을 compose 프로젝트 이름(config.json 의 docker.shared_projects)
   sharedProjects?: string[]
   apply: boolean
   log: Log
@@ -739,6 +744,12 @@ function reclaimLabeled(runner: Runner, opts: CleanupOptions, reclaim: Reclaim[]
     if (user) {
       opts.log(`Docker 볼륨 남김 ${volume.name}: 컨테이너 ${user.name} 이 마운트한다`)
       ;(keepVolumes.get(d) ?? keepVolumes.set(d, new Set()).get(d)!).add(volume.name)
+      continue
+    }
+    const project = volume.labels[PROJECT]
+    if (project && opts.sharedProjects?.includes(project)) {
+      opts.log(`Docker 볼륨 남김 ${volume.name}: ${sharedReason(project)} (${sizeText([sizes.get(volume.name) ?? null])})`)
+      dropOf(d).add(volume.name)
       continue
     }
     if (opts.apply) {
