@@ -661,6 +661,31 @@ describe("changedAction", () => {
     assert.throws(() => parseArgs(["--changed-all"]), /--changed 와 함께/)
   })
 
+  test("실행 설정이 바뀌면 부하와 고른 수에 관계없이 대기열 없이 직접 관련 테스트와 영역 대표와 타입 검사를 돌고, 맡긴 것을 적는다", () => {
+    const reason = "실행 설정이 바뀌었다(package.json)"
+    const tests = Array.from({ length: CHANGED_TEST_LIMIT + 1 }, (_, i) => `t/${i}.spec.ts`)
+    for (const count of [5, tests.length]) {
+      const selection = sel({ full: true, reason, tests: tests.slice(0, count), directTests: ["t/1.spec.ts", "t/2.spec.ts"], quickTests: ["t/0.spec.ts", "t/2.spec.ts"], tsc: true })
+      const rest = count - 3
+      for (const load of [0, CHANGED_LOAD_PER_CPU]) {
+        const action = changedAction(selection, { list: false }, {}, load)
+        assert.equal(action.kind, "staged")
+        assert.deepEqual(action.targets, { node: ["t/0.spec.ts", "t/1.spec.ts", "t/2.spec.ts"], tsc: true, plugin: false })
+        assert.deepEqual(action.lines, [`골라 돌리기: ${reason}. 타입 검사, 직접 관련 테스트 2개, 그 밖의 영역 대표 테스트 1개를 돌린다. 나머지 테스트 ${rest}개는 CI 에 맡긴다`])
+      }
+      const plugin = changedAction({ ...selection, plugin: true }, { list: false }, {})
+      assert.equal(plugin.targets.plugin, false)
+      assert.match(plugin.lines[0], new RegExp(`나머지 테스트 ${rest}개와 플러그인 검사는 CI 에 맡긴다$`))
+      // --list 는 돌 것과 같은 목록이다
+      assert.deepEqual(changedAction(selection, { list: true }, {}).lines.slice(1), ["t/0.spec.ts", "t/1.spec.ts", "t/2.spec.ts", "tsc"])
+      // --changed-all 은 전처럼 전체를 대기열로 돈다
+      const all = changedAction(selection, { list: false, changedAll: true }, {}, CHANGED_LOAD_PER_CPU)
+      assert.equal(all.kind, "wrap")
+      assert.deepEqual(all.targets.node, selection.tests)
+      assert.match(all.lines[0], /전체를 돈다/)
+    }
+  })
+
   test("플러그인 검사가 들었거나 --local 을 주면 대기열을 거쳐도 원격 인스턴스로 보내지 않고 이 맥에서 돈다고 알린다", () => {
     const plugin = changedAction(sel({ plugin: true }), { list: false }, {})
     assert.equal(plugin.local, true)
