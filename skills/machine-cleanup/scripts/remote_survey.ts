@@ -225,30 +225,35 @@ export function configuredSection(cfg: Json): Omit<ConfiguredImages, "problems">
 
 export type BackupRule = { key: string; re: RegExp; keep: string }
 
-// 보관 규칙 문서의 `## SECTION` 절. body 는 제목으로 보이는 첫 줄 앞까지, under 는 그 뒤부터 확실한 다음 절의 제목 앞까지다.
-// 그 사이에 코드 블록이나 주석의 기호가 있으면 `#` 줄이 그 안의 글일 수 있어, 문서 끝까지 under 로 본다
-const HEADING = /^\s*(?:#|=+\s*$|-+\s*$)/
-const NEXT_SECTION = /^ {0,3}#{1,2}(?=[ \t\r]|$)/
-const LITERAL = /`{3}|~{3}|<!--|<pre/i
-function ruleSection(markdown: string, section: string): { body: string[]; under: string[] } {
+// 보관 규칙 문서의 `## SECTION` 절. body 는 제목으로 보이는 첫 줄 앞까지, under 는 그 뒤부터 다음 `#`, `##` 제목 앞까지다.
+// 코드 블록, HTML, 제목이 아닐 수 있는 `#` 줄이 있으면 절이 어디서 끝나는지 알 수 없다. 끝을 짐작하지 않고 problem 으로 막는다
+const HEADING = /^(?:#|\s*=+\s*$|\s*-+\s*$)/
+const NEXT_SECTION = /^#{1,2}(?=[ \t\r]|$)/
+const UNSURE = /`{3}|~{3}|<[!?/a-z]|^\s+#|^#{1,6}[^# \t\r]|^#{7}/i
+function ruleSection(markdown: string, section: string): { body: string[]; under: string[]; problem: string | null } {
   const lines = nfc(markdown).split("\n")
-  const start = lines.indexOf(`## ${nfc(section)}`)
-  if (start < 0) return { body: [], under: [] }
-  const after = lines.slice(start + 1)
-  const indexOf = (re: RegExp): number => {
-    const at = after.findIndex((line) => re.test(line))
-    return at < 0 ? after.length : at
-  }
-  const [end, next] = [indexOf(HEADING), indexOf(NEXT_SECTION)]
-  return { body: after.slice(0, end), under: after.slice(end, indexOf(LITERAL) < next ? undefined : next) }
+  const start = lines.indexOf(`## ${nfc(section)}`) + 1
+  if (!start) return { body: [], under: [], problem: null }
+  const next = lines.findIndex((line, i) => i >= start && NEXT_SECTION.test(line))
+  const all = lines.slice(start, next < 0 ? undefined : next)
+  const unsure = all.findIndex((line) => UNSURE.test(line))
+  const heading = all.findIndex((line) => HEADING.test(line))
+  const [body, under] = heading < 0 ? [all, []] : [all.slice(0, heading), all.slice(heading)]
+  let problem: string | null = null
+  if (unsure >= 0) problem = `${start + unsure + 1}번째 줄 때문에 절이 어디서 끝나는지 알 수 없다. 코드 블록, HTML 태그와 주석, 제목이 아닌 # 줄은 절 밖으로 옮긴다`
+  else if (readRows(under).length) problem = `${start + heading + 1}번째 줄의 제목 아래에 규칙이 더 있다. 표를 하나로 모아 절 제목 바로 아래에 둔다`
+  return { body, under, problem }
 }
+
+// 절을 일부만 읽게 되어 막는 까닭. 없으면 null
+export const sectionProblem = (markdown: string, section: string): string | null => ruleSection(markdown, section).problem
 
 // 보관 규칙 문서의 `## SECTION` 절 표를 읽는다. 첫 칸이 `용도/` 인 줄만 규칙이고 마지막 칸이 보관 규칙이다.
 // `{서비스}` 같은 자리는 아무 이름과 맞는다. 자리가 없는 용도를 먼저 본다. 절이 없으면 빈 목록이다.
-// under 에 규칙이 더 있어도 빈 목록이다. 일부만 읽으면 나머지가 지키던 백업이 말없이 "표에 없음" 이 된다
+// problem 이 있어도 빈 목록이다. 일부만 읽으면 나머지가 지키던 백업이 말없이 "표에 없음" 이 된다
 export function backupRules(markdown: string, section: string): BackupRule[] {
-  const { body, under } = ruleSection(markdown, section)
-  return readRows(under).length ? [] : readRows(body).sort((a, b) => Number(a.key.includes("{")) - Number(b.key.includes("{")))
+  const { body, problem } = ruleSection(markdown, section)
+  return problem ? [] : readRows(body).sort((a, b) => Number(a.key.includes("{")) - Number(b.key.includes("{")))
 }
 
 function readRows(lines: string[]): BackupRule[] {
@@ -268,10 +273,10 @@ function readRows(lines: string[]): BackupRule[] {
 }
 
 // 표에 `용도/` 가 아니라 `용도` 로 적힌 이름. 규칙으로 읽히지 않아 "표에 없음" 이 되므로 따로 가려낸다
-export const slashless = (markdown: string, section: string, label: string): boolean =>
-  Object.values(ruleSection(markdown, section))
-    .flat()
-    .some((line) => line.trim().replace(/^\|/, "").split("|")[0].trim() === `\`${nfc(label)}\``)
+export function slashless(markdown: string, section: string, label: string): boolean {
+  const { body, under } = ruleSection(markdown, section)
+  return [...body, ...under].some((line) => line.trim().replace(/^\|/, "").split("|")[0].trim() === `\`${nfc(label)}\``)
+}
 
 export const ruleFor = (label: string, rules: BackupRule[]): BackupRule | null => rules.find((r) => r.re.test(nfc(label))) ?? null
 
@@ -349,7 +354,7 @@ export function readRules(cfg: Json): { rules: BackupRule[]; error?: string; ref
     ? { rules }
     : {
         rules,
-        error: `보관 규칙 표를 읽지 못했다. ${cfg.backup.rules} 와 그 안의 "## ${cfg.backup.section}" 절을 확인한다. 표는 절 제목 바로 아래에 두고, 하위 제목(###)이나 코드 블록으로 나누지 않는다`,
+        error: `보관 규칙 표를 읽지 못했다. ${cfg.backup.rules} 와 그 안의 "## ${cfg.backup.section}" 절을 확인한다. ${sectionProblem(doc ?? "", cfg.backup.section) ?? "절이 있는지, 표의 첫 칸이 `용도/` 꼴인지 본다"}`,
       }
 }
 

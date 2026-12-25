@@ -8,7 +8,7 @@ import { join } from "node:path"
 import { describe, test } from "node:test"
 import { Repo, Sandbox, write } from "./helpers.ts"
 import { DAY, fakeProc, hermesDb, nowSec, sampleConfig } from "./server-samples.ts"
-import { backupRules, configuredImages, parseLinked, ruleFor, slashless } from "../scripts/remote_survey.ts"
+import { backupRules, configuredImages, parseLinked, ruleFor, sectionProblem, slashless } from "../scripts/remote_survey.ts"
 import { isConfigured, parseRef } from "../scripts/lib/image_refs.ts"
 
 describe("이미지 판정", () => {
@@ -78,7 +78,7 @@ describe("백업 규칙", () => {
   const table = (key: string, keep: string): string => `| 용도 | a | b | 보관 |\n| --- | --- | --- | --- |\n| \`${key}/\` | a | b | ${keep} |\n`
 
   test("다음 절의 제목이 어느 단계든 그 아래 표를 이 절의 규칙으로 읽지 않는다", () => {
-    for (const next of ["# 예전", "## 예전", " ## 예전", "##"]) {
+    for (const next of ["# 예전", "## 예전", "##"]) {
       const text = `## 백업\n\n${table("{서비스}", "최신 7개")}\n${next}\n\n${table("ops", "명시적 정리로 최신 1개")}| \`bare\` | a | b | 최신 1개 |\n`
       assert.equal(ruleFor("ops", backupRules(text, "백업"))?.keep, "최신 7개", next)
       assert.ok(!slashless(`\n${text}`, "백업", "bare"), next)
@@ -99,20 +99,38 @@ describe("백업 규칙", () => {
     )
   })
 
-  test("코드 블록 안의 `#` 줄에서 절이 끝나 뒤의 규칙을 잃을 수 있으면 표를 읽지 못한 것으로 본다", () => {
-    const text = `## 백업\n\n${table("db", "최신 7개")}\n\`\`\`sh\n# 매일 3시\nprune\n\`\`\`\n\n${table("ops", "매일 정리가 최신 5개")}`
-    assert.deepEqual(backupRules(text, "백업"), [])
-    assert.equal(backupRules(text.replace("# 매일", "매일"), "백업").length, 2)
+  test("보관 규칙 절에 코드 블록, HTML, 제목이 아닐 수 있는 `#` 줄이 있으면 절의 끝을 정하지 않고 그 줄을 알리며 막는다", () => {
+    const unsure = [
+      "```sh\n# 매일 3시\nprune\n```",
+      "```sh\nrestore\n```",
+      "- ```sh\n  # 매일 3시\n  ```",
+      "~~~\n```\n# x\n```\n~~~",
+      "<!--\n# 예전\n-->",
+      "<pre>\n# 예전\n</pre>",
+      "<details>\n<summary>cron</summary>\n# 매일 3시\n</details>",
+      "<div>\n# 매일\n</div>",
+      "<code>\n# 매일\n</code>",
+      "</details>",
+      "#524 업무에서 정했다",
+      "##\u00A0예전",
+      "    # 매일",
+      " ## 예전",
+    ]
+    for (const middle of unsure) {
+      const text = `# 운영\n\n## 백업\n\n${table("db", "최신 7개")}\n${middle}\n\n${table("ops", "매일 정리가 최신 5개")}`
+      assert.deepEqual(backupRules(text, "백업"), [], middle)
+      assert.match(sectionProblem(text, "백업")!, /^9번째 줄 때문에/, middle)
+    }
+    // 절 밖에 있는 것은 상관없다
+    const outside = `<b>안내</b>\n\n## 백업\n\n${table("db", "최신 7개")}\n## 복구\n\n\`\`\`sh\n# 복구\n\`\`\`\n\n| \`app\` | 8080 |\n`
+    assert.equal(sectionProblem(outside, "백업"), null)
+    assert.equal(backupRules(outside, "백업").length, 1)
+    assert.ok(!slashless(outside, "백업", "app"))
   })
 
-  test("제목인지 확실하지 않은 `#` 줄 뒤에 규칙이 더 있으면 표를 읽지 못한 것으로 본다", () => {
-    const unsure = ["#524 업무에서 정했다", "##\u00A0예전", "    # 매일", "- ```sh\n  # 매일 3시\n  ```", "<!--\n# 예전\n-->", "<pre>\n# 예전\n</pre>", "~~~\n```\n# x\n```\n~~~"]
-    for (const middle of unsure) {
-      const text = `## 백업\n\n${table("db", "최신 7개")}\n${middle}\n\n${table("ops", "매일 정리가 최신 5개")}`
-      assert.deepEqual(backupRules(text, "백업"), [], middle)
-    }
-    // 뒤에 규칙이 없으면 막지 않는다
-    assert.equal(backupRules(`## 백업\n\n${table("db", "최신 7개")}\n#524 업무에서 정했다\n\n## 예전\n`, "백업").length, 1)
+  test("하위 제목 아래의 규칙 때문에 막을 때 그 제목의 줄을 알린다", () => {
+    const text = `## 백업\n\n${table("db", "최신 7개")}\n### 배포\n\n${table("ops", "최신 5개")}`
+    assert.match(sectionProblem(text, "백업")!, /^7번째 줄의 제목 아래에/)
   })
 
   test("하위 제목 아래에 끝의 `/` 없이 적은 용도도 `/` 를 빠뜨린 것으로 알아본다", () => {
