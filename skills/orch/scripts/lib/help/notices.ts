@@ -210,6 +210,7 @@ export const NOTICE_NEXT: NextRule[] = [
   [/^STATE-REVERTED /, "이유와 다른 것을 확인하고, 다시 옮기려면 `orch paths layout enable`"],
   [/^STATE-MOVE-WAIT /, "세션 때문이면 적힌 세션을 다시 열고, 다른 이유면 그 이유를 해결한다. 옮기는 일은 상주 루프가 한다"],
   [/^LOOP-RESTARTED /, "`orch status` 로 그사이 놓친 일이 있는지 본다"],
+  [/^MAIN-STUCK /, "그 컴퓨터의 세션은 스스로 풀지 못한다. 받은 글을 사용자에게 바로 전한다. 원격으로 대신 누르지 않는다"],
   [/^MAIN-TAKEN /, "이 세션은 그 저장소에 쓰는 명령을 멈춘다"],
   [/^NOT-MAIN /, "명령과 이유를 읽고 지금 하는 일과 겹치는지 본다"],
   [/^WATCH-ERROR /, "세 번 이어져 바로 온 알림이면 이유를 고친다. 모아서 왔으면 다음 틱에 풀린다"],

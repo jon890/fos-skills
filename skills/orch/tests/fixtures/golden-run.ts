@@ -47,7 +47,7 @@ function cases(): Record<string, Input> {
           { args: ['check', '--all'], stdout: envelope({ messages: [] }) },
           { args: ['check'], stdout: envelope({ messages: name === 'unanswered-stopped' ? [question] : [] }) },
           { args: ['terminal', 'read'], stdout: envelope({ lines: [] }) },
-          { args: ['repo', 'list'], stdout: envelope({ repos: [] }) },
+          { args: ['repo', 'list'], stdout: envelope({ repos: [] }) }, { args: ['worktree', 'ps'], stdout: envelope({ worktrees: [], truncated: false }) },
           { stdout: envelope({ messages: [], workers: [], runs: [], message: { id: 'notice' }, page: {}, scope: { source: 'all' } }) },
         ],
         gh: name === 'offline' ? [{ code: 1, stderr: 'offline\n' }] : [
