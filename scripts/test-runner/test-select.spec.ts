@@ -514,7 +514,7 @@ describe("폴더를 훑는 검사 선택", () => {
     ["skills/orch/templates/independent-review.md", "skills/orch/tests/structure/docs-contract.spec.ts"],
     ["skills/plan/references/plan-lifecycle.md", "skills/orch/tests/structure/docs-contract.spec.ts"],
     ["docs/contributing.md", "export-only-skills/korean-check/tests/check-diff.spec.ts"],
-    ["skills/machine-cleanup/SKILL.md", "skills/machine-cleanup/tests/hs-boundary.spec.ts"],
+    ["skills/machine-cleanup/SKILL.md", "skills/machine-cleanup/tests/server-boundary.spec.ts"],
     ["skills/machine-cleanup/references/targets.md", "skills/machine-cleanup/tests/delete-commands-doc.spec.ts"],
     [checker, "skills/report/scripts/check-report.spec.ts"],
     ...["dooray-preview", "github-preview", "preview-output", "style-check"].map((name): [string, string] => [checker, `export-only-skills/content-preview/tests/${name}.spec.ts`]),

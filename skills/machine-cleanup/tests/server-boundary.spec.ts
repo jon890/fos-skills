@@ -1,6 +1,6 @@
-// 홈서버 쪽 코드의 경계를 본다(스펙 REQ11, 설계 「책임과 경계」).
-// 1. 홈서버에서 도는 스크립트는 orca 를 부르지 않고 맥 전용 모듈을 import 하지 않는다. 홈서버의 orca 는 화면 낭독기다.
-// 2. 스킬 폴더(tests 제외)에 홈서버 고유 값이 없다. 공개 저장소라 실제 값 목록은 커밋하지 않고 값의 꼴로 막는다.
+// 서버 쪽 코드의 경계를 본다(스펙 REQ11, 설계 「책임과 경계」).
+// 1. 서버에서 도는 스크립트는 orca 를 부르지 않고 맥 전용 모듈을 import 하지 않는다. 리눅스의 orca 는 화면 낭독기일 수 있다.
+// 2. 스킬 폴더(tests 제외)에 서버 고유 값이 없다. 공개 저장소라 실제 값 목록은 커밋하지 않고 값의 꼴로 막는다.
 //    환경 변수 MACHINE_CLEANUP_PRIVATE_WORDS 가 커밋하지 않는 목록 파일(줄마다 낱말 하나)을 가리키면 그 낱말도 찾는다.
 
 import assert from "node:assert/strict"
@@ -10,7 +10,7 @@ import { describe, test } from "node:test"
 import { importClosure } from "../scripts/remote.ts"
 
 const SKILL = join(import.meta.dirname, "..")
-const REMOTE_SCRIPTS = ["hs_survey.ts", "hs_delete.ts", "delete_branches.ts", "delete_sessions.ts"]
+const REMOTE_SCRIPTS = ["remote_survey.ts", "remote_delete.ts", "delete_branches.ts", "delete_sessions.ts"]
 const MAC_ONLY = [
   "container_runtimes.ts",
   "survey_system.ts",
@@ -27,7 +27,7 @@ const MAC_ONLY = [
   "server_delete.ts",
 ]
 
-describe("홈서버에서 도는 스크립트", () => {
+describe("서버에서 도는 스크립트", () => {
   for (const script of REMOTE_SCRIPTS) {
     test(`${script} 의 import 에 맥 전용 모듈과 orca 호출이 없다`, () => {
       const files = importClosure(join(SKILL, "scripts", script), SKILL)
@@ -53,7 +53,7 @@ const skillFiles = (): string[] => {
   return out
 }
 
-describe("홈서버 고유 값(REQ11)", () => {
+describe("서버 고유 값(REQ11)", () => {
   test("사용자 홈 아래 절대 경로와 /opt 경로가 없다", () => {
     for (const f of skillFiles()) {
       const text = readFileSync(f, "utf8")

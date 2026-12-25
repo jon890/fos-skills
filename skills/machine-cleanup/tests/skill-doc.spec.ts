@@ -41,7 +41,7 @@ describe("REQ3 대상 컴퓨터", () => {
   })
 
   test("절차는 운영체제로 고르고, 다른 맥은 그 맥에서 실행하게 한다", () => {
-    assert.match(body, /\| 리눅스\(SSH 로 접속하는 서버, 이 컴퓨터\) \| `references\/homeserver\.md`/)
+    assert.match(body, /\| 리눅스\(SSH 로 접속하는 서버, 이 컴퓨터\) \| `references\/linux\.md`/)
     assert.match(body, /\| 다른 맥 \| 조사도 삭제도 하지 않고/)
     assert.ok(body.includes("서버 설정 파일은 없어도 된다"))
   })
@@ -57,8 +57,8 @@ describe("REQ3 대상 컴퓨터", () => {
 })
 
 describe("리눅스 절차(REQ3, REQ6, REQ7, REQ12)", () => {
-  const doc = readFileSync(join(import.meta.dirname, "..", "references", "homeserver.md"), "utf8")
-  const targets = readFileSync(join(import.meta.dirname, "..", "references", "homeserver-targets.md"), "utf8")
+  const doc = readFileSync(join(import.meta.dirname, "..", "references", "linux.md"), "utf8")
+  const targets = readFileSync(join(import.meta.dirname, "..", "references", "linux-targets.md"), "utf8")
 
   test("스킬 설명에 서버 정리 낱말이 있다", () => {
     const head = skill.slice(0, skill.indexOf("---", 4))
@@ -81,7 +81,7 @@ describe("리눅스 절차(REQ3, REQ6, REQ7, REQ12)", () => {
     assert.ok(doc.includes("**관리자 권한이 필요한 명령은 직접 돌리지 않는다.** root 로 접속했어도 같다."))
     assert.ok(targets.includes("**`docker image prune -a` 와 `docker system prune -a` 는 쓰지 않는다.**"))
     const commands = [...doc.matchAll(/^```bash\n([^]*?)^```/gm)].flatMap((m) => m[1].split("\n"))
-    for (const c of commands) assert.doesNotMatch(c, /^ssh |\brm -|docker |hs_delete/, c)
+    for (const c of commands) assert.doesNotMatch(c, /^ssh |\brm -|docker |remote_delete/, c)
   })
 
   test("다시 받을 수 없는 이미지는 하나씩 고르게 한다", () => {

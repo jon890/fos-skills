@@ -20,7 +20,7 @@ import { pyHead, pySplitLines, pyStrCompare } from "./kit/py.ts"
 import { dumpJson, expanduser, loadJson, parsePyInt, pyResolve } from "./pylike.ts"
 import { DEFAULT_GH_TIMEOUT, findRepos, reportWorktree, surveyRepo } from "./lib/git_survey.ts"
 
-// 판정 함수는 홈서버 조사와 함께 쓰려고 lib/git_survey.ts 로 옮겼다. 예전 import 를 깨지 않으려고 다시 내보낸다
+// 판정 함수는 서버 조사와 함께 쓰려고 lib/git_survey.ts 로 옮겼다. 예전 import 를 깨지 않으려고 다시 내보낸다
 export { baseRef, classifyBranch, classifyWorktree, findRepos, inUse, judgePr, mergedPrs, parseBranches, parseStashBranches, parseWorktrees, surveyRepo, type Worktree } from "./lib/git_survey.ts"
 
 const USAGE = `usage: survey_git.ts [-h] [--roots ROOTS [ROOTS ...]] [--fetch] [--check-prs]

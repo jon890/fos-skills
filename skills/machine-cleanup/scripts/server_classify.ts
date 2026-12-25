@@ -2,9 +2,9 @@
 // 서버 조사 JSON 에 등급과 원인 판정을 붙여 보고하고, 지울 수 있는 후보를 승인 파일에 적는다. 이 컴퓨터에서 돈다. 읽기 전용이다.
 //
 // 사용법:
-//   hs_classify.ts SURVEY --target TARGET [--json-out FILE] [--clearance-out FILE] [--git-out FILE] [--orphans-out FILE] [--hermes-out FILE] [--images-out FILE]
+//   server_classify.ts SURVEY --target TARGET [--json-out FILE] [--clearance-out FILE] [--git-out FILE] [--orphans-out FILE] [--hermes-out FILE] [--images-out FILE]
 //
-// SURVEY 는 server_survey.ts 의 출력, TARGET 은 server_target.ts 의 출력이다. 등급 규칙은 references/homeserver-targets.md 가 소유하고,
+// SURVEY 는 server_survey.ts 의 출력, TARGET 은 server_target.ts 의 출력이다. 등급 규칙은 references/linux-targets.md 가 소유하고,
 // 이 스크립트는 그 규칙대로 후보마다 등급(유지, 안전, 확인 필요)과 이유를 붙인다.
 // 설정이 없는 서버와 있는 서버가 같은 코드를 지난다. 설정에 적지 않은 항목은 조사에 없고, 그 이유를 「건너뛴 항목」 절에 적는다.
 // 이미지 규칙은 설정의 configured_images 로 갈린다. 있으면 설정이 가리키는 것을 남긴다. 없으면 어느 서버에나 쓰는 규칙(commonImageGrade)이다.
@@ -37,7 +37,7 @@ import { type Json, OPTIONAL_ITEMS } from "./lib/server_config.ts"
 import { type Blocked, type Clearance, digest, loadTarget, type Target } from "./lib/server_state.ts"
 import { shq } from "./lib/session.ts"
 
-const USAGE = "usage: hs_classify.ts SURVEY --target TARGET [--json-out FILE] [--clearance-out FILE] [--git-out FILE] [--orphans-out FILE] [--hermes-out FILE] [--images-out FILE]\n"
+const USAGE = "usage: server_classify.ts SURVEY --target TARGET [--json-out FILE] [--clearance-out FILE] [--git-out FILE] [--orphans-out FILE] [--hermes-out FILE] [--images-out FILE]\n"
 
 export const HERMES_DAYS = 30
 // 사람이 채팅 스레드에서 다시 이어 쓸 수 있는 출처. 후보여도 권장 묶음에 넣지 않는다
@@ -70,7 +70,7 @@ export const keptCount = (rule: string | null): number | null => {
   return m ? Number(m[1]) : null
 }
 
-// 「백업」 표의 보관 칸을 등급으로 옮긴다. 「명시적 정리」 는 남길 개수가 있어야 안전이다(hs_delete.ts backup --keep N)
+// 「백업」 표의 보관 칸을 등급으로 옮긴다. 「명시적 정리」 는 남길 개수가 있어야 안전이다(remote_delete.ts backup --keep N)
 export function backupGrade(rule: string | null): Grade & { keep?: number } {
   if (rule === null) return { grade: "확인 필요", reason: "보관 규칙 표에 없다" }
   if (rule.includes("명시적 정리")) {

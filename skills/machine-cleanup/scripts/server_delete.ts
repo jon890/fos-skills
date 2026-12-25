@@ -12,10 +12,10 @@
 //   server_delete.ts hermes    --target TARGET --clearance CLEAR [--apply] PROFILE:SESSION...
 //
 // 지우기 전에 확인하는 것. 하나라도 어긋나면 종료 코드 5 로 끝나고 아무것도 지우지 않는다.
-//   1. 승인 파일(hs_classify.ts --clearance-out)에 실행 차단이 없고, 이 대상 파일로 만든 것이다
+//   1. 승인 파일(server_classify.ts --clearance-out)에 실행 차단이 없고, 이 대상 파일로 만든 것이다
 //   2. 등록된 설정 파일이 대상 파일을 만들 때와 같다
 //   3. 접속한 서버와 사용자가 조사 때와 같다
-//   4. 넘긴 항목이 모두 승인 파일에 있다. GIT 과 ORPHANS 는 hs_classify.ts 가 쓴 그대로다
+//   4. 넘긴 항목이 모두 승인 파일에 있다. GIT 과 ORPHANS 는 server_classify.ts 가 쓴 그대로다
 //
 // 모든 --apply 는 그 서버의 공통 잠금을 잡고 돈다. 정리 두 개가 겹치지 않는다. 설정에 lock 이 있으면 images, backup, worktrees, branches 는
 // 그 잠금도 잡아 배포와 겹치지 않는다. 그 파일이 없으면 만들지 않고 공통 잠금만 잡는다. 잠금을 얻지 못하거나 서버에 flock 이 없으면 지우지 않는다.
@@ -24,7 +24,7 @@
 //         다르거나 확인하지 못하면 남긴다. `docker image rm` 만 쓰고 강제 옵션과 `prune -a` 는 쓰지 않는다.
 // trash   휴지통의 files/NAME 과 info/NAME.trashinfo 를 함께 지운다. 옮긴 시각이 조사 때와 다르면 남긴다.
 // cache   `npm cache clean --force`, `pnpm store prune`.
-// 나머지  hs_delete.ts, delete_branches.ts, delete_sessions.ts 를 서버로 보내 돌린다. 항목마다 하는 확인은 그 파일들이 소유한다.
+// 나머지  remote_delete.ts, delete_branches.ts, delete_sessions.ts 를 서버로 보내 돌린다. 항목마다 하는 확인은 그 파일들이 소유한다.
 //
 // 종료 코드: 0 실패 없음, 1 실패나 없음이 하나라도 있거나 도중에 끊김, 2 사용법 오류, 5 실행 차단, 70 서버의 임시 폴더 실패,
 // 75, 76, 77 잠금 실패, 78 다른 서버에 접속함, 255 접속 실패.
@@ -113,7 +113,7 @@ function currentRefs(target: Target): string[] | null {
   try {
     const config = join(dir, "config.json")
     writeFileSync(config, JSON.stringify(target.config))
-    const done = sendScript({ where: target, inputs: [config], script: "hs_survey.ts", args: ["--config", config, "--only-images"], capture: true })
+    const done = sendScript({ where: target, inputs: [config], script: "remote_survey.ts", args: ["--config", config, "--only-images"], capture: true })
     const refs = done.code === 0 ? JSON.parse(done.stdout.toString("utf8")).configured_refs?.refs : null
     return Array.isArray(refs) ? refs : null
   } catch (error) {
@@ -312,8 +312,8 @@ function scriptFor(kind: Kind, v: Values, items: string[], files: { config: stri
     return { script: "delete_branches.ts", inputs: [v.survey!], args: [v.survey!, ...(v.only ? ["--only", ...v.only] : []), ...(v.branch ?? []).flatMap((b) => ["--branch", b]), ...apply] }
   if (kind === "sessions") return { script: "delete_sessions.ts", inputs: [v.survey!], args: [v.survey!, "--older-than-days", v["older-than-days"]!, ...apply] }
   const common = ["--clearance", clearance, ...apply]
-  if (kind === "worktrees") return { script: "hs_delete.ts", inputs: [clearance, v.survey!], args: [kind, "--survey", v.survey!, ...common, "--", ...items] }
-  return { script: "hs_delete.ts", inputs: [clearance, config], args: [kind, "--config", config, ...(v.keep ? ["--keep", v.keep] : []), ...common, "--", ...items] }
+  if (kind === "worktrees") return { script: "remote_delete.ts", inputs: [clearance, v.survey!], args: [kind, "--survey", v.survey!, ...common, "--", ...items] }
+  return { script: "remote_delete.ts", inputs: [clearance, config], args: [kind, "--config", config, ...(v.keep ? ["--keep", v.keep] : []), ...common, "--", ...items] }
 }
 
 export async function main(argv: string[]): Promise<number> {
@@ -371,7 +371,7 @@ export async function main(argv: string[]): Promise<number> {
     } catch (error) {
       return refuse(`--survey 를 읽지 못했다: ${(error as Error).message}`)
     }
-    if (digest(text) !== wanted) return refuse("--survey 가 hs_classify.ts 가 쓴 파일과 다르다")
+    if (digest(text) !== wanted) return refuse("--survey 가 server_classify.ts 가 쓴 파일과 다르다")
   }
   const apply = Boolean(values.apply)
   const lock: Lock | undefined = apply ? { path: OPS.has(kind) ? target.config?.lock : undefined } : undefined

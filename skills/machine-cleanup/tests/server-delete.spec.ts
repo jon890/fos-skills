@@ -3,7 +3,7 @@
 import assert from "node:assert/strict"
 import { writeFileSync } from "node:fs"
 import { describe, test } from "node:test"
-import { overlayMarkdown } from "./hs-helpers.ts"
+import { overlayMarkdown } from "./server-samples.ts"
 import { Flow, ID, NOW } from "./server-helpers.ts"
 import { keptReason, parseImageItem } from "../scripts/server_delete.ts"
 
@@ -263,7 +263,7 @@ describe("실행 차단", () => {
   test("다른 서버의 조사 파일은 분류하지 않는다(REQ3)", async () => {
     const f = await ready()
     await f.target("--host", "other")
-    const r = await f.run("hs_classify", [f.file("survey.json"), "--target", f.file("target.json")])
+    const r = await f.run("server_classify", [f.file("survey.json"), "--target", f.file("target.json")])
     assert.equal(r.code, 2)
     assert.match(r.stderr, /이 대상 파일로 조사한 것이 아니다/)
   })
@@ -273,12 +273,12 @@ describe("실행 차단", () => {
     writeFileSync(plain.file("git.json"), '[{"repo":"/srv/app"}]\n')
     const r = await plain.delete("branches", "--survey", plain.file("git.json"), "--apply")
     assert.equal(r.code, 5)
-    assert.match(r.stderr, /hs_classify\.ts 가 쓴 파일과 다르다/)
+    assert.match(r.stderr, /server_classify\.ts 가 쓴 파일과 다르다/)
   })
 })
 
 describe("서버로 스크립트를 보내는 삭제", () => {
-  test("백업은 두 잠금을 잡고 hs_delete.ts 로, --keep 과 승인 파일을 함께 넘긴다", async () => {
+  test("백업은 두 잠금을 잡고 remote_delete.ts 로, --keep 과 승인 파일을 함께 넘긴다", async () => {
     const f = new Flow()
     f.server.node = "24.0.0"
     f.server.files.set("/srv/ops.lock", "")
@@ -289,7 +289,7 @@ describe("서버로 스크립트를 보내는 삭제", () => {
     const r = await f.delete("backup", "--apply", "--keep", "3", "db")
     assert.equal(r.code, 0, r.stderr)
     const body = f.sent.at(-1)!
-    assert.match(body, /flock -E 76 .* flock -E 75 .*ops\.lock.* env MACHINE_CLEANUP_LOCK_HELD=1 node .*hs_delete\.ts/)
+    assert.match(body, /flock -E 76 .* flock -E 75 .*ops\.lock.* env MACHINE_CLEANUP_LOCK_HELD=1 node .*remote_delete\.ts/)
     assert.match(body.replaceAll("'\\''", "'"), /'backup' '--config' 'input\/1-config\.json' '--keep' '3' '--clearance' 'input\/0-clearance\.json' '--apply' '--' 'db'/)
     f.script = () => ({ code: 75 })
     const busy = await f.delete("backup", "--apply", "db")

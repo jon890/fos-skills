@@ -3,13 +3,13 @@
 // 설정이 가리키는 이미지, 백업, git 저장소, Claude·Codex 대화 기록, Hermes 세션이다. 나머지는 server_survey.ts 가 조사한다.
 //
 // 사용법(server_survey.ts 가 remote.ts 로 보내 부른다):
-//   hs_survey.ts --config CONFIG [--no-fetch] [--no-check-prs] [--gh-timeout SEC]
+//   remote_survey.ts --config CONFIG [--no-fetch] [--no-check-prs] [--gh-timeout SEC]
 //
 // CONFIG 는 대상 파일의 설정 JSON 이다. 적지 않은 항목의 절은 내지 않는다. 이 스크립트는 서버 값을 기본값으로 갖지 않는다.
 // 아무것도 지우지 않는다. 바꾸는 것은 `git fetch --prune` 의 원격 ref 뿐이다.
 // 운영 checkout(CONFIG 의 checkout 과 같은 저장소)의 fetch 만 `flock -E 75 -w 300 <잠금> git fetch` 로 감싸고,
 // 잠금을 얻지 못하면 그 저장소의 fetch 만 건너뛰고 fetch 칸에 「잠금 실패」 를 적는다. 설정에 잠금이 없으면 그냥 돌린다.
-// 등급은 매기지 않는다. 등급과 원인 판정은 hs_classify.ts 가 한다.
+// 등급은 매기지 않는다. 등급과 원인 판정은 server_classify.ts 가 한다.
 // 절 하나가 실패하면 그 절에 error 를 적고 나머지를 계속한다. orca 는 부르지 않는다(리눅스의 orca 는 화면 낭독기일 수 있다).
 //
 // 워크트리 사용 확인은 이 사용자 uid 의 프로세스 가운데 `/proc/<pid>/cwd` 가 그 워크트리 아래인 것이 있는지로 본다.
@@ -602,11 +602,11 @@ export function main(argv: string[]): number {
       },
     }).values
   } catch (error) {
-    write(2, `usage: hs_survey.ts --config FILE [--no-fetch] [--no-check-prs] [--gh-timeout SEC]\n${(error as Error).message}\n`)
+    write(2, `usage: remote_survey.ts --config FILE [--no-fetch] [--no-check-prs] [--gh-timeout SEC]\n${(error as Error).message}\n`)
     return 2
   }
   if (!values.config) {
-    write(2, "usage: hs_survey.ts --config FILE [--no-fetch] [--no-check-prs] [--gh-timeout SEC]\n")
+    write(2, "usage: remote_survey.ts --config FILE [--no-fetch] [--no-check-prs] [--gh-timeout SEC]\n")
     return 2
   }
   let cfg: Json

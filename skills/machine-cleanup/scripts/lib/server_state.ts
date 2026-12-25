@@ -70,7 +70,7 @@ export type Clearance = {
   image_grace_sec: number
   trash: { name: string; moved: string }[]
   caches: string[]
-  // 조사 때 본 항목의 이름과 하위 전체의 표식(hs_survey.ts treeMark). 그 뒤에 생기거나 바뀐 백업은 지우지 않는다
+  // 조사 때 본 항목의 이름과 하위 전체의 표식(remote_survey.ts treeMark). 그 뒤에 생기거나 바뀐 백업은 지우지 않는다
   backups: { label: string; entries: [string, string | null][] }[]
   worktrees: string[]
   // `profile:세션`
@@ -82,7 +82,7 @@ export type Clearance = {
 
 // 승인 파일을 읽는다. 없거나, 꼴이 다르거나, 실행 차단이 있으면 그 이유를 돌려준다
 export function readClearance(path: string | undefined): { clearance: Clearance } | { problem: string } {
-  if (!path) return { problem: "--clearance 가 없다(hs_classify.ts --clearance-out 파일을 넘긴다)" }
+  if (!path) return { problem: "--clearance 가 없다(server_classify.ts --clearance-out 파일을 넘긴다)" }
   let data: any
   try {
     data = JSON.parse(readFileSync(path, "utf8"))

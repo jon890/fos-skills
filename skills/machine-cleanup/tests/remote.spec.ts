@@ -13,7 +13,7 @@ import { describe, test } from "node:test"
 import { tempDir } from "../../../modules/testkit/temp.ts"
 import { Sandbox, write } from "./helpers.ts"
 import { runMain, SCRIPTS_DIR, withHost, type BuiltinCall, type BuiltinReply } from "./host.ts"
-import { okClearance } from "./hs-helpers.ts"
+import { okClearance } from "./server-samples.ts"
 import { importClosure, remoteScript, sendScript } from "../scripts/remote.ts"
 import { type Lock, LOCK_FAILED } from "../scripts/lib/session.ts"
 
@@ -91,14 +91,14 @@ function box(): Sandbox {
 
 describe("remote 내부 함수", () => {
   test("import 를 따라가 서버에 보낼 파일을 모은다", () => {
-    const files = importClosure(join(import.meta.dirname, "..", "scripts", "hs_survey.ts"))
-    for (const f of ["scripts/hs_survey.ts", "scripts/io.ts", "scripts/lib/git_survey.ts", "scripts/lib/session_survey.ts", "scripts/kit/py.ts"]) assert.ok(files.includes(f), f)
+    const files = importClosure(join(import.meta.dirname, "..", "scripts", "remote_survey.ts"))
+    for (const f of ["scripts/remote_survey.ts", "scripts/io.ts", "scripts/lib/git_survey.ts", "scripts/lib/session_survey.ts", "scripts/kit/py.ts"]) assert.ok(files.includes(f), f)
     assert.ok(!files.some((f) => f.includes("container_runtimes")), files.join(","))
   })
 
   test("잠금이 있으면 실행 전체를 flock 으로 감싸고 홈 경로는 서버에서 푼다", () => {
-    const body = remoteScript("hs_delete.ts", ["backup", "a'b"], { path: "~/ops.lock" })
-    assert.match(body, /flock -E 76 -w 300 '\/' sh -c .* flock -E 75 .* mc "\$HOME"\/'ops\.lock' env MACHINE_CLEANUP_LOCK_HELD=1 node 'scripts\/hs_delete\.ts' 'backup' 'a'\\''b'/)
+    const body = remoteScript("remote_delete.ts", ["backup", "a'b"], { path: "~/ops.lock" })
+    assert.match(body, /flock -E 76 -w 300 '\/' sh -c .* flock -E 75 .* mc "\$HOME"\/'ops\.lock' env MACHINE_CLEANUP_LOCK_HELD=1 node 'scripts\/remote_delete\.ts' 'backup' 'a'\\''b'/)
     assert.match(body, /trap 'rm -rf "\$d"' EXIT/)
   })
 })
@@ -108,7 +108,7 @@ function deletion(b: Sandbox, lock?: Lock) {
   const file = write(join(b.root, "srv/backup/old/x"), "x")
   const cfg = write(join(b.root, "cfg.json"), JSON.stringify({ host: "h", backup: { root: join(b.root, "srv/backup") } }))
   const clear = okClearance(b.root, ["old"])
-  return { file, sent: { where: { host: "example-host" }, lock, inputs: [cfg, clear], script: "hs_delete.ts", args: ["backup", "--config", cfg, "--clearance", clear, "--apply", "old"] } }
+  return { file, sent: { where: { host: "example-host" }, lock, inputs: [cfg, clear], script: "remote_delete.ts", args: ["backup", "--config", cfg, "--clearance", clear, "--apply", "old"] } }
 }
 
 // sendScript 를 가짜 tar 와 ssh 로 부르고 출력을 모은다
@@ -124,7 +124,7 @@ describe("remote 명령", () => {
     const b = box()
     const cfg = write(join(b.root, "cfg.json"), JSON.stringify({ host: "h" }))
     const out = join(b.root, "out.json")
-    const r = b.run("remote", ["--target", target(b), "--input", cfg, "--json-out", out, "hs_survey.ts", "--config", cfg])
+    const r = b.run("remote", ["--target", target(b), "--input", cfg, "--json-out", out, "remote_survey.ts", "--config", cfg])
     assert.equal(r.code, 0, r.stderr)
     assert.equal(r.stdout, "")
     assert.deepEqual(Object.keys(JSON.parse(readFileSync(out, "utf8"))), ["sessions"])
@@ -133,8 +133,8 @@ describe("remote 명령", () => {
   test("이 컴퓨터가 대상이면 ssh 없이 sh 로 돌린다(REQ4)", () => {
     const b = box()
     b.builtin("ssh", () => assert.fail("ssh 를 불렀다"))
-    b.builtin("sh", ({ args }) => ({ stdout: args[0] === "-c" && args[1].includes("node 'scripts/hs_survey.ts'") ? "돌았다" : "" }))
-    assert.equal(b.run("remote", ["--target", target(b, null), "hs_survey.ts"]).stdout, "돌았다")
+    b.builtin("sh", ({ args }) => ({ stdout: args[0] === "-c" && args[1].includes("node 'scripts/remote_survey.ts'") ? "돌았다" : "" }))
+    assert.equal(b.run("remote", ["--target", target(b, null), "remote_survey.ts"]).stdout, "돌았다")
   })
 
   test("잠금을 얻지 못하면 75 로 끝나고 스크립트는 돌지 않는다", () => {
@@ -169,16 +169,16 @@ describe("remote 명령", () => {
   })
 
   test("보낸 스크립트는 조사한 서버인지 같은 연결에서 먼저 보고, 다르면 돌지 않는다", () => {
-    assert.match(remoteScript("hs_survey.ts", [], undefined, "1 2"), /^\[ "\$\(\{ uname -n; id -u; .*\| cksum\)" = '1 2' \] \|\| exit 78\nd=/)
+    assert.match(remoteScript("remote_survey.ts", [], undefined, "1 2"), /^\[ "\$\(\{ uname -n; id -u; .*\| cksum\)" = '1 2' \] \|\| exit 78\nd=/)
     const b = box()
-    const r = b.run("remote", ["--target", target(b), "hs_survey.ts"], { env: b.env({ FAKE_WRONG_SERVER: "1" }) })
+    const r = b.run("remote", ["--target", target(b), "remote_survey.ts"], { env: b.env({ FAKE_WRONG_SERVER: "1" }) })
     assert.equal(r.code, 78)
     assert.match(r.stderr, /조사한 서버나 사용자가 아닌 곳에 접속했다/)
   })
 
   test("스크립트 이름이 아니거나 지우는 스크립트면 사용법 오류다", () => {
     const b = box()
-    for (const script of ["../x.ts", "hs_delete.ts", "delete_sessions.ts"]) assert.equal(b.run("remote", ["--target", target(b), script]).code, 2, script)
-    assert.equal(b.run("remote", ["hs_survey.ts"]).code, 2)
+    for (const script of ["../x.ts", "remote_delete.ts", "delete_sessions.ts"]) assert.equal(b.run("remote", ["--target", target(b), script]).code, 2, script)
+    assert.equal(b.run("remote", ["remote_survey.ts"]).code, 2)
   })
 })

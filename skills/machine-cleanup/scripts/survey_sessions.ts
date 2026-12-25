@@ -43,7 +43,7 @@ import {
 } from "./lib/session_survey.ts"
 import { psEnv, readProcesses, type SurveyedProcess } from "./lib/processes.ts"
 
-// 판정 함수는 홈서버 조사와 함께 쓰려고 lib/session_survey.ts 로 옮겼다. 예전 import 를 깨지 않으려고 다시 내보낸다
+// 판정 함수는 서버 조사와 함께 쓰려고 lib/session_survey.ts 로 옮겼다. 예전 import 를 깨지 않으려고 다시 내보낸다
 export {
   ancestors,
   claudeProjectsDir,

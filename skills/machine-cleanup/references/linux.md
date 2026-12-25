@@ -38,11 +38,11 @@ node "$SKILL_DIR/scripts/server_target.ts" --host "$HOST" --json-out "$TARGET"
 
 ```bash
 node "$SKILL_DIR/scripts/server_survey.ts" "$TARGET" --json-out "$SURVEY"
-node "$SKILL_DIR/scripts/hs_classify.ts" "$SURVEY" --target "$TARGET" --clearance-out "$CLEAR" --images-out "$IMAGES" --git-out "$GIT" --orphans-out "$ORPHANS" --hermes-out "$HERMES"
+node "$SKILL_DIR/scripts/server_classify.ts" "$SURVEY" --target "$TARGET" --clearance-out "$CLEAR" --images-out "$IMAGES" --git-out "$GIT" --orphans-out "$ORPHANS" --hermes-out "$HERMES"
 ```
 
 - 통과 조건: 두 명령이 종료 코드 0 이다.
-- **`hs_classify.ts` 가 3 이면 실행이 막힌 것이다. 승인 질문도 삭제도 하지 않고 「실패 처리」 로 간다.** 보고에는 조사 결과와 「실행 차단」 절의 범주, 원인을 적는다. 이때는 `server_delete.ts` 도 종료 코드 5 로 거부한다.
+- **`server_classify.ts` 가 3 이면 실행이 막힌 것이다. 승인 질문도 삭제도 하지 않고 「실패 처리」 로 간다.** 보고에는 조사 결과와 「실행 차단」 절의 범주, 원인을 적는다. 이때는 `server_delete.ts` 도 종료 코드 5 로 거부한다.
 - 정리 전 수치는 「정리 전 수치」 절이다. 5단계에서 같은 값을 다시 읽는다.
 - 디스크 전체의 큰 폴더는 크기만 알린다. 여기서 새 정리 후보를 만들지 않는다.
 - 「건너뛴 항목」 과 「설정에 적으면 더 정리할 수 있는 것」 은 보고에 한 번 옮긴다.
@@ -50,7 +50,7 @@ node "$SKILL_DIR/scripts/hs_classify.ts" "$SURVEY" --target "$TARGET" --clearanc
 
 ## 2. 후보 분류
 
-`hs_classify.ts` 가 등급을 붙였다. 등급 규칙은 `homeserver-targets.md` 가 소유한다.
+`server_classify.ts` 가 등급을 붙였다. 등급 규칙은 `linux-targets.md` 가 소유한다.
 `원인 확인 필요:` 가 붙은 유지 항목은 그 문서의 「자동 정리가 놓친 것」 대로 원인을 판정한다.
 
 ## 3. 승인
@@ -113,14 +113,14 @@ node "$SKILL_DIR/scripts/server_delete.ts" cache --target "$TARGET" --clearance 
 ### 관리자 권한 명령 넘기기
 
 **관리자 권한이 필요한 명령은 직접 돌리지 않는다.** root 로 접속했어도 같다.
-`hs_classify.ts` 의 「관리자 권한이 필요한 정리」 절에 나온 줄을 사용자에게 넘겨 사용자의 터미널에서 돌리게 하고, 사용자가 붙인 출력으로 결과를 확인한다.
+`server_classify.ts` 의 「관리자 권한이 필요한 정리」 절에 나온 줄을 사용자에게 넘겨 사용자의 터미널에서 돌리게 하고, 사용자가 붙인 출력으로 결과를 확인한다.
 대화창의 `!` 로 돌리게 하지 않는다. 그 셸에는 TTY 가 없어 sudo 가 비밀번호를 받지 못한다.
 
 ## 5. 재측정과 보고
 
 ```bash
 node "$SKILL_DIR/scripts/server_survey.ts" "$TARGET" --json-out "$SURVEY.after" --no-fetch --no-check-prs --no-disk-tree
-node "$SKILL_DIR/scripts/hs_classify.ts" "$SURVEY.after" --target "$TARGET"
+node "$SKILL_DIR/scripts/server_classify.ts" "$SURVEY.after" --target "$TARGET"
 ```
 
 1단계의 수치와 같은 항목을 대상 이름을 적은 정리 전후 표로 보고한다. 다른 컴퓨터의 표와 합치지 않는다.

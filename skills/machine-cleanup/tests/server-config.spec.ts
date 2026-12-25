@@ -3,7 +3,7 @@
 import assert from "node:assert/strict"
 import { describe, test } from "node:test"
 import { isHostName, validate, type Json } from "../scripts/lib/server_config.ts"
-import { sampleConfig } from "./hs-helpers.ts"
+import { sampleConfig } from "./server-samples.ts"
 
 const errorOf = (cfg: unknown): string => {
   try {
