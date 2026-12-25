@@ -157,7 +157,7 @@ test("되돌아온 항목에서는 보낼 때 함께 보낸 번호만 풀고, �
     // 되돌아온 기능이 쓸 항목 id 에 남아 있는 기록. 12 는 보낸 번호이고 13 은 보낸 적이 없다
     for (const pr of ["12", "13"]) await ignore(w, w.a, "issue-7", pr)
     await asMac(w, w.a, () => updateFollowState(w.a.repo, (state) => setRecord(state, "issue-7", "14", { state: "linked", mergedAt: "", stages: [], notified: null })))
-    if (forget) for (const record of readRecords(w.a.repo)) writeRecord(w.a.repo, { ...record, ignoredSent: undefined } as typeof record)
+    if (forget) for (const record of readRecords(w.a.repo)) writeRecord(w.a.repo, { ...record, ignoredSent: undefined })
     ok(await giveBack(w))
     assert.match(rawBox(w).messages.at(-1)!.body, /^ignored_prs: -$/m)
     editLast(w, (text) => text.replace("ignored_prs: -\n", line))
@@ -167,23 +167,63 @@ test("되돌아온 항목에서는 보낼 때 함께 보낸 번호만 풀고, �
   }
 })
 
-test("넘긴 뒤 넘긴 맥에서 더 제외한 PR 은 같은 인계를 다시 보냈어도 되돌아올 때 남는다", async () => {
-  for (const again of [false, true]) {
+test("넘긴 뒤 넘긴 맥에서 더 제외한 PR 은 되돌아올 때 남는다. 다시 보낸 메시지를 받은 맥이 보기 전에 되돌려도 같다", async () => {
+  for (const { again, seen, back } of [
+    { again: false, seen: false, back: "12" },
+    { again: true, seen: false, back: "12" },
+    { again: true, seen: true, back: "12,13" },
+  ]) {
     const w = world()
     await ignore(w, w.a, "feat-a", "12")
     ok(await send(w))
     ok(await syncB(w))
     await ignore(w, w.a, "feat-a", "13")
-    if (again) {
-      // 받은 맥은 이미 맡아서 13 을 적지 않는다
-      ok(await send(w))
-      ok(await syncB(w))
-    }
+    if (again) ok(await send(w))
+    if (seen) ok(await syncB(w))
     ok(await giveBack(w))
-    assert.match(rawBox(w).messages.at(-1)!.body, /^ignored_prs: 12$/m)
+    assert.match(rawBox(w).messages.at(-1)!.body, new RegExp(`^ignored_prs: ${back}$`, "m"))
     assert.match(String((await syncA(w)).stdout), /^HANDOFF-RECEIVED feat-a /m)
     assert.deepEqual(await ignored(w, w.a, "feat-a"), ["12", "13"])
   }
+})
+
+test("받기 전에 쌓인 같은 인계의 메시지에서 더해진 제외 번호도 적는다", async () => {
+  const w = world()
+  await ignore(w, w.a, "feat-a", "12")
+  ok(await send(w))
+  await ignore(w, w.a, "feat-a", "14")
+  ok(await send(w))
+  ok(await syncB(w))
+  assert.deepEqual(await ignored(w, w.b, "issue-7"), ["12", "14"])
+})
+
+test("맡지 못한 동안 다시 온 인계에서는 새 번호만 더하고, 그 사이 푼 번호는 되살리지 않는다", async () => {
+  const w = world()
+  await ignore(w, w.a, "feat-a", "12")
+  ok(await send(w))
+  const state = readFileSync(w.gh, "utf8")
+  const hidden = JSON.parse(state)
+  for (const issue of Object.values(hidden.issues) as Array<{ comments: unknown[] }>) issue.comments.pop()
+  writeFileSync(w.gh, JSON.stringify(hidden))
+  assert.match(String((await syncB(w)).stdout), /^HANDOFF-WAIT issue-7 맡음 댓글을 달지 못해/m)
+  assert.equal(await asMac(w, w.b, () => releaseIgnored(w.b.repo, "issue-7", "12")), true)
+  writeFileSync(w.gh, state)
+  await ignore(w, w.a, "feat-a", "14")
+  ok(await send(w))
+  assert.match(String((await syncB(w)).stdout), /^HANDOFF-RECEIVED issue-7 /m)
+  assert.deepEqual(await ignored(w, w.b, "issue-7"), ["14"])
+})
+
+test("되돌아온 인계가 다시 와도 그 사이 사용자가 다시 제외한 PR 을 풀지 않는다", async () => {
+  const w = await handedOver({ prepare: (made) => ignore(made, made.a, "feat-a", "12") })
+  assert.equal(await asMac(w, w.b, () => releaseIgnored(w.b.repo, "issue-7", "12")), true)
+  ok(await giveBack(w))
+  ok(await syncA(w))
+  await ignore(w, w.a, "issue-7", "12")
+  ok(await giveBack(w))
+  assert.match(rawBox(w).messages.at(-1)!.body, /^ignored_prs: -$/m)
+  ok(await syncA(w))
+  assert.deepEqual(await ignored(w, w.a, "issue-7"), ["12"])
 })
 
 test("받은 맥이 제외 목록을 적지 않는 옛 버전으로 맡았으면 업데이트한 뒤 되돌려도 넘긴 맥의 제외를 풀지 않는다", async () => {
@@ -192,7 +232,7 @@ test("받은 맥이 제외 목록을 적지 않는 옛 버전으로 맡았으면
   ok(await send(w))
   ok(await syncB(w))
   await store(w, w.b, "{}")
-  for (const record of readRecords(w.b.repo)) writeRecord(w.b.repo, { ...record, ignoredAdopted: undefined } as typeof record)
+  for (const record of readRecords(w.b.repo)) writeRecord(w.b.repo, { ...record, ignoredAdopted: undefined })
   ok(await giveBack(w))
   assert.match(String((await syncA(w)).stdout), /^HANDOFF-RECEIVED feat-a /m)
   assert.deepEqual(await ignored(w, w.a, "feat-a"), ["12"])

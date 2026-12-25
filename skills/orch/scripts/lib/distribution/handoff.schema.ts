@@ -80,6 +80,11 @@ export type HandoffRecord = {
   messageVersion?: 2
   // messageVersion 이 2 인 메시지를 마지막으로 보낸 시각. 회신 없음 알림(noReplyDue)이 읽는다
   sentAt?: string
+  // 제외한 PR(`orch board ignore`) 칸. 흐름은 board/board-handoff.ts 가 갖는다. 옛 버전이 쓴 기록에는 없고, 없으면 제외를 풀지 않는다.
+  // 보낸 기록. 보낼 때마다 메시지에 들어 있던 PR 번호. 되돌아온 목록에 이 가운데 없는 번호가 있으면 상대가 제외를 푼 것이다
+  ignoredSent?: string[]
+  // 받은 기록. 메시지에서 받아 이 맥에 제외한 것으로 적은 PR 번호. 빈 목록은 받은 번호가 없었다는 뜻이다
+  ignoredAdopted?: string[]
   // 마지막으로 쓴 시각
   updatedAt: string
 }
