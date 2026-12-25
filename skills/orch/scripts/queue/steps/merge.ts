@@ -89,7 +89,8 @@ export async function processPr(stepContext: StepContext, state: StepState, item
     out(`경고: ${n} 독립 검증 보류 기록을 지우지 못했다: ${(e as Error)?.message ?? String(e)}`)
   }
   // 머지 뒤 원격 추적 브랜치를 갱신해야 remove-worktree.ts 가 워크트리 커밋을 원격에 있다고 본다
-  fetchOrigin("origin")
+  // fetch.prune 과 remote.origin.pruneTags 를 함께 켠 저장소에서는 이 fetch 도 push 하지 않은 로컬 태그를 지운다. 이 실행에서만 끈다
+  retryRefLock(() => git("-c", "remote.origin.pruneTags=false", "fetch", "-q", "origin"))
   // 머지한 뒤의 한도 대기는 원격 브랜치 정리와 머지 커밋 조회를 합쳐 PR 마다 LIMIT_WAITS 번이다. 머지 요청을 보낸 뒤라 asked 다
   const post = { limits: new LimitWaits(stepContext, state, n, true), waited: 0 }
   const branch = !o.keepBranch && !p.cross ? await cleanBranch(stepContext, state, post) : { retargeted: [], deleted: false }
@@ -825,7 +826,7 @@ export function deleteBranch(stepContext: StepContext, state: StepState, retarge
   if (deleted) log(`${p.n} 원격 브랜치 삭제 ${p.branch}`)
   else if (waited) out(`경고: ${p.n} 원격 브랜치 ${p.branch} 를 지우지 못했다. 기다리는 동안 새 커밋이 올라왔거나 이미 지워졌을 수 있다`)
   else log(`${p.n} 원격 브랜치 ${p.branch} 를 지우지 못했다. 머지한 뒤 새 커밋이 올라왔거나 이미 지워졌을 수 있다`)
-  // remote.origin.pruneTags 를 켠 저장소에서는 --prune 이 push 하지 않은 로컬 태그까지 지운다. 이 실행에서만 끈다
+  // 위 processPr 의 fetch 처럼 로컬 태그를 지우지 않게 한다
   retryRefLock(() => git("-c", "remote.origin.pruneTags=false", "fetch", "-q", "--prune", "origin"))
   if (!deleted) tellLateCommits(state)
   return { retargeted, deleted }

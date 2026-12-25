@@ -151,7 +151,7 @@ function setup(t: TestContext) {
                 const broken = during.broken(args[0] === "-C" ? args.slice(2) : args)
                 if (broken !== null) return { ...ok, code: 1, stderr: broken }
                 const result = contractGit(argv, opts)
-                if (args.join(" ") === "fetch -q origin") during.fetch()
+                if (args.join(" ").endsWith("fetch -q origin")) during.fetch()
                 // GitHub 가 push 된 PR HEAD 를 다음 조회에 되돌려 준다.
                 if (result.code === 0 && args.includes("push") && args.includes("--no-verify")) {
                   const fresh = state()
@@ -256,6 +256,19 @@ describe("merge_queue 겹침", () => {
     hook(c, "verify-merged", () => ({ code: 0 }))
     const r = await c.runQueue([])
     assert.match(r.stdout, /^\d\d:\d\d 1 겹침: a\.txt b\.txt$/m)
+  })
+
+  test("fetch.prune 과 pruneTags 를 함께 켠 저장소에서도 머지한 뒤 모든 브랜치를 받으며 로컬 태그를 지우지 않게 한다", async (t) => {
+    const c = setup(t)
+    c.branches({ "c.txt": "c\n" }, { "d.txt": "d\n" })
+    const all: string[] = []
+    c.during.broken = (args) => {
+      if (args.includes("fetch") && !args.includes("--prune") && args.at(-1) === "origin") all.push(args.join(" "))
+      return null
+    }
+    const r = await c.runQueue([])
+    assert.equal(r.code, 0, both(r))
+    assert.deepEqual(all, ["-c remote.origin.pruneTags=false fetch -q origin"])
   })
 
   test("pruneTags 를 켠 저장소에서도 머지한 뒤 push 하지 않은 로컬 태그를 지우지 않게 받는다", async (t) => {
@@ -1028,7 +1041,7 @@ describe("merge_queue 검사 중 들어온 기준 브랜치 합치기", () => {
     })
   }
 
-  const isFetch = (args: string[]) => args[0] === "fetch" && !args.includes("--prune")
+  const isFetch = (args: string[]) => args.includes("fetch") && !args.includes("--prune")
   // 기준 브랜치를 받는 fetch. 모든 브랜치를 받는 것도 든다
   const takesBase = (args: string[]) => isFetch(args) && (args.at(-1) === "origin" || args.at(-1) === "+refs/heads/main:refs/remotes/origin/main")
   const OFFLINE = "fatal: unable to access 'https://git.example.com/': Could not resolve host"
