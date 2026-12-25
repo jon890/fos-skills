@@ -2,7 +2,9 @@
 //     끝난 기록 닫기를 저장소마다 돈다. 판단은 cloud-prs.ts 의 linkCloudPrs 와 cloud-notices.ts 의 sendCloudNotices 가 하고, 여기서는 그 저장소의 PR 목록과 CI 판정을 준다.
 //     시작과 중단 복구는 대기열 단계(launch-queue.ts)가 한다. 설계: docs/features/orch/cloud-session-launch/design.md 의 「담당 저장소」.
 //     맡는 쪽       맡은 쪽이 이 루프일 때만 돈다(launch-queue.ts 의 coveredBy). 앞서 맡던 메인의 루프가 죽으면 살아 있는 다음 메인의 루프가 이어받는다. 저장소의 cloud.enabled 를 꺼도 이미 시작한 작업은 끝까지 본다.
-//     부르는 양     볼 작업이 없으면 기록만 읽고 끝낸다. Orca, GitHub, git 을 부르지 않는다. 열린 PR 은 세션이 돌거나 PR 이 열린 작업이 있을 때만 읽는다.
+//     부르는 양     볼 작업이 없으면 기록만 읽고 끝낸다. Orca, GitHub, git 을 부르지 않는다. 열린 PR 은 세션이 돌거나 PR 이 열린 작업이 있을 때와 아래의 끝난 기록 때문에만 읽는다.
+//     끝난 기록     브랜치 이름만으로 찾은 PR 이 닫혀 끝난 기록은 자기 PR 이 늦게 열릴 수 있어, 끝난 뒤 LATE_MS 까지만 OPEN_CHECK_MS 간격으로 열린 PR 을 읽는다.
+//                   읽은 시각은 openCheckedAt 에 적는다. 읽지 못했으면 적지 않아 다음 틱에 다시 읽는다. 다시 추적하는 판단은 cloud-prs.ts 의 settleBodies 가 한다.
 //     PR 번호       PR 목록, CI 판정, 필수 체크 이름은 저장소마다 새로 만들어 메인 저장소의 틱 상태에 합치지 않는다. 번호가 같아도 섞이지 않는다.
 //                   알림의 payload 는 PR 번호를 메인 저장소의 것으로 읽으므로 비우고, 번호와 주소는 본문에만 적는다.
 //     CI 판정       클라우드 작업이 연 PR 만 CI 감시(ci.ts)와 같은 함수로 판정한다. 첫 결과는 알리고, 실패는 그 PR 을 연 세션에 보낸다. 다른 PR 의 CI 감시는 이 루프의 일이 아니다.
@@ -12,7 +14,7 @@
 import { currentChecks, hasCancelled } from "../../core/checks.ts"
 import { allowNoChecksOf } from "../../core/queue-settings.ts"
 import { autoMergeConfig } from "../../core/auto-merge.ts"
-import { cloudRecords, updateCloudRecord, type CloudRecord } from "../../lib/cloud/records.ts"
+import { cloudRecords, editCloudRecords, prGone, updateCloudRecord, type CloudRecord } from "../../lib/cloud/records.ts"
 import { loadConfig } from "../../lib/config.ts"
 import { coveredRepos } from "../../lib/coordinator/main-coordinator.ts"
 import { repoName } from "../../lib/coordinator/requests.ts"
@@ -26,6 +28,7 @@ import { linkable, linkCloudPrs, settleBodies } from "./cloud-prs.ts"
 import type { StepContext, StepResult, StepState } from "./context.ts"
 import { COVERED_CLOUD_SOURCE as SOURCE, reporter } from "./errors.ts"
 import { coveredBy, inCoveredRepo, withRepoGithub, withRepoName } from "./launch-queue.ts"
+import { LATE_MS } from "./merged.ts"
 import { openPrs } from "./prs.ts"
 import { log, oneLine, type OwnPr, type Prs } from "./shared.ts"
 
@@ -33,8 +36,13 @@ import { log, oneLine, type OwnPr, type Prs } from "./shared.ts"
 const watching = (row: CloudRecord) => row.state === "running" || row.state === "overdue" || row.state === "pr-open"
 const untold = (row: CloudRecord) => row.failure !== null && !row.notified.failed
 
-// 충돌과 리뷰 스레드를 보는 간격
+// 충돌과 리뷰 스레드, 끝난 기록의 자기 PR 을 보는 간격
 const OPEN_CHECK_MS = 10 * 60_000
+const checkDue = (row: CloudRecord, now: number) => now - (row.openCheckedAt ?? 0) >= OPEN_CHECK_MS
+
+// 옛 PR 이 닫혀 끝났지만 그 PR 이 남의 것일 수 있어 자기 PR 을 더 찾을 기록
+const seeking = (row: CloudRecord, now: number) => prGone(row) && row.prBy === "branch" && now - (row.endedAt ?? 0) < LATE_MS
+const seekDue = (row: CloudRecord, now: number) => seeking(row, now) && checkDue(row, now)
 
 // 클라우드 작업이 연 PR 만 판정한다
 function judge(repo: string, prs: Prs, allowNoChecks: boolean, failures: string[]): CloudPrs {
@@ -81,10 +89,9 @@ function conflictsIn(repo: string, unread: (reason: string) => void): (pr: OwnPr
 
 function relayOpen(place: CloudPlace, mine: OwnPr[], deliver: SendCloud): string[] {
   const now = Date.now()
-  const due = (row: CloudRecord) => now - (row.openCheckedAt ?? 0) >= OPEN_CHECK_MS
   const looked = (row: CloudRecord) => {
     // 이미 다른 세션에 보낸 틱에는 보낼 수 없으므로 간격을 쓰지 않고 다음 틱에 본다
-    if (!due(row) || sentThisTick(place)) return false
+    if (!checkDue(row, now) || sentThisTick(place)) return false
     updateCloudRecord(place.repo, row.id, (entry) => void (entry.openCheckedAt = now))
     return true
   }
@@ -94,19 +101,27 @@ function relayOpen(place: CloudPlace, mine: OwnPr[], deliver: SendCloud): string
 }
 
 // 이 루프가 볼 작업이 있는지. 기록만 보고 없으면 Orca 도 부르지 않는다
-const due = (ctx: StepContext, repo: string) => cloudRecords(repo).some((row) => linkable(row) || untold(row)) && coveredBy(ctx.repo, repo) === "mine"
+const due = (ctx: StepContext, repo: string) => {
+  const now = Date.now()
+  return cloudRecords(repo).some((row) => linkable(row) || untold(row) || seekDue(row, now)) && coveredBy(ctx.repo, repo) === "mine"
+}
 
 async function track(ctx: StepContext, repo: string, deliver: SendCloud): Promise<string[]> {
   const rows = cloudRecords(repo)
+  const now = Date.now()
+  const seek = rows.some((row) => seekDue(row, now))
   const failures: string[] = []
   const config = loadConfig(repo)
   let prs: Prs = { ok: false, error: "열린 PR 을 읽을 작업이 없다" }
-  if (rows.some(watching)) {
+  if (seek || rows.some(watching)) {
     prs = openPrs(repo, config)
     if (!prs.ok) failures.push(`열린 PR 을 읽지 못했다: ${oneLine(prs.error)}`)
   }
+  // 한 목록을 함께 쓰므로 간격이 남은 기록에도 적는다. 기록마다 다른 틱에 읽으면 조회가 늘어난다
+  if (prs.ok && seek) editCloudRecords(repo, (all) => all.filter((row) => seeking(row, now)).forEach((row) => void (row.openCheckedAt = now)))
   if (prs.ok) settleBodies(repo, prs.mine)
-  const unlinked = await linkCloudPrs(repo, rows.filter(linkable), prs.ok ? prs.mine : [])
+  // settleBodies 가 다시 추적하게 한 기록도 이번 틱에 보드와 잇는다
+  const unlinked = await linkCloudPrs(repo, cloudRecords(repo).filter(linkable), prs.ok ? prs.mine : [])
   if (unlinked) failures.push(unlinked)
   const allowNoChecks = allowNoChecksOf(config)
   // 담당 저장소의 기준 브랜치를 받는 다른 단계가 없어 늘 빠른 틱처럼 이 단계가 받는다

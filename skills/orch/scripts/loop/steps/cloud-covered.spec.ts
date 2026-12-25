@@ -10,7 +10,7 @@ import { inProcess } from "../../../tests/helpers/in-process.ts"
 import { test } from "../../../tests/helpers/lock-test.ts"
 import { cloudLoop } from "../../lib/cloud/gate.ts"
 import { cloudMark } from "../../lib/cloud/prompt.ts"
-import { cloudRecords, editCloudRecords, type CloudRecord } from "../../lib/cloud/records.ts"
+import { cloudRecords, editCloudRecords, updateCloudRecord, type CloudRecord } from "../../lib/cloud/records.ts"
 import { cloudClone, type CloudStart, type StartInput } from "../../lib/cloud/start.ts"
 import { ghNetworkObservations, ghTickOffline, withGhTick } from "../../lib/github/gh-tick.ts"
 import type { LoopState } from "../../core/loop.schema.ts"
@@ -480,4 +480,97 @@ test("담당 저장소의 워크트리 목록을 읽지 못하면 틱마다 같�
   assert.deepEqual([(await track())["cloud:repo@run_hub"], (await track())["cloud:repo@run_hub"]], [reason, reason])
   world.extra = answers
   assert.equal((await track())["cloud:repo@run_hub"], null)
+})
+
+// ---- 옛 PR 이 닫혀 끝난 기록 ----
+
+const HOUR = 60 * MINUTE
+// 브랜치 이름만으로 붙잡은 남의 PR 이 닫혀 끝난 기록
+const gone = (edit: Partial<CloudRecord> = {}): Partial<CloudRecord> => ({
+  state: "ended",
+  pr: 3,
+  prBy: "branch",
+  prAt: Date.now() - HOUR,
+  endedAt: Date.now() - 20 * MINUTE,
+  note: "PR 이 닫혔거나 머지됐다",
+  prOnBoard: true,
+  notified: { start: true, ci: true },
+  ...edit,
+})
+const linked = (repo = world.repo) => cloudRecords(repo).map((row) => [row.id, row.state, row.pr, row.prBy])
+const listCalls = () => world.github.calls.filter((call) => call.method === "pulls.list").length
+// 간격만큼 시간이 지난 것으로 만든다
+const pass = (id = "a") => updateCloudRecord(world.repo, id, (row) => void (row.openCheckedAt = Date.now() - 11 * MINUTE))
+const now = (...rows: ReturnType<typeof pr>[]) => {
+  lists = []
+  open(world.repo, ...rows)
+}
+
+test("작업이 하나뿐인 담당 저장소에서도 남의 PR 이 닫혀 끝난 기록을 자기 PR 로 돌려 다시 추적한다", async () => {
+  seed(world.repo, "a")
+  now({ ...pr(3, "a", "SUCCESS"), body: "" })
+  await track()
+  assert.deepEqual(linked(), [["a", "pr-open", 3, "branch"]])
+  now()
+  await track()
+  assert.deepEqual(linked(), [["a", "ended", 3, "branch"]])
+  pass()
+  now({ ...pr(9, "a", "SUCCESS"), headRefName: "claude/a" })
+  await track()
+  assert.deepEqual([linked(), listCalls()], [[["a", "pr-open", 9, "mark"]], 1])
+  assert.deepEqual(
+    sent.map((one) => [one.kind, /PR #(\d+) CI/.exec(one.body)?.[1]]),
+    [
+      ["CLOUD-PR-CI", "3"],
+      ["CLOUD-PR-CI", "9"],
+    ],
+  )
+})
+
+test("끝난 기록 때문에 PR 목록을 틱마다 읽지 않고, 여럿이어도 간격마다 한 번만 읽는다", async () => {
+  seed(world.repo, "a", gone())
+  seed(world.repo, "b", gone({ pr: 4 }))
+  now()
+  await track()
+  assert.equal(listCalls(), 1)
+  orca = []
+  await track()
+  assert.deepEqual([world.github.calls, orca, fetches], [[], [], []])
+  pass()
+  await track()
+  assert.equal(listCalls(), 1)
+  await track()
+  assert.equal(listCalls(), 0)
+})
+
+test("도는 작업이 있어 목록을 읽는 틱에는 끝난 기록 때문에 더 읽지 않는다", async () => {
+  seed(world.repo, "a", gone())
+  seed(world.repo, "b")
+  now()
+  await track()
+  assert.equal(listCalls(), 1)
+  await track()
+  assert.equal(listCalls(), 1)
+})
+
+test("끝난 지 오래됐거나, 자기 PR 로 확인됐거나, 메인이 끝낸 기록 때문에는 아무것도 부르지 않는다", async () => {
+  seed(world.repo, "old", gone({ endedAt: Date.now() - 73 * HOUR }))
+  seed(world.repo, "sure", gone({ prBy: "mark" }))
+  seed(world.repo, "main", gone({ note: "메인이 끝냈다" }))
+  now()
+  await track()
+  assert.deepEqual([orca, world.github.calls, fetches], [[], [], []])
+})
+
+test("끝난 기록만 남아 목록을 읽지 못하면 같은 이유를 유지하고 다음 틱에 다시 읽는다", async () => {
+  seed(world.repo, "a", gone())
+  lists.push({ query: {}, cwd: world.repo, failure: { kind: "exit", code: 1, stderr: "HTTP 502" } })
+  const failed = () => /열린 PR 을 읽지 못했다/.test(String(previous["cloud:repo@run_hub"]))
+  await track()
+  assert.equal(failed(), true)
+  await track()
+  assert.equal(failed(), true)
+  now({ ...pr(9, "a", "SUCCESS"), headRefName: "claude/a" })
+  await track()
+  assert.deepEqual([linked(), previous["cloud:repo@run_hub"]], [[["a", "pr-open", 9, "mark"]], null])
 })
