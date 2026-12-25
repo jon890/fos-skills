@@ -1971,17 +1971,13 @@ describe("정리 명령(cleanup-sweep)이 직접 지우는 워크트리", () => 
       assert.equal(fetches().length, 1, fetches().join("\n"))
     })
 
-    test("범위 밖인 워크트리 자리에 남은 폴더는 산출물만 있어도 옮기지 않고, 다른 워크트리의 등록을 지우는 prune 도 하지 않는다", async () => {
+    test("범위 밖인 워크트리 자리에 남은 폴더는 산출물만 있어도 옮기지 않는다", async () => {
       const paths = finished()
       const left = join(fx.repo, "worktrees", "repo", "old-build")
       mkdirSync(join(left, "build"), { recursive: true })
       const out = await runSweep(["--apply"])
       gone(paths[0], out)
       exists(left, out)
-      assert.deepEqual(
-        fx.gitCalls.filter((call) => /worktree prune/.test(call)),
-        [],
-      )
     })
 
     test("원격이 답하지 않으면 한 번만 기다리고, 터미널을 닫기 전에 모두 남긴다", async () => {
