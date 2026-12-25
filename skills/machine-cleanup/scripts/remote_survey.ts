@@ -226,10 +226,11 @@ export function configuredSection(cfg: Json): Omit<ConfiguredImages, "problems">
 export type BackupRule = { key: string; re: RegExp; keep: string }
 
 // 보관 규칙 문서의 `## SECTION` 절. body 는 제목으로 보이는 첫 줄 앞까지, under 는 그 뒤부터 다음 `#`, `##` 제목 앞까지다.
-// 코드 블록, HTML, 제목이 아닐 수 있는 `#` 줄이 있으면 절이 어디서 끝나는지 알 수 없다. 끝을 짐작하지 않고 problem 으로 막는다
+// 코드 블록, HTML, 제목이 아닐 수 있는 `#` 줄이 있으면 절이 어디서 끝나는지 알 수 없다. 끝을 짐작하지 않고 problem 으로 막는다.
+// 코드 블록과 HTML 블록은 줄 맨 앞(빈칸, 목록과 인용 기호 뒤)에서만 시작한다. 줄 중간의 `<db>` 나 `<br>` 은 뒤의 제목을 가리지 않는다
 const HEADING = /^(?:#|\s*=+\s*$|\s*-+\s*$)/
 const NEXT_SECTION = /^#{1,2}(?=[ \t\r]|$)/
-const UNSURE = /`{3}|~{3}|<[!?/a-z]|^\s+#|^#{1,6}[^# \t\r]|^#{7}/i
+const UNSURE = /^(?:[\s>*+-]|\d+[.)])*(?:`{3}|~{3}|<[!?/a-z])|^\s+#|^#{1,6}[^# \t\r]|^#{7}/i
 function ruleSection(markdown: string, section: string): { body: string[]; under: string[]; problem: string | null } {
   const lines = nfc(markdown).split("\n")
   const start = lines.indexOf(`## ${nfc(section)}`) + 1
@@ -240,8 +241,9 @@ function ruleSection(markdown: string, section: string): { body: string[]; under
   const heading = all.findIndex((line) => HEADING.test(line))
   const [body, under] = heading < 0 ? [all, []] : [all.slice(0, heading), all.slice(heading)]
   let problem: string | null = null
-  if (unsure >= 0) problem = `${start + unsure + 1}번째 줄 때문에 절이 어디서 끝나는지 알 수 없다. 코드 블록, HTML 태그와 주석, 제목이 아닌 # 줄은 절 밖으로 옮긴다`
-  else if (readRows(under).length) problem = `${start + heading + 1}번째 줄의 제목 아래에 규칙이 더 있다. 표를 하나로 모아 절 제목 바로 아래에 둔다`
+  if (unsure >= 0)
+    problem = `${start + unsure + 1}번째 줄 때문에 절이 어디서 끝나는지 알 수 없다. 코드 블록, HTML, 주석이면 그것만 절 밖으로 옮기고 규칙 줄은 절 안에 남긴다. # 줄이면 제목은 줄 맨 앞에 # 과 일반 공백으로 다시 쓰고, 제목이 아닌 글은 # 을 뺀다`
+  else if (readRows(under).length) problem = `${start + heading + 1}번째 줄의 제목 아래에 규칙이 더 있다. 규칙 줄은 절 안에 남긴다. 절 제목 바로 아래의 표 하나로 모은다`
   return { body, under, problem }
 }
 

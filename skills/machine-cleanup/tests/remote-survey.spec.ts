@@ -111,6 +111,9 @@ describe("백업 규칙", () => {
       "<div>\n# 매일\n</div>",
       "<code>\n# 매일\n</code>",
       "</details>",
+      "- <!--\n# 예전\n-->",
+      "> <div>\n# 예전\n",
+      "1. ```sh\n# 매일\n```",
       "#524 업무에서 정했다",
       "##\u00A0예전",
       "    # 매일",
@@ -119,7 +122,7 @@ describe("백업 규칙", () => {
     for (const middle of unsure) {
       const text = `# 운영\n\n## 백업\n\n${table("db", "최신 7개")}\n${middle}\n\n${table("ops", "매일 정리가 최신 5개")}`
       assert.deepEqual(backupRules(text, "백업"), [], middle)
-      assert.match(sectionProblem(text, "백업")!, /^9번째 줄 때문에/, middle)
+      assert.match(sectionProblem(text, "백업")!, /^9번째 줄 때문에.*규칙 줄은 절 안에 남긴다/, middle)
     }
     // 절 밖에 있는 것은 상관없다
     const outside = `<b>안내</b>\n\n## 백업\n\n${table("db", "최신 7개")}\n## 복구\n\n\`\`\`sh\n# 복구\n\`\`\`\n\n| \`app\` | 8080 |\n`
@@ -128,9 +131,21 @@ describe("백업 규칙", () => {
     assert.ok(!slashless(outside, "백업", "app"))
   })
 
+  test("규칙 줄이나 문장의 중간에 `<db>`, `<br>`, 주석, 링크가 있어도 막지 않고 규칙을 모두 읽는다", () => {
+    for (const cell of ["`pg_dump <db>`", "덤프<br>매일", "덤프 <!-- 메모 -->", "덤프 <!--", "<https://example.com>", "a ``` b"]) {
+      const text = `## 백업\n\n복구는 \`restore <file>\` 로 한다. ${cell}\n\n| 용도 | a | b | 보관 |\n| --- | --- | --- | --- |\n| \`db/\` | a | ${cell} | 매일 정리가 최신 7개 |\n| \`ops/\` | ${cell} | b | 최신 5개 |\n\n## 예전\n\n${table("old", "최신 1개")}`
+      assert.equal(sectionProblem(text, "백업"), null, cell)
+      assert.deepEqual(
+        backupRules(text, "백업").map((r) => r.key),
+        ["db", "ops"],
+        cell,
+      )
+    }
+  })
+
   test("하위 제목 아래의 규칙 때문에 막을 때 그 제목의 줄을 알린다", () => {
     const text = `## 백업\n\n${table("db", "최신 7개")}\n### 배포\n\n${table("ops", "최신 5개")}`
-    assert.match(sectionProblem(text, "백업")!, /^7번째 줄의 제목 아래에/)
+    assert.match(sectionProblem(text, "백업")!, /^7번째 줄의 제목 아래에.*규칙 줄은 절 안에 남긴다/)
   })
 
   test("하위 제목 아래에 끝의 `/` 없이 적은 용도도 `/` 를 빠뜨린 것으로 알아본다", () => {
