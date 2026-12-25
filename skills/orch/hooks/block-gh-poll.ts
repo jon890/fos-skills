@@ -125,10 +125,14 @@ function innermost(words: Word[], from: number): { words: Word[]; script: Word |
 type Poll = { name: string; seconds: number; dir: string }
 
 // 조회(이름과 폴더)마다 물은 횟수. 조회마다 하나씩 적으면 겹친 반복문에서 수가 제곱으로 는다.
-// 끝나는 갈래에서 물은 횟수만 빼야 하므로, 같은 조회를 이미 적었다고 건너뛰지 않는다
+// 끝나는 갈래에서 물은 횟수만 빼야 하므로, 같은 조회를 이미 적었다고 건너뛰지 않는다.
+// 열쇠 앞의 turn 은 그때까지 나온 `continue 2` 이상의 수다. 그 앞에 물은 것은 바깥 반복문이 repeated 로 옮겨, 뒤에 물은 같은 조회에서 빼면 안 된다
 type Asks = Map<string, number>
 
 const askOf = (name: string, dir: string) => JSON.stringify([name, dir])
+
+// 글을 이어 붙여 만들면 Map 에서 찾을 때마다 느려 겹친 반복문에서 몇 배가 걸린다
+const keyOf = (turn: number, ask: string) => JSON.stringify([turn, ask])
 
 function pollOf(ask: string, seconds: number): Poll {
   const [name, dir] = JSON.parse(ask) as [string, string]
@@ -204,7 +208,7 @@ class Loop {
   // 되풀이해 묻는 것. 반복문을 다 읽은 뒤에 본다
   get asked(): string[] {
     const all = [this.repeated, this.asks, ...this.blocks.flatMap(({ asks, kept }) => [asks, kept])]
-    return [...new Set(all.flatMap((asks) => [...asks.keys()]))]
+    return [...new Set(all.flatMap((asks) => [...asks.keys()].map((key) => (JSON.parse(key) as [number, string])[1])))]
   }
 
   // 조건에서 물은 것은 그 갈래로 가지 않아도 묻는다. 조건을 감싼 갈래의 것으로 둔다
@@ -217,8 +221,8 @@ class Loop {
     else this.now += seconds
   }
 
-  ask(one: string): void {
-    tally(this.holder, one, 1)
+  ask(key: string): void {
+    tally(this.holder, key, 1)
   }
 
   // 안쪽 반복문이 몇 바퀴 도는지 몰라 이 반복문과 그 바깥의 간격은 알 수 없다. 이미 모르면 그 바깥도 모른다
@@ -231,11 +235,14 @@ class Loop {
   }
 
   // 안에서 읽은 것을 옮긴다. inside 는 명령 치환 하나를 따로 읽은 반복문이다
-  take(inside: Loop): void {
+  take(inside: Loop, turn: number): void {
     if (inside.lost) this.unknown()
     this.add(inside.now)
     if (inside.now !== 0) this.outer?.unknown()
-    for (const one of inside.asked) for (const up of outward<Loop>(this)) up.ask(one)
+    for (const one of inside.asked) {
+      const key = keyOf(turn, one)
+      for (const up of outward<Loop>(this)) up.ask(key)
+    }
   }
 
   open(kind: Block["kind"], scope: number, sure: End): void {
@@ -294,7 +301,7 @@ class Loop {
     for (let up = this.enclosing, left = end - 1; up && left > 0; up = up.enclosing, left--) up.forget(dropped)
   }
 
-  // 안쪽 반복문이 도는 동안 이 반복문의 갈래는 바뀌지 않는다. 안쪽에서 물은 것은 모두 지금 갈래에 있다
+  // 안쪽 반복문이 도는 동안 이 반복문의 갈래는 바뀌지 않는다. 안쪽에서 물은 것은 지금 갈래에 있거나, `continue 2` 로 이미 옮겨져 없다
   private forget(dropped: Asks): void {
     for (const [ask, times] of dropped) tally(this.holder, ask, -times)
   }
@@ -322,6 +329,7 @@ const startOf = ({ words, known }: Command) => (known ? known.from + 1 : words[0
 
 class Collector {
   readonly polls: Poll[] = []
+  private turn = 0
   // 대상을 모르는 cd 가 돌아가는 세션 폴더
   private readonly session: string
   private readonly sorted = new Map<Lexer, Command[]>()
@@ -373,7 +381,7 @@ class Collector {
       known.set(key, summary)
       yield this.read(lexer, this.indexAt(lexer, start + 1), this.indexAt(lexer, end), scope, summary, dir)
     }
-    if (summary) loop?.take(summary)
+    if (summary) loop?.take(summary, this.turn)
   }
 
   // lexer 의 명령을 적힌 순서로 first 부터 last 앞까지 읽는다. root 는 그것을 감싼 괄호다
@@ -503,7 +511,10 @@ class Collector {
         // 괄호 안에서는 그 괄호만 끝난다
         if (loops.length === 1) continue
         const count = /^[1-9]\d*$/.test(args[0]) ? Number(args[0]) : 1
-        if (program === "continue") loop?.again(count)
+        if (program === "continue") {
+          loop?.again(count)
+          if (count > 1) this.turn++
+        }
         const end = program === "continue" ? 1 : program === "break" ? count : Infinity
         loop?.finish(Math.min(end, sure()))
         if (before.endsWith("&&")) left = end
@@ -519,8 +530,8 @@ class Collector {
         if (!asked) continue
         if (asked.watch !== null) this.polls.push({ name: asked.name, seconds: asked.watch, dir: state.dir })
         else {
-          const one = askOf(asked.name, state.dir)
-          for (let up = loop; up; up = up.outer) up.ask(one)
+          const key = keyOf(this.turn, askOf(asked.name, state.dir))
+          for (let up = loop; up; up = up.outer) up.ask(key)
         }
       }
     }
