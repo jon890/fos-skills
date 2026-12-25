@@ -652,6 +652,31 @@ describe("상태 파일 보존 기한", () => {
     gone(review, await runSweep(["--apply", "--trash", trash]))
   })
 
+  test("살아 있는 worker 의 워크트리가 여럿이어도 산출물의 PR 확인은 브랜치 이름을 한 번에 묻는다", async () => {
+    const paths = ["live-a", "live-b", "live-c"].map((name) => worktree(name))
+    fx.workers = paths.map((path, i) => ({
+      runId: "run_x",
+      taskId: `task_${i}`,
+      dispatchId: `ctx_${i}`,
+      dispatchStatus: "dispatched",
+      workerState: "running",
+      agentTerminalHandle: `term_${i}`,
+      resource: { worktreeId: `x::${path}`, terminalHandle: `term_${i}` },
+    }))
+    fx.allWorkers = fx.workers
+    fx.terminals = paths.map((path, i) => ({ handle: `term_${i}`, worktreePath: path }))
+    // 지시서는 산출물을 가리키지 않는다. 남기는 이유가 살아 있는 worker 뿐이어야 한다
+    fx.tasks = paths.map((_, i) => ({ id: `task_${i}`, status: "dispatched", spec: "리뷰 지적을 반영한다" }))
+    fx.prs["live-c"] = ["MERGED", git("-C", paths[2], "rev-parse", "HEAD")]
+    fx.prViews["1"] = { state: "MERGED" }
+    const review = file("from-workers/pr-1/review.md", "검토", 0)
+    const out = await runSweep(["--run", "run_x", "--trash", join(fx.tmp, "trash")])
+    has(out, `from-workers 산출물을 남긴다 ${dirname(review)}: PR 1 의 worker 가 아직 살아 있다`)
+    const asked = calls().split("\n")
+    const count = (part: string) => asked.filter((line) => line.startsWith(part)).length
+    assert.deepEqual([count("pulls.byHeads"), count('pulls.list {"state":"all","head":')], [1, 0], calls())
+  })
+
   test("브랜치 없는 워크트리에서 도는 리뷰 worker 가 살아 있으면 그 지시서의 PR 산출물을 남긴다", async () => {
     const trash = join(fx.tmp, "trash")
     const path = worktree("review-live")
