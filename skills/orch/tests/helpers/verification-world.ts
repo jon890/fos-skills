@@ -17,6 +17,7 @@ import { emptyMemoryState, MemoryGitHub } from "../fixtures/github-memory-model.
 import { putRecord, recordEvents, recordFile } from "../fixtures/verification-events.ts"
 import { inProcess } from "./in-process.ts"
 import type { InProcessResult } from "./in-process.ts"
+import { unknownFlag } from "./orca-flags.ts"
 import { linkedWorktree, repoGit } from "./repo-git.ts"
 
 export const BRANCH = "feat/x"
@@ -77,6 +78,8 @@ export function verificationWorld(t: TestContext, prs: Record<string, PrFacts> =
   function fakeOrca(args: string[]): RunResult {
     const name = args[0] === "orchestration" ? args[1] : `${args[0]} ${args[1]}`
     orca.calls.push(name)
+    const refused = unknownFlag(args)
+    if (refused) return refused
     if (orca.fail.includes(name)) return failed(JSON.stringify({ ok: false, error: "가짜 실패" }))
     const answers: Record<string, () => unknown> = {
       "run-current": () => ({ run: orca.current === null ? null : { id: orca.current } }),

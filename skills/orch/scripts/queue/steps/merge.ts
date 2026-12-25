@@ -23,6 +23,7 @@ import type { ConditionKind } from "../../lib/pr/merge-readiness.ts"
 import { oneLine, short } from "../../lib/output.ts"
 import { makeParent, pathOf } from "../../lib/paths.ts"
 import { NO_LIMIT_MS, RunDeadline, runInherit, stopping, withRunDeadline } from "../../lib/proc.ts"
+import { shQuote } from "../../lib/py.ts"
 import { TURN_PHASES } from "../../lib/queue/queue-turn.ts"
 import { sortedCheckNames } from "./checks.ts"
 import type { Judged } from "./checks.ts"
@@ -148,9 +149,8 @@ async function afterMergeThroughLimits<T>(
   }
 }
 
-// 복사해 셸에 붙일 값. 브랜치 이름에는 셸이 해석하는 글자가 들 수 있다
-const quoted = (value: string) => (/^[\w./:=-]+$/.test(value) ? value : `'${value.replaceAll("'", `'\\''`)}'`)
-const repoFlag = (p: Pr) => `--repo ${quoted(`${p.apiHost}/${p.owner}/${p.repo}`)}`
+// 아래 명령은 사용자가 복사해 셸에 붙인다. 브랜치 이름에는 셸이 해석하는 글자가 들 수 있어 값마다 shQuote 로 감싼다
+const repoFlag = (p: Pr) => `--repo ${shQuote(`${p.apiHost}/${p.owner}/${p.repo}`)}`
 // 원격 브랜치가 머지한 HEAD 그대로일 때만 지운다. 그 뒤에 올라온 커밋이 있으면 원격이 거절한다
 const lease = (p: Pr) => `--force-with-lease=refs/heads/${p.branch}:${p.ph}`
 
@@ -165,9 +165,9 @@ async function cleanBranch(stepContext: StepContext, state: StepState, post: Pos
   const retargeted: number[] = []
   // 짧은 출력은 들여 쓴 줄을 버리므로 명령도 줄마다 경고로 낸다
   const byHand = () => {
-    out(`경고: ${p.n} 직접 1. 이 브랜치를 base 로 둔 열린 PR 을 본다: \`gh pr list ${repoFlag(p)} --state open --base ${quoted(p.branch)} --json number,author,url\``)
-    out(`경고: ${p.n} 직접 2. 모두 내 PR 이면 base 를 옮긴다: \`gh pr edit <번호> ${repoFlag(p)} --base ${quoted(p.base)}\`. 다른 사람의 PR 이 있으면 브랜치를 남긴다`)
-    out(`경고: ${p.n} 직접 3. 원격 브랜치를 지운다: \`git push ${quoted(lease(p))} origin --delete ${quoted(`refs/heads/${p.branch}`)}\``)
+    out(`경고: ${p.n} 직접 1. 이 브랜치를 base 로 둔 열린 PR 을 본다: \`gh pr list ${repoFlag(p)} --state open --base ${shQuote(p.branch)} --json number,author,url\``)
+    out(`경고: ${p.n} 직접 2. 모두 내 PR 이면 base 를 옮긴다: \`gh pr edit <번호> ${repoFlag(p)} --base ${shQuote(p.base)}\`. 다른 사람의 PR 이 있으면 브랜치를 남긴다`)
+    out(`경고: ${p.n} 직접 3. 원격 브랜치를 지운다: \`git push ${shQuote(lease(p))} origin --delete ${shQuote(`refs/heads/${p.branch}`)}\``)
   }
   const done = await afterMergeThroughLimits(
     state,

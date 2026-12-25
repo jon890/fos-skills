@@ -6,7 +6,7 @@ import { test } from "node:test"
 import { fakeRun } from "../../../../../modules/testkit/fake-run.ts"
 import { MemoryGit } from "../../../../../modules/testkit/git-memory.ts"
 import { tempDir } from "../../../../../modules/testkit/temp.ts"
-import { checkReadiness, defaultThreadsCmd, quotaStillActive, readReadinessBoard, retryRefLock } from "./merge-readiness.ts"
+import { checkReadiness, defaultThreadsCmd, forgetRunMemo, quotaStillActive, readReadinessBoard, retryRefLock } from "./merge-readiness.ts"
 import type { PrTarget } from "./merge-readiness.ts"
 import { withGitHub } from "../github/port.ts"
 import { ghPort, withGhCall } from "../github/gh-port.ts"
@@ -15,6 +15,7 @@ import type { PrFacts } from "../github/port.ts"
 import { withRun } from "../proc.ts"
 import type { Runner, RunResult } from "../proc.ts"
 import { assign, pass, putRecord, recordFile, request } from "../../../tests/fixtures/verification-events.ts"
+import { BOT_SETTING, receipt } from "../../../tests/fixtures/codex-review.ts"
 import { diffNameStatusArgs, GITHUB_PR_FILES_MAX, parseDiffNameStatus } from "./pr-files.ts"
 
 const HEAD = "a".repeat(40)
@@ -677,6 +678,15 @@ function skipRepo(t: Parameters<typeof tempDir>[1], authors: string[]): string {
   writeFileSync(join(repo, ".orch", "config.json"), JSON.stringify({ queue: { auto_review: { review_checks: ["claude-review"], skip_authors: authors } } }))
   return repo
 }
+// 그 HEAD 의 커밋을 만든 계정. GitHub 가 커밋에 연결한 author 와 committer 다
+const BOT_USER = { login: "release-bot[bot]", type: "Bot" }
+const WORKER = { login: "worker", type: "User" }
+const commitRow = (sha: string, user: object | null, parents: string[] = ["0".repeat(40)]) => ({ sha, author: user, committer: user, parents: parents.map((one) => ({ sha: one })) })
+const COMMITS = "repos/o/r/pulls/7/commits?per_page=100"
+function withCommits(memory: MemoryGitHub, rows: unknown[]): MemoryGitHub {
+  memory.state.rest[COMMITS] = [rows]
+  return memory
+}
 const skippedPr = (author: Record<string, unknown>, conclusion = "SKIPPED"): PrFacts => ({ author, statusCheckRollup: [{ name: "claude-review", status: "COMPLETED", conclusion }] })
 
 test("직접 거는 머지와 상주 루프는 건너뛴 리뷰 체크를 작성자에 따라 같은 결과로 판정한다", async (t) => {
@@ -693,7 +703,8 @@ test("직접 거는 머지와 상주 루프는 건너뛴 리뷰 체크를 작성
   ]
   for (const [name, authors, facts, expected] of cases) {
     const repo = skipRepo(t, authors)
-    const ask = (over: Parameters<typeof checkReadiness>[1]) => readiness(github(facts), gitOnly(), () => checkReadiness(target(repo), { ...over, only: ["review"] }))
+    const ask = (over: Parameters<typeof checkReadiness>[1]) =>
+      readiness(withCommits(github(facts), [commitRow(HEAD, BOT_USER)]), gitOnly(), () => checkReadiness(target(repo), { ...over, only: ["review"] }))
     const direct = await ask({ scope: "full", requireQuotaConfirmation: true })
     const auto = await ask({ scope: "light", auto: { attempted: false }, stopAtFirst: true })
     assert.deepEqual(
@@ -705,12 +716,170 @@ test("직접 거는 머지와 상주 루프는 건너뛴 리뷰 체크를 작성
   }
 })
 
-test("리뷰 체크가 성공했거나 skip_authors 가 없으면 작성자를 조회하지 않는다", async (t) => {
+// 직접 건 큐, 상주 루프의 자동 머지, 봇 PR 단계의 물음
+const REVIEW_ASKS: Parameters<typeof checkReadiness>[1][] = [
+  { scope: "full", only: ["review"], requireQuotaConfirmation: true },
+  { scope: "light", only: ["review"], auto: { attempted: false }, stopAtFirst: true },
+  { scope: "light", only: ["review"], requireQuotaConfirmation: true, stopAtFirst: true },
+]
+
+// 봇이 연 PR 의 저장소. feat/x 는 봇의 커밋 하나고 main 은 그 뒤에 앞섰다
+function botRepo(t: Parameters<typeof tempDir>[1], review: Record<string, unknown> = {}) {
+  forgetRunMemo()
+  const root = realpathSync(setup(t))
+  const [origin, repo] = [join(root, "origin.git"), join(root, "a")]
+  const model = new MemoryGit()
+  const git = (...args: string[]): string => {
+    const done = model.run(args, { cwd: existsSync(repo) ? repo : root })
+    if (done.code !== 0) throw new Error(`git ${args.join(" ")}: ${done.stderr}`)
+    return done.stdout.trim()
+  }
+  const commit = (file: string) => {
+    writeFileSync(join(repo, file), file)
+    git("add", file)
+    git("commit", "-q", "-m", file)
+    return git("rev-parse", "HEAD")
+  }
+  // 기준 브랜치를 합친다. edited 면 합치면서 다른 내용을 넣는다
+  const merge = (edited = false) => {
+    const [head, main] = [git("rev-parse", "HEAD"), git("rev-parse", "main")]
+    git("merge", "-q", "main")
+    if (edited) {
+      commit("edited.txt")
+      git("reset", "-q", "--hard", git("commit-tree", git("rev-parse", "HEAD^{tree}"), "-p", head, "-p", main, "-m", "Merge"))
+    }
+    return { sha: git("rev-parse", "HEAD"), parents: [head, main] }
+  }
+  git("init", "-q", "--bare", "-b", "main", origin)
+  git("init", "-q", "-b", "main", repo)
+  git("remote", "add", "origin", origin)
+  commit("base.txt")
+  git("checkout", "-q", "-b", "feat/x")
+  const first = commit("bot.txt")
+  git("checkout", "-q", "main")
+  commit("main.txt")
+  git("push", "-q", "origin", "main")
+  git("checkout", "-q", "feat/x")
+  mkdirSync(join(repo, ".orch"), { recursive: true })
+  writeFileSync(join(repo, ".orch", "config.json"), JSON.stringify({ queue: { auto_review: { review_checks: ["claude-review"], skip_authors: ["release-bot"], ...review } } }))
+  const run: Runner = (argv, opts = {}) => {
+    assert.equal(argv[0], "git")
+    return model.run(argv.slice(1), { cwd: opts.cwd, env: opts.env })
+  }
+  const memoryAt = (head: string, rows: unknown[]) => withCommits(github({ headRefOid: head, ...skippedPr({ login: "app/release-bot", is_bot: true }) }), rows)
+  const judge = (memory: MemoryGitHub, head: string, ask = REVIEW_ASKS[0]) => withGitHub(memory, () => withRun(run, () => checkReadiness(target(repo, { head }), ask)))
+  return { first, commit, merge, memoryAt, judge }
+}
+const commitReads = (memory: MemoryGitHub) => memory.calls.filter((call) => call.method === "repos.rest").length
+
+test("건너뛴 리뷰는 봇의 커밋과 기준 브랜치 합치기만 있을 때 인정하고, 자동 머지와 직접 건 큐와 봇 PR 단계가 같은 결과를 낸다", async (t) => {
+  const NOTE = "리뷰 체크 claude-review 건너뜀 인정(작성자 app/release-bot, queue.auto_review.skip_authors)"
+  type Made = { head: string; rows: unknown[] }
+  const cases: [string, (r: ReturnType<typeof botRepo>) => Made, RegExp | null][] = [
+    ["봇 커밋만", ({ first }) => ({ head: first, rows: [commitRow(first, BOT_USER)] }), null],
+    [
+      "worker 커밋이 섞임",
+      ({ first, commit }) => {
+        const head = commit("worker.txt")
+        return { head, rows: [commitRow(first, BOT_USER), commitRow(head, WORKER, [first])] }
+      },
+      /^봇이 아닌 커밋이 있어 리뷰가 필요하다\(다른 작성자\(worker\)의 커밋 [0-9a-f]{8} 이 섞였다\)\. HEAD [0-9a-f]{8} 에 리뷰 체크\(claude-review\) 성공이 없다$/,
+    ],
+    [
+      "계정이 연결되지 않은 커밋이 섞임",
+      ({ first, commit }) => {
+        const head = commit("worker.txt")
+        return { head, rows: [commitRow(first, BOT_USER), commitRow(head, null, [first])] }
+      },
+      /^봇의 것인지 확인하지 못한 커밋이 있어 리뷰가 필요하다\(.*커밋 [0-9a-f]{8} 의 author 에 연결된 GitHub 계정이 없다\)/,
+    ],
+    [
+      "기준 브랜치 합치기만 섞임",
+      ({ first, merge }) => {
+        const { sha, parents } = merge()
+        return { head: sha, rows: [commitRow(first, BOT_USER), commitRow(sha, WORKER, parents)] }
+      },
+      null,
+    ],
+    [
+      "합치면서 내용을 바꿈",
+      ({ first, merge }) => {
+        const { sha, parents } = merge(true)
+        return { head: sha, rows: [commitRow(first, BOT_USER), commitRow(sha, WORKER, parents)] }
+      },
+      /^봇이 아닌 커밋이 있어 리뷰가 필요하다\(다른 작성자\(worker\)의 커밋/,
+    ],
+  ]
+  for (const [name, make, expected] of cases) {
+    const repo = botRepo(t)
+    const { head, rows } = make(repo)
+    for (const ask of REVIEW_ASKS) {
+      const got = await repo.judge(repo.memoryAt(head, rows), head, ask)
+      if (expected === null) assert.deepEqual([got.reasons, got.basis, got.notes], [[], NOTE, [NOTE]], name)
+      else {
+        assert.deepEqual(
+          got.reasons.map((r) => r.code),
+          ["review-missing"],
+          name,
+        )
+        assert.match(got.reasons[0].text, expected, name)
+      }
+    }
+  }
+})
+
+test("봇 PR 의 커밋 목록을 읽지 못하면 막고 다음 확인에서 다시 읽으며, 읽은 결과는 같은 HEAD 에서 다시 쓴다", async (t) => {
+  const repo = botRepo(t)
+  const { first: head } = repo
+  for (const ask of REVIEW_ASKS) {
+    const broken = repo.memoryAt(head, [])
+    delete broken.state.rest[COMMITS]
+    const failed = await repo.judge(broken, head, ask)
+    assert.deepEqual(
+      failed.reasons.map((r) => r.code),
+      ["lookup"],
+    )
+    assert.match(failed.reasons[0].text, /^#7 의 커밋 작성자를 확인하지 못했다: /)
+    assert.equal(commitReads(broken), 1)
+  }
+  const memory = repo.memoryAt(head, [commitRow(head, BOT_USER)])
+  for (const ask of REVIEW_ASKS) assert.deepEqual((await repo.judge(memory, head, ask)).reasons, [])
+  assert.equal(commitReads(memory), 1)
+  // 새 HEAD 는 다시 읽는다
+  const next = repo.commit("worker.txt")
+  const moved = repo.memoryAt(next, [commitRow(head, BOT_USER), commitRow(next, WORKER, [head])])
+  for (const ask of REVIEW_ASKS) assert.equal((await repo.judge(moved, next, ask)).reasons.length, 1)
+  assert.equal(commitReads(moved), 1)
+})
+
+test("worker 커밋이 섞인 봇 PR 은 그 커밋까지 확인한 봇 영수증이 있으면 통과하고, 앞 커밋의 영수증으로는 통과하지 않는다", async (t) => {
+  const repo = botRepo(t, { trusted_bots: [BOT_SETTING] })
+  const { first } = repo
+  const worker = repo.commit("worker.txt")
+  const merged = repo.merge()
+  const rows = [commitRow(first, BOT_USER), commitRow(worker, WORKER, [first]), commitRow(merged.sha, WORKER, merged.parents)]
+  const codes = async (reviewed: string) => {
+    const memory = repo.memoryAt(merged.sha, rows)
+    memory.state.reviews["7"] = {
+      pr: { state: "OPEN", isDraft: false, headRefOid: merged.sha, commits: { nodes: [first, worker, merged.sha].map((oid) => ({ commit: { oid } })) } },
+      comments: [receipt(reviewed)],
+    }
+    return (await repo.judge(memory, merged.sha)).reasons.map((r) => r.code)
+  }
+  assert.deepEqual(await codes(merged.sha), [])
+  assert.deepEqual(await codes(worker), [])
+  assert.deepEqual(await codes(first), ["review-missing"])
+})
+
+test("리뷰 체크가 성공했거나 skip_authors 가 없으면 작성자와 커밋을 조회하지 않는다", async (t) => {
   const bot = { login: "app/release-bot", is_bot: true }
   const reads = async (repo: string, facts: PrFacts) => {
-    const memory = github(facts)
+    forgetRunMemo()
+    const memory = withCommits(github(facts), [commitRow(HEAD, BOT_USER)])
     await readiness(memory, gitOnly(), () => checkReadiness(target(repo), { scope: "full", only: ["review"] }))
-    return portCalls(memory).includes("pulls.view author")
+    const author = portCalls(memory).includes("pulls.view author")
+    assert.equal(commitReads(memory), author ? 1 : 0)
+    return author
   }
   assert.equal(await reads(skipRepo(t, ["release-bot"]), skippedPr(bot, "SUCCESS")), false)
   assert.equal(await reads(skipRepo(t, ["release-bot"]), skippedPr(bot)), true)

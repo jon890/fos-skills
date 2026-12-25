@@ -11,11 +11,13 @@ import { describe, test } from "node:test"
 import type { TestContext } from "node:test"
 import { declinedAnswer } from "../lib/pr/merge-readiness.ts"
 import { gateLines } from "./gate.ts"
+import { MemoryGitHub } from "../../tests/fixtures/github-memory-model.ts"
 import { FAKE_GIT } from "../../tests/fixtures/queue-fake-git.ts"
 import { callIn, gateIn, queueIn } from "../../tests/helpers/queue-world.ts"
 import type { Bins, Done } from "../../tests/helpers/queue-world.ts"
 import { statefulRun, withFakeState } from "../../tests/fixtures/merge-queue-run.ts"
 import { main as mergeQueueMain } from "./merge_queue.ts"
+import { main as reviewRequest } from "./review-request.ts"
 import { BOT, BOT_SETTING, REVIEWED_AT, receipt } from "../../tests/fixtures/codex-review.ts"
 import { main as orch } from "../../bin/orch.ts"
 import { throughEntry } from "../../tests/helpers/entry-start.ts"
@@ -63,6 +65,17 @@ function setup(t: TestContext): Ctx {
   mkdirSync(join(tmp, ".orch", "specs"), { recursive: true })
   writeFileSync(join(tmp, ".orch", "specs", "feature.md"), "브랜치: `feat`\n## 할 일\n루프를 쓴다(스펙: 새로 쓴다)\n")
   return { tmp, env, bins: { git: FAKE_GIT, orca: FAKE_ORCA }, writeState: (state) => writeFileSync(stateFile, JSON.stringify(state)) }
+}
+
+// 가짜 상태 파일에는 REST 답의 칸이 없다. PR 커밋 목록만 이 테스트가 답한다. undefined 면 조회 실패다
+function answerCommits(t: TestContext, rows: () => unknown): void {
+  type Answer = (method: string, args: unknown[], call: unknown, host: string, value: () => unknown) => unknown
+  const model = MemoryGitHub.prototype as unknown as { answer: Answer }
+  const answer = model.answer
+  t.mock.method(model, "answer", function (this: unknown, method: string, args: unknown[], call: unknown, host: string, value: () => unknown) {
+    const commits = method === "repos.rest" && String(args[1]).endsWith("/pulls/1/commits?per_page=100")
+    return answer.call(this, method, args, call, host, commits ? rows : value)
+  })
 }
 
 // PR 본문은 자유 형식이다. 머지 전 검사는 이 글로 판정하지 않는다
@@ -326,6 +339,8 @@ describe("orch queue gate", () => {
       }),
     })
     const note = "리뷰 체크 claude-review 건너뜀 인정(작성자 app/release-bot, queue.auto_review.skip_authors)"
+    let author: Json | null = { login: "release-bot[bot]", type: "Bot" }
+    answerCommits(t, () => (author ? [[{ sha: HEAD, author, committer: author, parents: [{ sha: "0".repeat(40) }] }]] : undefined))
     const human = state({ login: "release-bot", is_bot: false })
     const blocked = await gate(c, human, 0)
     assert.equal(blocked.code, 1, both(blocked))
@@ -339,6 +354,17 @@ describe("orch queue gate", () => {
     const merged = await queue(c, bot, 0)
     assert.equal(merged.code, 0, both(merged))
     assert.ok(merged.stdout.includes(`경고: 1 ${note}`), both(merged))
+    for (const [who, reason] of [
+      [{ login: "worker", type: "User" }, "봇이 아닌 커밋이 있어 리뷰가 필요하다(다른 작성자(worker)의 커밋 aaaaaaaa 이 섞였다)"],
+      [null, "#1 의 커밋 작성자를 확인하지 못했다"],
+    ] as const) {
+      author = who
+      for (const done of [await gate(c, bot, 0), await queue(c, bot, 0)]) {
+        assert.notEqual(done.code, 0, both(done))
+        assert.ok(both(done).includes(reason), both(done))
+        assert.ok(!both(done).includes(note), both(done))
+      }
+    }
   })
 
   describe("자동 리뷰 체크의 사용 한도 실패", () => {
@@ -1153,6 +1179,107 @@ describe("orch queue gate", () => {
       assert.equal(q.code, 0, both(q))
       assert.match(q.stdout, /BOT-REVIEW-REQUEST #1 aaaaaaaa/)
       assert.match(q.stdout, /1 MERGED/)
+    })
+
+    // 건너뛴 리뷰로 통과하던 버전 봇 PR 이다. 봇 커밋(OLD)을 확인한 깨끗한 영수증이 있고 그 위에 worker 커밋(HEAD)이 올라왔다
+    const OLD = "b".repeat(40)
+    const mixedPr = (t: TestContext, c: Ctx, botReview: Json, readable = () => true) => {
+      const review = { review_checks: ["claude-review"], skip_authors: ["version-bot"], trusted_bots: [{ ...BOT_SETTING, request_comment: "@example review" }] }
+      writeFileSync(join(c.tmp, ".orch", "config.json"), JSON.stringify({ queue: { auto_review: review } }))
+      const row = (sha: string, account: Json, parent: string) => ({ sha, author: account, committer: account, parents: [{ sha: parent }] })
+      answerCommits(t, () => (readable() ? [[row(OLD, { login: "version-bot[bot]", type: "Bot" }, "0".repeat(40)), row(HEAD, { login: "worker", type: "User" }, OLD)]] : undefined))
+      const checks = [
+        { name: "ci", status: "COMPLETED", conclusion: "SUCCESS" },
+        { name: "claude-review", status: "COMPLETED", conclusion: "SKIPPED" },
+      ]
+      return { "1": pr({ author: { login: "app/version-bot", is_bot: true }, statusCheckRollup: checks, reviews: [], comments: [], bot_review: { author: VERSION_BOT, ...botReview } }) }
+    }
+
+    for (const [name, commits] of [
+      ["앞 커밋에", [OLD, HEAD]],
+      ["force-push 로 빠진 커밋에", [HEAD]],
+    ] as const) {
+      test(`${name} 깨끗한 봇 영수증이 있어도 그 뒤 worker 커밋의 리뷰를 한 번 요청하고 기다린다`, async (t) => {
+        const c = setup(t)
+        const q = await queue(c, mixedPr(t, c, { comments: [receipt(OLD)], commits: [...commits] }), 0, ["--review-timeout", "2"])
+        assert.equal(q.code, 1, both(q))
+        assert.match(q.stdout, /BOT-REVIEW-REQUEST #1 aaaaaaaa/)
+        assert.match(q.stdout, /REVIEW-WAIT 1 /)
+        assert.equal(posts(c), 1)
+        assert.deepEqual(mergedLines(readFileSync(c.env.FAKE_LOG!, "utf8")), [])
+      })
+    }
+
+    test("요청한 뒤 worker 커밋까지 확인한 영수증이 오면 머지한다", async (t) => {
+      const c = setup(t)
+      const set = { comments: [receipt(OLD), { author: null, body: requestBody }, receipt(HEAD)] }
+      const q = await queue(c, mixedPr(t, c, { comments: [receipt(OLD)], commits: [OLD, HEAD], appear: { left: 8, set } }), 0)
+      assert.equal(q.code, 0, both(q))
+      assert.match(q.stdout, /BOT-REVIEW-REQUEST #1 aaaaaaaa/)
+      assert.match(q.stdout, /1 MERGED/)
+    })
+
+    // worker 가 봇 커밋(OLD)에 달린 P2 지적을 고친 커밋(HEAD)을 올리고 스레드를 해결했다
+    const fixedP2 = { isResolved: true, comments: { nodes: [{ author: BOT, createdAt: REVIEWED_AT, body: "![P2 Badge] 제목", originalCommit: { oid: OLD } }] } }
+    const requested = { id: "request", author: { __typename: "User", login: "me" }, createdAt: "2026-01-01T00:03:00Z", body: requestBody }
+
+    test("worker 가 봇 리뷰의 지적을 고쳤으면 재리뷰를 한 번만 요청하고 기다린다", async (t) => {
+      const c = setup(t)
+      const state = mixedPr(t, c, { comments: [receipt(OLD)], reviewThreads: [fixedP2], commits: [OLD, HEAD] })
+      const q = await queue(c, state, 0, ["--review-timeout", "2"])
+      assert.equal(q.code, 1, both(q))
+      assert.equal(q.stdout.match(/BOT-REVIEW-REQUEST #1 aaaaaaaa/g)?.length, 1, both(q))
+      assert.match(q.stdout, /REVIEW-WAIT 1 /)
+      assert.equal(posts(c), 1)
+      assert.deepEqual(mergedLines(readFileSync(c.env.FAKE_LOG!, "utf8")), [])
+    })
+
+    test("고친 커밋의 재리뷰를 이미 요청했으면 다시 달지 않고 기다린다", async (t) => {
+      const c = setup(t)
+      const q = await queue(c, mixedPr(t, c, { comments: [receipt(OLD), requested], reviewThreads: [fixedP2], commits: [OLD, HEAD] }), 0, ["--review-timeout", "2"])
+      assert.equal(q.code, 1, both(q))
+      assert.match(q.stdout, /REVIEW-WAIT 1 /)
+      assert.equal(posts(c), 0)
+    })
+
+    test("고친 커밋을 확인한 재리뷰가 오면 머지한다", async (t) => {
+      const c = setup(t)
+      const set = { comments: [receipt(OLD), requested, receipt(HEAD, "2026-01-01T00:04:00Z")] }
+      const q = await queue(c, mixedPr(t, c, { comments: [receipt(OLD)], reviewThreads: [fixedP2], commits: [OLD, HEAD], appear: { left: 10, set } }), 0)
+      assert.equal(q.code, 0, both(q))
+      assert.equal(posts(c), 1)
+      assert.match(q.stdout, /1 MERGED/)
+    })
+
+    test("사람이 연 PR 의 재리뷰는 머지 큐가 요청하지 않고 기다리기만 한다", async (t) => {
+      const c = setup(t)
+      trusted(c)
+      const person = { __typename: "User", login: "me" }
+      const q = await queue(c, { "1": pr({ reviews: [], comments: [], bot_review: { author: person, comments: [receipt(OLD)], reviewThreads: [fixedP2], commits: [OLD, HEAD] } }) }, 0, [
+        "--review-timeout",
+        "2",
+      ])
+      assert.equal(q.code, 1, both(q))
+      assert.match(q.stdout, /REVIEW-WAIT 1 /)
+      assert.equal(posts(c), 0)
+    })
+
+    test("orch queue review-request 도 앞 커밋의 깨끗한 영수증을 인정하지 않고 worker 커밋의 리뷰를 요청한다", async (t) => {
+      const c = setup(t)
+      const ask = () => callIn(() => withFakeState("0", async () => reviewRequest(["1", "--repo", c.tmp])), c.env, c.bins)
+      let readable = false
+      c.writeState(mixedPr(t, c, { comments: [receipt(OLD)], commits: [OLD, HEAD] }, () => readable))
+      // 커밋을 읽지 못하면 요청하지 않고 실패로 끝낸다
+      const failed = await ask()
+      assert.equal(failed.code, 1, both(failed))
+      assert.match(failed.stderr, /커밋 작성자를 확인하지 못했다/)
+      assert.equal(posts(c), 0)
+      readable = true
+      const first = await ask()
+      assert.equal(first.code, 0, both(first))
+      assert.match(first.stdout, /^BOT-REVIEW-REQUEST #1 aaaaaaaa$/m)
+      assert.match((await ask()).stdout, /^이미 요청했다: /m)
+      assert.equal(posts(c), 1)
     })
 
     test("사람이 연 PR 에는 머지 큐가 요청을 달지 않고 영수증 없음으로 멈춘다", async (t) => {

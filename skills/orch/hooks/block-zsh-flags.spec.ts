@@ -165,12 +165,25 @@ describe("메인 코디네이터 터미널의 zsh 괄호 플래그 확장", () =
   test("등록이 옛 터미널이어도 orca 가 그 Run 의 코디네이터라고 하면 막는다", async () => {
     const { bin, deny } = await scene("term_old")
     assert.match(await deny(), /메인 코디네이터/)
-    // 거절된 조회가 Run 을 옮기지 않게 명의를 준다
+    // 실제 Orca 의 run-list 는 --from 을 받지 않는다
     const listed = bin
       .calls()
       .map((call) => call.argv)
       .filter((args) => args.includes("run-list"))
-    assert.ok(listed.length > 0 && listed.every((args) => args[args.indexOf("--from") + 1] === MAIN))
+    assert.ok(listed.length > 0 && listed.every((args) => !args.includes("--from")))
+  })
+
+  test("코디네이터 조회가 거절되면 살아 있는 터미널이 있어도 Run 을 옮기거나 다시 묻지 않고 통과시킨다", async () => {
+    const { repo, bin, deny } = await scene(MAIN)
+    bin.setRules([
+      { args: ["worker-list"], stdout: JSON.stringify({ ok: true, result: { workers: [], page: {}, scope: { source: "all" } } }) },
+      { args: ["run-list"], stdout: JSON.stringify({ ok: false, error: { code: "no_active_sender_terminal", message: "stale" } }), code: 1 },
+      { args: ["terminal", "list"], stdout: JSON.stringify({ ok: true, result: { terminals: [{ handle: "term_live", connected: true, worktreePath: repo }] } }) },
+    ])
+    assert.equal(await deny(), "")
+    const verbs = bin.calls().map((call) => call.argv[1])
+    assert.equal(verbs.filter((verb) => verb === "run-list").length, 1)
+    assert.ok(!verbs.includes("run-use"), verbs.join(", "))
   })
 
   test("다른 폴더로 옮겨 가도 세션을 띄운 저장소의 메인이면 막는다", async () => {

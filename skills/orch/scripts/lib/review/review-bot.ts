@@ -10,7 +10,8 @@ export type { Actor, ReviewTimelineItem }
 export type BotReviewData = ReviewNodes & { firstReviewOnly?: FirstReviewOnly }
 
 export type ReviewTarget = { host: string; slug: string; number: string | number }
-type TrustedReview = { ok: true; receipts: ReviewNote[] } | { ok: false; wait: string; pending?: true }
+// unlisted 는 봇이 리뷰한 커밋이 force-push 로 PR 에서 빠져 그 영수증을 쓸 수 없다는 뜻이다
+type TrustedReview = { ok: true; receipts: ReviewNote[] } | { ok: false; wait: string; pending?: true; unlisted?: true }
 type BotReviewSnapshot = { ok: true; data: BotReviewData; open: boolean } | { ok: false; wait: string }
 
 // gh pr view 는 봇 login 에서 [bot] 을 빼고 계정 종류도 내보내지 않는다.
@@ -833,7 +834,7 @@ export function judgeTrustedBotReviews(
   if (invalidReceipt) {
     // 앞 영수증을 쓸 수 없어도 이미 진행 중인 새 리뷰로 이 사유가 풀릴 수 있다.
     const pending = bots.some((bot) => botReviewInProgress(head, data, bot))
-    return { ok: false, wait: invalidReceipt, ...(pending ? { pending: true } : {}) }
+    return { ok: false, wait: invalidReceipt, unlisted: true, ...(pending ? { pending: true } : {}) }
   }
   // 앞 리뷰를 인정하려면 믿는 봇 가운데 누구도 지금 HEAD 를 리뷰하는 중이 아니어야 한다
   const reviewing = receipts.some((note) => note.earlier) ? bots.find((bot) => botReviewRunning(head, data, bot)) : undefined

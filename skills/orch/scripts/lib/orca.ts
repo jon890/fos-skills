@@ -53,18 +53,30 @@ export function withFull(args: string[]): string[] {
   return [...joined, "--full"]
 }
 
-export function orca(given: string[], opts?: RunOptions): RunResult {
+// `--from` 을 받는 orchestration 명령(Orca 1.4.321 의 `orca agent-context --json`). 없는 명령에 붙이면 `Unknown flag --from` 으로 거절된다.
+// 나머지 명령의 명의는 ORCA_TERMINAL_HANDLE 로만 준다
+const TAKES_FROM: ReadonlySet<string> = new Set(
+  "ask deny dispatch dispatch-show gate-create gate-list gate-resolve reply run-create run-current run-use send task-create task-list task-update worker-start".split(" "),
+)
+
+// asTerminal 은 그 터미널 명의로 한 번만 부른다. 거절돼도 핸들을 바꾸거나, run-use 로 Run 을 옮기거나, 다시 보내지 않는다.
+// `--from` 을 받지 않는 명령에서 `--from` 대신 쓴다
+export type OrcaOptions = RunOptions & { asTerminal?: string }
+
+export function orca(given: string[], options?: OrcaOptions): RunResult {
+  const { asTerminal, ...rest } = options ?? {}
+  const opts: RunOptions | undefined = asTerminal ? { ...rest, env: { ...rest.env, ORCA_TERMINAL_HANDLE: asTerminal } } : options
   // 아래의 --from, --run 확인이 `-` 로 시작하는 글을 옵션으로 읽지 않게 먼저 합친다
   const args = joinDashText(given)
   const previous = process.env.ORCA_TERMINAL_HANDLE
-  const call = steerRunCurrent(args, opts)
+  const call: ReturnType<typeof steerRunCurrent> = asTerminal ? { args, opts } : steerRunCurrent(args, opts)
   const done = run([orcaBin(), ...withFull(call.args)], call.opts)
   if (!senderRejection(done.stdout, done.stderr, done.code)) {
     if (call.handle) rememberHandle(call.handle)
     return done
   }
-  // 루프와, 이미 --from 을 준 호출은 핸들을 바꾸거나 다시 보내지 않는다.
-  if (process.env.ORCH_LOOP_BOUND || hasFrom(args)) return withHandleHint(done, call.opts)
+  // 루프와, 이미 명의를 정한 호출은 핸들을 바꾸거나 다시 보내지 않는다.
+  if (asTerminal || process.env.ORCH_LOOP_BOUND || hasFrom(args)) return withHandleHint(done, call.opts)
   return rebindAndRetry(call.args, call.opts, previous) ?? withHandleHint(done, call.opts)
 }
 
@@ -100,7 +112,8 @@ function rebindAndRetry(args: string[], opts: RunOptions | undefined, previous: 
   if (runId) run([orcaBin(), ...withFull(["orchestration", "run-use", "--id", runId, "--from", handle, "--json"])], quick)
   if (!runId && hasFrom(args)) return null
   rememberHandle(handle)
-  const retry = hasFrom(args) ? args : [...args, "--from", handle]
+  const named = hasFrom(args) || args[0] !== "orchestration" || !TAKES_FROM.has(args[1])
+  const retry = named ? args : [...args, "--from", handle]
   return run([orcaBin(), ...withFull(retry)], child)
 }
 
@@ -169,12 +182,13 @@ function replacementHeld(opts: RunOptions, handle: string, candidate: string): b
 }
 
 function listedRuns(opts: RunOptions, handle: string): ListedRun[] | null {
+  const as = { ...opts, env: { ...opts.env, ORCA_TERMINAL_HANDLE: handle } }
   const listed: ListedRun[] = []
   const seen = new Set<string>()
   let cursor: string | null = null
   for (let page = 0; page < 20; page++) {
-    const args = ["orchestration", "run-list", "--from", handle, "--limit", "100", ...(cursor ? ["--cursor", cursor] : []), "--json"]
-    const done = run([orcaBin(), ...withFull(args)], opts)
+    const args = ["orchestration", "run-list", "--limit", "100", ...(cursor ? ["--cursor", cursor] : []), "--json"]
+    const done = run([orcaBin(), ...withFull(args)], as)
     let body: Record<string, unknown>
     try {
       body = objectOr(JSON.parse(done.stdout))
@@ -256,11 +270,20 @@ function errorHead(envelope: unknown): string {
   return parts.join(": ").replace(/\s+/g, " ")
 }
 
+// orca 를 실행하지 않고 끝난 결과인가. 두 맥 경계의 거부(126)와 실행 파일 없음(127)이다.
+// 자식이 스스로 126 이나 127 로 끝날 수도 있어, 띄우지 않은 쪽이 쓰는 문구(multi-mac/orca-wrapper.ts 의 route 와 launchError, proc.ts 의 spawnFailure)까지 본다
+function neverRan(done: RunResult): boolean {
+  if (done.timedOut || (done.code !== 126 && done.code !== 127) || done.stdout.trim()) return false
+  const first = done.stderr.split("\n").find((line) => !line.startsWith("STALE-BUNDLE ")) ?? ""
+  return first.startsWith("orch 두 맥 경계: ") || first.startsWith(`${orcaBin()} 를 실행하지 못했다: `)
+}
+
 // --json 을 붙여 부르고 응답 봉투의 result 를 data 로 낸다. 봉투 전체가 아니다.
 // 시간 초과여도 온전한 ok: true 와 result 가 있으면 성공이다. 그 밖의 비정상 종료는 실패이며,
 // 시간 초과 실패에는 재조회 판단용 timedOut 을 붙인다. 종료 코드 124 만으로 시간 초과를 추측하지 않는다.
 // rejected 는 Orca 가 동작을 거절한 경우다. 시간 초과, 깨진 응답, 열기 결과를 모른다는 봉투는 거절로 보지 않는다.
-export function orcaJson<T>(args: string[], opts?: RunOptions): { ok: true; data: T } | { ok: false; error: string; timedOut?: boolean; rejected?: boolean } {
+// notRun 은 orca 를 실행하지 않고 끝난 경우다(neverRan). 쓰기 명령이면 아무것도 바뀌지 않았다.
+export function orcaJson<T>(args: string[], opts?: OrcaOptions): { ok: true; data: T } | { ok: false; error: string; timedOut?: boolean; rejected?: boolean; notRun?: boolean } {
   const command = `orca ${args.join(" ")}`
   const { done, envelope, parsed } = readEnvelope(args, opts)
   const envelopeObject = parsed && isObject(envelope) ? envelope : null
@@ -275,7 +298,13 @@ export function orcaJson<T>(args: string[], opts?: RunOptions): { ok: true; data
       .filter((line) => !line.startsWith("STALE-BUNDLE "))
       .join("\n")
     const detail = [brief(done.stdout), brief(stderr)].filter(Boolean).join(" ")
-    return { ok: false, ...(done.timedOut ? { timedOut: true } : {}), ...(rejected ? { rejected: true } : {}), error: `${lead}${command} 가 종료 코드 ${done.code} 로 끝났다: ${detail}` }
+    return {
+      ok: false,
+      ...(done.timedOut ? { timedOut: true } : {}),
+      ...(rejected ? { rejected: true } : {}),
+      ...(neverRan(done) ? { notRun: true } : {}),
+      error: `${lead}${command} 가 종료 코드 ${done.code} 로 끝났다: ${detail}`,
+    }
   }
   if (!parsed) return { ok: false, error: `${command} 의 출력이 JSON 이 아니다: ${brief(done.stdout)}` }
   if (typeof envelope !== "object" || envelope === null || Array.isArray(envelope)) {
@@ -312,7 +341,7 @@ export function repoVisibilityActions(repo: string): string {
 }
 
 // 응답 봉투를 읽는 곳은 하나다. 호출자는 결과 반환과 예외 처리 중 기존 계약을 고른다.
-function readEnvelope(args: string[], opts?: RunOptions): { done: RunResult; envelope: unknown; parsed: boolean } {
+function readEnvelope(args: string[], opts?: OrcaOptions): { done: RunResult; envelope: unknown; parsed: boolean } {
   const done = orca([...args, "--json"], opts)
   try {
     return { done, envelope: JSON.parse(done.stdout), parsed: true }

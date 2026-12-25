@@ -997,6 +997,16 @@ describe("merge_queue 검사 중 들어온 기준 브랜치 합치기", () => {
     return { args, out: both(done) }
   }
 
+  function answerCommits(t: TestContext, rows: () => unknown): void {
+    type Answer = (method: string, args: unknown[], call: unknown, host: string, value: () => unknown) => unknown
+    const model = MemoryGitHub.prototype as unknown as { answer: Answer }
+    const answer = model.answer
+    t.mock.method(model, "answer", function (this: unknown, method: string, args: unknown[], call: unknown, host: string, value: () => unknown) {
+      const asked = method === "repos.rest" && String(args[1]).endsWith("/pulls/1/commits?per_page=100")
+      return answer.call(this, method, args, call, host, asked ? rows : value)
+    })
+  }
+
   for (const [who, login, type, merges] of [
     ["그 봇이 스스로 올린 커밋이면 다시 걸어 머지한다", "release-bot[bot]", "Bot", true],
     ["worker 의 커밋이면 걸지 않는다", "worker", "User", false],
@@ -1019,17 +1029,20 @@ describe("merge_queue 검사 중 들어온 기준 브랜치 합치기", () => {
         patchPr(c, { headRefOid: next })
         return { code: 0 }
       })
+      const bot = { login: "release-bot[bot]", type: "Bot" }
+      const commits = [
+        { sha: old, author: bot, committer: bot, parents: [{ sha: "0".repeat(40) }] },
+        { sha: fix, author: { login, type }, committer: { login, type }, parents: [{ sha: old }] },
+        { sha: next, author: { login: "someone", type: "User" }, committer: { login: "web-flow", type: "User" }, parents: [{ sha: fix }, { sha: c.git(["rev-parse", "main"]) }] },
+      ]
+      // 큐도 건너뛴 리뷰를 인정하기 전에 커밋 작성자를 읽는다. 큐의 GitHub 모형에는 REST 응답을 둘 자리가 없어 여기서 답한다
+      answerCommits(t, () => [(c.state()["1"] as Json).headRefOid === old ? commits.slice(0, 1) : commits])
       const first = await c.runQueue([])
       assert.equal(first.code, 1, both(first))
       has(first.stdout, "STOP 1 검사 중 HEAD 가 바뀌었다")
       assert.equal(readUnreadHolds(c.repo)["1"].head, next)
 
-      const bot = { login: "release-bot[bot]", type: "Bot" }
-      const tick = await botTick(c, [
-        { sha: old, author: bot, committer: bot, parents: [{ sha: "0".repeat(40) }] },
-        { sha: fix, author: { login, type }, committer: { login, type }, parents: [{ sha: old }] },
-        { sha: next, author: { login: "someone", type: "User" }, committer: { login: "web-flow", type: "User" }, parents: [{ sha: fix }, { sha: c.git(["rev-parse", "main"]) }] },
-      ])
+      const tick = await botTick(c, commits)
       assert.equal(tick.args !== null, merges, tick.out)
       if (!merges) {
         has(tick.out, "다른 작성자(worker)의 커밋")
