@@ -12,6 +12,9 @@ const FLAGS: Record<string, ReadonlySet<string>> = {
   "worker-show": new Set([...COMMON, "dispatch"]),
 }
 
+// `--from` 을 받지 않는 명령 이름. 규칙이나 문자열로 답하는 가짜가 쓴다
+export const REFUSES_FROM: readonly string[] = Object.keys(FLAGS)
+
 // args 는 실행 파일을 뺀 인자다. 받는 옵션뿐이거나 적지 않은 명령이면 null 이다
 export function unknownFlag(args: string[]): RunResult | null {
   const known = args[0] === "orchestration" && Object.hasOwn(FLAGS, args[1]) ? FLAGS[args[1]] : null

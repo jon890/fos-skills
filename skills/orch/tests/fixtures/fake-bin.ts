@@ -7,17 +7,20 @@ import '../helpers/session-env.ts'
 process.env.ORCH_GH_CACHE = '0'
 
 import { fakeBin as plainBin, type FakeBin, type FakeRule } from '../../../../modules/testkit/fake-bin.ts'
-import { unknownFlag } from '../helpers/orca-flags.ts'
+import { REFUSES_FROM, unknownFlag } from '../helpers/orca-flags.ts'
 
 export type { FakeRule, FakeCall, FakeBin } from '../../../../modules/testkit/fake-bin.ts'
 
-// 규칙은 인자가 들어 있는지만 보므로 `--from` 하나만 거절한다. 실제 Orca 의 run-list 는 이 옵션을 받지 않는다
-const refused = unknownFlag(['orchestration', 'run-list', '--from'])!
-const REFUSE_FROM: FakeRule = { args: ['run-list', '--from'], code: refused.code, stdout: refused.stdout, stderr: refused.stderr }
+// 규칙은 인자가 들어 있는지만 보므로 모르는 옵션 가운데 `--from` 만 거절한다
+const REFUSALS: FakeRule[] = REFUSES_FROM.map((verb) => {
+  const args = ['orchestration', verb, '--from']
+  const { code, stdout, stderr } = unknownFlag(args)!
+  return { args, code, stdout, stderr }
+})
 
 export function fakeBin(dir: string, name: string, rules: FakeRule[], opts: { recordEnv?: string[] } = {}): FakeBin {
   if (name !== 'orca') return plainBin(dir, name, rules, opts)
-  const bin = plainBin(dir, name, [REFUSE_FROM, ...rules], opts)
-  return { ...bin, setRules: (next) => bin.setRules([REFUSE_FROM, ...next]) }
+  const bin = plainBin(dir, name, [...REFUSALS, ...rules], opts)
+  return { ...bin, setRules: (next) => bin.setRules([...REFUSALS, ...next]) }
 }
 export { fakeCommandRules } from '../helpers/command-test.ts'
