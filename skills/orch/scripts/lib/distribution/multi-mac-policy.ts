@@ -313,6 +313,8 @@ function replyGuide(why: string, ctx: Context, policy: MachinePolicy, device: st
 function judgeLocalReply(call: OrcaCall, ctx: Context): Verdict {
   const policy = ctx.policy ?? loadMachinePolicy()
   if (!policy.ok && policy.missing) return { allow: true }
+  // 도움말만 보는 호출은 아무것도 보내지 않는다
+  if (call.positionals.length === 2 && call.options.size === 1 && call.options.get("--help")?.every((w) => w.text === "" && !w.dynamic)) return { allow: true }
   const value = policy.ok ? policy.value : { version: 1 as const, role: "personal" as const, owner: "", peers: [], repos: [] }
   const ids = call.options.get("--id") ?? []
   if (ids.length !== 1 || ids[0].dynamic || ids[0].text === "") return replyGuide("reply 의 `--id` 가 글자 그대로 적은 값 하나가 아니라 같은 맥 메일인지 확인할 수 없다", ctx, value, null)
