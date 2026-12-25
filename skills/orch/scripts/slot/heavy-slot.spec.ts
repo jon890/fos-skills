@@ -1875,6 +1875,17 @@ describe("필요한 메모리", () => {
     assert.equal((await large.claimMachine(true)).ok, true)
   })
 
+  test("macOS 에서 메모리로 닫혔으면 나도 시작할 수 없으므로, 늦게 온 다른 줄의 맨 앞에 지금처럼 양보하고 다른 줄의 차례로 기다린다", async () => {
+    process.env.ORCH_MEMORY_PLATFORM = "darwin"
+    await lastShort()
+    const mine = queue(101)
+    const rival = queue(102, undefined, { lane: "long" })
+    await mine.register(false, 2)
+    await rival.register(false, 3)
+    const got = await mine.claimMachine(false, { memoryClosed: true })
+    assert.deepEqual([got.ok, got.why, got.memory, mine.waitReason], [false, "queue", true, "다른 줄의 차례"])
+  })
+
   test("먼저 온 다른 줄의 맨 앞이 메모리를 기다리면 가벼운 검사는 기다린다", async () => {
     await lastShort()
     const large = queue(101, 4, { lane: "long" })
@@ -2002,6 +2013,22 @@ describe("필요한 메모리", () => {
     await clock.reach(30)
     assert.deepEqual(row().mem_alert, { command: "true large", need: "4GB 와 여유 1GB", left: "3.9GB" })
     await stop(run)
+  })
+
+  test("알림을 적은 뒤에도 계속 메모리를 기다리면 다시 적지 않아, 처음 적은 남은 양이 그대로다", async (t) => {
+    config(tmp, { memory_gb: { large: 4 } })
+    const clock = rests(t)
+    const run = launch(["--", "true", "large"], { env: env({ ORCH_CAPACITY_FORCE: "open", HEAVY_POLL: "30" }) })
+    // 실패해도 띄운 검사를 멈춘다. 남겨 두면 테스트 프로세스가 끝나지 않는다
+    try {
+      await clock.reach(30)
+      assert.equal(row().mem_alert.left, "3.9GB")
+      root.left(3.5)
+      await clock.reach(33)
+      assert.equal(row().mem_alert.left, "3.9GB")
+    } finally {
+      await stop(run)
+    }
   })
 
   test("자리를 잡은 뒤 메모리 대기에서 기다린 시간도 세고, CPU 로 기다린 시간은 세지 않는다", async () => {
