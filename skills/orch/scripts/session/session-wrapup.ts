@@ -65,7 +65,7 @@ import { allLaunches, launchUnreadable } from "../lib/launch/launched.ts"
 import { stateFile } from "../lib/state-layout.ts"
 import { runAsync, scriptCommand } from "../lib/proc.ts"
 import { processes } from "../lib/queue/queue-process.ts"
-import { stopRun, stopUnfinished, unownedLoop, type RunStopResult } from "../loop/lifecycle.ts"
+import { stopRun, stopUnfinished, type RunStopResult } from "../loop/lifecycle.ts"
 import { SWEEP_TIMEOUT_MS } from "../loop/steps/shared.ts"
 import { lostRegistrations, procText, processWork, runWork, workerText, type OpenBranches, type ProcLine } from "./remaining.ts"
 import { DONE_TODAY_TITLE, doneTodaySection, readReport, type ReportSection } from "./report.ts"
@@ -125,7 +125,7 @@ function otherRuns(repo: string, own: string | null, procs: ProcLine[]): string[
   return [...runs].sort()
 }
 
-// 루프가 돌고 있으면 pid 와 Run(등록, 없으면 loop.json 의 run, 그것도 없으면 -)을 붙인다. 누구의 루프인지 모르면 그 까닭과 할 일도 붙인다
+// 루프가 돌고 있으면 pid 와 Run(등록, 없으면 loop.json 의 run, 그것도 없으면 -)을 붙인다
 function runningLoop(repo: string): string {
   const status = loopStatus(repo, Date.now())
   const state = status.alive ? status.state : readLoop(repo)
@@ -133,8 +133,7 @@ function runningLoop(repo: string): string {
   if (state === null || (!status.alive && isLoopProcess(Number(state.pid)) !== true)) return ""
   const runs = registeredRuns(repo).map((e) => e.run)
   const shown = runs.length > 0 ? runs.join(",") : state.run || "-"
-  const unowned = unownedLoop(repo)
-  return ` pid=${state.pid ?? "-"} runs=${shown}${unowned === null ? "" : `. ${unowned}`}`
+  return ` pid=${state.pid ?? "-"} runs=${shown}`
 }
 
 // 심박이 오래된 루프가 아직 도는지 ps 로 확인하지 못했으면 그 pid 다. 확인했으면 null 이다

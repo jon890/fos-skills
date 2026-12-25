@@ -103,14 +103,6 @@ describe("stopRun 의 결과 타입", () => {
     assert.ok(registered("r1"))
   })
 
-  test("loop.json 에 runs 가 없으면 자기 Run 이 등록돼 있어도 not-registered 이고 등록과 루프를 그대로 둔다", async () => {
-    write(state("loop.json"), JSON.stringify({ pid: loopPid, run: "r1", alive_at: new Date().toISOString() }))
-    register("r1")
-    // 신호를 보냈다면 이 테스트 프로세스가 TERM 을 받는다
-    assert.deepEqual(await call("r1"), { kind: "not-registered", run: "r1" })
-    assert.ok(registered("r1"))
-  })
-
   test("루프가 없고 등록만 남은 Run 으로 부르면 등록을 지우고 not-running 이다", async () => {
     write(state("loop.json"), JSON.stringify({ pid: 99_999_999, run: "r1", runs: ["r1"], alive_at: new Date(Date.now() - 600_000).toISOString() }))
     register("r1")

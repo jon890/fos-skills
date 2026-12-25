@@ -46,13 +46,10 @@
 //                    옛 핸들의 코디네이터가 일하는 중이면(loop/takeover.ts 의 coordinatorActivity) 다시 띄우지 않고 LOOP-REPLACE-HELD <옛 핸들> <이유>,
 //                    LOOP-REBIND <앞 터미널로 되돌리는 run-use>, TAKEOVER-WITH 와 6 이다. --take-over --confirmed 를 주면 그래도 옮긴다.
 //                    옮길 때 옛 터미널이 살아 있으면 먼저 LOOP-HANDLE-MOVED 를 보낸다. 실패하면 NOTICE-FAIL LOOP-HANDLE-MOVED 줄을 내고 옮긴다.
-//                    도는 루프의 loop.json 에 runs 가 없거나 깨졌으면 누구의 루프인지 몰라 합류하지도 넘겨받지도 않고 LOOP-NOT-REGISTERED run=<Run id> 와 0 이다.
-//                    까닭과 다음에 할 일은 `안내: …` 한 줄로, 짧은 출력(진입점의 orch loop …)에서는 그 판정 줄의 `다음:` 으로 낸다. --stop 도 같다.
+//                    짧은 출력(진입점의 orch loop …, lib/output.ts)은 `안내:` 줄을 내지 않는다
 //                    0, 4, 6 으로 끝날 때 이 터미널이 연 세션으로 기록돼 있으면 그 기록을 지운다. 정리 실패는 종료 코드를 바꾸지 않는다.
 //     --stop         --run 을 주면 그 Run 의 등록만 지운다. 다른 Run 이 남으면 루프를 멈추지 않고
 //                    LOOP-LEFT <pid> run=<Run id> runs=<남은 Run 목록> 와 0, 등록돼 있지 않았으면 LOOP-NOT-REGISTERED run=<Run id> 와 0.
-//                    도는 루프의 loop.json 에 runs 가 없거나 깨졌으면 --run, --all 과 상관없이 등록도 루프도 건드리지 않고 같은 줄과 0 이다(--run 이 없으면 run=-).
-//                    --force 를 주면 이것도 보지 않는다.
 //                    옛 알림 파일은 --stop 에서 건드리지 않고 cleanup/legacy-notices.ts 가 전달한 뒤 휴지통으로 옮긴다.
 //                    --run 이 없고 finish.run 도 없으면 등록된 Run 이 하나라도 있을 때 멈추지 않고 LOOP-STOP-SHARED <pid> runs=<목록> 와 1 이다.
 //                    등록이 하나여도 다른 세션의 Run 일 수 있어, 다른 세션의 루프를 끊지 않으려는 것이다. --all 을 주면 모두 지우고 멈춘다.

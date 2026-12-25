@@ -226,7 +226,7 @@ describe("--start, --status, --stop", () => {
 
   test("loop.json 의 pid 가 살아 있고 ps 가 실패하면 --stop 은 신호를 보내지 않고 1 이다", async () => {
     const other = world.otherProcess()
-    write(orchFile("state", "loop.json"), JSON.stringify({ pid: other, run: "r", runs: ["r"] }))
+    write(orchFile("state", "loop.json"), JSON.stringify({ pid: other, run: "r" }))
     world.failPs = true
     const r = await loop(["--stop"])
     world.failPs = false

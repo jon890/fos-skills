@@ -22,7 +22,7 @@ export type LoopState = {
   terminal_handle?: string
   // 주 Run. runs 의 첫째이고, 등록이 없으면 --run 이나 finish.run 이다. 둘 다 없으면 null
   run: string | null
-  // 등록된 Run 목록. 앞이 주 Run 이다. 없거나 깨졌으면 누구의 루프인지 몰라 멈추지도 합류하지도 않는다
+  // 등록된 Run 목록. 앞이 주 Run 이다
   runs?: string[]
   // 루프가 맡은 저장소의 주 checkout 경로
   repo: string

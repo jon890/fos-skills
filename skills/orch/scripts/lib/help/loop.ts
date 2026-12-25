@@ -30,7 +30,7 @@ export const LOOP_HELP: Record<string, HelpDoc> = {
       REPO,
       SPECS,
     ],
-    exit: "0 띄웠거나 합류했다(LOOP-NOT-REGISTERED 면 하지 않았다), 1 실패, 2 사용법 오류, 4 이미 돈다, 5 터미널이 묶인 Run 이 다르다, 6 다른 메인이 있거나 앞 코디네이터가 일한다",
+    exit: "0 띄웠거나 합류했다, 1 실패, 2 사용법 오류, 4 이미 돈다, 5 터미널이 묶인 Run 이 다르다, 6 다른 메인이 있거나 앞 코디네이터가 일한다",
   },
   "loop stop": {
     command: "orch loop stop",
