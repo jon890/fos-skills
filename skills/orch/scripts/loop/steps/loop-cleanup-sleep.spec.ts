@@ -59,12 +59,15 @@ function expiredTexts(ids: string[]): string[] {
   }
 }
 
-test("공개 지식 카드의 만료 알림은 다시 올리라고 하지 않고 루프가 하는 일과 따를 알림을 적는다", () => {
+test("공개 지식 카드의 만료 알림은 다시 올리라고 하지 않고 루프가 하는 일과 할 일이 적힌 로그를 알린다", () => {
   const [text] = expiredTexts([cardId("notes\0a")])
   assert.doesNotMatch(text, /아직 필요하면/)
   assert.match(text, /직접 다시 올리지 않는다/)
   assert.match(text, /승인했던 카드는 상주 루프가 새 카드로 다시 묻/)
-  assert.match(text, /고치기를 눌렀던 카드는 KNOWLEDGE-PUBLIC-REVISE 알림을 따른다/)
+  assert.match(text, /이미 한 번 새로 올린 원고면 새 카드를 올리지 않는다/)
+  assert.match(text, /orch paths state\/loop\.log 가 내는 파일에서/)
+  assert.match(text, /KNOWLEDGE-PUBLIC-CLOSED 줄에 적힌 할 일을 따르고, 고치기를 눌렀던 카드는 KNOWLEDGE-PUBLIC-REVISE 줄의 의견을 따른다$/)
+  assert.doesNotMatch(text, /REVISE 알림/)
 })
 
 test("다른 카드의 만료 알림은 지금처럼 필요하면 다시 올리라고 한다", () => {
