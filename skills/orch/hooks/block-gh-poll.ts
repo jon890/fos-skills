@@ -12,6 +12,7 @@
 //        while 과 until 의 조건은 바퀴마다 돌아 안으로 보고, for 의 목록은 한 번만 돌아 보지 않는다.
 //        안쪽 반복문에서 물어도 바깥 반복문이 되풀이하는 것으로 본다.
 //        물은 갈래가 반드시 break, exit, return 으로 끝나면 한 번만 묻는 것이라 세지 않는다. 기다렸다가 끝에 한 번 묻는 반복이다.
+//        갈래마다 끝나면 `else` 가 있는 if, `*)` 가 있는 case, `A && exit 0 || exit 1` 도 반드시 끝나는 것으로 본다. `break 2` 와 `continue 2` 의 숫자도 읽는다.
 //        조회가 if 와 case 의 조건에 있거나, 물은 뒤 continue 로 다음 바퀴에 갈 수 있으면 되풀이로 본다.
 //     2. `gh pr checks --watch` 나 `gh run watch` 의 간격이 120초보다 짧다. 간격을 적지 않으면 gh 의 기본값(10초, 3초)으로 본다.
 //        반복문 안에 있어도 이 간격으로만 본다. 간격이 120초 이상인 watch 를 다시 띄우는 반복은 막지 않는다.
@@ -24,6 +25,8 @@
 //
 // 판정하지 못하는 것: 스크립트 파일 안의 반복, 셸 함수로 감싼 조회, 변수에 든 명령, eval, xargs, 셸에 넘기는 heredoc 본문, `watch` 명령, `( )` 와 `$( )` 안의 case(Lexer 가 이름표의 `)` 를 괄호의 끝으로 읽는다), zsh 의 repeat,
 //     sleep 없이 되풀이하는 조회, run_in_background 로 한 번씩 다시 띄우는 조회.
+//     끝나지 않는데 끝난다고 보고 놓치는 것: 파이프에 물리거나 `&` 로 띄운 exit 나 `break 2`(그 서브셸만 끝난다), 반복문 안에서 정의한 함수의 return,
+//     안쪽 반복문을 끝낼 수 있는 break 나 while 조건 뒤의 exit 나 `break 2`, 안쪽 반복문의 `continue 2` 뒤에 적힌 조회, `&&` 와 break 사이의 주석.
 // 무심코 부르는 것을 막는 장치이고 보안 경계가 아니다.
 //
 // 입력은 stdin 의 hook JSON 이다. 거부할 때만 deny 결정을 stdout 으로 낸다. 읽지 못한 입력은 통과시킨다.
@@ -123,17 +126,19 @@ type Poll = { name: string; seconds: number; dir: string }
 
 type Ask = { name: string; dir: string }
 
-// 갈래의 끝. 0 은 이어진다, 1 은 이 바퀴나 이 반복문이 끝난다(continue, break), 2 는 바깥 반복문까지 끝난다(exit, return)
-type End = 0 | 1 | 2
+// 갈래의 끝. 끝나는 반복문의 수다. 0 은 이어진다, continue 와 break 는 1, `break 2` 는 2, exit 와 return 은 Infinity 다
+type End = number
 
 // 갈래나 묶음 하나
 type Block = {
   kind: "if" | "case" | "{"
   scope: number
-  // `&&` 나 `||` 뒤가 아니라 반드시 도는가
-  always: boolean
+  // 이 묶음의 끝을 감싼 갈래의 끝으로 볼 수 있는 한도. 반드시 돌면 Infinity, `&&` 나 `||` 뒤라 돌지 않을 수 있으면 0 이다
+  // `A && break || {` 는 돌지 않아도 앞에서 끝나므로 앞의 끝이다
+  sure: End
   // 갈래의 몸통인가. if 의 조건과 case 가 견주는 값에서는 거짓이다
   body: boolean
+  // else 나 `*)` 가 있어 어느 갈래든 하나는 도는가
   hasElse: boolean
   // 어느 갈래로 가든 도는 if 조건에서 잔 시간, 지금 갈래에서 잔 시간, 끝난 갈래 가운데 가장 긴 것
   start: number
@@ -195,8 +200,8 @@ class Loop {
     this.longest = NaN
   }
 
-  open(kind: Block["kind"], scope: number, always: boolean): void {
-    this.blocks.push({ kind, scope, always, body: kind === "{", hasElse: false, start: 0, now: 0, longest: 0, end: 0, every: 2, asks: [], kept: [] })
+  open(kind: Block["kind"], scope: number, sure: End): void {
+    this.blocks.push({ kind, scope, sure, body: kind === "{", hasElse: false, start: 0, now: 0, longest: 0, end: 0, every: Infinity, asks: [], kept: [] })
   }
 
   // if 의 조건이 끝났다
@@ -211,7 +216,7 @@ class Loop {
     const { block } = this
     if (block?.kind !== kind) return
     block.longest = Math.max(block.longest, block.end ? 0 : block.now)
-    block.every = Math.min(block.every, block.end) as End
+    block.every = Math.min(block.every, block.end)
     block.kept.push(...block.asks)
     block.asks = []
     block.now = block.start
@@ -229,26 +234,25 @@ class Loop {
     this.add(Math.max(block.longest, block.start))
     for (const one of block.kept) this.ask(one)
     // 어느 갈래로 가든 빠져나가면 감싼 갈래도 여기서 끝난다
-    if (block.every && block.always && (kind === "{" || hasElse)) this.finish(block.every)
+    if (kind === "{" || hasElse) this.finish(Math.min(block.every, block.sure))
   }
 
-  // continue, break, exit. always 는 `&&` 나 `||` 뒤가 아니라 이 갈래에서 반드시 도는가다
-  leave(program: string, always: boolean): void {
-    if (program === "continue") {
-      this.longest = Math.max(
-        this.longest,
-        this.blocks.reduce((sum, { now }) => sum + now, this.now),
-      )
-      for (const holder of [this, ...this.blocks]) this.repeated.push(...holder.asks.splice(0))
-    }
-    if (always) this.finish(program === "exit" || program === "return" ? 2 : 1)
+  // count 는 `continue 2` 의 숫자다. 안쪽에서 잔 시간은 안쪽에만 있어 지나는 반복문 모두에 적는다
+  again(count: number): void {
+    this.longest = Math.max(
+      this.longest,
+      this.blocks.reduce((sum, { now }) => sum + now, this.now),
+    )
+    for (const holder of [this, ...this.blocks]) this.repeated.push(...holder.asks.splice(0))
+    if (count > 1) this.enclosing?.again(count - 1)
   }
 
-  // 지금 갈래가 반드시 끝난다. 여기서 물은 것은 다시 묻지 않는다
-  private finish(end: End): void {
+  // 지금 갈래가 반드시 end 로 끝난다. 여기서 물은 것은 끝나는 반복문들이 다시 묻지 않는다
+  finish(end: End): void {
+    if (end === 0) return
     const dropped = (this.block ?? this).asks.splice(0)
     if (this.block) this.block.end = end
-    if (end === 2) for (let up = this.enclosing; up; up = up.enclosing) up.forget(dropped)
+    for (let up = this.enclosing, left = end - 1; up && left > 0; up = up.enclosing, left--) up.forget(dropped)
   }
 
   private forget(dropped: Ask[]): void {
@@ -298,6 +302,8 @@ function collect(command: string, outer: Loop | null, cwd: string, session: stri
 
   // 명령 치환 안의 명령이 그것을 감싼 명령보다 먼저 담긴다. 적힌 순서로 봐야 `until [ "$(gh ...)" ]` 의 조회가 반복문 안에 든다
   const commands = lexer.commands.toSorted((a, b) => a.words[0].start - b.words[0].start)
+  // 바로 앞 명령이 `&& exit` 처럼 끝내는 명령일 때 그 끝
+  let left: End = 0
   for (const [index, { words: all, scope, detached }] of commands.entries()) {
     const state = at(scope)
     const { loops } = state
@@ -311,14 +317,21 @@ function collect(command: string, outer: Loop | null, cwd: string, session: stri
     const block = current(scope)?.block
     if (block?.kind === "case" && block.scope === scope) {
       if (words.length === 1 && isLabel(command, words[0].start)) {
-        current(scope)?.branch("case", true)
+        // `in` 다음 줄의 첫 이름표 앞에는 끝낼 갈래가 없다
+        if (!/\sin$/.test(before)) current(scope)?.branch("case", true)
+        block.body = true
+        if (/^\*[ \t]*\)/.test(command.slice(words[0].start))) block.hasElse = true
         continue
       }
       // 첫 이름표는 `case 값 in a)` 로 case 와 한 묶음이라 뒤 명령부터 몸통이다
       block.body = true
     }
-    // 앞의 제어문 뒤에 있으면 그 갈래 안에서 반드시 돈다
-    const always = () => words !== all || !/(?:&&|\|)$/.test(before)
+    // 이 명령의 끝을 갈래의 끝으로 볼 수 있는 한도(Block 의 sure). 앞의 제어문 뒤에 있으면 그 갈래 안에서 반드시 돈다
+    // Lexer 는 `(( ))` 를 명령으로 담지 않는다. `&& exit 0; (( n < 9 )) || exit 1` 을 이어진 것으로 보지 않게 사이의 글도 본다
+    const joined = () => command.slice(commands[index - 1].words[0].start, all[0].start).replaceAll("\\\n", " ")
+    const either = left && !detached && /^[^;&|\n(]*\|\|\s*$/.test(joined()) ? left : 0
+    left = 0
+    const sure = (): End => (words !== all || !/(?:&&|\|)$/.test(before) ? Infinity : either)
     for (;;) {
       const first = words[0]
       // 따옴표를 친 낱말은 예약어가 아니다
@@ -340,13 +353,13 @@ function collect(command: string, outer: Loop | null, cwd: string, session: stri
         if (loops.length > 1) loops.pop()
         words = []
       } else if (word === "then") loop?.then()
-      else if (word === "if" || word === "{") loop?.open(word, scope, always())
+      else if (word === "if" || word === "{") loop?.open(word, scope, sure())
       else if (word === "elif" || word === "else") loop?.branch("if", word === "else")
       else if (word === "fi") loop?.close("if")
       else if (word === "}") loop?.close("{")
       else if (word === "esac") loop?.close("case")
       else if (word === "case") {
-        loop?.open("case", scope, always())
+        loop?.open("case", scope, sure())
         words = []
       } else if (word === "function") {
         // `function 이름 { 명령` 은 본문의 첫 명령까지 한 묶음이다
@@ -370,7 +383,12 @@ function collect(command: string, outer: Loop | null, cwd: string, session: stri
       state.dir = target === "-" || /[$`]/.test(target) || !existsSync(moved) ? session : moved
     } else if (LEAVING.has(program)) {
       // 괄호 안에서는 그 괄호만 끝난다
-      if (loops.length > 1) loop?.leave(program, always())
+      if (loops.length === 1) continue
+      const count = /^[1-9]\d*$/.test(args[0]) ? Number(args[0]) : 1
+      if (program === "continue") loop?.again(count)
+      const end = program === "continue" ? 1 : program === "break" ? count : Infinity
+      loop?.finish(Math.min(end, sure()))
+      if (before.endsWith("&&")) left = end
     } else if (basename(program) === "sleep") {
       const seconds = sleepSeconds(args)
       // `a && sleep 60 || sleep 90` 은 하나만 돈다
