@@ -1,2 +1,0 @@
-- Claude 한도가 모두 차고 Codex 가 hook 승인을 기다리면 `hard-design`, `impl-hard` 같은 어려운 작업도 멈추지 않고 Grok 으로 띄워요.
-- Claude 한도가 남아 있으면 지금처럼 Grok 을 쓰지 않아요. 보안 리뷰는 계속 Claude 로만 해요.
