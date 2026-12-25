@@ -568,10 +568,10 @@ export function which(cmd: string): string | null {
   return null
 }
 
-// shlex.quote
+// shlex.quote. shlex 와 달리 = 로 시작하는 낱말도 감싼다. zsh 가 =ls 를 명령 경로로 바꾸기 때문이다
 export function shQuote(word: string): string {
   if (word === "") return "''"
-  if (!/[^\w@%+=:,./-]/.test(word)) return word
+  if (!/^=|[^\w@%+=:,./-]/.test(word)) return word
   return `'${word.replaceAll("'", `'"'"'`)}'`
 }
 

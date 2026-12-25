@@ -4,7 +4,7 @@
 //     pyJson   json.dumps(value, ensure_ascii=False) 의 꼴. 구분자가 `, ` 와 `: ` 이고 한글을 \u 로 바꾸지 않는다.
 //              정수와 문자열은 Python 과 같은 바이트다. 실수는 JSON.parse 가 정수와 실수를 구분하지 않아
 //              정수 값의 실수(1.0)는 1 로, 지수 꼴의 경계가 다른 수(1e16)는 JS 의 꼴로 나온다. orca 와 orch 의 기록에는 그런 수가 없다
-//     shQuote  shlex.quote. 사람이 그대로 붙여 넣을 명령을 낸다
+//     shQuote  shlex.quote. 사람이 그대로 붙여 넣을 명령을 낸다. shlex 와 달리 = 로 시작하는 낱말도 감싼다. zsh 가 =ls 를 명령 경로로 바꾸기 때문이다
 //     shSplit  POSIX 모드 shlex.split 의 꼴로 나눈다. 옛 설정 칸(finish.complete_cmd)의 명령 틀을 셸 없이 argv 로 나누려는 것이다.
 //              공백(스페이스, 탭, 줄바꿈)으로 나누고, 작은따옴표 안은 글자 그대로 둔다. 큰따옴표 안은 \" 와 \\ 의
 //              역슬래시만 떼고 뒤 글자를 남기며, 나머지 역슬래시(\` \$ 와 줄바꿈 앞 포함)는 그대로 둔다. POSIX 셸과 다르지만
@@ -35,7 +35,7 @@ export function pyJson(value: unknown): string {
 
 export function shQuote(word: string): string {
   if (word === "") return "''"
-  if (!/[^\w@%+=:,./-]/.test(word)) return word
+  if (!/^=|[^\w@%+=:,./-]/.test(word)) return word
   return `'${word.replaceAll("'", `'"'"'`)}'`
 }
 
