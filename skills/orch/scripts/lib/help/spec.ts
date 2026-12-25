@@ -15,7 +15,8 @@ export const SPEC_GUIDE = `기능 루프(새 사용자 동작, 도메인 판단�
   verify 가 미완료면 그 보고가 적은 단계로 돌려보내고, 고친 뒤 다시 검증한다. 스펙을 코드에 맞추지 않는다.
   관련 기능이 끝나 공통화 후보가 모였거나 사용자가 정리를 요청하면 docs-consolidate 의 공통화를 따로 맡긴다.
 지시서 쓰기
-  templates/spec-work.md 를 \`orch paths --ensure specs\` 폴더의 spec-<워크트리 이름>.md 로 복사해 틀의 안내대로 채운다. 남의 PR 리뷰는 orch spec review <PR>, 인수 검증은 templates/spec-verify.md 를 쓴다.
+  templates/spec-work.md 를 \`orch paths --ensure specs\` 폴더의 spec-<워크트리 이름>.md 로 복사해 채운다. 남의 PR 리뷰는 orch spec review <PR>, 인수 검증은 templates/spec-verify.md 를 쓴다.
+  삭제, 저장 형식, 머지 판정, 권한, 비밀값은 merge.verification 을 적고 맥에서 띄운다. 그 밖의 cloud: only 는 merge.no_verification.
   같은 파일이나 화면, 문서를 고치는 일은 앞 PR 이 머지된 뒤에 맡긴다. lint 는 paths 의 겹침만 찾는다.
   git fetch origin 뒤 이번에 띄울 지시서를 모두 orch spec lint 에 함께 넘긴다.
 `
@@ -23,7 +24,7 @@ export const SPEC_GUIDE = `기능 루프(새 사용자 동작, 도메인 판단�
 const LINT: HelpDoc = {
   command: "orch spec lint",
   purpose:
-    "띄우기 전에 지시서의 형식, 담당 겹침, 없는 경로를 찾는다. 이번에 띄울 지시서를 모두 함께 넘겨야 서로 겹치는 것이 보인다. spec-common.md 는 넘기지 않는다. SPEC-ERROR 는 고쳐야 띄울 수 있고 SPEC-WARN 은 막지 않는다. 고칠 법은 줄 끝의 `다음:` 이 알린다. 의도한 발견(담당 겹침 등)은 orch worker launch --lint-ack 으로 넘긴다. 보드, 선택(worker 칸), 전환(처음 띄우는 옛 줄 형식), 원격, 프론트매터, 작업 경로(산출물을 쓸 자리를 정한 줄)는 넘기지 못한다.",
+    "띄우기 전에 지시서의 형식, 담당 겹침, 없는 경로를 찾는다. 이번에 띄울 지시서를 모두 함께 넘겨야 서로 겹치는 것이 보인다. spec-common.md 는 넘기지 않는다. SPEC-ERROR 는 고쳐야 띄울 수 있고 SPEC-WARN 은 막지 않는다. 고칠 법은 줄 끝의 `다음:` 이 알린다. 의도한 발견(담당 겹침 등)은 orch worker launch --lint-ack 으로 넘긴다. 보드, 선택(worker 칸), 전환(처음 띄우는 옛 줄 형식), 원격, 프론트매터, 작업 경로(산출물을 쓸 자리를 정한 줄)는 넘기지 못한다. 클라우드는 아직 merge.verification 이 있는 지시서를 받지 않는다. 그 일은 cloud 를 빼고 맥에서 띄운다.",
   args: "<지시서>... [--check-overlay] [옵션] | --plan <계획 폴더> <지시서>",
   options: [
     ["--check-overlay", "오버레이와 설정이 가리키는 파일이 기준 브랜치에 있는지도 본다. 지시서 없이도 된다"],
