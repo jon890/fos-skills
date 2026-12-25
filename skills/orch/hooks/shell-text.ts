@@ -6,6 +6,8 @@
 //     stripHeredocs  heredoc 본문과 끝 표지 줄을 지운다. 여는 줄은 남긴다. 따옴표, 주석, 산술식, `${ }`, 배열 첨자 안의 `<<` 는 heredoc 이 아니고, `"$( )"` 안은 heredoc 이다.
 //                    끝 표지가 없으면 heredoc 으로 잘못 읽었을 수 있어 뒤 글을 지우지 않는다
 //     liveHeredocBodies 구분자를 인용하지 않은 heredoc 의 본문들. 셸이 그 안의 `$( )` 와 백틱을 실행한다
+//     liveExpansions 셸이 펼치는 `${` 마다 거기서부터의 원문. 작은따옴표, 주석, 이스케이프, 구분자를 인용한 heredoc 본문에 든 것은 뺀다.
+//                    산술식 `(( ))` 안과, 끝 표지를 찾지 못한 heredoc 뒤는 확실하지 않아 내지 않는다
 //     literalHeredocs 따옴표 구분자의 `"$(cat <<'EOF' ...)"` 를 replace 가 본문으로 만든 글로 바꾼다. 셸 확장 없이 값을 알 수 있는 꼴이다
 //     stripComments  주석을 지운다. 따옴표 안의 `#` 는 그대로 둔다
 //     stripRedirects 리다이렉션의 연산자와 대상을 같은 길이의 공백으로 바꾼다. 대상 파일 이름을 인자로 읽지 않을 때 쓴다.
@@ -121,9 +123,14 @@ export function liveHeredocBodies(command: string): string[] {
   return bodies
 }
 
+export function liveExpansions(command: string): string[] {
+  return [command, ...liveHeredocBodies(command)].flatMap((text, i) => readHeredocs(text, i > 0).expansions.map((at) => text.slice(at)))
+}
+
 // inBody 면 command 는 heredoc 본문이다. 따옴표도 글자이고 `$( )` 와 백틱 안만 명령이다
-function readHeredocs(command: string, inBody = false, joint = " "): { text: string; live: string[] } {
+function readHeredocs(command: string, inBody = false, joint = " "): { text: string; live: string[]; expansions: number[] } {
   const live: string[] = []
+  const expansions: number[] = []
   let out = ""
   let at = 0
   // 열려 있는 `"`, `(`, 백틱, `${`, `$[`, 배열 첨자를 닫을 글자. 맨 끝이 `"` 면 글자이고, `}` 나 `]` 면 따옴표와 치환만 읽는 값이고, 그 밖은 명령이다
@@ -149,6 +156,7 @@ function readHeredocs(command: string, inBody = false, joint = " "): { text: str
       } else take(at + 2)
       continue
     }
+    if (missing.size === 0 && command.startsWith("${", at)) expansions.push(at)
     if (char === close) open.pop()
     else if (char === "`") open.push("`")
     else if (!quoted && (command.startsWith("${", at) || command.startsWith("$[", at))) {
@@ -208,7 +216,7 @@ function readHeredocs(command: string, inBody = false, joint = " "): { text: str
     }
     take(at + 1)
   }
-  return { text: out, live }
+  return { text: out, live, expansions }
 }
 
 const LITERAL_HEREDOC = /"\$\([ \t]*cat[ \t]+<<[ \t]*(['"])([^'"\r\n]+)\1[ \t]*\r?\n([\s\S]*?)^\2\r?\n[ \t]*\)"/gm
