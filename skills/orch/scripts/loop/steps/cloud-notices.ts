@@ -20,7 +20,7 @@
 //                                         보내기 직전에 닫힌 PR 까지 든 목록을 새로 읽는다. 머지하지 않고 닫았거나 제목에 번호가 없이 머지한 PR 은 아래의 머지 근거에 없다
 //     멈춘 세션(알리지 않는다)            시작을 확인했고 PR 이 없는 작업의 원격 브랜치에 STALL_MS(lib/cloud/confirm.ts) 동안 새 커밋이 없으면 이어서 하라는 글을 한 번 보낸다.
 //                                         한 틱에 한 세션이고, 브랜치를 확인하지 못한 틱은 보내지 않는다. 기한이 지난 작업에도 보낸다.
-//                                         빠른 틱은 기준 브랜치와 함께 받고, 모든 단계를 도는 틱은 USED_UP_FETCH_MS 간격으로 받는다. 이 글 때문에 GitHub 를 더 부르지 않는다
+//                                         빠른 틱은 기준 브랜치와 함께 받고, 모든 단계를 도는 틱은 USED_UP_FETCH_MS 간격으로 받는다. CLOUD-IDLE 을 보낼 차례인데 닫힌 PR 까지 든 목록을 읽지 못한 작업은 다음 틱에도 받는다. 이 글 때문에 GitHub 를 더 부르지 않는다
 //     CLOUD-IDLE                          그 글을 보내고 NUDGE_WAIT_MS 가 지나도 새 커밋도 PR 도 없다. 한 커밋에서 한 번이고, 멈췄다고 단정하지 않는다. 새 커밋을 보면 처음부터 다시 본다.
 //                                         보내기 직전에 닫힌 PR 까지 든 목록을 한 번 읽는다. 틱 사이에 PR 을 열고 끝낸 작업이면 보내지 않고 끝내며, 목록을 읽지 못하면 오류 알림에 작업 id 를 적고 다음 틱에 다시 본다. 조회 한도 때문이면 로그에만 적고, 기한이 지나도 풀리지 않으면 알린다(errors.ts 의 「조회 한도」)
 //                                         CLOUD-OVERDUE 와 겹치면 하나만 보낸다. 이미 알렸으면 기한 알림을 보내지 않고, 멈춘 채 기한이 지났으면 기한 알림에 함께 적는다
@@ -38,6 +38,7 @@
 //     다시 시도를 다 쓰고 CLOUD-QUIET 까지 보낸 작업만 남았으면 USED_UP_FETCH_MS 간격으로만 fetch 한다. 기한 알림에 브랜치 상태를 적으려고 기한이 지난 첫 틱에는 간격과 상관없이 한 번 받는다
 //     추적하던 PR 이 가득 차지 않은 열린 목록에서 사라지면 끝난 것으로 본다. 목록을 읽지 못한 틱은 판단하지 않는다.
 //     담당 저장소의 작업은 cloud-covered.ts 가 sendCloudNotices 에 그 저장소의 PR 과 CI 판정, 보내는 방법을 주어 돈다.
+import { limitText } from "../../lib/github/gh-budget.ts"
 import { rateLimited, rateLimitedAt } from "../../lib/github/gh-rate-limit.ts"
 import { apiTarget, cancelledOnly, ciState, failedCheck, requiredNames } from "../../lib/github/gh.ts"
 import { allOwnPrs, cloudPrOf, hideSession, prBasis, type AnyPr } from "../../lib/cloud/track.ts"
@@ -69,7 +70,7 @@ import { isObject } from "../../core/json.ts"
 import { currentChecks, type CiCheck } from "../../core/checks.ts"
 import { ciRunning } from "../../core/stuck-prs.ts"
 import { git } from "../../lib/git.ts"
-import { failureText, github } from "../../lib/github/port.ts"
+import { github } from "../../lib/github/port.ts"
 import { outside } from "../../lib/github/outside.ts"
 import type { Actor, Thread } from "../../lib/github/review-pages.ts"
 import { cloudSettings } from "../../lib/machine/machine-config.ts"
@@ -831,7 +832,7 @@ function reviewFix(place: CloudPlace, pr: OwnPr, row: CloudRecord, unread: Unrea
   )
   const link = (id: string) => places.get(id)?.text ?? `스레드 ${id}(링크를 읽지 못했다)`
   if (!judged.some((one) => places.has(one.id))) {
-    unread(`#${pr.number} 의 리뷰 스레드 링크를 읽지 못했다${read.ok ? "" : limitCause(failureText(read.failure))}`)
+    unread(`#${pr.number} 의 리뷰 스레드 링크를 읽지 못했다${read.ok ? "" : limitCause(limitText(read.failure))}`)
     return null
   }
   // 보낸 뒤 PR 작성자가 단 답글. 세션은 PR 을 연 계정으로 글을 쓴다. GitHub 의 시각은 초 단위다.

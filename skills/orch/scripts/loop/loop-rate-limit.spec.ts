@@ -288,6 +288,17 @@ for (const [name, method, stderr] of [
     assert.match(logText(), /WATCH-LIMITED conflicts: .*#1 의 리뷰 .*API rate limit exceeded/)
   })
 
+for (const [name, method] of [
+  ["스레드를", "pulls.reviews"],
+  ["스레드의 링크를", "repos.rest"],
+] as const)
+  test(`클라우드 PR 의 리뷰 ${name} 오류 글 없이 읽지 못하면, 응답에 든 댓글에 한도 문구가 있어도 고장으로 알린다`, async () => {
+    reviewed({ [method]: repeat({ kind: "exit", code: 124, stdout: JSON.stringify([[{ body: "HTTP 429 가 나면 다시 시도한다" }]]) }) })
+    await once()
+    assert.match(errorsFrom(events(), "conflicts")[0] ?? "", /^conflicts: #1 의 리뷰 스레드.* 읽지 못했다/)
+    assert.doesNotMatch(logText(), /WATCH-LIMITED conflicts: /)
+  })
+
 test("클라우드 PR 의 리뷰를 다른 이유로 읽지 못하면 알리고, 요청 번호와 시각만 다르면 되풀이해 쌓지 않는다", async () => {
   for (const id of ["A1B2", "C3D4", "E5F6"]) {
     reviewed({ "pulls.reviews": repeat({ kind: "exit", code: 1, stderr: `HTTP 502 요청 ${id} ${later(0)}` }) })

@@ -3,6 +3,7 @@ import { afterEach, beforeEach } from "node:test"
 import { cloudRow, cloudWorld, type CloudWorld } from "../../../tests/helpers/cloud-world.ts"
 import { memoryOf, prsState } from "../../../tests/fixtures/github-spec.ts"
 import { test } from "../../../tests/helpers/lock-test.ts"
+import { rateLimited } from "../github/gh-rate-limit.ts"
 import { cloudMark } from "./prompt.ts"
 import { allOwnPrs, cloudPrOf, hideSession, prBasis, surePrOf, withoutSessionAddress } from "./track.ts"
 
@@ -141,4 +142,33 @@ test("닫힌 PR 까지 든 목록은 상태 값으로 머지, 닫힘, 모름을 
     ],
   )
   assert.equal(world.github.calls.filter((call) => call.method === "pulls.list").length, 1)
+})
+
+const OWN = { number: 1, author: { login: "octo" }, url: "https://github.com/octo/app/pull/1", state: "OPEN", body: "HTTP 429 를 다룬다" }
+// 닫힌 PR 까지 든 목록과, 목록을 읽지 못한 까닭들
+const listed = () => {
+  const whys: string[] = []
+  return { list: world.run(() => allOwnPrs(world.repo, undefined, (why) => void whys.push(why))), whys }
+}
+
+test("닫힌 PR 까지 든 목록은 읽었지만 내 계정 조회가 한도에 걸리면, 빈 목록 대신 읽지 못했다고 답하고 한도를 까닭으로 준다", () => {
+  world.github = memoryOf({ state: { user: "octo", prs: prsState([OWN]) } })
+  world.github.failNext("repos.currentUser", { kind: "rateLimit" })
+  const { list, whys } = listed()
+  assert.equal(list, null)
+  assert.equal(whys.length, 1)
+  assert.ok(rateLimited(whys[0]), whys[0])
+  assert.deepEqual(
+    world.github.calls.map((call) => call.method),
+    ["pulls.list", "repos.currentUser"],
+  )
+  // 한도가 풀리면 같은 목록을 읽는다
+  assert.equal(listed().list?.length, 1)
+})
+
+test("닫힌 PR 까지 든 목록 조회가 오류 글 없이 끝나면, 응답에 든 PR 본문의 한도 문구를 까닭으로 주지 않는다", () => {
+  world.github.failNext("pulls.list", { kind: "exit", code: 124, stdout: JSON.stringify([OWN]) })
+  const { list, whys } = listed()
+  assert.equal(list, null)
+  assert.equal(whys.some(rateLimited), false, whys.join())
 })

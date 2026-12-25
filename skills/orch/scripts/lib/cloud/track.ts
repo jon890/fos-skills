@@ -8,7 +8,8 @@
 //            읽거나 고치지 못해도 PR 추적은 그대로 하고, 열린 PR 이면 다음 틱에 다시 지운다. 브랜치 이름으로만 찾은 PR 은 상대의 것일 수 있어 지우지 않는다. 그 주소가 상대의 근거다.
 import { isObject } from "../../core/json.ts"
 import { apiTarget, isOwnPr, readOwnAuthors } from "../github/gh.ts"
-import { github, jsonResult } from "../github/port.ts"
+import { limitText } from "../github/gh-budget.ts"
+import { github } from "../github/port.ts"
 import { cloudMark } from "./prompt.ts"
 import type { CloudRecord, PrBasis } from "./records.ts"
 
@@ -115,18 +116,16 @@ export function prBasis(row: CloudRecord, body: string): PrBasis {
 // merged 는 머지 시각이 있거나 머지한 상태면 true, 머지하지 않고 닫혔으면 false, 열렸거나 모르는 상태 값이면 null 이다
 export type AnyPr = Pr & { open: boolean; merged: boolean | null; url: string; rollup: unknown; head: string; base: string }
 
-// 닫힌 PR 까지 든 내 PR 목록. 기한이 지난 작업을 알리기 전과, 머지한 PR 의 후보가 있을 때만 읽는다. 읽지 못하면 null 이고, onFailure 가 gh 의 실패 글을 받는다.
+// 닫힌 PR 까지 든 내 PR 목록. 기한이 지난 작업을 알리기 전과, 머지한 PR 의 후보가 있을 때만 읽는다. 읽지 못하면 null 이고, onFailure 가 조회 한도인지 가릴 gh 의 실패 글을 받는다. 응답에 든 PR 본문은 주지 않는다(gh-budget.ts 의 limitText).
 // cacheKey 를 주면 같은 열쇠의 응답만 다시 쓴다. 후보가 머지되기 전에 받은 목록을 읽지 않게 한다
 export function allOwnPrs(repo: string, cacheKey?: string, onFailure?: (why: string) => void): AnyPr[] | null {
-  const got = jsonResult<unknown>(
-    github().pulls.list(
-      { state: "all", limit: 200, fields: "number,author,url,headRefName,headRefOid,baseRefName,body,createdAt,state,mergedAt,statusCheckRollup" },
-      { cwd: repo, ...(cacheKey ? { cacheKey } : {}) },
-    ),
+  const got = github().pulls.list(
+    { state: "all", limit: 200, fields: "number,author,url,headRefName,headRefOid,baseRefName,body,createdAt,state,mergedAt,statusCheckRollup" },
+    { cwd: repo, ...(cacheKey ? { cacheKey } : {}) },
   )
-  if (!got.ok) onFailure?.(got.error)
-  if (!got.ok || !Array.isArray(got.data)) return null
-  const rows = got.data.filter(isObject)
+  if (!got.ok) onFailure?.(limitText(got.failure))
+  if (!got.ok || !Array.isArray(got.value)) return null
+  const rows = got.value.filter(isObject)
   const host = rows.length ? apiTarget(String(rows[0].url ?? ""))?.host : null
   if (rows.length === 0) return []
   const own = host ? readOwnAuthors(repo, host) : null
