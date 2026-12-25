@@ -528,14 +528,15 @@ describe("도는 루프", () => {
       const from = ticks
       await until(() => ticks >= from + count, "틱이 이어 돌지 않았다")
     }
-    let ended
+    const ended: Awaited<typeof done>[] = []
+    void done.then((r) => ended.push(r))
     try {
       await body(more)
     } finally {
       rmSync(orchFile("state", "loop-runs", "r1.json"), { force: true })
-      ended = await done
+      await until(() => ended.length > 0, "등록을 지워도 루프가 끝나지 않았다")
     }
-    assert.equal(ended.code, 0, ended.stdout + ended.stderr)
+    assert.equal(ended[0].code, 0, ended[0].stdout + ended[0].stderr)
   }
 
   // 새 설치본이 있고, 새 루프는 뜨지 못한다. 띄우려 한 횟수를 센다
