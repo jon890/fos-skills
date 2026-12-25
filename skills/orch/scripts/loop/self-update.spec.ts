@@ -50,7 +50,8 @@ test("TERM 을 무시하는 새 루프는 KILL 로 끝내 루프가 둘 남지 �
   assert.equal(heirAlive(), false)
 })
 
-test("새 루프가 신호로 끝나면 상한까지 기다리지 않고 그 신호의 종료 코드로 알린다", async () => {
+test("새 루프가 신호로 끝나면 상한까지 기다리지 않고 그 신호의 종료 코드로 알린다", async (t) => {
+  processTable(t)
   const { outcome } = await hand((heir) => heir.child.emit("exit", null, "SIGKILL"), { waitMs: 500 })
   assert.equal(outcome, "failed")
   assert.deepEqual(lines("LOOP-UPDATE-FAIL"), ["LOOP-UPDATE-FAIL 종료 코드 137"])
@@ -77,11 +78,12 @@ test("새 루프의 오류 출력 파일을 만들지 못해도 출력 없이 �
   assert.equal(heirs[0].stderr, "ignore")
 })
 
-test("자기 자신과 자기가 띄운 새 루프는 잠금을 얻은 다른 루프로 보지 않는다", async (t) => {
-  processTable(t, "lingers")
+test("자기 자신과, KILL 을 보낸 직후 아직 살아 보이는 새 루프는 잠금을 얻은 다른 루프로 보지 않는다", async (t) => {
+  const { heirAlive } = processTable(t, "remains")
   for (const pid of [process.pid, HEIR_PID]) loopPids.add(pid)
-  const { outcome } = await hand((heir) => heir.child.emit("exit", 1, null))
+  const { outcome } = await hand(() => undefined, { waitMs: 100 })
   assert.equal(outcome, "failed")
+  assert.equal(heirAlive(), true)
   assert.deepEqual(lines("LOOP-HANDOVER-LOST"), [])
   assert.equal(text(lockFile()), String(process.pid))
 })

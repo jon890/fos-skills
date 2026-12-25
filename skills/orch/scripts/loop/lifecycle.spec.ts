@@ -9,7 +9,7 @@ import fs, { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "
 import { syncBuiltinESMExports } from "node:module"
 import { join } from "node:path"
 import { describe, test, type TestContext } from "node:test"
-import { setTimeout as sleep } from "node:timers/promises"
+import { setImmediate as nextTurn, setTimeout as sleep } from "node:timers/promises"
 import { tempDir } from "../../../../modules/testkit/temp.ts"
 import { fakePs } from "../../tests/helpers/fake-ps.ts"
 import { chain, fakeOrca, loopCall } from "../../tests/helpers/loop-inproc.ts"
@@ -274,6 +274,14 @@ function runningLoop(pid: number, fields: Json): void {
   )
 }
 
+async function until(seen: () => boolean, what: string): Promise<void> {
+  const deadline = Date.now() + 10_000
+  while (!seen()) {
+    assert.ok(Date.now() < deadline, `${what}\n${logText()}`)
+    await sleep(10)
+  }
+}
+
 describe("도는 루프에 합류하기", () => {
   useLoopHarness()
 
@@ -310,7 +318,7 @@ describe("도는 루프에 합류하기", () => {
   test("띄우는 사이 다른 Run 의 명의로 묶인 루프가 잠금을 쥐었으면 합류하지 않고 띄우기 전에 쓴 등록을 지운다", async () => {
     world.holdStart()
     const started = loop(["--run", "r2", "--start"], { FAKE_ORCA_CALLER: "r2" })
-    while (world.spawnedEnv.length === 0) await sleep(10)
+    await until(() => world.spawnedEnv.length > 0, "자식을 띄우지 않았다")
     assert.equal(registered("r2"), true)
     const pid = world.loopProcess()
     runningLoop(pid, { runs: ["r1"], run: "r1", bound_run: "r1" })
@@ -325,12 +333,16 @@ describe("도는 루프에 합류하기", () => {
   test("자식이 다른 루프에 잠금을 진 직후 그 루프도 끝났으면 합류하지 않고 시작 실패로 끝난다", async () => {
     world.holdStart()
     const started = loop(["--run", "r1", "--start"])
-    while (world.spawnedEnv.length === 0) await sleep(10)
+    await until(() => world.spawnedEnv.length > 0, "자식을 띄우지 않았다")
     const holder = world.loopProcess()
     write(orchFile("state", "loop.lock"), String(holder))
+    // 자식이 4 로 끝나는 바로 그 차례에 잠금을 쥔 루프도 끝난다. 그 사이에 조회가 끼어들지 않는다
+    const kill = world.kill.bind(world)
+    world.kill = (pid) => {
+      kill(pid)
+      kill(holder)
+    }
     world.releaseStart()
-    while (world.isAlive(world.spawnedEnv[0].pid)) await sleep(1)
-    world.kill(holder)
     const r = await started
     assert.equal(r.code, 1, r.stdout + r.stderr)
     assert.match(r.stdout, /^LOOP-START-FAIL .*종료 코드 4/m)
@@ -611,32 +623,30 @@ describe("도는 루프", () => {
   useLoopHarness()
 
   const line = (errors: Json = {}) => ({ code: 0, stdout: `${JSON.stringify({ tick_at: new Date().toISOString(), errors })}\n`, stderr: "", timedOut: false })
-  const until = async (seen: () => boolean, what: string) => {
-    const deadline = Date.now() + 10_000
-    while (!seen()) {
-      assert.ok(Date.now() < deadline, `${what}\n${logText()}`)
-      await sleep(10)
-    }
-  }
 
-  // 등록을 지울 때까지 도는 루프. slow 는 느린 틱을 대신하고, 빠른 틱은 바로 끝난다. 빠른 틱의 수를 ticks 로 센다
-  function running(slow: TickRunner = async () => line()) {
+  // body 가 끝날 때까지 루프를 돌리고, body 가 실패해도 멈춘다. slow 는 느린 틱을 대신한다. more 는 빠른 틱이 그 수만큼 더 돌기를 기다린다
+  async function running(body: (more: (count: number) => Promise<void>) => Promise<void>, slow: TickRunner = async () => line()): Promise<void> {
     let ticks = 0
     const done = loop(["--run", "r1", "--foreground"], {}, async (args, opts) => {
       if (args.includes("--slow")) return slow(args, opts)
       ticks++
+      // 실제 틱처럼 다음 차례에 끝난다. 바로 끝나면 먼저 끝난 느린 틱을 루프가 아직 도는 것으로 본다
+      await nextTurn()
       return line()
     })
     const more = async (count: number) => {
       const from = ticks
       await until(() => ticks >= from + count, "틱이 이어 돌지 않았다")
     }
-    const stop = async () => {
+    const ended: Awaited<typeof done>[] = []
+    void done.then((r) => ended.push(r))
+    try {
+      await body(more)
+    } finally {
       rmSync(orchFile("state", "loop-runs", "r1.json"), { force: true })
-      const r = await done
-      assert.equal(r.code, 0, r.stdout + r.stderr)
+      await until(() => ended.length > 0, "등록을 지워도 루프가 끝나지 않았다")
     }
-    return { more, stop }
+    assert.equal(ended[0].code, 0, ended[0].stdout + ended[0].stderr)
   }
 
   // 새 설치본이 있고, 새 루프는 뜨지 못한다. 띄우려 한 횟수를 센다
@@ -667,11 +677,11 @@ describe("도는 루프", () => {
   test("새 버전을 띄우지 못하면 루프를 끝내지 않고 옛 버전으로 계속 돈다", async () => {
     config({ pipeline: { tick_sec: 0.02 } })
     await withNewBundle(async (spawned) => {
-      const run = running()
-      await until(() => spawned() === 1, "새 버전을 띄우려 하지 않았다")
-      await run.more(3)
-      assert.equal(spawned(), 1)
-      await run.stop()
+      await running(async (more) => {
+        await until(() => spawned() === 1, "새 버전을 띄우려 하지 않았다")
+        await more(3)
+        assert.equal(spawned(), 1)
+      })
     })
   })
 
@@ -680,14 +690,14 @@ describe("도는 루프", () => {
     const finishing = orchFile("queue", "finish-1.pid")
     write(finishing, String(process.pid))
     await withNewBundle(async (spawned) => {
-      const run = running()
-      await until(() => /^LOOP-STALE-WAIT /m.test(logText()), "기다린다는 줄이 없다")
-      moved()
-      await run.more(3)
-      assert.deepEqual([spawned(), movedTold()], [0, false])
-      rmSync(finishing)
-      await until(() => spawned() === 1, "마무리가 끝난 뒤 넘기지 않았다")
-      await run.stop()
+      await running(async (more) => {
+        await until(() => /^LOOP-STALE-WAIT /m.test(logText()), "기다린다는 줄이 없다")
+        moved()
+        await more(3)
+        assert.deepEqual([spawned(), movedTold()], [0, false])
+        rmSync(finishing)
+        await until(() => spawned() === 1, "마무리가 끝난 뒤 넘기지 않았다")
+      })
     })
   })
 
@@ -696,29 +706,36 @@ describe("도는 루프", () => {
     let release = () => {}
     const released = new Promise<void>((resolve) => (release = resolve))
     let slow = 0
-    const run = running(async () => {
-      slow++
-      await released
-      return line()
-    })
-    await run.more(1)
-    moved()
-    await run.more(3)
-    assert.deepEqual([slow, movedTold()], [1, false])
-    release()
-    await until(() => slow > 1 && movedTold() === true, "느린 틱이 끝난 뒤 이어 가지 않았다")
-    await run.stop()
+    await running(
+      async (more) => {
+        try {
+          await more(1)
+          moved()
+          await more(3)
+          assert.deepEqual([slow, movedTold()], [1, false])
+        } finally {
+          release()
+        }
+        await until(() => slow > 1 && movedTold() === true, "느린 틱이 끝난 뒤 이어 가지 않았다")
+      },
+      async () => {
+        slow++
+        await released
+        return line()
+      },
+    )
   })
 
   test("느린 틱이 같은 이유로 거듭 실패해도 한 번만 알린다", async () => {
     config({ pipeline: { tick_sec: 0.02, slow_sec: 0.02 } })
     let slow = 0
-    const run = running(async () => {
-      slow++
-      return { ...line(), code: 3 }
-    })
-    await until(() => slow >= 3, "느린 틱이 거듭 돌지 않았다")
-    await run.stop()
+    await running(
+      () => until(() => slow >= 3, "느린 틱이 거듭 돌지 않았다"),
+      async () => {
+        slow++
+        return { ...line(), code: 3 }
+      },
+    )
     assert.equal(events().filter((e) => e.kind === "WATCH-ERROR").length, 1, JSON.stringify(events()))
   })
 
