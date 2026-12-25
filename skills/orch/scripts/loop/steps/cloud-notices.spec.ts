@@ -1769,28 +1769,37 @@ test("틱 사이에 PR 을 열고 끝낸 작업에는 멈췄다고 알리지 않
   }
 })
 
-test("닫힌 PR 까지 든 목록을 한도 때문에만 읽지 못하면 알리지 않고, 처음 정한 기한이 지나거나 다른 고장이 함께 나면 알린다", async () => {
-  await nudged()
-  const [key, limitKey] = ["cloud-notices@run_a", "cloud-notices-limited@run_a"]
-  let previous: Record<string, unknown> = {}
-  // 틱의 두 번째 목록 조회가 닫힌 PR 까지 든 목록이다
-  const limited = async () => {
-    onList = (count) => void (count === 2 && world.github.failNext("pulls.list", { kind: "rateLimit" }))
-    const { errors } = await run("fast", [], [readOpenPrs, findCloudPrs, checkCi, (ctx, state) => notifyClouds({ ...ctx, previous }, state)])
-    previous = { ...previous, ...errors }
-    return String(errors[key] ?? "")
-  }
-  for (const _ of [1, 2, 3]) assert.equal(await limited(), "")
-  const deadline = Date.parse(String(previous[limitKey]))
-  assert.ok(deadline > Date.now(), JSON.stringify(previous))
-  assert.deepEqual(kinds(), [])
-  assert.match(logged.join(""), /WATCH-LIMITED cloud-notices: .*멈춘 것으로 보이는 작업: a: .*rate limit/i)
-  remote = null
-  assert.match(await limited(), /^origin\/main 를 받지 못했다/)
-  remote = []
-  previous[limitKey] = new Date(Date.now() - MINUTE).toISOString()
-  assert.match(await limited(), /조회 한도가 재설정 시각을 넘겨서도 풀리지 않는다/)
-})
+for (const [name, kind] of [
+  ["빠른 틱이", "fast"],
+  ["모든 단계를 도는 틱이", "all"],
+] as const) {
+  test(`${name} 닫힌 PR 까지 든 목록을 한도 때문에만 읽지 못하면 알리지 않고, 처음 정한 기한이 지나면 알린다. 다른 고장은 바로 알린다`, async () => {
+    await nudged()
+    // 모든 단계를 도는 틱은 10분마다 브랜치를 받는다. 받을 차례가 된 것으로 둔다
+    updateCloudRecord(world.repo, "a", (row) => void delete row.branchCheckedAt)
+    const [key, limitKey] = ["cloud-notices@run_a", "cloud-notices-limited@run_a"]
+    let previous: Record<string, unknown> = {}
+    // 틱의 두 번째 목록 조회가 닫힌 PR 까지 든 목록이다
+    const limited = async () => {
+      onList = (count) => void (count === 2 && world.github.failNext("pulls.list", { kind: "rateLimit" }))
+      const { errors } = await run(kind, [], [readOpenPrs, findCloudPrs, checkCi, (ctx, state) => notifyClouds({ ...ctx, previous }, state)])
+      previous = { ...previous, ...errors }
+      return String(errors[key] ?? "")
+    }
+    for (const _ of [1, 2, 3]) assert.equal(await limited(), "")
+    const deadline = Date.parse(String(previous[limitKey]))
+    assert.ok(deadline > Date.now(), JSON.stringify(previous))
+    // 조회를 건너뛴 틱이 기한을 지우면 이어지는 한도를 계속 미룬다
+    assert.equal(await limited(), "")
+    assert.equal(Date.parse(String(previous[limitKey])), deadline)
+    assert.deepEqual(kinds(), [])
+    assert.match(logged.join(""), /WATCH-LIMITED cloud-notices: .*멈춘 것으로 보이는 작업: a: .*rate limit/i)
+    previous[limitKey] = new Date(Date.now() - MINUTE).toISOString()
+    assert.match(await limited(), /조회 한도가 재설정 시각을 넘겨서도 풀리지 않는다/)
+    remote = null
+    assert.match(await limited(), /^origin\/main 를 받지 못했다/)
+  })
+}
 
 test("멈췄다고 알리기 전에 닫힌 PR 까지 든 목록을 읽지 못하면 알리지 않고 다음 틱에 다시 본다", async () => {
   await nudged()

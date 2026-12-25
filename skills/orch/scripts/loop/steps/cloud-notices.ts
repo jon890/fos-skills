@@ -465,6 +465,8 @@ export async function sendCloudNotices(ctx: CloudPlace, state: CloudPrs, deliver
     if (all === null) {
       // 읽지 못하는 동안 CLOUD-IDLE 을 미루므로, 멈춘 것으로 보이는 작업을 오류 알림에라도 드러낸다
       const stuck = cloudRecords(repo).filter(idleReady)
+      // 다음 틱에도 브랜치를 받아 다시 읽는다. 건너뛰면 실패가 없는 틱으로 보여, 이어지는 한도의 기한이 지워진다
+      for (const row of stuck) updateCloudRecord(repo, row.id, (entry) => void delete entry.branchCheckedAt)
       failures.push(`닫힌 PR 까지 든 목록을 읽지 못해 작업의 PR 을 확인하지 못했다${stuck.length ? `. 멈춘 것으로 보이는 작업: ${stuck.map((row) => row.id).join(", ")}` : ""}${limitCause(why)}`)
     }
     return all
