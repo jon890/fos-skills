@@ -13,6 +13,7 @@ import { withDetached } from "../lib/proc.ts"
 import type { RunOptions, RunResult, Runner } from "../lib/proc.ts"
 import { memoryCalls, prsState, withMemorySpec, writeMemorySpec } from "../../tests/fixtures/github-spec.ts"
 import type { MemorySpec } from "../../tests/fixtures/github-spec.ts"
+import { BOT_SETTING } from "../../tests/fixtures/codex-review.ts"
 import { POLICY, REPO_CONFIG } from "../../tests/fixtures/multi-mac.ts"
 import { queuedNotices } from "../../tests/fixtures/queued-notices.ts"
 import { chain, fakeOrca, inProcessTick, loopCall } from "../../tests/helpers/loop-inproc.ts"
@@ -255,8 +256,11 @@ describe("봇 PR 을 머지 큐에 넣기", () => {
 
   // 머지 큐가 읽지 않은 커밋(HEAD_B)으로 보류한 PR 이다. authors 와 committers 는 HEAD_A, HEAD_B 커밋에 GitHub 가 연결한 계정이다
   const BOT_USER = { login: "release-bot[bot]", type: "Bot" }
-  function heldPr(authors: [unknown, unknown], extra: Json = {}, failures: MemorySpec["failures"] = {}, committers: unknown[] = authors): void {
+  function heldPr(...args: Parameters<typeof botPr>): void {
     write(orchFile("state", "unread-holds.json"), JSON.stringify({ 7: { checked: HEAD_A, head: HEAD_B, at: "2026-12-24T00:00:00Z" } }))
+    botPr(...args)
+  }
+  function botPr(authors: [unknown, unknown], extra: Json = {}, failures: MemorySpec["failures"] = {}, committers: unknown[] = authors): void {
     const commits = [HEAD_A, HEAD_B].map((sha, i) => ({
       sha,
       author: authors[i],
@@ -342,6 +346,61 @@ describe("봇 PR 을 머지 큐에 넣기", () => {
     heldPr([BOT_USER, worker], review("SUCCESS"))
     const output = await once()
     assert.equal(finished().at(-1), "7~", output)
+  })
+
+  // 큐가 보류한 적 없는 봇 PR. 큐가 돌지 않는 사이 worker 가 커밋을 올렸다
+  const REVIEW = { review_checks: ["test"], skip_authors: ["release-bot"] }
+  const reviewed = (conclusion: string) => ({ author: { login: BOT, is_bot: true }, statusCheckRollup: [{ name: "test", status: "COMPLETED", conclusion }] })
+
+  test("건너뛴 리뷰로 통과할 봇 PR 은 커밋이 모두 그 봇의 것이면 넣는다", async () => {
+    config({ bot_prs: BOT_RULES, auto_review: REVIEW })
+    botPr([BOT_USER, BOT_USER], reviewed("SKIPPED"))
+    const output = await once()
+    assert.equal(finished().at(-1), "7~", output)
+    assert.deepEqual(events("BOT-PR-HELD"), [])
+  })
+
+  test("건너뛴 리뷰로 통과할 봇 PR 에 worker 커밋이 섞였으면 넣지 않고 한 번 알리며, 그 HEAD 의 리뷰 체크가 성공하면 넣는다", async () => {
+    config({ bot_prs: BOT_RULES, auto_review: REVIEW })
+    botPr([BOT_USER, WORKER], reviewed("SKIPPED"))
+    await once()
+    assert.match(await once(), /BOT-PR-WAIT #7 봇이 아닌 커밋이 있어 리뷰가 필요하다\(다른 작성자\(worker\)의 커밋 bbbbbbbb 이 섞였다\)/)
+    assert.deepEqual(queueCalls(), [])
+    assert.equal(events("BOT-PR-HELD").length, 1)
+    assert.match(String(events("BOT-PR-HELD")[0].text), /^봇이 아닌 커밋이 있어 리뷰가 필요하다/)
+    botPr([BOT_USER, WORKER], reviewed("SUCCESS"))
+    const output = await once()
+    assert.equal(finished().at(-1), "7~", output)
+  })
+
+  test("건너뛴 리뷰로 통과할 봇 PR 의 커밋을 읽지 못하면 넣지 않고 오류로도 알리며 다음 틱에 다시 읽는다", async () => {
+    config({ bot_prs: BOT_RULES, auto_review: REVIEW })
+    botPr([BOT_USER, BOT_USER], reviewed("SKIPPED"), { "repos.rest": Array(9).fill({ kind: "exit", code: 1, stderr: "HTTP 502" }) })
+    const output = await once()
+    assert.deepEqual(queueCalls(), [], output)
+    assert.ok(
+      events("WATCH-ERROR").some((row) => String(row.text).includes("#7 의 커밋 작성자를 확인하지 못했다")),
+      output,
+    )
+    botPr([BOT_USER, BOT_USER], reviewed("SKIPPED"))
+    const again = await once()
+    assert.equal(finished().at(-1), "7~", again)
+  })
+
+  test("worker 커밋이 섞여도 리뷰를 요청할 믿는 봇이 있으면 넣는다. 큐가 리뷰를 요청하고 기다린다", async () => {
+    config({ bot_prs: BOT_RULES, auto_review: { ...REVIEW, trusted_bots: [{ ...BOT_SETTING, request_comment: "@codex review" }] } })
+    botPr([BOT_USER, WORKER], reviewed("SKIPPED"))
+    const output = await once()
+    assert.equal(finished().at(-1), "7~", output)
+  })
+
+  test("skip_authors 가 없으면 봇 PR 을 넣기 전에 커밋도 리뷰 체크도 읽지 않는다", async () => {
+    config({ bot_prs: BOT_RULES, auto_review: { review_checks: ["test"] } })
+    botPr([BOT_USER, WORKER], reviewed("SKIPPED"))
+    const output = await once()
+    assert.equal(finished().at(-1), "7~", output)
+    assert.equal(commitReads(), 0)
+    assert.equal(memoryCalls(env.GITHUB_MEMORY_CALLS!).filter((call) => call.method === "pulls.view").length, 0)
   })
 
   test("queue.bot_prs 가 없으면 오래 열린 봇 PR 도 넣지 않는다", async () => {

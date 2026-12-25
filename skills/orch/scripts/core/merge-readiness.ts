@@ -66,6 +66,9 @@ export type Facts = {
   reviewRollup: unknown
   // PR 을 연 계정. 리뷰 체크마다 건너뜀을 인정할 수 있고 queue.auto_review.skip_authors 가 있을 때만 읽는다
   author: PrAuthor
+  // 기준 브랜치에 없는 커밋 가운데 PR 을 연 봇의 것이 아닌 커밋. 모두 그 봇의 것이면 null 이다(lib/queue/bot-commits.ts).
+  // author 가 건너뜀을 인정할 봇일 때만 읽는다
+  foreignCommits: ForeignCommits | null
   // 실패한 리뷰 체크(queue.auto_review.review_checks) 가운데 그 실행의 요약이나 로그에 한도 문구(REVIEW_QUOTA_PHRASES)가 있는 체크 이름.
   // 로그를 읽지 못한 체크는 넣지 않는다(실패 그대로다)
   reviewQuota: string[]
@@ -106,6 +109,9 @@ export type Facts = {
   // 이 PC 에서 PR 브랜치를 연 워크트리에 PR 에 없는 변경이 있으면 그 상태, 없으면 null(lib/pr/local-work.ts)
   localWork: LocalWork | null
 }
+// reason 은 그 커밋의 앞자리가 든 까닭, unsure 는 누구의 커밋인지 확인하지 못했다는 뜻이다.
+// heads 는 리뷰로 인정하는 커밋이다. 지금 HEAD 와, 그 위에 기준 브랜치만 합쳤으면 합치기 전 커밋이다
+export type ForeignCommits = { reason: string; unsure: boolean; heads: string[] }
 // ahead 는 PR HEAD 에 없는 로컬 커밋 수, files 는 커밋하지 않은 추적 파일 수다.
 // state 는 로컬 HEAD 와 바뀐 파일의 내용으로 만든 값이다. 커밋하거나 파일을 더 고치면 달라진다
 export type LocalWork = { path: string; state: string; ahead: number; files: number }
@@ -370,11 +376,31 @@ function skipDependsOnAuthor(ctx: Ctx): boolean {
   return review.checks.every((name) => reviewSkipAccepted(value(ctx, "reviewRollup"), name))
 }
 
-// 정한 봇의 PR 이라 건너뛴 것을 인정하는 리뷰 체크. 아니면 null 이다
-function reviewSkipped(ctx: Ctx): { author: string; checks: string[] } | null {
+// 정한 봇이 연 PR 이고 리뷰 체크마다 건너뜀을 인정할 수 있는가. 커밋이 누구의 것인지는 아직 보지 않는다
+function skipAuthor(ctx: Ctx): PrAuthor | null {
   const author = value(ctx, "author")
   const review = ctx.policy.review
-  return review && author && skipDependsOnAuthor(ctx) && skipsReview(author, review) ? { author: author.login, checks: review.checks } : null
+  return review && author && skipDependsOnAuthor(ctx) && skipsReview(author, review) ? author : null
+}
+
+// 건너뛴 리뷰를 인정할지 정하는 데 필요한 값. 커밋 목록은 정한 봇의 PR 일 때만 읽는다
+function skipNeeds(ctx: Ctx): FactName[] {
+  return skipDependsOnAuthor(ctx) ? chain(ctx, ["author"], () => (skipAuthor(ctx) ? ["foreignCommits"] : [])) : []
+}
+
+// 봇의 PR 에 섞인 다른 사람의 커밋. 있으면 건너뛴 리뷰를 인정하지 않고, 그 커밋까지 확인한 리뷰를 기다린다
+function foreignCommits(ctx: Ctx): ForeignCommits | null {
+  return skipAuthor(ctx) ? (value(ctx, "foreignCommits") ?? null) : null
+}
+
+function foreignText(foreign: ForeignCommits): string {
+  return `${foreign.unsure ? "봇의 것인지 확인하지 못한 커밋이 있어" : "봇이 아닌 커밋이 있어"} 리뷰가 필요하다(${foreign.reason})`
+}
+
+// 정한 봇의 PR 이고 커밋도 모두 그 봇의 것이라 건너뛴 것을 인정하는 리뷰 체크. 아니면 null 이다
+function reviewSkipped(ctx: Ctx): { author: string; checks: string[] } | null {
+  const author = skipAuthor(ctx)
+  return author && ctx.facts.foreignCommits?.ok && ctx.facts.foreignCommits.value === null ? { author: author.login, checks: ctx.policy.review?.checks ?? [] } : null
 }
 
 // 영수증이 확인한 커밋이 heads 가운데 하나인가. 댓글 영수증의 커밋은 짧은 번호일 수 있다
@@ -612,10 +638,11 @@ export const CONDITIONS: readonly Condition[] = [
     // 리뷰 체크가 실패했으면 한도인지도 본다(ci 조건과 같은 값이다)
     needs: (ctx) =>
       ctx.ask.declinedBot?.length
-        ? chain(ctx, ["reviewRollup", "receipts"], () => (skipDependsOnAuthor(ctx) ? ["author"] : []))
+        ? chain(ctx, ["reviewRollup", "receipts"], () => skipNeeds(ctx))
         : chain(ctx, ["reviewRollup"], () => {
             if (reviewPassed(ctx).length > 0) return []
-            if (skipDependsOnAuthor(ctx) && (!ctx.facts.author?.ok || reviewSkipped(ctx))) return ["author"]
+            const skip = skipNeeds(ctx)
+            if (skip.some((name) => !ctx.facts[name]?.ok) || reviewSkipped(ctx)) return skip
             const names: FactName[] = ctx.policy.review?.trustedBots ? ["receipts"] : []
             if (reviewQuotaCandidates(ctx.facts, ctx.policy).length > 0) names.push("reviewQuota")
             if (names.some((name) => ctx.facts[name] === undefined)) return names
@@ -633,12 +660,15 @@ export const CONDITIONS: readonly Condition[] = [
       const got = value(ctx, "receipts")
       const notes = got?.notes
       const botQuota = (got?.quota ?? []).map((login) => `봇 ${login}`)
-      if (got && "rejected" in got && botQuota.length === 0) return { reasons: [reason(this, "review-wait", got.rejected, "review", got.rejected)], notes }
+      const foreign = foreignCommits(ctx)
+      const because = (text: string) => (foreign ? `${foreignText(foreign)}. ${text}` : text)
+      if (got && "rejected" in got && botQuota.length === 0) return { reasons: [reason(this, "review-wait", because(got.rejected), "review", because(got.rejected))], notes }
       const passedChecks = reviewPassed(ctx)
       const skipped = reviewSkipped(ctx)
       const unread = ctx.ask.auto?.unread
       const receipts = got && "receipts" in got ? got.receipts : []
-      const judged = judgeReview({ receipts: unread ? receipts.filter((note) => reviewsAny(note, unread)) : receipts, passedChecks, skipped }, review)
+      const heads = unread ?? foreign?.heads
+      const judged = judgeReview({ receipts: heads ? receipts.filter((note) => reviewsAny(note, heads)) : receipts, passedChecks, skipped }, review)
       // 근거(basis)는 상주 루프만 로그에 남긴다. 머지 전 검사와 머지 큐에도 보이게 알림 줄로도 낸다
       if (judged.ok) return { basis: judged.basis.join("; "), notes: skipped ? [...(notes ?? []), reviewSkipText(skipped)] : notes }
       // 리뷰 체크가 리뷰 계정의 사용 한도로 실패했으면 코디네이터가 diff 를 읽는 것으로 대신한다.
@@ -666,7 +696,7 @@ export const CONDITIONS: readonly Condition[] = [
         return { reasons: [reason(this, "review-unread", text, "review", text)], notes }
       }
       const sources = [...(review.trustedBots ? ["현재 HEAD 를 확인한 봇 영수증"] : []), ...(review.checks.length > 0 ? [`리뷰 체크(${review.checks.join(", ")}) 성공`] : [])]
-      const text = `HEAD ${short(ctx.pr.head)} 에 ${sources.join("이나 ")}이 없다`
+      const text = because(`HEAD ${short(ctx.pr.head)} 에 ${sources.join("이나 ")}이 없다`)
       return { reasons: [reason(this, "review-missing", text, "review", text)], notes }
     },
   },

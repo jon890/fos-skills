@@ -11,6 +11,7 @@ import { describe, test } from "node:test"
 import type { TestContext } from "node:test"
 import { declinedAnswer } from "../lib/pr/merge-readiness.ts"
 import { gateLines } from "./gate.ts"
+import { MemoryGitHub } from "../../tests/fixtures/github-memory-model.ts"
 import { FAKE_GIT } from "../../tests/fixtures/queue-fake-git.ts"
 import { callIn, gateIn, queueIn } from "../../tests/helpers/queue-world.ts"
 import type { Bins, Done } from "../../tests/helpers/queue-world.ts"
@@ -63,6 +64,17 @@ function setup(t: TestContext): Ctx {
   mkdirSync(join(tmp, ".orch", "specs"), { recursive: true })
   writeFileSync(join(tmp, ".orch", "specs", "feature.md"), "브랜치: `feat`\n## 할 일\n루프를 쓴다(스펙: 새로 쓴다)\n")
   return { tmp, env, bins: { git: FAKE_GIT, orca: FAKE_ORCA }, writeState: (state) => writeFileSync(stateFile, JSON.stringify(state)) }
+}
+
+// 가짜 상태 파일에는 REST 답의 칸이 없다. PR 커밋 목록만 이 테스트가 답한다. undefined 면 조회 실패다
+function answerCommits(t: TestContext, rows: () => unknown): void {
+  type Answer = (method: string, args: unknown[], call: unknown, host: string, value: () => unknown) => unknown
+  const model = MemoryGitHub.prototype as unknown as { answer: Answer }
+  const answer = model.answer
+  t.mock.method(model, "answer", function (this: unknown, method: string, args: unknown[], call: unknown, host: string, value: () => unknown) {
+    const commits = method === "repos.rest" && String(args[1]).endsWith("/pulls/1/commits?per_page=100")
+    return answer.call(this, method, args, call, host, commits ? rows : value)
+  })
 }
 
 // PR 본문은 자유 형식이다. 머지 전 검사는 이 글로 판정하지 않는다
@@ -326,6 +338,8 @@ describe("orch queue gate", () => {
       }),
     })
     const note = "리뷰 체크 claude-review 건너뜀 인정(작성자 app/release-bot, queue.auto_review.skip_authors)"
+    let author: Json | null = { login: "release-bot[bot]", type: "Bot" }
+    answerCommits(t, () => (author ? [[{ sha: HEAD, author, committer: author, parents: [{ sha: "0".repeat(40) }] }]] : undefined))
     const human = state({ login: "release-bot", is_bot: false })
     const blocked = await gate(c, human, 0)
     assert.equal(blocked.code, 1, both(blocked))
@@ -339,6 +353,17 @@ describe("orch queue gate", () => {
     const merged = await queue(c, bot, 0)
     assert.equal(merged.code, 0, both(merged))
     assert.ok(merged.stdout.includes(`경고: 1 ${note}`), both(merged))
+    for (const [who, reason] of [
+      [{ login: "worker", type: "User" }, "봇이 아닌 커밋이 있어 리뷰가 필요하다(다른 작성자(worker)의 커밋 aaaaaaaa 이 섞였다)"],
+      [null, "#1 의 커밋 작성자를 확인하지 못했다"],
+    ] as const) {
+      author = who
+      for (const done of [await gate(c, bot, 0), await queue(c, bot, 0)]) {
+        assert.notEqual(done.code, 0, both(done))
+        assert.ok(both(done).includes(reason), both(done))
+        assert.ok(!both(done).includes(note), both(done))
+      }
+    }
   })
 
   describe("자동 리뷰 체크의 사용 한도 실패", () => {

@@ -11,6 +11,7 @@ import { join } from "node:path"
 import { checkPublicMerge, mergeProblem } from "../records/knowledge-public-merge.ts"
 import { PUBLIC_DIR } from "../../core/knowledge-public.ts"
 import { readKeys } from "../../core/config-zone.ts"
+import { botLogin } from "../../core/config-keys.ts"
 import { autoMergeConfig, DEFAULT_REVIEW_MAX_ROUNDS, VACATED_UNREAD, watchedDirs } from "../../core/auto-merge.ts"
 import { actionsIds, checkName, currentChecks, FAILED_CONCLUSIONS, FAILED_STATES, hasCancelled, headCheckRows, rollupMissesCompletedRun, rulesRequire } from "../../core/checks.ts"
 import type { RequiredRule } from "../../core/config-keys.ts"
@@ -22,7 +23,7 @@ import { isObject } from "../../core/json.ts"
 import { verifiedCommit } from "../../core/verification.ts"
 import { blockSkippedRequiredOf, requiredRulesOf, verificationCarryOverOf } from "../../core/queue-settings.ts"
 import { acceptedCandidates, botQuotaLogins, judgeReadiness, missingReviewChecks, prIssueOf, reviewQuotaCandidates, reviewQuotaHit, reviewQuotaReset } from "../../core/merge-readiness.ts"
-import type { DeclinedBotDecision, Fact, FactName, Facts, Reason, ReadinessAsk, ReadinessPolicy, ReadinessSnapshot } from "../../core/merge-readiness.ts"
+import type { DeclinedBotDecision, Fact, FactName, Facts, ForeignCommits, Reason, ReadinessAsk, ReadinessPolicy, ReadinessSnapshot } from "../../core/merge-readiness.ts"
 import { payloadOf, recipientOf, senderOf, threadOf } from "../../core/message-fields.ts"
 import { dispatchOf } from "../../core/questions.ts"
 import { readJobLog } from "../github/action-job-log.ts"
@@ -42,6 +43,7 @@ import { oneLine } from "../output.ts"
 import { findingsText, mask, readPrivateWords, repoVisibility, textFindings } from "../private-words.ts"
 import { NO_LIMIT_MS, run } from "../proc.ts"
 import type { RunResult } from "../proc.ts"
+import { botCommitsOnly, headsBeforeBaseMerges } from "../queue/bot-commits.ts"
 import { readLocalWork } from "./local-work.ts"
 import { completePullFiles, GITHUB_PR_FILES_MAX, readDiffNameStatus, retryRefLock } from "./pr-files.ts"
 import { addedPaths, pullRequestFiles } from "./reservations.ts"
@@ -105,6 +107,7 @@ export const READ_ORDER: readonly FactName[] = [
   "mergeable",
   "reviewRollup",
   "author",
+  "foreignCommits",
   "reviewQuota",
   "inheritedReviewQuota",
   "reviewQuotaConfirmed",
@@ -212,10 +215,14 @@ async function coordinatorProblem(run: string, coordinator: string, answer: stri
 type QuotaRead = { hit: boolean; reset: string | null }
 const quotaJobs = new Map<string, QuotaRead>()
 
-// 한 실행에서만 기억하는 값(회신 확인과 한도 판정)을 비운다. 테스트가 같은 프로세스에서 실행을 여러 번 부를 때 실행마다 새로 시작하게 한다
+// 봇 PR 의 커밋을 본 결과. 열쇠는 저장소, PR, 작성자, 기준 브랜치, HEAD 다. 같은 HEAD 의 커밋은 바뀌지 않아 한 실행에서 다시 읽지 않는다. 읽지 못한 것은 기억하지 않는다
+const foreignByHead = new Map<string, ForeignCommits | null>()
+
+// 한 실행에서만 기억하는 값(회신 확인, 한도 판정, 봇 PR 의 커밋)을 비운다. 테스트가 같은 프로세스에서 실행을 여러 번 부를 때 실행마다 새로 시작하게 한다
 export function forgetRunMemo(): void {
   verifiedDecisionAnswers.clear()
   quotaJobs.clear()
+  foreignByHead.clear()
 }
 
 function quotaRead(text: string): QuotaRead {
@@ -581,6 +588,30 @@ const READERS: { [K in FactName]: (c: ReadContext) => Fact<Facts[K]> | Promise<F
     const author = got.ok ? (got.value as { author?: unknown } | null)?.author : null
     if (!isObject(author) || typeof author.login !== "string" || !author.login) return fail(`#${c.target.number} 의 작성자 조회 실패`)
     return { ok: true, value: { login: author.login, bot: author.is_bot === true } }
+  },
+  // author 가 건너뜀을 인정할 봇일 때만 core 가 달라고 한다. 봇 이름의 꼴은 REST 의 커밋 작성자와 같게 맞춘다(lib/github/rest-pr.ts 의 authorOf)
+  foreignCommits(c) {
+    const { repo, number, head, base, host, slug } = c.target
+    const known = c.snapshot.facts.author
+    if (!known?.ok) return fail(`#${number} 의 작성자 없이 커밋을 물었다`)
+    const author = `app/${botLogin(known.value.login)}`
+    const key = JSON.stringify([host, slug, number, author, base, head])
+    const seen = foreignByHead.get(key)
+    if (seen !== undefined) return { ok: true, value: seen }
+    let fetched: string | null | undefined
+    const fetchRefs = () => (fetched === undefined ? (fetched = fetchPrRefs(c)) : fetched)
+    const own = botCommitsOnly(repo, { number, author, head, base, host, slug }, () => fetchRefs() === null)
+    if (!own.ok && own.error) return fail(`#${number} 의 ${own.reason}`)
+    let value: ForeignCommits | null = null
+    if (!own.ok) {
+      // 합치기 전 커밋의 리뷰는 봇 영수증에만 있다. 믿는 봇이 없거나 HEAD 가 합치기 커밋이 아니면 git 을 부르지 않는다
+      const before = own.mergedHead === true && c.policy.review?.trustedBots !== undefined
+      const problem = before ? fetchRefs() : null
+      if (problem) return fail(`#${number} 의 커밋을 받지 못했다: ${problem}`)
+      value = { reason: own.reason, unsure: own.unsure === true, heads: before ? headsBeforeBaseMerges(repo, head, base) : [head] }
+    }
+    foreignByHead.set(key, value)
+    return { ok: true, value }
   },
   // 실패한 리뷰 체크 가운데 한도로 실패한 것. 읽지 못한 체크는 한도로 보지 않으므로 이 값은 실패하지 않는다
   reviewQuota(c) {

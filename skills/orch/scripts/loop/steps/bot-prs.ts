@@ -19,6 +19,10 @@
 //            아니라는 결과는 그 항목의 mixed 에 두고, 같은 HEAD 의 커밋 목록은 다시 읽지 않는다
 //          - 지금 HEAD 를 확인한 리뷰가 있다. 자동 머지와 같은 조건 표의 review 로 본다. skip_authors 로 건너뛴 리뷰는 인정하지 않는다
 //        사람이 다시 건 큐가 시작하면 보류 기록이 지워져 보통 규칙으로 돌아간다.
+//     3-2. 그 밖의 PR 은 queue.auto_review.skip_authors 가 있을 때만 머지 큐와 같은 조건 표의 review 로 먼저 묻는다. 건너뛴 리뷰를 인정하려다 아래에 걸리면
+//        넣지 않고 3-1 처럼 HEAD 마다 한 번 BOT-PR-HELD 로 알린 뒤 다음 틱에 다시 묻는다. 큐에 넣으면 같은 HEAD 를 다시 넣지 않아 나중에 생긴 리뷰를 놓친다.
+//          - 봇이 아닌 커밋이 섞였는데 지금 HEAD 의 리뷰가 없다. 리뷰를 요청할 수 있는 믿는 봇(request_comment)이 있으면 넣는다. 큐가 요청하고 기다린다
+//          - 커밋 목록을 읽지 못했다. 오류 이유로도 남긴다
 //     4. 넣을 PR 은 core/bot-prs.ts 의 dueBotPrs 가 고른 PR 가운데 기록에 없는 것이다. 모두 큐 하나로
 //        MERGE_WITH_FINISH --repo <repo> [--run <주 Run>] --continue-on-hold [--sweep-arg <값>]... [--read-head <PR>:<판정한 HEAD>]... <PR>~... 를 자동 머지와 같이 분리 실행으로 띄운다.
 //        `orch queue merge` 와 같은 경로라 머지 전 검사와 머지 뒤 마무리를 그대로 한다. `~` 는 업무의 중간 PR 표시다. 봇 PR 은 업무가 없어 업무를 완료하지 않는다.
@@ -30,6 +34,7 @@
 import { closeSync, openSync, readFileSync } from "node:fs"
 import { dueBotPrs, heldReason, matchesRule } from "../../core/bot-prs.ts"
 import { apiTarget } from "../../lib/github/gh.ts"
+import { baseHead, fetchPrHead } from "../../lib/pr/conflicts.ts"
 import { checkReadiness } from "../../lib/pr/merge-readiness.ts"
 import { botCommitsOnly } from "../../lib/queue/bot-commits.ts"
 import { readUnreadHolds, reviewableHeads } from "../../lib/queue/unread-hold.ts"
@@ -113,14 +118,14 @@ function announce(ctx: StepContext, state: BotPrState, rows: Map<number, { row: 
 
 // 보류한 PR 을 아직 넣지 않을 이유(머리 주석의 3-1). 넣어도 되면 null 이다. 같은 HEAD 에서 바뀌지 않는 결과는 known 에 적는다
 async function unreadReason(ctx: StepContext, holds: UnreadHolds, row: OtherPr, known: BotPrUnread, errors: Set<string>): Promise<string | null> {
-  if (!Object.hasOwn(holds, String(row.number))) return null
   try {
     const at = apiTarget(row.url)
     if (!at?.host) return "PR 의 URL 을 읽지 못했다"
     const target = { number: row.number, branch: row.branch, head: row.head, base: row.base, host: at.host, slug: at.slug }
     let mixed = known.mixed
     if (mixed === null) {
-      const own = botCommitsOnly(ctx.repo, { ...target, author: row.author })
+      const fetchRefs = () => baseHead(ctx.repo, row.base).ok && fetchPrHead(ctx.repo, { number: row.number, headRefName: row.branch, headRefOid: row.head, isCrossRepository: false }).ok
+      const own = botCommitsOnly(ctx.repo, { ...target, author: row.author }, fetchRefs)
       if (own.ok) return null
       mixed = own.reason
       if (own.error) errors.add(`#${row.number} 의 ${mixed}`)
@@ -133,6 +138,31 @@ async function unreadReason(ctx: StepContext, holds: UnreadHolds, row: OtherPr, 
     errors.add(`#${row.number} 의 보류를 풀 수 있는지 읽지 못했다: ${oneLine(e)}`)
     return `보류를 풀 수 있는지 읽지 못했다: ${oneLine(e)}`
   }
+}
+
+// 봇이 아닌 커밋 때문에 아직 넣지 않을 이유(머리 주석의 3-2). 넣어도 되면 null 이다
+async function foreignReason(ctx: StepContext, row: OtherPr, errors: Set<string>): Promise<string | null> {
+  const review = ctx.autoMerge.review
+  if (!review?.skipAuthors?.length) return null
+  const at = apiTarget(row.url)
+  if (!at?.host) return null
+  const target = { repo: ctx.repo, number: row.number, branch: row.branch, head: row.head, base: row.base, host: at.host, slug: at.slug, draft: row.draft }
+  let judged: Awaited<ReturnType<typeof checkReadiness>>
+  try {
+    judged = await checkReadiness(target, { scope: "light", only: ["review"], requireQuotaConfirmation: true, stopAtFirst: true })
+  } catch (e) {
+    const failed = `#${row.number} 의 리뷰 조건을 읽지 못했다: ${oneLine(e)}`
+    errors.add(failed)
+    return failed
+  }
+  const commits = judged.snapshot.facts.foreignCommits
+  const text = judged.reasons[0]?.text
+  if (commits === undefined || text === undefined) return null
+  if (!commits.ok) {
+    errors.add(text)
+    return text
+  }
+  return commits.value !== null && !review.trustedBots?.some((bot) => bot.requestComment) ? text : null
 }
 
 async function botPrStep(ctx: StepContext, others: OtherPr[], state: BotPrState, errors: Set<string>): Promise<void> {
@@ -175,18 +205,19 @@ async function botPrStep(ctx: StepContext, others: OtherPr[], state: BotPrState,
     return
   }
 
-  // 3-1. 읽지 않은 커밋으로 보류한 PR
+  // 3-1, 3-2. 읽지 않은 커밋으로 보류한 PR 과 봇이 아닌 커밋이 섞인 PR
   const holds = readUnreadHolds(ctx.repo)
   const fresh: typeof waiting = []
   for (const d of waiting) {
     const key = `${d.row.number}@${d.row.head}`
     const known = state.unread[key] ?? { at: null, mixed: null }
-    const reason = await unreadReason(ctx, holds, d.row, known, errors)
+    const held = Object.hasOwn(holds, String(d.row.number))
+    const reason = held ? await unreadReason(ctx, holds, d.row, known, errors) : await foreignReason(ctx, d.row, errors)
     if (reason === null) {
       fresh.push(d)
       continue
     }
-    const text = `큐가 읽지 않은 커밋으로 보류했다. ${reason}`
+    const text = held ? `큐가 읽지 않은 커밋으로 보류했다. ${reason}` : reason
     state.unread[key] = known
     if (known.at !== null) log(`BOT-PR-WAIT #${d.row.number} ${text}`)
     else if (notify(ctx, "BOT-PR-HELD", d.row.number, text)) known.at = iso()
