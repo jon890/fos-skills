@@ -118,7 +118,7 @@ test("메인 가드가 보내기 전에 거절하면(종료 코드 1) 보낸 것
 
 for (const [label, whole, why] of [
   ["보내기 전체가", true, "시간 초과"],
-  ["글을 넣는 Orca 명령 하나가", false, "send-to-worker 종료 코드 4"],
+  ["글을 넣는 Orca 명령 하나가", false, "종료 코드 4"],
 ] as const) {
   test(`${label} 제한 시간을 넘기면 갔는지 모른다고 내고 보내지 못한 것으로 내지 않는다`, async () => {
     workers([{ id: "d1", status: "running", path: join(tmp, "feat") }])
@@ -126,6 +126,20 @@ for (const [label, whole, why] of [
     assert.deepEqual(await tell("feat", "run_x", "b"), { skipped: `d1 에 갔는지 모른다(${why})`, unknown: true })
   })
 }
+
+test("Orca 가 받았지만 메시지 id 가 없으면(종료 코드 5) 갔는지 모른다고 내고 보내지 못한 것으로 내지 않는다", async () => {
+  workers([{ id: "d1", status: "running", path: join(tmp, "feat") }])
+  fake.set({ dispatches: { d1: { status: "running", run: "run_x", worktree: join(tmp, "feat"), receipt: {} } } })
+  assert.deepEqual(await tell("feat", "run_x", "b"), { skipped: "d1 에 갔는지 모른다(영수증 확인 실패, 종료 코드 5)", unknown: true })
+  assert.equal(fake.sent().length, 1)
+})
+
+test("보내기 전체의 제한 시간이 글을 넣기 전에 끝나면 보내지 못했다는 이유를 낸다", async () => {
+  workers([{ id: "d1", status: "running", path: join(tmp, "feat") }])
+  stalled = { action: "worker-show", whole: true }
+  assert.deepEqual(await tell("feat", "run_x", "b"), { skipped: "d1 에 보내지 못했다(send-to-worker 종료 코드 124)", undelivered: true })
+  assert.deepEqual(fake.sent(), [])
+})
 
 test("글을 넣기 앞의 조회가 시간을 넘기면 보내지 못했다는 이유를 낸다", async () => {
   workers([{ id: "d1", status: "running", path: join(tmp, "feat") }])

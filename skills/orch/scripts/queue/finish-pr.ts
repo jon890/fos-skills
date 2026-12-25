@@ -26,8 +26,9 @@
 //        (worker-show 의 projection.stage.activity 가 done 이고 backgroundWait 가 없다) `worker-stop` 으로 멈추고
 //        `worker 멈춤: <dispatch> ...` 과 멈춘 상태의 `worker 끝남` 을 남긴다. 작업 중이거나 확인하지 못하면 멈추지 않고
 //        `worker 남음: <dispatch> 가 아직 살아 있다 ...` 를 남긴다. 어느 쪽이든 정리로 넘어간다.
-//        보내지 못했으면(send-to-worker 의 1, 3, 5 같은 것) 기다리지 않는다. 1 은 메인 가드의 거절이나 보내기 준비의 실패라 보내기 전에 멈춘 것이다.
-//        시간 초과(124)는 갔을 수 있어 `머지 알림이 갔는지 모른다(시간 초과)` 를 남기고 알린 worker 처럼 기다린다. 한도 화면이나 선택 창이라 보내지 않은 6 은 예외로, 같은 --worker-done-timeout 안에서
+//        보내지 못했으면(send-to-worker 의 1, 3, Orca 가 거절한 5 같은 것) 기다리지 않는다. 1 은 메인 가드의 거절이나 보내기 준비의 실패라 보내기 전에 멈춘 것이다.
+//        갔는지 모르면(lib/pr/conflicts.ts 의 lostReason) `머지 알림이 갔는지 모른다(<까닭>)` 를 남기고 알린 worker 처럼 기다린다. 시간 초과, 4, Orca 가 받았지만 메시지 id 나 응답을 읽지 못한 5 다.
+//        글을 넣기 전에 시한이 끝난 124 는 보내지 못한 것이다. 한도 화면이나 선택 창이라 보내지 않은 6 은 예외로, 같은 --worker-done-timeout 안에서
 //        보낼 수 있을 때까지 다시 보낸다. 시간이 지나도 6 이면 `머지를 알리지 못했다` 를 남기고, 알린 worker 와 같은 기준으로 멈추되 `worker 멈춤` 줄에 알리지 못했다고 적는다. worker 목록을 읽지 못하면 알리지 않고 그 사실을 남긴다.
 //        출력 줄은 `notify: ` 로 시작한다
 //     3. worker 종료 대기 뒤 lib/usage/routing-log.ts로 PR 관측값을 기록한다. 기록 실패는 정리를 막지 않는다.
@@ -188,7 +189,7 @@ import type { BoardOp } from "../../../../modules/work-board/ops.ts"
 import { absorbedMergeOps, intermediateOps, leftWork, mergePrSteps, mergedOps, rewriteFirst, sameLinesPlan, withAutoOps } from "../lib/board/board-ops.ts"
 import { writeBoard, boardPath } from "../lib/board/board-file.ts"
 import type { BoardDetail, BoardStep } from "../lib/board/board.ts"
-import { conflictSpecFiles } from "../lib/pr/conflicts.ts"
+import { conflictSpecFiles, lostReason } from "../lib/pr/conflicts.ts"
 import { deployVerdict, parseRuns } from "../core/deploy.ts"
 import { boardSettings, eventKinds, prStages, stagesOf } from "../lib/board/milestones.ts"
 import type { StageKind, Stages } from "../lib/board/milestones.ts"
@@ -523,7 +524,8 @@ async function cleanupWorker(args: Args, repo: string, branch: string): Promise<
   if (args.baseBranch) sweepArgs.push("--base", args.baseBranch)
   sweepArgs.push(...args.sweepArg)
   for (let attempt = 1; attempt <= CLEANUP_TRIES; attempt++) {
-    if (!args.guardScoped) retryRefLock(() => git(repo, ["fetch", "--prune", "-q", "origin"]))
+    // remote.origin.pruneTags 를 켠 저장소에서는 --prune 이 push 하지 않은 로컬 태그까지 지운다. 이 실행에서만 끈다
+    if (!args.guardScoped) retryRefLock(() => git(repo, ["-c", "remote.origin.pruneTags=false", "fetch", "-q", "--prune", "origin"]))
     const done = await runAsync(scriptCommand(sweep, sweepArgs), { cwd: repo, timeoutMs: SWEEP_TIMEOUT_MS })
     // 옛 명령과 같이 stdout 과 stderr 를 이어 붙인 뒤 줄로 나눈다
     for (const line of (done.stdout + done.stderr).split("\n")) {
@@ -645,15 +647,15 @@ async function tellMerged(args: Args, worktree: string, merge: string): Promise<
   for (const line of (done.stdout + done.stderr).split("\n")) {
     if (line) log(`notify: ${line.replace(/\r$/, "")}`)
   }
-  // 4(클라우드 세션에 갔는지 모름)와 시간 초과는 갔을 수 있어 기다린다. 1 은 보내기 전에 멈춘 것이라 보내지 못한 것이다(send-to-worker 머리 주석)
-  const unsure = done.timedOut || done.code === 4
-  if (!unsure && done.code !== 0 && done.code !== 6) {
+  // 갔는지 모르면 갔을 수 있어 기다린다. 1 과 글을 넣기 전에 끝난 시한은 보내지 못한 것이다
+  const lost = lostReason(done)
+  if (lost === null && done.code !== 0 && done.code !== 6) {
     log(`notify: ${dispatch} 에 머지를 알리지 못했다(종료 코드 ${done.code}). 기다리지 않고 정리한다`)
     return null
   }
   // 끝까지 보내지 못한 worker 도 아래에서 한 번 더 보고, 입력을 기다리면 멈춘다. 알린 worker 가 시간 안에 끝나지 않은 때와 같다
   if (done.code === 6) log(`notify: ${dispatch} 가 한도 화면이나 선택 창에 있어 ${args.workerDoneTimeout}분 동안 머지를 알리지 못했다`)
-  else if (unsure) log(`notify: ${dispatch} 에 PR #${args.pr} 머지 알림이 갔는지 모른다(${done.timedOut ? "시간 초과" : `종료 코드 ${done.code}`}). ${args.workerDoneTimeout}분까지 끝나기를 기다린다`)
+  else if (lost !== null) log(`notify: ${dispatch} 에 PR #${args.pr} 머지 알림이 갔는지 모른다(${lost}). ${args.workerDoneTimeout}분까지 끝나기를 기다린다`)
   else log(`notify: ${dispatch} 에 PR #${args.pr} 머지를 알렸다. ${args.workerDoneTimeout}분까지 끝나기를 기다린다`)
   // 시한 무렵에 창이 닫혀 이제야 전달됐으면 worker 가 읽고 끝낼 시간을 준다
   const afterNotice = await waitForExit(done.code === 6 ? deadline : Math.max(deadline, Date.now() + grace))
@@ -663,7 +665,7 @@ async function tellMerged(args: Args, worktree: string, merge: string): Promise<
     log(
       done.code === 6
         ? `notify: worker 멈춤: ${dispatch} 에 머지를 알리지 못한 채 ${args.workerDoneTimeout}분이 지났고, 입력을 기다리고 있어 멈췄다`
-        : unsure
+        : lost !== null
           ? `notify: worker 멈춤: ${dispatch} 에 머지 알림이 갔는지 모른 채 ${args.workerDoneTimeout}분이 지났고, 입력을 기다리고 있어 멈췄다`
           : `notify: worker 멈춤: ${dispatch} 가 머지 알림 뒤 ${args.workerDoneTimeout}분 동안 worker_done 없이 입력을 기다려 멈췄다`,
     )

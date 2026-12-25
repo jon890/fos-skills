@@ -9,8 +9,11 @@ import { MemoryGit } from "../../../../modules/testkit/git-memory.ts"
 import { conflictGit } from "../../tests/helpers/conflict-git.ts"
 import { memoryLoopRepo, must } from "../../tests/helpers/loop-tick.ts"
 import { withPidTable } from "../lib/process.ts"
-import { readUnreadHolds } from "../lib/queue/unread-hold.ts"
+import { checkReadiness } from "../lib/pr/merge-readiness.ts"
+import { readUnreadHolds, reviewableHeads } from "../lib/queue/unread-hold.ts"
+import { BOT_SETTING, receipt } from "../../tests/fixtures/codex-review.ts"
 import { MemoryGitHub } from "../../tests/fixtures/github-memory-model.ts"
+import { memoryFromFakeState } from "../../tests/fixtures/github-memory.ts"
 import { withDetached } from "../lib/proc.ts"
 import { withGitHub } from "../lib/github/port.ts"
 import { runBotPrs } from "../loop/steps/bot-prs.ts"
@@ -52,7 +55,8 @@ function setup(t: TestContext) {
   const ok = { code: 0, stdout: "", stderr: "", timedOut: false }
   // 계약 합치기 명령이 도는 동안 일어나는 일
   // move 는 PR 2 의 머지 전 명령(2:MOVE)이 도는 동안 일어나는 일이다
-  const during: { resolve: () => void; move: () => void; fetch: () => void } = { resolve: () => {}, move: () => {}, fetch: () => {} }
+  // broken 은 이 git 호출이 실패할 때의 stderr 다. null 이면 평소처럼 답한다
+  const during: { resolve: () => void; move: () => void; fetch: () => void; broken: (args: string[]) => string | null } = { resolve: () => {}, move: () => {}, fetch: () => {}, broken: () => null }
   // 미해결 스레드 수를 묻는 명령(THREADS)의 답
   const threads: { count: (env: NodeJS.ProcessEnv) => number } = { count: () => 0 }
   const bash = shell({
@@ -147,8 +151,10 @@ function setup(t: TestContext) {
                     opts,
                   )
                 }
+                const broken = during.broken(args[0] === "-C" ? args.slice(2) : args)
+                if (broken !== null) return { ...ok, code: 1, stderr: broken }
                 const result = contractGit(argv, opts)
-                if (args.join(" ") === "fetch -q origin") during.fetch()
+                if (args.join(" ").endsWith("fetch -q origin")) during.fetch()
                 // GitHub 가 push 된 PR HEAD 를 다음 조회에 되돌려 준다.
                 if (result.code === 0 && args.includes("push") && args.includes("--no-verify")) {
                   const fresh = state()
@@ -253,6 +259,33 @@ describe("merge_queue 겹침", () => {
     hook(c, "verify-merged", () => ({ code: 0 }))
     const r = await c.runQueue([])
     assert.match(r.stdout, /^\d\d:\d\d 1 겹침: a\.txt b\.txt$/m)
+  })
+
+  test("fetch.prune 과 pruneTags 를 함께 켠 저장소에서도 머지한 뒤 모든 브랜치를 받으며 로컬 태그를 지우지 않게 한다", async (t) => {
+    const c = setup(t)
+    c.branches({ "c.txt": "c\n" }, { "d.txt": "d\n" })
+    const all: string[] = []
+    c.during.broken = (args) => {
+      if (args.includes("fetch") && !args.includes("--prune") && args.at(-1) === "origin") all.push(args.join(" "))
+      return null
+    }
+    const r = await c.runQueue([])
+    assert.equal(r.code, 0, both(r))
+    assert.deepEqual(all, ["-c remote.origin.pruneTags=false fetch -q origin"])
+  })
+
+  test("pruneTags 를 켠 저장소에서도 머지한 뒤 push 하지 않은 로컬 태그를 지우지 않게 받는다", async (t) => {
+    // 메모리 가짜는 태그를 정리하지 않는다. 실제 git 이 이 설정으로 태그를 지우지 않는 것은 부르는 인자로 본다
+    const c = setup(t)
+    c.branches({ "c.txt": "c\n" }, { "d.txt": "d\n" })
+    const pruned: string[] = []
+    c.during.broken = (args) => {
+      if (args.includes("--prune") && args.includes("fetch")) pruned.push(args.join(" "))
+      return null
+    }
+    const r = await c.runQueue([])
+    assert.equal(r.code, 0, both(r))
+    assert.deepEqual(pruned, ["-c remote.origin.pruneTags=false fetch -q --prune origin"])
   })
 
   test("겹치지 않으면 머지한다", async (t) => {
@@ -648,6 +681,38 @@ describe("merge_queue 계약 머리 자동 합치기", () => {
     has(c.log(), `pulls.merge 1 {"method":"merge","matchHead":"${head}"}`)
   })
 
+  test("합쳐 push 한 뒤 기준 브랜치를 한 번 받지 못해도 큐가 push 한 커밋을 읽지 않은 커밋으로 보지 않고, 정리 전에 다시 판정해 머지한다", async (t) => {
+    const c = setup(t)
+    c.branches({ "contracts/a.yaml": "version: 2-feat\n" }, { "contracts/a.yaml": "version: 2-main\n" })
+    contracts(c)
+    patchPr(c, { update_fails: "merge conflict", statusCheckRollup: [CI] }, 1)
+    const headNow = () => (c.state()["1"] as Json).headRefOid as string
+    const before = headNow()
+    // 큐가 push 한 뒤 다른 곳에서 기준 브랜치를 한 번 더 합쳤다
+    let next = ""
+    let failed = 0
+    c.during.broken = (args) => {
+      const pushed = headNow()
+      if (pushed !== before && next === "") {
+        c.moveMain({ "z.txt": "z\n" })
+        c.git(["fetch", "-q", "origin"])
+        const tree = c.git(["merge-tree", "--write-tree", "--name-only", "--no-messages", pushed, "origin/main"])
+        next = c.git(["commit-tree", tree, "-p", pushed, "-p", "origin/main", "-m", "Merge"])
+        c.git(["push", "-q", "origin", `${next}:refs/heads/feat`])
+        patchPr(c, { headRefOid: next })
+      }
+      if (next === "" || failed > 0 || args.at(-1) !== "+refs/heads/main:refs/remotes/origin/main") return null
+      failed += 1
+      return "fatal: unable to access"
+    }
+    const r = await run(c)
+    assert.equal(failed, 1, both(r))
+    has(r.stdout, "STOP 1 기준 브랜치를 합치는 동안 HEAD 가 바뀌었다")
+    assert.equal(r.code, 0, both(r))
+    assert.equal(c.merged(), true)
+    assert.deepEqual(readUnreadHolds(c.repo), {})
+  })
+
   test("합치기 명령이 도는 사이 worker 가 고치기 시작하면 push 도 update-branch 도 하지 않고 보류한다", async (t) => {
     const c = setup(t)
     c.branches({ "contracts/a.yaml": "version: 2-feat\n" }, { "contracts/a.yaml": "version: 2-main\n" })
@@ -978,6 +1043,267 @@ describe("merge_queue 검사 중 들어온 기준 브랜치 합치기", () => {
       assert.equal(c.merged(), true)
     })
   }
+
+  const isFetch = (args: string[]) => args.includes("fetch") && !args.includes("--prune")
+  // 기준 브랜치를 받는 fetch. 모든 브랜치를 받는 것도 든다
+  const takesBase = (args: string[]) => isFetch(args) && (args.at(-1) === "origin" || args.at(-1) === "+refs/heads/main:refs/remotes/origin/main")
+  const OFFLINE = "fatal: unable to access 'https://git.example.com/': Could not resolve host"
+  const now = (c: Ctx) => (c.state()["1"] as Json).headRefOid as string
+  // HEAD 가 next 로 옮겨 간 뒤 머지하기 전까지 기준 브랜치를 받는 fetch 를 times 번 실패시킨다. 실패할 때의 보류 기록을 모은다
+  function offline(c: Ctx, next: string, times: number): { failed: () => number } {
+    let failed = 0
+    c.during.broken = (args) => {
+      if (now(c) !== next || c.merged() || !takesBase(args) || failed >= times) return null
+      failed += 1
+      return OFFLINE
+    }
+    return { failed: () => failed }
+  }
+
+  // 원격이 돌아온 뒤 상주 루프가 앞 커밋(commit)의 봇 영수증으로 PR 1 을 다시 걸 수 있는가
+  async function requeued(c: Ctx, commit: string): Promise<boolean> {
+    c.during.broken = () => null
+    c.git(["fetch", "-q", "origin"])
+    mkdirSync(join(c.repo, ".orch"), { recursive: true })
+    writeFileSync(join(c.repo, ".orch", "config.json"), JSON.stringify({ queue: { auto_review: { trusted_bots: [BOT_SETTING] } } }))
+    const row = c.state()["1"] as Json
+    const head = now(c)
+    const memory = memoryFromFakeState({ "1": { ...row, bot_review: { comments: [receipt(commit)], commits: [commit, head] } } }, "0")
+    let passed: boolean | null = null
+    const failed = { code: 1, stdout: "", stderr: "", timedOut: false }
+    const done = await callIn(
+      async () => {
+        const pr = { number: 1, head, base: "main", branch: "feat", host: "git.example.com", slug: "owner/repo" }
+        const unread = reviewableHeads(c.repo, readUnreadHolds(c.repo), pr)
+        const judged = await withGitHub(memory, () =>
+          checkReadiness({ ...pr, repo: c.repo, draft: false }, { scope: "light", auto: { attempted: false, unread }, only: ["review"], stopAtFirst: true }),
+        )
+        passed = judged.reasons.length === 0
+        if (!passed) assert.equal(judged.reasons[0].code, "review-unread", JSON.stringify(judged.reasons))
+        return 0
+      },
+      c.env,
+      { git: (argv, opts) => ({ ...c.model.run(argv.slice(1), { ...opts, cwd: opts.cwd ?? c.repo }), timedOut: false }), orca: () => failed },
+      { cwd: c.repo },
+    )
+    assert.equal(done.code, 0, both(done))
+    assert.notEqual(passed, null)
+    return passed!
+  }
+
+  // PR 2 를 더한다. PR 1 을 뺀 뒤 제 차례를 받는다
+  function second(c: Ctx): void {
+    const state = c.state()
+    c.git(["push", "-q", "origin", "main:refs/heads/feat-2"])
+    c.writeState({ ...state, "2": { ...(state["1"] as Json), url: "https://git.example.com/owner/repo/pull/2", headRefName: "feat-2", headRefOid: c.git(["rev-parse", "main"]) } })
+  }
+
+  const holdOf = (c: Ctx) => {
+    const hold = readUnreadHolds(c.repo)["1"]
+    return hold ? { checked: hold.checked, head: hold.head } : null
+  }
+
+  for (const [who, added, again] of [
+    ["기준 브랜치만 합친 PR 은 앞 리뷰로 다시 걸린다", "merge", true],
+    ["내용을 바꿔 합친 PR 은 앞 리뷰로 걸리지 않는다", "edited", false],
+  ] as const) {
+    test(`확인하지 못해 뺀 뒤 뒤 PR 의 차례에서 SIGTERM 으로 끝나도 기록이 남아, ${who}`, async (t) => {
+      const c = setup(t)
+      c.branches({ "c.txt": "c\n" }, { "d.txt": "d\n" })
+      const old = now(c)
+      const next = baseMerge(c, added)
+      offline(c, next, 1)
+      second(c)
+      let left: ReturnType<typeof holdOf> | undefined
+      hook(c, "before-merge", async (raw) => {
+        if ((JSON.parse(raw) as { pr: { number: number } }).pr.number === 1) {
+          c.git(["push", "-q", "origin", `${next}:refs/heads/feat`])
+          patchPr(c, { headRefOid: next })
+          return { code: 0 }
+        }
+        // 실제로는 exit 에서 프로세스가 끝난다. 그 순간의 기록을 본다
+        await finishActiveQueue(
+          "SIGTERM",
+          async () => {},
+          () => (left = holdOf(c)),
+        )
+        // 이 테스트에서는 본문이 이어 도므로 더 판정하지 못하게 모든 git 을 막는다
+        c.during.broken = () => OFFLINE
+        return { code: 143 }
+      })
+      const r = await c.runQueue([], ["2"])
+      assert.deepEqual(left, { checked: old, head: old }, both(r))
+      assert.equal(c.merged(), false)
+      assert.equal(await requeued(c, old), again)
+    })
+  }
+
+  for (const [who, added, again] of [
+    ["기준 브랜치만 합친 PR 은 앞 리뷰로 다시 걸린다", "merge", true],
+    ["내용을 바꿔 합친 PR 은 앞 리뷰로 걸리지 않는다", "edited", false],
+    ["worker 의 커밋이 올라온 PR 은 앞 리뷰로 걸리지 않는다", "fix", false],
+  ] as const) {
+    test(`재판정까지 두 번 받지 못한 뒤 원격이 돌아왔을 때, ${who}`, async (t) => {
+      const c = setup(t)
+      c.branches({ "c.txt": "c\n" }, { "d.txt": "d\n" })
+      const old = now(c)
+      const next = baseMerge(c, added)
+      moveHeadOnce(c, next)
+      let failed = 0
+      // 새 HEAD 의 커밋도 아직 받지 못했다
+      c.during.broken = (args) => {
+        if (now(c) !== next) return null
+        if (takesBase(args)) failed += 1
+        else if (args.includes("push") || !(args.some((arg) => arg.includes(next)) || (isFetch(args) && args.at(-1) === "refs/heads/feat"))) return null
+        return OFFLINE
+      }
+      const r = await c.runQueue([])
+      assert.equal(failed, 2, both(r))
+      assert.equal(c.merged(), false)
+      assert.deepEqual(holdOf(c), { checked: old, head: old }, both(r))
+      assert.equal(await requeued(c, old), again)
+    })
+  }
+
+  for (const [who, added, again] of [
+    ["기준 브랜치만 더 합친 PR 은 보통 리뷰 규칙으로 다시 걸린다", "merge", true],
+    ["내용을 바꿔 합친 PR 은 걸리지 않는다", "edited", false],
+    ["worker 의 커밋이 올라온 PR 은 걸리지 않는다", "fix", false],
+  ] as const) {
+    test(`리뷰를 읽은 HEAD 보다 앞 커밋이 받았어도, 두 번 받지 못한 뒤 원격이 돌아왔을 때 ${who}`, async (t) => {
+      const c = setup(t)
+      c.branches({ "c.txt": "c\n" }, { "d.txt": "d\n" })
+      const reviewed = now(c)
+      // 큐를 걸 때는 이미 리뷰받은 커밋에 기준 브랜치를 합친 HEAD 다
+      const read = baseMerge(c, "merge")
+      c.git(["push", "-q", "origin", `${read}:refs/heads/feat`])
+      patchPr(c, { headRefOid: read })
+      writeFileSync(join(c.repo, "e.txt"), "e\n")
+      c.git(["add", "-A"])
+      c.git(["commit", "-q", "-m", "main 2"])
+      c.git(["push", "-q", "origin", "main"])
+      const next = baseMerge(c, added)
+      moveHeadOnce(c, next)
+      const net = offline(c, next, 2)
+      const r = await c.runQueue([])
+      assert.equal(c.merged(), false)
+      if (added !== "fix") {
+        assert.equal(net.failed(), 2, both(r))
+        assert.deepEqual(holdOf(c), { checked: read, head: read }, both(r))
+      } else assert.deepEqual(holdOf(c), { checked: read, head: next }, both(r))
+      assert.equal(await requeued(c, reviewed), again)
+    })
+  }
+
+  test("다른 브랜치의 이름이 겹쳐 모든 브랜치를 받지 못해도, 기준 브랜치만 합친 PR 을 머지한다", async (t) => {
+    const c = setup(t)
+    c.branches({ "c.txt": "c\n" }, { "d.txt": "d\n" })
+    const merged = baseMerge(c, "merge")
+    moveHeadOnce(c, merged)
+    c.during.broken = (args) =>
+      isFetch(args) && args.at(-1) === "origin" ? "error: cannot lock ref 'refs/remotes/origin/other/x': 'refs/remotes/origin/other' exists; cannot create 'refs/remotes/origin/other/x'" : null
+    const r = await c.runQueue([])
+    assert.equal(r.code, 0, both(r))
+    assert.equal(c.merged(), true)
+    assert.deepEqual(readUnreadHolds(c.repo), {})
+  })
+
+  for (const [who, added, merges] of [
+    ["기준 브랜치만 합쳤으면 머지한다", "merge", true],
+    ["내용을 바꿔 합쳤으면 새 HEAD 로 적어 보류한다", "edited", false],
+  ] as const) {
+    test(`기준 브랜치를 한 번 받지 못하면 읽은 HEAD 로 적고 빼 두었다가 정리 전에 다시 판정해, ${who}`, async (t) => {
+      const c = setup(t)
+      c.branches({ "c.txt": "c\n" }, { "d.txt": "d\n" })
+      const old = now(c)
+      const next = baseMerge(c, added)
+      moveHeadOnce(c, next)
+      const net = offline(c, next, 1)
+      // PR 2 는 PR 1 을 뺀 뒤 제 차례에 멈춘다. 그때의 보류 기록을 본다
+      second(c)
+      let between: unknown = null
+      c.threads.count = (env) => {
+        if (env.PR !== "2") return 0
+        between ??= holdOf(c)
+        return 1
+      }
+      const r = await c.runQueue(["--threads-cmd", THREADS], ["2"])
+      assert.equal(net.failed(), 1, both(r))
+      has(r.stdout, `STOP 1 검사 중 HEAD 가 바뀌었다 checked=${old.slice(0, 8)} now=${next.slice(0, 8)}. 원격을 받지 못해 새 커밋을 확인하지 못했다`)
+      has(r.stdout, "1 보류 사유를 다시 판정한다")
+      assert.deepEqual(between, { checked: old, head: old }, both(r))
+      assert.equal(c.merged(), merges, both(r))
+      assert.equal(readUnreadHolds(c.repo)["1"]?.head, merges ? undefined : next)
+    })
+  }
+
+  test("GitHub API 한도를 기다린 뒤 기준 브랜치를 한 번 받지 못해도 정리 전에 다시 판정해 머지한다", async (t) => {
+    const c = setup(t)
+    c.branches({ "c.txt": "c\n" }, { "d.txt": "d\n" })
+    const next = baseMerge(c, "merge")
+    c.git(["push", "-q", "origin", `${next}:refs/heads/feat`])
+    c.writeState({ ...c.state(), limits: [{ at: "checks.rollup", reset_at: Date.now() + 60_000, pr: { headRefOid: next } }] })
+    const net = offline(c, next, 1)
+    const r = await c.runQueue([])
+    assert.equal(net.failed(), 1, both(r))
+    has(r.stdout, "STOP 1 GitHub API 한도가 풀리기를 기다리는 동안 HEAD 가 바뀌었다")
+    assert.equal(r.code, 0, both(r))
+    assert.equal(c.merged(), true)
+    assert.deepEqual(readUnreadHolds(c.repo), {})
+  })
+
+  // 적지 않고 끝나면 상주 루프가 새 HEAD 를 앞 커밋의 리뷰로 다시 걸어, 읽지 않은 커밋이 머지될 수 있다
+  for (const [when, args] of [
+    ["정리 전 재판정에서도", []],
+    ["재판정이 없는 --stop-on-hold 에서", ["--stop-on-hold"]],
+  ] as const) {
+    test(`${when} 기준 브랜치를 받지 못하면 머지하지 않고, 읽은 HEAD 로 적는다`, async (t) => {
+      const c = setup(t)
+      c.branches({ "c.txt": "c\n" }, { "d.txt": "d\n" })
+      const old = now(c)
+      const next = baseMerge(c, "edited")
+      moveHeadOnce(c, next)
+      offline(c, next, Infinity)
+      const r = await c.runQueue([...args])
+      assert.equal(r.code, 1, both(r))
+      has(r.stdout, "원격을 받지 못해 새 커밋을 확인하지 못했다")
+      assert.equal(c.merged(), false)
+      assert.deepEqual(holdOf(c), { checked: old, head: old })
+    })
+  }
+
+  test("다시 판정하다 확인하기 전에 다른 까닭으로 멈춰도, 확인하지 못한 커밋을 적어 둔다", async (t) => {
+    const c = setup(t)
+    c.branches({ "c.txt": "c\n" }, { "d.txt": "d\n" })
+    const old = now(c)
+    const next = baseMerge(c, "edited")
+    moveHeadOnce(c, next)
+    c.during.broken = (args) => {
+      if (now(c) !== next || !takesBase(args)) return null
+      // 재판정의 PR 조회가 실패한다
+      patchPr(c, { state: "" })
+      return OFFLINE
+    }
+    const r = await c.runQueue([])
+    assert.equal(r.code, 1, both(r))
+    has(r.stdout, "1 보류 사유를 다시 판정한다")
+    assert.equal(c.merged(), false)
+    assert.deepEqual(holdOf(c), { checked: old, head: old }, both(r))
+  })
+
+  test("기준 브랜치를 받지 못해도 PR 에 합치기가 아닌 커밋이 있으면 지금처럼 바로 적어 보류한다", async (t) => {
+    const c = setup(t)
+    c.branches({ "c.txt": "c\n" }, { "d.txt": "d\n" })
+    const next = baseMerge(c, "fix")
+    moveHeadOnce(c, next)
+    offline(c, next, 1)
+    const r = await c.runQueue([])
+    assert.equal(r.code, 1, both(r))
+    has(r.stdout, `더해진 커밋 1개: ${next.slice(0, 7)} fix`)
+    lacks(r.stdout, "보류 사유를 다시 판정한다")
+    assert.equal(c.merged(), false)
+    assert.equal(readUnreadHolds(c.repo)["1"].head, next)
+  })
 
   test("--read-head 로 준 HEAD 를 처음 확인한 것으로 써, 판정과 큐 시작 사이에 올라온 커밋을 머지하지 않는다", async (t) => {
     const c = setup(t)
