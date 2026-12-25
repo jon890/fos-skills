@@ -54,8 +54,9 @@ export function jsonBlock(text: string): unknown {
   return value
 }
 
-// 설정 파일 하나. names 가 없으면 어느 서버의 설정인지 모른다. 이름을 읽는 항목이 틀렸으면 namesError 가 있다
-type Entry = { path: string; names: string[] | null; value?: unknown; error?: string; namesError?: string }
+// 설정 파일 하나. names 가 없으면 어느 서버의 설정인지 모른다. 이름을 읽는 항목이 틀렸으면 namesError 가 있다.
+// odd 는 깨지거나 보이지 않는 글자다. 지킬 경로나 이미지 이름이 서버의 것과 달라질 수 있어 이 서버의 설정이면 막는다
+type Entry = { path: string; names: string[] | null; value?: unknown; error?: string; namesError?: string; odd?: string }
 
 const problemOf = (value: Json): string => {
   try {
@@ -73,18 +74,18 @@ const unsureLine = (line: string): Entry => ({
 })
 
 function readEntry(path: string): Entry {
+  let odd: string | undefined
   try {
     const text = readFileSync(path, "utf8")
-    // 지킬 경로나 이미지 이름의 글자가 서버의 것과 달라지면, 알림 없이 정리 후보가 된다
-    const odd = brokenAt(text) ?? hiddenAt(text)
-    if (odd) return { path, names: null, error: odd }
+    const hidden = hiddenAt(text)
+    odd = brokenAt(text) ?? (hidden ? `${hidden}. 서버의 이름에 정말 있는 글자면 JSON 값 안에 \\u200b 처럼 적는다` : undefined)
     const value = jsonBlock(text)
-    if (!isObj(value) || !isHostName(value.host)) return { path, names: null, error: "host 가 없거나 ssh 접속 이름이 아니다" }
+    if (!isObj(value) || !isHostName(value.host)) return { path, names: null, error: odd ?? "host 가 없거나 ssh 접속 이름이 아니다" }
     const aliases: unknown[] = Array.isArray(value.aliases) ? value.aliases : []
-    const entry: Entry = { path, names: [value.host, ...aliases.filter(isHostName)], value }
-    return namesReadable(value) ? entry : { ...entry, namesError: problemOf(value) }
+    const entry: Entry = { path, names: [value.host, ...aliases.filter(isHostName)], value, odd }
+    return namesReadable(value) ? entry : { ...entry, namesError: odd ?? problemOf(value) }
   } catch (error) {
-    return { path, names: null, error: error instanceof ConfigError ? error.message : `파일을 읽지 못했다(${(error as NodeJS.ErrnoException).code ?? error})` }
+    return { path, names: null, error: error instanceof ConfigError ? (odd ?? error.message) : `파일을 읽지 못했다(${(error as NodeJS.ErrnoException).code ?? error})` }
   }
 }
 
@@ -127,6 +128,7 @@ export function resolveConfig(entries: Entry[], reached: Reached): Resolved {
   const mine = answers.filter((e) => e.answer === "same")
   const problem = (problems: string[], path: string | null = null): Resolved => ({ state: "error", problems, path, config: null, notes: [] })
   if (mine.length > 1) return problem([`이 서버를 가리키는 설정이 여럿이다: ${mine.map((e) => e.path).join(", ")}. 하나만 남긴다`])
+  if (mine[0]?.odd) return problem([`${mine[0].path}: ${mine[0].odd}`], mine[0].path)
   if (mine.length === 1) {
     try {
       const unread = answers.filter((e) => !e.names).map((e) => `읽지 못한 설정이 있다. 이 서버의 설정은 찾았으므로 계속한다. ${e.path}: ${e.error}`)

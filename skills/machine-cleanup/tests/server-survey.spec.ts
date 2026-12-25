@@ -329,6 +329,12 @@ describe("일부만 적은 서버", () => {
       f.json("clearance.json").trash.map((t: { name: string }) => t.name),
       ["old.zip"],
     )
+    const unread = new Flow()
+    unread.trash("old.zip")
+    unread.server.before = (argv) => (argv[0] === "find" && argv[1].endsWith("/Trash/files") ? { code: 1, stderr: "Permission denied" } : null)
+    const half = await unread.classify()
+    assert.match(half.stdout, /- 고를 수 없는 항목이 있는지 확인하지 못했다: /)
+    assert.equal(unread.json("clearance.json").trash.length, 1)
     const none = new Flow()
     none.trash("old.zip")
     assert.doesNotMatch((await none.classify()).stdout, /고를 수 없는 항목/)

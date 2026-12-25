@@ -352,10 +352,32 @@ describe("server_target 명령", () => {
       [(text: string) => utf16(text).subarray(2), "1번째 줄에 읽지 못한 글자(U+0000)"],
       [(text: string) => text.replace("사진", "사\u200B진"), "10번째 줄에 보이지 않는 글자(U+200B)"],
       [(text: string) => text.replace("사진", "사진\u2060"), "10번째 줄에 보이지 않는 글자(U+2060)"],
+      [(text: string) => text.replace("사진", "사진\u0085"), "10번째 줄에 보이지 않는 글자(U+0085)"],
     ] as const) {
       const r = await configSavedAs(save)
       assert.deepEqual([r.code, r.state], [3, "error"], where)
       assert.ok(r.stderr.includes(where), r.stderr)
+    }
+  })
+
+  test("이상한 글자가 든 설정도 이름을 읽을 수 있으면 여럿인지 세고, 다른 서버의 설정이면 넘긴다. 이름 칸이 이상하면 막는다(REQ3)", async () => {
+    const zwj = (config: object): string => overlayMarkdown(config).replace("설명.", "👩\u200D💻 담당")
+    const run = async (...items: (object | string)[]) => {
+      const f = new Flow()
+      for (const name of ["other", "other.example.com"]) f.known.set(name, KEY_B)
+      f.configs(...items)
+      const r = await f.target()
+      return { code: r.code, state: f.json("target.json").state, stderr: r.stderr }
+    }
+    const two = await run(zwj({ host: "web", owned_paths: [{ path: "/srv/wt", owner: "배포" }] }), { host: "web" })
+    assert.deepEqual([two.code, two.state], [3, "error"])
+    assert.match(two.stderr, /이 서버를 가리키는 설정이 여럿이다/)
+    const other = await run(zwj({ host: "other" }))
+    assert.deepEqual([other.code, other.state], [0, "none"], other.stderr)
+    for (const text of [overlayMarkdown({ host: "other", aliases: ["we\u200Bb"] }), overlayMarkdown({ host: "other", "alia\u200Bses": ["web"] }), overlayMarkdown({ host: "oth\u200Ber" })]) {
+      const r = await run(text)
+      assert.deepEqual([r.code, r.state], [3, "error"], text)
+      assert.match(r.stderr, /번째 줄에 보이지 않는 글자\(U\+200B\)/)
     }
   })
 
