@@ -7,7 +7,7 @@ import { join } from "node:path"
 import { describe } from "node:test"
 import { verifySpec, workSpec } from "../../../tests/fixtures/verification-specs.ts"
 import { test } from "../../../tests/helpers/repo-path-test.ts"
-import { allows, deleteSpecFrontmatter, readSpecFrontmatter, retargetReceivedSpec, specOutputPaths } from "./spec-frontmatter.ts"
+import { allows, deleteSpecFrontmatter, readSpecFrontmatter, retargetReceivedSpec, specOutputPaths, verificationChoiceNotice } from "./spec-frontmatter.ts"
 import { artifactInstruction, boardIdOf, branchesOf, experimentOf, featureSpecOf, featureStagesOf, launchBranch, prRowLine, selectionsOf, specInstruction } from "./spec.ts"
 import { prDecisionOf } from "./completion.ts"
 import { selectionVerdict } from "./selection.ts"
@@ -336,6 +336,41 @@ describe("Draft 보류와 Ready 전환", () => {
       const input = verifySpec("pr: 7").replace("kind: verify", `kind: ${kind}`).replace("permissions: []", "merge: {verification: 이유}\npermissions: []")
       assert.match(errorsOf(input)[0].message, /work 와 pr 지시서에만/, kind)
     }
+  })
+
+  // 클라우드 작업의 지시서. merge 칸은 그대로 적는다
+  const cloudWork = (cloud: string | null, merge: string | null) =>
+    workSpec("feat/x", null).replace("permissions: []", [...(cloud ? [`cloud: ${cloud}`] : []), ...(merge ? [`merge: ${merge}`] : []), "permissions: []"].join("\n"))
+
+  test("독립 검증이 필요 없는 이유는 클라우드에서만 시작하는 지시서에서만 받는다", () => {
+    const read = readSpecFrontmatter(cloudWork("only", "{no_verification: 문서만 고친다}"))
+    assert.equal(read.format === "frontmatter" && read.meta.merge?.no_verification, "문서만 고친다")
+    for (const cloud of ["true", null]) {
+      const input = cloudWork(cloud, "{no_verification: 문서만 고친다}")
+      const [error, ...rest] = errorsOf(input)
+      assert.deepEqual(rest, [])
+      assert.match(error.message, /`cloud: only` 인 지시서에만/)
+      assert.equal(error.line, input.split("\n").findIndex((line) => line.startsWith("merge:")) + 1)
+    }
+  })
+
+  test("독립 검증이 필요한 이유와 필요 없는 이유를 함께 적거나 이유가 비면 거절한다", () => {
+    const both = errorsOf(cloudWork("only", "{verification: 권한을 바꾼다, no_verification: 문서만 고친다}"))
+    assert.equal(both.length, 1)
+    assert.match(both[0].message, /함께 적지 않는다/)
+    for (const empty of ['""', '"  "', ""]) assert.match(errorsOf(cloudWork("only", `{no_verification: ${empty}}`))[0].message, /merge\.no_verification/)
+  })
+
+  test("두 칸이 모두 없는 클라우드 지시서에만 자동 머지되지 않는다는 것과 적는 방법을 한 줄로 알린다", () => {
+    const notice = (cloud: string | null, merge: string | null) => {
+      const read = readSpecFrontmatter(cloudWork(cloud, merge))
+      assert.equal(read.format, "frontmatter", "막지 않는다")
+      return read.format === "frontmatter" ? verificationChoiceNotice(read.meta) : null
+    }
+    for (const merge of [null, "{draft: 배포 확인}"])
+      assert.match(notice("only", merge) ?? "", /자동 머지되지 않는다.*`merge\.no_verification` 에 이유를.*필요하면 `merge\.verification` 에 이유를[^\n]*$/)
+    assert.match(notice("true", null) ?? "", /클라우드에서 시작하면.*`cloud: only` 로 바꾸고 `merge\.no_verification`/)
+    assert.deepEqual([notice("only", "{no_verification: 문서만 고친다}"), notice("only", "{verification: 권한을 바꾼다}"), notice(null, null)], [null, null, null])
   })
 
   test("pr-ready 만 있으면 그 허락 줄에서 거절한다", () => {

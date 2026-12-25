@@ -89,12 +89,14 @@ type CancelEvent = Round & {
   run: string
 }
 
-// 준비됨 보고가 고른, 이 PR 에 독립 검증이 필요한지의 답
+// 이 PR 에 독립 검증이 필요한지의 답. 준비됨 보고가 적고, 클라우드 작업의 PR 에는 지시서의 merge.verification 이나 merge.no_verification 칸을 읽은 루프가 적는다
 type ChoiceEvent = Common & {
   type: "choice"
   choice: "needed" | "not-needed"
-  // 고른 worker
+  // 고른 worker. 지시서가 고른 것이면 그 클라우드 작업의 id 다. 이 칸이 없으면 옛 버전이 기록 전체를 깨진 것으로 읽는다
   dispatch: string
+  // 지시서가 골랐을 때만 있다. path 는 지시서의 경로, reason 은 거기 적힌 이유다. 옛 버전은 이 칸을 무시하고 읽는다
+  spec?: { path: string; reason: string }
 }
 
 // 머지 큐가 머지를 시도한 기록. 검증을 맡기지 않은 PR 에도 적는다
@@ -141,7 +143,7 @@ const FIELDS: Record<VerificationEvent["type"], (event: Record<string, unknown>)
   result: (e) => isCommit(e.commit) && oneOf(e.verdict, "pass", "fail") && oneOf(e.required, "all", "missing") && oneOf(e.blocking, "none", "found") && text(e.evidence),
   stopped: (e) => isAssignee(e.assignee) && text(e.reason),
   cancel: (e) => oneOf(e.cause, "wrong", "unneeded") && text(e.reason) && text(e.run),
-  choice: (e) => oneOf(e.choice, "needed", "not-needed") && text(e.dispatch),
+  choice: (e) => oneOf(e.choice, "needed", "not-needed") && text(e.dispatch) && (e.spec === undefined || (isObject(e.spec) && text(e.spec.path) && text(e.spec.reason))),
   // head 의 꼴을 여기서 좁히면 큐가 쓴 기록을 스스로 읽지 못한다
   merge: (e) => text(e.head) && oneOf(e.step, "attempt", "done", "failed") && (e.carried === undefined || text(e.carried)),
 }

@@ -1,15 +1,22 @@
 // 루프의 독립 검증 단계(verification.ts)를 임시 저장소와 가짜 Orca, 메모리 GitHub 로 본다. 자동 머지와 함께 도는 틱은 orch-loop-auto-merge.spec.ts 가 본다.
 import assert from "node:assert/strict"
-import fs, { mkdirSync, readFileSync, writeFileSync } from "node:fs"
+import fs, { mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs"
 import { syncBuiltinESMExports } from "node:module"
 import { dirname, join } from "node:path"
 import { describe, test } from "node:test"
 import type { TestContext } from "node:test"
-import { assign, choice, merge, pass, putRecord, recordEvents, request, stopped } from "../../../tests/fixtures/verification-events.ts"
+import { assign, cancel, choice, fail, merge, pass, putRecord, recordEvents, recordFile, request, stopped } from "../../../tests/fixtures/verification-events.ts"
 import { verifySpec, workSpec } from "../../../tests/fixtures/verification-specs.ts"
+import { cloudRow } from "../../../tests/helpers/cloud-world.ts"
 import { BRANCH, COMMIT, verificationWorld } from "../../../tests/helpers/verification-world.ts"
-import { verificationState } from "../../core/verification.ts"
+import { judgeReadiness } from "../../core/merge-readiness.ts"
+import { hasChoice, verificationHold, verificationState } from "../../core/verification.ts"
+import { parseVerification, renderVerification } from "../../core/verifications.schema.ts"
 import type { VerificationEvent } from "../../core/verifications.schema.ts"
+import type { CloudRecord } from "../../lib/cloud/records.ts"
+import { cloudMark } from "../../lib/cloud/prompt.ts"
+import { writeRecord } from "../../lib/distribution/handoff-records.ts"
+import { registerSpec } from "../../lib/verification/register.ts"
 import type { PrFacts } from "../../lib/github/port.ts"
 import type { Launch } from "../../lib/launch/launched-workers.schema.ts"
 import { initialState } from "./context.ts"
@@ -57,6 +64,8 @@ function loop(t: TestContext, { open = [own(1)], prs = { "1": {} } }: { open?: O
     allowNoChecks: false,
     write,
     stalls: {} as Record<string, Stall>,
+    // 다른 맥이 맡은 PR 인지
+    peer: (() => false) as StepContext["skipPeerPr"],
     limited: new Set<string>(),
     waits: (...rows: Row[]) => write(".orch/queue/launch-wait.json", JSON.stringify(rows.map((row) => ({ command: "launch", args: [], cwd: w.repo, registeredAt: 1, notifiedAt: null, ...row })))),
     // 검증 지시서로 띄운 worker 의 기록
@@ -76,7 +85,7 @@ function loop(t: TestContext, { open = [own(1)], prs = { "1": {} } }: { open?: O
         previous,
         lookup: { runs, rows: new Map() },
         autoMerge: { enabled: world.auto, review: { checks: ["review"] } },
-        skipPeerPr: () => false,
+        skipPeerPr: world.peer,
         allowNoChecks: world.allowNoChecks,
       } as unknown as StepContext
       const state: StepState = { ...initialState(), prs: { ok: true, mine: world.open }, stalls: world.stalls, limited: world.limited, ciNames: world.ciNames }
@@ -194,6 +203,590 @@ describe("보충: 지시서 칸", () => {
     const unread = await w.tick()
     assert.equal(unread.gaps, null)
     assert.match(String(unread.error), /이번 틱은 자동 머지를 하지 않는다/)
+  })
+})
+
+describe("클라우드 지시서에 미리 적은 독립 검증 선택", () => {
+  const NO_NEED = "문서만 고친다"
+  // 클라우드에서 시작해 PR 1 을 연 작업이고, 자동 머지를 켠 저장소다. merge 는 지시서의 merge 칸이다
+  function cloud(t: TestContext, merge: string | null, record: Partial<CloudRecord> = {}, open = [own(1)]) {
+    const w = loop(t, { open })
+    w.auto = true
+    const text = (value: string | null, branch = BRANCH) => workSpec(branch, null).replace("permissions: []", `cloud: only\n${value === null ? "" : `merge: ${value}\n`}permissions: []`)
+    const spec = w.write("specs/spec-cloud.md", text(merge))
+    const records = (...rows: Partial<CloudRecord>[]) =>
+      w.write(
+        ".orch/state/cloud-sessions.json",
+        JSON.stringify(rows.map((row, at) => cloudRow(`job${at}`, w.repo, { spec, branch: BRANCH, specBranch: BRANCH, state: "pr-open", pr: 1, prBy: "mark", ...row }))),
+      )
+    records(record)
+    return Object.assign(w, {
+      spec,
+      text,
+      records,
+      // 자동 머지의 두 검증 조건이 보는 값. 고르지 않았거나 막는 이유가 있으면 머지하지 않는다
+      gate: () => [hasChoice(w.events(), 1), verificationHold(w.events(), 1)?.code ?? null],
+      missing: () => w.orca.sent.filter((body) => body.includes("고르지 않았다")).length,
+    })
+  }
+  const only = `{no_verification: ${NO_NEED}}`
+
+  test("필요 없음을 적은 클라우드 PR 은 지시서와 이유를 남겨 한 번 기록하고, 검증 때문에 기다리지 않는다", async (t) => {
+    const w = cloud(t, only)
+    const { gaps, error } = await w.tick()
+    assert.deepEqual([gaps?.size, error], [0, null])
+    const before = w.events()
+    assert.deepEqual(
+      before.map(({ id: _id, at: _at, ...rest }) => rest),
+      [{ pr: 1, type: "choice", choice: "not-needed", dispatch: "job0", spec: { path: w.spec, reason: NO_NEED } }],
+    )
+    assert.deepEqual(parseVerification(renderVerification(BRANCH, before), BRANCH), { ok: true, events: before })
+    assert.deepEqual(w.gate(), [true, null])
+    await w.tick()
+    assert.deepEqual([w.events(), w.missing(), w.github.calls], [before, 0, []])
+  })
+
+  test("세션 주소로 확인한 PR 에도 기록하고, 브랜치 이름만 같은 PR 과 근거가 없는 옛 기록의 PR 에는 기록하지 않는다", async (t) => {
+    const address = cloud(t, only, { prBy: "address" })
+    await address.tick()
+    assert.deepEqual(address.gate(), [true, null])
+    for (const record of [{ prBy: "branch" }, { prBy: undefined }, { pr: null, prBy: undefined }, { pr: 9 }] as Partial<CloudRecord>[]) {
+      const w = cloud(t, only, record)
+      await w.tick()
+      assert.deepEqual([w.events(), w.gate()], [[], [false, null]], JSON.stringify(record))
+    }
+  })
+
+  const NEED = "권한을 바꾼다"
+  const needed = `{verification: ${NEED}}`
+
+  test("필요를 적은 클라우드 PR 은 열리기 전부터 막히고, 검증을 통과하면 자동 머지의 두 검증 조건을 채운다", async (t) => {
+    const w = cloud(t, needed, { pr: null, prBy: undefined }, [])
+    // 띄우기가 대기열에 넣기 전에 부르는 등록이다(worker/launch-worker.ts 의 registerLaunch)
+    await w.as(null, () => registerSpec(w.repo, w.spec, w.text(needed), "K"))
+    await w.tick()
+    assert.deepEqual([w.state(null).status, w.events().length], ["waiting", 1])
+
+    // 클라우드 세션이 PR 을 연 틱
+    w.open = [own(1)]
+    w.records({})
+    await w.tick()
+    const [asked, chosen, ...rest] = w.events()
+    assert.deepEqual([asked.type, asked.pr, rest], ["request", 1, []])
+    const { id: _id, at: _at, ...saved } = chosen
+    assert.deepEqual(saved, { pr: 1, type: "choice", choice: "needed", dispatch: "job0", spec: { path: w.spec, reason: NEED } })
+    // 루프의 자동 머지가 묻는 조건 표를 그대로 돌린다. CI 는 통과했다
+    const waits = () =>
+      judgeReadiness(
+        {
+          pr: { number: 1, head: COMMIT, base: "main", branch: BRANCH, draft: false },
+          facts: {
+            verification: { ok: true, value: w.events() },
+            verificationCommit: { ok: true, value: null },
+            checks: { ok: true, value: [{ name: "Tests", status: "COMPLETED", conclusion: "SUCCESS" }], head: COMMIT },
+          },
+        },
+        { required: ["Tests"], allowFail: [], allowNoChecks: false, review: null, integrationRules: [], migrationDirs: {}, privateWords: false },
+        { scope: "light", only: ["verification", "verification-choice", "ci"], auto: { attempted: false } },
+      ).reasons.map((reason) => reason.code)
+    assert.deepEqual(waits(), ["verification-waiting"])
+    // 맥의 검증 worker 가 맡아 결과를 낸다
+    const round = "round" in asked ? asked.round : ""
+    const taken = assign(1, round)
+    w.put(asked, chosen, taken, fail(1, COMMIT, round))
+    assert.deepEqual(waits(), ["verification-failed"])
+    w.put(asked, chosen, taken, pass(1, COMMIT, round))
+    assert.deepEqual(waits(), [])
+    const before = w.events()
+    await w.tick()
+    assert.deepEqual([w.events(), w.missing()], [before, 0])
+  })
+
+  test("필요를 적었어도 취소한 검증만 있거나, 그 작업의 PR 이 확실하지 않거나, 이미 고른 PR 이면 필요를 적지 않는다", async (t) => {
+    const choices = (w: ReturnType<typeof cloud>) => w.events().flatMap((event) => (event.type === "choice" ? [event.choice] : []))
+    const cancelled = cloud(t, needed)
+    cancelled.put({ ...request(1), source: "spec", key: cancelled.spec } as VerificationEvent, cancel(1))
+    await cancelled.tick()
+    assert.deepEqual(cancelled.gate(), [false, null], "검증 없이 자동 머지가 열리지 않는다")
+    const guessed = cloud(t, needed, { prBy: "branch" })
+    await guessed.tick()
+    assert.deepEqual([choices(guessed), guessed.gate()], [[], [false, "verification-waiting"]])
+    const chosen = cloud(t, needed)
+    chosen.put(choice(1, "not-needed"))
+    await chosen.tick()
+    assert.deepEqual([choices(chosen), chosen.gate()], [["not-needed"], [true, "verification-waiting"]])
+  })
+
+  test("cloud: true 로 클라우드에서 시작한 작업도 필요를 적으면 그 선택을 기록한다", async (t) => {
+    const w = cloud(t, needed)
+    w.write("specs/spec-cloud.md", w.text(needed).replace("cloud: only", "cloud: true"))
+    await w.tick()
+    assert.deepEqual(w.gate(), [true, "verification-waiting"])
+  })
+
+  test("세션이 지시서와 다른 이름의 브랜치로 PR 을 열어도 필요를 적은 검증은 그 PR 을 막는다", async (t) => {
+    const w = cloud(t, needed, { branch: "claude/renamed" }, [own(1, { branch: "claude/renamed" })])
+    await w.tick()
+    await w.tick()
+    const events = recordEvents(w.orch, "claude/renamed")
+    assert.deepEqual([events.map((event) => event.type), verificationHold(events, 1)?.code], [["request"], "verification-waiting"])
+    const none = cloud(t, null, { branch: "claude/renamed" }, [own(1, { branch: "claude/renamed" })])
+    await none.tick()
+    assert.deepEqual(recordEvents(none.orch, "claude/renamed"), [])
+  })
+
+  // 띄울 때 등록한 뒤 세션이 다른 이름의 브랜치로 PR 1 을 연 저장소
+  async function renamed(t: TestContext, record: Partial<CloudRecord> = {}) {
+    const w = cloud(t, needed, { branch: "claude/renamed", ...record }, [own(1, { branch: "claude/renamed" })])
+    await w.as(null, () => registerSpec(w.repo, w.spec, w.text(needed), "K"))
+    return Object.assign(w, { held: () => verificationHold(recordEvents(w.orch, "claude/renamed"), 1)?.code ?? null })
+  }
+
+  test("이름이 다른 브랜치의 PR 은 작업 표시로 확인하지 못했거나 지시서가 바뀌었어도, 띄울 때 등록한 검증으로 막는다", async (t) => {
+    const guessed = await renamed(t, { prBy: "branch" })
+    await guessed.tick()
+    assert.equal(guessed.held(), "verification-waiting")
+    for (const text of ["---\nversion: 1\n", workSpec("feat/next", null)]) {
+      const w = await renamed(t)
+      w.write("specs/spec-cloud.md", text)
+      await w.tick()
+      assert.equal(w.held(), "verification-waiting", text)
+    }
+    const gone = await renamed(t)
+    renameSync(gone.spec, `${gone.spec}.old`)
+    await gone.tick()
+    assert.equal(gone.held(), "verification-waiting")
+  })
+
+  // 작업 표시를 코드 블록에 인용한 본문. 표시 한 줄이 있어 prBy 는 mark 로 적힌다
+  const quoted = `예시\n\`\`\`\n${cloudMark("job0")}\n\`\`\`\n`
+
+  test("루프가 등록하기 전에 맥에서 이어받았어도, 그 작업이 연 PR 이면 필요를 적은 검증으로 막는다", async (t) => {
+    for (const [prBy, body] of [
+      ["mark", cloudMark("job0")],
+      ["mark", ""],
+      ["address", ""],
+      ["branch", `\`${cloudMark("job0")}\``],
+    ] as const) {
+      const w = await renamed(t, { prBy })
+      w.open = [own(1, { branch: "claude/renamed", body })]
+      w.write("specs/spec-mac.md", workSpec("claude/renamed", null))
+      w.launch({ dispatch: "ctx_mac", terminal: "term_mac", spec: join(w.repo, "specs/spec-mac.md"), branch: "claude/renamed" })
+      await w.tick()
+      assert.equal(w.held(), "verification-waiting", `${prBy} ${body}`)
+    }
+  })
+
+  test("같은 지시서로 머지한 앞 PR 의 요청은 옮기지 않고 지금 지시서의 칸을 따른다", async (t) => {
+    for (const [now, held] of [
+      [only, null],
+      [needed, "verification-waiting"],
+    ] as const) {
+      const w = await renamed(t)
+      w.put({ ...request(9), source: "spec", key: w.spec } as VerificationEvent, merge(9, "done"))
+      w.write("specs/spec-cloud.md", w.text(now))
+      await w.tick()
+      assert.equal(w.held(), held)
+    }
+  })
+
+  test("닫힌 앞 PR 의 요청은 새 PR 로 옮기고, 앞 PR 의 상태는 한 번만 조회한다", async (t) => {
+    const w = await renamed(t)
+    w.put({ ...request(9), source: "spec", key: w.spec } as VerificationEvent)
+    w.github.state.prs["9"] = { headRefName: BRANCH, state: "CLOSED", closedAt: null, isCrossRepository: false }
+    await w.tick()
+    assert.equal(w.held(), "verification-waiting")
+    const asked = w.github.calls.length
+    await w.tick()
+    assert.deepEqual([w.github.calls.length, w.held()], [asked, "verification-waiting"])
+  })
+
+  // 작업 job0 의 기록에는 PR 1 이 확실한 것으로 적혀 있고, 작업 표시를 넣은 PR 2 가 열려 있다
+  const MARK = cloudMark("job0")
+  const second = (branch: string, body = MARK) => own(2, { branch, body })
+  const oldPr = (w: ReturnType<typeof cloud>, state: string, number = 1) => void (w.github.state.prs[String(number)] = { headRefName: BRANCH, state, closedAt: null, isCrossRepository: false })
+
+  test("같은 작업이 다른 이름의 브랜치로 둘째 PR 을 열면, 앞 PR 이 열려 있든 닫혔든 필요를 적은 검증으로 막고 알린다", async (t) => {
+    const LATER = "claude/second"
+    for (const first of ["OPEN", "CLOSED"]) {
+      const w = cloud(t, needed, {}, [own(1, { body: MARK })])
+      await w.as(null, () => registerSpec(w.repo, w.spec, w.text(needed), "K"))
+      await w.tick()
+      oldPr(w, first)
+      w.open = [...(first === "OPEN" ? [own(1, { body: MARK })] : []), second(LATER)]
+      const { gaps } = await w.tick()
+      const events = recordEvents(w.orch, LATER)
+      assert.deepEqual([events.map((event) => event.type), verificationHold(events, 2)?.code, gaps?.size], [["request"], "verification-waiting", 0], first)
+      assert.ok(
+        w.holds().some((body) => body.startsWith("#2 ")),
+        first,
+      )
+      const asked = w.github.calls.length
+      await w.tick()
+      assert.deepEqual([recordEvents(w.orch, LATER), w.github.calls.length], [events, asked], "다음 틱에는 늘지 않는다")
+    }
+  })
+
+  test("둘째 PR 은 세션 주소로도 찾고, 지시서를 바꿔 썼어도 막는다. 다른 작업의 표시가 함께 있어도 막고, 자기 표시를 인용만 했으면 옮기지 않는다", async (t) => {
+    const LATER = "claude/second"
+    const address = "https://claude.ai/code/session_abc123"
+    for (const [body, held] of [
+      [MARK, true],
+      [`고쳤다\n\n${address}`, true],
+      [quoted, false],
+      [`\`${MARK}\``, false],
+      [`${MARK}\n${cloudMark("other")}`, true],
+      [`${MARK}\n\n\`\`\`\n${cloudMark("other")}\n\`\`\`\n> ${cloudMark("third")}`, true],
+      ["https://claude.ai/code/session_zzz", false],
+      ["", false],
+    ] as const) {
+      const w = cloud(t, needed, { url: address }, [own(1)])
+      await w.as(null, () => registerSpec(w.repo, w.spec, w.text(needed), "K"))
+      w.write("specs/spec-cloud.md", workSpec("feat/next", null))
+      w.open = [own(1), second(LATER, body)]
+      await w.tick()
+      assert.equal(verificationHold(recordEvents(w.orch, LATER), 2)?.code === "verification-waiting", held, body)
+    }
+  })
+
+  // 막는 지적으로 끝난 뒤 닫힌 PR 의 검증 기록
+  const blocked = (pr: number) => [request(pr), assign(pr), fail(pr, COMMIT, "r1", "found")]
+  const REASON = /지시서에 필요 없음을 적었지만 .*(?:다른 PR #\d+ |연 PR 을 모른다).*`orch verification request 2 .*통과한 뒤 `orch queue merge 2`\. 필요 없으면 바로/s
+
+  test("필요 없음은 이 작업의 첫 PR 에만 적는다. 다른 PR 이나 그 검증 기록이 있으면 GitHub 에 묻지 않고 이유와 할 일을 한 번 알린다", async (t) => {
+    const LATER = "claude/second"
+    const cases: [string, (w: ReturnType<typeof cloud>) => void][] = [
+      ["닫고 다시 열어 기록의 번호가 앞 PR 이다", (w) => w.records({})],
+      ["앞 PR 에 작업 표시가 없어 기록의 번호가 새 PR 로 바뀌었고, 앞 PR 은 막는 지적으로 끝났다", (w) => w.put(...blocked(1))],
+      ["같은 지시서로 다시 띄워 기록에 처음부터 새 PR 이 적혔고, 앞 PR 은 막는 지적으로 끝났다", (w) => (w.records({ startedAt: 2, pr: 2 }, { startedAt: 1 }), w.put(...blocked(1)))],
+      ["막는 지적이 다른 이름의 브랜치로 연 중간 PR 에 있다", (w) => (w.records({}), putRecord(w.orch, LATER, blocked(3)))],
+      [
+        "다시 띄웠고, 막는 지적이 앞 작업이 다른 이름의 브랜치로 연 PR 에 있다",
+        (w) => (w.records({ startedAt: 2, pr: 2 }, { startedAt: 1, pr: null, prBy: undefined, branch: LATER }), putRecord(w.orch, LATER, blocked(3))),
+      ],
+      [
+        "앞 작업이 지시서의 브랜치를 바꾸기 전에 막는 지적을 받았다",
+        (w) => (w.records({ startedAt: 2, pr: 2 }, { startedAt: 1, pr: null, prBy: undefined, branch: LATER, specBranch: LATER }), putRecord(w.orch, LATER, blocked(3))),
+      ],
+      [
+        "막는 지적이 맥에서 같은 지시서로 띄운 worker 의 PR 에 있다",
+        (w) => {
+          w.launch({ dispatch: "ctx_mac", terminal: "term_mac", spec: w.spec, branch: LATER })
+          putRecord(w.orch, LATER, blocked(3))
+        },
+      ],
+      ["앞 작업이 PR 번호 없이 끝나, 뒤늦게 연 PR 이 있는지 모른다", (w) => w.records({ startedAt: 2, pr: 2 }, { startedAt: 1, state: "ended", launchedAt: 1, pr: null, prBy: undefined })],
+      ["번호를 바꾸기 전의 PR 이 남아 있다", (w) => w.records({ pr: 2, oldPr: { number: 1, branch: LATER } })],
+      ["다른 이름의 브랜치로 연 PR 이 열려 있다", (w) => (w.open = [second(BRANCH), own(3, { branch: LATER, body: MARK })])],
+      ["같은 브랜치의 다른 PR 이 열려 있다", (w) => (w.open = [second(BRANCH), own(3)])],
+      ["앞 PR 의 검증을 취소했다", (w) => w.put(request(1), cancel(1))],
+      ["앞 PR 에 선택만 있다", (w) => w.put(choice(1, "not-needed"))],
+      ["앞 PR 을 머지했다", (w) => w.put(merge(1, "done"))],
+    ]
+    for (const [why, change] of cases) {
+      const w = cloud(t, only, { pr: 2 })
+      w.open = [second(BRANCH)]
+      change(w)
+      const before = w.events()
+      const { error } = await w.tick()
+      await w.tick()
+      const sent = w.orca.sent.filter((body) => body.startsWith("#2 ") && body.includes("고르지 않았다"))
+      assert.deepEqual([w.events(), error, sent.length, w.github.calls], [before, null, 1, []], why)
+      assert.match(sent[0], REASON, why)
+    }
+  })
+
+  test("같은 작업의 다른 브랜치 기록을 읽지 못하면 필요 없음을 적지 않고 오류로 알린다", async (t) => {
+    const w = cloud(t, only, { pr: 2 })
+    w.records({ startedAt: 2, pr: 2 }, { startedAt: 1, pr: null, prBy: undefined, branch: "claude/second" })
+    putRecord(w.orch, "claude/second", [request(3)])
+    writeFileSync(recordFile(w.orch, "claude/second"), "{")
+    w.open = [second(BRANCH)]
+    const { error } = await w.tick()
+    assert.equal(hasChoice(w.events(), 2), false)
+    assert.match(String(error), /#2 지시서에 적은 독립 검증 선택을 기록하지 못했다/)
+  })
+
+  test("앞 PR 이 닫혔든 머지됐든, 작업 표시가 있는 새 PR 에는 GitHub 에 묻지 않고 필요를 등록하고 검증부터 안내한다", async (t) => {
+    for (const events of [blocked(1), [request(1), assign(1), pass(1, COMMIT), merge(1, "done")]]) {
+      const w = cloud(t, needed)
+      w.put(...events.map((event) => (event.type === "request" ? ({ ...event, source: "spec", key: w.spec } as VerificationEvent) : event)))
+      oldPr(w, "MERGED")
+      w.open = [second(BRANCH)]
+      await w.tick()
+      assert.deepEqual([w.state(2).status, hasChoice(w.events(), 2), w.github.calls], ["waiting", false, []])
+      const [sent] = w.orca.sent.filter((body) => body.includes("고르지 않았다"))
+      assert.match(sent, /등록된 독립 검증부터 끝낸다\. .*통과한 뒤 `orch queue merge 2`$/)
+    }
+    // 표시가 없으면 머지한 앞 PR 의 지시서로 새 PR 을 막지 않는다
+    const w = cloud(t, needed)
+    w.put({ ...request(1), source: "spec", key: w.spec } as VerificationEvent, merge(1, "done"))
+    w.open = [second(BRANCH, "")]
+    await w.tick()
+    assert.equal(w.state(2).status, "none")
+  })
+
+  test("작업 표시가 여럿인 PR 에는 필요를 적은 작업의 검증을 모두 등록한다", async (t) => {
+    const w = cloud(t, needed)
+    const other = w.write("specs/spec-other.md", w.text("{verification: 다른 이유}", "feat/other"))
+    w.records({}, { spec: other, branch: "feat/other", specBranch: "feat/other", pr: null, prBy: undefined })
+    w.open = [own(1), second("claude/both", `${MARK}\n${cloudMark("job1")}`)]
+    await w.tick()
+    const keys = recordEvents(w.orch, "claude/both").flatMap((event) => (event.type === "request" ? [event.key] : []))
+    assert.deepEqual(keys.sort(), [w.spec, other].sort())
+  })
+
+  test("앞 PR 의 검증을 취소했으면 GitHub 에 묻지 않고 옮기지 않는다. 큐가 머지한 앞 PR 이면 지금 지시서를 본다", async (t) => {
+    const cancelled = [{ ...request(9), source: "spec" }, cancel(9)] as const
+    for (const [extra, held] of [
+      [[], null],
+      [[merge(9, "done")], "verification-waiting"],
+    ] as const) {
+      const w = await renamed(t)
+      w.put({ ...cancelled[0], key: w.spec } as VerificationEvent, cancelled[1], ...extra)
+      await w.tick()
+      await w.tick()
+      assert.deepEqual([w.held(), w.github.calls], [held, []])
+    }
+  })
+
+  test("클라우드 작업과 상관없는 PR 은 인계 기록이 깨져도 자동 머지에서 빼지 않는다", async (t) => {
+    const w = cloud(t, only, { pr: 9 })
+    w.write(".orch/state/handoffs/ho-20261224000000-abcd.json", "{")
+    assert.equal((await w.tick()).gaps?.size, 0)
+  })
+
+  test("띄울 때 등록한 검증을 취소했거나, 표시를 인용한 다른 일의 PR 이면 옮겨 막지 않는다", async (t) => {
+    const cancelled = await renamed(t)
+    cancelled.put(...cancelled.events(), cancel(null))
+    await cancelled.tick()
+    assert.deepEqual(recordEvents(cancelled.orch, "claude/renamed"), [])
+    const spec = await renamed(t)
+    spec.write("specs/spec-mac.md", workSpec("claude/renamed", null))
+    const launch = await renamed(t)
+    launch.launch({ dispatch: "ctx_mac", terminal: "term_mac", spec: join(launch.repo, "specs/none.md"), branch: "claude/renamed" })
+    const other = await renamed(t)
+    other.records({ branch: "claude/renamed" }, { pr: null, prBy: undefined, branch: "claude/renamed", specBranch: "claude/renamed" })
+    for (const w of [spec, launch, other]) {
+      w.open = [own(1, { branch: "claude/renamed", body: quoted })]
+      await w.tick()
+      assert.deepEqual(recordEvents(w.orch, "claude/renamed"), [])
+    }
+  })
+
+  test("이름이 다른 브랜치의 PR 인데 띄울 때의 검증 기록을 읽지 못하면 그 PR 만 이번 틱에서 뺀다", async (t) => {
+    const w = await renamed(t)
+    writeFileSync(w.file, "{")
+    const { gaps } = await w.tick()
+    assert.deepEqual([...(gaps?.keys() ?? [])], ["claude/renamed"])
+  })
+
+  test("아무것도 적지 않은 PR 은 지금처럼 선택을 기다리고 한 번 알린다. 뒤늦게 적으면 그때 기록한다", async (t) => {
+    const w = cloud(t, null)
+    await w.tick()
+    await w.tick()
+    assert.deepEqual([w.events(), w.gate(), w.missing()], [[], [false, null], 1])
+    w.write("specs/spec-cloud.md", w.text(only))
+    await w.tick()
+    assert.deepEqual(w.gate(), [true, null])
+  })
+
+  test("필요 없음을 기록한 뒤 검증을 요청하면 그 요청이 이겨 막히고, 선택을 다시 적지 않는다", async (t) => {
+    const w = cloud(t, only)
+    await w.tick()
+    w.put(...w.events(), request(1))
+    const before = w.events()
+    await w.tick()
+    assert.deepEqual([w.events(), w.gate()], [before, [true, "verification-waiting"]])
+  })
+
+  test("이미 다른 선택이나 검증 요청, 취소한 검증이 있으면 덮지 않는다", async (t) => {
+    for (const events of [[choice(1, "needed")], [request(1)], [request(1), cancel(1)], [request(null)]]) {
+      const w = cloud(t, only)
+      w.put(...events)
+      await w.tick()
+      assert.deepEqual(
+        w.events().map(({ id }) => id),
+        events.map(({ id }) => id),
+      )
+    }
+  })
+
+  test("같은 브랜치의 다른 지시서가 필요를 적었으면 그 등록이 먼저라 필요 없음을 적지 않는다", async (t) => {
+    const w = cloud(t, only)
+    w.write("specs/spec-b.md", workSpec(BRANCH, "위험하다"))
+    await w.tick()
+    assert.deepEqual(w.gate(), [false, "verification-waiting"])
+  })
+
+  test("이 PR 의 머지를 시도한 기록은 필요 없음을 막지 않는다", async (t) => {
+    const w = cloud(t, only)
+    w.put(merge(1, "attempt"), merge(1, "failed"))
+    await w.tick()
+    assert.deepEqual(w.gate(), [true, null])
+  })
+
+  test("같은 브랜치의 것일 수 있는 지시서를 읽어 내지 못하면 기록하지 않고 알리며, 고치면 다음 틱에 기록한다", async (t) => {
+    const broken = (branch: string) => workSpec(branch, "위험하다").replace("permissions: []", "unknown_key: 1\npermissions: []")
+    for (const text of [broken(BRANCH), broken(BRANCH).replace(`branch: ${BRANCH}\n`, ""), broken("feat//x"), broken("feat/ x")]) {
+      const w = cloud(t, only)
+      w.write("specs/spec-b.md", text)
+      const { gaps, error } = await w.tick()
+      assert.deepEqual([w.events(), w.gate(), gaps?.size], [[], [false, null], 0])
+      assert.match(String(error), /지시서 형식이 틀려/)
+      assert.match(String(error), /#1 이 PR 의 것일 수 있는 지시서를 읽어 내지 못해/)
+      w.write("specs/spec-b.md", workSpec("feat/other", null))
+      await w.tick()
+      assert.deepEqual(w.gate(), [true, null])
+    }
+    const other = cloud(t, only)
+    other.write("specs/spec-b.md", broken("feat/other"))
+    await other.tick()
+    assert.deepEqual(other.gate(), [true, null], "다른 브랜치의 지시서는 막지 않는다")
+  })
+
+  test("대상을 읽지 못한 검증 지시서가 띄우기를 기다리면 기록하지 않는다", async (t) => {
+    const w = cloud(t, only)
+    w.waits({ id: "wait-1", spec: w.write("verify-specs/bad.md", verifySpec("target: -bad", "검증")) })
+    const { error } = await w.tick()
+    assert.match(String(error), /검증 지시서의 대상을 읽지 못했다.*#1 이 PR 의 것일 수 있는/s)
+    assert.deepEqual(w.gate(), [false, null])
+  })
+
+  test("PR 번호로 대상을 적은 검증 지시서의 형식이 틀리면 알리고 기록하지 않는다. 다른 PR 의 것이면 기록한다", async (t) => {
+    // 검증 지시서의 branch 는 대상이 아니라 검증하는 쪽의 브랜치다
+    const broken = (line: string) => verifySpec(line, "검증").replace("kind: verify\n", "kind: verify\nunknown_key: 1\n")
+    const put = {
+      wait: (w: ReturnType<typeof cloud>, spec: string) => w.waits({ id: "wait-1", spec }),
+      live: (w: ReturnType<typeof cloud>, spec: string) => {
+        w.verifier("ctx_v", { spec })
+        w.orca.workers = [live("ctx_v")]
+      },
+    }
+    for (const place of [put.wait, put.live]) {
+      for (const [line, chosen] of [
+        ["pr: 1", false],
+        ["pr:", false],
+        ["pr: PR1", false],
+        ["pr: 1x", false],
+        ["target: feat//x", false],
+        ["pr: 12", true],
+        ["target: feat/other 0123abc # 메모", true],
+      ] as const) {
+        const w = cloud(t, only)
+        place(w, w.write("verify-specs/bad.md", broken(line)))
+        const { error } = await w.tick()
+        assert.match(String(error), /지시서 형식이 틀려 검증 지시서인지 보지 못했다/)
+        assert.deepEqual(w.gate(), [chosen, null], line)
+      }
+    }
+  })
+
+  test("형식이 틀린 지시서의 대상은 프론트매터의 칸만 보고, git 이 받는 브랜치 이름이면 다른 PR 의 것으로 본다", async (t) => {
+    const example = "\n```yaml\nkind: work\nbranch: feat/other\n```\n"
+    for (const [branch, chosen] of [
+      ["feat//x", false],
+      ["feat..x", false],
+      ["null", false],
+      ["[feat/x]", false],
+      ["feat/결제 # 메모", true],
+      ['"feat/other"', true],
+    ] as const) {
+      const w = cloud(t, only)
+      w.write("specs/spec-bad.md", `${workSpec("feat/other", "위험하다").replace("branch: feat/other\n", `branch: ${branch}\nunknown_key: 1\n`)}${example}`)
+      const { error } = await w.tick()
+      assert.match(String(error), /지시서 형식이 틀려/)
+      assert.deepEqual(w.gate(), [chosen, null], branch)
+    }
+    // 닫지 않은 프론트매터는 어디까지인지 모른다
+    const open = cloud(t, only)
+    open.write("specs/spec-bad.md", `---\nversion: 1\nkind: work\n${example}`)
+    await open.tick()
+    assert.deepEqual(open.gate(), [false, null])
+  })
+
+  test("작업 표시를 인용해 그 작업의 PR 로 잡힌 다른 브랜치의 PR 에는 기록하지 않는다", async (t) => {
+    const w = cloud(t, only, {}, [own(1, { branch: "feat/mac" })])
+    await w.tick()
+    assert.deepEqual([w.events(), recordEvents(w.orch, "feat/mac")], [[], []])
+  })
+
+  test("이번 틱에 그 브랜치의 검증을 등록하지 못했으면 기록하지 않는다", async (t) => {
+    const w = cloud(t, only, { pr: 2 }, [own(2)])
+    const file = w.write("specs/spec-b.md", workSpec(BRANCH, "위험하다"))
+    w.put({ ...request(1), source: "spec", key: file } as VerificationEvent)
+    w.github.failNext("pulls.viewJson", { kind: "timeout" })
+    const { gaps } = await w.tick()
+    assert.deepEqual([...(gaps?.keys() ?? [])], [BRANCH])
+    assert.equal(hasChoice(w.events(), 2), false)
+  })
+
+  test("다른 맥에 인계한 브랜치에는 기록하지 않고 오류도 내지 않는다", async (t) => {
+    const w = cloud(t, only)
+    writeRecord(w.repo, {
+      version: 1,
+      id: "ho-20261224000000-abcd",
+      role: "send",
+      state: "done",
+      issue: "",
+      item: "item-a",
+      peer: { id: "env-b", environment: "mac-b", coordinator: "term_b" },
+      branch: BRANCH,
+      commit: "",
+      summary: "",
+      messages: [],
+      verificationTargets: [{ branch: BRANCH, prs: [] }],
+      recordedAt: "2026-12-24T00:00:00.000Z",
+      updatedAt: "",
+    })
+    assert.deepEqual([(await w.tick()).error, w.events()], [null, []])
+  })
+
+  test("다른 맥이 맡은 PR 에는 기록하지 않고, 담당을 읽지 못하면 이유를 남기고 다음 틱에 기록한다", async (t) => {
+    const w = cloud(t, only)
+    w.peer = () => true
+    await w.tick()
+    assert.deepEqual(w.events(), [])
+    w.peer = () => {
+      throw new Error("담당을 모른다")
+    }
+    assert.match(String((await w.tick()).error), /담당을 모른다/)
+    assert.deepEqual(w.events(), [])
+    w.peer = () => false
+    await w.tick()
+    assert.deepEqual(w.gate(), [true, null])
+  })
+
+  test("같은 PR 을 이어받은 작업이 있으면 나중에 시작한 작업의 지시서를 따른다", async (t) => {
+    const w = cloud(t, only)
+    const later = w.write("specs/spec-later.md", w.text(null))
+    w.records({ startedAt: 1 }, { startedAt: 2, spec: later })
+    await w.tick()
+    assert.deepEqual(w.gate(), [false, null])
+  })
+
+  test("지시서가 없거나 형식이 틀렸거나 다른 브랜치의 일로 바뀌었거나 클라우드 표시가 빠졌으면 기록하지 않는다", async (t) => {
+    for (const change of [
+      (w: ReturnType<typeof cloud>) => w.records({ spec: "/none.md" }),
+      (w: ReturnType<typeof cloud>) => w.write("specs/spec-cloud.md", "---\nversion: 1\n"),
+      (w: ReturnType<typeof cloud>) => w.write("specs/spec-cloud.md", w.text(only, "feat/other")),
+      (w: ReturnType<typeof cloud>) => w.write("specs/spec-cloud.md", w.text(only).replace("cloud: only\n", "")),
+    ]) {
+      const w = cloud(t, only)
+      change(w)
+      await w.tick()
+      assert.deepEqual(w.gate(), [false, null])
+    }
+  })
+
+  test("클라우드 작업 기록이 깨졌으면 오류로 알리고 다른 PR 의 등록과 자동 머지는 멈추지 않는다", async (t) => {
+    const w = cloud(t, only, {}, [own(1), own(2, { branch: "feat/y" })])
+    w.write("specs/spec-b.md", workSpec("feat/y", "위험하다"))
+    w.write(".orch/state/cloud-sessions.json", "{")
+    const { gaps, error } = await w.tick()
+    assert.equal(gaps?.size, 0)
+    assert.match(String(error), /클라우드 작업의 독립 검증 선택을 확인하지 못했다.*다른 이름의 브랜치로 연 클라우드 PR 과 둘째 PR 은 .*막지 못했을 수 있다/)
+    assert.deepEqual([w.gate(), verificationState(recordEvents(w.orch, "feat/y"), 2).status], [[false, null], "waiting"])
   })
 })
 
@@ -592,7 +1185,7 @@ describe("선택 알림", () => {
       },
     ],
   ] as [string, (w: ReturnType<typeof chosen>) => void][]) {
-    test(`${name} 한 번 알리고 바로 머지할 명령과 검증을 등록할 명령을 준다. 루프를 다시 시작하거나 커밋이 붙어도 또 알리지 않는다`, async (t) => {
+    test(`${name} 한 번 알리고 검증을 등록할 명령과 바로 머지할 명령을 차례로 준다. 루프를 다시 시작하거나 커밋이 붙어도 또 알리지 않는다`, async (t) => {
       const w = chosen(t)
       set(w)
       const { gaps, error } = await w.tick()
@@ -600,7 +1193,7 @@ describe("선택 알림", () => {
       w.open = [own(1, { head: HEAD_B })]
       await w.tick()
       assert.equal(w.notices().length, 1, JSON.stringify(w.orca.sent))
-      assert.match(w.notices()[0], /^#1 독립 검증이 필요한지 아직 고르지 않았다.*다음: .*`orch queue merge 1`.*`orch verification request 1 /s)
+      assert.match(w.notices()[0], /^#1 독립 검증이 필요한지 아직 고르지 않았다.*다음: .*`orch verification request 1 .*필요 없으면 바로 `orch queue merge 1`/s)
     })
   }
 
@@ -615,7 +1208,7 @@ describe("선택 알림", () => {
       await w.tick()
       assert.equal(w.notices().length, 1)
       assert.match(w.notices()[0], expected)
-      assert.doesNotMatch(w.notices()[0], /검증이 필요 없으면/)
+      assert.doesNotMatch(w.notices()[0], /필요 없으면/)
     }
   })
 

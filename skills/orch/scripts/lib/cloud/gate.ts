@@ -99,6 +99,7 @@ export function stageNumber(meta: SpecFrontmatter): { part: number; total: numbe
 export const prBaseOf = (meta: SpecFrontmatter): string | null => meta.pr_base?.replace(/^origin\//, "") || null
 
 // `cloud` 를 적을 수 없는 지시서의 이유. 맥의 워크트리나 보드 진행이 있어야 하거나 스스로 PR 을 열지 못하는 작업이다.
+// 독립 검증이 필요한 구현(`merge.verification`)은 막지 않는다. 띄울 때 등록돼 머지를 막고, 검증은 맥의 검증 worker 가 한다. 검증 지시서(`kind: verify`)는 kind 로 막는다.
 // pr_base 가 원격에 있는지는 저장소를 받는 featureDocs 가 본다. 그래서 기본 브랜치는 받기만 하고 쓰지 않는다(spec/spec-lint.ts 가 넘긴다)
 export function cloudSpecProblems(meta: SpecFrontmatter, _defaultBranch?: string): { path: string[]; text: string }[] {
   const found: { path: string[]; text: string }[] = []
@@ -121,7 +122,6 @@ export function cloudSpecProblems(meta: SpecFrontmatter, _defaultBranch?: string
   if (meta.worker.agent !== "claude") found.push({ path: ["worker", "agent"], text: `클라우드 세션은 Claude 만 실행한다. worker.agent 가 ${meta.worker.agent} 다` })
   if (!meta.permissions.includes("pr-create")) found.push({ path: ["permissions"], text: "클라우드 작업은 PR 로 끝난다. permissions 에 pr-create 가 없다" })
   if (meta.reserve !== undefined) found.push({ path: ["reserve"], text: "번호 예약은 맥에서만 한다. 예약이 있는 지시서는 클라우드에 맡길 수 없다" })
-  if (meta.merge?.verification !== undefined) found.push({ path: ["merge", "verification"], text: "독립 검증은 맥의 워크트리에서 한다. 검증이 있는 지시서는 클라우드에 맡길 수 없다" })
   return found
 }
 
