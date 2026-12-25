@@ -48,8 +48,8 @@ type State = {
   prListFailure?: Parameters<MemoryGitHub["failNext"]>[1]
   tasks?: unknown[]
   tasksFail?: boolean
-  // 가짜 docker 가 답할 컨테이너(docker container inspect 의 행)와 데몬이 꺼졌는지. 부른 인자는 dockerCalls 에 쌓인다
-  docker?: { containers: unknown[] }
+  // 가짜 docker 가 답할 컨테이너와 볼륨(docker container inspect, volume inspect 의 행)과 데몬이 꺼졌는지. 부른 인자는 dockerCalls 에 쌓인다
+  docker?: { containers: unknown[]; volumes?: unknown[] }
   dockerDown?: boolean
   // 가짜 lsof 가 이 종료 코드와 오류로 끝난다
   lsofFail?: number
@@ -177,6 +177,7 @@ else console.log(JSON.stringify({ ok: true, result: {} }))
     `st.dockerCalls = [...(st.dockerCalls || []), argv.join(' ')]
 fs.writeFileSync(file, JSON.stringify(st))
 const rows = (st.docker || { containers: [] }).containers
+const volumes = (st.docker || {}).volumes || []
 if (st.dockerDown) {
   console.error('dial unix /var/run/docker.sock: connect: no such file or directory')
   process.exit(1)
@@ -184,6 +185,9 @@ if (st.dockerDown) {
 if (argv[0] === 'info') console.log('daemon-1')
 else if (argv[0] === 'ps') console.log(rows.map((c) => c.Id).join('\\n'))
 else if (argv[0] === 'container' && argv[1] === 'inspect') console.log(JSON.stringify(rows))
+else if (argv[0] === 'volume' && argv[1] === 'ls') console.log(volumes.map((v) => v.Name).join('\\n'))
+else if (argv[0] === 'volume' && argv[1] === 'inspect') console.log(JSON.stringify(volumes))
+else if (argv[0] === 'system' && argv[1] === 'df') console.log(JSON.stringify(volumes))
 `,
   )
   // 실제 lsof 처럼 로캘이 UTF-8 이 아니면 ASCII 밖의 글자를 바이트마다 \xNN 으로 낸다
@@ -1688,6 +1692,24 @@ describe("Docker 자원", () => {
     const calls = dockerCalls()
     assert.ok(calls.includes("rm -f -v mine-job"), calls.join("\n"))
     assert.ok(!calls.some((c) => c.startsWith("rm") && c.includes("other-job")), calls.join("\n"))
+  })
+
+  test("설정에 적은 공용 프로젝트의 볼륨은 워크트리를 지운 뒤에도 남고, 같은 작업의 다른 프로젝트 볼륨만 지워진다", async () => {
+    mkdirSync(join(repo, ".orch"), { recursive: true })
+    writeFileSync(join(repo, ".orch", "config.json"), JSON.stringify({ docker: { shared_projects: ["fos-local"] } }))
+    const volume = (project: string) => ({ Name: `${project}_db`, Size: "1.5MB", Labels: { "orch.dispatch": "done-9", "com.docker.compose.project": project } })
+    const machine = join(tmp, "machine")
+    mkdirSync(join(machine, "docker-created"), { recursive: true })
+    const index = { dispatch: "done-9", repo: realpathSync(repo), worktree: realpathSync(wt), daemon: "daemon-1", resources: { containers: [], images: [], volumes: ["fos-local_db", "solo_db"] } }
+    writeFileSync(join(machine, "docker-created", "done-9.json"), JSON.stringify(index))
+    const r = await removeWorktree({ docker: { containers: [], volumes: [volume("fos-local"), volume("solo")] } }, [], { env: { ORCH_MACHINE_CONFIG: join(machine, "config.json") } })
+    assert.equal(r.code, 0, r.out)
+    has(r.out, "Docker 볼륨 남김 fos-local_db: compose 프로젝트 fos-local 는 config.json 의 docker.shared_projects 에 있다 (1.5MB)")
+    has(r.out, "Docker 볼륨 삭제 solo_db: ")
+    assert.deepEqual(
+      dockerCalls().filter((c) => c.startsWith("volume rm")),
+      ["volume rm solo_db"],
+    )
   })
 
   test("Docker 데몬이 꺼져 있으면 경고 한 줄을 내고 0 이다", async () => {

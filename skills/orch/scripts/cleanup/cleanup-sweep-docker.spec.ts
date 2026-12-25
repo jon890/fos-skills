@@ -43,6 +43,9 @@ fs.writeFileSync(file, JSON.stringify(st))
 if (argv[0] === 'info') console.log('daemon-1')
 else if (argv[0] === 'ps') console.log(st.containers.map((c) => c.Id).join('\\n'))
 else if (argv[0] === 'container' && argv[1] === 'inspect') console.log(JSON.stringify(st.containers))
+else if (argv[0] === 'volume' && argv[1] === 'ls') console.log((st.volumes || []).map((v) => v.Name).join('\\n'))
+else if (argv[0] === 'volume' && argv[1] === 'inspect') console.log(JSON.stringify(st.volumes))
+else if (argv[0] === 'system' && argv[1] === 'df') console.log(JSON.stringify(st.volumes))
 `,
   )
   fx.env.DOCKER_STATE = dockerState
@@ -90,6 +93,30 @@ describe("Docker 자원", () => {
     assert.deepEqual(
       dockerCalls().filter((c) => c.startsWith("rm")),
       ["rm -f -v labeled"],
+    )
+  })
+
+  test("설정에 적은 공용 프로젝트의 볼륨은 워크트리가 사라진 끝난 작업의 것이어도 남고, 다른 프로젝트의 볼륨만 지워진다", async () => {
+    config({ docker: { shared_projects: ["fos-local"] } })
+    const volume = (project: string) => ({ Name: `${project}_db`, Size: "1.5MB", Labels: { "orch.dispatch": "done-1", "com.docker.compose.project": project } })
+    writeFileSync(dockerState, JSON.stringify({ containers: [], volumes: [volume("fos-local"), volume("solo")], calls: [] }))
+    const machine = join(fx.tmp, "machine")
+    mkdirSync(join(machine, "docker-created"), { recursive: true })
+    const index = {
+      dispatch: "done-1",
+      repo: realpathSync(fx.repo),
+      worktree: join(fx.tmp, "gone-worktree"),
+      daemon: "daemon-1",
+      resources: { containers: [], images: [], volumes: ["fos-local_db", "solo_db"] },
+    }
+    writeFileSync(join(machine, "docker-created", "done-1.json"), JSON.stringify(index))
+    fx.env.ORCH_MACHINE_CONFIG = join(machine, "config.json")
+    const out = await runSweep(["--apply"])
+    has(out, "Docker 볼륨 남김 fos-local_db: compose 프로젝트 fos-local 는 config.json 의 docker.shared_projects 에 있다 (1.5MB)")
+    has(out, "Docker 볼륨 삭제 solo_db: ")
+    assert.deepEqual(
+      dockerCalls().filter((c) => c.startsWith("volume rm")),
+      ["volume rm solo_db"],
     )
   })
 
