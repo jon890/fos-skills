@@ -30,7 +30,7 @@ export const LOOP_HELP: Record<string, HelpDoc> = {
       REPO,
       SPECS,
     ],
-    exit: "0 띄웠거나 합류했다, 1 실패, 2 사용법 오류, 4 이미 돈다, 5 터미널이 묶인 Run 이 다르다, 6 다른 메인이 있거나 앞 코디네이터가 일한다",
+    exit: "0 띄웠거나 합류했다(LOOP-NOT-REGISTERED 면 하지 않았다), 1 실패, 2 사용법 오류, 4 이미 돈다, 5 터미널이 묶인 Run 이 다르다, 6 다른 메인이 있거나 앞 코디네이터가 일한다",
   },
   "loop stop": {
     command: "orch loop stop",
@@ -78,7 +78,6 @@ export const LOOP_NEXT: NextRule[] = [
   [/^LOOP-START-FENCED (\S+) /, (m) => `Run ${m[1]} 의 코디네이터 터미널에서 부른다`],
   [/^LOOP-START-FAIL /, "이유를 해결하고 다시 부른다. 자세한 기록은 `orch paths state/loop.log` 가 낸 파일"],
   [/^LOOP-REPLACE-HELD /, "이 세션은 코디네이터를 맡지 않는다. LOOP-REBIND 줄로 Run 을 앞 터미널에 되돌린다. 사용자가 넘겨받기를 확인했을 때만 TAKEOVER-WITH 줄을 쓴다"],
-  [/^LOOP-LEGACY /, "이 루프는 Run 하나만 맡는 옛 버전이다. 띄운 세션에서 `orch loop stop` 뒤 `orch loop start`"],
   [/^MAIN-EXISTS /, TAKEOVER],
   [/^TAKEOVER-CONFIRM /, "메인이 살아 있다. 넘겨받으면 그 Run 이 이 저장소 루프에서 빠진다고 사용자에게 알리고 묻는다. 대신 답하지 않는다. 받은 답을 TAKEOVER-WITH 줄에 넣는다"],
   [/^MAIN-UNKNOWN /, "루프를 넘겨받지 않았다. Orca 가 응답하면 다시 부른다"],

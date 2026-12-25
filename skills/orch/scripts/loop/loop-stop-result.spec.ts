@@ -99,7 +99,15 @@ describe("stopRun 의 결과 타입", () => {
     loopJson(loopPid, ["r1"])
     register("r1")
     caller = "rx"
-    assert.deepEqual(await call("rx"), { kind: "not-registered", run: "rx", legacy: null })
+    assert.deepEqual(await call("rx"), { kind: "not-registered", run: "rx" })
+    assert.ok(registered("r1"))
+  })
+
+  test("loop.json 에 runs 가 없으면 자기 Run 이 등록돼 있어도 not-registered 이고 등록과 루프를 그대로 둔다", async () => {
+    write(state("loop.json"), JSON.stringify({ pid: loopPid, run: "r1", alive_at: new Date().toISOString() }))
+    register("r1")
+    // 신호를 보냈다면 이 테스트 프로세스가 TERM 을 받는다
+    assert.deepEqual(await call("r1"), { kind: "not-registered", run: "r1" })
     assert.ok(registered("r1"))
   })
 
@@ -198,7 +206,7 @@ describe("stopRun 의 결과 타입", () => {
         rmSync(lock)
       }, 300)
       const { sent, stop } = signals()
-      assert.deepEqual(await stop("r1"), { kind: "not-registered", run: "r1", legacy: null })
+      assert.deepEqual(await stop("r1"), { kind: "not-registered", run: "r1" })
       assert.deepEqual(sent, [])
       assert.equal(readFileSync(state("loop-runs", "r2.json"), "utf8"), text)
       assert.equal(registered("r1"), false)

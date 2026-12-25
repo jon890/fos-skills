@@ -427,6 +427,17 @@ describe("세션 마무리의 루프 종료", () => {
     }
   })
 
+  test("loop.json 에 runs 가 없으면 이 Run 이 등록돼 있든 아니든 끄지 않고 그 까닭과 할 일을 붙인다", async () => {
+    write(state("loop.json"), { pid: loopPid, run: "r1", repo, tick_sec: 3600, alive_at: new Date().toISOString() })
+    for (const registered of [false, true]) {
+      if (registered) register("r1")
+      const got = await call([], { stop: "real" })
+      assert.equal(got.code, 0, got.out)
+      assert.match(got.sections["루프 상태"][0], new RegExp(`^- ABSENT 끌 루프 없음 pid=${loopPid} runs=r1\\. 루프\\(pid ${loopPid}\\)의 loop.json 에 runs 가 없거나 깨져 .*loop stop --all --force`))
+      assert.equal(existsSync(state("loop-runs", "r1.json")), registered)
+    }
+  })
+
   test("ps 가 루프 프로세스를 확인하지 못하면 Run 없는 세션에서 끌 루프가 없다고 내지 않고 FAILED 와 1 이다", async () => {
     caller = null
     psFails = true
