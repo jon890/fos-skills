@@ -280,6 +280,97 @@ describe("조회", () => {
     assert.deepEqual([w.github.calls.length, w.gitCalls.filter((line) => /fetch|diff|merge-base/.test(line))], [0, []])
   })
 
+  // 이어 쓰는 설정을 켜고 통과를 기록한 저장소에서 PR 1 을 조회한다
+  async function current(
+    t: TestContext,
+    { pr = {}, git = overlapGit(true), config = CARRY_ON, setup = () => {} }: { pr?: object; git?: ReturnType<typeof overlapGit>; config?: string; setup?: (w: VerificationWorld) => void },
+  ) {
+    const w = staffed(t, { "1": { ...facts, ...pr } })
+    writeFileSync(join(w.orch, "config.json"), config)
+    w.answerGit(git)
+    w.put(request(1), assign(1), pass(1, COMMIT))
+    setup(w)
+    const out = done(await w.run(null, "status", "1"))
+    return { w, out, now: out.split("\n").find((line) => line.startsWith("  지금 판정: ")) ?? null }
+  }
+  const unread = (why: string) => `  지금 판정: 앞 통과가 지금도 유효한지 확인하지 못했다: ${why}`
+
+  test("PR 의 HEAD, 브랜치, 기준 브랜치, 주소 가운데 하나라도 읽지 못하면 유효하다고 하지 않고 기록만 보인다", async (t) => {
+    for (const name of ["headRefOid", "headRefName", "baseRefName", "url"]) {
+      const { out, now } = await current(t, { pr: { [name]: null } })
+      assert.equal(now, unread("PR 을 읽지 못했다"), name)
+      assert.match(out, /^PR 1 feat\/x 상태 통과/)
+    }
+  })
+
+  test("닫히거나 머지된 PR 에는 통과가 지금도 유효한지 답하지 않는다", async (t) => {
+    for (const state of ["CLOSED", "MERGED"]) assert.equal((await current(t, { pr: { state, closedAt: "2026-12-01T00:00:00Z" } })).now, null)
+  })
+
+  test("필수 체크 규칙을 읽지 못하면 필수 체크가 없는 것으로 보지 않는다", async (t) => {
+    const config = JSON.parse(CARRY_ON)
+    delete config.queue.required
+    const setup = (w: VerificationWorld) => void w.github.failNext("repos.requiredChecks", { kind: "exit", code: 1, stderr: "HTTP 502" })
+    const { now } = await current(t, { config: JSON.stringify(config), setup })
+    assert.equal(now, unread("필수 체크 규칙을 읽지 못했다"))
+  })
+
+  test("필수 체크가 아직 나타나지 않았으면 다른 체크가 통과했어도 이어 쓴다고 하지 않는다", async (t) => {
+    const { now } = await current(t, { pr: { statusCheckRollup: [{ ...checks[0], name: "lint" }] } })
+    assert.match(now ?? "", /지금 판정: 아직 이어 쓰지 않는다\. .*Tests/)
+  })
+
+  test("체크 없는 HEAD 를 허용하지 않는 저장소에서는 체크가 붙기를 기다리라고 한다", async (t) => {
+    const config = JSON.parse(CARRY_ON)
+    delete config.queue.required
+    const setup = (w: VerificationWorld) => void (w.github.state.requiredChecks.main = [])
+    const { now } = await current(t, { pr: { statusCheckRollup: [] }, config: JSON.stringify(config), setup })
+    assert.match(now ?? "", /지금 판정: 아직 이어 쓰지 않는다/)
+  })
+
+  test("기준 브랜치와 겹치지 않는 통과는 CI 가 실패해도 유효하다고 답한다", async (t) => {
+    // 기준 브랜치가 PR 이 고치지 않은 파일만 바꿨다
+    const git = (line: string) => {
+      const got = overlapGit(true)(line)
+      return got?.stdout === "src/a.ts\0" && line.endsWith("refs/remotes/origin/main") ? { ...got, stdout: "src/b.ts\0" } : got
+    }
+    const { now } = await current(t, { git, pr: { statusCheckRollup: [{ ...checks[0], conclusion: "FAILURE" }] } })
+    assert.equal(now, "  지금 판정: 앞 통과가 지금 HEAD 와 기준 브랜치에서도 유효하다")
+  })
+
+  test("리뷰 한도 알림이 함께 있어도 이어 쓴 이유를 보인다", async (t) => {
+    const review = { name: "claude-review", status: "COMPLETED", conclusion: "FAILURE", detailsUrl: "https://github.com/o/r/actions/runs/1/job/2" }
+    const config = JSON.parse(CARRY_ON)
+    config.queue.auto_review = { review_checks: [review.name] }
+    const setup = (w: VerificationWorld) => void (w.github.state.checkRuns["2"] = { output: { summary: "You've hit your session limit" } })
+    const { now } = await current(t, { pr: { statusCheckRollup: [review, ...checks] }, config: JSON.stringify(config), setup })
+    assert.match(now ?? "", /지금 판정: 독립 검증 이어 씀: /)
+  })
+
+  test("다른 저장소에서 온 PR 의 HEAD 는 PR ref 로 받고, 이 저장소의 같은 이름 브랜치를 받지 않는다", async (t) => {
+    // HEAD 가 아직 로컬에 없다
+    let has = false
+    const git = (line: string) => {
+      if (/ fetch .*refs\/(?:pull\/1\/head|heads\/feat\/x)/.test(line)) has = true
+      if (line.includes(`cat-file -e ${COMMIT}`) && !has) return { code: 1, stdout: "", stderr: "", timedOut: false as const }
+      return overlapGit(true)(line)
+    }
+    const fetched = async (cross: boolean) => {
+      has = false
+      const { w } = await current(t, { git, pr: { isCrossRepository: cross } })
+      return w.gitCalls.filter((line) => line.includes(" fetch ")).flatMap((line) => /refs\/(?:pull\/1\/head|heads\/feat\/x)/.exec(line)?.[0] ?? [])
+    }
+    assert.deepEqual([await fetched(true), await fetched(false)], [["refs/pull/1/head"], ["refs/heads/feat/x"]])
+  })
+
+  test("통과하지 않은 PR 과 전체 조회에는 이어 쓰는 설정을 켰어도 지금 판정을 내지 않고 GitHub 를 읽지 않는다", async (t) => {
+    const { w, now } = await current(t, { setup: (world) => world.put(request(1), assign(1)) })
+    assert.deepEqual([now, w.github.calls.length], [null, 0])
+    w.put(request(1), assign(1), pass(1, COMMIT))
+    assert.doesNotMatch(done(await w.run(null, "status")), /지금 판정/)
+    assert.equal(w.github.calls.length, 0)
+  })
+
   test("앞 통과를 이어 쓰고 머지한 PR 은 그 이유를 보이고, 보통 머지 기록은 지금처럼 보이지 않는다", async (t) => {
     const w = staffed(t)
     const [plain, carried] = [merge(1, "attempt"), { ...merge(1, "done"), carried: "PR 이 더하고 뺀 줄은 검증한 때와 같다(src/a.ts)" } as VerificationEvent]

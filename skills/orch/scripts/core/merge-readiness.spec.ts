@@ -1,6 +1,18 @@
 import assert from "node:assert/strict"
 import { test } from "node:test"
-import { blocksMerge, blocksReady, botQuotaLogins, carriedNote, CONDITIONS, judgeReadiness, matchBoardItems, MERGE_BASE_FIRST, reviewQuotaHit, reviewQuotaReset } from "./merge-readiness.ts"
+import {
+  blocksMerge,
+  blocksReady,
+  botQuotaLogins,
+  carriedNote,
+  CONDITIONS,
+  judgeReadiness,
+  matchBoardItems,
+  MERGE_BASE_FIRST,
+  onlyNeedsBase,
+  reviewQuotaHit,
+  reviewQuotaReset,
+} from "./merge-readiness.ts"
 import { waitText } from "../../../../extensions/work-board/hooks/register.js"
 import { assign, cancel, choice, fail, pass as verified, request, stopped } from "../../tests/fixtures/verification-events.ts"
 import type { FactValues, ReadinessAsk, ReadinessPolicy, ReadinessSnapshot } from "./merge-readiness.ts"
@@ -718,6 +730,13 @@ test("조건 3: 기준 브랜치를 합치기 전이면 CI 가 통과했어도 �
   }
 })
 
+test("기준 브랜치만 합치면 풀리는 PR 은 걸린 이유가 그것뿐일 때다. 이유가 없거나 다른 이유가 섞이면 아니다", () => {
+  const reasons = (over: FactValues) => judgeReadiness(carriedWith(over, true), CARRY, full).reasons
+  assert.equal(onlyNeedsBase(reasons({})), true)
+  assert.equal(onlyNeedsBase(reasons({ threads: { ok: true, value: "1" } })), false)
+  assert.equal(onlyNeedsBase([]), false)
+})
+
 test("조건 3: 이어 쓸 때는 체크 없는 HEAD, 실패를 허용한 체크, 건너뛴 체크와 리뷰 체크만 있는 HEAD 를 CI 통과로 보지 않는다", () => {
   const row = (name: string, conclusion: string) => ({ name, status: "COMPLETED", conclusion })
   for (const [value, why] of [
@@ -741,6 +760,14 @@ test("조건 3: 이어 쓸 때는 체크 없는 HEAD, 실패를 허용한 체크
 test("조건 3: CI 가 실패했거나 아직 돌면 재검증을 안내하지 않고 CI 이유만 낸다", () => {
   assert.deepEqual(codes(carriedWith({ checks: { ok: true, value: [{ ...pass, conclusion: "FAILURE" }], head: HEAD } })), ["ci-failed"])
   assert.deepEqual(codes(carriedWith({ checks: { ok: true, value: [{ name: "Tests", status: "IN_PROGRESS", conclusion: null }], head: HEAD } })), ["ci-pending"])
+})
+
+test("조건 3: 한도로 실패한 리뷰 체크는 이어 쓰는 것을 막지 않는다", () => {
+  const review = { trustedBots: null, checks: ["Review"] } as unknown as ReadinessPolicy["review"]
+  const rows = [pass, { name: "Review", status: "COMPLETED", conclusion: "FAILURE", detailsUrl: "https://github.com/o/r/actions/runs/1/job/2" }]
+  const snapshot = carriedWith({ checks: { ok: true, value: rows, head: HEAD }, reviewRollup: { ok: true, value: rows, head: HEAD }, reviewQuota: { ok: true, value: ["Review"] } })
+  const judged = judgeReadiness(snapshot, { ...CARRY, review }, full)
+  assert.deepEqual([judged.reasons, judged.notes.map(carriedNote)], [[], [null, WHY]])
 })
 
 test("조건 4: 다시 검증하도록 정한 라벨이 있으면 대소문자가 달라도 막고, 다른 라벨은 막지 않는다", () => {

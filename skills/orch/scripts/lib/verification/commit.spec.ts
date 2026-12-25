@@ -1,6 +1,6 @@
 // 통과한 검증이 지금 HEAD 와 기준 브랜치에서도 유효한지 본다. 이력은 git 메모리 가짜로 만들고, 가짜가 실제 git 과 같은지는 그 계약 테스트가 본다.
 import assert from "node:assert/strict"
-import { mkdirSync, realpathSync, rmSync, writeFileSync } from "node:fs"
+import { chmodSync, mkdirSync, realpathSync, rmSync, writeFileSync } from "node:fs"
 import { dirname, join } from "node:path"
 import { describe, test } from "node:test"
 import type { TestContext } from "node:test"
@@ -62,11 +62,12 @@ function world(t: TestContext) {
       w.commit(files, "합친 내용")
       git("update-ref", "refs/heads/feat", git("commit-tree", git("rev-parse", "HEAD^{tree}"), "-p", ours, "-p", theirs, "-m", "main 을 합친다"))
     },
-    judge(verified: string, base = "main", broken = "", carry: { paths: RegExp[]; labels: string[] } | null = null) {
+    // broken 이 든 git 명령을 종료 코드 brokenCode 로 끝낸다
+    judge(verified: string, base = "main", broken = "", carry: { paths: RegExp[]; labels: string[] } | null = null, brokenCode = 1) {
       const fetched: string[] = []
       const runner: Runner = (argv, opts = {}) => {
         assert.equal(argv[0], "git", "git 밖의 명령을 부르지 않는다")
-        if (broken && argv.includes(broken)) return { code: 1, stdout: "", stderr: "깨졌다\n", timedOut: false }
+        if (broken && argv.includes(broken)) return { code: brokenCode, stdout: "", stderr: "깨졌다\n", timedOut: false }
         const done = memory.run(argv.slice(1), { cwd: opts.cwd, env: opts.env })
         if (!w.noDiff || !argv.includes("-U0") || !argv.includes(w.noDiff)) return done
         return { ...done, stdout: done.stdout.replace(/^--- [^]*$/m, `Binary files a/${w.noDiff} and b/${w.noDiff} differ\n`) }
@@ -202,6 +203,12 @@ describe("검증한 뒤 붙은 커밋", () => {
     const got = w.judge(missing)
     assert.ok(got.ok && LOST.test(got.value ?? ""))
     assert.deepEqual(got.fetched, [missing])
+  })
+
+  test("검증한 커밋이 이력에 있는지 git 이 답하지 못하면 통과로 보지 않는다", (t) => {
+    const w = world(t)
+    const got = w.judge(w.commit({ "src/a.ts": "a\n2\n3\n" }), "main", "--is-ancestor", null, 128)
+    assert.deepEqual([got.ok, !got.ok && got.error], [false, "독립 검증한 커밋을 판정하지 못했다: git merge-base 실패: 깨졌다"])
   })
 })
 
@@ -468,6 +475,27 @@ describe("앞 통과를 이어 쓰는 설정", () => {
     again.carried(second, ["src/long.ts"], true)
   })
 
+  test("겹친 파일 가운데 하나만 아직 합치지 않았어도 다시 합치라고 한다", (t) => {
+    const w = world(t)
+    w.base({ "src/long.ts": guide(), "src/other.ts": guide() })
+    w.mergeBoth()
+    const verified = w.commit({ "src/long.ts": guide("고친 줄"), "src/other.ts": guide("고친 줄") })
+    w.base({ "src/long.ts": guide("줄 1", "끝 하나"), "src/other.ts": guide("줄 1", "끝 하나") })
+    w.mergeBoth()
+    w.carried(verified, ["src/long.ts", "src/other.ts"], false)
+    w.base({ "src/other.ts": guide("줄 1", "끝 둘") })
+    w.carried(verified, ["src/long.ts", "src/other.ts"], true)
+  })
+
+  test("기준 브랜치가 앞에 줄을 더해 PR 이 고친 줄의 번호만 밀리면 이어 쓴다", (t) => {
+    const w = world(t)
+    w.base({ "src/long.ts": guide() })
+    w.mergeBoth()
+    const verified = w.commit({ "src/long.ts": guide("줄 1", "고친 줄") })
+    w.base({ "src/long.ts": `새 줄\n${guide()}` })
+    w.carried(verified, ["src/long.ts"], true)
+  })
+
   test("겹치는 파일이 없으면 설정을 켜도 유효하다는 답이 같다", (t) => {
     const w = world(t)
     const verified = w.commit({ "src/a.ts": "a\n2\n3\n" })
@@ -565,6 +593,17 @@ describe("앞 통과를 이어 쓰는 설정", () => {
     w.carried(verified, ["src/a.ts"], false)
   })
 
+  test("검증한 뒤 지운 계획 폴더를 기준 브랜치도 지웠으면 겹친 것으로 세고 이어 쓴다", (t) => {
+    const w = world(t)
+    const [index, phase] = [`${PLAN}/index.json`, `${PLAN}/phase-01.md`]
+    w.base({ [index]: JSON.stringify({ name: "plan-x", phases: [{ file: "phase-01.md" }] }), [phase]: "1\n" })
+    w.mergeBoth()
+    const verified = w.commit({ "src/a.ts": "a\n2\n3\n" })
+    w.commit({ [index]: null, [phase]: null })
+    w.base({ [index]: null, [phase]: null })
+    w.carried(verified, [index], false)
+  })
+
   test("검증 뒤에 코드 커밋이나 손댄 병합이 붙으면 이어 쓰지 않고, 문서 커밋만 붙으면 이어 쓴다", (t) => {
     const w = world(t)
     const verified = w.commit({ "src/a.ts": "a\n2\n3\n" })
@@ -587,6 +626,26 @@ describe("앞 통과를 이어 쓰는 설정", () => {
     w.refused(verified, /앞 통과를 이어 쓰지 못한다\. 다시 검증하도록 정한 경로를 고쳤다: src\/auth\/login\.ts\. /)
     w.mergeBoth()
     w.refused(verified, /다시 검증하도록 정한 경로를 고쳤다/)
+  })
+
+  test("조건 4: 다시 검증할 경로가 여럿이면 하나에만 맞아도 다시 검증한다", (t) => {
+    const w = world(t)
+    const verified = w.commit({ "src/a.ts": "a\n2\n3\n", "src/auth/login.ts": "login\n" })
+    w.base({ "src/a.ts": "1\n2\nc\n" })
+    const got = w.judge(verified, "main", "", { paths: [/^migrations\//, ...CARRY.paths], labels: [] })
+    assert.ok(got.ok && typeof got.value === "string" && /다시 검증하도록 정한 경로를 고쳤다: src\/auth\/login\.ts\. /.test(got.value), JSON.stringify(got))
+  })
+
+  test("조건 2: 더하고 뺀 줄이 같아도 PR 이 바꾼 실행 권한이 합친 결과의 변경에서 빠지면 다시 검증한다", (t) => {
+    const w = world(t)
+    w.base({ "src/run.sh": guide() })
+    w.mergeBoth()
+    chmodSync(join(w.dir, "src/run.sh"), 0o755)
+    const verified = w.commit({ "src/run.sh": guide("고친 줄") })
+    w.git("checkout", "-q", "main")
+    chmodSync(join(w.dir, "src/run.sh"), 0o755)
+    w.base({ "src/run.sh": guide("줄 1", "기준 끝 줄") })
+    w.refused(verified, DIFFERS)
   })
 
   test("글로 비교할 수 없는 파일이 겹치면 다시 검증한다", (t) => {
