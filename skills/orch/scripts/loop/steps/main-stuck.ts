@@ -13,7 +13,7 @@
 //     멈춤이 풀리면 줄을 지운다. 시작 시각이 다르면 새 멈춤이다.
 // 허락을 기다리는 명령의 내용은 비밀값이 있을 수 있어 알림과 로그에 넣지 않는다. 화면에 대신 답하지 않는다.
 //
-// 로그: MAIN-STUCK-SENT <터미널> <받는 곳>, MAIN-STUCK-FAIL <받는 곳> <이유>, MAIN-STUCK-UNSURE <받는 곳> <이유>, MAIN-STUCK-NOWHERE <터미널>, MAIN-STUCK-SKIP <이유>
+// 로그: MAIN-STUCK-SENT <터미널> <받는 곳>, MAIN-STUCK-FAIL <받는 곳> <이유>, MAIN-STUCK-UNSURE <받는 곳> <이유>, MAIN-STUCK-UNSAVED <터미널> <이유>, MAIN-STUCK-NOWHERE <터미널>, MAIN-STUCK-SKIP <이유>
 
 import { readFileSync } from "node:fs"
 import { basename, join } from "node:path"
@@ -39,8 +39,11 @@ export const LIMIT_MS: Record<WaitKind, number | null> = { permission: 5 * 60_00
 
 const LOCAL_TIMEOUT_MS = 10_000
 const PEER_TIMEOUT_MS = 30_000
-// 잠금 안에서 부르는 것은 worktree ps 하나(LOCAL_TIMEOUT_MS)뿐이라 잠금의 낡음 기준(기본 30초)을 넘지 않는다
-const LOCK = { waitMs: 2_000 }
+// 잠금 안에서 부르는 것은 worktree ps 하나(LOCAL_TIMEOUT_MS)뿐이라 잠금의 낡음 기준(기본 30초)을 넘지 않는다.
+// 보낼 곳을 적는 잠금은 못 잡으면 다음 틱에 다시 하면 되므로 짧게 기다린다.
+// 결과를 적는 잠금은 못 잡으면 같은 알림이 또 가므로, 다른 루프가 잠금을 잡는 한도(LOCAL_TIMEOUT_MS)보다 길게 기다린다
+export const CLAIM_WAIT_MS = 2_000
+export const SETTLE_WAIT_MS = LOCAL_TIMEOUT_MS + 5_000
 
 // 갔는지 알 수 없는 전송을 되풀이하는 한도
 export const UNSURE_MAX = 3
@@ -66,7 +69,7 @@ export type MainStuckDeps = {
   targets: () => Target[]
   read: () => MainStuck
   write: (next: MainStuck) => void
-  lock: <T>(work: () => T) => T
+  lock: <T>(work: () => T, waitMs: number) => T
   log: (line: string) => void
 }
 
@@ -120,13 +123,20 @@ export function watchMainStuck(deps: MainStuckDeps): void {
     const due = terminal !== null && overdue(wait) ? claim(record, terminal, wait, targets, deps.nowMs()) : []
     if (due.length > 0 || Object.keys(record.stuck).length !== Object.keys(before.stuck).length) deps.write(record)
     return wait && due.length > 0 ? { wait, due } : null
-  })
+  }, CLAIM_WAIT_MS)
   if (terminal === null || claimed === null) return
-  for (const target of claimed.due) {
+  const results = claimed.due.map((target) => {
     const sent = target.send(claimed.wait, claimed.wait.repo ?? basename(deps.repo))
     if (sent.ok) deps.log(`MAIN-STUCK-SENT ${terminal} ${target.id}`)
     else deps.log(`${sent.unsure ? "MAIN-STUCK-UNSURE" : "MAIN-STUCK-FAIL"} ${target.id} ${oneLine(sent.error)}`)
-    deps.lock(() => settle(deps, terminal, claimed.wait.since, target.id, sent))
+    return { id: target.id, sent }
+  })
+  // 모두 보낸 뒤 한 번만 적는다. 적지 못해도 나머지 곳에는 이미 보냈고, 틱이 잠금을 기다리는 시간도 받는 곳 수만큼 늘지 않는다.
+  // 적지 못한 곳은 보내기 시작한 기록만 남아 retryMs 뒤 한 번 더 간다
+  try {
+    deps.lock(() => settle(deps, terminal, claimed.wait.since, results), SETTLE_WAIT_MS)
+  } catch (error) {
+    deps.log(`MAIN-STUCK-UNSAVED ${terminal} ${oneLine(error)}`)
   }
 }
 
@@ -150,18 +160,18 @@ function claim(record: MainStuck, terminal: string, wait: Wait, targets: Target[
 }
 
 // 보낸 결과를 적는다. 그사이 멈춤이 풀려 줄이 없어졌으면 적지 않는다
-function settle(deps: MainStuckDeps, terminal: string, since: number, id: string, sent: Sent): void {
+function settle(deps: MainStuckDeps, terminal: string, since: number, results: { id: string; sent: Sent }[]): void {
   const record = deps.read()
   const row = record.stuck[terminal]
-  const tried = row?.tried[id]
-  if (!row || row.since !== since || !tried) return
-  if (!sent.ok && sent.unsure) tried.unsure += 1
-  if (!sent.ok && tried.unsure < UNSURE_MAX) {
-    if (sent.unsure) deps.write(record)
-    return
+  if (!row || row.since !== since) return
+  for (const { id, sent } of results) {
+    const tried = row.tried[id]
+    if (!tried) continue
+    if (!sent.ok && sent.unsure) tried.unsure += 1
+    if (!sent.ok && tried.unsure < UNSURE_MAX) continue
+    delete row.tried[id]
+    row.told.push(id)
   }
-  delete row.tried[id]
-  row.told.push(id)
   deps.write(record)
 }
 
@@ -221,7 +231,7 @@ export function notifyMainStuck(ctx: StepContext, _state: StepState): StepResult
         }
       },
       write: (next) => writeFileAtomic(file, JSON.stringify(next)),
-      lock: (work) => withFileLock(file, work, LOCK),
+      lock: (work, waitMs) => withFileLock(file, work, { waitMs }),
       log,
     })
   } catch (error) {

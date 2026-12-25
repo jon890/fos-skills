@@ -5,11 +5,12 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { afterEach, test } from "node:test"
+import { LockTimeout } from "../../../../../modules/file-lock.ts"
 import type { MainResult } from "../../lib/coordinator/main-coordinator.ts"
 import { withRun } from "../../lib/proc.ts"
 import type { RunResult } from "../../lib/proc.ts"
 import { parseMainStuck, type MainStuck } from "./main-stuck.schema.ts"
-import { LIMIT_MS, notifyTargets, retryMs, stuckText, UNSURE_MAX, waitsOf, watchMainStuck, type MainStuckDeps, type Wait } from "./main-stuck.ts"
+import { CLAIM_WAIT_MS, LIMIT_MS, notifyTargets, retryMs, SETTLE_WAIT_MS, stuckText, UNSURE_MAX, waitsOf, watchMainStuck, type MainStuckDeps, type Wait } from "./main-stuck.ts"
 
 const MIN = 60_000
 const T0 = Date.parse("2026-12-24T15:50:00Z")
@@ -189,6 +190,31 @@ test("상대가 받았는지 알 수 없으면 정한 횟수까지만 다시 보
   }
   assert.equal(attempts.filter((id) => id === "office").length, UNSURE_MAX)
   assert.deepEqual(world.record.stuck[MAIN], { since: T0, told: ["local", "office"], tried: {} })
+})
+
+test("보낸 결과를 적는 잠금을 못 잡아도 나머지 곳에 모두 보내고, 다음 틱에 되풀이하지 않는다", () => {
+  const waits: number[] = []
+  const made = scene({
+    lock: (work, waitMs) => {
+      waits.push(waitMs)
+      if (waitMs === SETTLE_WAIT_MS) throw new LockTimeout("잠금을 잡지 못했다")
+      return work()
+    },
+  })
+  const start = made.world.now
+  made.tick()
+  assert.deepEqual(made.attempts, ["local", "office"])
+  assert.equal(made.lines.at(-1), `MAIN-STUCK-UNSAVED ${MAIN} 잠금을 잡지 못했다`)
+  assert.deepEqual(waits, [CLAIM_WAIT_MS, SETTLE_WAIT_MS], "받는 곳이 둘이어도 결과를 적는 잠금은 한 번만 기다린다")
+  made.world.now = start + 5 * MIN
+  made.tick()
+  assert.deepEqual(made.attempts, ["local", "office"])
+})
+
+test("결과를 적을 때는 다른 루프가 잠금 안에서 목록을 읽는 한도보다 오래 기다린다", () => {
+  const listLimit = 10_000
+  assert.ok(SETTLE_WAIT_MS > listLimit)
+  assert.ok(CLAIM_WAIT_MS < listLimit)
 })
 
 test("거절은 횟수와 관계없이 계속 다시 보낸다", () => {
