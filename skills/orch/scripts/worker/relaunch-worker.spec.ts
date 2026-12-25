@@ -1115,6 +1115,7 @@ describe("옛 worker 를 확인하지 못하면 건드리지 않는다", () => {
 
   test("옛 터미널은 Orca 가 답한 handle, 맡은 handle, 띄우기 기록 순으로 정하고 그 터미널만 닫는다", async () => {
     for (const [values, terminal] of [
+      [{ terminal: "term_agent", assigneeHandle: "term_assigned" }, "term_agent"],
       [{ terminal: undefined, assigneeHandle: "term_assigned" }, "term_assigned"],
       [{ terminal: undefined }, "term_recorded"],
     ] as const) {

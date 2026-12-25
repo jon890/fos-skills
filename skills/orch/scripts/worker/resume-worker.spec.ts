@@ -1183,6 +1183,11 @@ const untouched: [string, () => void, RegExp, number?][] = [
   ],
   ["끝난 dispatch 면", () => lost((s) => (s.dispatch.status = "completed")), /상태 completed, Task 상태 ready 는 resume 대상이 아니다/],
   [
+    "끝난 dispatch 의 맡은 handle 은 닫혔어도 Orca 가 답한 터미널이 열려 있으면",
+    () => lost((s) => ((s.dispatch.assigneeHandle = "term_gone"), (s.terminals = [{ handle: "term_old", worktreePath: worktree }]))),
+    /터미널 term_old 이 아직 열려 있다/,
+  ],
+  [
     "끝난 dispatch 의 터미널을 맡은 handle 로만 알 때 그 터미널이 열려 있으면",
     () => lost((s) => (delete s.worker.agentTerminalHandle, (s.terminals = [{ handle: "term_old", worktreePath: worktree }]))),
     /터미널 term_old 이 아직 열려 있다/,
@@ -1260,7 +1265,7 @@ test("새 터미널의 실행기가 시한 안에 답하지 않으면 새 터미
 
 test("새 터미널에 다른 에이전트가 붙어 있으면 준비된 것으로 보지 않는다", async () => {
   setState((s) => (s.newIdentity = "codex"))
-  const r = await run(["--dispatch", "ctx_old", "--timeout-ms", "300"])
+  const r = await run(["--dispatch", "ctx_old", "--timeout-ms", "1"])
   assert.equal(r.status, 3, r.stdout + r.stderr)
   assert.match(r.stdout, /^RESUME-FAIL start-agent .*마지막 상태 agentIdentity=codex/m)
   assert.deepEqual(calls("worker-start"), [])

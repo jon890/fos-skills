@@ -281,8 +281,9 @@ function runner(argv: string[], opts: RunOptions, refuse: Runner): RunResult {
   if (argv.slice(0, 3).join(" ") === "gh pr list") return { code: 0, stdout: "[]", stderr: "", timedOut: false }
   // 검증 worker 를 보낼 자리가 구현에 쓰였는지 볼 때 읽는다. 브랜치를 연 다른 워크트리는 없다
   if (argv.join(" ").endsWith("worktree list --porcelain")) return { code: 0, stdout: `worktree /w/main\nHEAD ${"a".repeat(40)}\nbranch refs/heads/main\n\n`, stderr: "", timedOut: false }
-  // 저장소로 준비한 폴더(main)에서만 부르는 조회. 원격 기본 브랜치와 추적하는 파일은 없다
-  if (argv[0] === "git" && argv[2] === join(tmp, "main") && ["symbolic-ref", "ls-files"].includes(argv[3])) return { code: argv[3] === "ls-files" ? 0 : 1, stdout: "", stderr: "", timedOut: false }
+  // 저장소로 준비한 폴더(main)에서만 부르는 조회. 원격과 추적하는 파일은 없다
+  if (argv[0] === "git" && argv[2] === join(tmp, "main") && ["symbolic-ref", "ls-files", "remote"].includes(argv[3]))
+    return { code: argv[3] === "ls-files" ? 0 : 1, stdout: "", stderr: "", timedOut: false }
   return repoGit(refuse)(argv, opts)
 }
 
@@ -760,6 +761,17 @@ describe("한도 화면과 선택 창", () => {
     const r = await send("--body", "이어서 한다", "--spec", join(tmp, "next.md"))
     assert.equal(r.code, 6, both(r))
     assert.doesNotMatch(r.stdout, /terminal close/)
+  })
+
+  test("Orca 가 답한 터미널과 맡은 터미널이 다르면 답한 터미널의 화면을 본다", async () => {
+    const dispatches = worker("running")
+    dispatches.ctx_1.dispatch.assigneeHandle = "term_assigned"
+    state({ dispatches, screen: LIMITED.split("\n") })
+    assert.equal((await send("--body", "이어서 한다")).code, 6)
+    assert.deepEqual(
+      lines("orca terminal read").map((line) => line.split(" ")[4]),
+      ["term_w"],
+    )
   })
 
   test("터미널을 모르는 worker 는 다른 터미널의 화면을 읽지 않고 보낸다", async () => {
@@ -1443,6 +1455,7 @@ describe("코디네이터 터미널의 pane 신원이 없을 때", () => {
     const r = await send("--body", "답")
     assert.equal(r.code, 0, both(r))
     assert.deepEqual(lines("orca orchestration reply"), ["orca orchestration reply --id m_q --body 답"])
+    assert.deepEqual(lines("orca orchestration check"), [], "빈 Run 으로 메시지를 찾지 않는다")
     assert.deepEqual(lines("orca orchestration send"), ["orca orchestration send --type status --thread-id m_q --to dispatch:ctx_1 --subject answer: 답 --body 답"])
   })
 
@@ -2103,7 +2116,7 @@ describe("Orca 후속 일과 기록", () => {
     stalled = { action: "send", deadline: true, once: true }
     await sendTimed("--spec", join(tmp, "next.md"))
     assert.equal(noticed().length, 1)
-    assert.match(noticed()[0], /run_item/)
+    assert.match(noticed()[0], /--to run:run_item /)
   })
 
   lockTest("거절당한 후속 지시의 대기 항목은 전처럼 자리가 나면 뜬다", async () => {
@@ -2367,6 +2380,26 @@ describe("Orca 후속 일과 기록", () => {
       const got = verificationState(events, null)
       assert.deepEqual([got.status, got.assignee?.kind === "worker" && got.assignee.dispatch], ["running", "ctx_new"])
       assert.equal(record("ctx_new").verification, events[0].type === "request" && events[0].key)
+    })
+
+    test("검증은 worker 워크트리의 저장소에, 워크트리를 모르면 부른 저장소에 등록한다", async () => {
+      env.ORCH_DIR = undefined
+      const main = join(tmp, "main")
+      mkdirSync(join(main, ".git"), { recursive: true })
+      for (const [worktreeId, root, other] of [
+        [`repo::${main}`, main, tmp],
+        [undefined, tmp, main],
+      ] as const) {
+        follow()
+        const st = readState()
+        st.dispatches.ctx_1.worker.worktreeId = worktreeId
+        state(st)
+        const before = recordEvents(join(other, ".orch"), BRANCH).length
+        const r = await send("--spec", verifier())
+        assert.equal(r.code, 0, both(r))
+        assert.equal(verificationState(recordEvents(join(root, ".orch"), BRANCH), null).status, "running")
+        assert.equal(recordEvents(join(other, ".orch"), BRANCH).length, before)
+      }
     })
 
     test("브랜치를 적지 않은 검증 지시서로 보내도 기록에 브랜치가 남아 새 worker 가 구현 worker 로 거절되지 않는다", async () => {
