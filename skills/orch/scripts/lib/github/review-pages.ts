@@ -4,6 +4,7 @@
 
 import { isObject } from "../../core/json.ts"
 import { timelineCommit } from "../../core/review-timeline.ts"
+import { limitText } from "./gh-budget.ts"
 
 // 봇 리뷰 판정(lib/review/review-bot.ts)이 읽는 GraphQL 노드의 꼴
 export type Actor = { __typename: string; login: string } | null
@@ -46,12 +47,12 @@ export type ReviewPageRequest = { read: Connection[]; cursors: Partial<Record<Co
 export type ReviewPageFetch = (request: ReviewPageRequest) => Record<string, unknown> | undefined
 
 // branch 와 files 는 첫 리뷰 한 번으로 끝내는 PR 인지 정하는 데 쓴다(lib/review/review-once.ts)
-// cause 는 gh 의 실패 글이다. 시각처럼 부를 때마다 바뀌는 값이 들 수 있어 판정과 안내에 쓰는 wait 와 나눈다
+// cause 는 조회 한도인지 가릴 gh 의 실패 글이다(gh-budget.ts 의 limitText). 시각처럼 부를 때마다 바뀌는 값이 들 수 있어 판정과 안내에 쓰는 wait 와 나눈다
 export type ReviewPages = { ok: true; data: ReviewNodes; open: boolean; branch?: string; files?: PrFiles } | { ok: false; wait: string; cause?: string }
 
-// 읽지 못한 결과에 gh 의 실패 글을 붙인다. failure 가 없으면 그대로다
+// 읽지 못한 결과에 gh 의 실패 글을 붙인다. failure 가 없으면 그대로다. 응답에 든 댓글은 붙이지 않는다. 댓글의 한도 문구 때문에 다른 고장이 한도로 읽힌다
 export function withCause(pages: ReviewPages, failure: { stdout: string; stderr: string } | undefined): ReviewPages {
-  return pages.ok || !failure ? pages : { ...pages, cause: failure.stderr || failure.stdout }
+  return pages.ok || !failure ? pages : { ...pages, cause: limitText(failure).trim() }
 }
 
 function addedOrEdited(row: Record<string, unknown>, timeline: readonly unknown[]): boolean {

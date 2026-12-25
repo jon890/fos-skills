@@ -13,6 +13,7 @@ import { NO_LIMIT_MS } from "../proc.ts"
 import { completePullFiles } from "../pr/pr-files.ts"
 import { readJobLog } from "./action-job-log.ts"
 import { loadTrustedBotReviews, repoWriter, writeAccess } from "../review/review-bot.ts"
+import { rateLimited } from "./gh-rate-limit.ts"
 import { REVIEW_LOOKUP_FAILURE } from "./review-pages.ts"
 import { activeReviewRuns } from "../review/review-runs.ts"
 
@@ -40,6 +41,20 @@ test("봇 리뷰를 읽지 못하면 막는 판정과 글은 그대로 두고, g
   // 답은 왔지만 PR 이 없으면 gh 의 실패가 아니다
   const empty = calls([ok("{}")], () => loadTrustedBotReviews("/repo", target, "a".repeat(40), []))
   assert.deepEqual(empty.value, { ok: false, wait: REVIEW_LOOKUP_FAILURE })
+})
+
+test("오류 글 없이 끝난 봇 리뷰 조회는 응답에 든 댓글의 한도 문구를 실패한 까닭으로 넘기지 않고, GitHub 의 한도 응답은 넘긴다", () => {
+  const target = { host: "github.com", slug: "o/r", number: 7 }
+  const cause = (stdout: string) => {
+    const got = calls([{ ...failed(""), stdout }], () => loadTrustedBotReviews("/repo", target, "a".repeat(40), [])).value
+    assert.ok(!got.ok)
+    return got.cause ?? ""
+  }
+  const comments = JSON.stringify({ data: { repository: { pullRequest: { comments: { nodes: [{ body: "HTTP 429 가 나면 다시 시도한다" }] } } } } })
+  assert.equal(rateLimited(cause(comments)), false)
+  // 시간 제한에 걸려 중간에 끊긴 응답이다
+  assert.equal(rateLimited(cause(comments.slice(0, -10))), false)
+  assert.equal(rateLimited(cause(JSON.stringify({ errors: [{ type: "RATE_LIMITED", message: "API rate limit exceeded" }] }))), true)
 })
 
 test("쓰기 권한을 읽지 못하면 모른다고 답하고, 실패한 까닭을 계정마다 한 번 준다", () => {
