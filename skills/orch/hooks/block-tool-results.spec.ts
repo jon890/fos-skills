@@ -38,6 +38,8 @@ before(() => {
   mkdirSync(join(home, ".claude"), { recursive: true })
   mkdirSync(join(shared, "-work-repo/0000-session/tool-results"), { recursive: true })
   symlinkSync(shared, join(home, ".claude/projects"))
+  mkdirSync(join(root, "other-profile"))
+  symlinkSync(shared, join(root, "other-profile/projects"))
   mkdirSync(join(repo, ".git"), { recursive: true })
   orca = fakeBin(root, "fake-orca", [workersOf(WORKER), runsOf(["run_main", MAIN])])
   broken = fakeBin(root, "broken-orca", [
@@ -65,8 +67,9 @@ async function reasonOf(input: string, scene: Scene = {}): Promise<string> {
   return permissionDecisionReason
 }
 
-// 명령 속 <설정> 은 설정 폴더, <출력> 은 그 아래 tool-results, <실제> 는 심볼릭 링크를 푼 projects 로 바꾼다
-const fill = (command: string) => command.replaceAll("<출력>", `<설정>/${SESSION}/tool-results`).replaceAll("<설정>", join(home, ".claude")).replaceAll("<실제>", shared)
+// 명령 속 <설정> 은 설정 폴더, <출력> 은 그 아래 tool-results, <실제> 는 심볼릭 링크를 푼 projects, <다른 프로필> 은 같은 폴더를 가리키는 다른 설정 폴더로 바꾼다
+const fill = (command: string) =>
+  command.replaceAll("<출력>", `<설정>/${SESSION}/tool-results`).replaceAll("<설정>", join(home, ".claude")).replaceAll("<실제>", shared).replaceAll("<다른 프로필>", join(root, "other-profile"))
 
 const STUCK = 'D="<출력>"; sed -n \'1,40p\' "$D/abc.txt"'
 
@@ -91,6 +94,12 @@ describe("worker 가 저장된 도구 출력을 셸로 읽는 명령", () => {
     ["for 의 목록", 'for f in <출력>/*.txt; do head "$f"; done'],
     ["세션 폴더로 옮긴 뒤의 상대 경로", `cd <설정>/${SESSION} && cat tool-results/abc.txt`],
     ["심볼릭 링크를 푼 경로", "cat <실제>/-work-repo/0000-session/tool-results/abc.txt"],
+    ["다른 심볼릭 링크를 거친 경로", `cat <다른 프로필>/${SESSION}/tool-results/abc.txt`],
+    ["세션 폴더로 옮긴 뒤 괄호 안의 상대 경로", `cd <설정>/${SESSION}; (cat tool-results/abc.txt)`],
+    ["위 폴더에서 find 로 고른 파일", "find <설정>/projects -path '*/tool-results/*' -name abc.txt -exec sed -n 1,40p {} +"],
+    ["위 폴더에서 glob 으로 고른 검색", "rg x <설정>/projects --glob='**/tool-results/*.txt'"],
+    ["기본값이 있는 설정 폴더 변수", `cat "\${CLAUDE_CONFIG_DIR:-$HOME/.claude}/${SESSION}/tool-results/abc.txt"`],
+    ["메시지 옵션과 이름이 같은 다른 명령의 옵션", "cat -b <출력>/abc.txt"],
     ["커밋 메시지 파일로 읽는 경로", "git commit -F <출력>/abc.txt"],
     ["heredoc 뒤의 명령", "cat <<'EOF'\n본문\nEOF\ncat <출력>/abc.txt"],
   ]) {
@@ -115,6 +124,12 @@ describe("worker 가 저장된 도구 출력을 셸로 읽는 명령", () => {
     ["주석", "ls # cat <출력>/abc.txt"],
     ["작은따옴표 안의 변수", "D=<출력>; rg '$D/abc.txt' docs"],
     ["변수에 넣기만 한 경로", 'D=<출력>; echo "$D"'],
+    ["경로로 시작하는 검색 글", 'rg "<출력>/abc.txt 를 읽는다" docs'],
+    ["실행 도구로 감싼 echo", "timeout 5 echo <출력>/abc.txt"],
+    ["파이프에 물려 바깥을 옮기지 않은 cd", `cd <설정>/${SESSION} | cat; cat tool-results/abc.txt`],
+    ["반복문이 다시 쓴 변수", 'f=<출력>/abc.txt; echo "$f"; for f in docs/a docs/b; do cat "$f"; done'],
+    ["read 가 다시 쓴 변수", 'f=<출력>/abc.txt; ls docs | while read -r f; do cat "$f"; done'],
+    ["저장소 안에서 find 로 고른 같은 이름 폴더", "find . -path '*/tool-results/*' -exec cat {} +"],
     ["이름만 찾는 검색", "rg -n tool-results skills"],
     ["닫히지 않은 따옴표", "cat '<출력>/abc.txt"],
   ]) {
@@ -146,14 +161,61 @@ describe("worker 가 저장된 도구 출력을 셸로 읽는 명령", () => {
   })
 })
 
+// 터미널 판정(lib/unattended.ts)의 테스트다. block-zsh-flags.spec.ts 와 같은 장면을 본다
 describe("메인 코디네이터가 저장된 도구 출력을 셸로 읽는 명령", () => {
-  test("등록된 Run 의 코디네이터 터미널이면 막고, 다른 터미널이거나 확인하지 못하면 통과시킨다", async () => {
-    const input = inputOf(fill(STUCK))
-    assert.equal(await reasonOf(input, { handle: MAIN }), "", "등록 전")
-    const { code, stderr } = await inProcess(() => (registerRun(repo, "run_main", null, false, MAIN), 0), sceneOf({ handle: MAIN }))
-    assert.equal(code, 0, stderr)
-    assert.match(await reasonOf(input, { handle: MAIN }), /메인 코디네이터/)
-    assert.equal(await reasonOf(input, { handle: "term_person" }), "")
-    assert.equal(await reasonOf(input, { handle: MAIN, bin: broken }), "")
+  let count = 0
+
+  // 등록 하나가 든 저장소와, 그 저장소를 보는 가짜 orca
+  async function mainScene(registered: string | null, rules = [workersOf(), runsOf(["run_main", MAIN])]) {
+    const cwd = join(root, `main-${count++}`)
+    mkdirSync(join(cwd, ".git"), { recursive: true })
+    const bin = fakeBin(cwd, "orca", rules)
+    if (registered !== null) {
+      const { code, stderr } = await inProcess(() => (registerRun(cwd, "run_main", null, false, registered), 0), { ...sceneOf({ handle: MAIN, bin }), cwd })
+      assert.equal(code, 0, stderr)
+    }
+    const deny = (env: Scene["env"] = {}, where = cwd) => reasonOf(JSON.stringify({ tool_name: "Bash", tool_input: { command: fill(STUCK) }, cwd: where }), { handle: MAIN, bin, env })
+    return { cwd, bin, deny }
+  }
+
+  test("등록과 orca 가 모두 이 터미널을 코디네이터라고 하면 막는다", async () => {
+    const { bin, deny } = await mainScene(MAIN)
+    assert.match(await deny(), /메인 코디네이터/)
+    assert.ok(!bin.calls().some((call) => call.argv.includes("worker-list")))
   })
+
+  test("등록이 옛 터미널이어도 orca 가 그 Run 의 코디네이터라고 하면 막고, 조회에 이 터미널의 명의를 준다", async () => {
+    const { bin, deny } = await mainScene("term_old")
+    assert.match(await deny(), /메인 코디네이터/)
+    const listed = bin
+      .calls()
+      .map((call) => call.argv)
+      .filter((args) => args.includes("run-list"))
+    assert.ok(listed.length > 0 && listed.every((args) => args[args.indexOf("--from") + 1] === MAIN))
+  })
+
+  test("다른 폴더로 옮겨 가도 세션을 띄운 저장소의 메인이면 막는다", async () => {
+    const { cwd, deny } = await mainScene(MAIN)
+    assert.match(await deny({ CLAUDE_PROJECT_DIR: cwd }, home), /메인 코디네이터/)
+  })
+
+  for (const [name, registered, rules] of [
+    ["등록된 Run 이 없으면", null, undefined],
+    ["이 터미널이 등록되지 않은 Run 의 코디네이터면", "term_other", [workersOf(), runsOf(["run_main", "term_other"], ["run_unregistered", MAIN])]],
+    ["orca 가 다른 터미널을 코디네이터라고 하면", MAIN, [workersOf(), runsOf(["run_main", "term_new"])]],
+    ["orca 에 그 Run 이 없으면", MAIN, [workersOf(), runsOf()]],
+    [
+      "코디네이터를 확인하지 못하면",
+      MAIN,
+      [
+        { args: ["worker-list"], stdout: "", code: 1 },
+        { args: ["run-list"], stdout: "", code: 1 },
+      ],
+    ],
+  ] as const) {
+    test(`${name} 통과시킨다`, async () => {
+      const { deny } = await mainScene(registered, rules && [...rules])
+      assert.equal(await deny(), "")
+    })
+  }
 })
