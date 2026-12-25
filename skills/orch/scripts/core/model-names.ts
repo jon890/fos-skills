@@ -32,7 +32,7 @@ export const CURRENT_FAMILY_IDS: Readonly<Record<string, string>> = {
 // 성능이 낮아 비교 후보군과 추첨에서 뺀 계열(사용자 결정 2026-12-22). 옛 기록의 단가와 이름 해석에는 계속 쓴다
 const RETIRED_FAMILIES: readonly string[] = ["haiku", "luna", "terra"]
 
-// Grok 은 Codex 와 Claude 가 모두 한도일 때의 마지막 대체라 비교 후보가 아니다
+// Grok 은 Codex 와 Claude 를 모두 쓸 수 없을 때(한도, 또는 Codex 의 hook 승인 대기)의 마지막 대체라 비교 후보가 아니다
 export function outOfCandidates(worker: { agent: string | null; model: string | null }): boolean {
   if (worker.agent === "grok") return true
   return RETIRED_FAMILIES.includes(parseModel(worker.model)?.family ?? "")

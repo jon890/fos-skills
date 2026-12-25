@@ -62,7 +62,8 @@
 //        Grok 은 `grok usage --json` 의 요금제 한도를 읽는다(lib/accounts/grok-limits.ts). 읽지 못하면 `USAGE-UNKNOWN grok <이유>` 한 줄을 내고 그대로 띄운다.
 //        Grok 이 소진되면 지시서 행의 후보를, Codex 나 Claude 가 소진되면 한도 표에 적힌 대응을 순서대로 본다. 본 후보도 소진이면 그 후보의 대응까지 이어서 본다.
 //        한도가 남은 후보가 없어도 지금 클라우드에서 시작할 수 있는 지시서(cloud 칸)는 거절하지 않고 클라우드 대기열에 먼저 넣는다. 클라우드 계정의 한도는 따로다. 넣지 못해 맥에서 띄울 차례가 되면 그때 거절한다.
-//        Codex 나 Claude 에서 시작하면 Grok 은 다른 후보를 모두 본 뒤, 두 제공자가 모두 소진됐을 때만 고른다(usage-limit 스펙 DECISION5).
+//        Codex 나 Claude 에서 시작하면 Grok 은 다른 후보를 모두 본 뒤, 두 제공자를 모두 쓸 수 없을 때(한도, 또는 Codex 의 hook 승인 대기)만 고른다(usage-limit 스펙 DECISION5).
+//        hook 승인 대기만으로는 고르지 않는다. Claude 의 한도가 남았으면 등급이 낮은 모델뿐이어도 Grok 을 쓰지 않는다.
 //        대체의 대체로 닿은 조합이 처음 조합보다 낮은 등급이면 띄우지 않는다(같은 스펙 DECISION7). 한도 표가 그 모델에 직접 적은 대응과 보안이 아닌 리뷰는 이 등급을 보지 않는다.
 //        행이 security-review 면 Claude 후보로만 바꾼다(worker-model-choice 스펙 REQ3).
 //        --limited-provider 는 relaunch-worker 가 실행 중 한도에 걸린 제공자를 넘기는 값이다. 한도 기록에 아직 보이지 않아도 이번 띄우기에서 소진으로 본다.
@@ -1089,8 +1090,9 @@ export function decideSettings(
         else yield candidate
       }
     }
-    // Grok 은 두 제공자가 모두 한도일 때만 쓴다. 등급이 낮아 뺀 조합이라도 한도가 남았으면 그 제공자는 한도가 아니다
-    if (late.length && !lower.some((candidate) => candidate.agent !== "grok" && !exhaustedWindows(evidenceOf(candidate).windows, now).length)) yield* late
+    // Grok 은 두 제공자를 모두 쓸 수 없을 때(한도, 또는 Codex 의 hook 승인 대기)만 쓴다. 등급이 낮아 뺀 조합이라도 쓸 수 있으면 Grok 을 내지 않는다
+    const usable = (candidate: Prepared) => !exhaustedWindows(evidenceOf(candidate).windows, now).length && !hooksPending(candidate)
+    if (late.length && !lower.some((candidate) => candidate.agent !== "grok" && usable(candidate))) yield* late
   }
   // Codex 는 신뢰를 기다리는 hook 이 있으면 시작 화면에서 멈춘다. 믿을 출처의 hook 은 먼저 신뢰로 기록하고(lib/accounts/codex-hook-trust.ts 의 keepHookTrust),
   // 그래도 남으면 codex 후보를 빼고 같은 등급의 다른 제공자로 띄운다
@@ -1111,7 +1113,7 @@ export function decideSettings(
   }
   let hookReason: string | null = null
   if (hooksPending(initial)) {
-    // Grok 은 한도 대체에서만 후보다(usage-limit 설계 「선택과 기록」). hook 대기로는 Grok 으로 바꾸지 않고, 한도 판정의 다음 후보로만 남긴다
+    // hook 대기만으로는 Grok 으로 바꾸지 않는다(usage-limit 설계 「선택과 기록」). 바꿀 Claude 도 한도일 때 고르도록 한도 판정의 다음 후보로만 남긴다
     const all = [...rest()]
     const others = all.filter((c) => c.agent !== "grok")
     const home = codexHome("codex")?.home ?? "~/.codex"

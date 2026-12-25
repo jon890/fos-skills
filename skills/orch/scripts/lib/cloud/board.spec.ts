@@ -320,6 +320,37 @@ test("workers 칸이 없는 옛 항목에서도 시작하고, 세션 없이 끝�
   }
 })
 
+test("보드에 올린 일을 적은 칸은 없거나 선택 칸이 빠진 옛 항목도 받고, 모르는 칸은 보지 않으며, 아는 칸이 틀리면 거절한다", () => {
+  const old = { item: "a", status: "wait" }
+  const stage = { row: "cloud-feat-a", from: { status: "wait" } }
+  for (const fine of [
+    undefined,
+    old,
+    { ...old, someday: 1 },
+    { ...old, copy: { id: "a" }, saved: { key: null, issue: null, someday: 1 } },
+    { ...old, begun: { steps: true } },
+    { ...old, begun: { steps: false, stage } },
+    { ...old, begun: { steps: false, stage: { ...stage, to: {}, had: { rows: [], pr: "" }, someday: 1 } } },
+  ])
+    assert.equal(validWaitBoard(fine), true, JSON.stringify(fine))
+  for (const broken of [
+    null,
+    [],
+    { item: "a" },
+    { ...old, item: 1 },
+    { ...old, branch: null },
+    { ...old, asked: 1 },
+    { ...old, copy: {} },
+    { ...old, saved: { key: "a" } },
+    { ...old, begun: {} },
+    { ...old, begun: { steps: false, stage: { row: "cloud-feat-a" } } },
+    { ...old, begun: { steps: false, stage: { ...stage, to: null } } },
+    { ...old, begun: { steps: false, stage: { ...stage, had: { rows: [1], pr: "" } } } },
+    { ...old, begun: { steps: false, stage: { ...stage, had: { rows: [] } } } },
+  ])
+    assert.equal(validWaitBoard(broken), false, JSON.stringify(broken))
+})
+
 test("시작 전부터 끝난 worker 줄이나 PR 이 있던 항목은 세션 없이 끝나면 원래 상태와 단계로 돌아간다", () => {
   const plain = () => rows().map(({ stepAt: _stepAt, ...one }) => one)
   const ended = { role: "impl", worktree: "wt-1", dispatch: "ctx_0", branch: "feat/pay-pr1", pr: 40, at: "2026-01-01", status: "done", endedAt: "2026-01-02", "feature-steps": "1" }

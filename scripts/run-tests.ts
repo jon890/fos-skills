@@ -19,7 +19,8 @@
 //   이름순으로 번갈아 나누던 때는 2개 갈래의 파일 시간 합이 282초 벌어졌다(2026-12-14 CI 기록).
 //   --changed 는 기준(--base, 기본 origin/main)과 갈라진 곳부터 바뀐 파일이 영향을 주는 테스트만 고른다. 고르는 규칙은 test-select.ts 가 소유한다.
 //   많이 골랐거나 부하가 높으면 직접 관련 테스트와 타입 검사부터 돈다. --changed-all 은 고른 검사를 모두 돈다.
-//   첫 줄에 `골라 돌리기: ...` 를 쓴다. 실행 설정이 바뀌었으면 전체를 돌고, `.claude-plugin/` 이나 SKILL.md, hooks 모듈이 불러오는 파일이 바뀌었으면
+//   실행 설정이 바뀌었으면 부하와 관계없이 타입 검사, 직접 관련 테스트, 영역마다의 대표 테스트만 돌고 전체는 CI 에 맡긴다(스펙 DECISION4).
+//   첫 줄에 `골라 돌리기: ...` 를 쓴다. `.claude-plugin/` 이나 SKILL.md, hooks 모듈이 불러오는 파일이 바뀌었으면
 //   `claude plugin test .` 도 같은 결과 폴더에서 `plugin test` 줄로 돈다. 고른 것이 없으면 「CI 에 맡긴다」 를 쓰고 0 이다.
 //   전체, 플러그인 테스트, 고른 파일이 많을 때는 HEAVY_SLOT_HELD 가 없으면 `orch slot heavy -- node run-tests.ts --with-tsc ... <고른 파일>` 로
 //   스스로 다시 띄운다. 다시 띄운 실행은 고른 목록을 인자로 받아 기준 브랜치 없이 돈다. 대기열이 원격 임시 폴더(커밋 없는 새 git 저장소)로 보내도 같은 것을 돈다.
@@ -864,28 +865,39 @@ export type ChangedAction = { kind: "list" | "none" | "wrap" | "run" | "staged";
 export const CHANGED_TEST_LIMIT = 60
 export const CHANGED_LOAD_PER_CPU = 1
 
+// 골라 놓고 돌리지 않은 검사를 적는 문장. 없으면 빈 글이다
+function deferredNote(selection: Selection, count: number): string {
+  const rest = selection.tests.length - count
+  return rest || selection.plugin ? `. 나머지 테스트 ${rest}개${selection.plugin ? "와 플러그인 검사" : ""}는 CI 에 맡긴다` : ""
+}
+
 // --changed 의 다음 할 일. 결과 폴더를 만들기 전에 정한다. --list 는 대기열을 거치지 않는다.
 export function changedAction(selection: Selection, opts: { list: boolean; changedAll?: boolean; local?: boolean }, env: Record<string, string | undefined>, loadPerCpu = 0): ChangedAction {
   const targets: Targets = { node: selection.tests, tsc: selection.tsc, plugin: selection.plugin }
   const lines = [headline(selection)]
+  const direct = selection.directTests ?? []
+  // 실행 설정이 바뀌었으면 부하와 목록 크기를 보지 않고 늘 같은 묶음을 돈다
+  const quick = !opts.changedAll && selection.quickTests
+  if (quick) {
+    targets.node = [...new Set([...direct, ...quick])].sort()
+    targets.tsc = true
+    targets.plugin = false
+    lines[0] = `골라 돌리기: ${selection.reason}. 타입 검사, 직접 관련 테스트 ${direct.length}개, 그 밖의 영역 대표 테스트 ${targets.node.length - direct.length}개를 돌린다${deferredNote(selection, targets.node.length)}`
+  }
   if (opts.list) {
-    lines.push(...selection.tests)
-    if (selection.tsc) lines.push("tsc")
-    if (selection.plugin) lines.push("plugin test")
+    lines.push(...targets.node)
+    if (targets.tsc) lines.push("tsc")
+    if (targets.plugin) lines.push("plugin test")
     return { kind: "list", lines, targets }
   }
+  if (quick) return { kind: "staged", lines, targets }
   if (!selection.full && !selection.tests.length && !selection.tsc && !selection.plugin) return { kind: "none", lines, targets }
-  const direct = selection.directTests ?? []
   const staged = !opts.changedAll && (selection.tests.length > CHANGED_TEST_LIMIT || loadPerCpu >= CHANGED_LOAD_PER_CPU) && (selection.tests.length > 0 || selection.plugin)
   if (staged) {
-    const deferred = selection.tests.length - direct.length
     targets.node = direct
     targets.tsc = true
     targets.plugin = false
-    lines[0] = `골라 돌리기: 직접 관련 테스트 ${direct.length}개와 타입 검사를 돌린다`
-    if (deferred || selection.plugin) {
-      lines[0] += `. 나머지 테스트 ${deferred}개${selection.plugin ? "와 플러그인 검사" : ""}는 CI 에 맡긴다`
-    }
+    lines[0] = `골라 돌리기: 직접 관련 테스트 ${direct.length}개와 타입 검사를 돌린다${deferredNote(selection, direct.length)}`
     return { kind: "staged", lines, targets }
   }
   if (needsHeavy(selection) && !env.HEAVY_SLOT_HELD) {
@@ -958,7 +970,7 @@ async function runChanged(argv: string[], opts: Options, cwd: string, launch: ty
   }
   let selection: Selection
   try {
-    selection = selectInRepo(cwd, opts.base, all.node)
+    selection = selectInRepo(cwd, opts.base, all.node, loadShardTimes(cwd))
   } catch (error) {
     console.error(`골라 돌리기: 바뀐 파일을 구하지 못했다(${(error as Error).message}). git fetch origin 으로 기준을 받거나 --base 로 기준을 준다`)
     return 2

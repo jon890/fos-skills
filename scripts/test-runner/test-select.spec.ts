@@ -10,7 +10,24 @@ import { fileURLToPath } from "node:url"
 import { MemoryGit } from "../../modules/testkit/git-memory.ts"
 import { useSpawn } from "../lib/spawn.ts"
 import { changedAction, parseArgs } from "../run-tests.ts"
-import { changedFiles, extractRefs, headline, importedFiles, isRuntime, isTestSide, knownFiles, needsHeavy, select, SELECT_HEAVY_MIN, selectInRepo, TEST_FILE, type Selection } from "./test-select.ts"
+import { loadShardTimes } from "./shard-times.ts"
+import {
+  areaOf,
+  areaTests,
+  changedFiles,
+  extractRefs,
+  headline,
+  importedFiles,
+  isRuntime,
+  isTestSide,
+  knownFiles,
+  needsHeavy,
+  select,
+  SELECT_HEAVY_MIN,
+  selectInRepo,
+  TEST_FILE,
+  type Selection,
+} from "./test-select.ts"
 
 const roots: string[] = []
 after(() => {
@@ -227,7 +244,7 @@ describe("select", { concurrency: true }, () => {
     assert.deepEqual(pick(root, base).tests, ["skills/b/tests/new.spec.ts", "skills/b/tests/other.spec.ts"])
   })
 
-  test("실행 설정(package.json, tsconfig*.json)이 바뀌면 전체를 돌고 까닭에 그 파일을 적는다", () => {
+  test("실행 설정(package.json, tsconfig*.json)이 바뀌면 전체를 고르고 까닭에 그 파일을 적는다", () => {
     const { root, base } = repo(FILES)
     write(root, "tsconfig.build.json", "{}\n")
     write(root, "package.json", '{"x":1}\n')
@@ -727,6 +744,84 @@ test("실행기와 고르기 모듈 자신, lock 파일, 루트의 tsconfig 는 
   }
   assert.equal(isRuntime("bin/package.json"), false)
   assert.equal(isRuntime("extensions/x/tsconfig.json"), false)
+})
+
+describe("영역 대표 테스트", () => {
+  const files: Record<string, string> = {
+    "skills/a/scripts/one.ts": "",
+    "skills/a/scripts/two.ts": 'import "./one.ts"\n',
+    "skills/a/tests/helper.ts": "",
+    "skills/a/tests/narrow.spec.ts": 'import "../scripts/one.ts"\nimport "./helper.ts"\n',
+    "skills/a/tests/wide.spec.ts": 'import "../scripts/two.ts"\n',
+    "skills/a/tests/slow.spec.ts": 'import "../scripts/two.ts"\nimport "../../b/scripts/b.ts"\n',
+    "skills/a/tests/new.spec.ts": 'import "../scripts/two.ts"\nimport "../../b/scripts/b.ts"\n',
+    "skills/b/scripts/b.ts": "",
+    "skills/b/tests/slow.spec.ts": 'import "../scripts/b.ts"\n',
+    "skills/b/tests/slower.spec.ts": 'import "../scripts/b.ts"\nimport "../../a/scripts/two.ts"\n',
+    "modules/kit/new.spec.ts": "",
+  }
+  const known = Object.keys(files).sort()
+  const tests = known.filter((file) => TEST_FILE.test(file))
+  const times = { "skills/a/tests/narrow.spec.ts": 0.1, "skills/a/tests/wide.spec.ts": 1.9, "skills/a/tests/slow.spec.ts": 30, "skills/b/tests/slow.spec.ts": 5, "skills/b/tests/slower.spec.ts": 9 }
+  const read = (file: string) => files[file]
+
+  test("영역은 orch 스크립트의 하위 폴더, 스킬과 확장 하나, 나머지는 맨 위 폴더다", () => {
+    const cases: [string, string][] = [
+      ["skills/orch/scripts/board/board-edit.spec.ts", "skills/orch/scripts/board/"],
+      ["skills/orch/scripts/lib/spec/spec.spec.ts", "skills/orch/scripts/lib/"],
+      ["skills/orch/scripts/top.spec.ts", "skills/orch/"],
+      ["skills/orch/hooks/bash-gate.spec.ts", "skills/orch/"],
+      ["skills/plan/tests/a.spec.ts", "skills/plan/"],
+      ["export-only-skills/korean-check/tests/check.spec.ts", "export-only-skills/korean-check/"],
+      ["extensions/work-board/tests/a.spec.ts", "extensions/work-board/"],
+      ["modules/kit/a.spec.ts", "modules/"],
+      ["scripts/run-tests.spec.ts", "scripts/"],
+      ["githooks/install.spec.ts", "githooks/"],
+    ]
+    for (const [file, area] of cases) assert.equal(areaOf(file), area, file)
+  })
+
+  test("빠른 테스트 가운데 제품 코드를 가장 많이 import 하는 것을, 빠른 것이 없으면 가장 빠른 것을 고르고, 기록 없는 테스트는 그것뿐일 때만 고른다", () => {
+    assert.deepEqual(areaTests(tests, known, times, read), ["modules/kit/new.spec.ts", "skills/a/tests/wide.spec.ts", "skills/b/tests/slow.spec.ts"])
+  })
+
+  test("시간 기록이 하나도 없어도 영역마다 하나를 고른다", () => {
+    assert.deepEqual(areaTests(tests, known, {}, read).map(areaOf), ["modules/", "skills/a/", "skills/b/"])
+  })
+
+  test("실행 설정을 바꾸면 대표를 함께 고르고, 다른 파일만 바꾸면 고르지 않는다", () => {
+    const pick = (changed: string[], reader = read) => select({ changes: { changed, deleted: [] }, known, tests, read: reader, times })
+    assert.deepEqual(pick(["package.json"]).quickTests, areaTests(tests, known, times, read))
+    assert.equal(pick(["skills/a/scripts/one.ts"]).quickTests, undefined)
+    // 그래프를 만들지 못해도 실행 설정이 바뀌었으면 대표를 고른다
+    const broken = pick(["package.json"], (file) => {
+      if (file === "skills/b/scripts/b.ts") throw new Error("읽기 실패")
+      return files[file]
+    })
+    assert.match(broken.reason ?? "", /영향 계산이 실패했다/)
+    assert.deepEqual(broken.quickTests, areaTests(tests, known, times, read))
+  })
+
+  // 폴더를 새로 만들어 대표가 빠지면 여기서 걸린다. 대표의 시간은 보지 않는다
+  test("이 저장소에서 실행 설정만 바꾸면 테스트가 있는 모든 영역의 대표와 타입 검사가 선택된다", () => {
+    const root = fileURLToPath(new URL("../../", import.meta.url))
+    const all = globSync("{.claude,skills,export-only-skills,extensions,modules,scripts,githooks}/**/*.{ts,js,json}", { cwd: root, exclude: (name) => name.includes("node_modules") })
+    const specs = all.filter((file) => TEST_FILE.test(file))
+    const areas = new Set(specs.map(areaOf))
+    for (const area of ["skills/orch/scripts/core/", "skills/plan/", "extensions/work-board/", "modules/", "scripts/", "githooks/"]) assert.ok(areas.has(area), area)
+    const selection = select({ changes: { changed: ["package.json"], deleted: [] }, known: all, tests: specs, read: (file) => readFileSync(join(root, file), "utf8"), times: loadShardTimes(root) })
+    for (const load of [0, 10]) {
+      const action = changedAction(selection, parseArgs(["--changed"], 1), {}, load)
+      assert.equal(action.kind, "staged")
+      assert.equal(action.targets.tsc, true)
+      const covered = new Set(action.targets.node.map(areaOf))
+      assert.deepEqual(
+        [...areas].filter((area) => !covered.has(area)),
+        [],
+      )
+    }
+    assert.equal(selection.quickTests?.length, areas.size)
+  })
 })
 
 describe("hooks 모듈이 불러오는 파일과 플러그인 테스트", () => {

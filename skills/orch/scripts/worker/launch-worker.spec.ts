@@ -35,6 +35,8 @@ import {
 import type { Launch } from "../../tests/helpers/launch-worker-world.ts"
 import { callIn } from "../../tests/helpers/queue-world.ts"
 import { main as limitClear } from "./limit-clear.ts"
+import type { launchLimits } from "../lib/accounts/launch-limits.ts"
+import { decideSettings } from "./launch-worker.ts"
 
 useLaunchWorld()
 
@@ -637,7 +639,7 @@ describe("시작 전 모델 한도", () => {
 
   // `codex app-server` 의 hooks/list 와 `codex debug models` 를 흉내 낸다. trust 는 플러그인 hook 하나의 trustStatus 다
   function codexWithHook(trust: string): void {
-    const models = [{ slug: "gpt-6.2-sol", visibility: "list", supported_reasoning_levels: [{ effort: "medium" }] }]
+    const models = ["gpt-6.2-sol", "gpt-6.3-astra"].map((slug) => ({ slug, visibility: "list", supported_reasoning_levels: [{ effort: "medium" }, { effort: "high" }] }))
     const hook = { eventName: "preToolUse", command: "/plugins/x/bin/hook", source: "plugin", pluginId: "x@market", enabled: true, trustStatus: trust }
     // 실제 Codex 홈을 고치지 않게 빈 홈을 준다. key 와 currentHash 가 없는 응답이라 자동 신뢰하지 않는다
     env.CODEX_HOME = join(tmp, "codex-home")
@@ -737,6 +739,127 @@ describe("시작 전 모델 한도", () => {
     assert.equal(r.code, 1, both(r))
     assert.match(r.stderr, /^거부: Codex 계정 홈의 hook 이 신뢰를 기다려\(x@market 1개\(untrusted\)\).*같은 등급에 다른 제공자가 없다/m)
     assert.deepEqual(lines("orca orchestration worker-start"), [])
+  })
+
+  // hook 이 승인을 기다리는 Codex(한도는 남았다)와 Claude 의 전체 주간, Fable 주간 사용률
+  function hookWait(used: { claude: number; fable: number }): void {
+    codexWithHook("untrusted")
+    grok(10)
+    const claude = claudeProfile(env.ORCA_CLAUDE_PROFILES!, used.claude)
+    Object.assign(claude.rateLimits, { fableWeekly: { usedPercent: used.fable, resetsAt: Date.now() + 3_600_000 } })
+    state({ ...once, accounts: { codex: codex(0).account, claude } })
+  }
+  const selected = (agent: string, model: string, effort: string, row: string, outside = "") =>
+    writeFileSync(spec, `# 일\n허락: push\nworker 선택: \`${agent}\` \`${model}\` effort \`${effort}\`. 행: ${row}. 이유: 테스트.${outside}`)
+  const OUTSIDE = " 후보 밖: 사용자 지정."
+
+  for (const [model, effort, row, outside] of [
+    ["gpt-6.3-astra", "medium", "hard-design", ""],
+    ["gpt-6.3-astra", "medium", "impl-hard", ""],
+    ["gpt-6.2-sol", "high", "impl-explore", OUTSIDE],
+    ["gpt-6.2-sol", "medium", "impl-explore", ""],
+  ] as const) {
+    test(`Claude 가 모두 소진되고 Codex 가 hook 승인을 기다리면 Grok 으로 띄운다: ${row} ${model} ${effort}`, async () => {
+      hookWait({ claude: 100, fable: 100 })
+      selected("codex", model, effort, row, outside)
+      const r = await launch(["--worktree", worktree], false)
+      assert.equal(r.code, 0, both(r))
+      assert.match(started(), /--agent grok --model grok-4\.7 --effort high/)
+      assert.equal(override(r)?.agent, "grok")
+      assert.match(override(r)?.reason ?? "", /^한도: /)
+    })
+  }
+
+  test("Claude 에서 시작해 모두 소진되고 Codex 가 hook 승인을 기다려도 Grok 으로 띄운다", async () => {
+    hookWait({ claude: 100, fable: 100 })
+    selected("claude", "claude-fable-5-2", "medium", "impl-hard", OUTSIDE)
+    const r = await launch(["--worktree", worktree], false)
+    assert.equal(r.code, 0, both(r))
+    assert.match(started(), /--agent grok --model grok-4\.7 --effort high/)
+  })
+
+  for (const [model, effort, row, outside, claude] of [
+    ["gpt-6.3-astra", "medium", "hard-design", "", /--agent claude --model (?:fable|claude-fable-5-2) --effort medium/],
+    ["gpt-6.2-sol", "high", "impl-explore", OUTSIDE, /--agent claude --model (?:opus|claude-opus-5-6) --effort high/],
+  ] as const) {
+    test(`Codex 가 hook 승인을 기다려도 Claude 한도가 남으면 Claude 로 띄운다: ${model} ${effort}`, async () => {
+      hookWait({ claude: 0, fable: 0 })
+      selected("codex", model, effort, row, outside)
+      const r = await launch(["--worktree", worktree], false)
+      assert.equal(r.code, 0, both(r))
+      assert.match(started(), claude)
+    })
+  }
+
+  test("Codex 가 hook 승인을 기다려도 등급이 낮은 Claude 모델의 한도가 남으면 Grok 을 쓰지 않는다", async () => {
+    hookWait({ claude: 0, fable: 100 })
+    selected("codex", "gpt-6.3-astra", "medium", "hard-design")
+    const r = await launch(["--worktree", worktree], false)
+    assert.equal(r.code, 1, both(r))
+    assert.match(r.stdout, /^USAGE-LIMIT 한도: fable /m)
+    assert.equal(started(), "")
+  })
+
+  test("보안 리뷰는 Claude 가 모두 소진되고 Codex 가 hook 승인을 기다려도 Grok 으로 바꾸지 않는다", async () => {
+    hookWait({ claude: 100, fable: 100 })
+    selected("claude", "claude-sonnet-5-6", "high", "security-review")
+    const r = await launch(["--worktree", worktree], false)
+    assert.equal(r.code, 1, both(r))
+    assert.match(r.stderr, /거부: 보안 리뷰는 Claude 로만 하는데/)
+    assert.equal(started(), "")
+  })
+
+  test("Claude 가 모두 소진되고 Codex 가 hook 승인을 기다려도 구현 등급보다 낮은 Grok 으로는 리뷰하지 않는다", async () => {
+    gitRepo(worktree)
+    env.GITHUB_MEMORY = join(tmp, "memory.json")
+    writeFileSync(env.GITHUB_MEMORY, JSON.stringify({ state: { prs: { 5: { headRefName: "feat/impl", url: "https://github.com/o/r/pull/5" } } } }))
+    const impl = { agent: "codex", model: "gpt-6.3-astra", effort: "medium", row: "impl-hard" }
+    recordHistory(worktree, {
+      ...impl,
+      dispatch: "ctx_impl",
+      task: "task_impl",
+      run: null,
+      terminal: null,
+      at: "2026-12-18T00:00:00.000Z",
+      branch: "feat/impl",
+      worktree,
+      spec,
+      title: "구현",
+      retry_of: null,
+    })
+    hookWait({ claude: 100, fable: 100 })
+    selected("codex", impl.model, impl.effort, "review", OUTSIDE)
+    appendFileSync(spec, "\n리뷰 PR: #5\n")
+    const r = await launch(["--worktree", worktree], false)
+    assert.equal(r.code, 1, both(r))
+    assert.match(r.stderr, /구현 모델보다 낮은 리뷰 모델로는 바꾸지 않는다/)
+    assert.equal(started(), "")
+  })
+
+  // 지금 모델 표에는 다른 후보 없이 Grok 만 남는 줄이 없어, Claude 후보를 모두 빼는 조건을 주고 판정을 직접 부른다
+  test("hook 승인 대기만 있고 남은 후보가 Grok 뿐이면 Grok 을 고르지 않고 거절한다", async () => {
+    env.CODEX_BIN = "codex"
+    writeFileSync(spec, PLANNED)
+    const pending = { eventName: "preToolUse", command: "/plugins/x/bin/hook", source: "plugin", pluginId: "x@market", enabled: true, trustStatus: "untrusted" }
+    const home = join(tmp, "codex-home")
+    const usage: ReturnType<typeof launchLimits> = {
+      read: () => ({ windows: [] }),
+      account: () => null,
+      codexHome: () => ({ home, failure: null }),
+      changed: () => false,
+      readings: () => [],
+    }
+    const belowFloor = (c: { agent: string | null }) => (c.agent === "claude" ? "뺀 후보" : null)
+    let text = ""
+    await callIn(
+      () => {
+        text = decideSettings(spec, [...SOL], worktree, { retry: false, continuation: false, belowFloor, usage }).reject?.text ?? ""
+        return 0
+      },
+      env,
+      { node: () => result(0, JSON.stringify({ result: { data: [{ hooks: [pending] }] } })), codex: () => result(1), git: (argv, opts) => gitCommand(argv.slice(1), opts) },
+    )
+    assert.match(text, /^Codex 계정 홈의 hook 이 신뢰를 기다려.*같은 등급에 다른 제공자가 없다/)
   })
 
   for (const short of [false, true]) {

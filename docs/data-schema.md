@@ -45,6 +45,7 @@
 
 | 경로 | 담는 것 | 형식 |
 | --- | --- | --- |
+| `store/workers/cloud-sessions.json` | 클라우드 세션에서 도는 작업과 끝난 작업마다 상태, 세션 주소, PR, 보낸 알림과 지시를 적는다. | [`cloud-sessions.schema.ts`](../skills/orch/scripts/lib/cloud/cloud-sessions.schema.ts) |
 | `store/workers/continue-stops.json` | `orch worker continue` 가 보고 없이 턴을 끝낸 worker 에게 이어 하라고 보낸 횟수를 브랜치와 단계마다 적는다. | [`continue-stops.schema.ts`](../skills/orch/scripts/lib/worker/continue-stops.schema.ts) |
 | `store/workers/dispatch-links.jsonl` | worker 를 이어 띄우거나 다른 Run 으로 옮겨 dispatch 가 바뀐 기록을 한 줄에 하나씩 적는다. | [`dispatch-links.schema.ts`](../skills/orch/scripts/lib/board/dispatch-links.schema.ts) |
 | `store/workers/launched-workers/<dispatch>.json` | 코디네이터가 띄운 worker 의 터미널, 워크트리, 지시서, 실행 설정을 dispatch 마다 적는다. | [`launched-workers.schema.ts`](../skills/orch/scripts/lib/launch/launched-workers.schema.ts) |
@@ -200,6 +201,11 @@
 | `~/.cache/orch/capacity/log.jsonl` | 맥 상태를 판단할 때마다 CPU 여유, 메모리 free, 1분 load, 상태를 한 줄씩 남긴 기록이다. | [`capacity-log.schema.ts`](../skills/orch/scripts/lib/machine/capacity-log.schema.ts) |
 | `~/.cache/orch/capacity/samples.json` | 맥 상태를 판단할 때 CPU 여유를 세는 최근 3분의 CPU 누적 시간 표본이다. | [`capacity-samples.schema.ts`](../skills/orch/scripts/lib/machine/capacity-samples.schema.ts) |
 | `~/.cache/orch/capacity/state.json` | 이 맥이 새 검사를 받을 수 있는지(열림과 닫힘) 마지막으로 판단한 상태다. | [`capacity-state.schema.ts`](../skills/orch/scripts/lib/machine/capacity-state.schema.ts) |
+| `~/.cache/orch/cloud/active/<해시>.json` | 동시 수에 셀 클라우드 작업이 있는 orch 루트 하나를 적어, 이 맥의 모든 저장소가 그 수를 함께 센다. | [`cloud-active.schema.ts`](../skills/orch/scripts/lib/cloud/cloud-active.schema.ts) |
+| `~/.cache/orch/cloud/jobs/<작업 id>.json` | 클라우드 세션을 시작하는 스크립트에 넘기는 실행 폴더, 계정 폴더, claude 인자다. | [`cloud-job.schema.ts`](../skills/orch/scripts/lib/cloud/cloud-job.schema.ts) |
+| `~/.cache/orch/cloud/launch.lock` | 이 맥의 모든 저장소가 클라우드 동시 수를 세고 자리를 잡는 일을 한 번에 하나씩 하게 하는 잠금이다. | [`cloud-launch-lock.schema.ts`](../skills/orch/scripts/lib/cloud/cloud-launch-lock.schema.ts) |
+| `~/.cache/orch/cloud/limits.json` | 클라우드용 계정의 사용 한도를 마지막으로 읽은 값이라, Orca 가 그 계정의 값을 잊었을 때 대신 쓴다. | [`cloud-limits.schema.ts`](../skills/orch/scripts/lib/cloud/cloud-limits.schema.ts) |
+| `~/.cache/orch/cloud/repos/<소유자>__<저장소>/` | 클라우드 세션을 시작하고 도는 세션에 글을 보낼 때 claude 를 부르는 저장소 복사본이다. | [`cloud-repos.schema.ts`](../skills/orch/scripts/lib/cloud/cloud-repos.schema.ts) |
 | `~/.cache/orch/codex-latest.json` | `orch doctor` 가 GitHub 에서 읽은 Codex CLI 최신 버전을 적어 스킬을 열 때마다 네트워크를 부르지 않게 한다. | [`codex-latest.schema.ts`](../skills/orch/scripts/doctor/codex-latest.schema.ts) |
 | `~/.cache/orch/disk-notice.json` | 디스크 여유가 기준 아래라고 마지막으로 알린 시각을 적어 24시간 안에 다시 알리지 않게 한다. | [`disk-notice.schema.ts`](../skills/orch/scripts/loop/steps/disk-notice.schema.ts) |
 | `~/.cache/orch/distribute/ledger.json` | 이 맥이 다른 인스턴스로 넘겨 두고 끝나지 않은 기능을 적어 인스턴스마다의 상한을 모든 저장소가 함께 센다. | [`handoff-ledger.schema.ts`](../skills/orch/scripts/lib/distribution/handoff-ledger.schema.ts) |
@@ -249,6 +255,7 @@
 | `knowledge/<적은 날>-<해시>.md` | 맥락 문서에 넣을 지식 후보 하나를 주제, 상태, 출처가 붙은 사실과 함께 적는다. | [`knowledge.schema.ts`](../skills/orch/scripts/core/knowledge.schema.ts) |
 | `night-log/<YYYY-MM-DD>.md` | 사용자가 없는 밤에 대신 정한 결정, 처리한 알림과 막힘, 아침에 물을 것을 날짜마다 적는다. | [`night-record.schema.ts`](../skills/orch/scripts/lib/records/night-record.schema.ts) |
 | `peer-boundary.json` | orch 루트에 두는, 두 맥 협업과 분배에서 이 저장소가 등록한 상대 목록이다. | [`repo-peers.schema.ts`](../skills/orch/scripts/lib/distribution/repo-peers.schema.ts) |
+| `queue/launch-wait.json#waitBoard` | 대기 목록의 항목이 보드에 올린 작업과 바꾼 칸을 적어, 시작하지 않고 끝나면 그 일만 되돌리게 한다. | [`wait-board.schema.ts`](../skills/orch/scripts/lib/cloud/wait-board.schema.ts) |
 | `queue/open-pr-starts.json` | 열린 PR 상한에서 자리를 받았지만 아직 띄운 기록을 남기지 않은 새 작업을 적는다. | [`open-pr-starts.schema.ts`](../skills/orch/scripts/lib/launch/open-pr-starts.schema.ts) |
 | `state` | 상태 파일을 옮긴 저장소의 표지로, 옛 버전이 같은 자리에 폴더를 다시 만들지 못하게 막는다. | [`state-marker.schema.ts`](../skills/orch/scripts/lib/state-marker.schema.ts) |
 | `store-gate/<pid>-<시작 시각>-<무작위>` | 상태를 쓰거나 읽는 명령이 도는 동안 상태를 옮기지 못하게 하는 사용 표시다. | [`state-section-mark.schema.ts`](../skills/orch/scripts/lib/state-section-mark.schema.ts) |
@@ -352,27 +359,10 @@ worker 와 코디네이터가 사용자에게 묻는 결정 질문의 본문 형
 | 경로 | 담는 것 | 지우는 때 |
 | --- | --- | --- |
 | `queue/launch-wait.json` | 저장소의 worker 띄우기 대기 목록. 칸은 [worker 띄우기 대기 목록의 칸](#worker-띄우기-대기-목록의-칸)에 있다 | 상주 루프가 결과를 알린 뒤 뺀다. 대기 중이거나 결과 알림만 남은 항목은 `orch worker wait-drop <id>` 로 뺀다 |
-| `store/workers/cloud-sessions.json` | 클라우드 세션에서 도는 작업과 끝난 작업. 작업마다 상태, 지시서, 브랜치, 요청한 모델과 실제 모델, 시각(시작, PR 열림, 끝남), 세션 주소, PR 번호, 보낸 알림을 담는다. 시작 확인에는 선택 칸 네 개를 쓴다. `startSignal` 은 첫 지시로 브랜치를 push 하게 했다는 표시, `startSeenAt` 은 원격에서 그 브랜치를 처음 본 시각, `retry` 는 글을 다시 보낸 횟수(`count`), 마지막 시각(`at`), 결과(`result`), `branchCheckedAt` 은 다시 시도를 다 쓴 작업의 브랜치를 마지막으로 fetch 한 시각이다. 실패한 fetch 도 적는다. `startSignal` 이 없는 옛 기록은 시작을 확인하지 않는다. 형식과 상태는 `skills/orch/scripts/lib/cloud/records.ts` 가 소유하고 다른 모듈은 직접 쓰지 않는다. 세션 주소가 있어 공개하는 글에 옮기지 않는다 | 지우지 않는다. 끝나지 않은 작업은 `orch worker cloud-done --id <id>` 로 끝낸다 |
-
-`cloud-sessions.json` 의 선택 칸 `prBy` 는 PR 을 이 작업의 것으로 본 근거다. `mark` 는 본문의 작업 표시, `address` 는 세션 주소, `branch` 는 그 밖(브랜치 이름과 만든 시각)이고, 칸이 없는 옛 기록은 다음 틱에 채운다. `branch` 인 기록의 PR 번호는 자기 표시나 세션 주소가 있는 PR 이 나타나면 바뀔 수 있다. 번호를 바꾼 뒤 보드를 맞추는 데 선택 칸 두 개를 쓴다.
-
-- `boardPr`: 이 작업의 PR 로 보드에 자동으로 적은 번호. 클라우드 PR 찾기나 보드 동기화가 적는다. 보드 동기화는 PR 을 찾기 전에도 적는다. 적기 전부터 보드에 있던 번호는 사람이 적었을 수 있어 두지 않는다. `oldPr` 가 있는 동안에는 바꾸지 않는다. `oldPr` 를 지울 때 새 번호를 자동으로 적었으면 새 번호를 적고, 아니면 지운다.
-- `oldPr`: 번호를 바꾸기 전의 PR 번호와 브랜치(`number`, `branch`). PR 을 처음 찾았는데 보드 동기화가 먼저 적은 번호가 다르면 그 번호도 여기에 적는다. 보드에서 옛 번호를 바꿨거나, 두기로 하고 알렸거나, 보드 일을 그만두면 지운다. 메인이 끝낸 기록에는 남기지 않는다.
-
-`cloud-sessions.json` 에서 도는 세션에 보내는 지시는 아래 선택 칸을 쓴다. 보낸 글의 본문은 담지 않는다.
-
-- `account`: 세션을 시작한 Orca 계정의 id. 없으면 옛 기록이다
-- `order`: 마지막으로 보낸 지시의 종류, 시각, 결과
-- `problems`: 문제의 종류(`ci`, `conflict`, `review`)마다 보낸 HEAD, 횟수, 결과. 리뷰는 보낸 스레드(`threads`)와 스레드마다 보낸 시각(`sentAt`), 작성자의 권한을 읽지 못해 넣지 못한 스레드(`unread`)도 적는다. 풀린 것을 보면 지운다
-- `passes`: 세션이 고칠 것이 없다고 본 HEAD 와 이유. `unread` 는 리뷰 작성자의 권한을 읽지 못한 이유이고, 있으면 10분 뒤에 다시 읽는다
-- `branchHead`: 원격 브랜치의 마지막 커밋과 그것을 처음 본 시각
-- `answered`: 보낸 뒤 PR 작성자가 답글을 달아 다시 보내지 않는 리뷰 스레드의 id
-- `branchCheckedAt`: 시작을 확인한 뒤 PR 을 기다리는 작업에도 브랜치를 마지막으로 fetch 한 시각을 적는다
-- `openCheckedAt`: 담당 저장소에서 충돌과 리뷰를 마지막으로 본 시각. 브랜치 이름만으로 찾은 PR 이 닫혀 끝난 기록에는 자기 PR 을 찾으려고 열린 PR 목록을 마지막으로 읽은 시각을 적는다
 
 ### worker 띄우기 대기 목록의 칸
 
-`queue/launch-wait.json` 의 인자와 등록 순서, 알림 결과는 [worker 대기 목록 설계](features/orch/machine-load/design.md#worker-대기-목록pr2) 를 따른다. 클라우드 칸 `cloud`, `cloudPending`, `cloudFirst`, `cloudBlocked`, `cloudReturned` 는 `skills/orch/scripts/lib/launch/launch-queue.ts` 머리 주석이 소유한다.
+`queue/launch-wait.json` 의 인자와 등록 순서, 알림 결과는 [worker 대기 목록 설계](features/orch/machine-load/design.md#worker-대기-목록pr2) 를 따른다. 클라우드 칸의 타입은 [`launch-wait-row.ts`](../skills/orch/scripts/lib/launch/launch-wait-row.ts) 가, 뜻은 [`launch-queue.ts`](../skills/orch/scripts/lib/launch/launch-queue.ts) 의 머리 주석이, 보드에 올린 일을 적는 칸은 [`wait-board.schema.ts`](../skills/orch/scripts/lib/cloud/wait-board.schema.ts) 가 정의한다.
 
 분배와 검증이 읽는 칸:
 
@@ -413,9 +403,7 @@ worker 와 코디네이터가 사용자에게 묻는 결정 질문의 본문 형
 저장소가 아니라 이 머신의 orch 상태다. 루트는 `ORCH_MACHINE_DIR`, 없으면 `~/.cache/orch` 다(`skills/orch/scripts/lib/machine/machine.ts`).
 터미널 handle 과 메시지 id 는 Orca 전체에서 하나라 저장소마다 나누지 않는다. 지워지면 예전 동작으로 돌아갈 뿐인 값만 둔다.
 
-| 경로 | 담는 것 | 지우는 때 |
-| --- | --- | --- |
-| `cloud/` | 클라우드 세션 시작에 쓰는 파일. 셀 작업이 있는 orch 루트마다 한 파일인 `active/`, 시작 잠금 `launch.lock`, 시작용 저장소 복사본 `repos/`, 시작 스크립트에 넘기는 작업 파일 `jobs/`, 클라우드용 계정의 한도를 마지막으로 읽은 값 `limits.json`(계정 id `accountId`, 읽은 시각의 밀리초 값 `readAt`, 창마다 사용률과 초기화 시각을 담은 `windows`. 메일과 토큰은 적지 않는다). 규칙은 `skills/orch/scripts/lib/cloud/gate.ts`, `start.ts`, `limit-memory.ts` 가 소유한다 | `active/` 의 파일은 셀 작업이 없으면 루프가 지우고, `jobs/` 의 파일은 시작 스크립트가 읽고 지운다. `limits.json` 은 Orca 가 더 새로운 값을 줄 때마다 바뀌고, 지우면 Orca 가 그 계정의 값을 다시 줄 때까지 기억한 값 없이 판단한다. 폴더를 지우면 루프가 다시 적을 때까지 맥 전체의 수가 적게 세어지고, `orch worker cloud-setup` 을 다시 해야 한다 |
+파일마다의 형식과 지우는 때는 [머신 폴더 목차](#cacheorch-머신-폴더)의 schema 파일이 정의한다.
 
 루프 알림은 Orca 의 Run 메일함이 소유한다. `source: orch-loop`, `kind`, `pr` payload 로 구분한다. 종류는 알림을 내는 `skills/orch/scripts/loop/steps/` 의 단계 파일과 `loop/lifecycle.ts`, `loop/model-watch.ts` 가, 전송 실패 처리는 `lib/coordinator/notice-transport.ts` 가 소유한다.
 루프가 이미 처리한 완료 보고와 알린 질문의 기록은 [`notices/` 목차](#notices-이미-알린-것의-표시)의 schema 파일이 정의한다. PR 없는 작업은 띄우기 기록의 `completion: "none"` 으로 구분한다.
