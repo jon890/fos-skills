@@ -9,6 +9,8 @@ import { appendFileSync, chmodSync, existsSync, mkdirSync, readFileSync, realpat
 import { dirname, join } from "node:path"
 import { beforeEach, describe, test } from "node:test"
 import { recordHistory as recordHistoryImpl } from "../lib/launch/launch-history.ts"
+import { launchWaits, REPLAY_ID } from "../lib/launch/launch-queue.ts"
+import { readRetry } from "../lib/launch/launch-retry.ts"
 import { claudeProfile, codexUsage, CREATOR } from "../../tests/fixtures/usage-limits.ts"
 import {
   CLAUDE,
@@ -31,6 +33,7 @@ import {
   withWorldGit,
 } from "../../tests/helpers/launch-worker-world.ts"
 import type { Launch } from "../../tests/helpers/launch-worker-world.ts"
+import { test as lockTest } from "../../tests/helpers/lock-test.ts"
 import { MemoryGitHub } from "../../tests/fixtures/github-memory-model.ts"
 import { withGitHub } from "../lib/github/port.ts"
 import { reviewTarget } from "./launch-worker.ts"
@@ -562,6 +565,86 @@ describe("리뷰 worker 준비", () => {
     assert.equal(r.code, 0, both(r))
     assert.doesNotMatch(r.stdout, /REVIEW-/)
     assert.equal(git("-C", reviewWt, "branch", "--show-current"), "review/pr-5")
+  })
+
+  // 고른 Git 명령만 끼어들어 답을 바꾼다. null 이면 본래 가짜가 답한다
+  function gitReply(reply: (args: string[], opts: Parameters<typeof gitCommand>[1]) => ReturnType<typeof result> | null): void {
+    command("git", (argv, opts) => reply(argv.slice(1), opts) ?? gitCommand(argv.slice(1), opts))
+  }
+  const verifyFetch = (args: string[]) => args.includes("fetch") && args.some((word) => word.includes(":refs/orch/verify/"))
+  const notStarted = (r: Launch) => {
+    assert.equal(r.code, 1, both(r))
+    assert.match(r.stderr, new RegExp(`^워크트리는 남아 있다: ${reviewWt}$`, "m"))
+    assert.deepEqual(lines("orca orchestration worker-start"), [])
+    assert.equal(git("-C", proj, "for-each-ref", "refs/orch/"), "")
+  }
+
+  test("검증 대상 브랜치를 받지 못하면 띄우지 않고 1 이며 임시 ref 를 남기지 않는다", async () => {
+    verifySpec("`feat/impl`")
+    gitReply((args) => (verifyFetch(args) ? result(128, "", "fatal: couldn't find remote ref\n") : null))
+    const r = await launchReview()
+    notStarted(r)
+    assert.match(r.stderr, /검증 대상 브랜치를 받지 못했다\(feat\/impl\): fatal: couldn't find remote ref/)
+    assert.doesNotMatch(r.stdout, /VERIFY-CHECKOUT/)
+  })
+
+  lockTest("대기열이 다시 부른 검증에서 대상 브랜치를 받다 끊기면 만든 워크트리로 다시 시도할 원인을 남긴다", async () => {
+    verifySpec("`feat/impl`")
+    env.ORCH_CAPACITY_FORCE = "memory"
+    assert.match((await launchReview()).stdout, /^LAUNCH-QUEUED /m)
+    env.ORCH_CAPACITY_FORCE = "open"
+    gitReply((args) => (verifyFetch(args) ? result(128, "", "fatal: unable to access: Could not resolve host: github.com\n") : null))
+    env[REPLAY_ID] = withWorldGit(() => launchWaits(proj))[0].id
+    const r = await launchReview()
+    delete env[REPLAY_ID]
+    notStarted(r)
+    const retry = readRetry(r.stderr)
+    assert.match(retry?.reason ?? "", /Could not resolve host/)
+    assert.equal(retry?.worktree, reviewWt)
+  })
+
+  test("등록한 뒤 검증 대상 브랜치가 다른 커밋으로 바뀌어 적은 커밋이 없으면 옮기지 않고 1 이다", async () => {
+    verifySpec(`\`feat/impl\` ${prHead}`)
+    gitReply((args) => {
+      if (verifyFetch(args)) git("-C", proj, "push", "-q", "--force", "origin", "origin/main:refs/heads/feat/impl")
+      return null
+    })
+    const r = await launchReview()
+    notStarted(r)
+    assert.match(r.stderr, new RegExp(`검증 대상 커밋 ${prHead} 이 feat/impl 에 없다`))
+    assert.equal(git("-C", reviewWt, "branch", "--show-current"), "review/pr-5")
+  })
+
+  test("다시 띄우는 사이 PR head 가 움직였으면 앞 head 에 놓인 워크트리를 새 head 로 옮긴다", async () => {
+    reviewSpec(5)
+    assert.equal((await launchReview()).code, 0)
+    git("-C", proj, "checkout", "-q", "--detach", prHead)
+    git("-C", proj, "commit", "-q", "--allow-empty", "-m", "pr 5 고침")
+    const moved = git("-C", proj, "rev-parse", "HEAD")
+    git("-C", proj, "push", "-q", "origin", "HEAD:refs/pull/5/head")
+    state({ next_ids: ["ctx_2"], dispatches: { ctx_2: shown("input_accepted") } })
+    const r = await launch(["--repo", proj, "--task", "task_1", "--", ...CLAUDE])
+    assert.equal(r.code, 0, both(r))
+    assert.match(r.stdout, new RegExp(`^REVIEW-CHECKOUT #5 ${moved}$`, "m"))
+    assert.equal(git("-C", reviewWt, "rev-parse", "HEAD"), moved)
+  })
+
+  test("리뷰 워크트리의 변경을 조회하지 못하면 변경이 없다고 보지 않고 옮기지 않는다", async () => {
+    reviewSpec(5)
+    gitReply((args) => (args.includes("status") && args.includes(reviewWt) ? result(128, "", "fatal: index file corrupt\n") : null))
+    const r = await launchReview()
+    notStarted(r)
+    assert.match(r.stderr, /커밋 안 된 변경이 있어 PR head 로 옮기지 않는다/)
+    assert.equal(git("-C", reviewWt, "branch", "--show-current"), "review/pr-5")
+  })
+
+  test("PR head 를 꺼내지 못하면 기준 브랜치의 내용으로 리뷰를 띄우지 않는다", async () => {
+    reviewSpec(5)
+    gitReply((args) => (args.includes("checkout") && args.includes(prHead) ? result(1, "", "error: unable to write file\n") : null))
+    const r = await launchReview()
+    notStarted(r)
+    assert.match(r.stderr, /리뷰 PR head 를 꺼내지 못했다\(#5\): error: unable to write file/)
+    assert.doesNotMatch(r.stdout, /REVIEW-CHECKOUT/)
   })
 })
 
