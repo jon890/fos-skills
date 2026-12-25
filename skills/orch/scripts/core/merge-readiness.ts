@@ -404,7 +404,7 @@ function reviewSkipped(ctx: Ctx): { author: string; checks: string[] } | null {
 }
 
 // 영수증이 확인한 커밋이 heads 가운데 하나인가. 댓글 영수증의 커밋은 짧은 번호일 수 있다
-function reviewsAny(note: ReviewNote, heads: readonly string[]): boolean {
+export function reviewsAny(note: ReviewNote, heads: readonly string[]): boolean {
   const commit = (note.commit ?? "").toLowerCase()
   return commit.length >= 7 && heads.some((head) => head.toLowerCase().startsWith(commit))
 }

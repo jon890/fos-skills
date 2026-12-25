@@ -1180,6 +1180,44 @@ describe("orch queue gate", () => {
       assert.match(q.stdout, /1 MERGED/)
     })
 
+    // 건너뛴 리뷰로 통과하던 버전 봇 PR 이다. 봇 커밋(OLD)을 확인한 깨끗한 영수증이 있고 그 위에 worker 커밋(HEAD)이 올라왔다
+    const OLD = "b".repeat(40)
+    const mixedPr = (t: TestContext, c: Ctx, botReview: Json) => {
+      const review = { review_checks: ["claude-review"], skip_authors: ["version-bot"], trusted_bots: [{ ...BOT_SETTING, request_comment: "@example review" }] }
+      writeFileSync(join(c.tmp, ".orch", "config.json"), JSON.stringify({ queue: { auto_review: review } }))
+      const row = (sha: string, account: Json, parent: string) => ({ sha, author: account, committer: account, parents: [{ sha: parent }] })
+      answerCommits(t, () => [[row(OLD, { login: "version-bot[bot]", type: "Bot" }, "0".repeat(40)), row(HEAD, { login: "worker", type: "User" }, OLD)]])
+      const checks = [
+        { name: "ci", status: "COMPLETED", conclusion: "SUCCESS" },
+        { name: "claude-review", status: "COMPLETED", conclusion: "SKIPPED" },
+      ]
+      return { "1": pr({ author: { login: "app/version-bot", is_bot: true }, statusCheckRollup: checks, reviews: [], comments: [], bot_review: { author: VERSION_BOT, ...botReview } }) }
+    }
+
+    for (const [name, commits] of [
+      ["앞 커밋에", [OLD, HEAD]],
+      ["force-push 로 빠진 커밋에", [HEAD]],
+    ] as const) {
+      test(`${name} 깨끗한 봇 영수증이 있어도 그 뒤 worker 커밋의 리뷰를 한 번 요청하고 기다린다`, async (t) => {
+        const c = setup(t)
+        const q = await queue(c, mixedPr(t, c, { comments: [receipt(OLD)], commits: [...commits] }), 0, ["--review-timeout", "2"])
+        assert.equal(q.code, 1, both(q))
+        assert.match(q.stdout, /BOT-REVIEW-REQUEST #1 aaaaaaaa/)
+        assert.match(q.stdout, /REVIEW-WAIT 1 /)
+        assert.equal(posts(c), 1)
+        assert.deepEqual(mergedLines(readFileSync(c.env.FAKE_LOG!, "utf8")), [])
+      })
+    }
+
+    test("요청한 뒤 worker 커밋까지 확인한 영수증이 오면 머지한다", async (t) => {
+      const c = setup(t)
+      const set = { comments: [receipt(OLD), { author: null, body: requestBody }, receipt(HEAD)] }
+      const q = await queue(c, mixedPr(t, c, { comments: [receipt(OLD)], commits: [OLD, HEAD], appear: { left: 8, set } }), 0)
+      assert.equal(q.code, 0, both(q))
+      assert.match(q.stdout, /BOT-REVIEW-REQUEST #1 aaaaaaaa/)
+      assert.match(q.stdout, /1 MERGED/)
+    })
+
     test("사람이 연 PR 에는 머지 큐가 요청을 달지 않고 영수증 없음으로 멈춘다", async (t) => {
       const c = setup(t)
       trusted(c)
