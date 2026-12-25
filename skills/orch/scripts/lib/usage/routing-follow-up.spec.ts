@@ -23,6 +23,12 @@ test("원 머지 직후부터 14일 경계까지 명시한 수정과 되돌림�
   assert.equal(followsUp({ ...original, repo: "o/other" }, target, candidate), false)
 })
 
+test("번호 뒤에 글자가 이어진 16진 id 는 PR 번호로 읽지 않고, 조사가 붙은 번호는 읽는다", () => {
+  const says = (title: string, pr = 49) => followsUp({ ...original, pr }, target, { pr: 60, merged: cutoff, title, body: "" })
+  for (const title of ["Fix color #49dfc2f9", "Fix color #49DFC2", "Fix regression from o/r#49dfc2f9", "Fix regression from #490"]) assert.equal(says(title), false, title)
+  for (const title of ["#49를 되돌림", "#49의 버그 수정", "Fix regression from #49.", "Fix regression from o/r#49", "Fix #49dfc2f9 color from #49"]) assert.equal(says(title), true, title)
+})
+
 test("빈 목록을 다 읽고 관찰 기간이 지나야 수정 없음으로 확정한다", () => {
   const gh = new MemoryGitHub()
   gh.state.repo.url = "https://github.com/o/r"
