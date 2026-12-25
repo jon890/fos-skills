@@ -1202,13 +1202,13 @@ test("미리보기가 담은 본문은 이름이 달라도 복사하고, 그 본
     f.clean()
   }
 })
-test("스펙 카드는 옆의 설계 문서와 스펙이 링크한 문서만 함께 복사한다", async () => {
+test("임시 폴더의 Markdown 미리보기는 링크한 옆 문서만 함께 복사한다", async () => {
   const f = fixture()
   try {
-    const s = crowded(f, { "spec.md": "# 데모\n\n[근거](evidence.md#실측)를 본다. `notes.md` 는 이름만 적었다\n", "design.md": "# 설계", "evidence.md": "# 근거", "notes.md": "메모" })
-    const added = await s.add("spec.md", "spec")
+    const s = crowded(f, { "plan.md": "# 데모\n\n[근거](evidence.md#실측)를 본다. `notes.md` 는 이름만 적었다\n", "evidence.md": "# 근거", "notes.md": "메모" })
+    const added = await s.add("plan.md", "spec")
     assert.equal(added.code, 0, added.err)
-    assert.deepEqual(s.bodies(), ["design.md", "evidence.md", "spec.md"])
+    assert.deepEqual(s.bodies(), ["evidence.md", "plan.md"])
   } finally {
     f.clean()
   }
@@ -1239,13 +1239,45 @@ test("--body 로 옆의 .md 가 아닌 것을 주면 카드를 올리지 않고 
     const s = crowded(f, { "approval.html": marked("<p>글</p>"), "note.txt": "글" })
     mkdirSync(join(s.dir, "sub"))
     writeFileSync(join(s.dir, "sub/inner.md"), "하위")
-    for (const body of ["missing.md", "note.txt", "sub/inner.md"]) {
+    mkdirSync(join(s.dir, "folder.md"))
+    writeFileSync(join(s.dir, "big.md"), "x".repeat(BODY_COPY_MAX_BYTES + 1))
+    symlinkSync(join(s.dir, "sub/inner.md"), join(s.dir, "link.md"))
+    for (const body of ["missing.md", "note.txt", "sub/inner.md", "folder.md", "big.md", "link.md"]) {
       const result = await s.add("approval.html", "post", ["--body", join(s.dir, body)])
       assert.equal(result.code, 2, body)
       assert.ok(result.err.includes(join(s.dir, body)), result.err)
     }
     assert.equal((await f.run(["add", "a", "--title", "제목", "--kind", "command", "--command", "ls", "--body", "a.md", "--run", "R"])).code, 2)
     assert.ok(!existsSync(f.file))
+  } finally {
+    f.clean()
+  }
+})
+test("링크를 거친 경로로 준 --body 도 같은 폴더의 본문으로 받는다", async () => {
+  const f = fixture()
+  try {
+    const s = crowded(f, { "approval.html": marked("<p>글</p>"), "a.md": "글" })
+    const alias = join(f.root, "alias")
+    symlinkSync(s.dir, alias)
+    const added = await s.add("approval.html", "post", ["--body", join(alias, "a.md")])
+    assert.equal(added.code, 0, added.err)
+    assert.deepEqual(s.bodies(), ["a.md"])
+  } finally {
+    f.clean()
+  }
+})
+test("--keep-open 으로 올린 카드는 본문을 복사시키는 옵션을 따로 안내하고, 열린 카드를 그대로 두면 복사하지 않았다고 알린다", async () => {
+  const f = fixture()
+  try {
+    const s = crowded(f, { "approval.html": marked("<p>글</p>"), "a.md": "글" })
+    const args = ["add", "cab", "--title", "제목", "--kind", "post", "--preview", join(s.dir, "approval.html"), "--run", "R"]
+    const first = await f.run([...args, "--keep-open"])
+    assert.match(first.err, /--keep-open 대신 --replace 와 --body <파일> 을 더해/)
+    const kept = await f.run([...args, "--keep-open", "--body", join(s.dir, "a.md")])
+    assert.match(kept.out, /kept$/)
+    assert.match(kept.err, /복사하지 않았다.*--keep-open 대신 --replace/)
+    assert.equal((await f.run([...args, "--replace", "--body", join(s.dir, "a.md")])).code, 0)
+    assert.deepEqual(s.bodies(), ["a.md"])
   } finally {
     f.clean()
   }

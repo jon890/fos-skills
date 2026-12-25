@@ -160,6 +160,14 @@ describe("메인 세션이 쓴 스펙", () => {
     assert.equal(readFileSync(f.spec, "utf8"), specText({ second: true }), "훅은 스펙 파일을 고치지 않는다")
   })
 
+  test("훅이 올린 카드에는 스펙이 링크하지 않은 옆 문서도 함께 복사한다", async () => {
+    const f = reviewed()
+    writeFileSync(join(dirname(f.spec), "technical-design.md"), "# 설계")
+    await f.stop()
+    assert.ok(!readFileSync(f.spec, "utf8").includes("technical-design.md"))
+    assert.equal(readFileSync(join(dirname(f.cards()[0].preview!.path), "technical-design.md"), "utf8"), "# 설계")
+  })
+
   test("스펙 확인을 묻는 구조화 질문 직전에는 올리고, 검토 뒤 더 묻는 인터뷰 질문 앞에서는 올리지 않는다", async () => {
     const f = reviewed()
     const before = (question: string) => f.stop({}, { hook_event_name: "PreToolUse", tool_name: "AskUserQuestion", tool_input: { questions: [{ question }] } })

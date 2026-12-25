@@ -34,13 +34,18 @@ test("preview 와 body 의 짝, 확장자만 다른 이름을 본문으로 본�
     ["pr-preview-login.html", "pr-body-login.md"],
     ["reply.html", "reply.md"],
     ["reply-preview.html", "reply.md"],
-    ["spec.md", "design.md"],
     ["답글.html".normalize("NFC"), "답글.md".normalize("NFD")],
   ])
     assert.ok(relation(preview).named(body), `${preview} ${body}`)
   assert.ok(!relation("preview.html").named("body.2.md"))
   assert.ok(!relation("approval.html").named("body.md"))
-  assert.ok(!relation("plan.md").named("design.md"))
+  assert.ok(!relation("spec.md").named("design.md"))
+})
+test("기능 폴더의 스펙은 링크하지 않은 옆 문서도 본문으로 본다", () => {
+  const at = (dir: string, name: string) => bodyRelation({ dir, name, text: "# 스펙" }).named("technical-design.md")
+  assert.ok(at("/r/docs/features/board/x", "spec.md"))
+  assert.ok(!at("/r/docs/features/board/x", "flow.md"))
+  assert.ok(!at("/r/docs", "spec.md"))
 })
 test("링크한 문서만 관계로 보고, 이름만 적었거나 다른 폴더를 가리키는 것은 보지 않는다", () => {
   const text = ["[가](a.md) [나](./b.md#절 '제목') [다](<c d.md>)", "[라]: e.md", `[마](${encodeURIComponent("설계")}.md)`, "`f.md` 와 g.md", "[바](../h.md) [사](https://example.com/i.md)"].join("\n")
