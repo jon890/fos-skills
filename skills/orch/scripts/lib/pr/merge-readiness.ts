@@ -911,6 +911,29 @@ async function readFact(name: FactName, c: ReadContext): Promise<Fact<unknown>> 
   return reader ? await reader(c) : fail(`${name} 를 읽는 방법이 없다`)
 }
 
+// 건너뛴 리뷰로 통과할 봇 PR 에 다른 커밋이 섞였으면 리뷰로 인정하는 커밋이다. 그 밖의 커밋을 확인한 영수증은 없는 것으로 본다. 아니면 undefined 다
+export function acceptedHeads(snapshot: ReadinessSnapshot | undefined): string[] | undefined {
+  const foreign = snapshot?.facts.foreignCommits
+  return foreign?.ok ? foreign.value?.heads : undefined
+}
+
+// checkReadiness 의 review 조건과 같은 판단으로 acceptedHeads 만 구한다. 다른 값이 필요해지면 멈춘다. 여기서 읽는 값은 모두 바로 답한다(Promise 가 아니다)
+export function readAcceptedHeads(target: PrTarget): { ok: true; heads: string[] | undefined } | { ok: false; error: string } {
+  const read: ReadOptions = {}
+  const policy = readinessPolicy(target.repo, read)
+  const ask: ReadinessAsk = { scope: "light", only: ["review"], stopAtFirst: true }
+  const snapshot: ReadinessSnapshot = { pr: { ...target, repository: `${target.host}/${target.slug}`.toLowerCase() }, facts: {} }
+  const c: ReadContext = { target, ask, read, policy, snapshot }
+  for (;;) {
+    const { need } = judgeReadiness(snapshot, policy, ask)
+    const name = (["reviewRollup", "author", "foreignCommits"] as const).find((one) => need.includes(one))
+    if (name === undefined) return { ok: true, heads: acceptedHeads(snapshot) }
+    const fact = READERS[name](c) as Fact<unknown>
+    if (!fact.ok) return { ok: false, error: fact.error }
+    ;(snapshot.facts as Record<string, Fact<unknown>>)[name] = fact
+  }
+}
+
 // PR 하나가 질문(ask)의 범위에서 막히는 이유를 모두 돌려준다. 판단은 core 의 judgeReadiness 가 한다
 export async function checkReadiness(target: PrTarget, ask: ReadinessAsk, read: ReadOptions = {}): Promise<Readiness> {
   const policy = readinessPolicy(target.repo, read)
