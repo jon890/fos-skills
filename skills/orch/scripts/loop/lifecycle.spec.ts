@@ -13,7 +13,7 @@ import { setTimeout as sleep } from "node:timers/promises"
 import { tempDir } from "../../../../modules/testkit/temp.ts"
 import { fakePs } from "../../tests/helpers/fake-ps.ts"
 import { chain, fakeOrca, loopCall } from "../../tests/helpers/loop-inproc.ts"
-import { alive, config, events, logText, loop, loopState, once, orca, orchFile, orcaCalls, repo as harnessRepo, useLoopHarness, world, write } from "../../tests/helpers/loop-harness.ts"
+import { alive, config, env, events, logText, loop, loopState, once, orca, orchFile, orcaCalls, repo as harnessRepo, sessions, useLoopHarness, world, write } from "../../tests/helpers/loop-harness.ts"
 import type { Json } from "../../tests/helpers/loop-harness.ts"
 import { repoGit } from "../../tests/helpers/repo-git.ts"
 import { withPidTable } from "../lib/process.ts"
@@ -486,7 +486,29 @@ describe("멈추기", () => {
     const r = await loop(["--stop"])
     assert.equal(r.code, 0, r.stdout + r.stderr)
     assert.equal(r.stdout.trim(), "LOOP-NOT-RUNNING")
-    assert.deepEqual(world.signals(pid), [])
+    assert.deepEqual([world.signals(pid), registered("r2")], [[], true])
+  })
+
+  test("--start 가 띄운 자식이 잠금을 쥐기 전에 --run 없는 --stop 을 불러도 함께 등록된 Run 이 빠지지 않고 새 루프가 모두 맡는다", async () => {
+    config({ pipeline: { tick_sec: 3600 } })
+    orca(alive("r1", "r2"))
+    register("r1")
+    register("r2")
+    world.holdStart()
+    let stopped = -1
+    let left: boolean[] = []
+    const started = await sessions(async (session) => {
+      const starting = session(["--run", "r1", "--start"], { FAKE_ORCA_CALLER: "r1" })
+      while (world.spawnedEnv.length === 0) await sleep(10)
+      stopped = await session(["--stop"])
+      left = ["r1", "r2"].map(registered)
+      world.releaseStart()
+      assert.equal(await starting, 0)
+    })
+    assert.equal(stopped, 0, started.stdout + started.stderr)
+    assert.match(started.stdout, /^LOOP-NOT-RUNNING$/m)
+    assert.deepEqual(left, [true, true])
+    assert.deepEqual(loopState()?.runs, ["r2", "r1"])
   })
 
   test("루프가 죽었는데 다른 Run 의 등록이 남아 있으면 --stop --run 은 죽은 pid 대신 - 를 적는다", async () => {
@@ -498,6 +520,29 @@ describe("멈추기", () => {
     assert.equal(r.stdout.trim(), "LOOP-LEFT - run=r1 runs=r2")
     assert.deepEqual(["r1", "r2"].map(registered), [false, true])
   })
+
+  for (const [title, joins] of [
+    ["부른 세션의 Run 을 조회하는", "run-current"],
+    ["신호를 보낼 루프를 찾는", "ps"],
+  ] as const)
+    test(`--stop --all 이 ${title} 사이 다른 Run 이 등록하면 그 등록을 지우지도 루프를 멈추지도 않는다`, async () => {
+      const pid = world.loopProcess()
+      runningLoop(pid, { runs: ["r1"], run: "r1" })
+      register("r1")
+      const r = await world.host(() =>
+        loopCall(["--repo", harnessRepo, "--stop", "--all"], {
+          env,
+          runner: (argv, opts, refuse) => {
+            if (argv.includes(joins)) register("r2")
+            if (argv.includes("run-current")) return { code: 0, stdout: JSON.stringify({ ok: true, result: { run: { id: "r1" } } }), stderr: "", timedOut: false }
+            return argv[0] === "ps" ? world.ps(argv.slice(1)) : repoGit(refuse)(argv, opts)
+          },
+        }),
+      )
+      assert.equal(r.code, 0, r.stdout + r.stderr)
+      assert.equal(r.stdout.trim(), `LOOP-LEFT ${pid} run=r1 runs=r2`)
+      assert.deepEqual([world.signals(pid), registered("r1"), registered("r2")], [[], false, true])
+    })
 
   test("죽은 앞 루프의 기록이 남은 채 새 루프가 뜨는 중이면 멈추지 않았다는 줄에 죽은 pid 가 아니라 새 루프의 pid 를 낸다", async () => {
     const pid = world.loopProcess()

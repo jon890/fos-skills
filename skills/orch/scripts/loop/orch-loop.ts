@@ -54,13 +54,15 @@
 //                    옛 알림 파일은 --stop 에서 건드리지 않고 cleanup/legacy-notices.ts 가 전달한 뒤 휴지통으로 옮긴다.
 //                    --run 이 없고 finish.run 도 없으면 등록된 Run 이 하나라도 있을 때 멈추지 않고 LOOP-STOP-SHARED <pid> runs=<목록> 와 1 이다.
 //                    등록이 하나여도 다른 세션의 Run 일 수 있어, 다른 세션의 루프를 끊지 않으려는 것이다. --all 을 주면 모두 지우고 멈춘다.
+//                    등록은 있는데 도는 루프가 없으면 등록을 남기고 LOOP-NOT-RUNNING 과 0 이다. 막 띄운 루프가 아직 잠금을 쥐지 않았을 수 있다.
 //                    Run 대조: --run 의 Run 이 등록돼 있거나 --all 의 등록이 하나라도 있으면,
 //                    부른 세션의 Run(lib/coordinator/main-guard.ts 의 callerRun, run-current)이 그 Run 들과 모두 같을 때만 멈춘다.
 //                    다르거나 세션이 Run 에 묶이지 않았거나 읽지 못하면 등록도 지우지 않고 LOOP-STOP-FOREIGN <pid> runs=<목록> caller=<Run, - 또는 unknown>,
 //                    LOOP-STOP-NOTIFY <그 Run 의 코디네이터에게 알리는 명령(lib/coordinator/run-guidance.ts 의 ownerNotice)> 과 `안내: …` 한 줄, 5 다.
 //                    다른 세션이 doctor 안내를 복사해 --all 로 남의 루프를 멈추고 등록까지 지운 일이 있었다(2026-11-27).
 //                    --force 를 주면 대조하지 않는다. 사람이 일부러 멈출 때만 쓴다. 등록이 하나도 없는 루프는 대조하지 않고 멈춘다.
-//                    등록을 뺀 뒤 신호를 보내기 직전에 다른 세션이 합류했으면 멈추지 않고 LOOP-LEFT <pid> run=<Run id> runs=<목록> 와 0 이다.
+//                    등록을 뺀 뒤 신호를 보내기 직전에 등록을 다시 본다(--all 도 같고 --force 를 준 --all 은 보지 않는다).
+//                    다른 세션이 합류했으면 멈추지 않고 LOOP-LEFT <pid> run=<Run id> runs=<목록> 와 0 이다.
 //                    남은 Run 이 없으면 아래처럼 루프 프로세스를 멈춘다.
 //                    loop.json 의 pid 에 TERM 을 보내고 20초까지 끝나기를 기다린다. LOOP-STOPPED <pid> 와 0,
 //                    루프가 없으면 LOOP-NOT-RUNNING 과 0, 20초 뒤에도 살아 있으면 LOOP-STOP-TIMEOUT <pid> 와 1.
