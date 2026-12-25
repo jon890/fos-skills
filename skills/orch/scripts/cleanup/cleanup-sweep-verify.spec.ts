@@ -107,6 +107,28 @@ describe("기록한 검증 워크트리", () => {
     lacks(out, `옛 검증 워크트리 ${path}`)
   })
 
+  test("같은 경로를 쓰는 worker 가 살아 있으면 6시간이 지났어도 지우지 않는다", async () => {
+    const path = verifyWorktree("busy", VERIFY_TTL_MS + HOUR)
+    fx.workers = [{ dispatchId: "ctx_live", dispatchStatus: "running", workerState: "ready", resource: { worktreeId: `x::${path}` } }]
+    fx.allWorkers = fx.workers
+    const out = await runSweep(["--run", "run_x", "--apply"])
+    exists(path, out)
+    has(out, "ctx_live")
+  })
+
+  test("만든 시각을 읽을 수 없거나 git 이 지우지 못하면 워크트리와 기록을 남긴다", async () => {
+    const undated = verifyWorktree("undated", VERIFY_TTL_MS + HOUR)
+    writeVerifyRecord(fx.repo, { ...readVerifyRecord(fx.repo, "undated")!, at: "모름" })
+    const stuck = verifyWorktree("stuck", VERIFY_TTL_MS + HOUR)
+    const run = fx.git.run
+    fx.git.run = (args, call) => (args.includes("remove") && args.includes(stuck) ? { code: 128, stdout: "", stderr: "fatal: 지우지 못한다\n", timedOut: false } : run(args, call))
+    const out = await runSweep(["--apply"])
+    exists(undated, out)
+    exists(stuck, out)
+    has(out, `남김 검증 워크트리 ${stuck} (기록 stuck): 삭제 실패: fatal: 지우지 못한다`)
+    assert.ok(readVerifyRecord(fx.repo, "stuck"), out)
+  })
+
   test("워크트리가 사라진 기록은 지운다", async () => {
     const path = verifyWorktree("vanished", HOUR)
     git("-C", fx.repo, "worktree", "remove", "--force", path)
@@ -502,6 +524,57 @@ describe("워크트리 자리에 남은 폴더", () => {
     const out = await runSweep(["--apply"])
     exists(path, out)
     has(out, `남김 ${path}: 워크트리 자리에 남은 폴더다. 살아 있는 dispatch 가 경로를 쓴다 (ctx_live)`)
+  })
+
+  test("그 폴더에 Orca 터미널이 있거나 worker 띄우기를 기다리면 산출물만 있어도 남긴다", async () => {
+    const path = residue("waited-residue", ["build/x"])
+    fx.terminals = [{ handle: "term_r", worktreePath: path }]
+    const open = await runSweep(["--apply"])
+    exists(path, open)
+    has(open, `남김 ${path}: 워크트리 자리에 남은 폴더다. Orca 터미널이 있다`)
+    fx.terminals = []
+    const waits = join(fx.repo, ".orch", "queue", "launch-wait.json")
+    mkdirSync(dirname(waits), { recursive: true })
+    writeFileSync(waits, JSON.stringify([{ id: "wait-1", command: "resume", spec: null, args: [], cwd: fx.repo, worktree: path, registeredAt: Date.now() }]))
+    const queued = await runSweep(["--apply"])
+    exists(path, queued)
+    has(queued, `남김 ${path}: 워크트리 자리에 남은 폴더다. worker 띄우기 대기 중 (wait-1)`)
+    writeFileSync(waits, "[")
+    const unread = await runSweep(["--apply"])
+    exists(path, unread)
+    has(unread, `남김 ${path}: 워크트리 자리에 남은 폴더다. 띄우기 대기 목록 조회 실패`)
+  })
+
+  test("그 자리에 띄운 worker 의 지시서가 살아 있거나 끝났는지 모르면 산출물만 있어도 남긴다", async () => {
+    const path = residue("launched-residue", ["build/x"])
+    const spec = join(fx.repo, ".orch", "specs", "spec-launched.md")
+    mkdirSync(dirname(spec), { recursive: true })
+    writeFileSync(spec, "# 작업\n")
+    const kept = async (reason: string) => {
+      const out = await runSweep(["--apply"])
+      exists(path, out)
+      has(out, `남김 ${path}: 워크트리 자리에 남은 폴더다. ${reason}`)
+    }
+    recordLaunch(fx.repo, { dispatch: "ctx_r", terminal: null, worktree: path, run: null, spec })
+    fx.tasks = [{ id: "task_r", status: "running", spec: `지시서 ${spec} 를 읽는다` }]
+    await kept("그 경로의 지시서를 살아 있는 dispatch 가 쓴다")
+    fx.tasksFail = true
+    await kept("살아 있는 지시서 목록을 읽지 못했다")
+    fx.tasksFail = false
+    fx.tasks = []
+    recordLaunch(fx.repo, { dispatch: "ctx_old", terminal: null, worktree: path, run: null })
+    await kept("지시서 없는 띄우기 기록이 있어 살아 있는 dispatch 인지 모른다")
+  })
+
+  test("git 등록이 사라졌어도 .git 이 남은 폴더는 남은 폴더로 보지 않고 검증 기록도 지우지 않는다", async () => {
+    const plain = residue("own-git", ["build/x"])
+    const recorded = cutOff("own-git-record", ["build/x"])
+    for (const path of [plain, recorded]) writeFileSync(join(path, ".git"), "gitdir: elsewhere\n")
+    const out = await runSweep(["--apply"])
+    exists(plain, out)
+    exists(recorded, out)
+    lacks(out, "남은 폴더 옮김")
+    assert.ok(readVerifyRecord(fx.repo, "own-git-record"), out)
   })
 
   // 검증 워크트리를 지우다 끊겨 .git 만 사라진 폴더. 실제 git 은 이런 등록을 worktree prune 으로 지운다. 기록은 남아 있다

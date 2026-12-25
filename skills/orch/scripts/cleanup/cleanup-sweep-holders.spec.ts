@@ -40,6 +40,28 @@ describe("Orca 가 worker 반납 뒤 띄운 빈 셸", () => {
     has(calls(), "orca terminal close --terminal term_shell")
   })
 
+  test("프로세스가 빠지기를 기다리는 사이 사용자가 넘겨받았으면 빈 셸 터미널을 닫지 않고 남긴다", async () => {
+    const path = releasedWorkerWithShell("feat-taken")
+    fx.runs = { run_x: fx.workers }
+    // 반납하고 셸이 뜬 뒤 그 터미널을 사용자가 쓰기 시작한다
+    let released = false
+    fx.answers.set(join(fx.bin, "orca"), (args) => {
+      const file = join(fx.tmp, "state.json")
+      if (args[1] === "worker-list" && released) {
+        const state = JSON.parse(readFileSync(file, "utf8"))
+        state.runs.run_x[0].agentTerminalHandle = "term_shell"
+        state.runs.run_x[0].resource = { worktreeId: `x::${path}`, terminalHandle: "term_shell", ownershipState: "user_owned" }
+        writeFileSync(file, JSON.stringify(state))
+      }
+      if (args[1] === "worker-release") released = true
+      return null
+    })
+    const out = await runSweep(["--run", "run_x", "--apply"])
+    has(out, `남김: 사용자 보유 터미널 (${path})`)
+    exists(path, out)
+    lacks(calls(), "terminal close")
+  })
+
   test("전체 worker 목록은 함께 쓰되 삭제 후보마다 끝난 Run 의 소유를 새로 읽는다", async () => {
     const paths = ["feat-once-a", "feat-once-b"].map((name) => {
       const path = worktree(name)

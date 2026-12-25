@@ -263,6 +263,67 @@ describe("리뷰 흔적", () => {
     assert.ok(branches().has("review/pr-73") && branches().has("review/pr-74"))
   })
 
+  test("리뷰와 검증 워크트리를 프로세스나 Orca 터미널이 쓰고 있으면 남긴다", async () => {
+    fx.prViews["81"] = { state: "MERGED", headRefOid: prHead(81) }
+    const review = reviewWorktree(81)
+    const verify = verifyWorktree("vd", join(specsDir(), "spec-verify-d.md"))
+    const kept = (out: string, reason: string) => {
+      has(out, `건너뜀 리뷰 워크트리 ${review} (#81): ${reason}`)
+      has(out, `건너뜀 검증 워크트리 ${verify} (spec-verify-d.md): ${reason}`)
+      assert.ok(existsSync(review) && existsSync(verify), out)
+    }
+    fx.held = [review, join(verify, "src")]
+    kept(await runSweep(["--apply"]), "그 경로를 쓰는 프로세스 1 개")
+    fx.held = []
+    fx.terminals = [review, verify].map((path, i) => ({ handle: `term_${i}`, worktreePath: path }))
+    kept(await runSweep(["--apply"]), "Orca 터미널이 있다")
+  })
+
+  test("띄우기 기록의 지시서가 리뷰나 검증 지시서가 아니면 저장소 안의 detached 워크트리를 남긴다", async () => {
+    const path = join(fx.repo, ".claude", "worktrees", "impl")
+    git("-C", fx.repo, "worktree", "add", "-q", "--detach", path, "origin/main")
+    const spec = join(specsDir(), "spec-impl.md")
+    writeFileSync(spec, "# 구현\n\nworker 역할: 구현\n브랜치: `impl`\n")
+    recordLaunch(fx.repo, { dispatch: "ctx_impl", terminal: null, worktree: path, run: null, spec })
+    const out = await runSweep(["--apply"])
+    has(out, `건너뜀 ${path}: 브랜치가 없다(detached)`)
+    assert.ok(existsSync(path), out)
+  })
+
+  test("살아 있는 지시서 목록을 읽지 못하면 리뷰와 검증 워크트리를 남긴다", async () => {
+    fx.prViews["82"] = { state: "MERGED", headRefOid: prHead(82) }
+    const review = reviewWorktree(82)
+    const verify = verifyWorktree("ve", join(specsDir(), "spec-verify-e.md"))
+    fx.tasksFail = true
+    const out = await runSweep(["--apply"])
+    has(out, `건너뜀 리뷰 워크트리 ${review} (#82): 살아 있는 지시서 목록을 읽지 못했다`)
+    has(out, `건너뜀 검증 워크트리 ${verify} (spec-verify-e.md): 살아 있는 지시서 목록을 읽지 못했다`)
+    assert.ok(existsSync(review) && existsSync(verify))
+  })
+
+  test("검증 브랜치에 원격에 없는 커밋이 있으면 검증 워크트리를 지워도 브랜치는 남긴다", async () => {
+    const path = verifyWorktree("vf", join(specsDir(), "spec-verify-f.md"))
+    const tree = git("-C", fx.repo, "rev-parse", "origin/main^{tree}")
+    const own = git("-C", fx.repo, "commit-tree", tree, "-p", "origin/main", "-m", "브랜치에만 있는 커밋")
+    git("-C", fx.repo, "update-ref", "refs/heads/verify/vf", own)
+    const out = await runSweep(["--apply"])
+    assert.ok(!existsSync(path), out)
+    has(out, "검증 브랜치 남김 verify/vf:")
+    assert.equal(git("-C", fx.repo, "rev-parse", "refs/heads/verify/vf"), own)
+  })
+
+  test("PR head 를 받지 못해 커밋이 있는지 모르는 리뷰 브랜치와, 그 브랜치의 PR 을 읽지 못한 리뷰 브랜치는 남긴다", async () => {
+    git("-C", fx.repo, "branch", "review/pr-83", "origin/main")
+    fx.prViews["83"] = { state: "MERGED", headRefOid: prHead(83) }
+    fx.ghRaw["review/pr-83"] = "null"
+    fetchedBranch(84)
+    fx.prViews["84"] = { state: "MERGED", headRefOid: "f".repeat(40) }
+    const out = await runSweep(["--apply"])
+    has(out, "리뷰 브랜치 남김 review/pr-83: 그 브랜치의 PR 을 읽지 못했다")
+    has(out, "리뷰 브랜치 남김 pr-84: 기준 브랜치에도 PR head 에도 없는 커밋이 있다")
+    assert.ok(branches().has("review/pr-83") && branches().has("pr-84"))
+  })
+
   test("--run 이 달라도 다른 Run 에서 도는 리뷰의 지시서는 남긴다", async () => {
     const dir = specsDir()
     const spec = join(dir, "spec-review-pr-91.md")
