@@ -3,7 +3,8 @@
 
 import { isObject } from "../../core/json.ts"
 import type { Config } from "../../lib/config.ts"
-import { apiTarget, isOwnPr, ownAuthors } from "../../lib/github/gh.ts"
+import { apiTarget, isOwnPr, readOwnAuthors } from "../../lib/github/gh.ts"
+import { rateLimited } from "../../lib/github/gh-rate-limit.ts"
 import { github, jsonResult } from "../../lib/github/port.ts"
 import type { StepContext, StepResult, StepState } from "./context.ts"
 import { reporter } from "./errors.ts"
@@ -30,9 +31,9 @@ export function openPrs(repo: string, foreignConfig?: Config): Prs {
     const host = target?.host
     if (!target || !host) return { ok: false, error: `PR #${pr.number} 의 URL 을 읽지 못했다` }
     if (!authors.has(host)) {
-      const own = ownAuthors(repo, host, foreignConfig)
-      if (!own) return { ok: false, error: `내 PR 의 작성자를 정하지 못했다(${host} 의 gh api user 실패). config.json 의 pipeline.authors 로 준다` }
-      authors.set(host, own)
+      const own = readOwnAuthors(repo, host, foreignConfig)
+      if (!own.authors) return { ok: false, error: `내 PR 의 작성자를 정하지 못했다(${host} 의 gh api user 실패). config.json 의 pipeline.authors 로 준다${own.why}` }
+      authors.set(host, own.authors)
     }
     const login = isObject(pr.author) && typeof pr.author.login === "string" ? pr.author.login : ""
     const text = (value: unknown) => (typeof value === "string" ? value : "")
@@ -79,12 +80,16 @@ export function openNumbers(prs: Prs): number[] | null {
 export async function readOpenPrs(ctx: StepContext, _state: StepState): Promise<StepResult> {
   const { report, errors } = reporter(ctx)
   // 2. 열린 PR 은 한 번만 읽어 보드, CI 감시와 tick 이벤트가 함께 쓴다
+  const startedAt = Date.now()
   let prs: Prs
   try {
     prs = openPrs(ctx.repo)
   } catch (e) {
     prs = { ok: false, error: oneLine(e) }
   }
-  report("prs", prs.ok ? null : oneLine(prs.error))
+  const why = prs.ok ? null : oneLine(prs.error)
+  // 실패는 gh 호출 하나에서 오므로 한도와 다른 실패가 섞이지 않는다
+  if (why !== null && rateLimited(why)) report("prs", null, { limited: { why, startedAt } })
+  else report("prs", why)
   return { errors, prs }
 }

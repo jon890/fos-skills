@@ -147,7 +147,7 @@ PR 브랜치를 연 워크트리에 PR 에 없는 커밋이나 커밋하지 않�
 
 | 읽지 못한 것 | 그 틱에 걸지 않는 범위 | 알림 |
 | --- | --- | --- |
-| 열린 PR 목록 | 모든 PR | `WATCH-ERROR prs` |
+| 열린 PR 목록 | 모든 PR | `WATCH-ERROR prs`. 조회 한도 때문이면 재설정 시각까지 알리지 않는다([이유](../../orch/orch-events/flow.md#질문과-알림)) |
 | 보드 파일 | 모든 PR | `WATCH-ERROR auto-merge` |
 | 지시서 폴더나 파일 | 그 지시서로 찾을 PR | 없음 |
 | 필수 체크 규칙 | 그 base 의 PR | `WATCH-ERROR ci` |
