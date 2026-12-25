@@ -14,6 +14,7 @@ import { after, afterEach, before, beforeEach, describe, test } from "node:test"
 import { fileURLToPath } from "node:url"
 import { unanswered } from "../lib/coordinator/questions.ts"
 import { registerRun } from "../lib/coordinator/loop.ts"
+import { RECEIPT_ENV } from "../lib/coordinator/main-guard-context.ts"
 import { parseQuestions } from "../../../../extensions/work-board/hooks/register.js"
 import { RunDeadline, withRun } from "../lib/proc.ts"
 import type { RunOptions, RunResult, Runner } from "../lib/proc.ts"
@@ -1537,6 +1538,101 @@ describe("Orca 후속 일과 기록", () => {
       assert.equal(readFileSync(common, "utf8"), "처음 받은 문서")
     })
 
+  // 처음 받은 공통 지시서가 남아 있지 않은 워크트리로 이어 보낸다
+  function withoutReceived(common: string): string {
+    follow()
+    const worktree = join(tmp, "wt")
+    mkdirSync(worktree)
+    const st = readState()
+    st.dispatches.ctx_1.worker.worktreeId = `repo::${worktree}`
+    state(st)
+    writeFileSync(join(tmp, "spec-common.md"), common)
+    return worktree
+  }
+
+  test("처음 받은 공통 지시서가 없으면 저장소의 것을 워크트리에 만들어 가리킨다", async () => {
+    const worktree = withoutReceived(`${ownMark()}\n`)
+    const r = await send("--spec", join(tmp, "next.md"))
+    assert.equal(r.code, 0, both(r))
+    const common = /공통 지시서는 (\S+) 이다/.exec(lines("orca orchestration send")[0])?.[1] ?? ""
+    assert.ok(common.startsWith(`${worktree}/`), lines("orca orchestration send")[0])
+    assert.ok(existsSync(common))
+  })
+
+  test("처음 받은 공통 지시서가 없고 저장소에서도 만들지 못하면 보내지 않는다", async () => {
+    withoutReceived("")
+    rmSync(join(tmp, "spec-common.md"))
+    const r = await send("--spec", join(tmp, "next.md"))
+    assert.equal(r.code, 1, both(r))
+    assert.match(r.stderr, /후속 지시서를 준비하지 못해 보내지 않았다: 공통 지시서: /)
+    assert.deepEqual([...lines("orca orchestration send"), ...lines("launch")], [])
+  })
+
+  test("후속 지시는 dispatch 의 Run 으로 보내고, 파일을 둘 곳은 프론트매터 지시서에만 덧붙인다", async () => {
+    const spec = join(tmp, "next.md")
+    follow()
+    assert.equal((await send("--spec", spec)).code, 0)
+    const [plain] = lines("orca orchestration send")
+    assert.match(plain, /^orca orchestration send --run run_x --to dispatch:ctx_1 /)
+    assert.doesNotMatch(plain, /파일 경로 안내|null| $/)
+    rmSync(log)
+    follow()
+    writeFileSync(spec, workSpec("feat/next", null))
+    assert.equal((await send("--spec", spec)).code, 0)
+    assert.match(lines("orca orchestration send")[0], /파일 경로 안내\. 일회성 파일은/)
+  })
+
+  test("dispatch 의 Run 을 모르면 빈 --run 을 붙이지 않는다", async () => {
+    follow()
+    const st = readState()
+    delete st.dispatches.ctx_1.dispatch.runId
+    state(st)
+    const r = await send("--spec", join(tmp, "next.md"))
+    assert.equal(r.code, 0, both(r))
+    assert.match(lines("orca orchestration send")[0], /^orca orchestration send --to dispatch:ctx_1 /)
+  })
+
+  test("함수로 부를 때 --spec= 꼴의 상대 경로도 cwd 옵션의 폴더에서 읽는다", async () => {
+    follow()
+    const r = await sendCalledIn(tmp, false, "--spec=next.md")
+    assert.equal(r.code, 0, both(r))
+  })
+
+  test("보내는 동안 시한이 지나면 응답을 받았어도 시한 초과로 알린다", async (t) => {
+    follow()
+    const real = performance.now.bind(performance)
+    t.mock.method(performance, "now", () => real() + (received.some((args) => args[1] === "send") ? 3_600_000 : 0))
+    const r = await sendTimed("--spec", join(tmp, "next.md"))
+    assert.deepEqual([r.code, r.timedOut, r.unsent], [124, true, undefined], both(r))
+  })
+
+  test("함수로 부른 보내기가 뜻밖의 오류로 끝나면 시한 초과가 아니라 1 이고, 부른 쪽의 우회 영수증을 되돌린다", async () => {
+    follow()
+    const seen: unknown[] = []
+    for (const receipt of [undefined, "부른 쪽 값"]) {
+      await inProcess(
+        () =>
+          faked(async () => {
+            const r = await sendToWorker(["--dispatch", "ctx_1", "--body", "x"], { timeoutMs: 60_000 })
+            seen.push([r.code, r.timedOut, process.env[RECEIPT_ENV]])
+            return 0
+          }),
+        {
+          env: { ...env, [RECEIPT_ENV]: receipt },
+          runner: () => {
+            process.env[RECEIPT_ENV] = "보내는 동안 바뀐 값"
+            throw new Error("뜻밖의 오류")
+          },
+          cwd: tmp,
+        },
+      )
+    }
+    assert.deepEqual(seen, [
+      [1, false, undefined],
+      [1, false, "부른 쪽 값"],
+    ])
+  })
+
   test("후속 지시서와 함께 복사할 자료의 옆 폴더가 worker 쪽에 없으면 경로를 알리고 보낸다", async () => {
     follow()
     const worktree = join(tmp, "wt")
@@ -1980,6 +2076,35 @@ describe("Orca 후속 일과 기록", () => {
         assert.equal(typeof rowsNow()[0].notifiedAt, "number", "이미 알려 30분 알림을 다시 내지 않는다")
         assert.deepEqual(noticed(), [])
       })
+
+  lockTest("붙잡을 때 이미 끝난 항목과 다른 명령의 항목은 그대로 두고, 띄우는 중인 항목은 두 번 떴는지 보라고 알린다", async () => {
+    follow()
+    queued(false)
+    const [next, other] = rowsNow()
+    const beside = [
+      { ...next, id: "ended", outcome: { kind: "failed", text: "끝났다" } },
+      { ...next, id: "resume", command: "resume" },
+      { ...next, id: "claimed", claimedAt: 1, claimedBy: 1, claimedIdentity: "x" },
+    ]
+    writeFileSync(waitFile(), JSON.stringify([next, other, ...beside]))
+    stalled = { action: "send" }
+    const r = await send("--spec", join(tmp, "next.md"))
+    assert.equal(r.code, 4, both(r))
+    assert.deepEqual(
+      rowsNow().flatMap((row) => (row.held ? [row.id] : [])),
+      ["next"],
+    )
+    assert.match(r.stdout, /대기 항목 claimed 는 이미 띄우는 중이라 붙잡지 못했다/)
+  })
+
+  lockTest("붙잡은 대기 항목은 보낸 dispatch 의 Run 이 아니라 그 항목의 Run 에 알린다", async () => {
+    follow("follow_up", { receipt: { message: { id: "msg_notice" } } })
+    queued(false, { run: "run_item" })
+    stalled = { action: "send", deadline: true, once: true }
+    await sendTimed("--spec", join(tmp, "next.md"))
+    assert.equal(noticed().length, 1)
+    assert.match(noticed()[0], /run_item/)
+  })
 
   lockTest("거절당한 후속 지시의 대기 항목은 전처럼 자리가 나면 뜬다", async () => {
     follow("follow_up", { send_rejected: true, receipt: undefined })
