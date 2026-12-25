@@ -489,6 +489,16 @@ describe("멈추기", () => {
     assert.deepEqual(world.signals(pid), [])
   })
 
+  test("루프가 죽었는데 다른 Run 의 등록이 남아 있으면 --stop --run 은 죽은 pid 대신 - 를 적는다", async () => {
+    runningLoop(999_999_999, { runs: ["r1", "r2"], run: "r1" })
+    register("r1")
+    register("r2")
+    const r = await loop(["--run", "r1", "--stop"], { FAKE_ORCA_CALLER: "r1" })
+    assert.equal(r.code, 0, r.stdout + r.stderr)
+    assert.equal(r.stdout.trim(), "LOOP-LEFT - run=r1 runs=r2")
+    assert.deepEqual(["r1", "r2"].map(registered), [false, true])
+  })
+
   test("죽은 앞 루프의 기록이 남은 채 새 루프가 뜨는 중이면 멈추지 않았다는 줄에 죽은 pid 가 아니라 새 루프의 pid 를 낸다", async () => {
     const pid = world.loopProcess()
     runningLoop(999_999_999, { runs: ["r1"], run: "r1" })

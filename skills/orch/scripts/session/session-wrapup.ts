@@ -35,7 +35,8 @@
 //                          부른 Run 이 메인이 아니면 `건너뜀: <이유>` 한 줄이다
 //     루프 상태            항목 하나다. 첫 낱말이 판정이다
 //         STOPPED        이 Run 의 마지막 등록을 빼고 루프 프로세스가 끝났다. `pid=<pid>` 가 붙는다
-//         LEFT           이 Run 의 등록만 뺐다. 다른 Run 때문에 루프는 계속 돈다. `pid=<pid> runs=<남은 Run>` 이 붙는다
+//         LEFT           이 Run 의 등록만 뺐다. 다른 Run 때문에 루프는 계속 돈다. `pid=<pid> runs=<남은 Run>` 이 붙는다.
+//                        도는 루프가 없으면 그렇게 적고 pid 는 - 다
 //         ABSENT         끌 루프가 없다. 다른 Run 의 루프나 Run 없는 루프가 돌면 `pid=<pid> runs=<Run 또는 ->` 가 붙는다
 //         BUSY           남은 일이 있고 --force 가 없어 끄지 않았다
 //         UNBOUND        루프가 도는데 세션이 Run 에 묶이지 않았다
@@ -154,7 +155,8 @@ function stopLine(result: RunStopResult, repo: string): Loop {
     case "stopped":
       return { line: `STOPPED 이 Run의 루프를 껐다 pid=${result.pid}`, code: 0 }
     case "left":
-      return { line: `LEFT 이 Run은 뺐지만 다른 Run 때문에 루프는 계속 돈다 pid=${result.pid ?? "-"} runs=${result.runs.join(",")}`, code: 0 }
+      if (result.pid === null) return { line: `LEFT 이 Run은 뺐다. 다른 Run의 등록이 남았지만 도는 루프는 없다 pid=- runs=${result.runs.join(",")}`, code: 0 }
+      return { line: `LEFT 이 Run은 뺐지만 다른 Run 때문에 루프는 계속 돈다 pid=${result.pid} runs=${result.runs.join(",")}`, code: 0 }
     case "not-registered":
       return { line: `ABSENT 끌 루프 없음${runningLoop(repo)}`, code: 0 }
     case "not-running":
