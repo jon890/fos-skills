@@ -438,11 +438,9 @@ export async function waitChecks(stepContext: StepContext, state: StepState, opt
   let last: Judged = null
   for (;;) {
     // 이 바퀴의 판정은 모두 여기서 읽은 체크 하나로 한다
-    const fresh = settledByRest || stepContext.waitLeft?.() === 0 || waited >= limit || (missingLimit > 0 && idle >= missingLimit)
-    let judged = await queueChecks(stepContext, state, fresh)
+    let judged = await queueChecks(stepContext, state, settledByRest || stepContext.waitLeft?.() === 0 || waited >= limit || (missingLimit > 0 && idle >= missingLimit))
     let f = judged?.failed.length
-    // 캐시에서 읽었을 수 있는 실패와 읽지 못한 조회만 캐시를 건너뛰어 다시 읽는다. 방금 새로 읽은 실패는 그대로 쓴다
-    if (f !== 0 && !(fresh && judged)) {
+    if (f !== 0) {
       judged = await queueChecks(stepContext, state, true)
       f = judged?.failed.length
     }

@@ -429,15 +429,36 @@ describe("한 번의 실행이 같은 주소를 묻는 횟수", () => {
     assert.deepEqual(asked(c.world), { "pulls/1": 6, ...heads(2, 2, 2) })
   })
 
-  // 고치기 전에는 대기 한도에 닿아 캐시 없이 읽은 실패를 바로 한 번 더 읽어 체크 조회가 1회씩 많았다
-  test("머지 큐: 대기 한도에 닿아 새로 읽은 체크가 실패했으면 같은 체크를 바로 다시 읽지 않는다", async (t) => {
-    const c = setup(t, { "1": pr("1", { checks: [{ name: "CI", doneAt: 50, run: 1, conclusion: "FAILURE" }] }) })
-    const r = await c.queue("--check-timeout", "1", "1")
-    assert.equal(r.code, 1, both(r))
-    has(r.stdout, "CI(FAILURE)")
-    assert.deepEqual(c.world.merged(), [])
-    const fresh = c.world.calls.filter(({ method, args }) => method === "repos.rest" && /check-runs/.test(String(args[1])) && (args[2] as { refresh?: boolean }).refresh === true)
-    assert.equal(fresh.length, 1)
+  // 캐시 없이 읽은 체크가 실패여도 한 번 더 읽는다. 그 판정에 쓰는 실행 목록을 한 번 못 읽으면 새 실행에 밀린 체크가 실패로 남기 때문이다.
+  // 이 조회를 줄이면 아래 두 테스트가 실패한다
+  const missRunsOnce = (world: World, from: number) => {
+    let missed = false
+    world.before = (method, args) => {
+      if (missed || method !== "checks.headRuns" || (args[2] as { refresh?: boolean }).refresh !== true || world.clock < from) return
+      missed = true
+      world.failNext("checks.headRuns", { kind: "exit", code: 1, stderr: "gh: HTTP 502\n" })
+    }
+    return () => missed
+  }
+
+  test("머지 전 검사 --wait: 대기 한도의 마지막 조회에서 실행 목록을 한 번 읽지 못해도 새 실행에 밀려 취소된 체크를 실패로 보지 않는다", async (t) => {
+    const c = setup(t, { "1": pr("1", { checks: [{ name: "CI", doneAt: -600, run: 1, conclusion: "CANCELLED", cancelledRun: true }] }) })
+    c.world.extraRuns = [{ id: 2, workflow_id: 1, event: "pull_request", status: "queued", conclusion: null }]
+    const missed = missRunsOnce(c.world, 0)
+    const r = await c.gate("--wait", "--max-wait", "30", "1")
+    assert.ok(missed())
+    assert.equal(r.code, 3, both(r))
+    lacks(r.stdout, "CI(CANCELLED)")
+  })
+
+  test("머지 큐: 체크가 끝난 뒤의 조회에서 실행 목록을 한 번 읽지 못해도 새 실행에 밀려 취소된 체크 때문에 멈추지 않는다", async (t) => {
+    const lint: Check = { name: "lint", doneAt: -600, run: 1, conclusion: "CANCELLED", cancelledRun: true }
+    const c = setup(t, { "1": pr("1", { checks: [lint, { name: "CI", doneAt: 200, run: 2 }] }) })
+    const missed = missRunsOnce(c.world, 200)
+    const r = await c.queue("1")
+    assert.ok(missed())
+    assert.equal(r.code, 0, both(r))
+    assert.deepEqual(c.world.merged(), ["1"])
   })
 
   test("머지 전 검사 --wait: 충돌 여부를 아직 모르면 대기를 시작하며 PR 을 다시 읽어 CI 를 기다리지 않고 충돌을 알린다", async (t) => {
