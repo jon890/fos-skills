@@ -35,9 +35,9 @@ import { longLivedReason } from "../../cleanup/steps/prs.ts"
 import { ownsQueueLock } from "../../lib/queue/queue-lock.ts"
 import { blockUntilMoved, docsOnly, fetchOrigin, overlapFiles, overlapsDeferred, prFiles } from "./overlap.ts"
 import { dropPending, notePending, rebasePending } from "./pending.ts"
-import { eventContext, field, followedBaseMerge, gatePr, prEnv, prInput, turn } from "./pr.ts"
+import { eventContext, field, gatePr, prEnv, prInput, turn } from "./pr.ts"
 import type { GatePr } from "./pr.ts"
-import { checkReadHead, noteHandedUnread, refuseUnread, unreadCommits } from "./read-head.ts"
+import { checkReadHead, isUnconfirmed, noteHandedUnread, refuseUnread, settleUnconfirmed, unreadCommits } from "./read-head.ts"
 import { restBasedOn } from "./rest.ts"
 import type { Seen } from "./rest.ts"
 import { DEFAULT_MAX_WAIT, waitReview } from "./review.ts"
@@ -53,7 +53,13 @@ export async function processPr(stepContext: StepContext, state: StepState, item
   // 콜론 뒤가 비면 일회성 명령은 돌리지 않는다. 콜론이 없으면 null 이다
   const prCommand = colon >= 0 ? item.slice(colon + 1) : null
   state.retryHeld.delete(n)
-  const done = await judgeThroughLimits(stepContext, state, n, prCommand)
+  let done: Merged | null
+  try {
+    done = await judgeThroughLimits(stepContext, state, n, prCommand)
+  } catch (e) {
+    settleUnconfirmed(state, n, e)
+    throw e
+  }
   if (!done) return
   const { kind, declined } = done
   const p = state.p
@@ -259,13 +265,14 @@ async function whileLimited(stepContext: StepContext, state: StepState, n: strin
 }
 
 // 한도를 기다린 뒤 PR 을 다시 읽는다. 기다리는 사이 HEAD 가 바뀌었으면, 기준 브랜치만 합친 것일 때만 이어서 판정한다.
-// 그 밖의 새 커밋은 이 큐에 걸 때 본 것이 아니라 뺀다. 정리 전 재판정에도 넣지 않는다
+// 그 밖의 새 커밋은 이 큐에 걸 때 본 것이 아니라 뺀다. 정리 전 재판정에도 넣지 않는다. 원격을 받지 못해 가려내지 못했을 때만 재판정에 넣는다
 async function rereadPr(stepContext: StepContext, state: StepState, seen: Pr, resume: Resume): Promise<GatePr> {
   state.pr = seen
   const now = await gatePr(stepContext, state, seen.n)
   if (now.state !== "OPEN" || now.headRefOid === seen.ph) return now
-  const ours = now.headRefOid === seen.pushedHead || (resume.followed < REJUDGE_LIMIT && followedBaseMerge(state, now))
-  if (!ours) throw unreadCommits(state, "GitHub API 한도가 풀리기를 기다리는 동안", seen.ph, now)
+  const what = "GitHub API 한도가 풀리기를 기다리는 동안"
+  const ours = now.headRefOid === seen.pushedHead || (resume.followed < REJUDGE_LIMIT && refuseUnread(state, what, seen.ph, now) === "base")
+  if (!ours) throw unreadCommits(state, what, seen.ph, now)
   resume.freshHead = now.headRefOid
   state.followHead(seen.n, now.headRefOid)
   resume.followed += 1
@@ -541,9 +548,12 @@ export async function readyToMerge(stepContext: StepContext, state: StepState, p
 // 검사 중 HEAD 가 바뀌었다. 새 커밋이 모두 기준 브랜치만 합친 것(머지 큐나 상주 루프 최신화의 update-branch,
 // 다른 맥의 루프 포함)면 새 HEAD 를 검사 대상으로 삼고 돌아온다. 새 CI 가 붙기를 기다리고 before-merge 도 새 HEAD 에서 다시 낸다.
 // 합치기 말고 다른 커밋이 섞였거나 합치며 내용을 바꿨으면 UnreadCommits 로 보류하고 다시 판정하지 않는다. 앞 커밋으로 되돌렸거나 REJUDGE_LIMIT 번 넘게 이어 갔으면 HeadChanged 로 보류해 정리 전에 한 번 더 본다.
+// 원격을 받지 못해 가려내지 못한 것도 HeadChanged 다.
 // 앞지르기 시도(quick)는 새 CI 를 기다리지 않으므로 아직 준비되지 않은 것으로 보고 제 차례에 다시 본다
 async function followBaseMerge(stepContext: StepContext, state: StepState, error: HeadChanged): Promise<void> {
   const p = state.p
+  // 큐가 합친 뒤의 확인에서 이미 원격을 받지 못했다. 검사하던 HEAD 부터 다시 보면 계약 합치기를 읽지 않은 커밋으로 본다
+  if (isUnconfirmed(state)) throw error
   const current = await gatePr(stepContext, state, p.n)
   if (current.state !== "OPEN" || current.headRefOid === p.ph) throw error
   if (refuseUnread(state, "검사 중", p.ph, current) !== "base" || p.followed >= REJUDGE_LIMIT) throw error

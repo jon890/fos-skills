@@ -45,6 +45,7 @@ import { contractSettings, mergeContracts, onlyContracts } from "./contract-merg
 import type { ContractMerge } from "./contract-merge.ts"
 import { conflicts, git } from "../git.ts"
 import { localWorkHold } from "./local-work.ts"
+import { baseRefspec, retryRefLock } from "./merge-readiness.ts"
 import { parseNotifyConflicts, type NotifyConflicts } from "./notify-conflicts.schema.ts"
 import { oneLine } from "../output.ts"
 import type { RunOptions } from "../proc.ts"
@@ -79,10 +80,11 @@ const PR_FIELDS = "number,title,headRefName,headRefOid,isCrossRepository,isDraft
 export const ORPHAN = "orphan"
 const UNSURE = "unsure:"
 
-// origin 을 받고 origin/<base> 의 SHA 를 낸다.
+// origin 의 기준 브랜치만 받고 origin/<base> 의 SHA 를 낸다. 다른 브랜치까지 받으면 그 브랜치의 ref 잠금이나 이름 충돌로도 실패한다.
+// 다른 프로세스와 ref 잠금이 부딪히면 다시 받는다
 export function baseHead(repo: string, base: string, env?: RunOptions["env"]): { ok: true; sha: string } | Failure {
-  const fetched = git(repo, ["fetch", "-q", "origin"], { env })
-  if (fetched.code !== 0) return { ok: false, error: `git fetch origin 실패: ${oneLine(fetched.stderr) || `종료 코드 ${fetched.code}`}` }
+  const fetched = retryRefLock(() => git(repo, ["fetch", "-q", "origin", baseRefspec(base)], { env }))
+  if (fetched.code !== 0) return { ok: false, error: `git fetch origin ${base} 실패: ${oneLine(fetched.stderr) || `종료 코드 ${fetched.code}`}` }
   const done = git(repo, ["rev-parse", "--verify", "-q", `refs/remotes/origin/${base}`])
   const sha = done.stdout.trim()
   if (done.code !== 0 || !sha) return { ok: false, error: `origin/${base} 가 없다` }

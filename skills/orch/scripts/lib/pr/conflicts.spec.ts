@@ -2,7 +2,7 @@
 
 import assert from "node:assert/strict"
 import { test } from "node:test"
-import { fetchPrHead, findConflicts } from "./conflicts.ts"
+import { baseHead, fetchPrHead, findConflicts } from "./conflicts.ts"
 import { withGitHub } from "../github/port.ts"
 import type { PrFacts } from "../github/types.ts"
 import { withRun } from "../proc.ts"
@@ -71,4 +71,25 @@ test("원격에 PR 브랜치와 같은 이름의 태그가 있어도 브랜치�
     withRun(runner, () => fetchPrHead("/repo", pr)),
     { ok: true },
   )
+})
+
+test("기준 브랜치만 받고, 다른 프로세스와 ref 잠금이 부딪히면 다시 받는다", () => {
+  const sha = oid(9)
+  const lost = `error: cannot lock ref 'refs/remotes/origin/main': is at ${oid(1)} but expected ${oid(2)}`
+  for (const [stderr, failures, fetches, ok] of [
+    [lost, 2, 3, true],
+    [lost, 9, 4, false],
+    ["fatal: unable to access", 1, 1, false],
+  ] as const) {
+    const calls: string[] = []
+    const runner = (argv: string[]): RunResult => {
+      const at = argv.indexOf("fetch")
+      if (at < 0) return { code: 0, stdout: `${sha}\n`, stderr: "", timedOut: false }
+      calls.push(argv.slice(at).join(" "))
+      return calls.length <= failures ? { code: 1, stdout: "", stderr, timedOut: false } : { code: 0, stdout: "", stderr: "", timedOut: false }
+    }
+    const got = withRun(runner, () => baseHead("/repo", "main"))
+    assert.deepEqual(calls, Array(fetches).fill("fetch -q origin +refs/heads/main:refs/remotes/origin/main"))
+    assert.deepEqual(got, ok ? { ok: true, sha } : { ok: false, error: `git fetch origin main 실패: ${stderr}` })
+  }
 })

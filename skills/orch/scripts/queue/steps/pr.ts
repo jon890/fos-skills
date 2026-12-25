@@ -56,18 +56,25 @@ export async function gatePr(stepContext: StepContext, state: StepState, n: stri
   return pr
 }
 
-// from 뒤에 들어온 새 커밋이 기준 브랜치 합치기뿐인지 Git 객체로 확인한다. 합치기마다 자동으로 합친 결과와 tree 가 같아야 한다.
+// unknown 은 원격을 받지 못해 가려내지 못한 것이다. 읽지 않은 커밋이 있다는 뜻이 아니다
+export type AddedKind = { kind: "base" } | { kind: "other" } | { kind: "unknown"; why: string }
+
+// from 뒤에 들어온 새 커밋이 기준 브랜치 합치기뿐인지(base) Git 객체로 확인한다. 합치기마다 자동으로 합친 결과와 tree 가 같아야 한다.
 // 누가 만들었는지는 보지 않는다. GitHub Enterprise 는 서버가 합친 커밋의 committer 주소가 저마다 다르고, 내용이 자동 합치기와 같으면 새로 읽을 것이 없다.
-// 충돌을 풀거나 내용을 바꾼 합치기는 tree 가 달라 false 다
-export function followedBaseMerge(state: StepState, pr: GatePr, from: string = state.p.ph): boolean {
+// 충돌을 풀거나 내용을 바꾼 합치기는 tree 가 달라 other 다
+export function addedKind(state: StepState, pr: GatePr, from: string): AddedKind {
   const p = state.p
-  if (pr.headRefName !== p.branch || pr.baseRefName !== p.base || !/^[a-f0-9]{40}$/.test(pr.headRefOid)) return false
+  if (pr.headRefName !== p.branch || pr.baseRefName !== p.base || !/^[a-f0-9]{40}$/.test(pr.headRefOid)) return { kind: "other" }
   const base = baseHead(state.repoDir, p.base)
-  return (
-    base.ok &&
-    fetchPrHead(state.repoDir, { number: Number(p.n), headRefName: p.branch, headRefOid: pr.headRefOid, isCrossRepository: p.cross }).ok &&
-    baseMergesOnly(state.repoDir, pr.headRefOid, from, p.base)
-  )
+  if (!base.ok) return { kind: "unknown", why: base.error }
+  const head = fetchPrHead(state.repoDir, { number: Number(p.n), headRefName: p.branch, headRefOid: pr.headRefOid, isCrossRepository: p.cross })
+  if (!head.ok) return { kind: "unknown", why: head.error }
+  return { kind: baseMergesOnly(state.repoDir, pr.headRefOid, from, p.base) ? "base" : "other" }
+}
+
+// 검사하던 HEAD 뒤의 새 커밋이 기준 브랜치 합치기뿐이라고 확인했을 때만 true 다. 확인하지 못했으면 false 다
+export function followedBaseMerge(state: StepState, pr: GatePr): boolean {
+  return addedKind(state, pr, state.p.ph).kind === "base"
 }
 
 // 지금 HEAD 의 체크 롤업 그대로. 판정하는 쪽은 currentChecks 로 걸러 쓴다. HEAD 가 바뀌면 체크를 해석하기 전에 HeadChanged 를 던져 머지 큐가 다시 시도하게 한다.
