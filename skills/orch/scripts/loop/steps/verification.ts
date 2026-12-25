@@ -392,8 +392,9 @@ function otherPr(repo: string, work: CloudRecord, { number, branch }: OwnPr, min
   ]
   const other = numbers.find((one) => typeof one === "number" && one !== number)
   if (other !== undefined) return `같은 작업의 다른 PR #${other} 이 있다`
-  // 번호 없이 끝난 작업의 세션이 뒤늦게 PR 을 열었다 닫았을 수 있다. 그 PR 은 기록 어디에도 남지 않는다
-  const unknown = works.find((row) => row.pr === null && row.launchedAt !== null)
+  // 번호 없이 끝난 작업의 세션이 뒤늦게 PR 을 열었다 닫았을 수 있다. 그 PR 은 기록 어디에도 남지 않는다.
+  // failure 는 세션이 없는 것을 확인한 시도에만 있다(lib/cloud/records.ts 의 failCloud). 세션이 생긴 뒤 끝났거나 생겼는지 모르는 시도는 null 이라 막는다
+  const unknown = works.find((row) => row.pr === null && row.launchedAt !== null && row.failure === null)
   if (unknown) return `같은 일로 띄운 작업 ${unknown.id} 이 연 PR 을 모른다`
   for (const name of branches) {
     const read = readVerification(repo, name)
