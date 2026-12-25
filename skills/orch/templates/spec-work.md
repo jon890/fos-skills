@@ -38,7 +38,7 @@ permissions: ["push", "pr-create", "review-comment"]
 - merge: {draft: <이유>} 는 다른 배포를 기다려야 하는 PR 을 Draft 로 연다. ready_when: <조건> 과 pr-ready 허락을 함께 쓰면 worker 가 조건을 확인해 Ready 로 바꾼다. 사람이 머지하면 merge: {by: human}.
 - merge: {verification: <이유>} 는 구현하지 않은 담당자가 독립 검증을 통과시키기 전까지 이 PR 을 머지하지 않게 한다. 띄울 때 등록되고, 검증은 templates/spec-verify.md 로 따로 맡긴다(orch verification --help).
 - follow_up: true 는 같은 브랜치에 뒤이을 PR 이 있다는 뜻이다. pr_base 는 PR 의 기준 브랜치다.
-- reserve: {requests: [{kind: sql, module: <모듈>, name: <영문 이름>}]} 는 마이그레이션(sql, java)과 번호 붙은 ADR(adr)의 번호를 띄울 때 잡는다. Flyway out-of-order 는 켜지 않는다.
+- reserve: {requests: [{kind: sql, module: <모듈>, name: <영문 이름>}]} 는 마이그레이션(sql, java)과 번호 붙은 ADR(adr)의 번호를 띄울 때 잡는다. 저장소 설정 migrations.out_of_order 를 켜지 않은 저장소에서는 Flyway out-of-order 도 켜지 않는다.
 - cloud: true 는 맥에 자리가 있어도 클라우드 세션에서 먼저 시작한다는 뜻이다. 시작할 수 없으면 맥에서 띄운다. 정할 것이 남지 않았고 PR 하나로 끝나며 푸시한 코드만으로 할 수 있는 작은 고침과 아래의 구현 단계에만 쓴다. 비밀값, 집 안 네트워크, 실제 서버, macOS 전용 검사가 필요하면 쓰지 않는다. 저장소 설정 cloud.enabled 가 꺼져 있으면 무시한다.
   - 기능 루프에서는 stages 가 implementation 2/3 처럼 구현뿐이고, 확인된 스펙과 기술 설계가 기준 브랜치에 있을 때만 cloud 를 쓴다. 검증과 문서 통합은 맥에서 따로 맡긴다.
 - cloud: only 는 클라우드 환경을 재는 일처럼 맥에서 하면 뜻이 없는 작업에 쓴다. 맡길 수 있는 조건은 true 와 같고, 맥에서는 띄우지 않는다. 자리나 사용량을 기다리며 대기 목록에 남고, 클라우드를 켜지 않은 저장소처럼 기다려도 안 되면 띄우기가 거절한다.
