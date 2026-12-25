@@ -6,7 +6,7 @@
 //     근거가 브랜치 이름뿐이면 틱마다 같은 목록에서 자기 표시나 세션 주소가 있는 PR 을 다시 찾아, 있으면 그 번호로 바꾼다(movePr). 남의 PR 이 같은 브랜치 이름으로 먼저 열렸을 수 있다.
 //     이 작업을 인용만 한 PR 로 바꾸지 않게 처음 찾을 때보다 엄격한 근거만 쓴다(lib/cloud/track.ts 의 surePrOf).
 //     옛 PR 이 닫혀 끝난 기록도 보고, 보드 항목이 끝나지 않았으면 다시 추적한다. 항목이 끝났거나 없으면 새 PR 이 있다고 한 번 알리기만 한다. 표시나 세션 주소로 확인된 기록은 다시 찾지 않고, 목록을 읽지 못한 틱에는 바꾸지 않는다.
-//     닫혀 끝난 기록의 PR 이 같은 번호로 다시 열리면 이어서 추적한다(reopen). 보드 항목의 조건은 같고, 항목이 끝났거나 없으면 그대로 둔다. 메인이 끝낸 기록, 같은 브랜치로 다시 맡긴 작업이 있는 기록, 이 인스턴스의 PR 로 확인되지 않는 기록(loop/pr-ownership.ts)은 되살리지 않는다.
+//     닫혀 끝난 기록의 PR 이 같은 번호로 다시 열리면 이어서 추적한다(reopen). 보드 항목의 조건은 같고, 항목이 끝났거나 없으면 그대로 둔다. 메인이 끝낸 기록, 같은 브랜치로 더 늦게 시작한 작업이 있는 기록(지시서의 브랜치와 실제 브랜치를 모두 본다), 이 인스턴스의 PR 로 확인되지 않는 기록(loop/pr-ownership.ts)은 되살리지 않는다.
 //     번호를 바꾸면 보드의 옛 번호와 「PR 머지」 단계의 번호도 바꾼다(swapOnBoard). 자동으로 적은 번호(기록의 boardPr. 보드 동기화가 먼저 적은 번호도 든다)만 바꾸고, 사람이 적었는지 가릴 수 없으면 두고 오류 알림으로 한 번 알린다.
 //     PR 을 처음 찾았을 때 보드 동기화가 이미 다른 PR 의 번호를 적어 두었으면 그 번호도 같은 규칙으로 바꾼다(lib/cloud/records.ts 의 foundPr).
 //     메인이 끝낸 기록은 보드를 건드리지 않는다. 같은 항목과 지시서 브랜치로 더 늦게 시작한 작업이 있으면 보드 줄이 그 작업의 것이라 쓰지 않고 한 번 알린다(heldBoard).
@@ -104,8 +104,11 @@ function reopen(repo: string, row: CloudRecord, pr: OwnPr): void {
   editCloudRecords(repo, (rows) => {
     const entry = rows.find((one) => one.id === row.id)
     if (!entry || entry.pr !== pr.number || !prGone(entry) || entry.endedAt !== row.endedAt) return
-    // 같은 브랜치로 다시 맡긴 작업이나 그 PR 을 추적하는 작업이 있으면 두 세션이 한 브랜치를 고치게 된다. 세션을 만들지 못한 작업은 이어받은 것이 아니다
-    const taken = (one: CloudRecord) => (unfinished(one) && one.pr === pr.number) || (one.startedAt > entry.startedAt && one.failure === null && one.specBranch === entry.specBranch)
+    // 같은 브랜치로 더 늦게 시작한 작업이나 그 PR 을 추적하는 작업이 있으면 두 세션이 한 브랜치를 고치게 된다. 세션을 만들지 못한 작업은 이어받은 것이 아니다.
+    // 세션이 지시서와 다른 이름의 브랜치로 PR 을 열 수 있어, 두 작업의 지시서 브랜치와 실제 브랜치, PR 의 브랜치를 모두 비교한다
+    const branches = [entry.specBranch, entry.branch, pr.branch]
+    const sameBranch = (one: CloudRecord) => branches.includes(one.specBranch) || branches.includes(one.branch)
+    const taken = (one: CloudRecord) => (unfinished(one) && one.pr === pr.number) || (one.startedAt > entry.startedAt && one.failure === null && sameBranch(one))
     if (rows.some((one) => one.id !== entry.id && taken(one))) return
     reopenPr(entry, Date.now())
     log(`CLOUD-PR-REOPENED ${entry.id} #${pr.number}`)

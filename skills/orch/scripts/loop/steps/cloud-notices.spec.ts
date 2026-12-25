@@ -382,6 +382,35 @@ for (const [name, marks] of [
   })
 }
 
+// 세션은 지시서와 다른 이름의 브랜치로 PR 을 열 수 있다
+for (const [name, later] of [
+  ["지시서에 그 PR 의 브랜치를 적은", { branch: "claude/x", specBranch: "claude/x" }],
+  ["실제로 그 PR 의 브랜치에서 일하는", { branch: "claude/x", specBranch: "feat/b" }],
+  ["지시서의 브랜치가 같은", { branch: "claude/y", specBranch: "feat/a" }],
+] as const) {
+  test(`${name} 작업이 더 늦게 시작했으면 다시 열린 PR 의 옛 작업을 되살리지 않아 두 세션에 고치라고 보내지 않는다`, async () => {
+    seed({ state: "pr-open", pr: 3, prBy: "mark", prAt: Date.now() - MINUTE, branch: "claude/x", ci: { state: "passed", checks: [] }, notified: { start: true, ci: true } })
+    prs = [pr(3, { state: "CLOSED", headRefName: "claude/x" })]
+    await run()
+    const next = { state: "running", startedAt: Date.now(), launchedAt: Date.now(), url: `${SESSION}2`, notified: { start: true }, ...later } as const
+    editCloudRecords(world.repo, (rows) => void rows.push(cloudRow("b", world.repo, next)))
+    prs = [pr(3, { headRefName: "claude/x", statusCheckRollup: [check("FAILURE")] })]
+    await run()
+    await run()
+    assert.deepEqual([record().state, resent.length], ["ended", 0])
+  })
+}
+
+test("다른 브랜치에서 일하는 작업이 더 늦게 시작했어도 다시 열린 PR 의 옛 작업은 되살린다", async () => {
+  seed({ state: "pr-open", pr: 3, prBy: "mark", prAt: Date.now() - MINUTE, branch: "claude/x", notified: { start: true, ci: true } })
+  prs = [pr(3, { state: "CLOSED", headRefName: "claude/x" })]
+  await run()
+  editCloudRecords(world.repo, (rows) => void rows.push(cloudRow("b", world.repo, { state: "running", startedAt: Date.now(), launchedAt: Date.now(), url: `${SESSION}2`, notified: { start: true } })))
+  prs = [pr(3, { headRefName: "claude/x" })]
+  await run()
+  assert.equal(record().state, "pr-open")
+})
+
 for (const [name, conclusion] of [
   ["알리고", "SUCCESS"],
   ["모른 채", null],
