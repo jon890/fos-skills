@@ -17,6 +17,8 @@ export type RejectedFlag = {
   version: string | null
   // 다른 Orca 로 보내는 호출(`--on` 같은 옵션)에서만 거절됐으면 true
   remote: boolean
+  // 띄우는 명령이 `--` 뒤로 받아 worker-start 에 그대로 넘긴 옵션으로만 거절됐으면 true. 적은 사람의 오타일 수 있다
+  passed: boolean
   // 처음과 마지막으로 거절된 시각(ms)
   first: number
   last: number
@@ -27,8 +29,8 @@ export function parseRejectedFlags(value: unknown): RejectedFlag[] {
   if (!Array.isArray(value)) return []
   return value.flatMap((row): RejectedFlag[] => {
     if (!isObject(row)) return []
-    const { command, flag, version, remote, first, last } = row
+    const { command, flag, version, remote, passed, first, last } = row
     if (typeof command !== "string" || (flag !== null && typeof flag !== "string") || typeof first !== "number" || typeof last !== "number") return []
-    return [{ command, flag, version: typeof version === "string" ? version : null, remote: remote === true, first, last }]
+    return [{ command, flag, version: typeof version === "string" ? version : null, remote: remote === true, passed: passed === true, first, last }]
   })
 }

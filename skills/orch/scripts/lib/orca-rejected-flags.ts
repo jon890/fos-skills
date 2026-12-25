@@ -7,11 +7,10 @@
 //   모르는 명령  `Unknown command: orchestration nosuch`   남는 위치 인자도 이 꼴이고 뒤에 그 인자가 붙는다
 //   --json 이면 stdout 의 봉투에, 아니면 stderr 의 한 줄에 있다. 그 줄 앞의 `error: invalid_argument: ` 는 명령에 따라 없을 수 있다.
 //
-// 보는 호출: proc.ts 의 run, runAsync 로 orcaBin() 을 실제로 띄운 것이다. lib/orca.ts 가 watchFailures 로 등록하므로 그 모듈을 불러온 프로세스만 본다.
-// lib/orca.ts 를 불러오지 않는 hooks/worktree-create.ts 와 다른 스킬(machine-cleanup, browser-driver)의 호출은 보지 못한다.
-// worktree-create.ts 는 거절되면 git 으로 만든다는 줄을 stderr 에 내므로 조용히 실패하지는 않아 그대로 둔다.
-// 적지 않는 거절: 이 프로세스가 `--` 뒤에 받은 옵션. `orch worker launch ... --` 뒤의 글은 Orca 에 그대로 넘어가, 부른 사람의 오타일 수 있다.
-// 그 명령이 바로 실패해 부른 사람이 안다. orch 가 스스로 채운 옵션은 이 프로세스의 인자에 없어 적는다.
+// 보는 호출: proc.ts 의 run, runAsync 로 orcaBin() 을 실제로 띄운 것이다. lib/orca.ts 와 hooks/worktree-create.ts 가 watchFailures 로 등록하므로 그 모듈을 불러온 프로세스만 본다.
+// 다른 스킬(machine-cleanup, browser-driver)의 호출은 보지 못한다.
+// `orch worker launch ... --` 뒤의 옵션은 worker-start 에 그대로 넘어가 부른 사람의 오타일 수 있어 passed 로 구분한다.
+// orch 의 다른 스크립트도 그 자리를 채우므로, 빼면 Orca 가 정말 없앤 옵션을 놓친다.
 // 다른 Orca 로 보내는 호출(REMOTE)은 remote 로 구분한다. Orca 1.4.321 은 상대를 고르기 전에 이 컴퓨터에서 옵션을 검사하지만, 상대의 버전 때문일 가능성을 읽는 사람이 알게 한다.
 //
 // 훅에서도 부르므로 잠금을 기다리지 않는다. 다른 프로세스가 쓰는 중이면 적지 않고, 다음 거절이 적는다.
@@ -34,7 +33,7 @@ const UNKNOWN_FLAG = /^Unknown flag (--[a-z][a-z-]{0,39}) for command: ([a-z][a-
 const MAX_OUTPUT = 64 * 1024
 const DROP_WAIT_MS = 1_000
 
-export type Rejection = Pick<RejectedFlag, "command" | "flag" | "remote">
+export type Rejection = Pick<RejectedFlag, "command" | "flag" | "remote" | "passed">
 
 function rejectedFile(): string | null {
   if (!process.env.ORCH_MACHINE_DIR && isTestProcess(process)) return null
@@ -53,23 +52,24 @@ function invalidArgument({ stdout, stderr }: RunResult): string {
   return stderr.length <= MAX_OUTPUT ? (/^(?:error: invalid_argument: )?(Unknown (?:flag|command).*)$/m.exec(stderr)?.[1] ?? "") : ""
 }
 
-function passedThrough(flag: string): boolean {
+function passedThrough(command: string, flag: string): boolean {
+  if (command !== "orchestration worker-start") return false
   const split = process.argv.indexOf("--")
   return split >= 0 && process.argv.slice(split + 1).some((arg) => arg.split("=", 1)[0] === flag)
 }
 
-// args 는 실행 파일을 뺀 인자다. 인자를 모른다는 거절이 아니거나 적지 않는 거절이면 null 이다
+// args 는 실행 파일을 뺀 인자다. 인자를 모른다는 거절이 아니면 null 이다
 export function rejectionOf(args: string[], done: RunResult): Rejection | null {
   const names = args.map((arg) => arg.split("=", 1)[0])
   const remote = names.some((name) => REMOTE.includes(name))
   const message = invalidArgument(done)
   const unknown = UNKNOWN_FLAG.exec(message)
-  if (unknown) return names.includes(unknown[1]) && !passedThrough(unknown[1]) ? { command: unknown[2], flag: unknown[1], remote } : null
+  if (unknown) return names.includes(unknown[1]) ? { command: unknown[2], flag: unknown[1], remote, passed: passedThrough(unknown[2], unknown[1]) } : null
   if (!message.startsWith("Unknown command: ")) return null
   // 메시지에는 위치 인자의 값도 있어, 우리가 부른 앞 두 낱말만 적는다
   const command = args.slice(0, 2)
   if (!WORD.test(command[0] ?? "")) return null
-  return { command: command.filter((word) => WORD.test(word)).join(" "), flag: null, remote }
+  return { command: command.filter((word) => WORD.test(word)).join(" "), flag: null, remote, passed: false }
 }
 
 export function readRejectedFlags(): RejectedFlag[] {
@@ -101,7 +101,8 @@ export function noteRejection(args: string[], done: RunResult, now = Date.now())
     const same = (row: RejectedFlag) => row.command === found.command && row.flag === found.flag
     const before = rows.find(same)
     const remote = found.remote && (before?.remote ?? true)
-    return [...rows.filter((row) => !same(row)), { ...found, version, remote, first: before?.first ?? now, last: now }]
+    const passed = found.passed && (before?.passed ?? true)
+    return [...rows.filter((row) => !same(row)), { ...found, version, remote, passed, first: before?.first ?? now, last: now }]
   })
 }
 

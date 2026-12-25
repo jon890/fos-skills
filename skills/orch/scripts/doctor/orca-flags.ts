@@ -33,8 +33,10 @@ function acceptedFlags(): Map<string, Set<unknown>> | null {
   }
 }
 
-const describe = ({ command, flag, version, remote, first, last }: RejectedFlag): string =>
-  `${command} ${flag ?? "(명령)"}${remote ? " (다른 Orca 로 보낸 호출)" : ""} ${kst(first)} 부터, 마지막 ${kst(last)}${version ? `, Orca ${version}` : ""}`
+// 원인이 Orca 의 갱신이 아닐 수 있는 까닭
+const doubts = ({ remote, passed }: RejectedFlag): string => [...(remote ? [" (다른 Orca 로 보낸 호출)"] : []), ...(passed ? [" (`--` 뒤로 받은 옵션이라 오타일 수 있다)"] : [])].join("")
+
+const describe = (row: RejectedFlag): string => `${row.command} ${row.flag ?? "(명령)"}${doubts(row)} ${kst(row.first)} 부터, 마지막 ${kst(row.last)}${row.version ? `, Orca ${row.version}` : ""}`
 
 export function orcaFlagLines({ dryRun = false, now = Date.now() }: { dryRun?: boolean; now?: number } = {}): string[] {
   if (readRejectedFlags().length === 0) return []

@@ -33,7 +33,7 @@ const later = () => performance.now() + 60_000
 
 describe("거절 알아보기", () => {
   test("모르는 옵션이라는 거절에서 명령과 옵션 이름을 읽는다", () => {
-    const want = { command: "orchestration run-list", flag: "--from", remote: false }
+    const want = { command: "orchestration run-list", flag: "--from", remote: false, passed: false }
     assert.deepEqual(rejectionOf(RUN_LIST, UNKNOWN_FROM), want)
     assert.deepEqual(rejectionOf(["orchestration", "run-list", "--from=term_secret"], UNKNOWN_FROM), want)
     // --json 없이 부르면 stderr 에만 있다
@@ -48,8 +48,9 @@ describe("거절 알아보기", () => {
       command: "orchestration nosuch",
       flag: null,
       remote: false,
+      passed: false,
     })
-    assert.deepEqual(rejectionOf(["nosuch", "pa55word"], rejected("Unknown command: nosuch pa55word")), { command: "nosuch", flag: null, remote: false })
+    assert.deepEqual(rejectionOf(["nosuch", "pa55word"], rejected("Unknown command: nosuch pa55word")), { command: "nosuch", flag: null, remote: false, passed: false })
   })
 
   test("값이 틀리거나 빠진 거절과 다른 실패는 기록 대상이 아니다", () => {
@@ -64,19 +65,22 @@ describe("거절 알아보기", () => {
     assert.equal(rejectionOf(["terminal", "send", "--text", text], rejected(`Unknown flag ${text} for command: terminal send`)), null)
   })
 
-  test("사람이 -- 뒤에 적은 옵션의 거절은 오타일 수 있어 빼고, orch 가 채운 옵션의 거절은 남긴다", () => {
+  test("-- 뒤로 받아 worker-start 에 넘긴 옵션의 거절은 오타일 수 있다고 표시하되 빼지 않는다", () => {
     const argv = process.argv
     const start = ["orchestration", "worker-start", "--title", "x", "--model", "opus"]
-    const unknown = (flag: string) => rejected(`Unknown flag ${flag} for command: orchestration worker-start`)
+    const passed = (args: string[], command: string, flag: string) => rejectionOf(args, rejected(`Unknown flag ${flag} for command: ${command}`))?.passed
     try {
       for (const given of [["--title", "x"], ["--title=x"]]) {
         process.argv = [...argv.slice(0, 2), "--spec", "a.md", "--", ...given]
-        assert.equal(rejectionOf(start, unknown("--title")), null, given[0])
-        assert.equal(rejectionOf(start, unknown("--model"))?.flag, "--model")
+        assert.equal(passed(start, "orchestration worker-start", "--title"), true, given[0])
+        // orch 가 스스로 채운 옵션
+        assert.equal(passed(start, "orchestration worker-start", "--model"), false)
+        // -- 뒤의 글은 worker-start 에만 넘어간다
+        assert.equal(passed(["terminal", "read", "--title", "x"], "terminal read", "--title"), false)
       }
       // -- 앞의 옵션은 orch 의 것이다
       process.argv = [...argv.slice(0, 2), "--title", "x"]
-      assert.equal(rejectionOf(start, unknown("--title"))?.flag, "--title")
+      assert.equal(passed(start, "orchestration worker-start", "--title"), false)
     } finally {
       process.argv = argv
     }
@@ -94,8 +98,8 @@ describe("거절 기록", () => {
     noteRejection(RUN_LIST, UNKNOWN_FROM, 5_000)
     noteRejection(["orchestration", "nosuch"], rejected("Unknown command: orchestration nosuch"), 6_000)
     assert.deepEqual(readRejectedFlags(), [
-      { command: "orchestration run-list", flag: "--from", version: "1.4.321", remote: false, first: 1_000, last: 5_000 },
-      { command: "orchestration nosuch", flag: null, version: "1.4.321", remote: false, first: 6_000, last: 6_000 },
+      { command: "orchestration run-list", flag: "--from", version: "1.4.321", remote: false, passed: false, first: 1_000, last: 5_000 },
+      { command: "orchestration nosuch", flag: null, version: "1.4.321", remote: false, passed: false, first: 6_000, last: 6_000 },
     ])
     assert.doesNotMatch(readFileSync(file, "utf8"), /term_secret/)
   })

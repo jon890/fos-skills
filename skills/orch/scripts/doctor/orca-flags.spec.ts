@@ -68,6 +68,20 @@ test("다른 Orca 로 보낸 호출에서만 거절됐으면 그렇다고 함께
   assert.match(lines([]).out[0], /orchestration send --on \(다른 Orca 로 보낸 호출\) /)
 })
 
+test("-- 뒤로 받은 옵션의 거절은 오타일 수 있다고 함께 알리고, orch 가 채워 거절되면 그 말을 뺀다", () => {
+  const argv = process.argv
+  const start = () => reject(["orchestration", "worker-start", "--effort", "high"], "Unknown flag --effort for command: orchestration worker-start")
+  try {
+    process.argv = [...argv.slice(0, 2), "--", "--effort", "high"]
+    start()
+    assert.match(lines([]).out[0], /worker-start --effort \(`--` 뒤로 받은 옵션이라 오타일 수 있다\) /)
+  } finally {
+    process.argv = argv
+  }
+  start()
+  assert.match(lines([]).out[0], /worker-start --effort \d{4}-/)
+})
+
 test("거절된 기록이 없으면 orca 를 부르지 않고 아무 줄도 내지 않는다", () => {
   assert.deepEqual(lines([]), { out: [], calls: [] })
 })
