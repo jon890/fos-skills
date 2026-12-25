@@ -14,6 +14,7 @@ import { inside, realPath, savedText, withStateLock } from "../fs.ts"
 import { makeParent, orchDir, pathOf } from "../paths.ts"
 import { stateFile, type StateFile } from "../state-layout.ts"
 import { approvalRoot } from "./board-file.ts"
+import { bodyRelation } from "./preview-bodies.ts"
 import { APPROVAL_STATES, lookupWorkerTerminals } from "../worker/worker-terminal.ts"
 
 // 2026-11-10 실제 bound Run: 11089, 10019, 9270ms. 최댓값의 3배와 30초 중 큰 값.
@@ -104,24 +105,40 @@ export function intactSha(preview: { path: string; source?: { path: string; sha2
   return previewSha(preview.path)
 }
 
-export type KeptPreview = { path: string; sha256: string; copied: string[]; skipped: string[] }
+// 관계를 보려고 읽는 옆 파일. 읽지 못하면 관계를 모르는 것으로 두고, 다른 일의 파일 때문에 카드가 막히지 않게 한다
+function textOrEmpty(file: string): string {
+  try {
+    return readFileSync(file, "utf8")
+  } catch {
+    return ""
+  }
+}
+export type KeptPreview = { path: string; sha256: string; copied: string[]; skipped: string[]; unrelated: string[] }
 // 승인 대기가 며칠 열려 있어도 미리보기가 남게 한다. 세션 임시 폴더는 재부팅에 비워진다(2026-12-03).
-// previews 폴더 밖의 미리보기는 <previews>/<id>/<내용 해시 앞 12자리>/ 에 복사하고, 같은 폴더의 *.md 본문도 함께 복사한다.
-// 하위 폴더, 링크, 한도를 넘는 파일은 복사하지 않고 skipped 로 알린다. 원본은 건드리지 않는다.
+// previews 폴더 밖의 미리보기는 <previews>/<id>/<내용 해시 앞 12자리>/ 에 복사하고, 같은 폴더의 *.md 가운데 이 미리보기의 본문도 함께 복사한다.
+// 본문인지는 lib/board/preview-bodies.ts 가 가린다. 관계를 알 수 없는 *.md 는 복사하지 않고 unrelated 로 알린다.
+// 본문이라도 하위 폴더, 링크, 한도를 넘는 파일은 복사하지 않고 skipped 로 알린다. 원본은 건드리지 않는다.
 // 미리보기나 본문 하나라도 바뀌면 폴더가 달라 앞 버전 복사본을 덮지 않는다. 카드가 닫히면 정기 정리가 <id>/ 를 통째로 옮긴다.
 // previews 폴더 안의 미리보기는 그대로 둔다. 읽지 못하면 null.
 export function keepPreview(repo: string, id: string, source: string): KeptPreview | null {
   const sha256 = previewSha(source)
   if (!sha256) return null
   const dir = pathOf("previews", repo)
-  if (inside(resolve(source), resolve(dir)) || inside(realPath(source), realPath(dir))) return { path: source, sha256, copied: [], skipped: [] }
+  if (inside(resolve(source), resolve(dir)) || inside(realPath(source), realPath(dir))) return { path: source, sha256, copied: [], skipped: [], unrelated: [] }
   const bodies: { name: string; data: Buffer }[] = [],
-    skipped: string[] = []
+    skipped: string[] = [],
+    unrelated: string[] = []
   const from = dirname(source)
+  const relation = bodyRelation({ dir: resolve(from), name: basename(source), text: readFileSync(source, "utf8") })
   for (const entry of readdirSync(from, { withFileTypes: true }).sort((a, b) => a.name.localeCompare(b.name))) {
     if (entry.name === basename(source) || !entry.name.endsWith(".md")) continue
     const file = join(from, entry.name)
-    if (!entry.isFile() || bodies.length >= BODY_COPY_MAX_FILES || lstatSync(file).size > BODY_COPY_MAX_BYTES) {
+    const readable = entry.isFile() && lstatSync(file).size <= BODY_COPY_MAX_BYTES
+    if (!relation.named(entry.name) && !(readable && relation.embeds(textOrEmpty(file)))) {
+      unrelated.push(file)
+      continue
+    }
+    if (!readable || bodies.length >= BODY_COPY_MAX_FILES) {
       skipped.push(file)
       continue
     }
@@ -137,7 +154,7 @@ export function keepPreview(repo: string, id: string, source: string): KeptPrevi
   copyFileSync(source, copy)
   if (previewSha(copy) !== sha256) throw new Error(`미리보기 복사본이 원본과 다르다: ${copy}`)
   for (const body of bodies) writeFileSync(join(target, body.name), body.data)
-  return { path: copy, sha256, copied: bodies.map((body) => join(target, body.name)), skipped }
+  return { path: copy, sha256, copied: bodies.map((body) => join(target, body.name)), skipped, unrelated }
 }
 export function readSignal(entry: Approval): CheckFacts["message"] {
   // inbox 는 최신 메시지부터 돌려준다(core/message-fields.ts 의 실측). 이미 읽은 신호도 소비 없이 읽는다.
