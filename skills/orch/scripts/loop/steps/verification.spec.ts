@@ -390,6 +390,17 @@ describe("클라우드 지시서에 미리 적은 독립 검증 선택", () => {
     }
   })
 
+  test("닫힌 앞 PR 의 요청은 새 PR 로 옮기고, 앞 PR 의 상태는 한 번만 조회한다", async (t) => {
+    const w = await renamed(t)
+    w.put({ ...request(9), source: "spec", key: w.spec } as VerificationEvent)
+    w.github.state.prs["9"] = { headRefName: BRANCH, state: "CLOSED", closedAt: null, isCrossRepository: false }
+    await w.tick()
+    assert.equal(w.held(), "verification-waiting")
+    const asked = w.github.calls.length
+    await w.tick()
+    assert.deepEqual([w.github.calls.length, w.held()], [asked, "verification-waiting"])
+  })
+
   test("클라우드 작업과 상관없는 PR 은 인계 기록이 깨져도 자동 머지에서 빼지 않는다", async (t) => {
     const w = cloud(t, only, { pr: 9 })
     w.write(".orch/state/handoffs/ho-20261224000000-abcd.json", "{")

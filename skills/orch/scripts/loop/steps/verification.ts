@@ -261,11 +261,13 @@ function supplement(
   }
   for (const pr of mine) {
     const found: { path: string; reason: string }[] = specs.filter((one) => one.branch === pr.branch && (one.pr ?? pr.number) === pr.number)
-    const works = clouds.filter((row) => row.pr === pr.number && row.specBranch !== pr.branch)
+    const known = records.find(({ branch }) => branch === pr.branch)
+    const asked = (path: string) => known !== undefined && requestsOf(known.events, "spec", path).some((event) => event.pr === pr.number)
+    // 이미 옮긴 작업은 다시 보지 않는다. 닫힌 앞 PR 의 상태를 틱마다 묻지 않는다
+    const works = clouds.filter((row) => row.pr === pr.number && row.specBranch !== pr.branch && !asked(realPath(row.spec)))
     if (works.length > 0) guard(pr.branch, () => void found.push(...renamedNeeds(ctx, works, clouds, pr, eventsOf, merged)))
     for (const spec of found) {
-      const known = records.find(({ branch }) => branch === pr.branch)
-      if (known && requestsOf(known.events, "spec", spec.path).some((event) => event.pr === pr.number)) continue
+      if (asked(spec.path)) continue
       guard(pr.branch, () => {
         // PR 을 열기 전에 등록한 요청이면 먼저 이 PR 에 연결한다
         const linked = linkVerification(repo, pr.branch)
