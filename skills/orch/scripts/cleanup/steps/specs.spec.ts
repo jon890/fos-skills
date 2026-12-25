@@ -1,11 +1,11 @@
-// 워크트리 없는 지시서의 정리(specs.ts)가 읽지 못한 지시서를 지울 대상으로 보지 않는지 본다.
+// 워크트리 없는 지시서의 정리(specs.ts)가 읽지 못한 지시서를 지울 대상으로 보지 않는지, 지시서의 브랜치를 한 번에 묶어 묻는지 본다.
 // 판정의 나머지는 cleanup-sweep-merge.spec.ts 가 본다. 가짜 실행 파일과 저장소는 fixtures/cleanup-sweep.ts 가 소유한다.
 
 import assert from "node:assert/strict"
 import { existsSync, mkdirSync, utimesSync, writeFileSync } from "node:fs"
 import { join } from "node:path"
 import { describe, test } from "node:test"
-import { fx, has, lacks, runSweep } from "../../../tests/fixtures/cleanup-sweep.ts"
+import { calls, fx, has, lacks, runSweep, sweepCalls } from "../../../tests/fixtures/cleanup-sweep.ts"
 
 describe("읽지 못한 지시서", () => {
   const old = new Date(Date.now() - 30 * 86_400_000)
@@ -40,5 +40,79 @@ describe("읽지 못한 지시서", () => {
     const file = put("spec-memo.md", "# 메모\n")
     const out = await sweep("--apply")
     assert.ok(!existsSync(file), out)
+  })
+})
+
+describe("지시서의 브랜치를 묶어 묻기", () => {
+  const BATCH = "pulls.byHeads"
+  const ONE = 'pulls.list {"state":"all","head":'
+  const put = (name: string, text: string): string => {
+    const dir = join(fx.repo, ".orch/specs")
+    mkdirSync(dir, { recursive: true })
+    const file = join(dir, name)
+    writeFileSync(file, text)
+    return file
+  }
+  const sweep = () => runSweep(["--run", "run_x", "--specs-dir", ".orch/specs", "--trash", join(fx.tmp, "trash")])
+  // 머지된 브랜치 다섯과 열린 브랜치 하나의 지시서
+  const six = () => {
+    for (const n of [1, 2, 3, 4, 5]) {
+      put(`spec-${n}.md`, `브랜치: \`gone-${n}\`\n`)
+      fx.prs[`gone-${n}`] = ["MERGED", "a".repeat(40)]
+    }
+    put("spec-6.md", "브랜치: `open-6`\n")
+    fx.prs["open-6"] = ["OPEN", "b".repeat(40)]
+  }
+  const judged = (out: string) => {
+    for (const n of [1, 2, 3, 4, 5]) has(out, `spec-${n}.md: 브랜치 gone-${n} PR #1 MERGED, 그 브랜치의 워크트리 없음`)
+    has(out, "spec-6.md: 브랜치 open-6 에 열린 PR 이 있다")
+  }
+
+  test("워크트리 없는 지시서가 여럿이어도 GitHub 를 한 번만 부른다", async () => {
+    six()
+    judged(await sweep())
+    assert.deepEqual([sweepCalls(BATCH).length, sweepCalls(ONE).length], [1, 0], calls())
+  })
+
+  test("묶음 조회가 실패하면 이름마다 읽고 판정은 같다", async () => {
+    six()
+    fx.ghFailOn = ["graphql"]
+    judged(await sweep())
+    assert.equal(sweepCalls(ONE).length, 6, calls())
+  })
+
+  test("묶음에서 읽지 못한 이름만 하나씩 읽는다", async () => {
+    six()
+    fx.ghRaw["gone-3"] = JSON.stringify([{ number: 1, state: "MERGED", headRefOid: "a".repeat(40), headRefName: "gone-3", isCrossRepository: false }])
+    judged(await sweep())
+    assert.equal(sweepCalls(ONE).length, 1, calls())
+    has(calls(), `${ONE}"gone-3"`)
+  })
+
+  test("워크트리가 남은 브랜치부터는 묻지 않고, 읽지 못한 지시서의 이름도 묻지 않는다", async () => {
+    six()
+    // 주 checkout 의 브랜치는 prepare 가 미리 읽지 않는다. 지시서 쪽에서 물으면 호출 기록에 보인다
+    put("spec-main.md", "브랜치: `main`\n브랜치: `after-main`\n")
+    put("spec-front.md", "브랜치: `before-main`\n브랜치: `main`\n")
+    put("spec-broken.md", "브랜치: `beside-bare`\n브랜치: bare\n")
+    const out = await sweep()
+    has(out, "spec-main.md: 브랜치 main 의 워크트리가 남아 있다")
+    has(out, "spec-front.md: 브랜치 main 의 워크트리가 남아 있다")
+    has(calls(), '"before-main"')
+    for (const name of ["main", "after-main", "beside-bare"]) lacks(sweepCalls(BATCH).join("\n") + sweepCalls(ONE).join("\n"), `"${name}"`)
+  })
+
+  test("물을 브랜치가 없으면 PR 을 조회하지 않는다", async () => {
+    put("spec-main.md", "브랜치: `main`\n")
+    put("spec-memo.md", "# 메모\n")
+    await sweep()
+    assert.deepEqual([...sweepCalls("pulls.byHeads"), ...sweepCalls("pulls.list"), ...sweepCalls("repos.info")], [], calls())
+  })
+
+  test("물을 브랜치가 하나면 저장소 주소를 따로 묻지 않고 그 이름만 읽는다", async () => {
+    put("spec-1.md", "브랜치: `gone-1`\n")
+    fx.prs["gone-1"] = ["MERGED", "a".repeat(40)]
+    has(await sweep(), "spec-1.md: 브랜치 gone-1 PR #1 MERGED")
+    assert.deepEqual([sweepCalls("repos.info").length, sweepCalls(BATCH).length, sweepCalls(ONE).length], [0, 0, 1], calls())
   })
 })

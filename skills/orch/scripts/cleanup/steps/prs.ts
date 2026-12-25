@@ -80,6 +80,13 @@ export function prList(repo: string, head: string): { ok: boolean; prs: Pr[] } {
   return lookupOf(repo).list(head)
 }
 
+// prList 로 물을 이름들을 한 번에 읽어 둔다. 읽지 못한 이름은 prList 가 하나씩 읽는다.
+// 이름이 하나면 묶어도 조회 수가 줄지 않고 저장소 주소 조회만 늘 수 있어 prList 에 맡긴다
+export function prefetchHeads(repo: string, names: Iterable<string>): void {
+  const asked = new Set(names)
+  if (asked.size > 1) lookupOf(repo).prefetch(asked)
+}
+
 // 로컬 브랜치 `<user>/<접두>-<주제>` 에 대응할 법한 PR head 이름. `<접두>/<주제>` 가 대표적이다.
 function nameVariants(branch: string): string[] {
   const slash = branch.indexOf("/")
