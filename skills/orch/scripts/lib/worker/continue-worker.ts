@@ -12,7 +12,9 @@
 //     그 브랜치의 열린 PR 이 있어야 한다. 이미 MERGED 이거나 PR 이 없으면 worker_done 이 맞다. 조회가 실패하면 판단하지 않는다.
 //     dispatch 가 아직 살아 있으면(pending, dispatched, running) worker_done 이 정리되기 전이라 보내지 않는다.
 //     exclude 에 든 PR 은 대상에서 뺀다. 루프가 같은 PR 을 되돌린 뒤 이어 맡은 worker 가 또 일찍 끝내도 끝없이 되돌리지 않으려는 것이다.
-// 결과(Continued): ok 면 새 dispatch 와 PR, skip 이면 이어 맡길 대상이 아닌 이유, fail 이면 전송 실패와 수동 명령이다.
+// 결과(Continued): ok 면 새 dispatch 와 PR, skip 이면 이어 맡길 대상이 아닌 이유, fail 이면 실패한 이유다.
+//     fail 의 unsure 는 지시가 worker 에게 갔을 수 있지만 결과를 확인하지 못한 까닭이다(lib/pr/conflicts.ts 의 sentVerdict 와 같은 기준). 다시 띄운 뒤 확인하다가
+//     실패한 것도 든다. 이때 다시 보내면 같은 지시로 worker 가 둘이 될 수 있어 부르는 쪽은 자동으로 다시 보내지 않는다. unsure 가 없는 fail 은 보내지 못한 것이다.
 //
 // 멈춘 worker 이어 보내기(stopped 옵션. `orch worker continue` 가 켜고 상주 루프는 켜지 않는다):
 //     PR 을 열기 전에 보고 없이 턴을 끝낸 worker 도 이어 가게 한다. 후속 지시 끝의 세 줄(send-to-worker 의 FOLLOW_UP_TURN)이 닿고,
@@ -46,6 +48,7 @@ import { launchHistory } from "../launch/launch-history.ts"
 import { readLaunch } from "../launch/launched.ts"
 import type { Launch } from "../launch/launched-workers.schema.ts"
 import { orcaJson } from "../orca.ts"
+import { lostReason, sentVerdict } from "../pr/conflicts.ts"
 import { reviewPrOfSpec } from "../review/review.ts"
 import { branchesOf } from "../spec/spec.ts"
 import { parseContinueStops, type ContinueStops } from "./continue-stops.schema.ts"
@@ -57,7 +60,7 @@ export type Target = { dispatch: string; run: string | null; spec: string; branc
 export type Continued =
   | { kind: "ok"; target: Target; dispatch: string; task: string; line: string; tries?: number }
   | { kind: "skip"; reason: string }
-  | { kind: "fail"; reason: string; target?: Target }
+  | { kind: "fail"; reason: string; target?: Target; unsure?: string }
 
 // 보내기를 기다리는 한도. send-to-worker 는 새 터미널을 띄우므로 조회보다 오래 걸린다
 const SEND_MS = 180_000
@@ -262,5 +265,9 @@ export async function continueWorker(
   if (follow) return { kind: "ok", target, dispatch: follow[2], task: follow[3], line: follow[0], tries }
   // delivered(새 Task 없이 전달)와 살아 있는 dispatch 에 보낸 SENT 도 코드 0 이다. 새 dispatch 는 없거나 모른다
   if (sent.code === 0) return { kind: "ok", target, dispatch, task: "", line: shown.split("\n").at(-1) ?? "", tries }
-  return { kind: "fail", reason: `send-to-worker 가 종료 코드 ${sent.code} 로 끝났다: ${shown.split("\n").at(-1) ?? ""}`, target }
+  const reason = `send-to-worker 가 종료 코드 ${sent.code} 로 끝났다: ${shown.split("\n").at(-1) ?? ""}`
+  const verdict = sentVerdict(sent, live).kind
+  if (verdict !== "unknown" && verdict !== "stalled" && verdict !== "delivered") return { kind: "fail", reason, target }
+  const unsure = lostReason(sent) ?? `다시 띄운 뒤 종료 코드 ${sent.code}`
+  return { kind: "fail", reason: `지시가 worker 에게 갔는지 모른다(${unsure}). 다시 보내기 전에 worker 화면을 확인한다. ${reason}`, target, unsure }
 }

@@ -6,6 +6,8 @@
 //   그 worker 를 같은 워크트리에서 이어 맡긴다(lib/worker/continue-worker.ts). 이어 맡기면 DONE-RETURNED 를 알리고(실패하면 되돌리지 않고 알림만 다음 틱이 다시 보낸다) DONE-SUSPECT 는 보내지 않는다.
 //   dispatch 는 이미 completed 로 닫혀 send 는 ENDED, resume 은 RESUME-FAIL 이었다. 같은 PR 은 한 번만 되돌린다(state 의 returned: dispatch 와 `pr:<번호>`).
 //   이어 맡기지 못하면 이유와 `orch worker continue --dispatch <id>` 를 DONE-SUSPECT 에 적는다. 전송 기록은 되돌린 직후에 남겨 다음 틱이 다시 보내지 않는다.
+//   되돌리는 지시가 갔는지 모르면(continueWorker 의 unsure) 되돌린 것과 같이 기록하고 DONE-SUSPECT 로 확인할 일을 알린다. 그 알림이 실패하면 다음 틱이 알림만 다시 보낸다.
+//   returned 의 `unsure:<dispatch>` 가 returnNotes 의 글을 DONE-SUSPECT 로 보낼 표시다. 보내지 못한 것이 분명한 실패는 기록하지 않아, 알림이 실패하면 다음 틱이 다시 되돌린다.
 // PR 을 열기 전에 온 완료 보고: 근거 없는 worker_done 인데 브랜치에 열린 PR 도, 띄운 뒤 머지된 PR 도 없으면 같은 워크트리의 worker 에게
 //   한 번 되돌리고 DONE-RETURNED 를 알린다(사용자 결정 2026-12-05). 같은 브랜치는 한 번만 되돌린다(state 의 returned: `branch:<브랜치>`).
 //   그 기능에 끝나지 않은 맥 사이 인계 기록(준비 표시 포함)이 있으면 되돌리지 않고 DONE-HANDOFF 를 한 번 알린다(lib/distribution/handoff-hold.ts).
@@ -307,6 +309,13 @@ export async function watchCompletions(repo: string, run: string, base: string, 
             : `${dispatch} ${back.target.branch} 의 PR 을 열기 전에 완료 보고가 와 같은 워크트리의 worker 에게 되돌렸다(새 dispatch ${back.dispatch || "-"}). 지시서의 완료 기준을 채울 때까지 맡는다`
           save()
           notice = ""
+        } else if (back.kind === "fail" && back.unsure && back.target) {
+          // 지시가 이미 갔을 수 있다. 알림이 실패한 다음 틱에 다시 보내지 않게 되돌린 것으로 적는다
+          ;(seen.returned ??= []).push(dispatch, back.target.pr ? `pr:${back.target.pr.number}` : `branch:${back.target.branch}`, `unsure:${dispatch}`)
+          ;(seen.returnNotes ??= {})[dispatch] =
+            `${dispatch} ${notice || "PR 이 열린 채 완료 보고가 왔다"} (이어 맡기는 지시가 worker 에게 갔는지 모른다: ${back.unsure}. 다시 되돌리지 않았다. worker 화면을 확인하고 받지 않았을 때만 orch worker continue --dispatch ${dispatch})`
+          save()
+          notice = ""
         } else if (back.kind === "fail") {
           notice = `${notice || "PR 이 열린 채 완료 보고가 왔다"} (이어 맡기지 못했다: ${back.reason}. 고친 뒤 orch worker continue --dispatch ${dispatch})`
         } else if (verified.status === "suspicious" && branchMerged(repo, launch, launchedAt(historyByDispatch, dispatch) ?? launchRecordedAt(repo, dispatch))) {
@@ -318,8 +327,11 @@ export async function watchCompletions(repo: string, run: string, base: string, 
       }
       const pending = seen.returnNotes?.[dispatch]
       if (pending) {
-        const sent = notifyRun(run, "DONE-RETURNED", pending)
-        if (!sent.ok) throw new Error(`NOTICE-FAIL DONE-RETURNED ${sent.error}`)
+        const unsure = seen.returned?.includes(`unsure:${dispatch}`) === true
+        const kind = unsure ? "DONE-SUSPECT" : "DONE-RETURNED"
+        const sent = notifyRun(run, kind, pending)
+        if (!sent.ok) throw new Error(`NOTICE-FAIL ${kind} ${sent.error}`)
+        if (unsure) seen.suspects.push(dispatch)
         delete seen.returnNotes![dispatch]
         save()
       }
