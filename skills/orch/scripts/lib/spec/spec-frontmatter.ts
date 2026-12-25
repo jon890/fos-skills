@@ -507,8 +507,7 @@ export function cloudOnlySpec(file: string | null): SpecFrontmatter | null {
   return meta?.cloud === "only" ? meta : null
 }
 
-// 독립 검증이 필요한지 적지 않은 클라우드 지시서에 알릴 글. 알릴 것이 없으면 null 이다. 막을 이유가 아니라 경고로 쓴다.
-// 클라우드 검사(lib/cloud/gate.ts)가 `merge.verification` 을 받지 않아, 필요한 일은 맥에서 띄우라고 안내한다
+// 독립 검증이 필요한지 적지 않은 클라우드 지시서에 알릴 글. 알릴 것이 없으면 null 이다. 막을 이유가 아니라 `orch spec lint` 의 경고로 쓴다
 export function verificationChoiceNotice({ cloud, merge }: Pick<SpecFrontmatter, "cloud" | "merge">): string | null {
   if (cloud === undefined || merge?.verification !== undefined || merge?.no_verification !== undefined) return null
   const only = cloud === "only"
@@ -516,7 +515,7 @@ export function verificationChoiceNotice({ cloud, merge }: Pick<SpecFrontmatter,
     "독립 검증이 필요한지 적지 않았다",
     `${only ? "이" : "클라우드에서 시작하면 이"} 작업의 PR 은 자동 머지되지 않는다`,
     `필요 없으면 ${only ? "" : "`cloud: only` 로 바꾸고 "}\`merge.no_verification\` 에 이유를 적는다`,
-    "필요하면 `cloud` 를 빼고 `merge.verification` 에 이유를 적어 맥에서 띄운다",
+    "필요하면 `merge.verification` 에 이유를 적는다",
   ].join(". ")
 }
 

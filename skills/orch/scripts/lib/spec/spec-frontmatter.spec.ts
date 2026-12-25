@@ -367,7 +367,8 @@ describe("Draft 보류와 Ready 전환", () => {
       assert.equal(read.format, "frontmatter", "막지 않는다")
       return read.format === "frontmatter" ? verificationChoiceNotice(read.meta) : null
     }
-    for (const merge of [null, "{draft: 배포 확인}"]) assert.match(notice("only", merge) ?? "", /자동 머지되지 않는다.*`merge\.no_verification` 에 이유를.*`merge\.verification` 에 이유를[^\n]*$/)
+    for (const merge of [null, "{draft: 배포 확인}"])
+      assert.match(notice("only", merge) ?? "", /자동 머지되지 않는다.*`merge\.no_verification` 에 이유를.*필요하면 `merge\.verification` 에 이유를[^\n]*$/)
     assert.match(notice("true", null) ?? "", /클라우드에서 시작하면.*`cloud: only` 로 바꾸고 `merge\.no_verification`/)
     assert.deepEqual([notice("only", "{no_verification: 문서만 고친다}"), notice("only", "{verification: 권한을 바꾼다}"), notice(null, null)], [null, null, null])
   })
