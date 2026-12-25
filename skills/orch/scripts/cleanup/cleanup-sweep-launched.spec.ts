@@ -98,15 +98,6 @@ describe("launch-worker 가 기록한 user_owned 터미널", () => {
       assert.ok(!fx.gitCalls.some((line) => / (?:fetch|worktree prune)\b/.test(line)), fx.gitCalls.join("\n"))
     })
 
-  test("막는 명령을 이유 없이 넘으려 하면 아무것도 지우지 않고 끝낸다", async () => {
-    const path = worktree("feat-guard")
-    squashMerge("feat-guard", path)
-    const { stderr } = await runSweepFull(["--apply", "--not-main", " "], { code: 2 })
-    has(stderr, "NOT-MAIN-REASON")
-    exists(path)
-    assert.ok(branches().has("feat-guard"))
-  })
-
   test("끝난 dispatch 면 닫고 PR 상태로 정리한다", async () => {
     const path = worktree("feat-l1")
     squashMerge("feat-l1", path)

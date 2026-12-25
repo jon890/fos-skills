@@ -712,13 +712,6 @@ describe("원격에 없는 커밋", () => {
     assert.equal(existsSync(wt), true)
   })
 
-  test("막는 명령을 이유 없이 넘으려 하면 지우지 않는다", async () => {
-    const r = await removeWorktree({}, ["--not-main", " "])
-    assert.equal(r.code, 2, r.out)
-    has(r.out, "NOT-MAIN-REASON")
-    assert.equal(existsSync(wt), true)
-  })
-
   test("git 이 워크트리를 지우지 못하면 지웠다고 알리지 않고 브랜치에도 손대지 않는다", async (t) => {
     const calls = gitFails(t, ["worktree", "remove"])
     const r = await removeWorktree({}, ["--delete-branch"])

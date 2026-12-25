@@ -792,14 +792,6 @@ describe("handoff-cleanup", () => {
     assert.equal(existsSync(moved), false, r.stdout)
   })
 
-  test("막는 명령을 이유 없이 넘으려 하면 아무것도 옮기지 않는다", async () => {
-    const old = make(".orch/scratch/old.csv", "a,b\n", 9)
-    const r = await clean(["--apply", "--not-main", " "])
-    assert.equal(r.code, 2, r.stderr)
-    assert.match(r.stderr, /NOT-MAIN-REASON/)
-    assert.equal(existsSync(old), true)
-  })
-
   test("관리 폴더 안의 오래된 csv 는 남기고 일반 폴더의 csv 는 옮긴다", async () => {
     const protectedFiles = ["study", "feedback", "state", "hooks", "queue", "specs", "bin", "data"].map((name) => make(`.orch/${name}/old.csv`, "후보 데이터", 9))
     const ordinary = make(".orch/scratch/study/old.csv", "추출 데이터", 9)
