@@ -235,6 +235,19 @@ function removeStaleEntries(root: string): void {
   }
 }
 
+// 무엇을 바꾸는지 모르는 쓰기 앞에서 캐시 폴더를 비운다. 조건부 요청의 기록만 남긴다. 기록은 GitHub 가 바뀌지 않았다고 답했을 때만 쓰므로 어떤 쓰기 뒤에도 맞다.
+// 범위 표시, 임시 파일, 깨진 파일은 함께 지운다. 하나씩 지우지 못하면 기록까지 통째로 비워 옛 응답을 남기지 않는다
+function clearCache(root: string): void {
+  const dir = join(root, "cache")
+  try {
+    pruneEtags(dir)
+    for (const name of readdirSync(dir)) if (!isEtagFile(name)) rmSync(join(dir, name), { recursive: true, force: true })
+  } catch {
+    rmSync(dir, { recursive: true, force: true })
+    mkdirSync(dir, { mode: 0o700 })
+  }
+}
+
 const sameStamps = (entry: Scopes | undefined, now: Scopes) => Object.entries(now).every(([name, stamp]) => (entry?.[name] ?? "") === stamp)
 
 export type BudgetOptions = {
@@ -378,8 +391,7 @@ export function budgetGh(args: string[], repo: string, identity: unknown, execut
         if (touched) return invalidateScopes(root, touched)
         invalidate(root)
         try {
-          rmSync(join(root, "cache"), { recursive: true, force: true })
-          mkdirSync(join(root, "cache"), { mode: 0o700 })
+          clearCache(root)
         } catch {
           /* 저장소 쓰기 권한이 바뀌어도 gh 는 실행한다. */
         }

@@ -4,7 +4,7 @@
 // `gh api` 는 304 를 종료 코드 1, 빈 stdout, stderr `gh: HTTP 304` 로 낸다(gh 2.89.0 에서 확인). -i 를 주면 stdout 에 상태 줄과 머리말이 온다.
 //
 // 기록은 저장소 gh 캐시 폴더의 etag-<키>.json 이고 형식은 gh-cache.schema.ts 의 Entry 다. 키는 인증 주체, 호스트, 전체 경로와 질의의 해시다.
-// 응답 머리말은 ETag 만 적는다. 범위를 모르는 쓰기가 캐시 폴더를 비우면 함께 지워진다. 범위를 아는 쓰기에는 남겨도 된다. 바뀐 응답은 GitHub 가 새로 준다.
+// 응답 머리말은 ETag 만 적는다. 쓰기가 캐시를 비울 때도 남긴다. 다음 조회가 GitHub 에 다시 묻고, 바뀐 응답은 GitHub 가 새로 준다.
 import { createHash } from "node:crypto"
 import { mkdirSync, readdirSync, readFileSync, rmSync, statSync } from "node:fs"
 import { join } from "node:path"
@@ -13,15 +13,18 @@ import type { RunResult } from "../proc.ts"
 import { type Entry, parseEntry } from "./gh-cache.schema.ts"
 
 // 기록 하나의 크기, 모두 더한 크기, 개수, 보관 기간의 상한. 하나의 상한을 넘는 응답은 적지 않고, 나머지를 넘으면 오래전에 받은 것부터 지운다.
+// 개수는 한 바퀴에 묻는 주소보다 많아야 한다. 적으면 차례로 도는 조회가 다시 묻기 전에 모두 지워져 바뀌지 않은 응답도 매번 한도를 쓴다.
+// 열린 PR 60개면 PR, 체크 실행, 커밋 상태, 실행 목록이 240개다. 리뷰 한도를 볼 때 묻는 커밋 목록과 앞 커밋 10개의 상태까지 더하면 900개다.
+// 보통은 개수보다 모두 더한 크기가 먼저 걸린다. 기록의 평균이 95KB 쯤이라(2026-12-25 실측) 350개 안팎이 남는다. 240개는 들어가고 900개는 들어가지 않는다
 // 열린 PR 목록은 PR 하나에 19KB 쯤이라(2026-12-25 실측: 20개에 380KB) 한 쪽 100개면 2MB 쯤이다. 본문이 긴 저장소도 들어가게 넉넉히 둔다
 export const ETAG_MAX_BYTES = 8 * 1024 * 1024
 export const ETAG_MAX_TOTAL_BYTES = 32 * 1024 * 1024
-export const ETAG_MAX_ENTRIES = 200
+export const ETAG_MAX_ENTRIES = 1000
 export const ETAG_KEEP_MS = 24 * 3600_000
 
 const PREFIX = "etag-"
-// PR 하나와 목록, 바뀐 파일, 커밋 목록, 커밋의 체크 실행과 상태, Actions 실행 목록과 실행 하나
-const REPEATED = /^repos\/[^/]+\/[^/]+\/(?:pulls(?:\/\d+(?:\/(?:files|commits))?)?|commits\/[^/]+\/(?:check-runs|status)|actions\/runs(?:\/\d+)?)(?:\?.*)?$/
+// PR 하나와 목록, 바뀐 파일, 커밋 목록, 커밋의 체크 실행과 상태, Actions 실행 목록과 실행 하나, 워크플로 하나의 실행 목록
+const REPEATED = /^repos\/[^/]+\/[^/]+\/(?:pulls(?:\/\d+(?:\/(?:files|commits))?)?|commits\/[^/]+\/(?:check-runs|status)|actions\/runs(?:\/\d+)?|actions\/workflows\/[^/?]+\/runs)(?:\?.*)?$/
 
 // 조건부로 물을 수 있는 조회의 경로. `gh api [--hostname <호스트>] <경로>` 꼴만 받는다. 이어 읽기, --jq, 쓰기는 null 이다
 export function conditionalPath(args: readonly string[]): string | null {

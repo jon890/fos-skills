@@ -7,7 +7,7 @@ import { join } from "node:path"
 import { describe, test } from "node:test"
 import type { TestContext } from "node:test"
 import { emptyMemoryState, MemoryGitHub } from "../../tests/fixtures/github-memory-model.ts"
-import { BOT, BOT_SETTING, receipt } from "../../tests/fixtures/codex-review.ts"
+import { BOT, BOT_SETTING, receipt, REVIEWED_AT } from "../../tests/fixtures/codex-review.ts"
 import { callIn, shell } from "../../tests/helpers/queue-world.ts"
 import type { MemoryReviews } from "../../tests/fixtures/github-memory-model.ts"
 import type { Done } from "../../tests/helpers/queue-world.ts"
@@ -279,6 +279,8 @@ function setup(t: TestContext, prs: Record<string, Pr>, config: Json = {}) {
   mkdirSync(join(dir, ".orch"), { recursive: true })
   mkdirSync(join(dir, ".git"))
   writeFileSync(join(dir, ".orch", "config.json"), JSON.stringify(config))
+  // 한 테스트가 여러 번 부르면 앞 가짜 시계를 먼저 걷는다. 겹쳐 덮으면 테스트가 끝나도 앞의 가짜가 남아 뒤 테스트의 호출까지 겹겹이 기록한다
+  t.mock.reset()
   const world = new World(prs)
   // 큐가 자는 시간(SCALE 배)만큼 시계를 넘기고 바로 깨운다. 그 밖의 타이머는 그대로다
   const real = { now: Date.now, timeout: globalThis.setTimeout }
@@ -324,6 +326,34 @@ const prReads = (world: World, n?: string) =>
     const read = method === "repos.rest" ? /pulls\/(\d+)$/.exec(String(args[1])) : null
     return read !== null && (n === undefined || read[1] === n)
   }).length
+// 같은 주소를 몇 번 물었는지. 앞의 저장소 이름과 뒤의 질의를 떼고 HEAD 는 `<head>` 로 적는다
+const asked = (world: World): Record<string, number> => {
+  const found: Record<string, number> = {}
+  for (const { method, args } of world.calls) {
+    if (method !== "repos.rest" && method !== "checks.headRuns") continue
+    const path =
+      method === "checks.headRuns"
+        ? "actions/runs"
+        : String(args[1])
+            .replace(`repos/${REF}/`, "")
+            .replace(/\?.*$/, "")
+            .replace(/[0-9a-f]{40}/, "<head>")
+    found[path] = (found[path] ?? 0) + 1
+  }
+  return found
+}
+// 지금 HEAD 에 막는 지적을 남긴 봇 리뷰
+const blockedReview = (row: Row): MemoryReviews => ({
+  pr: { state: "OPEN", isDraft: false, headRefOid: row.head },
+  comments: [receipt(row.head)],
+  reviewThreads: [
+    {
+      isResolved: false,
+      isOutdated: false,
+      comments: { pageInfo: { hasNextPage: false }, nodes: [{ author: BOT, createdAt: REVIEWED_AT, body: "**P1** 막는 지적", originalCommit: { oid: row.head }, commit: { oid: row.head } }] },
+    },
+  ],
+})
 const report = (t: TestContext, name: string, world: World) => t.diagnostic(`${name}: GraphQL ${world.count("graphql")}, REST ${world.count("rest")}, PR 조회 ${prReads(world)}`)
 const has = (text: string, part: string) => assert.ok(text.includes(part), `없다: ${part}\n${text}`)
 const lacks = (text: string, part: string) => assert.ok(!text.includes(part), `있다: ${part}\n${text}`)
@@ -373,6 +403,78 @@ describe("조회 수", () => {
   }
 })
 
+// 공유 캐시와 조건부 요청(ETag)을 끄고 센 수다. 실제 실행에서는 이 가운데 일부가 GitHub 에 가지 않거나 304 로 끝난다
+describe("한 번의 실행이 같은 주소를 묻는 횟수", () => {
+  const done = (): Check[] => [{ name: "CI", doneAt: -600, run: 1 }]
+  const failing = (): Check[] => [{ name: "CI", doneAt: -600, run: 1, conclusion: "FAILURE" }]
+  const heads = (checkRuns: number, statuses: number, runs: number) => ({ "commits/<head>/check-runs": checkRuns, "commits/<head>/status": statuses, "actions/runs": runs })
+
+  for (const [name, args, checks, code, counts] of [
+    ["머지 전 검사: PR 은 처음과 체크를 읽은 뒤에 읽는다", [], done, 0, { "pulls/1": 2, ...heads(1, 1, 1) }],
+    // 고치기 전에는 대기를 시작하며 방금 읽은 PR 을 한 번 더 읽어 PR 이 5회였다
+    ["머지 전 검사 --wait: 대기를 시작하며 방금 읽은 PR 을 다시 읽지 않는다", ["--wait"], done, 0, { "pulls/1": 4, ...heads(1, 1, 1) }],
+    // 캐시에서 읽었을 수 있는 실패는 새로 읽어 확인한다. 그 조회는 그대로다
+    ["머지 전 검사 --wait: 체크가 실패했으면 캐시를 건너뛰어 한 번 더 확인한다", ["--wait"], failing, 1, { "pulls/1": 5, ...heads(2, 2, 2) }],
+  ] as const) {
+    test(name, async (t) => {
+      const c = setup(t, { "1": pr("1", { checks: checks() }) })
+      const r = await c.gate(...args, "1")
+      assert.equal(r.code, code, both(r))
+      assert.deepEqual(asked(c.world), counts)
+    })
+  }
+
+  test("머지 큐: 머지 직전에 체크와 PR 을 새로 읽고 머지한 뒤 상태를 확인한다", async (t) => {
+    const c = setup(t, { "1": pr("1", { checks: done() }) })
+    const r = await c.queue("1")
+    assert.equal(r.code, 0, both(r))
+    assert.deepEqual(asked(c.world), { "pulls/1": 6, ...heads(2, 2, 2) })
+  })
+
+  // 캐시 없이 읽은 체크가 실패여도 한 번 더 읽는다. 그 판정에 쓰는 실행 목록을 한 번 못 읽으면 새 실행에 밀린 체크가 실패로 남기 때문이다.
+  // 이 조회를 줄이면 아래 두 테스트가 실패한다
+  const missRunsOnce = (world: World, from: number) => {
+    let missed = false
+    world.before = (method, args) => {
+      if (missed || method !== "checks.headRuns" || (args[2] as { refresh?: boolean }).refresh !== true || world.clock < from) return
+      missed = true
+      world.failNext("checks.headRuns", { kind: "exit", code: 1, stderr: "gh: HTTP 502\n" })
+    }
+    return () => missed
+  }
+
+  test("머지 전 검사 --wait: 대기 한도의 마지막 조회에서 실행 목록을 한 번 읽지 못해도 새 실행에 밀려 취소된 체크를 실패로 보지 않는다", async (t) => {
+    const c = setup(t, { "1": pr("1", { checks: [{ name: "CI", doneAt: -600, run: 1, conclusion: "CANCELLED", cancelledRun: true }] }) })
+    c.world.extraRuns = [{ id: 2, workflow_id: 1, event: "pull_request", status: "queued", conclusion: null }]
+    const missed = missRunsOnce(c.world, 0)
+    const r = await c.gate("--wait", "--max-wait", "30", "1")
+    assert.ok(missed())
+    assert.equal(r.code, 3, both(r))
+    lacks(r.stdout, "CI(CANCELLED)")
+  })
+
+  test("머지 큐: 체크가 끝난 뒤의 조회에서 실행 목록을 한 번 읽지 못해도 새 실행에 밀려 취소된 체크 때문에 멈추지 않는다", async (t) => {
+    const lint: Check = { name: "lint", doneAt: -600, run: 1, conclusion: "CANCELLED", cancelledRun: true }
+    const c = setup(t, { "1": pr("1", { checks: [lint, { name: "CI", doneAt: 200, run: 2 }] }) })
+    const missed = missRunsOnce(c.world, 200)
+    const r = await c.queue("1")
+    assert.ok(missed())
+    assert.equal(r.code, 0, both(r))
+    assert.deepEqual(c.world.merged(), ["1"])
+  })
+
+  test("머지 전 검사 --wait: 충돌 여부를 아직 모르면 대기를 시작하며 PR 을 다시 읽어 CI 를 기다리지 않고 충돌을 알린다", async (t) => {
+    const c = setup(t, { "1": pr("1", { mergeable: null, checks: [{ name: "CI", doneAt: Infinity, run: 1 }] }) })
+    c.world.before = () => {
+      if (prReads(c.world) > 0) c.world.rows.get("1")!.mergeable = false
+    }
+    const r = await c.gate("--wait", "1")
+    assert.equal(r.code, 1, both(r))
+    has(r.stdout, "기준 브랜치 main 와 충돌한다")
+    assert.equal(c.world.clock, 0)
+  })
+})
+
 describe("검사하는 사이 바뀐 PR", () => {
   // 조회 하나하나의 바로 앞에서 PR 을 바꿔 본다. 마지막 PR 조회까지는 어디서 바뀌어도 머지하지 않아야 한다
   const change: Record<string, (row: Row) => void> = {
@@ -403,6 +505,74 @@ describe("검사하는 사이 바뀐 PR", () => {
       }
     })
   }
+
+  // 바꿀 자리마다 새로 돌린다. 끝까지 읽는 조회(last) 바로 앞까지는 어디서 바뀌어도 통과하지 않아야 한다
+  const everywhere = async (
+    make: () => ReturnType<typeof setup>,
+    run: (c: ReturnType<typeof setup>) => Promise<Done>,
+    last: (call: { method: string; args: unknown[] }) => boolean,
+    apply: (c: ReturnType<typeof setup>) => void,
+    verify: (c: ReturnType<typeof setup>, r: Done, at: number) => void,
+  ) => {
+    const plain = make()
+    const passed = await run(plain)
+    assert.equal(passed.code, 0, both(passed))
+    const mergeAt = plain.world.calls.findIndex(({ method }) => method === "pulls.merge")
+    const lastRead = plain.world.calls.slice(0, mergeAt < 0 ? undefined : mergeAt).findLastIndex(last)
+    assert.ok(lastRead > 3)
+    for (let at = 1; at <= lastRead; at++) {
+      const c = make()
+      c.world.before = () => {
+        if (c.world.calls.length === at) apply(c)
+      }
+      verify(c, await run(c), at)
+    }
+  }
+  const unmerged = (c: ReturnType<typeof setup>, r: Done, at: number) => {
+    assert.deepEqual(c.world.merged(), [], `${at}번째 조회 앞\n${both(r)}`)
+    assert.equal(r.code, 1, both(r))
+  }
+  const isCheckRuns = ({ method, args }: { method: string; args: unknown[] }) => method === "repos.rest" && /check-runs/.test(String(args[1]))
+
+  test("CI 재실행: 마지막 체크 조회까지 어느 조회 앞에서 다시 돌기 시작해도 머지하지 않는다", (t) =>
+    everywhere(
+      () => setup(t, { "1": pr("1", { checks: [{ name: "CI", doneAt: -600, run: 1 }] }) }),
+      (c) => c.queue("--check-timeout", "1", "1"),
+      isCheckRuns,
+      (c) => void (c.world.rows.get("1")!.checks = [{ name: "CI", doneAt: Infinity, startedAt: 0, run: 2 }]),
+      unmerged,
+    ))
+
+  test("새 리뷰: 마지막 리뷰 조회까지 어느 조회 앞에서 막는 지적이 달려도 머지하지 않는다", (t) => {
+    const reviewed = () => {
+      const c = setup(t, { "1": pr("1") }, { queue: { auto_review: { trusted_bots: [BOT_SETTING] } } })
+      c.world.reviewOf = (row) => ({ pr: { state: "OPEN", isDraft: false, headRefOid: row.head }, comments: [receipt(row.head)] })
+      return c
+    }
+    return everywhere(
+      reviewed,
+      (c) => c.queue("--review-timeout", "1", "1"),
+      ({ method }) => method === "pulls.reviews",
+      (c) => void (c.world.reviewOf = blockedReview),
+      unmerged,
+    )
+  })
+
+  test("push: 머지 전 검사 --wait 는 마지막 PR 조회까지 어느 조회 앞에서 새 커밋이 올라와도 통과시키지 않는다", (t) =>
+    everywhere(
+      () => setup(t, { "1": pr("1") }),
+      (c) => c.gate("--wait", "1"),
+      ({ method, args }) => method === "repos.rest" && String(args[1]).endsWith("pulls/1"),
+      (c) => {
+        const row = c.world.rows.get("1")!
+        row.head = "9".repeat(40)
+        row.checks = [{ name: "CI", doneAt: Infinity }]
+      },
+      (_c, r, at) => {
+        assert.notEqual(r.code, 0, `${at}번째 조회 앞\n${both(r)}`)
+        lacks(r.stdout, "GATE-OK")
+      },
+    ))
 
   test("리뷰 스레드를 읽는 사이 충돌이 나면 머지하지 않는다", async (t) => {
     const c = setup(t, { "1": pr("1", { mergeable: null }) })

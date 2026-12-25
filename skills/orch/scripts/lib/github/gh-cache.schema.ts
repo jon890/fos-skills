@@ -7,7 +7,7 @@ import type { RunResult } from "../proc.ts"
 export const STORED = {
   path: "store/gh/cache/<키>.json",
   summary: "orch 가 감싼 gh 읽기 조회의 응답과 만료 시각을 적어 같은 조회를 다시 부르지 않게 한다.",
-  cleanup: "쓰기가 바꾸는 범위의 파일을 지운다. 범위를 모르는 쓰기는 폴더를 모두 비운다. 지워도 된다.",
+  cleanup: "쓰기가 바꾸는 범위의 파일을 지운다. 범위를 모르는 쓰기는 조건부 요청의 기록(etag-) 말고는 모두 지운다. 지워도 된다.",
 }
 
 // 범위 이름마다 그때 읽은 표시(gh-cache-scope.schema.ts)의 글. 표시 파일이 없었으면 빈 글이다
