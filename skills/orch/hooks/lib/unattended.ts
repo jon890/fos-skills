@@ -46,7 +46,7 @@ function within<T>(deadline: number, read: () => T): T | null {
 }
 
 function isCoordinatorOf(entries: RunEntry[], handle: string, deadline: number): boolean {
-  // 이 터미널의 명의로 묻는다. 그러지 않으면 거절된 조회가 run-use 로 Run 을 옮길 수 있다(lib/orca.ts)
+  // handle 을 주면 그 명의(ORCA_TERMINAL_HANDLE)로 한 번만 묻는다. 주지 않으면 거절된 조회가 run-use 로 Run 을 옮길 수 있다(lib/orca.ts 의 asTerminal)
   const coordinators = within(deadline, () => runCoordinators(undefined, handle))
   return coordinators instanceof Map && entries.some((entry) => coordinators.get(entry.run) === handle)
 }
