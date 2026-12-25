@@ -1,7 +1,11 @@
 // 머지 큐가 CI 체크를 읽고 기다리는 조건을 본다. 체크 판정의 규칙은 core/checks.spec.ts, 큐 전체의 대기 순서는 ../merge-queue.spec.ts 가 본다.
 import assert from "node:assert/strict"
+import { join } from "node:path"
 import { describe, test } from "node:test"
 import type { TestContext } from "node:test"
+import { joinFile, writeJoin } from "./join.ts"
+import { main as gate } from "../gate.ts"
+import { portRunner } from "../../../tests/fixtures/merge-queue-run.ts"
 import { both, CI, ok, pr, stepsWorld } from "../../../tests/helpers/queue-steps.ts"
 
 test("기준 브랜치를 합쳐 HEAD 가 바뀌면 규칙이 더하는 필수 체크도 새 HEAD 에서 다시 구해 기다린다", async (t) => {
@@ -58,6 +62,17 @@ test("기다리던 체크를 읽지 못하면 그 뒤 다시 읽히더라도 새
   assert.deepEqual(w.merged(), [])
 })
 
+test("앞질러 볼 뒤 PR 의 목록을 읽지 못하면 앞지르지 않고 차례 PR 의 체크를 기다려 머지한다", async (t) => {
+  const w = stepsWorld(t)
+  w.fails = (method) => method === "pulls.list"
+  w.before = (method) => {
+    if (method === "checks.rollup" && w.count("checks.rollup") === 3) w.change(1, { statusCheckRollup: CI })
+  }
+  const waiting = pr(1, { statusCheckRollup: [{ name: "CI", status: "IN_PROGRESS" }] })
+  const r = await w.run({ 1: waiting, 2: pr(2) }, "--required", "CI", "--require-up-to-date", "--up-to-date-when", "overlap", "1", "2")
+  assert.deepEqual(w.merged(), ["1 abc", "2 abc"], both(r))
+})
+
 test("체크를 기다리는 앞 PR 이 바꾼 파일을 읽지 못하면 겹치는지 알 수 없는 뒤 PR 을 먼저 머지하지 않는다", async (t) => {
   const w = stepsWorld(t)
   w.before = (method) => {
@@ -67,6 +82,19 @@ test("체크를 기다리는 앞 PR 이 바꾼 파일을 읽지 못하면 겹치
   const waiting = pr(1, { headRefOid: "front", statusCheckRollup: [{ name: "CI", status: "IN_PROGRESS" }] })
   const r = await w.run({ 1: waiting, 2: pr(2) }, "--required", "CI", "--require-up-to-date", "--up-to-date-when", "overlap", "1", "2")
   assert.deepEqual(w.merged(), ["1 front", "2 abc"], both(r))
+})
+
+test("체크를 기다리는 차례 PR 이 바꾼 파일을 읽지 못하면, 넘겨받은 PR 도 겹치는지 알 수 없어 먼저 머지하지 않는다", async (t) => {
+  const w = stepsWorld(t)
+  w.env.ORCH_QUEUE_JOIN_DIR = join(w.dir, "joins")
+  writeJoin(joinFile(w.env.ORCH_QUEUE_JOIN_DIR, 2), { pr: 2, item: "2", head: "abc", run: "run_x", last: false, pid: process.pid, at: new Date().toISOString(), status: "pending" })
+  w.before = (method) => {
+    if (method === "checks.rollup" && w.count("checks.rollup") === 3) w.change(1, { statusCheckRollup: CI })
+  }
+  w.git = (args) => (args[0] === "diff" && args.includes("front") ? { ...ok, code: 128 } : undefined)
+  const waiting = pr(1, { headRefOid: "front", statusCheckRollup: [{ name: "CI", status: "IN_PROGRESS" }] })
+  const r = await w.run({ 1: waiting, 2: pr(2) }, "--sweep-arg", "--run", "--sweep-arg", "run_x", "1")
+  assert.deepEqual(w.merged(), ["1 front"], both(r))
 })
 
 for (const [what, checks] of [
@@ -138,5 +166,17 @@ describe("단계 없이 취소된 필수 체크", () => {
     const r = await run("--required", "CI")
     assert.match(r.stdout, /^STOP 1 실패한 체크/m, both(r))
     assert.equal(w.count("checks.rerunFailed"), 1)
+  })
+
+  test("머지 전 검사 --wait 에서도 통과한 체크를 다시 보는 사이 나타나면 한 번 다시 돌린다", async (t) => {
+    const w = stepsWorld(t)
+    w.before = (method) => {
+      if (method === "checks.rollup" && w.count("checks.rollup") <= 1) w.change(1, { statusCheckRollup: [cancelled] })
+    }
+    const now = CI.map((check) => ({ ...check, completedAt: new Date().toISOString() }))
+    const given = { 1: pr(1, { statusCheckRollup: now }), _runs: { 20: { status: "completed", run_attempt: 1 } }, _jobs: { 201: { steps: [] } } }
+    const r = await w.within(given, () => gate(["--repo", w.dir, "--threads-cmd", "echo 0", "--required", "CI", "--wait", "1"], portRunner(false)))
+    assert.equal(w.count("checks.rerunFailed"), 1, both(r))
+    assert.match(r.stdout, /^GATE-PENDING/m, both(r))
   })
 })

@@ -56,6 +56,8 @@ export function stepsWorld(t: TestContext, config: Json = {}) {
   const hooks: Record<string, HookFake> = {}
   const w = {
     dir,
+    // 큐가 볼 환경 변수. run 앞에서 더하거나 바꾼다
+    env,
     // 거짓이면 머지한 PR 의 원격 브랜치를 정리한다
     keepBranch: true,
     before: (_method: MemoryMethod, _args: unknown[]): void => {},
