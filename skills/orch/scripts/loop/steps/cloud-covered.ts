@@ -11,7 +11,7 @@
 //                   알림의 payload 는 PR 번호를 메인 저장소의 것으로 읽으므로 비우고, 번호와 주소는 본문에만 적는다.
 //     CI 판정       클라우드 작업이 연 PR 만 CI 감시(ci.ts)와 같은 함수로 판정한다. 첫 결과는 알리고, 실패는 그 PR 을 연 세션에 보낸다. 다른 PR 의 CI 감시는 이 루프의 일이 아니다.
 //     충돌과 리뷰   같은 PR 의 충돌과 미해결 리뷰 스레드도 세션에 보낸다. 다른 단계가 읽어 둔 값이 없어 작업마다 OPEN_CHECK_MS 간격으로만 본다. 충돌은 git 으로만 보고, 리뷰 스레드만 GitHub 에서 읽는다.
-//     오류          저장소마다 다른 출처(cloud:<이름>)로 적는다. 한 저장소의 실패가 다른 저장소를 막지 않는다.
+//     오류          저장소마다 다른 출처(cloud:<이름>)로 적는다. 한 저장소의 실패가 다른 저장소를 막지 않는다. 조회 한도는 따로 나눈다(errors.ts 머리 주석의 「조회 한도」).
 //     연결 실패     그 호스트에만 표시한다(launch-queue.ts 의 withRepoGithub). 메인 저장소의 남은 단계는 그대로 돌고, 실패는 loop.log 와 NETWORK-DOWN 으로 남는다.
 import { currentChecks, hasCancelled } from "../../core/checks.ts"
 import { allowNoChecksOf } from "../../core/queue-settings.ts"
@@ -29,7 +29,7 @@ import { shQuote } from "../../lib/py.ts"
 import { relayOpenProblems, sendCloudNotices, sentThisTick, type CloudPlace, type CloudPrs, type SendCloud } from "./cloud-notices.ts"
 import { linkable, linkCloudPrs, settleBodies } from "./cloud-prs.ts"
 import type { StepContext, StepResult, StepState } from "./context.ts"
-import { COVERED_CLOUD_SOURCE as SOURCE, reporter } from "./errors.ts"
+import { COVERED_CLOUD_SOURCE as SOURCE, limitCause, limitKeyOf, reporter, reportReasons } from "./errors.ts"
 import { coveredBy, inCoveredRepo, withRepoGithub, withRepoName } from "./launch-queue.ts"
 import { LATE_MS } from "./merged.ts"
 import { openPrs } from "./prs.ts"
@@ -131,7 +131,7 @@ async function track(ctx: StepContext, repo: string, deliver: SendCloud): Promis
   let prs: Prs = { ok: false, error: "열린 PR 을 읽을 작업이 없다" }
   if (seek || rows.some(watching)) {
     prs = openPrs(repo, config)
-    if (!prs.ok) failures.push(`열린 PR 을 읽지 못했다: ${oneLine(prs.error)}`)
+    if (!prs.ok) failures.push(`열린 PR 을 읽지 못했다: ${oneLine(prs.error)}${limitCause(prs.cause ?? "")}`)
   }
   // 한 목록을 함께 쓰므로 간격이 남은 기록에도 적는다. 기록마다 다른 틱에 읽으면 조회가 늘어난다. 보드를 읽지 못한 기록은 뺀다
   if (prs.ok && seek) editCloudRecords(repo, (all) => all.filter((row) => seeking(row, now) && movable(repo, row)).forEach((row) => void (row.openCheckedAt = now)))
@@ -156,9 +156,11 @@ export async function trackCoveredClouds(ctx: StepContext, _state: StepState): P
     // 폴더 이름이 같은 저장소는 경로로 나눈다. `@` 뒤는 Run 으로 읽히므로 이름에 두지 않는다
     const twin = repos.some((other) => other !== repo && repoName(other) === repoName(repo))
     const source = `${SOURCE}${(twin ? repo : repoName(repo)).replaceAll("@", "_")}`
-    seen.add(`${source}@${ctx.primary}`)
+    const keys = [`${source}@${ctx.primary}`, limitKeyOf(source, ctx.primary)]
+    for (const key of keys) seen.add(key)
+    const startedAt = Date.now()
     const settle = (failures: string[]) => {
-      if (failures.length || ctx.previous[`${source}@${ctx.primary}`]) report(source, failures.length ? failures.join("; ") : null)
+      if (failures.length || keys.some((key) => ctx.previous[key])) reportReasons(report, source, failures, startedAt)
     }
     const failed = (error: unknown) => [oneLine(error)]
     await inCoveredRepo(async (home) => {

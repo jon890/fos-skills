@@ -382,6 +382,35 @@ for (const [name, marks] of [
   })
 }
 
+// 세션은 지시서와 다른 이름의 브랜치로 PR 을 열 수 있다
+for (const [name, later] of [
+  ["지시서에 그 PR 의 브랜치를 적은", { branch: "claude/x", specBranch: "claude/x" }],
+  ["실제로 그 PR 의 브랜치에서 일하는", { branch: "claude/x", specBranch: "feat/b" }],
+  ["지시서의 브랜치가 같은", { branch: "claude/y", specBranch: "feat/a" }],
+] as const) {
+  test(`${name} 작업이 더 늦게 시작했으면 다시 열린 PR 의 옛 작업을 되살리지 않아 두 세션에 고치라고 보내지 않는다`, async () => {
+    seed({ state: "pr-open", pr: 3, prBy: "mark", prAt: Date.now() - MINUTE, branch: "claude/x", ci: { state: "passed", checks: [] }, notified: { start: true, ci: true } })
+    prs = [pr(3, { state: "CLOSED", headRefName: "claude/x" })]
+    await run()
+    const next = { state: "running", startedAt: Date.now(), launchedAt: Date.now(), url: `${SESSION}2`, notified: { start: true }, ...later } as const
+    editCloudRecords(world.repo, (rows) => void rows.push(cloudRow("b", world.repo, next)))
+    prs = [pr(3, { headRefName: "claude/x", statusCheckRollup: [check("FAILURE")] })]
+    await run()
+    await run()
+    assert.deepEqual([record().state, resent.length], ["ended", 0])
+  })
+}
+
+test("다른 브랜치에서 일하는 작업이 더 늦게 시작했어도 다시 열린 PR 의 옛 작업은 되살린다", async () => {
+  seed({ state: "pr-open", pr: 3, prBy: "mark", prAt: Date.now() - MINUTE, branch: "claude/x", notified: { start: true, ci: true } })
+  prs = [pr(3, { state: "CLOSED", headRefName: "claude/x" })]
+  await run()
+  editCloudRecords(world.repo, (rows) => void rows.push(cloudRow("b", world.repo, { state: "running", startedAt: Date.now(), launchedAt: Date.now(), url: `${SESSION}2`, notified: { start: true } })))
+  prs = [pr(3, { headRefName: "claude/x" })]
+  await run()
+  assert.equal(record().state, "pr-open")
+})
+
 for (const [name, conclusion] of [
   ["알리고", "SUCCESS"],
   ["모른 채", null],
@@ -1739,6 +1768,38 @@ test("틱 사이에 PR 을 열고 끝낸 작업에는 멈췄다고 알리지 않
     assert.deepEqual([kinds(), record().state, record().pr, mergedLogs(), resent.length], [expected, "ended", 3, logs, 1])
   }
 })
+
+for (const [name, kind] of [
+  ["빠른 틱이", "fast"],
+  ["모든 단계를 도는 틱이", "all"],
+] as const) {
+  test(`${name} 닫힌 PR 까지 든 목록을 한도 때문에만 읽지 못하면 알리지 않고, 처음 정한 기한이 지나면 알린다. 다른 고장은 바로 알린다`, async () => {
+    await nudged()
+    // 모든 단계를 도는 틱은 10분마다 브랜치를 받는다. 받을 차례가 된 것으로 둔다
+    updateCloudRecord(world.repo, "a", (row) => void delete row.branchCheckedAt)
+    const [key, limitKey] = ["cloud-notices@run_a", "cloud-notices-limited@run_a"]
+    let previous: Record<string, unknown> = {}
+    // 틱의 두 번째 목록 조회가 닫힌 PR 까지 든 목록이다
+    const limited = async () => {
+      onList = (count) => void (count === 2 && world.github.failNext("pulls.list", { kind: "rateLimit" }))
+      const { errors } = await run(kind, [], [readOpenPrs, findCloudPrs, checkCi, (ctx, state) => notifyClouds({ ...ctx, previous }, state)])
+      previous = { ...previous, ...errors }
+      return String(errors[key] ?? "")
+    }
+    for (const _ of [1, 2, 3]) assert.equal(await limited(), "")
+    const deadline = Date.parse(String(previous[limitKey]))
+    assert.ok(deadline > Date.now(), JSON.stringify(previous))
+    // 조회를 건너뛴 틱이 기한을 지우면 이어지는 한도를 계속 미룬다
+    assert.equal(await limited(), "")
+    assert.equal(Date.parse(String(previous[limitKey])), deadline)
+    assert.deepEqual(kinds(), [])
+    assert.match(logged.join(""), /WATCH-LIMITED cloud-notices: .*멈춘 것으로 보이는 작업: a: .*rate limit/i)
+    previous[limitKey] = new Date(Date.now() - MINUTE).toISOString()
+    assert.match(await limited(), /조회 한도가 재설정 시각을 넘겨서도 풀리지 않는다/)
+    remote = null
+    assert.match(await limited(), /^origin\/main 를 받지 못했다/)
+  })
+}
 
 test("멈췄다고 알리기 전에 닫힌 PR 까지 든 목록을 읽지 못하면 알리지 않고 다음 틱에 다시 본다", async () => {
   await nudged()

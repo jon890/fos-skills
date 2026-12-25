@@ -22,7 +22,7 @@
 //                                         한 틱에 한 세션이고, 브랜치를 확인하지 못한 틱은 보내지 않는다. 기한이 지난 작업에도 보낸다.
 //                                         빠른 틱은 기준 브랜치와 함께 받고, 모든 단계를 도는 틱은 USED_UP_FETCH_MS 간격으로 받는다. 이 글 때문에 GitHub 를 더 부르지 않는다
 //     CLOUD-IDLE                          그 글을 보내고 NUDGE_WAIT_MS 가 지나도 새 커밋도 PR 도 없다. 한 커밋에서 한 번이고, 멈췄다고 단정하지 않는다. 새 커밋을 보면 처음부터 다시 본다.
-//                                         보내기 직전에 닫힌 PR 까지 든 목록을 한 번 읽는다. 틱 사이에 PR 을 열고 끝낸 작업이면 보내지 않고 끝내며, 목록을 읽지 못하면 오류 알림에 작업 id 를 적고 다음 틱에 다시 본다
+//                                         보내기 직전에 닫힌 PR 까지 든 목록을 한 번 읽는다. 틱 사이에 PR 을 열고 끝낸 작업이면 보내지 않고 끝내며, 목록을 읽지 못하면 오류 알림에 작업 id 를 적고 다음 틱에 다시 본다. 조회 한도 때문이면 로그에만 적고, 기한이 지나도 풀리지 않으면 알린다(errors.ts 의 「조회 한도」)
 //                                         CLOUD-OVERDUE 와 겹치면 하나만 보낸다. 이미 알렸으면 기한 알림을 보내지 않고, 멈춘 채 기한이 지났으면 기한 알림에 함께 적는다
 //     문제를 세션에 보내기                열린 PR(Draft 포함)의 CI 실패, 충돌, 해결되지 않은 리뷰 스레드를 그 PR 을 연 세션에 보낸다(relay). 언제 다시 보낼지는 lib/cloud/confirm.ts 의 orderStep 이 정한다.
 //                                         한 틱에 한 세션에만 보낸다. 머지 큐가 맡았거나 이 맥의 워크트리가 이어받은 PR 에는 보내지 않는다. 둘 중 하나라도 확인하지 못하면 보내지 않는다.
@@ -38,6 +38,7 @@
 //     다시 시도를 다 쓰고 CLOUD-QUIET 까지 보낸 작업만 남았으면 USED_UP_FETCH_MS 간격으로만 fetch 한다. 기한 알림에 브랜치 상태를 적으려고 기한이 지난 첫 틱에는 간격과 상관없이 한 번 받는다
 //     추적하던 PR 이 가득 차지 않은 열린 목록에서 사라지면 끝난 것으로 본다. 목록을 읽지 못한 틱은 판단하지 않는다.
 //     담당 저장소의 작업은 cloud-covered.ts 가 sendCloudNotices 에 그 저장소의 PR 과 CI 판정, 보내는 방법을 주어 돈다.
+import { rateLimited, rateLimitedAt } from "../../lib/github/gh-rate-limit.ts"
 import { apiTarget, cancelledOnly, ciState, failedCheck, requiredNames } from "../../lib/github/gh.ts"
 import { allOwnPrs, cloudPrOf, hideSession, prBasis, type AnyPr } from "../../lib/cloud/track.ts"
 import { actualOf } from "../../lib/cloud/prompt.ts"
@@ -68,7 +69,7 @@ import { isObject } from "../../core/json.ts"
 import { currentChecks, type CiCheck } from "../../core/checks.ts"
 import { ciRunning } from "../../core/stuck-prs.ts"
 import { git } from "../../lib/git.ts"
-import { github } from "../../lib/github/port.ts"
+import { failureText, github } from "../../lib/github/port.ts"
 import { outside } from "../../lib/github/outside.ts"
 import type { Actor, Thread } from "../../lib/github/review-pages.ts"
 import { cloudSettings } from "../../lib/machine/machine-config.ts"
@@ -78,7 +79,7 @@ import { loadBotReviewSnapshot, writeAccess } from "../../lib/review/review-bot.
 import { branchWorktree } from "../../lib/worker/workers.ts"
 import { reviewQuotaOf } from "./ci.ts"
 import type { StepContext, StepResult, StepState } from "./context.ts"
-import { reporter } from "./errors.ts"
+import { limitCause, limitKeyOf, reporter, reportReasons } from "./errors.ts"
 import { noticeRun } from "./launch-queue.ts"
 import { log, oneLine, type OwnPr } from "./shared.ts"
 
@@ -112,9 +113,10 @@ export const sendToRun =
 
 export async function notifyClouds(ctx: StepContext, state: StepState): Promise<StepResult> {
   const { report, errors } = reporter(ctx)
+  const startedAt = Date.now()
   const failures = await sendCloudNotices(ctx, state, sendToRun(ctx.repo))
-  if (failures === null && !ctx.previous[`cloud-notices@${ctx.primary}`]) return {}
-  report("cloud-notices", failures?.length ? failures.join("; ") : null)
+  if (failures === null && !ctx.previous[`cloud-notices@${ctx.primary}`] && !ctx.previous[limitKeyOf("cloud-notices", ctx.primary)]) return {}
+  reportReasons(report, "cloud-notices", failures ?? [], startedAt)
   return { errors }
 }
 
@@ -458,11 +460,14 @@ export async function sendCloudNotices(ctx: CloudPlace, state: CloudPrs, deliver
 
   let all: AnyPr[] | null | undefined
   const readClosed = (cacheKey?: string): AnyPr[] | null => {
-    all = allOwnPrs(repo, cacheKey)
+    let why = ""
+    all = allOwnPrs(repo, cacheKey, (text) => void (why = text))
     if (all === null) {
       // 읽지 못하는 동안 CLOUD-IDLE 을 미루므로, 멈춘 것으로 보이는 작업을 오류 알림에라도 드러낸다
       const stuck = cloudRecords(repo).filter(idleReady)
-      failures.push(`닫힌 PR 까지 든 목록을 읽지 못해 작업의 PR 을 확인하지 못했다${stuck.length ? `. 멈춘 것으로 보이는 작업: ${stuck.map((row) => row.id).join(", ")}` : ""}`)
+      // 다음 틱에도 브랜치를 받아 다시 읽는다. 건너뛰면 실패가 없는 틱으로 보여, 이어지는 한도의 기한이 지워진다
+      for (const row of stuck) updateCloudRecord(repo, row.id, (entry) => void delete entry.branchCheckedAt)
+      failures.push(`닫힌 PR 까지 든 목록을 읽지 못해 작업의 PR 을 확인하지 못했다${stuck.length ? `. 멈춘 것으로 보이는 작업: ${stuck.map((row) => row.id).join(", ")}` : ""}${limitCause(why)}`)
     }
     return all
   }
@@ -669,7 +674,9 @@ function relay(place: CloudPlace, given: CloudRecord, pr: OwnPr, problem: Proble
   // 알린 뒤에도 리뷰는 앞 지적이 해결되고 새 지적이 생겼는지 본다. CI 와 충돌은 풀린 것을 부르는 쪽이 본다
   if ((step === "wait" && !seen?.unread?.length) || (step === "told" && kind !== "review")) return wait()
   const pass = row.passes?.[kind]
-  if (pass && pass.head === pr.head && pass.mark === mark && now - pass.at < (mark === "" || pass.unread ? SETTLE_MS : ORDER_GAP_MS)) {
+  // 한도가 풀릴 시각이 지났으면 다시 읽는다. 옛 이유를 되풀이하면 한도가 풀리지 않은 것으로 알린다
+  const reset = (rateLimitedAt(pass?.unread ?? "") ?? Infinity) <= now
+  if (pass && !reset && pass.head === pr.head && pass.mark === mark && now - pass.at < (mark === "" || pass.unread ? SETTLE_MS : ORDER_GAP_MS)) {
     if (pass.unread) problem.unread?.(pass.unread)
     return step === "wait" ? wait() : { state: "skipped", why: pass.why }
   }
@@ -796,7 +803,7 @@ function reviewFix(place: CloudPlace, pr: OwnPr, row: CloudRecord, unread: Unrea
   const target = { host: pr.host, slug: pr.slug, number: String(pr.number) }
   const snapshot = loadBotReviewSnapshot(repo, target, pr.head)
   if (!snapshot.ok) {
-    unread(`#${pr.number} 의 리뷰 스레드를 읽지 못했다: ${oneLine(snapshot.wait)}`)
+    unread(`#${pr.number} 의 리뷰 스레드를 읽지 못했다: ${oneLine(snapshot.wait)}${limitCause(snapshot.cause ?? "")}`)
     return null
   }
   if (!snapshot.open) return { why: "PR 이 이미 닫혔거나 머지됐다" }
@@ -804,7 +811,8 @@ function reviewFix(place: CloudPlace, pr: OwnPr, row: CloudRecord, unread: Unrea
   const unresolved = snapshot.data.reviewThreads.filter((thread) => !thread.isResolved)
   const open = unresolved.flatMap((thread) => rootOf(thread)?.id ?? [])
   const bots = new Set((place.autoMerge.review?.trustedBots ?? []).map((bot) => bot.login))
-  const access = writeAccess(repo, target)
+  const denied: string[] = []
+  const access = writeAccess(repo, target, (why) => void denied.push(why))
   const idOf = (thread: Thread) => rootOf(thread)?.id ?? ""
   const asked = unresolved.filter((thread) => idOf(thread) && !row.answered?.includes(idOf(thread)))
   const seen = row.problems?.review
@@ -823,7 +831,7 @@ function reviewFix(place: CloudPlace, pr: OwnPr, row: CloudRecord, unread: Unrea
   )
   const link = (id: string) => places.get(id)?.text ?? `스레드 ${id}(링크를 읽지 못했다)`
   if (!judged.some((one) => places.has(one.id))) {
-    unread(`#${pr.number} 의 리뷰 스레드 링크를 읽지 못했다`)
+    unread(`#${pr.number} 의 리뷰 스레드 링크를 읽지 못했다${read.ok ? "" : limitCause(failureText(read.failure))}`)
     return null
   }
   // 보낸 뒤 PR 작성자가 단 답글. 세션은 PR 을 연 계정으로 글을 쓴다. GitHub 의 시각은 초 단위다.
@@ -840,11 +848,15 @@ function reviewFix(place: CloudPlace, pr: OwnPr, row: CloudRecord, unread: Unrea
   const rest = judged.filter((one) => !answered.includes(one.id))
   // 권한을 읽지 못한 것은 믿지 않는 것과 다르다. 그 작성자의 스레드만 빼 두고 나머지를 먼저 보낸다
   const unsure = rest.filter((one) => one.trust === null)
+  // 다른 실패가 섞였으면 원인을 붙이지 않는다. 붙이면 그 실패까지 한도로 보고 알리지 않는다
+  const cause = denied.every(rateLimited) ? limitCause(denied[0] ?? "") : ""
   const known = {
     open,
     answered,
     link,
-    ...(unsure.length ? { unread: { ids: unsure.map((one) => one.id), why: `#${pr.number} 의 리뷰 작성자 권한을 읽지 못했다: ${[...new Set(unsure.map((one) => one.login))].join(", ")}` } } : {}),
+    ...(unsure.length
+      ? { unread: { ids: unsure.map((one) => one.id), why: `#${pr.number} 의 리뷰 작성자 권한을 읽지 못했다: ${[...new Set(unsure.map((one) => one.login))].join(", ")}${cause}` } }
+      : {}),
   }
   const threads = rest.filter((one) => one.trust && places.has(one.id)).map((one) => one.id)
   if (threads.length === 0) return { ...known, why: answered.length ? "세션이 답글을 단 스레드 말고는 보낼 것이 없다" : "믿는 작성자가 남긴 스레드 가운데 세션에 보낼 것이 없다" }

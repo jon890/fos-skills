@@ -34,7 +34,7 @@ import type {
   TitleKey,
 } from "./types.ts"
 import { closedQuery, headsQuery, numbersQuery, parseHeads, parseNumbers, parseTitles, titlesQuery } from "./pr-queries.ts"
-import { readReviewPages } from "./review-pages.ts"
+import { readReviewPages, withCause } from "./review-pages.ts"
 import type { ReviewPageRequest } from "./review-pages.ts"
 
 export type GhCall = (args: string[], opts: GhOptions) => GhResult
@@ -503,11 +503,14 @@ export const ghPort: GitHub = {
       )
     },
     reviews(ref, n, head, readOpt) {
-      return readReviewPages((request) => {
-        const done = read(ghArgv.reviewPage(ref, n, request, readOpt), json)
+      let failure: GhFailure | undefined
+      const pages = readReviewPages((request) => {
+        const done = got(read(ghArgv.reviewPage(ref, n, request, readOpt), json))
+        if (!done.ok) failure = done.failure
         const data = done.ok ? (done.value as { data?: { repository?: { pullRequest?: Record<string, unknown> } } } | null) : undefined
         return data?.data?.repository?.pullRequest ?? undefined
       }, head)
+      return withCause(pages, failure)
     },
     async unresolvedThreads(ref, pr, command) {
       const [owner, repo] = ref.slug.split("/")
