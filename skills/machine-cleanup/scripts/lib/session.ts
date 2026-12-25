@@ -44,7 +44,9 @@ export const DEPLOY_LOCK_ENV = "MACHINE_CLEANUP_DEPLOY_LOCK"
 const WITH_DEPLOY_LOCK = [
   `l=$1; shift; unset ${DEPLOY_LOCK_ENV}`,
   "for n in 1 2 3; do",
-  '{ [ -e "$l" ] || ! [ -x "${l%/*}/" ]; } || exec "$@"',
+  // 있는 폴더가 나올 때까지 올라간다. 그 폴더를 볼 수 있으면 잠금 파일은 정말 없는 것이다
+  'p=${l%/*}; while [ -n "$p" ] && ! [ -e "$p" ]; do p=${p%/*}; done',
+  '{ [ -e "$l" ] || ! [ -x "$p/" ]; } || exec "$@"',
   `[ -r "$l" ] || exit ${LOCK_UNUSABLE}`,
   'exec 9<"$l"',
   `flock -E ${LOCK_FAILED} -w ${LOCK_WAIT_SEC} 9 || exit`,
