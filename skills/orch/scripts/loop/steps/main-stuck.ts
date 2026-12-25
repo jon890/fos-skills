@@ -98,8 +98,11 @@ export function stuckText(wait: Wait, repo: string): string {
   return `${repo} 저장소의 메인 세션이 ${at}(KST)부터 ${screen}에서 멈춰 있다. Orca 에서 그 세션을 열고 ${press}.`
 }
 
+const TIMED_OUT = "시간 초과"
+
 // 로그에 남길 조회 실패 이유. orcaJson 의 error 에는 Orca 출력의 앞부분이 있고, 그 안에 허락을 기다리는 명령이나 화면 글이 있을 수 있다
 export function failReason(what: string, error: string): string {
+  if (error === TIMED_OUT) return `${what}(${TIMED_OUT})`
   const code = /종료 코드 (\d+) 로 끝났다/.exec(error)?.[1]
   return code ? `${what}(종료 코드 ${code})` : what
 }
@@ -114,7 +117,7 @@ export function findMainWithin(find: () => MainResult, limitMs = FIND_MAIN_MS): 
   try {
     return withRunDeadline(performance.now() + Math.min(limitMs, runDeadlineLeft() ?? limitMs), find)
   } catch (error) {
-    if (error instanceof RunDeadline) return { kind: "unknown", error: "시간 초과" }
+    if (error instanceof RunDeadline) return { kind: "unknown", error: TIMED_OUT }
     throw error
   }
 }

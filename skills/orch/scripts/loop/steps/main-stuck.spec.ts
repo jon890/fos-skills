@@ -290,6 +290,9 @@ test("Orca 목록이나 메인을 읽지 못하면 기록을 그대로 두고 �
   const unknown = scene({ findMain: () => ({ kind: "unknown", error: `orca terminal list 가 종료 코드 1 로 끝났다: ${SECRET}` }) })
   unknown.tick()
   assert.deepEqual(unknown.lines, ["MAIN-STUCK-SKIP 메인 세션을 찾지 못했다(종료 코드 1)"])
+  const slow = scene({ findMain: () => ({ kind: "unknown", error: "시간 초과" }) })
+  slow.tick()
+  assert.deepEqual(slow.lines, ["MAIN-STUCK-SKIP 메인 세션을 찾지 못했다(시간 초과)"])
   assert.deepEqual(unknown.sent, [])
 })
 
