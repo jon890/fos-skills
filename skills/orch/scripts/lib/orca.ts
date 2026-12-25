@@ -256,11 +256,20 @@ function errorHead(envelope: unknown): string {
   return parts.join(": ").replace(/\s+/g, " ")
 }
 
+// orca 를 실행하지 않고 끝난 결과인가. 두 맥 경계의 거부(126)와 실행 파일 없음(127)이다.
+// 자식이 스스로 126 이나 127 로 끝날 수도 있어, 띄우지 않은 쪽이 쓰는 문구(multi-mac/orca-wrapper.ts 의 route 와 launchError, proc.ts 의 spawnFailure)까지 본다
+function neverRan(done: RunResult): boolean {
+  if (done.timedOut || (done.code !== 126 && done.code !== 127) || done.stdout.trim()) return false
+  const first = done.stderr.split("\n").find((line) => !line.startsWith("STALE-BUNDLE ")) ?? ""
+  return first.startsWith("orch 두 맥 경계: ") || first.startsWith(`${orcaBin()} 를 실행하지 못했다: `)
+}
+
 // --json 을 붙여 부르고 응답 봉투의 result 를 data 로 낸다. 봉투 전체가 아니다.
 // 시간 초과여도 온전한 ok: true 와 result 가 있으면 성공이다. 그 밖의 비정상 종료는 실패이며,
 // 시간 초과 실패에는 재조회 판단용 timedOut 을 붙인다. 종료 코드 124 만으로 시간 초과를 추측하지 않는다.
 // rejected 는 Orca 가 동작을 거절한 경우다. 시간 초과, 깨진 응답, 열기 결과를 모른다는 봉투는 거절로 보지 않는다.
-export function orcaJson<T>(args: string[], opts?: RunOptions): { ok: true; data: T } | { ok: false; error: string; timedOut?: boolean; rejected?: boolean } {
+// notRun 은 orca 를 실행하지 않고 끝난 경우다(neverRan). 쓰기 명령이면 아무것도 바뀌지 않았다.
+export function orcaJson<T>(args: string[], opts?: RunOptions): { ok: true; data: T } | { ok: false; error: string; timedOut?: boolean; rejected?: boolean; notRun?: boolean } {
   const command = `orca ${args.join(" ")}`
   const { done, envelope, parsed } = readEnvelope(args, opts)
   const envelopeObject = parsed && isObject(envelope) ? envelope : null
@@ -275,7 +284,13 @@ export function orcaJson<T>(args: string[], opts?: RunOptions): { ok: true; data
       .filter((line) => !line.startsWith("STALE-BUNDLE "))
       .join("\n")
     const detail = [brief(done.stdout), brief(stderr)].filter(Boolean).join(" ")
-    return { ok: false, ...(done.timedOut ? { timedOut: true } : {}), ...(rejected ? { rejected: true } : {}), error: `${lead}${command} 가 종료 코드 ${done.code} 로 끝났다: ${detail}` }
+    return {
+      ok: false,
+      ...(done.timedOut ? { timedOut: true } : {}),
+      ...(rejected ? { rejected: true } : {}),
+      ...(neverRan(done) ? { notRun: true } : {}),
+      error: `${lead}${command} 가 종료 코드 ${done.code} 로 끝났다: ${detail}`,
+    }
   }
   if (!parsed) return { ok: false, error: `${command} 의 출력이 JSON 이 아니다: ${brief(done.stdout)}` }
   if (typeof envelope !== "object" || envelope === null || Array.isArray(envelope)) {
