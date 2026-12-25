@@ -8,19 +8,23 @@ import { basename, dirname, join } from "node:path"
 import type { TestContext } from "node:test"
 import { MemoryGit } from "../../../../../modules/testkit/git-memory.ts"
 import { tempDir } from "../../../../../modules/testkit/temp.ts"
-import { memoryCalls, writeMemorySpec } from "../../../tests/fixtures/github-spec.ts"
+import type { MemoryFailure } from "../../../tests/fixtures/github-memory-model.ts"
+import { memoryCalls, memoryOf, writeMemorySpec } from "../../../tests/fixtures/github-spec.ts"
+import { cloudWorld } from "../../../tests/helpers/cloud-world.ts"
 import { noticeHead } from "../../../tests/helpers/notice-head.ts"
 import { memoryLoopRepo, must, tickCall } from "../../../tests/helpers/loop-tick.ts"
 import { test } from "../../../tests/helpers/repo-path-test.ts"
+import type { LoopState } from "../../core/loop.schema.ts"
 import { renderVerification } from "../../core/verifications.schema.ts"
 import type { VerificationEvent } from "../../core/verifications.schema.ts"
 import { withLocker } from "../../lib/flock.ts"
-import { saveText } from "../../lib/fs.ts"
+import { jsonOf, saveText } from "../../lib/fs.ts"
 import { currentRunner, RunDeadline, withRun } from "../../lib/proc.ts"
 import type { RunResult } from "../../lib/proc.ts"
 import { stateFile } from "../../lib/state-layout.ts"
 import { verificationFile } from "../../lib/verification/store.ts"
-import { LATE_MS, tellLate } from "./merged.ts"
+import { context, initialState, stepContext } from "./context.ts"
+import { LATE_MS, notifyMerged, tellLate } from "./merged.ts"
 import type { OwnPr, Prs } from "./shared.ts"
 
 const MINUTE = 60_000
@@ -301,7 +305,8 @@ function lateSetup(t: TestContext) {
   }
   const sent: { subject: string; body: string }[] = []
   const calls: string[][] = []
-  const world = { sendFails: false }
+  // gitFails 에 적은 git 명령이 실패한다
+  const world = { sendFails: false, gitFails: "" }
   const fallback = currentRunner()
   const runner: typeof fallback = (argv, opts) => {
     if (argv[0] === env.ORCA) {
@@ -311,12 +316,14 @@ function lateSetup(t: TestContext) {
       return done(JSON.stringify({ ok: true, result: { message: { id: "m" } } }))
     }
     calls.push(argv)
+    if (world.gitFails && argv.includes(world.gitFails)) return done("", 128)
     return basename(argv[0]) === "git" ? model.run(argv.slice(1), { cwd: opts?.cwd }) : fallback(argv, opts)
   }
   const merged = (branch: string, pr: number, head: string, minutesAgo = 5, step: "attempt" | "done" | "failed" = "done") => {
     const event: VerificationEvent = { id: "m1", at: new Date(NOW - minutesAgo * MIN).toISOString(), type: "merge", pr, head, step }
     saveText(verificationFile(repo, branch), renderVerification(branch, [event]))
   }
+  const events = (branch: string, rows: VerificationEvent[]) => saveText(verificationFile(repo, branch), renderVerification(branch, rows))
   const file = stateFile(repo, "merged-notified.json")
   return {
     git,
@@ -325,9 +332,11 @@ function lateSetup(t: TestContext) {
     calls,
     world,
     merged,
+    events,
     fetch: () => must(model, ["fetch", "-q", "--prune", "origin"], repo),
-    tick: (open: string[] = [], now = NOW) => {
-      const prs: Prs & { ok: true } = { ok: true, mine: open.map((branch) => ({ branch }) as OwnPr) }
+    tick: (open: string[] = [], now = NOW, others: string[] = []) => {
+      const rows = (branches: string[]) => branches.map((branch) => ({ branch }) as OwnPr)
+      const prs: Prs & { ok: true } = { ok: true, mine: rows(open), ...(others.length > 0 && { others: rows(others) }) }
       return withRun(runner, () => tellLate(repo, "run_x", prs, now))
     },
     save: (value: unknown) => saveText(file, JSON.stringify(value)),
@@ -466,4 +475,337 @@ test("큐를 거치지 않은 머지는 머지 알림이 적어 둔 HEAD 로 확
   assert.equal(c.sent.length, 1)
   assert.match(c.sent[0].body, /^#20 머지한 뒤 브랜치 direct 에 커밋 1개/)
   assert.deepEqual(c.saved(), { "7": "CLOSED 2020-01-01T00:00:00Z", "head:20": `${head} direct ${at}`, "late:20": `${tip} ${new Date(NOW).toISOString()}` })
+})
+
+test("머지한 뒤 그 브랜치에 다른 검증 기록이 더 쌓여도 올라온 커밋을 알리고, PR 번호가 없는 머지는 알리지 않는다", (t) => {
+  const c = lateSetup(t)
+  const head = mergeFeat(c)
+  c.git("checkout", "-q", "feat")
+  c.commit({ "d.txt": "d\n" }, "fix: d")
+  c.git("push", "-q", "origin", "feat")
+  c.fetch()
+  const at = new Date(NOW - 5 * MIN).toISOString()
+  c.events("feat", [{ id: "m1", at, type: "merge", pr: null, head, step: "done" }])
+  assert.equal(c.tick(), null)
+  assert.deepEqual(c.sent, [])
+  c.events("feat", [
+    { id: "m1", at, type: "merge", pr: 12, head, step: "done" },
+    { id: "s1", at, type: "request", pr: 12, round: "r1", source: "worker", key: "d1", reason: "다시 본다" },
+  ])
+  assert.equal(c.tick(), null)
+  assert.equal(c.sent.length, 1)
+})
+
+test("같은 브랜치를 여러 번 머지했으면 마지막 머지의 HEAD 뒤에 올라온 커밋만 센다", (t) => {
+  const c = lateSetup(t)
+  const first = mergeFeat(c)
+  c.git("checkout", "-q", "feat")
+  const second = c.commit({ "d.txt": "d\n" }, "fix: d")
+  c.git("push", "-q", "origin", "feat")
+  c.fetch()
+  const newer = `${second} feat ${new Date(NOW - MIN).toISOString()}`
+  const older = `${first} feat ${new Date(NOW - 9 * MIN).toISOString()}`
+  // 큐가 남긴 5분 전의 머지(#12)보다 나중에 큐를 거치지 않고 #21 을 머지했다
+  for (const record of [
+    { "head:20": older, "head:21": newer },
+    { "head:21": newer, "head:20": older },
+  ]) {
+    c.save(record)
+    assert.equal(c.tick(), null)
+    assert.deepEqual(c.sent, [])
+  }
+  const third = c.commit({ "e.txt": "e\n" }, "fix: e")
+  c.git("push", "-q", "origin", "feat")
+  c.fetch()
+  assert.equal(c.tick(), null)
+  assert.deepEqual(
+    c.sent.map((one) => one.body.slice(0, one.body.indexOf(")") + 1)),
+    [`#21 머지한 뒤 브랜치 feat 에 커밋 1개(${third.slice(0, 7)} fix: e)`],
+  )
+})
+
+test("남이 그 브랜치로 연 PR 이 열려 있으면 뒤에 올라온 커밋을 알리지 않는다", (t) => {
+  const c = lateSetup(t)
+  mergeFeat(c)
+  c.git("checkout", "-q", "feat")
+  c.commit({ "d.txt": "d\n" }, "fix: d")
+  c.git("push", "-q", "origin", "feat")
+  c.fetch()
+  assert.equal(c.tick([], NOW, ["feat"]), null)
+  assert.deepEqual(c.sent, [])
+})
+
+test("원격 브랜치 목록이나 커밋을 읽지 못한 틱에는 이유를 내고, 읽은 다음 틱에 알린다", (t) => {
+  const c = lateSetup(t)
+  mergeFeat(c)
+  c.git("checkout", "-q", "feat")
+  c.commit({ "d.txt": "d\n" }, "fix: d")
+  c.git("push", "-q", "origin", "feat")
+  c.fetch()
+  c.world.gitFails = "for-each-ref"
+  assert.match(c.tick() ?? "", /^원격 브랜치 목록을 읽지 못했다/)
+  c.world.gitFails = "cherry"
+  assert.match(c.tick() ?? "", /^#12: 머지 뒤 올라온 커밋을 확인하지 못했다/)
+  assert.deepEqual(c.sent, [])
+  c.world.gitFails = ""
+  assert.equal(c.tick(), null)
+  assert.equal(c.sent.length, 1)
+})
+
+// ---- 단계를 바로 부르는 머지 알림 ----
+// 틱 전체 대신 notifyMerged 만 돌려 GitHub, worker 목록, 맡은 Run 의 답을 틱마다 바꾼다
+
+type Merge = Record<string, unknown> | null
+type Worker = { branch: string; run: string; status?: string }
+
+function direct(t: TestContext) {
+  const world = cloudWorld()
+  t.after(() => world.close())
+  const file = stateFile(world.repo, "merged-notified.json")
+  const merge = (branch: string, edit: Record<string, unknown> = {}): Merge => ({ state: "MERGED", headRefName: branch, mergeCommit: { oid: "c0ffee" }, ...edit })
+  const c = {
+    runs: ["run_a"] as (string | null)[],
+    workers: [{ branch: "feat-1", run: "run_a" }] as Worker[],
+    prs: { 1: merge("feat-1") } as Record<string, Merge>,
+    // 없으면 목록이 실패한다
+    lists: true,
+    trees: true,
+    // feat-7 에 머지한 HEAD 뒤의 커밋이 하나 있다
+    late: false,
+    // worker 에게 보내는 답. lost 는 갔는지 모르는 것, refused 는 가지 않은 것이다
+    send: "ok" as "ok" | "lost" | "refused",
+    noticeFails: false,
+    previous: {} as Record<string, unknown>,
+    // worker 에게 간 글과 코디네이터에게 간 알림
+    sent: [] as { dispatch: string; run: string; body: string }[],
+    notices: [] as { run: string; text: string }[],
+    merge,
+    save: (value: unknown) => saveText(file, JSON.stringify(value)),
+    saved: () => (jsonOf(file) ?? {}) as Record<string, string>,
+    // gone 은 앞 틱의 ci 에 있던 PR, open 은 이번 틱에 열려 있는 내 PR 이다. 앞 틱의 오류는 다음 틱에 넘긴다
+    tick: async (gone: number[], open: number[] = [], before?: () => void) => {
+      world.github = memoryOf({ state: { user: "octo", prs: c.prs as never } })
+      before?.()
+      const { errors } = await world.run(async () => {
+        const ctx = stepContext(context(world.repo, "run_a", undefined), 1)
+        const runs = c.runs.map((run) => ({ run, specsDir: null }))
+        const loaded = { ci: Object.fromEntries(gone.map((n) => [n, { head: "a".repeat(40), state: "passed" }])) } as unknown as LoopState
+        const mine = open.map((number) => ({ number, branch: `feat-${number}` }) as OwnPr)
+        return notifyMerged({ ...ctx, runs, primary: runs[0].run, loaded, previous: c.previous, lookup: { runs, rows: new Map() } }, { ...initialState(), prs: { ok: true, mine } })
+      })
+      c.previous = errors
+      return errors[`merged${c.runs[0] ? `@${c.runs[0]}` : ""}`] ?? null
+    },
+    views: () => world.github.calls.filter((call) => call.method === "pulls.viewJson").map((call) => call.args[0]),
+    empty: () => {
+      const view = world.github.pulls.viewJson
+      world.github.pulls.viewJson = ((n, fields, read) => (String(n) === "1" ? { ok: true, value: "" } : view(n, fields, read))) as typeof view
+    },
+    explode: () =>
+      void (world.github.pulls.viewJson = () => {
+        throw new Error("연결이 끊겼다")
+      }),
+    fail: (failure: MemoryFailure) => world.github.failNext("pulls.viewJson", failure),
+  }
+  const at = (branch: string) => join(world.root, branch)
+  const id = (one: Worker) => `d-${one.branch}`
+  const reply = (result: unknown) => done(JSON.stringify({ ok: true, result }))
+  world.extra = (argv) => {
+    if (argv.includes("worktree") && argv.includes("list") && !c.trees) return done("", 128)
+    if (argv.includes("worktree") && argv.includes("list"))
+      return done(c.workers.map((one) => `worktree ${at(one.branch)}\nbranch refs/heads/${one.branch}\n\n`).join("") || `worktree ${world.repo}\nbranch refs/heads/main\n\n`)
+    if (argv.includes("for-each-ref")) return done(c.late ? `${"f".repeat(40)} refs/remotes/origin/feat-7\n` : "")
+    if (argv.includes("cherry")) return done(`+ ${"f".repeat(40)}\n`)
+    if (argv.includes("log")) return done(`${"f".repeat(40)} fffffff fix: 뒤에 올린 커밋\n`)
+    if (basename(argv[0]) !== "orca") return null
+    const opt = (name: string) => (argv.includes(name) ? argv[argv.indexOf(name) + 1] : "")
+    const row = (one: Worker) => ({ resource: { worktreeId: `wt::${at(one.branch)}` }, dispatchId: id(one), dispatchStatus: one.status ?? "running", taskId: `t-${one.branch}` })
+    if (argv[2] === "worker-list") return c.lists ? reply({ workers: c.workers.filter((one) => one.run === opt("--run")).map(row), page: {} }) : done("", 1)
+    if (argv[2] === "worker-show") {
+      const one = c.workers.find((own) => id(own) === opt("--dispatch"))!
+      return reply({ dispatch: { id: id(one), status: "running", runId: one.run }, worker: { worktreeId: row(one).resource.worktreeId, agentTerminalHandle: "" } })
+    }
+    if (argv[2] === "check" || argv[2] === "inbox") return reply({ messages: [] })
+    if (argv[2] !== "send") return reply({})
+    if (argv.includes("--payload")) {
+      if (c.noticeFails) return done("", 1)
+      c.notices.push({ run: opt("--to"), text: noticeHead(opt("--body")) })
+    } else {
+      if (c.send === "refused") return done(JSON.stringify({ ok: false, error: { code: "worker_gone", message: "없다" } }), 1)
+      c.sent.push({ dispatch: opt("--to"), run: opt("--run"), body: opt("--body") })
+      if (c.send === "lost") return { code: 124, stdout: "", stderr: "", timedOut: true }
+    }
+    return reply({ message: { id: "m" } })
+  }
+  return c
+}
+
+test("다른 Run 의 worker 에게는 그 Run 으로 머지를 알리고, 갔는지 모른다는 말도 그 Run 에 보내되 등록에서 빠졌으면 주 Run 에 보낸다", async (t) => {
+  for (const later of [["run_a", "run_b"], ["run_a"]]) {
+    const c = direct(t)
+    c.runs = ["run_a", "run_b"]
+    c.workers = [{ branch: "feat-1", run: "run_b" }]
+    c.send = "lost"
+    c.noticeFails = true
+    assert.equal(await c.tick([1]), null)
+    assert.deepEqual([c.sent.map(({ dispatch, run }) => [dispatch, run]), c.notices], [[["dispatch:d-feat-1", "run_b"]], []])
+    c.noticeFails = false
+    c.runs = later
+    await c.tick([])
+    await c.tick([])
+    assert.deepEqual([c.notices.map((one) => one.run), c.sent.length], [[`run:${later.at(-1)}`], 1])
+  }
+})
+
+test("표시를 지우지 못해 들고 있던 것과 다른 새 전송이면 갔는지 모른다고 다시 알린다", async (t) => {
+  const c = direct(t)
+  const [old, now] = ["run_a d1 시간 초과 2026-12-24T00:00:00.000Z", "run_a d2 시간 초과 2026-12-24T01:00:00.000Z"]
+  c.previous = { "told:merged": JSON.stringify({ "unsure:1": old, "unsure:2": old }) }
+  c.save({ "unsure:1": old, "unsure:2": now })
+  await c.tick([])
+  assert.deepEqual(
+    c.notices.map((one) => /#\d d\d/.exec(one.text)?.[0]),
+    ["#2 d2"],
+  )
+  assert.deepEqual(c.saved(), {})
+})
+
+test("PR 을 조회하지 못한 틱에는 이유를 내고 뒤 PR 은 알리며, 다음 틱에 앞 PR 을 다시 조회해 알린다", async (t) => {
+  for (const broken of [(c: ReturnType<typeof direct>) => c.fail({ kind: "exit", code: 1, stderr: "HTTP 502" }), (c: ReturnType<typeof direct>) => c.empty()]) {
+    const c = direct(t)
+    c.workers.push({ branch: "feat-2", run: "run_a" })
+    c.prs[2] = c.merge("feat-2")
+    assert.match((await c.tick([1, 2], [], () => broken(c))) ?? "", /^#1: /)
+    assert.deepEqual(
+      c.sent.map((one) => one.dispatch),
+      ["dispatch:d-feat-2"],
+    )
+    assert.equal(await c.tick([]), null)
+    assert.deepEqual(
+      c.sent.map((one) => one.dispatch),
+      ["dispatch:d-feat-2", "dispatch:d-feat-1"],
+    )
+  }
+})
+
+test("워크트리나 worker 목록을 읽지 못한 틱에는 이유를 내고 기다린다. 워크트리가 없는 PR 은 worker 목록과 상관없이 끝낸다", async (t) => {
+  const c = direct(t)
+  c.prs[2] = c.merge("feat-2")
+  c.lists = false
+  assert.equal(await c.tick([1, 2]), "#1: worker 목록을 읽지 못했다")
+  assert.match(c.saved()[1], /^WAITING /)
+  assert.match(c.saved()[2], /^MERGED /)
+  c.lists = true
+  c.trees = false
+  assert.equal(await c.tick([]), "#1: 워크트리 목록을 읽지 못했다")
+  assert.deepEqual(c.sent, [])
+  c.trees = true
+  assert.equal(await c.tick([]), null)
+  assert.equal(c.sent.length, 1)
+})
+
+test("끝난 dispatch 와 Run 을 모르는 worker 에게는 보내지 않고, 뒤 PR 은 머지 커밋을 읽지 못했어도 알린다", async (t) => {
+  const c = direct(t)
+  c.workers = [
+    { branch: "feat-1", run: "run_a", status: "completed" },
+    { branch: "feat-2", run: "run_a" },
+  ]
+  c.prs[2] = c.merge("feat-2", { mergeCommit: null })
+  assert.equal(await c.tick([1, 2]), null)
+  assert.deepEqual(
+    c.sent.map((one) => one.dispatch),
+    ["dispatch:d-feat-2"],
+  )
+  assert.match(c.saved()[1], /^MERGED /)
+  c.runs = [null, "run_a"]
+  c.workers = [{ branch: "feat-3", run: "" }]
+  c.prs[3] = c.merge("feat-3")
+  assert.equal(await c.tick([3]), null)
+  assert.equal(c.sent.length, 1)
+})
+
+test("맡은 Run 이 없는 틱에는 머지를 판정하지 않고, Run 이 생긴 틱에 알린다", async (t) => {
+  const c = direct(t)
+  c.runs = [null]
+  assert.equal(await c.tick([1]), null)
+  assert.deepEqual([c.views(), c.saved()], [[], {}])
+  c.runs = ["run_a"]
+  await c.tick([1])
+  assert.equal(c.sent.length, 1)
+})
+
+test("처음 보내다 거절된 머지 알림은 이유를 내고 되풀이하지 않는다. OPEN 을 기다리던 PR 도 그때가 처음이다", async (t) => {
+  for (const before of [{}, { 1: `WAITING OPEN ${new Date().toISOString()}` }]) {
+    const c = direct(t)
+    c.save(before)
+    c.send = "refused"
+    assert.match((await c.tick([1])) ?? "", /^#1: d-feat-1 에 머지를 알리지 못했다\(종료 코드 5\)$/)
+    assert.match(c.saved()[1], /^MERGED d-feat-1 종료 코드 5 /)
+    c.send = "ok"
+    assert.equal(await c.tick([1]), null)
+    assert.deepEqual([c.sent, c.views()], [[], []])
+  }
+})
+
+test("막혀서 기다리던 머지 알림은 묵은 열린 목록에 그 PR 이 다시 나와도 잃지 않는다", async (t) => {
+  const c = direct(t)
+  c.save({ 1: `WAITING d-feat-1 ${new Date().toISOString()}` })
+  await c.tick([], [1])
+  assert.deepEqual([c.views(), c.sent], [[], []])
+  c.send = "refused"
+  await c.tick([1])
+  c.send = "ok"
+  await c.tick([])
+  assert.equal(c.sent.length, 1)
+})
+
+test("기다리던 PR 이 머지 없이 닫혔거나 언제부터 OPEN 으로 읽혔는지 알 수 없으면 더 조회하지 않는다", async (t) => {
+  for (const [state, waiting] of [
+    ["CLOSED", "WAITING PR 조회 2026-12-24T00:00:00Z"],
+    ["OPEN", "WAITING OPEN 모름"],
+  ]) {
+    const c = direct(t)
+    c.prs[1] = c.merge("feat-1", { state })
+    c.save({ 1: waiting })
+    await c.tick([])
+    assert.deepEqual(c.views(), ["1"])
+    await c.tick([])
+    assert.deepEqual([c.views(), c.sent], [[], []])
+  }
+})
+
+test("머지한 HEAD 는 이 저장소의 브랜치일 때만 처음 본 값으로 적고, fork 의 PR 이나 HEAD 를 모르는 PR 은 적지 않는다", async (t) => {
+  const c = direct(t)
+  c.workers = [{ branch: "feat-9", run: "run_a" }]
+  const headRefOid = "b".repeat(40)
+  const first = `${"c".repeat(40)} feat-4 ${new Date(Date.now() - MIN).toISOString()}`
+  c.prs = {
+    1: c.merge("feat-1", { headRefOid }),
+    2: c.merge("feat-2", { headRefOid, isCrossRepository: true }),
+    3: c.merge("feat-3", { headRefOid: "" }),
+    4: c.merge("feat-4", { headRefOid }),
+    5: c.merge("feat-5"),
+  }
+  c.save({ "head:4": first })
+  assert.equal(await c.tick([1, 2, 3, 4, 5]), null)
+  const heads = Object.entries(c.saved()).filter(([key]) => key.startsWith("head:"))
+  assert.deepEqual(
+    heads.map(([key, value]) => [key, value.split(" ").slice(0, 2).join(" ")]),
+    [
+      ["head:4", `${"c".repeat(40)} feat-4`],
+      ["head:1", `${headRefOid} feat-1`],
+    ],
+  )
+  assert.equal(c.saved()["head:4"], first)
+})
+
+test("머지 알림의 조회가 예외로 끝나도 같은 틱에 머지 뒤 커밋을 알리고 이유를 낸다", async (t) => {
+  const c = direct(t)
+  c.late = true
+  c.save({ "head:7": `${"a".repeat(40)} feat-7 ${new Date(Date.now() - MIN).toISOString()}` })
+  assert.match((await c.tick([1], [], () => c.explode())) ?? "", /연결이 끊겼다/)
+  assert.deepEqual(
+    c.notices.map((one) => one.text.slice(0, one.text.indexOf(" 에 "))),
+    ["#7 머지한 뒤 브랜치 feat-7"],
+  )
 })
