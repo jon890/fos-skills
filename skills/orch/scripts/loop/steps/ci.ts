@@ -65,7 +65,7 @@ import { sendNotice } from "../../lib/coordinator/run-notice.ts"
 import { branchWorktree, LIVE_DISPATCH, worktreePaths } from "../../lib/worker/workers.ts"
 import type { Context, StepContext, StepResult, StepState } from "./context.ts"
 import { unreadReason } from "../pr-ownership.ts"
-import { reporter } from "./errors.ts"
+import { reporter, reportReasons } from "./errors.ts"
 import { ciEntries, type CiEntry } from "../../core/loop.schema.ts"
 import { log, oneLine, ownerOf, primaryRun, relay } from "./shared.ts"
 import type { Lookup, OwnPr } from "./shared.ts"
@@ -185,7 +185,7 @@ function tellUnsure(repo: string, n: number, { run, text }: { run: string; text:
   }
 }
 
-// CI 감시(머리 주석의 「CI 감시」). ci 는 결과 줄에 담을 값, error 는 errors.ci 에 둘 이유다
+// CI 감시(머리 주석의 「CI 감시」). ci 는 결과 줄에 담을 값, errors 는 errors.ci 에 둘 이유들이다
 // stale 은 규칙이나 담당 범위를 읽지 못해 이전 판정을 옮긴 PR 이다. 자동 머지가 걸지 않게 한다. names 는 판정한 PR 의 필수 체크 이름이다
 async function watchCi(
   ctx: StepContext,
@@ -193,7 +193,7 @@ async function watchCi(
   previous: Record<string, CiEntry>,
   lookup: Lookup,
   cloudFirst: ReadonlySet<number>,
-): Promise<{ ci: Record<string, CiEntry>; error: string | null; stale: Set<number>; names: Map<number, string[]> }> {
+): Promise<{ ci: Record<string, CiEntry>; errors: string[]; stale: Set<number>; names: Map<number, string[]> }> {
   const ci: Record<string, CiEntry> = {}
   const stale = new Set<number>()
   const judgedNames = new Map<number, string[]>()
@@ -354,7 +354,7 @@ async function watchCi(
     }
   }
   for (const [key, unsure] of untold) if (ci[key]) ci[key].unsure ??= unsure
-  return { ci, error: errors.length > 0 ? [...new Set(errors)].join("; ") : null, stale, names: judgedNames }
+  return { ci, errors, stale, names: judgedNames }
 }
 
 export async function checkCi(ctx: StepContext, state: StepState): Promise<StepResult> {
@@ -366,14 +366,15 @@ export async function checkCi(ctx: StepContext, state: StepState): Promise<StepR
   let ciStale = new Set<number>()
   let ciNames: Map<number, string[]> | undefined
   if (prs.ok) {
+    const startedAt = Date.now()
     try {
       const watched = await watchCi(ctx, prs.mine, ciEntries(loaded?.ci), lookup, state.cloudFirst)
       ci = watched.ci
       ciStale = watched.stale
       ciNames = watched.names
-      report("ci", watched.error)
+      reportReasons(report, "ci", watched.errors, startedAt)
     } catch (e) {
-      report("ci", oneLine(e))
+      reportReasons(report, "ci", [oneLine(e)], startedAt)
     }
   }
   return { errors, ...(ci ? { ci } : {}), ...(ciNames ? { ciNames } : {}), ciStale }

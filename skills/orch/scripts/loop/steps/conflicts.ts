@@ -30,7 +30,7 @@ import { sendNotice } from "../../lib/coordinator/run-notice.ts"
 import { branchWorktree, worktreePaths } from "../../lib/worker/workers.ts"
 import type { StepContext, StepResult, StepState } from "./context.ts"
 import { unreadReason } from "../pr-ownership.ts"
-import { reporter } from "./errors.ts"
+import { reporter, reportReasons } from "./errors.ts"
 import { log, oneLine, ownerOf, primaryRun } from "./shared.ts"
 import { isObject } from "../../core/json.ts"
 import { readTold, toldErrors } from "../../lib/worker/told-notices.ts"
@@ -46,17 +46,17 @@ function toldConflicts(previous: Record<string, unknown>): Told {
   return Object.fromEntries(rows.filter((row): row is [string, Recorded] => isObject(row[1]) && row[1].kind === "record" && typeof row[1].value === "string"))
 }
 
-// 충돌 처리(머리 주석의 「충돌 처리」). 결과는 errors.conflicts 에 둘 이유다
-async function handleConflicts(ctx: StepContext, lookup: Lookup, base: string, found: Found, told: Told): Promise<string | null> {
+// 충돌 처리(머리 주석의 「충돌 처리」). 결과는 errors.conflicts 에 둘 이유들이다
+async function handleConflicts(ctx: StepContext, lookup: Lookup, base: string, found: Found, told: Told): Promise<string[]> {
   const { baseSha } = found
   const authors = new Map<string, string[]>()
   const mine: { pr: OpenPr; files: string[] }[] = []
   for (const item of found.found) {
     const host = apiTarget(item.pr.url)?.host
-    if (!host) return `#${item.pr.number} 의 PR URL 을 읽지 못했다: ${JSON.stringify(item.pr.url ?? null)}`
+    if (!host) return [`#${item.pr.number} 의 PR URL 을 읽지 못했다: ${JSON.stringify(item.pr.url ?? null)}`]
     if (!authors.has(host)) {
       const own = ownAuthors(ctx.repo, host)
-      if (!own) return `내 PR 의 작성자를 정하지 못했다(${host} 의 gh api user 실패). config.json 의 pipeline.authors 로 준다`
+      if (!own) return [`내 PR 의 작성자를 정하지 못했다(${host} 의 gh api user 실패). config.json 의 pipeline.authors 로 준다`]
       authors.set(host, own)
     }
     if (isOwnPr({ author: { login: item.pr.author?.login ?? "" } }, authors.get(host) ?? [])) mine.push(item)
@@ -132,7 +132,7 @@ async function handleConflicts(ctx: StepContext, lookup: Lookup, base: string, f
     await concludeConflict(notified, fireCtx, pr, files, baseSha, outcome)
     delete told[key]
   }
-  return errors.size > 0 ? [...errors].join("; ") : null
+  return [...errors]
 }
 
 // 계약 머리 자동 합치기를 먼저 해 볼 충돌인지
@@ -160,18 +160,18 @@ export async function settleConflicts(ctx: StepContext, state: StepState): Promi
   // 9. 충돌 처리. 내 열린 PR 이 없으면 git fetch 없이 끝낸다. 열린 PR 을 읽지 못한 틱은 건너뛰고 errors.conflicts 를 그대로 둔다
   const conflictBase = defaultBase(ctx.repo) ?? "main"
   let found: Found | null = null
-  let problem: string | null = null
+  const startedAt = Date.now()
+  const failed: string[] = []
   const told = toldConflicts(ctx.previous)
   try {
     if (prs.mine.length > 0) {
       const got = findConflicts(ctx.repo, conflictBase)
       if (got.ok) found = got
-      problem = got.ok ? await handleConflicts(ctx, lookup, conflictBase, got, told) : oneLine(got.error)
+      failed.push(...(got.ok ? await handleConflicts(ctx, lookup, conflictBase, got, told) : [oneLine(got.error)]))
     }
   } catch (e) {
-    problem = oneLine(e)
+    failed.push(oneLine(e))
   }
-  const failed: string[] = []
   if (cloudOpen(ctx.repo).size > 0) {
     try {
       const facts = { conflict: (pr: OwnPr) => conflictFiles(ctx.repo, found, pr), threads: (pr: OwnPr) => state.threads.get(pr.number) ?? null, unread: (reason: string) => void failed.push(reason) }
@@ -180,6 +180,6 @@ export async function settleConflicts(ctx: StepContext, state: StepState): Promi
       failed.push(oneLine(e))
     }
   }
-  report("conflicts", [...(problem ? [problem] : []), ...failed].join("; ") || null)
+  reportReasons(report, "conflicts", failed, startedAt)
   return { errors: { ...errors, ...toldErrors(ctx.previous, "conflicts", told) }, conflictBase, found }
 }

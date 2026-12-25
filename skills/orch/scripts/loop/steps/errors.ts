@@ -23,10 +23,11 @@
 //     errors 의 `<출처>-limited@<Run>` 은 알리지 않을 기한(ISO)이다. 처음 한도에 걸린 틱에 한도 표시의 재설정 시각으로 한 번 정하고, 뒤 틱이 늘리지 않는다.
 //     표시의 시각이 UNKNOWN_RESET_MS 안이면 시각을 몰라 적은 어림값일 수 있어 MAX_MARK_MS 뒤로 정한다(lib/github/gh-rate-limit.ts).
 //     기한이 지난 뒤 시작한 일도 한도에 걸리면 WATCH-ERROR 로 알린다. 한도에 걸리지 않은 틱이 기한을 지운다.
-//     한도와 다른 실패가 함께 있으면 다른 실패를 알리고 한도는 로그에만 남긴다. 지금 쓰는 출처는 cleanup 과 prs 다.
+//     한도와 다른 실패가 함께 있으면 다른 실패를 알리고 한도는 로그에만 남긴다. 이유가 여럿인 출처는 잇기 전에 나눈다(splitLimited).
+//     지금 쓰는 출처는 cleanup, prs, ci, conflicts, external-prs 다.
 
 import { markStreakSent, watchStreak } from "../../lib/coordinator/notice-digest.ts"
-import { MAX_MARK_MS, rateLimitedAt, UNKNOWN_RESET_MS } from "../../lib/github/gh-rate-limit.ts"
+import { MAX_MARK_MS, rateLimited, rateLimitedAt, UNKNOWN_RESET_MS } from "../../lib/github/gh-rate-limit.ts"
 import { ghTickOffline, ghTransportError } from "../../lib/github/gh-tick.ts"
 import { sendNotice } from "../../lib/coordinator/run-notice.ts"
 import type { StepContext } from "./context.ts"
@@ -109,6 +110,19 @@ type ReportOptions = {
   limited?: { why: string; startedAt?: number } | null
 }
 export type Report = (source: string, reason: string | null, opts?: ReportOptions) => void
+
+const joined = (reasons: string[]) => (reasons.length > 0 ? oneLine([...new Set(reasons)].join("; ")) : null)
+
+// 이유 목록을 조회 한도와 그 밖으로 나눠 각각 `; ` 로 잇는다. 이은 글로 한도인지 보면 함께 난 다른 실패가 가려진다
+export function splitLimited(reasons: string[]): { limited: string | null; other: string | null } {
+  return { limited: joined(reasons.filter(rateLimited)), other: joined(reasons.filter((why) => !rateLimited(why))) }
+}
+
+// 한 출처의 이유 목록을 기록한다. startedAt 은 그 일을 시작한 때다
+export function reportReasons(report: Report, source: string, reasons: string[], startedAt: number): void {
+  const { limited, other } = splitLimited(reasons)
+  report(source, other, { limited: limited === null ? null : { why: limited, startedAt } })
+}
 
 // 단계 하나가 쓰는 기록기. report 는 그 자리에서 로그와 알림을 내고, errors 는 그 단계가 결과로 돌려줄 오류 이유다.
 // 출처 하나는 단계 하나만 쓴다. 그래서 단계 결과를 차례로 합친 errors 의 키 순서가 기록한 순서와 같다

@@ -1,10 +1,10 @@
-// 상주 루프가 GitHub 조회 한도로 건너뛴 정리와 열린 PR 조회를 고장으로 알리지 않는지 본다(loop/steps/errors.ts 머리 주석의 「조회 한도」).
+// 상주 루프가 GitHub 조회 한도로 건너뛴 정리와 조회(열린 PR, 필수 체크 규칙, 외부 PR 답글)를 고장으로 알리지 않는지 본다(loop/steps/errors.ts 머리 주석의 「조회 한도」).
 // 정리는 cleanup-sweep 처럼 이유를 ORCH_SWEEP_CACHE 폴더의 failures.json 에 적는 가짜다. Orca 와 GitHub 에는 닿지 않는다.
 import assert from "node:assert/strict"
 import { readFileSync, writeFileSync } from "node:fs"
 import { join } from "node:path"
 import { test } from "node:test"
-import { MINE, events, github, loopState, logText, once, orchFile, queuedEvents, script, sentEvents, useLoopHarness, write } from "../../tests/helpers/loop-harness.ts"
+import { MINE, config, events, github, loopState, logText, once, orchFile, queuedEvents, script, sentEvents, useLoopHarness, write } from "../../tests/helpers/loop-harness.ts"
 import type { Json } from "../../tests/helpers/loop-harness.ts"
 
 useLoopHarness()
@@ -168,4 +168,44 @@ test("내 PR 의 작성자 조회가 한도에 걸린 것도 알리지 않는다
     [],
   )
   assert.match(logText(), /WATCH-LIMITED prs: .*내 PR 의 작성자를 정하지 못했다/)
+})
+
+// 한도에 걸린 gh 호출의 실패와, 그 실패만 나게 한 가짜 GitHub 다. 외부 PR 은 처음 보는 PR 이라 답글을 읽는다
+const limitFailure = (until: string) => ({ kind: "exit" as const, code: 1, stderr: `RATE-LIMITED ${until} graphql: API rate limit already exceeded.\n` })
+const OUTSIDE = { ...MINE, author: { login: "alice" } }
+const outside = (number: number) => ({ ...OUTSIDE, number, url: `https://github.com/o/r/pull/${number}` })
+const LIMITED_STEPS = {
+  ci: (until: string) =>
+    github({ state: { user: "me" }, lists: [{ query: {}, rows: [{ ...MINE, baseRefName: "main" }] }], failures: { "repos.requiredChecks": Array.from({ length: 20 }, () => limitFailure(until)) } }),
+  "external-prs": (until: string) => {
+    config({ pipeline: { watch_authors: ["*"] } })
+    github({ state: { user: "me" }, lists: [{ query: {}, rows: [outside(8)] }], failures: { "pulls.replyRows": Array.from({ length: 20 }, () => limitFailure(until)) } })
+  },
+}
+const errorsFrom = (rows: Json[], source: string) => texts(rows).filter((text) => text.startsWith(`${source}: `))
+
+for (const [source, limit] of Object.entries(LIMITED_STEPS))
+  test(`${source} 의 조회가 한도 때문에만 실패하면 알리지 않고, 재설정 시각이 지나면 알린다`, async () => {
+    limit(later(40 * MIN))
+    for (let i = 0; i < 3; i++) await once()
+    assert.deepEqual(errorsFrom(events(), source), [])
+    assert.match(logText(), new RegExp(`WATCH-LIMITED ${source}: `))
+    expire(`${source}-limited@r`)
+    await once()
+    assert.match(errorsFrom(events(), source)[0] ?? "", /: GitHub 조회 한도가 재설정 시각을 넘겨서도 풀리지 않는다: .*RATE-LIMITED /)
+  })
+
+test("외부 PR 하나는 한도에 걸리고 다른 하나는 고장이면 고장만 알린다", async () => {
+  config({ pipeline: { watch_authors: ["*"] } })
+  github({
+    state: { user: "me" },
+    lists: [{ query: {}, rows: [outside(8), outside(9)] }],
+    failures: { "pulls.replyRows": [limitFailure(later(40 * MIN)), { kind: "exit", code: 1, stderr: "HTTP 502: Bad Gateway\n" }] },
+  })
+  await once()
+  const [told, ...rest] = errorsFrom(events(), "external-prs")
+  assert.deepEqual(rest, [])
+  assert.match(told ?? "", /^external-prs: #9: gh api \S+ 가 종료 코드 1 로 끝났다: HTTP 502: Bad Gateway/)
+  assert.doesNotMatch(told ?? "", /#8|RATE-LIMITED/)
+  assert.match(logText(), /WATCH-LIMITED external-prs: .*#8: /)
 })
