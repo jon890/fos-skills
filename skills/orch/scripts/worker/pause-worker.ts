@@ -7,8 +7,9 @@
 //
 // 푸는 명령이 resume 이 아닌 까닭: `orch worker resume --dispatch <id>` 는 한도나 재부팅으로 끊긴 worker 를 새 터미널로 다시 띄우는 명령이고 인자도 같다.
 //
-// pause 는 표시를 먼저 쓰고 worker 에게 멈추라고 보낸다. 그 사이에 루프가 다시 움직이지 않게 한다. 보내지 못하면 앞 상태로 되돌린다.
-// unpause 는 worker 에게 이어 하라고 보낸 뒤에 표시를 지운다. 보내지 못하면 표시를 남긴다.
+// pause 는 표시를 먼저 쓰고 worker 에게 멈추라고 보낸다. 그 사이에 루프가 다시 움직이지 않게 한다. 확실히 보내지 못했으면 앞 상태로 되돌린다.
+// 갔는지 모르면(lib/pr/conflicts.ts 의 lostReason) 표시를 남긴다. 지우면 글을 받고 기다리는 worker 를 unpause 로 풀 수 없다.
+// unpause 는 worker 에게 이어 하라고 보낸 뒤에 표시를 지운다. 보내지 못했거나 갔는지 모르면 표시를 남긴다. 다시 부르면 재개 글을 한 번 더 보내고 푼다.
 // 메시지는 send-to-worker 함수로 보낸다(--no-reply. 미답변 질문의 답으로 쓰이지 않게 한다). Run 은 그 dispatch 의 Run 이다. 메인 가드도 그 함수가 본다.
 // 이미 멈춘 worker 에게 pause 를 다시 부르면 이유를 바꾸고 다시 알린다.
 //
@@ -18,6 +19,7 @@
 //     PAUSE-SKIP <dispatch> <이유>         끝난 dispatch 다. 종료 코드 3
 //     UNPAUSE-SKIP <dispatch> <이유>       표시가 없거나 끝난 dispatch 다(남은 표시는 지운다). 종료 코드 3
 //     PAUSE-FAIL, UNPAUSE-FAIL <dispatch> <이유>   조회나 전송이 실패했다. 종료 코드 1
+//     PAUSE-UNSURE, UNPAUSE-UNSURE <dispatch> <이유>   글이 갔는지 모른다. 표시는 남아 있고, 이어서 할 일을 `다음:` 뒤에 적는다. 종료 코드 4
 // 사용법 오류는 2 다.
 
 import { parseArgs } from "node:util"
@@ -29,9 +31,11 @@ import { mainCheckout } from "../lib/git.ts"
 import { readLaunch } from "../lib/launch/launched.ts"
 import { orcaJson } from "../lib/orca.ts"
 import { oneLine } from "../lib/output.ts"
+import { lostReason } from "../lib/pr/conflicts.ts"
 import { clearPause, readPause, writePause } from "../lib/worker/pause.ts"
 import { sendToWorker } from "./send-to-worker.ts"
 import { renderHelp, usageError } from "../lib/help/format.ts"
+import { withNext } from "../lib/help/next.ts"
 import { PAUSE, UNPAUSE } from "../lib/help/worker.ts"
 
 const SEND_MS = 60_000
@@ -50,12 +54,15 @@ function usage(message: string, doc = PAUSE): number {
   return 2
 }
 
-// 보냈으면 null, 아니면 실패 이유
-async function tell(dispatch: string, body: string, notMain: string | undefined): Promise<string | null> {
-  const sent = await sendToWorker(["--dispatch", dispatch, "--no-reply", "--body", body, ...(notMain === undefined ? [] : ["--not-main", notMain])], { timeoutMs: SEND_MS, short: true })
+// 보냈으면 null, 아니면 이유. unsure 는 worker 가 글을 받았을 수 있다는 뜻이다.
+// lostReason 이 긴 출력의 문구를 읽으므로 짧은 출력(short)으로 부르지 않는다
+async function tell(dispatch: string, body: string, notMain: string | undefined): Promise<{ unsure: boolean; why: string } | null> {
+  const sent = await sendToWorker(["--dispatch", dispatch, "--no-reply", "--body", body, ...(notMain === undefined ? [] : ["--not-main", notMain])], { timeoutMs: SEND_MS })
   if (sent.code === 0) return null
-  if (sent.timedOut) return "시간 안에 보내지 못했다. 메시지가 갔을 수 있으니 worker 화면을 확인한다"
-  return `worker send 가 ${sent.code} 로 끝났다: ${oneLine(sent.stderr || sent.stdout)}`
+  const lost = lostReason(sent)
+  if (lost) return { unsure: true, why: lost }
+  if (sent.timedOut) return { unsure: false, why: "보내기 전에 시한이 끝났다. 다시 부른다" }
+  return { unsure: false, why: `worker send 가 ${sent.code} 로 끝났다: ${oneLine(sent.stderr || sent.stdout)}` }
 }
 
 export async function main([command, ...argv]: string[]): Promise<number> {
@@ -101,18 +108,36 @@ export async function main([command, ...argv]: string[]): Promise<number> {
     const repo = readLaunch(here, dispatch) ? here : (dispatchRepo(here, dispatch, got) ?? "")
     writePause({ dispatch, run: String(shown.runId ?? ""), repo, reason, at: new Date().toISOString() })
     const failed = await tell(dispatch, pauseBody(reason), values["not-main"])
-    if (failed !== null) {
+    if (failed?.unsure) {
+      out(
+        withNext(
+          `PAUSE-UNSURE ${dispatch} 중지 글이 갔는지 모른다(${failed.why}). 일시 중지 표시는 남겼다`,
+          `worker 화면을 확인한다. 글이 없으면 pause 를 다시 부르고, 멈추지 않으려면 \`orch worker unpause --dispatch ${dispatch}\` 로 푼다`,
+        ),
+      )
+      return 4
+    }
+    if (failed) {
       if (before) writePause(before)
       else clearPause(dispatch)
-      out(`PAUSE-FAIL ${dispatch} ${failed}`)
+      out(`PAUSE-FAIL ${dispatch} ${failed.why}`)
       return 1
     }
     out(`PAUSED ${dispatch} ${reason}`)
     return 0
   }
   const failed = await tell(dispatch, UNPAUSE_BODY, values["not-main"])
-  if (failed !== null) {
-    out(`UNPAUSE-FAIL ${dispatch} ${failed}`)
+  if (failed?.unsure) {
+    out(
+      withNext(
+        `UNPAUSE-UNSURE ${dispatch} 재개 글이 갔는지 모른다(${failed.why}). 일시 중지 표시는 남아 있다`,
+        `worker 화면을 확인하고 \`orch worker unpause --dispatch ${dispatch}\` 를 다시 부른다. worker 가 이미 이어 하고 있어도 다시 불러야 표시가 지워진다`,
+      ),
+    )
+    return 4
+  }
+  if (failed) {
+    out(`UNPAUSE-FAIL ${dispatch} ${failed.why}`)
     return 1
   }
   clearPause(dispatch)
