@@ -512,7 +512,11 @@ export const HEAVY = {
     {} as Record<string, number>,
     "정규식에서 그 명령이 쓰는 자리 수로 가는 객체. 맞지 않는 명령은 1 이다",
   ),
-  local_only: valued(jsRegExpList(HEAVY_LIST, false), [] as RegExp[], "macOS 전용 검사 명령의 JS 정규식 목록. 맞으면 remote.commands 에 맞아도 원격으로 보내지 않는다"),
+  local_only: valued(
+    jsRegExpList(HEAVY_LIST, false),
+    [] as RegExp[],
+    "macOS 전용 검사와 기준 브랜치나 앞 커밋을 읽는 검사 명령의 JS 정규식 목록. 맞으면 remote.commands 에 맞아도 원격으로 보내지 않는다",
+  ),
   // 읽는 곳이 하나 더 있다. Bash 훅 hooks/block-unqueued-heavy.ts 가 light 와 함께 읽는다
   require_slot: valued(jsRegExpList(HEAVY_LIST, false), [] as RegExp[], "orch slot heavy 로 감싸야 하는 명령의 JS 정규식 목록. 맞는 명령을 감싸지 않고 부르면 Bash 훅이 막는다"),
   long: valued(jsRegExpList(HEAVY_LIST, false), [] as RegExp[], "로컬 스택 기동처럼 오래 걸리는 명령의 JS 정규식 목록. 맥 공용 대기열에서 모듈 검사와 다른 줄에 선다"),
@@ -1254,7 +1258,10 @@ export const QUEUE = {
     fields: {
       review_checks: { text: "지금 HEAD 에서 success 여야 하는 리뷰 CI 체크 이름 목록", default: { kind: "none", note: "리뷰 체크를 보지 않는다" } },
       review_workflows: { text: "리뷰 체크 이름에서 그 체크를 내는 .github/workflows 파일 이름으로 가는 객체. 판정에는 쓰지 않는다", default: { kind: "none", note: "워크플로를 연결하지 않는다" } },
-      skip_authors: { text: "리뷰 체크가 SKIPPED 로 끝나도 리뷰 조건을 통과시킬 봇 작성자 목록. 사람 계정은 통과시키지 않는다", default: { kind: "none", note: "건너뛴 리뷰 체크를 인정하지 않는다" } },
+      skip_authors: {
+        text: "리뷰 체크가 SKIPPED 로 끝나도 커밋이 모두 그 봇의 것이면 리뷰 조건을 통과시킬 봇 작성자 목록. 사람 계정은 통과시키지 않는다",
+        default: { kind: "none", note: "건너뛴 리뷰 체크를 인정하지 않는다" },
+      },
       trusted_bots: { text: "영수증으로 리뷰를 인정할 봇 목록({login, receipt_marker, reviewed_commit, request_comment})", default: { kind: "none", note: "봇 영수증을 보지 않는다" } },
       request_after_sec: { text: "믿는 봇에게 리뷰를 다시 요청하기까지 기다리는 초", default: { kind: "value", value: DEFAULT_REVIEW_REQUEST_AFTER_SEC } },
       gate_request_after_sec: { text: "머지 전 검사가 믿는 봇에게 리뷰를 다시 요청하기까지 기다리는 초", default: { kind: "value", value: DEFAULT_GATE_REVIEW_REQUEST_AFTER_SEC } },

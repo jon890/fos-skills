@@ -10,6 +10,9 @@ import { notifiedKey } from "../lib/pr/conflicts.ts"
 import { loopStatus } from "../lib/coordinator/loop.ts"
 import { ownMark } from "../lib/spec/common-document.ts"
 import { prsState, withMemorySpec, writeMemorySpec } from "../../tests/fixtures/github-spec.ts"
+import type { MemorySpec } from "../../tests/fixtures/github-spec.ts"
+import type { MemoryGitHub } from "../../tests/fixtures/github-memory-model.ts"
+import { github as githubPort } from "../lib/github/port.ts"
 import { queuedNotices } from "../../tests/fixtures/queued-notices.ts"
 import { POLICY, REPO_CONFIG } from "../../tests/fixtures/multi-mac.ts"
 import { MemoryGit } from "../../../../modules/testkit/git-memory.ts"
@@ -538,6 +541,31 @@ describe("이어 쓰지 못함", () => {
     assert.equal(input.action, "orphan")
     assert.equal(input.worker, null)
     assert.deepEqual(record(), { [featKey()]: "orphan" })
+  })
+
+  test("충돌 확인의 PR 조회가 GitHub 한도 때문에만 실패하면 알리지 않고 로그에 남긴다", async () => {
+    const feat = branch("feat", { "a.txt": "1\nfeat\n3\n" })
+    prs([7, "feat", feat.head])
+    const spec = JSON.parse(readFileSync(env.GITHUB_MEMORY!, "utf8")) as MemorySpec
+    const until = new Date(Date.now() + 40 * 60_000).toISOString()
+    const failure = { kind: "exit" as const, code: 1, stderr: `RATE-LIMITED ${until} graphql: API rate limit already exceeded.\n` }
+    writeMemorySpec(env.GITHUB_MEMORY!, { ...spec, lists: [{ query: { base: "main" }, failure }, ...(spec.lists ?? [])] })
+    for (let i = 0; i < 3; i++) await once()
+    assert.deepEqual(conflictErrors(), [])
+    assert.match(readFileSync(orchFile("state", "loop.log"), "utf8"), /WATCH-LIMITED conflicts: .*RATE-LIMITED /)
+  })
+
+  test("충돌한 PR 의 작성자 조회가 한도에 걸려도 알리지 않고 원인을 로그에 남긴다", async () => {
+    setupConflict("running")
+    const real = runGit
+    // 열린 PR 단계가 작성자를 읽은 뒤, 충돌 확인의 첫 fetch 때부터 작성자 조회가 한도에 걸린다
+    runGit = (argv, opts) => {
+      if (argv.includes("fetch")) (githubPort() as MemoryGitHub).failNext("repos.currentUser", { kind: "exit", code: 1, stderr: "API rate limit exceeded for user ID 7\n" })
+      return real(argv, opts)
+    }
+    await once()
+    assert.deepEqual(conflictErrors(), [])
+    assert.match(readFileSync(orchFile("state", "loop.log"), "utf8"), /WATCH-LIMITED conflicts: .*내 PR 의 작성자를 정하지 못했다.*rate limit/)
   })
 
   test("worker-list 가 실패하면 기록도 pr-conflict 도 없고 WATCH-ERROR conflicts 한 줄이다", async () => {

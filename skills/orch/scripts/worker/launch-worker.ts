@@ -57,7 +57,7 @@
 //        실제 실행 설정이고, 등급은 core/model-table.ts 의 MODEL_GRADES 다. 같은 브랜치를 여러 모델이 만들었으면 가장 높은 등급과 대조한다.
 //        추첨과 한도 대체도 낮은 후보를 뺀다. 남는 후보가 없으면 띄우지 않는다. --grade-ack 이 있으면 대조하지 않는다.
 //        PR 이나 구현 모델의 등급을 알 수 없으면 경고하고 띄운다(직접 연 PR, 이력 도입 전). --terminal 은 모델을 바꾸지 못해 보지 않는다.
-//     0-0. 지시서의 조합 그대로 세대를 정한다(교대 없음, worker-model-choice 스펙 REQ1). 사용 한도가 소진됐으면 한도 표의 같은 등급 대응으로 바꾼다.
+//     0-0. 지시서의 조합 그대로 세대를 정한다(교대 없음, worker-model-choice 스펙 REQ1). 사용 한도가 소진됐으면 한도 표에 적힌 대체 모델로 바꾼다.
 //        옛 저장소 설정 worker.prefer_provider 가 남아 있으면 띄우기를 막지 않고 지우라는 경고 한 줄을 낸다. 제공자는 바꾸지 않는다.
 //        Grok 은 `grok usage --json` 의 요금제 한도를 읽는다(lib/accounts/grok-limits.ts). 읽지 못하면 `USAGE-UNKNOWN grok <이유>` 한 줄을 내고 그대로 띄운다.
 //        Grok 이 소진되면 지시서 행의 후보를, Codex 나 Claude 가 소진되면 한도 표에 적힌 대응을 순서대로 본다. 본 후보도 소진이면 그 후보의 대응까지 이어서 본다.
@@ -1131,14 +1131,11 @@ export function decideSettings(
   if ("blocked" in choice) {
     if (hookWarning) warnings.push(hookWarning("codex 로 띄우지 않는다"))
     notices.push(...refusalLines(choice.blocked))
-    const grokChecked = choice.blocked.some((entry) => entry.model.startsWith("grok"))
     const none = security
       ? "보안 리뷰는 Claude 로만 하는데 사용 한도가 남은 Claude 모델이 없다"
       : initial.agent === "grok"
         ? `Grok 과 행 ${selection.row} 의 다른 후보 모두 사용 한도가 남지 않았다`
-        : grokChecked
-          ? "같은 등급과 행의 Grok 후보에서 사용 한도가 남은 모델이 없다"
-          : "같은 등급에서 사용 한도가 남은 모델이 없다"
+        : "한도 표의 순서에서 고를 수 있는 모델이 모두 사용 한도에 걸렸다"
     // 한 모델은 소진된 창이 모두 풀려야 쓸 수 있다
     const retryAt = Math.min(...choice.blocked.map((entry) => Math.max(...entry.windows.map((window) => window.resetsAt ?? Infinity))))
     return {

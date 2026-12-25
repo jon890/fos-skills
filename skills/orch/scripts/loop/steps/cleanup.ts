@@ -28,7 +28,6 @@ import { pruneFixDrafts } from "../../lib/board/fix-hold.ts"
 import { sendOrphanNotice } from "../../lib/cleanup/orphan-notice.ts"
 import { clearSweepFailures, readSweepFailures } from "../../lib/cleanup/sweep-failures.ts"
 import { orchWord, scriptPath } from "../../lib/commands.ts"
-import { rateLimited } from "../../lib/github/gh-rate-limit.ts"
 import { stateFile } from "../../lib/state-layout.ts"
 import { jsonOf, saveText } from "../../lib/fs.ts"
 import { runAsync, scriptCommand } from "../../lib/proc.ts"
@@ -36,7 +35,7 @@ import { shQuote } from "../../lib/py.ts"
 import { sendNotice } from "../../lib/coordinator/run-notice.ts"
 import { parseApprovalExpired } from "./approval-expired.schema.ts"
 import type { StepContext, StepResult, StepState } from "./context.ts"
-import { reporter } from "./errors.ts"
+import { reporter, splitLimited } from "./errors.ts"
 import { parseFinishMissing } from "./finish-missing.schema.ts"
 import { iso, lines, log, oneLine, relay, rowsOf, SWEEP_TIMEOUT_MS } from "./shared.ts"
 
@@ -58,12 +57,10 @@ export function sweepVerdict(done: { code: number; timedOut: boolean }, wallMs: 
   return { kind: "error", reason: sleptBefore ? `${base} (잠자기 뒤 다시 실패)` : base }
 }
 
-const joined = (reasons: string[]) => (reasons.length > 0 ? oneLine([...new Set(reasons)].join("; ")) : null)
-
 // 실패한 정리의 이유를 조회 한도와 그 밖으로 나눈다(머리 주석의 「실패의 이유」). 이유 목록은 정리가 끝까지 돌고 2 로 끝났을 때만 믿는다
 export function sweepReasons(done: { code: number; timedOut: boolean; stderr: string }, failures: string[] | null): { limited: string | null; other: string | null } {
   if (done.code === 0 || done.timedOut) return { limited: null, other: null }
-  if (done.code === 2 && failures !== null) return { limited: joined(failures.filter(rateLimited)), other: joined(failures.filter((why) => !rateLimited(why))) }
+  if (done.code === 2 && failures !== null) return splitLimited(failures)
   const line = lines(done.stderr).findLast((one) => one.startsWith("cleanup-sweep: "))
   return { limited: null, other: line?.slice("cleanup-sweep: ".length) || null }
 }

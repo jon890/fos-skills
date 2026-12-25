@@ -21,7 +21,7 @@ import type { RunResult } from "../lib/proc.ts"
 import { createHash } from "node:crypto"
 import { basename, dirname, join, resolve } from "node:path"
 import { writeFileAtomic } from "../../../../modules/kit/atomic-write.ts"
-import { isMarkdown, PREVIEW_RAW, renderApprovalPreview } from "../lib/board/approval-preview.ts"
+import { BODY_SKIPPED, isMarkdown, PREVIEW_RAW, renderApprovalPreview } from "../lib/board/approval-preview.ts"
 import { legacyHandoffRefusal } from "../lib/cleanup/legacy-handoff.ts"
 import { parseArgs } from "node:util"
 import { applyAdd, applyCancel, applyUsed, checkVerdict, formatLine, latest, stateReason, validateAdd } from "../core/approvals.ts"
@@ -327,7 +327,7 @@ async function run(argv: string[]): Promise<number> {
             if (!kept) throw new Error(`미리보기 파일을 읽지 못했다: ${input.preview.path}`)
             if (kept.sha256 !== input.preview.sha256) throw new Error("등록하는 동안 미리보기가 바뀌었다. 파일을 확인하고 다시 올린다")
             if (kept.path !== input.preview.path) err(`미리보기를 복사했다: ${kept.path}${kept.copied.length ? ` (본문 ${kept.copied.length}개 함께)` : ""}`)
-            for (const skipped of kept.skipped) err(`본문 후보를 복사하지 않았다(링크, 폴더, 한도 초과): ${skipped}`)
+            for (const skipped of kept.skipped) err(`${BODY_SKIPPED}(링크, 폴더, 한도 초과): ${skipped}`)
             if (kept.unrelated.length) err(unrelatedNotice(kept.unrelated, !!input.keepOpen))
             result.entry.preview = isMarkdown(kept.path) ? htmlPreview(kept, input.title, input.preview.path) : { path: kept.path, sha256: kept.sha256 }
           }

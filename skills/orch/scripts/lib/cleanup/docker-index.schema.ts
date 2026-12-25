@@ -8,7 +8,8 @@ import { isObject } from "../../core/json.ts"
 export const STORED = {
   path: "~/.config/orch/docker-created/<dispatch>.json",
   summary: "docker 래퍼가 그 dispatch 의 워크트리에서 만든 Docker 자원을 적어 정리가 회수할 근거로 쓴다.",
-  cleanup: "정리가 지웠거나 이미 없는 자원을 뺀다. 남길 자원이 없고 워크트리도 없으면 파일을 지운다. 삭제가 실패하거나 남은 컨테이너가 쓰는 자원은 남겨 다음 정리가 다시 본다.",
+  cleanup:
+    "정리가 지웠거나 이미 없는 자원과, 공용이거나 프로젝트를 몰라 일부러 남긴 볼륨을 뺀다. 남길 자원이 없고 워크트리도 없으면 파일을 지운다. 삭제가 실패하거나 남은 컨테이너가 쓰는 자원은 남겨 다음 정리가 다시 본다.",
 }
 
 // 같은 값은 한 번만 둔다

@@ -3,7 +3,7 @@
 //     그래서 머지 큐 뒤의 notify-conflicts 와 틱이 차례로 실행될 때 같은 (PR, PR HEAD, 충돌 파일) 을 두 번 보내지 않는다. 둘이 겹쳐 돌면
 //     둘 다 기록을 읽은 뒤 보내므로 두 번 보낼 수 있다(기록 파일에 잠금이 없다). 새 worker 는 띄우지 않는다.
 //     내 열린 PR 이 없으면 git fetch 없이 끝낸다. 열린 PR 을 읽지 못한 틱은 건너뛴다.
-//     1. lib/pr/conflicts.ts 의 findConflicts(base 는 origin/HEAD 가 가리키는 브랜치, 없으면 main). 실패하면 `WATCH-ERROR conflicts: …`
+//     1. lib/pr/conflicts.ts 의 findConflicts(base 는 origin/HEAD 가 가리키는 브랜치, 없으면 main). 실패하면 `WATCH-ERROR conflicts: …`. 조회 한도는 따로 나눈다(errors.ts 머리 주석의 「조회 한도」)
 //     2. 내 PR 만 남긴다. 상대 맥 설정이 있으면 이 맥이 맡은 PR 만 처리한다. 작성자를 정하지 못하면 `WATCH-ERROR conflicts: …` 를 쓴다
 //     3. 기록에 있는 (PR, PR HEAD, 충돌 파일) 은 넘어간다. 아니면 브랜치의 워크트리와 worker 행(lib/worker/workers.ts)을 찾아 resolveConflict 와
 //        concludeConflict 를 부른다. 워크트리나 dispatch 가 없으면 orphan 이다. worker-list 를 읽지 못하면 그 PR 은 기록하지 않고
@@ -24,13 +24,14 @@ import { loadConfig } from "../../lib/config.ts"
 import { contractSettings, onlyContracts } from "../../lib/pr/contract-merge.ts"
 import { cloudOpen } from "./ci.ts"
 import { relayOpenProblems, sendToRun } from "./cloud-notices.ts"
-import { apiTarget, isOwnPr, ownAuthors } from "../../lib/github/gh.ts"
+import { apiTarget, isOwnPr, readOwnAuthors } from "../../lib/github/gh.ts"
+import { rateLimited } from "../../lib/github/gh-rate-limit.ts"
 import { defaultBase } from "../../lib/git.ts"
 import { sendNotice } from "../../lib/coordinator/run-notice.ts"
 import { branchWorktree, worktreePaths } from "../../lib/worker/workers.ts"
 import type { StepContext, StepResult, StepState } from "./context.ts"
 import { unreadReason } from "../pr-ownership.ts"
-import { reporter } from "./errors.ts"
+import { reporter, reportReasons } from "./errors.ts"
 import { log, oneLine, ownerOf, primaryRun } from "./shared.ts"
 import { isObject } from "../../core/json.ts"
 import { readTold, toldErrors } from "../../lib/worker/told-notices.ts"
@@ -46,18 +47,22 @@ function toldConflicts(previous: Record<string, unknown>): Told {
   return Object.fromEntries(rows.filter((row): row is [string, Recorded] => isObject(row[1]) && row[1].kind === "record" && typeof row[1].value === "string"))
 }
 
-// 충돌 처리(머리 주석의 「충돌 처리」). 결과는 errors.conflicts 에 둘 이유다
-async function handleConflicts(ctx: StepContext, lookup: Lookup, base: string, found: Found, told: Told): Promise<string | null> {
+// 충돌 처리(머리 주석의 「충돌 처리」). 결과는 errors.conflicts 에 둘 이유들이다
+async function handleConflicts(ctx: StepContext, lookup: Lookup, base: string, found: Found, told: Told): Promise<string[]> {
   const { baseSha } = found
   const authors = new Map<string, string[]>()
   const mine: { pr: OpenPr; files: string[] }[] = []
   for (const item of found.found) {
     const host = apiTarget(item.pr.url)?.host
-    if (!host) return `#${item.pr.number} 의 PR URL 을 읽지 못했다: ${JSON.stringify(item.pr.url ?? null)}`
+    if (!host) return [`#${item.pr.number} 의 PR URL 을 읽지 못했다: ${JSON.stringify(item.pr.url ?? null)}`]
     if (!authors.has(host)) {
-      const own = ownAuthors(ctx.repo, host)
-      if (!own) return `내 PR 의 작성자를 정하지 못했다(${host} 의 gh api user 실패). config.json 의 pipeline.authors 로 준다`
-      authors.set(host, own)
+      const own = readOwnAuthors(ctx.repo, host)
+      if (!own.authors) {
+        // 원인은 조회 한도일 때만 붙인다. 늘 붙이면 요청 번호만 바뀐 같은 실패를 틱마다 다시 알린다
+        const cause = rateLimited(own.why) ? `: ${oneLine(own.why)}` : ""
+        return [`내 PR 의 작성자를 정하지 못했다(${host} 의 gh api user 실패). config.json 의 pipeline.authors 로 준다${cause}`]
+      }
+      authors.set(host, own.authors)
     }
     if (isOwnPr({ author: { login: item.pr.author?.login ?? "" } }, authors.get(host) ?? [])) mine.push(item)
   }
@@ -132,7 +137,7 @@ async function handleConflicts(ctx: StepContext, lookup: Lookup, base: string, f
     await concludeConflict(notified, fireCtx, pr, files, baseSha, outcome)
     delete told[key]
   }
-  return errors.size > 0 ? [...errors].join("; ") : null
+  return [...errors]
 }
 
 // 계약 머리 자동 합치기를 먼저 해 볼 충돌인지
@@ -141,13 +146,18 @@ function contractsFirst(repo: string, pr: OpenPr, files: string[]): boolean {
   return contracts !== null && onlyContracts(files, contracts)
 }
 
-// 이번 틱에 찾은 이 PR 의 충돌 파일. 모르거나 자동 합치기를 아직 해 보지 않았으면 null 이다
-function conflictFiles(repo: string, found: Found | null, pr: OwnPr): string[] | null {
+// 이번 틱에 찾은 이 PR 의 충돌 파일. 모르거나 자동 합치기를 아직 해 보지 않았으면 null 이다. unread 는 확인하지 못한 이유를 받는다
+function conflictFiles(repo: string, found: Found | null, pr: OwnPr, unread: (reason: string) => void): string[] | null {
   const same = (one: OpenPr) => one.number === pr.number && one.headRefOid === pr.head
   if (!found) return null
   if (found.clean.some(same)) return []
   const hit = found.found.find((one) => same(one.pr))
   if (!hit) return null
+  // 폴더를 둘로 나눠 옮긴 충돌은 git 이 파일을 알려 주지 않는다. 빈 목록은 충돌이 없다는 뜻이라 확인하지 못한 것으로 둔다
+  if (hit.files.length === 0) {
+    unread(`#${pr.number} 의 충돌을 확인하지 못했다: 충돌하지만 git 이 파일을 알려 주지 않았다`)
+    return null
+  }
   const tried = Object.hasOwn(loadNotified(notifiedFile(repo)), notifiedKey(pr.number, pr.head, hit.files))
   return tried || !contractsFirst(repo, hit.pr, hit.files) ? hit.files : null
 }
@@ -160,26 +170,27 @@ export async function settleConflicts(ctx: StepContext, state: StepState): Promi
   // 9. 충돌 처리. 내 열린 PR 이 없으면 git fetch 없이 끝낸다. 열린 PR 을 읽지 못한 틱은 건너뛰고 errors.conflicts 를 그대로 둔다
   const conflictBase = defaultBase(ctx.repo) ?? "main"
   let found: Found | null = null
-  let problem: string | null = null
+  const startedAt = Date.now()
+  const failed: string[] = []
   const told = toldConflicts(ctx.previous)
   try {
     if (prs.mine.length > 0) {
       const got = findConflicts(ctx.repo, conflictBase)
       if (got.ok) found = got
-      problem = got.ok ? await handleConflicts(ctx, lookup, conflictBase, got, told) : oneLine(got.error)
+      failed.push(...(got.ok ? await handleConflicts(ctx, lookup, conflictBase, got, told) : [oneLine(got.error)]))
     }
   } catch (e) {
-    problem = oneLine(e)
+    failed.push(oneLine(e))
   }
-  const failed: string[] = []
   if (cloudOpen(ctx.repo).size > 0) {
     try {
-      const facts = { conflict: (pr: OwnPr) => conflictFiles(ctx.repo, found, pr), threads: (pr: OwnPr) => state.threads.get(pr.number) ?? null, unread: (reason: string) => void failed.push(reason) }
+      const unread = (reason: string) => void failed.push(reason)
+      const facts = { conflict: (pr: OwnPr) => conflictFiles(ctx.repo, found, pr, unread), threads: (pr: OwnPr) => state.threads.get(pr.number) ?? null, unread }
       failed.push(...relayOpenProblems(ctx, prs.mine, facts, sendToRun(ctx.repo)))
     } catch (e) {
       failed.push(oneLine(e))
     }
   }
-  report("conflicts", [...(problem ? [problem] : []), ...failed].join("; ") || null)
+  reportReasons(report, "conflicts", failed, startedAt)
   return { errors: { ...errors, ...toldErrors(ctx.previous, "conflicts", told) }, conflictBase, found }
 }

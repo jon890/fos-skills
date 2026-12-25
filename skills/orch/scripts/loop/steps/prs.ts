@@ -7,7 +7,7 @@ import { apiTarget, isOwnPr, readOwnAuthors } from "../../lib/github/gh.ts"
 import { rateLimited } from "../../lib/github/gh-rate-limit.ts"
 import { github, jsonResult } from "../../lib/github/port.ts"
 import type { StepContext, StepResult, StepState } from "./context.ts"
-import { reporter } from "./errors.ts"
+import { clearLimits, reporter } from "./errors.ts"
 import { oneLine } from "./shared.ts"
 import type { OtherPr, OwnPr, Prs } from "./shared.ts"
 
@@ -93,5 +93,7 @@ export async function readOpenPrs(ctx: StepContext, _state: StepState): Promise<
   // 실패는 gh 호출 하나에서 오므로 한도와 다른 실패가 섞이지 않는다
   if (rateLimited(why)) report("prs", null, { limited: { why, startedAt } })
   else report("prs", error, { detail: cause })
+  // 열린 PR 을 읽지 못하면 이 단계들은 이번 틱에 돌지 않는다
+  if (!prs.ok) Object.assign(errors, clearLimits(ctx, ["ci", "conflicts", "external-prs"]))
   return { errors, prs }
 }

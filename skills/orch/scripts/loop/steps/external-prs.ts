@@ -11,7 +11,7 @@
 //        EXTERNAL-PR-REPLY(pr 그 PR, text `#<PR>(<작성자>) 외부 PR 에 작성자 답글 <N>개가 달렸다. <마지막 답글 URL>`)를 보낸다.
 //        답글은 PR 댓글(issues/<PR>/comments)과 리뷰 줄 댓글(pulls/<PR>/comments) 가운데 작성자가 PR 작성자인 것이다.
 //     알리지 못하면 그 항목을 기록에 반영하지 않아 다음 틱이 다시 알린다. 답글을 읽지 못하면 updatedAt 을 그대로 두어 다음 틱이 다시 읽는다.
-//     오류 이유는 `; ` 로 이어 errors 의 external-prs 에 둔다.
+//     오류 이유는 `; ` 로 이어 errors 의 external-prs 에 둔다. GitHub 조회 한도는 따로 나눈다(errors.ts 머리 주석의 「조회 한도」).
 
 import { apiTarget, isBotLogin } from "../../lib/github/gh.ts"
 import { github } from "../../lib/github/port.ts"
@@ -20,7 +20,7 @@ import { stateFile, type StateFile } from "../../lib/state-layout.ts"
 import { sendNotice } from "../../lib/coordinator/run-notice.ts"
 import type { StepContext, StepResult, StepState } from "./context.ts"
 import { ownedPrs } from "../pr-ownership.ts"
-import { reporter } from "./errors.ts"
+import { reporter, reportReasons } from "./errors.ts"
 import { parseWatchState, type WatchState } from "./external-prs.schema.ts"
 import { log, oneLine } from "./shared.ts"
 import type { OtherPr } from "./shared.ts"
@@ -114,6 +114,7 @@ export async function watchExternalPrs(ctx: StepContext, state: StepState): Prom
   const { report, errors } = reporter(ctx)
   const { prs } = state
   if (!prs.ok || ctx.watchAuthors.length === 0) return { errors }
+  const startedAt = Date.now()
   const file = stateFile(ctx.repo, "external-prs.json")
   const record = readWatchState(file)
   const { owned, unread, errors: found } = ownedPrs(watchedPrs(prs.others ?? [], ctx.watchAuthors), ctx.skipPeerPr)
@@ -144,6 +145,6 @@ export async function watchExternalPrs(ctx: StepContext, state: StepState): Prom
       found.push(`external-prs.json 을 쓰지 못했다: ${oneLine(e)}`)
     }
   }
-  report("external-prs", found.length > 0 ? found.join("; ") : null)
+  reportReasons(report, "external-prs", found, startedAt)
   return { errors }
 }

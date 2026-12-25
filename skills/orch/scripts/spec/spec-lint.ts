@@ -45,6 +45,7 @@
 //                 클라우드에서 도는 작업의 지시서(lib/cloud/records.ts)도 띄운 지시서로 본다. 워크트리가 없어 push 하지 않은 변경은 볼 수 없다.
 //                 PR 이 열렸으면 PR 이 고친 파일을 읽어 맥 worker 와 같은 규칙으로 막는다. 받아 둔 origin/<작업 브랜치> 가 PR 의 head 와 같으면 git 비교로,
 //                 다르면 PR 의 파일 목록으로 읽는다. PR 이 없거나, 읽지 못했거나, 고친 파일이 0개면 선언이 겹치는 것만으로 막는다.
+//                 GitHub 에서 MERGED 로 확인된 PR 의 작업은 기록이 끝나기 전이라도 비교하지 않는다. 상태를 읽지 못했거나 머지되지 않고 닫혔으면 비교한다.
 //                 그 작업과 같은 브랜치를 이어받는 지시서와는 비교하지 않는다.
 //                 변경 조각 폴더(`*/changes`, 끝의 `/`, `/*`, `/**`)와 오버레이의 `추가 전용 폴더` 는 겹침으로 보지 않는다. 조각은 PR 마다 다른 파일이다.
 //                 같은 조각 파일 경로를 두 지시서가 적으면 지금처럼 겹침이다. 고친 파일 대조에서도 조각 파일은 담당에 그 경로를 적었을 때만 본다
@@ -1383,7 +1384,7 @@ function cloudSpecs(root: string, specs: string[], errors: Draft[]): Map<string,
   }
 }
 
-type CloudHead = { url?: unknown; headRefOid?: unknown }
+type CloudHead = { url?: unknown; headRefOid?: unknown; state?: unknown }
 
 // 클라우드 작업들의 PR 주소와 HEAD. 열린 PR 목록을 처음 물을 때 한 번 읽어 나눠 쓰고, 목록에 없는 번호만 하나씩 읽는다. 읽지 못하면 null 이다.
 // 옛 HEAD 로 겹침을 놓치지 않게 공유 캐시는 쓰지 않는다. 틱 안에서는 그 틱에 받은 목록을 쓴다(lib/github/gh-open-prs.ts)
@@ -1403,19 +1404,20 @@ function cloudHeads(root: string): (number: number) => CloudHead | null {
     open ??= readOpen()
     const known = open.get(number)
     if (known) return known
-    const viewed = github().pulls.view(number, "url,headRefOid", { cwd: root })
+    const viewed = github().pulls.view(number, "url,headRefOid,state", { cwd: root })
     return viewed.ok ? viewed.value : null
   }
 }
 
 // PR 이 열린 클라우드 작업이 그 작업의 base 와 다르게 고친 파일. 받아 둔 원격 브랜치가 PR 의 head 와 같을 때만 git 비교를 믿고, 다르면 PR 의 파일 목록을 읽는다.
 // 전체를 알 수 없으면 null 이라 부르는 쪽이 선언한 경로로 막는다. PR 이 없으면 원격 브랜치가 일부이거나 옛 작업의 것일 수 있고,
-// PR 의 파일이 0개면 아직 고치기 전일 수 있다
-function cloudChanges(root: string, cloud: Cloud, defaultBranch: string, headOf: ReturnType<typeof cloudHeads>): string[] | null {
+// PR 의 파일이 0개면 아직 고치기 전일 수 있다. 머지된 것으로 확인됐으면 "merged" 다
+function cloudChanges(root: string, cloud: Cloud, defaultBranch: string, headOf: ReturnType<typeof cloudHeads>): string[] | "merged" | null {
   if (cloud.pr === null) return null
   try {
     const head = headOf(cloud.pr)
     if (!head) return null
+    if (head.state === "MERGED") return "merged"
     const { url, headRefOid } = head
     const branch = `refs/remotes/origin/${cloud.branch}`
     const fetched = git(root, ["rev-parse", "--verify", "--quiet", `${branch}^{commit}`])
@@ -1457,6 +1459,14 @@ function lint(
   // 같은 지시서를 두 번 넘기면 한 번만 본다. 자기 자신과 겹친다고 하지 않게 한다
   const targets = new Set(specs.map(realPath))
   const clouds = cloudSpecs(repo.root, specs, errors)
+  const headOf = cloudHeads(repo.root)
+  const cloudFiles = new Map<string, string[] | null>()
+  for (const [key, cloud] of clouds) {
+    const files = cloudChanges(repo.root, cloud, defaultBranch, headOf)
+    // 기록은 머지한 다음 틱에야 끝난다. 그 전에 머지된 작업의 지시서로 새 지시서를 막지 않는다
+    if (files === "merged") clouds.delete(key)
+    else cloudFiles.set(key, files)
+  }
   const launched = new Set([...active, ...clouds.keys()].map(realPath))
   const parsed = [...new Map([...specs, ...active, ...clouds.keys()].map((s) => [realPath(s), s])).values()].map((s) => readSpec(repo.root, s))
   let required: boolean | undefined
@@ -1464,12 +1474,11 @@ function lint(
 
   // 새로 띄우는 지시서가 아닌, 이미 띄운 지시서만 고친 파일을 읽는다
   const running = (spec: Spec) => launched.has(spec.key) && !targets.has(spec.key) && !clouds.has(spec.key) && !readsPr(spec)
-  const changes = new Map(
-    parsed.filter(running).map((spec) => [spec.key, launchedChanges(repo.root, spec.path, spec.document.format === "frontmatter" ? spec.document.meta.pr_base : undefined, defaultBranch)]),
-  )
+  const changes = new Map([
+    ...cloudFiles,
+    ...parsed.filter(running).map((spec) => [spec.key, launchedChanges(repo.root, spec.path, spec.document.format === "frontmatter" ? spec.document.meta.pr_base : undefined, defaultBranch)] as const),
+  ])
 
-  const headOf = cloudHeads(repo.root)
-  for (const [key, cloud] of clouds) changes.set(key, cloudChanges(repo.root, cloud, defaultBranch, headOf))
   // 클라우드 작업의 브랜치를 맥에서 이어받는 지시서는 같은 파일을 고치는 것이 정상이다
   const continues = (spec: Spec, cloud: Cloud | undefined) => cloud !== undefined && !clouds.has(spec.key) && branchesOf(spec.text).includes(cloud.branch)
 
