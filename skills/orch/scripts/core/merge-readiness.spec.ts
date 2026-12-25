@@ -217,6 +217,7 @@ test("migrationsOutOfOrder 면 base 최고보다 낮은 번호는 통과하고, 
       snap({
         files: { ok: true, value: [path], head: HEAD },
         baseMigrations: { ok: true, value: ["db/migration/V1__a.sql", "src/java/V3__b.java", "db/migration/V9__c.sql"] },
+        vacatedPaths: { ok: true, value: [] },
       }),
       full,
       p,

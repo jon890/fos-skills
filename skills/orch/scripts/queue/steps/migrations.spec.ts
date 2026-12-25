@@ -26,7 +26,7 @@ function setup(t: TestContext) {
   }
   delete env.ORCH_DIR
   delete env.GH
-  const pr = (file: string) => ({
+  const pr = (file: string, row: object = { status: "added" }) => ({
     state: "OPEN",
     headRefOid: "abc",
     headRefName: "feat",
@@ -35,7 +35,7 @@ function setup(t: TestContext) {
     isCrossRepository: false,
     mergeable: "MERGEABLE",
     statusCheckRollup: [{ name: "Tests", status: "COMPLETED", conclusion: "SUCCESS" }],
-    files: [{ path: file, changeType: "ADDED" }],
+    files: [{ path: file, changeType: "ADDED", ...row }],
   })
   const args = ["--repo", dir, "--threads-cmd", "echo 0"]
   const bins: Bins = { git: FAKE_GIT, bash: shell() }
@@ -84,6 +84,55 @@ test("base 최고가 아닌 파일과 같은 번호는 머지 전 검사와 큐�
     assert.match(result.stdout, /app V7\.0: base 의 V7 과 같은 번호.*orch queue reserve .*--again/)
   }
   assert.deepEqual(c.merged(), [])
+})
+
+test("이미 머지된 마이그레이션의 폴더나 이름만 바꾼 PR 은 자기 옛 파일과 겹친다고 막지 않는다", async (t) => {
+  for (const [file, row] of [
+    ["app/sub/V5__a.sql", { changeType: "RENAMED", status: "renamed", previous: "app/V5__a.sql" }],
+    ["app/V5__b.sql", { changeType: "RENAMED", status: "renamed", previous: "app/V5__a.sql" }],
+    ["app/V5__a.sql", { status: "added" }],
+  ] as const) {
+    const c = setup(t)
+    c.write({ 1: c.pr(file, row), _tree_paths: ["app/V5__a.sql", "app/V9__b.sql"] })
+    const gate = await c.gate("1")
+    assert.equal(gate.code, 0, gate.stdout + gate.stderr)
+    const queue = await c.queue("1")
+    assert.equal(queue.code, 0, queue.stdout + queue.stderr)
+    assert.deepEqual(c.merged(), ["pulls.merge 1"])
+  }
+})
+
+test("옮긴 파일의 새 번호가 다른 base 파일과 같거나, 옛 파일을 남긴 복사면 막는다", async (t) => {
+  for (const [file, row] of [
+    ["app/V9__a.sql", { changeType: "RENAMED", status: "renamed", previous: "app/V5__a.sql" }],
+    ["app/V5__b.sql", { changeType: "COPIED", status: "copied", previous: "app/V5__a.sql" }],
+  ] as const) {
+    const c = setup(t)
+    c.write({ 1: c.pr(file, row), _tree_paths: ["app/V5__a.sql", "app/V9__b.sql"] })
+    const gate = await c.gate("1")
+    assert.equal(gate.code, 1, gate.stdout + gate.stderr)
+    assert.match(gate.stdout, /과 같은 번호.*orch queue reserve .*--again/)
+  }
+})
+
+test("옮기기 전 경로를 읽지 못하면 막되 새 번호를 받으라고 하지 않는다", async (t) => {
+  const c = setup(t)
+  c.write({ 1: c.pr("app/V5__b.sql", { changeType: "RENAMED", status: "renamed" }), _tree_paths: ["app/V5__a.sql", "app/V9__b.sql"] })
+  for (const result of [await c.gate("1"), await c.queue("1")]) {
+    assert.notEqual(result.code, 0)
+    assert.match(result.stdout, /이미 머지된 마이그레이션을 옮긴 것인지 먼저 확인한다/)
+    assert.doesNotMatch(result.stdout, /--again/)
+  }
+  assert.deepEqual(c.merged(), [])
+})
+
+test("한 PR 이 SQL 과 Java 에 같은 번호를 더하면 막는다", async (t) => {
+  const c = setup(t)
+  const pr = c.pr("app/V6__x.sql")
+  c.write({ 1: { ...pr, files: [...pr.files, { path: "java/V6__X.java", changeType: "ADDED", status: "added" }] }, _tree_paths: ["app/V9__b.sql"] })
+  const gate = await c.gate("1")
+  assert.equal(gate.code, 1, gate.stdout + gate.stderr)
+  assert.match(gate.stdout, /app V6: 이 PR 의 다른 파일\(app\/V6__x\.sql\)과 같은 번호/)
 })
 
 test("머지 전 명령이 도는 동안 base 에 같은 번호가 들어오면 머지 직전에 막고, 다른 번호면 머지한다", async (t) => {

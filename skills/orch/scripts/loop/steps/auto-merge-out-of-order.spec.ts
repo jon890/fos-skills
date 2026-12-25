@@ -19,10 +19,18 @@ import type { RunResult } from "../../lib/proc.ts"
 const HEAD = "a".repeat(40)
 const result = (code = 0, stdout = ""): RunResult => ({ code, stdout, stderr: "", timedOut: false })
 
-type Opts = { prs: Record<number, string>; notReady?: number; reserved?: { branch: string; label: string }; outOfOrder?: boolean }
+// moved 는 PR 마다 REST 파일 목록의 행이다. 없으면 prs 의 파일을 더한 행이고, null 이면 그 조회가 실패한다
+type Opts = {
+  prs: Record<number, string>
+  moved?: { status: string; previous_filename?: string } | null
+  extra?: string
+  notReady?: number
+  reserved?: { branch: string; label: string }
+  outOfOrder?: boolean
+}
 
 // base 에 V2 와 V9 가 있는 저장소에서 한 틱을 돈다. prs 는 PR 번호마다 더한 파일, notReady 는 CI 가 도는 PR 이다.
-// 건 큐의 PR 인자와 --chain, 알림을 돌려준다
+// extra 는 PR 마다 함께 더한 파일이다. 건 큐의 PR 인자와 --chain, 알림을 돌려준다
 async function tick(t: TestContext, opts: Opts) {
   const tmp = realpathSync(tempDir("auto-merge-out-of-order-", t))
   const repo = join(tmp, "repo")
@@ -45,7 +53,7 @@ async function tick(t: TestContext, opts: Opts) {
     const row = { module: "api", version: [Number(label.slice(1))], label, branch, name: "x", path: `db/api/${label}__x.sql`, at: "2026-01-01T00:00:00Z" }
     write(join(repo, ".orch", "state", "migration-reservations.json"), JSON.stringify({ reservations: [row] }))
   }
-  const files = (n: number) => [{ path: opts.prs[n], changeType: "ADDED", additions: 1, deletions: 0 }]
+  const files = (n: number) => [opts.prs[n], ...(opts.extra ? [opts.extra] : [])].map((path) => ({ path, changeType: "ADDED", additions: 1, deletions: 0 }))
   const rows = numbers.map((n) => ({
     number: n,
     author: { login: "me" },
@@ -86,7 +94,9 @@ async function tick(t: TestContext, opts: Opts) {
       requiredChecks: { main: ["test"] },
       prs: Object.fromEntries(rows.map((row) => [row.number, { reviews: [], comments: [], files: files(row.number), headRefOid: HEAD, statusCheckRollup: row.statusCheckRollup }])),
       threads: Object.fromEntries(numbers.map((n) => [n, "0"])),
+      files: Object.fromEntries(numbers.map((n) => [n, [{ filename: opts.prs[n], ...(opts.moved ?? { status: "added" }) }]])),
     },
+    ...(opts.moved === null ? { failures: { "pulls.files": [{ kind: "exit", stderr: "HTTP 502" }] as const } } : {}),
     lists: [
       { query: { base: "main" }, rows: [] },
       {
@@ -162,4 +172,25 @@ test("base 최고가 아닌 파일, 다른 예약, 다른 열린 PR 과 같은 �
   assert.deepEqual([reserved.merged, reserved.clashes], [[], [[1, "api V5: feat-x 의 예약과 같은 번호"]]], reserved.output)
   const open = await tick(t, { prs: { 1: "db/api/V5__x.sql", 2: "db/api/V5__y.sql" }, notReady: 2 })
   assert.deepEqual([open.merged, open.clashes], [[], [[1, "api V5: #2 과 같은 번호"]]], open.output)
+})
+
+test("이미 머지된 마이그레이션을 옮기기만 한 PR 은 건다", async (t) => {
+  for (const [file, moved] of [
+    ["db/api/sub/V2__a.sql", { status: "renamed", previous_filename: "db/api/V2__a.sql" }],
+    ["db/api/V2__a.sql", { status: "added" }],
+  ] as const) {
+    const got = await tick(t, { prs: { 1: file }, moved })
+    assert.deepEqual([got.merged, got.clashes], [["1"], []], got.output)
+  }
+})
+
+test("옮기기 전 경로를 읽지 못하면 걸지 않고, 번호를 다시 받으라는 MIGRATION-CLASH 대신 조회 오류를 낸다", async (t) => {
+  const got = await tick(t, { prs: { 1: "db/api/V2__b.sql" }, moved: null })
+  assert.deepEqual([got.merged, got.clashes], [[], []], got.output)
+  assert.match(got.output, /#1 .*이미 머지된 마이그레이션을 옮긴 것인지 먼저 확인한다/)
+})
+
+test("한 PR 이 SQL 과 Java 에 같은 번호를 더하면 걸지 않는다", async (t) => {
+  const got = await tick(t, { prs: { 1: "db/api/V6__x.sql" }, extra: "java/V6__X.java" })
+  assert.deepEqual([got.merged, got.clashes], [[], [[1, "api V6: 이 PR 의 다른 파일(db/api/V6__x.sql)과 같은 번호"]]], got.output)
 })

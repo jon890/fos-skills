@@ -9,7 +9,7 @@
 // 조회 실패(ok: false)는 그 값을 쓰는 조건 가운데 출력 순서가 가장 앞인 조건 자리에 lookup 이유 하나로 낸다.
 
 import { underPublic } from "./knowledge-public.ts"
-import { judgeMigrations, judgeReview, migrationsOf, reviewSkipText, skipsReview } from "./auto-merge.ts"
+import { judgeMigrations, judgeReview, migrationsOf, needsVacated, remainingBase, reviewSkipText, skipsReview } from "./auto-merge.ts"
 import type { PrAuthor, ReviewConfig, ReviewNote } from "./auto-merge.ts"
 import type { BoardItem } from "./board-details.ts"
 import { prNumbers } from "./board-details.ts"
@@ -86,6 +86,8 @@ export type Facts = {
   files: string[]
   // base 의 마이그레이션 폴더 파일 경로
   baseMigrations: string[]
+  // 이 PR 이 지우거나 옮겨 base 에서 없어지는 경로. migrations.out_of_order 가 true 이고 같은 번호의 다른 파일이 base 에 있을 때만 읽는다
+  vacatedPaths: string[]
   // 본문, 댓글, 리뷰에서 찾은 비공개 낱말의 위치 글과 읽지 못한 곳
   privateWords: { findings: string | null; failed: string[] }
   // PR 이 base 에 새로 더하는 계획 폴더
@@ -676,14 +678,22 @@ export const CONDITIONS: readonly Condition[] = [
     evaluate: 10,
     output: 7,
     active: (ctx) => Object.keys(ctx.policy.migrationDirs).length > 0,
-    needs: (ctx) => chain(ctx, ["files"], () => (migrationsOf(value(ctx, "files") ?? [], ctx.policy.migrationDirs).length > 0 ? ["baseMigrations"] : [])),
+    needs: (ctx) =>
+      chain(ctx, ["files"], () => {
+        const dirs = ctx.policy.migrationDirs
+        const mine = migrationsOf(value(ctx, "files") ?? [], dirs)
+        if (mine.length === 0) return []
+        return chain(ctx, ["baseMigrations"], () => (ctx.policy.migrationsOutOfOrder && needsVacated(mine, migrationsOf(value(ctx, "baseMigrations") ?? [], dirs)) ? ["vacatedPaths"] : []))
+      }),
     judge(ctx) {
       const dirs = ctx.policy.migrationDirs
       const mine = migrationsOf(value(ctx, "files") ?? [], dirs)
       if (mine.length === 0) return {}
-      const base = migrationsOf(value(ctx, "baseMigrations") ?? [], dirs)
+      const outOfOrder = ctx.policy.migrationsOutOfOrder === true
+      const listed = migrationsOf(value(ctx, "baseMigrations") ?? [], dirs)
+      const base = outOfOrder ? remainingBase(mine, listed, value(ctx, "vacatedPaths") ?? []) : listed
       return {
-        reasons: judgeMigrations(ctx.pr.number, mine, base, [], [], ctx.policy.migrationsOutOfOrder === true).clashes.map((clash) =>
+        reasons: judgeMigrations(ctx.pr.number, mine, base, [], [], outOfOrder).clashes.map((clash) =>
           reason(this, "migration", `${clash.module} ${clash.label}: ${clash.reason}. 기존 예약 인자로 orch queue reserve ... --again --rename 을 실행해 새 번호를 받고 파일 이름을 바꾼다`),
         ),
       }

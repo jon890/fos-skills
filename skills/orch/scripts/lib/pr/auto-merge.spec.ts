@@ -216,6 +216,12 @@ describe("judgeMigrations", () => {
       assert.deepEqual(judgeMigrations(30, [mig("api", "V2.1"), mig("web", "V2")], base, [], [], true).clashes, [])
     })
 
+    test("한 PR 안에서 같은 번호를 두 파일이 쓰면 clash 다. 꺼진 저장소는 그대로 둔다", () => {
+      const mine = [mig("api", "V6"), { ...mig("api", "V6.0"), path: "java/V6.0__X.java" }, mig("web", "V6")]
+      assert.deepEqual(judgeMigrations(30, mine, base, [], [], true).clashes, [{ module: "api", label: "V6.0", reason: `이 PR 의 다른 파일(${mine[0].path})과 같은 번호` }])
+      assert.deepEqual(judgeMigrations(30, mine, [], [], [], false).clashes, [])
+    })
+
     test("다른 열린 PR 이나 예약과 같은 번호는 clash 이고, 더 낮은 번호는 기다리지 않는다", () => {
       const others = [{ pr: 31, migrations: [mig("api", "V20"), mig("api", "V13")] }]
       const reserved = [{ branch: "feat/x", migrations: [mig("api", "V21"), mig("api", "V14")] }]

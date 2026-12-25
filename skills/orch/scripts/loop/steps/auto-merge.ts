@@ -91,7 +91,8 @@
 //        옛 since 로 바로 알리지 않게 한다. migrations.before 에 그 모듈의 명령이 없으면(beforeCommand)
 //        `#<PR> 의 모듈 <모듈> 에 migrations.before 규칙이 없다` 로 걸지 않는다.
 //        migrations.out_of_order 가 true 면 base 와 같은 번호, 다른 PR 이나 예약과 같은 번호만 clash 이고 lower 가 없어 기다리지 않는다.
-//        5 도 번호로 순서를 바꾸거나 묶지 않는다
+//        이 PR 이 지우거나 옮긴 base 파일은 비교에서 뺀다. 같은 번호가 base 에 있을 때만 pulls files 로 그 경로를 읽고,
+//        읽지 못하면 MIGRATION-CLASH 대신 오류 이유로 내고 그 PR 을 걸지 않는다. 5 도 번호로 순서를 바꾸거나 묶지 않는다
 //     5. 순서: queueOrder 로 정하고 첫 PR 의 Run 의 PR 만 남긴다. 빠진 PR 이 lower 인 PR 도 빼고, 남는 집합이 바뀌지 않을 때까지
 //        queueOrder 부터 되풀이한다. 되풀이로 빠진 PR 은 blocked 에 두지 않고 다음 틱에 다시 본다. 묶음은 남은 PR 로 줄이고 둘 미만이면 뺀다
 //     6. 띄우기: 직전에 2 의 프로세스 목록을 한 번 더 읽어, 도는 큐가 있으면 띄우지 않고 2 와 같은 AUTO-MERGE-HELD 줄을 쓴다. 판정하는 사이 코디네이터가 큐를 걸었을 수 있다.
@@ -118,7 +119,7 @@ import { fileURLToPath } from "node:url"
 import { currentChecks } from "../../core/checks.ts"
 import { isObject } from "../../core/json.ts"
 import type { Fact, Facts } from "../../core/merge-readiness.ts"
-import { beforeCommand, judgeMigrations, migrationOf, migrationsOf, queueOrder, reservedFor, sweepArgs, watchedDirs } from "../../lib/pr/auto-merge.ts"
+import { beforeCommand, judgeMigrations, migrationOf, migrationsOf, needsVacated, queueOrder, remainingBase, reservedFor, sweepArgs, VACATED_UNREAD, watchedDirs } from "../../lib/pr/auto-merge.ts"
 import type { Migration, MigrationJudgement, OpenMigrations, ReservedMigrations } from "../../lib/pr/auto-merge.ts"
 import type { BoardItem } from "../../lib/board/board.ts"
 import { orchWord, scriptPath } from "../../lib/commands.ts"
@@ -132,7 +133,7 @@ import type { VerificationHolds } from "../../lib/verification/verification-hold
 import type { HookUpdateLimits } from "../../lib/queue/hook-update-limit.schema.ts"
 import { git } from "../../lib/git.ts"
 import { unquoteGit } from "../../cleanup/steps/shared.ts"
-import { baseRefspec, checkReadiness, defaultThreadsCmd, readReadinessBoard, retryRefLock } from "../../lib/pr/merge-readiness.ts"
+import { baseRefspec, checkReadiness, defaultThreadsCmd, readReadinessBoard, readVacatedPaths, retryRefLock } from "../../lib/pr/merge-readiness.ts"
 import type { PrTarget } from "../../lib/pr/merge-readiness.ts"
 import { specTargets } from "../../lib/pr/spec-targets.ts"
 import { makeParent } from "../../lib/paths.ts"
@@ -294,6 +295,10 @@ function viewedHead(data: Record<string, unknown>): string {
   return typeof data.headRefOid === "string" ? data.headRefOid : ""
 }
 
+function prTarget(repo: string, pr: OwnPr): PrTarget {
+  return { repo, number: pr.number, head: pr.head, base: pr.base, branch: pr.branch, host: pr.host, slug: pr.slug, draft: pr.draft }
+}
+
 // 판정(머리 주석의 「자동 머지」 3). 조건과 순서는 core/merge-readiness.ts 의 조건 표가 소유하고, 여기서는 틱이 읽은 값과 루프의 읽기 함수를 넘긴다.
 // wait 은 AUTO-MERGE-WAIT 의 이유, error 는 오류 이유다. missing 은 봇 영수증도 리뷰 체크 성공도 없어 멈췄다는 뜻이다. AUTO-MERGE-NO-REVIEW 를 낸다
 async function judgeTarget(
@@ -345,7 +350,7 @@ async function judgeTarget(
     const got = viewed()
     return got.ok ? { ok: true, value: got.data.statusCheckRollup, head: viewedHead(got.data) } : failed(got.error)
   }
-  const target: PrTarget = { repo: ctx.repo, number: pr.number, head: pr.head, base: pr.base, branch: pr.branch, host: pr.host, slug: pr.slug, draft: pr.draft }
+  const target = prTarget(ctx.repo, pr)
   // 머지 큐가 독립 검증이나 로컬 변경 때문에 뺀 HEAD 는 다시 건다. 아직 막으면 그 조건이 attempted 보다 먼저 걸린다
   const tried = state.tried[`${pr.number}@${pr.head}`]
   const attempted = tried !== undefined && !releasedForRetry(holds, pr.number, pr.head, Date.parse(tried), Date.now())
@@ -646,7 +651,17 @@ async function autoMergeStep(
     } else {
       for (const c of migrating) {
         const reserved = reservedFor(c.pr.branch, read.reserved, read.openByBranch)
-        judgements.set(c.pr.number, judgeMigrations(c.pr.number, c.migrations, read.baseFiles.get(c.pr.base) ?? [], read.others.get(c.pr.base) ?? [], reserved, ctx.autoMerge.outOfOrder))
+        let base = read.baseFiles.get(c.pr.base) ?? []
+        if (ctx.autoMerge.outOfOrder) {
+          const vacated = needsVacated(c.migrations, base) ? readVacatedPaths(prTarget(ctx.repo, c.pr)) : []
+          if (vacated === null) {
+            errors.add(`#${c.pr.number} ${VACATED_UNREAD}`)
+            candidates = candidates.filter((other) => other !== c)
+            continue
+          }
+          base = remainingBase(c.migrations, base, vacated)
+        }
+        judgements.set(c.pr.number, judgeMigrations(c.pr.number, c.migrations, base, read.others.get(c.pr.base) ?? [], reserved, ctx.autoMerge.outOfOrder))
       }
     }
   }

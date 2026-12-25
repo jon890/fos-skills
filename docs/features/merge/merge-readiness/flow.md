@@ -148,6 +148,7 @@ PR 브랜치를 연 워크트리에 PR 에 없는 커밋이나 커밋하지 않�
 | 지시서 폴더나 파일 | 그 지시서로 찾을 PR | 없음 |
 | 필수 체크 규칙 | 그 base 의 PR | `WATCH-ERROR ci` |
 | PR 의 리뷰, 스레드, 파일 | 그 PR | `WATCH-ERROR auto-merge` |
+| PR 이 지우거나 옮긴 마이그레이션(`migrations.out_of_order` 가 `true` 이고 base 에 같은 번호가 있을 때) | 그 PR | `WATCH-ERROR auto-merge` |
 | 열린 PR 의 마이그레이션 목록, 예약 파일 | 마이그레이션이 든 PR | `WATCH-ERROR auto-merge` |
 
 - 예약 파일에 형식이 틀린 항목이 있어도 마이그레이션이 든 PR 을 걸지 않는다. `orch queue reserve prune` 이 그 항목을 뺀다.

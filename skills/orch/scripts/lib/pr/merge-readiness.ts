@@ -11,7 +11,7 @@ import { join } from "node:path"
 import { checkPublicMerge, mergeProblem } from "../records/knowledge-public-merge.ts"
 import { PUBLIC_DIR } from "../../core/knowledge-public.ts"
 import { readKeys } from "../../core/config-zone.ts"
-import { autoMergeConfig, DEFAULT_REVIEW_MAX_ROUNDS, watchedDirs } from "../../core/auto-merge.ts"
+import { autoMergeConfig, DEFAULT_REVIEW_MAX_ROUNDS, VACATED_UNREAD, watchedDirs } from "../../core/auto-merge.ts"
 import { actionsIds, checkName, currentChecks, FAILED_CONCLUSIONS, FAILED_STATES, hasCancelled, headCheckRows, rollupMissesCompletedRun, rulesRequire } from "../../core/checks.ts"
 import type { RequiredRule } from "../../core/config-keys.ts"
 import { cleanLog } from "../../core/ci-log.ts"
@@ -116,6 +116,7 @@ export const READ_ORDER: readonly FactName[] = [
   "files",
   "publicMerge",
   "baseMigrations",
+  "vacatedPaths",
   "privateWords",
   "boardItems",
   "issueLink",
@@ -139,7 +140,7 @@ const git = (c: ReadContext, ...args: string[]): RunResult => {
   const env = sshEnv(c)
   return retryRefLock(() => run(["git", ...args], { cwd: c.target.repo, timeoutMs: NO_LIMIT_MS, env }))
 }
-const sshEnv = (c: ReadContext) => (c.read.gitCaller === undefined ? undefined : callerGitSshEnv(c.target.repo, c.read.gitCaller))
+const sshEnv = (c: FilesContext) => (c.read.gitCaller === undefined ? undefined : callerGitSshEnv(c.target.repo, c.read.gitCaller))
 const gitError = (done: RunResult) => oneLine(done.stderr) || `종료 코드 ${done.code}`
 
 // 단일 브랜치 clone 이어도 origin/<base> 가 갱신되도록 대상 ref 를 적는다. 이름만 적으면 git 은 같은 이름의 태그를 먼저 받는다
@@ -446,7 +447,9 @@ async function field(c: ReadContext, jsonField: string, jq: string): Promise<str
   }
 }
 
-function changedFiles(c: ReadContext): PrFile[] | null {
+type FilesContext = Pick<ReadContext, "target" | "read" | "files" | "filesCapped">
+
+function changedFiles(c: FilesContext): PrFile[] | null {
   if (c.files !== undefined) return c.files
   const apiFiles = apiChangedFiles(c)
   if (apiFiles === null) return (c.files = null)
@@ -460,7 +463,7 @@ function changedFiles(c: ReadContext): PrFile[] | null {
   return (c.files = full)
 }
 
-function apiChangedFiles(c: ReadContext): PrFile[] | null {
+function apiChangedFiles(c: FilesContext): PrFile[] | null {
   const done = github().pulls.files(repoRef(c.target), c.target.number, "lines")
   if (!done.ok) return null
   {
@@ -482,9 +485,20 @@ function apiChangedFiles(c: ReadContext): PrFile[] | null {
 // PR head 를 받은 뒤 origin/<base>...<head> 의 전체 목록. 명령이 실패하거나 상한보다 짧으면 null.
 // 짧은 diff 는 ref 가 달라 변경이 빠진 것이다. 그 목록으로 통과시키면 3000개 너머의 계획 폴더를 놓친다.
 // 옛 경로(previous_filename)가 필요해 completePullFiles 가 아니라 readDiffNameStatus 를 쓴다.
-function diffChangedFiles(c: ReadContext): PrFile[] | null {
+function diffChangedFiles(c: FilesContext): PrFile[] | null {
   const { repo, base, head, number, branch, cross } = c.target
   return readDiffNameStatus({ repo, base, head, branch, number, ...(cross === undefined ? {} : { cross }) }, sshEnv(c))
+}
+
+function vacatedOf(files: PrFile[] | null): string[] | null {
+  // 상태나 옛 경로가 빠진 행이 있으면 무엇을 옮겼는지 모른다
+  if (files === null || files.some((file) => file.status === null || (file.status === "renamed" && !file.previous_filename))) return null
+  return files.flatMap((file) => (file.status === "removed" ? [file.filename] : file.status === "renamed" && file.previous_filename ? [file.previous_filename] : []))
+}
+
+// PR 이 지우거나 옮겨 base 에서 없어지는 경로(core/auto-merge.ts 의 remainingBase). 읽지 못하면 null 이다. 상주 루프가 쓴다
+export function readVacatedPaths(target: PrTarget): string[] | null {
+  return vacatedOf(changedFiles({ target, read: {} }))
 }
 
 // 계획 폴더를 찾는 규칙은 plan 스킬의 planFolderCandidates 하나다. implementation 이 PR 전에 돌리는 plan_folders.ts 도 같은 함수를 쓴다.
@@ -733,6 +747,10 @@ const READERS: { [K in FactName]: (c: ReadContext) => Fact<Facts[K]> | Promise<F
     const listed = git(c, "ls-tree", "-r", "-z", "--full-tree", "--name-only", `refs/remotes/origin/${base}`, "--", ...new Set(Object.values(c.policy.migrationDirs).flat()))
     if (listed.code !== 0) return fail("base 마이그레이션 파일 조회 실패")
     return { ok: true, value: listed.stdout.split("\0").filter(Boolean) }
+  },
+  vacatedPaths(c) {
+    const paths = vacatedOf(changedFiles(c))
+    return paths === null ? fail(`마이그레이션 검사: ${VACATED_UNREAD}`) : { ok: true, value: paths }
   },
   // 공개 저장소면 PR 본문(이미 읽은 값), 일반 댓글, 리뷰 본문, 코드 줄 댓글을 본다. 댓글은 끝 페이지까지 캐시 없이 읽는다.
   // 공개 여부는 머신 폴더에 기억한다(lib/private-words.ts). 비공개면 보지 않고, 읽지 못하면 공개로 보고 본다

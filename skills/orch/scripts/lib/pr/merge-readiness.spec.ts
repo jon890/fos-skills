@@ -199,7 +199,8 @@ const answer = (code = 0, stdout = "", stderr = ""): RunResult => ({ code, stdou
 const LOCK_LOST = `error: cannot lock ref 'refs/remotes/origin/main': is at ${"1".repeat(40)} but expected ${"2".repeat(40)}\n`
 
 async function migrationReasons(repo: string, git: Runner): Promise<string[]> {
-  const memory = github({ files: [{ path: "db/api/V7__order.sql", changeType: "ADDED" }] })
+  const file = "db/api/V7__order.sql"
+  const memory = github({ files: [{ path: file, changeType: "ADDED" }] }, [{ filename: file, previous_filename: null, status: "added" }])
   const got = await withGitHub(memory, () => withRun(git, () => checkReadiness(target(repo), { scope: "light", only: ["migration"] })))
   return got.reasons.map((reason) => reason.text)
 }
