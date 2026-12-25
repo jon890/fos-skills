@@ -240,6 +240,18 @@ async function removeWorktree(state: State, args: string[] = [], opts: { hookWai
   return { code: done.status, stdout: done.stdout, out: done.stdout + done.stderr, slept: after.slept, closed: after.closed ?? [], portCalls }
 }
 
+// words 가 모두 든 git 명령을 times 번까지 실패시키고 부른 명령을 모은다
+function gitFails(t: { mock: typeof mock }, words: string[], times = Infinity): string[] {
+  const real = memoryGit.run.bind(memoryGit)
+  const calls: string[] = []
+  let failed = 0
+  t.mock.method(memoryGit, "run", (args: string[], call?: { cwd?: string }) => {
+    calls.push(args.join(" "))
+    return words.every((word) => args.includes(word)) && failed++ < times ? { code: 128, stdout: "", stderr: "fatal: 읽을 수 없다\n", timedOut: false as const } : real(args, call)
+  })
+  return calls
+}
+
 function has(text: string, part: string): void {
   assert.ok(text.includes(part), `출력에 「${part}」 가 없다:\n${text}`)
 }
@@ -391,6 +403,20 @@ describe("Orca 기본 셸", () => {
     has(r.out, "유휴 셸 터미널을 닫지 않는다: 이 워크트리에 끝난 worker dispatch 기록이 없다")
     assert.deepEqual(r.closed, [])
     assert.equal(existsSync(wt), true)
+  })
+
+  test("dispatch 번호가 없거나 아직 도는 dispatch 의 기록만 있으면 끝난 worker 가 없다고 보고 닫지 않는다", async () => {
+    const [row] = done()
+    const other = { ...row, agentTerminalHandle: "term_other", resource: { ...row.resource, terminalHandle: "term_other" } }
+    for (const worker of [
+      { ...row, dispatchId: null },
+      { ...other, dispatchStatus: "running" },
+    ]) {
+      const r = await removeWorktree({ procs: [proc(42, "-zsh", { terminal: "term_1" })], terminals: [shell()], workers: [worker] })
+      assert.equal(r.code, 1, r.out)
+      has(r.out, "이 워크트리에 끝난 worker dispatch 기록이 없다")
+      assert.deepEqual(r.closed, [])
+    }
   })
 
   test("Orca 가 워크트리를 링크 경로로 등록했어도 끝난 worker 의 기록을 찾아 셸을 닫는다", async () => {
@@ -611,6 +637,22 @@ describe("원격에 없는 커밋", () => {
     assert.equal(existsSync(wt), true)
   })
 
+  // 합치기 드라이버(.gitattributes 의 merge)가 이 워크트리의 변경을 버리면 다시 얹은 트리가 원격 커밋의 트리와 같아진다
+  test("다시 얹은 트리가 원격 커밋과 같아도 바뀐 파일 이름이 다르면 거부한다", async (t) => {
+    localCommit("내 변경\n")
+    git("-C", repo, "checkout", "-q", "-b", "other", "origin/main")
+    writeFileSync(join(repo, "b.txt"), "다른 파일\n")
+    git("-C", repo, "add", "b.txt")
+    git("-C", repo, "commit", "-q", "-m", TITLE)
+    git("-C", repo, "push", "-q", "origin", "other")
+    const run = memoryGit.run.bind(memoryGit)
+    t.mock.method(memoryGit, "run", (args: string[], call?: Parameters<MemoryGit["run"]>[1]) => (args.includes("merge-tree") ? run(["-C", repo, "rev-parse", "origin/other^{tree}"]) : run(args, call)))
+    const r = await removeWorktree({})
+    assert.equal(r.code, 1, r.out)
+    has(r.out, "원격에 없는 커밋 1 개")
+    assert.equal(existsSync(wt), true)
+  })
+
   test("squash 머지는 제목이 달라 --merged-head 없이는 거부하고, 주면 지운다", async () => {
     writeFileSync(join(wt, "a.txt"), "a")
     git("-C", wt, "add", "a.txt")
@@ -647,6 +689,51 @@ describe("원격에 없는 커밋", () => {
     assert.equal(r.code, 1, r.out)
     has(r.out, "커밋 안 된 변경")
     assert.equal(existsSync(wt), true)
+  })
+
+  for (const [what, words] of [
+    ["git status 를", ["status", "--porcelain"]],
+    ["멈춘 작업이 있는 git 폴더를", ["rev-parse", "--absolute-git-dir"]],
+  ]) {
+    test(`${what} 읽지 못하면 잃을 것이 없다고 보지 않고 거부한다`, async (t) => {
+      gitFails(t, words as string[])
+      const r = await removeWorktree({})
+      assert.equal(r.code, 1, r.out)
+      has(r.out, "커밋 안 된 변경이 있는지 확인하지 못했다")
+      assert.equal(existsSync(wt), true)
+    })
+  }
+
+  test("남김 표시를 읽지 못하면 표시가 없다고 보지 않고 남긴다", async (t) => {
+    gitFails(t, ["worktree", "list", "--porcelain"], 1)
+    const r = await removeWorktree({})
+    assert.equal(r.code, 1, r.out)
+    has(r.out, `남김: 남김 표시 확인 실패 (${wt})`)
+    assert.equal(existsSync(wt), true)
+  })
+
+  test("막는 명령을 이유 없이 넘으려 하면 지우지 않는다", async () => {
+    const r = await removeWorktree({}, ["--not-main", " "])
+    assert.equal(r.code, 2, r.out)
+    has(r.out, "NOT-MAIN-REASON")
+    assert.equal(existsSync(wt), true)
+  })
+
+  test("git 이 워크트리를 지우지 못하면 지웠다고 알리지 않고 브랜치에도 손대지 않는다", async (t) => {
+    const calls = gitFails(t, ["worktree", "remove"])
+    const r = await removeWorktree({}, ["--delete-branch"])
+    assert.equal(r.code, 1, r.out)
+    lacks(r.out, `removed ${wt}`)
+    lacks(r.out, "브랜치")
+    assert.equal(existsSync(wt), true)
+    assert.ok(!calls.some((line) => /\bbranch -D\b|update-ref -d/.test(line)), calls.join("\n"))
+  })
+
+  test("--delete-branch 를 주지 않으면 워크트리만 지우고 브랜치를 남긴다", async () => {
+    const r = await removeWorktree({})
+    assert.equal(r.code, 0, r.out)
+    assert.equal(existsSync(wt), false)
+    git("-C", repo, "rev-parse", "--verify", "refs/heads/feat")
   })
 })
 
@@ -1003,6 +1090,18 @@ describe("git status 가 보이지 않는 파일", () => {
     has(r.out, "tools/build/.env")
   })
 
+  test("다시 만들 수 있는 폴더에 추적하는 파일이 있는지 읽지 못하면 거부한다", async (t) => {
+    put(wt, "build/.env")
+    const run = memoryGit.run.bind(memoryGit)
+    t.mock.method(memoryGit, "run", (args: string[], call?: Parameters<MemoryGit["run"]>[1]) =>
+      args.includes("--literal-pathspecs") ? { code: 128, stdout: "", stderr: "fatal: 실패\n", timedOut: false } : run(args, call),
+    )
+    const r = await removeWorktree({})
+    assert.equal(r.code, 1, r.out)
+    has(r.out, "git 이 무시하는 설정 파일을 확인하지 못했다(fatal: 실패)")
+    assert.equal(existsSync(wt), true)
+  })
+
   test("다시 만들 수 있는 폴더, 주 checkout 과 같은 파일, 링크, orch 가 둔 파일, 견본은 막지 않는다", async () => {
     put(repo, ".env")
     put(wt, ".env")
@@ -1019,6 +1118,15 @@ describe("git status 가 보이지 않는 파일", () => {
     assert.equal(r.code, 0, r.out)
     assert.equal(existsSync(wt), false)
     assert.equal(existsSync(join(repo, "shared.env")), true)
+  })
+
+  test(".envrc 도 주 checkout 에 없으면 이름을 알리고 거부한다", async () => {
+    writeFileSync(join(repo, ".git", "info", "exclude"), ".envrc\n")
+    put(wt, ".envrc")
+    const r = await removeWorktree({})
+    assert.equal(r.code, 1, r.out)
+    has(r.out, "설정 파일(git 이 무시한다): .envrc")
+    assert.equal(existsSync(wt), true)
   })
 
   // 링크는 파일 시스템의 실제 링크다. 주 checkout 쪽이 지울 워크트리 안의 파일로 끝나면 같은 파일을 두 번 읽게 된다
@@ -1212,6 +1320,15 @@ describe("git status 에서 숨긴 추적 파일", () => {
     const r = await removeWorktree({})
     assert.equal(r.code, 1, r.out)
     has(r.out, "커밋 안 된 변경(git status 에 안 보이게 숨긴 파일): 한글 이름.txt")
+    assert.equal(existsSync(wt), true)
+  })
+
+  test("--assume-unchanged 로 숨긴 파일을 지웠으면 이름을 알리고 거부한다", async () => {
+    marks["a.txt"] = "h"
+    rmSync(join(wt, "a.txt"))
+    const r = await removeWorktree({})
+    assert.equal(r.code, 1, r.out)
+    has(r.out, "커밋 안 된 변경(git status 에 안 보이게 숨긴 파일): a.txt")
     assert.equal(existsSync(wt), true)
   })
 
@@ -1632,6 +1749,27 @@ describe("detached 워크트리의 브랜치", () => {
     assert.equal(r.code, 0, r.out)
     has(r.out, "deleted branch verify/impl")
     assert.equal(branchExists("verify/impl"), false)
+  })
+
+  test("검증 지시서가 살아 있는지 읽지 못하거나 원격에 없는 커밋을 세지 못하면 검증 브랜치를 남긴다", async (t) => {
+    const spec = join(tmp, "spec-verify-impl.md")
+    writeFileSync(spec, "# 인수 검증\n\nworker 역할: 검증\n브랜치: `verify/impl`\n")
+    detachToPrHead("verify/impl")
+    git("-C", repo, "branch", "--unset-upstream", "verify/impl")
+    recordLaunch(repo, { dispatch: "ctx_v", terminal: null, worktree: realpathSync(wt), run: null, spec })
+    const unread = await removeWorktree({ tasksFail: true }, ["--delete-branch"])
+    has(unread.out, "브랜치 남김 verify/impl: 살아 있는 지시서 목록을 읽지 못했다")
+    assert.equal(branchExists("verify/impl"), true)
+
+    git("-C", repo, "worktree", "add", "-q", wt, "verify/impl")
+    git("-C", wt, "checkout", "-q", "--detach", "origin/topic")
+    const run = memoryGit.run.bind(memoryGit)
+    t.mock.method(memoryGit, "run", (args: string[], call?: Parameters<MemoryGit["run"]>[1]) =>
+      args.includes("rev-list") && args.includes("refs/heads/verify/impl") ? { code: 128, stdout: "", stderr: "fatal: 실패\n", timedOut: false } : run(args, call),
+    )
+    const uncounted = await removeWorktree({}, ["--delete-branch"])
+    has(uncounted.out, "브랜치 남김 verify/impl: 원격에 없는 커밋 조회 실패")
+    assert.equal(branchExists("verify/impl"), true)
   })
 
   test("그 브랜치에 원격에 없는 커밋이 있으면 남기고 이유를 낸다", async () => {

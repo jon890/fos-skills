@@ -5,7 +5,7 @@ import { realpathSync } from "node:fs"
 import { beforeEach, describe } from "node:test"
 import { fileURLToPath } from "node:url"
 import { test } from "../../tests/helpers/repo-path-test.ts"
-import { branches, callIn, exists, fx, gone, has, REMOVE, runSweep, save, squashMerge, worktree } from "../../tests/fixtures/cleanup-sweep.ts"
+import { branches, callIn, calls, exists, fx, gone, has, lacks, REMOVE, runSweep, save, squashMerge, worktree } from "../../tests/fixtures/cleanup-sweep.ts"
 import { orphanGit, type OrphanGit } from "../../tests/fixtures/orphan-git.ts"
 
 const KEEP = fileURLToPath(new URL("./keep-worktree.ts", import.meta.url))
@@ -49,13 +49,28 @@ describe("남김 표시", () => {
     assert.equal((await keep("--release", path)).status, 1)
   })
 
+  test("git 이 표시하지 못했거나 막는 명령을 이유 없이 넘으려 하면 표시했다고 알리지 않는다", async () => {
+    const path = worktree("unlockable")
+    const guarded = await keep(path, "--reason", "a", "--not-main", " ")
+    assert.equal(guarded.status, 2, guarded.stderr)
+    assert.equal(world.locks.size, 0)
+    const run = fx.git.run.bind(fx.git)
+    fx.git.run = (args, call) => (args.includes("lock") ? { code: 128, stdout: "", stderr: "fatal: 표시할 수 없다\n", timedOut: false } : run(args, call))
+    const failed = await keep(path, "--reason", "a")
+    assert.equal(failed.status, 1, failed.stdout)
+    has(failed.stderr, "fatal: 표시할 수 없다")
+    assert.equal(failed.stdout, "")
+  })
+
   test("머지된 워크트리도 표시하면 정리가 남기고 브랜치를 지우지 않는다", async () => {
     const path = merged("kept")
     await keep(path, "--reason", "다시 볼 것")
+    fx.terminals = [{ handle: "term_kept", worktreePath: path }]
     const out = await runSweep(["--apply"])
     has(out, "남김 표시 (다시 볼 것)")
     exists(path, out)
     assert.ok(branches().has("kept"))
+    lacks(calls(), "terminal close")
   })
 
   test("--remove-kept 는 남김 표시를 넘지 않는다", async () => {
