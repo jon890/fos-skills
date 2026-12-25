@@ -366,8 +366,8 @@ export class EgoBackend extends Backend {
     const res = result.get("res") as Map<string, any> | null
     const noteOthers = () => {
       for (const [id, name, owner] of (result.get("others") ?? []) as [unknown, string, unknown][]) {
-        const why = owner === null ? "이름이 같은 다른 공간" : `다른 프로필(${pyStrOf(owner)})의 공간`
-        eprint(`공간 ${pyStrOf(id)} 는 닫지 않았다: "${name}" 은 ${why}이다. 이 작업이 연 것이면 reset --space-id ${pyStrOf(id)} 로 닫는다`)
+        const why = owner === null ? "이름이 같거나 번호만 붙은 공간" : `다른 프로필(${pyStrOf(owner)})의 공간`
+        eprint(`공간 ${pyStrOf(id)} 는 닫지 않았다: "${name}" 은 ${why}이다. 이 작업의 open 이 낸 핸들이 ${pyStrOf(id)}: 로 시작할 때만 reset --space-id ${pyStrOf(id)} 로 닫는다`)
       }
     }
     if (res === null) {
