@@ -2180,14 +2180,27 @@ describe("session-resume", () => {
 
   test("살아 있는 loop.json 이면 loop_alive 는 true 이고 LOOP-DEAD 를 내지 않는다", async () => {
     handler("record")
-    loopJson(process.pid, new Date().toISOString())
+    loopJson(process.pid, new Date().toISOString(), { runs: ["r"] })
+    write(join(tmp, ".orch", "state", "loop-runs", "r.json"), JSON.stringify({ run: "r", specs_dir: null, registered_at: "2026-01-01T00:00:00Z" }))
     const r = await doctor(["--skip-version", "--skip-questions", "--skill-dir", skill, "--run", "r"], { env: { FAKE_PS: psFile, RECEIVED: received } })
     assert.equal(r.code, 0, r.stdout + r.stderr)
     assert.doesNotMatch(r.stdout, /LOOP-DEAD/)
     assert.equal(JSON.parse(readFileSync(received, "utf8")).loop_alive, true)
   })
 
-  test("Run 등록을 아는 살아 있는 루프에 이 Run 이 없으면 미등록 LOOP-DEAD 와 다시 등록할 명령을 내고 loop_alive 는 false 다", async () => {
+  test("살아 있는 루프의 loop.json 에 runs 가 없어도 등록 파일로 이 Run 의 미등록을 판정한다", async () => {
+    handler("record")
+    loopJson(process.pid, new Date().toISOString())
+    for (const registered of [false, true]) {
+      if (registered) write(join(tmp, ".orch", "state", "loop-runs", "r.json"), JSON.stringify({ run: "r", specs_dir: null, registered_at: "2026-01-01T00:00:00Z" }))
+      const r = await doctor(["--skip-version", "--skip-questions", "--skill-dir", skill, "--run", "r"], { env: { FAKE_PS: psFile, RECEIVED: received } })
+      assert.equal(r.code, 0, r.stdout + r.stderr)
+      assert.equal(r.stdout.split("\n").includes(`LOOP-DEAD ${tmp} run r 미등록`), !registered, r.stdout)
+      assert.equal(JSON.parse(readFileSync(received, "utf8")).loop_alive, registered)
+    }
+  })
+
+  test("살아 있는 루프에 이 Run 이 없으면 미등록 LOOP-DEAD 와 다시 등록할 명령을 내고 loop_alive 는 false 다", async () => {
     handler("record")
     loopJson(process.pid, new Date().toISOString(), { run: "other", runs: ["other"] })
     write(join(tmp, ".orch", "state", "loop-runs", "other.json"), JSON.stringify({ run: "other", specs_dir: null, registered_at: "2026-01-01T00:00:00Z" }))
@@ -2208,6 +2221,7 @@ describe("session-resume", () => {
     handler("record")
     // 살아 있는 pid(이 테스트 프로세스)의 명령줄을 orch-loop 로 답한다
     commands.set(process.pid, `node orch-loop --run r`)
+    write(join(tmp, ".orch", "state", "loop-runs", "r.json"), JSON.stringify({ run: "r", specs_dir: null, registered_at: "2026-01-01T00:00:00Z" }))
     loopJson(process.pid, new Date(Date.now() - 3600_000).toISOString())
     // 생존 타이머 간격 0.2초에 여유 0.3초를 기다린 뒤 다시 본다. 그 전인 0.1초에 alive_at 을 새로 쓴다
     const pending = doctor(["--skip-version", "--skip-questions", "--skill-dir", skill, "--run", "r"], {
