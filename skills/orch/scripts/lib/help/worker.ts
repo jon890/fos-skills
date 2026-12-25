@@ -151,7 +151,7 @@ export const PAUSE: HelpDoc = {
     "worker 에게 하던 변경을 커밋하고 기다리게 한다. 메시지를 더 보내도 풀리지 않고 unpause 로만 풀린다. 그동안 재촉과 완료 보고 되돌리기를 하지 않고, CI 실패와 충돌, 머지 알림은 그대로 간다. 멈춘 worker 는 orch status 의 PAUSED 줄에 보인다. 이어 맡겨 생긴 새 dispatch 는 멈춰 있지 않다.",
   args: "--dispatch <id> --reason <이유>",
   options: [DISPATCH, ["--reason", "멈추는 이유. 사용자 결정이면 날짜도 적는다"], NOT_MAIN],
-  exit: "0 멈췄다, 1 조회나 전송 실패, 2 사용법 오류, 3 이미 끝난 worker",
+  exit: "0 멈췄다, 1 조회나 전송 실패, 2 사용법 오류, 3 이미 끝난 worker, 4 글이 갔는지 모름(표시는 남는다. 화면을 확인한다)",
 }
 
 export const UNPAUSE: HelpDoc = {
@@ -159,7 +159,7 @@ export const UNPAUSE: HelpDoc = {
   purpose: "일시 중지를 풀고 이어 하게 한다. 끊긴 worker 를 다시 띄우는 명령은 orch worker resume 이다.",
   args: "--dispatch <id>",
   options: [DISPATCH, NOT_MAIN],
-  exit: "0 풀었다, 1 조회나 전송 실패, 2 사용법 오류, 3 멈춘 표시가 없거나 끝난 worker",
+  exit: "0 풀었다, 1 조회나 전송 실패, 2 사용법 오류, 3 멈춘 표시가 없거나 끝난 worker, 4 글이 갔는지 모름(표시는 남는다. 화면을 확인하고 다시 부른다)",
 }
 
 export const RESUME: HelpDoc = {
