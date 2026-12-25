@@ -417,6 +417,12 @@ export class Surveyor {
     return rows.sort((a, b) => (b.size ?? 0) - (a.size ?? 0))
   }
 
+  // 휴지통에 있지만 후보로 내지 못한 항목의 수. 옮긴 기록이 없거나 이름을 읽지 못한 것이다
+  async trashUnlisted(listed: Json[]): Promise<number> {
+    const names = new Set(listed.map((t) => t.name))
+    return (await this.children(`${this.expand(TRASH)}/files`)).filter((name) => !names.has(name)).length
+  }
+
   async journal(): Promise<string | null> {
     return parseJournal((await this.s.text(["journalctl", "--disk-usage"])) ?? "")
   }
@@ -489,6 +495,7 @@ export async function survey(target: Target, digest: string, opts: { args: strin
     data.paths = await section(() => s.paths())
     if (config?.owned_paths) data.real_paths = await s.realPaths()
     data.trash = await section(() => s.trash())
+    if (Array.isArray(data.trash)) data.trash_unlisted = await section(() => s.trashUnlisted(data.trash))
     if (s.tools.has("journalctl")) data.journal = await section(() => s.journal())
     else skip("journal", "journalctl 명령이 없다")
     if (Array.isArray(data.paths) && !data.paths.some((p: Json) => p.path === "/var/cache/apt")) skip("apt 캐시", "/var/cache/apt 가 없다")

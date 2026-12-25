@@ -386,6 +386,8 @@ export function classify(survey: Json, target: Pick<Target, "host" | "uid" | "st
     backups,
     to_table: backups.filter((b: Json) => b.rule === null && b.grade !== "유지").map((b: Json) => b.label),
     paths,
+    // 조사는 서버에 있는 경로만 낸다. 적힌 경로가 거기 없으면 지키려던 곳이 아닐 수 있다
+    owned_missing: Array.isArray(survey.paths) ? owned.map((o) => o.path).filter((path) => !rows.some((p) => p.owner && p.path === path)) : [],
     home_dirs: homeDirs,
     cache_dirs: cacheDirs,
     trash,
@@ -509,10 +511,13 @@ export function report(survey: Json, target: Pick<Target, "label" | "state" | "c
   if (err(survey.paths)) out.push(`읽지 못함: ${err(survey.paths)}`)
   for (const p of c.paths)
     out.push(`- [${p.grade}${p.sudo ? ", sudo" : ""}] ${p.path}: ${human(p.size)}${p.complete ? "" : " (권한 없는 곳 제외)"}. ${p.reason}${p.command && !p.sudo ? `. 명령: ${p.command}` : ""}`)
+  for (const path of c.owned_missing) out.push(`- 지킬 경로가 서버에 없다: ${path}. 설정의 owned_paths 에 오타가 있거나 볼 권한이 없는지 확인한다`)
   if (target.config) reportConfigPaths(out, survey, c)
   out.push("\n## 휴지통 (확인 필요, 오늘 옮긴 것은 권하지 않는다)")
   for (const t of c.trash) out.push(`- ${t.name}: ${human(t.size)}, 옮긴 시각 ${t.moved || "모름"}${t.keep ? `. ${t.keep}` : ""}`)
-  if (!c.trash.length) out.push("- 없음")
+  if (err(survey.trash_unlisted)) out.push(`- 고를 수 없는 항목이 있는지 확인하지 못했다: ${err(survey.trash_unlisted)}`)
+  else if (survey.trash_unlisted) out.push(`- 옮긴 기록(.trashinfo)이 없거나 이름을 읽지 못해 고를 수 없는 항목 ${survey.trash_unlisted}개. 지우려면 직접 확인한다`)
+  else if (!c.trash.length) out.push("- 없음")
   out.push(`\n## journal\n${typeof survey.journal === "string" ? survey.journal : survey.journal === undefined ? "건너뜀" : "읽지 못함"}`)
   if (target.config) {
     out.push("\n## snap 이전 리비전")

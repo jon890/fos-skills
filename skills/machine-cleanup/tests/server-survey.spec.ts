@@ -303,6 +303,37 @@ describe("일부만 적은 서버", () => {
     }
   })
 
+  test("owned_paths 에 적은 경로가 서버에 없으면 알리고, 정리는 막지 않는다(REQ3)", async () => {
+    const f = new Flow()
+    f.server.node = "24.1.0"
+    f.trash("old.zip")
+    f.server.files.set("/srv/wt/deploy/x", "x")
+    f.configs({ host: "web", owned_paths: ["/srv/wt/deploy", "/srv/wt/depoly"].map((path) => ({ path, owner: "배포" })) })
+    f.script = () => ({ stdout: JSON.stringify({ sessions: backups.sessions }) })
+    const r = await f.classify()
+    assert.equal(r.code, 0, r.stdout)
+    assert.match(r.stdout, /지킬 경로가 서버에 없다: \/srv\/wt\/depoly/)
+    assert.doesNotMatch(r.stdout, /지킬 경로가 서버에 없다: \/srv\/wt\/deploy/)
+    assert.equal(f.json("clearance.json").trash.length, 1)
+  })
+
+  test("휴지통에 옮긴 기록이 없는 항목이 있으면 그 수를 알리고 후보로는 내지 않는다(REQ2)", async () => {
+    const f = new Flow()
+    for (const name of ["a", "b/x"]) f.server.files.set(`${f.server.home}/.local/share/Trash/files/${name}`, "x")
+    const only = await f.classify()
+    assert.match(only.stdout, /## 휴지통[^\n]*\n- 옮긴 기록\(\.trashinfo\)이 없거나 이름을 읽지 못해 고를 수 없는 항목 2개/)
+    f.trash("old.zip")
+    const r = await f.classify()
+    assert.match(r.stdout, /- old\.zip: [^\n]*\n- 옮긴 기록[^\n]* 항목 2개/)
+    assert.deepEqual(
+      f.json("clearance.json").trash.map((t: { name: string }) => t.name),
+      ["old.zip"],
+    )
+    const none = new Flow()
+    none.trash("old.zip")
+    assert.doesNotMatch((await none.classify()).stdout, /고를 수 없는 항목/)
+  })
+
   test("설정에서 이름을 풀지 못한 이미지가 있거나 다시 받을 수 없으면 하나씩 고르게 한다(REQ3)", async () => {
     const f = new Flow()
     images(f)
