@@ -2,7 +2,7 @@
 // 메시지는 진짜 send-to-worker 함수가 보내고, 그 Orca 호출은 send-orca-fake 가 받는다. 프로세스를 띄우지 않는다.
 // 루프가 표시를 보고 멈추는 일은 loop/orch-loop-stall.spec.ts 와 loop/completion-watch.spec.ts, 상태 출력은 status/orch-status.spec.ts 가 본다.
 import assert from "node:assert/strict"
-import { readdirSync, readFileSync, writeFileSync } from "node:fs"
+import { mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs"
 import { join } from "node:path"
 import { beforeEach } from "node:test"
 import { test } from "../../tests/helpers/repo-path-test.ts"
@@ -15,6 +15,7 @@ import { repoGit } from "../../tests/helpers/repo-git.ts"
 import { sendOrcaRun, type FakeDispatch, type SendOrcaRun } from "../../tests/helpers/send-orca-fake.ts"
 import { RunDeadline } from "../lib/proc.ts"
 import type { RunOptions, Runner } from "../lib/proc.ts"
+import { recordLaunch } from "../lib/launch/launched.ts"
 import { ownMark } from "../lib/spec/common-document.ts"
 import { main as pauseMain } from "./pause-worker.ts"
 import { main as sendMain } from "./send-to-worker.ts"
@@ -68,7 +69,8 @@ const UNSURE: [string, Answer][] = [
   ["깨진 JSON", { stdout: "{" }],
   ["메시지 id 없음", { stdout: JSON.stringify({ ok: true, result: {} }) }],
 ]
-const markedReason = () => (JSON.parse(readFileSync(join(repo, "machine", "worker-pauses", marks()[0]), "utf8")) as { reason: string }).reason
+const marked = () => JSON.parse(readFileSync(join(repo, "machine", "worker-pauses", marks()[0]), "utf8")) as { reason: string; repo: string }
+const markedReason = () => marked().reason
 
 // 남은 표시. 머신 폴더는 테스트마다 다르다
 function marks(): string[] {
@@ -228,6 +230,57 @@ test("일시 중지하지 않은 worker 를 풀려고 하면 worker 를 건드�
   assert.equal(skipped.code, 3)
   assert.equal(skipped.stdout, "UNPAUSE-SKIP d1 일시 중지 표시가 없다")
   assert.deepEqual(send.sent(), [])
+})
+
+test("worker 를 조회하지 못하면 끝난 것으로 보지 않고 남은 일시 중지 표시를 지키며 알린다", async () => {
+  await run("pause", "--dispatch", "d1", "--reason", "앞 이유")
+  bins.setRules("orca", [{ args: ["worker-show"], code: 1, stdout: JSON.stringify({ ok: false, error: { code: "runtime_unavailable", message: "fake" } }) }])
+  worker({ show: false })
+  for (const [command, ...reason] of [["unpause"], ["pause", "--reason", "새 이유"]]) {
+    const failed = await run(command, "--dispatch", "d1", ...reason)
+    assert.equal(failed.code, 1, failed.stdout + failed.stderr)
+    assert.match(failed.stdout, new RegExp(`^${command.toUpperCase()}-FAIL d1 .*runtime_unavailable`))
+    assert.equal(markedReason(), "앞 이유")
+  }
+  assert.equal(send.sent().length, 1)
+})
+
+test("모르는 명령, dispatch 없는 호출, 이유를 붙인 풀기는 사용법 오류고 worker 와 표시를 건드리지 않는다", async () => {
+  await run("pause", "--dispatch", "d1", "--reason", "앞 이유")
+  for (const args of [
+    ["stop", "--dispatch", "d1", "--reason", "이유"],
+    ["pause", "--reason", "이유"],
+    ["unpause", "--dispatch", "d1", "--reason", "이유"],
+  ]) {
+    const refused = await run(...args)
+    assert.equal(refused.code, 2, refused.stdout + refused.stderr)
+    assert.equal(markedReason(), "앞 이유")
+  }
+  assert.equal((await run("pause", "--help")).code, 0)
+  assert.equal(send.sent().length, 1)
+})
+
+test("메인을 우회하는 이유가 비었으면 worker 에게 보내지 않고 표시도 남기지 않는다", async () => {
+  const refused = await run("pause", "--dispatch", "d1", "--reason", "이유", "--not-main", " ")
+  assert.equal(refused.code, 1, refused.stdout + refused.stderr)
+  assert.match(refused.stdout, /^PAUSE-FAIL d1 worker send 가 2 로 끝났다/)
+  assert.deepEqual([send.sent(), marks()], [[], []])
+})
+
+test("일시 중지 표시에는 띄운 기록이 있으면 부른 저장소를, 없으면 worker 워크트리의 저장소를 적는다", async () => {
+  const other = join(repo, "other")
+  mkdirSync(join(other, ".git"), { recursive: true })
+  worker({ worktree: other })
+  assert.equal((await run("pause", "--dispatch", "d1", "--reason", "이유")).code, 0)
+  assert.equal(marked().repo, other)
+  process.env.ORCH_DIR = env.ORCH_DIR
+  try {
+    recordLaunch(repo, { dispatch: "d1", terminal: "term1", worktree: other, run: "R", spec: null })
+  } finally {
+    delete process.env.ORCH_DIR
+  }
+  assert.equal((await run("pause", "--dispatch", "d1", "--reason", "이유")).code, 0)
+  assert.equal(marked().repo, repo)
 })
 
 test("멈춘 worker 가 끝난 뒤 후속 지시로 이어진 새 dispatch 는 일시 중지를 물려받지 않는다", async () => {

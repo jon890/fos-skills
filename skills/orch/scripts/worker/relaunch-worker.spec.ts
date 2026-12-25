@@ -31,7 +31,7 @@ import { WORKER_HELP } from "../lib/help/worker.ts"
 const LAUNCH = fileURLToPath(new URL("./launch-worker.ts", import.meta.url))
 
 // 상태 파일로 움직이는 가짜 orca. 받은 인자를 한 줄씩 기록한다. 확장자가 없어 타입 문법 없이 쓴다.
-// worker-abandon 은 dispatch 를 abandoned 로, Task 를 after_abandon 상태로 바꾼다. terminal close 는 목록에서 뺀다.
+// worker-abandon 은 dispatch 를 abandoned 로, Task 를 after_abandon 상태로 바꾸고 opened 의 터미널을 목록에 더한다. terminal close 는 목록에서 뺀다.
 // terminal read 는 state.screen 을 화면으로 낸다. 기본은 사용 한도 안내다
 const FAKE_ORCA = `#!/usr/bin/env node
 const fs = require('node:fs')
@@ -55,28 +55,35 @@ if (is('orchestration', 'run-list')) out({ runs: [] })
 if (is('orchestration', 'worker-list')) out({ workers: [] })
 if (is('repo', 'show')) out({ repo: {} })
 // terminals_default 는 --limit 을 주지 않았을 때, terminals_max 는 언제나 낼 수 있는 가장 큰 수다
+// terminals_lost 는 옛 dispatch 를 abandon 한 뒤의 목록 읽기를 실패시킨다
+// late_shell 은 다시 연 빈 셸을 옛 터미널을 닫은 뒤 두 번째 목록부터 낸다
 if (is('terminal', 'list')) {
+  if (state.late && --state.late.reads < 0) { state.terminals.push(state.late.shell); state.late = null }
+  if (state.terminals_lost && state.dispatches.ctx_old.status === 'abandoned') out({}, 1)
   const shown = state.terminals.slice(0, Math.min(Number(opt('--limit') || state.terminals_default || 1000), state.terminals_max || Infinity))
   out({ terminals: shown, truncated: shown.length < state.terminals.length })
 }
-if (is('terminal', 'read')) out({ terminal: { tail: state.screen } })
+if (is('terminal', 'read')) out({ terminal: { tail: state.screen } }, state.read_fails ? 1 : 0)
 if (is('terminal', 'close')) {
   if (state.close_fails) { state.close_fails = false; out({}, 1) }
+  if (state.close_fails_for === opt('--terminal')) out({}, 1)
   state.terminals = state.terminals.filter((t) => t.handle !== opt('--terminal'))
   // Orca 는 worker 터미널을 닫으면 그 탭에 빈 셸을 다시 연다
-  if (state.reopen_shell && opt('--terminal') === 'term_old') state.terminals.push({ handle: 'term_shell', title: 'Terminal 1', worktreePath: state.shell_path || state.worktree })
+  if (state.late_shell) state.late = { reads: 1, shell: { handle: 'term_shell', worktreePath: state.worktree } }
+  state.late_shell = false
+  if (state.reopen_shell && opt('--terminal') === 'term_old') state.terminals.push({ handle: 'term_shell', title: 'Terminal 1', worktreePath: state.shell_path || state.worktree, ...state.shell })
   out({})
 }
 if (is('orchestration', 'worker-show')) {
   const id = opt('--dispatch')
   const d = state.dispatches[id]
   if (!d) out({}, 1)
-  out({ dispatch: Object.assign({ id }, d), worker: { agentTerminalHandle: d.terminal, worktreeId: 'repo::' + state.worktree, startOptions: { launch: { effective: d.effective } }, stage: 'input_accepted' } })
+  out({ dispatch: Object.assign({ id }, d), worker: { agentTerminalHandle: d.terminal, worktreeId: 'repo::' + state.worktree, startOptions: { launch: { effective: d.effective } }, stage: 'input_accepted', ...d.worker } })
 }
 if (is('orchestration', 'dispatch-show')) out({ dispatch: { id: state.latest, status: (state.dispatches[state.latest] || {}).status } })
 if (is('orchestration', 'task-list')) {
   if (state.task_list_fails && state.dispatches.ctx_old.status === 'abandoned') { state.task_list_fails = false; out({}, 1) }
-  out({ tasks: [{ id: 'task_1', status: state.task }] })
+  out({ tasks: [...(state.other_tasks || []), { id: 'task_1', status: state.task }] })
 }
 if (is('orchestration', 'worker-abandon')) {
   if (state.abandon_fails) out({}, 1)
@@ -86,6 +93,7 @@ if (is('orchestration', 'worker-abandon')) {
   }
   state.dispatches[opt('--dispatch')].status = 'abandoned'
   state.task = state.after_abandon
+  if (state.opened) state.terminals.push(state.opened)
   if (state.accounts_after_abandon) state.accounts = state.accounts_after_abandon
   out({})
 }
@@ -238,7 +246,7 @@ const execute: AsyncRunner = (argv, opts = {}) => {
     const args = argv.slice(3)
     const called = ["launcher", ...args].join(" ")
     appendFileSync(log, `${called}\n`)
-    if (args.includes("--preflight")) return Promise.resolve(result(0, "PREFLIGHT-OK\n"))
+    if (args.includes("--preflight")) return Promise.resolve(result(Number(process.env.FAKE_PREFLIGHT_CODE ?? "0"), process.env.FAKE_PREFLIGHT_OUT ?? "PREFLIGHT-OK\n"))
     const output = process.env.FAKE_LAUNCH_OUT
     return Promise.resolve(result(Number(process.env.FAKE_LAUNCH_CODE ?? "0"), output ? `${output}\n` : ""))
   }
@@ -294,6 +302,11 @@ function orcaCalls(): string[] {
         .filter((line) => line.startsWith("orca "))
     : []
 }
+
+const launcherCalls = () =>
+  readFileSync(log, "utf8")
+    .split("\n")
+    .filter((line) => line.startsWith("launcher "))
 
 const holdFile = () => join(repo, ".orch/state/relaunch-hold/ctx_old.json")
 const touched = (calls: string[]) => calls.filter((c) => /worker-abandon|terminal close|worker-start/.test(c))
@@ -381,6 +394,15 @@ describe("띄우기 전 확인", () => {
     const r = await relaunch(["--dirty-ack", "앞 worker 의 스펙 초안을 이어받는다"])
     assert.equal(r.code, 0, r.out)
     assert.match(r.stdout, /dirty-ack: 앞 worker 의 스펙 초안을 이어받는다/)
+  })
+
+  test("다른 저장소를 --repo 로 주면 이 저장소의 기록을 대신 쓰지 않고 거부한다", async () => {
+    writeSpec("claude", "claude-opus-5-5", "medium")
+    const other = join(tmp, "other")
+    git("init", "-q", "-b", "main", other)
+    const r = await relaunch(["--repo", other])
+    assert.equal(r.code, 3, r.out)
+    assert.match(r.stdout, /^RELAUNCH-REFUSED .*띄우기 기록이 없다/m)
   })
 
   test("같은 Task 의 더 새 dispatch 가 살아 있으면 새 worker 가 이미 떠 있다고 알린다", async () => {
@@ -652,6 +674,12 @@ describe("띄우기 전 확인", () => {
     ["걸린 뒤 Codex 계정을 바꿨으면 실제 한도를 따라 Codex 로 띄운다", () => (codexLimited(), launchedWith("codex-other")), "codex"],
     ["초기화 시각이 아직이면 Codex 를 건너뛴다", () => codexLimited({ until: Date.now() + 3_600_000 }), "claude"],
     ["초기화 시각을 모르고 계정도 그대로면 Codex 를 건너뛴다", () => (codexLimited(), launchedWith("system-default")), "claude"],
+    // 이 줄의 옛 worker 는 Grok 이라 Codex 는 앞서 적힌 기록으로만 건너뛴다
+    [
+      "걸린 dispatch 를 적지 않은 옛 기록이면 계정을 바꿨다고 보지 않고 Codex 를 건너뛴다",
+      () => (codexLimited({ dispatches: undefined }), recordLaunch(repo, { ...readLaunch(repo, "ctx_old")!, agent: "grok" })),
+      "claude",
+    ],
     ["걸린 dispatch 가운데 띄운 계정을 모르는 것이 있으면 Codex 를 건너뛴다", () => (codexLimited({ dispatches: ["ctx_old", "ctx_unknown"] }), launchedWith("codex-other")), "claude"],
   ] as const) {
     test(`한도 기록이 24시간 안이어도 ${name}`, async () => {
@@ -662,6 +690,15 @@ describe("띄우기 전 확인", () => {
       assert.match(startedLine(), new RegExp(`--agent ${agent} `))
     })
   }
+
+  test("이미 적힌 dispatch 의 한도는 다시 적어 건너뛰는 시간을 늘리지 않는다", async () => {
+    state({ accounts: codexLooksFine() })
+    codexLimited()
+    const before = readFileSync(limitFile(), "utf8")
+    const r = await relaunch([], [])
+    assert.equal(r.code, 0, r.out)
+    assert.equal(readFileSync(limitFile(), "utf8"), before)
+  })
 
   test("초기화 시각이 지난 기록이 24시간을 넘었어도 새 한도로 다시 적지 않는다", async () => {
     state({ accounts: codexLooksFine() })
@@ -887,6 +924,13 @@ describe("다시 띄우기의 갈래", () => {
     assert.ok(!existsSync(holdFile()))
   })
 
+  test("자식이 대기 목록에 섰다는 줄을 내고도 실패로 끝나면 띄우지 못한 것으로 알린다", async () => {
+    writeSpec("claude", "claude-opus-5-5", "medium")
+    const r = await relaunchFake("LAUNCH-QUEUED wait_1 자리 없음", 1)
+    assert.equal(r.code, 1, r.out)
+    assert.match(r.stdout, /^RELAUNCH-FAIL launch /m)
+  })
+
   test("자식이 대기 목록에 서면 대기 결과를 내고 워크트리 보존 표시를 남긴다", async () => {
     writeSpec("claude", "claude-opus-5-5", "medium")
     const r = await relaunchFake("LAUNCH-QUEUED wait_id 맥 전체 worker 상한", 0)
@@ -1040,7 +1084,329 @@ describe("다시 띄우기의 갈래", () => {
   })
 })
 
+describe("옛 worker 를 확인하지 못하면 건드리지 않는다", () => {
+  const old = (values: Record<string, unknown> = {}) => ({ runId: "run_1", taskId: "task_1", status: "running", terminal: "term_old", ...values })
+  const launched = "LAUNCHED ctx_new term_new /wt"
+  const record = (values: Record<string, unknown> = {}) =>
+    recordLaunch(repo, {
+      dispatch: "ctx_old",
+      task: "task_1",
+      terminal: "term_old",
+      worktree: wt,
+      branch: "feat/a",
+      run: "run_1",
+      spec,
+      agent: "codex",
+      model: "gpt-6.1-sol",
+      effort: "medium",
+      ...values,
+    })
+  beforeEach(() => writeSpec("claude", "claude-opus-5-5", "medium"))
+
+  async function refuses(reason: RegExp, extra: string[] = []) {
+    const r = await relaunchFake(launched, 0, extra)
+    assert.equal(r.code, 3, r.out)
+    assert.match(r.stdout, reason)
+    assert.deepEqual(touched(orcaCalls()), [])
+    assert.ok(!existsSync(holdFile()))
+  }
+
+  test("Orca 가 Run 이나 Task 를 알려 주지 않거나 다시 띄울 상태가 아니면 거부한다", async () => {
+    for (const [values, reason] of [
+      [{ runId: undefined }, /Run 이나 Task 를 읽지 못했다/],
+      [{ taskId: undefined }, /Run 이나 Task 를 읽지 못했다/],
+      [{ status: "queued" }, /dispatch 상태 queued 는 다시 띄울 대상이 아니다/],
+      [{ status: undefined }, /dispatch 상태 - 는 다시 띄울 대상이 아니다/],
+    ] as const) {
+      state({ dispatches: { ctx_old: old(values) } })
+      await refuses(reason)
+    }
+  })
+
+  test("워크트리가 없거나 띄우기 기록과 다른 폴더면 거부하고, 시작 옵션에만 적힌 워크트리도 알아본다", async () => {
+    for (const [worker, reason] of [
+      [{ worktreeId: `repo::${join(tmp, "gone")}` }, /워크트리 .*gone 가 없다/],
+      [{ worktreeId: null }, /워크트리 - 가 없다/],
+      [{ worktreeId: `repo::${repo}` }, /워크트리 .* 와 다르다/],
+      [{ worktreeId: null, startOptions: { resolvedWorktreeId: `repo::${repo}` } }, /워크트리 .* 와 다르다/],
+      [{ worktreeId: null, startOptions: { worktree: `path:${repo}` } }, /워크트리 .* 와 다르다/],
+    ] as const) {
+      state({ dispatches: { ctx_old: old({ worker }) } })
+      await refuses(reason)
+    }
+    state({ dispatches: { ctx_old: old({ worker: { worktreeId: null, startOptions: { worktree: `path:${wt}` } } }) } })
+    assert.equal((await relaunchFake(launched, 0)).code, 0)
+  })
+
+  test("띄우기 기록의 Run 이 다르거나 지시서가 없으면 거부하고, Run 을 적지 않은 옛 기록은 받는다", async () => {
+    record({ run: "run_other" })
+    await refuses(/띄우기 기록의 Run run_other 이 이 Run\(run_1\)과 다르다/)
+    for (const missing of [null, join(tmp, "gone.md")]) {
+      record({ spec: missing })
+      await refuses(/띄우기 기록의 지시서 .* 가 없다/)
+    }
+    record({ run: null })
+    assert.equal((await relaunchFake(launched, 0)).code, 0)
+  })
+
+  test("옛 터미널은 Orca 가 답한 handle, 맡은 handle, 띄우기 기록 순으로 정하고 그 터미널만 닫는다", async () => {
+    for (const [values, terminal] of [
+      [{ terminal: "term_agent", assigneeHandle: "term_assigned" }, "term_agent"],
+      [{ terminal: undefined, assigneeHandle: "term_assigned" }, "term_assigned"],
+      [{ terminal: undefined }, "term_recorded"],
+    ] as const) {
+      record({ terminal: "term_recorded" })
+      state({ dispatches: { ctx_old: old(values) }, terminals: [{ handle: terminal, worktreePath: wt }] })
+      if (existsSync(log)) rmSync(log)
+      const r = await relaunchFake(launched, 0)
+      assert.equal(r.code, 0, r.out)
+      assert.deepEqual(
+        orcaCalls().filter((c) => c.includes("terminal close")),
+        [`orca terminal close --terminal ${terminal}`],
+      )
+    }
+  })
+
+  test("같은 Task 의 마지막 dispatch 를 모르면 더 새 worker 가 있다고 보지 않는다", async () => {
+    state({ latest: null })
+    assert.equal((await relaunchFake(launched, 0)).code, 0)
+  })
+
+  // 새 지시서에는 쓰지 못하는 비교 칸이 남은 옛 지시서
+  const oldSelection = (effort: string) =>
+    writeFileSync(spec, readFileSync(spec, "utf8").replace(/^worker 선택:.*$/m, `worker 선택: \`codex\` \`gpt-6.1-sol\` effort \`${effort}\`. 행: impl-explore. 비교: 없음. 이유: 테스트.`))
+  const inherited = { agent: "claude", model: "claude-opus-5-5", effort: "low" }
+  const chosen = { agent: "codex", model: "gpt-6.1-sol", effort: "medium" }
+  const withLauncher = (worker: string[]) => relaunch([], worker, { ...env, LAUNCH_WORKER: join(binDir, "fake-launcher.ts"), FAKE_LAUNCH_OUT: launched })
+  const options = (values: Record<string, string | null>) => Object.entries(values).flatMap(([name, value]) => (value === null ? [] : [`--${name}`, value]))
+
+  test("앞 worker 와 조합이 모두 같을 때만 옛 형식의 지시서를 그대로 이어 쓴다", async () => {
+    oldSelection("medium")
+    for (const [values, code] of [
+      [chosen, 0],
+      [{ ...chosen, agent: "claude" }, 3],
+      [{ ...chosen, model: "gpt-6.2-sol" }, 3],
+      [{ ...chosen, effort: "high" }, 3],
+      [{ ...inherited, effective: { ...inherited, alternation: { grade: "중", agent: "claude", reason: "교대", from: chosen } } }, 0],
+      [{ ...inherited, effective: { ...inherited, candidateOverride: { row: null, ...inherited, reason: "한도", from: chosen } } }, 0],
+    ] as const) {
+      record(values)
+      state({})
+      const r = await withLauncher(options(chosen))
+      assert.equal(r.code, code, r.out)
+      if (code) assert.match(r.stdout, /선택 검사를 통과하지 못한다.*비교/)
+    }
+    oldSelection("기본")
+    record({ effort: null })
+    state({})
+    const plain = await withLauncher(options({ ...chosen, effort: null }))
+    assert.equal(plain.code, 0, plain.out)
+  })
+
+  test("지시서와 다른 조합을 주면 고칠 줄을, 조합이 같거나 선택 줄이 없으면 거부하는 이유를 낸다", async () => {
+    oldSelection("medium")
+    record(inherited)
+    for (const [values, code] of [
+      [chosen, 3],
+      [{ ...chosen, agent: "grok" }, 1],
+      [{ ...chosen, model: "gpt-6.2-sol" }, 1],
+      [{ ...chosen, effort: "high" }, 1],
+    ] as const) {
+      const r = await withLauncher(options(values))
+      assert.equal(r.code, code, r.out)
+      assert.match(r.stdout, code === 1 ? /^RELAUNCH-FIX /m : /^RELAUNCH-REFUSED /m)
+    }
+    oldSelection("기본")
+    assert.equal((await withLauncher(options({ ...chosen, effort: null }))).code, 3)
+    writeFileSync(spec, readFileSync(spec, "utf8").replace(/^worker 선택:.*\n/m, ""))
+    const none = await withLauncher(options(chosen))
+    assert.equal(none.code, 3, none.out)
+    assert.deepEqual(touched(orcaCalls()), [])
+  })
+
+  test("살아 있는 worker 의 한도를 볼 수 없으면 거부한다", async () => {
+    state({ read_fails: true })
+    await refuses(/화면을 읽지 못해 사용 한도인지 볼 수 없다/)
+    record({ terminal: null })
+    state({ dispatches: { ctx_old: old({ terminal: undefined }) } })
+    await refuses(/터미널을 몰라 사용 한도 화면인지 볼 수 없다/)
+  })
+
+  test("구조화 worker 는 화면 대신 마지막 오류가 한도일 때만 넘긴다", async () => {
+    const structured = (lastError?: string) => ({ ctx_old: old({ terminal: "structworker_1", worker: { lastError } }) })
+    state({ dispatches: structured(), terminals: [] })
+    await refuses(/살아 있는 구조화 worker 가 사용 한도로 멈추지 않았다/)
+    state({ dispatches: structured("You've hit your usage limit."), terminals: [] })
+    const r = await relaunchFake(launched, 0)
+    assert.equal(r.code, 0, r.out)
+    assert.ok(!orcaCalls().some((c) => c.includes("terminal read")))
+  })
+
+  test("띄우기 전 검사가 종료 코드 0 이어도 통과 줄이 없거나, 통과 줄이 있어도 실패로 끝나면 거부한다", async () => {
+    env.FAKE_PREFLIGHT_OUT = "검사 결과를 알 수 없다\n"
+    await refuses(/띄우기 전 검사가 종료 코드 0 로 멈췄다/)
+    env.FAKE_PREFLIGHT_OUT = "PREFLIGHT-OK\n"
+    env.FAKE_PREFLIGHT_CODE = "1"
+    await refuses(/띄우기 전 검사가 종료 코드 1 로 멈췄다/)
+  })
+
+  test("메인 표지를 통과하지 못하거나 보존 표시를 쓰지 못하면 abandon 하기 전에 멈춘다", async () => {
+    const guarded = await relaunchFake(launched, 0, ["--not-main", " "])
+    assert.equal(guarded.code, 2, guarded.out)
+    mkdirSync(join(repo, ".orch/state"), { recursive: true })
+    writeFileSync(join(repo, ".orch/state/relaunch-hold"), "")
+    const unheld = await relaunchFake(launched, 0)
+    assert.equal(unheld.code, 1, unheld.out)
+    assert.match(unheld.stdout, /^RELAUNCH-FAIL hold /m)
+    assert.deepEqual(touched(orcaCalls()), [])
+  })
+})
+
+describe("옛 worker 를 멈춘 뒤 새 worker 를 띄우기까지", () => {
+  const launched = "LAUNCHED ctx_new term_new /wt"
+  const starts = () => launcherCalls().filter((line) => !line.includes("--preflight"))
+  beforeEach(() => writeSpec("claude", "claude-opus-5-5", "medium"))
+
+  test("터미널 목록을 읽지 못하면 옛 터미널이 닫혔다고 보지 않고 멈춘다", async () => {
+    state({ terminals_lost: true })
+    const r = await relaunchFake(launched, 0)
+    assert.equal(r.code, 1, r.out)
+    assert.match(r.stdout, /^RELAUNCH-FAIL close 터미널 목록을 읽지 못했다/m)
+    assert.deepEqual(starts(), [])
+    assert.ok(existsSync(holdFile()))
+  })
+
+  test("목록에 없는 옛 터미널은 닫으려 하지 않는다", async () => {
+    state({ terminals: [] })
+    const r = await relaunchFake(launched, 0)
+    assert.equal(r.code, 0, r.out)
+    assert.ok(!orcaCalls().some((c) => c.includes("terminal close")))
+  })
+
+  test("다시 열린 빈 셸을 닫지 못하면 멈추고, 에이전트가 붙은 새 터미널은 닫지 않는다", async () => {
+    state({ reopen_shell: true, close_fails_for: "term_shell" })
+    const stuck = await relaunchFake(launched, 0)
+    assert.equal(stuck.code, 1, stuck.out)
+    assert.match(stuck.stdout, /^RELAUNCH-FAIL close .*생긴 터미널 term_shell 을 닫지 못했다/m)
+    assert.deepEqual(starts(), [])
+    assert.ok(existsSync(holdFile()))
+    rmSync(log)
+    state({ reopen_shell: true, shell: { agentIdentity: "claude" } })
+    const r = await relaunchFake(launched, 0)
+    assert.equal(r.code, 0, r.out)
+    assert.ok(!orcaCalls().some((c) => c.includes("terminal close --terminal term_shell")))
+  })
+
+  test("옛 터미널을 닫기 전에 이미 있던 터미널과 워크트리를 모르는 터미널은 다시 열린 셸로 보고 닫지 않는다", async () => {
+    state({ opened: { handle: "term_user", worktreePath: wt }, reopen_shell: true, shell: { worktreePath: null } })
+    const r = await relaunchFake(launched, 0)
+    assert.equal(r.code, 0, r.out)
+    assert.deepEqual(
+      orcaCalls().filter((c) => c.includes("terminal close")),
+      ["orca terminal close --terminal term_old"],
+    )
+  })
+
+  test("빈 셸이 늦게 다시 열려도 기다리는 시간 안이면 닫고 띄운다", async () => {
+    state({ late_shell: true })
+    env.RELAUNCH_SHELL_WAIT_MS = "300"
+    const r = await relaunchFake(launched, 0)
+    assert.equal(r.code, 0, r.out)
+    assert.match(r.stdout, /^RELAUNCH-SHELL term_shell /m)
+  })
+
+  test("Task 상태는 목록의 다른 Task 가 아니라 이 Task 의 것으로 정한다", async () => {
+    state({ other_tasks: [{ id: "task_0", status: "failed" }] })
+    const r = await relaunchFake(launched, 0)
+    assert.equal(r.code, 0, r.out)
+    assert.equal(starts().length, 1)
+    assert.doesNotMatch(starts()[0], /--retry-of/)
+  })
+
+  test("받은 이유와 옵션을 자식에 넘기고, 실패하면 NEXT 가 같은 옵션을 다시 준다", async () => {
+    const extra = ["--repo", repo, "--dirty-ack", "이어받는다", "--working-ack", "모델을 바꾼다", "--lint-ack", "검사 이유", "--watch", "30", "--not-main", "테스트"]
+    const r = await relaunchFake("", 0, extra)
+    assert.equal(r.code, 1, r.out)
+    assert.match(r.stdout, /^RELAUNCH-FAIL launch /m)
+    const [preflight, start] = launcherCalls()
+    assert.match(preflight, / --retry-of ctx_old .*--lint-ack 검사 이유 --not-main 테스트 --preflight /)
+    assert.match(start, / --lint-ack 검사 이유 --not-main 테스트 --watch 30 --dirty-ack 이어받는다 -- /)
+    const next = r.stdout.split(" NEXT ")[1]
+    for (const [name, value] of [
+      ["--repo", repo],
+      ["--dirty-ack", "이어받는다"],
+      ["--working-ack", "'모델을 바꾼다'"],
+      ["--lint-ack", "'검사 이유'"],
+      ["--watch", "30"],
+      ["--not-main", "테스트"],
+    ])
+      assert.ok(next.includes(`${name} ${value}`) || next.includes(`${name} '${value}'`), `${name}: ${next}`)
+    assert.ok(existsSync(holdFile()))
+  })
+
+  test("주지 않은 옵션은 자식에도 NEXT 에도 넣지 않는다", async () => {
+    const r = await relaunchFake("", 0)
+    const texts = [...launcherCalls(), r.stdout.split(" NEXT ")[1]]
+    for (const line of texts) assert.doesNotMatch(line, /--(?:dirty-ack|working-ack|lint-ack|grade-ack|watch|not-main|limited)\b/)
+  })
+
+  test("끝난 dispatch 라도 --limited 를 주면 그 제공자를 건너뛰고 한도 기록에 적는다", async () => {
+    writeSpec("codex", "gpt-6.2-sol", "medium")
+    const file = join(env.ORCH_MACHINE_DIR!, "worker-limited.json")
+    const fake = { ...env, LAUNCH_WORKER: join(binDir, "fake-launcher.ts"), FAKE_LAUNCH_OUT: launched }
+    const finished = { dispatches: { ctx_old: { runId: "run_1", taskId: "task_1", status: "failed", terminal: "term_old" } }, task: "failed", terminals: [] }
+    state(finished)
+    assert.equal((await relaunch([], [], fake)).code, 0)
+    assert.doesNotMatch(launcherCalls().join("\n"), /--limited-provider/)
+    assert.equal(existsSync(file), false)
+    state(finished)
+    const failed = await relaunch([], [], { ...fake, FAKE_LAUNCH_OUT: "" })
+    assert.match(failed.stdout, /^RELAUNCH-FAIL launch .*NEXT /m)
+    assert.doesNotMatch(failed.stdout, /--limited/, "한도로 끝나지 않은 worker 를 한도로 적는 명령을 주지 않는다")
+    rmSync(log)
+    state(finished)
+    assert.equal((await relaunch(["--limited"], [], fake)).code, 0)
+    for (const line of launcherCalls()) assert.match(line, /--limited-provider codex/)
+    const [check] = Object.values(JSON.parse(readFileSync(file, "utf8")).checks as Record<string, { provider: string; dispatches: string[] }>)
+    assert.deepEqual([check.provider, check.dispatches], ["codex", ["ctx_old"]])
+    // 실제로 돈 제공자가 지시서의 것과 다르면 돈 쪽을, 한도 표에 없는 제공자는 넘기지 않는다
+    for (const [effective, skipped] of [
+      [{ agent: "claude" }, "claude,codex"],
+      [{ agent: "gemini" }, "codex"],
+    ] as const) {
+      recordLaunch(repo, { ...readLaunch(repo, "ctx_old")!, effective })
+      rmSync(log)
+      state(finished)
+      assert.equal((await relaunch(["--limited"], [], fake)).code, 0)
+      for (const line of launcherCalls()) assert.ok(line.includes(`--limited-provider ${skipped} `), line)
+    }
+  })
+})
+
 describe("사용법", () => {
+  test("필요한 값이 없거나 형식이 틀리면 Orca 를 부르지 않고 2 로 끝난다", async () => {
+    const good = ["--dispatch", "ctx_old", "--run", "run_1"]
+    for (const args of [
+      ["--run", "run_1"],
+      ["--dispatch", "ctx_old"],
+      ["--dispatch", "a/b", "--run", "run_1"],
+      ["--dispatch", ".hidden", "--run", "run_1"],
+      [...good, "--unknown"],
+      [...good, "--dirty-ack", " "],
+      [...good, "--working-ack", " "],
+      [...good, "--lint-ack", " "],
+      [...good, "--grade-ack", " "],
+      [...good, "--watch", "1m"],
+      [...good, "--", "--task", "task_2"],
+    ]) {
+      const r = await inRelaunch(() => main(args, execute))
+      assert.equal(r.code, 2, `${args.join(" ")}\n${r.stderr}`)
+      assert.match(r.stderr, /relaunch-worker: /)
+    }
+    assert.equal((await inRelaunch(() => main(["--help"], execute))).code, 0, "도움말은 오류가 아니다")
+    assert.deepEqual(orcaCalls(), [])
+  })
+
   test("orch worker relaunch 가 다시 띄우기 도움말을 호출한다", async () => {
     const scripts = fileURLToPath(new URL("../", import.meta.url))
     const done = await inRelaunch(
@@ -1058,6 +1424,7 @@ describe("사용법", () => {
 
   test("에이전트나 모델 가운데 하나만 주거나 relaunch 가 정하는 옵션을 주면 사용법 오류다", async () => {
     assert.equal((await relaunch([], ["--agent", "claude"])).code, 2)
+    assert.equal((await relaunch([], ["--model", "claude-opus-5-5"])).code, 2)
     assert.equal((await relaunch([], ["--effort", "high"])).code, 2)
     assert.equal((await relaunch([], ["--agent", "claude", "--model", "m", "--terminal", "t"])).code, 2)
     assert.deepEqual(orcaCalls(), [])

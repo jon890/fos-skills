@@ -53,7 +53,7 @@ const has = (...words) => words.every((w) => args.includes(w))
 if (has('terminal', 'create')) {
   if (s.fail.create) fail('create failed')
   entry.request = JSON.parse(fs.readFileSync(path.join(s.reqDir, 'request.json'), 'utf8'))
-  fs.writeFileSync(path.join(s.reqDir, 'found.json'), JSON.stringify(s.found))
+  if (s.found) fs.writeFileSync(path.join(s.reqDir, 'found.json'), JSON.stringify(s.found))
   s.terminals.push({ handle: s.newHandle, worktreePath: s.worktree, agentIdentity: null, connected: true })
   save()
 }
@@ -65,10 +65,11 @@ else if (has('worker-list')) say({
   workers: s.dispatch.status === 'running' ? [{ dispatchId: s.dispatch.id, workerState: 'ready', agentTerminalHandle: 'term_old' }] : [],
   ...(s.twins ? { workers: s.twins } : {}),
 })
-else if (has('terminal', 'create')) say({ terminal: { handle: s.newHandle } })
+else if (has('terminal', 'create')) say(s.created || { terminal: { handle: s.newHandle } })
 else if (has('terminal', 'list')) say({ terminals: s.terminals.map((t) => t.handle === s.newHandle && go ? { ...t, agentIdentity: s.newIdentity } : t) })
 else if (has('terminal', 'read')) {
   const h = val('--terminal')
+  if (s.fail.read) fail('read failed')
   say({ terminal: { source: 'screen', tail: h === s.newHandle ? (go ? s.newScreen : ['$']) : (s.screens[h] || []) } })
 } else if (has('terminal', 'close')) {
   const h = val('--terminal')
@@ -89,14 +90,16 @@ else if (has('worker-abandon')) {
 } else if (has('worker-show') && val('--dispatch') !== s.dispatch.id) {
   if (s.fail.showTwin) fail('show failed')
   say(val('--dispatch') === 'ctx_new' ? { dispatch: { id: 'ctx_new', status: 'running', runId: 'run_a' }, worker: { worktreeId: 'ws::' + s.worktree } } : { dispatch: { id: val('--dispatch'), followUpOf: s.followUpOf }, worker: {} })
-} else if (has('worker-show')) say({ dispatch: s.dispatch, worker: s.worker })
+} else if (has('worker-show')) { if (s.fail.show) fail('show failed'); say({ dispatch: s.dispatch, worker: s.worker, terminal: s.shownTerminal }) }
 else if (has('task-list')) { if (s.fail.tasksAfterGo && go) fail('tasks failed'); say({ tasks: s.tasks }) }
 else if (has('dispatch-show')) say({ dispatch: { id: s.latest, status: s.dispatch.status } })
 else if (has('worker-start')) {
   if (s.fail.startFence) fail('코디네이터가 바뀌었다', 'consumer_fenced')
   if (s.fail.start) fail('outcome_unknown')
+  // 새 dispatch id 를 냈지만 시작은 실패했다
+  if (s.halfStarted) { fs.writeSync(1, JSON.stringify({ ok: s.halfStarted.ok, result: { dispatch: { id: 'ctx_new' } } })); process.exit(s.halfStarted.code) }
   s.latest = 'ctx_new'; save()
-  say({ dispatch: { id: 'ctx_new', taskId: s.dispatch.taskId } })
+  say(s.started || { dispatch: { id: 'ctx_new', taskId: s.dispatch.taskId } })
 } else { fs.writeSync(2, 'unknown ' + args.join(' ')); process.exit(9) }
 `
 
@@ -119,6 +122,7 @@ function fakePs(argv: string[]): RunResult | null {
         "",
       ].join("\n"),
     )
+  if (argv.includes("-p") && argv[argv.indexOf("-p") + 1] === "10") return out("/bin/zsh -c claude --plugin-dir /shell\n")
   if (argv.includes("-p") && argv[argv.indexOf("-p") + 1] === "12") return out(`claude --plugin-dir ${view} --permission-mode auto --model m\n`)
   return null
 }
@@ -262,6 +266,15 @@ test("메모리가 모자라면 기존 dispatch 를 건드리지 않고 재개�
   assert.equal(waiting.command, "resume")
   assert.ok(waiting.args.includes("ctx_old"))
   assert.equal(waiting.worktree, worktree)
+  assert.equal(waiting.replaceTerminal, "term_old")
+})
+
+test("이미 끝난 dispatch 의 재개를 대기 목록에 두면 옛 터미널의 자리를 이어받는다고 적지 않는다", async () => {
+  lost()
+  const r = await run(["--dispatch", "ctx_old"], { ORCH_CAPACITY_FORCE: "memory" })
+  assert.match(r.stdout, /^LAUNCH-QUEUED /m, r.stdout + r.stderr)
+  const [waiting] = JSON.parse(readFileSync(join(repo, ".orch", "queue", "launch-wait.json"), "utf8"))
+  assert.equal(waiting.replaceTerminal, undefined)
 })
 
 const boardRow = (dispatch: string) => ({ role: "impl", dispatch, worktree: "old", branch: "feat/old", pr: null, status: "lost", at: "2026-12-01T00:00:00Z", endedAt: "2026-12-01T01:00:00Z" })
@@ -293,7 +306,8 @@ for (const [name, items, expected] of [
     const r = await run(["--dispatch", "ctx_old"], { ORCH_CAPACITY_FORCE: "memory" })
     assert.match(r.stdout, /^LAUNCH-QUEUED /m, r.stdout + r.stderr)
     const file = join(repo, ".orch", "queue", "launch-wait.json")
-    assert.equal(JSON.parse(readFileSync(file, "utf8"))[0].item, expected)
+    const [waiting] = JSON.parse(readFileSync(file, "utf8"))
+    assert.deepEqual([waiting.item, waiting.spec], [expected, spec])
     if (expected) await withLocker(inOrder, () => dropLaunchWaitsOfItem(repo, expected))
     assert.equal(JSON.parse(readFileSync(file, "utf8")).length, expected ? 0 : 1)
   })
@@ -825,12 +839,14 @@ const OTHER_ACCOUNT = [" This session belongs to another account", "", " ❯ 1. 
 for (const [taskStatus, retry] of [
   ["ready", ""],
   ["failed", " --retry-of ctx_old"],
+  ["blocked", " --retry-of ctx_old"],
 ]) {
   test(`start-agent: 다른 계정의 세션이라는 창이 뜨면 고르지 않고 바로 멈추고 launch 로 이어받게 한다(Task ${taskStatus})`, async () => {
     recordLaunch(repo, { dispatch: "ctx_old", task: "task_a", terminal: "term_old", worktree, run: "run_a", spec: "/specs/old.md" })
     setState((s) => {
       s.newScreen = OTHER_ACCOUNT
       s.tasks[0].status = taskStatus
+      s.tasks.unshift({ id: "task_else", status: taskStatus === "ready" ? "failed" : "ready" })
     })
     const started = Date.now()
     const r = await run(["--dispatch", "ctx_old", "--timeout-ms", "60000"])
@@ -997,6 +1013,7 @@ test("이미 돌던 터미널을 이으면 후속 dispatch 가 받았던 지시�
   assert.equal(send[send.indexOf("--to") + 1], "dispatch:ctx_new")
   assert.match(send[send.indexOf("--body") + 1], /\/specs\/next\.md/)
   assert.doesNotMatch(r.stdout, /지시를 전하지 못했다/)
+  assert.equal(readLaunch(repo, "ctx_new")!.spec, "/specs/old.md", "원래 일의 기록은 후속 지시서로 바꾸지 않는다")
 
   rmSync(logFile)
   revived((s) => (s.fail.send = true))
@@ -1070,6 +1087,10 @@ test("후속 dispatch 가 그사이 스스로 끝났으면 그 터미널을 잇�
   assert.deepEqual([...calls("task-update"), ...calls("orchestration", "send")], [])
   assert.equal(readLaunch(repo, "ctx_twin")!.spec, "/specs/next.md")
   for (const dispatch of ["ctx_old", "ctx_new"]) assert.equal(readLaunch(repo, dispatch)!.undelivered, undefined)
+  revived((s) => ((s.twinSettled = true), (s.fail.start = true)))
+  const failed = await run()
+  assert.equal(failed.status, 1, failed.stdout + failed.stderr)
+  assert.doesNotMatch(failed.stdout, /\/specs\/next\.md/, "이미 끝낸 지시를 다시 보내라고 하지 않는다")
 })
 
 test("이어 띄우면 상주 루프가 볼 옛 dispatch 와 세션을 기록에 남긴다", async () => {
@@ -1107,6 +1128,18 @@ const refusals: [string, () => void, RegExp][] = [
   ["사용자가 연 터미널일 수 있으면(소유가 owned 가 아님)", () => revived((s) => (s.twins[0].resource.ownershipState = "external")), /이미 다른 터미널에서 돈다: term_twin/],
   ["사용자가 열어 두기로 한 터미널이면", () => revived((s) => (s.twins[0].resource.retainedReason = "user_requested")), /이미 다른 터미널에서 돈다: term_twin/],
   ["이 dispatch 의 후속이 아니면", () => revived((s) => (s.followUpOf = null)), /이미 다른 터미널에서 돈다: term_twin/],
+  [
+    "쉬는 후속 터미널이 둘이면",
+    () => {
+      revived((s) => {
+        s.terminals.push({ ...s.terminals[0], handle: "term_twin2" })
+        s.screens.term_twin2 = s.screens.term_twin
+        s.twins.push({ ...s.twins[0], dispatchId: "ctx_twin2", agentTerminalHandle: "term_twin2" })
+      })
+      psLines.push(psLines[0].replace("21", "22").replace("term_twin", "term_twin2"))
+    },
+    /이미 다른 터미널에서 돈다: term_twin\(.*, term_twin2\(/,
+  ],
   ["dispatch 없는 터미널이면", () => revived((s) => (s.twins = [])), /이미 다른 터미널에서 돈다: term_twin/],
   ["다른 워크트리의 터미널이 같은 세션을 돌면", () => revived((s) => ((s.twins = []), (s.terminals[0].worktreePath = "/elsewhere"))), /이 워크트리의 터미널이 아니거나/],
   ["후속 dispatch 는 살아 있는데 프로세스가 아직 보이지 않으면", () => (revived(), (psLines = [])), /프로세스를 확인하지 못했다/],
@@ -1145,6 +1178,339 @@ test("한도로 멈춘 worker 의 옛 터미널은 같은 세션이어도 막지
   assert.equal(r.status, 3, r.stdout + r.stderr)
   assert.deepEqual(closed(), ["term_new"])
   assert.deepEqual(calls("worker-abandon"), [])
+})
+
+test("한도로 멈춘 worker 는 이 dispatch 의 쉬는 후속 터미널이 있어도 그 터미널에 잇지 않는다", async () => {
+  revived((s) => {
+    s.dispatch.status = "running"
+    s.terminals.push({ handle: "term_old", worktreePath: worktree, agentIdentity: "claude", connected: true })
+    s.screens.term_old = baseState().screens.term_old
+  })
+  const r = await run()
+  assert.equal(r.status, 3, r.stdout + r.stderr)
+  assert.match(r.stdout, /이미 다른 터미널에서 돈다: term_twin/)
+  assert.deepEqual([...calls("worker-abandon"), ...calls("worker-start")], [])
+})
+
+// 터미널이 사라진 failed dispatch. 바로 이어 띄울 수 있는 상태다
+const lost = (patch: (s: State) => void = () => {}) =>
+  setState((s) => {
+    s.dispatch.status = "failed"
+    s.tasks[0].status = "ready"
+    s.terminals = []
+    patch(s)
+  })
+
+const recorded = () => recordLaunch(repo, { dispatch: "ctx_old", task: "task_a", terminal: "term_old", worktree, branch: "feat/old", run: "run_a", spec: "/specs/old.md" })
+
+const untouched: [string, () => void, RegExp, number?][] = [
+  ["Run 을 모르면", () => lost((s) => delete s.dispatch.runId), /Run 이나 Task 를 읽지 못했다/],
+  ["Task 를 모르면", () => lost((s) => delete s.dispatch.taskId), /Run 이나 Task 를 읽지 못했다/],
+  ["모델을 모르면", () => lost((s) => delete s.worker.startOptions.launch.effective.model), /모델이 없다/],
+  ["워크트리가 사라졌으면", () => (recorded(), lost((s) => (s.worker.worktreeId = "ws::/gone/wt"))), /워크트리 \/gone\/wt 가 없다/],
+  ["워크트리를 모르면", () => (recorded(), lost((s) => delete s.worker.worktreeId)), /워크트리 - 가 없다/],
+  ["마지막 dispatch 를 모르면", () => lost((s) => (s.latest = null)), /더 새 dispatch - 가 있다/],
+  ["살아 있는 dispatch 의 터미널이 목록에 없으면", () => setState((s) => (s.terminals = [])), /터미널이 열려 있지 않다/],
+  ["살아 있는 dispatch 의 화면을 읽지 못하면", () => setState((s) => (s.fail.read = true)), /화면을 읽지 못했다/, 1],
+  ["failed 인데 Task 가 ready 가 아니면", () => lost((s) => (s.tasks[0].status = "completed")), /상태 failed, Task 상태 completed 는 resume 대상이 아니다/],
+  [
+    "다른 Task 만 ready 면",
+    () =>
+      lost(
+        (s) =>
+          (s.tasks = [
+            { id: "task_x", status: "ready" },
+            { id: "task_a", status: "completed" },
+          ]),
+      ),
+    /Task 상태 completed 는 resume 대상이 아니다/,
+  ],
+  ["끝난 dispatch 면", () => lost((s) => (s.dispatch.status = "completed")), /상태 completed, Task 상태 ready 는 resume 대상이 아니다/],
+  [
+    "끝난 dispatch 의 맡은 handle 은 닫혔어도 Orca 가 답한 터미널이 열려 있으면",
+    () => lost((s) => ((s.dispatch.assigneeHandle = "term_gone"), (s.terminals = [{ handle: "term_old", worktreePath: worktree }]))),
+    /터미널 term_old 이 아직 열려 있다/,
+  ],
+  [
+    "끝난 dispatch 의 터미널을 맡은 handle 로만 알 때 그 터미널이 열려 있으면",
+    () => lost((s) => (delete s.worker.agentTerminalHandle, (s.terminals = [{ handle: "term_old", worktreePath: worktree }]))),
+    /터미널 term_old 이 아직 열려 있다/,
+  ],
+  [
+    "끝난 dispatch 의 터미널을 터미널 칸으로만 알 때 그 터미널이 열려 있으면",
+    () =>
+      lost((s) => {
+        delete s.worker.agentTerminalHandle
+        delete s.dispatch.assigneeHandle
+        s.shownTerminal = { handle: "term_seen" }
+        s.terminals = [{ handle: "term_seen", worktreePath: worktree }]
+      }),
+    /터미널 term_seen 이 아직 열려 있다/,
+  ],
+]
+for (const [name, prepare, reason, code = 3] of untouched)
+  test(`${name} 새 터미널을 열지 않고 거부한다`, async () => {
+    prepare()
+    const r = await run()
+    assert.equal(r.status, code, r.stdout + r.stderr)
+    assert.match(r.stdout, /^RESUME-FAIL target /m)
+    assert.match(r.stdout, reason)
+    assert.deepEqual(writes(), [])
+  })
+
+test("실제 실행 설정이 없으면 요청한 설정, 시작 옵션의 에이전트 순으로 쓰고 워크트리도 시작 옵션에서 찾는다", async () => {
+  for (const [options, expected] of [
+    [{ launch: { requested: { agent: "claude", model: "m-req", effort: "high" } }, resolvedWorktreeId: `ws::${worktree}` }, ["claude", "m-req", "high"]],
+    [{ agent: "claude", launch: { requested: { model: "m-req" } }, worktree: `path:${worktree}` }, ["claude", "m-req", null]],
+  ] as const) {
+    lost((s) => {
+      delete s.worker.worktreeId
+      s.worker.startOptions = options
+    })
+    rmSync(logFile, { force: true })
+    const r = await run()
+    assert.equal(r.status, 0, r.stdout + r.stderr)
+    const { agent, model, effort, worktree: at } = calls("terminal", "create")[0].request!
+    assert.deepEqual([agent, model, effort, at], [...expected, worktree])
+  }
+})
+
+test("옛 claude 의 --plugin-dir 를 읽지 못해도 이어 띄우고, 한도로 멈춘 worker 가 아니면 찾지 않는다", async () => {
+  psFails = true
+  const r = await run()
+  assert.equal(r.status, 0, r.stdout + r.stderr)
+  assert.equal(calls("terminal", "create")[0].request!.pluginDir, null)
+  psFails = false
+  // Orca 가 준 플러그인 폴더가 아니어도 옛 worker 가 쓰던 값을 그대로 쓴다
+  view = "/opt/view"
+  rmSync(logFile)
+  setState(() => {})
+  assert.equal((await run()).status, 0)
+  assert.equal(calls("terminal", "create")[0].request!.pluginDir, view)
+  rmSync(logFile)
+  lost()
+  assert.equal((await run()).status, 0)
+  assert.equal(calls("terminal", "create")[0].request!.pluginDir, null)
+})
+
+test("옛 터미널과 이름이 앞부분만 같은 터미널의 --plugin-dir 는 쓰지 않는다", async () => {
+  setState((s) => {
+    s.dispatch.assigneeHandle = s.worker.agentTerminalHandle = s.terminals[0].handle = "term_ol"
+    s.screens.term_ol = s.screens.term_old
+  })
+  const r = await run()
+  assert.equal(r.status, 0, r.stdout + r.stderr)
+  assert.equal(calls("terminal", "create")[0].request!.pluginDir, null)
+})
+
+test("새 터미널의 handle 을 바깥 칸으로 받아도 쓰고, 받지 못하면 옛 dispatch 를 건드리지 않는다", async () => {
+  setState((s) => (s.created = { handle: "term_new" }))
+  assert.match((await run()).stdout, /^RESUMED ctx_new term_new /m)
+  rmSync(logFile)
+  setState((s) => (s.created = { terminal: {} }))
+  const r = await run()
+  assert.equal(r.status, 3, r.stdout + r.stderr)
+  assert.match(r.stdout, /^RESUME-FAIL find .*응답에 handle 이 없다/m)
+  assert.deepEqual([...calls("worker-abandon"), ...calls("worker-start"), ...calls("terminal", "close")], [])
+})
+
+test("새 터미널의 실행기가 시한 안에 답하지 않으면 새 터미널만 닫고 옛 dispatch 를 건드리지 않는다", async () => {
+  setState((s) => (s.found = null))
+  const r = await run(["--dispatch", "ctx_old", "--timeout-ms", "1"])
+  assert.equal(r.status, 3, r.stdout + r.stderr)
+  assert.match(r.stdout, /^RESUME-FAIL find 새 터미널의 실행기가 시한 안에 결과를 쓰지 않았다/m)
+  assert.deepEqual(closed(), ["term_new"])
+  assert.deepEqual(calls("worker-abandon"), [])
+})
+
+test("새 터미널의 실행기가 늦게 답해도 시한 안이면 이어 띄운다", async () => {
+  setState((s) => (s.found = null))
+  setTimeout(() => writeFileSync(join(reqDir, "found.json"), JSON.stringify(baseState().found)), 100)
+  const r = await run()
+  assert.equal(r.status, 0, r.stdout + r.stderr)
+  assert.match(r.stdout, /^RESUMED ctx_new term_new sess-1$/m)
+})
+
+test("에이전트가 늦게 붙어도 시한 안이면 기다렸다가 잇는다", async (t) => {
+  const later = setTimeout
+  t.mock.method(globalThis, "setTimeout", (done: () => void, ms = 0) => later(done, ms / 100))
+  setState((s) => (s.newIdentity = null))
+  later(() => {
+    const s = JSON.parse(readFileSync(stateFile, "utf8")) as State
+    writeFileSync(stateFile, JSON.stringify({ ...s, newIdentity: "claude" }))
+  }, 150)
+  const r = await run()
+  assert.equal(r.status, 0, r.stdout + r.stderr)
+  assert.match(r.stdout, /^RESUMED ctx_new term_new sess-1$/m)
+})
+
+test("새 터미널에 다른 에이전트가 붙어 있거나 다른 터미널에만 에이전트가 있으면 준비된 것으로 보지 않는다", async () => {
+  for (const [identity, seen] of [
+    ["codex", "codex"],
+    [null, "-"],
+  ]) {
+    setState((s) => {
+      s.newIdentity = identity
+      s.terminals.unshift({ handle: "term_else", worktreePath: "/elsewhere", agentIdentity: "claude", connected: true })
+    })
+    const r = await run(["--dispatch", "ctx_old", "--timeout-ms", "1"])
+    assert.equal(r.status, 3, r.stdout + r.stderr)
+    assert.match(r.stdout, new RegExp(`^RESUME-FAIL start-agent .*마지막 상태 agentIdentity=${seen}`, "m"))
+    // 앞 실행의 잠금은 이 프로세스의 pid 라 살아 있는 것으로 보인다
+    rmSync(reqDir, { recursive: true })
+  }
+  assert.deepEqual(calls("worker-start"), [])
+})
+
+test("에이전트가 뜬 뒤 Task 상태를 읽지 못하면 잇지 않고 새 터미널을 남긴다", async () => {
+  setState((s) => (s.fail.tasksAfterGo = true))
+  const r = await run()
+  assert.equal(r.status, 1, r.stdout + r.stderr)
+  assert.match(r.stdout, /^RESUME-FAIL link Task 상태를 읽지 못했다\(터미널 term_new 은 남긴다\)/m)
+  assert.deepEqual(calls("worker-start"), [])
+  assert.deepEqual(closed(), ["term_old"])
+})
+
+test("Task 가 blocked 면 --retry-of 를 붙이고, 직접 부른 실행은 --from 을 붙이지 않는다", async () => {
+  lost((s) => {
+    s.dispatch.status = "abandoned"
+    s.tasks = [
+      { id: "task_x", status: "ready" },
+      { id: "task_a", status: "blocked" },
+    ]
+  })
+  // 대기 항목 없이 남은 REPLAY_FROM 은 쓰지 않는다. dispatch 와 같은 --run 은 받는다
+  const r = await run(["--dispatch", "ctx_old", "--run", "run_a"], { [REPLAY_FROM]: "term_other" })
+  assert.equal(r.status, 0, r.stdout + r.stderr)
+  const start = calls("worker-start")[0].args
+  assert.equal(start[start.indexOf("--retry-of") + 1], "ctx_old")
+  assert.ok(!start.includes("--from"))
+})
+
+test("시작 응답의 dispatch id 가 어느 칸에 있어도 이은 것으로 보고, 없으면 이었다고 알리지 않는다", async () => {
+  for (const [started, code] of [
+    [{ dispatchId: "ctx_new" }, 0],
+    [{ worker: { dispatchId: "ctx_new" } }, 0],
+    [{ worker: {} }, 1],
+  ] as const) {
+    lost((s) => (s.started = started))
+    const r = await run()
+    assert.equal(r.status, code, r.stdout + r.stderr)
+    assert.equal(/^RESUMED ctx_new /m.test(r.stdout), code === 0)
+  }
+})
+
+test("시작이 실패로 끝났으면 응답에 dispatch id 가 있어도 이었다고 알리지 않고, 그 id 로 자리를 적어 둔다", async () => {
+  for (const halfStarted of [
+    { ok: false, code: 0 },
+    { ok: true, code: 1 },
+  ]) {
+    lost((s) => (s.halfStarted = halfStarted))
+    const r = await run()
+    assert.equal(r.status, 1, r.stdout + r.stderr)
+    assert.match(r.stdout, /^RESUME-FAIL link /m)
+    assert.doesNotMatch(r.stdout, /^RESUMED /m)
+    const dir = join(root, "machine", "worker-launch")
+    const starts = readdirSync(dir).filter((name) => name.startsWith("start-"))
+    assert.deepEqual(
+      starts.map((name) => JSON.parse(readFileSync(join(dir, name), "utf8")).dispatch),
+      ["ctx_new"],
+    )
+    rmSync(reqDir, { recursive: true, force: true })
+  }
+})
+
+test("직접 부른 실행의 연결이 거절되면 새 터미널을 남겨 두고 잇는 명령을 낸다", async () => {
+  lost((s) => (s.fail.startFence = true))
+  const r = await run()
+  assert.equal(r.status, 1, r.stdout + r.stderr)
+  assert.match(r.stdout, /^NEXT .* --terminal term_new$/m)
+  assert.deepEqual(closed(), [])
+})
+
+// 대기 목록의 항목으로 다시 부른 실행
+async function replayed() {
+  const queue = join(repo, ".orch", "queue")
+  mkdirSync(queue, { recursive: true })
+  const args = ["--dispatch", "ctx_old"]
+  const row = {
+    id: "wait_resume",
+    command: "resume",
+    resumeDispatch: "ctx_old",
+    run: "run_a",
+    spec: "/specs/old.md",
+    args: ["--repo", repo, ...args],
+    cwd: repo,
+    registeredAt: Date.now(),
+    notifiedAt: null,
+  }
+  writeFileSync(join(queue, "launch-wait.json"), JSON.stringify([row]))
+  return run(args, { [REPLAY_ID]: "wait_resume", [REPLAY_FROM]: "term_coordinator" })
+}
+
+test("대기열에서 띄웠어도 코디네이터가 바뀐 거절이 아니면 이었는지 모르는 새 터미널을 닫지 않는다", async () => {
+  lost((s) => (s.fail.start = true))
+  const r = await replayed()
+  assert.equal(r.status, 1, r.stdout + r.stderr)
+  assert.doesNotMatch(r.stderr, new RegExp(START_FENCED))
+  assert.deepEqual(closed(), [])
+})
+
+test("대기열에서 이미 돌던 터미널의 연결이 거절돼도 그 터미널은 닫지 않는다", async () => {
+  revived((s) => (s.fail.startFence = true))
+  const r = await replayed()
+  assert.equal(r.status, 1, r.stdout + r.stderr)
+  assert.match(r.stdout, /이미 돌던 터미널이라 닫지 않는다/)
+  assert.deepEqual(closed(), ["term_new"])
+})
+
+test("후속 dispatch 를 끝내지 못하면 그 터미널을 잇지 않고 새 터미널만 닫는다", async () => {
+  revived((s) => (s.fail.abandonTwin = true))
+  const r = await run()
+  assert.equal(r.status, 3, r.stdout + r.stderr)
+  assert.match(r.stdout, /^RESUME-FAIL cleanup 같은 세션을 도는 후속 dispatch ctx_twin 를 abandon 하지 못했다/m)
+  assert.deepEqual(closed(), ["term_new"])
+  assert.deepEqual([...calls("worker-start"), ...calls("task-update")], [])
+})
+
+test("후속 dispatch 가 맡던 검증은 새 dispatch 가 이어받고, 스스로 끝난 후속의 검증은 그대로 둔다", async () => {
+  const orchDir = join(repo, ".orch")
+  for (const [settled, holder] of [
+    [false, "ctx_new"],
+    [true, "ctx_twin"],
+  ] as const) {
+    revived((s) => (s.twinSettled = settled))
+    putRecord(orchDir, "feat/x", [request(1), assign(1, "r1", "ctx_twin")])
+    const r = await run()
+    assert.equal(r.status, 0, r.stdout + r.stderr)
+    const { assignee } = verificationState(recordEvents(orchDir, "feat/x"), 1)
+    assert.equal(assignee?.kind === "worker" ? assignee.dispatch : null, holder)
+  }
+})
+
+test("worker 의 저장소를 확인하지 못하거나 메인 표지를 통과하지 못하면 아무것도 하지 않는다", async () => {
+  setState((s) => (s.fail.show = true))
+  const unread = await run()
+  assert.equal(unread.status, 1, unread.stdout + unread.stderr)
+  assert.match(unread.stderr, /MAIN-TARGET-UNKNOWN/)
+  setState(() => {})
+  assert.equal((await run(["--dispatch", "ctx_old", "--not-main", " "])).status, 2)
+  assert.deepEqual(writes(), [])
+})
+
+test("모르는 옵션과 잘못된 시한은 2 로, 도움말은 0 으로 끝나고 Orca 를 부르지 않는다", async () => {
+  const good = ["--dispatch", "ctx_old"]
+  for (const args of [
+    [...good, "--unknown"],
+    [...good, "--timeout-ms", "0"],
+    [...good, "--timeout-ms", "1.5"],
+    [...good, "--timeout-ms", "x"],
+  ])
+    assert.equal((await run(args)).status, 2, args.join(" "))
+  const help = await run(["--help"])
+  assert.equal(help.status, 0)
+  assert.match(help.stdout, /--dispatch/)
+  assert.deepEqual(log(), [])
 })
 
 test("orch worker resume 은 resume-worker.ts 를 dispatch 와 저장소로 부른다", async () => {
