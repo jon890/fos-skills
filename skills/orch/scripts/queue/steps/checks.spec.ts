@@ -2,7 +2,7 @@
 import assert from "node:assert/strict"
 import { describe, test } from "node:test"
 import type { TestContext } from "node:test"
-import { both, CI, pr, stepsWorld } from "../../../tests/helpers/queue-steps.ts"
+import { both, CI, ok, pr, stepsWorld } from "../../../tests/helpers/queue-steps.ts"
 
 test("기준 브랜치를 합쳐 HEAD 가 바뀌면 규칙이 더하는 필수 체크도 새 HEAD 에서 다시 구해 기다린다", async (t) => {
   const w = stepsWorld(t, { queue: { required_rules: [{ when: { label: "full" }, require: "e2e" }] } })
@@ -44,6 +44,46 @@ test("앞지르기에서 체크가 실패한 PR 은 큐에서 빼지 않고 제 
   assert.match(r.stdout, /2 앞지르지 않는다: 체크가 끝나지 않았거나 실패했다/, both(r))
   assert.deepEqual(w.merged(), ["1 abc", "2 abc"], both(r))
 })
+
+test("기다리던 체크를 읽지 못하면 그 뒤 다시 읽히더라도 새 체크가 붙는지 다시 보지 않은 채로 머지하지 않는다", async (t) => {
+  const w = stepsWorld(t)
+  // 대기가 끝난 뒤 머지 전 조건이 체크를 읽을 때는 다시 읽힌다
+  let gate = false
+  w.fails = (method, args) => {
+    gate ||= method === "pulls.view" && String(args[1]).includes("mergeable")
+    return method === "checks.rollup" && !gate
+  }
+  const r = await w.run({ 1: pr(1) }, "--required", "CI", "1")
+  assert.match(r.stdout, /^STOP 1 체크 조회 실패/m, both(r))
+  assert.deepEqual(w.merged(), [])
+})
+
+test("체크를 기다리는 앞 PR 이 바꾼 파일을 읽지 못하면 겹치는지 알 수 없는 뒤 PR 을 먼저 머지하지 않는다", async (t) => {
+  const w = stepsWorld(t)
+  w.before = (method) => {
+    if (method === "checks.rollup" && w.count("checks.rollup") === 6) w.change(1, { statusCheckRollup: CI })
+  }
+  w.git = (args) => (args[0] === "diff" && args.includes("front") ? { ...ok, code: 128 } : undefined)
+  const waiting = pr(1, { headRefOid: "front", statusCheckRollup: [{ name: "CI", status: "IN_PROGRESS" }] })
+  const r = await w.run({ 1: waiting, 2: pr(2) }, "--required", "CI", "--require-up-to-date", "--up-to-date-when", "overlap", "1", "2")
+  assert.deepEqual(w.merged(), ["1 front", "2 abc"], both(r))
+})
+
+for (const [what, checks] of [
+  ["새 체크가 붙어 돌면", [...CI, { name: "e2e", status: "IN_PROGRESS" }]],
+  ["필수 체크가 사라졌으면", [{ ...CI[0], name: "lint" }]],
+] as const) {
+  test(`막 끝난 체크를 잠시 뒤 다시 볼 때 ${what} 머지하지 않고 멈춘다`, async (t) => {
+    const w = stepsWorld(t)
+    w.before = (method) => {
+      if (method === "checks.rollup" && w.count("checks.rollup") <= 1) w.change(1, { statusCheckRollup: checks })
+    }
+    const now = CI.map((check) => ({ ...check, completedAt: new Date().toISOString() }))
+    const r = await w.run({ 1: pr(1, { statusCheckRollup: now }) }, "--required", "CI", "1")
+    assert.match(r.stdout, /^STOP 1 새로 붙은 체크가 아직 돈다/m, both(r))
+    assert.deepEqual(w.merged(), [])
+  })
+}
 
 // 단계 없이 취소된 필수 체크는 실행이 시작되기 전에 취소된 것이라 한 번 다시 돌린다
 describe("단계 없이 취소된 필수 체크", () => {
