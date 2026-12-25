@@ -191,10 +191,11 @@ export function movePr(row: CloudRecord, pr: { number: number; branch: string },
   for (const key of ["ci", "ciWait", "base"] as const) delete row.notified[key]
 }
 
-// 닫혀 끝난 기록의 PR 이 같은 번호로 다시 열렸을 때 이어서 추적한다. 첫 CI 결과를 알리지 못한 채 닫혔다고만 알렸으면 첫 결과를 알리게 한다
-export function reopenPr(row: CloudRecord): void {
-  Object.assign(row, { state: "pr-open", endedAt: null, note: null })
-  if (row.ci?.state !== "passed" && row.ci?.state !== "failed") delete row.notified.ci
+// 닫혀 끝난 기록의 PR 이 같은 번호로 다시 열렸을 때 이어서 추적한다. CI 를 기다린 시간은 다시 찾은 때부터 잰다
+export function reopenPr(row: CloudRecord, now: number): void {
+  Object.assign(row, { state: "pr-open", endedAt: null, note: null, prAt: now })
+  delete row.readyAt
+  delete row.notified.ciWait
 }
 
 // 세션에 보낼 지시를 결과를 모르는 것으로 적고 그 시각을 돌려준다. 앞 지시는 덮이므로 실패하지 않은 앞 시각을 earlier 로 옮긴다.
