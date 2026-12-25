@@ -7,7 +7,7 @@ import { commonTemplate } from "../spec/common-document.ts"
 import { RULE_NAMES, topItems } from "../spec/common-rules.ts"
 import { readSpecFrontmatter } from "../spec/spec-frontmatter.ts"
 import type { FeatureDocs } from "./gate.ts"
-import { actualOf, CLOUD_RULES, cloudMark, cloudPrompt, cloudRules, STAGE_RULES } from "./prompt.ts"
+import { actualOf, CLOUD_RULES, cloudMark, cloudPrompt, cloudRules, PLUGIN_REPOSITORY, STAGE_RULES } from "./prompt.ts"
 
 let world: CloudWorld
 beforeEach(() => {
@@ -62,7 +62,7 @@ test("묻지 않기, 머지하지 않기, CI 고치기, 주소와 경로를 적�
 })
 
 test("삭제 명령의 승인을 기다리며 멈추지 않도록 rm 을 쓰지 말고 임시 파일을 두라고 지시한다", () => {
-  assert.match(prompt(), /`rm` 이 든 명령을 쓰지 않는다.*임시 폴더와 임시 워크트리는 그대로 둔다/)
+  assert.match(prompt(), /`rm` 이 든 명령을 쓰지 않고.*승인을 기다리며 세션이 멈추고.*임시 폴더와 임시 워크트리는 그대로 둔다/)
 })
 
 test("담당 경로 밖이 필요하면 할 수 있는 데까지 하고 남은 일을 PR 본문에 적으라고 지시한다", () => {
@@ -153,6 +153,19 @@ test("구현 단계는 스펙과 설계에 없는 결정을 고르지 않고 Dra
   assert.match(text, /요구사항마다 구현한 곳, 확인한 방법과 결과/)
 })
 
+test("작은 작업과 구현 단계 모두 fos-skills 파일이 없으면 공개 저장소를 clone 하고, 저장소 추가 도구는 부르지 말라고 지시한다", () => {
+  for (const text of [prompt(), stagePrompt()]) {
+    assert.ok(text.includes(`저장소 밖의 새 임시 폴더에 \`git clone --depth 1 ${PLUGIN_REPOSITORY}\` 로 받아 읽는다. 받은 파일은 커밋하지 않는다`))
+    assert.match(text, /세션에 저장소를 추가하거나\(`add_repo` 등\) 플러그인을 설치하는 도구를 부르지 않는다\. 승인을 기다리며/)
+    assert.match(text, /clone 도 실패하면 그 파일 없이 할 수 있는 데까지 하고, 하지 못한 일을 PR 본문에 적는다/)
+  }
+})
+
+test("clone 할 주소는 플러그인 매니페스트의 저장소 주소와 같다", () => {
+  const manifest = JSON.parse(readFileSync(new URL("../../../../../.claude-plugin/plugin.json", import.meta.url), "utf8")) as { repository?: unknown }
+  assert.equal(PLUGIN_REPOSITORY, manifest.repository)
+})
+
 test("구현 단계에서 바꾸는 규칙은 모두 있는 이름이고 orch 명령과 코디네이터를 시키지 않는다", () => {
   for (const [name, rule] of Object.entries(STAGE_RULES)) {
     assert.ok([...RULE_NAMES].includes(name), name)
@@ -178,8 +191,9 @@ test("작은 작업의 본문은 구현 단계를 받기 전과 같다", () => {
 - PR 을 연 뒤 CI 결과를 보고, 실패하면 원인을 고쳐 같은 브랜치에 push 한다.
 - PR 을 머지하지 않고 자동 머지도 켜지 않는다.
 - 커밋, PR 제목, PR 본문에 이 세션의 주소와 사용자 컴퓨터의 경로(\`/Users/\`, \`~/\`)를 적지 않는다.
-- \`rm\` 이 든 명령을 쓰지 않는다. 승인을 기다리며 세션이 멈추고 눌러 줄 사람이 없다. 임시 폴더와 임시 워크트리는 그대로 둔다. 저장소 파일은 \`git rm\` 으로 지운다.
+- \`rm\` 이 든 명령을 쓰지 않고, 세션에 저장소를 추가하거나(\`add_repo\` 등) 플러그인을 설치하는 도구를 부르지 않는다. 승인을 기다리며 세션이 멈추고 눌러 줄 사람이 없다. 임시 폴더와 임시 워크트리는 그대로 둔다. 저장소 파일은 \`git rm\` 으로 지운다.
 - 이 환경에는 \`orch\`, \`orca\` 명령과 사용자 컴퓨터의 파일이 없다. 그것을 쓰라는 규칙은 건너뛰고, 건너뛴 규칙을 PR 본문에 적는다.
+- fos-skills 플러그인도 없다. 지시가 fos-skills 스킬의 문서나 스크립트를 말하는데 작업 저장소에 그 파일이 없으면, 저장소 밖의 새 임시 폴더에 \`git clone --depth 1 https://github.com/jon890/fos-skills\` 로 받아 읽는다. 받은 파일은 커밋하지 않는다. clone 도 실패하면 그 파일 없이 할 수 있는 데까지 하고, 하지 못한 일을 PR 본문에 적는다.
 
 ## 규칙
 - 스펙과 계획 없이 바로 구현한다. PR 본문에 확인한 방법과 결과를 적는다.
