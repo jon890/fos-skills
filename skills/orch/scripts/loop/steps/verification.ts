@@ -6,6 +6,8 @@
 //        머지한 PR 에 등록했던 지시서는 같은 브랜치의 다음 PR 에 등록하지 않는다. 지시서가 남아 있을 뿐 새 일이 아니다. 닫힌 PR 이면 새 PR 에 등록한다.
 //        등록하지 못한 브랜치는 verificationGaps 로 자동 머지에 넘겨 그 PR 만 뺀다. 지시서 폴더, 띄우기 기록, 대기 목록을 읽지 못해
 //        대상을 모르면 verificationGaps 가 null 이고, 그 틱은 자동 머지를 하지 않는다. 형식이 틀린 지시서는 오류 이유로만 알린다.
+//        그다음 이 맥이 띄운 클라우드 작업의 PR 에, 그 지시서의 `merge.no_verification` 칸을 "필요 없음" 선택으로 적는다. 클라우드 세션은 스스로 고를 수 없다.
+//        작업 표시나 세션 주소로 확인했고(surePr) 지시서의 브랜치에서 연 PR 만 본다. 이미 선택이나 검증이 있으면 적지 않는다. 적지 못한 PR 은 선택이 없어 자동 머지되지 않으므로 오류 이유로만 알린다.
 //     2. 중단. 진행 중인 검증의 담당자가 결과 없이 끝났으면 stopped 를 적는다. 살아 있는지 모르면 적지 않는다(endedReason).
 //     3. 알림. 막힌 내 PR 마다 VERIFICATION-HOLD 를 주 Run 에 쓴다. PR, HEAD, 검증 번호, 이유 종류가 같으면 다시 보내지 않는다.
 //        전송에 성공한 뒤에만 state/verification-notices.json 에 적으므로, 실패하면 다음 틱이 다시 보낸다.
@@ -23,6 +25,7 @@ import { isObject, objectOr } from "../../core/json.ts"
 import { dispatchReleased } from "../../core/lost-workers.ts"
 import { carriedCommit } from "../../core/merge-readiness.ts"
 import {
+  canChooseAhead,
   CHOICE_MISSING,
   hasChoice,
   lastMerge,
@@ -37,6 +40,7 @@ import {
 } from "../../core/verification.ts"
 import type { BranchRecord, VerificationHold } from "../../core/verification.ts"
 import type { Assignee, VerificationEvent } from "../../core/verifications.schema.ts"
+import { cloudRecords, surePr } from "../../lib/cloud/records.ts"
 import { findMain } from "../../lib/coordinator/main-coordinator.ts"
 import { sendNotice } from "../../lib/coordinator/run-notice.ts"
 import { handedOver } from "../../lib/distribution/handoff-records.ts"
@@ -52,8 +56,9 @@ import { isQueueCommand, processes } from "../../lib/queue/queue-process.ts"
 import { readTurns } from "../../lib/queue/queue-turn.ts"
 import { reviewPrOfSpec, verifyTargetOfSpec } from "../../lib/review/review.ts"
 import { context as questionContext, readyOf } from "../../lib/spec/completion.ts"
+import { cloudOnlySpec, readSpecFrontmatter } from "../../lib/spec/spec-frontmatter.ts"
 import { workerRoleOf } from "../../lib/spec/spec.ts"
-import { assignRegistered, pullState, registerFrom } from "../../lib/verification/register.ts"
+import { assignRegistered, pullState, registerFrom, registerSpecChoice } from "../../lib/verification/register.ts"
 import { linkVerification, readVerification, verificationRecords, withVerificationLock } from "../../lib/verification/store.ts"
 import { readPause } from "../../lib/worker/pause.ts"
 import { isLive, LOST_DETAILS } from "../../lib/worker/worker-state.ts"
@@ -152,8 +157,10 @@ function specText(file: string): string | null {
 
 // 검증 지시서가 검증하는 열린 PR. 검증 지시서가 아니거나 열린 PR 이 없으면 null 이다. 막을 머지가 없으면 등록하지 않는다
 // 대상을 틀리게 적은 지시서는 오류 이유로만 알린다. 하나 때문에 저장소 전체의 자동 머지를 멈추지 않는다
-function verifiedPull(spec: string | null | undefined, open: readonly Open[], problems: Set<string>): Open | null {
+// 검증을 맡겼는지, 어느 브랜치의 것인지 알 수 없는 지시서의 글은 unsure 에 더한다
+function verifiedPull(spec: string | null | undefined, open: readonly Open[], problems: Set<string>, unsure: string[]): Open | null {
   const text = spec ? specText(spec) : null
+  if (text !== null && readSpecFrontmatter(text).format === "invalid") unsure.push(text)
   if (text === null || workerRoleOf(text) !== "verify") return null
   const number = reviewPrOfSpec(text)
   let branch: string | undefined
@@ -161,12 +168,23 @@ function verifiedPull(spec: string | null | undefined, open: readonly Open[], pr
     if (number === null) branch = verifyTargetOfSpec(text)?.branch
   } catch (error) {
     problems.add(`검증 지시서의 대상을 읽지 못했다: ${spec}: ${oneLine(error)}`)
+    // 대상이 어느 브랜치인지 모른다
+    unsure.push("")
     return null
   }
   return open.find((pr) => (number === null ? pr.branch === branch : pr.number === number)) ?? null
 }
 
-function supplement(ctx: StepContext, state: StepState, mine: readonly OwnPr[], open: readonly Open[], workers: Workers, notices: VerificationNotices, problems: Set<string>): Map<string, string> {
+function supplement(
+  ctx: StepContext,
+  state: StepState,
+  mine: readonly OwnPr[],
+  open: readonly Open[],
+  workers: Workers,
+  notices: VerificationNotices,
+  problems: Set<string>,
+  unsure: string[],
+): Map<string, string> {
   const { repo } = ctx
   const gaps = new Map<string, string>()
   const { records } = verificationRecords(repo)
@@ -190,7 +208,8 @@ function supplement(ctx: StepContext, state: StepState, mine: readonly OwnPr[], 
   const recordOf = (key: string, dispatch: string): BranchRecord | undefined => records.find(({ events }) => verifySpecRegistered(events, key, dispatch))
 
   // 지시서 칸
-  const { specs, invalid, unread } = verificationSpecs(repo, ctx.runs)
+  const { specs, invalid, invalidTexts, unread } = verificationSpecs(repo, ctx.runs)
+  unsure.push(...invalidTexts)
   for (const line of invalid) problems.add(`지시서 형식이 틀려 독립 검증 표시를 보지 못했다: ${line}`)
   if (unread.length > 0) throw new Error(`지시서를 읽지 못했다: ${unread.join("; ")}`)
   const kept = new Set<number>()
@@ -222,7 +241,7 @@ function supplement(ctx: StepContext, state: StepState, mine: readonly OwnPr[], 
   for (const wait of launchWaits(repo)) {
     const key = wait.verification ?? wait.id
     if (wait.outcome || wait.command !== "launch" || recordOf(key, key)) continue
-    const target = verifiedPull(wait.spec, open, problems)
+    const target = verifiedPull(wait.spec, open, problems, unsure)
     if (!target) continue
     guard(target.branch, () => registerFrom(repo, { branch: target.branch, pr: target.number }, { source: "verify-spec", key, reason: "띄우기를 기다리는 검증 지시서가 있다" }))
   }
@@ -246,7 +265,7 @@ function supplement(ctx: StepContext, state: StepState, mine: readonly OwnPr[], 
       }
       continue
     }
-    const target = verifiedPull(launch.spec, open, problems)
+    const target = verifiedPull(launch.spec, open, problems, unsure)
     if (!target) continue
     guard(target.branch, () => {
       const alive = holderAlive(eventsOf(target.branch), target.number, workers, state)
@@ -259,11 +278,44 @@ function supplement(ctx: StepContext, state: StepState, mine: readonly OwnPr[], 
   if (workers.unread.size > 0) {
     for (const launch of allLaunches(repo)) {
       if (!launch.run || !workers.unread.has(launch.run) || recordOf(launch.verification ?? launch.dispatch, launch.dispatch)) continue
-      const target = verifiedPull(launch.spec, open, problems)
+      const target = verifiedPull(launch.spec, open, problems, unsure)
       if (target && !handedOver(repo, target.branch)) failed(target.branch, `검증 worker ${launch.dispatch} 가 살아 있는지 확인하지 못했다`)
     }
   }
   return gaps
+}
+
+// 읽어 내지 못한 지시서가 이 브랜치의 것일 수 있는가. 글에 브랜치 이름이 있거나, 브랜치를 적은 줄이 없어 누구의 것인지 모르면 참이다
+const mayConcern = (text: string, branch: string): boolean => text.includes(branch) || !/^(?:branch|target):[ \t]*\S/m.test(text)
+
+// 클라우드 작업의 지시서가 미리 적은 "필요 없음" 을 그 작업의 PR 에 적는다. gaps 는 이번 틱에 등록할 검증을 다 확인하지 못한 브랜치고,
+// unsure 는 검증이 필요하다고 적었을 수 있는데 읽어 내지 못한 지시서의 글이다
+function chooseAhead(ctx: StepContext, mine: readonly OwnPr[], gaps: ReadonlyMap<string, string>, unsure: readonly string[], problems: Set<string>): void {
+  const { repo } = ctx
+  const clouds = cloudRecords(repo)
+    .filter(surePr)
+    .sort((a, b) => b.startedAt - a.startedAt)
+  for (const { number, branch } of mine) {
+    const work = clouds.find((row) => row.pr === number)
+    // 작업 표시를 본문에 인용한 다른 PR 도 그 작업의 PR 로 잡힐 수 있어(lib/cloud/track.ts 의 prBasis) 지시서의 브랜치인지도 본다
+    if (!work || work.specBranch !== branch || gaps.has(branch)) continue
+    const read = readVerification(repo, branch)
+    if (!read.ok || !canChooseAhead(read.events, number)) continue
+    // 띄운 뒤 다른 일로 바꿔 쓴 지시서의 칸은 이 PR 의 것이 아니다
+    const meta = cloudOnlySpec(work.spec)
+    const reason = meta?.branch === branch ? meta.merge?.no_verification : undefined
+    if (reason === undefined) continue
+    if (unsure.some((text) => mayConcern(text, branch))) {
+      problems.add(`#${number} 이 브랜치의 것일 수 있는 지시서를 읽어 내지 못해, 지시서에 적은 독립 검증 선택을 기록하지 않았다`)
+      continue
+    }
+    try {
+      if (ctx.skipPeerPr(number, branch) || handedOver(repo, branch)) continue
+      if (registerSpecChoice(repo, { branch, pr: number }, { id: work.id, spec: work.spec, reason })) log(`VERIFICATION-CHOICE #${number} not-needed 지시서 ${work.spec}`)
+    } catch (error) {
+      problems.add(`#${number} 지시서에 적은 독립 검증 선택을 기록하지 못했다: ${oneLine(error)}`)
+    }
+  }
 }
 
 // 등록은 했는데 그 worker 가 담당자로 적힌 적이 없는가. 띄운 뒤나 이어 띄운 뒤에 담당자를 적지 못한 경우다.
@@ -529,6 +581,7 @@ export async function syncVerifications(ctx: StepContext, state: StepState): Pro
   const { report, errors } = reporter(ctx)
   const { prs } = state
   const problems = new Set<string>()
+  const unsure: string[] = []
   let verificationGaps: Map<string, string> | null = null
   try {
     const workers = readWorkers(ctx)
@@ -538,9 +591,14 @@ export async function syncVerifications(ctx: StepContext, state: StepState): Pro
     if (prs.ok) {
       // 대상을 모르면 등록만 못 한다. 이미 있는 기록의 중단과 알림은 그대로 한다
       try {
-        verificationGaps = supplement(ctx, state, prs.mine, [...prs.mine, ...(prs.others ?? [])], workers, notices, problems)
+        verificationGaps = supplement(ctx, state, prs.mine, [...prs.mine, ...(prs.others ?? [])], workers, notices, problems, unsure)
       } catch (error) {
         problems.add(`독립 검증을 맡긴 PR 을 모두 확인하지 못해 이번 틱은 자동 머지를 하지 않는다: ${oneLine(error)}`)
+      }
+      try {
+        if (verificationGaps) chooseAhead(ctx, prs.mine, verificationGaps, unsure, problems)
+      } catch (error) {
+        problems.add(`클라우드 작업의 독립 검증 선택을 확인하지 못했다: ${oneLine(error)}`)
       }
     }
     stopEnded(ctx, state, workers, problems)

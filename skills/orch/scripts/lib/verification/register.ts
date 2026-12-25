@@ -5,7 +5,7 @@
 import { randomUUID } from "node:crypto"
 import { readFileSync } from "node:fs"
 import { basename } from "node:path"
-import { assignEvents, lastMerge, launchedEvents, lastPull, registerEvents, requestsOf, sameAssignee, verificationState, verifySpecRegistered } from "../../core/verification.ts"
+import { assignEvents, canChooseAhead, lastMerge, launchedEvents, lastPull, registerEvents, requestsOf, sameAssignee, verificationState, verifySpecRegistered } from "../../core/verification.ts"
 import type { RegisterSource } from "../../core/verification.ts"
 import type { Assignee, VerificationActor, VerificationEvent } from "../../core/verifications.schema.ts"
 import { realPath } from "../fs.ts"
@@ -91,6 +91,26 @@ export function registerChoice(repo: string, target: { branch: string; pr: numbe
     if (!(error instanceof AlreadyMerged)) throw error
   }
   return saved
+}
+
+// 클라우드 작업의 지시서가 미리 적은 "필요 없음". 이미 선택이나 검증이 있거나 머지된 PR 이면 적지 않고 false 다. 저장하지 못하면 던진다
+export function registerSpecChoice(repo: string, target: { branch: string; pr: number }, work: { id: string; spec: string; reason: string }): boolean {
+  let added = false
+  try {
+    registerVerification(repo, target.branch, {
+      pr: target.pr,
+      prState: (pr) => pullState(repo, pr),
+      add(events) {
+        if (!canChooseAhead(events, target.pr)) return []
+        added = true
+        const { at, newId } = stamp()
+        return [{ id: newId(), at, pr: target.pr, type: "choice", choice: "not-needed", dispatch: work.id, spec: { path: work.spec, reason: work.reason } }]
+      },
+    })
+  } catch (error) {
+    if (!(error instanceof AlreadyMerged)) throw error
+  }
+  return added
 }
 
 export type SpecRegistration = {

@@ -288,6 +288,9 @@ export function launchedEvents(events: readonly VerificationEvent[], pr: number 
 // 이 PR 에 독립 검증이 필요한지 한 번이라도 골랐는가. 고른 뒤 커밋이 붙어도 그대로다(스펙 REQ15)
 export const hasChoice = (events: readonly VerificationEvent[] | null, pr: number): boolean => events?.some((event) => event.type === "choice" && event.pr === pr) ?? false
 
+// 지시서에 미리 적은 "필요 없음" 을 이 PR 의 선택으로 적어도 되는가. 이미 있는 선택과 검증은 덮지 않고, 어느 PR 의 것인지 모르는 사건이 있으면 기다린다
+export const canChooseAhead = (events: readonly VerificationEvent[] | null, pr: number): boolean => !events?.some((event) => event.pr === null || (event.pr === pr && event.type !== "merge"))
+
 export const CHOICE_MISSING = "독립 검증이 필요한지 아직 고르지 않았다"
 
 export type VerificationHold = { code: string; text: string; next: string }

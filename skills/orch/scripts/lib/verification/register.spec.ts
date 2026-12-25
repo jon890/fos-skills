@@ -7,14 +7,15 @@ import type { TestContext } from "node:test"
 import { MemoryGit } from "../../../../../modules/testkit/git-memory.ts"
 import { tempDir } from "../../../../../modules/testkit/temp.ts"
 import { emptyMemoryState, MemoryGitHub } from "../../../tests/fixtures/github-memory-model.ts"
-import { assign, merge, pass, putRecord, recordEvents, recordFile, request, stopped } from "../../../tests/fixtures/verification-events.ts"
+import { assign, choice, merge, pass, putRecord, recordEvents, recordFile, request, stopped } from "../../../tests/fixtures/verification-events.ts"
 import { verifySpec } from "../../../tests/fixtures/verification-specs.ts"
 import { verificationState } from "../../core/verification.ts"
+import { parseVerification, renderVerification } from "../../core/verifications.schema.ts"
 import type { VerificationEvent } from "../../core/verifications.schema.ts"
 import type { PrFacts } from "../github/port.ts"
 import { withGitHub } from "../github/port.ts"
 import { withRun } from "../proc.ts"
-import { assignRegistered, moveAssignee, registerFrom, registerSpec, verifyTarget } from "./register.ts"
+import { assignRegistered, moveAssignee, registerFrom, registerSpec, registerSpecChoice, verifyTarget } from "./register.ts"
 
 const BRANCH = "feat/x"
 const B = { dispatch: "ctx_b", terminal: "term_b" }
@@ -327,6 +328,34 @@ describe("PR 을 열기 전 검증의 대상 커밋", () => {
     const w = remoteWorld(t)
     const broken = (args: string[]) => (args.includes("--is-shallow-repository") ? { code: 0, stdout: "true\n" } : args.includes("merge-base") ? { code: 128, stderr: "fatal: bad object" } : null)
     assert.throws(() => w.register(`target: ${BRANCH} ${w.local}`, broken), /로컬 git 으로 검증 대상 커밋을 확인하지 못했다.*bad object/)
+  })
+})
+
+describe("클라우드 지시서가 미리 고른 필요 없음", () => {
+  const work = { id: "job", spec: "/a.md", reason: "문서만 고친다" }
+  const choose = (w: ReturnType<typeof world>) => w.run(() => registerSpecChoice(w.repo, { branch: BRANCH, pr: 7 }, work))
+
+  test("비어 있는 기록에는 한 번만 적고, 그 사이 들어온 선택이나 검증은 덮지 않는다", (t) => {
+    const empty = world(t)
+    assert.deepEqual([choose(empty), choose(empty), empty.events().length], [true, false, 1])
+    for (const event of [choice(7, "needed"), request(7)]) {
+      const w = world(t)
+      w.put(event)
+      assert.deepEqual([choose(w), w.events()], [false, [event]])
+    }
+  })
+
+  test("이미 머지된 PR 이면 적지 않고 오류도 내지 않는다", (t) => {
+    const w = world(t)
+    w.put(merge(7, "done"))
+    assert.deepEqual([choose(w), w.events().length], [false, 1])
+  })
+
+  test("지시서 칸이 없는 앞 버전의 선택은 그대로 읽고, 지시서 칸이 틀리면 깨진 기록으로 본다", () => {
+    const old = choice(7, "not-needed")
+    const read = (event: unknown) => parseVerification(renderVerification(BRANCH, [event as VerificationEvent]), BRANCH)
+    assert.deepEqual(read(old), { ok: true, events: [old] })
+    for (const spec of ["/a.md", { path: "/a.md" }, { path: "/a.md", reason: "" }]) assert.equal(read({ ...old, spec }).ok, false, JSON.stringify(spec))
   })
 })
 
