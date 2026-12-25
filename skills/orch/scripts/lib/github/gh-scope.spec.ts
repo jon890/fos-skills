@@ -366,6 +366,16 @@ test("상태를 옮기는 동안 쓰기가 나갔으면 옮기기가 끝난 뒤 
   assert.equal(call(view(7, "state")), after)
 })
 
+test("새로 읽은 응답을 저장하지 못하면 그보다 옛 응답을 다시 쓰지 않는다", (t) => {
+  const { cache, call, entries } = setup(t)
+  const old = call(view(7, "state"))
+  const [file] = entries()
+  mkdirSync(join(cache, `${file}.${process.pid}.tmp`))
+  const fresh = call(view(7, "state"), { refresh: true })
+  assert.notEqual(fresh, old)
+  assert.notEqual(call(view(7, "state")), old)
+})
+
 test("method 없이 본문만 준 REST 호출도 쓰기로 보고 쓴 PR 의 캐시를 비운다", (t) => {
   const { call } = setup(t)
   for (const write of [ghArgv.issueComment("o/r", 7, "확인", {}).args, ["api", "repos/o/r/issues/7/labels", "--input", "labels.json"]]) {

@@ -466,9 +466,13 @@ export function budgetGh(args: string[], repo: string, identity: unknown, execut
           // 읽는 동안 이 조회가 기대는 범위가 바뀌었거나 쓰기가 잠금을 지웠으면 옛 응답일 수 있어 남기지 않는다
           if (!ownsLock(root) || !sameStamps(scopes, scopeStamps(root, Object.keys(scopes)))) return
           const file = join(root, "cache", `${key}.json`)
-          writeFileAtomic(file, text, { mode: 0o600 })
-          // 저장하는 사이 쓰기가 잠금을 지웠으면 그 쓰기가 이 파일을 보지 못했을 수 있다
-          if (!ownsLock(root)) rmSync(file, { force: true })
+          let saved = false
+          try {
+            saved = writeFileAtomic(file, text, { mode: 0o600 })
+          } finally {
+            // 저장하지 못했으면 이 응답보다 옛 파일이 남는다. 저장하는 사이 쓰기가 잠금을 지웠으면 그 쓰기가 이 파일을 보지 못했을 수 있다
+            if (!saved || !ownsLock(root)) rmSync(file, { force: true })
+          }
         }, undefined)
       } catch {
         /* 캐시 저장 실패는 호출 성공을 바꾸지 않는다. */
