@@ -34,13 +34,23 @@
 //                      gate --wait 가 같은 PR 의 리뷰 워크플로 실행이 끝나기를 기다리는 데만 쓴다(queue/gate.ts 머리 주석의 「리뷰 워크플로 대기」)
 //   - migrationOf      모듈 폴더 아래 Flyway 버전 마이그레이션(`V<버전>__<설명>`). 버전은 `.` 과 `_` 로 나눈 숫자 목록이다.
 //                      반복 마이그레이션(`R__`)과 되돌리기(`U`)는 번호를 차지하지 않아 세지 않는다
-//   - judgeMigrations  base 최고 이하이거나 다른 열린 PR 이나 다른 브랜치의 예약(docs/features/merge/migration-reserve/flow.md)과 같은 번호는 clash 다.
-//                      base 최고 이하면 그 이유 하나만 낸다. 같은 모듈에 base 최고보다 크고 이 PR 보다 낮은 번호를 더한 다른 열린 PR 과
+//   - judgeMigrations  base 가 막는 번호(blockedByBase)이거나 다른 열린 PR 이나 다른 브랜치의 예약(docs/features/merge/migration-reserve/flow.md)과 같은 번호는 clash 다.
+//                      base 가 막으면 그 이유 하나만 낸다. 같은 모듈에 base 최고보다 크고 이 PR 보다 낮은 번호를 더한 다른 열린 PR 과
 //                      예약은 lower 다. lower 항목은 열린 PR 이면 pr 에 번호, 예약이면 pr 이 null 이고 branch 에 예약한 브랜치를 둔다
+//                      migrations.out_of_order 가 true 면 lower 를 내지 않는다. 낮은 번호를 나중에 머지해도 적용되기 때문이다.
+//                      이때는 한 PR 이 같은 번호를 두 파일에 써도 clash 다. 뒤에 나온 파일에 한 번 낸다
+//                      true 일 때의 비교에서 빼는 것은 셋이다. SQL 의 스크립트 설정(`.sql.conf`)은 짝이 되는 SQL 과 늘 번호가 같아 뺀다.
+//                      base 의 파일 가운데 이 PR 이 지우거나 옮긴 것(vacated)과 경로가 똑같은 것은, 옮기기만 한 PR 이 자기 옛 파일과 겹치지 않게 뺀다.
+//                      그렇게 뺀 base 파일과 같은 번호인 이 PR 의 파일은 새 번호가 아니므로 다른 열린 PR, 예약과도 비교하지 않는다.
+//                      머지된 브랜치의 예약은 다음 orch queue reserve 때까지 남는다
+//   - needsVacated     vacated 를 읽어야 하는가. 이 PR 과 같은 번호의 다른 파일이 base 에 있을 때만 그렇다
+//   - blockedByBase    base 최고 이하의 번호를 막는다. migrations.out_of_order 가 true 면 base 에 같은 번호가 있을 때만 막는다.
+//                      머지 전 검사, 머지 큐, 상주 루프(judgeMigrations)와 번호 예약(lib/pr/reservations.ts 의 choose)이 함께 쓴다
 //   - reservedFor      judgeMigrations 에 넘길 예약. 대상 PR 자기 브랜치의 예약과, 예약한 브랜치의 열린 PR 이 같은 (모듈, 번호)를
 //                      이미 더한 예약은 뺀다. 그 PR 의 파일로 이미 세므로 같은 번호를 두 번 세지 않으려는 것이다
 //   - beforeCommand    마이그레이션 모듈의 머지 전 명령(migrations.before)을 ` && ` 로 잇는다
-//   - queueOrder       준비를 처음 본 순서에서 같은 모듈 마이그레이션 PR 의 자리만 번호 순으로 바꾸고, 모듈을 함께 가진 PR 을 묶음(--chain)으로 만든다
+//   - queueOrder       준비를 처음 본 순서에서 같은 모듈 마이그레이션 PR 의 자리만 번호 순으로 바꾸고, 모듈을 함께 가진 PR 을 묶음(--chain)으로 만든다.
+//                      migrations.out_of_order 가 true 면 준비를 처음 본 순서 그대로고 묶음도 만들지 않는다
 //   - sweepArgs        queue.sweep_args 의 --run 을 큐의 Run 으로 맞춘다. merge-with-finish 는 설정의 --run 과 --run 옵션이 다르면 사용법 오류다
 
 import { isObject } from "./json.ts"
@@ -85,6 +95,8 @@ export type AutoMergeConfig = {
   watch: Record<string, string[]>
   before: Record<string, string> | null
   blockedAfterSec: number
+  // 낮은 번호를 나중에 적용하는 저장소인가(migrations.out_of_order)
+  outOfOrder: boolean
 }
 
 // migrations.blocked_after_sec, queue.auto_merge, queue.auto_review 하위 키가 없을 때의 값.
@@ -248,9 +260,9 @@ export function autoMergeConfig(config: Config): AutoMergeConfig {
   const { auto_merge: enabled, auto_review: autoReview } = readKeys(config, "queue", ["auto_merge", "auto_review"])
   const { review, ignored: ignoredReviewKeys } = autoReview === undefined ? { review: null, ignored: [] } : reviewRule(autoReview)
 
-  const { dirs, watch, before, blocked_after_sec: blockedAfterSec } = readKeys(config, "migrations", ["dirs", "watch", "before", "blocked_after_sec"])
+  const { dirs, watch, before, blocked_after_sec: blockedAfterSec, out_of_order: outOfOrder } = readKeys(config, "migrations", ["dirs", "watch", "before", "blocked_after_sec", "out_of_order"])
 
-  return { enabled, review, ignoredReviewKeys, dirs: dirs ?? {}, watch, before: before ?? null, blockedAfterSec }
+  return { enabled, review, ignoredReviewKeys, dirs: dirs ?? {}, watch, before: before ?? null, blockedAfterSec, outOfOrder }
 }
 
 // 봇 영수증(lib/review/review-bot.ts). commit 은 영수증이 확인한 커밋, receiptBot 은 봇 계정이다
@@ -316,11 +328,13 @@ export function compareVersion(a: number[], b: number[]): number {
   return 0
 }
 
-export function maxByModule(paths: string[], dirs: MigrationDirs): Map<string, Migration> {
+export function migrationsOf(paths: string[], dirs: MigrationDirs): Migration[] {
+  return paths.flatMap((path) => migrationOf(path, dirs) ?? [])
+}
+
+export function maxByModule(migrations: Migration[]): Map<string, Migration> {
   const max = new Map<string, Migration>()
-  for (const path of paths) {
-    const found = migrationOf(path, dirs)
-    if (!found) continue
+  for (const found of migrations) {
     const current = max.get(found.module)
     if (!current || compareVersion(found.version, current.version) > 0) max.set(found.module, found)
   }
@@ -347,30 +361,79 @@ export type MigrationJudgement = {
   lower: { pr: number | null; branch: string | null; module: string; label: string; mine: string }[]
 }
 
-function sameVersion(a: Migration, b: Migration): boolean {
+type Numbered = Pick<Migration, "module" | "version">
+
+export function sameVersion(a: Numbered, b: Numbered): boolean {
   return a.module === b.module && compareVersion(a.version, b.version) === 0
 }
 
-// 이 PR 의 마이그레이션마다 본다. base 최고 이하면 그 이유 하나만 낸다. 다른 PR 이나 예약과 같은 번호여도 base 를 넘기는 번호로 다시 정해야 하는 것은 같다
-export function judgeMigrations(pr: number, mine: Migration[], baseMax: Map<string, Migration>, others: OpenMigrations[], reserved: ReservedMigrations[] = []): MigrationJudgement {
+// 머리 주석의 「blockedByBase」. base 는 기준 브랜치의 마이그레이션 전부다. 최고 하나만 받으면 그보다 낮은 같은 번호를 놓친다. 막지 않으면 null 이다
+export function blockedByBase(mine: Numbered, base: Migration[], outOfOrder: boolean): string | null {
+  if (outOfOrder) {
+    const same = base.find((found) => sameVersion(found, mine))
+    return same ? `base 의 ${same.label} 과 같은 번호` : null
+  }
+  const max = maxByModule(base).get(mine.module)
+  return max && compareVersion(mine.version, max.version) <= 0 ? `base 최고 ${max.label} 이하` : null
+}
+
+// Flyway 가 짝이 되는 SQL 에 붙이는 설정 파일
+const comparable = (found: Migration): boolean => !found.path.endsWith(".sql.conf")
+
+// base 의 파일 가운데 이 PR 이 머지된 뒤에도 다른 파일로 남는 것
+function remainingBase(mine: Migration[], base: Migration[], vacated: readonly string[]): Migration[] {
+  const gone = new Set([...vacated, ...mine.map((m) => m.path)])
+  return base.filter((found) => !gone.has(found.path))
+}
+
+export function needsVacated(mine: Migration[], base: Migration[]): boolean {
+  const rest = remainingBase(mine, base.filter(comparable), [])
+  return mine.filter(comparable).some((m) => blockedByBase(m, rest, true) !== null)
+}
+
+// vacated 를 읽지 못했을 때의 이유. 이미 적용된 SQL 에 새 번호를 주면 한 번 더 적용될 수 있어 번호를 다시 받으라고 하지 않는다
+export const VACATED_UNREAD = "base 에 같은 번호의 마이그레이션이 있는데 이 PR 이 지우거나 옮긴 파일을 읽지 못했다. 이미 머지된 마이그레이션을 옮긴 것인지 먼저 확인한다"
+
+// 이 PR 의 마이그레이션마다 본다. base 가 막으면 그 이유 하나만 낸다. 다른 PR 이나 예약과 같은 번호여도 번호를 다시 정해야 하는 것은 같다
+// vacated 는 needsVacated 일 때 부르는 쪽이 읽어 넘긴다. outOfOrder 일 때만 쓴다
+export function judgeMigrations(
+  pr: number,
+  added: Migration[],
+  listed: Migration[],
+  others: OpenMigrations[],
+  reserved: ReservedMigrations[],
+  outOfOrder: boolean,
+  vacated: readonly string[] = [],
+): MigrationJudgement {
+  const compared = (migrations: Migration[]) => (outOfOrder ? migrations.filter(comparable) : migrations)
+  const mine = compared(added)
+  const inBase = compared(listed)
+  const base = outOfOrder ? remainingBase(mine, inBase, vacated) : listed
+  const dropped = inBase.filter((found) => !base.includes(found))
+  const carried = (m: Migration) => outOfOrder && dropped.some((found) => sameVersion(found, m))
   const judgement: MigrationJudgement = { clashes: [], lower: [] }
+  const baseMax = maxByModule(base)
   const rest = others.filter((other) => other.pr !== pr)
-  const holders = [...rest.map((other) => ({ pr: other.pr, branch: null, migrations: other.migrations })), ...reserved.map((r) => ({ pr: null, branch: r.branch, migrations: r.migrations }))]
-  for (const m of mine) {
-    const base = baseMax.get(m.module)
-    if (base && compareVersion(m.version, base.version) <= 0) {
-      judgement.clashes.push({ module: m.module, label: m.label, reason: `base 최고 ${base.label} 이하` })
-    } else {
+  const holders = [...rest.map((other) => ({ pr: other.pr, branch: null, migrations: compared(other.migrations) })), ...reserved.map((r) => ({ pr: null, branch: r.branch, migrations: r.migrations }))]
+  for (const [i, m] of mine.entries()) {
+    const twin = outOfOrder ? mine.slice(0, i).find((other) => sameVersion(other, m)) : undefined
+    if (twin) judgement.clashes.push({ module: m.module, label: m.label, reason: `이 PR 의 다른 파일(${twin.path})과 같은 번호` })
+    const blocked = blockedByBase(m, base, outOfOrder)
+    if (blocked !== null) {
+      judgement.clashes.push({ module: m.module, label: m.label, reason: blocked })
+    } else if (!carried(m)) {
       for (const holder of holders) {
         if (!holder.migrations.some((o) => sameVersion(o, m))) continue
         const reason = holder.pr === null ? `${holder.branch} 의 예약과 같은 번호` : `#${holder.pr} 과 같은 번호`
         judgement.clashes.push({ module: m.module, label: m.label, reason })
       }
     }
+    if (outOfOrder) continue
+    const max = baseMax.get(m.module)
     for (const holder of holders) {
       for (const o of holder.migrations) {
         if (o.module !== m.module || compareVersion(o.version, m.version) >= 0) continue
-        if (base && compareVersion(o.version, base.version) <= 0) continue
+        if (max && compareVersion(o.version, max.version) <= 0) continue
         judgement.lower.push({ pr: holder.pr, branch: holder.branch, module: m.module, label: o.label, mine: m.label })
       }
     }
@@ -419,7 +482,9 @@ function lowestByModule(item: QueueItem): Map<string, number[]> {
 // 나머지는 다음 틱에 다시 본다. 번호 순서를 어기고 거는 것보다 늦게 거는 쪽이 되돌리기 쉽다.
 // 묶음은 남은 PR 가운데 모듈을 함께 가진 PR 을 이은 것이다. 머지 큐가 PR 하나를 묶음 하나에만 들게 하므로 모듈 둘에 걸친 PR 은 두 묶음을 합친다.
 // 빠진 PR 을 거쳐서만 이어지는 PR 은 묶지 않는다. 둘 이상인 묶음만 order 순서로 낸다
-export function queueOrder(items: QueueItem[]): { order: number[]; chains: number[][] } {
+// outOfOrder 면 마이그레이션이 없는 PR 로 보아 준비 순 그대로 낸다
+export function queueOrder(queued: QueueItem[], outOfOrder = false): { order: number[]; chains: number[][] } {
+  const items = outOfOrder ? queued.map((item) => ({ ...item, migrations: [] })) : queued
   const time = (at: string) => {
     const t = Date.parse(at)
     return Number.isNaN(t) ? Infinity : t

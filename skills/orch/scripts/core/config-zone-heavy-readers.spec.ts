@@ -72,6 +72,7 @@ test("show --all 의 value 기본값은 판정 함수가 빈 설정에서 쓰는
     "remote.deps": remote.deps,
     "migrations.watch": merge.watch,
     "migrations.blocked_after_sec": merge.blockedAfterSec,
+    "migrations.out_of_order": merge.outOfOrder,
     "docker.containers": dockerRules({}).containers,
     "docker.images": dockerRules({}).images,
     "docker.shared_projects": sharedProjects({}),
@@ -126,7 +127,7 @@ test("null 은 키마다 옮기기 전처럼 거절하거나 생략과 같게 �
   for (const key of Object.keys(CONFIG_KEYS.remote)) assert.throws(() => remoteSettings({ ...REMOTE_MIN, [key]: null }), ConfigError, `remote.${key}`)
   assert.throws(() => adrDirs({ adr: { dirs: null } }), ConfigError)
   assert.throws(() => contractSettings({ contracts: { merge_command: null, paths: "x" } }), ConfigError)
-  for (const key of ["dirs", "watch", "before"]) assert.throws(() => autoMergeConfig({ migrations: { [key]: null } }), ConfigError, `migrations.${key}`)
+  for (const key of ["dirs", "watch", "before", "out_of_order"]) assert.throws(() => autoMergeConfig({ migrations: { [key]: null } }), ConfigError, `migrations.${key}`)
   assert.equal(autoMergeConfig({ migrations: { blocked_after_sec: null } }).blockedAfterSec, 3600)
   assert.deepEqual(dockerRules({ docker: { containers: null, images: null } }), { containers: [], images: [] })
   // 이미지 규칙의 keep 은 null 이면 기본 1 이고, 컨테이너 규칙의 label 은 null 을 거절한다
@@ -150,8 +151,14 @@ test("show --all 과 참고 파일이 읽는 설명과 기본값은 옮기기 �
     "test_times.artifact": "기본값을 쓴다",
     "test_times.format": "기본값을 쓴다",
   }
+  // 옮긴 뒤에 더한 키라 옮기기 전 글자가 없다
+  const later = ["migrations.out_of_order"]
   for (const section of MOVED) {
-    assert.deepEqual(Object.keys(CONFIG_KEYS[section]), Object.keys(before[section]), section)
+    assert.deepEqual(
+      Object.keys(CONFIG_KEYS[section]).filter((key) => !later.includes(`${section}.${key}`)),
+      Object.keys(before[section]),
+      section,
+    )
     for (const key of Object.keys(before[section])) {
       const path = `${section}.${key}`
       const expected = Object.hasOwn(notes, path) ? { ...before[section][key], nullNote: notes[path] } : before[section][key]

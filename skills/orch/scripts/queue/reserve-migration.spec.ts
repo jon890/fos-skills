@@ -496,6 +496,30 @@ describe("예약", () => {
       [["feat-a", "V5"]],
     )
   })
+
+  test("migrations.out_of_order 면 SQL 과 Java 예약은 base 최고보다 낮아도 다시 주고, 같은 번호가 있으면 새로 정한다. ADR 은 그대로다", async () => {
+    const config = { migrations: { dirs: { api: "db/api" }, watch: { api: ["src/java"] }, out_of_order: true }, adr: { dirs: { root: "docs/adr" } } }
+    write(join(repo, ".orch", "config.json"), JSON.stringify(config))
+    const sql = ["--module", "api", "--name", "add index", "--branch", "feat-a"]
+    const java = ["--module", "api", "--name", "Backfill", "--kind", "java", "--branch", "feat-a"]
+    const adr = ["--module", "root", "--name", "choose", "--kind", "adr", "--branch", "feat-a"]
+    const land = (...files: string[]) => {
+      for (const file of files) write(join(repo, file), "x\n")
+      git(["add", "."])
+      git(["commit", "-q", "-m", "base"])
+      git(["push", "-q", "origin", "main"])
+    }
+    land("docs/adr/001-a.md")
+    assert.equal(ok(await reserve(sql)), "RESERVED api V4 db/api/V4__add_index.sql\n")
+    assert.equal(ok(await reserve(java)), "RESERVED api V5 src/java/V5__Backfill.java\n")
+    assert.equal(ok(await reserve(adr)), "RESERVED root ADR-002 docs/adr/002-choose.md\n")
+    land("db/api/V9__later.sql", "docs/adr/009-later.md")
+    assert.equal(ok(await reserve(sql)), "RESERVED api V4 db/api/V4__add_index.sql reused\n")
+    assert.equal(ok(await reserve(java)), "RESERVED api V5 src/java/V5__Backfill.java reused\n")
+    assert.equal(ok(await reserve(adr)), "RESERVED root ADR-010 docs/adr/010-choose.md renewed\n")
+    land("db/api/V5__taken.sql")
+    assert.equal(ok(await reserve(java)), "RESERVED api V10 src/java/V10__Backfill.java renewed\n")
+  })
 })
 
 describe("정리", () => {

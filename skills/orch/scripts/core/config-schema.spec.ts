@@ -15,6 +15,7 @@ import { BOT_SETTING } from "../../tests/fixtures/codex-review.ts"
 
 const SAMPLES = {
   ...SHARED_SAMPLES,
+  migrations: { ...SHARED_SAMPLES.migrations, out_of_order: { good: [true, false], bad: ["true", 1, null] } },
   routing: {
     ...SHARED_SAMPLES.routing,
     challengers: { good: [null, [], { design: true }], bad: [] },

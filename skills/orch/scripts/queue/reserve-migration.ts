@@ -53,7 +53,8 @@
 //     날짜 꼴 ADR 은 그 덧셈을 하지 않는다. 결정한 날(--date, 없으면 예약한 날의 로컬 날짜)을 그대로 쓰고, 같은 날의 같은 설명은 거부한다.
 //     같은 브랜치, 모듈, 설명의 예약이 있으면 그 예약을 다시 준다. 설명이 다르고 그 브랜치와 모듈의 예약이 하나이며
 //     번호가 아직 유효하면 번호를 유지하고 설명과 경로만 바꾼다. 그 번호가 base 최고 이하가 됐거나(다른 PC 에서 같은 번호가 머지됨)
-//     다른 브랜치의 열린 PR 이나 다른 예약과 같으면 새로 정한다. 판정은 lib/pr/reservations.ts 의 choose 가 소유한다.
+//     다른 브랜치의 열린 PR 이나 다른 예약과 같으면 새로 정한다. 설정 migrations.out_of_order 가 true 면 SQL 과 Java 는
+//     base 최고보다 낮아도 유지하고 base 에 같은 번호가 있을 때만 새로 정한다. 새 번호를 정하는 방법은 같다. 판정은 lib/pr/reservations.ts 의 choose 가 소유한다.
 //     열린 PR 은 base 를 가리지 않고 모두 센다. 다른 base 로 가는 PR 의 번호도 나중에 같은 base 에 모일 수 있어 피하는 쪽을 고른다.
 //
 // 순서: 네트워크 조회는 잠금 밖에서 먼저 하고, 잠금 안에서는 파일만 다룬다.
@@ -189,6 +190,8 @@ type Target = {
   // base 에서 읽을 폴더와, 경로를 그 모듈의 번호로 바꾸는 판정. 마이그레이션은 모든 감시 폴더를 읽고, ADR 은 그 폴더 하나만 읽는다
   listed: string[]
   numberOf: (path: string) => Migration | null
+  // migrations.out_of_order. ADR 은 늘 false 다
+  outOfOrder: boolean
 }
 
 const STORES: readonly ReservationStore[] = ["migration", "adr"]
@@ -550,17 +553,17 @@ function adrDir(dirs: Record<string, string>, module: string): string {
 }
 
 // 예약 종류마다 예약을 만들 폴더, base 에서 읽을 폴더, 경로를 번호로 바꾸는 판정. 설정 오류는 ConfigError, 모듈과 폴더 오류는 Usage 다
-function targetDirs(repo: string, kind: ReserveKind, module: string, picked: string | undefined): Pick<Target, "dir" | "listed" | "numberOf"> {
+function targetDirs(repo: string, kind: ReserveKind, module: string, picked: string | undefined): Pick<Target, "dir" | "listed" | "numberOf" | "outOfOrder"> {
   const config = loadConfig(repo)
   if (kind === "adr") {
     const dir = adrDir(adrDirs(config), module)
     const only = { [module]: dir }
-    return { dir, listed: [dir], numberOf: (path) => adrOf(path, only) }
+    return { dir, listed: [dir], numberOf: (path) => adrOf(path, only), outOfOrder: false }
   }
-  const { dirs, watch } = autoMergeConfig(config)
+  const { dirs, watch, outOfOrder } = autoMergeConfig(config)
   const watched = watchedDirs(dirs, watch)
   const dir = kind === "java" ? javaDir(watch, module, picked) : sqlDir(dirs, module)
-  return { dir, listed: [...new Set(Object.values(watched).flat())], numberOf: (path) => migrationOf(path, watched) }
+  return { dir, listed: [...new Set(Object.values(watched).flat())], numberOf: (path) => migrationOf(path, watched), outOfOrder }
 }
 
 async function lookup(argv: string[]): Promise<number> {
@@ -676,6 +679,7 @@ async function lookup(argv: string[]): Promise<number> {
             at: new Date().toISOString(),
             baseMax: lookup.baseMax,
             baseFiles: lookup.baseFiles,
+            outOfOrder: target.outOfOrder,
             open: lookup.open,
             reservations: kept,
           })

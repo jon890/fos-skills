@@ -33,6 +33,7 @@
 //   원래 지시서가 새 형식이면 프론트매터 worker 의 세 칸을 바꾸고, 옛 형식이거나 없으면 본문에 `worker 선택:` 줄을 쓴다(행은 알 때만).
 //   셋 중 하나라도 채우지 못하면 지시서를 쓰지 않고 orphan 으로 기록해 CONFLICT-ORPHAN 을 한 번만 알린다.
 
+import { readKeys } from "../../core/config-zone.ts"
 import { notifiedKey } from "../../core/conflicts.ts"
 import { readyCommand } from "../../core/verification.ts"
 import { existsSync, readdirSync, readFileSync, writeFileSync } from "node:fs"
@@ -176,9 +177,17 @@ export function recordNotified(file: StateFile, key: string, value: string | nul
 // send-to-worker 는 끝난 dispatch 를 이어 쓸 때 launch-worker 를 1시간까지, 살아 있는 worker 를 깨울 때 5분까지 기다린다
 export const SEND_MS = 3_900_000
 // 합친 뒤 마이그레이션 번호를 다시 받으라는 안내. 합친 base 에 같은 번호가 들어왔으면 머지 큐의 MIGRATION-CLASH 에서야 드러나
-// 검증을 한 바퀴 더 돌기 때문이다. 공통 지시서 틀(templates/spec-common.md)의 마이그레이션 예약 절과 같은 내용이다
-export const RESERVE_AGAIN =
+// 검증을 한 바퀴 더 돌기 때문이다. migrations.out_of_order 가 true 면 base 최고보다 낮은 번호도 머지되므로 겹칠 때만 부르게 한다.
+// --again 은 번호를 다시 정해, 유효한 번호까지 새 번호로 바꾸고 검증을 다시 돌게 한다
+const RESERVE_AGAIN =
   "마이그레이션을 더한 PR 이면 합친 뒤 같은 모듈과 이름으로 `orch queue reserve --again --rename` 을 다시 부른다. 줄 끝이 `new <옛 번호>` 면 번호가 바뀐 것이니 파일 안과 참조의 번호도 새 번호로 고친다. `same` 이면 번호는 그대로다."
+const RESERVE_ON_CLASH =
+  "마이그레이션을 더한 PR 이면 합친 뒤 base 의 다른 파일, 다른 열린 PR, 다른 브랜치의 예약에 같은 번호가 있을 때만 같은 모듈과 이름으로 `orch queue reserve --again --rename` 을 부르고, 파일 안과 참조의 번호도 새 번호로 고친다. base 최고보다 낮기만 한 번호는 그대로 둔다."
+
+function reserveAdvice(repo: string): string {
+  return readKeys(loadConfig(repo), "migrations", ["out_of_order"]).out_of_order ? RESERVE_ON_CLASH : RESERVE_AGAIN
+}
+
 // send-to-worker 의 한도(SEND_MS)를 넘긴 종료 코드. unsent 가 없으면 메시지나 다시 띄우기가 갔을 수 있다
 const TIMED_OUT = 124
 // 본문에 이름을 적는 충돌 파일 수
@@ -207,11 +216,11 @@ function err(line: string): void {
   process.stderr.write(`${line}\n`)
 }
 
-function message(number: number, base: string, baseSha: string, files: string[]): string {
+function message(repo: string, number: number, base: string, baseSha: string, files: string[]): string {
   const shown = files.slice(0, SHOWN_FILES).join(", ") + (files.length > SHOWN_FILES ? ` 외 ${files.length - SHOWN_FILES}개` : "")
   return (
     `PR #${number} 이 base ${base}(${baseSha.slice(0, 8)}) 와 충돌한다. 충돌 파일: ${shown}. ` +
-    `origin/${base} 를 합쳐 충돌을 풀고 검사를 다시 돌린 뒤 push 한다. ${RESERVE_AGAIN} 머지 전 검사가 통과하면 ${readyCommand(number)} 로 알린다.`
+    `origin/${base} 를 합쳐 충돌을 풀고 검사를 다시 돌린 뒤 push 한다. ${reserveAdvice(repo)} 머지 전 검사가 통과하면 ${readyCommand(number)} 로 알린다.`
   )
 }
 
@@ -248,7 +257,7 @@ function followUp(repo: string, pr: OpenPr, base: string, baseSha: string, files
     "## 할 일",
     "",
     `1. \`origin/${base}\` 를 합쳐 아래 충돌 파일을 푼다`,
-    `2. ${RESERVE_AGAIN}`,
+    `2. ${reserveAdvice(repo)}`,
     "3. 저장소 검증 명령을 돌린다",
     `4. push 한 뒤 머지 전 검사가 통과하면 ${readyCommand(pr.number)} 로 알린다`,
     "",
@@ -376,7 +385,7 @@ export async function resolveConflict(args: {
   if (unsure) return stalled(unsure.slice(unsure.indexOf(" ") + 1), unsure.split(" ")[0])
   const sendArgs = ["--dispatch", dispatch]
   if (live) {
-    const body = message(number, base, baseSha, files)
+    const body = message(repo, number, base, baseSha, files)
     if (dryRun) {
       out(`  ${dispatch} 에 알릴 것: ${body}`)
       return { kind: "skip" }

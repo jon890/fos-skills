@@ -288,6 +288,33 @@ describe("choose", () => {
     assert.deepEqual(got.list, [got.reservation])
   })
 
+  describe("out_of_order", () => {
+    const base = { baseMax: mig("api", "V30"), baseFiles: [mig("api", "V12"), mig("api", "V30")], open: [], outOfOrder: true }
+
+    test("base 최고보다 낮은 예약도 다시 준다", () => {
+      const mine = res("feat-a", "V13", "add_index")
+      const got = choose(input({ ...base, reservations: [mine] }))
+      assert.deepEqual([got.reused, got.reservation.label], [true, "V13"])
+      assert.deepEqual([choose(input({ ...base, outOfOrder: false, reservations: [mine] })).renewed], [true])
+    })
+
+    test("again 으로 설명만 바꾸면 base 최고보다 낮은 번호를 유지한다", () => {
+      const got = choose(input({ ...base, again: true, name: "add user", reservations: [res("feat-a", "V13", "add_index")] }))
+      assert.equal(got.reservation.path, "db/api/V13__add_user.sql")
+    })
+
+    test("base 최고가 아닌 파일과 같은 번호의 예약은 새로 정하고, 새 번호는 최고의 다음이다", () => {
+      const got = choose(input({ ...base, reservations: [res("feat-a", "V12.0", "add_index")] }))
+      assert.deepEqual([got.renewed, got.reservation.label], [true, "V31"])
+    })
+
+    test("다른 브랜치의 열린 PR 이나 예약과 같은 번호는 새로 정한다", () => {
+      const mine = res("feat-a", "V13", "add_index")
+      assert.equal(choose(input({ ...base, open: [{ branch: "feat-b", migrations: [mig("api", "V13")] }], reservations: [mine] })).renewed, true)
+      assert.equal(choose(input({ ...base, reservations: [res("feat-c", "V13"), mine] })).renewed, true)
+    })
+  })
+
   test("다시 줄 예약이 다른 브랜치의 열린 PR 과 같은 번호면 renewed 다", () => {
     const mine = res("feat-a", "V13", "add_index")
     const got = choose(input({ reservations: [mine] }))

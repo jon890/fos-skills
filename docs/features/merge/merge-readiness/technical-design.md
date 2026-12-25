@@ -175,6 +175,7 @@ lib 는 조건을 더하거나 빼지 않고 표를 따로 돌지 않는다. 호
 | `mergeable` | `MERGEABLE`, `CONFLICTING`, 그 밖 | GitHub API. `UNKNOWN` 이면 20초 간격으로 네 번까지 다시 읽는다 | full |
 | `files` | 이 PR 이 더한 파일 경로 | GitHub API. 마이그레이션 폴더 설정이 있을 때만 | light |
 | `baseMigrations` | base 의 마이그레이션 파일 경로 | git. 이 PR 이 더한 마이그레이션이 있을 때만 | light |
+| `vacatedPaths` | 이 PR 이 지우거나 옮겨 base 에서 없어지는 경로 | GitHub API. `migrations.out_of_order` 가 `true` 이고 base 에 같은 번호의 다른 파일이 있을 때만 | light |
 | `integrationFiles` | 바뀐 파일(이름을 바꾼 파일은 옛 경로도) | GitHub API. 이 값을 쓰는 규칙이 있을 때만(아래) | 쓰는 조건을 따른다 |
 | `newPlanDirs` | PR 이 base 에 새로 더하는 계획 폴더 | 바뀐 파일과 base 의 폴더 목록 | full |
 | `publicMerge` | 공개 지식 경로를 최신 base 와 합친 결과의 검사 | git. 공개 지식 경로를 바꾼 PR 만 | light |
@@ -239,7 +240,7 @@ lib 는 조건을 더하거나 빼지 않고 표를 따로 돌지 않는다. 호
 | 7 | 13 | `review` | 리뷰 설정이 없다(`review-config`) | merge | light, 루프만 |
 | 8 | 3 | `threads` | 미해결 리뷰 스레드가 있다 | ready | light |
 | 9 | 5 | `review` | 지금 HEAD 에 인정할 리뷰가 없다. 큐가 읽지 않은 커밋으로 보류한 PR 이면 `review-unread` 다 | ready. Draft PR 이면 merge | light |
-| 10 | 7 | `migration` | 마이그레이션 번호가 base 의 번호 이하다 | ready | light. 루프는 묻지 않는다(DECISION5) |
+| 10 | 7 | `migration` | 마이그레이션 번호가 base 의 번호 이하다. `migrations.out_of_order` 가 `true` 면 base 에 같은 번호가 있다 | ready | light. 루프는 묻지 않는다(DECISION5) |
 | 11 | 4 | `conflict`, `mergeable` | base 와 충돌하거나, 충돌하는지 알 수 없다 | ready | full |
 | 12 | 6 | `evidence` | 통합 테스트 기록이 없거나 맞지 않는다 | ready | full |
 | 13 | 8 | `private` | 비공개 낱말이 있다 | ready | full |

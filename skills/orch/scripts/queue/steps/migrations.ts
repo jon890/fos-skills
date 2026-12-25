@@ -1,4 +1,5 @@
-// 코디네이터의 큐도 자동 머지와 같은 번호 순서와 base 최고 번호 검사를 쓴다.
+// 코디네이터의 큐도 자동 머지와 같은 번호 순서를 쓴다. base 의 번호 검사는 머지 전 조건 표(core/merge-readiness.ts)가 한다.
+// migrations.out_of_order 가 true 면 번호로 순서를 바꾸거나 묶지 않는다. 입력 순서와 --chain 만 지킨다.
 // files 가 100개면 lib/pr/pr-files.ts 가 나머지를 다시 읽는다. 3000개에서 잘리면 같은 함수가 git diff 로 전체를 읽는다.
 // 다시 읽지 못하면 그 PR 을 머지하지 않는다.
 import { autoMergeConfig, migrationOf, queueOrder, watchedDirs } from "../../lib/pr/auto-merge.ts"
@@ -84,7 +85,7 @@ export function addsMigration(state: StepState): boolean {
 
 export function orderQueueMigrations(state: StepState): void {
   const dirs = migrationDirs(state.repoDir)
-  if (!Object.keys(dirs).length) return
+  if (!Object.keys(dirs).length || autoMergeConfig(loadConfig(state.repoDir)).outOfOrder) return
   const items = readItems(state, dirs)
   const result = orderedMigrations(
     items,

@@ -199,7 +199,8 @@ const answer = (code = 0, stdout = "", stderr = ""): RunResult => ({ code, stdou
 const LOCK_LOST = `error: cannot lock ref 'refs/remotes/origin/main': is at ${"1".repeat(40)} but expected ${"2".repeat(40)}\n`
 
 async function migrationReasons(repo: string, git: Runner): Promise<string[]> {
-  const memory = github({ files: [{ path: "db/api/V7__order.sql", changeType: "ADDED" }] })
+  const file = "db/api/V7__order.sql"
+  const memory = github({ files: [{ path: file, changeType: "ADDED" }] }, [{ filename: file, previous_filename: null, status: "added" }])
   const got = await withGitHub(memory, () => withRun(git, () => checkReadiness(target(repo), { scope: "light", only: ["migration"] })))
   return got.reasons.map((reason) => reason.text)
 }
@@ -216,6 +217,19 @@ const koreanTree =
 test("기준 브랜치의 한글 이름 마이그레이션과 같은 번호의 PR 은 막는다. --repo 가 하위 폴더여도 같다", async (t) => {
   const repo = migrationRepo(t)
   for (const sub of [false, true]) assert.match((await migrationReasons(repo, koreanTree(sub))).join(), /api V7: base 최고 V7 이하/, `하위 폴더 ${sub}`)
+})
+
+test("migrations.out_of_order 가 true 면 base 최고보다 낮은 번호는 통과하고 같은 번호만 막는다", async (t) => {
+  const repo = migrationRepo(t)
+  const base =
+    (...files: string[]): Runner =>
+    (argv) =>
+      argv.includes("ls-tree") ? answer(0, files.map((file) => `${file}\0`).join("")) : answer()
+  const lower = base("db/api/V6__a.sql", "db/api/V8__b.sql")
+  assert.match((await migrationReasons(repo, lower)).join(), /api V7: base 최고 V8 이하/)
+  writeFileSync(join(repo, ".orch", "config.json"), JSON.stringify({ migrations: { dirs: { api: "db/api" }, out_of_order: true } }))
+  assert.deepEqual(await migrationReasons(repo, lower), [])
+  assert.match((await migrationReasons(repo, base("db/api/V7.0__a.sql", "db/api/V8__b.sql"))).join(), /api V7: base 의 V7\.0 과 같은 번호/)
 })
 
 test("기준 브랜치와 이름이 같은 태그가 있어도 브랜치를 받아 번호를 본다", async (t) => {

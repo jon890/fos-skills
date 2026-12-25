@@ -69,7 +69,7 @@
 //     4. 마이그레이션: 준비된 PR 이 더한 파일(lib/pr/reservations.ts 의 addedPaths. changeType 이 ADDED, RENAMED, COPIED 이거나 없는 행)에
 //        migrationOf 가 있으면, 마이그레이션 번호 예약(lib/pr/reservations.ts 의 readReservations. 잠금 없이 읽는다)과
 //        PR 의 base 마다 git fetch(ref 잠금 충돌이면 lib/pr/merge-readiness.ts 의 retryRefLock 이 다시 한다)와
-//        모듈 폴더마다 git ls-tree -r --name-only refs/remotes/origin/<base> 로 base 의 최고 번호를(따옴표로 감싼 한글 경로는 되돌려 읽는다),
+//        모듈 폴더마다 git ls-tree -r --name-only refs/remotes/origin/<base> 로 base 의 번호를(따옴표로 감싼 한글 경로는 되돌려 읽는다),
 //        gh pr list --state open --limit 200 --json number,headRefName,baseRefName,files 로 같은 base 의 열린 PR 의 번호와
 //        브랜치마다의 열린 PR 번호를 읽는다. 한 PR 의 files 가 100개 이상이면 3 과 같은 다시 읽기를 한다.
 //        다시 읽은 목록이 3000개에서 잘리면 git diff 로 전체를 읽는다. 구하지 못하면 잘린 목록으로 걸지 않는다.
@@ -89,7 +89,10 @@
 //        <막는 쪽> 을 기다린다` 를 로그에 쓴다.
 //        막힘이 풀린 PR 과 이번 틱의 걸 후보가 아닌 PR 의 항목은 지운다. 기다리던 PR 이 준비에서 빠졌다 같은 HEAD 로 돌아와도
 //        옛 since 로 바로 알리지 않게 한다. migrations.before 에 그 모듈의 명령이 없으면(beforeCommand)
-//        `#<PR> 의 모듈 <모듈> 에 migrations.before 규칙이 없다` 로 걸지 않는다
+//        `#<PR> 의 모듈 <모듈> 에 migrations.before 규칙이 없다` 로 걸지 않는다.
+//        migrations.out_of_order 가 true 면 base 와 같은 번호, 다른 PR 이나 예약과 같은 번호만 clash 이고 lower 가 없어 기다리지 않는다.
+//        이 PR 이 지우거나 옮긴 base 파일은 비교에서 빼고, 옮기기만 한 번호는 예약, 다른 PR 과도 비교하지 않는다(judgeMigrations). 같은 번호가 base 에 있을 때만 pulls files 로 그 경로를 읽고,
+//        읽지 못하면 MIGRATION-CLASH 대신 오류 이유로 내고 그 PR 을 걸지 않는다. 5 도 번호로 순서를 바꾸거나 묶지 않는다
 //     5. 순서: queueOrder 로 정하고 첫 PR 의 Run 의 PR 만 남긴다. 빠진 PR 이 lower 인 PR 도 빼고, 남는 집합이 바뀌지 않을 때까지
 //        queueOrder 부터 되풀이한다. 되풀이로 빠진 PR 은 blocked 에 두지 않고 다음 틱에 다시 본다. 묶음은 남은 PR 로 줄이고 둘 미만이면 뺀다
 //     6. 띄우기: 직전에 2 의 프로세스 목록을 한 번 더 읽어, 도는 큐가 있으면 띄우지 않고 2 와 같은 AUTO-MERGE-HELD 줄을 쓴다. 판정하는 사이 코디네이터가 큐를 걸었을 수 있다.
@@ -100,7 +103,7 @@
 //        `AUTO-MERGE-BASIS #<PR> HEAD <앞 8자리> <3 의 근거>` 를 로그에 쓴 뒤 AUTO-MERGE(pr null,
 //        text `#<a> #<b> run=<Run> log=<로그>`)를 그 Run 으로 쓰고 같은 줄을 로그에도 쓴다. 어느 판정으로 걸었는지 나중에 로그로 확인하려는 것이다.
 //     넘김: 루프가 건 큐(queue 기록)가 아직 돌면 3 의 판정을 그 큐의 Run 의 PR 가운데 그 큐에 들지 않았고 넘기지 않은 PR 에만 하고,
-//        통과한 PR 가운데 마이그레이션을 더하지 않은 것을 그 큐에 넘긴다(같은 문서의 「도는 큐에 PR 을 넘기는 이유」). 마이그레이션을 더한 PR 은 묶음과 번호 순서를 다시 맞춰야 해
+//        통과한 PR 가운데 마이그레이션을 더하지 않은 것을 그 큐에 넘긴다(같은 문서의 「도는 큐에 PR 을 넘기는 이유」). 마이그레이션을 더한 PR 은 묶음과 번호 순서(migrations.out_of_order 면 다른 PR 이나 예약과 같은 번호인지)와 머지 전 명령을 다시 정해야 해
 //        `AUTO-MERGE-WAIT #<PR> 마이그레이션을 더해 도는 큐에 넘기지 않는다` 를 쓰고 큐가 끝나기를 기다린다. 4, 5 는 하지 않는다.
 //        넘기기 직전에 프로세스 목록을 다시 읽어 그 큐가 끝났으면 넘기지 않는다. 준비 시각 순서로 PR 마다
 //        MERGE_WITH_FINISH --repo <repo> --run <큐의 Run> --join <큐 pid> --join-head <HEAD> <PR> 를 6 과 같이 띄운다(로그는 state/auto-merge/<시각>-join-<PR>.log).
@@ -116,7 +119,7 @@ import { fileURLToPath } from "node:url"
 import { currentChecks } from "../../core/checks.ts"
 import { isObject } from "../../core/json.ts"
 import type { Fact, Facts } from "../../core/merge-readiness.ts"
-import { beforeCommand, judgeMigrations, maxByModule, migrationOf, queueOrder, reservedFor, sweepArgs, watchedDirs } from "../../lib/pr/auto-merge.ts"
+import { beforeCommand, judgeMigrations, migrationOf, migrationsOf, needsVacated, queueOrder, reservedFor, sweepArgs, VACATED_UNREAD, watchedDirs } from "../../lib/pr/auto-merge.ts"
 import type { Migration, MigrationJudgement, OpenMigrations, ReservedMigrations } from "../../lib/pr/auto-merge.ts"
 import type { BoardItem } from "../../lib/board/board.ts"
 import { orchWord, scriptPath } from "../../lib/commands.ts"
@@ -130,7 +133,7 @@ import type { VerificationHolds } from "../../lib/verification/verification-hold
 import type { HookUpdateLimits } from "../../lib/queue/hook-update-limit.schema.ts"
 import { git } from "../../lib/git.ts"
 import { unquoteGit } from "../../cleanup/steps/shared.ts"
-import { baseRefspec, checkReadiness, defaultThreadsCmd, readReadinessBoard, retryRefLock } from "../../lib/pr/merge-readiness.ts"
+import { baseRefspec, checkReadiness, defaultThreadsCmd, readReadinessBoard, readVacatedPaths, retryRefLock } from "../../lib/pr/merge-readiness.ts"
 import type { PrTarget } from "../../lib/pr/merge-readiness.ts"
 import { specTargets } from "../../lib/pr/spec-targets.ts"
 import { makeParent } from "../../lib/paths.ts"
@@ -292,6 +295,10 @@ function viewedHead(data: Record<string, unknown>): string {
   return typeof data.headRefOid === "string" ? data.headRefOid : ""
 }
 
+function prTarget(repo: string, pr: OwnPr): PrTarget {
+  return { repo, number: pr.number, head: pr.head, base: pr.base, branch: pr.branch, host: pr.host, slug: pr.slug, draft: pr.draft }
+}
+
 // 판정(머리 주석의 「자동 머지」 3). 조건과 순서는 core/merge-readiness.ts 의 조건 표가 소유하고, 여기서는 틱이 읽은 값과 루프의 읽기 함수를 넘긴다.
 // wait 은 AUTO-MERGE-WAIT 의 이유, error 는 오류 이유다. missing 은 봇 영수증도 리뷰 체크 성공도 없어 멈췄다는 뜻이다. AUTO-MERGE-NO-REVIEW 를 낸다
 async function judgeTarget(
@@ -343,7 +350,7 @@ async function judgeTarget(
     const got = viewed()
     return got.ok ? { ok: true, value: got.data.statusCheckRollup, head: viewedHead(got.data) } : failed(got.error)
   }
-  const target: PrTarget = { repo: ctx.repo, number: pr.number, head: pr.head, base: pr.base, branch: pr.branch, host: pr.host, slug: pr.slug, draft: pr.draft }
+  const target = prTarget(ctx.repo, pr)
   // 머지 큐가 독립 검증이나 로컬 변경 때문에 뺀 HEAD 는 다시 건다. 아직 막으면 그 조건이 attempted 보다 먼저 걸린다
   const tried = state.tried[`${pr.number}@${pr.head}`]
   const attempted = tried !== undefined && !releasedForRetry(holds, pr.number, pr.head, Date.parse(tried), Date.now())
@@ -391,7 +398,7 @@ async function judgeTarget(
   return { migrations: addedMigrations(completed.files, dirs), basis }
 }
 
-// base 마다의 최고 번호와 같은 base 의 열린 PR 의 번호, 예약, 브랜치마다의 열린 PR 번호(머리 주석의 「자동 머지」 4).
+// base 마다의 마이그레이션과 같은 base 의 열린 PR 의 번호, 예약, 브랜치마다의 열린 PR 번호(머리 주석의 「자동 머지」 4).
 // 예약과 openByBranch 는 base 에 묶이지 않아 모든 base 에 같은 값을 쓴다
 export function migrationContext(
   ctx: Pick<Context, "repo" | "autoMerge">,
@@ -399,7 +406,7 @@ export function migrationContext(
 ):
   | {
       ok: true
-      baseMax: Map<string, Map<string, Migration>>
+      baseFiles: Map<string, Migration[]>
       others: Map<string, OpenMigrations[]>
       reserved: ReservedMigrations[]
       openByBranch: Map<string, Migration[]>
@@ -421,7 +428,7 @@ export function migrationContext(
     if (entry) entry.migrations.push(migration)
     else reserved.push({ branch: r.branch, migrations: [migration] })
   }
-  const baseMax = new Map<string, Map<string, Migration>>()
+  const baseFiles = new Map<string, Migration[]>()
   for (const base of bases) {
     const fetched = retryRefLock(() => git(ctx.repo, ["fetch", "--quiet", "origin", baseRefspec(base)]))
     if (fetched.code !== 0) return { ok: false, error: `origin ${base} 를 받지 못했다(종료 코드 ${fetched.code}): ${oneLine(fetched.stderr.trim())}` }
@@ -431,7 +438,7 @@ export function migrationContext(
       if (listed.code !== 0) return { ok: false, error: `origin/${base} 의 ${dir} 를 읽지 못했다(종료 코드 ${listed.code}): ${oneLine(listed.stderr.trim())}` }
       paths.push(...lines(listed.stdout).map(unquoteGit))
     }
-    baseMax.set(base, maxByModule(paths, dirs))
+    baseFiles.set(base, migrationsOf(paths, dirs))
   }
   const got = jsonResult<unknown>(
     github().pulls.list(
@@ -456,7 +463,7 @@ export function migrationContext(
     others.set(row.baseRefName, [...(others.get(row.baseRefName) ?? []), { pr: row.number as number, migrations }])
     if (typeof row.headRefName === "string") openByBranch.set(row.headRefName, [...(openByBranch.get(row.headRefName) ?? []), ...migrations])
   }
-  return { ok: true, baseMax, others, reserved, openByBranch }
+  return { ok: true, baseFiles, others, reserved, openByBranch }
 }
 
 // 자동 머지(머리 주석의 「자동 머지」). 결과는 errors.auto-merge 에 둘 이유다. 기록은 단계가 끝나거나 예외로 끝날 때 쓴다
@@ -644,7 +651,14 @@ async function autoMergeStep(
     } else {
       for (const c of migrating) {
         const reserved = reservedFor(c.pr.branch, read.reserved, read.openByBranch)
-        judgements.set(c.pr.number, judgeMigrations(c.pr.number, c.migrations, read.baseMax.get(c.pr.base) ?? new Map(), read.others.get(c.pr.base) ?? [], reserved))
+        const base = read.baseFiles.get(c.pr.base) ?? []
+        const vacated = ctx.autoMerge.outOfOrder && needsVacated(c.migrations, base) ? readVacatedPaths(prTarget(ctx.repo, c.pr)) : []
+        if (vacated === null) {
+          errors.add(`#${c.pr.number} ${VACATED_UNREAD}`)
+          candidates = candidates.filter((other) => other !== c)
+          continue
+        }
+        judgements.set(c.pr.number, judgeMigrations(c.pr.number, c.migrations, base, read.others.get(c.pr.base) ?? [], reserved, ctx.autoMerge.outOfOrder, vacated))
       }
     }
   }
@@ -713,7 +727,10 @@ async function autoMergeStep(
   let queueRun = ""
   for (;;) {
     if (set.size === 0) return
-    planned = queueOrder([...set].map((n) => ({ pr: n, readyAt: state.ready[String(n)]?.at ?? "", migrations: byNumber.get(n)?.migrations ?? [] })))
+    planned = queueOrder(
+      [...set].map((n) => ({ pr: n, readyAt: state.ready[String(n)]?.at ?? "", migrations: byNumber.get(n)?.migrations ?? [] })),
+      ctx.autoMerge.outOfOrder,
+    )
     queueRun = byNumber.get(planned.order[0])?.run ?? ""
     const kept = new Set(planned.order.filter((n) => byNumber.get(n)?.run === queueRun))
     const snapshot = new Set(kept)

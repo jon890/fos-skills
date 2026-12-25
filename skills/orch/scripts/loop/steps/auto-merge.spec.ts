@@ -41,9 +41,9 @@ function baseRead(t: Parameters<typeof tempDir>[1], file: string, before: (argv:
   return { got, fetches: calls.filter((argv) => argv.includes("fetch")) }
 }
 
-test("기준 브랜치의 한글 이름 마이그레이션도 최고 번호로 센다", (t) => {
+test("기준 브랜치의 한글 이름 마이그레이션도 번호로 센다", (t) => {
   const { got } = baseRead(t, "db/api/V7__주문.sql")
-  assert.equal(got.ok && got.baseMax.get("main")?.get("api")?.label, "V7")
+  assert.deepEqual(got.ok && got.baseFiles.get("main")?.map((found) => [found.module, found.label]), [["api", "V7"]])
 })
 
 test("이름이 같은 태그를 받지 않게 브랜치 ref 를 적어 받는다", (t) => {

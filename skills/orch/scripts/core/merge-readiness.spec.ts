@@ -210,6 +210,25 @@ test("마이그레이션은 더한 파일이 있을 때만 base 를 달라 하�
   assert.deepEqual(judgeReadiness(snap({ files: { ok: true, value: ["src/a.ts"], head: HEAD } }), p, full).need, [])
 })
 
+test("migrationsOutOfOrder 면 base 최고보다 낮은 번호는 통과하고, 최고가 아닌 파일과 같은 번호는 막는다", () => {
+  const p = { ...policy, migrationDirs: { api: ["db/migration", "src/java"] }, migrationsOutOfOrder: true }
+  const judged = (path: string) =>
+    texts(
+      snap({
+        files: { ok: true, value: [path], head: HEAD },
+        baseMigrations: { ok: true, value: ["db/migration/V1__a.sql", "src/java/V3__b.java", "db/migration/V9__c.sql"] },
+        vacatedPaths: { ok: true, value: [] },
+      }),
+      full,
+      p,
+    )
+  assert.deepEqual(judged("db/migration/V2__x.sql"), [])
+  assert.match(judged("db/migration/V1.0__x.sql").join(), /^api V1\.0: base 의 V1 과 같은 번호\. 기존 예약 인자로/)
+  // SQL 과 watch 폴더의 Java 는 같은 번호 공간이다
+  assert.match(judged("db/migration/V3__x.sql").join(), /^api V3: base 의 V3 과 같은 번호/)
+  assert.deepEqual(judged("src/java/V4__X.java"), [])
+})
+
 test("공개 지식을 받는 저장소에서 공개 경로를 바꾼 PR 만 합친 결과의 검사를 달라 하고, 위반과 검사 불가를 막는다", () => {
   const p = { ...policy, publicKnowledge: true }
   const other = snap({ integrationFiles: { ok: true, value: ["src/a.ts"] } })
