@@ -90,7 +90,10 @@ export function registered(home: string): Registered {
   if (!found) return { paths: [], unsure: [] }
   if ("error" in found) return { error: `개인 오버레이 자리를 확인하지 못했다: ${found.path} (${found.error})` }
   if ("moveTo" in found) return { error: moveHint(found) }
-  return configFiles(readFileSync(found.path, "utf8"), home)
+  const text = readFileSync(found.path, "utf8")
+  // UTF-16 은 글자 사이에 NUL 이 끼고, 다른 인코딩은 읽지 못한 글자가 U+FFFD 가 된다. 어느 줄도 설정 줄로 보이지 않는다
+  if (/[\0\uFFFD]/.test(text)) return { error: `개인 오버레이를 읽지 못했다: ${found.path}. UTF-8 로 다시 저장한다` }
+  return configFiles(text, home)
 }
 
 // 등록된 설정의 목록과 내용의 해시. 읽지 못한 파일도 그 사실이 들어간다

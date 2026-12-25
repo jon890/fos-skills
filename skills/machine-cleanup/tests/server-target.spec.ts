@@ -1,7 +1,8 @@
 // server_target.ts 가 접속한 서버의 설정을 찾고, 틀리거나 모르면 막는지 본다(스펙 REQ1, REQ3, REQ4, REQ5).
 
 import assert from "node:assert/strict"
-import { rmSync } from "node:fs"
+import { rmSync, writeFileSync } from "node:fs"
+import { join } from "node:path"
 import { describe, test } from "node:test"
 import { overlayMarkdown, sampleConfig } from "./hs-helpers.ts"
 import { write } from "./helpers.ts"
@@ -246,6 +247,47 @@ describe("server_target 명령", () => {
           assert.equal((await f.target()).code, code, JSON.stringify([eol, entry, line]))
           assert.equal(f.json("target.json").state, state)
         }
+  })
+
+  // 안내한 줄로 설정을 적은 개인 오버레이를 save 로 저장하고 대상을 확인한다. 확장자는 .md 가 아니다
+  const savedAs = async (save: (text: string) => string | Buffer, name = "web.conf") => {
+    const f = new Flow()
+    const file = write(f.file(name), '```json\n{ "host": "web" }\n```\n')
+    f.overlay("")
+    writeFileSync(join(f.box.home, ".claude/overlays/machine-cleanup.md"), save(`# 예외\n서버 설정: ${file}\n`))
+    const r = await f.target()
+    return { code: r.code, state: f.json("target.json").state, stderr: r.stderr }
+  }
+
+  test("개인 오버레이가 UTF-16 이나 EUC-KR 로 저장됐으면 설정 없음으로 넘기지 않고, UTF-8 로 다시 저장하라고 알리고 막는다(REQ3)", async () => {
+    const utf16 = (text: string): Buffer => Buffer.from(`\uFEFF${text}`, "utf16le")
+    const eucKr = (text: string): Buffer => Buffer.concat([Buffer.from([0xbc, 0xad, 0xb9, 0xf6, 0x20, 0xbc, 0xb3, 0xc1, 0xa4]), Buffer.from(text.slice(text.indexOf(":")))])
+    for (const save of [utf16, (text: string) => utf16(text).swap16(), eucKr]) {
+      const r = await savedAs(save)
+      assert.deepEqual([r.code, r.state], [3, "error"])
+      assert.match(r.stderr, /machine-cleanup\.md.*UTF-8 로 다시 저장한다/)
+    }
+  })
+
+  test("개인 오버레이의 한글이 자모로 풀려(NFD) 저장돼도 설정 줄을 읽는다(REQ3)", async () => {
+    assert.deepEqual((({ code, state }) => [code, state])(await savedAs((text) => text.normalize("NFD"))), [0, "ok"])
+  })
+
+  test("설정 줄에 폭 없는 공백이 끼어 있어도 읽는다(REQ3)", async () => {
+    for (const [from, to] of [
+      ["서버 설정", "서버\u200B 설정"],
+      ["서버 설정", "서\u200B버 설\u200B정"],
+      ["설정: ", "설정\u200B: \u200B"],
+    ])
+      assert.deepEqual((({ code, state }) => [code, state])(await savedAs((text) => text.replace(from, to))), [0, "ok"], JSON.stringify(to))
+  })
+
+  test("글자를 맞춘 경로로 설정 파일을 읽지 못하면 설정 없음으로 넘기지 않고 막는다(REQ3)", async () => {
+    const r = await savedAs((text) => text, "w\u200Beb.conf")
+    assert.deepEqual([r.code, r.state], [3, "error"])
+    assert.match(r.stderr, /web\.conf: 파일을 읽지 못했다\(ENOENT\)/)
+    // 파일 시스템에 따라 같은 파일로 찾거나 못 찾는다. 어느 쪽이든 설정 없음은 아니다
+    assert.notEqual((await savedAs((text) => text, "웹.conf".normalize("NFD"))).state, "none")
   })
 
   test("known_hosts 의 키로 같은 서버인 것을 알고, 서버의 키 파일과 어긋나면 모름으로 막는다(REQ3)", async () => {

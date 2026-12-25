@@ -47,7 +47,9 @@ function harmless(candidates: string[]): boolean {
 }
 
 // paths 는 등록된 설정 파일, unsure 는 설정인지 확인하지 못한 줄이다. `~/` 는 이 컴퓨터의 홈으로 푼다
-export function configFiles(text: string, home: string): { paths: string[]; unsure: string[] } {
+// 자모로 풀린 한글(NFD)과 폭 없는 공백은 눈으로 구별되지 않으므로 맞춘 뒤 찾는다. 경로도 바뀌어 파일을 못 읽으면 부르는 쪽이 막는다
+export function configFiles(raw: string, home: string): { paths: string[]; unsure: string[] } {
+  const text = raw.normalize("NFC").replaceAll("\u200B", "")
   const full = (path: string): string => path.replace(/^~(?=\/)/, home)
   const paths = new Set<string>()
   const unsure = new Set<string>()
