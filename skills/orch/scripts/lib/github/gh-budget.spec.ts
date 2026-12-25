@@ -694,3 +694,76 @@ test("호출 기록을 쓸 수 없어도 명령 결과를 그대로 낸다", (t)
   ])
     assert.equal(budgetGh(args, repo, "same", () => ({ code: 0, stdout: "out", stderr: "", timedOut: false })).stdout, "out")
 })
+
+test("git 저장소가 아닌 폴더에는 .orch 를 만들지 않고 명령 결과를 그대로 낸다", (t) => {
+  const folder = mkdtempSync(join(tmpdir(), "gh-no-repo-"))
+  const repo = mkdtempSync(join(tmpdir(), "gh-repo-"))
+  const saved = { ORCH_DIR: process.env.ORCH_DIR, ORCH_GH_CACHE: process.env.ORCH_GH_CACHE }
+  t.after(() => {
+    for (const dir of [folder, repo]) rmSync(dir, { recursive: true, force: true })
+    for (const [key, value] of Object.entries(saved)) {
+      if (value === undefined) delete process.env[key]
+      else process.env[key] = value
+    }
+  })
+  process.env.ORCH_GH_CACHE = "1"
+  const both = (dir: string) => {
+    for (const args of [
+      ["pr", "list", "--json", "number"],
+      ["pr", "merge", "7"],
+    ])
+      assert.deepEqual(
+        budgetGh(args, dir, "same", () => ({ code: 3, stdout: "out", stderr: "err", timedOut: false })),
+        { code: 3, stdout: "out", stderr: "err", timedOut: false },
+      )
+  }
+  // 상대경로 ORCH_DIR 도 그 폴더 안에 생긴다
+  for (const orchDir of [undefined, "work/.orch"]) {
+    if (orchDir === undefined) delete process.env.ORCH_DIR
+    else process.env.ORCH_DIR = orchDir
+    both(folder)
+    assert.deepEqual(readdirSync(folder), [])
+  }
+  delete process.env.ORCH_DIR
+  // 저장소이거나 이미 orch 루트가 있는 폴더에는 지금처럼 적는다
+  mkdirSync(join(repo, ".git"))
+  mkdirSync(join(folder, ".orch"))
+  for (const dir of [repo, folder]) {
+    both(dir)
+    assert.equal(existsSync(join(dir, ".orch/state/gh/logs")), true, dir)
+  }
+})
+
+test("git 저장소가 아닌 폴더에서도 한도 초과 표시를 머신 폴더에 적고 읽는다", (t) => {
+  const top = mkdtempSync(join(tmpdir(), "gh-no-repo-limit-"))
+  const saved = { ORCH_DIR: process.env.ORCH_DIR, ORCH_MACHINE_DIR: process.env.ORCH_MACHINE_DIR, ORCH_GH_CACHE: process.env.ORCH_GH_CACHE }
+  t.after(() => {
+    rmSync(top, { recursive: true, force: true })
+    for (const [key, value] of Object.entries(saved)) {
+      if (value === undefined) delete process.env[key]
+      else process.env[key] = value
+    }
+  })
+  delete process.env.ORCH_DIR
+  process.env.ORCH_GH_CACHE = "1"
+  process.env.ORCH_MACHINE_DIR = join(top, "machine")
+  const folder = join(top, "folder")
+  mkdirSync(folder)
+  const reset = Date.now() + 20 * 60_000
+  let calls = 0
+  const call = () =>
+    budgetGh(
+      ["pr", "list", "--json", "number"],
+      folder,
+      "same",
+      () => {
+        calls++
+        return { code: 1, stdout: "", stderr: "GraphQL: API rate limit already exceeded for user ID 1.\n", timedOut: false }
+      },
+      { limit: { account: "me", machineAccount: "me", host: "github.com", resource: "graphql", resetLookup: () => reset } },
+    )
+  assert.equal(call().rateLimitedUntil, reset)
+  assert.equal(call().rateLimitedUntil, reset)
+  assert.equal(calls, 1, "표시가 있는데 gh 를 실행했다")
+  assert.deepEqual(readdirSync(folder), [])
+})
