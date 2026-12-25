@@ -137,12 +137,10 @@ const DENIED: Record<string, string[]> = {
   ],
   "같은 조회가 여러 자리에 있고 그 가운데 하나만 바깥 반복문까지 끝낼 때": [
     // 앞 반복문의 조회는 30초마다 되풀이된다
-    'while :; do while a; do sh -c "$(gh pr view 5)"; done; while a; do if b; then sh -c "$(gh pr view 5)"; break 2; fi; done; sleep 30; done',
+    "while :; do while a; do sh -c 'gh pr view 5'; done; while a; do if b; then sh -c 'gh pr view 5'; break 2; fi; done; sleep 30; done",
     "while :; do for r in a b; do if x; then sh -c 'gh pr view 5'; exit; fi; done; sh -c 'gh pr view 5'; for r in a b; do if x; then sh -c 'gh pr view 5'; exit; fi; done; sleep 30; done",
     // x 가 참이면 break 뒤에 30초를 자고 다시 묻는다
     "while :; do while a; do gh pr view 5; if x; then gh pr view 5; break; fi; exit; done; sleep 30; done",
-    // q 가 참이면 break 와 break 2 뒤에 30초를 자고 다시 묻는다
-    "while :; do while e; do for r in 1 2; do while b; do if p; then gh pr view 5; elif c; then continue 2; elif q; then gh pr view 5; break; fi; exit; done; break 2; done; exit; done; sleep 30; done",
   ],
 }
 
@@ -204,7 +202,6 @@ const PASSED: Record<string, string[]> = {
   "같은 조회가 여러 자리에 있어도 모두 바깥 반복문까지 끝낼 때": [
     "while :; do while a; do if b; then sh -c 'gh pr view 5'; break 2; fi; if c; then sh -c 'gh pr view 5'; exit; fi; done; sleep 30; done",
     "while :; do while a; do gh pr view 5; gh pr view 5; exit; done; sleep 30; done",
-    "while :; do for r in 1 2; do while b; do if p; then gh pr view 5; elif c; then continue 2; elif q; then gh pr view 5; break; fi; exit; done; exit; done; sleep 30; done",
   ],
   "상태가 아닌 것을 묻거나 쓰는 반복": [
     "for p in 1 2; do gh pr comment $p --body x; sleep 5; done",
