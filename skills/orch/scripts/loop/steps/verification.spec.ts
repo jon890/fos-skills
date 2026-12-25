@@ -404,7 +404,7 @@ describe("클라우드 지시서에 미리 적은 독립 검증 선택", () => {
   // 작업 job0 의 기록에는 PR 1 이 확실한 것으로 적혀 있고, 작업 표시를 넣은 PR 2 가 열려 있다
   const MARK = cloudMark("job0")
   const second = (branch: string, body = MARK) => own(2, { branch, body })
-  const oldPr = (w: ReturnType<typeof cloud>, state: string) => void (w.github.state.prs["1"] = { headRefName: BRANCH, state, closedAt: null, isCrossRepository: false })
+  const oldPr = (w: ReturnType<typeof cloud>, state: string, number = 1) => void (w.github.state.prs[String(number)] = { headRefName: BRANCH, state, closedAt: null, isCrossRepository: false })
 
   test("같은 작업이 다른 이름의 브랜치로 둘째 PR 을 열면, 앞 PR 이 열려 있든 닫혔든 필요를 적은 검증으로 막고 알린다", async (t) => {
     const LATER = "claude/second"
@@ -499,6 +499,52 @@ describe("클라우드 지시서에 미리 적은 독립 검증 선택", () => {
     await w.tick()
     await w.tick()
     assert.deepEqual([w.github.calls.length, hasChoice(w.events(), 2)], [asked, false])
+  })
+
+  test("앞 PR 에 검증이나 다른 쪽의 선택이 남아 있으면, 다시 연 PR 에 필요 없음을 적어 벗어나게 하지 않는다", async (t) => {
+    const left: [string, VerificationEvent[]][] = [
+      ["대기", [request(1)]],
+      ["막는 지적", [request(1), assign(1), fail(1, COMMIT, "r1", "found")]],
+      ["통과", [request(1), assign(1), pass(1, COMMIT)]],
+      ["취소", [request(1), cancel(1)]],
+      ["worker 의 선택", [choice(1, "needed")]],
+      ["중간 PR 의 검증", [request(3)]],
+    ]
+    for (const [why, events] of left) {
+      const w = cloud(t, only)
+      await w.tick()
+      oldPr(w, "CLOSED")
+      oldPr(w, "CLOSED", 3)
+      w.put(...w.events(), ...events)
+      w.open = [second(BRANCH)]
+      await w.tick()
+      assert.deepEqual([hasChoice(w.events(), 2), w.github.calls], [false, []], why)
+    }
+  })
+
+  test("닫은 PR 과 새 PR 사이에 머지한 PR 이 있으면 기록하지 않고, 모두 닫혔으면 기록한다", async (t) => {
+    const third = own(3, { branch: BRANCH, body: MARK })
+    for (const [state, done, chosen] of [
+      ["CLOSED", [], true],
+      ["MERGED", [], false],
+      ["MERGED", [merge(2, "done")], false],
+    ] as [string, VerificationEvent[], boolean][]) {
+      const w = cloud(t, only)
+      await w.tick()
+      oldPr(w, "CLOSED")
+      w.open = [second(BRANCH)]
+      await w.tick()
+      assert.equal(hasChoice(w.events(), 2), true)
+      oldPr(w, state, 2)
+      w.put(...w.events(), ...done)
+      w.open = [third]
+      await w.tick()
+      assert.equal(hasChoice(w.events(), 3), chosen, `${state} ${done.length}`)
+      const asked = w.github.calls.length
+      await w.tick()
+      await w.tick()
+      assert.equal(w.github.calls.length, asked, "앞 PR 의 상태는 한 번만 조회한다")
+    }
   })
 
   test("앞 PR 의 검증을 취소했으면 GitHub 에 묻지 않고 옮기지 않는다. 큐가 머지한 앞 PR 이면 지금 지시서를 본다", async (t) => {

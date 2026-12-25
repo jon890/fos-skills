@@ -258,7 +258,14 @@ function supplement(
   for (const line of invalid) problems.add(`지시서 형식이 틀려 독립 검증 표시를 보지 못했다: ${line}`)
   if (unread.length > 0) throw new Error(`지시서를 읽지 못했다: ${unread.join("; ")}`)
   // 클라우드 작업의 앞 PR 이 머지된 것은 chooseAhead 도 묻는다. 그 작업의 다른 PR 이 열려 있는 동안 남긴다
-  const kept = new Set<number>(clouds.flatMap((row) => (row.pr !== null && notices.merged.includes(row.pr) && mine.some((pr) => claims(row, pr)) ? [row.pr] : [])))
+  const kept = new Set<number>()
+  if (notices.merged.length > 0) {
+    for (const pr of mine) {
+      const works = clouds.filter((row) => claims(row, pr))
+      const events = works.length > 0 ? (records.find(({ branch }) => branch === pr.branch)?.events ?? []) : []
+      for (const before of notices.merged) if (works.some((row) => row.pr === before) || events.some((event) => event.pr === before)) kept.add(before)
+    }
+  }
   // 요청이 있던 앞 PR 이 머지됐는가. 열려 있으면 거짓이고, 읽지 못하면 던진다. GitHub 에 물은 답은 notices.merged 에 남겨 한 번만 묻는다
   const merged = (events: Events, before: number): boolean => {
     if (open.some((one) => one.number === before)) return false
@@ -380,6 +387,24 @@ function reopened(work: CloudRecord, pr: OwnPr, mine: readonly OwnPr[], open: re
   return mine.filter((one) => claims(work, one)).length === 1
 }
 
+// 다시 연 PR 에 선택을 적어도 되는가. 작업 기록의 번호는 하나라, 그 브랜치의 검증 기록에 있는 다른 번호도 모두 앞 PR 로 본다.
+// "필요 없음" 은 앞 PR 에 검증 사건이나 이 작업이 적지 않은 선택이 하나라도 있으면 적지 않는다. 나중에 맡긴 검증을 새 PR 이 벗어나지 못하게 한다.
+// 앞 PR 은 모두 머지되지 않고 닫혔어야 한다. 머지한 뒤에 이어서 연 PR 은 지시서의 선택이 이 PR 까지 뜻하는지 모른다. 상태를 읽지 못하면 던진다
+function carries(repo: string, work: CloudRecord, pr: number, choice: "needed" | "not-needed", events: Events, notices: VerificationNotices): boolean {
+  const others = events.filter((event) => event.pr !== null && event.pr !== pr)
+  const own = (event: VerificationEvent) => event.type === "merge" || (event.type === "choice" && event.choice === choice && event.dispatch === work.id)
+  if (choice === "not-needed" && !others.every(own)) return false
+  const before = [...new Set([work.pr, ...others.map((event) => event.pr)])].filter((number) => number !== null)
+  if (before.some((number) => notices.merged.includes(number) || lastMerge(events, number)?.step === "done")) return false
+  for (const number of before) {
+    const state = pullState(repo, number)
+    if (state === null) throw new Error(`앞 PR ${number} 이 닫혔는지 읽지 못했다`)
+    if (state === "MERGED") notices.merged.push(number)
+    if (state !== "CLOSED") return false
+  }
+  return true
+}
+
 // 클라우드 작업의 지시서가 미리 적은 선택을 그 작업의 PR 에 적는다. gaps 는 이번 틱에 등록할 검증을 다 확인하지 못한 브랜치고,
 // unsure 는 검증이 필요하다고 적었을 수 있는데 읽어 내지 못한 지시서의 글이다
 function chooseAhead(
@@ -412,14 +437,7 @@ function chooseAhead(
     }
     try {
       if (ctx.skipPeerPr(number, branch) || handedOver(repo, branch)) continue
-      if (work.pr !== null && work.pr !== number) {
-        if (notices.merged.includes(work.pr) || lastMerge(read.events ?? [], work.pr)?.step === "done") continue
-        const state = pullState(repo, work.pr)
-        if (state === null) throw new Error(`앞 PR ${work.pr} 이 닫혔는지 읽지 못했다`)
-        // 머지한 뒤에 이어서 연 PR 은 지시서의 선택이 이 PR 까지 뜻하는지 모른다
-        if (state === "MERGED") notices.merged.push(work.pr)
-        if (state !== "CLOSED") continue
-      }
+      if (work.pr !== number && !carries(repo, work, number, choice, read.events ?? [], notices)) continue
       if (registerSpecChoice(repo, { branch, pr: number }, { id: work.id, spec: work.spec, choice, reason })) log(`VERIFICATION-CHOICE #${number} ${choice} 지시서 ${work.spec}`)
     } catch (error) {
       problems.add(`#${number} 지시서에 적은 독립 검증 선택을 기록하지 못했다: ${oneLine(error)}`)
