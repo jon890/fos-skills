@@ -6,9 +6,9 @@ import { accountList, CLOUD_ACCOUNT } from "../../../tests/fixtures/cloud-accoun
 import { cloudRow, cloudSpec, cloudWorld, type CloudWorld } from "../../../tests/helpers/cloud-world.ts"
 import { test } from "../../../tests/helpers/lock-test.ts"
 import { linkedWorktree } from "../../../tests/helpers/repo-git.ts"
-import { saveText } from "../fs.ts"
+import { real, saveText } from "../fs.ts"
 import { readSpecFrontmatter } from "../spec/spec-frontmatter.ts"
-import { cloudEnabled, cloudOnlyProblem, cloudRepo, cloudTarget, cloudVerdict, countActive, featureDocs, noteActive, roomLeft, syncActive, withCloudLock } from "./gate.ts"
+import { cloudEnabled, cloudOnlyProblem, cloudRepo, cloudTarget, cloudVerdict, countActive, featureDocs, noteActive, roomLeft, syncActive, untrackedClouds, withCloudLock } from "./gate.ts"
 import { cloudFile, editCloudRecords, endCloud, updateCloudRecord } from "./records.ts"
 
 const OPUS = "claude-opus-5-6"
@@ -278,6 +278,25 @@ test("다른 저장소의 기록을 읽지 못하면 경로를 적고 막고, �
   rmSync(other, { recursive: true })
   assert.deepEqual(countActive(), { ok: true, count: 0 })
   assert.equal(lines(), 0)
+})
+
+test("맥 전체 자리의 줄은 모르는 칸이 있어도 세고, 하나라도 읽지 못하면 그 파일을 적고 막는다", async () => {
+  const other = world.addRepo("other")
+  add(other, cloudRow("a", other, { state: "running" }))
+  await withCloudLock(() => {})
+  const dir = join(world.root, "machine/cloud/active")
+  writeFileSync(join(dir, "one.json"), JSON.stringify({ root: join(other, ".orch"), someday: 1 }))
+  writeFileSync(join(dir, "note.txt"), "{")
+  assert.deepEqual(countActive(), { ok: true, count: 1 })
+  const found = () => world.run(() => untrackedClouds(world.repo)).places.map((place) => [place.repo, place.rows.map((row) => row.id)])
+  assert.deepEqual(found(), [[real(other), ["a"]]])
+  const file = join(dir, "two.json")
+  for (const broken of ["", "{", "null", "[]", '"root"', "{}", '{"root":1}']) {
+    writeFileSync(file, broken)
+    assert.deepEqual(countActive(), { ok: false, reason: `다른 저장소의 클라우드 작업 자리를 읽지 못했다: ${file}` }, broken)
+    assert.deepEqual(found(), [[real(other), ["a"]]], `목록은 읽지 못한 줄만 뺀다: ${broken}`)
+    assert.equal(readFileSync(file, "utf8"), broken, "읽지 못한 줄은 지우지 않는다")
+  }
 })
 
 test("루프는 셀 기록이 있으면 자기 줄을 다시 적고, 없으면 지운다", async () => {

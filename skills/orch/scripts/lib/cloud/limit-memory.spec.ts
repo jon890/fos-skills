@@ -59,6 +59,17 @@ test("파일이 없거나 깨졌으면 기억한 값이 없는 것으로 보고,
   assert.equal(recallLimits()?.readAt, now)
 })
 
+test("맨 위의 모르는 칸은 버리고, 창 묶음은 모르는 창과 빠진 값까지 읽은 그대로 돌려준다", () => {
+  mkdirSync(dirname(limitMemoryFile()), { recursive: true })
+  const windows = { weekly: { usedPercent: 40 }, someday: { usedPercent: "많음", extra: 1 } }
+  writeFileSync(limitMemoryFile(), JSON.stringify({ accountId: CLOUD_ACCOUNT, readAt: now, windows, someday: 1 }))
+  assert.deepEqual(recallLimits(), { readAt: now, rateLimits: { inactiveClaudeAccounts: [{ accountId: CLOUD_ACCOUNT, rateLimits: { ...windows, status: "ok", updatedAt: now } }] } })
+  for (const broken of [{ readAt: now, windows }, { accountId: CLOUD_ACCOUNT, windows }, { accountId: CLOUD_ACCOUNT, readAt: now, windows: [] }, null]) {
+    writeFileSync(limitMemoryFile(), JSON.stringify(broken))
+    assert.equal(recallLimits(), null, JSON.stringify(broken))
+  }
+})
+
 test("읽은 시각은 한국 시간으로 알린다", () => {
   assert.match(memoryNote(Date.UTC(2026, 11, 24, 10, 51)), /2026-12-24 19:51\(KST\)에 읽은 값/)
 })

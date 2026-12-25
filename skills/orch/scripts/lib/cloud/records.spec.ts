@@ -161,6 +161,87 @@ test("시작 확인 칸이 없는 옛 기록을 그대로 읽고, 칸의 형식�
   }
 })
 
+test("선택 칸이 하나도 없는 옛 기록과 모르는 칸은 읽은 그대로이고, 다른 칸을 고쳐 써도 남는다", () => {
+  const old = {
+    id: "a",
+    state: "pr-open",
+    spec: "/specs/a.md",
+    title: "옛 작업",
+    branch: "feat/a",
+    model: "claude-opus-5-6",
+    effort: null,
+    actual: null,
+    startedAt: 1,
+    launchedAt: 2,
+    prAt: 3,
+    endedAt: null,
+    terminal: null,
+    url: null,
+    pr: 4,
+    item: null,
+    issueKey: null,
+    itemPending: false,
+    specBranch: "feat/a",
+    prOnBoard: true,
+    run: null,
+    ci: { state: "later", extra: 1 },
+    notified: { start: true, someday: true },
+    failure: null,
+    note: null,
+    row: { id: "a", someday: { deep: [1] } },
+    returning: false,
+  }
+  const problem = { head: "abc", count: 1, at: 1, outcome: "someday", result: "", someday: 1 }
+  const later = {
+    ...structuredClone(old),
+    id: "b",
+    row: { id: "b" },
+    someday: { deep: [null] },
+    order: { kind: "someday", at: 1, outcome: "sent", result: "", someday: 1 },
+    problems: { someday: problem },
+  }
+  saveText(cloudFile(world.repo), JSON.stringify([old, later]))
+  assert.deepEqual(cloudRecords(world.repo), [old, later])
+  updateCloudRecord(world.repo, "a", (row) => void (row.prBase = "main"))
+  assert.deepEqual(JSON.parse(savedText(cloudFile(world.repo))!), [{ ...old, prBase: "main" }, later])
+})
+
+test("기록 하나의 칸 하나만 틀려도 목록 전체를 오류로 본다", () => {
+  const fine = cloudRow("a", world.repo)
+  const pass = { head: "abc", at: 1, mark: "", why: "" }
+  const problem = { head: "abc", count: 1, at: 1, outcome: "sent", result: "" }
+  for (const broken of [
+    { effort: undefined },
+    { pr: "4" },
+    { startedAt: null },
+    { returning: undefined },
+    { specBranch: undefined },
+    { actual: undefined },
+    { ci: [] },
+    { notified: null },
+    { row: { id: "a" } },
+    { prBy: "someday" },
+    { prBy: null },
+    { base: null },
+    { seenPrs: ["4"] },
+    { closedCheckedAt: null },
+    { branchCheckedAt: "1" },
+    { openCheckedAt: "1" },
+    { branchHead: { sha: "abc" } },
+    { nudge: { at: 1 } },
+    { problems: [] },
+    { problems: { ci: { ...problem, movedAt: "1" } } },
+    { problems: { review: { ...problem, threads: [1] } } },
+    { problems: { review: { ...problem, sentAt: { T1: "1" } } } },
+    { problems: { review: { ...problem, noted: "T1" } } },
+    { passes: { ci: { ...pass, why: undefined } } },
+    { passes: { ci: { ...pass, unread: 1 } } },
+  ]) {
+    saveText(cloudFile(world.repo), JSON.stringify([fine, { ...cloudRow("b", world.repo), ...broken }]))
+    assert.throws(() => cloudRecords(world.repo), CloudRecordsError, JSON.stringify(broken))
+  }
+})
+
 test("번호를 바꾸면 옛 PR 에서 본 것을 지우고, 옛 PR 이 닫혀 끝난 기록만 다시 추적한다", () => {
   const seen = { pr: 3, prBy: "branch", prAt: 1, branch: "feat/a", prOnBoard: true, prBase: "dev", answered: ["T1"], openCheckedAt: 1, notified: { start: true, ci: true, base: true } } as const
   const moved = (edit: object, revive = true) => {
