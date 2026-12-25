@@ -19,6 +19,7 @@ import {
   memorySuggestions,
   report,
 } from "../scripts/hs_classify.ts"
+import { digest, type Target } from "../scripts/lib/server_state.ts"
 
 const PRUNE = 1_800_000_000
 const before = PRUNE - DAY
@@ -116,17 +117,31 @@ describe("Hermes 후보(REQ10)", () => {
 
 describe("실행 차단(REQ12)", () => {
   test("필수 조사가 실패한 범주를 모은다", () => {
-    const blocked = blockedOf({
+    const cfg = sampleConfig("/r")
+    const survey = {
+      tools: ["flock"],
+      paths: [],
+      trash: [],
       docker: { error: "docker 에 닿지 못했다" },
       backups: { rows: [] },
       sessions: {},
       git: { repos: [{ path: "~/r", error: "git 저장소가 아니다" }] },
       hermes: { profiles: [{ profile: "p", error: "x" }], linked_error: "db down" },
-    })
+    }
+    const blocked = blockedOf(survey, { state: "ok", problems: [], config: cfg })
     assert.deepEqual(
       blocked.map((b) => b.category),
       ["Docker 이미지", "git 저장소 ~/r", "Hermes 세션", "Hermes 세션 p"],
     )
+  })
+
+  test("설정에 적은 항목의 결과가 없으면 막고, 건너뛴 이유가 있거나 적지 않았으면 막지 않는다(REQ3)", () => {
+    const empty = { tools: ["flock"], paths: [], trash: [], docker: {}, sessions: {}, skipped: [{ section: "백업", reason: "Node 가 없다" }] }
+    const names = (config: any, state: "ok" | "none" = "ok") => blockedOf(empty, { state, problems: [], config }).map((b) => b.category)
+    assert.deepEqual(names(sampleConfig("/r")), ["git 저장소", "Hermes 세션"])
+    assert.deepEqual(names({ host: "h", backup: {} }), [])
+    assert.deepEqual(names(null, "none"), [])
+    assert.deepEqual(blockedOf(empty, { state: "error", problems: ["a", "b"], config: null }).length, 2)
   })
 
   test("유지가 아닌 이미지만 태그=ID 로 승인 목록에 낸다", () => {
@@ -137,9 +152,9 @@ describe("실행 차단(REQ12)", () => {
         { grade: "확인 필요", id: "sha256:c", tags: [] },
       ]),
       [
-        ["확인 필요", "x:1=sha256:b"],
-        ["확인 필요", "x:2=sha256:b"],
-        ["확인 필요", "sha256:c"],
+        ["확인 필요", "x:1=sha256:b", "묶음"],
+        ["확인 필요", "x:2=sha256:b", "묶음"],
+        ["확인 필요", "sha256:c", "묶음"],
       ],
     )
   })
@@ -156,6 +171,8 @@ describe("메모리 제안(REQ8)", () => {
 
 function sampleSurvey(root: string) {
   return {
+    target_digest: "",
+    tools: ["flock", "npm"],
     now: PRUNE + 7200,
     last_daily_prune: PRUNE,
     home: "/home/example-user",
@@ -224,15 +241,32 @@ function sampleSurvey(root: string) {
   }
 }
 
+const sampleTarget = (root: string): Target => ({
+  host: "example-host",
+  label: "example-host",
+  identity: "i",
+  stamp: "s",
+  names: [],
+  home: "/home/example-user",
+  uid: 1000,
+  node: "24.0.0",
+  state: "ok",
+  problems: [],
+  config_path: "/c.md",
+  sources_digest: "",
+  overlay: null,
+  config: sampleConfig(root),
+})
+
 describe("hs_classify 명령", () => {
   test("유지는 승인 후보와 나뉘고, 원인 판정과 표에 올릴 용도, sudo 명령을 보고한다(REQ6, REQ7)", () => {
     const box = new Sandbox("hsc-")
-    const cfg = sampleConfig(box.root)
-    const surveyFile = write(join(box.root, "survey.json"), JSON.stringify(sampleSurvey(box.root)))
-    const cfgFile = write(join(box.root, "cfg.json"), JSON.stringify(cfg))
+    const target = JSON.stringify(sampleTarget(box.root))
+    const surveyFile = write(join(box.root, "survey.json"), JSON.stringify({ ...sampleSurvey(box.root), target_digest: digest(target) }))
+    const targetFile = write(join(box.root, "target.json"), target)
     const gitOut = join(box.root, "git.json")
     const hermesOut = join(box.root, "hermes.tsv")
-    const r = box.run("hs_classify", [surveyFile, "--config", cfgFile, "--git-out", gitOut, "--orphans-out", join(box.root, "orph.json"), "--hermes-out", hermesOut])
+    const r = box.run("hs_classify", [surveyFile, "--target", targetFile, "--git-out", gitOut, "--orphans-out", join(box.root, "orph.json"), "--hermes-out", hermesOut])
     assert.equal(r.code, 0, r.stderr)
     assert.match(r.stdout, /\| 유지 \| [0-9a-f]+ \| recovery\/app-x:1 /)
     assert.match(r.stdout, /표에 올릴 용도\(지울지와 함께 표에 올릴지 묻는다\):\n- oneoff-20261001/)
@@ -255,15 +289,15 @@ describe("hs_classify 명령", () => {
   })
 
   test("보고 문서의 등급 결과는 유지 백업을 승인 후보로 두지 않는다", () => {
-    const c = classify(sampleSurvey("/r"), sampleConfig("/r"))
+    const c = classify(sampleSurvey("/r"), sampleTarget("/r"))
     assert.equal(c.backups.find((b: any) => b.label === "db").grade, "유지")
-    assert.ok(report(sampleSurvey("/r"), sampleConfig("/r"), c).includes("| 유지 | db |"))
+    assert.ok(report(sampleSurvey("/r"), sampleTarget("/r"), c).includes("| 유지 | db |"))
   })
 
   test("명시적 정리 백업은 남길 개수와 명령을 보이고, 홈 아래 큰 폴더와 사본을 확인 필요로 낸다(묶음 8)", () => {
-    const c = classify(sampleSurvey("/r"), sampleConfig("/r"))
-    const text = report(sampleSurvey("/r"), sampleConfig("/r"), c)
-    assert.ok(text.includes("| 안전 | ops | 0 | 3B | 결과 검토 뒤 명시적 정리로 최신 5개 | 최신 5개를 남긴다: hs_delete.ts backup --keep 5 |"))
+    const c = classify(sampleSurvey("/r"), sampleTarget("/r"))
+    const text = report(sampleSurvey("/r"), sampleTarget("/r"), c)
+    assert.ok(text.includes("| 안전 | ops | 0 | 3B | 결과 검토 뒤 명시적 정리로 최신 5개 | 최신 5개를 남긴다: --keep 5 |"))
     assert.match(text, /## 정리 전 수치\n.*\n홈 아래 큰 폴더: ~\/\.hermes\.failed-20261118T042930Z 11\.0G, ~\/repos 2\.0G/)
     assert.match(
       text,

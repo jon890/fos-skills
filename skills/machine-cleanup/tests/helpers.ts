@@ -12,7 +12,8 @@ import { delimiter, dirname, join } from "node:path"
 import { fakeBin, linkBin, type FakeBin, type FakeRule } from "../../../modules/testkit/fake-bin.ts"
 import { MemoryGit } from "../../../modules/testkit/git-memory.ts"
 import { tempDir } from "../../../modules/testkit/temp.ts"
-import { duBuiltin, registerBuiltin, runMain, type Builtin, type Result } from "./host.ts"
+import type { Host } from "../scripts/io.ts"
+import { duBuiltin, registerBuiltin, runMain, runMainAsync, type Builtin, type Result } from "./host.ts"
 
 export { SCRIPTS_DIR, type Result } from "./host.ts"
 
@@ -95,6 +96,11 @@ export class Sandbox {
 
   run(name: string, args: string[] = [], opts: { cwd?: string; env?: NodeJS.ProcessEnv; input?: string } = {}): Result {
     return runMain(name, args, { cwd: opts.cwd, env: opts.env ?? this.env(), input: opts.input })
+  }
+
+  // 셸 연결을 쓰는 비동기 명령. pipe 는 server-helpers.ts 의 가짜 서버가 준다
+  runAsync(name: string, args: string[], opts: { env?: NodeJS.ProcessEnv; pipe: Host["pipe"] }): Promise<Result> {
+    return runMainAsync(name, args, { env: opts.env ?? this.env(), pipe: opts.pipe })
   }
 }
 
