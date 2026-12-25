@@ -81,6 +81,79 @@ describe("isDoc", () => {
     }
   })
 
+  // 아래 기대값은 Python fnmatch.fnmatchcase 의 답이다
+  test("대괄호가 ] 로 시작하면 그 ] 는 묶음에 든 글자다", async () => {
+    for (const [glob, doc, code] of [
+      ["[]a].txt", "].txt", "b.txt"],
+      ["[!]a].txt", "b.txt", "].txt"],
+      // 넓게 맞으면 코드가 문서로 보인다
+      ["[!]a].txt", "b.txt", "xa].txt"],
+      ["[]].txt", "].txt", "a.txt"],
+      ["[!]].txt", "a.txt", "].txt"],
+      ["[]-a].txt", "_.txt", "-.txt"],
+    ]) {
+      assert.equal(isDoc(doc, [glob]), true, `${glob} ${doc}`)
+      assert.equal(isDoc(code, [glob]), false, `${glob} ${code}`)
+    }
+  })
+
+  test("거꾸로 된 범위는 오류가 아니라 그 범위만 빈 묶음이다", async () => {
+    for (const name of ["z.txt", "a.txt", "-.txt", ".txt"]) assert.equal(isDoc(name, ["[z-a].txt"]), false, name)
+    for (const name of ["z.txt", "b.txt"]) assert.equal(isDoc(name, ["[!z-a].txt"]), true, name)
+    for (const [glob, doc, code] of [
+      ["[z-ab].txt", "b.txt", "z.txt"],
+      ["[bz-a].txt", "b.txt", "a.txt"],
+      ["[!z-ab].txt", "z.txt", "b.txt"],
+    ]) {
+      assert.equal(isDoc(doc, [glob]), true, `${glob} ${doc}`)
+      assert.equal(isDoc(code, [glob]), false, `${glob} ${code}`)
+    }
+  })
+
+  test("맨 앞과 맨 끝, 범위 바로 뒤의 하이픈은 글자다", async () => {
+    for (const [glob, doc, code] of [
+      ["[a-].txt", "-.txt", "b.txt"],
+      ["[-a].txt", "-.txt", "b.txt"],
+      ["[!-a].txt", "b.txt", "-.txt"],
+      ["[a-c-e].txt", "-.txt", "d.txt"],
+      // 범위의 시작이 하이픈이다
+      ["[--0].txt", "..txt", "1.txt"],
+    ]) {
+      assert.equal(isDoc(doc, [glob]), true, `${glob} ${doc}`)
+      assert.equal(isDoc(code, [glob]), false, `${glob} ${code}`)
+    }
+  })
+
+  test("대괄호 안의 [ 와 ^ 와 역슬래시는 글자다", async () => {
+    for (const [glob, doc, code] of [
+      ["[[].txt", "[.txt", "a.txt"],
+      ["[a[].txt", "[.txt", "b.txt"],
+      ["[a^].txt", "^.txt", "b.txt"],
+      ["[!^].txt", "a.txt", "^.txt"],
+      ["[\\].txt", "\\.txt", "a.txt"],
+      ["[]\\].txt", "\\.txt", "a.txt"],
+      // 역슬래시부터 a 까지의 범위다
+      ["[\\-a].txt", "_.txt", "-.txt"],
+    ]) {
+      assert.equal(isDoc(doc, [glob]), true, `${glob} ${doc}`)
+      assert.equal(isDoc(code, [glob]), false, `${glob} ${code}`)
+    }
+  })
+
+  test("서로게이트 쌍으로 적는 글자도 한 글자다", async () => {
+    for (const [glob, doc, code] of [
+      ["?.txt", "😀.txt", "😀😀.txt"],
+      ["[😀a].txt", "😀.txt", "😁.txt"],
+      ["[!a].txt", "😀.txt", "a.txt"],
+      ["[😀-😂].txt", "😁.txt", "😃.txt"],
+      // 코드 유닛으로 비교하면 거꾸로 된 범위로 보인다
+      ["[～-😀].txt", "😀.txt", "a.txt"],
+    ]) {
+      assert.equal(isDoc(doc, [glob]), true, `${glob} ${doc}`)
+      assert.equal(isDoc(code, [glob]), false, `${glob} ${code}`)
+    }
+  })
+
   test("줄바꿈이 든 경로도 별표에 맞는다", async () => {
     assert.equal(isDoc("docs/a\nb.txt", ["docs/*"]), true)
   })
