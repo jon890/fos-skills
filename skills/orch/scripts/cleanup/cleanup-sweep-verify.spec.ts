@@ -641,8 +641,12 @@ describe("워크트리 자리에 남은 폴더", () => {
     const wt = join(fx.repo, "worktrees", "repo", "tmp-check")
     git("-C", fx.repo, "worktree", "add", "-q", "--detach", wt, "origin/main")
     const fresh = verifyWorktree("fresh-residue", HOUR / 2)
+    // 바깥 폴더에는 빌드 산출물 폴더뿐이지만 그 안에 git 워크트리가 있다
+    const inner = join(fx.repo, "worktrees", "repo", "outer", "build", "inner")
+    git("-C", fx.repo, "worktree", "add", "-q", "--detach", inner, "origin/main")
     const out = await runSweep(["--apply"])
     exists(wt, out)
+    exists(inner, out)
     exists(fresh, out)
     lacks(out, "워크트리 자리에 남은 폴더")
     lacks(out, "남은 폴더 옮김")

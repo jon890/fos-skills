@@ -26,7 +26,7 @@ import {
 } from "../../tests/fixtures/cleanup-sweep.ts"
 import { tagFirst } from "../../tests/helpers/tag-first-git.ts"
 
-type TakeOver = { row?: Row; entry?: Row; child?: boolean; otherRun?: boolean }
+type TakeOver = { row?: Row; entry?: Row; child?: boolean; otherRun?: boolean; command?: string }
 
 function takenOver(name: string, opts: TakeOver = {}): string {
   const path = worktree(name)
@@ -50,6 +50,7 @@ function takenOver(name: string, opts: TakeOver = {}): string {
   }
   fx.terminals = [{ handle: "term_t", worktreePath: path, ...opts.entry }]
   fx.processes = idleShell(path, "term_t", opts.child).processes
+  if (opts.command) for (const row of Object.values(fx.processes)) row.command = opts.command
   fx.allWorkers = [worker]
   fx.workers = opts.otherRun ? [] : [worker]
   return path
@@ -87,6 +88,8 @@ describe("끝난 dispatch 의 user_takeover 터미널 (--close-own-taken-over)",
     "other-reason": { row: { resource: { retainedReason: "external_terminal" } } },
     agent: { entry: { agentIdentity: "claude" } },
     child: { child: true },
+    script: { command: "zsh build.sh" },
+    "not-a-shell": { command: "-python" },
   }
   for (const [label, opts] of Object.entries(cases)) {
     test(`조건 하나가 어긋나면 남긴다: ${label}`, async () => {

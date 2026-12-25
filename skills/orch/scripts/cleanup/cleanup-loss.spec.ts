@@ -404,6 +404,15 @@ describe("머지된 PR 과 열린 PR 이 함께 쓰는 브랜치", () => {
     assert.ok(branches().has("feat-uncompared"), out)
   })
 
+  test("기준 브랜치에 없는 머지 커밋을 세지 못하면 원격이 사라진 브랜치도 남긴다", async () => {
+    git("-C", fx.repo, "worktree", "remove", freshGoneBranch("feat-uncounted"))
+    const run = fx.git.run.bind(fx.git)
+    fx.git.run = (args, call) =>
+      args.includes("rev-list") && args.includes("refs/remotes/origin/main..refs/heads/feat-uncounted") ? { code: 128, stdout: "", stderr: "fatal: 실패\n", timedOut: false } : run(args, call)
+    const out = await runSweep(["--apply"])
+    assert.ok(branches().has("feat-uncounted"), out)
+  })
+
   test("지울 브랜치가 여럿이어도 단계마다 한 번만 조회하고 모두 지운다", async () => {
     const names = ["feat-1", "feat-2", "feat-3", "feat-4", "feat-5", "feat-6"]
     names.forEach((name, i) => mergedBranch(name, i < 3))

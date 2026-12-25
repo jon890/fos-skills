@@ -1751,7 +1751,7 @@ describe("detached 워크트리의 브랜치", () => {
     assert.equal(branchExists("verify/impl"), false)
   })
 
-  test("검증 지시서가 살아 있는지 읽지 못하거나 원격에 없는 커밋을 세지 못하면 검증 브랜치를 남긴다", async (t) => {
+  test("검증 지시서가 살아 있는지 읽지 못하면 검증 브랜치를 남긴다", async () => {
     const spec = join(tmp, "spec-verify-impl.md")
     writeFileSync(spec, "# 인수 검증\n\nworker 역할: 검증\n브랜치: `verify/impl`\n")
     detachToPrHead("verify/impl")
@@ -1760,16 +1760,14 @@ describe("detached 워크트리의 브랜치", () => {
     const unread = await removeWorktree({ tasksFail: true }, ["--delete-branch"])
     has(unread.out, "브랜치 남김 verify/impl: 살아 있는 지시서 목록을 읽지 못했다")
     assert.equal(branchExists("verify/impl"), true)
+  })
 
-    git("-C", repo, "worktree", "add", "-q", wt, "verify/impl")
-    git("-C", wt, "checkout", "-q", "--detach", "origin/topic")
-    const run = memoryGit.run.bind(memoryGit)
-    t.mock.method(memoryGit, "run", (args: string[], call?: Parameters<MemoryGit["run"]>[1]) =>
-      args.includes("rev-list") && args.includes("refs/heads/verify/impl") ? { code: 128, stdout: "", stderr: "fatal: 실패\n", timedOut: false } : run(args, call),
-    )
-    const uncounted = await removeWorktree({}, ["--delete-branch"])
-    has(uncounted.out, "브랜치 남김 verify/impl: 원격에 없는 커밋 조회 실패")
-    assert.equal(branchExists("verify/impl"), true)
+  test("원격에 없는 커밋을 세지 못하면 없다고 보지 않고 리뷰 브랜치를 남긴다", async (t) => {
+    detachToPrHead()
+    gitFails(t, ["rev-list", "refs/heads/review/pr-7"])
+    const r = await removeWorktree(merged, ["--delete-branch"])
+    has(r.out, "브랜치 남김 review/pr-7: 원격에 없는 커밋 조회 실패")
+    assert.equal(branchExists("review/pr-7"), true)
   })
 
   test("그 브랜치에 원격에 없는 커밋이 있으면 남기고 이유를 낸다", async () => {

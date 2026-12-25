@@ -785,7 +785,7 @@ describe("handoff-cleanup", () => {
   })
 
   test("공통 지시서와 지시서 이름이 아닌 문서는 끝난 브랜치를 적었어도 옮기지 않는다", async () => {
-    const kept = ["spec-common.md", "notes.md"].map((name) => make(`.orch/specs/${name}`, spec("finished", "item-done")))
+    const kept = ["spec-common.md", "notes.md", "spec-finished.md.bak"].map((name) => make(`.orch/specs/${name}`, spec("finished", "item-done")))
     const moved = make(".orch/specs/spec-finished.md", spec("finished", "item-done"))
     const r = await ok(["--apply"])
     for (const file of kept) assert.equal(existsSync(file), true, `${file}\n${r.stdout}`)
