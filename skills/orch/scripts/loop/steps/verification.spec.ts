@@ -13,6 +13,7 @@ import { judgeReadiness } from "../../core/merge-readiness.ts"
 import { hasChoice, verificationHold, verificationState } from "../../core/verification.ts"
 import { parseVerification, renderVerification } from "../../core/verifications.schema.ts"
 import type { VerificationEvent } from "../../core/verifications.schema.ts"
+import { endCloud, failCloud, runCloud, updateCloudRecord } from "../../lib/cloud/records.ts"
 import type { CloudRecord } from "../../lib/cloud/records.ts"
 import { cloudMark } from "../../lib/cloud/prompt.ts"
 import { writeRecord } from "../../lib/distribution/handoff-records.ts"
@@ -493,6 +494,44 @@ describe("클라우드 지시서에 미리 적은 독립 검증 선택", () => {
       const sent = w.orca.sent.filter((body) => body.startsWith("#2 ") && body.includes("고르지 않았다"))
       assert.deepEqual([w.events(), error, sent.length, w.github.calls], [before, null, 1, []], why)
       assert.match(sent[0], REASON, why)
+    }
+  })
+
+  // 앞 시도 job1, job2, ... 가 터미널을 연 뒤 attempts 대로 끝났고, 다시 시작한 job0 이 첫 PR 을 연 저장소
+  function restarted(t: TestContext, ...attempts: ((row: CloudRecord) => void)[]) {
+    const w = cloud(t, only)
+    w.records({ startedAt: 9 }, ...attempts.map((_, at) => ({ state: "starting" as const, startedAt: at + 1, launchedAt: at + 1, pr: null, prBy: undefined })))
+    w.as(null, () => attempts.forEach((attempt, at) => assert.ok(updateCloudRecord(w.repo, `job${at + 1}`, attempt))))
+    return w
+  }
+  const noSession = (row: CloudRecord) => failCloud(row, "Unable to create cloud session", 3)
+
+  test("앞 시도가 세션을 만들지 못해 다시 시작한 작업이면 첫 PR 에 필요 없음을 적고 알리지 않는다", async (t) => {
+    const w = restarted(t, noSession, noSession)
+    const { error } = await w.tick()
+    assert.deepEqual([error, w.gate(), w.missing(), w.github.calls], [null, [true, null], 0, []])
+  })
+
+  test("앞 시도의 세션이 만들어진 뒤 실패했거나 만들어졌는지 모르면, 필요 없음을 적지 않고 그 시도의 PR 을 모른다고 한 번 알린다", async (t) => {
+    const made = (row: CloudRecord) => {
+      runCloud(row, { url: "https://claude.ai/code/session_abc123" })
+      endCloud(row, "메인이 끝냈다", 3)
+    }
+    const unsure = (row: CloudRecord) => {
+      runCloud(row, { note: "시작 결과를 읽지 못했다" })
+      endCloud(row, "메인이 끝냈다", 3)
+    }
+    for (const [why, id, attempts] of [
+      ["세션이 만들어진 뒤 실패했다", "job1", [made]],
+      ["세션이 만들어졌는지 모른다", "job1", [unsure]],
+      ["세션을 만들지 못한 시도와 만든 시도가 함께 있다", "job2", [noSession, made]],
+    ] as const) {
+      const w = restarted(t, ...attempts)
+      const { error } = await w.tick()
+      await w.tick()
+      const sent = w.orca.sent.filter((body) => body.includes("고르지 않았다"))
+      assert.deepEqual([error, w.events(), sent.length, w.github.calls], [null, [], 1, []], why)
+      assert.ok(sent[0].includes(`지시서에 필요 없음을 적었지만 같은 일로 띄운 작업 ${id} 이 연 PR 을 모른다`), `${why}: ${sent[0]}`)
     }
   })
 
