@@ -1,1 +1,0 @@
-- Orca 가 갱신돼 orch 가 쓰는 옵션이나 명령을 받지 않으면 `orch doctor` 가 `ORCA-FLAG-REJECTED` 줄로 언제부터 거절됐는지 알려요.
