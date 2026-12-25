@@ -401,6 +401,120 @@ describe("클라우드 지시서에 미리 적은 독립 검증 선택", () => {
     assert.deepEqual([w.github.calls.length, w.held()], [asked, "verification-waiting"])
   })
 
+  // 작업 job0 의 기록에는 PR 1 이 확실한 것으로 적혀 있고, 작업 표시를 넣은 PR 2 가 열려 있다
+  const MARK = cloudMark("job0")
+  const second = (branch: string, body = MARK) => own(2, { branch, body })
+  const oldPr = (w: ReturnType<typeof cloud>, state: string) => void (w.github.state.prs["1"] = { headRefName: BRANCH, state, closedAt: null, isCrossRepository: false })
+
+  test("같은 작업이 다른 이름의 브랜치로 둘째 PR 을 열면, 앞 PR 이 열려 있든 닫혔든 필요를 적은 검증으로 막고 알린다", async (t) => {
+    const LATER = "claude/second"
+    for (const first of ["OPEN", "CLOSED"]) {
+      const w = cloud(t, needed, {}, [own(1, { body: MARK })])
+      await w.as(null, () => registerSpec(w.repo, w.spec, w.text(needed), "K"))
+      await w.tick()
+      oldPr(w, first)
+      w.open = [...(first === "OPEN" ? [own(1, { body: MARK })] : []), second(LATER)]
+      const { gaps } = await w.tick()
+      const events = recordEvents(w.orch, LATER)
+      assert.deepEqual([events.map((event) => event.type), verificationHold(events, 2)?.code, gaps?.size], [["request"], "verification-waiting", 0], first)
+      assert.ok(
+        w.holds().some((body) => body.startsWith("#2 ")),
+        first,
+      )
+      const asked = w.github.calls.length
+      await w.tick()
+      assert.deepEqual([recordEvents(w.orch, LATER), w.github.calls.length], [events, asked], "다음 틱에는 늘지 않는다")
+    }
+  })
+
+  test("둘째 PR 은 세션 주소로도 찾고, 지시서를 바꿔 썼어도 막는다. 표시를 인용했거나 다른 작업의 표시가 있으면 옮기지 않는다", async (t) => {
+    const LATER = "claude/second"
+    const address = "https://claude.ai/code/session_abc123"
+    for (const [body, held] of [
+      [MARK, true],
+      [`고쳤다\n\n${address}`, true],
+      [quoted, false],
+      [`\`${MARK}\``, false],
+      [`${MARK}\n${cloudMark("other")}`, false],
+      ["https://claude.ai/code/session_zzz", false],
+      ["", false],
+    ] as const) {
+      const w = cloud(t, needed, { url: address }, [own(1)])
+      await w.as(null, () => registerSpec(w.repo, w.spec, w.text(needed), "K"))
+      w.write("specs/spec-cloud.md", workSpec("feat/next", null))
+      w.open = [own(1), second(LATER, body)]
+      await w.tick()
+      assert.equal(verificationHold(recordEvents(w.orch, LATER), 2)?.code === "verification-waiting", held, body)
+    }
+  })
+
+  test("필요 없음을 적은 작업이 PR 을 닫고 같은 브랜치로 다시 열면 새 PR 에 한 번 기록한다", async (t) => {
+    const w = cloud(t, only)
+    await w.tick()
+    oldPr(w, "CLOSED")
+    w.open = [second(BRANCH)]
+    await w.tick()
+    assert.deepEqual([hasChoice(w.events(), 2), verificationHold(w.events(), 2)], [true, null])
+    const [before, asked] = [w.events(), w.github.calls.length]
+    await w.tick()
+    assert.deepEqual([w.events(), w.github.calls.length, w.missing()], [before, asked, 0])
+  })
+
+  test("필요를 적은 작업이 PR 을 닫고 같은 브랜치로 다시 열면 검증과 선택을 새 PR 에 함께 적는다", async (t) => {
+    const w = cloud(t, needed)
+    await w.tick()
+    oldPr(w, "CLOSED")
+    w.open = [second(BRANCH)]
+    await w.tick()
+    assert.deepEqual([hasChoice(w.events(), 2), verificationHold(w.events(), 2)?.code], [true, "verification-waiting"])
+  })
+
+  test("새 PR 이 그 작업의 하나뿐인 확실한 PR 이 아니거나 앞 PR 이 닫힌 것을 모르면 필요 없음을 기록하지 않는다", async (t) => {
+    const cases: [string, (w: ReturnType<typeof cloud>) => void][] = [
+      ["앞 PR 이 열려 있다", (w) => (w.open = [own(1), second(BRANCH)])],
+      ["앞 PR 을 머지했다", (w) => oldPr(w, "MERGED")],
+      ["앞 PR 의 상태를 읽지 못했다", (w) => w.github.failNext("pulls.viewJson", { kind: "timeout" })],
+      ["표시를 인용했다", (w) => (w.open = [second(BRANCH, quoted)])],
+      ["표시가 없다", (w) => (w.open = [second(BRANCH, "")])],
+      ["브랜치가 다르다", (w) => (w.open = [second("claude/second")])],
+      ["확실한 PR 이 둘이다", (w) => (w.open = [second(BRANCH), own(3, { branch: "claude/third", body: MARK })])],
+      ["같은 브랜치에 다른 PR 이 있다", (w) => (w.open = [second(BRANCH), own(3)])],
+      ["앞 PR 도 확실하지 않았다", (w) => w.records({ prBy: "branch" })],
+      ["같은 브랜치로 더 늦게 시작한 작업이 있다", (w) => w.records({ startedAt: 1 }, { startedAt: 2, pr: null, prBy: undefined })],
+    ]
+    for (const [why, change] of cases) {
+      const w = cloud(t, only)
+      oldPr(w, "CLOSED")
+      w.open = [second(BRANCH)]
+      change(w)
+      await w.tick()
+      assert.deepEqual([hasChoice(w.events(), 2), recordEvents(w.orch, "claude/second")], [false, []], why)
+    }
+    // 머지한 것은 한 번만 묻는다
+    const w = cloud(t, only)
+    oldPr(w, "MERGED")
+    w.open = [second(BRANCH)]
+    await w.tick()
+    const asked = w.github.calls.length
+    await w.tick()
+    await w.tick()
+    assert.deepEqual([w.github.calls.length, hasChoice(w.events(), 2)], [asked, false])
+  })
+
+  test("앞 PR 의 검증을 취소했으면 GitHub 에 묻지 않고 옮기지 않는다. 큐가 머지한 앞 PR 이면 지금 지시서를 본다", async (t) => {
+    const cancelled = [{ ...request(9), source: "spec" }, cancel(9)] as const
+    for (const [extra, held] of [
+      [[], null],
+      [[merge(9, "done")], "verification-waiting"],
+    ] as const) {
+      const w = await renamed(t)
+      w.put({ ...cancelled[0], key: w.spec } as VerificationEvent, cancelled[1], ...extra)
+      await w.tick()
+      await w.tick()
+      assert.deepEqual([w.held(), w.github.calls], [held, []])
+    }
+  })
+
   test("클라우드 작업과 상관없는 PR 은 인계 기록이 깨져도 자동 머지에서 빼지 않는다", async (t) => {
     const w = cloud(t, only, { pr: 9 })
     w.write(".orch/state/handoffs/ho-20261224000000-abcd.json", "{")
@@ -636,7 +750,7 @@ describe("클라우드 지시서에 미리 적은 독립 검증 선택", () => {
     w.write(".orch/state/cloud-sessions.json", "{")
     const { gaps, error } = await w.tick()
     assert.equal(gaps?.size, 0)
-    assert.match(String(error), /클라우드 작업의 독립 검증 선택을 확인하지 못했다.*다른 이름의 브랜치로 연 클라우드 PR 은 .*막지 못했을 수 있다/)
+    assert.match(String(error), /클라우드 작업의 독립 검증 선택을 확인하지 못했다.*다른 이름의 브랜치로 연 클라우드 PR 과 둘째 PR 은 .*막지 못했을 수 있다/)
     assert.deepEqual([w.gate(), verificationState(recordEvents(w.orch, "feat/y"), 2).status], [[false, null], "waiting"])
   })
 })

@@ -7,7 +7,8 @@
 //        등록하지 못한 브랜치는 verificationGaps 로 자동 머지에 넘겨 그 PR 만 뺀다. 지시서 폴더, 띄우기 기록, 대기 목록을 읽지 못해
 //        대상을 모르면 verificationGaps 가 null 이고, 그 틱은 자동 머지를 하지 않는다. 형식이 틀린 지시서는 오류 이유로만 알린다.
 //        그다음 이 맥이 띄운 클라우드 작업의 PR 에, 그 지시서의 `merge.verification` 이나 `merge.no_verification` 칸을 "필요", "필요 없음" 선택으로 적는다. 클라우드 세션은 스스로 고를 수 없다.
-//        작업 표시나 세션 주소로 확인했고(surePr) 지시서의 브랜치에서 연 PR 만 본다. 이미 고른 PR 에는 적지 않는다(canChooseAhead). 적지 못한 PR 은 선택이 없어 자동 머지되지 않으므로 오류 이유로만 알린다.
+//        작업 표시나 세션 주소로 확인했고(surePr) 지시서의 브랜치에서 연 PR 만 본다. 기록의 PR 이 닫혔으면 같은 브랜치로 다시 연 확실한 PR 하나도 본다(reopened).
+//        "필요" 의 등록은 막는 쪽이라 더 넓게, 그 작업이 연 것으로 확실한 열린 PR 모두에 한다(cloudNeeds). 이미 고른 PR 에는 적지 않는다(canChooseAhead). 적지 못한 PR 은 선택이 없어 자동 머지되지 않으므로 오류 이유로만 알린다.
 //     2. 중단. 진행 중인 검증의 담당자가 결과 없이 끝났으면 stopped 를 적는다. 살아 있는지 모르면 적지 않는다(endedReason).
 //     3. 알림. 막힌 내 PR 마다 VERIFICATION-HOLD 를 주 Run 에 쓴다. PR, HEAD, 검증 번호, 이유 종류가 같으면 다시 보내지 않는다.
 //        전송에 성공한 뒤에만 state/verification-notices.json 에 적으므로, 실패하면 다음 틱이 다시 보낸다.
@@ -182,10 +183,15 @@ function verifiedPull(spec: string | null | undefined, open: readonly Open[], pr
   return open.find((pr) => (number === null ? pr.branch === branch : pr.number === number)) ?? null
 }
 
-// 클라우드 세션이 지시서와 다른 이름의 브랜치로 연 PR 에 옮겨 적을 검증. 띄울 때의 등록은 지시서의 브랜치에 있어 이 PR 을 막지 못한다.
+// 기록에 적힌 번호가 아니어도 이 작업이 연 것으로 확실한 PR 인가. 한 작업이 PR 을 둘 이상 열거나 닫고 다시 열어도 기록의 번호는 하나다.
+// 본문에 작업 id 도 세션 주소도 없으면 근거를 따지지 않는다
+const claims = (work: CloudRecord, pr: OwnPr): boolean => (pr.body.includes(work.id) || pr.body.includes("claude.ai/code/session_")) && surePrOf(work, [pr]) !== undefined
+
+// 클라우드 세션이 연 PR 에 옮겨 적을 검증. 띄울 때의 등록은 지시서의 브랜치와 첫 PR 에 있어, 다른 이름의 브랜치로 연 PR 과 둘째 PR 을 막지 못한다.
 // 지시서는 그 뒤에 지우거나 바꿔 썼을 수 있어 등록한 기록을 먼저 본다. 거기서 취소했으면 옮기지 않는다. 이미 머지한 앞 PR 의 요청이면 지금 지시서를 본다.
-// 막는 쪽이라 surePr 가 아닌 작업도 본다. works 는 이 PR 을 연 것으로 적힌, 지시서의 브랜치가 다른 작업이다
-function renamedNeeds(
+// 취소한 요청이면 앞 PR 의 상태를 GitHub 에 묻지 않고, 기록에 머지가 남았을 때만 지금 지시서를 본다. 옮길 것이 없어 틱마다 묻게 된다.
+// 막는 쪽이라 surePr 가 아닌 작업도 본다. works 는 이 PR 을 연 작업 가운데 지시서의 브랜치나 기록의 번호가 다른 것이다
+function cloudNeeds(
   ctx: StepContext,
   works: readonly CloudRecord[],
   clouds: readonly CloudRecord[],
@@ -202,8 +208,10 @@ function renamedNeeds(
     const path = realPath(work.spec)
     const events = eventsOf(work.specBranch)
     const asked = requestsOf(events, "spec", path).at(-1)
-    if (asked && !(asked.pr !== null && asked.pr !== pr.number && merged(events, asked.pr))) {
-      return verificationState(events, asked.pr).status === "cancelled" ? [] : [{ path, reason: asked.reason }]
+    if (asked) {
+      const cancelled = verificationState(events, asked.pr).status === "cancelled"
+      const done = asked.pr !== null && asked.pr !== pr.number && (cancelled ? lastMerge(events, asked.pr)?.step === "done" : merged(events, asked.pr))
+      if (!done) return cancelled ? [] : [{ path, reason: asked.reason }]
     }
     const text = specText(work.spec)
     const need = text === null ? null : verificationNeedOf(text)
@@ -249,7 +257,8 @@ function supplement(
   unsure.push(...invalidTexts)
   for (const line of invalid) problems.add(`지시서 형식이 틀려 독립 검증 표시를 보지 못했다: ${line}`)
   if (unread.length > 0) throw new Error(`지시서를 읽지 못했다: ${unread.join("; ")}`)
-  const kept = new Set<number>()
+  // 클라우드 작업의 앞 PR 이 머지된 것은 chooseAhead 도 묻는다. 그 작업의 다른 PR 이 열려 있는 동안 남긴다
+  const kept = new Set<number>(clouds.flatMap((row) => (row.pr !== null && notices.merged.includes(row.pr) && mine.some((pr) => claims(row, pr)) ? [row.pr] : [])))
   // 요청이 있던 앞 PR 이 머지됐는가. 열려 있으면 거짓이고, 읽지 못하면 던진다. GitHub 에 물은 답은 notices.merged 에 남겨 한 번만 묻는다
   const merged = (events: Events, before: number): boolean => {
     if (open.some((one) => one.number === before)) return false
@@ -264,8 +273,8 @@ function supplement(
     const known = records.find(({ branch }) => branch === pr.branch)
     const asked = (path: string) => known !== undefined && requestsOf(known.events, "spec", path).some((event) => event.pr === pr.number)
     // 이미 옮긴 작업은 다시 보지 않는다. 닫힌 앞 PR 의 상태를 틱마다 묻지 않는다
-    const works = clouds.filter((row) => row.pr === pr.number && row.specBranch !== pr.branch && !asked(realPath(row.spec)))
-    if (works.length > 0) guard(pr.branch, () => void found.push(...renamedNeeds(ctx, works, clouds, pr, eventsOf, merged)))
+    const works = clouds.filter((row) => (row.pr === pr.number ? row.specBranch !== pr.branch : claims(row, pr)) && !asked(realPath(row.spec)))
+    if (works.length > 0) guard(pr.branch, () => void found.push(...cloudNeeds(ctx, works, clouds, pr, eventsOf, merged)))
     for (const spec of found) {
       if (asked(spec.path)) continue
       guard(pr.branch, () => {
@@ -361,13 +370,32 @@ function mayConcern(text: string, { number, branch }: OwnPr): boolean {
   return known.length === 0 || known.includes(false)
 }
 
+// 앞 PR 이 닫힌 뒤 같은 브랜치로 다시 연 PR 인가. 선택은 머지를 여는 쪽이라 막는 쪽보다 좁게 본다.
+// 확실한 새 PR 이 하나뿐이고, 그 브랜치의 다른 PR 도 더 늦게 시작한 작업도 없어야 한다. 앞 PR 이 닫혔는지는 GitHub 에 따로 묻는다
+function reopened(work: CloudRecord, pr: OwnPr, mine: readonly OwnPr[], open: readonly Open[], clouds: readonly CloudRecord[]): boolean {
+  const { branch } = pr
+  if (!surePr(work) || work.pr === pr.number || work.branch !== branch || !claims(work, pr)) return false
+  if (open.some((one) => one.number === work.pr || (one.branch === branch && one.number !== pr.number))) return false
+  if (clouds.some((row) => row.id !== work.id && row.specBranch === branch && row.startedAt > work.startedAt)) return false
+  return mine.filter((one) => claims(work, one)).length === 1
+}
+
 // 클라우드 작업의 지시서가 미리 적은 선택을 그 작업의 PR 에 적는다. gaps 는 이번 틱에 등록할 검증을 다 확인하지 못한 브랜치고,
 // unsure 는 검증이 필요하다고 적었을 수 있는데 읽어 내지 못한 지시서의 글이다
-function chooseAhead(ctx: StepContext, mine: readonly OwnPr[], clouds: readonly CloudRecord[], gaps: ReadonlyMap<string, string>, unsure: readonly string[], problems: Set<string>): void {
+function chooseAhead(
+  ctx: StepContext,
+  mine: readonly OwnPr[],
+  open: readonly Open[],
+  clouds: readonly CloudRecord[],
+  notices: VerificationNotices,
+  gaps: ReadonlyMap<string, string>,
+  unsure: readonly string[],
+  problems: Set<string>,
+): void {
   const { repo } = ctx
   for (const pr of mine) {
     const { number, branch } = pr
-    const work = clouds.find((row) => row.pr === number && surePr(row))
+    const work = clouds.find((row) => (row.pr === number && surePr(row)) || reopened(row, pr, mine, open, clouds))
     // 작업 표시를 본문에 인용한 다른 PR 도 그 작업의 PR 로 잡힐 수 있어(lib/cloud/track.ts 의 prBasis) 지시서의 브랜치인지도 본다
     if (!work || work.specBranch !== branch || gaps.has(branch)) continue
     // 띄운 뒤 다른 일로 바꿔 쓰거나 cloud 표시를 뺀 지시서의 칸은 이 PR 의 것이 아니다
@@ -384,6 +412,14 @@ function chooseAhead(ctx: StepContext, mine: readonly OwnPr[], clouds: readonly 
     }
     try {
       if (ctx.skipPeerPr(number, branch) || handedOver(repo, branch)) continue
+      if (work.pr !== null && work.pr !== number) {
+        if (notices.merged.includes(work.pr) || lastMerge(read.events ?? [], work.pr)?.step === "done") continue
+        const state = pullState(repo, work.pr)
+        if (state === null) throw new Error(`앞 PR ${work.pr} 이 닫혔는지 읽지 못했다`)
+        // 머지한 뒤에 이어서 연 PR 은 지시서의 선택이 이 PR 까지 뜻하는지 모른다
+        if (state === "MERGED") notices.merged.push(work.pr)
+        if (state !== "CLOSED") continue
+      }
       if (registerSpecChoice(repo, { branch, pr: number }, { id: work.id, spec: work.spec, choice, reason })) log(`VERIFICATION-CHOICE #${number} ${choice} 지시서 ${work.spec}`)
     } catch (error) {
       problems.add(`#${number} 지시서에 적은 독립 검증 선택을 기록하지 못했다: ${oneLine(error)}`)
@@ -662,20 +698,21 @@ export async function syncVerifications(ctx: StepContext, state: StepState): Pro
     let saved = JSON.stringify(notices)
     const save = () => void (saved = writeNotices(ctx.repo, saved, notices))
     if (prs.ok) {
+      const open = [...prs.mine, ...(prs.others ?? [])]
       // 이 맥이 띄운 클라우드 작업. 늦게 시작한 것이 먼저다. 읽지 못해도 지시서의 브랜치와 같은 PR 의 등록은 그대로 하므로 자동 머지를 멈추지 않는다
       let clouds: CloudRecord[] = []
       try {
         clouds = cloudRecords(ctx.repo).sort((a, b) => b.startedAt - a.startedAt)
       } catch (error) {
-        problems.add(`클라우드 작업의 독립 검증 선택을 확인하지 못했다. 지시서와 다른 이름의 브랜치로 연 클라우드 PR 은 검증이 필요해도 막지 못했을 수 있다: ${oneLine(error)}`)
+        problems.add(`클라우드 작업의 독립 검증 선택을 확인하지 못했다. 지시서와 다른 이름의 브랜치로 연 클라우드 PR 과 둘째 PR 은 검증이 필요해도 막지 못했을 수 있다: ${oneLine(error)}`)
       }
       // 대상을 모르면 등록만 못 한다. 이미 있는 기록의 중단과 알림은 그대로 한다
       try {
-        verificationGaps = supplement(ctx, state, prs.mine, [...prs.mine, ...(prs.others ?? [])], workers, notices, problems, unsure, clouds)
+        verificationGaps = supplement(ctx, state, prs.mine, open, workers, notices, problems, unsure, clouds)
       } catch (error) {
         problems.add(`독립 검증을 맡긴 PR 을 모두 확인하지 못해 이번 틱은 자동 머지를 하지 않는다: ${oneLine(error)}`)
       }
-      if (verificationGaps) chooseAhead(ctx, prs.mine, clouds, verificationGaps, unsure, problems)
+      if (verificationGaps) chooseAhead(ctx, prs.mine, open, clouds, notices, verificationGaps, unsure, problems)
     }
     stopEnded(ctx, state, workers, problems)
     if (prs.ok) {
