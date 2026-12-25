@@ -814,6 +814,32 @@ describe("원격을 받는 동안 바뀐 워크트리", () => {
     has(r.out, `거부: ${wt} 의 HEAD 가 원격을 받는 동안 바뀌었다`)
     assert.equal(existsSync(wt), true)
   })
+
+  // 가짜 lsof 와 ps 가 읽는 상태를 바꾼다
+  function setState(change: State): void {
+    writeFileSync(stateFile, JSON.stringify({ ...JSON.parse(readFileSync(stateFile, "utf8")), ...change }))
+  }
+
+  test("그 폴더를 쓰는 프로세스가 시작했으면 기다리지 않고 거부한다. 스스로 끝나는 hook 도 같다", async (t) => {
+    for (const command of ["node server.js", HOOK]) {
+      duringFetch(t, () => setState({ procs: [proc(42, command, { gone: 1 })] }))
+      const r = await removeWorktree({}, ["--delete-branch", "--wait", "5"])
+      assert.equal(r.code, 1, r.out)
+      has(r.out, `거부: ${wt} 를 쓰는 프로세스 1 개 (pid 42)가 확인하는 사이에 시작했다`)
+      has(r.out, "다음: 그 프로세스가 끝난 뒤 다시 실행한다")
+      assert.equal(r.slept, 0)
+      assert.equal(existsSync(wt), true)
+      t.mock.restoreAll()
+    }
+  })
+
+  test("받은 뒤 쓰는 프로세스를 조회하지 못하면 거부한다", async (t) => {
+    duringFetch(t, () => setState({ lsofFail: 2 }))
+    const r = await removeWorktree({}, ["--delete-branch"])
+    assert.equal(r.code, 1, r.out)
+    has(r.out, "거부: cwd 프로세스 조회 실패")
+    assert.equal(existsSync(wt), true)
+  })
 })
 
 describe("--fetched 의 값", () => {
