@@ -19,6 +19,8 @@ export type Observed = {
   cpuIdlePct: number
   // 메모리 free 비율(%). 읽지 못하면 0 이다
   memFreePct: number
+  // memFreePct 가 장비 전체가 아니라 이 계정(cgroup)의 메모리 상한에서 나왔을 때만 붙는 그 상한(바이트). 옛 버전이 쓴 파일에는 없다
+  memLimitBytes?: number
   // 1분 load 평균. 판단에 쓰지 않고 기준을 다시 정할 근거로만 남긴다
   load1: number
   // CPU 여유를 센 창의 길이(초)

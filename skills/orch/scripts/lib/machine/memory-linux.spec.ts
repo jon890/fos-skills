@@ -1,4 +1,4 @@
-// Linux 의 메모리 여유 읽기(lib/machine/memory.ts 의 linuxFreePct)를 /proc 과 cgroup 파일 고정본으로 본다.
+// Linux 의 메모리 여유 읽기(lib/machine/memory.ts 의 linuxFree)를 /proc 과 cgroup 파일 고정본으로 본다.
 // 설계: docs/features/orch/instance-distribution/design.md DECISION14. 장비 비율과 cgroup 상한의 여유 가운데 가장 작은 값을 쓴다.
 
 import assert from "node:assert/strict"
@@ -6,14 +6,15 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { dirname, join } from "node:path"
 import { after, test } from "node:test"
-import { linuxFreePct } from "./memory.ts"
+import { linuxFree } from "./memory.ts"
 
 const roots: string[] = []
 after(() => {
   for (const root of roots) rmSync(root, { recursive: true, force: true })
 })
 
-const GIB = 1024 * 1024 * 1024
+const MIB = 1024 * 1024
+const GIB = 1024 * MIB
 // 장비 27 GiB 가운데 16 GiB 가 남았다(59%)
 const MEMINFO = `MemTotal:       ${27 * 1024 * 1024} kB\nMemFree:         1000000 kB\nMemAvailable:   ${16 * 1024 * 1024} kB\nSwapTotal:             0 kB\n`
 
@@ -27,6 +28,7 @@ function fixture(files: Record<string, string>): string {
   return root
 }
 
+const linuxFreePct = (root: string) => linuxFree(root)?.freePct ?? null
 const OWN = "user.slice/user-1001.slice/session-3.scope"
 const group = (path: string, max: string, current: number) => ({ [`sys/fs/cgroup/${path}/memory.max`]: `${max}\n`, [`sys/fs/cgroup/${path}/memory.current`]: `${current}\n` })
 
@@ -72,4 +74,28 @@ test("cgroup 이 쓴 양에서 비울 수 있는 파일 캐시(inactive_file)를
   assert.equal(linuxFreePct(root), 59)
   const tight = fixture({ "proc/meminfo": MEMINFO, "proc/self/cgroup": `0::/${OWN}\n`, ...group(OWN, String(8 * GIB), 7 * GIB), [`sys/fs/cgroup/${OWN}/memory.stat`]: `inactive_file ${1 * GIB}\n` })
   assert.equal(linuxFreePct(tight), 25, "캐시를 빼고도 6 GiB 를 썼으면 여유는 25% 다")
+})
+
+test("한도가 걸린 계정 slice 에서 커널이 되돌려 받는 active_file 과 slab_reclaimable 도 쓴 양에서 뺀다", () => {
+  // 2026-12-25 실측. 한도 10 GiB 에 9219 MiB 를 썼고 그 가운데 2711 MiB 는 되돌려 받을 수 있다. inactive_file 만 빼면 17% 다
+  const slice = "user.slice/user-1001.slice"
+  const stat = { anon: 6311, inactive_file: 760, active_file: 1402, slab_reclaimable: 549 }
+  const lines = Object.entries(stat).map(([name, mib]) => `${name} ${mib * MIB}\n`)
+  const root = fixture({
+    "proc/meminfo": MEMINFO,
+    "proc/self/cgroup": `0::/${OWN}\n`,
+    ...group(OWN, "max", 1 * GIB),
+    ...group(slice, String(10 * GIB), 9219 * MIB),
+    [`sys/fs/cgroup/${slice}/memory.stat`]: lines.join(""),
+  })
+  assert.deepEqual(linuxFree(root), { freePct: 36, limitBytes: 10 * GIB })
+  // 모두 되돌려 받을 수 있어도 여유는 100% 를 넘지 않고, 장비 여유가 더 작으면 한도를 붙이지 않는다
+  writeFileSync(join(root, `sys/fs/cgroup/${slice}/memory.stat`), `inactive_file ${9 * GIB}\nactive_file ${9 * GIB}\n`)
+  assert.deepEqual(linuxFree(root), { freePct: 59 })
+})
+
+test("tmpfs 와 shmem 이 든 file 칸은 여유로 세지 않는다", () => {
+  const stat = `file ${5 * GIB}\nshmem ${4 * GIB}\ninactive_file 0\nactive_file ${1 * GIB}\nslab_unreclaimable ${1 * GIB}\n`
+  const root = fixture({ "proc/meminfo": MEMINFO, "proc/self/cgroup": `0::/${OWN}\n`, ...group(OWN, String(8 * GIB), 7 * GIB), [`sys/fs/cgroup/${OWN}/memory.stat`]: stat })
+  assert.equal(linuxFreePct(root), 25)
 })

@@ -6,7 +6,7 @@ import { join } from "node:path"
 import { afterEach, beforeEach, describe, test } from "node:test"
 import { memoryLock } from "../../../tests/helpers/heavy-slot-world.ts"
 import { withLocker } from "../flock.ts"
-import { cpuIdlePct, decide, observe } from "./machine-capacity.ts"
+import { cpuIdlePct, decide, describe as describeState, launchBlock, observe } from "./machine-capacity.ts"
 import type { State } from "./capacity-state.schema.ts"
 
 const T0 = 1_800_000_000_000
@@ -83,7 +83,7 @@ describe("observe", () => {
   const deps = (boot = 100, mem = 60) => ({
     dir,
     cpuTimes: () => ({ busy, idle }),
-    memory: () => mem,
+    memory: () => ({ freePct: mem }),
     boot: () => boot,
     load: () => 3,
     sleep: async (ms: number) => {
@@ -219,5 +219,16 @@ describe("observe", () => {
     idle += 900
     const got = await run(T0 + 61_000, { ...deps(), memory: () => null })
     assert.deepEqual([got.open, got.reason, got.memFreePct], [false, "memory", 0])
+  })
+  test("메모리 여유가 계정 한도에서 나왔으면 그 한도를 파일과 이유 줄에 남기고, 한도가 없는 옛 파일도 그대로 읽는다", async () => {
+    const limited = { ...deps(), memory: () => ({ freePct: 16, limitBytes: 10 * 1024 ** 3 }) }
+    const got = await run(T0, limited)
+    assert.equal(got.memLimitBytes, 10 * 1024 ** 3)
+    assert.match(describeState(got), /메모리 free 16%\(이 계정의 한도 10\.0GB 기준\)$/)
+    assert.equal(launchBlock(got), "메모리 여유를 기다린다(free 16%(이 계정의 한도 10.0GB 기준), 기준 35%)")
+    assert.deepEqual(await run(clock + 1000, deps()), got, "3초 안에는 저장한 판단을 한도와 함께 다시 쓴다")
+    const { memLimitBytes: _, ...old } = got
+    writeFileSync(join(dir, "last.json"), JSON.stringify({ at: clock, observed: old }))
+    assert.match(describeState(await run(clock + 1000, limited)), /메모리 free 16%$/)
   })
 })
