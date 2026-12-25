@@ -6,7 +6,7 @@ import { join } from "node:path"
 import type { TestContext } from "node:test"
 import { tempDir } from "../../../../../modules/testkit/temp.ts"
 import { test } from "../../../tests/helpers/repo-path-test.ts"
-import { limitStateWait } from "../state-layout.ts"
+import { limitStateWait, readState } from "../state-layout.ts"
 import { budgetGh } from "./gh-budget.ts"
 import type { BudgetOptions } from "./gh-budget.ts"
 import { readScopes, writeScopes } from "./gh-scope.ts"
@@ -245,6 +245,47 @@ test("범위 표시를 하나라도 바꾸지 못하면 저장소 캐시를 모�
 const BLOCKED = ["generation", "cache/scope-pr-7", "cache/scope-any", "cache/scope-branches"]
 const block = (cache: string, names = BLOCKED) => names.forEach((name) => mkdirSync(join(cache, "..", name), { recursive: true }))
 
+// match 가 고른 경로에서만 fs 의 쓰기나 지우기가 실패하게 한다. 돌려준 함수를 부르면 되돌린다
+function refuse(t: TestContext, name: "writeFileSync" | "rmSync", match: (path: string) => boolean): () => void {
+  const real = fs[name] as (...args: unknown[]) => void
+  const mocked = t.mock.method(fs, name, (...args: unknown[]) => {
+    if (match(String(args[0]))) throw Object.assign(new Error("쓰거나 지울 수 없다"), { code: "ENOSPC" })
+    real(...args)
+  })
+  syncBuiltinESMExports()
+  const restore = () => {
+    mocked.mock.restore()
+    syncBuiltinESMExports()
+  }
+  t.after(restore)
+  return restore
+}
+
+// 상태 구간을 열지 못하게 한다. 자기를 가리키는 링크라 그 안에 표시 파일을 만들 수 없다
+function shut(cache: string): () => void {
+  const gate = join(cache, "../../../store-gate")
+  renameSync(gate, `${gate}-kept`)
+  symlinkSync(gate, gate)
+  return () => {
+    rmSync(gate)
+    renameSync(`${gate}-kept`, gate)
+  }
+}
+
+// 다른 프로세스가 상태를 옮기는 중인 것처럼 만든다. 돌려준 함수를 부르면 끝난다
+function moving(t: TestContext, cache: string): () => void {
+  const gate = join(cache, "../../../store-gate")
+  mkdirSync(join(gate, "mover.lock"))
+  writeFileSync(join(gate, "mover.lock/owner"), `${process.pid} mover`)
+  writeFileSync(join(gate, "move.json"), "{}")
+  limitStateWait(20)
+  t.after(() => limitStateWait(30_000))
+  return () => {
+    rmSync(join(gate, "move.json"))
+    rmSync(join(gate, "mover.lock"), { recursive: true })
+  }
+}
+
 test("세대를 바꾸지 못해도 무엇을 바꾸는지 모르는 쓰기의 도중에 읽은 응답을 쓰기 뒤에 쓰지 않는다", (t) => {
   const { cache, call } = setup(t)
   block(cache, ["generation"])
@@ -296,17 +337,7 @@ test("세대를 바꾸지도 응답을 지우지도 못하면 명령 결과는 �
   const { cache, call } = setup(t)
   block(cache)
   const before = call(view(7, "state"))
-  const rm = fs.rmSync
-  const mocked = t.mock.method(fs, "rmSync", (path: string, options?: fs.RmOptions) => {
-    if (path.startsWith(cache)) throw Object.assign(new Error("지울 수 없다"), { code: "EACCES" })
-    rm(path, options)
-  })
-  syncBuiltinESMExports()
-  const restore = () => {
-    mocked.mock.restore()
-    syncBuiltinESMExports()
-  }
-  t.after(restore)
+  const restore = refuse(t, "rmSync", (path) => path.startsWith(cache))
   assert.equal(call(COMMENT, { passthrough: true }), "2")
   assert.equal(call(view(7, "state")), "3", `쓰기 전의 응답(${before})을 썼다`)
   assert.equal(call(view(7, "state")), "4")
@@ -318,18 +349,8 @@ test("세대를 바꾸지도 응답을 지우지도 못하면 명령 결과는 �
 test("응답을 지우면서 디스크에 자리가 나면 세대도 바꾼다", (t) => {
   const { cache, call } = setup(t)
   call(view(7, "state"))
-  const write = fs.writeFileSync
   let refused = 0
-  const mocked = t.mock.method(fs, "writeFileSync", (...args: Parameters<typeof write>) => {
-    if (String(args[0]).includes("generation") && refused++ === 0) throw Object.assign(new Error("자리가 없다"), { code: "ENOSPC" })
-    write(...args)
-  })
-  syncBuiltinESMExports()
-  const restore = () => {
-    mocked.mock.restore()
-    syncBuiltinESMExports()
-  }
-  t.after(restore)
+  refuse(t, "writeFileSync", (path) => path.includes("generation") && refused++ === 0)
   call(RERUN, { passthrough: true }, () => assert.equal(existsSync(join(cache, "../generation")), true))
   assert.ok(refused > 1)
 })
@@ -337,44 +358,65 @@ test("응답을 지우면서 디스크에 자리가 나면 세대도 바꾼다",
 test("상태 폴더를 열지 못한 동안 쓰기가 나갔으면 다시 열린 뒤 쓰기 전의 응답을 쓰지 않는다", (t) => {
   const { cache, call } = setup(t)
   const before = call(view(7, "state"))
-  const gate = join(cache, "../../../store-gate")
-  // 자기를 가리키는 링크라 그 안에 파일을 만들 수 없다
-  renameSync(gate, `${gate}-kept`)
-  symlinkSync(gate, gate)
+  const reopen = shut(cache)
   assert.equal(call(COMMENT, { passthrough: true }), "2")
-  rmSync(gate)
-  renameSync(`${gate}-kept`, gate)
+  reopen()
   const after = call(view(7, "state"))
   assert.notEqual(after, before)
   assert.equal(call(view(7, "state")), after)
+})
+
+test("PR 7 의 쓰기 뒤 무효로 하지 못한 응답은 이어진 PR 8 의 쓰기가 성공해도 쓰지 않는다", (t) => {
+  const { cache, call } = setup(t)
+  const before = call(view(7, "state"))
+  const reopen = shut(cache)
+  call(COMMENT, { passthrough: true })
+  // PR 8 의 쓰기가 도는 사이 상태 폴더가 다시 열린다
+  call(ghArgv.comment(REF, 8, "확인", CWD).args, { passthrough: true }, reopen)
+  assert.notEqual(call(view(7, "state")), before)
 })
 
 test("상태를 옮기는 동안 쓰기가 나갔으면 옮기기가 끝난 뒤 쓰기 전의 응답을 쓰지 않는다", (t) => {
   const { cache, call } = setup(t)
   const before = call(view(7, "state"))
-  const gate = join(cache, "../../../store-gate")
-  mkdirSync(join(gate, "mover.lock"))
-  writeFileSync(join(gate, "mover.lock/owner"), `${process.pid} mover`)
-  writeFileSync(join(gate, "move.json"), "{}")
-  limitStateWait(20)
-  t.after(() => limitStateWait(30_000))
+  const finish = moving(t, cache)
   assert.equal(call(COMMENT, { passthrough: true }), "2")
-  rmSync(join(gate, "move.json"))
-  rmSync(join(gate, "mover.lock"), { recursive: true })
+  finish()
   const after = call(view(7, "state"))
   assert.notEqual(after, before)
   assert.equal(call(view(7, "state")), after)
 })
 
-test("새로 읽은 응답을 저장하지 못하면 그보다 옛 응답을 다시 쓰지 않는다", (t) => {
+test("상태를 옮기는 동안 나간 쓰기는 그 프로세스가 다음에 상태를 열 때 옛 응답을 지워 다른 프로세스도 쓰지 못한다", (t) => {
   const { cache, call, entries } = setup(t)
-  const old = call(view(7, "state"))
-  const [file] = entries()
-  mkdirSync(join(cache, `${file}.${process.pid}.tmp`))
-  const fresh = call(view(7, "state"), { refresh: true })
-  assert.notEqual(fresh, old)
-  assert.notEqual(call(view(7, "state")), old)
+  call(view(7, "state"))
+  const finish = moving(t, cache)
+  call(COMMENT, { passthrough: true })
+  finish()
+  assert.equal(entries().length, 1)
+  readState({ root: join(cache, "../../..") }, () => {})
+  assert.deepEqual(entries(), [])
 })
+
+for (const [what, broken] of [
+  ["캐시 파일을 쓰지 못해", (t, cache, file) => refuse(t, "writeFileSync", (path) => path.startsWith(join(cache, file)))],
+  ["디스크가 가득 차 잠금도 잡지 못해", (t) => refuse(t, "writeFileSync", () => true)],
+  ["읽는 사이 상태를 옮기기 시작해", (t, cache) => moving(t, cache)],
+] as const satisfies ReadonlyArray<[string, (t: TestContext, cache: string, file: string) => () => void]>) {
+  test(`새로 읽은 응답을 ${what} 저장하지 못하면 그보다 옛 응답을 다시 쓰지 않는다`, (t) => {
+    const { cache, call, entries } = setup(t)
+    const old = call(view(7, "state"))
+    const [file] = entries()
+    let restore = () => {}
+    const start = () => void (restore = broken(t, cache, file))
+    const during = what.startsWith("읽는 사이")
+    if (!during) start()
+    const fresh = call(view(7, "state"), { refresh: true }, during ? start : undefined)
+    restore()
+    assert.notEqual(fresh, old)
+    assert.notEqual(call(view(7, "state")), old)
+  })
+}
 
 test("method 없이 본문만 준 REST 호출도 쓰기로 보고 쓴 PR 의 캐시를 비운다", (t) => {
   const { call } = setup(t)

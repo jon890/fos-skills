@@ -171,6 +171,7 @@ function ghState(repo: string): GhState {
     }
   }
   state.release = (work) => {
+    if (!kept) return
     try {
       dir.release(work, open ? {} : { waitMs: 0 })
     } catch {
@@ -179,12 +180,14 @@ function ghState(repo: string): GhState {
   }
   state.invalidate = (work) => {
     if (!kept) return
+    // 앞의 무효화를 끝내지 못했으면 이 쓰기의 범위만 바꿔서는 앞 쓰기의 옛 응답이 남는다
+    const owed = unsettled.has(place)
     unsettled.add(place)
     // 상태를 옮기는 중이라 열지 못했으면 이 프로세스가 다음 구간을 열 때 먼저 한다(state-layout.ts 의 release)
     let ran = false
     state.release((root) => {
       ran = true
-      if (work(root)) unsettled.delete(place)
+      if (owed ? invalidate(root) : work(root)) unsettled.delete(place)
     })
     // 한 번 기다렸으면 이 호출에서는 다시 기다리지 않는다
     if (!ran) open = false
@@ -397,12 +400,13 @@ export function budgetGh(args: string[], repo: string, identity: unknown, execut
   const key = digest(options.prHistory === false ? [identity, args, options.cacheKey, "recent-pr"] : options.cacheKey ? [identity, args, options.cacheKey] : [identity, args])
   // 같은 저장소의 읽기를 묶는다. 쓰기는 세대 번호로 진행 중 읽기와 옛 응답을 무효화한다.
   let locked = false
+  let usable = true
   let hit = false
   let result: RateLimitedResult
   let epoch = ""
   let scopes: Scopes = {}
   try {
-    let usable = state((root) => {
+    usable = state((root) => {
       mkdirSync(join(root, "cache"), { recursive: true, mode: 0o700 })
       return state.settled(root)
     }, false)
@@ -456,24 +460,26 @@ export function budgetGh(args: string[], repo: string, identity: unknown, execut
     const fetched = Date.now()
     ;({ notModified, ...result } = execute())
     if (limit && result.code !== 0) result = markRateLimit(state, limit, result)
-    if (locked && ttl > 0 && (result.code === 0 || (args[0] === "pr" && args[1] === "checks" && result.code === 8))) {
+    // 잠금을 기다리다 놓친 조회는 남기지 않는다. 상태를 쓸 수 없던 조회는 옛 파일을 지우러 들어간다
+    if ((locked || !usable) && ttl > 0 && (result.code === 0 || (args[0] === "pr" && args[1] === "checks" && result.code === 8))) {
       try {
         const seconds = options.ttlSeconds?.(result) ?? readTtl(args, result, options.prHistory)
         if (seconds <= 0) return result
         const entry: Entry = { expires: Date.now() + seconds * 1000, fetched, generation: epoch, scopes, result }
         const text = JSON.stringify(entry)
-        state((root) => {
-          // 읽는 동안 이 조회가 기대는 범위가 바뀌었거나 쓰기가 잠금을 지웠으면 옛 응답일 수 있어 남기지 않는다
-          if (!ownsLock(root) || !sameStamps(scopes, scopeStamps(root, Object.keys(scopes)))) return
-          const file = join(root, "cache", `${key}.json`)
-          let saved = false
-          try {
-            saved = writeFileAtomic(file, text, { mode: 0o600 })
-          } finally {
-            // 저장하지 못했으면 이 응답보다 옛 파일이 남는다. 저장하는 사이 쓰기가 잠금을 지웠으면 그 쓰기가 이 파일을 보지 못했을 수 있다
-            if (!saved || !ownsLock(root)) rmSync(file, { force: true })
-          }
-        }, undefined)
+        const file = (root: string) => join(root, "cache", `${key}.json`)
+        const handled =
+          locked &&
+          state((root) => {
+            // 읽는 동안 이 조회가 기대는 범위가 바뀌었거나 쓰기가 잠금을 지웠으면 옛 응답일 수 있어 남기지 않는다
+            if (!ownsLock(root) || !sameStamps(scopes, scopeStamps(root, Object.keys(scopes)))) return true
+            writeFileAtomic(file(root), text, { mode: 0o600 })
+            // 저장하는 사이 쓰기가 잠금을 지웠으면 그 쓰기가 이 파일을 보지 못했을 수 있다
+            if (!ownsLock(root)) rmSync(file(root), { force: true })
+            return true
+          }, false)
+        // 상태를 쓸 수 없어 저장하지 못했으면 이 응답보다 옛 파일이 남는다. 다음 조회가 그것을 쓰지 않게 지운다
+        if (!handled) state.release((root) => rmSync(file(root), { force: true }))
       } catch {
         /* 캐시 저장 실패는 호출 성공을 바꾸지 않는다. */
       }
