@@ -439,6 +439,25 @@ describe("멈추기", () => {
     assert.deepEqual([world.signals(pid), registered("r1")], [[], true])
   })
 
+  for (const [title, previous] of [
+    ["loop.json 에 죽은 앞 루프의 기록이 남은 채", true],
+    ["loop.json 없이", false],
+  ] as const)
+    test(`${title} 새 루프가 뜨는 중이면 --run 없는 --stop 은 등록된 Run 을 지우지도 새 루프를 멈추지도 않는다`, async () => {
+      const pid = world.loopProcess()
+      if (previous) runningLoop(999_999_999, { runs: ["r1"], run: "r1" })
+      write(orchFile("state", "loop.lock"), String(pid))
+      register("r2")
+      // ps 가 실패해 루프인지 모를 때도 같다
+      for (const failPs of [false, true]) {
+        world.failPs = failPs
+        const r = await loop(["--stop"])
+        assert.equal(r.code, 1, r.stdout + r.stderr)
+        assert.equal(r.stdout.split("\n")[0], `LOOP-STOP-SHARED ${pid} runs=r2`)
+        assert.deepEqual([world.signals(pid), registered("r2")], [[], true])
+      }
+    })
+
   test("맡던 Run 의 등록이 모두 빠진 루프는 Run 에 묶이지 않은 세션도 --stop --all 로 멈춘다", async () => {
     const pid = world.loopProcess()
     runningLoop(pid, { run: "r1", runs: ["r1"] })

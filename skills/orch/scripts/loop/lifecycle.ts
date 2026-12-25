@@ -874,12 +874,12 @@ function printRunStop(repo: string, result: RunStopResult, quietIdle = false): n
 // orch-loop.ts 머리 주석의 --stop. run 을 주면 그 Run 만 빼고, 남은 Run 이 없을 때만 루프를 멈춘다
 export async function stop(repo: string, run: string | null, all: boolean, force = false): Promise<number> {
   if (run !== null) return printRunStop(repo, await runStop(repo, run, !force))
-  const state = readLoop(repo)
   if (!all) {
     const runs = registeredRuns(repo)
+    const found = runs.length > 0 ? findLoop(repo) : null
     // 등록이 하나뿐이어도 다른 세션의 Run 일 수 있다. --run 없이는 멈추지 않는다
-    if (runs.length > 0 && isStateLoop(repo, state) !== false) {
-      log(`LOOP-STOP-SHARED ${state?.pid ?? "-"} runs=${runs.map((e) => e.run).join(",")}`)
+    if (found !== null && found.kind !== "not-running") {
+      log(`LOOP-STOP-SHARED ${found.pid} runs=${runs.map((e) => e.run).join(",")}`)
       log("Run 이 등록된 루프는 --run 없이 멈추지 않는다. 자기 Run 만 빼려면 --stop --run, 모두 멈추려면 --stop --all 이다")
       return 1
     }
@@ -888,7 +888,7 @@ export async function stop(repo: string, run: string | null, all: boolean, force
     const runs = registeredRuns(repo).map((e) => e.run)
     if (runs.length > 0) {
       const caller = foreignCaller(runs)
-      if (caller !== null) return printForeign(repo, loopPid(state), runs, caller)
+      if (caller !== null) return printForeign(repo, loopPid(readLoop(repo)), runs, caller)
     }
   }
   for (const entry of registeredRuns(repo)) {
@@ -926,13 +926,9 @@ async function stopProcess(repo: string, left: string | null, quietIdle = false)
   return printRunStop(repo, await processStop(repo, left), quietIdle)
 }
 
-// left 는 방금 등록을 뺀 Run 이다. 있으면 신호를 보내기 직전에 등록을 다시 본다. 마지막 Run 을 뺀 사이 다른 세션이 합류했으면 멈추지 않는다
-async function processStop(repo: string, left: string | null): Promise<ProcessStop> {
-  if (left !== null) {
-    const joined = registeredRuns(repo)
-    if (joined.length > 0) return { kind: "left", pid: loopPid(readLoop(repo)), run: left, runs: joined.map((e) => e.run) }
-  }
-  // 다른 저장소의 루프가 그 pid 를 다시 받았으면 신호를 보내지 않는다
+// 이 저장소에서 도는 루프. loop.json 의 pid 와 잠금의 pid 를 함께 본다. 막 뜨는 루프는 잠금만 쥐었고 loop.json 은 없거나 아직 앞 루프의 것이다.
+// 다른 저장소의 루프가 그 pid 를 다시 받았으면 이 저장소의 루프로 보지 않는다
+function findLoop(repo: string): { kind: "running" | "unknown-process"; pid: number } | { kind: "not-running" } {
   const [state, lock] = [readLoop(repo), lockFile(repo)]
   const held = lockPid(lock)
   const verdicts = [
@@ -940,12 +936,20 @@ async function processStop(repo: string, left: string | null): Promise<ProcessSt
     { pid: held, loop: lock.read((path) => loopOf(repo)(held, modifiedAt(path))) },
   ]
   const pid = verdicts.find((v) => v.loop === true)?.pid
-  if (pid === undefined) {
-    // 루프가 아닌 프로세스에 TERM 을 보내지 않는다(orch-loop.ts 머리 주석의 --stop)
-    const unknown = verdicts.find((v) => v.loop === null)
-    return unknown ? { kind: "unknown-process", pid: unknown.pid } : { kind: "not-running" }
+  if (pid !== undefined) return { kind: "running", pid }
+  const unknown = verdicts.find((v) => v.loop === null)
+  return unknown ? { kind: "unknown-process", pid: unknown.pid } : { kind: "not-running" }
+}
+
+// left 는 방금 등록을 뺀 Run 이다. 있으면 신호를 보내기 직전에 등록을 다시 본다. 마지막 Run 을 뺀 사이 다른 세션이 합류했으면 멈추지 않는다
+async function processStop(repo: string, left: string | null): Promise<ProcessStop> {
+  if (left !== null) {
+    const joined = registeredRuns(repo)
+    if (joined.length > 0) return { kind: "left", pid: loopPid(readLoop(repo)), run: left, runs: joined.map((e) => e.run) }
   }
-  return terminate(pid)
+  // 루프가 아니거나 루프인지 모르는 프로세스에 TERM 을 보내지 않는다(orch-loop.ts 머리 주석의 --stop)
+  const found = findLoop(repo)
+  return found.kind === "running" ? terminate(found.pid) : found
 }
 
 async function terminateLoop(repo: string, pid: number): Promise<number> {
