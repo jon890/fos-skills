@@ -8,7 +8,7 @@
 //     명령을 단순 명령으로 나눠(block-unqueued-heavy.ts 의 Lexer) 낱말과 `<` 의 대상을 본다. `$( )` 와 `sh -c '글'` 안도 본다.
 //     낱말 전체나 `--옵션=` 뒤가 그 폴더나 그 아래의 경로면 막는다. 글 가운데 든 경로는 보지 않는다.
 //     앞에서 대입한 변수(`D=...; sed -n 1p "$D/a.txt"`)와 환경 변수, `~`, 앞선 cd 를 풀어 본다.
-//     설정 폴더는 CLAUDE_CONFIG_DIR 과 `~/.claude` 다. 심볼릭 링크를 푼 자리로도 견준다. 저장소 안의 이름이 같은 폴더는 다른 자리라 막지 않는다.
+//     설정 폴더는 CLAUDE_CONFIG_DIR 과 `~/.claude` 다. 심볼릭 링크를 푼 자리와도 비교한다. 저장소 안의 이름이 같은 폴더는 다른 자리라 막지 않는다.
 //     인자를 글로만 쓰는 명령(echo, printf 등)과 git, gh, orca, orch 의 메시지 옵션 값은 보지 않는다. 주석과 heredoc 본문도 보지 않는다.
 //     걸리는 경로가 있을 때만 이 터미널이 worker 나 메인인지 본다(lib/unattended.ts). 확인하지 못하면 통과시킨다.
 //
@@ -36,7 +36,7 @@ const INPUT = /(?<!<)<(?![<(&>])/g
 
 const DECLARES = new Set(["export", "declare", "typeset", "local", "readonly"])
 const TEXT_ONLY = new Set(["echo", "print", "printf", "basename", "dirname", ":", "true"])
-const MESSENGERS = new Set(["git", "gh", "orca", "orch"])
+const MESSENGERS = /^(?:git|gh|orca|orch)$/
 const MESSAGE_FLAG = /^(?:-[a-z]*m|-[bt]|--(?:message|body|title|subject|text|spec))$/
 
 const reasonOf = (path: string) =>
@@ -109,7 +109,7 @@ function savedOutput(command: string, cwd: string, folders: string[], vars: Vars
     const values = words.map(valueOf)
     for (const [i, value] of values.entries()) {
       const [, flag, given] = /^(-[\w-]*)=([^]*)$/.exec(value) ?? []
-      if (MESSENGERS.has(program) && MESSAGE_FLAG.test(flag ?? values[i - 1] ?? "")) continue
+      if (MESSENGERS.test(program) && MESSAGE_FLAG.test(flag ?? values[i - 1] ?? "")) continue
       const path = pathOf(given ?? value, dirOf(scope))
       if (isSaved(path, folders)) return path
     }
