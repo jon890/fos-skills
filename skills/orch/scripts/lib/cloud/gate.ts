@@ -30,6 +30,7 @@ import { ghRepoFacts } from "../github/gh.ts"
 import { machineDir } from "../machine/machine.ts"
 import { cloudSettings, type CloudSettings } from "../machine/machine-config.ts"
 import { orchDir } from "../paths.ts"
+import { outsideFences } from "../spec/common-rules.ts"
 import { confirmProblem } from "../spec/spec-confirm.ts"
 import type { SpecFrontmatter } from "../spec/spec-frontmatter.ts"
 import { parseCloudActive, type CloudActive } from "./cloud-active.schema.ts"
@@ -123,6 +124,53 @@ export function cloudSpecProblems(meta: SpecFrontmatter, _defaultBranch?: string
   if (!meta.permissions.includes("pr-create")) found.push({ path: ["permissions"], text: "클라우드 작업은 PR 로 끝난다. permissions 에 pr-create 가 없다" })
   if (meta.reserve !== undefined) found.push({ path: ["reserve"], text: "번호 예약은 맥에서만 한다. 예약이 있는 지시서는 클라우드에 맡길 수 없다" })
   return found
+}
+
+// 인용과, 문장을 담은 백틱은 지시가 아니라 언급이다. 브랜치 이름 같은 한 낱말의 백틱은 남긴다
+const QUOTED = /"[^"]*"|“[^”]*”|`[^`]*\s[^`]*`/g
+// 지금 동작이나 조건을 설명하는 문장
+const DESCRIBES = /(?:^|\s)(?:지금은|현재|전에는)\s|(?:으면|하면|이면|라면)\s/
+// 지시서가 시키는 문장의 끝. `나눈다고`, `나눈다는` 처럼 말을 옮기는 꼴은 뺀다
+const END = String.raw`(?:다(?![가-힣])|고(?=\s)(?!\s*있))`
+const OPEN = "(?:연|올린|만든|낸)"
+const MANY_PRS = new RegExp(
+  String.raw`PR\s*(?:을|를)?\s*(?:(?:둘|셋|넷|여럿|(?:두|세|네|여러|[2-9])\s*개)(?:로|으로|를|을)?\s*(?:(?:나눠서?|나누어)\s*)?(?:나눈|쪼갠|${OPEN})|(?:따로|각각|나눠서?|나누어)\s*${OPEN})${END}`,
+)
+const START = String.raw`(?:최신\s*)?에서\s*(?:시작하|시작한|분기하|분기한)${END}`
+const OTHER_PR_BRANCH = new RegExp(String.raw`(?:(?:다른|앞)\s*PR|PR\s*#?\d+|#\d+)\s*의?\s*브랜치\s*${START}`)
+// 폴더 경로와 헷갈리지 않게 `브랜치` 라고 적었거나 origin/ 으로 시작하는 이름만 본다
+const NAMED_BRANCH = new RegExp(String.raw`(?:\`([\w./-]+)\`|((?:[\w.-]+\/)+[\w.-]+))\s*(브랜치)?\s*${START}`)
+
+// 본문의 첫 절은 세션이 시작 브랜치 하나에서 PR 하나만 열게 하고 작업 지시보다 앞선다. 그와 어긋나는 지시는 조용히 무시되므로 `orch spec lint` 의 경고로 알린다.
+// `## 할 일` 의 문장에서 확실한 표현만 찾고, 종류마다 처음 것 하나만 낸다. line 은 1부터 센다
+export function cloudOrderNotices(meta: SpecFrontmatter, lines: string[], defaultBranch: string): { line: number; text: string }[] {
+  if (!meta.cloud || meta.pr_base) return []
+  const own = [defaultBranch, meta.branch]
+  const otherStart = (sentence: string): boolean => {
+    if (OTHER_PR_BRANCH.test(sentence)) return true
+    const found = NAMED_BRANCH.exec(sentence)
+    const name = found?.[1] ?? found?.[2]
+    return name !== undefined && (found![3] !== undefined || name.startsWith("origin/")) && !own.includes(name.replace(/^origin\//, ""))
+  }
+  const checks = [
+    { asks: (sentence: string) => MANY_PRS.test(sentence), text: "할 일이 PR 여럿을 시키는데 클라우드 세션은 PR 하나만 연다. 지시서를 PR 마다 나눈다" },
+    { asks: otherStart, text: `할 일이 다른 브랜치에서 시작하라고 하는데 pr_base 가 없어 세션은 기본 브랜치 ${defaultBranch} 에서 시작한다. 시작할 브랜치를 \`pr_base\` 에 적는다` },
+  ]
+  const sentences: { line: number; text: string }[] = []
+  let tasks = false
+  outsideFences(lines).forEach((line, index) => {
+    if (/^##\s/.test(line)) tasks = /^##\s+할 일(?:\s|$)/.test(line)
+    else if (tasks && !/^\s*>/.test(line))
+      for (const text of line
+        .replace(QUOTED, " ")
+        .replaceAll("**", "")
+        .split(/(?<=[.!?])\s+/))
+        if (!DESCRIBES.test(text)) sentences.push({ line: index + 1, text })
+  })
+  return checks.flatMap(({ asks, text }) => {
+    const found = sentences.find((sentence) => asks(sentence.text))
+    return found ? [{ line: found.line, text }] : []
+  })
 }
 
 export type FeatureDocs = { spec: string; design: string }
