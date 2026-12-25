@@ -22,7 +22,6 @@ import { detailLines, detailText, itemById, prNumbers, reflectedPrs, type BoardI
 import { boardWorkerRows } from "../../core/board-workers.ts"
 import { featureStageText, type FeatureStage } from "../../core/feature-stages.ts"
 import { issueKey } from "../../core/issue-text.ts"
-import { isObject } from "../../core/json.ts"
 import { milestoneLines, specSteps, stagesOf, stagesText } from "../../core/milestones.ts"
 import { optionValue } from "../args.ts"
 import { mainCheckout } from "../git.ts"
@@ -30,29 +29,9 @@ import { featureFolderOf, featureSpecOf, featureStagesOf } from "../spec/spec.ts
 import { readSpecFrontmatter, type SpecFrontmatter } from "../spec/spec-frontmatter.ts"
 import { cloudStage, writtenPart } from "./gate.ts"
 import { cloudRecords, latestJob, surePr, updateCloudRecord, type CloudRecord } from "./records.ts"
+import type { SavedIssue, StageStart, WaitBoard } from "./wait-board.schema.ts"
 
-// 대기 항목이 보드에 한 일. status 는 그때의 상태, branch 는 있던 항목에 이번에 적은 브랜치, copy 는 이번에 만든 항목의 만든 직후 모습이다.
-// saved 는 그 항목에 연결한, 띄우기가 준비한 이슈다. 대기 항목의 cloud 칸은 맥의 차례로 넘어가면 지워져 따로 둔다.
-// asked 는 그때 지시서의 board 지정이고, begun 은 시작하면서 wait 를 doing 으로 바꿨다는 표시다. steps 면 기본 단계도 넣었다.
-// 구현 단계의 시작은 여러 칸을 바꿔, 바뀐 칸의 앞뒤 값(from, to)과 배정을 담은 worker 줄의 이름(row)을 begun.stage 에 적는다. to 가 없으면 쓰기 전이거나 쓰다 끊긴 것이다.
-// had 는 시작할 때 이미 있던 worker 줄의 이름과 pr 칸이다. 되돌릴 때 그 뒤에 붙은 것과 구분한다. 옛 기록에는 없다
-export type WaitBoard = { item: string; status: string; branch?: string; copy?: Item; saved?: SavedIssue; asked?: string; begun?: { steps: boolean; stage?: StageStart } }
-type StageStart = { row: string; from: Record<string, unknown>; to?: Record<string, unknown>; had?: { rows: string[]; pr: string } }
-type SavedIssue = { key: string | null; issue: string | null }
-
-const validHad = (value: unknown): boolean => isObject(value) && Array.isArray(value.rows) && value.rows.every((one) => typeof one === "string") && typeof value.pr === "string"
-const validStage = (value: unknown): boolean =>
-  value === undefined ||
-  (isObject(value) && typeof value.row === "string" && isObject(value.from) && (value.to === undefined || isObject(value.to)) && (value.had === undefined || validHad(value.had)))
-export const validWaitBoard = (value: unknown): boolean =>
-  value === undefined ||
-  (isObject(value) &&
-    typeof value.item === "string" &&
-    typeof value.status === "string" &&
-    [value.branch, value.asked].every((one) => one === undefined || typeof one === "string") &&
-    (value.begun === undefined || (isObject(value.begun) && typeof value.begun.steps === "boolean" && validStage(value.begun.stage))) &&
-    (value.copy === undefined || (isObject(value.copy) && typeof value.copy.id === "string")) &&
-    (value.saved === undefined || (isObject(value.saved) && [value.saved.key, value.saved.issue].every((one) => one === null || typeof one === "string"))))
+export { validWaitBoard, type WaitBoard } from "./wait-board.schema.ts"
 
 const askedOf = (meta: SpecFrontmatter): string => JSON.stringify(meta.board)
 

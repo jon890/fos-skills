@@ -32,6 +32,7 @@ import { cloudSettings, type CloudSettings } from "../machine/machine-config.ts"
 import { orchDir } from "../paths.ts"
 import { confirmProblem } from "../spec/spec-confirm.ts"
 import type { SpecFrontmatter } from "../spec/spec-frontmatter.ts"
+import { parseCloudActive, type CloudActive } from "./cloud-active.schema.ts"
 import { startPhase, unconfirmed } from "./confirm.ts"
 import { memoryNote, recallLimits, rememberLimits } from "./limit-memory.ts"
 import { ACCOUNT_FIX, cloudEnabled, cloudRecords, counted, ENABLE_FIX, unfinished, type CloudRecord } from "./records.ts"
@@ -233,7 +234,16 @@ export function withCloudLock<T>(work: () => T): Promise<Awaited<T>> {
 // withCloudLock 안에서 부른다
 export function noteActive(repo: string): void {
   const root = orchDir(repo)
-  writeFileAtomic(lineOf(root), JSON.stringify({ root }), { mode: 0o600 })
+  writeFileAtomic(lineOf(root), JSON.stringify({ root } satisfies CloudActive), { mode: 0o600 })
+}
+
+// 읽지 못했거나 형식이 다르면 null 이다
+function readActive(file: string): CloudActive | null {
+  try {
+    return parseCloudActive(JSON.parse(readFileSync(file, "utf8")))
+  } catch {
+    return null
+  }
 }
 
 // 맥 전체에서 동시 수에 세는 기록. 시작할 때는 withCloudLock 안에서 읽는다. 미리 보는 판단은 잠그지 않고 읽는다
@@ -241,13 +251,9 @@ function activeRecords(): Verdict<{ rows: CloudRecord[] }> {
   const rows: CloudRecord[] = []
   for (const name of readdirSync(activeDir()).filter((entry) => entry.endsWith(".json"))) {
     const file = join(activeDir(), name)
-    let root: unknown
-    try {
-      root = (JSON.parse(readFileSync(file, "utf8")) as { root?: unknown }).root
-    } catch {
-      root = undefined
-    }
-    if (typeof root !== "string") return { ok: false, reason: `다른 저장소의 클라우드 작업 자리를 읽지 못했다: ${file}` }
+    const active = readActive(file)
+    if (!active) return { ok: false, reason: `다른 저장소의 클라우드 작업 자리를 읽지 못했다: ${file}` }
+    const { root } = active
     if (!existsSync(root)) {
       rmSync(file, { force: true })
       continue
@@ -403,12 +409,8 @@ export function untrackedClouds(repo: string): { places: CloudsOf[]; error: stri
 function activeRoots(): string[] {
   if (!existsSync(activeDir())) return []
   return readdirSync(activeDir()).flatMap((name) => {
-    try {
-      const { root } = JSON.parse(readFileSync(join(activeDir(), name), "utf8")) as { root?: unknown }
-      return typeof root === "string" && existsSync(root) ? [root] : []
-    } catch {
-      return []
-    }
+    const active = readActive(join(activeDir(), name))
+    return active && existsSync(active.root) ? [active.root] : []
   })
 }
 

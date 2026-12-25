@@ -8,7 +8,10 @@
 // 멈춤  시작을 확인한 뒤 STALL_MS 동안 새 커밋도 PR 도 없으면 이어서 하라는 글을 한 번 보내고, NUDGE_WAIT_MS 가 더 지나도 그대로면 메인에게 알린다.
 //       두 시간의 근거는 같은 문서의 「시작한 뒤 멈춘 세션」에 있다.
 // 지시  PR 의 문제(CI 실패, 충돌, 리뷰)를 그 세션에 다시 보낼지도 여기서 정한다(orderStep). 설계: 같은 문서의 「도는 세션에 보내는 지시」.
-// 시각과 기록만 보는 순수 함수다. records.ts 가 이 파일을 불러오므로, 순환하지 않게 판단에 쓰는 칸만 여기 적는다.
+// 시각과 기록만 보는 순수 함수다. records.ts 가 이 파일을 불러오므로, 순환하지 않게 판단에 쓰는 칸만 여기 적는다. 저장하는 칸의 형식은 cloud-sessions.schema.ts 에 있다.
+import type { CloudNudge, CloudOrder, CloudProblem, CloudRetry, OrderKind, OrderOutcome } from "./cloud-sessions.schema.ts"
+
+export type { CloudProblem, ProblemKind } from "./cloud-sessions.schema.ts"
 
 export const START_GRACE_MS = 10 * 60_000
 export const RETRY_GAP_MS = 10 * 60_000
@@ -16,7 +19,6 @@ export const MAX_RETRIES = 3
 // 루프가 멈춘 저장소의 기록은 시도 횟수가 늘지 않는다. 이 시간이 지나면 새 시작을 막는 데 쓰지 않는다
 export const SUSPECT_MAX_MS = 3 * 60 * 60_000
 
-export type CloudRetry = { count: number; at: number; result: string }
 type StartRow = { state: string; startedAt: number; launchedAt: number | null; startSignal?: true; startSeenAt?: number; retry?: CloudRetry }
 
 const launched = (row: StartRow): number => row.launchedAt ?? row.startedAt
@@ -45,8 +47,6 @@ export function startPhase(row: StartRow, now: number): "waiting" | "suspect" | 
 export const STALL_MS = 30 * 60_000
 export const NUDGE_WAIT_MS = 20 * 60_000
 
-// 멈춘 것으로 의심해 보낸 글. 새 커밋을 보면 지운다
-export type CloudNudge = { at: number; result: string }
 type WorkRow = StartRow & { branchHead?: { sha: string; at: number }; nudge?: CloudNudge }
 
 // 시작을 확인했고 아직 PR 을 모르는 작업. 기한이 지난 작업도 든다
@@ -63,28 +63,6 @@ export const MAX_ORDERS = 2
 export const ORDER_GAP_MS = 60 * 60_000
 // 새 커밋이 올라온 뒤 충돌과 리뷰가 풀리기를 기다리는 시간. 세션이 push 를 나눠 하거나 push 한 뒤에 스레드를 해결로 바꾼다
 export const SETTLE_MS = 10 * 60_000
-
-export type ProblemKind = "ci" | "conflict" | "review"
-export type OrderKind = "main" | ProblemKind
-// unknown 은 갔는지 모르는 것이다. 보내다 루프가 멈춘 기록도 여기 든다
-export type OrderOutcome = "sent" | "failed" | "unknown"
-export type CloudOrder = { kind: OrderKind; at: number; outcome: OrderOutcome; result: string }
-// head 는 보낼 때의 PR HEAD, movedAt 은 그 뒤 다른 HEAD 를 처음 본 시각, threads 는 보낸 리뷰 스레드다.
-// unread 는 작성자의 권한을 읽지 못해 이 지시에 넣지 못한 스레드다. 읽으면 횟수를 늘리지 않고 이어서 보낸다.
-// sentAt 은 스레드마다 마지막으로 보낸 시각이다. 없는 옛 기록은 at 을 쓴다.
-// noted 는 더 보내지 않기로 한 뒤 메인에게 알린, 세션에 보내지 않은 스레드다. 같은 스레드를 두 번 알리지 않는다.
-// reported 는 보내지 못한 이유를, told 는 더 보내지 않는다는 것을 메인에게 알렸다는 표시다
-export type CloudProblem = Omit<CloudOrder, "kind"> & {
-  head: string
-  count: number
-  movedAt?: number
-  threads?: string[]
-  sentAt?: Record<string, number>
-  unread?: string[]
-  noted?: string[]
-  reported?: true
-  told?: true
-}
 
 // 남아 있는 문제를 지금 어떻게 할지. send 는 세션에 보내기, tell 은 그만 보내고 메인에게 알리기, told 는 이미 알린 것이다. settleMs 는 새 HEAD 를 본 뒤 기다릴 시간이다
 export function orderStep(seen: CloudProblem | undefined, head: string, now: number, settleMs = 0): "send" | "tell" | "told" | "wait" {
