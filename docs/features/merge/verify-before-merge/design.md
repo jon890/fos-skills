@@ -95,6 +95,17 @@ PR 하나의 상태는 그 PR 번호가 든 사건만 순서대로 읽어 정한
 | 중단 | 결과 없이 담당자가 끝났다 | 막는다 | `orch verification request <PR> --reason <이유>` |
 | 취소 | `cancel` 이 있고 그 뒤 막는 지적이 없다 | 막지 않는다 | 없음 |
 
+`orch verification status` 는 "없음" 을 마지막 `choice` 사건에 따라 나눠 보인다. 저장하는 상태와 머지 판정은 "없음" 하나다.
+
+| 조회에 보이는 상태 | 마지막 선택 | `다음:` 에 나오는 명령 |
+| --- | --- | --- |
+| 필요 없음 | `not-needed` | 없음 |
+| 필요 | `needed` 인데 요청이 없다 | `orch verification request <PR> --reason <이유>` |
+| 선택 없음 | 없다 | `orch worker report --ready <PR>`. 고를 worker 가 없으면 `request` 나 `orch queue merge <PR>` |
+
+닫히거나 머지된 것을 아는 PR 에는 명령을 내지 않는다. `--json` 은 `status` 와 `events` 를 바꾸지 않고 마지막 선택을 `choice` 칸에 낸다.
+여러 번 골랐으면 마지막 선택을 따른다. 자동 머지의 `verification-choice` 조건, 준비됨의 등록, 조회가 모두 `core/verification.ts` 의 `lastChoice` 로 읽는다.
+
 통과하거나 취소한 뒤 그 검증의 담당자가 막는 지적을 기록하면 실패로 바뀐다. 실패하거나 중단된 검증에는 통과를 기록하지 못한다. 담당자가 되살아났어도 새 검증을 열어야 한다.
 막는 지적이 있었는지는 `round` 하나가 아니라 PR 전체의 사건에서 본다. 마지막 통과 뒤에 막는 지적이 하나라도 있으면 새 검증을 시작했거나 중단됐어도 취소를 거절한다.
 
