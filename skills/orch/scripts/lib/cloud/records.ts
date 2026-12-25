@@ -104,7 +104,7 @@ export type CloudRecord = {
   passes?: Partial<Record<ProblemKind, { head: string; at: number; mark: string; why: string; unread?: string }>>
   // 보낸 뒤 PR 작성자가 답글을 단 리뷰 스레드. 메인에게 알렸고 다시 보내지 않는다
   answered?: string[]
-  // 담당 저장소에서 PR 의 충돌과 리뷰를 마지막으로 본 시각
+  // 담당 저장소에서 PR 의 충돌과 리뷰를 마지막으로 본 시각. 브랜치 이름만으로 찾은 PR 이 닫혀 끝난 기록에는 자기 PR 을 찾으려고 열린 PR 목록을 마지막으로 읽은 시각을 적는다
   openCheckedAt?: number
   // 세션이 없어 항목을 되돌린 이유
   failure: string | null

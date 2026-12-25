@@ -16,7 +16,8 @@
 //     CONTINUED <앞 dispatch> <새 dispatch> <새 Task> pr=#<번호>   이어 맡겼다. 종료 코드 0
 //         멈춘 worker 에게 보냈으면 PR 이 없을 때 pr=- 이고, 끝에 tries=<보낸 횟수>/<상한> 이 붙는다. 살아 있는 dispatch 면 새 dispatch 는 앞 dispatch, 새 Task 는 - 다
 //     CONTINUE-SKIP <dispatch> <이유>                              이어 맡길 대상이 아니다(머지됐다, 리뷰 worker 다, 작업 중이다, 상한에 닿았다). 종료 코드 3
-//     CONTINUE-FAIL <dispatch> <이유>                              조회나 전송이 실패했다. 종료 코드 1. 같은 명령을 다시 부른다
+//     CONTINUE-FAIL <dispatch> <이유>                              조회나 전송이 실패했다. 종료 코드 1. 같은 명령을 다시 부른다.
+//         이유가 「지시가 worker 에게 갔는지 모른다」 로 시작하면 이미 갔을 수 있다. worker 화면을 확인하고 받지 않았을 때만 다시 부른다
 // 사용법 오류는 2 다.
 
 import { dispatchRepo, guardWrite, MAIN_GUARD_OPTIONS } from "../lib/coordinator/main-guard.ts"

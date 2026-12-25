@@ -1,6 +1,7 @@
 import assert from "node:assert/strict"
 import { describe, test } from "node:test"
-import { pyRegExp, shSplit } from "./py.ts"
+import { shQuote as kitShQuote } from "../../../../modules/kit/py.ts"
+import { pyRegExp, shQuote, shSplit } from "./py.ts"
 
 describe("pyRegExp", () => {
   test("(?P<이름> 은 JS 의 이름 붙은 묶음이 된다", () => {
@@ -39,6 +40,19 @@ describe("pyRegExp", () => {
       (e: unknown) => e instanceof Error && e.message.includes('"(?i)abc"'),
     )
   })
+})
+
+describe("shQuote", () => {
+  // kit 의 같은 이름 함수도 함께 본다
+  for (const [name, quote] of Object.entries({ orch: shQuote, kit: kitShQuote })) {
+    test(`${name}: = 로 시작하는 낱말은 zsh 가 명령 경로로 바꾸지 않게 감싼다`, () => {
+      assert.deepEqual(["=ls", "=", "==", "=it's"].map(quote), ["'=ls'", "'='", "'=='", `'=it'"'"'s'`])
+    })
+
+    test(`${name}: 중간에 = 이 든 낱말은 그대로 둔다`, () => {
+      assert.deepEqual(["a=b", "--worktree=/tmp/x", "a=="].map(quote), ["a=b", "--worktree=/tmp/x", "a=="])
+    })
+  }
 })
 
 describe("shSplit", () => {

@@ -77,9 +77,14 @@ export type RelayRecord = {
   run?: string
   // 원격 쪽이 바꾼 보드 단계. 그 항목의 첫 열린 질문만 적고, 그 질문이 먼저 닫히면 열린 다른 질문의 기록으로 옮긴다
   stepMark?: StepMark
-  // 원격 쪽에서 답을 worker 에게 전한 시각. 맥의 답이 있는데 이 칸이 없으면 틱마다 다시 전한다(relay.ts 의 deliverAnswers). worker 가 끝났다고 알린 뒤에는 멈추고 코디네이터가 맡는다
+  // 원격 쪽에서 답을 worker 에게 전한 시각. 맥의 답이 있는데 이 칸이 없으면 틱마다 다시 전한다(relay.ts 의 deliverAnswers). worker 가 끝났다고 알린 뒤에는 멈추고 코디네이터가 맡는다.
+  // 보낸 답이 갔는지 모르면(noticedRun 의 ` unsure`) 다시 보내지 않고 틱마다 메일함만 보아, 끝나지 않은 worker 의 메일함에 답이 보이면 적는다
   deliveredAt?: string
-  // worker 에게 전하지 못했다고 알린 주 Run. 있으면 다시 알리지 않는다. worker 가 끝나기 전에 알렸으면 Run 뒤에 ` retrying` 을 붙이고, 끝났을 때 한 번 더 알린다
+  // worker 에게 전하지 못했다고 알린 주 Run. 있으면 다시 알리지 않는다. worker 가 끝나기 전에 알렸으면 Run 뒤에 ` retrying` 을 붙이고, 끝났을 때 한 번 더 알린다.
+  // 보낸 답이 갔는지 모르면 Run 뒤에 아래를 붙인다. 주 Run 이 바뀌면 새 Run 에 다시 알린다
+  //   ` unsure`        보낸 직후 적는다. 아직 알리지 않았다는 뜻이라, 알림이 갈 때까지 틱마다 다시 낸다
+  //   ` unsure told`   worker 화면을 확인하라는 알림이 그 Run 에 갔다. worker 가 끝나면 한 번 더 알린다
+  //   ` unsure ended`  worker 가 끝났다는 알림까지 그 Run 에 갔다. 그 Run 에는 더 알리지 않는다
   noticedRun?: string
   // 맥 쪽 답이 비공개 낱말 검사에 걸린 횟수. 두 번째부터 원격 세션에서 답하라고 안내한다
   blocked?: number

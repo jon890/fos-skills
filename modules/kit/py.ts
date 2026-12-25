@@ -42,7 +42,7 @@ export function pyJson(value: unknown): string {
 
 export function shQuote(word: string): string {
   if (word === '') return "''"
-  if (!/[^\w@%+=:,./-]/.test(word)) return word
+  if (!/^=|[^\w@%+=:,./-]/.test(word)) return word
   return `'${word.replaceAll("'", `'"'"'`)}'`
 }
 
