@@ -1268,6 +1268,27 @@ describe("worker 셸의 orch 판정", () => {
     assert.equal(lines("orca terminal close").length, 0)
   })
 
+  test("원격 확인 터미널을 열었다는 답에 터미널 이름이 없으면 확인한 것으로 보지 않고 띄우지 않는다", async () => {
+    withoutOrchOnPath(false)
+    state({ next_ids: ["ctx_1"], screen: probeScreen("/r/orch", "/r/node"), dispatches: { ctx_1: shown("input_accepted") } })
+    orcaReply((args) => (args[0] === "terminal" && args[1] === "create" ? result(0, JSON.stringify({ ok: true, result: null })) : null))
+    const r = await launch(["--worktree", worktree, "--", ...CODEX, "--on", "macbook"])
+    assert.equal(r.code, 1, both(r))
+    assert.match(r.stderr, /확인 터미널을 열지 못했다/)
+    assert.deepEqual(lines("orca orchestration worker-start"), [])
+  })
+
+  test("원격에 명령이 있어도 지시서가 같은지 읽지 못했으면 띄우지 않는다", async () => {
+    withoutOrchOnPath(false)
+    env.LAUNCH_PROBE_WAIT = "0"
+    state({ next_ids: ["ctx_1"], dispatches: { ctx_1: shown("input_accepted") } })
+    orcaReply((args) => (args[0] === "terminal" && args[1] === "read" ? result(0, JSON.stringify({ ok: true, result: { terminal: { tail: probeScreen("/r/orch", "/r/node") } } })) : null))
+    const r = await launch(["--worktree", worktree, "--", ...CODEX, "--on", "macbook"])
+    assert.equal(r.code, 1, both(r))
+    assert.match(r.stderr, /0초 안에 확인 터미널의 결과를 읽지 못했다/)
+    assert.deepEqual(lines("orca orchestration worker-start"), [])
+  })
+
   test("원격 확인 터미널의 결과를 시간 안에 읽지 못하면 띄우지 않고 터미널을 닫는다", async () => {
     withoutOrchOnPath(false)
     env.LAUNCH_PROBE_WAIT = "0"

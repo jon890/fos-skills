@@ -1142,7 +1142,7 @@ describe("시작 전 모델 한도", () => {
       gitRepo(worktree)
       const { account } = codex(0)
       grok(100)
-    state(once)
+      state(once)
       const sol = { agent: "codex", model: "gpt-6.2-sol", effort: "medium" }
       mkdirSync(env.ORCH_MACHINE_DIR!, { recursive: true })
       const row = { id: "impl-explore", default_candidate: sol, distribution: "ready", policy_version: "p", candidates: [{ ...sol, rank: 1, ratio: 1 }] }

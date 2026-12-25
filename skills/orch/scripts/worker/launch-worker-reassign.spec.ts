@@ -180,6 +180,14 @@ describe("지시서를 고치고 다시 띄우기", () => {
     assert.match(starts().at(-1)!, /--agent codex --model gpt-6\.3-astra/)
   })
 
+  test("Run 을 적지 않은 재시도는 앞 실행의 Run 에서 다시 시작한다", async () => {
+    writeSpec(astra)
+    await launchFirst()
+    const r = await launch(["--repo", worktree, "--task", "task_1", "--retry-of", "ctx_first", "--dirty-ack", "임시 설정"], false)
+    assert.equal(r.code, 0, both(r))
+    assert.match(starts().at(-1)!, / --run run_a --task task_1 --retry-of ctx_first /)
+  })
+
   test("--retry-of 가 다른 Task 의 dispatch 면 그 dispatch 의 워크트리에 시작하지 않는다", async () => {
     writeSpec(astra)
     await launchFirst()

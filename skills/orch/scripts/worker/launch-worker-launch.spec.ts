@@ -1532,10 +1532,10 @@ describe("시작 직전과 직후의 실패", () => {
     assert.match(r.stdout, /^STALLED-START ctx_1 .*screen=unknown/m)
   })
 
-  test("시작했다는 응답에 dispatch 가 없으면 어느 worker 인지 모르므로 떴다고 알리지 않는다", async () => {
+  test("시작했다는 응답에 dispatch 가 없으면 단계 확인을 껐어도 떴다고 알리지 않는다", async () => {
     state(once)
     orcaReply((args) => (args[1] === "worker-start" ? result(0, JSON.stringify({ ok: true, result: { launch: {} } })) : null))
-    const r = await launch(["--worktree", worktree, "--", ...CLAUDE])
+    const r = await launch(["--worktree", worktree, "--watch", "0", "--", ...CLAUDE])
     assert.equal(r.code, 1, both(r))
     assert.match(r.stderr, /dispatch id 를 읽지 못했다/)
     assert.doesNotMatch(r.stdout, /LAUNCHED/)
