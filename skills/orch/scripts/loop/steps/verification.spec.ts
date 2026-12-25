@@ -312,7 +312,7 @@ describe("클라우드 지시서에 미리 적은 독립 검증 선택", () => {
 
   test("같은 브랜치의 것일 수 있는 지시서를 읽어 내지 못하면 기록하지 않고 알리며, 고치면 다음 틱에 기록한다", async (t) => {
     const broken = (branch: string) => workSpec(branch, "위험하다").replace("permissions: []", "unknown_key: 1\npermissions: []")
-    for (const text of [broken(BRANCH), broken(BRANCH).replace(`branch: ${BRANCH}\n`, "")]) {
+    for (const text of [broken(BRANCH), broken(BRANCH).replace(`branch: ${BRANCH}\n`, ""), broken("feat//x"), broken("feat/ x")]) {
       const w = cloud(t, only)
       w.write("specs/spec-b.md", text)
       const { gaps, error } = await w.tick()
@@ -351,7 +351,11 @@ describe("클라우드 지시서에 미리 적은 독립 검증 선택", () => {
       for (const [line, chosen] of [
         ["pr: 1", false],
         ["pr:", false],
+        ["pr: PR1", false],
+        ["pr: 1x", false],
+        ["target: feat//x", false],
         ["pr: 12", true],
+        ["target: feat/other 0123abc # 메모", true],
       ] as const) {
         const w = cloud(t, only)
         place(w, w.write("verify-specs/bad.md", broken(line)))

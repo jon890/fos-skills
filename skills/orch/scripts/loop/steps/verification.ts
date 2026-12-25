@@ -288,12 +288,18 @@ function supplement(
   return gaps
 }
 
-// 읽어 내지 못한 지시서가 이 PR 의 것일 수 있는가. 글에 브랜치 이름이나 `pr:` 번호가 있거나, 누구의 것인지 적은 줄이 없으면 참이다.
+// 대상을 올바르게 적은 줄. 값이 틀리면 누구의 것인지 모르는 줄이라 맞지 않는다
+const NAME = String.raw`\w[\w.-]*(?:/\w[\w.-]*)*`
+const wholeLine = (keys: string, value: string) => new RegExp(String.raw`^${keys}:[ \t]*(["']?)${value}\1[ \t\r]*(?:#.*)?$`, "m")
+const BRANCH_LINE = wholeLine("branch", NAME)
+const TARGET_LINES = [wholeLine("target", String.raw`${NAME}(?:[ \t]+[0-9a-f]{7,40})?`), wholeLine("pr", String.raw`[1-9]\d*`)]
+
+// 읽어 내지 못한 지시서가 이 PR 의 것일 수 있는가. 글에 브랜치 이름이나 `pr:` 번호가 있거나, 누구의 것인지 올바르게 적은 줄이 없으면 참이다.
 // 검증 지시서의 `branch:` 는 검증하는 쪽의 브랜치라 대상으로 보지 않는다. 종류를 모르면 검증 지시서로 본다
 function mayConcern(text: string, { number, branch }: OwnPr): boolean {
   if (text.includes(branch) || new RegExp(`^pr:.*\\b${number}\\b`, "m").test(text)) return true
   const known = /^kind:[ \t]*["']?(?:work|pr)\b/m.test(text)
-  return !(known ? /^branch:[ \t]*["']?\w/m : /^(?:target|pr):[ \t]*["']?\w/m).test(text)
+  return !(known ? [BRANCH_LINE] : TARGET_LINES).some((line) => line.test(text))
 }
 
 // 클라우드 작업의 지시서가 미리 적은 "필요 없음" 을 그 작업의 PR 에 적는다. gaps 는 이번 틱에 등록할 검증을 다 확인하지 못한 브랜치고,
