@@ -16,6 +16,8 @@
 //   2. 등록된 설정 파일이 대상 파일을 만들 때와 같다
 //   3. 접속한 서버와 사용자가 조사 때와 같다
 //   4. 넘긴 항목이 모두 승인 파일에 있다. GIT 과 ORPHANS 는 server_classify.ts 가 쓴 그대로다
+//   5. 휴지통과 캐시는 설정의 owned_paths 가 지금도 그 자리를 거치지 않는다. 거치는 자리를 다시 구하지 못해도 어긋난 것이다.
+//      백업과 워크트리는 remote_delete.ts 가 항목마다 지우기 직전에 본다
 //
 // 모든 --apply 는 그 서버의 공통 잠금을 잡고 돈다. 정리 두 개가 겹치지 않는다. 설정에 lock 이 있으면 images, backup, worktrees, branches 는
 // 그 잠금도 잡아 배포와 겹치지 않는다. 그 파일이 없으면 만들지 않고 공통 잠금만 잡는다. 잠금을 얻지 못하거나 서버에 flock 이 없으면 지우지 않는다.
@@ -36,8 +38,12 @@ import { join } from "node:path"
 import { parseArgs } from "node:util"
 import { isMain, write } from "./io.ts"
 import { sendScript } from "./remote.ts"
+import { TOOL_CACHES, TRASH, TRASH_PARTS } from "./server_classify.ts"
+import { realPaths, straightOnly } from "./server_survey.ts"
 import { sourcesDigest } from "./server_target.ts"
 import { foreignEngine, isConfigured, parseRef, RECENT_SEC, recentPulls, taggedAt } from "./lib/image_refs.ts"
+import { pathOwner, unsureReason } from "./lib/owned_paths.ts"
+import type { Json } from "./lib/server_config.ts"
 import { probe } from "./lib/server_probe.ts"
 import { type Clearance, digest, hasNode, loadTarget, readClearance, type Target } from "./lib/server_state.ts"
 import { DEPLOY_LOCK_ENV, type Lock, openSession, type Session, SessionError, SSH_FAILED } from "./lib/session.ts"
@@ -106,22 +112,40 @@ async function graceNow(s: Session, clearance: Clearance, target: Target, apply:
   return held ? 0 : RECENT_SEC
 }
 
-// 배포가 그사이 바꿨을 수 있어, 설정이 가리키는 이미지를 지우기 직전에 다시 읽는다. 읽지 못하면 null
-function currentRefs(target: Target): string[] | null {
+// 조사 가운데 한 부분만 지우기 직전에 다시 읽는다. 읽지 못하면 null
+function surveyAgain(target: Target, only: "--only-images" | "--only-owned"): Json | null {
   if (!hasNode(target)) return null
-  const dir = mkdtempSync(join(tmpdir(), "mc-refs-"))
+  const dir = mkdtempSync(join(tmpdir(), "mc-again-"))
   try {
     const config = join(dir, "config.json")
     writeFileSync(config, JSON.stringify(target.config))
-    const done = sendScript({ where: target, inputs: [config], script: "remote_survey.ts", args: ["--config", config, "--only-images"], capture: true })
-    const refs = done.code === 0 ? JSON.parse(done.stdout.toString("utf8")).configured_refs?.refs : null
-    return Array.isArray(refs) ? refs : null
+    const done = sendScript({ where: target, inputs: [config], script: "remote_survey.ts", args: ["--config", config, only], capture: true })
+    return done.code === 0 ? JSON.parse(done.stdout.toString("utf8")) : null
   } catch (error) {
     if (!(error instanceof SyntaxError)) throw error
     return null
   } finally {
     rmSync(dir, { recursive: true, force: true })
   }
+}
+
+// 배포가 그사이 바꿨을 수 있어, 설정이 가리키는 이미지를 다시 읽는다. 읽지 못하면 null
+function currentRefs(target: Target): string[] | null {
+  const refs = surveyAgain(target, "--only-images")?.configured_refs?.refs
+  return Array.isArray(refs) ? refs : null
+}
+
+// 조사 뒤에 링크가 바뀌어 지킬 경로가 지울 자리를 거치게 됐으면 그 이유. 거치는 자리를 다시 구하지 못해도 이유를 돌려준다
+async function ownedNow(s: Session, target: Target, places: string[]): Promise<string | null> {
+  const owned: Json[] = target.config?.owned_paths ?? []
+  if (!owned.length) return null
+  const links = hasNode(target) ? surveyAgain(target, "--only-owned")?.owned_links : await straightOnly(s, target)
+  const reals = await realPaths(s, target)
+  for (const place of places) {
+    const owner = pathOwner(place, owned, target.home, true, reals, links)
+    if (owner !== null) return `${owner} 가 소유한다(owned_paths): ${place}`
+  }
+  return unsureReason(owned, links)
 }
 
 async function images(s: Session, items: string[], apply: boolean, graceSec: number, refs: string[]): Promise<number> {
@@ -312,7 +336,7 @@ function scriptFor(kind: Kind, v: Values, items: string[], files: { config: stri
     return { script: "delete_branches.ts", inputs: [v.survey!], args: [v.survey!, ...(v.only ? ["--only", ...v.only] : []), ...(v.branch ?? []).flatMap((b) => ["--branch", b]), ...apply] }
   if (kind === "sessions") return { script: "delete_sessions.ts", inputs: [v.survey!], args: [v.survey!, "--older-than-days", v["older-than-days"]!, ...apply] }
   const common = ["--clearance", clearance, ...apply]
-  if (kind === "worktrees") return { script: "remote_delete.ts", inputs: [clearance, v.survey!], args: [kind, "--survey", v.survey!, ...common, "--", ...items] }
+  if (kind === "worktrees") return { script: "remote_delete.ts", inputs: [clearance, config, v.survey!], args: [kind, "--config", config, "--survey", v.survey!, ...common, "--", ...items] }
   return { script: "remote_delete.ts", inputs: [clearance, config], args: [kind, "--config", config, ...(v.keep ? ["--keep", v.keep] : []), ...common, "--", ...items] }
 }
 
@@ -388,8 +412,12 @@ export async function main(argv: string[]): Promise<number> {
         const refs = target.config?.configured_images ? currentRefs(target) : []
         return refs === null ? refuse("설정이 가리키는 이미지를 다시 읽지 못했다") : await images(session, items, apply, await graceNow(session, clearance, target, apply), refs)
       }
-      if (kind === "trash") return await trash(session, items, apply, clearance, target)
-      if (kind === "cache") return await cache(session, items, apply)
+      if (kind === "trash" || kind === "cache") {
+        const places = kind === "trash" ? [TRASH, ...TRASH_PARTS] : TOOL_CACHES.filter(([tool]) => items.includes(tool)).map(([, path]) => path)
+        const owned = await ownedNow(session, target, places)
+        if (owned) return refuse(owned)
+        return kind === "trash" ? await trash(session, items, apply, clearance, target) : await cache(session, items, apply)
+      }
     } finally {
       await session.close()
     }

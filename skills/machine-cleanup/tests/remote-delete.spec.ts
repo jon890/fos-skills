@@ -9,6 +9,8 @@ import { memoryGit, Repo, Sandbox, withUnreadable, write } from "./helpers.ts"
 import { applyArgs, DAY, dryArgs, fakeProc, hermesDb, nowSec, okClearance, sampleConfig } from "./server-samples.ts"
 
 const LOCKED = { MACHINE_CLEANUP_LOCK_HELD: "1" }
+// 워크트리 삭제가 받는 설정과 조사 파일
+const from = (box: Sandbox, survey: string, cfg: object = {}): string[] => ["--config", write(join(box.root, "cfg.json"), JSON.stringify(cfg)), "--survey", survey]
 const RULES =
   "## 백업\n\n| 용도 | 무엇 | 누가 | 보관 |\n| --- | --- | --- | --- |\n" +
   "| `ops/` | 운영 작업 | ops.sh | 결과 검토 뒤 명시적 정리로 최신 2개 |\n| `db/` | 덤프 | s | 최신 7개 |\n| `mixed/` | 구성 | d.sh | 명시적 정리로 서비스별 최신 1개 |\n"
@@ -205,7 +207,7 @@ describe("워크트리(REQ9)", () => {
 
   test("안에서 도는 프로세스가 있으면 남긴다", () => {
     const { box, survey, real } = setup(true)
-    const r = box.run("remote_delete", ["worktrees", "--survey", survey, ...applyArgs(box, real)], { env: box.env({ ...LOCKED, HS_ROOT: box.root }) })
+    const r = box.run("remote_delete", ["worktrees", ...from(box, survey), ...applyArgs(box, real)], { env: box.env({ ...LOCKED, HS_ROOT: box.root }) })
     assert.match(r.stdout, /남김 .*: 안에서 도는 프로세스가 있다/)
     assert.ok(existsSync(real))
   })
@@ -232,7 +234,7 @@ describe("워크트리(REQ9)", () => {
       [null, /남김 .*git 이 무시하는 파일을 확인하지 못함/],
     ] as [string[] | null, RegExp][]) {
       const { box, survey, real } = setup(false, ignored)
-      const r = box.run("remote_delete", ["worktrees", "--survey", survey, ...applyArgs(box, real)], { env: box.env({ ...LOCKED, HS_ROOT: box.root }) })
+      const r = box.run("remote_delete", ["worktrees", ...from(box, survey), ...applyArgs(box, real)], { env: box.env({ ...LOCKED, HS_ROOT: box.root }) })
       assert.match(r.stdout, reason)
       assert.ok(existsSync(real))
     }
@@ -241,7 +243,7 @@ describe("워크트리(REQ9)", () => {
   test("안쪽에 다른 git 저장소가 있거나 읽지 못한 폴더가 있으면 경로를 알리고 남긴다", () => {
     const { box, survey, real } = setup(false, ["nested/repo/"])
     const git = write(join(real, "nested/repo/.git/HEAD"), "ref")
-    const run = () => box.run("remote_delete", ["worktrees", "--survey", survey, ...applyArgs(box, real)], { env: box.env({ ...LOCKED, HS_ROOT: box.root }) })
+    const run = () => box.run("remote_delete", ["worktrees", ...from(box, survey), ...applyArgs(box, real)], { env: box.env({ ...LOCKED, HS_ROOT: box.root }) })
     assert.ok(run().stdout.includes(`남김 ${real}: 다른 git 저장소가 들어 있다: ${join(real, "nested/repo/.git")}`))
     assert.ok(existsSync(git))
     const check = box.run("check_worktree", [real])
@@ -252,7 +254,7 @@ describe("워크트리(REQ9)", () => {
     const locked = join(other.real, "locked")
     write(join(locked, "a"), "x")
     withUnreadable(locked, () => {
-      const r = other.box.run("remote_delete", ["worktrees", "--survey", other.survey, ...applyArgs(other.box, other.real)], { env: other.box.env({ ...LOCKED, HS_ROOT: other.box.root }) })
+      const r = other.box.run("remote_delete", ["worktrees", ...from(other.box, other.survey), ...applyArgs(other.box, other.real)], { env: other.box.env({ ...LOCKED, HS_ROOT: other.box.root }) })
       assert.ok(r.stdout.includes(`하위 폴더를 읽지 못함: ${locked}`), r.stdout)
     })
     assert.ok(existsSync(locked))
@@ -264,7 +266,7 @@ describe("워크트리(REQ9)", () => {
     const head = write(join(store, "HEAD"), "ref")
     for (const name of ["objects", "refs"]) mkdirSync(join(store, name))
     const why = `남김 ${real}: 다른 git 저장소가 들어 있다: ${store}\n`
-    const r = box.run("remote_delete", ["worktrees", "--survey", survey, ...applyArgs(box, real)], { env: box.env({ ...LOCKED, HS_ROOT: box.root }) })
+    const r = box.run("remote_delete", ["worktrees", ...from(box, survey), ...applyArgs(box, real)], { env: box.env({ ...LOCKED, HS_ROOT: box.root }) })
     assert.ok(r.stdout.includes(why), r.stdout)
     assert.ok(existsSync(head))
     assert.deepEqual(box.run("check_worktree", [real]), { code: 1, stdout: why, stderr: "" })
@@ -292,14 +294,14 @@ describe("워크트리(REQ9)", () => {
       ".tox/a/config.py",
       "vendor/a/config.yml",
     ])
-    const r = box.run("remote_delete", ["worktrees", "--survey", survey, ...applyArgs(box, real)], { env: box.env({ ...LOCKED, HS_ROOT: box.root }) })
+    const r = box.run("remote_delete", ["worktrees", ...from(box, survey), ...applyArgs(box, real)], { env: box.env({ ...LOCKED, HS_ROOT: box.root }) })
     assert.equal(r.code, 0, r.stderr)
     assert.ok(!existsSync(real))
   })
 
   test("쓰는 프로세스가 없으면 지운다. 승인 파일에 있어도 조사 파일에 없는 경로는 거부한다", () => {
     const { box, survey, real } = setup(false)
-    const r = box.run("remote_delete", ["worktrees", "--survey", survey, ...applyArgs(box, real, join(box.root, "other"))], { env: box.env({ ...LOCKED, HS_ROOT: box.root }) })
+    const r = box.run("remote_delete", ["worktrees", ...from(box, survey), ...applyArgs(box, real, join(box.root, "other"))], { env: box.env({ ...LOCKED, HS_ROOT: box.root }) })
     assert.equal(r.code, 1)
     assert.match(r.stdout, /지움 /)
     assert.match(r.stderr, /거부 .*other: 조사 파일의 제거 후보가 아니다/)
@@ -463,7 +465,7 @@ describe("워크트리 다시 확인(REQ9, 리뷰 P2)", () => {
       return done
     })
     const env = box.env({ ...LOCKED, HS_ROOT: box.root })
-    const r = box.run("remote_delete", ["worktrees", "--survey", survey, ...applyArgs(box, w1, w2)], { env })
+    const r = box.run("remote_delete", ["worktrees", ...from(box, survey), ...applyArgs(box, w1, w2)], { env })
     assert.match(r.stdout, /지움 .*w1/)
     assert.match(r.stdout, /남김 .*w2: 안에서 도는 프로세스가 있다/)
     assert.ok(existsSync(w2))
@@ -472,7 +474,7 @@ describe("워크트리 다시 확인(REQ9, 리뷰 P2)", () => {
   test("/proc 목록을 읽지 못하면 남긴다", () => {
     const { box, survey, w1 } = setup()
     rmSync(join(box.root, "proc"), { recursive: true })
-    const r = box.run("remote_delete", ["worktrees", "--survey", survey, ...applyArgs(box, w1)], { env: box.env({ ...LOCKED, HS_ROOT: box.root }) })
+    const r = box.run("remote_delete", ["worktrees", ...from(box, survey), ...applyArgs(box, w1)], { env: box.env({ ...LOCKED, HS_ROOT: box.root }) })
     assert.match(r.stdout, /남김 .*w1: 사용 여부를 확인하지 못함/)
     assert.ok(existsSync(w1))
   })
@@ -480,10 +482,10 @@ describe("워크트리 다시 확인(REQ9, 리뷰 P2)", () => {
   test("기록만 남은 워크트리는 남은 기록이 모두 승인됐을 때만 prune 한다", () => {
     const { box, repo, survey, gone1, gone2 } = setup()
     const env = box.env({ ...LOCKED, HS_ROOT: box.root })
-    const one = box.run("remote_delete", ["worktrees", "--survey", survey, ...applyArgs(box, gone1)], { env })
+    const one = box.run("remote_delete", ["worktrees", ...from(box, survey), ...applyArgs(box, gone1)], { env })
     assert.match(one.stdout, /건너뜀 .*gone1: prune 하면 승인하지 않은 기록 1개/)
     assert.match(repo.git("worktree", "list", "--porcelain"), /prunable/)
-    const both = box.run("remote_delete", ["worktrees", "--survey", survey, ...applyArgs(box, gone1, gone2)], { env })
+    const both = box.run("remote_delete", ["worktrees", ...from(box, survey), ...applyArgs(box, gone1, gone2)], { env })
     assert.equal(both.code, 0, both.stderr)
     assert.doesNotMatch(repo.git("worktree", "list", "--porcelain"), /prunable/)
   })
@@ -692,7 +694,7 @@ describe("워크트리 확인 순서(리뷰 P2)", () => {
       if (args.includes("status") && !existsSync(join(box.root, "proc/88"))) startProc(box.root, 88, args.includes("-C") ? args[args.indexOf("-C") + 1] : cwd)
       return memoryGit.run(args, { cwd, env })
     })
-    const r = box.run("remote_delete", ["worktrees", "--survey", survey, ...applyArgs(box, w1)], { env: box.env({ ...LOCKED, HS_ROOT: box.root }) })
+    const r = box.run("remote_delete", ["worktrees", ...from(box, survey), ...applyArgs(box, w1)], { env: box.env({ ...LOCKED, HS_ROOT: box.root }) })
     assert.match(r.stdout, /남김 .*w1: 안에서 도는 프로세스가 있다/)
     assert.ok(existsSync(w1))
   })

@@ -4,6 +4,8 @@
 //
 // 사용법(server_survey.ts 가 remote.ts 로 보내 부른다):
 //   remote_survey.ts --config CONFIG [--no-fetch] [--no-check-prs] [--gh-timeout SEC]
+//   remote_survey.ts --config CONFIG --only-images      설정이 가리키는 이미지만. server_delete.ts 가 지우기 직전에 부른다
+//   remote_survey.ts --config CONFIG --only-owned       지킬 경로가 거치는 자리만. server_delete.ts 가 지우기 직전에 부른다
 //
 // CONFIG 는 대상 파일의 설정 JSON 이다. 적지 않은 항목의 절은 내지 않는다. 이 스크립트는 서버 값을 기본값으로 갖지 않는다.
 // 아무것도 지우지 않는다. 바꾸는 것은 `git fetch --prune` 의 원격 ref 뿐이다.
@@ -24,7 +26,7 @@ import { createHash } from "node:crypto"
 import { DatabaseSync } from "node:sqlite"
 import { parseArgs } from "node:util"
 import { isMain, runText, write } from "./io.ts"
-import { pathOwner, plainPath, under } from "./lib/owned_paths.ts"
+import { type OwnedLinks, pathOwner, plainPath, under, unsureReason } from "./lib/owned_paths.ts"
 import { nfc, oddAt } from "./lib/plain_text.ts"
 import { isSystemFolder } from "./lib/server_config.ts"
 import { DEFAULT_GH_TIMEOUT, reportWorktree, surveyRepo } from "./lib/git_survey.ts"
@@ -387,13 +389,15 @@ const real = (path: string): string | null => {
 
 // 커널처럼 앞에서부터 한 마디씩 걸으며 링크를 푼다. 링크 대상의 `..` 은 글자로 지우지 않고 그때까지 푼 자리에서 올라간다.
 // passed 는 걸으며 지난 링크와 `..` 으로 되돌아 나온 폴더다. 그 자리를 지우면 마지막 자리(end)가 밖이어도 경로를 쓸 수 없다.
-// 아직 없는 마디는 적힌 대로 둔다. 리눅스의 한도인 40번 넘게 링크가 이어지면 어디를 거치는지 모르므로 endless 다
-export function walkLinks(path: string): { end: string; passed: string[]; endless: boolean } {
+// 아직 없는 마디는 적힌 대로 둔다. 리눅스의 한도인 40번 넘게 링크가 이어지면 어디를 거치는지 모르므로 endless 다.
+// 권한이 없어 링크인지 보지 못한 마디도 적힌 대로 두고 계속 걷는다. 그 뒤로 어디를 거치는지는 모르므로 denied 다
+export function walkLinks(path: string): { end: string; passed: string[]; endless: boolean; denied: boolean } {
   const parts = (p: string): string[] => p.split("/").filter((part) => part !== "" && part !== ".")
   const rest = parts(path)
   const passed: string[] = []
   let cur = ""
   let links = 0
+  let denied = false
   for (let part = rest.shift(); part !== undefined; part = rest.shift()) {
     if (part === "..") {
       passed.push(cur || "/")
@@ -402,38 +406,45 @@ export function walkLinks(path: string): { end: string; passed: string[]; endles
     }
     const here = `${cur}/${part}`
     const to = linkTarget(here)
-    if (to === null) {
+    if (typeof to !== "string") {
+      if (to === undefined) denied = true
       cur = here
       continue
     }
-    if (++links > 40) return { end: path, passed, endless: true }
+    if (++links > 40) return { end: path, passed, endless: true, denied }
     passed.push(here)
     if (to.startsWith("/")) cur = ""
     rest.unshift(...parts(to))
   }
-  return { end: cur || "/", passed, endless: false }
+  return { end: cur || "/", passed, endless: false, denied }
 }
 
-function linkTarget(path: string): string | null {
+// 링크의 대상. 링크가 아니거나 없는 것이면 null, 확인하지 못했으면 undefined
+function linkTarget(path: string): string | null | undefined {
   try {
     return readlinkSync(path)
-  } catch {
-    return null
+  } catch (error) {
+    return ["EINVAL", "ENOENT", "ENOTDIR"].includes((error as NodeJS.ErrnoException).code ?? "") ? null : undefined
   }
 }
 
-// 통째로 지울 경로를 설정의 owned_paths 가 소유하는지. 소유한 경로가 그 안을 거치기만 해도 소유한 것으로 본다
+// 설정의 owned_paths 마다 거치는 자리. 아직 없는 경로는 있는 데까지 푼 것이다
+export function ownedLinks(cfg: Json): OwnedLinks {
+  const places = (path: string): string[] | null => {
+    const { end, passed, endless, denied } = walkLinks(expandHome(path))
+    return endless || denied ? null : passed.length ? [...passed, end] : []
+  }
+  return Object.fromEntries((cfg.owned_paths ?? []).map((o: Json) => [o.path, places(o.path)]))
+}
+
+// 통째로 지울 경로를 설정의 owned_paths 때문에 남겨야 하는 이유. 지워도 되면 null 이다.
+// 소유한 경로가 그 안을 거치기만 해도, 소유한 경로 가운데 어디를 거치는지 모르는 것이 있어도 남긴다
 export function ownerOnDisk(path: string, cfg: Json): string | null {
   const owned: Json[] = cfg.owned_paths ?? []
-  const walks = new Map(["~", path, ...owned.map((o) => o.path as string)].map((p) => [p, walkLinks(expandHome(p))]))
-  const direct = pathOwner(path, owned, homeDir(), true, Object.fromEntries([...walks].map(([p, w]) => [p, w.end])))
-  if (direct !== null) return direct
-  const dirs = [path, walks.get(path)!.end].map((p) => plainPath(p, homeDir()))
-  const through = owned.find((o) => {
-    const { passed, endless } = walks.get(o.path)!
-    return endless || passed.some((p) => dirs.some((dir) => under(plainPath(p, homeDir()), dir)))
-  })
-  return through?.owner ?? null
+  const reals = Object.fromEntries(["~", path, ...owned.map((o) => o.path as string)].map((p) => [p, walkLinks(expandHome(p)).end]))
+  const links = ownedLinks(cfg)
+  const owner = pathOwner(path, owned, homeDir(), true, reals, links)
+  return owner === null ? unsureReason(owned, links) : `${owner} 가 소유한다`
 }
 
 // 백업 루트 아래에 홈이나 운영 폴더가 있으면 그 이유. 바로 아래 폴더가 정리 후보가 되어 홈이나 checkout 을 지울 수 있다
@@ -494,7 +505,7 @@ function backupsSection(cfg: Json): Json {
     const rule = ruleFor(label, rules)
     return {
       label,
-      owner: ownerOnDisk(dir, cfg),
+      kept: ownerOnDisk(dir, cfg),
       entries,
       size,
       complete,
@@ -583,6 +594,8 @@ function gitSection(cfg: Json, opts: { fetch: boolean; checkPrs: boolean; ghTime
       result.worktrees = result.worktrees.filter(reportWorktree)
       result.branches = result.branches.filter((b: Json) => b.class !== "유지" || b.pr_state === "error")
     }
+    // 링크를 거쳐 적힌 워크트리는 지킬 경로가 거치는 자리와 글자가 다르다
+    if (cfg.owned_paths) result.worktrees = result.worktrees.map((w: Json) => ({ ...w, real: walkLinks(w.path).end }))
     repos.push({ ...entry, ...result, path: r.path, repo: path })
   }
   // 같은 uid 라도 다른 namespace(컨테이너 안)나 dumpable 이 꺼진 프로세스는 cwd 를 읽지 못한다. 이름을 보여 사람이 판단하게 한다
@@ -691,6 +704,7 @@ export function main(argv: string[]): number {
         "no-fetch": { type: "boolean" },
         "no-check-prs": { type: "boolean" },
         "only-images": { type: "boolean" },
+        "only-owned": { type: "boolean" },
         "gh-timeout": { type: "string" },
         json: { type: "boolean" },
       },
@@ -714,7 +728,12 @@ export function main(argv: string[]): number {
     write(1, `${JSON.stringify({ configured_refs: section(() => configuredSection(cfg)) })}\n`)
     return 0
   }
+  if (values["only-owned"]) {
+    write(1, `${JSON.stringify({ owned_links: section(() => ownedLinks(cfg)) })}\n`)
+    return 0
+  }
   const data: Json = { sessions: section(sessionsSection) }
+  if (cfg.owned_paths) data.owned_links = section(() => ownedLinks(cfg))
   if (cfg.configured_images) data.configured_refs = section(() => configuredSection(cfg))
   if (cfg.backup) data.backups = section(() => backupsSection(cfg))
   if (cfg.repos)

@@ -3,16 +3,16 @@
 // server_delete.ts 가 대상과 승인 파일을 확인한 뒤 remote.ts 로 보내 부른다. 직접 부르지 않는다.
 //
 //   remote_delete.ts backup --config CONFIG --clearance CLEAR [--keep N] [--apply] LABEL...
-//   remote_delete.ts worktrees --survey GIT --clearance CLEAR [--apply] PATH...
+//   remote_delete.ts worktrees --config CONFIG --survey GIT --clearance CLEAR [--apply] PATH...
 //   remote_delete.ts hermes --config CONFIG --clearance CLEAR [--apply] PROFILE:SESSION...
 //
 // backup   백업 루트 바로 아래 용도 폴더를 지운다. 이름은 [A-Za-z0-9][A-Za-z0-9._-]* 만 받고 심볼릭 링크는 지우지 않는다.
 //          --keep N 이면 폴더 안에서 수정 시각이 새로운 N 개를 남기고 나머지 항목만 지운다. 지우기 전에 보관 규칙 표를 다시 읽어
 //          자동 정리가 소유한 용도는 거부하고, 「명시적 정리」 용도는 --keep 이 없거나 규칙의 개수보다 적으면 거부한다.
 //          설정에 표를 적었는데 읽지 못하면 --keep 이 있어도 거부한다. 표를 적지 않은 서버는 승인한 폴더를 지운다.
-//          백업 루트 아래에 홈이나 운영 폴더가 있으면 아무것도 지우지 않는다.
+//          백업 루트 아래에 홈이나 운영 폴더가 있으면 아무것도 지우지 않는다. 설정의 owned_paths 가 거치는 용도는 거부한다.
 // worktrees  server_classify.ts --git-out 파일에서 제거 후보인 워크트리만 지운다. 항목마다 지우기 직전에 끝 커밋, 미커밋 변경,
-//          이 사용자 uid 의 프로세스 cwd 를 다시 본다. 읽지 못하거나 확인하지 못한 프로세스가 있으면 지우지 않는다. --force 는 쓰지 않는다.
+//          설정의 owned_paths 가 거치는지, 이 사용자 uid 의 프로세스 cwd 를 다시 본다. 읽지 못하거나 확인하지 못한 프로세스가 있으면 지우지 않는다. --force 는 쓰지 않는다.
 //          git 이 무시하는 파일 가운데 다시 만들 수 없는 설정 파일로 보이는 것(.env 등)이 있거나 그 목록을 읽지 못하면 이름을 알리고 남긴다.
 //          기록만 남은 워크트리는 그 저장소의 남은 기록이 모두 승인 목록에 있을 때만 `git worktree prune` 한다.
 // hermes   고른 세션 트리의 루트를 CONFIG 의 hermes.delete 명령으로 지운다. 루트마다 보내기 직전에 세션 DB 와 assistant 연결 목록을
@@ -95,9 +95,9 @@ function backup(cfg: Json, labels: string[], apply: boolean, keep: number | null
       bad += 1
       continue
     }
-    const owner = ownerOnDisk(dir, cfg)
-    if (owner) {
-      write(2, `거부 ${label}: ${owner} 가 소유한다(owned_paths)\n`)
+    const owned = ownerOnDisk(dir, cfg)
+    if (owned) {
+      write(2, `거부 ${label}: ${owned}(owned_paths)\n`)
       bad += 1
       continue
     }
@@ -200,7 +200,7 @@ function prunablePaths(repo: string): Set<string> | null {
   )
 }
 
-function worktrees(survey: Json[], paths: string[], apply: boolean): number {
+function worktrees(cfg: Json, survey: Json[], paths: string[], apply: boolean): number {
   let bad = 0
   const approved = new Set(paths)
   const pruned = new Set<string>()
@@ -246,6 +246,13 @@ function worktrees(survey: Json[], paths: string[], apply: boolean): number {
     const head = gitRun(path, ["rev-parse", "HEAD"])
     const status = gitRun(path, ["status", "--porcelain"])
     const loss = worktreeLoss(path)
+    // 조사 뒤에 지킬 경로가 이 워크트리를 거치게 됐을 수 있다
+    const owned = ownerOnDisk(path, cfg)
+    if (owned) {
+      write(2, `거부 ${path}: ${owned}(owned_paths)\n`)
+      bad += 1
+      continue
+    }
     // git 조회가 끝난 뒤 프로세스를 본다. 지우기 직전 마지막 확인이 프로세스가 되어 git 조회 중 시작한 작업도 잡는다
     const { cwds, unreadable } = procCwds(process.getuid?.() ?? -1)
     const dirty = status.stdout.split("\n").filter(Boolean).length
@@ -398,7 +405,7 @@ export function main(argv: string[]): number {
     return 2
   }
   if (!["backup", "worktrees", "hermes"].includes(sub ?? "") || positionals.length === 0) {
-    write(2, "usage: remote_delete.ts {backup|worktrees|hermes} --clearance FILE [--config FILE] [--survey FILE] [--keep N] [--apply] ITEM...\n")
+    write(2, "usage: remote_delete.ts {backup|worktrees|hermes} --config FILE --clearance FILE [--survey FILE] [--keep N] [--apply] ITEM...\n")
     return 2
   }
   const read = readClearance(values.clearance)
@@ -429,12 +436,12 @@ export function main(argv: string[]): number {
       return null
     }
   }
-  if (sub === "worktrees") {
-    const survey = readJson(values.survey, "survey")
-    return survey ? worktrees(survey as Json[], positionals, apply) : 2
-  }
   const cfg = readJson(values.config, "config")
   if (!cfg) return 2
+  if (sub === "worktrees") {
+    const survey = readJson(values.survey, "survey")
+    return survey ? worktrees(cfg, survey as Json[], positionals, apply) : 2
+  }
   return sub === "backup" ? backup(cfg, positionals, apply, keep, clearance.backups) : hermes(cfg, positionals, apply)
 }
 
