@@ -5,6 +5,7 @@ import { RUN_TIMEOUT_SEC, resourceOf, run, truthy } from "./shared.ts"
 import type { WorkerRow } from "../../lib/cleanup/ownership.ts"
 import { basename } from "node:path"
 import { closeTerminal as closeOrcaTerminal, orcaBin, withFull } from "../../lib/orca.ts"
+import { fnmatchRegExp } from "../../core/fnmatch.ts"
 import { idleShellVerdict } from "../../lib/cleanup/idle-shells.ts"
 import { isFinished, isLive } from "../../lib/worker/worker-state.ts"
 import { isObject } from "../../core/json.ts"
@@ -75,30 +76,9 @@ export function closeTerminals(handles: string[], apply: boolean, log: Log, what
   }
 }
 
-// Python fnmatch 와 같은 glob 판정. `*` 와 `?` 는 `/` 에도 맞고, 닫는 `]` 가 없는 `[` 는 글자 그대로다.
-function globMatch(name: string, pattern: string): boolean {
-  let re = ""
-  for (let i = 0; i < pattern.length; i++) {
-    const c = pattern[i]
-    if (c === "*") re += ".*"
-    else if (c === "?") re += "."
-    else if (c === "[") {
-      let j = i + 1
-      if (pattern[j] === "!") j++
-      if (pattern[j] === "]") j++
-      while (j < pattern.length && pattern[j] !== "]") j++
-      if (j >= pattern.length) {
-        re += "\\["
-        continue
-      }
-      let body = pattern.slice(i + 1, j).replaceAll("\\", "\\\\")
-      if (body.startsWith("!")) body = `^${body.slice(1)}`
-      else if (body.startsWith("^")) body = `\\${body}`
-      re += `[${body}]`
-      i = j
-    } else re += c.replace(/[.*+?^${}()|[\]\\/]/g, "\\$&")
-  }
-  return new RegExp(`^${re}$`, "s").test(name)
+// --agent-glob 의 판정. 규칙은 core/fnmatch.ts 가 갖는다
+export function globMatch(name: string, pattern: string): boolean {
+  return fnmatchRegExp(pattern).test(name)
 }
 
 // 하위 에이전트 워크트리이고 그 경로를 쓰는 프로세스가 빈 로그인 셸뿐인지.

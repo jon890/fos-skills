@@ -268,6 +268,7 @@ import {
   selectionsOf,
 } from "../lib/spec/spec.ts"
 import { computedDefault, riskyGrokChoice, routingPin, rowWorkers, selectionVerdict } from "../lib/spec/selection.ts"
+import { fnmatchRegExp } from "../core/fnmatch.ts"
 import { MODEL_TABLE } from "../core/model-table.ts"
 import { canonicalEffort, canonicalModel, sameCandidate } from "../core/model-names.ts"
 import { readRoutingSnapshot, snapshotTop } from "../lib/usage/routing-snapshot.ts"
@@ -500,51 +501,13 @@ function field(line: string, name: string): string | null {
   return stripped.slice(name.length + 1)
 }
 
-// Python fnmatch.translate 를 옮겼다. 대소문자를 가리고 `*` 와 `?` 는 `/` 도 받는다.
+// glob 마다 만든 정규식을 기억한다. 바꾸는 규칙은 core/fnmatch.ts 가 갖는다
 const PATTERNS = new Map<string, RegExp>()
-const NEVER = /(?!)/
-
-function translate(pattern: string): RegExp {
-  let out = ""
-  let i = 0
-  while (i < pattern.length) {
-    const c = pattern[i]
-    i += 1
-    if (c === "*") {
-      out += ".*"
-      while (pattern[i] === "*") i += 1
-    } else if (c === "?") {
-      out += "."
-    } else if (c === "[") {
-      let j = i
-      if (pattern[j] === "!") j += 1
-      if (pattern[j] === "]") j += 1
-      while (j < pattern.length && pattern[j] !== "]") j += 1
-      if (j >= pattern.length) {
-        out += "\\["
-      } else {
-        let stuff = pattern.slice(i, j).replaceAll("\\", "\\\\")
-        i = j + 1
-        if (stuff.startsWith("!")) stuff = `^${stuff.slice(1)}`
-        else if (stuff.startsWith("^")) stuff = `\\${stuff}`
-        out += `[${stuff}]`
-      }
-    } else {
-      out += c.replace(/[.*+?^${}()|[\]\\/]/g, "\\$&")
-    }
-  }
-  try {
-    return new RegExp(`^(?:${out})$`, "s")
-  } catch {
-    // `[z-a]` 처럼 범위가 거꾸로 된 패턴이다. Python 은 이것을 아무것과도 맞지 않는 패턴으로 바꾼다
-    return NEVER
-  }
-}
 
 function matchesGlob(name: string, pattern: string): boolean {
   let re = PATTERNS.get(pattern)
   if (!re) {
-    re = translate(pattern)
+    re = fnmatchRegExp(pattern)
     PATTERNS.set(pattern, re)
   }
   return re.test(name)

@@ -65,20 +65,10 @@ describe("isDoc", () => {
     }
   })
 
-  test("물음표와 대괄호는 fnmatch 처럼 한 글자에 맞는다", async () => {
-    for (const [glob, doc, code] of [
-      ["v?.txt", "v1.txt", "v12.txt"],
-      ["[ab].txt", "a.txt", "c.txt"],
-      ["[!ab].txt", "c.txt", "a.txt"],
-      // ^ 는 부정이 아니라 고를 글자다
-      ["[^a].txt", "^.txt", "b.txt"],
-      ["[\\d].txt", "d.txt", "1.txt"],
-      // 닫히지 않은 [ 는 글자 그대로다
-      ["a[b.txt", "a[b.txt", "ab.txt"],
-    ]) {
-      assert.equal(isDoc(doc, [glob]), true, `${glob} ${doc}`)
-      assert.equal(isDoc(code, [glob]), false, `${glob} ${code}`)
-    }
+  // 대괄호의 자세한 규칙은 core/fnmatch.spec.ts 가 본다
+  test("대괄호는 Python fnmatch 의 규칙으로 읽어 코드 파일을 문서로 보지 않는다", async () => {
+    assert.equal(isDoc("b.txt", ["[!]a].txt"]), true)
+    assert.equal(isDoc("xa].txt", ["[!]a].txt"]), false)
   })
 
   test("줄바꿈이 든 경로도 별표에 맞는다", async () => {

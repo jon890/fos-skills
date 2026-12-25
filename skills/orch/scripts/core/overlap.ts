@@ -3,8 +3,9 @@
 // overlap_units.ts 머리 주석이 소유한다.
 //
 // 공용 경로 정규식은 Python re 의 글자로 받는다(lib/py.ts 의 pyRegExp). 옛 overlap_units.py 를 부르던 설정이 그대로 통하게 하려는 것이다.
-// 문서 glob 은 Python fnmatch.fnmatchcase 와 같다. `*` 가 `/` 도 넘고 대소문자를 가린다.
+// 문서 glob 은 Python fnmatch.fnmatchcase 와 같다(core/fnmatch.ts). `*` 가 `/` 도 넘고 대소문자를 가린다.
 
+import { fnmatchRegExp } from "./fnmatch.ts"
 import { pyRegExp } from "./regexp.ts"
 
 // 이유에 이름을 적는 개수. 넘으면 「외 N」 으로 줄인다
@@ -50,34 +51,8 @@ export function groupMap(groups: readonly (readonly string[])[]): Map<string, st
   return mapping
 }
 
-// Python fnmatch.translate 의 규칙으로 glob 을 정규식으로 바꾼다. 닫히지 않은 `[` 는 글자 그대로다.
-function globRegExp(pattern: string): RegExp {
-  let out = ""
-  for (let i = 0; i < pattern.length; i++) {
-    const ch = pattern[i]
-    if (ch === "*") out += ".*"
-    else if (ch === "?") out += "."
-    else if (ch === "[") {
-      let j = i + 1
-      if (pattern[j] === "!") j++
-      if (pattern[j] === "]") j++
-      while (j < pattern.length && pattern[j] !== "]") j++
-      if (j >= pattern.length) {
-        out += "\\["
-        continue
-      }
-      let stuff = pattern.slice(i + 1, j).replaceAll("\\", "\\\\")
-      if (stuff.startsWith("!")) stuff = `^${stuff.slice(1)}`
-      else if (stuff.startsWith("^") || stuff.startsWith("[")) stuff = `\\${stuff}`
-      out += `[${stuff}]`
-      i = j
-    } else out += ch.replace(/[.*+?^${}()|[\]\\/-]/g, "\\$&")
-  }
-  return new RegExp(`^${out}$`, "s")
-}
-
 export function isDoc(path: string, docsGlobs: readonly string[]): boolean {
-  return docsGlobs.some((pattern) => globRegExp(pattern).test(path))
+  return docsGlobs.some((pattern) => fnmatchRegExp(pattern).test(path))
 }
 
 // 쉼표로 나눈 목록. 빈 조각은 버린다. --docs-glob 과 --unit-group 의 값을 읽는다.
