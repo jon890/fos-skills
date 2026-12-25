@@ -463,7 +463,11 @@ worker 띄우기와 검사 대기열은 맥과 같은 메모리 기준을 쓴다
 - 장비 전체: `/proc/meminfo` 의 `MemAvailable / MemTotal`
 - 자기 cgroup 부터 루트까지 `memory.max` 가 숫자인 그룹마다: `(max - 쓴 양) / max`
 
-쓴 양은 `memory.current` 에서 비울 수 있는 파일 캐시(`inactive_file`)를 뺀 값이다. 캐시를 쓴 양으로 세면 빌드 한 번 뒤 여유가 늘 모자라게 보인다. 부모 그룹까지 보는 것은 다른 프로세스와 함께 쓰는 부모의 여유가 더 작을 수 있어서다.
+쓴 양은 `memory.current` 에서 커널이 되돌려 받을 수 있는 것(`memory.stat` 의 `inactive_file`, `active_file`, `slab_reclaimable`)을 뺀 값이다. 장비 쪽 `MemAvailable` 도 이 셋을 조금 덜어 여유로 센다. 캐시를 쓴 양으로 세면 빌드 한 번 뒤 여유가 늘 모자라게 보인다.
+
+`file` 칸은 빼지 않는다. 스왑 없이는 비우지 못하는 tmpfs 와 shmem 이 들어 있다. 이 둘은 `active_file` 과 `inactive_file` 에는 들지 않는다. 칸이 없는 옛 커널에서는 있는 칸만 뺀다.
+
+여유가 cgroup 한도에서 나왔으면 기다리는 이유에 `메모리 free 16%(이 계정의 한도 10.0GB 기준)` 처럼 그 한도를 붙인다. 부모 그룹까지 보는 것은 다른 프로세스와 함께 쓰는 부모의 여유가 더 작을 수 있어서다.
 
 CPU 여유는 장비 전체로 잰다. 띄우기는 머신 설정에 `capacity.launch_cpu` 를 적었을 때만 CPU 도 본다. 검사의 실행 등급은 macOS 의 `taskpolicy` 대신 `nice -n 10` 이다.
 

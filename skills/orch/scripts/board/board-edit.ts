@@ -12,7 +12,7 @@
 // --reason 은 상태를 done 으로 바꿀 때만 쓴다. 끝나지 않은 wait 단계가 있으면 이유 없이 거절하고, 이유를 주면 done-reason 칸에 남긴다.
 // 짧은 출력: BOARD-SET, BOARD-STEP, BOARD-STEP-ADD 한 줄. show 는 BOARD 머리와 미완료 단계.
 // clear-done 은 고친 항목마다 BOARD-CLEAR <항목> <지운 수> 0/<남은 수>, 없으면 BOARD-NONE. 건너뛴 이유는 stderr 다.
-// undo 는 마지막 자동 반영(board.ts 의 「자동 반영 기록」)을 되돌리고 BOARD-UNDO <항목> <종류> PR #<N> 을, 거절하면 BOARD-UNDO-REFUSED <항목>: <이유> 와 종료 코드 1 을 낸다.
+// undo 는 마지막 자동 반영(board.ts 의 「자동 반영 기록」)을 되돌리고 BOARD-UNDO <항목> <종류> PR #<N> 을(지금 값으로 둔 칸이 있으면 줄 끝에 괄호로 적는다), 거절하면 BOARD-UNDO-REFUSED <항목>: <이유> 와 종료 코드 1 을 낸다.
 // check 는 배포 뒤 확인(board.ts 의 「배포 뒤 확인」)을 단계에 붙이고(--command 를 board.ts 의 --run 으로 넘긴다. --run 은 orch 의 Run 문맥 이름이라 쓰지 않는다) BOARD-CHECK <항목> <번호> PR #<N> 을, --clear 로 떼면 BOARD-CHECK-CLEAR <항목> <번호> 를 낸다.
 //   붙이기 전에 설정 worker.readonly_tools 로 core/step-check.ts 의 checkCommand 를 불러, 루프가 돌리지 않을 명령이면 CHECK-WARN <항목> <번호>: <이유> 를 stderr 에 내고 저장은 한다.
 //   show 와 list --full 은 확인이 붙은 단계 줄 끝에 `  [확인: <명령> → <기대 출력>]` 을 붙인다.
@@ -580,8 +580,8 @@ export async function main(argv: string[]): Promise<number> {
       console.log(withNext(`BOARD-UNDO-REFUSED ${id}: ${result.stderr.trim().split("\n").at(-1) ?? ""}`, UNDO_NEXT))
       return 1
     }
-    const { undone } = JSON.parse(result.stdout) as { undone: { id: string; kind: string; pr: string } }
-    console.log(`BOARD-UNDO ${undone.id} ${undone.kind} PR #${undone.pr}`)
+    const { undone } = JSON.parse(result.stdout) as { undone: { id: string; kind: string; pr: string; kept?: string[] } }
+    console.log(`BOARD-UNDO ${undone.id} ${undone.kind} PR #${undone.pr}${undone.kept?.length ? ` (지금 값으로 둔 칸: ${undone.kept.join(", ")})` : ""}`)
     return 0
   }
   process.stderr.write(verb === "set" ? dropFlagAdvice(result.stderr) : result.stderr)

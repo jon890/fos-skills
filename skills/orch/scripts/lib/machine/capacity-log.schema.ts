@@ -4,7 +4,7 @@ import type { Observed } from "./capacity-last.schema.ts"
 
 export const STORED = {
   path: "~/.cache/orch/capacity/log.jsonl",
-  summary: "맥 상태를 판단할 때마다 CPU 여유, 메모리 free, 1분 load, 상태를 한 줄씩 남긴 기록이다.",
+  summary: "맥 상태를 판단할 때마다 CPU 여유, 메모리 free 와 그 값이 나온 계정 한도, 1분 load, 상태를 한 줄씩 남긴 기록이다.",
   cleanup: "한 시간에 한 번 하루가 지난 줄과 깨진 줄을 지운다.",
 }
 
