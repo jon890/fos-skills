@@ -70,7 +70,11 @@ const STRUCTURAL_CHECKS = [
   // 저장소의 모든 글 파일을 읽는 검사. 어느 파일이 바뀌어도 깨질 수 있다.
   // 실행 정책은 확장자 없는 실행 파일의 첫 줄, 문서에 적은 옛 호출, 스킬 밖 TypeScript 의 import 까지 본다.
   { path: /./, tests: ["scripts/repo-checks/public-names.spec.ts", "scripts/repo-checks/runtime-policy.spec.ts"] },
-  { path: { test: (file: string) => TEST_FILE.test(file) || TEST_HELPER_FILE.test(file) }, tests: ["scripts/test-runner/check-no-process-tests.spec.ts"] },
+  // 테스트와 도우미가 프로세스를 띄우는지 허용 목록과 대조하는 검사. 허용 목록을 읽는 코드와 목록이 바뀌어도 깨질 수 있다.
+  {
+    path: { test: (file: string) => TEST_FILE.test(file) || TEST_HELPER_FILE.test(file) || file.startsWith("scripts/test-runner/no-process-allowlist") },
+    tests: ["scripts/test-runner/check-no-process-tests.spec.ts"],
+  },
   // 직접 실행 판정과 STORED 의 쓰임을 코드 전체에서 찾는 검사.
   {
     path: /^(?:skills|export-only-skills|extensions|modules|scripts|githooks|\.claude)\/.+\.(?:ts|js|mjs)$/,

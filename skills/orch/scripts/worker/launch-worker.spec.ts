@@ -767,6 +767,9 @@ describe("시작 전 모델 한도", () => {
       assert.match(started(), /--agent grok --model grok-4\.7 --effort high/)
       assert.equal(override(r)?.agent, "grok")
       assert.match(override(r)?.reason ?? "", /^한도: /)
+      // 처음 고른 Claude 가 아니라 실제로 띄운 조합을 적는다
+      assert.match(r.stderr, /^경고: Codex 계정 홈의 hook 이 신뢰를 기다려\(x@market 1개\(untrusted\)\) 같은 등급 grok grok-4\.7 로 바꿨다\. .* codex 를 한 번 열어/m)
+      assert.doesNotMatch(r.stderr, /claude .*로 바꿨다/)
     })
   }
 
@@ -798,6 +801,9 @@ describe("시작 전 모델 한도", () => {
     assert.equal(r.code, 1, both(r))
     assert.match(r.stdout, /^USAGE-LIMIT 한도: fable /m)
     assert.equal(started(), "")
+    // 띄우지 않았으니 바꿨다고 하지 않고, 신뢰를 고르는 방법은 그대로 알린다
+    assert.doesNotMatch(r.stderr, /로 바꿨다/)
+    assert.match(r.stderr, /^경고: Codex 계정 홈의 hook 이 신뢰를 기다려.* codex 를 한 번 열어/m)
   })
 
   test("보안 리뷰는 Claude 가 모두 소진되고 Codex 가 hook 승인을 기다려도 Grok 으로 바꾸지 않는다", async () => {

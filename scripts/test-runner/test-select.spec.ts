@@ -428,6 +428,14 @@ describe("폴더를 훑는 검사 선택", () => {
     assert.deepEqual(selection.directTests, [noProcess])
   })
 
+  for (const file of ["no-process-allowlist.txt", "no-process-allowlist.ts"].map((name) => `scripts/test-runner/${name}`)) {
+    test(`프로세스 금지 검사가 읽는 허용 목록을 바꾸면 그 검사를 직접 검사로 고른다: ${file}`, () => {
+      const tests = [noProcess]
+      const selection = select({ changes: { changed: [file], deleted: [] }, known: [file, ...tests], tests, read: () => "" })
+      assert.deepEqual(selection.directTests, [noProcess])
+    })
+  }
+
   const runtime = "scripts/repo-checks/runtime-policy.spec.ts"
   const core = "skills/orch/tests/structure/core-boundary.spec.ts"
   const steps = "skills/orch/tests/structure/loop-steps.spec.ts"

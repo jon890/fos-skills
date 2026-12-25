@@ -8,6 +8,7 @@
 //     셸이 펼치는 자리의 `${(플래그)` 만 본다(shell-text.ts 의 liveExpansions). 큰따옴표, `$( )`, 구분자를 인용하지 않은 heredoc 본문 안도 본다.
 //     작은따옴표 안의 글, 주석, 구분자를 인용한 heredoc 본문은 보지 않는다.
 //     걸리는 확장이 있을 때만 이 터미널이 누구인지 아래 순서로 본다. 모두 합쳐 LOOKUP_MS 안에 확인하지 못하면 통과시킨다(fail-open).
+//     부른 프로그램은 시간 안에 끝나지 않으면 KILL 로 끊는다. TERM 으로 끊으면 그것을 무시하는 프로그램이 끝날 때까지 훅이 기다린다.
 //       1. 이 저장소 루프의 등록(coordinator_terminal)이 이 터미널이면, orca 의 run-list 도 그 Run 의 코디네이터를 이 터미널로 답하는가.
 //          등록만으로는 막지 않는다. run-use 로 메인을 옮겨도 등록은 `orch loop start` 때까지 옛 터미널이라, 옛 터미널의 일반 세션을 막게 된다
 //       2. orca 가 아는 살아 있는 worker 인가
@@ -23,7 +24,7 @@
 import type { RunEntry } from "../scripts/core/loop-runs.schema.ts"
 import { registeredRuns } from "../scripts/lib/coordinator/loop.ts"
 import { runCoordinators } from "../scripts/lib/coordinator/main-coordinator.ts"
-import { withRunDeadline } from "../scripts/lib/proc.ts"
+import { currentRunner, withRun, withRunDeadline } from "../scripts/lib/proc.ts"
 import { limitStateWait } from "../scripts/lib/state-layout.ts"
 import { activeWorkers } from "../scripts/lib/worker/worker-terminal.ts"
 import { directRun, hookInvocation, liveExpansions } from "./shell-text.ts"
@@ -31,6 +32,8 @@ import { directRun, hookInvocation, liveExpansions } from "./shell-text.ts"
 // 상한이 없으면 닫히지 않은 `${(` 가 많을 때 시간이 길이의 제곱으로 는다
 const FLAGGED = /^\$\{\([^)\n]{1,200}\)/
 const LOOKUP_MS = 7_000
+// worker 조회의 한도보다 이만큼 먼저 KILL 을 보낸다. 조회가 한도에 먼저 돌아오면 훅이 바로 끝나 그 프로그램이 남는다
+const KILL_LEAD_MS = 100
 
 const reasonOf = (found: string) =>
   `orch: \`${found}…}\` 같은 zsh 괄호 플래그 확장은 Claude Code 가 해석하지 못해 권한 화면을 띄운다. worker 와 메인 코디네이터는 누가 답할 때까지 멈추고, 하위 에이전트가 써도 같다. ` +
@@ -46,19 +49,23 @@ function flaggedExpansion(command: string): string | null {
 
 async function isWorkerTerminal(handle: string, deadline: number): Promise<boolean> {
   try {
-    const workers = await activeWorkers([handle], { deadline })
+    const left = deadline - Date.now() - KILL_LEAD_MS
+    if (left <= 0) return false
+    const workers = await withRunDeadline(performance.now() + left, () => activeWorkers([handle], { deadline }))
     return workers.ok && workers.found.has(handle)
   } catch {
     return false
   }
 }
 
-// 남은 시간 안에서만 읽는다. 읽지 못하거나 시간을 넘기면 null 이다
+// 남은 시간 안에서만 읽는다. 읽지 못하거나 시간을 넘기면 null 이다.
+// 공유 한도보다 짧은 제한을 스스로 준 호출(터미널 목록, ps)은 run 이 TERM 으로 끊으므로 여기서 모두 KILL 로 바꾼다
 function within<T>(deadline: number, read: () => T): T | null {
   const left = deadline - Date.now()
   if (left <= 0) return null
   try {
-    return withRunDeadline(performance.now() + left, read)
+    const runner = currentRunner()
+    return withRunDeadline(performance.now() + left, () => withRun((argv, opts) => runner(argv, { ...opts, killSignal: "SIGKILL" }), read))
   } catch {
     return null
   }
@@ -66,7 +73,7 @@ function within<T>(deadline: number, read: () => T): T | null {
 
 function isCoordinatorOf(entries: RunEntry[], handle: string, deadline: number): boolean {
   // --from 이 없으면 거절된 조회가 run-use 로 Run 을 옮길 수 있다(lib/orca.ts)
-  const coordinators = within(deadline, () => runCoordinators(deadline - Date.now(), handle))
+  const coordinators = within(deadline, () => runCoordinators(undefined, handle))
   return coordinators instanceof Map && entries.some((entry) => coordinators.get(entry.run) === handle)
 }
 
