@@ -26,6 +26,7 @@ import { main as gitAfterCd } from "./block-git-after-cd.ts"
 import { main as killByName } from "./block-kill-by-name.ts"
 import { main as reviewCapComment } from "./block-review-cap-comment.ts"
 import { main as sharedPrBody } from "./block-shared-pr-body.ts"
+import { main as toolResults } from "./block-tool-results.ts"
 import { main as unqueuedHeavy } from "./block-unqueued-heavy.ts"
 import { main as workerDone } from "./block-worker-done.ts"
 import { main as workerTerminalSend } from "./block-worker-terminal-send.ts"
@@ -57,6 +58,7 @@ const MAINS: Record<string, (readInput: () => string) => number | Promise<number
   "block-unqueued-heavy.ts": unqueuedHeavy,
   "block-kill-by-name.ts": killByName,
   "block-zsh-flags.ts": zshFlags,
+  "block-tool-results.ts": toolResults,
 }
 
 // 규칙마다 걸리는 명령과, 비슷하지만 걸리지 않는 명령
@@ -140,6 +142,10 @@ const CASES: Record<string, { deny: string[]; pass: string[] }> = {
   "block-zsh-flags.ts": {
     deny: ['for f in ${(f)"$(git ls-files)"}; do echo "$f"; done', 'echo "${(j:,:)names}"'],
     pass: ["echo '${(f)x}'", 'x=(a b); echo "${x[@]}" $((1 + 2))'],
+  },
+  "block-tool-results.ts": {
+    deny: ['D="$HOME/.claude/projects/-repo/session/tool-results"; sed -n 1,40p "$D/abc.txt"', "grep -n x ~/.claude/projects/-repo/session/tool-results/abc.txt"],
+    pass: ["cat .claude/projects/-repo/session/tool-results/abc.txt", "echo ~/.claude/projects/-repo/session/tool-results/abc.txt"],
   },
 }
 

@@ -1,7 +1,7 @@
 // worker 와 메인 코디네이터 터미널의 zsh 괄호 플래그 확장만 막고, 셸이 펼치지 않는 글과 orch 를 쓰지 않는 세션은 통과시키는지 본다.
 // 가짜 orca 는 이 프로세스에서 평가한다. 프로세스를 띄우지 않는다.
 import assert from "node:assert/strict"
-import { mkdirSync, mkdtempSync, rmSync } from "node:fs"
+import { mkdirSync, mkdtempSync, realpathSync, rmSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { after, before, describe, mock, test } from "node:test"
@@ -18,7 +18,8 @@ let root: string
 let orca: FakeBin
 let broken: FakeBin
 before(() => {
-  root = mkdtempSync(join(tmpdir(), "zsh-flags-"))
+  // macOS 의 임시 폴더는 심볼릭 링크다. 풀지 않으면 orca 가 답한 터미널의 폴더가 작업 폴더와 달라 보인다
+  root = realpathSync(mkdtempSync(join(tmpdir(), "zsh-flags-")))
   const listed = { ok: true, result: { workers: [{ agentTerminalHandle: WORKER, dispatchId: "ctx_test", runId: "run" }], page: {}, scope: { source: "all" } } }
   orca = fakeBin(root, "fake-orca", [{ args: ["worker-list"], stdout: JSON.stringify(listed) }])
   broken = fakeBin(root, "broken-orca", [{ args: ["worker-list"], stdout: "", code: 1 }])
