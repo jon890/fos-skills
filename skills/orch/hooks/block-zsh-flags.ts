@@ -8,9 +8,10 @@
 //     셸이 펼치는 자리의 `${(플래그)` 만 본다(shell-text.ts 의 liveExpansions). 큰따옴표, `$( )`, 구분자를 인용하지 않은 heredoc 본문 안도 본다.
 //     작은따옴표 안의 글, 주석, 구분자를 인용한 heredoc 본문은 보지 않는다.
 //     걸리는 확장이 있을 때만 이 터미널이 누구인지 아래 순서로 본다. 모두 합쳐 LOOKUP_MS 안에 확인하지 못하면 통과시킨다(fail-open).
-//       1. 이 저장소 루프에 등록된 Run 의 coordinator_terminal 인가(파일만 읽는다)
+//       1. 이 저장소 루프의 등록(coordinator_terminal)이 이 터미널이면, orca 의 run-list 도 그 Run 의 코디네이터를 이 터미널로 답하는가.
+//          등록만으로는 막지 않는다. run-use 로 메인을 옮겨도 등록은 `orch loop start` 때까지 옛 터미널이라, 옛 터미널의 일반 세션을 막게 된다
 //       2. orca 가 아는 살아 있는 worker 인가
-//       3. 등록된 Run 이 있으면, orca 의 run-list 가 그 Run 의 코디네이터로 적은 터미널인가(run-use 로 옮긴 뒤 등록이 옛 터미널일 때)
+//       3. 등록이 다른 터미널이면, run-list 가 등록된 Run 의 코디네이터를 이 터미널로 답하는가
 //     저장소는 세션을 띄운 폴더(CLAUDE_PROJECT_DIR)와 명령의 작업 폴더에서 찾는다. 루프에 등록되지 않은 Run 은 메인으로 보지 않는다(core/main-coordinator.ts 의 judgeMain 과 같다).
 //
 // 판정하지 못하는 것: 산술식 `$(( ))` 안의 확장, Orca 터미널이 아닌 클라우드 세션의 worker.
@@ -75,9 +76,11 @@ async function isUnattended(cwd: string): Promise<boolean> {
   const deadline = Date.now() + LOOKUP_MS
   const places = new Set([process.env.CLAUDE_PROJECT_DIR || cwd, cwd])
   const entries = [...places].flatMap((place) => within(deadline, () => registeredRuns(place)) ?? [])
-  if (entries.some((entry) => entry.coordinator_terminal === handle)) return true
+  // 등록이 맞으면 메인일 가능성이 커서 worker 보다 먼저 묻는다. run-list 는 한 번만 읽는다
+  const listed = entries.some((entry) => entry.coordinator_terminal === handle)
+  if (listed && isCoordinatorOf(entries, handle, deadline)) return true
   if (await isWorkerTerminal(handle, deadline)) return true
-  return entries.length > 0 && isCoordinatorOf(entries, handle, deadline)
+  return !listed && entries.length > 0 && isCoordinatorOf(entries, handle, deadline)
 }
 
 // 훅 입력을 읽어 막을 때만 거절 JSON 을 낸다. 늘 0 이다. 테스트는 readInput 으로 입력을 넘겨 이 프로세스에서 부른다

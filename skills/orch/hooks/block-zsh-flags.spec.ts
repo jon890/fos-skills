@@ -145,8 +145,8 @@ describe("메인 코디네이터 터미널의 zsh 괄호 플래그 확장", () =
       const { code, stderr } = await inProcess(() => (registerRun(repo, "run_main", null, false, registered), 0), { cwd: repo, env, runner })
       assert.equal(code, 0, stderr)
     }
-    const deny = async (cwd = repo, extra: Record<string, string> = {}) => {
-      const input = JSON.stringify({ tool_name: "Bash", tool_input: { command: FLAGGED }, cwd })
+    const deny = async (cwd = repo, extra: Record<string, string> = {}, command = FLAGGED) => {
+      const input = JSON.stringify({ tool_name: "Bash", tool_input: { command }, cwd })
       const { code, stdout } = await inProcess(() => main(() => input), { cwd, env: { ...env, ...extra }, runner })
       assert.equal(code, 0)
       return stdout === "" ? "" : String(JSON.parse(stdout).hookSpecificOutput.permissionDecisionReason)
@@ -154,12 +154,12 @@ describe("메인 코디네이터 터미널의 zsh 괄호 플래그 확장", () =
     return { repo, bin, deny }
   }
 
-  test("등록에 적힌 코디네이터 터미널이면 orca 를 부르지 않고 막는다", async () => {
+  test("등록과 orca 가 모두 이 터미널을 코디네이터라고 하면 worker 를 묻지 않고 막는다", async () => {
     const { bin, deny } = await scene(MAIN)
     const reason = await deny()
     assert.match(reason, /메인 코디네이터/)
     assert.match(reason, /while IFS= read -r/)
-    assert.equal(bin.calls().length, 0)
+    assert.ok(!bin.calls().some((call) => call.argv.includes("worker-list")))
   })
 
   test("등록이 옛 터미널이어도 orca 가 그 Run 의 코디네이터라고 하면 막는다", async () => {
@@ -191,11 +191,35 @@ describe("메인 코디네이터 터미널의 zsh 괄호 플래그 확장", () =
     assert.equal(await deny(), "")
   })
 
-  test("코디네이터를 확인하지 못하면 통과시킨다", async () => {
-    const { deny } = await scene("term_old", [
-      { args: ["worker-list"], stdout: "", code: 1 },
-      { args: ["run-list"], stdout: "", code: 1 },
-    ])
+  test("등록은 이 터미널이어도 orca 가 다른 터미널을 코디네이터라고 하면 통과시킨다", async () => {
+    const { repo, deny } = await scene(MAIN, listOf(["run_main", "term_new"]))
     assert.equal(await deny(), "")
+    const other = join(root, "other-session")
+    mkdirSync(other, { recursive: true })
+    assert.equal(await deny(repo, { CLAUDE_PROJECT_DIR: other }), "")
+  })
+
+  test("등록은 이 터미널이어도 orca 에 그 Run 이 없으면 통과시킨다", async () => {
+    const { repo, deny } = await scene(MAIN, listOf())
+    assert.equal(await deny(), "")
+    const other = join(root, "other-session")
+    mkdirSync(other, { recursive: true })
+    assert.equal(await deny(repo, { CLAUDE_PROJECT_DIR: other }), "")
+  })
+
+  for (const registered of [MAIN, "term_old"]) {
+    test(`코디네이터를 확인하지 못하면 통과시킨다: 등록 ${registered}`, async () => {
+      const { deny } = await scene(registered, [
+        { args: ["worker-list"], stdout: "", code: 1 },
+        { args: ["run-list"], stdout: "", code: 1 },
+      ])
+      assert.equal(await deny(), "")
+    })
+  }
+
+  test("메인 터미널이어도 걸리는 확장이 없으면 orca 를 부르지 않는다", async () => {
+    const { bin, deny } = await scene(MAIN)
+    assert.equal(await deny(undefined, {}, "git status && echo '${(f)x}'"), "")
+    assert.equal(bin.calls().length, 0)
   })
 })
