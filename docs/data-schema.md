@@ -198,7 +198,7 @@
 | `~/.cache/orch/capacity/last.json` | 3초 안에 다시 부른 쪽이 재지 않고 쓰는 직전 맥 상태 판단이다. | [`capacity-last.schema.ts`](../skills/orch/scripts/lib/machine/capacity-last.schema.ts) |
 | `~/.cache/orch/capacity/lock` | 맥 상태 판단의 파일을 한 프로세스만 고치게 하는 잠금이다. | [`capacity-lock.schema.ts`](../skills/orch/scripts/lib/machine/capacity-lock.schema.ts) |
 | `~/.cache/orch/capacity/log-pruned` | 맥 상태 판단 기록 `log.jsonl` 을 마지막으로 정리한 시각이다. | [`capacity-log-pruned.schema.ts`](../skills/orch/scripts/lib/machine/capacity-log-pruned.schema.ts) |
-| `~/.cache/orch/capacity/log.jsonl` | 맥 상태를 판단할 때마다 CPU 여유, 메모리 free, 1분 load, 상태를 한 줄씩 남긴 기록이다. | [`capacity-log.schema.ts`](../skills/orch/scripts/lib/machine/capacity-log.schema.ts) |
+| `~/.cache/orch/capacity/log.jsonl` | 맥 상태를 판단할 때마다 CPU 여유, 메모리 free 와 그 값이 나온 계정 한도, 1분 load, 상태를 한 줄씩 남긴 기록이다. | [`capacity-log.schema.ts`](../skills/orch/scripts/lib/machine/capacity-log.schema.ts) |
 | `~/.cache/orch/capacity/samples.json` | 맥 상태를 판단할 때 CPU 여유를 세는 최근 3분의 CPU 누적 시간 표본이다. | [`capacity-samples.schema.ts`](../skills/orch/scripts/lib/machine/capacity-samples.schema.ts) |
 | `~/.cache/orch/capacity/state.json` | 이 맥이 새 검사를 받을 수 있는지(열림과 닫힘) 마지막으로 판단한 상태다. | [`capacity-state.schema.ts`](../skills/orch/scripts/lib/machine/capacity-state.schema.ts) |
 | `~/.cache/orch/cloud/active/<해시>.json` | 동시 수에 셀 클라우드 작업이 있는 orch 루트 하나를 적어, 이 맥의 모든 저장소가 그 수를 함께 센다. | [`cloud-active.schema.ts`](../skills/orch/scripts/lib/cloud/cloud-active.schema.ts) |

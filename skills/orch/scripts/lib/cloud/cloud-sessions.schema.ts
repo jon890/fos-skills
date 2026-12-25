@@ -241,7 +241,10 @@ function valid(row: unknown): row is CloudRecord {
 }
 
 // 배열이 아니거나 형식이 틀린 기록이 하나라도 있으면 null 이다. 맞는 것만 골라 읽으면 빠진 작업을 다시 시작한다.
-// 읽은 값을 그대로 돌려주므로 모르는 칸도 든다. actual, ci, notified 의 안쪽 칸, row 의 id 말고 다른 칸, 지시의 outcome 과 kind 의 값은 확인하지 않는다
+// 읽은 값을 그대로 돌려주므로 모르는 칸도 든다. 아는 칸 가운데 확인하지 않는 것은 아래와 같다.
+// - actual, ci, notified 의 안쪽 칸과 row 의 id 말고 다른 칸
+// - problems 의 reported 와 told, problems 와 passes 의 종류 이름
+// - order 의 kind 와, order 와 problems 의 outcome 이 정한 값인지. 글인지만 본다
 export function parseCloudRecords(value: unknown): CloudRecord[] | null {
   return Array.isArray(value) && value.every(valid) ? value : null
 }
