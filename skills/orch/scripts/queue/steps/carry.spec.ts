@@ -110,6 +110,8 @@ function world(t: TestContext, queue: Json = ON) {
     },
     // 마지막 판정이 시작된 뒤 처음 도는 git 앞에서 한 번 부른다
     beforeMerge: null as (() => void) | null,
+    // 체크를 after 번째 읽을 때 PR 1 에 덮을 칸
+    transition: undefined as { after: number; pr: Json } | undefined,
     change(over: Json): void {
       const now = state()
       Object.assign(now["1"], over)
@@ -128,10 +130,10 @@ function world(t: TestContext, queue: Json = ON) {
     },
     merged: () => state()["1"].state === "MERGED",
     merges: () => recordEvents(join(repo, ".orch"), "feat").flatMap((event) => (event.type === "merge" ? [event] : [])),
-    // 합친 뒤 처음 HEAD 를 읽는 조회를 GitHub API 한도로 한 번 거절한다
-    limitAfterMerge(): void {
+    // at 조회를 GitHub API 한도로 한 번 거절한다. pr 은 기다리는 사이 PR 1 에 덮을 칸이다. 기본은 합친 뒤 처음 HEAD 를 읽는 조회다
+    limitOnce(at = "pulls.view headRefOid", pr: Json = {}): void {
       const now = state() as Record<string, unknown>
-      now.limits = [{ at: "pulls.view headRefOid", reset_at: Math.floor(Date.now() / 1000) * 1000 + 20 * 60_000 }]
+      now.limits = [{ at, pr, reset_at: Math.floor(Date.now() / 1000) * 1000 + 20 * 60_000 }]
       writeFileSync(stateFile, JSON.stringify(now))
     },
     run(over: Json, ...args: string[]): Promise<Done> {
@@ -156,6 +158,7 @@ function world(t: TestContext, queue: Json = ON) {
           "2": { ...pr, headRefName: "front", headRefOid: front, url: pr.url.replace("/1", "/2"), statusCheckRollup: [], appear: { left: 14, checks: GREEN } },
           _behind: 1,
           _behind_after_update: 1,
+          transition: w.transition,
         }),
       )
       const bins: Bins = {
@@ -261,7 +264,7 @@ describe("앞 독립 검증을 이어 쓰는 큐", () => {
     w.hook("before-merge", () => {
       if (++asked > 1) return { code: 0 }
       w.showFirst()
-      w.limitAfterMerge()
+      w.limitOnce()
       return { code: 11, stderr: "기준 브랜치를 합친다" }
     })
     const r = await w.run({ after_update_heads: [w.names.merged], after_update_left: 8 }, "1")
@@ -280,6 +283,51 @@ describe("앞 독립 검증을 이어 쓰는 큐", () => {
     const l = await late.run({}, "1:라벨")
     assert.match(l.stdout, /^GATE-HOLD 다시 독립 검증해야 한다/m, both(l))
     assert.deepEqual([late.merged(), late.merges()], [false, []])
+  })
+
+  test("--up-to-date-when overlap 이 최신화하지 않아도 되는 겹침으로 보아도, 앞 검증을 이어 쓰려면 기준 브랜치를 합친다", async (t) => {
+    const w = world(t)
+    const r = await w.run({}, "--required", "backend", "--require-up-to-date", "--up-to-date-when", "overlap", "--docs-glob", "*.ts", "1")
+    assert.deepEqual([r.code, w.merged(), w.head()], [0, true, w.names.merged], both(r))
+  })
+
+  test("체크를 기다리는 사이 다시 검증하도록 정한 라벨이 붙으면, 이어 쓰지 못할 PR 의 브랜치에 기준 브랜치를 합치지 않는다", async (t) => {
+    const w = world(t)
+    w.transition = { after: 2, pr: { labels: [{ name: "security" }] } }
+    const r = await w.run({}, "1")
+    assert.match(r.stdout, /^GATE-HOLD 다시 독립 검증해야 한다\. .*라벨이 있어 앞 통과를 이어 쓰지 못한다/m, both(r))
+    assert.deepEqual([w.merged(), w.head()], [false, w.names.verified])
+  })
+
+  test("체크가 없어도 되는 저장소에서 검사 중 다른 곳이 처음 겹친 기준 브랜치를 합쳐도, 합친 HEAD 에 체크가 붙기를 기다려 이어 쓴다", async (t) => {
+    const w = world(t, { ...ON, allow_no_checks: true })
+    w.rewindBase()
+    let asked = 0
+    w.hook("before-merge", () => {
+      if (++asked > 1) return { code: 0 }
+      w.showFirst()
+      w.change({ headRefOid: w.names.merged, statusCheckRollup: [], appear: { left: 8, checks: GREEN } })
+      return { code: 0 }
+    })
+    const r = await w.run({}, "1")
+    assert.deepEqual([r.code, w.merged(), w.head(), asked], [0, true, w.names.merged, 2], both(r))
+    assert.match(r.stdout, /VERIFICATION-CARRIED 1 /)
+  })
+
+  test("체크가 없어도 되는 저장소에서 한도를 기다리는 사이 다른 곳이 처음 겹친 기준 브랜치를 합쳐도, 합친 HEAD 에 체크가 붙기를 기다려 이어 쓴다", async (t) => {
+    const w = world(t, { ...ON, allow_no_checks: true })
+    w.rewindBase()
+    let asked = 0
+    w.hook("before-merge", () => {
+      if (++asked > 1) return { code: 0 }
+      w.showFirst()
+      w.limitOnce("checks.rollup", { headRefOid: w.names.merged, statusCheckRollup: [], appear: { left: 8, checks: GREEN } })
+      return { code: 0 }
+    })
+    const r = await w.run({}, "1")
+    assert.match(r.stdout, /API-RESUME 1 /, both(r))
+    assert.deepEqual([r.code, w.merged(), w.head(), asked], [0, true, w.names.merged, 2], both(r))
+    assert.match(r.stdout, /VERIFICATION-CARRIED 1 /)
   })
 
   test("머지 전 명령을 도는 사이나 머지 직전에 기준 브랜치가 같은 파일을 또 바꾸면, 다시 합치고 CI 를 본 뒤 머지한다", async (t) => {
