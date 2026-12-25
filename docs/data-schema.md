@@ -198,7 +198,7 @@
 | `~/.cache/orch/capacity/last.json` | 3초 안에 다시 부른 쪽이 재지 않고 쓰는 직전 맥 상태 판단이다. | [`capacity-last.schema.ts`](../skills/orch/scripts/lib/machine/capacity-last.schema.ts) |
 | `~/.cache/orch/capacity/lock` | 맥 상태 판단의 파일을 한 프로세스만 고치게 하는 잠금이다. | [`capacity-lock.schema.ts`](../skills/orch/scripts/lib/machine/capacity-lock.schema.ts) |
 | `~/.cache/orch/capacity/log-pruned` | 맥 상태 판단 기록 `log.jsonl` 을 마지막으로 정리한 시각이다. | [`capacity-log-pruned.schema.ts`](../skills/orch/scripts/lib/machine/capacity-log-pruned.schema.ts) |
-| `~/.cache/orch/capacity/log.jsonl` | 맥 상태를 판단할 때마다 CPU 여유, 메모리 free, 1분 load, 상태를 한 줄씩 남긴 기록이다. | [`capacity-log.schema.ts`](../skills/orch/scripts/lib/machine/capacity-log.schema.ts) |
+| `~/.cache/orch/capacity/log.jsonl` | 맥 상태를 판단할 때마다 CPU 여유, 메모리 free 와 그 값이 나온 계정 한도, 1분 load, 상태를 한 줄씩 남긴 기록이다. | [`capacity-log.schema.ts`](../skills/orch/scripts/lib/machine/capacity-log.schema.ts) |
 | `~/.cache/orch/capacity/samples.json` | 맥 상태를 판단할 때 CPU 여유를 세는 최근 3분의 CPU 누적 시간 표본이다. | [`capacity-samples.schema.ts`](../skills/orch/scripts/lib/machine/capacity-samples.schema.ts) |
 | `~/.cache/orch/capacity/state.json` | 이 맥이 새 검사를 받을 수 있는지(열림과 닫힘) 마지막으로 판단한 상태다. | [`capacity-state.schema.ts`](../skills/orch/scripts/lib/machine/capacity-state.schema.ts) |
 | `~/.cache/orch/cloud/active/<해시>.json` | 동시 수에 셀 클라우드 작업이 있는 orch 루트 하나를 적어, 이 맥의 모든 저장소가 그 수를 함께 센다. | [`cloud-active.schema.ts`](../skills/orch/scripts/lib/cloud/cloud-active.schema.ts) |
@@ -217,6 +217,7 @@
 | `~/.cache/orch/heavy-slot/allowance.state` | 맥 공용 무거운 검사 대기열이 지금 동시에 돌려도 된다고 보는 무게 합과 마지막으로 늘린 시각이다. | [`slot-allowance.schema.ts`](../skills/orch/scripts/slot/slot-allowance.schema.ts) |
 | `~/.cache/orch/heavy-slot/queue.lock` | 맥 공용 무거운 검사 대기열의 등록, 자리 잡기, 반납을 한 번에 하나씩 하게 하는 잠금이다. | [`slot-lock.schema.ts`](../skills/orch/scripts/slot/slot-lock.schema.ts) |
 | `~/.cache/orch/limit-cleared.json` | `orch worker limit-clear <제공자>` 를 부른 마지막 시각이라, 풀리는 시각을 모르는 Codex 크레딧 소진 가운데 이 시각까지의 기록을 새 띄우기가 풀린 것으로 본다. | [`limit-cleared.schema.ts`](../skills/orch/scripts/lib/worker/limit-cleared.schema.ts) |
+| `~/.cache/orch/main-stuck.json` | 메인 세션이 허락 화면에서 멈췄다고 알린 곳을 적어 같은 멈춤을 다시 알리지 않게 한다. | [`main-stuck.schema.ts`](../skills/orch/scripts/loop/steps/main-stuck.schema.ts) |
 | `~/.cache/orch/model-watch.json` | 루프가 하루 한 번 읽은 Codex 모델 목록과 새 모델, 모델 표의 낡은 행을 저장소마다 어디까지 알렸는지 적는다. | [`model-watch.schema.ts`](../skills/orch/scripts/loop/model-watch.schema.ts) |
 | `~/.cache/orch/orphan-repos.json` | 루프가 꺼진 다른 저장소의 주인 없는 것을 대신 볼 때 저장소마다 마지막으로 본 시각을 적어 오래 못 본 순서로 보게 한다. | [`orphan-repos.schema.ts`](../skills/orch/scripts/lib/cleanup/orphan-repos.schema.ts) |
 | `~/.cache/orch/orphan-repos.lock` | 루프가 꺼진 다른 저장소를 대신 보는 루프를 머신에 하나로 두는 잠금이다. | [`orphan-repos-lock.schema.ts`](../skills/orch/scripts/lib/cleanup/orphan-repos-lock.schema.ts) |

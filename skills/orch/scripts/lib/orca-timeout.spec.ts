@@ -1,8 +1,9 @@
 // 실제 대기 없이 실행 경계에서 가짜 Orca 의 stdout 과 시간 초과를 재현한다.
 import assert from "node:assert/strict"
 import { test } from "node:test"
-import { orcaJson, orcaJsonOrThrow } from "./orca.ts"
-import { withRun, type RunResult } from "./proc.ts"
+import { launchError, route } from "./multi-mac/orca-wrapper.ts"
+import { orcaBin, orcaJson, orcaJsonOrThrow } from "./orca.ts"
+import { spawnFailure, withRun, type RunResult } from "./proc.ts"
 import { workerRows } from "./worker/workers.ts"
 
 const envelope = (result: unknown) => JSON.stringify({ ok: true, result })
@@ -97,4 +98,30 @@ test("온전한 성공 응답 뒤 시간 초과는 재조회하지 않는다", (
     },
   )
   assert.equal(calls, 1)
+})
+
+test("orca 를 실행하지 않고 끝난 126 과 127 만 notRun 이고, 실행한 orca 가 스스로 낸 126 과 127 은 아니다", () => {
+  const notRun = (code: number, stderr: string, stdout = "") =>
+    withRun(
+      () => ({ code, stdout, stderr, timedOut: false }),
+      () => {
+        const got = orcaJson(["orchestration", "send"])
+        return !got.ok && got.notRun === true
+      },
+    )
+  // 실제 문구로 본다. 띄우지 않은 쪽의 문구가 바뀌면 여기서 깨진다
+  const missing = route(["status"], { PATH: "/nowhere" })
+  assert.ok("code" in missing && missing.code === 127)
+  assert.equal(notRun(missing.code, `${missing.message}\n`), true)
+  const denied = route(["terminal", "list", "--environment", "peer-mac"], { PATH: "/nowhere" })
+  assert.ok("code" in denied && denied.code === 126)
+  assert.equal(notRun(denied.code, `${denied.message}\n`), true)
+  assert.equal(notRun(127, launchError("/bin/orca", new Error("ENOENT"))), true)
+  const absent = spawnFailure([orcaBin()], Object.assign(new Error("spawn"), { code: "ENOENT" }), "", "")
+  assert.equal(notRun(absent.code, absent.stderr), true)
+  assert.equal(notRun(126, `STALE-BUNDLE orch: 옛 설치본\n${denied.message}\n`), true)
+  assert.equal(notRun(127, "node: command not found"), false)
+  assert.equal(notRun(126, ""), false)
+  assert.equal(notRun(127, missing.message, "자식의 출력"), false)
+  assert.equal(notRun(1, denied.message), false)
 })

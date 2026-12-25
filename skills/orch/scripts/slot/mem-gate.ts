@@ -17,7 +17,7 @@
 //     Linux 의 free 는 장비 전체와 cgroup 상한 가운데 작은 여유이고 swap 은 0 으로 본다. 읽는 방법은 lib/machine/memory.ts 가 소유한다
 //     기다릴 때는 PATH 의 sleep 을 부른다
 //
-// 통과하면 stderr 에 `mem-gate: ok free=<n>% swap=<n>MB` 를 내고, 명령이 있으면 이 프로세스를 그 명령으로 바꾼다.
+// 통과하면 stderr 에 `mem-gate: ok free=<n>% swap=<n>MB` 를 내고(여유가 cgroup 상한에서 나왔으면 <n>% 뒤에 그 한도를 붙인다), 명령이 있으면 이 프로세스를 그 명령으로 바꾼다.
 //
 // 종료: 명령의 종료 코드, 0 통과(명령 없음), 1 시간 초과·조회 실패. 실패하면 명령을 실행하지 않는다.
 //       127 명령이 없다, 126 명령을 실행할 수 없다
@@ -25,7 +25,7 @@
 import { existsSync, realpathSync, writeSync } from "node:fs"
 import { fileURLToPath } from "node:url"
 import { memLimit } from "../lib/machine/capacity-limits.ts"
-import { readMemory } from "../lib/machine/memory.ts"
+import { freeText, readMemory } from "../lib/machine/memory.ts"
 import { execCommand, NO_LIMIT_MS, run } from "../lib/proc.ts"
 import { renderHelp } from "../lib/help/format.ts"
 import { next, SLOT_MEM, SLOT_NEXT } from "../lib/help/tools.ts"
@@ -78,16 +78,17 @@ export function main(argv: string[], deps: GateDeps = { exec: execCommand, say }
       return 1
     }
     const { freePct, swapMb } = memory
+    const free = freeText(memory)
     if (freePct >= easy || (freePct >= minimum && swapMb <= maximum)) {
-      deps.say(`mem-gate: ok free=${freePct}% swap=${swapMb}MB`)
+      deps.say(`mem-gate: ok free=${free} swap=${swapMb}MB`)
       return command.length > 0 ? deps.exec(command, "mem-gate") : 0
     }
     const probed = (performance.now() - started) / 1000
     if (waited >= limit) {
-      deps.say(next(`mem-gate: timeout free=${freePct}% swap=${swapMb}MB`, SLOT_NEXT))
+      deps.say(next(`mem-gate: timeout free=${free} swap=${swapMb}MB`, SLOT_NEXT))
       return 1
     }
-    deps.say(`mem-gate: waiting free=${freePct}% swap=${swapMb}MB (need >=${minimum}% and <=${maximum}MB)`)
+    deps.say(`mem-gate: waiting free=${free} swap=${swapMb}MB (need >=${minimum}% and <=${maximum}MB)`)
     // 따로 띄운 sleep 은 신호로 끊을 수 있고, 테스트가 가짜 실행기로 기다림을 센다
     const lay = performance.now()
     const slept = run(["sleep", String(poll)], { timeoutMs: NO_LIMIT_MS })

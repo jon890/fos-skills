@@ -78,6 +78,15 @@ describe("mem-gate", () => {
     const low = await gate({ frees: [99], env: { ...linux, MAX_WAIT: "1" } })
     assert.equal(low.code, 1, low.stderr)
     assert.ok(low.text.includes("mem-gate: timeout free=20% swap=0MB"), low.text)
+    meminfo(600)
+    const group = join(root, "sys/fs/cgroup/user.slice")
+    mkdirSync(group, { recursive: true })
+    writeFileSync(join(group, "memory.max"), `${10 * 1024 ** 3}\n`)
+    writeFileSync(join(group, "memory.current"), `${8 * 1024 ** 3}\n`)
+    mkdirSync(join(root, "proc/self"))
+    writeFileSync(join(root, "proc/self/cgroup"), "0::/user.slice\n")
+    const limited = await gate({ frees: [99], env: { ...linux, MAX_WAIT: "0" } })
+    assert.ok(limited.text.includes("mem-gate: timeout free=20%(이 계정의 한도 10.0GB 기준) swap=0MB"), limited.text)
   })
 
   test("free 가 EASY_FREE_PCT 이상이면 swap 이 커도 통과한다", async () => {

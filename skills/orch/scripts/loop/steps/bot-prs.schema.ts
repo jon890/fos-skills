@@ -1,5 +1,6 @@
 // store/merge/bot-prs.json 의 형식. 읽고 쓰는 곳은 loop/steps/bot-prs.ts 다. 상태 옮기기(lib/state-move.ts)는 log 의 경로만 고친다.
 import { isObject } from "../../core/json.ts"
+import type { ForeignCommits } from "../../core/merge-readiness.ts"
 
 export const STORED = {
   path: "store/merge/bot-prs.json",
@@ -25,12 +26,14 @@ export type BotPrUnread = {
   at: string | null
   // 이 HEAD 의 커밋이 모두 그 봇의 것은 아니라는 이유. 있으면 커밋 목록을 다시 읽지 않는다. 목록을 읽지 못했으면 null 이고 다음 틱에 다시 읽는다
   mixed: string | null
+  // 건너뛴 리뷰로 통과할 봇 PR 의 이 HEAD 에 섞인, 그 봇의 것이 아닌 커밋. 있으면 커밋 목록을 다시 읽지 않는다. 옛 기록에는 없다
+  foreign?: ForeignCommits
 }
 
 export type BotPrState = {
   // 열쇠는 `<PR>@<HEAD>` 다. 봇이 새 HEAD 를 push 하면 새 열쇠로 다시 본다
   entries: Record<string, BotPrEntry>
-  // 머지 큐가 읽지 않은 커밋으로 보류해 넣지 않은 PR. 열쇠는 entries 와 같다
+  // 넣지 않은 PR. 머지 큐가 읽지 않은 커밋으로 보류했거나, 건너뛴 리뷰로 통과할 PR 에 봇이 아닌 커밋이 섞인 것이다. 열쇠는 entries 와 같다
   unread: Record<string, BotPrUnread>
 }
 
@@ -47,7 +50,11 @@ function isEntry(value: unknown): value is BotPrEntry {
 
 function isUnread(value: unknown): value is BotPrUnread {
   const text = (one: unknown) => one === null || typeof one === "string"
-  return isObject(value) && text(value.at) && text(value.mixed)
+  return isObject(value) && text(value.at) && text(value.mixed) && (value.foreign === undefined || isForeign(value.foreign))
+}
+
+function isForeign(value: unknown): value is ForeignCommits {
+  return isObject(value) && typeof value.reason === "string" && typeof value.unsure === "boolean" && Array.isArray(value.heads) && value.heads.every((head) => typeof head === "string")
 }
 
 // 객체가 아니면 빈 기록이고, 형식이 틀린 항목은 뺀다

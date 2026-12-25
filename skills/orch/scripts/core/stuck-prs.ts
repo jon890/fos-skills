@@ -24,7 +24,7 @@ export type StuckFacts = {
   number: number
   head: string
   draft: boolean
-  // 마지막 커밋, PR 갱신, 끝난 체크, 검증 사건 가운데 가장 늦은 시각(ms)
+  // 마지막 커밋, PR 갱신, 끝난 체크, 검증 사건, 클라우드 세션에 보낸 지시 가운데 가장 늦은 시각(ms)
   movedAt: number | null
   // waiting 은 판정이 끝나지 않았지만 도는 체크가 없는 것이다
   ci: "passed" | "failed" | "waiting" | "running" | null
@@ -92,12 +92,12 @@ export function ciRunning(rollup: unknown, head: string): boolean {
   return currentChecks(rollup, head).some((row) => (text(row.status) || "COMPLETED") !== "COMPLETED" || ["PENDING", "EXPECTED"].includes(text(row.state)))
 }
 
-// PR 이 갱신된 시각, 체크가 시작하거나 끝난 시각, others 가운데 가장 늦은 것. updatedAt 을 읽지 못했으면 null 이다
-export function lastMove(updatedAt: string | undefined, rollup: unknown, head: string, others: readonly string[] = []): number | null {
+// PR 이 갱신된 시각, 체크가 시작하거나 끝난 시각, others 가운데 가장 늦은 것. others 의 숫자는 밀리초다. updatedAt 을 읽지 못했으면 null 이다
+export function lastMove(updatedAt: string | undefined, rollup: unknown, head: string, others: readonly (string | number)[] = []): number | null {
   const updated = Date.parse(updatedAt ?? "")
   if (!Number.isFinite(updated)) return null
   const checks = currentChecks(rollup, head).flatMap((row) => [text(row.startedAt), text(row.completedAt)])
-  return Math.max(updated, ...[...checks, ...others].map((at) => Date.parse(at)).filter(Number.isFinite))
+  return Math.max(updated, ...[...checks, ...others].map((at) => (typeof at === "number" ? at : Date.parse(at))).filter(Number.isFinite))
 }
 
 // ---- 되풀이 억제 ----

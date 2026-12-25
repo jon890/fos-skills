@@ -1112,6 +1112,8 @@ export function decideSettings(
     for (const c of alternatives()) if (!opts.belowFloor?.(c) && !hooksPending(c)) yield c
   }
   let hookReason: string | null = null
+  // 한도 판정까지 끝나야 실제로 띄울 조합을 알므로 경고는 그 뒤에 낸다
+  let hookWarning: ((result: string) => string) | null = null
   if (hooksPending(initial)) {
     // hook 대기만으로는 Grok 으로 바꾸지 않는다(usage-limit 설계 「선택과 기록」). 바꿀 Claude 도 한도일 때 고르도록 한도 판정의 다음 후보로만 남긴다
     const all = [...rest()]
@@ -1123,10 +1125,11 @@ export function decideSettings(
     ;[start] = others
     rest = () => all.filter((c) => c !== start)
     hookReason = `Codex hook 신뢰 대기: ${pendingText}`
-    warnings.push(`Codex 계정 홈의 hook 이 신뢰를 기다려(${pendingText}) 같은 등급 ${start.agent} ${start.model ?? ""} 로 바꿨다. ${advice}`.replace(/ {2,}/g, " "))
+    hookWarning = (result) => `Codex 계정 홈의 hook 이 신뢰를 기다려(${pendingText}) ${result}. ${advice}`
   }
   const choice = chooseWithinLimits(start, rest, evidenceOf, now)
   if ("blocked" in choice) {
+    if (hookWarning) warnings.push(hookWarning("codex 로 띄우지 않는다"))
     notices.push(...refusalLines(choice.blocked))
     const grokChecked = choice.blocked.some((entry) => entry.model.startsWith("grok"))
     const none = security
@@ -1145,6 +1148,12 @@ export function decideSettings(
   }
   const { chosen, reason } = choice
   const { agent, model, effort, generation } = chosen
+  if (hookWarning) {
+    const [from, to] = [gradeOf(MODEL_TABLE, initial), gradeOf(MODEL_TABLE, chosen)]
+    // 등급이 높아졌거나 표에 없어 견줄 수 없으면 등급을 말하지 않는다
+    const grade = from === null || to === null || to > from ? "" : to === from ? "같은 등급 " : "등급이 낮은 "
+    warnings.push(hookWarning(`${grade}${[agent, model].filter(Boolean).join(" ")} 로 바꿨다`))
+  }
   // 결제나 잠금 경로의 일도 한도 때문에 멈추지 않고 Grok 으로 대체한다(usage-limit 스펙 DECISION11). 대체 사실은 이 경고와 candidateOverride 기록으로 보인다
   const risky = reason && agent === "grok" && requested.agent !== "grok" ? riskyWord(text) : null
   if (risky) {

@@ -97,6 +97,7 @@
 //
 // 틱: --tick 은 아래 단계를 순서대로 부른다. 단계마다의 일과 알림은 그 단계 파일 머리 주석이 소유한다.
 //     1. 질문 확인. steps/questions.ts
+//     1-1. 메인 멈춤 알림. steps/main-stuck.ts. 메인이 허락 화면에 멈추면 뒤 단계가 오래 걸려도 늦지 않게 앞에 둔다
 //     2. 열린 PR 조회. steps/prs.ts
 //     3. 보드 동기화(워크트리 정리 전). steps/board.ts. 이어서 사용자 결정 알림. steps/decisions.ts
 //     3-1. 사건 대기. steps/wait-events.ts. 보드 동기화가 시각 대기를 푼 같은 틱에 사건 대기 줄을 본다
@@ -146,7 +147,7 @@
 //     빠른 틱(--fast)은 위 「틱」 에서 3 의 보드 동기화, 3-1, 3-2, 3-3, 4, 4-1 을 빼고 돈다. 머지, CI, 메시지 확인, 사용자 결정 알림이 tick_sec 마다 돈다.
 //     사용자 결정 알림은 질문 확인이 읽은 미답변 질문을 쓰므로 빠른 틱에 남긴다.
 //     느린 틱(--slow)은 질문 확인 대신 Run 마다 완료 보고만 읽은 뒤(steps/questions.ts 의 loadCompletions) 2, 3 의 보드 동기화, 3-1, 3-2, 3-3, 4, 4-1 만 돈다.
-//     10-1 디스크 알림은 빠른 틱만 돌고 느린 틱은 돌지 않는다.
+//     1-1 메인 멈춤 알림과 10-1 디스크 알림은 빠른 틱만 돌고 느린 틱은 돌지 않는다.
 //     느린 틱의 정리는 worker 목록을 읽지 못해도 오류로 알리지 않는다. 같은 Orca 장애를 빠른 틱의 질문 확인이 알린다.
 //     결과 줄에는 tick_at, errors, open_prs 만 담고 부모는 errors 만 합친다. 보드 동기화와 정리가 한 틱에 몇 분씩 걸려
 //     빠른 단계를 그만큼 늦추던 것을 막는다. slow_sec 이 없거나 --once 면 지금처럼 한 틱에 모두 돈다
@@ -213,6 +214,7 @@ import { checkWaitEventLines } from "./steps/wait-events.ts"
 import { notifyPendingDecisions } from "./steps/decisions.ts"
 import { checkHeavySlot } from "./steps/heavy-slot.ts"
 import { notifyDiskLowStep } from "./steps/disk-notice.ts"
+import { notifyMainStuck } from "./steps/main-stuck.ts"
 import { notifyMerged } from "./steps/merged.ts"
 import { checkMovement } from "./steps/movement.ts"
 import { openNumbers, readOpenPrs } from "./steps/prs.ts"
@@ -286,6 +288,7 @@ async function tick(config: Context, n: number, kind: TickKind, parent: ParentGu
         const fast = kind !== "slow"
         if (fast) {
           collect(state, await step("checkQuestions", () => checkQuestions(ctx, state)))
+          collect(state, await step("notifyMainStuck", () => notifyMainStuck(ctx, state)))
           if (ctx.primary) {
             try {
               const errors = notifyOldWorkers(ctx.repo, ctx.primary)

@@ -1,7 +1,7 @@
 // 루프와 머지 전 검사가 같은 HEAD 를 동시에 보더라도 댓글 확인과 등록을 한 번씩 한다.
 import { createHash } from "node:crypto"
 import { DEFAULT_REVIEW_MAX_ROUNDS, type TrustedReviewBot } from "../../core/auto-merge.ts"
-import { botQuotaLogins, reviewQuotaReset } from "../../core/merge-readiness.ts"
+import { botQuotaLogins, reviewQuotaReset, reviewsAny } from "../../core/merge-readiness.ts"
 import { quotaStillActive } from "../pr/merge-readiness.ts"
 import { GhRateLimit, ghRateLimitOnly } from "../github/gh-call.ts"
 import { github } from "../github/port.ts"
@@ -57,7 +57,8 @@ export function quotaPaused(at: string, reset: string | null, now: number): bool
   return quotaResetKnown(at, reset) ? quotaStillActive(reset as string, at, now) : now < stamp + QUOTA_DEFAULT_PAUSE_MS
 }
 
-// options.now 는 판정에 쓸 시각(밀리초)이다. 없으면 지금이다
+// options.now 는 판정에 쓸 시각(밀리초)이다. 없으면 지금이다.
+// options.heads 는 리뷰로 인정하는 커밋이다(core/merge-readiness.ts 의 ForeignCommits). 있으면 그 밖의 커밋을 확인한 영수증은 없는 것으로 보고 요청한다
 export function requestBotReview(
   repo: string,
   target: ReviewTarget,
@@ -65,7 +66,7 @@ export function requestBotReview(
   bots: readonly TrustedReviewBot[],
   source: "loop" | "gate",
   maxRounds = DEFAULT_REVIEW_MAX_ROUNDS,
-  options: { now?: number } = {},
+  options: { now?: number; heads?: readonly string[] } = {},
 ): RequestResult {
   const bot = bots.find((candidate) => candidate.requestComment)
   if (!bot) return { kind: "skip", reason: "요청 댓글(request_comment)을 설정한 믿는 봇이 없다" }
@@ -129,7 +130,8 @@ export function requestBotReview(
       if (requested && failure && requests.length > 0 && requests.every((comment) => failure.at < comment.createdAt)) {
         return { kind: "already", reason: "실행 실패 뒤 이미 다시 요청했다" }
       }
-      if (judged.ok && judged.receipts.length > 0) return { kind: "skip", reason: "앞 커밋의 봇 리뷰에 차단 지적이 없어 그 영수증을 인정한다" }
+      const { heads } = options
+      if (judged.ok && judged.receipts.some((note) => !heads || reviewsAny(note, heads))) return { kind: "skip", reason: "앞 커밋의 봇 리뷰에 차단 지적이 없어 그 영수증을 인정한다" }
       const counted = reviewRounds(data, bots, maxRounds)
       // 머지 전 검사가 결과를 읽은 직후 지금 HEAD 의 지적이 달렸으면 재요청해도 풀리지 않는다.
       // 상한에 닿은 경우는 건너뛰지 않고 아래에서 capped 로 돌린다.
@@ -138,7 +140,7 @@ export function requestBotReview(
       }
       if (counted.capped) return { kind: "capped", rounds: counted.rounds, limit: counted.limit, judgment: reviewJudgment(counted) !== null }
       // 앞 영수증으로 처리한 지적과 재리뷰 대상이 아닌 지적은 요청에서 뺀다.
-      if (rereviewNotNeeded(data, bots)) return { kind: "skip", reason: "앞 영수증 뒤로 다시 확인할 지적이 없다" }
+      if (!heads && rereviewNotNeeded(data, bots)) return { kind: "skip", reason: "앞 영수증 뒤로 다시 확인할 지적이 없다" }
       const detail = requested ? retryLine : failure ? baselineLine : undefined
       const body = [bot.requestComment, "", marker, ...(detail ? [detail] : [])].join("\n")
       const done = github().pulls.comment(target, target.number, body, { cwd: repo })

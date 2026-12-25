@@ -58,7 +58,7 @@ import { parseState, type Reason, type State } from "./capacity-state.schema.ts"
 import { describeWaiter, earlierWaiter } from "./launch-turn.ts"
 import type { WaitCause } from "./launch-turn.schema.ts"
 import { growIntervalSec, launchCpu, workerMax } from "./machine-config.ts"
-import { readMemory } from "./memory.ts"
+import { freeText, readMemory, type Free } from "./memory.ts"
 import { parseWorkerAllowance, type WorkerAllowance } from "./worker-launch-allowance.schema.ts"
 import { parseWorkerStart, type WorkerStart } from "./worker-launch-start.schema.ts"
 import { allWorkers, LookupError, rowHandles, type WorkerRow } from "../cleanup/ownership.ts"
@@ -111,7 +111,7 @@ export function decide(prev: State | null, input: Input, now: number, limits = t
 export type Deps = {
   dir?: string
   cpuTimes?: () => { busy: number; idle: number }
-  memory?: () => number | null
+  memory?: () => Free | null
   boot?: () => number
   load?: () => number
   sleep?: (ms: number) => Promise<void>
@@ -195,7 +195,8 @@ export async function observe(now = Date.now(), deps: Deps = {}): Promise<Observ
     windowSec = (newest.at - older.at) / 1000
     idlePct = cpuIdlePct(older, newest)
   }
-  const memFreePct = (deps.memory ?? (() => readMemory()?.freePct ?? null))() ?? 0
+  const memory = (deps.memory ?? readMemory)() ?? { freePct: 0 }
+  const memFreePct = memory.freePct
   const load1 = (deps.load ?? (() => loadavg()[0]))()
   return locked(lock, () => {
     const stateFile = join(dir, "state.json")
@@ -209,6 +210,7 @@ export async function observe(now = Date.now(), deps: Deps = {}): Promise<Observ
       reason: next.reason,
       cpuIdlePct: Math.round(idlePct),
       memFreePct,
+      ...(memory.limitBytes === undefined ? {} : { memLimitBytes: memory.limitBytes }),
       load1: Math.round(load1 * 10) / 10,
       windowSec: Math.round(windowSec),
       ...(shortCheck ? { shortCheck: true } : {}),
@@ -244,15 +246,18 @@ function writeLog(dir: string, at: number, observed: Observed): void {
   writeFileSync(marker, JSON.stringify(at))
 }
 
+// 메모리 free 의 글. 계정의 한도에서 나온 값이면 그 한도를 붙인다
+const memText = (o: Observed): string => freeText({ freePct: o.memFreePct, limitBytes: o.memLimitBytes })
+
 // 사람이 읽는 이유 줄의 숫자 부분
 export function describe(o: Observed): string {
-  return `CPU 여유 ${o.cpuIdlePct}%, 메모리 free ${o.memFreePct}%`
+  return `CPU 여유 ${o.cpuIdlePct}%, 메모리 free ${memText(o)}`
 }
 
 // worker 띄우기를 막는 이유. 열림과 닫힘을 보지 않아 CPU 로 닫힌 맥에서도 메모리가 넉넉하면 null 이다
 export function launchBlock(o: Observed): string | null {
   const mem = memLimit()
-  if (o.memFreePct < mem) return `메모리 여유를 기다린다(free ${o.memFreePct}%, 기준 ${mem}%)`
+  if (o.memFreePct < mem) return `메모리 여유를 기다린다(free ${memText(o)}, 기준 ${mem}%)`
   const cpu = launchCpu()
   if (cpu !== undefined && o.cpuIdlePct < cpu) return `머신 설정 capacity.launch_cpu 의 CPU 여유를 기다린다(여유 ${o.cpuIdlePct}%, 기준 ${cpu}%)`
   return null

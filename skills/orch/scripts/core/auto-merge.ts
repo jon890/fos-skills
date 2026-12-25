@@ -24,7 +24,8 @@
 //                        리뷰 체크   queue.auto_review.review_checks 의 CI 체크가 지금 HEAD 에서 success 다(core/review-checks.ts).
 //                                    롤업이 지금 HEAD 의 체크만 담고 등급을 알 수 없어 앞 커밋의 결과는 인정하지 않는다. push 마다 CI 로 다시 돈다
 //                        건너뜀      queue.auto_review.skip_authors 의 봇이 연 PR 이고 리뷰 체크마다 지금 HEAD 에서 건너뜀을 인정할 수 있다(core/review-checks.ts).
-//                                    리뷰 workflow 가 봇 PR 을 일부러 건너뛰는 저장소용이다. 작성자는 이 경우에만 읽는다
+//                                    리뷰 workflow 가 봇 PR 을 일부러 건너뛰는 저장소용이다. 작성자는 이 경우에만 읽는다.
+//                                    기준 브랜치에 없는 커밋이 모두 그 봇의 것이어야 한다(lib/queue/bot-commits.ts). 아니면 지금 HEAD 의 리뷰를 기다린다
 //                      리뷰 체크를 먼저 보고, success 면 봇 영수증을 조회하지 않는다(봇 조회 실패로 막지 않는다. core/merge-readiness.ts 의 review 조건).
 //                      둘 다 없으면 `리뷰 대기` 이고 missing 이다. 통과하면 근거를 `봇 영수증 <봇>(커밋 <앞 8자리>, <시각>)` 이나
 //                      `리뷰 체크 <이름> success` 로 낸다
@@ -74,7 +75,7 @@ export type TrustedReviewBot = { login: string; receiptMarker: string; reviewedC
 export type ReviewConfig = {
   checks: string[]
   workflows?: Record<string, string>
-  // 리뷰 체크가 건너뛰어졌어도 통과시킬 봇. botLogin 으로 다듬은 소문자 이름이다
+  // 리뷰 체크가 건너뛰어졌어도 통과시킬 봇. 그 봇의 커밋만 있는 PR 에 쓴다. botLogin 으로 다듬은 소문자 이름이다
   skipAuthors?: string[]
   trustedBots?: TrustedReviewBot[]
   requestAfterSec?: number
@@ -282,7 +283,7 @@ export type ReviewJudgement = { ok: true; basis: string[] } | { ok: false; wait:
 export const REVIEW_WAIT = "리뷰 대기"
 
 // 머리 주석의 「judgeReview」. passedChecks 는 지금 HEAD 에서 success 인 review_checks 의 이름이고,
-// skipped 는 skip_authors 의 봇이 연 PR 이라 건너뛴 것을 인정한 체크다
+// skipped 는 skip_authors 의 봇이 열고 그 봇의 커밋만 있는 PR 이라 건너뛴 것을 인정한 체크다
 export function judgeReview(input: { receipts: ReviewNote[]; passedChecks: string[]; skipped?: { author: string; checks: string[] } | null }, config: ReviewConfig): ReviewJudgement {
   const basis = [
     ...input.receipts.map((note) =>

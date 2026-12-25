@@ -544,6 +544,22 @@ describe("run-tests", () => {
     assert.deepEqual(done.out.trim().split("\n"), ["골라 돌리기: 바뀐 파일 1개, 고른 테스트 2개", "scripts/repo-checks/runtime-policy.spec.ts", "skills/a/tests/lib.spec.ts", "tsc"])
   })
 
+  // 시간 기록이 대표 선택까지 전달되지 않으면 이름순으로 앞선 느린 테스트가 대표가 된다
+  test("실행 설정을 바꾼 --changed --list 는 저장소의 시간 기록으로 고른 영역 대표와 tsc 를 보여 준다", async () => {
+    const root = gitRepo({
+      "tsconfig.json": "{}\n",
+      "skills/a/tests/a-slow.spec.ts": PASS,
+      "skills/a/tests/b-quick.spec.ts": PASS,
+      "scripts/test-runner/shard-times.json": JSON.stringify({ files: { "skills/a/tests/a-slow.spec.ts": 30, "skills/a/tests/b-quick.spec.ts": 0.5 } }),
+    })
+    git(root, "add", "-A")
+    git(root, "commit", "-qm", "init")
+    write(root, "tsconfig.json", '{"x":1}\n')
+    const done = await runner(root, ["--changed", "--list", "--base", "HEAD"])
+    assert.equal(done.code, 0, done.out + done.err)
+    assert.deepEqual(done.out.trim().split("\n").slice(1), ["skills/a/tests/b-quick.spec.ts", "tsc"])
+  })
+
   test("테스트 도중 부모가 등록한 대시보드 저장소를 읽지 않는다", async () => {
     const root = tempDir()
     write(root, "t/a.spec.mjs", PASS)
@@ -659,6 +675,31 @@ describe("changedAction", () => {
     assert.deepEqual(changedAction(selection, all, {}, CHANGED_LOAD_PER_CPU).targets.node, selection.tests)
     assert.deepEqual(wrappedArgs(["--changed", "--changed-all"], { node: selection.tests, tsc: false }), selection.tests)
     assert.throws(() => parseArgs(["--changed-all"]), /--changed 와 함께/)
+  })
+
+  test("실행 설정이 바뀌면 부하와 고른 수에 관계없이 대기열 없이 직접 관련 테스트와 영역 대표와 타입 검사를 돌고, 맡긴 것을 적는다", () => {
+    const reason = "실행 설정이 바뀌었다(package.json)"
+    const tests = Array.from({ length: CHANGED_TEST_LIMIT + 1 }, (_, i) => `t/${i}.spec.ts`)
+    for (const count of [5, tests.length]) {
+      const selection = sel({ full: true, reason, tests: tests.slice(0, count), directTests: ["t/1.spec.ts", "t/2.spec.ts"], quickTests: ["t/0.spec.ts", "t/2.spec.ts"], tsc: true })
+      const rest = count - 3
+      for (const load of [0, CHANGED_LOAD_PER_CPU]) {
+        const action = changedAction(selection, { list: false }, {}, load)
+        assert.equal(action.kind, "staged")
+        assert.deepEqual(action.targets, { node: ["t/0.spec.ts", "t/1.spec.ts", "t/2.spec.ts"], tsc: true, plugin: false })
+        assert.deepEqual(action.lines, [`골라 돌리기: ${reason}. 타입 검사, 직접 관련 테스트 2개, 그 밖의 영역 대표 테스트 1개를 돌린다. 나머지 테스트 ${rest}개는 CI 에 맡긴다`])
+      }
+      const plugin = changedAction({ ...selection, plugin: true }, { list: false }, {})
+      assert.equal(plugin.targets.plugin, false)
+      assert.match(plugin.lines[0], new RegExp(`나머지 테스트 ${rest}개와 플러그인 검사는 CI 에 맡긴다$`))
+      // --list 는 돌 것과 같은 목록이다
+      assert.deepEqual(changedAction(selection, { list: true }, {}).lines.slice(1), ["t/0.spec.ts", "t/1.spec.ts", "t/2.spec.ts", "tsc"])
+      // --changed-all 은 전처럼 전체를 대기열로 돈다
+      const all = changedAction(selection, { list: false, changedAll: true }, {}, CHANGED_LOAD_PER_CPU)
+      assert.equal(all.kind, "wrap")
+      assert.deepEqual(all.targets.node, selection.tests)
+      assert.match(all.lines[0], /전체를 돈다/)
+    }
   })
 
   test("플러그인 검사가 들었거나 --local 을 주면 대기열을 거쳐도 원격 인스턴스로 보내지 않고 이 맥에서 돈다고 알린다", () => {

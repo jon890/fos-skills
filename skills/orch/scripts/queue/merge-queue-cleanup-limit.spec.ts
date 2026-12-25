@@ -15,6 +15,7 @@ import { repoGit } from "../../tests/helpers/repo-git.ts"
 import { withHookExec } from "../lib/coordinator/events.ts"
 import { withGitHub } from "../lib/github/port.ts"
 import { withRun } from "../lib/proc.ts"
+import { shQuote, shSplit } from "../lib/py.ts"
 import { LIMIT_WAITS, LimitWaits } from "./steps/limit.ts"
 import { afterMerge } from "./steps/merge.ts"
 import { StepState } from "./steps/model.ts"
@@ -154,6 +155,35 @@ describe("원격 브랜치 삭제 앞의 조회가 한도에 걸린다", () => {
 })
 
 describe("출력에 남기는 안내", () => {
+  // 셸에 붙인 낱말의 뜻을 프로세스 없이 본다. bash 는 shSplit 과 같게 나누고, zsh 는 거기에 더해 = 로 시작하는 맨 낱말을 명령 경로로 바꾼다
+  const zshExpands = (command: string) => /(?:^|\s)=/.test(command)
+
+  test("직접 할 명령의 브랜치 이름은 bash 와 zsh 에서 같은 인자가 된다", async (t) => {
+    for (const [branch, base] of [
+      ["=ls", "=main"],
+      ["it's", "a'b"],
+      ["a;$(b)", "x y"],
+    ]) {
+      const c = setup(t)
+      c.write({ 1: c.pr({ headRefName: branch, baseRefName: base }), limits: times(LIMIT_WAITS + 1, { at: "pulls.list", secondary: true }) })
+      const r = await c.run(["1"])
+      const command = (no: number) => new RegExp(`직접 ${no}\\. [^\`]*\`([^\`]*)\``).exec(r.stdout)?.[1] ?? assert.fail(r.stdout + r.stderr)
+      const [list, edit, push] = [command(1), command(2), command(3)]
+      for (const text of [list, edit, push]) assert.equal(zshExpands(text), false, text)
+      const repo = ["--repo", "git.example.com/owner/repo"]
+      assert.deepEqual(shSplit(list), ["gh", "pr", "list", ...repo, "--state", "open", "--base", branch, "--json", "number,author,url"])
+      assert.deepEqual(shSplit(edit), ["gh", "pr", "edit", "<번호>", ...repo, "--base", base])
+      assert.deepEqual(shSplit(push), ["git", "push", `--force-with-lease=refs/heads/${branch}:${HEAD}`, "origin", "--delete", `refs/heads/${branch}`])
+    }
+  })
+
+  test("안내에 쓰는 인용은 빈 값도 인자 하나로 남긴다", () => {
+    for (const value of ["", "=ls", "it's", "'"]) {
+      assert.deepEqual(shSplit(`a ${shQuote(value)} b`), ["a", value, "b"])
+      assert.equal(zshExpands(shQuote(value)), false, value)
+    }
+  })
+
   test("짧은 출력에도 직접 할 명령과 돌지 않는 핸들러가 남는다", async (t) => {
     const c = setup(t)
     c.env.ORCH_OUTPUT = "short"

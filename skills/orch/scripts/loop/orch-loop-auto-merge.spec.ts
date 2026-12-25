@@ -601,6 +601,22 @@ describe("리뷰", () => {
     assert.deepEqual(queued(), queueArgs("1"))
   })
 
+  test("봇이 연 PR 의 건너뛴 리뷰 체크는 커밋이 모두 그 봇의 것일 때만 건다. worker 커밋이 섞였으면 기다리고, 커밋을 읽지 못하면 다음 틱에 다시 본다", async () => {
+    config({ queue: { auto_review: { ...checks, skip_authors: ["release-bot"] } } })
+    const views = { 1: { author: { login: "app/release-bot", is_bot: true }, statusCheckRollup: reviewCheck("SKIPPED") } }
+    const commits = (user: Json) => ({ rest: { "repos/o/r/pulls/1/commits?per_page=100": [[{ sha: HEAD_A, author: user, committer: user, parents: [{ sha: HEAD_B }] }]] } })
+    github([pr(1)], { views, state: commits({ login: "worker", type: "User" }) })
+    assert.match(await once(), /AUTO-MERGE-WAIT #1 봇이 아닌 커밋이 있어 리뷰가 필요하다\(다른 작성자\(worker\)의 커밋 aaaaaaaa 이 섞였다\)/)
+    assert.equal(events("AUTO-MERGE-NO-REVIEW").length, 1)
+    github([pr(1)], { views })
+    assert.match(await once(), /#1 의 커밋 작성자를 확인하지 못했다/)
+    assert.deepEqual(queues, [])
+
+    github([pr(1)], { views, state: commits({ login: "release-bot[bot]", type: "Bot" }) })
+    assert.match(await once(), /AUTO-MERGE-BASIS #1 HEAD aaaaaaaa 리뷰 체크 claude-review 건너뜀 인정\(작성자 app\/release-bot/)
+    assert.deepEqual(queued(), queueArgs("1"))
+  })
+
   test("옛 문구 판정 키만 있으면 리뷰 설정이 없는 것과 같아 걸지 않는다", async () => {
     config({ queue: { auto_review: { pass: "^통과", block: "^보류", require: ["verdict-seen"] } } })
     github([pr(1)], { views: { 1: { reviews: [{ body: "통과", submittedAt: "2026-01-01T00:00:00Z", commit: { oid: HEAD_A } }] } } })
@@ -1396,7 +1412,7 @@ describe("독립 검증", () => {
     assert.deepEqual(
       // 터미널 목록은 앞서 돈 테스트에 따라 부르지 않기도 해서 뺀다
       orcaCalls.map((args) => args.slice(0, 2).join(" ")).filter((name) => name !== "terminal list"),
-      ["orchestration run-current", "orchestration worker-list", ...Array(3).fill("orchestration check"), "repo list", "orchestration send"],
+      ["orchestration run-current", "orchestration worker-list", ...Array(3).fill("orchestration check"), "worktree ps", "repo list", "orchestration send"],
     )
     assert.equal(threadCalls.length, 1)
   })
