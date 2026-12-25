@@ -7,6 +7,7 @@ import { tempDir } from "../../../../../modules/testkit/temp.ts"
 import { ghRestWorld, restPull } from "../../../tests/helpers/gh-rest-world.ts"
 import { conditionalPath, ETAG_KEEP_MS, ETAG_MAX_BYTES, ETAG_MAX_ENTRIES, ETAG_MAX_TOTAL_BYTES, etagKey, readEtag, splitHeaders, writeEtag } from "./gh-etag.ts"
 import { gh } from "./gh.ts"
+import { github } from "./port.ts"
 
 const PATH = "repos/o/r/pulls/7"
 const args = ["api", "--hostname", "github.com", PATH]
@@ -87,6 +88,7 @@ test("단일 쪽 읽기만 조건부로 묻는다", () => {
     "commits/abc/check-runs?per_page=100&page=2",
     "commits/abc/status?per_page=100",
     "actions/runs?head_sha=abc&per_page=100",
+    "actions/workflows/review.yml/runs?status=queued&per_page=100&page=1",
   ])
     assert.equal(path(`repos/o/r/${one}`), `repos/o/r/${one}`)
   assert.equal(path("repos/o/r/pulls/7/files", "--paginate"), null)
@@ -127,6 +129,42 @@ test("PR 100개가 든 목록도 기록해 두 번째는 304 로 읽는다", (t)
   fresh(world, call)
   assert.equal(JSON.parse(fresh(world, call).stdout).length, 100)
   assert.deepEqual([world.count("rest"), world.count("notModified")], [1, 1])
+})
+
+// PR 마다 PR, 체크 실행, 커밋 상태, 실행 목록을 묻는다(머지 전 검사 한 번이 묻는 주소). 상한이 200개일 때는 240개를 차례로 돌면 다시 묻기 전에 모두 지워져 304 가 한 번도 없었다
+test("열린 PR 60개의 조회를 차례로 두 번 돌면 바뀌지 않은 둘째 바퀴는 REST 한도를 쓰지 않는다", (t) => {
+  const world = ghRestWorld(t)
+  const paths = Array.from({ length: 60 }, (_, i) => {
+    const sha = String(i + 1).padStart(40, "a")
+    world.rest.set(`repos/o/r/pulls/${i + 1}`, restPull(i + 1, { head: { sha } }))
+    world.rest.set(`repos/o/r/commits/${sha}/check-runs?per_page=100`, { total_count: 0, check_runs: [] })
+    world.rest.set(`repos/o/r/commits/${sha}/status?per_page=100`, { total_count: 0, statuses: [] })
+    world.rest.set(`repos/o/r/actions/runs?head_sha=${sha}&per_page=100`, { total_count: 0, workflow_runs: [] })
+  }).length
+  assert.deepEqual([paths, world.rest.size], [60, 240])
+  const round = () => {
+    world.calls.length = 0
+    for (const path of world.rest.keys()) fresh(world, ["api", "--hostname", "github.com", path])
+    return { rest: world.count("rest"), notModified: world.count("notModified") }
+  }
+  assert.deepEqual(round(), { rest: 240, notModified: 0 })
+  assert.deepEqual(round(), { rest: 0, notModified: 240 })
+})
+
+test("리뷰 워크플로를 기다리며 되풀이해 묻는 실행 목록은 바뀌지 않았으면 REST 한도를 쓰지 않고, 새 실행이 생기면 바로 보인다", (t) => {
+  const world = ghRestWorld(t)
+  const path = "repos/o/r/actions/workflows/review.yml/runs?status=queued&per_page=100&page=1"
+  world.rest.set(path, { total_count: 0, workflow_runs: [] })
+  const ask = () => world.run(() => github().checks.reviewRuns({ host: "github.com", slug: "o/r" }, { workflow: "review.yml", status: "queued", perPage: 100, page: 1 }, { cwd: world.repo }))
+  const runs = () => {
+    const got = ask()
+    assert.ok(got.ok)
+    return (got.value as { workflow_runs: { id: number }[] }).workflow_runs.map((run) => run.id)
+  }
+  assert.deepEqual([runs(), runs(), runs()], [[], [], []])
+  assert.deepEqual([world.count("rest"), world.count("notModified")], [1, 2])
+  world.rest.set(path, { total_count: 1, workflow_runs: [{ id: 7, status: "queued" }] })
+  assert.deepEqual(runs(), [7])
 })
 
 test("큰 기록이 쌓이면 모두 더한 크기의 상한까지만 남기고 오래된 것부터 지운다", (t) => {

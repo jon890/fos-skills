@@ -13,15 +13,17 @@ import type { RunResult } from "../proc.ts"
 import { type Entry, parseEntry } from "./gh-cache.schema.ts"
 
 // 기록 하나의 크기, 모두 더한 크기, 개수, 보관 기간의 상한. 하나의 상한을 넘는 응답은 적지 않고, 나머지를 넘으면 오래전에 받은 것부터 지운다.
+// 개수는 한 바퀴에 묻는 주소보다 많아야 한다. 적으면 차례로 도는 조회가 다시 묻기 전에 모두 지워져 바뀌지 않은 응답도 매번 한도를 쓴다.
+// 열린 PR 60개면 PR, 체크 실행, 커밋 상태, 실행 목록만 240개이고, 리뷰 한도를 볼 때는 PR 마다 앞 커밋 10개의 상태까지 묻는다(840개)
 // 열린 PR 목록은 PR 하나에 19KB 쯤이라(2026-12-25 실측: 20개에 380KB) 한 쪽 100개면 2MB 쯤이다. 본문이 긴 저장소도 들어가게 넉넉히 둔다
 export const ETAG_MAX_BYTES = 8 * 1024 * 1024
 export const ETAG_MAX_TOTAL_BYTES = 32 * 1024 * 1024
-export const ETAG_MAX_ENTRIES = 200
+export const ETAG_MAX_ENTRIES = 1000
 export const ETAG_KEEP_MS = 24 * 3600_000
 
 const PREFIX = "etag-"
-// PR 하나와 목록, 바뀐 파일, 커밋 목록, 커밋의 체크 실행과 상태, Actions 실행 목록과 실행 하나
-const REPEATED = /^repos\/[^/]+\/[^/]+\/(?:pulls(?:\/\d+(?:\/(?:files|commits))?)?|commits\/[^/]+\/(?:check-runs|status)|actions\/runs(?:\/\d+)?)(?:\?.*)?$/
+// PR 하나와 목록, 바뀐 파일, 커밋 목록, 커밋의 체크 실행과 상태, Actions 실행 목록과 실행 하나, 워크플로 하나의 실행 목록
+const REPEATED = /^repos\/[^/]+\/[^/]+\/(?:pulls(?:\/\d+(?:\/(?:files|commits))?)?|commits\/[^/]+\/(?:check-runs|status)|actions\/runs(?:\/\d+)?|actions\/workflows\/[^/?]+\/runs)(?:\?.*)?$/
 
 // 조건부로 물을 수 있는 조회의 경로. `gh api [--hostname <호스트>] <경로>` 꼴만 받는다. 이어 읽기, --jq, 쓰기는 null 이다
 export function conditionalPath(args: readonly string[]): string | null {
