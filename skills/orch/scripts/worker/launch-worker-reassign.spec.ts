@@ -10,7 +10,7 @@ import { launchHistory } from "../lib/launch/launch-history.ts"
 import { editLaunchWaits, launchWaits, REPLAY_FROM, REPLAY_ID, REPLAY_RUN } from "../lib/launch/launch-queue.ts"
 import { holdRelaunch, relaunchHoldAt } from "../lib/launch/relaunch-hold.ts"
 import { claudeProfile, codexUsage, CREATOR } from "../../tests/fixtures/usage-limits.ts"
-import { both, command, env, gitCommand, gitRepo, launch, lines, result, shown, spec, state, tmp, useLaunchWorld, withWorldGit, worktree } from "../../tests/helpers/launch-worker-world.ts"
+import { both, command, env, gitCommand, gitRepo, launch, lines, orcaReply, result, shown, spec, state, tmp, useLaunchWorld, withWorldGit, worktree } from "../../tests/helpers/launch-worker-world.ts"
 import { linkBin } from "../../../../modules/testkit/fake-bin.ts"
 
 useLaunchWorld()
@@ -178,6 +178,20 @@ describe("지시서를 고치고 다시 띄우기", () => {
     const edited = await launch(firstArgs(), false)
     assert.equal(edited.code, 0, both(edited))
     assert.match(starts().at(-1)!, /--agent codex --model gpt-6\.3-astra/)
+  })
+
+  test("시작 응답에 실제 모델이 없으면 Orca 가 뒤에 알려 준 모델을 구현한 모델로 기록한다", async () => {
+    writeSpec(astra)
+    prepare()
+    nextStart("ctx_first")
+    orcaReply((args) => {
+      if (args[1] !== "worker-show") return null
+      return result(0, JSON.stringify({ ok: true, result: { dispatch: { id: "ctx_first", taskId: "task_1" }, worker: { stage: "input_accepted", launch: { effective: sol } } } }))
+    })
+    const r = await launch(firstArgs(), false)
+    assert.equal(r.code, 0, both(r))
+    const { agent, model, model_unverified } = history().at(-1)!.effective!
+    assert.deepEqual([agent, model, model_unverified], [sol.agent, sol.model, undefined])
   })
 
   test("Run 을 적지 않은 재시도는 앞 실행의 Run 에서 다시 시작한다", async () => {

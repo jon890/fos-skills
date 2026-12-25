@@ -24,6 +24,7 @@ import {
   both,
   env,
   gitCommand,
+  gitRepo,
   launch,
   lines,
   makeWorktree,
@@ -75,6 +76,22 @@ describe("claude 프로필 준비 판정", () => {
     assert.match(r.stderr, /프로필 p1 에 plugins 링크, settings\.json 가 없어/)
     assert.match(r.stderr, / worker link-profile p1 --apply$/m)
     assert.equal(lines("orca orchestration").length, 0)
+  })
+
+  test("추첨이 고른 Claude 의 프로필이 갖춰지지 않았으면 플러그인을 보지 못하는 worker 를 시작하지 않는다", async () => {
+    profiles(false)
+    gitRepo(worktree)
+    const codex = { agent: "codex", model: "gpt-6.2-sol", effort: "medium" }
+    const claude = { agent: "claude", model: "claude-opus-5-5", effort: "medium" }
+    mkdirSync(env.ORCH_MACHINE_DIR!, { recursive: true })
+    const row = { id: "impl-explore", default_candidate: codex, distribution: "ready", policy_version: "p", candidates: [{ ...claude, rank: 1, ratio: 1 }] }
+    writeFileSync(join(env.ORCH_MACHINE_DIR!, "routing-policy.json"), JSON.stringify({ recalculated_at: Date.now(), catalog: [codex, claude], rows: [row] }))
+    writeFileSync(spec, "# 일\n허락: push\nworker 선택: `codex` `gpt-6.2-sol` effort `medium`. 행: impl-explore. 이유: 테스트.\n담당: `src/a.ts`\n## 할 일\n1. 한 가지 일\n")
+    state({ next_ids: ["ctx_1"], dispatches: { ctx_1: shown("input_accepted") } })
+    const r = await launch(["--worktree", worktree, "--dirty-ack", "테스트"], false)
+    assert.equal(r.code, 1, both(r))
+    assert.match(r.stderr, /프로필 p1 에 plugins 링크, settings\.json 가 없어/)
+    assert.deepEqual(lines("orca orchestration worker-start"), [])
   })
 
   test("갖춰진 프로필이면 띄운다", async () => {
