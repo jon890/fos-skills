@@ -8,17 +8,30 @@ import { MemoryGit } from "../../../../../modules/testkit/git-memory.ts"
 import { ownMark } from "../../lib/spec/common-document.ts"
 import { specMeta } from "../../lib/spec/spec-frontmatter.ts"
 import { writeRecord } from "../../lib/distribution/handoff-records.ts"
-import { admitLaunch, deferLaunch, dropLaunchWait, dropLaunchWaitsOfItem, editLaunchWaits, launchWaits, REPLAY_ID, WAIT_NOTICE_MS, type LaunchRequest } from "../../lib/launch/launch-queue.ts"
+import {
+  admitLaunch,
+  deferLaunch,
+  dropLaunchWait,
+  dropLaunchWaitsOfItem,
+  editLaunchWaits,
+  launchWaits,
+  publishLaunchTurn,
+  REPLAY_ID,
+  WAIT_NOTICE_MS,
+  type LaunchRequest,
+} from "../../lib/launch/launch-queue.ts"
 import { reserveWorker } from "../../lib/machine/machine-capacity.ts"
 import { withRun, withRunAsync, type RunOptions, type RunResult, type Runner } from "../../lib/proc.ts"
 import { acquireQueueLock, releaseQueueLock } from "../../lib/queue/queue-lock.ts"
 import { LIMIT_RECHECK_MS, RETRY_DELAYS_MS, retryLine, type LaunchRetry } from "../../lib/launch/launch-retry.ts"
-import { earlierWaiter } from "../../lib/machine/launch-turn.ts"
-import { baseArg, coordinatorFor, exitText, failureText, noPrArg, retryLaunchWaits, startCallWorktree } from "./launch-queue.ts"
+import { earlierWaiter, TURN_BUSY_MS } from "../../lib/machine/launch-turn.ts"
+import { identity } from "../../lib/process.ts"
+import { replayLock } from "../../lib/cloud/dispatch.ts"
+import { baseArg, checkLaunchQueue, coordinatorFor, exitText, failureText, noPrArg, retryLaunchWaits, startCallWorktree } from "./launch-queue.ts"
 import { memoryOf, prsState } from "../../../tests/fixtures/github-spec.ts"
 import { withGitHub } from "../../lib/github/port.ts"
 import { claimAssignment, rememberAssignmentReceipt, workAssignments } from "../../lib/launch/work-assignment.ts"
-import { launchHistory } from "../../lib/launch/launch-history.ts"
+import { launchHistory, recordHistory } from "../../lib/launch/launch-history.ts"
 import { readLaunch, recordLaunch } from "../../lib/launch/launched.ts"
 import { launchInProcess } from "../../../tests/helpers/launch-worker-inproc.ts"
 import { inProcess } from "../../../tests/helpers/in-process.ts"
@@ -27,7 +40,11 @@ import { unknownFlag } from "../../../tests/helpers/orca-flags.ts"
 import { inprocAsyncRunner } from "../../../tests/fixtures/orch-script-inproc.ts"
 import { main as orch } from "../../../bin/orch.ts"
 import { freshReference, SCRIPTS, startScript } from "../../../tests/helpers/entry-start.ts"
-import { runKey } from "../../lib/coordinator/loop.ts"
+import { registerRun, runKey, unregisterRun } from "../../lib/coordinator/loop.ts"
+import { cloudSpec } from "../../../tests/helpers/cloud-world.ts"
+import { repoGit } from "../../../tests/helpers/repo-git.ts"
+import { initialState } from "./context.ts"
+import type { StepContext } from "./context.ts"
 import { orchOutput } from "../../lib/bundle.ts"
 
 let root: string
@@ -1174,6 +1191,7 @@ test("worker-start 중 끊긴 실행이라도 그 워크트리에 살아 있는 
   assert.equal(history[0].worktree, worktree)
   assert.deepEqual(history[0].interrupted, { code: 143, signal: "SIGTERM", timed_out: false })
   assert.equal(readLaunch(repo, "ctx_live")?.terminal, "term_live")
+  assert.equal(readLaunch(repo, "ctx_live")?.work_id, assignment.work_id)
 })
 
 // 2026-12-07 nhncloud-cli: launch-worker 가 시작 실패로 끝나며 띄운 기록만 남겨, 이력이 없는 채로 완료 감시가 DONE-SUSPECT 를 냈다
@@ -1269,6 +1287,7 @@ test("끊긴 띄우기의 복구 기록에 --base 로 준 기준 브랜치를 �
   assert.equal(baseArg(["--base", "a", "--ba=b"]), "b")
   assert.equal(baseArg(["--spec", "a.md", "--", "--base", "x"]), undefined)
   assert.equal(baseArg(["--spec", "a.md"]), undefined)
+  assert.equal(baseArg(["--branch", "feat/x"]), undefined)
 })
 
 test("끊긴 띄우기의 복구 기록은 --no-pr 로 넣은 요청을 PR 없는 작업으로, --base 로 준 브랜치를 기준으로 남긴다", async () => {
@@ -1291,7 +1310,7 @@ test("끊긴 띄우기의 복구 기록은 --no-pr 로 넣은 요청을 PR 없�
 })
 
 // 지시서의 pr_base 로 띄우다 끊긴 요청 하나를 되살리고 그 기록의 기준을 돌려준다. git 은 기본 브랜치와 갈라진 커밋만 답한다
-async function recoveredWithPrBase(name: string, prBase: string, extra: string[] = [], priorBase?: string) {
+async function recoveredWithPrBase(name: string, prBase: string, extra: string[] = [], priorBase?: string, over: Partial<LaunchRequest> = {}) {
   const spec = request(name).spec!
   const head = [
     "version: 1",
@@ -1305,7 +1324,7 @@ async function recoveredWithPrBase(name: string, prBase: string, extra: string[]
   writeFileSync(spec, ["---", ...head, ...rest, "---", "# 작업", "", "## 할 일", "", "1. 고친다", ""].join("\n"))
   assert.equal(specMeta(spec)?.pr_base, prBase)
   const row = request(name)
-  assert.ok("id" in (await admitLaunch(repo, { ...row, args: extra.some((word) => /^--(?:task|worktree)/.test(word)) ? ["--spec", `${name}.md`, ...extra] : [...row.args, ...extra] })))
+  assert.ok("id" in (await admitLaunch(repo, { ...row, args: extra.some((word) => /^--(?:task|worktree)/.test(word)) ? ["--spec", `${name}.md`, ...extra] : [...row.args, ...extra], ...over })))
   process.env.ORCH_CAPACITY_FORCE = "open"
   const worktree = join(root, `wt-${name}`)
   mkdirSync(join(worktree, ".git"), { recursive: true })
@@ -1350,6 +1369,18 @@ for (const [name, args] of [
     assert.deepEqual(await recoveredWithPrBase(name, "feat/all", args, "feat/old"), { base: "feat/old", base_commit: "c".repeat(40) })
   })
 }
+
+test("멈춘 worker 를 이어 띄우는 요청의 복구 기록은 pr_base 보다 그 worker 의 기준 브랜치를 지킨다", async () => {
+  assert.deepEqual(await recoveredWithPrBase("resumed", "feat/all", [], "feat/old", { command: "resume", resumeDispatch: "ctx_prior" }), { base: "feat/old", base_commit: "c".repeat(40) })
+})
+
+test("앞 작업을 잇더라도 새 워크트리를 만드는 요청의 복구 기록은 pr_base 를 쓴다", async () => {
+  assert.deepEqual(await recoveredWithPrBase("moved", "feat/all", ["--continued-from", "ctx_prior"], "feat/old"), { base: "feat/all", base_commit: "a".repeat(40) })
+})
+
+test("앞 작업을 잇는 새 워크트리에 pr_base 가 없으면 복구 기록은 앞 작업의 기준 브랜치를 쓴다", async () => {
+  assert.deepEqual(await recoveredWithPrBase("moved", "main", ["--continued-from", "ctx_prior"], "feat/old"), { base: "feat/old", base_commit: "c".repeat(40) })
+})
 
 test("새 워크트리의 복구 기록은 같은 경로에 남은 옛 기록의 기준 브랜치를 쓰지 않는다", async () => {
   assert.deepEqual(await recoveredWithPrBase("fresh", "feat/all", [], "feat/old"), { base: "feat/all", base_commit: "a".repeat(40) })
@@ -1434,10 +1465,11 @@ test("시작이 멈춘 뒤 실패가 확인되면 같은 배정을 다시 쓸 �
 
 // ---- 열린 PR 상한 ----
 
-const prLimit = (limit: number) => {
-  mkdirSync(join(repo, ".orch"), { recursive: true })
-  writeFileSync(join(repo, ".orch/config.json"), JSON.stringify({ pipeline: { max_open_prs: limit, authors: ["octo"] } }))
+const orchConfig = (value: Record<string, unknown>, at = repo) => {
+  mkdirSync(join(at, ".orch"), { recursive: true })
+  writeFileSync(join(at, ".orch/config.json"), JSON.stringify(value))
 }
+const prLimit = (limit: number) => orchConfig({ pipeline: { max_open_prs: limit, authors: ["octo"] } })
 const newWork = (name: string, extra: Partial<LaunchRequest> = {}): LaunchRequest => {
   writeFileSync(join(repo, `${name}.md`), `# ${name}\n\n브랜치: \`feat/${name}\`\n`)
   return { ...request(name), newWork: "pr", ...extra }
@@ -1642,4 +1674,585 @@ test("맥에서 두 작업이 거의 동시에 시작해도 마지막 자리 하
   assert.equal(queued.length, 1)
   assert.match(launchWaits(repo)[0].prHold ?? "", /^열린 PR 1개, 시작했지만 PR 이 없는 작업 1개, 상한 2개$/)
   for (const each of got) if (!("id" in each)) each.lease?.finish()
+})
+
+// ---- 한 틱에서 띄우는 차례와 결과 ----
+
+type Wait = ReturnType<typeof launchWaits>[number]
+
+// 맥에 자리가 없을 때 등록해 둔 항목들. 그 뒤에 자리가 난다
+async function queued(...requests: (string | LaunchRequest)[]): Promise<void> {
+  for (const each of requests) await admitLaunch(repo, typeof each === "string" ? request(each) : each)
+  process.env.ORCH_CAPACITY_FORCE = "open"
+}
+const edit = (at: number, over: Partial<Wait>) => editLaunchWaits(repo, (rows) => void Object.assign(rows[at], over))
+const names = () => launchWaits(repo).map((row) => basename(row.spec!, ".md"))
+// 띄우기가 맥의 자리를 받으며 적는 칸. alive 면 그 실행이 아직 살아 있다
+const claimed = (alive: boolean) => ({ claimedAt: Date.now(), claimedBy: process.pid, claimedIdentity: alive ? identity(process.pid)! : "끝난 실행" })
+
+// 띄우기, 기다림, 알림을 일어난 순서대로 적는 틱. 기다리면 시계가 그만큼 간다. 답을 정하지 않은 지시서는 시작된다
+function ordered(answers: Record<string, (row: Wait) => Promise<RunResult> | RunResult> = {}, over: Parameters<typeof retryLaunchWaits>[2] = {}) {
+  const world = {
+    now: Date.now(),
+    events: [] as string[],
+    // 보내지 못할 알림의 종류
+    unsent: "",
+    tick: () =>
+      retryLaunchWaits(repo, "run_a", {
+        now: () => world.now,
+        sleep: async (ms) => {
+          world.events.push(`sleep ${ms}`)
+          world.now += ms
+        },
+        workers: () => ({ ok: true, rows: [] }),
+        notify: (_run, kind, text) => {
+          world.events.push(`${kind} ${basename(text.split("\n")[0], ".md")}`)
+          return kind === world.unsent ? { ok: false, error: "메일 실패" } : { ok: true, id: "sent" }
+        },
+        replay: async (row) => {
+          const name = basename(row.spec!, ".md")
+          if (world.events.push(name) > 10) throw new Error("같은 항목을 되풀이해 띄운다")
+          return (await answers[name]?.(row)) ?? launched(`ctx_${name}`)
+        },
+        ...over,
+      }),
+  }
+  return world
+}
+const waitsAgain = (row: Wait): RunResult => ({ code: 0, stdout: `LAUNCH-QUEUED ${row.id} 상한\n`, stderr: "", timedOut: false })
+
+test("같은 저장소의 대기를 다른 루프가 다시 시도하는 중이면 띄우지 않고, 기다리는 차례만 맥에 알린다", async () => {
+  await queued("first")
+  const lock = replayLock(repo)
+  const token = acquireQueueLock(lock)
+  assert.ok(token)
+  try {
+    const now = Date.now()
+    publishLaunchTurn(repo, [], now)
+    assert.equal(earlierWaiter({ repo: other, registeredAt: now + 1 }, now), null)
+    const world = ordered()
+    await world.tick()
+    assert.deepEqual([world.events, names()], [[], ["first"]])
+    assert.ok(earlierWaiter({ repo: other, registeredAt: now + 1 }, now))
+  } finally {
+    releaseQueueLock(lock, token)
+  }
+})
+
+test("살아 있는 다른 실행이 띄우는 항목은 다시 띄우지도 알리지도 않고 뒤의 항목을 띄운다", async () => {
+  await queued("first", "second")
+  await edit(0, { ...claimed(true), registeredAt: Date.now() - WAIT_NOTICE_MS })
+  const world = ordered()
+  await world.tick()
+  assert.deepEqual([world.events, names()], [["second", "LAUNCH-WAIT-STARTED second"], ["first"]])
+})
+
+test("띄우는 사이 목록에서 뺐거나 다른 실행이 가져간 항목이면 그 실행의 실패를 알리지 않는다", async () => {
+  await queued("first", "second")
+  const world = ordered({
+    first: async (row) => {
+      await dropLaunchWait(repo, row.id)
+      return refused(null)
+    },
+    second: async () => {
+      await edit(0, claimed(true))
+      return refused(null)
+    },
+  })
+  await world.tick()
+  assert.deepEqual([world.events.filter((event) => !event.startsWith("sleep ")), names()], [["first", "second"], ["second"]])
+})
+
+test("앞 항목이 자리를 받으면 끝나기를 기다리지 않고 다음 항목을 띄우고, 모두 끝나야 틱을 마친다", async () => {
+  await queued("first", "second")
+  const world = ordered({
+    first: async () => {
+      await edit(0, claimed(true))
+      // 둘째가 시작됐다고 알린 뒤에 끝난다. 둘째를 띄우지 않으면 0.9초에 끝나 차례가 뒤바뀐다
+      for (let left = 90; left > 0 && !world.events.includes("LAUNCH-WAIT-STARTED second"); left--) await new Promise((resolve) => setTimeout(resolve, 10))
+      await edit(0, claimed(false))
+      return launched("ctx_first")
+    },
+  })
+  await world.tick()
+  assert.deepEqual([world.events.filter((event) => !event.startsWith("sleep ")), names()], [["first", "second", "LAUNCH-WAIT-STARTED second", "LAUNCH-WAIT-STARTED first"], []])
+})
+
+test("자리를 받은 실행이 끝나 결과를 정리하는 중이면 그 결과를 기다리고, 결과를 모른다고 알리지 않는다", async () => {
+  await queued("first")
+  const world = ordered({
+    first: async () => {
+      await edit(0, claimed(false))
+      await new Promise((resolve) => setTimeout(resolve, 600))
+      return launched("ctx_first")
+    },
+  })
+  await world.tick()
+  assert.deepEqual([world.events, names()], [["first", "LAUNCH-WAIT-STARTED first"], []])
+})
+
+test("맥의 자리를 썼거나 썼을 수 있는 실행 뒤에는 증원 간격을 기다리고, 쓰지 않고 실패한 뒤에는 바로 다음을 띄운다", async () => {
+  writeFileSync(process.env.ORCH_MACHINE_CONFIG!, JSON.stringify({ capacity: { grow_interval_sec: 7 } }))
+  for (const [name, answer, waits] of [
+    ["시작했다", () => launched("ctx_first"), true],
+    ["시작하는 호출까지 갔다", () => interrupted(other), true],
+    ["자리를 받은 뒤 실패했다", async () => (await edit(0, claimed(false)), refused(null)), true],
+    ["자리를 받기 전에 실패했다", () => refused(null), false],
+  ] as [string, () => Promise<RunResult> | RunResult, boolean][]) {
+    process.env.ORCH_CAPACITY_FORCE = "memory"
+    await queued("first", "second")
+    const world = ordered({ first: answer })
+    await world.tick()
+    assert.deepEqual(
+      world.events.filter((event) => !event.startsWith("LAUNCH-")),
+      waits ? ["first", "sleep 7000", "second"] : ["first", "second"],
+      name,
+    )
+  }
+})
+
+test("한 틱에서 새로 띄우기는 5분까지만 시작하고 남은 항목은 다음 틱에 띄운다", async () => {
+  await queued("first", "second")
+  const world = ordered({
+    first: () => {
+      world.now += 5 * 60_000
+      return refused(null)
+    },
+  })
+  await world.tick()
+  assert.deepEqual(names(), ["second"])
+  await world.tick()
+  assert.deepEqual(names(), [])
+})
+
+test("다시 대기로 끝난 항목은 곧 풀릴 때만 그 시각까지 기다려 한 번 더 띄운다", async () => {
+  const soon = 3_000
+  for (const [name, lastTry, again] of [
+    ["곧 다시 볼 수 있다", { retryAt: soon }, true],
+    ["다른 저장소가 막 자리를 잡고 있다", { retryAt: soon, busySince: 0 }, true],
+    ["언제 풀릴지 모른다", {}, false],
+    ["이번 틱의 기한까지 풀리지 않는다", { retryAt: 5 * 60_000 }, false],
+    ["다른 저장소에 차례를 넘길 만큼 오래 막혔다", { retryAt: TURN_BUSY_MS, busySince: 0 }, false],
+  ] as [string, { retryAt?: number; busySince?: number }, boolean][]) {
+    process.env.ORCH_CAPACITY_FORCE = "memory"
+    // 앞에 붙잡은 항목이 있어도 다시 볼 시각은 띄운 항목의 것으로 읽는다
+    await queued("front", "first")
+    await hold()
+    const world = ordered({
+      first: async (row) => {
+        if (world.events.length > 1) return launched("ctx_first")
+        const times = Object.fromEntries(Object.entries(lastTry).map(([key, ms]) => [key, start + ms]))
+        await edit(1, { lastTry: { at: start, reason: "맥의 자리를 확인 중", cause: "busy", ...times } })
+        return waitsAgain(row)
+      },
+    })
+    const start = world.now
+    await world.tick()
+    assert.deepEqual(world.events, again ? ["first", `sleep ${soon}`, "first", "LAUNCH-WAIT-STARTED first"] : ["first"], name)
+    for (const { id } of launchWaits(repo)) await dropLaunchWait(repo, id)
+  }
+})
+
+test("띄우는 사이 붙잡히거나 열린 PR 상한에 걸려 다시 대기로 끝난 항목은 건너뛰고 뒤의 항목을 띄운다", async () => {
+  for (const over of [{ held: { at: 1, reason: "후속 지시가 worker 에게 갔는지 몰라" } }, { prHold: "열린 PR 2개, 상한 2개" }] as Partial<Wait>[]) {
+    process.env.ORCH_CAPACITY_FORCE = "memory"
+    // 상한 설정은 등록한 뒤에 둔다. 등록이 열린 PR 을 GitHub 에 묻지 않게 한다
+    orchConfig({})
+    await queued(newWork("first"), "second")
+    prLimit(2)
+    const world = ordered({ first: async (row) => (await edit(0, over), waitsAgain(row)) }, { openPrs: known("feat/x") })
+    await world.tick()
+    assert.deepEqual([world.events, names()], [["first", "second", "LAUNCH-WAIT-STARTED second"], ["first"]], JSON.stringify(over))
+    await dropLaunchWait(repo, launchWaits(repo)[0].id)
+  }
+})
+
+test("실행의 결과는 시작을 알린 줄, 자리를 받은 뒤의 시간 초과, 실패 순으로 읽는다", async () => {
+  const late = { code: 124, timedOut: true }
+  for (const [name, result, claims, kind] of [
+    ["시작하는 호출의 표지도 있다", { ...launched("ctx_first"), stderr: `LAUNCH-START-CALL ${other}\n` }, false, "STARTED"],
+    ["잠깐의 문제라는 줄도 있다", { ...launched("ctx_first"), stderr: `${retryLine(LOST)}\n` }, false, "STARTED"],
+    ["시작을 알린 뒤 시간이 다 됐다", { ...launched("ctx_first"), ...late }, true, "STARTED"],
+    ["잠깐의 문제라는 줄 뒤에 시간이 다 됐다", { ...refused(LOST), ...late }, true, "UNKNOWN"],
+    ["시작하는 호출이 거절됐고 worker 목록을 읽지 못한다", interrupted(other, "거부: 이 워크트리에 터미널이 남아 있다"), false, "FAILED"],
+    ["자리를 받기 전에 시간이 다 됐다", { ...refused(null), ...late }, false, "FAILED"],
+    ["다시 대기한다고 적고 오류로 끝났다", { ...refused(null), stdout: "LAUNCH-QUEUED" }, false, "FAILED"],
+  ] as [string, RunResult, boolean, string][]) {
+    process.env.ORCH_CAPACITY_FORCE = "memory"
+    await queued("first")
+    const answer = async (row: Wait) => {
+      if (claims) await edit(0, claimed(false))
+      return { ...result, stdout: result.stdout.replace("LAUNCH-QUEUED", `LAUNCH-QUEUED ${row.id} 상한`) }
+    }
+    const world = ordered({ first: answer }, { workers: () => ({ ok: false, error: "Orca 응답 없음" }) })
+    await world.tick()
+    assert.deepEqual([world.events, names()], [["first", `LAUNCH-WAIT-${kind} first`], []], name)
+  }
+})
+
+test("다시 시도한 횟수는 그 항목의 것으로 센다. 다 썼어도 띄우는 사이 붙잡혔으면 빼지 않는다", async () => {
+  await queued("first", "second")
+  await hold()
+  await edit(1, { retry: { count: RETRY_DELAYS_MS.length, at: 1, reason: LOST.reason } })
+  const world = ordered({ second: () => refused(LOST) })
+  await world.tick()
+  assert.deepEqual([world.events, names()], [["second", "LAUNCH-WAIT-FAILED second"], ["first"]])
+
+  process.env.ORCH_CAPACITY_FORCE = "memory"
+  await queued("third")
+  await edit(1, { retry: { count: RETRY_DELAYS_MS.length, at: 1, reason: LOST.reason } })
+  const again = ordered({ third: async () => (await hold(1), refused(LOST)) })
+  await again.tick()
+  assert.deepEqual([again.events, names()], [["third"], ["first", "third"]])
+})
+
+test("결과 알림을 보내지 못한 항목은 앞 실행의 선점이 남아 있어도 그 결과를 지킨다", async () => {
+  await queued("first")
+  await edit(0, { ...claimed(false), outcome: { kind: "LAUNCH-WAIT-FAILED", text: "거부: 이미 있다" } })
+  const world = ordered()
+  world.unsent = "LAUNCH-WAIT-FAILED"
+  await assert.rejects(world.tick(), /메일 실패/)
+  assert.deepEqual([world.events, launchWaits(repo)[0].outcome?.text], [["LAUNCH-WAIT-FAILED first"], "거부: 이미 있다"])
+})
+
+test("알림을 보내다 예외가 나면 오류로 알리고 결과를 남겨 다시 보낸다", async () => {
+  await queued("first")
+  const broken = ordered(
+    {},
+    {
+      notify: () => {
+        throw new Error("Orca 가 없다")
+      },
+    },
+  )
+  await assert.rejects(broken.tick(), /LAUNCH-WAIT-STARTED Orca 가 없다/)
+  const world = ordered()
+  await world.tick()
+  assert.deepEqual([world.events, names()], [["LAUNCH-WAIT-STARTED first"], []])
+})
+
+test("알리는 사이 그 항목이 목록에서 빠졌으면 다른 항목을 지우지 않는다", async () => {
+  await queued("first", "second")
+  const { id } = launchWaits(repo)[0]
+  await edit(0, { outcome: { kind: "LAUNCH-WAIT-FAILED", text: "거부" } })
+  process.env.ORCH_CAPACITY_FORCE = "memory"
+  await ordered(
+    {},
+    {
+      notify: () => {
+        void dropLaunchWait(repo, id)
+        return { ok: true, id: "sent" }
+      },
+    },
+  ).tick()
+  assert.deepEqual(names(), ["second"])
+})
+
+test("결과는 띄우기를 요청한 Run 에 알리고, 그 Run 이 루프의 등록에서 빠졌으면 지금 메인에 알린다", async () => {
+  recordLaunch(repo, { dispatch: "ctx_old", worktree: other, run: "run_c", branch: null, spec: null })
+  const runs = [{ run: null }, { run: "run_a" }, { run: "run_b" }]
+  for (const [over, target, loop] of [
+    [{ run: "run_d", args: ["--run", "run_b"] }, "run_d", undefined],
+    [{ args: ["--name", "x", "--run", "run_b"] }, "run_b", undefined],
+    [{ args: ["--run=run_b"] }, "run_b", undefined],
+    [{ args: ["--name", "x", "--", "--run", "run_b"] }, "run_a", undefined],
+    [{ args: [], resumeDispatch: "ctx_old" }, "run_c", undefined],
+    [{ args: [], resumeDispatch: "ctx_none" }, "run_a", undefined],
+    [{ run: "run_b" }, "run_b", runs],
+    [{ run: "run_gone" }, "run_a", runs],
+  ] as [Partial<Wait>, string, typeof runs | undefined][]) {
+    await admitLaunch(repo, request("first"))
+    await edit(0, { run: undefined, ...over, outcome: { kind: "LAUNCH-WAIT-FAILED", text: "거부" } })
+    const targets: string[] = []
+    await ordered({}, { notify: (run) => (targets.push(run), { ok: true, id: "sent" }), ...(loop ? { runs: loop } : {}) }).tick()
+    assert.deepEqual(targets, [target], JSON.stringify(over))
+  }
+})
+
+// ---- 끊긴 실행의 기록 ----
+
+// 판정 줄 없이 끊긴 요청 하나의 dispatch 를 worker 목록에서 찾은 틱. git 은 워크트리의 브랜치만 답한다
+async function recovered(row: Record<string, unknown>, over: Partial<LaunchRequest> = {}): Promise<string> {
+  process.env.ORCH_CAPACITY_FORCE = "memory"
+  await queued({ ...request("cut"), ...over })
+  mkdirSync(other, { recursive: true })
+  const runner: Runner = (argv) => ({
+    code: argv[0] === "ps" || argv.includes("symbolic-ref") ? 0 : 1,
+    stdout: argv[0] === "ps" ? "Mon Dec 14 00:00:00 2026 node x\n" : "feat/cut\n",
+    stderr: "",
+    timedOut: false,
+  })
+  let notice = ""
+  await withRun(runner, () =>
+    ordered(
+      { cut: () => interrupted(other) },
+      { workers: () => ({ ok: true, rows: [{ ...liveRow(other), ...row }] }), notify: (_run, kind, text) => ((notice = `${kind} ${text}`), { ok: true, id: "sent" }) },
+    ).tick(),
+  )
+  return notice
+}
+
+test("끊긴 실행의 띄운 기록에는 요청의 PR 상한 이유와 워크트리의 브랜치, worker 목록의 Run 을 남긴다", async () => {
+  writeFileSync(request("cut").spec!, "# 작업\n\n브랜치: `feat/cut`\n")
+  await recovered({ runId: "run_worker" }, { openPrAck: "급한 수정" })
+  const found = readLaunch(repo, "ctx_live")
+  assert.deepEqual([found?.branch, found?.run, found?.open_pr_ack, found?.opens_pr, found?.completion], ["feat/cut", "run_worker", "급한 수정", true, undefined])
+  assert.equal(launchHistory(repo)[0].branch, "feat/cut")
+})
+
+test("worker 목록에 Run 이 없으면 띄운 Run 을 적고, 상한을 넘긴 이유가 없으면 그 칸을 두지 않는다", async () => {
+  await recovered({ runId: null })
+  const found = readLaunch(repo, "ctx_live")
+  assert.ok(found)
+  assert.deepEqual([found.run, "open_pr_ack" in found], ["run_a", false])
+})
+
+test("영구 이력만 있고 띄운 기록이 없으면 기록을 만들고, 이력은 dispatch 마다 하나만 둔다", async () => {
+  const entry = { task: null, terminal: null, run: "run_a", worktree: other, spec: null, branch: null, at: "2026-12-16T00:00:00Z", title: null, row: null, retry_of: null }
+  recordHistory(repo, { ...entry, dispatch: "ctx_live" })
+  assert.match(await recovered({}), /^LAUNCH-WAIT-STARTED /)
+  assert.ok(readLaunch(repo, "ctx_live"))
+  assert.equal(launchHistory(repo).length, 1)
+  // 다른 dispatch 의 이력은 이 dispatch 의 것이 아니다
+  await recovered({ dispatchId: "ctx_next" })
+  assert.deepEqual(
+    launchHistory(repo).map((row) => row.dispatch),
+    ["ctx_live", "ctx_next"],
+  )
+  assert.match(await recovered({ dispatchId: "ctx_next" }), /띄우기 기록은 이미 있다/)
+  assert.equal(launchHistory(repo).length, 2)
+})
+
+for (const [name, row] of [
+  ["dispatch 가 돌고 있으면", { workerState: "starting" }],
+  ["worker 가 일하고 있으면", { dispatchStatus: "dispatched" }],
+] as const)
+  test(`끊긴 실행의 최초 배정은 ${name} 잇고, 아직 시작하지 않았으면 잇지 않는다`, async () => {
+    const spec = request("cut").spec!
+    const text = "# 작업\n담당: `src/a.ts`\n## 할 일\n1. 변경"
+    writeFileSync(spec, text)
+    const claim = await claimAssignment(repo, { spec, text, branch: "feat/cut", worktree: other, at: "2026-12-16T00:00:00.000Z", task: null, previous: null })
+    assert.ok(claim && claim !== "pending")
+    await recovered({ dispatchId: "ctx_wait", dispatchStatus: "pending", workerState: "starting" })
+    assert.equal(workAssignments(repo)[0].first_dispatch, undefined)
+    assert.equal(readLaunch(repo, "ctx_wait")?.work_id, undefined)
+    await recovered(row)
+    assert.equal(workAssignments(repo)[0].first_dispatch, "ctx_live")
+    assert.deepEqual([readLaunch(repo, "ctx_live")?.work_id, launchHistory(repo).at(-1)?.work_id], [claim.work_id, claim.work_id])
+  })
+
+// ---- 클라우드에서 시작할 항목의 띄우기 확인 ----
+
+const cloudOn = { cloud: { enabled: true } }
+
+test("정리를 기다려 미룬 클라우드 항목이라도 저장소가 클라우드를 껐거나, 다른 실행이 띄우는 중이거나, 결과가 있거나, 열린 PR 상한에 걸렸으면 띄우기를 다시 부르지 않는다", async () => {
+  const limited = { ...cloudOn, pipeline: { max_open_prs: 1, authors: ["octo"] } }
+  for (const [name, config, over, events] of [
+    ["껐다", {}, {}, []],
+    ["띄우는 중이다", cloudOn, claimed(true), []],
+    ["결과가 있다", cloudOn, { outcome: { kind: "LAUNCH-WAIT-FAILED", text: "거부" } }, ["LAUNCH-WAIT-FAILED first"]],
+    ["상한에 걸렸다", limited, { newWork: "pr", prHold: "열린 PR 1개, 상한 1개" }, []],
+  ] as [string, Record<string, unknown>, Partial<Wait>, string[]][]) {
+    // 상한 설정은 등록한 뒤에 둔다. 등록이 열린 PR 을 GitHub 에 묻지 않게 한다
+    orchConfig({})
+    cloudSpec(repo, "first")
+    await admitLaunch(repo, request("first"))
+    await edit(0, { cloudPending: true, ...over })
+    orchConfig(config)
+    const world = ordered({}, { openPrs: known("feat/x") })
+    world.unsent = "LAUNCH-WAIT-FAILED"
+    await world.tick().catch((error: Error) => assert.match(error.message, /메일 실패/))
+    assert.deepEqual(world.events, events, name)
+    await editLaunchWaits(repo, (rows) => void rows.splice(0))
+  }
+})
+
+test("저장소가 클라우드를 껐으면 정리를 기다리던 클라우드 항목도 맥에서 띄운다", async () => {
+  cloudSpec(repo, "first")
+  await queued("first")
+  await edit(0, { cloudPending: true })
+  const world = ordered()
+  await world.tick()
+  assert.deepEqual([world.events, names()], [["first", "LAUNCH-WAIT-STARTED first"], []])
+})
+
+test("코디네이터 터미널을 확인하지 못하면 클라우드에서만 시작하는 항목에 이유를 남기고 띄우지 않는다", async () => {
+  orchConfig(cloudOn)
+  cloudSpec(repo, "first", { lines: ["cloud: only"] })
+  cloudSpec(repo, "second")
+  await admitLaunch(repo, request("second"))
+  await editLaunchWaits(repo, (rows) => {
+    rows[0].cloudPending = true
+    rows.unshift({ ...rows[0], id: "only", spec: request("first").spec, args: request("first").args, cloudOnly: true })
+  })
+  const world = ordered({}, { coordinator: () => undefined })
+  await world.tick()
+  assert.deepEqual(world.events, [])
+  const [only, plain] = launchWaits(repo)
+  assert.match(only.cloudBlocked ?? "", /Run run_a 의 코디네이터 터미널을 확인하지 못했다/)
+  assert.equal(plain.cloudBlocked, undefined)
+})
+
+test("정리를 기다려 미룬 클라우드 항목은 한 틱에 한 번만 띄워 보고, 그 사이 정리가 끝났으면 같은 틱에 맥에서 띄운다", async () => {
+  orchConfig(cloudOn)
+  for (const done of [false, true]) {
+    cloudSpec(repo, "first")
+    process.env.ORCH_CAPACITY_FORCE = "memory"
+    await queued("first")
+    await edit(0, { cloudPending: true })
+    const world = ordered({
+      first: async (row) => {
+        if (world.events.length > 1) return launched("ctx_first")
+        if (done) await edit(0, { cloudPending: undefined })
+        return waitsAgain(row)
+      },
+    })
+    await world.tick()
+    assert.deepEqual(world.events, done ? ["first", "first", "LAUNCH-WAIT-STARTED first"] : ["first"])
+    await editLaunchWaits(repo, (rows) => void rows.splice(0))
+  }
+})
+
+test("정리를 기다리던 클라우드 항목이 맥의 자리를 받으면 그 실행이 끝날 때까지 기다린다", async () => {
+  orchConfig(cloudOn)
+  cloudSpec(repo, "first")
+  await queued("first")
+  await edit(0, { cloudPending: true })
+  const world = ordered({
+    first: async () => {
+      await edit(0, claimed(false))
+      await new Promise((resolve) => setTimeout(resolve, 600))
+      return launched("ctx_first")
+    },
+  })
+  await world.tick()
+  assert.deepEqual([world.events, names()], [["first", "LAUNCH-WAIT-STARTED first"], []])
+})
+
+test("클라우드에서만 시작하는 항목은 잠깐의 문제로 거절돼도 맥의 다시 시도에 넣지 않고 결과를 알린다", async () => {
+  orchConfig(cloudOn)
+  cloudSpec(repo, "first", { lines: ["cloud: only"] })
+  await admitLaunch(repo, request("second"))
+  await edit(0, { spec: request("first").spec, cloudPending: true, cloudOnly: true })
+  const world = ordered({ first: () => refused(LOST) })
+  await world.tick()
+  assert.deepEqual([world.events, names()], [["first", "LAUNCH-WAIT-FAILED first"], []])
+})
+
+test("클라우드에서만 시작하는 항목은 한 틱에 알림을 되풀이하지 않는다", async () => {
+  orchConfig(cloudOn)
+  await admitLaunch(repo, request("lost"))
+  const old = { cloudOnly: true as const, registeredAt: Date.now() - WAIT_NOTICE_MS }
+  await edit(0, old)
+  const lost = ordered()
+  await lost.tick()
+  assert.deepEqual(lost.events, ["LAUNCH-WAIT-SPEC lost"], "지시서를 잃은 것만 알리고 30분 알림을 겹치지 않는다")
+  await edit(0, { cloudSpecLost: undefined, outcome: { kind: "LAUNCH-WAIT-FAILED", text: "거부" } })
+  const failed = ordered()
+  failed.unsent = "LAUNCH-WAIT-FAILED"
+  await assert.rejects(failed.tick(), /메일 실패/)
+  assert.deepEqual(failed.events, ["LAUNCH-WAIT-FAILED lost"], "보내지 못한 결과는 다음 틱에 다시 보낸다")
+})
+
+test("틱이 도는 사이 지시서를 클라우드에서만 시작하도록 고치면 맥에서 띄우지 않는다", async () => {
+  orchConfig(cloudOn)
+  cloudSpec(repo, "second", { lines: ["cloud: true"] })
+  await queued("first", "second")
+  await edit(0, { outcome: { kind: "LAUNCH-WAIT-FAILED", text: "거부" } })
+  const events: string[] = []
+  await ordered(
+    {},
+    {
+      notify: (_run, kind) => {
+        events.push(kind)
+        cloudSpec(repo, "second", { lines: ["cloud: only"] })
+        return { ok: true, id: "sent" }
+      },
+      replay: async () => assert.fail("클라우드에서만 시작하는 작업을 맥에서 띄우면 안 된다"),
+    },
+  ).tick()
+  assert.deepEqual([events, names(), launchWaits(repo)[0].cloudOnly], [["LAUNCH-WAIT-FAILED"], ["second"], true])
+})
+
+// ---- 담당 저장소 ----
+
+// repo 의 루프가 담당 저장소 other 의 대기 목록을 다시 시도하는 틱. Orca 와 띄우기는 함수가 답하고, 다시 띄운 지시서와 보낸 알림을 적는다
+async function coveredTick(over: { runList?: boolean } = {}) {
+  const launches: string[] = []
+  const sent: string[] = []
+  const reply = (result: unknown): RunResult => ({ code: 0, stdout: JSON.stringify({ ok: true, result }), stderr: "", timedOut: false })
+  const failed: RunResult = { code: 1, stdout: JSON.stringify({ ok: false, error: "가짜 실패" }), stderr: "", timedOut: false }
+  const runs = [
+    { id: "run_a", coordinator_handle: "term_a" },
+    { id: "run_o", coordinator_handle: "term_o" },
+  ]
+  const orca = (args: string[]): RunResult => {
+    if (args[1] === "run-list") return over.runList === false ? failed : reply({ runs })
+    if (args[0] === "terminal") return reply({ terminals: runs.map((run) => ({ handle: run.coordinator_handle, agentIdentity: "claude", connected: true })), truncated: false })
+    if (args[0] === "repo") return reply({ repos: [] })
+    if (args[1] === "worker-list") return reply({ workers: [], scope: { source: "all" }, page: {} })
+    if (args[1] === "send") return reply({ message: { id: `msg_${sent.push(args[args.indexOf("--body") + 1])}` } })
+    return failed
+  }
+  const refuse: Runner = () => failed
+  const runner: Runner = (argv, opts = {}) =>
+    argv[0] === "orca" ? orca(argv.slice(1)) : argv[0] === "ps" ? { ...failed, code: 0, stdout: "Mon Dec 14 00:00:00 2026 node x\n" } : repoGit(refuse)(argv, opts)
+  process.env.ORCA = "orca"
+  const ctx = { repo, primary: "run_a", runs: [{ run: "run_a", specsDir: null }], previous: {} } as unknown as StepContext
+  const step = await withRun(runner, () =>
+    withRunAsync(
+      async (argv, opts = {}) => {
+        if (!argv.some((word) => word.endsWith("launch-worker.ts"))) return runner(argv, opts)
+        launches.push(argv[argv.indexOf("--name") + 1])
+        return { ...refused(null) }
+      },
+      () => checkLaunchQueue(ctx, { ...initialState(), prs: { ok: true, mine: [] } }),
+    ),
+  )
+  return { launches, sent, error: step.errors?.launchQueue ?? null }
+}
+
+async function covered(over: Partial<Wait> = {}): Promise<void> {
+  for (const at of [repo, other]) mkdirSync(join(at, ".git"), { recursive: true })
+  orchConfig({ pipeline: { main_repos: [other] } })
+  orchConfig(cloudOn, other)
+  process.env.ORCH_CAPACITY_FORCE = "memory"
+  await admitLaunch(other, { ...request("away"), spec: join(other, "away.md"), cwd: other })
+  await editLaunchWaits(other, (rows) => void Object.assign(rows[0], over))
+  process.env.ORCH_CAPACITY_FORCE = "open"
+}
+
+test("담당 저장소에 자기 메인이 없으면 대신 띄우고, 있거나 있는지 모르면 띄우지 않는다", async () => {
+  await covered()
+  registerRun(other, "run_o", null)
+  assert.deepEqual((await coveredTick()).launches, [])
+  assert.deepEqual((await coveredTick({ runList: false })).launches, [])
+  unregisterRun(other, "run_o")
+  const { launches, sent } = await coveredTick()
+  assert.deepEqual([launches, launchWaits(other)], [["away"], []])
+  assert.match(sent[0], /\(저장소 other\)/)
+})
+
+test("담당 저장소의 자기 루프가 돌면 등록된 메인이 없어도 클라우드 항목이 있는 대기 목록을 대신 처리하지 않는다", async () => {
+  await covered({ cloud: { key: null, issue: null }, cloudFirst: true })
+  cloudSpec(other, "away")
+  mkdirSync(join(other, ".orch/state"), { recursive: true })
+  writeFileSync(join(other, ".orch/state/loop.json"), JSON.stringify({ pid: process.pid, run: "run_o", repo: other, tick_sec: 60, alive_at: new Date().toISOString() }))
+  // 클라우드 표시가 없는 항목도 자기 루프가 띄운다
+  await editLaunchWaits(other, (rows) => void rows.push({ ...rows[0], id: "plain", cloud: undefined, cloudFirst: undefined }))
+  assert.deepEqual((await coveredTick()).launches, [])
+  assert.deepEqual(
+    launchWaits(other).map((row) => row.cloudFirst),
+    [true, undefined],
+  )
+})
+
+test("담당 저장소의 클라우드 항목은 맡은 루프를 찾지 못하면 맥에서 띄우고, 클라우드에서만 시작하는 항목에는 이유를 남긴다", async () => {
+  await covered({ cloud: { key: null, issue: null }, cloudFirst: true })
+  cloudSpec(other, "away")
+  assert.deepEqual((await coveredTick()).launches, ["away"])
+  await covered({ cloudOnly: true })
+  cloudSpec(other, "away", { lines: ["cloud: only"] })
+  assert.deepEqual((await coveredTick()).launches, [])
+  assert.match(launchWaits(other)[0].cloudBlocked ?? "", /자기 상주 루프가 없어/)
 })
