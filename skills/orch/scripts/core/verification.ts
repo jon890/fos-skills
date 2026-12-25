@@ -285,8 +285,14 @@ export function launchedEvents(events: readonly VerificationEvent[], pr: number 
   return asked.some((event) => event.round === round) || assignee === null || status === "stopped" ? assignEvents(events, pr, input) : []
 }
 
+type ChoiceEvent = VerificationEvent & { type: "choice" }
+// 이 PR 에 독립 검증이 필요한지 고른 사건 가운데 따를 것. 여러 번 골랐으면 마지막 것이다. 고르지 않았으면 null 이다.
+// 자동 머지의 판정(hasChoice), 준비됨의 등록, 조회가 모두 이 함수로 읽는다
+export const lastChoice = (events: readonly VerificationEvent[] | null, pr: number | null): ChoiceEvent | null =>
+  events?.findLast((event): event is ChoiceEvent => event.type === "choice" && event.pr === pr) ?? null
+
 // 이 PR 에 독립 검증이 필요한지 한 번이라도 골랐는가. 고른 뒤 커밋이 붙어도 그대로다(스펙 REQ15)
-export const hasChoice = (events: readonly VerificationEvent[] | null, pr: number): boolean => events?.some((event) => event.type === "choice" && event.pr === pr) ?? false
+export const hasChoice = (events: readonly VerificationEvent[] | null, pr: number): boolean => lastChoice(events, pr) !== null
 
 // 지시서에 미리 적은 선택을 이 PR 의 선택으로 적어도 되는가. 이미 있는 선택은 덮지 않고, 어느 PR 의 것인지 모르는 사건이 있으면 기다린다.
 // "필요 없음" 은 이 PR 에 검증이 하나라도 있거나 다른 PR 의 사건이 있으면 적지 않는다. "필요" 는 취소하지 않은 검증이 등록돼 있을 때만 적는다. 검증 없이 선택만 남으면 자동 머지가 열린다
@@ -297,6 +303,20 @@ export function canChooseAhead(events: readonly VerificationEvent[] | null, pr: 
 }
 
 export const CHOICE_MISSING = "독립 검증이 필요한지 아직 고르지 않았다"
+
+// 검증 요청이 없는 PR 을 조회할 때 상태 대신 보일 글과 할 일. 요청이 있으면 null 이고 verificationNext 를 쓴다.
+// 머지를 막는지는 답하지 않는다. 필요 없다고 고른 PR 과 큐가 머지한 PR 에는 할 일이 없다. 그 밖에 닫힌 PR 인지는 부르는 쪽이 GitHub 에서 본다
+export function unrequested(events: readonly VerificationEvent[], pr: number | null, target: string): { text: string; next: string | null } | null {
+  if (verificationState(events, pr).status !== "none") return null
+  const choice = lastChoice(events, pr)?.choice
+  if (choice === "not-needed") return { text: "필요 없음", next: null }
+  const ended = pr !== null && lastMerge(events, pr)?.step === "done"
+  const request = code(VERIFICATION_COMMANDS.request(target))
+  if (choice === "needed") return { text: "필요, 아직 요청이 없다", next: ended ? null : request }
+  // 고를 worker 가 끝났을 때 코디네이터가 할 일은 VERIFICATION-CHOICE-MISSING 알림(loop/steps/verification.ts)과 같다
+  const unneeded = pr === null ? "" : `, 필요 없으면 ${code(`orch queue merge ${pr}`)}`
+  return { text: `선택 없음, ${CHOICE_MISSING}`, next: ended ? null : `맡은 worker 가 ${code(readyCommand(pr ?? undefined))} 로 고른다. 고를 worker 가 없으면, 검증이 필요할 때 ${request}${unneeded}` }
+}
 
 export type VerificationHold = { code: string; text: string; next: string }
 

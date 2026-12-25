@@ -2,8 +2,22 @@ import assert from "node:assert/strict"
 import { readFileSync } from "node:fs"
 import { join } from "node:path"
 import { describe, test } from "node:test"
-import { assign, cancel, fail, merge, pass, request, stopped } from "../../tests/fixtures/verification-events.ts"
-import { assignEvents, hasVerification, linkEvents, readyCommand, receiveEvents, registerEvents, sameEvents, verificationHold, verificationState, verifiedCommit } from "./verification.ts"
+import { assign, cancel, choice, fail, merge, pass, request, stopped } from "../../tests/fixtures/verification-events.ts"
+import {
+  assignEvents,
+  hasChoice,
+  hasVerification,
+  lastChoice,
+  linkEvents,
+  readyCommand,
+  receiveEvents,
+  registerEvents,
+  sameEvents,
+  unrequested,
+  verificationHold,
+  verificationState,
+  verifiedCommit,
+} from "./verification.ts"
 import type { BranchPull, RegisterSource } from "./verification.ts"
 import { parseVerification, renderVerification, type VerificationEvent } from "./verifications.schema.ts"
 
@@ -43,6 +57,37 @@ describe("다른 맥에서 받은 사건", () => {
     assert.deepEqual(kinds(receiveEvents([], waiting, stamp)).at(-1), ["stopped", null])
     assert.equal(receiveEvents(waiting, waiting, stamp).length, 2)
     assert.equal(receiveEvents([], [...running, pass(1, V)], stamp).length, 3)
+  })
+})
+
+describe("독립 검증이 필요한지의 선택", () => {
+  test("선택이 여러 번이면 그 PR 의 마지막 것을 따르고, 다른 PR 의 선택은 보지 않는다", () => {
+    const events = [choice(1, "needed"), choice(1, "not-needed"), choice(2, "needed")]
+    assert.equal(lastChoice(events, 1)?.choice, "not-needed")
+    assert.equal(lastChoice(events, 2)?.choice, "needed")
+    assert.deepEqual([lastChoice(events, 3), lastChoice(null, 1), hasChoice(events, 1), hasChoice(events, 3)], [null, null, true, false])
+  })
+
+  test("검증 요청이 없는 PR 은 필요 없음, 필요, 고르지 않음을 구별하고 할 일도 각각 다르다", () => {
+    const [unneeded, needed, missing] = [[choice(1, "not-needed")], [choice(1, "needed")], []].map((events: VerificationEvent[]) => unrequested(events, 1, "1"))
+    assert.deepEqual(unneeded, { text: "필요 없음", next: null })
+    assert.match(needed!.text, /^필요.*요청이 없다/)
+    assert.match(needed!.next!, /orch verification request 1 /)
+    assert.match(missing!.text, /아직 고르지 않았다/)
+    assert.ok(missing!.next!.includes(readyCommand(1)), missing!.next!)
+  })
+
+  test("검증을 요청했으면 선택이 아니라 검증 상태를 따른다", () => {
+    for (const events of [
+      [choice(1), request(1)],
+      [choice(1, "needed"), ...running, cancel(1)],
+    ])
+      assert.equal(unrequested(events, 1, "1"), null)
+  })
+
+  test("이미 머지한 PR 에는 고르거나 요청하라고 하지 않는다", () => {
+    for (const events of [[merge(1, "done")], [choice(1, "needed"), merge(1, "done")]]) assert.equal(unrequested(events, 1, "1")!.next, null)
+    assert.ok(unrequested([merge(1, "failed")], 1, "1")!.next)
   })
 })
 

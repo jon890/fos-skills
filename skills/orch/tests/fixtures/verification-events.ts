@@ -34,6 +34,9 @@ export const fail = (pr: number | null, commit: string, round = "r1", blocking: 
 export const stopped = (pr: number | null, round = "r1", dispatch = "ctx_a"): VerificationEvent => ({ ...common(pr), type: "stopped", round, assignee: worker(dispatch), reason: "결과 없이 끝났다" })
 export const cancel = (pr: number | null, round = "r1"): VerificationEvent => ({ ...common(pr), type: "cancel", round, cause: "unneeded", reason: "필요 없다", run: "run_x" })
 export const choice = (pr: number, value: "needed" | "not-needed" = "not-needed"): VerificationEvent => ({ ...common(pr), type: "choice", choice: value, dispatch: "ctx_impl" })
+// 클라우드 작업의 지시서가 고른 선택
+export const specChoice = (pr: number, value: "needed" | "not-needed" = "not-needed", reason = "문서만 고친다"): VerificationEvent =>
+  ({ ...common(pr), type: "choice", choice: value, dispatch: "job0", spec: { path: "/specs/a.md", reason } })
 export const merge = (pr: number | null, step: "attempt" | "done" | "failed", head = "abc"): VerificationEvent => ({ ...common(pr), type: "merge", head, step })
 
 // 저장소 폴더의 기록 파일. 큐와 루프를 띄우기 전에 기록을 두거나 끝난 뒤 읽을 때 쓴다. 파일 이름 규칙은 lib/verification/store.ts 가 갖는다
