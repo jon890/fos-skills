@@ -1,4 +1,4 @@
-// Python fnmatch.fnmatchcase 의 glob 을 정규식으로 바꾸는 한 벌이다. 문서 glob(core/overlap.ts), --agent-glob(cleanup/steps/terminals.ts),
+// Python fnmatch.fnmatchcase 의 glob 을 정규식으로 바꾸는 한 벌이다. 문서 glob(core/overlap.ts),
 // 지시서 담당 경로(spec/spec-lint.ts)가 쓴다. `*` 와 `?` 는 `/` 와 줄바꿈에도 맞고 대소문자를 가린다. 만든 정규식을 기억하지 않는다.
 
 // 대괄호 안의 글자(inner)를 `u` 정규식의 글자 묶음으로 바꾼다. Python fnmatch 처럼 거꾸로 된 범위는 양 끝까지 지우고, 범위를 만들지 않는 하이픈은 글자로 둔다.
