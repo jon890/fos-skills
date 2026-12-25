@@ -353,6 +353,36 @@ describe("리뷰 worker 준비", () => {
     assert.deepEqual([existsSync(reviewWt), lines("orca orchestration worker-start")], [false, []])
   })
 
+  // 두 후보의 비율을 반씩 두고 띄운 뒤, 저장된 최초 배정을 돌려준다
+  const drawReview = async (row: string, agent: string, candidates: object[]) => {
+    const [text, choice] = [readFileSync(spec, "utf8"), candidates[0]]
+    writeFileSync(spec, `${text}담당: \`src/a.ts\`\n## 할 일\n1. 검토한다\n`)
+    mkdirSync(env.ORCH_MACHINE_DIR!, { recursive: true })
+    const rows = [{ id: row, default_candidate: choice, distribution: "ready", policy_version: "p", candidates: candidates.map((one) => ({ ...one, rank: 1, ratio: 0.5 })) }]
+    writeFileSync(join(env.ORCH_MACHINE_DIR!, "routing-policy.json"), JSON.stringify({ recalculated_at: Date.now(), catalog: candidates, rows }))
+    state({ next_ids: ["ctx_1"], dispatches: { ctx_1: shown("input_accepted") } })
+    const r = await launch(["--repo", proj, "--name", "review-pr-5"], false)
+    assert.equal(r.code, 0, both(r))
+    assert.match(lines("orca orchestration worker-start")[0], new RegExp(`--agent ${agent} `))
+    return JSON.parse(readFileSync(join(proj, ".orch/state/work-assignments.json"), "utf8"))[0].allocation
+  }
+  const opusHigh = { agent: "claude", model: "claude-opus-5-6", effort: "high" }
+  const solHigh = { agent: "codex", model: "gpt-6.2-sol", effort: "high" }
+
+  test("보안 리뷰는 구현이 Claude 여도 추첨에서 Claude 만 고른다", async () => {
+    implementedBy("claude", "claude-opus-5-5", "high")
+    chooseReviewer(opusHigh.agent, opusHigh.model, opusHigh.effort, "security-review")
+    const allocation = await drawReview("security-review", "claude", [opusHigh, solHigh])
+    assert.deepEqual(allocation.shares, [{ ...opusHigh, ratio: 1 }])
+  })
+
+  test("구현한 제공자를 모르는 리뷰는 같은 제공자를 뽑을 수 있으므로 추첨하지 않고 지시서의 조합을 쓴다", async () => {
+    chooseReviewer(solHigh.agent, solHigh.model, solHigh.effort)
+    writeFileSync(spec, readFileSync(spec, "utf8").replace(/^리뷰 PR: .*\n/m, ""))
+    const allocation = await drawReview("review", "codex", [solHigh, opusHigh])
+    assert.deepEqual([allocation.kind, allocation.selected], ["default", solHigh])
+  })
+
   test("보안 리뷰도 구현 모델보다 낮으면 거절하고 같은 등급 이상의 Claude 를 알린다", async () => {
     implementedBy("claude", "claude-opus-5-5", "high")
     const low = await reviewLaunch(chooseReviewer("claude", "claude-sonnet-5-5", "high", "security-review"))
