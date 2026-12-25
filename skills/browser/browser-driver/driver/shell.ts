@@ -3,15 +3,24 @@
 import { constants } from "node:os"
 import { WAIT_INTERVAL } from "./config.ts"
 import { DriverError } from "./errors.ts"
+import { eprint } from "./io.ts"
 import { dumpJson, normalizeNewlines, pyDecode, pySplitLines, pyStrip } from "./pylike.ts"
 import { runtimeSpawnSync, runtimeEnv } from "./runtime.ts"
 
+type RunOptions = { checkMarker?: string; stdinText?: string; checkExit?: boolean; timeoutMs?: number }
+
 // 외부 명령을 돌리고 stdout+stderr 를 한 덩어리로 돌려준다.
+export function run(argv: string[], opts: RunOptions = {}): string {
+  const { stdout, stderr } = runParts(argv, opts)
+  return stdout + stderr
+}
+
+// 외부 명령을 돌리고 stdout 과 stderr 를 나눠 돌려준다.
 //
 // check_marker 가 있으면 출력 줄머리에서 그 표식을 찾아 실패로 판정한다. 백엔드가 실패를 종료 코드로 알리지 않기 때문이다 (실측).
 // stdin_text 를 주면 그 문자열을 표준 입력으로 넘기고, 없으면 표준 입력을 물려준다.
 // checkExit 가 참이면 0 이 아닌 종료 코드를 실패로 판정한다.
-export function run(argv: string[], opts: { checkMarker?: string; stdinText?: string; checkExit?: boolean; timeoutMs?: number } = {}): string {
+export function runParts(argv: string[], opts: RunOptions = {}): { stdout: string; stderr: string } {
   // subprocess 는 문자열이 아닌 인자를 TypeError 로 거절한다
   for (const arg of argv) if (typeof arg !== "string") throw new TypeError(`expected str, bytes or os.PathLike object, not ${typeof arg}`)
   const done = runtimeSpawnSync(argv[0], argv.slice(1), {
@@ -31,13 +40,20 @@ export function run(argv: string[], opts: { checkMarker?: string; stdinText?: st
   }
   // text=True: 로캘 인코딩(UTF-8)으로 엄격히 읽고 줄바꿈을 \n 으로 바꾼다
   const decode = (bytes: Buffer | null) => normalizeNewlines(pyDecode(bytes ?? Buffer.alloc(0)))
-  const out = decode(done.stdout) + decode(done.stderr)
+  const stdout = decode(done.stdout)
+  const stderr = decode(done.stderr)
+  const out = stdout + stderr
   if (opts.checkMarker) {
     for (const line of pySplitLines(out)) if (line.startsWith(opts.checkMarker)) throw new DriverError(pyStrip(out))
   }
   const code = done.status ?? -(constants.signals[done.signal as keyof typeof constants.signals] ?? 0)
   if (opts.checkExit && code !== 0) throw new DriverError(pyStrip(out) || `${argv[0]} 가 종료 코드 ${code} 로 끝났다`)
-  return out
+  return { stdout, stderr }
+}
+
+// 성공한 백엔드가 stderr 에 쓴 경고를 그대로 전한다. 반환값에 섞으면 부르는 쪽이 경고까지 값으로 읽는다
+export function passStderr(stderr: string): void {
+  if (pyStrip(stderr)) eprint(stderr.replace(/\n+$/, ""))
 }
 
 // js 명령의 반환값을 백엔드와 무관한 한 가지 형식으로 맞춘다.

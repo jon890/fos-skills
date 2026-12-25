@@ -15,7 +15,7 @@ const cases: Case[] = [
   { name: "orca 성공과 JSON 출력", driver: "orca", args: ["js", "P", "1"], rules: [{ stdout: '{"ok":true,"result":{"result":1}}\n' }], code: 0 },
   { name: "orca 백엔드 실패", driver: "orca", args: ["url", "P"], rules: [{ stdout: '{"ok":false,"error":{"code":"E","message":"실패"}}\n' }], code: 1 },
   { name: "orca 사용법 오류", driver: "orca", args: ["nav", "P"], rules: [], code: 2 },
-  { name: "cmux 성공과 stdout+stderr", driver: "cmux", args: ["url", "4"], rules: [{ stdout: "url\n", stderr: "경고\n" }], code: 0 },
+  { name: "cmux 성공과 stderr 분리", driver: "cmux", args: ["url", "4"], rules: [{ stdout: "url\n", stderr: "경고\n" }], code: 0 },
   { name: "cmux 종료 실패", driver: "cmux", args: ["url", "4"], rules: [{ code: 3, stderr: "Access denied\n" }], code: 1 },
   { name: "cmux 미지원 명령", driver: "cmux", args: ["worktree", "4"], rules: [], code: 2 },
   { name: "agent 성공과 종료 코드 무시", driver: "agent-browser", args: ["url", "S"], rules: [{ stdout: "url\n", code: 5 }], code: 0 },

@@ -5,7 +5,7 @@ import { DriverError, UsageError } from "../errors.ts"
 import { READY_TIMEOUT_DEFAULT, WAIT_TIMEOUT_DEFAULT } from "../config.ts"
 import { eprint } from "../io.ts"
 import { JsonDecodeError, dumpJson, loadJson, parsePyInt, pyPath, pyStrOf, pySuffix, pyTruthy } from "../pylike.ts"
-import { jsValue, run } from "../shell.ts"
+import { jsValue, passStderr, runParts } from "../shell.ts"
 import { Backend, closeOnFailure } from "./base.ts"
 import { runtimeEnv } from "../runtime.ts"
 
@@ -61,10 +61,14 @@ export class OrcaBackend extends Backend {
   //
   // orca wait --load 는 이미 로드된 페이지에서도 항상 시간이 초과되므로 쓰지 않는다 (실측).
   private call(path: string, ...orcaArgs: string[]): any {
-    const raw = run([this.binary, ...orcaArgs, "--json"])
+    const { stdout, stderr } = runParts([this.binary, ...orcaArgs, "--json"])
+    const raw = stdout + stderr
+    // stdout 이 비면 stderr 를 응답으로 본다. 둘 다 있으면 stderr 는 경고라 응답에 섞지 않는다
+    const alone = stdout.trim() !== ""
     let data: unknown
     try {
-      data = loadJson(raw)
+      data = loadJson(alone ? stdout : raw)
+      if (alone) passStderr(stderr)
     } catch (error) {
       if (error instanceof JsonDecodeError) throw new DriverError(`orca 응답이 JSON 이 아니다:\n${raw}`)
       throw error
@@ -119,6 +123,8 @@ export class OrcaBackend extends Backend {
       const create = ["tab", "create", "--url", url]
       if (worktree) create.push("--worktree", worktree)
       const handle = this.call("browserPageId", ...create)
+      // 빈 핸들로 이어 가면 준비와 close 가 탭을 정하지 않은 호출이 되어 다른 탭을 건드릴 수 있다
+      if (typeof handle !== "string" || !handle.trim()) throw new DriverError(`orca 가 핸들을 내지 않았다: ${dumpJson(handle)}. 열린 탭이 남았을 수 있으므로 화면을 확인한다`)
       closeOnFailure(
         handle,
         () => this.ready(handle, timeout),

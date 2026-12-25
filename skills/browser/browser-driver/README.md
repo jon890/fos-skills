@@ -102,6 +102,8 @@ export BROWSER_CONFIG="/실제/설정/browser.config.json"
 빈 핸들은 백엔드를 부르지 않고 종료 코드 2 로 거절한다. `open` 이 실패하면 `PAGE=$(...)` 이 빈 값이 되고,
 그대로 넘기면 백엔드가 탭을 정하지 않은 호출로 읽어 다른 탭을 조작할 수 있다.
 
+`orca` 가 `open` 의 응답에 빈 핸들을 주면 드라이버는 그 값으로 기다리거나 닫지 않고 종료 코드 1 로 끝낸다.
+
 **`open` 이 실패하면 그 호출이 만든 탭을 닫는다.** `ego`, `orca`, `cmux` 에서 그렇다. 부르는 쪽은 핸들을 받지 못해 스스로 닫을 수 없다.
 닫지 못한 탭은 stderr 에 핸들을 알린다. ego 가 응답하지 않아 프로세스째 끝난 때는 핸들을 알 수 없으므로 `pages` 로 찾는다.
 
@@ -144,6 +146,8 @@ export BROWSER_CONFIG="/실제/설정/browser.config.json"
 | orca | 지원 | 미지원 |
 | agent-browser (더 이상 관리하지 않음) | 지원 | 미지원 |
 | cmux | 지원 (`set-input-files` 를 제공하는 버전) | 미지원 |
+
+**`orca` 와 `cmux` 가 성공하면서 stderr 에 쓴 경고는 반환값에 섞지 않는다.** 값을 내는 명령은 그 경고를 드라이버의 stderr 로 전한다.
 
 **ego 의 업데이트 알림(`[ego-browser:notice]`)은 반환값에서 떼어 stderr 로 보낸다.**
 ego 는 그 줄을 반환값 뒤에 줄바꿈 없이 붙이므로 그대로 두면 `grep -v` 로 알림을 빼려다 결과까지 잃는다.
