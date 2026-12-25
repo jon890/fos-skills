@@ -483,6 +483,25 @@ test("담당 저장소의 워크트리 목록을 읽지 못하면 틱마다 같�
   assert.equal((await track())["cloud:repo@run_hub"], null)
 })
 
+test("git 이 충돌이라고 하면서 충돌한 파일을 알려 주지 않으면 담당 저장소의 충돌이 풀린 것으로 보지 않는다", async () => {
+  const conflict = { head: "b".repeat(40), count: 1, at: Date.now() - MINUTE, outcome: "sent", result: "", told: false } as const
+  seed(world.repo, "a", { state: "pr-open", pr: 3, notified: { start: true, ci: true }, problems: { conflict } })
+  open(world.repo, pr(3, "a", "SUCCESS"))
+  const answers = world.extra!
+  // 한 폴더를 둘로 나눠 옮긴 PR 에서 git 2.43 이 이렇게 답한다. 종료 코드 1 에 트리 id 만 있고 파일 줄이 없다
+  let merges = 0
+  world.extra = (argv, opts) => {
+    if (argv.includes("rev-parse") && argv.includes("refs/remotes/origin/main")) return answer(`${"0".repeat(40)}\n`)
+    if (argv.includes("cat-file")) return answer()
+    if (!argv.includes("merge-tree")) return answers(argv, opts)
+    merges++
+    return { code: 1, stdout: `${"f".repeat(40)}\n`, stderr: "", timedOut: false }
+  }
+  await track()
+  assert.equal(merges, 1)
+  assert.deepEqual(cloudRecords(world.repo)[0].problems?.conflict, conflict)
+})
+
 // ---- 옛 PR 이 닫혀 끝난 기록 ----
 
 const HOUR = 60 * MINUTE

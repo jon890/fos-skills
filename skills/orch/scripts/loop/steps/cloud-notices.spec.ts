@@ -5,12 +5,14 @@ import { basename, join } from "node:path"
 import { afterEach, beforeEach, mock } from "node:test"
 import { cloudRow, cloudSpec, cloudWorld, type CloudWorld } from "../../../tests/helpers/cloud-world.ts"
 import { memoryOf, prsState } from "../../../tests/fixtures/github-spec.ts"
+import { REPO_CONFIG } from "../../../tests/fixtures/multi-mac.ts"
 import { test } from "../../../tests/helpers/lock-test.ts"
 import { boardPath } from "../../lib/board/board-file.ts"
 import { readBoard } from "../../lib/board/board.ts"
-import { cloudFile, cloudRecords, counted, editCloudRecords, endCloud, updateCloudRecord, type CloudRecord } from "../../lib/cloud/records.ts"
+import { cloudFile, cloudRecords, counted, editCloudRecords, endCloud, PR_GONE, updateCloudRecord, type CloudRecord } from "../../lib/cloud/records.ts"
 import { cloudMark } from "../../lib/cloud/prompt.ts"
 import { cloudClone } from "../../lib/cloud/start.ts"
+import { writeRecord } from "../../lib/distribution/handoff-records.ts"
 import { withOutside } from "../../lib/github/outside.ts"
 import { markMergedAt } from "../../lib/queue/finish-marks.ts"
 import { saveText } from "../../lib/fs.ts"
@@ -323,6 +325,148 @@ test("추적하던 PR 이 머지됐는지 확인하지 못하면 닫혔거나 �
     assert.deepEqual([kinds().filter((kind) => kind.startsWith("CLOUD")), record().state], [["CLOUD-PR-CI"], "ended"], name)
     assert.match(sent.find((one) => one.kind === "CLOUD-PR-CI")!.body, /CI 결과 모름\. PR 은 이미 닫혔거나 머지됐다/, name)
   }
+})
+
+for (const [name, told] of [
+  ["첫 CI 결과를 알린 뒤", true],
+  ["첫 CI 결과를 알리기 전에", false],
+] as const) {
+  test(`${name} 루프의 GitHub 계정이 바뀌어 열린 PR 이 남의 것으로 읽혀도 끝내거나 닫혔다고 알리지 않고, 계정이 돌아오면 이어서 본다`, async () => {
+    seed({ state: "pr-open", pr: 3, prBy: "mark", prAt: Date.now() - MINUTE, notified: { start: true, ...(told ? { ci: true } : {}) } })
+    prs = [pr(3)]
+    github = { user: "another" }
+    await run()
+    await run("fast")
+    assert.deepEqual([record().state, record().pr, kinds(), fetches.length, lists()], ["pr-open", 3, [], 0, 1])
+    github = {}
+    prs = [pr(3, { statusCheckRollup: [check("FAILURE")] })]
+    await run()
+    assert.deepEqual([record().state, resent.length], ["pr-open", 1])
+  })
+}
+
+for (const [name, told] of [
+  ["첫 CI 결과를 알린 뒤", true],
+  ["첫 CI 결과를 알리기 전에", false],
+] as const) {
+  test(`${name} 닫혀 끝난 PR 을 같은 번호로 다시 열면 다시 추적해 CI 실패를 그 세션에 보낸다`, async () => {
+    seed({ state: "pr-open", pr: 3, prBy: "mark", prAt: Date.now() - MINUTE, ...(told ? { ci: { state: "passed", checks: [] }, notified: { start: true, ci: true } } : {}) })
+    prs = [pr(3, { state: "CLOSED" })]
+    await run()
+    await run()
+    assert.deepEqual([record().state, kinds()], ["ended", told ? [] : ["CLOUD-PR-CLOSED"]])
+    prs = [pr(3)]
+    await run()
+    assert.deepEqual([record().state, record().pr, record().endedAt, record().note], ["pr-open", 3, null, null])
+    prs = [pr(3, { statusCheckRollup: [check("FAILURE")] })]
+    await run()
+    assert.deepEqual([resent.length, kinds()], [1, told ? [] : ["CLOUD-PR-CLOSED", "CLOUD-PR-CI"]])
+  })
+}
+
+for (const [name, marks] of [
+  ["두 작업의 표시가 함께 있어도", ["a", "a-r1"]],
+  ["옛 작업의 표시만 있어도", ["a"]],
+] as const) {
+  test(`같은 브랜치로 다시 맡긴 작업이 있으면 다시 열린 PR 에 ${name} 옛 작업을 되살리거나 옛 세션에 보내지 않는다`, async () => {
+    seed({ state: "pr-open", pr: 3, prBy: "mark", prAt: Date.now() - MINUTE, ci: { state: "passed", checks: [] }, notified: { start: true, ci: true } })
+    prs = [pr(3, { state: "CLOSED" })]
+    await run()
+    const again = { state: "running", branch: "feat/a", specBranch: "feat/a", startedAt: Date.now(), launchedAt: Date.now(), url: `${SESSION}2`, notified: { start: true } } as const
+    editCloudRecords(world.repo, (rows) => void rows.push(cloudRow("a-r1", world.repo, again)))
+    prs = [pr(3, { body: marks.map(cloudMark).join("\n"), statusCheckRollup: [check("FAILURE")] })]
+    await run()
+    await run()
+    assert.equal(record().state, "ended")
+    assert.ok(resent.every((one) => one.argv.at(-1) !== "session_fake01"))
+  })
+}
+
+for (const [name, conclusion] of [
+  ["알리고", "SUCCESS"],
+  ["모른 채", null],
+] as const) {
+  test(`틱 사이에 열렸다 닫힌 PR 의 CI 결과를 닫혔다는 알림에만 ${name} 끝낸 뒤 PR 이 다시 열리면 첫 CI 결과를 알린다`, async () => {
+    seed({ startedAt: Date.now() - 300 * MINUTE, launchedAt: Date.now() - 300 * MINUTE })
+    prs = [pr(3, { state: "CLOSED", statusCheckRollup: [check(conclusion)] })]
+    await run()
+    assert.deepEqual([record().state, kinds()], ["ended", ["CLOUD-PR-CLOSED"]])
+    prs = [pr(3, { headRefOid: "b".repeat(40), statusCheckRollup: [check("SUCCESS")] })]
+    await run()
+    await run()
+    assert.deepEqual([record().state, kinds()], ["pr-open", ["CLOUD-PR-CLOSED", "CLOUD-PR-CI"]])
+  })
+}
+
+test("닫혔다는 알림의 표시가 남은 채 끝난 옛 기록도 PR 이 다시 열리면 첫 CI 결과를 알린다", async () => {
+  for (const state of [undefined, "pending"] as const) {
+    editCloudRecords(world.repo, (rows) => void rows.splice(0))
+    sent = []
+    seed({ state: "pr-open", pr: 3, prBy: "mark", prAt: Date.now() - MINUTE, ci: state ? { state, checks: [] } : null, notified: { start: true, ci: true } })
+    updateCloudRecord(world.repo, "a", (row) => endCloud(row, PR_GONE, Date.now()))
+    prs = [pr(3, { statusCheckRollup: [check("SUCCESS")] })]
+    await run()
+    await run()
+    assert.deepEqual([record().state, kinds()], ["pr-open", ["CLOUD-PR-CI"]])
+  }
+})
+
+test("상대 인스턴스가 있으면 브랜치 이름만으로 찾은 PR 은 상대의 것일 수 있어 다시 열려도 되살리지 않고, 표시가 있으면 되살린다", async () => {
+  writeFileSync(join(world.repo, ".orch/peer-boundary.json"), JSON.stringify(REPO_CONFIG))
+  seed({ state: "pr-open", pr: 3, prBy: "branch", prAt: Date.now() - MINUTE, notified: { start: true, ci: true } })
+  updateCloudRecord(world.repo, "a", (row) => endCloud(row, PR_GONE, Date.now()))
+  prs = [pr(3, { body: "" })]
+  await run()
+  assert.equal(record().state, "ended")
+  prs = [pr(3)]
+  await run()
+  assert.deepEqual([record().state, record().prBy], ["pr-open", "mark"])
+})
+
+test("오래전에 찾은 PR 이 닫혔다가 다시 열리면 CI 를 기다린 시간을 다시 연 때부터 재고, 다시 오래 걸리면 한 번 더 알린다", async () => {
+  const at = Date.now() - 72 * 60 * MINUTE
+  seed({ state: "pr-open", pr: 3, prBy: "mark", startedAt: at, launchedAt: at, prAt: at })
+  prs = [pr(3)]
+  await run()
+  assert.deepEqual(kinds(), ["CLOUD-CI-WAIT"])
+  prs = [pr(3, { state: "CLOSED" })]
+  await run()
+  prs = [pr(3)]
+  await run()
+  assert.deepEqual([record().state, kinds()], ["pr-open", ["CLOUD-CI-WAIT", "CLOUD-PR-CLOSED"]])
+  updateCloudRecord(world.repo, "a", (row) => void (row.prAt = Date.now() - 120 * MINUTE))
+  await run()
+  assert.deepEqual(kinds(), ["CLOUD-CI-WAIT", "CLOUD-PR-CLOSED", "CLOUD-CI-WAIT"])
+})
+
+test("다른 인스턴스에 넘긴 기능의 PR 은 다시 열려도 되살리지 않고, 담당 범위를 읽지 못한 틱에는 미룬다", async () => {
+  const boundary = join(world.repo, ".orch/peer-boundary.json")
+  writeFileSync(boundary, JSON.stringify(REPO_CONFIG))
+  seed({ state: "pr-open", pr: 3, prBy: "mark", prAt: Date.now() - MINUTE, ci: { state: "passed", checks: [] }, notified: { start: true, ci: true } })
+  prs = [pr(3, { state: "CLOSED" })]
+  await run()
+  const handoff = { version: 1, id: "ho-20261208000000-out", role: "send", state: "sent", issue: "https://github.com/octo/app/issues/10", item: "one", peer: REPO_CONFIG.peers[0], branch: "feat/a" }
+  world.run(() => writeRecord(world.repo, { ...handoff, commit: "a".repeat(40), summary: "", messages: [], updatedAt: "" } as never))
+  prs = [pr(3)]
+  await run()
+  assert.equal(record().state, "ended")
+  writeFileSync(boundary, "{")
+  await run()
+  assert.equal(record().state, "ended")
+  // 상대 인스턴스 설정이 없으면 모든 PR 이 이 인스턴스의 것이다
+  rmSync(boundary)
+  await run()
+  assert.equal(record().state, "pr-open")
+})
+
+test("메인이 끝낸 작업의 PR 은 닫혔다가 다시 열려도 되살리지 않는다", async () => {
+  seed({ state: "pr-open", pr: 3, prBy: "mark", prAt: Date.now() - MINUTE })
+  updateCloudRecord(world.repo, "a", (row) => endCloud(row, "메인이 끝냈다", Date.now()))
+  prs = [pr(3, { state: "CLOSED" })]
+  await run()
+  prs = [pr(3)]
+  await run()
+  assert.deepEqual([record().state, record().note, kinds()], ["ended", "메인이 끝냈다", []])
 })
 
 test("닫혔다는 알림을 보내지 못하면 끝내지 않고 다음 틱에 다시 보낸다", async () => {

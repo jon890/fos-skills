@@ -176,16 +176,25 @@ export async function sendCloudNotices(ctx: CloudPlace, state: CloudPrs, deliver
     return true
   }
   const end = (row: CloudRecord) => void updateCloudRecord(repo, row.id, (entry) => endCloud(entry, PR_GONE, now))
+  // 첫 CI 를 알리기 전에 닫힌 작업을 끝낸다. 같은 PR 이 다시 열리면 첫 결과를 알리도록, 닫혔다는 알림이 남긴 표시를 지운다
+  const endUntold = (row: CloudRecord) =>
+    void updateCloudRecord(repo, row.id, (entry) => {
+      endCloud(entry, PR_GONE, now)
+      delete entry.notified.ci
+    })
+
+  // 추적하는 PR 이 열려 있지만 내 PR 로 읽히지 않는지. 루프의 GitHub 계정이나 pipeline.authors 가 바뀌면 그렇다. 닫힌 것이 아니므로 그대로 둔다
+  const openElsewhere = (row: CloudRecord): boolean => state.prs.ok && (state.prs.others ?? []).some((one) => one.number === row.pr)
 
   // 열린 목록에서 추적하는 PR
   const tracked = (row: CloudRecord): void => {
     if (!state.prs.ok || row.pr === null) return
     const pr = state.prs.mine.find((one) => one.number === row.pr)
     if (!pr) {
-      if (state.prs.full) return
+      if (state.prs.full || openElsewhere(row)) return
       if (row.notified.ci) return end(row)
       const gone = goneFate(row)
-      if (gone && closedNotice(row, row.pr, gone.url, row.ci, gone.fate)) end(row)
+      if (gone && closedNotice(row, row.pr, gone.url, row.ci, gone.fate)) endUntold(row)
       return
     }
     noteBase(row, pr)
@@ -412,7 +421,7 @@ export async function sendCloudNotices(ctx: CloudPlace, state: CloudPrs, deliver
     const waiting = rows.filter((row) => row.state === "running" || row.state === "overdue")
     // 첫 CI 를 알리기 전에 열린 목록에서 사라진 PR 의 작업. 머지됐는지 이 틱의 이력으로 가린다
     const mine = new Set(state.prs.mine.map((pr) => pr.number))
-    const gone = state.prs.full ? [] : rows.filter((row) => row.state === "pr-open" && !row.notified.ci && row.pr !== null && !mine.has(row.pr))
+    const gone = state.prs.full ? [] : rows.filter((row) => row.state === "pr-open" && !row.notified.ci && row.pr !== null && !mine.has(row.pr) && !openElsewhere(row))
     vanished = gone.map((row) => row.pr!)
     if (waiting.length + gone.length === 0) return
     const open = [...state.prs.mine, ...(state.prs.others ?? [])].map((pr) => pr.number)
@@ -486,7 +495,7 @@ export async function sendCloudNotices(ctx: CloudPlace, state: CloudPrs, deliver
     noteBase(found, pr)
     // 열린 PR 은 다음 틱의 CI 감시가 판정한 결과로 알린다
     const fate = pr.merged === null ? null : pr.merged ? "merged" : "closed"
-    if (!pr.open && closedNotice(found, pr.number, pr.url, found.ci, fate)) end(found)
+    if (!pr.open && closedNotice(found, pr.number, pr.url, found.ci, fate)) endUntold(found)
     return true
   }
   // 기한 알림에 붙이는 원격 브랜치의 상태

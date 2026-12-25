@@ -94,8 +94,11 @@ function conflictsIn(repo: string, unread: (reason: string) => void): (pr: OwnPr
     const base = bases.get(pr.base)!
     const fetched = base.ok ? fetchPrHead(repo, { number: pr.number, headRefName: pr.branch, headRefOid: pr.head, isCrossRepository: false }) : base
     const merged = base.ok && fetched.ok ? conflicts(repo, base.sha, pr.head) : null
-    if (merged?.ok) return merged.conflict ? merged.files : []
-    unread(`#${pr.number} 의 충돌을 확인하지 못했다: ${oneLine(merged ? merged.error : !fetched.ok ? fetched.error : "")}`)
+    // 폴더를 둘로 나눠 옮긴 충돌은 git 이 파일을 알려 주지 않는다. 빈 목록은 충돌이 없다는 뜻이라 확인하지 못한 것으로 둔다
+    const nameless = merged?.ok && merged.conflict && merged.files.length === 0
+    if (merged?.ok && !nameless) return merged.files
+    const why = nameless ? "충돌하지만 git 이 파일을 알려 주지 않았다" : merged && !merged.ok ? merged.error : !fetched.ok ? fetched.error : ""
+    unread(`#${pr.number} 의 충돌을 확인하지 못했다: ${oneLine(why)}`)
     return null
   }
 }
