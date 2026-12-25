@@ -10,6 +10,8 @@
 //     앞에서 대입한 변수(`D=...; sed -n 1p "$D/a.txt"`)와 환경 변수, `~`, 앞선 cd 를 풀어 본다.
 //     옮겨 간 폴더를 모르면(`cd -`, popd, OLDPWD, 모르는 변수) 그 뒤의 상대 경로는 보지 않는다.
 //     경로가 아닌 자리는 보지 않는다. grep, rg, sed, awk, jq 의 검색어나 스크립트, `--exclude` 처럼 무늬를 받는 옵션의 값이다.
+//     `/` 없이 이름만 적은 `tool-results` 는 세션 폴더에서만 경로로 본다. 다른 곳에는 이 폴더가 없어 검색어나 무늬다.
+//     세션 폴더에서도 옵션 바로 뒤나 `--옵션=` 뒤에 있으면 `tree -I tool-results` 처럼 옵션의 값일 수 있어 보지 않는다.
 //     `find <projects> -path '*/tool-results/*'` 와 `rg -g` 처럼 projects 나 그 아래에서 이 폴더를 골라 읽는 것은 막는다.
 //     find 에 `!`, `-not`, `-prune` 이 있거나 glob 이 `!` 로 시작하면 빼는 조건일 수 있어 무늬로는 막지 않는다.
 //     설정 폴더는 CLAUDE_CONFIG_DIR 과 `~/.claude` 다. 심볼릭 링크를 푼 자리와도 비교한다. 저장소 안의 이름이 같은 폴더는 다른 자리라 막지 않는다.
@@ -21,7 +23,8 @@
 // 읽지 않는데도 막는 것: 그 밖의 명령에 글로 넘긴 경로(`jq --arg`), 파일이 있는지만 보는 `[ -f <경로> ]`,
 //     이름만 보거나 지우는 ls, stat, rm, 이 폴더로 옮기는 cd.
 // 읽는데도 놓치는 것: 스크립트 글 안의 경로(`python3 -c`, eval, 셸에 넘기는 heredoc 본문), heredoc 본문의 `$( )`, `echo <경로> | xargs cat`,
-//     명령 치환, 배열, `${D%/}` 같은 확장, read 로 만든 경로, 낱말 가운데 붙은 경로(`dd if=`, `grep -f<경로>`), 경로 여럿을 한 변수에 넣은 것, 설정 폴더에서 시작하는 `find -L`, 붙여 쓴 `-g<무늬>` 로 고른 것. 갈래마다 다르게 대입한 변수와 갈래 안의 cd 는 마지막 것만 본다.
+//     명령 치환, 배열, `${D%/}` 같은 확장, read 로 만든 경로, 낱말 가운데 붙은 경로(`dd if=`, `grep -f<경로>`), 경로 여럿을 한 변수에 넣은 것, 설정 폴더에서 시작하는 `find -L`, 붙여 쓴 `-g<무늬>` 로 고른 것,
+//     스크립트 없이 쓴 `jq < <경로>`(파일을 스크립트 자리로 본다), 세션 폴더에서 옵션 바로 뒤에 이름만 적은 폴더(`rg --files tool-results`). 갈래마다 다르게 대입한 변수와 갈래 안의 cd 는 마지막 것만 본다.
 //     `tool-results` 를 변수로 쪼갠 이름은 사전 확인이 뺀다.
 //
 // 입력은 stdin 의 hook JSON 이다. 거부할 때만 deny 결정을 stdout 으로 낸다. 읽지 못한 입력은 통과시킨다.
@@ -36,6 +39,7 @@ import { isUnattended } from "./lib/unattended.ts"
 import { directRun, hookInvocation } from "./shell-text.ts"
 
 const FOLDER = "tool-results"
+const SESSION_FOLDER = /^\/[^/]+\/[^/]+\/tool-results$/
 const ASSIGNMENT = /^([A-Za-z_]\w*)(\+?)=([^]*)$/
 const VARIABLE = /\$(?:\{([A-Za-z_]\w*)(?::?-([^{}]*))?\}|([A-Za-z_]\w*))/g
 // `<<`, `<<<`, `<( )`, `<&`, `<>` 가 아닌 `<`. Lexer 는 리다이렉션의 대상을 버리므로 공백으로 바꿔 인자로 읽게 한다
@@ -101,11 +105,14 @@ function pathOf(text: string, dir: string | null): string | null {
   return dir === null || /^[$`]/.test(text) ? null : resolve(dir, text)
 }
 
-function isSaved(path: string, folders: string[]): boolean {
+// 이름만 적은 폴더(named)는 `<프로젝트>/<세션>` 바로 아래일 때만 저장된 출력이다
+function isSaved(path: string, folders: string[], named: boolean): boolean {
   const at = `${path}/`.indexOf(`/${FOLDER}/`)
   if (at < 0) return false
   const folder = path.slice(0, at + 1 + FOLDER.length)
-  const inside = [folder, realPath(folder)].some((one) => folders.some((projects) => one.startsWith(`${projects}/`) && !/\s/.test(one.slice(projects.length))))
+  const inside = [folder, realPath(folder)].some((one) =>
+    folders.some((projects) => one.startsWith(`${projects}/`) && !/\s/.test(one.slice(projects.length)) && (!named || SESSION_FOLDER.test(one.slice(projects.length)))),
+  )
   // 폴더 이름과 파일 이름에는 공백이 없다. 공백이 있으면 경로로 시작하는 글이다
   return inside && !/\s/.test(path.slice(at))
 }
@@ -194,8 +201,12 @@ function savedOutput(command: string, cwd: string | null, folders: string[], var
     const dir = dirOf(scope)
     const { texts, picked, places } = readingOf(values, program)
     for (const [i, value] of values.entries()) {
-      const path = texts.has(i) ? null : pathOf(/^-[\w-]*=([^]*)$/.exec(value)?.[1] ?? value, dir)
-      if (path !== null && isSaved(path, folders)) return path
+      const attached = /^-[\w-]*=([^]*)$/.exec(value)?.[1]
+      const named = (attached ?? value) === FOLDER
+      // `-` 와 `--` 는 값을 받는 옵션이 아니다
+      const optionValue = attached !== undefined || /^-(?!-?$)/.test(values[i - 1] ?? "")
+      const path = texts.has(i) || (named && optionValue) ? null : pathOf(attached ?? value, dir)
+      if (path !== null && isSaved(path, folders, named)) return path
     }
     if (picked !== undefined) {
       const from = places.map((place) => pathOf(place, dir)).find((path) => path !== null && folders.some((projects) => `${path}/`.startsWith(`${projects}/`)))

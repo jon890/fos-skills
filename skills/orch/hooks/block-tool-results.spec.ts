@@ -119,6 +119,12 @@ describe("worker 가 저장된 도구 출력을 셸로 읽는 명령", () => {
     ["메시지 옵션과 이름이 같은 다른 명령의 옵션", "cat -b <출력>/abc.txt"],
     ["커밋 메시지 파일로 읽는 경로", "git commit -F <출력>/abc.txt"],
     ["heredoc 뒤의 명령", "cat <<'EOF'\n본문\nEOF\ncat <출력>/abc.txt"],
+    ["세션 폴더로 옮긴 뒤 폴더 이름만 적은 검색", `cd <설정>/${SESSION} && grep -rn x tool-results`],
+    ["다른 심볼릭 링크를 거친 세션 폴더에서 폴더 이름만 적은 검색", `cd <다른 프로필>/${SESSION} && rg -n x tool-results`],
+    ["세션 폴더에서 -- 뒤에 폴더 이름만 적은 검색", `cd <설정>/${SESSION} && grep -rn x -- tool-results`],
+    ["세션 폴더에서 한 번 더 옮긴 뒤의 파일 이름", `cd <설정>/${SESSION}; cd -P tool-results; cat abc.txt`],
+    ["세션 폴더에서 옵션 바로 뒤에 적은 파일", `cd <설정>/${SESSION} && head -v tool-results/abc.txt`],
+    ["projects 폴더에서 glob 으로 고른 상대 경로", "cd <설정>/projects && cat */*/tool-results/abc.txt"],
   ]) {
     test(`막는다: ${name}`, async () => {
       const reason = await reasonOf(inputOf(fill(command)))
@@ -164,6 +170,14 @@ describe("worker 가 저장된 도구 출력을 셸로 읽는 명령", () => {
     ["옮겨 간 폴더에서 -e 로 이름을 찾는 grep", "cd <설정>/projects/-repo; grep -e tool-results s1.jsonl"],
     ["옮겨 간 폴더에서 xargs 로 이름을 찾는 grep", "cd <설정>/projects/-repo; ls | xargs grep -l tool-results"],
     ["옮겨 간 폴더의 목록에서 이름을 빼는 grep", "cd <설정>/projects/-repo; ls | grep -v tool-results"],
+    ["옮겨 간 폴더에서 -I 로 뺀 tree", "cd <설정>/projects/-repo && tree -I tool-results"],
+    ["옮겨 간 폴더에서 -E 로 뺀 fd", "cd <설정>/projects/-repo && fd -E tool-results"],
+    ["옮겨 간 폴더에서 -I 로 뺀 eza", "cd <설정>/projects/-repo && eza --tree -I tool-results"],
+    ["옮겨 간 폴더에서 -I 로 뺀 du", "cd <설정>/projects && du -h -I tool-results"],
+    ["세션 폴더에서 -I 로 뺀 tree", `cd <설정>/${SESSION} && tree -I tool-results`],
+    ["세션 폴더에서 등호로 붙여 뺀 eza", `cd <설정>/${SESSION} && eza --tree --ignore-glob=tool-results`],
+    ["옮겨 간 폴더에서 묶어 쓴 옵션에 줄 길이를 주고 이름을 찾는 rg", "cd <설정>/projects/-repo && rg -nM 200 tool-results s1.jsonl"],
+    ["옮겨 간 폴더에서 묶어 쓴 옵션에 종류를 주고 이름을 찾는 rg", "cd <설정>/projects/-repo && rg -nt json tool-results"],
     ["검색어 자리의 경로", "rg '<출력>/abc.txt' docs"],
     ["cd - 로 돌아온 뒤의 검색", `cd <설정>/${SESSION} && ls subagents; cd - >/dev/null; rg -n tool-results skills`],
     ["cd - 로 돌아온 뒤의 상대 경로", `cd <설정>/${SESSION} && ls subagents; cd -; cat tool-results/abc.txt`],
