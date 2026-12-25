@@ -94,10 +94,33 @@ test("설치된 Orca 가 그 옵션이나 명령을 다시 받으면 알리지 �
   assert.deepEqual(readRejectedFlags(), [])
 })
 
-test("마지막 거절이 이틀을 넘으면 지우고, 그 전에는 agent-context 를 읽지 못해도 알린다", () => {
+test("값을 받던 옵션이 스위치로 바뀌어 인자가 남은 거절은 명령이 있어도 지우지 않고 그 뜻을 알린다", () => {
+  reject(["orchestration", "worker-list", "--limit", "100"], "Unknown command: orchestration worker-list 100")
+  const { out } = lines([{ path: ["orchestration", "worker-list"], aliases: [], flags: ["limit"] }])
+  assert.match(out[0], /^ORCA-FLAG-REJECTED orchestration worker-list \(명령\) \(뒤에 인자가 남아 거절됐다\. 값을 받던 옵션이 스위치로 바뀌었을 수 있다\) \d{4}-/)
+  assert.doesNotMatch(out[0], /100/)
+  assert.equal(readRejectedFlags().length, 1)
+})
+
+test("agent-context 를 읽지 못해도 알리고, 이틀이 지나지 않은 거절은 지우지 않는다", () => {
   rejectFrom()
   assert.equal(lines(null, { now: Date.now() + 2 * DAY - 60_000 }).out.length, 1)
-  assert.deepEqual(lines(null, { now: Date.now() + 2 * DAY + 60_000 }).out, [])
+  assert.equal(readRejectedFlags().length, 1)
+})
+
+test("이틀이 지난 거절은 한 번 알리면서 지워 다음 doctor 에는 나오지 않는다", () => {
+  rejectFrom()
+  const now = Date.now() + 3 * DAY
+  // --dry-run 은 알리기만 한다
+  assert.match(lines([runList()], { now, dryRun: true }).out[0], /run-list --from/)
+  assert.match(lines([runList()], { now }).out[0], /run-list --from/)
+  assert.deepEqual(readRejectedFlags(), [])
+  assert.deepEqual(lines([runList()], { now }).out, [])
+})
+
+test("이틀이 지났어도 설치된 Orca 가 다시 받는 옵션은 알리지 않고 지운다", () => {
+  rejectFrom()
+  assert.deepEqual(lines([runList("from")], { now: Date.now() + 3 * DAY }).out, [])
   assert.deepEqual(readRejectedFlags(), [])
 })
 

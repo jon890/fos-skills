@@ -4,7 +4,7 @@ import { isObject } from "../core/json.ts"
 export const STORED = {
   path: "~/.cache/orch/orca-rejected-flags.json",
   summary: "Orca 가 모른다고 거절한 orch 의 호출을 명령과 옵션마다 한 줄씩 적어 `orch doctor` 가 알리게 한다.",
-  cleanup: "설치된 Orca 가 그 옵션이나 명령을 받거나 마지막 거절이 이틀을 넘으면 `orch doctor` 가 그 줄을 지운다.",
+  cleanup: "설치된 Orca 가 그 옵션이나 명령을 다시 받으면 `orch doctor` 가 그 줄을 지운다. 마지막 거절이 이틀을 넘은 줄은 한 번 알리면서 지운다.",
 }
 
 // 옵션의 값과 본문은 비밀값일 수 있어 어느 칸에도 적지 않는다
@@ -13,6 +13,8 @@ export type RejectedFlag = {
   command: string
   // `--from` 같은 옵션 이름. 명령 자체를 모른다는 거절이면 null 이다
   flag: string | null
+  // 명령 뒤에 남은 인자까지 명령으로 읽혀 거절됐으면 true. 값을 받던 옵션이 스위치로 바뀌면 이렇게 거절된다. 남은 인자는 적지 않는다
+  extra: boolean
   // 마지막 거절 때의 ORCA_APP_VERSION. Orca 터미널 밖이면 null 이다. 터미널을 연 Orca 의 버전이라, 그 뒤 갱신됐으면 지금 버전보다 낮다
   version: string | null
   // 다른 Orca 로 보내는 호출(`--on` 같은 옵션)에서만 거절됐으면 true
@@ -29,8 +31,8 @@ export function parseRejectedFlags(value: unknown): RejectedFlag[] {
   if (!Array.isArray(value)) return []
   return value.flatMap((row): RejectedFlag[] => {
     if (!isObject(row)) return []
-    const { command, flag, version, remote, passed, first, last } = row
+    const { command, flag, extra, version, remote, passed, first, last } = row
     if (typeof command !== "string" || (flag !== null && typeof flag !== "string") || typeof first !== "number" || typeof last !== "number") return []
-    return [{ command, flag, version: typeof version === "string" ? version : null, remote: remote === true, passed: passed === true, first, last }]
+    return [{ command, flag, extra: extra === true, version: typeof version === "string" ? version : null, remote: remote === true, passed: passed === true, first, last }]
   })
 }

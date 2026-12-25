@@ -33,7 +33,7 @@ const later = () => performance.now() + 60_000
 
 describe("거절 알아보기", () => {
   test("모르는 옵션이라는 거절에서 명령과 옵션 이름을 읽는다", () => {
-    const want = { command: "orchestration run-list", flag: "--from", remote: false, passed: false }
+    const want = { command: "orchestration run-list", flag: "--from", extra: false, remote: false, passed: false }
     assert.deepEqual(rejectionOf(RUN_LIST, UNKNOWN_FROM), want)
     assert.deepEqual(rejectionOf(["orchestration", "run-list", "--from=term_secret"], UNKNOWN_FROM), want)
     // --json 없이 부르면 stderr 에만 있다
@@ -47,10 +47,24 @@ describe("거절 알아보기", () => {
     assert.deepEqual(rejectionOf(["orchestration", "nosuch", "hunter", "--json"], rejected("Unknown command: orchestration nosuch hunter")), {
       command: "orchestration nosuch",
       flag: null,
+      extra: true,
       remote: false,
       passed: false,
     })
-    assert.deepEqual(rejectionOf(["nosuch", "pa55word"], rejected("Unknown command: nosuch pa55word")), { command: "nosuch", flag: null, remote: false, passed: false })
+    assert.deepEqual(rejectionOf(["nosuch", "pa55word"], rejected("Unknown command: nosuch pa55word")), { command: "nosuch", flag: null, extra: true, remote: false, passed: false })
+  })
+
+  test("있는 명령 뒤에 인자가 남아 거절되면 그렇다고만 표시하고 남은 인자는 적지 않는다", () => {
+    const args = ["orchestration", "worker-list", "--limit", "100"]
+    const want = { command: "orchestration worker-list", flag: null, extra: true, remote: false, passed: false }
+    assert.deepEqual(rejectionOf(args, rejected("Unknown command: orchestration worker-list 100")), want)
+    assert.deepEqual(rejectionOf(args, rejected("Unknown command: orchestration worker-list")), { ...want, extra: false })
+  })
+
+  test("출력의 JSON 응답이 다른 오류면 stderr 에 같은 문구가 있어도 기록 대상이 아니다", () => {
+    const { stdout } = rejected("연결이 끊겼다", "runtime_error")
+    for (const line of ["Unknown command: foo", "Unknown flag --from for command: orchestration run-list"])
+      assert.equal(rejectionOf(["foo", "--from", "x"], failed(stdout, `error: runtime_error: 연결이 끊겼다\n${line}\n`)), null, line)
   })
 
   test("값이 틀리거나 빠진 거절과 다른 실패는 기록 대상이 아니다", () => {
@@ -98,10 +112,20 @@ describe("거절 기록", () => {
     noteRejection(RUN_LIST, UNKNOWN_FROM, 5_000)
     noteRejection(["orchestration", "nosuch"], rejected("Unknown command: orchestration nosuch"), 6_000)
     assert.deepEqual(readRejectedFlags(), [
-      { command: "orchestration run-list", flag: "--from", version: "1.4.321", remote: false, passed: false, first: 1_000, last: 5_000 },
-      { command: "orchestration nosuch", flag: null, version: "1.4.321", remote: false, passed: false, first: 6_000, last: 6_000 },
+      { command: "orchestration run-list", flag: "--from", extra: false, version: "1.4.321", remote: false, passed: false, first: 1_000, last: 5_000 },
+      { command: "orchestration nosuch", flag: null, extra: false, version: "1.4.321", remote: false, passed: false, first: 6_000, last: 6_000 },
     ])
     assert.doesNotMatch(readFileSync(file, "utf8"), /term_secret/)
+  })
+
+  test("명령이 없다는 거절과 인자가 남았다는 거절은 따로 남긴다", () => {
+    noteRejection(["orchestration", "worker-list"], rejected("Unknown command: orchestration worker-list"))
+    noteRejection(["orchestration", "worker-list", "--limit", "100"], rejected("Unknown command: orchestration worker-list 100"))
+    assert.deepEqual(
+      readRejectedFlags().map((row) => row.extra),
+      [false, true],
+    )
+    assert.doesNotMatch(readFileSync(file, "utf8"), /"100"| 100/)
   })
 
   test("이 컴퓨터의 Orca 로 보낸 호출에서 한 번이라도 거절되면 다른 Orca 로 보낸 호출로 표시하지 않는다", () => {
