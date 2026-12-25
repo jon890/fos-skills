@@ -9,8 +9,8 @@
 // 조회 실패(ok: false)는 그 값을 쓰는 조건 가운데 출력 순서가 가장 앞인 조건 자리에 lookup 이유 하나로 낸다.
 
 import { underPublic } from "./knowledge-public.ts"
-import { judgeMigrations, judgeReview, maxByModule, migrationOf, reviewSkipText, skipsReview } from "./auto-merge.ts"
-import type { Migration, PrAuthor, ReviewConfig, ReviewNote } from "./auto-merge.ts"
+import { judgeMigrations, judgeReview, migrationsOf, reviewSkipText, skipsReview } from "./auto-merge.ts"
+import type { PrAuthor, ReviewConfig, ReviewNote } from "./auto-merge.ts"
 import type { BoardItem } from "./board-details.ts"
 import { prNumbers } from "./board-details.ts"
 import { reflectedPrs } from "./board.ts"
@@ -129,6 +129,8 @@ export type ReadinessPolicy = {
   review: ReviewConfig | null
   integrationRules: IntegrationRule[]
   migrationDirs: Record<string, string[]>
+  // migrations.out_of_order. 켜면 base 최고보다 낮은 번호를 막지 않고 같은 번호만 막는다. 없으면 꺼진 것이다
+  migrationsOutOfOrder?: boolean
   // 비공개 낱말 목록이 비지 않았는가
   privateWords: boolean
   // queue.block_skipped_required. 켜면 필수 체크의 SKIPPED 를 막는다. 없으면 꺼진 것이다
@@ -206,13 +208,6 @@ function reason(cond: Condition, code: string, text: string, kind: ReasonKind = 
 
 function short(head: string): string {
   return head.slice(0, 8)
-}
-
-function migrationsOf(paths: string[], dirs: Record<string, string[]>): Migration[] {
-  return paths.flatMap((path) => {
-    const found = migrationOf(path, dirs)
-    return found ? [found] : []
-  })
 }
 
 // 자동 리뷰 체크가 리뷰 계정의 사용 한도로 실패했다고 보는 문구. 이 목록 하나로만 판정한다.
@@ -686,9 +681,9 @@ export const CONDITIONS: readonly Condition[] = [
       const dirs = ctx.policy.migrationDirs
       const mine = migrationsOf(value(ctx, "files") ?? [], dirs)
       if (mine.length === 0) return {}
-      const base = maxByModule(value(ctx, "baseMigrations") ?? [], dirs)
+      const base = migrationsOf(value(ctx, "baseMigrations") ?? [], dirs)
       return {
-        reasons: judgeMigrations(ctx.pr.number, mine, base, []).clashes.map((clash) =>
+        reasons: judgeMigrations(ctx.pr.number, mine, base, [], [], ctx.policy.migrationsOutOfOrder === true).clashes.map((clash) =>
           reason(this, "migration", `${clash.module} ${clash.label}: ${clash.reason}. 기존 예약 인자로 orch queue reserve ... --again --rename 을 실행해 새 번호를 받고 파일 이름을 바꾼다`),
         ),
       }

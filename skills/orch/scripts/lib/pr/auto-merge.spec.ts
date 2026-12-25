@@ -2,7 +2,7 @@
 
 import assert from "node:assert/strict"
 import { describe, test } from "node:test"
-import { autoMergeConfig, beforeCommand, compareVersion, judgeReview, judgeMigrations, maxByModule, migrationOf, queueOrder, reservedFor, sweepArgs } from "./auto-merge.ts"
+import { autoMergeConfig, beforeCommand, compareVersion, judgeReview, judgeMigrations, maxByModule, migrationOf, migrationsOf, queueOrder, reservedFor, sweepArgs } from "./auto-merge.ts"
 import { ConfigError } from "../config.ts"
 import type { Migration, QueueItem, ReviewConfig, ReviewNote } from "./auto-merge.ts"
 import type { Config } from "../config.ts"
@@ -15,7 +15,7 @@ function mig(module: string, label: string): Migration {
 
 describe("autoMergeConfig", () => {
   test("빈 설정은 꺼진 자동 머지와 기본값이다", () => {
-    assert.deepEqual(autoMergeConfig({}), { enabled: false, review: null, ignoredReviewKeys: [], dirs: {}, watch: {}, before: null, blockedAfterSec: 3600 })
+    assert.deepEqual(autoMergeConfig({}), { enabled: false, review: null, ignoredReviewKeys: [], dirs: {}, watch: {}, before: null, blockedAfterSec: 3600, outOfOrder: false })
   })
 
   test("값을 읽고 dirs 끝의 / 를 뗀다", () => {
@@ -31,7 +31,13 @@ describe("autoMergeConfig", () => {
     assert.deepEqual(got.review, { checks: ["claude-review"], maxRounds: 5 })
   })
 
+  test("migrations.out_of_order 를 읽는다", () => {
+    assert.equal(autoMergeConfig({ migrations: { out_of_order: true } }).outOfOrder, true)
+    assert.equal(autoMergeConfig({ migrations: { out_of_order: false } }).outOfOrder, false)
+  })
+
   const bad: [string, Config][] = [
+    ["migrations.out_of_order 가 문자열", { migrations: { out_of_order: "true" } }],
     ["queue.auto_merge 가 문자열", { queue: { auto_merge: "yes" } }],
     ["queue.auto_review 가 문자열", { queue: { auto_review: "claude-review" } }],
     ["queue.auto_review 에 모르는 키", { queue: { auto_review: { review_checks: ["x"], hold: "x" } } }],
@@ -121,7 +127,7 @@ describe("compareVersion", () => {
 
 describe("maxByModule", () => {
   test("모듈마다 가장 높은 버전을 고르고 마이그레이션이 아닌 파일은 뺀다", () => {
-    const got = maxByModule(["db/api/V2__a.sql", "db/api/V10__b.sql", "db/api/R__v.sql", "db/web/V1__c.sql", "README.md"], DIRS)
+    const got = maxByModule(migrationsOf(["db/api/V2__a.sql", "db/api/V10__b.sql", "db/api/R__v.sql", "db/web/V1__c.sql", "README.md"], DIRS))
     assert.deepEqual(
       [...got].map(([module, m]) => [module, m.label]),
       [
@@ -132,27 +138,27 @@ describe("maxByModule", () => {
   })
 
   test("빈 목록은 빈 맵이다", () => {
-    assert.equal(maxByModule([], DIRS).size, 0)
+    assert.equal(maxByModule([]).size, 0)
   })
 })
 
 describe("judgeMigrations", () => {
-  const baseMax = new Map([["api", mig("api", "V12")]])
+  const base = [mig("api", "V2"), mig("api", "V12")]
 
   test("base 최고 이하의 번호는 clash 다", () => {
-    assert.deepEqual(judgeMigrations(30, [mig("api", "V11")], baseMax, []), {
+    assert.deepEqual(judgeMigrations(30, [mig("api", "V11")], base, [], [], false), {
       clashes: [{ module: "api", label: "V11", reason: "base 최고 V12 이하" }],
       lower: [],
     })
   })
 
   test("다른 열린 PR 과 같은 번호는 clash 다", () => {
-    const got = judgeMigrations(30, [mig("api", "V13")], baseMax, [{ pr: 31, migrations: [mig("api", "V13")] }])
+    const got = judgeMigrations(30, [mig("api", "V13")], base, [{ pr: 31, migrations: [mig("api", "V13")] }], [], false)
     assert.deepEqual(got.clashes, [{ module: "api", label: "V13", reason: "#31 과 같은 번호" }])
   })
 
   test("같은 모듈에 더 낮은 번호를 더한 다른 열린 PR 은 lower 다", () => {
-    const got = judgeMigrations(30, [mig("api", "V14")], baseMax, [{ pr: 32, migrations: [mig("api", "V13")] }])
+    const got = judgeMigrations(30, [mig("api", "V14")], base, [{ pr: 32, migrations: [mig("api", "V13")] }], [], false)
     assert.deepEqual(got, { clashes: [], lower: [{ pr: 32, branch: null, module: "api", label: "V13", mine: "V14" }] })
   })
 
@@ -161,34 +167,65 @@ describe("judgeMigrations", () => {
       { pr: 30, migrations: [mig("api", "V13")] },
       { pr: 33, migrations: [mig("web", "V13"), mig("api", "V11")] },
     ]
-    assert.deepEqual(judgeMigrations(30, [mig("api", "V14")], baseMax, others), { clashes: [], lower: [] })
+    assert.deepEqual(judgeMigrations(30, [mig("api", "V14")], base, others, [], false), { clashes: [], lower: [] })
   })
 
   test("같은 모듈을 여러 번 더하면 각각 본다", () => {
-    const got = judgeMigrations(30, [mig("api", "V12"), mig("api", "V15")], baseMax, [{ pr: 34, migrations: [mig("api", "V14")] }])
+    const got = judgeMigrations(30, [mig("api", "V12"), mig("api", "V15")], base, [{ pr: 34, migrations: [mig("api", "V14")] }], [], false)
     assert.deepEqual(got, {
       clashes: [{ module: "api", label: "V12", reason: "base 최고 V12 이하" }],
       lower: [{ pr: 34, branch: null, module: "api", label: "V14", mine: "V15" }],
     })
   })
 
-  const base2 = new Map([["api", mig("api", "V2")]])
+  const base2 = [mig("api", "V2")]
 
   test("base 최고와 이 PR 사이의 다른 브랜치 예약은 pr 이 null 인 lower 다", () => {
-    const got = judgeMigrations(30, [mig("api", "V4")], base2, [], [{ branch: "feat/x", migrations: [mig("api", "V3")] }])
+    const got = judgeMigrations(30, [mig("api", "V4")], base2, [], [{ branch: "feat/x", migrations: [mig("api", "V3")] }], false)
     assert.deepEqual(got, { clashes: [], lower: [{ pr: null, branch: "feat/x", module: "api", label: "V3", mine: "V4" }] })
   })
 
   test("이 PR 과 같은 번호의 예약은 그 브랜치 이름의 clash 다", () => {
-    const got = judgeMigrations(30, [mig("api", "V4")], base2, [], [{ branch: "feat/x", migrations: [mig("api", "V4")] }])
+    const got = judgeMigrations(30, [mig("api", "V4")], base2, [], [{ branch: "feat/x", migrations: [mig("api", "V4")] }], false)
     assert.deepEqual(got, { clashes: [{ module: "api", label: "V4", reason: "feat/x 의 예약과 같은 번호" }], lower: [] })
   })
 
   test("base 최고 이하의 예약은 lower 가 아니고, base 이하 clash 가 예약 clash 보다 먼저다", () => {
     const reserved = [{ branch: "feat/x", migrations: [mig("api", "V2"), mig("api", "V1")] }]
-    assert.deepEqual(judgeMigrations(30, [mig("api", "V2"), mig("api", "V5")], base2, [], reserved), {
+    assert.deepEqual(judgeMigrations(30, [mig("api", "V2"), mig("api", "V5")], base2, [], reserved, false), {
       clashes: [{ module: "api", label: "V2", reason: "base 최고 V2 이하" }],
       lower: [],
+    })
+  })
+
+  describe("out_of_order", () => {
+    // 최고는 V12 이고 V2 와 V12 사이가 비었다
+    test("base 최고보다 낮아도 같은 번호가 없으면 clash 가 아니다", () => {
+      assert.deepEqual(judgeMigrations(30, [mig("api", "V5"), mig("api", "V1")], base, [], [], true), { clashes: [], lower: [] })
+    })
+
+    test("base 최고가 아닌 파일과 같은 번호도 clash 다", () => {
+      assert.deepEqual(judgeMigrations(30, [mig("api", "V2")], base, [], [], true), {
+        clashes: [{ module: "api", label: "V2", reason: "base 의 V2 과 같은 번호" }],
+        lower: [],
+      })
+    })
+
+    test("V2 와 V2.0, V2_0 은 같은 번호이고 다른 모듈의 번호는 보지 않는다", () => {
+      for (const label of ["V2.0", "V2_0", "V02"]) assert.equal(judgeMigrations(30, [mig("api", label)], base, [], [], true).clashes.length, 1, label)
+      assert.deepEqual(judgeMigrations(30, [mig("api", "V2.1"), mig("web", "V2")], base, [], [], true).clashes, [])
+    })
+
+    test("다른 열린 PR 이나 예약과 같은 번호는 clash 이고, 더 낮은 번호는 기다리지 않는다", () => {
+      const others = [{ pr: 31, migrations: [mig("api", "V20"), mig("api", "V13")] }]
+      const reserved = [{ branch: "feat/x", migrations: [mig("api", "V21"), mig("api", "V14")] }]
+      assert.deepEqual(judgeMigrations(30, [mig("api", "V20"), mig("api", "V21.0")], base, others, reserved, true), {
+        clashes: [
+          { module: "api", label: "V20", reason: "#31 과 같은 번호" },
+          { module: "api", label: "V21.0", reason: "feat/x 의 예약과 같은 번호" },
+        ],
+        lower: [],
+      })
     })
   })
 })
@@ -255,6 +292,11 @@ describe("queueOrder", () => {
   test("모듈 둘에 걸친 PR 은 두 묶음을 합친다", () => {
     const got = queueOrder([item(1, 1, mig("api", "V5")), item(2, 2, mig("api", "V6"), mig("web", "V2")), item(3, 3, mig("web", "V3")), item(4, 4)])
     assert.deepEqual(got, { order: [1, 2, 3, 4], chains: [[1, 2, 3]] })
+  })
+
+  test("out_of_order 면 번호로 순서를 바꾸거나 묶거나 빼지 않는다", () => {
+    const items = [item(1, 1, mig("api", "V5"), mig("web", "V2")), item(2, 2, mig("api", "V4")), item(3, 3, mig("web", "V1"))]
+    assert.deepEqual(queueOrder(items, true), { order: [1, 2, 3], chains: [] })
   })
 
   test("준비 시각이 같으면 PR 번호 순이고 빈 목록은 빈 순서다", () => {

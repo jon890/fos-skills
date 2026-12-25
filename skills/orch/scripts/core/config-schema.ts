@@ -300,7 +300,7 @@ export const KEYS: Readonly<Record<Section, Readonly<Record<string, Check>>>> = 
   }),
   plugin: fromKeys("plugin", PLUGIN, { auto_update: bool }),
   heavy: fromKeys("heavy", HEAVY, { exclusive: null, normal: null, light: null, wait_idle: null, slots: null, weights: null, local_only: null, require_slot: null, long: null }),
-  migrations: fromKeys("migrations", MIGRATIONS, { dirs: FREE, watch: FREE, before: FREE, blocked_after_sec: null }),
+  migrations: fromKeys("migrations", MIGRATIONS, { dirs: FREE, watch: FREE, before: FREE, blocked_after_sec: null, out_of_order: null }),
   adr: fromKeys("adr", ADR, { dirs: FREE }),
   // 두 키가 함께 있는지는 짝 규칙이 본다
   contracts: fromKeys("contracts", CONTRACTS, { merge_command: null, paths: null }),

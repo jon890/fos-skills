@@ -824,6 +824,7 @@ export function readinessPolicy(repo: string, read: ReadOptions): ReadinessPolic
     review: autoMerge.review,
     integrationRules: integrationRules(config),
     migrationDirs: config.migrations ? watchedDirs(autoMerge.dirs, autoMerge.watch) : {},
+    migrationsOutOfOrder: autoMerge.outOfOrder,
     privateWords: readPrivateWords().length > 0,
     blockSkippedRequired: blockSkippedRequiredOf(config),
     requiredRules: requiredRulesOf(config),

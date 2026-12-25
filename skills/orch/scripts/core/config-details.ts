@@ -100,6 +100,8 @@ export const CONFIG_DETAILS: Readonly<Record<string, string>> = {
   "migrations.watch": "Java 마이그레이션 폴더. orch queue reserve --kind java 가 여기에 예약한다. watch 에만 있는 모듈은 --kind java 로만 번호를 받는다",
   "migrations.before": '모듈 이름에서 셸 명령. "*" 는 나머지 모듈이고 {module} 은 모듈 이름으로 바뀐다. 모듈이 여럿이면 && 로 잇는다. 이 키가 있는데 규칙 없는 모듈의 PR 은 자동 머지에 걸지 않는다',
   "migrations.blocked_after_sec": "타입: 양수(초)",
+  "migrations.out_of_order":
+    "타입: true 나 false. Flyway 의 outOfOrder 처럼 낮은 번호를 나중에 적용하는 설정을 켠 저장소에서만 켠다. 켜지 않은 저장소에서 true 로 두면 늦게 머지된 낮은 번호가 조용히 적용되지 않는다. 다른 열린 PR 이나 예약과 같은 번호는 그대로 막고, 낮은 번호를 기다리거나 번호 순으로 머지하지 않는다. 의존하는 SQL 의 순서는 orch 가 보지 않으므로 앞 SQL 이 필요한 PR 은 그 PR 이 머지된 뒤에 올리거나 --chain 으로 묶는다. watch 폴더도 같은 설정을 따르고 ADR 번호는 영향받지 않는다",
 
   "docker.containers":
     "label(키 나 키=값)과 name(이름 전체에 맞는 정규식) 중 하나 이상, 둘 다면 둘 다 맞아야 한다. name 에 이름 붙은 묶음 pid 가 있으면 그 프로세스가 없을 때만, 없으면 멈춘 컨테이너만 지운다. 검사 스크립트는 표식과 <이름>-<PID> 이름을 함께 붙인다",

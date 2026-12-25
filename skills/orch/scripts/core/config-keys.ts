@@ -595,6 +595,7 @@ export const MIGRATIONS = {
   ),
   before: optional(mapOf("객체여야 한다", nonEmptyText), "머지 전 명령을 붙이지 않는다", "모듈 이름에서 마이그레이션 PR 을 머지하기 전에 돌릴 명령으로 가는 객체"),
   blocked_after_sec: valued(positiveNumber, DEFAULT_BLOCKED_AFTER_SEC, "낮은 번호 마이그레이션에 막혀 기다린 시간이 이 초를 넘으면 MIGRATION-BLOCKED 를 낸다", nullMeans("기본값을 쓴다")),
+  out_of_order: valued(bool, false, "true 면 base 최고보다 낮은 번호도 머지하고 같은 번호만 막는다. DB 도구가 낮은 번호를 나중에 적용하도록 켜 둔 저장소에서만 켠다"),
 } as const satisfies SectionKeys
 
 // 읽는 곳: core/docker.ts 의 dockerRules(lib/cleanup/docker.ts, cleanup/steps/docker.ts). 정규식은 전체 일치(^(?:…)$)로 컴파일한다
