@@ -111,6 +111,10 @@ const DENIED: Record<string, string[]> = {
     "while :; do gh pr checks 5 && exit 0 || [ -f a ] || exit 1; sleep 5; done",
     "while :; do gh pr checks 5 && exit 0 || (cd a) || exit 1; sleep 5; done",
     "while :; do gh pr checks 5 || exit 0 || exit 1; sleep 5; done",
+    "while :; do gh pr checks 5 && exit 0; (( ++n < 20 )) || exit 1; sleep 5; done",
+    "while :; do gh pr checks 5 && break\n  (( n++ < 30 )) || { echo timeout; break; }\n  sleep 10; done",
+    "while :; do gh pr checks 5 && exit 0 || (( ++n < 20 )) || exit 1; sleep 5; done",
+    "while :; do gh pr checks 5 && exit 0 || exit 1 & sleep 5; done",
     "while :; do gh pr checks 5; case $? in 0) exit 0;; 8) sleep 5; continue;; *) exit 1;; esac; done",
   ],
   "case 의 이름표가 예약어와 같아도 막는다": [
@@ -183,6 +187,7 @@ const PASSED: Record<string, string[]> = {
     "while :; do [ -f d ] || { sleep 5; continue; }; gh pr checks 5\ncase $? in\n  0) exit 0;;\n  *) exit 1;;\nesac; done",
     "while :; do [ -f d ] || { sleep 5; continue; }; case $(gh run view 5) in ok) exit 0;; *) exit 1;; esac; done",
     "while :; do [ -f d ] || { sleep 5; continue; }; gh pr checks 5 && exit 0 || exit 1; done",
+    "while :; do if [ -f d ]; then gh pr checks 5 && exit 0 ||\n exit 1; fi; sleep 5; done > log 2>&1 &",
     "while :; do [ -f d ] || { sleep 5; continue; }; gh pr checks 5 && exit 0 || { echo no; exit 1; }; done",
   ],
   "상태가 아닌 것을 묻거나 쓰는 반복": [
