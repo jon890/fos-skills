@@ -70,8 +70,8 @@ class Refused extends Error {
   }
 }
 
-// arg 는 명령에 다시 적을 대상이다(`7`, `--branch feat/x`). closed 는 PR 을 GitHub 에서 읽었을 때만 알고, 열려 있지 않으면 참이다
-type Target = { branch: string; pr: number | null; arg: string; closed?: boolean }
+// arg 는 명령에 다시 적을 대상이다(`7`, `--branch feat/x`)
+type Target = { branch: string; pr: number | null; arg: string }
 type Values = Record<string, string | boolean | undefined>
 type Call = { repo: string; target: Target; values: Values; again: string }
 
@@ -104,18 +104,13 @@ function requestTarget(repo: string, pr: number | null, branch: string): Target 
   return branchTarget(branch)
 }
 
-function recordTarget(repo: string, pr: number | null, branch: string): Target {
-  if (pr === null) return branchTarget(branch)
-  const recorded = branchOfPull(repo, pr)
-  if (recorded !== null) return { branch: recorded, pr, arg: String(pr) }
-  const found = lookUpPull(repo, pr)
-  return { branch: found.branch, pr, arg: String(pr), closed: found.state !== "OPEN" }
-}
+const recordTarget = (repo: string, pr: number | null, branch: string): Target =>
+  pr === null ? branchTarget(branch) : { branch: branchOfPull(repo, pr) ?? lookUpPull(repo, pr).branch, pr, arg: String(pr) }
 
 // --branch 로 부른 결과와 취소가 볼 PR
 const pullOf = (target: Target, events: readonly VerificationEvent[]): number | null => target.pr ?? lastPull(events)
-// --branch 로 부른 조회가 볼 PR. 검증을 요청하지 않고 선택만 적은 PR 도 센다
-const shownPull = (target: Target, events: readonly VerificationEvent[]): number | null => target.pr ?? events.findLast((event) => event.type !== "merge")?.pr ?? null
+// --branch 로 부른 조회가 볼 PR. 검증을 요청하지 않고 선택만 적은 PR 도 세고, 둘 다 없으면 머지 기록의 PR 이다
+const shownPull = (target: Target, events: readonly VerificationEvent[]): number | null => target.pr ?? (events.findLast((event) => event.type !== "merge") ?? events.at(-1))?.pr ?? null
 
 async function callerOf({ repo, target, again }: Call): Promise<VerificationCaller> {
   const read = await readCaller(repo, target.branch)
@@ -274,6 +269,15 @@ async function currentLine(repo: string, pr: number): Promise<{ text: string; ne
   return { text: notes.find((note) => carriedNote(note) !== null) ?? "앞 통과가 지금 HEAD 와 기준 브랜치에서도 유효하다", next: null }
 }
 
+// GitHub 에서 닫히거나 머지된 PR 인가. 큐가 done 을 적지 못했거나 사람이 머지하면 기록만으로는 모른다. 읽지 못하면 열린 것으로 본다
+function closedPull(repo: string, pr: number): boolean {
+  try {
+    return lookUpPull(repo, pr).state !== "OPEN"
+  } catch {
+    return false
+  }
+}
+
 async function status(repo: string, target: Target | null, json: boolean): Promise<number> {
   let shown: Shown[]
   let errors: string[] = []
@@ -297,9 +301,11 @@ async function status(repo: string, target: Target | null, json: boolean): Promi
   else {
     for (const { branch, pr, events, lines, state } of rows) {
       const arg = pr === null ? branchTarget(branch).arg : String(pr)
-      const unasked = unrequested(events, pr, arg, target?.closed)
+      const unasked = unrequested(events, pr, arg)
+      // 할 일을 낼 때만 읽는다. 전체 조회는 PR 마다 읽게 돼 기록만 본다
+      const closed = target !== null && pr !== null && unasked?.next ? closedPull(repo, pr) : false
       const next = state.status === "passed" ? `코드나 기준 브랜치가 바뀌어 다시 막히면 \`${VERIFICATION_COMMANDS.request(arg)}\`` : verificationNext(state, arg)
-      say(`${pr === null ? "PR 없음" : `PR ${pr}`} ${branch} ${unasked ? `상태 ${unasked.text}` : describe(state)}`, unasked ? unasked.next : next)
+      say(`${pr === null ? "PR 없음" : `PR ${pr}`} ${branch} ${unasked ? `상태 ${unasked.text}` : describe(state)}`, unasked ? (closed ? null : unasked.next) : next)
       for (const event of lines) console.log(`  ${event.at} ${oneLine(eventLine(event)!)}`)
       const unread = (error: unknown) => ({ text: `앞 통과가 지금도 유효한지 확인하지 못했다: ${(error as Error).message}`, next: null })
       const now = target && pr !== null && state.status === "passed" ? await currentLine(repo, pr).catch(unread) : null

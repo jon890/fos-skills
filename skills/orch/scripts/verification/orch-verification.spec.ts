@@ -334,11 +334,27 @@ describe("조회", () => {
     for (const out of [missing, needed]) commandsFit(splitNext(out.split("\n")[0]).action!)
   })
 
-  test("기록 없이 닫히거나 머지된 PR 에는 고르라고 하지 않는다", async (t) => {
+  test("닫히거나 머지된 PR 에는 기록이 어떻게 남았어도 고르거나 요청하라고 하지 않는다", async (t) => {
     const w = staffed(t, { "1": { state: "MERGED", closedAt: "2026-12-01T00:00:00Z" } })
-    const out = done(await w.run(null, "status", "1"))
-    assert.match(out, /^PR 1 feat\/x 상태 선택 없음/)
-    assert.doesNotMatch(out, /다음:/)
+    // 큐가 done 을 적지 못했거나 사람이 GitHub 에서 머지하면 기록만으로는 머지된 것을 모른다
+    for (const events of [[], [merge(1, "attempt")], [merge(1, "failed")], [choice(1, "needed")]]) {
+      w.put(...events)
+      const out = done(await w.run(null, "status", "1"))
+      assert.match(out, /^PR 1 feat\/x 상태 (선택 없음|필요), /)
+      assert.doesNotMatch(out, /다음:/)
+    }
+  })
+
+  test("선택 없이 큐로 머지한 PR 은 브랜치로 조회해도 그 PR 로 보이고 할 일이 없다", async (t) => {
+    const w = staffed(t)
+    w.put(merge(1, "attempt"), merge(1, "done"))
+    assert.match(done(await w.run(null, "status", "--branch", BRANCH)), /^PR 1 feat\/x 상태 선택 없음, 독립 검증이 필요한지 아직 고르지 않았다$/m)
+  })
+
+  test("PR 상태를 읽지 못해도 기록과 할 일을 보인다", async (t) => {
+    const w = staffed(t, {})
+    w.put(choice(1, "needed"))
+    assert.match(done(await w.run(null, "status", "1")), /^PR 1 feat\/x 상태 필요, 아직 요청이 없다\. 다음: `orch verification request 1/)
   })
 
   test("브랜치로 조회해도 마지막에 고른 PR 의 선택을 보인다", async (t) => {

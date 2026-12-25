@@ -103,7 +103,8 @@ PR 하나의 상태는 그 PR 번호가 든 사건만 순서대로 읽어 정한
 | 필요 | `needed` 인데 요청이 없다 | `orch verification request <PR> --reason <이유>` |
 | 선택 없음 | 없다 | `orch worker report --ready <PR>`. 고를 worker 가 없으면 `request` 나 `orch queue merge <PR>` |
 
-닫히거나 머지된 것을 아는 PR 에는 명령을 내지 않는다. `--json` 은 `status` 와 `events` 를 바꾸지 않고 마지막 선택을 `choice` 칸에 낸다.
+닫히거나 머지된 PR 에는 명령을 내지 않는다. 대상을 준 조회는 명령을 내기 전에 GitHub 에서 PR 상태를 읽고, 읽지 못하면 명령을 낸다. 전체 조회는 기록만 본다.
+`--json` 은 `status` 와 `events` 를 바꾸지 않고 마지막 선택을 `choice` 칸에 낸다.
 여러 번 골랐으면 마지막 선택을 따른다. 자동 머지의 `verification-choice` 조건, 준비됨의 등록, 조회가 모두 `core/verification.ts` 의 `lastChoice` 로 읽는다.
 
 통과하거나 취소한 뒤 그 검증의 담당자가 막는 지적을 기록하면 실패로 바뀐다. 실패하거나 중단된 검증에는 통과를 기록하지 못한다. 담당자가 되살아났어도 새 검증을 열어야 한다.
