@@ -561,5 +561,5 @@ test("루프가 맥에서 다시 띄우는 항목은 다른 항목이 클라우�
   const done = await start()
   delete env[REPLAY_ID]
   assert.equal(done.code, 0, both(done))
-  assert.deepEqual([macStarts(), waits().map((row) => row.id)], [1, ["other"]], both(done))
+  assert.deepEqual([macStarts(), waits().find((row) => row.id === id)?.cloudFirst], [1, undefined], both(done))
 })

@@ -17,6 +17,7 @@ import { FAKE_LINT_ENV, fakeLintValue, type LoggedLint } from "../../tests/fixtu
 import { cloudSpec } from "../../tests/helpers/cloud-world.ts"
 import { claimMarker, ME, PEER } from "../../tests/helpers/claims-fixture.ts"
 import { boardItems, creates, issueFixture, patchGh, type IssueFixture } from "../../tests/helpers/issues-fixture.ts"
+import { verifySpec } from "../../tests/fixtures/verification-specs.ts"
 import {
   CLAUDE,
   CODEX,
@@ -417,6 +418,16 @@ describe("spec-lint 검사", () => {
     assert.match(r.stderr, /경고: spec-lint 가 종료 코드 2 로 끝나/)
   })
 
+  test("지시서 검사가 예기치 않게 죽으면 통과로 보지 않고 이유와 함께 5 로 멈춘다", async () => {
+    // 발견 목록이 아닌 값을 돌려줘 검사가 TypeError 로 죽는다
+    env[FAKE_LINT_ENV] = JSON.stringify({ findings: null })
+    state({ next_ids: ["ctx_1"], dispatches: { ctx_1: shown("input_accepted") } })
+    const r = await launch(["--worktree", worktree, "--", ...CLAUDE])
+    assert.equal(r.code, 5, both(r))
+    assert.match(r.stderr, /TypeError/)
+    assert.deepEqual(lines("orca orchestration worker-start"), [])
+  })
+
   test("같은 폴더에서 살아 있는 dispatch 의 지시서만 함께 넘기고 자신과 공통 지시서는 뺀다", async () => {
     fakeLint(0)
     const other = join(tmp, "spec-other.md")
@@ -736,6 +747,36 @@ describe("같은 항목의 정리가 도는 동안 단계가 맞지 않으면 �
     assert.deepEqual(lines("make "), [])
   })
 
+  test("독립 검증을 등록하지 못하면 정리가 돌아도 등록 없는 요청을 대기열에 넣지 않는다", async () => {
+    localEnv()
+    const proj = projWithBoard({ id: "feature-a", status: "doing", pr: "#289" })
+    finishPid(proj, "289", String(process.pid))
+    stageLint([STAGE])
+    // 원격에 검증할 브랜치가 없다
+    gitCommand(["init", "-q", "--bare", "-b", "main", join(tmp, "origin.git")])
+    gitCommand(["-C", proj, "remote", "add", "origin", join(tmp, "origin.git")])
+    writeFileSync(spec, verifySpec("target: feat/none").replace("board: {none: 테스트}", "board: { id: feature-a }"))
+    state({ next_ids: ["ctx_1"] })
+    const r = await launch(["--repo", proj, "--name", "x"], false)
+    assert.equal(r.code, 1, both(r))
+    assert.match(r.stderr, /거부: 독립 검증을 등록하지 못해 띄우지 않는다/)
+    assert.doesNotMatch(r.stdout, /LAUNCH-QUEUED/)
+    assert.deepEqual(launchWaits(proj), [])
+  })
+
+  test("클라우드에 맡길 수 있는 지시서를 정리 뒤로 미루면 클라우드 차례를 잃지 않게 표시한다", async () => {
+    localEnv()
+    const proj = projWithBoard({ id: "feature-a", status: "doing", pr: "#289" })
+    writeFileSync(join(proj, ".orch/config.json"), JSON.stringify({ cloud: { enabled: true } }))
+    finishPid(proj, "289", String(process.pid))
+    stageLint([STAGE])
+    cloudSpec(tmp, "spec", { lines: ["branch: feat/a", "cloud: true", "board: { id: feature-a }"] })
+    state({ next_ids: ["ctx_1"] })
+    const r = await launch(["--repo", proj, "--name", "x"], false)
+    assert.match(r.stdout, /^LAUNCH-QUEUED /m, both(r))
+    assert.equal(launchWaits(proj)[0].cloudPending, true)
+  })
+
   test("preflight 는 정리가 돌아도 대기열에 넣지 않고 막는다", async () => {
     localEnv()
     const proj = projWithBoard({ id: "feature-a", status: "doing", pr: "#289" })
@@ -846,6 +887,8 @@ describe("같은 항목의 정리가 도는 동안 단계가 맞지 않으면 �
     clear()
     writeItem({ id: "other", pr: "#289" })
     mark("289", alive)
+    assert.equal(itemFinishRunning(proj, specPath, ""), false)
+    writeFileSync(board, "{")
     assert.equal(itemFinishRunning(proj, specPath, ""), false)
     rmSync(board)
     assert.equal(itemFinishRunning(proj, specPath, ""), false)

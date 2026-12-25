@@ -402,6 +402,16 @@ describe("worker 선택 줄 대조", () => {
   }
 })
 
+for (const value of ["-1", "3초"])
+  test(`기다릴 시간의 환경 변수가 0 이상의 초가 아니면 끝없이 기다리지 않고 worker 를 띄우기 전에 2 로 멈춘다: ${value}`, async () => {
+    env.LAUNCH_WT_WAIT = value
+    state({ next_ids: ["ctx_1"], dispatches: { ctx_1: shown("input_accepted") } })
+    const r = await launch(["--worktree", worktree, "--", ...CLAUDE])
+    assert.equal(r.code, 2, both(r))
+    assert.match(r.stderr, /LAUNCH_WT_WAIT 는 0 이상의 초여야 한다/)
+    assert.deepEqual(lines("orca orchestration worker-start"), [])
+  })
+
 describe("시작 전 모델 한도", () => {
   const SOL = ["--agent", "codex", "--model", "gpt-6.2-sol", "--effort", "medium"]
   const PLANNED = "# 일\n허락: push\nworker 선택: `codex` `gpt-6.2-sol` effort `medium`. 행: impl-explore. 이유: 테스트."
