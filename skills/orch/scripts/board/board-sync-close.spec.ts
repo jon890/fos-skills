@@ -64,6 +64,7 @@ const BRANCHES: Branch[] = [
     states: MERGED,
     rows: [
       { left: "", closes: true },
+      { left: "이미 끝난 wait 단계", closes: true, more: [step("2. [wait: 사용자 확인] 답", true)] },
       { left: "이번 틱에 끝나는 시각 wait 단계", closes: false, more: [step(`2. ${DUE_WAIT}`, false)] },
       { left: "남은 일 줄", closes: true, more: [NOTE] },
       { left: "작업 중 리뷰 worker", closes: true, item: { workers: [worker("review", "r", "d1")] } },
@@ -143,6 +144,8 @@ const BRANCHES: Branch[] = [
       { left: "합친 항목의 남은 일 줄", closes: false, item: { absorbed: ["b"] }, more: [NOTE] },
       { left: "합친 항목의 작업 중 worker", closes: false, item: { absorbed: ["b"], ...alive } },
       { left: "합친 항목의 작업 중인 리뷰와 검증 worker", closes: true, item: { absorbed: ["b"], ...checking } },
+      // 이 저장소의 같은 번호 #7 은 닫혔어도 다른 저장소의 #7 은 남은 일이다
+      { left: "합친 항목의 다른 저장소 PR", closes: false, item: { absorbed: ["b"] }, states: { "7": "CLOSED" }, foreign: true },
     ],
   },
   {
@@ -173,7 +176,26 @@ const BRANCHES: Branch[] = [
       checkers,
       { left: "다른 열린 PR", closes: false, item: { pr: "5, 6" }, states: { "6": "OPEN" } },
       foreign,
+      { left: "그 저장소가 이미 반영한 다른 저장소의 PR", closes: true, item: { "merged-pr": "5, 7" }, foreign: true },
+      { left: "이번 틱에 되살린 worker", closes: false, item: { workers: [worker("impl", "w2", "d2", { status: "lost" })] }, args: ["--worker-revivals", '{"d2":"working"}'] },
     ],
+  },
+  {
+    name: "사람이 배포 단계를 먼저 끝낸 머지",
+    item: { pr: "5", "merged-pr": "5", stages: "merge=1,deploy=2", details: [step("1. 머지", true)] },
+    states: MERGED,
+    config: { board: { done_after: "deploy" }, finish: { deploy_workflow: "deploy.yml", deploy_branch: "main" } },
+    rows: [
+      { left: "배포 성공 확인", closes: true, more: [step("2. 배포", true)] },
+      { left: "배포 뒤에 다시 연 단계", closes: false, more: [step("2. 배포", true), step("3. 확인", false)] },
+    ],
+  },
+  {
+    name: "이미 반영했지만 배포를 확인하지 못한 머지",
+    item: { pr: "5", "merged-pr": "5", stages: "merge=1,deploy=2", details: [step("1. 머지", true), step("2. 배포", false)] },
+    states: MERGED,
+    config: { finish: { deploy_workflow: "deploy.yml", deploy_branch: "main" } },
+    rows: [{ left: "끝나지 않은 배포 단계", closes: false }],
   },
   {
     name: "마지막으로 판정한 PR 의 머지",
@@ -200,6 +222,8 @@ const BRANCHES: Branch[] = [
       { left: "작업 중 worker", closes: false, item: alive },
       { left: "작업 중 후속 worker", closes: false, item: { workers: [worker("follow", "w2", "d2")] } },
       checkers,
+      { left: "이미 끝난 일반 단계", closes: true, more: [step("2. 확인", true)] },
+      { left: "머지 뒤 배포 단계", closes: false, item: { stages: "merge=1,deploy=2" }, more: [step("2. 배포", false)] },
     ],
   },
   {
@@ -216,6 +240,7 @@ const BRANCHES: Branch[] = [
       { left: "같은 업무의 다른 PR", closes: false, states: { open: [{ number: 9, title: "[P-1] 뒤 PR" }] } },
       { left: "다른 열린 PR", closes: false, item: { pr: "5, 6" }, states: { "6": "OPEN" } },
       { left: "머지 없이 닫힌 다른 PR", closes: true, item: { pr: "5, 6" }, states: { "6": "CLOSED" } },
+      { left: "이미 머지된 다른 PR", closes: true, item: { pr: "5, 6" }, states: { "6": "MERGED" } },
       foreign,
     ],
   },
@@ -261,6 +286,7 @@ async function closed(branch: Branch, row: Row): Promise<Json> {
   if (row.foreign) {
     env.ORCH_DIR = join(tmp, "orch")
     mkdirSync(join(env.ORCH_DIR, "state"), { recursive: true })
+    writeFileSync(join(env.ORCH_DIR, "config.json"), JSON.stringify(branch.config ?? {}))
     writeFileSync(join(env.ORCH_DIR, "state/launch-history.jsonl"), JSON.stringify({ at: "2026-01-01T00:00:00Z", dispatch: "mine", worktree: join(tmp, "wt/x"), spec: join(tmp, "x.md") }))
     item.pr = [item.pr, "7"].filter(Boolean).join(", ")
     item.workers = ["mine", "theirs"].map((id) => worker("impl", id, id, { pr: id === "theirs" ? 7 : null, branch: id, status: "done", endedAt: "2026-01-01T01:00:00Z" }))

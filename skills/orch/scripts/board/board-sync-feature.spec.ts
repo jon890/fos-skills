@@ -305,6 +305,7 @@ test("PR 없는 기능 단계는 담당자의 성공 보고로만 다음 차례�
     assert.equal(got.code, 0, got.result.stderr)
     assert.deepEqual(got.board.a.details, initial.details)
     assert.equal(got.board.a.pr, undefined)
+    assert.doesNotMatch(got.result.stdout, /BOARD-SYNC-SKIP/, "보고를 기다리는 항목의 명령을 보드에 보내지 않는다")
   }
   const got = await sync([initial], ["--worker-ends", '{"d1":"done"}'])
   assert.equal(got.code, 0, got.result.stderr)
@@ -361,4 +362,68 @@ test("스펙을 새로 만든 PR 의 머지는 worker 줄이 다음 설계 단�
   assert.equal(got.board.a["auto-undo"], undefined)
   assert.equal(got.board.a["merged-pr"], 77)
   assert.match(got.result.stdout, /^BOARD-SYNC-SKIP a stage-mismatch: PR #77 /m)
+})
+
+test("같은 업무의 뒤 PR 이 열려 있으면 마지막 구현 단계를 끝내지 않고 머지만 기록한다", async () => {
+  mkdirSync(join(tmp, ".orch"), { recursive: true })
+  writeFileSync(join(tmp, ".orch/config.json"), JSON.stringify({ finish: { task_pattern: "^\\[(P-[0-9]+)\\]" } }))
+  states["77"] = "MERGED"
+  states["info:77"] = { title: "[P-1] 앞 PR", headRefName: "feat/a" }
+  states.open = [{ number: 78, title: "[P-1] 뒤 PR", headRefName: "feat/b" }]
+  const details = [step("1. 기능 implementation 1/1", false)]
+  const item = { id: "a", status: "doing", feature: "docs/features/a", pr: 77, workers: [worker("impl", "old", "d1", { pr: 77, "feature-steps": "1", status: "done" })], details }
+  const got = await sync([item])
+  assert.equal(got.code, 0, got.result.stderr)
+  assert.deepEqual(got.board.a.details, details)
+  assert.equal(got.board.a["merged-pr"], 77)
+})
+
+test("열려 있거나 이미 반영한 기능 PR 은 단계와 머지 기록을 바꾸지 않는다", async () => {
+  states["77"] = "OPEN"
+  states["78"] = "MERGED"
+  states["files:77"] = { files: [{ path: "docs/features/a/spec.md", changeType: "ADDED", additions: 50 }] }
+  const item = (id: string, pr: number, extra: Json = {}): Json => ({
+    id,
+    status: "doing",
+    pr,
+    workers: [worker("impl", "old", `d-${id}`, { pr, "feature-steps": "1", status: "done" })],
+    details: [step("1. 기능 technical-design", false)],
+    ...extra,
+  })
+  const items = [item("open", 77), item("reflected", 78, { "merged-pr": 78, feature: "docs/features/a" })]
+  const got = await sync(items)
+  assert.equal(got.code, 0, got.result.stderr)
+  for (const one of items) assert.deepEqual(got.board[String(one.id)], one)
+  assert.doesNotMatch(got.result.stdout, /BOARD-SYNC-SKIP/)
+})
+
+test("기능 항목은 끝난 머지 꼬리표가 있어도 기능 PR 의 머지를 그 단계에 반영한다", async () => {
+  states["77"] = "MERGED"
+  const got = await sync([
+    {
+      id: "a",
+      status: "doing",
+      feature: "docs/features/a",
+      pr: 77,
+      workers: [worker("impl", "old", "d1", { pr: 77, "feature-steps": "1", status: "done" })],
+      details: [step("1. 기능 docs-consolidate", false), step("2. 선행 머지 (#3 merge)", true)],
+    },
+  ])
+  assert.equal(got.code, 0, got.result.stderr)
+  assert.equal(got.board.a.status, "done")
+  assert.equal((got.board.a.details as Json[])[0].done, true)
+})
+
+test("담당 줄이 이미 끝난 것으로 적힌 보고는 이번 틱의 끝남이 없어도 기능 단계에 반영한다", async () => {
+  const got = await sync([
+    {
+      id: "a",
+      status: "doing",
+      details: [step("1. 기능 spec", false)],
+      workers: [worker("impl", "report", "d1", { "feature-steps": "1", "feature-report": "pending", status: "done", endedAt: "2026-01-02" })],
+    },
+  ])
+  assert.equal(got.code, 0, got.result.stderr)
+  assert.equal((got.board.a.details as Json[])[0].done, true)
+  assert.equal((got.board.a.workers as Json[])[0]["feature-report"], "done")
 })

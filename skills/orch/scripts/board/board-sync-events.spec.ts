@@ -362,6 +362,26 @@ describe("board-sync 동시에 열린 PR", () => {
     assert.equal("merged-pr" in r.board.a, false)
   })
 
+  test("앞 PR 이 머지 없이 닫혔어도 열린 뒤 PR 의 [pr] 단계를 끝낸다", async () => {
+    setStates({ "7": "CLOSED", "9": "OPEN" })
+    const r = await sync([item()])
+    assert.equal(r.code, 0, r.result.stderr)
+    assert.deepEqual(r.board.a.details, done(3))
+  })
+
+  test("후속 줄의 PR 을 이어도 대표 브랜치 칸은 두고 빈 업무 칸은 채운다", async () => {
+    config({ finish: { task_pattern: "^\\[(PROJ-[0-9]+)\\]" } })
+    setStates({ "7": "OPEN", "9": "OPEN" })
+    const r = await sync(
+      [item({ pr: 7, branch: "feat/a", worktree: "wa", workers: rows({ pr: null }) })],
+      ["--open-prs", JSON.stringify([{ number: 9, headRefName: "feat/b", title: "[PROJ-1] 후속" }])],
+    )
+    assert.equal(r.code, 0, r.result.stderr)
+    assert.equal(r.board.a.pr, "7, 9")
+    assert.equal(r.board.a.branch, "feat/a")
+    assert.equal(r.board.a["task-ref"], "PROJ-1")
+  })
+
   test("done_after 가 deploy 면 마지막으로 머지된 PR 의 배포 성공 뒤에 done 이다", async () => {
     gitRepo()
     const sha = git(tmp, "rev-parse", "HEAD")
@@ -517,4 +537,82 @@ test("단계 글의 16진 id 앞부분이 머지된 PR 번호와 같아도 그 �
   assert.deepEqual([r.board.a.status, r.board.a.details, r.board.a["merged-pr"]], ["doing", details, 49])
   assert.doesNotMatch(r.result.stdout, /갱신 필요/)
   assert.match(r.result.stdout, /BOARD-UNMATCHED a PR #49/)
+})
+
+describe("머지 꼬리표가 모두 끝난 항목의 후속 머지", () => {
+  const details = [step("1. 머지 (#7 merge)", true), step("2. 수동 확인", false)]
+  const item = (extra: Json): Json => ({ id: "a", status: "doing", pr: "8", "merged-pr": "7", details, ...extra })
+
+  for (const [name, extra, state] of [
+    ["끝나지 않은 머지 꼬리표가 남았으면 기록하지 않는다", { details: [...details, step("3. 머지 (#9 merge)", false)] }, { "9": "OPEN" }],
+    ["이미 기록한 PR 은 pr 칸에 그대로 둔다", { pr: "7" }, {}],
+    ["꼬리표가 가리키는 PR 은 후속 머지로 보지 않는다", { pr: "7", "merged-pr": undefined }, { "7": "MERGED" }],
+    ["열린 후속 PR 이 있으면 같은 브랜치의 다른 머지를 찾지 않는다", { pr: "9", branch: "feat/a" }, { "9": "OPEN", list: [{ number: 8, headRefName: "feat/a", state: "MERGED" }] }],
+  ] as [string, Json, Json][]) {
+    test(name, async () => {
+      setStates({ "8": "MERGED", ...state })
+      const before = JSON.parse(JSON.stringify(item(extra))) as Json
+      const r = await sync([before], ["--open-prs", "[]"])
+      assert.equal(r.code, 0, r.result.stderr)
+      assert.deepEqual(r.board.a, before)
+      assert.match(r.result.stdout, /바뀐 항목 없음/)
+    })
+  }
+
+  test("연동 요청의 항목과 마무리가 돌고 있는 PR 은 PR 마무리에 맡긴다", async () => {
+    setStates({ "8": "MERGED", "10": "MERGED" })
+    mkdirSync(join(tmp, ".orch/state/requests"), { recursive: true })
+    writeFileSync(
+      join(tmp, ".orch/state/requests/R1.json"),
+      JSON.stringify({ id: "R1", number: 1, repo: tmp, title: "연동 요청", state: "accepted", from: { repo: tmp, run: "r" }, delivery_id: "approval", board: { to: "a" }, scope_version: 2 }),
+    )
+    mkdirSync(join(tmp, ".orch/queue"), { recursive: true })
+    writeFileSync(join(tmp, ".orch/queue/finish-10.pid"), String(process.pid))
+    const items = [item({}), item({ id: "b", pr: "10" })]
+    const r = await sync(items)
+    assert.equal(r.code, 0, r.result.stderr)
+    assert.deepEqual([r.board.a, r.board.b], items)
+  })
+})
+
+describe("사건 단계의 조건", () => {
+  const doneOf = (item: Json) => (item.details as Json[]).map((one) => one.done)
+
+  test("되돌린 PR 은 머지 단계만 다시 끝내지 않고, 다른 사건과 지난 시각 대기는 끝낸다", async () => {
+    setStates({ "7": "MERGED" })
+    const details = [step("1. PR (#7 pr)", false), step("2. 머지 (#7 merge)", false), step("3. [wait: 2020-01-01 00:00] 확인", false)]
+    const r = await sync([{ id: "a", status: "doing", "auto-undone": ["7"], details }])
+    assert.equal(r.code, 0, r.result.stderr)
+    assert.deepEqual(doneOf(r.board.a), [true, false, true])
+  })
+
+  test("한 틱에 같은 PR 의 머지 단계를 모두 끝내고 다른 PR 의 열림 단계도 끝낸다", async () => {
+    setStates({ "7": "MERGED", "8": "OPEN" })
+    const details = [step("1. 머지 (#7 merge)", false), step("2. 문서 (#7 merge)", false), step("3. 후속 PR (#8 pr)", false)]
+    const r = await sync([{ id: "a", status: "doing", details }])
+    assert.equal(r.code, 0, r.result.stderr)
+    assert.deepEqual(doneOf(r.board.a), [true, true, true])
+  })
+
+  test("배포 설정이 없는 저장소의 배포 단계는 머지 커밋을 읽어도 끝내지 않는다", async () => {
+    gitRepo()
+    setStates({ "7": "MERGED", "merge:7": git(tmp, "rev-parse", "HEAD") })
+    const r = await sync([{ id: "a", status: "doing", details: [step("1. 배포 (#7 deploy)", false)] }])
+    assert.equal(r.code, 0, r.result.stderr)
+    assert.deepEqual(doneOf(r.board.a), [false])
+  })
+
+  test("시각이 지난 대기라도 이미 끝난 단계는 다시 쓰지 않고, 사건 번호로 묶인 단계는 그 사건이 끝낸다", async () => {
+    setStates({ "8": "OPEN" })
+    const due = "[wait: 2020-01-01 00:00] 확인"
+    const items = [
+      { id: "ended", status: "doing", details: [step(`1. ${due}`, true), step("2. 구현", false)] },
+      { id: "event", status: "doing", pr: "8", stages: "merge=1", details: [step(`1. ${due}`, false), step("2. 구현", false)] },
+    ]
+    const r = await sync(items)
+    assert.equal(r.code, 0, r.result.stderr)
+    assert.deepEqual(doneOf(r.board.event), [false, false])
+    assert.deepEqual(r.board.ended, items[0])
+    assert.doesNotMatch(r.result.stdout, /ended/)
+  })
 })
