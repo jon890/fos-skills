@@ -777,6 +777,7 @@ describe("같은 항목의 정리가 도는 동안 단계가 맞지 않으면 �
     const r = await launch(["--repo", proj, "--name", "x"], false)
     assert.equal(r.code, 1, both(r))
     assert.match(r.stderr, /거부: 독립 검증을 등록하지 못해 띄우지 않는다/)
+    assert.doesNotMatch(r.stderr, /TypeError/)
     assert.doesNotMatch(r.stdout, /LAUNCH-QUEUED/)
     assert.deepEqual(launchWaits(proj), [])
   })

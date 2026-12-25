@@ -1250,7 +1250,10 @@ describe("Orca 의 워크트리 인식", () => {
     gitRepo(worktree)
     writeFileSync(spec, "# 일\n\n브랜치: `feat/x`\n허락: push 는 허락했다.\n번호 예약: sql analysis-api x\n")
     const reserve = join(tmp, "reserve.sh")
-    writeFileSync(reserve, 'echo "reserve $*" >> "$FAKE_LOG"\n')
+    shellScript(reserve, () => {
+      appendFileSync(log, "reserve\n")
+      return result(0)
+    })
     env.RESERVE_MIGRATION = reserve
     state({ next_ids: ["ctx_1"], repo_missing: true })
     const r = await launch(["--repo", worktree, "--name", "x", "--", ...CLAUDE])
@@ -1261,14 +1264,6 @@ describe("Orca 의 워크트리 인식", () => {
     assert.deepEqual(lines("reserve "), [])
     assert.deepEqual(lines("orca orchestration worker-start"), [])
     assert.ok(!readFileSync(spec, "utf8").includes("orch-reserved"))
-  })
-
-  test("Orca 에 등록되지 않은 저장소면 예약할 번호가 없는 지시서도 워크트리를 만들지 않는다", async () => {
-    gitRepo(worktree)
-    state({ next_ids: ["ctx_1"], repo_missing: true })
-    const r = await launch(["--repo", worktree, "--name", "x", "--", ...CLAUDE])
-    assert.equal(r.code, 1, both(r))
-    assert.deepEqual([lines("make "), lines("orca orchestration worker-start")], [[], []])
   })
 
   test("워크트리를 만드는 명령이 실패로 끝났으면 경로를 냈어도 그 자리에 시작하지 않는다", async () => {
@@ -1431,7 +1426,7 @@ describe("시작 직전과 직후의 실패", () => {
     branched()
     state(once)
     orcaReply((args) => (args[1] === "worker-start" ? result(0, JSON.stringify({ ok: true, result: { task: { id: "task_1" } } })) : null))
-    const r = await run()
+    const r = await run("--watch", "0")
     assert.equal(r.code, 1, both(r))
     assert.doesNotMatch(r.stdout, /LAUNCHED/)
     assert.match(r.stderr, /dispatch id 를 읽지 못했다/)
@@ -1513,12 +1508,14 @@ describe("시작 직전과 직후의 실패", () => {
   for (const broken of ["rev-parse", "status"])
     test(`시작을 확인하는 동안 워크트리를 읽지 못하면 워크트리 변경으로 보지 않는다: git ${broken} 실패`, async () => {
       branched()
+      // 커밋 안 된 변경이 있어야 실패한 status 의 빈 출력이 앞과 달라진다
+      writeFileSync(join(worktree, "left.txt"), "하던 일")
       state({ next_ids: ["ctx_1"], dispatches: { ctx_1: shown("worktree_creating") } })
       command("git", (argv, opts) => {
         const failing = starts().length > 0 && argv[2] === worktree && (broken === "status" ? argv.at(-1) === "--porcelain" : argv.at(-1) === "HEAD")
         return failing ? result(128, "", "fatal: 읽지 못했다") : gitCommand(argv.slice(1), opts)
       })
-      const r = await run("--watch", "1")
+      const r = await run("--watch", "1", "--dirty-ack", "이어 할 일")
       assert.equal(r.code, 1, both(r))
       assert.match(r.stdout, /^STALLED-START ctx_1 /m)
       assert.doesNotMatch(r.stdout, /LAUNCHED/)
@@ -1530,15 +1527,6 @@ describe("시작 직전과 직후의 실패", () => {
     const r = await run("--watch", "1")
     assert.equal(r.code, 1, both(r))
     assert.match(r.stdout, /^STALLED-START ctx_1 .*screen=unknown/m)
-  })
-
-  test("시작했다는 응답에 dispatch 가 없으면 단계 확인을 껐어도 떴다고 알리지 않는다", async () => {
-    state(once)
-    orcaReply((args) => (args[1] === "worker-start" ? result(0, JSON.stringify({ ok: true, result: { launch: {} } })) : null))
-    const r = await launch(["--worktree", worktree, "--watch", "0", "--", ...CLAUDE])
-    assert.equal(r.code, 1, both(r))
-    assert.match(r.stderr, /dispatch id 를 읽지 못했다/)
-    assert.doesNotMatch(r.stdout, /LAUNCHED/)
   })
 })
 

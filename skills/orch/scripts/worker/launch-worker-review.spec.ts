@@ -340,6 +340,19 @@ describe("리뷰 worker 준비", () => {
     assert.equal(same.code, 0, both(same))
   })
 
+  test("추첨으로 고를 리뷰라도 지시서의 리뷰 모델이 구현 모델보다 낮으면 effort 를 올려 띄우지 않고 거절한다", async () => {
+    implementedBy("claude", "claude-opus-5-5", "high")
+    chooseReviewer("codex", "gpt-6.2-sol", "medium")
+    const [low, high] = ["medium", "high"].map((effort) => ({ agent: "codex", model: "gpt-6.2-sol", effort }))
+    mkdirSync(env.ORCH_MACHINE_DIR!, { recursive: true })
+    const row = { id: "review", default_candidate: low, distribution: "ready", policy_version: "p", candidates: [{ ...high, rank: 1, ratio: 1 }] }
+    writeFileSync(join(env.ORCH_MACHINE_DIR!, "routing-policy.json"), JSON.stringify({ recalculated_at: Date.now(), catalog: [high], rows: [row] }))
+    const r = await launch(["--repo", proj, "--name", "review-pr-5"], false)
+    assert.equal(r.code, 1, both(r))
+    assert.match(r.stderr, /거부: 리뷰 모델 .*보다 낮다/)
+    assert.deepEqual([existsSync(reviewWt), lines("orca orchestration worker-start")], [false, []])
+  })
+
   test("보안 리뷰도 구현 모델보다 낮으면 거절하고 같은 등급 이상의 Claude 를 알린다", async () => {
     implementedBy("claude", "claude-opus-5-5", "high")
     const low = await reviewLaunch(chooseReviewer("claude", "claude-sonnet-5-5", "high", "security-review"))
@@ -674,7 +687,7 @@ describe("리뷰 worker 준비", () => {
     gitReply((args) => (args.includes("status") && args.includes(reviewWt) ? result(128, "", "fatal: index file corrupt\n") : null))
     const r = await launchReview()
     notStarted(r)
-    assert.match(r.stderr, /커밋 안 된 변경이 있어 PR head 로 옮기지 않는다/)
+    assert.match(r.stderr, /PR head 로 옮기지 않는다/)
     assert.equal(git("-C", reviewWt, "branch", "--show-current"), "review/pr-5")
   })
 

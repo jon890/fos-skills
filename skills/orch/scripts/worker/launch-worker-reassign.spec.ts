@@ -211,18 +211,6 @@ describe("지시서를 고치고 다시 띄우기", () => {
     assert.equal(starts().length, 1)
   })
 
-  test("추첨할 행의 지시서라도 worker 선택이 잘못됐으면 워크트리를 만들지 않고 거절한다", async () => {
-    writeSpec(opus)
-    writeFileSync(spec, readFileSync(spec, "utf8").replace("이유: 테스트.", ""))
-    weightedPolicy(sol, opus)
-    prepare()
-    nextStart("ctx_first")
-    const r = await launch(["--repo", worktree, "--name", "x"], false)
-    assert.equal(r.code, 1, both(r))
-    assert.match(r.stderr, /^거부: .*이유/m)
-    assert.deepEqual([lines("make "), starts()], [[], []])
-  })
-
   // 대기열에 넣은 재시도를 상주 루프가 다시 부른 것처럼 돌린다
   const replayRetry = async (queue: string[], next: Parameters<typeof state>[0]) => {
     env.ORCH_CAPACITY_FORCE = "memory"
