@@ -17,7 +17,7 @@
 //     컨테이너는 `orch.created` 가 그 dispatch 이거나, 인덱스에 ID 가 있고 `orch.dispatch` 가 그 dispatch 일 때 지운다.
 //     이미지는 인덱스에 ID 가 있고 `orch.dispatch` 가 그 dispatch 이며 남은 컨테이너가 쓰지 않을 때 지운다.
 //     볼륨은 `orch.dispatch` 가 그 dispatch 이고 남은 컨테이너가 마운트하지 않을 때 지운다. 빈 값 라벨은 어느 dispatch 와도 맞지 않는다.
-//     다만 볼륨의 `com.docker.compose.project` 가 `docker.shared_projects` 에 있으면 지우지 않고 이름과 크기를 낸다(사용자 결정 2026-12-25).
+//     다만 마운트되지 않은 볼륨의 `com.docker.compose.project` 가 `docker.shared_projects` 에 있으면 지우지 않고 이름과 크기를 낸다(사용자 결정 2026-12-25).
 //     공용 DB 를 잠시 내려 둔 사이 데이터가 사라지지 않게 하려는 것이다. 지울 일이 없으므로 인덱스에서 빼서, 인덱스만으로 찾은 dispatch 는 다음 정리가 다시 내지 않는다.
 //     그 라벨이 없는 볼륨(`docker volume create` 로 만든 것)은 어느 프로젝트가 쓰는지 몰라 다른 볼륨처럼 지운다
 //     이미지 라벨은 자식 컨테이너와 자식 이미지에 복사되므로 `orch.dispatch` 만으로는 컨테이너와 이미지를 지우지 않는다
