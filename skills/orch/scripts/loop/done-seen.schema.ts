@@ -14,13 +14,15 @@ export type DoneSeen = {
   // 본 worker_done 가운데 가장 늦은 시각. 보고가 하나도 없던 Run 은 파일을 만든 시각이다.
   // 한 번에 읽는 100건보다 많이 와 앞 보고가 밀렸는지 이 시각으로 안다
   last: string
-  // DONE-SUSPECT 나 DONE-HANDOFF 로 알린 dispatch id. 같은 dispatch 의 worker_done 이 또 와도 다시 알리지 않는다
+  // DONE-SUSPECT 나 DONE-HANDOFF 로 알린 dispatch id. 되돌리는 지시가 갔는지 모른다고 알린 것도 든다. 같은 dispatch 의 worker_done 이 또 와도 다시 알리지 않는다
   suspects: string[]
   // worker-done 이벤트를 낸 worker_done 메시지의 id. 뒤 단계가 실패해 다시 볼 때 이벤트를 두 번 내지 않는다
   events: string[]
-  // 같은 워크트리의 worker 에게 이미 되돌린 것. dispatch id 와 함께 `pr:<PR 번호>` 나, PR 을 열기 전이면 `branch:<브랜치>` 를 적는다. 같은 PR 과 같은 브랜치는 한 번만 되돌린다
+  // 같은 워크트리의 worker 에게 이미 되돌린 것. dispatch id 와 함께 `pr:<PR 번호>` 나, PR 을 열기 전이면 `branch:<브랜치>` 를 적는다. 같은 PR 과 같은 브랜치는 한 번만 되돌린다.
+  // 되돌리는 지시가 갔는지 모르면 다시 보내지 않게 같은 값을 적고 `unsure:<dispatch>` 를 더한다. 보내지 못한 것이 분명하면 적지 않는다
   returned?: string[]
-  // 되돌렸지만 아직 보내지 못한 DONE-RETURNED 의 글. dispatch id 에서 글로 간다. 되돌린 직후에 적고 보낸 뒤 지워, 알림이 실패해도 다시 되돌리지 않고 알림만 다시 보낸다
+  // 되돌린 뒤 아직 보내지 못한 알림의 글. dispatch id 에서 글로 간다. DONE-RETURNED 로 보내고, returned 에 `unsure:<dispatch>` 가 있으면 확인할 일을 담은 DONE-SUSPECT 로 보낸다.
+  // 지시를 보낸 직후에 적고 보낸 뒤 지워, 알림이 실패해도 다시 되돌리지 않고 알림만 다시 보낸다
   returnNotes?: Record<string, string>
 }
 

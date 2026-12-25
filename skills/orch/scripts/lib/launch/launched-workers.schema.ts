@@ -107,7 +107,7 @@ export type Launch = {
   // `orch worker resume` 이 이어 띄운 dispatch. from 은 옛 dispatch, session 은 이어 연 세션, at 은 연결한 시각이다.
   // 상주 루프가 얼마 동안 같은 세션의 다른 터미널을 찾는 데 쓴다(loop/steps/resume-twins.ts). notified 는 이미 알린 문제의 이름들이다
   resumed?: { from: string; session: string; at: string; notified?: string[] }
-  // 끝낸 후속 dispatch 가 받았지만 아직 전하지 못한 지시. 끝내기 전에 적고, 전했거나 알린 뒤 지운다
+  // 끝낸 후속 dispatch 가 받았지만 아직 전했다고 확인하지 못한 지시. 끝내기 전에 적고, 전했거나 알린 뒤 지운다. 보냈지만 갔는지 모르는 것도 알릴 때까지 남는다
   undelivered?: Undelivered[]
 }
 
@@ -123,7 +123,8 @@ export type Undelivered = {
   ending?: "close" | "keep"
   // 끝났는지 모르는 상태를 처음 본 시각
   since?: string
-  // 그 상태가 오래가 메인에 알렸다
+  // since 와 함께 있으면 끝났는지 모르는 상태가 오래가 메인에 알렸다는 표시다.
+  // since 없이 있으면 남은 worker 에게 보냈지만 갔는지 모른다는 표시다(lib/launch/session-twins.ts 의 forwardSpec). 다시 보내지 않고, 확인하라는 알림만 보낼 때까지 다시 한다
   notified?: true
 }
 
