@@ -7,7 +7,8 @@
 //                    끝 표지가 없으면 heredoc 으로 잘못 읽었을 수 있어 뒤 글을 지우지 않는다
 //     liveHeredocBodies 구분자를 인용하지 않은 heredoc 의 본문들. 셸이 그 안의 `$( )` 와 백틱을 실행한다
 //     liveExpansions 셸이 펼치는 `${` 마다 거기서부터의 원문. 작은따옴표, 주석, 이스케이프, 구분자를 인용한 heredoc 본문에 든 것은 뺀다.
-//                    산술식 `(( ))` 안과, 끝 표지를 찾지 못한 heredoc 뒤는 확실하지 않아 내지 않는다
+//                    산술식 `(( ))` 안은 내지 않는다. 아래의 것이 나오면 따옴표의 짝이 확실하지 않아 그 뒤도 내지 않는다.
+//                    끝 표지를 찾지 못한 heredoc(구분자를 인용하지 않았으면 그 본문은 낸다), 큰따옴표 안 `${ }` 에 겹친 따옴표, `"$( )"` 안의 `case`
 //     literalHeredocs 따옴표 구분자의 `"$(cat <<'EOF' ...)"` 를 replace 가 본문으로 만든 글로 바꾼다. 셸 확장 없이 값을 알 수 있는 꼴이다
 //     stripComments  주석을 지운다. 따옴표 안의 `#` 는 그대로 둔다
 //     stripRedirects 리다이렉션의 연산자와 대상을 같은 길이의 공백으로 바꾼다. 대상 파일 이름을 인자로 읽지 않을 때 쓴다.
@@ -110,6 +111,7 @@ function opensSubscript(command: string, at: number): boolean {
 
 const BODY = "본문"
 const MAX_UNCLOSED = 20
+const CASE = /^[\s;&|(){}`]case[\s\\]/
 
 // joint 는 줄 잇기(역슬래시 줄바꿈)를 바꿀 글이다. 낱말 가운데서 이은 경로를 읽으려면 빈 글을 준다
 export function stripHeredocs(command: string, joint = " "): string {
@@ -124,13 +126,25 @@ export function liveHeredocBodies(command: string): string[] {
 }
 
 export function liveExpansions(command: string): string[] {
-  return [command, ...liveHeredocBodies(command)].flatMap((text, i) => readHeredocs(text, i > 0).expansions.map((at) => text.slice(at)))
+  const texts = [command]
+  const found: string[] = []
+  for (let i = 0; i < texts.length; i++) {
+    const { expansions, live, sure } = readHeredocs(texts[i], i > 0)
+    for (const at of expansions) found.push(texts[i].slice(at))
+    texts.push(...live.slice(0, sure))
+  }
+  return found
 }
 
 // inBody 면 command 는 heredoc 본문이다. 따옴표도 글자이고 `$( )` 와 백틱 안만 명령이다
-function readHeredocs(command: string, inBody = false, joint = " "): { text: string; live: string[]; expansions: number[] } {
+function readHeredocs(command: string, inBody = false, joint = " "): { text: string; live: string[]; expansions: number[]; sure: number } {
   const live: string[] = []
   const expansions: number[] = []
+  // 따옴표의 짝을 잘못 읽었을 수 있는가. expansions 와 sure(live 가운데 그 전에 읽은 개수)만 정하고 text 와 live 는 바꾸지 않는다
+  let unsure = false
+  let sure = 0
+  // 큰따옴표 바로 안에서 열린 `${` 마다 그때의 open 길이
+  const braces: number[] = []
   let out = ""
   let at = 0
   // 열려 있는 `"`, `(`, 백틱, `${`, `$[`, 배열 첨자를 닫을 글자. 맨 끝이 `"` 면 글자이고, `}` 나 `]` 면 따옴표와 치환만 읽는 값이고, 그 밖은 명령이다
@@ -156,7 +170,17 @@ function readHeredocs(command: string, inBody = false, joint = " "): { text: str
       } else take(at + 2)
       continue
     }
-    if (missing.size === 0 && command.startsWith("${", at)) expansions.push(at)
+    if (!unsure && command.startsWith("${", at)) expansions.push(at)
+    if (close === '"') {
+      const inBrace = braces.at(-1) === open.length
+      if (command.startsWith("${", at)) braces.push(open.length)
+      else if (inBrace && char === "}") braces.pop()
+      // 안쪽 따옴표가 글자인지 새 따옴표인지는 연산자와 셸마다 다르다
+      else if (inBrace && (char === '"' || char === "'")) unsure = true
+    } else if (close === ")" && char === "c" && CASE.test(command.slice(Math.max(0, at - 1), at + 5)) && open.some((mark) => mark === '"' || mark === BODY)) {
+      // 패턴의 `)` 를 `$( )` 의 끝으로 읽는다
+      unsure = true
+    }
     if (char === close) open.pop()
     else if (char === "`") open.push("`")
     else if (!quoted && (command.startsWith("${", at) || command.startsWith("$[", at))) {
@@ -207,8 +231,12 @@ function readHeredocs(command: string, inBody = false, joint = " "): { text: str
           const { body, next, closed } = heredocBody(command, at, mark, outer)
           // 끝 표지가 없으면 셸은 끝까지 본문으로 읽지만, 여기서 시프트를 잘못 읽었을 수도 있다. 본문으로도 명령으로도 보게 둔다
           if (mark.live && (closed || (missing.size === 0 && !inBody))) live.push(body)
+          if (!unsure) sure = live.length
           if (closed) at = next
-          else missing.add(key)
+          else {
+            missing.add(key)
+            unsure = true
+          }
         }
         pending = []
         continue
@@ -216,7 +244,7 @@ function readHeredocs(command: string, inBody = false, joint = " "): { text: str
     }
     take(at + 1)
   }
-  return { text: out, live, expansions }
+  return { text: out, live, expansions, sure }
 }
 
 const LITERAL_HEREDOC = /"\$\([ \t]*cat[ \t]+<<[ \t]*(['"])([^'"\r\n]+)\1[ \t]*\r?\n([\s\S]*?)^\2\r?\n[ \t]*\)"/gm

@@ -9,7 +9,7 @@
 //     걸리는 확장이 있을 때만 orca 로 이 터미널이 살아 있는 worker 인지 묻는다. 확인하지 못하면 통과시킨다(fail-open).
 //
 // 판정하지 못하는 것: 산술식 `$(( ))` 안의 확장, Orca 터미널이 아닌 클라우드 세션의 worker.
-//     `"$( )"` 안에 여는 괄호 없는 `case` 패턴이 있으면 그 뒤 작은따옴표 안의 글도 막을 수 있다.
+//     큰따옴표 안 `${ }` 에 겹친 따옴표, `"$( )"` 안의 `case`, 끝 표지가 없고 구분자를 인용한 heredoc 의 뒤. 200자가 넘는 플래그.
 //
 // 입력은 stdin 의 hook JSON 이다. 거부할 때만 deny 결정을 stdout 으로 낸다. 읽지 못한 입력은 통과시킨다.
 // 진입점 bash-gate.ts 가 이 파일을 node 로 띄운다. 판정 범위를 넓히면 lib/bash-rules.ts 의 사전 확인도 함께 넓힌다.
@@ -18,7 +18,8 @@ import { limitStateWait } from "../scripts/lib/state-layout.ts"
 import { activeWorkers } from "../scripts/lib/worker/worker-terminal.ts"
 import { directRun, hookCommand, liveExpansions } from "./shell-text.ts"
 
-const FLAGGED = /^\$\{\([^)\n]+\)/
+// 상한이 없으면 닫히지 않은 `${(` 가 많을 때 시간이 길이의 제곱으로 는다
+const FLAGGED = /^\$\{\([^)\n]{1,200}\)/
 const WORKER_MS = 7_000
 
 const reasonOf = (found: string) =>

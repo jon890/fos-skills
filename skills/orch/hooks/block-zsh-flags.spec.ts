@@ -57,6 +57,14 @@ describe("worker 의 zsh 괄호 플래그 확장", () => {
     "cat <<EOF\n${(U)name}\nEOF",
     "cat <<'EOF'\n본문\nEOF\necho ${(U)x}",
     "echo '${(f)x}' ${(U)y}",
+    // 큰따옴표 안에 겹친 따옴표보다 앞에 있거나, 겹친 것이 확실히 닫힌 뒤의 확장
+    'echo "${(f)"$(git ls-files)"}"',
+    'echo "${${(f)"$(git ls-files)"}[1]}"',
+    'echo "${x:-$(echo "a")}" ${(U)y}',
+    'echo "${x:-a}" "b" ${(U)y}',
+    "case $a in a) echo ${(U)x};; esac",
+    // 구분자를 인용하지 않은 heredoc 은 끝 표지가 없어도 셸이 끝까지 펼친다
+    "cat <<EOF\n${(U)name}",
   ]) {
     test(`막는다: ${command}`, async () => {
       const reason = await reasonOf(inputOf(command))
@@ -80,6 +88,14 @@ describe("worker 의 zsh 괄호 플래그 확장", () => {
     'x=(a b); echo "${x[@]}" "${#x[@]}"',
     "echo $((1 + (2 * 3))) ${x:-(기본)}",
     "echo ${(",
+    `echo "\${x//"'"/}" '\${(f)x}'`,
+    `echo "\${x:-"it's"}" '\${(f)x}'`,
+    `echo "\${x//'}'/"'"}" '\${(f)x}'`,
+    `echo "$(case $a in a) echo '\${(f)x}';; esac)"`,
+    `echo "$(echo $(case $a in a) echo b;; esac) '\${(f)x}')"`,
+    "cat <<EOF\n$(case $a in a) echo '${(f)x}';; esac)\nEOF",
+    // 따옴표를 잘못 읽은 뒤에 heredoc 처럼 보이는 글
+    `echo "\${x:-"it's"}" '<<EOF\n\${(f)x}\nEOF\n'`,
   ]) {
     test(`막지 않는다: ${command}`, async () => assert.equal(await reasonOf(inputOf(command)), ""))
   }
@@ -94,6 +110,12 @@ describe("worker 의 zsh 괄호 플래그 확장", () => {
     const calls = orca.calls().length
     await reasonOf(inputOf("echo '${(f)x}'"))
     assert.equal(orca.calls().length, calls)
+  })
+
+  test("닫히지 않은 확장이 많아도 시간이 길이의 제곱으로 늘지 않는다", async () => {
+    const started = Date.now()
+    assert.equal(await reasonOf(inputOf(`echo ${"${(".repeat(66_000)}`)), "")
+    assert.ok(Date.now() - started < 2_000, `${Date.now() - started}ms`)
   })
 
   test("Bash 가 아닌 도구와 읽지 못한 입력은 막지 않는다", async () => {
