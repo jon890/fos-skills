@@ -39,8 +39,9 @@ export function resolveBackendName(): [unknown, string] {
   )
 }
 
-// 이름이 백엔드 목록에 있는지. 문자열이 아니면 없는 이름이다
+// 이름이 백엔드 목록에 있는지. 문자열이 아니면 없는 이름이다(목록, 객체는 해시할 수 없어 Python 도 처리하지 못한 오류로 끝난다)
 export function backendByName(name: unknown): Backend | undefined {
+  if (Array.isArray(name) || name instanceof Map) throw new TypeError(`unhashable type: '${Array.isArray(name) ? "list" : "dict"}'`)
   return typeof name === "string" ? BACKENDS.get(name) : undefined
 }
 
@@ -48,17 +49,11 @@ export function unknownBackendMessage(name: unknown, source: string): string {
   return `모르는 백엔드: ${pyStrOf(name)} (${source}). 쓸 수 있는 값: ${[...BACKENDS.keys()].join(", ")}`
 }
 
-// 정한 이름의 백엔드를 낸다. 모르는 이름이거나 설치돼 있지 않으면 던진다. doctor 도 이것으로 판정한다
-export function usableBackend(name: unknown, source: string): Backend {
-  const backend = backendByName(name)
-  if (!backend) throw new UsageError(unknownBackendMessage(name, source))
-  if (!backend.available()) throw new UsageError(`${backend.name} 을 찾지 못했다 (${source}). 설치했는지 doctor 로 본다.`)
-  return backend
-}
-
 export function loadBackend(): Backend {
   const [name, source] = resolveBackendName()
-  const backend = usableBackend(name, source)
+  const backend = backendByName(name)
+  if (!backend) throw new UsageError(unknownBackendMessage(name, source))
+  if (!backend.available()) throw new UsageError(`${name} 을 찾지 못했다 (${source}). 설치했는지 doctor 로 본다.`)
   if (DEPRECATED_BACKENDS.has(backend.name)) {
     eprint(`경고: ${backend.name} 백엔드는 ${DEPRECATED_MARK}. ego lite(${EGO_INSTALL_URL})로 옮기길 권한다.`)
   }
