@@ -79,13 +79,13 @@ export const CONFIG_DETAILS: Readonly<Record<string, string>> = {
   "heavy.light": `${REGEXP_LIST}. 예: ["^(git|ls|cat|true|test)(\\\\s|$)"]`,
   "heavy.wait_idle": `${REGEXP_LIST}. 이미지 빌드처럼 대기열 밖의 무거운 프로세스가 대상이다`,
   "heavy.weights": '명령 조각에 맞는 값 가운데 가장 큰 값을 쓰고 안전 상한을 넘으면 상한으로 줄인다. 예: {"gradlew": 2}',
-  "heavy.local_only": `${REGEXP_LIST}. 화면 비교처럼 macOS 에서만 같은 결과가 나오는 검사를 적는다. 한 번만이면 HEAVY_LOCAL=1 을 붙인다`,
+  "heavy.local_only": `${REGEXP_LIST}. 화면 비교처럼 macOS 에서만 같은 결과가 나오는 검사와, Gradle spotless 의 ratchetFrom 처럼 기준 브랜치나 앞 커밋을 읽는 검사를 적는다. 원격 복사본에는 커밋과 origin/main 이 없어 이력을 읽는 검사는 늘 실패한다. 한 번만이면 HEAVY_LOCAL=1 을 붙인다`,
   "heavy.require_slot": `${REGEXP_LIST}. light 에도 맞는 조각은 막지 않는다. 쓰는 법과 예시는 orch slot heavy --help`,
   "heavy.long": `${REGEXP_LIST}. 한 번만 이 줄에 세우려면 orch slot heavy --long 을 쓴다. 적지 않으면 모듈 검사 줄에 서서 짧은 검사를 막는다`,
 
   "remote.host":
     "이 별칭이 허용 목록이고 호출 옵션이나 환경 변수로 바꾸지 못한다. remote 절을 두면 host 와 commands 가 함께 있어야 한다. 회사 저장소에는 회사 장비의 별칭만 적는다. 원격 준비는 orch doctor 의 REMOTE-READY 목록으로 그 인스턴스를 맡은 저장소의 메인 세션에 요청한다",
-  "remote.commands": "타입: 비지 않은 JS 정규식의 비지 않은 목록. 명령 조각 하나라도 맞으면 대상이다",
+  "remote.commands": "타입: 비지 않은 JS 정규식의 비지 않은 목록. 명령 조각 하나라도 맞으면 대상이다. 기준 브랜치나 앞 커밋을 읽는 검사와 macOS 전용 검사는 heavy.local_only 에 적어 뺀다",
   "remote.browsers": "headless Chromium 검사는 chromium-headless-shell 도 함께 적는다. 빠지면 준비는 통과하고 검사가 실패한다",
   "remote.deps":
     'package.json 이 하위 폴더에만 있는 저장소에 적는다. 예: web/ 이 pnpm workspace 면 {"commands": ["test:browser"], "deps": ["web"], "browsers": ["chromium", "chromium-headless-shell"]}. 적으면 루트는 자동으로 설치하지 않으니 필요하면 "." 도 적는다. 폴더에 package-lock.json 이나 pnpm-lock.yaml 이 하나 있어야 한다. pnpm 은 원격에 있어야 하고 그 폴더 package.json 의 packageManager 와 버전이 같아야 한다. 어긋나면 맥에서 돈다. 설치 스크립트는 돌리지 않는다',
