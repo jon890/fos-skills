@@ -651,6 +651,8 @@ function mismatched(ctx: TickContext, key: string, draft: Draft, card: Approval,
     // 사용자가 지금 보는 카드의 버전을 적어, 새 카드가 올라온 뒤에도 그 카드의 답을 찾는다
     b.draft.card = { ...b.draft.card, version: card.version, previewSha: "" }
     notesOf(b.draft).reissued = true
+    // 바뀔 카드에 한 알림이다. 남기면 카드 기록이 지워졌을 때 이미 알린 것으로 보고 말없이 멈춘다
+    delete notesOf(b.draft).told
     // 옛 카드로 적어 둔 예정 게시를 되돌린다. 남기면 새 카드를 올리지 못한다
     if (b.publish?.state === "reserved") releasePublish(b)
     b.rev += 1
@@ -659,6 +661,26 @@ function mismatched(ctx: TickContext, key: string, draft: Draft, card: Approval,
   if (!voided) return { action: "wait", why: "원고가 바뀌었다" }
   const why = `${what}. 새 카드를 올린다`
   return { action: "wait", why, line: `KNOWLEDGE-PUBLIC-WAIT ${shortId(key)} ${why}` }
+}
+
+// 새 카드를 이미 한 번 올린 원고의 카드를 누가 같은 내용으로 다시 올렸으면 그 카드를 원고의 카드로 적는다. 적지 않으면 사용자가 그 카드를 승인해도 게시가 멈춘다.
+// 제목(원고 버전)과 미리보기 해시가 적어 둔 것과 같고 미리보기 파일도 그대로일 때만이다. 승인을 쓸 때의 확인은 새로 적은 버전으로 모두 다시 한다.
+// 새 카드를 아직 올릴 수 있는 원고는 바꾸지 않는다. 버전이 다르면 새 카드로 다시 묻는다
+function followAgain(ctx: TickContext, key: string, draft: Draft, card: Approval): boolean {
+  const saved = draft.card
+  if (!saved || isVoid(saved) || !notesOf(draft).reissued) return false
+  // 아직 누르지 않았거나(open) 승인만 한 카드다. 승인은 이유가 null 이다
+  if (card.version <= saved.version || ![null, "아직 누르지 않음"].includes(stateReason(card))) return false
+  if (card.kind !== "post" || card.title !== cardTitle(key, draft)) return false
+  if (card.preview?.sha256 !== saved.previewSha || previewSha(card.preview.path) !== saved.previewSha) return false
+  return updateStore(ctx.repo, (s) => {
+    const b = s.bundles[key]
+    if (!b || !sameCard(b.draft, draft)) return false
+    b.draft.card = { ...b.draft.card, version: card.version }
+    delete notesOf(b.draft).told
+    b.rev += 1
+    return true
+  })
 }
 
 // 카드를 올렸는데 승인 파일에 그 기록이 없다. 답을 알 수 없어 새 카드를 올리지 않으므로, 할 일을 알리지 않으면 이 묶음은 까닭 없이 멈춘 것으로 보인다.
@@ -713,6 +735,7 @@ export async function approveOne(ctx: TickContext, ports: ReviewPorts, key: stri
     const reason = flat([card.note, card.reason].filter(Boolean).join(", "))
     return tellOnce(ctx, key, draft, card, `${pressed === "보내지 않음" ? "거절됨" : "취소됨"}: ${reason || "이유 없음"}`)
   }
+  if (followAgain(ctx, key, draft, card)) return approveOne(ctx, ports, key)
   if (card.version !== draft.card.version) return mismatched(ctx, key, draft, card, "카드 버전이 원고와 다르다")
   if (card.preview?.sha256 !== draft.card.previewSha || previewSha(card.preview.path) !== draft.card.previewSha) return mismatched(ctx, key, draft, card, "미리보기가 바뀌었다")
   if (card.state === "used" && bundle.publish?.state === "reserved" && bundle.publish.version === draft.version && bundle.publish.hash === draft.hash) {

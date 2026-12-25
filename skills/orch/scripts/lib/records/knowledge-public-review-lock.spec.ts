@@ -481,6 +481,85 @@ test("기한이 지난 승인을 취소로 알리고 멈춘 옛 기록도 새 �
   assert.deepEqual(t.states(), ["cancelled", "open"])
 })
 
+// 기한이 지난 승인 대신 루프가 v2 를 올렸고, 코디네이터가 그 카드를 v3 로 다시 올렸다
+async function addedAgain(change: { title?: string; html?: string } = {}) {
+  const t = world()
+  await t.tick()
+  t.press("approve")
+  t.expire()
+  await t.tick()
+  await t.tick()
+  const v2 = t.newest()!
+  let preview = v2.preview!.path
+  if (change.html) {
+    preview = join(dirname(preview), "again.html")
+    writeFileSync(preview, change.html)
+  }
+  assert.deepEqual(await t.add({ id: t.id, title: change.title ?? v2.title, preview, then: "" }), { version: 3 })
+  return t
+}
+
+test("새로 올린 카드를 같은 내용으로 한 번 더 올려도 사용자의 승인을 쓴다", async () => {
+  const t = await addedAgain()
+  assert.deepEqual(await t.tick(), [], "열린 카드를 두고 새 카드를 올리지 않는다고 알리지 않는다")
+  t.press("approve")
+  await t.tick()
+  assert.equal(t.bundle().publish?.state, "ready")
+  assert.deepEqual(t.states(), ["cancelled", "replaced", "used"])
+})
+
+test("같은 내용으로 다시 올린 카드를 회차가 보기 전에 승인해도 그 승인을 쓴다", async () => {
+  const t = await addedAgain()
+  t.press("approve")
+  await t.tick()
+  assert.equal(t.bundle().publish?.state, "ready")
+})
+
+test("같은 내용으로 다시 올린 카드를 거절하면 그 답을 따른다", async () => {
+  const t = await addedAgain()
+  await t.tick()
+  t.press("decline")
+  assert.match((await t.tick()).join("\n"), /^KNOWLEDGE-PUBLIC-CLOSED \S+ v3 거절됨: 공개하지 않는다/)
+  assert.equal(t.bundle().publish, null)
+})
+
+const OTHER = '<html><head><meta name="generator" content="content-preview"></head>다른 내용</html>'
+for (const [what, change] of [
+  ["미리보기", { html: OTHER }],
+  ["제목", { title: "공개 지식 게시 다른 원고 v9" }],
+] as const) {
+  test(`${what}가 다르게 다시 올린 카드의 승인은 쓰지 않는다`, async () => {
+    const t = await addedAgain(change)
+    t.press("approve")
+    const log = [...(await t.tick()), ...(await t.tick())]
+    assert.equal(log.length, 1, log.join("\n"))
+    assert.match(log[0], /^KNOWLEDGE-PUBLIC-CLOSED \S+ v3 카드 버전이 원고와 다르다/)
+    assert.equal(t.bundle().publish, null)
+    assert.equal(t.newest()!.state, "approved")
+  })
+}
+
+test("같은 내용으로 다시 올린 카드의 미리보기 파일이 바뀌었으면 승인을 쓰지 않는다", async () => {
+  const t = await addedAgain()
+  t.press("approve")
+  t.tamper()
+  assert.match((await t.tick()).join("\n"), /^KNOWLEDGE-PUBLIC-CLOSED \S+ v3 /)
+  assert.equal(t.bundle().publish, null)
+})
+
+test("옛 버전이 할 일을 알린 원고도 새 카드로 바꾸다 카드 기록이 지워지면 까닭을 한 번 알린다", async () => {
+  const t = world()
+  await t.tick()
+  t.press("approve")
+  t.expire()
+  updateStore(repo, (s) => void Object.assign(s.bundles[t.key].draft!, { told: "1 cancelled" }))
+  assert.match((await t.tick()).join("\n"), LATE)
+  updateApprovals(repo, (file) => ({ file: { ...file, entries: [] }, result: null }))
+  const log = [...(await t.tick()), ...(await t.tick()), ...(await t.tick()), ...(await t.tick())]
+  assert.equal(log.length, 1, log.join("\n"))
+  assert.match(log[0], /^KNOWLEDGE-PUBLIC-CLOSED \S+ v1 카드 기록이 없다\. /)
+})
+
 // 씨앗이 같으면 순서도 같다(mulberry32)
 function random(seed: number) {
   let a = seed
