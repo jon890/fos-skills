@@ -1,0 +1,5 @@
+- 서버 설정 파일을 만드는 순서와 항목의 뜻, 예를 `references/server-config.md` 한 문서에 모았어요
+- 호환성: 설정 파일의 json 코드 블록은 하나만 둬요. 블록 밖에 JSON 이 더 있으면 그 줄을 알리고 아무것도 지우지 않아요
+- 호환성: 보관 규칙 표는 `##` 제목 바로 아래에 둬요. 하위 제목 아래에 규칙이 더 있으면 표를 읽지 못한 것으로 보고 멈춰요
+- 호환성: `hs_classify.ts` 는 `server_classify.ts`, `hs_survey.ts` 와 `hs_delete.ts` 는 `remote_survey.ts` 와 `remote_delete.ts` 로 바뀌었어요
+- 호환성: `references/homeserver.md` 는 `linux.md`, `homeserver-targets.md` 는 `linux-targets.md` 로 바뀌었어요

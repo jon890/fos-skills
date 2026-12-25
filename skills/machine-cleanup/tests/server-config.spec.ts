@@ -1,8 +1,12 @@
 // 서버 설정의 항목이 선택이고, 오타와 틀린 값은 모두 오류인지 본다(스펙 REQ3, REQ5).
 
 import assert from "node:assert/strict"
+import { readFileSync } from "node:fs"
+import { join } from "node:path"
 import { describe, test } from "node:test"
-import { isHostName, validate, type Json } from "../scripts/lib/server_config.ts"
+import { BACKUP, CONFIGURED_IMAGES, CONTENT_TAG, HERMES, isHostName, OWNED_IMAGE, OWNED_PATH, REPO, TOP, validate, type Json } from "../scripts/lib/server_config.ts"
+import { backupRules } from "../scripts/remote_survey.ts"
+import { jsonBlock } from "../scripts/server_target.ts"
 import { sampleConfig } from "./server-samples.ts"
 
 const errorOf = (cfg: unknown): string => {
@@ -62,5 +66,29 @@ describe("서버 설정 검사", () => {
   test("ssh 옵션이나 공백이 든 접속 이름은 받지 않는다", () => {
     for (const name of ["web", "me@10.0.0.1", "ssh://me@web:22"]) assert.ok(isHostName(name), name)
     for (const name of ["-oX=y", "a b", "a;b", ""]) assert.ok(!isHostName(name), name)
+  })
+})
+
+describe("references/server-config.md 안내(REQ6)", () => {
+  const doc = readFileSync(join(import.meta.dirname, "..", "references", "server-config.md"), "utf8")
+
+  test("안내대로 복사한 최소 설정 파일과 모두 적은 예가 검사를 통과한다", () => {
+    const sample = /^ *````markdown\n([^]*?)^ *````$/m.exec(doc)![1].replace(/^ {3}/gm, "")
+    assert.deepEqual(validate(jsonBlock(sample)).host, "web-1")
+    const full = validate(jsonBlock(doc.slice(doc.indexOf("## 모두 적은 예"))))
+    assert.deepEqual(Object.keys(full).sort(), Object.keys(TOP).sort(), "모든 항목의 예가 있다")
+  })
+
+  test("설정 항목마다 안내에 이름이 있다", () => {
+    const text = doc.slice(doc.indexOf("## 항목"), doc.indexOf("## 모두 적은 예"))
+    for (const fields of [TOP, OWNED_IMAGE, OWNED_PATH, REPO, BACKUP, CONFIGURED_IMAGES, CONTENT_TAG, HERMES]) for (const key of Object.keys(fields)) assert.ok(text.includes(`\`${key}\``), key)
+  })
+
+  test("보관 규칙 표의 예를 규칙으로 읽는다", () => {
+    const table = /^```markdown\n(## 백업\n[^]*?)^```$/m.exec(doc)![1]
+    assert.deepEqual(
+      backupRules(table, "백업").map((r) => r.key),
+      ["db", "release", "upgrade-{서비스}"],
+    )
   })
 })
