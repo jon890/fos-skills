@@ -25,6 +25,7 @@ import { withGitExec } from "../../../../modules/kit/git-exec.ts"
 import { withHookExec } from "../lib/coordinator/events.ts"
 import type { HookExec } from "../lib/coordinator/events.ts"
 import { cloudLine, cloudRecords, editCloudRecords, type CloudRecord } from "../lib/cloud/records.ts"
+import { sendOrder } from "../lib/cloud/resend.ts"
 import { cloudClone } from "../lib/cloud/start.ts"
 import { editLaunchWaits, launchWaits, nextLaunchWait, type LaunchWait } from "../lib/launch/launch-queue.ts"
 import { test as lockTest } from "../../tests/helpers/lock-test.ts"
@@ -2264,20 +2265,24 @@ describe("클라우드 작업에 보내기", () => {
     put()
     assert.equal((await cloud("--body", "첫째")).code, 0)
     const first = row().order!.at
-    assert.ok(!("priorSentAt" in row().order!))
+    assert.ok(!("earlier" in row().order!))
     reply = { code: 1, stdout: "", stderr: "Error: archived", timedOut: false }
     assert.equal((await cloud("--body", "둘째")).code, 1)
-    assert.deepEqual([row().order?.outcome, row().order?.priorSentAt], ["failed", first])
+    assert.deepEqual([row().order?.outcome, row().order?.earlier], ["failed", [first]])
     assert.match(cloudLine(row()), / 마지막 지시 메인 \S+Z 보내지 못함\(/)
-    // 셋째를 보내는 사이 루프가 넷째를 적었다. 셋째는 그때 결과를 몰라 보낸 시각으로 적혔다
+    // 셋째를 보내는 사이 루프가 넷째를 보내다 실패했다. 셋째는 그때 결과를 몰라 앞 시각의 목록에 든다
     const extra = world.extra!
     world.extra = (argv, opts) => {
       const got = extra(argv, opts)
-      if (argv[0] === "claude") editCloudRecords(world.repo, ([one]) => void (one.order = { kind: "ci", at: one.order!.at + 1, outcome: "unknown", result: "", priorSentAt: one.order!.at }))
+      if (argv[0] === "claude" && row().order?.kind === "main") {
+        const third = row().order!.at
+        assert.equal(sendOrder(world.repo, row(), "ci", "넷째").outcome, "failed")
+        assert.deepEqual(row().order?.earlier, [first, third])
+      }
       return got
     }
     assert.equal((await cloud("--body", "셋째")).code, 1)
-    assert.deepEqual([row().order?.kind, row().order?.priorSentAt], ["ci", first])
+    assert.deepEqual([row().order?.kind, row().order?.earlier], ["ci", [first]])
   })
 
   lockTest("담당 저장소의 작업은 메인 저장소에서 --repo 없이 부르면 찾아 보내고, --repo 는 사용법 오류다", async () => {
