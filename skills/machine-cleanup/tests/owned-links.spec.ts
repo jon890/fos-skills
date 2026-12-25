@@ -249,7 +249,7 @@ describe("관리자 명령", () => {
   test("지킬 경로가 snap 리비전의 폴더이거나 링크로 거치면 그 리비전을 지우는 명령을 내지 않는다", async () => {
     for (const path of ["/snap", "/var/snap/core/16/state", "~/snap/core", "/var/lib/snapd"]) assert.doesNotMatch((await new Disk().snap().owned(path).places()).text, snap, path)
     const d = new Disk().snap()
-    d.link("/var/snap/core/16/none", d.at("ops/current"))
+    d.link("/snap/core/16/none", d.at("ops/current"))
     assert.doesNotMatch((await d.owned(d.at("ops/current/pid")).places()).text, snap)
   })
 
