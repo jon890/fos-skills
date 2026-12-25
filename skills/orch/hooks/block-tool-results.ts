@@ -21,7 +21,7 @@
 // 읽지 않는데도 막는 것: 그 밖의 명령에 글로 넘긴 경로(`jq --arg`), 파일이 있는지만 보는 `[ -f <경로> ]`,
 //     이름만 보거나 지우는 ls, stat, rm, 이 폴더로 옮기는 cd.
 // 읽는데도 놓치는 것: 스크립트 글 안의 경로(`python3 -c`, eval, 셸에 넘기는 heredoc 본문), heredoc 본문의 `$( )`, `echo <경로> | xargs cat`,
-//     명령 치환, 배열, `${D%/}` 같은 확장, read 로 만든 경로, 낱말 가운데 붙은 경로(`dd if=`, `grep -f<경로>`), 경로 여럿을 한 변수에 넣은 것, 설정 폴더에서 시작하는 `find -L`, 붙여 쓴 `-g<무늬>`. 갈래마다 다르게 대입한 변수와 갈래 안의 cd 는 마지막 것만 본다.
+//     명령 치환, 배열, `${D%/}` 같은 확장, read 로 만든 경로, 낱말 가운데 붙은 경로(`dd if=`, `grep -f<경로>`), 경로 여럿을 한 변수에 넣은 것, 설정 폴더에서 시작하는 `find -L`, 붙여 쓴 `-g<무늬>` 로 고른 것. 갈래마다 다르게 대입한 변수와 갈래 안의 cd 는 마지막 것만 본다.
 //     `tool-results` 를 변수로 쪼갠 이름은 사전 확인이 뺀다.
 //
 // 입력은 stdin 의 hook JSON 이다. 거부할 때만 deny 결정을 stdout 으로 낸다. 읽지 못한 입력은 통과시킨다.
@@ -49,7 +49,12 @@ const TEXT_OPTION = /^--(?:exclude|exclude-dir|include|ignore|ignore-dir|glob|ig
 const FIND_PICK = /^-i?(?:path|name|wholename|regex|lname)$/
 const FIND_NEGATION = /^(?:!|-not|-prune)$/
 const RG_GLOB = /^(?:-g|--i?glob)$/
-const RG_VALUED = /^-[gtTEr]$/
+// 이름이 같은 grep 옵션은 값을 받지 않아 도구마다 따로 둔다
+const VALUED: Record<string, RegExp> = {
+  rg: /^(?:-[gtTErMjd]|--(?:type|type-not|encoding|replace|max-columns|max-depth|max-filesize|threads|sort|sortr|color|engine))$/,
+  awk: /^-[Fv]$/,
+  gawk: /^-[Fv]$/,
+}
 // 첫 위치 인자가 검색어나 스크립트인 명령과, 그것을 옵션으로 이미 준 것
 const SEARCHERS = /^(?:[ef]?grep|zgrep|rg|sed|gsed|awk|gawk|jq)$/
 const SCRIPT_GIVEN = /^-[a-zA-Z]*[ef]|^--(?:regexp|expression|file|files)(?:=|$)/
@@ -120,12 +125,13 @@ function readingOf(values: string[], program: string): Reading {
   for (const [i, value] of values.entries()) {
     const before = values[i - 1] ?? ""
     if (TEXT_OPTION.test(before) || (MESSENGERS.test(program) && MESSAGE_FLAG.test(before)) || (program === "find" && FIND_PICK.test(before))) texts.add(i)
-    else if (tool === "rg" && RG_VALUED.test(before)) texts.add(i)
+    else if (i > start && VALUED[tool]?.test(before)) texts.add(i)
+    else if (tool === "rg" && /^-g./.test(value)) texts.add(i)
     else if (tool !== "" && tool !== "jq" && i > start && /^-[a-zA-Z]*e$/.test(before)) texts.add(i)
     const flag = /^(--?[\w-]*)=/.exec(value)?.[1] ?? ""
     if (TEXT_OPTION.test(flag) || (MESSENGERS.test(program) && MESSAGE_FLAG.test(flag))) texts.add(i)
   }
-  const isWord = (value: string, i: number) => i > start && value !== "" && !value.startsWith("-") && !texts.has(i) && !(COUNT_OPTION.test(values[i - 1]) && /^\d+$/.test(value))
+  const isWord = (value: string, i: number) => i > start && (!value.startsWith("-") || values[i - 1] === "--") && !texts.has(i) && !(COUNT_OPTION.test(values[i - 1]) && /^\d+$/.test(value))
   if (tool !== "" && !values.some((value, i) => i > start && (tool === "jq" ? JQ_SCRIPT_GIVEN : SCRIPT_GIVEN).test(value))) texts.add(values.findIndex(isWord))
   let picked: string | undefined
   let places: string[] = []
