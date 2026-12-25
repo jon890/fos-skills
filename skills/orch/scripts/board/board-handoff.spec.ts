@@ -8,7 +8,7 @@ import { test, type TestContext } from "node:test"
 import { fileURLToPath } from "node:url"
 import { readRecords } from "../lib/distribution/handoff-records.ts"
 import * as rowsWorld from "../../tests/helpers/distribute-tick-world.ts"
-import { B, byEnvironment, handoff, items, ok, script, SUMMARY, syncA, syncB, world } from "../../tests/helpers/handoff-world.ts"
+import { B, byEnvironment, handoff, inWorld, items, ok, script, SUMMARY, syncA, syncB, world } from "../../tests/helpers/handoff-world.ts"
 import { relayWorld, subjects } from "../../tests/helpers/relay-world.ts"
 
 const FAILED = "[orch 되돌림 실패] "
@@ -162,7 +162,7 @@ test("네트워크가 완전히 끊겨 원격에 브랜치가 있는지 모르�
 
 test("함께 쓸 수 없는 인자는 사용법 오류로 끝나고 기록, 보드, 메시지를 바꾸지 않는다", async () => {
   const w = world()
-  const files = () => [readFileSync(w.a.board, "utf8"), readFileSync(w.box, "utf8"), readRecords(w.a.repo).length]
+  const files = () => [readFileSync(w.a.board, "utf8"), readFileSync(w.box, "utf8"), inWorld(w, () => readRecords(w.a.repo).length)]
   const before = files()
   const item = ["feat-a"]
   const on = ["--on", B.environment]
@@ -205,7 +205,10 @@ test("Run 없는 --sync 는 받은편지함을 읽지 않고 이유를 알리며
   const help = await handoff(w.a, "--help")
   ok(help)
   assert.match(String(help.stdout), /사용법: /)
-  assert.equal(readRecords(w.a.repo).length, 0)
+  assert.equal(
+    inWorld(w, () => readRecords(w.a.repo).length),
+    0,
+  )
 })
 
 test("저장소와 보드를 주지 않으면 지금 폴더의 것을, 주면 준 것을 쓰고, 우회 이유가 비었으면 아무것도 하지 않는다", async () => {
