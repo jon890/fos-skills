@@ -20,7 +20,7 @@ import { repoGit } from "../../tests/helpers/repo-git.ts"
 import { applyAdd, applyPress } from "../core/approvals.ts"
 import type { AddInput, ApprovalFile } from "../core/approvals.ts"
 import { FOLDER_DAYS, PREVIEW_GRACE_MS, previewCandidates } from "../lib/cleanup/folder-retention.ts"
-import { BODY_COPY_MAX_BYTES, checkSelfWorkerRetrying, previewSha, updateApprovals } from "../lib/board/approvals.ts"
+import { BODY_COPY_MAX_BYTES, BODY_COPY_MAX_FILES, checkSelfWorkerRetrying, previewSha, updateApprovals } from "../lib/board/approvals.ts"
 import type { SelfCheck } from "../lib/board/approvals.ts"
 import { sha256 } from "../core/knowledge-public.ts"
 import type { KnowledgeState } from "../lib/records/knowledge-state.schema.ts"
@@ -1242,13 +1242,29 @@ test("--body 로 옆의 .md 가 아닌 것을 주면 카드를 올리지 않고 
     mkdirSync(join(s.dir, "folder.md"))
     writeFileSync(join(s.dir, "big.md"), "x".repeat(BODY_COPY_MAX_BYTES + 1))
     symlinkSync(join(s.dir, "sub/inner.md"), join(s.dir, "link.md"))
-    for (const body of ["missing.md", "note.txt", "sub/inner.md", "folder.md", "big.md", "link.md"]) {
+    for (const body of ["missing.md", "note.txt", "sub/inner.md", "folder.md", "big.md", "link.md", "note.txt/x.md", `${"글".repeat(300)}.md`]) {
       const result = await s.add("approval.html", "post", ["--body", join(s.dir, body)])
       assert.equal(result.code, 2, body)
       assert.ok(result.err.includes(join(s.dir, body)), result.err)
     }
     assert.equal((await f.run(["add", "a", "--title", "제목", "--kind", "command", "--command", "ls", "--body", "a.md", "--run", "R"])).code, 2)
     assert.ok(!existsSync(f.file))
+  } finally {
+    f.clean()
+  }
+})
+test("기능 폴더의 옆 문서가 한도를 넘으면 설계와 링크한 문서를 먼저 복사하고 넘친 문서를 알린다", async () => {
+  const f = fixture()
+  try {
+    const dir = join(f.root, "docs/features/orch/demo")
+    mkdirSync(dir, { recursive: true })
+    writeFileSync(join(dir, "spec.md"), "# 데모\n\n[근거](z-linked.md)\n")
+    for (const name of ["design.md", "z-linked.md", ...Array.from({ length: BODY_COPY_MAX_FILES }, (_, n) => `a-${n}.md`)]) writeFileSync(join(dir, name), name)
+    const added = await f.run(["add", "cab", "--title", "제목", "--kind", "spec", "--preview", join(dir, "spec.md"), "--run", "R"])
+    assert.equal(added.code, 0, added.err)
+    const names = readdirSync(resolve(f.read().entries.at(-1)!.preview!.path, ".."))
+    assert.ok(names.includes("design.md") && names.includes("z-linked.md"), names.join())
+    assert.equal(added.err.split("\n").filter((line) => line.includes("한도 초과")).length, 2)
   } finally {
     f.clean()
   }

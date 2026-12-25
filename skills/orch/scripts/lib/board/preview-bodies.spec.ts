@@ -34,15 +34,16 @@ test("preview 와 body 의 짝, 확장자만 다른 이름을 본문으로 본�
     ["pr-preview-login.html", "pr-body-login.md"],
     ["reply.html", "reply.md"],
     ["reply-preview.html", "reply.md"],
+    ["spec.md", "design.md"],
     ["답글.html".normalize("NFC"), "답글.md".normalize("NFD")],
   ])
     assert.ok(relation(preview).named(body), `${preview} ${body}`)
   assert.ok(!relation("preview.html").named("body.2.md"))
   assert.ok(!relation("approval.html").named("body.md"))
-  assert.ok(!relation("spec.md").named("design.md"))
+  assert.ok(!relation("plan.md").named("design.md"))
 })
 test("기능 폴더의 스펙은 링크하지 않은 옆 문서도 본문으로 본다", () => {
-  const at = (dir: string, name: string) => bodyRelation({ dir, name, text: "# 스펙" }).named("technical-design.md")
+  const at = (dir: string, name: string) => bodyRelation({ dir, name, text: "# 스펙" }).featureSpec
   assert.ok(at("/r/docs/features/board/x", "spec.md"))
   assert.ok(!at("/r/docs/features/board/x", "flow.md"))
   assert.ok(!at("/r/docs", "spec.md"))

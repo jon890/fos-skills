@@ -132,11 +132,14 @@ export function keepPreview(repo: string, id: string, source: string, asked: str
   const from = dirname(source)
   const relation = bodyRelation({ dir: resolve(from), name: basename(source), text: readFileSync(source, "utf8") })
   const chosen = new Set(asked.map((name) => name.normalize("NFC")))
-  for (const entry of readdirSync(from, { withFileTypes: true }).sort((a, b) => a.name.localeCompare(b.name))) {
-    if (entry.name === basename(source) || !entry.name.endsWith(".md")) continue
+  const siblings = readdirSync(from, { withFileTypes: true })
+    .filter((entry) => entry.name !== basename(source) && entry.name.endsWith(".md"))
+    .map((entry) => ({ entry, known: chosen.has(entry.name.normalize("NFC")) || relation.named(entry.name) }))
+    .sort((a, b) => Number(b.known) - Number(a.known) || a.entry.name.localeCompare(b.entry.name))
+  for (const { entry, known } of siblings) {
     const file = join(from, entry.name)
     const readable = entry.isFile() && lstatSync(file).size <= BODY_COPY_MAX_BYTES
-    if (!chosen.has(entry.name.normalize("NFC")) && !relation.named(entry.name) && !(readable && relation.embeds(textOrEmpty(file)))) {
+    if (!known && !relation.featureSpec && !(readable && relation.embeds(textOrEmpty(file)))) {
       unrelated.push(file)
       continue
     }

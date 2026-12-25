@@ -93,8 +93,14 @@ function unrelatedNotice(files: string[], keepOpen: boolean): string {
 }
 // 폴더는 실경로로 견준다. macOS 의 /tmp 처럼 링크를 거친 경로도 같은 폴더다. 본문 자체의 링크는 복사하지 않으므로 받지 않는다
 function isSiblingBody(body: string, preview: string): boolean {
-  const stat = lstatSync(body, { throwIfNoEntry: false })
-  return !!stat?.isFile() && stat.size <= BODY_COPY_MAX_BYTES && body.endsWith(".md") && basename(body) !== basename(preview) && realPath(dirname(body)) === realPath(dirname(preview))
+  if (!body.endsWith(".md") || basename(body) === basename(preview)) return false
+  try {
+    const stat = lstatSync(body)
+    return stat.isFile() && stat.size <= BODY_COPY_MAX_BYTES && realPath(dirname(body)) === realPath(dirname(preview))
+  } catch {
+    // 없는 파일, 경로 대신 준 긴 글, 파일 아래의 경로
+    return false
+  }
 }
 // Markdown 원문 옆에 HTML 을 만들어 카드에 연결한다. 만들지 못해도 카드는 원문으로 올린다
 function htmlPreview(kept: KeptPreview, title: string, source: string): Preview {
