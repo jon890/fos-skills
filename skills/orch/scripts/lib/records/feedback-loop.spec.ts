@@ -1078,6 +1078,28 @@ test("다른 저장소가 같은 이름의 하위 폴더로만 등록됐으면 g
   assert.deepEqual(outcome(collectFeedback([fos, sub, root], trash).rows), [["web", "dup", "조회 실패", undefined]])
 })
 
+test("다른 저장소가 하위 폴더 뒤에 루트까지 등록했어도 하위 폴더 이름으로 옮긴 기록을 git 루트의 것으로 알리지 않는다", () => {
+  const { web, repos, trash, trashAs } = webTwins()
+  trashAs("web", "gone", "기각(다른 저장소의 이유)")
+  candidate(web, "dup", "기각(중복: gone)", "core 스킬")
+  const [fos, sample, sub, own] = repos
+  sub.name = "sample-web"
+  assert.deepEqual(outcome(collectFeedback([fos, sub, sample, own], trash).rows), [["web", "dup", "조회 실패", undefined]])
+})
+
+test("주인을 모르는 휴지통 기록을 만나면 이름이 같은 다음 저장소의 후보로 넘어가지 않고 조회 실패로 남긴다", () => {
+  const { repos, trash, trashAs } = webTwins()
+  const beta = join(root, "beta")
+  mkdirSync(beta)
+  git(beta, "init", "-q", "-b", "main")
+  trashAs("web", "rep", "기각(이유)")
+  candidate(beta, "rep", "채택 #4", "core 스킬")
+  candidate(core, "dup", "기각(중복: web/rep)", "core 스킬")
+  const [fos, sample, sub] = repos
+  const rows = collectFeedback([fos, sample, sub, { name: "beta", path: beta }, { name: "web", path: subfolder(beta, "web") }], trash).rows
+  assert.deepEqual(outcome(rows.filter((row) => row.candidate.slug === "dup")), [["fos-skills", "dup", "조회 실패", undefined]])
+})
+
 test("폴더 이름이 겹쳐도 휴지통에 그 대표의 기록이 없으면 대표가 없다고 알린다", () => {
   const { repos, trash } = webTwins()
   const [fos, sample, sub, web] = repos
