@@ -28,3 +28,15 @@ export function setRecord(state: FollowState, id: string, pr: string, record: Li
   if (!Object.hasOwn(state.prs, id)) Object.defineProperty(state.prs, id, { value: {}, enumerable: true, configurable: true, writable: true })
   state.prs[id][pr] = record
 }
+
+// PR 들을 그 항목에서 제외한 것(ignored)으로 적는다. 이미 있는 기록은 머지 시각 같은 다른 칸을 둔다. 인계를 받는 board/board-handoff.ts 가 쓴다
+export function addIgnored(repo: string, id: string, prs: readonly string[]): void {
+  if (prs.length === 0) return
+  updateFollowState(repo, (state) => {
+    for (const pr of prs) {
+      const record = state.prs[id]?.[pr]
+      if (record) record.state = "ignored"
+      else setRecord(state, id, pr, { state: "ignored", mergedAt: "", stages: [], notified: null })
+    }
+  })
+}

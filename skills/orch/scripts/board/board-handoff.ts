@@ -18,6 +18,8 @@
 //   넘김 장부: 기록을 남기면 머신 폴더의 넘김 장부(lib/distribution/handoff-ledger.ts)에 적는다. 사람이 직접 넘긴 인계도 인스턴스별 상한에 센다.
 //   독립 검증: 넘길 브랜치(항목, worker 줄, 함께 보내는 지시서, 머지되지 않은 PR 줄)의 검증 기록을 메시지에 넣는다. 그 목록을 인계 기록에 먼저 저장하고 브랜치마다 잠금 안에서 읽는다.
 //     PR 줄의 브랜치를 찾지 못하거나, 기록을 읽지 못하거나, 기록에 비공개 낱말이 있으면 보내지 않는다. 머지 큐가 적은 merge 사건만 있으면 넣지 않는다(메시지는 v1 그대로다).
+//   제외한 PR: 항목에서 제외한 PR(`orch board ignore`)의 번호를 메시지 머리의 `ignored_prs` 칸에 쉼표로 이어 넣는다. 옛 버전은 모르는 칸을 무시한다.
+//     연결 기록(lib/board/board-follow-state.ts)을 읽지 못하면 보내지 않는다.
 // --prepare: 인계 준비 표시다. 인계 기록을 preparing 상태로 만들고 보드 handoff 칸에 번호를 적는다. 이슈 댓글과 메시지는 보내지 않는다.
 //   상주 루프의 되돌리기와 다시 띄우기가 이 표시를 보고 멈춘다(lib/distribution/handoff-records.ts 의 activeHandoff). 표시를 단 뒤 worker 를 끝내고
 //   같은 명령에 --summary 를 붙이면 그 기록의 번호로 송신을 이어 간다. --prepare --cancel 은 preparing 기록만 지운다.
@@ -60,6 +62,7 @@
 //     board.pr_row 가 있으면 기준 브랜치(브랜치 없는 인계는 origin/main) 설계의 PR 나눔 표로 받은 항목의 PR 줄을 만든다.
 //     표에 그 번호가 없으면 지시서에서 뺀다. 없는 번호를 두면 띄우기 검사가 받는 항목에 PR 줄이 없다고 거절한다.
 //     메시지에 pr_rows 칸이 있으면 만든 줄에 그 PR 을 걸고, 머지된 줄은 머지로 적는다. 저장소 경로는 칸에 없다.
+//     메시지에 ignored_prs 칸이 있으면 그 PR 들을 받은 항목에서도 제외한 것으로 적는다. 적지 못하면 맡지 않고 다음 --sync 에서 다시 받는다.
 //     표가 없고 지시서의 첫 단계가 technical-design 도 implementation 1 도 아니면, 받은 항목에 그 기능 단계 줄을 만든다.
 //     브랜치가 달라 받기 전에 돌아가는 요청은 저장하지 않는다. 다음 --sync 가 다시 저장한다.
 //     맡지 못하면 항목을 작업 대기로 두고 이유를 알린다. 같은 인계가 다시 오면 항목을 더하지 않고 기존 상태의 회신을 보낸다.
@@ -84,12 +87,14 @@ import { cloudRecords, editCloudRecords, ofFeature, surePr, unfinishedClouds } f
 import { boardPath, writeBoard } from "../lib/board/board-file.ts"
 import { boardHelp } from "../lib/help/board.ts"
 import { readBoard, seedDefaultSteps } from "../lib/board/board.ts"
+import { addIgnored, peekFollowState } from "../lib/board/board-follow-state.ts"
+import { ignoredPrs } from "../lib/board/board-unmatched.ts"
 import type { BoardOp, Fields, RefusalKind } from "../../../../modules/work-board/ops.ts"
 import { assignee, claimContext, claimIssue, claimText, ClaimError, handOverIssue, issueTitle, parseIssueUrl, readClaims, sameSide, selfMac, type ClaimContext } from "../lib/distribution/claims.ts"
 import { senderOf } from "../core/message-fields.ts"
 import { featureStageOfLine, featureStageText, parseFeatureStages } from "../core/feature-stages.ts"
 import { prRowsOf, rowsOfPr } from "../../../../modules/work-board/pr-rows.ts"
-import { absorbedIds } from "../core/board-details.ts"
+import { absorbedIds, type BoardItem } from "../core/board-details.ts"
 import { boardWorkerRows } from "../core/board-workers.ts"
 import { hasVerification } from "../core/verification.ts"
 import type { BranchRecord } from "../core/verification.ts"
@@ -219,8 +224,35 @@ function findItem(env: Env, id: string): Record<string, unknown> | undefined {
   return readBoard(env.board).find((row) => row.id === id) as Record<string, unknown> | undefined
 }
 
-function sendMessage(env: Env, m: HandoffMessage): { ok: true } | { ok: false; error: string } {
-  return sendText(env, formatMessage(m))
+function sendMessage(env: Env, m: HandoffMessage, ignored: readonly string[] = []): { ok: true } | { ok: false; error: string } {
+  const text = formatMessage(m)
+  return sendText(env, { ...text, body: withIgnored(text.body, ignored) })
+}
+
+// 인계 요청에 함께 오는, 보낸 맥이 항목에서 제외한 PR 번호. 칸이 없는 옛 메시지는 빈 목록이다
+type ReceivedHandoff = HandoffMessage & { ignored: string[] }
+
+// 머리의 끝을 나누는 첫 `---` 줄 앞에 칸을 더한다. 제외한 PR 이 없으면 본문을 그대로 둔다
+function withIgnored(body: string, prs: readonly string[]): string {
+  return prs.length === 0 ? body : body.replace("\n---\n", `\nignored_prs: ${prs.join(",")}\n---\n`)
+}
+
+// 번호가 아닌 값은 버리고 나머지를 받는다. 이 칸 때문에 인계를 버리지 않는다
+function parseReceived(subject: string, body: string): ReceivedHandoff | null {
+  const message = parseMessage(subject, body)
+  const field = /^ignored_prs: (.*)$/m.exec(body.split("\n---\n")[0])?.[1] ?? ""
+  return message && { ...message, ignored: field.split(",").flatMap((pr) => /^[1-9]\d*$/.exec(pr.trim())?.[0] ?? []) }
+}
+
+// 항목에서 제외한 PR. 읽지 못한 채 보내면 받은 맥이 그 PR 을 다시 붙이므로 보내지 않는다
+function ignoredToSend(env: Env, itemId: string): string[] {
+  const item = findItem(env, itemId)
+  if (!item) return []
+  try {
+    return [...ignoredPrs(env.repo, item as BoardItem, peekFollowState(env.repo).prs)]
+  } catch (e) {
+    throw new Refused(`연결 기록을 읽지 못해 ${itemId} 에서 제외한 PR 을 알 수 없다. 보내지 않는다: ${(e as Error).message}`)
+  }
 }
 
 function sendText(env: Env, { subject, body }: { subject: string; body: string }): { ok: true } | { ok: false; error: string } {
@@ -533,6 +565,7 @@ function deliver(env: Env, record: HandoffRecord, itemId: string, ctx: ClaimCont
     record.messageVersion = 2
     record.verifiedBranches = verifications.map((v) => v.branch)
   }
+  const ignored = ignoredToSend(env, itemId)
   // 재시도에서 받는 맥이 이미 맡았으면 넘김 댓글 없이 요청만 다시 보낸다
   const now = readClaims(ctx).state
   const taken = !now.pending && now.holder?.mac === env.peer.id
@@ -541,7 +574,7 @@ function deliver(env: Env, record: HandoffRecord, itemId: string, ctx: ClaimCont
   boardSet(env, itemId, { handoff: record.id, claim: claimText(over.state) })
   // 재전송도 지금 보드의 PR 줄을 읽는다. 기록에 남기지 않아 앞 전송 뒤의 머지가 다음 메시지에 들어간다
   const rows = handoffPrLinks(findItem(env, itemId))
-  const sent = sendMessage(env, {
+  const request: HandoffMessage = {
     kind: "request",
     id: record.id,
     issue: record.issue,
@@ -554,7 +587,8 @@ function deliver(env: Env, record: HandoffRecord, itemId: string, ctx: ClaimCont
     ...(record.specs && record.specs.length > 0 ? { specs: record.specs } : {}),
     ...(rows.length > 0 ? { rows } : {}),
     ...(verifications.length > 0 ? { verifications } : {}),
-  })
+  }
+  const sent = sendMessage(env, request, ignored)
   if (!sent.ok) {
     if (record.messageVersion === 2) writeRecord(env.repo, record)
     say(`HANDOFF-REFUSED 인계 ${record.id} 를 보내지 못했다: ${sent.error}. 원본과 기록은 남았다. 같은 명령으로 다시 보낸다`)
@@ -944,7 +978,7 @@ function restoreReceivedPrRows(env: Env, record: HandoffRecord, files: string[],
   if (unplaced.size > 0) say(`HANDOFF-PR-ROWS ${record.item} 재설계로 줄이 바뀌어 PR ${[...unplaced].map((pr) => `#${pr}`).join(", ")} 을 적지 않았다. 맞는 줄에 직접 적는다`)
 }
 
-function receiveRequest(env: Env, m: HandoffMessage, messageId: string): Outcome {
+function receiveRequest(env: Env, m: ReceivedHandoff, messageId: string): Outcome {
   let record = readRecord(env.repo, m.id)
   if (record && record.role !== "receive") return skip(messageId, `인계 ${m.id} 는 이 맥이 보낸 인계다`, "done")
   if (m.to !== env.selfId) return skip(messageId, `받는 맥(${m.to})이 이 맥(${env.selfId})이 아니다`, "held")
@@ -963,6 +997,8 @@ function receiveRequest(env: Env, m: HandoffMessage, messageId: string): Outcome
     if (m.verifications) record.verifiedBranches = m.verifications.map((v) => v.branch)
     if (!record.messages.includes(messageId)) record.messages.push(messageId)
     writeRecord(env.repo, record)
+    // 맡은 뒤에는 이 맥에서 제외를 풀었을 수 있어 다시 적지 않는다
+    if (record.state === "registered") addIgnored(env.repo, record.item, m.ignored)
     adoptReceivedSpecs(env, record, m, record.state !== "registered")
     // 같은 인계가 다시 왔다. 회신까지 끝났으면 회신만 다시 보낸다
     if (finished(record)) return reply(env, record)
@@ -1015,6 +1051,8 @@ function receiveRequest(env: Env, m: HandoffMessage, messageId: string): Outcome
   // 보드 항목을 먼저 올린 뒤 기록을 남긴다. 항목 없이 기록만 남아 맡음까지 가는 일을 막는다
   ensureItem(env, record)
   writeRecord(env.repo, record)
+  // 적지 못하면 던져 맡지 않는다. 다음 --sync 가 남긴 기록으로 이어 다시 적는다
+  addIgnored(env.repo, record.item, m.ignored)
   adoptReceivedSpecs(env, record, m)
   return continueReceive(env, record)
 }
@@ -1180,7 +1218,7 @@ type InboundKind<M> = {
 type Inbound<M> = { messageId: string; sequence: number; message: M; peer: Peer; terminal: string }
 
 const unregistered = (from: string) => `보낸 쪽(${from})이 이 저장소에 등록한 상대 코디네이터가 아니다`
-const HANDOFF: InboundKind<HandoffMessage> = { parse: parseMessage, malformed: "인계 메시지의 꼴이 틀렸다", byDevice: false, stranger: unregistered }
+const HANDOFF: InboundKind<ReceivedHandoff> = { parse: parseReceived, malformed: "인계 메시지의 꼴이 틀렸다", byDevice: false, stranger: unregistered }
 const ADDRESS: InboundKind<AddressMessage> = {
   parse: parseAddress,
   malformed: "주소 변경 메시지의 꼴이 틀렸다",
@@ -1261,7 +1299,7 @@ function returnFailed(env: Env, { message: m, peer, messageId }: Inbound<ReturnF
 }
 
 // 인계 요청과 회신
-function receiveHandoff(env: Env, { message: m, peer, messageId, sequence, terminal }: Inbound<HandoffMessage>, newest: Latest): Outcome {
+function receiveHandoff(env: Env, { message: m, peer, messageId, sequence, terminal }: Inbound<ReceivedHandoff>, newest: Latest): Outcome {
   // 환경으로 알아보는 상대가 새 터미널에서 보냈으면 그 주소로 맞춘다. 걸린 기능 없이 다시 뜬 상대는 주소 변경을 보내지 않으므로 여기서 따라간다. 그 상대가 보낸 가장 나중 메시지일 때만 맞춘다
   if (env.devices.has(peer.id) && sequence >= (newest.get(peer.id)?.sequence ?? 0) && /^term_[\w-]+$/.test(terminal) && m.from === peer.id && m.to === env.selfId && !adoptAddress(env, peer, terminal))
     throw new Error(`저장소 경계 설정의 ${peer.id} 주소를 바꾸지 못했다. 다음 --sync 에서 다시 본다`)
