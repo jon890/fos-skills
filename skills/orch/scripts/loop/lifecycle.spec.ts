@@ -308,6 +308,28 @@ describe("도는 루프에 합류하기", () => {
     assert.equal(world.isAlive(pid), true)
   })
 
+  test("옛 루프가 이미 맡은 Run 을 다시 시작하면 그 Run 의 등록을 지우지 않는다", async () => {
+    runningLoop(world.loopProcess(), { runs: undefined, run: "r1" })
+    register("r1")
+    const r = await loop(["--run", "r1", "--start"], { FAKE_ORCA_CALLER: "r1" })
+    assert.equal(r.code, 4, r.stdout + r.stderr)
+    assert.equal(registered("r1"), true)
+  })
+
+  test("자식이 다른 루프에 잠금을 진 직후 그 루프도 끝났으면 합류하지 않고 시작 실패로 끝난다", async () => {
+    world.holdStart()
+    const started = loop(["--run", "r1", "--start"])
+    while (world.spawnedEnv.length === 0) await sleep(10)
+    const holder = world.loopProcess()
+    write(orchFile("state", "loop.lock"), String(holder))
+    world.releaseStart()
+    while (world.isAlive(world.spawnedEnv[0].pid)) await sleep(1)
+    world.kill(holder)
+    const r = await started
+    assert.equal(r.code, 1, r.stdout + r.stderr)
+    assert.match(r.stdout, /^LOOP-START-FAIL .*종료 코드 4/m)
+  })
+
   test("한도 안에 뜨지 않은 자식은 늦게 떠서 따로 돌지 않게 TERM 으로 끝낸다", async () => {
     world.holdStart()
     const r = await loop(["--run", "r1", "--start"], { ORCH_LOOP_START_WAIT_SEC: "0.2" })
@@ -424,6 +446,35 @@ describe("멈추기", () => {
       assert.equal(stopped.code, 0, stopped.stdout + stopped.stderr)
       assert.deepEqual(world.signals(pid), ["SIGTERM"])
     }
+  })
+
+  test("이미 끝난 옛 루프의 기록이 다른 Run 이어도 자기 Run 의 등록을 뺀다", async () => {
+    runningLoop(999_999_999, { runs: undefined, run: "r2" })
+    register("r1")
+    const r = await loop(["--run", "r1", "--stop"], { FAKE_ORCA_CALLER: "r1" })
+    assert.equal(r.code, 0, r.stdout + r.stderr)
+    assert.equal(registered("r1"), false)
+  })
+
+  test("맡은 Run 이 없는 루프는 Run 에 묶이지 않은 세션도 --stop --all 로 멈춘다", async () => {
+    const pid = world.loopProcess()
+    runningLoop(pid, {})
+    const r = await loop(["--stop", "--all"], { FAKE_ORCA_CALLER: "" })
+    assert.equal(r.code, 0, r.stdout + r.stderr)
+    assert.deepEqual(world.signals(pid), ["SIGTERM"])
+  })
+
+  test("TERM 을 받고도 끝나지 않는 루프는 대기 한도까지만 기다리고 멈췄다고 하지 않는다", async (t) => {
+    const pid = world.loopProcess()
+    world.entries.get(pid)!.ignoreTerm = true
+    runningLoop(pid, {})
+    // 신호를 받은 뒤로는 한도가 지난 시각이다. 실제로 기다리지 않는다
+    const now = Date.now
+    let probed = 0
+    t.mock.method(Date, "now", () => now() + (world.signals(pid).length > 0 && probed++ > 0 ? 3_600_000 : 0))
+    const r = await loop(["--stop"])
+    assert.equal(r.code, 1, r.stdout + r.stderr)
+    assert.match(r.stdout, new RegExp(`^LOOP-STOP-TIMEOUT ${pid}$`, "m"))
   })
 
   test("신호를 보내는 사이 루프가 끝났으면 멈춘 것이고, 신호를 보낼 수 없으면 기다리지 않고 오류를 낸다", async () => {
