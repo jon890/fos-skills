@@ -18,7 +18,19 @@ import { parseArgs } from "node:util"
 import type { ParseArgsOptionsConfig } from "node:util"
 import { carriedCommit, carriedNote } from "../core/merge-readiness.ts"
 import { allowNoChecksOf, verificationCarryOverOf } from "../core/queue-settings.ts"
-import { refuseCancel, refuseRequest, refuseResult, callerRole, requestEvents, VERIFICATION_COMMANDS, verificationNext, verificationState, lastPull } from "../core/verification.ts"
+import {
+  refuseCancel,
+  refuseRequest,
+  refuseResult,
+  callerRole,
+  requestEvents,
+  unrequested,
+  VERIFICATION_COMMANDS,
+  verificationNext,
+  verificationState,
+  lastChoice,
+  lastPull,
+} from "../core/verification.ts"
 import type { Refusal, VerificationCaller, VerificationState } from "../core/verification.ts"
 import { isCommit, type Assignee, type VerificationActor, type VerificationEvent } from "../core/verifications.schema.ts"
 import { expandArgs } from "../lib/args.ts"
@@ -58,8 +70,8 @@ class Refused extends Error {
   }
 }
 
-// arg 는 명령에 다시 적을 대상이다(`7`, `--branch feat/x`)
-type Target = { branch: string; pr: number | null; arg: string }
+// arg 는 명령에 다시 적을 대상이다(`7`, `--branch feat/x`). closed 는 PR 을 GitHub 에서 읽었을 때만 알고, 열려 있지 않으면 참이다
+type Target = { branch: string; pr: number | null; arg: string; closed?: boolean }
 type Values = Record<string, string | boolean | undefined>
 type Call = { repo: string; target: Target; values: Values; again: string }
 
@@ -92,11 +104,18 @@ function requestTarget(repo: string, pr: number | null, branch: string): Target 
   return branchTarget(branch)
 }
 
-const recordTarget = (repo: string, pr: number | null, branch: string): Target =>
-  pr === null ? branchTarget(branch) : { branch: branchOfPull(repo, pr) ?? lookUpPull(repo, pr).branch, pr, arg: String(pr) }
+function recordTarget(repo: string, pr: number | null, branch: string): Target {
+  if (pr === null) return branchTarget(branch)
+  const recorded = branchOfPull(repo, pr)
+  if (recorded !== null) return { branch: recorded, pr, arg: String(pr) }
+  const found = lookUpPull(repo, pr)
+  return { branch: found.branch, pr, arg: String(pr), closed: found.state !== "OPEN" }
+}
 
-// --branch 로 부른 결과, 취소, 조회가 볼 PR
+// --branch 로 부른 결과와 취소가 볼 PR
 const pullOf = (target: Target, events: readonly VerificationEvent[]): number | null => target.pr ?? lastPull(events)
+// --branch 로 부른 조회가 볼 PR. 검증을 요청하지 않고 선택만 적은 PR 도 센다
+const shownPull = (target: Target, events: readonly VerificationEvent[]): number | null => target.pr ?? events.findLast((event) => event.type !== "merge")?.pr ?? null
 
 async function callerOf({ repo, target, again }: Call): Promise<VerificationCaller> {
   const read = await readCaller(repo, target.branch)
@@ -210,6 +229,10 @@ const describe = (state: VerificationState): string =>
   [`상태 ${LABELS[state.status]}`, ...(state.assignee ? [`담당 ${who(state.assignee)}`] : []), ...(state.commit ? [`검증한 커밋 ${state.commit}`] : [])].join(", ")
 
 function eventLine(event: VerificationEvent): string | null {
+  if (event.type === "choice") {
+    const need = `독립 검증 ${event.choice === "needed" ? "필요" : "필요 없음"}`
+    return event.spec ? `선택 (클라우드 작업 ${event.dispatch}): ${need}, 지시서의 이유: ${event.spec.reason}` : `선택 (worker ${event.dispatch}): ${need}`
+  }
   const by = event.by ? ` (${event.by.kind === "worker" ? `worker ${event.by.dispatch}` : `코디네이터 ${event.by.run}`})` : ""
   if (event.type === "request") return `요청${by}: ${event.reason}`
   if (event.type === "assign") return `담당${by}: ${who(event.assignee)}`
@@ -220,9 +243,13 @@ function eventLine(event: VerificationEvent): string | null {
   return null
 }
 
-type Shown = { branch: string; pr: number | null; events: VerificationEvent[] }
+// events 는 그 PR 의 사건 전부, lines 는 그 가운데 보일 것이다
+type Shown = { branch: string; pr: number | null; events: VerificationEvent[]; lines: VerificationEvent[] }
 
-const pullEvents = (branch: string, events: readonly VerificationEvent[], pr: number | null): Shown => ({ branch, pr, events: events.filter((event) => event.pr === pr && eventLine(event) !== null) })
+function pullEvents(branch: string, all: readonly VerificationEvent[], pr: number | null): Shown {
+  const events = all.filter((event) => event.pr === pr)
+  return { branch, pr, events, lines: events.filter((event) => eventLine(event) !== null) }
+}
 
 // 통과한 PR 이 지금 HEAD 와 기준 브랜치에서도 유효한지. 앞 통과를 이어 쓰는 설정(queue.verification_carry_over)을 켠 저장소에서만 GitHub 와 git 을 읽는다.
 // 머지 큐와 같은 조건 표로 묻는다. 읽지 못해도 기록은 보여 준다
@@ -254,21 +281,26 @@ async function status(repo: string, target: Target | null, json: boolean): Promi
     const read = linkVerification(repo, target.branch)
     if (!read.ok) throw new Error(read.error)
     const events = read.events ?? []
-    shown = [pullEvents(target.branch, events, pullOf(target, events))]
+    shown = [pullEvents(target.branch, events, shownPull(target, events))]
   } else {
     const all = verificationRecords(repo)
     errors = all.errors
-    shown = all.records.flatMap(({ branch, events }) => [...new Set(events.map((event) => event.pr))].map((pr) => pullEvents(branch, events, pr))).filter(({ events }) => events.length > 0)
+    shown = all.records.flatMap(({ branch, events }) => [...new Set(events.map((event) => event.pr))].map((pr) => pullEvents(branch, events, pr))).filter(({ lines }) => lines.length > 0)
   }
   const rows = shown.map((row) => ({ ...row, state: verificationState(row.events, row.pr) }))
-  if (json) console.log(JSON.stringify(rows.map(({ branch, pr, events, state }) => ({ branch, pr, ...state, events }))))
+  // events 칸에는 선택을 넣지 않는다. 이 칸을 읽던 쪽이 모르는 종류를 받지 않게 choice 칸에 따로 낸다
+  if (json)
+    console.log(
+      JSON.stringify(rows.map(({ branch, pr, events, lines, state }) => ({ branch, pr, ...state, events: lines.filter((event) => event.type !== "choice"), choice: lastChoice(events, pr) }))),
+    )
   else if (rows.length === 0 && errors.length === 0) console.log("독립 검증 기록이 없다")
   else {
-    for (const { branch, pr, events, state } of rows) {
+    for (const { branch, pr, events, lines, state } of rows) {
       const arg = pr === null ? branchTarget(branch).arg : String(pr)
+      const unasked = unrequested(events, pr, arg, target?.closed)
       const next = state.status === "passed" ? `코드나 기준 브랜치가 바뀌어 다시 막히면 \`${VERIFICATION_COMMANDS.request(arg)}\`` : verificationNext(state, arg)
-      say(`${pr === null ? "PR 없음" : `PR ${pr}`} ${branch} ${describe(state)}`, next)
-      for (const event of events) console.log(`  ${event.at} ${oneLine(eventLine(event)!)}`)
+      say(`${pr === null ? "PR 없음" : `PR ${pr}`} ${branch} ${unasked ? `상태 ${unasked.text}` : describe(state)}`, unasked ? unasked.next : next)
+      for (const event of lines) console.log(`  ${event.at} ${oneLine(eventLine(event)!)}`)
       const unread = (error: unknown) => ({ text: `앞 통과가 지금도 유효한지 확인하지 못했다: ${(error as Error).message}`, next: null })
       const now = target && pr !== null && state.status === "passed" ? await currentLine(repo, pr).catch(unread) : null
       if (now) console.log(withNext(`  지금 판정: ${oneLine(now.text)}`, now.next))

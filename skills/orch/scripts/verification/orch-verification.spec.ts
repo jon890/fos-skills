@@ -7,7 +7,7 @@ import { describe, test } from "node:test"
 import type { TestContext } from "node:test"
 import { parseArgs } from "node:util"
 import type { ParseArgsOptionsConfig } from "node:util"
-import { addToRecord, assign, fail, merge, pass, request } from "../../tests/fixtures/verification-events.ts"
+import { addToRecord, assign, cancel, choice, fail, merge, pass, request, specChoice } from "../../tests/fixtures/verification-events.ts"
 import type { InProcessResult } from "../../tests/helpers/in-process.ts"
 import { BRANCH, breakRecord, COMMIT, staffed } from "../../tests/helpers/verification-world.ts"
 import type { VerificationWorld } from "../../tests/helpers/verification-world.ts"
@@ -297,6 +297,85 @@ describe("조회", () => {
     for (const part of [/요청: 위험한 변경/, /담당: worker ctx_a/, /결과: fail, 필수 조건 missing, 막는 지적 none.*근거 실행 기록/]) assert.match(out, part)
     const [row] = JSON.parse(done(await w.run(null, "status", "1", "--json")))
     assert.deepEqual([row.branch, row.pr, row.status, row.events.length], [BRANCH, 1, "failed", 3])
+  })
+
+  test("worker 가 필요 없다고 고른 PR 은 필요 없음으로 보이고 할 일을 내지 않는다", async (t) => {
+    const w = staffed(t)
+    w.put(choice(1, "needed"), choice(1, "not-needed"))
+    const out = done(await w.run(null, "status", "1"))
+    assert.match(out, /^PR 1 feat\/x 상태 필요 없음$/m)
+    assert.match(out, /^ {2}\S+ 선택 \(worker ctx_impl\): 독립 검증 필요$/m)
+    assert.match(out, /^ {2}\S+ 선택 \(worker ctx_impl\): 독립 검증 필요 없음$/m)
+    assert.doesNotMatch(out, /다음:/)
+  })
+
+  test("지시서가 고른 PR 은 클라우드 작업과 지시서에 적힌 이유를 보인다", async (t) => {
+    const w = staffed(t)
+    w.put(specChoice(1))
+    const out = done(await w.run(null, "status", "1"))
+    assert.match(out, /^PR 1 feat\/x 상태 필요 없음$/m)
+    assert.match(out, /선택 \(클라우드 작업 job0\): 독립 검증 필요 없음, 지시서의 이유: 문서만 고친다$/m)
+    w.put(specChoice(1, "needed", "결제 경로를 바꾼다"), request(1), assign(1))
+    const needed = done(await w.run(null, "status", "1"))
+    assert.match(needed, /^PR 1 feat\/x 상태 진행, 담당 worker ctx_a/)
+    assert.match(needed, /선택 \(클라우드 작업 job0\): 독립 검증 필요, 지시서의 이유: 결제 경로를 바꾼다$/m)
+  })
+
+  test("필요하다고 골랐지만 요청이 없는 PR 과 아무도 고르지 않은 PR 은 상태와 할 일이 다르다", async (t) => {
+    const w = staffed(t)
+    const missing = done(await w.run(null, "status", "1"))
+    assert.match(
+      missing,
+      /^PR 1 feat\/x 상태 선택 없음, 독립 검증이 필요한지 아직 고르지 않았다\. 다음: .*`orch worker report --ready 1 --verification .*`orch verification request 1 .*`orch queue merge 1`/,
+    )
+    w.put(choice(1, "needed"))
+    const needed = done(await w.run(null, "status", "1"))
+    assert.match(needed, /^PR 1 feat\/x 상태 필요, 아직 요청이 없다\. 다음: `orch verification request 1 --reason/)
+    for (const out of [missing, needed]) commandsFit(splitNext(out.split("\n")[0]).action!)
+  })
+
+  test("기록 없이 닫히거나 머지된 PR 에는 고르라고 하지 않는다", async (t) => {
+    const w = staffed(t, { "1": { state: "MERGED", closedAt: "2026-12-01T00:00:00Z" } })
+    const out = done(await w.run(null, "status", "1"))
+    assert.match(out, /^PR 1 feat\/x 상태 선택 없음/)
+    assert.doesNotMatch(out, /다음:/)
+  })
+
+  test("브랜치로 조회해도 마지막에 고른 PR 의 선택을 보인다", async (t) => {
+    const w = staffed(t)
+    w.put(choice(1))
+    assert.match(done(await w.run(null, "status", "--branch", BRANCH)), /^PR 1 feat\/x 상태 필요 없음$/m)
+    // 앞 PR 의 검증이 끝난 뒤 같은 브랜치로 연 PR 2 에서 골랐다
+    w.put(request(1), assign(1), cancel(1), choice(2))
+    assert.match(done(await w.run(null, "status", "--branch", BRANCH)), /^PR 2 feat\/x 상태 필요 없음$/m)
+    // PR 을 열기 전이면 PR 번호 없이 안내한다
+    w.put()
+    const { head, action } = splitNext(done(await w.run(null, "status", "--branch", BRANCH)).trim())
+    assert.match(head, /^PR 없음 feat\/x 상태 선택 없음/)
+    assert.match(action!, /`orch worker report --ready <PR 번호> .*`orch verification request --branch feat\/x --reason/)
+    assert.doesNotMatch(action!, /orch queue merge/)
+  })
+
+  test("대상을 주지 않은 조회도 선택만 있는 PR 을 상태와 선택 줄로 보인다", async (t) => {
+    const w = staffed(t)
+    addToRecord(w.orch, "feat/y", choice(3), merge(3, "done"))
+    addToRecord(w.orch, "feat/z", specChoice(4))
+    const out = done(await w.run(null, "status"))
+    assert.match(out, /^PR 3 feat\/y 상태 필요 없음\n {2}\S+ 선택 \(worker ctx_impl\): 독립 검증 필요 없음$/m)
+    assert.match(out, /^PR 4 feat\/z 상태 필요 없음\n {2}\S+ 선택 \(클라우드 작업 job0\): .*문서만 고친다$/m)
+  })
+
+  test("JSON 은 status 와 events 를 그대로 두고 마지막 선택을 choice 칸에 더한다", async (t) => {
+    const w = staffed(t)
+    const [asked, first, last] = [request(1), choice(1, "needed"), specChoice(1)]
+    w.put(asked, first, last)
+    const [row] = JSON.parse(done(await w.run(null, "status", "1", "--json")))
+    assert.deepEqual([row.status, row.events, row.choice], ["waiting", [asked], last])
+    w.put(last)
+    const [only] = JSON.parse(done(await w.run(null, "status", "--json")))
+    assert.deepEqual(only, { branch: BRANCH, pr: 1, status: "none", round: null, assignee: null, commit: null, choice: last, events: [] })
+    w.put()
+    assert.equal(JSON.parse(done(await w.run(null, "status", "1", "--json")))[0].choice, null)
   })
 
   test("대상을 주지 않으면 검증한 PR 을 모두 보여 주고, 읽지 못한 기록이 있으면 1 로 끝난다", async (t) => {

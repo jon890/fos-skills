@@ -24,9 +24,9 @@ export const REQUEST: HelpDoc = {
 export const STATUS: HelpDoc = {
   command: "orch verification status",
   purpose:
-    "독립 검증의 상태, 이유, 담당자, 검증한 커밋, 근거와 다음 할 일을 본다. 대상을 주지 않으면 기록이 있는 PR 을 모두 본다. 앞 통과를 이어 쓰는 설정(queue.verification_carry_over)을 켠 저장소에서 통과한 PR 하나를 보면 지금도 유효한지, 이어 쓰는지, 다시 검증해야 하는지를 이유와 함께 낸다.",
+    "독립 검증의 상태, 이유, 담당자, 검증한 커밋, 근거와 다음 할 일을 본다. 검증이 필요한지 누가 어떻게 골랐는지도 보이고, 요청이 없는 PR 은 필요 없음, 필요, 선택 없음으로 나눈다. 대상을 주지 않으면 기록이 있는 PR 을 모두 본다. 앞 통과를 이어 쓰는 설정(queue.verification_carry_over)을 켠 저장소에서 통과한 PR 하나를 보면 지금도 유효한지, 이어 쓰는지, 다시 검증해야 하는지를 이유와 함께 낸다.",
   args: "[<PR> | --branch <브랜치>] [--json]",
-  options: [BRANCH, ["--json", "JSON 한 줄. 대상마다 {branch, pr, status, round, assignee, commit, events}"], REPO],
+  options: [BRANCH, ["--json", "JSON 한 줄. 대상마다 {branch, pr, status, round, assignee, commit, events, choice}. choice 는 마지막 선택이고 고르지 않았으면 null 이다"], REPO],
   exit: "0 읽었다, 1 읽지 못한 기록이 있음, 2 사용법 오류",
 }
 

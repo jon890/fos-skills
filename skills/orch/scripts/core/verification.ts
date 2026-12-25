@@ -304,6 +304,20 @@ export function canChooseAhead(events: readonly VerificationEvent[] | null, pr: 
 
 export const CHOICE_MISSING = "독립 검증이 필요한지 아직 고르지 않았다"
 
+// 검증 요청이 없는 PR 을 조회할 때 상태 대신 보일 글과 할 일. 요청이 있으면 null 이고 verificationNext 를 쓴다.
+// 머지를 막는지는 답하지 않는다. closed 는 이미 닫혔거나 머지된 PR 인지다. 그런 PR 과 필요 없다고 고른 PR 에는 할 일이 없다
+export function unrequested(events: readonly VerificationEvent[], pr: number | null, target: string, closed = false): { text: string; next: string | null } | null {
+  if (verificationState(events, pr).status !== "none") return null
+  const choice = lastChoice(events, pr)?.choice
+  if (choice === "not-needed") return { text: "필요 없음", next: null }
+  const ended = closed || (pr !== null && lastMerge(events, pr)?.step === "done")
+  const request = code(VERIFICATION_COMMANDS.request(target))
+  if (choice === "needed") return { text: "필요, 아직 요청이 없다", next: ended ? null : request }
+  // 고를 worker 가 끝났을 때 코디네이터가 할 일은 VERIFICATION-CHOICE-MISSING 알림(loop/steps/verification.ts)과 같다
+  const unneeded = pr === null ? "" : `, 필요 없으면 ${code(`orch queue merge ${pr}`)}`
+  return { text: `선택 없음, ${CHOICE_MISSING}`, next: ended ? null : `맡은 worker 가 ${code(readyCommand(pr ?? undefined))} 로 고른다. 고를 worker 가 없으면, 검증이 필요할 때 ${request}${unneeded}` }
+}
+
 export type VerificationHold = { code: string; text: string; next: string }
 
 const HOLD_TEXTS: Partial<Record<VerificationStatus, string>> = {
