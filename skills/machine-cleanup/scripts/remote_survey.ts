@@ -3,13 +3,13 @@
 // 설정이 가리키는 이미지, 백업, git 저장소, Claude·Codex 대화 기록, Hermes 세션이다. 나머지는 server_survey.ts 가 조사한다.
 //
 // 사용법(server_survey.ts 가 remote.ts 로 보내 부른다):
-//   hs_survey.ts --config CONFIG [--no-fetch] [--no-check-prs] [--gh-timeout SEC]
+//   remote_survey.ts --config CONFIG [--no-fetch] [--no-check-prs] [--gh-timeout SEC]
 //
 // CONFIG 는 대상 파일의 설정 JSON 이다. 적지 않은 항목의 절은 내지 않는다. 이 스크립트는 서버 값을 기본값으로 갖지 않는다.
 // 아무것도 지우지 않는다. 바꾸는 것은 `git fetch --prune` 의 원격 ref 뿐이다.
 // 운영 checkout(CONFIG 의 checkout 과 같은 저장소)의 fetch 만 `flock -E 75 -w 300 <잠금> git fetch` 로 감싸고,
 // 잠금을 얻지 못하면 그 저장소의 fetch 만 건너뛰고 fetch 칸에 「잠금 실패」 를 적는다. 설정에 잠금이 없으면 그냥 돌린다.
-// 등급은 매기지 않는다. 등급과 원인 판정은 hs_classify.ts 가 한다.
+// 등급은 매기지 않는다. 등급과 원인 판정은 server_classify.ts 가 한다.
 // 절 하나가 실패하면 그 절에 error 를 적고 나머지를 계속한다. orca 는 부르지 않는다(리눅스의 orca 는 화면 낭독기일 수 있다).
 //
 // 워크트리 사용 확인은 이 사용자 uid 의 프로세스 가운데 `/proc/<pid>/cwd` 가 그 워크트리 아래인 것이 있는지로 본다.
@@ -24,7 +24,7 @@ import { createHash } from "node:crypto"
 import { DatabaseSync } from "node:sqlite"
 import { parseArgs } from "node:util"
 import { isMain, runText, write } from "./io.ts"
-import { pathOwner } from "./lib/owned_paths.ts"
+import { pathOwner, plainPath, under } from "./lib/owned_paths.ts"
 import { nfc, oddAt } from "./lib/plain_text.ts"
 import { isSystemFolder } from "./lib/server_config.ts"
 import { DEFAULT_GH_TIMEOUT, reportWorktree, surveyRepo } from "./lib/git_survey.ts"
@@ -225,15 +225,58 @@ export function configuredSection(cfg: Json): Omit<ConfiguredImages, "problems">
 
 export type BackupRule = { key: string; re: RegExp; keep: string }
 
+// 보관 규칙 문서의 `## SECTION` 절. body 는 제목으로 보이는 첫 줄 앞까지다.
+// unread 는 규칙으로 읽지 않지만 사람이 이 절의 규칙으로 적었을 수 있는 줄이다. body 뒤부터 다음 `## ` 절 앞까지와, 제목이 같은 다른 절이다.
+// 거기에 규칙 꼴의 줄이 있으면 problem 으로 막는다.
+//
+// 코드 블록, HTML, 제목이 아닐 수 있는 `#` 줄이 있으면 절이 어디서 끝나는지 알 수 없다. 끝을 짐작하지 않고 problem 으로 막는다.
+// 코드 블록과 HTML 블록은 줄 맨 앞(빈칸, 목록과 인용 기호 뒤)에서만 시작한다. 줄 중간의 `<db>` 나 `<br>` 은 뒤의 제목을 가리지 않는다
+const HEADING = /^(?:#|\s*=+\s*$|\s*-+\s*$)/
+const NEXT_SECTION = /^#{1,2}(?=[ \t]|$)/
+const UNSURE = /^(?:[\s>*+-]|\d+[.)])*(?:`{3}|~{3}|<[!?/a-z])|^\s+#|^#{1,6}[^# \t]|^#{7}/i
+function ruleSection(markdown: string, section: string): { body: string[]; unread: string[]; problem: string | null } {
+  const lines = nfc(markdown).split(/\r?\n/)
+  const title = nfc(section)
+  const start = lines.indexOf(`## ${title}`) + 1
+  if (!start) return { body: [], unread: [], problem: null }
+  const find = (from: number, test: (line: string) => boolean): number => {
+    const at = lines.findIndex((line, i) => i >= from && test(line))
+    return at < 0 ? lines.length : at
+  }
+  const end = find(start, (line) => HEADING.test(line))
+  const again = lines.flatMap((line, i) => (i !== start - 1 && /^\s*#+\s/.test(line) && line.replace(/^[\s#]+|[\s#]+$/g, "") === title ? [i + 1] : []))
+  const unread = [end, ...again].flatMap((from) =>
+    lines
+      .slice(
+        from,
+        find(from, (line) => line.startsWith("## ")),
+      )
+      .map((line, i) => ({ line, at: from + i + 1 })),
+  )
+  const unsure = find(start, (line) => UNSURE.test(line))
+  const missed = unread.find(({ line }) => readRows([line]).length)
+  let problem: string | null = null
+  if (unsure < find(start, (line) => NEXT_SECTION.test(line)))
+    problem = `${unsure + 1}번째 줄 때문에 절이 어디서 끝나는지 알 수 없다. 코드 블록, HTML, 주석이면 그것만 절 밖으로 옮기고 규칙 줄은 절 안에 남긴다. # 줄이면 제목은 줄 맨 앞에 # 과 일반 공백으로 다시 쓰고, 제목이 아닌 글은 # 을 뺀다`
+  else if (missed)
+    problem = `${missed.at}번째 줄의 규칙을 읽지 않았다. 절이 그 앞의 제목에서 끝났거나 제목이 같은 절이 또 있다. 규칙 줄은 절 안에 남긴다. 절 제목 바로 아래의 표 하나로 모은다. 보관 규칙이 아닌 표면 그 앞의 제목을 "## " 로 시작하는 다른 이름으로 적는다`
+  return { body: lines.slice(start, end), unread: unread.map(({ line }) => line), problem }
+}
+
+// 절을 일부만 읽게 되어 막는 까닭. 없으면 null
+export const sectionProblem = (markdown: string, section: string): string | null => ruleSection(markdown, section).problem
+
 // 보관 규칙 문서의 `## SECTION` 절 표를 읽는다. 첫 칸이 `용도/` 인 줄만 규칙이고 마지막 칸이 보관 규칙이다.
-// `{서비스}` 같은 자리는 아무 이름과 맞는다. 자리가 없는 용도를 먼저 본다. 절이 없으면 빈 목록이다
+// `{서비스}` 같은 자리는 아무 이름과 맞는다. 자리가 없는 용도를 먼저 본다. 절이 없으면 빈 목록이다.
+// problem 이 있어도 빈 목록이다. 일부만 읽으면 나머지가 지키던 백업이 말없이 "표에 없음" 이 된다
 export function backupRules(markdown: string, section: string): BackupRule[] {
-  const lines = nfc(markdown).split("\n")
-  const start = lines.indexOf(`## ${nfc(section)}`)
-  if (start < 0) return []
+  const { body, problem } = ruleSection(markdown, section)
+  return problem ? [] : readRows(body).sort((a, b) => Number(a.key.includes("{")) - Number(b.key.includes("{")))
+}
+
+function readRows(lines: string[]): BackupRule[] {
   const rules: BackupRule[] = []
-  for (const line of lines.slice(start + 1)) {
-    if (line.startsWith("## ")) break
+  for (const line of lines) {
     const cells = line
       .trim()
       .replace(/^\||\|$/g, "")
@@ -244,16 +287,13 @@ export function backupRules(markdown: string, section: string): BackupRule[] {
     const pattern = m[1].replace(/[.+^$()|[\]\\*?]/g, "\\$&").replace(/\{[^}]+\}/g, ".+")
     rules.push({ key: m[1], re: new RegExp(`^${pattern}$`), keep: cells[cells.length - 1] })
   }
-  return rules.sort((a, b) => Number(a.key.includes("{")) - Number(b.key.includes("{")))
+  return rules
 }
 
 // 표에 `용도/` 가 아니라 `용도` 로 적힌 이름. 규칙으로 읽히지 않아 "표에 없음" 이 되므로 따로 가려낸다
-export const slashless = (markdown: string, section: string, label: string): boolean => {
-  const body =
-    nfc(markdown)
-      .split(`\n## ${nfc(section)}\n`)[1]
-      ?.split("\n## ")[0] ?? ""
-  return body.split("\n").some((line) => line.trim().replace(/^\|/, "").split("|")[0].trim() === `\`${nfc(label)}\``)
+export function slashless(markdown: string, section: string, label: string): boolean {
+  const { body, unread } = ruleSection(markdown, section)
+  return [...body, ...unread].some((line) => line.trim().replace(/^\|/, "").split("|")[0].trim() === `\`${nfc(label)}\``)
 }
 
 export const ruleFor = (label: string, rules: BackupRule[]): BackupRule | null => rules.find((r) => r.re.test(nfc(label))) ?? null
@@ -328,22 +368,72 @@ export function readRules(cfg: Json): { rules: BackupRule[]; error?: string; ref
   const odd = oddAt(doc ?? "")
   if (odd) return { rules: [], refused: `보관 규칙 표를 읽지 못했다. ${cfg.backup.rules} 의 ${odd}` }
   const rules = backupRules(doc ?? "", cfg.backup.section)
-  return rules.length ? { rules } : { rules, error: `보관 규칙 표를 읽지 못했다. ${cfg.backup.rules} 와 그 안의 "## ${cfg.backup.section}" 절을 확인한다` }
+  return rules.length
+    ? { rules }
+    : {
+        rules,
+        error: `보관 규칙 표를 읽지 못했다. ${cfg.backup.rules} 와 그 안의 "## ${cfg.backup.section}" 절을 확인한다. ${sectionProblem(doc ?? "", cfg.backup.section) ?? "절이 있는지, 표의 첫 칸이 `용도/` 꼴인지 본다"}`,
+      }
 }
 
 const real = (path: string): string | null => {
   try {
-    return realpathSync(path)
+    // native 가 아니면 링크 대상의 `..` 을 글자로만 지운다
+    return realpathSync.native(path)
   } catch {
     return null
   }
 }
 
-// 통째로 지울 경로를 설정의 owned_paths 가 소유하는지. 양쪽 모두 링크를 따라간 자리까지 본다
+// 커널처럼 앞에서부터 한 마디씩 걸으며 링크를 푼다. 링크 대상의 `..` 은 글자로 지우지 않고 그때까지 푼 자리에서 올라간다.
+// passed 는 걸으며 지난 링크와 `..` 으로 되돌아 나온 폴더다. 그 자리를 지우면 마지막 자리(end)가 밖이어도 경로를 쓸 수 없다.
+// 아직 없는 마디는 적힌 대로 둔다. 리눅스의 한도인 40번 넘게 링크가 이어지면 어디를 거치는지 모르므로 endless 다
+export function walkLinks(path: string): { end: string; passed: string[]; endless: boolean } {
+  const parts = (p: string): string[] => p.split("/").filter((part) => part !== "" && part !== ".")
+  const rest = parts(path)
+  const passed: string[] = []
+  let cur = ""
+  let links = 0
+  for (let part = rest.shift(); part !== undefined; part = rest.shift()) {
+    if (part === "..") {
+      passed.push(cur || "/")
+      cur = cur.slice(0, Math.max(cur.lastIndexOf("/"), 0))
+      continue
+    }
+    const here = `${cur}/${part}`
+    const to = linkTarget(here)
+    if (to === null) {
+      cur = here
+      continue
+    }
+    if (++links > 40) return { end: path, passed, endless: true }
+    passed.push(here)
+    if (to.startsWith("/")) cur = ""
+    rest.unshift(...parts(to))
+  }
+  return { end: cur || "/", passed, endless: false }
+}
+
+function linkTarget(path: string): string | null {
+  try {
+    return readlinkSync(path)
+  } catch {
+    return null
+  }
+}
+
+// 통째로 지울 경로를 설정의 owned_paths 가 소유하는지. 소유한 경로가 그 안을 거치기만 해도 소유한 것으로 본다
 export function ownerOnDisk(path: string, cfg: Json): string | null {
   const owned: Json[] = cfg.owned_paths ?? []
-  const reals = Object.fromEntries(["~", path, ...owned.map((o) => o.path)].map((p) => [p, real(expandHome(p)) ?? expandHome(p)]))
-  return pathOwner(path, owned, homeDir(), true, reals)
+  const walks = new Map(["~", path, ...owned.map((o) => o.path as string)].map((p) => [p, walkLinks(expandHome(p))]))
+  const direct = pathOwner(path, owned, homeDir(), true, Object.fromEntries([...walks].map(([p, w]) => [p, w.end])))
+  if (direct !== null) return direct
+  const dirs = [path, walks.get(path)!.end].map((p) => plainPath(p, homeDir()))
+  const through = owned.find((o) => {
+    const { passed, endless } = walks.get(o.path)!
+    return endless || passed.some((p) => dirs.some((dir) => under(plainPath(p, homeDir()), dir)))
+  })
+  return through?.owner ?? null
 }
 
 // 백업 루트 아래에 홈이나 운영 폴더가 있으면 그 이유. 바로 아래 폴더가 정리 후보가 되어 홈이나 checkout 을 지울 수 있다
@@ -352,14 +442,18 @@ export function backupRootProblem(cfg: Json): string | null {
   if (root === null) return null
   // 링크를 따라간 실제 자리도 백업 폴더여야 한다
   if (isSystemFolder(root)) return `백업 루트가 시스템 폴더나 홈 폴더를 가리킨다(${root})`
-  // 루트를 링크로 적었으면 아직 없는 경로는 링크 쪽 글자로 시작한다
-  const tops = [root, expandHome(cfg.backup.root).replace(/\/+$/, "")].map(nfc)
+  // 저장 방식(NFC, NFD)만 다른 이름은 열리지 않으므로 적힌 글자도 맞춰 비교한다
+  const plain = (path: string): string => plainPath(path, homeDir())
+  const tops = [root, cfg.backup.root].map(plain)
+  const unknown = (path: string): string => `링크가 서로를 가리키거나 너무 길게 이어져 어디를 거치는지 알 수 없다: ${path}`
   for (const path of ["~", cfg.checkout, cfg.lock, cfg.hermes?.data, ...(cfg.repos ?? []).map((r: Json) => r.path)]) {
     if (path === undefined) continue
-    // 열리지 않는 경로도 적힌 글자로 본다. 저장 방식(NFC, NFD)만 다른 이름일 수 있다
-    const inside = nfc(real(expandHome(path)) ?? expandHome(path))
-    if (tops.some((top) => top === "/" || inside === top || inside.startsWith(`${top}/`))) return `백업 루트 아래에 다른 용도의 폴더가 있다: ${path === "~" ? "홈 폴더" : path}`
+    const { end, passed, endless } = walkLinks(expandHome(path))
+    const inside = [path, end, ...passed].map(plain).find((p) => tops.some((top) => top === "/" || under(p, top)))
+    if (inside !== undefined) return `백업 루트 아래에 다른 용도의 폴더가 있다: ${path === "~" ? "홈 폴더" : path}${inside === plain(path) ? "" : `(링크를 따라가면 ${inside})`}`
+    if (endless) return unknown(path)
   }
+  for (const { path } of cfg.owned_paths ?? []) if (walkLinks(expandHome(path)).endless) return unknown(path)
   return null
 }
 
@@ -602,11 +696,11 @@ export function main(argv: string[]): number {
       },
     }).values
   } catch (error) {
-    write(2, `usage: hs_survey.ts --config FILE [--no-fetch] [--no-check-prs] [--gh-timeout SEC]\n${(error as Error).message}\n`)
+    write(2, `usage: remote_survey.ts --config FILE [--no-fetch] [--no-check-prs] [--gh-timeout SEC]\n${(error as Error).message}\n`)
     return 2
   }
   if (!values.config) {
-    write(2, "usage: hs_survey.ts --config FILE [--no-fetch] [--no-check-prs] [--gh-timeout SEC]\n")
+    write(2, "usage: remote_survey.ts --config FILE [--no-fetch] [--no-check-prs] [--gh-timeout SEC]\n")
     return 2
   }
   let cfg: Json

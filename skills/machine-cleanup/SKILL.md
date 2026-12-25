@@ -43,10 +43,10 @@ node "$SKILL_DIR/scripts/overlay_path.ts"
 | 대상 | 절차 |
 | --- | --- |
 | 이 컴퓨터이고 macOS | 아래 「실행 절차」 |
-| 리눅스(SSH 로 접속하는 서버, 이 컴퓨터) | `references/homeserver.md`. 단계 번호와 통과 조건의 뜻은 아래 표와 같다 |
+| 리눅스(SSH 로 접속하는 서버, 이 컴퓨터) | `references/linux.md`. 단계 번호와 통과 조건의 뜻은 아래 표와 같다 |
 | 다른 맥 | 조사도 삭제도 하지 않고, 그 맥에서 이 스킬을 실행하라고 알린다 |
 
-서버 설정 파일은 없어도 된다. 개인 오버레이에 `서버 설정: <경로>` 줄이 있으면 그 서버에서 더 많이 정리한다.
+서버 설정 파일은 없어도 된다. 있으면 그 서버에서 더 많이 정리하고, 지킬 폴더와 이미지를 정할 수 있다. 만드는 순서와 항목은 `references/server-config.md` 에 있다.
 
 여러 컴퓨터를 지정했으면 하나씩 1~5단계를 끝낸다. 승인 질문과 정리 전후 표는 컴퓨터 이름을 붙여 따로 둔다. 한 질문이나 한 표에 두 컴퓨터의 후보를 섞지 않는다.
 **접속하지 못했거나, 조사가 실패했거나, 서버 설정에 문제가 있으면 그 컴퓨터에서는 아무것도 지우지 않는다.** 나머지 컴퓨터는 끝까지 정리하고, 보고에 조사하지 못한 컴퓨터와 원인, 고칠 곳을 적는다.
@@ -55,11 +55,13 @@ node "$SKILL_DIR/scripts/overlay_path.ts"
 
 | 단계 | 이름 | 통과 조건 | reference |
 | --- | --- | --- | --- |
-| 1 | 조사 | 조사 스크립트가 모두 종료 코드 0 으로 끝났고(`survey_docker.ts` 가 1 이면 실패한 런타임을, `survey_gradle.ts` 가 1 이면 Gradle 을 조사하지 않았다고 적는다), 정리 전 수치를 적어 두었다. 꺼진 런타임은 조사하지 않았다고 적고 VM 디스크 크기를 확인했다 | `references/runtimes.md` |
+| 1 | 조사 | 조사 스크립트가 모두 종료 코드 0 으로 끝났고 정리 전 수치를 적어 두었다. 꺼진 런타임은 조사하지 않았다고 적고 VM 디스크 크기를 확인했다 | `references/runtimes.md` |
 | 2 | 후보 분류 | 모든 후보에 크기와 등급(안전 / 확인 필요 / 유지)이 붙었다 | `references/targets.md` |
 | 3 | 승인 | 사용자가 묶음별로 고른 답이 있다. 꺼진 런타임을 켤지와 Docker 정리를 런타임마다 따로 물었다 | |
 | 4 | 실행 | 승인한 묶음의 명령만 돌렸고 각 명령의 종료 코드와 확보량을 기록했다. 승인한 런타임만 켰다 | `references/targets.md`, `references/git-and-sessions.md` |
 | 5 | 재측정과 보고 | 정리 전후 표가 있고, 정리하지 않은 런타임과 사용자가 직접 할 일을 따로 적었다 | `references/runtimes.md` |
+
+1단계에서 `survey_docker.ts` 와 `survey_gradle.ts` 의 종료 코드 1 은 통과로 본다. 앞의 것은 실패한 런타임을, 뒤의 것은 Gradle 을 조사하지 않았다고 적는다.
 
 ## 1. 조사
 
@@ -103,6 +105,7 @@ node "$SKILL_DIR/scripts/survey_plugin_cache.ts" --json-out "$PLUGINS"
 
 승인한 묶음의 명령만 돌리고, 명령마다 종료 코드와 확보량을 기록한다. 명령은 `references/targets.md` 에 있고, 세션, 브랜치, 워크트리는 `references/git-and-sessions.md` 에 있다.
 삭제 스크립트는 1단계의 조사 파일을 넘겨 dry-run 으로 먼저 보인 뒤, 승인한 묶음만 `--apply` 로 돈다.
+
 reference 가 처리 절차를 정한 거절(`branch -d` 의 `not fully merged`)을 빼고는, 명령이 실패하면 멈추고 원인을 보고한다.
 설치된 앱 가운데 "직접 지워야 함" 표시가 붙은 앱은 건너뛴다. 승인한 앱을 옮기는 조건은 [설치된 앱](references/targets.md#설치된-앱) 절을 따른다.
 

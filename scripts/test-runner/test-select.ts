@@ -110,7 +110,7 @@ const STRUCTURAL_CHECKS = [
   // 훅 폴더의 파일이 모두 등록됐는지 보는 검사. 새 훅은 어느 테스트도 가리키지 않는다.
   { path: /^skills\/orch\/hooks\/[^/]+\.ts$/, tests: ["skills/orch/hooks/bash-gate.spec.ts", "skills/orch/hooks/coordinator-hooks.spec.ts"] },
   { path: /^skills\/machine-cleanup\/.+\.md$/, tests: ["skills/machine-cleanup/tests/rm-guard.spec.ts", "skills/machine-cleanup/tests/delete-commands-doc.spec.ts"] },
-  { path: /^skills\/machine-cleanup\//, tests: ["skills/machine-cleanup/tests/hs-boundary.spec.ts"] },
+  { path: /^skills\/machine-cleanup\//, tests: ["skills/machine-cleanup/tests/server-boundary.spec.ts"] },
   { path: /^(?:README\.md|(?:skills|export-only-skills|docs|extensions)\/.+\.md)$/, tests: ["scripts/docs/doc-script-refs.spec.ts"] },
   // 스킬 문서와 그 문서가 연결한 표기 규칙 문서의 링크를 따라간다.
   { path: /^(?:skills\/report|export-only-skills\/korean-check\/references)\/.+\.md$/, tests: ["skills/report/tests/skill-doc.spec.ts"] },

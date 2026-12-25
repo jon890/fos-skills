@@ -5,6 +5,10 @@
 export const ODD =
   /(?!^\uFEFF|\uFE0F|(?<=\p{Extended_Pictographic}[\uFE0F\p{Emoji_Modifier}]*)\u200D\p{Extended_Pictographic})[\0-\x08\x0B\x0C\x0E-\x1F\x7F-\x9F\uFFFD\p{Default_Ignorable_Code_Point}]/gu
 
+// 일반 공백과 다른 공백, 빈칸처럼 보이는 글자, 이모지 뒤가 아닌 U+FE0F. 설정 파일에서만 막는다.
+// 이름에 끼면 어느 이미지나 폴더와도 맞지 않아 지키던 것이 후보가 된다. 다른 글에서는 흔히 쓰는 글자다
+export const ODD_SPACE = /(?!^\uFEFF)[^\S \t\r\n]|[\u2800\uFFF9-\uFFFB]|(?<![\p{Extended_Pictographic}\p{Emoji_Modifier}0-9#*])\uFE0F/u
+
 // 자모로 풀린 한글(NFD)을 모은다. 이름을 비교할 때만 쓴다. 서버에는 적힌 그대로 보낸다
 export const nfc = (text: string): string => text.normalize("NFC")
 

@@ -4,7 +4,7 @@ import assert from "node:assert/strict"
 import { readFileSync, rmSync, writeFileSync } from "node:fs"
 import { join } from "node:path"
 import { describe, test } from "node:test"
-import { overlayMarkdown, sampleConfig } from "./hs-helpers.ts"
+import { overlayMarkdown, sampleConfig } from "./server-samples.ts"
 import { write } from "./helpers.ts"
 import { FakeServer, Flow, KEY_A, KEY_B } from "./server-helpers.ts"
 import { compareKeys, parseKeys } from "../scripts/lib/same_server.ts"
@@ -34,6 +34,18 @@ describe("설정 줄 읽기", () => {
   test("설정 줄인데 절대 경로를 읽지 못하면 그 줄을 따로 낸다(REQ3)", () => {
     const lines = ["서버 설정: infra/web.md", "서버 설정: [web](/P/cfg.md)", "- 서버 설정: $HOME/web.md", "서버 설정:", "my-infra 오버레이: infra/web.md"]
     assert.deepEqual(configFiles(lines.join("\n"), "/h"), { paths: [], unsure: lines })
+  })
+
+  test("JSON 이 둘이면 앞뒤에 가로줄이나 목록 기호가 있어도 두 자리의 줄 번호를 정확히 알린다", () => {
+    const one = '```json\n{ "host": "web" }\n```\n'
+    const two = '~~~json\n{ "host": "old" }\n~~~\n'
+    for (const [text, first, second] of [
+      [`---\ntitle: x\n---\n\n${one}\n${two}`, 5, 9],
+      [`${one}\n---\n\n${two}`, 1, 7],
+      [`${two}\n-\n\n${one}`, 1, 7],
+      [`> ${one}\n${one}`, 1, 5],
+    ] as const)
+      assert.throws(() => jsonBlock(text), new RegExp(`JSON 이 ${first}번째 줄과 ${second}번째 줄에 있어.*중괄호, 콜론을 뺀다`), text)
   })
 
   test("JSON 블록이 없으면 형식 오류다", () => {
@@ -299,7 +311,7 @@ describe("server_target 명령", () => {
   test("보이지 않는 글자로 막힌 줄은 안내한 대로, 설정이면 한 줄로 새로 적고 아니면 그 글자를 빼고 새로 적으면 풀린다(REQ3)", async () => {
     const stuck = await savedAs((text) => text.replace("서버 설정: ", "web 서버 설정\u200B"))
     assert.equal(stuck.code, 3)
-    assert.match(stuck.stderr, /2번째 줄의 보이지 않거나 풀어 쓴 글자 U\+200B\)\. 설정이면 "서버 설정: <절대 경로>" 한 줄로 새로 적는다\. 설정이 아니면/)
+    assert.match(stuck.stderr, /2번째 줄의 보이지 않거나 풀어 쓴 글자 U\+200B\)\. 설정이면 "서버 설정: <절대 경로>" 한 줄로 새로 적는다\. 경로는 \/ 나 ~\/ 로 시작해야 읽는다\. 설정이 아니면/)
     assert.doesNotMatch(stuck.stderr, /U\+200B 를 지/, "설정인 줄에서 글자만 지우면 경로가 옆 글자에 붙는다")
     assert.equal((await savedAs((text) => text)).state, "ok")
     for (const line of ["- 개인\u200D용 오버레이다", `## ${"개인 오버레이".normalize("NFD")}`]) {
@@ -438,6 +450,73 @@ describe("server_target 명령", () => {
     const r = await f.target()
     assert.equal(r.code, 0)
     assert.match(r.stdout, /읽지 못한 설정이 있다/)
+  })
+
+  test("설정 파일에 JSON 이 둘 이상 있으면 여는 줄을 어떻게 적었든 어느 것이 설정인지 모르므로 막고, 그 줄을 알린다(REQ3)", async () => {
+    const json = (host: string): string => JSON.stringify({ host }, null, 2)
+    const block = (open: string, body: string, close = "```"): string => `${open}\n${body}\n${close}\n`
+    const real = block("```json", json("other"))
+    const extra = [
+      ...["``` json", "```JSON", "```jsonc", "````json", "```"].map((open) => block(open, json("web"), open.startsWith("````") ? "````" : "```")),
+      block("~~~json", json("web"), "~~~"),
+      block("~~~", json("web"), "~~~"),
+      block("  ```json", json("web"), "  ```"),
+      block("> ```json", json("web"), "> ```"),
+      block("```", '"owned_paths": []'),
+      block("```js", "{ host: 'web' }"),
+      block("```", `{\n  // 웹 서버\n  "host": "web"\n}`),
+      json("web"),
+      `<!--\n${real}-->\n`,
+    ]
+    for (const other of extra)
+      for (const text of [`${other}\n${real}`, `${real}\n${other}`]) {
+        const f = new Flow()
+        for (const name of ["other", "other.example.com"]) f.known.set(name, KEY_B)
+        f.configs(`# 서버\n\n${text}`)
+        const r = await f.target()
+        assert.deepEqual([r.code, f.json("target.json").state, f.json("target.json").config], [3, "error", null], text)
+        assert.match(r.stderr, /config-0\.md: .*코드 블록/, text)
+        // 진짜 설정이 앞에 있든 뒤에 있든 두 자리를 모두 알린다
+        const lines = `# 서버\n\n${text}`.split("\n")
+        const told = /JSON 이 (\d+)번째 줄과 (\d+)번째 줄/.exec(r.stderr)
+        if (told) assert.ok(Number(told[1]) < Number(told[2]) && [told[1], told[2]].some((n) => lines[Number(n) - 1] === "```json"), text)
+      }
+  })
+
+  test("JSON 블록이 하나로 정해지지 않은 설정 파일이 있으면 이 서버의 설정을 따로 찾았어도 막는다(REQ3)", async () => {
+    const f = new Flow()
+    f.configs({ host: "web" }, `${overlayMarkdown({ host: "other" })}\n~~~json\n{ "host": "web", "owned_paths": [] }\n~~~\n`)
+    const r = await f.target()
+    assert.equal(r.code, 3)
+    assert.match(r.stderr, /config-1\.md: JSON 이 5번째 줄과 11번째 줄에 있어/)
+  })
+
+  test("JSON 이 아닌 코드 블록과 설명이 함께 있어도 설정 블록 하나를 그대로 읽는다(REQ5)", async () => {
+    const f = new Flow()
+    f.configs(`# 서버\n\n\`\`\`text\n서버 설정: /x/web.md\n\`\`\`\n\n- \`host\`: 접속 이름, \`\${HOME}\` 은 쓰지 않는다\n\n${overlayMarkdown({ host: "web" })}\n~~~sh\nls\n~~~\n`)
+    const r = await f.target()
+    assert.equal(r.code, 0, r.stderr)
+    assert.deepEqual(f.json("target.json").config, { host: "web" })
+  })
+
+  test("설정 파일에 일반 공백과 다른 공백이나 빈칸처럼 보이는 글자가 있으면 막고 줄을 알린다(REQ3)", async () => {
+    for (const [char, code] of [
+      ["\u00A0", "U+00A0"],
+      ["\u2800", "U+2800"],
+      ["\u3000", "U+3000"],
+      ["\u2028", "U+2028"],
+      ["\uFFF9", "U+FFF9"],
+      ["\uFE0F", "U+FE0F"],
+    ]) {
+      const f = new Flow()
+      f.configs({ host: "web", owned_images: [{ pattern: `app${char}*`, owner: "배포" }] })
+      const r = await f.target()
+      assert.equal(r.code, 3, code)
+      assert.ok(r.stderr.includes(`(${code})`) && /\d+번째 줄/.test(r.stderr), r.stderr)
+    }
+    const fine = new Flow()
+    fine.configs(`\uFEFF${overlayMarkdown({ host: "web" })}\n⚠️ 1️⃣ 메모\n`)
+    assert.equal((await fine.target()).code, 0)
   })
 
   test("--overlay 로 준 설정이 다른 서버의 것이면 막는다", async () => {

@@ -1,11 +1,11 @@
-// hs_classify.ts 가 홈서버 등급 규칙대로 후보를 나누는지 본다(스펙 REQ6, REQ8, REQ9, REQ10, REQ7 의 sudo 넘기기).
+// server_classify.ts 가 서버 등급 규칙대로 후보를 나누는지 본다(스펙 REQ6, REQ8, REQ9, REQ10, REQ7 의 sudo 넘기기).
 
 import assert from "node:assert/strict"
 import { readFileSync } from "node:fs"
 import { join } from "node:path"
 import { describe, test } from "node:test"
 import { Sandbox, write } from "./helpers.ts"
-import { DAY, sampleConfig } from "./hs-helpers.ts"
+import { DAY, sampleConfig } from "./server-samples.ts"
 import {
   backupGrade,
   backupOverRetention,
@@ -18,7 +18,7 @@ import {
   imageOverRetention,
   memorySuggestions,
   report,
-} from "../scripts/hs_classify.ts"
+} from "../scripts/server_classify.ts"
 import { digest, type Target } from "../scripts/lib/server_state.ts"
 
 const PRUNE = 1_800_000_000
@@ -258,7 +258,7 @@ const sampleTarget = (root: string): Target => ({
   config: sampleConfig(root),
 })
 
-describe("hs_classify 명령", () => {
+describe("server_classify 명령", () => {
   test("유지는 승인 후보와 나뉘고, 원인 판정과 표에 올릴 용도, sudo 명령을 보고한다(REQ6, REQ7)", () => {
     const box = new Sandbox("hsc-")
     const target = JSON.stringify(sampleTarget(box.root))
@@ -266,7 +266,7 @@ describe("hs_classify 명령", () => {
     const targetFile = write(join(box.root, "target.json"), target)
     const gitOut = join(box.root, "git.json")
     const hermesOut = join(box.root, "hermes.tsv")
-    const r = box.run("hs_classify", [surveyFile, "--target", targetFile, "--git-out", gitOut, "--orphans-out", join(box.root, "orph.json"), "--hermes-out", hermesOut])
+    const r = box.run("server_classify", [surveyFile, "--target", targetFile, "--git-out", gitOut, "--orphans-out", join(box.root, "orph.json"), "--hermes-out", hermesOut])
     assert.equal(r.code, 0, r.stderr)
     assert.match(r.stdout, /\| 유지 \| [0-9a-f]+ \| recovery\/app-x:1 /)
     assert.match(r.stdout, /표에 올릴 용도\(지울지와 함께 표에 올릴지 묻는다\):\n- oneoff-20261001/)

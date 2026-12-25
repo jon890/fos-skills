@@ -6,7 +6,7 @@
 import { readFileSync } from "node:fs"
 import { join } from "node:path"
 import { Sandbox, write, type Result } from "./helpers.ts"
-import { overlayMarkdown } from "./hs-helpers.ts"
+import { overlayMarkdown } from "./server-samples.ts"
 import type { Host, Pipe } from "../scripts/io.ts"
 import type { Json } from "../scripts/lib/server_config.ts"
 
@@ -213,7 +213,7 @@ export class Flow {
   readonly box = new Sandbox("srv-", [])
   readonly server = new FakeServer()
   readonly known = new Map<string, string>()
-  // hs_survey.ts 처럼 서버로 보낸 스크립트의 답. 없으면 테스트 실수다
+  // remote_survey.ts 처럼 서버로 보낸 스크립트의 답. 없으면 테스트 실수다
   script: ((body: string) => Reply) | null = null
   sent: string[] = []
 
@@ -257,7 +257,7 @@ export class Flow {
     const s = await this.run("server_survey", [this.file("target.json"), "--json-out", this.file("survey.json")])
     if (s.code !== 0) throw new Error(s.stderr)
     const outs = ["clearance.json", "git.json", "orphans.json", "images.tsv", "hermes.tsv"].flatMap((n) => [`--${n.split(".")[0]}-out`, this.file(n)])
-    return this.run("hs_classify", [this.file("survey.json"), "--target", this.file("target.json"), ...outs])
+    return this.run("server_classify", [this.file("survey.json"), "--target", this.file("target.json"), ...outs])
   }
   delete = (kind: string, ...args: string[]): Promise<Result> => this.run("server_delete", [kind, "--target", this.file("target.json"), "--clearance", this.file("clearance.json"), ...args])
 

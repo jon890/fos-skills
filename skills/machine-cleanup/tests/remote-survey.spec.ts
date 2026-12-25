@@ -1,5 +1,5 @@
-// hs_survey.ts 가 홈서버 후보를 읽기 전용으로 모으는지 본다(스펙 REQ5, REQ8, REQ9, REQ10).
-// homeserver-cleanup 의 판정 사례(이미지 이름 풀기, 설정 이미지, 백업 규칙)를 옮겼다. 값은 모두 가상이다.
+// remote_survey.ts 가 서버의 후보를 읽기 전용으로 모으는지 본다(스펙 REQ5, REQ8, REQ9, REQ10).
+// 옛 서버 정리 스킬의 판정 사례(이미지 이름 풀기, 설정 이미지, 백업 규칙)를 옮겼다. 값은 모두 가상이다.
 
 import assert from "node:assert/strict"
 import { createHash } from "node:crypto"
@@ -7,11 +7,11 @@ import { mkdirSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSyn
 import { join } from "node:path"
 import { describe, test } from "node:test"
 import { Repo, Sandbox, write } from "./helpers.ts"
-import { DAY, fakeProc, hermesDb, nowSec, sampleConfig } from "./hs-helpers.ts"
-import { backupRules, configuredImages, parseLinked, ruleFor, slashless } from "../scripts/hs_survey.ts"
+import { DAY, fakeProc, hermesDb, nowSec, sampleConfig } from "./server-samples.ts"
+import { backupRules, configuredImages, parseLinked, ruleFor, sectionProblem, slashless } from "../scripts/remote_survey.ts"
 import { isConfigured, parseRef } from "../scripts/lib/image_refs.ts"
 
-describe("이미지 판정(homeserver-cleanup 에서 옮김)", () => {
+describe("이미지 판정", () => {
   test("레지스트리 포트의 콜론은 태그로 읽지 않고, 태그와 digest 를 나눈다", () => {
     assert.deepEqual(parseRef("localhost:5000/app"), ["localhost:5000/app", null, null])
     assert.deepEqual(parseRef("node:22-slim@sha256:abc"), ["node", "22-slim", "sha256:abc"])
@@ -47,7 +47,7 @@ describe("이미지 판정(homeserver-cleanup 에서 옮김)", () => {
   })
 })
 
-describe("백업 규칙(homeserver-cleanup 에서 옮김)", () => {
+describe("백업 규칙", () => {
   const md =
     "## 백업\n\n| 용도 | 무엇을 담나 | 만드는 것 | 보관 |\n| --- | --- | --- | --- |\n" +
     "| `db/` | 덤프 | backup-db.sh | 최신 7개 |\n| `deploy-{서비스}/` | 구성 | deploy.sh | 서비스별 최신 5개 |\n" +
@@ -75,6 +75,106 @@ describe("백업 규칙(homeserver-cleanup 에서 옮김)", () => {
     assert.ok(slashless(bare.normalize("NFD"), "백업", "사진") && slashless(bare, "백업".normalize("NFD"), "사진".normalize("NFD")))
   })
 
+  const table = (key: string, keep: string): string => `| 용도 | a | b | 보관 |\n| --- | --- | --- | --- |\n| \`${key}/\` | a | b | ${keep} |\n`
+
+  test("다음 `## ` 절의 표를 이 절의 규칙으로 읽지 않는다", () => {
+    const text = `## 백업\n\n${table("{서비스}", "최신 7개")}\n## 예전\n\n${table("ops", "명시적 정리로 최신 1개")}| \`bare\` | a | b | 최신 1개 |\n`
+    assert.equal(ruleFor("ops", backupRules(text, "백업"))?.keep, "최신 7개")
+    assert.ok(!slashless(`\n${text}`, "백업", "bare"))
+  })
+
+  test("절이 끝난 뒤 다음 `## ` 절 앞이나 제목이 같은 다른 절에 읽지 않은 규칙이 있으면 그 줄을 알리며 막는다", () => {
+    const db = table("db", "최신 7개")
+    const release = table("release", "최신 3개")
+    for (const next of ["# 배포본", "##\t배포본", "##", "### 배포본", "## 다른 절\n\n## 백업", "## 다른 절\n\n### 백업"]) {
+      const text = `## 백업\n\n${db}\n${next}\n\n${release}`
+      const at = text.split("\n").findIndex((line) => line.includes("release/")) + 1
+      assert.deepEqual(backupRules(text, "백업"), [], next)
+      assert.match(sectionProblem(text, "백업")!, new RegExp(`^${at}번째 줄의 규칙.*규칙 줄은 절 안에 남긴다`), next)
+    }
+    // 앞에 있는 같은 제목의 절도 본다
+    assert.match(sectionProblem(`# 백업\n\n${release}\n## 백업\n\n${db}`, "백업")!, /^5번째 줄의 규칙/)
+    // 규칙 꼴의 줄이 없으면 막지 않는다
+    assert.equal(backupRules(`# 백업\n\n안내\n\n## 백업\n\n${db}\n# 부록\n\n| a | b |\n`, "백업").length, 1)
+  })
+
+  test("줄 끝이 CRLF 인 문서도 같은 규칙으로 읽고 막는다", () => {
+    const text = `## 백업\n\n${table("db", "최신 7개")}\n## 예전\n\n${table("ops", "최신 1개")}`
+    const crlf = (t: string): string => t.replaceAll("\n", "\r\n")
+    assert.deepEqual(backupRules(crlf(text), "백업"), backupRules(text, "백업"))
+    assert.equal(backupRules(crlf(text), "백업").length, 1)
+    assert.match(sectionProblem(crlf(text.replace("## 예전", "# 예전")), "백업")!, /^11번째 줄의 규칙/)
+  })
+
+  test("하위 제목 아래에 규칙이 더 있으면 일부만 읽지 않고 표를 읽지 못한 것으로 본다", () => {
+    for (const next of ["### 배포", "#### 배포", "배포\n===", "배포\n---"]) {
+      const text = `## 백업\n\n${table("db", "최신 7개")}\n${next}\n\n${table("ops", "매일 정리가 최신 5개")}`
+      assert.deepEqual(backupRules(text, "백업"), [], next)
+      assert.deepEqual(backupRules(`## 백업\n\n${next}\n\n${table("ops", "최신 5개")}`, "백업"), [], next)
+    }
+    // 규칙이 없는 하위 절은 막지 않는다. 다음 `##` 절의 표도 상관없다
+    const plain = `## 백업\n\n${table("db", "최신 7개")}\n### 복구\n\n| 순서 | 할 일 |\n| --- | --- |\n| 1 | 멈춘다 |\n\n## 예전\n\n${table("ops", "최신 1개")}`
+    assert.deepEqual(
+      backupRules(plain, "백업").map((r) => r.key),
+      ["db"],
+    )
+  })
+
+  test("보관 규칙 절에 코드 블록, HTML, 제목이 아닐 수 있는 `#` 줄이 있으면 절의 끝을 정하지 않고 그 줄을 알리며 막는다", () => {
+    const unsure = [
+      "```sh\n# 매일 3시\nprune\n```",
+      "```sh\nrestore\n```",
+      "- ```sh\n  # 매일 3시\n  ```",
+      "~~~\n```\n# x\n```\n~~~",
+      "<!--\n# 예전\n-->",
+      "<pre>\n# 예전\n</pre>",
+      "<details>\n<summary>cron</summary>\n# 매일 3시\n</details>",
+      "<div>\n# 매일\n</div>",
+      "<code>\n# 매일\n</code>",
+      "</details>",
+      "- <!--\n# 예전\n-->",
+      "> <div>\n# 예전\n",
+      "1. ```sh\n# 매일\n```",
+      "#524 업무에서 정했다",
+      "##\u00A0예전",
+      "    # 매일",
+      " ## 예전",
+    ]
+    for (const middle of unsure) {
+      const text = `# 운영\n\n## 백업\n\n${table("db", "최신 7개")}\n${middle}\n\n${table("ops", "매일 정리가 최신 5개")}`
+      assert.deepEqual(backupRules(text, "백업"), [], middle)
+      assert.match(sectionProblem(text, "백업")!, /^9번째 줄 때문에.*규칙 줄은 절 안에 남긴다/, middle)
+    }
+    // 절 밖에 있는 것은 상관없다
+    const outside = `<b>안내</b>\n\n## 백업\n\n${table("db", "최신 7개")}\n## 복구\n\n\`\`\`sh\n# 복구\n\`\`\`\n\n| \`app\` | 8080 |\n`
+    assert.equal(sectionProblem(outside, "백업"), null)
+    assert.equal(backupRules(outside, "백업").length, 1)
+    assert.ok(!slashless(outside, "백업", "app"))
+  })
+
+  test("규칙 줄이나 문장의 중간에 `<db>`, `<br>`, 주석, 링크가 있어도 막지 않고 규칙을 모두 읽는다", () => {
+    for (const cell of ["`pg_dump <db>`", "덤프<br>매일", "덤프 <!-- 메모 -->", "덤프 <!--", "<https://example.com>", "a ``` b"]) {
+      const text = `## 백업\n\n복구는 \`restore <file>\` 로 한다. ${cell}\n\n| 용도 | a | b | 보관 |\n| --- | --- | --- | --- |\n| \`db/\` | a | ${cell} | 매일 정리가 최신 7개 |\n| \`ops/\` | ${cell} | b | 최신 5개 |\n\n## 예전\n\n${table("old", "최신 1개")}`
+      assert.equal(sectionProblem(text, "백업"), null, cell)
+      assert.deepEqual(
+        backupRules(text, "백업").map((r) => r.key),
+        ["db", "ops"],
+        cell,
+      )
+    }
+  })
+
+  test("하위 제목 아래의 규칙 때문에 막을 때 읽지 않은 규칙의 줄을 알린다", () => {
+    const text = `## 백업\n\n${table("db", "최신 7개")}\n### 배포\n\n${table("ops", "최신 5개")}`
+    assert.match(sectionProblem(text, "백업")!, /^11번째 줄의 규칙.*규칙 줄은 절 안에 남긴다/)
+  })
+
+  test("하위 제목 아래에 끝의 `/` 없이 적은 용도도 `/` 를 빠뜨린 것으로 알아본다", () => {
+    const text = `## 백업\n\n${table("db", "최신 7개")}\n### 배포\n\n| \`ops\` | a | b | 매일 정리가 최신 5개 |\n\n## 예전\n| \`old\` | a | b | c |\n`
+    assert.ok(slashless(text, "백업", "ops"))
+    assert.ok(!slashless(text, "백업", "old"))
+  })
+
   test("절이 없으면 다른 절의 표에서 규칙을 읽지 않는다", () => {
     assert.deepEqual(backupRules("## 다른 절\n| `db/` | a | b | c |\n", "백업"), [])
   })
@@ -86,8 +186,8 @@ describe("메모리와 기타 해석", () => {
   })
 })
 
-// 가상 홈서버 하나를 만든다. 저장소, 워크트리, 백업, 휴지통, Hermes 세션, 가짜 /proc
-function homeserver(opts: { worktreeBusy?: boolean; unreadable?: boolean; linkedFails?: boolean } = {}) {
+// 가상 서버 하나를 만든다. 저장소, 워크트리, 백업, 휴지통, Hermes 세션, 가짜 /proc
+function fakeServer(opts: { worktreeBusy?: boolean; unreadable?: boolean; linkedFails?: boolean } = {}) {
   const box = new Sandbox("hss-")
   const cfg = sampleConfig(box.root)
   box.fake("linked-sessions", opts.linkedFails ? [{ code: 1, stderr: "db down" }] : [{ stdout: "linked-1\tNULL\n" }])
@@ -124,15 +224,15 @@ function homeserver(opts: { worktreeBusy?: boolean; unreadable?: boolean; linked
   return { box, cfg, cfgFile, wt }
 }
 
-function survey(h: ReturnType<typeof homeserver>, extra: string[] = []) {
-  const r = h.box.run("hs_survey", ["--config", h.cfgFile, "--no-check-prs", ...extra], { env: h.box.env({ HS_ROOT: h.box.root }) })
+function survey(h: ReturnType<typeof fakeServer>, extra: string[] = []) {
+  const r = h.box.run("remote_survey", ["--config", h.cfgFile, "--no-check-prs", ...extra], { env: h.box.env({ HS_ROOT: h.box.root }) })
   assert.equal(r.code, 0, r.stderr)
   return JSON.parse(r.stdout)
 }
 
-describe("hs_survey 명령", () => {
+describe("remote_survey 명령", () => {
   test("설정에 적은 항목의 절만 나온다(REQ3)", () => {
-    const h = homeserver()
+    const h = fakeServer()
     const s = survey(h, ["--no-fetch"])
     assert.deepEqual(Object.keys(s).sort(), ["backups", "configured_refs", "git", "hermes", "sessions"])
     assert.deepEqual(s.configured_refs, { refs: ["alpine", "browser:v2"], unresolved: ["ghcr.io/me/web:${TAG:?태그}"] })
@@ -147,7 +247,7 @@ describe("hs_survey 명령", () => {
   })
 
   test("설정이 가리키는 이미지를 일부라도 읽지 못하거나 checkout 이 없으면 오류다(REQ3)", () => {
-    const h = homeserver()
+    const h = fakeServer()
     const only = () => survey(h, ["--only-images"]).configured_refs
     assert.deepEqual(only().refs, ["alpine", "browser:v2"])
     // 링크로 둔 파일은 읽고, 끊긴 링크와 읽지 못한 폴더와 .env 는 알린다
@@ -176,7 +276,7 @@ describe("hs_survey 명령", () => {
   })
 
   test("보관 규칙 표를 읽지 못하거나 백업 루트 아래에 홈이나 checkout 이 있으면 백업 조사는 실패다(REQ3)", () => {
-    const h = homeserver()
+    const h = fakeServer()
     rmSync(join(h.cfg.checkout, "docs/rules.md"))
     assert.match(survey(h, ["--no-fetch"]).backups.error, /보관 규칙 표를 읽지 못했다/)
     const linked = join(h.box.root, "linked-backup")
@@ -192,7 +292,7 @@ describe("hs_survey 명령", () => {
   })
 
   test("백업 루트 아래의 운영 폴더를 다른 방식(NFD)으로 적었거나 그 폴더가 아직 없어도 백업 조사는 실패다(REQ3)", () => {
-    const h = homeserver()
+    const h = fakeServer()
     const root = join(h.box.root, "보관")
     mkdirSync(join(root, "app"), { recursive: true })
     h.cfg.backup = { root }
@@ -208,7 +308,7 @@ describe("hs_survey 명령", () => {
   })
 
   test("보관 규칙 문서 어디에든 이상한 글자가 있으면 줄을 알리고 백업만 후보로 내지 않는다. 이모지는 괜찮다(REQ3)", () => {
-    const h = homeserver()
+    const h = fakeServer()
     const doc = join(h.cfg.checkout, "docs/rules.md")
     const text = readFileSync(doc, "utf8")
     for (const spoiled of [text.replace("`db/`", "`d\u200Bb/`"), `${text}\n##\u200B 예전 백업\n`, `${text}\n설명\uFFFD\n`]) {
@@ -222,7 +322,7 @@ describe("hs_survey 명령", () => {
   })
 
   test("조사 전후로 파일 목록이 같다(REQ5)", () => {
-    const h = homeserver()
+    const h = fakeServer()
     // 가짜 실행 파일의 호출 기록은 뺀다
     const list = () =>
       readdirSync(h.box.root, { recursive: true })
@@ -235,7 +335,7 @@ describe("hs_survey 명령", () => {
   })
 
   test("Claude·Codex 기록이 없으면 빈 목록이고, Hermes 세션과 연결 목록을 읽는다(REQ10)", () => {
-    const h = homeserver()
+    const h = fakeServer()
     const s = survey(h, ["--no-fetch"])
     assert.deepEqual(s.sessions.logs, [])
     assert.deepEqual(s.sessions.orphans.orphans, [])
@@ -250,12 +350,12 @@ describe("hs_survey 명령", () => {
   })
 
   test("연결 조회가 실패하면 그 사실을 적는다", () => {
-    const s = survey(homeserver({ linkedFails: true }), ["--no-fetch"])
+    const s = survey(fakeServer({ linkedFails: true }), ["--no-fetch"])
     assert.match(s.hermes.linked_error, /연결 세션 조회 실패/)
   })
 
   test("머지된 브랜치와 워크트리가 후보이고 현재 브랜치는 후보가 아니다(REQ9)", () => {
-    const s = survey(homeserver(), ["--no-fetch"])
+    const s = survey(fakeServer(), ["--no-fetch"])
     const repo = s.git.repos[0]
     assert.equal(repo.ops, true)
     assert.deepEqual(
@@ -269,18 +369,18 @@ describe("hs_survey 명령", () => {
   })
 
   test("워크트리 안에서 도는 프로세스가 있으면 후보에서 빠진다(REQ9)", () => {
-    const s = survey(homeserver({ worktreeBusy: true }), ["--no-fetch"])
+    const s = survey(fakeServer({ worktreeBusy: true }), ["--no-fetch"])
     assert.deepEqual(s.git.repos[0].worktrees, [])
   })
 
   test("같은 사용자의 cwd 를 읽지 못하면 확인하지 못함으로 두고 지우지 않는다(REQ9)", () => {
-    const s = survey(homeserver({ unreadable: true }), ["--no-fetch"])
+    const s = survey(fakeServer({ unreadable: true }), ["--no-fetch"])
     assert.match(s.git.cwd_check, /확인하지 못함\(같은 사용자 프로세스 1개의 cwd 를 읽지 못함: mine\./)
     assert.deepEqual(s.git.repos[0].worktrees, [])
   })
 
   test("운영 checkout 의 fetch 는 잠금을 얻지 못하면 그 저장소만 건너뛴다(REQ5)", () => {
-    const h = homeserver()
+    const h = fakeServer()
     write(h.cfg.lock, "")
     assert.equal(survey(h).git.repos[0].fetch, "잠금 실패")
     rmSync(h.cfg.lock)
@@ -288,7 +388,7 @@ describe("hs_survey 명령", () => {
   })
 
   test("조사만 하는 저장소는 유지 항목까지 모두 보인다", () => {
-    const h = homeserver()
+    const h = fakeServer()
     h.cfg.repos[0].survey_only = true
     writeFileSync(h.cfgFile, JSON.stringify(h.cfg))
     const s = survey(h, ["--no-fetch"])

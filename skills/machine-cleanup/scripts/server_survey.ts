@@ -7,10 +7,10 @@
 // TARGET 은 server_target.ts 가 쓴 대상 파일이다. 대상이 이 컴퓨터여도 같은 코드가 돈다.
 //
 // 어느 서버에나 있는 것은 셸 연결 하나로 표준 명령(df, du, find, cat, docker 등)만 돌려 읽는다. 서버에 Node 가 없어도 된다.
-// 설정에 적은 항목(백업, git 저장소, Hermes, 설정이 가리키는 이미지)과 대화 기록은 hs_survey.ts 를 서버로 보내 Node 로 읽는다.
+// 설정에 적은 항목(백업, git 저장소, Hermes, 설정이 가리키는 이미지)과 대화 기록은 remote_survey.ts 를 서버로 보내 Node 로 읽는다.
 //
 // 못 읽은 것과 없는 것을 나눈다.
-//   error    있는데 읽지 못했다. 설정이 있는 서버면 hs_classify.ts 가 삭제를 모두 막는다
+//   error    있는데 읽지 못했다. 설정이 있는 서버면 server_classify.ts 가 삭제를 모두 막는다
 //   skipped  도구가 없거나 설정에 적지 않았다. 이유를 보이고 나머지를 계속한다
 // --no-disk-tree 는 디스크 전체의 큰 폴더를 재지 않는다. 정리 뒤 다시 잴 때 쓴다.
 //
@@ -457,7 +457,7 @@ function configSections(target: Target, args: string[]): Json {
   try {
     const file = join(dir, "config.json")
     writeFileSync(file, JSON.stringify(config))
-    const done = sendScript({ where: target, inputs: [file], script: "hs_survey.ts", args: ["--config", file, ...args], capture: true })
+    const done = sendScript({ where: target, inputs: [file], script: "remote_survey.ts", args: ["--config", file, ...args], capture: true })
     if (done.code !== 0) return all(`서버에서 조사 스크립트가 실패했다(종료 코드 ${done.code})`)
     const data = JSON.parse(done.stdout.toString("utf8"))
     return { ...all("조사 결과가 없다"), ...data }

@@ -2,16 +2,16 @@
 // 설정에 적은 항목 가운데 승인받은 백업, 워크트리, Hermes 세션을 지운다. 서버에서 돈다. 기본은 dry-run 이고 --apply 일 때만 지운다.
 // server_delete.ts 가 대상과 승인 파일을 확인한 뒤 remote.ts 로 보내 부른다. 직접 부르지 않는다.
 //
-//   hs_delete.ts backup --config CONFIG --clearance CLEAR [--keep N] [--apply] LABEL...
-//   hs_delete.ts worktrees --survey GIT --clearance CLEAR [--apply] PATH...
-//   hs_delete.ts hermes --config CONFIG --clearance CLEAR [--apply] PROFILE:SESSION...
+//   remote_delete.ts backup --config CONFIG --clearance CLEAR [--keep N] [--apply] LABEL...
+//   remote_delete.ts worktrees --survey GIT --clearance CLEAR [--apply] PATH...
+//   remote_delete.ts hermes --config CONFIG --clearance CLEAR [--apply] PROFILE:SESSION...
 //
 // backup   백업 루트 바로 아래 용도 폴더를 지운다. 이름은 [A-Za-z0-9][A-Za-z0-9._-]* 만 받고 심볼릭 링크는 지우지 않는다.
 //          --keep N 이면 폴더 안에서 수정 시각이 새로운 N 개를 남기고 나머지 항목만 지운다. 지우기 전에 보관 규칙 표를 다시 읽어
 //          자동 정리가 소유한 용도는 거부하고, 「명시적 정리」 용도는 --keep 이 없거나 규칙의 개수보다 적으면 거부한다.
-//          설정에 표를 적었는데 읽지 못하면 --keep 없이 폴더째 지우지 않는다. 표를 적지 않은 서버는 승인한 폴더를 지운다.
+//          설정에 표를 적었는데 읽지 못하면 --keep 이 있어도 거부한다. 표를 적지 않은 서버는 승인한 폴더를 지운다.
 //          백업 루트 아래에 홈이나 운영 폴더가 있으면 아무것도 지우지 않는다.
-// worktrees  hs_classify.ts --git-out 파일에서 제거 후보인 워크트리만 지운다. 항목마다 지우기 직전에 끝 커밋, 미커밋 변경,
+// worktrees  server_classify.ts --git-out 파일에서 제거 후보인 워크트리만 지운다. 항목마다 지우기 직전에 끝 커밋, 미커밋 변경,
 //          이 사용자 uid 의 프로세스 cwd 를 다시 본다. 읽지 못하거나 확인하지 못한 프로세스가 있으면 지우지 않는다. --force 는 쓰지 않는다.
 //          git 이 무시하는 파일 가운데 다시 만들 수 없는 설정 파일로 보이는 것(.env 등)이 있거나 그 목록을 읽지 못하면 이름을 알리고 남긴다.
 //          기록만 남은 워크트리는 그 저장소의 남은 기록이 모두 승인 목록에 있을 때만 `git worktree prune` 한다.
@@ -22,7 +22,7 @@
 //          세션을 지운 profile 마다 세션 DB 파일 크기(-wal 포함)를 낸다. 지워도 파일은 줄지 않는다. 공간 회수(optimize)는
 //          Hermes 를 멈춰야 해서 이 스크립트가 하지 않고 사용자 몫으로 보고한다.
 //
-// 승인 파일(hs_classify.ts --clearance-out)에 없는 항목은 거부한다. 실행 차단이 있으면 어떤 항목도 지우지 않는다.
+// 승인 파일(server_classify.ts --clearance-out)에 없는 항목은 거부한다. 실행 차단이 있으면 어떤 항목도 지우지 않는다.
 // --apply 는 정리 잠금 아래(server_delete.ts 가 주는 MACHINE_CLEANUP_LOCK_HELD=1)에서만 돈다.
 //
 // 종료 코드: 0 실패 없음, 1 실패나 없음이 하나라도 있음, 2 사용법 오류, 4 잠금 없이 --apply 를 받음, 5 실행 차단(둘 다 아무것도 지우지 않음).
@@ -30,8 +30,8 @@
 import { lstatSync, readdirSync, readFileSync, rmSync } from "node:fs"
 import { parseArgs } from "node:util"
 import { gitRun, isMain, runText, write } from "./io.ts"
-import { backupGrade, HERMES_DAYS, hermesCandidates, keptCount } from "./hs_classify.ts"
-import { type BackupRule, backupRootProblem, expandHome, hermesDbs, ownerOnDisk, procCwds, readHermesDb, readLinked, readRules, ruleFor, treeMark } from "./hs_survey.ts"
+import { backupGrade, HERMES_DAYS, hermesCandidates, keptCount } from "./server_classify.ts"
+import { type BackupRule, backupRootProblem, expandHome, hermesDbs, ownerOnDisk, procCwds, readHermesDb, readLinked, readRules, ruleFor, treeMark } from "./remote_survey.ts"
 import { type Clearance, readClearance } from "./lib/server_state.ts"
 import { parseWorktrees, worktreeLoss } from "./lib/git_survey.ts"
 
@@ -70,7 +70,7 @@ function backup(cfg: Json, labels: string[], apply: boolean, keep: number | null
   // 지우기 직전에 보관 규칙 표를 다시 읽는다. 승인 묶음의 문구와 달리 폴더째 지우는 일을 막는다
   const problem = backupRootProblem(cfg)
   if (problem) {
-    write(2, `거부: ${problem}. 설정의 backup.root 를 고친다\n`)
+    write(2, `거부: ${problem}. 설정의 backup.root 나 알린 경로를 고친다\n`)
     return 1
   }
   const { rules, error, refused } = readRules(cfg)
@@ -398,7 +398,7 @@ export function main(argv: string[]): number {
     return 2
   }
   if (!["backup", "worktrees", "hermes"].includes(sub ?? "") || positionals.length === 0) {
-    write(2, "usage: hs_delete.ts {backup|worktrees|hermes} --clearance FILE [--config FILE] [--survey FILE] [--keep N] [--apply] ITEM...\n")
+    write(2, "usage: remote_delete.ts {backup|worktrees|hermes} --clearance FILE [--config FILE] [--survey FILE] [--keep N] [--apply] ITEM...\n")
     return 2
   }
   const read = readClearance(values.clearance)
