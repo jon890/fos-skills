@@ -13,13 +13,14 @@ import { setTimeout as sleep } from "node:timers/promises"
 import { tempDir } from "../../../../modules/testkit/temp.ts"
 import { fakePs } from "../../tests/helpers/fake-ps.ts"
 import { chain, fakeOrca, loopCall } from "../../tests/helpers/loop-inproc.ts"
-import { alive, config, loop, loopState, orca, orchFile, orcaCalls, repo as harnessRepo, useLoopHarness, world, write } from "../../tests/helpers/loop-harness.ts"
+import { alive, config, events, logText, loop, loopState, once, orca, orchFile, orcaCalls, repo as harnessRepo, useLoopHarness, world, write } from "../../tests/helpers/loop-harness.ts"
 import type { Json } from "../../tests/helpers/loop-harness.ts"
 import { repoGit } from "../../tests/helpers/repo-git.ts"
 import { withPidTable } from "../lib/process.ts"
 import { withRun, type Runner } from "../lib/proc.ts"
-import { aliveSec, stopRun, Usage, withInstalled } from "./lifecycle.ts"
-import { heirEntry, withHeirSpawn } from "./self-update.ts"
+import { readLast, updateLast } from "../lib/state-move.ts"
+import { aliveSec, givenParent, PARENT_ENV, stopRun, Usage, withInstalled, type TickRunner } from "./lifecycle.ts"
+import { HANDOVER_ENV, heirEntry, withHeirSpawn } from "./self-update.ts"
 
 // 프로세스 목록을 비어 있다고 답한다. 머지 큐가 없어 새 번들로 바로 넘긴다
 const emptyPs =
@@ -246,6 +247,18 @@ test("생존 간격은 비었으면 기본값이고, 양수가 아니면 루프�
   for (const wrong of ["0", "-1", "x"]) {
     process.env.ORCH_LOOP_ALIVE_SEC = wrong
     assert.throws(() => aliveSec(), Usage, wrong)
+  }
+})
+
+test("부모 pid 로 쓸 수 없는 값을 받은 틱은 부모가 사라진 것으로 보지 않게 값이 없는 것으로 읽는다", (t) => {
+  t.after(() => delete process.env[PARENT_ENV])
+  for (const [given, parent] of [
+    ["", null],
+    ["0", null],
+    ["12", 12],
+  ] as const) {
+    process.env[PARENT_ENV] = given
+    assert.equal(givenParent(), parent, given)
   }
 })
 
@@ -497,5 +510,154 @@ describe("멈추기", () => {
     }
     assert.deepEqual(await stopWith("ESRCH"), { kind: "stopped", pid })
     await assert.rejects(stopWith("EPERM"), { code: "EPERM" })
+  })
+})
+
+describe("도는 루프", () => {
+  useLoopHarness()
+
+  const line = (errors: Json = {}) => ({ code: 0, stdout: `${JSON.stringify({ tick_at: new Date().toISOString(), errors })}\n`, stderr: "", timedOut: false })
+  const until = async (seen: () => boolean, what: string) => {
+    const deadline = Date.now() + 10_000
+    while (!seen()) {
+      assert.ok(Date.now() < deadline, `${what}\n${logText()}`)
+      await sleep(10)
+    }
+  }
+
+  // 등록을 지울 때까지 도는 루프. slow 는 느린 틱을 대신하고, 빠른 틱은 바로 끝난다. 빠른 틱의 수를 ticks 로 센다
+  function running(slow: TickRunner = async () => line()) {
+    let ticks = 0
+    const done = loop(["--run", "r1", "--foreground"], {}, async (args, opts) => {
+      if (args.includes("--slow")) return slow(args, opts)
+      ticks++
+      return line()
+    })
+    const more = async (count: number) => {
+      const from = ticks
+      await until(() => ticks >= from + count, "틱이 이어 돌지 않았다")
+    }
+    const stop = async () => {
+      rmSync(orchFile("state", "loop-runs", "r1.json"), { force: true })
+      const r = await done
+      assert.equal(r.code, 0, r.stdout + r.stderr)
+    }
+    return { more, stop }
+  }
+
+  // 새 설치본이 있고, 새 루프는 뜨지 못한다. 띄우려 한 횟수를 센다
+  async function withNewBundle(body: (spawned: () => number) => Promise<void>): Promise<void> {
+    const bundle = join(harnessRepo, "..", "plugins", "cache", "fos-skills", "fos-skills", "2.0.0")
+    write(heirEntry(bundle), "")
+    let spawned = 0
+    const heir = (() => {
+      spawned++
+      const child = new EventEmitter()
+      setImmediate(() => child.emit("error", new Error("EMFILE")))
+      return Object.assign(child, { pid: undefined, unref: () => undefined })
+    }) as unknown as Parameters<typeof withHeirSpawn>[0]
+    await withInstalled(
+      () => bundle,
+      () => withHeirSpawn(heir, () => body(() => spawned)),
+    )
+  }
+
+  // 다른 명령이 끝낸 상태 옮기기의 결과를 둔다. 루프는 틱 사이의 상태 옮기기에서 이 결과를 알린다
+  const moved = () =>
+    updateLast(orchFile(), (last) => ({
+      ...last,
+      result: { at: "2026-01-01T00:00:00.000Z", outcome: "moved", reason: null, ms: 0, files: 0, bytes: 0, lines: 0, diff: [], removed: [], unknown: [], late: [], trash: "", notified: false },
+    }))
+  const movedTold = () => readLast(orchFile()).result?.notified
+
+  test("새 버전을 띄우지 못하면 루프를 끝내지 않고 옛 버전으로 계속 돈다", async () => {
+    config({ pipeline: { tick_sec: 0.02 } })
+    await withNewBundle(async (spawned) => {
+      const run = running()
+      await until(() => spawned() === 1, "새 버전을 띄우려 하지 않았다")
+      await run.more(3)
+      assert.equal(spawned(), 1)
+      await run.stop()
+    })
+  })
+
+  test("PR 마무리가 도는 동안에는 새 버전으로 넘기지도 상태를 옮기지도 않고, 끝나면 넘긴다", async () => {
+    config({ pipeline: { tick_sec: 0.02 } })
+    const finishing = orchFile("queue", "finish-1.pid")
+    write(finishing, String(process.pid))
+    await withNewBundle(async (spawned) => {
+      const run = running()
+      await until(() => /^LOOP-STALE-WAIT /m.test(logText()), "기다린다는 줄이 없다")
+      moved()
+      await run.more(3)
+      assert.deepEqual([spawned(), movedTold()], [0, false])
+      rmSync(finishing)
+      await until(() => spawned() === 1, "마무리가 끝난 뒤 넘기지 않았다")
+      await run.stop()
+    })
+  })
+
+  test("느린 틱이 slow_sec 을 넘겨 돌면 겹쳐 띄우지 않고, 상태 옮기기도 그 틱이 끝난 뒤에 한다", async () => {
+    config({ pipeline: { tick_sec: 0.02, slow_sec: 0.05 } })
+    let release = () => {}
+    const released = new Promise<void>((resolve) => (release = resolve))
+    let slow = 0
+    const run = running(async () => {
+      slow++
+      await released
+      return line()
+    })
+    await run.more(1)
+    moved()
+    await run.more(3)
+    assert.deepEqual([slow, movedTold()], [1, false])
+    release()
+    await until(() => slow > 1 && movedTold() === true, "느린 틱이 끝난 뒤 이어 가지 않았다")
+    await run.stop()
+  })
+
+  test("느린 틱이 같은 이유로 거듭 실패해도 한 번만 알린다", async () => {
+    config({ pipeline: { tick_sec: 0.02, slow_sec: 0.02 } })
+    let slow = 0
+    const run = running(async () => {
+      slow++
+      return { ...line(), code: 3 }
+    })
+    await until(() => slow >= 3, "느린 틱이 거듭 돌지 않았다")
+    await run.stop()
+    assert.equal(events().filter((e) => e.kind === "WATCH-ERROR").length, 1, JSON.stringify(events()))
+  })
+
+  test("한 틱만 도는 루프가 결과를 loop.json 에 쓰지 못하면 성공으로 끝내지 않는다", async (t) => {
+    const disk = fillable(t, orchFile("state", "loop.json"))
+    const r = await loop(["--run", "r1", "--foreground", "--once"], {}, async () => {
+      disk.full = true
+      return line()
+    })
+    assert.equal(r.code, 1, r.stdout + r.stderr)
+    assert.match(r.stderr, /ENOSPC/)
+  })
+
+  test("앞 루프의 pid 나 Run 여부가 잘못된 넘겨주기 값은 넘겨받은 것으로 보지 않고 자기 Run 을 등록한다", async () => {
+    for (const wrong of [
+      { from: 1.5, had_runs: true },
+      { from: 0, had_runs: true },
+      { from: 999_999_999, had_runs: "yes" },
+    ]) {
+      await once({ [HANDOVER_ENV]: JSON.stringify(wrong) }, ["--run", "r1"])
+      assert.equal(registered("r1"), true, JSON.stringify(wrong))
+      rmSync(orchFile("state", "loop-runs", "r1.json"))
+    }
+  })
+
+  test("다시 시작 알림을 보내지 못하면 아직 맡은 Run 의 것만 남겨 다음에 다시 보낸다", async () => {
+    const since = "2026-01-01T00:00:00.000Z"
+    runningLoop(999_999_999, { runs: ["r1", "r_dead"], run: "r1", alive_at: since })
+    register("r1", since)
+    register("r_dead", since)
+    // 알림을 쌓는 폴더 자리에 파일이 있어 쌓지 못한다
+    write(orchFile("state", "notice-digest"), "")
+    await once({}, ["--run", "r1"])
+    assert.deepEqual(loopState()?.restart_notices, { r1: since })
   })
 })
