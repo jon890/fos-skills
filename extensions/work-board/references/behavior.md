@@ -207,7 +207,7 @@ Claude Code 2.1.329의 `plugin-authoring/types/claude-code.d.ts`에서
 
 - 머지한 PR 을 뺀 줄이 그 뒤 또 바뀌었으면 거절하지 않는다. 지금 줄을 두고, 비어 있고 사람이 쓰지 않은 문구 칸만 머지 전 값으로 돌린다.
 - 기록에 상태가 없으면 뒤에 바뀐 `worktree` 와 `feature-final-pr` 도 지금 값으로 둔다. 머지가 직접 지운 마지막 PR 을 새로 적었으면 거절한다.
-- 되돌린 뒤 줄이나 단계가 다시 열렸으면 상태가 기록에 없어도 `doing` 이 된다. 그 머지가 없었어도 끝났을 항목은 `done` 으로 두고 워크트리를 살리지 않는다. 합친 항목(`absorbed`)은 기록대로 돌린다.
+- 되돌린 뒤 줄이나 단계가 다시 열렸으면 상태가 기록에 없어도 `doing` 이 된다. 그 머지가 없었어도 끝났을 항목은 `done` 으로 두고 워크트리를 살리지 않는다. 합친 항목(`absorbed`)은 기록대로 돌린다. 반영 전에 `decide` 였던 항목도 PR 줄이 모두 머지된 것만으로는 끝나지 않으므로 기록대로 `decide` 로 돌린다.
 
 머지 반영(`merge`)과 연결(`link`)은 PR 을 `auto-undone` 칸에 더하고 `pr` 칸에서 뺀다. `auto-undone` 의 PR 로 `--auto merge|link` 가 오면 거절하고, `feature-advance` 는 그 PR 을 이미 반영한 PR 처럼 무시한다. 결과는 `{"undone": {"id", "kind", "pr"}}` 이고, 지금 값으로 둔 칸이 있으면 `kept` 에 칸 이름을 적는다.
 
