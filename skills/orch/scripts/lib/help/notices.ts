@@ -202,6 +202,10 @@ export const NOTICE_NEXT: NextRule[] = [
   ],
   [/^LAUNCH-WAIT-FAILED /, "본문의 이유를 고친다. NEXT 줄이 있으면 그 명령을, 없으면 `orch worker launch` 를 부른다"],
   [/^HEAVY-SLOT-HELD /, "명령줄과 PID 로 어느 worker 의 검사인지 찾아 끝났는지 묻는다. 끊을지는 사용자에게 묻는다"],
+  [
+    /^HEAVY-MEMORY-WAIT /,
+    "본문의 남은 양과 필요한 양을 견준다. 메모리를 쓰는 다른 프로세스를 찾고, 필요한 양이 실제보다 크면 저장소 설정 heavy.memory_gb 나 머신 설정 capacity.min_mem 을 낮춘다. 프로세스를 끊을지는 사용자에게 묻는다",
+  ],
   [/^LIMIT-CHECK (\S+?):?(?:\s|$)/, (m) => `풀린 것을 확인했을 때만 \`orch worker limit-clear ${m[1]}\``],
   // 루프
   [/^LOOP-UNSAVED /, "본문의 이유를 해결한다. 디스크가 가득 찼으면 공간을 비운다. 다시 쓸 수 있으면 루프가 스스로 이어 가므로 다시 띄우지 않는다"],

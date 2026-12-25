@@ -294,6 +294,7 @@ export const SLOT_GUIDE = `무거운 검사
   설정이 없으면 모든 명령이 자리 하나를 쓴다. 저장소마다 heavy 절에 나눠 적는다. 예시는 \`orch config show --all heavy\`
     다른 검사와 겹치면 안 되는 전체 CI: exclusive. 로컬 스택 기동처럼 오래 걸리는 일: long. 가벼운 명령: light
   동시에 도는 수는 \`orch config show --machine capacity\` 의 slot_max 와 CPU 여유 기준이 정한다. CPU 를 늘 쓰는 프로세스가 있으면 검사가 하나씩만 도니 open_cpu, close_cpu 를 낮춘다. 메모리가 작아 오래 기다리면 min_mem(기본 35%)을 낮춘다.
+  메모리 한도가 있는 서버에서는 heavy.memory_gb 에 명령마다 필요한 GB 를 적는다.
 감싸지 않은 명령 막기
   heavy.require_slot 에 맞는 명령을 감싸지 않고 부르면 Claude 의 Bash 훅이 막는다. 적는 법과 예시는 \`orch slot heavy --help\`
 원격 실행
@@ -309,7 +310,8 @@ export const SLOT_HEAVY: HelpDoc = {
     "빌드, 전체 테스트, 브라우저 검사 같은 무거운 명령을 맥 공용 대기열에서 돈다. 짧은 검사와 오래 걸리는 일은 다른 줄에 서고, 줄 안에서는 온 순서를 지킨다. 바뀐 파일이 모두 Markdown 이면 저장소가 무겁다고 적지 않은 짧은 검사는 30분 안에 온 검사보다 먼저 돈다. 스스로 대기열을 거치는 명령은 다시 감싸지 않는다. `--` 뒤의 옵션은 감싼 명령의 것이다.\n" +
     "저장소 설정 heavy.require_slot 에 맞는 명령을 감싸지 않고 부르면 Claude 의 Bash 훅이 막는다. 이어 쓴 명령은 하나씩 보고, heavy.light 에 맞으면 막지 않는다. `grep` 의 인자까지 막지 않게 `^` 로 명령 맨 앞에 맞춘다. 예:\n" +
     '  "require_slot": ["^(\\\\S*/)?gradlew(\\\\s|$)", "^(bun|pnpm|npx) (run )?(playwright test|test:(browser|e2e))"]\n' +
-    '  "light": ["^(\\\\S*/)?gradlew( (--version|--stop|help))+$"]',
+    '  "light": ["^(\\\\S*/)?gradlew( (--version|--stop|help))+$"]\n' +
+    "메모리 한도(cgroup)가 있는 서버에서는 heavy.memory_gb 에 적은 GB 로 시작을 판단한다. 읽는 법은 `orch config show --all heavy`. 메모리로 15분 넘게 막히면 메인 세션에 한 번 알린다.",
   args: "[--exclusive] [--long] [--slot-dir DIR] [--slots N] -- <명령>",
   options: [
     ["--exclusive", "혼자 돈다"],
@@ -317,16 +319,16 @@ export const SLOT_HEAVY: HelpDoc = {
     ["--slot-dir", "맥 공용이 아닌 대기열. 테스트와 진단에만 쓴다"],
     ["--slots", "--slot-dir 대기열의 자리 수"],
   ],
-  exit: "명령의 종료 코드, 1 대기열이나 메모리 실패, 2 인자 오류, 124 대기 초과, 127 명령 없음",
+  exit: "명령의 종료 코드, 1 대기열이나 메모리 실패, 2 인자나 설정 오류, 124 대기 초과, 127 명령 없음",
 }
 
 export const SLOT_MEM: HelpDoc = {
   command: "orch slot mem",
   purpose:
-    "메모리에 여유가 생길 때까지 기다린 뒤 명령을 돈다. slot heavy 가 자동으로 부르므로 따로 부를 일은 드물다. 기준 환경 변수(기본값): MIN_FREE_PCT(머신 설정 capacity.min_mem, 35), EASY_FREE_PCT(capacity.min_mem 보다 2 높은 값, 37), MAX_SWAP_MB(10240), MAX_WAIT(3600초), POLL(30초).",
+    "메모리에 여유가 생길 때까지 기다린 뒤 명령을 돈다. slot heavy 가 자동으로 부르므로 따로 부를 일은 드물다. 기준 환경 변수(기본값): MIN_FREE_PCT(머신 설정 capacity.min_mem, 35), EASY_FREE_PCT(capacity.min_mem 보다 2 높은 값, 37), MAX_SWAP_MB(10240), MAX_WAIT(3600초), POLL(30초). 메모리 한도가 있는 서버에서 slot heavy 가 heavy.memory_gb 의 값을 넘기면 % 대신 그 값으로 판단한다.",
   args: "-- <명령>",
   options: [],
-  exit: "명령의 종료 코드, 1 시간 초과나 조회 실패, 126 명령 실행 불가, 127 명령 없음",
+  exit: "명령의 종료 코드, 1 시간 초과나 조회 실패, 2 필요한 메모리가 한도보다 큼, 126 명령 실행 불가, 127 명령 없음",
 }
 
 export const SLOT_DOCKER: HelpDoc = {

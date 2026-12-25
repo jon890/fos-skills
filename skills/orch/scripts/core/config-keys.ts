@@ -512,6 +512,15 @@ export const HEAVY = {
     {} as Record<string, number>,
     "정규식에서 그 명령이 쓰는 자리 수로 가는 객체. 맞지 않는 명령은 1 이다",
   ),
+  memory_gb: valued(
+    mapOf("정규식에서 0 이상의 수로 가는 객체여야 한다", (value, source) => {
+      if (typeof value !== "number" || !Number.isFinite(value) || value < 0) return fail("0 이상의 수여야 한다")
+      const re = jsRegExp(source)
+      return typeof re === "string" ? fail(`정규식으로 읽혀야 한다(${re})`) : ok(value)
+    }),
+    {} as Record<string, number>,
+    "정규식에서 그 명령에 필요한 메모리(GB)로 가는 객체. 메모리 한도(cgroup)가 있는 Linux 서버에서만 쓰고, 맞지 않는 명령은 머신 설정 capacity.min_mem 을 따른다",
+  ),
   local_only: valued(
     jsRegExpList(HEAVY_LIST, false),
     [] as RegExp[],

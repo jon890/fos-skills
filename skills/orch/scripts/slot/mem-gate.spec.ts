@@ -13,11 +13,24 @@ import { afterEach, beforeEach, describe, test } from "node:test"
 import { main as orch } from "../../bin/orch.ts"
 import { throughEntry } from "../../tests/helpers/entry-start.ts"
 import { inProcess } from "../../tests/helpers/in-process.ts"
+import { memoryRoot } from "../../tests/helpers/memory-root.ts"
 import { execCommand } from "../lib/proc.ts"
 import type { RunResult } from "../lib/proc.ts"
 import { main as memGate } from "./mem-gate.ts"
 
-const KEYS = ["EASY_FREE_PCT", "MIN_FREE_PCT", "MAX_SWAP_MB", "MAX_WAIT", "POLL", "ORCH_MEMORY_PLATFORM", "ORCH_MEMORY_ROOT", "ORCH_CAPACITY_MEM"]
+const KEYS = [
+  "EASY_FREE_PCT",
+  "MIN_FREE_PCT",
+  "MAX_SWAP_MB",
+  "MAX_WAIT",
+  "POLL",
+  "ORCH_MEMORY_PLATFORM",
+  "ORCH_MEMORY_ROOT",
+  "ORCH_CAPACITY_MEM",
+  "HEAVY_NEED_GB",
+  "HEAVY_NEED_QUEUE",
+  "HEAVY_NEED_PID",
+]
 
 let tmp: string
 
@@ -87,6 +100,50 @@ describe("mem-gate", () => {
     writeFileSync(join(root, "proc/self/cgroup"), "0::/user.slice\n")
     const limited = await gate({ frees: [99], env: { ...linux, MAX_WAIT: "0" } })
     assert.ok(limited.text.includes("mem-gate: timeout free=20%(이 계정의 한도 10.0GB 기준) swap=0MB"), limited.text)
+  })
+
+  test("대기열이 필요한 메모리를 넘기면 % 기준 대신 그 값으로 통과하거나 기다리고, 한도보다 크면 기다리지 않고 2 로 끝난다", async () => {
+    const root = memoryRoot(join(tmp, "root"), { limitGb: 10, leftGb: 3.9 })
+    const env = { ORCH_MEMORY_PLATFORM: "linux", ORCH_MEMORY_ROOT: root.dir, ORCH_CAPACITY_MEM: "55", MAX_WAIT: "0" }
+    for (const need of ["0", "2.3"]) assert.equal((await gate({ env: { ...env, HEAVY_NEED_GB: need } })).code, 0, need)
+    const large = await gate({ env: { ...env, ORCH_CAPACITY_MEM: "5", HEAVY_NEED_GB: "4" } })
+    assert.deepEqual([large.code, large.text.startsWith("mem-gate: timeout left=3.9GB")], [1, true], large.text)
+    const never = await gate({ env: { ...env, MAX_WAIT: "3600", HEAVY_NEED_GB: "9.5" } })
+    assert.deepEqual([never.code, never.sleeps], [2, 0])
+    assert.match(never.text, /heavy\.memory_gb/)
+    // 적지 않은 명령, macOS, 한도 없는 Linux 는 % 기준 그대로다
+    assert.equal((await gate({ env })).code, 1)
+    assert.equal((await gate({ frees: [50], env: { ...env, ORCH_MEMORY_PLATFORM: "darwin", HEAVY_NEED_GB: "0" } })).code, 1)
+    const bare = memoryRoot(join(tmp, "bare"), { leftGb: 13 })
+    assert.equal((await gate({ env: { ...env, ORCH_MEMORY_ROOT: bare.dir, HEAVY_NEED_GB: "0" } })).code, 1)
+  })
+
+  test("먼저 자리를 잡은 검사의 몫만 빼서, 함께 기다리는 두 검사가 서로를 기다리지 않는다", async () => {
+    const root = memoryRoot(join(tmp, "root"), { limitGb: 10, leftGb: 5 })
+    const queue = join(tmp, "queue")
+    mkdirSync(queue)
+    // 산 pid 가 필요해 이 프로세스와 그 부모를 쓴다
+    const [first, second] = [process.ppid, process.pid]
+    for (const [at, pid] of [first, second].entries()) writeFileSync(join(queue, `${pid}.json`), JSON.stringify({ pid, held: true, held_at: 100 + at, need_gb: 4 }))
+    const env = { ORCH_MEMORY_PLATFORM: "linux", ORCH_MEMORY_ROOT: root.dir, MAX_WAIT: "0", HEAVY_NEED_GB: "4", HEAVY_NEED_QUEUE: queue }
+    assert.equal((await gate({ env: { ...env, HEAVY_NEED_PID: String(first) } })).code, 0)
+    assert.equal((await gate({ env: { ...env, HEAVY_NEED_PID: String(second) } })).code, 1)
+    root.left(9)
+    assert.equal((await gate({ env: { ...env, HEAVY_NEED_PID: String(second) } })).code, 0)
+  })
+
+  test("끝난 pid 의 등록이 남아 있어도 그 몫을 세지 않는다", async () => {
+    const root = memoryRoot(join(tmp, "root"), { limitGb: 10, leftGb: 5 })
+    const queue = join(tmp, "queue")
+    mkdirSync(queue)
+    const put = (pid: number, heldAt: number) => writeFileSync(join(queue, `${pid}.json`), JSON.stringify({ pid, held: true, held_at: heldAt, need_gb: 4 }))
+    put(process.pid, 101)
+    const env = { ORCH_MEMORY_PLATFORM: "linux", ORCH_MEMORY_ROOT: root.dir, MAX_WAIT: "0", HEAVY_NEED_GB: "4", HEAVY_NEED_QUEUE: queue, HEAVY_NEED_PID: String(process.pid) }
+    // 운영체제가 쓰지 않는 큰 번호라 늘 끝난 pid 다
+    put(999_999_999, 100)
+    assert.equal((await gate({ env })).code, 0)
+    put(process.ppid, 100)
+    assert.equal((await gate({ env })).code, 1)
   })
 
   test("free 가 EASY_FREE_PCT 이상이면 swap 이 커도 통과한다", async () => {

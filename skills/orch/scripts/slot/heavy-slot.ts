@@ -23,12 +23,20 @@
 //     exclusive 와 같은 워크트리 규칙은 두 줄을 합친 등록 순서로 본다. 먼저 온 exclusive 가 기다리면 두 줄 모두 그 뒤의 검사가 기다린다
 //     양보: 다른 줄의 맨 앞이 기다리면, 그 줄에 도는 것이 없고 내 줄에는 있을 때와, 두 줄의 형편이 같고 마지막에 잡은 줄(allowance.state 의 last)이 내 줄일 때 잡지 않는다
 //     맨 앞이 wait_idle 로 다른 프로세스를 기다리는 동안(등록의 idle)은 자리를 잡으려 하지 않으므로 양보하지 않는다
+//     나보다 늦게 온 맨 앞이 메모리가 모자라 시작할 수 없을 때도 양보하지 않는다. 양보하면 둘 다 멈춘다. 먼저 온 맨 앞이면 아래 "필요한 메모리" 대로 앞지르지 않는다
 //     lane 이 없는 등록은 두 줄을 모르는 옛 버전이다. short 로 세되 양보하지 않는다. 옛 버전은 앞의 등록을 모두 기다려 서로 멈출 수 있다
 // 문서만 바꾼 검사: 바뀐 파일이 모두 Markdown 이면(docsOnly) 등록 순서를 DOCS_AHEAD_MIN(30분)만큼 앞당긴다. 그 안에 온 검사는 기다리는 exclusive 도 앞지르고,
 //     그보다 오래 기다린 검사는 앞지르지 않아 문서 검사가 이어져도 밀리기만 하지 않는다. normal 이고 짧은 줄이며 무게 1 이고 heavy.normal, heavy.require_slot 에 맞지 않는 명령만 그렇다.
 //     대기열을 건너뛰지는 않는다. 문서만 바꾼 빠른 검사도 테스트를 여러 개 동시에 1~2분 돌려(2026-12-23 fos-assistant 실측 64~105초),
 //     도는 exclusive 와 겹치면 혼자 돌아야 하는 브라우저 검사의 시간 초과를 부를 수 있다. 그래서 도는 exclusive, 같은 워크트리, 안전 상한, 맥 상태는 그대로 기다린다
 // 무게: heavy.weights({ 정규식: 양의 정수 })에 맞는 조각의 가장 큰 값, 없으면 1. 안전 상한을 넘으면 줄이고 경고한다
+//
+// 필요한 메모리(스펙 REQ20~REQ22): heavy.memory_gb({ 정규식: GB })에 맞는 조각의 가장 큰 값을 등록의 need_gb 에 적는다. 메모리 한도(cgroup)가 있는 Linux 에서만 쓴다.
+//     그런 검사는 2 의 메모리 기준(%) 대신 lib/machine/memory-need.ts 의 judgeNeed 를 따른다. CPU 기준은 그대로다. 모자라면 까닭이 memory 인 닫힘처럼 기다리고 6 으로 넘기지 않는다.
+//     먼저 등록한 검사가 메모리를 기다리면 줄이 달라도 뒤 검사가 앞지르지 않는다. 적지 않은 검사는 % 기준으로 닫혔을 때 메모리를 기다리는 것이다.
+//     필요한 양이 한도보다 크면 등록하지 않고(기다리는 중에 한도가 줄었으면 그때) 이유를 내고 2 로 끝난다. 원격으로 보낼 수 있으면 Java 가 없는 맥처럼 원격만 기다린다
+// 메모리 대기 알림(스펙 REQ23): 맨 앞에서 메모리 때문에 기다린 시간과 자리를 잡은 뒤 메모리 대기(MEM_GATE)에서 기다린 시간을 더해 HEAVY_MEM_ALERT_SEC 에 이르면
+//     등록에 mem_alert 를 한 번 적는다. 알리는 일은 상주 루프(loop/steps/heavy-slot.ts)가 한다. CPU 나 앞 검사 때문에 기다린 시간과 잠든 시간은 세지 않는다
 //
 // 실행: 명령을 띄우기 전에 PATH 에서 풀어 없으면 127, 실행할 수 없으면 126 을 직접 낸다. macOS 면 `taskpolicy -c utility`(QOS_ARGS), Linux 면 `nice -n 10`(NICE_ARGS)으로 감싼다.
 //     로컬 Gradle 직접 호출은 대기열 등록 전에 같은 cwd 와 환경에서 Java 실행 여부를 확인한다.
@@ -75,6 +83,7 @@
 //                       HEAVY_HOLD_MAX(기본 1800초)보다 오래 자리를 쥔 검사가 있으면 바로 아래에
 //                       "heavy-slot: 오래 쥔 검사: pid <pid>, <분>분째, 작업 공간 <경로>" 를 낸다. 끊을지는 사람이 정한다
 //     HEAVY_IDLE_WAIT   wait_idle 로 기다리는 최대 시간(초). 기본 1800
+//     HEAVY_MEM_ALERT_SEC  메모리 때문에 기다린 시간이 이만큼이면 등록에 알림 표시를 남긴다(초). 기본 900
 //     MEM_GATE          자리를 잡은 뒤 부르는 메모리 대기. 기본은 같은 폴더의 mem-gate.ts. 메모리를 기다리는 동안도 자리를 쓴다
 //     HEAVY_SLOT_HELD   자리를 쥔 heavy-slot 이 명령에 물려준다. 있으면 대기열을 건너뛰고 바로 명령을 실행한다(중첩 호출).
 //                       수동으로 설정하지 않는다
@@ -138,9 +147,14 @@ import { execCommand, killGroup, run, scriptCommand, signalCode } from "../lib/p
 import { shellCall } from "../core/shell-args.ts"
 import { alive, PS_ENV, startMs } from "../lib/process.ts"
 import { scriptPath } from "../lib/commands.ts"
+import { writeFileAtomic } from "../../../../modules/kit/atomic-write.ts"
 import { locked as lockedFile } from "../lib/flock.ts"
 import type { LockStop } from "../lib/flock.ts"
+import { memLimit } from "../lib/machine/capacity-limits.ts"
+import type { Observed } from "../lib/machine/capacity-last.schema.ts"
 import { describe, observe } from "../lib/machine/machine-capacity.ts"
+import { freeText, memoryBudget, readMemory } from "../lib/machine/memory.ts"
+import { earlierShares, judgeNeed, leftText, needText, neverText, type NeedVerdict } from "../lib/machine/memory-need.ts"
 import { holdMaxSec, overHeld } from "../lib/machine/heavy-hold.ts"
 import { slotMax } from "../lib/machine/machine-config.ts"
 import { machineDir, machineSlotDir } from "../lib/machine/machine.ts"
@@ -150,7 +164,7 @@ import type { LocalCheck } from "./local-checks.schema.ts"
 import { loadRemote, record, recordBase, remoteArgv, runRemote, sshHostname } from "./remote-run.ts"
 import { parseRetryAt, type RemoteRetry } from "./remote-slot-retry.schema.ts"
 import { parseAllowance, type Allowance } from "./slot-allowance.schema.ts"
-import { parseSlotEntry, type Lane, type SlotEntry } from "./slot-entry.schema.ts"
+import { parseSlotEntry, type Lane, type MemAlert, type SlotEntry } from "./slot-entry.schema.ts"
 import { renderHelp } from "../lib/help/format.ts"
 import { next, SLOT_HEAVY, SLOT_NEXT } from "../lib/help/tools.ts"
 
@@ -166,9 +180,13 @@ const DOCS_AHEAD_NS = DOCS_AHEAD_MIN * 60 * 1e9
 export type Kind = "exclusive" | "normal" | "light"
 export type Mode = "machine" | "fixed" | "remote"
 // 맥 상태 방식의 자리 잡기 결과. why 는 잡지 못한 까닭(queue 앞선 대기나 규칙, busy 맥 상태가 닫힘), head 는 내가 맨 앞인지
+// memory 는 맨 앞에서 메모리가 모자라 기다린다는 표시이고, need 는 필요한 메모리를 적은 검사의 판단이다
 // stateOnly 는 why 가 busy 일 때, 맥 상태만 아니면 지금 들어갈 수 있었는지다. 30분 넘기기는 이 시간만 센다(스펙 DECISION31)
-export type ClaimResult = { ok: boolean; why?: "queue" | "busy"; head: boolean; stateOnly?: boolean; first?: true }
+export type ClaimResult = { ok: boolean; why?: "queue" | "busy"; head: boolean; stateOnly?: boolean; first?: true; memory?: true; need?: NeedVerdict }
+// 맥 상태 가운데 이 검사가 볼 것. memoryClosed 는 % 기준의 메모리로 닫혔는지로, 필요한 메모리를 적지 않은 앞 검사가 메모리를 기다리는지 가린다
+export type ClaimState = { override?: boolean; cpuBusy?: boolean; memoryClosed?: boolean }
 const RAISE_SEC = "120"
+const MEM_ALERT_SEC = "900"
 const STATE_WAIT_SEC = "1800"
 // 메모리 부족으로 거절된 검사를 같은 원격 호스트에 다시 보내는 간격(머리 주석의 "원격 실행")
 const REMOTE_RETRY_MS = 60_000
@@ -226,6 +244,12 @@ export function weightOf(argv: string[], heavy: Heavy, slotMax: number): { weigh
   for (const piece of partsFor(argv, heavy)) for (const [pattern, value] of heavy.weights) if (pattern.test(piece)) weight = Math.max(weight, value)
   if (weight <= slotMax) return { weight }
   return { weight: slotMax, warning: `heavy-slot: 경고: 무게 ${weight} 가 안전 상한 ${slotMax} 보다 커서 ${slotMax} 로 센다` }
+}
+
+// 이 명령에 필요한 메모리(GB). 조각마다 heavy.memory_gb 에 맞는 값 가운데 가장 큰 값, 맞는 것이 없으면 undefined 다
+export function needOf(argv: string[], heavy: Heavy): number | undefined {
+  const found = partsFor(argv, heavy).flatMap((piece) => heavy.memory_gb.flatMap(([pattern, value]) => (pattern.test(piece) ? [value] : [])))
+  return found.length > 0 ? Math.max(...found) : undefined
 }
 
 export function classify(argv: string[], heavy: Heavy): Kind {
@@ -337,6 +361,9 @@ export class Queue {
   readonly weight: number
   readonly lane: Lane
   readonly slotMax: number
+  readonly needGb?: number
+  // 등록에 적은 메모리 대기 알림. 다시 등록해도 남긴다
+  private memAlert?: MemAlert
   private readonly raiseMs: number
   private readonly lockWith?: Lock
 
@@ -354,6 +381,7 @@ export class Queue {
       mode?: Mode
       weight?: number
       lane?: Lane
+      needGb?: number
       slotMax?: number
       raiseMs?: number
       lock?: Lock
@@ -370,6 +398,7 @@ export class Queue {
     this.mode = opts.mode ?? "fixed"
     this.weight = opts.weight ?? 1
     this.lane = opts.lane ?? "short"
+    this.needGb = opts.needGb
     this.slotMax = opts.slotMax ?? slots
     this.raiseMs = opts.raiseMs ?? 120_000
     this.lockWith = opts.lock
@@ -427,9 +456,11 @@ export class Queue {
         row.weight = this.weight
         row.lane = this.lane
       }
+      if (this.needGb !== undefined) row.need_gb = this.needGb
+      if (this.memAlert) row.mem_alert = this.memAlert
       this.written = true
       this.idle = false
-      writeFileSync(this.entry, JSON.stringify(row))
+      this.writeEntry(row)
     })
   }
 
@@ -437,13 +468,46 @@ export class Queue {
   private idle = false
   async markIdle(idle: boolean): Promise<void> {
     if (this.mode !== "machine" || this.idle === idle) return
-    await this.lock(() => {
-      const row = JSON.parse(readFileSync(this.entry, "utf8")) as SlotEntry
+    await this.edit((row) => {
       if (idle) row.idle = true
       else delete row.idle
-      writeFileSync(this.entry, JSON.stringify(row))
     })
     this.idle = idle
+  }
+
+  // mem-gate 와 상주 루프는 잠금 없이 등록을 읽는다. 이름을 바꿔 써서 반쯤 쓴 등록의 몫을 빠뜨리지 않게 한다
+  private writeEntry(row: SlotEntry): void {
+    writeFileAtomic(this.entry, JSON.stringify(row))
+  }
+
+  // 자기 등록의 칸을 고친다
+  private edit(change: (row: SlotEntry) => void): Promise<void> {
+    return this.lock(() => {
+      const row = JSON.parse(readFileSync(this.entry, "utf8")) as SlotEntry
+      change(row)
+      this.writeEntry(row)
+    })
+  }
+
+  // 명령을 시작했음을 적는다. 뒤 검사가 이 검사의 몫을 센다
+  async markStarted(): Promise<void> {
+    if (this.needGb === undefined) return
+    await this.edit((row) => {
+      row.started_at = this.now()
+    })
+  }
+
+  // 메모리를 오래 기다렸음을 적는다. 상주 루프가 한 번 알린다
+  async alertMemory(alert: Omit<MemAlert, "command">): Promise<void> {
+    this.memAlert = { command: this.command, ...alert }
+    await this.edit((row) => {
+      row.mem_alert = this.memAlert
+    })
+  }
+
+  // 필요한 메모리를 적은 검사가 지금 메모리로는 시작할 수 있는지. 적지 않았거나 한도가 없으면 null 이다. 자리를 잡은 검사의 몫은 잠금 없이 읽는다
+  judge(): NeedVerdict | null {
+    return this.needGb === undefined ? null : judgeNeed(this.needGb, earlierShares(this.root, this.pid, this.isAlive), this.now())
   }
 
   // 원격 대기열에서 마지막 claim 이 쓴 자리 수. 저장소마다 remote.slots 가 다르면 가장 작은 값이다(설계 DECISION12)
@@ -471,7 +535,7 @@ export class Queue {
         own.held = true
         own.held_at = this.now()
         own.command = this.command
-        writeFileSync(this.entry, JSON.stringify(own))
+        this.writeEntry(own)
       }
       return ready
     })
@@ -513,7 +577,7 @@ export class Queue {
       if (rows.filter((row) => row.held || row.ticket < ticket).length >= limit) return false
       const row: SlotEntry = { pid: this.pid, ticket, exclusive: false, held: true, slots: this.slots, held_at: this.now(), command: this.command }
       this.written = true
-      writeFileSync(this.entry, JSON.stringify(row))
+      this.writeEntry(row)
       this.writeRetryAt(this.now() + everyMs)
       return true
     })
@@ -550,8 +614,9 @@ export class Queue {
     return row.exclusive ? this.slotMax : Math.min(row.weight ?? 1, this.slotMax)
   }
 
-  // 맥 상태 방식의 자리 잡기(머리 주석의 "허용량"). open 은 queue.lock 밖에서 읽은 맥 상태, override 는 30분 넘기기, cpuBusy 는 닫힌 까닭이 CPU 뿐인지다
-  claimMachine(open: boolean, override = false, cpuBusy = false): Promise<ClaimResult> {
+  // 맥 상태 방식의 자리 잡기(머리 주석의 "허용량"). open 은 queue.lock 밖에서 읽은 맥 상태, override 는 30분 넘기기, cpuBusy 는 닫힌 까닭이 CPU 뿐인지다.
+  // 필요한 메모리로 판단하는 검사는 open 과 cpuBusy 에 CPU 만 본 상태를 주고, 메모리는 여기서 본다. 잡힌 검사의 몫을 잠금 안에서 세어 잇달아 온 검사 둘이 함께 통과하지 않게 한다
+  claimMachine(open: boolean, { override = false, cpuBusy = false, memoryClosed = false }: ClaimState = {}): Promise<ClaimResult> {
     return this.lock(() => {
       const rows = this.rows()
       const own = rows.find((row) => row.pid === this.pid)
@@ -580,16 +645,31 @@ export class Queue {
       if (!own.exclusive && ahead.some((row) => row.exclusive)) return blocked("앞에 exclusive 검사가 있다", ahead.length)
       if (own.exclusive && (held.length > 0 || ahead.length > 0)) return blocked("exclusive 는 혼자 실행한다", ahead.length)
       let allowance = this.readAllowance()
+      const heldWeight = held.reduce((sum, row) => sum + this.weightOf(row), 0)
+      const shares = held.flatMap((row) => (row.need_gb === undefined ? [] : [{ pid: row.pid, needGb: row.need_gb, startedAt: row.started_at }]))
+      const need = own.need_gb === undefined ? null : judgeNeed(own.need_gb, shares, this.now())
+      const memoryShort = need ? !need.ok : memoryClosed
+      // rows 가운데 지금 메모리로 시작할 수 없는 검사가 있는지. 쉬는(idle) 검사는 자리를 잡으려 하지 않으므로 뺀다
+      const lacksMemory = (rows: SlotEntry[]): boolean => {
+        const eager = rows.filter((row) => !row.idle)
+        const most = Math.max(...eager.map((row) => row.need_gb ?? -1))
+        const front = most >= 0 ? judgeNeed(most, shares, this.now()) : null
+        return front?.ok === false || (memoryClosed && eager.some((row) => row.need_gb === undefined || front === null))
+      }
+      // 맨 앞이고 안전 상한에도 막히지 않았을 때만 메모리를 기다리는 것으로 센다
+      const waits = { ...(memoryShort && head && heldWeight + this.weightOf(own) <= this.slotMax ? { memory: true as const } : {}), ...(need ? { need } : {}) }
       // 다른 줄의 맨 앞에 양보한다. exclusive 는 앞의 검사를 모두 기다리고 lane 없는 옛 등록도 그러하므로 양보하면 서로 멈춘다
       const rival = active.find((row) => laneOfRow(row) !== this.lane)
       if (rival && rival.lane !== undefined && !rival.idle && !rival.exclusive && !waiting.slice(0, waiting.indexOf(rival)).some((row) => row.exclusive)) {
         const rivalHeld = held.some((row) => laneOfRow(row) !== this.lane)
-        if (heldInLane === rivalHeld ? allowance.last === this.lane : heldInLane) return blocked("다른 줄의 차례")
+        // 늦게 온 상대가 메모리 때문에 시작하지 못하면 양보하지 않는다. 상대보다 먼저 온 검사가 메모리를 기다려도 상대는 시작하지 못한다.
+        // 나도 메모리가 모자라면 어차피 시작하지 못하므로 그대로 양보한다. % 기준만 쓰는 컴퓨터는 늘 이쪽이라 순서가 바뀌지 않는다
+        const stuck = !memoryShort && !ahead.includes(rival) && lacksMemory(active.slice(0, active.indexOf(rival) + 1))
+        if (!stuck && (heldInLane === rivalHeld ? allowance.last === this.lane : heldInLane)) return { ...blocked("다른 줄의 차례"), ...waits }
       }
-      const heldWeight = held.reduce((sum, row) => sum + this.weightOf(row), 0)
       // 줄마다 하나는 CPU 가 바빠도 돌린다. 오래 걸리는 일이나 대기열 밖의 일이 끝나기를 짧은 검사가 기다리지 않게 한다(스펙 DECISION20, DECISION37)
       const first = !open && cpuBusy && head && !heldInLane
-      if (!open && !override && !first) {
+      if ((!open && !override && !first) || need?.ok === false) {
         // 맥 상태만 아니면 들어갈 수 있었는지. 안전 상한이나 늘리기 간격에도 막혔으면 넘기기 시간에 넣지 않는다
         const mineIfOpen = this.weightOf(own)
         const aheadIfOpen = aheadActive.reduce((sum, row) => sum + this.weightOf(row), 0)
@@ -598,8 +678,11 @@ export class Queue {
         if (allowance.capacity !== heldWeight || allowance.warmUntil !== undefined) this.writeAllowance({ capacity: heldWeight, raisedAt: allowance.raisedAt, last: allowance.last })
         this.waitAhead = laneAhead.length
         this.waitReason = "이 컴퓨터가 바쁘다"
-        return { ok: false, why: "busy", head, stateOnly }
+        return { ok: false, why: "busy", head, stateOnly, ...waits }
       }
+      // 먼저 등록한 검사가 메모리를 기다리면 앞지르지 않는다. 메모리 기준이 검사마다 달라 뒤 검사만 통과할 수 있다
+      const front = active.filter((row) => ahead.includes(row))
+      if (lacksMemory(front)) return blocked("앞선 검사가 메모리를 기다린다", front.filter((row) => !row.idle).length)
       // 남겨 둔 자리의 기한이 지났으면 잡힌 무게 합으로 낮춘다
       if (allowance.warmUntil !== undefined && this.now() >= allowance.warmUntil) {
         allowance = { capacity: Math.min(allowance.capacity, heldWeight), raisedAt: allowance.raisedAt, last: allowance.last }
@@ -621,7 +704,7 @@ export class Queue {
       own.held = true
       own.held_at = this.now()
       own.command = this.command
-      writeFileSync(this.entry, JSON.stringify(own))
+      this.writeEntry(own)
       return { ok: true, head, ...(first ? { first } : {}) }
     })
   }
@@ -802,8 +885,8 @@ function stopCode(): number {
   return 128 + ((constants.signals as Record<string, number>)[stopSignal as string] ?? 0)
 }
 
-// 신호가 오면 바로 깬다
-function pause(ms: number): Promise<void> {
+// 신호가 오거나 until 이 끝나면 바로 깬다
+function pause(ms: number, until?: Promise<unknown>): Promise<void> {
   if (stopSignal) return Promise.resolve()
   return new Promise((resolve) => {
     const done = () => {
@@ -813,6 +896,7 @@ function pause(ms: number): Promise<void> {
     }
     const timer = setTimeout(done, ms)
     wakers.add(done)
+    until?.then(done, done)
   })
 }
 
@@ -1016,6 +1100,23 @@ function watchCaller(pollMs: number): void {
   watchTimer.unref()
 }
 
+// 맥 상태 가운데 이 검사가 보는 열림과 까닭. 필요한 메모리로 판단하는 검사는 % 기준의 메모리를 빼고 CPU 만 본다
+function stateFor(observed: Observed, byNeed: boolean): { open: boolean; reason: "cpu" | "memory" | null } {
+  if (!byNeed) return { open: observed.open, reason: observed.reason }
+  const open = observed.cpuOpen ?? observed.open
+  return { open, reason: open ? null : "cpu" }
+}
+
+// 닫힌 이유 줄의 숫자. 필요한 메모리로 판단하면 필요한 양과 남은 양을 적는다
+function busyText(observed: Observed, need?: NeedVerdict): string {
+  return need ? `CPU 여유 ${observed.cpuIdlePct}%, 남은 메모리 ${leftText(need)}, 필요 ${needText(need)}` : describe(observed)
+}
+
+// 메모리 대기 알림에 적을 필요한 양과 남은 양. free 는 % 기준에서 잰 여유의 글이다
+function memAlertOf(need: NeedVerdict | null | undefined, free: () => string): Omit<MemAlert, "command"> {
+  return need ? { need: needText(need), left: leftText(need) } : { need: `여유 ${memLimit()}%`, left: free() }
+}
+
 // 원격으로 보낼 검사. remote 는 등록할 때 읽은 설정이고, 보내기 직전에 cwd 의 설정을 다시 읽는다(스펙 REQ16)
 // argv 와 dir 는 원격에서 맞게 바꾼 명령줄과 하위 폴더다(remote-run.ts 의 remoteArgv)
 type RemotePlan = { remote: Remote; worktree: string; cwd: string; argv: string[]; dir: string }
@@ -1142,6 +1243,21 @@ async function waitAndRun(queue: Queue, exclusive: boolean, heavy: Heavy, comman
   const idleLimit = seconds("HEAVY_IDLE_WAIT", IDLE_WAIT_SEC)
   const stateLimitMs = seconds("HEAVY_STATE_WAIT", STATE_WAIT_SEC) * 1000
   const progressMs = seconds("HEAVY_PROGRESS_SEC", "60") * 1000
+  const memAlertMs = seconds("HEAVY_MEM_ALERT_SEC", MEM_ALERT_SEC) * 1000
+  // 메모리 때문에 기다린 시간. 대기열과 메모리 대기를 더한다
+  let memoryMs = 0
+  let memoryTold = false
+  const waitedForMemory = async (ms: number, alert: () => Omit<MemAlert, "command">) => {
+    memoryMs += ms
+    if (memoryTold || memoryMs < memAlertMs) return
+    memoryTold = true
+    await queue.alertMemory(alert())
+  }
+  // 원격을 busy 로 고를 때 보는 맥 상태. 필요한 메모리를 적었으면 그 판단을 쓴다
+  const localOpen = async (seen?: Observed) => {
+    const need = queue.judge()
+    return stateFor(seen ?? (await observe()), need !== null).open && (need === null || need.ok)
+  }
   // 자리를 못 잡은 시각부터 센다. wait_idle 시간은 차례를 기다린 시간에 넣지 않는다
   let waitStarted = 0
   let toldMinute = 0
@@ -1173,9 +1289,9 @@ async function waitAndRun(queue: Queue, exclusive: boolean, heavy: Heavy, comman
   }
   // 메모리 부족으로 거절된 검사를 간격이 지났으면 다시 보낸다(머리 주석의 "원격 실행"). 숫자면 그 종료 코드로 끝내고, sent 면 보냈지만 돌지 않은 것이다.
   // 맥 자리를 잡지 못했을 때만 부르고, 끝날 때까지 맥 자리를 보지 않으므로 검사는 한쪽에서만 시작한다. local 이면 보내는 동안 맥 등록을 빼고 돌아오면 처음 순서로 다시 선다
-  const retryRemote = async (local: boolean, open?: boolean): Promise<number | "sent" | null> => {
+  const retryRemote = async (local: boolean, seen?: Observed): Promise<number | "sent" | null> => {
     if (remote !== "refused" || !line) return null
-    if (line.plan.remote.when === "busy" && (open ?? (await observe()).open)) return null
+    if (line.plan.remote.when === "busy" && (await localOpen(seen))) return null
     if (stopSignal) return stopCode()
     if (!(await line.queue.takeRetry(calledAt, deps.remoteRetryMs))) return null
     try {
@@ -1199,8 +1315,20 @@ async function waitAndRun(queue: Queue, exclusive: boolean, heavy: Heavy, comman
   const localEnv = { ...process.env, HEAVY_SLOT_HELD: String(process.pid) }
   const javaCode = localGradleJava(command, localEnv)
   if (stopSignal) return stopCode()
-  if (javaCode !== 0) {
-    if (plan?.remote.when === "busy" && queue.mode === "machine" && !(await observe()).open) {
+  const verdict = javaCode === 0 ? queue.judge() : null
+  // 이 컴퓨터에서 돌 수 없는 까닭. 기다려도 풀리지 않는다
+  const cannot =
+    javaCode !== 0
+      ? {
+          code: javaCode,
+          waiting: "이 맥에는 Gradle 을 시작할 Java 가 없다",
+          line: `Gradle 을 시작할 Java 를 실행하지 못했다(종료 코드 ${javaCode}). JAVA_HOME 또는 PATH 의 Java 를 확인한다`,
+        }
+      : verdict?.never
+        ? { code: 2, waiting: "필요한 메모리가 이 서버의 한도보다 크다", line: neverText(verdict) }
+        : null
+  if (cannot) {
+    if (plan?.remote.when === "busy" && queue.mode === "machine" && !(await localOpen())) {
       if (stopSignal) return stopCode()
       const got = await firstRemote(plan)
       if (got !== null) return got
@@ -1210,21 +1338,21 @@ async function waitAndRun(queue: Queue, exclusive: boolean, heavy: Heavy, comman
     while (remote === "refused" && waitedMs < stateLimitMs) {
       const started = Date.now()
       // when 이 busy 면 열린 맥에서는 원격으로 보내지 않는다. 기다려도 돌 곳이 없으므로 새로 부른 검사처럼 바로 Java 오류로 끝낸다
-      const open = plan?.remote.when === "busy" && (await observe()).open
+      const open = plan?.remote.when === "busy" && (await localOpen())
       if (open) break
-      const got = await retryRemote(false, open)
+      const got = await retryRemote(false)
       if (typeof got === "number") return got
       if (stopSignal) return stopCode()
       if (got === null) {
-        noteProgress(0, "이 맥에는 Gradle 을 시작할 Java 가 없다")
+        noteProgress(0, cannot.waiting)
         await pause(pollMs)
       }
       // 다시 보내는 데 걸린 시간도 센다. 얼마나 걸릴지 모르므로 쉬려던 시간 자리에 1분을 준다
       waitedMs += pausedMs(started, got === null ? pollMs : PAUSE_SLACK_MS)
     }
     if (stopSignal) return stopCode()
-    process.stderr.write(`heavy-slot: Gradle 을 시작할 Java 를 실행하지 못했다(종료 코드 ${javaCode}). JAVA_HOME 또는 PATH 의 Java 를 확인한다\n`)
-    return javaCode
+    process.stderr.write(`heavy-slot: ${cannot.line}\n`)
+    return cannot.code
   }
   await queue.register(exclusive, ticket)
   let busyMs = 0
@@ -1281,30 +1409,38 @@ async function waitAndRun(queue: Queue, exclusive: boolean, heavy: Heavy, comman
     const observed = await observe()
     if (stopSignal) return stopCode()
     // remote.when 이 busy 면 맥 상태가 닫혔을 때 맥 대기열 등록을 빼고 원격으로 간다. 자리를 잡으려 할 때마다 다시 본다(스펙 DECISION16, DECISION34)
-    if (plan && remote === null && plan.remote.when === "busy" && !observed.open) {
+    if (plan && remote === null && plan.remote.when === "busy" && !(await localOpen(observed))) {
       await queue.cleanup()
       const got = await firstRemote(plan)
       if (got !== null) return got
       await queue.register(exclusive, ticket)
       continue
     }
-    const got = await queue.claimMachine(observed.open, overrideNow(override, observed.reason), observed.reason === "cpu")
+    const state = stateFor(observed, queue.needGb !== undefined && memoryBudget() !== null)
+    const got = await queue.claimMachine(state.open, { override: overrideNow(override, state.reason), cpuBusy: state.reason === "cpu", memoryClosed: observed.reason === "memory" })
     if (got.ok) {
-      if (got.first) say(`heavy-slot: 이 줄에 도는 검사가 없어 CPU 가 바빠도 시작한다(${describe(observed)})`)
+      if (got.first) say(`heavy-slot: 이 줄에 도는 검사가 없어 CPU 가 바빠도 시작한다(${busyText(observed, got.need)})`)
       break
     }
     if (stopSignal) return stopCode()
-    const reason = got.why === "busy" ? `이 컴퓨터가 바쁘다(${describe(observed)})` : queue.waitReason
+    if (got.need?.never) {
+      process.stderr.write(`heavy-slot: ${neverText(got.need)}\n`)
+      return 2
+    }
+    const reason = got.why === "busy" ? `이 컴퓨터가 바쁘다(${busyText(observed, got.need)})` : queue.waitReason
     if (got.why === "busy") say(`heavy-slot: ${reason}`)
     else say("heavy-slot: waiting")
     noteProgress(queue.waitAhead, reason)
-    const sent = await retryRemote(true, observed.open)
+    const sent = await retryRemote(true, observed)
     if (typeof sent === "number") return sent
     if (sent === "sent") continue
     const started = Date.now()
     await pause(pollMs)
-    if (got.why === "busy" && got.head && got.stateOnly && observed.reason === "cpu") {
-      stateMs += pausedMs(started, pollMs)
+    const rested = pausedMs(started, pollMs)
+    if (stopSignal) return stopCode()
+    if (got.memory) await waitedForMemory(rested, () => memAlertOf(got.need, () => freeText({ freePct: observed.memFreePct, limitBytes: observed.memLimitBytes })))
+    if (got.why === "busy" && got.head && got.stateOnly && state.reason === "cpu" && got.need?.ok !== false) {
+      stateMs += rested
       if (!override && stateMs >= stateLimitMs) {
         override = true
         say(`heavy-slot: 맥 상태 대기가 ${Math.round(stateLimitMs / 60_000)}분을 넘어 CPU 기준을 넘긴다`)
@@ -1313,9 +1449,30 @@ async function waitAndRun(queue: Queue, exclusive: boolean, heavy: Heavy, comman
   }
   if (stopSignal) return stopCode()
   const gate = process.env.MEM_GATE || scriptPath("mem-gate")
-  const gateCode = await runChild(scriptCommand(gate, []), process.env)
+  const needEnv = queue.needGb === undefined ? {} : { HEAVY_NEED_GB: String(queue.needGb), HEAVY_NEED_QUEUE: queue.root, HEAVY_NEED_PID: String(queue.pid) }
+  const gated = runChild(scriptCommand(gate, []), { ...process.env, ...needEnv })
+  let passed = false
+  const settle = () => {
+    passed = true
+  }
+  gated.then(settle, settle)
+  // 메모리 대기는 메모리만 기다리므로 도는 시간을 모두 센다. 신호를 받으면 onSignal 이 끝낼 때까지 기다리기만 한다
+  while (!passed && !stopSignal && !memoryTold) {
+    const started = Date.now()
+    const restMs = Math.max(pollMs, 100)
+    await pause(restMs, gated)
+    if (passed || stopSignal) break
+    await waitedForMemory(pausedMs(started, restMs), () =>
+      memAlertOf(queue.judge(), () => {
+        const memory = readMemory()
+        return memory ? freeText(memory) : "읽지 못함"
+      }),
+    )
+  }
+  const gateCode = await gated
   if (stopSignal) return stopCode()
   if (gateCode) return gateCode
+  await queue.markStarted()
   const ranAt = Date.now()
   const code = await runChild(command, localEnv, true)
   if (stopSignal) return stopCode()
@@ -1435,6 +1592,7 @@ export async function main(argv: string[], given: Partial<SlotDeps> = {}): Promi
     mode,
     weight,
     lane: args.long ? "long" : laneOf(args.command, heavy),
+    needGb: needOf(args.command, heavy),
     slotMax: slotMaxValue,
     raiseMs: seconds("HEAVY_RAISE_SEC", RAISE_SEC) * 1000,
     alive: deps.alive,

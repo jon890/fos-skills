@@ -20,6 +20,8 @@ export type State = {
   reason: Reason
   // 마지막으로 판단한 표본의 시각(ms)
   lastSampleAt: number
+  // 메모리를 빼고 CPU 만으로 본 열림. open 과 다를 때만 적는다. 필요한 메모리(heavy.memory_gb)로 판단하는 검사가 쓴다
+  cpuOpen?: boolean
 }
 
 // open, changedAt, lastSampleAt 가운데 하나라도 형식이 다르면 null 이다. 모르는 까닭은 null 로 읽는다
@@ -27,5 +29,5 @@ export function parseState(value: unknown): State | null {
   const state = objectOr(value)
   if (typeof state.open !== "boolean" || typeof state.changedAt !== "number" || typeof state.lastSampleAt !== "number") return null
   const reason = state.reason === "cpu" || state.reason === "memory" ? state.reason : null
-  return { open: state.open, changedAt: state.changedAt, reason, lastSampleAt: state.lastSampleAt }
+  return { open: state.open, changedAt: state.changedAt, reason, lastSampleAt: state.lastSampleAt, ...(typeof state.cpuOpen === "boolean" ? { cpuOpen: state.cpuOpen } : {}) }
 }

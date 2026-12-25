@@ -38,7 +38,7 @@ function throwsAt(fn: () => unknown, path: string, value: string): void {
 }
 
 test("빈 설정에서 판정 함수는 옮기기 전과 같은 기본값을 낸다", () => {
-  assert.deepEqual(compileHeavy(undefined), { exclusive: [], normal: [], light: [], wait_idle: [], local_only: [], require_slot: [], long: [], weights: [] })
+  assert.deepEqual(compileHeavy(undefined), { exclusive: [], normal: [], light: [], wait_idle: [], local_only: [], require_slot: [], long: [], weights: [], memory_gb: [] })
   assert.equal(remoteSettings(undefined), null)
   assert.equal(remoteSettings({}), null)
   assert.deepEqual(remoteSettings(REMOTE_MIN), { host: "h", commands: [/x/], when: "always", slots: 2, secrets: [], browsers: [], deps: [] })
@@ -65,6 +65,7 @@ test("show --all 의 value 기본값은 판정 함수가 빈 설정에서 쓰는
     "heavy.require_slot": heavy.require_slot,
     "heavy.long": heavy.long,
     "heavy.weights": Object.fromEntries(heavy.weights.map(([re, n]) => [re.source, n])),
+    "heavy.memory_gb": Object.fromEntries(heavy.memory_gb.map(([re, n]) => [re.source, n])),
     "remote.when": remote.when,
     "remote.slots": remote.slots,
     "remote.secrets": remote.secrets,
@@ -98,6 +99,10 @@ test("틀린 값은 한 꼴 문구로 거절하고 하위 경로와 그 값을 �
   throwsAt(() => compileHeavy({ light: "x" }), "heavy.light", '"x"')
   throwsAt(() => compileHeavy({ normal: ["ok", "("] }), "heavy.normal[1]", '"("')
   throwsAt(() => compileHeavy({ weights: { gradlew: 0 } }), "heavy.weights.gradlew", "0")
+  throwsAt(() => compileHeavy({ memory_gb: { gradlew: -1 } }), "heavy.memory_gb.gradlew", "-1")
+  throwsAt(() => compileHeavy({ memory_gb: { gradlew: "4" } }), "heavy.memory_gb.gradlew", '"4"')
+  throwsAt(() => compileHeavy({ memory_gb: { "(": 4 } }), "heavy.memory_gb.(", "4")
+  throwsAt(() => compileHeavy({ memory_gb: ["gradlew"] }), "heavy.memory_gb", '["gradlew"]')
   throwsAt(() => compileHeavy({ slots: 1.5 }), "heavy.slots", "1.5")
   throwsAt(() => remoteSettings({ ...REMOTE_MIN, host: "-oProxy" }), "remote.host", '"-oProxy"')
   throwsAt(() => remoteSettings({ ...REMOTE_MIN, when: "later" }), "remote.when", '"later"')
@@ -152,7 +157,7 @@ test("show --all 과 참고 파일이 읽는 설명과 기본값은 옮기기 �
     "test_times.format": "기본값을 쓴다",
   }
   // 옮긴 뒤에 더한 키라 옮기기 전 글자가 없다
-  const later = ["migrations.out_of_order"]
+  const later = ["migrations.out_of_order", "heavy.memory_gb"]
   for (const section of MOVED) {
     assert.deepEqual(
       Object.keys(CONFIG_KEYS[section]).filter((key) => !later.includes(`${section}.${key}`)),

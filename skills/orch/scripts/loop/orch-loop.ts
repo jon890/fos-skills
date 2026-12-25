@@ -128,7 +128,7 @@
 //     9-1. 최신화. steps/refresh.ts. 충돌 처리가 받은 base 와 PR HEAD 를 쓰므로 그 뒤에 둔다
 //     9-1a. 공통 지침 조각의 갱신 PR. steps/fragment-pr.ts. pipeline.fragment_prs 가 true 일 때만 낡은 사본을 맞추는 PR 을 열거나 갱신한다. push 와 PR 쓰기가 앞 단계를 늦추지 않게 PR 단계 뒤에 둔다
 //     9-2. 멈춘 PR 알림. steps/stuck-prs.ts. 앞 단계들이 읽은 CI, 스레드, 검증, 큐와 충돌을 모아 보므로 그 뒤에 둔다
-//     10. 자리 보유 확인. steps/heavy-slot.ts
+//     10. 자리 보유와 메모리 대기 확인. steps/heavy-slot.ts
 //     10-1. 디스크 알림. steps/disk-notice.ts
 //     11. 미답변 질문 확인. steps/unanswered.ts
 //     12. 모아 보내기와 완료 보고·끊긴 worker 확인. steps/reports.ts

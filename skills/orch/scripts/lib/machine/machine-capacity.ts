@@ -12,6 +12,7 @@
 // 판단(decide)
 //     닫힘에서 열림  창이 60초 이상(또는 짧은 측정, 아래 observe)이고 CPU 여유 OPEN_CPU(기본 30) 이상이고 메모리 free MEM(기본 35) 이상
 //     열림에서 닫힘  CPU 여유 CLOSE_CPU(기본 15) 미만(까닭 cpu)이거나 메모리 free MEM 미만(까닭 memory)
+//     cpuOpen 은 같은 규칙에서 메모리를 뺀 상태다. open 과 다를 때만 적는다. 필요한 메모리를 적은 검사만 쓰고 열림과 닫힘은 바꾸지 않는다
 //     그 밖          직전 상태를 유지한다. 닫힘을 유지할 때 까닭은 지금 값으로 다시 정한다
 //     까닭은 메모리를 먼저 본다. 둘 다 모자라면 memory 다
 //     직전 상태가 없거나 마지막 표본이 2분보다 오래됐으면 직전 상태를 닫힘으로 본다. 낡은 열림을 이어 가지 않는다
@@ -104,8 +105,12 @@ export function decide(prev: State | null, input: Input, now: number, limits = t
     else if (input.cpuIdlePct < limits.openCpu) reason = "cpu"
     else reason = prev?.reason ?? "cpu"
   }
+  // CPU 만으로 본 상태. 필요한 메모리로 판단하는 검사는 % 기준으로 닫힌 상태를 쓰지 않는다(lib/machine/memory-need.ts)
+  let cpuOpen = prev !== null && input.lastSampleAgeSec <= STALE_SEC && (prev.cpuOpen ?? prev.open)
+  if (cpuOpen && cpuLow) cpuOpen = false
+  else if (!cpuOpen && (input.windowSec >= WINDOW_SEC || input.shortCheck === true) && input.cpuIdlePct >= limits.openCpu) cpuOpen = true
   const changedAt = prev !== null && prev.open === open ? prev.changedAt : now
-  return { open, changedAt, reason, lastSampleAt: now }
+  return { open, changedAt, reason, lastSampleAt: now, ...(cpuOpen === open ? {} : { cpuOpen }) }
 }
 
 export type Deps = {
@@ -157,7 +162,15 @@ export async function observe(now = Date.now(), deps: Deps = {}): Promise<Observ
   const forced = process.env.ORCH_CAPACITY_FORCE
   if (forced === "open" || forced === "cpu" || forced === "memory") {
     const isOpen = forced === "open"
-    return { open: isOpen, reason: isOpen ? null : forced, cpuIdlePct: forced === "cpu" ? 5 : 50, memFreePct: forced === "memory" ? 10 : 50, load1: 0, windowSec: WINDOW_SEC }
+    return {
+      open: isOpen,
+      reason: isOpen ? null : forced,
+      ...(forced === "memory" ? { cpuOpen: true } : {}),
+      cpuIdlePct: forced === "cpu" ? 5 : 50,
+      memFreePct: forced === "memory" ? 10 : 50,
+      load1: 0,
+      windowSec: WINDOW_SEC,
+    }
   }
   const dir = capacityDir(deps.dir)
   mkdirSync(dir, { recursive: true, mode: 0o700 })
@@ -208,6 +221,7 @@ export async function observe(now = Date.now(), deps: Deps = {}): Promise<Observ
     const observed: Observed = {
       open: next.open,
       reason: next.reason,
+      ...(next.cpuOpen === undefined ? {} : { cpuOpen: next.cpuOpen }),
       cpuIdlePct: Math.round(idlePct),
       memFreePct,
       ...(memory.limitBytes === undefined ? {} : { memLimitBytes: memory.limitBytes }),
