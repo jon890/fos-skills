@@ -1165,6 +1165,36 @@ describe("merge_queue 검사 중 들어온 기준 브랜치 합치기", () => {
     })
   }
 
+  for (const [who, added, again] of [
+    ["기준 브랜치만 더 합친 PR 은 보통 리뷰 규칙으로 다시 걸린다", "merge", true],
+    ["내용을 바꿔 합친 PR 은 걸리지 않는다", "edited", false],
+    ["worker 의 커밋이 올라온 PR 은 걸리지 않는다", "fix", false],
+  ] as const) {
+    test(`리뷰를 읽은 HEAD 보다 앞 커밋이 받았어도, 두 번 받지 못한 뒤 원격이 돌아왔을 때 ${who}`, async (t) => {
+      const c = setup(t)
+      c.branches({ "c.txt": "c\n" }, { "d.txt": "d\n" })
+      const reviewed = now(c)
+      // 큐를 걸 때는 이미 리뷰받은 커밋에 기준 브랜치를 합친 HEAD 다
+      const read = baseMerge(c, "merge")
+      c.git(["push", "-q", "origin", `${read}:refs/heads/feat`])
+      patchPr(c, { headRefOid: read })
+      writeFileSync(join(c.repo, "e.txt"), "e\n")
+      c.git(["add", "-A"])
+      c.git(["commit", "-q", "-m", "main 2"])
+      c.git(["push", "-q", "origin", "main"])
+      const next = baseMerge(c, added)
+      moveHeadOnce(c, next)
+      const net = offline(c, next, 2)
+      const r = await c.runQueue([])
+      assert.equal(c.merged(), false)
+      if (added !== "fix") {
+        assert.equal(net.failed(), 2, both(r))
+        assert.deepEqual(holdOf(c), { checked: read, head: read }, both(r))
+      } else assert.deepEqual(holdOf(c), { checked: read, head: next }, both(r))
+      assert.equal(await requeued(c, reviewed), again)
+    })
+  }
+
   test("다른 브랜치의 이름이 겹쳐 모든 브랜치를 받지 못해도, 기준 브랜치만 합친 PR 을 머지한다", async (t) => {
     const c = setup(t)
     c.branches({ "c.txt": "c\n" }, { "d.txt": "d\n" })

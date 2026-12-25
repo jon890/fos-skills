@@ -5,9 +5,10 @@
 //
 // 쓰는 때(큐 잠금을 쥔 머지 큐만 쓴다. 쓰는 쪽이 하나라 따로 잠그지 않는다)
 //   보류        그 PR 의 항목을 쓴다(queue/steps/read-head.ts 의 recordUnread)
+//   확인 못 함  원격을 받지 못한 PR 은 읽은 HEAD 로 임시로 쓰고, 다시 판정해 읽지 않은 커밋이 없으면 지운다(같은 파일의 recordUnconfirmed, confirmed)
 //   다시 걸기   잠금을 얻은 큐가 제 PR 의 항목을 지운다(queue/steps/setup.ts). 사람이 건 큐는 새 커밋을 읽고 건 것이고, 루프가 건 큐는 아래 조건을 지난 것이다
 //   머지        항목을 지운다(queue/steps/merge.ts 의 processPr)
-// 읽는 때: 항목이 있는 PR 은 지금 HEAD 를 확인한 리뷰가 있어야 건다(core/merge-readiness.ts 의 review 조건).
+// 읽는 때: 항목이 있는 PR 은 지금 HEAD 를 확인한 리뷰가 있어야 건다(core/merge-readiness.ts 의 review 조건). 예외는 reviewableHeads 에 있다.
 //         봇 PR 단계(loop/steps/bot-prs.ts)도 같고, 봇이 스스로 올린 커밋뿐이면 리뷰 없이 건다(bot-commits.ts)
 
 import { jsonOf, saveText } from "../fs.ts"
@@ -23,10 +24,13 @@ export function readUnreadHolds(repo: string): UnreadHolds {
   return parseUnreadHolds(jsonOf(unreadHoldsFile(repo)))
 }
 
-// 보류한 PR 에서 리뷰로 인정하는 커밋. 지금 HEAD 와, 그 위에 기준 브랜치만 합쳤으면 보류할 때의 HEAD 다. 보류하지 않은 PR 이면 undefined 다
+// 보류한 PR 에서 리뷰로 인정하는 커밋. 지금 HEAD 와, 그 위에 기준 브랜치만 합쳤으면 보류할 때의 HEAD 다.
+// 보류하지 않은 PR 이거나, 임시 기록만 있고 읽지 않은 커밋이 없는 PR 이면 undefined 다. 보통 리뷰 규칙으로 판정한다
 export function reviewableHeads(repo: string, holds: UnreadHolds, pr: { number: number; head: string; base: string }): string[] | undefined {
   const hold = holds[String(pr.number)]
   if (!hold) return undefined
+  // 큐가 원격을 받지 못해 적은 임시 기록은 checked 와 head 가 같다. 그 HEAD 까지는 확인했으므로, 기준 브랜치만 더 합쳤으면 읽지 않은 커밋이 없다
+  if (hold.checked === hold.head && (hold.head === pr.head || baseMergesOnly(repo, pr.head, hold.head, pr.base))) return undefined
   return hold.head !== pr.head && baseMergesOnly(repo, pr.head, hold.head, pr.base) ? [pr.head, hold.head] : [pr.head]
 }
 

@@ -97,7 +97,7 @@ const temporary = new WeakMap<StepState, Map<string, UnreadHold>>()
 const sameHold = (a: UnreadHold | undefined, b: UnreadHold | undefined) => a !== undefined && b !== undefined && a.checked === b.checked && a.head === b.head && a.at === b.at
 
 // 확인하지 못한 순간에 바로 적는다. 다시 판정하기 전에 큐가 끝나도 상주 루프가 읽지 않은 커밋을 앞 커밋의 리뷰로 걸지 않는다.
-// head 에는 새 HEAD 가 아니라 읽은 HEAD 를 적는다. 원격이 돌아오면 루프가 그 위에 기준 브랜치만 합쳤는지 스스로 확인해 앞 리뷰로 다시 건다(lib/queue/unread-hold.ts 의 reviewableHeads).
+// head 에는 새 HEAD 가 아니라 읽은 HEAD 를 적는다. 원격이 돌아오면 루프가 그 위에 기준 브랜치만 합쳤는지 스스로 확인해 보통 리뷰 규칙으로 판정한다(lib/queue/unread-hold.ts 의 reviewableHeads).
 // 이 큐가 적지 않은 보류가 이미 있으면 그대로 둔다. 덮으면 읽지 않은 커밋의 보류가 느슨해진다
 function recordUnconfirmed(state: StepState, n: string, read: string): void {
   const mine = temporary.get(state) ?? new Map<string, UnreadHold>()
