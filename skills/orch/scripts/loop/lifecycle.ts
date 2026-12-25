@@ -101,6 +101,9 @@
 //
 // loop.json: 부모만 쓴다. 칸은 core/loop.schema.ts 가 정한다.
 //     시작할 때 앞 loop.json 의 errors, ci, stalls 를 이어받는다. 다시 띄운 루프가 같은 실패를 다시 알리지 않게 한다.
+//     틱 결과를 쓰지 못하면(디스크가 가득 찬 경우) LOOP-UNSAVED 를 남기고 등록된 Run 마다 한 번 알린 뒤, 다시 쓸 때까지 메모리에 든 채 다음 틱과 넘겨주기를 미룬다. 틱은 앞 틱이 이미
+//     알렸다는 표시(errors 의 `told:<출처>`)를 이 파일에서만 읽어, 쓰지 못한 채 띄우면 같은 글을 다시 보낸다. 그동안 alive_at 도 멈춰 doctor 가 응답 없음으로 알린다.
+//     다시 쓰기는 생존 타이머가 한다. --once 는 다음 틱이 없어 실패로 끝난다.
 
 import { AsyncLocalStorage } from "node:async_hooks"
 import { spawn } from "node:child_process"
@@ -1172,6 +1175,41 @@ export async function foreground(ctx: Context, once: boolean, interval: number, 
   const save = () => {
     const owner = lockPid(lock)
     if (Number.isNaN(owner) || owner === process.pid) writeLoop(ctx.repo, state)
+    if (unsaved) log("LOOP-SAVED loop.json 을 다시 썼다. 틱을 잇는다")
+    unsaved = false
+  }
+  // 틱 결과를 아직 loop.json 에 쓰지 못했다(머리 주석의 「loop.json」)
+  let unsaved = false
+  const saveResult = () => {
+    try {
+      save()
+    } catch (e) {
+      if (once) throw e
+      if (unsaved) return
+      unsaved = true
+      const text = `${basename(ctx.repo)} 루프: 틱 결과를 loop.json 에 쓰지 못했다. 다시 쓸 때까지 다음 틱을 미룬다: ${oneLine(e)}`
+      log(`LOOP-UNSAVED ${text}`)
+      // 기다리는 동안 상태 조회는 응답 없음만 보여 준다. 이유를 한 번 알리고, 알리지 못해도 기다린다
+      try {
+        for (const run of registeredRuns(ctx.repo)) {
+          try {
+            sendNotice("LOOP-UNSAVED", null, text, run.run, ctx.repo)
+          } catch (error) {
+            log(`NOTICE-FAIL LOOP-UNSAVED ${oneLine(error)}`)
+          }
+        }
+      } catch (error) {
+        log(`NOTICE-FAIL LOOP-UNSAVED ${oneLine(error)}`)
+      }
+    }
+  }
+  // 쓰지 못한 결과를 생존 타이머가 다시 쓸 때까지 기다린다. 그사이 대상 폴더가 사라지면 거짓이다
+  const saved = async (): Promise<boolean> => {
+    while (unsaved) {
+      await sleep(POLL_MS)
+      if (missingRepo(ctx.repo)) return false
+    }
+    return true
   }
   let timer: ReturnType<typeof setInterval> | null = null
   const stopTimer = () => {
@@ -1234,7 +1272,7 @@ export async function foreground(ctx: Context, once: boolean, interval: number, 
         if (reason === null || causeKey(state.errors[key] ?? "") === causeKey(reason)) state.errors[key] = reason
         dropStaleErrors(state.errors, runs, state.run)
         if (missingRepo(ctx.repo)) return
-        save()
+        saveResult()
       })
       .catch((e) => log(`orch-loop: 느린 틱을 마무리하지 못했다: ${oneLine(e)}`))
       .finally(() => {
@@ -1277,6 +1315,8 @@ export async function foreground(ctx: Context, once: boolean, interval: number, 
           if (!isRegistered(ctx.repo, run)) delete restartNotices[run]
         }
       }
+      // 느린 틱의 결과를 쓰지 못한 것은 여기서 기다린다
+      if (!(await saved())) return signalCode(stopping() ?? "SIGTERM")
       if (split && slow === null && slowDue(Date.now() - slowAt)) {
         slowAt = Date.now()
         log(`slow-tick ${n} ${iso()}`)
@@ -1299,7 +1339,7 @@ export async function foreground(ctx: Context, once: boolean, interval: number, 
         if (isObject(ticked.ci)) state.ci = ciEntries(ticked.ci)
         // 멈춤 확인이 실패한 틱은 stalls 가 없다. 그때도 이전 값을 둔다
         if (isObject(ticked.stalls)) state.stalls = stallEntries(ticked.stalls)
-        save()
+        saveResult()
       }
       if (!once) {
         try {
@@ -1371,15 +1411,21 @@ export async function foreground(ctx: Context, once: boolean, interval: number, 
       dropStaleErrors(state.errors, runs, state.run)
       if (missingRepo(ctx.repo)) return signalCode(stopping() ?? "SIGTERM")
       state.alive_at = iso()
-      save()
+      saveResult()
       if (once) return 0
+      // 새 루프도 loop.json 을 읽어 이어받는다. 쓰기 전에는 넘기지 않는다
+      if (!(await saved())) return signalCode(stopping() ?? "SIGTERM")
       const next = decide({ ...update, now: Date.now(), busy: update.target ? busyReason(ctx.repo) : null, lastCode: done.code })
       if (next.kind === "wait" && next.reason !== update.waitReason) {
         log(`LOOP-STALE-WAIT ${next.reason}`)
         update.waitReason = next.reason
       }
       if (next.kind === "go" && update.target) {
-        if (slow) await slow
+        if (slow) {
+          await slow
+          // 방금 끝난 느린 틱의 결과도 쓰고 넘긴다. handOver 첫머리의 쓰기가 실패하면 루프가 끝난다
+          if (!(await saved())) return signalCode(stopping() ?? "SIGTERM")
+        }
         const report = readUpdateReport(updateStateDir())
         const suffix = pluginUpdateNoticeSuffix(report, bundleVersion(update.target))
         const outcome = await handOver({

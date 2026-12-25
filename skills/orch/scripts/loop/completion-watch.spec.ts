@@ -682,6 +682,71 @@ test("DONE-RETURNED 전송이 실패하면 다시 되돌리지 않고 알림만 
   assert.ok(!kinds().includes("DONE-SUSPECT"))
 })
 
+// 되돌리는 보내기는 Orca 에 닿았지만 결과를 읽지 못한다. 다시 보내면 같은 지시로 worker 가 둘이 된다
+const lostSends: [string, () => RunResult][] = [
+  ["시간을 넘겼으면", () => ({ code: 124, stdout: "", stderr: "", timedOut: true })],
+  [
+    "이미 반영됐을 수 있다는 답을 받았으면",
+    () => ({ code: 1, stdout: JSON.stringify({ ok: false, error: { code: "runtime_unavailable", message: "the request may already have taken effect" } }), stderr: "", timedOut: false }),
+  ],
+]
+for (const open of [true, false])
+  for (const [name, answer] of lostSends)
+    test(`되돌리는 보내기가 ${name} 알림이 실패해도 다시 보내지 않고 알림만 다시 보낸다 (열린 PR: ${open})`, async () => {
+      bounceSetup({ open })
+      let sends = 0
+      const real = send.runner
+      send.runner = (inner) => (argv, opts) => {
+        if (!argv.includes("send") || !argv.includes("dispatch:d1")) return real(inner)(argv, opts)
+        sends++
+        return answer()
+      }
+      const failNotice = () =>
+        bin.setRules("orca", [
+          { args: ["check", "worker_done"], stdout: envelope([done("d1")]) },
+          { args: ["check", "status,question,merge_ready"], stdout: envelope([]) },
+          { args: ["inbox"], stdout: envelope([]) },
+          { args: ["worker-show"], stdout: JSON.stringify({ ok: true, result: { dispatch: { id: "d1", status: "completed" } } }) },
+          { args: ["send"], stdout: "", code: 1 },
+        ])
+      failNotice()
+      await assert.rejects(watch(), /NOTICE-FAIL DONE-SUSPECT/)
+      const once = sends
+      assert.ok(once > 0)
+      await assert.rejects(watch(), /NOTICE-FAIL DONE-SUSPECT/)
+      assert.equal(sends, once, "알림만 다시 보낸다")
+      bounceRules([done("d1")])
+      await watch()
+      assert.equal(sends, once)
+      const text = notices().at(-1)!.argv.join(" ")
+      assert.match(text, /DONE-SUSPECT d1 .*갔는지 모른다.*받지 않았을 때만 orch worker continue --dispatch d1/)
+      assert.ok(state().ids.includes("d1"))
+      assert.deepEqual(state().returnNotes, {})
+      // 같은 dispatch 의 완료 보고가 또 와도 보내지도 알리지도 않는다
+      const count = notices().length
+      bounceRules([done("d1"), done("m2", "d1", "2026-11-10T00:04:00Z")])
+      await watch()
+      assert.deepEqual([sends, notices().length], [once, count])
+    })
+test("거절된 되돌리기는 알림이 실패하면 다음 틱이 다시 보낸다", async () => {
+  const sent = bounceSetup({ sendFail: true })
+  bounceRules([done("d1")])
+  bin.setRules("orca", [
+    { args: ["check", "worker_done"], stdout: envelope([done("d1")]) },
+    { args: ["check", "status,question,merge_ready"], stdout: envelope([]) },
+    { args: ["inbox"], stdout: envelope([]) },
+    { args: ["worker-show"], stdout: JSON.stringify({ ok: true, result: { dispatch: { id: "d1", status: "completed" } } }) },
+    { args: ["send"], stdout: "", code: 1 },
+  ])
+  await assert.rejects(watch(), /NOTICE-FAIL DONE-SUSPECT/)
+  assert.equal(state().returned, undefined)
+  dispatches()
+  bounceRules([done("d1")])
+  await watch()
+  assert.equal(sent().length, 1)
+  assert.equal(kinds().at(-1), "DONE-RETURNED")
+})
+
 // 2026-11-19 오탐: 준비됨을 보내고 머지된 worker 에게 DONE-SUSPECT 가 두 번 갔다.
 // 한 번은 띄우지 않은 저장소의 루프가, 한 번은 지시서를 지운 뒤 띄운 저장소의 루프가 보냈다
 test("dispatch 없이 터미널에서 보낸 준비됨도 같은 Task 와 발신자면 근거로 보고 머지된 PR 은 알리지 않는다", async () => {

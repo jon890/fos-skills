@@ -10,9 +10,11 @@
 //     전할 지시는 닫기 전에 기록의 undelivered 에 ending 표시와 함께 적는다. 닫은 직후 죽으면 다음 틱이 그 dispatch 의 상태를 읽어 남은 정리와 전달을 이어서 한다.
 //     그 dispatch 가 멈추는 중이거나, 멈춘 결과를 모르거나, 상태를 읽지 못하면 지시를 남기고 틱마다 다시 확인한다. ENDING_WAIT_MS 를 넘게 그대로면 한 번 알리고 계속 확인한다.
 //     보냈거나, 보내지 못했다고 RESUME-TWIN 으로 알릴 때까지 틱마다 다시 한다. 기록의 worker 가 끝났으면 같은 Task 의 살아 있는 worker 에게 보내고, 없으면 알린다.
+//     갔는지 모르는 지시는 다시 보내지 않는다. worker 화면을 확인하고 받지 않았을 때만 전하라고 알리고, 그 알림이 실패하면 알림만 다시 보낸다.
 //     `orch worker resume` 이 지시를 전하기 전에 죽은 것도 같은 칸으로 이어받는다. 그 실행이 살아 있는 동안에는 건드리지 않는다.
 
 import { cancelTask, chooseCommands, endOf, findTwins, forwardSpec, revivedBy } from "../../lib/launch/session-twins.ts"
+import type { NotForwarded } from "../../lib/launch/session-twins.ts"
 import { resumeRunning } from "../../lib/launch/resume-lock.ts"
 import { sendNotice } from "../../lib/coordinator/run-notice.ts"
 import { dropUndelivered, forgetLaunch, readLaunch, recordLaunch, saveUndelivered } from "../../lib/launch/launched.ts"
@@ -52,8 +54,9 @@ function tidy(repo: string, launch: Launch, heir: Heir | null, { dispatch, task 
   }
 }
 
-function unsent(repo: string, run: string, launch: Launch, entry: Undelivered, why: string): void {
-  sendNotice("RESUME-TWIN", null, `${launch.dispatch} 와 같은 세션을 돌던 ${entry.dispatch} 를 끝냈지만 그쪽이 받은 지시를 전하지 못했다(${why}). 지시서: ${entry.spec ?? "모름"}`, run, repo)
+function unsent(repo: string, run: string, launch: Launch, entry: Undelivered, { why, unsure }: NotForwarded): void {
+  const result = unsure ? `지시가 worker 에게 갔는지 모른다(${why})` : `지시를 전하지 못했다(${why})`
+  sendNotice("RESUME-TWIN", null, `${launch.dispatch} 와 같은 세션을 돌던 ${entry.dispatch} 를 끝냈지만 그쪽이 받은 ${result}. 지시서: ${entry.spec ?? "모름"}`, run, repo)
 }
 
 // 끝났는지 모르는 항목은 지시를 남겨 둔다. 오래 그대로면 한 번 알린다
@@ -100,7 +103,7 @@ function finishEnding(repo: string, run: string, launch: Launch, heir: Heir | nu
       continue
     }
     if (entry.ending === "close" && terminals().some((t) => t.handle === entry.terminal && t.connected !== false && t.status !== "exited")) {
-      unsent(repo, run, launch, entry, `터미널 ${entry.terminal} 이 닫히지 않고 열려 있다. ${chooseCommands([entry.terminal!])}`)
+      unsent(repo, run, launch, entry, { why: `터미널 ${entry.terminal} 이 닫히지 않고 열려 있다. ${chooseCommands([entry.terminal!])}`, unsure: false })
       dropUndelivered(repo, launch.dispatch, entry.dispatch)
       continue
     }
@@ -115,7 +118,7 @@ function finishEnding(repo: string, run: string, launch: Launch, heir: Heir | nu
 async function deliver(repo: string, run: string, launch: Launch, heir: Heir | null): Promise<void> {
   for (const entry of readLaunch(repo, launch.dispatch)?.undelivered ?? []) {
     if (entry.ending) continue
-    const failed = heir ? await forwardSpec(repo, run, heir.dispatch, entry.dispatch, entry.spec) : "이어받을 살아 있는 worker 가 없다"
+    const failed = heir ? await forwardSpec(repo, run, heir.dispatch, entry.dispatch, entry.spec) : { why: "이어받을 살아 있는 worker 가 없다", unsure: false }
     if (failed) unsent(repo, run, launch, entry, failed)
     dropUndelivered(repo, launch.dispatch, entry.dispatch)
   }

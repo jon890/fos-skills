@@ -70,6 +70,7 @@ import { dropUndelivered, forgetLaunch, readLaunch, recordLaunch, saveUndelivere
 import { dropResumeLock, openHandles, setLockTerminal, takeResumeLock } from "../lib/launch/resume-lock.ts"
 import { lockRelaunch, unlockRelaunch } from "../lib/launch/relaunch-hold.ts"
 import { cancelTask, chooseCommands, findTwins, forwardSpec, revivedBy } from "../lib/launch/session-twins.ts"
+import type { NotForwarded } from "../lib/launch/session-twins.ts"
 import type { Twin } from "../lib/launch/session-twins.ts"
 import { carriedNumber, moveAssignee } from "../lib/verification/register.ts"
 import { launchLimits } from "../lib/accounts/launch-limits.ts"
@@ -455,10 +456,11 @@ async function resume(dispatchId: string, runFlag: string | undefined, repo: str
     closeNewTerminal(fresh)
     throw asStage(stage, error, again)
   }
-  const warnUnsent = (why: string, to: string) => {
+  const warnUnsent = ({ why, unsure }: NotForwarded, to: string) => {
     if (!attached || !ended) return
+    const result = unsure ? `지시가 worker 에게 갔는지 모른다(${why}). worker 화면을 확인하고 받지 않았을 때만` : `지시를 전하지 못했다(${why}).`
     emit(
-      `RESUME-WARN 후속 dispatch ${attached.dispatch} 가 받은 지시를 전하지 못했다(${why}). 지시서 ${handed ?? "모름"} 를 확인해 ${orchWord()} worker send --dispatch ${to} --no-reply --body "<지시서 경로와 할 일>" 로 보낸다`,
+      `RESUME-WARN 후속 dispatch ${attached.dispatch} 가 받은 ${result} 지시서 ${handed ?? "모름"} 를 확인해 ${orchWord()} worker send --dispatch ${to} --no-reply --body "<지시서 경로와 할 일>" 로 보낸다`,
     )
     dropUndelivered(repo, dispatchId, attached.dispatch)
   }
@@ -472,7 +474,7 @@ async function resume(dispatchId: string, runFlag: string | undefined, repo: str
   const tasks = orcaJson<Json>(["orchestration", "task-list", "--run", target.run])
   if (!tasks.ok) {
     // Task 상태를 모르면 --retry-of 를 정하지 못한다. 터미널은 남긴다
-    warnUnsent("Task 연결 실패", "<연결한 뒤의 새 dispatch>")
+    warnUnsent({ why: "Task 연결 실패", unsure: false }, "<연결한 뒤의 새 dispatch>")
     throw new Fail(
       "link",
       `Task 상태를 읽지 못했다(터미널 ${terminal} 은 남긴다): ${tasks.error}`,
@@ -514,7 +516,7 @@ async function resume(dispatchId: string, runFlag: string | undefined, repo: str
     const closed = attached ? { ok: false as const, error: "이미 돌던 터미널이라 닫지 않는다" } : closeOrcaTerminal(terminal, { mode: "result" })
     if (closed.ok) {
       admission.lease?.cancel()
-      warnUnsent("Task 연결 실패", "<연결한 뒤의 새 dispatch>")
+      warnUnsent({ why: "Task 연결 실패", unsure: false }, "<연결한 뒤의 새 dispatch>")
       throw new Fail("link", `Run ${target.run} 의 코디네이터가 바뀌어 연결을 거절했다. 새 터미널 ${terminal} 을 닫았다`, `${again} --run ${shQuote(target.run)} --repo ${shQuote(repo)}`, 1)
     }
     admission.lease?.retainTerminal(terminal)
@@ -523,7 +525,7 @@ async function resume(dispatchId: string, runFlag: string | undefined, repo: str
   if (linked.code !== 0 || receipt.ok !== true || !newDispatch) {
     // receipt 의 잔여 자원과 request id 를 자르지 않는다(adopt-sessions, launch-worker 와 같다)
     const detail = `${linked.stdout} ${linked.stderr}`.trim().replace(/\s+/g, " ")
-    warnUnsent("Task 연결 실패", "<연결한 뒤의 새 dispatch>")
+    warnUnsent({ why: "Task 연결 실패", unsure: false }, "<연결한 뒤의 새 dispatch>")
     throw new Fail("link", `worker-start --terminal ${terminal} 가 실패했다(터미널은 남긴다): ${detail || `종료 코드 ${linked.code}`}`, linkNext, 1)
   }
   // 9. 기록

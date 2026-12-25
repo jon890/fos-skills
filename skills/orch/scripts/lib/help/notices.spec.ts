@@ -112,10 +112,16 @@ test("앞 사건만 근거인 [auto] 기능 단계는 auto-check 없이 바로 �
     assert.match(noticeNext("STEP-READY", `item-a auto ${step}`) ?? "", /orch board auto-check item-a/, step)
 })
 
+test("같은 세션을 끝낸 쪽의 지시가 갔는지 모르면 화면을 확인한 뒤에만 전하라고 하고, 전하지 못했으면 바로 전하라고 한다", () => {
+  assert.match(noticeNext("RESUME-TWIN", "d1 그쪽이 받은 지시가 worker 에게 갔는지 모른다(종료 코드 4). 지시서: /s.md") ?? "", /화면을 확인하고 받지 않았을 때만.*orch worker send/)
+  assert.match(noticeNext("RESUME-TWIN", "d1 그쪽이 받은 지시를 전하지 못했다(종료 코드 5). 지시서: /s.md") ?? "", /^남은 worker 에게 `orch worker send/)
+})
+
 test("넘겨받은 기능, 원격에서 온 답, 되돌림 실패는 이유마다 할 일을 준다", () => {
   assert.match(noticeNext("HANDOFF-RECEIVED", "item-a h1") ?? "", /spec-handoff-h1\.md 로 worker 를 띄운다.*spec-handoff-h1-1\.md 부터/)
   assert.match(noticeNext("RELAY-ANSWER", "h1-q1 item-a") ?? "", /orch relay show h1-q1 --delivered/)
   assert.equal(noticeNext("RELAY-ANSWER", "h1-q1 item-a worker 에게 전하지 못했다(종료 3). 코디네이터가 전한다") ?? "", "")
+  assert.equal(noticeNext("RELAY-ANSWER", "h1-q1 item-a worker 에게 갔는지 모른다(종료 코드 4). 화면을 확인한다") ?? "", "")
   const failed = (text: string) => noticeNext("HANDOFF-RETURN-FAILED", text) ?? ""
   assert.match(failed(`item-a h1 ${RETURN_REASONS["no-word-list"]}`), /사람이 둔다/)
   assert.match(failed(`item-a h1 ${RETURN_REASONS["private-words"]}: a.md`), /orch board handoff item-a --return/)
