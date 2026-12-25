@@ -226,7 +226,7 @@ test("충돌 알림을 보내지 못해도 경고만 내고 큐를 이어 간다
 })
 
 // 보류 이유를 worker 에게 보낸 뒤 코디네이터가 받을 이유에 붙는 글. outcome 은 Orca 의 보내기 결과다
-async function heldNote(t: { after(fn: () => void): void }, outcome: "sent" | "refused" | "stalled"): Promise<{ note: string; stdout: string }> {
+async function heldNote(t: { after(fn: () => void): void }, outcome: "sent" | "refused" | "stalled" | "absent"): Promise<{ note: string; stdout: string }> {
   const tmp = realpathSync(mkdtempSync(join(tmpdir(), "finish-held-")))
   t.after(() => rmSync(tmp, { recursive: true, force: true }))
   const repo = join(tmp, "repo")
@@ -242,7 +242,7 @@ async function heldNote(t: { after(fn: () => void): void }, outcome: "sent" | "r
     assert.equal(done.code, 0, done.stderr)
   }
   const fake = sendOrca(tmp, null, { dispatches: { ctx_w: { status: "running", run: "run_x", worktree: path, sendFail: outcome === "refused" } } })
-  const workers = [{ dispatchId: "ctx_w", dispatchStatus: "running", resource: { worktreeId: `repo::${path}` } }]
+  const workers = outcome === "absent" ? [] : [{ dispatchId: "ctx_w", dispatchStatus: "running", resource: { worktreeId: `repo::${path}` } }]
   const state = { o: { sweepArgs: ["--run", "run_x"] }, pr: { branch: "feat" }, repoDir: repo } as unknown as StepState
   let note = ""
   const done = await inProcess(
@@ -271,4 +271,10 @@ test("보류 이유가 worker 에게 갔는지 모르면 화면을 확인한 뒤
   assert.match(unknown.stdout, /7 보류 이유가 ctx_w 에 갔는지 모른다/)
   assert.equal((await heldNote(t, "sent")).note, "")
   assert.match((await heldNote(t, "refused")).note, /보내지 못했다\(.*이 이유를 worker 에게 대신 전한다$/)
+})
+
+test("보류한 PR 에 살아 있는 worker 가 없으면 없는 worker 에게 이유를 대신 전하라고 붙이지 않는다", async (t) => {
+  const absent = await heldNote(t, "absent")
+  assert.equal(absent.note, "")
+  assert.match(absent.stdout, /7 worker 에게 알리지 않았다/)
 })

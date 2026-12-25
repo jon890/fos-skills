@@ -62,6 +62,14 @@ test("기다리던 체크를 읽지 못하면 그 뒤 다시 읽히더라도 새
   assert.deepEqual(w.merged(), [])
 })
 
+test("--missing-timeout 0 이면 before-merge 의 요청으로 합친 HEAD 에 첫 체크가 늦게 붙어도 멈추지 않고 기다린다", async (t) => {
+  const w = stepsWorld(t)
+  let asked = 0
+  w.hook("before-merge", () => ({ code: ++asked === 1 ? 11 : 0 }))
+  const r = await w.run({ 1: pr(1, { after_update_left: 5 }), _behind: 1 }, "--missing-timeout", "0", "1")
+  assert.deepEqual(w.merged(), ["1 new"], both(r))
+})
+
 test("앞질러 볼 뒤 PR 의 목록을 읽지 못하면 앞지르지 않고 차례 PR 의 체크를 기다려 머지한다", async (t) => {
   const w = stepsWorld(t)
   w.fails = (method) => method === "pulls.list"
