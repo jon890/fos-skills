@@ -62,6 +62,7 @@ describe("block-cross-mac 훅", () => {
     ]
     try {
       assert.equal(decide("orca orchestration reply --id msg_local --body 그렇게 한다").decision, "pass")
+      assert.equal(decide("orca orchestration reply --help").decision, "pass")
       const blocked = decide("orca orchestration reply --id msg_remote --body 회사자료")
       assert.equal(blocked.decision, "deny")
       assert.match(blocked.reason, /orca orchestration send --on peer-mac --to term_peer/)

@@ -307,6 +307,70 @@ describe("bash-gate 의 사전 확인", () => {
   })
 })
 
+// 되풀이하면 규칙이 끝나지 않거나 던지던 글. 시간이 길이의 제곱으로 늘거나 겹마다 두 배가 됐다.
+// unit 이 두 칸이면 앞뒤로 겹친다. count 가 없으면 19만 자가 될 때까지 되풀이한다. 20만 자를 넘으면 사전 확인이 읽지 않고 모든 규칙에 넘긴다
+type Long = { unit: string | [string, string]; count?: number } | { each: (i: number) => string; count: number }
+const of = (...units: (string | [string, string])[]): Long[] => units.map((unit) => ({ unit }))
+const NESTED: Long[] = [...of(["$(", ")"], ["( ", " )"]), { unit: ['sh -c "$(', ')"'], count: 40 }]
+const LONG: Record<string, Long[]> = {
+  "block-cross-mac.ts": of("1", "(", "{", "((", ["} ", " "], "$(cat <<A\n"),
+  "block-shared-pr-body.ts": [...of("1"), { each: (i) => (i === 0 ? "gh " : "-R=a "), count: 40 }],
+  "block-background-wait.ts": [...of("1", '\\"'), { unit: "orchestration check ", count: 30_000 }],
+  "block-git-after-cd.ts": [...of("1", "`", "{ ", "if ", "git -c ", "(a);", ["(a ", ")"]), { unit: "case a in ", count: 60_000 }],
+  "block-broken-commit-subject.ts": of("1", "cd a;", "cd a && "),
+  "block-worker-terminal-send.ts": of("1"),
+  "block-worker-done.ts": of("1"),
+  "block-approval-press.ts": [...of("1"), { unit: "node ", count: 160_000 }],
+  "require-spec-line.ts": of("1", ")", "(("),
+  "block-review-cap-comment.ts": of("1", ";", "a;", "cd a;"),
+  "block-worktree-path.ts": of("x=$x$x;", "for i in 1; do ", "cd a;", "cd $x;", "cd -;"),
+  "block-direct-merge.ts": [...of("1", ")", "((", "( ", "cd a;"), { each: (i) => `cd d${i};`, count: 40 }],
+  "block-unqueued-heavy.ts": [...NESTED, ...of("{ ", ["${x:-", "}"], "env --watch ")],
+  // 백틱이 섞이면 바깥에서 읽은 명령 치환을 `sh -c` 의 글에서 다시 읽는다. 답을 기억하지 않으면 겹마다 두 배가 된다
+  "block-kill-by-name.ts": [...NESTED, { unit: ['sh -c "$(echo `ls`; ', ')"'], count: 24 }, ...of("| a", "! ", "env ", "nohup ", "function f { ")],
+  "block-tool-results.ts": [...NESTED, ...of("x=$x$x;", "{ "), { unit: ['x="$(sh -c "$(', ')")"'], count: 40 }],
+  "block-gh-poll.ts": [...NESTED, ...of("if ", "fi ", "{ ")],
+}
+
+describe("긴 명령에서 규칙이 끝나는 시간", () => {
+  const LENGTH = 190_000
+  // 고친 뒤에는 거의 모두 1초 안에 끝난다. 느린 CI 에서도 흔들리지 않게 규칙의 제한 시간(RULE_LIMIT_MS)의 절반으로 둔다
+  const LIMIT_MS = RULE_LIMIT_MS / 2
+
+  const repeated = (long: Long, count = long.count): string => {
+    if ("each" in long) return Array.from({ length: count ?? 0 }, (_, i) => long.each(i)).join("")
+    const [head, tail] = typeof long.unit === "string" ? [long.unit, ""] : long.unit
+    const times = count ?? Math.floor(LENGTH / (head.length + tail.length))
+    return `${head.repeat(times)}${tail === "" ? "" : "x"}${tail.repeat(times)}`
+  }
+
+  for (const [file, longs] of Object.entries(LONG))
+    for (const long of longs)
+      test(`${file}: ${JSON.stringify("each" in long ? long.each(1) : long.unit)} 을 되풀이해도 제한 시간 안에 짧을 때와 같은 판정을 낸다`, async () => {
+        const { deny, pass } = CASES[file]
+        let took = 0
+        for (const place of [(text: string) => `${pass[0]}; ${text}`, (text: string) => `${text}\n${deny[0]}`]) {
+          const ask = async (count?: number) => (await callRule(file, inputOf(place(repeated(long, count))), new AbortController().signal)).stdout !== ""
+          const short = await ask(10)
+          const started = performance.now()
+          assert.equal(await ask(), short)
+          took += performance.now() - started
+        }
+        assert.ok(took < LIMIT_MS, `${Math.round(took)}ms`)
+      })
+
+  // 진입점은 이 확인을 제 프로세스에서 한다. 여기서 멈추면 모든 규칙의 거절이 사라진다
+  test("사전 확인이 되풀이한 글에서도 제한 시간 안에 끝난다", () => {
+    for (const long of [...of("{ ", "if ", "! ", "env ", "env --watch ", ["$(", ")"]), { unit: ['x="$(sh -c "$(', ')")"'] as [string, string], count: 40 }]) {
+      const command = `gh pr merge 12 --merge; ${repeated(long)}`
+      const started = performance.now()
+      assert.ok(matchingRules(inputOf(command)).some(({ file }) => file === "block-direct-merge.ts"))
+      const took = performance.now() - started
+      assert.ok(took < LIMIT_MS, `${JSON.stringify(long.unit)} ${Math.round(took)}ms`)
+    }
+  })
+})
+
 describe("bash-gate 의 실패 처리", () => {
   const rules: BashRule[] = ["bad.ts", "deny.ts"].map((file) => ({ file, needs: () => true }))
   const denial = denyText("막는다")
@@ -326,9 +390,9 @@ describe("bash-gate 의 실패 처리", () => {
     }
   })
 
-  test("사전 확인이 읽다 실패할 만큼 겹친 명령에서도 다른 규칙의 거절을 낸다", async () => {
+  test("호출 스택보다 깊이 겹친 명령에서도 사전 확인이 끝나고 다른 규칙의 거절을 낸다", async () => {
     const command = `gh pr merge 12 --merge; echo ${"$(".repeat(20_000)}x${")".repeat(20_000)}`
-    assert.ok(matchingRules(inputOf(command)).some(({ file }) => file === "block-unqueued-heavy.ts"))
+    assert.ok(matchingRules(inputOf(command)).some(({ file }) => file === "block-direct-merge.ts"))
     const got = await gate(inputOf(command), { run: (file) => Promise.resolve(file === "block-direct-merge.ts" ? denies : { code: 1, stdout: "", stderr: "" }) })
     assert.deepEqual({ code: got.code, stdout: got.stdout }, { code: 0, stdout: denial })
   })

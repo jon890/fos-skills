@@ -17,12 +17,12 @@
 // `for 이름 in 낱말...` 의 낱말을 글자 그대로 알면 값마다 판정하고, 모르면 그 이름은 값을 알 수 없는 변수다. `{1..3}` 은 셸처럼 펼친다. `read` 가 넣는 이름과, 그런 변수를 옮긴 변수도 같다.
 // 값을 알 수 없는 `$변수` 가 대상에 남으면, 그 세그먼트의 저장소가 orch 일 때만 거부하고 뒤 세그먼트는 보지 않는다.
 
-import { realpathSync, statSync } from "node:fs"
+import { accessSync, constants, lstatSync, realpathSync, statSync } from "node:fs"
 import { homedir } from "node:os"
 import { basename, dirname, isAbsolute, join, normalize, relative, resolve, sep } from "node:path"
 import { git } from "../../scripts/lib/git.ts"
 import { shSplit } from "../../scripts/lib/py.ts"
-import { stripHeredocs } from "../shell-text.ts"
+import { folderMover, MAX_PATH, outward, stripHeredocs } from "../shell-text.ts"
 
 const SEPARATORS = [";;", ";", "\n", "&&", "||", "|"]
 const OPTIONS_WITH_VALUE = new Set(["-b", "-B", "--reason"])
@@ -83,16 +83,119 @@ export function resolvePath(base: string, extra: string): string {
   return normalize(pyJoin(base, expandUser(extra)))
 }
 
-// 같은 명령에서 정한 변수. null 은 정했지만 값을 모르는 것이라 환경 변수로 풀지 않는다
-type Vars = Map<string, string | null>
+export const enterFolder = folderMover(resolvePath)
 
-function expand(text: string, assigned: Vars): { text: string; missing: string[] } {
+// git 이 저장소를 찾을 때 보는 환경 변수. 값이 있으면 같은 저장소 안에서도 폴더마다 답이 다를 수 있다
+const DISCOVERY_ENV = ["GIT_DIR", "GIT_COMMON_DIR", "GIT_WORK_TREE", "GIT_CEILING_DIRECTORIES"]
+
+// git 이 들어갈 수 있는 폴더면 심볼릭 링크를 푼 자리. 없거나, 폴더가 아니거나, 권한이 없으면 null 이다
+function enterable(directory: string): string | null {
+  try {
+    const folder = realpathSync(directory || ".")
+    accessSync(folder, constants.X_OK)
+    return isDirectory(folder) ? folder : null
+  } catch {
+    return null
+  }
+}
+
+// 가리키는 곳이 없는 링크도 있는 것으로 본다. git 은 그런 HEAD 도 저장소의 것으로 읽는다
+function isThere(path: string): boolean {
+  try {
+    lstatSync(path)
+    return true
+  } catch {
+    return false
+  }
+}
+
+function sameDevice(one: string, other: string): boolean {
+  try {
+    return statSync(one).dev === statSync(other).dev
+  } catch {
+    return false
+  }
+}
+
+// 폴더마다 ask 로 저장소를 묻되, git 이 같은 저장소를 찾는 폴더면 앞의 답을 쓴다. ask 는 git 을 띄우므로 cd 가 많은 명령에서 부를 때마다 묻지 않는다.
+// 답이 다를 수 있는 폴더끼리 답을 나눠 쓰면 막을 명령이 통과한다. 그래서 git 처럼 링크를 푼 자리에서 위로 찾고, 파일시스템이 바뀌면 멈춘다.
+// git 이 들어갈 수 없는 폴더는 저장소가 아니다
+export function rootFinder(ask: (directory: string) => string | null): (directory: string) => string | null {
+  const answers = new Map<string, string | null>()
+  const holders = new Map<string, string | null>()
+  const known = new Map<string, string | null>()
+  const alone = DISCOVERY_ENV.some((name) => process.env[name])
+  // `.git` 이나 HEAD 를 가진 가장 가까운 폴더. 없으면 null 이다
+  const holderOf = (folder: string): string | null => {
+    const passed: string[] = []
+    let at = folder
+    let holder: string | null | undefined
+    while (holder === undefined) {
+      passed.push(at)
+      const up = dirname(at)
+      if (holders.has(at)) holder = holders.get(at) ?? null
+      else if (isThere(join(at, ".git")) || isThere(join(at, "HEAD"))) holder = at
+      else if (up === at || !sameDevice(at, up)) holder = null
+      at = up
+    }
+    for (const one of passed) holders.set(one, holder)
+    return holder
+  }
+  const find = (directory: string): string | null => {
+    const folder = enterable(directory)
+    if (folder === null) return null
+    const key = (alone ? null : holderOf(folder)) ?? folder
+    if (!known.has(key)) known.set(key, ask(directory))
+    return known.get(key) ?? null
+  }
+  return (directory) => {
+    let answer = answers.get(directory)
+    if (answer === undefined) {
+      answer = find(directory)
+      answers.set(directory, answer)
+    }
+    return answer
+  }
+}
+
+// 같은 명령에서 정한 변수. null 은 정했지만 값을 모르는 것이라 환경 변수로 풀지 않는다
+type Value = string | null
+
+// 여러 상태에서 값이 같은 변수. 명령 치환 안에서는 바깥의 것을 보되 바꾸지 않는다
+class Shared {
+  private readonly own = new Map<string, Value>()
+  readonly outer: Shared | null
+
+  constructor(outer: Shared | null = null) {
+    this.outer = outer
+  }
+
+  get(name: string): Value | undefined {
+    for (const at of outward<Shared>(this)) {
+      const value = at.own.get(name)
+      if (value !== undefined) return value
+    }
+    return undefined
+  }
+
+  set(name: string, value: Value): void {
+    this.own.set(name, value)
+  }
+}
+
+// 변수를 푼 글. 경로보다 길어지는 값은 모르는 값으로 둔다. `x=$x$x` 를 되풀이하면 값의 길이가 매번 두 배가 된다
+function expand(text: string, valueOf: (name: string) => Value | undefined): { text: string; missing: string[] } {
+  if (!text.includes("$")) return { text, missing: [] }
   const missing: string[] = []
+  let length = 0
   const expanded = text.replace(VARIABLE, (full, braced: string | undefined, plain: string | undefined) => {
     const name = braced || plain || ""
-    const value = assigned.get(name)
-    if (value !== undefined && value !== null) return value
-    if (value === undefined && Object.hasOwn(process.env, name)) return process.env[name] ?? ""
+    const assigned = valueOf(name)
+    const value = assigned === undefined && Object.hasOwn(process.env, name) ? (process.env[name] ?? "") : assigned
+    if (value !== undefined && value !== null && length + value.length <= MAX_PATH) {
+      length += value.length
+      return value
+    }
     missing.push(name)
     return full
   })
@@ -117,11 +220,11 @@ function rangeValues(word: string): string[] | null {
 }
 
 // for 가 변수에 넣는 값들. 셸이 펼치거나 나눌 낱말이 있으면 null 이다
-function loopValues(words: string[], vars: Vars): string[] | null {
+function loopValues(words: string[], valueOf: (name: string) => Value | undefined): string[] | null {
   if (words[2] !== "in" || words.length < 4) return null
   const values: string[] = []
   for (const word of words.slice(3)) {
-    const { text, missing } = expand(word, vars)
+    const { text, missing } = expand(word, valueOf)
     // 변수에서 온 중괄호는 셸이 펼치지 않는다
     const range = text === word ? rangeValues(word) : null
     if (range && !/[$`*?[]/.test(word)) {
@@ -131,11 +234,32 @@ function loopValues(words: string[], vars: Vars): string[] | null {
     if (missing.length > 0 || /[$`*?[{]/.test(text) || (text !== word && /\s/.test(text))) return null
     values.push(text)
   }
-  return values
+  return [...new Set(values)]
 }
 
 // 남은 조각의 맨 앞이 `|` 로 이어지는가
 const endsPiped = (rest: (Segment | null)[]) => rest.at(-1)?.join === "|"
+
+// 쌓은 것. 상태를 복사할 때마다 통째로 옮겨 적지 않게 바꾸지 않고 새로 얹는다. id 는 내용이 같으면 같은 번호다
+type Stack<T> = { value: T; under: Stack<T> | null; size: number; id: number }
+
+const push = <T>(under: Stack<T> | null, value: T): Stack<T> => ({ value, under, size: (under?.size ?? 0) + 1, id: 0 })
+const sizeOf = (stack: Stack<unknown> | null) => stack?.size ?? 0
+
+// 쌓은 것의 내용마다 번호를 준다. 내용을 통째로 견주지 않으려는 것이다
+function idOf(stack: Stack<unknown> | null, ids: Map<string, number>): number {
+  const fresh: Stack<unknown>[] = []
+  let at = stack
+  for (; at && at.id === 0; at = at.under) fresh.push(at)
+  let id = at?.id ?? 0
+  for (const one of fresh.reverse()) {
+    const key = JSON.stringify([id, one.value])
+    id = ids.get(key) ?? ids.size + 1
+    ids.set(key, id)
+    one.id = id
+  }
+  return id
+}
 
 type Block = {
   // 묶음 앞의 폴더. 안의 cd 는 돌지 않았을 수 있어 닫을 때 다시 후보로 넣는다
@@ -154,57 +278,89 @@ type Block = {
 
 // for 의 값 하나를 따라가는 상태. 폴더와 변수 값이 짝지어 있어야 `cd $r` 뒤의 `$r` 을 다른 폴더와 섞지 않는다
 type State = {
-  vars: Vars
+  // 상태마다 값이 다른 변수. 모두 같은 것은 Shared 에 있다
+  vars: Map<string, Value>
   // 앞선 cd 를 따라간 폴더. 파이프 안의 cd 처럼 바깥을 바꾸지 않을 수 있으면 옮기기 전 폴더도 함께 둔다
   bases: string[]
   // 열린 괄호마다 닫힌 뒤에 돌아갈 폴더. `cd X $(...)` 의 괄호는 X 로 옮긴 폴더다
-  scopes: string[][]
+  scopes: Stack<string[]> | null
   // 열린 if, while, for, case, `{`
-  blocks: Block[]
+  blocks: Stack<Block> | null
 }
 
 // 갈래가 exit 로 끝나면 그 뒤로 이어지는 폴더가 없어 bases 가 빈다
 const merge = (...lists: string[][]) => [...new Set(lists.flat())].slice(0, MAX_BASES)
 
-function openBlock({ bases, blocks, scopes }: State, kind: "{" | "case" | "", maybe: boolean): void {
-  blocks.push({ before: bases, tested: [], ends: kind === "case" ? null : [], always: kind === "{", maybe, depth: kind === "case" ? scopes.length : null })
+function openBlock(state: State, kind: "{" | "case" | "", maybe: boolean): void {
+  const { bases, blocks, scopes } = state
+  state.blocks = push(blocks, { before: bases, tested: [], ends: kind === "case" ? null : [], always: kind === "{", maybe, depth: kind === "case" ? sizeOf(scopes) : null })
 }
 
 // 다음 갈래로 간다. 앞 갈래에서 옮긴 폴더는 묶음을 닫을 때 쓴다
 function nextBranch(state: State, last: boolean): void {
-  const block = state.blocks.at(-1)
-  if (!block) return
-  block.ends = block.ends === null ? [] : merge(block.ends, state.bases)
-  block.always ||= last
+  if (!state.blocks) return
+  const { value: block, under } = state.blocks
+  state.blocks = push(under, { ...block, ends: block.ends === null ? [] : merge(block.ends, state.bases), always: block.always || last })
   state.bases = merge(block.before, block.tested)
 }
 
 function closeBlock(state: State, piped: boolean): void {
-  const block = state.blocks.pop()
-  if (!block) return
+  if (!state.blocks) return
+  const { value: block, under } = state.blocks
+  state.blocks = under
   const skipped = block.always && !block.maybe && !piped ? [] : merge(block.before, block.tested)
   state.bases = merge(skipped, block.ends ?? [], state.bases)
 }
 
-// for 의 값마다 상태를 하나씩 둔다
-function loopStates(words: string[], states: State[]): State[] {
-  const name = words[1]
-  if (!/^[A-Za-z_]\w*$/.test(name ?? "")) return states
-  const withValue = (state: State, value: string | null): State => ({
-    vars: new Map(state.vars).set(name, value),
-    bases: state.bases,
-    scopes: [...state.scopes],
-    blocks: state.blocks.map((block) => ({ ...block })),
-  })
-  const out = new Map<string, State>()
-  for (const state of states) {
-    for (const value of loopValues(words, state.vars) ?? [null]) {
-      const next = withValue(state, value)
-      out.set(JSON.stringify([[...next.vars], next.bases, next.scopes, next.blocks]), next)
-      if (out.size > MAX_STATES) return states.map((each) => withValue(each, null))
+// 명령 하나를 읽는 동안의 상태들과 변수
+class Walk {
+  states: State[]
+  readonly shared: Shared
+  private readonly ids = new Map<string, number>()
+
+  constructor(states: State[], shared: Shared) {
+    this.states = states
+    this.shared = shared
+  }
+
+  lookup({ vars }: State): (name: string) => Value | undefined {
+    return (name) => (vars.has(name) ? vars.get(name) : this.shared.get(name))
+  }
+
+  // 상태마다 정한 값을 넣는다. 모두 같으면 한 번만 적는다
+  assign(name: string, values: Value[]): void {
+    const same = values.every((value) => value === values[0])
+    if (same && values.length > 0) this.shared.set(name, values[0])
+    for (const [i, { vars }] of this.states.entries()) {
+      if (same) vars.delete(name)
+      else vars.set(name, values[i])
     }
   }
-  return [...out.values()]
+
+  // for 의 값마다 상태를 하나씩 둔다
+  loop(words: string[]): void {
+    const name = words[1]
+    if (!/^[A-Za-z_]\w*$/.test(name ?? "")) return
+    const fixed = words.some((word) => word.includes("$")) ? undefined : loopValues(words, () => undefined)
+    const out = new Map<string, { state: State; value: Value }>()
+    for (const state of this.states) {
+      const values: Value[] = (fixed === undefined ? loopValues(words, this.lookup(state)) : fixed) ?? [null]
+      // 상태 하나에 값 하나면 견줄 것이 없다
+      const alone = this.states.length === 1 && values.length === 1
+      for (const value of values) {
+        const others = alone ? [] : [...state.vars].filter(([other]) => other !== name).sort(([a], [b]) => (a < b ? -1 : 1))
+        const key = alone ? "" : JSON.stringify([value, others, state.bases, idOf(state.scopes, this.ids), idOf(state.blocks, this.ids)])
+        if (!out.has(key)) out.set(key, { state: { ...state, vars: new Map(others) }, value })
+        if (out.size > MAX_STATES) return this.assign(name, [null])
+      }
+    }
+    const next = [...out.values()]
+    this.states = next.map(({ state }) => state)
+    this.assign(
+      name,
+      next.map(({ value }) => value),
+    )
+  }
 }
 
 // 따옴표 밖에서 낱말 처음의 # 만 주석이다. foo#bar 의 # 는 그 낱말에 남는다.
@@ -328,46 +484,36 @@ function optionTakesValue(wrapper: string, name: string): boolean {
 
 // sudo, env, command 만 벗긴다. echo 의 인자로 적힌 git 은 실행 명령이 아니다.
 // command 의 -v 와 -V 는 명령을 실행하지 않으므로 그 세그먼트는 보지 않는다.
-function skipWrapperArgs(wrapper: string, tokens: string[]): string[] {
-  let index = 0
+function skipWrapperArgs(wrapper: string, tokens: string[], from: number): number {
+  let index = from
   while (index < tokens.length) {
     const token = tokens[index]
-    if (token === "--") return tokens.slice(index + 1)
+    if (token === "--") return index + 1
     if ((wrapper === "sudo" || wrapper === "env") && ASSIGNMENT.test(token)) {
       index += 1
       continue
     }
-    if (!token.startsWith("-")) return tokens.slice(index)
-    if (wrapper === "command" && /[vV]/.test(token)) return []
+    if (!token.startsWith("-")) return index
+    if (wrapper === "command" && /[vV]/.test(token)) return tokens.length
     const name = token.includes("=") ? token.slice(0, token.indexOf("=")) : token
     index += optionTakesValue(wrapper, name) && !token.includes("=") ? 2 : 1
   }
-  return tokens.slice(index)
-}
-
-function executedCommand(tokens: string[]): string[] {
-  let rest = tokens
-  while (rest.length > 0 && WRAPPERS.has(rest[0])) {
-    rest = skipWrapperArgs(rest[0], rest.slice(1))
-  }
-  return rest
+  return index
 }
 
 function worktreeTarget(tokens: string[]): { sub: string; gitDir: string | null; target: string } | null {
-  const command = executedCommand(tokens)
-  if (basename(command[0] ?? "") !== "git") return null
-  let rest = command.slice(1)
+  let at = 0
+  while (at < tokens.length && WRAPPERS.has(tokens[at])) at = skipWrapperArgs(tokens[at], tokens, at + 1)
+  const program = tokens[at] ?? ""
+  if (program.length > MAX_PATH || basename(program) !== "git") return null
+  at += 1
   let gitDir: string | null = null
-  while (rest.length > 0 && rest[0].startsWith("-")) {
-    if (rest[0] === "-C" && rest.length > 1) {
-      gitDir = rest[1]
-      rest = rest.slice(2)
-    } else if (rest[0] === "-c" && rest.length > 1) {
-      rest = rest.slice(2)
-    } else {
-      rest = rest.slice(1)
-    }
+  while (at < tokens.length && tokens[at].startsWith("-")) {
+    const valued = (tokens[at] === "-C" || tokens[at] === "-c") && at + 1 < tokens.length
+    if (valued && tokens[at] === "-C") gitDir = tokens[at + 1]
+    at += valued ? 2 : 1
   }
+  const rest = tokens.slice(at)
   if (rest.length < 2 || rest[0] !== "worktree" || (rest[1] !== "add" && rest[1] !== "move")) return null
   const sub = rest[1]
   const positional: string[] = []
@@ -437,11 +583,15 @@ function substitutions(segment: string): string[] {
 
 // 심볼릭 링크를 푼 경로. 아직 없는 폴더는 있는 조상까지만 푼다
 function realPath(path: string): string {
-  try {
-    return realpathSync(path)
-  } catch {
-    const parent = dirname(path)
-    return parent === path ? path : join(realPath(parent), basename(path))
+  // 경로가 될 수 없을 만큼 긴 곳은 없는 폴더다. 거기까지는 묻지 않고 올라간다
+  let at = path.length > MAX_PATH ? path.slice(0, Math.max(1, path.lastIndexOf("/", MAX_PATH))) : path
+  for (;;) {
+    try {
+      return join(realpathSync(at), path.slice(at.length))
+    } catch {
+      if (dirname(at) === at) return path
+      at = dirname(at)
+    }
   }
 }
 
@@ -457,7 +607,7 @@ function outsideReason(root: string, sub: string, targetAbs: string): string {
 }
 
 // 변수를 푼 명령 하나를 후보 폴더마다 본다. unresolved 는 값을 모르는 변수의 이름이다
-function targetReason(tokens: string[], unresolved: Set<string>, bases: string[], rootOf: (directory: string) => string | null, env: NodeJS.ProcessEnv): string | null {
+function targetReason(tokens: string[], unresolved: Set<string>, bases: string[], { rootOf, env }: Place): string | null {
   const found = worktreeTarget(tokens)
   if (!found) return null
   for (const base of bases) {
@@ -485,19 +635,27 @@ function targetReason(tokens: string[], unresolved: Set<string>, bases: string[]
 
 // 자리 밖이거나 풀 수 없는 변수가 있으면 거절 사유를 낸다. 통과면 null.
 export function judge(command: string, cwd: string, env: NodeJS.ProcessEnv = process.env): string | null {
-  // 상태와 폴더마다 git 을 다시 부르지 않는다
-  const roots = new Map<string, string | null>()
-  const rootOf = (directory: string) => {
-    const root = roots.has(directory) ? (roots.get(directory) ?? null) : mainRepoRoot(directory)
-    roots.set(directory, root)
-    return root
+  // 상태와 폴더마다 git 이나 파일을 다시 보지 않는다
+  const folders = new Map<string, boolean>()
+  const place: Place = {
+    rootOf: rootFinder(mainRepoRoot),
+    isFolder: (path) => {
+      const known = folders.get(path) ?? isDirectory(path)
+      folders.set(path, known)
+      return known
+    },
+    env,
   }
-  return walk(stripHeredocs(command, ""), [{ vars: new Map(), bases: [cwd], scopes: [], blocks: [] }], rootOf, env, 0)
+  return walk(stripHeredocs(command, ""), new Walk([{ vars: new Map(), bases: [cwd], scopes: null, blocks: null }], new Shared()), place, 0)
 }
 
+type Place = { rootOf: (directory: string) => string | null; isFolder: (path: string) => boolean; env: NodeJS.ProcessEnv }
+
+// 상태의 변수에 따라 cd 나 `git worktree` 가 될 수 있는 명령인가. 아니면 상태마다 보지 않는다
+const followed = (tokens: string[]) => tokens[0] === "cd" || tokens.includes("worktree") || tokens.some((token) => token.includes("$"))
+
 // command 는 heredoc 본문을 지운 글이고, nested 는 명령 치환을 몇 겹 들어왔는가다
-function walk(command: string, start: State[], rootOf: (directory: string) => string | null, env: NodeJS.ProcessEnv, nested: number): string | null {
-  let states = start
+function walk(command: string, at: Walk, place: Place, nested: number): string | null {
   let carried = ""
   // case 의 갈래 무늬가 올 자리인가
   let branching = false
@@ -508,9 +666,10 @@ function walk(command: string, start: State[], rootOf: (directory: string) => st
   while (rest.length > 0) {
     const next = rest.pop() ?? null
     if (next === null) {
-      for (const state of states) {
+      for (const state of at.states) {
         // 괄호 안의 cd 와 exit 는 하위 셸의 것이다. 바깥 셸은 원래 폴더에서 이어진다
-        state.bases = state.scopes.pop() ?? state.bases
+        state.bases = state.scopes?.value ?? state.bases
+        state.scopes = state.scopes?.under ?? null
       }
       continue
     }
@@ -523,21 +682,25 @@ function walk(command: string, start: State[], rootOf: (directory: string) => st
     let certain = !piped
     let led = false
     // 괄호와 묶음의 짜임은 상태마다 같다
-    const inCase = () => states[0].blocks.at(-1)?.depth === states[0].scopes.length
+    const inCase = () => at.states[0].blocks?.value.depth === sizeOf(at.states[0].scopes)
     if (join === ";;") branching = true
     // `(a)` 로 쓴 갈래의 여는 괄호는 하위 셸이 아니다
     if (branching && inCase()) segment = segment.replace(/^\s*\(/, "")
     for (let lead = LEAD.exec(segment); lead; lead = LEAD.exec(segment)) {
       const word = lead[0].trim()
-      for (const state of states) {
-        if (lead[1]) state.vars.set(lead[1], /\$\(\S*/.exec(segment)?.[0] ?? "")
-        if (word.endsWith("(")) state.scopes.push(state.bases)
+      if (lead[1])
+        at.assign(
+          lead[1],
+          at.states.map(() => /\$\(\S*/.exec(segment.slice(0, MAX_PATH))?.[0] ?? ""),
+        )
+      for (const state of at.states) {
+        if (word.endsWith("(")) state.scopes = push(state.scopes, state.bases)
         else if (word === "{") openBlock(state, "{", maybe || named)
         else if (word === "if" || word === "while" || word === "until") openBlock(state, "", maybe)
         else if (word === "else" || word === "elif") nextBranch(state, word === "else")
         else if (word === "then") {
-          const block = state.blocks.at(-1)
-          if (block) block.tested = merge(block.tested, state.bases)
+          const { value: block, under } = state.blocks ?? { value: null, under: null }
+          if (block) state.blocks = push(under, { ...block, tested: merge(block.tested, state.bases) })
         }
       }
       // 함수 이름 뒤의 묶음은 부르기 전에는 돌지 않는다. 묶음이 다음 줄에 와도 같다
@@ -549,74 +712,88 @@ function walk(command: string, start: State[], rootOf: (directory: string) => st
     }
     if (segment.trim() !== "") named = false
     if (/^\s*case\s/.test(segment)) {
-      for (const state of states) openBlock(state, "case", maybe)
+      for (const state of at.states) openBlock(state, "case", maybe)
       branching = true
       segment = segment.replace(/(\sin\s+)\(/, "$1")
     }
-    const { at, opened } = closing(segment)
-    if (at < segment.length) {
+    const { at: closed, opened } = closing(segment)
+    if (closed < segment.length) {
       // 괄호를 닫은 뒤의 글(`X=$(pwd) git ...` 의 git)은 바깥 폴더에서 도는 다음 명령이다
-      const after = { text: segment.slice(at + 1).replace(/^[^\s)]+/, ""), piped: next.piped, join: "" }
+      const after = { text: segment.slice(closed + 1).replace(/^[^\s)]+/, ""), piped: next.piped, join: "" }
       if (branching && inCase()) {
         // 갈래의 `)` 다. `|` 로 나눈 무늬는 파이프가 아니다
         branching = false
-        const last = /(?:^|[\s(])\*$/.test(segment.slice(0, at).trimEnd())
-        for (const state of states) nextBranch(state, last)
+        const last = /(?:^|[\s(])\*$/.test(segment.slice(0, closed).trimEnd())
+        for (const state of at.states) nextBranch(state, last)
         rest.push({ ...after, piped: endsPiped(rest) })
         continue
       }
       rest.push(after, null)
-      segment = segment.slice(0, at)
+      segment = segment.slice(0, closed)
     }
     if (nested < MAX_NESTED) {
       for (const inner of substitutions(segment)) {
-        const copies = states.map((state) => ({ vars: new Map(state.vars), bases: state.bases, scopes: [], blocks: [] }))
-        const reason = walk(inner, copies, rootOf, env, nested + 1)
+        const copies = at.states.map((state) => ({ vars: new Map(state.vars), bases: state.bases, scopes: null, blocks: null }))
+        const reason = walk(inner, new Walk(copies, new Shared(at.shared)), place, nested + 1)
         if (reason) return reason
       }
     }
-    for (let i = 0; i < opened; i++) for (const state of states) state.scopes.push(state.bases)
+    for (let i = 0; i < opened; i++) for (const state of at.states) state.scopes = push(state.scopes, state.bases)
     let tokens: string[]
     try {
       tokens = shSplit(segment)
     } catch {
       continue
     }
-    while (tokens.length > 0 && ASSIGNMENT.test(tokens[0])) {
-      const raw = tokens.shift() ?? ""
+    let assigned = 0
+    for (; assigned < tokens.length && ASSIGNMENT.test(tokens[assigned]); assigned++) {
+      const raw = tokens[assigned]
       const eq = raw.indexOf("=")
-      for (const { vars } of states) {
-        const { text, missing } = expand(raw.slice(eq + 1), vars)
-        vars.set(raw.slice(0, eq), missing.some((name) => vars.get(name) === null) ? null : text)
-      }
+      const right = raw.slice(eq + 1)
+      at.assign(
+        raw.slice(0, eq),
+        at.states.map((state) => {
+          const valueOf = at.lookup(state)
+          const { text, missing } = expand(right, valueOf)
+          return missing.some((name) => valueOf(name) !== undefined) ? null : text
+        }),
+      )
     }
+    tokens = tokens.slice(assigned)
     if (tokens.length === 0) continue
     if (tokens[0] === "esac") branching = false
     if (tokens[0] === "for" || tokens[0] === "select") {
-      for (const state of states) openBlock(state, "", maybe)
-      states = loopStates(tokens, states)
+      for (const state of at.states) openBlock(state, "", maybe)
+      at.loop(tokens)
     }
-    for (const state of states) {
-      const { vars } = state
-      // read 가 넣는 값은 모른다. 옵션의 값이 이름처럼 보여도 모르는 쪽으로 둔다
-      if (tokens[0] === "read") for (const name of tokens.slice(1)) vars.set(name, null)
-      if (tokens[0] === "fi" || tokens[0] === "done" || tokens[0] === "esac" || tokens[0] === "}") closeBlock(state, piped || tokens.includes("&"))
-      // 갈래 안에서 조건 없이 끝내면 그 뒤의 명령은 이 갈래에서 오지 않는다
-      if ((tokens[0] === "exit" || tokens[0] === "return") && tokens.length <= 2 && !maybe && state.blocks.length > 0) state.bases = []
+    // read 가 넣는 값은 모른다. 옵션의 값이 이름처럼 보여도 모르는 쪽으로 둔다
+    if (tokens[0] === "read") for (const name of tokens.slice(1)) at.assign(name, [null])
+    const closes = tokens[0] === "fi" || tokens[0] === "done" || tokens[0] === "esac" || tokens[0] === "}"
+    // 갈래 안에서 조건 없이 끝내면 그 뒤의 명령은 이 갈래에서 오지 않는다
+    const leaves = (tokens[0] === "exit" || tokens[0] === "return") && tokens.length <= 2 && !maybe
+    if (!closes && !leaves && !followed(tokens)) continue
+    const waits = closes && tokens.includes("&")
+    for (const state of at.states) {
+      if (closes) closeBlock(state, piped || waits)
+      if (leaves && state.blocks) state.bases = []
+      if (!followed(tokens)) continue
       const { bases } = state
-      const parts = tokens.map((token) => expand(token, vars))
+      const valueOf = at.lookup(state)
+      const parts = tokens.map((token) => expand(token, valueOf))
       const words = parts.map((part) => part.text)
       if (words[0] === "cd" && words.length > 1) {
         const target = words.slice(1).find((word) => !/^-[LPe@-]+$/.test(word)) ?? "~"
-        const moved = bases.map((base) => resolvePath(base, target))
+        const moved = bases.map((base) => enterFolder(base, target))
         // `do cd $d` 처럼 제어문에 붙은 cd 는 그 폴더가 있는지 모르면 옮기지 못한 경우도 본다
-        const after = certain && (!led || moved.every(isDirectory)) ? merge(moved) : merge(bases, moved)
-        // 인자의 `$( )` 가 이 조각에서 닫히지 않았으면 그 안은 아직 옮기기 전이다
-        if (opened > 0) state.scopes[state.scopes.length - opened] = after
-        else state.bases = after
+        const after = certain && (!led || moved.every(place.isFolder)) ? merge(moved) : merge(bases, moved)
+        // 인자의 `$( )` 가 이 조각에서 닫히지 않았으면 그 안은 아직 옮기기 전이다. 이 조각에서 연 괄호의 맨 바깥을 옮긴 폴더로 바꾼다
+        if (opened > 0) {
+          for (let i = 0; i < opened; i++) state.scopes = state.scopes?.under ?? null
+          for (let i = 0; i < opened; i++) state.scopes = push(state.scopes, i === 0 ? after : bases)
+        } else state.bases = after
         continue
       }
-      const reason = targetReason(words, new Set(parts.flatMap((part) => part.missing)), bases, rootOf, env)
+      const reason = targetReason(words, new Set(parts.flatMap((part) => part.missing)), bases, place)
       if (reason) return reason
     }
   }

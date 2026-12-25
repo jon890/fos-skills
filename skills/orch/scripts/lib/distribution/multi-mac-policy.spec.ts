@@ -594,6 +594,27 @@ describe("multi-mac-policy 원격 지정 없는 reply 판정", () => {
       assert.equal(reply(command).allow, true, command)
   })
 
+  test("도움말만 보는 reply 는 받은편지함을 조회하지 않고 통과한다", () => {
+    let asked = 0
+    const counting = (id: string) => (asked++, lookup(id))
+    assert.equal(reply("orca orchestration reply --help", { sender: counting }).allow, true)
+    assert.equal(asked, 0)
+    // 다른 것이 함께 있으면 도움말만 보는 호출로 보지 않는다
+    for (const command of [
+      "orca orchestration reply --help --body b",
+      "orca orchestration reply --help b",
+      "orca orchestration reply --help=b",
+      "orca orchestration reply --help --id msg_remote",
+      'orca orchestration reply --help "$X"',
+      "orca orchestration reply -h",
+      "orca orchestration reply",
+      "orca orchestration reply --help --on peer-mac",
+      "ORCA_ENVIRONMENT=peer-mac orca orchestration reply --help",
+      "orca orchestration reply --help; orca orchestration reply --id msg_remote --body b",
+    ])
+      assert.equal(reply(command).allow, false, command)
+  })
+
   test("다른 맥에서 온 메일에 하는 reply 는 막고 같은 내용을 send --on 으로 보내는 명령을 보인다", () => {
     const verdict = reply("orca orchestration reply --id msg_remote --body 회사자료")
     assert.equal(verdict.allow, false)

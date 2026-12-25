@@ -16,6 +16,7 @@ import type { ReviewTarget } from "../scripts/lib/review/review-bot.ts"
 import { limitStateWait } from "../scripts/lib/state-layout.ts"
 import { activeWorkers } from "../scripts/lib/worker/worker-terminal.ts"
 import { commandStart, directRun, hookInvocation, literalHeredocs, mask, pieces, stripHeredocs } from "./shell-text.ts"
+import { enterFolder } from "./lib/worktree-path.ts"
 
 const COMMENT_PATH = /(?:^|\/)repos\/([^/]+)\/([^/]+)\/(?:issues|pulls)\/(\d+)\/comments\/?$/
 const PULL_URL = /^https?:\/\/([^/]+)\/([^/]+)\/([^/]+)\/pull\/(\d+)\/?$/
@@ -80,13 +81,8 @@ type Token = { raw: string }
 function tokensOf(original: string, masked: string, start: number, end: number): Token[] {
   const out: Token[] = []
   // `(gh ...)`, `x=$(gh ...)` 의 닫는 괄호는 마지막 값의 글자가 아니다. 따옴표 안의 괄호는 가려져 있다
-  const re = /[^\s()]+/g
-  re.lastIndex = start
-  let match: RegExpExecArray | null
-  while ((match = re.exec(masked)) && match.index < end) {
-    // `a;b` 처럼 연산자가 낱말에 붙어 있어도 조각 끝에서 자른다.
-    out.push({ raw: original.slice(match.index, Math.min(match.index + match[0].length, end)) })
-  }
+  // `a;b` 처럼 연산자가 낱말에 붙어 있어도 조각 끝에서 자른다. 조각만 떼어 읽어야 조각마다 뒤의 글을 다시 읽지 않는다
+  for (const match of masked.slice(start, end).matchAll(/[^\s()]+/g)) out.push({ raw: original.slice(start + match.index, start + match.index + match[0].length) })
   return out
 }
 
@@ -253,7 +249,7 @@ function cdTarget(dir: string | null, raw: string | undefined): string | null {
   const target = raw === undefined ? null : unquoteWord(raw)
   if (!target || target === "-" || target.startsWith("~") || target.startsWith("-")) return null
   if (isAbsolute(target)) return target
-  return dir === null ? null : resolve(dir, target)
+  return dir === null ? null : enterFolder(dir, target)
 }
 
 export function reviewCommentPosts(command: string, cwd: string): ReviewCommentPost[] {

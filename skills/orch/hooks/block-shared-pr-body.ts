@@ -4,18 +4,26 @@ import { tmpdir } from "node:os"
 import { dirname, resolve } from "node:path"
 import { commandStart, directRun, hookInvocation, mask, pieces, stripHeredocs } from "./shell-text.ts"
 
-const REPO_OPTION = /(?:(?:--repo(?:=|\s+)|-R(?:=|\s+)?)\S+\s+)*/
+// `-R=a` 의 `=` 는 값의 글자로 읽는다. 따로 받으면 옵션마다 읽는 길이 둘이 되어 되풀이할 때 시간이 옵션마다 두 배가 된다
+const REPO_OPTION = /(?:(?:--repo(?:=|\s+)|-R\s*)\S+\s+)*/
 const PR_COMMAND = new RegExp(/^(?:\S*\/)?gh\s+/.source + REPO_OPTION.source + /pr\s+/.source + REPO_OPTION.source + /(?:create|new|edit)(?=\s|$)/.source)
 // gh pr create 는 값을 받지 않는 -d, -e, -f, -w 를 -F 앞에 묶을 수 있다.
 const BODY_FILE = /(?:^|\s)(?:--body-file(?:=|\s+)|-[defw]*F(?:=|\s+)?)([^\s()]+)/g
 const CD = /^\s*cd\s+(?:--\s+)?(\S+)\s*$/
 
+// 심볼릭 링크를 푼 폴더. 옵션과 cd 마다 같은 폴더를 다시 풀지 않게 훅 한 번 동안 기억한다
+let folders = new Map<string, string>()
 function canonical(directory: string): string {
-  try {
-    return realpathSync(directory)
-  } catch {
-    return resolve(directory)
+  let known = folders.get(directory)
+  if (known === undefined) {
+    try {
+      known = realpathSync(directory)
+    } catch {
+      known = resolve(directory)
+    }
+    folders.set(directory, known)
   }
+  return known
 }
 
 function literalPath(argument: string): string | null {
@@ -35,7 +43,15 @@ function inSharedRoot(argument: string, cwd: string): boolean {
   return [root, "/tmp", "/var/tmp"].some((directory) => canonical(directory) === parent)
 }
 
+let moves = new Map<string, string>()
 function changedDirectory(argument: string, cwd: string): string {
+  const key = JSON.stringify([argument, cwd])
+  const known = moves.get(key) ?? enteredDirectory(argument, cwd)
+  moves.set(key, known)
+  return known
+}
+
+function enteredDirectory(argument: string, cwd: string): string {
   const directory = literalPath(argument)
   if (!directory) return cwd
   try {
@@ -47,6 +63,8 @@ function changedDirectory(argument: string, cwd: string): string {
 }
 
 function unsafeBody(command: string, cwd: string): boolean {
+  folders = new Map()
+  moves = new Map()
   const text = stripHeredocs(command)
   const masked = mask(text)
   const segments = pieces(masked)

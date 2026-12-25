@@ -26,12 +26,21 @@ const WORKER_START = /\borchestration\s+worker-start\b/
 const SPEC_FLAG = /--spec(?:\s+|=)/g
 // sticky: 원문의 --spec 바로 뒤에서만 맞춘다
 const SPEC_VALUE = /'([^']*)'|"((?:\\[^\n]|[^"\\])*)"|([^\s'"]+)/y
-const SPEC_LINE = /^지시서 \/\S.*?\.md 를 끝까지 읽고 수행한다\..*못 읽으면 escalation 으로 알린다\.$/s
+const SPEC_READ = ".md 를 끝까지 읽고 수행한다."
+const SPEC_END = "못 읽으면 escalation 으로 알린다."
 
 const REASON =
   "orch: `worker-start --spec` 에는 `spec-line` 이 만든 한 줄만 준다. " +
   "본문을 직접 넣으면 잘리거나 `허락:` 줄이 빠진다. " +
   '`orch worker launch` 로 띄우거나, `--spec "$(orch spec line "$SPEC" --require-permission)"` 로 넘긴다.'
+
+// `지시서 /<경로>.md 를 끝까지 읽고 수행한다. ... 못 읽으면 escalation 으로 알린다.` 인가.
+// 정규식 하나로 맞추면 가운데 글이 되풀이될 때마다 끝까지 다시 읽는다
+function isSpecLine(value: string): boolean {
+  if (!/^지시서 \/\S/.test(value) || !value.endsWith(SPEC_END)) return false
+  const read = value.indexOf(SPEC_READ, "지시서 /".length + 1)
+  return read >= 0 && read + SPEC_READ.length <= value.length - SPEC_END.length
+}
 
 type SpecValue = { single?: string; double?: string; bare?: string }
 
@@ -62,9 +71,10 @@ function rawRetry(command: string): boolean {
     const words = commandWords(text.slice(start, start + shape.length))
     const executable = words[0] ?? ""
     const orca = /(?:^|\/)orca(?:-dev|-ide)?$/.test(executable) || /^\$\{?ORCA(?:_CLI_COMMAND)?\}?$/.test(executable)
-    const args = words.slice(1)
-    while (args[0]?.startsWith("-")) args.shift()
-    return orca && args[0] === "orchestration" && args[1] === "worker-start" && args.slice(2).some((word) => word === "--task" || word.startsWith("--task="))
+    if (!orca) return false
+    let at = 1
+    while (words[at]?.startsWith("-")) at++
+    return words[at] === "orchestration" && words[at + 1] === "worker-start" && words.slice(at + 2).some((word) => word === "--task" || word.startsWith("--task="))
   })
 }
 
@@ -72,7 +82,7 @@ function rawSpec(command: string): boolean {
   for (const { single, double, bare } of specValues(command)) {
     const value = single ?? double ?? bare ?? ""
     if (single === undefined && value.includes("$")) continue
-    if (!SPEC_LINE.test(value.trim())) return true
+    if (!isSpecLine(value.trim())) return true
   }
   return false
 }
