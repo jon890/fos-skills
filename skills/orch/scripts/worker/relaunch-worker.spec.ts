@@ -1394,6 +1394,8 @@ describe("사용법", () => {
       [...good, "--grade-ack", " "],
       [...good, "--watch", "1m"],
       [...good, "--", "--task", "task_2"],
+      [...good, "--", "--model", "claude-opus-5-5"],
+      [...good, "--", "--agent", "claude"],
     ]) {
       const r = await inRelaunch(() => main(args, execute))
       assert.equal(r.code, 2, `${args.join(" ")}\n${r.stderr}`)
