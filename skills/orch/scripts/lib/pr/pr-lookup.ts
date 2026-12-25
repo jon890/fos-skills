@@ -81,9 +81,14 @@ export class PrLookup {
     return view.ok && isObject(view.data) && typeof view.data.url === "string" ? apiTarget(view.data.url) : null
   }
 
+  // 이름 가운데 아직 읽지 않은 것. 빈 이름과 겹친 이름은 뺀다
+  unread(names: Iterable<string>): string[] {
+    return [...new Set(names)].filter((name) => name && !this.heads.has(name))
+  }
+
   // 아직 읽지 않은 이름을 묶어 읽는다. 읽지 못한 이름은 남겨 두고 list 가 이름마다 읽는다
   prefetch(names: Iterable<string>): void {
-    const todo = [...new Set(names)].filter((name) => name && !this.heads.has(name))
+    const todo = this.unread(names)
     if (todo.length === 0) return
     const target = this.repoTarget()
     if (!target) return
