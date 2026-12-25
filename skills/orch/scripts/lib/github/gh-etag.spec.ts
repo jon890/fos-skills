@@ -1,7 +1,7 @@
 // 조건부 요청(gh-etag.ts)을 가짜 gh 로 본다. 가짜는 If-None-Match 가 지금 본문의 ETag 와 같으면 gh 처럼 종료 코드 1 과 `gh: HTTP 304` 를 낸다
 import assert from "node:assert/strict"
 import { mkdirSync, readdirSync, readFileSync, utimesSync, writeFileSync } from "node:fs"
-import { join } from "node:path"
+import { basename, join } from "node:path"
 import { test } from "node:test"
 import { tempDir } from "../../../../../modules/testkit/temp.ts"
 import { ghRestWorld, restPull } from "../../../tests/helpers/gh-rest-world.ts"
@@ -134,14 +134,13 @@ test("PR 100개가 든 목록도 기록해 두 번째는 304 로 읽는다", (t)
 // PR 마다 PR, 체크 실행, 커밋 상태, 실행 목록을 묻는다(머지 전 검사 한 번이 묻는 주소). 상한이 200개일 때는 240개를 차례로 돌면 다시 묻기 전에 모두 지워져 304 가 한 번도 없었다
 test("열린 PR 60개의 조회를 차례로 두 번 돌면 바뀌지 않은 둘째 바퀴는 REST 한도를 쓰지 않는다", (t) => {
   const world = ghRestWorld(t)
-  const paths = Array.from({ length: 60 }, (_, i) => {
-    const sha = String(i + 1).padStart(40, "a")
-    world.rest.set(`repos/o/r/pulls/${i + 1}`, restPull(i + 1, { head: { sha } }))
+  for (let n = 1; n <= 60; n++) {
+    const sha = String(n).padStart(40, "a")
+    world.rest.set(`repos/o/r/pulls/${n}`, restPull(n, { head: { sha } }))
     world.rest.set(`repos/o/r/commits/${sha}/check-runs?per_page=100`, { total_count: 0, check_runs: [] })
     world.rest.set(`repos/o/r/commits/${sha}/status?per_page=100`, { total_count: 0, statuses: [] })
     world.rest.set(`repos/o/r/actions/runs?head_sha=${sha}&per_page=100`, { total_count: 0, workflow_runs: [] })
-  }).length
-  assert.deepEqual([paths, world.rest.size], [60, 240])
+  }
   const round = () => {
     world.calls.length = 0
     for (const path of world.rest.keys()) fresh(world, ["api", "--hostname", "github.com", path])
@@ -165,6 +164,71 @@ test("리뷰 워크플로를 기다리며 되풀이해 묻는 실행 목록은 �
   assert.deepEqual([world.count("rest"), world.count("notModified")], [1, 2])
   world.rest.set(path, { total_count: 1, workflow_runs: [{ id: 7, status: "queued" }] })
   assert.deepEqual(runs(), [7])
+})
+
+// 무엇을 바꾸는지 모르는 쓰기(gh-scope.ts 의 writeScopes 가 null). 실제로 부르는 것 가운데 하나다
+const RERUN = "repos/o/r/actions/runs/5/rerun-failed-jobs"
+const rerun = (world: ReturnType<typeof ghRestWorld>) => {
+  world.rest.set(RERUN, {})
+  const done = world.run(() => github().checks.rerunFailed({ host: "github.com", slug: "o/r" }, 5, { cwd: world.repo }))
+  assert.ok(done.ok)
+}
+
+test("무엇을 바꾸는지 모르는 쓰기 뒤의 첫 조회는 캐시로 답하지 않고 조건부로 다시 묻고, 바뀌지 않았으면 REST 한도를 쓰지 않는다", (t) => {
+  const world = ghRestWorld(t)
+  world.rest.set(PATH, restPull(7))
+  const shared = () => world.run(() => gh(args, { cwd: world.repo }))
+  const first = shared()
+  assert.deepEqual(shared(), first)
+  assert.deepEqual([world.count("rest"), world.count("notModified")], [1, 0], "쓰기 전에는 일반 캐시로 답한다")
+  rerun(world)
+  world.calls.length = 0
+  assert.deepEqual(shared(), first)
+  assert.deepEqual([world.count("rest"), world.count("notModified")], [0, 1])
+  assert.ok(world.calls[0].some((arg) => arg.startsWith("If-None-Match: ")))
+})
+
+test("무엇을 바꾸는지 모르는 쓰기가 값을 바꿨으면 기록이 남아 있어도 첫 조회부터 새 본문을 받는다", (t) => {
+  const world = ghRestWorld(t)
+  world.rest.set(PATH, restPull(7))
+  const shared = () => world.run(() => gh(args, { cwd: world.repo }))
+  shared()
+  rerun(world)
+  assert.equal(files(world).length, 1, "조건부 요청의 기록이 남는다")
+  world.rest.set(PATH, restPull(7, { title: "새 제목" }))
+  assert.equal(JSON.parse(shared().stdout).title, "새 제목")
+  assert.equal(JSON.parse(fresh(world).stdout).title, "새 제목")
+})
+
+test("무엇을 바꾸는지 모르는 쓰기는 조건부 요청의 기록만 남기고 일반 캐시, 범위 표시, 임시 파일, 깨진 파일, 보관 기간이 지난 기록을 지운다", (t) => {
+  const world = ghRestWorld(t)
+  world.rest.set(PATH, restPull(7))
+  world.run(() => gh(args, { cwd: world.repo }))
+  const [record] = files(world)
+  const dir = join(record, "..")
+  assert.equal(readdirSync(dir).length, 2, "일반 캐시와 기록이 하나씩 있다")
+  const old = Date.now() / 1000 - ETAG_KEEP_MS / 1000 - 1
+  for (const name of ["scope-pr-7", `${basename(record)}.123.tmp`, "abc.json.123.tmp", "broken.json", "etag-old.json"]) writeFileSync(join(dir, name), "{깨진 파일")
+  utimesSync(join(dir, "etag-old.json"), old, old)
+  mkdirSync(join(dir, "folder"))
+  writeFileSync(join(dir, "folder/one"), "")
+  rerun(world)
+  assert.deepEqual(readdirSync(dir), [basename(record)])
+})
+
+test("무엇을 바꾸는지 모르는 쓰기가 캐시 파일을 하나씩 지우지 못하면 기록까지 통째로 비우고, 다음 조회는 조건 없이 묻는다", (t) => {
+  const world = ghRestWorld(t)
+  world.rest.set(PATH, restPull(7))
+  world.run(() => gh(args, { cwd: world.repo }))
+  const dir = join(files(world)[0], "..")
+  // 폴더라서 기록 정리가 파일로 지우지 못한다
+  mkdirSync(join(dir, "etag-old.json"))
+  utimesSync(join(dir, "etag-old.json"), 1, 1)
+  rerun(world)
+  assert.deepEqual(readdirSync(dir), [])
+  world.calls.length = 0
+  assert.equal(fresh(world).code, 0)
+  assert.deepEqual([world.count("rest"), world.count("notModified")], [1, 0])
 })
 
 test("큰 기록이 쌓이면 모두 더한 크기의 상한까지만 남기고 오래된 것부터 지운다", (t) => {
