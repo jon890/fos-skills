@@ -4,11 +4,15 @@ import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { fileURLToPath, pathToFileURL } from "node:url"
 import { test } from "../../../tests/helpers/repo-path-test.ts"
+import type { TestContext } from "node:test"
 import { MemoryGit } from "../../../../../modules/testkit/git-memory.ts"
+import { tempDir } from "../../../../../modules/testkit/temp.ts"
 import { inProcess } from "../../../tests/helpers/in-process.ts"
 import { throughEntry } from "../../../tests/helpers/entry-start.ts"
 import { main as orch } from "../../../bin/orch.ts"
-import { apiEndpoint, budgetGh, pollSeconds, queuePollSeconds, readTtl } from "./gh-budget.ts"
+import { apiEndpoint, budgetGh, entryUsable, pollSeconds, queuePollSeconds, readTtl } from "./gh-budget.ts"
+import type { BudgetOptions } from "./gh-budget.ts"
+import type { Entry } from "./gh-cache.schema.ts"
 import { gh } from "./gh.ts"
 import { withRun } from "../proc.ts"
 import type { RunOptions, RunResult, Runner } from "../proc.ts"
@@ -129,6 +133,7 @@ test("캐시 분류는 읽기만 허용하고 환경 변수로 TTL 과 끄기를
     ["api", "graphql", "--input=body.json", "-f", "query={viewer{login}}"],
     ["api", "graphql", "-f", "query=mutation { x }"],
     ["api", "graphql", "-F", "query=@file"],
+    ["api", "graphql", "-X", "PATCH", "-f", "query=query { a }"],
     ["pr", "checks", "--watch"],
   ])
     assert.equal(readTtl(args), 0)
@@ -310,6 +315,81 @@ test("살아 있는 프로세스가 쥔 잠금을 기다리다 놓치면 캐시 
   writeFileSync(join(lock, "pid"), String(process.pid))
   assert.equal(read().stdout, "2", "남의 잠금 아래에서는 캐시를 읽지 않는다")
   assert.equal(existsSync(lock), true, "살아 있는 쪽의 잠금은 그대로 둔다")
+})
+
+// 겹친 읽기의 순서는 가짜 gh 안에서 만든다. 저장소, 환경 변수, 시계를 테스트마다 따로 둔다
+function overlapping(t: TestContext) {
+  const repo = tempDir("gh-overlap-", t)
+  const set: Record<string, string | undefined> = { ORCH_DIR: join(repo, ".orch"), ORCH_GH_CACHE: "1", ORCH_GH_CACHE_TTL_SECONDS: undefined }
+  const saved = Object.fromEntries(Object.keys(set).map((key) => [key, process.env[key]]))
+  const apply = (values: Record<string, string | undefined>) => {
+    for (const [key, value] of Object.entries(values)) {
+      if (value === undefined) delete process.env[key]
+      else process.env[key] = value
+    }
+  }
+  apply(set)
+  t.after(() => apply(saved))
+  const read = (stdout: string, options: BudgetOptions = {}, during?: () => void) =>
+    budgetGh(
+      ["pr", "view", "7"],
+      repo,
+      "same",
+      () => {
+        during?.()
+        return { code: 0, stdout, stderr: "", timedOut: false }
+      },
+      options,
+    ).stdout
+  return { read, lock: join(repo, ".orch/state/gh/lock") }
+}
+
+test("잠금을 얻지 못한 읽기가 늦게 끝나도 그사이 잠금을 쥔 읽기가 남긴 새 응답을 덮지 않는다", (t) => {
+  const { read, lock } = overlapping(t)
+  mkdirSync(lock, { recursive: true })
+  writeFileSync(join(lock, "pid"), String(process.pid))
+  const slow = read("옛 값", { lockWaitMs: 0 }, () => {
+    // 잠금을 쥔 쪽이 놓고, 뒤에 온 읽기가 새 값을 남긴다
+    rmSync(lock, { recursive: true })
+    assert.equal(read("새 값"), "새 값")
+  })
+  assert.equal(slow, "옛 값")
+  assert.equal(read("다시 읽은 값"), "새 값")
+})
+
+test("읽는 사이 다른 프로세스가 잠금을 넘겨받았으면 그 잠금을 풀지 않는다", (t) => {
+  const { read, lock } = overlapping(t)
+  const other = String(process.pid + 1)
+  read("값", {}, () => writeFileSync(join(lock, "pid"), other))
+  assert.equal(readFileSync(join(lock, "pid"), "utf8"), other)
+})
+
+test("틱이 시작하기 전에 실행한 읽기는 틱이 시작한 뒤에 끝났어도 그 틱의 응답으로 쓰지 않는다", (t) => {
+  const { read } = overlapping(t)
+  let now = Date.now()
+  t.mock.method(Date, "now", () => now)
+  let tick = 0
+  read("틱 전에 시작한 값", {}, () => {
+    now += 1_000
+    tick = now
+  })
+  assert.equal(read("다시 읽은 값"), "틱 전에 시작한 값", "틱과 상관없는 조회는 캐시를 쓴다")
+  assert.equal(read("틱 안에서 읽은 값", { freshSince: tick }), "틱 안에서 읽은 값")
+})
+
+test("만료 시각이나 응답을 읽을 수 없는 캐시 파일은 쓰지 않는다", () => {
+  const now = Date.now()
+  const result = { code: 0, stdout: "값", stderr: "", timedOut: false }
+  const entry = { generation: "g", expires: now + 1_000, result }
+  assert.equal(entryUsable(entry, "g", now), true)
+  const broken: unknown[] = [
+    { ...entry, expires: undefined },
+    { ...entry, expires: String(now + 1_000) },
+    { ...entry, result: undefined },
+    { ...entry, result: { ...result, stdout: undefined } },
+    { ...entry, result: { ...result, code: undefined } },
+  ]
+  for (const row of broken) assert.equal(entryUsable(row as Partial<Entry>, "g", now), false, JSON.stringify(row))
 })
 
 test("대기 간격이 60, 120, 240, 300초로 늘고 상한에 머문다", () => {
