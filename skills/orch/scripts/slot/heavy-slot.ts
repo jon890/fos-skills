@@ -10,7 +10,7 @@
 // 허용량(맥 상태 방식): 폴더의 allowance.state 의 capacity, raisedAt(형식은 slot-allowance.schema.ts). queue.lock 아래에서만 읽고 쓴다.
 //     "앞 무게" 는 잡힌 무게 합과 내 앞에 기다리는 무게 합, "한도" 는 capacity 와 안전 상한 가운데 작은 값이다.
 //     1. exclusive 와 같은 워크트리 규칙을 먼저 본다
-//     2. 맥 상태가 닫힘이면 capacity 를 잡힌 무게 합으로 낮추고 잡지 않는다(예외는 6). "heavy-slot: 맥이 바쁘다(CPU 여유 n%, 메모리 free n%)"
+//     2. 맥 상태가 닫힘이면 capacity 를 잡힌 무게 합으로 낮추고 잡지 않는다(예외는 6). "heavy-slot: 이 컴퓨터가 바쁘다(CPU 여유 n%, 메모리 free n%)"
 //     3. 열림이고 앞 무게에 내 무게를 더한 값이 한도 이하면 잡는다(반납된 자리 이어받기는 기다리지 않는다)
 //     4. 넘치면 맨 앞만, raisedAt 에서 HEAVY_RAISE_SEC(기본 120초)가 지났고 잡힌 무게에 내 무게를 더해 안전 상한 이하일 때 capacity 를 올려 잡는다
 //     5. exclusive 는 잡힌 것이 없고 앞에 기다림이 없을 때만, 무게를 안전 상한으로 세어 3 이나 4 를 따른다
@@ -597,7 +597,7 @@ export class Queue {
           heldWeight + aheadIfOpen + mineIfOpen <= Math.min(allowance.capacity, this.slotMax) || (head && this.now() - allowance.raisedAt >= this.raiseMs && heldWeight + mineIfOpen <= this.slotMax)
         if (allowance.capacity !== heldWeight || allowance.warmUntil !== undefined) this.writeAllowance({ capacity: heldWeight, raisedAt: allowance.raisedAt, last: allowance.last })
         this.waitAhead = laneAhead.length
-        this.waitReason = "맥이 바쁘다"
+        this.waitReason = "이 컴퓨터가 바쁘다"
         return { ok: false, why: "busy", head, stateOnly }
       }
       // 남겨 둔 자리의 기한이 지났으면 잡힌 무게 합으로 낮춘다
@@ -1294,7 +1294,7 @@ async function waitAndRun(queue: Queue, exclusive: boolean, heavy: Heavy, comman
       break
     }
     if (stopSignal) return stopCode()
-    const reason = got.why === "busy" ? `맥이 바쁘다(${describe(observed)})` : queue.waitReason
+    const reason = got.why === "busy" ? `이 컴퓨터가 바쁘다(${describe(observed)})` : queue.waitReason
     if (got.why === "busy") say(`heavy-slot: ${reason}`)
     else say("heavy-slot: waiting")
     noteProgress(queue.waitAhead, reason)
