@@ -218,7 +218,8 @@ export function collectFeedback(repos = feedbackRepos(), trash = feedbackTrash()
   if (!core) throw new Error("Orca 저장소 목록에 fos-skills가 없다")
   const rows: FeedbackRow[] = [],
     errors: string[] = []
-  const all: Array<{ repo: FeedbackRepo; candidate: Candidate }> = []
+  type Item = { repo: FeedbackRepo; candidate: Candidate }
+  const all: Item[] = []
   // 읽지 못한 폴더의 저장소 이름과 읽지 못한 후보의 key 다. 대표가 여기 있으면 없는 것으로 보지 않는다
   const unreadRepos = new Set<string>()
   const unread = new Set<string>()
@@ -240,24 +241,37 @@ export function collectFeedback(repos = feedbackRepos(), trash = feedbackTrash()
     }
   }
   const bySlug = new Map(all.map((item) => [`${item.repo.name}/${item.candidate.slug}`, item]))
-  // 대표를 `<저장소 이름>/<slug>` 로 적은 값의 key. 같은 폴더를 쓰는 다른 등록 이름으로 적었으면 모을 때 남긴 저장소의 이름으로 바꾼다
-  const keyOf = (written: string): string => {
-    const slash = written.lastIndexOf("/")
-    const name = written.slice(0, slash)
-    const folder = folders.find((row) => row.repo.name === name) ?? folders.find((row) => row.repos.some((repo) => repo.name === name))
-    return folder ? `${folder.repo.name}/${written.slice(slash + 1)}` : written
-  }
-  const fromTrash = (key: string): { repo: FeedbackRepo; candidate: Candidate } | null => {
-    const slash = key.lastIndexOf("/")
-    if (slash < 0) return null
-    const folder = folders.find((row) => row.repo.name === key.slice(0, slash))
-    if (!folder) return null
-    // 휴지통은 경로의 폴더 이름으로 나뉜다. 남긴 저장소의 것을 먼저 보고, 다른 등록 경로로 옮긴 옛 기록도 본다
-    for (const repo of new Set([folder.repo, ...folder.repos])) {
-      const candidate = trashed(join(trash, basename(repo.path)), key.slice(slash + 1))
+  const isUnread = (key: string) => unread.has(key) || unreadRepos.has(key.slice(0, key.lastIndexOf("/")))
+  // 휴지통은 등록 경로의 폴더 이름으로 나뉜다. 적힌 이름의 것, 남긴 저장소의 것 순서로 보고, 다른 등록 경로로 옮긴 옛 기록도 본다.
+  // 다른 저장소와 폴더 이름이 겹치는 등록 경로는 적힌 이름일 때만 본다. 누구의 기록인지 모르기 때문이다
+  const fromTrash = (folder: FeedbackFolder, name: string, slug: string): Item | null => {
+    const written = [folder.repo, ...folder.repos].find((repo) => repo.name === name)
+    const others = folders.filter((row) => row !== folder).flatMap((row) => row.repos.map((repo) => basename(repo.path)))
+    const looked = [...(written ? [written] : []), folder.repo, ...folder.repos.filter((repo) => !others.includes(basename(repo.path)))]
+    for (const dir of new Set(looked.map((repo) => basename(repo.path)))) {
+      const candidate = trashed(join(trash, dir), slug)
       if (candidate) return { repo: folder.repo, candidate }
     }
     return null
+  }
+  // `<저장소 이름>/<slug>` 나 from 저장소의 `<slug>` 로 적은 대표. 같은 폴더를 쓰는 다른 등록 이름으로 적었어도 찾는다.
+  // 그 이름의 저장소가 여럿이면 대표가 실제로 있는 쪽을 고른다. key 는 남긴 저장소의 이름으로 맞춘 값이다
+  const locate = (written: string, from: FeedbackRepo): { key: string; found: Item | null; unread: boolean } => {
+    const slash = written.lastIndexOf("/")
+    const slug = written.slice(slash + 1)
+    const name = slash < 0 ? from.name : written.slice(0, slash)
+    const kept = folders.filter((row) => (slash < 0 ? row.repo === from : row.repo.name === name))
+    const named = slash < 0 ? kept : [...kept, ...folders.filter((row) => !kept.includes(row) && row.repos.some((repo) => repo.name === name))]
+    const keys = named.map((row) => `${row.repo.name}/${slug}`)
+    const live = keys.find((key) => bySlug.has(key) && !isUnread(key))
+    if (live) return { key: live, found: bySlug.get(live)!, unread: false }
+    const blocked = keys.find(isUnread)
+    if (blocked) return { key: blocked, found: null, unread: true }
+    for (const folder of named) {
+      const found = fromTrash(folder, name, slug)
+      if (found) return { key: `${folder.repo.name}/${slug}`, found, unread: false }
+    }
+    return { key: keys[0] ?? written, found: null, unread: false }
   }
   const trashed = (dir: string, slug: string): Candidate | null => {
     try {
@@ -277,24 +291,23 @@ export function collectFeedback(repos = feedbackRepos(), trash = feedbackTrash()
     }
     return null
   }
-  type Item = { repo: FeedbackRepo; candidate: Candidate }
   // 중복 후보의 대표. 대표가 다시 중복이면 마지막 대표까지 따라간다. 서로 가리켜 끝이 없으면 처음 가리킨 후보를 쓴다.
   // name 은 상태에 적을 대표 이름이다. 처음 가리킨 대표는 적힌 이름 그대로, 따라간 대표는 저장소 이름을 붙인다
   const representativeOf = (item: Item, duplicate: string): { name: string; found: Item | null; unread: boolean } => {
     const seen = new Set([`${item.repo.name}/${item.candidate.slug}`])
     let name = duplicate
-    let key = duplicate.includes("/") ? keyOf(duplicate) : `${item.repo.name}/${duplicate}`
+    let at = locate(duplicate, item.repo)
     let first: Item | null = null
     for (;;) {
-      if (seen.has(key)) return { name: duplicate, found: first ?? item, unread: false }
-      seen.add(key)
-      if (unread.has(key) || unreadRepos.has(key.slice(0, key.lastIndexOf("/")))) return { name, found: null, unread: true }
-      const found = bySlug.get(key) ?? fromTrash(key)
+      if (seen.has(at.key)) return { name: duplicate, found: first ?? item, unread: false }
+      seen.add(at.key)
+      if (at.unread) return { name, found: null, unread: true }
+      const found = at.found
       first ??= found
       const next = found && duplicateOf(found.candidate)
       if (!next) return { name, found, unread: false }
       name = next.includes("/") ? next : `${found.repo.name}/${next}`
-      key = keyOf(name)
+      at = locate(next, found.repo)
     }
   }
   const prCache = new Map<string, ReturnType<typeof prResult>>()
@@ -347,7 +360,8 @@ export function collectFeedback(repos = feedbackRepos(), trash = feedbackTrash()
       // 다른 저장소의 PR 은 플러그인 버전에 들지 않는다. 머지되면 저장소 PR 로 알린다
       else if (mainCheckout(prRepo.path) !== mainCheckout(core.path)) rows.push({ ...base, group: "보낼 알림", pr: number })
       else {
-        const version = versionCache.get(result.sha!) ?? versionResult(core.path, result.sha!)
+        // 버전 파일의 경로는 저장소 루트 기준이라 하위 폴더에서 부르면 커밋을 찾지 못한다
+        const version = versionCache.get(result.sha!) ?? versionResult(mainCheckout(core.path), result.sha!)
         versionCache.set(result.sha!, version)
         rows.push({
           ...base,

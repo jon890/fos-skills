@@ -5,7 +5,7 @@
 import assert from "node:assert/strict"
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
-import { join } from "node:path"
+import { join, relative } from "node:path"
 import { afterEach, beforeEach, test as nodeTest } from "node:test"
 import { MemoryGit } from "../../../../../modules/testkit/git-memory.ts"
 import { main as orch } from "../../../bin/orch.ts"
@@ -62,9 +62,11 @@ function git(repo: string, ...args: string[]): string {
 // 테스트 저장소는 갈래 없이 한 줄이라 첫 부모 경로가 곧 전체 경로다. 범위의 커밋 가운데 그 경로를 바꾼 것을 오래된 것부터 낸다
 function pathLog(args: string[], cwd: string | undefined): RunResult | null {
   if (args[0] !== "log" || !args.includes("--first-parent")) return null
-  const file = args[args.indexOf("--") + 1]
+  // git log 의 경로는 저장소 루트가 아니라 부른 폴더 기준이다
+  const top = mem.run(["rev-parse", "--show-toplevel"], { cwd }).stdout.trim()
+  const file = relative(top, join(cwd ?? top, args[args.indexOf("--") + 1]))
   const range = args.find((a) => a.includes(".."))
-  if (!range || !file) return null
+  if (!range) return null
   const listed = mem.run(["log", "--name-only", "--format=%H", range], { cwd })
   if (listed.code !== 0) return listed
   const touched: string[] = []
@@ -876,5 +878,52 @@ test("fos-skills 가 하위 폴더로 등록되고 루트가 다른 이름이어
       ["fos-root", "dup", "보낼 알림", "1.1.0"],
       ["fos-root", "rep", "저장소 몫", undefined],
     ],
+  )
+})
+
+test("대표를 적은 이름이 여러 저장소의 하위 폴더에 있으면 그 후보가 실제로 있는 저장소에서 대표를 찾는다", () => {
+  const beta = join(root, "beta")
+  mkdirSync(beta)
+  git(beta, "init", "-q", "-b", "main")
+  const repos = [
+    { name: "fos-skills", path: core },
+    { name: "sample", path: local },
+    { name: "web", path: subfolder(local, "web") },
+    { name: "beta", path: beta },
+    { name: "web", path: subfolder(beta, "web") },
+  ]
+  candidate(beta, "rep", "채택 #4", "core 스킬")
+  candidate(core, "dup", "기각(중복: web/rep)", "core 스킬")
+  const { rows } = collectFeedback(repos)
+  assert.deepEqual(
+    rows.map((row) => [row.repo.name, row.candidate.slug, row.group]),
+    [
+      ["fos-skills", "dup", "PR 머지 대기"],
+      ["beta", "rep", "PR 머지 대기"],
+    ],
+  )
+})
+
+test("하위 폴더와 폴더 이름이 같은 다른 저장소의 휴지통 기록은 대표로 쓰지 않는다", () => {
+  const trash = join(root, "trash")
+  const web = join(root, "web")
+  mkdirSync(web)
+  git(web, "init", "-q", "-b", "main")
+  mkdirSync(join(trash, "web"), { recursive: true })
+  writeFileSync(join(trash, "web", "gone.md"), readFileSync(candidate(web, "gone", "기각(다른 저장소의 이유)", "core 스킬"), "utf8"))
+  rmSync(join(web, ".orch", "feedback", "gone.md"))
+  candidate(local, "dup", "기각(중복: gone)", "core 스킬")
+  const { rows } = collectFeedback(
+    [
+      { name: "fos-skills", path: core },
+      { name: "sample", path: local },
+      { name: "sample-web", path: subfolder(local, "web") },
+      { name: "web", path: web },
+    ],
+    trash,
+  )
+  assert.deepEqual(
+    rows.map((row) => [row.repo.name, row.candidate.slug, row.resultStatus]),
+    [["sample", "dup", "기각(대표 없음: gone)"]],
   )
 })
