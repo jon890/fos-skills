@@ -5,26 +5,30 @@
 // 말로 부탁해도 새 worker 가 다시 써서 명령 단계에서 막는다.
 //
 // 판정: 명령을 단순 명령으로 나눠(block-unqueued-heavy.ts 의 Lexer) 아래 둘 가운데 하나면 막는다.
-//     1. for, while, until 안에서 상태를 묻고, 같은 반복문의 sleep 을 더한 값이 120초보다 짧다.
+//     1. for, while, until 안에서 상태를 묻고, 같은 반복문의 sleep 이 한 바퀴에 가장 길어도 120초보다 짧다.
+//        이어서 도는 sleep 은 더하고, if 와 case 는 가장 오래 자는 갈래로 본다. continue 로 끝나는 갈래는 그 뒤의 sleep 을 더하지 않는다.
 //        상태를 묻는 명령은 `gh pr checks|view|status`, `gh run list|view`, `gh api` 의 GET 가운데 경로에
 //        check-runs, check-suites, commits/*/status, actions/runs, pulls/<번호> 가 든 것이다. pulls/<번호>/reviews 처럼 그 아래 경로도 본다.
 //        while 과 until 의 조건은 바퀴마다 돌아 안으로 보고, for 의 목록은 한 번만 돌아 보지 않는다.
 //        안쪽 반복문에서 물어도 바깥 반복문이 되풀이하는 것으로 본다.
 //     2. `gh pr checks --watch` 나 `gh run watch` 의 간격이 120초보다 짧다. 간격을 적지 않으면 gh 의 기본값(10초, 3초)으로 본다.
+//        반복문 안에 있어도 이 간격으로만 본다. 간격이 120초 이상인 watch 를 다시 띄우는 반복은 막지 않는다.
 //     `$( )` 와 `sh -c '글'` 안도 명령으로 본다. 따옴표 안의 글, 주석, heredoc 본문은 보지 않는다.
-//     걸리는 조회가 있을 때만 세션 폴더나 명령이 cd 로 간 폴더가 orch 저장소인지 본다(lib/worktree-path.ts 의 repoUsesOrch). 하나도 아니면
-//     안내한 명령을 쓸 수 없어 통과시킨다. 한도는 저장소와 상관없이 함께 쓰므로 `-R` 로 다른 저장소를 물어도 막는다.
+//     걸리는 조회가 있을 때만 그 조회가 도는 폴더의 저장소가 orch 저장소인지 본다(lib/worktree-path.ts 의 repoUsesOrch). 아니면 통과시킨다.
+//     실행 폴더는 앞선 cd 를 따라간다. 괄호 안이나 파이프에 물린 cd 는 바깥 폴더를 바꾸지 않고, 옮길 폴더가 없거나 값에 변수가 있으면 세션 폴더로 본다.
+//     한도는 저장소와 상관없이 함께 쓰므로 `-R` 로 다른 저장소를 물어도 막는다.
 //
 // 간격을 알 수 없으면 통과시킨다: sleep 이나 간격의 값이 변수일 때, 묻는 반복문의 sleep 이 그 안의 다른 반복문에 있을 때.
-// 갈래(if, case)마다 다른 sleep 은 모두 더해, 실제보다 길게 볼 수 있다.
 //
-// 판정하지 못하는 것: 스크립트 파일 안의 반복, 셸 함수로 감싼 조회, 변수에 든 명령, eval, 셸에 넘기는 heredoc 본문, `watch` 명령, zsh 의 repeat,
+// 판정하지 못하는 것: 스크립트 파일 안의 반복, 셸 함수로 감싼 조회, 변수에 든 명령, eval, xargs, 셸에 넘기는 heredoc 본문, `watch` 명령, `$( )` 안의 case, zsh 의 repeat,
 //     sleep 없이 되풀이하는 조회, run_in_background 로 한 번씩 다시 띄우는 조회.
 // 무심코 부르는 것을 막는 장치이고 보안 경계가 아니다.
 //
 // 입력은 stdin 의 hook JSON 이다. 거부할 때만 deny 결정을 stdout 으로 낸다. 읽지 못한 입력은 통과시킨다.
-// 진입점 bash-gate.ts 가 이 파일을 node 로 띄운다. 판정 범위를 넓히면 lib/bash-rules.ts 의 사전 확인도 함께 넓힌다.
+// 진입점 bash-gate.ts 가 이 파일을 node 로 띄운다. 사전 확인(lib/bash-rules.ts)이 shortPolls 를 훅 프로세스에서 바로 부르므로
+// shortPolls 는 자식을 띄우지 않고, 이 파일은 최상위 await 를 쓰지 않는다. 보는 명령을 더하면 사전 확인의 낱말도 함께 넓힌다.
 
+import { existsSync } from "node:fs"
 import { basename } from "node:path"
 import { executed, layers, Lexer } from "./block-unqueued-heavy.ts"
 import { createRoot, repoUsesOrch, resolvePath } from "./lib/worktree-path.ts"
@@ -96,91 +100,197 @@ function sleepSeconds(args: string[]): number {
   }, 0)
 }
 
-// running 은 바퀴마다 도는 자리에 들어왔는가다. for 는 do 부터다. sleep 은 이 반복문에 바로 든 sleep 의 합이고, 없으면 null, 알 수 없으면 NaN 이다
-type Loop = { outer: Loop | null; running: boolean; asked: string | null; sleep: number | null }
+type Words = (typeof Lexer.prototype.commands)[number]["words"]
 
-type Poll = { name: string; seconds: number }
-type Found = { polls: Poll[]; loops: Loop[]; dirs: string[] }
+// 실행 도구를 벗긴 안쪽 명령과 `sh -c` 의 글. layers 가 모르는 setsid, stdbuf 와 `timeout "$T"` 의 시간 값도 벗긴다
+function innermost(words: Words): { words: Words; script: string | null } {
+  const { layers: inner, script } = layers(words)
+  const last = inner.at(-1) ?? []
+  if (script !== null || last.length === 0) return { words: last, script }
+  const wrapper = /^(?:setsid|stdbuf)$/.test(basename(last[0].text))
+  const duration = last[0].text.startsWith("$") && /^g?timeout$/.test(basename(inner.at(-2)?.[0].text ?? ""))
+  if (!wrapper && !duration) return { words: last, script }
+  const next = last.findIndex((word, i) => i > 0 && !word.text.startsWith("-"))
+  return next < 0 ? { words: [], script } : innermost(last.slice(next))
+}
 
-const LOOPS = new Set(["for", "select", "while", "until"])
-const LEADING = new Set(["{", "}", "if", "then", "elif", "else", "!", "time"])
+type Poll = { name: string; seconds: number; dir: string }
 
-// command 의 반복문과 되풀이하는 조회를 found 에 모은다. outer 는 이 글을 돌리는 바깥 반복문이다
-function collect(command: string, outer: Loop | null, found: Found): void {
-  const lexer = Lexer.read(command)
-  if (!lexer) return
-  // 괄호나 명령 치환(scope)마다 열린 반복문. 첫 칸은 그 괄호를 감싼 반복문이다
-  const open = new Map<number, (Loop | null)[]>()
-  const stackOf = (scope: number): (Loop | null)[] => {
-    let stack = open.get(scope)
-    if (!stack) {
-      const parent = lexer.parents.get(scope)
-      stack = [parent === null || parent === undefined ? outer : current(parent)]
-      open.set(scope, stack)
-    }
-    return stack
+// 갈래나 묶음 하나에서 자는 시간. longest 는 끝난 갈래 가운데 가장 긴 것, ended 는 지금 갈래가 continue, break 로 끝났는가다
+type Block = { kind: "if" | "case" | "{"; scope: number; now: number; longest: number; ended: boolean }
+
+// 반복문 하나. 한 바퀴에 자는 시간을 가장 오래 자는 갈래로 센다. 알 수 없으면 NaN 이고, Math.max 와 덧셈이 그대로 옮긴다
+class Loop {
+  // 바퀴마다 도는 자리에 들어왔는가. for 는 do 부터다
+  running: boolean
+  asked: { name: string; dir: string } | null = null
+  readonly outer: Loop | null
+  private now = 0
+  private longest = 0
+  private readonly blocks: Block[] = []
+
+  constructor(outer: Loop | null, running: boolean) {
+    this.outer = outer
+    this.running = running
   }
-  const current = (scope: number): Loop | null => stackOf(scope).findLast((loop) => loop === null || loop.running) ?? null
 
-  // 명령 치환 안의 명령이 그것을 감싼 명령보다 먼저 담긴다. 적힌 순서로 봐야 `until [ "$(gh ...)" ]` 의 조회가 반복문 안에 든다
-  for (const { words: all, scope } of lexer.commands.toSorted((a, b) => a.words[0].start - b.words[0].start)) {
-    const stack = stackOf(scope)
-    let words = all
-    for (;;) {
-      const word = words[0]?.text ?? ""
-      if (LOOPS.has(word)) {
-        const conditional = word === "while" || word === "until"
-        const loop: Loop = { outer: current(scope), running: conditional, asked: null, sleep: null }
-        stack.push(loop)
-        // select 는 사람의 입력을 기다린다
-        if (word !== "select") found.loops.push(loop)
-        words = conditional ? words.slice(1) : []
-      } else if (word === "do") {
-        const loop = stack.length > 1 ? stack.at(-1) : null
-        if (loop) loop.running = true
-        words = words.slice(1)
-      } else if (word === "done") {
-        if (stack.length > 1) stack.pop()
-        words = []
-      } else if (LEADING.has(word)) words = words.slice(1)
-      // `function 이름 { 명령` 은 본문의 첫 명령까지 한 묶음이다
-      else if (word === "function") words = words.slice(2)
-      else break
-    }
+  get seconds(): number {
+    return Math.max(this.longest, this.now)
+  }
 
-    const loop = current(scope)
-    const { layers: inner, script } = layers(executed(words).words)
-    if (script !== null) collect(script, loop, found)
-    const [program = "", ...args] = inner.at(-1)?.map((word) => word.text) ?? []
-    if (program === "cd") {
-      const target = args.find((arg) => !arg.startsWith("-"))
-      if (target && !/[$`]/.test(target)) found.dirs.push(resolvePath(found.dirs[found.dirs.length - 1], target))
-    } else if (basename(program) === "sleep") {
-      if (loop) loop.sleep = (loop.sleep ?? 0) + sleepSeconds(args)
-      // 안쪽 반복문이 몇 바퀴 도는지 몰라 바깥 반복문의 간격은 알 수 없다
-      for (let up = loop?.outer; up; up = up.outer) up.sleep = NaN
-    } else if (basename(program) === "gh") {
-      const asked = askedBy(args)
-      if (!asked) continue
-      if (asked.watch !== null) found.polls.push({ name: asked.name, seconds: asked.watch })
-      for (let up = loop; up; up = up.outer) up.asked ??= asked.name
-    }
+  get block(): Block | undefined {
+    return this.blocks.at(-1)
+  }
+
+  add(seconds: number): void {
+    const target = this.block ?? this
+    target.now += seconds
+  }
+
+  unknown(): void {
+    this.longest = NaN
+  }
+
+  open(kind: Block["kind"], scope: number): void {
+    this.blocks.push({ kind, scope, now: 0, longest: 0, ended: false })
+  }
+
+  // 다음 갈래로 넘어간다
+  branch(kind: Block["kind"]): void {
+    const { block } = this
+    if (block?.kind !== kind) return
+    block.longest = Math.max(block.longest, block.ended ? 0 : block.now)
+    block.now = 0
+    block.ended = false
+  }
+
+  close(kind: Block["kind"]): void {
+    if (this.block?.kind !== kind) return
+    this.branch(kind)
+    this.add(this.blocks.pop()?.longest ?? 0)
+  }
+
+  // continue 와 break. always 는 `&&` 나 `||` 뒤가 아니라 이 갈래에서 반드시 도는가다
+  leave(again: boolean, always: boolean): void {
+    if (again)
+      this.longest = Math.max(
+        this.longest,
+        this.blocks.reduce((sum, { now }) => sum + now, this.now),
+      )
+    if (this.block && always) this.block.ended = true
   }
 }
 
-// 120초보다 짧은 간격으로 되풀이하는 조회. 없거나 간격을 알 수 없거나 orch 를 쓰지 않는 저장소면 null 이다
-export function shortPoll(command: string, cwd: string): Poll | null {
-  const found: Found = { polls: [], loops: [], dirs: [cwd] }
-  collect(command, null, found)
-  for (const { asked, sleep } of found.loops) if (asked !== null && sleep !== null) found.polls.push({ name: asked, seconds: sleep })
-  // NaN 은 어떤 비교에서도 거짓이라 걸리지 않는다
-  const poll = found.polls.find(({ seconds }) => seconds < MIN_SECONDS)
-  if (!poll) return null
-  const usesOrch = found.dirs.some((dir) => {
-    const root = createRoot(dir)
-    return root !== null && repoUsesOrch(root)
-  })
-  return usesOrch ? poll : null
+const LOOPS = new Set(["for", "select", "while", "until"])
+const LEADING = new Set(["then", "!", "time"])
+// `case` 의 이름표 `a)`, `a | "b")`
+const LABEL = /(?:"[^"]*"|'[^']*'|[^\s;&|()])+[ \t]*(?:\|[ \t]*(?:"[^"]*"|'[^']*'|[^\s;&|()])+[ \t]*)*\)/y
+
+function isLabel(command: string, at: number): boolean {
+  LABEL.lastIndex = at
+  return LABEL.test(command)
+}
+
+// command 의 되풀이하는 조회를 polls 에 모은다. outer 는 이 글을 돌리는 바깥 반복문, session 은 세션 폴더다
+function collect(command: string, outer: Loop | null, cwd: string, session: string, polls: Poll[]): void {
+  const lexer = Lexer.read(command)
+  if (!lexer) return
+  const found: Loop[] = []
+  // 괄호나 명령 치환(scope)마다 열린 반복문과 실행 폴더. loops 의 첫 칸은 그 괄호를 감싼 반복문이다
+  const scopes = new Map<number, { loops: (Loop | null)[]; dir: string }>()
+  const at = (scope: number) => {
+    let state = scopes.get(scope)
+    if (!state) {
+      const parent = lexer.parents.get(scope)
+      state = parent === null || parent === undefined ? { loops: [outer], dir: cwd } : { loops: [current(parent)], dir: at(parent).dir }
+      scopes.set(scope, state)
+    }
+    return state
+  }
+  const current = (scope: number): Loop | null => at(scope).loops.findLast((loop) => loop === null || loop.running) ?? null
+
+  // 명령 치환 안의 명령이 그것을 감싼 명령보다 먼저 담긴다. 적힌 순서로 봐야 `until [ "$(gh ...)" ]` 의 조회가 반복문 안에 든다
+  for (const { words: all, scope, detached } of lexer.commands.toSorted((a, b) => a.words[0].start - b.words[0].start)) {
+    const state = at(scope)
+    const { loops } = state
+    let words = all
+    const block = current(scope)?.block
+    if (block?.kind === "case" && block.scope === scope && words.length === 1 && isLabel(command, words[0].start)) {
+      current(scope)?.branch("case")
+      continue
+    }
+    for (;;) {
+      const first = words[0]
+      // 따옴표를 친 낱말은 예약어가 아니다
+      const word = first && command.startsWith(first.text, first.start) ? first.text : ""
+      const loop = current(scope)
+      if (LOOPS.has(word)) {
+        const conditional = word === "while" || word === "until"
+        const opened = new Loop(loop, conditional)
+        loops.push(opened)
+        // select 는 사람의 입력을 기다린다
+        if (word !== "select") found.push(opened)
+        words = conditional ? words.slice(1) : []
+        continue
+      }
+      if (word === "do") {
+        const opened = loops.length > 1 ? loops.at(-1) : null
+        if (opened) opened.running = true
+      } else if (word === "done") {
+        if (loops.length > 1) loops.pop()
+        words = []
+      } else if (word === "if" || word === "{") loop?.open(word, scope)
+      else if (word === "elif" || word === "else") loop?.branch("if")
+      else if (word === "fi") loop?.close("if")
+      else if (word === "}") loop?.close("{")
+      else if (word === "esac") loop?.close("case")
+      else if (word === "case") {
+        loop?.open("case", scope)
+        words = []
+      } else if (word === "function") {
+        // `function 이름 { 명령` 은 본문의 첫 명령까지 한 묶음이다
+        words = words.slice(1)
+      } else if (!LEADING.has(word)) break
+      words = words.slice(1)
+    }
+
+    const loop = current(scope)
+    const { words: inner, script } = innermost(executed(words).words)
+    if (script !== null) collect(script, loop, state.dir, session, polls)
+    const [program = "", ...args] = inner.map((word) => word.text)
+    if (program === "cd" && !detached) {
+      const target = args.find((arg) => !/^-[LPe@-]+$/.test(arg)) ?? "~"
+      const moved = resolvePath(state.dir, target)
+      state.dir = target === "-" || /[$`]/.test(target) || !existsSync(moved) ? session : moved
+    } else if (program === "continue" || program === "break") {
+      const before = command.slice(Math.max(0, all[0].start - 50), all[0].start).trimEnd()
+      loop?.leave(program === "continue", !/(?:&&|\|\|)$/.test(before))
+    } else if (basename(program) === "sleep") {
+      loop?.add(sleepSeconds(args))
+      // 안쪽 반복문이 몇 바퀴 도는지 몰라 바깥 반복문의 간격은 알 수 없다
+      for (let up = loop?.outer; up; up = up.outer) up.unknown()
+    } else if (basename(program) === "gh") {
+      const asked = askedBy(args)
+      if (!asked) continue
+      if (asked.watch !== null) polls.push({ name: asked.name, seconds: asked.watch, dir: state.dir })
+      else for (let up = loop; up; up = up.outer) up.asked ??= { name: asked.name, dir: state.dir }
+    }
+  }
+  // 자지 않는 반복은 여러 PR 을 한 번씩 도는 것일 수 있어 뺀다
+  for (const { asked, seconds } of found) if (asked && seconds > 0) polls.push({ ...asked, seconds })
+}
+
+// 120초보다 짧은 간격으로 되풀이하는 조회들. 저장소는 보지 않는다
+export function shortPolls(command: string, cwd: string): Poll[] {
+  const polls: Poll[] = []
+  collect(command, null, cwd, cwd, polls)
+  // 알 수 없는 간격(NaN)은 어떤 비교에서도 거짓이라 걸리지 않는다
+  return polls.filter(({ seconds }) => seconds < MIN_SECONDS)
+}
+
+function inOrchRepo({ dir }: Poll): boolean {
+  const root = createRoot(dir)
+  return root !== null && repoUsesOrch(root)
 }
 
 const reasonOf = ({ name, seconds }: Poll) =>
@@ -192,7 +302,7 @@ const reasonOf = ({ name, seconds }: Poll) =>
 // 훅 입력을 읽어 막을 때만 거절 JSON 을 낸다. 늘 0 이다. 테스트는 readInput 으로 입력을 넘겨 이 프로세스에서 부른다
 export function main(readInput?: () => string): number {
   const invocation = hookInvocation(readInput?.())
-  const poll = invocation && shortPoll(invocation.command, invocation.cwd)
+  const poll = invocation && shortPolls(invocation.command, invocation.cwd).find(inOrchRepo)
   if (!poll) return 0
   const decision = { hookEventName: "PreToolUse", permissionDecision: "deny", permissionDecisionReason: reasonOf(poll) }
   process.stdout.write(JSON.stringify({ hookSpecificOutput: decision }) + "\n")

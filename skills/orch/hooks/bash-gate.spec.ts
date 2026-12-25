@@ -245,7 +245,10 @@ describe("bash-gate 의 판정", () => {
       'x=(a b); echo "${x[@]}" $((1 + 2))',
       "gh run list",
       "for p in 1 2; do gh pr view $p; done",
-      "until [ -f done ]; do sleep 5; done",
+      "until [ -f done ]; do sleep 5; done; gh pr view 27",
+      "while true; do gh pr view 27; sleep 120; done",
+      "gh pr checks 27 --watch --interval 120",
+      "gh pr create --title 'feat: watch mode' --body x",
     ]) {
       assert.deepEqual(matchingRules(inputOf(command)), [], command)
     }

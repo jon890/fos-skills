@@ -73,6 +73,24 @@ const DENIED: Record<string, string[]> = {
     "gh run watch 5 --interval=119",
     "gh run watch 5 -i60",
   ],
+  "갈래마다 자는 시간이 달라도 가장 긴 갈래가 120초보다 짧으면 막는다": [
+    "while true; do if gh pr checks 27; then sleep 60; else sleep 90; fi; done",
+    "while true; do gh pr checks 27 && break || { sleep 60; continue; }; sleep 60; done",
+    "while true; do if ! gh pr checks 27; then sleep 60; continue; fi; sleep 60; done",
+    "while true; do case $(gh run view 5) in queued) sleep 60;; in_progress | 'x y') sleep 60;; *) sleep 5;; esac; done",
+    "while true; do gh pr checks 27; if [ -f done ]; then sleep 200; break; fi; sleep 15; done",
+  ],
+  "case 의 이름표가 예약어와 같아도 막는다": [
+    'while true; do s=$(gh run view 5); case "$s" in completed|done) break;; esac; sleep 30; done',
+    'while true; do s=$(gh run view 5); case "$s" in\n  completed) break;;\n  "done") break;;\nesac; sleep 30; done'.replaceAll("\\n", "\n"),
+  ],
+  "실행 도구로 감싸도 막는다": [
+    'nohup setsid bash -c "while true; do gh pr checks 27; sleep 30; done"',
+    'timeout "$T" gh pr checks 27 --watch',
+    "timeout ${T:-600} gh run watch 5",
+    "stdbuf -oL gh run watch 5",
+    "while true; do setsid -f gh pr checks 27; sleep 30; done",
+  ],
   "gh 의 watch 에 간격을 적지 않으면 기본값으로 보고 막는다": [
     "gh pr checks 27 --watch",
     "gh pr checks --watch --fail-fast 27 | tail -5",
@@ -90,10 +108,17 @@ const PASSED: Record<string, string[]> = {
     "while true; do gh pr checks 27; sleep 60; echo x; sleep 60; done",
     "gh pr checks 27 --watch --interval 120",
     "gh run watch 5 -i 300",
+    "for r in 1 2; do gh run watch $r --interval 120; sleep 5; done",
+    "for i in 1 2 3; do gh pr checks 27 --watch --interval 120 && break; sleep 10; done",
+    "while true; do if gh pr checks 27; then sleep 60; else sleep 180; fi; done",
+    "while true; do gh pr checks 27; if [ -f a ]; then sleep 60; sleep 60; fi; done",
+    "while true; do gh pr checks 27; if [ -f a ]; then sleep 200; [ -f b ] && break; fi; sleep 5; done",
+    "while true; do gh pr checks 27; [ -f a ] && continue; sleep 120; done",
   ],
   "간격을 알 수 없는 반복": [
     "while true; do gh pr checks 27; sleep $WAIT; done",
     'while true; do gh pr checks 27; sleep "$((n * 5))"; done',
+    "while true; do if gh pr checks 27; then sleep 5; else sleep $WAIT; fi; done",
     "while true; do gh pr checks 27; for i in 1 2 3 4; do sleep 30; done; done",
     'gh pr checks 27 --watch --interval "$WAIT"',
   ],
@@ -140,7 +165,7 @@ describe("PR 과 CI 상태의 반복 조회", () => {
     for (const part of [/`gh pr checks` .*15초마다/, /모든 저장소와 원격 인스턴스의 세션이 함께/, /상주 루프가 알리니/, /`orch queue gate <PR> --wait`/, /120초 이상/]) assert.match(reason ?? "", part)
   })
 
-  test("orch 를 쓰지 않는 저장소에서는 막지 않고, cd 로 orch 저장소에 가면 막는다", async (t) => {
+  test("조회가 도는 폴더의 저장소가 orch 를 쓸 때만 막는다", async (t) => {
     const [plain, orch] = [makeRepo(t, false), makeRepo(t)]
     const worktree = join(orch, "worktrees", "one")
     linkedWorktree(orch, worktree)
@@ -149,6 +174,13 @@ describe("PR 과 CI 상태의 반복 조회", () => {
     assert.equal(await denial(inputOf(`cd ${join(plain, "none")}; ${command}`, plain), plain), null)
     assert.notEqual(await denial(inputOf(command, worktree), worktree), null)
     assert.notEqual(await denial(inputOf(`cd ${orch} && ${command}`, plain), plain), null)
+    assert.notEqual(await denial(inputOf(`cd "$DIR" && ${command}`, orch), orch), null)
+    for (const [text, cwd] of [
+      [`cd ${plain} && ${command}`, orch],
+      [`(cd ${orch} && ls); ${command}`, plain],
+      [`${command}; cd ${orch}`, plain],
+    ])
+      assert.equal(await denial(inputOf(text, cwd), cwd), null, text)
   })
 
   test("Bash 가 아닌 도구와 읽지 못한 입력은 막지 않는다", async (t) => {
