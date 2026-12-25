@@ -6,6 +6,8 @@ import { join } from "node:path"
 import { beforeEach, test } from "node:test"
 import { lineProblem } from "../../../../extensions/work-board/hooks/line-rules.js"
 import { git, gitRepo, run, states, step, tmp, worker, type Json } from "../../tests/helpers/board-sync-world.ts"
+import { applyAdd, type AddInput } from "../core/approvals.ts"
+import { updateApprovals } from "../lib/board/approvals.ts"
 import { cloudRow } from "../../tests/helpers/cloud-world.ts"
 import { repoRunner } from "../../tests/helpers/repo-git.ts"
 import { setRecord, updateFollowState } from "../lib/board/board-follow-state.ts"
@@ -66,6 +68,11 @@ const withPr = (id: string, title: string, pr: number, rest: Json = {}): Json =>
 
 const exclude = (id: string, ...prs: string[]) =>
   withRun(repoRunner, () => updateFollowState(tmp, (state) => prs.forEach((pr) => setRecord(state, id, pr, { state: "ignored", mergedAt: "", stages: [], notified: null }))))
+
+function addCard(item: string): void {
+  const card = { id: `step-${item}-1`, kind: "step", title: "확인", run: "R", terminal: null, preview: null, item, step: 1, then: null, real: null, command: null, links: [] }
+  updateApprovals(tmp, (current, now) => ({ file: applyAdd(current, card as unknown as AddInput, now).file, result: null }))
+}
 
 test("정리한 뒤 묶을 수 있는 항목의 제목과 남은 단계를 후보로 내고, 작업 중이거나 기능 폴더가 연결된 항목은 뺀다", async () => {
   liveWorktree()
@@ -265,6 +272,8 @@ for (const [name, happen, reason] of [
 
 for (const [name, happen, check] of [
   ["worker 가 붙으면 합치지 않는다", () => change("b", working), () => assert.deepEqual(ids(), ["a", "b"])],
+  ["승인 카드가 생기면 합치지 않는다", () => addCard("b"), () => assert.deepEqual(ids(), ["a", "b"])],
+  ["없어질 항목의 PR 을 제외하면 합치지 않는다", () => exclude("b", "7"), () => assert.deepEqual(ids(), ["a", "b"])],
   [
     "단계가 더해지면 더한 단계까지 합친다",
     () => change("b", { details: [step("1. 문구 고치기", false), step("2. 새 단계", false)] }),
@@ -449,6 +458,9 @@ test("틀린 제안 파일과 없는 번호는 거절하고 아무것도 바꾸�
     [[["", ["a", "b"]]], /title 과 reason/],
     [[["묶음", ["a"]]], /둘 이상/],
     [[["묶음", ["a", "a"]]], /서로 다른/],
+    [[["묶음", ["a", "b"], ""]], /title 과 reason/],
+    [[["묶음", ["a", "b"], "첫 줄\n둘째 줄"]], /title 과 reason/],
+    [[["묶음", ["a", "b", 3 as unknown as string]]], /서로 다른/],
     [
       [
         ["하나", ["a", "b"]],
@@ -468,4 +480,46 @@ test("틀린 제안 파일과 없는 번호는 거절하고 아무것도 바꾸�
   const before = [bytes(), readFileSync(stateFile(), "utf8")]
   for (const answer of ["2", "x", "1,,", ""]) assert.equal((await command(["pick", answer])).code, 2, answer)
   assert.deepEqual([bytes(), readFileSync(stateFile(), "utf8")], before)
+})
+
+test("모두 거절된 새 제안은 앞서 보인 제안을 지우지 않는다", async () => {
+  save(todo("a", "가"), todo("b", "나"))
+  await ok([])
+  await proposed(["묶음", ["a", "b"]])
+  assert.equal((await propose(["틀린 묶음", ["a", "없는 항목"]])).code, 1)
+  await ok(["pick", "1"])
+  assert.deepEqual(ids(), ["a"])
+})
+
+test("앞서 합친 항목이 든 묶음을 고르지 않으면 다음 날에도 같은 묶음을 제안하지 못한다", async () => {
+  save(todo("x", "앞"), todo("a", "가"), todo("b", "나", { absorbed: ["old"] }))
+  await ok([])
+  await proposed(["묶음", ["a", "b"]])
+  await ok(["pick", "none"])
+  nextDay()
+  await ok([])
+  assert.match((await propose(["다시", ["a", "b"]])).stdout, /전에 고르지 않았거나 되돌린 묶음이다/)
+})
+
+test("stages 칸으로만 아는 머지 단계도 합친 항목에 옮겨, PR 이 머지되면 그 단계만 끝난다", async () => {
+  states["5"] = "OPEN"
+  save(todo("a", "가"), withPr("b", "나", 5, { stages: "pr=1,merge=2", details: [step("1. PR", true), step("2. 머지", false), step("3. 화면 확인", false)] }))
+  await ok([])
+  await proposed(["묶음", ["a", "b"]])
+  await ok(["pick", "1"])
+  states["5"] = "MERGED"
+  await syncOnce()
+  assert.deepEqual(open(byId("a")), ["1. 문구 고치기", "3. 나: 화면 확인"])
+})
+
+test("단계가 없던 항목을 합쳐 할 일이 생기면 상태도 함께 정해, 동기화 뒤에도 되돌릴 수 있다", async () => {
+  save(todo("a", "가", { details: [] }), todo("b", "나", { details: [] }))
+  await ok([])
+  const before = plain(items())
+  await proposed(["묶음", ["a", "b"]])
+  await ok(["pick", "1"])
+  assert.equal(byId("a").status, "doing")
+  await syncOnce()
+  await ok(["undo"])
+  assert.deepEqual(plain(items()), before)
 })
