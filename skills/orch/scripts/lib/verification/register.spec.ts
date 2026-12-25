@@ -7,7 +7,7 @@ import type { TestContext } from "node:test"
 import { MemoryGit } from "../../../../../modules/testkit/git-memory.ts"
 import { tempDir } from "../../../../../modules/testkit/temp.ts"
 import { emptyMemoryState, MemoryGitHub } from "../../../tests/fixtures/github-memory-model.ts"
-import { assign, choice, merge, pass, putRecord, recordEvents, recordFile, request, stopped } from "../../../tests/fixtures/verification-events.ts"
+import { assign, cancel, choice, merge, pass, putRecord, recordEvents, recordFile, request, stopped } from "../../../tests/fixtures/verification-events.ts"
 import { verifySpec } from "../../../tests/fixtures/verification-specs.ts"
 import { verificationState } from "../../core/verification.ts"
 import { parseVerification, renderVerification } from "../../core/verifications.schema.ts"
@@ -331,17 +331,34 @@ describe("PR 을 열기 전 검증의 대상 커밋", () => {
   })
 })
 
-describe("클라우드 지시서가 미리 고른 필요 없음", () => {
-  const work = { id: "job", spec: "/a.md", reason: "문서만 고친다" }
-  const choose = (w: ReturnType<typeof world>) => w.run(() => registerSpecChoice(w.repo, { branch: BRANCH, pr: 7 }, work))
+describe("클라우드 지시서가 미리 고른 독립 검증 여부", () => {
+  const choose = (w: ReturnType<typeof world>, choice: "needed" | "not-needed" = "not-needed") =>
+    w.run(() => registerSpecChoice(w.repo, { branch: BRANCH, pr: 7 }, { id: "job", spec: "/a.md", choice, reason: "문서만 고친다" }))
 
-  test("비어 있는 기록에는 한 번만 적고, 그 사이 들어온 선택이나 검증은 덮지 않는다", (t) => {
+  test("필요 없음은 비어 있는 기록에 한 번만 적고, 그 사이 들어온 선택이나 검증은 덮지 않는다", (t) => {
     const empty = world(t)
     assert.deepEqual([choose(empty), choose(empty), empty.events().length], [true, false, 1])
     for (const event of [choice(7, "needed"), request(7)]) {
       const w = world(t)
       w.put(event)
       assert.deepEqual([choose(w), w.events()], [false, [event]])
+    }
+  })
+
+  test("필요는 취소하지 않은 검증이 있을 때만 한 번 적고, 앞 선택은 덮지 않는다", (t) => {
+    for (const [events, added] of [
+      [[request(7)], true],
+      [[request(7), pass(7, "a".repeat(40))], true],
+      [[], false],
+      [[request(7), cancel(7)], false],
+      [[request(7), choice(7, "not-needed")], false],
+      [[request(null)], false],
+      [[request(7), request(null, "r2")], false],
+    ] as [VerificationEvent[], boolean][]) {
+      const w = world(t)
+      if (events.length > 0) w.put(...events)
+      const before = w.events().length
+      assert.deepEqual([choose(w, "needed"), choose(w, "needed"), w.events().length - before], [added, false, added ? 1 : 0], JSON.stringify(events.map((event) => event.type)))
     }
   })
 

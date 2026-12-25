@@ -89,7 +89,7 @@ type CancelEvent = Round & {
   run: string
 }
 
-// 이 PR 에 독립 검증이 필요한지의 답. 준비됨 보고가 적고, 클라우드 작업의 PR 에는 지시서의 merge.no_verification 칸을 읽은 루프가 적는다
+// 이 PR 에 독립 검증이 필요한지의 답. 준비됨 보고가 적고, 클라우드 작업의 PR 에는 지시서의 merge.verification 이나 merge.no_verification 칸을 읽은 루프가 적는다
 type ChoiceEvent = Common & {
   type: "choice"
   choice: "needed" | "not-needed"

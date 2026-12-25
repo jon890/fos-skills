@@ -5,15 +5,17 @@ import { syncBuiltinESMExports } from "node:module"
 import { dirname, join } from "node:path"
 import { describe, test } from "node:test"
 import type { TestContext } from "node:test"
-import { assign, cancel, choice, merge, pass, putRecord, recordEvents, request, stopped } from "../../../tests/fixtures/verification-events.ts"
+import { assign, cancel, choice, fail, merge, pass, putRecord, recordEvents, request, stopped } from "../../../tests/fixtures/verification-events.ts"
 import { verifySpec, workSpec } from "../../../tests/fixtures/verification-specs.ts"
 import { cloudRow } from "../../../tests/helpers/cloud-world.ts"
 import { BRANCH, COMMIT, verificationWorld } from "../../../tests/helpers/verification-world.ts"
+import { judgeReadiness } from "../../core/merge-readiness.ts"
 import { hasChoice, verificationHold, verificationState } from "../../core/verification.ts"
 import { parseVerification, renderVerification } from "../../core/verifications.schema.ts"
 import type { VerificationEvent } from "../../core/verifications.schema.ts"
 import type { CloudRecord } from "../../lib/cloud/records.ts"
 import { writeRecord } from "../../lib/distribution/handoff-records.ts"
+import { registerSpec } from "../../lib/verification/register.ts"
 import type { PrFacts } from "../../lib/github/port.ts"
 import type { Launch } from "../../lib/launch/launched-workers.schema.ts"
 import { initialState } from "./context.ts"
@@ -254,15 +256,82 @@ describe("클라우드 지시서에 미리 적은 독립 검증 선택", () => {
     }
   })
 
-  test("필요를 적은 PR 은 검증을 등록하고, 필요 없음으로 기록하지 않는다", async (t) => {
-    const w = cloud(t, "{verification: 권한을 바꾼다}")
+  const NEED = "권한을 바꾼다"
+  const needed = `{verification: ${NEED}}`
+
+  test("필요를 적은 클라우드 PR 은 열리기 전부터 막히고, 검증을 통과하면 자동 머지의 두 검증 조건을 채운다", async (t) => {
+    const w = cloud(t, needed, { pr: null, prBy: undefined }, [])
+    // 띄우기가 대기열에 넣기 전에 부르는 등록이다(worker/launch-worker.ts 의 registerLaunch)
+    w.as(null, () => registerSpec(w.repo, w.spec, w.text(needed), "K"))
+    await w.tick()
+    assert.deepEqual([w.state(null).status, w.events().length], ["waiting", 1])
+
+    // 클라우드 세션이 PR 을 연 틱
+    w.open = [own(1)]
+    w.records({})
+    await w.tick()
+    const [asked, chosen, ...rest] = w.events()
+    assert.deepEqual([asked.type, asked.pr, rest], ["request", 1, []])
+    const { id: _id, at: _at, ...saved } = chosen
+    assert.deepEqual(saved, { pr: 1, type: "choice", choice: "needed", dispatch: "job0", spec: { path: w.spec, reason: NEED } })
+    // 루프의 자동 머지가 묻는 조건 표를 그대로 돌린다. CI 는 통과했다
+    const waits = () =>
+      judgeReadiness(
+        {
+          pr: { number: 1, head: COMMIT, base: "main", branch: BRANCH, draft: false },
+          facts: {
+            verification: { ok: true, value: w.events() },
+            verificationCommit: { ok: true, value: null },
+            checks: { ok: true, value: [{ name: "Tests", status: "COMPLETED", conclusion: "SUCCESS" }], head: COMMIT },
+          },
+        },
+        { required: ["Tests"], allowFail: [], allowNoChecks: false, review: null, integrationRules: [], migrationDirs: {}, privateWords: false },
+        { scope: "light", only: ["verification", "verification-choice", "ci"], auto: { attempted: false } },
+      ).reasons.map((reason) => reason.code)
+    assert.deepEqual(waits(), ["verification-waiting"])
+    // 맥의 검증 worker 가 맡아 결과를 낸다
+    const round = "round" in asked ? asked.round : ""
+    const taken = assign(1, round)
+    w.put(asked, chosen, taken, fail(1, COMMIT, round))
+    assert.deepEqual(waits(), ["verification-failed"])
+    w.put(asked, chosen, taken, pass(1, COMMIT, round))
+    assert.deepEqual(waits(), [])
+    const before = w.events()
+    await w.tick()
+    assert.deepEqual([w.events(), w.missing()], [before, 0])
+  })
+
+  test("필요를 적었어도 취소한 검증만 있거나, 그 작업의 PR 이 확실하지 않거나, 이미 고른 PR 이면 필요를 적지 않는다", async (t) => {
+    const choices = (w: ReturnType<typeof cloud>) => w.events().flatMap((event) => (event.type === "choice" ? [event.choice] : []))
+    const cancelled = cloud(t, needed)
+    cancelled.put({ ...request(1), source: "spec", key: cancelled.spec } as VerificationEvent, cancel(1))
+    await cancelled.tick()
+    assert.deepEqual(cancelled.gate(), [false, null], "검증 없이 자동 머지가 열리지 않는다")
+    const guessed = cloud(t, needed, { prBy: "branch" })
+    await guessed.tick()
+    assert.deepEqual([choices(guessed), guessed.gate()], [[], [false, "verification-waiting"]])
+    const chosen = cloud(t, needed)
+    chosen.put(choice(1, "not-needed"))
+    await chosen.tick()
+    assert.deepEqual([choices(chosen), chosen.gate()], [["not-needed"], [true, "verification-waiting"]])
+  })
+
+  test("cloud: true 로 클라우드에서 시작한 작업도 필요를 적으면 그 선택을 기록한다", async (t) => {
+    const w = cloud(t, needed)
+    w.write("specs/spec-cloud.md", w.text(needed).replace("cloud: only", "cloud: true"))
+    await w.tick()
+    assert.deepEqual(w.gate(), [true, "verification-waiting"])
+  })
+
+  test("세션이 지시서와 다른 이름의 브랜치로 PR 을 열어도 필요를 적은 검증은 그 PR 을 막는다", async (t) => {
+    const w = cloud(t, needed, { branch: "claude/renamed" }, [own(1, { branch: "claude/renamed" })])
     await w.tick()
     await w.tick()
-    assert.deepEqual(
-      w.events().map((event) => event.type),
-      ["request"],
-    )
-    assert.deepEqual(w.gate(), [false, "verification-waiting"])
+    const events = recordEvents(w.orch, "claude/renamed")
+    assert.deepEqual([events.map((event) => event.type), verificationHold(events, 1)?.code], [["request"], "verification-waiting"])
+    const none = cloud(t, null, { branch: "claude/renamed" }, [own(1, { branch: "claude/renamed" })])
+    await none.tick()
+    assert.deepEqual(recordEvents(none.orch, "claude/renamed"), [])
   })
 
   test("아무것도 적지 않은 PR 은 지금처럼 선택을 기다리고 한 번 알린다. 뒤늦게 적으면 그때 기록한다", async (t) => {
