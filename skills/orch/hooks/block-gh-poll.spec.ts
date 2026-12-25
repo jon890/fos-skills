@@ -1,0 +1,158 @@
+// PR 과 CI 의 상태를 짧은 간격으로 되풀이해 묻는 명령만 막고, 한 번 묻는 명령과 간격을 알 수 없는 명령은 통과시키는지 본다.
+// hook 의 main 을 이 프로세스에서 부르고 stdin 대신 입력 글을 넘긴다. 저장소 위치를 묻는 git 은 가짜가 답하고 gh 는 부르지 않는다.
+import assert from "node:assert/strict"
+import { mkdirSync } from "node:fs"
+import { join } from "node:path"
+import { describe, test, type TestContext } from "node:test"
+import { tempDir } from "../../../modules/testkit/temp.ts"
+import { inProcess } from "../tests/helpers/in-process.ts"
+import { linkedWorktree, repoRunner } from "../tests/helpers/repo-git.ts"
+import { main } from "./block-gh-poll.ts"
+
+function makeRepo(t: TestContext, orch = true): string {
+  const repo = tempDir("gh-poll-hook-", t)
+  mkdirSync(join(repo, ".git"))
+  if (orch) mkdirSync(join(repo, ".orch"))
+  return repo
+}
+
+const inputOf = (command: string, cwd: string, tool = "Bash") => JSON.stringify({ hook_event_name: "PreToolUse", tool_name: tool, tool_input: { command }, cwd })
+
+// 막으면 거절 글, 통과하면 null 이다
+async function denial(input: string, cwd: string): Promise<string | null> {
+  const done = await inProcess(() => main(() => input), { cwd, env: { ORCH_DIR: undefined }, runner: repoRunner })
+  assert.equal(done.code, 0, done.stderr)
+  if (done.stdout === "") return null
+  const out = JSON.parse(done.stdout).hookSpecificOutput
+  assert.equal(out.permissionDecision, "deny")
+  return out.permissionDecisionReason
+}
+
+const DENIED: Record<string, string[]> = {
+  "한도를 채운 실제 명령을 막는다": [
+    'for i in $(seq 1 180); do R=$(gh api "repos/o/r/commits/$H/check-runs?per_page=100" --jq .check_runs); echo "$R" | grep -q in_progress && break; sleep 15; done',
+    "until [ \"$(gh pr checks 27 | awk -F'\\t' '$2==\"pending\"' | wc -l)\" = 0 ]; do n=$((n+1)); [ $n -gt 120 ] && break; sleep 45; done",
+    "gh pr checks 27 --watch --interval 20",
+    "gh pr checks 27 --watch -i 30",
+  ],
+  "반복문 안에서 PR 이나 CI 의 상태를 묻는 명령마다 막는다": [
+    "while true; do gh pr checks 27; sleep 60; done",
+    "while true; do gh pr view 27 --json state; sleep 60; done",
+    "while true; do gh pr status; sleep 60; done",
+    "while true; do gh run list -L 1; sleep 60; done",
+    "while true; do gh run view 5; sleep 60; done",
+    "while true; do gh -R o/r pr checks 27; sleep 60; done",
+    "while true; do gh api repos/o/r/commits/main/check-suites; sleep 60; done",
+    "while true; do gh api repos/o/r/commits/$(git rev-parse HEAD)/status; sleep 60; done",
+    "while true; do gh api -H 'Accept: application/json' repos/o/r/actions/runs/5; sleep 60; done",
+    "while true; do gh api repos/o/r/pulls/27 --jq .merged; sleep 60; done",
+    'while true; do gh api "repos/o/r/pulls/$PR"; sleep 60; done',
+    "while true; do gh api -X GET repos/o/r/actions/runs -f branch=main; sleep 60; done",
+  ],
+  "반복문을 다른 꼴로 적어도 막는다": [
+    "while ! gh pr checks 27 --required; do sleep 30; done",
+    "while sleep 30; do gh pr checks 27; done",
+    "for ((i = 0; i < 9; i++)); do gh pr checks 27; sleep 30; done",
+    "while true\ndo\n  gh pr checks 27\n  sleep 30\ndone",
+    "if true; then while true; do gh pr checks 27 || sleep 30; done; fi",
+    "(while true; do gh pr checks 27; sleep 30; done) > log 2>&1 &",
+    "timeout 600 bash -c 'until gh pr checks 27; do sleep 30; done'",
+    "while true; do bash -c 'gh pr checks 27'; sleep 30; done",
+    "while true; do timeout 20 gh pr checks 27; sleep 30; done",
+    "function poll { while true; do gh pr checks 27; sleep 30; done; }; poll",
+    "while true; do for p in 1 2; do gh pr view $p; done; sleep 30; done",
+    "for p in 1 2; do until gh pr checks $p; do sleep 30; done; done",
+    "echo a; done_at=1; while true; do case $x in a) gh pr checks 27;; esac; sleep 30; done",
+  ],
+  "간격의 단위를 읽어 120초보다 짧으면 막는다": [
+    "while true; do gh pr checks 27; sleep 119; done",
+    "while true; do gh pr checks 27; sleep 15s; done",
+    "while true; do gh pr checks 27; sleep 1m; done",
+    "while true; do gh pr checks 27; sleep 1m 30s; done",
+    "while true; do gh pr checks 27; sleep .5; done",
+    "gh run watch 5 --interval=119",
+    "gh run watch 5 -i60",
+  ],
+  "gh 의 watch 에 간격을 적지 않으면 기본값으로 보고 막는다": [
+    "gh pr checks 27 --watch",
+    "gh pr checks --watch --fail-fast 27 | tail -5",
+    "gh run watch 5 --exit-status",
+    "timeout 600 gh run watch 5",
+  ],
+}
+
+const PASSED: Record<string, string[]> = {
+  "한 번만 묻는 명령": ["gh pr checks 27", "sleep 30; gh pr checks 27", "gh api repos/o/r/commits/main/check-runs", "gh run watch --help", "gh pr checks --watch=false 27"],
+  "PR 여러 개를 한 번씩 도는 for": ["for p in 1 2 3; do gh pr view $p --json state; done", "sleep 5; for p in 1 2 3; do gh pr checks $p; done; sleep 5"],
+  "간격이 120초 이상인 반복": [
+    "while true; do gh pr checks 27; sleep 120; done",
+    "until gh pr checks 27; do sleep 2m; done",
+    "while true; do gh pr checks 27; sleep 60; echo x; sleep 60; done",
+    "gh pr checks 27 --watch --interval 120",
+    "gh run watch 5 -i 300",
+  ],
+  "간격을 알 수 없는 반복": [
+    "while true; do gh pr checks 27; sleep $WAIT; done",
+    'while true; do gh pr checks 27; sleep "$((n * 5))"; done',
+    "while true; do gh pr checks 27; for i in 1 2 3 4; do sleep 30; done; done",
+    'gh pr checks 27 --watch --interval "$WAIT"',
+  ],
+  "파일이나 프로세스만 기다리는 반복": [
+    "until [ -f done ]; do sleep 5; done; gh pr checks 27",
+    "gh pr checks 27; while kill -0 $PID; do sleep 1; done",
+    "for p in $(gh run list --json databaseId --jq '.[].databaseId'); do echo $p; sleep 1; done",
+    "while read -r line; do echo $line; sleep 1; done < <(gh pr checks 27)",
+  ],
+  "상태가 아닌 것을 묻거나 쓰는 반복": [
+    "for p in 1 2; do gh pr comment $p --body x; sleep 5; done",
+    "for r in 1 2; do gh api -X POST repos/o/r/actions/runs/$r/rerun; sleep 5; done",
+    "for p in 1 2; do gh api repos/o/r/pulls/$p/comments -f body=x; sleep 5; done",
+    "while true; do gh api rate_limit; sleep 5; done",
+  ],
+  "따옴표, 주석, heredoc 안의 글": [
+    "echo 'while true; do gh pr checks 27; sleep 5; done'",
+    'git commit -m "gh pr checks 27 --watch 를 막는다"',
+    "ls # gh run watch 5",
+    "cat <<'EOF'\nwhile true; do gh pr checks 27; sleep 5; done\nEOF",
+    "while true; do echo 'gh pr checks 27'; sleep 5; done",
+  ],
+  "셸도 돌리지 못할 글": ["while true; do gh pr checks 27; sleep 5; echo 'x; done"],
+}
+
+describe("PR 과 CI 상태의 반복 조회", () => {
+  for (const [name, commands] of Object.entries(DENIED)) {
+    test(name, async (t) => {
+      const repo = makeRepo(t)
+      for (const command of commands) assert.notEqual(await denial(inputOf(command, repo), repo), null, command)
+    })
+  }
+
+  for (const [name, commands] of Object.entries(PASSED)) {
+    test(`막지 않는다: ${name}`, async (t) => {
+      const repo = makeRepo(t)
+      for (const command of commands) assert.equal(await denial(inputOf(command, repo), repo), null, command)
+    })
+  }
+
+  test("거절 글이 간격, 막은 이유, 대신 쓸 명령을 알린다", async (t) => {
+    const repo = makeRepo(t)
+    const reason = await denial(inputOf("while true; do gh pr checks 27; sleep 15; done", repo), repo)
+    for (const part of [/`gh pr checks` .*15초마다/, /모든 저장소와 원격 인스턴스의 세션이 함께/, /상주 루프가 알리니/, /`orch queue gate <PR> --wait`/, /120초 이상/]) assert.match(reason ?? "", part)
+  })
+
+  test("orch 를 쓰지 않는 저장소에서는 막지 않고, cd 로 orch 저장소에 가면 막는다", async (t) => {
+    const [plain, orch] = [makeRepo(t, false), makeRepo(t)]
+    const worktree = join(orch, "worktrees", "one")
+    linkedWorktree(orch, worktree)
+    const command = "gh pr checks 27 --watch"
+    assert.equal(await denial(inputOf(command, plain), plain), null)
+    assert.equal(await denial(inputOf(`cd ${join(plain, "none")}; ${command}`, plain), plain), null)
+    assert.notEqual(await denial(inputOf(command, worktree), worktree), null)
+    assert.notEqual(await denial(inputOf(`cd ${orch} && ${command}`, plain), plain), null)
+  })
+
+  test("Bash 가 아닌 도구와 읽지 못한 입력은 막지 않는다", async (t) => {
+    const repo = makeRepo(t)
+    for (const input of [inputOf("gh run watch 5", repo, "Read"), "not json", "null", ""]) assert.equal(await denial(input, repo), null)
+  })
+})
