@@ -50,6 +50,23 @@ test("Orca 가 옵션을 거절한 호출이 있으면 명령, 옵션, 시각, �
   assert.match(doctorNext(out)[0], /다음: .*orch 를 갱신한다/)
 })
 
+test("사람이 -- 뒤에 잘못 적은 옵션처럼 orch 코드에 없는 옵션은 알리지 않고 지운다", () => {
+  reject(["orchestration", "worker-start", "--modle", "opus"], "Unknown flag --modle for command: orchestration worker-start")
+  // 코드에 있는 옵션이 섞여 있으면 그것만 알린다
+  rejectFrom()
+  const { out } = lines([runList("limit")])
+  assert.match(out.join("\n"), /^ORCA-FLAG-REJECTED orchestration run-list --from [^;]*$/)
+  assert.deepEqual(
+    readRejectedFlags().map((row) => row.flag),
+    ["--from"],
+  )
+})
+
+test("다른 Orca 로 보낸 호출에서만 거절됐으면 그렇다고 함께 알린다", () => {
+  reject(["orchestration", "send", "--on", "peer"], "Unknown flag --on for command: orchestration send")
+  assert.match(lines([]).out[0], /orchestration send --on \(다른 Orca 로 보낸 호출\) /)
+})
+
 test("거절된 기록이 없으면 orca 를 부르지 않고 아무 줄도 내지 않는다", () => {
   assert.deepEqual(lines([]), { out: [], calls: [] })
 })

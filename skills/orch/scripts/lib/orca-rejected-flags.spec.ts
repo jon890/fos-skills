@@ -33,17 +33,23 @@ const later = () => performance.now() + 60_000
 
 describe("거절 알아보기", () => {
   test("모르는 옵션이라는 거절에서 명령과 옵션 이름을 읽는다", () => {
-    const want = { command: "orchestration run-list", flag: "--from" }
+    const want = { command: "orchestration run-list", flag: "--from", remote: false }
     assert.deepEqual(rejectionOf(RUN_LIST, UNKNOWN_FROM), want)
     assert.deepEqual(rejectionOf(["orchestration", "run-list", "--from=term_secret"], UNKNOWN_FROM), want)
     // --json 없이 부르면 stderr 에만 있다
     const plain = failed("", "Next step: Valid flags: --cursor\nerror: invalid_argument: Unknown flag --from for command: orchestration run-list\n")
     assert.deepEqual(rejectionOf(RUN_LIST, plain), want)
+    // --full 을 붙이면 앞의 오류 코드가 없다
+    assert.deepEqual(rejectionOf(RUN_LIST, failed("", "Unknown flag --from for command: orchestration run-list\nNext step: Valid flags: --cursor\n")), want)
   })
 
   test("모르는 명령이라는 거절에서는 앞 두 낱말만 읽고 뒤에 붙은 값은 읽지 않는다", () => {
-    assert.deepEqual(rejectionOf(["orchestration", "nosuch", "hunter", "--json"], rejected("Unknown command: orchestration nosuch hunter")), { command: "orchestration nosuch", flag: null })
-    assert.deepEqual(rejectionOf(["nosuch", "pa55word"], rejected("Unknown command: nosuch pa55word")), { command: "nosuch", flag: null })
+    assert.deepEqual(rejectionOf(["orchestration", "nosuch", "hunter", "--json"], rejected("Unknown command: orchestration nosuch hunter")), {
+      command: "orchestration nosuch",
+      flag: null,
+      remote: false,
+    })
+    assert.deepEqual(rejectionOf(["nosuch", "pa55word"], rejected("Unknown command: nosuch pa55word")), { command: "nosuch", flag: null, remote: false })
   })
 
   test("값이 틀리거나 빠진 거절과 다른 실패는 기록 대상이 아니다", () => {
@@ -58,8 +64,9 @@ describe("거절 알아보기", () => {
     assert.equal(rejectionOf(["terminal", "send", "--text", text], rejected(`Unknown flag ${text} for command: terminal send`)), null)
   })
 
-  test("다른 Orca 로 보내는 호출의 거절은 상대 버전 때문일 수 있어 뺀다", () => {
-    for (const remote of [["--on", "peer"], ["--on=peer"], ["--environment", "peer"], ["--pairing-code", "x"]]) assert.equal(rejectionOf([...RUN_LIST, ...remote], UNKNOWN_FROM), null, remote[0])
+  test("다른 Orca 로 보내는 호출의 거절은 따로 표시한다", () => {
+    for (const remote of [["--on", "peer"], ["--on=peer"], ["--environment", "peer"], ["--pairing-code", "x"]])
+      assert.equal(rejectionOf([...RUN_LIST, ...remote], UNKNOWN_FROM)?.remote, true, remote[0])
   })
 })
 
@@ -69,10 +76,19 @@ describe("거절 기록", () => {
     noteRejection(RUN_LIST, UNKNOWN_FROM, 5_000)
     noteRejection(["orchestration", "nosuch"], rejected("Unknown command: orchestration nosuch"), 6_000)
     assert.deepEqual(readRejectedFlags(), [
-      { command: "orchestration run-list", flag: "--from", version: "1.4.321", first: 1_000, last: 5_000 },
-      { command: "orchestration nosuch", flag: null, version: "1.4.321", first: 6_000, last: 6_000 },
+      { command: "orchestration run-list", flag: "--from", version: "1.4.321", remote: false, first: 1_000, last: 5_000 },
+      { command: "orchestration nosuch", flag: null, version: "1.4.321", remote: false, first: 6_000, last: 6_000 },
     ])
     assert.doesNotMatch(readFileSync(file, "utf8"), /term_secret/)
+  })
+
+  test("이 컴퓨터의 Orca 로 보낸 호출에서 한 번이라도 거절되면 다른 Orca 로 보낸 호출로 표시하지 않는다", () => {
+    const remote = () => readRejectedFlags().map((row) => row.remote)
+    noteRejection([...RUN_LIST, "--on", "peer"], UNKNOWN_FROM)
+    assert.deepEqual(remote(), [true])
+    noteRejection(RUN_LIST, UNKNOWN_FROM)
+    noteRejection([...RUN_LIST, "--on", "peer"], UNKNOWN_FROM)
+    assert.deepEqual(remote(), [false])
   })
 
   test("다른 프로세스가 쓰는 중이면 기다리지 않고, 원래 결과도 그대로 돌려준다", () => {

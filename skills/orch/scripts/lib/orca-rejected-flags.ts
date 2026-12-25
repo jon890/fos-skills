@@ -5,10 +5,11 @@
 // 거절의 꼴(Orca 1.4.321 실측). 종료 코드는 1 이고 error.code 는 모두 invalid_argument 다. 값이 빠지거나 틀린 거절도 코드가 같아 메시지로 가린다.
 //   모르는 옵션  `Unknown flag --bogus for command: orchestration run-list`
 //   모르는 명령  `Unknown command: orchestration nosuch`   남는 위치 인자도 이 꼴이고 뒤에 그 인자가 붙는다
-//   --json 이면 stdout 의 봉투에, 아니면 stderr 의 `error: invalid_argument: ` 줄에 있다.
+//   --json 이면 stdout 의 봉투에, 아니면 stderr 의 한 줄에 있다. 그 줄 앞의 `error: invalid_argument: ` 는 명령에 따라 없을 수 있다.
 //
 // 보는 호출: proc.ts 의 run, runAsync 로 orcaBin() 을 실제로 띄운 것이다. lib/orca.ts 가 watchFailures 로 등록하므로 그 모듈을 불러온 프로세스만 본다.
-// 적지 않는 호출: 다른 Orca 로 보내는 것(REMOTE). 상대가 옛 버전이라 거절했을 수 있고, 여기 설치된 Orca 로는 고쳐졌는지 알 수 없다.
+// lib/orca.ts 를 불러오지 않는 hooks/worktree-create.ts 와 다른 스킬(machine-cleanup, browser-driver)의 호출은 보지 못한다.
+// 다른 Orca 로 보내는 호출(REMOTE)은 remote 로 구분한다. Orca 1.4.321 은 상대를 고르기 전에 이 컴퓨터에서 옵션을 검사하지만, 상대의 버전 때문일 가능성을 읽는 사람이 알게 한다.
 //
 // 훅에서도 부르므로 잠금을 기다리지 않는다. 다른 프로세스가 쓰는 중이면 적지 않고, 다음 거절이 적는다.
 // 테스트 프로세스와 그 자식은 ORCH_MACHINE_DIR 로 폴더를 받았을 때만 읽고 쓴다. 가짜 orca 의 거절이 실제 머신 폴더에 남지 않게 하려는 것이다.
@@ -30,7 +31,7 @@ const UNKNOWN_FLAG = /^Unknown flag (--[a-z][a-z-]{0,39}) for command: ([a-z][a-
 const MAX_OUTPUT = 64 * 1024
 const DROP_WAIT_MS = 1_000
 
-export type Rejection = Pick<RejectedFlag, "command" | "flag">
+export type Rejection = Pick<RejectedFlag, "command" | "flag" | "remote">
 
 function rejectedFile(): string | null {
   if (!process.env.ORCH_MACHINE_DIR && isTestProcess(process)) return null
@@ -46,21 +47,21 @@ function invalidArgument({ stdout, stderr }: RunResult): string {
       /* 봉투가 아니면 stderr 를 본다 */
     }
   }
-  return stderr.length <= MAX_OUTPUT ? (/^error: invalid_argument: (.*)$/m.exec(stderr)?.[1] ?? "") : ""
+  return stderr.length <= MAX_OUTPUT ? (/^(?:error: invalid_argument: )?(Unknown (?:flag|command).*)$/m.exec(stderr)?.[1] ?? "") : ""
 }
 
 // args 는 실행 파일을 뺀 인자다. 인자를 모른다는 거절이 아니면 null 이다
 export function rejectionOf(args: string[], done: RunResult): Rejection | null {
   const names = args.map((arg) => arg.split("=", 1)[0])
-  if (names.some((name) => REMOTE.includes(name))) return null
+  const remote = names.some((name) => REMOTE.includes(name))
   const message = invalidArgument(done)
   const unknown = UNKNOWN_FLAG.exec(message)
-  if (unknown) return names.includes(unknown[1]) ? { command: unknown[2], flag: unknown[1] } : null
+  if (unknown) return names.includes(unknown[1]) ? { command: unknown[2], flag: unknown[1], remote } : null
   if (!message.startsWith("Unknown command: ")) return null
   // 메시지에는 위치 인자의 값도 있어, 우리가 부른 앞 두 낱말만 적는다
   const command = args.slice(0, 2)
   if (!WORD.test(command[0] ?? "")) return null
-  return { command: command.filter((word) => WORD.test(word)).join(" "), flag: null }
+  return { command: command.filter((word) => WORD.test(word)).join(" "), flag: null, remote }
 }
 
 export function readRejectedFlags(): RejectedFlag[] {
@@ -90,8 +91,9 @@ export function noteRejection(args: string[], done: RunResult, now = Date.now())
   const version = process.env.ORCA_APP_VERSION || null
   update(file, 0, (rows) => {
     const same = (row: RejectedFlag) => row.command === found.command && row.flag === found.flag
-    const first = rows.find(same)?.first ?? now
-    return [...rows.filter((row) => !same(row)), { ...found, version, first, last: now }]
+    const before = rows.find(same)
+    const remote = found.remote && (before?.remote ?? true)
+    return [...rows.filter((row) => !same(row)), { ...found, version, remote, first: before?.first ?? now, last: now }]
   })
 }
 
