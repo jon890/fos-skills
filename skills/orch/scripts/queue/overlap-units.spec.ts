@@ -7,7 +7,7 @@ import { mkdirSync, mkdtempSync, realpathSync, rmSync, unlinkSync, writeFileSync
 import { tmpdir } from "node:os"
 import { dirname, join } from "node:path"
 import { afterEach, beforeEach, describe, test } from "node:test"
-import { groupMap, judge as judgeRaw, parseSharedGroup, unitOf, verdictText } from "../core/overlap.ts"
+import { groupMap, isDoc, judge as judgeRaw, parseSharedGroup, unitOf, verdictText } from "../core/overlap.ts"
 import type { JudgeOptions } from "../core/overlap.ts"
 import { MemoryGit } from "../../../../modules/testkit/git-memory.ts"
 import { main } from "./overlap_units.ts"
@@ -45,6 +45,44 @@ describe("unitOf", () => {
 
   test("접두를 바꿀 수 있다", async () => {
     assert.equal(unitOf("apps/web/src/a.ts", "apps/"), "web")
+  })
+
+  test("접두를 비우면 맨 위 폴더로 묶지 않고 경로 자체가 단위다", async () => {
+    assert.equal(unitOf("docs/a.txt", ""), "docs/a.txt")
+  })
+})
+
+describe("isDoc", () => {
+  test("glob 은 경로 전체에 맞아야 하고, 점은 글자 그대로다", async () => {
+    // 하나라도 넓게 맞으면 코드를 바꾼 PR 이 문서 PR 로 보여 겹쳐도 바로 머지된다
+    for (const [glob, doc, code] of [
+      ["docs/*", "docs/a/b.txt", "src/docs/a.ts"],
+      ["*.md", "docs/a.md", "src/a.md.ts"],
+      ["*.md", "a.md", "src/readmd"],
+    ]) {
+      assert.equal(isDoc(doc, [glob]), true, `${glob} ${doc}`)
+      assert.equal(isDoc(code, [glob]), false, `${glob} ${code}`)
+    }
+  })
+
+  test("물음표와 대괄호는 fnmatch 처럼 한 글자에 맞는다", async () => {
+    for (const [glob, doc, code] of [
+      ["v?.txt", "v1.txt", "v12.txt"],
+      ["[ab].txt", "a.txt", "c.txt"],
+      ["[!ab].txt", "c.txt", "a.txt"],
+      // ^ 는 부정이 아니라 고를 글자다
+      ["[^a].txt", "^.txt", "b.txt"],
+      ["[\\d].txt", "d.txt", "1.txt"],
+      // 닫히지 않은 [ 는 글자 그대로다
+      ["a[b.txt", "a[b.txt", "ab.txt"],
+    ]) {
+      assert.equal(isDoc(doc, [glob]), true, `${glob} ${doc}`)
+      assert.equal(isDoc(code, [glob]), false, `${glob} ${code}`)
+    }
+  })
+
+  test("줄바꿈이 든 경로도 별표에 맞는다", async () => {
+    assert.equal(isDoc("docs/a\nb.txt", ["docs/*"]), true)
   })
 })
 
@@ -134,6 +172,12 @@ describe("judge", () => {
       ),
       { a: "a+b", b: "a+b" },
     )
+  })
+
+  test("묶음 값에 남은 빈 조각은 두 묶음에 함께 든 단위로 세지 않는다", async () => {
+    // 앞지르기 판정은 옵션 값을 쉼표로 나누기만 한 묶음을 넘긴다
+    const groups = ["web,bff,", "db,,job"].map((group) => group.split(","))
+    assert.equal(text(["modules/web/A.ts"], ["modules/bff/B.java"], { groups }), "갱신 필요(단위 겹침: web+bff)")
   })
 
   test("공용 묶음은 PR 과 base 가 둘 다 그 묶음을 바꿨을 때만 갱신 필요다", async () => {
@@ -331,6 +375,40 @@ describe("overlap_units 명령", () => {
     const [code, out] = await cli()
     assert.equal(code, 1)
     assert.match(out, /api/)
+  })
+
+  test("base 가 이름을 바꾼 파일도 옛 모듈을 센다", async () => {
+    git("checkout", "-q", "-b", "feature")
+    write("modules/api/B.java", "pr")
+    commit("pr")
+    git("checkout", "-q", "main")
+    unlinkSync(join(repo, "modules/api/A.java"))
+    write("modules/db/A.java", "a")
+    commit("rename")
+    assert.deepEqual(await cli(), [1, "갱신 필요(단위 겹침: api)", ""])
+  })
+
+  test("--unit-prefix 로 준 폴더 아래의 첫 폴더가 단위다", async () => {
+    diverge("apps/web/A.ts", "apps/web/B.ts")
+    assert.deepEqual(await cli(["--unit-prefix", "apps/"]), [1, "갱신 필요(단위 겹침: web)", ""])
+    assert.deepEqual(await cli(), [0, "바로 머지", ""])
+  })
+
+  test("--docs-glob 에 맞는 파일은 양쪽이 함께 바꿔도 겹침이 아니다", async () => {
+    diverge("docs/guide.txt", "docs/guide.txt")
+    assert.deepEqual(await cli(), [0, "바로 머지", ""])
+    assert.deepEqual(await call(["--repo", repo, "--base", "main", "--head", "feature"]), [1, "갱신 필요(단위 겹침: docs/guide.txt)", ""])
+  })
+
+  test("--base 나 --head 를 빠뜨리면 바로 머지로 끝내지 않고 사용법 오류로 끝난다", async () => {
+    for (const given of [
+      ["--base", "main"],
+      ["--head", "main"],
+    ]) {
+      const [code, out, err] = await call(["--repo", repo, ...given])
+      assert.deepEqual([code, out], [2, ""], given.join(" "))
+      assert.match(err, /--base 와 --head 가 필요하다/)
+    }
   })
 
   test("--unit-group 옵션", async () => {
