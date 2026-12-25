@@ -281,7 +281,7 @@ export const VERIFY_ADD: HelpDoc = {
 export const VERIFY_REMOVE: HelpDoc = {
   command: "orch worktree verify-remove",
   purpose:
-    "verify-add 가 만든 워크트리를 지운다. 기록이 없거나, 지우면 잃을 커밋이 있거나, HEAD 를 옮긴 뒤 추적 파일을 고쳤거나, 안에 다른 워크트리가 있으면 거부한다. HEAD 가 움직였거나 거쳐 간 커밋이 로컬 브랜치에 없으면 원격을 받아 확인하고, 못 받으면 거부한다.",
+    "verify-add 가 만든 워크트리를 지운다. 기록이 없거나, 지우면 잃을 커밋이 있거나, HEAD 를 옮긴 뒤 추적 파일을 고쳤거나, 안에 다른 워크트리가 있으면 거부한다. 움직인 HEAD 나 로컬 브랜치에 없는 거쳐 간 커밋은, 지금 있는 원격 추적 브랜치에도 없으면 원격을 받지 않고 거부한다. 있으면 원격을 받아 받은 브랜치에 있을 때만 지운다.",
   args: "--name <이름> [--repo DIR]",
   options: [["--name", "워크트리 이름"], REPO],
   exit: "0 지웠거나 이미 없다, 1 거부하거나 실패, 2 사용법 오류",
