@@ -198,6 +198,27 @@ test("클라우드 PR 이 충돌하면 그 세션에 글을 한 번 보내고, �
   assert.deepEqual(sent("CONFLICT-ORPHAN"), [])
 })
 
+test("git 이 충돌이라고 하면서 파일을 알려 주지 않으면 세션에 보낸 충돌을 풀린 것으로 보지 않고 이유를 알린다", async () => {
+  const problem = () => (JSON.parse(readFileSync(orchFile("state", "cloud-sessions.json"), "utf8")) as CloudRecord[])[0].problems?.conflict
+  record()
+  conflicted()
+  await tick()
+  const before = problem()
+  assert.equal(before?.count, 1)
+  const real = runGit
+  // 한 폴더를 둘로 나눠 옮긴 PR 에서 git 2.43 이 이렇게 답한다. 종료 코드 1 에 트리 id 만 있고 파일 줄이 없다
+  runGit = (argv, opts) => (argv.includes("merge-tree") ? answer(`${"f".repeat(40)}\n`, 1) : real(argv, opts))
+  await tick()
+  assert.deepEqual(problem(), before)
+  assert.equal(orders.length, 1)
+  assert.match(
+    sent("WATCH-ERROR")
+      .map((one) => one.text)
+      .join("\n"),
+    /conflicts: #7 의 충돌을 확인하지 못했다: 충돌하지만 git 이 파일을 알려 주지 않았다/,
+  )
+})
+
 test("계약 파일만 충돌한 클라우드 PR 은 자동 합치기를 해 보고, 풀지 못하면 세션에 보낸다", async () => {
   write(orchFile("config.json"), { queue: { required: ["test"] }, contracts: { merge_command: "false", paths: "a\\.txt" } })
   record()

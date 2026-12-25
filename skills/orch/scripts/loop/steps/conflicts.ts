@@ -146,13 +146,18 @@ function contractsFirst(repo: string, pr: OpenPr, files: string[]): boolean {
   return contracts !== null && onlyContracts(files, contracts)
 }
 
-// 이번 틱에 찾은 이 PR 의 충돌 파일. 모르거나 자동 합치기를 아직 해 보지 않았으면 null 이다
-function conflictFiles(repo: string, found: Found | null, pr: OwnPr): string[] | null {
+// 이번 틱에 찾은 이 PR 의 충돌 파일. 모르거나 자동 합치기를 아직 해 보지 않았으면 null 이다. unread 는 확인하지 못한 이유를 받는다
+function conflictFiles(repo: string, found: Found | null, pr: OwnPr, unread: (reason: string) => void): string[] | null {
   const same = (one: OpenPr) => one.number === pr.number && one.headRefOid === pr.head
   if (!found) return null
   if (found.clean.some(same)) return []
   const hit = found.found.find((one) => same(one.pr))
   if (!hit) return null
+  // 폴더를 둘로 나눠 옮긴 충돌은 git 이 파일을 알려 주지 않는다. 빈 목록은 충돌이 없다는 뜻이라 확인하지 못한 것으로 둔다
+  if (hit.files.length === 0) {
+    unread(`#${pr.number} 의 충돌을 확인하지 못했다: 충돌하지만 git 이 파일을 알려 주지 않았다`)
+    return null
+  }
   const tried = Object.hasOwn(loadNotified(notifiedFile(repo)), notifiedKey(pr.number, pr.head, hit.files))
   return tried || !contractsFirst(repo, hit.pr, hit.files) ? hit.files : null
 }
@@ -179,7 +184,8 @@ export async function settleConflicts(ctx: StepContext, state: StepState): Promi
   }
   if (cloudOpen(ctx.repo).size > 0) {
     try {
-      const facts = { conflict: (pr: OwnPr) => conflictFiles(ctx.repo, found, pr), threads: (pr: OwnPr) => state.threads.get(pr.number) ?? null, unread: (reason: string) => void failed.push(reason) }
+      const unread = (reason: string) => void failed.push(reason)
+      const facts = { conflict: (pr: OwnPr) => conflictFiles(ctx.repo, found, pr, unread), threads: (pr: OwnPr) => state.threads.get(pr.number) ?? null, unread }
       failed.push(...relayOpenProblems(ctx, prs.mine, facts, sendToRun(ctx.repo)))
     } catch (e) {
       failed.push(oneLine(e))
