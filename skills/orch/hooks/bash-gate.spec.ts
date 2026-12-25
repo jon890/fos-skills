@@ -329,7 +329,13 @@ const LONG: Record<string, Long[]> = {
   // 백틱이 섞이면 바깥에서 읽은 명령 치환을 `sh -c` 의 글에서 다시 읽는다. 답을 기억하지 않으면 겹마다 두 배가 된다
   "block-kill-by-name.ts": [...NESTED, { unit: ['sh -c "$(echo `ls`; ', ')"'], count: 24 }, ...of("| a", "! ", "env ", "nohup ", "function f { ")],
   "block-tool-results.ts": [...NESTED, ...of("x=$x$x;", "{ "), { unit: ['x="$(sh -c "$(', ')")"'], count: 40 }],
-  "block-gh-poll.ts": [...NESTED, ...of("if ", "fi ", "{ ")],
+  // 같은 조회를 하나씩 따로 적으면 뒤의 둘이 겹마다 는다
+  "block-gh-poll.ts": [
+    ...NESTED,
+    ...of("if ", "fi ", "{ "),
+    { unit: ['while a; do sh -c "$(gh pr view 3; ', ')"; done'], count: 24 },
+    { unit: ["while a; do gh pr view 3; ", "; break 9999; done"], count: 2_400 },
+  ],
 }
 
 describe("긴 명령에서 규칙이 끝나는 시간", () => {
