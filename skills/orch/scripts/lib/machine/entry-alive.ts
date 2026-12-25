@@ -1,5 +1,5 @@
 // 대기열 등록(heavy-slot/<pid>.json)의 pid 가 아직 그 검사인지 확인한다.
-// 자리를 잡는 쪽(slot/heavy-slot.ts 의 Queue)과 잠금 없이 앞선 검사의 몫을 읽는 쪽(memory-need.ts 의 earlierShares)이 함께 쓴다.
+// 자리를 잡는 쪽(slot/heavy-slot.ts 의 Queue)과, 잠금 없이 앞선 검사의 몫을 읽는 쪽(memory-need.ts 의 earlierShares), 오래 쥐거나 기다린 검사를 알리는 쪽(heavy-hold.ts)이 함께 쓴다.
 // 한쪽만 신호 0 으로 보면, 자리는 회수됐는데 끝난 검사의 메모리 몫을 계속 기다린다.
 
 import { readFileSync } from "node:fs"
