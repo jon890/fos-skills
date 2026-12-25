@@ -64,7 +64,6 @@ export type Target = { id: string; send: (wait: Wait, repo: string) => Sent }
 export type MainStuckDeps = {
   repo: string
   nowMs: () => number
-  limits: Record<WaitKind, number>
   // 화면에서 답을 기다리는 터미널마다의 상태. 읽지 못하면 이유다
   readWaits: () => Map<string, Wait> | string
   findMain: () => MainResult
@@ -123,7 +122,7 @@ export function findMainWithin(find: () => MainResult, limitMs = FIND_MAIN_MS): 
 }
 
 export function watchMainStuck(deps: MainStuckDeps): void {
-  const overdue = (wait: Wait | undefined): wait is Wait => wait !== undefined && deps.nowMs() - wait.since >= deps.limits[wait.kind]
+  const overdue = (wait: Wait | undefined): wait is Wait => wait !== undefined && deps.nowMs() - wait.since >= LIMIT_MS[wait.kind]
   const seen = deps.readWaits()
   if (typeof seen === "string") return deps.log(`MAIN-STUCK-SKIP ${oneLine(seen)}`)
   const late = [...seen.values()].some(overdue)
@@ -245,7 +244,6 @@ export function notifyMainStuck(ctx: StepContext, _state: StepState): StepResult
     watchMainStuck({
       repo: ctx.repo,
       nowMs: () => Date.now(),
-      limits: LIMIT_MS,
       readWaits,
       findMain: () => findMainWithin(() => findMain(ctx.repo)),
       targets: () => notifyTargets(ctx.repo),

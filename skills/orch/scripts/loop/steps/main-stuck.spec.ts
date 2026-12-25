@@ -10,21 +10,7 @@ import type { MainResult } from "../../lib/coordinator/main-coordinator.ts"
 import { run, withRun } from "../../lib/proc.ts"
 import type { RunResult } from "../../lib/proc.ts"
 import { parseMainStuck, type MainStuck } from "./main-stuck.schema.ts"
-import {
-  CLAIM_WAIT_MS,
-  findMainWithin,
-  LIMIT_MS,
-  notifyTargets,
-  readWaits,
-  retryMs,
-  SETTLE_WAIT_MS,
-  stuckText,
-  UNSURE_MAX,
-  waitsOf,
-  watchMainStuck,
-  type MainStuckDeps,
-  type Wait,
-} from "./main-stuck.ts"
+import { CLAIM_WAIT_MS, findMainWithin, notifyTargets, readWaits, retryMs, SETTLE_WAIT_MS, stuckText, UNSURE_MAX, waitsOf, watchMainStuck, type MainStuckDeps, type Wait } from "./main-stuck.ts"
 
 const MIN = 60_000
 const T0 = Date.parse("2026-12-24T15:50:00Z")
@@ -68,7 +54,6 @@ function scene(over: Partial<MainStuckDeps> = {}) {
   const deps: MainStuckDeps = {
     repo: "/work/shop",
     nowMs: () => world.now,
-    limits: LIMIT_MS,
     readWaits: () => waitsOf(world.screen),
     findMain: (): MainResult => {
       world.mains += 1
