@@ -246,11 +246,11 @@ const BLOCKED = ["generation", "cache/scope-pr-7", "cache/scope-any", "cache/sco
 const block = (cache: string, names = BLOCKED) => names.forEach((name) => mkdirSync(join(cache, "..", name), { recursive: true }))
 
 // match 가 고른 경로에서만 fs 의 쓰기나 지우기가 실패하게 한다. 돌려준 함수를 부르면 되돌린다
-function refuse(t: TestContext, name: "writeFileSync" | "rmSync", match: (path: string) => boolean): () => void {
-  const real = fs[name] as (...args: unknown[]) => void
+function refuse(t: TestContext, name: "writeFileSync" | "rmSync" | "openSync", match: (path: string) => boolean, code = "ENOSPC"): () => void {
+  const real = fs[name] as (...args: unknown[]) => unknown
   const mocked = t.mock.method(fs, name, (...args: unknown[]) => {
-    if (match(String(args[0]))) throw Object.assign(new Error("쓰거나 지울 수 없다"), { code: "ENOSPC" })
-    real(...args)
+    if (match(String(args[0]))) throw Object.assign(new Error("쓰거나 지울 수 없다"), { code })
+    return real(...args)
   })
   syncBuiltinESMExports()
   const restore = () => {
@@ -376,6 +376,29 @@ test("PR 7 의 쓰기 뒤 무효로 하지 못한 응답은 이어진 PR 8 의 �
   assert.notEqual(call(view(7, "state")), before)
 })
 
+test("미뤄 둔 PR 8 의 무효화가 끝나도 그 뒤에 실패한 PR 7 의 무효화는 남아 옛 응답을 쓰지 않는다", (t) => {
+  const { cache, call } = setup(t)
+  const before = call(view(7, "state"))
+  let finish = () => {}
+  call(ghArgv.comment(REF, 8, "확인", CWD).args, { passthrough: true }, () => void (finish = moving(t, cache)))
+  finish()
+  const reopen = shut(cache)
+  call(COMMENT, { passthrough: true })
+  reopen()
+  assert.notEqual(call(view(7, "state")), before)
+})
+
+test("상태 폴더에 쓸 권한이 없으면 상태를 옮기는 중에도 기다리지 않고 조회와 쓰기를 실행한다", (t) => {
+  const { cache, call } = setup(t)
+  call(view(7, "state"))
+  moving(t, cache)
+  refuse(t, "openSync", (path) => path.includes("store-gate"), "EACCES")
+  const waits = t.mock.method(Atomics, "wait", () => "timed-out")
+  assert.equal(call(view(7, "state")), "2")
+  assert.equal(call(COMMENT, { passthrough: true }), "3")
+  assert.equal(waits.mock.callCount(), 0)
+})
+
 test("상태를 옮기는 동안 쓰기가 나갔으면 옮기기가 끝난 뒤 쓰기 전의 응답을 쓰지 않는다", (t) => {
   const { cache, call } = setup(t)
   const before = call(view(7, "state"))
@@ -401,6 +424,7 @@ test("상태를 옮기는 동안 나간 쓰기는 그 프로세스가 다음에 
 for (const [what, broken] of [
   ["캐시 파일을 쓰지 못해", (t, cache, file) => refuse(t, "writeFileSync", (path) => path.startsWith(join(cache, file)))],
   ["디스크가 가득 차 잠금도 잡지 못해", (t) => refuse(t, "writeFileSync", () => true)],
+  ["상태 폴더를 열지 못해", (_, cache) => shut(cache)],
   ["읽는 사이 상태를 옮기기 시작해", (t, cache) => moving(t, cache)],
 ] as const satisfies ReadonlyArray<[string, (t: TestContext, cache: string, file: string) => () => void]>) {
   test(`새로 읽은 응답을 ${what} 저장하지 못하면 그보다 옛 응답을 다시 쓰지 않는다`, (t) => {

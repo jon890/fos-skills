@@ -8,7 +8,7 @@ import { isAbsolute, join } from "node:path"
 import { writeFileAtomic } from "../../../../../modules/kit/atomic-write.ts"
 import { git, mainCheckout } from "../git.ts"
 import { expandUser, orchDir } from "../paths.ts"
-import { stateFile, StateUnavailable, type StateFile } from "../state-layout.ts"
+import { stateFile, type StateFile } from "../state-layout.ts"
 import type { RunResult } from "../proc.ts"
 import { runDeadlineLeft } from "../proc.ts"
 import { isObject } from "../../core/json.ts"
@@ -145,7 +145,7 @@ function mayKeepState(repo: string): boolean {
 type GhState = {
   <T>(work: (root: string) => T, otherwise: T): T
   release(work: (root: string) => void): void
-  // 쓰기의 앞뒤에서 저장한 응답을 무효로 한다. work 는 끝냈으면 true 를 낸다
+  // 저장한 응답을 무효로 한다. 쓰기의 앞뒤와, 새 응답을 저장하지 못했을 때 부른다. work 는 끝냈으면 true 를 낸다
   invalidate(work: (root: string) => boolean): void
   // 저장한 응답을 써도 되는가. 끝내지 못한 무효화가 있으면 여기서 다시 한다
   settled(root: string): boolean
@@ -153,7 +153,8 @@ type GhState = {
 
 // 저장한 응답을 무효로 하지 못한 orch 루트. 상태 폴더를 열지 못했거나, 세대를 바꾸지도 응답을 지우지도 못한 때다.
 // 끝낼 때까지 이 프로세스는 그 루트에 저장한 응답을 쓰지 않는다. 파일로 남길 수 없는 때라 다른 프로세스는 모른다. 그쪽은 남은 유지 시간까지 옛 응답을 볼 수 있다
-const unsettled = new Set<string>()
+// 값은 마지막 무효화의 것이다. 미뤄 둔 앞의 무효화가 나중에 끝나도 그 뒤에 실패한 것을 끝난 것으로 보지 않는다
+const unsettled = new Map<string, symbol>()
 
 function ghState(repo: string): GhState {
   const dir = stateFile(repo, "gh")
@@ -162,11 +163,15 @@ function ghState(repo: string): GhState {
   let open = kept
   const state: GhState = (work, otherwise) => {
     if (!open) return otherwise
+    let entered = false
     try {
-      return dir.write(work)
-    } catch (error) {
-      // 한 번 기다렸으면 이 호출에서는 다시 기다리지 않는다
-      if (error instanceof StateUnavailable) open = false
+      return dir.write((root) => {
+        entered = true
+        return work(root)
+      })
+    } catch {
+      // 구간을 열지 못했으면 이 호출에서는 다시 기다리지 않는다
+      if (!entered) open = false
       return otherwise
     }
   }
@@ -182,12 +187,13 @@ function ghState(repo: string): GhState {
     if (!kept) return
     // 앞의 무효화를 끝내지 못했으면 이 쓰기의 범위만 바꿔서는 앞 쓰기의 옛 응답이 남는다
     const owed = unsettled.has(place)
-    unsettled.add(place)
+    const mine = Symbol("무효화")
+    unsettled.set(place, mine)
     // 상태를 옮기는 중이라 열지 못했으면 이 프로세스가 다음 구간을 열 때 먼저 한다(state-layout.ts 의 release)
     let ran = false
     state.release((root) => {
       ran = true
-      if (owed ? invalidate(root) : work(root)) unsettled.delete(place)
+      if ((owed ? invalidate(root) : work(root)) && unsettled.get(place) === mine) unsettled.delete(place)
     })
     // 한 번 기다렸으면 이 호출에서는 다시 기다리지 않는다
     if (!ran) open = false
@@ -479,7 +485,11 @@ export function budgetGh(args: string[], repo: string, identity: unknown, execut
             return true
           }, false)
         // 상태를 쓸 수 없어 저장하지 못했으면 이 응답보다 옛 파일이 남는다. 다음 조회가 그것을 쓰지 않게 지운다
-        if (!handled) state.release((root) => rmSync(file(root), { force: true }))
+        if (!handled)
+          state.invalidate((root) => {
+            rmSync(file(root), { force: true })
+            return true
+          })
       } catch {
         /* 캐시 저장 실패는 호출 성공을 바꾸지 않는다. */
       }
