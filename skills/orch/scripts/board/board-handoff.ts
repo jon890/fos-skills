@@ -64,7 +64,9 @@
 //     표에 그 번호가 없으면 지시서에서 뺀다. 없는 번호를 두면 띄우기 검사가 받는 항목에 PR 줄이 없다고 거절한다.
 //     메시지에 pr_rows 칸이 있으면 만든 줄에 그 PR 을 걸고, 머지된 줄은 머지로 적는다. 저장소 경로는 칸에 없다.
 //     메시지에 ignored_prs 칸이 있으면 그 PR 들을 받은 항목에서도 제외한 것으로 적고 merged-pr 칸에서 뺀다. 적지 못하면 맡지 않고 다음 --sync 에서 다시 받는다.
-//     되돌아온 인계면 그 항목의 제외 목록을 칸의 값으로 맞춘다. 칸이 없거나 번호가 아닌 값이 섞였으면 남은 제외를 풀지 않는다.
+//     되돌아온 인계면 이 맥이 보낼 때 함께 보낸 번호(보낸 기록의 ignoredSent) 가운데 칸에 없는 것의 제외를 푼다. 넘긴 뒤 이 맥에서 더 제외한 PR 은 둔다.
+//     칸이 없거나 번호가 아닌 값이 섞였거나 보낸 기록에 ignoredSent 가 없으면 풀지 않는다.
+//     한 번 적으면 받은 기록에 ignoredAdopted 를 남긴다. 맡지 못해 다시 받을 때 그 사이 사용자가 제외하거나 푼 것을 덮지 않는다.
 //     표가 없고 지시서의 첫 단계가 technical-design 도 implementation 1 도 아니면, 받은 항목에 그 기능 단계 줄을 만든다.
 //     브랜치가 달라 받기 전에 돌아가는 요청은 저장하지 않는다. 다음 --sync 가 다시 저장한다.
 //     맡지 못하면 항목을 작업 대기로 두고 이유를 알린다. 같은 인계가 다시 오면 항목을 더하지 않고 기존 상태의 회신을 보낸다.
@@ -232,6 +234,22 @@ function sendMessage(env: Env, m: HandoffMessage, ignored?: readonly string[]): 
   return sendText(env, { ...text, body: ignored ? withIgnored(text.body, ignored) : text.body })
 }
 
+// 제외한 PR 때문에 인계 기록(lib/distribution/handoff.schema.ts)에 더 적는 칸. 옛 버전이 쓴 기록에는 없다
+type IgnoredMarks = {
+  // 보낸 기록. 보낼 때마다 메시지에 들어 있던 번호. 받은 맥은 처음 받은 메시지만 적고 그것이 어느 것인지 알 수 없어, 다시 보내면 겹치는 것만 남긴다
+  ignoredSent?: string[]
+  // 받은 기록. 메시지의 제외 목록을 이 맥에 적었다
+  ignoredAdopted?: boolean
+}
+type MarkedRecord = HandoffRecord & IgnoredMarks
+
+// 이 이슈로 그 상대와 주고받은 가장 최근 인계 기록
+function latestRecord(env: Env, role: HandoffRecord["role"], issue: string): MarkedRecord | undefined {
+  return readRecords(env.repo)
+    .filter((r) => r.role === role && r.state !== "preparing" && r.peer.id === env.peer.id && issueKey(r.issue) === issueKey(issue))
+    .sort((a, b) => recordedAtOf(b) - recordedAtOf(a))[0]
+}
+
 // 인계 요청에 함께 오는, 보낸 맥이 항목에서 제외한 PR 번호. whole 은 칸의 값을 모두 읽어 목록 전체로 믿을 수 있다는 뜻이다. 칸이 없는 옛 메시지는 false 다
 type ReceivedHandoff = HandoffMessage & { ignored: { prs: string[]; whole: boolean } }
 
@@ -249,6 +267,12 @@ function parseReceived(subject: string, body: string): ReceivedHandoff | null {
   return message && { ...message, ignored: { prs, whole: field !== undefined && prs.length === values.length } }
 }
 
+// 되돌리는 인계인데 받을 때 상대의 목록을 적지 않았으면(옛 버전으로 맡았다) 목록이 전부가 아니라는 뜻으로 `?` 를 붙인다. 상대는 번호가 아닌 값이 섞인 목록으로 제외를 풀지 않는다
+function ignoredField(env: Env, record: HandoffRecord, prs: readonly string[]): string[] {
+  const received = latestRecord(env, "receive", record.issue)
+  return received && !received.ignoredAdopted ? [...prs, "?"] : [...prs]
+}
+
 // 항목에서 제외한 PR. 읽지 못한 채 보내면 받은 맥이 그 PR 을 다시 붙이므로 보내지 않는다
 function ignoredToSend(env: Env, itemId: string): string[] {
   try {
@@ -259,17 +283,29 @@ function ignoredToSend(env: Env, itemId: string): string[] {
 }
 
 // 받은 항목에 제외한 PR 을 적는다. orch board ignore(board/board-edit.ts 의 ignoreLink)처럼 merged-pr 칸과 못 맞춘 머지 기록에서도 뺀다.
-// 적지 못하면 던진다. 부르는 쪽은 맡기 전에 부르고, 다음 --sync 가 다시 적는다. 연결 기록 잠금을 푼 뒤 보드를 쓴다
-function adoptIgnored(env: Env, record: HandoffRecord, { prs, whole }: ReceivedHandoff["ignored"]): void {
-  receiveIgnored(env.repo, record.item, prs, whole && record.returned === true)
-  if (prs.length === 0) return
+// 적지 못하면 던진다. 부르는 쪽은 맡기 전에 부르고, 표시가 남지 않아 다음 --sync 가 다시 적는다. 연결 기록 잠금을 푼 뒤 보드를 쓴다
+function adoptIgnored(env: Env, record: MarkedRecord, { prs, whole }: ReceivedHandoff["ignored"]): void {
+  if (record.ignoredAdopted) return
+  const sent = whole && record.returned ? (latestRecord(env, "send", record.issue)?.ignoredSent ?? []) : []
+  receiveIgnored(
+    env.repo,
+    record.item,
+    prs,
+    sent.filter((pr) => !prs.includes(pr)),
+  )
+  if (prs.length > 0) dropIgnoredMerges(env, record.item, prs)
+  record.ignoredAdopted = true
+  writeRecord(env.repo, record)
+}
+
+function dropIgnoredMerges(env: Env, itemId: string, prs: readonly string[]): void {
   const done = writeBoard(env.board, (fresh) => {
-    const merged = prNumbers(fresh.items.find((item) => item.id === record.item)?.["merged-pr"])
+    const merged = prNumbers(fresh.items.find((item) => item.id === itemId)?.["merged-pr"])
     const kept = [...merged].filter((pr) => !prs.includes(pr))
-    return kept.length === merged.size ? [] : [{ kind: "set", id: record.item, fields: { "merged-pr": kept.join(", ") } }]
+    return kept.length === merged.size ? [] : [{ kind: "set", id: itemId, fields: { "merged-pr": kept.join(", ") } }]
   })
   if (done.code !== 0) throw new ClaimError(`제외한 PR 을 merged-pr 칸에서 빼지 못했다: ${done.stderr.trim()}`)
-  for (const pr of prs) clearUnmatched(env.repo, record.item, pr)
+  for (const pr of prs) clearUnmatched(env.repo, itemId, pr)
 }
 
 function sendText(env: Env, { subject, body }: { subject: string; body: string }): { ok: true } | { ok: false; error: string } {
@@ -532,7 +568,7 @@ export function sendHandoff(env: Env, itemId: string, on: string, summary: strin
     const targets = verificationTargets(env, item, specs ?? [])
     // 보낼 수 없는 기록이면 인계 기록을 남기기 전에 멈춘다. 기록이 남으면 이 맥에서 그 검증을 더 적지 못한다
     verificationsOf(env.repo, targets)
-    ignoredToSend(env, itemId)
+    const marks: IgnoredMarks = { ignoredSent: ignoredToSend(env, itemId) }
     record = {
       version: 1,
       id: record?.id ?? newHandoffId(),
@@ -551,6 +587,7 @@ export function sendHandoff(env: Env, itemId: string, on: string, summary: strin
       ...(fromTask ? { issueSource: "task" } : {}),
       ...(specs && specs.length > 0 ? { specs } : {}),
       ...(targets.length > 0 ? { verificationTargets: targets } : {}),
+      ...marks,
     }
     writeRecord(env.repo, record)
   }
@@ -569,7 +606,7 @@ export function sendHandoff(env: Env, itemId: string, on: string, summary: strin
 }
 
 // 기록이 남은 인계의 넘김 댓글, 보드 표시, 전송. 다시 보내기도 같은 길이다
-function deliver(env: Env, record: HandoffRecord, itemId: string, ctx: ClaimContext): 0 | 1 {
+function deliver(env: Env, record: MarkedRecord, itemId: string, ctx: ClaimContext): 0 | 1 {
   // 옛 버전이 만든 기록에는 목록이 없다
   if (!record.verificationTargets) {
     const targets = verificationTargets(env, findItem(env, itemId) ?? {}, record.specs ?? [])
@@ -606,7 +643,12 @@ function deliver(env: Env, record: HandoffRecord, itemId: string, ctx: ClaimCont
     ...(rows.length > 0 ? { rows } : {}),
     ...(verifications.length > 0 ? { verifications } : {}),
   }
-  const sent = sendMessage(env, request, ignored)
+  // 전송은 실패로 끝나도 닿았을 수 있어 보내기 전에 남긴다. 옛 버전이 만든 기록은 앞에 무엇을 보냈는지 몰라 적지 않는다
+  if (record.ignoredSent) {
+    record.ignoredSent = record.ignoredSent.filter((pr) => ignored.includes(pr))
+    writeRecord(env.repo, record)
+  }
+  const sent = sendMessage(env, request, ignoredField(env, record, ignored))
   if (!sent.ok) {
     if (record.messageVersion === 2) writeRecord(env.repo, record)
     say(`HANDOFF-REFUSED 인계 ${record.id} 를 보내지 못했다: ${sent.error}. 원본과 기록은 남았다. 같은 명령으로 다시 보낸다`)

@@ -36,11 +36,11 @@ export function ignoredRecords(repo: string, id: string): string[] {
 }
 
 // PR 들을 그 항목에서 제외한 것으로 적는다. 이미 있는 기록은 머지 시각 같은 다른 칸을 둔다. 인계를 받는 board/board-handoff.ts 가 쓴다.
-// only 면 목록에 없는 제외 기록을 지운다. 지운 PR 은 처음 보는 PR 과 같아진다(lib/board/board-unmatched.ts 의 releaseIgnored)
-export function receiveIgnored(repo: string, id: string, prs: readonly string[], only: boolean): void {
-  if (prs.length === 0 && (!only || ignoredRecords(repo, id).length === 0)) return
+// released 는 상대가 제외를 푼 PR 이다. 제외 기록을 지우며, 지운 PR 은 처음 보는 PR 과 같아진다(lib/board/board-unmatched.ts 의 releaseIgnored)
+export function receiveIgnored(repo: string, id: string, prs: readonly string[], released: readonly string[]): void {
+  if (prs.length === 0 && released.length === 0) return
   updateFollowState(repo, (state) => {
-    for (const [pr, record] of Object.entries(state.prs[id] ?? {})) if (only && record.state === "ignored" && !prs.includes(pr)) delete state.prs[id][pr]
+    for (const pr of released) if (state.prs[id]?.[pr]?.state === "ignored") delete state.prs[id][pr]
     for (const pr of prs) {
       const record = state.prs[id]?.[pr]
       if (record) record.state = "ignored"
