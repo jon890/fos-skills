@@ -260,12 +260,20 @@ export function collectFeedback(repos = feedbackRepos(), trash = feedbackTrash()
       if (unread.has(key) || unreadRepos.has(folder.repo.name)) return { key, found: null, unread: true }
       const repo = [folder.repo, ...folder.repos].find((row) => row.name === name)!
       // 휴지통은 등록 경로의 폴더 이름으로 나뉜다. 마지막은 한 폴더를 두 번 읽던 때의 notify 가 옮긴 자리다
-      const candidate = bySlug.get(key)?.candidate ?? trashed(folder.repo, slug) ?? trashed(repo, slug) ?? trashed(folder.repos[0], slug)
+      const candidate = bySlug.get(key)?.candidate ?? trashed(folder, folder.repo, slug) ?? trashed(folder, repo, slug) ?? trashed(folder, folder.repos[0], slug)
       if (candidate) return { key, found: { repo, candidate }, unread: false, folder }
     }
     return { key: passed ?? written, found: null, unread: false }
   }
-  const trashed = (repo: FeedbackRepo, slug: string): Candidate | null => {
+  // 휴지통의 폴더 이름만으로는 어느 저장소의 기록인지 모른다. 하위 폴더나 워크트리의 이름은 등록된 다른 저장소가
+  // 같은 이름으로 옮길 수 없을 때만 이 저장소의 것으로 본다. 정리와 doctor 는 git 루트의 이름으로, notify 는 등록 경로의 이름으로 옮긴다
+  const ownsTrash = (folder: FeedbackFolder, repo: FeedbackRepo): boolean => {
+    if (real(repo.path) === mainCheckout(repo.path)) return true
+    const name = basename(repo.path)
+    return !folders.some((other) => other !== folder && other.repos.some((row) => basename(row.path) === name || basename(mainCheckout(row.path)) === name))
+  }
+  const trashed = (folder: FeedbackFolder, repo: FeedbackRepo, slug: string): Candidate | null => {
+    if (!ownsTrash(folder, repo)) return null
     const dir = join(trash, basename(repo.path))
     try {
       const names = readdirSync(dir)
