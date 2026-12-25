@@ -189,7 +189,8 @@
 //                 오류는 `orch spec migrate` 를 안내하고, launch-worker 의 --lint-ack 으로 넘기지 못한다(docs/features/orch/spec-frontmatter/spec.md 의 REQ5)
 //     클라우드    저장소의 cloud.enabled 가 켜졌고 지시서에 `cloud: true` 가 있는데 클라우드 세션에 맡길 수 없는 지시서다(lib/cloud/gate.ts 의 cloudSpecProblems).
 //                 구현 단계 지시서는 확인된 스펙과 기술 설계가 origin/<base> 에 없어도 같은 오류다(같은 파일의 featureDocs).
-//                 본문의 `~/`, `/Users/`, `.orch/` 경로와, 독립 검증이 필요한지 적지 않은 것은 경고다. 설정이 꺼져 있으면 표시를 보지 않는다.
+//                 본문의 `~/`, `/Users/`, `.orch/` 경로와, 독립 검증이 필요한지 적지 않은 것은 경고다.
+//                 pr_base 없이 `## 할 일` 이 PR 여럿이나 다른 시작 브랜치를 시켜도 경고다(같은 파일의 cloudOrderNotices). 설정이 꺼져 있으면 표시를 보지 않는다.
 //                 도는 클라우드 작업의 기록을 읽지 못해도 이 종류의 오류다
 //     오버레이    (--check-overlay) 오버레이의 백틱 값과 config.json 의 문자열 값에서 읽은 상대 경로가 origin/<base> 에 없다.
 //                 명령(`bash scripts/verify.sh --fast`)이면 낱말마다 본다. `/` 가 든 확장자 있는 낱말만 경로로 본다.
@@ -233,7 +234,7 @@ import { allLaunches } from "../lib/launch/launched.ts"
 import { besideWarnings } from "../lib/launch/worker-spec-copy.ts"
 import { launchedChanges } from "../lib/launch/worker-changes.ts"
 import { launchHistory } from "../lib/launch/launch-history.ts"
-import { cloudEnabled, cloudSpecProblems, featureDocs } from "../lib/cloud/gate.ts"
+import { cloudEnabled, cloudOrderNotices, cloudSpecProblems, featureDocs } from "../lib/cloud/gate.ts"
 import { CloudRecordsError, unfinishedClouds } from "../lib/cloud/records.ts"
 import { defaultBase, git } from "../lib/git.ts"
 import { apiTarget } from "../lib/github/gh.ts"
@@ -1540,6 +1541,7 @@ function lint(
         // 구현이 아닌 지시서는 위에서 막히고, 두 칸을 받지도 않는다
         const notice = document.meta.kind === "work" ? verificationChoiceNotice(document.meta) : null
         if (notice) warnings.push(draft(spec.name, document.line(["cloud"]), "클라우드", notice))
+        for (const { line, text } of cloudOrderNotices(document.meta, spec.lines, defaultBranch)) warnings.push(draft(spec.name, line, "클라우드", text))
         // 이어받는 띄우기의 source 는 작업 브랜치라 쓰지 않는다. 세션은 늘 기본 브랜치에서 시작한다
         const docs = featureDocs(repo.root, defaultBranch, document.meta)
         if (!docs.ok) errors.push(draft(spec.name, document.line(["loop", "spec"]), "클라우드", [docs.reason, docs.fix].filter(Boolean).join(". ")))

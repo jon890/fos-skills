@@ -7,8 +7,23 @@ import { cloudRow, cloudSpec, cloudWorld, type CloudWorld } from "../../../tests
 import { test } from "../../../tests/helpers/lock-test.ts"
 import { linkedWorktree } from "../../../tests/helpers/repo-git.ts"
 import { real, saveText } from "../fs.ts"
+import { fixedRecommend, lintSpecs } from "../../spec/spec-lint.ts"
 import { readSpecFrontmatter } from "../spec/spec-frontmatter.ts"
-import { cloudEnabled, cloudOnlyProblem, cloudRepo, cloudTarget, cloudVerdict, countActive, featureDocs, noteActive, roomLeft, syncActive, untrackedClouds, withCloudLock } from "./gate.ts"
+import {
+  cloudEnabled,
+  cloudOnlyProblem,
+  cloudOrderNotices,
+  cloudRepo,
+  cloudTarget,
+  cloudVerdict,
+  countActive,
+  featureDocs,
+  noteActive,
+  roomLeft,
+  syncActive,
+  untrackedClouds,
+  withCloudLock,
+} from "./gate.ts"
 import { cloudFile, editCloudRecords, endCloud, updateCloudRecord } from "./records.ts"
 
 const OPUS = "claude-opus-5-6"
@@ -432,4 +447,86 @@ test("클라우드에서만 시작하는 구현 지시서는 문서가 기준 �
   assert.match(problem() ?? "", /기술 설계 .* 없다\. 기술 설계를 main 에 머지/)
   onMain({ [SPEC]: CONFIRMED, [DESIGN]: "# 설계\n" })
   assert.equal(problem(), null)
+})
+
+// 할 일 절에 적은 글에서 나온 경고
+function orders(task: string, lines: string[] = []) {
+  const document = readSpecFrontmatter(readFileSync(cloudSpec(world.repo, "a", { lines: ["cloud: true", ...lines] }), "utf8"))
+  assert.ok(document.format === "frontmatter")
+  return cloudOrderNotices(document.meta, `## 배경\n\n- PR 둘로 나눈다.\n\n## 할 일\n\n${task}\n\n## 완료 기준\n\n- PR 을 둘로 나눈다.`.split("\n"), "main")
+}
+
+test("할 일이 PR 여럿을 시키면 지시서를 나누라고 한 번 알린다", () => {
+  for (const task of [
+    "- PR 둘로 나눈다.",
+    "1. PR 을 두 개로 나눠 연다.",
+    "- **PR 2개로 나눈다.** 앞의 것은 문서다.",
+    "- 항목마다 PR 을 따로 연다",
+    "- 고친다. PR 을 세 개 만든다.\n- PR 둘로 나눈다.",
+  ]) {
+    const found = orders(task)
+    assert.equal(found.length, 1, task)
+    assert.equal(found[0].line, 7, task)
+    assert.match(found[0].text, /PR 하나만 연다.*지시서를 PR 마다 나눈다/)
+  }
+})
+
+test("할 일이 다른 시작 브랜치를 시키면 pr_base 를 적으라고 한 번 알린다", () => {
+  for (const task of [
+    "- 다른 PR 의 브랜치에서 시작한다.",
+    "- #123 의 브랜치에서 시작한다",
+    "- PR 1778 브랜치에서 시작하고 이어서 고친다",
+    "- `feat/x` 브랜치에서 시작한다.",
+    "- origin/release/1 에서 분기한다.",
+    "- `develop` 브랜치에서 시작한다.",
+  ]) {
+    const found = orders(task)
+    assert.equal(found.length, 1, task)
+    assert.match(found[0].text, /기본 브랜치 main 에서 시작한다.*`pr_base` 에 적는다/)
+  }
+})
+
+test("한 PR 을 시키거나 배경, 인용, 동작 설명, 코드 예시에 나온 표현은 알리지 않는다", () => {
+  for (const task of [
+    "- 한 줄을 고친다.",
+    "- PR 하나로 끝낸다.",
+    "- PR 을 둘로 나누지 않는다.",
+    "- 앞 작업을 PR 둘로 나눈 이유를 문서에 적는다.",
+    '- 작업 지시가 "PR 둘로 나눈다" 나 "다른 PR 의 브랜치에서 시작한다" 고 적으면 경고한다.',
+    "- `PR 둘로 나눈다` 를 찾는다.",
+    "- 설계는 PR 둘로 나눈다고 적었다.",
+    "- `pr_base` 를 적으면 `release/1` 브랜치에서 시작한다.",
+    "- 지금은 다른 PR 의 브랜치에서 시작한다. 이것을 고친다.",
+    "- main 에서 시작한다.",
+    "- `main` 브랜치에서 시작한다.",
+    "- `origin/main` 에서 분기한다.",
+    "- `feat/a` 브랜치에서 시작한다.",
+    "- 기본 브랜치에서 시작한다.",
+    "- `src/run/` 에서 시작한다.",
+    "> PR 둘로 나눈다.",
+    "```\nPR 둘로 나눈다.\n```",
+  ])
+    assert.deepEqual(orders(task), [], task)
+})
+
+test("pr_base 를 적었거나 클라우드 표시가 없으면 알리지 않는다", () => {
+  const task = "- PR 둘로 나눈다.\n- `feat/x` 브랜치에서 시작한다."
+  assert.equal(orders(task).length, 2)
+  assert.deepEqual(orders(task, ["pr_base: feat/x"]), [])
+  const plain = readSpecFrontmatter(readFileSync(cloudSpec(world.repo, "b", { lines: [] }), "utf8"))
+  assert.ok(plain.format === "frontmatter")
+  assert.deepEqual(cloudOrderNotices(plain.meta, ["## 할 일", task], "main"), [])
+})
+
+test("지시서 검사는 첫 절과 어긋나는 지시를 그 줄의 경고로 내고 막지 않으며, 클라우드를 끈 저장소에서는 보지 않는다", () => {
+  world.extra = (argv) => (argv.includes("ls-files") ? { code: 0, stdout: "src/a/x.ts\0", stderr: "", timedOut: false } : null)
+  const spec = cloudSpec(world.repo, "a", { lines: ["cloud: true", "merge: { verification: 결제 경로 }"], body: "- PR 둘로 나눈다.\n" })
+  const found = () => world.run(() => lintSpecs({ repo: world.repo, specs: [spec], recommend: fixedRecommend(null) })).filter((row) => row.kind === "클라우드")
+  const line = readFileSync(spec, "utf8").split("\n").indexOf("- PR 둘로 나눈다.") + 1
+  assert.deepEqual(
+    found().map((row) => [row.blocking, row.line]),
+    [[false, line]],
+  )
+  world.config({})
+  assert.deepEqual(found(), [])
 })
