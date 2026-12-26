@@ -1228,6 +1228,15 @@ describe("wait_idle", () => {
     assert.doesNotMatch(r.stderr, /waiting for idle/)
   })
 
+  test("자기가 프로세스 목록을 읽으려고 띄운 ps 가 wait_idle 에 맞아도 기다리지 않는다", async () => {
+    config(tmp, { wait_idle: ["ps -axo"] })
+    const r = await slot(["--", "true"], {
+      env: slotEnv({ HEAVY_IDLE_WAIT: "0" }),
+      ps: () => table([process.pid, 1, "node heavy-slot.ts"], [900_004_242, process.pid, "ps -axo pid=,ppid=,command="]),
+    })
+    assert.equal(r.code, 0, r.stdout + r.stderr)
+  })
+
   test("다른 heavy-slot 이 자리를 쥐고 돌리는 명령은 기다리지 않는다", async () => {
     config(tmp, { wait_idle: [MARK] })
     // 다른 heavy-slot(5000)이 등록돼 있고, 그 자식(5001)이 맞는 명령을 돌린다
