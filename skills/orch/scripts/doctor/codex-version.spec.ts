@@ -26,6 +26,7 @@ function installed(version: string): void {
   writeFileSync(join(tmp, "codex"), "", { mode: 0o755 })
   process.env.CODEX_BIN = fakeNodeCommand(join(tmp, "codex"), `console.log('codex-cli ${version}')`)
 }
+
 function latest(body: string): void {
   const file = join(tmp, "latest.json")
   writeFileSync(file, body)

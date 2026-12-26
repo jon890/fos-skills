@@ -406,6 +406,7 @@ test("지시서로 준비한 이슈가 이미 다른 이슈를 기록한 항목�
 // 완료해 이슈가 닫힌 feat-a. row 는 이슈가 닫히기 전의 항목, recreated 는 끝난 항목이 없어진 뒤 같은 id 로 올린 다른 일이다
 const CREATED = "2026-12-01T09:00:00+09:00"
 const LATER = "2099-01-01T09:00:00+09:00"
+
 async function finished(): Promise<{ f: IssueFixture; row: Record<string, unknown>; recreated: Record<string, unknown> }> {
   const f = issueFixture()
   const row = { ...boardItems(f)[0], createdAt: CREATED }
@@ -415,6 +416,7 @@ async function finished(): Promise<{ f: IssueFixture; row: Record<string, unknow
   assert.match((await tick(f)).join("\n"), /ISSUE-CLOSED feat-a/)
   return { f, row, recreated: { ...row, createdAt: LATER } }
 }
+
 const STARTED_CLOSED = `CLAIM-REFUSED feat-a 이슈 ${URL1} 가 이미 닫혔다. 새 일이면 다른 항목 id 로 올린다`
 const CLEARED = `ISSUE-SKIP feat-a: 연결했던 이슈 ${URL1} 가 보드의 이슈 칸에 없어 worker 에게 주지 않는다. 그 이슈로 할 일이면 이슈 칸에 적은 뒤 다시 띄운다`
 const reopenIssue = (f: IssueFixture, number = 1) => patchGh(f, { issues: { [`${SLUG}#${number}`]: { ...ghState(f).issues[`${SLUG}#${number}`], state: "open" } } })
@@ -640,6 +642,7 @@ async function deleted(done: boolean, setup: (f: IssueFixture) => void = () => {
   assert.deepEqual(boardItems(f), [])
   return f
 }
+
 // 띄우기가 worker 를 시작한 뒤 하는 실제 보드 등록. 항목이 없으면 지금 시각으로 만든다
 const register = (f: IssueFixture) =>
   inIssues(f, () => {
@@ -817,8 +820,10 @@ async function deletedTask(extra: Record<string, unknown> = {}, setup: (f: Issue
   assert.equal((await orch(f, "board/board-edit.ts", ["del", "feat-a", "--force", "--repo", f.repo])).code, 0)
   return f
 }
+
 const REVIEW = SPEC.replace("feat-a\n", "feat-a\n리뷰 PR: #12\n")
 const specWithIssue = (ref: number) => SPEC.replace("feat-a\n", `feat-a\n이슈: ${ref}\n`)
+
 // 지시서로 띄우고 보드 등록과 연결까지 끝낸다
 async function relaunch(f: IssueFixture, text: string, url: string): Promise<void> {
   const first = await launchText(f, text)
@@ -932,6 +937,7 @@ test("지운 항목의 이슈를 이슈 줄로 붙인 뒤 시작하지 못해 �
 const patchIssue = (f: IssueFixture, ref: number, extra: Record<string, unknown>) => patchGh(f, { issues: { [`${SLUG}#${ref}`]: { ...ghState(f).issues[`${SLUG}#${ref}`], ...extra } } })
 const hold = (f: IssueFixture, ref: number) => patchIssue(f, ref, { comments: [{ id: 99, ...claimMarker("jon890", PEER) }] })
 const release = (f: IssueFixture, ref: number, state = "open") => patchIssue(f, ref, { comments: [], state })
+
 async function ticks(f: IssueFixture, count = 4): Promise<string[]> {
   const lines: string[] = []
   for (let n = 0; n < count; n += 1) lines.push(...(await tick(f)))
@@ -1120,6 +1126,7 @@ const LOOKUPS = [
   ["댓글", "issues.comments"],
 ] as const
 type Lookup = (typeof LOOKUPS)[number][1] | "issues.view"
+
 // 띄우는 동안 조회 하나가 시간 초과로 실패한다
 const failing = <T>(f: IssueFixture, lookup: Lookup, run: () => Promise<T>) =>
   inIssues(f, () => {
@@ -1127,6 +1134,7 @@ const failing = <T>(f: IssueFixture, lookup: Lookup, run: () => Promise<T>) =>
     memory.failNext(lookup, { kind: "timeout" })
     return withGitHub(memory, run)
   })
+
 const launchFailing = (f: IssueFixture, text: string, lookup: Lookup) => failing(f, lookup, () => prepareIssue(f.repo, launchIssueInput(f.repo, text)))
 
 // 다른 맥에 넘겨 내려간 항목. 앞서 머지된 PR 은 #12 다
@@ -1143,6 +1151,7 @@ async function handedOver(setup: (f: IssueFixture) => void = () => {}): Promise<
   assert.equal(issueRecords(f).items["feat-a"].state, "handed-off")
   return f
 }
+
 // 다른 맥이 맡은 채 띄워 거절된 뒤 네 틱을 돌린다. 알림과 GitHub 쓰기가 없어야 한다
 async function refuse(f: IssueFixture, text: string, finished = false): Promise<void> {
   hold(f, 1)
@@ -1154,11 +1163,13 @@ async function refuse(f: IssueFixture, text: string, finished = false): Promise<
   assert.deepEqual(await ticks(f), finished ? ["ISSUE-CLOSE-HOLD feat-a: 맡음: jon890 / 회사 맥"] : [])
   assert.deepEqual([ghState(f).issues, writes(f)], before)
 }
+
 const age = (f: IssueFixture) => {
   const data = issueRecords(f)
   data.items["feat-a"].createdAt = "2026-11-01T00:00:00.000Z"
   writeFileSync(join(f.repo, ".orch", "state", "issues.json"), JSON.stringify(data))
 }
+
 const closedAs = (f: IssueFixture) => [ghState(f).issues[`${SLUG}#1`].state, ghState(f).issues[`${SLUG}#1`].reason]
 const lastComment = (f: IssueFixture) => ghState(f).issues[`${SLUG}#1`].comments.at(-1)!.body
 
@@ -1232,6 +1243,7 @@ function featureElsewhere(f: IssueFixture): void {
   assert.equal(f.git.run(["remote", "set-url", "origin", "git@github.com:jon890/board.git"], { cwd: f.repo }).code, 0)
   setBoard(f, [{ ...boardItems(f)[0], "feature-repo": feature }])
 }
+
 // 다른 맥이 놓거나, 넘긴 일이 새 항목으로 되돌아와 끝난 뒤 이슈가 completed 로 닫히는지 본다
 async function closesAfter(f: IssueFixture, handed: boolean, row: Record<string, unknown> = {}): Promise<void> {
   release(f, 1)
@@ -1517,6 +1529,7 @@ function withoutSelf(f: IssueFixture): () => void {
   writeFileSync(file, JSON.stringify(policy))
   return () => writeFileSync(file, text)
 }
+
 // 끝나서 이슈까지 닫힌 항목을 지운 뒤 사람이 이슈를 다시 열었다
 async function reopenedByHand(): Promise<IssueFixture> {
   const { f } = await finished()
@@ -1525,6 +1538,7 @@ async function reopenedByHand(): Promise<IssueFixture> {
   reopenIssue(f)
   return f
 }
+
 const recordRepo = (f: IssueFixture, repo: string) => {
   const data = issueRecords(f)
   const rec = data.items["feat-a"]

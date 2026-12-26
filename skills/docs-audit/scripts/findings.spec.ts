@@ -17,6 +17,7 @@ function repo(): string {
   writeFileSync(join(root, "a.md"), "# 가\n\n본문\n")
   return root
 }
+
 const record = (root: string, input: string, ...args: string[]) => run("findings.ts", ["record", ...args], { cwd: root, input })
 const FULL = ["--checker", "c", "--checker-version", "1", "--out", "f.jsonl"]
 

@@ -20,6 +20,7 @@ import { orphanNote, orphansAt } from "../cleanup/orphans.ts"
 import { RunDeadline } from "../proc.ts"
 
 const err = (line: string) => console.error(line)
+
 function orcaResult(args: string[]): Json | null {
   const got = orcaJson<Json>(["orchestration", ...args])
   if (!got.ok) throw new Error(got.error)

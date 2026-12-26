@@ -41,6 +41,7 @@ const SPACE = "[\\t\\n\\v\\f\\r\\x1c-\\x1f \\x85\\xa0\\u1680\\u2000-\\u200a\\u20
 const STRIP = new RegExp(`^${SPACE}+|${SPACE}+$`, "g")
 const strip = (text: string) => text.replace(STRIP, "")
 const lines = (text: string) => text.split("\n")
+
 // Python 의 참·거짓. 빈 목록과 빈 객체도 거짓이다
 const truthy = (value: unknown) =>
   !(
@@ -52,6 +53,7 @@ const truthy = (value: unknown) =>
     (Array.isArray(value) && value.length === 0) ||
     (typeof value === "object" && !Array.isArray(value) && Object.keys(value as object).length === 0)
   )
+
 const fmt = (value: unknown) => (value === undefined || value === null ? "None" : String(value))
 
 type Facts = {

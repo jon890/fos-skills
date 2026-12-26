@@ -22,6 +22,7 @@ import {
 import { parseFile, type Approval, type ApprovalKind } from "./approvals.schema.ts"
 import type { AddInput, CheckFacts } from "./approvals.ts"
 const now = new Date("2026-11-10T12:00:00Z")
+
 function input(kind: ApprovalKind = "post"): AddInput {
   return {
     id: "demo",
@@ -37,10 +38,13 @@ function input(kind: ApprovalKind = "post"): AddInput {
     command: "echo yes",
   }
 }
+
 function approved(): Approval {
   return { ...added(emptyFile()).entry, state: "approved", closedAt: now.toISOString(), press: { action: "approve", terminal: "term_c", origin: "human", at: now.toISOString(), nonce: "nonce" } }
 }
+
 const facts = (): CheckFacts => ({ askedVersion: null, previewSha: "hash", message: { found: true, sender: "term_c" }, workers: { ok: true, workerHandles: new Set() } })
+
 function added(file: ReturnType<typeof emptyFile>, value: AddInput = input(), at = now) {
   const result = applyAdd(file, value, at)
   if ("error" in result) throw new Error(`종류가 달라 거절됐다: ${result.openKind}`)

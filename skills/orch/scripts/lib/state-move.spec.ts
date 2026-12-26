@@ -40,13 +40,16 @@ afterEach(() => rmSync(top, { recursive: true, force: true }))
 
 const DEAD = 99_999_999
 const at = (...names: string[]) => join(root, ...names)
+
 function put(file: string, text: string): void {
   mkdirSync(dirname(file), { recursive: true })
   writeFileSync(file, text)
 }
+
 const read = (...names: string[]) => readFileSync(at(...names), "utf8")
 
 const HISTORY = '{"n":1}\n{"n":2}\n{"n":3}\n'
+
 // 종류마다 하나씩 든 옛 배치
 function fill(): void {
   for (const [name, text] of Object.entries({
@@ -74,10 +77,12 @@ function fill(): void {
 
 const move = (more: Partial<MoveOptions> = {}) => moveState(root, { to: "new", trash: join(top, "trash"), waitMs: 100, ...more })
 const revert = () => move({ to: "old" })
+
 function done(answer: ReturnType<typeof move>): MoveResult {
   assert.equal(answer.kind, "done", JSON.stringify(answer))
   return (answer as { result: MoveResult }).result
 }
+
 function deferred(answer: ReturnType<typeof move>, reason: RegExp): void {
   assert.equal(answer.kind, "deferred", JSON.stringify(answer))
   assert.match((answer as { reason: string }).reason, reason)
@@ -97,6 +102,7 @@ function tree(dir = top): Record<string, string> {
       .sort(([a], [b]) => (a < b ? -1 : 1)),
   )
 }
+
 const outcome = () => {
   const { at: _at, ms: _ms, trash: _trash, ...rest } = readLast(root).result!
   return rest
@@ -581,7 +587,9 @@ function withFs<K extends "renameSync" | "writeFileSync">(name: K, make: (real: 
     syncBuiltinESMExports()
   }
 }
+
 const failure = (code: string) => Object.assign(new Error(`${code}: 가짜 오류`), { code })
+
 // 고른 이름 바꾸기를 한 번만 실패시킨다
 function failRenameOnce(match: (from: string, to: string) => boolean, code: string, action: () => void): void {
   let left = 1
@@ -721,6 +729,7 @@ function lateWrites(): (step: string) => void {
     if (step === "옛 폴더") put(at("state/loop.json"), "바꾼 뒤")
   }
 }
+
 const lateNames = () => [...new Set(readLast(root).result!.late)].sort()
 
 test("파일을 센 뒤 옛 버전이 쓴 파일은 어느 지점에서 끊겨도 unknown 에 남고 결과에 이름이 있다", () => {
@@ -776,6 +785,7 @@ const latePlaces = () =>
     .exec(resultText(root, readLast(root).result!))?.[1]
     .split(", ")
     .sort() ?? []
+
 const withoutTime = (places: string[]) => places.map((place) => place.replace(/late-\d+/, "late-N"))
 
 test("늦게 생긴 파일을 치우다 어느 지점에서 끊겨도 결과에 같은 이름을 두 번 적지 않는다", () => {

@@ -31,9 +31,11 @@ const entry = (over: Record<string, unknown>) => ({
   reason: null,
   ...over,
 })
+
 const file = (...entries: unknown[]) => JSON.stringify({ seq: 9, entries })
 
 type Calls = { argv: string[] }[]
+
 async function start(
   $,
   on,
@@ -97,6 +99,7 @@ async function start(
   await $.session.start({ cwd: "/repo", surface: "terminal", isInteractive: true })
   return { calls, filled, toasts, statuses, state, timers }
 }
+
 const presses = (calls: Calls) => calls.filter((c) => c.argv.includes("press")).map((c) => c.argv.slice(c.argv.findIndex((a) => a === "press")))
 
 test("코디네이터만 상태 줄과 주기 조회를 시작한다", async ($, on) => {

@@ -1658,6 +1658,7 @@ function waitFields(repo: string, specPath: string, worktree: string): { item?: 
 // 독립 검증을 대기열에 넣기 전에 등록한다(lib/verification/register.ts 의 registerSpec). 등록하지 못하면 이유를 내고 null 이다. 그때는 띄우지 않는다.
 // 검증도 merge.verification 칸도 없는 지시서면 아무것도 하지 않는다
 type Registered = { branch: string; number: string } | "none"
+
 function registerLaunch(a: Args, repo: string, terminal: string | null): Registered | null {
   try {
     const spec = realPath(a.spec)

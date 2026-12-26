@@ -75,6 +75,7 @@ export function takeEntrySignals(): void {
   output = process.env.ORCH_OUTPUT ?? ""
   delete process.env.ORCH_OUTPUT
 }
+
 takeEntrySignals()
 
 export function orchContext(): Record<string, string> {

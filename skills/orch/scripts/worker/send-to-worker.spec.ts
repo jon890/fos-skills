@@ -140,16 +140,19 @@ process.exit(3)
 // 가짜 launch-worker. 받은 인자와 그때의 환경(FAKE_LOG, FAKE_OUT, FAKE_EXIT, ORCH_OUTPUT)으로 답한다
 type LaunchFake = (args: string[], env: Record<string, string | undefined>) => { code: number; stdout: string; stderr?: string }
 const logLaunch = (args: string[], env: Record<string, string | undefined>) => writeFileSync(env.FAKE_LOG!, `launch ${args.join(" ")}\n`, { flag: "a" })
+
 // 받은 인자를 FAKE_LOG 에 「launch 인자...」 로 적고 FAKE_OUT 을 낸 뒤 FAKE_EXIT 로 끝난다
 const LAUNCH_RECORDER: LaunchFake = (args, env) => {
   logLaunch(args, env)
   return { code: Number(env.FAKE_EXIT || 0), stdout: `${env.FAKE_OUT || "ok"}\n` }
 }
+
 // launch-worker 가 --terminal 로 이어 쓸 때만 agent_unconfigured(3)로 끝나게 한다
 const LAUNCH_UNCONFIGURED: LaunchFake = (args, env) => {
   logLaunch(args, env)
   return { code: args.includes("--terminal") ? 3 : 0, stdout: "" }
 }
+
 let launchFake: LaunchFake
 
 let binDir: string

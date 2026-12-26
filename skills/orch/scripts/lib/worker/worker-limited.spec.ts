@@ -321,6 +321,7 @@ function machine(t: TestContext): string {
   })
   return join(dir, "worker-limited.json")
 }
+
 const DAY = LIMIT_CHECK_TTL_MS
 
 test("깨진 한도 기록은 없는 기록으로 읽지 않고, 새 한도로 덮어 다른 Run 의 기록을 지우지 않는다", (t) => {

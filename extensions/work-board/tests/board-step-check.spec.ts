@@ -9,11 +9,13 @@ import { stepRows } from "../hooks/register.js"
 
 const step = (text: string, done = false) => ({ text, done })
 const base = () => ({ id: "a", status: "doing", details: [step("1. 구현", true), step("2. [wait] 배포 뒤 확인"), step("3. 정리")] })
+
 const ok = (file: string, ...ops: BoardOp[]): TxResult => {
   const r = tx(file, ...ops)
   assert.equal(kindOf(r), "ok", JSON.stringify(r))
   return r
 }
+
 const check = (number: number, extra: Partial<Extract<BoardOp, { kind: "step-check" }>> = {}, id = "a"): BoardOp => ({
   kind: "step-check",
   id,
@@ -23,6 +25,7 @@ const check = (number: number, extra: Partial<Extract<BoardOp, { kind: "step-che
   pr: "#1283",
   ...extra,
 })
+
 const attach = (file: string, number = 2) => ok(file, check(number))
 const checksOf = (file: string) => itemOf(file, "a")?.checks as Record<string, unknown>[] | undefined
 

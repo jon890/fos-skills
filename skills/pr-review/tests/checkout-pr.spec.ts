@@ -19,10 +19,12 @@ const URL = "https://github.com/o/r/pull/7"
 const OID = "a".repeat(40)
 
 type Pull = { author?: unknown; headRefName?: string; headRefOid?: string; headRepository?: unknown; headRepositoryOwner?: unknown; maintainerCanModify?: boolean; url?: string }
+
 const view = (pull: Pull = {}): Rule => ({
   match: ["pr", "view"],
   stdout: `${JSON.stringify({ author: { login: "me", is_bot: false }, headRefName: "feat", headRefOid: OID, headRepository: { name: "r" }, headRepositoryOwner: { login: "o" }, url: URL, ...pull })}\n`,
 })
+
 const user = (login = "me", host = "github.com"): Rule => ({ match: ["api", host, "user"], stdout: `${login}\n` })
 
 type S = ReturnType<typeof setup>
@@ -43,6 +45,7 @@ function on(s: S, branch: string, upstream?: [string, string], history = ["base"
   s.git.branch = branch
   if (upstream) track(s, branch, ...upstream)
 }
+
 function track(s: S, branch: string, remote: string, head: string): void {
   s.git.config[`branch.${branch}.remote`] = remote
   s.git.config[`branch.${branch}.merge`] = `refs/heads/${head}`
@@ -66,6 +69,7 @@ function checkout(s: S, head: string, remote: string): Rule {
   }
   return rule
 }
+
 const checkouts = (s: S) =>
   s.gh
     .calls()

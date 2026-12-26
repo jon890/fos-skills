@@ -121,6 +121,7 @@ export function localWorkText(work: LocalWork): string {
   const parts = [...(work.ahead > 0 ? [`PR 에 없는 커밋 ${work.ahead}개`] : []), ...(work.files > 0 ? [`커밋하지 않은 파일 ${work.files}개`] : [])]
   return `로컬 워크트리에 ${parts.join(", ")}가 있다(상태 ${work.state}, ${work.path})`
 }
+
 // 기준 브랜치가 PR 과 같은 파일(files)을 바꿨지만 PR 의 변경이 검증한 때와 같아 이어 쓰는 통과.
 // needsBase 면 겹친 변경이 아직 HEAD 에 없다. 기준 브랜치를 합친 커밋의 CI 를 통과해야 이어 쓴다
 export type CarriedCommit = { base: string; files: string[]; needsBase: boolean }

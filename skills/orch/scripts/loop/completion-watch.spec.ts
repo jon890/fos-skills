@@ -30,39 +30,48 @@ import type { PrFacts } from "../lib/github/types.ts"
 // orca, gh, git 은 모두 프로세스를 띄우지 않는 run 가짜(lib/proc.ts 의 withRun)가 답한다. git 은 저장소 위치만 답한다(tests/helpers/repo-git.ts)
 type Fake = ReturnType<typeof fakeRun>
 let repo: string, bin: Fake, send: SendOrcaRun, gh: MemoryGitHub, ghBin: Fake, refused: string[][]
+
 // PR 번호마다 사실(headRefName, state, mergedAt 같은 pr view 의 칸). 목록 조회는 이 사실에서 state 와 head 로 고른다
 const githubHas = (prs: Record<string, PrFacts>) => {
   gh = new MemoryGitHub({ prs })
 }
+
 // 모든 GitHub 호출이 이 글로 실패한다(옛 가짜 gh 가 모든 호출에 낸 실패)
 class FailingGitHub extends MemoryGitHub {
   protected override failureOf(): MemoryFailure {
     return { kind: "exit", code: 1, stderr: "Could not resolve to a PullRequest" }
   }
 }
+
 // GitHub 연결이 끊겼다. 모든 조회가 실패한다
 class OfflineGitHub extends MemoryGitHub {
   protected override failureOf(): MemoryFailure {
     return { kind: "exit", code: 1, stderr: "error connecting to api.github.com" }
   }
 }
+
 // 열린 PR 목록 조회만 실패한다. 나머지 조회는 prs 의 사실로 답한다
 class OpenListFails extends MemoryGitHub {
   protected override failureOf(method: string, call: { args: string[] }): MemoryFailure | undefined {
     return method === "pulls.list" && call.args.includes("open") ? { kind: "exit", code: 1, stderr: "boom" } : undefined
   }
 }
+
 // 머지된 PR 목록 조회만 실패한다
 class MergedListFails extends MemoryGitHub {
   protected override failureOf(method: string, call: { args: string[] }): MemoryFailure | undefined {
     return method === "pulls.list" && call.args.includes("merged") ? { kind: "exit", code: 1, stderr: "boom" } : undefined
   }
 }
+
 const refuse = (argv: string[]): RunResult => (refused.push(argv), { code: 127, stdout: "", stderr: `테스트는 프로세스를 띄우지 않는다: ${argv.join(" ")}\n`, timedOut: false })
+
 const runner = (argv: string[], opts: RunOptions = {}): RunResult =>
   send.runner((args, o) => (args[0] === "orca" ? bin.run(args, o) : args[0] === "gh" ? ghBin.run(args, o) : gitRunner(args, o)))(argv, opts)
+
 // 폴더마다의 공용 git 폴더. repoGit 이 모르는 bare 저장소와, 등록이 사라져 git 이 읽지 못하는 워크트리(null)를 꾸민다
 let commonDirs: Record<string, string | null> = {}
+
 const gitRunner = (argv: string[], opts: RunOptions = {}): RunResult => {
   const dir = argv[0] === "git" && argv.includes("rev-parse") ? argv[argv.indexOf("-C") + 1] : ""
   const common = Object.entries(commonDirs).find(([path]) => existsSync(dir) && realpathSync(dir) === realpathSync(path))?.[1]
@@ -74,6 +83,7 @@ const gitRunner = (argv: string[], opts: RunOptions = {}): RunResult => {
     return bare ? { code: 128, stdout: "", stderr: "fatal: this operation must be run in a work tree\n", timedOut: false } : { code: 0, stdout: `${realpathSync(dir)}\n`, stderr: "", timedOut: false }
   return { code: 0, stdout: `${common}\n`, stderr: "", timedOut: false }
 }
+
 const watch = async () => {
   try {
     return await withRun(runner, () =>
@@ -91,6 +101,7 @@ const watch = async () => {
     assert.deepEqual(refused, [], "가짜가 모르는 명령")
   }
 }
+
 const saved = { ...process.env }
 const envelope = (messages: unknown[]) => JSON.stringify({ ok: true, result: { messages } })
 const done = (id: string, dispatch = id, at = "2026-11-10T00:01:00Z") => ({ id, type: "worker_done", run_id: "R", task_id: "task", dispatch_id: dispatch, from_handle: "worker", created_at: at })
@@ -120,6 +131,7 @@ afterEach(() => {
   for (const key of Object.keys(process.env)) if (!(key in saved)) delete process.env[key]
   Object.assign(process.env, saved)
 })
+
 function rules(dones: unknown[], statuses: unknown[] = [], inbox: unknown[] = [], failSend = false) {
   bin.setRules("orca", [
     { args: ["check", "worker_done"], stdout: envelope(dones) },
@@ -128,6 +140,7 @@ function rules(dones: unknown[], statuses: unknown[] = [], inbox: unknown[] = []
     { args: ["send"], stdout: failSend ? "" : JSON.stringify({ ok: true, result: { message: { id: "notice" } } }), code: failSend ? 1 : 0 },
   ])
 }
+
 const notices = () => bin.calls().filter((c) => c.argv.includes("send"))
 const state = () => JSON.parse(readFileSync(join(repo, ".orch", "state", "done-seen", "R.json"), "utf8"))
 test("의심 완료는 dispatch 별 한 번 보내고 실패 전송은 다음 틱이 다시 시도한다", async () => {
@@ -518,6 +531,7 @@ function dispatches(status = "completed", sendFail = false): void {
   writeFileSync(join(repo, "launch.ts"), "process.exitCode = 1\n")
   process.env.LAUNCH_WORKER = join(repo, "launch.ts")
 }
+
 function bounceSetup(options: { open?: boolean; dispatch?: string; humanMerge?: boolean; requireReady?: boolean; sendFail?: boolean } = {}) {
   const dispatch = options.dispatch ?? "d1"
   const spec = join(repo, "spec-x.md")
@@ -532,6 +546,7 @@ function bounceSetup(options: { open?: boolean; dispatch?: string; humanMerge?: 
   if (options.sendFail) dispatches("completed", true)
   return () => send.sent()
 }
+
 function bounceRules(dones: unknown[], statuses: unknown[] = [], status = "completed") {
   if (status !== "completed") dispatches(status)
   bin.setRules("orca", [
@@ -542,6 +557,7 @@ function bounceRules(dones: unknown[], statuses: unknown[] = [], status = "compl
     { args: ["send"], stdout: JSON.stringify({ ok: true, result: { message: { id: "notice" } } }) },
   ])
 }
+
 const kinds = () => notices().map((c) => c.argv[c.argv.indexOf("--subject") + 1].split(" ")[0])
 
 test("사람이 머지할 열린 PR 의 완료 보고는 알림도 후속 작업도 만들지 않는다", async () => {
@@ -657,6 +673,7 @@ test("준비 보고의 PR 이 아닌 PR 이 그 브랜치에 열려 있으면 �
   await watch()
   assert.deepEqual(sent(), [])
 })
+
 // 항목의 브랜치만 적은 보드와 그 항목의 인계 준비 표시를 둔다
 function preparing(): void {
   writeFileSync(join(repo, ".orch/config.json"), JSON.stringify({ finish: { board: "chosen.json" } }))
@@ -677,6 +694,7 @@ function preparing(): void {
     updatedAt: "",
   })
 }
+
 for (const branchFrom of ["띄우기 기록", "준비 보고의 PR"])
   test(`인계 준비 중인 기능을 ${branchFrom} 브랜치로만 찾아도 되돌리지 않고, 알림이 실패하면 다음 틱이 다시 알린다`, async () => {
     const sha = "c".repeat(40)
@@ -848,6 +866,7 @@ test("준비됨 뒤에도 PR 이 열려 있으면 되돌리고 머지된 PR 이�
 })
 // #1883 이 찾은 세 재현과 그 이웃. 되돌리지 못한 채 알리지 않으면 열린 PR 을 맡은 worker 가 없는 것을 아무도 모른다
 const HEAD = "c".repeat(40)
+
 const readyFor = (dispatch: string) => ({
   id: `r-${dispatch}`,
   type: "status",
@@ -858,6 +877,7 @@ const readyFor = (dispatch: string) => ({
   body: `준비됨 #7, head ${HEAD}`,
   created_at: "2026-11-10T00:00:30Z",
 })
+
 const openOn = (branch: string) => ({ headRefName: branch, headRefOid: HEAD, title: "제목", url: "u", state: "OPEN" })
 for (const sample of [
   { name: "지시서 파일이 없으면", noSpec: true, reason: /지시서를 읽지 못했다/ },
@@ -906,6 +926,7 @@ test("되돌리지 못한 이유를 알리는 전송이 실패하면 본 것으�
   await watch()
   assert.deepEqual([state().ids, state().suspects], [["old", "d1"], ["skip:d1"]])
 })
+
 // PR 을 한 번 조회한 뒤에는 그 PR 이 머지돼 있다
 class MergedAfterView extends MemoryGitHub {
   protected override failureOf(method: string): MemoryFailure | undefined {
@@ -913,6 +934,7 @@ class MergedAfterView extends MemoryGitHub {
     return undefined
   }
 }
+
 test("준비됨 뒤 온 완료를 되돌리기 전에 PR 이 머지되면 되돌리지도 알리지도 않는다", async () => {
   const sent = bounceSetup()
   gh = new MergedAfterView({ prs: { 7: openOn("feat/x") } })
@@ -1128,6 +1150,7 @@ test("앞 dispatch 의 이력이 없거나 서로를 가리켜도 읽은 이력�
   ])
   assert.equal(launchedAt(loop, "b"), "2026-11-10T00:00:10Z")
 })
+
 // 2026-11-29 #687, #689: 머지 직전 worker_done 을 되돌리는 사이에 PR 이 머지돼 mergedAt 이 되돌린 dispatch 의 띄운 시각보다 앞섰다
 // open 이면 같은 브랜치에 열린 PR(#6)이 남아 있다
 function returnedSetup(name: string, origin: "returned" | null, mergedAt: string, open = false) {
@@ -1138,6 +1161,7 @@ function returnedSetup(name: string, origin: "returned" | null, mergedAt: string
   writeFileSync(file, JSON.stringify({ ...JSON.parse(readFileSync(file, "utf8")), returned: [`${name}-orig`, "pr:5"] }))
   githubHas({ 5: { headRefName: `fix/${name}`, state: "MERGED", mergedAt }, ...(open ? { 6: { headRefName: `fix/${name}`, state: "OPEN", title: "t", url: "u" } } : {}) })
 }
+
 test("되돌리는 사이에 머지된 PR 은 되돌린 dispatch 의 근거 없는 완료를 알리지 않는다", async () => {
   returnedSetup("back", "returned", "2026-11-10T00:00:30Z")
   rules([done("back")])
@@ -1158,6 +1182,7 @@ test("이어 맡기기가 아닌 다시 띄우기는 처음 dispatch 의 시각�
   await watch()
   assert.deepEqual(state().suspects, ["retry"])
 })
+
 // 영구 이력이 빠진 dispatch 는 띄운 기록 파일을 쓴 시각을 띄운 시각으로 쓴다(2026-12-07 nhncloud-cli ctx_8a47fd2b4553)
 function recordOnly(name: string, recordedAt: string) {
   recordLaunch(repo, { dispatch: name, terminal: "worker", worktree: join(repo, "gone"), run: "R", spec: join(repo, "removed.md"), branch: `fix/${name}` })
@@ -1165,6 +1190,7 @@ function recordOnly(name: string, recordedAt: string) {
   utimesSync(join(repo, ".orch", "state", "launched-workers", `${name}.json`), at, at)
   githubHas({ 9: { headRefName: `fix/${name}`, state: "MERGED", mergedAt: "2026-11-10T00:00:50Z" } })
 }
+
 test("영구 이력 없이 띄운 기록만 있는 dispatch 도 기록 뒤에 머지된 PR 이면 근거 없는 완료를 알리지 않는다", async () => {
   recordOnly("record-only", "2026-11-10T00:00:10Z")
   rules([done("record-only")])
@@ -1209,6 +1235,7 @@ test("같은 브랜치에 열린 PR 이 남았거나 PR 조회가 실패하면 �
   assert.equal(notices().length, 2)
   assert.deepEqual(state().suspects, ["still-0", "still-1"])
 })
+
 // 다른 저장소의 루프 상태는 그 저장소의 .orch 에 있다. ORCH_DIR 을 상대 경로로 두어 저장소마다 따로 읽게 한다
 // unregistered 는 루프가 살아 있지만 이 Run 을 보지 않는다. other 를 주면 worker 의 워크트리가 그 저장소다
 function foreignSetup(
@@ -1254,6 +1281,7 @@ function foreignSetup(
     { args: ["send"], stdout: JSON.stringify({ ok: true, result: { message: { id: "notice" } } }) },
   ])
 }
+
 test("띄우기 기록이 없고 Orca 의 worker 워크트리가 이 Run 을 보는 루프가 있는 다른 저장소면 그 루프에 맡기고 알리지 않는다", async (t) => {
   foreignSetup(t, "foreign", "live")
   await watch()

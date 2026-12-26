@@ -17,11 +17,13 @@ const OTHER = "33333333-3333-4333-8333-333333333333"
 const WORK = "-Users-me-projects-app"
 
 const realNow = performance.now.bind(performance)
+
 // 명령이 보는 지금을 seconds 만큼 뒤로 옮긴다
 function later(seconds: number) {
   mock.restoreAll()
   mock.method(performance, "now", () => realNow() + seconds * 1000)
 }
+
 afterEach(() => mock.restoreAll())
 
 type Open = { pid: number; name: string }

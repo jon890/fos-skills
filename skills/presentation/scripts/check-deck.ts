@@ -32,6 +32,7 @@ const expandUser = (path: string, env: NodeJS.ProcessEnv) => (path === "~" || pa
 
 // 스킬 폴더에서 저장소 루트와 korean-check 위치를 정한다. 테스트는 main 의 opts 로 임시 스킬 폴더와 env 를 준다
 type Paths = { root: string; env: NodeJS.ProcessEnv; koreanCheck: string; rules: string; styleCheckers: [string, string[]][] }
+
 function paths(skill: string, env: NodeJS.ProcessEnv): Paths {
   const parent = resolve(skill, "..")
   const root = ["skills", "export-only-skills"].includes(basename(parent)) ? resolve(parent, "..") : parent
@@ -47,6 +48,7 @@ const SPACE = "[\\t\\n\\v\\f\\r\\x1c-\\x1f \\x85\\xa0\\u1680\\u2000-\\u200a\\u20
 const STRIP = new RegExp(`^${SPACE}+|${SPACE}+$`, "g")
 const strip = (text: string) => text.replace(STRIP, "")
 const LINES = /\r\n|[\n\r\v\f\x1c-\x1e\x85\u2028\u2029]/
+
 const splitLines = (text: string) => {
   const parts = text.split(LINES)
   if (parts.at(-1) === "") parts.pop()

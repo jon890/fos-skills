@@ -35,4 +35,5 @@ export function main(args: string[]): number {
     return usage ? 2 : 1
   }
 }
+
 if (import.meta.main) process.exitCode = main(process.argv.slice(2))

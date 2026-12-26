@@ -42,6 +42,7 @@ export function unguarded(specs: string[], imports: (file: string) => Imports): 
 }
 
 const cache = new Map<string, Imports>()
+
 function readImports(file: string): Imports {
   let found = cache.get(file)
   if (!found) {

@@ -40,8 +40,10 @@ function put(file: string, text: string): void {
   mkdirSync(dirname(file), { recursive: true })
   writeFileSync(file, text)
 }
+
 const refuse = (argv: string[]) => (basename(argv[0]) === "lsof" ? { code: 0, stdout: "p101\nfcwd\nn/work/app\n", stderr: "", timedOut: false } : { code: 1, stdout: "", stderr: "", timedOut: false })
 const local = <T>(work: () => T): T => withRun((argv, opts) => repoRunner(argv, opts ?? {}, fakePs(refuse)), work)
+
 const tick = (now = "2026-12-24T03:00:00Z") =>
   local(() =>
     moveStateTick(repo, {
@@ -54,6 +56,7 @@ const tick = (now = "2026-12-24T03:00:00Z") =>
       look: () => table,
     }),
   )
+
 const claude: Process = { pid: 101, ppid: 1, started: 0, command: "claude" }
 
 test("루프가 조건이 맞을 때 상태를 옮기고, 파일 수와 없앤 파일과 모르는 이름을 한 번만 알린다", () => {

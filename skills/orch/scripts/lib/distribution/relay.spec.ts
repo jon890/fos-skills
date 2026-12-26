@@ -63,6 +63,7 @@ async function answered() {
   }
   return { w, id, state, tick }
 }
+
 const kinds = (told: Told[]) => told.map((n) => n.kind)
 
 for (const [name, lost] of LOST) {
@@ -410,10 +411,13 @@ test("모르는 답이나 이미 전한 답의 알림은 기록을 바꾸지 않
 
 // 원격(B)이 lib 함수로 바로 묻는다. 상대는 A 와, 아무것도 주고받지 않은 C 둘이다
 type AskOpts = Parameters<typeof askRelay>[1]
+
 const askB = (w: RelayWorld, opts: Partial<AskOpts>, extra: NodeJS.ProcessEnv = {}) =>
   asMac(w, w.b, () => askRelay(envOf(w.b, B, A), { item: "issue-7", kind: "decision", body: DECISION, ...opts }), extra)
+
 const write = (w: RelayWorld, mac: Mac, ...records: RelayRecord[]) => asMac(w, mac, () => records.forEach((rec) => writeRelay(mac.repo, rec)))
 const other = (body: string) => DECISION.replace("캐시 만료 시간", body)
+
 // 보드에 기능을 하나 더 둔다. 같은 인계에서 온 것처럼 받은 기록도 둔다
 async function secondItem(w: RelayWorld): Promise<void> {
   const file = JSON.parse(readFileSync(w.b.board, "utf8")) as { items: Array<Record<string, unknown>> }
@@ -421,6 +425,7 @@ async function secondItem(w: RelayWorld): Promise<void> {
   writeFileSync(w.b.board, JSON.stringify({ ...file, items: [...file.items, { ...file.items[0], id: "issue-8", issue, workers: [] }] }))
   await asMac(w, w.b, () => writeRecord(w.b.repo, { ...readRecords(w.b.repo)[0], id: "ho-20260101000000-othr", item: "issue-8", issue }))
 }
+
 const textOf = async (w: RelayWorld, item: string, step: number): Promise<string> =>
   (JSON.parse((await board(w.b, "steps", item)).stdout) as Array<{ number: number; text: string }>).find((row) => row.number === step)!.text
 
@@ -657,6 +662,7 @@ describe("질문이 바꾸는 보드 단계", () => {
 })
 
 const LONG_AGO = "2026-01-01T00:00:00.000Z"
+
 // 질문을 맥(A)이 받은 상태. 카드가 열려 있다
 async function received() {
   const w = await relayWorld()
@@ -775,6 +781,7 @@ describe("등록에서 빠진 상대와 둘 이상의 상대", () => {
 })
 
 const wait = (text: string) => /\[wait: ([^\]]*)\]/.exec(text)?.[1]
+
 // 상대가 보낸 메시지를 lib 함수로 바로 처리하고, 그 사이 상대에게 보낸 받음의 결과를 함께 낸다
 async function handle(w: RelayWorld, mac: Mac, message: Record<string, unknown>, offline = true) {
   const [self, peer] = mac === w.a ? [A, B] : [B, A]
@@ -787,6 +794,7 @@ async function handle(w: RelayWorld, mac: Mac, message: Record<string, unknown>,
     .map((m) => `${/^rev: (\S+)$/m.exec(m.body)![1]} ${/^result: (\S+)$/m.exec(m.body)![1]}`)
   return { ...got, acks }
 }
+
 const questionOf = (rec: RelayRecord, change: Partial<RelayRecord> = {}) => {
   const { id, rev, handoff, issue, kind, body } = { ...rec, ...change }
   return { type: "question", id, rev, handoff, issue, kind, body, hash: bodyHash(body) }

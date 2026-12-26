@@ -25,9 +25,11 @@ import { iso, log, oneLine } from "./steps/shared.ts"
 export const STALE_WAIT_MAX_MS = 60 * 60 * 1000
 export const HANDOVER_ENV = "ORCH_LOOP_HANDOVER"
 export type SelfUpdate = { target: string | null; since: number | null; failed: string | null; waitReason: string | null }
+
 export function newSelfUpdate(): SelfUpdate {
   return { target: null, since: null, failed: null, waitReason: null }
 }
+
 export function heirEntry(bundle: string): string {
   return join(bundle, "skills", "orch", "scripts", "loop", "orch-loop.ts")
 }
@@ -92,11 +94,13 @@ export function failedText(repoName: string, oldVersion: string, newVersion: str
 // 바꿔 끼운 함수는 node:child_process 의 spawn 과 같은 인자를 받고 pid 와 exit, error 사건을 내는 값을 돌려준다
 export type HeirSpawn = (command: string, args: string[], options: Parameters<typeof spawn>[2]) => Pick<ReturnType<typeof spawn>, "pid" | "on" | "unref">
 const heirSpawns = new AsyncLocalStorage<HeirSpawn>()
+
 export function withHeirSpawn<T>(fake: HeirSpawn, action: () => T): T {
   return heirSpawns.run(fake, action)
 }
 
 let heir: number | null = null
+
 export function pendingHeir(): number | null {
   return heir
 }

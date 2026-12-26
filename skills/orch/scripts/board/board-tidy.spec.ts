@@ -26,26 +26,32 @@ beforeEach(() => {
   file = join(tmp, ".orch/board.json")
   mkdirSync(join(tmp, ".orch"), { recursive: true })
 })
+
 const save = (...items: Json[]) => {
   writeFileSync(join(tmp, "state.json"), JSON.stringify(states))
   writeFileSync(file, JSON.stringify({ items }))
 }
+
 const bytes = () => readFileSync(file, "utf8")
 const items = (): Json[] => JSON.parse(bytes()).items
 const byId = (id: string) => items().find((item) => item.id === id)
 const stateFile = () => join(tmp, ".orch/state/board-tidy.json")
 const readState = () => JSON.parse(readFileSync(stateFile(), "utf8"))
 const command = (args: string[]) => run([...args, "--repo", tmp, "--board", file], { command: tidyMain })
+
 const tidy = async () => {
   const result = await command([])
   assert.equal(result.code, 0, result.stdout + result.stderr)
   return result.stdout
 }
+
 const undo = () => command(["undo"])
+
 const syncOnce = async () => {
   const result = await run(["--repo", tmp, "--board", file])
   assert.equal(result.code, 0, result.stderr)
 }
+
 // 어제 정리한 것으로 바꿔 다음 날 아침을 만든다
 const nextDay = () => writeFileSync(stateFile(), JSON.stringify({ ...readState(), date: "2026-01-01" }))
 // worker 의 워크트리가 남아 있게 한다. 없으면 동기화가 끊긴 worker 로 본다
@@ -351,19 +357,24 @@ const put = (name: string, text: string) => {
   mkdirSync(join(tmp, ".orch", name, ".."), { recursive: true })
   writeFileSync(join(tmp, ".orch", name), text)
 }
+
 const history = (dispatch: string, worktree: string, spec: string) =>
   put("state/launch-history.jsonl", `${JSON.stringify({ at: "2026-12-20T09:00:00+09:00", dispatch, spec, worktree: join(tmp, worktree), branch: "f" })}\n`)
+
 const followup = (item: string, rest: Json = {}) =>
   put("state/followups.json", JSON.stringify({ items: [{ pr: 3, title: "t", text: "배포 확인", merge_commit: "c", deploy: "success", added_at: "2026-12-20", board_item: item, ...rest }] }))
+
 const handoff = (item: string, issue = "") =>
   put(
     "state/handoffs/ho-20261224000000-a1.json",
     JSON.stringify({ version: 1, id: "ho-20261224000000-a1", role: "send", state: "sent", issue, item, peer: {}, branch: "f", commit: "c", summary: "", messages: [] }),
   )
+
 const onRequest = (rest: Json = {}): Json[] => [
   { id: "req-x-1", title: "요청", status: "wait", "request-to": "/x", details: [step("1. PR 머지", false)] },
   { id: "b", title: "기다리는 일", status: "wait", details: [step("1. [wait: req-x-1 완료] 답 확인", false)], ...rest },
 ]
+
 for (const [name, rows, prepare, reason] of [
   ["진행 중인 인계 기록이 가리키는", () => [onPr("a"), onPr("b")], () => handoff("b"), /합치지 않았다: 인계 중이다/],
   ["배포 뒤 할 일이 가리키는", () => [onPr("a"), onPr("b")], () => followup("b"), /합치지 않았다: 배포 뒤 할 일이 있다/],
@@ -703,6 +714,7 @@ test("모르는 동사나 남는 인자는 정리하지 않고 사용법 오류�
 
 // 요청 기록은 받는 저장소에 있다. 받은 요청의 항목이면 tmp, 보낸 요청의 항목이면 recv 다
 const RECV = () => join(tmp, "recv")
+
 const record = (repo: string, state: string, items: Json) => {
   mkdirSync(join(repo, ".orch/state/requests"), { recursive: true })
   writeFileSync(
@@ -722,11 +734,14 @@ const record = (repo: string, state: string, items: Json) => {
     }),
   )
 }
+
 const sentItem = (rest: Json): Json => ({ id: "req-recv-1", title: "요청", status: "wait", "request-to": RECV(), ...rest })
+
 const recvRepo = () => {
   mkdirSync(RECV())
   gitRepo(RECV())
 }
+
 const target = () => step(`받는 곳: ${RECV()}`, false)
 
 for (const [name, to, status] of [
@@ -770,10 +785,12 @@ for (const [name, details] of [
 const finishedItem = (id: string, rest: Json = {}): Json => ({ id, title: `끝난 일 ${id}`, status: "wait", details: [step("1. 확인", true)], ...rest })
 const todoItem = (id: string, rest: Json = {}): Json => ({ id, title: `할 일 ${id}`, status: "wait", details: [step("1. 문구 고치기", false)], ...rest })
 const statuses = () => items().map((item) => [item.id, item.status])
+
 const propose = (...groups: [title: string, items: string[]][]) => {
   writeFileSync(join(tmp, "groups.json"), JSON.stringify(groups.map(([title, list]) => ({ title, items: list, reason: "같은 화면을 고친다" }))))
   return command(["propose", join(tmp, "groups.json")])
 }
+
 const ok = async (result: Promise<{ code: number; stdout: string; stderr: string }>) => {
   const { code, stdout, stderr } = await result
   assert.equal(code, 0, stdout + stderr)

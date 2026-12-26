@@ -26,6 +26,7 @@ export const RUNNING_SINCE_JQ =
   'map(select(. != "" and (startswith("0001-") | not))) | if length == 0 then "" else min end'
 // 체크가 끝난 뒤 새 체크가 붙는지 다시 보기 전에 기다리는 초. waitChecks 의 nap(60) 과 같다
 export const SETTLED_SEC = 60
+
 // 사용법 오류. 종료 코드 2 로 끝난다. 메시지가 비면 머리 주석을 찍는다
 export class Usage extends Error {}
 

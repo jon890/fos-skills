@@ -28,6 +28,7 @@ function setup(t: TestContext, items: Json[], launched: { owner?: string[]; gues
   writeFileSync(file, JSON.stringify({ items: items.map((item) => ({ status: "doing", ...item, ...(item["feature-repo"] ? { "feature-repo": join(tmp, String(item["feature-repo"])) } : {}) })) }))
   return { owner, guest, file, item: (id: string) => (JSON.parse(readFileSync(file, "utf8")) as { items: Json[] }).items.find((one) => one.id === id)! }
 }
+
 const row = (worktree: string, dispatch: string, extra: Json = {}): Json => ({ role: "impl", worktree, dispatch, status: "working", at: "2026-01-01T00:00:00Z", endedAt: null, pr: null, ...extra })
 
 test("저장소 칸이 없는 옛 항목은 보드가 있는 저장소의 것이라, 다른 저장소가 같은 PR 번호를 마무리해도 고르지 않는다", (t) => {

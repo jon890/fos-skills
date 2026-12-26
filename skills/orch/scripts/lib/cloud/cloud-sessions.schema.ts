@@ -196,6 +196,7 @@ const optional = (check: (value: unknown) => boolean) => (value: unknown) => val
 const sentOrder = (value: unknown) => isObject(value) && time(value.at) && text(value.outcome) && text(value.result)
 const each = (check: (value: unknown) => boolean) => optional((all) => isObject(all) && Object.values(all).every(check))
 const texts = optional((all) => Array.isArray(all) && all.every(text))
+
 const problem = (value: unknown) =>
   sentOrder(value) &&
   isObject(value) &&
@@ -206,6 +207,7 @@ const problem = (value: unknown) =>
   texts(value.unread) &&
   texts(value.noted) &&
   each(time)(value.sentAt)
+
 const pass = (value: unknown) => isObject(value) && text(value.head) && time(value.at) && text(value.mark) && text(value.why) && optional(text)(value.unread)
 
 function valid(row: unknown): row is CloudRecord {

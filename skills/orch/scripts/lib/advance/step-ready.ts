@@ -27,6 +27,7 @@ import { parseEvidence } from "../../core/evidence.ts"
 
 export type LiveSteps = { paths: Set<string>; dispatches: Set<string> }
 export type OpenStepPrs = Array<{ number: string; branch: string }>
+
 export function liveSteps(rows: Record<string, unknown>[]): LiveSteps {
   const live: LiveSteps = { paths: new Set(), dispatches: new Set() }
   for (const row of openRows(rows)) {
@@ -105,6 +106,7 @@ function rowNotices(item: BoardItem): ReadyStep[] {
 
 const legacyFile = (repo: string) => stateFile(repo, "step-ready.json")
 export const readyFile = (): string => join(machineDir(), "step-ready.json")
+
 export function boardKey(board: string): string {
   try {
     return realpathSync(board)

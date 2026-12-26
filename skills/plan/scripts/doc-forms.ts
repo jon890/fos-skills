@@ -236,6 +236,7 @@ const plainCell = (cell: string) =>
     .replace(/<br\s*\/?>/gi, " , ")
     .replace(/\*\*|`/g, "")
     .trim()
+
 const wordsOf = (text: string) => text.split(/[\s()[\],·&+]+/).filter(Boolean)
 const isMarkdown = (word: string) => /\.mdx?(?:#.*)?$/i.test(word)
 
@@ -285,6 +286,7 @@ const isPascal: NameTest = (name) => PASCAL.test(name) && !PRODUCT_NAME.test(nam
 
 // 조사나 서술어가 있으면 이름이 아니라 문장이다
 const SENTENCE_WORD = /다\.?$|[해돼]요\.?$|(?:에서|에게|으로|[으이하되]면)$|^(?:is|are|must|should|can|may|never|only)$/i
+
 // `은`, `을` 은 받침 뒤에, `를` 은 받침 없는 글자 뒤에 붙을 때만 조사다. `마을` 과 `가을` 은 이름이다.
 // `는` 은 받침을 보지 않는다. `없는`, `맞는` 처럼 꾸미는 말도 문장에 든다
 function hasParticle(word: string): boolean {
@@ -294,6 +296,7 @@ function hasParticle(word: string): boolean {
   const closed = (found[1].charCodeAt(0) - 0xac00) % 28 > 0
   return closed === /[은을]/.test(found[2])
 }
+
 const isShortName = (text: string) => wordsOf(text).length <= 3 && !wordsOf(text).some((word) => SENTENCE_WORD.test(word) || hasParticle(word))
 
 // 글 전체가 클래스 이름이면 첫 이름을 낸다. `com.shop.OrderService`, `order/OrderService`, `OrderService.create()` 도 받는다.
@@ -485,6 +488,7 @@ const isFieldName = (word: string) => /^[a-z][\w.$[\]-]*\??$/.test(word) && !wor
 // 머리가 이름이나 필드라고 밝힌 칸에서는 대문자로 시작해도 이름이다. `이름, 필수` 표에는 환경 변수, 파일, 제품도 적으므로 뺀다
 const isName = (word: string) => /^[A-Za-z][\w.$[\]-]*\??$/.test(word)
 const isRequired = (word: string) => isName(word) && !/^[A-Z][A-Z0-9_]{3,}$/.test(word) && !PRODUCT_NAME.test(word) && fileIn(word) === null
+
 // 괄호 안의 쉼표와 빗금은 나누지 않는다
 const itemsOf = (cell: string) =>
   plainCell(cell)
@@ -492,6 +496,7 @@ const itemsOf = (cell: string) =>
     .split(/[,;/·]/)
     .map((item) => item.trim())
     .filter(Boolean)
+
 const areFieldNames = (cell: string) => itemsOf(cell).length > 0 && itemsOf(cell).every(isFieldName)
 
 // `id bigint`, `id: string`, `id(bigint)` 처럼 이름과 타입을 이은 글

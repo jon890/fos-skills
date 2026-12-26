@@ -387,6 +387,7 @@ const ABSOLUTE = new RegExp(String.raw`${PATH_START}\/[^\s"'\x60;:&|()<>,/][^\s"
 
 // 글에서 원격에 없는 절대경로. 셸 글과 인자가 함께 쓴다
 const strayAbsolute = (text: string): string | undefined => (text.includes("file:///") ? "file:///" : (text.match(ABSOLUTE) ?? []).find((path) => !SYSTEM_PATH.test(path)))
+
 // 글에서 `..` 조각이 든 상대 경로. `-I../x` 는 `../x` 로 낸다. 셸 글과 인자가 함께 쓴다
 const upPaths = (text: string): string[] =>
   text

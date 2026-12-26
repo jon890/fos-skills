@@ -18,6 +18,7 @@ const SOURCE = /<script type="text\/(?:markdown|plain)" id="(?:src|md)">([\s\S]*
 
 // 생성기는 본문의 BOM 을 HTML 가운데에 그대로 넣으므로 줄 머리마다 뗀다
 const lines = (text: string) => text.replace(/\r\n?/g, "\n").replace(/^\uFEFF/gm, "")
+
 // 앞뒤의 빈 줄을 뗀다. 정규식의 \n+$ 는 글 가운데 긴 빈 줄에서 제곱으로 느려진다
 function trimBreaks(text: string): string {
   let start = 0

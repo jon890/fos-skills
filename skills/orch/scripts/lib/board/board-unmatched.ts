@@ -30,9 +30,11 @@ export const eventReferences = (steps: BoardStep[]) =>
     const tag = parseEventTag(step.text)
     return tag ? [{ ...tag, done: step.done }] : []
   })
+
 export function unmatchedResolved(steps: BoardStep[], pr: string): boolean {
   return resolved(steps, pr, eventReferences(steps))
 }
+
 export const unmatchedLine = (id: string, pr: string, { unpicked, waiting }: Pick<UnmatchedEntry, "unpicked" | "waiting"> = {}): string => {
   if (waiting === "closed")
     return withNext(
@@ -51,6 +53,7 @@ export const unmatchedLine = (id: string, pr: string, { unpicked, waiting }: Pic
       )
     : withNext(`BOARD-UNMATCHED ${id} PR #${pr}`, unmatchedNext(id, pr))
 }
+
 const fileOf = (repo: string) => stateFile(repo, "board-unmatched.json")
 
 // 기록 잠금 안에서 읽고, write 면 고친 값을 쓴다. 읽거나 쓰지 못하면 던진다
@@ -94,6 +97,7 @@ export function followLinks(repo: string): FollowState["prs"] {
     return {}
   }
 }
+
 // 이 항목에서 제외한 PR(orch board ignore). 그 항목의 상태, 단계, 요청 완료, 알림을 정하는 자리는 모두 이것으로 뺀다. links 는 followLinks 의 값이다.
 // 되돌린 PR(auto-undone)은 그 칸의 규칙을 따르므로 넣지 않는다. PR 줄에 걸린 PR 도 넣는다. worker 줄이 자동으로 다시 맡아 걸린 것일 수 있다.
 // 제외는 사람이 그 PR 을 직접 거는 명령(orch board pr-row, step text 와 add-step 의 --on, 배포 뒤 확인을 붙이는 orch board check)이 기록을 지워 푼다(releaseIgnored)
@@ -101,11 +105,13 @@ export function ignoredPrs(repo: string, item: BoardItem, links = followLinks(re
   const undone = prNumbers(item["auto-undone"])
   return new Set(Object.keys(links[item.id] ?? {}).filter((pr) => isIgnored(links, item.id, pr) && !undone.has(pr)))
 }
+
 // 제외를 푼다. 풀었으면 참이다. 기록을 지우므로 그 뒤로는 처음 보는 PR 과 같게 다룬다. 기록을 읽거나 쓰지 못하면 던진다
 export function releaseIgnored(repo: string, id: string, pr: string): boolean {
   if (!isIgnored(peekFollowState(repo).prs, id, pr)) return false
   return updateFollowState(repo, (state) => isIgnored(state.prs, id, pr) && delete state.prs[id][pr])
 }
+
 const isIgnored = (links: FollowState["prs"], id: string, pr: string): boolean => links[id]?.[pr]?.state === "ignored"
 
 // 보드 쓰기가 성공한 뒤에만 호출한다. 기존 notified 는 덮지 않는다.

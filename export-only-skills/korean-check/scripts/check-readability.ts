@@ -69,6 +69,7 @@ const LIST_ITEM = new RegExp(`^(?:[-*+]|\\p{Nd}+\\.)[${SPACE}]`, "u")
 // 단락을 끝내는 줄. Setext 제목 밑줄과 구분선이다
 const UNDERLINE = /^(?:=+|-+|(?:\*\s*){3,}|(?:_\s*){3,}|(?:-\s*){3,})$/
 const ITEM_MARK = /^(?:[-*+]|(\d{1,9})[.)])\s/
+
 // 진행 중인 단락(first 는 그 첫 줄)을 끊고 새 목록 항목을 여는 줄인지 본다.
 // 목록이 아닌 단락은 1 이 아닌 번호와 네 칸 넘게 들여쓴 표시로 끊기지 않는다(CommonMark)
 function startsItem(raw: string, body: string, first: string | undefined): boolean {
@@ -131,6 +132,7 @@ function checkSymbols(path: string, n: number, line: string, found: Finding[], w
 // 고쳐 쓴 줄에서 바꾸지 않을 자리. 코드 스팬, 링크 주소, 자동 링크, URL, 파일 경로, 한 줄 HTML 주석이다.
 // 검사가 이 자리의 기호를 보지 않으므로 고쳐 쓴 줄도 이 자리를 그대로 둔다
 const KEEP = [CODE_SPAN, /\]\([^)\n]*\)/g, AUTOLINK, BARE_URL, FILE_PATH, /<!--[^]*?-->/g]
+
 function keptMask(raw: string): boolean[] {
   const mask = Array.from({ length: raw.length }, () => false)
   for (const pattern of KEEP) for (const m of raw.matchAll(pattern)) mask.fill(true, m.index, m.index + m[0].length)
@@ -196,6 +198,7 @@ export const CODE_MARK = " \0 "
 const SPAN_RUN = new RegExp(CODE_SPAN.source)
 const LINK_ONE = new RegExp(MD_LINK.source)
 const AUTOLINK_ONE = new RegExp(AUTOLINK.source, "i")
+
 // 링크 글 안에서 시작한 코드 스팬이 글 밖에서 닫히지 않으면 링크로 인정한다. 짝이 없는 백틱은 글의 일반 문자다.
 // 글 밖의 같은 줄에서 같은 길이로 닫히면 코드 스팬이 먼저 묶이므로 링크가 아니다
 function linkTextClosed(m: RegExpExecArray, text: string): boolean {
@@ -216,6 +219,7 @@ function spanCrosses(part: string, after: string): boolean {
   for (const run of part.replace(CODE_SPAN, " ").match(/(?<!`)(?<!(?<!\\)\\(?:\\\\)*)`+/g) ?? []) if (findBacktickRun(after, run)) return true
   return false
 }
+
 const BACKTICKS = /(?<!`)`+(?!`)/
 // 한 줄 안에서 닫힌 대괄호 묶음. 참조형 링크의 글과 식별자 안의 `<!--` 는 주석이 아니다.
 // 링크가 아닌 대괄호라도 주석으로 보지 않으면 그 글자를 더 검사하는 쪽으로 틀린다
@@ -499,6 +503,7 @@ export function stepFence(fence: Fence | null, lines: string[], index: number): 
 // 경로는 절대 경로로 바꿔 본다. 지침 폴더 안에서 상대 경로로 넘겨도 같은 판정이 나와야 한다
 const AGENT_FILES = new Set(["SKILL.md", "CLAUDE.md", "AGENTS.md"])
 const AGENT_DIRS = new Set(["references", "prompts", ".claude"])
+
 export function isAgentDoc(path: string): boolean {
   const parts = resolve(path).split(/[\\/]/)
   return AGENT_FILES.has(parts.at(-1) ?? "") || parts.slice(0, -1).some((part) => AGENT_DIRS.has(part))
@@ -555,6 +560,7 @@ export type Block = { code: "PARA" | "CELL"; line: number; cell: number; text: s
 export const BLOCK_LIMITS = { PARA: 300, CELL: 150 } as const
 
 const COMMENT_OR_CODE = new RegExp(`\\\\<!--|<!--|${CODE_SPAN.source}`)
+
 // 줄에서 HTML 주석을 뺀다. open 은 앞줄에서 연 주석 안인지다. 코드 스팬 안의 `<!--` 는 주석이 아니다
 function cutComments(line: string, open: boolean): { text: string; open: boolean } {
   let out = ""
@@ -578,6 +584,7 @@ function cutComments(line: string, open: boolean): { text: string; open: boolean
 
 const IMAGE = new RegExp(`!${MD_LINK.source}`, "g")
 const LINK_LABEL = /^\[((?:\\.|[^[\]\\])*)\]/
+
 // 화면에 보이는 글자만 남긴다. 코드 스팬의 글은 보이는 글자라 자리 표시로 빼 두었다가 되돌린다
 function shownText(raw: string, refs: Set<string>): string {
   const codes: string[] = []

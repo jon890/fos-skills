@@ -21,12 +21,15 @@ import { APPROVAL_STATES, lookupWorkerTerminals } from "../worker/worker-termina
 export const WORKER_LOOKUP_MS = 33_267
 // finish.board 를 설정한 저장소는 보드가 있는 루트의 승인 파일을 쓴다(보드창이 그 파일을 읽는다). 카드를 올리는 add·check·cancel 과 지식 게시(knowledge send)가 같은 파일을 본다
 export const approvalsFile = (repo: string): StateFile => stateFile(approvalRoot(repo), "approvals.json")
+
 // 승인 파일이 저장소 자신의 루트가 아니라 finish.board 가 가리키는 다른 루트에 있는지. 그러면 같은 보드를 쓰는 다른 저장소의 카드가 함께 들어 있다
 export function approvalsShared(repo: string): boolean {
   return orchDir(approvalRoot(repo)) !== orchDir(repo)
 }
+
 // 테스트가 실제 홈의 승인 파일을 바꾸려 하면 폴더와 잠금을 만들기 전에 던진다
 const refuseRealHome = (repo: string): void => refuseRealHomeInTest(join(orchDir(approvalRoot(repo)), "approvals.json"))
+
 function readAt(file: StateFile): ApprovalFile {
   const source = savedText(file)
   if (source === null) return emptyFile()
@@ -36,18 +39,22 @@ function readAt(file: StateFile): ApprovalFile {
     throw new Error(`${file}: ${(error as Error).message}`)
   }
 }
+
 export function readApprovals(repo: string): ApprovalFile {
   return readAt(approvalsFile(repo))
 }
+
 function moveAt(file: string, now: Date): string {
   const moved = `${file}.broken-${now.getTime()}`
   renameSync(file, moved)
   return moved
 }
+
 export function moveBroken(repo: string, now: Date): string {
   refuseRealHome(repo)
   return approvalsFile(repo).write((path) => moveAt(path, now))
 }
+
 export function updateApprovals<T>(
   repo: string,
   change: (file: ApprovalFile, now: Date) => { file: ApprovalFile; result: T },
@@ -78,8 +85,10 @@ export function updateApprovals<T>(
     return next.result
   })
 }
+
 // 사용자가 거절하거나 고쳐 달라고 했거나 거둔 카드. 이 답을 새 카드로 덮지 않는다
 export const isAnswered = (card: Approval | null): boolean => ["보내지 않음", "취소됨", "고쳐 달라"].includes(stateReason(card) ?? "")
+
 // 새 카드를 더하면 안 되는 이유. 가장 최신 카드가 version 이고 위의 답이 없으면 null 이다. 승인 파일 잠금 안에서 본다(add --version).
 // 승인은 답으로 세지 않는다. 내용이 어긋난 카드의 승인은 쓰지 않고 새 카드에서 다시 받는다
 export function latestRefusal(file: ApprovalFile, id: string, version: number): string | null {
@@ -88,6 +97,7 @@ export function latestRefusal(file: ApprovalFile, id: string, version: number): 
   if (newest.version !== version) return `최신 카드는 v${newest.version} 다`
   return isAnswered(newest) ? `v${version} 에 이미 답했다: ${stateReason(newest)}` : null
 }
+
 export function previewSha(file: string): string | null {
   try {
     return createHash("sha256").update(readFileSync(file)).digest("hex")
@@ -99,6 +109,7 @@ export function previewSha(file: string): string | null {
 // 함께 복사할 본문 파일의 한도. content-preview 의 본문(body.md)은 몇 KB 라, 넘는 파일은 본문이 아니라고 보고 남긴다
 export const BODY_COPY_MAX_BYTES = 1024 * 1024
 export const BODY_COPY_MAX_FILES = 20
+
 // 카드가 지금도 누른 것과 같은지 재는 해시. 원문을 함께 둔 카드는 원문이 바뀌어도 바뀐 것으로 본다
 export function intactSha(preview: { path: string; source?: { path: string; sha256: string } }): string | null {
   if (preview.source && previewSha(preview.source.path) !== preview.source.sha256) return null
@@ -113,7 +124,9 @@ function textOrEmpty(file: string): string {
     return ""
   }
 }
+
 export type KeptPreview = { path: string; sha256: string; copied: string[]; skipped: string[]; unrelated: string[] }
+
 // 승인 대기가 며칠 열려 있어도 미리보기가 남게 한다. 세션 임시 폴더는 재부팅에 비워진다(2026-12-03).
 // previews 폴더 밖의 미리보기는 <previews>/<id>/<내용 해시 앞 12자리>/ 에 복사하고, 같은 폴더의 *.md 가운데 이 미리보기의 본문도 함께 복사한다.
 // 본문인지는 lib/board/preview-bodies.ts 가 가린다. 관계를 알 수 없는 *.md 는 복사하지 않고 unrelated 로 알린다.
@@ -161,6 +174,7 @@ export function keepPreview(repo: string, id: string, source: string, asked: str
   for (const body of bodies) writeFileSync(join(target, body.name), body.data)
   return { path: copy, sha256, copied: bodies.map((body) => join(target, body.name)), skipped, unrelated }
 }
+
 export function readSignal(entry: Approval): CheckFacts["message"] {
   // inbox 는 최신 메시지부터 돌려준다(core/message-fields.ts 의 실측). 이미 읽은 신호도 소비 없이 읽는다.
   const result = orcaJson<{ messages?: unknown }>(["orchestration", "inbox", "--terminal", `run:${entry.run}`, "--limit", "200"])
@@ -168,6 +182,7 @@ export function readSignal(entry: Approval): CheckFacts["message"] {
   const message = result.data.messages.find((m) => isObject(m) && signalMatches(payloadOf(m), entry))
   return isObject(message) ? { found: true, sender: senderOf(message) } : { found: false }
 }
+
 const PRESS_INBOX_TIMEOUT_MS = 10_000
 type PressAction = PressInput["action"]
 // 누름마다 올린 Run 으로 보내는 신호의 종류와 제목. 보내는 쪽(recordPress)과 메일함에서 찾는 쪽(readPressSignal)이 함께 쓴다
@@ -177,6 +192,7 @@ const PRESS_SIGNALS: Record<PressAction, { type: string; title: string }> = {
   decline: { type: "question", title: "DECLINED" },
 }
 const pressSubject = (entry: Approval, action: PressAction): string => `${PRESS_SIGNALS[action].title} ${entry.id} ${entry.version}`
+
 // 누름의 신호가 올린 Run 의 메일함에 도착했는지. 없거나 메일함을 읽지 못하면 null 이다. messageId 를 주면 그 메시지만 본다
 function readPressSignal(entry: Approval, messageId?: string): { id: string; sender: string } | null {
   const press = entry.press
@@ -195,15 +211,19 @@ function readPressSignal(entry: Approval, messageId?: string): { id: string; sen
   }
   return null
 }
+
 export function readDeclineSignal(entry: Approval, messageId?: string): { id: string; sender: string } | null {
   return entry.press?.action === "decline" ? readPressSignal(entry, messageId) : null
 }
+
 export async function signalWorkers(handles: string[]): Promise<CheckFacts["workers"]> {
   const result = await lookupWorkerTerminals([...new Set(handles.filter(Boolean))], { states: APPROVAL_STATES, deadline: Date.now() + WORKER_LOOKUP_MS })
   return result.ok ? { ok: true, workerHandles: new Set(result.found.keys()) } : { ok: false }
 }
+
 // 이 터미널이 worker 인지와, 모르면(null) 그 까닭이 Orca 조회 시간 초과인지. ms 는 조회에 걸린 시간이다.
 export type SelfCheck = { worker: boolean | null; timeout: boolean; ms: number }
+
 export async function checkSelfWorker(): Promise<SelfCheck> {
   const handle = process.env.ORCA_TERMINAL_HANDLE
   if (!handle) return { worker: false, timeout: false, ms: 0 }
@@ -212,6 +232,7 @@ export async function checkSelfWorker(): Promise<SelfCheck> {
   const ms = Date.now() - started
   return result.ok ? { worker: result.found.has(handle), timeout: false, ms } : { worker: null, timeout: result.timeout, ms }
 }
+
 // 판정이 Orca 조회 시간 초과로 모름(null)이면 한 번 다시 묻는다. Orca 가 잠깐 늦은 것을 거절로 끝내지 않는다. 다시 묻기 전에 note 로 알린다
 export async function checkSelfWorkerRetrying(note: (line: string) => void, check: () => Promise<SelfCheck> = checkSelfWorker): Promise<SelfCheck & { retried: boolean }> {
   const first = await check()
@@ -225,6 +246,7 @@ export type PressOutcome = { ok: true; messageId: string } | { ok: false; reason
 // 창의 PRESS_TIMEOUT_MS 는 worker 조회, 저장 잠금, 발송, 메일함 조회, 복구를 포함한다.
 export const SEND_TIMEOUT_MS = 30_000
 const REVERT_FAILED = "승인 기록을 되돌리지 못했어요. 코디네이터에게 다시 올려 달라고 하세요"
+
 // 창에서 사람이 누른 버튼을 기록하고 올린 Run 으로 신호를 보낸다. 창 전용 스크립트 bin/approvals.ts 만 부른다.
 // 기록을 먼저 쓰고 신호를 보내며, 보내지 못하면 되돌린다. 보냈는지 모르면(시간 초과, 메시지 id 없는 영수증) 메일함에서 신호를 먼저 찾고, 있으면 보낸 것으로 본다.
 // 찾지 못하면 승인과 고쳐 달라는 되돌리고, 거절은 기록을 둔다. 성공하면 기록을 다시 쓰지 않는다(check 가 nonce 로 메시지를 찾는다).

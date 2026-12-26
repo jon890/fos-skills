@@ -35,6 +35,7 @@ const PLAN_FILE = /^(docs\/features\/.+)\/tasks\/([^/]+)\//
 
 export const normalizeFolder = (folder: string): string => folder.trim().replace(/\/+$/, "")
 const under = (path: string, folder: string) => path.startsWith(`${folder}/`)
+
 const planOf = (path: string, folder: string): string | null => {
   const match = PLAN_FILE.exec(path)
   return match && match[1] === folder ? match[2] : null

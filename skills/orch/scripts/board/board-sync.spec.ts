@@ -1144,6 +1144,7 @@ function sharedItem(extra: Json = {}) {
   }
   return { mine, theirs, tick }
 }
+
 const prFields = () => [prNumbersOf(load().a.pr), prNumbersOf(load().a["merged-pr"])]
 
 test("이미 머지를 반영한 다른 저장소의 PR 번호는 이 저장소 PR 의 머지를 반영할 때 pr 칸에 다시 적지 않는다", async () => {

@@ -325,9 +325,11 @@ function intercept(w: RelayWorld, answer: (argv: string[], pass: () => RunResult
   w.orca.set(key, (argv, env) => answer(argv, () => orca(argv, env)) ?? orca(argv, env))
   return () => void w.orca.set(key, orca)
 }
+
 const reply = (result: unknown): RunResult => ({ code: 0, stdout: JSON.stringify({ ok: true, result }) + "\n", stderr: "", timedOut: false })
 const refused: RunResult = { code: 1, stdout: JSON.stringify({ ok: false, error: { code: "unreachable", message: "닿지 못했다" } }) + "\n", stderr: "", timedOut: false }
 const isInbox = (argv: string[], terminal: string) => argv[0] === "orchestration" && argv[1] === "inbox" && argv[argv.indexOf("--terminal") + 1] === terminal
+
 const told = (tick: { notices: Array<{ kind: string; text: string }> }, id: string) =>
   tick.notices.filter((n) => /^RELAY-(ANSWER|DELIVERED)$/.test(n.kind) && n.text.startsWith(`${id} `)).map((n) => n.kind)
 
@@ -367,6 +369,7 @@ async function cutAfterReply(w: RelayWorld): Promise<void> {
   assert.equal(sent(w).filter((row) => row.kind === "reply").length, 1)
   assert.equal(relays(w.b)[0].deliveredAt, undefined)
 }
+
 // 보낸 답이 worker 의 메일함에 보인다. 가짜 orca 의 메일함은 늘 비어 있다
 const mailbox = (w: RelayWorld) =>
   intercept(w, (argv) =>

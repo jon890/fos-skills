@@ -40,6 +40,7 @@ function stopped(at: CloudState, mark = "cloud: true"): string {
   state({ next_ids: ["ctx_1"], dispatches: { ctx_1: shown("input_accepted") } })
   return proj
 }
+
 const resume = (proj: string) => launch(["--repo", proj, "--name", "a", "--resume-remote", "--"], false)
 const cloudDone = (proj: string) => inProcess(() => withWorldGit(() => cloud(["done", "--id", "x", "--repo", proj, "--not-main", "테스트"])), { cwd: proj })
 

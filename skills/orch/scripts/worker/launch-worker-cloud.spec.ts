@@ -41,6 +41,7 @@ const enable = () => {
   mkdirSync(join(tmp, ".orch"), { recursive: true })
   writeFileSync(join(tmp, ".orch/config.json"), JSON.stringify({ cloud: { enabled: true } }))
 }
+
 const mark = (...given: string[]) => void cloudSpec(tmp, "spec", { lines: ["branch: feat/a", ...given] })
 const start = (...args: string[]) => launch(["--repo", tmp, "--name", "a", ...args, "--"], false)
 const waits = (): LaunchWait[] => withWorldGit(() => launchWaits(tmp))
@@ -48,10 +49,12 @@ const running = (edit: Partial<CloudRecord> = {}) => withWorldGit(() => editClou
 
 // 상주 루프가 도는 것처럼 이 테스트 프로세스의 pid 를 적는다
 const loopFile = () => join(tmp, ".orch/state/loop.json")
+
 const loop = () => {
   mkdirSync(join(tmp, ".orch/state"), { recursive: true })
   writeFileSync(loopFile(), JSON.stringify({ pid: process.pid, run: "run_a", tick_sec: 300, alive_at: new Date().toISOString() }))
 }
+
 // 지금 클라우드에서 시작할 수 있는 환경. 계정, 한도, 공개 저장소를 모두 가짜로 준다
 const cloudOpen = (weekly = 10) => {
   enable()
@@ -63,6 +66,7 @@ const cloudOpen = (weekly = 10) => {
   writeFileSync(env.GITHUB_MEMORY, JSON.stringify({ state: { repo: { api: PUBLIC_REPO } } }))
   state({ account_list: accountList(join(tmp, "account"), { now: Date.now(), weekly }) })
 }
+
 afterEach(() => {
   delete env.GITHUB_MEMORY
   rmSync(env.ORCH_MACHINE_CONFIG!, { force: true })

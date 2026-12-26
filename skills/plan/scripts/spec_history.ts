@@ -353,11 +353,13 @@ const mentions = (line: string, id: string) => new RegExp(`(?<![0-9A-Za-z_])${id
 // `스펙 DECISION5·DECISION8` 처럼 어느 문서의 번호인지 밝힌 묶음. 결정 번호는 문서마다 따로 센다
 const OWNED = /(스펙|설계)(?:의)?\s*(?:REQ|R|DECISION|D)[0-9]+(?:\s*(?:[·,]|과|와|및)\s*(?:REQ|R|DECISION|D)[0-9]+)*/g
 const without = (line: string, owner: string) => line.replace(OWNED, (all, name) => (name === owner ? "" : all))
+
 const only = (line: string, owner: string) =>
   [...line.matchAll(OWNED)]
     .filter((match) => match[1] === owner)
     .map((match) => match[0])
     .join(" ")
+
 // 다른 폴더의 문서를 가리키는 `<경로>.md#DECISION2`
 const OTHER_DOC = /[^\s()]*\/[^\s()]*\.md#(?:REQ|R|DECISION|D)[0-9]+/g
 

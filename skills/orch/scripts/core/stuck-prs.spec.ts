@@ -28,11 +28,14 @@ function facts(more: Partial<StuckFacts> = {}): StuckFacts {
     ...more,
   }
 }
+
 const judge = (more: Partial<StuckFacts> = {}) => judgeStuck(facts(more), NOW)
+
 const reason = (more: Partial<StuckFacts> = {}) => {
   const got = judge(more)
   return got.kind === "stuck" ? got.reason : got.kind
 }
+
 const note = (more: Partial<StuckFacts>) => {
   const got = judge(more)
   return got.kind === "stuck" ? got.note : got.kind

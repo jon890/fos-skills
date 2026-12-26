@@ -328,6 +328,7 @@ describe("맥 사이 인계", () => {
 // 띄우기 대기 목록에 이 항목의 띄우기를 넣는다. 목록의 꼴은 lib/launch/launch-queue.ts 의 LaunchWait 다
 const waitFile = (mac: Mac) => join(mac.repo, ".orch", "queue", "launch-wait.json")
 const waits = (mac: Mac): string[] => (JSON.parse(readFileSync(waitFile(mac), "utf8")) as Array<{ id: string }>).map((row) => row.id)
+
 function enqueue(mac: Mac, rows: Array<{ id: string; item: string } & Record<string, unknown>>): void {
   mkdirSync(dirname(waitFile(mac)), { recursive: true })
   writeFileSync(
@@ -545,12 +546,15 @@ describe("인계 메시지와 요약", () => {
 
 const setItem = (mac: Mac, change: Record<string, unknown>) => writeFileSync(mac.board, JSON.stringify({ items: [{ ...items(mac)[0], ...change }] }))
 const unattended = (mac: Mac) => writeFileSync(mac.env.ORCH_MACHINE_CONFIG!, JSON.stringify({ machine: { unattended: true } }))
+
 function setComments(w: World, comments: Array<{ login: string; body: string }>): void {
   const state = JSON.parse(readFileSync(w.gh, "utf8"))
   state.issues[KEY].comments = comments.map((comment, at) => ({ id: at + 1, ...comment }))
   writeFileSync(w.gh, JSON.stringify(state))
 }
+
 const handOver = (from: typeof A, to: string, id: string) => ({ login: "jon890", body: claimBody({ kind: "handoff", mac: from.id, name: from.name, to, handoff: id }, "jon890") })
+
 // 맞는 git 명령만 실패로 답한다. 나머지는 메모리 git 이 답한다
 function failGit(t: TestContext, w: World, matches: (args: string[]) => boolean): void {
   const run = w.git.run

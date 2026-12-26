@@ -143,6 +143,7 @@ function mayKeepState(repo: string): boolean {
 // 저장소의 gh 상태 폴더. 캐시와 기록을 둔다. 배치가 바뀔 수 있어 구간마다 지금 경로를 받는다. gh 는 구간 밖에서 실행한다.
 // 상태를 둘 자리가 아니거나(mayKeepState), 폴더를 쓸 수 없거나 상태를 옮기는 중이라 구간을 열지 못하면 캐시와 표시 없이 gh 를 부른다. 캐시가 없다고 GitHub 조회를 실패로 만들지 않는다
 type GhState = { <T>(work: (root: string) => T, otherwise: T): T; release(work: (root: string) => void): void }
+
 function ghState(repo: string): GhState {
   const dir = stateFile(repo, "gh")
   let open = mayKeepState(repo)
@@ -356,6 +357,7 @@ const ENDPOINT_WORDS = new Set(
     " ",
   ),
 )
+
 export function apiEndpoint(args: string[]): string | null {
   const path = args.slice(1).find((arg) => arg === "user" || arg === "rate_limit" || /^\/?(repos|search)\//.test(arg))
   if (!path) return null

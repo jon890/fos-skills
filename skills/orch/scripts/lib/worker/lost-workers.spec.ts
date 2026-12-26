@@ -8,11 +8,13 @@ import { fakeCommandRules, type FakeRule } from "../../../tests/fixtures/fake-bi
 import { currentRunner } from "../proc.ts"
 import { watchLost } from "./lost-workers.ts"
 const env = { ...process.env }
+
 // 기록이 있는 Run 으로 만든다. 기록이 없으면 첫 판정이라 알리지 않는다.
 function seen(repo: string) {
   mkdirSync(join(repo, ".orch", "state"), { recursive: true })
   writeFileSync(join(repo, ".orch", "state", "wait-important-lost.json"), '{"R":{}}\n')
 }
+
 const sends = (bin: { calls(): { argv: string[] }[] }) => bin.calls().filter((c) => c.argv.includes("send"))
 test("끊긴 worker 는 한 번 알리고 일부러 종료하거나 다른 dispatch 로 재시도한 작업은 뺀다", async (t) => {
   t.after(() => {
@@ -309,6 +311,7 @@ function scene(t: TestContext, state: string | null = '{"R":{}}') {
     recorded: () => JSON.parse(readFileSync(file, "utf8")),
   }
 }
+
 const ok = (result: unknown) => JSON.stringify({ ok: true, result })
 const workersRule = (...rows: unknown[]): FakeRule => ({ args: ["worker-list"], stdout: ok({ workers: rows, page: {} }) })
 const tasksRule = (...ids: string[]): FakeRule => ({ args: ["task-list"], stdout: ok({ tasks: ids.map((id) => ({ id, status: "running" })) }) })
