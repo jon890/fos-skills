@@ -2913,7 +2913,7 @@ describe("틀린 지시서를 통과시키거나 맞는 지시서를 막지 않�
     }
   })
 
-  test("따옴표나 공백이 낀 orch paths root 로 적은 첨부와 남의 보드 항목 자료도 막는다", () => {
+  test("따옴표나 공백이 낀 orch paths root 로 적은 첨부와, 그대로나 큰따옴표로 적은 남의 보드 항목 자료를 막는다", () => {
     for (const root of ['"$(orch paths root)"', "$( orch paths root )", "'$(orch paths root)'"]) {
       const r = lint([spec("spec-attach", `입력은 \`${root}/specs/attach/table.md\` 다`)])
       assert.equal(r.code, 1, `${root}\n${r.stdout}`)
