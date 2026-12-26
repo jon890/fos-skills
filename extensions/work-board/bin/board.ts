@@ -33,7 +33,7 @@
 //   board.ts steps <id>   (진행률을 세는 단계 줄을 JSON 목록 [{"number", "done", "text"}] 으로 낸다. 보드를 고치지 않는다)
 //     단계 밖의 줄이 있으면 stderr 에 mark 번호와 함께 낸다. stdout 의 JSON 은 orch 가 읽어 단계를 판정하므로 그 줄을 넣지 않는다
 //   board.ts mark <id> <n> [--undo]   (n 번 줄을 끝낸 것으로 표시한다. n 은 details 다음 next 순서로 1부터 센 줄 번호이고 번호 없는 줄도 센다. 빈 줄은 세지 않는다)
-//     step 과 mark 뒤에 decide 항목의 줄이 모두 끝났으면 그 항목을 done 으로 바꾼다. 머지되지 않은 PR 줄이나 pr 칸에 반영하지 않은 PR 이 있으면(기능 항목이 아니고 사건 꼬리표가 있으면 보지 않는다) doing 으로 바꾼다. --undo 는 status 를 바꾸지 않는다
+//     step 과 mark 뒤에 decide 항목의 줄이 모두 끝났으면 그 항목을 done 으로 바꾼다. 머지되지 않은 PR 줄이나 pr 칸에 반영하지 않은 PR 이 있으면(기능 항목이 아니고 사건 꼬리표가 있으면 보지 않는다) doing 으로 바꾼다. 할 일이 남았어도 머지나 완료 보고를 반영한 항목의 마지막 [ask] 줄에 답했으면(마일스톤 항목과, 기능 항목이 아니고 사건 꼬리표가 있는 항목은 빼고) doing 으로 바꾼다. --undo 는 status 를 바꾸지 않는다
 //   board.ts del <id>
 //   board.ts clear-done <id> | clear-done --all [--except ID,ID]   (끝난 단계 줄을 지우고 남은 단계를 1번부터 다시 매긴다. 진행률은 0/<남은 수> 가 된다)
 //     stages 칸과 worker 줄의 stages 는 새 번호로 바꾸고, 지운 단계를 가리키던 짝은 뺀다. 짝이 모두 빠지면 칸을 지운다
@@ -252,7 +252,7 @@ const HELP = `${USAGE}
   board.ts steps <id>   (진행률을 세는 단계 줄을 JSON 목록 [{"number", "done", "text"}] 으로 낸다. 보드를 고치지 않는다)
     단계 밖의 줄이 있으면 stderr 에 mark 번호와 함께 낸다
   board.ts mark <id> <n> [--undo]   (n 번 줄을 끝낸 것으로 표시한다. n 은 details 다음 next 순서로 1부터 센 줄 번호이고 번호 없는 줄도 센다. 빈 줄은 세지 않는다)
-    step 과 mark 뒤에 decide 항목의 줄이 모두 끝났으면 그 항목을 done 으로 바꾼다. 머지되지 않은 PR 줄이나 pr 칸에 반영하지 않은 PR 이 있으면(기능 항목이 아니고 사건 꼬리표가 있으면 보지 않는다) doing 으로 바꾼다. --undo 는 status 를 바꾸지 않는다
+    step 과 mark 뒤에 decide 항목의 줄이 모두 끝났으면 그 항목을 done 으로 바꾼다. 머지되지 않은 PR 줄이나 pr 칸에 반영하지 않은 PR 이 있으면(기능 항목이 아니고 사건 꼬리표가 있으면 보지 않는다) doing 으로 바꾼다. 할 일이 남았어도 머지나 완료 보고를 반영한 항목의 마지막 [ask] 줄에 답했으면(마일스톤 항목과, 기능 항목이 아니고 사건 꼬리표가 있는 항목은 빼고) doing 으로 바꾼다. --undo 는 status 를 바꾸지 않는다
   board.ts del <id> [--exact] | del-done <id> | del-done --all (엄격한 지우기는 결과와 사본을 남긴다)
   board.ts clear-done <id> | clear-done --all [--except ID,ID] (끝난 단계 줄을 지우고 남은 단계를 1번부터 다시 매긴다. stages 도 새 번호로 바꾸고 사본을 남긴다)
   board.ts list   (항목마다 진행률 「n/m (p%)」 를 붙이고, 그 아래에 details 와 next 의 줄을 mark 번호와 끝냄 표시 ✓ 와 함께 낸다)

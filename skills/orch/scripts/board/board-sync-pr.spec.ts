@@ -640,6 +640,26 @@ describe("board-sync 마지막 PR 판정", () => {
     assert.deepEqual(statuses(), ["done", "done", "done"])
   })
 
+  test("머지나 완료 보고를 반영한 뒤 마지막 결정에 답하면 할 일이 남았어도 decide 에서 벗어난다", async () => {
+    states["5"] = "MERGED"
+    const ask = step("2. [ask] 저장 방식 결정", false)
+    const feature = { status: "decide", feature: "docs/features/a", details: [step("1. 기능 spec", false), ask] }
+    const items = [
+      { id: "plain", status: "decide", pr: 5, details: [step("1. PR #5 머지", false), ask, step("3. 구현", false)] },
+      { id: "merged", ...feature, pr: 5, workers: [worker("impl", "w", "d1", { pr: 5, "feature-steps": "1", status: "done" })] },
+      { id: "reported", ...feature, workers: [worker("impl", "w", "d2", { "feature-steps": "1", "feature-report": "pending", status: "done", endedAt: "2026-01-02" })] },
+      { id: "more", status: "decide", pr: 5, details: [step("1. PR #5 머지", false), ask, step("3. [ask] 이름 결정", false)] },
+      { id: "milestone", status: "decide", stages: "merge=1", pr: 5, details: [step("1. PR 머지", false), ask, step("3. 구현", false)] },
+      { id: "unmerged", status: "decide", details: [step("1. 구현", false), ask] },
+    ]
+    const r = await sync(items)
+    assert.equal(r.code, 0, r.result.stderr)
+    const statuses = () => Object.values(load()).map((item) => item.status)
+    assert.deepEqual(statuses(), ["decide", "decide", "decide", "decide", "decide", "decide"])
+    assert.ok(transact(board, () => items.map(({ id }) => ({ kind: "step", id, number: "2" }) as const)).ok)
+    assert.deepEqual(statuses(), ["doing", "doing", "doing", "decide", "decide", "decide"])
+  })
+
   test("pr 칸에 머지된 PR 만 남은 decide 항목은 결정에 답하면 바로 닫힌다", async () => {
     states["5"] = "MERGED"
     const ask = step("2. [ask] 저장 방식 결정", false)

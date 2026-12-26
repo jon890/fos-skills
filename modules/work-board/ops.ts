@@ -829,21 +829,31 @@ export function stepKey(item: Item): string {
   return JSON.stringify([item.status ?? null, item.details ?? null, item.next ?? null])
 }
 
+const isAsk = (line: Line): boolean => parseStepMark(line.text)?.mark === "ask"
+
 // 줄이 하나 이상 있고 모두 끝난 decide 항목을 done 으로 바꾼다. 결정 필요 수에서 그 항목을 빼기 위해서다.
 // 합친 항목(absorbed 칸)은 다른 작업의 줄이 섞여 있어, 줄이 모두 끝나도 정할 것이 끝났다고 보지 않는다
 // 머지되지 않은 PR 줄이나 pr 칸에 아직 반영하지 않은 PR 이 남았으면 정할 것만 끝난 것이라 doing 으로 둔다. done 이면 그 PR 의 머지가 반영되지 않는다.
 // 끝난 merge, deploy, release 꼬리표의 PR 은 merged-pr 에 없어도 반영한 것으로 본다. 기능 항목이 아닌 꼬리표 항목은 보드 맞추기가 상태를 바꾸지 않아
 // doing 으로 두면 닫을 곳이 없으므로 pr 칸을 보지 않는다
-function closeDecided(item: Item): void {
+// 할 일이 남았어도 머지나 완료 보고를 이미 반영한 항목의 마지막 [ask] 줄에 답했으면 doing 으로 바꾼다. 반영할 때 그 답을 기다리느라 decide 로 둔 항목이다.
+// 마일스톤 항목과 기능 항목이 아닌 꼬리표 항목은 반영이 상태를 바꾸지 않으므로 뺀다
+function closeDecided(item: Item, answered: Line): void {
   if (Array.isArray(item.absorbed) && item.absorbed.length > 0) return
   const lines = allLines(item)
+  const tags = lines.flatMap((line) => parseEventTag(line.text) ?? [])
+  const synced = isFeatureItem(item) || tags.length === 0
   if (item.status === "decide" && lines.length > 0 && lines.every((line) => line.done)) {
-    const tags = lines.flatMap((line) => parseEventTag(line.text) ?? [])
     const reflected = new Set([...reflectedPrs(item), ...tags.filter((tag) => tag.event !== "pr").map((tag) => tag.pr)])
-    const pending = (isFeatureItem(item) || tags.length === 0) && [...prNumbers(item.pr)].some((pr) => !reflected.has(pr))
+    const pending = synced && [...prNumbers(item.pr)].some((pr) => !reflected.has(pr))
     item.status = prRowsOf(item).every(rowMerged) && !pending ? "done" : "doing"
     // decide 의 progress 는 고를 안을 적은 글이나 PR 줄을 세지 않은 값이다
     if (item.status === "doing") delete item.progress
+  } else if (item.status === "decide" && synced && !item.stages && isAsk(answered)) {
+    const reflected = reflectedPrs(item).size > 0 || boardWorkerRows(item).some((row) => row["feature-report"] === "done")
+    if (!reflected || lines.some((line) => !line.done && isAsk(line) && !hiddenStageLine(item, line.text, false))) return
+    item.status = "doing"
+    delete item.progress
   }
 }
 
@@ -1544,7 +1554,7 @@ function apply(a: A, board: Board, warn: Warn, now: Date): boolean | OpValue | U
     const shown = item.status === "decide" && a.prRows !== undefined ? structuredClone(item) : item
     if (shown !== item) applyDesign(shown, a.prRows, a.design!, mergedPr)
     const closing = (tag: ReturnType<typeof parseEventTag>) => tag !== null && tag.pr === pr && ["pr", "merge"].includes(tag.event)
-    const asking = lines.some((line) => !line.done && parseStepMark(line.text)?.mark === "ask" && !closing(parseEventTag(line.text)) && !hiddenStageLine(shown, line.text, line.done))
+    const asking = lines.some((line) => !line.done && isAsk(line) && !closing(parseEventTag(line.text)) && !hiddenStageLine(shown, line.text, line.done))
     // 더할 단계를 이미 맡은 열린 줄(미리 적은 `기능 implementation 2/4` 등)이 있으면 더하지 않고 그 줄을 다음 단계로 둔다
     // PR 줄이 있는 항목은 구현 이후를 PR 줄로 진행하므로 다음 구현 단계 줄을 더하지 않는다
     const add = hasPrRows(item) && a.advanceAdd && laterStage(a.advanceAdd.replace(/^\[(?:auto|ask)\] /, "")) ? undefined : a.advanceAdd
@@ -1958,7 +1968,7 @@ function apply(a: A, board: Board, warn: Warn, now: Date): boolean | OpValue | U
       const { source, lines, index } = findStep(item, id, number)
       lines[index].done = !a.undo
       item[source] = lines
-      if (!a.undo) closeDecided(item)
+      if (!a.undo) closeDecided(item, lines[index])
       return itemView(item, was, number)
     }
     const [source, lines] = stepSource(item)
@@ -1968,7 +1978,7 @@ function apply(a: A, board: Board, warn: Warn, now: Date): boolean | OpValue | U
     }
     line.done = !a.undo
     item[source] = lines
-    if (!a.undo) closeDecided(item)
+    if (!a.undo) closeDecided(item, line)
     return true
   }
   if (a.cmd === "step-edit" || a.cmd === "step-add") {
@@ -2074,7 +2084,7 @@ function apply(a: A, board: Board, warn: Warn, now: Date): boolean | OpValue | U
     const line = lines[number - 1]
     if (number < 1 || !line) throw new Refused(`${number} 번 줄이 없다. 줄은 ${lines.length} 개다. 번호는 board.ts list 로 본다`)
     line.done = !a.undo
-    if (!a.undo) closeDecided(item)
+    if (!a.undo) closeDecided(item, line)
     return true
   }
   if (a.cmd === "detail-edit" || a.cmd === "detail-add") {
