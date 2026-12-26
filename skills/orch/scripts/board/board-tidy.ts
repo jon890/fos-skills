@@ -33,13 +33,13 @@ import { boardItemId, openFollowups } from "../core/followups.ts"
 import { isObject } from "../core/json.ts"
 import { isClosed } from "../core/main-coordinator.ts"
 import { expandArgs } from "../lib/args.ts"
-import { loadFollowups } from "../lib/advance/followups.ts"
+import { peekFollowups } from "../lib/advance/followups.ts"
 import { readApprovals } from "../lib/board/approvals.ts"
 import { boardPath, writeBoard } from "../lib/board/board-file.ts"
 import { leftWork, mergePrSteps, waitsForItem } from "../lib/board/board-ops.ts"
 import { defaultMilestones, hasEventTags, itemsOfRepo } from "../lib/board/board.ts"
 import { peekFollowState } from "../lib/board/board-follow-state.ts"
-import { followLinks, ignoredPrs, unmatchedRecords } from "../lib/board/board-unmatched.ts"
+import { followLinks, ignoredPrs, peekUnmatched } from "../lib/board/board-unmatched.ts"
 import { prStages } from "../lib/board/milestones.ts"
 import type { TidyGroup, TidyProposal, TidyState } from "../lib/board/board-tidy.schema.ts"
 import { readTidy, withTidyLock, writeTidy } from "../lib/board/tidy-state.ts"
@@ -80,14 +80,16 @@ function fingerprint(item: Item): string {
 }
 
 // 항목을 통째로 바꾸면 안 되는 이유. 읽지 못한 기록이 있으면 그 까닭이 이유다
+// 기록은 읽지 못하면 던지고 파일을 고치지 않는 함수로 읽는다. 빈 값을 주거나 깨진 파일을 옮기는 함수를 쓰면 막을 기록이 없는 것으로 본다
+// unread 는 읽지 못한 기록과 까닭이다. 닫기만 막힌 항목은 알림이 없어 정리 결과에 따로 낸다
 // picked 는 사용자가 고른 묶음이다. 끝난 줄에만 남은 사건 꼬리표는 합칠 때 참고 글로 바꾸므로 막지 않는다
-function heldReasons(repo: string, items: Item[]): (item: Item, picked?: boolean) => string | null {
-  const every: string[] = []
+function heldReasons(repo: string, items: Item[]): { unread: string[]; held: (item: Item, picked?: boolean) => string | null } {
+  const unread: string[] = []
   const read = <T>(name: string, work: () => T, empty: T): T => {
     try {
       return work()
     } catch (e) {
-      every.push(`${name}을 읽지 못했다: ${(e as Error).message}`)
+      unread.push(`${name}을 읽지 못했다: ${(e as Error).message}`)
       return empty
     }
   }
@@ -96,14 +98,14 @@ function heldReasons(repo: string, items: Item[]): (item: Item, picked?: boolean
       .filter(isPending)
       .map((entry) => entry.item),
   )
-  const followups = new Set(read("배포 뒤 할 일 기록", () => openFollowups(loadFollowups(repo)), []).flatMap((one) => [boardItemId(one.pr), ...(one.board_item ? [one.board_item] : [])]))
-  const unmatched = read("못 맞춘 머지 기록", () => unmatchedRecords(repo), {})
+  const followups = new Set(read("배포 뒤 할 일 기록", () => openFollowups(peekFollowups(repo)), []).flatMap((one) => [boardItemId(one.pr), ...(one.board_item ? [one.board_item] : [])]))
+  const unmatched = read("못 맞춘 머지 기록", () => peekUnmatched(repo), {})
   read("다른 세션 PR 연결 기록", () => peekFollowState(repo), null)
   const origins = read("띄우기 기록", () => reviewOriginsByItem(repo, items), new Map())
   // 클라우드 작업에는 worker 줄이 없어 작업 중인지 기록으로 본다
   const clouded = new Set(read("클라우드 작업 기록", () => unfinishedClouds(repo), []).map((row) => row.item))
-  return (item, picked = false) => {
-    if (every.length) return every[0]
+  const held = (item: Item, picked = false): string | null => {
+    if (unread.length) return unread[0]
     if ([item.id, ...absorbedIds(item)].some((id) => clouded.has(id))) return "클라우드에서 작업 중이다"
     if (isFeatureItem(item)) return "기능 폴더가 연결됐다"
     if (isReviewItem(item, origins)) return "리뷰 항목이다"
@@ -119,6 +121,7 @@ function heldReasons(repo: string, items: Item[]): (item: Item, picked?: boolean
     const tagged = picked ? linesOf(item).some((line) => parseEventTag(detailText(line)) && !normalizeLine(line).done) : hasEventTags(item)
     return tagged ? "사건 꼬리표가 있다" : null
   }
+  return { unread, held }
 }
 
 // 요청 항목의 상태. 요청 기록은 받는 저장소에만 있다. 우리가 보낸 요청은 `받는 곳:` 줄의 저장소에서 읽는다
@@ -187,7 +190,7 @@ function waitsOf(steps: TidyFacts["steps"]): TidyFacts["waits"] {
   })
 }
 
-type World = { items: Item[]; facts: TidyFacts[]; status: (item: Item) => Item }
+type World = { items: Item[]; facts: TidyFacts[]; unread: string[]; status: (item: Item) => Item }
 
 // 보드를 한 번 읽고 판정에 쓸 사실을 모은다. 외부 조회는 PR 상태뿐이고 같은 실행에서 한 번만 한다
 function lookAt(repo: string, file: string, snapshots: Map<string, PrSnapshot>): World {
@@ -204,7 +207,7 @@ function lookAt(repo: string, file: string, snapshots: Map<string, PrSnapshot>):
   const targets = itemsOfRepo(repo, file, items).filter((item) => item.status !== "done" && !boardWorkerRows(item).some(activity.foreign))
   // 오래 걸리는 PR 조회를 먼저 끝내고 로컬 기록을 읽는다. 그 뒤에 생긴 기록은 쓰기 직전에 다시 본다
   const seen = targets.map((item) => ({ item, ...activityOf(item) }))
-  const held = heldReasons(repo, items)
+  const { unread, held } = heldReasons(repo, items)
   const facts = seen.map(({ item, worker, prs: linked }): TidyFacts => {
     const { steps } = stepsOf(item)
     const request = requestOf(repo, item)
@@ -237,7 +240,7 @@ function lookAt(repo: string, file: string, snapshots: Map<string, PrSnapshot>):
     const { status: next } = activityOf(item)
     return next ? { ...item, status: next } : item
   }
-  return { items, facts, status }
+  return { items, facts, unread, status }
 }
 
 // 사실을 모은 뒤에 제외한 PR 이 바뀐 항목. 보드 밖의 기록이라 쓰기 직전 보드 잠금 안에서 다시 본다
@@ -363,7 +366,11 @@ function tidy(repo: string, file: string, run: string | undefined, notMain: stri
       state.reopened = Object.fromEntries(Object.entries(state.reopened).filter(([id]) => ids.has(id)))
       const told = new Set(state.notices.map((line) => (line.startsWith(TOLD) ? line.slice(TOLD.length) : line)))
       const lines = notices.map((line) => (once.includes(line) && told.has(line) ? `${TOLD}${line}` : line))
-      state.notices = [...(followed === 0 ? [] : ["다른 세션이 연 PR 의 연결을 확인하지 못했다. orch board follow 로 다시 본다"]), ...lines]
+      state.notices = [
+        ...(followed === 0 ? [] : ["다른 세션이 연 PR 의 연결을 확인하지 못했다. orch board follow 로 다시 본다"]),
+        ...lines,
+        ...world.unread.filter((why) => !lines.some((line) => line.includes(why))),
+      ]
       state.after = unfinished(world.items)
       state.finished = true
       writeTidy(repo, state)
@@ -375,7 +382,7 @@ function tidy(repo: string, file: string, run: string | undefined, notMain: stri
     state.groups.push(group)
     writeTidy(repo, state)
     const wrote = writeBoard(file, (board) => {
-      const held = heldReasons(repo, board.items)
+      const { held } = heldReasons(repo, board.items)
       const changed = board.items.find((item) => group.before.some((one) => one.item.id === item.id) && held(item) !== null)
       if (changed) return { refuse: { kind: "stale", message: `${changed.id}: ${held(changed)}` } }
       const moved = ignoreMoved(repo, world, new Set(group.before.map(({ item }) => item.id)))
@@ -594,7 +601,7 @@ function pick(repo: string, file: string, answer: string): number {
     writeTidy(repo, state)
     // 고른 묶음을 한 번에 쓴다. 하나라도 거절되면 보드는 그대로다
     const wrote = writeBoard(file, (board) => {
-      const held = heldReasons(repo, board.items)
+      const { held } = heldReasons(repo, board.items)
       const ids = new Set(groups.flatMap((group) => group.before.map(({ item }) => item.id)))
       const changed = board.items.find((item) => ids.has(item.id) && held(item, true) !== null)
       if (changed) return { refuse: { kind: "stale", message: `${changed.id}: ${held(changed, true)}` } }

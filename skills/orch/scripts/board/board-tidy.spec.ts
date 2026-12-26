@@ -1,7 +1,7 @@
 // 아침 보드 정리(orch board tidy)와 되돌리기를 임시 저장소와 GitHub 메모리 모델로 본다. 앞뒤의 보드 맞추기는 실제 board-sync 다.
 // 설계: docs/features/board/board-morning-tidy/design.md
 import assert from "node:assert/strict"
-import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs"
+import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs"
 import { join } from "node:path"
 import { beforeEach, test } from "node:test"
 import { git, gitRepo, run, states, step, tmp, worker, type Json } from "../../tests/helpers/board-sync-world.ts"
@@ -783,6 +783,8 @@ for (const [name, path] of [
   ["인계 기록", "state/handoffs/ho-20261224000000-a1.json"],
   ["클라우드 작업 기록", "state/cloud-sessions.json"],
   ["다른 세션 PR 연결 기록", "state/board-follow.json"],
+  ["배포 뒤 할 일 기록", "state/followups.json"],
+  ["못 맞춘 머지 기록", "state/board-unmatched.json"],
 ])
   test(`${name}을 읽지 못하면 막을 것이 없다고 보지 않고, 끝난 항목도 닫지 않고 중복도 합치지 않는다`, async () => {
     states["5"] = "OPEN"
@@ -796,6 +798,59 @@ for (const [name, path] of [
     ])
     assert.match(text, new RegExp(`a, b: .*합치지 않았다: ${name}을 읽지 못했다`))
   })
+
+for (const [name, path] of [
+  ["배포 뒤 할 일 기록", "followups.json"],
+  ["못 맞춘 머지 기록", "board-unmatched.json"],
+])
+  test(`깨진 ${name}은 정리가 옮기거나 고치지 않아, 다음 날에도 읽지 못한 것으로 보고 정리하지 않는다`, async () => {
+    states["5"] = "OPEN"
+    save(onPr("a"), onPr("b"), finishedItem("z"))
+    put(`state/${path}`, "{")
+    const kept = () => readdirSync(join(tmp, ".orch/state")).filter((file) => file.startsWith(path))
+    for (let day = 0; day < 2; day++) {
+      const text = await tidy()
+      assert.match(text, /BOARD-TIDY 3 -> 3/)
+      assert.match(text, new RegExp(`${name}을 읽지 못했다`))
+      assert.deepEqual(kept(), [path])
+      assert.equal(readFileSync(join(tmp, ".orch/state", path), "utf8"), "{")
+      nextDay()
+    }
+    rmSync(join(tmp, ".orch/state", path))
+    assert.match(await tidy(), /BOARD-TIDY 3 -> 1/)
+  })
+
+test("읽지 못한 기록이 닫기만 막아도 이유를 알리고, 합치지 않은 이유에 이미 나왔으면 되풀이하지 않는다", async () => {
+  states["5"] = "OPEN"
+  put("state/board-unmatched.json", "{")
+  const told = async () => (await tidy()).match(/못 맞춘 머지 기록을 읽지 못했다/g)?.length
+  save(finishedItem("z"))
+  assert.equal(await told(), 1)
+  assert.deepEqual(statuses(), [["z", "wait"]])
+  nextDay()
+  save(finishedItem("z"), onPr("a"), onPr("b"))
+  assert.equal(await told(), 1)
+})
+
+test("다른 명령이 깨진 배포 뒤 할 일 기록을 옮겨 두었어도 할 일이 없는 것으로 보지 않는다", async () => {
+  save(finishedItem("z"))
+  put("state/followups.json.broken-2026-12-20T00-00-00-000Z", "{")
+  assert.match(await tidy(), /배포 뒤 할 일 기록을 읽지 못했다/)
+  assert.deepEqual(statuses(), [["z", "wait"]])
+})
+
+test("배포 뒤 할 일 기록과 못 맞춘 머지 기록의 파일이 없으면 기록이 없는 것으로 보고 정리한다", async () => {
+  states["5"] = "OPEN"
+  save(onPr("a"), onPr("b"), finishedItem("z"))
+  const text = await tidy()
+  assert.match(text, /BOARD-TIDY 3 -> 1/)
+  assert.doesNotMatch(text, /읽지 못했다/)
+  assert.deepEqual(statuses(), [
+    ["a", "doing"],
+    ["z", "done"],
+  ])
+  for (const name of ["followups.json", "board-unmatched.json"]) assert.equal(existsSync(join(tmp, ".orch/state", name)), false, name)
+})
 
 // 항목 id 가 아닌 다른 값으로 항목을 가리키는 기록. blocked 만 막고 other 는 닫는다
 for (const [name, blocked, prepare] of [
