@@ -80,8 +80,10 @@ const YES_NO = /\((?:y|n)\)\s*$/u
 // 들여 쓰지 않은 작업 줄
 const WORKING_LINE = /^• Working \(|^[·✢✳✶✻✽*]\s+(?!\S+ for \d+[dhms]\b)\S[^…]*…\s*(?:\(|$)|^●\s+\S[^…]*…\s*\(\d+[hms]\b|^[^\s⏺●•❯›>]\s+[A-Z][a-z]+…/u
 // 화면 끝에서만 보는 표시. 들여 쓴 Codex 작업 줄과, 작업 줄이나 바닥 줄의 「esc to interrupt」 다
-const WORKING_HINT = /^\s*• Working \(|^(?!\s*[❯›>](?:\s|$))(?:.*(?:[·•(]|\s{2}))?\s*esc to interrupt/u
-const FINISHED = /^[·✢✳✶✻✽*]\s+\S+ for \d+[dhms]\b/u
+const WORKING_HINT = /^\s*• Working \(|^(?!\s*[❯›>](?:\s|$))(?:\s*|.*(?:[·•(]\s*|\s{2}))esc to interrupt/u
+// 끝난 작업 줄. 확인한 화면의 끝난 줄은 모두 ✻ 로 시작한다. 도는 줄도 `✻ Waiting for 30s to pass… (` 처럼 겹칠 수 있어 줄임표로 끝나거나 괄호가 이어지면 뺀다.
+// 도는 줄을 끝난 줄로 읽으면 일하는 worker 가 idle 이 되므로, 애매한 줄은 끝난 줄로 보지 않는다
+const FINISHED = /^✻\s+\S+ for \d+[dhms]\b(?![^…]*…\s*(?:\(|$))/u
 const CLAUDE_INPUT = /^\s*❯(?:\s(.*))?$/u
 const CODEX_INPUT = /^\s*›(?:\s(.*))?$/u
 // Codex 는 빈 입력란에 안내 문구를 흐리게 보여 준다. 화면 문자열로는 입력한 글과 구분되지 않아 알려진 문구만 빈 것으로 본다
