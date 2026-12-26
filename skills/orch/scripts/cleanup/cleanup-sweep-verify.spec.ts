@@ -3,7 +3,7 @@
 
 import assert from "node:assert/strict"
 import { randomUUID } from "node:crypto"
-import { existsSync, mkdirSync, readdirSync, symlinkSync, writeFileSync } from "node:fs"
+import { existsSync, mkdirSync, readFileSync, readdirSync, symlinkSync, writeFileSync } from "node:fs"
 import { basename, dirname, join } from "node:path"
 import { beforeEach, describe } from "node:test"
 import { test } from "../../tests/helpers/repo-path-test.ts"
@@ -229,6 +229,73 @@ describe("기록한 검증 워크트리에 열린 Orca 터미널", () => {
     git("-C", fx.repo, "worktree", "add", "-q", "--detach", join(path, "nested", "inner"), "origin/main")
     openShell(path)
     await keeps(path, "안에 다른 워크트리가 있다")
+  })
+
+  // 새로 만든 파일을 git add 한다
+  function stage(path: string): void {
+    writeFileSync(join(path, "note.txt"), "고침")
+    git("-C", path, "add", "note.txt")
+  }
+
+  test("커밋 안 된 변경이 있으면 6시간이 지났어도 빈 셸을 닫지 않고 남긴다", async () => {
+    const path = expired("dirty-shell")
+    openShell(path)
+    stage(path)
+    await keeps(path, "git 이 추적하는 파일에 변경이 있다")
+  })
+
+  test("멈춘 작업이 있으면 6시간이 지났어도 빈 셸을 닫지 않고 남긴다", async () => {
+    const path = expired("stopped-shell")
+    openShell(path)
+    const autostash = join(fx.repo, ".git/worktrees", basename(path), "rebase-merge/autostash")
+    mkdirSync(dirname(autostash), { recursive: true })
+    writeFileSync(autostash, "1".repeat(40))
+    await keeps(path, "진행 중인 rebase")
+  })
+
+  test("빈 셸을 닫는 사이 커밋 안 된 변경이 생기면 남긴다", async () => {
+    const path = expired("late-change")
+    openShell(path)
+    fx.answers.set(join(fx.bin, "orca"), (args) => {
+      if (args[1] === "close") stage(path)
+      return null
+    })
+    const out = await runSweep(["--apply"])
+    has(calls(), "orca terminal close --terminal term_shell")
+    exists(path, out)
+    has(out, "git 이 추적하는 파일에 변경이 있다")
+  })
+
+  // 소유를 조회하는 사이에 터미널과 프로세스가 바뀐다
+  function duringLookup(change: (state: { terminals: Row[]; processes: Row[] }) => void): void {
+    const file = join(fx.tmp, "state.json")
+    let changed = false
+    fx.answers.set(join(fx.bin, "orca"), (args) => {
+      if (args[0] === "orchestration" && !changed) {
+        changed = true
+        const state = JSON.parse(readFileSync(file, "utf8"))
+        change(state)
+        writeFileSync(file, JSON.stringify(state))
+      }
+      return null
+    })
+  }
+
+  test("소유를 조회하는 사이 그 셸에서 명령을 시작하면 닫지 않고 남긴다", async () => {
+    const path = expired("late-command")
+    openShell(path)
+    duringLookup((state) => state.processes.push({ pid: 502, ppid: 501, cwd: path, command: "npm test" }))
+    await keeps(path, "자식이 있는 셸 501")
+  })
+
+  test("소유를 조회하는 사이 열린 터미널은 소유를 보지 않았으므로 닫지 않고 남긴다", async () => {
+    const path = expired("late-terminal")
+    openShell(path)
+    duringLookup((state) => {
+      state.terminals.push({ handle: "term_new", worktreePath: path, lastOutputAt: Date.now() - 2 * HOUR })
+      state.processes.push({ pid: 503, ppid: 1, cwd: path, command: "-/bin/zsh -l" })
+    })
+    await keeps(path, "확인하는 사이 터미널이 열렸다(term_new)")
   })
 
   test("닫은 뒤에도 터미널이 남으면 지우지 않는다", async () => {

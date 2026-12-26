@@ -153,6 +153,7 @@
 //           기준 브랜치의 커밋을 비교하려고 방금 만든 워크트리를 지우지 않으려는 시간이다
 //       - 그 경로나 하위 폴더를 작업 디렉터리로 쓰는 프로세스가 없고, 지우기 직전에 읽은 목록에 그 경로의 Orca 터미널이 없다.
 //         터미널이 모두 닫아도 되는 빈 셸이면 나머지 조건을 다 본 뒤 닫고 처음부터 다시 본다. Orca 가 다시 연 셸 때문에 계속 쌓이지 않게 하려는 것이다.
+//         닫기 직전에 터미널과 프로세스를 다시 읽는다. 다른 것을 조회하는 사이 그 셸에서 명령을 시작했거나 터미널이 더 열렸으면 남긴다.
 //         닫아도 되는지는 주인 없는 워크트리의 정리(orphan-collect.ts 의 terminalCheck)와 같게 본다: idleShellVerdict 를 통과하고, Orca 가 띄운 셸이고,
 //         마지막 출력이 1시간보다 오래됐고, 살아 있는 dispatch 나 사용자가 가진 터미널이 아니다. 다른 표기의 경로로 열린 터미널은 닫지 않는다
 //       - HEAD 가 기록한 커밋 그대로이거나, 옮겨졌어도 원격 추적 브랜치에 있다. 원격에 없으면 그 커밋을 잃을 수 있어
@@ -160,7 +161,7 @@
 //       - HEAD reflog 에 나온 커밋이 모두 로컬 브랜치나 원격 추적 브랜치에 있다. 워크트리에서 커밋하고 다른 커밋으로 옮겼으면
 //         reflog 만 그 커밋을 가리키고, 워크트리와 함께 사라진다. 처음 만든 커밋은 보지 않는다
 //       - 안쪽에 다른 워크트리가 없다
-//       - 6시간 전에 지우거나 HEAD 가 옮겨졌으면 git 이 추적하는 파일에 변경이 없고, 멈춘 rebase, git am, merge, cherry-pick, revert, bisect 가 없다.
+//       - 6시간 전에 지우거나, HEAD 가 옮겨졌거나, 빈 셸이 열려 있거나 방금 닫았으면 git 이 추적하는 파일에 변경이 없고, 멈춘 rebase, git am, merge, cherry-pick, revert, bisect 가 없다.
 //         변경을 읽지 못하면 그 이유를 내고 남긴다
 //     같은 경로에 이 정리가 읽은 worker 행이나 띄우기 기록이 있으면 낡은 기록으로 보고 보통 판정을 따른다.
 //     그 밖의 커밋 안 된 변경, 추적하지 않는 파일, 무시된 설정 파일은 막지 않는다. 검증은 의존성 설치와 빌드 산출물을 남기는 것이 보통이고 코드를 고치지 않는다.
@@ -525,8 +526,9 @@ function verifyUnfinished(repo: string, sha: string, since: number, shared: bool
   return reported.some(({ events }) => verifyingNow(events)) ? `${waiting}. 그 브랜치에 끝나지 않은 검증이 있다` : null
 }
 
-// 기록한 검증 워크트리에 열린 터미널과 프로세스를 보고 닫을 빈 셸 터미널이나 남길 이유를 낸다. 조건은 머리 주석의 「기록한 검증 워크트리」 가 정한다
-async function verifyShells(args: Args, path: string): Promise<{ close: string[] } | { keep: string; next: string | null }> {
+// 기록한 검증 워크트리에 열린 터미널과 프로세스를 새로 읽어 닫을 빈 셸 터미널이나 남길 이유를 낸다. 조건은 머리 주석의 「기록한 검증 워크트리」 가 정한다.
+// 터미널의 소유는 verifyShellOwner 가 따로 본다
+function verifyShells(path: string): { close: string[] } | { keep: string; next: string | null } {
   const kept = (reason: string, next: string | null = null) => ({ keep: reason, next })
   const terminals = liveTerminals()
   if (terminals === null) return kept("터미널 목록 조회 실패")
@@ -545,16 +547,21 @@ async function verifyShells(args: Args, path: string): Promise<{ close: string[]
   const outputs = terminals.filter((t) => here.includes(String(t.handle))).map((t) => t.lastOutputAt)
   if (outputs.some((at) => typeof at !== "number")) return kept(`${open}. 터미널의 마지막 출력 시각을 알 수 없다`)
   if (outputs.some((at) => Date.now() - Number(at) < RECENT_OUTPUT_MS)) return kept(`${open}. 최근 1시간 안에 출력이 있는 터미널이 있다`)
+  return verdict
+}
+
+// 그 빈 셸 터미널을 살아 있는 worker 나 사용자가 가져 닫으면 안 되는 이유. 닫아도 되면 빈 문자열이다
+async function verifyShellOwner(args: Args, path: string, handles: string[]): Promise<string> {
   let fresh: WorkerRow[]
   try {
     fresh = await args.worktreeWorkers(path)
   } catch (e) {
-    return kept(`${open}. dispatch 상태와 터미널 소유 상태 조회 실패 (${(e as Error).message})`)
+    return `Orca 터미널이 있다(${handles.join(", ")}). dispatch 상태와 터미널 소유 상태 조회 실패 (${(e as Error).message})`
   }
+  const terminals = handles.map((handle) => ({ handle, worktreePath: path }))
   const live = workersAt(fresh, path, terminals).filter(isLive)
-  if (live.length) return kept(`살아 있는 dispatch 가 경로를 쓴다 (${live.map((row) => String(row.dispatchId ?? "?")).join(", ")})`)
-  const owner = await ownershipBlocker(path, new Set(), async () => fresh)
-  return owner ? kept(owner) : verdict
+  if (live.length) return `살아 있는 dispatch 가 경로를 쓴다 (${live.map((row) => String(row.dispatchId ?? "?")).join(", ")})`
+  return ownershipBlocker(path, new Set(), async () => fresh)
 }
 
 // 기록한 검증 워크트리를 지운다. 조건은 머리 주석의 「기록한 검증 워크트리」 가 정한다. closed 는 빈 셸을 닫고 다시 보는 것이라는 뜻이다
@@ -577,6 +584,12 @@ async function sweepRecordedVerify(s: Sweep, path: string, record: VerifyRecord,
   const shared = overlaps.paths.has(record.path) || Boolean(record.shared?.includes(head.sha))
   const unfinished = early ? verifyUnfinished(repo, head.sha, since, shared, args.base) : null
   if (unfinished) return keep(unfinished)
+  const seen = verifyShells(path)
+  if ("keep" in seen) return keep(seen.keep, seen.next)
+  if (closed && seen.close.length) return keep(`빈 셸을 닫은 뒤에도 Orca 터미널이 있다(${seen.close.join(", ")})`)
+  // 소유 조회는 오래 걸릴 수 있어 먼저 한다. 그사이 바뀐 것은 아래에서 다시 본다
+  const owner = seen.close.length ? await verifyShellOwner(args, path, seen.close) : ""
+  if (owner) return keep(owner)
   const lost = lostCommit(path, record, head, trustedRefs(repo, args.base))
   if (lost && lost === head.sha && head.moved) return keep(`HEAD 가 만든 커밋 ${record.sha} 에서 원격에 없는 ${head.sha} 로 움직였다`)
   if (lost) return keep(`HEAD 가 거쳐 간 커밋 ${lost} 이 어느 브랜치에도 없다`)
@@ -585,16 +598,18 @@ async function sweepRecordedVerify(s: Sweep, path: string, record: VerifyRecord,
     path,
   )
   if (inner) return keep(`안에 다른 워크트리가 있다(${inner})`)
-  if (early || head.moved) {
+  // 빈 셸이 열려 있거나 방금 닫았으면 그 셸에서 고친 것이 있을 수 있어 나이와 관계없이 본다
+  if (early || head.moved || closed || seen.close.length) {
     const changes = trackedChanges(path)
     if (changes.kind === "unread") return keep(`git 이 추적하는 파일의 변경을 읽지 못했다 (${changes.line})`)
     if (changes.kind === "dirty") return keep("git 이 추적하는 파일에 변경이 있다")
     const stopped = stoppedWork(path)
     if (stopped) return keep(stopped)
   }
-  const shells = await verifyShells(args, path)
+  const shells = verifyShells(path)
   if ("keep" in shells) return keep(shells.keep, shells.next)
-  if (closed && shells.close.length) return keep(`빈 셸을 닫은 뒤에도 Orca 터미널이 있다(${shells.close.join(", ")})`)
+  const opened = shells.close.filter((handle) => !seen.close.includes(handle))
+  if (opened.length) return keep(`확인하는 사이 터미널이 열렸다(${opened.join(", ")})`)
   closeTerminals(shells.close, args.apply, log, "유휴 셸 터미널")
   if (args.apply && shells.close.length) {
     // 닫고 기다리는 사이 커밋이나 터미널이 생길 수 있어 처음부터 다시 본다
