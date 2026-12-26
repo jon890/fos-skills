@@ -18,6 +18,8 @@ const CASES: [(line: string) => string, string][] = [
   [nightNext, "NIGHT-ASK night-decide-2026-12-22-ab 배포할까"],
   [followupNext, "FOLLOWUP #787 알림 보냄 smoke"],
   [followupNext, "FOLLOWUP-MISSING #1"],
+  [followupNext, "FOLLOWUP-BROKEN 후속 검증 파일을 읽지 못했다: /tmp/followups.json: Unexpected end of JSON input"],
+  [followupNext, "FOLLOWUP-BROKEN 깨진 후속 검증 파일이 남아 있다: /tmp/followups.json.broken-1"],
   [followupNext, "FINISH-START-FAIL 787 실행하지 못했다"],
   [studyNext, "같은 후보가 이미 있다(후보): /tmp/a.md"],
   [feedbackNext, "DRY-RUN 1 files 2 candidates"],

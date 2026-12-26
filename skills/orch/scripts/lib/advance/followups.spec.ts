@@ -17,7 +17,7 @@ import type { Followup } from "../../core/followups.ts"
 import { boardWriteSeam } from "../board/board-file.ts"
 import { setRecord, updateFollowState } from "../board/board-follow-state.ts"
 import { OwnerLockBusy, withOwnerLock } from "../owner-lock.ts"
-import { deployedNow, followupDone, followupsFile, followupTick, loadFollowups, updateFollowups, updateWithBoard } from "./followups.ts"
+import { deployedNow, followupDone, followupsFile, followupTick, peekFollowups, updateFollowups, updateWithBoard } from "./followups.ts"
 
 delete process.env.ORCH_DIR
 
@@ -130,7 +130,7 @@ test("배포 설정이 있으면 확인하지 못한 항목의 배포를 다시 
   assert.deepEqual(got.deployed, [793, 794])
   assert.deepEqual(got.notified, [793, 794])
   assert.deepEqual(
-    loadFollowups(dir).map((item) => item.deploy),
+    peekFollowups(dir).map((item) => item.deploy),
     ["success", "success"],
   )
 })
@@ -152,7 +152,7 @@ test("보내지 못하면 알림 기록을 남기지 않아 다음 틱이 다시
   assert.equal(sent.length, 0)
   const failed = followupTick(dir, { deploy: null, run: "run_1", notify: notifier(sent, false) })
   assert.equal(failed.error, "offline")
-  assert.equal(loadFollowups(dir)[0].notified_at, null)
+  assert.equal(peekFollowups(dir)[0].notified_at, null)
   assert.deepEqual(followupTick(dir, { deploy: null, run: "run_1", notify: notifier(sent) }).notified, [787])
 })
 
@@ -226,29 +226,28 @@ test("늦게 끝난 대기 쓰기가 끝냄을 덮지 않는다", (t) => {
   assert.equal(JSON.parse(readFileSync(board, "utf8")).items[0].status, "done")
 })
 
-test("목록 파일이 JSON 이 아니면 옮겨 두고 빈 목록으로 다시 시작한다", (t) => {
-  const dir = repo(t)
-  const file = String(followupsFile(dir))
-  mkdirSync(join(file, ".."), { recursive: true })
-  writeFileSync(file, "{")
-  const warned: string[] = []
-  t.mock.method(process.stderr, "write", (text: string) => {
-    warned.push(text)
-    return true
+for (const [name, suffix] of [
+  ["목록이 깨졌으면", ""],
+  ["옮겨 둔 깨진 목록이 있으면", ".broken-2026-12-20T00-00-00-000Z"],
+])
+  test(`${name} 쓰는 쪽도 빈 목록으로 다시 시작하지 않고 던지며 파일을 그대로 둔다`, (t) => {
+    const dir = repo(t)
+    const file = String(followupsFile(dir))
+    mkdirSync(join(file, ".."), { recursive: true })
+    writeFileSync(`${file}${suffix}`, "{")
+    let changed = 0
+    const change = (items: Followup[]) => ({ items: [...items], value: ++changed })
+    assert.throws(() => updateFollowups(dir, change), /후속 검증 파일.*followups\.json/)
+    assert.throws(() => updateWithBoard(dir, 787, change), /후속 검증 파일.*followups\.json/)
+    assert.equal(changed, 0)
+    assert.equal(followupDone(dir, 787), false)
+    // 잠금도 놓는다
+    assert.deepEqual(
+      readdirSync(join(file, "..")).filter((one) => one.startsWith("followups.json")),
+      [`followups.json${suffix}`],
+    )
+    assert.equal(readFileSync(`${file}${suffix}`, "utf8"), "{")
   })
-  assert.deepEqual(loadFollowups(dir), [])
-  assert.equal(existsSync(file), false)
-  const moved = readdirSync(join(file, "..")).filter((name) => name.startsWith("followups.json.broken-"))
-  assert.equal(moved.length, 1)
-  assert.equal(readFileSync(join(file, "..", moved[0]), "utf8"), "{")
-  assert.match(warned.join(""), /배포 뒤 할 일 목록이 JSON 이 아니라 .*broken-/)
-  writeFileSync(file, "{")
-  add(dir, 787, "success")
-  assert.deepEqual(
-    loadFollowups(dir).map((item) => item.pr),
-    [787],
-  )
-})
 
 test("확인이 붙은 할 일은 알리지 않되, 항목이 제외한 PR 을 기다리는 확인이면 알린다", (t) => {
   const dir = repo(t)

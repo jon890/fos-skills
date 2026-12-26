@@ -3,10 +3,10 @@
 // 파일: <orch 루트>/state/followups.json. 값은 { items: Followup[] } 이다. 저장소마다 하나고 워크트리끼리 함께 쓴다.
 //     마무리 여럿과 루프, 코디네이터 명령이 함께 쓰므로 쓰기는 옆 잠금(followups.json.lock, lib/owner-lock.ts) 안에서 읽고 고쳐 rename 한다.
 //     잠금은 쥔 프로세스가 살아 있으면 넘겨받지 않는다. 보드 명령(60초까지)이 잠금 안에서 돌기 때문이다. 잡지 못하면 던진다.
-//     파일이 JSON 이 아니면 `followups.json.broken-<시각>` 으로 옮기고 빈 목록으로 다시 시작하며 stderr 에 경고 한 줄을 낸다.
-//     그대로 두면 그 저장소의 기능 PR 마무리가 모두 FINISH-FAIL 로 멈추고 고칠 명령이 없었다(PR 558 리뷰). 옮긴 파일에서 항목을 직접 되살린다.
-//     할 일이 없다고 보고 끝내거나 치우는 자리(마무리, 요청 완료, 지시서 정리)와 루프는 옮기지 않는 peekFollowups 로 읽는다.
-//     깨진 파일이나 옮겨 둔 파일이 있으면 되살리거나 치울 때까지 멈추고 그 경로를 알린다. `orch doctor` 도 같은 파일을 알린다
+//     파일이 JSON 이 아니면 읽는 쪽도 쓰는 쪽도 파일을 그대로 두고 FollowupsBroken 을 던진다. 사람이 되살리거나 치울 때까지 멈춘다.
+//     예전에는 마무리가 모두 멈추지 않게 `followups.json.broken-<시각>` 으로 옮기고 빈 목록으로 다시 시작했다(PR 558 리뷰).
+//     지금은 옮긴 파일이 남아 있어도 멈추므로 옮겨서 얻는 것이 없다. 예전에 옮겨 둔 파일도 되살릴 할 일이 들었을 수 있어 같은 오류로 본다.
+//     되살리는 방법은 `orch followup list` 와 `done` 이 알린다. `orch doctor` 도 같은 파일을 알린다
 //
 // 보드 반영(updateWithBoard): 연결된 보드 항목에는 대기 단계를 붙이고, 없으면 별도 followup-<PR> 항목을 만든다.
 //     완료하면 해당 단계나 별도 항목을 끝낸다. 보드가 없으면 건너뛴다.
@@ -30,7 +30,7 @@
 //     같은 PR 의 마무리가 이미 돌면 다시 돌기 표시(lib/queue/finish-claim.ts 의 askRerun)만 남긴다.
 //     다시 띄우는 마무리에는 처음 마무리의 옵션(finish_args)을 그대로 주고, run 을 주면 그 값이 앞선다
 
-import { closeSync, existsSync, openSync, readdirSync, readFileSync, renameSync } from "node:fs"
+import { closeSync, existsSync, openSync, readdirSync, readFileSync } from "node:fs"
 import { basename, dirname, join } from "node:path"
 import { withOwnerLock } from "../owner-lock.ts"
 import { boardItemId, boardTitle, checkedFollowups, dueFollowups, markDeployed, markDone, markNotified, noticeText, pruneFollowups, undeployedFollowups } from "../../core/followups.ts"
@@ -55,61 +55,34 @@ export type { Followup } from "../../core/followups.schema.ts"
 
 export const followupsFile = (repo: string): StateFile => stateFile(repo, "followups.json")
 
+// 할 일 기록이 깨졌거나 옮겨 둔 깨진 기록이 남았다. 글에 그 경로가 든다
+export class FollowupsBroken extends Error {}
+
 // 파일을 옮기거나 고치지 않고 읽는다. 깨졌거나 옮겨 둔 깨진 파일(.broken-*)이 있으면 그 경로를 담아 던진다
 export function peekFollowups(repo: string): Followup[] {
   const file = followupsFile(repo)
   const broken = file.read((path) =>
     (existsSync(dirname(path)) ? readdirSync(dirname(path)).filter((name) => name.startsWith(`${basename(path)}.broken-`)) : []).map((name) => join(dirname(path), name)),
   )
-  if (broken.length) throw new Error(`깨진 후속 검증 파일이 남아 있다: ${broken.join(", ")}`)
+  if (broken.length) throw new FollowupsBroken(`깨진 후속 검증 파일이 남아 있다: ${broken.join(", ")}`)
   const text = savedText(file)
   if (text === null) return []
   try {
     return parseFollowups(JSON.parse(text))
   } catch (e) {
-    throw new Error(`후속 검증 파일을 읽지 못했다: ${String(file)}: ${(e as Error).message}`)
-  }
-}
-
-export function loadFollowups(repo: string): Followup[] {
-  const file = followupsFile(repo)
-  const text = savedText(file)
-  if (text === null) return []
-  try {
-    return parseFollowups(JSON.parse(text))
-  } catch (e) {
-    if (!(e instanceof SyntaxError)) throw e
-    return withOwnerLock(file.beside(".lock"), () => readItems(file))
-  }
-}
-
-// 잠금 안에서 부른다. 머리 주석의 「파일」 대로 깨진 파일은 옮기고 빈 목록이다
-function readItems(file: StateFile): Followup[] {
-  const text = savedText(file)
-  if (text === null) return []
-  try {
-    return parseFollowups(JSON.parse(text))
-  } catch (e) {
-    if (!(e instanceof SyntaxError)) throw e
-    const moved = file.write((path) => {
-      const broken = `${path}.broken-${new Date().toISOString().replace(/[:.]/g, "-")}`
-      renameSync(path, broken)
-      return broken
-    })
-    process.stderr.write(`배포 뒤 할 일 목록이 JSON 이 아니라 ${moved} 로 옮기고 빈 목록으로 다시 시작한다: ${e.message}\n`)
-    return []
+    throw new FollowupsBroken(`후속 검증 파일을 읽지 못했다: ${String(file)}: ${(e as Error).message}`)
   }
 }
 
 type Change<T> = (items: Followup[]) => { items: Followup[]; value: T }
 
-// 잠금 안에서 읽고 고쳐 쓴 뒤 after 에 지금 목록을 준다. change 가 같은 배열을 돌려주면 쓰지 않는다
+// 잠금 안에서 읽고 고쳐 쓴 뒤 after 에 지금 목록을 준다. change 가 같은 배열을 돌려주면 쓰지 않는다. 기록이 깨졌으면 던진다
 function locked<T, R>(repo: string, change: Change<T>, after: (items: Followup[], value: T) => R): R {
   const file = followupsFile(repo)
   return withOwnerLock(
     file.beside(".lock"),
     () => {
-      const before = readItems(file)
+      const before = peekFollowups(repo)
       const got = change(before)
       let items = before
       if (got.items !== before) {
@@ -151,7 +124,7 @@ export function boardOptionsOf(args: string[]): BoardOptions {
 // 후속 검증을 코디네이터가 끝낸 PR 인가. 목록을 읽지 못하면 끝나지 않은 것으로 본다
 export function followupDone(repo: string, pr: number | string): boolean {
   try {
-    return loadFollowups(repo).some((item) => item.pr === Number(pr) && item.done_at !== null)
+    return peekFollowups(repo).some((item) => item.pr === Number(pr) && item.done_at !== null)
   } catch {
     return false
   }

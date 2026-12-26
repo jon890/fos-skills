@@ -174,14 +174,14 @@ export const FOLLOWUP_HELP: Record<string, HelpDoc> = {
     purpose: "끝나지 않은 배포 뒤 할 일을 낸다.",
     args: "[--all] [--repo DIR]",
     options: [["--all", "끝난 항목도"], AT],
-    exit: "0 성공, 2 사용법이나 설정 오류",
+    exit: "0 성공, 1 깨진 기록이 있다, 2 사용법이나 설정 오류",
   },
   "followup done": {
     command: "orch followup done",
     purpose: "배포 환경에서 확인을 마친 뒤 부른다. 항목을 끝내고 그 PR 의 마무리(지시서 정리, 업무 완료, 보드)를 백그라운드로 다시 띄운다.",
     args: "<PR> [--note 글] [--no-finish] [--run RUN] [--repo DIR]",
     options: [["--note", "확인한 내용"], ["--no-finish", "마무리를 다시 띄우지 않는다"], ["--run", "마무리에 넘길 Run(기본 처음 값)"], AT, NOT_MAIN],
-    exit: "0 성공, 1 없는 항목이나 띄우기 실패, 2 사용법이나 설정 오류",
+    exit: "0 성공, 1 없는 항목, 깨진 기록이나 띄우기 실패, 2 사용법이나 설정 오류",
   },
 }
 
@@ -214,6 +214,11 @@ const NIGHT_RULES: NextRule[] = [
 const FOLLOWUP_RULES: NextRule[] = [
   [/^FOLLOWUP #(\d+) (?:알림 보냄|배포 확인(?! 전\()) /, (m) => `배포 환경에서 확인한 뒤 orch followup done ${m[1]}`],
   [/^FOLLOWUP-MISSING /, "orch followup list --all 로 PR 번호를 확인한다"],
+  [
+    /^FOLLOWUP-BROKEN 깨진 /,
+    '적힌 파일에서 되살릴 항목을 옆의 followups.json 의 items 에 합치고(파일이 없으면 {"items": []} 로 만든다), 적힌 파일을 다른 폴더로 옮긴 뒤 같은 명령을 다시 부른다. 그동안 PR 마무리도 멈춘다',
+  ],
+  [/^FOLLOWUP-BROKEN /, "적힌 파일을 JSON 으로 읽히게 고친 뒤 같은 명령을 다시 부른다. 되살릴 항목이 없을 때만 다른 폴더로 옮긴다. 그동안 PR 마무리도 멈춘다"],
   [/^FOLLOWUP-BOARD-FAIL /, "그 보드 항목의 상태를 orch board 로 직접 고친다"],
   [/^FINISH-START-FAIL (\d+)/, (m) => `이유를 고친 뒤 orch followup done ${m[1]} 를 다시 부른다`],
 ]
