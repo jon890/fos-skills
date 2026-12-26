@@ -354,7 +354,7 @@ describe("runAsync 로 끊은 그룹에 남은 손자", () => {
   function world(t: TestContext, proc: Proc, grandchild: Grandchild, opts: WorldOptions = {}) {
     const w = groupWorld(t, grandchild, opts)
     let result: RunResult | null = null
-    const run = (given: RunOptions) => void proc.runAsyncWith(w.start, ARGV, given, false).then((r) => (result = r))
+    const run = (given: RunOptions, stopAtDeadline = false) => void proc.runAsyncWith(w.start, ARGV, given, stopAtDeadline).then((r) => (result = r))
     return { ...w, run, result: () => result }
   }
 
@@ -387,6 +387,7 @@ describe("runAsync 로 끊은 그룹에 남은 손자", () => {
     assert.equal(w.result(), null)
     await w.pass(50)
     assert.deepEqual(w.result(), { code: 124, stdout: "", stderr: "", timedOut: true })
+    assert.equal(w.holding(), 0, "KILL 유예 타이머가 남아 부른 명령이 늦게 끝난다")
     assert.equal(w.exitHandlers().length, 0)
     const asked = w.asked()
     await w.pass(20_000)
@@ -463,6 +464,29 @@ describe("runAsync 로 끊은 그룹에 남은 손자", () => {
     assert.equal(w.holding(), 0)
     await w.pass(10_000)
     assert.deepEqual(w.sent, [TERM, KILL], "기다리지 않고 잊었다")
+  })
+
+  test("출력 한도를 넘어 끊은 뒤 시간 제한이 겹쳐도 TERM 을 다시 보내지 않고, KILL 은 처음 끊은 때부터 유예를 센다", async (t) => {
+    const w = world(t, await freshProc(), "stubborn", { ignoresTerm: true })
+    w.run({ group: true, timeoutMs: 300, maxBuffer: 4 })
+    await w.pass(100)
+    w.child.stdout.emit("data", Buffer.from("12345"))
+    await w.pass(9_950)
+    assert.deepEqual(w.sent, [TERM])
+    await w.pass(50)
+    assert.deepEqual(w.sent, [TERM, KILL])
+    await w.pass(20_000)
+    assert.deepEqual(w.sent, [TERM, KILL])
+  })
+
+  test("함께 쓰는 한도로 끊을 때(stopAtDeadline)는 유예 없이 마감 시각에 바로 KILL 을 보낸다", async (t) => {
+    const w = world(t, await freshProc(), "stubborn", { ignoresTerm: true })
+    w.run({ group: true, timeoutMs: 300 }, true)
+    await w.pass(250)
+    assert.deepEqual(w.sent, [])
+    await w.pass(50)
+    assert.deepEqual(w.sent, [KILL])
+    assert.deepEqual(w.result(), { code: 124, stdout: "", stderr: "", timedOut: true })
   })
 
   test("KILL 뒤에도 그룹이 남아 보이면 더 확인하지 않고 잊는다", async (t) => {

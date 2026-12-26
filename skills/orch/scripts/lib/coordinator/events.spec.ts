@@ -514,6 +514,7 @@ describe("핸들러의 그룹 끝내기", () => {
     const w = start(t, "none", { pipesFree: true })
     await w.pass(300)
     assert.deepEqual(w.result(), TIMEOUT)
+    assert.equal(w.holding(), 0, "KILL 유예 타이머가 남아 부른 명령이 늦게 끝난다")
     assert.equal(w.exitHandlers().length, 0)
     const asked = w.asked()
     await w.pass(20_000)
