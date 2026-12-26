@@ -150,7 +150,7 @@ describe("orch worktree temp-add 가 만들지 않는 경우", () => {
     for (const sha of ["HEAD", "head", "@", "FETCH_HEAD", "fetch_head", "main-worktree/HEAD", "bisect/bad", "refs/bisect/bad", "HEAD~1", "@{1}"]) {
       const r = await add("a", { sha }, other)
       assert.equal(r.code, 1, sha)
-      assert.match(r.stderr, /git rev-parse 로 얻은 해시로 준다/)
+      assert.match(r.stderr, /원격 브랜치면 먼저 git fetch origin 으로 받는다\. HEAD 같은 이름은 부르는 자리에서 git rev-parse 로 얻은 해시로 준다/)
     }
     assert.equal(await recordOf("a"), "none")
     assert.ok(!existsSync(pathOf("a")))
@@ -163,16 +163,40 @@ describe("orch worktree temp-add 가 만들지 않는 경우", () => {
     const names: [string, string][] = [
       ["main", last],
       ["refs/heads/main", last],
+      ["heads/main", last],
       ["main~1", first],
       ["origin/main", first],
       ["v1", first],
+      ["tags/v1", first],
       [first.slice(0, 10), first],
+      [`${last}~1`, first],
       [last, last],
     ]
     for (const [i, [sha, want]] of names.entries()) {
       const r = await add(`n${i}`, { sha })
       assert.equal(r.code, 0, `${sha}: ${r.stderr}`)
       assert.equal(((await recordOf(`n${i}`)) as TempRecord).sha, want, sha)
+    }
+  })
+
+  test("이름이 서로 다른 커밋을 가리키거나 HEAD 라는 브랜치가 있으면 전체 이름을 받아야 만든다", async () => {
+    const first = world.git(["rev-parse", "HEAD"])
+    world.git(["update-ref", "refs/tags/v1", first])
+    world.git(["update-ref", "refs/heads/HEAD", first])
+    const last = world.commit()
+    world.git(["branch", "v1", last])
+    const both = await add("a", { sha: "v1" })
+    assert.equal(both.code, 1)
+    assert.match(both.stderr, /v1 가 서로 다른 커밋 여럿을 가리킨다\(refs\/heads\/v1, refs\/tags\/v1\)/)
+    for (const sha of ["HEAD", "HEAD~1"]) assert.equal((await add("a", { sha })).code, 1, sha)
+    await nothingLeft("a")
+    for (const [name, sha, want] of [
+      ["b", "refs/heads/v1", last],
+      ["t", "refs/tags/v1", first],
+      ["h", "refs/heads/HEAD", first],
+    ]) {
+      assert.equal((await add(name, { sha })).code, 0, sha)
+      assert.equal(((await recordOf(name)) as TempRecord).sha, want, sha)
     }
   })
 
