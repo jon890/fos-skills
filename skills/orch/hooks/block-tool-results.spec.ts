@@ -129,6 +129,31 @@ describe("worker 가 저장된 도구 출력을 셸로 읽는 명령", () => {
     ["세션 폴더에서 한 번 더 옮긴 뒤의 파일 이름", `cd <설정>/${SESSION}; cd -P tool-results; cat abc.txt`],
     ["세션 폴더에서 옵션 바로 뒤에 적은 파일", `cd <설정>/${SESSION} && head -v tool-results/abc.txt`],
     ["projects 폴더에서 glob 으로 고른 상대 경로", "cd <설정>/projects && cat */*/tool-results/abc.txt"],
+    ["declare 로 대입한 변수", 'declare -r D=<출력>; cat "$D/abc.txt"'],
+    ["typeset 으로 대입한 변수", 'typeset D=<출력>; cat "$D/abc.txt"'],
+    ["함수 안에서 local 로 대입한 변수", 'f() { local D=<출력>; cat "$D/abc.txt"; }; f'],
+    ["readonly 로 대입한 변수", 'readonly D=<출력>; cat "$D/abc.txt"'],
+    ["밑줄이 든 이름의 변수", '_out_dir=<출력>; cat "$_out_dir/abc.txt"'],
+    ["밑줄이 든 이름을 중괄호로 쓴 변수", '_out_dir=<출력>; cat "${_out_dir}/abc.txt"'],
+    ["뒤쪽 폴더를 이어 붙인 변수", 'D=<설정>/projects/-work-repo; D+=/0000-session/tool-results; cat "$D/abc.txt"'],
+    ["-L 을 준 find", "find -L <설정>/projects -path '*/tool-results/*' -exec cat {} +"],
+    ["-H 를 준 find", "find -H <설정>/projects -path '*/tool-results/*' -exec cat {} +"],
+    ["-P 를 준 find", "find -P <설정>/projects -path '*/tool-results/*' -exec cat {} +"],
+    ["-name 으로 고른 폴더", "find <설정>/projects -type d -name tool-results -exec grep -rn x {} +"],
+    ["-ipath 로 고른 파일", "find <설정>/projects -ipath '*/tool-results/*' -exec cat {} +"],
+    ["-wholename 으로 고른 파일", "find <설정>/projects -wholename '*/tool-results/*' -exec cat {} +"],
+    ["-regex 로 고른 파일", "find <설정>/projects -regex '.*/tool-results/.*' -exec cat {} +"],
+    ["띄어 쓴 --glob 으로 고른 검색", "rg x <설정>/projects --glob '**/tool-results/*.txt'"],
+    ["띄어 쓴 --iglob 으로 고른 검색", "rg x <설정>/projects --iglob '**/tool-results/*.txt'"],
+    ["등호로 붙인 --iglob 으로 고른 검색", "rg x <설정>/projects --iglob='**/tool-results/*.txt'"],
+    ["물결표만 적은 홈으로 옮긴 뒤의 상대 경로", `cd ~; cat .claude/${SESSION}/tool-results/abc.txt`],
+    ["인자 없는 cd 로 홈에 간 뒤의 상대 경로", `cd; cat .claude/${SESSION}/tool-results/abc.txt`],
+    ["-- 뒤에 적은 세션 폴더로 옮긴 뒤의 상대 경로", `cd -- <설정>/${SESSION} && cat tool-results/abc.txt`],
+    ["옵션을 묶어 준 cd 로 옮긴 뒤의 상대 경로", `cd -Pe <설정>/${SESSION} && cat tool-results/abc.txt`],
+    ["-L 을 준 cd 로 옮긴 뒤의 상대 경로", `cd -L <설정>/${SESSION} && cat tool-results/abc.txt`],
+    ["pushd 로 옮긴 뒤의 상대 경로", `pushd <설정>/${SESSION} && cat tool-results/abc.txt`],
+    ["폴더를 옮긴 뒤 다시 쓴 같은 sh -c 의 글", `bash -c 'cat tool-results/abc.txt'; cd <설정>/${SESSION}; bash -c 'cat tool-results/abc.txt'`],
+    ["변수를 바꾼 뒤 다시 쓴 같은 sh -c 의 글", 'f=docs/a; bash -c "cat $f"; f=<출력>/abc.txt; bash -c "cat $f"'],
   ]) {
     test(`막는다: ${name}`, async () => {
       const reason = await reasonOf(inputOf(fill(command)))
@@ -198,9 +223,56 @@ describe("worker 가 저장된 도구 출력을 셸로 읽는 명령", () => {
     ["저장소 안에서 find 로 고른 같은 이름 폴더", "find . -path '*/tool-results/*' -exec cat {} +"],
     ["이름만 찾는 검색", "rg -n tool-results skills"],
     ["닫히지 않은 따옴표", "cat '<출력>/abc.txt"],
+    ["인자를 글로만 쓰는 그 밖의 명령", "basename <출력>/a.txt; dirname <출력>/a.txt; print <출력>/a.txt; : <출력>/a.txt; true <출력>/a.txt"],
+    ["짧은 옵션으로 준 PR 제목과 본문", "gh pr create -t '<출력>/a.txt' -b '<출력>/b.txt'"],
+    ["등호로 붙인 PR 제목과 본문", "gh pr create --title=<출력>/a.txt --body=<출력>/b.txt"],
+    ["orca, orch, git 의 메시지", "orca terminal send --text '<출력>/a.txt'; orch worker send --subject '<출력>/a.txt' --spec '<출력>/b.txt'; git commit --message '<출력>/a.txt'"],
+    [
+      "무늬를 받는 옵션에 띄어 준 경로",
+      "grep -r x docs --exclude <출력>/a --exclude-dir <출력> --include <출력>/b; ag x docs --ignore <출력> --ignore-dir <출력>; rg x docs --glob '!<출력>' --iglob '!<출력>'",
+    ],
+    ["무늬를 받는 옵션에 등호로 붙인 경로", "grep -r x docs --exclude=<출력>/a --exclude-dir=<출력> --include=<출력>/b; ag x docs --ignore=<출력> --ignore-dir=<출력>"],
+    ["검색어와 스크립트를 긴 옵션으로 준 경로", "grep --regexp '<출력>/a.txt' docs/a; sed --expression '<출력>/a.txt' docs/a; rg --regexp='<출력>/a.txt' docs"],
+    ["find 가 부른 grep 의 검색어 자리의 경로", "find docs -name '*.md' -exec grep '<출력>/a.txt' {} +"],
+    ["xargs 가 부른 grep 의 검색어 자리의 경로", "ls docs | xargs grep '<출력>/a.txt'"],
+    ["다른 명령에 넘긴 가운데에 공백이 든 글", 'python3 note.py "<설정>/projects/-work 아래 x/tool-results/abc.txt"'],
+    ["다른 명령에 넘긴 경로로 시작하는 글", 'python3 note.py "<출력>/abc.txt 를 읽는다"'],
+    ["select 가 다시 쓴 변수", 'f=<출력>/abc.txt; select f in docs/a docs/b; do cat "$f"; done'],
+    ["읽는 명령의 작은따옴표 안의 변수", "D=<출력>; cat '$D/abc.txt'"],
+    ["세션 폴더에서 다른 옵션 없이 등호로 붙여 뺀 eza", `cd <설정>/${SESSION} && eza --ignore-glob=tool-results`],
   ]) {
     test(`막지 않는다: ${name}`, async () => assert.equal(await reasonOf(inputOf(fill(command))), ""))
   }
+
+  test("검색 명령마다 첫 위치 인자는 검색어나 스크립트로 보고 경로로 읽지 않는다", async () => {
+    for (const tool of ["grep", "egrep", "fgrep", "zgrep", "sed", "gsed", "gawk", "jq"]) assert.equal(await reasonOf(inputOf(fill(`${tool} '<출력>/abc.txt' docs/a`))), "", tool)
+  })
+
+  test("검색 명령에서 값을 받는 옵션의 값은 검색어로 세지 않는다", async () => {
+    const options = {
+      rg: "-g -t -T -E -r -j -M -d --type --type-not --encoding --replace --max-columns --max-depth --max-filesize --threads --sort --sortr --color --engine",
+      awk: "-F -v",
+      gawk: "-F -v",
+      grep: "-A -B -C -m -nA -rnEm --context --after-context --before-context --max-count",
+    }
+    for (const [tool, list] of Object.entries(options))
+      for (const option of list.split(" ")) assert.equal(await reasonOf(inputOf(fill(`${tool} ${option} 30 '<출력>/abc.txt' docs/a`))), "", `${tool} ${option}`)
+  })
+
+  test("검색어를 -e 로 주면 그 값만 경로로 읽지 않는다", async () => {
+    for (const option of ["-e", "-ne", "-rnEe"]) assert.equal(await reasonOf(inputOf(fill(`grep ${option} '<출력>/abc.txt' docs/a`))), "", option)
+  })
+
+  test("검색어나 스크립트를 옵션에 붙여 주면 첫 위치 인자를 파일로 보고 막는다", async () => {
+    for (const command of ["grep -fwords", "grep -nEfwords", "grep --regexp=x", "grep --file=words", "sed --expression=p", "jq -fa.jq", "jq -rCfa.jq", "jq --from-file=a.jq"])
+      assert.match(await reasonOf(inputOf(fill(`${command} <출력>/abc.txt`))), /Read 도구/, command)
+  })
+
+  test("명령에서 대입한 변수를 환경 변수보다 먼저 쓰고, 훅의 PWD 와 OLDPWD 로는 풀지 않는다", async () => {
+    const session = fill(`<설정>/${SESSION}`)
+    assert.match(await reasonOf(inputOf(fill('D=<출력>; cat "$D/abc.txt"')), { env: { D: "/tmp" } }), /Read 도구/)
+    for (const name of ["PWD", "OLDPWD"]) assert.equal(await reasonOf(inputOf(`cd /tmp; cat "$${name}/tool-results/abc.txt"`), { env: { [name]: session } }), "", name)
+  })
 
   test("CLAUDE_CONFIG_DIR 로 옮긴 설정 폴더의 출력도 막는다", async () => {
     const env = { CLAUDE_CONFIG_DIR: join(root, "profile") }
