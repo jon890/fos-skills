@@ -1534,6 +1534,8 @@ function apply(a: A, board: Board, warn: Warn, now: Date): boolean | OpValue | U
       if (number !== undefined && done.delete(number)) line.done = true
     }
     if (done.size) throw new Refused(`끝낼 단계가 없다: ${id}`)
+    // 이번에 더할 다음 단계 줄은 아직 물은 결정이 아니라 세지 않는다
+    const asking = lines.some((line) => !line.done && parseStepMark(line.text)?.mark === "ask")
     // 더할 단계를 이미 맡은 열린 줄(미리 적은 `기능 implementation 2/4` 등)이 있으면 더하지 않고 그 줄을 다음 단계로 둔다
     // PR 줄이 있는 항목은 구현 이후를 PR 줄로 진행하므로 다음 구현 단계 줄을 더하지 않는다
     const add = hasPrRows(item) && a.advanceAdd && laterStage(a.advanceAdd.replace(/^\[(?:auto|ask)\] /, "")) ? undefined : a.advanceAdd
@@ -1544,8 +1546,8 @@ function apply(a: A, board: Board, warn: Warn, now: Date): boolean | OpValue | U
       lines.push({ text: `${number}. ${add}`, done: false })
     }
     item[source] = lines
-    // 합친 항목의 정할 것은 다른 작업의 것일 수 있다. 단계를 끝내도 decide 와 고를 안을 적은 progress 를 둔다
-    if (item.status !== "decide" || absorbedIds(item).length === 0) {
+    // 합친 항목의 정할 것은 다른 작업의 것일 수 있다. 단계를 끝내도 decide 와 고를 안을 적은 progress 를 둔다. 답하지 않은 [ask] 단계가 남은 항목도 같다
+    if (item.status !== "decide" || (absorbedIds(item).length === 0 && !asking)) {
       delete item.progress
       item.status = a.status
       if (a.status === "done") delete item.worktree

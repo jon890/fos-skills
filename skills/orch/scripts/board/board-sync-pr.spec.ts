@@ -557,11 +557,21 @@ describe("board-sync 마지막 PR 판정", () => {
     const r = await sync([
       { id: "one", status: "decide", pr: "5", details },
       { id: "two", status: "decide", pr: "5, 6", details },
+      {
+        id: "feature",
+        status: "decide",
+        feature: "docs/features/a",
+        pr: 5,
+        progress: "A안과 B안",
+        details: [step("1. 기능 docs-consolidate", false), details[1]],
+        workers: [worker("impl", "w", "d1", { pr: 5, "feature-steps": "1", status: "done" })],
+      },
     ])
     assert.equal(r.code, 0, r.result.stderr)
+    assert.deepEqual([r.board.feature["merged-pr"], r.board.feature.progress], [5, "A안과 B안"])
     assert.deepEqual([r.board.one["merged-pr"], r.board.one.pr, r.board.two["merged-pr"], r.board.two.pr], [5, undefined, 5, 6])
     for (let i = 0; i < 3; i++) {
-      for (const item of Object.values(load())) assert.deepEqual([item.status, item.details], ["decide", [step("1. PR #5 머지", true), details[1]]])
+      for (const item of Object.values(load())) assert.deepEqual([item.status, (item.details as Json[]).map((one) => Boolean(one.done))], ["decide", [true, false]])
       assert.equal((await run(["--board", board, "--repo", tmp])).code, 0)
     }
   })
