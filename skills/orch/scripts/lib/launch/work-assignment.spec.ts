@@ -492,6 +492,7 @@ for (const [name, worker, screen, kept, started] of [
 
 // Orca 의 worker-abandon 은 dispatch 를 failed 로 함께 닫지만 에이전트는 멈추지 않는다
 const ABANDONED = { ...LOST, dispatchStatus: "failed", agentTerminalHandle: "term_1" }
+const INPUT = (footer: string) => screenOf("⏺ 빌드를 돌렸다.", "─".repeat(20), "❯", "─".repeat(20), `  ⏵⏵ ${footer}`)
 const DEAD = { dispatch: { id: "ctx_1", taskId: "task_1", status: "failed" }, observation: { status: "exited" } }
 
 for (const [name, worker, replies, kept, started] of [
@@ -502,6 +503,9 @@ for (const [name, worker, replies, kept, started] of [
   ["버려졌고 터미널 응답이 낡았지만 에이전트가 끝난 것이 확인되면", {}, { screen: "terminal_handle_stale", show: DEAD }, false, false],
   ["버려졌고 터미널 응답이 낡았는데 에이전트가 끝난 근거가 없으면", {}, { screen: "terminal_handle_stale", show: { ...DEAD, observation: { status: "running" } } }, true, false],
   ["버려졌고 터미널 응답이 낡았는데 그 실행을 조회하지 못하면", {}, { screen: "terminal_handle_stale" }, true, false],
+  ["입력란이 비었어도 백그라운드 작업의 끝을 기다리면", {}, { screen: INPUT("auto mode on · 2 shells · ← 1 agent") }, true, false],
+  ["입력란이 비었고 기다리는 작업도 없으면", {}, { screen: INPUT("auto mode on · ← 1 agent") }, false, false],
+  ["폴더를 믿을지 묻는 창이 떠 있으면", {}, { screen: screenOf("Do you trust the files in this folder?", "❯ 1. Yes, proceed", "  2. No, exit", "Enter to confirm · Esc to exit") }, true, false],
   ["버려졌고 터미널이 남았는데 어느 터미널인지 모르면", { agentTerminalHandle: null, terminalState: "active" }, {}, true, false],
   ["화면을 그리지 못했다는 답이면", { dispatchStatus: "dispatched" }, { screen: { ...screenOf("$ "), source: "screen-unavailable" } }, true, false],
   ["화면 대신 출력 기록을 답하면", { dispatchStatus: "dispatched" }, { screen: { terminal: { tail: ["$ "], source: "stream" } } }, true, false],
@@ -516,6 +520,85 @@ for (const [name, worker, replies, kept, started] of [
       const [row] = workAssignments(repo)
       assert.deepEqual([!!row.pending, row.first_dispatch], [kept, started ? "ctx_1" : undefined])
       assert.equal((await claimAssignment(repo, request)) === "pending", kept || started)
+    })
+  })
+}
+
+// Orca 1.4.323 은 사라진 터미널에 terminal_handle_stale 을, 그 관찰에 missing 을 답한다(버려진 실행 35건 실측). 끝난 근거는 행의 projection 에 있다
+for (const [name, terminalState, handle, projection, released] of [
+  ["반납되고 끝난 것으로 판정됐으면", "released", "term_1", { liveness: { verdict: "exited" }, stage: { detail: "abandoned" } }, true],
+  ["확인할 수 없다는 판정이라도 복구 때 터미널을 잃은 것이면", "retained", "term_1", { liveness: { verdict: "unverifiable" }, stage: { detail: "terminal_missing" } }, true],
+  ["터미널 칸이 비었어도 복구 때 터미널을 잃은 것이면", "retained", null, { liveness: { verdict: "unverifiable" }, stage: { detail: "terminal_missing" } }, true],
+  ["확인할 수 없다는 판정이고 다른 근거도 없으면", "retained", "term_1", { liveness: { verdict: "unverifiable" }, stage: { detail: "abandoned" } }, false],
+] as const) {
+  const replies = {
+    screen: "terminal_handle_stale",
+    show: {
+      dispatch: { id: "ctx_1", taskId: "task_1", status: "failed" },
+      worker: { state: "abandoned", agentTerminalHandle: handle },
+      terminal: { handle, state: terminalState },
+      projection,
+      observation: { status: "missing" },
+    },
+  }
+
+  test(`버려진 실행의 터미널이 사라졌고 ${name} 루프가 표시를 ${released ? "푼다" : "풀지 않는다"}`, async (t) => {
+    await inAssignments(t, async (repo) => {
+      const request = asked(repo)
+      await rememberAssignmentReceipt(repo, await claimed(repo, request), receiptOf(request, "ctx_1", "task_1"))
+      const row = { ...ABANDONED, agentTerminalHandle: handle, terminalState, projection }
+      await withOrca(replies, () => reconcileWaitingAssignments(repo, "run_a", () => ({ ok: true, rows: [row] })))
+      assert.equal(!!workAssignments(repo)[0].pending, !released)
+      assert.equal((await claimAssignment(repo, request)) === "pending", !released)
+    })
+  })
+
+  test(`버려진 실행의 터미널이 사라졌고 ${name} 다시 띄울 때 ${released ? "표시를 푼다" : "막고 어느 실행을 어떻게 확인할지 알린다"}`, async (t) => {
+    await inAssignments(t, async (repo) => {
+      const request = asked(repo)
+      await rememberAssignmentReceipt(repo, await claimed(repo, request), receiptOf(request, "ctx_1", "task_1"))
+      leave(repo)
+      const check = await withOrca(replies, () => releaseStalePending(repo, request, () => assert.fail("그 실행만 조회한다")))
+      assert.equal(check.released, released, JSON.stringify(check))
+      if (!check.released) for (const command of ["worker-show", "worker-release"]) assert.match(check.reason, new RegExp(`orca orchestration ${command} --dispatch ctx_1`))
+      assert.equal((await claimAssignment(repo, request)) === "pending", !released)
+    })
+  })
+}
+
+for (const slow of ["terminal", "worker-show"]) {
+  test(`끊긴 실행을 확인하다 ${slow} 응답이 한 번 시간을 넘기면 같은 틱의 나머지 조회는 미루고, 조회 없이 정할 수 있는 것은 정리한다`, async (t) => {
+    await inAssignments(t, async (repo) => {
+      const ids = ["1", "2", "3"]
+      for (const id of ids) {
+        const request = asked(repo, { spec: join(repo, `spec${id}.md`), branch: `feat/${id}`, worktree: join(repo, `wt${id}`) })
+        await rememberAssignmentReceipt(repo, await claimed(repo, request), { ...receiptOf(request, `ctx_${id}`, `task_${id}`), run: id === "3" ? "run_b" : "run_a" })
+      }
+      const row = (id: string) => ({ ...ABANDONED, dispatchId: `ctx_${id}`, taskId: `task_${id}`, agentTerminalHandle: `term_${id}` })
+      const rest = currentRunner()
+      const calls: string[] = []
+      const round = { timedOut: false }
+      const tick = async (rows: Record<string, unknown>[], lookups: typeof round) => {
+        for (const run of ["run_a", "run_b"]) await reconcileWaitingAssignments(repo, run, () => ({ ok: true, rows }), lookups)
+      }
+      await withRun(
+        (argv, opts) => {
+          const kind = argv[1] === "terminal" ? "terminal" : argv[2]
+          if (kind !== "terminal" && kind !== "worker-show") return rest(argv, opts)
+          calls.push(kind)
+          if (kind === slow) return { code: 124, stdout: "", stderr: "", timedOut: true }
+          return { code: 1, stdout: JSON.stringify({ ok: false, error: { code: "terminal_handle_stale", message: "거절" } }), stderr: "", timedOut: false }
+        },
+        () => tick([row("1"), { ...row("2"), workerState: "failed" }, row("3")], round),
+      )
+      assert.deepEqual(calls, slow === "terminal" ? ["terminal"] : ["terminal", "worker-show"])
+      assert.deepEqual(
+        workAssignments(repo).map((entry) => !!entry.pending),
+        [true, false, true],
+      )
+      // 다음 틱은 미룬 확인을 다시 한다
+      await withOrca({ screen: screenOf("$ ") }, () => tick([row("1"), row("3")], { timedOut: false }))
+      assert.ok(workAssignments(repo).every((entry) => !entry.pending))
     })
   })
 }
