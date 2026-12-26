@@ -813,7 +813,7 @@ describe("지우지 않을 백업과 항목 하나의 실패", () => {
 
   test("폴더마다 대상이 하나인 용도는 대상별 최신 규칙이어도 개수를 채우면 지우고, 명시적 정리가 아니면 개수를 요구하지 않는다", () => {
     const rule = (key: string, keep: string) => ({ key, re: /^/, keep })
-    assert.deepEqual(backupPlan(rule("app/{서비스}", "명시적 정리로 서비스별 최신 1개"), undefined, 1), { keep: 1 })
+    assert.deepEqual(backupPlan(rule("upgrade-{서비스}", "명시적 정리로 서비스별 최신 1개"), undefined, 1), { keep: 1 })
     assert.deepEqual(backupPlan(rule("app", "사람이 정한다"), undefined, null), { keep: null })
   })
 })

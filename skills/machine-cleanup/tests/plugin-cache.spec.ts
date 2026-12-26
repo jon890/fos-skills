@@ -7,6 +7,7 @@ import { describe, test } from "node:test"
 import { pruneOldVersions, type PruneOptions } from "../scripts/delete_plugin_cache.ts"
 import { sessionStarts } from "../scripts/lib/plugin_cache.ts"
 import { Sandbox, withUndeletable, write } from "./helpers.ts"
+import { withHost } from "./host.ts"
 
 const OLD = Date.now() / 1000 - 7 * 86400
 
@@ -383,6 +384,34 @@ describe("pruneOldVersions", () => {
     s.record({ "tool@mkt": "1.0.0" })
     assert.equal(s.run({ allRoots: [] }).removed, 0)
     assert.ok(existsSync(old))
+  })
+
+  // 플러그인 자동 갱신은 이 꼴로 부른다. 쓰는 버전을 넘기지 않고 이 컴퓨터에서 찾게 한다
+  test("설정 폴더, 프로세스, 세션을 넘기지 않으면 직접 찾아 쓰는 버전을 남기고, ps 가 실패하면 지우지 않는다", () => {
+    const s = prune()
+    const versions = ["1.0.0", "1.1.0", "1.2.0"].map((v) => s.version(`mkt/tool/${v}`))
+    const [old, used, elsewhere] = versions
+    s.record({})
+    let [commands, sessions] = [`  101 node ${used}/run.js\n`, "  102 01:00 claude\n"]
+    let failing = ""
+    s.box.builtin("ps", ({ args }) => (args.at(-1)!.includes(failing || "없음") ? { code: 1 } : { stdout: args.at(-1)!.includes("etime=") ? sessions : commands }))
+    const env = s.box.env({ CLAUDE_CONFIG_DIR: join(s.box.root, "profile") })
+    write(join(s.box.root, "profile/plugins/installed_plugins.json"), JSON.stringify({ plugins: { "tool@mkt": [{ version: "1.2.0" }] } }))
+    const run = () => withHost(() => pruneOldVersions([s.plugins], { marketplace: "mkt", plugin: "tool", retiredFile: s.retired }), { env }).value
+    // 1분 전에 뜬 세션이 방금 빠진 버전을 읽고 있을 수 있다
+    assert.equal(run().removed, 0)
+    sessions = ""
+    for (failing of ["command=", "etime="]) assert.throws(run, /ps/)
+    assert.ok(versions.every((path) => existsSync(path)))
+    failing = ""
+    assert.equal(run().removed, 1)
+    assert.deepEqual(
+      [old, used, elsewhere].map((path) => existsSync(path)),
+      [false, true, true],
+    )
+    commands = ""
+    assert.equal(run().removed, 1)
+    assert.ok(!existsSync(used) && existsSync(elsewhere))
   })
 
   test("지우지 못한 폴더는 failed 로, 재확인에서 남긴 폴더는 어느 쪽으로도 세지 않는다", () => {

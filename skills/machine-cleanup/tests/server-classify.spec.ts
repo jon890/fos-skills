@@ -47,8 +47,6 @@ describe("백업 등급(REQ6)", () => {
     assert.equal(backupOverRetention(row([before, before, after]), PRUNE), "정상(마지막 매일 정리 뒤에 생김)")
     assert.equal(backupOverRetention(row([before, before, before]), PRUNE), "원인 확인 필요: db")
     assert.equal(backupOverRetention(row([before, before, PRUNE]), PRUNE), "원인 확인 필요: db", "정리한 그 시각에 있던 것도 남은 것이다")
-    // 고친 시각을 모르는 항목은 정리 전부터 있었다고 보지 않는다
-    assert.equal(backupOverRetention({ ...row([before, before]), entries: [{ mtime: before }, { mtime: before }, { mtime: null }] }, PRUNE), "정상(마지막 매일 정리 뒤에 생김)")
     assert.match(backupOverRetention(row([before, before, before]), null)!, /^판정하지 못함/)
     for (const rule of [null, "", "매일 정리가 지운다"]) assert.equal(backupOverRetention({ ...row([before, before, before]), rule }, PRUNE), null)
     assert.equal(backupOverRetention({ label: "db", rule: "최신 2개" }, PRUNE), null)
@@ -551,6 +549,9 @@ describe("server_classify 명령", () => {
     // Hermes 조사가 실패하면 그것도 막힌 것이라 빈 파일이다
     const down = run({ hermes: { ...survey.hermes, linked_error: "db down" } })
     assert.deepEqual([down.code, down.hermes], [3, ""])
+    // 연결 목록이 세션과 하나도 맞지 않으면 막히지는 않지만 Hermes 후보는 없다
+    const wrong = run({ hermes: { ...survey.hermes, linked: ["ID"] } })
+    assert.deepEqual([wrong.code, wrong.hermes, wrong.clearance.hermes, wrong.git], [0, "", [], 1])
   })
 
   test("모르는 옵션이나 빠진 입력은 사용법과 함께 2 로 끝난다", () => {

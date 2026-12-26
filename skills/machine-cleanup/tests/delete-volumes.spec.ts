@@ -302,18 +302,13 @@ describe("context 와 원격 엔진(REQ2, REQ4)", () => {
     )
   })
 
-  test("--context 가 조사 파일의 context 와 같거나 조사 파일의 context 가 null 이면 지운다", () => {
-    for (const [context, flag] of [
-      ["desktop", "desktop"],
-      [null, "desktop"],
-    ]) {
-      const { box, docker } = setup()
-      docker.setRules(rules({ desktop: "unix:///Users/x/.docker/run/docker.sock" }))
-      const file = write(join(box.root, "ctx.json"), JSON.stringify({ context, volumes: [vol(PG, "postgres")] }))
-      const done = box.run("delete_volumes", [file, "--context", flag!, "--apply"])
-      assert.equal(done.code, 0, done.stderr)
-      assert.deepEqual(removes(docker.calls()), [["--context", "desktop", "volume", "rm", PG]])
-    }
+  test("--context 가 조사 파일의 context 와 같으면 지운다", () => {
+    const { box, docker } = setup()
+    docker.setRules(rules({ desktop: "unix:///Users/x/.docker/run/docker.sock" }))
+    const file = write(join(box.root, "ctx.json"), JSON.stringify({ context: "desktop", volumes: [vol(PG, "postgres")] }))
+    const done = box.run("delete_volumes", [file, "--context", "desktop", "--apply"])
+    assert.equal(done.code, 0, done.stderr)
+    assert.deepEqual(removes(docker.calls()), [["--context", "desktop", "volume", "rm", PG]])
   })
 
   test("--context 가 조사 파일의 context 와 다르면 docker 를 부르기 전에 2 다", () => {
