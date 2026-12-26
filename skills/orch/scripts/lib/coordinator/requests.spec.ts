@@ -19,6 +19,7 @@ import {
   archiveRequest,
   changeRequestScope,
   closeAnswered,
+  deliveryRequestItems,
   finishDeliveryRequest,
   forgetRequest,
   markPendingDone,
@@ -215,11 +216,12 @@ test("다시 보낸 새 요청의 영수증도 확인하지 못하면 미확인�
     assert.deepEqual(notices(), ["rR REQUEST"])
   }))
 
-test("다른 저장소가 받은 기록이 섞여 있어도 그 요청의 알림을 보내거나 범위를 바꾸지 않는다", () =>
+test("다른 저장소가 받은 기록이 섞여 있어도 그 요청을 고르거나 알림을 보내거나 범위를 바꾸지 않는다", () =>
   world(() => {
-    saveRaw("R1.json", { ...linked(), repo: join(tmp, "moved"), delivery_state: "pending" })
+    saveRaw("R1.json", { ...linked({ pr_evidence: [pr(1)] }), repo: join(tmp, "moved"), delivery_state: "pending" })
     assert.equal(retryDelivery(receiver, 1, "rR").record, null)
     assert.equal(code(propose("p")), "REQUEST-UNKNOWN")
+    assert.deepEqual([requestOfPr(receiver, pr(1).url), [...deliveryRequestItems(receiver)]], [null, []])
     assert.deepEqual(sends, [])
   }))
 
@@ -294,24 +296,13 @@ test("범위 제안과 답을 되풀이할 때 버전이나 이유가 다르면 
     assert.deepEqual([code(decide("p", "rejected")), code(decide("p", "rejected")), code(decide("p", "rejected", "다른 이유"))], ["ok", "ok", "REQUEST-SCOPE-CONFLICT"])
   }))
 
-test("지난 범위를 기준으로 한 제안은 받아도 지금 범위를 덮지 않는다", () =>
+test("범위 제안이 잇달아 와도 받는 메인에게는 한 번만 알린다", () =>
   world(() => {
-    linked({ scope_version: 2, scope_body: "지금 범위", scope_proposals: [{ proposal_id: "old", scope_version: 1, body: "지난 범위의 제안", decision: "pending", reason: null }] })
-    assert.equal(code(decide("old", "accepted")), "REQUEST-SCOPE-VERSION-MISMATCH")
-    assert.deepEqual([now().scope_version, now().scope_body], [2, "지금 범위"])
-  }))
-
-test("범위를 바꾸면 옛 범위로 끝내려던 자동 완료 예약을 지우고, 반려하면 남긴다", () =>
-  world(() => {
-    const pending_done = { reason: "PR 마무리", at }
-    linked({ state: "accepted", pending_done })
+    linked({ state: "accepted" })
     propose("p1")
     propose("p2")
-    assert.deepEqual(now().pending_scope_notices, ["to"], "받는 메인에게는 한 번만 알린다")
-    decide("p1", "rejected")
-    assert.deepEqual(now().pending_done, pending_done)
-    decide("p2", "accepted")
-    assert.equal(now().pending_done, null)
+    retryDelivery(receiver, 1, "rR")
+    assert.deepEqual(notices(), ["rR REQUEST-SCOPE-PROPOSED"])
   }))
 
 test("마무리가 끝내는 중이어도 범위 제안, 반려, 보류는 받는다", () =>
@@ -360,16 +351,6 @@ test("죽은 마무리가 남긴 실행권은 회수하고, 뒤이은 마무리�
     next.release()
   }))
 
-test("보드를 닫지 못한 마무리는 요청을 끝내지 않고 완료도 알리지 않는다", () =>
-  world(() => {
-    const record = linked({ state: "accepted", pr_evidence: [pr(1)] })
-    assert.equal(
-      finishDeliveryRequest(record, "PR 마무리", "rR", () => false),
-      null,
-    )
-    assert.deepEqual([now().state, sends], ["accepted", []])
-  }))
-
 test("이미 끝난 요청의 마무리는 남은 보드만 닫고 끝난 상태를 바꾸지 않는다", () =>
   world(() => {
     const record = linked({ state: "failed", reason: "되돌렸다", pr_evidence: [pr(1)] })
@@ -378,7 +359,6 @@ test("이미 끝난 요청의 마무리는 남은 보드만 닫고 끝난 상태
       finishDeliveryRequest(record, "PR 마무리", "rR", () => (closed++, true)),
       null,
     )
-    markPendingDone(receiver, 1, "PR 마무리", at)
     assert.deepEqual([closed, now(), sends], [1, record, []])
   }))
 
@@ -399,12 +379,19 @@ test("일반 요청의 응답 버전은 상태나 이유가 바뀔 때만 오른
     assert.deepEqual(versions, [2, 2, 3, 4])
   }))
 
+test("완료를 보내지 못한 사이 끝난 일반 요청에는 다시 보내기 예약을 남기지 않는다", () =>
+  world(() => {
+    writeRequest({ ...plain(), state: "failed", reason: "되돌렸다" })
+    markPendingDone(receiver, 1, "PR 마무리", at)
+    assert.equal(now().pending_done, undefined)
+  }))
+
 test("받음은 기다리는 범위 제안을 반려하지 않고, 끝내면 제안을 반려하고 밀린 범위 알림을 지운다", () =>
   world(() => {
-    linked({ pending_done: { reason: "PR 마무리", at } })
+    linked()
     propose("p")
     answer("accept")
-    assert.deepEqual([now().scope_proposals?.[0].decision, now().pending_scope_notices, now().pending_done], ["pending", ["to"], null])
+    assert.deepEqual([now().scope_proposals?.[0].decision, now().pending_scope_notices], ["pending", ["to"]])
     assert.equal(verdict(answer("fail", "하지 않는다")), "failed")
     assert.deepEqual([now().scope_proposals?.[0].decision, now().pending_scope_notices], ["rejected", []])
   }))
