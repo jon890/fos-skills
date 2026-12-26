@@ -1435,6 +1435,25 @@ test("--peek 를 붙여 거두거나 올리려 하면 실제로 거두거나 올
   assert.equal((await f.add("second", "post", ["--peek"])).code, 2)
   assert.equal(readFileSync(f.file, "utf8"), before)
 })
+test("--version 을 받지 않는 cancel 과 list 에 주면 새로 올린 카드를 거두지 않고 사용법 오류로 끝난다", async (t) => {
+  const f = fixture()
+  t.after(f.clean)
+  for (const version of [1, 2]) assert.match((await f.add()).out, new RegExp(`^APPROVAL-ADD demo post ${version}`))
+  const before = readFileSync(f.file, "utf8")
+  for (const args of [
+    ["cancel", "demo", "--version", "1"],
+    ["cancel", "demo", "--version", "2", "--reason", "chat"],
+    ["list", "--version", "2"],
+  ]) {
+    const result = await f.run(args)
+    assert.equal(result.code, 2, args.join(" "))
+    assert.equal(result.out, "", args.join(" "))
+    assert.match(result.err, /--version 은 add, check, decline-check 에만 준다/, args.join(" "))
+    assert.equal(readFileSync(f.file, "utf8"), before, args.join(" "))
+  }
+  // 버전 없이 거두는 일은 전과 같다
+  assert.equal((await f.run(["cancel", "demo"])).out, "APPROVAL-CANCEL demo")
+})
 test("check 의 옵션을 잘못 적거나 거절 마무리 옵션을 주면 승인을 쓰지 않고 사용법 오류로 끝난다", async (t) => {
   const f = await approvedFixture()
   t.after(f.clean)

@@ -1,5 +1,6 @@
 // 승인 대기의 add <id> --kind --title --run [--preview ... [--body ... 여러 번]] [--link https://… 여러 번], list [--full], cancel <id> [--reason], check <id> [--version] [--peek].
 // check --peek 는 같은 판정과 APPROVAL-OK/REJECT 를 내고 승인을 사용하지 않는다.
+// --version 은 add, check, decline-check 만 받는다. 다른 동작에 주면 2 로 끝난다.
 // add --version <버전> 은 가장 최신 카드가 그 버전이고 거절, 취소, 고쳐 달라는 답이 없을 때만 올린다. 승인 파일 잠금 안에서 본다. 아니면 APPROVAL-STALE <id> <이유> 와 3 이다.
 // 짧은 출력: APPROVAL-ADD <id> <kind> <version> [replaced|kept], APPROVAL(링크가 있으면 줄 끝에 공백으로 이어 적는다), APPROVAL-CANCEL, APPROVAL-OK, APPROVAL-REJECT.
 // command 종류의 --command 가 한글 문장이면 사람 단계(--kind step)로 안내하고 사용법 오류로 끝낸다(core/approvals.ts 의 commandStepRefusal).
@@ -160,6 +161,11 @@ async function run(argv: string[]): Promise<number> {
   }
   if (v.peek && action !== "check") {
     err("--peek 는 check 에만 준다")
+    return 2
+  }
+  // 조용히 무시하면 cancel 이 옛 버전 대신 사용자가 보고 있는 새 카드를 거둔다
+  if (v.version !== undefined && !["add", "check", "decline-check"].includes(action)) {
+    err("--version 은 add, check, decline-check 에만 준다")
     return 2
   }
   for (const key of ["step", "version"] as const)
