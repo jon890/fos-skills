@@ -175,14 +175,17 @@ describe("산출물 조사와 삭제", () => {
     assert.ok(existsSync(kept))
 
     const t = setup()
-    t.file("web/node_modules/a")
+    t.file("node_modules/a")
     t.survey()
-    // 조사 뒤 상위 폴더의 이름이 바뀌고 그 자리에 링크가 생겼다. dev, ino, 생성 시각과 git 의 판정은 그대로다
-    renameSync(join(t.dir, "web"), join(t.dir, "moved"))
-    symlinkSync(join(t.dir, "moved"), join(t.dir, "web"))
+    // 조사 뒤 프로젝트 폴더의 이름이 바뀌고 그 자리에 링크가 생겼다. dev, ino, 생성 시각은 그대로다
+    const moved = join(t.box.root, "moved")
+    renameSync(t.dir, moved)
+    symlinkSync(moved, t.dir)
+    // 메모리 git 은 옮긴 저장소를 모른다. 실제 git 처럼 링크 안에서도 무시하는 폴더이고 추적하는 파일이 없다고 답한다
+    t.box.builtin("git", () => ({}))
     const done = t.remove("--apply")
     assert.ok(done.stdout.includes("[유지]"), done.stdout)
-    assert.ok(existsSync(join(t.dir, "moved/node_modules/a")))
+    assert.ok(existsSync(join(moved, "node_modules/a")))
   })
 
   test("dev, ino, 생성 시각 가운데 하나만 조사 때와 달라도 지우지 않는다", () => {

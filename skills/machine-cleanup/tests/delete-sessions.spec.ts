@@ -1,10 +1,10 @@
 // delete_sessions 의 명령 경계 테스트. 임시 projects 폴더의 하위 폴더만 지운다.
 
 import assert from "node:assert/strict"
-import { existsSync, mkdirSync, symlinkSync, utimesSync } from "node:fs"
+import { existsSync, mkdirSync, readFileSync, symlinkSync, utimesSync } from "node:fs"
 import { join } from "node:path"
 import { describe, test } from "node:test"
-import { Sandbox, withUnreadable, write } from "./helpers.ts"
+import { Sandbox, withUndeletable, withUnreadable, write } from "./helpers.ts"
 
 const DAY = 86400
 
@@ -85,6 +85,25 @@ describe("dry-run 과 --apply", () => {
     assert.ok(done.stdout.includes("  14일 이내 수정\n"))
     assert.ok(done.stdout.includes("\n## 합계\n   1개"))
     assert.ok(!existsSync(old) && existsSync(young))
+  })
+
+  test("기준 일수를 꼭 채운 폴더는 넘은 것이 아니라 남긴다", () => {
+    const { box, session, item, run } = setup()
+    const gone = join(box.root, "gone")
+    const folder = session("a", gone, 14)
+    const done = run([item(folder, gone, 14)], ["--older-than-days", "14", "--apply"])
+    assert.ok(done.stdout.includes("  14일 이내 수정\n"), done.stdout)
+    assert.ok(existsSync(folder))
+  })
+
+  test("지우지 못한 폴더는 실패로 세고 종료 코드 1 이며, 나머지는 계속 지운다", () => {
+    const { box, session, item, run } = setup()
+    const gone = join(box.root, "gone")
+    const [stuck, other] = [session("a", gone), session("b", gone)]
+    const done = withUndeletable(stuck, () => run([item(stuck, gone, 20, 1024), { ...item(other, gone), size_bytes: null }], ["--older-than-days", "14", "--apply"]))
+    assert.equal(done.code, 1, done.stderr)
+    assert.ok(done.stdout.includes("\n## 합계\n   1개      0.0B  삭제\n   1개     1.0KB  실패\n"), done.stdout)
+    assert.ok(existsSync(stuck) && !existsSync(other))
   })
 
   test("기준 일수는 소수와 지수 꼴도 받고 출력은 %g 꼴이다", () => {
@@ -269,6 +288,7 @@ describe("입력 오류와 옵션", () => {
       "{}",
       "[]",
       '{"base": 1, "orphans": []}',
+      '{"base": 1, "created": 1, "orphans": []}',
       '{"base": "x", "created": 1, "orphans": [{"path": "p"}]}',
       '{"base": "x", "orphans": []}',
       '{"base": "x", "created": "now", "orphans": []}',
@@ -296,6 +316,27 @@ describe("입력 오류와 옵션", () => {
 })
 
 describe("수정 시각이 숫자가 아닌 항목", () => {
+  test("값 하나만 꼴이 틀려도 앞의 후보까지 지우지 않는다", () => {
+    const { box, session, item, input } = setup()
+    const gone = join(box.root, "gone")
+    const folder = session("a", gone)
+    // JSON 의 1e999 는 유한한 수가 아니다
+    const wrong: [string, string][] = [
+      ["path", "1"],
+      ["cwd", "1"],
+      ["newest_mtime", "1e999"],
+      ["size_bytes", '"x"'],
+      ["size_bytes", "1e999"],
+    ]
+    for (const [key, value] of wrong) {
+      const list = input([item(folder, gone), { ...item(folder, gone), [key]: "@" }])
+      write(list, readFileSync(list, "utf8").replace('"@"', value))
+      const done = box.run("delete_sessions", [list, "--older-than-days", "14", "--apply"])
+      assert.equal(done.code, 2, `${key}=${value}: ${done.stdout}`)
+      assert.ok(existsSync(folder), `${key}=${value}`)
+    }
+  })
+
   test("하나라도 틀리면 아무것도 지우지 않고 실패로 끝난다", () => {
     const { box, session, item, run } = setup()
     const gone = join(box.root, "gone")

@@ -3,7 +3,7 @@
 import assert from "node:assert/strict"
 import { join } from "node:path"
 import { describe, test } from "node:test"
-import { Repo, Sandbox, write } from "./helpers.ts"
+import { memoryGit, Repo, Sandbox, write } from "./helpers.ts"
 
 const BASE = "origin/main"
 const D = "삭제 후보(-d)"
@@ -180,6 +180,56 @@ describe("--apply", () => {
     assert.ok(repo.has("main"))
   })
 
+  test("PR 머지됨을 -D 로 지우지 못하면 삭제가 아니라 실패로 알린다", () => {
+    const { repo, a, br, run } = setup()
+    const done = run([br("main", a, PRM)], ["--only", "pr-merged", "--apply"])
+    assert.equal(done.code, 1)
+    assert.match(done.stdout, /^\[실패\] .+  main  .+\n/m)
+    assert.ok(repo.has("main"))
+  })
+
+  // `git branch <옵션>` 한 번만 대신 답하고 나머지는 메모리 git 으로 보낸다
+  const refuseBranch = (box: Sandbox, answers: Record<string, () => { code: number; stderr: string }>) =>
+    box.builtin("git", ({ args, cwd, env }) => {
+      const at = args.indexOf("branch")
+      return at >= 0 && args[at + 1] in answers ? answers[args[at + 1]]() : memoryGit.run(args, { cwd, env })
+    })
+
+  test("-d 가 머지 여부가 아닌 까닭으로 실패하면 -D 로 넘어가지 않는다", () => {
+    const { box, repo, b, br, run, row } = setup()
+    refuseBranch(box, { "-d": () => ({ code: 1, stderr: "error: cannot lock ref\n" }) })
+    const done = run([br("feature", b, D)], ["--apply"])
+    assert.equal(done.code, 1)
+    assert.ok(done.stdout.includes(`${row("실패", "feature", "error: cannot lock ref")}\n`), done.stdout)
+    assert.ok(repo.has("feature"))
+  })
+
+  test("-d 가 거절되는 사이 끝 커밋이 바뀌었으면 -D 로 지우지 않는다", () => {
+    const { box, repo, a, b, br, run, row } = setup()
+    refuseBranch(box, {
+      "-d": () => {
+        // 옮겨 간 끝 커밋도 기준에 포함돼 있다
+        repo.git("update-ref", "refs/heads/feature", a)
+        return { code: 1, stderr: "error: the branch 'feature' is not fully merged\n" }
+      },
+    })
+    const done = run([br("feature", b, D)], ["--apply"])
+    assert.ok(done.stdout.includes(`${row("유지", "feature", `-d 거절, tip 불일치(조사 ${b.slice(0, 8)}, 지금 ${a.slice(0, 8)})`)}\n`), done.stdout)
+    assert.ok(repo.has("feature"))
+  })
+
+  test("-d 가 거절된 뒤 -D 도 실패하면 삭제가 아니라 실패로 알린다", () => {
+    const { box, repo, b, br, run, row } = setup()
+    refuseBranch(box, {
+      "-d": () => ({ code: 1, stderr: "error: the branch 'feature' is not fully merged\n" }),
+      "-D": () => ({ code: 1, stderr: "error: cannot lock ref\n" }),
+    })
+    const done = run([br("feature", b, D)], ["--apply"])
+    assert.equal(done.code, 1)
+    assert.ok(done.stdout.includes(`${row("실패", "feature", "error: cannot lock ref")}\n`), done.stdout)
+    assert.ok(repo.has("feature"))
+  })
+
   test("없는 브랜치는 모드와 분류와 무관하게 유지다", () => {
     const { a, br, run, row } = setup()
     for (const [cls, only] of [
@@ -272,6 +322,35 @@ describe("옵션과 입력", () => {
 })
 
 describe("형식이 틀린 입력", () => {
+  test("저장소나 브랜치 하나의 값만 꼴이 틀려도 앞의 후보까지 지우지 않는다", () => {
+    const { box, repo, a, br } = setup()
+    const good = { repo: repo.dir, base: BASE, branches: [br("merged", a, D)] }
+    const bad: unknown[] = [
+      null,
+      1,
+      { base: BASE, branches: [] },
+      { repo: repo.dir, branches: [] },
+      { repo: repo.dir, base: BASE },
+      { ...good, repo: 1 },
+      { ...good, base: 1 },
+      { ...good, branches: "" },
+      ...[null, 1, { tip: a, class: D }, { ...br("other", a, D), tip: 1 }].map((branch) => ({ ...good, branches: [branch] })),
+    ]
+    for (const entry of bad) {
+      const done = box.run("delete_branches", [write(join(box.root, "bad.json"), JSON.stringify([good, entry])), "--apply"])
+      assert.equal(done.code, 2, `${JSON.stringify(entry)}: ${done.stdout}`)
+      assert.ok(repo.has("merged"), JSON.stringify(entry))
+    }
+  })
+
+  test("tip 이 null 인 브랜치가 있어도 다른 후보는 지운다", () => {
+    const { repo, a, br, run, row } = setup()
+    const done = run([{ ...br("feature", a, D), tip: null }, br("merged", a, D)], ["--apply"])
+    assert.equal(done.code, 0, done.stderr)
+    assert.ok(done.stdout.includes(`${row("유지", "feature", "조사 JSON 에 tip 이 없다")}\n`), done.stdout)
+    assert.ok(repo.has("feature") && !repo.has("merged"))
+  })
+
   test("branches 가 목록이 아니면 아무것도 지우지 않고 실패로 끝난다", () => {
     const { box, repo } = setup()
     const file = write(join(box.root, "bad.json"), JSON.stringify([{ repo: repo.dir, base: BASE, branches: "merged" }]))
