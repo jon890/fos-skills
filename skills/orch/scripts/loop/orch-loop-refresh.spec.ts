@@ -543,6 +543,28 @@ describe("묶음에 든 PR", () => {
     assert.deepEqual(lines(output, "REFRESH-WAIT"), ["REFRESH-WAIT #7 묶음 b1 에 적힌 HEAD 다(공용 경로: contracts/a.yaml)"])
   })
 
+  test("판정하는 사이 묶음에 든 PR 은 최신화하지 않는다", async () => {
+    const web = branch("feat-7", { "modules/web/W.java": "web\n" })
+    const api = branch("feat-8", { "modules/api/B.java": "api8\n" })
+    advanceMain({ "contracts/a.yaml": "b\n" })
+    prs({ number: 7, name: "feat-7", head: web.head }, { number: 8, name: "feat-8", head: api.head })
+    // 8 만 큐에 있다. 7 을 판정한 뒤 8 의 변경을 읽는 사이에 7 이 묶음에 든다
+    writeFileSync(join(tmp, "ps-lines.txt"), "99998 node merge_queue.ts 8\n")
+    write(orchFile("state", "queue-turn", "99998.json"), JSON.stringify({ pid: 99998, prs: [8], pr: 8, phase: "체크 대기", since: new Date().toISOString() }))
+    const run = memGit.run.bind(memGit)
+    // forkFiles 만 -z 로 이름을 읽는다. 7 의 첫 확인 뒤에 큐의 8 을 읽을 때 7 이 묶음에 들게 한다
+    memGit.run = (args, opts) => {
+      if (args.includes("diff") && args.includes("--name-only") && args.includes("-z") && args.includes(api.head)) putBatch(orchFile(), batchRecord([batchMember(7, web.head)]))
+      return run(args, opts)
+    }
+    const output = await once()
+    assert.deepEqual(updates(), [])
+    assert.ok(
+      lines(output, "REFRESH-WAIT").some((line) => line.startsWith("REFRESH-WAIT #7 묶음 b1 에 적힌 HEAD 다")),
+      output,
+    )
+  })
+
   test("묶음 기록을 읽지 못하면 아무 PR 도 최신화하지 않고 WATCH-ERROR 로 까닭을 낸다", async () => {
     const a = branch("feat-7", { "modules/api/A.java": "api\n" })
     advanceMain({ "contracts/a.yaml": "b\n" })

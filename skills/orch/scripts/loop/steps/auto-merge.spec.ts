@@ -699,6 +699,20 @@ describe("묶음에 든 PR", () => {
     assert.deepEqual(w.queued(), [["join 7", "2"]])
   })
 
+  test("판정하는 사이 묶음에 든 PR 은 도는 큐에도 넘기지 않는다", async (t) => {
+    const w = step(t, [own(1), own(2)])
+    const log = w.log("q", "")
+    w.record({ queue: { pid: 7, log, run: "run_main", prs: [9], at: AT, announced: true } })
+    w.ps = [w.line(7)]
+    const skipPeerPr = (n: number) => {
+      // 1 은 이미 판정을 통과했다. 2 를 보는 사이에 1 이 묶음에 든다
+      if (n === 2) putBatch(w.orch, batchRecord([batchMember(1, HEAD)]))
+      return false
+    }
+    await w.tick({}, { skipPeerPr })
+    assert.deepEqual(w.queued(), [["join 7", "2"]])
+  })
+
   test("판정하는 사이 묶음에 들면 그 틱에는 큐를 띄우지 않는다", async (t) => {
     const w = step(t, [own(1), own(2)])
     const skipPeerPr = (n: number) => {
