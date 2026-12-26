@@ -3,7 +3,7 @@
 // 고르는 규칙의 갈래는 core/batch.spec.ts 와 queue/batch-check.spec.ts 가 본다.
 
 import assert from "node:assert/strict"
-import { mkdirSync, readFileSync } from "node:fs"
+import { mkdirSync, readFileSync, writeFileSync } from "node:fs"
 import { join } from "node:path"
 import { test } from "node:test"
 import { batchMember, batchRecord, putBatch } from "../../../tests/fixtures/batch-record.ts"
@@ -394,4 +394,36 @@ test("도는 동안 차례 기록에는 묶음 PR 이 아니라 구성 PR 번호
     ],
     r.text,
   )
+})
+
+test("CI 를 건너뛴 Draft 는 건너뛴 필수 체크를 막는 저장소에서도 묶고, 묶음 PR 의 건너뛴 체크는 막는다", async (t) => {
+  const skipped = [{ ...PASSED[0], conclusion: "SKIPPED" }]
+  const world = () => {
+    const facts = { isDraft: true, statusCheckRollup: skipped }
+    return batchWorld(t, { prs: [1, 2], facts: { 1: facts, 2: facts }, config: { queue: { batch: { enabled: true, risky_paths: "deploy/**" }, required: ["Tests"], block_skipped_required: true } } })
+  }
+  const passed = world()
+  const r = await passed.run("--batch", "1", "2")
+  assert.equal(r.code, 0, r.text)
+  assert.deepEqual([passed.pr(1).state, passed.pr(2).state], ["MERGED", "MERGED"])
+
+  const held = world()
+  held.checks = () => skipped
+  const no = await held.run("--batch", "1", "2")
+  assert.equal(no.code, 1, no.text)
+  assert.deepEqual([held.pr(1).state, held.pr(2).state, held.batchBranches()], ["OPEN", "OPEN", []], no.text)
+})
+
+test("도는 중에 묶기를 끄면 맡은 PR 은 끝까지 하고 새 묶음은 받지 않는다", async (t) => {
+  const w = batchWorld(t, { prs: [1, 2, 3, 4, 5, 6, 7, 8] })
+  w.checks = () => {
+    writeFileSync(join(w.orch, "config.json"), JSON.stringify({ queue: { required: ["Tests"] } }))
+    return PASSED
+  }
+  const r = await w.run("--batch", "1", "2", "3", "4", "5", "6")
+  assert.equal(r.code, 0, r.text)
+  assert.equal(w.opened.length, 2)
+  for (const n of [1, 2, 3, 4, 5, 6]) assert.equal(w.pr(n).state, "MERGED", r.text)
+  const next = await w.run("--batch", "7", "8")
+  assert.equal(next.code, 2, next.text)
 })
