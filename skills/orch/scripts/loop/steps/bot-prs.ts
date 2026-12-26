@@ -46,6 +46,7 @@ import type { UnreadHolds } from "../../lib/queue/unread-hold.schema.ts"
 import { sweepArgs } from "../../lib/pr/auto-merge.ts"
 import { scriptPath } from "../../lib/commands.ts"
 import { makeParent } from "../../lib/paths.ts"
+import { mask, readPrivateWords } from "../../lib/private-words.ts"
 import { jsonOf, saveText } from "../../lib/fs.ts"
 import { stateFile } from "../../lib/state-layout.ts"
 import { launchDetached, scriptCommand } from "../../lib/proc.ts"
@@ -233,7 +234,9 @@ async function botPrStep(ctx: StepContext, others: OtherPr[], state: BotPrState,
       passed.push(d)
       continue
     }
-    const text = held ? `큐가 읽지 않은 커밋으로 보류했다. ${notYet.reason}` : notYet.reason
+    // unreadReason 의 이유는 checkReadiness 를 거치지 않은 원문이다. known 에는 원문을 두고 내보내는 글만 가린다
+    const reason = mask(notYet.reason, readPrivateWords())
+    const text = held ? `큐가 읽지 않은 커밋으로 보류했다. ${reason}` : reason
     state.unread[key] = known
     // 조회 실패는 오류 이유로 나간다. 여기서 알린 것으로 적으면 뒤에 확인한 이유를 알리지 못한다
     if (known.at !== null || notYet.failed) log(`BOT-PR-WAIT #${d.row.number} ${text}`)

@@ -316,7 +316,7 @@ async function judgeTarget(
   unread: UnreadHolds,
   seen: Map<number, number>,
 ): Promise<{ wait: string; missing?: boolean; local?: boolean } | { error: string } | { migrations: Migration[]; basis: string }> {
-  // 루프의 읽기 함수가 만든 실패 문구. checkReadiness 는 이유 문구를 비공개 낱말로 가리므로 오류 줄에는 이 원문을 쓴다
+  // 루프의 읽기 함수가 만든 실패 문구. checkReadiness 가 돌려주는 이유는 비공개 낱말을 가린 글이라, 이전 오류와 견줄 때는 이 원문을 쓴다. 내보내는 글은 errors.ts 의 reporter 가 가린다
   let failure: string | null = null
   const failed = (error: string): { ok: false; error: string } => {
     failure = error

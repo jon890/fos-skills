@@ -1,8 +1,12 @@
-// 오류 줄 억제(steps/errors.ts)의 지난 키 지우기를 본다.
+// 오류 줄 억제(steps/errors.ts)의 지난 키 지우기와 로그에 쓰는 글의 가리기를 본다.
 import assert from "node:assert/strict"
+import { readFileSync, writeFileSync } from "node:fs"
+import { join } from "node:path"
 import { test } from "node:test"
+import { tempDir } from "../../../../../modules/testkit/temp.ts"
 import type { StepContext } from "./context.ts"
-import { clearLimits, dropStaleErrors, stableReason } from "./errors.ts"
+import { clearLimits, dropStaleErrors, reporter, stableReason } from "./errors.ts"
+import { setLogFile } from "./shared.ts"
 
 for (const source of ["queue-turn", "queue-stuck", "task-links", "pr-rows", "step-checks"])
   test(`주 Run 이 바뀌면 ${source} 의 옛 키를 지워, 그 Run 이 다시 주 Run 이 됐을 때 같은 실패를 알린다`, () => {
@@ -31,4 +35,24 @@ test("열린 PR 을 읽지 못한 틱은 지난 기한만 지우고, 그 단계�
   assert.deepEqual(cleared("fast"), { "ci-limited@r": null })
   assert.deepEqual(cleared("all"), { "ci-limited@r": null })
   assert.deepEqual(cleared("slow"), {})
+})
+
+test("오류 줄에서는 비공개 낱말을 가리고, 이전 이유와 견주는 값은 원문으로 둔다", (t) => {
+  const root = tempDir("errors-step-", t)
+  const before = process.env.ORCH_PRIVATE_WORDS
+  const logged = join(root, "loop.log")
+  const log = setLogFile(logged)
+  t.after(() => {
+    setLogFile(log)
+    if (before === undefined) delete process.env.ORCH_PRIVATE_WORDS
+    else process.env.ORCH_PRIVATE_WORDS = before
+  })
+  process.env.ORCH_PRIVATE_WORDS = join(root, "words.txt")
+  writeFileSync(process.env.ORCH_PRIVATE_WORDS, "secretbox\n")
+  const reason = "#1 의 /work/secretbox/wt 를 읽지 못했다"
+  // 이전 이유와 같아 알리지 않고 로그에만 쓰는 틱이다
+  const { report, errors } = reporter({ repo: root, primary: null, previous: { "auto-merge": reason } } as unknown as StepContext)
+  report("auto-merge", reason, { detail: null })
+  assert.equal(readFileSync(logged, "utf8"), "WATCH-ERROR auto-merge: #1 의 /work/***/wt 를 읽지 못했다\n")
+  assert.deepEqual(errors, { "auto-merge": reason })
 })

@@ -1549,6 +1549,18 @@ describe("보류 알림", () => {
     assert.match(w.holds()[0], /^#1 .*기록이 깨졌다/)
   })
 
+  test("깨진 기록의 경로에서 비공개 낱말을 가리고, 가려도 같은 보류를 두 번 알리지 않는다", async (t) => {
+    const w = loop(t)
+    // 테스트 저장소의 폴더 이름에 든 낱말이다
+    w.words("verification-world")
+    writeFileSync(w.put(), "{")
+    await w.tick()
+    await w.tick()
+    assert.equal(w.holds().length, 1)
+    assert.match(w.holds()[0], /^#1 .*기록이 깨졌다.*\*\*\*/)
+    assert.doesNotMatch(w.holds()[0], /verification-world/)
+  })
+
   test("같은 HEAD 에서 취소하고 새로 맡긴 검증과, 닫았다 다시 연 PR 은 다시 알린다", async (t) => {
     const w = loop(t)
     w.put(request(1))
