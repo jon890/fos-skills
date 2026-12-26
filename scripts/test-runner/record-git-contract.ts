@@ -655,6 +655,20 @@ export const STEPS: Step[] = [
   g("r", "고친 바이너리의 패치", "--literal-pathspecs", "diff", ...PATCH, "HEAD~1", "HEAD", "--", "icon.bin"),
   g("r", "지운 바이너리의 패치", "--literal-pathspecs", "diff", ...PATCH, "HEAD", "HEAD~2", "--", "icon.bin"),
   g("r", "빼기와 더하기 글자로 시작하는 줄을 지운 패치", "--literal-pathspecs", "diff", ...PATCH, "HEAD~1", "HEAD", "--", "app/[slug]/page.ts"),
+  // 임시 워크트리의 커밋 확인이 부르는 꼴. 부모를 먼저 내는 순서와, HEAD 가 거쳐 간 커밋과 그 시각이다
+  g(".", "거쳐 간 커밋을 볼 저장소", "init", "-q", "-b", "main", "rl"),
+  gAt("rl", "첫 커밋", "2026-01-03T00:00:00Z", "commit", "-q", "--allow-empty", "-m", "base"),
+  g("rl", "전용 자리의 참조", "update-ref", "refs/orch/remote-heads/feat/x", "HEAD"),
+  gAt("rl", "detached 워크트리를 만든다", "2026-01-03T00:01:00Z", "worktree", "add", "-q", "--detach", "<root>/rl-w", "main"),
+  gAt("rl-w", "한쪽 커밋", "2026-01-03T00:02:00Z", "commit", "-q", "--allow-empty", "-m", "one"),
+  gAt("rl-w", "한쪽 둘째 커밋", "2026-01-03T00:05:00Z", "commit", "-q", "--allow-empty", "-m", "two"),
+  g("rl-w", "한쪽을 가리켜 둔다", "update-ref", "refs/heads/one", "HEAD"),
+  gAt("rl-w", "처음으로 돌아간다", "2026-01-03T00:06:00Z", "checkout", "-q", "--detach", "main"),
+  gAt("rl-w", "다른 쪽 커밋", "2026-01-03T00:03:00Z", "commit", "-q", "--allow-empty", "-m", "three"),
+  gAt("rl-w", "두 쪽을 합친다", "2026-01-03T00:07:00Z", "merge", "-q", "--no-ff", "-m", "merge", "one"),
+  g("rl-w", "HEAD 가 거쳐 간 커밋과 시각", "reflog", "show", "--format=%H %gd", "--date=unix", "HEAD"),
+  g("rl-w", "전용 자리에 없는 커밋을 부모부터", "rev-list", "--topo-order", "--reverse", "--parents", "HEAD", "one", "--not", "--glob=refs/orch/remote-heads/*"),
+  g("rl-w", "맞는 참조가 없는 glob", "rev-list", "--topo-order", "--reverse", "--parents", "HEAD", "--not", "--glob=refs/orch/none/*"),
 ]
 
 // 기록과 대조가 함께 쓰는 정규화. 테스트도 이 함수를 쓴다
