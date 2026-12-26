@@ -413,32 +413,32 @@ function writeProblem(featureRepo: string, url: string, source: IssueRecord["sou
 function finish(ctx: Ctx, rec: IssueRecord, m: Extract<Machine, { ok: true }>, cfg: IssuesConfig, force: boolean, checked = false): Outcome {
   const url = rec.issue!
   const issue = parseIssueUrl(url)!
-  const problem = checked ? null : writeProblem(ctx.featureRepo, url, rec.source, m.owner)
-  if (problem) {
-    const { reason, failure } = problem
-    return { ...skip(ctx, rec, { text: reason, reason, kind: "temporary" }, skipLine(ctx.label, reason), force), ...(failure ? { failure } : {}) }
+  const { before } = ctx
+  const failed = (text: string, reason: string, failure?: GhFailure["kind"]): Outcome => {
+    const kind = failure ? { failure } : {}
+    if (!before || boardItem(ctx.repo, rec.item ?? "")) return { ...skip(ctx, rec, { text, reason, kind: "temporary" }, skipLine(ctx.label, text), force), ...kind }
+    // 틱이 다시 연결해 볼 항목이 보드에 없다. 준비 상태로 남기면 일이 끝나도 닫지 못하므로 앞 기록을 그대로 둔다
+    if (before.closure) ctx.data.closures[issueKey(url)!] = before.closure
+    ctx.data.items[ctx.key] = before.rec
+    writeIssues(ctx.repo, ctx.data)
+    return { ok: false, lines: [...ctx.lines, skipLine(ctx.label, text)], issue: null, ...kind }
   }
+  const problem = checked ? null : writeProblem(ctx.featureRepo, url, rec.source, m.owner)
+  if (problem) return failed(problem.reason, problem.reason, problem.failure)
   let claim
   try {
     const cc: ClaimContext = { cwd: ctx.featureRepo, issue, self: m.self, login: currentLogin(ctx.featureRepo) }
     claim = claimIssue(cc)
   } catch (e) {
-    const skipped = skip(
-      ctx,
-      rec,
-      { text: `맡음을 확인하지 못했다: ${(e as Error).message}`, reason: (e as Error).message, kind: "temporary" },
-      skipLine(ctx.label, `맡음을 확인하지 못했다: ${(e as Error).message}`),
-      force,
-    )
-    return e instanceof ClaimError && e.failure ? { ...skipped, failure: e.failure } : skipped
+    const reason = (e as Error).message
+    return failed(`맡음을 확인하지 못했다: ${reason}`, reason, e instanceof ClaimError ? e.failure : undefined)
   }
   if (!claim.ok) {
     const task = rec.source === "task"
     // 시작하지 못한 일이 앞 기록을 바꾸지 않게 되돌린다. 거절됐다는 표시만 남겨 틱이 옛 항목이 없어졌다는 이유로 이슈를 닫지 않게 한다
-    if (ctx.before) {
-      const { rec: before, closure } = ctx.before
-      if (closure) ctx.data.closures[issueKey(url)!] = closure
-      rec = { ...before, itemCreatedAt: before.itemCreatedAt ?? "", refused: true }
+    if (before) {
+      if (before.closure) ctx.data.closures[issueKey(url)!] = before.closure
+      rec = { ...before.rec, itemCreatedAt: before.rec.itemCreatedAt ?? "", refused: true }
     }
     return skip(ctx, rec, { text: claim.reason, reason: claim.reason, kind: "temporary" }, task ? skipLine(ctx.label, claim.reason) : `CLAIM-REFUSED ${ctx.label} ${claim.reason}`, !task)
   }
@@ -934,6 +934,8 @@ function startRecorded(repo: string, input: LaunchInput, id: string): Prepared |
   const url = rec.issue
   const board = readBoardItems(repo, false)
   const item = board.ok ? board.items.find((row) => row.id === id) : undefined
+  // 보드에 항목이 없으면 부른 쪽은 기능 저장소를 모른다. 이슈를 연결할 때 적은 저장소를 쓴다
+  if (!item) input = { ...input, featureRepo: featureRepoOfRecord(repo, rec) }
   // 이 기록의 이슈가 아니라 사람이 이슈 칸에 새로 적은 이슈로 시작한다
   if (item?.issue && issueKey(item.issue) !== issueKey(url)) return null
   // 준비 상태는 아직 연결하지 못한 기록이다. 만든 뒤 시작하지 못했다
@@ -972,8 +974,11 @@ function startRecorded(repo: string, input: LaunchInput, id: string): Prepared |
   const m = machine()
   save(repo, data, id, rec)
   if (!m.ok) return give(url, [skipLine(id, m.reason)], id)
-  const { lines } = finish(ctx, rec, m, issuesConfig(input.featureRepo), false)
-  if (!lines.some((line) => line.startsWith("CLAIM-REFUSED "))) return give(url, lines, id)
+  const { ok, lines, failure } = finish(ctx, rec, m, issuesConfig(input.featureRepo), false)
+  if (!lines.some((line) => line.startsWith("CLAIM-REFUSED "))) {
+    if (ok || prepared || item) return give(url, lines, id)
+    return refuse([...lines, `CLAIM-REFUSED ${id} 이슈 ${url} 를 다시 맡을 수 있는지 확인하지 못해 시작하지 않는다. 이유를 푼 뒤 다시 띄운다`], failure)
+  }
   return input.review ? give(null) : refuse(lines)
 }
 
