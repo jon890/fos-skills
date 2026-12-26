@@ -529,6 +529,8 @@ async function checkAndMerge(stepContext: StepContext, state: StepState, run: Ba
   const kindOf = (pr: number) => sent.kinds.get(pr) ?? "code"
   // 요청이 거절됐을 때 지운 기록이다. 머지 커밋을 읽다 큐가 꺼져도 다음 큐가 after-queue 를 하게 먼저 적는다
   for (const pr of prs) notePending(state, String(pr), base, kindOf(pr), "merged")
+  // 머지되기 직전에 뺀 PR 도 함께 머지됐다. 뺀 이유를 지워, 뒤처리한 PR 을 보류로 알리지 않는다
+  editBatch(run.repo, run.id, (batch) => prs.reduce((next, pr) => withMember(next, pr, { removed: null }), inPhase(batch, "merging")))
   await saveMerged(stepContext, state, run, n)
   for (const pr of prs) noteMerged(state, String(pr), base, kindOf(pr))
   return new Map(prs.map((pr) => [pr, sent.live.get(pr) ?? { declined: [], localAck: null }]))

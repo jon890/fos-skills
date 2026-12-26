@@ -1251,6 +1251,13 @@ function handMerge(w: World): { by: () => void; done: () => boolean } {
 // 큐가 CI 실패를 나누려고 묶음 PR 의 체크를 다시 읽는 호출인가
 const rereads = (w: World, method: string, args: unknown[]): boolean => method === "checks.rollup" && args[0] === String(w.opened[0]) && (args[2] as { cache?: boolean }).cache === false
 
+// 기록에서 구성 PR n 을 뺀다. 수정 요청을 받은 것과 같다
+function askFix(w: World, n: number): void {
+  const [record] = w.records()
+  const removed = { reason: "수정 요청을 받았다", at: record.createdAt, notifiedAt: null, cause: "other" as const, after: [] }
+  putBatch(w.orch, { ...record, members: record.members.map((one) => (one.pr === n ? { ...one, removed } : one)) })
+}
+
 // 사람이 직접 머지한 묶음의 구성 PR 을 빼거나 나누지 않고 뒤처리를 한 번씩 했는가
 function assertLanded(w: World, settled: ReturnType<typeof settledBy>, r: Awaited<ReturnType<World["run"]>>): void {
   assert.deepEqual(states(w, 1, 2), ["MERGED", "MERGED"], r.text)
@@ -1264,6 +1271,7 @@ function assertLanded(w: World, settled: ReturnType<typeof settledBy>, r: Awaite
 for (const [label, checks, act] of [
   ["CI 가 실패로 끝나는 순간", PASSED, (w: World) => void (w.pr(w.opened[0]).statusCheckRollup = FAILED)],
   ["체크 대기 시간을 넘기는 동안", RUNNING, () => {}],
+  ["수정 요청으로 구성 PR 이 빠지는 순간", RUNNING, (w: World) => askFix(w, 2)],
 ] as const) {
   test(`${label} 사람이 묶음 PR 을 머지하면 실패를 다시 읽지 않고 바로 뒤처리를 한다`, async (t) => {
     const w = batchWorld(t, { prs: [1, 2] })
@@ -1283,6 +1291,24 @@ for (const [label, checks, act] of [
     assert.equal(again, 0, r.text)
   })
 }
+
+test("앞 구성 PR 이 새 리뷰 스레드로 빠진 직후 사람이 묶음 PR 을 머지하면 뒤처리한 PR 을 보류로 알리지 않는다", async (t) => {
+  const w = batchWorld(t, { prs: [1, 2] })
+  const settled = settledBy(w)
+  const hand = handMerge(w)
+  let looked = false
+  w.github.onEveryCall((method, args) => {
+    if (method === "checks.rollup" && w.opened.length > 0 && args[0] === String(w.opened[0])) {
+      looked = true
+      w.github.state.threads["1"] = "1"
+    }
+    // 1 을 뺀 뒤 2 를 읽을 때다
+    if (looked && method === "pulls.view" && args[0] === "2") hand.by()
+  })
+  const r = await w.run("--batch", "1", "2")
+  assert.equal(hand.done(), true, r.text)
+  assertLanded(w, settled, r)
+})
 
 test("묶음 PR 의 상태를 읽지 못하면 머지됐다고 보지 않고, 걸린 구성 PR 을 뺀 나머지만 머지한다", async (t) => {
   const w = batchWorld(t, { prs: [1, 2] })
