@@ -944,6 +944,11 @@ describe("명령 수명", () => {
     assert.deepEqual(await asked(["true"], { JAVA_HOME: "/jdk" }), [0, []])
     assert.deepEqual(await asked([join(tmp, "gradle"), "test"]), [127, ["java"]])
     assert.deepEqual(await asked(["env", "JAVA_HOME=/other", join(tmp, "gradlew"), "test"], { JAVA_HOME: "/jdk" }), [127, ["/other/bin/java"]])
+    assert.deepEqual(await asked(["env", "A=1"]), [0, []], "env 뒤에 명령이 없다")
+    // gradlew 와 같이 AIX 의 JDK 자리를 먼저 본다
+    mkdirSync(join(tmp, "jre/sh"), { recursive: true })
+    writeFileSync(join(tmp, "jre/sh/java"), "", { mode: 0o755 })
+    assert.deepEqual(await asked([join(tmp, "gradle"), "test"], { JAVA_HOME: tmp }), [127, [join(tmp, "jre/sh/java")]])
   })
 
   test("중첩 호출은 대기열과 메모리 대기를 거치지 않고 이 프로세스를 명령으로 바꾼다", async () => {
@@ -1575,8 +1580,9 @@ describe("맥 상태 방식의 자리 잡기", () => {
     const [a, b, c] = all
     const waiter = queue(104, 4)
     await waiter.register(false)
+    writeFileSync(join(slots, "allowance.state"), JSON.stringify({ capacity: 4, raisedAt: T, last: "short" }))
     await a.cleanup()
-    assert.equal(allowance().capacity, 3, "기다리는 검사가 있다")
+    assert.equal(allowance().capacity, 4, "기다리는 검사가 있다")
     await waiter.cleanup()
     await b.cleanup()
     assert.equal(allowance().capacity, 2, "c 의 무게와 b 가 반납한 무게")
@@ -2424,6 +2430,20 @@ describe("필요한 메모리", () => {
       const r = await slot(["--", "true", name], { env: env({ ORCH_CAPACITY_FORCE: force }), deps })
       assert.deepEqual([r.code, sends, r.started.command() === undefined], [0, remote ? 1 : 0, remote], name)
     }
+  })
+
+  test("이 컴퓨터의 한도보다 큰 검사가 원격에서 메모리 부족으로 거절되면 2 로 끝내지 않고 원격에 다시 보낸다", async () => {
+    mkdirSync(join(tmp, ".git"))
+    mkdirSync(join(tmp, ".orch"))
+    writeFileSync(join(tmp, ".orch/config.json"), JSON.stringify({ heavy: { memory_gb: { huge: 9.5 } }, remote: { host: "homeserver", commands: ["true"] } }))
+    let sends = 0
+    const deps: Partial<SlotDeps> = {
+      sshHostname: () => null,
+      remoteRetryMs: 30,
+      runRemote: () => Promise.resolve(++sends === 1 ? { kind: "unavailable", reason: "메모리 부족", refused: true } : { kind: "result", code: 0 }),
+    }
+    const r = await slot(["--", "true", "huge"], { env: env({ ORCH_CAPACITY_FORCE: "open" }), deps })
+    assert.deepEqual([r.code, sends, r.started.spawned], [0, 2, []], r.stderr)
   })
 
   test("필요한 메모리가 넉넉하고 도는 검사가 없으면 CPU 로 닫혀 있어도 맨 앞 하나는 바로 돈다", async () => {

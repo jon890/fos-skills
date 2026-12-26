@@ -792,6 +792,12 @@ describe("호스트별 자리와 보내기 직전 확인", () => {
     assert.equal(got.started.local(), undefined)
   })
 
+  test("원격 지킴이의 KILL 유예도 ORCH_KILL_GRACE_SEC 를 올림한 초다", async () => {
+    setConfig({ remote: REMOTE })
+    const got = await slot(["--", "./check.sh"], { ORCH_KILL_GRACE_SEC: "2.5" })
+    assert.equal(got.started.sent[0].guarded[3], "3")
+  })
+
   test("ssh 는 지킴이 아래에서 돌고, 도는 중 신호를 받으면 ssh 그룹을 끄고 stopped 로 기록한다", async () => {
     setConfig({ remote: REMOTE })
     const run = launch(["--", "./check.sh"], {}, { remote: () => "hold" })
