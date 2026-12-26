@@ -2505,6 +2505,22 @@ test("이미 머지된 PR 의 base 가 지시와 다르다는 말을 보내지 �
   assert.deepEqual([kinds(), record().state], [["CLOUD-PR-BASE"], "ended"])
 })
 
+test("base 가 지시와 다른 PR 은 열려 있으면 바꾸라고, 머지됐으면 옮길지 정하라고 알리고, 머지하지 않고 닫혔으면 base 를 알리지 않는다", async () => {
+  const late = { base: "main", launchedAt: Date.now() - 61 * MINUTE }
+  for (const [start, found, kind, text] of [
+    [() => opened({ base: "main" }), pr(3, { baseRefName: "develop" }), "CLOUD-PR-BASE", /다음: 머지하기 전에 PR 의 base 를 main 로 바꾸고/],
+    [() => seed(late), merged(3, { baseRefName: "develop" }), "CLOUD-PR-BASE", /다음: 이미 develop 에 머지됐다/],
+    [() => seed(late), pr(3, { state: "CLOSED", baseRefName: "develop" }), "CLOUD-PR-CLOSED", /머지하지 않고 닫혔다/],
+  ] as const) {
+    clear()
+    start()
+    prs = [found]
+    await run()
+    assert.deepEqual(kinds(), [kind])
+    assert.match(sent[0].body, text)
+  }
+})
+
 test("지금 커밋의 판정이 아니면 첫 CI 결과로 알리지 않는다", async () => {
   seed({ state: "pr-open", pr: 3 })
   prs = [pr(3)]
