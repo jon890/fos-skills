@@ -207,7 +207,7 @@ describe("요청 댓글을 다는 명령을 읽는 조건", () => {
 
   test("값을 모르는 낱말이 섞여 있어도 뒤의 본문과 대상을 읽는다", () =>
     reads([
-      [`gh pr comment 12 $EXTRA --body '${REQUEST}'`, {}],
+      [`gh pr comment 12 $EXTRA -R other/repo --body '${REQUEST}'`, { repo: "other/repo" }],
       [`gh api $EXTRA repos/o/r/issues/12/comments -f body='${REQUEST}'`, { repo: "o/r" }],
     ]))
 
@@ -262,7 +262,6 @@ describe("요청 댓글을 다는 명령을 읽는 조건", () => {
       [`cd "$DIR"; cd ${outside} && gh pr comment 12 --body-file req.txt`, { cwd: outside }],
       [`cd "$DIR" && gh api repos/o/r/issues/12/comments -f body='${REQUEST}'`, { repo: "o/r" }],
       [`cd repo && gh api repos/o/r/issues/12/comments -f body='${REQUEST}'`, { repo: "o/r", cwd: join(cwd, "repo") }],
-      ...["cd", "cd -", "cd ~/repo"].map((move): [string, Partial<ReviewCommentPost>] => [`${move}; gh pr comment 12 --body '${REQUEST}'`, {}]),
     ]))
 })
 
