@@ -191,6 +191,26 @@ describe("감싸지 않은 무거운 명령", () => {
       assert.match((await reasonOf(`${front} ./gradlew test`)) ?? "", /`setsid <옵션> orch slot heavy -- <나머지 명령>`.*없으면 `-w` 를 더한다/)
   })
 
+  test("setsid 가 둘이면 마지막 것의 안쪽에 대기열을 끼운다", () => {
+    for (const front of ["setsid nohup setsid -f", "setsid -w setsid"]) assert.equal(wrappedOf(`${front} ./gradlew test`), `${front} orch slot heavy -- ./gradlew test`)
+  })
+
+  test("`sh -c` 의 글 안에 setsid 가 있으면 바깥에서 감싼 명령 대신 감싸는 형식을 안내한다", async () => {
+    for (const command of [
+      "bash -c 'setsid -f ./gradlew test'",
+      "bash -lc 'cd backend && nohup setsid ./gradlew test'",
+      "timeout 600 bash -c 'setsid ./gradlew test'",
+      "setsid bash -c 'setsid -f ./gradlew test'",
+      `bash -c 'sh -c "setsid -f ./gradlew test"'`,
+      "bash -c './gradlew build; /usr/bin/setsid -f ./gradlew test'",
+    ]) {
+      assert.equal(wrappedOf(command), null, command)
+      assert.match((await reasonOf(command)) ?? "", /`setsid <옵션> orch slot heavy -- <나머지 명령>`/)
+    }
+    // 무거운 명령이 없거나 이미 감쌌으면 전처럼 통과한다
+    for (const command of ["bash -c 'setsid -f ls'", "setsid -f orch slot heavy -- bash -c 'cd backend && ./gradlew test'"]) passes(command)
+  })
+
   test("if 와 until 의 어느 자리에 있어도 막는다", () => {
     for (const command of ["if a; then ls; elif ./gradlew test; then ls; fi", "if a; then ls; else ./gradlew test; fi", "until ./gradlew test; do ls; done"]) assert.ok(wrappedOf(command))
   })
@@ -308,6 +328,8 @@ describe("막지 않는 명령", () => {
       // 시간 값 뒤의 변수는 명령이다
       "timeout 600 $LINT ./gradlew test",
       "timeout $T $LINT ./gradlew test",
+      // 변수를 시간 값으로 보는 도구는 timeout 뿐이다
+      ...["nohup", "nice", "ionice -c 3", "stdbuf -oL", "setsid", "env A=1", "sudo", "/usr/bin/time"].map((front) => `${front} $X ./gradlew test`),
     ])
       passes(command)
     passes("stdbuf -oL ./gradlew test", plain)

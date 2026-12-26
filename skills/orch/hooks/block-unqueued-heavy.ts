@@ -20,6 +20,7 @@
 //
 // 안내: 걸린 명령의 첫 낱말 앞에 `orch slot heavy -- ` 만 끼운다. 나머지 글자를 그대로 두어 cd, 대입, 따옴표, 리다이렉션의 뜻이 바뀌지 않는다.
 //     setsid 로 띄우면 그 바로 안쪽에 끼운다. `setsid -f` 는 명령을 두고 먼저 끝나, 바깥에 끼우면 명령이 도는 동안 자리가 빈다.
+//     `sh -c` 의 글 안에 setsid 가 있으면 글 안은 고치지 않으므로 감싸는 형식을 안내한다.
 //     setsid 앞에 timeout, env, sudo 같은 도구가 있으면 그 시간 제한이나 환경이 대기열에도 걸리므로 감싸는 형식을 안내한다.
 //     orch 를 찾지 못하게 되는 자리(PATH 를 통째로 바꾸는 대입의 뒤, 옵션이 붙은 command 와 exec)면 고친 명령 대신 감싸는 형식을 안내한다.
 //
@@ -661,7 +662,9 @@ class Judge {
       const found = (matches(rules.required) && !matches(rules.light)) || (script !== null && this.hitsScript(script, dir))
       if (!found) continue
       const front = slotAt(words, starts)
-      hits.push({ index, at: words[front ?? 0].start, safe: safe && !lostPath && front !== null, dir })
+      // `sh -c 'setsid -f 명령'` 은 바깥에서 감싸면 setsid 가 먼저 끝나 자리가 빈다
+      const detaches = script !== null && /\bsetsid\b/.test(script.text)
+      hits.push({ index, at: words[front ?? 0].start, safe: safe && !lostPath && front !== null && !detaches, dir })
     }
     if (outer) this.frames.set(lexer, outer)
     else this.frames.delete(lexer)
