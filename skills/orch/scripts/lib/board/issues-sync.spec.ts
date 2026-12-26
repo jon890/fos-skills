@@ -21,6 +21,7 @@ import {
   issueRecords,
   orch,
   patchGh,
+  putHandoff,
   SLUG,
   SPEC_TEXT,
   type IssueFixture,
@@ -682,15 +683,6 @@ const tickWith = (f: IssueFixture, setup: (memory: FileIssuesGitHub) => void) =>
 function patchIssue1(f: IssueFixture, patch: Record<string, unknown>): void {
   const { issues } = ghState(f)
   patchGh(f, { issues: { ...issues, [KEY1]: { ...issues[KEY1], ...patch } } })
-}
-
-// 넘긴 기록과 받은 기록. day 는 기록한 날이고 파일 이름의 시각도 같다
-function putHandoff(f: IssueFixture, day: number, record: Record<string, unknown>): void {
-  const dir = join(f.repo, ".orch", "state", "handoffs")
-  mkdirSync(dir, { recursive: true })
-  const id = `ho-202612${String(day).padStart(2, "0")}000000-ab`
-  const recordedAt = `2026-12-${String(day).padStart(2, "0")}T00:00:00.000Z`
-  writeFileSync(join(dir, `${id}.json`), JSON.stringify({ version: 1, id, issue: URL1, item: "feat-a", peer: { id: PEER.id }, recordedAt, ...record }))
 }
 
 // GitHub 에 쓴 것 없이 이슈가 열려 있다
