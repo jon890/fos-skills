@@ -288,7 +288,9 @@ function receiverMain(repo: string, readOnly = false, number?: number): void {
     // 요청을 받은 메인(기록의 to_run)이면 허용한다. 보내기가 고른 메인과 같다. 그 메인이 끝났을 때만 맡은 메인 판정으로 넘긴다
     const toRun = number === undefined ? null : (readRequestStrict(repo, number)?.to_run ?? null)
     if (who.run !== null && toRun !== null && who.run === toRun) return
-    if (toRun !== null && runAlive(toRun) !== false) throw new RequestFailure(1, "NOT-MAIN", `요청을 받은 메인 ${toRun} 에서 호출한다`)
+    const alive = toRun === null ? false : runAlive(toRun)
+    if (alive === null) throw new RequestFailure(1, "REQUEST-MAIN-UNKNOWN", `요청을 받은 메인 ${toRun} 이 끝났는지 조회하지 못했다. Orca 가 응답하면 다시 부른다`)
+    if (alive) throw new RequestFailure(1, "NOT-MAIN", `요청을 받은 메인 ${toRun} 에서 호출한다`)
     const covering = who.run === null ? null : findReceivingMain(repo, repo).main
     if (covering?.kind === "unknown") throw new RequestFailure(1, "REQUEST-MAIN-UNKNOWN", covering.error)
     if (covering?.kind === "main" && who.run === covering.run) return

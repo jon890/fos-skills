@@ -719,7 +719,8 @@ describe("리뷰 worker 준비", () => {
     gitReply((args) => (args.includes("status") && args.includes(reviewWt) ? result(128, "", "fatal: index file corrupt\n") : null))
     const r = await launchReview()
     notStarted(r)
-    assert.match(r.stderr, /PR head 로 옮기지 않는다/)
+    assert.match(r.stderr, /git 상태를 읽지 못해 PR head 로 옮기지 않는다: .*fatal: index file corrupt/)
+    assert.doesNotMatch(r.stderr, /커밋 안 된 변경/)
     assert.equal(git("-C", reviewWt, "branch", "--show-current"), "review/pr-5")
   })
 
