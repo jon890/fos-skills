@@ -235,6 +235,19 @@ test("끝난 worker 는 일시 중지하지 않고, 남은 표시는 푸는 명�
   assert.equal(send.sent().length, 1, "끝난 worker 에게 메시지를 보냈다")
 })
 
+test("일시 중지한 worker 가 끝난 뒤 pause 를 다시 불러도 루프가 완료 보고를 확인할 때까지 표시를 지우지 않는다", async () => {
+  await run("pause", "--dispatch", "d1", "--reason", "앞 이유")
+  for (const status of ["completed", "failed"]) {
+    worker({ status })
+    const again = await run("pause", "--dispatch", "d1", "--reason", "새 이유")
+    assert.equal(again.code, 3, again.stdout + again.stderr)
+    assert.match(again.stdout, /^PAUSE-SKIP d1 끝난 dispatch 다/)
+    assert.equal(marks().length, 1, "표시를 지우면 루프가 일찍 온 완료 보고를 되돌려 멈춘 일이 다시 움직인다")
+    assert.equal(markedReason(), "앞 이유")
+  }
+  assert.equal(send.sent().length, 1, "끝난 worker 에게 메시지를 보냈다")
+})
+
 for (const status of ["pending", "dispatched"])
   test(`아직 뜨는 중인 worker(${status})도 끝난 것으로 보지 않고 멈추고 푼다`, async () => {
     worker({ status })
