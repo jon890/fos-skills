@@ -19,9 +19,11 @@
 //     설정은 앞선 `cd` 를 따라간 폴더의 저장소에서 읽는다. 값에 변수가 있거나 그 폴더가 없으면 세션 폴더로 본다. 괄호 안의 cd 는 바깥을 바꾸지 않는다.
 //
 // 안내: 걸린 명령의 첫 낱말 앞에 `orch slot heavy -- ` 만 끼운다. 나머지 글자를 그대로 두어 cd, 대입, 따옴표, 리다이렉션의 뜻이 바뀌지 않는다.
+//     setsid 로 띄우면 그 바로 안쪽에 끼운다. `setsid -f` 는 명령을 두고 먼저 끝나, 바깥에 끼우면 명령이 도는 동안 자리가 빈다.
+//     setsid 앞에 timeout, env, sudo 같은 도구가 있으면 그 시간 제한이나 환경이 대기열에도 걸리므로 감싸는 형식을 안내한다.
 //     orch 를 찾지 못하게 되는 자리(PATH 를 통째로 바꾸는 대입의 뒤, 옵션이 붙은 command 와 exec)면 고친 명령 대신 감싸는 형식을 안내한다.
 //
-// 판정하지 못하는 것: 스크립트 파일 안의 호출, xargs, find -exec, eval, 변수에 든 명령, 셸에 넘기는 heredoc 본문.
+// 판정하지 못하는 것: 스크립트 파일 안의 호출, xargs, find -exec, eval, 변수에 든 명령, 셸에 넘기는 heredoc 본문, `\time -f %e 명령` 처럼 경로 없이 부르고 값을 띄어 쓴 time.
 //     중괄호나 반복문 전체를 `|` 나 `&` 에 물린 것 안의 cd. 바깥 폴더를 바꾼 것으로 읽는다.
 // 무심코 부르는 것을 막는 장치이고 보안 경계가 아니다.
 //
@@ -420,13 +422,21 @@ const prose = (text: string) => (/\s/.test(text) ? "_" : text)
 
 const CONTROL = new Set(["{", "}", "if", "then", "elif", "else", "while", "until", "do", "!"])
 // 다른 명령을 띄우는 도구. 옵션과 시간 값 뒤가 안쪽 명령이다
-const RUNNERS = new Set(["nohup", "nice", "timeout", "gtimeout", "caffeinate", "time", "sudo", "env"])
-const RUNNER_VALUE_FLAGS: Record<string, readonly string[]> = {
-  env: ["-u", "--unset", "-C", "--chdir"],
-  timeout: ["-s", "--signal"],
-  gtimeout: ["-s", "--signal"],
-  sudo: ["-u", "--user", "-g", "--group"],
+const RUNNERS = new Set(["nohup", "nice", "ionice", "timeout", "gtimeout", "caffeinate", "time", "sudo", "env", "setsid", "stdbuf"])
+// 안의 명령에 시간 제한을 걸거나 환경을 바꾸지 않아, 그 안에서 대기열을 불러도 되는 도구
+const HARMLESS = new Set(["nohup", "nice", "ionice", "stdbuf", "caffeinate", "setsid"])
+// 다음 낱말을 값으로 받는 옵션. `timeout -vk 5`, `time -vo a.txt` 처럼 묶어 쓴 것도 본다
+const RUNNER_VALUE_FLAGS: Record<string, RegExp> = {
+  env: /^(?:-[uC]|--unset|--chdir)$/,
+  nice: /^(?:-n|--adjustment)$/,
+  timeout: /^(?:-[fpv]*[sk]|--signal|--kill-after)$/,
+  gtimeout: /^(?:-[fpv]*[sk]|--signal|--kill-after)$/,
+  sudo: /^(?:-[ug]|--user|--group)$/,
+  time: /^(?:-[ahlpqv]*[fo]|--format|--output)$/,
+  stdbuf: /^(?:-[ioe]|--input|--output|--error)$/,
+  ionice: /^(?:-t?[cn]|--class|--classdata)$/,
 }
+const DURATION = /^\d+(?:\.\d+)?[smhd]?$/
 const ASSIGNMENT = /^[A-Za-z_]\w*\+?=/
 
 const replacesPath = ({ text }: Word) => text.startsWith("PATH=") && !/\$(?:PATH\b|\{PATH\})/.test(text)
@@ -480,9 +490,14 @@ export function layers(words: Word[], from = 0): { starts: number[]; script: Wor
     if (shell?.inline) return { starts, script: words[at + shell.at] ?? null }
     if (shell) at += shell.at
     else if (RUNNERS.has(program)) {
-      const valued = RUNNER_VALUE_FLAGS[program] ?? []
-      at++
-      while (words[at] && (/^(?:-|\d+(?:\.\d+)?[smhd]?$)/.test(words[at].text) || (program === "env" && ASSIGNMENT.test(words[at].text)))) at += valued.includes(words[at].text) ? 2 : 1
+      // `timeout "$T" 명령` 의 `$T` 는 시간 값이다. 시간 값이 이미 있으면 변수에 든 명령이라 건너뛰지 않는다
+      let timed = !/^g?timeout$/.test(program)
+      for (at++; at < words.length; at++) {
+        const { text } = words[at]
+        if (RUNNER_VALUE_FLAGS[program]?.test(text)) at++
+        else if (DURATION.test(text) || (!timed && text.startsWith("$"))) timed = true
+        else if (!text.startsWith("-") && !(program === "env" && ASSIGNMENT.test(text))) break
+      }
     } else break
   }
   return { starts, script: null }
@@ -525,6 +540,13 @@ export class Scripts {
     this.words.set(word, lexer)
     return lexer
   }
+}
+
+// 대기열을 끼울 낱말의 자리. 마지막 setsid 바로 안쪽이고, setsid 가 없으면 첫 낱말이다. 그 앞의 도구가 대기열을 방해하면 null 이다
+function slotAt(words: Word[], starts: number[]): number | null {
+  const names = starts.map((at) => programName(words[at].text))
+  const outside = names.lastIndexOf("setsid") + 1
+  return names.slice(0, outside).every((name) => HARMLESS.has(name)) ? (starts[outside] ?? 0) : null
 }
 
 // at 에서 시작하는 명령이 `orch slot heavy ...` 인가. 실행 파일은 `node .../orch.ts` 나 변수로도 부른다
@@ -681,7 +703,9 @@ class Judge {
       if (!rules) continue
       const matches = matcher(words, starts)
       const found = (matches(rules.required) && !matches(rules.light)) || (script !== null && this.hitsScript(script, dir))
-      if (found) hits.push({ index, at: words[0].start, safe: safe && !lostPath, dir })
+      if (!found) continue
+      const front = slotAt(words, starts)
+      hits.push({ index, at: words[front ?? 0].start, safe: safe && !lostPath && front !== null, dir })
     }
     if (outer) this.frames.set(lexer, outer)
     else this.frames.delete(lexer)
@@ -761,9 +785,11 @@ const LATER = "차례를 기다리느라 오래 걸릴 수 있으니 Bash 도구
 
 function reasonOf({ wrapped }: Unqueued): string {
   if (wrapped !== null) return `${WHY}${LATER} 아래 명령을 그대로 다시 부른다.\n\n${wrapped}`
+  // 옵션 없는 setsid 는 셸의 작업 제어가 켜져 있으면 명령을 기다리지 않고 0 으로 끝난다. 맨 앞으로 옮길 때 -w 를 붙여야 실패가 보인다
   return (
     `${WHY}이 명령은 자동으로 고쳐 줄 수 없는 꼴이다. ${LATER}\n` +
-    "명령 하나면 `orch slot heavy -- <명령>`, 환경 변수나 여러 명령이 함께 있으면 `orch slot heavy -- bash -c '<명령 전체>'` 꼴로 감싼다."
+    "명령 하나면 `orch slot heavy -- <명령>`, 환경 변수나 여러 명령이 함께 있으면 `orch slot heavy -- bash -c '<명령 전체>'` 꼴로 감싼다. " +
+    "setsid 로 띄우는 명령이면 setsid 를 옵션 그대로 맨 앞에 두고 `setsid <옵션> orch slot heavy -- <나머지 명령>` 꼴로 감싼다. `-f` 도 `-w` 도 없으면 `-w` 를 더한다. `setsid -f` 를 바깥에서 감싸면 명령이 끝나기 전에 자리가 빈다."
   )
 }
 

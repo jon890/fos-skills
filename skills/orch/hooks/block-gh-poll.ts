@@ -24,7 +24,8 @@
 // 간격을 알 수 없으면 통과시킨다: sleep 이나 간격의 값이 변수일 때, 묻는 반복문의 sleep 이 그 안의 다른 반복문에 있을 때.
 //
 // 판정하지 못하는 것: 스크립트 파일 안의 반복, 셸 함수로 감싼 조회, 변수에 든 명령, eval, xargs, 셸에 넘기는 heredoc 본문, `watch` 명령, `( )` 와 `$( )` 안의 case(Lexer 가 이름표의 `)` 를 괄호의 끝으로 읽는다), zsh 의 repeat,
-//     sleep 없이 되풀이하는 조회, run_in_background 로 한 번씩 다시 띄우는 조회.
+//     sleep 없이 되풀이하는 조회, run_in_background 로 한 번씩 다시 띄우는 조회,
+//     `sh -c "x=$(gh pr view 5; sleep 70)"` 처럼 `sh -c` 의 큰따옴표 글에 든 명령 치환의 sleep 이 60초 이상 120초 미만인 반복. 그 sleep 을 바깥 글과 `sh -c` 의 글에서 두 번 세어 120초 이상으로 본다.
 //     끝나지 않는데 끝난다고 보고 놓치는 것: 파이프에 물리거나 `&` 로 띄운 exit 나 `break 2`(그 서브셸만 끝난다), 반복문 안에서 정의한 함수의 return,
 //     안쪽 반복문을 끝낼 수 있는 break 나 while 조건 뒤의 exit 나 `break 2`, 안쪽 반복문의 `continue 2` 뒤에 적힌 조회, `&&` 와 break 사이의 주석.
 // 무심코 부르는 것을 막는 장치이고 보안 경계가 아니다.
@@ -106,19 +107,16 @@ function sleepSeconds(args: string[]): number {
   return Math.max(1, total)
 }
 
-// 실행 도구를 벗긴 안쪽 명령과 `sh -c` 의 글. layers 가 모르는 setsid, stdbuf 와 `timeout "$T"` 의 시간 값도 벗긴다
+// 실행 도구를 벗긴 안쪽 명령과 `sh -c` 의 글. layers 가 명령으로 보는 `timeout 600 $X gh ...` 의 `$X` 도 벗긴다
 function innermost(words: Word[], from: number): { words: Word[]; script: Word | null } {
   let at = from
   for (;;) {
     const { starts, script } = layers(words, at)
     const last = starts.at(-1)
     if (last === undefined) return { words: [], script }
-    const wrapper = /^(?:setsid|stdbuf)$/.test(programName(words[last].text))
-    const duration = words[last].text.startsWith("$") && starts.length > 1 && /^g?timeout$/.test(programName(words[starts[starts.length - 2]].text))
-    if (script !== null || (!wrapper && !duration)) return { words: words.slice(last), script }
-    // `stdbuf -o L` 은 옵션의 값을 띄어 쓴다
+    const prefix = words[last].text.startsWith("$") && starts.length > 1 && /^g?timeout$/.test(programName(words[starts[starts.length - 2]].text))
+    if (script !== null || !prefix) return { words: words.slice(last), script }
     at = last + 1
-    while (at < words.length && (words[at].text.startsWith("-") || /^-[ioe]$/.test(words[at - 1].text))) at++
   }
 }
 

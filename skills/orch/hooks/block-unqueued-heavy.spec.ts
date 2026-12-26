@@ -137,6 +137,60 @@ describe("감싸지 않은 무거운 명령", () => {
     assert.ok(wrappedOf("bash +O extglob -c './gradlew test'"))
   })
 
+  test("출력, 우선순위, 시간을 다루는 도구로 감싸고 옵션의 값을 띄어 써도 막고, 안내에 도구와 옵션을 그대로 둔다", () => {
+    for (const front of [
+      "stdbuf -oL",
+      "stdbuf -i 0 -o L -e L",
+      "stdbuf --output L",
+      "ionice -c 3",
+      "ionice -c2 -n 7",
+      "ionice -t --class idle --classdata 7",
+      'nice -n "$N"',
+      "timeout -vs KILL 600",
+      "/usr/bin/time -f %e",
+      "/usr/bin/time -o t.txt",
+      "/usr/bin/time -vo t.txt",
+      "/usr/bin/time --format %e --output t.txt",
+      'nice -n 5 ionice -c 3 timeout "$T" stdbuf -oL',
+    ]) {
+      const wrapped = `orch slot heavy -- ${front} ./gradlew test | tee a.log`
+      assert.equal(wrappedOf(`${front} ./gradlew test | tee a.log`), wrapped)
+      passes(wrapped)
+    }
+  })
+
+  test("timeout 바로 뒤의 변수나 치환은 시간 값으로 보고 막는다", () => {
+    for (const front of [
+      'timeout "$T"',
+      "timeout ${T:-600}",
+      "timeout ${M}m",
+      "timeout $((60 * 10))",
+      "timeout $(cat t.txt)",
+      'gtimeout -k 5 "$T"',
+      'timeout -k "$K" --signal KILL "$T"',
+      'timeout -vk 5 "$T"',
+    ])
+      assert.equal(wrappedOf(`${front} ./gradlew test`), `orch slot heavy -- ${front} ./gradlew test`)
+  })
+
+  // `orch slot heavy -- setsid -f 명령` 은 setsid 가 먼저 끝나 명령이 도는 동안 자리가 빈다
+  test("setsid 로 띄우면 대기열을 setsid 바로 안쪽에 끼운다", async () => {
+    for (const [front, command] of [
+      ["setsid", "./gradlew test"],
+      ["setsid -f", "./gradlew test > a.log 2>&1"],
+      ["nohup setsid -w", "stdbuf -oL ./gradlew test &"],
+      ["setsid", "bash -c 'cd backend && ./gradlew test'"],
+    ]) {
+      const wrapped = `${front} orch slot heavy -- ${command}`
+      assert.equal(wrappedOf(`${front} ${command}`), wrapped)
+      passes(wrapped)
+    }
+    // 앞 도구의 시간 제한이나 환경이 대기열에도 걸린다
+    for (const front of ["env PATH=/x", "env -i", "timeout 600", 'nohup timeout "$T"', "sudo"]) assert.equal(wrappedOf(`${front} setsid ./gradlew test`), null)
+    for (const front of ["env CI=1 setsid -f", "timeout 600 setsid -f -w", "timeout 600 setsid"])
+      assert.match((await reasonOf(`${front} ./gradlew test`)) ?? "", /`setsid <옵션> orch slot heavy -- <나머지 명령>`.*없으면 `-w` 를 더한다/)
+  })
+
   test("if 와 until 의 어느 자리에 있어도 막는다", () => {
     for (const command of ["if a; then ls; elif ./gradlew test; then ls; fi", "if a; then ls; else ./gradlew test; fi", "until ./gradlew test; do ls; done"]) assert.ok(wrappedOf(command))
   })
@@ -223,6 +277,7 @@ describe("막지 않는 명령", () => {
       '"$ORCH_BIN" slot heavy -- ./gradlew test',
       "node skills/orch/bin/orch.ts slot heavy -- ./gradlew test",
       "nohup orch slot heavy -- ./gradlew test &",
+      'timeout "$T" stdbuf -oL orch slot heavy -- ./gradlew test',
     ])
       passes(command)
   })
@@ -239,6 +294,23 @@ describe("막지 않는 명령", () => {
     for (const command of ["./gradlew --version", "cd backend && ./gradlew --stop", "./gradlew help 2>&1 | head", "nohup ./gradlew --stop"]) passes(command)
     assert.ok(wrappedOf("./gradlew --stop && ./gradlew test"))
     assert.ok(wrappedOf("./gradlew help test"))
+  })
+
+  test("실행 도구의 이름이 다른 명령의 인자나 글에 있거나, 도구가 띄우는 명령이 가벼우면 통과한다", () => {
+    for (const command of [
+      "grep -rn setsid ./gradlew",
+      "which stdbuf ionice ./gradlew",
+      "echo timeout $T ./gradlew test",
+      "git commit -m 'stdbuf -oL ./gradlew test 를 막는다'",
+      "stdbuf -oL grep x ./gradlew",
+      "/usr/bin/time -o ./gradlew ls",
+      "ionice -c 3 ./gradlew --stop",
+      // 시간 값 뒤의 변수는 명령이다
+      "timeout 600 $LINT ./gradlew test",
+      "timeout $T $LINT ./gradlew test",
+    ])
+      passes(command)
+    passes("stdbuf -oL ./gradlew test", plain)
   })
 
   test("따옴표, heredoc, 주석, 다른 명령의 인자에 든 글은 통과한다", () => {
@@ -441,7 +513,14 @@ test("사전 확인은 워크트리, 하위 폴더, 다른 저장소로의 cd �
   for (const dir of [repo, join(repo, "backend"), worktree, join(worktree, "backend")]) assert.ok(picked("./gradlew test", dir), dir)
   assert.ok(picked(`cd ${repo} && ./gradlew test`, plain))
   assert.ok(!picked("./gradlew test", plain))
-  for (const command of ["CI=1 nohup ./gradlew test &", "ls | sh gradlew test", "ls\n! time ./gradlew\ttest", "timeout 5 env A=1 ./gradlew test"]) {
+  for (const command of [
+    "CI=1 nohup ./gradlew test &",
+    "ls | sh gradlew test",
+    "ls\n! time ./gradlew\ttest",
+    "timeout 5 env A=1 ./gradlew test",
+    'timeout "$T" ./gradlew test',
+    "ionice -c 3 ./gradlew test",
+  ]) {
     assert.ok(wrappedOf(command))
     assert.ok(picked(command, repo), command)
   }
