@@ -22,7 +22,7 @@ import { withoutFollowUpTurn } from "../../core/follow-up-turn.ts"
 import { integrationRules } from "../../core/integration-evidence.ts"
 import { isObject } from "../../core/json.ts"
 import { verifiedCommit } from "../../core/verification.ts"
-import { blockSkippedRequiredOf, requiredRulesOf, verificationCarryOverOf } from "../../core/queue-settings.ts"
+import { batchOf, blockSkippedRequiredOf, requiredRulesOf, verificationCarryOverOf } from "../../core/queue-settings.ts"
 import { acceptedCandidates, botQuotaLogins, judgeReadiness, missingReviewChecks, prIssueOf, reviewQuotaCandidates, reviewQuotaHit, reviewQuotaReset } from "../../core/merge-readiness.ts"
 import type { DeclinedBotDecision, Fact, FactName, Facts, ForeignCommits, Reason, ReadinessAsk, ReadinessPolicy, ReadinessSnapshot } from "../../core/merge-readiness.ts"
 import { payloadOf, recipientOf, senderOf, threadOf } from "../../core/message-fields.ts"
@@ -884,6 +884,7 @@ export function readinessPolicy(repo: string, read: ReadOptions): ReadinessPolic
     blockSkippedRequired: blockSkippedRequiredOf(config),
     requiredRules: requiredRulesOf(config),
     carryOver: verificationCarryOverOf(config),
+    batch: batchOf(config) !== null,
     publicKnowledge: publicKnowledgeRepo(repo, config),
   }
 }

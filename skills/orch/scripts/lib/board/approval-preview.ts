@@ -4,6 +4,7 @@
 // 승인하는 사람은 원문의 모든 글을 봐야 하고, 스펙은 worker 도 쓰므로 틀과 다르게 둔다(틀 파일은 바꾸지 않고 만든 HTML 에만 넣는다).
 //   본문은 textarea 에 이스케이프해 넣는다(</script>, <!-- 에도 깨지지 않는다)
 //   raw HTML, 참조 정의 줄, 막은 링크와 이미지는 원문 글자로 보인다. 주소는 http, https, mailto, 상대 경로, # 만 연다
+//   mermaid 그림 아래에는 원문 코드를 펼쳐 둔다. `%%` 주석이나 style 로 감춘 라벨처럼 그림에 보이지 않는 글이 있다. 그림은 틀의 스크립트가 브라우저에서 그린다
 //   CSP 는 틀과 여기서 넣은 스크립트만 해시로 허용해 인라인 이벤트와 javascript: 주소를 막는다
 import { createHash } from "node:crypto"
 import { readFileSync } from "node:fs"
@@ -16,6 +17,9 @@ export const PREVIEW_RAW = "미리보기를 HTML 로 만들지 못해 원문을 
 export const BODY_SKIPPED = "본문 후보를 복사하지 않았다"
 const MAX_BYTES = 1024 * 1024
 const SOURCE_SLOT = '<script type="text/markdown" id="src">{{MD_BODY}}</script>'
+// 머리에 모양을 적지 않은 그림은 손그림으로 그리고(사용자의 다이어그램 규칙) 그림 아래에 원문을 펼쳐 둔다. 틀의 mermaid 스크립트가 읽는다
+const MERMAID_SLOT = '<template id="mermaid-script">'
+const MERMAID_OPTIONS = '<template id="mermaid-script" data-look="handDrawn" data-source="keep">'
 // 틀의 렌더 스크립트보다 먼저 돈다. 그 스크립트는 id="src" 의 textContent 를 marked 로 그린다.
 // marked 를 내려받지 못하면 틀이 원문을 글자로 넣으므로 줄바꿈만 살린다.
 // walkTokens 의 escaped: marked 는 닫지 않은 <code>, <script> 뒤의 글을 이스케이프하지 않아 그 뒤의 <이름> 이 사라진다.
@@ -131,9 +135,10 @@ export function renderApprovalPreview(markdown: string, title: string, source: s
     .replace(/<div class="gh-note">[\s\S]*?<\/div>\n/, "")
   const charset = '<meta charset="utf-8">'
   if (!frame.includes(SOURCE_SLOT) || !frame.includes(charset)) throw new Error("미리보기 틀에 본문 자리가 없다")
+  if (!frame.includes(MERMAID_SLOT)) throw new Error("미리보기 틀에 mermaid 자리가 없다")
   const values: Record<string, string> = { TITLE: escape(title), REPO: escape(source), TYPE_CLASS: "issue", TYPE_LABEL: "승인 미리보기", MD_BODY: escape(markdown) }
   // textarea 는 여는 태그 바로 뒤의 줄바꿈 하나를 버리므로 하나를 더 둔다
-  const page = frame.replace(SOURCE_SLOT, () => `<textarea id="src" hidden>\n{{MD_BODY}}</textarea>\n${PAGE_RULES}`)
+  const page = frame.replace(MERMAID_SLOT, MERMAID_OPTIONS).replace(SOURCE_SLOT, () => `<textarea id="src" hidden>\n{{MD_BODY}}</textarea>\n${PAGE_RULES}`)
   // 한 번에 바꾼다. 본문에 든 `{{...}}` 는 그대로 남는다
   return page.replace(charset, () => `${charset}\n${policy(page)}`).replace(/\{\{(TITLE|REPO|TYPE_CLASS|TYPE_LABEL|MD_BODY)\}\}/g, (_, name: string) => values[name])
 }

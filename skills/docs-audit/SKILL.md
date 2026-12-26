@@ -7,7 +7,7 @@ description: |
   하네스 지침(CLAUDE.md, AGENTS.md, rules, 스킬)의 감사는 이 스킬의 범위가 아니다.
   기능 검증 뒤 문서 대조와 공통화는 `docs-consolidate` 가 맡는다.
 metadata:
-  version: "0.11.3"
+  version: "0.13.0"
 ---
 # docs-audit
 
@@ -143,7 +143,7 @@ node "$SKILL_DIR/scripts/static_check.ts" "" "$SCOPE" | node "$SKILL_DIR/scripts
 ## 5. 수정과 재검증
 
 - 현재 사실은 책임 문서 한곳에만 남기고 나머지는 그것을 가리킨다.
-- ADR 에 담을 것, 남길 조건, 대체와 이동 규약은 [technical-design 의 adr-rules.md](../technical-design/references/adr-rules.md) 가 소유한다. 대체된 ADR 은 지우지 않는다.
+- ADR 에 담을 것, 남길 조건, 대체와 이동 규약은 [technical-design 의 adr-rules.md](../technical-design/references/adr-rules.md) 가 소유한다. 대체된 ADR 을 지울지는 그 규약의 ADR 대체 배치를 따른다. 값을 적지 않은 저장소는 지우지 않는다.
 - ADR 파일과 `INDEX.md` 를 함께 고친다. 색인 생성을 켠 저장소는 색인 행을 직접 고치지 않고 `adr-docs.ts write-index` 로 다시 만든다.
 - 고친 Markdown 에 그 저장소의 표현과 가독성 검사를 실행한다.
 

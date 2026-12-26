@@ -53,6 +53,11 @@ export function stagePending(state: StepState, prs: string[], stage: Stage): voi
   change(state, (entries) => entries.map((one) => (prs.includes(one.pr) ? { ...one, stage } : one)))
 }
 
+// 머지를 요청했다고 적은 PR 이 머지된 것을 확인했다. 이미 돌기 시작한 after-queue 는 건드리지 않는다
+export function confirmPending(state: StepState, prs: string[]): void {
+  change(state, (entries) => entries.map((one) => (prs.includes(one.pr) && one.stage === "asked" ? { ...one, stage: "merged" } : one)))
+}
+
 export function rebasePending(state: StepState, prs: string[], base: string): void {
   change(state, (entries) => entries.map((one) => (prs.includes(one.pr) ? { ...one, base } : one)))
 }

@@ -31,6 +31,8 @@
 //        넘김은 큐를 확인하기 전에 본다. 큐가 끝난 틱에 그 큐에 넘긴 PR 을 같은 틱에 다시 판정하게 하려는 것이다
 //     3. 대상: Run id 와 지시서 폴더가 둘 다 있는 Run 의 지시서(lib/pr/last-pr.ts 의 specFiles)의 `브랜치:` 줄에 든 내 열린 PR 이다.
 //        상대 맥 설정이 있으면 이 맥이 맡은 PR 만 판정한다.
+//        묶음 기록에 적힌 HEAD(lib/queue/batch-guard.ts)면 걸지 않고 `AUTO-MERGE-WAIT #<PR> 묶음 <id> 에 적힌 HEAD 다` 를 쓴다. 묶음을 처리하는 큐가 머지하기 때문이다.
+//        묶음 기록을 읽지 못하면 어느 PR 이 묶였는지 몰라 어떤 PR 도 걸지 않고 그 까닭을 오류 이유로 둔다. 큐를 띄우거나 넘기기 직전에 한 번 더 본다.
 //        같은 브랜치는 앞 Run 의 것이다. Run id 가 없는 칸은 큐의 --run 과 알림의 Run 을 정할 수 없어 보지 않는다.
 //        보드 파일이 있으면 한 번 읽는다. 읽지 못하면 `보드를 읽지 못했다: <이유>` 로 걸지 않는다. 연결된 이슈를 확인하기 위해서다.
 //        판정은 lib/pr/merge-readiness.ts 의 checkReadiness(light, auto, stopAtFirst, skip: migration)다. 조건, 순서, 대기 문구는
@@ -125,6 +127,7 @@ import type { BoardItem } from "../../lib/board/board.ts"
 import { orchWord, scriptPath } from "../../lib/commands.ts"
 import { github, jsonResult } from "../../lib/github/port.ts"
 import { ghTickOffline, recordGhNetworkResult } from "../../lib/github/gh-tick.ts"
+import { batchHold } from "../../lib/queue/batch-guard.ts"
 import { readHookUpdateLimits, updateLimited } from "../../lib/queue/hook-update-limit.ts"
 import { readUnreadHolds, reviewableHeads } from "../../lib/queue/unread-hold.ts"
 import type { UnreadHolds } from "../../lib/queue/unread-hold.schema.ts"
@@ -507,6 +510,14 @@ function notifyAutoMerge(ctx: Context, kind: string, pr: number | null, text: st
   }
 }
 
+// 묶음에 든 HEAD 거나 묶음 기록을 읽지 못했으면 참이다. 까닭은 로그나 오류 이유로 남긴다
+function batched(ctx: Context, pr: OwnPr, errors: Set<string>): boolean {
+  const hold = batchHold(ctx.repo, pr)
+  if (hold?.unread) errors.add(hold.reason)
+  else if (hold) log(`AUTO-MERGE-WAIT #${pr.number} ${hold.reason}`)
+  return hold !== null
+}
+
 // 준비된 PR 을 도는 큐에 넘긴다(머리 주석의 「넘김」)
 async function joinRunning(ctx: Context, state: AutoMergeState, queue: QueueRecord, ready: Candidate[], errors: Set<string>): Promise<void> {
   for (const c of ready) if (c.migrations.length > 0) log(`AUTO-MERGE-WAIT #${c.pr.number} 마이그레이션을 더해 도는 큐에 넘기지 않는다`)
@@ -522,6 +533,7 @@ async function joinRunning(ctx: Context, state: AutoMergeState, queue: QueueReco
   }
   if (!again.some((p) => p.pid === queue.pid && p.command.includes("merge-with-finish."))) return
   for (const c of plain) {
+    if (batched(ctx, c.pr, errors)) continue
     const n = c.pr.number
     const args = ["--repo", ctx.repo, "--run", queue.run, "--join", String(queue.pid), "--join-head", c.pr.head, String(n)]
     const { log: joinLog, fd } = openQueueLog(ctx.repo, `-join-${n}`)
@@ -610,6 +622,7 @@ async function autoMergeStep(
       log(`AUTO-MERGE-WAIT #${pr.number} ${gap}`)
       continue
     }
+    if (batched(ctx, pr, errors)) continue
     const judged = await judgeTarget(ctx, pr, names?.get(pr.number), stale, state, board.value, limits, holds, unread, seen)
     if ("error" in judged) {
       errors.add(judged.error)
@@ -754,6 +767,8 @@ async function autoMergeStep(
     logHeld(ctx.repo, again)
     return
   }
+  // 판정하는 사이 묶음에 들었으면 순서와 사슬을 다시 정해야 하므로 이 틱에는 아무것도 걸지 않는다
+  if (order.filter((n) => batched(ctx, byNumber.get(n)!.pr, errors)).length > 0) return
   const args = ["--repo", ctx.repo, "--run", queueRun, "--continue-on-hold"]
   // 판정한 HEAD 를 큐가 처음 확인한 HEAD 로 쓴다. 판정한 뒤 올라온 커밋을 큐가 읽은 것으로 치지 않는다
   for (const n of order) args.push("--read-head", `${n}:${byNumber.get(n)?.pr.head}`)

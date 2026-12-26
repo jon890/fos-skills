@@ -13,6 +13,7 @@ import { selectionVerdict } from "../lib/spec/selection.ts"
 
 import { MemoryGit } from "../../../../modules/testkit/git-memory.ts"
 import { memoryLoopRepo, must } from "../../tests/helpers/loop-tick.ts"
+import { batchMember, batchRecord, putBatch } from "../../tests/fixtures/batch-record.ts"
 import { callIn } from "../../tests/helpers/queue-world.ts"
 import { serve } from "../../tests/fixtures/notify-conflicts-run.ts"
 import { main as orch } from "../../bin/orch.ts"
@@ -1008,6 +1009,22 @@ describe("계약 머리 자동 합치기", () => {
       assert.equal(git(repo, "ls-remote", "origin", "refs/heads/feat").split("\t")[0], git(repo, "rev-parse", "feat"))
     })
   }
+
+  test("묶음 기록에 적힌 HEAD 거나 묶음 기록을 읽지 못하면 PR 브랜치에 합치지 않고 worker 에게 알린다", async () => {
+    const path = setupConflict()
+    contracts("printf '1\\nboth\\n3\\n' > a.txt && git add a.txt")
+    mergeResult = () => assert.fail("묶음에 든 PR 을 합쳤다")
+    const head = git(path, "rev-parse", "HEAD")
+    const file = putBatch(join(repo, ".orch"), batchRecord([batchMember(7, head)], { repository: "ghe.example.com/owner/repo" }))
+    const held = await notify()
+    assert.match(held.stdout, /^CONTRACT-MERGE-FAIL 7 묶음 b1 에 적힌 HEAD 다$/m, held.both)
+    assert.equal(sent().length, 1)
+    assert.equal(git(repo, "ls-remote", "origin", "refs/heads/feat").split("\t")[0], head)
+    writeFileSync(file, "{")
+    rmSync(stateFile())
+    const unread = await notify()
+    assert.match(unread.stdout, /^CONTRACT-MERGE-FAIL 7 묶음 기록을 읽지 못해 어느 PR 이 묶였는지 모른다/m, unread.both)
+  })
 
   test("worker 가 없는 워크트리의 로컬 변경으로 미루면 기록하지 않고, 되돌린 뒤 다음 실행이 합친다", async () => {
     const path = setupConflict()

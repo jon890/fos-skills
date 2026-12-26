@@ -10,9 +10,10 @@ import type { TestContext } from "node:test"
 import { QUEUE_VALUE_OPTIONS } from "../core/queue-options.ts"
 import { endWith, forwardQueueSignal, main as mergeWithFinish, queueCode, withLaunch } from "./merge-with-finish.ts"
 import { withPidTable } from "../lib/process.ts"
+import { BATCH_FINISH_ENV } from "../lib/queue/batch-entry.ts"
 import { callIn, queueIn } from "../../tests/helpers/queue-world.ts"
 import type { Done } from "../../tests/helpers/queue-world.ts"
-import { repoGit } from "../../tests/helpers/repo-git.ts"
+import { linkedWorktree, repoGit } from "../../tests/helpers/repo-git.ts"
 import { FAKE_GIT } from "../../tests/fixtures/queue-fake-git.ts"
 import { signalCode } from "../lib/proc.ts"
 import type { RunOptions } from "../lib/proc.ts"
@@ -590,6 +591,59 @@ describe("merge-with-finish 마무리", () => {
     has(r.stderr, "마무리를 띄우지 못했다: PR 449: python3 를 실행하지 못했다")
     lacks(r.stdout, "마무리 시작")
     assert.equal(existsSync(c.logFile), false, "머지 큐도 마무리도 돌면 안 된다")
+  })
+})
+
+describe("merge-with-finish --batch", () => {
+  const ON = { queue: { batch: { enabled: true, risky_paths: "deploy/**" } } }
+
+  test("PR 마다 띄운 마무리의 인자를 큐에 넘겨 이어받은 큐가 같은 마무리를 다시 띄울 수 있게 한다", async (t) => {
+    const c = setup(t)
+    c.writeConfig(ON)
+    let given = ""
+    const r = await c.wrap(["--batch", "--run", "run_x", "449!", "450"], {}, { runQueue: (_argv, opts) => ((given = String(opts.env?.[BATCH_FINISH_ENV])), 0) })
+    assert.equal(r.code, 0, both(r))
+    has(c.lines("queue ")[0], "--batch")
+    const args = JSON.parse(given) as Record<string, string[]>
+    assert.deepEqual(Object.keys(args), ["449", "450"])
+    for (const n of ["449", "450"]) assert.equal(c.finishes()[n], `finish ${args[n].join(" ")}`)
+  })
+
+  test("--no-finish 면 넘길 마무리가 없고, --batch 가 아니면 환경 변수를 두지 않는다", async (t) => {
+    const c = setup(t)
+    c.writeConfig(ON)
+    const seen: (string | undefined)[] = []
+    const runQueue: WrapOptions["runQueue"] = (_argv, opts) => (seen.push(opts.env?.[BATCH_FINISH_ENV]), 0)
+    await c.wrap(["--batch", "--no-finish", "449", "450"], {}, { runQueue })
+    await c.wrap(["449", "450"], {}, { runQueue })
+    assert.deepEqual(seen, ["{}", undefined])
+  })
+
+  test("켜지 않은 저장소와 worker 워크트리에서는 마무리도 머지 큐도 걸지 않고 2 로 끝난다", async (t) => {
+    const c = setup(t)
+    const off = await c.wrap(["--batch", "449", "450"])
+    assert.equal(off.code, 2, both(off))
+    has(off.stderr, "묶어서 머지하기를 켜지 않았다")
+    c.writeConfig(ON)
+    const linked = join(c.tmp, "linked")
+    linkedWorktree(c.tmp, linked)
+    mkdirSync(join(linked, ".orch"))
+    writeFileSync(join(linked, ".orch", "config.json"), JSON.stringify(ON))
+    const worker = await c.wrap(["--repo", linked, "--batch", "449", "450"])
+    assert.equal(worker.code, 2, both(worker))
+    has(worker.stderr, "worker 워크트리에서는")
+    assert.equal(existsSync(c.logFile), false)
+  })
+
+  test("--batch-resume 은 PR 없이 큐에 넘기고, --join 은 묶음 옵션을 받지 않는다", async (t) => {
+    const c = setup(t)
+    const r = await c.wrap(["--no-sweep", "--batch-resume", "b1"], { FAKE_QUEUE_EXIT: "2" })
+    assert.equal(r.code, 2, both(r))
+    assert.deepEqual(c.lines("queue "), ["queue --no-sweep --batch-resume b1"])
+    assert.deepEqual(c.lines("finish "), [])
+    const joined = await c.wrap(["--join", "900", "--join-head", "a".repeat(40), "--run", "run_x", "--batch", "449"])
+    assert.equal(joined.code, 2, both(joined))
+    has(joined.stderr, "--join 은 --batch")
   })
 })
 

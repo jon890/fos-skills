@@ -157,6 +157,10 @@ describe("멈춘 큐 판정", () => {
     assert.equal(stuckTurn(turn({ phase: "체크 대기", since: ago(30) }), NOW, never), null)
   })
 
+  test("묶음을 처리하는 단계는 CI 를 여러 번 새로 기다리므로 오래 머물러도 멈춘 것이 아니다", () => {
+    assert.equal(stuckTurn(turn({ phase: "묶음 처리", since: ago(STUCK_PHASE_MIN * 3) }), NOW, never), null)
+  })
+
   test("차례 PR 이 없거나 끝난 기록, 시각을 읽지 못하는 기록은 멈춘 것이 아니다", () => {
     assert.equal(stuckTurn(turn({ pr: null, phase: "머지 뒤 정리", since: ago(600) }), NOW, never), null)
     assert.equal(stuckTurn(turn({ phase: "끝", since: ago(600) }), NOW, never), null)

@@ -10,6 +10,8 @@
 //     1. 기록에 그 PR 의 같은 base SHA 가 있으면 넘어간다. 같은 (PR, base SHA) 에는 두 번 걸지 않는다
 //     2. lib/queue/refresh.ts 의 forkFiles 와 verdict 로 판정한다. 최신이거나 머지 큐가 바로 머지할 PR 은 조용히 넘어간다
 //     3. 아래는 `REFRESH-WAIT #<PR> <이유>(<판정 이유>)` 를 로그에 쓰고 넘어간다.
+//        묶음 기록에 적힌 HEAD(lib/queue/batch-guard.ts)면 `묶음 <id> 에 적힌 HEAD 다`. HEAD 가 바뀌면 묶음에서 빠지고 다시 묶어야 하기 때문이다.
+//        묶음 기록을 읽지 못하면 어느 PR 이 묶였는지 몰라 아무 PR 도 최신화하지 않고 그 까닭을 오류 이유로 둔다. 건드리기 직전에 한 번 더 본다.
 //        머지 큐가 before-merge 의 base 합치기 요청 한도로 보류한 HEAD(state/hook-update-limit.json, lib/queue/hook-update-limit.ts)면
 //        `base 합치기 요청 한도로 보류했다`. update-branch 도 worker 합치기 지시도 하지 않는다. 한도는 사람이 볼 신호라 루프가 합쳐
 //        CI 를 다시 돌리지 않는다. 그 브랜치에 새 커밋이 push 되어 HEAD 가 다르면 지금처럼 판정한다.
@@ -38,7 +40,7 @@
 //        워크트리나 살아 있는 dispatch 가 없거나 send-to-worker 가 3 이면 value 가 orphan 이고 `REFRESH-ORPHAN #<PR> <이유>: <판정 이유>` 를 로그에만 쓴다.
 //        새 worker 는 띄우지 않는다. 2 면 그 틱의 최신화를 멈추고 `send-to-worker 사용법 오류`, 그 밖의 종료 코드(1 은 메인 가드의 거절처럼 보내기 전에 멈춘 것이다)와 worker 목록을 읽지 못한 것은
 //        기록하지 않고 오류 이유로 둔다. 다음 틱이 다시 본다
-//     공개 지식 PR(브랜치 knowledge-public/*)은 3 의 대기 판정 전에 게시 모듈의 합치기 요청(requestBaseMerge)으로 넘기고 update 와 worker 를 하지 않는다.
+//     공개 지식 PR(브랜치 knowledge-public/*)은 3 의 묶음 확인 뒤 나머지 대기 판정 전에 게시 모듈의 합치기 요청(requestBaseMerge)으로 넘기고 update 와 worker 를 하지 않는다.
 //     충돌 처리(pr-conflict)와 메시지와 기록을 합치지 않는다. 충돌한 PR 은 충돌 찾기의 clean 에 없어 이 단계에 오지 않는다.
 //     오류 이유는 `; ` 로 이어 errors 의 refresh 에 둔다(errors.ts 머리 주석의 「오류 줄 억제」)
 
@@ -50,6 +52,7 @@ import type { Found } from "../../lib/pr/conflicts.ts"
 import { localWorkHold } from "../../lib/pr/local-work.ts"
 import { reviewRunning } from "../../core/review-checks.ts"
 import { updateBranch } from "../../lib/github/gh.ts"
+import { batchHold } from "../../lib/queue/batch-guard.ts"
 import { readHookUpdateLimits, updateLimited } from "../../lib/queue/hook-update-limit.ts"
 import { aheadInQueue, forkFiles, inFlight, readRefresh, refreshFile, verdict as refreshVerdict, writeRefresh } from "../../lib/queue/refresh.ts"
 import type { ForkFiles } from "../../lib/queue/refresh.ts"
@@ -107,6 +110,13 @@ async function refreshBehind(ctx: Context, mine: OwnPr[], ci: Record<string, CiE
   }
   const errors = new Set<string>()
   const wait = (pr: OwnPr, why: string) => log(`REFRESH-WAIT #${pr.number} ${why}`)
+  // 묶음에 든 HEAD 거나 묶음 기록을 읽지 못했으면 참이다
+  const batched = (pr: OwnPr, why: string): boolean => {
+    const hold = batchHold(ctx.repo, pr)
+    if (hold?.unread) errors.add(hold.reason)
+    else if (hold) wait(pr, `${hold.reason}(${why})`)
+    return hold !== null
+  }
   // 이번 틱의 결과는 저장할 때까지 told 에도 둔다. 저장하지 못해도 다음 틱이 worker 나 GitHub 에 다시 보내지 않는다
   const keep = (n: number, record: RefreshRecord) => {
     records[String(n)] = record
@@ -128,6 +138,7 @@ async function refreshBehind(ctx: Context, mine: OwnPr[], ci: Record<string, CiE
     const files: ForkFiles = got.files
     const judged = refreshVerdict(files, settings)
     if (judged.action === "skip") continue
+    if (batched(pr, judged.reason)) continue
     // 공개 지식 PR 은 update-branch 도 worker 합치기도 하지 않는다. 게시 모듈(lib/records/knowledge-public-publish.ts)에 합치기를 청한다
     if (isPublicBranch(pr.branch)) {
       if (requestBaseMerge(ctx.repo, pr.branch) === "requested") log(`REFRESH-PUBLIC #${pr.number} 게시 모듈에 기준 브랜치 합치기를 청했다(${judged.reason})`)
@@ -165,6 +176,7 @@ async function refreshBehind(ctx: Context, mine: OwnPr[], ci: Record<string, CiE
       wait(pr, `머지 큐의 차례다(${judged.reason})`)
       continue
     }
+    if (batched(pr, judged.reason)) continue
     const at = iso()
     if (judged.action === "update") {
       const local = localWorkHold(ctx.repo, pr.branch, pr.head)

@@ -141,6 +141,10 @@ export type Options = {
   lastOfTask: string[]
   chains: string[][]
   items: string[]
+  // items 의 PR 을 임시 브랜치에 합쳐 한 번의 CI 로 머지한다(--batch). 이 칸이 없으면 PR 마다 따로 머지한다
+  batch?: boolean
+  // 이어 갈 묶음의 id(--batch-resume)
+  batchResume?: string
 }
 
 // HEAD 의 체크 가운데 롤업에 있는 것(counted)과 롤업에 없던 것(extra). retryAt(ms) 전에는 폴링에서 롤업을 다시 읽지 않는다.
@@ -293,6 +297,11 @@ export class StepState {
   constructor(opts: Options) {
     this.o = opts
   }
+
+  // 묶음(steps/batch.ts)을 처리하는 동안의 묶음 PR 번호(열기 전에는 null)와 차례 기록에 대신 적을 구성 PR 번호. 묶음을 처리하지 않으면 null 이다
+  batching: { pull: number | null; pr: number } | null = null
+  // 래퍼가 PR 마다 띄운 마무리의 인자(lib/queue/batch-entry.ts 의 BATCH_FINISH_ENV). 묶음 기록에 적는다
+  finishArgs = new Map<number, string[]>()
 
   // PR 마다 처음 확인한 HEAD. 큐를 걸 때나 처음 판정할 때 적고, 기준 브랜치만 합친 새 HEAD 로만 옮긴다(steps/read-head.ts)
   readHeads = new Map<string, string>()

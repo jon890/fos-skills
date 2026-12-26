@@ -14,7 +14,7 @@
 //         지우기 전에 원격을 한 번 받아 받은 브랜치만 근거로 쓴다(cleanup/steps/shared.ts 의 RemoteProof). 받지 못하면 같은 줄과 1 이다.
 //         받는 동안 커밋이 생겼을 수 있어, 받았으면 HEAD 와 거쳐 간 커밋을 다시 읽는다.
 //         원격이 없어도 잃을 커밋이 없으면(HEAD 가 그대로이고 거쳐 간 커밋이 로컬 브랜치에 있으면) 받지 않는다.
-//         원격에 있으면 지운다. 다만 움직인 워크트리에 git 이 추적하는 파일의 변경이 있으면 같은 줄과 1 로 거부한다.
+//         원격에 있으면 지운다. 다만 움직인 워크트리에 git 이 추적하는 파일의 변경이 있거나 그 변경을 읽지 못하면 같은 줄과 1 로 거부한다.
 //         HEAD 가 거쳐 간 커밋(HEAD reflog)이 어느 브랜치에도 없거나, HEAD 나 reflog 를 읽지 못해도 같은 줄과 1 이다.
 //         처음 만든 커밋은 보지 않는다. 진행 중인 rebase, git am, merge 가 커밋 안 된 변경을 담아 두었을 수 있어도 같은 줄과 1 이다
 //         (cleanup/remove-worktree.ts 의 stoppedWork). 안에 다른 워크트리가 있으면 `VERIFY-WORKTREE-INNER <경로> <안쪽 경로>` 와 1 로 거부한다.
@@ -136,9 +136,11 @@ function remove(repo: string, name: string): number {
     missing = check(head)
   }
   const lost = missing && (missing.left ?? head!.sha)
-  // 멈춘 동안 git status 가 깨끗할 수 있어 HEAD 가 움직이지 않았어도 본다
+  // 멈춘 동안 git status 가 깨끗할 수 있어 HEAD 가 움직이지 않았어도 본다. 추적 변경은 HEAD 가 움직였을 때만 본다
   const stopped = stoppedWork(path)
-  if (!head || lost || stopped || (head.moved && trackedChanges(path))) {
+  const changes = head?.moved ? trackedChanges(path) : null
+  const unread = changes?.kind === "unread" ? changes.line : null
+  if (!head || lost || stopped || changes?.kind === "dirty" || unread) {
     console.log(`VERIFY-WORKTREE-MOVED ${path} ${head?.sha ?? ""}`)
     const why = !head
       ? "HEAD 나 HEAD 를 옮긴 기록(reflog)을 읽지 못했다"
@@ -151,7 +153,9 @@ function remove(repo: string, name: string): number {
           : stopped
             ? // 끝내면 담아 둔 변경이 작업 폴더로 돌아오고 HEAD 는 만든 커밋이라, 다음 실행은 그 변경을 산출물로 보고 지운다
               `${stopped}. 끝낸 뒤 돌아온 변경은 다음 실행이 지우므로 남길 것은 먼저 커밋해 push 하거나 옮긴다`
-            : `HEAD 가 만든 커밋 ${record.sha} 에서 움직였고 git 이 추적하는 파일에 변경이 있다`
+            : unread
+              ? `HEAD 가 만든 커밋 ${record.sha} 에서 움직였고 git 이 추적하는 파일의 변경을 읽지 못했다 (${unread})`
+              : `HEAD 가 만든 커밋 ${record.sha} 에서 움직였고 git 이 추적하는 파일에 변경이 있다`
     process.stderr.write(`verify-worktree: ${why}. 남길 것이 없으면 git worktree remove --force ${path} 로 직접 지운다\n`)
     return 1
   }

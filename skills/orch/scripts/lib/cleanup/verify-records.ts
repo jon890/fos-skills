@@ -16,7 +16,7 @@
 //     listedWorktrees    저장소의 워크트리와 HEAD
 //     noteOverlaps       HEAD 가 겹친 검증 워크트리를 찾아 기록의 shared 에 적는다. 만들 때, 지우기 전, 정리를 시작할 때 부른다
 //     innerWorktree      안쪽에 있는 다른 워크트리. 없으면 null
-//     trackedChanges     git 이 추적하는 파일에 변경이 있는지. 읽지 못하면 있다고 본다
+//     trackedChanges     git 이 추적하는 파일에 변경이 있는지. 읽지 못하면 있다고 보지 않고 오류의 첫 줄을 돌려준다
 //     verifyName         이름이 쓸 수 있는 꼴이면 null, 아니면 이유
 //     verifyPath         그 이름의 워크트리 경로
 //     writeVerifyRecord  기록을 쓴다. 옆 파일에 쓰고 rename 한다
@@ -179,8 +179,22 @@ export function innerWorktree(listed: ListedWorktree[], path: string): string | 
   return listed.find((worktree) => worktree.path.startsWith(outer))?.path ?? null
 }
 
-// 서브모듈을 무시하는 설정이 있어도 그 변경을 본다
-export function trackedChanges(path: string): boolean {
+// git 이 추적하는 파일의 변경을 읽은 결과. unread 는 git status 가 실패한 것이고, line 은 오류의 첫 줄이다
+export type TrackedState = { kind: "clean" } | { kind: "dirty" } | { kind: "unread"; line: string }
+
+function firstErrorLine(text: string): string {
+  return (
+    text
+      .split("\n")
+      .find((row) => row.trim() !== "")
+      ?.trim() || "오류 글이 없다"
+  )
+}
+
+// 서브모듈을 무시하는 설정이 있어도 그 변경을 본다. 읽지 못하면 있다고 보지 않고 오류의 첫 줄을 돌려준다
+export function trackedChanges(path: string): TrackedState {
   const status = git(path, ["status", "--porcelain", "--ignore-submodules=none"])
-  return status.code !== 0 || status.stdout.split("\n").some((line) => line !== "" && !line.startsWith("??"))
+  if (status.code !== 0) return { kind: "unread", line: firstErrorLine(status.stderr) }
+  const changed = status.stdout.split("\n").some((line) => line !== "" && !line.startsWith("??"))
+  return { kind: changed ? "dirty" : "clean" }
 }

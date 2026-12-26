@@ -10,6 +10,7 @@ import { appendFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realp
 import { tmpdir } from "node:os"
 import { delimiter, dirname, join } from "node:path"
 import { after, afterEach, before, beforeEach, describe, test } from "node:test"
+import { batchMember, batchPull, batchRecord, putBatch } from "../../tests/fixtures/batch-record.ts"
 import { memoryCalls, prsState, writeMemorySpec } from "../../tests/fixtures/github-spec.ts"
 import { MemoryGit } from "../../../../modules/testkit/git-memory.ts"
 import { memoryLoopRepo, must, tickCall } from "../../tests/helpers/loop-tick.ts"
@@ -527,5 +528,73 @@ describe("before-merge 합치기 요청 한도", () => {
     write(orchFile("state", "hook-update-limit.json"), JSON.stringify({ "7": entry("c".repeat(40)) }))
     await once()
     assert.deepEqual(updates(), [[7, a.head]])
+  })
+})
+
+describe("묶음에 든 PR", () => {
+  test("묶음 기록에 적힌 HEAD 는 최신화하지 않고 REFRESH-WAIT 를 내며, 다른 PR 은 최신화한다", async () => {
+    const a = branch("feat-7", { "modules/api/A.java": "api\n" })
+    const b = branch("feat-8", { "modules/web/W.java": "web\n" })
+    advanceMain({ "contracts/a.yaml": "b\n" })
+    prs({ number: 7, name: "feat-7", head: a.head }, { number: 8, name: "feat-8", head: b.head })
+    putBatch(orchFile(), batchRecord([batchMember(7, a.head)]))
+    const output = await once()
+    assert.deepEqual(updates(), [[8, b.head]])
+    assert.deepEqual(lines(output, "REFRESH-WAIT"), ["REFRESH-WAIT #7 묶음 b1 에 적힌 HEAD 다(공용 경로: contracts/a.yaml)"])
+  })
+
+  test("판정하는 사이 묶음에 든 PR 은 최신화하지 않는다", async () => {
+    const web = branch("feat-7", { "modules/web/W.java": "web\n" })
+    const api = branch("feat-8", { "modules/api/B.java": "api8\n" })
+    advanceMain({ "contracts/a.yaml": "b\n" })
+    prs({ number: 7, name: "feat-7", head: web.head }, { number: 8, name: "feat-8", head: api.head })
+    // 8 만 큐에 있다. 7 을 판정한 뒤 8 의 변경을 읽는 사이에 7 이 묶음에 든다
+    writeFileSync(join(tmp, "ps-lines.txt"), "99998 node merge_queue.ts 8\n")
+    write(orchFile("state", "queue-turn", "99998.json"), JSON.stringify({ pid: 99998, prs: [8], pr: 8, phase: "체크 대기", since: new Date().toISOString() }))
+    const run = memGit.run.bind(memGit)
+    // forkFiles 만 -z 로 이름을 읽는다. 7 의 첫 확인 뒤에 큐의 8 을 읽을 때 7 이 묶음에 들게 한다
+    memGit.run = (args, opts) => {
+      if (args.includes("diff") && args.includes("--name-only") && args.includes("-z") && args.includes(api.head)) putBatch(orchFile(), batchRecord([batchMember(7, web.head)]))
+      return run(args, opts)
+    }
+    const output = await once()
+    assert.deepEqual(updates(), [])
+    assert.ok(
+      lines(output, "REFRESH-WAIT").some((line) => line.startsWith("REFRESH-WAIT #7 묶음 b1 에 적힌 HEAD 다")),
+      output,
+    )
+  })
+
+  test("묶음 기록을 읽지 못하면 아무 PR 도 최신화하지 않고 WATCH-ERROR 로 까닭을 낸다", async () => {
+    const a = branch("feat-7", { "modules/api/A.java": "api\n" })
+    advanceMain({ "contracts/a.yaml": "b\n" })
+    prs({ number: 7, name: "feat-7", head: a.head })
+    putBatch(orchFile(), "{")
+    const output = await once()
+    assert.deepEqual([updates(), records()], [[], {}])
+    assert.match(output, /WATCH-ERROR refresh: 묶음 기록을 읽지 못해 어느 PR 이 묶였는지 모른다/)
+  })
+
+  // 뒤처진 임시 PR 과 충돌한 임시 PR. 구성 PR 7 은 충돌하지 않는다
+  test("임시 브랜치의 PR 은 뒤처지거나 충돌하거나 CI 가 실패해도 루프가 아무것도 하지 않는다", async () => {
+    const member = branch("feat-7", { "modules/web/W.java": "web\n" })
+    const behind = branch("orch/batch/b1-1", { "modules/api/A.java": "api\n" })
+    const clash = branch("orch/batch/b1-2", { "contracts/a.yaml": "mine\n" })
+    advanceMain({ "contracts/a.yaml": "b\n" })
+    const failed = [{ __typename: "CheckRun", name: "test", status: "COMPLETED", conclusion: "FAILURE" }]
+    prs(
+      { number: 7, name: "feat-7", head: member.head, draft: true },
+      { number: 90, name: "orch/batch/b1-1", head: behind.head },
+      { number: 91, name: "orch/batch/b1-2", head: clash.head, rollup: failed },
+    )
+    putBatch(orchFile(), batchRecord([batchMember(7, member.head)], { phase: "checking", pending: [], current: batchPull([7], { head: behind.head }) }))
+    const output = await once()
+    assert.deepEqual(updates(), [])
+    assert.deepEqual(sends(), [])
+    assert.doesNotMatch(output, /#9[01]|CONFLICT-ORPHAN 9[01]/)
+    assert.deepEqual(
+      events().filter((event) => event.pr === 90 || event.pr === 91),
+      [],
+    )
   })
 })
