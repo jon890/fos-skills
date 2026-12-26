@@ -45,11 +45,11 @@ export const SET: HelpDoc = {
 
 export const STEP: HelpDoc = {
   command: "orch board step",
-  purpose: `번호가 붙은 단계를 고친다. auto, ask, wait, plain 은 번호 뒤의 표시만 바꾼다.
-  [auto] 이미 허락된 일. 묻지 않고 띄운다. 기능 루프의 다음 단계, 배포, 리뷰 반영, 머지, 회차 뒤 정리에 붙이고, 글에 (스펙: <경로>), (계획: <경로>), (앞 사건: #N merge) 중 하나를 근거로 적는다. PR 없는 보고 뒤는 (앞 사건: 보고)다. 앞 사건만 근거인 기능 단계 줄은 auto-check 없이 STEP-READY 의 다음: 대로 띄운다. board.auto_advance 가 false 면 다음 단계 줄은 [ask] 다.
+  purpose: `단계를 고친다. auto, ask, wait, plain 은 표시만 바꾼다. 글은 처음 봐도 알게 적는다("로컬 확인용 자리" 대신 "확인용 서버로 다시 확인한다").
+  [auto] 이미 허락돼 묻지 않고 띄운다. 기능 루프의 다음 단계, 배포, 리뷰 반영, 머지, 회차 뒤 정리에 붙이고, 근거로 (스펙: <경로>), (계획: <경로>), (앞 사건: #N merge), PR 없는 보고 뒤면 (앞 사건: 보고) 중 하나를 적는다. 앞 사건만 근거인 기능 단계 줄은 auto-check 없이 STEP-READY 의 다음: 대로 띄운다. board.auto_advance 가 false 면 다음 단계 줄은 [ask] 다.
   [ask] 사용자에게 묻는다. 새 결정, 지시서의 허락 밖인 real 쓰기와 배포.
-  [wait] 기다린다. \`YYYY-MM-DD HH:MM\`(이 컴퓨터 시각), \`PR #N 머지\`, \`사건 <이름>\`(설정 board.wait_events)은 저절로 끝난다. 그 밖은 \`누구/무엇\` 40자 안으로 적고 조건이 풀리면 코디네이터가 done 으로 끝낸다.
-사건 단계([pr], [merge], [deploy], [release], 줄 끝 \`(#N merge)\`)는 그 사건이 끝낸다. 표시를 붙이지 않는다.`,
+  [wait] 기다린다. \`YYYY-MM-DD HH:MM\`(이 컴퓨터 시각), \`PR #N 머지\`, \`사건 <이름>\`(설정 board.wait_events)은 저절로 풀린다. \`PR #N 머지\` 는 연결된 PR 이면 단계가 끝나고, 다른 항목의 PR 이면 할 일로 바뀐다. 그 밖은 \`누구/무엇\` 40자 안으로 적고 풀리면 done 으로 끝낸다.
+사건 단계([pr], [merge], [deploy], [release], 줄 끝 \`(#N merge)\`)는 그 사건이 끝낸다. 표시하지 않는다.`,
   args: '<항목> <번호> done|undo | text "<글>" [--on "<PR> <사건>"] | auto|ask|plain | wait ["<조건>"]',
   options: [["--on", "text 와만. 줄 끝에 (#PR 사건)을 단다. 사건은 pr, merge, deploy, release"], ...COMMON],
   exit: EXIT,
@@ -58,7 +58,7 @@ export const STEP: HelpDoc = {
 export const ADD_STEP: HelpDoc = {
   command: "orch board add-step",
   purpose:
-    "단계를 더한다. 사용자 마일스톤만 80자 안으로 적는다. 앞에 [auto], [ask], [wait: 누구/무엇] 표시를 붙일 수 있다(고르는 법은 step --help). 표시 없는 줄은 코디네이터가 끝낸다. --on 을 붙인 줄은 그 사건이 끝낸다. 하나라도 붙이면 나머지 줄과 항목 상태는 코디네이터가 고치므로, PR 이 끝낼 줄마다 붙인다. 띄우기가 단계를 만든 항목(stages 칸이 있다)에는 붙이지 않는다. stages 칸도 --on 줄도 없는 항목은 글에 적은 #N PR 이 머지되면 끝나므로, 머지 뒤에 할 일이면 `(앞 사건: #N merge)` 로 적는다.",
+    '단계를 더한다. 사용자 마일스톤만 80자 안으로, 처음 보는 사람도 알게 적는다("로컬 확인용 자리" 대신 "확인용 서버로 다시 확인한다"). 앞에 [auto], [ask], [wait: 누구/무엇] 표시를 붙일 수 있다(고르는 법은 step --help). [wait: PR #N 머지] 는 연결된 PR 이면 단계가 끝나고, 다른 항목의 PR 이면 할 일로 바뀐다. 표시 없는 줄은 코디네이터가 끝낸다. --on 을 붙인 줄은 그 사건이 끝낸다. 하나라도 붙이면 나머지 줄과 항목 상태는 코디네이터가 고치므로, PR 이 끝낼 줄마다 붙인다. 띄우기가 단계를 만든 항목(stages 칸이 있다)에는 붙이지 않는다. stages 칸도 --on 줄도 없는 항목은 글에 적은 #N PR 이 머지되면 끝나므로, 머지 뒤에 할 일이면 `(앞 사건: #N merge)` 로 적는다.',
   args: '<항목> "<글>" [--on "<PR> <사건>"]',
   options: [["--on", "줄 끝에 (#PR 사건)을 단다. 사건은 pr, merge, deploy, release"], ...COMMON],
   exit: EXIT,
@@ -91,7 +91,7 @@ export const CLEAR_DONE: HelpDoc = {
 
 export const UNDO: HelpDoc = {
   command: "orch board undo",
-  purpose: "루프가 마지막으로 자동 반영한 것(머지, 연결, 확인 통과)을 한 번에 되돌린다. 반영 뒤 그 줄이나 칸이 바뀌었으면 거절한다. 되돌린 PR 은 다시 반영하지 않는다.",
+  purpose: "마지막으로 자동 반영한 것(루프의 머지, 연결, 확인 통과나 audit --apply 의 고침)을 한 번에 되돌린다. 반영 뒤 그 줄이나 칸이 바뀌었으면 거절한다. 되돌린 PR 은 다시 반영하지 않는다.",
   args: "<항목> [옵션]",
   options: COMMON,
   exit: EXIT,
@@ -295,6 +295,15 @@ export const SYNC: HelpDoc = {
   exit: "0 반영했다(건너뛴 항목이 있어도), 1 보드를 읽지 못했거나 명령 실패, 2 사용법 오류",
 }
 
+export const AUDIT: HelpDoc = {
+  command: "orch board audit",
+  purpose:
+    "보드 전체를 PR, 이슈의 실제 상태와 한 번에 대조한다. 사용자가 할 것, 막고 있는 것(원인마다 기다리는 항목과 단계, 많이 막는 순서), 진행 중, 정리할 것의 네 묶음을 낸다. --apply 는 확실한 것만 고친다: 항목의 doing 과 wait, 끝난 PR 의 `중간 과정:` 줄, 머지된 다른 항목의 PR 을 기다리던 표시. 나머지(끝난 번호를 가리키는 단계, 저절로 풀리지 않는 대기, 사흘 넘게 그대로인 항목, 동기화 전인 항목)는 후보로만 낸다. 읽지 못한 것은 고치지 않는다. 고친 것은 orch board undo <항목> 으로 되돌린다.",
+  args: "[--apply] [--json] [옵션]",
+  options: [["--apply", "확실한 것을 고친다. 없으면 읽기만 한다"], ["--json", "같은 자료를 JSON 하나로"], ...COMMON.filter(([name]) => name !== "--full")],
+  exit: "0 성공(보드가 없으면 건너뛴다), 1 보드를 읽지 못했거나 고치지 못한 항목이 있음, 2 사용법 오류",
+}
+
 export const TIDY: HelpDoc = {
   command: "orch board tidy",
   purpose:
@@ -368,6 +377,7 @@ export const BOARD_HELP: Record<string, HelpDoc> = {
   "board issue": ISSUE,
   "board handoff": HANDOFF,
   "board sync": SYNC,
+  "board audit": AUDIT,
   "board tidy": TIDY,
   "board release": RELEASE,
   "board follow": FOLLOW,

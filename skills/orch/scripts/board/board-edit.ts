@@ -593,7 +593,7 @@ export async function main(argv: string[]): Promise<number> {
       return 1
     }
     const { undone } = JSON.parse(result.stdout) as { undone: { id: string; kind: string; pr: string; kept?: string[] } }
-    console.log(`BOARD-UNDO ${undone.id} ${undone.kind} PR #${undone.pr}${undone.kept?.length ? ` (지금 값으로 둔 칸: ${undone.kept.join(", ")})` : ""}`)
+    console.log(`BOARD-UNDO ${undone.id} ${undone.kind}${undone.kind === "audit" ? "" : ` PR #${undone.pr}`}${undone.kept?.length ? ` (지금 값으로 둔 칸: ${undone.kept.join(", ")})` : ""}`)
     return 0
   }
   process.stderr.write(verb === "set" ? dropFlagAdvice(result.stderr) : result.stderr)

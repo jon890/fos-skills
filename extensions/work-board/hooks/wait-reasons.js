@@ -177,22 +177,25 @@ export function waitCauses(items) {
     )
 }
 
-// 항목 둘 이상이 함께 기다리는 원인. 항목이 많은 순서, 같으면 단계가 많은 순서, 그것도 같으면 보드에 나온 순서다.
+// 같은 원인끼리 묶은 것. 항목이 많은 순서, 같으면 단계가 많은 순서, 그것도 같으면 보드에 나온 순서다. orch board audit 의 막힘 목록이 쓴다.
 // PR 은 사건이 달라도 저장소와 번호가 같으면 하나로 묶는다. root(이 보드의 주 checkout)를 주면 그 경로를 적은 PR 을 저장소를 적지 않은 PR 과 같게 본다.
-// 값: { cause(첫 원인), items(항목 수), doing(그 가운데 진행 중 항목 수), steps(단계 수. 참고 줄은 세지 않는다) }
-export function waitCauseGroups(causes, root = "") {
+// 값: { cause(첫 원인), items(항목 수), doing(그 가운데 진행 중 항목 수), steps(단계 수. 참고 줄은 세지 않는다), waits({ id, step } 목록) }
+export function groupCauses(causes, root = "") {
   const groups = new Map()
   for (const found of causes) {
     const cause = found.kind === "pr" && found.repo === root ? { ...found, repo: "" } : found
     const key = JSON.stringify(cause.kind === "pr" ? ["pr", cause.repo, cause.pr] : [cause.kind, cause.text])
-    const group = groups.get(key) ?? { cause, ids: new Set(), doing: new Set(), steps: 0 }
+    const group = groups.get(key) ?? { cause, ids: new Set(), doing: new Set(), steps: 0, waits: [] }
     group.ids.add(cause.id)
     if (cause.status === "doing") group.doing.add(cause.id)
     if (cause.step !== null) group.steps += 1
+    group.waits.push({ id: cause.id, step: cause.step })
     groups.set(key, group)
   }
-  return [...groups.values()]
-    .filter((group) => group.ids.size > 1)
-    .map(({ cause, ids, doing, steps }) => ({ cause, items: ids.size, doing: doing.size, steps }))
-    .sort((a, b) => b.items - a.items || b.steps - a.steps)
+  return [...groups.values()].map(({ cause, ids, doing, steps, waits }) => ({ cause, items: ids.size, doing: doing.size, steps, waits })).sort((a, b) => b.items - a.items || b.steps - a.steps)
+}
+
+// 항목 둘 이상이 함께 기다리는 원인. 보드 창의 대기 묶음이 쓴다
+export function waitCauseGroups(causes, root = "") {
+  return groupCauses(causes, root).filter((group) => group.items > 1)
 }

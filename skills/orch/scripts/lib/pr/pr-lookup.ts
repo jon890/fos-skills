@@ -8,6 +8,7 @@
 //                묶음 조회가 실패하거나 저장소 주소를 읽지 못하면 그 이름은 list 가 이름마다 `gh pr list --head` 로 읽는다.
 //                보드 맞추기는 이름의 PR 을 모두 읽었다고 확인된 때만 묶음 결과를 쓴다(complete). 5 개가 찼으면 더 있을 수 있어 부르는 쪽이 다시 읽는다
 //   번호별 상태  번호마다 GraphQL `pullRequest(number:)` 를 별칭으로 묶는다. 정리는 새로 읽고(details), 보드 맞추기는 isDraft 도 함께 읽는다(snapshots)
+//                정할 것 조사(orch board audit)는 PR 과 이슈가 섞인 번호를 새로 읽는다(refs)
 //   열린 PR base `gh pr list --state open --limit 1000` 한 번이다. 실패하거나 1000 개가 다 찼으면 null 이고, 부르는 쪽이 이름마다 묻는다
 //   머지된 PR    로컬 브랜치 끝 커밋이 그 PR 의 것으로 확인된 MERGED PR 을 남긴다(rememberMerged, 형식은 merged-prs.schema.ts).
 //                MERGED 는 다시 바뀌지 않는다. 같은 브랜치의 끝 커밋이 그대로면 다음 실행은 gh 를 부르지 않는다(cachedMerged).
@@ -17,6 +18,7 @@
 // 조회 결과의 PR 은 `gh pr list --json` 과 같은 꼴(author 는 { login })이다. 판정은 부르는 쪽이 한다.
 
 import { github, jsonResult } from "../github/port.ts"
+import type { Got, PrNode, RepoRef } from "../github/types.ts"
 import { isObject } from "../../core/json.ts"
 import { apiTarget } from "../github/gh.ts"
 import { HEADS_PAGE, parseNumbers, PR_STATES, validPrs } from "../github/pr-queries.ts"
@@ -26,6 +28,8 @@ import { parseMergedPrs, type MergedPrs } from "./merged-prs.schema.ts"
 
 export type Pr = Record<string, unknown> & { number: number; state: string }
 export type Listed = { ok: boolean; prs: Pr[] }
+// 번호 하나가 가리키는 것. 이슈의 draft 는 거짓이고 head 는 빈 글이다
+export type NumberRef = { kind: "pr" | "issue"; state: string; draft: boolean; head: string }
 
 export const BATCH = 40
 export const OPEN_LIMIT = 1000
@@ -108,6 +112,14 @@ export class PrLookup {
     return prs && prs.length < HEADS_PAGE ? prs : null
   }
 
+  // prefetch 로 읽은 그 이름의 PR 전부. 묶음의 한 쪽이 찼으면 그 이름만 목록으로 다시 읽는다. 읽지 못했으면 null 이다
+  all(name: string): Pr[] | null {
+    const known = this.complete(name)
+    if (known || !this.heads.has(name)) return known
+    const done = jsonResult<unknown>(github().pulls.list({ state: "all", head: name, limit: 100, fields: this.fields }, { cwd: this.repo, prHistory: false, lookup: "head-one" }))
+    return done.ok ? validPrs(done.data) : null
+  }
+
   // 그 이름을 head 로 둔 PR. 묶음으로 읽지 못한 이름은 `gh pr list --head` 로 읽는다.
   // 빈 목록은 ok 와 [] 다. JSON 이 아니거나 목록이 아니거나 state 가 모르는 값이면 ok 가 false 다
   list(name: string): Listed {
@@ -164,14 +176,30 @@ export class PrLookup {
     return found
   }
 
+  // 번호마다 PR 이나 이슈의 상태. 묶음 조회만 하고 읽지 못한 번호는 담지 않는다
+  refs(numbers: readonly number[]): Map<number, NumberRef> {
+    const found = new Map<number, NumberRef>()
+    const read = { cwd: this.repo, lookup: "numbers-batch" as const }
+    for (const [n, node] of this.inBatches([...new Set(numbers)], (target, chunk) => github().pulls.refsByNumbers(target, chunk, read))) {
+      const { __typename: type, state, issueState, isDraft, headRefName } = node
+      if (type === "PullRequest" && PR_STATES.has(state as string)) found.set(n, { kind: "pr", state: state as string, draft: isDraft === true, head: String(headRefName ?? "") })
+      if (type === "Issue" && (issueState === "OPEN" || issueState === "CLOSED")) found.set(n, { kind: "issue", state: issueState, draft: false, head: "" })
+    }
+    return found
+  }
+
   private batchNumbers(numbers: readonly number[], includeHead: boolean, draft?: true): Map<number, Record<string, unknown>> {
-    const found = new Map<number, Record<string, unknown>>()
+    const read = { cwd: this.repo, lookup: "numbers-batch" as const, ...(draft ? { draft } : {}) }
+    return this.inBatches(numbers, (target, chunk) => github().pulls.byNumbers(target, chunk, includeHead, read))
+  }
+
+  private inBatches(numbers: readonly number[], ask: (target: RepoRef, chunk: readonly number[]) => Got<Map<number, PrNode>>): Map<number, PrNode> {
+    const found = new Map<number, PrNode>()
     const todo = numbers.filter((n) => n <= MAX_NUMBER)
     const target = todo.length ? this.repoTarget() : null
     for (let at = 0; target && at < todo.length; at += BATCH) {
       const chunk = todo.slice(at, at + BATCH)
-      const read = { cwd: this.repo, lookup: "numbers-batch" as const, ...(draft ? { draft } : {}) }
-      const done = github().pulls.byNumbers({ host: target.host, slug: `${target.owner}/${target.name}` }, chunk, includeHead, read)
+      const done = ask({ host: target.host, slug: `${target.owner}/${target.name}` }, chunk)
       for (const [n, node] of done.ok ? done.value : partialNumbers(done.failure.stdout, chunk)) found.set(n, node)
     }
     return found

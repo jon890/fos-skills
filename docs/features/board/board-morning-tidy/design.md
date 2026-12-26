@@ -47,7 +47,7 @@ REQ2 의 새로 닫는 두 경우는 단계를 모두 끝낸 항목과, 답이 �
 | `skills/orch/scripts/core/board-tidy.ts` | 닫을 항목, 확실한 중복, 합칠 수 없는 이유, 묶음 후보를 정한다. 외부를 조회하지 않는다 |
 | `skills/orch/scripts/board/board-tidy.ts` | 아래 네 명령, 외부 조회, 상태 파일 |
 | `skills/orch/hooks/night-log-morning.ts` | 오늘 정리하지 않았으면 사용자 입력에서 `orch board tidy` 를 안내한다. 세션마다 하루 한 번이다 |
-| 보드 창의 "오늘 시작" 버튼 | 끝난 항목을 비운 다음 `orch board tidy` 를 부르게 한다 |
+| 보드 창의 "오늘 시작" 버튼 | [`orch board audit --apply`](../board-audit/spec.md) 로 상태를 맞추고 끝난 항목을 비운 다음 `orch board tidy` 를 부르게 한다 |
 | 코디네이터 | 비슷한 작업인지 판단하고 사용자에게 묻는다 |
 
 ### 정리 안내에서 빼는 입력

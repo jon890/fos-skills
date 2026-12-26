@@ -20,7 +20,7 @@ import type { Connection, ReviewPageRequest } from '../../scripts/lib/github/rev
 export type MemoryMethod =
   | 'repos.requiredChecks' | 'repos.currentUser' | 'repos.permission' | 'repos.info'
   | 'repos.behindBy' | 'repos.rest' | 'repos.urlAsync' | 'repos.createBranch' | 'repos.deleteBatchBranch'
-  | 'pulls.byHeads' | 'pulls.closedByHeads' | 'pulls.byNumbers' | 'pulls.replyRows' | 'pulls.titlesAsync'
+  | 'pulls.byHeads' | 'pulls.closedByHeads' | 'pulls.byNumbers' | 'pulls.refsByNumbers' | 'pulls.replyRows' | 'pulls.titlesAsync'
   | 'pulls.view' | 'pulls.files' | 'pulls.texts' | 'pulls.reviews' | 'pulls.unresolvedThreads' | 'pulls.updateBranch'
   | 'pulls.viewJson' | 'pulls.list' | 'pulls.merge' | 'pulls.editBase' | 'pulls.setDraft' | 'pulls.comment' | 'pulls.create' | 'pulls.edit' | 'pulls.close'
   | 'checks.rollup' | 'checks.headRuns' | 'checks.run' | 'checks.job' | 'checks.runJobs' | 'checks.commitStatuses'
@@ -358,6 +358,13 @@ export class MemoryGitHub implements GitHub {
       () => new Map(numbers.flatMap((n) => {
         const pr = this.pr(n)
         return pr ? [[n, { state: pr.state ?? 'OPEN', ...(withHead ? { headRefName: pr.headRefName ?? null } : {}) }] as const] : []
+      }))),
+    refsByNumbers: (ref, numbers, read) => this.answer('pulls.refsByNumbers', [ref, numbers, read], ghArgv.refsByNumbers(ref, numbers, read), ref.host,
+      () => new Map(numbers.flatMap((n): [number, Record<string, unknown>][] => {
+        const pr = this.pr(n)
+        if (pr) return [[n, { __typename: 'PullRequest', state: pr.state ?? 'OPEN', isDraft: pr.isDraft === true, headRefName: pr.headRefName ?? null }]]
+        const issue = this.state.issues[`${ref.slug.toLowerCase()}#${n}`]
+        return issue ? [[n, { __typename: 'Issue', issueState: String(issue.state ?? 'open').toUpperCase() }]] : []
       }))),
     replyRows: (ref, n, kind, read) => this.answer('pulls.replyRows', [ref, n, kind, read], ghArgv.replyRows(ref, n, kind, read), ref.host,
       () => (this.state.replies[`${n}:${kind}`] ?? []).map((row) => row.join('\t') + '\n').join('')),

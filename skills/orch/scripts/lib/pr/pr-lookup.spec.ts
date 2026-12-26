@@ -47,6 +47,27 @@ test("GH_REPO 가 있으면 기준 저장소를 묻지 않고 GH_REPO 의 저장
   assert.deepEqual(targets("other/repo"), read("ghe.example", "other/repo"))
 })
 
+test("번호가 PR 인지 이슈인지와 상태를 묶음 조회 한 번으로 읽고, 없는 번호는 담지 않는다", () => {
+  const memory = new MemoryGitHub({
+    repo: { url: "https://github.example/owner/repo" },
+    prs: { 41: { state: "OPEN", isDraft: true, headRefName: "feat/a" }, 42: { state: "MERGED" } },
+    issues: { "owner/repo#7": { title: "", state: "closed", comments: [], assignees: [] } },
+  })
+  const refs = withGitHub(memory, () => new PrLookup("/repo", "number,state").refs([41, 42, 7, 99]))
+  assert.deepEqual(
+    [...refs],
+    [
+      [41, { kind: "pr", state: "OPEN", draft: true, head: "feat/a" }],
+      [42, { kind: "pr", state: "MERGED", draft: false, head: "" }],
+      [7, { kind: "issue", state: "CLOSED", draft: false, head: "" }],
+    ],
+  )
+  assert.deepEqual(
+    memory.calls.map(({ method }) => method),
+    ["repos.info", "pulls.refsByNumbers"],
+  )
+})
+
 test("실패한 묶음 조회의 출력을 읽지 못하면 아무 상태도 담지 않고 다시 묻지 않는다", () => {
   for (const stdout of ["", "{", '{"message":"Bad gateway"}']) assert.deepEqual(lookup(stdout), { states: [], calls: ["repos.info", "pulls.byNumbers"] })
 })

@@ -2002,7 +2002,7 @@ const WORKER_REPLY_PROMPT =
 export const START_PROMPT = [
   "오늘 작업을 시작하자.",
   "1. 먼저 어제 미룬 결정과 아침에 확인하기로 한 목록을 모아 줘. 보드의 결정 필요(decide) 항목과 끝나지 않은 확인 단계, 어제 대화에서 미룬 결정, 답하지 않은 worker 질문을 찾아 맨 앞에 짧게 보여 주고, 지금 정할 수 있는 것은 바로 물어봐 줘.",
-  "2. orch cleanup handoff --apply 로 끝난 지시서를 정리해 줘. 그다음 보드 상태와 단계는 orch board 명령으로 오늘 기준에 맞추고, done 항목은 orch board del --done 으로 비워 줘. 비운 다음 orch board tidy 를 돌리고 정리 전후의 항목 수와 바뀐 항목을 짧게 알려 줘. 묶을 후보가 나오면 비슷한 작업만 orch board tidy propose 로 묶어 나에게 한 번에 묻고, 내가 고른 것만 pick 으로 합쳐 줘. board.json 은 직접 고치지 마.",
+  "2. orch cleanup handoff --apply 로 끝난 지시서를 정리해 줘. 그다음 orch board audit --apply 로 보드 상태를 실제 PR, 이슈와 맞추고, 후보로만 낸 것은 실제 상태와 대조해 orch board 명령으로 고쳐 줘. done 항목은 orch board del --done 으로 비워 줘. 비운 다음 orch board tidy 를 돌리고 정리 전후의 항목 수와 바뀐 항목을 짧게 알려 줘. 묶을 후보가 나오면 비슷한 작업만 orch board tidy propose 로 묶어 나에게 한 번에 묻고, 내가 고른 것만 pick 으로 합쳐 줘. board.json 은 직접 고치지 마.",
   "3. 남은 워크트리, 세션, 머지된 브랜치 정리는 상주 루프의 cleanup-sweep 이 맡는다. 루프가 정리하지 못하고 남긴 것만 알려 줘.",
   "4. orch loop status 로 상주 루프가 도는지 확인하고 꺼져 있으면 orch loop start 로 다시 띄워 줘. 쌓인 worker 보고도 처리해 줘.",
   "5. 열린 PR 의 CI 와 리뷰, 막힌 것, 내가 정할 것을 짧게 보고하고 정할 것은 바로 물어봐 줘.",
@@ -2025,12 +2025,14 @@ function blockerRules(first, { askHuman, replyRule }) {
 }
 
 export const DECIDE_PROMPT = [
-  "지금 정할 것을 모아 물어봐 줘.",
-  "1. 보드의 결정 필요(decide) 항목과 그 줄, 답하지 않은 worker 질문, 이번 대화에서 미룬 결정을 모아 줘.",
-  "2. 이미 정했거나 외부 답을 기다리는 것은 빼고, 뺀 이유를 한 줄씩 적어 줘.",
-  "3. 항목마다 배경, 선택지, 권장안과 이유를 먼저 보여 준 뒤 AskUserQuestion 으로 4개씩 물어봐 줘. 권장안은 첫 선택지에 (Recommended) 를 붙여 줘.",
-  "4. 답한 보드 줄은 fos-skills 플러그인의 extensions/work-board/bin/board.ts mark <id> <n> 으로 끝내고, 답을 기다리는 worker 에게 전해 줘. " + WORKER_REPLY_PROMPT,
-  ...blockerRules(5, { askHuman: "사람이 정할 것만 결정으로 물어봐 줘.", replyRule: "4번 규칙대로" }),
+  "보드에서 막힌 것을 조사해 정리하고, 내가 정할 것만 물어봐 줘.",
+  "1. orch board audit --apply 를 돌려 줘. 보드 전체를 실제 PR, 이슈와 대조해 확실한 것은 고치고 나머지는 후보로 낸다. 항목마다 gh 를 따로 부르지 마.",
+  "2. 명령이 후보로만 낸 것은 실제 상태와 대조해 orch board 명령으로 고쳐 줘. 글에 나온 번호가 끝났다는 이유만으로 단계를 끝내지 말고, 읽지 못한 것은 고치지 말고 읽지 못했다고 적어 줘.",
+  "3. 사용자가 할 것, 막고 있는 것, 진행 중, 이번에 정리한 것의 네 묶음을 표 하나로 짧게 보고해 줘. 막고 있는 것에는 원인마다 기다리는 항목을 적어 줘.",
+  "4. 남은 것 가운데 내가 정할 것만 모아 줘. 보드의 결정 필요(decide) 항목과 그 줄, 답하지 않은 worker 질문, 이번 대화에서 미룬 결정을 보고, 이미 정했거나 외부 답을 기다리는 것은 빼고 뺀 이유를 한 줄씩 적어 줘.",
+  "5. 항목마다 배경, 선택지, 권장안과 이유를 먼저 보여 준 뒤 AskUserQuestion 으로 4개씩 물어봐 줘. 권장안은 첫 선택지에 (Recommended) 를 붙여 줘.",
+  "6. 답한 보드 줄은 fos-skills 플러그인의 extensions/work-board/bin/board.ts mark <id> <n> 으로 끝내고, 답을 기다리는 worker 에게 전해 줘. " + WORKER_REPLY_PROMPT,
+  ...blockerRules(7, { askHuman: "사람이 정할 것만 결정으로 물어봐 줘.", replyRule: "6번 규칙대로" }),
 ].join("\n")
 
 // 「오늘 마무리」 는 「오늘 시작」 의 짝이다. 밤에 미룬 결정을 아침의 START_PROMPT 1번이 모은다

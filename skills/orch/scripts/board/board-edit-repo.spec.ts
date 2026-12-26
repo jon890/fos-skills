@@ -158,6 +158,17 @@ test("board tidy 와 tidy undo 는 진입점에서 정리 스크립트로 간다
   assert.equal((await run(["tidy", "pick"])).code, 2)
 })
 
+test("board audit 은 진입점에서 조사 스크립트로 가고, 읽기만 하면 메인을 묻지 않는다", async () => {
+  const run = (args: string[]) => inEntry((start) => entry(["board", ...args], start))
+  save([item()])
+  const before = readFileSync(file, "utf8")
+  const audit = await run(["audit"])
+  assert.equal(audit.code, 0, audit.err)
+  assert.match(audit.out, /^BOARD-AUDIT /)
+  assert.equal(readFileSync(file, "utf8"), before)
+  assert.equal((await run(["audit", "extra"])).code, 2)
+})
+
 test("상태 없이 업무 칸을 넣고 고치고 지운다", async () => {
   save([item({ status: "wait" })])
   mkdirSync(join(repo, ".orch"), { recursive: true })

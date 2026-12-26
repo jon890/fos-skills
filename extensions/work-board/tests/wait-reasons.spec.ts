@@ -6,7 +6,7 @@
 import assert from "node:assert/strict"
 import { describe, test } from "node:test"
 import * as board from "../hooks/register.js"
-import { externalWaitReasons, openPrRowTexts, parseStep, stepBody, stepProgress, stepRows, waitCauseGroups, waitCauses, waitReasons } from "../hooks/wait-reasons.js"
+import { externalWaitReasons, groupCauses, openPrRowTexts, parseStep, stepBody, stepProgress, stepRows, waitCauseGroups, waitCauses, waitReasons } from "../hooks/wait-reasons.js"
 
 const row = (id: string, extra: Record<string, unknown> = {}) => ({ id, number: 1, name: "구현", requirements: [], after: [], status: "작업 중", prs: [{ repo: "", number: 7 }], ...extra })
 
@@ -163,6 +163,24 @@ describe("기다림의 원인 읽기", () => {
       [
         ["pr", 12, 3, 1, 4],
         ["text", "기획 답", 2, 0, 2],
+      ],
+    )
+  })
+
+  test("모든 원인을 묶으면 항목 하나인 원인도 남고, 원인마다 기다리는 항목과 단계를 낸다", () => {
+    const items = [item("a", ["1. [wait: 기획 답]"]), item("b", ["1. [wait: PR #12 머지]", "2. [wait: PR #12 머지]"]), item("c", ["1. [wait: PR #12 머지]"])]
+    assert.deepEqual(
+      groupCauses(waitCauses(items)).map((group) => [group.cause.text, group.waits]),
+      [
+        [
+          "PR #12 머지",
+          [
+            { id: "b", step: 1 },
+            { id: "b", step: 2 },
+            { id: "c", step: 1 },
+          ],
+        ],
+        ["기획 답", [{ id: "a", step: 1 }]],
       ],
     )
   })
