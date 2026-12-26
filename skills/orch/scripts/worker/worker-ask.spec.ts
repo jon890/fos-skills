@@ -14,6 +14,7 @@ import { throughEntry } from "../../tests/helpers/entry-start.ts"
 import { readOrcaArgs } from "../../tests/fixtures/orca-args.ts"
 import { inProcess } from "../../tests/helpers/in-process.ts"
 import { repoGit } from "../../tests/helpers/repo-git.ts"
+import { DECISION_ACK } from "../core/decisions.ts"
 import type { RunOptions, RunResult, Runner } from "../lib/proc.ts"
 
 const ORCA = "orca-fake"
@@ -413,6 +414,14 @@ describe("결정 질문 형식", () => {
     fake('{"result":{"answer":"D1=A\\nD2=B"}}', 0)
     assert.ok(!(await ask("--from", "term_w", "--question", blocks(2), "--decision")).stderr.includes("빠진 결정"))
   })
+
+  test("사용자에게 올렸다는 수락 답을 바로 받으면 빠진 결정을 다시 물으라고 알리지 않는다", async () => {
+    // 사용자의 답은 같은 질문에 나중에 온다. 다시 물으면 같은 결정이 사용자에게 두 번 간다
+    fake(JSON.stringify({ result: { answer: DECISION_ACK } }), 0)
+    const r = await ask("--from", "term_w", "--question", blocks(2), "--decision")
+    assert.deepEqual([r.code, firstLine(r.stdout)], [0, `answer: ${DECISION_ACK}`])
+    assert.doesNotMatch(r.stderr, /빠진 결정/)
+  })
 })
 
 describe("--question-file", () => {
@@ -450,6 +459,14 @@ describe("--question-file", () => {
     assert.ok(both.stderr.includes("함께 줄 수 없다"), both.stderr)
     assert.deepEqual(both.calls, [])
   })
+
+  test("빈 줄만 있는 질문 파일은 빈 질문으로 보내지 않고 2 다", async () => {
+    fake('{"result":{"answer":"x"}}', 0)
+    writeFileSync(file(), "\n  \n\n")
+    const r = await ask("--from", "term_w", "--question-file", file())
+    assert.equal(r.code, 2, r.stderr)
+    assert.deepEqual(r.calls, [])
+  })
 })
 
 describe("--check-answer", () => {
@@ -479,6 +496,14 @@ describe("--check-answer", () => {
     }
   })
 
+  test("대조할 답이 비었으면 질문을 새로 보내지 않고 모든 결정이 빠졌다고 알린다", async () => {
+    fake('{"result":{"messageId":"m1"}}', 0)
+    env.ORCA_TERMINAL_HANDLE = "term_w"
+    const r = await ask("--check-answer", "", "--question", four)
+    assert.deepEqual([r.code, r.stdout.trim()], [2, "MISSING D1,D2,D3,D4"])
+    assert.deepEqual(r.calls, [])
+  })
+
   test("보낸 질문 없이 주면 사용법 오류 2 다", async () => {
     fake("{}", 0)
     assert.equal((await ask("--check-answer", "D1=A")).code, 2)
@@ -502,6 +527,45 @@ describe("읽지 않은 메시지", () => {
     const second = await ask("--from", "term_w", "--question", "q")
     assert.deepEqual([first.code, second.code], [5, 0])
     assert.equal(firstLine(second.stdout), "answer: x")
+  })
+
+  const arrived = (id: string, body: string): Json => ({ ...message({ body }), id })
+
+  test("이미 본 메시지 옆에 새 메시지가 오면 새 것만 보이고 5 다", async () => {
+    const first = arrived("msg_1", "먼저 온 지시")
+    fake('{"result":{"answer":"x"}}', 0, { checks: [inbox(first), inbox(arrived("msg_2", "나중에 온 답"), first)] })
+    assert.equal((await ask("--from", "term_w", "--question", "q")).code, 5)
+    const second = await ask("--from", "term_w", "--question", "q")
+    assert.equal(second.code, 5, second.stderr)
+    assert.match(second.stdout, /나중에 온 답/)
+    assert.doesNotMatch(second.stdout, /먼저 온 지시/)
+  })
+
+  test("메시지가 하나씩 늘어도 전에 본 메시지로 다시 막지 않는다", async () => {
+    const first = arrived("msg_1", "먼저 온 지시")
+    const both = inbox(first, arrived("msg_2", "나중에 온 답"))
+    fake('{"result":{"answer":"x"}}', 0, { checks: [inbox(first), both, both] })
+    const codes: (number | null)[] = []
+    for (let i = 0; i < 3; i++) codes.push((await ask("--from", "term_w", "--question", "q")).code)
+    assert.deepEqual(codes, [5, 5, 0])
+  })
+
+  test("읽지 않은 메시지가 여럿이면 한 번에 모두 보인다", async () => {
+    // 보이지 않은 메시지까지 본 것으로 적으면 worker 가 그 지시를 모른 채 묻는다
+    const all = inbox(arrived("msg_1", "먼저 온 지시"), arrived("msg_2", "나중에 온 답"))
+    fake('{"result":{"answer":"x"}}', 0, { checks: [all, all] })
+    const r = await ask("--from", "term_w", "--question", "q")
+    assert.equal(r.code, 5, r.stderr)
+    assert.match(r.stdout, /먼저 온 지시/)
+    assert.match(r.stdout, /나중에 온 답/)
+  })
+
+  test("본 메시지를 기록하지 못해도 메시지를 보이고 5 다", async () => {
+    fake('{"result":{"answer":"x"}}', 0, { checks: [inbox(arrived("msg_1", "먼저 온 지시"))] })
+    env.ORCH_ASK_SEEN = join(tmp, "missing", "seen")
+    const r = await ask("--from", "term_w", "--question", "q")
+    assert.equal(r.code, 5, r.stderr)
+    assert.match(r.stdout, /먼저 온 지시/)
   })
 
   test("--force 면 읽지 않은 메시지가 있어도 묻는다", async () => {
@@ -528,6 +592,28 @@ describe("시간 제한", () => {
     assert.match(r.stderr, /ask 가 301ms 안에 끝나지 않아 끊었다/)
     assert.ok(!r.calls.some((c) => c.includes("[send]")), r.calls.join("\n"))
     assert.doesNotMatch(r.stdout, /^answer:/m)
+  })
+
+  test("끊은 ask 가 질문 ID 를 이미 냈으면 같은 질문을 다시 보내지 않게 ASKED 와 0 이다", async () => {
+    fake("", 0)
+    const r = await inProcess(() => main(["--from", "term_w", "--question", "q"]), {
+      cwd: tmp,
+      env: { ORCA, ORCH_ASK_SEEN: join(tmp, "seen"), ORCA_TERMINAL_HANDLE: undefined, ORCH_OUTPUT: undefined },
+      runner: (argv, opts, refuse) => {
+        const done = orcaFake(argv, opts, refuse)
+        return argv.includes("ask") ? { code: 124, stdout: '{"ok":true,"result":{"messageId":"msg_q"}}\n', stderr: "", timedOut: true } : done
+      },
+    })
+    assert.deepEqual([r.code, firstLine(r.stdout)], [0, "ASKED msg_q"], r.stderr)
+    assert.ok(!calls().some((c) => c.includes("[send]")))
+  })
+
+  test("ask 가 JSON 없이 timed out 글로 실패하면 이미 닿았을 수 있어 Run 메일함으로 또 보내지 않는다", async () => {
+    fake("Request timed out waiting for the runtime", 1)
+    const r = await ask("--from", "term_w", "--question", "q")
+    assert.equal(r.code, 2, r.stderr)
+    assert.match(r.stderr, /닿았는지 알 수 없다/)
+    assert.ok(!r.calls.some((c) => c.includes("[send]")), r.calls.join("\n"))
   })
 
   test("사용법 문구의 timeout 은 시간 초과가 아니다", async () => {
@@ -599,6 +685,13 @@ describe("ask 실패 뒤 대신 보내기", () => {
     assert.ok(r.calls.at(-1)?.includes("[--to][run:run_x]"), r.calls.at(-1))
   })
 
+  test("dispatch 를 찾지 못한 코드(dispatch_not_found)로 실패해도 질문을 버리지 않고 대신 보낸다", async () => {
+    fake('{"ok":false,"error":{"code":"dispatch_not_found","message":"Dispatch ctx_1 was not found"}}', 1)
+    const r = await ask("--from", "term_w", "--question", "q")
+    assert.equal(r.code, 3, r.stderr)
+    assert.ok(r.calls.at(-1)?.includes("[--to][run:run_x]"), r.calls.at(-1))
+  })
+
   test("끝난 dispatch 가 아닌 코드로 실패하면 대신 보내지 않고 2 다", async () => {
     fake('{"ok":false,"error":{"code":"invalid_argument","message":"bad"}}', 1)
     const r = await ask("--from", "term_w", "--question", "q")
@@ -610,6 +703,24 @@ describe("ask 실패 뒤 대신 보내기", () => {
 
 describe("바쁜 Orca", () => {
   const BUSY = '{"ok":false,"error":{"code":"runtime_busy","message":"Remote runtime subscription request capacity reached."}}'
+
+  // 바쁨을 놓치면 살아 있는 dispatch 의 질문이 Run 메일함으로 가고, 답이 ask 스레드로 오지 않는다
+  for (const code of ["remote_runtime_busy", "runtime_rpc_queue_overloaded"]) {
+    for (const [shape, out] of [
+      ["JSON 오류 코드", JSON.stringify({ ok: false, error: { code, message: "capacity reached" } })],
+      ["글", `error: ${code}: capacity reached`],
+    ]) {
+      test(`${shape}로 온 ${code} 도 바쁨으로 보고 메일함 대신 같은 질문을 다시 묻는다`, async () => {
+        fake('{"result":{"answer":"됐다"}}', 0)
+        writeFileSync(join(tmp, "ask1.out"), out)
+        writeFileSync(join(tmp, "ask1.rc"), "1")
+        env.ORCH_ASK_BUSY_MS = "1"
+        const r = await ask("--from", "term_w", "--question", "q")
+        assert.deepEqual([r.code, firstLine(r.stdout)], [0, "answer: 됐다"], r.stderr)
+        assert.ok(!r.calls.some((c) => c.includes("[send]")))
+      })
+    }
+  }
 
   test("runtime_busy 면 기다렸다 같은 질문을 다시 묻고 메일함으로 보내지 않는다", async () => {
     fake('{"result":{"answer":"됐다"}}', 0)
@@ -660,6 +771,26 @@ describe("사용법", () => {
     fake('{"result":{"answer":"x"}}', 0)
     assert.equal((await ask("--question", "q")).code, 2)
     assert.equal((await ask("--from", "term_w", "--question", "q", "--bogus")).code, 2)
+  })
+})
+
+describe("보내는 터미널", () => {
+  test("--from 이 환경의 터미널과 다르면 확인, 질문, 대신 보내기가 모두 --from 의 명의로 간다", async () => {
+    // 명의가 섞이면 답이 이 worker 가 아닌 다른 터미널로 간다
+    fake("dispatch is not active", 1)
+    env.ORCA_TERMINAL_HANDLE = "term_other"
+    const r = await ask("--from", "term_w", "--question", "q")
+    assert.equal(r.code, 3, r.stderr)
+    const handles = received.map((args) => (args[1] === "check" ? args[args.indexOf("--terminal") + 1] : readOrcaArgs(args).flags.get("from")))
+    assert.deepEqual([...new Set(handles)], ["term_w"])
+  })
+
+  test("환경의 터미널 값이 비었으면 보낸 이 없는 질문을 보내지 않고 2 다", async () => {
+    fake('{"result":{"messageId":"m1"}}', 0)
+    env.ORCA_TERMINAL_HANDLE = ""
+    const r = await ask("--question", "q")
+    assert.equal(r.code, 2, r.stderr)
+    assert.deepEqual(r.calls, [])
   })
 })
 
@@ -832,6 +963,23 @@ describe("시간 제한이 있는 값(--expires-at)", () => {
     assert.equal(r.code, 2, r.stderr)
     assert.match(r.stderr, /보내기 전에 지나/)
     assert.equal(calls().filter((c) => c.includes("[ask]")).length, 1)
+    assert.ok(!calls().some((c) => c.includes("[send]")))
+  })
+
+  test("끝난 dispatch 라 대신 보내기 전에 만료되면 Run 메일함으로도 보내지 않고 2 다", async () => {
+    fake('{"ok":false,"error":{"code":"dispatch_inactive"}}', 1)
+    const expires = Date.now() + 60_000
+    const realNow = Date.now
+    const r = await inProcess(() => main(["--from", "term_w", "--question", "코드 입력", "--expires-at", new Date(expires).toISOString()]), {
+      cwd: tmp,
+      env: { ORCA, ORCH_ASK_SEEN: join(tmp, "seen"), ORCA_TERMINAL_HANDLE: undefined, ORCH_OUTPUT: undefined },
+      runner: (argv, opts, refuse) => {
+        if (argv.includes("ask")) Date.now = () => realNow() + 120_000
+        return orcaFake(argv, opts, refuse)
+      },
+    })
+    assert.equal(r.code, 2, r.stderr)
+    assert.match(r.stderr, /보내기 전에 지나/)
     assert.ok(!calls().some((c) => c.includes("[send]")))
   })
 
