@@ -59,7 +59,7 @@
 import "./bundle.ts"
 import { AsyncLocalStorage } from "node:async_hooks"
 import { spawn, spawnSync } from "node:child_process"
-import type { ChildProcess } from "node:child_process"
+import type { ChildProcess, SpawnOptions } from "node:child_process"
 import { accessSync, closeSync, constants as fsConstants, openSync, readSync, statSync } from "node:fs"
 import { constants } from "node:os"
 import { delimiter, extname, join } from "node:path"
@@ -107,6 +107,9 @@ export function signalCode(signal: NodeJS.Signals): number {
   const number = (constants.signals as Record<string, number>)[signal]
   return 128 + (number ?? 0)
 }
+
+// 자식을 띄우는 함수. 이름이 With 로 끝나는 함수가 받는다. 운영 코드는 spawn 을 넘기고, 테스트는 가짜 자식을 내는 함수를 넘긴다
+export type Start = (file: string, args: string[], options: SpawnOptions) => ChildProcess
 
 // 진행 중인 자식 ---------------------------------------------------------------
 
@@ -248,8 +251,12 @@ export function withDetached<T>(launcher: DetachedLauncher, action: () => T): T 
 export function launchDetached(argv: string[], cwd: string, fd: number): Promise<Detached> {
   const injected = detachedLaunchers.getStore()
   if (injected) return injected(argv, cwd, fd)
+  return launchDetachedWith(spawn, argv, cwd, fd)
+}
+
+export function launchDetachedWith(start: Start, argv: string[], cwd: string, fd: number): Promise<Detached> {
   return new Promise((resolve) => {
-    const child = spawn(argv[0], argv.slice(1), { cwd, stdio: ["ignore", fd, fd], detached: true })
+    const child = start(argv[0], argv.slice(1), { cwd, stdio: ["ignore", fd, fd], detached: true })
     child.once("error", (e) => resolve({ ok: false, error: e.message }))
     child.once("spawn", () => {
       child.unref()
@@ -374,12 +381,12 @@ export async function runAsync(argv: string[], given: RunOptions = {}): Promise<
   const timeoutMs = deadlineTimeout(opts)
   const next = timeoutMs === undefined ? opts : { ...opts, timeoutMs, group: true }
   const injected = asyncRunners.getStore()
-  const result = injected ? await asyncRunners.exit(() => injected(argv, next)) : await runAsyncProcess(argv, next, timeoutMs !== undefined)
+  const result = injected ? await asyncRunners.exit(() => injected(argv, next)) : await runAsyncWith(spawn, argv, next, timeoutMs !== undefined)
   if (timeoutMs !== undefined && result.timedOut) throw new RunDeadline()
   return result
 }
 
-function runAsyncProcess(argv: string[], opts: RunOptions, stopAtDeadline: boolean): Promise<RunResult> {
+export function runAsyncWith(start: Start, argv: string[], opts: RunOptions, stopAtDeadline: boolean): Promise<RunResult> {
   const maxBuffer = opts.maxBuffer ?? DEFAULT_MAX_BUFFER
   if (stopSignal) return Promise.resolve({ code: signalCode(stopSignal), stdout: "", stderr: stoppedReason(argv, stopSignal), timedOut: false })
   const launch = planLaunch(argv, opts)
@@ -409,7 +416,7 @@ function runAsyncProcess(argv: string[], opts: RunOptions, stopAtDeadline: boole
     }
 
     const group = opts.group ?? false
-    const child = spawn(launch.argv[0], launch.argv.slice(1), { cwd: opts.cwd, env: childEnv(opts.env), stdio: ["pipe", "pipe", "pipe"], detached: group })
+    const child = start(launch.argv[0], launch.argv.slice(1), { cwd: opts.cwd, env: childEnv(opts.env), stdio: ["pipe", "pipe", "pipe"], detached: group })
     trackChild(child, group)
 
     // TERM 을 보내고 KILL 유예 뒤에도 끝나지 않았으면 KILL 을 보낸다. 그룹으로 띄웠으면 그룹 전체에 보낸다
@@ -433,11 +440,11 @@ function runAsyncProcess(argv: string[], opts: RunOptions, stopAtDeadline: boole
       chunks.push(chunk)
     }
 
-    child.stdout.on("data", collect(out, "out"))
-    child.stderr.on("data", collect(err, "err"))
+    child.stdout!.on("data", collect(out, "out"))
+    child.stderr!.on("data", collect(err, "err"))
     // 자식이 stdin 을 읽기 전에 끝나면 EPIPE 가 난다. 결과는 종료 코드로 판정하므로 무시한다.
-    child.stdin.on("error", () => {})
-    child.stdin.end(opts.input ?? "")
+    child.stdin!.on("error", () => {})
+    child.stdin!.end(opts.input ?? "")
 
     child.on("error", (e: NodeJS.ErrnoException) => {
       // 띄우지 못한 경우만 여기서 끝낸다. 띄운 뒤의 오류(kill 실패 등)는 close 에서 판정한다.
@@ -451,8 +458,8 @@ function runAsyncProcess(argv: string[], opts: RunOptions, stopAtDeadline: boole
     // 끝난 자식에 시간 제한 타이머가 뒤늦게 돌아 124 를 내지 않게 여기서 지운다.
     let exited: Ended | null = null
     const closePipes = () => {
-      child.stdout.destroy()
-      child.stderr.destroy()
+      child.stdout!.destroy()
+      child.stderr!.destroy()
     }
     child.on("exit", (status: number | null, signal: NodeJS.Signals | null) => {
       exited = { status, signal }
@@ -620,6 +627,10 @@ export async function runInherit(argv: string[], opts: Omit<RunOptions, "input" 
   }
   const injected = inheritRunners.getStore()
   if (injected) return injected(argv, opts)
+  return runInheritWith(spawn, argv, opts)
+}
+
+export function runInheritWith(start: Start, argv: string[], opts: Omit<RunOptions, "input" | "maxBuffer">): Promise<{ code: number; timedOut: boolean }> {
   return new Promise((resolve) => {
     let timedOut = false
     let settled = false
@@ -632,7 +643,7 @@ export async function runInherit(argv: string[], opts: Omit<RunOptions, "input" 
       clearTimeout(killTimer)
       resolve({ code, timedOut })
     }
-    const child = spawn(argv[0], argv.slice(1), { cwd: opts.cwd, env: childEnv(opts.env), stdio: "inherit" })
+    const child = start(argv[0], argv.slice(1), { cwd: opts.cwd, env: childEnv(opts.env), stdio: "inherit" })
     trackChild(child, false)
     child.on("error", (e: NodeJS.ErrnoException) => {
       if (child.pid !== undefined) return
