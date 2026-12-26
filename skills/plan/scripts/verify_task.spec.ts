@@ -685,9 +685,20 @@ test("바로 부른 jest, vitest, pytest 가 다른 폴더만 돌리면 막는�
     "npx jest src/other\nnpx vitest run src/none",
     "npx jest src/auth/b.spec",
     "npx jest 'src/(other|none)/'",
+    "npx jest --ci false src/other",
+    "npx vitest run '*.spec.ts'",
+    "npx vitest run 'src/(auth|other)/'",
   ])
     assert.equal(missed(command, spec).length, 1, command)
-  for (const command of ["pytest src/other", "python3 -m pytest src/other", "pytest -xvs -n 4 -k auth src/other", "cd web && pytest src/auth", "uv run pytest src/other::TestA"])
+  for (const command of [
+    "pytest src/other",
+    "python3 -m pytest src/other",
+    "pytest -xvs -n 4 -k auth src/other",
+    "cd web && pytest src/auth",
+    "uv run pytest src/other::TestA",
+    "pytest src/o*",
+    "(cd web && pytest src/auth)",
+  ])
     assert.equal(missed(command, "src/auth/test_a.py").length, 1, command)
   assert.match(missed("npx jest src/other", spec)[0], /명령의 경로에 이 파일이나 그 폴더를 넣는다: npx jest src\/other$/)
 })
@@ -717,6 +728,11 @@ test("바로 부른 jest, vitest, pytest 가 그 테스트를 돌리거나 범�
     "npx vitest run src/other\npnpm test",
     "npx jest src/other && npx jest src/auth",
     "npx mocha src/other",
+    "npx jest --watchAll false",
+    "npx vitest --watch false",
+    "npx jest --ci false src/auth",
+    "npx jest '([a-z]+/?)+[.]test'",
+    "npx vitest run src/a*",
   ])
     assert.deepEqual(violations(command, SOURCE, spec), PASSES, command)
   const python = "web/src/auth/test_a.py"
@@ -734,6 +750,11 @@ test("바로 부른 jest, vitest, pytest 가 그 테스트를 돌리거나 범�
     "cd /work/web && pytest src/auth",
     "cd $ROOT/web && pytest src",
     "uv run --directory web pytest src/auth",
+    "pytest web/src/a*",
+    "pytest */src/[a-c]*",
+    "pytest @args.txt",
+    "(cd other && npm run lint) && pytest web/src/auth",
+    "(cd other && npm run lint); pytest web/src",
     "pytest --rootdir web/src/other -m 'not slow' web/src",
   ])
     assert.deepEqual(violations(command, SOURCE, python), PASSES, command)
@@ -777,6 +798,7 @@ test("cd 로 옮긴 폴더의 패키지 스크립트에 넘긴 경로도 작업 
     "pnpm run e2e_pw src/auth",
     "pnpm run e2e_pw auth",
     "npm run e2e src/other && npm run e2e src/auth",
+    "npm run e2e -- --watch false",
   ])
     assert.deepEqual(violations(`cd web && ${command}`, SOURCE, spec, { files }), PASSES, command)
 })
@@ -803,6 +825,8 @@ test("테스트의 실패를 덮는 줄은 묶거나 앞뒤에 다른 명령을 
     "pnpm test || echo x; pnpm test || echo x",
     "pnpm lint || exit 1; pnpm test || echo x",
     "pnpm test 2>&1 | tail -20 || echo x",
+    "(pnpm test || exit 1); true",
+    "x=1; pnpm test; true",
     "CI=1 pnpm test || CI=1 true",
     "((pnpm test) || true)",
     "pnpm test --reporter=$(cat r) || echo x",
@@ -833,6 +857,11 @@ test("테스트가 실패하면 줄도 실패하거나 테스트가 아닌 명�
     "pnpm lint; true; pnpm test",
     "pnpm test; echo $?",
     "pnpm test; code=$?; true; exit $code",
+    "pnpm test || exit 1; true",
+    "pnpm test || { echo fail; exit 1; }; true",
+    "pnpm test && ok=1 || echo fail",
+    "pnpm test && ok=1 && break || echo retry",
+    "pnpm test && ok=1; true",
     "set -e; pnpm test; true",
     "pnpm test && true",
     "true && pnpm test",
@@ -879,18 +908,24 @@ test("점으로 셸 파일을 읽는 명령은 테스트인지 모르는 명령�
 })
 
 test("폴더를 옮긴 뒤 부른 검사 스크립트도 테스트로 센다", () => {
-  const files = { "scripts/check-a.sh": "", "scripts/build.sh": "", "tests/run.sh": "", "scripts/check-b.py": "", "web/tools/check-c.sh": "" }
+  const files = { "scripts/check-a.sh": "", "scripts/build.sh": "", "tests/run.sh": "", "tests/setup.sh": "", "tests/test-a.sh": "", "scripts/check-b.py": "", "web/tools/check-c.sh": "" }
   for (const command of [
     "cd scripts && bash check-a.sh",
     "cd scripts && bash ../scripts/check-a.sh",
     "cd scripts && ./check-a.sh",
     "cd scripts && python3 check-b.py",
     "cd web && bash ../scripts/check-a.sh",
-    "cd tests && ./run.sh",
+    "cd tests && bash test-a.sh",
     "cd scripts\nbash scripts/check-a.sh",
   ])
     assert.deepEqual(violations(command, SOURCE, TEST, { files }), PASSES, command)
-  for (const command of ["cd scripts && bash build.sh", "cd scripts && bash check-none.sh", "cd web/tools && bash check-c.sh", "cd scripts && bash ../../scripts/check-a.sh"])
+  for (const command of [
+    "cd scripts && bash build.sh",
+    "cd scripts && bash check-none.sh",
+    "cd web/tools && bash check-c.sh",
+    "cd tests && bash setup.sh",
+    "cd scripts && bash ../../scripts/check-a.sh",
+  ])
     assert.equal(matching(violations(command, SOURCE, TEST, { files }), "검증 절에 테스트 실행 명령이 없다").length, 1, command)
 })
 
@@ -904,6 +939,8 @@ test("다른 모듈의 테스트만 뺀 Gradle 명령은 테스트로 센다", (
     "gradle test --exclude-task=:api:test",
     "gradle :web:build :api:build -x :api:test",
     "gradle test -x :web:check",
+    "gradle build -x :test",
+    "./gradlew -p web/.. build -x :api:test",
   ])
     assert.deepEqual(violations(command, SOURCE, web), PASSES, command)
   assert.deepEqual(violations("cd backend && ./gradlew build -x :api:test", SOURCE, "backend/web/src/test/ATest.java"), PASSES)
@@ -918,5 +955,8 @@ test("다른 모듈의 테스트만 뺀 Gradle 명령은 테스트로 센다", (
     "gradle -m build -x :api:test",
   ])
     assert.equal(matching(violations(command, SOURCE, web), "검증 절에 테스트 실행 명령이 없다").length, 1, command)
+  for (const option of ["-p backend", "--project-dir backend", "--project-dir=backend"])
+    assert.equal(matching(violations(`./gradlew ${option} build -x :api:test`, SOURCE, "backend/api/src/test/ATest.java"), "검증 절에 테스트 실행 명령이 없다").length, 1, option)
+  assert.equal(matching(violations("gradle build -x :test", SOURCE, "src/test/ATest.java"), "검증 절에 테스트 실행 명령이 없다").length, 1)
   assert.equal(matching(violations("cd backend && ./gradlew build -x :api:test", SOURCE, "backend/api/src/test/ATest.java"), "검증 절에 테스트 실행 명령이 없다").length, 1)
 })

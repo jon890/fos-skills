@@ -439,8 +439,9 @@ function logicalLines(body: string): string[] {
 }
 
 // 프로그램 위치를 읽는다. 논리 줄 번호도 낸다. echo/grep 에 적힌 테스트 이름은 실행이 아니다
-export function shellCommands(text: string): { line: number; command: Command }[] {
-  const out: { line: number; command: Command }[] = []
+// group 은 명령이 든 괄호 묶음의 경로다. 묶음 안의 `cd` 는 묶음 밖의 작업 폴더를 바꾸지 않는다
+export function shellCommands(text: string): { line: number; command: Command; group: string }[] {
+  const out: { line: number; command: Command; group: string }[] = []
   for (const { start, language, body } of codeBlocks(text)) {
     if (!SHELL.has(language)) continue
     logicalLines(body).forEach((line, index) => {
@@ -452,6 +453,8 @@ export function shellCommands(text: string): { line: number; command: Command }[
         return
       }
       let command: string[] = []
+      const groups = [""]
+      let opened = 0
       for (const token of [...tokens, ";"]) {
         if (token !== "" && [...token].every((c) => ";&|()".includes(c))) {
           if (command.length) {
@@ -460,9 +463,13 @@ export function shellCommands(text: string): { line: number; command: Command }[
               command.shift()
               while (command.length && ASSIGNMENT.test(command[0])) command.shift()
             }
-            if (command.length) out.push({ line: start + offset, command: slotInner(command) ?? command })
+            if (command.length) out.push({ line: start + offset, command: slotInner(command) ?? command, group: groups.at(-1)! })
           }
           command = []
+          for (const c of token) {
+            if (c === "(") groups.push(`${groups.at(-1)}/${++opened}`)
+            else if (c === ")" && groups.length > 1) groups.pop()
+          }
         } else command.push(token)
       }
     })
@@ -659,10 +666,12 @@ function gradleRunsTests(args: string[], entries: Entry[], cwd: string): boolean
   if (dropped.some((task) => module(task) === null)) return false
   // 뺀 작업이 그 모듈에서 task 가 부르는 테스트를 없애는지 본다. `:web:test -x :web:check` 는 test 를 그대로 실행한다
   const removes = (task: string, other: string) => (module(task) === null || module(task) === module(other)) && (name(task) !== "test" || name(other) === "test")
-  const runs = requested.filter((task) => ["test", "check", "build"].includes(name(task)) && !dropped.some((other) => removes(task, other) && (module(task) !== null || module(other) === "")))
+  const runs = requested.filter((task) => ["test", "check", "build"].includes(name(task)) && (module(task) === null || !dropped.some((other) => removes(task, other))))
   if (!runs.length || !dropped.length) return runs.length > 0
-  // 고치는 테스트가 모두 뺀 모듈에 있으면 그 테스트는 실행되지 않는다
-  const covers = (task: string, rel: string) => module(task) === null || rel.startsWith(`${posixNormpath(posixJoin(cwd, module(task)!))}/`)
+  // 고치는 테스트가 모두 뺀 모듈에 있으면 그 테스트는 실행되지 않는다. 루트 프로젝트의 테스트는 `src` 아래에 있다
+  const project = args.findIndex((arg) => arg === "-p" || arg === "--project-dir")
+  const base = posixJoin(cwd, args.find((arg) => arg.startsWith("--project-dir="))?.slice("--project-dir=".length) ?? (project < 0 ? "" : (args[project + 1] ?? "")))
+  const covers = (task: string, rel: string) => module(task) === null || rel.startsWith(`${posixNormpath(posixJoin(base, module(task) || "src"))}/`)
   const lost = (rel: string) => dropped.some((other) => covers(other, rel) && !runs.some((task) => covers(task, rel) && !removes(task, other)))
   const tests = entries.filter(([rel, action]) => action !== "삭제" && isTest(rel)).map(([rel]) => rel)
   return !tests.length || !tests.every(lost)
@@ -809,9 +818,11 @@ export function classify(commandIn: Command, entries: Entry[], repo: string, cwd
   const pythonTest = (program === "python" || program === "python3") && rooted.endsWith(".py") && runnableTest(rooted)
   const inRepo = !/^(?:\/|\.\.(?:\/|$))/.test(rooted) && (isFile(`${repo}/${rooted}`) || entries.some(([rel, action]) => matches(rooted, rel) && action !== "삭제"))
   const checks = (path: string) => isTest(path) || /(?:^|\/)(?:check|verify|test)[_.-]/.test(path) || isRepoTestRunner(path)
-  // `cd scripts && bash check-a.sh` 는 옮긴 폴더를 반영한 경로로 본다. 경로 없이 이름만 적은 명령은 PATH 에서 찾는 프로그램이다
+  // `cd scripts && bash check-a.sh` 는 옮긴 폴더를 반영한 경로로 본다. 경로 없이 이름만 적은 명령은 PATH 에서 찾는 프로그램이다.
+  // 테스트 폴더의 준비 스크립트(`cd tests && bash setup.sh`)를 테스트로 세지 않게 파일 이름도 검사 이름이어야 한다
   const byPath = script !== command[0] || command[0].includes("/")
-  if (byPath && inRepo && checks(rooted) && ["scripts/", "tests/", "test/"].some((p) => rooted.startsWith(p))) return "test"
+  const byName = checks(pathName(rooted)) || isRepoTestRunner(rooted)
+  if (byPath && inRepo && byName && ["scripts/", "tests/", "test/"].some((p) => rooted.startsWith(p))) return "test"
   if (!pythonTest && !["scripts/", "tests/", "test/"].some((p) => script.startsWith(p))) return KNOWN.has(program) || script.includes("/") ? "other" : "unknown"
   return (pythonTest || checks(script)) && inRepo ? "test" : "other"
 }
@@ -1085,21 +1096,23 @@ export function commandCwds(commands: Command[], lineNumbers: number[] | null = 
 }
 
 // 앞의 `cd` 를 따라가지 못해 작업 폴더를 모르는 명령이면 true 다. 셸은 다음 줄에서도 옮긴 폴더에 있지만
-// commandCwds 는 줄마다 루트로 돌아가므로, 앞줄에 `cd` 가 있어도 모르는 것으로 본다
-function unclearCwds(commands: Command[], lineNumbers: number[]): boolean[] {
+// commandCwds 는 줄마다 루트로 돌아가므로, 앞줄에 `cd` 가 있어도 모르는 것으로 본다. 괄호 안의 `cd` 뒤에 괄호 밖에서 부른 명령도 같다
+function unclearCwds(numbered: { line: number; command: Command; group: string }[]): boolean[] {
   let cwd = ""
   let line = 0
-  let moved = false
   let unclear = false
-  return commands.map((command, i) => {
-    if (lineNumbers[i] !== line) {
-      unclear ||= moved
+  let moves: string[] = []
+  return numbered.map(({ command, group, ...at }) => {
+    if (at.line !== line) {
+      unclear ||= moves.length > 0
       cwd = ""
+      moves = []
     }
-    line = lineNumbers[i]
+    line = at.line
+    if (moves.some((from) => !`${group}/`.startsWith(`${from}/`))) unclear = true
     if (command[0] === "cd" || command[0] === "pushd") {
       const target = command.slice(1).find((arg) => !arg.startsWith("-"))
-      moved = true
+      moves.push(group)
       if (target === undefined || command[0] === "pushd" || /^[/~]|[$`]/.test(target)) unclear = true
       else cwd = posixNormpath(posixJoin(cwd, target))
       if (cwd.startsWith("..")) unclear = true
@@ -1140,12 +1153,13 @@ function positionalFilter(command: Command, cwd: string, unclear: boolean): RunF
   if (program === "vitest" && ["run", "watch", "dev", "bench"].includes(args[0])) args.shift()
   const sure: string[] = []
   const maybe: string[] = []
-  let next: "path" | "value" | "maybe" = "path"
+  let next: "path" | "value" | "maybe" | "flag" = "path"
   let rest = false
   for (const arg of args) {
     if (rest || !arg.startsWith("-")) {
-      if (next !== "value") (next === "maybe" ? maybe : sure).push(arg)
-      if (next === "value") next = "path"
+      // `--watch false` 처럼 값을 받지 않는 옵션에도 참, 거짓은 따로 적을 수 있다
+      if (next !== "value" && !(next === "flag" && /^(?:true|false)$/.test(arg))) (next === "maybe" ? maybe : sure).push(arg)
+      if (next !== "maybe") next = "path"
     } else if (arg === "--") {
       rest = true
       next = "path"
@@ -1155,23 +1169,29 @@ function positionalFilter(command: Command, cwd: string, unclear: boolean): RunF
       let name = arg.replace(/^--?/, "")
       if (long && program !== "pytest") name = name.replace(/^no-/, "").replace(/-([a-z])/g, (_, letter: string) => letter.toUpperCase())
       const attached = arg.includes("=") || (program === "pytest" && !long && (/^[kmnpcoWr]./.test(name) || /^[qvxsl]+$/.test(name)))
-      next = attached || options.flag.has(name) ? "path" : options.value.has(name) ? "value" : "maybe"
+      next = attached ? "path" : options.flag.has(name) ? "flag" : options.value.has(name) ? "value" : "maybe"
     }
   }
-  if (!sure.length || [...sure, ...maybe].some((arg) => /^[/~]|[$`{]/.test(arg))) return null
+  if (!sure.length || [...sure, ...maybe].some((arg) => /^[/~@]|[$`{]/.test(arg))) return null
   const paths = [...sure, ...maybe].map((arg) => (program === "pytest" ? posixNormpath(posixJoin(unclear ? "" : cwd, arg.split("::")[0])) : arg.replace(/^(?:\.{1,2}\/)+/, "").replace(/:\d+$/, "")))
-  if (paths.some((path) => ["", ".", ".."].includes(path) || (program === "pytest" && path.startsWith("../")))) return null
-  return (rel) => paths.some((path) => (program === "pytest" ? pathCovers(rel, path, unclear) : patternCovers(rel, path)) || globOverlaps(rel, path))
+  if (paths.some((path) => ["", ".", ".."].includes(path) || (program === "pytest" && (path.startsWith("../") || (unclear && isGlob(path)))))) return null
+  return (rel) => paths.some((path) => (program === "pytest" ? pathCovers(rel, path, unclear) : patternCovers(rel, path, program === "jest")) || globOverlaps(rel, path))
 }
 
-const pathCovers = (rel: string, path: string, anywhere: boolean) => `${rel}/`.startsWith(`${path}/`) || matches(rel, path) || (anywhere && `/${rel}/`.includes(`/${path}/`))
+// 셸이 푼 `src/a*` 는 파일일 수도 폴더일 수도 있어 경로의 앞부분과도 맞춰 본다
+const globCovers = (rel: string, path: string) => isGlob(path) && rel.split("/").some((_, i, parts) => matches(parts.slice(0, i + 1).join("/"), path))
+const pathCovers = (rel: string, path: string, anywhere: boolean) => `${rel}/`.startsWith(`${path}/`) || globCovers(rel, path) || (anywhere && `/${rel}/`.includes(`/${path}/`))
 
-function patternCovers(rel: string, pattern: string): boolean {
-  if (rel.toLowerCase().includes(pattern.toLowerCase()) || matches(rel, pattern)) return true
+// 정규식은 jest 만 받는다. vitest 는 글자 그대로 비교한다
+function patternCovers(rel: string, pattern: string, regex: boolean): boolean {
+  if (rel.toLowerCase().includes(pattern.toLowerCase()) || globCovers(rel, pattern)) return true
+  if (!regex) return false
+  // 읽지 못한 패턴은 막는 근거가 되지 않는다. 되풀이하는 묶음과 별표가 많은 패턴은 끝나지 않을 수 있어 돌리지 않는다
+  if (/\)[*+?{]/.test(pattern) || (pattern.match(/[*+]/g)?.length ?? 0) > 4) return true
   try {
     return new RegExp(pattern, "i").test(`/${rel}`)
   } catch {
-    return true // 읽지 못한 패턴은 막는 근거가 되지 않는다
+    return true
   }
 }
 
@@ -1466,7 +1486,10 @@ const FAILING = new Set(["exit", "return", "false", "test", "[", "[[", "set", "s
 
 // 명령 하나나 묶음의 결과다. test 는 테스트가 실패하면 함께 실패할 수 있다는 뜻이고, ok 는 늘 성공한다는 뜻이다.
 // quiet 는 묶음 안에 있어도 묶음이 실패를 알리게 하지 않는다는 뜻이다. blank 는 `true` 처럼 하는 일이 없는 명령이다
-type Outcome = { test: boolean; ok: boolean; quiet: boolean; blank: boolean }
+// stops 는 테스트가 실패하면 `exit 1` 로 셸을 끝낸다는 뜻이고, records 는 결과를 변수나 break 로 남겨 뒤에서 볼 수 있다는 뜻이다
+type Outcome = { test: boolean; ok: boolean; quiet: boolean; blank: boolean; stops: boolean; records: boolean }
+const QUIET: Outcome = { test: false, ok: false, quiet: true, blank: false, stops: false, records: false }
+const failingExit = (command: Command) => ["exit", "return"].includes(command[0]) && command[1] !== "0"
 
 // 한 줄에서 테스트의 실패가 줄의 종료 코드에 남지 않는지 본다.
 //
@@ -1489,7 +1512,7 @@ function hidesFailure(line: string, isTestRun: (command: Command, cwd: string) =
   let at = 0
 
   const list = (close: string): Outcome => {
-    const result: Outcome = { test: false, ok: false, quiet: true, blank: false }
+    const result: Outcome = { ...QUIET }
     while (at < words.length && words[at] !== close) {
       if ([";", "&", ";;"].includes(words[at])) {
         at++
@@ -1498,13 +1521,17 @@ function hidesFailure(line: string, isTestRun: (command: Command, cwd: string) =
       const start = at
       const part = chain()
       if (at === start) at++ // 짝이 없는 닫는 괄호다
-      if (part.blank && result.test && !errexit && !line.includes("$?")) hidden.push(commands.length)
+      if (part.blank && result.test && !result.records && !errexit && !line.includes("$?")) hidden.push(commands.length)
       result.test = part.blank ? false : result.test || part.test
+      result.records = result.test && (result.records || part.records)
+      result.stops ||= part.stops
       result.ok = part.ok
       result.quiet &&= part.quiet
       result.blank = part.blank
     }
     at++
+    // 괄호 묶음의 exit 는 묶음만 끝내므로 묶음의 실패로 남는다
+    if (close === ")") Object.assign(result, { test: result.test || result.stops, stops: false })
     return { ...result, ok: result.ok && result.quiet, blank: false }
   }
 
@@ -1514,12 +1541,14 @@ function hidesFailure(line: string, isTestRun: (command: Command, cwd: string) =
       const or = words[at++] === "||"
       const before = commands.length
       const right = pipeline()
-      if (or && right.ok && left.test) hidden.push(before)
+      if (or && right.ok && left.test && !left.records) hidden.push(before)
       left = {
-        test: (left.test && !(or && right.ok)) || right.test,
+        test: (left.test && !(or && (right.ok || right.stops))) || right.test,
         ok: or ? left.ok || right.ok : left.ok && right.ok,
         quiet: left.quiet && right.quiet,
         blank: false,
+        stops: left.stops || right.stops,
+        records: left.records || right.records,
       }
     }
     return left
@@ -1530,7 +1559,7 @@ function hidesFailure(line: string, isTestRun: (command: Command, cwd: string) =
     while (words[at] === "|" || words[at] === "|&") {
       at++
       const next = single()
-      result = { test: result.test || next.test, ok: next.ok, quiet: result.quiet && next.quiet, blank: false }
+      result = { ...QUIET, test: result.test || next.test, ok: next.ok, quiet: result.quiet && next.quiet }
     }
     return result
   }
@@ -1554,23 +1583,21 @@ function hidesFailure(line: string, isTestRun: (command: Command, cwd: string) =
       command.shift()
       while (command.length && ASSIGNMENT.test(command[0])) command.shift()
     }
-    if (!command.length) return { test: false, ok: false, quiet: !assigned, blank: false }
+    if (!command.length) return { ...QUIET, quiet: !assigned, records: assigned }
     command = slotInner(command) ?? command
     commands.push(command)
     const ok = alwaysSucceeds(command, writesFile)
     const blank = ok && !["echo", "printf"].includes(command[0])
     const test = isTestRun(command, commandCwds(commands).at(-1)!)
     if (test) tests.add(commands.length - 1)
-    return { test, ok, quiet: ok || (NON_TEST.has(pathName(command[0])) && !FAILING.has(command[0])), blank }
+    const quiet = ok || (NON_TEST.has(pathName(command[0])) && !FAILING.has(command[0]))
+    return { test, ok, quiet, blank, stops: failingExit(command), records: ["break", "continue"].includes(command[0]) }
   }
 
   list("")
   // 같은 테스트를 다시 돌리는 줄은 마지막 실행이 결과를 정한다
   const ends = commands.findLastIndex(
-    (command, i) =>
-      command[0] === "false" ||
-      (["exit", "return"].includes(command[0]) && command[1] !== "0") ||
-      (tests.has(i) && [...tests].some((earlier) => earlier < i && commands[earlier].join(" ") === command.join(" "))),
+    (command, i) => command[0] === "false" || failingExit(command) || (tests.has(i) && [...tests].some((earlier) => earlier < i && commands[earlier].join(" ") === command.join(" "))),
   )
   return hidden.some((index) => index > ends)
 }
@@ -2363,10 +2390,10 @@ export function checkPhasePrompt(
     }
   })
   // 실행기를 바로 부르거나 옮긴 폴더의 스크립트로 부른 명령이 위치 인자로 정한 범위다. 범위를 정하지 않은 명령은 null 이다
-  const unclear = unclearCwds(commands, lineNumbers)
+  const unclear = unclearCwds(numbered)
   const filters = commands.flatMap((command, i) => {
     if (!testCommand(command, entries, repo, cwds[i])) return []
-    if (!testCommand(command, entries, repo)) return [scriptFilter(command, cwds[i], entries, repo)]
+    if (!testCommand(command, entries, repo)) return [unclear[i] ? null : scriptFilter(command, cwds[i], entries, repo)]
     const direct = unwrap(command)
     if (VALUE_OPTIONS.has(pathName(direct[0]))) return [null]
     // `uv run --directory web pytest` 처럼 감싼 명령이 작업 폴더를 옮길 수 있다

@@ -86,7 +86,9 @@ const OPEN_ANSWERS = new Set(["", "미정", "tbd", "?", "-"])
 // `미정이면 거부한다`, `미정(기본 200)`, `추후 결정할 때까지 유지한다` 처럼 다른 말이 있으면 답으로 읽는다
 const UNDECIDED =
   /^(?:아직\s*)?(?:(?:미정|미결정|미확정|tbd)(?:이다|임|입니다)?|(?:추후|차후|이후|나중)에?\s*(?:결정|확정|논의|협의|정)(?:한다|함|합니다|하기로\s*(?:함|한다)|할\s*예정|\s*예정|\s*필요)?|아직\s*(?:정|결정|확정)하지\s*(?:않음|않았다|못함|못했다))$/i
-const PENDING = /(?:(?:논의|검토|협의|확인|조율|조사|문의|결정|확정)\s*(?:중|필요|대기|예정)|(?:에서|(?:후|뒤)에?)\s*(?:결정|확정|논의|협의))(?:이다|임|입니다|한다|함)?$/
+const PENDING = /^(.*?)(?:(?:논의|검토|협의|확인|조율|조사|문의|결정|확정|답변)\s*(?:중|필요|대기|예정)|(?<=에서|후|후에|뒤|뒤에)\s*(?:결정|확정|논의|협의|정))(?:이다|임|입니다|한다|함)?$/
+// 정하는 중이라는 메모 앞에 임시로 쓸 값이 있으면(`200 으로 두고 출시 후 확정`) 그 값이 답이다
+const INTERIM = /(?:고|며|되|면|을|를|로|은|는)(?=\s|$)|(?<![0-9-])[0-9]+(?![0-9]*[-월일년])|유지|기본|우선|일단|임시|현행|그대로/
 const CONFIRMED = pyre(/^확인:\s*(\p{Nd}{4}-\p{Nd}{2}-\p{Nd}{2})\s*$/u)
 const NO_DECISION = pyre(/^-?\s*없음:\s*\S[^\n]*$/)
 const SOURCE_PATH = /(?<![\p{L}\p{N}_/])src\/|(?<![\p{L}\p{N}_.-])[\p{L}\p{N}_.-]+\.(?:[cm]?[jt]sx?|java|kt|kts|py|go|rs|rb|cs|cpp|c|h|css|scss|vue|svelte|sql)(?![\p{L}\p{N}_.-])/u
@@ -145,10 +147,17 @@ export { sections }
 function openAnswer(answer: string): boolean {
   if (OPEN_ANSWERS.has(answer.toLowerCase())) return true
   const [first, ...notes] = answer
-    .replace(/\*\*|__/g, "")
-    .split(/[().,:;/?!…—–（）]|\s-\s/)
+    .replace(/\*|__/g, "")
+    .split(/[()[\].,:;/?!…—–（）]|\s-\s/)
     .map(pyStrip)
-  return UNDECIDED.test(first) && notes.every((note) => note === "" || UNDECIDED.test(note) || PENDING.test(note))
+  const pending = (note: string) => {
+    const lead = PENDING.exec(note)?.[1]
+    return lead !== undefined && !INTERIM.test(lead)
+  }
+  // `미정 논의 중` 처럼 구두점 없이 이어 쓴 메모다
+  const joined = /^(?:미정|미결정|미확정|tbd)\s+(.+)$/i.exec(first)?.[1]
+  const undecided = UNDECIDED.test(first) || (joined !== undefined && PENDING.exec(joined)?.[1] === "")
+  return undecided && notes.every((note) => note === "" || UNDECIDED.test(note) || pending(note))
 }
 
 const splitLines = (text: string) => pySplitLines(text)
@@ -167,7 +176,8 @@ function* tableRowLines(body: string): Generator<{ line: string; cells: string[]
 // baseText 는 기준 커밋의 문서다. before 는 표 모양 검사에서만 주며, 기준 문서에서 난 같은 위반(줄 번호 뺌)의 모음이다
 export type LineScope = { changed: Set<string>; demoted: string[]; baseText: string; before?: Set<string> }
 
-const withoutLineNo = (text: string) => text.replace(/^[0-9]+행: /, "")
+// 줄 번호와, 문서의 다른 행에 따라 달라지는 안내 번호를 뺀다
+const withoutLineNo = (text: string) => text.replace(/^[0-9]+행: /, "").replace(/ 첫 칸을 꾸밈 없이 .*$/, "")
 
 // 행 하나의 형식 위반을 낸다. 기준 커밋에 이미 있던 줄이고, before 가 있으면 기준 문서에도 같은 위반이 있었을 때만 경고로 낮춘다
 function rowProblem(problems: string[], scope: LineScope | undefined, line: string, text: string): void {
@@ -190,9 +200,10 @@ const SPEC_SHAPE_SECTIONS = new Set(["요구사항과 인수 조건", "결정"])
 const DESIGN_SHAPE_SECTIONS = new Set(["요구사항 연결", "결정"])
 
 // 요구사항 표나 결정 표인지 가리는 기준이다. 같은 절에 둔 다른 표(상태 설명, 고르지 않은 방법)는 ID 를 요구하지 않는다
-type IdTable = { valid: RegExp; like: RegExp; title: RegExp; prefix: string }
-const REQUIREMENT_TABLE: IdTable = { valid: ID, like: REQ_LIKE, title: /요구|인수 조건/, prefix: "REQ" }
-const DECISION_TABLE: IdTable = { valid: DECISION_ID, like: DECISION_LIKE, title: /결정|답/, prefix: "DECISION" }
+// 읽을 수 있는 ID 가 하나도 없는 표는 columns 의 열이 모두 있을 때만 그 표로 본다
+type IdTable = { valid: RegExp; like: RegExp; columns: string[]; prefix: string }
+const REQUIREMENT_TABLE: IdTable = { valid: ID, like: REQ_LIKE, columns: ["요구사항", "인수 조건"], prefix: "REQ" }
+const DECISION_TABLE: IdTable = { valid: DECISION_ID, like: DECISION_LIKE, columns: ["결정", "답"], prefix: "DECISION" }
 const ID_HEADER = /^(?:요구사항|결정)?\s*(?:ID|번호|#|No\.?)$/i
 const plainCell = (cell: string) => pyStrip(cell.replace(/[*_`~]/g, ""))
 
@@ -200,7 +211,7 @@ type ShapeRow = { lineNo: number; line: string; cells: string[] }
 
 // 요구사항 표와 결정 표에서 ID 로 읽히지 않아 아래 검사가 모두 건너뛸 행을 알린다.
 // 머리 행과 떨어진 행은 같은 절의 앞 표(inherited)와 칸 수가 같으면 그 표의 행으로 본다. 다음 행이 이어 볼 머리 행을 돌려준다
-function unreadableIdRows(rows: ShapeRow[], table: IdTable, inherited: string[] | undefined, problems: string[], scope?: LineScope): string[] | undefined {
+function unreadableIdRows(rows: ShapeRow[], table: IdTable, inherited: string[] | undefined, used: Set<string>, problems: string[], scope?: LineScope): string[] | undefined {
   const known = (id: string) => table.valid.test(id) || table.like.test(id)
   const detached = !rows.some((row) => isDelimiter(row.cells))
   let header = detached ? inherited : undefined
@@ -209,7 +220,7 @@ function unreadableIdRows(rows: ShapeRow[], table: IdTable, inherited: string[] 
     if (next && isDelimiter(next.cells) && next.cells.length === row.cells.length) {
       const end = rows.findIndex((other, j) => j > i + 1 && isDelimiter(other.cells))
       const body = rows.slice(i + 2, end < 0 ? undefined : end - 1)
-      const titled = ID_HEADER.test(plainCell(row.cells[0])) && row.cells.slice(1).some((cell) => table.title.test(cell))
+      const titled = ID_HEADER.test(plainCell(row.cells[0])) && table.columns.every((name) => row.cells.includes(name))
       header = titled || body.some(({ cells }) => known(cells[0])) ? row.cells : undefined
       return
     }
@@ -218,7 +229,9 @@ function unreadableIdRows(rows: ShapeRow[], table: IdTable, inherited: string[] 
     // 칸 수가 다르거나 다른 절의 ID 인 행은 표 모양 검사가 알린다
     if (row.cells.length !== header.length || known(id) || row.cells.every((cell) => cell === "") || row.cells.join("|") === header.join("|")) return
     const number = /^[A-Za-z\s#.-]*0*([1-9][0-9]*)$/.exec(plainCell(id))?.[1]
-    const hint = number ? `\`${table.prefix}${number}\` 로 적는다` : `\`${table.prefix}1\` 처럼 적는다. 다음 번호를 쓴다`
+    const own = number && !used.has(table.prefix + number) ? number : undefined
+    const free = Math.max(0, ...[...used].filter((name) => name.startsWith(table.prefix)).map((name) => Number(name.slice(table.prefix.length)))) + 1
+    const hint = `\`${table.prefix}${own ?? free}\` ${own ? "로" : "처럼 쓰지 않은 번호로"} 적는다`
     rowProblem(problems, scope, row.line, `${row.lineNo}행: ID 로 읽을 수 없어 검사하지 못하는 행이다(${id || "빈칸"}). 첫 칸을 꾸밈 없이 ${hint}`)
   })
   return header
@@ -284,6 +297,8 @@ function tableShapeProblems(text: string, kind: "spec" | "design" | "inline", ra
   let h3 = ""
   let group: ShapeRow[] = []
   let idHeader: string[] | undefined
+  // 안내할 번호가 이미 쓴 번호와 겹치지 않게 한다. 옛 꼴 R1, D1 도 같은 번호로 센다
+  const used = new Set([...text.matchAll(/^\s*\|\s*(R|D)(?:EQ|ECISION)?([1-9][0-9]*)\s*\|/gm)].map((found) => (found[1] === "R" ? "REQ" : "DECISION") + found[2]))
   const flush = () => {
     const inline = h2 === "기술 설계"
     const watched = kind === "spec" ? SPEC_SHAPE_SECTIONS.has(h2) : kind === "design" ? DESIGN_SHAPE_SECTIONS.has(h2) : inline && DESIGN_SHAPE_SECTIONS.has(h3)
@@ -293,7 +308,7 @@ function tableShapeProblems(text: string, kind: "spec" | "design" | "inline", ra
     const referenceTable = /^결정 기록 연결(?:\s*\(|$)/u.test(h2) ? "adr" : inline && h3 === "검증 전략" ? "verification" : undefined
     problems.push(...problemsInGroup(group, watched, kind === "inline" && !inline ? undefined : idLike, kind === "spec", referenceTable, scope))
     // 요구사항 연결 표에서 읽지 못한 행은 연결하지 않은 요구사항으로 알린다
-    if (watched && section !== "요구사항 연결") idHeader = unreadableIdRows(group, section === "결정" ? DECISION_TABLE : REQUIREMENT_TABLE, idHeader, problems, scope)
+    if (watched && section !== "요구사항 연결") idHeader = unreadableIdRows(group, section === "결정" ? DECISION_TABLE : REQUIREMENT_TABLE, idHeader, used, problems, scope)
     group = []
   }
   splitLines(text).forEach((line, index) => {

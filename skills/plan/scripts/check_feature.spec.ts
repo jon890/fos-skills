@@ -354,7 +354,9 @@ test("요구사항 표와 결정 표에서 ID 로 읽히지 않는 행을 고칠
   const added = (row: string) => check(edited(VALID_REQ, /(?<=\| REQ2 .*\n)/, `${row}\n`), DESIGN)
   for (const id of ["req3", "REQ 3", "**REQ3**", "`REQ3`", "RQ3", "3"])
     refused(added(`| ${id} | 알림 | |`), /[0-9]+행: ID 로 읽을 수 없어 검사하지 못하는 행이다\(.*\)\. 첫 칸을 꾸밈 없이 `REQ3` 로 적는다/)
-  for (const id of ["", "신규", "~~없앤 요구~~"]) refused(added(`| ${id} | 알림 | 보낸다 |`), /검사하지 못하는 행이다\(.*\)\. 첫 칸을 꾸밈 없이 `REQ1` 처럼 적는다/)
+  for (const id of ["", "신규", "~~없앤 요구~~"]) refused(added(`| ${id} | 알림 | 보낸다 |`), /검사하지 못하는 행이다\(.*\)\. 첫 칸을 꾸밈 없이 `REQ3` 처럼 쓰지 않은 번호로 적는다/)
+  // 이미 쓴 번호로 고치라고 하지 않는다
+  refused(added("| req2 | 알림 | 보낸다 |"), /행이다\(req2\)\. 첫 칸을 꾸밈 없이 `REQ3` 처럼/)
   refused(added("req3 | 알림 | 보낸다 |"), /검사하지 못하는 행이다\(req3\)/)
   refused(added("\n| req3 | 알림 | 보낸다 |"), /검사하지 못하는 행이다\(req3\)/)
   const decided = (id: string) => `| ${id} | 알림 | 미정 | 작성자 | 관례 |\n`
@@ -365,11 +367,17 @@ test("요구사항 표와 결정 표에서 ID 로 읽히지 않는 행을 고칠
   }
 })
 
+test("읽을 수 있는 ID 가 하나도 없는 두 번째 표도 요구사항 표나 결정 표의 열이 있으면 막는다", () => {
+  refused(check(edited(VALID_REQ, "## 설계", "\n| 번호 | 요구사항 | 인수 조건 |\n| --- | --- | --- |\n| 3 | 알림 | |\n\n## 설계")), /행이다\(3\)/)
+  refused(check(`${VALID_REQ}\n| ID | 결정 | 답 | 누가 | 근거 |\n| --- | --- | --- | --- | --- |\n| 셋째 | 알림 | 미정 | 작성자 | 관례 |\n`), /행이다\(셋째\)/)
+})
+
 test("머리 행, 구분 행, 빈 행과 ID 를 적는 표가 아닌 표는 ID 를 요구하지 않는다", () => {
   const requirements = (extra: string) => check(edited(VALID_REQ, "## 설계", `${extra}\n## 설계`))
   for (const extra of [
     "| | | |",
     "\n| 상태 | 뜻 | 화면 |\n| --- | --- | --- |\n| 대기 | 아직 | 회색 |",
+    "\n| 번호 | 인수 조건을 확인할 화면 | 경로 |\n| --- | --- | --- |\n| 1 | 목록 | 첫 화면 |",
     "\n| ID | 이름 | 화면 |\n| --- | --- | --- |\n| a1 | 취소 | 회색 |",
     "\n### 화면\n| 번호 | 화면 | 상태 |\n| --- | --- | --- |\n| 1 | 목록 | 회색 |",
     "\n값은 open|closed|done 중 하나다.",
@@ -382,6 +390,8 @@ test("머리 행, 구분 행, 빈 행과 ID 를 적는 표가 아닌 표는 ID �
     "\n| 고르지 않은 방법 | 이유 |\n| --- | --- |\n| 큐 | 느리다 |",
     "\n| 결정 | 답 | 누가 | 근거 | 날짜 |\n| --- | --- | --- | --- | --- |\n| 재시도 | 안 한다 | 작성자 | 관례 | 어제 |",
     "\n| 결정 | 종류 |\n| --- | --- |\n| 재시도 | 새 ADR |",
+    "\n| 번호 | 질문 | 답 |\n| --- | --- | --- |\n| 1 | 언제? | 내일 |",
+    "\n| 번호 | 결정하지 않은 방법 | 이유 |\n| --- | --- | --- |\n| 1 | 큐 | 느리다 |",
   ]) {
     const done = check(`${VALID_REQ}${extra}\n`)
     assert.equal(done.code, 0, `${extra}\n${done.stdout}`)
@@ -397,6 +407,9 @@ test("기준 커밋에 있던 읽지 못하는 ID 행은 경고로 낮추고 새
   const done = () => repo.run(FEATURE, ["spec.md", "--base", "HEAD"])
   assert.equal(done().code, 0, done().stdout)
   assert.match(done().stderr, /검사하지 못하는 행이다\(DECISION 3\)/)
+  // 새 결정이 더해져 안내할 번호가 달라져도 예전 행은 계속 경고다
+  repo.file("spec.md", edited(`${VALID_REQ}${legacy}`, DECISION, `${DECISION}\n| DECISION3 | 알림 | 보낸다 | 작성자 | 관례 |`))
+  assert.equal(done().code, 0, done().stdout)
   repo.file("spec.md", `${VALID_REQ}${legacy}| decision4 | 알림 | 보낸다 | 작성자 | 관례 |\n`)
   refused(done(), /검사하지 못하는 행이다\(decision4\)/)
 })
@@ -425,6 +438,11 @@ test("정하지 않았다는 말로 시작하고 다른 답이 없는 결정의 
     "아직 결정하지 못했다.",
     "미정(다음 회의에서 결정)",
     "미정(2026-12-30 결정 예정)",
+    "미정(배포 후 결정)",
+    "미정(답변 대기)",
+    "미정 [논의 중]",
+    "*미정*",
+    "미정 논의 중",
   ])
     refused(answered(answer), /DECISION2: 답이 닫히지 않았다/)
   for (const answer of [
@@ -446,6 +464,12 @@ test("정하지 않았다는 말로 시작하고 다른 답이 없는 결정의 
     "순서를 정하지 않는다",
     "이후 버전에서 200",
     "200(추후 결정)",
+    "미정(200 으로 시작하고 출시 후 확정)",
+    "미정(기본값 200 으로 두고 출시 후 결정)",
+    "미정(200 유지 결정 대기)",
+    "미정 - 우선 200 을 쓰고 추후 확정",
+    "추후 결정(출시 때는 200 으로 두고 검토 예정)",
+    "미정 항목 확인 필요",
   ])
     assert.equal(answered(answer).code, 0, `${answer}\n${answered(answer).stdout}`)
 })
