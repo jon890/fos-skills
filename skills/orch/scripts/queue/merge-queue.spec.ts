@@ -488,6 +488,13 @@ describe("merge_queue 기본 흐름", () => {
     has(readFileSync(c.sweepLog, "utf8"), "--base develop --apply")
   })
 
+  test("이미 머지된 PR 의 base 를 읽지 못하면 빈 base 로 정리를 부르지 않는다", async (t) => {
+    const c = setup(t)
+    const r = await c.runQueue({ "1": pr({ state: "MERGED", baseRefName: "" }) }, ["1"])
+    has(r.stdout, "1 이미 MERGED")
+    assert.ok(!existsSync(c.sweepLog), both(r))
+  })
+
   test("--no-sweep 이나 --stop-on-hold 의 보류로 멈추면 정리를 부르지 않는다", async (t) => {
     const c = setup(t)
     let r = await c.runQueue({ "1": pr() }, ["--no-sweep", "1"])
