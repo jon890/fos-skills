@@ -33,7 +33,7 @@ import {
   write,
 } from "../../tests/helpers/loop-harness.ts"
 import type { Json } from "../../tests/helpers/loop-harness.ts"
-import { repoGit } from "../../tests/helpers/repo-git.ts"
+import { repoGit, repoRunner } from "../../tests/helpers/repo-git.ts"
 import { withPidTable } from "../lib/process.ts"
 import { withRun, type Runner, type RunResult } from "../lib/proc.ts"
 import { readLast, updateLast } from "../lib/state-move.ts"
@@ -309,6 +309,9 @@ test("TERM, INT, HUP 과 잡지 않은 예외를 받으면 무시하지 않고 �
     assert.deepEqual(codes, [code], event)
   }
 })
+
+// 앞 Run 의 worker 를 아직 옮기지 못해 남겨 둔 Run
+const waiting = () => withRun(repoRunner, () => pendingRuns(harnessRepo))
 
 const registered = (run: string) => existsSync(orchFile("state", "loop-runs", `${run}.json`))
 const register = (run: string, at = "2026-01-01T00:00:00.000Z") => write(orchFile("state", "loop-runs", `${run}.json`), JSON.stringify({ run, specs_dir: null, registered_at: at }))
@@ -595,13 +598,13 @@ describe("넘겨받기", () => {
     assert.equal(failed.code, 1, failed.stdout + failed.stderr)
     assert.match(failed.stdout, /^TAKEOVER-FAIL start$/m)
     assert.equal(readWorkersOf("r1"), false)
-    assert.deepEqual([registered("r1"), registered("r2"), pendingRuns(harnessRepo)], [false, true, ["r1"]])
+    assert.deepEqual([registered("r1"), registered("r2"), waiting()], [false, true, ["r1"]])
     world.releaseStart()
     orca({ bound: "r2", ...alive("r2") })
     const again = await loop(["--run", "r2", "--start"])
     assert.equal(again.code, 0, again.stdout + again.stderr)
     assert.equal(readWorkersOf("r1"), true)
-    assert.deepEqual(pendingRuns(harnessRepo), [], "다 옮긴 Run 을 다시 옮기지 않는다")
+    assert.deepEqual(waiting(), [], "다 옮긴 Run 을 다시 옮기지 않는다")
   })
 
   test("새로 뜬 루프가 다른 Run 의 명의로 묶였으면 worker 를 옮기지 않고, 묶이지 않았으면 옮긴다", async () => {
@@ -615,7 +618,7 @@ describe("넘겨받기", () => {
       assert.equal(r.code, 0, r.stdout + r.stderr)
       assert.equal(/^TAKEOVER-RACE r9$/m.test(r.stdout), !moved, r.stdout)
       assert.equal(readWorkersOf("r1"), moved)
-      assert.deepEqual(pendingRuns(harnessRepo), moved ? [] : ["r1"])
+      assert.deepEqual(waiting(), moved ? [] : ["r1"])
       assert.equal((await loop(["--stop", "--all", "--force"])).code, 0)
     }
   })
