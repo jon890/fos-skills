@@ -84,6 +84,9 @@ if (is('terminal', 'read')) out({ terminal: { tail: (!args.includes('--screen') 
 if (is('terminal', 'close')) out({}, state.close_fails ? 1 : 0)
 if (is('orchestration', 'worker-show')) {
   const d = state.dispatches[opt('--dispatch')]
+  // gone 은 Orca 가 지운 dispatch, 그 밖에 없는 것은 응답을 받지 못한 조회다
+  if ((state.gone || []).includes(opt('--dispatch'))) print(JSON.stringify({ ok: false, error: { code: 'dispatch_not_found', message: 'gone' } }), 1)
+  if (!d && state.show_error) print(JSON.stringify({ ok: false, error: state.show_error }), 1)
   if (!d) out({}, 1)
   out({ dispatch: d.dispatch, worker: d.worker || {}, resource: d.resource || {}, terminalResource: d.terminalResource || {} })
 }
@@ -704,10 +707,29 @@ describe("--reply-to 로 준 질문을 보낸 worker", () => {
     })
 
   test("보낸 dispatch 를 Orca 가 이미 지웠어도 다른 worker 의 질문이면 답하지 않는다", async () => {
-    state({ dispatches: worker("running"), inbox: [QUESTION] })
+    state({ dispatches: worker("running"), gone: ["ctx_2"], inbox: [QUESTION] })
     const r = await send("--body", "그렇게 한다", "--reply-to", "m_q")
     assert.equal(r.code, 5, both(r))
     assert.deepEqual(replied(), [])
+  })
+
+  test("보낸 dispatch 의 조회가 실패해 다른 worker 인지 모르면 경고하고 답한다", async () => {
+    for (const error of [undefined, { code: "runtime_unavailable", message: "offline" }]) {
+      state({ dispatches: worker("running"), inbox: [QUESTION], show_error: error })
+      const r = await send("--body", "그렇게 한다", "--reply-to", "m_q")
+      assert.equal(r.code, 0, both(r))
+      assert.match(r.stderr, /^경고: m_q 를 보낸 ctx_2 가 ctx_1 와 같은 worker 인지 확인하지 못해 그대로 답한다: .*worker-show 실패/m)
+    }
+    assert.deepEqual(replied(), ["m_q", "m_q"])
+  })
+
+  test("이어 띄운 기록에 읽을 수 없는 줄이 있어 다른 worker 인지 모르면 경고하고 답한다", async () => {
+    store("dispatch-links.jsonl", '{"at":"2026-')
+    state({ dispatches: { ...worker("running"), ctx_2: other() }, inbox: [QUESTION] })
+    const r = await send("--body", "그렇게 한다", "--reply-to", "m_q")
+    assert.equal(r.code, 0, both(r))
+    assert.match(r.stderr, /^경고: m_q 를 보낸 ctx_2 가 ctx_1 와 같은 worker 인지 확인하지 못해 그대로 답한다: 이어 띄운 기록에 손상된 줄이 있어/m)
+    assert.deepEqual(replied(), ["m_q"])
   })
 
   test("이 Run 의 메일함에 없고 다른 Run 에서 온 질문도 다른 worker 의 것이면 답하지 않는다", async () => {
@@ -732,7 +754,6 @@ describe("--reply-to 로 준 질문을 보낸 worker", () => {
     ["후속 지시로 이어진 dispatch 의 질문에 답한다", [], [retry("ctx_1", "ctx_2")]],
     ["두 기록에 나뉘어 이어진 dispatch 의 질문에 답한다", [link("ctx_m", "ctx_1")], [retry("ctx_m", "ctx_2")]],
     ["같은 dispatch 에서 따로 이어 띄운 dispatch 의 질문에 답한다", [link("ctx_0", "ctx_1"), link("ctx_0", "ctx_2")], []],
-    ["이어 띄운 기록이 손상돼 이어졌는지 모르면 답한다", ['{"at":"2026-'], []],
   ] as [string, (Json | string)[], Json[]][])
     test(`같은 worker 일 수 있으면 막지 않는다: ${label}`, async () => {
       store("dispatch-links.jsonl", ...links)

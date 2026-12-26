@@ -611,19 +611,25 @@ function askerOf(id: string, run: string): { dispatch: string; sender: string } 
 }
 
 // --reply-to 의 질문을 다른 worker 가 보낸 것이 확실하면 그 dispatch, 아니면 null 이다.
-// 기록에서 이어진 dispatch 거나 Orca 의 Task 나 터미널이 같으면 같은 worker 다. 이어 띄운 기록을 다 읽지 못했으면 확실하지 않다
+// 기록에서 이어진 dispatch 거나 Orca 의 Task 나 터미널이 같으면 같은 worker 다.
+// 이어 띄운 기록을 다 읽지 못했거나 그 dispatch 의 조회가 실패했으면 확실하지 않아 경고하고 null 이다. Orca 가 지운 dispatch 는 기록만으로 다른 worker 로 본다
 function foreignAsker(id: string, run: string, dispatchId: string, described: Described): string | null {
   const asker = askerOf(id, run)
   const { handle, taskId } = described
   if (!asker || [`dispatch:${dispatchId}`, handle].filter(Boolean).includes(asker.sender)) return null
   const line = workerLine(recordPlace(described.worktree), dispatchId, true)
-  if (line.dispatches.has(asker.dispatch) || line.unread.length) return null
+  if (line.dispatches.has(asker.dispatch)) return null
+  const unsure = (reason: string): null => {
+    err(`경고: ${id} 를 보낸 ${asker.dispatch} 가 ${dispatchId} 와 같은 worker 인지 확인하지 못해 그대로 답한다: ${oneLine(reason)}`)
+    return null
+  }
+  if (line.unread.length) return unsure(line.unread.join("; "))
   try {
     const shown = describe(asker.dispatch)
     if ((taskId && shown.taskId === taskId) || (handle && shown.handle === handle)) return null
   } catch (e) {
-    // 질문에 적힌 dispatch 와 기록만으로 다른 worker 다. 잘못 막으면 다시 보내면 되지만 다른 worker 에게 간 답은 되돌리지 못한다
     if (!(e instanceof OrcaFailed)) throw e
+    if (!e.rejected || !/ 실패: dispatch_not_found\b/.test(e.message)) return unsure(e.message)
   }
   return asker.dispatch
 }
