@@ -1,12 +1,15 @@
-// cleanup/steps/docker.ts 의 Docker 자원 정리를 본다. 판정의 세부는 docker.spec.ts 가 본다.
+// cleanup/steps/docker.ts 의 Docker 자원 정리와, 컨테이너 목록을 읽지 못한 워크트리를 남기는 것(cleanup/steps/worktrees.ts)을 본다.
+// 판정의 세부는 docker.spec.ts 가 본다.
 // 가짜 실행 파일, 상태와 공통 도우미는 fixtures/cleanup-sweep.ts 가 소유한다. 여기서는 docker 만 상태를 가진 가짜로 바꾼다.
 
 import assert from "node:assert/strict"
 import { existsSync, mkdirSync, readFileSync, realpathSync, writeFileSync } from "node:fs"
-import { join } from "node:path"
-import { beforeEach, describe, test } from "node:test"
+import { dirname, join } from "node:path"
+import { beforeEach, describe } from "node:test"
 import { linkBin } from "../../../../modules/testkit/fake-bin.ts"
-import { fx, has, runSweep, runSweepFull } from "../../tests/fixtures/cleanup-sweep.ts"
+import { test } from "../../tests/helpers/repo-path-test.ts"
+import { recordLaunch } from "../lib/launch/launched.ts"
+import { exists, fx, git, gone, has, lacks, runSweep, runSweepFull, squashMerge, worktree } from "../../tests/fixtures/cleanup-sweep.ts"
 
 let dockerState: string
 
@@ -126,5 +129,73 @@ describe("Docker 자원", () => {
     has(stdout, "cleanup-sweep apply")
     has(stderr, "Docker 정리를 하지 않는다")
     assert.deepEqual(dockerCalls(), [])
+  })
+})
+
+// worker 행 없이 띄우기 기록만 남은 머지된 워크트리. 정리가 지우기 전에 컨테이너를 보는 것은 이 경우뿐이다
+function launchedOnly(name: string, compose?: string): string {
+  const path = worktree(name)
+  if (compose) {
+    mkdirSync(dirname(join(path, compose)), { recursive: true })
+    writeFileSync(join(path, compose), "services: {}\n")
+    git("-C", path, "add", "-A")
+    git("-C", path, "commit", "-q", "-m", "compose")
+    git("-C", path, "push", "-q", "origin", name)
+  }
+  recordLaunch(fx.repo, { dispatch: `dispatch-${name}`, branch: name, worktree: path, run: "old", terminal: null })
+  squashMerge(name, path)
+  fx.runs = { current: [] }
+  return path
+}
+
+describe("컨테이너 목록을 읽지 못한 워크트리", () => {
+  const APPLY = ["--run", "current", "--apply"]
+  const UNREAD = "compose 파일이 있는데 Docker 컨테이너 목록을 읽지 못했다"
+
+  // 공통 도우미는 없는 실행 파일에 실제와 다른 문구를 내므로 실제 답을 직접 준다
+  function dockerFails(code: number, stderr: string): void {
+    fx.env.DOCKER = join(fx.bin, "no-docker")
+    fx.answers.set(fx.env.DOCKER, () => ({ code, stdout: "", stderr, timedOut: false }))
+  }
+
+  for (const [scenario, code, stderr] of [
+    ["실행 파일이 없으면", 127, "spawn docker ENOENT"],
+    ["데몬이 꺼졌으면", 1, "dial unix /var/run/docker.sock: connect: connection refused"],
+  ] as const) {
+    test(`Docker ${scenario} compose 파일이 있는 워크트리만 남기고 까닭을 알린다`, async () => {
+      dockerFails(code, stderr)
+      const top = launchedOnly("with-compose", "compose.yaml")
+      const nested = launchedOnly("with-nested", "배포/docker-compose.dev.yml")
+      const named = launchedOnly("with-names", "docker-compose-dev.yml")
+      const prefixed = launchedOnly("with-prefix", "infra/dev-compose.yml")
+      const plain = launchedOnly("without-compose", "decompose.yml")
+      lacks(await runSweep(["--run", "current"]), "지울 것 with-")
+      const out = await runSweep(APPLY)
+      for (const path of [top, nested, named, prefixed]) {
+        exists(path, out)
+        has(out, `남김 ${path}: ${UNREAD}`)
+      }
+      gone(plain, out)
+      // 컨테이너가 없다고 봤다는 줄은 지우는 워크트리의 정리 바로 앞에만 있다
+      const before = out.slice(0, out.indexOf(`정리 ${plain}`))
+      assert.equal(before.split("컨테이너 0개로 본다").length, 2, before)
+    })
+  }
+
+  test("추적 파일 목록도 읽지 못하면 그 워크트리만 남기고 다음 워크트리를 정리한다", async () => {
+    dockerFails(127, "spawn docker ENOENT")
+    const unread = launchedOnly("a-unread")
+    const next = launchedOnly("b-next")
+    const run = fx.git.run.bind(fx.git)
+    fx.git.run = (args, call) => (args.join(" ") === `-C ${unread} ls-files -z` ? { code: 128, stdout: "", stderr: "fatal: index file corrupt\n", timedOut: false } : run(args, call))
+    const out = await runSweep(APPLY)
+    exists(unread, out)
+    has(out, `남김 ${unread}: Docker 컨테이너 목록을 읽지 못했고 compose 파일이 있는지도 확인하지 못했다 (추적 파일 목록을 읽지 못했다)`)
+    gone(next, out)
+  })
+
+  test("Docker 목록을 읽었으면 compose 파일이 있어도 정리한다", async () => {
+    const path = launchedOnly("readable", "compose.yaml")
+    gone(path, await runSweep(APPLY))
   })
 })
