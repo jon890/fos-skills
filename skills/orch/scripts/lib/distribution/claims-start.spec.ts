@@ -4,7 +4,7 @@ import assert from "node:assert/strict"
 import { readFileSync, rmSync, writeFileSync } from "node:fs"
 import { join } from "node:path"
 import { after, describe, test } from "node:test"
-import { claimBody } from "./claims.ts"
+import { claimBody, startCheck } from "./claims.ts"
 import { writeRecord } from "./handoff-records.ts"
 import { claimStartRefusal as startRefusal, issueStartRefusal } from "../launch/claim-start.ts"
 import { withGitHub } from "../github/port.ts"
@@ -58,6 +58,15 @@ describe("worker 시작 전 맡음 확인", () => {
   test("이슈를 연결하지 않은 항목은 확인 없이 시작한다", async () => {
     assert.equal((await refusal([], {}, { issue: undefined })).reason, null)
     assert.equal((await refusal([], {}, null)).reason, null, "보드에 항목이 없어도 지금처럼 시작한다")
+  })
+
+  test("항목이 없거나 이슈 칸이 빈 항목은 이슈를 조회하지 않고 시작하고, 이슈 칸이 틀린 항목은 시작하지 않는다", async () => {
+    const e = claimFixture([claimMarker("jon890", PEER)])
+    roots.push(e.root)
+    await inClaim(e, () => {
+      for (const item of [undefined, { id: "feat-a" }, { id: "feat-a", issue: "" }]) assert.equal(startCheck(e.repo, item).ok, true, JSON.stringify(item))
+      for (const issue of [null, "업무 7", ISSUE]) assert.equal(startCheck(e.repo, { id: "feat-a", issue }).ok, false, String(issue))
+    })
   })
 
   test("상대 맥이 맡은 이슈면 시작하지 않고 맡은 쪽을 알린다", async () => {

@@ -5,9 +5,10 @@ import { readFileSync, rmSync, writeFileSync } from "node:fs"
 import { after, describe, test } from "node:test"
 import { join } from "node:path"
 import { fileURLToPath } from "node:url"
-import { claimBody, claimText, judgeClaims, parseIssueUrl, parseMarker, type IssueComment, type Marker } from "./claims.ts"
+import { claimBody, claimContext, claimIssue, claimText, handOverIssue, judgeClaims, parseIssueUrl, parseMarker, syncClaim, type IssueComment, type Marker } from "./claims.ts"
+import { readRecords, writeRecord, type HandoffRecord } from "./handoff-records.ts"
 import { claimChip } from "../../../../../extensions/work-board/hooks/register.js"
-import { claimFixture, claimMarker, ISSUE, KEY, ME, PEER, withClaimPorts } from "../../../tests/helpers/claims-fixture.ts"
+import { claimFixture, claimMarker, inClaim, ISSUE, KEY, ME, PEER, withClaimPorts } from "../../../tests/helpers/claims-fixture.ts"
 import { callMain } from "../../../tests/fixtures/in-process.ts"
 import { main as orch } from "../../../bin/orch.ts"
 import { freshReference, throughEntry } from "../../../tests/helpers/entry-start.ts"
@@ -68,6 +69,14 @@ describe("맡음 판정", () => {
     const done = judgeClaims([...base, claim("jon890", ME, { handoff: "h1" })], writers)
     assert.equal(done.pending, null)
     assert.equal(done.holder?.mac, ME.id)
+  })
+
+  test("넘기는 중에는 넘긴 쪽이 놓아도 받는 맥만 맡을 수 있고, 맡은 쪽이 거듭 맡은 댓글은 진 맡음이 아니다", () => {
+    const base = [claim("jon890", ME), claim("jon890", ME)]
+    assert.deepEqual(judgeClaims(base, writers).lost, [])
+    const handoff = comment("jon890", { kind: "handoff", mac: ME.id, name: ME.name, to: PEER.id, toName: PEER.name, handoff: "h1" })
+    const released = judgeClaims([...base, handoff, comment("jon890", { kind: "release", mac: ME.id }), claim("jon890", ME)], writers)
+    assert.deepEqual([claimText(released), released.holder?.mac, released.lost.length], ["넘기는 중: 개인 맥 → 회사 맥", ME.id, 1])
   })
 
   test("양보 표시가 있는 맡음은 판정에서 빠진다", () => {
@@ -177,6 +186,11 @@ describe("orch board claim, unclaim", () => {
     assert.equal(ghState(e).issues[KEY].comments.length, 1, "--check 는 댓글을 달지 않는다")
   })
 
+  test("보드 파일에 쓰지 못하면 맡은 쪽 표시를 맞췄다고 하지 않는다", () => {
+    const e = setup()
+    assert.throws(() => withClaimPorts(e, () => syncClaim(join(e.root, "none", "board.json"), "feat-a", {}, { holder: null, pending: null })), /보드 표시를 고치지 못했다/)
+  })
+
   test("놓으면 놓음 댓글을 달고 담당자에서 빠지며 보드에 맡은 쪽 없음이 보인다", async () => {
     const e = setup([claim("jon890", ME)])
     const done = await runClaim(e, "unclaim", "feat-a")
@@ -189,6 +203,73 @@ describe("orch board claim, unclaim", () => {
   test("맡지 않은 이슈는 놓지 못한다", async () => {
     const e = setup([claim("jon890", PEER)])
     assert.equal((await runClaim(e, "unclaim", "feat-a")).status, 1)
+  })
+
+  const toPeer = () => comment("jon890", { kind: "handoff", mac: ME.id, name: ME.name, to: PEER.id, toName: PEER.name, handoff: "h1" })
+  for (const [name, action] of [
+    ["다시 맡지 않는다", "claim"],
+    ["놓지 않는다", "unclaim"],
+  ] as const)
+    test(`이 맥이 넘기는 중인 이슈는 ${name}`, async () => {
+      const e = setup([claim("jon890", ME), toPeer()])
+      const done = await runClaim(e, action, "feat-a")
+      assert.equal(done.status, 1, done.stdout)
+      assert.match(done.stdout, /^CLAIM-REFUSED feat-a 넘기는 중: 개인 맥 → 회사 맥/)
+      assert.equal(ghState(e).issues[KEY].comments.length, 2, "댓글을 달지 않는다")
+    })
+
+  test("협업자가 아니어서 권한 조회가 404 인 작성자의 맡음은 세지 않고 맡는다", async () => {
+    const e = setup([claim("stranger", PEER)])
+    const done = await runClaim(e, "claim", "feat-a")
+    assert.equal(done.status, 0, done.stdout + done.stderr)
+    assert.equal(boardItem(e).claim, "맡음: jon890 / 개인 맥")
+  })
+
+  test("이미 있는 넘김 댓글은 번호와 받는 맥과 넘긴 쪽이 모두 같을 때만 같은 인계로 본다", async () => {
+    const other = { id: "env-other", name: "다른 맥" }
+    const cases = [
+      ["같은 인계", ME, "h1", PEER, true],
+      ["다른 번호", ME, "h2", PEER, false],
+      ["다른 받는 맥", ME, "h1", other, false],
+      ["상대가 넘긴 것", other, "h1", PEER, false],
+    ] as const
+    for (const [name, from, handoff, to, ok] of cases) {
+      const e = setup([claim("jon890", from), comment("jon890", { kind: "handoff", mac: from.id, name: from.name, to: PEER.id, toName: PEER.name, handoff: "h1" })])
+      const done = await inClaim(e, () => handOverIssue(claimContext(e.repo, ISSUE), to, handoff))
+      assert.equal(done.ok, ok, name)
+      assert.equal(ghState(e).issues[KEY].comments.length, 2, name)
+    }
+  })
+
+  test("이미 맡은 이슈를 다시 맡으면 그 이슈로 회신까지 끝난 인계의 검증 기록만 이 맥이 다시 적게 한다", async () => {
+    const e = setup([claim("jon890", ME)])
+    const base: HandoffRecord = {
+      version: 1,
+      id: "",
+      role: "send",
+      state: "done",
+      issue: ISSUE,
+      item: "feat-a",
+      peer: { id: PEER.id, environment: "peer-mac", coordinator: "term_peer" },
+      branch: "",
+      commit: "",
+      summary: "요약",
+      messages: [],
+      verificationTargets: [{ branch: "feat/a", prs: [] }],
+      updatedAt: "",
+    }
+    const records: Array<[string, Partial<HandoffRecord>]> = [
+      ["done", {}],
+      ["sent", { state: "sent" }],
+      ["number", { issue: `${ISSUE}7` }],
+      ["repo", { issue: ISSUE.replace("fos-skills", "other") }],
+    ]
+    const kept = await inClaim(e, () => {
+      for (const [id, patch] of records) writeRecord(e.repo, { ...base, id: `ho-20260101000000-${id}`, ...patch })
+      assert.equal(claimIssue(claimContext(e.repo, ISSUE)).ok, true)
+      return readRecords(e.repo).flatMap((r) => (r.verificationTargets ? [r.id.split("-")[2]] : []))
+    })
+    assert.deepEqual(kept.sort(), ["number", "repo", "sent"])
   })
 
   test("이슈 조회가 실패하면 판정하지 않고 실패한다", async () => {
