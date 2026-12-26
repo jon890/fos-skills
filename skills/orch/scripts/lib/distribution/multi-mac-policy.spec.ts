@@ -694,7 +694,7 @@ describe("multi-mac-policy 셸 명령 판정", () => {
           "-e ssh",
           '-e "ssh -i $KEY"',
           '-ave "$SSH_CMD"',
-          '--rsh "$SSH_CMD"',
+          '--rsh "ssh -i $KEY"',
           "--exclude $PATTERN",
           "--exclude=$PATTERN",
           "--exclude peer-host:x",
@@ -862,6 +862,8 @@ describe("multi-mac-policy 셸 명령 판정", () => {
       // --backups 는 = 로 붙인 값만 받는다
       "wget --backups http://peer-host/x",
       "wget --backups=3 http://peer-host/x",
+      "wget --restrict-file-names http://peer-host/x",
+      "wget --report-speed http://peer-host/x",
       "telnet -b 10.0.0.1 peer-host",
       "telnet --bind 10.0.0.1 peer-host",
     ])
@@ -874,6 +876,7 @@ describe("multi-mac-policy 셸 명령 판정", () => {
       'wget -i "$TMP.txt"',
       "wget -i http://mirror.example.com/list",
       "wget --backups=3 https://api.github.com/x",
+      "wget --restrict-file-names=unix --report-speed=bits https://api.github.com/x",
       "curl -i https://api.github.com/x",
       "telnet -b 10.0.0.1 build-server",
     ])
@@ -882,9 +885,75 @@ describe("multi-mac-policy 셸 명령 판정", () => {
   })
 
   test("nc 의 -N 은 뒤가 숫자면 macOS 의 값으로도 읽고, 리눅스처럼 값 없이 쓴 명령은 막지 않는다", () => {
-    for (const command of ["nc -N 5 peer-host 22", "nc -zN 5 peer-host 22", "nc -N5 peer-host 22", "nc -N peer-host 22", "nc -N $N peer-host 22", "nc -N 5 $HOST 22"])
+    for (const command of [
+      "nc -N 5 peer-host 22",
+      "nc -zN 5 peer-host 22",
+      "nc -N5 peer-host 22",
+      "nc -N peer-host 22",
+      "nc -N $N peer-host 22",
+      "nc -N 5 $HOST 22",
+      "nc -N5$X peer-host 22",
+      "nc -N$X peer-host 22",
+      "nc -Nw3 peer-host 22",
+      "nc -Nw 3 peer-host 22",
+      "nc -N5w 3 peer-host 22",
+      "nc -zN5 peer-host 22",
+      "nc -zvm peer-host 22",
+      "nc -m 5 peer-host 22",
+    ])
       assert.equal(allowed(command), false, command)
-    for (const command of ["nc -N 5 build-server 22", "nc -N build-server $PORT", "nc -N 10.0.0.1 $PORT"]) assert.equal(allowed(command), true, command)
+    for (const command of [
+      "nc -N 5 build-server 22",
+      "nc -N build-server $PORT",
+      "nc -N 10.0.0.1 $PORT",
+      "nc -N5 build-server $PORT",
+      "nc -Nw3 build-server $PORT",
+      "nc -N5w 3 build-server $PORT",
+      "nc -m 5 build-server $PORT",
+    ])
+      assert.equal(allowed(command), true, command)
+  })
+
+  test("접속할 곳을 바꾸는 옵션의 값이 변수 하나뿐이면 막고, 글자로 적은 주소 칸이 상대면 막는다", () => {
+    for (const command of [
+      'curl --connect-to "$X" https://a/',
+      'curl --connect-to="$X" https://a/',
+      'curl --resolve "$R" https://a/',
+      "curl --resolve=${R} https://a/",
+      'curl --resolve "$(getent hosts x)" https://a/',
+      'wget -e "$X" https://a/',
+      'wget --execute="$X" https://a/',
+      'mosh --ssh "$SSH_CMD" build-server',
+      'rsync --rsh "$SSH_CMD" ./f build-server:/tmp/',
+      "curl --connect-to a:443:peer-host:443 https://a/",
+      "curl --connect-to ::peer-host:443 https://a/",
+      "curl --connect-to=::100.64.0.9: https://a/",
+      "curl --connect-to '[::1]:443:[100.64.0.9]:443' https://a/",
+      "curl --connect-to ::peer-host:$PORT https://a/",
+      "curl --resolve a:443:100.64.0.9 https://a/",
+      "curl --resolve=a:443:100.64.0.9 https://a/",
+      "curl --resolve +a:443:10.0.0.1,100.64.0.9 https://a/",
+      "curl --resolve '[::1]:443:[100.64.0.9]' https://a/",
+      'curl --resolve "$H:443:100.64.0.9" https://a/',
+      'curl --resolve "a:443:$IP,100.64.0.9" https://a/',
+    ])
+      assert.equal(allowed(command), false, command)
+    for (const command of [
+      'curl --resolve "a:443:$IP" https://a/',
+      'curl --connect-to "a:443:$IP:443" https://a/',
+      "curl --resolve a:443:10.0.0.1 https://a/",
+      "curl --resolve=-a:443 https://a/",
+      "curl --connect-to ::build-server:443 https://a/",
+      // 앞의 두 칸은 바꾸기 전의 이름이라 접속할 곳이 아니다
+      "curl --connect-to peer-host:443:build-server:443 https://a/",
+      "curl --resolve peer-host:443:10.0.0.1 https://a/",
+      "wget -e robots=off https://a/",
+      'wget -e "http_proxy=$PROXY" https://a/',
+    ])
+      assert.equal(allowed(command), true, command)
+    const peer = { policy: { ok: true as const, value: { ...POLICY, peers: [{ ...POLICY.peers[0], addresses: ["fd7a:115c::9"] }] } } }
+    for (const command of ["curl --resolve 'a:443:[fd7a:115c::9]' https://a/", "curl --resolve a:443:10.0.0.1,fd7a:115c::9 https://a/", "curl --connect-to '::[fd7a:115c::9]:443' https://a/"])
+      assert.equal(allowed(command, peer), false, command)
   })
 
   test("ssh 설정의 별칭이 상대를 가리키면 ssh 를 거치는 프로그램은 모두 막는다", () => {

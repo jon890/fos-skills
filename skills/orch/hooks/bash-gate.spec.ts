@@ -321,7 +321,12 @@ type Long = { unit: string | [string, string]; count?: number } | { each: (i: nu
 const of = (...units: (string | [string, string])[]): Long[] => units.map((unit) => ({ unit }))
 const NESTED: Long[] = [...of(["$(", ")"], ["( ", " )"]), { unit: ['sh -c "$(', ')"'], count: 40 }]
 const LONG: Record<string, Long[]> = {
-  "block-cross-mac.ts": of("1", "(", "{", "((", ["} ", " "], "$(cat <<A\n"),
+  "block-cross-mac.ts": [
+    ...of("1", "(", "{", "((", ["} ", " "], "$(cat <<A\n"),
+    { each: (i) => (i === 0 ? "nc -" : "N"), count: 190_000 },
+    { each: (i) => (i === 0 ? "nc -" : "N5"), count: 95_000 },
+    { each: (i) => (i === 0 ? "scp a" : "$"), count: 190_000 },
+  ],
   "block-shared-pr-body.ts": [...of("1"), { each: (i) => (i === 0 ? "gh " : "-R=a "), count: 40 }],
   "block-background-wait.ts": [...of("1", '\\"'), { unit: "orchestration check ", count: 30_000 }],
   "block-git-after-cd.ts": [...of("1", "`", "{ ", "if ", "git -c ", "(a);", ["(a ", ")"]), { unit: "case a in ", count: 60_000 }],

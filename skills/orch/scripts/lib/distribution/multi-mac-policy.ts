@@ -1095,9 +1095,9 @@ const REMOTE_OPTIONS_TAKING_VALUE: Readonly<Record<string, readonly RemoteOption
     },
   ],
   // 출처: 리눅스는 netcat-openbsd 1.226 의 nc(1), macOS 는 Apple 의 nc(1) 과 `nc -h`. 한쪽에만 있는 글자는 다른 쪽에서도 값을 받는다고 읽고,
-  // 양쪽의 뜻이 다른 글자(-b, -M, -O, -c, -o)는 갈라 읽는다. -c, -e, -g, -o 는 netcat-traditional 의 옵션이다.
+  // 양쪽의 뜻이 다른 글자(-b, -M, -m, -O, -c, -o)는 갈라 읽는다. -c, -e, -g, -o 는 netcat-traditional 의 옵션이다.
   // macOS 의 -N 은 횟수를 받고 리눅스의 -N 은 값이 없다. `nc -N 호스트 $PORT` 의 포트를 목적지로 읽지 않게 숫자일 때만 값으로 읽는다
-  nc: [{ short: `${NC_LINUX}cegoGHJKL` }, { short: `${NC_MACOS}mPqTVWeg`, number: "N" }, { short: `${NC_MACOS}mPqTVWeg`, number: "N", long: "all" }],
+  nc: [{ short: `${NC_LINUX}cegoGHJKL` }, { short: `${NC_MACOS}PqTVWeg`, number: "N" }, { short: `${NC_MACOS}PqTVWeg`, number: "N", long: "all" }],
   // 출처: mosh 1.4.0 의 mosh(1)
   mosh: [{ short: "p", long: optionNames("--client --server --ssh --predict --port --family --bind-server --experimental-remote-ip") }],
   // 출처: GNU inetutils 2.5 의 `telnet --help` 와 BSD 의 telnet(1)
@@ -1119,12 +1119,12 @@ const REMOTE_OPTIONS_TAKING_VALUE: Readonly<Record<string, readonly RemoteOption
         --write-out`),
     },
   ],
-  // 출처: `wget --help`(1.21.4). --backups 는 `=` 로 붙인 값만 받아 넣지 않는다
+  // 출처: `wget --help`(1.21.4). --backups, --report-speed, --restrict-file-names 는 `=` 로 붙인 값만 받아 넣지 않는다
   wget: [
     {
       short: "AaBDeIilOoPQRTtUwX",
-      long: optionNames(`--execute --output-file --append-output --report-speed --input-file --base --config --rejected-log --tries --retry-on-http-error --output-document --start-pos --progress
-        --timeout --dns-timeout --connect-timeout --read-timeout --wait --waitretry --quota --bind-address --limit-rate --restrict-file-names --prefer-family --user --password --use-askpass
+      long: optionNames(`--execute --output-file --append-output --input-file --base --config --rejected-log --tries --retry-on-http-error --output-document --start-pos --progress
+        --timeout --dns-timeout --connect-timeout --read-timeout --wait --waitretry --quota --bind-address --limit-rate --prefer-family --user --password --use-askpass
         --local-encoding --remote-encoding --directory-prefix --cut-dirs --http-user --http-password --default-page --header --compression --max-redirect --proxy-user --proxy-password
         --referer --user-agent --load-cookies --save-cookies --post-data --post-file --method --body-data --body-file --secure-protocol --certificate --certificate-type --private-key
         --private-key-type --ca-certificate --ca-directory --crl-file --pinnedpubkey --random-file --ciphers --hsts-file --ftp-user --ftp-password --warc-file --warc-header
@@ -1139,12 +1139,21 @@ const ADDRESS_OPTIONS: Readonly<Record<string, ReadonlySet<string>>> = {
   wget: optionNames("-i --input-file -B --base"),
   nc: optionNames("-x -g"),
 }
+// 값의 일부가 접속할 곳을 정하는 옵션. 값이 변수 하나뿐이면 무엇이 들었는지 몰라 막는다. rsync -e 는 값이 변수여도 전부터 막지 않아 넣지 않는다
+const TARGET_OPTIONS: Readonly<Record<string, ReadonlySet<string>>> = {
+  curl: optionNames("--connect-to --resolve"),
+  wget: optionNames("-i --input-file -e --execute"),
+  mosh: optionNames("--ssh"),
+  rsync: optionNames("--rsh"),
+}
+const SOLE_VARIABLE = /^\$\{?\w+\}?$/
 
 // given 은 명령에 적은 꼴이다. 묶어 썼으면 그 옵션만 떼어 낸 꼴이다
 type RemoteOption = { name: string; value: Word; given: string[] }
 type RemoteArgs = { options: RemoteOption[]; operands: Word[] }
 
 // 원격 셸의 인자를 값을 받은 옵션과 피연산자로 나눈다. ssh 는 목적지 뒤의 옵션까지 읽고, 그다음 피연산자부터는 원격 명령이라 읽지 않는다
+const ATTACHED_NUMBER = /\d*(?:$|\$)/y
 function readArgs(program: string, argv: Word[], { short, number, long }: RemoteOptions): RemoteArgs {
   const options: RemoteOption[] = []
   const operands: Word[] = []
@@ -1163,7 +1172,13 @@ function readArgs(program: string, argv: Word[], { short, number, long }: Remote
       else if ((long === "all" || long?.has(text)) && i + 1 < argv.length) options.push({ name: text, value: argv[++i], given: [text, argv[i].text] })
     } else {
       // 변수가 섞인 묶음(-$X)은 변수 뒤의 글자를 옵션으로 읽지 않는다
-      const takesValue = (at: number) => short.includes(text[at]) || (number?.includes(text[at]) && /^\d+$|\$/.test(text.slice(at + 1) || (argv[i + 1]?.text ?? "")))
+      // 붙여 쓴 값은 옵션 글자 바로 뒤에서만 맞춘다. 글자마다 남은 글을 다시 읽으면 긴 묶음에서 훅의 시간 한도를 넘긴다
+      const numberAt = (at: number) => {
+        if (at === text.length) return /^\d+$|\$/.test(argv[i + 1]?.text ?? "")
+        ATTACHED_NUMBER.lastIndex = at
+        return ATTACHED_NUMBER.test(text)
+      }
+      const takesValue = (at: number) => short.includes(text[at]) || (number?.includes(text[at]) && numberAt(at + 1))
       let k = 1
       while (k < text.length && !takesValue(k) && text[k] !== "$") k++
       // nc -l 은 접속하지 않고 이 컴퓨터에서 연결을 기다린다. 뒤의 낱말은 기다릴 주소와 포트다
@@ -1208,20 +1223,30 @@ const webHost = (text: string) =>
 // 옵션과 주소 여럿으로 펼쳐지는 낱말(`"${ARGS[@]}"`, `"$@"`, `${값:+-v}`). 주소를 변수로 적은 것이 아니라 막지 않는다
 const EXPANDED_ARGS = /^\$(?:[@*]$|\{\w+(?:\[[@*]\]|:?\+))/
 
-// wget -i 의 값은 파일 이름일 수도 있다. 변수에 다른 글자를 이은 값(`"$DIR/urls.txt"`)은 파일로 보고, 변수 하나면 주소가 들었을 수 있다고 본다
-const isListFile = ({ name, value }: RemoteOption) => (name === "-i" || name === "--input-file") && value.dynamic && !value.text.includes("://") && !/^\$\{?\w+\}?$/.test(value.text)
-// 옵션의 값으로 적은 주소
-const optionAddresses = (program: string, { options }: RemoteArgs): Word[] => options.filter((o) => ADDRESS_OPTIONS[program]?.has(o.name) && !isListFile(o)).map((o) => o.value)
+// 옵션의 값으로 적은 주소. wget -i 의 값은 파일 이름일 수도 있어, 변수가 들었으면 `://` 가 있을 때만 주소로 본다
+const optionAddresses = (program: string, { options }: RemoteArgs): Word[] =>
+  options.filter(({ name, value }) => ADDRESS_OPTIONS[program]?.has(name) && !(/^(?:-i|--input-file)$/.test(name) && value.dynamic && !value.text.includes("://"))).map((o) => o.value)
+
+// curl --connect-to 이름:포트:주소:포트 와 --resolve 이름:포트:주소[,주소] 의 주소. 앞의 두 칸은 바꾸기 전의 이름과 포트다
+const mappedHosts = (program: string, { options }: RemoteArgs): string[] =>
+  options.flatMap(({ name, value }) => {
+    if (program !== "curl" || !(name === "--connect-to" || name === "--resolve")) return []
+    const mapped = /^[+-]?(?:\[[^\]]*\]|[^:]*):[^:]*:(.*)$/s.exec(value.text.replace(/\$\{[^}]*\}?/g, "$V"))
+    return mapped ? mapped[1].split(",").map(hostOf) : []
+  })
 
 // 호스트 자리가 변수인 주소
 const dynamicAddress = (w: Word) => w.dynamic && webHost(w.text).includes("$") && (w.text.includes("://") || !EXPANDED_ARGS.test(w.text))
 
 function dynamicDestination(program: string, args: RemoteArgs): boolean {
+  if (args.options.some(({ name, value }) => TARGET_OPTIONS[program]?.has(name) && value.dynamic && SOLE_VARIABLE.test(value.text))) return true
   if (optionAddresses(program, args).some(dynamicAddress)) return true
   if (isWeb(program)) return args.operands.some(dynamicAddress)
   const { operands } = args
   if (program === "scp" || program === "rsync" || program === "sftp") {
-    return operands.some((w) => w.dynamic && (w.text.startsWith("$") || /\$[^:]*:/.test(w.text) || (SSH_URL.test(w.text) && w.text.replace(SSH_URL, "").split("/")[0].includes("$"))))
+    // 변수 뒤에 `:` 가 있으면 호스트 자리의 변수일 수 있다
+    const beforeColon = (s: string) => s.includes("$") && s.indexOf("$") < s.lastIndexOf(":")
+    return operands.some((w) => w.dynamic && (w.text.startsWith("$") || beforeColon(w.text) || (SSH_URL.test(w.text) && w.text.replace(SSH_URL, "").split("/")[0].includes("$"))))
   }
   return operands.length > 0 && operands[0].dynamic
 }
@@ -1257,8 +1282,8 @@ export function destinations(program: string, argv: Word[]): { hosts: string[]; 
 }
 
 function hostsOf(program: string, args: RemoteArgs): string[] {
-  if (isWeb(program))
-    return [...args.operands, ...optionAddresses(program, args)].map(({ text }) => {
+  if (isWeb(program)) {
+    const hosts = [...args.operands, ...optionAddresses(program, args)].map(({ text }) => {
       try {
         // 숫자로 적은 IPv4 주소도 점으로 나눈 꼴이 된다
         return new URL(text.includes("://") ? text : `http://${text}`).hostname
@@ -1267,6 +1292,8 @@ function hostsOf(program: string, args: RemoteArgs): string[] {
         return webHost(text)
       }
     })
+    return [...hosts, ...mappedHosts(program, args)]
+  }
   // `호스트:경로` 의 호스트. 경로에도 `@` 와 `:` 가 올 수 있어 먼저 떼어 낸다. 경로만 적었으면 null 이다
   const remoteHost = (s: string) => {
     const m = /^((?:[^/:[\]]*@)?\[[^\]/]*\]|[^/:]+):/.exec(s)
