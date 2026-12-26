@@ -1248,6 +1248,7 @@ function handMerge(w: World): { by: () => void; done: () => boolean } {
   return { by, done: () => done }
 }
 
+const FAILED_RUN = [{ ...FAILED[0], detailsUrl: "https://github.com/owner/repo/actions/runs/55/job/1" }]
 // 큐가 CI 실패를 나누려고 묶음 PR 의 체크를 다시 읽는 호출인가
 const rereads = (w: World, method: string, args: unknown[]): boolean => method === "checks.rollup" && args[0] === String(w.opened[0]) && (args[2] as { cache?: boolean }).cache === false
 
@@ -1266,6 +1267,97 @@ function assertLanded(w: World, settled: ReturnType<typeof settledBy>, r: Awaite
   assert.equal(r.code, 0, r.text)
   assertClean(w, r.text)
 }
+
+// CI 가 실패한 뒤 그 실패를 다루는 동안 사람이 머지하는 자리. act 가 그 자리에서 머지하게 해 둔다
+const WHILE_FAILING: [string, unknown[], (w: World, merge: () => void) => void][] = [
+  [
+    "실패한 체크의 한도가 끝내 풀리지 않는 사이",
+    FAILED,
+    (w, merge) => {
+      let nth = 0
+      w.github.onEveryCall((method, args) => {
+        if (!rereads(w, method, args)) return
+        if (++nth === 2) merge()
+        // 한도가 없어도 끝나도록 스무 번 뒤에는 읽힌다
+        if (nth <= 20) w.github.failNext("checks.rollup", { kind: "rateLimit" })
+      })
+    },
+  ],
+  [
+    "실패한 실행이 기다리는 시간 안에 끝나지 않는 사이",
+    FAILED_RUN,
+    (w, merge) => {
+      w.github.state.runs["55"] = { status: "in_progress", run_attempt: 1 }
+      w.github.onEveryCall((method) => {
+        if (method === "checks.run") merge()
+      })
+    },
+  ],
+  [
+    "기준 커밋도 실패해 묶기를 멈추기 직전에",
+    FAILED,
+    (w, merge) => {
+      const row = { id: 1, name: "Tests", status: "completed", conclusion: "failure" }
+      w.github.state.rest[`repos/owner/repo/commits/${w.remote("main")}/check-runs?per_page=100`] = { total_count: 1, check_runs: [row] }
+      w.github.onEveryCall((method) => {
+        if (method === "checks.commitStatuses" && w.opened.length > 0) merge()
+      })
+    },
+  ],
+  [
+    "실패와 통과가 번갈아 보여 그만두기 직전에",
+    FAILED,
+    (w, merge) => {
+      let nth = 0
+      w.github.onEveryCall((method, args) => {
+        if (method !== "checks.rollup" || w.opened.length === 0 || args[0] !== String(w.opened[0])) return
+        const again = rereads(w, method, args)
+        w.pr(w.opened[0]).statusCheckRollup = again ? PASSED : FAILED
+        if (again && ++nth === 3) merge()
+      })
+    },
+  ],
+  [
+    "한도를 기다리다 구성 PR 이 수정 요청으로 빠지고",
+    FAILED,
+    (w, merge) => {
+      let nth = 0
+      w.github.onEveryCall((method, args) => {
+        if (!rereads(w, method, args) || ++nth > 1) return
+        w.github.failNext("checks.rollup", { kind: "rateLimit" })
+        askFix(w, 2)
+        merge()
+      })
+    },
+  ],
+]
+for (const [label, checks, arrange] of WHILE_FAILING) {
+  test(`CI 가 실패한 뒤 ${label} 사람이 묶음 PR 을 머지하면 나누거나 빼지 않고 뒤처리를 한다`, async (t) => {
+    const w = batchWorld(t, { prs: [1, 2] })
+    const settled = settledBy(w)
+    w.checks = () => checks
+    const hand = handMerge(w)
+    arrange(w, hand.by)
+    const r = await w.run("--batch", "--poll-min-sec", "1", "--check-timeout", "1", "1", "2")
+    assert.equal(hand.done(), true, r.text)
+    assertLanded(w, settled, r)
+  })
+}
+
+test("한도로 거절된 머지 요청이 CI 가 실패로 바뀐 뒤 실패를 다시 읽을 때 반영되면 나누지 않고, 머지하기 전에 정한 문서 PR 구분을 쓴다", async (t) => {
+  const w = batchWorld(t, { prs: [1, 2], files: { 2: { "docs/a.md": "2\n" } } })
+  const settled = settledBy(w)
+  const late = landLate(w, (method, args) => {
+    w.pr(w.opened[0]).statusCheckRollup = FAILED
+    return rereads(w, method, args)
+  })
+  const r = await w.run("--batch", "--docs-glob", "docs/**", "1", "2")
+  assert.deepEqual(late, { asked: 1, landed: true }, r.text)
+  assert.deepEqual(settled, { merged: [1, 2], queue: [[[1, 2], [1]]] }, r.text)
+  assert.doesNotMatch(r.stdout, /^(STOP|QUEUE-HELD|BATCH-SPLIT)/m, r.text)
+  assert.equal(r.code, 0, r.text)
+  assertClean(w, r.text)
+})
 
 // 검사가 멈춘 바로 그때 묶음 PR 을 다시 읽는지 본다. 멈춘 뒤에 CI 실패를 다루는 쪽이 대신 알아채지 않게, 체크를 다시 읽지 않은 것까지 본다
 for (const [label, checks, act] of [
@@ -1291,6 +1383,19 @@ for (const [label, checks, act] of [
     assert.equal(again, 0, r.text)
   })
 }
+
+test("큐가 꺼진 사이 구성 PR 이 수정 요청으로 빠지고 사람이 묶음 PR 을 머지했으면 이어받은 큐가 다시 묶지 않고 뒤처리를 한다", async (t) => {
+  const w = batchWorld(t, { prs: [1, 2] })
+  const settled = settledBy(w)
+  w.killAt((method, args) => method === "checks.rollup" && w.opened.length > 0 && args[0] === String(w.opened[0]))
+  const dead = await w.run("--batch", "1", "2")
+  askFix(w, 2)
+  handMerge(w).by()
+  const r = await w.run("--batch-resume", w.records()[0].id)
+  assert.deepEqual(settled, SETTLED, `${dead.text}\n${r.text}`)
+  assert.equal(w.opened.length, 1, r.text)
+  assertClean(w, r.text)
+})
 
 test("앞 구성 PR 이 새 리뷰 스레드로 빠진 직후 사람이 묶음 PR 을 머지하면 뒤처리한 PR 을 보류로 알리지 않는다", async (t) => {
   const w = batchWorld(t, { prs: [1, 2] })

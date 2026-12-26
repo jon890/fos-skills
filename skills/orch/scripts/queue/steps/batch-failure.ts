@@ -35,8 +35,9 @@ export function batchFailed(stepContext: StepContext, state: StepState, run: Bat
   tellRemoved(stepContext, state, run.id, true)
 }
 
-// again 은 실패한 잡을 다시 돌린 묶음 PR 을, recheck 는 실패가 사라져 다시 돌리지 않은 묶음 PR 을 다시 검사하는 것이다. next 는 남은 순서를 이어 가는 것, stop 은 묶음을 멈춘 것, legacy 는 나누지 않고 모두 빼는 것이다
-export type CiFailureAction = "again" | "recheck" | "next" | "stop" | "legacy"
+// again 은 실패한 잡을 다시 돌린 묶음 PR 을, recheck 는 실패가 사라져 다시 돌리지 않은 묶음 PR 을 다시 검사하는 것이다. next 는 남은 순서를 이어 가는 것, stop 은 묶음을 멈춘 것, legacy 는 나누지 않고 모두 빼는 것이다.
+// landed 는 그사이 묶음 PR 이 이미 머지돼 뒤처리만 남은 것이다
+export type CiFailureAction = "again" | "recheck" | "landed" | "next" | "stop" | "legacy"
 
 // 머지된 묶음 PR 의 통과한 체크를 증거로 적는다. 같은 묶음 PR 을 두 번 적지 않는다
 export function recordNewPasses(state: StepState, run: BatchRun): void {
@@ -50,8 +51,31 @@ export function recordNewPasses(state: StepState, run: BatchRun): void {
   }
 }
 
-// 실패한 묶음을 다시 돌리거나 나누거나 멈춘다. 묶음 PR 의 체크를 읽지 못하면 legacy 다
-export async function handleCiFailure(stepContext: StepContext, state: StepState, run: BatchRun, error: unknown): Promise<CiFailureAction> {
+// 실패한 묶음을 다시 돌리거나 나누거나 멈춘다. 묶음 PR 의 체크를 읽지 못하면 legacy 다.
+// 정하는 동안 오래 기다릴 수 있다. 나누거나, 멈추거나, 빼거나, 다시 묶기 전에 묶음 PR 이 이미 머지됐는지 landed 로 본다
+export async function handleCiFailure(stepContext: StepContext, state: StepState, run: BatchRun, error: unknown, landed: () => Promise<boolean>): Promise<CiFailureAction> {
+  let action: Awaited<ReturnType<typeof chooseAction>>
+  try {
+    action = await chooseAction(stepContext, state, run, error)
+  } catch (caught) {
+    if (caught instanceof Regroup && (await landed())) return "landed"
+    throw caught
+  }
+  // 다시 돌린 묶음 PR 은 부르는 쪽이 처음부터 다시 읽는다
+  if (action === "again") return action
+  if (await landed()) return "landed"
+  if (typeof action === "string") return action
+  if (action.kind === "stop") {
+    stopBatch(stepContext, state, run, action.reason)
+    return "stop"
+  }
+  if (action.kind === "split") splitBatch(state, run, action.front, action.back)
+  else dropOne(state, run, action)
+  return "next"
+}
+
+// 실패한 묶음을 어떻게 할지 정한다. 실패한 잡을 다시 돌리는 것만 여기서 하고, 나누거나 멈추거나 빼는 일은 정한 값으로 돌려준다
+async function chooseAction(stepContext: StepContext, state: StepState, run: BatchRun, error: unknown): Promise<"again" | "recheck" | "legacy" | Exclude<SplitAction, { kind: "rerun" }>> {
   const batch = readRecord(run.repo, run.id)
   const pull = batch.current
   if (!pull?.pr) return "legacy"
@@ -94,19 +118,7 @@ export async function handleCiFailure(stepContext: StepContext, state: StepState
       action = nextSplit({ ...factsNow, reran: true })
     }
   }
-  if (action.kind === "stop") {
-    stopBatch(stepContext, state, run, action.reason)
-    return "stop"
-  }
-  if (action.kind === "split") {
-    splitBatch(state, run, action.front, action.back)
-    return "next"
-  }
-  if (action.kind === "drop") {
-    dropOne(state, run, action)
-    return "next"
-  }
-  return "legacy"
+  return action.kind === "rerun" ? "legacy" : action
 }
 
 function splitFacts(batch: Batch, pull: BatchPull, failed: readonly CheckView[], baseChecks: readonly CheckView[]): SplitFacts {
