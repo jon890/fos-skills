@@ -785,10 +785,11 @@ const LATER = "차례를 기다리느라 오래 걸릴 수 있으니 Bash 도구
 
 function reasonOf({ wrapped }: Unqueued): string {
   if (wrapped !== null) return `${WHY}${LATER} 아래 명령을 그대로 다시 부른다.\n\n${wrapped}`
+  // 옵션 없는 setsid 는 셸의 작업 제어가 켜져 있으면 명령을 기다리지 않고 0 으로 끝난다. 맨 앞으로 옮길 때 -w 를 붙여야 실패가 보인다
   return (
     `${WHY}이 명령은 자동으로 고쳐 줄 수 없는 꼴이다. ${LATER}\n` +
     "명령 하나면 `orch slot heavy -- <명령>`, 환경 변수나 여러 명령이 함께 있으면 `orch slot heavy -- bash -c '<명령 전체>'` 꼴로 감싼다. " +
-    "setsid 로 띄우는 명령이면 setsid 를 원래 옵션 그대로 맨 앞에 두고 `setsid <원래 옵션> orch slot heavy -- <나머지 명령>` 꼴로 감싼다. `setsid -f` 를 바깥에서 감싸면 명령이 끝나기 전에 자리가 빈다."
+    "setsid 로 띄우는 명령이면 setsid 를 맨 앞에 두고 `setsid -w orch slot heavy -- <나머지 명령>` 꼴로 감싼다. `-f` 를 준 명령만 `-w` 대신 `-f` 를 쓴다. `setsid -f` 를 바깥에서 감싸면 명령이 끝나기 전에 자리가 빈다."
   )
 }
 

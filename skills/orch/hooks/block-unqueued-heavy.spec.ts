@@ -187,7 +187,8 @@ describe("감싸지 않은 무거운 명령", () => {
     }
     // 앞 도구의 시간 제한이나 환경이 대기열에도 걸린다
     for (const front of ["env PATH=/x", "env -i", "timeout 600", 'nohup timeout "$T"', "sudo"]) assert.equal(wrappedOf(`${front} setsid ./gradlew test`), null)
-    for (const front of ["env CI=1 setsid -f", "timeout 600 setsid -w"]) assert.match((await reasonOf(`${front} ./gradlew test`)) ?? "", /`setsid <원래 옵션> orch slot heavy -- <나머지 명령>`/)
+    for (const front of ["env CI=1 setsid -f", "timeout 600 setsid -w", "timeout 600 setsid"])
+      assert.match((await reasonOf(`${front} ./gradlew test`)) ?? "", /`setsid -w orch slot heavy -- <나머지 명령>`.*`-f` 를 준 명령만/)
   })
 
   test("if 와 until 의 어느 자리에 있어도 막는다", () => {
