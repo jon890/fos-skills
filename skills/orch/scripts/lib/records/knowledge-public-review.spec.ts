@@ -187,6 +187,8 @@ test("기본 브랜치 문서에 사람이 더한 글이 있으면 덮어쓰지 
     ["들여 쓴 목록", (t: string) => t.replace("\n\n## 근거", "\n  - 조직 설정이 앞선다\n\n## 근거"), 10],
     ["머리의 다른 칸", (t: string) => t.replace("---\n# ", "담당: 문서 모임\n---\n# "), 4],
     ["주제와 다른 제목", (t: string) => t.replace("# Codex 리뷰 설정", "# 다른 제목"), 5],
+    ["날짜 뒤에 적은 글", (t: string) => t.replace("2026-12-01", "2026-12-01 (화면이 곧 바뀐다)"), 3],
+    ["날짜 칸에 적은 글", (t: string) => t.replace("2026-12-01", "다음 달에 다시 본다"), 3],
     ["본문에 적은 마지막 확인", (t: string) => `${t}마지막 확인: 다음 달에 다시 본다\n`, 14],
   ] as const) {
     const got = buildDraft([NEW_FACT], { commit: BASE, files: [edited("codex-리뷰", change)] }, new Map())
@@ -197,6 +199,17 @@ test("기본 브랜치 문서에 사람이 더한 글이 있으면 덮어쓰지 
       what,
     )
   }
+})
+
+test("사람이 더한 글이 있는 문서라도 이미 든 사실이 다시 오면 쓸 내용이 없어 기다리지 않고 닫는다", () => {
+  const added = edited("codex-리뷰", (t) => `${t}\n## 주의\n\n조직 설정이 앞선다.\n`)
+  const again = cand("a", { facts: [{ date: "2026-12-20", fact: "리뷰 설정은 저장소 Settings 의 Code review 메뉴에 있다", source: LINK }] })
+  const got = buildDraft([again], { commit: BASE, files: [added] }, new Map())
+  assert.deepEqual([got.draft.files, got.closed], [[], []])
+  assert.deepEqual(
+    got.draft.topics.map((t) => [t.action, t.note]),
+    [["existing", `${docPath("codex-리뷰")}@${BASE.slice(0, 12)}`]],
+  )
 })
 
 test("빈 줄만 다르거나 확인 날짜를 읽을 수 없는 문서는 잃을 글이 없어 기다리지 않고 고친다", () => {
@@ -233,6 +246,64 @@ test("문서가 고쳐지기를 기다리는 까닭과 할 일을 로그에 한 
   const unread = await tick(BASE, [{ ...added, text: "# 꼴이 깨진 문서\n", doc: null, verified: null, key: "codex-리뷰-설정", path: docPath("codex-리뷰-설정") }])
   assert.match(unread.join("\n"), /^KNOWLEDGE-PUBLIC-WAIT \S+ \S+ 문서 꼴을 읽지 못했다\. .*고칠 때까지 기다린다/)
   assert.match((await tick(BASE, [file("codex-리뷰")])).join("\n"), /^KNOWLEDGE-PUBLIC-REVIEW /)
+})
+
+test("기다리는 까닭을 로그에 쓰지 못하고 끊기면 다음 회차에 다시 알린다", async () => {
+  updateStore(repo, (s) => registerRequest(s, { number: 7, payload: payload([NEW_FACT]), excluded: {} }))
+  const files = [edited("codex-리뷰", (t) => `${t}\n## 주의\n`)]
+  const over = ports({ approval: null, adds: 0, consumed: [] }, { base: () => ({ ...MAIN, files }) })
+  const cut = (line: string) => {
+    if (line.includes("정해진 꼴에 없는 글")) throw new Error("끊김")
+  }
+  const waits = async () => (await publicTick({ ...ctx(), ports: over })).lines.filter((l) => l.includes("정해진 꼴에 없는 글")).length
+  await assert.rejects(publicTick({ ...ctx(), ports: over, log: cut }), /끊김/)
+  assert.equal(await waits(), 1)
+  assert.equal(await waits(), 0)
+})
+
+// 해시를 붙이지 않던 이름으로 만든 원고와 그 원고의 고친 본문
+function oldDraft(topics: string[]) {
+  const open = topics.map((topic, i) => cand(`c${i}`, { topic }))
+  const t = drafted(open)
+  const path = docPath("c-빌드")
+  const text = renderDoc({ topic: topics[0], verified: "2026-12-16", context: ["사람이 고친 문장"], evidence: [LINK] })
+  t.edit((b) => {
+    b.draft!.topics = [{ key: "c-빌드", topic: topics[0], path, candidates: open.map((c) => c.id), action: "change", note: "" }]
+    b.draft!.files = [{ path, text }]
+    b.draft!.hash = "옛 원고의 지문"
+    b.overrides = { [path]: text }
+  })
+  const tick = async (files: PublicFile[] = []) => (await publicTick({ ...ctx(), ports: ports(t.card, { base: () => ({ ...MAIN, files }) }) })).lines.filter((l) => l.includes("고친 본문을"))
+  return { ...t, path, text, tick }
+}
+
+test("옛 이름으로 만든 원고의 문서 이름이 바뀌면 고친 본문을 새 경로로 옮긴다", async () => {
+  const t = oldDraft(["C++ 빌드"])
+  assert.deepEqual(await t.tick(), [])
+  const [made] = t.bundle().draft!.files
+  assert.notEqual(made.path, t.path)
+  assert.deepEqual([made.text, t.bundle().draft!.files.length, t.bundle().overrides], [t.text, 1, { [made.path]: t.text }])
+})
+
+test("고친 본문을 한 문서로 옮길 수 없으면 원고에 쓰지 않고, 본문을 파일로 남겨 한 번 알린다", async () => {
+  const split = oldDraft(["C++ 빌드", "C# 빌드"])
+  const lines = await split.tick()
+  assert.equal(lines.length, 1)
+  const [, saved] = /그 본문은 (\S+) 에 있다\. 다음: .*--edit/.exec(lines[0]) ?? []
+  assert.equal(readFileSync(saved, "utf8"), split.text)
+  assert.equal(split.bundle().draft!.files.length, 2)
+  for (const f of split.bundle().draft!.files) assert.doesNotMatch(f.text, /사람이 고친 문장/)
+  assert.deepEqual([await split.tick(), split.bundle().overrides, split.bundle().lostEdits], [[], {}, undefined])
+})
+
+test("새 경로에 이미 문서가 있으면 고친 본문으로 덮지 않고 알린다", async () => {
+  const t = oldDraft(["C++ 빌드"])
+  const have = file("씨플플", { topic: "C++ 빌드", context: ["먼저 머지된 사실"] })
+  assert.equal((await t.tick([have])).length, 1)
+  assert.deepEqual(
+    t.bundle().draft!.files.map((f) => [f.path, f.text.includes(have.doc!.context[0]), f.text.includes("사람이 고친 문장")]),
+    [[have.path, true, false]],
+  )
 })
 
 test("승인 카드의 미리보기는 열린 PR 과 고칠 문서 가운데 무엇을 기다리는지 나눠 적는다", () => {
@@ -285,6 +356,15 @@ test("다른 주제의 기존 문서가 이름을 쓰고 있으면 새 문서를
       [docPath(key)],
       `${have} | ${want}`,
     )
+})
+
+test("표기만 다른 문서 둘이 함께 있으면 주제가 똑같은 문서를 고친다", () => {
+  const files = [file("가", { topic: "Codex/리뷰 설정" }), file("나", { topic: "Codex 리뷰 설정" })]
+  for (const [topic, key] of [
+    ["codex  리뷰 설정", "나"],
+    ["Codex/리뷰 설정", "가"],
+  ])
+    for (const order of [files, files.toReversed()]) assert.deepEqual(Object.keys(byPath(buildDraft([topicFact("a", topic)], { commit: BASE, files: order }, new Map()))), [docPath(key)], topic)
 })
 
 test("표기만 다른 두 후보는 한 문서로 모으고, 예전 이름의 읽지 못한 문서가 있으면 새 문서를 만들지 않고 기다린다", () => {

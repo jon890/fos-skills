@@ -64,9 +64,9 @@ export function isPublicBranch(branch: string | null | undefined): boolean {
 
 // ── 주제 키 ──
 
-// 바꾸거나 빼도 같은 주제인 표기: 낱말을 나누는 기호와 괄호, 따옴표, 문장 끝의 부호, 낱말 사이의 점(Node.js).
+// 바꾸거나 빼도 같은 주제인 표기: 낱말을 나누는 기호와 괄호, 따옴표, 강조 표시, 줄임표, 폭 없는 빈칸, 문장 끝의 부호, 낱말 사이의 점(Node.js).
 // 여기에 없는 기호(C++, C#, .NET 의 점)는 주제를 가른다
-const NOTATION = /[\s_/·ㆍ・,:;()[\]{}"'`“”‘’「」『』–—-]+|[.!?]+(?![a-z0-9가-힣])|(?<=[a-z0-9가-힣])\.(?=[a-z0-9가-힣])/g
+const NOTATION = /[\s\p{Cf}\p{Pd}\p{Ps}\p{Pe}\p{Pi}\p{Pf}_/·ㆍ・•*…‥|,:;，、：；"'`]+|[.!?。！？]+(?![a-z0-9가-힣])|(?<=[a-z0-9가-힣])\.(?=[a-z0-9가-힣])/gu
 
 // 표기만 다른 주제가 같아지는 값. 주제를 가르는 기호 옆의 빈칸도 표기로 본다(C++ 빌드, C++빌드). 표기뿐인 주제는 정규화한 주제 그대로다
 function topicId(topic: string): string {
@@ -221,14 +221,14 @@ export function strictDoc(text: string): PublicDoc | null {
 }
 
 // 문서를 다시 쓰면(renderDoc) 사라질 첫 줄의 번호. 없으면 null 이다.
-// 빈 줄처럼 꼴만 다른 것과 날짜로 읽을 수 없는 마지막 확인은 잃을 내용이 아니라서 세지 않는다
+// 빈 줄처럼 꼴만 다른 것과, 날짜 칸이 비었거나 `모름` 이거나 있지 않은 날짜뿐인 것은 잃을 내용이 아니라서 세지 않는다. 날짜 칸에 적은 다른 글은 센다
 export function lostLine(text: string): number | null {
   const doc = parseDoc(text)
   if (!doc) return 1
   const kept = new Set(renderDoc(doc).split("\n").map(squash))
   const lines = text.split(/\r?\n/)
   const end = lines.findIndex((line, i) => i > 0 && line.trim() === "---")
-  const at = lines.findIndex((line, i) => !kept.has(squash(line)) && !(i < end && /^\s*마지막 확인\s*:/.test(line)))
+  const at = lines.findIndex((line, i) => !kept.has(squash(line)) && !(i < end && /^\s*마지막 확인\s*:\s*(?:모름|[\d./-]*)\s*$/.test(line)))
   return at < 0 ? null : at + 1
 }
 
@@ -341,11 +341,21 @@ export function privateHost(host: string): boolean {
 }
 
 const URL_IN_TEXT = /\b[a-z][a-z0-9+.-]*:\/\/(?:\[[0-9a-f:.]+\][^\s)>\]`]*|[^\s)>\]`]+)/gi
-// 옵션은 `--format=` 처럼 이름만 적고 닫은 것을 값으로 보지 않는다
-const CONFIG_VALUE = [/(?:^|[\s(`])[A-Za-z_][\w.-]*\s*=\s*\S/, /"[\w.-]+"\s*:\s*[^\s,}]/, /(?<![\w/=-])--[A-Za-z][\w-]*=(?:[^\s`)\]]|`\w)/]
+const CONFIG_VALUE = [
+  /(?:^|[\s(`])[A-Za-z_][\w.-]*\s*=\s*\S/,
+  /"[\w.-]+"\s*:\s*[^\s,}]/,
+  // 옵션 앞이 줄 처음이나 빈칸이면 `=` 뒤의 어떤 글도 값이다
+  /(?:^|\s)--[A-Za-z][\w-]*=\S/,
+  // 괄호나 따옴표 뒤의 옵션. 이름만 적고 닫은 것(`(--format=)`)은 값이 없다
+  /(?<![\w/=`-])--[A-Za-z][\w-]*=[^\s)\]]/,
+  // 백틱 안의 옵션. `=` 뒤의 백틱은 값의 시작이 아니라 닫는 표시다
+  /`--[A-Za-z][\w-]*=[^\s`]/,
+  // 이름만 백틱으로 감싼 옵션(`--path`=값)
+  /`--[A-Za-z][\w-]*`=\S/,
+]
 // 앞에 영문이나 숫자가 붙으면 메일 주소나 패키지 버전(fake@1.2.3), `/` 나 `=` 이 붙으면 링크의 경로와 쿼리다. 그 밖의 자리는 모두 본다.
-// 뒤에 `/` 가 오면 패키지 이름(@scope/name)이다
-const ACCOUNT = /(?<![A-Za-z0-9/=])@[A-Za-z0-9][\w-]*(?![\w/-]*\/)/
+// 뒤에 `/` 가 오면 패키지 이름(@scope/name)이다. `/` 뒤가 `@` 나 한글이면 이름을 나열한 것이라 계정이다
+const ACCOUNT = /(?<![A-Za-z0-9/=])@[A-Za-z0-9](?![\w-]*\/(?![@가-힣]))/
 
 // 링크 하나의 판정 사유. 경로의 계정 이름은 보지 않는다. 인증 정보, 비공개 목적지, 쿼리의 비밀값은 본다
 export function linkProblems(raw: string): string[] {
@@ -374,8 +384,9 @@ const NAME_IN_TEXT = /(?<![\w-])[\w-]*\w(?:\.[\w-]*\w)+/g
 const DOT_FILE = /(?<![^\s`'"(/])\.env\.local(?![\w-]|\.\w)/gi
 const FILE_EXT = /\.(?:jsonc?|json5|mdx?|ya?ml|toml|properties|xml|ini|conf|cfg|txt|[cm]?[jt]s|[jt]sx|py|java|kts?|gradle|sql|log|lock|html|css|csv)$/i
 const FILE_NAME = new RegExp(`^[\\w-]+\\.(?:${INTERNAL_LABELS})${FILE_EXT.source}`, "i")
-// 한글이 든 이름표(위키.corp). 띄우지 않은 문장 끝(확인한다.local)은 이름이 아니라서 문장을 끝내는 글자 뒤는 보지 않는다
-const KOREAN_LABEL = new RegExp(`[가-힣][\\w가-힣-]*(?<![다요죠까])(?=\\.(?:${INTERNAL_LABELS}|home\\.arpa)(?![\\w-]))`, "gi")
+// 한글이 든 이름표(위키.corp). 띄우지 않은 문장 끝(확인한다.local)은 이름이 아니라서 문장을 끝내는 글자 뒤는 보지 않는다.
+// 낱말의 처음에서만 찾기 시작한다. 가운데에서도 시작하면 띄우지 않은 긴 글에서 시간이 길이의 제곱으로 는다
+const KOREAN_LABEL = new RegExp(`(?<![\\w가-힣-])[\\w-]*[가-힣][\\w가-힣-]*(?<![다요죠까])(?=\\.(?:${INTERNAL_LABELS}|home\\.arpa)(?![\\w-]))`, "gi")
 
 function hostsInText(text: string): string[] {
   const ips = [...(text.match(IPV4_IN_TEXT) ?? []), ...(text.match(IPV6_IN_TEXT) ?? [])]
@@ -384,9 +395,11 @@ function hostsInText(text: string): string[] {
     .filter((ip) => !PRIVATE_RANGES.includes(ip))
     .map((ip) => ip.replace(/\/.*$/, ""))
   // user.home 같은 속성 이름과 구분되지 않아 라벨이 둘인 .home 은 링크에서만 본다. 숫자뿐인 것은 위에서 봤다
-  // 한글 이름표는 영문 이름표로 바꿔 같은 규칙으로 본다. 맥에서 복사한 글은 한글이 자모로 풀려 있어 먼저 합친다
-  const latin = text.normalize("NFC").replace(DOT_FILE, " ").replace(KOREAN_LABEL, "x")
-  const names = (latin.match(NAME_IN_TEXT) ?? []).filter((name) => !/^[\d.]+$|^[\w-]+\.home$/i.test(name) && !FILE_NAME.test(name))
+  // 한글 이름표는 영문 이름표로 바꿔 같은 규칙으로 본다. 맥에서 복사한 글은 한글이 자모로 풀려 있어 먼저 합친다.
+  // 바꾸면 앞뒤의 영문 이름이 이어질 수 있어(git.corp위키.home.arpa) 바꾸기 전의 글도 본다
+  const plain = text.replace(DOT_FILE, " ")
+  const latin = plain.normalize("NFC").replace(KOREAN_LABEL, "x")
+  const names = [plain, latin].flatMap((t) => t.match(NAME_IN_TEXT) ?? []).filter((name) => !/^[\d.]+$|^[\w-]+\.home$/i.test(name) && !FILE_NAME.test(name))
   return [...ips.filter((ip) => parseIp(ip) !== null), ...names.map((name) => name.replace(FILE_EXT, "")).filter((name) => name.includes("."))]
 }
 
@@ -398,7 +411,7 @@ const PLACEHOLDER_HOST = /:\/\/(?:host|hostname|server|호스트|서버|도메�
 // 읽지 못한 링크에서 포트를 뺀다. `https://wiki:포트/a` 처럼 포트를 글로 적어도 호스트는 같은 규칙으로 본다.
 // 주소의 꼴을 설명하는 글(https://호스트:포트)은 읽지 못한 링크로 둔다
 function withoutPort(url: string): string {
-  const bare = url.replace(/^([a-z][a-z0-9+.-]*:\/\/[^/?#]*?):[^/?#:@\]]*(?=[/?#]|$)/i, "$1")
+  const bare = url.replace(/^([a-z][a-z0-9+.-]*:\/\/[^/?#]*?)[:：][^/?#:：@\]]*(?=[/?#]|$)/i, "$1")
   return PLACEHOLDER_HOST.test(bare) ? url : bare
 }
 

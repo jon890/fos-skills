@@ -103,6 +103,10 @@ export type StoredBundle = {
   rev: number
   // 확인 담당자가 고친 본문(경로마다). 원고를 다시 만들어도 그 본문을 쓴다
   overrides?: Record<string, string>
+  // 문서의 이름이 바뀌어 새 원고에 옮기지 못한 고친 본문(옛 경로마다). 파일로 남기고 로그에 알린 뒤 지운다
+  lostEdits?: Record<string, string>
+  // 기본 브랜치의 문서가 고쳐지기를 기다린다고 로그에 쓴 이유. 로그를 쓴 뒤에 적는다
+  waitTold?: string[]
   // 게시 회차. PR 이 끝났는데 열린 후보가 남으면 다음 회차가 새 브랜치로 다시 게시한다. 없으면 1 이다
   round?: number
 }

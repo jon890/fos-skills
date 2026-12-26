@@ -359,6 +359,11 @@ test("백틱, 대괄호, 콜론, 따옴표, 한글, 문장 부호 바로 뒤에 
     assert.deepEqual(textProblems(text), ["계정 이름"], text)
 })
 
+test("빗금으로 나열한 계정과 한글을 이어 적은 계정도 패키지 이름으로 보지 않고 막는다", () => {
+  for (const text of ["@fake-a/@fake-b 가 승인한다", "@fake-person/기획 이 승인한다"]) assert.deepEqual(textProblems(text), ["계정 이름"], text)
+  assert.deepEqual(textProblems("@fake-scope/ 아래의 패키지를 쓴다"), [])
+})
+
 test("패키지 이름과 버전, 메일 주소의 뒷부분, 공식 링크의 경로와 쿼리는 계정으로 보지 않는다", () => {
   for (const text of [
     "`@fake-scope/tool` 을 설치한다",
@@ -394,6 +399,12 @@ test("백틱, 괄호, 따옴표 바로 뒤에 적은 명령줄 옵션의 값도 
   for (const text of ["`--model` 로 고른다", "`--dry-run` 을 먼저 돌린다", "`--format=`, `--output` 을 준다", "(--format=) 은 값을 받는다"]) assert.deepEqual(textProblems(text), [], text)
 })
 
+test("값을 백틱으로 감싼 옵션은 경로, 한글, 변수, 따옴표로 시작하는 값도 막는다", () => {
+  for (const value of ["/fake/dir", "~/fake.toml", "한국어", "$FAKE", "-1", '"fake"', "fake"])
+    for (const text of [`--path=\`${value}\` 로 연다`, `명령은 --path=\`${value}\` 이다`, `(--path=\`${value}\`) 로 연다`, `\`--path\`=\`${value}\` 로 연다`])
+      assert.deepEqual(textProblems(text), ["설정 값"], text)
+})
+
 test("근거 링크는 계정이나 비밀번호 하나만 들어도, 자기 컴퓨터를 가리켜도, 읽을 수 없어도 막는다", () => {
   for (const [url, reason] of [
     ["https://fake@example.com/docs", "URL 인증 정보"],
@@ -425,6 +436,7 @@ test("포트를 읽지 못하는 본문 링크도 점 없는 사내 이름과 �
     "https://wiki:${PORT}/a 를 연다",
     "https://wiki:99999/a 를 연다",
     "https://위키:포트/a 를 연다",
+    "https://wiki：포트/a 를 연다",
     "https://[fd00::1]:포트/a 를 연다",
   ])
     assert.deepEqual(textProblems(text), ["사내 주소"], text)
@@ -450,6 +462,8 @@ test("한글로 적은 사내 이름을 막고, 띄우지 않은 문장 끝과 �
     "git.위키.corp 를 연다",
     "위키.corp.example.com 을 연다",
     "나스.home.arpa 를 연다",
+    "git위키.corp 를 연다",
+    "git.corp위키.home.arpa.example.com 을 연다",
     "위키.corp 를 연다".normalize("NFD"),
   ])
     assert.deepEqual(textProblems(text), ["사내 주소"], text)
@@ -541,6 +555,9 @@ test("기호만 다른 주제와 앞부분이 같은 긴 주제는 키가 다르
     ["Codex 리뷰 설정", "Codex/리뷰-설정"],
     ["Codex 리뷰 설정", "Codex 리뷰(설정)?"],
     ["Node.js 설치", "node js 설치"],
+    ["Codex 리뷰 설정", "**Codex** 리뷰 설정…"],
+    ["Codex 리뷰 설정", "Codex\u200b 리뷰\u200b설정\ufeff"],
+    ["C++ 빌드", "*C++* 빌드…"],
     [`${long}앞`, `${long.replaceAll(" ", "-")}앞`],
   ])
     assert.equal(topicKey(a), topicKey(b), `${a} | ${b}`)
