@@ -17,11 +17,13 @@ import { withGitTop } from "../../../../modules/work-board/path.ts"
 import { applyAdd, emptyFile, type ApprovalFile } from "../core/approvals.ts"
 import { decisionEntries } from "../core/decisions.ts"
 import { askKey, dueRecords, legacyAskCardId, nightDate, parseRecord, progressFile, readProgress, recordPath, renderRecord, summaryId } from "../lib/records/night-log.ts"
-import { addEntry, main, morning, withReportCheck } from "./night-log.ts"
+import { addEntry, main, morning, withReportCheck, type ReportCheck } from "./night-log.ts"
 import { check as checkReport } from "../../../report/scripts/check-report.ts"
 import { withRun } from "../lib/proc.ts"
 import type { Runner } from "../lib/proc.ts"
 import { addCandidate } from "../lib/records/knowledge.ts"
+import { registerRun } from "../lib/coordinator/loop.ts"
+import { stateFile } from "../lib/state-layout.ts"
 
 let sandbox: string
 let repo: string
@@ -44,7 +46,7 @@ afterEach(() => {
   rmSync(sandbox, { recursive: true, force: true })
 })
 
-async function run(args: string[], extra: Record<string, string | undefined> = {}) {
+async function run(args: string[], extra: Record<string, string | undefined> = {}, runner: typeof repoRunner = repoRunner) {
   const env = { HOME: home, ORCH_MACHINE_CONFIG: join(home, "machine.json"), ORCH_DIR: undefined, ...extra }
   // 보드 기본 위치도 같은 저장소로 답해 사용자의 홈 보드를 건드리지 않게 한다
   const done = await inProcess(
@@ -53,7 +55,7 @@ async function run(args: string[], extra: Record<string, string | undefined> = {
         (cwd) => repoTop(cwd) ?? "",
         () => main([...args, "--repo", repo]),
       ),
-    { cwd: sandbox, env, runner: repoRunner },
+    { cwd: sandbox, env, runner },
   )
   return { code: done.code, stdout: done.stdout, stderr: done.stderr }
 }
@@ -83,13 +85,14 @@ const boardFile = () => join(repo, ".orch", "board.json")
 const boardItems = () => (existsSync(boardFile()) ? JSON.parse(readFileSync(boardFile(), "utf8")).items : [])
 const reports = (lines: string[]) => lines.filter((line) => line.startsWith("NIGHT-REPORT ")).map((line) => line.slice("NIGHT-REPORT ".length))
 
-function runMorning(now: Date, afterWrite?: (kind: "report" | "decision") => void): string[] {
+// 요약 HTML 의 구조 검사는 report 스킬의 검사 함수를 이 프로세스에서 부른다(실제로는 check-report.ts 를 자식 프로세스로 돌린다)
+const realReportCheck: ReportCheck = (_checker, draft) => {
+  const problems = checkReport(draft, readFileSync(draft, "utf8"))
+  return { status: problems.length ? 1 : 0, stdout: problems.map(([line, kind, msg]) => `${draft}:${line}: ${kind}: ${msg}\n`).join("") }
+}
+
+function runMorning(now: Date, afterWrite?: (kind: "report" | "decision") => void, reportCheck: ReportCheck = realReportCheck): string[] {
   const lines: string[] = []
-  // 요약 HTML 의 구조 검사는 report 스킬의 검사 함수를 이 프로세스에서 부른다(실제로는 check-report.ts 를 자식 프로세스로 돌린다)
-  const reportCheck = (_checker: string, draft: string) => {
-    const problems = checkReport(draft, readFileSync(draft, "utf8"))
-    return { status: problems.length ? 1 : 0, stdout: problems.map(([line, kind, msg]) => `${draft}:${line}: ${kind}: ${msg}\n`).join("") }
-  }
   withReportCheck(reportCheck, () =>
     withGitTop(
       (cwd) => repoTop(cwd) ?? "",
@@ -97,6 +100,12 @@ function runMorning(now: Date, afterWrite?: (kind: "report" | "decision") => voi
     ),
   )
   return lines
+}
+
+const starting = (lines: string[], head: string) => lines.filter((line) => line.startsWith(head))
+const previewDir = () => join(repo, ".orch", "previews", "night-log-2026-12-12")
+const cut = (at: "report" | "decision") => (kind: "report" | "decision") => {
+  if (kind === at) throw new Error("끊김")
 }
 
 // 기준 시각: 2026-12-12 09:00 한국 시간. 이때 처리할 기록은 2026-12-11 까지다
@@ -176,7 +185,7 @@ describe("기록 꼴과 add", () => {
   })
 
   test("줄바꿈이 든 글과 모르는 절은 사용법 오류 2 로 거절한다", async () => {
-    assert.equal((await run(["add", "--section", "ask", "--text", "첫 줄\n둘째 줄"])).code, 2)
+    for (const mark of ["\n", "\r"]) assert.equal((await run(["add", "--section", "ask", "--text", `첫 줄${mark}둘째 줄`])).code, 2, JSON.stringify(mark))
     assert.equal((await run(["add", "--section", "later", "--text", "글"])).code, 2)
     assert.equal(existsSync(join(repo, ".orch", "night-log")), false)
   })
@@ -190,6 +199,47 @@ describe("기록 꼴과 add", () => {
     assert.equal((await run(["check"])).code, 0)
   })
 
+  test("빈 글은 거절하고 글 앞뒤의 빈칸과 줄바꿈은 떼어 그날 기록이 깨지지 않는다", async () => {
+    for (const text of ["", "  "]) assert.equal((await run(["add", "--section", "ask", "--text", text])).code, 2, JSON.stringify(text))
+    assert.equal((await run(["add", "--section", "ask"])).code, 2)
+    assert.equal((await run(["add", "--section", "ask", "--text", "  배포 시각을 언제로 할까\n"])).code, 0)
+    const checked = await run(["check"])
+    assert.equal(checked.code, 0, checked.stdout)
+  })
+
+  test("따옴표를 빠뜨려 잘린 글이나 없는 옵션을 준 add 는 일부만 적지 않고 2 로 거절한다", async () => {
+    const cutText = await run(["add", "--section", "ask", "--text", "배포", "시각을", "언제로", "할까"])
+    assert.equal(cutText.code, 2, cutText.stdout)
+    const unknown = await run(["add", "--section", "ask", "--text", "배포 시각을 언제로 할까", "--time=23:10"])
+    assert.equal(unknown.code, 2, unknown.stdout)
+    assert.equal(existsSync(join(repo, ".orch", "night-log")), false)
+  })
+
+  test("check 는 깨진 기록을 만나도 멈추지 않고 모든 기록의 결과와 깨진 이유를 낸다", async () => {
+    const first = writeRecord("2026-12-09", {})
+    const second = writeRecord("2026-12-10", {})
+    writeRecord("2026-12-11", { ask: ["02:00 질문"] })
+    for (const file of [first, second]) writeFileSync(file, "아무 글\n")
+    const r = await run(["check"])
+    assert.equal(r.code, 1)
+    const lines = r.stdout.trimEnd().split("\n")
+    assert.equal(lines.length, 3, r.stdout)
+    assert.ok(lines[0].startsWith(`NIGHT-BROKEN ${first} 1번 줄: 첫 줄이 `), lines[0])
+    assert.ok(lines[1].startsWith(`NIGHT-BROKEN ${second} 1번 줄: 첫 줄이 `), lines[1])
+    assert.equal(lines[2], "NIGHT-OK 2026-12-11")
+  })
+
+  test("check 나 morning 에 적을 글을 함께 주면 글을 버리고 돌지 않고 2 로 거절한다", async () => {
+    const record = writeRecord("2026-12-11", { decided: ["23:00 결정"] })
+    for (const verb of ["check", "morning"])
+      for (const extra of [
+        ["--section", "ask"],
+        ["--text", "배포할까"],
+      ])
+        assert.equal((await run([verb, "--run", "R", ...extra])).code, 2, `${verb} ${extra[0]}`)
+    assert.equal(existsSync(record), true)
+  })
+
   test("사람 없는 원격 인스턴스에서는 add 가 세 절 모두 거절하고 morning 과 check 는 아무것도 하지 않는다", async () => {
     writeFileSync(join(home, "machine.json"), JSON.stringify({ machine: { unattended: true } }))
     for (const section of ["decided", "handled", "ask"]) {
@@ -201,6 +251,10 @@ describe("기록 꼴과 add", () => {
     const m = await run(["morning", "--run", "R"])
     assert.equal(m.code, 0, m.stderr)
     assert.match(m.stdout, /^NIGHT-UNATTENDED /)
+    writeFileSync(writeRecord("2026-12-11", {}), "아무 글\n")
+    const c = await run(["check"])
+    assert.equal(c.code, 0, c.stdout)
+    assert.match(c.stdout, /^NIGHT-UNATTENDED [^\n]+\n$/)
   })
 
   test("addEntry 는 06시 전 시각의 항목을 전날 기록에 남긴다", async () => {
@@ -423,6 +477,188 @@ describe("아침 처리", () => {
     assert.equal(existsSync(boardFile()), false)
   })
 
+  test("표준 출력의 요약 본문은 날짜와 절마다 모든 항목을 두 칸 들여 내고 빈 절은 없음으로 적는다", () => {
+    writeRecord("2026-12-10", { decided: ["23:00 배포를 미뤘다"], handled: ["23:10 CI 를 다시 돌렸다", "23:20 막힘을 풀었다"] })
+    writeRecord("2026-12-11", { ask: ["02:00 배포할까"] })
+    const lines = runMorning(MORNING)
+    const start = lines.findIndex((line) => line.startsWith("NIGHT-REPORT "))
+    const body = lines.slice(
+      start + 1,
+      lines.findIndex((line, n) => n > start && line.startsWith("NIGHT-")),
+    )
+    assert.deepEqual(body.filter(Boolean), [
+      "  # 밤사이 기록 요약",
+      "  ## 2026-12-10",
+      "  ### 대신 정한 결정",
+      "  - 23:00 배포를 미뤘다",
+      "  ### 처리한 알림과 막힘",
+      "  - 23:10 CI 를 다시 돌렸다",
+      "  - 23:20 막힘을 풀었다",
+      "  ### 아침에 물을 것",
+      "  - 없음",
+      "  ## 2026-12-11",
+      "  ### 대신 정한 결정",
+      "  - 없음",
+      "  ### 처리한 알림과 막힘",
+      "  - 없음",
+      "  ### 아침에 물을 것",
+      "  - 02:00 배포할까",
+    ])
+    assert.deepEqual(starting(lines, "NIGHT-REPORTED"), [], "방금 낸 요약을 이미 보고했다고 알리지 않는다")
+  })
+
+  test("보고서의 머지 건수는 끝난 머지의 여러 표현을 세고 기다리거나 실패한 머지는 세지 않는다", () => {
+    writeRecord("2026-12-11", { handled: ["01:00 #1 머지 완료", "01:10 #2 를 머지했다", "01:20 #3 이 머지됐다", "01:30 #4 머지됨", "01:40 #5 머지 대기", "01:50 #6 머지 실패"] })
+    const [report] = reports(runMorning(MORNING))
+    assert.match(readFileSync(report, "utf8"), /머지 완료 기록 4건, 막힘 기록 0건/)
+  })
+
+  test("구조 검사가 문제를 찾거나 끝까지 돌지 못하면 검사하지 못한 HTML 을 내지 않고 이유를 적은 마크다운을 낸다", () => {
+    const cases: [ReportCheck, string][] = [
+      [(_checker, draft) => ({ status: 1, stdout: `${draft}:3: 구조: 제목이 없다\n${draft}:9: 구조: 다음 문제\n` }), "3: 구조: 제목이 없다"],
+      [() => ({ status: null, stdout: "", error: new Error("spawnSync node ETIMEDOUT") }), "spawnSync node ETIMEDOUT"],
+      [() => ({ status: null, stdout: "" }), "보고서 구조 검사기를 실행하지 못했다"],
+    ]
+    for (const [index, [check, reason]] of cases.entries()) {
+      const date = `2026-12-0${index + 1}`
+      writeRecord(date, { decided: ["23:00 결정"] })
+      const [report] = reports(runMorning(MORNING, undefined, check))
+      assert.equal(report, join(previewDir(), `${summaryId([date])}.md`))
+      const body = readFileSync(report, "utf8")
+      assert.ok(body.includes(`HTML 보고서를 만들지 못했다 (${reason}).`), body)
+      assert.ok(body.includes("- 23:00 결정"), body)
+    }
+    assert.ok(
+      readdirSync(previewDir()).every((name) => name.endsWith(".md")),
+      "검사하던 초안과 임시 폴더를 남기지 않는다",
+    )
+  })
+
+  test("긴 질문은 제목만 줄이고 보드에서 물을 줄에는 끝까지 남긴다", () => {
+    const question = `배포를 언제 할까. ${"배경을 길게 적는다. ".repeat(5)}권장안은 내일 오전이다`
+    writeRecord("2026-12-11", { ask: [`02:00 ${question}`] })
+    runMorning(MORNING)
+    const [item] = boardItems()
+    assert.equal(item.title, `아침에 물을 것: ${question.slice(0, 40)}…`)
+    assert.deepEqual(
+      decisionEntries([], [item], []).map((entry) => entry.item?.text),
+      [`1. ${question}`],
+    )
+  })
+
+  test("번호 없이 적힌 보드의 결정 줄이나 빈칸 수만 다른 앞 날짜의 질문과 같으면 새 항목을 만들지 않는다", () => {
+    writeRecord("2026-12-10", { ask: ["02:00 배포 시각을 정할까요?", "02:10 로그를  지울까요?"] })
+    writeRecord("2026-12-11", { ask: ["03:00 로그를  지울까요?"] })
+    writeFileSync(boardFile(), JSON.stringify({ items: [{ id: "existing", status: "decide", title: "배포 일정", details: [{ text: "배포 시각을 정할까요?", done: false }] }] }))
+    const lines = runMorning(MORNING)
+    const added = boardItems()[1].id
+    assert.deepEqual(starting(lines, "NIGHT-ASK"), ["NIGHT-ASKED existing", `NIGHT-ASK ${added} 로그를  지울까요?`, `NIGHT-ASKED ${added}`])
+    assert.equal(boardItems().length, 2)
+  })
+
+  test("예전에 답해 끝낸 항목과 글이 같아도 밤사이 새로 생긴 질문은 다시 묻는다", () => {
+    writeRecord("2026-12-11", { ask: ["02:00 지금 배포할까요?"] })
+    writeFileSync(boardFile(), JSON.stringify({ items: [{ id: "old", status: "done", title: "지난 배포", next: [{ text: "1. 지금 배포할까요?", done: false }] }] }))
+    const lines = runMorning(MORNING)
+    assert.deepEqual(starting(lines, "NIGHT-ASK"), [`NIGHT-ASK ${boardItems()[1].id} 지금 배포할까요?`])
+    assert.equal(boardItems()[1].status, "decide")
+  })
+
+  test("결정 항목 저장 직후 끊긴 사이 사용자가 답해 끝낸 질문은 다시 열지 않고 그 항목 id 를 알린다", () => {
+    writeRecord("2026-12-11", { ask: ["02:00 배포할까요?"] })
+    assert.throws(() => runMorning(MORNING, cut("decision")), /끊김/)
+    const [saved] = boardItems()
+    const answered = { items: [{ ...saved, status: "done" }] }
+    writeFileSync(boardFile(), JSON.stringify(answered))
+    const lines = runMorning(MORNING)
+    assert.deepEqual(starting(lines, "NIGHT-ASK"), [`NIGHT-ASKED ${saved.id}`])
+    assert.deepEqual(boardItems(), answered.items)
+  })
+
+  test("질문을 올리다 끊긴 사이 앞 질문을 답하고 보드에서 지웠으면 다시 올리지 않는다", () => {
+    writeRecord("2026-12-11", { ask: ["02:00 질문 하나", "03:00 질문 둘"] })
+    let asked = 0
+    const cutSecond = (kind: "report" | "decision") => {
+      if (kind === "decision" && ++asked === 2) throw new Error("끊김")
+    }
+    assert.throws(() => runMorning(MORNING, cutSecond), /끊김/)
+    const [first, second] = boardItems()
+    writeFileSync(boardFile(), JSON.stringify({ items: [second] }))
+    const lines = runMorning(MORNING)
+    assert.deepEqual(starting(lines, "NIGHT-ASK"), [`NIGHT-ASKED ${first.id}`, `NIGHT-ASKED ${second.id}`])
+    assert.deepEqual(
+      boardItems().map((item) => item.id),
+      [second.id],
+    )
+  })
+
+  test("승인 파일을 읽지 못하면 옛 질문 카드가 없다고 보지 않고 멈춰 질문과 기록을 남긴다", () => {
+    const record = writeRecord("2026-12-11", { ask: ["02:00 배포할까요?"] })
+    const approvalFile = join(repo, ".orch", "state", "approvals.json")
+    mkdirSync(join(approvalFile, ".."), { recursive: true })
+    writeFileSync(approvalFile, "깨진 승인 파일")
+    assert.throws(() => runMorning(MORNING), /approvals\.json/)
+    assert.deepEqual(boardItems(), [])
+    assert.equal(existsSync(record), true)
+  })
+
+  test("묶음을 보고하다 끊긴 사이 기록 하나가 깨져도 이미 만든 보고서를 덮지 않고 나머지를 끝까지 처리한다", () => {
+    const failing: ReportCheck = () => ({ status: null, stdout: "" })
+    for (const [check, dates] of [
+      [realReportCheck, ["2026-12-08", "2026-12-09"]],
+      [failing, ["2026-12-10", "2026-12-11"]],
+    ] as [ReportCheck, string[]][]) {
+      const [broken] = dates.map((date) => writeRecord(date, { decided: [`23:00 ${date} 결정`] }))
+      assert.throws(() => runMorning(MORNING, cut("report"), check), /끊김/)
+      const record = readFileSync(broken, "utf8")
+      writeFileSync(broken, "아무 글\n")
+      const lines = runMorning(MORNING, undefined, check)
+      const [report] = reports(lines)
+      assert.equal(
+        report
+          .split("/")
+          .pop()
+          ?.replace(/\.\w+$/, ""),
+        summaryId(dates),
+      )
+      assert.ok(readFileSync(report, "utf8").includes(`${dates[0]} 결정`), report)
+      assert.deepEqual(
+        starting(lines, "NIGHT-DONE").map((line) => line.split(" ")[1]),
+        [dates[1]],
+      )
+      // 고친 기록은 남아 있다가 다음 실행에서 처리한다
+      writeFileSync(broken, record)
+      assert.equal(starting(runMorning(MORNING, undefined, check), `NIGHT-DONE ${dates[0]} `).length, 1)
+    }
+  })
+
+  test("보고하다 끊긴 묶음의 기록이 모두 없어졌으면 빈 보고서를 내지 않고 새 기록만 보고한다", () => {
+    const gone = writeRecord("2026-12-10", { decided: ["23:00 결정"] })
+    assert.throws(() => runMorning(MORNING, cut("report")), /끊김/)
+    rmSync(gone)
+    writeRecord("2026-12-11", { decided: ["23:00 새 결정"] })
+    assert.deepEqual(
+      reports(runMorning(MORNING)).map((file) => file.split("/").pop()),
+      [`${summaryId(["2026-12-11"])}.html`],
+    )
+  })
+
+  test("보고를 마친 기록이 잠시 깨졌다가 고쳐져도 다시 보고하지 않고, 없어진 기록의 진행 표시는 지운다", () => {
+    const kept = writeRecord("2026-12-09", { ask: ["02:00 질문"] })
+    const gone = writeRecord("2026-12-10", { decided: ["23:00 결정"] })
+    assert.throws(() => runMorning(MORNING, cut("decision")), /끊김/)
+    const record = readFileSync(kept, "utf8")
+    writeFileSync(kept, "아무 글\n")
+    rmSync(gone)
+    writeRecord("2026-12-11", { decided: ["23:00 다른 결정"] })
+    runMorning(MORNING)
+    assert.deepEqual(Object.keys(inRepo(() => readProgress(repo)).records), ["2026-12-09"])
+    writeFileSync(kept, record)
+    const lines = runMorning(MORNING)
+    assert.deepEqual(reports(lines), [])
+    assert.deepEqual(starting(lines, "NIGHT-REPORTED"), ["NIGHT-REPORTED 2026-12-09"])
+  })
+
   test("요약 파일 저장 직후 끊기면 다음 실행이 같은 묶음부터 보고한 뒤 새 기록을 따로 보고한다", () => {
     writeRecord("2026-12-11", { decided: ["23:00 결정"] })
     assert.throws(
@@ -476,6 +712,18 @@ describe("아침 처리", () => {
     assert.match(lines[1] ?? "", /^KNOWLEDGE-BUNDLE 2026-12-12 \S+bundle\.md 층별 team=1 /)
   })
 
+  test("지식 묶음 단계가 실패해도 밤사이 기록은 처리한 채로 끝나고 실패 이유를 한 줄로 알린다", () => {
+    const record = writeRecord("2026-12-11", { decided: ["23:00 결정"] })
+    const knowledge = inRepo(() => String(stateFile(repo, "knowledge.json")))
+    mkdirSync(join(knowledge, ".."), { recursive: true })
+    writeFileSync(knowledge, "깨진\n지식 표시\n")
+    const lines = runMorning(MORNING)
+    assert.equal(existsSync(record), false)
+    const failed = lines.slice(lines.findIndex((line) => line.startsWith("NIGHT-DONE ")) + 1)
+    assert.equal(failed.length, 1, lines.join("\n"))
+    assert.match(failed[0], /^KNOWLEDGE-FAIL .*knowledge\.json: 진행 표시를 읽지 못했다.*$/)
+  })
+
   test("orch night morning 이 내는 지식 묶음 줄에도 카드를 올리는 다음 할 일이 붙는다", async () => {
     mkdirSync(join(repo, ".orch"), { recursive: true })
     writeFileSync(join(repo, ".orch", "config.json"), JSON.stringify({ knowledge: { repo: "context" } }))
@@ -489,6 +737,72 @@ describe("아침 처리", () => {
     writeRecord("2026-12-12", { ask: ["01:00 아직 아침이 아니다"] })
     assert.deepEqual(runMorning(MORNING), ["NIGHT-NONE"])
     assert.equal(approvals().entries.length, 0)
+  })
+})
+
+describe("아침 처리를 거절하는 조건", () => {
+  let record: string
+  beforeEach(() => {
+    record = writeRecord("2026-12-11", { ask: ["02:00 배포할까요?"] })
+  })
+  // 거절한 명령은 질문을 올리거나 기록을 옮기지 않는다
+  const untouched = () => {
+    assert.equal(existsSync(record), true)
+    assert.deepEqual(boardItems(), [])
+    assert.equal(existsSync(join(repo, ".orch", "previews")), false)
+  }
+
+  test("Run 을 주지 않거나 빈 값으로 주면 이유를 내고 1 로 끝난다", async () => {
+    for (const args of [["morning"], ["morning", "--run", " "]]) {
+      const r = await run(args)
+      assert.equal(r.code, 1, r.stdout)
+      assert.match(r.stderr, /--run 을 준다/)
+      untouched()
+    }
+  })
+
+  test("메인이 아닌 Run 의 세션이 부르면 --run 에 메인을 적어도 1 로 거절하고, 우회 이유가 비면 2 로 거절한다", async () => {
+    inRepo(() => {
+      registerRun(repo, "main", null, false, "tm", "2026-12-11T00:00:00Z")
+      registerRun(repo, "other", null, false, "to", "2026-12-11T01:00:00Z")
+    })
+    const answers: Record<string, unknown> = {
+      "run-current": { run: { id: "other" } },
+      "run-list": {
+        runs: [
+          { id: "main", coordinator_handle: "tm" },
+          { id: "other", coordinator_handle: "to" },
+        ],
+      },
+      list: {
+        terminals: [
+          { handle: "tm", agentIdentity: "claude" },
+          { handle: "to", agentIdentity: "claude" },
+        ],
+      },
+    }
+    const orca: typeof repoRunner = (argv, opts, refuse) =>
+      argv[0] === "orca" && answers[argv[2]] ? { code: 0, stdout: JSON.stringify({ ok: true, result: answers[argv[2]] }), stderr: "", timedOut: false } : repoRunner(argv, opts, refuse)
+    const env = { ORCA: "orca", ORCA_TERMINAL_HANDLE: "to" }
+    const other = await run(["morning", "--run", "main"], env, orca)
+    assert.equal(other.code, 1, other.stdout)
+    assert.match(other.stderr, /^NOT-MAIN main=main caller=other .*command=night morning/)
+    untouched()
+    const noReason = await run(["morning", "--run", "main", "--not-main", ""], env, orca)
+    assert.equal(noReason.code, 2, noReason.stdout)
+    assert.match(noReason.stderr, /^NOT-MAIN-REASON /)
+    untouched()
+  })
+
+  test("진행 표시가 깨졌으면 처음부터 다시 보고하거나 묻지 않고 이유를 내며 1 로 끝난다", async () => {
+    const progress = inRepo(() => String(progressFile(repo)))
+    mkdirSync(join(progress, ".."), { recursive: true })
+    writeFileSync(progress, "{ 깨짐")
+    const r = await run(["morning", "--run", "R"])
+    assert.equal(r.code, 1, r.stdout)
+    assert.match(r.stderr, /night-log\.json: 진행 표시를 읽지 못했다/)
+    assert.equal(readFileSync(progress, "utf8"), "{ 깨짐")
+    untouched()
   })
 })
 
