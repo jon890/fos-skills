@@ -105,6 +105,7 @@ describe("후보", () => {
       join(w.root, "state.json"),
       join(w.root, "s", "123"),
       join(w.root, "s", "123456789012"),
+      join(w.root, "s", "123456789013"),
       join(w.root, WORK, "notes"),
       join(w.root, WORK, DONE),
       join(w.root, "-linked"),
@@ -114,10 +115,13 @@ describe("후보", () => {
     write(join(odd[2], "scratchpad", "f"), "x")
     write(join(odd[3], "scratchpad", "f"), "x")
     write(join(odd[3], "new-thing"), "x")
-    write(join(odd[4], "f"), "x")
-    symlinkSync(join(outside, ".."), odd[5])
+    // 이름순으로 scratchpad 보다 뒤인 것도 있어야, 첫 항목만 보는 코드가 걸린다
+    write(join(odd[4], "scratchpad", "f"), "x")
+    write(join(odd[4], "z-new-thing"), "x")
+    write(join(odd[5], "f"), "x")
+    symlinkSync(join(outside, ".."), odd[6])
     mkdirSync(join(w.box.root, "elsewhere", OTHER), { recursive: true })
-    symlinkSync(join(w.box.root, "elsewhere"), odd[6])
+    symlinkSync(join(w.box.root, "elsewhere"), odd[7])
     const done = w.survey()
     assert.equal(done.code, 0, done.stderr)
     assert.deepEqual(w.picked(), [])
@@ -151,6 +155,46 @@ describe("쓰는 프로세스", () => {
       use(w, path)
       kept(w, path, "쓰는 프로세스가 있다(PID 77)")
     }
+  })
+
+  test("번호 폴더와 세션 id 폴더 가운데 한쪽을 쓰는 프로세스가 있으면 짝도 남기고, 다른 세션의 폴더는 후보다", () => {
+    const uses: ((w: World, path: string) => void)[] = [
+      (w, path) => w.procs([`77 node ${path}/server.js`]),
+      (w, path) => w.opened([{ pid: 77, name: path }]),
+      (w, path) => w.opened([{ pid: 77, name: `${path}/a.txt` }]),
+    ]
+    for (const use of uses)
+      for (const used of [0, 1]) {
+        const w = setup()
+        const pair = [w.numbered(DONE), w.named(DONE)]
+        const others = [w.numbered(OTHER), w.named(OTHER)]
+        use(w, pair[used])
+        for (const path of pair) kept(w, path, "쓰는 프로세스가 있다(PID 77)")
+        assert.deepEqual(w.picked().sort(), others.sort())
+      }
+    // 명령줄 하나에 두 세션의 폴더가 나온다
+    const w = setup()
+    const all = [w.numbered(DONE), w.named(DONE), w.numbered(OTHER), w.named(OTHER)]
+    w.procs([`77 cp -r ${all[0]}/scratchpad/copy ${all[3]}/tasks`])
+    for (const path of all) kept(w, path, "쓰는 프로세스가 있다(PID 77)")
+  })
+
+  test("번호 규칙을 확인하지 못했는데 주인을 모르는 번호 폴더를 쓰는 프로세스가 있으면 세션 id 폴더도 남긴다", () => {
+    const why = "확인하지 못함: 어느 세션의 것인지 모르는 번호 폴더를 쓰는 프로세스가 있다(PID 77)"
+    const outside = { CLAUDE_CODE_SESSION_ID: undefined, CLAUDECODE: undefined }
+    const w = setup()
+    const path = w.named(DONE)
+    const used = [{ pid: 77, name: join(w.root, "s", "000000000002", "scratchpad") }]
+    // 살아 있는 세션이 없어 번호를 맞춰 볼 수 없다
+    w.opened(used)
+    kept(w, path, why, outside)
+    w.opened([])
+    w.survey(outside)
+    assert.ok(w.picked().includes(path))
+    // 지금 세션의 번호 폴더가 계산한 자리에 없다
+    renameSync(w.current, join(w.root, "s", "000000000001"))
+    w.opened(used)
+    kept(w, path, why)
   })
 
   test("이름이 앞부분만 같은 폴더를 쓰는 프로세스에는 걸리지 않는다", () => {
@@ -273,6 +317,84 @@ describe("세션", () => {
   })
 })
 
+describe("살아 있는 세션에 번호 폴더가 없는 환경", () => {
+  // 지금 세션과 살아 있는 세션(PID 50)은 세션 id 폴더만 있고, 그 폴더를 쓰는 프로세스가 있다
+  function bare() {
+    const w = setup()
+    rmSync(w.current, { recursive: true })
+    const live = [w.named(CURRENT), w.named(OTHER)]
+    w.procs(["50 claude"])
+    w.record(50, OTHER)
+    const used = live.map((name, i) => ({ pid: 60 + i, name }))
+    w.opened(used)
+    return { w, live, used, pair: [w.numbered(DONE), w.named(DONE)] }
+  }
+
+  test("끝난 세션의 짝은 후보이고, 어느 쪽을 먼저 지워도 둘 다 지운다", () => {
+    for (const bigger of [0, 1]) {
+      const { w, live, pair } = bare()
+      write(join(pair[bigger], bigger ? "tasks" : "scratchpad", "big"), "x".repeat(50000))
+      w.survey()
+      // 큰 것부터 지운다
+      assert.deepEqual(w.picked(), [pair[bigger], pair[1 - bigger]])
+      const done = w.del()
+      assert.ok(done.stdout.includes("\n삭제 2개"), done.stdout)
+      assert.ok(pair.every((p) => !existsSync(p)) && live.every((p) => existsSync(p)))
+    }
+  })
+
+  test("짝을 --path 로 한쪽씩 지워도 같은 목록으로 나머지를 지운다", () => {
+    const { w, pair } = bare()
+    w.survey()
+    assert.equal(w.del(["--apply", "--path", pair[1]]).code, 0)
+    assert.ok(w.del(["--path", pair[0]]).stdout.includes("\n삭제 예정 1개"))
+    w.del(["--apply", "--path", pair[0]])
+    assert.ok(pair.every((p) => !existsSync(p)))
+  })
+
+  test("세션 id 폴더가 먼저 사라져도 대화 기록이 있으면 번호 폴더의 주인을 안다", () => {
+    const { w, pair } = bare()
+    rmSync(pair[1], { recursive: true })
+    const third = "44444444-4444-4444-8444-444444444444"
+    const others = [w.numbered(third), w.named(third)]
+    w.survey()
+    assert.deepEqual(w.picked(), [others[1]])
+    write(join(w.box.home, ".claude/projects", WORK, `${DONE}.jsonl`), "{}")
+    w.survey()
+    assert.deepEqual(w.picked().sort(), [pair[0], ...others].sort())
+  })
+
+  test("주인을 아는 번호 폴더를 쓰는 프로세스가 있으면 그 세션만 남긴다", () => {
+    const { w, used, pair } = bare()
+    const third = w.named("44444444-4444-4444-8444-444444444444")
+    w.opened([...used, { pid: 77, name: pair[0] }])
+    for (const path of pair) kept(w, path, "이 세션의 폴더를 쓰는 프로세스가 있다(PID 77)")
+    assert.deepEqual(w.picked(), [third])
+  })
+
+  test("살아 있는 세션의 번호 폴더가 엉뚱한 이름으로 있으면 번호 폴더를 모두 남기고, 쓰는 중이면 세션 id 폴더도 모두 남긴다", () => {
+    for (const name of ["000000000001", "0000000000000001", "a1b2-c3"]) {
+      const { w, used, pair } = bare()
+      const moved = join(w.root, "s", name)
+      renameSync(w.numbered(OTHER), moved)
+      kept(w, pair[0], "번호가 어느 세션인지 알 수 없다")
+      assert.deepEqual(w.picked(), [pair[1]])
+      w.opened([...used, { pid: 77, name: join(moved, "scratchpad") }])
+      for (const path of pair) kept(w, path, "확인하지 못함")
+      assert.deepEqual(w.picked(), [])
+    }
+  })
+
+  test("지금 세션의 번호 폴더가 맞아도 살아 있는 다른 세션의 것이 계산한 자리에 없으면 주인을 모르는 번호 폴더는 남긴다", () => {
+    const { w, pair } = bare()
+    w.numbered(CURRENT)
+    const moved = join(w.root, "s", "000000000001")
+    renameSync(w.numbered(OTHER), moved)
+    kept(w, moved, "번호가 어느 세션인지 알 수 없다")
+    assert.deepEqual(w.picked(), [pair[1]])
+  })
+})
+
 describe("마지막으로 바뀐 시각", () => {
   test("안쪽 파일 하나라도 하루 안에 바뀌었으면 남긴다", () => {
     const w = setup()
@@ -372,6 +494,22 @@ describe("delete_agent_tmp", () => {
       assert.equal(done.code, 0, done.stderr)
       assert.ok(done.stdout.includes("[유지]") && done.stdout.includes(why), `${why}: ${done.stdout}`)
       assert.ok(existsSync(join(path, "scratchpad/copy/a.txt")), why)
+    }
+  })
+
+  test("조사 뒤 한쪽을 쓰기 시작하면 짝도 지우지 않는다", () => {
+    for (const used of [0, 1]) {
+      const w = setup()
+      const pair = [w.numbered(DONE), w.named(DONE)]
+      w.survey()
+      assert.deepEqual(w.picked().sort(), [...pair].sort())
+      w.opened([{ pid: 77, name: pair[used] }])
+      for (const args of [[], ["--apply"], ["--apply", "--path", pair[1 - used]]]) {
+        const done = w.del(args)
+        assert.equal(done.code, 0, done.stderr)
+        assert.ok(done.stdout.includes(`${pair[1 - used]}  이 세션의 폴더를 쓰는 프로세스가 있다(PID 77)`), done.stdout)
+      }
+      assert.ok(pair.every((p) => existsSync(p)))
     }
   })
 
