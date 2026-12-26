@@ -6,6 +6,7 @@
 //     orch worktree temp-add --name <이름> --sha <커밋> --for <PR 번호|dispatch id> --reason <용도> [--repo DIR] [--run <Run>]
 //         그 커밋에 detached 워크트리를 만들고 표식과 기록을 남긴다. 커밋은 원격을 받은 뒤 주 checkout 에서 푼다.
 //         --sha 는 40자리 해시나 브랜치, 원격 추적 브랜치, 태그의 이름만 받는다. HEAD 처럼 워크트리마다 다른 이름, 겹친 이름, 짧은 해시, main~1 같은 식은 거절한다(commitOf).
+//         원격 추적 브랜치는 origin 에서 방금 받은 끝과 같을 때만 받는다(staleTracking).
 //         --for 가 숫자면 이 저장소의 PR, 아니면 dispatch 다. PR 이 OPEN 이거나 dispatch 가 살아 있을 때만 만든다.
 //         --run 은 진입점이 부른 세션의 Run 으로 채운다. 없으면 비워 둔다.
 //         출력: `TEMP-WORKTREE <경로> <40자리 SHA>` 와 안내. 커밋이 원격에 있는지 확인하지 못했으면 그 이유도 낸다.
@@ -23,7 +24,7 @@ import { parseArgs } from "node:util"
 import { objectOr } from "../core/json.ts"
 import { expandArgs } from "../lib/args.ts"
 import { LookupError, runWorkers } from "../lib/cleanup/ownership.ts"
-import { commitOnRemote, fetchRemoteHeads, type RemoteCheck } from "../lib/cleanup/temp-commits.ts"
+import { commitOnRemote, fetchRemoteHeads, REMOTE_HEADS, type RemoteCheck } from "../lib/cleanup/temp-commits.ts"
 import { dropTempRecord, readTempRecord, recordInUse, tempName, tempPath, writeMarker, writeTempRecord } from "../lib/cleanup/temp-records.ts"
 import type { TempUntil } from "../lib/cleanup/temp-worktrees.schema.ts"
 import { listedWorktrees, sessionId } from "../lib/cleanup/verify-records.ts"
@@ -72,7 +73,7 @@ const PER_WORKTREE = /^(?:(?:[a-z]+_)*head$|(?:bisect|worktree|rewritten)\/)/i
 // --sha 가 가리키는 커밋의 해시나, 정할 수 없는 이유.
 // git 이 짐작해 풀게 두지 않는다. HEAD 같은 이름은 부른 워크트리가 아니라 주 checkout 의 것으로 풀리고, 겹친 이름은 말없이 하나로 풀린다.
 // 그래서 실제로 있는 참조의 이름과 줄이지 않은 해시만 받는다. 짧은 해시는 브랜치 이름이나 다른 객체와 겹칠 수 있어 받지 않는다
-function commitOf(repo: string, asked: Asked): { full: string } | { why: string } {
+function commitOf(repo: string, asked: Asked, fetched: boolean): { full: string } | { why: string } {
   const value = asked.sha
   const resolve = (name: string): string | null => {
     const done = git(repo, ["rev-parse", "--verify", "--quiet", `${name}^{commit}`])
@@ -94,7 +95,24 @@ function commitOf(repo: string, asked: Asked): { full: string } | { why: string 
   if (refs.length === 0 || !SHARED.some((prefix) => refs[0].startsWith(prefix)))
     return { why: `이 저장소에 있는 브랜치나 태그가 아니다: ${value}. 원격 브랜치면 먼저 git fetch origin 으로 받고, 짧은 해시나 main~1 같은 식은 git rev-parse 로 얻은 해시로 준다` }
   const full = resolve(refs[0])
-  return full ? { full } : { why: `${refs[0]} 가 커밋을 가리키지 않는다` }
+  if (!full) return { why: `${refs[0]} 가 커밋을 가리키지 않는다` }
+  const stale = refs[0].startsWith("refs/remotes/") ? staleTracking(repo, refs[0], full, fetched) : null
+  return stale ? { why: `${stale}. 원하는 커밋의 40자리 해시를 --sha 로 준다` } : { full }
+}
+
+// 원격 추적 브랜치 ref 를 그대로 쓸 수 없는 이유. 원격의 지금 끝과 같으면 null 이다.
+// 추적 브랜치는 마지막으로 받은 때의 것이라 옛 커밋일 수 있다. 어느 쪽을 원했는지 모르므로 새것을 대신 고르지 않는다
+function staleTracking(repo: string, ref: string, full: string, fetched: boolean): string | null {
+  const mine = `${ref}(${full})`
+  // origin/HEAD 는 origin 의 기본 브랜치를 가리키는 기호 참조다
+  const target = git(repo, ["symbolic-ref", "-q", ref])
+  const branch = (target.code === 0 ? target.stdout.trim() : ref).match(/^refs\/remotes\/origin\/(.+)$/)?.[1]
+  if (!branch) return `${mine} 를 원격의 지금 끝과 비교하지 못했다. 이 명령은 origin 의 브랜치만 받아 본다`
+  if (!fetched) return `${mine} 를 원격의 지금 끝과 비교하지 못했다`
+  const now = git(repo, ["rev-parse", "--verify", "--quiet", `${REMOTE_HEADS}${branch}^{commit}`])
+  if (now.code !== 0) return `지금 origin 에 ${branch} 브랜치가 없다. 지워졌을 수 있다. 남아 있는 것은 ${mine} 다`
+  const tip = now.stdout.trim()
+  return tip === full ? null : `${mine} 는 origin 의 지금 끝(${tip})과 다르다`
 }
 
 const shownUntil = (until: TempUntil): string => ("pr" in until ? `PR #${until.pr}` : `dispatch ${until.dispatch}`)
@@ -229,7 +247,7 @@ async function add(repo: string, asked: Asked): Promise<number> {
     return 1
   }
   const unread = fetchRemoteHeads(repo)
-  const commit = commitOf(repo, asked)
+  const commit = commitOf(repo, asked, unread === null)
   if ("why" in commit) {
     process.stderr.write(`temp-worktree: ${commit.why}${unread === null ? "" : `. ${unread}`}\n`)
     return 1

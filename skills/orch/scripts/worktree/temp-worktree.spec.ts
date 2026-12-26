@@ -90,7 +90,7 @@ describe("orch worktree temp-add 로 만들기", () => {
     assert.doesNotMatch(local.stdout, /확인하지 못해/)
     assert.equal(((await recordOf("local")) as TempRecord).on_remote, false)
     world.intercept = (args) => (args.includes("fetch") ? FAILED : null)
-    const unread = await add("unread", { sha: "origin/main" })
+    const unread = await add("unread", { sha: "main" })
     assert.equal(unread.code, 0, unread.stderr)
     assert.match(unread.stdout, /원격에 있는지 확인하지 못해 없던 것으로 적었다: origin 의 브랜치를 받지 못했다/)
     assert.equal(((await recordOf("unread")) as TempRecord).on_remote, false)
@@ -178,7 +178,7 @@ describe("orch worktree temp-add 가 만들지 않는 경우", () => {
     world.git(["update-ref", "refs/tags/v1", first])
     world.git(["update-ref", "refs/heads/HEAD", first])
     world.git(["update-ref", "refs/tags/20261226", first])
-    world.git(["update-ref", "refs/remotes/origin/HEAD", first])
+    world.git(["symbolic-ref", "refs/remotes/origin/HEAD", "refs/remotes/origin/main"])
     for (const branch of ["main-old/x", "build-v1-3-g0123abc", "work_head"]) world.git(["branch", branch, first])
     const last = world.commit()
     world.git(["update-ref", `refs/tags/${first}`, last])
@@ -230,6 +230,47 @@ describe("orch worktree temp-add 가 만들지 않는 경우", () => {
     assert.ok(!existsSync(pathOf("a")))
     assert.equal((await add("t", { sha: "refs/tags/v1" })).code, 0)
     assert.equal(((await recordOf("t")) as TempRecord).sha, first)
+  })
+
+  test("원격 추적 브랜치가 원격의 지금 끝과 다르면 두 해시를 보이고 만들지 않는다", async () => {
+    const old = world.git(["rev-parse", "HEAD"])
+    const other = join(world.tmp, "other")
+    world.git(["push", "-q", "origin", "main:refs/heads/feat"])
+    world.git(["fetch", "-q", "origin"])
+    world.git(["symbolic-ref", "refs/remotes/origin/HEAD", "refs/remotes/origin/main"])
+    world.git(["clone", "-q", world.origin, other], world.tmp)
+    world.git(["commit", "-q", "--allow-empty", "-m", "다른 곳의 커밋"], other)
+    const now = world.git(["rev-parse", "HEAD"], other)
+    for (const branch of ["feat", "main"]) world.git(["push", "-q", "origin", `HEAD:refs/heads/${branch}`], other)
+    for (const sha of ["origin/feat", "refs/remotes/origin/feat", "origin"]) {
+      const r = await add("a", { sha })
+      assert.equal(r.code, 1, sha)
+      assert.ok(r.stderr.includes(old) && r.stderr.includes(now), r.stderr)
+      assert.match(r.stderr, /원하는 커밋의 40자리 해시를 --sha 로 준다/)
+      await nothingLeft("a")
+    }
+    assert.equal(world.git(["rev-parse", "origin/feat"]), old, "추적 브랜치는 옮기지 않는다")
+    for (const sha of [old, now]) {
+      assert.equal((await add(sha.slice(0, 6), { sha })).code, 0)
+      assert.equal(((await recordOf(sha.slice(0, 6))) as TempRecord).sha, sha)
+    }
+  })
+
+  test("원격 추적 브랜치를 원격과 비교하지 못하면 까닭을 알리고 만들지 않는다", async () => {
+    const old = world.git(["rev-parse", "HEAD"])
+    for (const ref of ["refs/remotes/origin/gone", "refs/remotes/upstream/main", "refs/tags/v1"]) world.git(["update-ref", ref, old])
+    const refused = async (sha: string, why: RegExp) => {
+      const r = await add("a", { sha })
+      assert.equal(r.code, 1, sha)
+      assert.match(r.stderr, why)
+      assert.ok(r.stderr.includes(old), r.stderr)
+      await nothingLeft("a")
+    }
+    await refused("origin/gone", /지금 origin 에 gone 브랜치가 없다/)
+    await refused("upstream/main", /origin 의 브랜치만 받아/)
+    world.intercept = (args) => (args.includes("fetch") ? FAILED : null)
+    await refused("origin/main", /원격의 지금 끝과 비교하지 못했다.*origin 의 브랜치를 받지 못했다/)
+    for (const [i, sha] of ["main", "v1", old].entries()) assert.equal((await add(`n${i}`, { sha })).code, 0, sha)
   })
 
   test("커밋을 찾지 못하면 PR head 를 받는 방법을 알려 준다", async () => {
