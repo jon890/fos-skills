@@ -20,6 +20,7 @@ import { withGitExec } from "../../../../modules/kit/git-exec.ts"
 import { evalNodeBin } from "../../../../modules/testkit/inproc-bin.ts"
 import { main as orch } from "../../bin/orch.ts"
 import { freshReference, startScript, throughEntry } from "../../tests/helpers/entry-start.ts"
+import { memoryLock } from "../../tests/helpers/heavy-slot-world.ts"
 import { inProcess } from "../../tests/helpers/in-process.ts"
 import { withInprocReference } from "../../tests/helpers/reference-inproc.ts"
 import { noticeHead } from "../../tests/helpers/notice-head.ts"
@@ -31,6 +32,7 @@ import { context, initialState, stepContext } from "../loop/steps/context.ts"
 import { notifyUnacked } from "../loop/steps/requests.ts"
 import { run } from "../lib/proc.ts"
 import { recordLaunch } from "../lib/launch/launched.ts"
+import { withLocker } from "../lib/flock.ts"
 import { withGitHub } from "../lib/github/port.ts"
 import { MemoryGitHub } from "../../tests/fixtures/github-memory-model.ts"
 import type { OpenMainClock } from "../lib/coordinator/open-main.ts"
@@ -2401,7 +2403,7 @@ const pairWork = {
 }
 const pairSteps = (item: Json) => item.details.filter((line: Json) => /^\d\./.test(line.text)).map((line: Json) => line.done)
 const tidyArgs = async (args: string[], gh = new MemoryGitHub()): Promise<Awaited<ReturnType<typeof call>>> =>
-  call(() => withGitHub(gh, () => tidyMain([...args, "--repo", sender, "--run", "rA"])), sender)
+  call(() => withLocker(memoryLock().lock, () => withGitHub(gh, () => tidyMain([...args, "--repo", sender, "--run", "rA"]))), sender)
 const proposePair = async (items: string[], gh?: MemoryGitHub) => {
   const path = join(tmp, "groups.json")
   writeFileSync(path, JSON.stringify([{ title: "검사 도구 없애기", items, reason: "같은 요청이다" }]))

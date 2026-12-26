@@ -1,14 +1,16 @@
 // 묶음 후보, 제안(orch board tidy propose), 고르기(pick)를 임시 저장소와 GitHub 메모리 모델로 본다. 앞뒤의 보드 맞추기는 실제 board-sync 다.
 // 설계: docs/features/board/board-morning-tidy/design.md
 import assert from "node:assert/strict"
-import { mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs"
+import { mkdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs"
 import { join } from "node:path"
 import { beforeEach, test } from "node:test"
+import { setTimeout as sleep } from "node:timers/promises"
 import { lineProblem } from "../../../../extensions/work-board/hooks/line-rules.js"
 import { git, gitRepo, run, states, step, tmp, worker, type Json } from "../../tests/helpers/board-sync-world.ts"
 import { applyAdd, type AddInput } from "../core/approvals.ts"
 import { updateApprovals } from "../lib/board/approvals.ts"
 import { cloudRow } from "../../tests/helpers/cloud-world.ts"
+import { memoryLock } from "../../tests/helpers/heavy-slot-world.ts"
 import { repoRunner } from "../../tests/helpers/repo-git.ts"
 import { setRecord, updateFollowState } from "../lib/board/board-follow-state.ts"
 import { withRun } from "../lib/proc.ts"
@@ -35,7 +37,8 @@ const change = (id: string, rest: Json) => save(...items().map((item) => (item.i
 const stateFile = () => join(tmp, ".orch/state/board-tidy.json")
 const readState = () => JSON.parse(readFileSync(stateFile(), "utf8"))
 const nextDay = () => writeFileSync(stateFile(), JSON.stringify({ ...readState(), date: "2026-01-01" }))
-const command = (args: string[]) => run([...args, "--repo", tmp, "--board", file], { command: tidyMain, env: { ORCH_MACHINE_CONFIG: join(tmp, "machine.json") } })
+const command = (args: string[], locks?: ReturnType<typeof memoryLock>) =>
+  run([...args, "--repo", tmp, "--board", file], { command: tidyMain, locks, env: { ORCH_MACHINE_CONFIG: join(tmp, "machine.json") } })
 const ok = async (args: string[]) => {
   const result = await command(args)
   assert.equal(result.code, 0, result.stdout + result.stderr)
@@ -73,6 +76,56 @@ function addCard(item: string): void {
   const card = { id: `step-${item}-1`, kind: "step", title: "확인", run: "R", terminal: null, preview: null, item, step: 1, then: null, real: null, command: null, links: [] }
   updateApprovals(tmp, (current, now) => ({ file: applyAdd(current, card as unknown as AddInput, now).file, result: null }))
 }
+
+const ISSUE = "https://github.com/jon890/fos-skills/issues/7"
+const issueFile = () => join(tmp, ".orch/state/issues.json")
+const linkIssue = (id: string) => {
+  const at = "2026-12-21T00:00:00.000Z"
+  const record = { item: id, feature: null, issue: ISSUE, token: null, state: "linked", reason: null, missing: 0, project: "none", request: null, linkedAt: at, createdAt: at, updatedAt: at }
+  mkdirSync(join(tmp, ".orch/state"), { recursive: true })
+  writeFileSync(issueFile(), JSON.stringify({ baseline: {}, items: { [id]: record }, closures: {} }))
+}
+const detached = (id: string) => JSON.parse(readFileSync(issueFile(), "utf8")).items[id].detached
+
+test("틱 전에 이슈 칸을 비운 항목을 골라 합치면 없애기 전에 옛 이슈를 떼어 낸 것으로 남기고 알린다", async () => {
+  save(todo("a", "카드 문구"), todo("b", "카드 실패 처리"))
+  await ok([])
+  await proposed(["로그인 카드", ["a", "b"]])
+  linkIssue("b")
+  const picked = await command(["pick", "1"])
+  assert.equal(picked.code, 0, picked.stderr)
+  assert.deepEqual(ids(), ["a"])
+  assert.equal(detached("b"), true)
+  assert.match(picked.stderr, /^ISSUE-DETACHED b: 보드의 이슈가 \S+\/7 에서 빈 칸으로/m)
+})
+
+test("다른 명령이 이슈 잠금을 쥔 동안 고른 묶음을 합치지 않고 기다린다", async () => {
+  save(todo("a", "카드 문구"), todo("b", "카드 실패 처리"))
+  await ok([])
+  await proposed(["로그인 카드", ["a", "b"]])
+  linkIssue("b")
+  const locks = memoryLock()
+  const lock = join(realpathSync(tmp), ".orch/state/handoffs/.lock")
+  const release = locks.hold(lock)
+  const picking = command(["pick", "1"], locks)
+  let ended = false
+  void picking.then(() => (ended = true))
+  while (!ended && locks.waiters(lock) === 0) await sleep(5)
+  assert.deepEqual([ids(), detached("b")], [["a", "b"], undefined])
+  release()
+  assert.equal((await picking).code, 0)
+  assert.deepEqual([ids(), detached("b")], [["a"], true])
+})
+
+test("스스로 합치는 정리도 틱 전에 이슈 칸을 비운 항목의 옛 이슈를 떼어 낸 것으로 남긴다", async () => {
+  states["5"] = "OPEN"
+  save(...["a", "b"].map((id) => withPr(id, `카드 ${id}`, 5, { details: [step("1. PR #5 머지", false)] })))
+  linkIssue("b")
+  const done = await command([])
+  assert.equal(done.code, 0, done.stderr)
+  assert.deepEqual(ids(), ["a"])
+  assert.equal(detached("b"), true)
+})
 
 test("정리한 뒤 묶을 수 있는 항목의 제목과 남은 단계를 후보로 내고, 작업 중이거나 기능 폴더가 연결된 항목은 뺀다", async () => {
   liveWorktree()

@@ -353,12 +353,15 @@ export function connectWaitItem(repo: string, waited: WaitBoard, worker: { text:
   write(repo, ops)
 }
 
-// 본문에 넣을 이슈 주소. 기다리는 동안 루프나 사람이 바꿀 수 있어 보드의 이슈를 먼저 쓰고, 없으면 이슈 기록, 띄울 때 저장한 주소 차례다
+// 본문에 넣을 이슈 주소. 기다리는 동안 루프나 사람이 바꿀 수 있어 보드의 이슈를 먼저 쓰고, 없으면 이슈 기록, 띄울 때 저장한 주소 차례다.
+// 연결까지 끝난 이슈인데 이슈 칸이 비었으면 사람이 비웠거나 같은 id 로 새로 올린 항목이라 넣지 않는다
 export function cloudIssue(repo: string, item: string | null, saved: { key: string | null; issue: string | null }): string | null {
-  const own = boardItemOf(repo, item)?.issue
-  if (typeof own === "string" && own) return own
+  const row = boardItemOf(repo, item)
+  if (typeof row?.issue === "string" && row.issue) return row.issue
   const known = readIssues(repo).items
-  return (saved.key && known[saved.key]?.issue) || (item && known[item]?.issue) || saved.issue
+  const record = [saved.key, item].map((key) => (key === null ? undefined : known[key])).find((rec) => rec?.issue)
+  if (row && (record ? record.state === "linked" || record.state === "handed-off" : saved.key === null)) return null
+  return record?.issue ?? saved.issue
 }
 
 // 준비한 이슈를 보드 항목에 연결한다. 더 할 일이 남았으면 false 다
