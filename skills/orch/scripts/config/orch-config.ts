@@ -24,7 +24,6 @@ import { requireMigrated } from "../lib/paths.ts"
 const USAGE =
   "사용법: orch config show [--all] [<절>|<절.키>] | get <절.키> | set <절.키> <값> [<절.키> <값>...] [--json] | unset <경로>... [--repo <폴더> | --machine]\n--machine 은 저장소 대신 이 맥의 머신 설정(ORCH_MACHINE_CONFIG, 기본 ~/.config/orch/config.json)을 읽고 쓴다.\nshow --all [<절>|<절.키>] 은 저장소의 활성 키를 설정 키, 현재 값, 기본값, 재정의 여부, 설명 열로 보인다.\n-- 로 시작하는 값은 -- 뒤에 둔다. 그때 --json 은 -- 앞에 둔다."
 const warn = (text: string) => process.stderr.write(`orch config: ${text}\n`)
-
 class UsageError extends Error {}
 
 const HELPS = { show: SHOW, get: GET, set: SET, unset: UNSET }

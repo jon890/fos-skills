@@ -43,13 +43,11 @@ const prepare = () => {
   gitRepo(worktree)
   gitCommand(["-C", worktree, "checkout", "-qb", "feat/a"])
 }
-
 const nextStart = (dispatch: string) => state({ next_ids: [dispatch], dispatches: { [dispatch]: shown("input_accepted") } })
 const firstArgs = () => ["--worktree", worktree, "--run", "run_a", "--dirty-ack", "임시 설정"]
 const retryArgs = () => ["--repo", worktree, "--task", "task_1", "--retry-of", "ctx_first", "--run", "run_a", "--dirty-ack", "임시 설정"]
 const starts = () => lines("orca orchestration worker-start")
 const history = () => withWorldGit(() => launchHistory(worktree))
-
 const effectiveLine = (stdout: string) =>
   JSON.parse(
     stdout

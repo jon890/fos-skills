@@ -60,14 +60,12 @@ import { parseDoneSeen, type DoneSeen } from "./done-seen.schema.ts"
 
 type Json = Record<string, any>
 const PR_FIELDS = "number,title,headRefName,headRefOid,author,isDraft,url,state"
-
 function messages(args: string[]): Json[] {
   const got = orcaJson<Json>(["orchestration", ...args])
   if (!got.ok) throw new Error(got.error)
   if (!Array.isArray(got.data?.messages)) throw new Error("완료 보고 조회의 messages 가 목록이 아니다")
   return got.data.messages
 }
-
 const time = (m: Json): string => String(m.created_at ?? m.createdAt ?? "")
 
 export function completionMessages(run: string): Json[] {
@@ -161,7 +159,6 @@ export function launchRecordedAt(repo: string, dispatch: string): string | null 
 
 // 보고가 적은 번호의 PR 이 이 저장소에 없다. 다시 물어도 그 보고만 실패한다
 class PrGone extends Error {}
-
 const PR_GONE = /Could not resolve to a PullRequest/
 
 export async function watchCompletions(repo: string, run: string, base: string, completed?: Json[]): Promise<void> {

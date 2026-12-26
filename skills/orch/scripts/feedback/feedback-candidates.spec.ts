@@ -26,11 +26,9 @@ beforeEach(() => {
 })
 afterEach(() => rmSync(repo, { recursive: true, force: true }))
 type Runnerish = (argv: string[], opts: RunOptions, refuse: Runner) => ReturnType<Runner>
-
 async function runAt(cwd: string, ...args: string[]) {
   return await runWith(cwd, repoRunner, {}, args)
 }
-
 async function runWith(cwd: string, runner: Runnerish, env: Record<string, string>, args: string[]) {
   // 보드 기본 위치도 같은 저장소로 답해 사용자의 홈 보드를 건드리지 않게 한다
   const r = await inProcess(
@@ -43,11 +41,9 @@ async function runWith(cwd: string, runner: Runnerish, env: Record<string, strin
   )
   return { status: r.code, stdout: r.stdout, stderr: r.stderr }
 }
-
 async function run(...args: string[]) {
   return await runAt(repo, ...args)
 }
-
 const fields = [
   "--slug",
   "a",

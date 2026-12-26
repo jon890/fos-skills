@@ -291,7 +291,6 @@ function childEnv(extra: Record<string, string> = {}) {
 // 상주 루프 테스트가 기록 6.7GB 를 읽어 파일 하나에 25분 넘게 걸린 적이 있다(실측 2026-12-25, 빼면 16초).
 // 이 값이 필요한 테스트는 스스로 넣는다.
 export const SESSION_ENV = /^(ORCA|ORCA_.*|ORCH_.*|HEAVY_LOCAL|CLAUDE_CONFIG_DIR|CODEX_HOME|GROK_HOME)$/
-
 export function testEnv(base: Record<string, string | undefined>): Record<string, string | undefined> {
   const env: Record<string, string | undefined> = {}
   for (const [key, value] of Object.entries(base)) if (!SESSION_ENV.test(key)) env[key] = value

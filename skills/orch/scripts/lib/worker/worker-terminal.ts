@@ -18,7 +18,6 @@ const RUN_CONCURRENCY = 16
 // 어느 터미널과도 같지 않은 값. 찾는 대상 없이 끝까지 읽을 때 넣는다
 const NO_HANDLE = "\0"
 const TIMEOUT = Symbol("timeout")
-
 class QueryError extends Error {
   readonly timeout: boolean
   constructor(message: string, timeout = false) {
@@ -26,7 +25,6 @@ class QueryError extends Error {
     this.timeout = timeout
   }
 }
-
 class Scanner {
   deadline: number
   cache: WorkerRunCache
@@ -249,7 +247,6 @@ class Scanner {
     })
   }
 }
-
 export async function activeWorkers(handles: string[], options: { deadline?: number } = {}) {
   const scan = new Scanner(options)
   const found = new Map<string, WorkerHit>()
@@ -260,7 +257,6 @@ export async function activeWorkers(handles: string[], options: { deadline?: num
     return scan.failure(error)
   }
 }
-
 export async function remainingWorkers(handles: string[], scope: string, options: LookupOptions) {
   const scan = new Scanner(options)
   const found = new Map<string, WorkerHit>()
@@ -276,7 +272,6 @@ export async function remainingWorkers(handles: string[], scope: string, options
     return scan.failure(error)
   }
 }
-
 export async function lookupWorkerTerminals(handles: string[], options: LookupOptions) {
   const deadline = options.deadline ?? Date.now() + 30_000
   const active = await activeWorkers(handles, { deadline })

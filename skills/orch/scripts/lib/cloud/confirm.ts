@@ -75,7 +75,6 @@ export function orderStep(seen: CloudProblem | undefined, head: string, now: num
 
 const ORDER_NAMES: Record<OrderKind, string> = { main: "메인", ci: "CI 실패", conflict: "충돌", review: "리뷰" }
 const OUTCOMES: Record<OrderOutcome, string> = { sent: "보냄", failed: "보내지 못함", unknown: "갔는지 모름" }
-
 export const orderText = (order: CloudOrder): string =>
   `마지막 지시 ${ORDER_NAMES[order.kind]} ${new Date(order.at).toISOString()} ${OUTCOMES[order.outcome]}${order.outcome === "sent" ? "" : `(${order.result})`}`
 

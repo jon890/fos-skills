@@ -39,7 +39,6 @@ const workers = (handles: string[] = []) => envelope({ workers: handles.map((age
 // 가짜 Orca 의 실행 파일 이름. ORCA 환경 변수로 주면 lib/orca.ts 가 이 이름으로 부르고, 실행기가 받아 규칙 표로 답한다
 const ORCA = "fake-orca"
 const answer = (rule: FakeRule | undefined): RunResult => ({ code: rule?.code ?? 0, stdout: rule?.stdout ?? "", stderr: rule?.stderr ?? "", timedOut: rule?.code === 124 })
-
 function fixture() {
   const root = realpathSync(mkdtempSync(join(tmpdir(), "approval-")))
   mkdirSync(join(root, ".git"))
@@ -114,7 +113,6 @@ function fixture() {
   ]
   return { root, preview, env, file, fake, read, write, run, orch, add, approve, register, unbound, clean: () => rmSync(root, { recursive: true, force: true }) }
 }
-
 test("spec.md 를 --then 없이 spec 카드로 올리면 승인 뒤 할 일을 채우고, 준 값과 다른 미리보기는 그대로 둔다", async () => {
   const f = fixture()
   const spec = join(f.root, "docs/features/demo/spec.md")
@@ -1156,7 +1154,6 @@ test("previews 폴더 밖의 미리보기는 본문과 함께 복사본을 기�
     f.clean()
   }
 })
-
 // 세션 임시 폴더처럼 다른 일의 문서가 함께 있는 폴더를 만들고, 카드의 복사본 폴더에 든 이름을 돌려주는 도우미
 function crowded(f: ReturnType<typeof fixture>, files: Record<string, string>) {
   const dir = join(f.root, "tmp/session")
@@ -1177,7 +1174,6 @@ function crowded(f: ReturnType<typeof fixture>, files: Record<string, string>) {
         .sort(),
   }
 }
-
 const embedded = (body: string) => marked(`<script type="text/markdown" id="src">${body}</script>`)
 test("같은 폴더에 있는 다른 일의 문서는 복사하지 않고, 그 문서가 바뀌어도 복사본 폴더를 새로 만들지 않는다", async () => {
   const f = fixture()
@@ -1401,7 +1397,6 @@ async function approvedFixture() {
   f.approve()
   return { ...f, state: () => f.read().entries[0].state }
 }
-
 test("누른 창이나 카드를 올린 창이 worker 이면 신호를 보낸 창이 worker 가 아니어도 승인을 쓰지 않는다", async (t) => {
   const f = fixture()
   t.after(f.clean)
@@ -1549,7 +1544,6 @@ test("한도와 크기가 같은 1MB 본문은 --body 로 고를 수 있다", as
   assert.equal(added.code, 0, added.err)
   assert.deepEqual(s.bodies(), ["big.md"])
 })
-
 // 지식 묶음 상태(knowledge.json)와 그 본문을 담은 미리보기, 보낼 후보(a)와 저장소 문서 후보(doc)가 있는 저장소
 function knowledgeFixture(t: { after: (action: () => void) => void }, key = "2026-12-12-2") {
   const f = fixture()
@@ -1582,7 +1576,6 @@ function knowledgeFixture(t: { after: (action: () => void) => void }, key = "202
   }
   return { ...f, id, state, day, bundle, setCard, raise: (extra: string[] = []) => f.add(id, "post", extra) }
 }
-
 test("지식 묶음을 올린 뒤 미리보기 파일을 다시 렌더링해도 카드는 사용자가 본 내용을 지키고 승인을 확인할 수 있다", async (t) => {
   const f = knowledgeFixture(t)
   assert.equal((await f.raise()).code, 0)
@@ -1672,7 +1665,6 @@ test("지식 진행 표시가 깨져도 지식 묶음이 아닌 카드는 올리
   assert.equal(checked.code, 0, checked.err)
   assert.equal(checked.out, "APPROVAL-OK demo")
 })
-
 // 보드를 함께 쓰는 다른 저장소. finish.board 가 boardRoot 의 보드를 가리킨다
 function sharingRepo(t: { after: (action: () => void) => void }, boardRoot: string) {
   const f = fixture()
@@ -1682,7 +1674,6 @@ function sharingRepo(t: { after: (action: () => void) => void }, boardRoot: stri
   // ORCH_DIR 을 지워 저장소마다 자기 .orch 를 쓰게 한다
   return { ...f, config, run: (args: string[], extra: Record<string, string | undefined> = {}, repo = f.root) => f.run(args, { ORCH_DIR: undefined, ...extra }, repo) }
 }
-
 const signal = (payload: unknown): FakeRule[] => [{ args: ["inbox"], stdout: envelope({ messages: [{ from_handle: "term_sender", payload }] }) }, { stdout: workers() }]
 test("보드 주인 저장소의 지식 카드를 다른 저장소에서 확인하면 승인을 쓰지 않고 그 저장소를 알린다", async (t) => {
   const owner = knowledgeFixture(t)
@@ -1726,7 +1717,6 @@ test("같은 보드를 쓰는 두 저장소는 서로의 지식 카드를 쓰지
   other.fake.setRules(signal(board.approve()))
   assert.equal((await other.run(["check", "demo", "--version", "2"])).out, "APPROVAL-OK demo")
 })
-
 // 보드를 함께 쓰는 저장소가 올려 승인받은 지식 카드. id 를 주면 옛 꼴로 올린 카드처럼 승인 파일의 id 를 바꾼다
 async function approvedShared(t: { after: (action: () => void) => void }, oldId?: string) {
   const board = fixture()
@@ -1743,7 +1733,6 @@ async function approvedShared(t: { after: (action: () => void) => void }, oldId?
   mine.fake.setRules(signal(board.approve()))
   return { board, mine, id: oldId ?? id, newId: id }
 }
-
 // 거절 줄이 안내한 명령을 그대로 부르고 승인받은 뒤 확인한다. 안내대로 하면 풀려야 한다
 async function followRaise(card: Awaited<ReturnType<typeof approvedShared>>, out: string, newId: string, repo: string) {
   const command = /orch board approval (add .+) 로 다시 올려/.exec(out)
@@ -1755,7 +1744,6 @@ async function followRaise(card: Awaited<ReturnType<typeof approvedShared>>, out
   card.mine.fake.setRules(signal(card.board.approve()))
   assert.equal((await card.mine.run(["check", newId, "--version", "2"], {}, repo)).out, `APPROVAL-OK ${newId}`)
 }
-
 test("보드를 함께 쓰는 저장소가 옛 꼴 id 로 올린 자기 지식 카드를 확인하면 승인을 쓰지 않고, 안내한 명령으로 새 id 의 승인을 받을 수 있다", async (t) => {
   const card = await approvedShared(t, "knowledge-2026-12-12")
   const before = readFileSync(card.board.file, "utf8")

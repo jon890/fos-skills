@@ -101,7 +101,6 @@ export function replaceLinks(line: string, fn: (link: InlineLink) => string): st
   }
   return out + line.slice(at)
 }
-
 // 각주 정의(`[^1]: 설명`)는 링크가 아니다
 // 대상 뒤에는 따옴표나 괄호로 감싼 제목만 올 수 있다. `[참고]: 이 문서는 초안이다` 는 정의가 아니라 문장이다
 export const REFERENCE_DEF = /^ {0,3}\[(?!\^)([^\]\n]+)\]:\s*(<[^>]+>|\S+)(?=\s*$|\s+(?:"[^"]*"|'[^']*'|\([^)]*\))\s*$)/

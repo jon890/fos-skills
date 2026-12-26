@@ -54,9 +54,7 @@ function makeRepo() {
   git(root, "commit", "-q", "-m", "init")
   return root
 }
-
 const diff = (root: string, ...args: string[]) => run(DIFF, { cwd: root, env: GIT_ENV, args })
-
 const sections = (out: string) => {
   const [fresh, old = ""] = out.split("## 기존 줄")
   return [fresh, old]

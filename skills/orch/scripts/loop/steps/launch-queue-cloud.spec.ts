@@ -65,10 +65,8 @@ beforeEach(() => {
 afterEach(() => world.close())
 
 const queue = (repo: string, ...rows: LaunchWait[]) => editLaunchWaits(repo, (all) => void all.push(...rows))
-
 const wait = (name: string, extra: Partial<LaunchWait> = {}, repo = world.repo) =>
   waitRow(name, repo, { spec: extra.spec ?? cloudSpec(repo, name), args: ["--spec", `${name}.md`, "--name", name], cloud: saved, ...extra })
-
 const tick = (repo = world.repo, cloud: false | object = {}) =>
   world.run(() =>
     retryLaunchWaits(repo, "run_a", {
@@ -86,7 +84,6 @@ const tick = (repo = world.repo, cloud: false | object = {}) =>
       cloud: cloud === false ? false : { start: async (input: StartInput) => (started.push(input), result(input)), ...cloud },
     }),
   )
-
 const states = (repo = world.repo) => cloudRecords(repo).map((row) => `${row.id} ${row.state}`)
 const waiting = (repo = world.repo) => launchWaits(repo).map((row) => row.id)
 
@@ -814,13 +811,11 @@ test("정리를 기다려 미룬 항목은 보내지 않고, 정리가 끝나면
 // ---- 보드와 이슈 ----
 
 const ISSUE = "https://github.com/octo/app/issues/7"
-
 const board = (...items: Record<string, unknown>[]) =>
   writeFileSync(
     world.run(() => boardPath(world.repo)),
     JSON.stringify({ items }),
   )
-
 const boardRow = () => world.run(() => readBoard(boardPath(world.repo)))[0] as Record<string, unknown>
 const recordOf = (): CloudRecord => cloudRecords(world.repo)[0]
 const withBoard = (line: string) => cloudSpec(world.repo, "a", { lines: ["cloud: true", `board: { ${line} }`] })
@@ -882,7 +877,6 @@ const only = (name: string, extra: Partial<LaunchWait> = {}) => wait(name, { spe
 const neverReserve = async () => assert.fail("맥의 자리를 잡으려 했다")
 const admitOnly = (extra: Partial<LaunchRequest> = {}) => world.run(() => admitLaunch(world.repo, { ...request("a"), cloud: saved, ...extra }, neverReserve))
 const failed = () => notices.filter((line) => line.startsWith("LAUNCH-WAIT-FAILED"))
-
 const waitList = async () => {
   const lines: string[] = []
   const { log } = console
@@ -1373,7 +1367,6 @@ const prLimit = (limit: number, ...branches: string[]) => {
   world.config({ cloud: { enabled: true }, pipeline: { max_open_prs: limit } })
   open(...branches)
 }
-
 const open = (...branches: string[]) => {
   world.github = memoryOf({
     state: {

@@ -40,22 +40,18 @@ export { canonicalModel, CURRENT_FAMILY_IDS } from "../../core/model-names.ts"
 export const mixedCount = (records: RoutingRecord[]): number => records.filter(mixedRecord).length
 
 const numeric = (v: unknown): v is number => typeof v === "number" && Number.isFinite(v) && v >= 0
-
 function values(items: Array<number | null | undefined>): number[] {
   return items.filter(numeric).sort((a, b) => a - b)
 }
-
 function median(items: Array<number | null | undefined>): number | null {
   const v = values(items),
     n = v.length
   return n ? (v[Math.floor((n - 1) / 2)] + v[Math.floor(n / 2)]) / 2 : null
 }
-
 function mean(items: Array<number | null | undefined>): number | null {
   const v = values(items)
   return v.length ? v.reduce((a, b) => a + b, 0) / v.length : null
 }
-
 function identity(dispatch: RoutingRecord["dispatches"][number], task_row: string | null, size: SizeBucket | null) {
   return {
     agent: dispatch.effective?.agent ?? null,
@@ -65,7 +61,6 @@ function identity(dispatch: RoutingRecord["dispatches"][number], task_row: strin
     size,
   }
 }
-
 const bucketOf = (record: RoutingRecord): SizeBucket | null => (record.size && ["small", "medium", "large"].includes(record.size.bucket) ? record.size.bucket : null)
 
 // dispatch 마다 그 모델 단가로 더한다. dispatch 별 토큰이 없는 옛 기록만 PR 을 연 모델 단가를 쓴다(core/task-cost.ts 의 recordCost)
@@ -80,7 +75,6 @@ function reviewsOf(record: RoutingRecord): Array<{ source: string; counts: Recor
   if (Array.isArray(record.first_reviews)) return record.first_reviews.filter((r) => r && typeof r.source === "string" && r.counts && typeof r.counts === "object")
   return record.first_review && typeof record.first_review === "object" ? [{ source: record.first_review_source ?? UNKNOWN_SOURCE, counts: record.first_review }] : []
 }
-
 function reviewSummary(records: RoutingRecord[]): Record<string, ReviewSummary> {
   const by = new Map<string, Array<Record<string, number>>>()
   for (const record of records)

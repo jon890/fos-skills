@@ -45,7 +45,6 @@ const isFile = (path: string) => {
     return false
   }
 }
-
 const isExecutable = (path: string) => {
   try {
     accessSync(path, constants.X_OK)

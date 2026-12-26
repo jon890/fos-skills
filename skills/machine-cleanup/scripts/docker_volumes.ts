@@ -71,7 +71,6 @@ export class DockerError extends Error {}
 // `--context NAME` 으로 고른 context. 설정하면 이 모듈의 docker() 가 모든 명령에 `docker --context NAME` 을 붙인다.
 // 사용자의 현재 context 설정은 바꾸지 않는다. 스크립트 한 번의 실행 안에서 한 번만 정한다
 let activeContext: string | null = null
-
 export function useContext(name: string | null): void {
   activeContext = name
 }

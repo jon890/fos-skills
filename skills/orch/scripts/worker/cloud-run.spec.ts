@@ -9,7 +9,6 @@ import { main } from "./cloud-run.ts"
 
 type Call = { args: string[]; cwd: string; env: NodeJS.ProcessEnv }
 const ARGS = ["--name", "orch-a", "--cloud", "`id` $HOME\n둘째 줄"]
-
 async function run(done: { status: number | null; error?: Error }, written = true) {
   const file = join(tempDir("cloud-run-"), "a.json")
   if (written) writeFileSync(file, JSON.stringify({ cwd: "/clone", configDir: "/account", args: ARGS }))

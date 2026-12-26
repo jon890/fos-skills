@@ -18,10 +18,8 @@ const LOST =
   "워크트리에서 git status 와 git log 로 남은 커밋과 변경을 확인한다(변경은 버리지 않는다). 본문에 PID 가 있으면 그 PID 만 끈다. 그 뒤 `orch worker resume --dispatch <id>`, 이어지지 않으면 지시서에 이어서 할 일을 적고 `orch worker launch` 로 다시 띄운다"
 const STALLED_ITEM = '`orch board show <항목>` 과 `orch worker wait-list` 로 확인하고, worker 차례면 띄운다. 기다릴 일이면 `orch board step <항목> <번호> wait "<조건>"`, 사용자 몫이면 ask 로 바꾼다'
 const ASK_ONLY = "새 사용자 결정이나 허락 밖의 real 쓰기와 배포가 있을 때만 먼저 묻는다"
-
 const nextStage = (item: string) =>
   `기능 루프의 다음 단계다. 다시 묻지 않고 지시서의 board.id 에 ${item}, loop.stages 에 이 단계(구현이면 뒤에 verify, 마지막 구현이면 docs-consolidate 까지)를 적어 바로 띄운다. ${ASK_ONLY}`
-
 const REMOTE_SESSION = "사용자가 원격 인스턴스 세션을 열어 확인하게 한다"
 
 // 멈춘 PR 의 이유마다 할 일. 본문에 나온 이유의 것만 붙인다
@@ -30,7 +28,6 @@ const STUCK_NEXT: [StuckReason[], string][] = [
   [["draft"], `${REASONS.draft}: Draft 로 둘 이유가 남았는지 지시서와 PR 본문에서 본다. 필요한 독립 검증이 없으면 검증을 맡기고, 남은 이유가 없으면 Ready 로 바꾼다`],
   [["queue"], `${REASONS.queue}: \`orch queue gate <PR>\` 로 남은 조건을 확인하고, 통과하면 \`orch queue merge <PR>\` 로 넣는다`],
 ]
-
 const stuckNext = (text: string): string =>
   STUCK_NEXT.filter(([reasons]) => reasons.some((reason) => text.includes(`- ${REASONS[reason]} `)))
     .map(([, action]) => action)

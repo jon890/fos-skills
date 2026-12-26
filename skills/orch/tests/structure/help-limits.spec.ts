@@ -60,7 +60,6 @@ const SCRIPTS = join(dirname(fileURLToPath(import.meta.url)), "../../scripts")
 function source(file: string): string {
   return readFileSync(join(SCRIPTS, file), "utf8")
 }
-
 const matched = (file: string, pattern: RegExp) => [...source(file).matchAll(pattern)].map((m) => m[1])
 // parseArgs 의 `이름: { type:` 항목. help 는 검사에서 빠진다
 const parsed = (file: string) => [...matched(file, /"?\b([a-z][a-z-]*)"?: \{ type:/g), ...(source(file).includes("...MAIN_GUARD_OPTIONS") ? ["not-main"] : [])]

@@ -52,7 +52,6 @@ export function implementerOf(history: LaunchHistory[], branch: string): { found
 
 // 리뷰 모델이 지켜야 할 등급과 그 등급을 정한 구현 실행. 등급을 아는 구현이 없으면 null 이다
 export type ReviewFloor = { grade: number; worker: Implementer }
-
 export function reviewFloorOf(implementers: Implementer[], table: ModelTable): ReviewFloor | null {
   let floor: ReviewFloor | null = null
   for (const worker of implementers) {
@@ -77,7 +76,6 @@ export function belowReviewFloor(worker: Choice, floor: ReviewFloor, table: Mode
 // floor 를 주면 그 등급보다 낮은 후보를 빼고, 남는 후보가 없으면 null 이다. 보안 리뷰 행은 구현 제공자와 관계없이 Claude 에서 고른다.
 // 모델과 effort 는 모델 표의 review 행 후보에서 읽는다. 표가 새 세대로 바뀌면 리뷰 지시서도 따라간다
 const NAMES: Record<string, string> = { claude: "Claude", codex: "Codex", grok: "Grok" }
-
 export function reviewerFor(agent: string, table: ModelTable = MODEL_TABLE, floor: ReviewFloor | null = null, rowId: "review" | "security-review" = "review"): Reviewer | null {
   if (!Object.hasOwn(NAMES, agent)) return null
   const workers = reviewCandidates(table, rowId).filter((worker) => !floor || !belowReviewFloor(worker, floor, table))

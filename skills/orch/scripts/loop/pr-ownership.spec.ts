@@ -22,7 +22,6 @@ afterEach(() => world.close())
 
 const add = (edit: Partial<CloudRecord>) => world.run(() => editCloudRecords(world.repo, (rows) => void rows.push(cloudRow("a", world.repo, edit))))
 const owns = (number: number, branch: string) => world.run(() => !peerPrFilter(world.repo)(number, branch))
-
 const handoff = (edit: Partial<HandoffRecord>) =>
   world.run(() =>
     writeRecord(world.repo, {
@@ -112,7 +111,6 @@ const linked = (repo: string): Array<[string, Partial<CloudRecord>]> => [
   ["흡수한 옛 id", { item: "old" }],
   ["이슈", { item: null, row: waitRow("c", repo, { cloud: { key: null, issue: ISSUE.replace("jon890", "Jon890") } }) }],
 ]
-
 const addCloud = (w: World, link: Partial<CloudRecord>) =>
   asMac(w, w.a, () => {
     writeFileSync(join(w.a.repo, ".orch", "config.json"), "{}")
@@ -121,7 +119,6 @@ const addCloud = (w: World, link: Partial<CloudRecord>) =>
       (rows) => void rows.splice(0, rows.length, cloudRow("c", w.a.repo, { state: "ended", endedAt: 1, specBranch: "feat/second", branch: "claude/x", pr: 7, prBy: "mark", ...link })),
     )
   })
-
 const macOwns = (w: World, mac: Mac) => asMac(w, mac, () => !peerPrFilter(mac.repo)(7, "claude/x"))
 
 test("기능을 넘기면 보드에 없던 클라우드 PR 도 항목, 흡수한 옛 id, 이슈로 알아보고 맡지 않는다", async () => {

@@ -11,7 +11,6 @@ const block = (lang: string, ...lines: string[]) => ["```" + lang, ...lines, "``
 
 const INDEX = table("담는 것 | 정의", "주문 | [Order](../src/Order.java)")
 const schema = (extra: string, index = INDEX) => `# 저장 형식\n\n## 관리 원칙\n\n형식을 바꾸면 마이그레이션을 더한다.\n\n${extra}\n\n## 저장 형식 목차\n\n${index}\n\n<!-- 문서 양식: data-schema -->\n`
-
 const structure = (extra: string, title = "주요 구성") =>
   `# 코드 구조\n\n## 디렉터리 배치\n\n${table("폴더 | 넣는 것", "`src/` | 실행 코드")}\n\n## 새 파일을 둘 자리\n\n기능 폴더에 둔다.\n\n## 의존 방향\n\n안쪽만 import 한다.\n\n## 이름 규칙\n\n테스트는 \`*.spec.ts\` 다.\n\n## ${title}\n\n${extra}\n\n<!-- 문서 양식: code-architecture -->\n`
 

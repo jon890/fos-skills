@@ -10,7 +10,6 @@ import { kindOf, seed, tx, type BoardOp } from "./board-tx.ts"
 
 // 파일에 저장된 그대로의 항목(읽기 정규화 전)
 const raw = (file: string, id: string) => JSON.parse(readFileSync(file, "utf8")).items.find((row: { id: string }) => row.id === id)
-
 const ok = (file: string, ...ops: BoardOp[]) => {
   const r = tx(file, ...ops)
   assert.equal(kindOf(r), "ok", JSON.stringify(r))

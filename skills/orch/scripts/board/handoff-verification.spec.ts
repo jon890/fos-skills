@@ -29,11 +29,9 @@ const firstLine = (w: World, at = 0) => box(w)[at].body.split("\n")[0]
 const sentBranches = (w: World, at = 0) => (parseMessage(box(w)[at].subject, box(w)[at].body)?.verifications ?? []).map((record) => record.branch)
 const append = (mac: Mac, branch: string, ...events: VerificationEvent[]) => asMac(worldOf(mac), mac, () => withVerificationLock(mac.repo, branch, (record) => record.append(...events)))
 const editItem = (mac: Mac, over: Record<string, unknown>) => writeFileSync(mac.board, JSON.stringify({ items: items(mac).map((item) => ({ ...item, ...over })) }))
-
 function putPulls(w: World, pulls: Record<string, unknown>): void {
   writeFileSync(w.gh, JSON.stringify({ ...JSON.parse(readFileSync(w.gh, "utf8")), pulls }))
 }
-
 const prRow = (...prs: Array<Record<string, unknown>>) => ({ "pr-rows": [{ id: "r1", number: 1, name: "앞", requirements: [], after: [], status: "작업 중", prs }] })
 
 describe("검증 기록을 넣어 보낸다", () => {

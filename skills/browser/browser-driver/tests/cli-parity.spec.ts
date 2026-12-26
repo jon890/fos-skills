@@ -28,7 +28,6 @@ const cases: Case[] = [
   { name: "ego 잘못된 옵션", driver: "ego", args: ["js", "9:p2", "1", "--timeout", "bad"], rules: [], code: 2 },
   { name: "ego reset 옵션", driver: "ego", args: ["reset", "--space-id", "7"], rules: [{ stdout: egoOut('{"res":null}') }], code: 0 },
 ]
-
 const record = (box: Box, r: Result, calls: unknown[] = []) =>
   JSON.stringify({ code: r.code, stdout: mask(r.stdout, box.root), stderr: mask(r.stderr, box.root), calls: JSON.parse(mask(JSON.stringify(calls), box.root)) })
 

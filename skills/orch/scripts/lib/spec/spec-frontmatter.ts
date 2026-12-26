@@ -44,7 +44,6 @@ export const KINDS = ["work", "pr", "review", "verify"] as const
 // yaml 과 zod 는 새 형식을 읽을 때만 불러온다. 옛 형식만 읽는 상주 루프와 상태 명령은 의존이 빠진 설치본에서도 돌아야 한다
 const load = createRequire(import.meta.url)
 let loaded: { yaml: typeof Yaml; schema: ReturnType<typeof buildSchema>; ko: Z.core.$ZodConfig["localeError"] } | undefined
-
 function deps() {
   if (!loaded) {
     const z = load("zod") as typeof Z
@@ -52,7 +51,6 @@ function deps() {
   }
   return loaded
 }
-
 const yaml = () => deps().yaml
 
 // git check-ref-format --branch 이 받는 이름인지. 프로세스를 띄우지 않으려고 규칙을 옮겼다(git-check-ref-format(1)).
@@ -364,7 +362,6 @@ const READ_FORM = new RegExp(
     ")",
   "u",
 )
-
 function readsExisting(after: string): boolean {
   const found = READ_FORM.exec(after)
   return found !== null && !new RegExp(`\\s(?:${WRITES})`, "u").test(after.slice(found[0].length))

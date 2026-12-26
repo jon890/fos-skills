@@ -261,7 +261,6 @@ async function run(args: string[] = ["--dispatch", "ctx_old"], extra: Record<str
 }
 
 type Entry = { args: string[]; go: boolean; request?: Record<string, unknown> }
-
 function log(): Entry[] {
   return existsSync(logFile)
     ? readFileSync(logFile, "utf8")
@@ -270,7 +269,6 @@ function log(): Entry[] {
         .map((line) => JSON.parse(line))
     : []
 }
-
 const is = (e: Entry, ...words: string[]) => words.every((w) => e.args.includes(w))
 const calls = (...words: string[]) => log().filter((e) => is(e, ...words))
 const writes = () => log().filter((e) => is(e, "terminal", "create") || is(e, "worker-abandon") || is(e, "terminal", "close") || is(e, "worker-start"))
@@ -412,14 +410,11 @@ function codexTarget(model = "gpt-6-luna"): void {
   })
   recordLaunch(repo, { completion: "none", dispatch: "ctx_old", task: "task_a", terminal: "term_old", worktree, branch: "feat/old", run: "run_a", spec: "/specs/old.md" })
 }
-
 const createCommand = () => {
   const args = calls("terminal", "create")[0].args
   return args[args.indexOf("--command") + 1]
 }
-
 let codexCount = 0
-
 function fakeModels(output: string, code = 0): string {
   const name = `codex-${++codexCount}`
   codexModels.set(name, { stdout: output, code })
@@ -1022,7 +1017,6 @@ function revived(patch: (s: State) => void = () => {}, line = "claude --model m 
   recordLaunch(repo, { dispatch: "ctx_old", task: "task_a", terminal: "term_old", worktree, branch: "feat/old", run: "run_a", spec: "/specs/old.md" })
   recordLaunch(repo, { dispatch: "ctx_twin", task: "task_twin", terminal: "term_twin", worktree, branch: "feat/old", run: "run_a", spec: "/specs/next.md" })
 }
-
 // 같은 dispatch 를 다시 이어 띄울 때의 상태. 되살아났던 터미널은 닫혔다. 띄우기 기록은 바꾸지 않는다
 function revivedAgain(): void {
   setState((s) => {
@@ -1032,7 +1026,6 @@ function revivedAgain(): void {
   })
   psLines = []
 }
-
 const closed = () => calls("terminal", "close").map((e) => e.args[e.args.indexOf("--terminal") + 1])
 
 for (const agent of ["claude", "codex"])

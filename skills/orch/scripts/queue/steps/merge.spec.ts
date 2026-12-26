@@ -98,7 +98,6 @@ const LINES = "1\n2\n3\n4\n5\n"
 type Git = (...call: string[]) => string
 type EditPr = (n: string, change: object) => void
 type World = { prs?: Record<string, object>; hooks?: Record<string, HookFake>; answer?: (args: string[], run: () => RunResult) => RunResult | undefined }
-
 async function mergeTwo(t: TestContext, args: string[], setUp: (git: Git, editPr: EditPr) => World = () => ({}), keepBranch = true) {
   const dir = tempDir("queue-two-", t)
   const repo = join(dir, "repo")

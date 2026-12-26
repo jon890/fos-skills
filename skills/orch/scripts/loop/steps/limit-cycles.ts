@@ -20,7 +20,6 @@ const PROBES = [
 // 저장소마다 마지막으로 판독을 시도한 시각. 판독이 모두 실패해 기록이 갱신되지 않아도 다음 시도까지 간격을 지키려는 것이다.
 // 상주 루프 안에서만 기억한다. 루프를 다시 띄우면 첫 틱에 한 번 더 읽는다
 const attempted = new Map<string, number>()
-
 export const markLimitCyclesAttempt = (repo: string, now: number): void => {
   attempted.set(repo, now)
 }

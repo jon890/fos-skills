@@ -71,23 +71,18 @@ const pr = (number: number, edit: Record<string, unknown> = {}) => ({
   state: "OPEN",
   ...edit,
 })
-
 // 표시 없이 같은 브랜치 이름으로 먼저 열린 남의 PR 과, 세션이 다른 브랜치에서 연 진짜 PR
 const other = (edit: Record<string, unknown> = {}) => pr(3, edit)
 const real = (number = 9, body = `실행 모델: claude-opus-5-6, effort: high\n${cloudMark("a")}`) => pr(number, { headRefName: "claude/a", body })
-
 // 본문을 고치는 쪽(hideSession)은 PR 본문을 이슈로 다시 읽는다. 없으면 고치지 못해 "고치지 않았다" 는 확인이 늘 통과한다
 const issuesOf = (rows: Record<string, unknown>[]) =>
   Object.fromEntries(rows.map((one) => [`octo/app#${one.number}`, { title: "", body: String(one.body), comments: [], assignees: [], state: "open", author: "octo" }]))
-
 const edits = () => world.github.calls.filter((call) => call.method === "issues.editBody").length
-
 const seed = (edit: Partial<CloudRecord> = {}) =>
   editCloudRecords(
     world.repo,
     (rows) => void rows.push(cloudRow("a", world.repo, { state: "running", startedAt: Date.now() - MINUTE, launchedAt: Date.now() - MINUTE, url: SESSION, notified: { start: true }, ...edit })),
   )
-
 const record = () => cloudRecords(world.repo)[0]
 const linked = () => [record().state, record().pr, record().prBy, record().branch]
 const kinds = () => sent.map((one) => one.kind)
@@ -96,7 +91,6 @@ const saveBoard = (item: Record<string, unknown>) => world.run(() => writeFileSy
 const item = () => world.run(() => readBoard(boardPath(world.repo)))[0] as Record<string, unknown>
 const texts = () => (item().details as ({ text: string } | string)[]).map((line) => (typeof line === "string" ? line : line.text))
 const plain = (edit: Record<string, unknown> = {}) => ({ id: "one", title: "a", status: "doing", branch: "feat/a", stages: "merge=1", details: ["1. PR 머지"], ...edit })
-
 // WATCH-ERROR 는 바로 보내지 않고 모아 보낼 파일에 쌓인다(lib/coordinator/notice-digest.ts)
 const boardWarnings = (): string[] =>
   world.run(() => {
@@ -589,7 +583,6 @@ const staged = (pr: number | null = null) => {
     workers: [worker],
   }
 }
-
 const workerPr = () => (item().workers as { pr: number }[])[0].pr
 
 for (const [name, note, told] of [

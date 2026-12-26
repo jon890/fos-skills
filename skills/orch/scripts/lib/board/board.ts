@@ -206,7 +206,6 @@ const LEAD_MARK = /^\s*(?:✓|\[[xX ]\]|▶|◇)\s*/
 // 그 번호를 후속 줄의 stages 로 적는다(worker-add --stages). 순서는 단계 더하기, worker-add, set 이다. 규칙은 core/milestones.ts 의 「PR 묶음」 이다.
 // prRow 는 worker 줄이 붙은 PR 줄이다(PR 줄이 있는 기능 항목일 때). number 가 null 이면 표에서 빠진 줄이다
 export type BoardAttach = { item: string; role: WorkerRole; attached: boolean; prRow?: { number: number | null; name: string } }
-
 export function registerBoard(repo: string, spec: string, worktree: string, name: string, branch: string, dispatch = ""): BoardAttach | null {
   const remembered: { value?: BoardAttach } = {}
   for (let attempt = 0; ; attempt++) {

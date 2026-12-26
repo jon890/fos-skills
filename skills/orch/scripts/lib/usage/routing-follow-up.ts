@@ -66,7 +66,6 @@ class LookupFailure extends Error {
 }
 
 const options = (repo: string) => ({ cwd: repo, timeoutMs: 10_000, cache: false as const })
-
 function rest<T>(repo: string, target: Target, query: string, paginated: boolean): T {
   const got = github().repos.rest(target.host, `repos/${target.slug}/${query}`, options(repo), paginated)
   if (!got.ok) throw new LookupFailure(got.failure)

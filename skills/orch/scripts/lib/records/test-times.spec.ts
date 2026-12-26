@@ -49,10 +49,8 @@ const setBoard = (items: unknown[]) => writeFileSync(board, JSON.stringify({ ite
 const inRepo = <T>(work: () => T): T => withRun((argv, opts) => (argv[0] === FAKE_GH ? gh(argv.slice(1)) : git(argv, opts ?? {})), work)
 const tick = (now = NOW) => inRepo(() => testTimesTick(repo, () => {}, now, true))
 const closedAt = () => inRepo(() => readNotified(repo).closed_at)
-
 const add = (run: string, daysAgo: number, file: string, sec: number) =>
   inRepo(() => appendRecord(repo, { v: 1, source: "ci", run, sha: null, at: new Date(NOW - daysAgo * DAY_MS).toISOString(), totalSec: 100, files: { [file]: sec }, failed: [], machine: null }, NOW))
-
 // 다른 명령이 보드 잠금을 쥔 동안 work 를 부른다
 function whileBoardLocked<T>(work: () => T): T {
   writeFileSync(`${board}.lock`, "other-writer")

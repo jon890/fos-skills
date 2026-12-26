@@ -55,7 +55,6 @@ function start(edit: Partial<StartInput> = {}) {
   }
   return world.run(() => startCloudSession(input, { ms: 5_000, now: () => (clock += 1_000), sleep: async () => {} }))
 }
-
 const verbs = () => calls.map((argv) => argv[1])
 
 test("세션 주소를 읽으면 쿼리를 뺀 주소를 돌려주고 터미널을 닫는다", async () => {

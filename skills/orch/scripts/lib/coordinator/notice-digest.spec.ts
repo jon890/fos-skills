@@ -23,19 +23,16 @@ afterEach(() => {
   for (const key of Object.keys(process.env)) if (!(key in saved)) delete process.env[key]
   Object.assign(process.env, saved)
 })
-
 const bodies = () =>
   bin
     .calls()
     .filter((c) => c.argv.includes("send"))
     .map((c) => c.argv[c.argv.indexOf("--body") + 1])
-
 const kinds = () =>
   bin
     .calls()
     .filter((c) => c.argv.includes("send"))
     .map((c) => c.argv[c.argv.indexOf("--subject") + 1].split(" ")[0])
-
 test("할 일이 있는 kind 는 그 틱에 바로 간다", () => {
   for (const kind of ["CI-FAILED", "WORKER-STALLED", "UNANSWERED", "FINISH-MISSING", "HEAVY-SLOT-HELD"]) sendNotice(kind, null, "x", "R", repo)
   assert.deepEqual(kinds(), ["CI-FAILED", "WORKER-STALLED", "UNANSWERED", "FINISH-MISSING", "HEAVY-SLOT-HELD"])

@@ -173,7 +173,6 @@ export function tick(mac: Mac, minutes: number, extra: NodeJS.ProcessEnv = {}): 
 
 export const waitFile = (mac: Mac) => join(mac.repo, ".orch", "queue", "launch-wait.json")
 export const waits = (mac: Mac): Wait[] => (existsSync(waitFile(mac)) ? JSON.parse(readFileSync(waitFile(mac), "utf8")) : [])
-
 // 대기 목록에 새 띄우기를 minutes 분에 등록한 것처럼 넣는다
 export function enqueue(mac: Mac, id: string, item: string | undefined, minutes = 0, extra: Record<string, unknown> = {}): void {
   mkdirSync(join(mac.repo, ".orch", "queue"), { recursive: true })
@@ -190,20 +189,16 @@ export function enqueue(mac: Mac, id: string, item: string | undefined, minutes 
   }
   writeFileSync(waitFile(mac), JSON.stringify([...waits(mac), row]))
 }
-
 export const items = (mac: Mac) => JSON.parse(readFileSync(mac.board, "utf8")).items as Array<Record<string, unknown>>
 export const setItems = (mac: Mac, rows: Array<Record<string, unknown>>) => writeFileSync(mac.board, JSON.stringify({ items: rows }))
 export const box = (w: World) => JSON.parse(readFileSync(w.box, "utf8")).messages as Array<{ id: string; to: string; subject: string; body: string }>
-
 export const ghState = (w: World) =>
   JSON.parse(readFileSync(w.gh, "utf8")) as { issues: Record<string, { title: string; state?: string; body?: string; comments: Array<{ body: string }> }>; calls: string[] }
-
 export const patchGh = (w: World, edit: (state: ReturnType<typeof ghState>) => void) => {
   const state = ghState(w)
   edit(state)
   writeFileSync(w.gh, JSON.stringify(state))
 }
-
 export const ledger = (mac: Mac) => {
   try {
     return JSON.parse(readFileSync(join(mac.machine, "distribute", "ledger.json"), "utf8")).rows as Array<Record<string, unknown>>
@@ -211,6 +206,5 @@ export const ledger = (mac: Mac) => {
     return []
   }
 }
-
 export const kinds = (t: Tick) => t.notices.map((n) => n.kind)
 export const syncB = (w: World) => handoff(w.b, "--sync", "--run", "run_b")

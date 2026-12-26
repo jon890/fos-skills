@@ -12,7 +12,6 @@ function base(): Repo {
   r.file("skills/a/SKILL.md", "## 일곱 단계\n## 언제 쓰나\n")
   return r
 }
-
 const find = (r: Repo, ...args: string[]): Result => r.run("find_test_requirements", [r.root, ...args])
 
 describe("테스트가 요구하는 문자열", () => {

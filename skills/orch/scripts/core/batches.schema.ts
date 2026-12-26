@@ -149,19 +149,16 @@ const is =
   (test: (value: unknown) => boolean, what: string): Check =>
   (value, at) =>
     test(value) ? null : `${at} 칸이 틀렸다(${what})`
-
 const text = is((value) => typeof value === "string" && value !== "", "비지 않은 문자열")
 const flag = is((value) => typeof value === "boolean", "참거짓")
 const number = is((value) => Number.isInteger(value) && (value as number) > 0, "1 이상의 정수")
 const commit = is((value) => typeof value === "string" && /^[0-9a-f]{40}$/.test(value), "소문자 커밋 40자")
 const time = is((value) => typeof value === "string" && !Number.isNaN(Date.parse(value)), "시각")
 const oneOf = (names: readonly string[]): Check => is((value) => names.includes(value as string), `${names.join(", ")} 가운데 하나`)
-
 const orNull =
   (check: Check): Check =>
   (value, at) =>
     value === null ? null : check(value, at)
-
 const listOf =
   (check: Check): Check =>
   (value, at) => {
@@ -172,7 +169,6 @@ const listOf =
     }
     return null
   }
-
 // 칸이 하나라도 빠지면 틀린 것이다. T 의 칸을 모두 적게 해 타입에만 더하고 검사를 빠뜨리는 일을 막는다
 const shape =
   <T extends object>(fields: { [K in keyof Required<T>]: Check }): Check =>

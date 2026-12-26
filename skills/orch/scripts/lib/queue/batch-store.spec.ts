@@ -12,7 +12,6 @@ import { batchFile, createBatch, readBatch, readBatches, withBatchLock } from ".
 
 const AT = "2026-12-01T00:00:00.000Z"
 const sha = (letter: string) => letter.repeat(40)
-
 const refuse = (argv: string[]): never => {
   throw new Error(`테스트는 프로세스를 띄우지 않는다: ${argv.join(" ")}`)
 }

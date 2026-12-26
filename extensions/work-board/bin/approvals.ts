@@ -70,7 +70,6 @@ async function main(): Promise<number> {
   err(USAGE)
   return 2
 }
-
 const OPTIONS = { repo: { type: "string" }, live: { type: "boolean" }, origin: { type: "string" }, note: { type: "string" } } as const
 try {
   process.exitCode = await main()

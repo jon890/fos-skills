@@ -50,21 +50,17 @@ const loopAlive = (repo: string, run: string) => {
   mkdirSync(join(repo, ".orch/state"), { recursive: true })
   writeFileSync(join(repo, ".orch/state/loop.json"), JSON.stringify({ pid: process.pid, run, repo, tick_sec: 300, started_at: now, alive_at: now, last_tick: now, ticks: 1, errors: {}, runs: [run] }))
 }
-
 // 루프 프로세스만 죽는다. 터미널과 Run 등록은 남는다
 const loopDead = (repo: string) => {
   const file = join(repo, ".orch/state/loop.json")
   writeFileSync(file, JSON.stringify({ ...JSON.parse(readFileSync(file, "utf8")), pid: 2 ** 30 }))
 }
-
 const addMain = (repo: string, run: string) => {
   mains.set(repo, run)
   loopAlive(repo, run)
   world.run(() => registerRun(repo, run, null))
 }
-
 const cover = (repo: string, ...covered: string[]) => world.config({ cloud: { enabled: true }, pipeline: { main_repos: covered } }, repo)
-
 const addCovered = (name: string) => {
   const repo = world.addRepo(name)
   world.config({ cloud: { enabled: true }, queue: { required: ["test"] } }, repo)
@@ -130,23 +126,18 @@ const wait = (name: string, repo = world.repo, lines?: string[]) =>
         }),
       ),
   )
-
 const seed = (repo: string, id: string, edit: Partial<CloudRecord> = {}) =>
   editCloudRecords(
     repo,
     (rows) => void rows.push(cloudRow(id, repo, { state: "running", startedAt: Date.now() - MINUTE, launchedAt: Date.now() - MINUTE, url: URL, notified: { start: true }, ...edit })),
   )
-
 const states = (repo: string) => cloudRecords(repo).map((row) => `${row.id} ${row.state}`)
-
 const breakRecords = (repo: string) => {
   mkdirSync(join(repo, ".orch/state"), { recursive: true })
   writeFileSync(join(repo, ".orch/state/cloud-sessions.json"), "{")
 }
-
 const waiting = (repo: string) => launchWaits(repo).map((row) => row.id)
 const check = (conclusion: string) => ({ __typename: "CheckRun", name: "test", status: "COMPLETED", conclusion, workflowName: "ci", startedAt: "2026-12-24T00:00:00Z" })
-
 const pr = (number: number, id: string, conclusion: string) => ({
   number,
   author: { login: "octo" },
@@ -162,16 +153,12 @@ const pr = (number: number, id: string, conclusion: string) => ({
   updatedAt: "",
   state: "OPEN",
 })
-
 const open = (repo: string, ...rows: ReturnType<typeof pr>[]) => void lists.push({ query: {}, cwd: repo, rows: rows as never })
 
 const ctxOf = (repo: string, run: string): StepContext => ({ ...stepContext(context(repo, run, undefined), 1, "fast"), previous, loaded: {} as LoopState })
-
 const launch = (repo = hub, run = "run_hub", start: (input: StartInput) => CloudStart = () => ({ kind: "started", url: URL })) =>
   world.run(() => checkLaunchQueue(ctxOf(repo, run), initialState(), { now: () => world.now, start: async (input) => (started.push(input), start(input)) }))
-
 const github = () => (world.github = memoryOf({ state: { user: "octo", requiredChecks: { main: ["test"] } }, lists }))
-
 const track = async (repo = hub, run = "run_hub") => {
   github()
   const { errors } = await world.run(() => trackCoveredClouds(ctxOf(repo, run), initialState()))
@@ -403,7 +390,6 @@ test("맡을 루프가 하나도 없으면 cloud-list 가 그 사실을 보인�
 // ---- GitHub 연결 실패 ----
 
 const OFFLINE = { kind: "offline" } as const
-
 // 한 틱 안에서 메인 저장소와 담당 저장소를 차례로 본다
 const inTick = (work: (ctx: StepContext) => Promise<void>) => {
   github()
@@ -520,7 +506,6 @@ test("git 이 충돌이라고 하면서 충돌한 파일을 알려 주지 않으
 // ---- 옛 PR 이 닫혀 끝난 기록 ----
 
 const HOUR = 60 * MINUTE
-
 // 브랜치 이름만으로 붙잡은 남의 PR 이 닫혀 끝난 기록
 const gone = (edit: Partial<CloudRecord> = {}): Partial<CloudRecord> => ({
   state: "ended",
@@ -533,12 +518,10 @@ const gone = (edit: Partial<CloudRecord> = {}): Partial<CloudRecord> => ({
   notified: { start: true, ci: true },
   ...edit,
 })
-
 const linked = (repo = world.repo) => cloudRecords(repo).map((row) => [row.id, row.state, row.pr, row.prBy])
 const listCalls = () => world.github.calls.filter((call) => call.method === "pulls.list").length
 // 간격만큼 시간이 지난 것으로 만든다
 const pass = (id = "a") => updateCloudRecord(world.repo, id, (row) => void (row.openCheckedAt = Date.now() - 11 * MINUTE))
-
 const now = (...rows: ReturnType<typeof pr>[]) => {
   lists = []
   open(world.repo, ...rows)
@@ -616,7 +599,6 @@ test("담당 저장소의 작성자 조회가 고장 나 시각만 바뀌면 같
 })
 
 const LIMIT_KEY = "cloud:repo-limited@run_hub"
-
 // methods 의 조회가 모두 40분 뒤에 풀리는 한도로 실패하는 틱
 const limitedTick = async (...methods: MemoryMethod[]) => {
   const failure = { kind: "exit" as const, code: 1, stderr: `RATE-LIMITED ${new Date(Date.now() + 40 * MINUTE).toISOString()} core: API rate limit already exceeded.\n` }
@@ -628,7 +610,6 @@ const limitedTick = async (...methods: MemoryMethod[]) => {
   const { errors } = await world.run(() => trackCoveredClouds(ctxOf(hub, "run_hub"), initialState()))
   previous = { ...previous, ...errors }
 }
-
 for (const [name, method] of [
   ["열린 PR", "pulls.list"],
   ["작성자", "repos.currentUser"],

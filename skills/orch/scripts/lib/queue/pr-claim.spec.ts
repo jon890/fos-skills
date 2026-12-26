@@ -28,9 +28,7 @@ const OTHER_ID = "Mon Dec 15 09:00:00 2026 node merge_queue.ts --repo /r 1"
 const refuse = (argv: string[]): RunResult => {
   throw new Error(`테스트는 프로세스를 띄우지 않는다: ${argv.join(" ")}`)
 }
-
 const gitFake = repoGit(refuse)
-
 function fake(argv: string[], opts: RunOptions = {}): RunResult {
   if (argv.includes("-p") && argv.includes("lstart=")) {
     const seen = table.get(Number(argv[argv.indexOf("-p") + 1]))
@@ -71,7 +69,6 @@ function otherDies(): void {
 }
 
 const owner = (pid: number, id: string) => JSON.stringify({ pid, identity: id, token: "t", at: "", note: "" })
-
 const probe = (live: Record<number, string | Error>) => ({
   alive: (pid: number) => pid in live,
   identity: (pid: number) => {

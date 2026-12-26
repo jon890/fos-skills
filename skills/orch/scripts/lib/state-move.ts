@@ -58,7 +58,6 @@ const messageOf = (error: unknown): string => (error instanceof Error ? error.me
 
 // 테스트가 폴더를 바꾼 직후마다 끼어드는 자리
 let probe: ((step: string) => void) | null = null
-
 export function withMoveProbe<T>(work: (step: string) => void, action: () => T): T {
   probe = work
   try {
@@ -67,7 +66,6 @@ export function withMoveProbe<T>(work: (step: string) => void, action: () => T):
     probe = null
   }
 }
-
 function step<T>(name: string, work: () => T): T {
   const result = work()
   probe?.(name)
@@ -75,7 +73,6 @@ function step<T>(name: string, work: () => T): T {
 }
 
 type Places = Record<"root" | "gate" | "move" | "last" | "hold" | "lock" | "state" | "store" | "stateMoving" | "storeMoving", string>
-
 function placesOf(root: string): Places {
   const gate = join(root, "store-gate")
   return {
@@ -118,7 +115,6 @@ function readJson(file: string): unknown {
 }
 
 export const readLast = (root: string): LastFile => parseLast(readJson(placesOf(root).last))
-
 export const readHold = (root: string): Hold | null => {
   const file = placesOf(root).hold
   return existsSync(file) ? parseHold(readJson(file)) : null

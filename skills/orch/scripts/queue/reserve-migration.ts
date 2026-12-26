@@ -199,7 +199,6 @@ const STORES: readonly ReservationStore[] = ["migration", "adr"]
 function storeOf(kind: ReserveKind): ReservationStore {
   return kind === "adr" ? "adr" : "migration"
 }
-
 type Presence = "present" | "absent" | null
 // 정리 판정. merged 는 예약 뒤 머지, gone 은 브랜치가 원격과 로컬에 모두 없음이라 지운다. false 남김, null 판정 못 함
 type Verdict = "merged" | "gone" | false | null

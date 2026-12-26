@@ -335,7 +335,6 @@ const STATES: Record<string, VerificationEvent[]> = {
 let made = 0
 const stampOf = () => ({ at: "2026-12-03T00:00:00.000Z", newId: () => `new-${(made += 1)}` })
 const workerOf = (dispatch: string) => ({ kind: "worker" as const, dispatch, terminal: null })
-
 const register = (events: VerificationEvent[], source: RegisterSource, key: string, dispatch: string | null = null) => [
   ...events,
   ...registerEvents(events, 1, { source, key, reason: "이유", assignee: dispatch === null ? null : workerOf(dispatch), ...stampOf() }),

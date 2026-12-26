@@ -191,7 +191,6 @@ async function inWorld(action: () => Promise<number>) {
 
 // dispatch 에 보낸 것. 거절된 시도도 든다. 본문 끝에 send-to-worker 가 붙인 후속 턴 줄은 뗀다
 type Sent = { to: string; subject: string; body: string; run: string | null }
-
 function sent(): Sent[] {
   return existsSync(sendLog)
     ? readFileSync(sendLog, "utf8")

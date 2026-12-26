@@ -299,7 +299,6 @@ function settle(state: TidyState, items: Item[]): void {
 }
 
 const openSteps = (item: Item) => stepsOf(item).steps.filter((step) => !step.done)
-
 const joined = (group: TidyGroup): string =>
   `${titled(group.after)} 에 ${group.before
     .slice(1)

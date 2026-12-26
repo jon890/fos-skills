@@ -204,7 +204,6 @@ const thread = (level: number, isResolved = true) => ({
   isResolved,
   comments: { nodes: [{ author: BOT, createdAt: "2026-01-01T00:02:00Z", body: `![P${level} Badge] 제목`, originalCommit: { oid: HEAD } }] },
 })
-
 const threads = (...nodes: unknown[]) => ({ reviewThreads: { nodes, pageInfo: { hasNextPage: false } } })
 
 test("P3 지적만 고친 push 는 스레드가 아직 열려 있어도 루프가 재리뷰를 요청하지 않는다", (t) => {
@@ -518,7 +517,6 @@ test("요청 댓글을 설정한 봇이 없으면 그 까닭으로 건너뛰고 
 
 const QUOTA_TEXT = "You have reached your Codex usage limits for code reviews. You can see your limits in the Codex usage dashboard."
 const quotaComment = (createdAt: string, id = "quota", body = QUOTA_TEXT) => ({ id, author: BOT, createdAt, body })
-
 const quotaTimeline = (...ids: string[]) => ({
   timelineItems: { nodes: [{ __typename: "PullRequestCommit", commit: { oid: HEAD } }, ...ids.map((id) => ({ __typename: "IssueComment", id }))], pageInfo: { hasPreviousPage: false } },
 })

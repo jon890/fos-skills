@@ -8,14 +8,12 @@ import { tempDir } from "../../../modules/testkit/temp.ts"
 import { run, write } from "../tests/helpers.ts"
 
 type Rec = Record<string, unknown>
-
 const call = (skill: string, ts: string, id: string | undefined, extra: Rec = {}): Rec => ({
   type: "assistant",
   timestamp: ts,
   ...extra,
   message: { model: "m", content: [{ type: "tool_use", id, name: "Skill", input: { skill } }] },
 })
-
 const user = (content: unknown, ts: string, extra: Rec = {}): Rec => ({ type: "user", timestamp: ts, ...extra, message: { content } })
 
 // 스킬마다 [calls, main, with_correction, with_interrupt, tool_errors, reinvoked, friction]

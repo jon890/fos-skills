@@ -44,7 +44,6 @@ export type CandidateRecord = {
 }
 const ms = (v: string | null | undefined) => (typeof v === "string" ? Date.parse(v) : NaN)
 const endOf = (r: CandidateRecord) => ms(r.outcome === "merged" ? r.merged_at : r.closed_at)
-
 export function workerOf(d: Dispatch): Worker {
   return {
     agent: d.effective?.agent ?? d.agent ?? null,
@@ -52,7 +51,6 @@ export function workerOf(d: Dispatch): Worker {
     effort: canonicalEffort(d.effective?.effort === undefined ? d.effort : d.effective.effort),
   }
 }
-
 export const openerOf = (r: CandidateRecord): Dispatch | undefined => r.dispatches.find((d) => d.opened_pr) ?? r.dispatches[0]
 // 작업 도중 모델이 바뀐 실행이 있는 PR. 모델 비교 집계에서 뺀다
 export const mixedRecord = (r: { dispatches: Array<{ models?: string[] | null }> }): boolean => r.dispatches.some(mixedModels)

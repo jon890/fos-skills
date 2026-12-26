@@ -230,7 +230,6 @@ if(a[0]==='api'){const p=a[a.length-1];
 no('fake gh: 모르는 호출 '+a.join(' '))`
 
 const jobUrlOf = (run: number, job: number) => `https://github.com/o/r/actions/runs/${run}/job/${job}`
-
 const checkRun = (name: string, run: number, job: number, status: string, conclusion: string | null) => ({
   __typename: "CheckRun",
   name,
@@ -240,7 +239,6 @@ const checkRun = (name: string, run: number, job: number, status: string, conclu
   workflowName: "CI",
   startedAt: "2026-12-06T00:00:00Z",
 })
-
 const runOf = (id: number, status: string, attempt = 1) => ({ status, run_attempt: attempt, html_url: `https://github.com/o/r/actions/runs/${id}` })
 
 function entrySetup(t: { after(fn: () => void): void }, { ignoreOrch = true } = {}) {

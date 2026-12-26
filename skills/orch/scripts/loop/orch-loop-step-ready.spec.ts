@@ -16,7 +16,6 @@ import { noticeHead } from "../../tests/helpers/notice-head.ts"
 const NOW = new Date(2026, 10, 12, 12).getTime()
 const MIN = 60_000
 type Json = Record<string, any>
-
 function setup(t: TestContext) {
   const root = tempDir("loop-step-ready-", t),
     repo = join(root, "repo"),
@@ -116,7 +115,6 @@ function setup(t: TestContext) {
     writeFileSync(join(repo, ".orch/state/step-launches.jsonl"), JSON.stringify({ item: "a", step: text, dispatch: "d", branch: "feat/a", ...extra }) + "\n")
   return { root, repo, git, calls, config: configure, put, fake, tick, sent, records, item, launch }
 }
-
 // 바로 보낸 알림 가운데 제목이 kind 로 시작하는 것
 const direct = (c: { calls: string }, kind: string) =>
   existsSync(c.calls)
@@ -127,7 +125,6 @@ const direct = (c: { calls: string }, kind: string) =>
         .map((line) => JSON.parse(line) as string[])
         .filter((args) => args[1] === "send" && args[args.indexOf("--subject") + 1].startsWith(`${kind} `))
     : []
-
 // LIMIT-CHECK 는 DIGEST 로 모은다(lib/coordinator/notice-digest.ts). 아직 쌓여 있는 것과 DIGEST 로 보낸 줄을 함께 센다
 const limitChecks = (c: { calls: string; repo: string }): string[] => {
   const file = join(c.repo, ".orch/state/notice-digest/R.json")
@@ -140,7 +137,6 @@ const limitChecks = (c: { calls: string; repo: string }): string[] => {
     })
   return [...sent, ...queued]
 }
-
 const worker = (extra: Json = {}) => ({
   taskId: "t",
   dispatchId: "d",
@@ -150,7 +146,6 @@ const worker = (extra: Json = {}) => ({
   resource: { worktreeId: "repo::/work/a", ownershipState: "owned" },
   ...extra,
 })
-
 const pr = (extra: Json = {}) => ({
   number: 7,
   headRefName: "feat/a",

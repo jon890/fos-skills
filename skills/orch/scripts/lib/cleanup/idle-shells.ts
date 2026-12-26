@@ -80,5 +80,4 @@ export function orcaTerminals(): ShellTerminal[] | null {
   if (!done.ok || typeof done.data !== "object" || done.data === null || !Array.isArray(done.data.terminals) || done.data.truncated === true) return null
   return done.data.terminals.filter((t): t is ShellTerminal => typeof t === "object" && t !== null && !Array.isArray(t))
 }
-
 export { closeTerminal } from "../orca.ts"

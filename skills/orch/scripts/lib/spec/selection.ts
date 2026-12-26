@@ -19,7 +19,6 @@ import { readRoutingSnapshot } from "../usage/routing-snapshot.ts"
 export function rowWorkers(table: ModelTable, row: string | null | undefined): readonly RowWorker[] {
   return table.rows.find(({ id }) => id === row)?.candidates ?? []
 }
-
 export function modelRowIds(table: ModelTable): string[] {
   return table.rows.map(({ id }) => id)
 }
@@ -28,7 +27,6 @@ export function modelRowIds(table: ModelTable): string[] {
 // 한국어는 조사나 합성어가 붙어도 찾는다. `락` 은 허락, 연락, 맥락, 누락 같은 다른 낱말의 끝 글자일 때 뺀다.
 // 영어는 대소문자를 무시하고 낱말 경계에서 찾는다. `.` 나 `-` 바로 뒤는 파일 이름(yarn.lock, package-lock.json, pnpm-lock.yaml)으로 보고 뺀다
 const RISKY = /(결제|환불|정산|잠금|(?<![허연탈하쾌맥누수단폭급추일낙])락|교착|트랜잭션)|(?<![A-Za-z0-9_.-])(payments?|refunds?|locks?|mutex(?:es)?|deadlocks?|transactions?)(?![A-Za-z0-9_])/i
-
 export function riskyGrokChoice(text: string): { no: number; word: string } | null {
   const [selection] = selectionsOf(text)
   return selection?.agent === "grok" ? riskyWord(text) : null

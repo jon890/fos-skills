@@ -8,7 +8,6 @@ import { runIn } from "./board-main-run.ts"
 import { itemOf, kindOf, seed, tx, txWith, valueOf, type BoardOp } from "./board-tx.ts"
 
 const step = (text: string, done = false) => ({ text, done })
-
 const featureItem = () => ({
   id: "a",
   status: "doing",
@@ -17,18 +16,15 @@ const featureItem = () => ({
   workers: [{ worktree: "w", role: "impl", pr: 77, "feature-steps": "1", status: "done" }],
   details: [step("1. 기능 technical-design")],
 })
-
 const merge = (pr: string) => ({ kind: "merge", pr, extend: false })
 const extend = (pr: string) => ({ kind: "merge", pr, extend: true })
 const rev = (file: string, id: string) => linesRev(itemOf(file, id))
 const row = (file: string, id: string) => itemOf(file, id) as Record<string, any>
-
 const ok = (file: string, ...ops: BoardOp[]) => {
   const r = tx(file, ...ops)
   assert.equal(kindOf(r), "ok", JSON.stringify(r))
   return r
 }
-
 // 기록과 되돌린 PR, 시각 칸을 뺀 항목. 되돌리기 뒤 반영 전과 비교한다
 const plain = (one: Record<string, unknown>) => {
   const { stepAt: _s, updatedAt: _a, "auto-undo": _u, "auto-undone": _d, ...rest } = one

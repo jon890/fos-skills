@@ -62,7 +62,6 @@ test("Codex 세션은 turn_context 의 모델마다 누적 토큰의 늘어난 �
 })
 
 const million = (input: number) => ({ input, output: null, cache_read: null, cache_write: null })
-
 function record(pr: number, models: string[], launched = "claude-opus-5-5"): CandidateRecord & RoutingRecord {
   const model_tokens = Object.fromEntries(models.map((model) => [model, million(1_000_000)]))
   return {

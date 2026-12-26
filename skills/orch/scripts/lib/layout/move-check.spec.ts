@@ -33,32 +33,26 @@ afterEach(() => {
 
 const OTHER = process.ppid
 const DEAD = 99_999_999
-
 function put(name: string, text: string): void {
   mkdirSync(dirname(join(root, name)), { recursive: true })
   writeFileSync(join(root, name), text)
 }
-
 const refuse = () => ({ code: 1, stdout: "", stderr: "", timedOut: false })
 const local = <T>(work: () => T): T => withRun((argv, opts) => repoRunner(argv, opts ?? {}, fakePs(refuse)), work)
 
 const MARKED = "2026-12-24T01:00:00.000Z"
 const BEFORE = Date.parse("2026-12-24T00:00:00Z")
 const proc = (pid: number, command: string, more: Partial<Process> = {}): Process => ({ pid, ppid: 1, started: BEFORE, command, ...more })
-
 function mark(pid: number, hook = "0.677.0", orch: string | null = "0.678.1"): void {
   const dir = join(top, "machine/session-versions")
   mkdirSync(dir, { recursive: true })
   writeFileSync(join(dir, `${pid}.json`), JSON.stringify({ marked_at: MARKED, hook, orch }))
 }
-
 const move = (table: Process[] | null = [], to: "new" | "old" = "new") => local(() => moveWhenIdle({ repo }, { to, trash: join(top, "trash") }, () => table))
 const why = (table: Process[] | null = []) => local(() => whyNotMove({ repo }, table))
-
 function moved(answer = move()): void {
   assert.equal(answer.kind, "done", JSON.stringify(answer))
 }
-
 function deferred(reason: RegExp, answer = move()): void {
   assert.equal(answer.kind, "deferred", JSON.stringify(answer))
   assert.match((answer as { reason: string }).reason, reason)
@@ -240,14 +234,11 @@ test("상주 루프가 스스로 옮길 때는 이미 쥔 루프 잠금을 새 �
 const psOf =
   (command: string) =>
   (argv: string[]): RunResult => ({ code: 0, stdout: `${argv.includes("lstart=") ? "Mon Dec 14 00:00:00 2026 " : ""}${argv.includes("command=") ? command : ""}\n`, stderr: "", timedOut: false })
-
 const withPs = <T>(command: string, work: () => T): T => withRun((argv, opts) => repoRunner(argv, opts ?? {}, psOf(command)), work)
-
 function lockAt(name: string, at: string): void {
   put(name, String(OTHER))
   utimesSync(join(root, name), new Date(at), new Date(at))
 }
-
 const moveWith = (command: string) => withPs(command, () => moveWhenIdle({ repo }, { to: "new", trash: join(top, "trash") }, () => []))
 
 for (const name of ["takeover.lock", "loop-runs.lock"])

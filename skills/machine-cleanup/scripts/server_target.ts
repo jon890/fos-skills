@@ -108,7 +108,6 @@ function readEntry(path: string): Entry {
 
 // 등록된 설정 파일. 개인 오버레이 자리를 확인하지 못하면 이유를 돌려준다
 type Registered = { paths: string[]; unsure: string[] } | { error: string }
-
 export function registered(home: string): Registered {
   const found = findOverlay(home)
   if (!found) return { paths: [], unsure: [] }

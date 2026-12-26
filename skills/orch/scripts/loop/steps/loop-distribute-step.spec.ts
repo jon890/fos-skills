@@ -27,7 +27,6 @@ afterEach(() => {
 })
 
 const ctx = (primary: string | null, previous: Record<string, string | null> = {}) => ({ repo, primary, previous }) as unknown as StepContext
-
 const subjects = () =>
   bin
     .calls()

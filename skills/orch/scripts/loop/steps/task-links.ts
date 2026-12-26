@@ -3,7 +3,6 @@ import { fillTaskUrls } from "../../lib/board/task-links.ts"
 import type { StepContext, StepResult, StepState } from "./context.ts"
 import { reporter } from "./errors.ts"
 import { log, oneLine } from "./shared.ts"
-
 export async function fillTaskLinks(ctx: StepContext, _state: StepState): Promise<StepResult> {
   const { report, errors } = reporter(ctx)
   try {

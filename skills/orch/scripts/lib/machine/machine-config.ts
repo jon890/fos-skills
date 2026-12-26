@@ -68,7 +68,6 @@ export function distributeSettings(): MachineDistribute {
 
 // 클라우드 세션의 계정과 상한. 계정이 없으면 시작하지 않는다. 절이 틀리면 ConfigError 를 던진다
 export type CloudSettings = { account: string | null; max: number; waitingMax: number; weeklyLimit: number; deadlineMin: number }
-
 export function cloudSettings(): CloudSettings {
   const values = loadMachineSection("cloud") ?? {}
   return {

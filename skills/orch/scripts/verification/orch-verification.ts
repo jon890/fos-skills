@@ -220,7 +220,6 @@ async function cancel(call: Call): Promise<number> {
 
 const LABELS: Record<VerificationState["status"], string> = { none: "없음", waiting: "대기", running: "진행", passed: "통과", failed: "실패", stopped: "중단", cancelled: "취소" }
 const who = (assignee: Assignee): string => (assignee.kind === "worker" ? `worker ${assignee.dispatch}` : `코디네이터 ${assignee.run} 의 하위 에이전트`)
-
 const describe = (state: VerificationState): string =>
   [`상태 ${LABELS[state.status]}`, ...(state.assignee ? [`담당 ${who(state.assignee)}`] : []), ...(state.commit ? [`검증한 커밋 ${state.commit}`] : [])].join(", ")
 

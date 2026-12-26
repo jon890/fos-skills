@@ -20,7 +20,6 @@ function fakePs(argv: string[]): RunResult {
   if (pid === process.pid) return { code: 0, stdout: `${SELF}\n`, stderr: "", timedOut: false }
   return { code: 1, stdout: "", stderr: "", timedOut: false }
 }
-
 const withPs = <T>(action: () => T): T => withRun(fakePs, action)
 
 function lockFile(t: TestContext): string {
@@ -31,7 +30,6 @@ function lockFile(t: TestContext): string {
 
 // PID 별 시작 시각과 명령줄. 표에 없는 PID 는 죽은 프로세스다
 const identities = (table: Record<number, string>) => (pid: number) => table[pid] ?? null
-
 const noAge = () => {
   throw new Error("내용이 있는 잠금은 파일 나이를 보지 않는다")
 }

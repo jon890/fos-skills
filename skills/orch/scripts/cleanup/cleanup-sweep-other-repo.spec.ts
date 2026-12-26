@@ -39,7 +39,6 @@ const OPTIONS = ["--other-repo", "--orphans", "--apply", "--notice-run", "run_lo
 const sweep = () => table.within(() => runSweep(OPTIONS))
 const entries = () => inWorld(() => loadEntries(fx.repo))
 const refused = async (args = OPTIONS) => (await table.within(() => runSweepFull(args, { code: 1 }))).stderr
-
 const loopIn = (repo: string, pid: number) =>
   inWorld(() => saveText(loopFile(repo), JSON.stringify({ pid: table.add(pid, "node orch-loop.ts --foreground"), run: "run_own", tick_sec: 60, alive_at: new Date().toISOString() })))
 

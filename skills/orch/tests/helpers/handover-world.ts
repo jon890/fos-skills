@@ -61,7 +61,6 @@ export const orchFile = (...parts: string[]) => join(repo, ".orch", ...parts)
 export const lockFile = () => orchFile("state", "loop.lock")
 export const text = (file: string) => (existsSync(file) ? readFileSync(file, "utf8") : "")
 export const log = () => text(orchFile("state", "loop.log"))
-
 export const lines = (kind: string) =>
   log()
     .split("\n")
@@ -189,7 +188,6 @@ export async function hand(
 }
 
 export const sentNotices = (kind: string) => orca.sent().filter((row) => row.kind === kind)
-
 export const digested = (run: string, kind: string): { kind: string; text: string }[] => {
   const file = orchFile("state", "notice-digest", `${run}.json`)
   return existsSync(file) ? (JSON.parse(readFileSync(file, "utf8")).items as { kind: string; text: string }[]).filter((item) => item.kind === kind) : []

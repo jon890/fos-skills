@@ -138,7 +138,6 @@ function verificationLines(lines: string[]): { line: string; inside: boolean }[]
 
 // 앞에 붙여도 되는 목록 표시: `- `, `* `, `+ `, `1. `, `1) `, 체크박스 `[ ] `, `[x] `
 const LIST = /^\s*(?:(?:[-*+]|\d+[.)])\s+)?(?:\[[ xX]\]\s+)?/
-
 // 칸 양끝의 백틱을 벗긴다
 const cell = (text: string): string =>
   text

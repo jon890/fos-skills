@@ -14,7 +14,6 @@ function plugin(files: string[]) {
   }
   return { root, clean: () => rmSync(root, { recursive: true, force: true }) }
 }
-
 const both = (dir: string) => [`${dir}/scripts/github-preview/generate.ts`, `${dir}/scripts/dooray-preview/generate.ts`]
 
 test("이 저장소 꼴(export-only-skills)의 설치본이면 두 생성기의 절대 경로로 명령 한 줄을 안내한다", () => {

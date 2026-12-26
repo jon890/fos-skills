@@ -26,20 +26,17 @@ function inRepo(t: TestContext, action: (repo: string) => void): void {
 }
 
 const append = (repo: string, ...events: VerificationEvent[]) => withVerificationLock(repo, BRANCH, (record) => record.append(...events))
-
 const types = (repo: string) => {
   const read = readVerification(repo, BRANCH)
   return read.ok ? (read.events ?? []).map((event) => event.type) : read.error
 }
 
 const pull = (over: PrFacts = {}): PrFacts => ({ headRefName: BRANCH, state: "OPEN", closedAt: null, isCrossRepository: false, ...over })
-
 function pulls(prs: Record<string, PrFacts> = {}): MemoryGitHub {
   const state = emptyMemoryState()
   Object.assign(state.prs, prs)
   return new MemoryGitHub(state)
 }
-
 const prsOf = (repo: string) => {
   const read = readVerification(repo, BRANCH)
   return read.ok ? (read.events ?? []).map((event) => event.pr) : read.error

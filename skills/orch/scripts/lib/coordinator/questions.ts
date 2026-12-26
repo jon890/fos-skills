@@ -97,7 +97,6 @@ function messages(data: Record<string, unknown>): Message[] {
 // cache 는 호출자가 틱마다 새로 만들고 Run 별 성공·실패 결과를 함께 보관한다. 넘기지 않으면 매 호출이 새로 읽는다.
 // task-list 는 필드 선택 옵션이 없어 --brief 로 spec 과 result 를 줄이고 id/status 만 보관한다.
 export type TaskStates = ReadonlyMap<string, string>
-
 function readTaskStates(run: string, cache?: Map<string, TaskStates | null>): TaskStates | null {
   if (cache?.has(run)) return cache.get(run) ?? null
   try {

@@ -9,7 +9,6 @@ const RULE_MARK = /<!--\s*orch-rule:\s*([A-Za-z0-9_-]+)(.*?)-->/g
 export { outsideFences }
 
 export type RuleMark = { name: string; no: number; keep: boolean; error?: string }
-
 export function ruleMarks(text: string): RuleMark[] {
   return outsideFences(text.split(/\r\n|[\n\r\u2028\u2029]/)).flatMap((line, index) =>
     [...line.matchAll(RULE_MARK)].map((m) => {
@@ -124,7 +123,6 @@ export const splitRuleLines = (text: string): string[] => text.split(LINE_BREAK)
 // 최상위 목록 항목. 들여쓴 줄과 그 사이 빈 줄까지 한 항목이고 끝의 빈 줄은 뺀다. 줄 번호는 0부터이고 end 는 다음 줄이다
 export type TopItem = { head: number; end: number; lines: string[]; name: string | null }
 const TOP_ITEM = /^(?:[-*+]|\d+[.)])\s+/
-
 export function topItems(text: string): TopItem[] {
   const lines = splitRuleLines(text)
   const kinds = lineKinds(lines)
@@ -148,7 +146,6 @@ export function topItems(text: string): TopItem[] {
 
 // 저장소 파일에 적은 이름의 문제. errors 가 있으면 띄우지 않는다. 없앤 이름은 경고다. misplaced 는 하위 줄에만 이름이 있는 항목이다
 export type NameIssue = { no: number; message: string }
-
 export function nameIssues(text: string): { errors: NameIssue[]; warnings: NameIssue[]; misplaced: TopItem[] } {
   const items = topItems(text)
   const marks = ruleMarks(text)

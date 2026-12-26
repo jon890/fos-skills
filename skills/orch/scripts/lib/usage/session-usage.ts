@@ -9,7 +9,6 @@ const KEYS = ["input", "output", "cache_read", "cache_write"] as const
 function add(total: Tokens, tokens: Tokens): void {
   for (const key of KEYS) if (tokens[key] !== null) total[key] = (total[key] ?? 0) + tokens[key]!
 }
-
 const empty = (): Tokens => ({ input: null, output: null, cache_read: null, cache_write: null })
 const spent = (tokens: Tokens) => KEYS.some((key) => (tokens[key] ?? 0) > 0)
 

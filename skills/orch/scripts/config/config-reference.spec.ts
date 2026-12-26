@@ -33,7 +33,6 @@ afterEach(() => {
 const memory = new MemoryGit()
 // git 이 추적하는 파일(절대 경로). 가짜의 `add` 와 함께 더한다
 const tracked = new Set<string>()
-
 function gitRun(argv: string[], opts: RunOptions = {}): RunResult {
   if (argv[0] !== "git") return { code: 127, stdout: "", stderr: `테스트는 프로세스를 띄우지 않는다: ${argv.join(" ")}\n`, timedOut: false }
   const args = argv.slice(1)
@@ -45,17 +44,14 @@ function gitRun(argv: string[], opts: RunOptions = {}): RunResult {
   }
   return memory.run(args, { cwd })
 }
-
 const git = (cwd: string, ...args: string[]) => {
   const done = memory.run(args, { cwd })
   assert.equal(done.code, 0, `git ${args.join(" ")}: ${done.stderr}`)
 }
-
 const track = (repo: string, file: string) => {
   git(repo, "add", relative(repo, file))
   tracked.add(file)
 }
-
 // 본문의 git 호출(제품 코드의 lib/proc.ts run)을 메모리 가짜로 보낸다
 const gitTest = (name: string, body: () => void) => test(name, () => withRun(gitRun, body))
 

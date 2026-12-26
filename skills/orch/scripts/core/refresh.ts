@@ -12,7 +12,6 @@ export type RefreshSettings = {
   when: "always" | "overlap"
   judge: JudgeOptions & { sharedPaths: string; sharedGroups: SharedGroup[]; unitPrefix: string; docsGlobs: string[]; groups: string[][] }
 }
-
 export function refreshSettings(config: Config): RefreshSettings {
   const slots = readKeys(config, "pipeline", ["refresh_slots"]).refresh_slots
   const off: RefreshSettings = {

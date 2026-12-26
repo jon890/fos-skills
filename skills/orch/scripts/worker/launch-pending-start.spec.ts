@@ -31,13 +31,11 @@ useLaunchWorld()
 type Pending = { token: string; at: string; owner?: { pid: number; identity: string | null }; remote?: true; prior_dispatches: string[] }
 const file = () => join(worktree, ".orch/state/work-assignments.json")
 const saved = (): { pending?: Pending; first_dispatch?: string; dispatches: string[] }[] => JSON.parse(readFileSync(file(), "utf8"))
-
 const edit = (change: (pending: Pending) => void) => {
   const rows = saved()
   change(rows[0].pending!)
   writeFileSync(file(), JSON.stringify(rows))
 }
-
 const starts = () => lines("orca orchestration worker-start").length
 const args = () => ["--worktree", worktree, "--", ...CLAUDE]
 // 프로세스 확인이 죽은 것으로 답하는 pid
@@ -56,9 +54,7 @@ async function leavePending(owner: "old" | "dead" = "old"): Promise<void> {
     else pending.owner = { pid: DEAD, identity: "Thu Dec 24 00:00:00 2026 node" }
   })
 }
-
 const ready = (extra: Record<string, unknown> = {}) => state({ next_ids: ["ctx_1"], dispatches: { ctx_1: shown("input_accepted") }, capacity_runs: [{ id: "run_a" }, { id: "run_b" }], ...extra })
-
 const worker = (edit: Record<string, unknown> = {}) => ({
   dispatchId: "ctx_lost",
   taskId: "task_lost",

@@ -32,15 +32,12 @@ const options = {
   compare: { type: "boolean" },
   help: { type: "boolean", short: "h" },
 } as const
-
 function show(v: unknown): string {
   return v == null ? "" : typeof v === "number" ? String(Number(v.toFixed(6))) : String(v).replace(/[|\r\n]/g, " ")
 }
-
 const SIZES: Record<string, string> = { small: "작음", medium: "중간", large: "큼" }
 const sizeName = (size: string | null): string => (size ? (SIZES[size] ?? size) : "미기록")
 type Cell = (row: ReportRow) => unknown
-
 function costCell({ estimated_cost_usd_median: cost, estimated_cost_missing }: ReportRow): unknown {
   const missing = Object.entries(estimated_cost_missing)
     .map(([reason, count]) => `${reason} ${count}건`)
@@ -48,7 +45,6 @@ function costCell({ estimated_cost_usd_median: cost, estimated_cost_missing }: R
   if (!missing) return cost
   return cost === null ? missing : `${show(cost)} (${missing} 제외)`
 }
-
 const before: Array<[string, Cell]> = [
   ["agent", (r) => r.agent],
   ["모델", (r) => r.model],
@@ -68,7 +64,6 @@ const metrics: Array<[string, Cell]> = [
   ["첫 dispatch 표본 수", (r) => r.first_dispatch_samples],
   ["다시 띄운 PR 비율", (r) => r.retried_pr_ratio],
 ]
-
 // 출처마다 한 칸. 값은 `P1 0.5, P2 1 (3건)` 꼴이다
 function reviewColumns(rows: ReportRow[]): Array<[string, Cell]> {
   const sources = [...new Set(rows.flatMap((row) => Object.keys(row.first_review)))].sort()
@@ -84,13 +79,10 @@ function reviewColumns(rows: ReportRow[]): Array<[string, Cell]> {
     },
   ])
 }
-
 function table(head: string[], body: string[][]): string {
   return [`| ${head.join(" | ")} |`, `| ${head.map(() => "---").join(" | ")} |`, ...body.map((cells) => `| ${cells.join(" | ")} |`)].join("\n") + "\n"
 }
-
 type Compare = { task_row: string | null; size: string | null; models: ReportRow[] }
-
 function compare(rows: ReportRow[]): Compare[] {
   const groups = new Map<string, Compare>()
   for (const row of rows) {
@@ -101,9 +93,7 @@ function compare(rows: ReportRow[]): Compare[] {
   const order = (size: string | null) => (size === "small" ? 0 : size === "medium" ? 1 : size === "large" ? 2 : 3)
   return [...groups.values()].sort((a, b) => String(a.task_row).localeCompare(String(b.task_row)) || order(a.size) - order(b.size))
 }
-
 const modelName = (row: ReportRow) => [row.agent, row.model, row.effort].filter(Boolean).join(" ") || "-"
-
 function report(argv: string[]): number {
   let args: { repo?: string[]; since?: string; json?: boolean; full?: boolean; "by-size"?: boolean; compare?: boolean; help?: boolean }
   try {
@@ -185,7 +175,6 @@ function report(argv: string[]): number {
       )
   return 0
 }
-
 // 테스트는 main 을 같은 프로세스에서 부른다. 명령줄로 불렸을 때만 지금 인자로 돈다
 export function main(argv: string[] = process.argv.slice(2)): number {
   try {

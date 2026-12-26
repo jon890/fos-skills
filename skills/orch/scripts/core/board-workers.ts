@@ -98,7 +98,6 @@ export function workerEnds(rows: Json[], reported: ReadonlySet<string>, watched:
 //              성공 보고가 아니므로 board-sync 는 끝남이 보고로 세어지는 줄(endCountsAsReport)이면 접지 않는다
 // 그 밖(행이 없거나 지금도 끝난 상태)은 넣지 않아 줄을 그대로 둔다. 진짜 끊긴 worker 는 workerEnds 가 계속 lost 로 보므로 되살아나지 않는다
 export type Revival = "working" | "done" | "superseded"
-
 export function workerRevivals(rows: Json[], reported: ReadonlySet<string>, lost: ReadonlySet<string>): Record<string, Revival> {
   const newer = newerDispatches(rows, lost)
   const judged = new Set([...lost, ...newer.values()])

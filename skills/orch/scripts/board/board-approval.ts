@@ -80,16 +80,13 @@ const OPTIONS = {
 } as const
 // content-preview 의 github-preview, dooray-preview 템플릿이 head 에 넣는 표지다. 본문은 head 밖에 들어가므로 head 안에서만 찾는다
 const CONTENT_PREVIEW_MARK = '<meta name="generator" content="content-preview">'
-
 function madeByContentPreview(path: string): boolean {
   const html = readFileSync(path, "utf8")
   const end = html.indexOf("</head>")
   return end >= 0 && html.slice(0, end).includes(CONTENT_PREVIEW_MARK)
 }
-
 // 게시할 본문이 빠졌으면 알아볼 수 있게 이름을 몇 개 함께 적는다. 미리보기를 옮기게 하지 않는다. 스펙 카드의 기본 할 일은 미리보기 경로로 정해진다
 const NOTICE_NAMES = 3
-
 function unrelatedNotice(files: string[], keepOpen: boolean): string {
   const more = files.length > NOTICE_NAMES ? ` 외 ${files.length - NOTICE_NAMES}개` : ""
   const names = files
@@ -98,7 +95,6 @@ function unrelatedNotice(files: string[], keepOpen: boolean): string {
     .join(", ")
   return `미리보기와 관계를 알 수 없어 옆 문서 ${files.length}개를 복사하지 않았다(${names}${more}). 게시할 본문이 있으면 같은 명령에 ${keepOpen ? "--keep-open 대신 --replace 와 " : ""}--body <파일> 을 더해 다시 올린다`
 }
-
 // 폴더는 실경로로 견준다. macOS 의 /tmp 처럼 링크를 거친 경로도 같은 폴더다. 본문 자체의 링크는 복사하지 않으므로 받지 않는다
 function isSiblingBody(body: string, preview: string): boolean {
   if (!body.endsWith(".md") || basename(body) === basename(preview)) return false
@@ -110,7 +106,6 @@ function isSiblingBody(body: string, preview: string): boolean {
     return false
   }
 }
-
 // Markdown 원문 옆에 HTML 을 만들어 카드에 연결한다. 만들지 못해도 카드는 원문으로 올린다
 function htmlPreview(kept: KeptPreview, title: string, source: string): Preview {
   const raw = { path: kept.path, sha256: kept.sha256 }
@@ -125,37 +120,30 @@ function htmlPreview(kept: KeptPreview, title: string, source: string): Preview 
     return raw
   }
 }
-
 const APPROVAL_VERBS = ["add", "list", "cancel", "check", "decline-check"].map((verb) => `approval ${verb}`)
 const usage = (action: string | undefined) => boardUsage(action && `approval ${action}`) || APPROVAL_VERBS.map(boardUsage).join("\n")
 const out = (line: string) => process.stdout.write(line + "\n")
 const err = (line: string) => process.stderr.write(line + "\n")
-
 const reject = (id: string, reason: CheckReason, detail?: string) => {
   out(withNext(`APPROVAL-REJECT ${id} ${reason}`, APPROVAL_REJECT_NEXT[reason](id, detail)))
   return 1
 }
-
 // 카드를 올린 저장소의 폴더. 미리보기는 올린 저장소의 .orch 아래에 있다. 그 아래가 아니면 빈 문자열이다
 function cardRoot(entry: Approval): string {
   const path = entry.preview?.path ?? ""
   return path.slice(0, Math.max(0, path.lastIndexOf(`${sep}.orch${sep}`)))
 }
-
 // 다른 저장소의 지식 카드를 올린 곳. 그 폴더가 이 id 를 자기 카드로 볼 때만 경로를 알리고, 아니면 카드를 올린 Run 을 알린다
 function cardOwner(entry: Approval): string {
   const root = cardRoot(entry)
   return root && ownCardKey(root, entry.id) !== null ? ` ${root}` : `(Run ${entry.run})`
 }
-
 // 앞 카드와 같은 내용을 지금 꼴의 id 로 다시 올리는 add 의 인자
 function raiseArgs(repo: string, key: string, entry: Approval, preview: Preview): string {
   const then = entry.then ? ` --then ${shQuote(entry.then)}` : ""
   return `${bundleCardId(repo, key)} --title ${shQuote(entry.title)} --kind ${entry.kind} --preview ${shQuote(preview.path)}${then}`
 }
-
 const kindRefusal = (openKind: string, next: string) => `열린 ${openKind} 대기가 있다. 다른 종류(${next})로 바꾸려면 --replace-kind 를 준다`
-
 // worker 판정이 Orca 조회 시간 초과로 끝나면 한 번 다시 묻는다(lib/board/approvals.ts 의 checkSelfWorkerRetrying)
 async function coordinatorAllowed(repo: string): Promise<boolean> {
   const check = await checkSelfWorkerRetrying(err)
@@ -165,14 +153,12 @@ async function coordinatorAllowed(repo: string): Promise<boolean> {
   else err(`worker 터미널인지 판정하지 못했다. ${hintRecovery(repo) ? "위 안내대로 고친 뒤" : "잠시 뒤"} 다시 부른다`)
   return false
 }
-
 // 복구 안내를 오류보다 먼저 낸다. 마지막 줄을 실패 이유로 적는 호출자(knowledge-public-review.ts)가 있다
 function hintRecovery(repo: string): boolean {
   const hint = runRecoveryHint(repo)
   if (hint) err(hint)
   return hint !== null
 }
-
 async function run(argv: string[]): Promise<number> {
   let parsed: ReturnType<typeof parseArgs<{ options: typeof OPTIONS; allowPositionals: true }>>
   try {
@@ -456,7 +442,6 @@ async function run(argv: string[]): Promise<number> {
   out(`APPROVAL-OK ${id}`)
   return 0
 }
-
 // 명령의 마지막 예외 처리까지 포함한 종료 코드다. CLI 와 함수 호출(boardApproval), 테스트가 함께 쓴다
 export async function main(argv: string[]): Promise<number> {
   try {
@@ -466,12 +451,10 @@ export async function main(argv: string[]): Promise<number> {
     return error instanceof DeclineUsageError ? 2 : 1
   }
 }
-
 // 다른 orch 스크립트가 자식 프로세스 대신 부르는 함수다. 인자는 CLI 와 같고 결과는 자식 실행과 같은 꼴이다(lib/coordinator/captured-call.ts)
 export function boardApproval(argv: string[], opts: { timeoutMs: number }): Promise<RunResult> {
   return callCapturedAsync(() => main(argv), opts)
 }
-
 if (import.meta.main || (process.argv[1] && existsSync(process.argv[1]) && realpathSync(process.argv[1]) === fileURLToPath(import.meta.url))) {
   process.exitCode = await main(process.argv.slice(2))
 }

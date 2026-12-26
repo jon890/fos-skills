@@ -83,7 +83,6 @@ export function okClearance(root: string, items: string[] = []): string {
   }
   return write(join(root, "clearance.json"), JSON.stringify(data))
 }
-
 // remote_delete.ts 에 넘길 승인 파일과 항목. applyArgs 는 --apply 도 붙인다
 export const dryArgs = (box: { root: string }, ...items: string[]): string[] => ["--clearance", okClearance(box.root, items), "--", ...items]
 export const applyArgs = (box: { root: string }, ...items: string[]): string[] => ["--apply", ...dryArgs(box, ...items)]

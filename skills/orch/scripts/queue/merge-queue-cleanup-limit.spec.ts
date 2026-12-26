@@ -82,14 +82,12 @@ function setup(t: TestContext) {
 }
 
 const waits = (stdout: string) => stdout.match(/API-WAIT /g)?.length ?? 0
-
 // 머지한 PR 은 한도 때문에 보류나 실패가 되지 않는다
 function assertMerged(r: { code: number | null; stdout: string; stderr: string }): void {
   assert.equal(r.code, 0, r.stdout + r.stderr)
   assert.doesNotMatch(r.stdout, /^STOP |^QUEUE-HELD/m)
   assert.match(r.stdout, /^QUEUE-DONE$/m)
 }
-
 const LEASED = `git push -q --force-with-lease=refs/heads/feat:${HEAD} origin --delete refs/heads/feat`
 
 describe("원격 브랜치 삭제 앞의 조회가 한도에 걸린다", () => {

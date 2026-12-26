@@ -91,7 +91,6 @@ export type Deps = { now?: () => number; told?: DistributeMemo; remember?: (slot
 export const CHECK_MS = 60_000
 
 const words = (...xs: string[]) => xs.map((text) => ({ text, dynamic: false }))
-
 const oneLine = (e: unknown) =>
   String(e instanceof Error ? e.message : e)
     .replace(/\s*\n\s*/g, " ")

@@ -57,7 +57,6 @@ export function retriedLost(rows: Json[], lost: Lost[]): Set<string> {
   }
   return retried
 }
-
 export function deliberateEnd(dispatch: Json): string | null {
   const termination = dispatch.terminationReason || dispatch.termination_reason
   if (termination === "operator_close" || termination === "worker_report") return termination
@@ -72,7 +71,6 @@ export function deliberateEnd(dispatch: Json): string | null {
   }
   return obj(failure).provenance === "worker_report" ? "worker_report" : null
 }
-
 // 끝난 task 의 끊김은 알리지 않는다. failed 도 끝난 일이다. questions.ts 의 SETTLED 와 같은 상태다.
 export function taskClosed(task: Json): boolean {
   return SETTLED_TASK.has(String(task.status ?? ""))

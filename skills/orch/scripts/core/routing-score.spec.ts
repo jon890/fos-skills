@@ -4,7 +4,6 @@ import { rankRoutingCohorts } from "./routing-score.ts"
 import type { Cohort, CohortCandidate, Metric, RoutingCohorts } from "./routing-candidates.ts"
 
 const metric = (value: number | null, observed = 5): Metric => ({ value, observed, missing: 0, reasons: {} })
-
 function cell(cost: number, time: number, more: Partial<Cohort> = {}): Cohort {
   return {
     prs: 10,
@@ -21,11 +20,9 @@ function cell(cost: number, time: number, more: Partial<Cohort> = {}): Cohort {
     ...more,
   }
 }
-
 function model(name: string, small: Cohort, medium = small, large = small): CohortCandidate {
   return { agent: "codex", model: name, effort: null, eligible: true, ...small, by_size: { small, medium, large }, by_repo: {}, by_result_size: {} }
 }
-
 function rank(candidates: CohortCandidate[], row = "impl-planned", weights: RoutingCohorts["size_weights"] = { small: 1, medium: 0, large: 0 }) {
   return rankRoutingCohorts({ row, period: { from: 1, until: 2 }, size_weights: weights, candidates })
 }

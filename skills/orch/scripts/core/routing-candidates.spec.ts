@@ -13,7 +13,6 @@ const opus = { agent: "claude", model: "claude-opus-5-5", effort: "medium" }
 const sol = { agent: "codex", model: "gpt-6.2-sol", effort: null }
 const M = (input: number) => ({ input, output: 0, cache_read: 0, cache_write: 0 })
 let n = 0
-
 function pr(extra: Partial<CandidateRecord> = {}, dispatches?: CandidateRecord["dispatches"]): CandidateRecord {
   n++
   return {
@@ -31,7 +30,6 @@ function pr(extra: Partial<CandidateRecord> = {}, dispatches?: CandidateRecord["
     ...extra,
   }
 }
-
 const table = [
   { agent: "claude", model: "claude-opus-5-5", effort: "medium" },
   { agent: "codex", model: "gpt-6.2-sol", effort: "기본" },
@@ -64,21 +62,18 @@ test("심각 지적은 표 리뷰면 P1 과 P2, 배지면 P0 과 P1 을 센다",
 })
 
 const row = "impl-planned"
-
 const assignment = (id: number, bucket: string, first_started_at: string | undefined = new Date(NOW).toISOString()) => ({
   work_id: String(id),
   input_size: { bucket },
   task_row: row,
   first_started_at,
 })
-
 const qualify = (bucket: string): Partial<CandidateRecord> => ({
   input_size: { bucket },
   redispatched: false,
   human_questions: 0,
   follow_up: { state: "complete", prs: [] },
 })
-
 const collect = (records: CandidateRecord[], assignments = [assignment(1, "small")]) => collectRoutingCohorts(records, assignments, table, row, { now: NOW, prices, factor: 4 })
 
 test("작업 화면은 넘겨받은 기간의 관측도 집계하고 추천은 같은 실측에서 최근 4주만 쓴다", () => {

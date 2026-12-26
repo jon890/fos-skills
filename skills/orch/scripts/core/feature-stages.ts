@@ -103,7 +103,6 @@ export function nextStageLine(text: string): boolean {
 // 기능 단계를 적으려 한 것 같은데 featureStageOfLine 이 읽지 못하는 줄인가. `기능` 이나 한글 단계 이름으로 시작하거나 영문 단계 이름이 든 줄이다.
 // 단계 판정에는 쓰지 않고 오류와 경고에 그 줄을 보이는 데만 쓴다. 단계 아닌 일반 줄도 걸릴 수 있어 안내는 "기능 단계라면" 으로 쓴다
 const STAGE_WORDS = /^(?:기능|스펙|설계|구현|검증|문서 정리)|\b(?:spec|technical-design|plan|implementation|verify|docs-consolidate)\b/i
-
 export function unreadFeatureStageLine(text: string): boolean {
   const prefix = STEP_PREFIX.exec(text)?.[0]
   return Boolean(prefix) && !featureStageOfLine(text) && STAGE_WORDS.test(text.slice(prefix!.length))

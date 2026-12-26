@@ -219,10 +219,8 @@ test("신호로 끝난 큐가 남긴 보류는 PR 마다 다시 걸지 말고 �
 })
 
 const told = { notifiedAt: "2026-12-01T00:11:00.000Z" }
-
 const done = (over: Partial<Batch> = {}) =>
   batchRecord([batchMember(1, head(1), { removed: removed("이유", told) }), batchMember(2, head(2), { removed: removed("이유", told) })], { pending: [], ...over })
-
 const KEEP: { name: string; open: Record<number, string>; batch: () => Batch; kept: boolean }[] = [
   { name: "빠진 PR 이 닫히거나 HEAD 가 바뀌었으면 지운다", open: { 2: head(3) }, batch: done, kept: false },
   { name: "빠진 PR 하나라도 같은 HEAD 로 열려 있으면 남긴다", open: { 2: head(2) }, batch: done, kept: true },

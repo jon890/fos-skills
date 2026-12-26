@@ -120,7 +120,6 @@ export function screenLines(result: Record<string, unknown>): string[] {
 // `terminal read --screen` 의 답이 실제로 그린 화면인가. Orca 는 화면을 그리지 못해도 성공으로 답하며 source 에 screen-unavailable 이나 stream(출력 기록)을 적는다.
 // 줄이 비었거나 terminal 이 없는 답도 화면이 아니다. 아니면 상태를 판정하지 않는다. 일하지 않는 화면으로 읽으면 살아 있는 에이전트를 끝난 것으로 본다
 const NOT_SCREEN = new Set<unknown>(["screen-unavailable", "stream"])
-
 export function screenRendered(result: Record<string, unknown>): boolean {
   return !NOT_SCREEN.has(result.source) && !NOT_SCREEN.has(objectOr(result.terminal).source) && screenLines(result).some((line) => line.trim() !== "")
 }

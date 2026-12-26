@@ -169,7 +169,6 @@ const USAGE =
   "사용법: board-handoff.ts <항목> --on <환경> (--summary <글> | --prepare [--cancel]) | <항목> --return [--run <Run>] | --pull <인계 번호> | --sync [--relay-only] --run <Run>  [--repo DIR] [--board PATH]"
 
 export class Refused extends Error {}
-
 // 출력 줄을 받는 곳. 명령은 stdout 에 쓰고, 상주 루프(lib/distribution/distribute.ts)는 줄을 모아 알림으로 쓴다
 let say = (line: string) => {
   process.stdout.write(line + "\n")

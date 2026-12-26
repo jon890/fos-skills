@@ -24,7 +24,6 @@ export type CoordinatorTurns = { turns: Turn[]; sessions: number } | { reason: t
 
 const MARK = "orca orchestration"
 const num = (v: unknown): number => (typeof v === "number" && Number.isFinite(v) && v >= 0 ? v : 0)
-
 const names = (dir: string): string[] => {
   try {
     return readdirSync(dir)
@@ -32,7 +31,6 @@ const names = (dir: string): string[] => {
     return []
   }
 }
-
 const realOr = (p: string): string => {
   try {
     return realpathSync(p)
@@ -43,7 +41,6 @@ const realOr = (p: string): string => {
 
 type Tail = { size: number; offset: number; mtime?: number; inode?: number; exhausted?: boolean }
 const CHUNK = 16 * 1024 * 1024
-
 // 파일의 늘어난 끝에서 완성된 줄마다 each 를 부른다. 크기가 줄었으면 reset 을 부르고 처음부터 읽는다.
 // 세션 파일은 수백 MB 일 수 있어 조각(CHUNK)으로 나눠 읽는다. 조각보다 긴 한 줄은 건너뛴다. 기록이 없으면 false.
 // each 가 false 를 내면 그 줄 바로 뒤에서 멈춘다. 다음 부름이 거기서 이어 읽는다
@@ -100,7 +97,6 @@ const parse = (line: string): any => {
     return null
   }
 }
-
 const callsMark = (v: unknown): boolean => JSON.stringify(v ?? "").includes(MARK)
 
 type ClaudeFile = Tail & { coordinator: boolean; turns: Map<string, Turn> }

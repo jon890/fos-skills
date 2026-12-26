@@ -735,7 +735,6 @@ function toOp(a: Args): BoardOp {
   }
   throw new Error(`쓰기 명령이 아니다: ${a.cmd}`)
 }
-
 type BoardOpFields = Extract<BoardOp, { kind: "worker-add" }>["fields"]
 
 // 읽기 명령의 글. 반환은 종료 코드다. 비어 있는 조회는 4, 거절은 1 이다
@@ -801,7 +800,6 @@ function refuse(io: BoardIo, message: string): number {
 
 // 테스트가 같은 프로세스에서 여러 번 불러도 process.env 와 cwd 를 바꾸지 않게 출력과 환경을 받는다
 export type BoardIo = { stdout(text: string): void; stderr(text: string): void; env: Record<string, string | undefined>; cwd: string }
-
 const processIo = (): BoardIo => ({
   stdout: (text) => {
     process.stdout.write(text)

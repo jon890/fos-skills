@@ -61,12 +61,10 @@ function git(...args: string[]): string {
 
 // 제품 코드의 run 이 부르는 git 은 메모리 가짜가 답한다. 다른 명령(포트를 거치지 않은 gh 포함)은 거절해 spawned 에 남긴다
 const runner: NonNullable<InProcessOptions["runner"]> = (argv, opts, refuse) => (argv[0] === "git" ? fake.run(argv.slice(1), { cwd: opts.cwd }) : refuse(argv, opts))
-
 const gitOnly = (argv: string[], opts: RunOptions = {}): RunResult => {
   if (argv[0] !== "git") throw new Error(`테스트는 프로세스를 띄우지 않는다: ${argv.join(" ")}`)
   return fake.run(argv.slice(1), { cwd: opts.cwd })
 }
-
 // 영구 이력은 orch 루트를 찾으며 git 을 부른다
 const recordHistory = (...args: Parameters<typeof record>) => withRun(gitOnly, () => record(...args))
 
@@ -89,14 +87,12 @@ async function make(...args: string[]) {
   assert.deepEqual(done.spawned, [])
   return { code: done.code, stdout: done.stdout.trim(), stderr: done.stderr }
 }
-
 // 만든 지시서를 spec-lint 로 검사한다
 async function lint(file: string) {
   const done = await inProcess(() => withGitExec(fake.exec, () => specLint(["--repo", repo, file], fixedRecommend(null))), { env, runner })
   assert.deepEqual(done.spawned, [])
   return { status: done.code, stdout: done.stdout, stderr: done.stderr }
 }
-
 // 마지막 실행에서 메모리 모델이 받은 GitHub 호출
 const ghCalls = () => lastCalls
 const file = () => join(specs, "spec-review-pr-262.md")
@@ -322,7 +318,6 @@ test("틀에 「특히 볼 것」 절이 이미 있으면 하나만 둔다", asy
 })
 
 const branchOf = (name: string) => branchesOf(readFileSync(join(specs, name), "utf8"))[0]
-
 // 커밋이 하나 있는 저장소의 ref 를 만든다. 로컬 브랜치와 원격 추적 브랜치를 흉내 낸다
 function ref(name: string): void {
   git("-C", repo, "commit", "-q", "--allow-empty", "-m", "x")

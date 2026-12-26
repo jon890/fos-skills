@@ -234,7 +234,6 @@ function captureStreams(): void {
 function rows(value: unknown): Json[] {
   return Array.isArray(value) ? value.map((value) => objectOr(value)) : []
 }
-
 function workerOrcaJson(args: string[]): Json {
   return orcaJsonOrThrow(args, { failure: (message, structured) => new OrcaFailed(message, structured) })
 }

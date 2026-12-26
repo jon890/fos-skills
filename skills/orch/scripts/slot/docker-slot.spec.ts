@@ -16,7 +16,6 @@ import { main as dockerSlot } from "./docker-slot.ts"
 const ok = (stdout: string): RunResult => ({ code: 0, stdout, stderr: "", timedOut: false })
 const fail = (stderr: string): RunResult => ({ code: 125, stdout: "", stderr, timedOut: false })
 const GIB_KB = 1024 * 1024
-
 const room = (diskGb: number, memGb: number) =>
   ok(
     `Filesystem           1024-blocks    Used Available Capacity Mounted on\noverlay              102624184  68256636  ${diskGb * GIB_KB}  70% /\nMemTotal:       16342464 kB\nMemAvailable:    ${memGb * GIB_KB} kB\n`,

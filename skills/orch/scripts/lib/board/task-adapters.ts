@@ -4,11 +4,9 @@ import { taskAdapterOf, templateUrl, doorayParts } from "../../core/task-adapter
 import type { TaskAdapter } from "../../core/task-adapters.ts"
 import { loadConfig } from "../config.ts"
 import { runAsync } from "../proc.ts"
-
 export function taskAdapter(repo: string): TaskAdapter | null {
   return taskAdapterOf(loadConfig(repo))
 }
-
 export async function resolveTaskUrl(adapter: TaskAdapter, ref: string, opts?: { dooray?: string; timeoutMs?: number }): Promise<string> {
   if (adapter.kind === "url-template") return templateUrl(adapter, ref)
   const parts = doorayParts(ref)

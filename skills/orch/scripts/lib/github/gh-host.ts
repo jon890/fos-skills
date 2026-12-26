@@ -4,7 +4,6 @@ import { run } from "../proc.ts"
 // `gh api --hostname` 에 줄 실제 호스트. pr view 는 origin 의 SSH 별칭(github-personal 같은 점 없는 이름)을 해석하지만 api --hostname 은 실제 호스트를 받는다.
 // 별칭은 `ssh -G` 로 한 번 풀어 프로세스 안에 기억한다
 const hostnames = new Map<string, string>()
-
 export function apiHostname(host: string, cwd?: string): string {
   if (host.includes(".") || !/^[a-z\d][a-z\d-]*$/i.test(host)) return host
   let name = hostnames.get(host)

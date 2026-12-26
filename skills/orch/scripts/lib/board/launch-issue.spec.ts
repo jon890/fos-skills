@@ -84,7 +84,6 @@ function attachSeven(f: IssueFixture, fail?: { method: MemoryMethod; n?: number;
     return withGitHub(memory, () => prepareIssue(f.repo, input(f, { ref: "7" })))
   })
 }
-
 const withSeven = () => issueFixture({ gh: { issues: { [`${SLUG}#7`]: { title: "있던 이슈", comments: [], assignees: [], state: "open" } } } })
 
 for (const [name, method, n] of [

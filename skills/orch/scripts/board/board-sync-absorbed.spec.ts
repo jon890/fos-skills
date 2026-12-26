@@ -15,9 +15,7 @@ const merged = (rest: Json = {}): Json => ({
   details: [step("1. 문서 확인", false), step("2. PR #5 머지", false), step("3. 옛 제목: 정리 PR #5 머지", false)],
   ...rest,
 })
-
 const done = (item: Json) => (item.details as { done: boolean }[]).map((one) => one.done)
-
 async function again(): Promise<Json> {
   writeFileSync(join(tmp, "state.json"), JSON.stringify(states))
   const result = await run(["--board", board, "--repo", tmp])
@@ -137,7 +135,6 @@ const rowsItem = (rest: Json = {}): Json => ({
   "pr-rows": [{ id: "r1", number: 1, name: "저장", requirements: "REQ1", after: "", prs: [{ repo: "", number: 5 }], status: "열림" }],
   ...rest,
 })
-
 const rowStatus = (item: Json) => (item["pr-rows"] as { status: string }[]).map((row) => row.status)
 
 test("합친 기능 항목은 마지막 PR 줄이 머지돼도 할 일이 남으면 닫지 않고, 그 할 일을 끝내면 다음 동기화가 닫는다", async () => {

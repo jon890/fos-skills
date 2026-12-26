@@ -19,7 +19,6 @@ const end = (name: string) => `<!-- orch-fragment: ${name} end -->`
 const block = (name: string, body: string) => `${begin(name)}\n${body}${end(name)}\n`
 
 let mem = new MemoryGit()
-
 const gitRunner = (argv: string[], opts: RunOptions = {}) => {
   if (argv[0] !== "git") throw new Error(`git 밖의 명령을 불렀다: ${argv.join(" ")}`)
   return mem.run(argv.slice(1), { cwd: opts.cwd })

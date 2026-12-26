@@ -21,7 +21,6 @@ const LINE = "2. [wait: 사건 dev-eval] 평가 끝"
 const refuse: Runner = (argv) => {
   throw new Error(`테스트는 프로세스를 띄우지 않는다: ${argv.join(" ")}`)
 }
-
 // orca 는 저장소 목록만 답한다. listed 가 null 이면 조회에 실패한다
 let listed: string[] | null = []
 const answerGit = repoGit((argv, opts) => {
@@ -33,7 +32,6 @@ const answerGit = repoGit((argv, opts) => {
 // 가짜 사건 명령의 설정 글. `fake <종류> [종료 코드] [stderr]` 꼴이고 종류는 exit, timeout, overflow 다
 type Fake = number | { code: number; stderr: string } | "timeout" | "overflow"
 const fakeCommand = (fake: Fake) => (typeof fake === "number" ? `fake exit ${fake}` : typeof fake === "object" ? `fake exit ${fake.code} ${fake.stderr}` : `fake ${fake}`)
-
 // runGroup 자리의 가짜. `sh -c <설정 글>` 을 받아 결과 종류를 낸다. 부른 cwd 를 calls 에 남긴다
 function fakeGroup(calls: string[]) {
   return async (argv: string[], opts: GroupOptions): Promise<GroupResult> => {
@@ -249,10 +247,8 @@ function second(c: ReturnType<typeof setup>) {
   }
   return { repo, ran, check }
 }
-
 const launched = (repo: string, ...dispatches: string[]) =>
   writeFileSync(join(repo, ".orch/state/launch-history.jsonl"), dispatches.map((dispatch) => JSON.stringify({ dispatch, at: "2026-11-27T00:00:00Z", worktree: `/w/${dispatch}` }) + "\n").join(""))
-
 const rowsOf = (...dispatches: string[]) => ({ workers: dispatches.map((dispatch) => ({ role: "impl", worktree: `w-${dispatch}`, dispatch, status: "done" })) })
 
 test("두 저장소가 띄운 항목의 사건 명령은 보드에서 첫 dispatch 줄을 띄운 저장소만 돌린다", async (t) => {

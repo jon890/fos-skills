@@ -44,7 +44,6 @@ function worker(extra: FakeDispatch = {}): void {
 }
 
 const orcaRun = (argv: string[], opts: RunOptions, refuse: Runner) => send.runner((args, o) => (args[0] === "orca" || args[0] === "gh" ? bins.run(args, o) : repoGit(refuse)(args, o)))(argv, opts)
-
 function runner(argv: string[], opts: RunOptions, refuse: Runner) {
   if (argv[0] === "orca" && argv[2] === "send") marksAtSend.push(marks().length)
   const show = argv[2] === "worker-show" && send.sent().length === 0 ? answers.show : undefined
@@ -58,12 +57,10 @@ function runner(argv: string[], opts: RunOptions, refuse: Runner) {
   if (answer) return { code: answer.code ?? 0, stdout: answer.stdout, stderr: "", timedOut: answer.timedOut === true }
   return orcaRun(argv, opts, refuse)
 }
-
 async function call(main: (argv: string[]) => Promise<number>, args: string[], cwd = repo) {
   const done = await inProcess(() => main(args), { cwd, env, runner })
   return { code: done.code, stdout: done.stdout.trim(), stderr: done.stderr }
 }
-
 const run = (...args: string[]) => call(pauseMain, args)
 
 const refusal = (code: string): Answer => ({ code: 1, stdout: JSON.stringify({ ok: false, error: { code, message: "fake" } }) })

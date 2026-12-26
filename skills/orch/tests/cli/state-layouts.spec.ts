@@ -53,14 +53,11 @@ function makeRepo(name: string): string {
   mkdirSync(join(top, name, ".git"), { recursive: true })
   return join(top, name)
 }
-
 function put(file: string, text: string): void {
   mkdirSync(dirname(file), { recursive: true })
   writeFileSync(file, text)
 }
-
 const local = <T>(work: () => T): T => withRun((argv, opts) => repoRunner(argv, opts ?? {}, () => ({ code: 1, stdout: "", stderr: "", timedOut: false })), work)
-
 const filesOf = (dir: string): string[] =>
   (existsSync(dir) ? readdirSync(dir, { recursive: true, withFileTypes: true }).filter((e) => e.isFile()) : []).map((e) => join(e.parentPath, e.name).slice(dir.length + 1)).sort()
 
@@ -205,26 +202,22 @@ test("오래 쥐는 잠금은 일이 실패해도 풀리고, 쥔 채 죽은 쪽�
 // 이 프로세스는 살아 있으므로 다른 쪽이 그 잠금을 회수하지 못한다. 옮기기가 끝난 뒤 이 프로세스가 스스로 풀어야 한다.
 // 옮기는 쪽은 살아 있는 부모 프로세스의 pid 로 흉내 낸다
 const LIMIT_MS = 60
-
 function startMove(): void {
   limitStateWait(LIMIT_MS)
   put(join(root, "store-gate/mover.lock/owner"), `${process.ppid} other`)
   put(join(root, "store-gate/move.json"), "{}")
 }
-
 function endMove(): void {
   limitStateWait(30_000)
   rmSync(join(root, "store-gate/move.json"))
   rmSync(join(root, "store-gate/mover.lock"), { recursive: true })
 }
-
 const lockRunner: Parameters<typeof withRun>[0] = (argv, opts) =>
   repoRunner(
     argv,
     opts ?? {},
     fakePs(() => ({ code: 1, stdout: "", stderr: "", timedOut: false })),
   )
-
 type Held = { release: () => void }
 const LOCKS: [string, () => Held | null | Promise<Held | null>][] = [
   [
@@ -384,11 +377,9 @@ test("머지 큐가 오래 기다리는 동안 상태 옮기기가 끝나면 30�
 // 메인 우회 영수증. 부모가 남긴 표시를 자식이 받는 것처럼 pid 를 바꾼다
 const TOKEN = "a".repeat(64)
 const RECEIPT = "1-abc.json"
-
 function receipt(): void {
   put(join(root, "state/launched-workers/not-main", RECEIPT), JSON.stringify({ repo, notified: true, main_run: "main", caller_run: "other", reason: "긴급", receipt_hash: overrideHash(TOKEN) }))
 }
-
 const fromParent = (marker: object) => (process.env[RECEIPT_ENV] = JSON.stringify({ token: TOKEN, command: "queue merge", pid: 1, ...marker }))
 
 test("절대경로만 넘기는 옛 버전 부모의 우회 영수증을 새 버전 자식이 배치가 바뀐 뒤에도 이어받는다", () => {

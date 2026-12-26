@@ -9,7 +9,6 @@ const PANE = {
   surface: "terminal",
   props: { title: "작업 현황", isFocused: false, bodyColumns: 50, placement: "dock", scroll: { offset: 0, bodyRows: 90 }, view: {} },
 } as const
-
 const row = (id: string, step: string) => ({
   role: "impl",
   status: "working",
@@ -18,7 +17,6 @@ const row = (id: string, step: string) => ({
   "feature-steps": step,
   at: "2026-12-08T10:00:00Z",
 })
-
 const BOARD = JSON.stringify({
   items: [
     { id: "a", title: "첫 항목", status: "doing", details: ["1. 준비", "2. 스펙", "3. 개발", "4. 확인"], workers: [row("spec", "2"), row("dev", "3"), row("check", "4")] },

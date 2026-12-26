@@ -21,7 +21,6 @@ const BOARDS: Record<string, string> = {
 const COMMON: Record<string, string> = { "/a": "/a/.git", "/a-wt": "/a/.git", "/b": "/b/.git" }
 
 type Seen = { runs: { argv: string[]; cwd?: string }[]; reads: string[]; statuses: string[]; toasts: string[] }
-
 async function start($, on, launch: string, moved: string) {
   const seen: Seen = { runs: [], reads: [], statuses: [], toasts: [] }
   on("command.register", (_, e) => ({ value: { command: e.name } }))

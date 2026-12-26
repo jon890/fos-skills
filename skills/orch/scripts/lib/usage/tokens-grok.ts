@@ -19,9 +19,7 @@ const names = (dir: string): string[] => {
     return []
   }
 }
-
 const count = (v: unknown): number | null => (typeof v === "number" && Number.isFinite(v) && v >= 0 ? v : null)
-
 const realOr = (path: string): string => {
   try {
     return realpathSync(path)
@@ -29,7 +27,6 @@ const realOr = (path: string): string => {
     return resolve(path)
   }
 }
-
 const decoded = (name: string): string | null => {
   try {
     return decodeURIComponent(name)
@@ -37,7 +34,6 @@ const decoded = (name: string): string | null => {
     return null
   }
 }
-
 function timeOf(v: unknown): number {
   if (typeof v === "number" && Number.isFinite(v)) return v
   return typeof v === "string" ? Date.parse(v) : NaN

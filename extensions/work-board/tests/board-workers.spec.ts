@@ -11,13 +11,11 @@ import { itemOf, kindOf, seed, tx, type BoardOp } from "./board-tx.ts"
 type Add = Extract<BoardOp, { kind: "worker-add" }>
 const saved = (file: string) => itemOf(file, "a")!
 const workers = (file: string) => saved(file).workers as Record<string, unknown>[]
-
 const ok = (file: string, ...ops: BoardOp[]) => {
   const r = tx(file, ...ops)
   assert.equal(kindOf(r), "ok", JSON.stringify(r))
   return r
 }
-
 const add = (role: string, worktree: string, extra: Partial<Omit<Add, "fields">> & { fields?: Omit<Add["fields"], "worktree"> } = {}): BoardOp => {
   const { fields, ...rest } = extra
   return { kind: "worker-add", id: "a", role, fields: { worktree, ...fields }, ...rest }

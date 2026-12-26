@@ -6,10 +6,8 @@ import { fakeCommandRules, test } from "../../../tests/helpers/command-test.ts"
 import { CLAIM_MS, MAX_AGE_MS, RETRY_MS, SNAPSHOT_MS, checkLiveWorkerTerminal } from "./board-worker-terminal.ts"
 
 const envelope = (result: unknown) => JSON.stringify({ ok: true, result })
-
 const rows = (handles: string[], next: string | null = null) =>
   envelope({ workers: handles.map((agentTerminalHandle) => ({ agentTerminalHandle, dispatchId: agentTerminalHandle })), scope: { source: "flag" }, page: { nextCursor: next } })
-
 const RULES = [
   { args: ["run-list"], stdout: envelope({ runs: [{ id: "a" }, { id: "b" }], nextCursor: null }) },
   { args: ["--run", "b", "--cursor", "next"], stdout: rows(["term_w"]) },

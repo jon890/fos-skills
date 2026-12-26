@@ -125,7 +125,6 @@ const roots: string[] = []
 after(() => {
   for (const root of roots) rmSync(root, { recursive: true, force: true })
 })
-
 const setup = (...args: Parameters<typeof claimFixture>) => {
   const e = claimFixture(...args)
   roots.push(e.root)

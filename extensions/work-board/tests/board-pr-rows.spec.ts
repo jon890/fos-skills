@@ -28,7 +28,6 @@ type Value = Record<string, any>
 const step = (text: string, done = false) => ({ text, done })
 const table = (...rows: [number, string, number[]][]) => rows.map(([number, name, predecessors]) => ({ number, name, requirements: [`REQ${number}`], predecessors }))
 const THREE = table([1, "저장", []], [2, "화면", [1]], [3, "알림", [1, 2]])
-
 const designItem = () => ({
   id: "a",
   status: "doing",
@@ -38,18 +37,15 @@ const designItem = () => ({
   workers: [{ worktree: "d", role: "impl", pr: 77, "feature-steps": "2", status: "done" }],
   details: [step("1. 기능 spec", true), step("2. 기능 technical-design")],
 })
-
 const saved = (file: string, id = "a") => itemOf(file, id)!
 const rows = (file: string, id = "a") => (saved(file, id)["pr-rows"] ?? []) as Row[]
 const workerOf = (file: string, worktree: string) => (saved(file).workers as Record<string, unknown>[]).find((one) => one.worktree === worktree)!
 const value = (result: TxResult) => (valueOf(result) ?? {}) as Value
-
 const ok = (file: string, ...ops: BoardOp[]) => {
   const r = tx(file, ...ops)
   assert.equal(kindOf(r), "ok", JSON.stringify(r))
   return r
 }
-
 // 거절은 종류로 보고, 보드 파일이 그대로인지 본다
 const refused = (file: string, op: BoardOp, kind = "invalid") => {
   const before = readFileSync(file, "utf8")
@@ -57,23 +53,19 @@ const refused = (file: string, op: BoardOp, kind = "invalid") => {
   assert.equal(kindOf(r), kind, JSON.stringify(r))
   assert.equal(readFileSync(file, "utf8"), before)
 }
-
 // 바뀐 것 없이 끝나 결과 값도 없다(CLI 의 빈 stdout)
 const unchanged = (r: TxResult) => {
   assert.equal(r.ok && r.outcomes[0].changed, false)
   assert.equal(valueOf(r), undefined)
 }
-
 // 읽기 출력은 CLI 글이다
 const read = (file: string, args: string[]) => {
   const r = runIn(file, args)
   assert.equal(r.code, 0, r.stderr)
   return r.stdout
 }
-
 const view = (file: string, id = "a") => JSON.parse(read(file, ["view", id]))
 const stepNumbers = (file: string) => JSON.parse(read(file, ["steps", "a"])).map((one: { number: number }) => one.number)
-
 const advance = (file: string, extra: Partial<Advance> = {}): Advance => ({
   kind: "feature-advance",
   id: "a",
@@ -85,10 +77,8 @@ const advance = (file: string, extra: Partial<Advance> = {}): Advance => ({
   design: "c1",
   ...extra,
 })
-
 // 설계 PR #77 머지를 반영해 세 줄을 만든다
 const applyDesign = (file: string, extra: Partial<Advance> = {}) => ok(file, advance(file, extra))
-
 const impl = (file: string, worktree: string, stage: string | string[], extra: Partial<Omit<Add, "fields">> & { pr?: string } = {}) => {
   const { pr, ...rest } = extra
   return tx(file, {
@@ -101,24 +91,20 @@ const impl = (file: string, worktree: string, stage: string | string[], extra: P
     ...rest,
   })
 }
-
 const implOk = (file: string, worktree: string, stage: string, extra: Partial<Omit<Add, "fields">> & { pr?: string } = {}) => {
   const r = impl(file, worktree, stage, extra)
   assert.equal(kindOf(r), "ok", JSON.stringify(r))
   return r
 }
-
 const link = (file: string, worktree: string, pr: string, repo?: string) => ok(file, { kind: "worker-link", id: "a", worktree, pr, ...(repo === undefined ? {} : { repo }) })
 const mergeOp = (pr: string, extra: Partial<Extract<BoardOp, { kind: "pr-row-merge" }>> = {}): BoardOp => ({ kind: "pr-row-merge", id: "a", pr, ...extra })
 const prRow = (extra: PrRow): BoardOp => ({ kind: "pr-row", id: "a", ...extra })
 const apply = (prRows: unknown, design: string, extra: Partial<Extract<BoardOp, { kind: "pr-rows-apply" }>> = {}): BoardOp => ({ kind: "pr-rows-apply", id: "a", prRows, design, ...extra })
 const sync = (facts: unknown): BoardOp => ({ kind: "pr-row-sync", id: "a", facts })
-
 const follow = (worktree: string, branch: string, dispatch: string, extra: Partial<Omit<Add, "fields">> & { pr?: string } = {}): BoardOp => {
   const { pr, ...rest } = extra
   return { kind: "worker-add", id: "a", role: "follow", fields: { worktree, branch, ...(pr === undefined ? {} : { pr }) }, dispatch, ...rest }
 }
-
 const withBoard = (body: (file: string) => void) => {
   const b = tempBoard()
   try {

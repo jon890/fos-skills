@@ -13,7 +13,6 @@ const CD = /^\s*cd\s+(?:--\s+)?(\S+)\s*$/
 
 // 심볼릭 링크를 푼 폴더. 옵션과 cd 마다 같은 폴더를 다시 풀지 않게 훅 한 번 동안 기억한다
 let folders = new Map<string, string>()
-
 function canonical(directory: string): string {
   let known = folders.get(directory)
   if (known === undefined) {
@@ -45,7 +44,6 @@ function inSharedRoot(argument: string, cwd: string): boolean {
 }
 
 let moves = new Map<string, string>()
-
 function changedDirectory(argument: string, cwd: string): string {
   const key = JSON.stringify([argument, cwd])
   const known = moves.get(key) ?? enteredDirectory(argument, cwd)

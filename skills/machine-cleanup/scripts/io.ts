@@ -224,7 +224,6 @@ export function sleep(seconds: number): void {
 
 // str.rstrip()
 const TRAILING_SPACE = new RegExp(`${PY_SPACE_CLASS}+$`)
-
 export function rstrip(text: string): string {
   return text.replace(TRAILING_SPACE, "")
 }

@@ -21,7 +21,6 @@ const NAP_SEC = 60
 export class LimitStop extends Stop {}
 
 const two = (value: number) => String(value).padStart(2, "0")
-
 function clock(ms: number): string {
   const at = new Date(ms)
   return `${two(at.getMonth() + 1)}-${two(at.getDate())} ${two(at.getHours())}:${two(at.getMinutes())}`

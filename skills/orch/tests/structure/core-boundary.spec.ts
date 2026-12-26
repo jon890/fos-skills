@@ -11,18 +11,15 @@ const scripts = resolve(tests, "../../scripts")
 const core = join(scripts, "core")
 // core 가 함께 쓰는 modules 파일. 외부 상태를 읽지 않는 함수만 둔 파일이고, 이 파일도 아래에서 같은 규칙으로 검사한다(ADR-028)
 const SHARED = [resolve(tests, "../../../../modules/kit/code-fence.ts")]
-
 function sources(root: string): string[] {
   return readdirSync(root, { withFileTypes: true }).flatMap((entry) =>
     entry.isDirectory() ? sources(join(root, entry.name)) : entry.name.endsWith(".ts") && !entry.name.endsWith(".spec.ts") ? [join(root, entry.name)] : [],
   )
 }
-
 function dependencies(source: string) {
   // import type, 부수 효과 import 와 재수출도 같은 의존이다.
   return source.matchAll(/\b(?:import|export)\s+(?:(?:type\s+)?(?:[\w$]+(?:\s*,\s*)?)?(?:\{[^}]*\}|\*(?:\s+as\s+[\w$]+)?)?\s+from\s*)?['"]([^'"\n]+)['"]/g)
 }
-
 function issues(file: string, root = core): string[] {
   const source = readFileSync(file, "utf8")
   const found: string[] = []
@@ -66,7 +63,6 @@ function importCycles(root: string): string[] {
   for (const file of files) visit(file)
   return [...cycles]
 }
-
 function testIssues(file: string): string[] {
   const source = readFileSync(file, "utf8")
   const found: string[] = []
@@ -138,14 +134,12 @@ const LIB_TOP = [
   "stdout-pipe",
   "terminal-rebind",
 ]
-
 function libTopFiles(lib: string): string[] {
   return readdirSync(lib, { withFileTypes: true })
     .filter((entry) => entry.isFile() && entry.name.endsWith(".ts") && !entry.name.endsWith(".spec.ts"))
     .map((entry) => entry.name.slice(0, -3))
     .sort()
 }
-
 // lib 맨 위는 하위 폴더를, github/ 는 맨 위와 github/ 밖의 하위 폴더를 import 하지 않는다. lib 밖(core 등)은 이 검사가 보지 않는다
 function libLayerIssues(lib: string): string[] {
   const found: string[] = []

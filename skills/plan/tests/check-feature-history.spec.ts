@@ -9,7 +9,6 @@ const SPEC = "docs/features/cancel/spec.md"
 const DESIGN_PATH = "docs/features/cancel/design.md"
 
 let commits = 0
-
 // 내용이 같은 커밋도 만들 수 있게 커밋마다 다른 파일 내용을 둔다
 const commit = (repo: Repo, message: string) => {
   repo.file("note.txt", `${message} ${++commits}`)

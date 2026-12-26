@@ -29,7 +29,6 @@ afterEach(() => {
 
 const T0 = Date.parse("2026-12-10T00:00:00Z")
 const at = (min: number) => new Date(T0 + min * 60_000).toISOString()
-
 const assistant = (id: string, min: number, input: number, tool?: string) =>
   JSON.stringify({
     type: "assistant",
@@ -41,13 +40,11 @@ const assistant = (id: string, min: number, input: number, tool?: string) =>
       content: tool ? [{ type: "tool_use", name: "Bash", input: { command: tool } }] : [],
     },
   })
-
 function claudeProject(): string {
   const project = join(dir, "home", ".claude", "projects", claudeProjectName(checkout))
   mkdirSync(project, { recursive: true })
   return project
 }
-
 const sum = (turns: Array<{ tokens: { input: number | null } }>) => turns.reduce((a, t) => a + (t.tokens.input ?? 0), 0)
 
 test("Claude 는 orca orchestration 을 부른 세션의 기간 안 턴과 그 세션 하위 에이전트 턴만 센다", () => {
@@ -199,23 +196,19 @@ const lines = (...rows: string[]) => rows.join("\n") + "\n"
 const codexRow = (type: string, payload: unknown, min = 0) => JSON.stringify({ type, timestamp: at(min), payload })
 const codexMeta = (cwd = checkout) => codexRow("session_meta", { cwd })
 const codexCall = (command = CALL) => codexRow("response_item", { type: "function_call", arguments: JSON.stringify({ cmd: command }) })
-
 const codexCount = (min: number, input: number, cached: number, output: number) =>
   codexRow("event_msg", { type: "token_count", info: { total_token_usage: { input_tokens: input, cached_input_tokens: cached, output_tokens: output } } }, min)
-
 function codexDay(): string {
   const day = join(dir, "home", ".codex", "sessions", "2026", "12", "10")
   mkdirSync(day, { recursive: true })
   return day
 }
-
 function grokSession(history: string, input: number): void {
   const session = join(dir, "grok", "sessions", encodeURIComponent(checkout), "s1")
   mkdirSync(session, { recursive: true })
   writeFileSync(join(session, "chat_history.jsonl"), history + "\n")
   writeFileSync(join(session, "usage.json"), JSON.stringify({ turns: [{ endedAt: at(5), inputTokens: input, cachedReadTokens: 0, outputTokens: 3 }] }))
 }
-
 function inputs(reader = createCoordinatorReader()): Array<number | null> {
   const got = reader.turns(checkout, T0, T0 + 3600_000)
   assert.ok("turns" in got, JSON.stringify(got))

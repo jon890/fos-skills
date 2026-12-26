@@ -6,13 +6,11 @@ import type { OpenFact } from "../../core/pr-row-facts.ts"
 import type { BoardItem } from "../../core/board.ts"
 
 const row = (id: string, number: number, extra: Record<string, unknown> = {}) => ({ id, number, name: `줄${number}`, requirements: [], after: [], status: "계획 전", prs: [], ...extra })
-
 const lookups = (open: Record<number, OpenFact | null>, closed: Record<number, boolean | null> = {}, decisions: string[] | null = []): RowLookups => ({
   open: async (pr) => open[pr],
   closed: (pr) => closed[pr] ?? null,
   decisions: decisions && new Set(decisions),
 })
-
 // "/repo" 는 없는 폴더라 제외한 PR 을 연결 기록에서 읽지 않고 직접 준다
 const rowFacts = (board: BoardItem, root: string, from: RowLookups, ignored = new Set<string>()) => readRowFacts(board, root, from, ignored)
 const item = (rows: unknown[], workers: unknown[] = []) => ({ id: "a", status: "doing", "pr-rows": rows, workers }) as unknown as BoardItem

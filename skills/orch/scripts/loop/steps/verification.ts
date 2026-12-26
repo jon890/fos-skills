@@ -363,7 +363,6 @@ function frontValues(text: string, key: string): string[] {
 
 // YAML 의 기호로 시작하거나 글이 아닌 값은 브랜치 이름이 아니다
 const isBranch = (value: string): boolean => validBranch(value) && !/^[&*!|>{}[\]%@`,?#"']|^(?:null|true|false|[\d.]+)$/i.test(value)
-
 const isTarget = (value: string): boolean => {
   const [branch, commit, ...rest] = value.split(/[ \t]+/)
   return isBranch(branch) && rest.length === 0 && (commit === undefined || /^[0-9a-f]{7,40}$/.test(commit))

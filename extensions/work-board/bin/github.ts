@@ -27,7 +27,6 @@ export function queryOf(args: string[]): string[] | undefined {
 // 반환은 새로 둘 ORCH_DIR 이고, 지금 값을 그대로 쓰면 undefined 다. deps 는 테스트가 git 과 홈을 정해 넣는 자리다
 export type CacheDeps = { exists(path: string): boolean; orchDir(repo: string): string; mainCheckout(repo: string): string; home(): string }
 const realDeps: CacheDeps = { exists: existsSync, orchDir: (repo) => orchDir(repo), mainCheckout, home: homedir }
-
 export function cacheOrchDir(repo: string, env: Record<string, string | undefined>, deps: CacheDeps = realDeps): string | undefined {
   if (env.ORCH_DIR || deps.exists(deps.orchDir(repo))) return undefined
   const configured = env.XDG_CACHE_HOME
@@ -46,7 +45,6 @@ export type GithubIo = {
   gh(args: string[], opts: { cwd: string; timeoutMs: number; ttlSeconds: () => number }): { code: number; stdout: string; stderr: string }
   deps?: CacheDeps
 }
-
 export function main(argv: string[], io: GithubIo): number {
   const query = queryOf(argv)
   if (!query) {

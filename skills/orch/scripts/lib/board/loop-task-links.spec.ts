@@ -24,24 +24,19 @@ afterEach(() => {
   Object.assign(process.env, saved)
   rmSync(repo, { recursive: true, force: true })
 })
-
 function config(task?: unknown) {
   writeFileSync(join(repo, ".orch/config.json"), JSON.stringify({ finish: { board: file }, ...(task === undefined ? {} : { board: { task } }) }))
 }
-
 function put(items: unknown[]) {
   writeFileSync(file, JSON.stringify({ items }))
 }
-
 const rows = () => JSON.parse(readFileSync(file, "utf8")).items
 const record = () => JSON.parse(readFileSync(join(repo, ".orch/state/task-links.json"), "utf8"))
 const options = () => ({ log: (line: string) => logs.push(line), now: () => clock })
-
 function set(fields: Record<string, string>) {
   const result = writeBoard(file, [{ kind: "set", id: "a", fields }])
   assert.equal(result.code, 0, result.stderr)
 }
-
 test("번호만 있는 열린 항목만 채우고 설정이 없으면 조회하지 않는다", async () => {
   put([...rows(), { id: "done", status: "done", "task-ref": "P/2" }, { id: "url", status: "wait", "task-ref": "P/3", task: "https://old" }])
   assert.deepEqual(await fillTaskUrls(repo, options()), { filled: ["a"], failed: [] })

@@ -13,7 +13,6 @@ import { repoGit } from "../../../tests/helpers/repo-git.ts"
 import { withRun, withRunAsync, type RunOptions, type RunResult, type Runner } from "../proc.ts"
 
 const T0 = new Date("2026-11-10T03:00:00.000Z")
-
 const base = (over: Partial<AddInput> = {}): AddInput => ({
   id: "demo",
   title: "제목",
@@ -28,9 +27,7 @@ const base = (over: Partial<AddInput> = {}): AddInput => ({
   command: null,
   ...over,
 })
-
 const press = (version: number, action: "approve" | "revise" = "approve", note: string | null = null) => ({ id: "demo", version, action, terminal: "term_c", origin: "person", nonce: "n1", note })
-
 function withOpen(): ApprovalFile {
   return applyAdd(emptyFile(), base(), T0).file
 }
@@ -89,13 +86,10 @@ const ORCA = "orca-fake"
 // 규칙은 위에서부터 보고, args 에 적은 문자열이 argv 에 모두 든 첫 규칙의 출력과 종료 코드를 낸다. args 가 없는 규칙은 늘 맞는다
 type Rule = { args?: string[]; stdout?: string | (() => string); stderr?: string; code?: number; timedOut?: boolean }
 let current: { rules: Rule[]; calls: { argv: string[] }[] } | null = null
-
 const refuse: Runner = (argv) => {
   throw new Error(`테스트는 프로세스를 띄우지 않는다: ${argv.join(" ")}`)
 }
-
 const answerGit = repoGit(refuse)
-
 function runner(argv: string[], opts: RunOptions = {}): RunResult {
   if (argv[0] !== ORCA || !current) return answerGit(argv, opts)
   const args = argv.slice(1)
@@ -103,7 +97,6 @@ function runner(argv: string[], opts: RunOptions = {}): RunResult {
   const rule = current.rules.find((r) => !r.args || r.args.every((a) => args.includes(a))) ?? {}
   return { code: rule.code ?? 0, stdout: typeof rule.stdout === "function" ? rule.stdout() : (rule.stdout ?? ""), stderr: rule.stderr ?? "", timedOut: rule.timedOut ?? false }
 }
-
 const recordPress = (...args: Parameters<typeof realRecordPress>) =>
   withGitExec(
     (gitArgs, opts) => answerGit(["git", ...gitArgs], { cwd: opts.cwd }),
@@ -144,11 +137,9 @@ async function withRepo<T>(
     rmSync(root, { recursive: true, force: true })
   }
 }
-
 function rulesFor(send: { stdout?: string; code?: number; stderr?: string }, handles: string[] = []): Rule[] {
   return [{ args: ["send"], ...send }, { stdout: workers(handles) }]
 }
-
 const sends = (calls: { argv: string[] }[]) => calls.filter((c) => c.argv.includes("send"))
 const decline = { id: "demo", version: 1, action: "decline" as const, note: null, origin: "person" }
 const refused = JSON.stringify({ ok: false, error: { code: "rejected" } })
@@ -288,13 +279,11 @@ test("recordPress: 신호를 보내지 못하면 기록을 열림으로 되돌�
 
 // 보냈는지 모르는 전송 셋. 시간 초과, 응답을 읽지 못한 실패, 메시지 id 가 없는 영수증이다
 const unsure: Record<string, Rule> = { "시간 초과": { code: 1, timedOut: true }, "읽지 못한 실패": { code: 1, stderr: "boom" }, "id 없는 영수증": { stdout: envelope({}) } }
-
 const signalOf = (over: Record<string, unknown> = {}) => {
   const [{ argv }] = sends(current!.calls)
   const arg = (name: string) => argv[argv.indexOf(name) + 1]
   return { id: "msg_delivered", from_handle: "term_coord", to_handle: arg("--to"), subject: arg("--subject"), type: arg("--type"), payload: arg("--payload"), ...over }
 }
-
 for (const [name, send] of Object.entries(unsure)) {
   for (const action of ["approve", "revise"] as const) {
     const request = { id: "demo", version: 1, action, note: action === "revise" ? "제목을 짧게" : null, origin: "person" }

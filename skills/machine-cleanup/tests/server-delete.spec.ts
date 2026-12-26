@@ -27,7 +27,6 @@ async function ready(config?: Record<string, unknown>): Promise<Flow> {
   assert.equal(r.code, 0, r.stdout)
   return f
 }
-
 const sessions = { agents: [], logs: [], log_age_days: 30, orphans: { created: 1, orphans: [] } }
 const removed = (f: Flow): string[] => f.server.text("docker image rm")
 

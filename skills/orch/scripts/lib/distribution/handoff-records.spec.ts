@@ -42,7 +42,6 @@ const ID = "ho-20261224000000-abcd"
 const OTHER = "https://github.com/jon890/fos-skills/issues/8"
 const MIN = 60_000
 const at = "2026-12-24T00:00:00.000Z"
-
 const record = (change: Partial<HandoffRecord> = {}): HandoffRecord => ({
   version: 1,
   id: ID,

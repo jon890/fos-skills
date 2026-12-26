@@ -31,7 +31,6 @@ const ORCA = "fake-orca"
 callCaptured(() => 0, { timeoutMs: 1000 })
 
 type SpecParts = { answer?: string; second?: boolean; confirmed?: boolean; goal?: string }
-
 function specText({ answer = "소유자만", second = false, confirmed = false, goal = "소유자가 예약 작업을 취소할 수 있다." }: SpecParts = {}): string {
   return `# 작업 취소
 ${confirmed ? "\n확인: 2026-12-24\n" : ""}

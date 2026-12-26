@@ -50,7 +50,6 @@ function repo(config: unknown, files: Record<string, string> = {}) {
     )
   return { dir, read, file: join(dir, ".orch", "specs", "spec-common.md") }
 }
-
 const FULL = { finish: { base_branch: "main" }, worker: { common: { verify_command: "npm test", format_command: false } } }
 
 test("틀의 모든 최상위 항목에 이름이 있고 이름 표와 같다", () => {

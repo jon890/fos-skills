@@ -8,7 +8,6 @@ const old = (file: string, seconds = 40) => {
   const time = new Date(Date.now() - seconds * 1000)
   utimesSync(file, time, time)
 }
-
 test("잠금의 반환값, 예외와 남의 표지를 보존한다", () => {
   const t = tempBoard(),
     file = `${t.file}.lock`

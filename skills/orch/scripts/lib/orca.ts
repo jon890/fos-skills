@@ -389,7 +389,6 @@ export function orcaJsonOrThrow(args: string[], options: { failure?: (message: s
 type CloseOptions = RunOptions & { checkResponse?: boolean; extraArgs?: string[] }
 type OrcaResult = { ok: true; data: unknown } | { ok: false; error: string }
 type OrcaFailure = (message: string, structured: boolean) => Error
-
 export function closeTerminal(handle: string, options: CloseOptions & { mode: "result" }): OrcaResult
 export function closeTerminal(handle: string, options: CloseOptions & { mode: "throw"; failure?: OrcaFailure }): Record<string, any>
 export function closeTerminal(handle: string, options?: CloseOptions): boolean

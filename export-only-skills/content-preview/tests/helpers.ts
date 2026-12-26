@@ -83,7 +83,6 @@ const FAKES: Record<string, (name: string) => Fake> = {
 
 // 자리 파일은 프로세스에서 한 번만 만들고 자리마다 심볼릭 링크로 놓는다
 let placeholder: string | undefined
-
 function placeholderFile(): string {
   return (placeholder ??= write(join(tempDir("content-preview-fakes-"), "fake"), "#!/bin/sh\nexit 0\n", 0o755))
 }

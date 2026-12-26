@@ -95,7 +95,6 @@ export function main(argv: string[]): number {
   }
   return 0
 }
-
 // 테스트는 main 을 함수로 부른다. 직접 실행할 때만 스스로 부른다
 if (import.meta.main || (process.argv[1] && existsSync(process.argv[1]) && realpathSync(process.argv[1]) === fileURLToPath(import.meta.url))) {
   try {

@@ -122,7 +122,6 @@ function globConfigs(dataRoot: string): string[] {
 const defaultResolution = resolveConfig(process.env, import.meta.filename)
 if (defaultResolution.warning) eprint(defaultResolution.warning)
 const resolutions = new WeakMap<object, ConfigResolution>()
-
 export function configResolution(): ConfigResolution {
   const runtime = currentRuntime()
   if (!runtime) return defaultResolution
@@ -134,7 +133,6 @@ export function configResolution(): ConfigResolution {
   }
   return resolution
 }
-
 export const configPath = (): string => configResolution().path
 // 안내 문구에 넣을 설정 파일 이름이다. 경로가 없으면 BROWSER_CONFIG 로 지정하라고 쓴다
 export const configTarget = (): string => configPath() || "BROWSER_CONFIG 로 지정한 설정 파일"

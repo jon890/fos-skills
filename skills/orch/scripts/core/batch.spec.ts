@@ -40,7 +40,6 @@ const pick = (rows: { paths: string[]; blocks?: string[] }[], options: JudgeOpti
     rows.map((row, i) => ({ pr: i + 1, paths: row.paths, blocks: row.blocks ?? [] })),
     { unitPrefix: "modules/", ...options },
   )
-
 const files = (...units: string[]) => units.map((unit) => ({ paths: [`modules/${unit}/x.ts`] }))
 const states = (picks: ReturnType<typeof pick>) => picks.map((one) => one.state)
 

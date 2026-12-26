@@ -42,14 +42,11 @@ const orch = () => join(worktree, ".orch")
 const events = () => recordEvents(orch(), BRANCH)
 const status = (pr: number | null) => verificationState(events(), pr)
 const rounds = () => new Set(events().flatMap((event) => ("round" in event ? [event.round] : []))).size
-
 const dispatchOf = (pr: number | null) => {
   const { assignee } = status(pr)
   return assignee?.kind === "worker" ? assignee.dispatch : null
 }
-
 const run = (args: string[]): Promise<Launch> => withGitHub(github, () => launch(args, false))
-
 // prior 는 다시 띄울 앞 dispatch 다
 function start(dispatch: string, text: string, prior: string | null = null): Promise<Launch> {
   writeFileSync(spec, text)
@@ -57,12 +54,10 @@ function start(dispatch: string, text: string, prior: string | null = null): Pro
   const place = prior === null ? ["--worktree", worktree] : ["--repo", worktree, "--task", "task_1", "--retry-of", prior]
   return run([...place, "--run", "run_a", "--dirty-ack", "테스트"])
 }
-
 async function started(dispatch: string, text: string, prior: string | null = null): Promise<void> {
   const done = await start(dispatch, text, prior)
   assert.equal(done.code, 0, both(done))
 }
-
 // 대기열이 다시 부른 것처럼 돈다. 저장한 인자 앞의 `--spec <지시서>` 는 launch 도우미가 붙인다
 async function replay(dispatch: string): Promise<Launch> {
   const [row] = launchWaits(worktree)
@@ -73,13 +68,11 @@ async function replay(dispatch: string): Promise<Launch> {
   delete env[REPLAY_ID]
   return done
 }
-
 async function queued(text: string): Promise<void> {
   env.ORCH_CAPACITY_FORCE = "memory"
   const done = await start("ctx_unused", text)
   assert.match(done.stdout, /^LAUNCH-QUEUED /m, both(done))
 }
-
 const editWaits = (edit: (row: Record<string, unknown>) => void) => {
   const file = join(orch(), "queue", "launch-wait.json")
   const rows = JSON.parse(readFileSync(file, "utf8"))

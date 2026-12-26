@@ -83,18 +83,15 @@ function put(topic: string, more: Partial<AddInput> = {}) {
   const kind = more.repoDoc ? "저장소 문서" : more.fix ? "기존 쪽 고침" : "새 사실"
   return addCandidate(repo, { layer: "team", topic, fact: `${topic} 사실`, source: "실측 가짜 명령", kind, from: "코디네이터", ...more })
 }
-
 const add = (topic: string, more: Partial<AddInput> = {}) => put(topic, more).id
 
 const fileOf = (id: string) => join(repo, ".orch/knowledge", `${id}.md`)
 const text = (id: string) => readFileSync(fileOf(id), "utf8")
 const status = (id: string) => /^상태: (.*)$/m.exec(text(id))?.[1] ?? ""
-
 const ids = () =>
   readdirSync(join(repo, ".orch/knowledge"))
     .filter((name) => name.endsWith(".md"))
     .map((name) => name.slice(0, -3))
-
 // 글이 든 후보의 id
 const withText = (fact: string) => ids().filter((id) => text(id).includes(fact))
 const days = () => readKnowledgeState(repo).days
@@ -158,7 +155,6 @@ const lost: Deliver = () => ({ number: null, error: "수신 불가" })
 
 type Sent = Parameters<Deliver>[0] & { body: string }
 type Ask = Partial<Omit<SendOptions, "deps">> & { key?: string; deps?: SendOptions["deps"] }
-
 async function send(version: number | undefined, { key = DAY, deps, ...more }: Ask = {}) {
   const lines: string[] = []
   const delivered: Sent[] = []
@@ -174,7 +170,6 @@ async function send(version: number | undefined, { key = DAY, deps, ...more }: A
   })
   return { code, lines, delivered }
 }
-
 const SENT = ["KNOWLEDGE-SENT R12 1"]
 
 const answer =

@@ -19,7 +19,6 @@ function bodyOf(text) {
   const parsed = parseStepMark(text)
   return (parsed ? parsed.body : text.replace(/^\s*(?:✓|\[[xX ]\]|▶|◇)\s*/, "")).trim()
 }
-
 export function lineBody(text) {
   return bodyOf(text).replace(TRAILING_REFS, "").trim()
 }

@@ -112,10 +112,8 @@ function linked(fields: Partial<RequestRecord> = {}): RequestRecord {
   writeRequest(record)
   return record
 }
-
 const now = () => readRequestStrict(receiver, 1)!
 const event = (state: RequestRecord["state"], reason: string | null = null) => ({ at, state, reason, run: "rR" })
-
 const pr = (number: number, fields: Partial<PrEvidence> = {}): PrEvidence => ({
   url: `https://github.example.com/a/b/pull/${number}`,
   merge_commit: `c${number}`,
@@ -123,9 +121,7 @@ const pr = (number: number, fields: Partial<PrEvidence> = {}): PrEvidence => ({
   deploy_commit: null,
   ...fields,
 })
-
 const deployed = (number: number, fields: Partial<PrEvidence> = {}) => pr(number, { deployment: "success", deploy_commit: `c${number}`, ...fields })
-
 const result = (prs: number[], deployment: RequestResult["deployment"] = "not_required", summary: string | null = "끝냈다"): RequestResult => ({
   merged_prs: prs.map((number) => pr(number).url),
   deployment,
@@ -133,23 +129,19 @@ const result = (prs: number[], deployment: RequestResult["deployment"] = "not_re
 })
 
 type Given = Partial<Parameters<typeof answerRequest>[6]>
-
 function answer(action: RequestAction, reason: string | null = null, given: Given = {}): AnswerResult {
   return answerRequest(receiver, 1, action, reason, "rR", at, { knowledge: { mode: "auto" }, ...given })
 }
-
 // 답이 막힌 이유 코드. 받았으면 상태다
 const verdict = (answered: AnswerResult | null) => (answered === null ? null : answered.ok ? answered.record.state : answered.line.split(" ")[0])
 
 const propose = (id: string, scopeVersion = 1, body = "새 범위", from: { repo: string; run: string | null } = { repo: sender, run: "rS" }) =>
   changeRequestScope(receiver, 1, { kind: "propose", id, scopeVersion, body, senderRepo: from.repo, senderRun: from.run })
-
 const decide = (id: string, decision: "accepted" | "rejected", reason = "검토했다") => changeRequestScope(receiver, 1, { kind: "answer", id, decision, reason })
 const code = (changed: ReturnType<typeof changeRequestScope>) => (changed.ok ? "ok" : changed.code)
 
 const board = (repo: string): { items: Record<string, any>[] } => JSON.parse(readFileSync(join(repo, ".orch/board.json"), "utf8"))
 const setBoard = (repo: string, items: object[]) => writeFileSync(join(repo, ".orch/board.json"), JSON.stringify({ items }))
-
 const saveRaw = (name: string, value: unknown) =>
   requestsDir(receiver).write((dir) => (mkdirSync(dirname(join(dir, name)), { recursive: true }), writeFileSync(join(dir, name), JSON.stringify(value))))
 

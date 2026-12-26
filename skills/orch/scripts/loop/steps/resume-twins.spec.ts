@@ -275,9 +275,7 @@ function halfStopped(w: World, workerState: string): void {
   w.terminals = w.terminals.filter((one) => one.handle !== "term_twin")
   w.ps = w.ps.filter((line) => !line.includes("term_twin"))
 }
-
 const ending = (w: World): Launch => ({ ...w.kept(), undelivered: [{ dispatch: "ctx_twin", task: "task_ctx_twin", terminal: "term_twin", spec: "/specs/next.md", ending: "close" }] })
-
 // 처음 모르는 상태로 본 시각을 한도보다 앞으로 옮긴다
 const longAgo = (w: World) => {
   const now = readLaunch(w.repo, "ctx_kept")!
@@ -387,7 +385,6 @@ function interrupted(w: World): void {
     { ...w.rows[1], dispatchStatus: "failed", workerState: "abandoned" },
   ]
 }
-
 const leftover = (w: World): Launch => ({
   ...w.kept(),
   dispatch: "ctx_old",

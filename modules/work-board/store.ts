@@ -67,7 +67,6 @@ function bytesOf(file: string): Buffer | null {
     throw error
   }
 }
-
 const hashOf = (bytes: Buffer | null): string => (bytes === null ? "없음" : createHash("sha256").update(bytes).digest("hex"))
 
 const AGAIN = Symbol("again")

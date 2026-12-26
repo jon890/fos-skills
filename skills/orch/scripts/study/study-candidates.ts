@@ -100,11 +100,9 @@ type Values = {
 }
 
 class Usage extends Error {}
-
 class Refused extends Error {}
 
 const help = (verb: string | undefined) => recordHelp(STUDY_HELP, "study", verb)
-
 function usageProblem(verb: string | undefined, problem: string): string {
   const doc = STUDY_HELP[`study ${verb}`]
   // add 는 거절할 때도 적는 기준을 보여야 해서 도움말 전체를 낸다

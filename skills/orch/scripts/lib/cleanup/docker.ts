@@ -110,7 +110,6 @@ function under(child: string, parent: string): boolean {
   const base = parent.replace(/\/+$/, "")
   return child === base || child.startsWith(`${base}/`)
 }
-
 export { alive as pidAlive } from "../process.ts"
 
 // stopped 는 멈춰 있어서 지우는 것이다. 판정한 뒤 켜졌으면 데몬이 거절하도록 강제로 지우지 않는다

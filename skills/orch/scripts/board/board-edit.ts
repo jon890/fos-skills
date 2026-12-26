@@ -70,7 +70,6 @@ function rejectArgs(verb: string | undefined, fix: string): number {
   process.stderr.write(`사용법:\n${boardUsage(verb) || "orch board <동작> [인자]"}\n${fix}\n`)
   return 2
 }
-
 const OPTIONS = {
   ...MAIN_GUARD_OPTIONS,
   task: { type: "string" },

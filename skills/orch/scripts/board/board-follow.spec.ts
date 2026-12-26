@@ -159,7 +159,6 @@ const featureItem = (repo: string, id: string, lines: [string, boolean][], extra
   details: lines.map(([text, done], i) => ({ text: `${i + 1}. ${text}`, done })),
   ...extra,
 })
-
 const designOps: Op[][] = [[[`${FEATURE}/design.md`, "# 설계\n"]]]
 const implOps: Op[][] = [[[`${FEATURE}/tasks/link/index.json`, "{}\n"]], [["skills/x.ts", "x\n"]], [[`${FEATURE}/tasks/link/index.json`, null]]]
 
@@ -1410,10 +1409,8 @@ function withOrca(orca: string[][]): Runner {
     return { code: 0, stdout: JSON.stringify({ ok: true, result }), stderr: "", timedOut: false }
   }
 }
-
 const command = (s: ReturnType<typeof setup>, args: string[], orca: string[][] = []) =>
   inProcess(() => withGitHub(s.github, () => followMain(["--repo", s.repo, "--board", s.board, ...args])), { runner: withOrca(orca), env: { ORCA_TERMINAL_HANDLE: "t-other" } })
-
 const registerMain = (repo: string) => withRun(runner, () => registerRun(repo, "main", null, false, "t-main"))
 
 test("dry-run 명령은 메인이 아닌 Run 도 부를 수 있고, 준 보드와 커밋부터 판정하되 아무것도 쓰지 않는다", async (t) => {

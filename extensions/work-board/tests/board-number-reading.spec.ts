@@ -20,7 +20,6 @@ function board(t: TestContext, ...items: Record<string, unknown>[]): string {
   seed(temp.file, ...items)
   return temp.file
 }
-
 function ok(file: string, op: BoardOp) {
   const result = tx(file, op)
   assert.ok(result.ok, JSON.stringify(result))

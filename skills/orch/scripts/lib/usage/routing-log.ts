@@ -69,7 +69,6 @@ const VIEW_FIELDS = `${FIELDS},title,additions,deletions,changedFiles,mergeCommi
 export const MESSAGE_LIMIT = 200
 export const MAX_MESSAGE_LIMIT = MESSAGE_LIMIT * 32
 const ms = (value: unknown): number => (typeof value === "string" ? Date.parse(value) : NaN)
-
 const attempt = <T>(fn: () => T): T | null => {
   try {
     return fn()
@@ -77,12 +76,10 @@ const attempt = <T>(fn: () => T): T | null => {
     return null
   }
 }
-
 const object = (v: unknown): v is Json => !!v && typeof v === "object" && !Array.isArray(v)
 
 // 이 파일의 읽기 옵션이다. 한도면 GhRateLimit, 다른 실패면 gh 오류 글로 던진다
 const readOf = (repo: string) => ({ cwd: repo, timeoutMs: 10_000, cache: false as const })
-
 function must<T>(got: Got<unknown>): T {
   if (!got.ok) throw ghError(got.failure)
   return got.value as T
@@ -233,7 +230,6 @@ export function reviewSources(settings: Config["routing"]): ReviewSource[] {
 }
 
 type Reviews = { first_reviews: FirstReview[]; size_grade: string | null; rounds: ReviewRound[] | null; observed: Array<FirstReview & { provider: ReviewProvider | null }> }
-
 function reviews(repo: string, target: { host: string; slug: string }, pr: number): Reviews {
   const sources = reviewSources(loadConfig(repo).routing)
   if (!sources.length) return { first_reviews: [], size_grade: null, rounds: null, observed: [] }
@@ -337,7 +333,6 @@ type MessageMetrics = Pick<RoutingRecord, "questions" | "escalations" | "coordin
   asked: QuestionEvent[]
   human_questions: number | null
 }
-
 // 겹친 대기 구간은 한 번만 센다
 function waited(intervals: Array<[number, number]>): number {
   intervals.sort((a, b) => a[0] - b[0])
@@ -349,12 +344,10 @@ function waited(intervals: Array<[number, number]>): number {
   }
   return total
 }
-
 // `orch worker resume` 이 이어 띄운 기록. 새 dispatch 는 띄우기 이력에 없고 resumed.from 으로만 원래 dispatch 와 이어진다
 function resumedLaunches(repo: string, history: LaunchHistory[]): Launch[] {
   return allLaunches(repo).filter((launch) => launch.resumed && !history.some((row) => row.dispatch === launch.dispatch))
 }
-
 // 띄우기 이력 한 줄이 메일함에서 쓴 dispatch 와 터미널. 이어 띄운 것까지 순서대로 낸다
 function handlesOf(row: LaunchHistory, resumed: Launch[]): Array<{ row: LaunchHistory; dispatch: string; terminal: string | null | undefined; run: string | null | undefined }> {
   const found = [{ row, dispatch: row.dispatch, terminal: row.terminal as string | null | undefined, run: row.run as string | null | undefined }]
@@ -548,7 +541,6 @@ function fromOrcaUsage(rows: LaunchHistory[], history: LaunchHistory[], ended: n
 }
 
 export type Collected = { tokens: Tokens | null; tokens_source: TokensSource; each: Map<string, Tokens | null>; usage: Map<string, SessionUsage> }
-
 // 세션 기록 → 갱신된 Orca 사용량 파일 순으로 읽는다. 못 읽으면 null 과 이유를 낸다. each 는 dispatch 마다 세션 판독 값이다
 export function collectTokens(rows: LaunchHistory[], history: LaunchHistory[], ended: number): Collected {
   const session = attempt(() => fromSessions(rows, history, ended)) ?? { total: null, each: new Map<string, Tokens | null>(), usage: new Map<string, SessionUsage>() }
@@ -783,7 +775,6 @@ async function tryRecord(repo: string, pr: number, outcome: Outcome, sweep?: Swe
     return e instanceof Error ? e : new Error(String(e))
   }
 }
-
 const oneLine = (e: unknown) => String(e instanceof Error ? e.message : e).replace(/\s+/g, " ")
 
 export async function recordRouting(repo: string, pr: number, outcome: Outcome): Promise<void> {

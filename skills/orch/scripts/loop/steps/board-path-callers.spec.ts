@@ -68,18 +68,15 @@ const MAINS: Record<string, (argv: string[]) => number | Promise<number>> = {
   "cleanup/handoff-cleanup": handoffCleanup,
   "status/orch-status": orchStatus,
 }
-
 // 명령의 main 을 이 프로세스에서 부른다. GitHub 는 작업 폴더 state.json 의 메모리 모델이 답한다
 async function cli(script: string, args: string[] = []) {
   const done = await inProcess(() => github(() => MAINS[script](args)), { cwd: repo, runner: (argv, opts) => fakes(argv, opts) })
   return { status: done.code, stdout: done.stdout, stderr: done.stderr }
 }
-
 // 같은 프로세스 호출을 작업 폴더 state.json 의 메모리 모델로 돌린다
 function github<T>(action: () => T): T {
   return withGitHub(new BoardGitHub(JSON.parse(readFileSync(join(repo, "state.json"), "utf8")), repo), action)
 }
-
 // 루프의 보드 동기화는 board-sync, board-follow 를 runAsync 자식으로 띄운다. 그 main 을 같은 프로세스의 메모리 모델 안에서 부른다
 const loopSync = (ctx: StepContext) =>
   github(() =>
@@ -90,13 +87,10 @@ const loopSync = (ctx: StepContext) =>
       ),
     ),
   )
-
 const register = (...args: Parameters<typeof registerBoard>) => github(() => withRun(fakes, () => registerBoard(...args)))
-
 function board(items: Record<string, unknown>[]) {
   writeFileSync(chosen, JSON.stringify({ items }))
 }
-
 function items() {
   return JSON.parse(readFileSync(chosen, "utf8")).items
 }

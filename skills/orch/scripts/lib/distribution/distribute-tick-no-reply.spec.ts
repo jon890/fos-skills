@@ -15,12 +15,10 @@ function verified(): World {
   putRecord(join(w.a.repo, ".orch"), "feat/a", [request(1)])
   return w
 }
-
 const direct = async (w: World) => {
   const sent = await handoff(w.a, "feat-a", "--on", B.environment, "--summary", "사람이 직접 넘긴다.")
   assert.equal(sent.status, 0, sent.stdout + sent.stderr)
 }
-
 const record = (w: World) => readRecords(w.a.repo)[0]
 // 그 시각을 담은 틱의 분. 기록의 시각은 실제 시계다
 const minute = (at: string | undefined) => (Date.parse(at!) - T0) / MIN

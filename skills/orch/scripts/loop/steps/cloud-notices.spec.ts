@@ -142,7 +142,6 @@ const check = (conclusion: string | null, name = "test") => ({
   workflowName: "ci",
   startedAt: "2026-12-24T00:00:00Z",
 })
-
 const pr = (number: number, edit: Record<string, unknown> = {}) => ({
   number,
   author: { login: "octo" },
@@ -159,13 +158,11 @@ const pr = (number: number, edit: Record<string, unknown> = {}) => ({
   state: "OPEN",
   ...edit,
 })
-
 const seed = (edit: Partial<CloudRecord> = {}) =>
   editCloudRecords(
     world.repo,
     (rows) => void rows.push(cloudRow("a", world.repo, { state: "running", startedAt: Date.now() - MINUTE, launchedAt: Date.now() - MINUTE, url: SESSION, notified: { start: true }, ...edit })),
   )
-
 const record = () => cloudRecords(world.repo)[0]
 const mergeCommit = (number: number, at = Date.now() - MINUTE) => `${Math.floor(at / 1000)}\u0000Merge pull request #${number} from octo/claude/a`
 const merged = (number: number, edit: Record<string, unknown> = {}) => pr(number, { state: "MERGED", headRefName: "claude/a", statusCheckRollup: [check("SUCCESS")], ...edit })
@@ -993,7 +990,6 @@ const waitingPr = (prAge = 0) => {
     },
   }
 }
-
 const LIGHT = check("SUCCESS", "lint")
 
 test("Draft 에 필수 체크나 체크가 없는 것은 오래 지나도 CI 대기로 알리지 않는다", async () => {
@@ -1360,7 +1356,6 @@ const HEADS = ["a", "b", "c", "d"].map((one) => one.repeat(40))
 const failing = (head: string, conclusion = "FAILURE") => [pr(3, { headRefOid: head, statusCheckRollup: [check(conclusion)] })]
 const opened = (edit: Partial<CloudRecord> = {}) => seed({ state: "pr-open", pr: 3, prAt: Date.now(), notified: { start: true, ci: true }, ...edit })
 const orders = () => resent.map(({ argv }) => argv[argv.indexOf("-p") + 1])
-
 // 보낸 시각과 새 커밋을 본 시각을 앞으로 옮겨 시간이 지난 것처럼 만든다
 const pass = (minutes: number) =>
   updateCloudRecord(world.repo, "a", (row) => {
@@ -1506,15 +1501,12 @@ test("충돌을 세션에 보내지 못하면 CONFLICT-ORPHAN 으로 이유를 �
 })
 
 const COMMENTS = "repos/octo/app/pulls/3/comments?per_page=100"
-
 const thread = (id: string, author: { __typename: string; login: string }, isResolved = false) => ({
   id: `T${id}`,
   isResolved,
   comments: { nodes: [{ id, author, createdAt: "2026-12-24T00:00:00Z", body: `본문비밀-${id}` }] },
 })
-
 const line = (id: string, number: number) => ({ node_id: id, html_url: `https://github.com/octo/app/pull/3#discussion_r${number}`, path: `src/${id}.ts`, line: number, body: `본문비밀-${id}` })
-
 const reviews = (...rows: ReturnType<typeof thread>[]) => {
   threads = rows.filter((row) => !row.isResolved).length
   github = {
@@ -1523,7 +1515,6 @@ const reviews = (...rows: ReturnType<typeof thread>[]) => {
     rest: { [COMMENTS]: [rows.map((row, at) => line(row.comments.nodes[0].id, at + 1))] },
   }
 }
-
 const OWNER = { __typename: "User", login: "octo" }
 const BOT = { __typename: "Bot", login: "review-bot" }
 const TRUST = { queue: { auto_review: { trusted_bots: [{ login: "review-bot", receipt_marker: "R", reviewed_commit: "commit ([0-9a-f]+)" }] } } }
@@ -1578,14 +1569,12 @@ test("스레드가 두 번 보낸 뒤에도 남으면 메인에게 한 번 알�
 
 const sleeping = (edit: Partial<CloudRecord> = {}) =>
   seed({ startSignal: true, startSeenAt: Date.now() - 50 * MINUTE, startedAt: Date.now() - 50 * MINUTE, launchedAt: Date.now() - 50 * MINUTE, ...edit })
-
 // 마지막 커밋과 보낸 글의 시각만 옮긴다. 기한은 그대로다
 const still = (minutes: number, id = "a") =>
   updateCloudRecord(world.repo, id, (row) => {
     row.branchHead!.at -= minutes * MINUTE
     if (row.nudge) row.nudge.at -= minutes * MINUTE
   })
-
 const age = (minutes: number) => updateCloudRecord(world.repo, "a", (row) => void ((row.launchedAt! -= minutes * MINUTE), (row.startedAt -= minutes * MINUTE)))
 
 test("30분 동안 새 커밋도 PR 도 없으면 이어서 하라는 글을 한 번 보내고, 20분 뒤에도 그대로면 한 번만 알린다", async () => {
@@ -2293,7 +2282,6 @@ const answers = (...rows: [number, number][]) => {
     ],
   ]
 }
-
 const links = (text: string) => [...text.matchAll(/discussion_r(\d)/g)].map((one) => Number(one[1]))
 const about = (kind: string) => sent.filter((one) => one.kind === kind).map((one) => links(one.body))
 
@@ -2428,25 +2416,20 @@ for (const first of Object.keys(ACCESS) as Access[])
 // ---- 조건 하나가 빠지면 알림이 사라지거나 되풀이되거나 다른 세션에 가는 자리 ----
 
 const failed = (state: StepState) => String(state.errors["cloud-notices@run_a"] ?? "")
-
 // 둘째 작업부터의 기록. 시각을 정하지 않으면 1분 전에 시작했다
 const add = (id: string, edit: Partial<CloudRecord> = {}) =>
   editCloudRecords(world.repo, (rows) => {
     const at = Date.now() - MINUTE
     rows.push(cloudRow(id, world.repo, { state: "running", startedAt: at, launchedAt: at, url: `https://claude.ai/code/session_${id}`, notified: { start: true }, ...edit }))
   })
-
 const rowOf = (id: string) => cloudRecords(world.repo).find((row) => row.id === id)!
-
 const clear = () => {
   editCloudRecords(world.repo, (rows) => void rows.splice(0))
   ;[sent, resent, logged, fetches, ci] = [[], [], [], [], undefined]
 }
-
 const targets = () => resent.map(({ argv }) => argv.at(-1))
 // 틱의 두 번째 목록 조회(닫힌 PR 까지 든 목록)가 실패한다
 const closedFails = () => void (onList = (count) => void (count === 2 && world.github.failNext("pulls.list", { kind: "exit", code: 1, stderr: "HTTP 502" })))
-
 // 이번 틱의 CI 판정을 그대로 준다. CI 감시가 규칙을 읽지 못해 앞 판정을 옮긴 틱을 만든다
 const judged = (state: CiEntry["state"], { head = HEADS[0], stale = true } = {}) =>
   run("all", [], [readOpenPrs, findCloudPrs, async () => ({ ci: { 3: { head, state } }, ciNames: new Map([[3, ["test"]]]), ciStale: new Set(stale ? [3] : []) }), notifyClouds])
@@ -3348,10 +3331,8 @@ const waitedOut = (): Partial<CloudRecord> => ({
   branchHead: { sha: tip, at: Date.now() - 52 * MINUTE },
   nudge: { at: Date.now() - 21 * MINUTE, result: "글을 보냈다" },
 })
-
 const listKeys = () => world.github.calls.filter((call) => call.method === "pulls.list").map((call) => (call.args[1] as { cacheKey?: string }).cacheKey)
 const conflictErrors = (state: StepState) => String(state.errors["conflicts@run_a"] ?? "")
-
 // 틱의 첫 목록 조회 때 뒤에 올 조회의 실패를 넣는다
 const failLater = (method: "repos.permission" | "repos.rest" | "pulls.reviews", ...failures: Parameters<CloudWorld["github"]["failNext"]>[1][]) =>
   void (onList = (count) => void (count === 1 && failures.forEach((failure) => world.github.failNext(method, failure))))

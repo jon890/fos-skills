@@ -71,7 +71,6 @@ export type { LaunchRequest } from "./launch-wait-row.ts"
 export type LaunchWait = WaitRow & { waitBoard?: WaitBoard }
 
 const textOrNone = (value: unknown) => value === undefined || typeof value === "string"
-
 const cloudFields = (row: Record<string, unknown>) =>
   (row.cloud === undefined || (isObject(row.cloud) && [row.cloud.key, row.cloud.issue].every((value) => value === null || typeof value === "string"))) &&
   (row.cloudPending === undefined || row.cloudPending === true) &&
@@ -269,7 +268,6 @@ function boardWork(repo: string, all: LaunchWait[]): { rest: LaunchWait[]; moved
 
 const handoffsOf = (repo: string, { waitBoard }: LaunchWait) =>
   readRecords(repo).filter((record) => record.role === "send" && (record.item === waitBoard!.item || (Boolean(waitBoard!.saved?.issue) && record.issue === waitBoard!.saved!.issue)))
-
 // 인계 준비 표시는 보낼지 취소할지 정해지지 않았다
 const preparing = (repo: string, row: LaunchWait): boolean => handoffsOf(repo, row).some((record) => record.state === "preparing")
 // 넘긴 기능의 항목과 이슈는 인계가 정리한다

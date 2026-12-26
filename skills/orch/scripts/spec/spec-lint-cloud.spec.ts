@@ -91,7 +91,6 @@ function onMain(files: Record<string, string>) {
     return answer(argv.includes("cat-file") ? "blob\n" : text)
   }
 }
-
 const CONFIRMED = "# 결제\n\n확인: 2026-12-24\n\n## 목표\n"
 
 test("확인된 스펙과 설계가 기준 브랜치에 있으면 구현만 맡는 지시서를 막지 않는다", () => {
@@ -163,7 +162,6 @@ test("꺼 둔 저장소에서는 표시를 무시한다", () => {
 
 // 받아 둔 origin/feat/run 의 커밋과 git 비교에 답한다. files 가 null 이면 그 브랜치를 받지 않은 것이다
 const HEAD = "a".repeat(40)
-
 function compared(files: string[] | null, sha = HEAD, base = "main") {
   const listed = world.extra!
   const answer = (stdout: string, code = 0) => ({ code, stdout, stderr: "", timedOut: false })
@@ -174,13 +172,11 @@ function compared(files: string[] | null, sha = HEAD, base = "main") {
     return files === null ? answer("", 128) : answer(files.map((file) => `${file}\0`).join(""))
   }
 }
-
 // GitHub 의 PR. files 는 PR 의 파일 목록이다
 function pullRequest(number: number, files: unknown[]) {
   world.github.state.prs[String(number)] = { url: `https://github.com/octo/app/pull/${number}`, headRefOid: HEAD }
   world.github.state.files[String(number)] = files.map((file) => (typeof file === "string" ? { filename: file, status: "modified" } : file))
 }
-
 // 담당이 src/run/ 인 클라우드 작업. pr 이 있으면 PR 이 열려 있다
 function cloudRun(pr: number | null, lines: string[] = []) {
   cloudSpec(world.repo, "run", { lines })
@@ -190,7 +186,6 @@ function cloudRun(pr: number | null, lines: string[] = []) {
     rows.push(row)
   })
 }
-
 const pathsSpec = (name: string, ...paths: string[]) => cloudSpec(world.repo, name, { lines: [`paths: ${JSON.stringify(paths)}`] })
 const githubCalls = () => world.github.calls.map((call) => call.method)
 

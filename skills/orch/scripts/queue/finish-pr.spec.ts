@@ -4111,7 +4111,6 @@ const absorbedItem = (rest: Json = {}): Json => ({
   details: ["1. 문서 확인", "2. PR #77 머지", "3. 옛 제목: 정리 PR #77 머지"],
   ...rest,
 })
-
 const doneOf = (item: Json) => (item.details as { done: boolean }[]).map((one) => one.done)
 
 for (const [name, args] of [
@@ -4248,7 +4247,6 @@ const LEFT: [string, (item: Json) => Json][] = [
     (item) => ({ workers: [{ role: "follow", worktree: "live", branch: "live", dispatch: "d_live", pr: null, status: "working", at: "2026-12-24" }, ...((item.workers as Json[]) ?? [])] }),
   ],
 ]
-
 function closingItem(path: Path): Json {
   const item = { id: "a", title: "합친 항목", status: "doing" }
   if (path === "요청의 답") return { ...item, "request-to": "other", details: [line("1. [wait: a 완료] 답 확인")] }
@@ -4272,7 +4270,6 @@ function closingItem(path: Path): Json {
     }
   return { ...item, pr: 77, ...(path.endsWith("있음") ? { stages: "merge=1" } : {}), details: [line("1. PR #77 머지")] }
 }
-
 async function closeBy(t: TestContext, path: Path, item: Json): Promise<Json> {
   const c = setup(t)
   c.git("worktree", "add", "-q", "-b", "live", join(c.tmp, "live"))

@@ -35,7 +35,6 @@ export const TIDY_NOTICE =
 // 훅 입력에는 출처 칸이 없어 글의 머리로만 구별한다. 예약 작업은 저장한 프롬프트가 그대로 들어와 구별하지 못한다
 const AUTOMATIC =
   /^(?:\[[^\]\n]*\]\s*)?(?:You have \d+ orchestration messages?\b|Another Claude session sent a message:|<(?:local-command-caveat|task-notification|cross-session-message|agent-message|teammate-message|system-reminder|system-note|wake|relay)\b)|^\[SYSTEM NOTIFICATION/
-
 export function automaticPrompt(prompt: unknown): boolean {
   return typeof prompt === "string" && AUTOMATIC.test(prompt.trimStart())
 }

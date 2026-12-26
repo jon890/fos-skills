@@ -143,13 +143,11 @@ const MIGRATION_FILES_ERROR = "마이그레이션 검사에 필요한 전체 PR 
 const fail = (error: string, wait?: string): { ok: false; error: string; wait?: string } => (wait === undefined ? { ok: false, error } : { ok: false, error, wait })
 const nap = (read: ReadOptions, seconds: number): Promise<void> => (read.nap ?? ((s: number) => new Promise((resolve) => setTimeout(resolve, s * 1000))))(seconds)
 const chomp = (text: string): string => text.replace(/\n+$/, "")
-
 const git = (c: ReadContext, ...args: string[]): RunResult => {
   if (args[0] !== "fetch") return run(["git", ...args], { cwd: c.target.repo, timeoutMs: NO_LIMIT_MS })
   const env = sshEnv(c)
   return retryRefLock(() => run(["git", ...args], { cwd: c.target.repo, timeoutMs: NO_LIMIT_MS, env }))
 }
-
 const sshEnv = (c: FilesContext) => (c.read.gitCaller === undefined ? undefined : callerGitSshEnv(c.target.repo, c.read.gitCaller))
 const gitError = (done: RunResult) => oneLine(done.stderr) || `종료 코드 ${done.code}`
 
@@ -206,7 +204,6 @@ function readDecisionRun(id: string): { coordinator: string; messages: Record<st
 
 // 회신과 그 발신자 조합을 한 실행에서만 기억한다. 머지 직전에는 질문과 최신 회신을 다시 읽는다.
 const verifiedDecisionAnswers = new Set<string>()
-
 async function coordinatorProblem(run: string, coordinator: string, answer: string): Promise<string | null> {
   const key = JSON.stringify([run, coordinator, answer])
   if (verifiedDecisionAnswers.has(key)) return null

@@ -86,7 +86,6 @@ function enoent(command: string, argv: string[]): Error {
 }
 
 type SpawnOut = SpawnSyncReturns<Buffer>
-
 const spawnResult = (status: number | null, stdout: Buffer | string, stderr: Buffer | string, error?: Error): SpawnOut => {
   const out = Buffer.from(stdout)
   const err = Buffer.from(stderr)

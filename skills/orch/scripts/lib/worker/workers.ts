@@ -98,7 +98,6 @@ export function branchWorktree(repo: string, branch: string): { ok: true; found:
 
 // 끝까지 읽은 행의 기억(worker-pages.ts). 루프의 틱은 프로세스마다 새로 떠서 머신 폴더의 파일에 둔다. 없거나 깨졌으면 끝까지 읽는다. 형식은 worker-lists.schema.ts 가 정의한다
 const memoryDir = (): string => join(machineDir(), "worker-lists")
-
 function memoryFile(run: string): string {
   const key = createHash("sha256").update(`${orcaBin()}\0${run}`).digest("hex")
   return join(memoryDir(), `${key}.json`)
@@ -114,7 +113,6 @@ function loadMemory(run: string): WorkerMemory | null {
 
 // 쓰지 못하면 다음 조회가 끝까지 읽을 뿐이라 알리지 않는다. 끝난 Run 의 파일이 쌓이지 않게 오래 쓰지 않은 것을 함께 지운다
 const MEMORY_KEEP_MS = 7 * 24 * 60 * 60 * 1000
-
 function saveMemory(run: string, memory: WorkerMemory): void {
   try {
     mkdirSync(memoryDir(), { recursive: true })

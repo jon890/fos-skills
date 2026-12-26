@@ -41,24 +41,20 @@ beforeEach(() => {
 afterEach(() => world.close())
 
 const spec = (...lines: string[]) => cloudSpec(world.repo, "a", { lines: ["cloud: true", ...lines] })
-
 const metaOf = (file: string) => {
   const read = readSpecFrontmatter(readFileSync(file, "utf8"))
   assert.ok(read.format === "frontmatter")
   return read.meta
 }
-
 const dispatch = async (file: string) => {
   await editLaunchWaits(world.repo, (rows) => void rows.push(waitRow("a", world.repo, { spec: file, args: ["--spec", "a.md", "--name", "a"], cloud: { key: null, issue: null } })))
   await again()
 }
-
 const again = async () => {
   const held = (ensure("queue", world.repo), acquireQueueLock(replayLock(world.repo))!)
   await world.run(() => startCloudWaits(world.repo, held, { now: () => world.now, start: async (input) => (started.push(input), result) }))
   releaseQueueLock(replayLock(world.repo), held)
 }
-
 const waiting = () => launchWaits(world.repo)[0]
 
 test("pr_base 가 원격에 있으면 그 브랜치에서 시작하고, 세션에 가는 지시와 기록에 그 값을 적는다", async () => {

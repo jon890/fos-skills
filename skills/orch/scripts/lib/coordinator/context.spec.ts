@@ -26,12 +26,10 @@ let orcaLimits: (number | undefined)[] = []
 let refused: string[][] = []
 
 const result = (fields: Partial<RunResult>): RunResult => ({ code: 0, stdout: "", stderr: "", timedOut: false, ...fields })
-
 const refuse: Runner = (argv) => {
   refused.push(argv)
   return result({ code: 127, stderr: `테스트는 프로세스를 띄우지 않는다: ${argv.join(" ")}\n` })
 }
-
 function fakeOrca(argv: string[], opts: RunOptions): RunResult {
   if (argv[1] !== "orchestration" || argv[2] !== "run-current") return refuse(argv)
   orcaLimits.push(opts.timeoutMs)
@@ -42,7 +40,6 @@ function fakeOrca(argv: string[], opts: RunOptions): RunResult {
   if (!fakeRun) return result({ code: 1, stderr: "no run\n" })
   return result({ stdout: `${JSON.stringify({ ok: true, result: { run: { id: fakeRun } } })}\n` })
 }
-
 const runner: Runner = (argv, opts = {}) => (argv[0] === "orca" ? fakeOrca(argv, opts) : repoGit(refuse)(argv, opts))
 
 // 테스트 몸통을 가짜 실행 안에서 부르고, 가짜가 모르는 명령을 띄우려 했으면 실패로 만든다

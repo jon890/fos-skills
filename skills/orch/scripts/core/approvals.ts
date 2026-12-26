@@ -26,13 +26,11 @@ function stripQuotes(token: string): string {
   if (token.length >= 2 && ((token.startsWith('"') && token.endsWith('"')) || (token.startsWith("'") && token.endsWith("'")))) return token.slice(1, -1)
   return token
 }
-
 function koreanSentence(value: string): boolean {
   const words = value.match(/[\u1100-\u11FF\u3130-\u318F\uAC00-\uD7A3]+/g) ?? []
   if (words.length >= 2) return true
   return words.some((word) => /(?:니까|세요|시오|니다|요|까|죠)[.!?…]*$/.test(word))
 }
-
 // 한글로 시작하거나, 명령 꼴이 아닌 한글 문장이면 사람 단계로 안내한다.
 export function commandStepRefusal(command: string): string | null {
   const trimmed = command.trim()
@@ -45,7 +43,6 @@ export function commandStepRefusal(command: string): string | null {
   if (koreanSentence(trimmed) || HANGUL.test(first[0] ?? "")) return COMMAND_STEP_HINT
   return null
 }
-
 export function httpsLink(value: string): boolean {
   try {
     const url = new URL(value)
@@ -54,7 +51,6 @@ export function httpsLink(value: string): boolean {
     return false
   }
 }
-
 export function validateAdd(input: AddInput): { ok: true } | { ok: false; missing: string[] } | { ok: false; error: string } {
   if (text(input.kind) && !KINDS.includes(input.kind)) return { ok: false, error: "모르는 승인 종류다" }
   const missing: string[] = []
@@ -81,16 +77,13 @@ export function validateAdd(input: AddInput): { ok: true } | { ok: false; missin
 export function latest(file: ApprovalFile, id: string): Approval | null {
   return file.entries.filter((e) => e.id === id).reduce<Approval | null>((best, e) => (!best || e.version > best.version ? e : best), null)
 }
-
 export function isDeclined(entry: Approval | null): entry is DeclinedApproval {
   return entry?.state === "declined" && entry.kind === "post" && entry.press?.action === "decline" && entry.closedAt !== null
 }
-
 // 아직 할 일이 남은 카드인가. 승인했지만 쓰지 않은 카드와 고치기로 한 카드도 항목을 다시 찾는다
 export function isPending(entry: Approval): boolean {
   return entry.state === "open" || entry.state === "approved" || entry.state === "revise"
 }
-
 // keepOpen 은 열린 대기를 유지한다. 나머지는 종류를 바꿀 때 replaceKind, 같은 종류의 제목이나 미리보기 내용이 달라질 때 replace 가 필요하다.
 export function applyAdd(file: ApprovalFile, input: AddInput, now: Date): AddResult {
   const open = file.entries.find((e) => e.id === input.id && e.state === "open")
@@ -112,25 +105,21 @@ export function applyAdd(file: ApprovalFile, input: AddInput, now: Date): AddRes
     kept: false,
   }
 }
-
 export function applyCancel(file: ApprovalFile, id: string, reason: string | null, now: Date): { file: ApprovalFile } | { error: "열린 대기가 없다" } {
   const open = file.entries.find((e) => e.id === id && e.state === "open")
   if (!open) return { error: "열린 대기가 없다" }
   return { file: { ...file, entries: file.entries.map((e) => (e === open ? { ...e, state: "cancelled", closedAt: now.toISOString(), reason } : e)) } }
 }
-
 // 누른 뒤 확인 단계를 거치지 않은 카드(approved, revise)가 누른 지 days 일이 지났는지. 미리보기 정리가 이 카드를 닫힌 카드로 본다.
 // 누른 시각은 press.at 이고, 없으면 closedAt 이다(누르면 둘이 같다). 시각을 읽지 못하면 만료로 보지 않는다.
 // 기한은 PRESS_MIN_DAYS 보다 짧게 잡지 않는다. folder_days 가 0 이면 누른 직후 확인 전에 카드가 닫힌다.
 // 경계는 폴더 기한(lib/cleanup/folder-retention.ts)과 같이 기한을 넘었을 때다
 export const PRESS_MIN_DAYS = 1
-
 export function pressExpired(entry: Approval, nowMs: number, days: number): boolean {
   if (entry.state !== "approved" && entry.state !== "revise") return false
   const at = Date.parse(entry.press?.at ?? entry.closedAt ?? "")
   return Number.isFinite(at) && nowMs - at > Math.max(days, PRESS_MIN_DAYS) * 86400000
 }
-
 // 누른 지 days 일이 지난 approved, revise 카드를 cancelled(이유 expired)로 닫는다. only 를 주면 그 `<id>@<버전>` 만 닫는다.
 // 같은 id 로 다시 올린 카드의 앞 기록은 이미 처리한 답이라 상태를 바꾸지 않는다
 // closedAt 은 누른 시각 그대로 둔다. 지금 시각으로 바꾸면 닫힌 카드의 대기 시간(lib/cleanup/folder-retention.ts)이 다시 생긴다
@@ -144,11 +133,9 @@ export function applyExpire(file: ApprovalFile, now: Date, days: number, only: R
   })
   return { file: { ...file, entries }, expired }
 }
-
 export function prune(file: ApprovalFile, now: Date): ApprovalFile {
   return { ...file, entries: file.entries.filter((e) => !e.closedAt || now.getTime() - Date.parse(e.closedAt) <= KEEP_DAYS * 86400000) }
 }
-
 export type CheckFacts = {
   askedVersion: number | null
   previewSha: string | null
@@ -169,12 +156,10 @@ export type CheckReason =
   | "다른 저장소의 지식 카드"
   | "지식 카드 id 가 지금 꼴과 다름"
   | "지식 묶음은 보내기 명령이 확인함"
-
 export function stateReason(entry: Approval | null): CheckReason | null {
   if (!entry) return "기록 없음"
   return ({ open: "아직 누르지 않음", approved: null, used: "이미 사용함", revise: "고쳐 달라", declined: "보내지 않음", cancelled: "취소됨", replaced: "아직 누르지 않음" } as const)[entry.state]
 }
-
 export function checkVerdict(entry: Approval | null, facts: CheckFacts): { ok: true } | { ok: false; reason: CheckReason } {
   const reason = stateReason(entry)
   if (reason || !entry) return { ok: false, reason: reason ?? "기록 없음" }
@@ -184,7 +169,6 @@ export function checkVerdict(entry: Approval | null, facts: CheckFacts): { ok: t
   if ([facts.message.sender, entry.press.terminal, entry.terminal].some((h) => !!h && facts.workers.ok && facts.workers.workerHandles.has(h))) return { ok: false, reason: "worker 가 보냄" }
   return { ok: true }
 }
-
 export function applyUsed(file: ApprovalFile, id: string, version: number, nonce: string, now: Date): { file: ApprovalFile } | { reason: CheckReason } {
   const entry = latest(file, id)
   const reason = stateReason(entry)
@@ -192,7 +176,6 @@ export function applyUsed(file: ApprovalFile, id: string, version: number, nonce
   if (!entry.press || entry.press.nonce !== nonce) return { reason: "신호를 읽지 못함" }
   return { file: { ...file, entries: file.entries.map((e) => (e === entry ? { ...e, state: "used", closedAt: now.toISOString() } : e)) } }
 }
-
 export type PressInput = { id: string; version: number; action: Press["action"]; terminal: string | null; origin: string; nonce: string; note: string | null }
 export type PressRefusal =
   | "내용이 바뀌었어요"
@@ -202,7 +185,6 @@ export type PressRefusal =
   | "고칠 내용이 비었어요"
   | "직접 실행하는 대기예요"
   | "외부 게시만 거절할 수 있어요"
-
 // 창이 사람이 누른 버튼을 기록한다. 지금 버전이고 열려 있을 때만 쓰고, 아니면 이유를 돌려준다.
 export function applyPress(file: ApprovalFile, input: PressInput, now: Date): { file: ApprovalFile; entry: Approval } | { refusal: PressRefusal } {
   const entry = latest(file, input.id)
@@ -222,7 +204,6 @@ export function applyPress(file: ApprovalFile, input: PressInput, now: Date): { 
   }
   return { file: { ...file, entries: file.entries.map((e) => (e === entry ? pressed : e)) }, entry: pressed }
 }
-
 // 신호를 보내지 못했을 때 누름 기록을 지운다. 그 사이 다른 쓰기가 같은 기록을 바꿨으면 건드리지 않는다.
 export function revertPress(file: ApprovalFile, id: string, version: number, nonce: string): { file: ApprovalFile } | { skipped: true } {
   const entry = latest(file, id)
@@ -230,9 +211,7 @@ export function revertPress(file: ApprovalFile, id: string, version: number, non
   if (entry.state !== "approved" && entry.state !== "revise" && entry.state !== "declined") return { skipped: true }
   return { file: { ...file, entries: file.entries.map((e) => (e === entry ? { ...e, state: "open", closedAt: null, press: null, note: null } : e)) } }
 }
-
 export const DECLINE_SUBJECT = /^DECLINED [A-Za-z0-9][A-Za-z0-9._-]* [1-9]\d*$/
-
 export function signalMatches(payload: Record<string, unknown>, entry: Approval): boolean {
   return (
     entry.press?.action === "approve" &&
@@ -243,12 +222,10 @@ export function signalMatches(payload: Record<string, unknown>, entry: Approval)
     payload.nonce === entry.press.nonce
   )
 }
-
 export function waitedText(createdAt: string, now: Date): string {
   const minutes = Math.max(0, Math.floor((now.getTime() - Date.parse(createdAt)) / 60000))
   return minutes >= 1440 ? `${Math.floor(minutes / 1440)}일` : minutes >= 60 ? `${Math.floor(minutes / 60)}시간` : `${minutes}분`
 }
-
 export function formatLine(entry: Approval, now: Date, full: boolean): string {
   const detail = entry.state === "open" ? waitedText(entry.createdAt, now) : full ? `${entry.state} v${entry.version}` : ""
   const title = entry.title.replace(/[\r\n]+/g, " ")

@@ -24,14 +24,11 @@ beforeEach(() => {
 afterEach(() => rmSync(tmp, { recursive: true, force: true }))
 
 const oldLayout = () => mkdirSync(join(root, "state"), { recursive: true })
-
 function newLayout(): void {
   mkdirSync(join(root, "store"), { recursive: true })
   writeFileSync(join(root, "state"), "옮겼다\n")
 }
-
 const marks = () => (existsSync(join(root, "store-gate")) ? readdirSync(join(root, "store-gate")).filter((name) => /^\d+-/.test(name)) : [])
-
 // 옮기는 중인 폴더. owner 는 옮기는 쪽이 쥔 잠금의 내용이다
 function moving(owner: string | null): void {
   mkdirSync(join(root, "store-gate"), { recursive: true })
@@ -40,7 +37,6 @@ function moving(owner: string | null): void {
   mkdirSync(join(root, "store-gate", "mover.lock"))
   writeFileSync(join(root, "store-gate", "mover.lock", "owner"), owner)
 }
-
 const alivePids = (...pids: number[]) => ({
   signal(pid: number) {
     if (!pids.includes(pid)) throw Object.assign(new Error("없는 pid"), { code: "ESRCH" })

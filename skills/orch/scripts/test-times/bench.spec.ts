@@ -196,7 +196,6 @@ describe("기준 복사본", () => {
 
 // 프로세스를 띄우지 않는 가짜 실행. 띄운 명령과 연 파이프 수를 남기고, 정해 둔 결과를 순서대로 낸다
 type Ending = { out?: string; err?: string; report?: string; code?: number | null; signal?: string; error?: boolean }
-
 function fakeStart(endings: Ending[]) {
   const calls: { argv: string[]; pipes: number }[] = []
   function start(file: string, args: string[], options: SpawnOptions): ChildProcess {

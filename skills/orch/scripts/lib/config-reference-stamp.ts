@@ -108,7 +108,6 @@ const isCheckout = (scriptsDir: string) => existsSync(join(resolve(scriptsDir, "
 // 생성기를 띄우는 함수의 주입 자리다. 테스트가 상주 루프를 같은 프로세스에서 부를 때 생성기를 띄우지 않게 바꿔 끼운다.
 // lib/proc.ts 의 withRun 과 같게 이 호출에서 시작한 비동기 흐름에만 적용한다
 const spawners = new AsyncLocalStorage<typeof spawnSync>()
-
 export function withReferenceSpawn<T>(spawn: typeof spawnSync, action: () => T): T {
   return spawners.run(spawn, action)
 }

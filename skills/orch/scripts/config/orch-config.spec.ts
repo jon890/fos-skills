@@ -49,42 +49,35 @@ beforeEach(() => {
   }
 })
 afterEach(() => rmSync(dir, { recursive: true, force: true }))
-
 // 참고 파일 생성기가 묻는 ls-files 는 추적하지 않는다(1)로 답한다. 아무것도 커밋하지 않은 저장소와 같다
 const runner = (argv: string[], opts: RunOptions, refuse: Runner): RunResult => {
   if (argv[0] === "ps") return { code: 0, stdout: `${psCommand}\n`, stderr: "", timedOut: false }
   if (argv[0] === "git" && argv.includes("ls-files")) return { code: 1, stdout: "", stderr: "", timedOut: false }
   return repoGit(refuse)(argv, opts)
 }
-
 async function run(args: string[], extra: Record<string, string> = {}, cwd = repo) {
   const result = await withInprocReference(() => inProcess(() => orch(["config", ...args], startScript), { cwd, env: { ...env, ...extra }, runner }))
   assert.deepEqual(result.spawned, [], "자식 프로세스를 띄우지 않는다")
   return { status: result.code, stdout: result.stdout, stderr: result.stderr }
 }
-
 // 제품 함수를 바로 부를 때도 저장소 위치를 묻는 git 은 같은 실행기가 답한다. 던진 오류는 종료 코드 1 과 stderr 로 돌아온다
 async function direct(action: () => void) {
   const result = await inProcess(() => (action(), 0), { cwd: repo, env, runner })
   assert.deepEqual(result.spawned, [], "자식 프로세스를 띄우지 않는다")
   return result
 }
-
 function put(value: unknown) {
   mkdirSync(dirname(file), { recursive: true })
   writeFileSync(file, JSON.stringify(value))
 }
-
 function get() {
   return JSON.parse(readFileSync(file, "utf8"))
 }
-
 async function ok(args: string[], extra: Record<string, string> = {}, cwd = repo) {
   const result = await run(args, extra, cwd)
   assert.equal(result.status, 0, `${args.join(" ")}\n${result.stderr}`)
   return result
 }
-
 async function refused(args: string[], reason: RegExp, status = 1) {
   const before = existsSync(file) ? readFileSync(file, "utf8") : undefined
   const result = await run(args)

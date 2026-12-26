@@ -7,7 +7,6 @@ import { PublicGit } from "../../../tests/helpers/public-git.ts"
 import { checkPublicMerge, mergeProblem, parseNameStatus } from "./knowledge-public-merge.ts"
 
 let fake: PublicGit
-
 const test = (name: string, body: () => void) =>
   nodeTest(name, () => {
     fake = new PublicGit()

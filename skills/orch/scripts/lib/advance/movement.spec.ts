@@ -42,7 +42,6 @@ let tmp: string
 let mem: MemoryGit
 // git 을 부르면 답할 가짜. 테스트가 바꾸지 않으면 메모리 가짜가 답한다
 let gitAnswer: (args: string[], opts: RunOptions) => RunResult
-
 function test(name: string, body: () => unknown): void {
   nodeTest(name, () => {
     const runner = (argv: string[], opts: RunOptions = {}): RunResult => {

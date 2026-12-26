@@ -20,7 +20,6 @@ function slowSec(value: unknown): void {
   mkdirSync(join(fx.repo, ".orch"), { recursive: true })
   writeFileSync(join(fx.repo, ".orch", "config.json"), JSON.stringify({ pipeline: { slow_sec: value } }))
 }
-
 // 커밋 안 된 파일이 있어 앞 단계가 지우지 않는 머지된 워크트리
 function leftover(): string {
   const path = worktree("done")
@@ -28,7 +27,6 @@ function leftover(): string {
   writeFileSync(join(path, "draft.txt"), "x")
   return path
 }
-
 const entries = () => Object.keys(inWorld(() => loadEntries(fx.repo)))
 
 describe("주인 없음 단계의 확인 주기", () => {

@@ -15,7 +15,6 @@ useLoopHarness()
 
 const MIN = 60_000
 const later = (ms: number) => new Date(Date.now() + ms).toISOString()
-
 const limitedBy = (until: string) =>
   `gh pr list --state closed --author me --limit 100 가 종료 코드 1 로 끝났다: RATE-LIMITED ${until} graphql: API rate limit already exceeded. 다른 orch 호출이 한도 초과를 받아 이 시각까지 gh 를 부르지 않는다`
 
@@ -30,7 +29,6 @@ function sweep(next: () => { reasons: string[] | null; stderr?: string; code?: n
 
 const errorsOf = () => (loopState()?.errors ?? {}) as Record<string, string | null>
 const texts = (rows: Json[]) => rows.map((row) => String(row.text))
-
 // 앞 틱이 적은 알리지 않을 기한이 지난 것처럼 바꾼다
 function expire(key: string): void {
   const state = JSON.parse(readFileSync(orchFile("state", "loop.json"), "utf8")) as { errors: Json }
@@ -184,16 +182,13 @@ const repeat = (failure: MemoryFailure) => Array.from({ length: 20 }, () => fail
 
 // 열린 PR 을 추적하는 클라우드 작업 기록 하나. 이미 있으면 그대로 둔다
 const cloudFile = () => orchFile("state", "cloud-sessions.json")
-
 function cloud(): void {
   if (existsSync(cloudFile())) return
   const at = Date.now() - 10 * MIN
   const row = { state: "pr-open", pr: 1, prBy: "mark", prAt: at, startedAt: at, launchedAt: at, url: "https://claude.ai/code/session_fake01", notified: { start: true, ci: true } } as const
   write(cloudFile(), JSON.stringify([cloudRow("c", repo, row)]))
 }
-
 let head: string
-
 function gitRepo(): void {
   if (existsSync(join(repo, ".git"))) return
   const git = useGit(new MemoryGit())
@@ -201,7 +196,6 @@ function gitRepo(): void {
   must(git, ["push", "-q", "origin", "HEAD:refs/heads/feat/c"], repo)
   head = must(git, ["rev-parse", "HEAD"], repo).trim()
 }
-
 // 쓰기 권한이 있는 사람들(logins)의 해결되지 않은 스레드가 하나씩 달린 열린 클라우드 PR. failures 는 메서드마다의 실패다
 function reviewed(failures: Partial<Record<MemoryMethod, MemoryFailure[]>>, logins = ["me"]): void {
   gitRepo()
@@ -234,7 +228,6 @@ function reviewed(failures: Partial<Record<MemoryMethod, MemoryFailure[]>>, logi
     failures,
   })
 }
-
 const LIMITED_STEPS = {
   ci: (until: string) =>
     github({ state: { user: "me" }, lists: [{ query: {}, rows: [{ ...MINE, baseRefName: "main" }] }], failures: { "repos.requiredChecks": Array.from({ length: 20 }, () => limitFailure(until)) } }),

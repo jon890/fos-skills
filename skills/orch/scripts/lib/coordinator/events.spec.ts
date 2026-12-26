@@ -122,7 +122,6 @@ function lockFile(repo: string, event: string): string {
 }
 
 const PREFIXED = (event: string, line: string) => `[hook ${event}] ${line}`
-
 const out =
   (stdout: string, code = 0): Handler =>
   () => ({ code, stdout })

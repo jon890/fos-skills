@@ -401,12 +401,10 @@ test("조건 표의 대기 문구는 고정 목록과 같고 work-board 의 WAIT
 // 기능 이슈 참조(docs/features/orch/issue-tracking/design.md 의 "PR 본문의 이슈 참조")
 const ISSUE_URL = "https://github.com/jon890/fos-skills/issues/7"
 const issueBoard = { ok: true as const, value: [{ id: "feat-a", status: "doing", pr: "7", issue: ISSUE_URL }] }
-
 const link = (extra: Partial<{ linkedAt: string | null; prCreatedAt: string }> = {}) => ({
   ok: true as const,
   value: { issue: ISSUE_URL, linkedAt: "2026-12-07T00:00:00Z", prCreatedAt: "2026-12-07T01:00:00Z", ...extra },
 })
-
 const issueTexts = (body: string, extra: Parameters<typeof link>[0] = {}) => texts(snap({ boardItems: issueBoard, body: { ok: true, value: body, head: HEAD }, issueLink: link(extra) }))
 
 test("이슈를 연결한 항목의 PR 본문에 닫는 낱말이 있으면 준비됨을 막는다", () => {
@@ -663,7 +661,6 @@ test("초기화 시각은 한도 문구가 든 줄에서만 읽는다", () => {
 
 // 독립 검증(docs/features/merge/verify-before-merge/design.md 의 "머지 경로와 판정 자리"). 사건에서 상태를 계산하는 규칙은 verification.spec.ts 가 본다
 const PASSED = [request(7), assign(7), verified(7, HEAD)]
-
 const verificationReasons = (facts: FactValues, ask: ReadinessAsk = full) =>
   judgeReadiness(snap(facts), policy, ask).reasons.map(({ kind, stage, code, text, wait }) => ({ kind, stage, code, text, wait }))
 
@@ -702,10 +699,8 @@ test("통과한 검증만 커밋 판정을 달라고 하고, 유효하지 않으
 
 // 앞 통과를 이어 쓰는 설정(스펙 DECISION23). 충돌, 줄 비교, 경로는 lib/verification/commit.spec.ts 가 본다
 const CARRY: ReadinessPolicy = { ...policy, required: [], carryOver: { paths: [], labels: ["security"] } }
-
 const carriedWith = (over: FactValues = {}, needsBase = false): ReadinessSnapshot =>
   snap({ verification: { ok: true, value: PASSED }, verificationCommit: { ok: true, value: { base: "main", files: ["src/a.ts"], needsBase } }, labels: { ok: true, value: [], head: HEAD }, ...over })
-
 const codes = (snapshot: ReadinessSnapshot, ask: ReadinessAsk = full, p: ReadinessPolicy = CARRY) => judgeReadiness(snapshot, p, ask).reasons.map((r) => r.code)
 const WHY = "기준 브랜치 main 가 PR 이 고친 파일을 바꿨지만 PR 이 더하고 뺀 줄은 검증한 때와 같다(src/a.ts)"
 
@@ -898,7 +893,6 @@ const skipAsks: [string, ReadinessAsk][] = [
   ["직접 머지", full],
   ["상주 루프", loop],
 ]
-
 function judgeSkip(
   ask: ReadinessAsk,
   rows: unknown[],
@@ -1163,7 +1157,6 @@ test("묶기를 켠 저장소의 Draft 는 CI 가 돌지 않은 것만 머지 �
 
 // 봇의 한도 댓글(botQuotaLogins)을 가르는 조건. 시각과 타임라인 자리는 위의 테스트와 같은 꼴이다
 const quotaBots = [{ login: "codex-bot", receiptMarker: "<!-- r -->", requestComment: "@codex review" }]
-
 const quotaPost = (over: object = {}) => ({
   id: "q",
   author: { __typename: "Bot", login: "codex-bot" },
@@ -1171,7 +1164,6 @@ const quotaPost = (over: object = {}) => ({
   createdAt: "2026-12-18T09:38:00Z",
   ...over,
 })
-
 const headCommit = (oid = HEAD) => ({ __typename: "PullRequestCommit", commit: { oid } })
 const posted = (id: string) => ({ __typename: "IssueComment", id })
 

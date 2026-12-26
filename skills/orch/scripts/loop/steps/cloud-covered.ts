@@ -45,7 +45,6 @@ const checkDue = (row: CloudRecord, now: number) => now - (row.openCheckedAt ?? 
 
 // 옛 PR 이 닫혀 끝났지만 그 PR 이 남의 것일 수 있어 자기 PR 을 더 찾을 기록
 const seeking = (row: CloudRecord, now: number) => prGone(row) && row.prBy === "branch" && now - (row.endedAt ?? 0) < LATE_MS
-
 // 자기 PR 을 찾으면 번호를 바꿀 수 있는지. 보드를 읽지 못하면 settleBodies 가 바꾸지 않는다. 항목이 없는 작업은 보드를 보지 않는다
 function movable(repo: string, row: CloudRecord): boolean {
   try {
@@ -56,7 +55,6 @@ function movable(repo: string, row: CloudRecord): boolean {
     return false
   }
 }
-
 const seekDue = (repo: string, row: CloudRecord, now: number) => seeking(row, now) && checkDue(row, now) && movable(repo, row)
 
 // 클라우드 작업이 연 PR 만 판정한다

@@ -48,7 +48,6 @@ export const followupKey = (boardItem: string, pr: number): string => `${boardIt
 
 // 보드 미러 줄(lib/advance/followups.ts 의 mirrorStep)의 PR. `N. [wait] 배포 뒤 확인 (PR 123) · …` 꼴이다
 const FOLLOWUP_STEP = /^\s*\d+[.)]?\s+(?:\[[a-z]+(?::[^\]]*)?\]\s+)?배포 뒤 확인 \(PR (\d+)\) · /
-
 export function followupStepPr(text: string): number | null {
   const match = FOLLOWUP_STEP.exec(text)
   return match ? Number(match[1]) : null

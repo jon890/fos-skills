@@ -20,7 +20,6 @@ let other: string
 const refuse = (argv: string[]): RunResult => {
   throw new Error(`테스트는 프로세스를 띄우지 않는다: ${argv.join(" ")}`)
 }
-
 const gitFake = repoGit(refuse)
 // 주 checkout 을 묻는 판정은 가짜 git 아래에서 돈다
 const gitTest = (name: string, body: () => void) => test(name, () => withRun(gitFake, body))

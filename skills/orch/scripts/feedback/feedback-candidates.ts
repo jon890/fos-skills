@@ -25,9 +25,7 @@ const OPTIONS = {
   apply: { type: "boolean" as const },
   help: { type: "boolean" as const, short: "h" },
 }
-
 class Usage extends Error {}
-
 class Refused extends Error {}
 
 function migratedSlug(file: string, index: number): string {

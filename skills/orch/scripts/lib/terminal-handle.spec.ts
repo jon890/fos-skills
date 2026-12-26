@@ -25,7 +25,6 @@ afterEach(() => {
   rmSync(dir, { recursive: true, force: true })
 })
 const row = (handle: string, tabId = "tab", leafId = "leaf") => ({ handle, tabId, leafId, worktreePath: dir, connected: true })
-
 function setup(rows: unknown[], truncated = false) {
   const fake = fakeCommandRules(dir, "orca", [
     { args: ["terminal", "list"], stdout: JSON.stringify({ ok: true, result: { terminals: rows, truncated } }) },
@@ -35,7 +34,6 @@ function setup(rows: unknown[], truncated = false) {
   process.env.ORCA = fake.path
   return fake
 }
-
 test("실제 pane 과 다른 핸들이면 run-current 를 그 창의 핸들로 부른다", () => {
   const fake = setup([row("old", "other"), row("correct")])
   assert.deepEqual(orcaJson(["orchestration", "run-current"], { cwd: dir }), { ok: true, data: { run: { id: "wrong-run" } } })

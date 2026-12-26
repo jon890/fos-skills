@@ -49,17 +49,14 @@ function words(text: string): (string | null)[] {
 
 // git 을 한 번 부른다. args 는 git 뒤의 인자다. 시간을 넘기거나 띄우지 못하면 code 는 0 이 아니다. 테스트는 main 에 가짜를 넘긴다
 export type GitRun = (args: string[], opts: { cwd: string; timeoutMs: number }) => { code: number; stdout: string }
-
 const spawnGit: GitRun = (args, { cwd, timeoutMs }) => {
   const result = spawnSync("git", args, { cwd, encoding: "utf8", timeout: timeoutMs, maxBuffer: 4 * 1024 * 1024, stdio: ["ignore", "pipe", "pipe"] })
   return { code: result.status ?? 1, stdout: result.stdout ?? "" }
 }
-
 // 훅 한 번의 git 실행과 마감 시각. main 이 부를 때마다 다시 정한다
 let runGit: GitRun = spawnGit
 let deadline = Date.now() + 2_000
 let answers = new Map<string, string | null>()
-
 function git(cwd: string, prefix: string[], args: string[]): string | null {
   const remaining = deadline - Date.now()
   if (remaining <= 0) return null
@@ -217,7 +214,6 @@ function rejection(command: string, initialCwd: string): string | null {
 }
 
 const commitReason = "orch: 커밋 제목에 글자 \\n\\n 이나 셸·파이썬 코드가 있다. 메시지를 파일로 쓰고 `git commit -F <파일>` 로 다시 한다. 본문의 코드 예시와 낱개 \\n 은 허용한다."
-
 // 훅 입력을 읽어 막을 때만 거절 JSON 을 낸다. 늘 0 이다. 테스트는 readInput 으로 입력을, gitRun 으로 가짜 git 을 넘겨 이 프로세스에서 부른다
 export function main(readInput: () => string = () => readFileSync(0, "utf8"), gitRun: GitRun = spawnGit): number {
   runGit = gitRun

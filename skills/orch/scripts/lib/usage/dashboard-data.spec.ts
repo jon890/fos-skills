@@ -71,17 +71,14 @@ function record(repo: string, pr: number, ended: string, extra: Record<string, u
     ...extra,
   }
 }
-
 function state(root: string) {
   const s = join(root, ".orch", "state")
   mkdirSync(s, { recursive: true })
   return s
 }
-
 function write(root: string, name: string, rows: unknown[]) {
   writeFileSync(join(state(root), name), rows.map((r) => JSON.stringify(r)).join("\n") + "\n")
 }
-
 const ctx = (): Context => ({ now: NOW, prices, home: null, coordinator: createCoordinatorReader(), table: TABLE })
 
 beforeEach(() => {
@@ -203,7 +200,6 @@ test("개요 카드는 고른 저장소와 기간의 끝난 작업으로 계산�
 const SCOPE = "사용 한도는 계정 전체 값이라 저장소 고르기와 상관없이 같다."
 const PAST = "2026-12-07T08:00:00.000Z"
 const AHEAD = "2026-12-14T08:00:00.000Z"
-
 const weekly = (provider: string, resets_at: string, limit = provider === "codex" ? "codex 주간" : "주간") => ({
   provider,
   account: "acct",
@@ -214,7 +210,6 @@ const weekly = (provider: string, resets_at: string, limit = provider === "codex
   last_at: PAST,
   resets_at,
 })
-
 function limitOverview(...cycles: ReturnType<typeof weekly>[]) {
   writeFileSync(join(state(a), "limit-cycles.json"), JSON.stringify(Object.fromEntries(cycles.map((c, i) => [`k${i}`, c]))))
   const got = overviewJson(snapshot(ctx()), ctx(), "all", "this-week")
@@ -767,7 +762,6 @@ const sonnet = { agent: "claude", model: "claude-sonnet-5-5", effort: "medium" }
 const sol = { agent: "codex", model: "gpt-6.2-sol", effort: "medium" }
 const HOUR = 3600_000
 const iso = (at: number) => new Date(at).toISOString()
-
 const run = (dispatch: string, at: number, worker: typeof opus, tokens: unknown, extra: Record<string, unknown> = {}) => ({
   dispatch,
   at: iso(at),
@@ -776,22 +770,18 @@ const run = (dispatch: string, at: number, worker: typeof opus, tokens: unknown,
   tokens,
   ...extra,
 })
-
 // opus 하나로 연 PR. 입력 100만 토큰이 5달러다
 const paid = (pr: number, ended: number, dollars: number | null, extra: Record<string, unknown> = {}, minutes = 60) => {
   const tokens = dollars === null ? null : M(dollars * 200_000)
   return record("test/alpha", pr, iso(ended), { tokens, tokens_source: tokens ? "session" : "unavailable", ...extra }, [run(`p-${pr}`, ended - minutes * 60_000, opus, tokens, { opened_pr: true })])
 }
-
 const closed = (ended: number) => ({ outcome: "closed", merged_at: null, closed_at: iso(ended) })
-
 function onlyAlpha(...rows: unknown[]): Context {
   process.env.ORCH_DASHBOARD_REPOS = a
   write(a, "routing-log.jsonl", rows)
   write(a, "launch-history.jsonl", [])
   return ctx()
 }
-
 function claudeSession(checkout: string, name: string, turns: Array<{ at: number; input: number; model?: string }>, command?: string): void {
   const project = join(dir, "home", ".claude", "projects", claudeProjectName(checkout))
   mkdirSync(project, { recursive: true })
@@ -802,14 +792,12 @@ function claudeSession(checkout: string, name: string, turns: Array<{ at: number
   }))
   writeFileSync(join(project, `${name}.jsonl`), rows.map((r) => JSON.stringify(r)).join("\n") + "\n")
 }
-
 // beta 에 띄우기 기록 파일을 둔다. touched 는 파일을 마지막으로 고친 시각이다
 function launched(row: ReturnType<typeof live>, touched = NOW): void {
   const file = join(state(b), "launched-workers", `${row.dispatch}.json`)
   writeFileSync(file, JSON.stringify(row))
   utimesSync(file, touched / 1000, touched / 1000)
 }
-
 const activeOf = (c = ctx()) => tasksJson(snapshot(c), c, b, "this-week")[0].active
 
 test("기간마다 그 안에 끝난 PR 만 더하고 바로 앞의 같은 길이 기간과 비교한다", () => {

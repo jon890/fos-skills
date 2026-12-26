@@ -199,10 +199,8 @@ const STATE_WAIT_SEC = "1800"
 const REMOTE_RETRY_MS = 60_000
 
 class Usage extends Error {}
-
 // 잠금을 기다리는 중에 INT 나 TERM 을 받았다. main 이 128+신호 번호로 바꾼다
 class Stopped extends Error {}
-
 // ps 가 0 이 아닌 코드로 끝났다. 신호로 죽었는지(128 초과) 보려고 코드를 함께 둔다
 class PsFailed extends Error {
   code: number
@@ -923,7 +921,6 @@ function pause(ms: number, until?: Promise<unknown>): Promise<void> {
 // started 부터 pollMs 를 쉰 동안 기다린 시간. 쉬는 사이 컴퓨터가 잠들었거나 시계가 바뀌어 차이가 크게 어긋나면 쉬려던 시간만 센다.
 // 잠든 시간까지 세면 깨자마자 대기 초과로 끝나거나 CPU 기준을 넘긴다
 const PAUSE_SLACK_MS = 60_000
-
 function pausedMs(started: number, pollMs: number): number {
   const passed = Date.now() - started
   return passed < 0 || passed > pollMs + PAUSE_SLACK_MS ? pollMs : passed
@@ -1071,7 +1068,6 @@ const ORCH_COMMAND = new RegExp(String.raw`^(?:${FOLDER}|\S*\/)?node(?:\s+-\S+)*
 // 없으면 orch 진입점(명령줄에 bin/orch.ts 가 든 조상), 그 위로 이어진 실행기(bin/orch)나 다른 번들의 진입점, 그것을 부른 프로세스를 모두 본다. 그것도 없으면 빈 목록이다.
 // 실행기는 자식이 끝날 때까지 살아 있어, 실행기만 보면 셸이 사라져도 모른다. 부른 프로세스만 보면 `bash -c "orch ..."` 처럼 셸이 실행기로 바뀐 뒤 실행기만 죽은 것을 모른다
 export type Watched = { pid: number; label: string }
-
 export function findWatched(rows: PsRow[], selfPid: number): Watched[] {
   const byPid = new Map(rows.map((row) => [row.pid, row]))
   const chain: PsRow[] = []

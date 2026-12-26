@@ -104,7 +104,6 @@ function runMorning(now: Date, afterWrite?: (kind: "report" | "decision") => voi
 
 const starting = (lines: string[], head: string) => lines.filter((line) => line.startsWith(head))
 const previewDir = () => join(repo, ".orch", "previews", "night-log-2026-12-12")
-
 const cut = (at: "report" | "decision") => (kind: "report" | "decision") => {
   if (kind === at) throw new Error("끊김")
 }

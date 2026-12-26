@@ -16,7 +16,6 @@ const USAGE = "orch routing recommend --row <행> [--json]"
 const options = { row: { type: "string" }, json: { type: "boolean" }, help: { type: "boolean", short: "h" } } as const
 
 const number = (value: number | null | undefined) => (value == null ? "-" : Number(value.toFixed(4)))
-
 const show = (m: Metric | undefined) =>
   m === undefined ? "미기록" : [m.value == null ? "미기록" : number(m.value), `관측 ${m.observed}건`, ...Object.entries(m.reasons).map(([reason, count]) => `${reason} ${count}건`)].join(" · ")
 

@@ -278,7 +278,6 @@ describe("기다리는 단계만 남은 항목", () => {
 // 여기부터 PR 줄(docs/features/board/board-feature-pr-rows 의 REQ2, REQ6). 설계 머지의 PR 나눔 표로 줄을 만들고 줄의 PR 머지를 반영한다
 const ROW_SPEC = ["# 기능", "", "## 요구사항과 인수 조건", "", "| ID | 요구사항 | 인수 조건 |", "| --- | --- | --- |", "| REQ1 | 저장 | 저장된다 |", "| REQ2 | 화면 | 보인다 |", ""].join("\n")
 const rowDesign = (...rows: string[]) => ["# 설계", "", "## PR 나눔", "", "| 번호 | 이름 | 맡는 요구사항 | 앞 PR |", "| --- | --- | --- | --- |", ...rows, ""].join("\n")
-
 const designWorkerItem = () => ({
   id: "a",
   status: "doing",
@@ -288,9 +287,7 @@ const designWorkerItem = () => ({
   workers: [{ worktree: "old", role: "impl", pr: 77, "feature-steps": "1", status: "done" }],
   details: [step("1. 기능 technical-design", false)],
 })
-
 const rowsOf = (item: Json) => (item["pr-rows"] ?? []) as { id: string; number: number | null; name: string; status: string; prs: { number: number; merged?: boolean }[] }[]
-
 // 설계 PR #77 이 머지돼 PR 줄 둘(저장, 화면)이 생긴 보드
 async function boardWithRows(): Promise<Json> {
   states["77"] = "MERGED"
@@ -553,7 +550,6 @@ const lastRowItem = (extra: Json = {}): Json => {
     ...extra,
   }
 }
-
 const exclude = (pr: string, id = "a") => withRun(repoRunner, () => updateFollowState(tmp, (state) => setRecord(state, id, pr, { state: "ignored", mergedAt: "", stages: [], notified: null })))
 
 test("근거 없는 PR 만 남은 항목도 시각 대기를 끝내고, 다른 항목이 앞에 있어도 그 PR 의 기록을 남긴다", async () => {

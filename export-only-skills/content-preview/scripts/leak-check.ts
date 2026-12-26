@@ -27,7 +27,6 @@ export type Hit = { line: number; text: string; rule: string }
 
 // 같은 길이의 백틱 묶음으로 감싼 인라인 코드를 지운다
 const INLINE_CODE = /(?<!`)(`+)(?!`)[\s\S]*?(?<!`)\1(?!`)/g
-
 // 목록·인용·제목 표시를 떼고 표 칸으로 나눠 각 조각을 따로 본다
 const segments = (line: string): string[] =>
   line

@@ -14,21 +14,17 @@ const TWO = design(["| 1 | 저장 | REQ1 | - |", "| 2 | 화면 | REQ2 | 1 |"])
 
 let repo: string
 let mem: MemoryGit
-
 function runner(argv: string[], opts: RunOptions = {}): RunResult {
   if (argv[0] !== "git") throw new Error(`git 밖의 명령을 불렀다: ${argv.join(" ")}`)
   return mem.run(argv.slice(1), { cwd: opts.cwd })
 }
-
 const designTable = (...args: Parameters<typeof realDesignTable>) => withRun(runner, () => realDesignTable(...args))
 const designNewer = (...args: Parameters<typeof realDesignNewer>) => withRun(runner, () => realDesignNewer(...args))
-
 const git = (...args: string[]) => {
   const r = mem.run(["-C", repo, ...args])
   assert.equal(r.code, 0, r.stderr)
   return r.stdout.trim()
 }
-
 const commit = (files: Record<string, string>) => {
   for (const [file, text] of Object.entries(files)) {
     mkdirSync(dirname(join(repo, file)), { recursive: true })
@@ -38,7 +34,6 @@ const commit = (files: Record<string, string>) => {
   git("-c", "user.name=t", "-c", "user.email=t@t", "commit", "--allow-empty", "-q", "-m", "c")
   return git("rev-parse", "HEAD")
 }
-
 beforeEach(() => {
   repo = realpathSync(mkdtempSync(join(tmpdir(), "design-table-")))
   mem = new MemoryGit()

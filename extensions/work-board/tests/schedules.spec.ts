@@ -3,7 +3,6 @@ import assert from "node:assert/strict"
 import { nextCron, updateSchedules, visibleSchedules, scheduleLine, scheduleDetail, scheduleSoon, sortSchedules, cronText, promptTitle, whenText } from "../hooks/schedules.js"
 
 let moduleIndex = 0
-
 async function freshWatchSchedule() {
   const module = await import("../hooks/register.js?test=" + ++moduleIndex)
   return module.watchSchedule

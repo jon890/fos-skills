@@ -24,7 +24,6 @@ function proposal(stdout: string) {
     problems: { path: string }[]
   }
 }
-
 const item = (p: ReturnType<typeof proposal>, key: string) => p.items.find((i) => i.key === key)!
 
 test("제안은 기준 브랜치, 필수 체크, 검증 명령과 근거를 보이고 후보 명령을 실행하거나 설정과 지시서를 쓰지 않는다", async () => {

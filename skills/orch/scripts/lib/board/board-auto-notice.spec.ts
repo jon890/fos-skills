@@ -13,9 +13,7 @@ import { autoNoticeLine, notifyAuto as realNotifyAuto, type AutoRecord } from ".
 const refuse: Runner = (argv) => {
   throw new Error(`테스트는 프로세스를 띄우지 않는다: ${argv.join(" ")}`)
 }
-
 const answer = repoGit(refuse)
-
 // lib/proc 의 run 과 modules/kit/git-exec 의 gitExec 둘 다 같은 가짜로 답한다
 const notifyAuto = (...args: Parameters<typeof realNotifyAuto>) =>
   withGitExec(
@@ -51,9 +49,7 @@ const record = (at: string, pr = "77"): AutoRecord => ({
   before: { lines: { "1": { text: "1. 기능 technical-design", done: false }, "2": null }, fields: { "merged-pr": null } },
   after: { lines: { "1": { text: "1. 기능 technical-design", done: true }, "2": { text: "2. [ask] 기능 implementation 1/1", done: false } }, fields: { "merged-pr": 77 } },
 })
-
 const write = (...items: Record<string, unknown>[]) => writeFileSync(board, JSON.stringify({ items }))
-
 function recorder() {
   const sent: { kind: string; pr: number | null; text: string; run: string | null }[] = []
   return {

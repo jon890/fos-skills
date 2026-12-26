@@ -156,7 +156,6 @@ function pr(number: number, rollup: Json[], extra: Json = {}): Json {
 // 이번 실행의 GitHub 메모리 모델 명세. rules 는 main 의 필수 체크(기본은 test 하나)나 규칙 조회의 실패다.
 // 같은 base 의 열린 PR 조회는 빈 목록, 나머지 pr list 는 rows 로 답한다. extra 는 PR 사실과 check run 같은 상태와 메서드 실패를 더한다
 type Extra = { state?: Partial<MemoryState>; failures?: MemorySpec["failures"] }
-
 function github(rows: Json[], rules: string[] | "plan-limited" | MemoryFailure = ["test"], listCode = 0, extra: Extra = {}): void {
   const failed = !Array.isArray(rules) && rules !== "plan-limited"
   writeMemorySpec(env.GITHUB_MEMORY!, {

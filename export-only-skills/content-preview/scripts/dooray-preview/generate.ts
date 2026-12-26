@@ -102,7 +102,6 @@ export function unrenderedWarning(names: string[]): string {
 // 사람 멘션 링크 중 제목이 없는 꼴을 찾는다. 코드 안의 예시는 뺀다.
 // 제목 없는 꼴로 보낸 메시지가 실제로 깨졌다(2026-12-17). 제목이 있는데 확인된 꼴이 아닌 링크는 unverifiedMentions 가 맡는다.
 const MENTION_TITLE = new RegExp(`${PY_SPACE}"[^"\\n]*"${PY_SPACE}*\\)$`, "u")
-
 const memberLinks = (md: string) => {
   const text = md.replace(CODE_FENCE_ALL, "").replace(INLINE_CODE_ALL, "")
   return [...text.matchAll(ANY_LINK_ALL)].map((match) => match[0]).filter((token) => MEMBER_URL.test(token) && !MENTION_FULL.test(token))

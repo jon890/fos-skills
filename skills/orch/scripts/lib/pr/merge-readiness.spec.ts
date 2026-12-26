@@ -82,7 +82,6 @@ function readiness<T>(memory: MemoryGitHub, git: ReturnType<typeof fakeRun>, act
 
 // 메모리 모델이 받은 호출. PR 조회는 읽은 필드를 붙인다
 const portCalls = (memory: MemoryGitHub) => memory.calls.map((c) => (c.method === "pulls.view" ? `pulls.view ${String(c.args[1])}` : c.method))
-
 // git 만 받는 함수 가짜. gh 실행 파일을 띄우려 하면 테스트가 실패한다
 function gitOnly(rules: Parameters<typeof fakeRun>[0][string] = [{ code: 1 }]): ReturnType<typeof fakeRun> {
   const fake = fakeRun({ git: rules })
@@ -522,7 +521,6 @@ test("이슈 기록이 없으면 연결 시각이 없어 링크가 빠진 본문
 
 const ignoreRecord = (item: string, pr: string) => JSON.stringify({ prs: { [item]: { [pr]: { state: "ignored", mergedAt: "", stages: [], notified: null } } } })
 type Known = NonNullable<Parameters<typeof checkReadiness>[2]>["known"]
-
 const issueOf = (repo: string, known?: Known) =>
   readiness(github({ createdAt: "2026-12-08T00:00:00Z", body: "본문" }), gitOnly(), () => checkReadiness(target(repo), { scope: "light", only: ["issue"] }, { known }))
 
@@ -547,7 +545,6 @@ test("연결 기록이 깨져 제외했는지 모르면 이슈 링크가 없는 
 
 // 독립 검증 기록 읽기. 커밋 판정의 규칙은 lib/verification/commit.spec.ts 가 본다
 const verificationOf = (repo: string, memory: MemoryGitHub, git: ReturnType<typeof fakeRun>) => readiness(memory, git, () => checkReadiness(target(repo), { scope: "full", only: ["verification"] }))
-
 const judging = (git: ReturnType<typeof fakeRun>) =>
   git
     .calls()
@@ -668,7 +665,6 @@ function overlapped(t: Parameters<typeof tempDir>[1], config: unknown) {
   }
   return ask
 }
-
 const ON = { enabled: true, reverify_paths: ["src/auth/**"], reverify_labels: ["security"] }
 
 test("설정을 적지 않았거나 끈 저장소는 겹친 PR 을 지금처럼 다시 검증으로 막고 GitHub 를 부르지 않는다", async (t) => {
@@ -695,18 +691,15 @@ function skipRepo(t: Parameters<typeof tempDir>[1], authors: string[]): string {
   writeFileSync(join(repo, ".orch", "config.json"), JSON.stringify({ queue: { auto_review: { review_checks: ["claude-review"], skip_authors: authors } } }))
   return repo
 }
-
 // 그 HEAD 의 커밋을 만든 계정. GitHub 가 커밋에 연결한 author 와 committer 다
 const BOT_USER = { login: "release-bot[bot]", type: "Bot" }
 const WORKER = { login: "worker", type: "User" }
 const commitRow = (sha: string, user: object | null, parents: string[] = ["0".repeat(40)]) => ({ sha, author: user, committer: user, parents: parents.map((one) => ({ sha: one })) })
 const COMMITS = "repos/o/r/pulls/7/commits?per_page=100"
-
 function withCommits(memory: MemoryGitHub, rows: unknown[]): MemoryGitHub {
   memory.state.rest[COMMITS] = [rows]
   return memory
 }
-
 const skippedPr = (author: Record<string, unknown>, conclusion = "SKIPPED"): PrFacts => ({ author, statusCheckRollup: [{ name: "claude-review", status: "COMPLETED", conclusion }] })
 
 test("직접 거는 머지와 상주 루프는 건너뛴 리뷰 체크를 작성자에 따라 같은 결과로 판정한다", async (t) => {
@@ -790,7 +783,6 @@ function botRepo(t: Parameters<typeof tempDir>[1], review: Record<string, unknow
   const judge = (memory: MemoryGitHub, head: string, ask = REVIEW_ASKS[0]) => withGitHub(memory, () => withRun(run, () => checkReadiness(target(repo, { head }), ask)))
   return { first, commit, merge, memoryAt, judge }
 }
-
 const commitReads = (memory: MemoryGitHub) => memory.calls.filter((call) => call.method === "repos.rest").length
 
 test("건너뛴 리뷰는 봇의 커밋과 기준 브랜치 합치기만 있을 때 인정하고, 자동 머지와 직접 건 큐와 봇 PR 단계가 같은 결과를 낸다", async (t) => {
@@ -1152,7 +1144,6 @@ const LIMIT = { output: { title: "You've hit your weekly limit · resets 5pm (UT
 const jobUrl = (run: number, job: number, slug = "o/r") => `https://github.com/${slug}/actions/runs/${run}/job/${job}`
 const statusRow = { context: "claude-review", state: "FAILURE", targetUrl: "https://github.com/o/r/actions/runs/10" }
 const jobRow = (name: string, run: number, job: number, slug?: string) => ({ name, conclusion: "FAILURE", detailsUrl: jobUrl(run, job, slug) })
-
 function quotaNames(rows: Record<string, unknown>[], change: (state: MemoryGitHub["state"]) => void = () => {}): string[] {
   forgetRunMemo()
   const memory = github()

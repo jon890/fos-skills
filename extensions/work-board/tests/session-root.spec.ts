@@ -4,7 +4,6 @@ import { test } from "node:test"
 import assert from "node:assert/strict"
 
 let moduleIndex = 0
-
 async function freshStartFolder() {
   const module = await import("../hooks/register.js?session-root=" + ++moduleIndex)
   return { startFolder: module.startFolder }

@@ -12,7 +12,6 @@ import type { SessionUsage, TokenReader, Tokens, Window } from "../../core/token
 import { usageOf } from "./session-usage.ts"
 
 const num = (v: unknown): number => (typeof v === "number" && Number.isFinite(v) && v >= 0 ? v : 0)
-
 const names = (dir: string): string[] => {
   try {
     return readdirSync(dir)
@@ -20,7 +19,6 @@ const names = (dir: string): string[] => {
     return []
   }
 }
-
 function realPathOr(file: string): string {
   try {
     return realpathSync(file)
@@ -54,7 +52,6 @@ export function claudeSessionFiles(dir: string): string[] {
 }
 
 type SessionTurn = { id: string; at: number; model: string | null; tokens: Tokens }
-
 function parseTurns(text: string): SessionTurn[] {
   const turns = new Map<string, SessionTurn>()
   for (const line of text.split("\n")) {

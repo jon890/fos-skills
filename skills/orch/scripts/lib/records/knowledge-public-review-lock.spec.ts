@@ -40,7 +40,6 @@ afterEach(() => {
 
 const answered = (stdout: string): RunResult => ({ code: 0, stdout, stderr: "", timedOut: false })
 const envelope = (result: unknown) => answered(JSON.stringify({ ok: true, result }))
-
 // 메일함은 승인 파일의 누름 기록으로 만든다. 누름마다 신호가 하나씩 도착한 것과 같다
 function messages(): unknown[] {
   return readApprovals(repo)
@@ -54,7 +53,6 @@ function messages(): unknown[] {
       payload: { source: "board-approval", action: e.press!.action, id: e.id, version: e.version, nonce: e.press!.nonce },
     }))
 }
-
 function runner(argv: string[], opts: RunOptions): RunResult {
   if (argv[0] !== ORCA) return repoRunner(argv, opts, () => ({ code: 127, stdout: "", stderr: "refused", timedOut: false }))
   if (argv.includes("run-current")) return envelope({ run: { id: "run_main" } })
@@ -62,7 +60,6 @@ function runner(argv: string[], opts: RunOptions): RunResult {
   if (argv.includes("inbox")) return envelope({ messages: messages() })
   return envelope({ workers: [], scope: { source: "all" }, page: {} })
 }
-
 const test = (name: string, body: () => Promise<void>) =>
   nodeTest(name, () =>
     withGitExec(
@@ -143,7 +140,6 @@ function world() {
   const states = () => cards().map((e: Approval) => e.state)
   return { key, id, tick, add, cards, newest, press, expire, tamper, cut, states, confirm, bundle: () => readStore(repo).bundles[key] }
 }
-
 // 어긋난 v1 을 새로 올릴 차례인 묶음
 async function voided() {
   const t = world()
@@ -231,9 +227,7 @@ function breakApprovals(cut = 10): { file: string; text: string; good: string } 
   writeFileSync(file, text)
   return { file, text, good }
 }
-
 const BROKEN = /^KNOWLEDGE-PUBLIC-WAIT 승인 파일이 깨져 사용자의 답을 읽을 수 없다: (\S+) \((.+)\)\. 읽을 수 있을 때까지 .*다음: 파일 경로와 이유를 사용자에게 알린다\. 고칠지는 사용자가 정하고/
-
 // 파일을 그대로 두고 까닭, 경로, 할 일을 한 번만 알린다
 async function waitsOnce(t: ReturnType<typeof world>, { file, text }: { file: string; text: string }) {
   const log = [...(await t.tick()), ...(await t.tick()), ...(await t.tick())]

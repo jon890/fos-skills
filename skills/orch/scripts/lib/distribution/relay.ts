@@ -666,7 +666,6 @@ export function pullHandoff(env: Env, id: string, openHandoffs: Set<string>): Re
 // ---- 틱마다의 다시 보내기 ----
 
 type Clock = { sent: string | undefined; retried: string | undefined; acked: string | undefined; noticed: string | undefined }
-
 function next(c: Clock, due: boolean | undefined, now: number): "now" | "resend" | "notice" | null {
   if (due) return "now"
   return resendAction({ sentAt: time(c.sent), retriedAt: time(c.retried), ackedAt: time(c.acked), noticedAt: time(c.noticed) }, now)
@@ -792,7 +791,6 @@ const undelivered = (rec: RelayRecord): boolean => rec.role === "ask" && rec.sta
 
 // 질문한 worker 의 상태. 끝난 것과 읽지 못한 것을 나눈다. 읽지 못했으면 다음 틱에 다시 본다
 type Asker = { state: "live" | "ended"; handle: string } | { state: "unknown"; error: string }
-
 function askerOf(dispatch: string): Asker {
   const shown = orcaJson<{ dispatch?: { status?: unknown; assigneeHandle?: unknown }; worker?: { agentTerminalHandle?: unknown } }>(["orchestration", "worker-show", "--dispatch", dispatch])
   // 없어진 dispatch 는 다시 살아나지 않는다
@@ -835,7 +833,6 @@ const ENDED = " ended"
 const isUnsure = (rec: RelayRecord): boolean => rec.noticedRun !== undefined && [UNSURE, UNSURE + TOLD, UNSURE + ENDED].some((mark) => rec.noticedRun!.endsWith(mark))
 const TAKE_OVER = "코디네이터가 다시 띄운 worker 에게 전하고"
 const deliveredMark = (id: string) => `\`orch relay show ${id} --delivered\` 를 부른다`
-
 const unsureLine = (told: string, id: string, why: string) =>
   `${told} worker 에게 갔는지 모른다(${oneLine(why)}). 다시 보내지 않는다. worker 화면을 확인하고 받지 않았을 때만 \`orch relay show ${id}\` 의 답을 직접 전한다. 받았거나 전했으면 ${deliveredMark(id)}`
 

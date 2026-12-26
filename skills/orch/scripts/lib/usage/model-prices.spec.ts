@@ -15,7 +15,6 @@ const line = (model: string, input: number, output: number | null | undefined, c
   checked: "2026-12-12",
   source: "테스트",
 })
-
 // half 는 출력 단가를 모르는 모델이다
 const prices = modelPrices([line("claude-opus-5-5", 4, 20, 0.2, 5), line("gpt-6.2-sol", 2, 10, 0.1, null), line("half", 1, undefined, 0.1, null)])
 

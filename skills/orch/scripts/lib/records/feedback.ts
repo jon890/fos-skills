@@ -9,16 +9,13 @@ export { FIELDS, parse, TARGETS, validStatus, type Candidate, type Field } from 
 export function targetOf(candidate: Candidate): string {
   return candidate.values.대상 || "확인 필요"
 }
-
 export function isCore(candidate: Candidate): boolean {
   return targetOf(candidate) !== "이 저장소"
 }
-
 export function acceptedPr(candidate: Candidate): number | null {
   const match = /^채택 #([1-9]\d*)$/.exec(candidate.values.상태)
   return match ? Number(match[1]) : null
 }
-
 export function duplicateOf(candidate: Candidate): string | null {
   const match = /^기각\(중복:\s*([^/()]+\/)?([a-z0-9-]+)\)$/.exec(candidate.values.상태)
   return match ? `${match[1] || ""}${match[2]}` : null
@@ -88,7 +85,6 @@ function labeled(lines: string[], labels: string[]): string | undefined {
 }
 
 export type Legacy = { title: string; values: Record<Field, string> }
-
 // 명시된 칸만 옮기고, 읽지 못한 원문은 근거에 남긴다.
 export function parseLegacy(text: string, source: string): Legacy[] {
   const lines = text.split(/\r?\n/)

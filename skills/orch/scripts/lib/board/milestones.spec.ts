@@ -16,12 +16,10 @@ const advanceCommands = (...given: Parameters<typeof advanceOps>) => {
   const got = advanceOps(...given)
   return { cmds: got.ops.map(opArgs), done: got.done }
 }
-
 const mergedCommands = (...given: Parameters<typeof mergedOps>) => {
   const got = mergedOps(...given)
   return { cmds: got.ops.map(opArgs), done: got.done }
 }
-
 const prMergeEdits = (...given: Parameters<typeof prMergeOps>) => prMergeOps(...given).map(opArgs)
 
 const saved = { ORCH_DIR: process.env.ORCH_DIR, GIT_CEILING_DIRECTORIES: process.env.GIT_CEILING_DIRECTORIES }

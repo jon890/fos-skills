@@ -16,7 +16,6 @@ beforeEach(() => {
 afterEach(() => rmSync(dir, { recursive: true, force: true }))
 
 const auto = { kind: "merge", pr: "10", extend: false } as const
-
 const ok = (...ops: BoardOp[]) => {
   const done = transact(file, () => ops)
   assert.equal(done.ok, true, JSON.stringify(done))
@@ -42,16 +41,13 @@ const row = (number: number, ...prs: { number: number; merged?: boolean }[]) => 
   prs: prs.map((pr) => ({ repo: "", ...pr })),
   status: "계획 전",
 })
-
 const merged = (number: number) => ({ number, merged: true })
 const open = (number: number) => ({ number })
-
 const seed = (item: Record<string, unknown>, stepDone = true) =>
   writeFileSync(
     file,
     JSON.stringify({ items: [{ id: "a", title: "항목", status: "doing", worktree: "w", feature: "docs/features/a", details: [{ text: "1. 기능 technical-design", done: stepDone }], ...item }] }),
   )
-
 const move = (number: number, pr: string, explicit = true): BoardOp => ({ kind: "pr-row", id: "a", number, move: pr, ...(explicit ? { merged: true } : {}) })
 const detach = (number: number, pr: string): BoardOp => ({ kind: "pr-row", id: "a", number, detach: pr })
 const merge70 = { kind: "merge", pr: "70", extend: false } as const
@@ -60,7 +56,6 @@ const fieldMerge: BoardOp = { kind: "set", id: "a", fields: { pr: "", "merged-pr
 const undo: BoardOp = { kind: "undo", id: "a" }
 // 이름이 차례대로 주어진 줄인 설계 표. 순번은 앞에서부터 1 이다
 const table = (...names: number[]) => names.map((name, at) => ({ number: at + 1, name: `줄 ${name}`, requirements: [], predecessors: [] }))
-
 // 상태, 마지막 PR, 워크트리, 줄마다 걸린 PR(머지는 m)
 const state = () => {
   const [item] = readBoard(file).items

@@ -13,10 +13,8 @@ import { REPO_ROOT } from "../lib/boundary.ts"
 
 const README = (name: string) =>
   `# ${name}\n\n반복하던 수고를 덜어 준다.\n\n## 이럴 때 쓴다\n\n- 상황\n\n## 사용 예시\n\n\`\`\`text\n## 코드 블록 안의 제목은 절이 아니다\n\`\`\`\n\n## 받는 것\n\n- 결과\n\n## 함께 쓰는 스킬\n\n- 다른 스킬\n`
-
 const CHANGELOG = (name: string) =>
   `# CHANGELOG: ${name}\n\n## 2.1.0 (2026-10-25)\n\n- 새 명령을 더했다\n- 호환성: 옛 옵션을 지웠다\n\n## 2.0.0 (2026-10-20)\n\n- 단계를 줄였다\n\n## 1.0.0 (2026-10-01)\n\n- 처음 만들었다\n`
-
 const SKILL_MD = '---\nname: x\nmetadata:\n  version: "2.1.0"\n---\n'
 
 function write(root: string, path: string, text: string): void {

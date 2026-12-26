@@ -98,7 +98,6 @@ function rootAfter(file: string, inherited: { root?: string; id?: string } = {})
   }
   return now
 }
-
 const started = (source: string, cwd: string, session = "s1") => JSON.stringify({ hook_event_name: "SessionStart", source, cwd, session_id: session })
 
 test("세션을 시작하면 띄운 폴더와 세션 id 를 적는다", (t) => {

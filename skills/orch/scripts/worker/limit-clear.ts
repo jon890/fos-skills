@@ -27,5 +27,4 @@ export function main(args: string[]): number {
     return error instanceof TypeError ? 2 : 1
   }
 }
-
 if (import.meta.main) process.exitCode = main(process.argv.slice(2))

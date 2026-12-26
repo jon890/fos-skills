@@ -175,7 +175,6 @@ function setup(t: TestContext) {
     writeClaim,
   }
 }
-
 type Ctx = ReturnType<typeof setup>
 
 function both(r: Done): string {

@@ -249,14 +249,12 @@ test("재시도 시간 상한에 닿으면 시작 여부를 확인하라고 알�
 // ---- 시작 전에 잠깐의 문제로 거절된 항목 ----
 
 const LOST: LaunchRetry = { cause: "network", reason: "fatal: unable to access: Could not resolve host: github.com" }
-
 const refused = (retry: LaunchRetry | null, stderr = "거부: origin 을 받지 못했다"): RunResult => ({
   code: 1,
   stdout: "",
   stderr: `${stderr}\n${retry ? `${retryLine(retry)}\n` : ""}`,
   timedOut: false,
 })
-
 const launched = (id: string): RunResult => ({ code: 0, stdout: `LAUNCHED ${id} /worktree`, stderr: "", timedOut: false })
 
 // 시계와 다시 띄우기의 답을 테스트가 정하는 루프 한 틱. 답을 정하지 않은 지시서는 시작된다
@@ -1161,7 +1159,6 @@ const interrupted = (worktree: string, extra = "") => ({
   timedOut: false,
   stderr: `STALE-BUNDLE 0.306.0 번들로 실행한다\nOrca 가 워크트리를 알아보기까지 0초 기다렸다\nLAUNCH-START-CALL ${worktree}\n${extra}`,
 })
-
 const liveRow = (worktree: string, status = "running") => ({
   dispatchId: "ctx_live",
   taskId: "task_live",
@@ -1542,14 +1539,11 @@ const orchConfig = (value: Record<string, unknown>, at = repo) => {
   mkdirSync(join(at, ".orch"), { recursive: true })
   writeFileSync(join(at, ".orch/config.json"), JSON.stringify(value))
 }
-
 const prLimit = (limit: number) => orchConfig({ pipeline: { max_open_prs: limit, authors: ["octo"] } })
-
 const newWork = (name: string, extra: Partial<LaunchRequest> = {}): LaunchRequest => {
   writeFileSync(join(repo, `${name}.md`), `# ${name}\n\n브랜치: \`feat/${name}\`\n`)
   return { ...request(name), newWork: "pr", ...extra }
 }
-
 const openPrs = (...branches: string[]) =>
   memoryOf({
     state: {
@@ -1557,11 +1551,9 @@ const openPrs = (...branches: string[]) =>
       prs: prsState(branches.map((branch, at) => ({ number: at + 1, author: { login: "octo" }, url: `https://github.com/octo/app/pull/${at + 1}`, headRefName: branch, state: "OPEN" }))),
     },
   })
-
 const known = (...branches: string[]) => ({ count: branches.length, branches: new Set(branches) })
 // 맥에 자리가 있다
 const room = (async () => ({ lease: { finish() {} } })) as unknown as typeof reserveWorker
-
 // 다시 부른 띄우기처럼 띄운 기록을 남기고 끝난다
 const admitReplay = (calls: string[]) => async (row: ReturnType<typeof launchWaits>[number]) => {
   calls.push(row.spec!)
@@ -1569,7 +1561,6 @@ const admitReplay = (calls: string[]) => async (row: ReturnType<typeof launchWai
   recordLaunch(repo, { dispatch: `ctx_${name}`, worktree: join(root, name), branch: `feat/${name}`, spec: row.spec })
   return { code: 0, stdout: "LAUNCHED ctx_started /worktree", stderr: "", timedOut: false }
 }
-
 // 이 dispatch 만 살아 있다고 답하는 가짜 orca. 다른 명령은 돌지 않는다
 const withLive = <T>(live: string[], action: () => T): T => {
   const reply = (result: unknown, code = 0) => ({ code, stdout: JSON.stringify({ ok: code === 0, result }), stderr: "", timedOut: false })
@@ -1580,7 +1571,6 @@ const withLive = <T>(live: string[], action: () => T): T => {
     return reply({}, 1)
   }, action)
 }
-
 const quiet = { notify: () => ({ ok: true as const, id: "sent" }), sleep: async () => {} }
 
 test("열린 PR 이 상한이면 맥에 자리가 있어도 새 작업을 거절하지 않고 이유와 함께 기다리게 하고, PR 이 줄면 등록한 순서로 띄운다", async () => {
@@ -1765,7 +1755,6 @@ async function queued(...requests: (string | LaunchRequest)[]): Promise<void> {
   for (const each of requests) await admitLaunch(repo, typeof each === "string" ? request(each) : each)
   process.env.ORCH_CAPACITY_FORCE = "open"
 }
-
 const edit = (at: number, over: Partial<Wait>) => editLaunchWaits(repo, (rows) => void Object.assign(rows[at], over))
 const names = () => launchWaits(repo).map((row) => basename(row.spec!, ".md"))
 // 띄우기가 맥의 자리를 받으며 적는 칸. alive 면 그 실행이 아직 살아 있다
@@ -1800,7 +1789,6 @@ function ordered(answers: Record<string, (row: Wait) => Promise<RunResult> | Run
   }
   return world
 }
-
 const waitsAgain = (row: Wait): RunResult => ({ code: 0, stdout: `LAUNCH-QUEUED ${row.id} 상한\n`, stderr: "", timedOut: false })
 
 test("같은 저장소의 대기를 다른 루프가 다시 시도하는 중이면 띄우지 않고, 기다리는 차례만 맥에 알린다", async () => {

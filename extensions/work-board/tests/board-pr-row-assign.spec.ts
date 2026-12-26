@@ -15,7 +15,6 @@ const THREE = (
     [3, "알림", [1, 2]],
   ] as const
 ).map(([number, name, predecessors]) => ({ number, name, requirements: [`REQ${number}`], predecessors }))
-
 const designItem = () => ({
   id: "a",
   status: "doing",
@@ -38,12 +37,10 @@ const LEFTOVERS: [string, Record<string, unknown>][] = [
 ]
 
 type Add = Extract<BoardOp, { kind: "worker-add" }>
-
 const add = (role: string, branch: string, extra: Partial<Omit<Add, "fields">> & { pr?: string }): BoardOp => {
   const { pr, ...rest } = extra
   return { kind: "worker-add", id: "a", role, fields: { worktree: "w", branch, ...(pr === undefined ? {} : { pr }) }, dispatch: "d2", ...rest }
 }
-
 // 경로마다 따로 저장하는 동작 목록이다. 하나씩 따로 트랜잭션으로 적용한다(CLI 명령 하나에 하나)
 const PATHS: Record<string, BoardOp[]> = {
   "기능 단계 경로로 2번 줄에 배정하면": [add("impl", "bw", { featureStages: ["기능 implementation 2/3"], prRow: "2" })],

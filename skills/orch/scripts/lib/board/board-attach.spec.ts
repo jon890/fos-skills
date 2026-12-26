@@ -17,13 +17,11 @@ import type { PrFacts } from "../github/types.ts"
 let repo: string, file: string, spec: string, saved: NodeJS.ProcessEnv
 // 리뷰 PR 의 head 브랜치. 어느 번호를 물어도 이 브랜치로 답하고, null 이면 조회가 실패한다
 let headRef: string | null
-
 class AttachGitHub extends MemoryGitHub {
   protected override pr(): PrFacts | undefined {
     return headRef === null ? undefined : { headRefName: headRef }
   }
 }
-
 // 보드 등록을 GitHub 메모리 모델 안에서 부른다
 const register = (...args: Parameters<typeof registerBoard>) => withGitHub(new AttachGitHub(), () => registerBoard(...args))
 beforeEach(() => {
@@ -44,24 +42,19 @@ afterEach(() => {
   delete boardWriteSeam.before
   rmSync(repo, { recursive: true, force: true })
 })
-
 // 그 종류의 동작이 든 쓰기를 거절된 것으로 돌려준다. 다른 쓰기는 그대로 저장소로 간다
 function refusedKind(plan: BoardOp[] | unknown, kind: BoardOp["kind"]) {
   return Array.isArray(plan) && plan.some((op: BoardOp) => op.kind === kind) ? { ok: false as const, refusal: { kind: "invalid" as const, message: "거절" }, warnings: [] } : undefined
 }
-
 const row = (role = "impl", worktree = "old") => ({ role, worktree, branch: "feat/a", dispatch: "d0", pr: null, status: "working", at: "2026-01-01", endedAt: null })
 const orcaShape = { taskId: "task", agentTerminalHandle: "term", resource: { worktreeId: "repo::old", ownershipState: "agent_owned" } }
 const base = (extra = {}) => ({ id: "a", status: "doing", pr: 7, worktree: "old", branch: "feat/a", details: [{ text: "1. 구현", done: false }], workers: [row()], ...extra })
-
 function board(...items: object[]) {
   writeFileSync(file, JSON.stringify({ items }))
 }
-
 function items(): any[] {
   return JSON.parse(readFileSync(file, "utf8")).items
 }
-
 function launch(text: string, wt = "new", branch = "feat/new", dispatch = "d1") {
   writeFileSync(spec, "# 테스트\n" + text)
   return register(repo, spec, join(repo, wt), wt, branch, dispatch)
@@ -265,7 +258,6 @@ const milestone = (extra = {}) =>
     workers: [row()],
     ...extra,
   })
-
 const texts = (item: any) => item.details.map((d: any) => d.text)
 
 test("앞 PR 이 열린 항목에 새 브랜치 후속을 붙이면 PR·머지 두 단계를 더하고 줄에 번호를 적는다", () => {
@@ -509,7 +501,6 @@ test("요청 항목에는 첫 작업 지시서에 맞는 단계만 추가하고 
 
 // PR 줄이 있는 기능 항목에 구현 worker 를 띄우면 단계 줄이 아니라 PR 줄에 붙는다(docs/features/board/board-feature-pr-rows 의 REQ6)
 const prRow = (id: string, number: number, name: string, after: string[] = []) => ({ id, number, name, requirements: [], after, status: after.length ? "차례 전" : "계획 전", prs: [] })
-
 const rowsBoard = () =>
   board(
     base({
@@ -620,7 +611,6 @@ const received = (extra = {}) => ({
   ],
   ...extra,
 })
-
 const SPEC_STEPS = "보드 항목 id: a\n## 보드 단계\n1. [pr] PR 열기\n2. [merge] 머지"
 
 test("받은 항목의 손대지 않은 기본 단계는 지시서의 보드 단계로 바꾼다", () => {
@@ -668,7 +658,6 @@ const joined = (extra = {}) =>
     details: ["1. 문서 확인", "2. PR 머지"].map((text) => ({ text, done: false })),
     ...extra,
   })
-
 const joinedTexts = () => items()[0].details.map((one: { text: string }) => one.text)
 
 test("흡수된 id 를 적은 지시서로 띄우면 새 항목을 만들지 않고 합친 항목에 붙는다", () => {

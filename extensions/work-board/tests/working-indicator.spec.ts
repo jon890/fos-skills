@@ -12,7 +12,6 @@ const steps = [
   { number: 4, state: "todo", counted: false },
 ]
 const worker = (id: string) => ({ id, worktree: "tree-" + id, host: "local", terminal: "term_" + id, activity: "working" })
-
 const row = (id: string, properties = {}) => ({
   status: "working",
   worktree: "tree-" + id,
@@ -20,7 +19,6 @@ const row = (id: string, properties = {}) => ({
   at: "2026-12-08T01:00:00Z",
   ...properties,
 })
-
 const terminal = (id: string) => ({ host: "local", handle: "term_" + id, lastOutputAt: now - 180_000 })
 const workers = [worker("a"), worker("b")]
 const terminals = [terminal("a"), terminal("b")]

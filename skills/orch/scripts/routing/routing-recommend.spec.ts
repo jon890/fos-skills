@@ -20,7 +20,6 @@ const opus = { agent: "claude", model: "claude-opus-5-5", effort: "medium" }
 const sol = { agent: "codex", model: "gpt-6.2-sol", effort: "medium" }
 const NOW = Date.parse("2026-12-17T00:00:00Z")
 const ago = (h: number) => new Date(NOW - h * 3600_000).toISOString()
-
 function record(pr: number, worker = opus, row = "impl-planned", hours = 1) {
   const tokens = { input: 1_000_000, output: 0, cache_read: 0, cache_write: 0 }
   return {
@@ -46,7 +45,6 @@ function record(pr: number, worker = opus, row = "impl-planned", hours = 1) {
     dispatches: [{ dispatch: `d${pr}`, at: ago(pr + hours), agent: worker.agent, model: null, effort: null, effective: worker, row, opened_pr: true, tokens }],
   }
 }
-
 function savePolicy(records = [1, 2, 3, 4, 5, 6].map((pr) => record(pr, sol))) {
   refreshRoutingPolicy({
     now: NOW,

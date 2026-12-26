@@ -157,7 +157,6 @@ const CONTRACT = "계약 합치기"
 // 계약 파일 머리만 기준 브랜치와 충돌하는 PR 1 의 큐. update-branch 는 충돌로 실패한다.
 // git 이 값을 낸 호출은 메모리 git 으로 가지 않는다. 결과의 ran 은 합치기 명령을 돌린 횟수, moved 는 원격 PR 브랜치가 움직였는지다
 type Contract = { paths?: string; over?: Json; git?: (args: string[], work: (file: string) => void) => RunResult | undefined }
-
 async function contractQueue(t: TestContext, o: Contract = {}) {
   const dir = tempDir("queue-contract-", t)
   const repo = join(dir, "repo")

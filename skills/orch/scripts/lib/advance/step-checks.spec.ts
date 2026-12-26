@@ -21,11 +21,9 @@ import { setRecord, updateFollowState } from "../board/board-follow-state.ts"
 type Json = Record<string, any>
 const T0 = Date.parse("2026-12-06T01:00:00.000Z")
 const MIN = 60_000
-
 const refuse: Runner = (argv) => {
   throw new Error(`테스트는 프로세스를 띄우지 않는다: ${argv.join(" ")}`)
 }
-
 // orca 는 저장소 목록만 답한다
 let listed: string[] = []
 const answerGit = repoGit((argv, opts) =>
@@ -33,20 +31,17 @@ const answerGit = repoGit((argv, opts) =>
     ? { code: 0, stdout: JSON.stringify({ ok: true, result: { repos: listed.map((path) => ({ path })) } }), stderr: "", timedOut: false }
     : refuse(argv, opts),
 )
-
 const checkStepChecks = (...args: Parameters<typeof realCheckStepChecks>) =>
   withGitExec(
     (gitArgs, opts) => answerGit(["git", ...gitArgs], { cwd: opts.cwd }),
     () => withRun(answerGit, () => realCheckStepChecks(...args)),
   )
-
 // 보드 도구(board.ts)를 이 프로세스에서 부른다
 function board(argv: string[]): { status: number; stderr: string } {
   let stderr = ""
   const status = boardTool(argv, { stdout: () => {}, stderr: (text) => (stderr += text), env: process.env, cwd: process.cwd() })
   return { status, stderr }
 }
-
 const STEP = "2. [wait] 배포 뒤 확인 (PR 12) · 화면 확인"
 
 function setup(t: TestContext) {

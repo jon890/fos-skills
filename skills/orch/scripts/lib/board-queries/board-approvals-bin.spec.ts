@@ -73,7 +73,6 @@ function fixture(rules: Rule[]) {
   }
   return { root, fake, file, run, read: () => JSON.parse(readFileSync(file, "utf8")) as ApprovalFile, clean: () => rmSync(root, { recursive: true, force: true }) }
 }
-
 const SENT = envelope({ message: { id: "msg_1" } })
 const sends = (f: ReturnType<typeof fixture>) => f.fake.calls().filter((c) => c.argv.includes("send"))
 

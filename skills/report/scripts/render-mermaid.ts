@@ -9,7 +9,6 @@ import { check, parseHtml } from "./check-report.ts"
 import { classDefNames, dropClassPathStroke } from "./hand-drawn.ts"
 
 const MERMAID_CLI = "@mermaid-js/mermaid-cli@12.2.0"
-
 // blocks 는 그림으로 바꿀 블록, missed 는 language-mermaid 코드가 있지만 블록으로 읽지 못한 줄 번호다
 function findBlocks(html: string) {
   const blocks: { start: number; end: number; line: number; source: string }[] = []

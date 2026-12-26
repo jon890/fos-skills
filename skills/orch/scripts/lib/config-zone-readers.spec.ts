@@ -24,7 +24,6 @@ const saved = { ORCH_DIR: process.env.ORCH_DIR, GIT_CEILING_DIRECTORIES: process
 let tmp: string
 let n = 0
 let refused: string[][] = []
-
 const refuse: Runner = (argv) => {
   refused.push(argv)
   return { code: 127, stdout: "", stderr: `테스트는 프로세스를 띄우지 않는다: ${argv.join(" ")}\n`, timedOut: false }

@@ -27,7 +27,6 @@ let orcaCalls: string[][] = []
 // 테스트가 바꿔 끼운 답. 하위 명령 이름(`orca <묶음> <이름>` 의 이름, 도움말은 "help")마다 하나다
 let answers: Record<string, RunResult> = {}
 const offline = out({ ok: false, error: { code: "x", message: "offline" } }, 1)
-
 function fakeOrca(argv: string[]): RunResult {
   orcaCalls.push(argv)
   const answer = answers[argv.includes("--help") ? "help" : argv[1]]
