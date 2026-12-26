@@ -973,7 +973,7 @@ describe("dooray-preview 옵션과 입력", () => {
     assert.equal(keepHatch(page(rest)), page(rest))
     assert.equal(
       keepHatch(page(`${rest}#m .a path{fill:#fff!important;stroke:#111!important;stroke-width:2px!important;}`)),
-      page(`${rest}#m .a:not(.rough-node) path{stroke:#111!important}#m .a path{fill:#fff!important;stroke-width:2px!important;}`),
+      page(`${rest}#m .a:not(.rough-node, .rough-node *) path{stroke:#111!important}#m .a path{fill:#fff!important;stroke-width:2px!important;}`),
     )
   })
 })

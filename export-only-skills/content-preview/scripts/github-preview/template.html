@@ -140,7 +140,8 @@
       // 한도를 넘으면 mermaid 는 오류 대신 원문에 없는 안내 그림을 그린다
       if (source.length > mermaid.mermaidAPI.getConfig().maxTextSize) throw new Error('그림의 코드가 너무 길다');
       await mermaid.parse(source);
-      if (await tickCount(mermaid, source) > 2000) throw new Error('gantt 의 눈금이 너무 촘촘하다');
+      var diagram = await mermaid.mermaidAPI.getDiagramFromText(source);
+      if (diagram.type === 'gantt') checkGantt(diagram.db, mermaid.mermaidAPI.getConfig().gantt.tickInterval);
       var svg = keepHatch((await mermaid.render(id, source)).svg);
       // img 는 XML 만 읽는다. HTML 로 읽어 &nbsp; 나 닫지 않은 태그를 XML 로 고친다
       var root = new DOMParser().parseFromString(svg, 'text/html').querySelector('svg');
@@ -155,27 +156,32 @@
       return image;
     }
 
-    // 간격을 직접 적은 gantt 는 mermaid 가 눈금 수를 막지 않는다. 30일을 1초로 나누면 눈금이 260만 개라 그리는 동안 탭이 멈춘다
-    async function tickCount(mermaid, source) {
-      var diagram = await mermaid.mermaidAPI.getDiagramFromText(source);
-      if (diagram.type !== 'gantt') return 0;
-      var interval = /^(\d+)(\w+)$/.exec(diagram.db.getTickInterval() || mermaid.mermaidAPI.getConfig().gantt.tickInterval || '');
-      if (!interval) return 0;
+    // mermaid 가 막지 않아 그리는 동안 탭이 멈추는 gantt 를 미리 거른다
+    function checkGantt(db, configInterval) {
+      // 모든 요일을 빼면 mermaid 가 작업의 끝 날짜를 찾지 못하고 계속 센다. getTasks 도 같은 계산을 하므로 먼저 본다
+      var allExcluded = ['monday', 'tuesday', 'wednesday', 'thursday', 'friday', 'saturday', 'sunday'].every(function (name, i) {
+        var day = { isoWeekday: function () { return i + 1; }, format: function () { return name; } };
+        return db.isInvalidDate(day, '', db.getExcludes(), []);
+      });
+      if (allExcluded) throw new Error('gantt 가 모든 요일을 뺀다');
+      // 간격을 직접 적으면 눈금 수에 한도가 없다. 30일을 1초로 나누면 260만 개다
+      var interval = /^(\d+)(\w+)$/.exec(db.getTickInterval() || configInterval || '');
+      if (!interval) return;
       var unit = { millisecond: 1, second: 1e3, minute: 6e4, hour: 36e5, day: 864e5, week: 6048e5, month: 2592e6 }[interval[2]];
       var first = Infinity, last = -Infinity;
-      diagram.db.getTasks().forEach(function (task) {
+      db.getTasks().forEach(function (task) {
         first = Math.min(first, task.startTime);
         last = Math.max(last, task.endTime);
       });
-      return (last - first) / (interval[1] * unit);
+      if ((last - first) / (interval[1] * unit) > 2000) throw new Error('gantt 의 눈금이 너무 촘촘하다');
     }
 
     // htmlLabels: false 인 손그림에서는 classDef 의 `.<이름> path` 규칙이 노드의 빗금까지 테두리 색으로 칠해 글자를 가린다.
-    // 노드의 path 는 stroke 속성에 맞는 색이 있으므로 그 규칙의 stroke 가 손그림 노드에만 걸리지 않게 한다.
+    // 노드의 path 는 stroke 속성에 맞는 색이 있으므로 그 규칙의 stroke 가 손그림 노드와 그 안(이중 원은 같은 이름의 g 가 한 겹 더 있다)에는 걸리지 않게 한다.
     // 상태도의 묶음은 속성에 기본 색만 있어 규칙이 있어야 한다(report 스킬의 hand-drawn.ts 가 다루는 문제, 두레이 틀에도 있다)
     function keepHatch(svg) {
       return svg.replace(/<style>[\s\S]*?<\/style>/, function (css) {
-        return css.replace(/([^{}<>]*) path\{([^}]*?)(stroke:[^;}]*!important);?/g, '$1:not(.rough-node) path{$3}$1 path{$2');
+        return css.replace(/([^{}<>]*) path\{([^}]*?)(stroke:[^;}]*!important);?/g, '$1:not(.rough-node, .rough-node *) path{$3}$1 path{$2');
       });
     }
   })();

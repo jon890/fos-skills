@@ -215,7 +215,7 @@ describe("github-preview mermaid", () => {
   }
 
   const SVG = '<svg viewBox="0 0 120.5 40"><style>#m .a path{fill:#fff!important;stroke:#111!important;}</style><g class="node"></g></svg>'
-  type Gantt = { interval?: string; fromConfig?: string; days: number }
+  type Gantt = { interval?: string; fromConfig?: string; excludes?: string[]; days: number }
   type Drawn = { shown: string[]; images: Node[]; frames: Node[]; config: Record<string, unknown> }
 
   // render 가 없으면 mermaid 를 받지 못한 경우다
@@ -238,7 +238,13 @@ describe("github-preview mermaid", () => {
         getConfig: () => ({ maxTextSize: 100, gantt: { tickInterval: gantt?.fromConfig } }),
         getDiagramFromText: async () => ({
           type: gantt ? "gantt" : "flowchart-v2",
-          db: { getTickInterval: () => gantt?.interval, getTasks: () => [{ startTime: new Date(0), endTime: new Date(gantt!.days * 86400000) }] },
+          db: {
+            getTickInterval: () => gantt?.interval,
+            getExcludes: () => gantt?.excludes ?? [],
+            isInvalidDate: (day: { isoWeekday(): number; format(): string }, _format: string, excludes: string[]) =>
+              (excludes.includes("weekends") && day.isoWeekday() > 5) || excludes.includes(day.format()),
+            getTasks: () => [{ startTime: new Date(0), endTime: new Date(gantt!.days * 86400000) }],
+          },
         }),
       },
       render: async (_id: string, source: string) => ({ svg: render!(source) }),
@@ -321,13 +327,16 @@ describe("github-preview mermaid", () => {
     assert.deepEqual((await draw(["a", "b"])).shown, [note, "pre:a", note, "pre:b"])
   })
 
-  test("눈금이 너무 많은 gantt 는 그리는 동안 탭이 멈추므로 코드로 둔다", async () => {
+  test("눈금이 너무 많거나 모든 요일을 뺀 gantt 는 그리는 동안 탭이 멈추므로 코드로 둔다", async () => {
     const note = "p:그림을 그리지 못해 코드를 그대로 둔다: gantt 의 눈금이 너무 촘촘하다"
     const shown = async (gantt: Gantt) => (await draw(["a"], () => SVG, {}, gantt)).shown
     assert.deepEqual(await shown({ interval: "1second", days: 30 }), [note, "pre:a"])
     assert.deepEqual(await shown({ fromConfig: "1minute", days: 365 }), [note, "pre:a"])
     assert.deepEqual(await shown({ interval: "1day", days: 365 }), ["img"])
     assert.deepEqual(await shown({ days: 3650 }), ["img"])
+    const weekdays = ["monday", "tuesday", "wednesday", "thursday", "friday"]
+    assert.deepEqual(await shown({ excludes: [...weekdays, "weekends"], days: 3 }), ["p:그림을 그리지 못해 코드를 그대로 둔다: gantt 가 모든 요일을 뺀다", "pre:a"])
+    assert.deepEqual(await shown({ excludes: weekdays, days: 3 }), ["img"])
   })
 
   test("아주 긴 그림이 뒤의 본문을 밀어내지 않게 높이를 막은 상자에 넣는다", () => {
@@ -337,7 +346,7 @@ describe("github-preview mermaid", () => {
   test("classDef 의 테두리 색이 손그림 노드의 빗금은 덮지 않고 다른 도형에는 남는다", async () => {
     assert.equal(
       svgOf((await draw(["a"], () => SVG)).images[0]),
-      SVG.replace("#m .a path{fill:#fff!important;stroke:#111!important;}", "#m .a:not(.rough-node) path{stroke:#111!important}#m .a path{fill:#fff!important;}"),
+      SVG.replace("#m .a path{fill:#fff!important;stroke:#111!important;}", "#m .a:not(.rough-node, .rough-node *) path{stroke:#111!important}#m .a path{fill:#fff!important;}"),
     )
   })
 })
