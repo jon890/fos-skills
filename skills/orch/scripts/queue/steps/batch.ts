@@ -299,10 +299,14 @@ async function processGroup(stepContext: StepContext, state: StepState, run: Bat
   retireMerged(state, run.id, run.rules.ref)
 }
 
+// 실패한 체크가 없어 같은 커밋을 다시 보는 횟수. 재실행 기록이 없어 한 번으로 세지 않는다. 이보다 많으면 큐를 멈춘다
+const BLANK_AGAIN_CAP = 2
+
 // CI 실패를 나누거나 같은 묶음 PR 을 한 번 다시 검사한다. return 은 이 묶음을 끝내는 것이고 regroup 은 남은 PR 로 다시 묶는 것이다.
 // 기준 브랜치를 합쳐 커밋이 바뀌면 그 커밋의 실패는 새로 한 번 다시 돌린다. 같은 커밋을 두 번 돌리려 하면 멈춘다
 async function onCiFailure(stepContext: StepContext, state: StepState, run: BatchRun, first: unknown): Promise<"return" | "regroup" | "continue"> {
   const reran = new Set<string>()
+  const blanks = new Map<string, number>()
   let error = first
   for (;;) {
     noteLiveHead(state, run)
@@ -329,6 +333,10 @@ async function onCiFailure(stepContext: StepContext, state: StepState, run: Batc
     if (pull?.rerun) {
       if (reran.has(head)) stop(`묶음 ${run.id} 의 실패한 잡을 한 번보다 더 다시 돌리려 했다`)
       reran.add(head)
+    } else {
+      const seen = (blanks.get(head) ?? 0) + 1
+      blanks.set(head, seen)
+      if (seen > BLANK_AGAIN_CAP) stop(`묶음 ${run.id} 의 실패한 체크가 없어졌다 나타나기를 한도보다 더 반복했다`)
     }
     try {
       await resumeCurrent(stepContext, state, run)
