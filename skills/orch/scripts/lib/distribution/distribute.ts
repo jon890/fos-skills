@@ -539,7 +539,7 @@ function launchSpecs(rows: Array<{ spec?: string | null; cloudOnly?: true }>): L
 }
 
 // 지시서가 가리키는 경로가 이 맥에만 있는 파일인지. 있는 파일만 본다. 상대 경로는 주 checkout 기준이다.
-// 저장소 안이면 orch 폴더 안이거나 git 이 무시하는 파일이고, 저장소 밖이면 홈 폴더나 임시 폴더 아래 파일이다(시스템 경로는 받는 쪽에도 있다)
+// 저장소 안이면 orch 폴더 안이거나 git 이 무시하는 파일이고, 저장소 밖이면 홈 폴더나 임시 폴더 아래 파일이다(시스템 경로와 두 폴더 자신은 받는 쪽에도 있다)
 function localPathCheck(repo: string): (path: string) => boolean {
   const real = (path: string) => {
     try {
@@ -559,7 +559,7 @@ function localPathCheck(repo: string): (path: string) => boolean {
     const path = real(token.startsWith("~/") ? join(homedir(), token.slice(2)) : isAbsolute(token) ? token : join(top, token))
     if (!path) return false
     if (under(top, path)) return (orch !== null && under(orch, path)) || git(top, ["check-ignore", "-q", "--no-index", relative(top, path).split(sep).join("/")]).code === 0
-    return roots.some((dir) => under(dir, path))
+    return !roots.includes(path) && roots.some((dir) => under(dir, path))
   }
 }
 
