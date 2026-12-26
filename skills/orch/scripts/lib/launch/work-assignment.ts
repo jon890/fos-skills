@@ -401,16 +401,18 @@ export type LookupRound = { timedOut: boolean }
 // 끊긴 것으로 보이는 실행. Orca 가 배정만 버리고 에이전트는 계속 돌 수 있어 worker-state.ts 의 judge 처럼 화면을 본다.
 // judge 와 달리 화면을 읽지 못하면 끊긴 것으로 보지 않는다. 다른 컴퓨터의 실행(server 칸이 있는 행도)은 터미널 칸이 비어 오고 여기서 화면을 볼 수 없어 늘 모르는 것이다.
 // terminal_handle_stale 은 터미널이 없을 때도, 화면이 다시 로드될 때도 나온다. 끝난 근거가 따로 있을 때만 없는 것으로 본다.
-// 화면이 일하는 중이 아니어도 사람의 선택이나 백그라운드 작업을 기다리면 이어서 일할 수 있어 끝난 것으로 보지 않는다
+// 화면이 일하는 중이 아니어도 사람의 선택이나 백그라운드 작업을 기다리면 이어서 일할 수 있어 끝난 것으로 보지 않는다.
+// 화면을 알아보지 못하면(unknown) 에이전트가 없는 셸로 확인될 때만 끝난 것으로 본다. 하위 에이전트 목록이 길어 입력란이 밀렸거나 막 시작한 화면일 수 있다.
+// 셸의 프롬프트가 ❯ 면 막 시작한 화면의 `❯ claude ...` 가 쓰다 만 입력란(draft)으로 읽혀 함께 확인한다
 function lostOutcome(worker: WorkerRow, round: LookupRound, remote: boolean): StartOutcome {
   if (remote || worker.server !== undefined) return "unknown"
-  const handles = new Set([worker.agentTerminalHandle, objectOr(worker.resource).terminalHandle].filter((handle) => typeof handle === "string" && handle !== ""))
+  const handles = terminalHandles(worker)
   // 터미널이 생기지 않은 dispatch 는 terminalState 가 null 이다(worker-pages.ts). 터미널이 남았는데 handle 을 모르면 화면을 볼 수 없다
-  if (!handles.size && typeof worker.terminalState === "string" && worker.terminalState !== "released" && !terminalGone(worker)) return "unknown"
+  if (!handles.length && typeof worker.terminalState === "string" && worker.terminalState !== "released" && !terminalGone(worker)) return "unknown"
   let waiting = false
   for (const handle of handles) {
     if (round.timedOut) return "unknown"
-    const read = orcaJson<unknown>(["terminal", "read", "--terminal", String(handle), "--screen"], { timeoutMs: LOOKUP_MS })
+    const read = orcaJson<unknown>(["terminal", "read", "--terminal", handle, "--screen"], { timeoutMs: LOOKUP_MS })
     if (!read.ok) {
       round.timedOut ||= !!read.timedOut
       if (read.rejected && read.error.startsWith("terminal_not_found")) continue
@@ -423,8 +425,26 @@ function lostOutcome(worker: WorkerRow, round: LookupRound, remote: boolean): St
     const { state } = readScreen(lines)
     if (state === "working") return "started"
     if (state === "permission" || choicePrompt(lines) || backgroundWork(lines)) waiting = true
+    else if ((state === "unknown" || state === "draft") && !shellOnly(handle, round)) waiting = true
   }
   return waiting ? "unknown" : "ended"
+}
+
+function terminalHandles(worker: WorkerRow): string[] {
+  const given = [worker.agentTerminalHandle, objectOr(worker.resource).terminalHandle]
+  return [...new Set(given.filter((handle): handle is string => typeof handle === "string" && handle !== ""))]
+}
+
+// 에이전트가 없는 셸로 확인된 터미널인가. Orca 의 터미널 목록은 셸이면 agentIdentity 를 null 로, 에이전트면 `claude` 같은 이름으로 답한다(실측).
+// 목록을 읽지 못했거나 그 터미널이나 칸이 없으면 확인하지 못한 것이다
+function shellOnly(handle: string, round: LookupRound): boolean {
+  const listed = orcaJson<unknown>(["terminal", "list", "--limit", "10000"], { timeoutMs: LOOKUP_MS })
+  if (!listed.ok) {
+    round.timedOut ||= !!listed.timedOut
+    return false
+  }
+  const { terminals } = objectOr(listed.data)
+  return Array.isArray(terminals) && terminals.find((row) => objectOr(row).handle === handle)?.agentIdentity === null
 }
 
 // worker-show 의 observation.status 가 exited 인가. worker 목록의 행에는 이 칸이 없어 그 dispatch 를 조회한다

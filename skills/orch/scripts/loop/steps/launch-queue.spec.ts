@@ -2327,7 +2327,11 @@ async function coveredTick(over: { runList?: boolean; workers?: Record<string, u
   const orca = (args: string[]): RunResult => {
     if (args[1] === "run-list") return over.runList === false ? failed : reply({ runs })
     if (args[1] === "read" && over.read) return over.read()
-    if (args[0] === "terminal") return reply({ terminals: runs.map((run) => ({ handle: run.coordinator_handle, agentIdentity: "claude", connected: true })), truncated: false })
+    if (args[0] === "terminal") {
+      // worker 의 터미널은 에이전트가 끝난 셸이다
+      const shells = (over.workers ?? []).map((row) => ({ handle: row.agentTerminalHandle, agentIdentity: null, connected: true }))
+      return reply({ terminals: [...runs.map((run) => ({ handle: run.coordinator_handle, agentIdentity: "claude", connected: true })), ...shells], truncated: false })
+    }
     if (args[0] === "repo") return reply({ repos: [] })
     if (args[1] === "worker-list") return reply({ workers: (over.workers ?? []).filter((row) => row.runId === args[args.indexOf("--run") + 1]), scope: { source: "flag" }, page: {} })
     if (args[1] === "send") return reply({ message: { id: `msg_${sent.push(args[args.indexOf("--body") + 1])}` } })
