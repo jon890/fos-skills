@@ -72,6 +72,7 @@
 //   행이 없으면 그 검사는 하지 않는다. 형식이 틀리거나 영역 목록 파일을 읽지 못하면 종료 코드 2 다.
 //   --changed-since 와 --scope 는 다른 위반과 같다. 폴더 위반은 그 아래 파일이 바뀌면 이번 변경이다.
 //   기준 커밋에 없던 FEATURE_ 위반은 그 파일을 고치지 않았어도 이번 변경이다. 기준에도 있던 위반은 그 아래 파일이 바뀐 것만 이번 변경이다.
+//   기준 커밋의 기능 폴더 설정이 틀리면 그때 위반은 없는 것으로 보고, 검사를 중단하지 않는다.
 //
 // 검사 대상: git 이 추적하거나, 추적하지 않았어도 무시하지 않는 .md 파일. 코드 블록(들여 쓴 펜스 포함)과 코드 스팬 안은 보지 않는다.
 //   각주 정의(`[^1]:`)는 링크가 아니다. 저장소 안 링크 대상은 대소문자까지 맞아야 한다. 한글 조합형 차이는 NFC 로 맞춰 본다.
@@ -147,7 +148,7 @@ import { checkForms, type FormResult, kindByPath } from "./doc-forms.ts"
 import { isMain, spawnSync, write } from "./io.ts"
 import { anchorInfo, BOM, bracketEnds, decode, documentLinkTargets, hiddenFlags, inlineDestination, inlineLinks, linksOf, prose, REFERENCE_DEF, replaceLinks, splitLocal } from "./markdown-text.ts"
 import { searchOrder } from "./overlay_paths.ts"
-import { checkFeatureAreas } from "./feature-areas.ts"
+import { checkFeatureAreas, FeatureConfigError } from "./feature-areas.ts"
 import { cell as overlayCell, codes, targets } from "./overlay_values.ts"
 
 export { anchorsOf, prose, slugify } from "./markdown-text.ts"
@@ -164,6 +165,8 @@ export type Options = {
   changedSince?: string
   scope?: string
   docsAudit?: boolean
+  // 기준 커밋 비교에서만 쓴다. 기능 폴더 설정이 틀리면 그 위반은 없는 것으로 보고 검사를 이어 간다
+  ignoreBadFeatureConfig?: boolean
   dryRun?: boolean
   supersede?: { from: string; by: string }
   // 루트 plan 오버레이의 「ADR 폴더 주제」. 비어 있으면 폴더를 가리지 않는다
@@ -1216,7 +1219,7 @@ function baselineViolations(root: string, ref: string, opts: Options): Violation
   const added = git(root, ["-c", "core.hooksPath=/dev/null", "worktree", "add", "--detach", "-q", dir, base.trim()])
   if (added === null) throw new Error(`기준 쪽 워크트리를 만들지 못했다: ${base.trim()}`)
   try {
-    const found = collectViolations(dir, { ...opts, changedSince: undefined, scope: undefined, docsAudit: false }).violations
+    const found = collectViolations(dir, { ...opts, changedSince: undefined, scope: undefined, docsAudit: false, ignoreBadFeatureConfig: true }).violations
     // 임시 워크트리는 서브모듈을 초기화하지 않아 그 안을 가리키는 링크가 기준 쪽에서도 깨진다. 원래 있던 위반으로 보지 않는다
     const subs = submodulePaths(git(root, ["ls-tree", "-r", "-z", base.trim()]) ?? "")
     return found.filter((v) => !(v.target && (v.code === "BROKEN_LINK" || v.code === "BROKEN_ANCHOR") && insideAny(v.target, subs)))
@@ -1375,7 +1378,11 @@ function collectViolations(root: string, opts: Options, changes: Changes | null 
     warnings.push(`${w.path}:${w.line}: ${w.code} ${w.message}`)
   }
   if (opts.docsAudit) violations.push(...checkDocumentStructure(repo, scope))
-  violations.push(...checkFeatureAreas(root).filter((v) => inScope(v.path, scope)))
+  try {
+    violations.push(...checkFeatureAreas(root).filter((v) => inScope(v.path, scope)))
+  } catch (error) {
+    if (!(error instanceof FeatureConfigError) || !opts.ignoreBadFeatureConfig) throw error
+  }
   violations.sort((a, b) => (a.path < b.path ? -1 : a.path > b.path ? 1 : a.line - b.line))
   return { violations, warnings, notice, checked, adrDirs: repo.adrDirs.length }
 }

@@ -36,6 +36,9 @@ import { cell } from "./overlay_values.ts"
 
 export type FeatureViolation = { path: string; line: number; code: string; message: string }
 
+// 칸이나 목록 파일이 틀린 오류다. 지금 트리는 종료 코드 2 가 되고, 기준 커밋에서는 그때 위반이 없는 것으로 본다.
+export class FeatureConfigError extends Error {}
+
 const PLAN_OVERLAY = ".claude/plan-overlay.md"
 const DEFAULT_ROOT = "docs/features"
 const TASKS_DIR = "tasks"
@@ -57,15 +60,15 @@ export function readFeatureConfig(root: string): Config | null {
   } catch (error) {
     const code = (error as NodeJS.ErrnoException).code
     if (code === "ENOENT") return null
-    throw new Error(`${PLAN_OVERLAY} 을 읽지 못했다`)
+    throw new FeatureConfigError(`${PLAN_OVERLAY} 을 읽지 못했다`)
   }
   const layoutCell = present(cell(text, "기능 폴더 배치"))
   const areaCell = present(cell(text, "기능 영역"))
   const excludeCell = present(cell(text, "기능 폴더 제외"))
   if (!layoutCell && !areaCell && !excludeCell) return null
-  if (areaCell && !layoutCell) throw new Error(`${PLAN_OVERLAY} 의 기능 영역은 기능 폴더 배치와 함께 적는다`)
+  if (areaCell && !layoutCell) throw new FeatureConfigError(`${PLAN_OVERLAY} 의 기능 영역은 기능 폴더 배치와 함께 적는다`)
   const layout = layoutCell ? { root: parseLayout(layoutCell), areas: new Set(areaCell ? parseAreas(root, areaCell) : []) } : null
-  if (layout && layout.areas.size === 0) throw new Error(`${PLAN_OVERLAY} 의 기능 폴더 배치가 영역이면 기능 영역이 필요하다`)
+  if (layout && layout.areas.size === 0) throw new FeatureConfigError(`${PLAN_OVERLAY} 의 기능 폴더 배치가 영역이면 기능 영역이 필요하다`)
   const exclude = excludeCell ? parseExclude(excludeCell) : null
   return { layout, exclude }
 }
@@ -79,16 +82,16 @@ function parseLayout(raw: string): string {
   const stripped = raw.replace(/`/g, "").trim()
   if (stripped === "영역") return DEFAULT_ROOT
   const match = /^`([^`]+)`\s+영역$/.exec(raw.trim())
-  if (!match) throw new Error(`${PLAN_OVERLAY} 의 기능 폴더 배치는 \`영역\` 또는 \`<폴더>\` 영역 으로 적는다: ${raw.trim()}`)
+  if (!match) throw new FeatureConfigError(`${PLAN_OVERLAY} 의 기능 폴더 배치는 \`영역\` 또는 \`<폴더>\` 영역 으로 적는다: ${raw.trim()}`)
   const dir = match[1].trim().replace(/\/+$/, "")
-  if (!isRepoPath(dir)) throw new Error(`${PLAN_OVERLAY} 의 기능 폴더 배치는 저장소 루트 아래 폴더를 적는다: ${dir}`)
+  if (!isRepoPath(dir)) throw new FeatureConfigError(`${PLAN_OVERLAY} 의 기능 폴더 배치는 저장소 루트 아래 폴더를 적는다: ${dir}`)
   return dir
 }
 
 function parseAreas(root: string, raw: string): string[] {
   const found = backtickCodes(raw, "기능 영역")
   if (found.length === 1 && (found[0].includes("/") || found[0].endsWith(".json"))) {
-    if (!found[0].endsWith(".json")) throw new Error(`${PLAN_OVERLAY} 의 기능 영역 파일은 .json 경로다: ${found[0]}`)
+    if (!found[0].endsWith(".json")) throw new FeatureConfigError(`${PLAN_OVERLAY} 의 기능 영역 파일은 .json 경로다: ${found[0]}`)
     return readAreaFile(root, found[0])
   }
   return uniqueNames(found)
@@ -98,8 +101,8 @@ function parseExclude(raw: string): string[] {
   const found = backtickCodes(raw, "기능 폴더 제외")
   const seen = new Set<string>()
   for (const token of found) {
-    if (!isRepoPath(token) || token.endsWith("/")) throw new Error(`${PLAN_OVERLAY} 의 기능 폴더 제외는 저장소 루트 아래 파일 이름이나 경로다: ${token}`)
-    if (seen.has(token)) throw new Error(`${PLAN_OVERLAY} 의 기능 폴더 제외가 중복이다: ${token}`)
+    if (!isRepoPath(token) || token.endsWith("/")) throw new FeatureConfigError(`${PLAN_OVERLAY} 의 기능 폴더 제외는 저장소 루트 아래 파일 이름이나 경로다: ${token}`)
+    if (seen.has(token)) throw new FeatureConfigError(`${PLAN_OVERLAY} 의 기능 폴더 제외가 중복이다: ${token}`)
     seen.add(token)
   }
   return found
@@ -109,32 +112,32 @@ function backtickCodes(raw: string, label: string): string[] {
   const text = raw.trim()
   const found = [...text.matchAll(/`([^`]+)`/g)].map((match) => match[1].trim()).filter((code) => code !== "")
   const rest = text.replace(/`[^`]*`/g, "").trim()
-  if (found.length === 0 || rest !== "") throw new Error(`${PLAN_OVERLAY} 의 ${label}은 백틱으로 감싸 적는다: ${text}`)
+  if (found.length === 0 || rest !== "") throw new FeatureConfigError(`${PLAN_OVERLAY} 의 ${label}은 백틱으로 감싸 적는다: ${text}`)
   return found
 }
 
 function readAreaFile(root: string, rel: string): string[] {
-  if (!isRepoPath(rel)) throw new Error(`${PLAN_OVERLAY} 의 기능 영역 파일은 저장소 루트 아래를 가리킨다: ${rel}`)
+  if (!isRepoPath(rel)) throw new FeatureConfigError(`${PLAN_OVERLAY} 의 기능 영역 파일은 저장소 루트 아래를 가리킨다: ${rel}`)
   let text: string
   try {
     text = readFileSync(join(root, rel), "utf8")
   } catch {
-    throw new Error(`${PLAN_OVERLAY} 의 기능 영역 파일을 읽지 못했다: ${rel}`)
+    throw new FeatureConfigError(`${PLAN_OVERLAY} 의 기능 영역 파일을 읽지 못했다: ${rel}`)
   }
   let data: unknown
   try {
     data = JSON.parse(text.charCodeAt(0) === 0xfeff ? text.slice(1) : text)
   } catch {
-    throw new Error(`${PLAN_OVERLAY} 의 기능 영역 파일이 JSON 이 아니다: ${rel}`)
+    throw new FeatureConfigError(`${PLAN_OVERLAY} 의 기능 영역 파일이 JSON 이 아니다: ${rel}`)
   }
   const list = areaList(data)
-  if (!list) throw new Error(`${PLAN_OVERLAY} 의 기능 영역 파일이 이름 목록이 아니다: ${rel}`)
+  if (!list) throw new FeatureConfigError(`${PLAN_OVERLAY} 의 기능 영역 파일이 이름 목록이 아니다: ${rel}`)
   const names = list.map((item, index) => {
     if (typeof item === "string") return item.trim()
     if (item && typeof item === "object" && !Array.isArray(item) && typeof (item as { name?: unknown }).name === "string") {
       return (item as { name: string }).name.trim()
     }
-    throw new Error(`${PLAN_OVERLAY} 의 기능 영역 이름 ${index + 1}번째가 문자나 name 칸이 아니다: ${rel}`)
+    throw new FeatureConfigError(`${PLAN_OVERLAY} 의 기능 영역 이름 ${index + 1}번째가 문자나 name 칸이 아니다: ${rel}`)
   })
   return uniqueNames(names)
 }
@@ -147,11 +150,11 @@ function areaList(data: unknown): unknown[] | null {
 }
 
 function uniqueNames(names: string[]): string[] {
-  if (names.length === 0) throw new Error(`${PLAN_OVERLAY} 의 기능 영역 목록이 비어 있다`)
+  if (names.length === 0) throw new FeatureConfigError(`${PLAN_OVERLAY} 의 기능 영역 목록이 비어 있다`)
   const seen = new Set<string>()
   for (const name of names) {
-    if (!AREA_NAME.test(name)) throw new Error(`${PLAN_OVERLAY} 의 기능 영역 이름이 아니다: ${name}`)
-    if (seen.has(name)) throw new Error(`${PLAN_OVERLAY} 의 기능 영역 이름이 중복이다: ${name}`)
+    if (!AREA_NAME.test(name)) throw new FeatureConfigError(`${PLAN_OVERLAY} 의 기능 영역 이름이 아니다: ${name}`)
+    if (seen.has(name)) throw new FeatureConfigError(`${PLAN_OVERLAY} 의 기능 영역 이름이 중복이다: ${name}`)
     seen.add(name)
   }
   return names

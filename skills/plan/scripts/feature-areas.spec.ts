@@ -251,6 +251,39 @@ describe("기능 영역 검사", () => {
     assert.match(added.out[0], /docs\/features\/login:1: FEATURE_FLAT/)
   })
 
+  test("기준의 기능 폴더 설정이 틀려도 검사는 이어 가고, 지금 위반을 이번 변경으로 센다", () => {
+    const missingLayout = repo({
+      ".claude/plan-overlay.md": overlay("| 기능 영역 | `board` |\n"),
+      "docs/features/login/spec.md": "# 스펙\n",
+    })
+    git(missingLayout, "checkout", "-qb", "feature")
+    writeFiles(missingLayout, { ".claude/plan-overlay.md": placed("`board`") })
+    const layout = check(missingLayout, ["check", "--changed-since", "main"])
+    assert.equal(layout.code, 1, layout.err)
+    assert.match(layout.out[0], /docs\/features\/login:1: FEATURE_FLAT/)
+
+    const missingFile = repo({
+      ".claude/plan-overlay.md": placed("`docs/areas.json`"),
+      "docs/features/login/spec.md": "# 스펙\n",
+    })
+    git(missingFile, "checkout", "-qb", "feature")
+    writeFiles(missingFile, { "docs/areas.json": '["board"]\n' })
+    const addedFile = check(missingFile, ["check", "--changed-since", "main"])
+    assert.equal(addedFile.code, 1, addedFile.err)
+    assert.match(addedFile.out[0], /docs\/features\/login:1: FEATURE_FLAT/)
+
+    const brokenJson = repo({
+      ".claude/plan-overlay.md": placed("`docs/areas.json`"),
+      "docs/areas.json": "{",
+      "docs/features/login/spec.md": "# 스펙\n",
+    })
+    git(brokenJson, "checkout", "-qb", "feature")
+    writeFiles(brokenJson, { "docs/areas.json": '["board"]\n' })
+    const fixed = check(brokenJson, ["check", "--changed-since", "main"])
+    assert.equal(fixed.code, 1, fixed.err)
+    assert.match(fixed.out[0], /docs\/features\/login:1: FEATURE_FLAT/)
+  })
+
   test("--scope 밖 위반은 내지 않는다", () => {
     const root = repo({
       ".claude/plan-overlay.md": placed("`board`"),
