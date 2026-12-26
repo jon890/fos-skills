@@ -46,7 +46,7 @@
 // ORCA, LAUNCH_WORKER 환경 변수로 실행 파일을 바꾼다. --full 조회는 lib/orca.ts 가 붙인다.
 // 다른 orch 스크립트는 프로세스를 띄우지 않고 sendToWorker 를 부른다(아래 「함수로 부르기」). CLI 입구(orch worker send)는 그대로다.
 // 짧은 출력은 REPLIED, SENT, DELIVERED, FOLLOW-UP <앞 dispatch> <새 dispatch> <새 Task>,
-// RESUMED, RESTARTED, ENDED, NOTE, FAIL 이다. 복구 자식에는 짧은 출력 신호를 넘긴다.
+// RESUMED, RESTARTED, ENDED, NOTE, FAIL 이다. RESUMED 는 살아 있는 터미널에 이어 띄울 때만 낸다. 복구 자식에는 짧은 출력 신호를 넘긴다.
 // 종료 코드: 0 전달됨, 1 띄우기나 보내기 준비의 실패, 클라우드에서 도는 지시서의 거절(기록을 읽지 못한 때도 같다), 2 사용법/지시서 오류, 3 끝나서 보낼 수 없음, 4 클라우드 세션이나 worker 에 갔는지 모름(자동으로 다시 보내지 않는다), 5 Orca/영수증 오류나 이어 띄우는 중이거나 다른 dispatch 가 이어받아 보내지 않음, 6 한도 화면이나 선택 창이라 보내지 않음.
 
 import { guardWrite, MAIN_GUARD_OPTIONS } from "../lib/coordinator/main-guard.ts"
@@ -162,6 +162,7 @@ const SHORT_RULES: Rule[] = [
   [/^sent: .* dispatch:(\S+) 에 새 메시지로 보냈다 \((\S+)\)/, (m) => `SENT ${m[1]} ${m[2] === "None" ? "-" : m[2]}`],
   [/^delivered: .*Orca 가 (\S+) 로 깨운다/, (m) => `DELIVERED ${m[1]}`],
   [/^relaunch: 끝난 (\S+) 의 터미널 (\S+) 에/, (m) => `RESUMED ${m[1]} ${m[2]}`],
+  [/^relaunch: (.*)/, (m) => `NOTE ${oneLine(m[1])}`],
   [/^restart: (\S+) 을 닫고/, (m) => `RESTARTED ${m[1]}`],
   [/^ended: (\S+) 가 끝났(고|다)\(([^)]*)\)/, (m) => endedLine(m[1], m[3], m[2] === "고")],
   [/^(?:closed|retry|fallback|skipped|warning|note): (.*)/, (m) => `NOTE ${oneLine(m[1])}`],
@@ -1233,7 +1234,7 @@ async function send(argv: string[]): Promise<number> {
   const runArgs = run ? ["--run", run] : []
   // 까닭이 없으면 새 dispatch 를 앞 dispatch 에 잇기만 한다. 터미널이 닫혀 새로 띄우면 launch-worker 는 앞 dispatch 를 알 길이 없다
   const originArgs = a.origin ? ["--origin", a.origin, "--continued-from", a.dispatch] : ["--follows", a.dispatch]
-  out(`relaunch: 끝난 ${a.dispatch} 의 터미널 ${handle} 에 새 Task 로 띄운다`)
+  out(alive ? `relaunch: 끝난 ${a.dispatch} 의 터미널 ${handle} 에 새 Task 로 띄운다` : `relaunch: 끝난 ${a.dispatch} 의 터미널이 닫혀 같은 워크트리에 새 worker 를 띄운다`)
   const code = await passThrough(
     scriptCommand(launchWorker(), [
       "--spec",

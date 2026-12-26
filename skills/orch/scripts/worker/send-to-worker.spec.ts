@@ -3395,6 +3395,21 @@ describe("짧은 출력", () => {
     assert.deepEqual(r.stdout.trim().split("\n"), ["RESUMED ctx_1 term_w", "LAUNCHED out=short"])
   })
 
+  test("터미널이 닫혀 새로 띄우면 이어 쓴다고 하지 않고 새 worker 를 띄운다고 알린다", async () => {
+    for (const handle of ["term_w", ""]) {
+      const dispatches = worker("completed")
+      dispatches.ctx_1.worker.agentTerminalHandle = handle
+      state({ dispatches, terminals: [] })
+      const full = await send("--spec", join(tmp, "next.md"))
+      assert.equal(full.code, 0, both(full))
+      assert.match(full.stdout, /^relaunch: 끝난 ctx_1 의 터미널이 닫혀 같은 워크트리에 새 worker 를 띄운다$/m)
+      env.ORCH_OUTPUT = "short"
+      const r = await send("--spec", join(tmp, "next.md"))
+      env.ORCH_OUTPUT = undefined
+      assert.deepEqual(r.stdout.trim().split("\n"), ["NOTE 끝난 ctx_1 의 터미널이 닫혀 같은 워크트리에 새 worker 를 띄운다", "LAUNCHED out=short"])
+    }
+  })
+
   test("끝난 dispatch 에 답만 달면 REPLIED 끝에 no-wake 를 붙인다", async () => {
     state({ dispatches: worker("succeeded"), terminals: [{ handle: "term_w" }] })
     env.ORCH_OUTPUT = "short"

@@ -212,7 +212,7 @@ orch 를 쓰는 저장소들에서 이 판정이 없어야 옛 이름을 지우�
 | `REPLIED <메시지> <보낸 id>` | 질문에 답했다. 끝난 dispatch 라 깨우지 않았으면 끝에 `no-wake` 가 붙는다 |
 | `SENT <dispatch> <보낸 id>`, `DELIVERED <id>` | 답이 아닌 새 메시지를 보냈다. 이어지는 `DELIVERED` 는 Orca 가 worker 를 깨울 메시지다 |
 | `FOLLOW-UP <앞 dispatch> <새 dispatch> <새 작업>` | 끝난 worker 에게 지시서와 함께 후속 일을 보냈다. 새 dispatch 로 기록한다 |
-| `RESUMED <dispatch> <터미널>` | 메시지로 이어 갈 수 없어, 끝난 dispatch 의 터미널에 새 일을 띄운다 |
+| `RESUMED <dispatch> <터미널>` | 메시지로 이어 갈 수 없어, 끝난 dispatch 의 터미널에 새 일을 띄운다. 터미널이 닫혔으면 이 줄 대신 `NOTE` 로 새 worker 를 띄운다고 알린다 |
 | `RESTARTED <터미널>` | 터미널을 닫고 다시 띄웠다 |
 | `ENDED <dispatch> <상태>` | 지시서 없이 끝난 worker 에게 보내 새 일을 시작하지 않았다. 다음에 쓸 명령이 이어진다. 터미널도 없으면 `no-terminal` 이 붙는다 |
 | `NOTE <내용>`, `FAIL <내용>` | 덧붙이는 알림, 보내지 못한 이유 |
