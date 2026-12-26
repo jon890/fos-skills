@@ -16,7 +16,7 @@
 | REQ1 | `verify-add` 가 주 checkout 아래 `worktrees/<저장소>/verify-<이름>` 에 워크트리를 만들고 기록을 쓴다. 이름이 이미 `verify-` 로 시작하면 다시 붙이지 않는다 |
 | REQ2 | `verify-remove` 가 확인하고 지운다. 기록이 없거나 경로가 다르면 worker 의 워크트리일 수 있어 거부한다 |
 | REQ3 | 정리 도구가 브랜치 없는 워크트리에서 생성 기록을 찾으면 아래 "정리 순서" 로 판단한다 |
-| REQ4 | 기록이 없고, 저장소 안에 있고, 이름이 `verify-` 로 시작하고, worker 가 쓴 흔적이 없으면 한 줄로 알리고 남긴다. [주인 없이 남은 워크트리 정리](../../orch/orphan-cleanup/design.md#임시-워크트리)의 PR 5 부터 그 판정으로 넘기고, 삭제는 PR 3 이 켠다 |
+| REQ4 | 기록이 없고, 저장소 안에 있고, 이름이 `verify-` 로 시작하고, worker 가 쓴 흔적이 없으면 [주인 없이 남은 워크트리 정리](../../orch/orphan-cleanup/design.md#임시-워크트리)의 판정으로 넘긴다. 삭제는 그 설계의 PR 3 이 켠다 |
 | REQ5 | `orch worktree --help` 와 검증 지시서 양식 [`spec-verify.md`](../../../../skills/orch/templates/spec-verify.md) 에 명령과 지시 예시를 둔다 |
 
 `verify-remove` 는 잃을 커밋, HEAD 를 옮긴 뒤의 변경, 안쪽 워크트리를 정리와 같은 함수로 본다. 쓰는 프로세스와 잠금은 정리만 본다.
@@ -35,7 +35,7 @@
 | --- | --- |
 | [`verify-records.ts`](../../../../skills/orch/scripts/lib/cleanup/verify-records.ts) | 기록 읽기와 쓰기, 기다리는 시간(6시간, 1시간), 정리와 `verify-remove` 가 함께 쓰는 확인 함수 |
 | [`verify-worktree.ts`](../../../../skills/orch/scripts/worktree/verify-worktree.ts) | `verify-add` 와 `verify-remove` 명령. 출력 줄은 머리 주석에 있다 |
-| [`worktrees.ts`](../../../../skills/orch/scripts/cleanup/steps/worktrees.ts) | 자동 정리, 옛 검증 워크트리 알림, 워크트리가 사라진 기록 지우기 |
+| [`worktrees.ts`](../../../../skills/orch/scripts/cleanup/steps/worktrees.ts) | 자동 정리, 워크트리가 사라진 기록 지우기 |
 
 ## 인터페이스와 데이터
 
@@ -56,7 +56,7 @@
 5. **쓰는 프로세스가 있는지 본다.** 하위 폴더도 센다.
 6. **잃을 커밋이 있는지 본다.** 움직인 HEAD 는 원격 추적 브랜치에 있어야 한다. reflog 에 나온 나머지 커밋은 로컬 브랜치나 원격 추적 브랜치에 있어야 한다.
 7. **안쪽에 다른 워크트리가 있는지 본다.** git 이 무시하는 폴더에 있으면 `git status` 에 보이지 않은 채 함께 지워진다. 폴더가 이미 사라진 등록은 세지 않는다.
-8. **고친 파일과 멈춘 작업이 있는지 본다.** 6시간이 지나지 않았거나 HEAD 가 움직였을 때만 본다. 서브모듈을 무시하는 설정이 있어도 그 변경을 본다. 멈춘 작업은 끝나지 않은 rebase, `git am`, merge 다.
+8. **고친 파일과 멈춘 작업이 있는지 본다.** 6시간이 지나지 않았거나 HEAD 가 움직였을 때만 본다. 서브모듈을 무시하는 설정이 있어도 그 변경을 본다. 멈춘 작업은 끝나지 않은 rebase, `git am`, merge, bisect 다.
 
 reflog 는 시각을 초까지만 적는다. 그래서 기준 시각은 그 초의 끝으로 본다. 같은 초에 HEAD 를 옮기기 전 적힌 결과를 옮긴 뒤의 결과로 잘못 보지 않으려는 것이다.
 
