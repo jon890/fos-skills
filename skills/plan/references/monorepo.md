@@ -44,6 +44,9 @@ git diff --name-only origin/main...HEAD | node "$PLAN_SKILL_DIR/scripts/overlay_
 | ADR 색인 생성 | 하지 않는다(번호 집합만 맞춘다) | 한다 | `adr-docs.ts` 가 직접 읽는다(한다면 `--index generated`) |
 | ADR 대체 배치 | `superseded/` 폴더 | `archive/` 폴더, 폴더 없음, 지운다 | `adr-docs.ts` 가 직접 읽는다(`--archive-dir-name archive`, `--flat`, `--delete`) |
 | ADR 폴더 주제 | 없음. 폴더를 가리지 않는다 | `` 이름 `connector-` `connectors/docs/adr` 영역 `board` `modules/board/docs/adr` `` | `adr-docs.ts` 가 직접 읽는다. 형식이 틀리면 종료 코드 2 |
+| ADR 개정 방식 | 없음. 개정 이력 줄을 보지 않는다 | 본문을 고친다 | `adr-docs.ts` 가 직접 읽는다. 현행 ADR 의 개정 이력 줄이 위반이 된다 |
+| ADR 작성 안내 | 하지 않는다 | 한다 | 작성 훅 `hooks/adr-write.ts` 가 직접 읽는다 |
+| 도메인 규칙 자리 | 없음. [남길 조건](../../technical-design/references/adr-rules.md#남길-조건)의 표를 따른다 | 기능 README 의 "정한 규칙" 절 | 작성 훅이 직접 읽고, technical-design 이 결정을 둘 자리로 먼저 쓴다 |
 | 기능 폴더 배치 | 없음. 검사하지 않는다 | `` `영역` `` 또는 `` `docs/features` 영역 `` | `adr-docs.ts` 가 직접 읽는다 |
 | 기능 영역 | 없음 | `` `board` `merge` `` 또는 `` `docs/feature-areas.json` `` | `adr-docs.ts` 가 직접 읽는다. 형식이 틀리면 종료 코드 2 |
 | 기능 폴더 제외 | 없음. 보지 않는다 | `` `INDEX.md` `` | `adr-docs.ts` 가 직접 읽는다. 행이 없으면 보지 않는다 |
@@ -69,6 +72,7 @@ phase 파일의 경로는 하위 프로젝트 안의 파일도 `frontend/src/app
 - 주제 폴더는 오버레이의 `ADR 폴더` glob 과 맞아야 한다. `modules/*/docs/adr` 는 `modules/board/docs/adr` 와 맞는다. `*` 가 있는 층은 점으로 시작하는 폴더와 맞지 않는다. 폴더가 아직 없어도 된다. 맞는 glob 이 없으면 종료 코드 2 다.
 - 주제 폴더는 오버레이의 `ADR 폴더` 와 맞춘다. 그 행이 없으면 기본 `docs/adr` 과 맞춘다. `--adr-dir` 를 주면 폴더 주제 검사는 하지 않는다.
 - 가리키는 폴더가 둘 이상이면 위반으로 알린다. 어느 규칙에도 없는 ADR 은 폴더를 보지 않는다. 칸이 비거나 행이 없으면 검사하지 않는다.
+- `ADR 개정 방식` 은 `본문을 고친다` 로 적거나 비운다. 무엇을 개정 이력 줄로 보는지는 검사기 머리 주석의 `ADR_REVISION` 이 정한다.
 - 인자(`--adr-dir`, `--archive-dir-name`, `--flat`, `--delete`, `--index`)는 오버레이 없이 한 번 다른 배치를 볼 때만 쓴다.
 - `$BASE` 는 작업 지시서의 base 브랜치(`origin/<base>`)다. pr-review 는 그 PR 의 base 브랜치다. 둘 다 없으면 `git symbolic-ref --short refs/remotes/origin/HEAD` 다.
 
@@ -83,6 +87,16 @@ node "$PLAN_SKILL_DIR/scripts/adr-docs.ts" supersede "$OLD_ADR" --by "$NEW_ADR" 
 - `--changed-since` 는 이 PR 이 고친 제품, 구조, 스키마, 흐름 문서와 용어집, 새 ADR 의 [공통 양식](../../spec/references/project-docs.md#검사)도 본다. 하위 프로젝트의 `docs/` 도 같다.
 - `PR 밖 위반:` 아래 줄은 고치지 않는다. 링크 없는 ADR 식별자(`ADR_UNLINKED`)는 후보 경로를 보고 작성자가 링크를 건다.
 - 색인 생성을 켠 저장소는 `INDEX.md` 를 직접 고치지 않는다.
+
+### ADR 작성 안내
+
+루트 plan 오버레이에 `ADR 작성 안내` 를 `한다` 로 적은 저장소에서만 Claude Code 의 작성 훅이 일한다. 값은 `한다` 나 `하지 않는다` 이고, 다른 글이면 검사기가 종료 코드 2 로 끝난다.
+
+- 에이전트가 ADR 폴더의 ADR 을 쓰거나 고치면, 그 파일의 검사 위반과 경고를 바로 보인다. 편집은 막지 않는다.
+- 기준 브랜치에 없던 ADR 이면 [남길 조건](../../technical-design/references/adr-rules.md#남길-조건)과 다른 자리의 표도 보인다. 같은 세션에서 같은 파일에는 한 번만 보인다.
+- 기준 브랜치는 원격의 기본 브랜치다. 알 수 없으면 `origin/main`, `origin/master`, `main`, `master` 가운데 먼저 있는 것을 쓴다.
+- `도메인 규칙 자리` 는 업무 규칙을 적을 자리를 한 구절로 적는다. 훅은 적은 글을 그대로 보인다.
+- 훅은 넘기기 전 검사를 대신하지 않는다. Codex 와 팀 플러그인에는 이 훅이 없다.
 
 ### 기능 폴더 검사
 

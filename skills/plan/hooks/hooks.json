@@ -1,0 +1,17 @@
+{
+  "description": "plan: 루트 plan 오버레이에 `ADR 작성 안내` 를 한다로 적은 저장소에서, 방금 쓰거나 고친 ADR 의 남길 조건과 형식 위반을 알린다. 편집을 막지 않는다",
+  "hooks": {
+    "PostToolUse": [
+      {
+        "matcher": "Edit|Write|MultiEdit",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "node --disable-warning=ExperimentalWarning \"${CLAUDE_PLUGIN_ROOT}/skills/plan/hooks/adr-write.ts\"",
+            "timeout": 15
+          }
+        ]
+      }
+    ]
+  }
+}

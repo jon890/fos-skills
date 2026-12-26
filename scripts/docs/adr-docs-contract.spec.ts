@@ -6,6 +6,7 @@ import assert from "node:assert/strict"
 import { existsSync, readFileSync } from "node:fs"
 import { describe, test } from "node:test"
 import { fileURLToPath } from "node:url"
+import { keepSection } from "../../skills/plan/hooks/adr-write.ts"
 
 const SKILLS = fileURLToPath(new URL("../../skills/", import.meta.url))
 const read = (path: string) => readFileSync(`${SKILLS}${path}`, "utf8")
@@ -42,9 +43,16 @@ describe("adr-docs.ts 를 부르는 스킬 문서", () => {
 
   test("인자 만드는 법은 plan 의 monorepo.md 한 곳에 있다", () => {
     const text = read("plan/references/monorepo.md")
-    for (const row of ["ADR 폴더", "ADR 색인 생성", "ADR 대체 배치", "ADR 폴더 주제", "기능 폴더 배치", "기능 영역", "기능 폴더 제외"])
+    for (const row of ["ADR 폴더", "ADR 색인 생성", "ADR 대체 배치", "ADR 폴더 주제", "ADR 개정 방식", "기능 폴더 배치", "기능 영역", "기능 폴더 제외"])
       assert.match(text, new RegExp(`^\\| ${row} \\|.*adr-docs\\.ts`, "m"))
     assert.ok(!text.includes(OLD))
+  })
+
+  test("작성 훅은 adr-rules.md 의 남길 조건과 옮길 자리의 표를 읽는다", async () => {
+    const section = (await keepSection(`${SKILLS}technical-design/references/adr-rules.md`)) ?? ""
+    assert.match(section, /^3\. 코드와 설정만 읽어서는/m)
+    assert.match(section, /^\| 제품, 화면, 운영 정책과 업무 규칙 \| .*도메인 규칙 자리/m)
+    assert.doesNotMatch(section, /\]\(|^## /m)
   })
 
   test("옛 검사기 파일이 없다", () => {

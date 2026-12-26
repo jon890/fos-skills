@@ -3,7 +3,8 @@
 //
 // 왜 필요한가:
 //   같은 규칙을 저장소 스크립트, docs-audit, plan 이 따로 갖고 조금씩 다르게 판정했다. 이 파일 하나가 규칙의
-//   원본이다. spec, technical-design, pr-review, docs-audit 가 작성 단계에서 부르고, 저장소 CI 에 사본을 두지 않는다
+//   원본이다. spec, technical-design, pr-review, docs-audit 가 작성 단계에서 부르고, 작성 안내를 켠 저장소에서는
+//   편집 훅 hooks/adr-write.ts 도 방금 쓴 ADR 하나에 부른다. 저장소 CI 에 사본을 두지 않는다
 //   (docs/features/repo/docs-check-ownership/spec.md DECISION1, DECISION5).
 //
 // 사용법 (cwd: 대상 저장소 안. 루트는 git rev-parse --show-toplevel 로 찾는다)
@@ -26,7 +27,7 @@
 //                       바뀐 파일의 위반을 먼저 내고 나머지는 `PR 밖 위반:` 줄 뒤에 낸다. 종료 코드는 바뀐 쪽만 센다.
 //                       색인·중복 위반은 그 ADR 폴더 안 파일이 하나라도 바뀌었으면, 깨진 링크·앵커는 링크 대상이
 //                       지워졌거나 옮겨졌거나 바뀌었으면 바뀐 쪽으로 센다.
-//                       BROKEN_LINK, BROKEN_ANCHOR, ADR_UNLINKED 는 REF 와 HEAD 의 merge-base 를 임시 워크트리로 꺼내
+//                       BROKEN_LINK, BROKEN_ANCHOR, ADR_UNLINKED, ADR_REVISION 은 REF 와 HEAD 의 merge-base 를 임시 워크트리로 꺼내
 //                       같은 검사를 돌리고, 경로·코드·대상이 같은 위반이 거기 있었으면 그 수만큼 `PR 밖 위반:` 으로 보낸다.
 //                       줄 번호는 비교하지 않는다. 링크 대상을 지워 새로 깨진 링크는 기준 쪽에 없으므로 바뀐 쪽이다.
 //                       임시 워크트리는 서브모듈을 초기화하지 않으므로 서브모듈 안을 가리키는 깨진 링크·앵커는 비교에서 뺀다
@@ -65,6 +66,8 @@
 //   「ADR 폴더 주제」 는 인자가 없다. 행이 없으면 폴더를 가리지 않는다.
 //   형식이 틀리거나 주제 폴더가 오버레이 ADR 폴더(없으면 docs/adr)와 맞지 않으면 종료 코드 2 다. 폴더가 아직 없어도 된다.
 //   --adr-dir 를 주면 폴더 주제 검사는 하지 않는다.
+//   「ADR 개정 방식」 도 인자가 없다. 본문을 고친다 일 때만 ADR_REVISION 을 본다. 다른 글이면 종료 코드 2 다.
+//   「ADR 작성 안내」 는 작성 훅이 쓴다. 이 검사기는 한다, 하지 않는다 밖의 글을 종료 코드 2 로 알리기만 한다.
 //   값의 형식은 references/monorepo.md 「오버레이가 지정하는 경로 값」 이 소유한다. 형식이 틀리면 종료 코드 2 다.
 //   그래서 부르는 쪽은 보통 `check --changed-since REF` 나 `write-index` 만 적는다.
 //
@@ -97,6 +100,10 @@
 //   <경로>:<줄>: ADR_FOLDER ...                   오버레이 「ADR 폴더 주제」 가 정한 폴더가 아니다. 있어야 할 폴더를 메시지에 적는다.
 //                                                 이름과 영역 줄이 서로 다른 폴더를 가리키면 그 폴더를 함께 적는다.
 //                                                 행이 없거나 칸이 비면 이 검사를 하지 않는다
+//   <경로>:<줄>: ADR_REVISION ...                오버레이 「ADR 개정 방식」 이 본문을 고친다 인데 현행 ADR 에 개정 이력 줄이 있다.
+//                                                 글자로 확실한 두 꼴만 본다. 굵은 글로 시작하는 목록 줄 `- **개정**: ...` 과 제목 `## 개정 이력` 이다.
+//                                                 `개정`, `개정 이력` 뒤의 날짜(`개정 2026-01-02(...)`, `개정(2026-01-02)`)와 앞의 날짜(`2026-01-02 개정`)를 받는다.
+//                                                 `개정 방식` 처럼 다른 말이 이어지는 줄, 문장 안의 「개정」, 코드 블록, `대체된 부분`, 보관한 ADR 은 보지 않는다
 //   <폴더>:1: FEATURE_AREA ...                    기능 영역 목록에 없는 영역 폴더다. 배치를 적지 않으면 검사하지 않는다
 //   <경로>:1: FEATURE_FLAT ...                    영역 없이 옛 자리에 둔 기능 폴더나 파일이다. 영역 바로 아래의 파일도 포함한다
 //   <경로>:1: FEATURE_EXCLUDED ...                기능 폴더에 두지 않기로 한 파일이다. 그 행이 없으면 보지 않는다
@@ -144,6 +151,7 @@ import { isUtf8 } from "node:buffer"
 import { existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, unlinkSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { dirname, join, posix, relative, resolve, sep } from "node:path"
+import { type AdrKind, type AdrName, dirMatchesAdrGlob, matchGlobSegment, parseAdrName, WRITE_GUIDE_ROW, writeGuideOn } from "./adr-paths.ts"
 import { checkForms, type FormResult, kindByPath } from "./doc-forms.ts"
 import { isMain, spawnSync, write } from "./io.ts"
 import { anchorInfo, BOM, bracketEnds, decode, documentLinkTargets, hiddenFlags, inlineDestination, inlineLinks, linksOf, prose, REFERENCE_DEF, replaceLinks, splitLocal } from "./markdown-text.ts"
@@ -151,6 +159,7 @@ import { searchOrder } from "./overlay_paths.ts"
 import { checkFeatureAreas, FeatureConfigError } from "./feature-areas.ts"
 import { cell as overlayCell, codes, targets } from "./overlay_values.ts"
 
+export { type AdrKind, type AdrName, dirMatchesAdrGlob, parseAdrName } from "./adr-paths.ts"
 export { anchorsOf, prose, slugify } from "./markdown-text.ts"
 
 export type IndexMode = "generated" | "ids"
@@ -171,9 +180,9 @@ export type Options = {
   supersede?: { from: string; by: string }
   // 루트 plan 오버레이의 「ADR 폴더 주제」. 비어 있으면 폴더를 가리지 않는다
   folderTopics: FolderTopic[]
+  // 루트 plan 오버레이의 「ADR 개정 방식」 이 본문을 고친다 인가. true 면 개정 이력 줄이 위반이다
+  reviseInPlace: boolean
 }
-export type AdrKind = "number" | "date" | "area"
-export type AdrName = { kind: AdrKind; id: string; date?: string }
 export type AdrFile = AdrName & { path: string; dir: string }
 export type Violation = {
   path: string
@@ -192,7 +201,7 @@ const DEFAULT_ARCHIVE_DIR_NAME = "superseded"
 // 인자로 주지 않은 값의 기본이다. 루트 plan 오버레이에서 읽는다(readOverlayDefaults)
 // 이름 규칙은 슬러그 앞부분, 영역 규칙은 `- **영역**:` 줄의 값 하나다. dir 은 저장소 루트 기준 ADR 폴더다
 export type FolderTopic = { kind: "name" | "area"; key: string; dir: string }
-export type ArgDefaults = { adrDirs?: string[]; archiveDirName?: string; flat?: boolean; delete?: boolean; index?: IndexMode; folderTopics?: FolderTopic[] }
+export type ArgDefaults = { adrDirs?: string[]; archiveDirName?: string; flat?: boolean; delete?: boolean; index?: IndexMode; folderTopics?: FolderTopic[]; reviseInPlace?: boolean }
 
 function checkArchiveName(name: string, from: string) {
   if (!name.trim() || name === "." || name === ".." || /[/\\]/.test(name)) throw new UsageError(`${from} 에는 폴더 이름 한 층을 적는다: ${name}`)
@@ -204,7 +213,7 @@ export function parseArgs(argv: string[], defaults: ArgDefaults = {}): Options {
   if (command !== "check" && command !== "write-index" && command !== "supersede") {
     throw new UsageError(`하위 명령은 check, write-index, supersede 다: ${command ?? "(없음)"}`)
   }
-  const opts: Options = { command, adrDirs: [], flat: false, delete: false, index: "ids", folderTopics: defaults.folderTopics ?? [] }
+  const opts: Options = { command, adrDirs: [], flat: false, delete: false, index: "ids", folderTopics: defaults.folderTopics ?? [], reviseInPlace: defaults.reviseInPlace ?? false }
   let adrDirGiven = false
   let archiveNameGiven = false
   let flatGiven = false
@@ -307,6 +316,14 @@ export function readOverlayDefaults(root: string): ArgDefaults {
   }
   const topics = row("ADR 폴더 주제")
   if (topics) found.folderTopics = parseFolderTopics(topics)
+  const revision = row("ADR 개정 방식")?.replace(/`/g, "").trim()
+  if (revision) {
+    if (revision !== "본문을 고친다") throw new UsageError(`${PLAN_OVERLAY} 의 ADR 개정 방식은 본문을 고친다로 적거나 비운다: ${revision}`)
+    found.reviseInPlace = true
+  }
+  // 켰는지는 작성 훅이 읽는다. 여기서는 잘못 적은 값을 알린다. 훅은 잘못 적은 값에 말없이 끝난다
+  const guide = row(WRITE_GUIDE_ROW)
+  if (writeGuideOn(guide) === null) throw new UsageError(`${PLAN_OVERLAY} 의 ${WRITE_GUIDE_ROW}는 한다나 하지 않는다로 적는다: ${guide}`)
   return found
 }
 
@@ -344,20 +361,6 @@ function isRepoDir(dir: string) {
 }
 
 // ---------- ADR 식별자 ----------
-
-const DATE_NAME = /^ADR-(\d{8})-(.+)\.md$/
-const AREA_NAME = /^(ADR-[A-Za-z]*\d+)-.+\.md$/
-const NUMBER_NAME = /^(\d{3,})-.+\.md$/
-
-export function parseAdrName(name: string): AdrName | null {
-  let m = DATE_NAME.exec(name)
-  if (m) return { kind: "date", id: `ADR-${m[1]} / ${m[2]}`, date: `ADR-${m[1]}` }
-  m = AREA_NAME.exec(name)
-  if (m) return { kind: "area", id: m[1] }
-  m = NUMBER_NAME.exec(name)
-  if (m) return { kind: "number", id: `ADR-${m[1]}` }
-  return null
-}
 
 // 저장소에 있는 꼴만 찾는 식별자 정규식. 없으면 null.
 export function idPattern(kinds: Set<AdrKind>): string | null {
@@ -423,39 +426,6 @@ function isFile(path: string) {
   } catch {
     return false
   }
-}
-
-// `*` 는 그 경로 조각 안의 임의 글자다. `.` `+` 같은 글자는 메타가 아니라 그대로 비교한다.
-function matchGlobSegment(name: string, pattern: string): boolean {
-  const pieces = pattern.split("*")
-  if (pieces.length === 1) return name === pattern
-  const head = pieces[0]
-  const tail = pieces[pieces.length - 1]
-  if (!name.startsWith(head) || !name.endsWith(tail)) return false
-  const end = name.length - tail.length
-  let from = head.length
-  if (from > end) return false
-  for (let i = 1; i < pieces.length - 1; i++) {
-    const piece = pieces[i]
-    if (piece === "") continue
-    const at = name.indexOf(piece, from)
-    if (at < 0 || at + piece.length > end) return false
-    from = at + piece.length
-  }
-  return true
-}
-
-// 주제 폴더는 아직 없어도 된다. 층 수가 같고 `*` 가 그 층과 맞으면 ADR 폴더다
-export function dirMatchesAdrGlob(dir: string, glob: string): boolean {
-  const parts = (value: string) => value.split("/").filter((part) => part && part !== ".")
-  const dirParts = parts(dir)
-  const globParts = parts(glob)
-  if (dirParts.length !== globParts.length) return false
-  // `*` 로 고르는 층은 폴더 펼치기와 같이 점으로 시작하는 이름을 빼 둔다
-  return globParts.every((part, i) => {
-    if (part.includes("*") && dirParts[i].startsWith(".")) return false
-    return matchGlobSegment(dirParts[i], part)
-  })
 }
 
 // `*` 한 층만 맞추는 glob 을 폴더 목록으로 푼다.
@@ -1038,6 +1008,30 @@ function checkFolderTopics(repo: Repo, metas: Map<string, AdrMeta>, opts: Option
   return out
 }
 
+// 개정 이력 줄. 날짜는 앞이나 뒤에 붙을 수 있다. `개정 방식` 처럼 다른 말이 이어지면 이력이 아니다
+const REVISION_LABEL = String.raw`(?:개정(?:\s*이력)?(?:\s*\(?\s*\d{4}-\d{2}-\d{2}[^*]*)?|\d{4}-\d{2}-\d{2}\s*개정)\s*:?\s*`
+const REVISION_LINE = new RegExp(String.raw`^\s*(?:[-*+]\s+\*\*${REVISION_LABEL}\*\*|#{1,6}\s+${REVISION_LABEL}$)`)
+
+export function isRevisionLine(line: string): boolean {
+  return REVISION_LINE.test(line)
+}
+
+function checkRevisions(repo: Repo, metas: Map<string, AdrMeta>, opts: Options): Violation[] {
+  if (!opts.reviseInPlace) return []
+  const out: Violation[] = []
+  for (const adr of repo.adrs) {
+    // 보관한 ADR 은 이력으로만 읽으므로 고치게 하지 않는다
+    if (!currentAdr(metas.get(adr.path)!, adr, opts)) continue
+    prose(read(repo, adr.path), false).forEach((line, i) => {
+      if (!isRevisionLine(line)) return
+      const text = line.trim()
+      const shown = text.length > 60 ? `${text.slice(0, 60)}…` : text
+      out.push({ path: adr.path, line: i + 1, code: "ADR_REVISION", message: `개정 이력 줄이 있다. 본문을 지금 결정으로 고치고 이 줄을 지운다: ${shown}` })
+    })
+  }
+  return out
+}
+
 // 남길 조건 표의 왼쪽 칸에 적힌 문구만 본다. 비슷한 말은 맞추지 않는다
 const NOT_ADR_RULES: { phrase: RegExp; message: string }[] = [
   {
@@ -1173,7 +1167,7 @@ export function isChanged(v: Violation, changes: Changes) {
 }
 
 // 파일 안 한 줄에 묶인 위반이다. 파일을 고쳤다고 원래 있던 이 위반까지 PR 몫으로 세지 않는다.
-const BASELINE_CODES = new Set(["BROKEN_LINK", "BROKEN_ANCHOR", "ADR_UNLINKED"])
+const BASELINE_CODES = new Set(["BROKEN_LINK", "BROKEN_ANCHOR", "ADR_UNLINKED", "ADR_REVISION"])
 
 // ADR_UNLINKED 의 메시지 뒤쪽 후보 경로는 ADR 이름이 바뀌면 달라지므로 식별자만 비교한다.
 // 날짜형 식별자(`ADR-20261007 / alpha`)는 공백을 품으므로 `→` 앞까지 자른다.
@@ -1341,8 +1335,10 @@ function checkChangedForms(root: string, ref: string, opts: Options, changes: Ch
 
 type Collected = { violations: Violation[]; warnings: string[]; notice: string[]; checked: number; adrDirs: number }
 
-function collectViolations(root: string, opts: Options, changes: Changes | null = null): Collected {
+// texts 는 디스크 대신 읽을 문서의 글이다
+function collectViolations(root: string, opts: Options, changes: Changes | null = null, texts: Map<string, string> = new Map()): Collected {
   const repo = loadRepo(root, opts.adrDirs)
+  for (const [path, text] of texts) repo.text.set(path, text)
   const notice: string[] = []
   if (repo.adrDirs.length === 0) notice.push(`ADR 폴더를 찾지 못해 ADR 검사를 건너뛴다: ${opts.adrDirs.join(", ")}`)
   const scope = scopeOf(root, opts)
@@ -1370,6 +1366,7 @@ function collectViolations(root: string, opts: Options, changes: Changes | null 
   const metas = metasOf(repo)
   violations.push(...checkAdrDirs(repo, opts, metas).filter((v) => inScope(v.path, scope)))
   violations.push(...checkFolderTopics(repo, metas, opts).filter((v) => inScope(v.path, scope)))
+  violations.push(...checkRevisions(repo, metas, opts).filter((v) => inScope(v.path, scope)))
   const supersession = checkSupersession(repo, metas, opts)
   violations.push(...supersession.violations.filter((v) => inScope(v.path, scope)))
   for (const w of [...supersession.warnings, ...checkPolicyType(repo, metas, opts, changes), ...checkNewAdrNotes(repo, metas, opts, changes)]) {
@@ -1412,6 +1409,38 @@ export function runCheck(root: string, opts: Options): CheckResult {
   const lines = mine.map(format)
   if (others.length) lines.push("PR 밖 위반:", ...others.map(format))
   return { lines, failed: mine.length > 0, checked, adrDirs, notice, warnings }
+}
+
+// 「ADR 문서 검사」 의 $BASE 를 줄 사람이 없는 훅이 쓰는 기준이다. 원격의 기본 브랜치를 모르면 흔한 이름을 차례로 본다
+function defaultBase(root: string): string | null {
+  const head = git(root, ["symbolic-ref", "--short", "refs/remotes/origin/HEAD"])?.trim()
+  return [head, "origin/main", "origin/master", "main", "master"].find((ref) => ref && git(root, ["rev-parse", "--verify", "--quiet", ref]) !== null) ?? null
+}
+
+export type WrittenAdr = { isNew: boolean; lines: string[] }
+
+// 작성 훅(hooks/adr-write.ts)이 방금 쓴 ADR 하나를 본다. path 는 저장소 루트 기준이다. 판정은 check --changed-since 와 같고 그 파일의 것만 낸다.
+// 원래 있던 위반은 임시 워크트리를 만들지 않고 가린다. 기준 커밋의 글을 지금 저장소에 놓고 같은 검사를 돌려 뺀다. 편집마다 저장소를 꺼내면 느리다.
+// isNew 는 기준에 없던 현행 ADR 인가다. 기준 브랜치를 찾지 못하거나 git 이 무시하는 파일이면 null 이다
+export function checkWrittenAdr(root: string, path: string): WrittenAdr | null {
+  const ref = defaultBase(root)
+  if (ref === null) return null
+  const opts: Options = { ...parseArgs(["check"], readOverlayDefaults(root)), scope: join(root, path) }
+  const repo = loadRepo(root, opts.adrDirs)
+  const adr = repo.adrs.find((item) => item.path === path)
+  if (!adr) return null
+  const changes = changesSince(root, ref)
+  if (!changes.changed.has(path)) return { isNew: false, lines: [] }
+  const { violations, warnings } = collectViolations(root, opts, changes)
+  let mine = violations.filter((v) => v.path === path)
+  if (!changes.added?.has(path) && mine.some((v) => BASELINE_CODES.has(v.code))) {
+    const base = git(root, ["merge-base", ref, "HEAD"])
+    const text = base === null ? null : git(root, ["show", `${base.trim()}:${changes.renamed?.get(path) ?? path}`])
+    if (text !== null) mine = splitPreexisting(mine, collectViolations(root, opts, null, new Map([[path, text]])).violations).fresh
+  }
+  const forms = checkChangedForms(root, ref, opts, changes)
+  const isNew = (changes.added?.has(path) ?? false) && currentAdr(metasOf(repo).get(path)!, adr, opts)
+  return { isNew, lines: [...[...mine, ...forms.violations].map(format), ...[...warnings, ...forms.warnings].map((line) => `경고: ${line}`)] }
 }
 
 export function runWriteIndex(root: string, opts: Options): string[] {

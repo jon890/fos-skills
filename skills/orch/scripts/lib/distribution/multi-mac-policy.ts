@@ -191,7 +191,7 @@ export type OrcaCall = {
   options: Map<string, Word[]>
   remote: { via: string; value: Word } | null
   remotes: number
-  // 변수나 명령 치환이 위치 인자나 옵션 이름 자리에 있다. 펼친 뒤 원격 지정이 될 수 있다
+  // 변수, 명령 치환, xargs 가 넣는 인자가 위치 인자나 옵션 이름 자리에 있다. 펼친 뒤 원격 지정이 될 수 있다
   uncertain: boolean
 }
 
@@ -327,7 +327,10 @@ function judgeLocalReply(call: OrcaCall, ctx: Context): Verdict {
 }
 
 export function judgeOrca(call: OrcaCall, ctx: Context): Verdict {
-  if (!call.remote && call.uncertain) return deny("orca 의 위치 인자나 옵션 이름 자리에 변수나 명령 치환이 있어 원격 지정인지 확인할 수 없다. 글자 그대로 적는다")
+  if (!call.remote && call.uncertain)
+    return deny(
+      "orca 의 위치 인자나 옵션 이름 자리에 변수나 명령 치환, `xargs` 가 넣는 인자가 있어 원격 지정인지 확인할 수 없다. 글자 그대로 적고, `xargs` 는 `-I{} … --terminal {}` 처럼 옵션 값 자리에만 넣는다",
+    )
   if (!call.remote && call.positionals[0] === "orchestration" && call.positionals[1] === "reply") return judgeLocalReply(call, ctx)
   if (!call.remote) return { allow: true }
   if (!ctx.agent || !VERIFIED_AGENTS.includes(ctx.agent)) return deny(`정식 경계를 확인한 에이전트(${VERIFIED_AGENTS.join(", ")})가 아닌 실행 환경(${ctx.agent ?? "판별 못 함"})의 교차 맥 호출이다`)
@@ -380,7 +383,8 @@ export function judgeOrca(call: OrcaCall, ctx: Context): Verdict {
 // 명령 치환($(...), `...`)은 먼저 떼어 그 안을 같은 규칙으로 다시 판정하고, 바깥 글에서는 같은 길이의 변수 글자로 바꾼다.
 // 조각마다 따옴표로 감싸지 않은 낱말 가운데 basename 이 orca 인 첫 낱말을 orca 호출로 본다. 그 앞이 if, then, timeout,
 // env -u X 같은 무엇이어도 찾는다. 변수로 된 실행 경로(`"$DIR/orca"`)도 basename 이 orca 면 같다.
-// 실행 파일 자리가 변수라 무엇인지 모르는데 원격 지정 글자가 있으면 막는다.
+// 실행 파일 자리가 변수라 무엇인지 모르는데 원격 지정 글자가 있으면 막는다. env, timeout 같은 실행기 뒤의 자리도 같다(unwrap).
+// xargs 가 부르는 orca 는 입력에서 온 인자가 붙으므로 변수 인자가 있는 호출로 읽는다(fedArgs).
 // 리다이렉트(`>`, `>>`, `2>`, `&>`, `<`)와 그 대상은 실행 파일도 orca 인자도 아니다. 대상의 변수는 원격 지정으로 보지 않는다.
 // `--environment $X` 처럼 옵션 값의 변수는 펼친 뒤 원격 지정이 될 수 있어 막는다.
 
@@ -389,8 +393,28 @@ const SHELLS: ReadonlySet<string> = new Set(["bash", "sh", "zsh", "eval", "xargs
 const RUN_SHELLS: ReadonlySet<string> = new Set(["bash", "sh", "zsh"])
 const REMOTE_SHELLS: ReadonlySet<string> = new Set(["ssh", "scp", "sftp", "rsync", "mosh", "curl", "wget", "nc", "telnet"])
 const PREFIXES: ReadonlySet<string> = new Set(["if", "then", "else", "elif", "do", "while", "until", "!", "time", "command", "exec", "nohup", "sudo"])
-// 뒤의 낱말을 명령으로 실행하는 실행기. 옵션과 값을 건너뛴 뒤의 낱말이 실제 실행 파일이다
-const RUNNERS: ReadonlySet<string> = new Set(["env", "timeout", "gtimeout", "nice", "nohup", "caffeinate", "xargs", "stdbuf", "command", "exec", "sudo", "time"])
+// 뒤의 낱말을 명령으로 실행하는 실행기. 옵션과 값을 건너뛴 뒤의 낱말이 실제 실행 파일이다.
+//   short     값을 받는 한 글자 옵션. 붙여 쓰지 않았으면 다음 낱말이 값이다
+//   attached  값을 붙여서만 받는 한 글자 옵션(xargs 의 -i)
+//   long      값을 받는 긴 옵션. `=` 로 잇지 않았으면 다음 낱말이 값이다
+//   operands  실행 파일 앞에 오는 위치 인자의 수(timeout 의 시간)
+//   assigns   실행 파일 앞의 `이름=값` 인자를 환경 변수로 읽는다. 셸의 대입과 달리 따옴표로 감싸도 같다
+type Runner = { short?: string; attached?: string; long?: readonly string[]; operands?: number; assigns?: true }
+const TIMEOUT: Runner = { short: "ks", long: ["--kill-after", "--signal"], operands: 1 }
+const RUNNERS: ReadonlyMap<string, Runner> = new Map<string, Runner>([
+  ["env", { short: "uCPS", long: ["--unset", "--chdir", "--split-string"], assigns: true }],
+  ["timeout", TIMEOUT],
+  ["gtimeout", TIMEOUT],
+  ["nice", { short: "n", long: ["--adjustment"] }],
+  ["nohup", {}],
+  ["caffeinate", { short: "tw" }],
+  ["xargs", { short: "nPILsdEaJRS", attached: "ile", long: ["--max-args", "--max-procs", "--max-chars", "--delimiter", "--arg-file", "--process-slot-var"] }],
+  ["stdbuf", { short: "ioe", long: ["--input", "--output", "--error"] }],
+  ["command", {}],
+  ["exec", { short: "a" }],
+  ["sudo", { short: "ughpCDRTUrt", long: ["--user", "--group", "--host", "--prompt", "--close-from", "--chdir", "--chroot", "--command-timeout", "--other-user", "--role", "--type"], assigns: true }],
+  ["time", { short: "fo", long: ["--format", "--output"] }],
+])
 // 명령 안에서 바꾸면 두 맥 경계가 읽는 대상이나 파일이 바뀌는 변수
 const GUARDED_VARS: ReadonlySet<string> = new Set([
   "ORCA_ENVIRONMENT",
@@ -409,6 +433,7 @@ const ASSIGN = /^([A-Za-z_]\w*)=(.*)$/s
 // NAME=값 의 이름과 = 가 따옴표 밖에 있으면 대입이다. 값의 따옴표(NAME="값")는 상관없고, 'NAME=값' 은 글자 인자다
 const isAssign = (w: Word) => !w.quoted || w.text.indexOf("=") < (w.plain ?? 0)
 const MAX_DEPTH = 5
+const DYNAMIC_EXEC = "실행 파일 자리가 변수나 명령 치환이라 orca 원격 호출인지 확인할 수 없다. 실행 파일 이름을 글자 그대로 적는다"
 
 // 작은따옴표의 끝. $'...' 는 역슬래시 뒤의 따옴표를 인용의 끝으로 보지 않는다. 일반 작은따옴표는 역슬래시를 글자로 둔다.
 function closeQuote(text: string, i: number, ansiC: boolean): { end: number; closed: boolean } {
@@ -487,53 +512,123 @@ export function shellWords(text: string): Word[] {
   return out
 }
 
-// 명령 치환을 떼어 낸다. 작은따옴표 안은 건너뛴다. text 는 치환 자리를 같은 길이의 `$SSS..` 로 바꾼 글이다
-export function substitutions(text: string): { text: string; inner: string[] } {
+// i 바로 앞의 `$` 가 뒤 글자와 한 묶음인가. `$$` 는 그 자체로 변수라 뒤의 따옴표나 중괄호와 묶이지 않고, 이스케이프한 `$` 는 글자다
+function afterDollar(text: string, i: number, escaped: number): boolean {
+  let k = i - 1
+  while (k > escaped && text[k] === "$") k--
+  return (i - 1 - k) % 2 === 1
+}
+
+// 뒤가 패턴인 `${값%%패턴}`, `${값/패턴/글}` 꼴. 큰따옴표 안에서도 패턴의 작은따옴표는 따옴표다. `${값:-글}` 은 아니다
+const PATTERN_EXPANSION = /^\{!?\w+(?:\[[^\]]*\])?[%#/^,]/
+
+const isPattern = (text: string, brace: number) => PATTERN_EXPANSION.test(text.slice(brace, brace + 80))
+
+// open 의 `(` 를 닫는 `)` 의 자리. 따옴표, 이스케이프, 주석, `${…}` 에 든 괄호는 세지 않는다. 큰따옴표 안의 `$(` 는 다시 명령이다. 없으면 -1 이다
+function closingParen(text: string, open: number): number {
+  // end 는 이 묶음을 닫는 글자, literal 은 작은따옴표가 글자인 자리(큰따옴표 안)다
+  const stack: Array<{ end: string; literal: boolean }> = []
+  let escaped = -1
+  for (let i = open; i < text.length; i++) {
+    const c = text[i]
+    const top = stack.at(-1)
+    const dollar = /["'{(]/.test(c) && afterDollar(text, i, escaped)
+    if (c === "\\") escaped = ++i
+    else if (c === '"') {
+      if (top?.end === '"') stack.pop()
+      else stack.push({ end: '"', literal: true })
+    } else if (c === "{" && dollar) stack.push({ end: "}", literal: !isPattern(text, i) && top?.literal === true })
+    else if (c === "(" && (i === open || top?.end === ")" || dollar)) stack.push({ end: ")", literal: false })
+    else if (c === "}" && top?.end === "}") stack.pop()
+    else if (c === "'" && !top?.literal) i = closeQuote(text, i + 1, dollar).end - 1
+    else if (top?.end !== ")") continue
+    else if (c === "#" && escaped !== i - 1 && /[\s;&|()]/.test(text[i - 1])) {
+      const nl = text.indexOf("\n", i)
+      if (nl < 0) return -1
+      i = nl
+    } else if (c === ")") {
+      stack.pop()
+      if (stack.length === 0) return i
+    }
+  }
+  return -1
+}
+
+// 괄호만 세어 찾은 `)` 의 자리. 짝이 어긋난 글에서 뒤에 이어진 명령이 치환 안에 묻히지 않게 쓴다. 없으면 -1 이다
+function countedParen(text: string, open: number): number {
+  for (let i = open, depth = 0; i < text.length; i++) {
+    if (text[i] === "(") depth++
+    else if (text[i] === ")" && --depth === 0) return i
+  }
+  return -1
+}
+
+// 명령 치환을 떼어 낸다. 작은따옴표 안은 건너뛴다. 닫는 자리를 찾지 못한 치환의 안은 글의 끝까지다. text 는 치환 자리를 같은 길이의 `$SSS..` 로 바꾼 글이다.
+// heredoc 본문은 셸이 큰따옴표 안처럼 읽는다. 치환 밖의 따옴표와 # 는 글자이고, 치환 안에서는 다시 따옴표와 주석이다
+export function substitutions(text: string, heredoc = false): { text: string; inner: string[] } {
   const inner: string[] = []
   let out = ""
   let i = 0
-  let inDouble = false
+  let inDouble = heredoc
+  // 열린 `${`. outer 는 들어오기 전의 inDouble, inside 는 들어온 뒤의 inDouble 이다
+  const braces: Array<{ outer: boolean; inside: boolean; pattern: boolean }> = []
+  // closingParen 이 한 번 글 끝까지 읽고 못 찾았으면 뒤 치환은 괄호만 센다. 치환마다 끝까지 읽으면 긴 명령에서 훅의 시간 한도를 넘긴다
+  let paired = true
+  // 역슬래시로 이스케이프한 마지막 글자의 자리. 아직 없으면 어느 글자의 앞도 아닌 -2 다
+  let escaped = -2
   while (i < text.length) {
     const c = text[i]
     if (c === "'" && !inDouble) {
-      const end = text.indexOf("'", i + 1)
-      const stop = end < 0 ? text.length : end + 1
+      const stop = closeQuote(text, i + 1, afterDollar(text, i, escaped)).end
       out += text.slice(i, stop)
       i = stop
       continue
     }
     if (c === "\\") {
       out += text.slice(i, i + 2)
+      escaped = i + 1
       i += 2
       continue
     }
+    // `${값%% #*}` 와 `a\ #b` 의 # 는 주석이 아니다. 뒤에서 text 를 읽는 mask 가 주석으로 지우지 않게 다른 글자로 바꾼다
+    if (c === "#" && !inDouble && (braces.length > 0 || escaped === i - 1) && /[\s;&|()]/.test(text[i - 1])) {
+      out += "_"
+      i++
+      continue
+    }
     // 낱말 머리의 # 부터 줄 끝까지는 주석이라 실행되지 않는다. 글자는 그대로 두고 치환을 꺼내지 않는다
-    if (c === "#" && !inDouble && (i === 0 || /\s/.test(text[i - 1]))) {
+    if (c === "#" && !inDouble && braces.length === 0 && (i === 0 || /\s/.test(text[i - 1]))) {
       const nl = text.indexOf("\n", i)
       const stop = nl < 0 ? text.length : nl
       out += text.slice(i, stop)
       i = stop
       continue
     }
-    if (c === '"') inDouble = !inDouble
+    const brace = braces.at(-1)
+    if (c === '"' && (!heredoc || brace?.pattern)) inDouble = !inDouble
+    else if (c === "$" && text[i + 1] === "{") {
+      const pattern = isPattern(text, i + 1)
+      braces.push({ outer: inDouble, inside: !pattern && inDouble, pattern })
+      inDouble = !pattern && inDouble
+    } else if (c === "}" && brace?.inside === inDouble) {
+      inDouble = brace.outer
+      braces.pop()
+    }
     let end = -1
     let body = ""
     // $(...) 와 프로세스 치환 <(...), >(...) 는 안의 명령을 실행한다
     if ((c === "$" || (!inDouble && (c === "<" || c === ">"))) && text[i + 1] === "(") {
-      let depth = 0
-      for (let j = i + 1; j < text.length; j++) {
-        if (text[j] === "(") depth++
-        else if (text[j] === ")" && --depth === 0) {
-          end = j
-          break
-        }
+      let close = paired ? closingParen(text, i + 1) : -1
+      if (close < 0) {
+        paired = false
+        close = countedParen(text, i + 1)
       }
-      if (end < 0) end = text.length - 1
-      body = text.slice(i + 2, end)
+      end = close < 0 ? text.length - 1 : close
+      body = text.slice(i + 2, close < 0 ? text.length : close)
     } else if (c === "`") {
-      end = text.indexOf("`", i + 1)
-      if (end < 0) end = text.length - 1
-      body = text.slice(i + 1, end)
+      const close = text.indexOf("`", i + 1)
+      end = close < 0 ? text.length - 1 : close
+      body = text.slice(i + 1, close < 0 ? text.length : close)
     }
     if (end >= 0) {
       inner.push(body)
@@ -708,6 +803,113 @@ export type ShellFinding = { kind: "orca"; argv: Word[]; env: Record<string, Wor
 
 const basename = (s: string) => s.slice(s.lastIndexOf("/") + 1)
 
+// xargs 가 입력에서 넣는 인자. replace 는 입력으로 바꿔 넣는 글자(-I)이고, 없으면 입력을 인자 끝에 붙인다. single 은 하나만 붙인다는 뜻이다(-n 1)
+type Fed = { replace: string | null; single: boolean }
+
+function fedBy(given: Map<string, string>): Fed {
+  const replace = given.get("-I") ?? given.get("-i") ?? given.get("--replace")
+  return { replace: replace === undefined ? null : replace || "{}", single: (given.get("-n") ?? given.get("--max-args")) === "1" }
+}
+
+// xargs 가 부르는 명령의 인자. 입력이 들어가는 자리는 펼친 값을 모르는 변수와 같다. 붙이는 수를 모르면 둘을 붙여 앞 옵션의 값 뒤에도 인자가 남게 한다
+function fedArgs(argv: Word[], { replace, single }: Fed): Word[] {
+  if (replace !== null) return argv.map((w) => (w.text.includes(replace) ? { ...w, dynamic: true } : w))
+  const input: Word = { text: "$입력", dynamic: true }
+  return [...argv, input, ...(single ? [] : [input])]
+}
+
+// 마지막 `/` 뒤가 글자 그대로인 실행 파일(`"$DIR/vite"`). 앞의 폴더가 변수여도 무엇을 부르는지 안다
+const KNOWN_NAME = /\/[\w.+-]+$/
+// orca 의 첫 위치 인자
+const ORCA_GROUPS: ReadonlySet<string> = new Set(
+  "account accounts agent agent-context automations computer environment orchestration plugin repo screenshot search status tab terminal wait worktree".split(" "),
+)
+// 다른 프로그램이 드물게 쓰는 원격 지정. `--host`, `--environment` 는 개발 서버와 배포 명령도 흔히 써서 값이 `environment:` 로 시작할 때만 넣는다
+const orcaOnlyMark = (words: Word[]) =>
+  words.some(
+    ({ text }, i) => /^--(?:(?:on|pairing-code)(?:=|$)|(?:host|environment)=environment:)/.test(text) || (text.startsWith("environment:") && /^--(?:host|environment)$/.test(words[i - 1]?.text ?? "")),
+  )
+
+// 낱말 여럿으로 펼쳐질 수 있는 변수(`$VARS`, `$(cat .env)`, `"${ARGS[@]}"`). 실행기 뒤에서는 실행 파일일 수도, 그 앞의 대입이나 옵션일 수도 있다
+const spreads = (w: Word) => w.dynamic && !KNOWN_NAME.test(w.text) && (!w.quoted || /^\$(?:@|\{\w+\[@\]\})$/.test(w.text))
+
+// 펼쳐질 수 있는 변수(at)가 실행 파일이 아니라 그 뒤의 낱말(next)이 실행 파일인가(`env $VARS node …`).
+// 바로 뒤(direct)가 orca 의 하위 명령이거나, orca 가 주로 쓰는 원격 지정이 있으면 변수가 orca 일 수 있어 아니라고 본다
+function runsNext(words: Word[], at: number, next: number, direct: boolean): boolean {
+  const { text } = words[next]
+  const name = basename(text)
+  if (name === "orca" || REMOTE_SHELLS.has(name)) return true
+  if (text.startsWith("-") || (direct && ORCA_GROUPS.has(text))) return false
+  return !orcaOnlyMark(words) && !words.slice(0, at).some((w) => w.text.startsWith("ORCA_ENVIRONMENT="))
+}
+
+// from 의 실행기를 겹친 만큼 벗긴다. exec 는 실제 실행 파일의 자리(없으면 -1), assigned 는 실행기가 환경 변수로 읽는 `이름=값` 인자의 자리다.
+// guessed 면 실행 파일일 수도 있는 변수를 지나왔다
+function unwrap(words: Word[], from: number): { exec: number; assigned: Set<number>; fed: Fed | null; guessed: boolean } {
+  const assigned = new Set<number>()
+  let fed: Fed | null = null
+  let i = from
+  // 지나온 변수 가운데 실행 파일일 수 있는 첫 자리
+  let maybe = -1
+  // 바로 앞이 그런 변수다. 사이에 대입이나 다른 실행기가 있으면 변수는 실행 파일이 아니다
+  let direct = false
+  const skipRedirects = () => {
+    for (let found = i < words.length ? redirectOf(words[i]) : null; found; found = i < words.length ? redirectOf(words[i]) : null) i += found.rest === "" ? 2 : 1
+  }
+  for (;;) {
+    skipRedirects()
+    if (i >= words.length) return { exec: maybe, assigned, fed, guessed: maybe >= 0 }
+    const name = basename(words[i].text)
+    const rule = RUNNERS.get(name)
+    if (!rule) return { exec: maybe < 0 || runsNext(words, maybe, i, direct) ? i : maybe, assigned, fed, guessed: maybe >= 0 }
+    direct = false
+    const given = new Map<string, string>()
+    for (i++, skipRedirects(); i < words.length && words[i].text.startsWith("-"); i++, skipRedirects()) {
+      const t = words[i].text
+      if (t === "--") {
+        i++
+        break
+      }
+      if (t.startsWith("--")) {
+        const eq = t.indexOf("=")
+        if (eq > 0) given.set(t.slice(0, eq), t.slice(eq + 1))
+        else given.set(t, rule.long?.includes(t) ? (words[++i]?.text ?? "") : "")
+        continue
+      }
+      for (let k = 1; k < t.length; k++) {
+        const takes = rule.short?.includes(t[k])
+        if (!takes && !rule.attached?.includes(t[k])) {
+          given.set(`-${t[k]}`, "")
+          continue
+        }
+        const rest = t.slice(k + 1)
+        given.set(`-${t[k]}`, takes && rest === "" ? (words[++i]?.text ?? "") : rest)
+        break
+      }
+    }
+    // command -v 와 -V 는 실행하지 않고 찾기만 한다
+    if (name === "command" && (given.has("-v") || given.has("-V"))) return { exec: -1, assigned, fed, guessed: maybe >= 0 }
+    if (name === "xargs") fed = fedBy(given)
+    for (let left = rule.operands ?? 0; ; i++) {
+      skipRedirects()
+      if (i >= words.length) break
+      const operand = left > 0
+      if (rule.assigns && words[i].text.includes("=")) assigned.add(i)
+      else if (operand) left--
+      else if (!spreads(words[i])) break
+      else if (maybe < 0) maybe = i
+      direct = !operand && !assigned.has(i)
+    }
+  }
+}
+
+// 조각 꼬리의 괄호와 공백을 떼어 낸다. `{}` 는 묶음이 아니라 xargs 가 입력으로 바꿔 넣는 낱말이라 남긴다
+function trimTail(text: string): string {
+  let end = text.length
+  while (end > 0 && /[)}\s]/.test(text[end - 1]) && !text.startsWith("{}", end - 2)) end--
+  return text.slice(0, end)
+}
+
 function guardedEnv(env: Record<string, Word>): string | null {
   for (const name of GUARDED_VARS) {
     const w = env[name]
@@ -755,9 +957,9 @@ function* findingsOf(command: string, known: Findings, depth: number): Generator
   const subs = substitutions(stripHeredocs(command))
   let height = 0
   for (const inner of subs.inner) height = Math.max(height, 1 + (yield* eachFinding(inner, known, depth + 1)))
-  // 구분자를 인용하지 않은 heredoc 본문은 셸이 명령 치환을 실행한다. 본문의 작은따옴표는 글자일 뿐이라 지우고 치환을 찾는다
+  // 구분자를 인용하지 않은 heredoc 본문은 셸이 명령 치환을 실행한다. 본문의 따옴표는 글자일 뿐이다
   for (const body of unquotedHeredocBodies(command)) {
-    for (const inner of substitutions(body.replaceAll("'", " ")).inner) height = Math.max(height, 1 + (yield* eachFinding(inner, known, depth + 1)))
+    for (const inner of substitutions(body, true).inner) height = Math.max(height, 1 + (yield* eachFinding(inner, known, depth + 1)))
   }
   const text = subs.text
   const masked = maskText(text)
@@ -772,13 +974,12 @@ function* findingsOf(command: string, known: Findings, depth: number): Generator
     const visible = blankMaskedRedirectTargets(slice, piece)
     // 첫 낱말에 변수가 있고 원격 지정 글자가 있으면 머리를 떼지 않는다. 실행 파일 자리가 변수인 원격 호출로 보아 아래에서 막는다
     const dynamicHead = /^[\s({]*(?![\s({])\S*\$/.test(visible) && REMOTE_MARK.test(visible)
-    const raw = visible
-      .slice(dynamicHead ? 0 : (BLOCK_HEAD.exec(masked.slice(start, end))?.[0].length ?? 0))
-      .replace(/^[\s({]+/, "")
-      .replace(/(?<![)}\s])[)}\s]+$/, "")
+    const raw = trimTail(visible.slice(dynamicHead ? 0 : (BLOCK_HEAD.exec(masked.slice(start, end))?.[0].length ?? 0)).replace(/^[\s({]+/, ""))
     const words = shellWords(raw)
     const env: Record<string, Word> = {}
     let head = 0
+    // 앞에서 뗀 실행기(sudo, time)의 자리. 그 옵션과 `이름=값` 인자는 조각 머리에 남아 있어 여기서부터 벗긴다
+    let wrapper = -1
     while (head < words.length) {
       const w = words[head]
       const m = ASSIGN.exec(w.text)
@@ -786,8 +987,11 @@ function* findingsOf(command: string, known: Findings, depth: number): Generator
       const redirect = redirectOf(w)
       if (redirect) {
         if (redirect.rest === "") head++
-      } else if (m && isAssign(w)) env[m[1]] = { text: m[2], dynamic: w.dynamic }
-      else if (!PREFIXES.has(w.text)) break
+      } else if (m && isAssign(w)) {
+        env[m[1]] = { text: m[2], dynamic: w.dynamic }
+        if (wrapper >= 0 && !RUNNERS.get(words[wrapper].text)?.assigns) wrapper = -1
+      } else if (PREFIXES.has(w.text)) wrapper = RUNNERS.has(w.text) ? head : -1
+      else break
       head++
     }
     const first = words[head]
@@ -812,24 +1016,34 @@ function* findingsOf(command: string, known: Findings, depth: number): Generator
     const before = first.text.startsWith("-") && head > 0 ? words[head - 1].text : ""
     const runner = RUNNERS.has(basename(first.text)) || (RUNNERS.has(before) && !(before === "command" && /^-\w*[vV]/.test(first.text)))
     const shell = words.find((w, i) => (i === head && SHELLS.has(basename(w.text))) || (i > head && runner && RUN_SHELLS.has(basename(w.text))))
+    const { exec, assigned, fed, guessed } = unwrap(words, wrapper < 0 ? head : wrapper)
     // printf, echo 같은 일반 명령의 인자로 든 orca 는 실행되지 않으므로 보지 않는다
-    const at = words.findIndex((w, i) => i >= head && basename(w.text) === "orca" && (i === head || runner))
+    const at = exec >= 0 && basename(words[exec].text) === "orca" ? exec : words.findIndex((w, i) => i >= head && basename(w.text) === "orca" && (i === head || runner))
     // 원격 셸도 조각 머리이거나 실행기(timeout 10 ssh ...) 뒤에 있으면 실제로 실행된다
-    const remoteAt = words.findIndex((w, i) => i >= head && REMOTE_SHELLS.has(basename(w.text)) && (i === head || runner))
+    // 변수를 지나온 자리는 그 변수가 실행 파일일 수 있어(`command $CMD ssh --on …`) 쓰지 않는다
+    const remoteAt =
+      exec >= 0 && !guessed && REMOTE_SHELLS.has(basename(words[exec].text)) ? exec : words.findIndex((w, i) => i >= head && REMOTE_SHELLS.has(basename(w.text)) && (i === head || runner))
     let found: ShellFinding | null = null
+    // 실행기를 벗긴 자리가 변수면 인자에 든 orca 나 ssh 가 아니라 그 변수가 실행된다
+    if (exec > head && exec !== at && exec !== remoteAt && words[exec].dynamic && !KNOWN_NAME.test(words[exec].text) && REMOTE_MARK.test(raw)) {
+      yield { kind: "deny", reason: DYNAMIC_EXEC }
+      continue
+    }
     // ssh <목적지> orca ... 는 목적지에서 orca 를 실행한다. 원격 셸이 orca 보다 앞이면 목적지를 먼저 검사하고,
     // 뒤의 orca 인자도 같은 규칙으로 판정한다(상대가 아닌 서버로 가는 원격 호출도 닫힌 쪽으로 둔다)
     if (remoteAt >= 0 && (at < 0 || remoteAt < at)) yield { kind: "remote-shell", program: basename(words[remoteAt].text), argv: words.slice(remoteAt + 1) }
     if (at >= 0) {
       // env X=Y orca 처럼 앞에 둔 대입도 orca 의 환경이다
-      for (const w of words.slice(head, at)) {
+      for (let i = head; i < at; i++) {
+        const w = words[i]
         const m = ASSIGN.exec(w.text)
-        if (m && isAssign(w)) env[m[1]] = { text: m[2], dynamic: w.dynamic }
+        if (m && (isAssign(w) || assigned.has(i))) env[m[1]] = { text: m[2], dynamic: w.dynamic }
       }
       // 인자 사이의 리다이렉트와 그 대상(> $파일, 2> err)은 orca 인자가 아니다
-      found = { kind: "orca", argv: withoutRedirects(words.slice(at + 1)), env }
+      const argv = withoutRedirects(words.slice(at + 1))
+      found = { kind: "orca", argv: fed && at === exec ? fedArgs(argv, fed) : argv, env }
     } else if (remoteAt >= 0) continue
-    else if (first.dynamic && REMOTE_MARK.test(raw)) yield { kind: "deny", reason: "실행 파일 자리가 변수나 명령 치환이라 orca 원격 호출인지 확인할 수 없다. 실행 파일 이름을 글자 그대로 적는다" }
+    else if (first.dynamic && REMOTE_MARK.test(raw)) yield { kind: "deny", reason: DYNAMIC_EXEC }
     else if (shell && /\borca\b/.test(raw) && REMOTE_MARK.test(raw)) {
       yield { kind: "deny", reason: `\`${basename(shell.text)}\` 를 거친 orca 원격 호출은 인자를 확인할 수 없다. orca 를 직접 부른다` }
     }
@@ -845,6 +1059,8 @@ function* findingsOf(command: string, known: Findings, depth: number): Generator
 // 목적지가 변수나 명령 치환이면 펼친 값을 확인할 수 없어 DYNAMIC_TARGET 을 낸다. ssh 류는 첫 피연산자(목적지)와 scp, rsync 의
 // host:경로 꼴, curl 류는 URL 의 호스트 자리만 본다. 본문이나 헤더 값의 변수는 목적지가 아니라 보지 않는다
 export const DYNAMIC_TARGET = "<변수>"
+// ssh 류의 목적지를 주소(URL)로 적은 꼴(ssh://[user@]host[:port][/경로])의 앞부분. 호스트는 그 뒤부터 첫 `/` 앞까지에 있다
+const SSH_URL = /^(?:ssh|scp|sftp|rsync):\/\//i
 const SSH_VALUE_OPTS = new Set(["-b", "-c", "-D", "-E", "-e", "-F", "-I", "-i", "-J", "-L", "-l", "-m", "-O", "-o", "-p", "-P", "-Q", "-R", "-S", "-W", "-w"])
 
 function dynamicDestination(program: string, argv: Word[]): boolean {
@@ -860,7 +1076,9 @@ function dynamicDestination(program: string, argv: Word[]): boolean {
     }
     operands.push(argv[i])
   }
-  if (program === "scp" || program === "rsync" || program === "sftp") return operands.some((w) => w.dynamic && (w.text.startsWith("$") || /\$[^:]*:/.test(w.text)))
+  if (program === "scp" || program === "rsync" || program === "sftp") {
+    return operands.some((w) => w.dynamic && (w.text.startsWith("$") || /\$[^:]*:/.test(w.text) || (SSH_URL.test(w.text) && w.text.replace(SSH_URL, "").split("/")[0].includes("$"))))
+  }
   return operands.length > 0 && operands[0].dynamic
 }
 
@@ -889,6 +1107,7 @@ function optionHosts(argv: Word[]): string[] {
     for (const part of parts)
       out.push(
         part
+          .replace(SSH_URL, "")
           .replace(/^[^@]*@/, "")
           .replace(/:\d+$/, "")
           .replace(/^\[|\]$/g, ""),
@@ -899,7 +1118,8 @@ function optionHosts(argv: Word[]): string[] {
 
 // 원격 셸 인자를 옵션(-F, -o, -J 처럼 ssh 설정을 바꾸는 것)과 접속 목적지 호스트로 나눈다.
 //   ssh, sftp, mosh, nc, telnet  옵션 값을 건너뛴 첫 피연산자가 목적지다. 그 뒤는 원격 명령과 인자라 보지 않는다
-//   scp, rsync                   host:경로 꼴의 피연산자마다 host 가 목적지다(:// 는 아니다)
+//                                ssh://host/경로 꼴이면 그 호스트다
+//   scp, rsync                   host:경로 꼴과 scp://host/경로 꼴의 피연산자마다 host 가 목적지다
 //   curl, wget                   URL 꼴 낱말의 호스트가 목적지다
 const SSH_CONFIG_OPTS = new Set(["-F", "-o", "-J"])
 export function destinations(program: string, argv: Word[]): { hosts: string[]; sshArgs: string[] } {
@@ -928,12 +1148,23 @@ export function destinations(program: string, argv: Word[]): { hosts: string[]; 
     }
     operands.push(t)
   }
+  const urlHost = (s: string) =>
+    SSH_URL.test(s)
+      ? s
+          .replace(SSH_URL, "")
+          .split("/")[0]
+          .replace(/^[^@]*@/, "")
+          .replace(/:\d*$/, "")
+          .replace(/^\[|\]$/g, "")
+      : null
   if (program === "scp" || program === "rsync") {
     for (const op of operands) {
+      const host = urlHost(op)
       const m = /^([^/:]+):/.exec(op)
-      if (m && !op.includes("://")) hosts.push(stripUser(m[1]))
+      if (host !== null) hosts.push(host)
+      else if (m) hosts.push(stripUser(m[1]))
     }
-  } else if (operands.length > 0) hosts.push(stripUser(operands[0].split(":")[0]))
+  } else if (operands.length > 0) hosts.push(urlHost(operands[0]) ?? stripUser(operands[0].split(":")[0]))
   return { hosts, sshArgs }
 }
 
