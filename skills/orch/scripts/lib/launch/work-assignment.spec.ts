@@ -1,5 +1,5 @@
 import assert from "node:assert/strict"
-import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from "node:fs"
+import { mkdtempSync, mkdirSync, rmSync, symlinkSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { dirname, join } from "node:path"
 import { test } from "../../../tests/helpers/lock-test.ts"
@@ -10,16 +10,22 @@ import {
   hashDocument,
   inputBucket,
   measureInput,
+  reconcileWaitingAssignments,
   recoverAssignment,
   releaseStalePending,
+  rememberAssignmentReceipt,
   restoreFirstInput,
   settleAssignment,
   STALE_START_MS,
+  type AssignmentClaim,
   workAssignments,
 } from "./work-assignment.ts"
 import { currentRunner, withRun } from "../proc.ts"
 import { launch } from "../../../tests/fixtures/routing-fakes.ts"
-import type { RoutingAllocation } from "./work-assignments.schema.ts"
+import { workSpec } from "../../../tests/fixtures/verification-specs.ts"
+import type { PendingStart, RoutingAllocation } from "./work-assignments.schema.ts"
+import { launchHistory, recordHistory } from "./launch-history.ts"
+import { recordLaunch } from "./launched.ts"
 
 function sample(files: string[], todos = 1, extra = ""): string {
   return [
@@ -73,6 +79,50 @@ test("중복과 하위 참고를 빼고 인계 계획의 모든 단계에서 서
   assert.equal(measureInput(root, "spec.md", sample(["src/group/"])).reason, "scope_unverified")
   assert.deepEqual(measureInput(root, "spec.md", sample([], 0)).bucket, "small")
   assert.equal(measureInput(root, "spec.md", sample([], 0, "계획 `tasks/a/`와 `tasks/b/`")).reason, "plan_ambiguous")
+})
+
+test("계획이나 담당 파일을 끝까지 확인하지 못하면 작게 잡지 않고 크기를 비워 둔다", () => {
+  const dir = "/tmp/orch/data/sample/plan/pr-1"
+  const changes = (file: string) => `## 변경 파일\n| 파일 | 변경 |\n| --- | --- |\n| \`${file}\` | 신규 |`
+  const measure = (text: string, plan: { total?: number; phases?: string[]; second?: string } = {}) => {
+    const phases = plan.phases ?? ["phase-01.md", "phase-02.md"]
+    const documents: Record<string, string> = {
+      "index.json": JSON.stringify({ total_phases: plan.total ?? phases.length, phases: phases.map((file) => ({ file })) }),
+      "phase-01.md": changes("src/group/a.ts"),
+      "phase-02.md": plan.second ?? changes("src/b.ts"),
+    }
+    return measureInput(
+      "/tmp/work-assignment-size",
+      "spec.md",
+      text,
+      (path) => documents[path.slice(dir.length + 1)],
+      (path) => (path === "src/folder" ? "directory" : undefined),
+    )
+  }
+  const linked = (file: string) => sample([file], 1, `계획은 [인계본](${dir}/index.json) 과 [첫 단계](${dir}/phase-01.md) 에서 읽는다.`)
+  // 같은 계획을 두 번 가리켜도 계획 하나로 센다
+  assert.equal(measure(linked("src/group/")).bucket, "small")
+  for (const [name, plan] of [
+    ["단계 수가 목록과 다르다", { total: 3 }],
+    ["같은 단계가 두 번 있다", { phases: ["phase-01.md", "phase-01.md"] }],
+    ["변경 파일 절이 없는 단계가 있다", { second: "# 둘째 단계" }],
+    ["변경 파일을 폴더로만 적었다", { second: changes("src/b/") }],
+    ["변경 파일이 저장소 밖이다", { second: changes("../b.ts") }],
+  ] as const) {
+    const size = measure(linked("src/a.ts"), plan)
+    assert.deepEqual([size.reason, size.bucket], ["plan_unverified", null], name)
+  }
+  // 이름만 비슷한 폴더의 변경 파일을 담당으로 세지 않는다
+  for (const file of ["src/gro/", "src/folder", "src/*.ts", "../a.ts"]) {
+    const size = measure(linked(file))
+    assert.deepEqual([size.reason, size.bucket], ["scope_unverified", null], file)
+  }
+  // push 하지 않는 지시서는 머리에 paths 를 적지 않아도 된다. 형식이 틀린 머리는 담당을 믿지 않는다
+  for (const text of [workSpec("feat/a", null), "---\nboard: 틀림\n---\n## 할 일\n1. 작업"]) {
+    const headed = measure(text)
+    assert.deepEqual([headed.owned_file_count, headed.bucket], [null, null], text)
+  }
+  for (const missing of ["담당:", "## 할 일"]) assert.equal(measure(sample(["src/a.ts"]).replace(missing, "참고")).bucket, null, missing)
 })
 
 test("동시 요청은 한 번만 시작하고 실패와 복구, 재시도에도 처음의 입력을 유지한다", async (t) => {
@@ -222,5 +272,271 @@ test("다른 지시서라도 같은 워크트리에 지금 띄우는 중이면 �
     rows[0].pending!.owner = { pid: 2 ** 22 + 1, identity: "Thu Dec 24 00:00:00 2026 node" }
     writeFileSync(file, JSON.stringify(rows))
     assert.notEqual(await claimAssignment(repo, other), "pending")
+  })
+})
+
+type Asked = Parameters<typeof claimAssignment>[1]
+const START = "2026-12-16T00:00:00.000Z"
+
+async function claimed(repo: string, request: Asked): Promise<AssignmentClaim> {
+  const claim = await claimAssignment(repo, request)
+  assert.ok(claim && claim !== "pending", `${request.spec} 의 시작을 받지 못했다`)
+  return claim
+}
+
+// 저장된 마지막 표시를 고친다. 기본은 띄운 프로세스가 죽은 채 오래 남은 표시다
+function leave(repo: string, edit: Partial<PendingStart> = {}): void {
+  const rows = workAssignments(repo)
+  Object.assign(rows.at(-1)!.pending!, { at: START, owner: { pid: 2 ** 22 + 1, identity: "Thu Dec 24 00:00:00 2026 node" }, ...edit })
+  writeFileSync(join(repo, ".orch/state/work-assignments.json"), JSON.stringify(rows))
+}
+
+const receiptOf = (request: Asked, dispatch: string, task: string | null) => launch({ dispatch, task, run: "run_a", worktree: request.worktree, spec: request.spec, branch: request.branch, at: START })
+
+// 살아 있는 이 프로세스의 정보를 ps 가 읽지 못한다
+function withoutPs<T>(action: () => T): T {
+  const rest = currentRunner()
+  return withRun((argv, opts) => (argv.includes("lstart=") ? { code: 1, stdout: "", stderr: "ps: 실패", timedOut: false } : rest(argv, opts)), action)
+}
+
+test("처음 시작을 확인하지 못한 작업도 실패하지 않은 실행이 하나라도 있으면 같은 지시서를 다시 띄우지 않는다", async (t) => {
+  await inAssignments(t, async (repo) => {
+    const request = asked(repo)
+    recordHistory(repo, receiptOf(request, "ctx_old", "task_old"))
+    await settleAssignment(repo, await claimed(repo, request), { task: "task_1", dispatch: "ctx_1", startedAt: null })
+    await settleAssignment(repo, await claimed(repo, request), { task: "task_1", dispatch: "ctx_2", startedAt: START })
+    const [row] = workAssignments(repo)
+    assert.deepEqual([row.input_size.reason, row.first_started_at], ["first_dispatch_unverified", undefined])
+    assert.equal(await claimAssignment(repo, request), "pending")
+  })
+})
+
+test("같은 지시서와 브랜치라도 보드 항목이나 단계, PR 줄이 다르면 다른 작업이라 앞 작업이 막지 않는다", async (t) => {
+  await inAssignments(t, async (repo) => {
+    const text = (id: string, step: number, row: number) => `보드 항목 id: \`${id}\`\n자동 진행 단계: ${step}\nPR 줄: ${row}\n${sample(["src/a.ts"])}`
+    const requests = [text("item-1", 1, 1), text("item-1", 2, 1), text("item-1", 1, 2), text("item-2", 1, 1)].map((body) => asked(repo, { text: body }))
+    // 지시서에 항목이 없으면 띄우기가 찾은 보드 항목으로 가린다
+    requests.push(asked(repo), asked(repo, { boardItem: "item-3" }))
+    for (const [index, request] of requests.entries()) {
+      await settleAssignment(repo, await claimed(repo, request), { task: `task_${index}`, dispatch: `ctx_${index}`, startedAt: START })
+      assert.equal(await claimAssignment(repo, request), "pending", String(index))
+    }
+    assert.equal(workAssignments(repo).length, requests.length)
+  })
+})
+
+test("띄우기가 끝나 결과를 기다리는 표시와 원격에서 시작하는 표시는 같은 워크트리 경로의 다른 지시서를 막지 않는다", async (t) => {
+  await inAssignments(t, async (repo) => {
+    for (const [name, first, second] of [
+      ["receipt", {}, {}],
+      ["remote", { remote: true }, {}],
+      ["local", {}, { remote: true }],
+    ] as const) {
+      const worktree = join(repo, name)
+      const request = asked(repo, { spec: join(repo, `${name}.md`), worktree, ...first })
+      const claim = await claimed(repo, request)
+      if (name === "receipt") await rememberAssignmentReceipt(repo, claim, receiptOf(request, "ctx_1", "task_1"))
+      await claimed(repo, asked(repo, { spec: join(repo, `${name}-other.md`), worktree, ...second }))
+    }
+  })
+})
+
+test("워크트리를 링크로 가리켜도 지금 띄우는 중인 같은 폴더의 다른 지시서를 막는다", async (t) => {
+  await inAssignments(t, async (repo) => {
+    for (const [name, first, second] of [
+      ["a", "link", "real"],
+      ["b", "real", "link"],
+    ]) {
+      mkdirSync(join(repo, `${name}-real`))
+      symlinkSync(join(repo, `${name}-real`), join(repo, `${name}-link`))
+      await claimed(repo, asked(repo, { spec: join(repo, `${name}.md`), worktree: join(repo, `${name}-${first}`) }))
+      assert.equal(await claimAssignment(repo, asked(repo, { spec: join(repo, `${name}-other.md`), worktree: join(repo, `${name}-${second}`) })), "pending", `${first} 다음 ${second}`)
+    }
+  })
+})
+
+test("띄운 프로세스의 정보를 읽지 못하면 살아 있는 것으로 보고 다른 지시서를 막고 오래된 표시도 풀지 않는다", async (t) => {
+  await inAssignments(t, async (repo) => {
+    // 자기 정보를 읽지 못해도 배정은 기록한다
+    await withoutPs(() => claimed(repo, asked(repo)))
+    assert.deepEqual(workAssignments(repo)[0].pending?.owner, { pid: process.pid, identity: null })
+    leave(repo, { owner: { pid: process.pid, identity: "Mon Dec 14 00:00:00 2026 node launch-worker.ts" } })
+    await withoutPs(async () => {
+      assert.equal(await claimAssignment(repo, asked(repo, { spec: join(repo, "other.md") })), "pending")
+      const held = await releaseStalePending(repo, asked(repo), async () => assert.fail("주인을 확인하지 못했으면 조회하지 않는다"))
+      assert.match(JSON.stringify(held), /아직 돈다/)
+    })
+  })
+})
+
+test("다른 띄우기가 배정 기록의 잠금을 놓지 않으면 시작을 허락하지 않고 실패로 알린다", async (t) => {
+  await inAssignments(t, async (repo) => {
+    await claimed(repo, asked(repo))
+    const lock = join(repo, ".orch/state/work-assignments.lock")
+    writeFileSync(lock, `${process.pid}\n`)
+    // 시각을 부를 때마다 기한을 넘겨 실제로 기다리지 않는다
+    let now = Date.parse(START)
+    const clock = t.mock.method(Date, "now", () => (now += 60_000))
+    try {
+      await assert.rejects(claimAssignment(repo, asked(repo, { spec: join(repo, "other.md"), worktree: join(repo, "wt2") })), /잠금 시간 초과/)
+    } finally {
+      clock.mock.restore()
+    }
+    assert.equal(workAssignments(repo).length, 1)
+  })
+})
+
+test("dispatch 를 받은 표시는 오래됐거나 확인하는 사이 받았어도 풀지 않고, Task 를 모르는 영수증만 온 표시는 시간이 지나면 푼다", async (t) => {
+  await inAssignments(t, async (repo) => {
+    const clear = async () => ({ clear: true }) as const
+    for (const [name, task, during] of [
+      ["early", "task_1", false],
+      ["during", "task_2", true],
+      ["taskless", null, false],
+    ] as const) {
+      const request = asked(repo, { spec: join(repo, `${name}.md`), worktree: join(repo, name) })
+      const claim = await claimed(repo, request)
+      leave(repo)
+      const answer = () => rememberAssignmentReceipt(repo, claim, receiptOf(request, `ctx_${name}`, task))
+      if (!during) await answer()
+      const check = await releaseStalePending(repo, request, async () => {
+        if (during) await answer()
+        return clear()
+      })
+      assert.equal(check.released, task === null, `${name}: ${JSON.stringify(check)}`)
+      if (name === "early") assert.match(JSON.stringify(check), /ctx_early 의 결과를 상주 루프가 정리할 때까지/)
+      assert.equal(workAssignments(repo).at(-1)!.pending?.receipt?.dispatch, task === null ? undefined : `ctx_${name}`, name)
+    }
+  })
+})
+
+test("표시가 풀린 뒤 늦게 돌아온 옛 띄우기의 결과는 새로 띄우는 중인 표시를 지우거나 바꾸지 않는다", async (t) => {
+  await inAssignments(t, async (repo) => {
+    const request = asked(repo)
+    const late = await claimed(repo, request)
+    leave(repo)
+    assert.deepEqual(await releaseStalePending(repo, request, async () => ({ clear: true })), { released: true })
+    const current = await claimed(repo, request)
+    await rememberAssignmentReceipt(repo, late, receiptOf(request, "ctx_late", "task_late"))
+    assert.equal(await settleAssignment(repo, late, { task: "task_late", dispatch: "ctx_late", startedAt: START }), undefined)
+    const [row] = workAssignments(repo)
+    assert.deepEqual([row.pending?.token, row.pending?.receipt, row.dispatches], [current.token, undefined, []])
+  })
+})
+
+for (const [name, worker, started] of [
+  ["이미 끝까지 일했으면", { dispatchStatus: "completed" }, true],
+  ["일하고 있으면", { dispatchStatus: "dispatched", workerState: "working" }, true],
+  ["지시를 받을 준비가 됐으면", { dispatchStatus: "dispatched", workerState: "ready" }, true],
+  ["일을 마친 상태만 보이면", { dispatchStatus: "dispatched", workerState: "succeeded" }, true],
+  ["취소됐으면", { dispatchStatus: "canceled" }, false],
+] as const) {
+  test(`결과를 기다리던 실행이 ${name} 표시를 정리하고 ${started ? "같은 작업을 다시 띄우지 않는다" : "다시 띄울 수 있게 한다"}`, async (t) => {
+    await inAssignments(t, async (repo) => {
+      const request = asked(repo)
+      await rememberAssignmentReceipt(repo, await claimed(repo, request), { ...receiptOf(request, "ctx_1", "task_1"), run: null })
+      await reconcileWaitingAssignments(repo, "run_a", () => ({ ok: true, rows: [{ dispatchId: "ctx_1", taskId: "task_1", ...worker }] }))
+      const [row] = workAssignments(repo)
+      assert.deepEqual([row.pending, row.first_dispatch], [undefined, started ? "ctx_1" : undefined])
+      assert.equal(launchHistory(repo).length, started ? 1 : 0)
+      assert.equal((await claimAssignment(repo, request)) === "pending", started)
+    })
+  })
+}
+
+test("기다리던 실행이 worker 목록에서 사라져도 이력에 시작이 남아 있으면 표시를 정리하고 이력을 두 번 적지 않는다", async (t) => {
+  await inAssignments(t, async (repo) => {
+    const request = asked(repo)
+    const claim = await claimed(repo, request)
+    const receipt = receiptOf(request, "ctx_1", "task_1")
+    await rememberAssignmentReceipt(repo, claim, receipt)
+    await assert.rejects(
+      reconcileWaitingAssignments(repo, "run_a", () => ({ ok: false, error: "Orca 조회 실패" })),
+      /Orca 조회 실패/,
+    )
+    recordHistory(repo, { ...receipt, work_id: claim.work_id })
+    await reconcileWaitingAssignments(repo, "run_a", () => ({ ok: true, rows: [] }))
+    const [row] = workAssignments(repo)
+    assert.deepEqual([row.pending, row.first_dispatch], [undefined, "ctx_1"])
+    assert.equal(launchHistory(repo).length, 1)
+  })
+})
+
+test("worker 목록을 읽는 사이 다른 띄우기가 새 표시를 적었으면 앞 실행의 결과로 그 표시를 지우지 않는다", async (t) => {
+  await inAssignments(t, async (repo) => {
+    const request = asked(repo)
+    await rememberAssignmentReceipt(repo, await claimed(repo, request), receiptOf(request, "ctx_1", "task_1"))
+    await reconcileWaitingAssignments(repo, "run_a", () => {
+      leave(repo, { token: "새 표시", receipt: undefined })
+      return { ok: true, rows: [{ dispatchId: "ctx_1", taskId: "task_1", dispatchStatus: "failed" }] }
+    })
+    assert.equal(workAssignments(repo)[0].pending?.token, "새 표시")
+  })
+})
+
+test("찾은 실행이 기다리던 시작과 맞지 않으면 그 작업을 시작한 것으로 적지 않는다", async (t) => {
+  await inAssignments(t, async (repo) => {
+    const request = asked(repo, { at: START })
+    // 표시를 적기 전에 그 워크트리에 있던 실행. 하나는 정리용 기록에만, 하나는 영구 이력에만 있다
+    recordLaunch(repo, { ...receiptOf(request, "ctx_launch", "task_x"), branch: "feat/z" })
+    recordHistory(repo, { ...receiptOf(request, "ctx_history", "task_y"), branch: "feat/z" })
+    const claim = await claimed(repo, request)
+    const found = { spec: request.spec, branch: request.branch, worktree: request.worktree, task: "task_1", dispatch: "ctx_1", at: "2026-12-16T00:01:00.000Z" }
+    for (const [name, wrong] of [
+      ["다른 브랜치", { branch: "feat/b" }],
+      ["다른 지시서", { spec: join(repo, "other.md") }],
+      ["다른 워크트리", { worktree: join(repo, "wt2") }],
+      ["표시보다 앞선 실행", { at: "2026-12-15T23:59:00.000Z" }],
+      ["정리용 기록에 있던 실행", { dispatch: "ctx_launch" }],
+      ["이력에 있던 실행", { dispatch: "ctx_history" }],
+    ] as const) {
+      assert.equal(await recoverAssignment(repo, { ...found, ...wrong }), undefined, name)
+      assert.equal(workAssignments(repo)[0].pending?.token, claim.token, name)
+    }
+    await rememberAssignmentReceipt(repo, claim, receiptOf(request, "ctx_1", "task_1"))
+    assert.equal(await recoverAssignment(repo, { ...found, dispatch: "ctx_2" }), undefined, "영수증과 다른 실행")
+    assert.equal(await recoverAssignment(repo, found), claim.work_id)
+    assert.equal(workAssignments(repo)[0].first_dispatch, "ctx_1")
+    assert.equal(await recoverAssignment(repo, found), claim.work_id, "이미 정리한 실행도 작업을 찾는다")
+  })
+})
+
+test("한 워크트리에 확인하지 못한 시작이 둘이면 찾은 실행을 아무 작업에나 붙이지 않는다", async (t) => {
+  await inAssignments(t, async (repo) => {
+    const request = asked(repo, { at: START })
+    for (const boardItem of ["item-1", "item-2"]) {
+      await claimed(repo, { ...request, boardItem })
+      leave(repo)
+    }
+    const found = { spec: request.spec, branch: request.branch, worktree: request.worktree, task: "task_1", dispatch: "ctx_1", at: "2026-12-16T00:01:00.000Z" }
+    assert.equal(await recoverAssignment(repo, found), undefined)
+    assert.deepEqual(
+      workAssignments(repo).map((row) => [!!row.pending, row.dispatches]),
+      [
+        [true, []],
+        [true, []],
+      ],
+    )
+  })
+})
+
+test("앞 dispatch 나 Task 하나만 줘도 같은 작업을 찾아, 결과를 기다리는 동안은 막고 시작한 뒤에는 이어 띄운다", async (t) => {
+  await inAssignments(t, async (repo) => {
+    const request = asked(repo)
+    const first = await claimed(repo, request)
+    await rememberAssignmentReceipt(repo, first, receiptOf(request, "ctx_1", "task_1"))
+    const links = [{ previous: "ctx_1" }, { task: "task_1" }]
+    for (const link of links) assert.equal(await claimAssignment(repo, { ...request, ...link }), "pending", JSON.stringify(link))
+    await settleAssignment(repo, first, { task: "task_1", dispatch: "ctx_1", startedAt: START })
+    // 살아 있는 worker 에게 이어 맡긴 dispatch 는 띄우기 이력으로만 이어진다
+    recordHistory(repo, { ...receiptOf(request, "ctx_follow", "task_follow"), work_id: first.work_id })
+    for (const [index, link] of [...links, { previous: "ctx_follow" }].entries()) {
+      const next = await claimed(repo, { ...request, ...link })
+      assert.equal(next.work_id, first.work_id, JSON.stringify(link))
+      await settleAssignment(repo, next, { task: null, dispatch: `ctx_next_${index}`, startedAt: "2026-12-17T00:00:00.000Z" })
+    }
+    const rows = workAssignments(repo)
+    assert.equal(rows.length, 1)
+    assert.deepEqual([rows[0].first_dispatch, rows[0].first_started_at], ["ctx_1", START])
   })
 })
