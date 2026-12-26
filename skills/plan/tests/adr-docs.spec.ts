@@ -1511,19 +1511,17 @@ describe("ADR 폴더 주제", () => {
     assert.notEqual(literal.code, 2)
     assert.doesNotMatch(literal.err, /맞지 않는다/)
 
-    const narrowed = repo({
-      ".claude/plan-overlay.md": overlay("| ADR 폴더 | `docs/adr` `connectors/docs/adr` |\n| ADR 폴더 주제 | 이름 `connector-` `connectors/docs/adr` |\n"),
+    assert.equal(run(missing, "check", "--adr-dir", "docs/adr").code, 2)
+
+    const scoped = repo({
+      ".claude/plan-overlay.md": overlay("| ADR 폴더 | `docs/adr` |\n| ADR 폴더 주제 | 이름 `connector-` `docs/adr` |\n"),
       "docs/adr/001-connector-retry.md": adr("ADR-001", "재시도"),
     })
-    const onlyRoot = run(narrowed, "check", "--adr-dir", "docs/adr")
-    assert.equal(onlyRoot.code, 1, onlyRoot.err)
-    assert.match(onlyRoot.out.join("\n"), /connectors\/docs\/adr 에 둔다/)
-
-    const given = repo({
-      ".claude/plan-overlay.md": overlay("| ADR 폴더 주제 | 이름 `connector-` `connectors/docs/adr` |\n"),
-      "connectors/docs/adr/001-connector-retry.md": adr("ADR-001", "재시도"),
-    })
-    assert.equal(run(given, "check", "--adr-dir", "connectors/docs/adr").code, 0)
+    assert.equal(run(scoped, "check").code, 0)
+    const other = run(scoped, "check", "--adr-dir", "other/adr")
+    assert.notEqual(other.code, 2, other.err)
+    assert.doesNotMatch(other.err, /맞지 않는다/)
+    assert.deepEqual(folders(other.out), [])
   })
 
   test("ADR 폴더 주제 형식이 틀리면 종료 코드 2 다", () => {

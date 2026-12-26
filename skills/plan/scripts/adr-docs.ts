@@ -63,7 +63,8 @@
 // 오버레이 기본값: 저장소 루트의 .claude/plan-overlay.md 표에서 「ADR 폴더」, 「ADR 대체 배치」, 「ADR 색인 생성」, 「ADR 폴더 주제」 행을 읽어
 //   --adr-dir, --archive-dir-name 이나 --flat 이나 --delete, --index 를 주지 않았을 때 쓴다. 인자로 준 값이 앞선다.
 //   「ADR 폴더 주제」 는 인자가 없다. 행이 없으면 폴더를 가리지 않는다.
-//   형식이 틀리거나 주제 폴더가 ADR 폴더 glob 과 맞지 않으면 종료 코드 2 다. 폴더가 아직 없어도 된다.
+//   형식이 틀리거나 주제 폴더가 오버레이 ADR 폴더(없으면 docs/adr)와 맞지 않으면 종료 코드 2 다. 폴더가 아직 없어도 된다.
+//   --adr-dir 를 주면 폴더 주제 검사는 하지 않는다.
 //   값의 형식은 references/monorepo.md 「오버레이가 지정하는 경로 값」 이 소유한다. 형식이 틀리면 종료 코드 2 다.
 //   그래서 부르는 쪽은 보통 `check --changed-since REF` 나 `write-index` 만 적는다.
 //
@@ -192,6 +193,7 @@ export function parseArgs(argv: string[], defaults: ArgDefaults = {}): Options {
     throw new UsageError(`하위 명령은 check, write-index, supersede 다: ${command ?? "(없음)"}`)
   }
   const opts: Options = { command, adrDirs: [], flat: false, delete: false, index: "ids", folderTopics: defaults.folderTopics ?? [] }
+  let adrDirGiven = false
   let archiveNameGiven = false
   let flatGiven = false
   let deleteGiven = false
@@ -205,8 +207,10 @@ export function parseArgs(argv: string[], defaults: ArgDefaults = {}): Options {
   }
   for (let i = 0; i < rest.length; i++) {
     const arg = rest[i]
-    if (arg === "--adr-dir") opts.adrDirs.push(value(++i, arg))
-    else if (arg === "--archive-dir-name") {
+    if (arg === "--adr-dir") {
+      opts.adrDirs.push(value(++i, arg))
+      adrDirGiven = true
+    } else if (arg === "--archive-dir-name") {
       opts.archiveDirName = checkArchiveName(value(++i, arg), arg)
       archiveNameGiven = true
     } else if (arg === "--flat") {
@@ -231,12 +235,14 @@ export function parseArgs(argv: string[], defaults: ArgDefaults = {}): Options {
   // 값마다 따로 정한다. 인자로 준 값이 오버레이보다 앞서고, 둘 다 없으면 기본값이다
   if (deleteGiven && (flatGiven || archiveNameGiven)) throw new UsageError("--delete 는 --flat 이나 --archive-dir-name 과 함께 쓸 수 없다")
   if (opts.adrDirs.length === 0) opts.adrDirs.push(...(defaults.adrDirs?.length ? defaults.adrDirs : ["docs/adr"]))
-  // 주제 폴더는 오버레이의 ADR 폴더와 맞춘다. --adr-dir 는 이번 실행의 범위만 바꾼다
-  const topicGlobs = defaults.adrDirs?.length ? defaults.adrDirs : opts.adrDirs
+  // 주제 폴더는 인자가 아니라 오버레이의 ADR 폴더와 맞춘다. 그 행이 없으면 기본 docs/adr 이다
+  const topicGlobs = defaults.adrDirs?.length ? defaults.adrDirs : ["docs/adr"]
   for (const topic of opts.folderTopics) {
     if (topicGlobs.some((glob) => dirMatchesAdrGlob(topic.dir, glob))) continue
     throw new UsageError(`${PLAN_OVERLAY} 의 ADR 폴더 주제 폴더는 ADR 폴더와 맞지 않는다: ${topic.dir}`)
   }
+  // --adr-dir 는 이번 실행에서 볼 폴더만 바꾼다. 폴더 주제 검사는 하지 않는다
+  if (adrDirGiven) opts.folderTopics = []
   if (!deleteGiven && !flatGiven && !archiveNameGiven) {
     if (defaults.delete) opts.delete = true
     else if (defaults.flat) opts.flat = true
