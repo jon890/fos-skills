@@ -10,6 +10,7 @@ import { inProcess } from "../../../tests/helpers/in-process.ts"
 import { repoGit } from "../../../tests/helpers/repo-git.ts"
 import type { RequestAction } from "../../core/main-coordinator.ts"
 import { followupsFile } from "../advance/followups.ts"
+import { boardWriteSeam } from "../board/board-file.ts"
 import { receiveIgnored } from "../board/board-follow-state.ts"
 import type { RunResult } from "../proc.ts"
 import { registerRun } from "./loop.ts"
@@ -26,6 +27,7 @@ import {
   newRecord,
   openRequest,
   readRequest,
+  readRequestReport,
   readRequestStrict,
   recordRequestPr,
   registerDelivery,
@@ -671,4 +673,160 @@ test("정리하려고 고른 뒤 잠금을 기다리는 사이 바뀌었거나 �
     archive()
     archive()
     assert.deepEqual([moved, now().state], [1, "done"], "보관본만 남은 요청을 또 옮기지 않는다")
+  }))
+
+// 보드 항목의 하위 줄
+const lines = (repo: string): string[] => board(repo).items[0].details.map((line: string | { text: string }) => (typeof line === "string" ? line : line.text))
+const both = { to: "req-receiver-1", from: "req-receiver-1", pending: ["to", "from"] as ("to" | "from")[] }
+
+test("받음이나 보류로 답하면 양쪽 보드 항목에 이력을 더하고 항목을 끝내지 않는다", () =>
+  world(() => {
+    linked({ board: both })
+    retryDelivery(receiver, 1, "rR")
+    answer("accept")
+    answer("hold", "자료를 기다린다")
+    for (const repo of [receiver, sender]) {
+      assert.equal(board(repo).items[0].status, "wait", repo)
+      assert.deepEqual(
+        lines(repo).filter((line) => /요청 (받음|보류)/.test(line)),
+        ["2026-12-20 00:00 요청 받음", "2026-12-20 00:00 요청 보류: 자료를 기다린다"],
+        repo,
+      )
+    }
+  }))
+
+for (const [name, closing] of [
+  ["이력을 더하지", false],
+  ["항목을 끝내지", true],
+] as const)
+  test(`연동 요청의 답이 양쪽 보드에서 ${name} 못했으면 반영을 남기고 다음에 끝낸다`, () =>
+    world(() => {
+      linked({ board: both })
+      retryDelivery(receiver, 1, "rR")
+      // 이력은 동작 목록으로, 끝내기는 잠금 안에서 정하는 함수로 쓴다
+      boardWriteSeam.before = (_, plan) => (closing === (typeof plan === "function") ? { ok: false, refusal: { kind: "busy", message: "보드 잠금을 얻지 못했다" }, warnings: [] } : undefined)
+      try {
+        const failed = answer("fail", "되돌렸다")
+        assert.deepEqual(failed.ok && failed.boards.map((row) => row.result), ["failed", "failed"])
+      } finally {
+        delete boardWriteSeam.before
+      }
+      assert.deepEqual(now().board.pending, ["to", "from"])
+      retryDelivery(receiver, 1, "rR")
+      assert.deepEqual([board(receiver).items[0].status, board(sender).items[0].status, now().board.pending], ["done", "done", []])
+    }))
+
+test("요청 뒤에 두 저장소가 보드를 함께 쓰게 됐으면 항목 하나에만 쓰고, 보낸 쪽 반영을 끝없이 기다리지 않는다", () =>
+  world(() => {
+    linked({ board: both })
+    writeFileSync(join(receiver, ".orch/config.json"), JSON.stringify({ finish: { board: join(sender, ".orch/board.json") } }))
+    const { boards } = retryDelivery(receiver, 1, "rR")
+    assert.deepEqual([boards.map((row) => row.result), board(sender).items.length, now().board.pending], [["written"], 1, []])
+  }))
+
+test("같은 저장소 안의 연동 요청에 답하면 없는 보낸 쪽 항목의 반영을 기다리지 않는다", () =>
+  world(() => {
+    linked({ from: { repo: receiver, run: "rS", terminal: null }, board: { to: "req-receiver-1", from: null, pending: ["to"] } })
+    answer("accept")
+    assert.deepEqual(now().board.pending, [])
+  }))
+
+test("메모가 있는 다른 보드 항목이 같은 번호를 쓰고 있어도, 요청을 닫으면서 그 항목을 끝내지 않는다", () =>
+  world(() => {
+    const items = [{ id: "req-receiver-1", title: "사람이 만든 다른 일", status: "doing", details: ["사람이 적은 메모"] }]
+    setBoard(receiver, items)
+    linked({ board: { to: "req-receiver-1", from: null, pending: ["to"] } })
+    answer("fail", "되돌렸다")
+    assert.deepEqual([board(receiver).items, now().board.pending], [items, ["to"]])
+  }))
+
+test("오래전에 받은 요청도 끝낸 때부터 보존 기한을 센다", () =>
+  world(() => {
+    const old = "2026-11-01T00:00:00.000Z"
+    const numbers = (cutoff: string) => archivableRequests(receiver, Date.parse(cutoff), () => true).map((row) => row.number)
+    for (const save of [() => void linked({ created_at: old, updated_at: old }), () => writeRequest({ ...plain(), created_at: old, updated_at: old })]) {
+      save()
+      assert.equal(verdict(answer("fail", "되돌렸다")), "failed")
+      assert.deepEqual([numbers("2026-12-01T00:00:00.000Z"), numbers("2026-12-21T00:00:00.000Z")], [[], [1]])
+    }
+  }))
+
+test("공개 지식 요청을 새 메인에게 전달했으면 기록의 받은 메인도 그 Run 이다", () =>
+  world(() => {
+    linked({ delivery_id: "knowledge-public-2026-12-20-1", delivery_state: "pending", to_run: "rOld" })
+    retryDelivery(receiver, 1, "rR")
+    assert.deepEqual([now().delivery_state, now().to_run], ["delivered", "rR"])
+  }))
+
+test("연동 요청의 답 알림에는 받는 쪽이 이미 본 답인지 가릴 요청 번호와 지금 응답 버전이 들어간다", () =>
+  world(() => {
+    linked()
+    answer("accept")
+    const { request, from_repo, response_version } = JSON.parse(after(sends[0], "--payload"))
+    assert.deepEqual([request, from_repo, response_version], ["R1", sender, now().response_version])
+  }))
+
+test("반영 상태를 적지 않던 옛 요청의 항목이 보드에 없으면, 닫을 때 남은 단계 없이 끝난 항목으로 만든다", () =>
+  world(() => {
+    writeRequest({ ...plain(), board: { to: "req-1", from: null } })
+    answer("fail", "되돌렸다")
+    const [item] = board(receiver).items
+    assert.deepEqual([item.id, item.status, lines(receiver)], ["req-1", "done", ["보낸 곳: sender Run 없는 세션", "2026-12-20 00:00 요청 실패: 되돌렸다"]])
+  }))
+
+test("받는 메인이 없으면 범위 제안 알림을 보냈다고 지우지 않고 메인이 생길 때 보낸다", () =>
+  world(() => {
+    linked({ pending_scope_notices: ["to"] })
+    assert.equal(retryDelivery(receiver, 1, null).error, undefined)
+    assert.deepEqual([notices(), now().pending_scope_notices], [[], ["to"]])
+    retryDelivery(receiver, 1, "rR")
+    assert.deepEqual([notices(), now().pending_scope_notices], [["rR REQUEST-SCOPE-PROPOSED"], []])
+  }))
+
+test("연동 요청을 메인이 직접 끝내면 worker 줄이 남은 보드 항목도 닫는다", () =>
+  world(() => {
+    linked({ state: "accepted", board: { to: "req-receiver-1", from: null, pending: ["to"] } })
+    retryDelivery(receiver, 1, "rR")
+    setBoard(receiver, [{ ...board(receiver).items[0], status: "doing", workers: [{ worktree: "/w", role: "impl", dispatch: "d", status: "done", at }] }])
+    answer("fail", "되돌렸다")
+    assert.equal(board(receiver).items[0].status, "done", "보드 맞추기는 연동 요청의 항목을 닫지 않아 계속 남는다")
+  }))
+
+test("마지막 PR 이 아니면 배포를 확인하지 못했거나 머지 근거가 없어도 중간 마무리를 막지 않는다", () =>
+  world(() => {
+    for (const pr_evidence of [[pr(1, { deployment: "unknown" })], []]) assert.deepEqual(startRequestFinish(linked({ state: "accepted", pr_evidence }), false), {})
+  }))
+
+test("결과를 주지 않고 닫아도 확인해 둔 PR 과 배포 결과를 모름으로 바꾸지 않는다", () =>
+  world(() => {
+    linked({ state: "accepted", pr_evidence: [deployed(1)] })
+    assert.equal(verdict(answer("fail", "되돌렸다")), "failed")
+    assert.deepEqual([now().result?.merged_prs, now().result?.deployment], [[pr(1).url], "success"])
+  }))
+
+test("배포가 필요한 저장소의 요청도 배포 성공을 확인했으면 완료한다", () =>
+  world(() => {
+    linked({ state: "accepted", pr_evidence: [deployed(1)] })
+    assert.equal(verdict(answer("done", null, { scopeVersion: 1, result: result([1], "success"), deploymentRequired: true })), "done")
+  }))
+
+test("보드 항목이 아직 없는 연동 요청은 항목 번호로 찾아도 오류 없이 없다고 한다", () =>
+  world(() => {
+    linked({ board: { to: "req-receiver-1", from: null, pending: ["to"] } })
+    assert.equal(requestOfItem(receiver, "req-receiver-1"), null)
+  }))
+
+test("요청 기록 파일이 없으면 오류가 아니고, 읽지 못하거나 칸이 깨졌으면 없는 요청으로 넘기지 않고 이유를 알린다", () =>
+  world(() => {
+    assert.deepEqual(readRequestReport(receiver, 1), { record: null, error: null })
+    saveRaw("R1.json", { ...linked(), state: "모르는 상태" })
+    saveRaw("R2.json/파일 자리의 폴더", {})
+    for (const [number, reason] of [
+      [1, /손상됐다.*R1\.json/],
+      [2, /R2\.json: /],
+    ] as const) {
+      const read = readRequestReport(receiver, number)
+      assert.equal(read.record, null)
+      assert.match(String(read.error), reason)
+    }
   }))
