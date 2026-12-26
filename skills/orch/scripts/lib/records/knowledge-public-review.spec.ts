@@ -2,7 +2,7 @@
 // 카드, 미리보기, 보낸 쪽 고정본은 가짜 포트다. 저장소 위치를 묻는 git 만 repo-git.ts 의 가짜가 답한다. 프로세스를 띄우지 않는다.
 import "../../../tests/helpers/session-env.ts"
 import assert from "node:assert/strict"
-import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs"
+import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { afterEach, beforeEach, mock, test as nodeTest } from "node:test"
@@ -937,6 +937,25 @@ test("PR 본문에는 바꾸는 문서만 적고, 카드의 미리보기에는 �
   assert.equal(kept(got.draft.topics.filter((t) => t.action === "change")).length, 1, "모두 게시하면 그 절을 두지 않는다")
 })
 
+test("근거가 없거나 읽을 수 없는 후보는 기존 문서나 다른 후보의 근거에 묻어 들어가지 않고 그 후보만 닫힌다", () => {
+  const fact = (text: string, source: string) => ({ facts: [{ date: "2026-12-16", fact: text, source }] })
+  const got = buildDraft(
+    [cand("none", fact("근거 없는 사실", "")), cand("heard", fact("전해 들은 사실", "동료에게 들었다")), cand("ok", fact("확인한 사실", LINK))],
+    { commit: BASE, files: [file("codex-리뷰")] },
+    new Map(),
+  )
+  assert.deepEqual(got.closed, [
+    { id: "none", result: { status: "excluded", note: "공개 검사: 근거 없음" } },
+    { id: "heard", result: { status: "excluded", note: "공개 검사: 근거 꼴" } },
+  ])
+  assert.deepEqual(
+    got.draft.topics.map((t) => t.candidates),
+    [["ok"]],
+  )
+  assert.match(got.draft.files[0].text, /확인한 사실/)
+  assert.doesNotMatch(got.draft.files[0].text, /근거 없는|전해 들은/)
+})
+
 const publish = (over: Partial<Publish> = {}): Publish => ({
   version: 1,
   hash: "앞 버전",
@@ -1060,6 +1079,24 @@ for (const [what, line, evidence, why] of [
     assert.equal(t.card.adds, 0)
   })
 }
+
+test("승인 카드의 미리보기에는 PR 제목과 본문, 게시할 파일마다 경로와 고친 원문이 빠짐없이 들어간다", async () => {
+  const t = drafted([cand("a", { topic: "가 설정" }), cand("b", { topic: "나 설정" })])
+  const text = renderDoc({ topic: "나 설정", verified: "2026-12-16", context: ["담당자가 고친 문장"], evidence: [LINK] })
+  assert.equal(confirmDraft(repo, shortId(t.key), { edit: docPath("나-설정"), text }, "").ok, true)
+  draftAll(ctx(), MAIN, [])
+  t.confirm()
+  let shown = ""
+  await t.cards({ preview: ({ md, html }) => ((shown = readFileSync(md, "utf8")), writeFileSync(html, "<html>원고</html>"), null) })
+  assert.equal(t.card.adds, 1)
+  const { title, body, files } = t.bundle().draft!
+  assert.deepEqual(
+    files.map((f) => f.path),
+    [docPath("가-설정"), docPath("나-설정")],
+  )
+  assert.equal(files[1].text, text)
+  for (const part of [title, body.trim(), ...files.flatMap((f) => [f.path, f.text.trim()])]) assert.ok(shown.includes(part), part)
+})
 
 test("미리보기를 만들지 못했거나 미리보기 파일이 없으면 까닭을 알리고 카드를 올리지 않는다", async () => {
   const t = drafted()
