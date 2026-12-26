@@ -25,6 +25,8 @@ import {
 import type { Container, Image, Reclaim, Runner } from "./docker.ts"
 import { readIndex, updateIndex } from "./docker-index.ts"
 import type { DockerIndex, DockerResources } from "./docker-index.schema.ts"
+import { recordLaunch } from "../launch/launched.ts"
+import { withRun } from "../proc.ts"
 import type { RunResult } from "../proc.ts"
 
 const WT = "/repo/worktrees/feat-a"
@@ -233,6 +235,10 @@ describe("worktreeContainers", () => {
   })
 })
 
+test("다른 폴더로 복사한 저장소의 컨테이너는 경로 뒷부분이 지운 워크트리와 같아도 고르지 않는다", () => {
+  assert.deepEqual(worktreeContainers([compose("a", "feat-a", `/backup${WT}/infra`)], [WT]), [])
+})
+
 test("링크로 이은 경로에서 띄운 compose 컨테이너도 지운 워크트리의 것이다", () => {
   const top = realpathSync(mkdtempSync(join(tmpdir(), "docker-link-")))
   try {
@@ -308,6 +314,14 @@ describe("ruleContainers", () => {
     )
   })
 
+  test("이름의 PID 자리에서 숫자 앞에 글자가 붙어 있으면 뒤의 숫자만 보고 지우지 않고 남긴다", () => {
+    const loose = dockerRules({ docker: { containers: [{ name: "check-(?<pid>\\w+)" }] } }).containers
+    assert.deepEqual(
+      ruleContainers([box("a", "check-x12")], loose, () => false).map((v) => v.remove),
+      [false],
+    )
+  })
+
   test("label 의 키=값 꼴은 값까지 맞춘다", () => {
     const exact = dockerRules({ docker: { containers: [{ label: "role=temp" }] } }).containers
     const verdicts = ruleContainers([box("a", "x", { labels: { role: "temp" }, running: false }), box("b", "y", { labels: { role: "db" }, running: false })], exact, alive)
@@ -350,6 +364,27 @@ describe("ruleImages", () => {
       ],
     )
   })
+})
+
+test("이미지가 여러 규칙에 맞으면 먼저 적은 규칙의 개수만큼 남긴다", () => {
+  const rules = dockerRules({
+    docker: {
+      images: [
+        { repository: "app-db", keep: 2 },
+        { repository: "app-.*", keep: 0 },
+      ],
+    },
+  }).images
+  const image = (repository: string, day: number): Image => ({ repository, tag: `d${day}`, id: `sha256:${repository}-${day}`, created: `2026-11-0${day}T00:00:00Z` })
+  const verdicts = ruleImages([image("app-db", 2), image("app-db", 1), image("app-web", 1)], [], rules)
+  assert.deepEqual(
+    verdicts.map((v) => [v.image.repository, v.image.tag, v.remove]),
+    [
+      ["app-db", "d2", false],
+      ["app-db", "d1", false],
+      ["app-web", "d1", true],
+    ],
+  )
 })
 
 test("이미지의 최근 순서는 시간대가 달라도 시각으로 정하고, 만든 시각을 모르는 이미지는 남긴다", () => {
@@ -457,6 +492,34 @@ describe("dockerCleanup", () => {
       assert.equal(lines.length, 1)
       assert.match(lines[0], /^Docker 정리 건너뜀: /)
     }
+  })
+
+  test("컨테이너 목록을 읽지 못한 직후 Docker 가 켜져도, 쓰는 컨테이너가 없다고 보고 이미지와 볼륨을 지우지 않는다", () => {
+    const { runner, calls } = fakeDocker({
+      containers: [box("k", "keeper", { running: false, image: "sha256:i1" })],
+      infos: [{ id: "sha256:i1", tags: ["app:d1"], labels: { "orch.dispatch": "d1" } }],
+      volumes: [{ name: "v1", labels: { "orch.dispatch": "d1", "com.docker.compose.project": "app" } }],
+    })
+    const d1 = reclaimOf("d1", { images: ["sha256:i1"], volumes: ["v1"] })
+    const index = fakeIndex([d1])
+    const { lines, log } = collect()
+    const starting = answering(runner, "ps", fail("dial unix /run/docker.sock: connect: connection refused"))
+    dockerCleanup({ apply: true, log, runner: starting, reclaim: [d1], updateIndex: index.update, gone: () => true })
+    assert.deepEqual(removals(calls), [])
+    assert.equal(lines.length, 1, lines.join("\n"))
+    assert.match(lines[0], /^Docker 정리 건너뜀: /)
+    assert.deepEqual(index.store.get("d1"), d1.index)
+  })
+
+  test("같은 프로젝트의 컨테이너 하나라도 지우지 못했으면 그 컨테이너가 쓰는 네트워크를 남긴다", () => {
+    const { runner, calls } = fakeDocker({
+      containers: [compose("a", "feat-a", WT), compose("b", "feat-a", WT, { running: false })],
+      networks: [{ id: "n1", name: "feat-a_default", project: "feat-a" }],
+    })
+    const { lines, log } = collect()
+    dockerCleanup({ worktrees: [WT], apply: true, log, runner: answering(runner, "rm -f -v b", fail("Error: device or resource busy")) })
+    assert.deepEqual(removals(calls), ["rm -f -v a"])
+    assert.ok(lines.includes("Docker 네트워크 남김 feat-a: 같은 compose 프로젝트의 다른 컨테이너 feat-a-b 가 있다"), lines.join("\n"))
   })
 
   test("워크트리도 규칙도 없으면 docker 를 부르지 않는다", () => {
@@ -895,6 +958,13 @@ describe("라벨 회수", () => {
     assert.deepEqual(removed(reclaimOf("d1"), true), [])
   })
 
+  test("워크트리가 먼저 사라져 인덱스로 찾은 compose 컨테이너를 지우면 그 프로젝트의 네트워크도 지운다", () => {
+    const d1 = reclaimOf("d1", {})
+    const { runner, calls } = fakeDocker({ containers: [compose("a", "feat-d1", d1.worktree)], networks: [{ id: "n1", name: "feat-d1_default", project: "feat-d1" }] })
+    dockerCleanup({ apply: true, log: () => {}, runner, reclaim: [d1], updateIndex: fakeIndex([d1]).update, gone: () => true })
+    assert.deepEqual(removals(calls), ["rm -f -v a", "network rm n1"])
+  })
+
   test("워크트리가 없어졌는지 넘기지 않으면 실제 폴더로 보아, 남아 있는 워크트리의 컨테이너를 지우지 않는다", () => {
     const top = realpathSync(mkdtempSync(join(tmpdir(), "docker-gone-")))
     try {
@@ -1150,6 +1220,41 @@ describe("회수 대상 고르기", () => {
     )
   })
 
+  test("저장소나 워크트리를 링크로 이은 경로로 적어도 같은 저장소와 워크트리의 dispatch 를 찾는다", () => {
+    const top = realpathSync(mkdtempSync(join(tmpdir(), "docker-link-")))
+    try {
+      mkdirSync(join(top, "real"))
+      symlinkSync(join(top, "real"), join(top, "link"))
+      const [real, link] = ["real", "link"].map((name) => ({ repo: join(top, name, "repo"), worktree: join(top, name, "repo/worktrees/a") }))
+      const found = (repo: string, worktree: string) =>
+        reclaimCandidates(repo, { worktree, indexes: [index("d1", real.repo, real.worktree)], launches: [{ dispatch: "d2", worktree: link.worktree }] })
+          .map((r) => r.dispatch)
+          .sort()
+      assert.deepEqual(found(link.repo, real.worktree), ["d1", "d2"])
+      assert.deepEqual(found(real.repo, link.worktree), ["d1", "d2"])
+    } finally {
+      rmSync(top, { recursive: true, force: true })
+    }
+  })
+
+  test("후보를 넘기지 않으면 저장소의 띄우기 기록에서 생성 인덱스가 없는 dispatch 도 찾는다", () => {
+    const repo = realpathSync(mkdtempSync(join(tmpdir(), "docker-launches-")))
+    try {
+      const worktree = join(repo, "worktrees/a")
+      // git 을 띄우지 않고, git 저장소가 아닌 폴더로 답한다
+      const got = withRun(
+        () => fail("fatal: not a git repository", 128),
+        () => {
+          recordLaunch(repo, { dispatch: "d1", terminal: null, worktree, run: "r1" })
+          return reclaimCandidates(repo, { indexes: [] })
+        },
+      )
+      assert.deepEqual(got, [{ dispatch: "d1", repo, worktree, index: null }])
+    } finally {
+      rmSync(repo, { recursive: true, force: true })
+    }
+  })
+
   test("REQ8: 살아 있는 dispatch 와 워크트리가 남은 dispatch 는 회수하지 않는다", () => {
     const all = [reclaimOf("live"), reclaimOf("kept", undefined, "/repo/worktrees/kept"), reclaimOf("done")]
     const workers = [
@@ -1192,6 +1297,35 @@ describe("워크트리를 막는 컨테이너", () => {
     for (const source of [`${WT}/conf`, "/repo"]) assert.match(blocked([mounting(source)]) ?? "", /mounter 가 경로를 쓴다/, source)
     assert.equal(blocked([mounting(`${WT}-other/conf`)]), null)
     assert.equal(blocked([mounting(`${WT}/conf`, { running: false }), compose("s", "feat-a", WT, { running: false })]), null)
+  })
+
+  // 실제 폴더 real/a 와, 그 폴더를 링크로 가리키는 경로 link/a 를 넘긴다
+  const linked = (look: (real: string, link: string) => void) => {
+    const top = realpathSync(mkdtempSync(join(tmpdir(), "docker-link-")))
+    try {
+      mkdirSync(join(top, "real/a"), { recursive: true })
+      symlinkSync(join(top, "real"), join(top, "link"))
+      look(join(top, "real/a"), join(top, "link/a"))
+    } finally {
+      rmSync(top, { recursive: true, force: true })
+    }
+  }
+
+  test("실행 중인 컨테이너가 링크로 이은 경로로 워크트리를 써도 막는다", () => {
+    linked((real, link) => {
+      const held = (container: Container) => dockerWorktreeBlocker(real, () => {}, [], fakeDocker({ containers: [container] }).runner) ?? ""
+      assert.match(held(compose("c", "feat-a", `${link}/infra`)), /feat-a-c 가 경로를 쓴다/)
+      assert.match(held(mounting(`${link}/conf`)), /mounter 가 경로를 쓴다/)
+    })
+  })
+
+  test("볼륨이 붙은 멈춘 컨테이너가 링크로 이은 경로로 주인 없는 워크트리를 써도 막는다", () => {
+    linked((real, link) => {
+      const stopped = { running: false, volumes: ["v1"] }
+      const state = (container: Container) => orphanContainers(real, false, [], fakeDocker({ containers: [container] }).runner).state
+      assert.equal(state(compose("c", "feat-a", `${link}/infra`, stopped)), "block")
+      assert.equal(state(mounting(`${link}/conf`, stopped)), "block")
+    })
   })
 
   test("이 작업이 만들어 지울 컨테이너의 마운트는 막지 않고, 돌려 써서 남길 것이면 막는다", () => {
@@ -1286,6 +1420,19 @@ describe("워크트리를 막는 컨테이너", () => {
       ["이 작업이 지운다", box("s", "s", { ...stopped, labels: { "orch.created": "d1", "com.docker.compose.project.working_dir": WT } }), [reclaimOf("d1")]],
     ]
     for (const [why, container, own] of pass) for (const file of [true, false]) assert.deepEqual(orphan([container], own, file), { state: "pass" }, why)
+  })
+
+  test("함께 쓴다고 적은 프로젝트의 컨테이너가 주인 없는 워크트리의 파일을 마운트하면 그 작업이 만들었어도 막는다", () => {
+    const own = [reclaimOf("d1", undefined, WT)]
+    const container = mounting(`${WT}/conf`, { labels: { "orch.created": "d1", "com.docker.compose.project": "shared" } })
+    const state = (sharedProjects: string[]) => orphanContainers(WT, false, own, fakeDocker({ containers: [container] }).runner, { sharedProjects }).state
+    assert.equal(state(["shared"]), "block")
+    assert.equal(state([]), "pass")
+  })
+
+  test("볼륨 없이 주인 없는 워크트리의 파일만 마운트한 멈춘 컨테이너는 볼륨이 붙은 것으로 보지 않는다", () => {
+    const { runner } = fakeDocker({ containers: [mounting(`${WT}/conf`, { running: false })] })
+    assert.deepEqual(orphanContainers(WT, false, [], runner), { state: "pass" })
   })
 
   test("주인 없는 워크트리의 둘째 조회가 실패하면 컨테이너가 없다고 보지 않는다", () => {
