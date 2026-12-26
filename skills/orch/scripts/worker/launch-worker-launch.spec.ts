@@ -9,7 +9,8 @@ import { fileURLToPath } from "node:url"
 import { linkBin } from "../../../../modules/testkit/fake-bin.ts"
 import { launchHistory as launchHistoryImpl, recordHistory as recordHistoryImpl } from "../lib/launch/launch-history.ts"
 import { editLaunchWaits, launchWaits, REPLAY_ID } from "../lib/launch/launch-queue.ts"
-import { recordLaunch as recordLaunchImpl } from "../lib/launch/launched.ts"
+import { readLaunch as readLaunchImpl, recordLaunch as recordLaunchImpl } from "../lib/launch/launched.ts"
+import { followDispatch } from "../lib/board/dispatch-links.ts"
 import { cloudSpec } from "../../tests/helpers/cloud-world.ts"
 import { test as lockTest } from "../../tests/helpers/lock-test.ts"
 import { prReadyCases } from "../../tests/fixtures/pr-ready-cases.ts"
@@ -25,6 +26,7 @@ import {
   launch,
   lines,
   log,
+  makeWorktree,
   orcaReply,
   resetLog,
   result,
@@ -277,6 +279,21 @@ describe("선택 정책과 영구 이력", () => {
         },
       ),
     )
+  })
+
+  test("시작이 거절돼 추첨 배정이 남은 작업도 조합을 인자로 직접 고르면 남은 배정 대신 고른 조합으로 띄운다", async () => {
+    gitRepo(worktree)
+    gitCommand(["-C", worktree, "checkout", "-qb", "feat/a"])
+    writeFileSync(spec, "# 설계 작업\n허락: push\nworker 선택: `claude` `claude-opus-5-5` effort `medium`. 행: hard-design. 이유: 테스트.\n담당: `src/a.ts`\n## 할 일\n1. 한 가지 일\n")
+    policy("hard-design", sol, opus)
+    state({ start_error_obj: { code: "invalid_argument", message: "거절" } })
+    const rejected = await launch(["--worktree", worktree, "--dirty-ack", "임시 설정"], false)
+    assert.equal(rejected.code, 1, both(rejected))
+    assert.deepEqual(assignmentsOfWorktree()[0].allocation.selected, sol)
+    state({ next_ids: ["ctx_1"], dispatches: { ctx_1: shown("input_accepted") } })
+    const chosen = await launch(["--worktree", worktree, "--dirty-ack", "임시 설정", "--", "--agent", opus.agent, "--model", opus.model, "--effort", opus.effort], false)
+    assert.equal(chosen.code, 0, both(chosen))
+    assert.match(lines("orca orchestration worker-start").at(-1)!, /--agent claude --model opus --effort medium/)
   })
 
   test("고정한 조합은 추첨을 건너뛰고 한도를 소진하면 같은 등급으로 대체한다", async (t) => {
@@ -1561,6 +1578,150 @@ describe("시작 직전과 직후의 실패", () => {
     )
   })
 
+  // dispatch 와 Task 를 만든 뒤 첫 화면에서 멈춘 시작. Orca 는 뒤에 단계가 넘어갔다고 답한다
+  const stoppedAtFirstScreen = (blockedReason: string) =>
+    state({ ...once, start_fail_receipt: { taskId: "task_1", dispatchId: "ctx_1", failedStage: "awaiting_agent", blockedReason, launch: { terminalHandle: "term_1" } } })
+  const launched = (dispatch: string) => withWorldGit(() => readLaunchImpl(worktree, dispatch))
+
+  test("첫 화면에서 사람을 기다리는 worker 는 단계가 넘어간 것으로 보여도 떴다고 알리지 않고, 같은 일을 다시 띄우라고 안내하지 않는다", async () => {
+    branched()
+    stoppedAtFirstScreen("agent-trust-workspace")
+    const r = await run()
+    assert.equal(r.code, 1, both(r))
+    assert.match(r.stdout, /^LAUNCH-WAITING-PERSON ctx_1 term_1 /m)
+    assert.doesNotMatch(r.stdout, /LAUNCHED/)
+    assert.doesNotMatch(r.stderr, /--retry-of|다시 띄운다/)
+  })
+
+  test("사람의 선택으로 풀리지 않는 이유로 첫 화면에서 멈췄으면 사람 대기로 알리지 않고 같은 Task 로 다시 띄우는 명령을 낸다", async () => {
+    branched()
+    stoppedAtFirstScreen("agent-crashed")
+    const r = await run()
+    assert.equal(r.code, 1, both(r))
+    assert.doesNotMatch(r.stdout, /LAUNCH-WAITING-PERSON|LAUNCHED/)
+    assert.match(r.stderr, /--task task_1 --retry-of ctx_1/)
+  })
+
+  test("Task 만 만들고 dispatch 없이 실패한 시작은 앞 dispatch 가 빈 재시도 명령을 내지 않는다", async () => {
+    branched()
+    state({ ...once, start_fail_receipt: { error: { code: "start_failed", message: "거절" }, taskId: "task_1" } })
+    const r = await run()
+    assert.equal(r.code, 1, both(r))
+    assert.match(r.stderr, /worker-start 오류: start_failed/)
+    assert.doesNotMatch(r.stderr, /--retry-of/)
+  })
+
+  test("다른 띄우기가 이미 맡은 작업이면 새로 만든 워크트리로 이어 띄우라고 안내하지 않는다", async () => {
+    branched()
+    state({ ...once, start_fail_receipt: { taskId: "task_1" } })
+    const first = await run()
+    assert.equal(first.code, 1, both(first))
+    assert.ok(assignments()[0].pending)
+    const made = join(tmp, "new")
+    makeWorktree(made, ["init", "-q", "-b", "feat/x", made])
+    state(once)
+    const again = await launch(["--repo", worktree, "--name", "new", "--", ...CLAUDE])
+    assert.equal(again.code, 1, both(again))
+    assert.match(again.stderr, /최초 배정의 시작이 확인 중이거나 이미 시작했다/)
+    assert.doesNotMatch(again.stderr, /--worktree 로 이어 띄운다/)
+    assert.equal(starts().length, 1)
+  })
+
+  test("에이전트 없는 빈 셸만 남은 워크트리는 그 셸을 닫고 띄운다", async () => {
+    state({ ...once, terminals: [{ handle: "term_shell", worktreePath: worktree, title: "Terminal 1" }] })
+    command("lsof", () => result(0, `p4242\nn${worktree}\n`))
+    command("ps", (argv) => (argv.includes("-axo") ? result(0, " 4242 1 -/bin/zsh\n") : argv.includes("-p") ? result(0, "node\n") : result()))
+    orcaReply((args) => {
+      if (args[0] !== "terminal" || args[1] !== "close") return null
+      assert.equal(args[args.indexOf("--terminal") + 1], "term_shell")
+      state(once)
+      return result(0, JSON.stringify({ ok: true, result: {} }))
+    })
+    const r = await run()
+    assert.equal(r.code, 0, both(r))
+    assert.match(r.stdout, /^LAUNCH-SHELL term_shell /m)
+    assert.equal(starts().length, 1)
+  })
+
+  test("Run 을 주지 않고 시작 확인을 건너뛰어도 worker-start 가 답한 Run 과 터미널을 기록해 다음 재시도와 정리가 찾는다", async () => {
+    branched()
+    state(once)
+    orcaReply((args) =>
+      args[1] === "worker-start" ? result(0, JSON.stringify({ ok: true, result: { dispatch: { id: "ctx_1", taskId: "task_1", runId: "run_made", assigneeHandle: "term_made" } } })) : null,
+    )
+    const r = await run("--watch", "0")
+    assert.equal(r.code, 0, both(r))
+    assert.deepEqual([launched("ctx_1")?.run, launched("ctx_1")?.terminal], ["run_made", "term_made"])
+  })
+
+  for (const [name, next] of [
+    ["같은 Task 를 다시 띄우면", () => launch(["--repo", worktree, "--task", "task_1", "--", ...CLAUDE])],
+    ["같은 터미널에 이어 맡기면", () => launch(["--worktree", worktree, "--", "--terminal", "term_old"])],
+  ] as const)
+    test(`${name} 새 dispatch 를 앞 dispatch 에 이어, 앞 dispatch 를 적은 보드 줄이 새 worker 를 찾는다`, async () => {
+      branched()
+      state({ next_ids: ["ctx_old"], dispatches: { ctx_old: { ...shown("input_accepted"), worker: { agentTerminalHandle: "term_old" } } } })
+      const first = await run()
+      assert.equal(first.code, 0, both(first))
+      state(once)
+      const r = await next()
+      assert.equal(r.code, 0, both(r))
+      assert.deepEqual(
+        withWorldGit(() => followDispatch(worktree, "ctx_old")),
+        ["ctx_old", "ctx_1"],
+      )
+    })
+
+  // origin 에 닿지 못하는 컴퓨터
+  const offline = () => command("git", (argv, opts) => (argv.includes("fetch") ? result(128, "", "fatal: unable to access: Could not resolve host: github.com\n") : gitCommand(argv.slice(1), opts)))
+
+  test("대기열을 거치지 않은 띄우기는 origin 에 닿지 못해도 거절하지 않고 워크트리 만들기에 맡긴다", async () => {
+    offline()
+    state(once)
+    const r = await launch(["--repo", tmp, "--name", "new", "--", ...CLAUDE])
+    assert.equal(r.code, 0, both(r))
+    assert.equal(starts().length, 1)
+  })
+
+  lockTest("대기열이 있는 워크트리로 다시 부른 띄우기는 origin 에 닿지 못해도 시작한다", async () => {
+    branched()
+    env.ORCH_CAPACITY_FORCE = "memory"
+    state(once)
+    const queued = await run()
+    assert.match(queued.stdout, /^LAUNCH-QUEUED /m, both(queued))
+    env.ORCH_CAPACITY_FORCE = "open"
+    env[REPLAY_ID] = withWorldGit(() => launchWaits(worktree))[0].id
+    offline()
+    const r = await run()
+    delete env[REPLAY_ID]
+    assert.equal(r.code, 0, both(r))
+    assert.equal(starts().length, 1)
+  })
+
+  test("대기열에 넣는 띄우기는 --run 으로 준 Run 을 적어 그 Run 의 루프가 다시 띄운다", async () => {
+    branched()
+    env.ORCH_CAPACITY_FORCE = "memory"
+    state(once)
+    const r = await run("--run", "run_x")
+    assert.match(r.stdout, /^LAUNCH-QUEUED /m, both(r))
+    assert.equal(withWorldGit(() => launchWaits(worktree))[0].run, "run_x")
+  })
+
+  test("검사하는 사이 바뀐 계정의 한도 때문에 Claude 로 대체하면 그 프로필을 다시 확인하고, 갖춰지지 않았으면 워크트리를 만들지 않는다", async () => {
+    gitRepo(worktree)
+    writeFileSync(spec, "# 일\n허락: push\nworker 선택: `codex` `gpt-6.2-sol` effort `medium`. 행: impl-explore. 이유: 테스트.\n")
+    env.ORCH_SYSTEM_CODEX_HOME = join(tmp, "codex-home")
+    codexUsage(env.ORCH_SYSTEM_CODEX_HOME, 100)
+    const claude = claudeProfile(env.ORCA_CLAUDE_PROFILES!, 0)
+    rmSync(join(env.ORCA_CLAUDE_PROFILES!, "claude-profile", "home", "settings.json"))
+    const account = (providerAccountId: string) => ({ activeAccountId: null, systemDefault: { providerAccountId } })
+    state({ ...once, accounts: { codex: account(CREATOR), claude }, account_schedule: { codex: [account("old-creator"), account(CREATOR)] } })
+    const r = await launch(["--repo", worktree, "--name", "new"], false)
+    assert.equal(r.code, 1, both(r))
+    assert.match(r.stderr, /거부: 선택된 Orca 의 Claude 프로필 claude-profile 에 settings\.json 가 없어/)
+    assert.deepEqual([lines("make "), starts()], [[], []])
+  })
+
   test("Orca 가 dispatch 를 running 으로 답하면 단계가 늦어도 일하는 것으로 본다", async () => {
     state({ next_ids: ["ctx_1"], dispatches: { ctx_1: { ...shown("worktree_creating"), dispatch: { status: "running" } } } })
     const r = await run("--watch", "1")
@@ -1640,6 +1801,27 @@ describe("클라우드에서 시작하기를 기다리는 작업의 보드 항�
       items().map((item) => [item.id, (item.workers as unknown[]).length]),
       [["feat-b", 1]],
     )
+  })
+
+  lockTest("대기열이 다시 부른 띄우기가 워크트리를 만들지 못해도 대기 항목이 남아 있으므로 보드 항목을 지우지 않는다", async () => {
+    env[REPLAY_ID] = await wait()
+    env.ORCH_CAPACITY_FORCE = "open"
+    shellScript(env.MAKE_WORKTREE!, () => ({ code: 1, stdout: "", stderr: "디스크가 찼다", timedOut: false }))
+    const done = await start()
+    delete env[REPLAY_ID]
+    assert.equal(done.code, 1, both(done))
+    assert.deepEqual([waits().length, items().map((item) => [item.id, item.status])], [1, [["a", "wait"]]], both(done))
+  })
+
+  lockTest("같은 명령을 다시 불러 맥이 가져갔지만 worker 가 시작에 실패하면 대기 항목 없는 보드 항목을 남기지 않는다", async () => {
+    await wait()
+    await withWorldGit(() => editLaunchWaits(tmp, (rows) => void (rows[0].cloudFirst = true)))
+    env.ORCH_CAPACITY_FORCE = "open"
+    state({ start_fail_receipt: { taskId: "task_1", dispatchId: "ctx_1", failedStage: "agent_readiness" } })
+    const done = await start()
+    assert.equal(done.code, 1, both(done))
+    assert.match(done.stderr, /^워크트리는 남아 있다: /m)
+    assert.deepEqual([waits(), items()], [[], []], both(done))
   })
 
   lockTest("같은 명령을 다시 불러 맥이 가져갔지만 워크트리를 만들지 못하면 대기 항목과 보드 항목이 함께 없어진다", async () => {
