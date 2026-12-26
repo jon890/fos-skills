@@ -5,8 +5,10 @@ import assert from "node:assert/strict"
 import { mkdirSync } from "node:fs"
 import { join } from "node:path"
 import { test } from "node:test"
+import { batchMember, batchPull, batchRecord, putBatch } from "../../../tests/fixtures/batch-record.ts"
 import { recordEvents } from "../../../tests/fixtures/verification-events.ts"
 import { batchWorld, PASSED } from "../../../tests/helpers/batch-world.ts"
+import { withPidTable } from "../../lib/process.ts"
 import { BATCH_FINISH_ENV } from "../../lib/queue/batch-entry.ts"
 import { withLaunch } from "../../lib/queue/finish-launch.ts"
 
@@ -85,6 +87,34 @@ for (const [name, when, done] of places) {
     assert.equal(queue.length, 1, third.text)
   })
 }
+
+test("주인 프로세스가 살아 있는 묶음은 다른 큐가 단계와 주인을 바꾸지 않는다", async (t) => {
+  const w = batchWorld(t, { prs: [9, 90] })
+  w.pr(9).state = "CLOSED"
+  const owner = 424242001
+  putBatch(
+    w.orch,
+    batchRecord([batchMember(8, "a".repeat(40))], {
+      id: "live-owner",
+      repository: "github.com/owner/repo",
+      phase: "merging",
+      pending: [],
+      current: batchPull([8], { pr: 90 }),
+      owner: { pid: owner, identity: "fake-owner" },
+    }),
+  )
+  const before = JSON.stringify(w.records()[0])
+  await withPidTable(
+    {
+      signal(pid, sig) {
+        if (pid === owner) return
+        process.kill(pid, sig)
+      },
+    },
+    () => w.run("9"),
+  )
+  assert.equal(JSON.stringify(w.records()[0]), before)
+})
 
 test("다른 큐가 처리하고 있는 묶음은 건드리지 않고, 기록이 없으면 GitHub 에 더 묻지 않는다", async (t) => {
   const w = batchWorld(t, { prs: [9] })
