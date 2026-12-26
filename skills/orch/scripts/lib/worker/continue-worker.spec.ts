@@ -267,9 +267,37 @@ test("열린 PR 과 머지된 PR 이 많아도 이 브랜치의 PR 을 놓치지
   assert.ok("skip" in merged, JSON.stringify(merged))
 })
 
-// 머지된 PR 이 이 일의 것인지는 같은 지시서와 브랜치로 처음 띄운 시각으로 가른다
+// 머지된 PR 이 이 일의 것인지는 이 dispatch 를 띄운 시각으로 가른다. 이어 맡긴 dispatch 면 처음 띄운 dispatch 의 시각이다
+const continued = (retry_of: string, at: string) => ({ at, retry_of, origin: "returned" as const })
 for (const [name, rows, merged, finished] of [
-  ["처음 띄운 뒤 머지되고 그 뒤에 이어 맡은 dispatch 가 떴으면 끝난 일로 본다", [{ dispatch: "d0", at: "2026-11-01T00:00:00Z" }, { at: "2026-11-03T00:00:00Z" }], "2026-11-02T00:00:00Z", true],
+  [
+    "처음 띄운 뒤 머지되고 그 뒤에 이어 맡은 dispatch 가 떴으면 끝난 일로 본다",
+    [{ dispatch: "d0", at: "2026-11-01T00:00:00Z" }, continued("d0", "2026-11-03T00:00:00Z")],
+    "2026-11-02T00:00:00Z",
+    true,
+  ],
+  [
+    "여러 번 이어 맡았어도 처음 띄운 dispatch 까지 거슬러 끝난 일로 본다",
+    [{ dispatch: "d0", at: "2026-11-01T00:00:00Z" }, { dispatch: "d00", ...continued("d0", "2026-11-03T00:00:00Z"), origin: "stopped" }, continued("d00", "2026-11-04T00:00:00Z")],
+    "2026-11-02T00:00:00Z",
+    true,
+  ],
+  ["같은 지시서와 브랜치로 새로 띄운 worker 는 앞 PR 이 머지됐어도 이어 보낸다", [{ dispatch: "d0", at: "2026-11-01T00:00:00Z" }, { at: "2026-12-01T00:00:00Z" }], "2026-11-02T00:00:00Z", false],
+  [
+    "이어 맡기기가 아닌 다시 띄우기는 앞 dispatch 의 시각을 쓰지 않아 이어 보낸다",
+    [
+      { dispatch: "d0", at: "2026-11-01T00:00:00Z" },
+      { at: "2026-12-01T00:00:00Z", retry_of: "d0" },
+    ],
+    "2026-11-02T00:00:00Z",
+    false,
+  ],
+  [
+    "새로 띄운 worker 를 이어 맡은 dispatch 는 그 worker 를 띄운 시각까지만 거슬러 이어 보낸다",
+    [{ dispatch: "d0", at: "2026-11-01T00:00:00Z" }, { dispatch: "d00", at: "2026-12-01T00:00:00Z" }, continued("d00", "2026-12-02T00:00:00Z")],
+    "2026-11-02T00:00:00Z",
+    false,
+  ],
   [
     "앞 머지가 같은 브랜치의 다른 지시서로 띄운 일이면 이 worker 는 이어 보낸다",
     [{ dispatch: "d0", spec: "/specs/spec-old.md", at: "2026-11-01T00:00:00Z" }, { at: "2026-11-03T00:00:00Z" }],
@@ -287,6 +315,19 @@ for (const [name, rows, merged, finished] of [
   test(name, async (t) => {
     const w = world(t, { prs: mergedAt(merged) })
     await w.history(...rows)
+    const got = await w.target()
+    if (finished) assert.match("skip" in got ? got.skip : JSON.stringify(got), /이미 머지됐다/)
+    else assert.ok("target" in got && got.target.pr === null, JSON.stringify(got))
+  })
+
+// orch worker resume 이 이어 띄운 dispatch 는 영구 이력에 없고 띄우기 기록의 resumed 에 앞 dispatch 가 있다
+for (const [when, merged, finished] of [
+  ["앞 dispatch 를 띄우기 전에 머지된 PR 로 끝난 일이라 하지 않는다", "2026-10-01T00:00:00Z", false],
+  ["앞 dispatch 를 띄운 뒤에 머지됐으면 끝난 일로 본다", "2026-11-02T00:00:00Z", true],
+] as const)
+  test(`세션을 이어 띄운 dispatch 는 ${when}`, async (t) => {
+    const w = world(t, { prs: mergedAt(merged), launch: { resumed: { from: "d0", session: "s", at: "2026-11-03T00:00:00Z" } } })
+    await w.history({ dispatch: "d0" })
     const got = await w.target()
     if (finished) assert.match("skip" in got ? got.skip : JSON.stringify(got), /이미 머지됐다/)
     else assert.ok("target" in got && got.target.pr === null, JSON.stringify(got))

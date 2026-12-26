@@ -22,8 +22,9 @@
 //     첫머리에 「확인만 하고 끝내지 않는다」 를 둔 지시도 Codex 는 파일을 몇 개 읽고 「진행하겠습니다」 로 턴을 끝냈다
 //     (2026-11-27 ai-analysis ctx_1138929eaecc 의 rollout 기록). 문구로는 막히지 않아 멈춘 뒤 다시 보내는 길을 둔다.
 //     열린 PR 이 없으면 같은 브랜치의 MERGED PR 을 본다. 이 worker 를 띄운 뒤에 머지된 것이 있으면 끝난 일이라 대상이 아니고, 없으면 PR 없는 대상(pr null)이다.
-//     띄운 시각은 영구 이력에서 같은 지시서와 브랜치로 띄운 가장 이른 행의 at 이다(후속 Task 로 이어 맡은 dispatch 도 처음 띄운 시각을 쓴다).
-//     같은 브랜치 이름을 다시 쓴 새 worker 가 예전 머지 때문에 건너뛰지 않게 하려는 것이다(loop/completion-watch.ts 의 branchMerged 와 같은 기준).
+//     띄운 시각은 영구 이력에서 그 dispatch 의 at 이다. 이어 맡긴 dispatch 면 처음 띄운 dispatch 의 at 이다(lib/launch/launch-history.ts 의 launchedAt).
+//     같은 지시서와 브랜치로 다시 띄운 새 worker 가 예전 머지 때문에 건너뛰지 않게 하려는 것이다(loop/completion-watch.ts 의 branchMerged 와 같은 기준).
+//     세션을 이어 띄운(orch worker resume) dispatch 는 이력에 없어 띄우기 기록의 resumed 로 앞 dispatch 를 찾는다.
 //     띄운 시각을 모르면 머지된 PR 이 하나라도 있을 때 끝난 일로 본다. 조회가 실패하면 판단하지 않는다.
 //     dispatch 가 살아 있어도 Orca 가 턴이 끝났다고 보면(worker-show 의 projection.stage.activity 가 done 이고 backgroundWait 가 없다) 대상이다.
 //     그 dispatch 에 본문만 보낸다(send-to-worker --no-reply --body). 작업 중(working)이거나 백그라운드 작업을 기다리면 지금처럼 건너뛴다.
@@ -45,7 +46,7 @@ import { isObject } from "../../core/json.ts"
 import { readyCommand } from "../../core/verification.ts"
 import { stateFile, type StateFile } from "../state-layout.ts"
 import { failureText, github } from "../github/port.ts"
-import { launchHistory } from "../launch/launch-history.ts"
+import { launchedAt, launchHistory } from "../launch/launch-history.ts"
 import { readLaunch } from "../launch/launched.ts"
 import type { Launch } from "../launch/launched-workers.schema.ts"
 import { orcaJson } from "../orca.ts"
@@ -147,13 +148,11 @@ export function stoppedNote(pr: number | null): string {
   return `${head}${tail} 판단이 필요하면 ask 로 묻고, 의도한 대기는 orca orchestration task-update --note 로 기록한다.`
 }
 
-// 같은 지시서와 브랜치로 처음 띄운 시각(ms). 이력에 없으면 null
-function launchedSince(repo: string, spec: string, branch: string): number | null {
-  const times = launchHistory(repo)
-    .filter((row) => row.spec === spec && (row.branch || branch) === branch)
-    .map((row) => Date.parse(row.at))
-    .filter(Number.isFinite)
-  return times.length > 0 ? Math.min(...times) : null
+// 이 dispatch 의 일을 처음 띄운 시각(ms). 이력에 없으면 null
+function launchedSince(repo: string, dispatch: string): number | null {
+  const history = new Map(launchHistory(repo).map((row) => [row.dispatch, row]))
+  const at = launchedAt(history, dispatch, (id) => readLaunch(repo, id)?.resumed?.from ?? null)
+  return at === null ? null : Date.parse(at)
 }
 
 // 브랜치에 since 뒤 MERGED PR 이 있는지. since 가 null 이면 머지된 PR 이 하나라도 있는지다. 조회가 실패하면 error
@@ -180,7 +179,7 @@ export function continueTarget(
   const open = openPrOf(repo, spec.branch)
   if (!open.ok) return { error: open.error }
   if (!open.pr && noPr) {
-    const merged = mergedPrOf(repo, spec.branch, launchedSince(repo, spec.spec, spec.branch))
+    const merged = mergedPrOf(repo, spec.branch, launchedSince(repo, dispatch))
     if (!merged.ok) return { error: merged.error }
     if (merged.merged) return { skip: `${spec.branch} 의 PR 이 이 worker 를 띄운 뒤 이미 머지됐다`, why: "no-open-pr", branch: spec.branch }
     if (excludeBranches.includes(spec.branch)) {
