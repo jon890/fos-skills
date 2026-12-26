@@ -145,6 +145,8 @@ describe("감싸지 않은 무거운 명령", () => {
       "ionice -c 3",
       "ionice -c2 -n 7",
       "ionice -t --class idle --classdata 7",
+      'nice -n "$N"',
+      "timeout -vs KILL 600",
       "/usr/bin/time -f %e",
       "/usr/bin/time -o t.txt",
       "/usr/bin/time -vo t.txt",
@@ -158,7 +160,16 @@ describe("감싸지 않은 무거운 명령", () => {
   })
 
   test("timeout 바로 뒤의 변수나 치환은 시간 값으로 보고 막는다", () => {
-    for (const front of ['timeout "$T"', "timeout ${T:-600}", "timeout ${M}m", "timeout $((60 * 10))", "timeout $(cat t.txt)", 'gtimeout -k 5 "$T"', 'timeout -k "$K" --signal KILL "$T"'])
+    for (const front of [
+      'timeout "$T"',
+      "timeout ${T:-600}",
+      "timeout ${M}m",
+      "timeout $((60 * 10))",
+      "timeout $(cat t.txt)",
+      'gtimeout -k 5 "$T"',
+      'timeout -k "$K" --signal KILL "$T"',
+      'timeout -vk 5 "$T"',
+    ])
       assert.equal(wrappedOf(`${front} ./gradlew test`), `orch slot heavy -- ${front} ./gradlew test`)
   })
 
@@ -174,7 +185,8 @@ describe("감싸지 않은 무거운 명령", () => {
       assert.equal(wrappedOf(`${front} ${command}`), wrapped)
       passes(wrapped)
     }
-    assert.equal(wrappedOf("env PATH=/x setsid ./gradlew test"), null)
+    // 앞 도구의 시간 제한이나 환경이 대기열에도 걸린다
+    for (const front of ["env PATH=/x", "env -i", "timeout 600", 'nohup timeout "$T"', "sudo"]) assert.equal(wrappedOf(`${front} setsid ./gradlew test`), null)
   })
 
   test("if 와 until 의 어느 자리에 있어도 막는다", () => {

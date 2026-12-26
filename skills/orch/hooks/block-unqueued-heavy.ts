@@ -20,6 +20,7 @@
 //
 // 안내: 걸린 명령의 첫 낱말 앞에 `orch slot heavy -- ` 만 끼운다. 나머지 글자를 그대로 두어 cd, 대입, 따옴표, 리다이렉션의 뜻이 바뀌지 않는다.
 //     setsid 로 띄우면 그 바로 안쪽에 끼운다. `setsid -f` 는 명령을 두고 먼저 끝나, 바깥에 끼우면 명령이 도는 동안 자리가 빈다.
+//     setsid 앞에 timeout, env, sudo 같은 도구가 있으면 그 시간 제한이나 환경이 대기열에도 걸리므로 감싸는 형식을 안내한다.
 //     orch 를 찾지 못하게 되는 자리(PATH 를 통째로 바꾸는 대입의 뒤, 옵션이 붙은 command 와 exec)면 고친 명령 대신 감싸는 형식을 안내한다.
 //
 // 판정하지 못하는 것: 스크립트 파일 안의 호출, xargs, find -exec, eval, 변수에 든 명령, 셸에 넘기는 heredoc 본문, `\time -f %e 명령` 처럼 경로 없이 부르고 값을 띄어 쓴 time.
@@ -422,11 +423,14 @@ const prose = (text: string) => (/\s/.test(text) ? "_" : text)
 const CONTROL = new Set(["{", "}", "if", "then", "elif", "else", "while", "until", "do", "!"])
 // 다른 명령을 띄우는 도구. 옵션과 시간 값 뒤가 안쪽 명령이다
 const RUNNERS = new Set(["nohup", "nice", "ionice", "timeout", "gtimeout", "caffeinate", "time", "sudo", "env", "setsid", "stdbuf"])
-// 다음 낱말을 값으로 받는 옵션. time 은 `-vo a.txt` 처럼 묶어 쓴 것도 본다
+// 안의 명령에 시간 제한을 걸거나 환경을 바꾸지 않아, 그 안에서 대기열을 불러도 되는 도구
+const HARMLESS = new Set(["nohup", "nice", "ionice", "stdbuf", "caffeinate", "setsid"])
+// 다음 낱말을 값으로 받는 옵션. `timeout -vk 5`, `time -vo a.txt` 처럼 묶어 쓴 것도 본다
 const RUNNER_VALUE_FLAGS: Record<string, RegExp> = {
   env: /^(?:-[uC]|--unset|--chdir)$/,
-  timeout: /^(?:-[sk]|--signal|--kill-after)$/,
-  gtimeout: /^(?:-[sk]|--signal|--kill-after)$/,
+  nice: /^(?:-n|--adjustment)$/,
+  timeout: /^(?:-[fpv]*[sk]|--signal|--kill-after)$/,
+  gtimeout: /^(?:-[fpv]*[sk]|--signal|--kill-after)$/,
   sudo: /^(?:-[ug]|--user|--group)$/,
   time: /^(?:-[ahlpqv]*[fo]|--format|--output)$/,
   stdbuf: /^(?:-[ioe]|--input|--output|--error)$/,
@@ -538,9 +542,11 @@ export class Scripts {
   }
 }
 
-// 대기열을 끼울 낱말의 자리. 마지막 setsid 바로 안쪽이고, setsid 가 없으면 첫 낱말이다
-function slotAt(words: Word[], starts: number[]): number {
-  return starts[starts.findLastIndex((at) => programName(words[at].text) === "setsid") + 1] ?? 0
+// 대기열을 끼울 낱말의 자리. 마지막 setsid 바로 안쪽이고, setsid 가 없으면 첫 낱말이다. 그 앞의 도구가 대기열을 방해하면 null 이다
+function slotAt(words: Word[], starts: number[]): number | null {
+  const names = starts.map((at) => programName(words[at].text))
+  const outside = names.lastIndexOf("setsid") + 1
+  return names.slice(0, outside).every((name) => HARMLESS.has(name)) ? (starts[outside] ?? 0) : null
 }
 
 // at 에서 시작하는 명령이 `orch slot heavy ...` 인가. 실행 파일은 `node .../orch.ts` 나 변수로도 부른다
@@ -699,7 +705,7 @@ class Judge {
       const found = (matches(rules.required) && !matches(rules.light)) || (script !== null && this.hitsScript(script, dir))
       if (!found) continue
       const front = slotAt(words, starts)
-      hits.push({ index, at: words[front].start, safe: safe && !lostPath && !words.slice(0, front).some(replacesPath), dir })
+      hits.push({ index, at: words[front ?? 0].start, safe: safe && !lostPath && front !== null, dir })
     }
     if (outer) this.frames.set(lexer, outer)
     else this.frames.delete(lexer)
