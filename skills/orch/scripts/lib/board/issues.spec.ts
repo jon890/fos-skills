@@ -1,12 +1,31 @@
-// 사용자의 비공개 낱말 목록이 없으면 머신 정책의 상대 장치 이름이 있어도 이슈를 게시하지 않는지 본다.
-// 스펙: docs/features/orch/issue-tracking/spec.md 의 DECISION23, docs/features/orch/instance-distribution/spec.md 의 REQ6.
+// 이슈를 만들거나 붙이면 안 되는 때와, 만들기가 중간에 끊긴 뒤 이슈가 둘 생기지 않는지 본다. 닫기는 issues-sync.spec.ts 가 본다.
+// 사용자의 비공개 낱말 목록이 없으면 머신 정책의 상대 장치 이름이 있어도 이슈를 게시하지 않는다.
+// 스펙: docs/features/orch/issue-tracking/spec.md 의 DECISION19, DECISION23, docs/features/orch/instance-distribution/spec.md 의 REQ6.
 import assert from "node:assert/strict"
-import { mkdirSync, readFileSync, writeFileSync } from "node:fs"
+import { mkdirSync, readFileSync, realpathSync, writeFileSync } from "node:fs"
 import { join } from "node:path"
 import { test } from "node:test"
-import { boardItems, creates, emptyBaseline, FOLDER, ghState, inIssues, issueFixture, issueRecords, SLUG, type IssueFixture, type IssueOptions } from "../../../tests/helpers/issues-fixture.ts"
+import { FileIssuesGitHub } from "../../../tests/fixtures/issues-github.ts"
+import { claimMarker, PEER } from "../../../tests/helpers/claims-fixture.ts"
+import {
+  boardIssue,
+  boardItems,
+  creates,
+  emptyBaseline,
+  FOLDER,
+  ghState,
+  inIssues,
+  issueFixture,
+  issueRecords,
+  patchGh,
+  SLUG,
+  SPEC_TEXT,
+  type IssueFixture,
+  type IssueOptions,
+} from "../../../tests/helpers/issues-fixture.ts"
 import { newRecord, writeRequest } from "../coordinator/requests.ts"
-import { ensureIssue, ensureIssueForDistribution, syncIssues } from "./issues.ts"
+import { withGitHub } from "../github/port.ts"
+import { ensureIssue, ensureIssueForDistribution, launchIssueInput, linkPreparedIssue, prepareIssue, recordBaseline, syncIssues, type LaunchInput } from "./issues.ts"
 
 const DEVICE = "peer-device-name"
 const NO_LIST = /ISSUE-SKIP feat-a: 비공개 낱말 목록이 없다/
@@ -98,4 +117,352 @@ test("스펙 링크를 달지 못한 이유가 그대로면 한 번만 알리고
   assert.equal(await tick(), "")
   assert.match(ghState(f).issues[`${SLUG}#1`].body ?? "", /스펙: /)
   assert.doesNotMatch(issueRecords(f).items["feat-a"].reason?.text ?? "", /ISSUE-LEAK|ISSUE-SKIP/)
+})
+
+const URL1 = `https://github.com/${SLUG}/issues/1`
+const URL7 = `https://github.com/${SLUG}/issues/7`
+const OTHER = "https://github.com/other/repo/issues/3"
+const ALL = { issues: { enabled: true, scope: "all" } }
+const COMPANY = { visibility: "private", owner: "company", default_branch: "main" }
+const PUBLIC = { visibility: "public", owner: "jon890", default_branch: "main" }
+const openIssue = (extra: Record<string, unknown> = {}) => ({ title: "있던 이슈", comments: [], assignees: [], state: "open", ...extra })
+const open7 = { [`${SLUG}#7`]: openIssue() }
+
+const setBoard = (f: IssueFixture, items: Array<Record<string, unknown>>) => writeFileSync(f.board, JSON.stringify({ items }))
+const tick = (f: IssueFixture) => inIssues(f, () => syncIssues(f.repo))
+const distribute = (f: IssueFixture, item = "feat-a") => inIssues(f, () => ensureIssueForDistribution(f.repo, item))
+const prepare = (f: IssueFixture, extra: Partial<LaunchInput> = {}) => inIssues(f, () => prepareIssue(f.repo, { item: "feat-a", featureRepo: f.repo, folder: FOLDER, ref: null, ...extra }))
+const writes = (f: IssueFixture) => ghState(f).calls.filter((call) => /issue (?:close|create)| -f | -X /.test(call))
+
+// ---- 자동으로 만들면 안 되는 항목 ----
+
+test("보드를 읽지 못하면 기존 항목 목록을 빈 목록으로 남기지 않아, 보드를 고친 뒤 기존 항목에 이슈가 생기지 않는다", async () => {
+  const f = issueFixture()
+  const good = readFileSync(f.board, "utf8")
+  writeFileSync(f.board, "{깨진 보드")
+  await assert.rejects(
+    inIssues(f, () => recordBaseline(f.repo)),
+    /보드를 읽지 못해 기존 기능 항목을 남기지 못했다/,
+  )
+  await prepare(f)
+  assert.deepEqual(issueRecords(f).baseline, {})
+  writeFileSync(f.board, good)
+  await tick(f)
+  assert.equal(creates(f).length, 0)
+})
+
+test("이슈 설정이 참 대신 글자로 적혀 있으면 켜진 것으로 보지 않는다", async () => {
+  const f = issueFixture({
+    config: { issues: { enabled: "false", link_from_task: "false" } },
+    gh: { issues: open7 },
+    items: [{ id: "feat-a", title: "기능 A", status: "wait", feature: FOLDER, task: URL7 }],
+  })
+  emptyBaseline(f)
+  await tick(f)
+  assert.deepEqual(ghState(f).calls, [])
+  assert.equal(boardItems(f)[0].issue, undefined)
+})
+
+test("기능 폴더가 있는 다른 저장소의 설정이 깨졌으면 그 저장소에 이슈를 만들지 않는다", async () => {
+  const f = issueFixture()
+  const other = join(f.root, "other")
+  mkdirSync(join(other, ".orch"), { recursive: true })
+  assert.equal(f.git.run(["init", "-q"], { cwd: other }).code, 0)
+  assert.equal(f.git.run(["remote", "add", "origin", `git@github.com:${SLUG}.git`], { cwd: other }).code, 0)
+  writeFileSync(join(f.repo, ".orch", "state", "issues.json"), JSON.stringify({ baseline: { [realpathSync(other)]: [] }, items: {} }))
+  setBoard(f, [{ id: "feat-a", title: "기능 A", status: "wait", feature: FOLDER, "feature-repo": other }])
+  writeFileSync(join(other, ".orch", "config.json"), "{깨진 설정")
+  await tick(f)
+  assert.deepEqual(ghState(f).calls, [])
+  // 설정을 고치면 만든다
+  writeFileSync(join(other, ".orch", "config.json"), JSON.stringify({ issues: { enabled: true } }))
+  await tick(f)
+  assert.equal(creates(f).length, 1)
+})
+
+for (const [name, extra] of [
+  ["요청을 보낸 저장소가 적힌", { "request-from": "company/app" }],
+  ["요청을 보낸 곳이 적힌", { "request-to": "company/app" }],
+  ["요청 기록에만 연결된", {}],
+] as const) {
+  test(`전체 범위에서도 ${name} 항목의 제목은 공개 이슈로 나가지 않는다`, async () => {
+    const f = issueFixture({ config: ALL, items: [{ id: "asked", title: "회사가 부탁한 일", status: "wait", ...extra }] })
+    writeFileSync(join(f.repo, ".orch", "state", "issues.json"), JSON.stringify({ baseline: { [`all:${realpathSync(f.repo)}`]: [] }, items: {} }))
+    if (name === "요청 기록에만 연결된")
+      await inIssues(f, () => {
+        const record = newRecord({ repo: f.repo, number: 3, title: "요청", body: "본문", from: { repo: "/other/repo", run: "run-x", terminal: null }, toRun: "run-y", now: new Date().toISOString() })
+        writeRequest({ ...record, board: { to: "asked", from: null } })
+      })
+    await tick(f)
+    assert.equal(creates(f).length, 0)
+    // 요청 표시가 없는 같은 항목에는 만든다
+    setBoard(f, [{ id: "own", title: "직접 올린 일", status: "wait" }])
+    await tick(f)
+    assert.equal(creates(f).length, 1)
+  })
+}
+
+test("본문은 깨끗하고 스펙 제목에만 비공개 낱말이 있어도 이슈를 만들지 않고, 스펙을 고치면 만든다", async () => {
+  const f = issueFixture({ spec: SPEC_TEXT.replace("기능 A 를", "secret-word 를") })
+  emptyBaseline(f)
+  assert.deepEqual(await tick(f), ["ISSUE-LEAK feat-a: 제목"])
+  assert.equal(creates(f).length, 0)
+  patchGh(f, { files: { [`${SLUG}:main:${FOLDER}/spec.md`]: SPEC_TEXT } })
+  await tick(f)
+  assert.equal(boardItems(f)[0].issue, URL1)
+})
+
+test("지시서의 배경 절이 비었으면 다음 절의 글을 이슈 본문으로 쓰지 않는다", async () => {
+  const f = issueFixture()
+  const read = await inIssues(f, () => launchIssueInput(f.repo, "# 새 일\n\n## 배경\n\n## 할 일\n\n공개하지 않을 작업 내용\n"))
+  assert.deepEqual(read.text, { title: "새 일", background: "" })
+})
+
+test("회사 비공개 저장소라 건너뛴 항목은 저장소가 공개로 바뀌어도 자동으로 만들지 않고, 사람이 명령하면 만든다", async () => {
+  const f = issueFixture({ repo: COMPANY })
+  emptyBaseline(f)
+  assert.match((await tick(f)).join("\n"), /ISSUE-SKIP feat-a: 비공개 저장소이고 소유자\(company\)/)
+  patchGh(f, { repos: { [SLUG]: PUBLIC } })
+  assert.deepEqual(await tick(f), [])
+  assert.equal(creates(f).length, 0)
+  assert.equal((await boardIssue(f, "feat-a")).code, 0)
+  assert.equal(creates(f).length, 1)
+})
+
+test("사람이 보드에서 다른 저장소의 이슈를 지우면 그 이슈를 다시 잇지 않고, 같은 저장소의 이슈는 붙일 수 있다", async () => {
+  const f = issueFixture({ gh: { issues: { "other/repo#3": openIssue(), ...open7 } } })
+  emptyBaseline(f)
+  const [row] = boardItems(f)
+  setBoard(f, [{ ...row, issue: OTHER }])
+  await tick(f)
+  setBoard(f, [row])
+  await tick(f)
+  assert.equal(boardItems(f)[0].issue, undefined)
+  assert.deepEqual(writes(f), [])
+  const attached = await boardIssue(f, "feat-a", "--attach", "7")
+  assert.equal(attached.code, 0, attached.stdout)
+  assert.equal(boardItems(f)[0].issue, URL7)
+})
+
+// ---- 만들기가 중간에 끊긴 뒤 ----
+
+test("만들기에 실패한 뒤 같은 계정이 직접 올린 다른 이슈를 자기가 만든 이슈로 잇지 않는다", async () => {
+  const f = issueFixture({ gh: { fail: ["issue create"] } })
+  emptyBaseline(f)
+  await tick(f)
+  assert.equal(issueRecords(f).items["feat-a"].state, "creating")
+  patchGh(f, { fail: [], issues: { [`${SLUG}#1`]: openIssue({ author: "jon890", body: "직접 쓴 이슈" }), [`${SLUG}#2`]: openIssue({ author: "jon890", body: "<!-- orch-issue other-token -->" }) } })
+  await tick(f)
+  assert.equal(boardItems(f)[0].issue, `https://github.com/${SLUG}/issues/3`)
+  assert.deepEqual(ghState(f).issues[`${SLUG}#1`].comments, [])
+})
+
+for (const [name, run] of [
+  ["이슈 추적", tick],
+  ["분배", distribute],
+] as const) {
+  test(`${name}: 이슈를 만들던 중 프로세스가 죽어도 다음에 그 이슈를 찾아 하나만 남긴다`, async () => {
+    const f = issueFixture()
+    emptyBaseline(f)
+    const died = inIssues(f, () => {
+      const memory = new FileIssuesGitHub(f.state)
+      const { create } = memory.issues
+      memory.issues.create = (...args) => {
+        create(...args)
+        throw new Error("프로세스가 죽었다")
+      }
+      return withGitHub(memory, () => (name === "분배" ? ensureIssueForDistribution(f.repo, "feat-a") : syncIssues(f.repo)))
+    })
+    await assert.rejects(died, /프로세스가 죽었다/)
+    await run(f)
+    assert.equal(boardItems(f)[0].issue, URL1)
+    assert.equal(creates(f).length, 1)
+  })
+}
+
+test("분배가 만들기 응답을 놓친 뒤 찾기까지 실패하면 새로 만들지 않고, 찾을 수 있을 때 그 이슈를 잇는다", async () => {
+  const f = issueFixture({ config: {}, gh: { loseCreate: true } })
+  assert.equal((await distribute(f)).ok, false)
+  patchGh(f, { fail: ["creator="] })
+  assert.match((await distribute(f)).lines.join("\n"), /앞서 만든 이슈를 찾지 못했다/)
+  assert.equal(creates(f).length, 1)
+  patchGh(f, { fail: [] })
+  assert.equal((await distribute(f)).issue, URL1)
+  assert.equal(creates(f).length, 1)
+})
+
+for (const [name, gh] of [
+  ["만들기 응답을 놓친", { loseCreate: true }],
+  ["만들어 둔", {}],
+]) {
+  test(`항목 없이 띄우며 ${name} 이슈는 나중에 올린 항목이 이어받아 이슈와 기록이 하나씩만 남는다`, async () => {
+    const f = issueFixture({ items: [], gh })
+    emptyBaseline(f)
+    await prepare(f, { item: null })
+    setBoard(f, [{ id: "feat-a", title: "기능 A", status: "wait", feature: FOLDER, "feature-repo": f.repo }])
+    const done = await boardIssue(f, "feat-a")
+    assert.equal(done.code, 0, done.stdout)
+    assert.equal(boardItems(f)[0].issue, URL1)
+    assert.equal(creates(f).length, 1)
+    assert.deepEqual(Object.keys(issueRecords(f).items), ["feat-a"])
+  })
+}
+
+// ---- 띄우기 ----
+
+test("항목 id 없는 지시서는 폴더가 다르거나 저장소가 다르거나 이미 끝난 항목의 이슈를 가져오지 않는다", async () => {
+  const f = issueFixture()
+  const other = join(f.root, "other")
+  mkdirSync(other)
+  assert.equal(f.git.run(["init", "-q"], { cwd: other }).code, 0)
+  const row = { title: "다른 일", status: "wait", issue: URL7, "feature-repo": f.repo }
+  setBoard(f, [
+    { ...row, id: "other-folder", feature: "docs/features/b" },
+    { ...row, id: "other-repo", feature: FOLDER, "feature-repo": other },
+    { ...row, id: "finished", feature: FOLDER, status: "done" },
+  ])
+  const prepared = await prepare(f, { item: null })
+  assert.deepEqual([prepared.item, prepared.issue], [null, URL1])
+})
+
+test("전체 범위에서도 결정 대기나 완료 항목과, 보드 항목이 없다고 적은 지시서에는 이슈를 만들지 않는다", async () => {
+  for (const status of ["decide", "done"]) {
+    const f = issueFixture({ config: ALL, items: [{ id: "bug", title: "오류", status }] })
+    writeFileSync(join(f.repo, ".orch", "state", "issues.json"), JSON.stringify({ baseline: { [`all:${realpathSync(f.repo)}`]: [] }, items: {} }))
+    await prepare(f, { item: "bug", folder: null, text: { title: "오류", background: "" } })
+    assert.equal(creates(f).length, 0, status)
+  }
+  const f = issueFixture({ config: ALL, items: [] })
+  const text = "# 문서만 본다\n\n보드 항목 없음: 한 번 읽고 끝난다\n\n## 할 일\n"
+  await inIssues(f, () => prepareIssue(f.repo, launchIssueInput(f.repo, text, join(f.root, "directive.md"))))
+  assert.equal(creates(f).length, 0)
+})
+
+test("준비한 이슈를 다시 띄우기 전에 다른 맥이 맡았으면 worker 시작을 거절한다", async () => {
+  const f = issueFixture()
+  emptyBaseline(f)
+  assert.equal((await prepare(f)).ok, true)
+  const { issues } = ghState(f)
+  patchGh(f, { issues: { [`${SLUG}#1`]: { ...issues[`${SLUG}#1`], comments: [{ id: 1, ...claimMarker("jon890", PEER) }] } } })
+  const again = await prepare(f)
+  assert.equal(again.ok, false)
+  assert.match(again.lines.join("\n"), /^CLAIM-REFUSED feat-a .*회사 맥/)
+})
+
+test("지시서로 준비한 이슈가 이미 다른 이슈를 기록한 항목의 기록을 덮어쓰지 않는다", async () => {
+  const f = issueFixture({ gh: { issues: open7 } })
+  assert.equal((await boardIssue(f, "feat-a")).code, 0)
+  const recorded = boardItems(f)[0].issue
+  const prepared = await prepare(f, { item: null, folder: null, ref: "7" })
+  const lines = await inIssues(f, () => linkPreparedIssue(f.repo, "feat-a", prepared.key))
+  assert.deepEqual(lines, [`ISSUE-ERROR feat-a: 이미 다른 이슈를 기록한 항목이라 ${URL7} 를 연결하지 않았다`])
+  assert.equal(issueRecords(f).items["feat-a"].issue, recorded)
+  assert.equal(boardItems(f)[0].issue, recorded)
+})
+
+// ---- 붙이기와 업무 참조 ----
+
+test("이미 다른 이슈가 보드나 기록에 있는 항목에는 붙이지 않고 새 이슈에 맡음 댓글도 달지 않는다", async () => {
+  const f = issueFixture({ gh: { issues: { ...open7, [`${SLUG}#8`]: openIssue() } } })
+  const [row] = boardItems(f)
+  setBoard(f, [{ ...row, issue: URL7 }])
+  assert.match((await boardIssue(f, "feat-a", "--attach", "8")).stdout, /ISSUE-ATTACH-REFUSED feat-a: 이미 다른 이슈\(.*\/7\)가 적힌 항목이다/)
+  assert.equal((await boardIssue(f, "feat-a", "--attach", "7")).code, 0)
+  setBoard(f, [row])
+  assert.match((await boardIssue(f, "feat-a", "--attach", "8")).stdout, /ISSUE-ATTACH-REFUSED feat-a: 이미 다른 이슈\(.*\/7\)를 기록한 항목이다/)
+  assert.equal(issueRecords(f).items["feat-a"].issue, URL7)
+  assert.deepEqual(ghState(f).issues[`${SLUG}#8`].comments, [])
+})
+
+test("업무 참조로 찾은 이슈를 다른 맥이 맡아 보류했으면 사람이 고른 다른 이슈를 붙일 수 있다", async () => {
+  const taken = openIssue({ comments: [{ id: 1, ...claimMarker("jon890", PEER) }] })
+  const f = issueFixture({
+    config: { issues: { link_from_task: true } },
+    gh: { issues: { [`${SLUG}#7`]: taken, [`${SLUG}#8`]: openIssue() } },
+    items: [{ id: "bug", title: "오류", status: "wait", task: URL7 }],
+  })
+  assert.match((await tick(f)).join("\n"), /ISSUE-SKIP bug: 이미 맡은 쪽이 있다/)
+  const done = await boardIssue(f, "bug", "--attach", "8")
+  assert.equal(done.code, 0, done.stdout)
+  assert.equal(boardItems(f)[0].issue, `https://github.com/${SLUG}/issues/8`)
+  assert.equal(issueRecords(f).items.bug.source, "explicit")
+})
+
+test("업무 참조로 연결한 이슈를 다시 붙여도 출처가 남아, 설정을 끄면 닫지 않는다", async () => {
+  const f = issueFixture({ config: { issues: { link_from_task: true } }, gh: { issues: open7 }, items: [{ id: "bug", title: "오류", status: "wait", task: URL7 }] })
+  await tick(f)
+  assert.equal((await boardIssue(f, "bug", "--attach", "7")).code, 0)
+  writeFileSync(f.config, "{}")
+  setBoard(f, [{ ...boardItems(f)[0], status: "done" }])
+  assert.match((await tick(f)).join("\n"), /ISSUE-CLOSE-HOLD bug: 설정 issues\.link_from_task 가 꺼져 있다/)
+  assert.equal(ghState(f).issues[`${SLUG}#7`].state, "open")
+})
+
+test("전체 범위에서 업무 참조가 있는 항목은 새 이슈를 만들지 않고 그 이슈를 잇는다", async () => {
+  for (const run of [tick, (f: IssueFixture) => distribute(f, "bug")]) {
+    const f = issueFixture({ config: { issues: { ...ALL.issues, link_from_task: true } }, gh: { issues: open7 }, items: [{ id: "bug", title: "오류", status: "wait", task: URL7 }] })
+    writeFileSync(join(f.repo, ".orch", "state", "issues.json"), JSON.stringify({ baseline: { [`all:${realpathSync(f.repo)}`]: [] }, items: {} }))
+    await run(f)
+    assert.equal(boardItems(f)[0].issue, URL7)
+    assert.equal(creates(f).length, 0)
+  }
+})
+
+test("보류한 업무 참조가 있는 항목은 설정을 끄거나 다른 인스턴스로 넘길 때도 새 이슈를 만들지 않는다", async () => {
+  const issues = { enabled: true, link_from_task: true }
+  const f = issueFixture({ config: { issues }, gh: { issues: open7, permissions: { jon890: "read" } }, items: [{ id: "feat-a", title: "기능 A", status: "wait", feature: FOLDER, task: URL7 }] })
+  emptyBaseline(f)
+  assert.match((await tick(f)).join("\n"), /ISSUE-SKIP feat-a: 이슈를 쓸 권한이 없다/)
+  assert.equal((await distribute(f)).ok, false)
+  writeFileSync(f.config, JSON.stringify({ issues: { ...issues, link_from_task: false } }))
+  await tick(f)
+  assert.equal((await distribute(f)).ok, false)
+  assert.deepEqual(creates(f), [])
+})
+
+// ---- 분배 ----
+
+test("머신 정책에 self 가 없으면 분배도 GitHub 를 부르기 전에 멈춘다", async () => {
+  const f = issueFixture({ config: {}, self: false })
+  assert.match((await distribute(f)).lines.join("\n"), /ISSUE-SKIP feat-a: 머신 정책에 self 칸이 없다/)
+  assert.deepEqual(ghState(f).calls, [])
+})
+
+test("회사 비공개 저장소의 이슈가 보드에 있어도 분배가 맡음 댓글이나 담당자를 쓰지 않는다", async () => {
+  const f = issueFixture({ config: {}, repo: COMPANY, gh: { issues: open7 }, items: [{ id: "feat-a", title: "기능 A", status: "wait", issue: URL7 }] })
+  const done = await distribute(f)
+  assert.equal(done.ok, false)
+  assert.match(done.lines.join("\n"), /비공개 저장소이고 소유자\(company\)/)
+  assert.deepEqual(writes(f), [])
+})
+
+test("루프가 닫은 이슈의 항목은 다시 열어도 분배가 닫힌 이슈를 맡지 않는다", async () => {
+  const f = issueFixture({ config: {}, items: [{ id: "feat-a", title: "기능 A", status: "wait" }] })
+  await distribute(f)
+  setBoard(f, [{ ...boardItems(f)[0], status: "done" }])
+  assert.match((await tick(f)).join("\n"), /ISSUE-CLOSED feat-a/)
+  setBoard(f, [{ ...boardItems(f)[0], status: "wait" }])
+  const before = writes(f)
+  const done = await distribute(f)
+  assert.deepEqual([done.ok, done.lines], [false, [`ISSUE-SKIP feat-a: 이슈 ${URL1} 가 이미 닫혔다`]])
+  assert.deepEqual(writes(f), before)
+})
+
+test("맡음 확인에 실패해 보드에 잇지 못한 이슈가 있으면 분배는 그 이슈를 이어 쓰고 새로 만들지 않는다", async () => {
+  const f = issueFixture({ config: {}, gh: { fail: ["/comments"] } })
+  setBoard(f, [{ id: "feat-a", title: "기능 A", status: "wait", feature: FOLDER }])
+  assert.equal((await distribute(f)).ok, false)
+  assert.equal(boardItems(f)[0].issue, undefined)
+  patchGh(f, { fail: [] })
+  assert.equal((await distribute(f)).ok, true)
+  assert.equal(boardItems(f)[0].issue, URL1)
+  assert.equal(creates(f).length, 1)
+})
+
+test("분배가 스펙 조회에 실패하면 스펙이 없는 항목으로 보고 제목만 든 이슈를 만들지 않는다", async () => {
+  const f = issueFixture({ config: {}, gh: { fail: ["/contents/"] } })
+  const done = await distribute(f)
+  assert.equal(done.ok, false)
+  assert.match(done.lines.join("\n"), /ISSUE-SKIP feat-a: 스펙을 읽지 못했다/)
+  assert.equal(creates(f).length, 0)
 })
