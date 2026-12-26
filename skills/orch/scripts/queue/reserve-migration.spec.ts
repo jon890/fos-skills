@@ -637,6 +637,21 @@ describe("정리", () => {
     )
   })
 
+  test("브랜치 없음으로 판정했어도 잠금 안에서 로컬 브랜치를 확인하지 못하면 예약을 남긴다", async () => {
+    seed([entry("feat-old", "V4", OLD)])
+    let localChecks = 0
+    const done = await reserve(["--prune"], {
+      // 잠금 밖의 첫 조회는 메모리 git 이 브랜치 없음(1)으로 답하고, 잠금 안의 두 번째 조회만 실패한다
+      answer: (verb) => (verb === "show-ref" && ++localChecks === 2 ? { code: 128, stdout: "", stderr: "fatal: bad ref\n", timedOut: false } : null),
+    })
+    assert.equal(localChecks, 2)
+    assert.equal(ok(done), "PRUNE-DONE 0\n")
+    assert.deepEqual(
+      reservations().map((r) => r.branch),
+      ["feat-old"],
+    )
+  })
+
   test("예약 뒤에 머지 없이 닫힌 PR 만 있고 로컬 브랜치가 있으면 남긴다", async () => {
     git(["branch", "feat-old"])
     seed([entry("feat-old", "V4", "2026-10-27T00:00:00Z")])
