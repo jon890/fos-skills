@@ -373,6 +373,14 @@ describe("REQ11: 명령 없이 만든 임시 워크트리", () => {
         assert.equal(entry.verdict, "keep", why(entry))
         assert.match(why(entry), new RegExp(`${name}\\)을 읽지 못했다`))
       }
+      // 브랜치 워크트리는 bisect 와 merge 를 세지 않는다. 함께 있어도 읽지 못한 것을 버리지 않는다
+      for (const file of ["BISECT_LOG", "MERGE_HEAD"]) {
+        const other = join(git("-C", paths[1], "rev-parse", "--absolute-git-dir"), file)
+        writeFileSync(other, "x")
+        const entry = (await answered(128, ""))[1]
+        assert.equal(entry.verdict, "keep", `${file} ${why(entry)}`)
+        rmSync(other)
+      }
       for (const entry of await answered(1, "")) assert.equal(entry.verdict, "delete", why(entry))
     }
   })
