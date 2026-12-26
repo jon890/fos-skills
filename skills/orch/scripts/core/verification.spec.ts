@@ -5,13 +5,18 @@ import { describe, test } from "node:test"
 import { assign, cancel, choice, fail, merge, pass, request, stopped } from "../../tests/fixtures/verification-events.ts"
 import {
   assignEvents,
+  canChooseAhead,
   hasChoice,
   hasVerification,
   lastChoice,
+  lastPull,
+  launchedEvents,
   linkEvents,
   readyCommand,
   receiveEvents,
+  refuseResult,
   registerEvents,
+  requestEvents,
   sameEvents,
   unrequested,
   verificationHold,
@@ -19,7 +24,7 @@ import {
   verifiedCommit,
 } from "./verification.ts"
 import type { BranchPull, RegisterSource } from "./verification.ts"
-import { parseVerification, renderVerification, type VerificationEvent } from "./verifications.schema.ts"
+import { parseVerification, renderVerification, type Assignee, type VerificationEvent } from "./verifications.schema.ts"
 
 const V = "a".repeat(40)
 const status = (...events: VerificationEvent[]) => verificationState(events, 1).status
@@ -57,6 +62,27 @@ describe("다른 맥에서 받은 사건", () => {
     assert.deepEqual(kinds(receiveEvents([], waiting, stamp)).at(-1), ["stopped", null])
     assert.equal(receiveEvents(waiting, waiting, stamp).length, 2)
     assert.equal(receiveEvents([], [...running, pass(1, V)], stamp).length, 3)
+  })
+
+  test("받은 사건에 없는 이 맥의 연결 전 사건은 번호 없이 남아 기록을 다시 읽을 수 있다", () => {
+    const got = receiveEvents([request(null)], [request(1, "r2")], stamp)
+    assert.deepEqual(kinds(got), [
+      ["request", null],
+      ["request", 1],
+    ])
+    assert.equal(parseVerification(renderVerification("feat/x", got), "feat/x").ok, true)
+  })
+
+  test("이미 끝난 검증에 다른 맥의 늦은 담당자, 통과, 중단이 합쳐져도 결과가 바뀌지 않는다", () => {
+    const after = (mine: VerificationEvent, ...late: VerificationEvent[]) => verificationState(receiveEvents([...running, mine], [...running, ...late], stamp), 1).status
+    assert.equal(after(fail(1, V), assign(1, "r1", "ctx_b"), pass(1, V)), "failed")
+    assert.equal(after(pass(1, V), stopped(1)), "passed")
+  })
+
+  test("진행 중인 검증의 담당자가 다른 맥에서 바뀌었으면 중단하고, 요청만 더해졌으면 이 맥의 담당자를 멈추지 않는다", () => {
+    const moved = verificationState(receiveEvents(running, [...running, assign(1, "r1", "ctx_b")], stamp), 1)
+    assert.deepEqual([moved.status, moved.assignee], ["stopped", workerOf("ctx_b")])
+    assert.equal(verificationState(receiveEvents(running, [...running, request(1)], stamp), 1).status, "running")
   })
 })
 
@@ -126,6 +152,13 @@ describe("검증 상태 계산", () => {
     assert.equal(status(...running, fail(1, V), ...second, pass(1, V, "r2")), "passed")
   })
 
+  test("조건을 모두 확인했고 막는 지적이 없어도 실패로 적은 결과는 통과로 세지 않는다", () => {
+    const answers = { verdict: "fail", required: "all", blocking: "none" } as const
+    assert.equal(refuseResult(running, 1, { kind: "worker", dispatches: ["ctx_a"], implementer: false }, answers, "1"), null, "이런 결과도 기록된다")
+    const events = [...running, { ...fail(1, V), ...answers } as VerificationEvent]
+    assert.deepEqual([status(...events), verificationHold(events, 1)?.code, verifiedCommit(events, 1)], ["failed", "verification-failed", null])
+  })
+
   test("막는 지적이 남아 있으면 새 검증을 열고 취소해도 풀리지 않고, 다시 통과한 뒤에는 취소할 수 있다", () => {
     const blocked = [...running, fail(1, V, "r1", "found")]
     assert.equal(status(...blocked, request(1, "r2"), cancel(1, "r2")), "waiting")
@@ -190,6 +223,10 @@ describe("PR 연결", () => {
     const [seen, later] = [request(null), request(null, "r2")]
     assert.deepEqual(linked([seen, later, request(7, "r3")], [pull(9)], [seen.id]), [9, null, 7])
   })
+})
+
+test("브랜치의 검증이 어느 PR 의 것인지는 마지막으로 검증을 적은 PR 을 따르고, 선택과 머지 기록은 세지 않는다", () => {
+  assert.equal(lastPull([request(1), pass(1, V), request(2, "r2"), choice(3), merge(3, "failed")]), 2)
 })
 
 describe("기록 해석", () => {
@@ -336,4 +373,69 @@ describe("담당자 교체", () => {
     assert.equal(verificationState(move(STATES.stopped, "ctx_a", true), 1).status, "running")
     assert.equal(parseVerification(renderVerification("feat/x", again), "feat/x").ok, true)
   })
+
+  test("살아 있는 worker 를 담당자로 적을 때는 끝난 dispatch 표시를 붙이지 않는다", () => {
+    for (const state of ["waiting", "stopped"]) {
+      const added = move(STATES[state], "ctx_b").at(-1)!
+      assert.equal("ended" in added, false, state)
+    }
+  })
+
+  test("중단된 검증을 이어받으면 그 검증에 처음이 아니라 마지막으로 묶인 요청을 잇는다", () => {
+    const asked = register([request(1)], "verify-spec", "K")
+    const events = move([...asked, assign(1), stopped(1)], "ctx_b")
+    const again = events.findLast((event) => event.type === "request")
+    assert.deepEqual(again?.type === "request" && [again.round !== "r1", again.source, again.key], [true, "verify-spec", "K"])
+  })
+})
+
+describe("다시 맡기는 요청", () => {
+  const ask = (events: VerificationEvent[], assignee: Assignee) =>
+    requestEvents(events, 1, { source: "coordinator", key: "run_main", reason: "다시 본다", by: { kind: "coordinator", run: "run_main" }, assignee, ...stampOf() })
+
+  test("끝난 검증을 같은 worker 에게 다시 맡기면 새 검증의 담당자로 적는다", () => {
+    for (const state of ["passed", "failed", "stopped", "cancelled"]) {
+      const got = verificationState([...STATES[state], ...ask(STATES[state], workerOf("ctx_a"))], 1)
+      assert.deepEqual([got.status, got.assignee], ["running", workerOf("ctx_a")], state)
+    }
+  })
+
+  test("앞 코디네이터가 맡은 검증을 새 코디네이터가 맡으면 담당자가 바뀐다", () => {
+    const old = [request(1), { ...assign(1), assignee: { kind: "agent", run: "run_old" } } as VerificationEvent]
+    const main: Assignee = { kind: "agent", run: "run_main" }
+    assert.deepEqual(verificationState([...old, ...ask(old, main)], 1).assignee, main)
+  })
+})
+
+describe("등록 번호로 띄운 검증 worker", () => {
+  const launched = (events: VerificationEvent[], pr: number, ended = false) => launchedEvents(events, pr, "K", { assignee: workerOf("ctx_b"), ended, ...stampOf() })
+  const asked = register([], "verify-spec", "K")
+
+  test("같은 브랜치라도 그 번호를 등록하지 않은 PR 과 이미 머지한 PR 의 담당자로는 적지 않는다", () => {
+    assert.equal(launched(asked, 1).length, 1)
+    assert.deepEqual(launched([...asked, request(2, "r2")], 2), [])
+    assert.deepEqual(launched([...asked, merge(1, "done")], 1), [])
+  })
+
+  test("기다리는 사이 다른 담당자의 새 검증이 중단됐으면 이어받는다", () => {
+    const round = verificationState(asked, 1).round!
+    const events = [...asked, assign(1, round), fail(1, V, round), request(1, "r2"), assign(1, "r2"), stopped(1, "r2")]
+    const got = verificationState([...events, ...launched(events, 1)], 1)
+    assert.deepEqual([got.status, got.assignee], ["running", workerOf("ctx_b")])
+  })
+
+  test("끝난 검증 뒤에 새 검증을 열 때, 끝난 dispatch 에 다시 맡긴 것만 그렇게 표시한다", () => {
+    const round = verificationState(asked, 1).round!
+    const done = [...asked, assign(1, round), pass(1, V, round)]
+    for (const ended of [true, false]) assert.equal("ended" in launched(done, 1, ended).at(-1)!, ended)
+  })
+})
+
+test("이미 담당자로 적힌 worker 를 다른 등록 번호로 뒤늦게 등록해도 통과한 검증을 새로 열지 않는다", () => {
+  assert.equal(register(STATES.passed, "verify-spec", "K", "ctx_a").length, STATES.passed.length)
+})
+
+test("같은 브랜치에 다른 PR 의 머지 기록이 있으면 지시서의 필요 없음을 이 PR 의 선택으로 적지 않는다", () => {
+  assert.equal(canChooseAhead([merge(2, "done")], 1, "not-needed"), false)
+  assert.equal(canChooseAhead([merge(1, "failed")], 1, "not-needed"), true)
 })
