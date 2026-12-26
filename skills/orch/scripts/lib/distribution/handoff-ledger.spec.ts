@@ -163,8 +163,8 @@ test("끝난 줄은 늦게 끝난 50개만 남기고 끝나지 않은 줄은 모
   withPs(
     () => {},
     () => {
-      editLedger((ledger) => void (ledger.rows = [...open, ...ended]))
-      assert.deepEqual(readLedger().rows, [...open, ...ended.slice(2)])
+      editLedger((ledger) => void (ledger.rows = [...open, ...ended.toReversed()]))
+      assert.deepEqual(readLedger().rows, [...open, ...ended.slice(2).toReversed()])
     },
   )
 })

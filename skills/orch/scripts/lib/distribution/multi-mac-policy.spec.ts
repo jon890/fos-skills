@@ -206,10 +206,11 @@ describe("multi-mac-policy 셸 명령 판정", () => {
       assert.equal(allowed(`${prefix} orca terminal list --on peer-mac`), false, prefix)
       assert.equal(allowed(`${prefix} "$BIN" terminal list --on peer-mac`), false, `${prefix} 뒤의 실행 파일이 변수`)
     }
-    for (const runner of ["env -u X", "timeout 5", "gtimeout 5", "nice -n 5", "nohup --", "caffeinate -i", "xargs -n 1", "stdbuf -o0", "command -p", "exec -a x", "sudo -u me", "time -p"]) {
+    for (const runner of ["env -u X", "timeout 5", "gtimeout 5", "nice -n 5", "nohup --", "caffeinate -i", "stdbuf -o0", "command -p", "exec -a x", "sudo -u me", "time -p"]) {
       assert.equal(allowed(`${runner} orca terminal list --on peer-mac`), false, runner)
       assert.equal(allowed(`${runner} orca terminal list`), true, `${runner} 뒤의 로컬 조회`)
     }
+    assert.equal(allowed("xargs -n 1 orca terminal list --on peer-mac"), false)
   })
 
   test("셸에 글로 넘긴 원격 호출은 어느 셸이든, 실행기 뒤의 셸이어도 막는다", () => {

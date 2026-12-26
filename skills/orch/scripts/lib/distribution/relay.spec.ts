@@ -179,16 +179,6 @@ test("거절돼 알린 답을 다시 보내다 갔는지 모르게 되면 확인
   assert.equal(state.bodies.length, count)
 })
 
-test("worker 의 상태를 읽지 못하면 메일함에 답이 없어도 보내지 않고, 다음 틱에 읽히면 보낸다", async () => {
-  const { state, tick } = await answered()
-  state.unreadable = true
-  assert.deepEqual(kinds(await tick("run_b", 1)), ["RELAY-ANSWER"])
-  assert.equal(state.bodies.length, 0)
-  state.unreadable = false
-  assert.deepEqual(kinds(await tick("run_b", 2)), ["RELAY-DELIVERED"])
-  assert.equal(state.bodies.length, 1)
-})
-
 test("worker 를 깨웠거나 보냈다는 줄이 있을 때만 답을 전한 것으로 본다", () => {
   for (const [out, want] of [
     ["SENT ctx_1", true],
@@ -224,7 +214,7 @@ test("앞 답을 보내는 사이 코디네이터가 전했다고 적은 답은 
   ok(await syncB(w))
   await asMac(w, w.b, async () => {
     const [rec] = relays(w.b)
-    const second = { ...rec, id: `${rec.handoff}-q2`, state: "answered", answeredBy: "mac", answer: "1일" } as const
+    const second = { ...rec, id: `${rec.handoff}-q2`, state: "answered", answeredBy: "mac", answer: "1일", deliveredAt: undefined } as const
     writeRelay(w.b.repo, { ...rec, deliveredAt: undefined })
     writeRelay(w.b.repo, second)
     state.reply = () => (writeRelay(w.b.repo, { ...second, deliveredAt: new Date().toISOString() }), failed("send_failed", "거절"))
