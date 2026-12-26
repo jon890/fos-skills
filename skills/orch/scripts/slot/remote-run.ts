@@ -16,6 +16,9 @@
 //     node_modules 는 원격이 따로 준비하므로(원격 셸 5) 밖을 가리켜도 보낸다.
 //     글 가운데에 워크트리나 홈 폴더의 경로가 든 조각(`bash -c "cd /경로 && ..."`, `file:///경로`)도 바꿀 수 없다. 그대로 보내면 원격에 그 경로가 없어
 //     검사가 실패로 끝나고, 그 실패를 검사 결과로 알린다.
+//     인자 가운데에 붙은 경로(`-I/경로`, `a.jar:/경로`)도 셸 글과 같은 기준(strayAbsolute, upPaths)으로 본다. `:` 로 이은 값은 조각마다 본다(argReason).
+//     운영체제 폴더(SYSTEM_PATH)의 경로인 인자는 그대로 보낸다. 첫 조각이면 바꿀 수 없다.
+//     `--grep=/foo/` 처럼 `/` 로 시작하는 정규식은 폴더 경로와 구분할 수 없어 맥에서 돈다.
 //     셸의 `-c` 글과 그 뒤 인자는 글 안에서 cd 하거나 변수로 받을 수 있어 경로를 고치지 않는다. 원격에서 뜻이 달라질 것이 있으면 바꿀 수 없다고 본다(shellReason).
 //     워크트리와 홈 폴더의 경로, `~`, `$HOME`, `file://`, 운영체제 폴더(SYSTEM_PATH) 밖의 절대경로, 워크트리 밖을 가리키는 `..` 이 그것이다.
 //     node 로 보는 첫 조각은 이름이 정확히 node 인 것뿐이다. node24 같은 이름은 워크트리 밖 경로라 맥에서 돈다.
@@ -382,21 +385,45 @@ const PATH_START = String.raw`(?<=^|[\s"'\x60=:;&|()<>,{}[\]@]|(?:^|\s)-[A-Za-z]
 const TILDE = new RegExp(String.raw`${PATH_START}~`)
 const ABSOLUTE = new RegExp(String.raw`${PATH_START}\/[^\s"'\x60;:&|()<>,/][^\s"'\x60;:&|()<>,]*`, "g")
 
+// 글에서 원격에 없는 절대경로. 셸 글과 인자가 함께 쓴다
+const strayAbsolute = (text: string): string | undefined => (text.includes("file:///") ? "file:///" : (text.match(ABSOLUTE) ?? []).find((path) => !SYSTEM_PATH.test(path)))
+// 글에서 `..` 조각이 든 상대 경로. `-I../x` 는 `../x` 로 낸다. 셸 글과 인자가 함께 쓴다
+const upPaths = (text: string): string[] =>
+  text
+    .split(/[\s"'\x60=:&|()<>,{}[\]]+/)
+    .map((word) => word.replace(/^-[A-Za-z](?=\.\.)/, ""))
+    .filter((path) => path.split("/").includes(".."))
+
+// 인자에서 경로를 나누지 않는 글. 주소, 정규식의 `[...]` 와 `(?:`, 셸이 이미 읽어 보통 글자가 된 공백, 따옴표, 괄호, `&`, `|`, `<`, `>` 다.
+// 가리지 않으면 `src/{a,b}/t.ts`, `app/(group)/t.ts`, 테스트 이름 `GET /api` 를 셸 글처럼 나눠 맥 경로로 잘못 읽는다
+const ARG_PLAIN = /(?<![\w+.-])[A-Za-z][\w+.-]*:\/\/[^\s/][^\s,]*|\[[^\]]*\]|\(\?(?:<?[=!]|:)|[\s"'\x60&|()<>{}[\]]/g
+
+// 운영체제 폴더의 경로 하나뿐인 인자. 뒤에 다른 글이 붙은 값(`/bin/sh /경로`)은 아니다
+const systemArg = (value: string): boolean => SYSTEM_PATH.test(value) && /^[\w.+/-]+$/.test(value)
+
+// 셸 글이 아닌 인자 하나를 원격으로 보내면 안 되는 까닭. 없으면 null 이다.
+// options 면 옵션을 모은 값(`NODE_OPTIONS=--a --import /경로`)이라 공백에서도 나눈다
+function argReason(value: string, options: boolean, inside: (path: string) => boolean): string | null {
+  const text = value.replace(ARG_PLAIN, (mark) => (options && mark.trim() === "" ? mark : "_"))
+  const absolute = strayAbsolute(text)
+  if (absolute) return `맥 경로 ${absolute} 가 있다`
+  const up = upPaths(text).find((path) => !inside(path))
+  return up === undefined ? null : `워크트리 밖을 가리키는 ${up} 가 있다`
+}
+
 // 셸 글을 원격으로 보내면 안 되는 까닭. 없으면 null 이다. here 는 글을 시작하는 폴더이고 inside 는 워크트리 안인지다.
 // 셸을 다 해석하지 않는다. 어느 폴더에서 도는지 확실하지 않은 `..` 은 밖을 가리킨다고 본다
 function shellReason(text: string, here: string, local: string[], inside: (target: string) => boolean): string | null {
   const found = local.find((path) => path.length > 1 && text.includes(path))
   if (found) return `명령의 글 안에 맥 경로 ${found} 가 있다`
   if (TILDE.test(text) || /\$\{?HOME\b/.test(text)) return "명령의 글 안에 홈 폴더(~, $HOME)가 있다"
-  const absolute = text.includes("file:///") ? "file:///" : (text.match(ABSOLUTE) ?? []).find((path) => !SYSTEM_PATH.test(path))
+  const absolute = strayAbsolute(text)
   if (absolute) return `명령의 글 안에 맥 경로 ${absolute} 가 있다`
   // 괄호, `||`, `&` 가 있으면 cd 가 어디까지 듣는지 글만으로 알 수 없다
   const branching = /\|\||[()\x60{}]|(?<![<>&])&(?![>&])/.test(text)
   let dir: string | null = here
   for (const step of text.split(/&&|;|\n/)) {
-    for (const word of step.split(/[\s"'\x60=:&|()<>,{}[\]]+/)) {
-      const path = word.replace(/^-[A-Za-z](?=\.\.)/, "")
-      if (!path.split("/").includes("..")) continue
+    for (const path of upPaths(step)) {
       if (dir === null || path.includes("$") || !inside(resolve(dir, path))) return `명령의 글 안의 ${path} 가 워크트리 밖을 가리킬 수 있다`
     }
     if (/^\s*cd\s*$/.test(step)) return "명령의 글이 홈 폴더로 옮긴다"
@@ -471,28 +498,35 @@ export function remoteArgv(argv: string[], worktree: string, cwd: string, execPa
     const eq = /^(-|[A-Za-z_][A-Za-z0-9_]*=)/.test(arg) ? arg.indexOf("=") : -1
     const head = eq >= 0 ? arg.slice(0, eq + 1) : ""
     const value = eq >= 0 ? arg.slice(eq + 1) : arg
-    if (!isAbsolute(value)) {
+    const stray = (local: string) => argReason(local, eq >= 0 && value.startsWith("-"), (path) => inside(resolve(cwd, path)) !== null)
+    if (!isAbsolute(value) || (i > 0 && systemArg(value))) {
       const found = localPath(value)
       if (found) return { reason: `명령의 글 안에 맥 경로 ${found} 가 있다` }
       // .. 로 워크트리 밖을 가리키는 상대 경로는 원격 임시 폴더 밖이라 뜻이 달라진다
       if (value.split("/").includes("..")) {
         if (inside(resolve(cwd, value)) === null) return { reason: `상대 경로 ${value} 가 워크트리 밖을 가리킨다` }
-      } else if (eq < 0 && (i > 0 || value.includes("/")) && leavesByLink(worktree, resolve(here, value))) {
+      } else if (eq < 0 && !isAbsolute(value) && (i > 0 || value.includes("/")) && leavesByLink(worktree, resolve(here, value))) {
         return { reason: `상대 경로 ${value} 의 링크가 워크트리 밖을 가리킨다` }
       }
+      const why = stray(value)
+      if (why) return { reason: `인자 ${arg} 에 ${why}` }
       out.push(arg)
       continue
     }
-    const rel = inside(value)
+    // `/경로1:/경로2` 처럼 이어 붙인 값은 앞의 경로만 바꾼다. 통째로 풀면 뒤 조각의 .. 이 앞의 경로를 지운다
+    const first = value.split(":", 1)[0]
+    const rel = inside(first)
     if (rel === null) return { reason: `맥 경로 ${value} 를 원격 경로로 바꿀 수 없다` }
     // 셸 글이 cd 한 뒤 이 값을 쓰면 상대 경로가 다른 곳을 가리킨다
     if (text.length > 0) return { reason: `셸에 넘기는 맥 경로 ${value} 를 원격 경로로 바꿀 수 없다` }
     // ./ 를 붙인다. 첫 조각이면 sh 가 PATH 에서 찾고, --import 값이면 node 가 패키지 이름으로 읽기 때문이다
-    const local = relative(here, join(worktree, rel)) || "."
-    // `/경로1:/경로2` 처럼 뒤에 경로가 더 붙은 값은 앞의 경로만 바뀐다
+    const moved = relative(here, join(worktree, rel)) || "."
+    const local = moved + value.slice(first.length)
     const rest = localPath(local)
     if (rest) return { reason: `명령의 글 안에 맥 경로 ${rest} 가 있다` }
-    out.push(head + (local === "." || local.startsWith("../") ? local : `./${local}`))
+    const why = stray(local)
+    if (why) return { reason: `인자 ${arg} 에 ${why}` }
+    out.push(head + (moved === "." || moved.startsWith("../") ? local : `./${local}`))
   }
   return { argv: [...out, ...text], dir }
 }

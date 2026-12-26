@@ -720,3 +720,68 @@ test("remote.deps 폴더가 여럿이면 폴더마다 찾은 playwright-core 를
   ])
     assert.ok(script.includes(part), part)
 })
+
+test("셸이 아닌 명령의 인자 가운데에 든 워크트리 밖 절대경로를 찾아 원격으로 보내지 않는다", () => {
+  for (const argv of [
+    ["node", "--import", "file:///opt/loader.mjs", "t.ts"],
+    ["gcc", "-I/opt/include", "a.c"],
+    ["java", "-cp", "lib/a.jar:/opt/lib/b.jar", "T"],
+    ["java", "-cp", "/w/tree/a.jar:/opt/lib/b.jar", "T"],
+    ["node", "--import=file:///opt/loader.mjs", "t.ts"],
+    ["env", "CLASSPATH=lib/a.jar:/opt/lib/b.jar", "java", "T"],
+    ["gcc", "-Wl,-rpath,/opt/lib", "a.c"],
+    ["javac", "@/opt/args.txt"],
+    // 옵션을 모은 값은 받는 쪽이 공백에서 나눈다
+    ["env", "NODE_OPTIONS=--no-warnings --import /opt/loader.mjs", "node", "t.ts"],
+  ]) {
+    assert.match(reasonOf(...argv), /^인자 .* 에 맥 경로 (file:\/\/\/|\/opt\/\S+) 가 있다$/, argv.join(" "))
+  }
+})
+
+test("셸이 아닌 명령의 인자는 이어 붙인 조각마다 .. 을 보고, 워크트리 밖을 가리키면 보내지 않는다", () => {
+  for (const argv of [
+    ["node", "--x=a:../../o", "t.ts"],
+    ["java", "-cp", "lib/a.jar:../o/b.jar", "T"],
+    ["java", "-cp", "/w/tree/a.jar:../../o/b.jar", "T"],
+    ["java", "-cp", "/w/tree/lib/a.jar:../o/b.jar", "T"],
+    ["java", "-cp", "a.jar:/usr/bin/../../opt/b.jar", "T"],
+    ["gcc", "-I../o", "a.c"],
+    ["gcc", "-Wl,-rpath,../o", "a.c"],
+  ]) {
+    assert.match(reasonOf(...argv), /^인자 .* 에 워크트리 밖을 가리키는 \S*\.\.\/\S+ 가 있다$/, argv.join(" "))
+  }
+  // 운영체제 폴더로 시작해도 뒤에 다른 글이 붙었거나 .. 로 나가면 보내지 않는다
+  for (const value of ["/usr/bin/a.jar:/opt/b.jar", "/bin/sh /opt/run.sh", "/bin/sh ../run.sh", "/usr/bin/../../opt/run.sh"]) assert.notEqual(reasonOf("env", `RUN=${value}`, "./check.sh"), "", value)
+  // 앞의 경로만 바꾸고 뒤의 조각은 그대로 둔다. 하위 폴더에서는 ../ 가 워크트리 안이다
+  const convert = (value: string) => remoteArgv(["java", "-cp", value, "T"], "/w/tree", "/w/tree/sub", "/x/node", "/home/me")
+  assert.deepEqual(convert("/w/tree/sub/a.jar:../b.jar:c/../d.jar"), { argv: ["java", "-cp", "./a.jar:../b.jar:c/../d.jar", "T"], dir: "sub" })
+  assert.deepEqual(convert("a.jar:../b.jar"), { argv: ["java", "-cp", "a.jar:../b.jar", "T"], dir: "sub" })
+})
+
+test("경로가 아닌 글과 원격에도 있는 운영체제 폴더의 경로가 든 인자는 그대로 원격으로 보낸다", () => {
+  for (const argv of [
+    ["node", "t.ts", "https://example.com/a", "--base-url=http://localhost:3000/a?next=/home"],
+    ["node", "--test", "src/**/*.ts", "src/{a,b}/t.ts", "src/@(a|b)/t.ts", "app/[slug]/t.ts", "app/(group)/t.ts"],
+    ["node", "--test", "--test-name-pattern=GET /api/users", 'renders "/about" page', "imports ../x"],
+    ["npx", "playwright", "test", "--grep=^/foo|/bar$", "--grep=(?:/foo|/bar)/", "--grep=a[:/]b", "--grep=(/foo|/bar)"],
+    ["git", "log", "--format=%h/%s", "main..HEAD", "HEAD:src/a.ts"],
+    ["node", "t.ts", "--out=/dev/null", "/usr/bin/env", "--path=bin:/usr/bin/env"],
+  ]) {
+    assert.deepEqual(remoteArgv(argv, "/w/tree", "/w/tree", "/x/node", "/home/me"), { argv, dir: "" }, argv.join(" "))
+  }
+})
+
+test("저장소의 검사 명령과 설정 문서의 예는 전처럼 원격으로 보낸다", () => {
+  for (const argv of [
+    ["node", "scripts/run-tests.ts", "--concurrency", "4"],
+    ["node", "scripts/run-tests.ts", "--with-tsc", "skills/orch/scripts/slot/remote-run.spec.ts"],
+    ["node", "scripts/run-tests.ts", "--shard", "1/2"],
+    ["./check.sh"],
+    ["scripts/verify.sh", "backend"],
+    ["pnpm", "--dir", "web", "run", "test:browser"],
+    ["env", "CI=1", "npm", "run", "test:browser", "--", "--project=chromium"],
+    ["./gradlew", ":backend:test", "--tests", "com.example.*Test", "-Dorg.gradle.jvmargs=-Xmx2g -XX:+UseG1GC"],
+  ]) {
+    assert.deepEqual(remoteArgv(argv, "/w/tree", "/w/tree", "/x/node", "/home/me"), { argv, dir: "" }, argv.join(" "))
+  }
+})
