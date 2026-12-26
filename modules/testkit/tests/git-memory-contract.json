@@ -7300,6 +7300,70 @@
     "code": 0,
     "stdout": "<c48>\n<c47> <c48>\n<c50> <c48>\n<c49> <c50>\n<c46> <c47> <c49>\n"
    }
+  },
+  {
+   "cwd": "rl-w",
+   "git": [
+    "rev-parse",
+    "-q",
+    "--verify",
+    "CHERRY_PICK_HEAD"
+   ],
+   "note": "멈춘 cherry-pick 이 없다",
+   "expect": {
+    "code": 1,
+    "stdout": ""
+   }
+  },
+  {
+   "write": "r/.git/CHERRY_PICK_HEAD",
+   "text": "abababababababababababababababababababab\n"
+  },
+  {
+   "cwd": "r",
+   "git": [
+    "rev-parse",
+    "-q",
+    "--verify",
+    "CHERRY_PICK_HEAD"
+   ],
+   "note": "멈춘 cherry-pick 의 커밋. 저장소에 없는 커밋이어도 낸다",
+   "expect": {
+    "code": 0,
+    "stdout": "<c51>\n"
+   }
+  },
+  {
+   "cwd": "r",
+   "git": [
+    "rev-parse",
+    "-q",
+    "--verify",
+    "REVERT_HEAD"
+   ],
+   "note": "revert 는 없다",
+   "expect": {
+    "code": 1,
+    "stdout": ""
+   }
+  },
+  {
+   "write": "r/.git/REVERT_HEAD",
+   "text": "깨짐\n"
+  },
+  {
+   "cwd": "r",
+   "git": [
+    "rev-parse",
+    "-q",
+    "--verify",
+    "REVERT_HEAD"
+   ],
+   "note": "깨진 파일은 없는 것과 똑같이 끝난다",
+   "expect": {
+    "code": 1,
+    "stdout": ""
+   }
   }
  ]
 }

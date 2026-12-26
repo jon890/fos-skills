@@ -669,6 +669,13 @@ export const STEPS: Step[] = [
   g("rl-w", "HEAD 가 거쳐 간 커밋과 시각", "reflog", "show", "--format=%H %gd", "--date=unix", "HEAD"),
   g("rl-w", "전용 자리에 없는 커밋을 부모부터", "rev-list", "--topo-order", "--reverse", "--parents", "HEAD", "one", "--not", "--glob=refs/orch/remote-heads/*"),
   g("rl-w", "맞는 참조가 없는 glob", "rev-list", "--topo-order", "--reverse", "--parents", "HEAD", "--not", "--glob=refs/orch/none/*"),
+  // 멈춘 cherry-pick, revert, rebase 의 커밋
+  g("rl-w", "멈춘 cherry-pick 이 없다", "rev-parse", "-q", "--verify", "CHERRY_PICK_HEAD"),
+  { write: "r/.git/CHERRY_PICK_HEAD", text: `${"ab".repeat(20)}\n` },
+  g("r", "멈춘 cherry-pick 의 커밋. 저장소에 없는 커밋이어도 낸다", "rev-parse", "-q", "--verify", "CHERRY_PICK_HEAD"),
+  g("r", "revert 는 없다", "rev-parse", "-q", "--verify", "REVERT_HEAD"),
+  { write: "r/.git/REVERT_HEAD", text: "깨짐\n" },
+  g("r", "깨진 파일은 없는 것과 똑같이 끝난다", "rev-parse", "-q", "--verify", "REVERT_HEAD"),
 ]
 
 // 기록과 대조가 함께 쓰는 정규화. 테스트도 이 함수를 쓴다

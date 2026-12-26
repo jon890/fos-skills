@@ -280,6 +280,12 @@ export class MemoryGit {
     }
     if (peeled === "HEAD") return this.headSha(repo, tree)
     if (peeled === "FETCH_HEAD") return tree?.fetchHead
+    // 멈춘 작업의 커밋은 git 폴더의 파일에서 읽는다. 그 커밋이 저장소에 있는지는 보지 않는다. 깨진 파일은 못 푼 것이다
+    if (/^(CHERRY_PICK|REVERT|REBASE)_HEAD$/.test(peeled)) {
+      const file = join(this.gitDirOf(repo, tree), peeled)
+      const text = lstatSync(file, { throwIfNoEntry: false })?.isFile() ? readFileSync(file, "utf8") : ""
+      return /^[0-9a-f]{40}(?=\s|$)/.exec(text)?.[0]
+    }
     // 40자리 해시는 늘 해시로 읽는다. 그 커밋이 없어도 같은 이름의 참조를 보지 않는다
     if (/^[0-9a-f]{40}$/.test(peeled)) return repo.objects.has(peeled) ? peeled : undefined
     const ref = this.findRef(repo, peeled)
