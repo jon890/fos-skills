@@ -99,8 +99,11 @@ function age(target: string, days: number): void {
   utimesSync(target, stamp, stamp)
 }
 
-function fakeGit(argv: string[], extra: NodeJS.ProcessEnv): RunResult {
+function fakeGit(argv: string[], extra: NodeJS.ProcessEnv, cwd?: string): RunResult {
   const args = argv[1] === "-C" ? argv.slice(3) : argv.slice(1)
+  // 저장소를 둔 임시 폴더와 없는 폴더에서는 진짜 git 처럼 저장소를 찾지 못한다
+  const at = argv[1] === "-C" ? argv[2] : cwd
+  if (at === tmp || (at && !existsSync(at))) return result(128)
   gitCalls.push(args.join(" "))
   switch (args.join(" ")) {
     case "rev-parse --path-format=absolute --git-common-dir":
@@ -154,16 +157,16 @@ async function runScript(args: string[], opts: { env?: NodeJS.ProcessEnv; cwd?: 
   gitCalls = []
   github = new HandoffGitHub(opts.github ?? {})
   const unexpected: string[] = []
-  const runner = (argv: string[]) => {
+  const runner = (argv: string[], options?: { cwd?: string }) => {
     if (argv[0] === "lsof") return result(1)
-    if (argv[0] === "git") return fakeGit(argv, opts.env ?? {})
+    if (argv[0] === "git") return fakeGit(argv, opts.env ?? {}, options?.cwd)
     if (argv[0] === "fake-orca") return fakeOrca(argv.slice(1), opts.env ?? {})
     unexpected.push(argv.join(" "))
     return result(127)
   }
   const done = await withRun(runner, () =>
     withRunAsync(
-      async (argv) => runner(argv),
+      async (argv, options) => runner(argv, options),
       () => withGitHub(github, () => callMain(SCRIPT, args, { env, cwd: opts.cwd ?? repo })),
     ),
   )
@@ -989,13 +992,14 @@ describe("handoff-cleanup", () => {
 
   test("확장자가 맞는 파일만 데이터로 보고, 이름이 점으로 시작하거나 끝나는 파일과 링크로 이은 것은 옮기지 않는다", async () => {
     const kept = [".csv", "csv", "trailing.", "notes.md"].map((name) => make(`.orch/${name}`, "a,b\n", 9))
-    mkdirSync(join(repo, "outside"))
+    const outside = make("outside/raw.csv", "a,b\n", 9)
     symlinkSync(join(repo, "outside"), join(orch, "linked.csv"))
     symlinkSync(join(repo, "gone"), join(orch, "dangling.csv"))
     const data = make(".orch/raw.CSV", "a,b\n", 9)
     await ok(["--apply", "--folder-days", "100", "--data-ext", " .CSV,, tsv "])
     for (const file of kept) assert.equal(existsSync(file), true, file)
     assert.equal(readlinkSync(join(orch, "linked.csv")), join(repo, "outside"))
+    assert.equal(existsSync(outside), true, "링크가 가리키는 폴더의 파일")
     assert.equal(readlinkSync(join(orch, "dangling.csv")), join(repo, "gone"))
     assert.equal(existsSync(data), false)
   })

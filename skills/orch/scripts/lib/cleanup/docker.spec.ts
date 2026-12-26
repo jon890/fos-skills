@@ -1,5 +1,5 @@
 import assert from "node:assert/strict"
-import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs"
+import { existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { describe, test } from "node:test"
@@ -973,23 +973,31 @@ describe("라벨 회수", () => {
         // 이미지 단계가 먼저 끝나므로 볼륨 조회를 볼 때는 이미지를 두지 않는다
         const d1 = reclaimOf("d1", head === "image inspect" ? { images: ["sha256:i1"], volumes: ["v1"] } : { volumes: ["v1"] })
         const { lines, log } = collect()
-        const updateIndex = () => assert.fail(`${head} ${why}: 인덱스를 고쳤다`)
+        const touched: string[] = []
+        const updateIndex = (dispatch: string) => {
+          touched.push(dispatch)
+          return null
+        }
         dockerCleanup({ apply: true, log, runner: answering(runner, head, { ...reply, stdout: reply.stdout || "[]" }), reclaim: [d1], updateIndex, gone: () => true })
-        assert.deepEqual(removals(calls), [], `${head} ${why}`)
+        assert.deepEqual([removals(calls), touched], [[], []], `${head} ${why}`)
         assert.match(lines.join("\n"), /^Docker 정리 건너뜀: (?:이미지|볼륨) 정보를 읽지 못했다/, `${head} ${why}`)
       }
     }
     const { runner, calls } = fakeDocker(state())
     const { lines, log } = collect()
+    const touched: string[] = []
     dockerCleanup({
       apply: true,
       log,
       runner: answering(runner, "volume ls", { ...fail("unexpected EOF"), stdout: "v1" }),
       reclaim: [reclaimOf("d1", { volumes: ["v1", "v2"] })],
-      updateIndex: () => assert.fail("인덱스를 고쳤다"),
+      updateIndex: (dispatch) => {
+        touched.push(dispatch)
+        return null
+      },
       gone: () => true,
     })
-    assert.deepEqual([removals(calls), lines], [[], ["Docker 정리 건너뜀: 볼륨 목록을 읽지 못했다 (unexpected EOF)"]])
+    assert.deepEqual([removals(calls), touched, lines], [[], [], ["Docker 정리 건너뜀: 볼륨 목록을 읽지 못했다 (unexpected EOF)"]])
   })
 
   test("볼륨 삭제가 실패하면 지웠다고 하지 않고 인덱스에 모두 남기며, 그사이 사라진 볼륨과 이미지는 인덱스에서 뺀다", () => {
@@ -1025,9 +1033,11 @@ describe("라벨 회수", () => {
       const { runner, calls } = fakeDocker(state)
       const d1 = reclaimOf("d1", { containers: ["c1"], volumes: ["v1"] })
       const { lines, log } = collect()
-      dockerCleanup({ apply: true, log, runner: answering(runner, "info", info), reclaim: [d1], updateIndex: () => assert.fail("인덱스를 고쳤다"), gone: () => true })
+      const index = fakeIndex([d1])
+      dockerCleanup({ apply: true, log, runner: answering(runner, "info", info), reclaim: [d1], updateIndex: index.update, gone: () => true })
       assert.deepEqual(removals(calls), [])
       assert.equal(lines.length, 1, lines.join("\n"))
+      assert.deepEqual(index.store.get("d1"), d1.index, "인덱스를 고치지 않는다")
     }
   })
 
@@ -1055,25 +1065,33 @@ describe("라벨 회수", () => {
   })
 
   test("인덱스가 없던 dispatch 는 남긴 볼륨이 없거나 데몬을 모르면 인덱스를 새로 만들지 않는다", () => {
-    const untouched = () => assert.fail("인덱스를 만들었다")
+    // 제품 코드가 고치는 함수의 예외를 로그로 바꾸므로, 부른 작업을 모아서 본다
+    const touched: string[] = []
+    const untouched = (dispatch: string) => {
+      touched.push(dispatch)
+      return null
+    }
     const reclaim = [reclaimOf("d1")]
     dockerCleanup({ apply: true, log: () => {}, runner: fakeDocker({ containers: [box("c1", "job", { labels: created("d1") })] }).runner, reclaim, updateIndex: untouched, gone: () => true })
     const mounted: State = { containers: [box("k", "keeper", { volumes: ["v1"] })], volumes: [{ name: "v1", labels: { "orch.dispatch": "d1" } }], daemon: "" }
     const { lines, log } = collect()
     dockerCleanup({ apply: true, log, runner: fakeDocker(mounted).runner, reclaim, updateIndex: untouched, gone: () => true })
     assert.deepEqual(lines, ["Docker 볼륨 남김 v1: 컨테이너 keeper 이 마운트한다"])
+    assert.deepEqual(touched, [])
   })
 
   test("고칠 곳을 주지 않으면 머신 폴더의 생성 인덱스를 고친다", (t) => {
-    const before = process.env.ORCH_MACHINE_DIR
-    process.env.ORCH_MACHINE_DIR = mkdtempSync(join(tmpdir(), "docker-machine-"))
+    const before = process.env.ORCH_MACHINE_CONFIG
+    const machine = mkdtempSync(join(tmpdir(), "docker-machine-"))
+    process.env.ORCH_MACHINE_CONFIG = join(machine, "config.json")
     t.after(() => {
-      rmSync(process.env.ORCH_MACHINE_DIR!, { recursive: true, force: true })
-      if (before === undefined) delete process.env.ORCH_MACHINE_DIR
-      else process.env.ORCH_MACHINE_DIR = before
+      rmSync(machine, { recursive: true, force: true })
+      if (before === undefined) delete process.env.ORCH_MACHINE_CONFIG
+      else process.env.ORCH_MACHINE_CONFIG = before
     })
     const { index } = reclaimOf("d1", { containers: ["a"], images: ["sha256:used"] })
     updateIndex("d1", () => index)
+    assert.equal(existsSync(join(machine, "docker-created/d1.json")), true, "임시 머신 폴더에 쓴다")
     const { runner } = fakeDocker({
       containers: [box("a", "a", { labels: created("d1") }), box("u", "u", { image: "sha256:used" })],
       infos: [{ id: "sha256:used", labels: { "orch.dispatch": "d1" } }],
