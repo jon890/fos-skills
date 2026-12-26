@@ -91,8 +91,29 @@ describe("충돌 이유", () => {
   }
 })
 
+describe("보류를 알릴 곳", () => {
+  const TOLD = /worker 에게 알리/
+  const AGAIN = /보류 사유를 다시 판정한다/
+
+  test("worker 가 고칠 것이 아닌 Draft 는 GATE-HOLD 로 내고 worker 에게 보내지 않는다", async (t) => {
+    const r = await stepsWorld(t).run({ 1: pr(1, { isDraft: true }) }, "1")
+    assert.match(r.stdout, /^GATE-HOLD .*draft/im, both(r))
+    assert.match(r.stdout, /^STOP 1 /m)
+    assert.doesNotMatch(r.stdout, TOLD)
+  })
+
+  test("로컬 변경은 worker 에게 보내고, 정리 전에 다시 판정하는 것은 스레드로 뺀 PR 뿐이다", async (t) => {
+    const w = stepsWorld(t)
+    const r = await w.run({ 1: pr(1), _worktrees: { "feat-1": w.dir }, _status: " M src/a.ts\0" }, "1")
+    assert.match(r.stdout, TOLD, both(r))
+    assert.doesNotMatch(r.stdout, AGAIN)
+    assert.doesNotMatch(r.stdout, /GATE-HOLD/)
+  })
+})
+
 describe("보류 기록", () => {
   const local: GateReason = { kind: "local", stage: "ready", text: "커밋하지 않은 파일 1개가 있다" }
+  // 독립 검증은 구현 worker 가 고칠 것이 아니라 worker 에게 보내는 보류(WorkerFix)가 아니다
   const verification: GateReason = { kind: "verification", stage: "merge", text: "독립 검증을 기다린다" }
 
   test("기록하지 못하면 무엇 때문에 뺀 PR 을 직접 다시 걸어야 하는지 알리고 보류는 그대로 한다", async (t) => {
@@ -106,7 +127,10 @@ describe("보류 기록", () => {
       state.repoDir = repo
       state.pr = { n: "1", ph: HEAD } as Pr
       const r = await inProcess(() => {
-        assert.throws(() => holdWith(state, [reason]), thrown)
+        assert.throws(
+          () => holdWith(state, [reason]),
+          (error: Error) => error.constructor === thrown,
+        )
         return 0
       })
       assert.match(r.stdout, new RegExp(`^경고: 1 ${why} 보류를 기록하지 못했다. 보류 이유가 풀리면 직접 다시 건다`, "m"), r.stdout + r.stderr)
