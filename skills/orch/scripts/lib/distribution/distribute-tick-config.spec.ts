@@ -1,7 +1,7 @@
 // 분배 설정(머신 정책, 저장소 선택, 머신 설정의 분배 절)과 띄운 세션의 경계를 본다. 준비 도구는 distribute-tick-world.ts 에 있다.
 
 import assert from "node:assert/strict"
-import { readFileSync, rmSync, writeFileSync } from "node:fs"
+import { mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs"
 import { join } from "node:path"
 import { describe, test } from "node:test"
 import { distributeLines } from "../../doctor/orch-doctor.ts"
@@ -131,16 +131,19 @@ describe("분배 설정과 경계", () => {
     w.a.orca.set(bin, (args, env) => {
       if (args[1] !== "send") return inner(args, env)
       if (!sends) return { code: 1, stdout: "", stderr: "send offline", timedOut: false }
-      got.push(/self 칸|읽지 못해|env-[yz]/.exec(args[args.indexOf("--body") + 1])?.[0] ?? "모르는 글")
+      got.push(/기록하지 못했다|self 칸|읽지 못해|env-[yz]/.exec(args[args.indexOf("--body") + 1])?.[0] ?? "모르는 글")
       return { code: 0, stdout: JSON.stringify({ ok: true, result: { message: { id: "notice" } } }), stderr: "", timedOut: false }
     })
     const told = []
+    // 루프 부모가 단계의 errors 를 다음 틱에 넘기는 것과 같다
+    const previous: Record<string, string | null> = {}
     for (const row of rows) {
       row.arrange?.()
       sends = row.sends
       got = []
-      const ctx = { repo: w.a.repo, primary: "run_main", previous: {} } as unknown as StepContext
-      await onMac(w.a, () => distributeStep(ctx, {} as StepState, { relay: async () => [], offline: false }))
+      const ctx = { repo: w.a.repo, primary: "run_main", previous: { ...previous } } as unknown as StepContext
+      const { errors } = await onMac(w.a, () => distributeStep(ctx, {} as StepState, { relay: async () => [], offline: false }))
+      Object.assign(previous, errors)
       told.push(got)
     }
     return told
@@ -167,6 +170,39 @@ describe("분배 설정과 경계", () => {
     breakPolicy(other)
     const rows = [{ sends: false }, { sends: true, arrange: () => breakPolicy(other, "깨진 정책") }, { sends: true }]
     assert.deepEqual(await delivered(other, rows), [[], ["읽지 못해"], []])
+  })
+
+  test("알린 설정 문제를 기록하지 못하면 다시 보내지 않고 기록하지 못한 것을 알리며, 풀린 뒤 다시 생기면 다시 알린다", async () => {
+    const w = world()
+    const file = w.a.env.ORCH_MULTI_MAC_POLICY!
+    const whole = readFileSync(file, "utf8")
+    // 기록 파일 자리에 폴더가 있어 쓰지 못한다
+    const memo = join(w.a.repo, ".orch", "store", "board", "distribute.json")
+    mkdirSync(memo, { recursive: true })
+    breakPolicy(w)
+    const sends = true
+    const got = await delivered(w, [
+      { sends },
+      { sends },
+      { sends },
+      { sends },
+      { sends, arrange: () => writeFileSync(file, whole) },
+      { sends, arrange: () => breakPolicy(w) },
+      { sends, arrange: () => rmSync(memo, { recursive: true }) },
+      { sends },
+    ])
+    assert.deepEqual(
+      got.map((texts) => texts.filter((text) => text === "self 칸").length),
+      [1, 0, 0, 0, 0, 1, 0, 0],
+    )
+    assert.equal(
+      got
+        .slice(0, 4)
+        .flat()
+        .filter((text) => text === "기록하지 못했다").length,
+      1,
+    )
+    assert.match(readFileSync(memo, "utf8"), /self 칸/)
   })
 
   test("설정 문제가 다른 문제로 바뀌면 새로 알리고, 풀리면 조용히 넘어가며, 같은 문제가 다시 생기면 다시 알린다", async () => {
