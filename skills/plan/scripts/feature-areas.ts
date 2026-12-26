@@ -16,7 +16,7 @@
 //   슬래시가 없으면 기능 폴더 안 파일의 이름과 맞추고, 있으면 그 경로와 맞춘다.
 //
 // 배치가 영역일 때 기능 루트 바로 아래를 이렇게 나눈다.
-//   파일: 영역 없이 옛 자리에 둔 파일 (FEATURE_FLAT)
+//   파일: 영역 없이 옛 자리에 둔 파일 (FEATURE_FLAT). 폴더를 소개하는 README.md 는 여기와 목록에 있는 영역 바로 아래에서 위반이 아니다.
 //   목록에 있는 폴더: 영역이다. 그 바로 아래 파일은 기능 폴더 없이 둔 파일이라 FEATURE_FLAT 이다.
 //     그 다음 층(`<영역>/<기능>/`)부터가 기능 폴더다.
 //   목록에 없는 폴더: 바로 아래에 파일이 있거나, 그 안 폴더가 tasks 뿐이면 옛 자리의 기능 폴더다 (FEATURE_FLAT).
@@ -42,6 +42,7 @@ export class FeatureConfigError extends Error {}
 const PLAN_OVERLAY = ".claude/plan-overlay.md"
 const DEFAULT_ROOT = "docs/features"
 const TASKS_DIR = "tasks"
+const FOLDER_INTRO = "README.md"
 const AREA_NAME = /^[\p{L}\p{N}][\p{L}\p{N}_-]*$/u
 
 type Layout = { root: string; areas: Set<string> }
@@ -216,7 +217,7 @@ function findViolations(config: Config, files: string[]): FeatureViolation[] {
   const violations: FeatureViolation[] = []
   const areas = config.layout?.areas
   if (areas) {
-    for (const path of rootFiles) violations.push(flat(path, "영역 없이 옛 자리에 둔 파일이다"))
+    for (const path of rootFiles.filter(needsFeatureFolder)) violations.push(flat(path, "영역 없이 옛 자리에 둔 파일이다"))
   }
   for (const [name, group] of [...groups.entries()].sort((a, b) => (a[0] < b[0] ? -1 : 1))) {
     const top = `${featureRoot}/${name}`
@@ -224,7 +225,7 @@ function findViolations(config: Config, files: string[]): FeatureViolation[] {
     const nonTask = [...group.childDirs].filter((dir) => dir !== TASKS_DIR)
     const unknownArea = Boolean(areas) && !known && group.direct.length === 0 && nonTask.length > 0
     if (areas && known) {
-      for (const path of group.direct.sort()) violations.push(flat(path, "기능 폴더 없이 영역 바로 아래에 둔 파일이다"))
+      for (const path of group.direct.filter(needsFeatureFolder).sort()) violations.push(flat(path, "기능 폴더 없이 영역 바로 아래에 둔 파일이다"))
     } else if (unknownArea) {
       violations.push({ path: top, line: 1, code: "FEATURE_AREA", message: "목록에 없는 영역 폴더다" })
     } else if (areas) {
@@ -239,6 +240,11 @@ function findViolations(config: Config, files: string[]): FeatureViolation[] {
   }
   violations.sort((a, b) => (a.path < b.path ? -1 : a.path > b.path ? 1 : a.code < b.code ? -1 : 1))
   return violations
+}
+
+// 기능 루트나 영역 바로 아래 파일에만 쓴다
+function needsFeatureFolder(path: string) {
+  return path.slice(path.lastIndexOf("/") + 1) !== FOLDER_INTRO
 }
 
 function flat(path: string, message: string): FeatureViolation {

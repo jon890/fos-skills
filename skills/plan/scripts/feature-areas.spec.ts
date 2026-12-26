@@ -76,6 +76,35 @@ describe("기능 영역 검사", () => {
     ])
   })
 
+  test("기능 루트와 영역 바로 아래의 README.md 는 잡지 않고, 같은 자리의 다른 파일은 잡는다", () => {
+    const intro = {
+      ".claude/plan-overlay.md": placed("`board`"),
+      "docs/features/README.md": "# 기능\n",
+      "docs/features/board/README.md": "# 보드\n",
+      "docs/features/board/login/spec.md": "# 스펙\n",
+    }
+    const clean = check(repo(intro))
+    assert.equal(clean.code, 0, [...clean.out, clean.err].join("\n"))
+    assert.deepEqual(feature(clean.out), [])
+
+    const r = check(
+      repo({
+        ...intro,
+        "docs/features/notes.md": "# 메모\n",
+        "docs/features/board/notes.md": "# 메모\n",
+        "docs/features/board/readme.md": "# 소문자\n",
+        "docs/features/login/README.md": "# 옛 기능\n",
+      }),
+    )
+    assert.equal(r.code, 1)
+    assert.deepEqual(feature(r.out), [
+      "docs/features/board/notes.md:1: FEATURE_FLAT 기능 폴더 없이 영역 바로 아래에 둔 파일이다",
+      "docs/features/board/readme.md:1: FEATURE_FLAT 기능 폴더 없이 영역 바로 아래에 둔 파일이다",
+      "docs/features/login:1: FEATURE_FLAT 영역 없이 옛 자리에 둔 기능 폴더다",
+      "docs/features/notes.md:1: FEATURE_FLAT 영역 없이 옛 자리에 둔 파일이다",
+    ])
+  })
+
   test("tasks 만 있는 옛 폴더는 기능 폴더이고, 다른 기능 폴더를 담으면 목록에 없는 영역이다", () => {
     const root = repo({
       ".claude/plan-overlay.md": placed("`board`"),
