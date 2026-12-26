@@ -33,7 +33,7 @@ REFACTORING_003
 | 컨트롤러마다 같은 `try/catch`와 오류 응답 | `@RestControllerAdvice` | 그 API만 오류 응답이 다를 때 |
 | `@Value`가 흩어지고 기본값이 코드에 있음 | 검증을 붙인 `@ConfigurationProperties` record | 한 곳에서 쓰는 값 하나, SpEL이 필요한 값 |
 | 저장 뒤에 할 일을 서비스끼리 직접 불러 순환이 생김 | `ApplicationEventPublisher`, `@TransactionalEventListener` | 결과나 순서가 필요할 때. 함께 커밋되거나 되돌아가야 하면 커밋 뒤 리스너는 쓰지 않는다 |
-| 엔티티 칸의 글자를 서비스마다 해석 | JPA의 `AttributeConverter` | 한 곳에서만 해석하거나 id, version 칸일 때 |
+| 엔티티 칸의 글자를 서비스마다 해석 | JPA의 `AttributeConverter` | 한 곳에서만 해석하거나 id, version 칸일 때. JSON 칸과 직접 만든 JSON 변환은 [REFACTORING_004](REFACTORING_004.md)로 본다 |
 | 필드 주입, 순환을 피하려는 `@Lazy`, 자기 자신을 주입 | 생성자 주입과 책임 나누기. 자기 주입이 프록시를 거치려는 것이면 메서드를 다른 bean으로 옮긴다 | `@Lazy`로 비싼 초기화를 일부러 미룰 때 |
 | 직접 만든 스레드, 재시도, 캐시 | `TaskExecutor`, `TaskScheduler`, 스프링의 재시도와 캐시 | 이미 쓰는 라이브러리가 그 일을 맡을 때 |
 
