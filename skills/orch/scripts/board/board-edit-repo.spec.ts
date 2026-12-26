@@ -427,7 +427,7 @@ test("--on 으로 단계에 직접 건 PR 은 제외가 풀리고, --on 없이 �
   await ok(["step", "x", "1", "text", "1. 화면 고침"], "BOARD-STEP x 1 text")
   assert.equal((await orch(["step", "x", "9", "text", "9. 없는 단계", "--on", "5 merge"])).code, 1)
   assert.deepEqual(await ignoredOf(), ["5", "6"])
-  await ok(["step", "x", "1", "text", "1. 화면 반영", "--on", "5 merge"], "BOARD-STEP x 1 text. PR #5 의 제외를 풀었다")
+  await ok(["step", "x", "1", "text", "1. 화면 반영", "--on", "5 merge"], "BOARD-STEP x 1 text status=wait. PR #5 의 제외를 풀었다")
   assert.deepEqual(await ignoredOf(), ["6"])
   await ok(["add-step", "x", "배포 확인", "--on", "6 deploy"], "BOARD-STEP-ADD x 2. PR #6 의 제외를 풀었다")
   assert.deepEqual(await ignoredOf(), [])

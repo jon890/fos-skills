@@ -2,11 +2,14 @@
 
 import assert from "node:assert/strict"
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs"
-import { dirname, join } from "node:path"
+import { basename, dirname, join } from "node:path"
 import { test } from "node:test"
 import { main as entry } from "../../bin/orch.ts"
 import { repo, file, save, item, inEntry } from "../../tests/helpers/board-edit-world.ts"
 import { linkedWorktree } from "../../tests/helpers/repo-git.ts"
+import { cloudFile, newCloudRecord } from "../lib/cloud/records.ts"
+import { saveText } from "../lib/fs.ts"
+import type { LaunchWait } from "../lib/launch/launch-wait-row.ts"
 
 // 진입점을 부르는 도우미는 파일마다 둔다. scripts/test-runner/check-subcommand-tests.ts 가 같은 파일 안의 호출만 하위 명령 확인으로 센다
 async function orch(args: string[], cwd = repo) {
@@ -78,11 +81,57 @@ test("step 은 번호 뒤 자동 진행 표시만 바꾸고 사건 단계와 끝
   save([item({ details: ["1. 구현", "2. 머지"], stages: "pr=1,merge=2" })])
   await refused(["step", "x", "2", "auto"], /사건 단계/)
 })
+test("step 과 add-step 은 단계를 쓴 뒤 상태를 동기화와 같은 규칙으로 바로 맞추고 GitHub 를 부르지 않는다", async () => {
+  const status = () => JSON.parse(readFileSync(file, "utf8")).items[0].status
+  save([item({ details: ["1. 구현", "2. 배포 확인"] })])
+  await ok(["step", "x", "2", "wait", "PR #12 머지"], "BOARD-STEP x 2 wait")
+  await ok(["step", "x", "1", "done"], "BOARD-STEP x 1 done status=wait")
+  assert.equal(status(), "wait")
+  await ok(["add-step", "x", "정리"], "BOARD-STEP-ADD x 3")
+  assert.equal(status(), "wait", "첫 단계가 사람 차례이면 뒤 작업 단계만으로 올리지 않는다")
+  await ok(["step", "x", "2", "plain"], "BOARD-STEP x 2 plain status=doing")
+  await ok(["step", "x", "3", "done"], "BOARD-STEP x 3 done")
+  await ok(["step", "x", "2", "wait", "2099-01-01 00:00", "--full"], "BOARD-STEP x 2 wait status=wait\n✓ 1. 구현\n2. [wait: 2099-01-01 00:00] 배포 확인\n✓ 3. 정리")
+  await ok(["step", "x", "2", "done"], "BOARD-STEP x 2 done status=doing")
+  save([item({ details: ["1. 끝난 일"], status: "wait" })])
+  await ok(["add-step", "x", "구현"], "BOARD-STEP-ADD x 2 status=doing")
+  save([item({ details: [{ text: "1. 끝난 일", done: true }] })])
+  await ok(["add-step", "x", "앞 작업 머지", "--on", "12 merge"], "BOARD-STEP-ADD x 2 status=wait")
+})
+test("상태를 정하려면 PR 이나 worker 를 알아야 하는 항목은 단계 명령이 상태를 두고 다음 동기화에 맡긴다", async () => {
+  const waits = { details: ["1. 확인"] }
+  const row = { role: "impl", worktree: basename(repo), dispatch: "d1", branch: "feat/a", pr: null, at: "2026-01-01", status: "working", endedAt: null }
+  const cases: [string, Record<string, unknown>, string[]][] = [
+    ["연결된 PR 이 있다", { ...waits, pr: 7 }, ["ask"]],
+    ["살아 있는 worker 가 있다", { ...waits, workers: [row] }, ["ask"]],
+    ["리뷰 항목이다", { ...waits, id: "review-pr-7" }, ["ask"]],
+    ["다른 저장소의 항목이다", { ...waits, "feature-repo": "/other/repo" }, ["ask"]],
+    ["자기 브랜치의 PR 일 수 있는 꼬리표가 있다", { details: ["1. 확인 (#9 merge)"], branch: "feat/a" }, ["ask"]],
+    ["자동 진행 설정을 읽지 못한다", waits, ["ask"]],
+  ]
+  for (const [name, rest, args] of cases) {
+    if (name.startsWith("자동")) writeFileSync(join(repo, ".orch/config.json"), JSON.stringify({ board: { auto_advance: "no" } }))
+    const row = item(rest)
+    save([row])
+    await ok(["step", String(row.id), "1", ...args], `BOARD-STEP ${row.id} 1 ask`)
+    assert.equal(JSON.parse(readFileSync(file, "utf8")).items[0].status, "doing", name)
+  }
+})
+test("클라우드 작업이 도는 항목은 단계 명령이 wait 로 내리지 않는다", async () => {
+  save([item({ details: ["1. 확인"] })])
+  const row = { id: "c1", item: "x" } as LaunchWait
+  const record = newCloudRecord(row, { path: "spec.md", title: "작업", branch: "feat/a", model: "opus", effort: null }, 1)
+  const write = (state: "running" | "ended") => inEntry(async () => (saveText(cloudFile(repo), JSON.stringify([{ ...record, state }])), 0))
+  await write("running")
+  await ok(["step", "x", "1", "ask"], "BOARD-STEP x 1 ask")
+  await write("ended")
+  await ok(["step", "x", "1", "wait"], "BOARD-STEP x 1 wait status=wait")
+})
 test("워크트리에서 부른 표시 변경도 주 checkout 의 보드를 고친다", async () => {
   const wt = join(repo, "wt")
   linkedWorktree(repo, wt)
   save([item({ details: ["1. [auto] 구현 (계획: x)"] })])
-  await ok(["step", "x", "1", "ask"], "BOARD-STEP x 1 ask", wt)
+  await ok(["step", "x", "1", "ask"], "BOARD-STEP x 1 ask status=wait", wt)
   assert.equal(JSON.parse(readFileSync(file, "utf8")).items[0].details[0].text, "1. [ask] 구현 (계획: x)")
   assert.equal(existsSync(join(wt, ".orch/board.json")), false)
 })
