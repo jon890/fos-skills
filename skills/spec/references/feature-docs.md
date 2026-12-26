@@ -6,6 +6,8 @@
 
 기본 기능 폴더는 `docs/features/<기능>/` 이다. 기존 배치는 [설정 탐색](../../plan/references/monorepo.md)을 따른다. 이름에 전역 순번을 붙이거나 기능 색인을 따로 만들지 않는다.
 
+저장소가 `docs/features/<영역>/<기능>/` 으로 나누면 루트 plan 오버레이에 배치와 영역 목록을 적는다. 목록은 오버레이에 바로 적거나 JSON 파일 하나로 가리킨다. 적는 법과 검사 범위는 [기능 폴더 검사](../../plan/references/monorepo.md#기능-폴더-검사)가 정한다. `adr-docs.ts check` 가 그 값을 본다.
+
 - 담당자, 운영자, 개발자가 얻는 능력이나 다루는 대상을 명사구로 쓴다. `named-trial-runs`, `chat-evidence`, `llm-model-management` 가 예다.
 - 작업을 나타내는 동사(`remove`, `split`, `merge`, `unify`, `consolidate`, `align`, `fix`, `migrate`, `cleanup`)와 개선 작업의 이름 끝에 붙는 말(`ux`, `layout`, `always`)은 쓰지 않는다.
   그 동작 자체가 기능이면 쓸 수 있다. 사용자가 노드를 합치는 `knowledge-graph-node-merge` 가 예다.
