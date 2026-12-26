@@ -235,6 +235,10 @@ describe("worktreeContainers", () => {
   })
 })
 
+test("다른 폴더로 복사한 저장소의 컨테이너는 경로 뒷부분이 지운 워크트리와 같아도 고르지 않는다", () => {
+  assert.deepEqual(worktreeContainers([compose("a", "feat-a", `/backup${WT}/infra`)], [WT]), [])
+})
+
 test("링크로 이은 경로에서 띄운 compose 컨테이너도 지운 워크트리의 것이다", () => {
   const top = realpathSync(mkdtempSync(join(tmpdir(), "docker-link-")))
   try {
