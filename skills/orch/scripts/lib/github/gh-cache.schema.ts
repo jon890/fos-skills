@@ -1,6 +1,7 @@
 // store/gh/cache/<키>.json 의 형식. 읽고 쓰는 곳은 lib/github/gh-budget.ts 다.
 // 키는 인증 주체, 저장소, gh 인자와 응답을 가르는 선택지의 해시다. 브랜치에서 PR 을 추론하는 조회는 워크트리 경로도 넣는다. 기본 유지 시간은 gh-budget.ts 의 defaultTtl 이 정한다.
 // 캐시하는 읽기는 store/gh/lock/ 폴더를 잡고 하나씩 한다. 기다리는 한도를 넘으면 잠금과 캐시 없이 gh 를 부른다. 그 안의 pid 는 잠금을 쥔 프로세스의 번호다
+// 죽은 잠금은 store/gh/lock-reclaim/ 폴더를 만든 프로세스 하나만 지운다. pid 가 없는 잠금은 만든 지 30초가 지나야 지운다
 import { isObject } from "../../core/json.ts"
 import type { RunResult } from "../proc.ts"
 
