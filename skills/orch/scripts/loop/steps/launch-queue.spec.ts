@@ -2328,8 +2328,8 @@ async function coveredTick(over: { runList?: boolean; workers?: Record<string, u
     if (args[1] === "run-list") return over.runList === false ? failed : reply({ runs })
     if (args[1] === "read" && over.read) return over.read(args[args.indexOf("--terminal") + 1])
     if (args[0] === "terminal") {
-      // worker 의 터미널은 에이전트가 끝난 셸이다
-      const shells = (over.workers ?? []).map((row) => ({ handle: row.agentTerminalHandle, agentIdentity: null, connected: true }))
+      // worker 의 터미널은 에이전트가 끝난 셸이다. Orca 는 셸이면 agentIdentity 칸을 빼고 답한다
+      const shells = (over.workers ?? []).map((row) => ({ handle: row.agentTerminalHandle, connected: true }))
       return reply({ terminals: [...runs.map((run) => ({ handle: run.coordinator_handle, agentIdentity: "claude", connected: true })), ...shells], truncated: false })
     }
     if (args[0] === "repo") return reply({ repos: [] })

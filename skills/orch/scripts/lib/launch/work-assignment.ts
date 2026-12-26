@@ -3,6 +3,7 @@ import { readFileSync, statSync, writeFileSync } from "node:fs"
 import { homedir } from "node:os"
 import { basename, isAbsolute, join, normalize, relative, resolve } from "node:path"
 import { acquireLock, releaseLock } from "../coordinator/events.ts"
+import { terminalFactsOf } from "../coordinator/main-coordinator.ts"
 import { atomicWrite, realPath, savedText } from "../fs.ts"
 import { stateFile } from "../state-layout.ts"
 import { outsideFences } from "../spec/common-rules.ts"
@@ -444,16 +445,15 @@ function terminalHandles(worker: WorkerRow): string[] {
   return [...new Set(given.filter((handle): handle is string => typeof handle === "string" && handle !== ""))]
 }
 
-// 에이전트가 없는 셸로 확인된 터미널인가. Orca 의 터미널 목록은 셸이면 agentIdentity 를 null 로, 에이전트면 `claude` 같은 이름으로 답한다(실측).
-// 목록을 읽지 못했거나 그 터미널이나 칸이 없으면 확인하지 못한 것이다
+// 에이전트가 없는 셸로 확인된 터미널인가. 목록을 읽지 못했거나 잘렸거나 그 터미널이 없으면 확인하지 못한 것이다
 function shellOnly(handle: string, round: LookupRound): boolean {
-  const listed = orcaJson<unknown>(["terminal", "list", "--limit", "10000"], { timeoutMs: LOOKUP_MS })
+  const listed = orcaJson<Parameters<typeof terminalFactsOf>[0]>(["terminal", "list", "--limit", "10000"], { timeoutMs: LOOKUP_MS })
   if (!listed.ok) {
     round.timedOut ||= !!listed.timedOut
     return false
   }
-  const { terminals } = objectOr(listed.data)
-  return Array.isArray(terminals) && terminals.find((row) => objectOr(row).handle === handle)?.agentIdentity === null
+  const facts = terminalFactsOf(listed.data)
+  return typeof facts !== "string" && facts.get(handle)?.agent === false
 }
 
 // worker-show 의 observation.status 가 exited 인가. worker 목록의 행에는 이 칸이 없어 그 dispatch 를 조회한다

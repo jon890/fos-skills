@@ -300,12 +300,12 @@ function withoutPs<T>(action: () => T): T {
 }
 
 // worker-show, terminal read, terminal list 에 정한 답을 하는 가짜 orca. 답이 문자열이면 그 코드로 거절하고, 답이 없으면 연결 실패다.
-// terminals 를 주지 않으면 터미널 목록은 모두 에이전트가 없는 셸이다
+// terminals 를 주지 않으면 터미널 목록은 모두 에이전트가 없는 셸이다. Orca 1.4.323 은 셸이면 agentIdentity 칸을 빼고 답한다
 type OrcaReply = Record<string, unknown> | string | undefined
-const terminalsOf = (agentIdentity: unknown) => ({ terminals: ["term_1", "term_2", "term_3"].map((handle) => ({ handle, agentIdentity, connected: true })) })
+const terminalsOf = (agentIdentity?: string | null) => ({ terminals: ["term_1", "term_2", "term_3"].map((handle) => ({ handle, agentIdentity, connected: true })) })
 function withOrca<T>(replies: { show?: OrcaReply; screen?: OrcaReply; terminals?: OrcaReply }, action: () => T): T {
   const rest = currentRunner()
-  const listed = "terminals" in replies ? replies.terminals : terminalsOf(null)
+  const listed = "terminals" in replies ? replies.terminals : terminalsOf()
   return withRun((argv, opts) => {
     const terminal = argv[1] === "terminal" ? argv[2] : null
     const reply = argv[2] === "worker-show" ? replies.show : terminal === "read" ? replies.screen : terminal === "list" ? listed : null
@@ -580,8 +580,11 @@ for (const [name, replies, released] of [
   ["프롬프트가 ❯ 인 셸에서 띄우는 명령만 보이고 에이전트 터미널이면", { screen: screenOf("❯ claude --model opus"), terminals: terminalsOf("claude") }, false],
   ["화면을 알아보지 못했고 터미널 목록을 읽지 못하면", { screen: PUSHED, terminals: undefined }, false],
   ["화면을 알아보지 못했고 터미널이 목록에 없으면", { screen: PUSHED, terminals: { terminals: [] } }, false],
-  ["화면을 알아보지 못했고 목록에 에이전트 칸이 없으면", { screen: PUSHED, terminals: terminalsOf(undefined) }, false],
-  ["에이전트가 끝나 셸만 남았으면", { screen: screenOf("$ claude --model opus", "Resume this session with:", "claude --resume 1", "$ "), terminals: terminalsOf(null) }, true],
+  ["화면을 알아보지 못했고 터미널 목록이 잘렸으면", { screen: PUSHED, terminals: { ...terminalsOf(), truncated: true } }, false],
+  ["화면을 알아보지 못했지만 목록에 에이전트 칸이 없으면", { screen: PUSHED, terminals: terminalsOf() }, true],
+  ["화면을 알아보지 못했지만 에이전트 칸이 null 이면", { screen: PUSHED, terminals: terminalsOf(null) }, true],
+  ["화면을 알아보지 못했지만 에이전트 칸이 빈 글이면", { screen: PUSHED, terminals: terminalsOf("") }, true],
+  ["에이전트가 끝나 셸만 남았으면", { screen: screenOf("$ claude --model opus", "Resume this session with:", "claude --resume 1", "$ "), terminals: terminalsOf() }, true],
   ["터미널이 사라졌으면", { screen: "terminal_not_found", terminals: { terminals: [] } }, true],
 ] as const) {
   test(`버려진 실행이 ${name} 루프와 다시 띄우기 모두 표시를 ${released ? "푼다" : "풀지 않는다"}`, async (t) => {
