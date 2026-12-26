@@ -298,13 +298,13 @@ test("대기 구간은 합집합이고 문자열 payload 공지는 코디네이�
 test("Claude 사용량은 다음 dispatch 시작 전 세션만 합친다", async () => {
   // 현재 PR 종료 뒤 같은 워크트리에서 띄운 세션은 다른 PR의 것이다.
   f.history(launch({ dispatch: "ctx_claude", at: "2026-11-06T01:10:00Z", agent: "claude", effective: { agent: "claude" } }), launch({ dispatch: "ctx_next", at: "2026-11-06T02:01:00Z" }))
-  f.usage("codex", [])
+  f.usage("codex", [{ firstTimestamp: "2026-11-06T01:01:00Z", lastCwd: "/temp/worktree", totalInputTokens: 5, totalCachedInputTokens: 3, totalOutputTokens: 1 }])
   f.usage("claude", [
     { firstTimestamp: "2026-11-06T01:11:00Z", lastCwd: "/temp/worktree", totalInputTokens: 10, totalOutputTokens: 20, totalCacheReadTokens: 30, totalCacheWriteTokens: 40 },
     { firstTimestamp: "2026-11-06T02:02:00Z", lastCwd: "/temp/worktree", totalInputTokens: 1000, totalOutputTokens: 2000, totalCacheReadTokens: 3000, totalCacheWriteTokens: 4000 },
   ])
   await recordRouting(f.dir, 7, "merged")
-  assert.deepEqual(f.rows()[0].tokens, { input: 10, output: 20, cache_read: 30, cache_write: 40 })
+  assert.deepEqual(f.rows()[0].tokens, { input: 12, output: 21, cache_read: 33, cache_write: 40 })
 })
 
 test("커밋 조회 한도는 리뷰 뒤 커밋만 null로 두고 CI를 보존한다", async () => {
@@ -1313,6 +1313,26 @@ test("크기 등급만 있고 지적 표가 없는 댓글은 지적 0건짜리 �
   assert.equal((await collected()).review_observations, null, "출처를 정하지 않았으면 관측 0건이 아니라 모르는 것이다")
 })
 
+test("크기 등급만 있는 댓글이 먼저 와도 지적 표가 있는 첫 리뷰를 첫 리뷰로 쓰고 크기 등급은 그 댓글에서 읽는다", async () => {
+  const [table] = f.state.comments
+  f.state.comments = [
+    { ...table, body: "PR 크기 등급: **C", created_at: "2026-11-06T01:05:00Z" },
+    { ...table, body: table.body.split("\nPR 크기 등급")[0], created_at: "2026-11-06T01:20:00Z" },
+  ]
+  const row = await collected()
+  assert.deepEqual(row.first_review, { P1: 0, P2: 1, P3: 2, P4: 0, P5: 0 })
+  assert.equal(row.first_review_at, "2026-11-06T01:20:00Z")
+  assert.equal(row.first_reviews?.length, 1)
+  assert.equal(row.fix_commits_after_review, 1, "크기 댓글이 아니라 첫 리뷰 뒤의 커밋만 센다")
+  assert.equal(row.size_grade, "C")
+
+  f.state.comments.reverse()
+  f.state.comments[0].created_at = "2026-11-06T01:04:00Z"
+  const later = await collected()
+  assert.equal(later.first_review_at, "2026-11-06T01:04:00Z")
+  assert.equal(later.size_grade, "C", "크기 등급만 있는 댓글이 뒤에 와도 크기 등급에 쓴다")
+})
+
 test("배지 출처는 설정한 문제 없음 문구와 그 작성자의 리뷰만 회차로 세고 여러 출처의 관측을 시각 순서로 남긴다", async () => {
   writeFileSync(join(f.dir, ".orch/config.json"), JSON.stringify({ routing: { review_sources: [{ author: "codex[bot]", kind: "badges", clean_pattern: "^지적 없음$" }, { author: "review-bot" }] } }))
   const comment = (login: string, body: string, created_at: string) => ({ user: { login }, body, created_at })
@@ -1589,6 +1609,27 @@ test("Orca 사용량에서 실행 전, 종료 뒤, 다음 실행, 다른 워크�
   const claudeSession = (firstTimestamp: string) => ({ firstTimestamp, lastCwd: "/temp/worktree", totalInputTokens: 7, totalOutputTokens: 0, totalCacheReadTokens: 0, totalCacheWriteTokens: 0 })
   f.usage("claude", [claudeSession("2026-11-06T01:10:00Z"), claudeSession("2026-11-06T01:31:00Z")])
   assert.equal((await collected()).tokens?.input, 67, "Codex 실행 동안의 Claude 세션은 넘겨받은 Claude 실행의 것이 아니다")
+})
+
+test("Orca 사용량에서 dispatch 하나라도 세션을 찾지 못하면 찾은 몫만 더하지 않고 PR 토큰을 비운다", async () => {
+  onlyHistory(launch(), claudeLaunch({ dispatch: "ctx_b", at: "2026-11-06T01:30:00Z", retry_of: "ctx_a" }))
+  const claudeSession = { firstTimestamp: "2026-11-06T01:31:00Z", lastCwd: "/temp/worktree", totalInputTokens: 7, totalOutputTokens: 0, totalCacheReadTokens: 0, totalCacheWriteTokens: 0 }
+  for (const [why, codexSessions, claudeSessions] of [
+    ["뒤 dispatch 를 못 찾음", [orcaSession()], []],
+    ["앞 dispatch 를 못 찾음", [], [claudeSession]],
+  ] as const) {
+    f.usage("codex", [...codexSessions])
+    f.usage("claude", [...claudeSessions])
+    const row = await collected()
+    assert.deepEqual([row.tokens, row.tokens_source], [null, "unavailable"], why)
+  }
+  // 에이전트가 같아 사용량 파일 하나를 함께 읽어도 dispatch 마다 본다
+  onlyHistory(launch(), launch({ dispatch: "ctx_b", at: "2026-11-06T01:30:00Z", retry_of: "ctx_a" }))
+  f.usage("codex", [orcaSession()])
+  assert.equal((await collected()).tokens, null, "같은 에이전트의 뒤 dispatch 를 못 찾음")
+  f.usage("codex", [orcaSession(), orcaSession({ firstTimestamp: "2026-11-06T01:31:00Z" })])
+  const row = await collected()
+  assert.deepEqual([row.tokens, row.tokens_source], [{ input: 120, output: 60, cache_read: 80, cache_write: 0 }, "orca-usage"])
 })
 
 test("Orca 사용량 파일의 형식이나 값이 틀리거나 이 실행의 세션이 없으면 0 토큰으로 적지 않고 비운다", async () => {
