@@ -1534,8 +1534,11 @@ function apply(a: A, board: Board, warn: Warn, now: Date): boolean | OpValue | U
       if (number !== undefined && done.delete(number)) line.done = true
     }
     if (done.size) throw new Refused(`끝낼 단계가 없다: ${id}`)
-    // 이번에 더할 다음 단계 줄은 아직 물은 결정이 아니라 세지 않는다
-    const asking = lines.some((line) => !line.done && parseStepMark(line.text)?.mark === "ask")
+    const mergedPr = a.prRow === undefined ? undefined : { row: Number(a.prRow), repo: a.repo!, number: Number(pr) }
+    // 답하지 않은 결정이 남았는가. 이번에 더할 다음 단계 줄과, PR 줄이 대신해 숨기는 단계 줄은 세지 않는다. 이번에 만들 PR 줄은 사본에 먼저 넣어 본다
+    const shown = item.status === "decide" && a.prRows !== undefined ? structuredClone(item) : item
+    if (shown !== item) applyDesign(shown, a.prRows, a.design!, mergedPr)
+    const asking = lines.some((line) => !line.done && parseStepMark(line.text)?.mark === "ask" && !hiddenStageLine(shown, line.text, line.done))
     // 더할 단계를 이미 맡은 열린 줄(미리 적은 `기능 implementation 2/4` 등)이 있으면 더하지 않고 그 줄을 다음 단계로 둔다
     // PR 줄이 있는 항목은 구현 이후를 PR 줄로 진행하므로 다음 구현 단계 줄을 더하지 않는다
     const add = hasPrRows(item) && a.advanceAdd && laterStage(a.advanceAdd.replace(/^\[(?:auto|ask)\] /, "")) ? undefined : a.advanceAdd
@@ -1567,7 +1570,6 @@ function apply(a: A, board: Board, warn: Warn, now: Date): boolean | OpValue | U
       item["feature-repo"] = a.fields["feature-repo"]
     }
     // 설계 단계 완료와 표의 PR 줄 생성을 같은 저장에 담는다. 줄이 있는 항목의 상태는 줄과 남은 단계로 정한다
-    const mergedPr = a.prRow === undefined ? undefined : { row: Number(a.prRow), repo: a.repo!, number: Number(pr) }
     const applied = a.prRows !== undefined ? applyDesign(item, a.prRows, a.design!, mergedPr, a.settle) : null
     if (hasPrRows(item)) {
       settleStatus(item, a.settle)

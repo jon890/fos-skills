@@ -588,6 +588,24 @@ describe("board-sync 마지막 PR 판정", () => {
     assert.deepEqual([r.board.none.status, r.board.answered.status, r.board.closing.status], ["done", "doing", "doing"])
   })
 
+  test("PR 줄이 숨긴 옛 [ask] 기능 단계만 남은 decide 항목은 마지막 PR 이 머지되면 전처럼 닫힌다", async () => {
+    states["5"] = "MERGED"
+    const r = await sync([
+      {
+        id: "a",
+        status: "decide",
+        feature: "docs/features/a",
+        "merged-pr": 4,
+        pr: 5,
+        "pr-rows": [{ id: "r1", number: 1, name: "저장", requirements: [], predecessors: [], after: [], prs: [{ repo: tmp, number: 4, merged: true }], status: "머지됨" }],
+        details: [step("1. 기능 technical-design", true), step("2. [ask] 기능 implementation 1/1", false), step("3. 기능 docs-consolidate", false)],
+        workers: [worker("impl", "w", "d1", { pr: 5, "feature-steps": "3", status: "done" })],
+      },
+    ])
+    assert.equal(r.code, 0, r.result.stderr)
+    assert.equal(r.board.a.status, "done")
+  })
+
   test("done 이 아닌 항목이면 wait 이어도 같은 브랜치의 열린 PR 을 연결한다", async () => {
     states["9"] = "OPEN"
     const r = await sync([{ id: "a", status: "wait", branch: "feat/a" }], ["--open-prs", JSON.stringify([{ number: 9, headRefName: "feat/a" }])])
