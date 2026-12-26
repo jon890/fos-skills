@@ -1,0 +1,3 @@
+- "ADR 대체 배치" 가 `지운다` 이거나 `--delete` 이면 `supersede` 가 옛 ADR 을 옮기지 않고 지워요.
+- 그 파일을 가리키던 Markdown 링크는 새 ADR 로 바꾸지 않고 `경로:줄` 로 보여요. 커밋하지 않은 변경이 있으면 지우지 않아요.
+- `check` 는 `superseded` 나 `retired` 인 ADR 과 남아 있는 `superseded/` 폴더를 위반으로 내요.
