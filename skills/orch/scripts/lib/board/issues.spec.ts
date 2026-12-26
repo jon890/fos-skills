@@ -537,6 +537,16 @@ test("루프가 닫은 이슈의 항목은 다시 열어도 분배가 닫힌 이
   assert.deepEqual(writes(f), before)
 })
 
+test("바꾼 이슈를 분배가 맡아 기록하면 떼어 낸 표시를 새 이슈에 남기지 않는다", async () => {
+  const f = issueFixture({ config: {}, gh: { issues: open7 }, items: [{ id: "feat-a", title: "기능 A", status: "wait" }] })
+  await distribute(f)
+  setBoard(f, [{ ...boardItems(f)[0], issue: URL7 }])
+  await tick(f)
+  assert.equal(issueRecords(f).items["feat-a"].detached, true)
+  assert.equal((await distribute(f)).issue, URL7)
+  assert.deepEqual([issueRecords(f).items["feat-a"].issue, issueRecords(f).items["feat-a"].detached], [URL7, undefined])
+})
+
 test("맡음 확인에 실패해 보드에 잇지 못한 이슈가 있으면 분배는 그 이슈를 이어 쓰고 새로 만들지 않는다", async () => {
   const f = issueFixture({ config: {}, gh: { fail: ["/comments"] } })
   setBoard(f, [{ id: "feat-a", title: "기능 A", status: "wait", feature: FOLDER }])

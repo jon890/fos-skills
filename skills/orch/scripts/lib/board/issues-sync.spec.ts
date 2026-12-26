@@ -925,6 +925,78 @@ test("틱 사이에 마지막 PR 을 반영하고 바로 지운 항목은 그 PR
   assert.match(completionComments(f)[0].body, /^머지된 PR: #12, #15\n/)
 })
 
+// ---- 사람이 떼어 낸 이슈 ----
+
+const detachedLine = (to: string) => new RegExp(`^ISSUE-DETACHED feat-a: 보드의 이슈가 ${URL1} 에서 ${to}`)
+
+for (const [change, issue, to] of [
+  ["다른 이슈로 바꾼", URL7, URL7],
+  ["비운", undefined, "빈 칸"],
+] as const) {
+  for (const [end, patch] of [
+    ["완료를 거쳐", { status: "done", "merged-pr": "12" }],
+    ["완료 없이", {}],
+  ] as const) {
+    test(`보드의 이슈 칸을 ${change} 항목이 ${end} 사라져도 옛 이슈를 닫거나 댓글을 달지 않고, 바뀐 것을 한 번만 알린다`, async () => {
+      const f = await linked()
+      patchGh(f, { issues: { ...ghState(f).issues, ...open7 } })
+      setBoard(f, [item(f, { issue })])
+      await assertUntouched(f, () => tick(f), detachedLine(to))
+      setBoard(f, [item(f, patch)])
+      await assertUntouched(f, () => tick(f))
+      setBoard(f, [])
+      for (let n = 0; n < 3; n += 1) await assertUntouched(f, () => tick(f))
+      assert.equal(ghState(f).issues[`${SLUG}#7`].state, "open")
+    })
+  }
+}
+
+test("바꾼 이슈를 원래 이슈로 되돌리면 완료 때 닫고, 다시 바꾸면 다시 알린다", async () => {
+  const f = await linked()
+  for (let n = 0; n < 2; n += 1) {
+    setBoard(f, [item(f, { issue: URL7 })])
+    await assertUntouched(f, () => tick(f), detachedLine(URL7))
+    setBoard(f, [item(f, { issue: URL1 })])
+    await assertUntouched(f, () => tick(f))
+  }
+  setBoard(f, [item(f, { status: "done", "merged-pr": "12" })])
+  assert.deepEqual(await tick(f), [`ISSUE-CLOSED feat-a ${URL1} completed`])
+})
+
+for (const issue of [URL7, undefined]) {
+  test(`틱 사이에 이슈 칸을 ${issue ? "다른 이슈로 바꾸고" : "비우고"} 바로 지운 항목도 옛 이슈를 닫지 않고, 지우는 명령이 알린다`, async () => {
+    const f = await linked()
+    setBoard(f, [item(f, { issue, status: "done" })])
+    const del = await orch(f, "board/board-edit.ts", ["del", "feat-a", "--force", "--repo", f.repo])
+    assert.equal(del.code, 0, del.stderr)
+    assert.match(del.stderr, /^ISSUE-DETACHED feat-a: /m)
+    for (let n = 0; n < 3; n += 1) await assertUntouched(f, () => tick(f))
+  })
+}
+
+test("틱 사이에 이슈 칸을 원래 이슈로 되돌리고 바로 지운 항목은 지금처럼 완료로 닫는다", async () => {
+  const f = await linked()
+  setBoard(f, [item(f, { issue: URL7 })])
+  await tick(f)
+  setBoard(f, [item(f, { issue: URL1, status: "done", "merged-pr": "12" })])
+  const del = await orch(f, "board/board-edit.ts", ["del", "feat-a", "--force", "--repo", f.repo])
+  assert.equal(del.code, 0, del.stderr)
+  await tick(f)
+  assert.deepEqual(await tick(f), [`ISSUE-CLOSED feat-a ${URL1} completed`])
+})
+
+test("다른 보드 파일에서 id 가 같은 항목을 지워도 이 보드의 이슈를 떼어 낸 것으로 보지 않는다", async () => {
+  const f = await linked()
+  const board = join(f.root, "other-board.json")
+  writeFileSync(board, JSON.stringify({ items: [{ id: "feat-a", title: "다른 보드의 일", status: "wait", issue: URL7 }] }))
+  const del = await orch(f, "board/board-edit.ts", ["del", "feat-a", "--force", "--repo", f.repo, "--board", board])
+  assert.equal(del.code, 0, del.stderr)
+  assert.doesNotMatch(del.stderr, /ISSUE-DETACHED/)
+  setBoard(f, [])
+  await tick(f)
+  assert.deepEqual(await tick(f), [`ISSUE-CLOSED feat-a ${URL1} not-planned`])
+})
+
 // ---- 중간에 실패한 뒤 이어 하기 ----
 
 test("PR 목록이 바뀐 완료 댓글을 고치지 못하면 닫지 않고, 고친 뒤에 닫는다", async () => {

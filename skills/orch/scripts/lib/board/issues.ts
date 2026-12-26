@@ -10,6 +10,7 @@
 //   ISSUE-LEAK <항목>: <위치>(낱말은 쓰지 않는다)  ISSUE-ATTACH-REFUSED <항목>: <이유>  CLAIM-REFUSED <항목> <이유>
 //   ISSUE-PROJECT-ADDED <항목>  ISSUE-PROJECT-FAIL <항목>: <이유>  ISSUE-BASELINE <저장소>: <안내>
 //   ISSUE-CLOSED <항목> <주소> <completed|not-planned>  ISSUE-CLOSE-HOLD <항목>: <맡은 쪽>  ISSUE-ORPHAN <주소>: <안내>
+//   ISSUE-DETACHED <항목>: <안내>(연결한 이슈를 보드에서 바꾸거나 비웠다. 옛 이슈를 닫지 않는다)
 //   ISSUE-ERROR <항목>: <이유>(닫기, 연결의 GitHub 오류. 다음 틱에 다시 한다)
 // GitHub 호출: 만들기는 gh issue create, 닫기는 gh issue close, Project 는 gh project item-add, 나머지는 gh api 다.
 //   저장소 사실(lib/github/gh.ts 의 ghRepoFacts)만 공유 캐시를 쓰고 이슈 목록, 상태, 스펙 내용은 캐시 없이 읽는다.
@@ -396,6 +397,7 @@ function finish(ctx: Ctx, rec: IssueRecord, m: Extract<Machine, { ok: true }>, c
   rec.state = "linked"
   delete rec.launchText
   delete rec.taskRef
+  delete rec.detached
   rec.reason = null
   rec.linkedAt ??= new Date().toISOString()
   rec.lastStatus = typeof item.status === "string" ? item.status : null
@@ -1199,6 +1201,16 @@ function field(value: unknown): string | null {
   return value === undefined || value === null || value === "" ? null : String(value)
 }
 
+// 연결한 이슈를 사람이 보드에서 바꾸거나 비운 것을 기록에 남긴다. 처음 볼 때만 알림 줄을 돌려준다. 이미 닫힌 이슈는 지킬 것이 없어 보지 않는다
+function noteDetached(data: IssuesData, rec: IssueRecord, item: Record<string, unknown>): string[] {
+  if (rec.state !== "linked" || rec.detached || isClosed(data, rec.issue)) return []
+  rec.detached = true
+  const now = field(item.issue)
+  return [
+    `ISSUE-DETACHED ${rec.item}: 보드의 이슈가 ${rec.issue} 에서 ${now ? `${now} 로` : "빈 칸으로"} 바뀌었다. 이 항목이 끝나거나 사라져도 ${now ? "두 이슈를" : "이 이슈를"} 자동으로 닫지 않는다. 원래 이슈로 되돌리면 완료 때 닫는다`,
+  ]
+}
+
 function observeItems(repo: string): { keys: string[]; lines: string[] } {
   const board = readBoardItems(repo, false)
   if (!board.ok) return { keys: [], lines: [] }
@@ -1221,12 +1233,15 @@ function observeItems(repo: string): { keys: string[]; lines: string[] } {
       const featureRepo = featureRepoOfRecord(repo, rec, item)
       if (!rec.repo && repoIdentity(featureRepo)?.toLowerCase() === parseIssueUrl(rec.issue)?.repo.toLowerCase()) rec.repo = repoKey(featureRepo)
       Object.assign(rec, { lastStatus: field(item.status), mergedPrs: field(item["merged-pr"]), finalPr: field(item["feature-final-pr"]), missing: 0, state: "linked" })
+      delete rec.detached
       if (rec.request === null && rec.item) {
         const ctx: Ctx = { repo, data, key, label: rec.item, featureRepo, board: true, lines: [] }
         linkRequest(ctx, rec)
         if (ctx.lines.length && noteFailure(rec, "request", ctx.lines[0])) lines.push(...ctx.lines)
       }
-    } else if (!item) {
+    } else if (item) {
+      lines.push(...noteDetached(data, rec, item))
+    } else {
       // 넘긴 뒤 같은 항목으로 되돌려 받았으면 이 맥이 다시 맡은 것이라, 그 뒤에 사라진 것은 인계로 내린 것이 아니다
       const same = handoffs.filter((r) => r.state !== "preparing" && r.item === rec.item && issueKey(r.issue) === issue)
       if (same.some((sent) => sent.role === "send" && !same.some((got) => got.role === "receive" && recordedAtOf(got) > recordedAtOf(sent)))) {
@@ -1292,6 +1307,7 @@ function closeSharedIssue(repo: string, key: string): string[] {
   }
   const decision = sharedCloseDecision(
     records.map((rec) => {
+      if (rec.detached) return { action: "none" }
       const item = items.get(rec.item) ?? null
       if (rec.state === "handed-off") return !item && rec.item && returned.has(rec.item) ? { action: "close-completed", prs: mergedPrNumbers(rec.mergedPrs) } : { action: "none" }
       if ((item && issueKey(item.issue) !== key) || (!item && rec.missing < 2)) return { action: "none" }
@@ -1421,17 +1437,28 @@ function findFeatureItem(repo: string, items: Record<string, unknown>[], rec: Is
   )
 }
 
-// orch board del 이 지우기 전에 부른다. 틱 사이에 done 이 되고 바로 지운 항목도 완료로 닫게 한다
-export async function noteDeleting(repo: string, item: Record<string, unknown>): Promise<void> {
-  if (typeof item.id !== "string" || typeof item.issue !== "string" || !item.issue) return
+// orch board del 이 지우기 전에 부른다. 틱 사이에 done 이 되고 바로 지운 항목도 완료로 닫게 하고, 틱 사이에 이슈를 바꾸고 지운 항목의 옛 이슈는 닫지 않게 한다
+export async function noteDeleting(repo: string, item: Record<string, unknown>): Promise<string[]> {
   const id = item.id
-  await withIssueLock(repo, () => {
+  // 이슈 기록이 없는 항목은 잠그지 않는다
+  if (typeof id !== "string" || !readIssues(repo).items[id]?.issue) return []
+  return withIssueLock(repo, () => {
     const data = readIssues(repo)
     const rec = data.items[id]
-    if (!rec || issueKey(rec.issue) !== issueKey(item.issue)) return
+    if (!rec?.issue) return []
+    if (issueKey(rec.issue) !== issueKey(item.issue)) {
+      // --board 로 다른 보드 파일의 항목을 지울 수 있다. 이 저장소 보드의 항목이 바뀌었을 때만 남긴다
+      const own = boardItem(repo, id)
+      if (!own || issueKey(own.issue) === issueKey(rec.issue)) return []
+      const lines = noteDetached(data, rec, own)
+      if (lines.length) save(repo, data, id, rec)
+      return lines
+    }
     rec.lastStatus = typeof item.status === "string" ? item.status : rec.lastStatus
     rec.mergedPrs = field(item["merged-pr"])
     rec.finalPr = field(item["feature-final-pr"])
+    delete rec.detached
     save(repo, data, id, rec)
+    return []
   })
 }
