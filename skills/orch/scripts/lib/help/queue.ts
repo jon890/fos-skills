@@ -214,6 +214,9 @@ export const RESERVE_PRUNE: HelpDoc = {
   exit: "0 PRUNE-DONE, 1 LOOKUP-FAIL, 2 사용법 오류, 4 잠금 실패",
 }
 
+// 묶지 않은 PR 에 할 일. 묶음은 Draft 도 받지만 혼자 머지하는 큐는 Draft 를 거절한다. 큐가 Ready 로 바꾸지는 않는다
+const mergeAlone = (m: RegExpExecArray): string => `Draft 면 Ready 로 바꾼 뒤 \`orch queue merge ${m[1]}\` 로 혼자 머지한다`
+
 // 이미 할 일을 말하는 줄은 빈 문자열에 맞춰 건너뛴다
 const SAID = /Ready 로 바꾸|다시 (?:건|돌|실행|머지|부른|검사)|--required 로 준다|판단 필요|코디네이터 확인 필요|orch [a-z]|gh pr /
 
@@ -239,8 +242,8 @@ export const MERGE_NEXT: NextRule[] = [
   [/^CONFLICT (\d+) /, (m) => `worker 가 base 를 합치게 하고(\`orch queue conflicts\`) 푼 뒤 \`orch queue merge ${m[1]}\``],
   [/^SKIP (\d+) 묶음의 앞 PR (\d+) /, (m) => `#${m[2]} 를 고친 뒤 원래 묶음에서 머지되지 않은 PR 을 모두 같은 순서로 주고 \`--chain\` 도 그 PR 들로 다시 주어 \`orch queue merge\` 를 건다`],
   [/^BATCH-REJECT \d+ 이미 묶음 (\S+) /, (m) => `그 묶음이 끝나기를 기다린다. 처리하던 큐가 꺼졌으면 ${resumeBatch(m[1])}`],
-  [/^(?:BATCH-REJECT|BATCH-ALONE) (\d+) /, (m) => `\`orch queue merge ${m[1]}\` 로 혼자 머지한다`],
-  [/^STOP (\d+) 묶음 \S+ 에서 뺐다: (?:묶을 수 있는 PR 이 이것 하나라|#\d+.* 함께 검사한 묶음이|앞 묶음이 끝나지 못해)/, (m) => `\`orch queue merge ${m[1]}\` 로 혼자 머지한다`],
+  [/^(?:BATCH-REJECT|BATCH-ALONE) (\d+) /, mergeAlone],
+  [/^STOP (\d+) 묶음 \S+ 에서 뺐다: (?:묶을 수 있는 PR 이 이것 하나라|#\d+.* 함께 검사한 묶음이|앞 묶음이 끝나지 못해)/, mergeAlone],
   [/^STOP \d+ .*(?:묶음 (\S+) 의 기록을 남긴다|검사하지 않았다\(묶음 (\S+)\))/, (m) => resumeBatch(m[1] ?? m[2])],
   [/^묶음 \S+ 은 다른 머지 큐\(pid \d+\)가 처리하고 있다/, "그 큐가 끝나기를 기다린다. 꺼지면 상주 루프가 BATCH-LOST 로 알린다"],
   [/^이미 끝난 묶음이다: /, "이어 갈 일이 없다. 남은 정리는 다음 머지 큐가 한다. 묶음에서 빠진 PR 은 이유를 해결하고 `orch queue merge <PR>` 로 건다"],
