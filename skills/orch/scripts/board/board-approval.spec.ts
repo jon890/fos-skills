@@ -1435,6 +1435,25 @@ test("--peek 를 붙여 거두거나 올리려 하면 실제로 거두거나 올
   assert.equal((await f.add("second", "post", ["--peek"])).code, 2)
   assert.equal(readFileSync(f.file, "utf8"), before)
 })
+test("--version 을 받지 않는 cancel 과 list 에 주면 새로 올린 카드를 거두지 않고 사용법 오류로 끝난다", async (t) => {
+  const f = fixture()
+  t.after(f.clean)
+  for (const version of [1, 2]) assert.match((await f.add()).out, new RegExp(`^APPROVAL-ADD demo post ${version}`))
+  const before = readFileSync(f.file, "utf8")
+  for (const args of [
+    ["cancel", "demo", "--version", "1"],
+    ["cancel", "demo", "--version", "2", "--reason", "chat"],
+    ["list", "--version", "2"],
+  ]) {
+    const result = await f.run(args)
+    assert.equal(result.code, 2, args.join(" "))
+    assert.equal(result.out, "", args.join(" "))
+    assert.match(result.err, /--version 은 add, check, decline-check 에만 준다/, args.join(" "))
+    assert.equal(readFileSync(f.file, "utf8"), before, args.join(" "))
+  }
+  // 버전 없이 거두는 일은 전과 같다
+  assert.equal((await f.run(["cancel", "demo"])).out, "APPROVAL-CANCEL demo")
+})
 test("check 의 옵션을 잘못 적거나 거절 마무리 옵션을 주면 승인을 쓰지 않고 사용법 오류로 끝난다", async (t) => {
   const f = await approvedFixture()
   t.after(f.clean)
@@ -1643,4 +1662,56 @@ test("지식 진행 표시가 깨져도 지식 묶음이 아닌 카드는 올리
   const checked = await f.run(["check", "demo", "--version", "1"])
   assert.equal(checked.code, 0, checked.err)
   assert.equal(checked.out, "APPROVAL-OK demo")
+})
+// 보드를 함께 쓰는 다른 저장소. finish.board 가 boardRoot 의 보드를 가리킨다
+function sharingRepo(t: { after: (action: () => void) => void }, boardRoot: string) {
+  const f = fixture()
+  t.after(f.clean)
+  const config = join(f.root, ".orch/config.json")
+  writeFileSync(config, JSON.stringify({ finish: { board: join(boardRoot, ".orch/board.json") } }))
+  // ORCH_DIR 을 지워 저장소마다 자기 .orch 를 쓰게 한다
+  return { ...f, config, run: (args: string[], extra: Record<string, string | undefined> = {}) => f.run(args, { ORCH_DIR: undefined, ...extra }) }
+}
+const signal = (payload: unknown): FakeRule[] => [{ args: ["inbox"], stdout: envelope({ messages: [{ from_handle: "term_sender", payload }] }) }, { stdout: workers() }]
+test("보드 주인 저장소의 지식 카드를 다른 저장소에서 확인하면 승인을 쓰지 않고 그 저장소를 알린다", async (t) => {
+  const owner = knowledgeFixture(t)
+  const other = sharingRepo(t, owner.root)
+  assert.equal((await owner.raise()).code, 0)
+  other.fake.setRules(signal(owner.approve()))
+  const before = readFileSync(owner.file, "utf8")
+  const result = await other.run(["check", owner.id, "--version", "1"])
+  assert.equal(result.code, 1, result.out)
+  assert.equal(
+    result.out,
+    `APPROVAL-REJECT ${owner.id} 다른 저장소의 지식 카드. 다음: 승인은 그대로 남아 있다. 카드를 올린 저장소 ${owner.root} 에서 orch board approval check ${owner.id} --version <신호의 버전> 을 다시 부른다`,
+  )
+  assert.equal(readFileSync(owner.file, "utf8"), before)
+  // 알려 준 저장소에서 부르면 전처럼 보내기 명령을 안내한다
+  assert.match((await owner.run(["check", owner.id, "--version", "1"])).out, /지식 묶음은 보내기 명령이 확인함/)
+})
+test("같은 보드를 쓰는 두 저장소는 서로의 지식 카드를 쓰지 않고, 자기 지식 카드와 지식이 아닌 카드는 전처럼 확인한다", async (t) => {
+  const board = fixture()
+  t.after(board.clean)
+  const [mine, other] = [sharingRepo(t, board.root), sharingRepo(t, board.root)]
+  const raise = (id: string) => mine.run(["add", id, "--title", "제목", "--kind", "post", "--preview", mine.preview, "--run", "R"])
+  const id = /knowledge-[0-9a-f]{8}-2026-12-12/.exec((await raise("knowledge-2026-12-12")).err)![0]
+  assert.equal((await raise(id)).code, 0)
+  const rules = signal(board.approve())
+  for (const repo of [mine, other, board]) repo.fake.setRules(rules)
+  for (const repo of [other, board]) {
+    const result = await repo.run(["check", id, "--version", "1"], { ORCH_DIR: undefined })
+    assert.equal(result.code, 1, result.out)
+    assert.ok(result.out.includes(`다른 저장소의 지식 카드. 다음: 승인은 그대로 남아 있다. 카드를 올린 저장소 ${mine.root} 에서 `), result.out)
+    assert.equal(board.read().entries[0].state, "approved")
+  }
+  // 올린 저장소를 확인하지 못하면 경로를 지어내지 않고 카드를 올린 Run 을 알린다
+  const config = readFileSync(mine.config, "utf8")
+  writeFileSync(mine.config, "{}")
+  assert.match((await other.run(["check", id, "--version", "1"])).out, /카드를 올린 저장소\(Run R\) 에서 orch board approval check/)
+  writeFileSync(mine.config, config)
+  assert.equal((await mine.run(["check", id, "--version", "1"])).out, `APPROVAL-OK ${id}`)
+  assert.equal(board.read().entries[0].state, "used")
+  assert.equal((await raise("demo")).code, 0)
+  other.fake.setRules(signal(board.approve()))
+  assert.equal((await other.run(["check", "demo", "--version", "2"])).out, "APPROVAL-OK demo")
 })

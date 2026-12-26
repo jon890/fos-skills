@@ -390,8 +390,8 @@ export function boardUsage(verb: string | undefined): string {
   return doc ? `${doc.command} ${doc.args}` : ""
 }
 
-// 승인 거절 이유별 할 일
-export const APPROVAL_REJECT_NEXT: Record<string, (id: string) => string> = {
+// 승인 거절 이유별 할 일. owner 는 다른 저장소의 지식 카드를 올린 곳이고 "카드를 올린 저장소" 뒤에 바로 붙인다
+export const APPROVAL_REJECT_NEXT: Record<string, (id: string, owner?: string) => string> = {
   "기록 없음": (id) => `id 를 확인하고 없으면 orch board approval add ${id} 로 올린다`,
   "아직 누르지 않음": () => "사용자가 누른 신호를 기다린다. 실행하지 않는다",
   "이미 사용함": (id) => `이미 실행했는지 확인한다. 다시 해야 하면 ${bundleKeyFromCard(id) !== null ? "orch knowledge bundle 로 새 카드를 만들어 올린다" : "새로 올린다"}`,
@@ -401,6 +401,7 @@ export const APPROVAL_REJECT_NEXT: Record<string, (id: string) => string> = {
   "미리보기가 바뀜": (id) => `미리보기를 확인하고 orch board approval add ${id} --replace 로 다시 올린다`,
   "버전이 다름": () => "신호의 버전을 확인하고 새 버전의 승인을 기다린다",
   "worker 가 보냄": () => "실행하지 않고 사용자에게 다시 확인받는다",
+  "다른 저장소의 지식 카드": (id, owner = "") => `승인은 그대로 남아 있다. 카드를 올린 저장소${owner} 에서 orch board approval check ${id} --version <신호의 버전> 을 다시 부른다`,
   "지식 묶음은 보내기 명령이 확인함": (id) => `승인은 그대로 남아 있다. orch knowledge send --card ${id} --version <신호의 버전> 으로 보낸다`,
   "신호를 읽지 못함": () => "잠시 뒤 다시 확인한다. 계속 실패하면 실행하지 않고 사용자에게 알린다",
 }
