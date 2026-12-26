@@ -99,6 +99,9 @@
 //     2. `&&`, `||`, `;`, `|` 로 조각을 나누고, 조각마다 앞의 `time`, `/usr/bin/time`, `/usr/bin/time -l` 과 앞뒤 괄호를 뗀다.
 //        공백뿐인 조각은 버린다. 괄호를 뗀 뒤에야 비는 조각(`()` 같은 것)은 남아 light 에 맞지 않는다(옛 heavy-slot.py 와 같다)
 //        heavy.require_slot 이 있는 저장소에서는 줄바꿈, `&`, 명령 치환에서도 나누고, 옵션이 섞인 셸 호출의 본문도 본다
+//        조각이 `nohup`, `timeout 600`, `/usr/bin/time -o t.txt`, `sh 파일` 처럼 다른 명령을 띄우면 안쪽 명령도 조각으로 본다(core/shell-args.ts 의 layers).
+//        감싼 글도 그대로 본다. 안쪽 조각은 exclusive, normal, weights, memory_gb 에만 대고 light 에는 대지 않는다. 감싸서 부른 명령이 전보다 가벼워지지 않게 한다
+//        `bash -c` 의 글에서 `timeout $(cat t)` 처럼 도구의 값이 명령 치환이면 그 자리에서 조각이 나뉘어 안쪽을 찾지 못한다
 //     3. 조각 하나라도 heavy.exclusive 에 맞으면 exclusive. 모든 자리가 빌 때 혼자 실행한다
 //     4. 아니면 조각 하나라도 heavy.normal 에 맞으면 normal
 //     5. 아니면 모든 조각이 heavy.light 의 정규식 가운데 하나에 맞을 때만 light. 대기열을 거치지 않고 바로 실행한다
@@ -149,7 +152,7 @@ import { real, realPath } from "../lib/fs.ts"
 import { defaultBase, git } from "../lib/git.ts"
 import { readState, stateFile } from "../lib/state-layout.ts"
 import { execCommand, killGroup, run, scriptCommand, signalCode } from "../lib/proc.ts"
-import { shellCall } from "../core/shell-args.ts"
+import { layers, shellCall } from "../core/shell-args.ts"
 import { scriptPath } from "../lib/commands.ts"
 import { writeFileAtomic } from "../../../../modules/kit/atomic-write.ts"
 import { locked as lockedFile } from "../lib/flock.ts"
@@ -221,45 +224,77 @@ export function newTicket(): number {
 // 공백뿐인 조각은 괄호를 떼기 전에 버린다. `()` 처럼 괄호를 뗀 뒤에야 비는 조각은 남는다(옛 classify 와 같다).
 // deep 이면 줄바꿈, 리다이렉션이 아닌 `&`, 명령 치환에서도 나누고, `bash -euo pipefail -c` 처럼 옵션이 섞인 셸 호출에서도 글을 꺼낸다.
 export function parts(argv: string[], deep = false): string[] {
-  const shell = deep ? shellCall(argv) : null
-  const inline = (argv[0] === "bash" || argv[0] === "sh") && argv[1] === "-c" ? argv.slice(2).join(" ") : argv.join(" ")
-  const body = shell?.inline ? argv.slice(shell.at).join(" ") : inline
-  return body
-    .split(deep ? /&&|\|\||;|\||\n|(?<![<>&])&(?![>&])|\$\(|`|[<>]\(/ : /&&|\|\||;|\|/)
-    .filter((part) => part.trim())
-    .map((part) =>
-      part
-        .trim()
-        .replace(/^(\(?time|\/usr\/bin\/time( -l)?)\s+/, "")
-        .replace(/^\(+|\)+$/g, "")
-        .trim(),
-    )
+  return split(scriptOf(argv, deep) ?? argv.join(" "), deep).map((part) => unwrap(part.trim().replace(/^(\(?time|\/usr\/bin\/time( -l)?)\s+/, "")))
 }
 
+// 셸 호출이면 `-c` 의 글, 아니면 null
+function scriptOf(argv: string[], deep: boolean): string | null {
+  const shell = deep ? shellCall(argv) : null
+  if (shell?.inline) return argv.slice(shell.at).join(" ")
+  return (argv[0] === "bash" || argv[0] === "sh") && argv[1] === "-c" ? argv.slice(2).join(" ") : null
+}
+
+const split = (body: string, deep: boolean) => body.split(deep ? /&&|\|\||;|\||\n|(?<![<>&])&(?![>&])|\$\(|`|[<>]\(/ : /&&|\|\||;|\|/).filter((part) => part.trim())
+
+const unwrap = (part: string) => part.replace(/^\(+|\)+$/g, "").trim()
+
 // 훅이 감싼 명령을 안내하는 저장소(heavy.require_slot)에서는 훅이 막은 명령을 대기열도 찾아야 한다. 놓치면 무거운 명령이 light 로 대기열 밖에서 돈다.
-// 다른 저장소의 분류는 바꾸지 않는다
+// 다른 저장소에서는 이렇게 잘게 나누지 않는다
 function partsFor(argv: string[], heavy: Heavy): string[] {
   return parts(argv, heavy.require_slot.length > 0)
+}
+
+// partsFor 의 조각에, 실행 도구를 벗긴 안쪽 명령의 조각을 더한 것(머리 주석의 분류 2). 안쪽은 그 명령만 부른 것과 같게 나눈다.
+// light 를 가릴 때는 쓰지 않는다. 훅과 달리 여기서는 안쪽이 가벼워도 감싼 명령을 가볍게 보지 않는다
+function partsWithInner(argv: string[], heavy: Heavy): string[] {
+  const deep = heavy.require_slot.length > 0
+  return layers(argv.map((text) => ({ text }))).starts.flatMap((at) => withScript(argv.slice(at), deep))
+}
+
+// 명령의 조각과, 그것이 셸 호출이면 글 안의 조각마다 실행 도구를 벗긴 안쪽
+function withScript(argv: string[], deep: boolean): string[] {
+  const script = scriptOf(argv, deep)
+  return [...parts(argv, deep), ...(script === null ? [] : split(script, deep).flatMap((part) => innerOf(part, deep)))]
+}
+
+// 셸 글의 조각 하나에서 실행 도구를 벗긴 안쪽. 따옴표는 도구를 읽을 때만 풀고, 정규식에는 다른 조각처럼 원문을 댄다
+function innerOf(part: string, deep: boolean): string[] {
+  const words = wordsOf(part)
+  return layers(words)
+    .starts.slice(1)
+    .flatMap((at) => {
+      const argv = words.slice(at).map(({ text }) => text)
+      return scriptOf(argv, deep) === null ? [unwrap(part.slice(words[at].start).trim())] : withScript(argv, deep)
+    })
+}
+
+// 셸 글을 낱말로 나눈다. 괄호와 줄 이음은 구분 글자로 본다. 조각으로 나누며 짝을 잃은 따옴표는 버린다
+function wordsOf(text: string): { text: string; start: number }[] {
+  return Array.from(text.matchAll(/(?:\\[^\n]|"(?:\\[^]|[^"\\])*"|'[^']*'|[^\s()\\])+/g), (found) => ({
+    start: found.index,
+    text: found[0].replace(/\\([^])|"((?:\\[^]|[^"\\])*)"|'([^']*)'|["']/g, (_, escaped = "", double = "", single = "") => escaped + double.replace(/\\(["\\$`])/g, "$1") + single),
+  }))
 }
 
 // 맥 공용 대기열에서 이 명령이 쓰는 자리 수. 조각마다 heavy.weights 에 맞는 값 가운데 가장 큰 값, 없으면 1 이다.
 // slotMax 보다 크면 slotMax 로 줄이고 경고 문구를 함께 낸다
 export function weightOf(argv: string[], heavy: Heavy, slotMax: number): { weight: number; warning?: string } {
   let weight = 1
-  for (const piece of partsFor(argv, heavy)) for (const [pattern, value] of heavy.weights) if (pattern.test(piece)) weight = Math.max(weight, value)
+  for (const piece of partsWithInner(argv, heavy)) for (const [pattern, value] of heavy.weights) if (pattern.test(piece)) weight = Math.max(weight, value)
   if (weight <= slotMax) return { weight }
   return { weight: slotMax, warning: `heavy-slot: 경고: 무게 ${weight} 가 안전 상한 ${slotMax} 보다 커서 ${slotMax} 로 센다` }
 }
 
 // 이 명령에 필요한 메모리(GB). 조각마다 heavy.memory_gb 에 맞는 값 가운데 가장 큰 값, 맞는 것이 없으면 undefined 다
 export function needOf(argv: string[], heavy: Heavy): number | undefined {
-  const found = partsFor(argv, heavy).flatMap((piece) => heavy.memory_gb.flatMap(([pattern, value]) => (pattern.test(piece) ? [value] : [])))
+  const found = partsWithInner(argv, heavy).flatMap((piece) => heavy.memory_gb.flatMap(([pattern, value]) => (pattern.test(piece) ? [value] : [])))
   return found.length > 0 ? Math.max(...found) : undefined
 }
 
 export function classify(argv: string[], heavy: Heavy): Kind {
   const pieces = partsFor(argv, heavy)
-  const any = (patterns: RegExp[]) => pieces.some((piece) => patterns.some((pattern) => pattern.test(piece)))
+  const all = partsWithInner(argv, heavy)
+  const any = (patterns: RegExp[]) => all.some((piece) => patterns.some((pattern) => pattern.test(piece)))
   if (any(heavy.exclusive)) return "exclusive"
   if (any(heavy.normal)) return "normal"
   const light = pieces.length > 0 && pieces.every((piece) => heavy.light.some((pattern) => pattern.test(piece)))
