@@ -164,6 +164,9 @@ describe("orch cleanup discard", () => {
       ["rebase 의 남은 차례가 다르면", { "rebase-merge/git-rebase-todo": "pick 1\n" }, { "rebase-merge/git-rebase-todo": "drop 1\n" }],
       ["멈춘 rebase 에서 merge 도 멈췄으면", { "rebase-merge/git-rebase-todo": "pick 1\n" }, { MERGE_HEAD: A }],
       ["sequencer 만 남은 곳에서 merge 도 멈췄으면", { "sequencer/todo": "pick 1\n" }, { MERGE_HEAD: A }],
+      ["sequencer 만 남은 곳에서 다른 cherry-pick 이 멈췄으면", { "sequencer/todo": "pick 1\n" }, { CHERRY_PICK_HEAD: A }],
+      ["bisect 에 답했으면", { BISECT_LOG: "git bisect start\n" }, { BISECT_LOG: "git bisect start\ngit bisect bad\n" }],
+      ["멈춘 rebase 에서 bisect 도 했으면", { "rebase-merge/git-rebase-todo": "pick 1\n" }, { BISECT_LOG: "git bisect start\n" }],
       ["푼 노트가 다르면", { "NOTES_MERGE_WORKTREE/1": "one" }, { "NOTES_MERGE_WORKTREE/1": "two" }],
     ] as [string, Record<string, string>, Record<string, string>][]) {
       test(`${kind} 워크트리를 미리 본 뒤 ${what} 지우지 않고, 유예를 세는 지문은 그대로다`, async () => {
@@ -195,6 +198,8 @@ describe("orch cleanup discard", () => {
       // 파일 자리에 폴더가 있거나 링크가 끊겼으면 읽지 못한다
       mkdirSync(join(dir, "MERGE_HEAD"))
       await refused("MERGE_HEAD")
+      mkdirSync(join(dir, "BISECT_LOG"))
+      await refused("BISECT_LOG")
       put("rebase-apply/applying", "")
       symlinkSync("없다", join(dir, "rebase-apply", "0002"))
       await refused("rebase-apply")
@@ -202,6 +207,26 @@ describe("orch cleanup discard", () => {
       await refused("NOTES_MERGE_WORKTREE")
     })
   }
+
+  test("충돌 없이 합친 노트가 미리 본 뒤 바뀌었거나 그 노트를 읽지 못하면 지우지 않는다", async () => {
+    const { path, put } = clean("브랜치")
+    put("NOTES_MERGE_WORKTREE/1", "푼 노트")
+    const run = fx.git.run
+    const partial = (code: number, sha: string) =>
+      (fx.git.run = (args, call) => {
+        const stdout = args.at(-1) === "NOTES_MERGE_REF" ? "refs/notes/commits\n" : args.at(-1) === "NOTES_MERGE_PARTIAL" ? sha : null
+        return stdout === null ? run.call(fx.git, args, call) : { code: stdout === sha ? code : 0, stdout, stderr: "", timedOut: false }
+      })
+    partial(0, A)
+    const { out } = await discard(path)
+    partial(0, B)
+    const changed = await discard(path, "--confirm", fingerprint(out))
+    assert.equal(changed.code, 1, changed.out)
+    has(changed.out, "내용이 바뀌었다")
+    partial(1, "")
+    has((await discard(path)).out, "NOTES_MERGE_PARTIAL 을 읽지 못했다")
+    exists(path, changed.out)
+  })
 
   for (const [where, also] of [
     ["멈춘 merge", { MERGE_HEAD: A }],

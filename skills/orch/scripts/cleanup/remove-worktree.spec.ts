@@ -1687,6 +1687,13 @@ describe("git status 에 안 보이는 진행 중인 일", () => {
     has(r.out, `거부: ${wt} 에 진행 중인 git notes merge`)
     has(r.out, "`git notes merge --abort`")
     rmSync(join(tree, "1".repeat(40)))
+    // 참조 파일이 깨지면 git 은 없는 것과 똑같이 1 로 끝난다
+    const ref = join(dirname(tree), "NOTES_MERGE_REF")
+    writeFileSync(ref, "깨짐")
+    const broken = await removeWorktree({}, [])
+    assert.equal(broken.code, 1, broken.out)
+    has(broken.out, "멈춘 git notes merge 가 있는지 확인하지 못했다")
+    rmSync(ref)
     const done = await removeWorktree({}, [])
     assert.equal(done.code, 0, done.out)
   })
