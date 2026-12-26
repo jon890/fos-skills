@@ -277,12 +277,20 @@ describe("multi-mac-policy 셸 명령 판정", () => {
       "env $(which orca) terminal list --on peer-mac",
       'timeout 5 "${CALL[@]}" orchestration send --on peer-mac',
       "env $VARS --on peer-mac",
+      "env $BIN 모르는명령 --on peer-mac",
+      "timeout 5 $BIN $SUB list --on peer-mac",
+      "env $BIN status --host peer-mac",
+      "env $BIN > out.txt terminal list --host peer-mac",
+      'timeout 5 "$BIN" server.ts --host 127.0.0.1',
       'env $VARS "$BIN" terminal list --on peer-mac',
       'env "${BIN:-/usr/local/bin/orca}" terminal list --on peer-mac',
     ])
       assert.equal(allowed(command), false, command)
     for (const command of [
       "env $VARS node server.ts --host 127.0.0.1",
+      "env $VARS > out.txt node server.ts --host 127.0.0.1",
+      "env $(cat .env) npx deploy --environment production",
+      "env $VARS orca terminal list --on local",
       'env "${VARS[@]}" node server.ts --host 127.0.0.1',
       "nice $NICE node server.ts --host 127.0.0.1",
       'timeout 30 "$ROOT/node_modules/.bin/vite" --host 127.0.0.1',
@@ -389,6 +397,10 @@ describe("multi-mac-policy 셸 명령 판정", () => {
       "cat <<EOF\n$(grep -v '#' f) $(ssh peer-host)\nEOF",
       'cat <<EOF\n"$(tr -d \'"\' <f; ssh peer-host)"\nEOF',
       "cat <<EOF\nit's $(ssh peer-host)\nEOF",
+      "cat <<EOF\n$(echo $'it\\'s' $(ssh peer-host))\nEOF",
+      `cat <<EOF\n$(echo "\${x%%'"'*}" $(ssh peer-host))\nEOF`,
+      // 이스케이프한 ${ 는 변수 펼침이 아니다
+      `echo $(echo "\\\${a" ')'; ssh peer-host) b`,
     ])
       assert.equal(allowed(command), false, command)
     const lines = (line: string) => `cat > out.md <<EOF\n${`${line}\n`.repeat(8)}ssh peer-host 로 접속하지 않는다\nEOF`
@@ -1142,6 +1154,8 @@ describe("multi-mac-policy 설정과 보조 함수", () => {
       ["a '$(b)' $(c) d", "a '$(b)' $SSS d", ["c"]],
       [`"it's $(b)" '$(c)' x`, `"it's $SSS" '$(c)' x`, ["b"]],
       ["a \\$(b) c", "a \\$(b) c", []],
+      ["a\\ # $(b)", "a\\ # $SSS", ["b"]],
+      ["${a%% #*} $(b)", "${a%% #*} $SSS", ["b"]],
       ["# $(a)\nb $(c)", "# $(a)\nb $SSS", ["c"]],
       ["a # $(b)", "a # $(b)", []],
       ['"a # $(b)" c', '"a # $SSS" c', ["b"]],
@@ -1155,6 +1169,10 @@ describe("multi-mac-policy 설정과 보조 함수", () => {
       ["$(a ${b%%)*} c) d", "$SSSSSSSSSSSSSS d", ["a ${b%%)*} c"]],
       ['$(a "${b%%\'"\'*}" "(") d', "$SSSSSSSSSSSSSSSSSSSS d", ['a "${b%%\'"\'*}" "("']],
       ['$(a "${b:-it\'s}" "(") d', "$SSSSSSSSSSSSSSSSSSSS d", ['a "${b:-it\'s}" "("']],
+      ['$(a\\ #b ")") d', "$SSSSSSSSSSS d", ['a\\ #b ")"']],
+      ['$(a "\\${b" ")") d', "$SSSSSSSSSSSSSS d", ['a "\\${b" ")"']],
+      ["$'a\\' $(b)' $(c)", "$'a\\' $(b)' $SSS", ["c"]],
+      [`"\${a%%'"'*}" $(b)`, `"\${a%%'"'*}" $SSS`, ["b"]],
       ["$(a # b) c", "$SSSSSSS c", ["a # b"]],
       ["$(a", "$SS", ["a"]],
       ["`ab", "$SS", ["ab"]],
@@ -1162,6 +1180,15 @@ describe("multi-mac-policy 설정과 보조 함수", () => {
     for (const [text, outside, inner] of cases) assert.deepEqual(substitutions(text), { text: outside, inner }, text)
     // heredoc 본문의 치환 밖 따옴표와 # 는 글자다
     assert.deepEqual(substitutions(`it's "# $(a '"' ")") b`, true), { text: `it's "# $SSSSSSSSSSS b`, inner: [`a '"' ")"`] })
+  })
+
+  test("짝이 어긋난 치환이 되풀이돼도 읽는 시간이 길이의 제곱으로 늘지 않는다", () => {
+    const seconds = (command: string) => {
+      const started = performance.now()
+      shell(command)
+      return (performance.now() - started) / 1000
+    }
+    for (const piece of ["$(a # b) ", "$(a ${b ) ", "$(a ${b 'c' "]) assert.ok(seconds(`echo ${piece.repeat(20_000)}`) < 2, piece)
   })
 
   test("구분자를 인용하지 않은 heredoc 의 본문만 하나씩 낸다", () => {
