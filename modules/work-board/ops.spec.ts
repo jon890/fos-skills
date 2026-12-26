@@ -287,6 +287,12 @@ test("합친 항목은 단계가 모두 끝났어도 번호 없는 다음 할 �
   assert.equal(left([line("1. 구현", true), line("비용 확인", true)]), null)
 })
 
+test("항목에 남은 PR 은 아직 반영하지 않은 것만 남은 일로 센다", () => {
+  const left = (item: Json) => leftWork({ id: "a", status: "doing", details: [line("1. 구현", true)], ...item } as never)
+  assert.equal(left({ pr: 5, "merged-pr": 5 }), null)
+  assert.equal(left({ pr: "5, 6", "merged-pr": 5 }), "반영하지 않은 PR 이 있다")
+})
+
 test("한 단계에 확인을 붙이거나 떼도 다른 단계의 확인은 남는다", () => {
   const check = (step: number): Json => ({ step, run: `curl ${step}`, expect: "ok", pr: "5" })
   const steps = () => (saved().checks as Json[]).map((one) => one.step)
@@ -303,6 +309,28 @@ test("끝난 단계를 지우면 worker 의 할 일 짝에서 그 단계를 빼�
   assert.deepEqual(
     (saved().workers as Json[]).map((one) => one["todo-steps"]),
     ["2=1", undefined],
+  )
+})
+
+test("묶음으로 끝난 단계를 지울 때 뺀 항목은 그대로 두고, 지울 단계가 있던 항목만 건너뛰었다고 알린다", () => {
+  const steps = (first: boolean, second: boolean) => ({ status: "doing", details: [line("1. 구현", first), line("2. 배포", second)] })
+  const items = [
+    { id: "a", ...steps(true, false) },
+    { id: "지울 단계 있음", ...steps(true, false) },
+    { id: "지울 단계 없음", ...steps(false, false) },
+    { id: "모두 끝남", ...steps(true, true) },
+    { id: "완료", ...steps(true, false), status: "done" },
+  ]
+  writeFileSync(file, JSON.stringify({ items }))
+  const got = run({ kind: "clear-done", all: true, except: [...items.slice(1).map((item) => item.id), "없는 항목"] })
+  const { skipped } = got.outcomes[0].value as { skipped: Json[] }
+  assert.deepEqual(
+    skipped.map((one) => one.id),
+    ["지울 단계 있음"],
+  )
+  assert.deepEqual(
+    readBoard(file).items.map((item) => (item.details as Json[]).length),
+    [1, 2, 2, 2, 2],
   )
 })
 
@@ -420,6 +448,33 @@ test("PR 줄이 있는 항목에는 구현 이후 단계 줄만 더하지 않고
   }
 })
 
+test("결정 필요 항목에 설계 표를 적용해도 고를 안을 적은 진행 글은 남는다", () => {
+  const table = [{ number: 1, name: "줄 1", requirements: [], predecessors: [] }]
+  const progress = (status: string) => {
+    seed({ status, progress: "1/3" })
+    run({ kind: "pr-rows-apply", id: "a", prRows: table, design: "c1" })
+    return saved().progress
+  }
+  assert.deepEqual([progress("decide"), progress("doing")], ["1/3", undefined])
+})
+
+test("기능 이름과 저장소를 함께 주고 아직 이은 기능이 없을 때만 항목에 기능을 잇는다", () => {
+  const add = (fields: Json): BoardOp => ({ kind: "worker-add", id: "a", role: "impl", fields: { worktree: "w", ...fields }, featureStages: ["기능 spec"] })
+  const advance = (rest: Json): BoardOp => ({ kind: "feature-advance", id: "a", status: "doing", done: "1", guard: {}, ...rest })
+  const linked = (op: BoardOp) => {
+    seed({ details: ["1. 기능 spec"] })
+    run(op)
+    return [saved().feature, saved()["feature-repo"]]
+  }
+  for (const op of [add({ feature: "f" }), add({ "feature-repo": "r" }), advance({ feature: "f" }), advance({ featureRepo: "r" })])
+    assert.deepEqual(linked(op), [undefined, undefined], JSON.stringify(op))
+  for (const op of [add({ feature: "f", "feature-repo": "r" }), advance({ feature: "f", featureRepo: "r" })]) assert.deepEqual(linked(op), ["f", "r"], JSON.stringify(op))
+  // 이미 이은 기능은 단계 완료를 반영하며 바꾸지 않는다
+  seed({ details: ["1. 기능 spec"], feature: "old", "feature-repo": "r" })
+  run(advance({ feature: "f", featureRepo: "r2" }))
+  assert.deepEqual([saved().feature, saved()["feature-repo"]], ["old", "r"])
+})
+
 test("줄에 PR 을 이으며 머지를 적을 때 같은 줄의 다른 열린 PR 은 머지로 적지 않는다", () => {
   const apply = (links: unknown): BoardOp => ({ kind: "pr-rows-apply", id: "a", prRows: [], design: "c1", links })
   const item = { "pr-rows-design": "c1", "pr-rows": [prRow(1, [{ number: 4 }]), prRow(2)] }
@@ -500,7 +555,7 @@ test("worker 줄에 이미 적힌 PR 도 항목이나 배정된 PR 줄에 빠져
   ] as const) {
     seed({ pr, workers: [worker("w", "d1", closedAt, { pr: 5, "pr-row": "r1" })], "pr-rows": [prRow(1, [...prs])] })
     run(link)
-    assert.deepEqual([saved().pr, rowPrs()], [5, ["5"]])
+    assert.deepEqual([saved().pr, rowPrs(), rows()[0].status], [5, ["5"], pr === undefined ? "계획 전" : "작업 중"])
   }
   assert.equal(run(link).saved, false)
 })
@@ -550,6 +605,14 @@ test("이미 끝난 [ask] 단계 줄은 새 worker 가 이어받지 않고 새 �
   run({ kind: "worker-add", id: "a", role: "impl", fields: { worktree: "w" }, featureStages: ["기능 plan"] })
   assert.deepEqual(saved().details, [line("1. [ask] 기능 plan", true), line("2. 기능 plan")])
   assert.equal((saved().workers as Json[])[0]["feature-steps"], "2")
+})
+
+test("구현 PR 수만 다른 다음 단계 줄은 새 worker 의 단계 줄로 바꿔 같은 단계가 둘이 되지 않는다", () => {
+  const verify = "2. [auto] 기능 verify (앞 사건: #6 merge)"
+  seed({ details: ["1. [auto] 기능 implementation 2/2 (앞 사건: #5 merge)", verify] })
+  run({ kind: "worker-add", id: "a", role: "impl", fields: { worktree: "w" }, featureStages: ["기능 implementation 2/3"] })
+  assert.deepEqual(saved().details, [line(verify), line("3. 기능 implementation 2/3")])
+  assert.equal((saved().workers as Json[])[0]["feature-steps"], "3")
 })
 
 test("PR 줄을 고를 근거가 없는 worker 는 새 브랜치거나 앞 배정이 있었을 때만 앞 작업의 PR 을 지운다", () => {
