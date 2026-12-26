@@ -117,6 +117,21 @@ describe("user_takeover 로 표시된 살아 있는 worker (사례 9)", () => {
     lacks(calls(), 'headRefName: "takeover-busy"')
   })
 
+  // 사용자 보유로 알리면 사람이 일하는 worker 의 터미널을 닫을 수 있다
+  test("화면 대신 온 지나간 출력이 작업 중이어도 사용자 보유 터미널이라 하지 않고 일하는 중으로 건너뛴다", async () => {
+    const path = worktree("takeover-stream")
+    const row = liveRow(path, "ctx_s", "term_s", { ownershipState: "user_owned", retainedReason: "user_takeover" })
+    fx.workers = [row]
+    fx.allWorkers = [row]
+    fx.terminals = [{ handle: "term_s", worktreePath: path }]
+    fx.screens = { term_s: WORKING }
+    fx.screenSources = { term_s: "stream" }
+    const out = await runSweep(["--run", "run_x", "--apply"])
+    exists(path, out)
+    has(out, "살아 있는 worker ctx_s. 근거: user_takeover 표시지만 화면이 작업 중이다(ctx_s, term_s)")
+    lacks(out, "사용자 보유 터미널")
+  })
+
   test("화면이 작업 중이 아니면 사용자 보유 터미널로 남긴다", async () => {
     const path = worktree("takeover-idle")
     const row = liveRow(path, "ctx_u", "term_u", { ownershipState: "user_owned", retainedReason: "user_takeover" })

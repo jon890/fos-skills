@@ -51,6 +51,12 @@ export function followDispatch(repo: string, start: string): string[] {
   return chain
 }
 
+// dispatch 를 이어 띄우기 전의 dispatch. 여럿이면 먼저 적은 것이고, 모르면 null 이다. 손상된 줄은 건너뛴다.
+// 새로 띄운 연결(다시 띄우기, 후속 지시)도 들어 있어 같은 일을 이어받았다는 뜻은 아니다
+export function previousDispatch(repo: string, dispatch: string): string | null {
+  return linksOf(savedText(stateFile(repo, FILE)) ?? "").links.find((link) => link.after === dispatch && link.before !== undefined)?.before ?? null
+}
+
 // 기록의 dispatch 모두. 그 저장소가 worker 를 다시 띄울 때만 쓰는 파일이라 옛것과 새것이 모두 그 저장소의 dispatch 다. 손상된 줄은 건너뛴다
 export function linkedDispatches(place: StatePlace): Set<string> {
   const dispatches = new Set<string>()

@@ -84,8 +84,8 @@ export function launchForRetry(repo: string, dispatch: string, task: string, con
 
 // 띄운 시각. 이어 맡기기(origin returned, stopped)로 생긴 dispatch 는 retry_of 를 거슬러 처음 띄운 dispatch 의 시각이다. 다시 띄우기(origin 없음)는 새 일이라 거스르지 않는다.
 // 루프가 되돌리는 동안 PR 이 머지되면 mergedAt 이 되돌린 dispatch 의 시각보다 앞서 머지를 놓쳤다(2026-11-29 #687, #689)
-// resumedFrom 은 이력에 없는 dispatch 가 세션을 이어받은 앞 dispatch 를 낸다. `orch worker resume` 이 띄운 dispatch 는 이력에 없다
-export function launchedAt(history: ReadonlyMap<string, LaunchHistory>, dispatch: string, resumedFrom: (dispatch: string) => string | null = () => null): string | null {
+// previous 는 이력에 없는 dispatch 의 앞 dispatch 를 낸다. `orch worker resume` 과 메인 교체(loop/takeover.ts)가 만든 dispatch 는 이력에 없다
+export function launchedAt(history: ReadonlyMap<string, LaunchHistory>, dispatch: string, previous: (dispatch: string) => string | null = () => null): string | null {
   let at: string | null = null
   let id: string | null = dispatch
   const visited = new Set<string>()
@@ -93,7 +93,7 @@ export function launchedAt(history: ReadonlyMap<string, LaunchHistory>, dispatch
     visited.add(id)
     const row = history.get(id)
     if (row) at = row.at
-    id = row ? (row.origin ? row.retry_of : null) : resumedFrom(id)
+    id = row ? (row.origin ? row.retry_of : null) : previous(id)
   }
   return at
 }

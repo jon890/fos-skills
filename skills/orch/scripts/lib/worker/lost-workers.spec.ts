@@ -493,3 +493,16 @@ test("알리는 사이에 끊김 기록이 깨지면 다른 Run 의 기록을 �
   await assert.rejects(s.tick(), /끊김 기록 저장 실패/)
   assert.equal(readFileSync(s.file, "utf8"), '{"OTHER":')
 })
+
+test("상태를 옮기는 중이라 기록을 읽지 못하면 끊김 기록이 깨졌다고 하지 않고 옮기는 중이라고 알린다", async (t) => {
+  const s = scene(t)
+  // 진행 기록이 깨졌고 옮기던 폴더가 남아, 이어서 옮기지 못한다
+  mkdirSync(join(s.repo, ".orch", "store-gate"))
+  writeFileSync(join(s.repo, ".orch", "store-gate", "move.json"), "깨진 글")
+  renameSync(join(s.repo, ".orch", "state"), join(s.repo, ".orch", "state.moving"))
+  await assert.rejects(watchLost(s.repo, "R", "main", { ok: true, rows: [] }), (error: Error) => {
+    assert.match(error.message, /^STATE-MOVING /)
+    assert.doesNotMatch(error.message, /끊김 기록을 읽지 못했다/)
+    return true
+  })
+})

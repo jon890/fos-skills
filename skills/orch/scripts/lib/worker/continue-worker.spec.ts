@@ -12,9 +12,11 @@ import { MemoryGitHub, type MemoryState } from "../../../tests/fixtures/github-m
 import { sendOrcaRun } from "../../../tests/helpers/send-orca-fake.ts"
 import { tempDir } from "../../../../../modules/testkit/temp.ts"
 import { withGitHub } from "../github/port.ts"
+import { moveWorkers } from "../../loop/takeover.ts"
+import { recordDispatchLink } from "../board/dispatch-links.ts"
 import { launchHistory, recordHistory } from "../launch/launch-history.ts"
 import type { LaunchHistory } from "../launch/launch-history.schema.ts"
-import { recordLaunch } from "../launch/launched.ts"
+import { readLaunch, recordLaunch } from "../launch/launched.ts"
 import type { RunResult, Runner } from "../proc.ts"
 import { ownMark } from "../spec/common-document.ts"
 import { continueTarget, continueWorker, STOP_LIMIT, type Continued } from "./continue-worker.ts"
@@ -107,8 +109,12 @@ function world(t: TestContext, given: { prs?: Prs; launch?: Record<string, unkno
     const stage = next.activity ? { projection: { stage: { activity: next.activity } } } : {}
     return reply({ ok: true, result: { dispatch: { id: "d1", status: next.status, runId: next.run ?? "R" }, worker: { worktreeId: `ws::${repo}`, agentTerminalHandle: "worker" }, ...stage } })
   }
+  // 메인 교체가 부르는 명령의 답. 옮기는 동안만 채운다
+  let takeover: ((args: string[]) => RunResult | undefined) | undefined
   const runner = (argv: string[], opts: Parameters<Runner>[1], refuse: Runner): RunResult =>
     send.runner((args, o) => {
+      const moved = takeover?.(args)
+      if (moved) return moved
       if (args[0] !== "orca") return repoGit(refuse)(args, o)
       if (args.includes("worker-show")) return show()
       if (args.includes("dispatch-show")) return reply({ ok: true, result: { dispatch: { id: "d2", status: "completed" } } })
@@ -173,9 +179,33 @@ function world(t: TestContext, given: { prs?: Prs; launch?: Record<string, unkno
       return inside(() => continueWorker(repo, "d1", options))
     },
     // PR 을 열지 않은 브랜치도 대상으로 본다
-    target: async () => {
+    target: async (dispatch = "d1") => {
       await ready
-      return inside(() => continueTarget(repo, "d1", null, [], true))
+      return inside(() => continueTarget(repo, dispatch, null, [], true))
+    },
+    link: (before: string, after: string) => inside(() => recordDispatchLink(repo, before, after)),
+    launched: (dispatch: string) => inside(() => readLaunch(repo, dispatch)),
+    launch: (dispatch: string, more: Record<string, unknown> = {}) => inside(() => recordLaunch(repo, { dispatch, terminal: "worker", worktree: repo, run: "R", spec, branch: "feat/x", ...more })),
+    // 진짜 메인 교체 코드로 d1 을 새 Run 으로 옮긴다. 새 dispatch 는 new_h1 이다
+    moveMain: async () => {
+      await ready
+      const worktree = join(repo, "worktrees", "x")
+      mkdirSync(worktree, { recursive: true })
+      await inside(() => recordLaunch(repo, { dispatch: "d1", terminal: "h1", worktree, run: "R", spec, branch: "feat/x" }))
+      const row = { dispatchId: "d1", taskId: "task1", dispatchStatus: "running", agentTerminalHandle: "h1", resource: { worktreeId: `w::${worktree}` } }
+      const answers: [string, RunResult][] = [
+        ["worktree list", { code: 0, stdout: `worktree ${repo}\nbranch refs/heads/main\n\nworktree ${worktree}\nbranch refs/heads/feat/x\n`, stderr: "", timedOut: false }],
+        ["terminal list", reply({ ok: true, result: { terminals: [{ handle: "h1", agentIdentity: "claude" }] } })],
+        ["terminal read", reply({ ok: true, result: { terminal: { tail: ["⏺ 끝났다.", "❯ "] } } })],
+        ["worker-list", reply({ ok: true, result: { workers: [row], page: {} } })],
+        ["worker-start --help", { code: 0, stdout: "--terminal --worktree", stderr: "", timedOut: false }],
+        ["worker-abandon", reply({ ok: true, result: { dispatch: { id: "d1" } } })],
+        ["worker-start", reply({ ok: true, result: { dispatch: { id: "new_h1", taskId: "task2" } } })],
+      ]
+      takeover = (args) => answers.find(([command]) => args.join(" ").includes(command))?.[1]
+      const moved = await inside(() => moveWorkers(repo, ["R"], "R2"))
+      takeover = undefined
+      assert.deepEqual(moved.lines, ["WORKER-MOVED h1 d1 new_h1"])
     },
   }
 }
@@ -332,6 +362,50 @@ for (const [when, merged, finished] of [
     if (finished) assert.match("skip" in got ? got.skip : JSON.stringify(got), /이미 머지됐다/)
     else assert.ok("target" in got && got.target.pr === null, JSON.stringify(got))
   })
+
+// 메인 교체는 새 dispatch 의 띄우기 기록만 쓰고 옛 기록을 지운다. 영구 이력과 resumed 는 남기지 않고 dispatch 가 바뀐 기록만 남긴다
+for (const [when, merged, finished] of [
+  ["처음 띄우기 전에 머지된 PR 로 끝난 일이라 하지 않는다", "2026-10-01T00:00:00Z", false],
+  ["처음 띄운 뒤 옮기기 전에 머지됐으면 끝난 일로 본다", "2026-11-02T00:00:00Z", true],
+] as const)
+  test(`메인 교체로 옮긴 worker 와 그것을 이어 띄운 worker 는 ${when}`, async (t) => {
+    const w = world(t, { prs: mergedAt(merged) })
+    // 앞서 같은 지시서와 브랜치로 띄운 다른 일. 옮긴 worker 의 앞 dispatch 를 찾지 못하면 이 시각을 써 끝난 일로 본다
+    await w.history({ dispatch: "d0", at: "2026-09-01T00:00:00Z" }, { at: "2026-11-01T00:00:00Z" })
+    await w.moveMain()
+    assert.equal(await w.launched("d1"), null)
+    assert.equal((await w.launched("new_h1"))?.resumed, undefined)
+    await w.launch("r1", { resumed: { from: "new_h1", session: "s", at: "2026-11-05T00:00:00Z" } })
+    for (const dispatch of ["new_h1", "r1"]) {
+      const got = await w.target(dispatch)
+      if (finished) assert.match("skip" in got ? got.skip : JSON.stringify(got), /이미 머지됐다/, dispatch)
+      else assert.ok("target" in got && got.target.pr === null, `${dispatch} ${JSON.stringify(got)}`)
+    }
+  })
+
+for (const linked of [true, false])
+  test(`옮긴 dispatch 를 되돌린 worker 는 옮기기 전에 띄운 시각까지 거슬러 끝난 일로 본다${linked ? "" : ". 옮긴 기록이 없어도 같다"}`, async (t) => {
+    const w = world(t, { prs: mergedAt("2026-11-04T00:00:00Z") })
+    await w.history({ dispatch: "d0", at: "2026-11-01T00:00:00Z" }, continued("m1", "2026-11-05T00:00:00Z"))
+    if (linked) await w.link("d0", "m1")
+    const got = await w.target()
+    assert.match("skip" in got ? got.skip : JSON.stringify(got), /이미 머지됐다/)
+  })
+
+test("시작이 멈춰 이력도 바뀐 기록도 없는 worker 는 같은 지시서와 브랜치를 처음 띄우기 전에 머지된 PR 로 끝난 일이라 하지 않는다", async (t) => {
+  const w = world(t, { prs: mergedAt("2026-10-01T00:00:00Z") })
+  await w.history({ dispatch: "d0", at: "2026-11-01T00:00:00Z" })
+  const got = await w.target()
+  assert.ok("target" in got && got.target.pr === null, JSON.stringify(got))
+})
+
+test("이력이 있는 새 worker 는 바뀐 기록에 앞 dispatch 가 있어도 거슬러 올라가지 않는다", async (t) => {
+  const w = world(t, { prs: mergedAt("2026-11-02T00:00:00Z") })
+  await w.history({ dispatch: "d0", at: "2026-11-01T00:00:00Z" }, { at: "2026-12-01T00:00:00Z", retry_of: "d0" })
+  await w.link("d0", "d1")
+  const got = await w.target()
+  assert.ok("target" in got && got.target.pr === null, JSON.stringify(got))
+})
 
 test("다른 브랜치에 보낸 횟수로 막지 않고, 세면서 그 횟수를 지우지 않는다", async (t) => {
   const w = world(t, { prs: {} })
