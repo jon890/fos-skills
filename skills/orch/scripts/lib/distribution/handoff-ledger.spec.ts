@@ -119,6 +119,56 @@ test("다른 프로세스가 30초 넘게 쥐고 있으면 장부를 고치지 �
   assert.deepEqual([edited, existsSync(lock)], [false, true], "남의 잠금은 그대로 둔다")
 })
 
+test("고치는 사이 잠금을 잃으면 그 결과를 버리고 다른 실행이 쓴 장부에서 다시 고친다", (t) => {
+  const lock = machine(t)
+  const row = { instance: "env-b", repo: "/repo", item: "feat-a", recordedAt: "2026-12-14T00:00:00.000Z" }
+  let runs = 0
+  withPs(
+    () => {},
+    () => {
+      editLedger((ledger) => {
+        if (++runs === 1) {
+          rmSync(lock)
+          editLedger((other) => void other.rows.push({ ...row, repo: "/other" }))
+        }
+        ledger.rows.push(row)
+      })
+      assert.deepEqual([runs, readLedger().rows.map((r) => r.repo)], [2, ["/other", "/repo"]])
+    },
+  )
+})
+
+test("장부 번호는 처음 쓸 때 한 번 정하고, 바꾼 것이 없으면 쓰지 않는다", (t) => {
+  machine(t)
+  withPs(
+    () => {},
+    () => {
+      editLedger(() => {})
+      assert.equal(existsSync(join(ledgerDir(), "ledger.json")), false)
+      const ids = [1, 2].map((n) => {
+        editLedger((ledger) => void ledger.rows.push({ instance: "env-b", repo: "/repo", item: `feat-${n}`, recordedAt: "2026-12-14T00:00:00.000Z" }))
+        return readLedger().id
+      })
+      assert.ok(ids[0])
+      assert.equal(ids[1], ids[0], "번호가 바뀌면 저장소마다 장부를 잃은 것으로 보고 끝난 기능을 다시 넣는다")
+    },
+  )
+})
+
+test("끝난 줄은 늦게 끝난 50개만 남기고 끝나지 않은 줄은 모두 남긴다", (t) => {
+  machine(t)
+  const row = { instance: "env-b", repo: "/repo", recordedAt: "2026-12-14T00:00:00.000Z" }
+  const ended = Array.from({ length: 52 }, (_, n) => ({ ...row, item: `ended-${n}`, endedAt: `2026-12-15T00:00:${n + 1 > 9 ? n + 1 : `0${n + 1}`}.000Z`, endReason: "returned" as const }))
+  const open = [1, 2].map((n) => ({ ...row, item: `open-${n}` }))
+  withPs(
+    () => {},
+    () => {
+      editLedger((ledger) => void (ledger.rows = [...open, ...ended]))
+      assert.deepEqual(readLedger().rows, [...open, ...ended.slice(2)])
+    },
+  )
+})
+
 test("실패한 예약을 지울 때 같은 저장소의 같은 항목이고 넘기지도 끝나지도 않은 줄만 지운다", (t) => {
   machine(t)
   const recordedAt = "2026-12-14T00:00:00.000Z"
