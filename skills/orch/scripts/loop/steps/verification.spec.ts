@@ -203,6 +203,19 @@ describe("보충: 지시서 칸", () => {
     assert.deepEqual(w.github.calls, [])
   })
 
+  test("같은 지시서로 PR 을 여러 번 열었으면 처음이 아니라 바로 앞 PR 이 머지됐는지를 본다", async (t) => {
+    for (const [first, second, expected] of [
+      ["CLOSED", "MERGED", "none"],
+      ["MERGED", "CLOSED", "waiting"],
+    ] as const) {
+      const w = loop(t, { open: [own(3)], prs: { "1": { state: first }, "2": { state: second }, "3": {} } })
+      const key = w.write("specs/spec-a.md", workSpec(BRANCH, "위험하다"))
+      w.put({ ...request(1), source: "spec", key } as VerificationEvent, { ...request(2, "r2"), source: "spec", key } as VerificationEvent)
+      await w.tick()
+      assert.equal(w.state(3).status, expected, `${first} ${second}`)
+    }
+  })
+
   test("앞 PR 의 상태를 읽지 못하면 그 브랜치만 이번 틱에서 뺀다", async (t) => {
     const w = loop(t, { open: [own(2), own(3, { branch: "feat/y" })], prs: { "2": {}, "3": { headRefName: "feat/y" } } })
     const file = w.write("specs/spec-a.md", workSpec(BRANCH, "위험하다"))
@@ -374,6 +387,15 @@ describe("보충: 등록하지 않을 것과 등록하지 못한 것", () => {
     w.orca.workers = [live("ctx_b")]
     await w.tick()
     assert.deepEqual([w.holder(), w.state().round], ["ctx_b", "r2"])
+  })
+
+  test("같은 번호로 새 검증을 열었는데 그 담당자가 죽었으면, 이어 띄운 worker 를 새 검증의 담당자로 적는다", async (t) => {
+    const w = loop(t)
+    w.verifier("ctx_b", { verification: "K" })
+    w.put(asVerify(request(1), "K"), assign(1), pass(1, COMMIT), asVerify(request(1, "r2"), "K"), assign(1, "r2"))
+    w.orca.workers = [live("ctx_b"), completed("ctx_a")]
+    await w.tick()
+    assert.deepEqual([w.holder(), w.state().status, w.state().round], ["ctx_b", "running", "r2"])
   })
 
   test("맡긴 검증이 끝났거나 새 검증이 열렸으면, 늦게 이어 띄운 worker 를 담당자로 적지 않는다", async (t) => {
@@ -804,6 +826,15 @@ describe("클라우드 지시서에 미리 적은 독립 검증 선택", () => {
     }
   })
 
+  test("앞 PR 의 검증을 취소했어도 그 뒤 PR 에 다시 등록한 검증은 이름이 다른 브랜치의 새 PR 로 옮겨 막는다", async (t) => {
+    const w = await renamed(t)
+    const asked = (pr: number, round: string) => ({ ...request(pr, round), source: "spec", key: w.spec }) as VerificationEvent
+    w.put(asked(8, "r1"), cancel(8), asked(9, "r2"))
+    oldPr(w, "CLOSED", 9)
+    await w.tick()
+    assert.equal(w.held(), "verification-waiting")
+  })
+
   test("클라우드 작업과 상관없는 PR 은 인계 기록이 깨져도 자동 머지에서 빼지 않는다", async (t) => {
     const w = cloud(t, only, { pr: 9 })
     w.write(".orch/state/handoffs/ho-20261224000000-abcd.json", "{")
@@ -987,6 +1018,12 @@ describe("클라우드 지시서에 미리 적은 독립 검증 선택", () => {
     const w = cloud(t, only)
     w.handOver()
     assert.deepEqual([(await w.tick()).error, w.events()], [null, []])
+  })
+
+  test("필요를 적은 브랜치를 다른 맥에 넘겨 검증 기록이 없어도 다른 PR 의 자동 머지를 멈추지 않는다", async (t) => {
+    const w = cloud(t, needed)
+    w.handOver()
+    assert.deepEqual([await w.tick(), w.events()], [{ gaps: new Map(), error: null }, []])
   })
 
   test("다른 맥이 맡은 PR 에는 기록하지 않고, 담당을 읽지 못하면 이유를 남기고 다음 틱에 기록한다", async (t) => {
@@ -1377,6 +1414,17 @@ describe("중단", () => {
     }
   })
 
+  test("담당자가 사라졌는지 확인하는 사이 그 담당자가 통과를 적었으면 중단을 적지 않고 기록을 그대로 둔다", async (t) => {
+    const w = loop(t, { open: [] })
+    w.put(...running)
+    w.launch({ dispatch: "ctx_a" })
+    w.lists = { run_main: { ok: true, rows: [] } }
+    const passed = [...running, pass(1, COMMIT)]
+    Object.defineProperty(w.orca, "workers", { get: () => (w.put(...passed), [live("ctx_z")]) })
+    const { error } = await w.tick()
+    assert.deepEqual([w.events(), error], [passed, null])
+  })
+
   test("머지한 PR 이나 다른 맥에 넘긴 브랜치의 담당자가 끝난 것은 적지 않는다", async (t) => {
     const merged = loop(t, { open: [] })
     merged.put(...running, merge(1, "done"))
@@ -1510,7 +1558,7 @@ describe("보류 알림", () => {
     w.answerGit((line) => (/ fetch /.test(line) ? { code: 0, stdout: "", stderr: "", timedOut: false } : undefined))
     await w.tick()
     assert.equal(w.holds().length, 1, JSON.stringify(w.orca.sent))
-    assert.match(w.holds()[0], /다시 독립 검증해야 한다/)
+    assert.match(w.holds()[0], /다시 독립 검증해야 한다.* 다음: .*orch verification request 1/s)
     await w.tick()
     assert.equal(w.holds().length, 1)
     assert.deepEqual(
@@ -1679,6 +1727,19 @@ describe("선택 알림", () => {
     await w.tick()
     assert.deepEqual(w.notices(), [])
     w.setPs("")
+    await w.tick()
+    assert.equal(w.notices().length, 1)
+  })
+
+  test("프로세스 목록을 읽지 못해 머지 큐가 도는지 모르는 틱에는 알리지도 오류로 적지도 않고, 읽히면 알린다", async (t) => {
+    const w = chosen(t)
+    const ps = process.env.PS
+    const restore = () => (ps === undefined ? delete process.env.PS : (process.env.PS = ps))
+    t.after(restore)
+    // 가짜가 답하지 않는 이름이라 조회가 실패한다
+    process.env.PS = "ps-none"
+    assert.deepEqual([(await w.tick()).error, w.notices()], [null, []])
+    restore()
     await w.tick()
     assert.equal(w.notices().length, 1)
   })
