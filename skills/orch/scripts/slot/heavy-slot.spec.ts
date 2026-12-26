@@ -2986,7 +2986,6 @@ describe("필요한 메모리", () => {
     const large = () => spaced(101, 4)
     for (const [name, left, kept, ...earlier] of [
       ["남은 허용량보다 무겁다", 1, 0, wide()],
-      ["긴 줄에서도 남은 허용량보다 무겁다", 1, 0, spaced(101, 2, { weight: 3, lane: "long" })],
       ["같은 줄의 무거운 검사 뒤에 막혔다", 1, 0, wide(), spaced(103, 2)],
       ["무거운 검사와 줄이 다르다", 1, 1, wide(), spaced(103, 2, { lane: "long" })],
       ["둘이 이어받을 수 있다", 4, 2, spaced(101, 2), spaced(103, 2)],
@@ -2999,6 +2998,11 @@ describe("필요한 메모리", () => {
       assert.equal(capacity(), kept, name)
       for (const each of [...earlier, c]) await each.cleanup()
     }
+    const long = [spaced(101, 2, { weight: 3, lane: "long" }), spaced(102, 4, { lane: "long" })]
+    await released(1, ...long)
+    assert.equal((await long[1].claimMachine(true)).ok, false)
+    assert.equal(capacity(), 0, "긴 줄에서도 남은 허용량보다 무겁다")
+    for (const each of long) await each.cleanup()
     const [idle, b, c] = [large(), spaced(103, 2), spaced(102, 4)]
     await released(1, idle, b, c)
     await idle.markIdle(true)
