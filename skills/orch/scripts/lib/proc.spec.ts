@@ -40,10 +40,11 @@ import {
   withRunDeadline,
 } from "./proc.ts"
 import type { RunOptions, RunResult } from "./proc.ts"
+import { errno, fakeGroups, groupWorld, PID } from "../../tests/helpers/group-world.ts"
+import type { Grandchild, Sent, WorldOptions } from "../../tests/helpers/group-world.ts"
 
 const ARGV = ["/bin/tool", "x"]
 const ok = (stdout = ""): RunResult => ({ code: 0, stdout, stderr: "", timedOut: false })
-const errno = (code: string, message = code) => Object.assign(new Error(message), { code })
 
 // stopChildren 이 적은 신호, 기억한 자식, routeLaunches 로 등록한 함수는 모듈에 남는다. 이를 바꾸는 테스트는 모듈을 새로 읽는다
 let copies = 0
@@ -205,20 +206,6 @@ describe("작업 폴더와 실행 직전의 판정", () => {
   })
 })
 
-type Sent = [pid: number, signal: NodeJS.Signals | 0 | undefined]
-// 음수 pid(그룹)에 온 신호를 적고, groups 에 남은 그룹만 살아 있다고 답한다. 실제 신호는 보내지 않는다.
-// onSignal 이 신호를 받은 그룹을 끝낸다. pid 가 살아 있는 프로세스는 groups 에 -pid 로 둔다
-function fakeGroups(t: TestContext, groups: Set<number>, onSignal: (pid: number, signal: NodeJS.Signals) => void = () => {}): Sent[] {
-  const sent: Sent[] = []
-  t.mock.method(process, "kill", (pid: number, signal?: NodeJS.Signals | 0) => {
-    if (signal !== 0) sent.push([pid, signal])
-    if (!groups.has(-pid)) throw errno("ESRCH")
-    if (signal) onSignal(-pid, signal)
-    return true
-  })
-  return sent
-}
-
 describe("그룹 신호와 stopChildren", () => {
   // 신호를 받으면 react 가 정한 대로 끝나는 가짜 자식. 돌려주는 값이 종료 코드나 신호이고, null 이면 무시한다
   function fakeChild(sent: Sent[], pid: number | undefined, react: (signal: NodeJS.Signals) => number | NodeJS.Signals | null = (signal) => signal) {
@@ -362,55 +349,13 @@ describe("그룹 신호와 stopChildren", () => {
 })
 
 describe("runAsync 로 끊은 그룹에 남은 손자", () => {
-  const PID = 100
-  const settle = () => new Promise((resolve) => setImmediate(resolve))
   type Proc = typeof import("./proc.ts")
 
-  // 띄운 자식(pid 100)은 TERM 에 바로 끝나고, 그룹에는 grandchild 가 정한 손자가 남는다.
-  //   none      손자가 없어 자식과 함께 그룹이 사라진다
-  //   stubborn  TERM 을 무시하고 KILL 에만 끝난다
-  // 시계는 가짜이고 KILL 유예는 기본 10초다
-  function world(t: TestContext, proc: Proc, grandchild: "none" | "stubborn") {
-    t.mock.timers.enable({ apis: ["setTimeout", "setInterval", "Date"], now: 0 })
-    const groups = new Set([PID])
-    const open = new Set(["stdout", "stderr"])
-    const pipe = (name: string) => Object.assign(new EventEmitter(), { destroy: () => void (open.delete(name) && open.size === 0 && child.emit("close", child.exitCode, child.signalCode)) })
-    const child = Object.assign(new EventEmitter(), {
-      pid: PID,
-      exitCode: null as number | null,
-      signalCode: null as NodeJS.Signals | null,
-      stdin: Object.assign(new EventEmitter(), { end: () => {} }),
-      stdout: pipe("stdout"),
-      stderr: pipe("stderr"),
-      kill: (signal: NodeJS.Signals) => (sent.push([PID, signal]), end(null, signal), true),
-    })
-    const end = (code: number | null, signal: NodeJS.Signals | null) => {
-      if (child.exitCode !== null || child.signalCode !== null) return
-      child.exitCode = code
-      child.signalCode = signal
-      if (grandchild === "none") groups.delete(PID)
-      child.emit("exit", code, signal)
-    }
-    const sent = fakeGroups(t, groups, (_pid, signal) => {
-      if (signal === "SIGKILL") groups.delete(PID)
-      queueMicrotask(() => end(null, signal))
-    })
-    // 테스트가 끝나면 이 모듈이 process 에 건 처리기를 뗀다. 남기면 실제 종료 때 돈다
-    const before = process.listeners("exit")
-    const exitHandlers = () => process.listeners("exit").filter((listener) => !before.includes(listener))
-    t.after(() => {
-      for (const listener of exitHandlers()) process.off("exit", listener)
-    })
+  function world(t: TestContext, proc: Proc, grandchild: Grandchild, opts: WorldOptions = {}) {
+    const w = groupWorld(t, grandchild, opts)
     let result: RunResult | null = null
-    const run = (opts: RunOptions) => void proc.runAsyncWith(() => child as unknown as ChildProcess, ARGV, opts, false).then((r) => (result = r))
-    // 시계를 50ms 씩 민다. 그사이의 비동기 처리도 마친다
-    const pass = async (ms: number) => {
-      for (let left = ms; left > 0; left -= 50) {
-        t.mock.timers.tick(Math.min(left, 50))
-        await settle()
-      }
-    }
-    return { groups, child, end, sent, run, pass, exitHandlers, result: () => result }
+    const run = (given: RunOptions) => void proc.runAsyncWith(w.start, ARGV, given, false).then((r) => (result = r))
+    return { ...w, run, result: () => result }
   }
 
   const TERM: Sent = [-PID, "SIGTERM"]
@@ -424,7 +369,7 @@ describe("runAsync 로 끊은 그룹에 남은 손자", () => {
       if (how === "시간 초과") await w.pass(300)
       if (how === "signal") stop.abort()
       if (how === "출력 한도 초과") w.child.stdout.emit("data", Buffer.from("12345"))
-      await settle()
+      await w.settle()
       assert.equal(w.result()?.code, { "시간 초과": 124, signal: 143, "출력 한도 초과": 1 }[how])
       assert.equal(w.result()?.timedOut, how === "시간 초과")
       await w.pass(9_950)
@@ -443,10 +388,9 @@ describe("runAsync 로 끊은 그룹에 남은 손자", () => {
     await w.pass(50)
     assert.deepEqual(w.result(), { code: 124, stdout: "", stderr: "", timedOut: true })
     assert.equal(w.exitHandlers().length, 0)
-    const kill = process.kill as unknown as { mock: { callCount: () => number } }
-    const asked = kill.mock.callCount()
+    const asked = w.asked()
     await w.pass(20_000)
-    assert.equal(kill.mock.callCount(), asked, "끝난 그룹을 계속 확인한다")
+    assert.equal(w.asked(), asked, "끝난 그룹을 계속 확인한다")
     assert.deepEqual(w.sent, [TERM])
   })
 
@@ -508,6 +452,45 @@ describe("runAsync 로 끊은 그룹에 남은 손자", () => {
     await w.pass(80_000)
     assert.deepEqual(w.sent, [])
     assert.equal(w.exitHandlers().length, 0)
+  })
+
+  test("남은 그룹을 기다리는 타이머는 이 프로세스가 끝나는 것을 막지 않는다", async (t) => {
+    const w = world(t, await freshProc(), "stubborn")
+    w.run({ group: true, timeoutMs: 300 })
+    assert.equal(w.holding(), 1, "시간 제한 타이머를 세지 못했다")
+    await w.pass(300)
+    assert.equal(w.result()?.code, 124)
+    assert.equal(w.holding(), 0)
+    await w.pass(10_000)
+    assert.deepEqual(w.sent, [TERM, KILL], "기다리지 않고 잊었다")
+  })
+
+  test("KILL 뒤에도 그룹이 남아 보이면 더 확인하지 않고 잊는다", async (t) => {
+    const proc = await freshProc()
+    const w = world(t, proc, "stuck")
+    w.run({ group: true, timeoutMs: 300 })
+    await w.pass(10_350)
+    assert.deepEqual(w.sent, [TERM, KILL])
+    assert.equal(w.exitHandlers().length, 0)
+    const asked = w.asked()
+    await w.pass(20_000)
+    assert.equal(w.asked(), asked, "KILL 을 보낸 그룹을 계속 확인한다")
+    await proc.stopChildren("SIGTERM", 0)
+    assert.deepEqual(w.sent, [TERM, KILL])
+  })
+
+  test("그룹이 아닌 명령은 TERM 을 무시해도 끊는 중인 그룹으로 기억하지 않고, 유예 뒤 자식에만 KILL 을 보낸다", async (t) => {
+    const w = world(t, await freshProc(), "stubborn", { ignoresTerm: true })
+    w.run({ timeoutMs: 300 })
+    await w.pass(5_000)
+    assert.equal(w.result(), null)
+    assert.equal(w.exitHandlers().length, 0)
+    await w.pass(5_300)
+    assert.equal(w.result()?.code, 124)
+    assert.deepEqual(w.sent, [
+      [PID, "SIGTERM"],
+      [PID, "SIGKILL"],
+    ])
   })
 
   test("그룹이 아닌 명령은 자식에만 TERM 을 보내고 남은 손자를 찾지 않는다", async (t) => {
