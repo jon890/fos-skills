@@ -1,0 +1,92 @@
+// 대기 항목의 첫 원인 줄과, 여러 항목이 함께 기다리는 원인을 묶은 줄을 실제 register 로 본다.
+//
+// 실행: node --test extensions/work-board/tests/wait-causes-pane.spec.ts
+
+import assert from "node:assert/strict"
+import { test } from "node:test"
+import { byKey, elements, liveRun, paneHarness, textOf } from "./pane-harness.ts"
+
+const step = (text: string, done = false) => ({ text, done })
+const item = (id: string, status: string, lines: string[], extra: object = {}) => ({ id, title: id + " 항목", status, details: lines.map((line) => step(line)), ...extra })
+const openPr = (number: number, title: string) => ({ number, title, headRefName: "b" + number, mergeStateStatus: "CLEAN", statusCheckRollup: [] })
+
+async function drawn(items: object[], prs: object[] = []) {
+  const pane = await paneHarness({ files: { "/repo/board.json": JSON.stringify({ items }) }, run: liveRun({ prs }) })
+  await pane.start()
+  return { tree: await pane.render(), calls: pane.state.calls }
+}
+const keysOf = (node: any) => node.props.children.map((child: any) => child.props.key)
+// 이름과 나머지 글 사이의 빈칸은 columnGap 이다
+const causeOf = (tree: unknown, id: string) =>
+  byKey(byKey(tree, "item-" + id), "cause-line")!
+    .props.children.map(textOf)
+    .join(" ")
+const groupTexts = (tree: unknown) =>
+  elements(tree)
+    .filter((one) => /^wait-cause-\d+$/.test(one.props.key ?? ""))
+    .map((line) => line.props.children.map(textOf).join(" "))
+
+test("대기 항목은 접힌 채로 제목 바로 아래 한 줄에 첫 원인을 보이고, 진행 중 항목과 원인이 없는 항목에는 줄이 없다", async () => {
+  const { tree } = await drawn([item("a", "wait", ["1. 구현", "2. [wait: 기획 답] 문구", "3. [wait: PR #12 머지]"]), item("b", "wait", ["1. 구현"]), item("c", "doing", ["1. [wait: 디자인]"])])
+  assert.deepEqual(keysOf(byKey(tree, "item-a")).slice(0, 3), ["head", "cause", "bar"])
+  assert.equal(causeOf(tree, "a"), "기다림: 기획 답")
+  assert.equal(byKey(byKey(tree, "item-b"), "cause"), undefined)
+  assert.equal(byKey(byKey(tree, "item-c"), "cause"), undefined)
+})
+
+test("원인 줄과 묶은 줄의 글은 모두 줄바꿈하지 않고 자른다", async () => {
+  const long = "아주 긴 이름 ".repeat(20).trim()
+  const { tree } = await drawn([item("a", "wait", ["1. [wait: PR #12 머지]"]), item("b", "wait", ["1. [wait: PR #12 머지]"])], [openPr(12, long)])
+  for (const key of ["cause", "wait-cause-0"]) {
+    const line = byKey(tree, key)
+    const outer = elements(line).filter((one) => one.type === "Text")
+    assert.ok(outer.length > 0)
+    assert.ok(outer.every((one) => one.props.wrap === "truncate"))
+    assert.ok(elements(line).every((one) => !one.props.flexWrap))
+  }
+})
+
+test("같은 PR 을 기다리는 항목이 둘 이상이면 대기 묶음 맨 위 한 줄에 진행 중 항목까지 센 항목 수와, 그보다 많으면 단계 수를 보인다", async () => {
+  const { tree } = await drawn([
+    item("a", "wait", ["1. [wait: PR #12 머지]", "2. 배포 (#12 deploy)"]),
+    item("b", "wait", ["1. [wait: #12 merge]"]),
+    item("c", "doing", ["1. 구현", "2. 머지 (#12 merge)"]),
+    item("d", "wait", ["1. [wait: 디자인]"]),
+  ])
+  assert.deepEqual(groupTexts(tree), ["PR #12 를 기다림 · 항목 3개(진행 중 1) · 단계 4개"])
+  assert.deepEqual(keysOf(byKey(tree, "section-wait")).slice(1), ["wait-causes", "item-a", "item-b", "item-d"])
+})
+
+test("이미 읽은 PR 제목, 없으면 그 PR 을 가진 항목의 제목을 번호 앞에 두고 그 때문에 명령을 더 부르지 않는다", async () => {
+  const waits = [item("a", "wait", ["1. [wait: PR #12 머지]", "2. [wait: PR #13 머지]"]), item("b", "wait", ["1. [wait: PR #12 머지]", "2. [wait: PR #13 머지]"])]
+  const owner = item("c", "doing", ["1. 구현"], { pr: 13, title: "주문 조회" })
+  const { tree, calls } = await drawn([...waits, owner], [openPr(12, "결제 정리")])
+  assert.deepEqual(groupTexts(tree), ["결제 정리 PR #12 를 기다림 · 항목 2개", "주문 조회 PR #13 을 기다림 · 항목 2개"])
+  assert.equal(causeOf(tree, "a"), "기다림: 결제 정리 PR #12 머지")
+  const plain = await drawn([owner], [openPr(12, "결제 정리")])
+  assert.deepEqual(calls, plain.calls)
+})
+
+test("다른 저장소의 같은 번호 PR 은 따로 묶고, 저장소 이름을 붙이며, 이 저장소의 PR 제목을 쓰지 않는다", async () => {
+  const wait = ["1. [wait: PR #12 머지]"]
+  const other = { "feature-repo": "/work/other" }
+  const { tree } = await drawn([item("a", "wait", wait), item("b", "wait", wait), item("c", "wait", wait, other), item("d", "wait", wait, other)], [openPr(12, "결제 정리")])
+  assert.deepEqual(groupTexts(tree), ["결제 정리 PR #12 를 기다림 · 항목 2개", "other PR #12 를 기다림 · 항목 2개"])
+  assert.equal(causeOf(tree, "c"), "기다림: other PR #12 머지")
+})
+
+test("원인이 많으면 많이 막는 순서로 세 줄만 보이고 나머지 개수를 적는다", async () => {
+  const causes = ["가", "나", "다", "라", "마"]
+  const lines = (count: number) => causes.slice(0, count).map((name, i) => i + 1 + ". [wait: " + name + "]")
+  const { tree } = await drawn([item("a", "wait", lines(5)), item("b", "wait", lines(5)), item("c", "wait", ["1. [wait: 마]"])])
+  assert.deepEqual(groupTexts(tree), ["마를 기다림 · 항목 3개", "가를 기다림 · 항목 2개", "나를 기다림 · 항목 2개"])
+  assert.equal(textOf(byKey(tree, "wait-cause-rest")), "함께 기다리는 원인 2개 더 있음")
+})
+
+test("대기 항목이 없어도 진행 중 항목이 함께 기다리는 원인은 대기 묶음에 보이고, 함께 기다리는 원인이 없으면 줄이 없다", async () => {
+  const shared = await drawn([item("a", "doing", ["1. [wait: 2026-11-30 09:00]"]), item("b", "doing", ["1. [wait: 2026-11-30 09:00]"])])
+  assert.match(textOf(byKey(shared.tree, "section-wait")), /^대기 {2}02026-11-30 09:00 을 기다림 · 항목 2개\(진행 중 2\)$/)
+  const alone = await drawn([item("a", "doing", ["1. [wait: 디자인]"])])
+  assert.equal(byKey(alone.tree, "section-wait"), undefined)
+  assert.deepEqual(groupTexts((await drawn([item("a", "wait", ["1. [wait: 디자인]"])])).tree), [])
+})
