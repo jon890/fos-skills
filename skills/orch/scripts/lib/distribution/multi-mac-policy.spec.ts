@@ -31,6 +31,7 @@ import {
 } from "./multi-mac-policy.ts"
 import { machinePolicyProblems } from "./machine-policy.schema.ts"
 import { repoConfigProblems } from "./repo-peers.schema.ts"
+import { withGitExec } from "../../../../../modules/kit/git-exec.ts"
 import { makeFixture, offline, POLICY, REPO_CONFIG, withEnv } from "../../../tests/fixtures/multi-mac.ts"
 import { withFull } from "../orca.ts"
 
@@ -564,11 +565,15 @@ describe("multi-mac-policy 셸 명령 판정", () => {
     t.after(() => rmSync(fx.root, { recursive: true, force: true }))
     const asked: string[] = []
     const send = "orchestration send --on peer-mac --to term_peer --body b"
+    // 공통 git 폴더를 읽지 못하면 공개 여부를 기억하지 않아 부를 때마다 조회한다
+    const noGit = () => ({ code: 128, stdout: "", stderr: "" })
     const read = (GH: string | undefined, done: { status: number; stdout: string }, judge = (given: Context) => judgeOrca(orcaCall(shellWords(send)), given)) =>
       withEnv({ ...fx.env, GH }, () =>
-        offline(
-          () => judge({ ...ctx({ policy, repo: "someone/oss" }), cwd: fx.repo, visibility: undefined }).allow,
-          (command, args, opts) => (asked.push(`${opts.cwd === fx.repo} ${command} ${args.join(" ")}`), done),
+        withGitExec(noGit, () =>
+          offline(
+            () => judge({ ...ctx({ policy, repo: "someone/oss" }), cwd: fx.repo, visibility: undefined }).allow,
+            (command, args, opts) => (asked.push(`${opts.cwd === fx.repo} ${command} ${args.join(" ")}`), done),
+          ),
         ),
       )
     assert.equal(read("/fake/gh", { status: 0, stdout: "PUBLIC\n" }), true)
