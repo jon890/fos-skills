@@ -680,6 +680,7 @@ export async function distributeTick(repo: string, run: string, deps: Deps = {},
   const plan = distributePlan(repo)
   // 같은 설정 문제는 한 번만 알린다. 문제가 풀리면 기억을 지워 다음 문제를 다시 알린다. 새 문제는 알림이 간 뒤 configTold 가 적는다
   const memo = readMemo(repo)
+  const cleared: DistributeMemo = {}
   const tellOnce = (slot: NoticeMemo, text: string) => {
     const known = (memo[slot] ?? "") === text
     if (!known && text) {
@@ -687,23 +688,28 @@ export async function distributeTick(repo: string, run: string, deps: Deps = {},
       return
     }
     deps.settled?.(slot)
-    if (!known) writeMemo(repo, { [slot]: "" })
+    if (!known) cleared[slot] = ""
   }
   const dropped = plan.state === "on" ? plan.dropped.map((row) => `${row.id}: ${row.why}`).join(" | ") : ""
   const configNote = plan.state === "problem" ? plan.text : dropped ? `후보에서 뺀 인스턴스가 있다. ${dropped}` : ""
-  tellOnce("configNote", configNote)
   let env: Env | null = null
   let envNote = ""
-  if (plan.state === "on") {
-    try {
-      env = handoffEnv(repo, boardPath(repo))
-    } catch (e) {
-      if (!(e instanceof Refused) && !(e instanceof ClaimError)) throw e
-      envNote = oneLine(e)
+  try {
+    tellOnce("configNote", configNote)
+    if (plan.state === "on") {
+      try {
+        env = handoffEnv(repo, boardPath(repo))
+      } catch (e) {
+        if (!(e instanceof Refused) && !(e instanceof ClaimError)) throw e
+        envNote = oneLine(e)
+      }
     }
+    // configNote 와 따로 기억한다. 후보에서 뺀 인스턴스가 바뀌어도 그대로인 이 이유를 다시 알리지 않는다
+    tellOnce("envNote", envNote)
+  } finally {
+    // 두 칸의 settled 를 부른 뒤 한 번에 비운다. 먼저 비우다 던지면 뒤 칸의 settled 를 부르지 못한다
+    if (Object.keys(cleared).length > 0) writeMemo(repo, cleared)
   }
-  // configNote 와 따로 기억한다. 후보에서 뺀 인스턴스가 바뀌어도 그대로인 이 이유를 다시 알리지 않는다
-  tellOnce("envNote", envNote)
   if (plan.state !== "on" || !env) return notices
   await retrySends(env, now, notices, log)
   // 넘길 인스턴스를 적지 않은 머신은 받기만 한다. 받은 인계 처리와 장부 맞추기까지만 한다

@@ -21,6 +21,8 @@ import { log, oneLine } from "./shared.ts"
 
 export type DistributeDeps = { tick?: typeof distributeTick; relay?: typeof relaySyncTick; offline?: boolean }
 
+const UNSAVED = "주 Run 에 알린 설정 문제를 기록하지 못했다"
+
 export async function distributeStep(ctx: StepContext, _state: StepState, deps: DistributeDeps = {}): Promise<StepResult> {
   if (!ctx.primary) return {}
   const { report, errors } = reporter(ctx)
@@ -68,9 +70,9 @@ export async function distributeStep(ctx: StepContext, _state: StepState, deps: 
       const settled = (slot: string) => void delete told[slot]
       await tell(await (deps.tick ?? distributeTick)(ctx.repo, ctx.primary, { settled }, log))
     }
-    if (unsaved !== null) report("distribute", "주 Run 에 알린 설정 문제를 기록하지 못했다", { detail: unsaved })
-    // 적지 못한 것이 남은 채 쓰기를 다시 해 보지 않은 틱(offline)은 실패가 이어진 것으로 둔다
-    else if (Object.keys(told).length === 0 && Object.keys(ctx.previous).some((key) => key === "distribute" || key.startsWith("distribute@"))) report("distribute", null)
+    if (unsaved !== null) report("distribute", UNSAVED, { detail: unsaved })
+    // offline 틱은 쓰기를 다시 해 보지 않으므로 앞 틱의 쓰기 실패를 풀린 것으로 보지 않는다
+    else if (Object.entries(ctx.previous).some(([key, why]) => (key === "distribute" || key.startsWith("distribute@")) && !(offline && String(why).startsWith(UNSAVED)))) report("distribute", null)
   } catch (e) {
     report("distribute", oneLine(e))
   }

@@ -71,6 +71,13 @@ test("질문 전달 틱을 분배보다 먼저 부르고, GitHub 에 닿지 않�
   )
 })
 
+test("GitHub 에 연결되지 않는 틱은 앞 틱의 기록 실패를 남기고 다른 오류는 푼다", async () => {
+  const told = { "told:distribute": JSON.stringify({ envNote: "이유" }) }
+  const offline = (why: string) => distributeStep(ctx("run_main", { ...told, "distribute@run_main": why }), {} as StepState, { relay: async () => [], offline: true })
+  assert.equal("distribute@run_main" in ((await offline("주 Run 에 알린 설정 문제를 기록하지 못했다: EISDIR")).errors ?? {}), false)
+  assert.equal((await offline("질문 장부를 읽지 못했다")).errors?.["distribute@run_main"], null)
+})
+
 test("주 Run 이 없는 루프는 분배 단계를 돌지 않는다", async () => {
   const result = await distributeStep(ctx(null), {} as StepState, {
     relay: async () => assert.fail("주 Run 없이 질문 전달을 부르면 안 된다"),

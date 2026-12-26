@@ -243,6 +243,44 @@ describe("분배 설정과 경계", () => {
     assert.match(readFileSync(memo, "utf8"), /env-z/)
   })
 
+  test("기록에 쓰지 못하는 동안 두 설정 문제가 함께 풀렸다가 다시 생기면 기록에 없던 문제를 다시 알린다", async () => {
+    const w = world()
+    const set = (id: string) => writeFileSync(w.a.machineConfig, JSON.stringify({ distribute: { instances: [{ id }] } }))
+    const policy = w.a.env.ORCH_MULTI_MAC_POLICY!
+    const whole = readFileSync(policy, "utf8")
+    const board = join(w.a.repo, ".orch", "store", "board")
+    mkdirSync(board, { recursive: true })
+    const sends = true
+    const got = await delivered(w, [
+      { sends, arrange: () => set("env-y") },
+      {
+        sends,
+        arrange: () => {
+          mkdirSync(join(board, `distribute.json.${process.pid}.tmp`, "x"), { recursive: true })
+          breakPolicy(w)
+        },
+      },
+      {
+        sends,
+        arrange: () => {
+          set(B.id)
+          writeFileSync(policy, whole)
+        },
+      },
+      {
+        sends,
+        arrange: () => {
+          set("env-y")
+          breakPolicy(w)
+        },
+      },
+    ])
+    assert.deepEqual(
+      got.map((texts) => texts.filter((text) => text === "self 칸").length),
+      [0, 1, 0, 1],
+    )
+  })
+
   test("알린 문제를 기록하지 못하는 동안 이유가 바뀌면 바뀐 이유를 알린다", async () => {
     const w = world()
     mkdirSync(join(w.a.repo, ".orch", "store", "board", "distribute.json"), { recursive: true })
