@@ -506,6 +506,9 @@ const PASSING_MARKS = [
   "````md\n```\n🔴 **P1** 예시\n```\n````",
   "- ```md\n  🔴 **P1** 예시\n  ```",
   "> ```\n> 🔴 **P1** 앞 지적의 예시\n> ```",
+  // 🟢 는 막는 등급의 표시가 아니다
+  "- 🟢 **P1** 제목: 반영됨",
+  "🟢 P2 해결",
 ]
 // 새 지적이 없다는 영수증이 지난 지적을 요약하거나 등급을 설명한 글
 const CLEAN_SUMMARIES = [
@@ -600,6 +603,10 @@ test("긴 본문의 등급도 되짚지 않고 읽는다", () => {
   }
 })
 
+// P4 를 🟢, P5 를 ⚪ 로 적는 자동 리뷰의 첫 줄
+const GREEN_P4 = "🟢 P4 - 가볍게 반영해 주세요 (반영 후 머지)"
+const GREEN_AND_WHITE = [`${GREEN_P4}\n\n이름이 아쉽다`, "⚪ P5 - 사소하지만 반영해 주세요 (반영 후 머지)\n\n오타가 있다", "🟢 **P4** 제목"]
+
 test("해결한 줄 댓글은 가장 높은 등급으로 보고, 등급을 읽지 못하면 막는다", () => {
   const rows = (body: string, once?: "docs"): Partial<BotReviewData> => ({
     comments: [receipt(OLD)],
@@ -613,12 +620,19 @@ test("해결한 줄 댓글은 가장 높은 등급으로 보고, 등급을 읽�
     "![P3 Badge] 첫 지적\n![P1 Badge] 둘째 지적",
     "> 🟡 **P3** 앞 지적",
     "저장이 깨진다\n\n- 🟡 **P3** 이름도 아쉽다",
+    "🟢 잘 된 점",
+    "🟢 **P1** 제목",
+    `${GREEN_P4}\n\n🟠 P2 - 저장이 깨진다`,
+    `저장이 깨진다\n\n${GREEN_P4}`,
   ]) {
     assert.equal(judge(rows(body)).ok, false, body)
   }
-  for (const body of ["🟡 **P3** 제목", "🟡 **P3 보통**\n설명", "<!-- 표식 -->\n1. 🟡 P3 제목", "![P3 Badge] 제목", "> 🔴 **P1** 앞 지적\n\n🟡 **P3** 제목"]) assert.ok(judge(rows(body)).ok, body)
+  for (const body of ["🟡 **P3** 제목", "🟡 **P3 보통**\n설명", "<!-- 표식 -->\n1. 🟡 P3 제목", "![P3 Badge] 제목", "> 🔴 **P1** 앞 지적\n\n🟡 **P3** 제목", ...GREEN_AND_WHITE])
+    assert.ok(judge(rows(body)).ok, body)
   // 문서 PR 도 P1 표시는 등급을 읽은 지적이라 재리뷰를 받는다
   assert.equal(judge(rows("🔴 **P1** 제목", "docs")).ok, false)
+  // P 번호가 없는 🟢 는 등급을 모르는 지적이라 문서 PR 에서는 해결만 본다
+  assert.ok(judge(rows("🟢 잘 된 점", "docs")).ok)
 })
 
 test("등급 표시 하나가 든 봇 댓글도 반영하지 않기로 한 지적으로 고를 수 있다", () => {
@@ -1185,6 +1199,7 @@ test("줄 댓글이 모두 P3 이하인 빈 봇 리뷰는 지적으로 세지 �
   const ok = (...args: Parameters<typeof rows>) => judge(rows(...args)).ok
   assert.equal(ok([p3]), true)
   assert.equal(ok([p3, thread("🔵 **P4** 제목")]), true)
+  assert.equal(ok(GREEN_AND_WHITE.map((body) => thread(body))), true)
   assert.equal(rereviewNotNeeded(rows([p3]), trustedBots!), true)
 
   assert.equal(ok([p3], { comments: { totalCount: 2 } }), false, "줄 댓글을 일부만 읽었다")
