@@ -9,7 +9,7 @@
 //     멈춤 확인이 이번 틱에 사용 한도로 본 worker 도(구조화 worker 포함) 멈춤으로 보지 않는다. 지난 한도 알림이 아니라 지금 화면을 봐서 회복한 worker 는 다시 본다.
 //     선택 창(core/screen.ts 의 choicePrompt)이 뜬 worker 에는 재촉을 보내지 않는다. 사람이 골라야 하므로 다음 틱의 WORKER-IDLE 로 코디네이터에게만 알린다.
 //     worker: idle 로 처음 멈춘 dispatch 에는 `orch worker send --no-reply` 로 「지시서의 다음 단계를 이어서 하고, 막혔으면 orch worker ask 로 묻는다」를 한 번 보낸다.
-//     갔는지 모르면(종료 코드 4) 보낸 것으로 적어 다시 재촉하지 않는다. 그대로 멈춰 있으면 다음 틱의 WORKER-IDLE 이 알린다.
+//     갔는지 모르면(lib/pr/conflicts.ts 의 lostReason) 보낸 것으로 적어 다시 재촉하지 않는다. 그대로 멈춰 있으면 다음 틱의 WORKER-IDLE 이 알린다.
 //     답하지 않은 질문이 있는 worker 는 멈춤이 아니라서 보내지 않는다. 그 말이 간 뒤에도 같은 멈춤이면 그 worker 를 띄운 Run 에 WORKER-IDLE 을 한 번 쓴다.
 //     exited 는 그 말 없이 바로 WORKER-IDLE 이다. text 는 `<dispatch> <idle 또는 exited> <움직임 뒤 분 또는 ->분 <워크트리 이름 또는 -> <터미널 또는 ->` 이다.
 //     다시 알리는 때와 재촉 기록은 lib/advance/movement.ts 의 「알림 기록」 이다.
@@ -32,6 +32,7 @@ import { collectBoardMovement, collectWorkers, idleItemNotices, idleNotices, liv
 import { parseMovement, type IdleRecord, type Movement, type ScreenMark } from "../../core/movement.schema.ts"
 import { makeParent, orchDir, pathOf } from "../../lib/paths.ts"
 import { stateFile } from "../../lib/state-layout.ts"
+import { lostReason } from "../../lib/pr/conflicts.ts"
 import { run as runCommand } from "../../lib/proc.ts"
 import { inFlight, readRefresh, refreshFile } from "../../lib/queue/refresh.ts"
 import { sendNotice } from "../../lib/coordinator/run-notice.ts"
@@ -49,10 +50,11 @@ import type { Lookup, OwnPr, Prs, Waiting } from "./shared.ts"
 const ORCH_BIN = fileURLToPath(new URL("../../../bin/orch.ts", import.meta.url))
 const IDLE_NUDGE = "지시서의 다음 단계를 이어서 하고, 막혔으면 orch worker ask 로 묻는다"
 
-// 4 는 이미 갔을 수 있어 실패로 던지지 않는다. 던지면 앞 기록으로 되돌아가 다음 틱에 또 재촉한다
+// 갔는지 모르면 이미 갔을 수 있어 실패로 던지지 않는다. 던지면 앞 기록으로 되돌아가 다음 틱에 또 재촉한다
 function nudgeIdle(dispatch: string): void {
   const done = runCommand([process.execPath, "--disable-warning=ExperimentalWarning", ORCH_BIN, "worker", "send", "--dispatch", dispatch, "--no-reply", "--body", IDLE_NUDGE])
-  if (done.code === 4) log(`orch-loop: ${dispatch} 에 이어 하라는 말이 갔는지 모른다(종료 코드 4). 다시 보내지 않는다`)
+  const lost = lostReason(done)
+  if (lost) log(`orch-loop: ${dispatch} 에 이어 하라는 말이 갔는지 모른다(${lost}). 다시 보내지 않는다`)
   else if (done.code !== 0) throw new Error(`worker send 가 ${done.code} 로 끝났다: ${oneLine(done.stderr || done.stdout)}`)
 }
 

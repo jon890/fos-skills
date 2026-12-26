@@ -667,3 +667,313 @@ test("함께 쓰지 못하는 옵션과 phase 가 없는 계획 폴더는 검사
   for (const args of [["plan1-x", "--staged", phase], ["--staged", phase, "--audit"], ["--staged", phase, "--require-verification"], ["plan2-y"], []])
     assert.equal(verify(repo, args).code, 2, args.join(" "))
 })
+
+// 작업 항목이 고치는 테스트를 실행하지 않는다는 위반 수
+const missed = (command: string, spec: string, files: Record<string, string> = {}) => matching(violations(command, SOURCE, spec, { files }), `실행하지 않는다: ${spec}`)
+
+test("바로 부른 jest, vitest, pytest 가 다른 폴더만 돌리면 막는다", () => {
+  const spec = "src/auth/a.spec.ts"
+  for (const command of [
+    "npx jest src/other",
+    "npx vitest run src/other",
+    "npx vitest src/other",
+    "pnpm exec jest src/other",
+    "npx jest src/other\nnpx vitest run src/none",
+    "npx jest ./src/other/",
+    "npx jest src/auth/b.spec",
+  ])
+    assert.equal(missed(command, spec).length, 1, command)
+  for (const command of ["pytest src/other", "python3 -m pytest src/other", "pytest-3 src/other"]) assert.equal(missed(command, "src/auth/test_a.py").length, 1, command)
+  assert.match(missed("npx jest src/other", spec)[0], /명령의 경로에 이 파일이나 그 폴더를 넣는다: npx jest src\/other$/)
+})
+
+test("바로 부른 jest, vitest, pytest 가 그 테스트를 돌리거나 범위를 확실히 읽지 못하면 막지 않는다", () => {
+  const spec = "src/auth/a.spec.ts"
+  for (const command of [
+    "npx jest",
+    "npx jest src/auth",
+    "npx jest ./src/auth/",
+    "npx jest auth",
+    "npx jest AUTH/A",
+    "npx jest 'src/(auth|other)/'",
+    "npx jest src/other src/auth",
+    "npx jest src/auth/a.spec.ts",
+    "npx vitest run src/auth/a",
+    "npx vitest related src/other/b.ts --run",
+    "npx jest --findRelatedTests src/other/b.ts",
+    "npx jest --config src/other/jest.config.ts",
+    "npx jest --selectProjects src/other",
+    "npx jest --projects src/other -- src/auth",
+    "npx jest --unknown src/other",
+    "npx jest $CHANGED",
+    'npx jest "$(git diff --name-only)"',
+    "npx vitest --project src/other",
+    "npx vitest run --dir src src/auth",
+    "npx vitest run src/other\npnpm test",
+    "npx jest src/other && npx jest src/auth",
+    "npx mocha src/other",
+    "npx jest --watchAll false",
+    "npx vitest --watch false",
+    "npx jest --ci false src/auth",
+    "npx jest '([a-z]+/?)+[.]test'",
+    "npx vitest run src/a*",
+    "npx jest '^src/auth'",
+    "npx jest '.*.*.*.*x'",
+    "npx jest src/other\njust test",
+    "npx jest src/other\ntimeout 600 pnpm test",
+    "npx jest src/other && npx turbo run test",
+    "npx jest src/other\nfor i in 1 2; do pnpm test; done",
+    "npx jest src/other\npnpm ci:all",
+    "npx jest src/other\ndocker compose run web pnpm test",
+    "npx jest --runInBand --maxWorkers 2 -t src/auth src/other",
+    "npx jest --run-in-band src/other",
+    "npx vitest run --reporter dot --coverage src/other",
+    "npx jest -- src/other",
+    "npx jest 'src/(other|none)/'",
+    "npx jest --ci false src/other",
+    "npx jest '^src/other'",
+    "npx jest src/other\npnpm lint:all && npx tsc --noEmit\ngit status",
+    "npx vitest run 'src/(auth|other)/'",
+    "npx jest src/other\npnpm run ci",
+    "npx jest src/other\npnpm build:test",
+  ])
+    assert.deepEqual(violations(command, SOURCE, spec), PASSES, command)
+  const python = "web/src/auth/test_a.py"
+  for (const command of [
+    "pytest",
+    "pytest .",
+    "pytest web",
+    "pytest web/src/auth::TestA",
+    "pytest --ignore web/src/other",
+    "pytest --cov web/src/other",
+    "pytest --pyargs other.pkg",
+    "cd web && pytest src/auth",
+    "cd web && python -m pytest -q src",
+    "cd web\npytest src/auth",
+    "cd /work/web && pytest src/auth",
+    "cd $ROOT/web && pytest src",
+    "uv run --directory web pytest src/auth",
+    "pytest web/src/a*",
+    "pytest */src/[a-c]*",
+    "pytest @args.txt",
+    "{ cd web && pytest src/auth; }",
+    "{ cd web && npm run lint; } && pytest src/auth",
+    "if [ -d web ]; then cd web && pytest src/auth; fi",
+    "for d in web api; do cd $d && pytest src/auth && cd ..; done",
+    "(cd other && npm run lint) && pytest web/src/auth",
+    "(cd other && npm run lint); pytest web/src",
+    "pytest --rootdir web/src/other -m 'not slow' web/src",
+  ])
+    assert.deepEqual(violations(command, SOURCE, python), PASSES, command)
+  for (const command of ["pytest -k auth src/other", "pytest src/other::TestA", "pytest src/o*", "cd web\npytest src/other", "{ pytest src/other; }"])
+    assert.deepEqual(violations(command, SOURCE, python), PASSES, command)
+  // 변경 파일을 glob 으로 적으면 어느 파일인지 모른다
+  assert.deepEqual(violations("npx jest lib/auth", SOURCE, "src/**/*.spec.ts"), PASSES)
+})
+
+test("이름이 테스트가 아닌 보조 파일을 함께 고쳐도 경로만 준 명령을 막지 않는다", () => {
+  for (const helper of ["src/test/test-utils.tsx", "src/__tests__/test-utils.ts", "tests/test-helpers.ts"]) {
+    const entries: [string, string][] = [SOURCE, "src/auth/a.spec.ts", helper].map((rel) => [rel, "수정"])
+    const work = `### 1. ${entries.map(([rel]) => `\`${rel}\``).join(", ")} 를 고친다`
+    assert.deepEqual(inspect(work, "npx jest src/auth", entries).violations, PASSES, helper)
+  }
+})
+
+test("cd 로 옮긴 폴더의 패키지 스크립트에 넘긴 경로도 작업 항목의 테스트와 맞춰 본다", () => {
+  const scripts = {
+    e2e: "vitest run",
+    e2e_all: "vitest run && echo done",
+    e2e_pw: "playwright test",
+    e2e_nested: "npm run e2e --",
+    e2e_moved: "cd app && vitest run",
+    e2e_lint: "vitest run && eslint",
+    e2e_env: "NODE_ENV=test vitest run",
+  }
+  const files = { "web/package.json": JSON.stringify({ scripts }), "web/src/other/b.spec.ts": "" }
+  const spec = "web/src/auth/a.spec.ts"
+  for (const command of ["npm run e2e src/other", "npm run e2e -- src/other", "pnpm e2e src/other", "yarn e2e src/other"]) assert.equal(missed(`cd web && ${command}`, spec, files).length, 1, command)
+  for (const command of [
+    "npm run e2e",
+    "npm run e2e src/auth",
+    "npm run e2e -- auth",
+    "npm run e2e_all src/other",
+    "npm run e2e_lint src/other",
+    "npm run e2e_moved src/other",
+    "npm run e2e --prefix app src/other",
+    "npm run e2e -- --project other",
+    "pnpm run e2e_pw src/auth",
+    "pnpm run e2e_pw auth",
+    "pnpm e2e_pw a.spec.ts:12",
+    "pnpm e2e_pw other src/auth",
+    "npm run e2e src/other && npm run e2e src/auth",
+    "npm run e2e -- --watch false",
+    "npm --silent run e2e src/other",
+    "pnpm run e2e_pw src/other",
+    "npm run e2e_nested -- src/other",
+    "npm run e2e_env -- --silent=true src/other",
+  ])
+    assert.deepEqual(violations(`cd web && ${command}`, SOURCE, spec, { files }), PASSES, command)
+})
+
+test("한 줄 전체가 테스트의 실패를 덮는 꼴이면 한 번 묶었어도 막는다", () => {
+  for (const command of [
+    "(pnpm test || true)",
+    "{ pnpm test || true; }",
+    "pnpm test; true",
+    "pnpm test || echo x",
+    "(pnpm test; true)",
+    "{ pnpm test || echo x; }",
+    "( pnpm test || echo '실패' )",
+    "cd web && pnpm test || true",
+  ])
+    assert.equal(matching(violations(command), `테스트 실패를 무시하는 명령: ${command} (`).length, 1, command)
+  for (const block of ["pnpm lint\npnpm test || echo x", "set -e\npnpm test || echo x"]) assert.equal(matching(violations(block), "무시하는 명령").length, 1, block)
+  assert.equal(matching(violations("set -e\npnpm test\npnpm test:db:down || true"), "무시하는 명령").length, 1)
+  assert.match(matching(violations("(pnpm test || true)"), "무시하는 명령")[0], /를 뺀다\)$/)
+})
+
+test("테스트가 실패하면 줄도 실패하거나 테스트가 아닌 명령의 실패만 덮으면 막지 않는다", () => {
+  for (const command of [
+    "pnpm test || { echo fail; exit 1; }",
+    "pnpm test || (echo fail; exit 1)",
+    "pnpm test || echo fail && exit 1",
+    "pnpm test || { echo fail; false; }",
+    "pnpm test || exit 1",
+    "pnpm test || exit $?",
+    "pnpm test || failed=1; exit $failed",
+    "pnpm test || { failed=1; echo fail; }; exit $failed",
+    "pnpm test || { notify; echo fail; }",
+    "pnpm test || pnpm test",
+    "pnpm test || echo retry && pnpm test",
+    "pnpm test || (echo retry; pnpm test)",
+    "pnpm test || echo fail >> failed.txt",
+    "(rm x || true) && pnpm test",
+    "(rm x || true); pnpm test",
+    "{ rm x || echo none; } && pnpm test",
+    "command -v pnpm || echo none; pnpm test",
+    "pnpm lint; true; pnpm test",
+    "pnpm test; echo $?",
+    "pnpm test; code=$?; true; exit $code",
+    "pnpm test || exit 1; true",
+    "pnpm test || { echo fail; exit 1; }; true",
+    "pnpm test && ok=1 || echo fail",
+    "pnpm test && ok=1 && break || echo retry",
+    "pnpm test && ok=1; true",
+    "set -e; pnpm test; true",
+    "(set -e; pnpm test; true)",
+    "cd web && set -o errexit; pnpm test; true",
+    "for i in 1 2; do\n  pnpm test && exit 0 || echo retry\ndone\nexit 1",
+    "for i in 1 2; do\n  pnpm test && { ok=1; break; } || echo retry\ndone\n[ $ok = 1 ]",
+    "pytest || echo retry; pytest --lf",
+    "pnpm test || echo retry\npnpm test",
+    "pnpm test || export FAILED=1; true",
+    "pnpm test || ((failed++)); true",
+    "pnpm test || errors+=1; true",
+    "pnpm test || touch .failed; true",
+    "pnpm test && true",
+    "true && pnpm test",
+    "echo 'pnpm test || true' && pnpm test",
+    "pnpm test # || echo x",
+    "pnpm test --grep 'a || echo'",
+    "if ! pnpm test; then echo fail; exit 1; fi",
+    "pnpm test $(cat list || true)",
+    "set -e\npnpm test; true",
+    "npx jest --json --outputFile=o.json || echo done\njq -e .success o.json",
+    "pnpm test; true\npnpm lint",
+    'set -e\npnpm test\npnpm test:db:down || echo "이미 내려갔다"',
+    "pnpm test\npnpm test:db:down; true",
+    "swift test\npnpm test:db:down || echo x",
+    "time pnpm test\npnpm test:db:down || echo x",
+    "trap 'exit 1' ERR\npnpm test; true",
+    "pnpm test || echo retry\npnpm test --retry=2",
+    "(pnpm test 2>&1 || true) | grep -q ok",
+    "(rm x); (pnpm test)",
+  ])
+    assert.deepEqual(matching(violations(command), "무시하는 명령"), PASSES, command)
+})
+
+test("목록 보기, 컴파일만 하기, 미리 보기는 테스트 실행이 아니다", () => {
+  const listed = [
+    "npx playwright test --list, pnpm playwright test --list, npx vitest list, pnpm vitest list src, npx jest --listTests, pnpm test --listTests, go test -list .",
+    "go test -list=. ./..., go test --list ., go test -c, go test -c -o a.test ./pkg, go test -n ./..., cargo test --no-run, cargo test -- --list, make -n test",
+    "gmake -kn test, make --just-print test, make --recon test, pytest --co, pytest -q --co, python3 -m pytest --co, pytest --setup-plan, pytest --fixtures, pytest --markers",
+    "tox -l, tox --listenvs, tox list, nox -l, nox --list, mocha --list-files, phpunit --list-tests, ctest -N, ctest --show-only=json-v1, deno test --no-run",
+    "dotnet test --list-tests, dotnet test -t",
+  ].flatMap((line) => line.split(", "))
+  for (const command of listed) assert.equal(kind(command), "other", command)
+  const done = matching(violations("npx playwright test --list"), "검증 절에 테스트 실행 명령이 없다")
+  assert.equal(done.length, 1)
+  assert.match(done[0], /옵션이나 하위 명령을 뺀다: npx playwright test --list$/)
+  assert.match(violations("npx vitest list").join("\n"), /하위 명령을 뺀다: npx vitest list$/m)
+  const files = { "web/package.json": JSON.stringify({ scripts: { e2e: "playwright test" } }) }
+  assert.equal(matching(violations("cd web && npm run e2e -- --list", SOURCE, TEST, { files }), "검증 절에 테스트 실행 명령이 없다").length, 1)
+  assert.deepEqual(violations("npx playwright test --list\nnpx playwright test"), PASSES)
+  for (const command of ["npm publish --dry-run", "make -n deploy", "pnpm lint --help", "pnpm list vitest", "npm list jest", "dotnet list test"])
+    assert.match(violations(command).join("\n"), /완료할 수 없다\)$/m, command)
+})
+
+test("같은 글자라도 그 실행기에서 다른 뜻인 옵션은 테스트 실행이다", () => {
+  for (const command of [
+    "pytest -n 4, pytest -c pytest.ini, pytest -l, npx vitest run list, npx vitest -t list, npx jest -c jest.config.js, npx jest list, npx playwright test list",
+    "npx playwright test -c a.ts, go test -count=1 ./..., go test -cover ./..., go test -run List ./..., go test ./... -args -list, cargo test list, cargo test -- --nocapture",
+    "make -C pkg test, make -j4 test, make -fnew.mk test, tox -e list, tox -- -l, nox -s tests -- -l, ctest -n, dotnet test -c Release, deno test --no-check",
+    "npm test -- -n, node --test",
+  ].flatMap((line) => line.split(", ")))
+    assert.equal(kind(command), "test", command)
+})
+
+test("점으로 셸 파일을 읽는 명령은 테스트인지 모르는 명령이 아니다", () => {
+  assert.equal(kind(". ./env.sh"), "other")
+  assert.equal(matching(violations(". ./env.sh\npnpm lint"), "검증 절에 테스트 실행 명령이 없다").length, 1)
+  assert.deepEqual(violations(". ./env.sh\npnpm test"), PASSES)
+})
+
+test("폴더를 옮긴 뒤 부른 검사 스크립트도 테스트로 센다", () => {
+  const files = { "scripts/check-a.sh": "", "scripts/build.sh": "", "tests/run.sh": "", "tests/setup.sh": "", "tests/test-a.sh": "", "scripts/check-b.py": "", "web/tools/check-c.sh": "" }
+  for (const command of [
+    "cd scripts && bash check-a.sh",
+    "cd scripts && bash ../scripts/check-a.sh",
+    "cd scripts && ./check-a.sh",
+    "cd scripts && python3 check-b.py",
+    "cd web && bash ../scripts/check-a.sh",
+    "cd tests && bash test-a.sh",
+    "cd scripts\nbash scripts/check-a.sh",
+  ])
+    assert.deepEqual(violations(command, SOURCE, TEST, { files }), PASSES, command)
+  for (const command of [
+    "cd scripts && bash build.sh",
+    "cd scripts && bash check-none.sh",
+    "cd web/tools && bash check-c.sh",
+    "cd tests && bash setup.sh",
+    "cd scripts && bash ../../scripts/check-a.sh",
+  ])
+    assert.equal(matching(violations(command, SOURCE, TEST, { files }), "검증 절에 테스트 실행 명령이 없다").length, 1, command)
+})
+
+test("다른 모듈의 테스트만 뺀 Gradle 명령은 테스트로 센다", () => {
+  const web = "web/src/test/ATest.java"
+  for (const command of ["gradle :web:test --exclude-task :api:test", "gradle build --exclude-task :api:test", "./gradlew build -x :api:check", "gradle test --exclude-task=:api:test"])
+    assert.deepEqual(violations(command, SOURCE, web), PASSES, command)
+  assert.deepEqual(violations("cd backend && ./gradlew build -x :api:test", SOURCE, "backend/web/src/test/ATest.java"), PASSES)
+  assert.deepEqual(violations("gradle :web:test -x :api:test", SOURCE, "web/src/test/java/com/acme/api/OrderApiTest.java"), PASSES)
+  // 이름이 `api` 로 끝나는 다른 모듈은 api 모듈이 아니다
+  assert.deepEqual(violations("gradle :web-api:test -x :api:test", SOURCE, "web-api/src/test/ATest.java"), PASSES)
+  const removed: [string, string][] = [
+    [SOURCE, "수정"],
+    [web, "수정"],
+    ["api/src/test/ATest.java", "삭제"],
+  ]
+  assert.deepEqual(inspect(`### 1. \`${SOURCE}\` 와 \`${web}\` 을 고친다`, "gradle :web:test -x :api:test", removed).violations, PASSES)
+  for (const command of [
+    "gradle build -x :web:test",
+    "gradle :web:build -x :web:test",
+    "gradle :web:check -x :web:test",
+    "gradle :web:test -x :web:test",
+    "gradle build -x test",
+    "gradle :web:test -x test",
+    "gradle assemble -x :api:test",
+    "gradle -m build -x :api:test",
+  ])
+    assert.equal(matching(violations(command, SOURCE, web), "검증 절에 테스트 실행 명령이 없다").length, 1, command)
+  assert.equal(matching(violations("cd backend && ./gradlew build -x :api:test", SOURCE, "backend/api/src/test/ATest.java"), "검증 절에 테스트 실행 명령이 없다").length, 1)
+})

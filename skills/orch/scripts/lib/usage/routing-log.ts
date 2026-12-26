@@ -4,7 +4,7 @@
 // 머지 뒤 마무리(recordRouting)가 멈추면, 마무리가 그 PR 을 놓은 뒤(finishHolds)의 훑기가 적는다. 마무리의 다른 실패로 줄이 없는 PR 도 같다.
 //
 // 첫 리뷰: routing.review_sources 의 출처마다 그 계정의 첫 리뷰를 읽는다. 옛 키(review_author, review_pattern, size_pattern)는 표 출처 하나다.
-//     table   P1~P5 표(또는 pattern 캡처 다섯 개)가 있는 첫 리뷰·댓글
+//     table   P1~P5 표(또는 pattern 캡처 다섯 개)가 있는 첫 리뷰·댓글. 크기 등급만 있는 댓글은 첫 리뷰로 보지 않고 size_grade 를 읽는 데 쓴다
 //     badges  그 계정의 첫 PR 리뷰에 달린 인라인 댓글의 `![P0 Badge]` 꼴 배지 수(P0~P3). 리뷰보다 먼저 「문제 없음」 댓글(clean_pattern,
 //             기본 Codex 봇의 「Didn't find any major issues」)이 있으면 모두 0 이다
 //     출처마다 척도가 달라 first_reviews 에 출처와 시각을 함께 남긴다. first_review 와 리뷰 뒤 커밋은 가장 이른 출처의 것이다.
@@ -260,13 +260,13 @@ function reviews(repo: string, target: { host: string; slug: string }, pr: numbe
         const counts = attempt(() => reviewCounts(body, source.pattern))
         const grade = source.size_pattern ? attempt(() => new RegExp(source.size_pattern!, "m").exec(body)?.[1] ?? null) : null
         if (!counts && !grade) continue
-        // 표나 크기 꼴이 든 리뷰와 댓글은 모두 한 회차다. 첫 리뷰 판정은 그 가운데 첫 것만 쓴다
+        // 표나 크기 꼴이 든 리뷰와 댓글은 모두 한 회차다. 첫 리뷰는 지적 표가 있는 첫 것이고, 크기 등급은 표가 없어도 처음 나온 것을 쓴다
         round(source, row)
-        if (counts) observe(source, row, counts)
-        if (!first) continue
-        first = false
-        if (counts) found.push({ source: source.author, at: at(row), counts })
         size ??= grade
+        if (!counts) continue
+        observe(source, row, counts)
+        if (first) found.push({ source: source.author, at: at(row), counts })
+        first = false
       }
       continue
     }
@@ -498,11 +498,12 @@ function fromSessions(rows: LaunchHistory[], history: LaunchHistory[], ended: nu
   return { total: found.every((t) => t) ? sumTokens(found as Tokens[]) : null, each, usage }
 }
 
-// 두 세션 기록 모두 못 읽을 때만 쓴다. 파일이 dispatch 시작보다 오래됐으면 null 이고 이유를 stale 로 남긴다.
+// 세션 기록으로 PR 합을 내지 못할 때만 쓴다. fromSessions 와 같이 dispatch 하나라도 세션을 찾지 못하면 null 이다.
+// 파일이 dispatch 시작보다 오래됐으면 null 이고 이유를 stale 로 남긴다.
 function fromOrcaUsage(rows: LaunchHistory[], history: LaunchHistory[], ended: number): { tokens: Tokens | null; stale: boolean } {
   const dir = process.env.ORCA_USAGE_DIR ?? join(homedir(), "Library", "Application Support", "Orca")
   const total = { input: 0, output: 0, cache_read: 0, cache_write: 0 }
-  let found = false
+  const found = new Set<string>()
   const worktrees = attempt(() => {
     const got = orcaJson<Json>(["worktree", "list"], { timeoutMs: 10_000 })
     if (!got.ok || !Array.isArray(got.data.worktrees) || got.data.truncated) throw new Error("워크트리 조회 실패")
@@ -532,11 +533,11 @@ function fromOrcaUsage(rows: LaunchHistory[], history: LaunchHistory[], ended: n
           ? [session.totalInputTokens, session.totalOutputTokens, session.totalCacheReadTokens, session.totalCacheWriteTokens]
           : [session.totalInputTokens - session.totalCachedInputTokens, session.totalOutputTokens, session.totalCachedInputTokens, 0]
       if (!counts.every((n) => typeof n === "number" && Number.isFinite(n) && n >= 0)) return { tokens: null, stale: false }
-      found = true
+      found.add(row.dispatch)
       for (const [i, key] of (["input", "output", "cache_read", "cache_write"] as const).entries()) total[key] += counts[i]
     }
   }
-  return { tokens: found ? total : null, stale: false }
+  return { tokens: rows.every((row) => found.has(row.dispatch)) ? total : null, stale: false }
 }
 
 export type Collected = { tokens: Tokens | null; tokens_source: TokensSource; each: Map<string, Tokens | null>; usage: Map<string, SessionUsage> }

@@ -1,5 +1,6 @@
 // 보드 항목의 단계 줄과 대기 사유. 보드 창(register.js)과 orch 의 세션 마무리(skills/orch/scripts/session/report.ts)가 같은 판정을 쓴다.
 // 훅이 불러오므로 Node 내장 모듈을 불러오지 않는다.
+import { waitEventOf, waitTimeMs } from "../../../skills/orch/scripts/core/step-ready.ts"
 import { STEP, hideEventTag, parseEventTag, stageTag } from "./event-tags.js"
 import { parseStepMark } from "./step-marks.js"
 import { hiddenStageLine, prRowsOf, rowMerged, rowText } from "../../../modules/work-board/pr-rows.ts"
@@ -115,4 +116,80 @@ export function externalWaitReasons(item) {
     .filter((row) => !rowMerged(row) && external(String(row["wait-note"] ?? row.wait ?? "")))
     .map(rowText)
   return [...steps, ...prs]
+}
+
+const MERGE_CONDITION = /^(?:PR\s+)?#([1-9]\d*)\s+(?:머지|merge)$/i // 자동 완료(skills/orch/scripts/lib/board/board-ops.ts 의 mergeWaitStep)와 같은 꼴만 받는다
+const WAIT_TAIL = /(?:\s*대기(?:\s*중)?|(?:을|를)?\s*기다(?:림|리는\s*중))$/
+const EVENT_LABELS = { pr: "열기", merge: "머지", deploy: "배포", release: "릴리스" }
+
+// 번호가 걸린 PR 줄의 저장소, 없으면 feature-repo. 보드 창의 foreignPr 과 같은 기준이다
+function prRepo(item, number) {
+  const home = item["feature-repo"] || ""
+  const linked = prRowsOf(item).flatMap((row) => row.prs.filter((pr) => pr.number === number).map((pr) => pr.repo || home))
+  return linked.length === 0 || linked.includes(home) ? home : linked[0]
+}
+
+function prCause(item, number, event) {
+  return { kind: "pr", text: `PR #${number} ${EVENT_LABELS[event]}`, pr: number, event, repo: prRepo(item, number) }
+}
+
+function textCause(item, value) {
+  const whole = value.replace(/\s+/g, " ").trim()
+  const text = whole.replace(WAIT_TAIL, "").trim() || whole
+  if (!text) return null
+  const merge = MERGE_CONDITION.exec(text)
+  if (merge) return prCause(item, Number(merge[1]), "merge")
+  const at = waitTimeMs(text)
+  if (at !== null) return { kind: "time", text, at }
+  const name = waitEventOf(text)
+  return name === null ? { kind: "text", text } : { kind: "event", text, name }
+}
+
+function rowCause(item, row) {
+  const mark = parseStepMark(row.raw)
+  if (mark?.mark === "ask") return null
+  if (mark?.condition) return textCause(item, mark.condition)
+  const tag = parseEventTag(row.raw)
+  if (tag) return prCause(item, Number(tag.pr), tag.event)
+  if (mark?.mark !== "wait" && !WAIT_WORDS.test(row.text)) return null
+  return textCause(item, mark ? mark.body : stepBody(row.text))
+}
+
+// 기다림의 원인. 열린 줄마다 무엇을 기다리는지 하나씩 읽어 줄 순서대로 낸다. 인자는 보드 항목 목록뿐이고 완료 항목은 뺀다.
+//   - [wait: <조건>] 은 조건, 조건 없는 [wait] 는 줄 끝 사건 꼬리표나 본문, 표시 없는 줄은 사건 꼬리표나 기다림 낱말이 든 본문을 읽는다
+//   - [ask] 는 사용자에게 물을 단계라 원인이 아니다. PR 줄(pr-rows)의 기다림은 접힌 보기에도 그 줄에 보이므로 넣지 않는다
+// 값: { id, status, step(단계 번호, 참고 줄이면 null), kind, text(보일 글) } 와 종류마다의 칸
+//   - pr: pr(번호), event(pr, merge, deploy, release), repo(다른 저장소의 주 checkout 경로일 수 있다. 적지 않은 항목은 빈 글)
+//   - time: at(ms), event: name, text: 더 없음
+export function waitCauses(items) {
+  return items
+    .filter((item) => item.status !== "done")
+    .flatMap((item) =>
+      stepRowsWithRaw(item)
+        .filter((row) => row.state !== "done")
+        .flatMap((row) => {
+          const cause = rowCause(item, row)
+          return cause ? [{ id: item.id, status: item.status, step: parseStep(row.raw)?.number ?? null, ...cause }] : []
+        }),
+    )
+}
+
+// 항목 둘 이상이 함께 기다리는 원인. 항목이 많은 순서, 같으면 단계가 많은 순서, 그것도 같으면 보드에 나온 순서다.
+// PR 은 사건이 달라도 저장소와 번호가 같으면 하나로 묶는다. root(이 보드의 주 checkout)를 주면 그 경로를 적은 PR 을 저장소를 적지 않은 PR 과 같게 본다.
+// 값: { cause(첫 원인), items(항목 수), doing(그 가운데 진행 중 항목 수), steps(단계 수. 참고 줄은 세지 않는다) }
+export function waitCauseGroups(causes, root = "") {
+  const groups = new Map()
+  for (const found of causes) {
+    const cause = found.kind === "pr" && found.repo === root ? { ...found, repo: "" } : found
+    const key = JSON.stringify(cause.kind === "pr" ? ["pr", cause.repo, cause.pr] : [cause.kind, cause.text])
+    const group = groups.get(key) ?? { cause, ids: new Set(), doing: new Set(), steps: 0 }
+    group.ids.add(cause.id)
+    if (cause.status === "doing") group.doing.add(cause.id)
+    if (cause.step !== null) group.steps += 1
+    groups.set(key, group)
+  }
+  return [...groups.values()]
+    .filter((group) => group.ids.size > 1)
+    .map(({ cause, ids, doing, steps }) => ({ cause, items: ids.size, doing: doing.size, steps }))
+    .sort((a, b) => b.items - a.items || b.steps - a.steps)
 }

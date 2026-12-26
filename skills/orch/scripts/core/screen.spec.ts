@@ -1,4 +1,4 @@
-// core/screen.ts 의 마지막 메시지 묶음과 멈춤 해시, 오류 줄과 끊김 줄의 판정을 본다. 나머지 화면 판정은 nudge-worker.spec.ts 가 본다.
+// core/screen.ts 의 마지막 메시지 묶음과 멈춤 해시, 오류 줄과 끊김 줄, 작업 줄의 판정을 본다. 나머지 화면 판정은 nudge-worker.spec.ts 가 본다.
 
 import assert from "node:assert/strict"
 import { describe, test } from "node:test"
@@ -238,4 +238,92 @@ test("줄임표가 든 지난 입력과 쓰다 만 글은 작업 중이 아니�
   assert.equal(claude("> Wait… 테스트부터 고쳐", "❯ "), "idle")
   assert.equal(claude("❯ 계속해", "❯ Wait… 테스트부터 고쳐"), "draft")
   assert.equal(readScreen(["› Wait… 테스트부터 고쳐", "• 테스트를 고쳤다.", "› Ask Codex to do anything", "  ? for shortcuts"]).state, "idle")
+})
+
+describe("작업 줄과 입력란이 멀리 떨어진 화면", () => {
+  const SPINNER = "✳ Thinking… (4m 2s · ↓ 9k tokens)"
+  const todos = (count: number) => Array.from({ length: count }, (_, i) => (i === 0 ? "  ⎿  ◼ 할 일 1" : `     ◻ 할 일 ${i + 1}`))
+  const agents = (count: number) => Array.from({ length: count }, (_, i) => `  ◯ Explore  화면 ${i + 1} 을 조사한다`)
+  const claude = (above: string[], below: string[] = []) => ["❯ 화면 판정을 고쳐", ...above, "───", "❯ ", "───", "  ⏵⏵ auto mode on", ...below]
+  const state = (lines: string[]) => readScreen(lines).state
+
+  test("작업 줄과 입력란 사이의 할 일 목록이 길어도 작업 중이다", () => {
+    for (const count of [0, 7, 8, 9, 10, 12, 30]) assert.equal(state(claude(["⏺ 고친다.", SPINNER, ...todos(count)])), "working", `${count}줄`)
+    assert.equal(state(claude(["⏺ 고친다.", "● Thinking… (3s · ↓ 1k tokens)", ...todos(12)])), "working", "고정된 점으로 그린 작업 줄")
+    assert.equal(state(["• 고친다.", "• Working (3s • esc to interrupt)", ...todos(12), "› Ask Codex to do anything", "  ? for shortcuts"]), "working", "Codex")
+  })
+
+  test("입력란 아래의 하위 에이전트 목록이 길면 작업 중이고, 입력란이 끝 줄 밖으로 밀리면 unknown 이다", () => {
+    for (const count of [7, 8, 9]) assert.equal(state(claude(["⏺ 고친다.", SPINNER], agents(count))), "working", `${count}줄`)
+    for (const count of [10, 12]) assert.equal(state(claude(["⏺ 고친다.", SPINNER], agents(count))), "unknown", `${count}줄`)
+  })
+
+  test("입력란에서 40줄까지만 찾는다", () => {
+    // 입력란 바로 위에 테두리 한 줄이 있어 목록이 38줄이면 작업 줄이 40줄째다
+    assert.equal(state(claude(["⏺ 고친다.", SPINNER, ...todos(38)])), "working")
+    assert.equal(state(claude(["⏺ 고친다.", SPINNER, ...todos(39)])), "idle")
+  })
+
+  test("두 줄로 나뉜 작업 줄도 찾는다", () => {
+    assert.equal(state(claude(["⏺ 고친다.", "✳ Thinking… (4m 2s · ↓ 9k tokens", "· thought for 3s)", ...todos(12)])), "working")
+  })
+
+  test("끝난 작업 줄 위와 마지막 메시지 묶음 밖의 작업 줄은 세지 않는다", () => {
+    assert.equal(state(claude(["⏺ 고쳤다.", "✻ Cooked for 2s", ...todos(12)])), "idle", "끝난 작업 줄")
+    assert.equal(state(claude([SPINNER, "✻ Cooked for 2s", ...todos(12)])), "idle", "끝난 작업 줄 위")
+    assert.equal(state(claude([SPINNER, "⏺ 고쳤다.", ...todos(12)])), "idle", "앞 묶음")
+    assert.equal(state(claude([SPINNER, "❯ 계속해", ...todos(12)])), "idle", "지난 입력 위")
+  })
+
+  test("답변 본문과 지난 입력에 있는 비슷한 글은 세지 않는다", () => {
+    for (const line of [
+      "⏺ Loading… 문구를 고쳤다.",
+      "  ✳ Thinking… (3s · esc to interrupt)",
+      "  • Working (3s • esc to interrupt)",
+      "  화면에 esc to interrupt 가 있다.",
+      "❯ Wait… 테스트부터 고쳐",
+      "❯ esc to interrupt 를 찾아",
+    ])
+      assert.equal(state(claude([line, ...todos(12)])), "idle", line)
+  })
+})
+
+describe("입력란 가까이에 있는 작업 줄과 비슷한 글", () => {
+  const claude = (above: string[], input = "❯ ") => readScreen([...above, "───", input, "───", "  ⏵⏵ auto mode on"]).state
+
+  test("문장 속의 「esc to interrupt」 는 작업 중이 아니다", () => {
+    for (const line of ["⏺ 화면에 esc to interrupt 가 보이면 작업 중이다.", "⏺ 고쳤다.\n  화면에 esc to interrupt 가 있다.", "❯ esc to interrupt 를 찾아", "> 화면의 (esc to interrupt) 를 찾아"])
+      assert.equal(claude(line.split("\n")), "idle", line)
+    assert.equal(claude(["⏺ 고쳤다."], "❯ esc to interrupt 를 찾아"), "draft")
+    assert.equal(readScreen(["• 화면에 esc to interrupt 가 있다.", "› Ask Codex to do anything", "  ? for shortcuts"]).state, "idle")
+  })
+
+  test("끝난 작업 줄 위에 인용한 작업 줄은 작업 중이 아니다", () => {
+    for (const line of ["  ✳ Thinking… (3s · esc to interrupt)", "  • Working (3s • esc to interrupt)"]) assert.equal(claude(["⏺ 화면은 이렇다.", line, "✻ Cooked for 2s"]), "idle", line)
+    assert.equal(claude(["✻ Cooked for 2s", "❯ 계속해", "✳ Thinking… (3s · esc to interrupt)"]), "working", "끝난 뒤 다시 시작했다")
+  })
+
+  test("도는 작업 줄에 든 「for 3s」 꼴은 끝난 작업 줄이 아니다", () => {
+    for (const lines of [
+      ["✳ Thinking… (4m 2s · ↓ 9k tokens", "· thought for 3s)"],
+      ["✳ Thinking… (4m 2s · ↓ 9k tokens", "· thought for 3s · esc to interrupt)"],
+      ["✳ Waiting for 30s to pass… (12s · esc to interrupt)"],
+      ["✻ Waiting for 30s to pass… (12s · esc to interrupt)"],
+      ["✳ Thinking… (4m 2s · ↓ 9k tokens)", "* Slept for 5s"],
+    ])
+      assert.equal(claude(["⏺ a", ...lines]), "working", lines.join(" / "))
+  })
+
+  test("긴 공백이 든 줄도 바로 판정한다", () => {
+    const started = performance.now()
+    assert.equal(claude([`⏺ a${" ".repeat(100_000)}b`]), "idle")
+    assert.ok(performance.now() - started < 1_000)
+  })
+
+  test("에이전트가 그린 「esc to interrupt」 는 그대로 작업 중이다", () => {
+    for (const line of ["✻ Thinking… (esc to interrupt)", "  Compacting (esc to interrupt)", "  • Working (3s)", "• Investigating code (12s • esc to interrupt)", "  esc to interrupt)"])
+      assert.equal(claude([line]), "working", line)
+    for (const line of ["  ⏵⏵ auto mode on · esc to interrupt", "  ⏵⏵ auto mode on (shift+tab to cycle)     esc to interrupt", "  esc to interrupt"])
+      assert.equal(readScreen(["⏺ 고친다.", "✻ Cooked for 2s", "───", "❯ ", "───", line]).state, "working", line)
+  })
 })

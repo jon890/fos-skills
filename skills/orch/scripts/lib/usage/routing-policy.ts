@@ -283,10 +283,11 @@ function finishRow(id: string, now: number, allowed: PolicyCandidate[], cohorts:
   const history = previous?.history ?? []
   // 뺀 모델이 저장돼 있으면 읽을 때 null 이 된다. 그때는 표의 첫 후보에서 다시 시작한다
   // 저장한 기본 후보가 후보군에 없으면(옛 세대 등) 같은 계열의 지금 세대, 그것도 없으면 표의 첫 후보로 옮긴다. 남기면 추첨이 멈춘다
+  // 표의 첫 후보도 후보군에 없으면 옮겨도 추첨이 멈추므로 저장한 기본 후보를 그대로 둔다. 목록이 돌아오면 이력과 맞는 채로 이어진다
   const stored = history.length > 0 ? (previous?.default_candidate ?? null) : null
-  const successor = [stored, stored && normalizePolicyCandidate(stored, models)].find((key) => key && allowed.some((candidate) => sameCandidate(candidate, key)))
-  const current = successor ?? tableFirst(table, id, models)
-  const receiver = current && allowed.some((candidate) => sameCandidate(candidate, current)) ? current : null
+  const first = tableFirst(table, id, models)
+  const receiver = [stored, stored && normalizePolicyCandidate(stored, models), first].find((key) => key && allowed.some((candidate) => sameCandidate(candidate, key))) ?? null
+  const current = receiver ?? stored ?? first
   const shares = allowed.map((candidate) => ({ ...candidate, rank: findRanked(ranked.candidates, candidate)?.rank ?? null }))
   const ratios = assignRatios(shares, receiver)
   const candidates = storedCandidates(ranked.candidates, cohorts.candidates, allowed, ratios)
@@ -300,8 +301,8 @@ function finishRow(id: string, now: number, allowed: PolicyCandidate[], cohorts:
   let changedAt = previous?.changed_at ?? null
   let changeReason = previous?.change_reason ?? null
   let nextHistory = [...history]
-  if (stored && current && receiver && !sameCandidate(stored, current)) {
-    nextHistory = [...nextHistory, { from: stored, to: current, at: now, reason: MIGRATED_REASON }]
+  if (stored && receiver && !sameCandidate(stored, receiver)) {
+    nextHistory = [...nextHistory, { from: stored, to: receiver, at: now, reason: MIGRATED_REASON }]
     previousDefault = stored
     changedAt = now
     changeReason = MIGRATED_REASON

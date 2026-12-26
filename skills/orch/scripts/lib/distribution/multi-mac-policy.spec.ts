@@ -443,6 +443,15 @@ describe("multi-mac-policy 셸 명령 판정", () => {
     assert.equal(allowed("x=$(grep -c '(' f); ssh build-server"), true)
   })
 
+  test("변수를 펼친 줄의 주석에 아포스트로피가 있어도 다음 줄의 원격 접속을 막는다", () => {
+    assert.equal(allowed("echo ${x} # it's\nssh peer-host # it's"), false)
+  })
+
+  test("호출 앞에 둔 대입의 값이 여러 줄이어도 뒤의 원격 호출을 막는다", () => {
+    for (const command of ["NOTE='첫 줄\n둘째 줄' orca terminal list --on peer-mac", "env NOTE='첫 줄\n둘째 줄' ORCA_ENVIRONMENT=peer-mac orca terminal list", "NOTE='첫 줄\n둘째 줄' ssh peer-host"])
+      assert.equal(allowed(command), false, command)
+  })
+
   test("원격 셸로 상대 맥의 주소나 이름에 닿는 명령은 막는다", () => {
     for (const command of ["ssh user@100.64.0.9 ls", "scp file peer-host:/tmp/", "curl http://100.64.0.9:8080/"]) {
       assert.equal(allowed(command), false, command)
@@ -600,6 +609,16 @@ describe("multi-mac-policy 셸 명령 판정", () => {
     )
   })
 
+  test("ssh 설정을 풀지 못해도 -o 로 적은 경유지와 빈칸으로 이은 접속 호스트를 본다", () => {
+    const target = (args: string) => remoteShellTarget(shellWords(args), { ok: true, value: POLICY }, "ssh", () => [])
+    for (const args of ["-o ProxyJump=me@peer-host:22 build-server ls", "-o 'HostName peer-host' build-server ls"]) assert.equal(target(args), "peer-host", args)
+  })
+
+  test("붙여 쓴 -F 의 설정 파일도 별칭을 푸는 데 써 상대를 가리키는 별칭을 막는다", () => {
+    const resolve = (sshArgs: string[]) => (sshArgs.includes("-Fpeer.conf") ? ["100.64.0.9"] : [])
+    assert.equal(remoteShellTarget(shellWords("-Fpeer.conf review-alias ls"), { ok: true, value: POLICY }, "ssh", resolve), "100.64.0.9")
+  })
+
   test("ssh -G 의 답에서 접속 호스트와 거쳐 가는 호스트만 읽고, 실패한 조회와 옵션 꼴의 이름은 읽지 않는다", () => {
     const asked: string[] = []
     const read = (host: string, status = 0) =>
@@ -625,6 +644,14 @@ describe("multi-mac-policy 셸 명령 판정", () => {
     )
     assert.equal(verdict.allow, true)
     assert.deepEqual(asked, ["-G a 3000", "-G b 2000"])
+  })
+
+  test("같은 별칭을 앞에서 다른 설정으로 풀었어도 뒤의 설정이 상대를 가리키면 막는다", () => {
+    const verdict = offline(
+      () => judgeShell("ssh review-alias ls; ssh -F peer.conf review-alias ls", ctx()),
+      (_command, args) => ({ status: 0, stdout: `hostname ${args.includes("peer.conf") ? "100.64.0.9" : "review-host"}\n` }),
+    )
+    assert.match(verdict.allow ? "" : verdict.reason, /상대 맥\(100\.64\.0\.9\)/)
   })
 
   test("등록한 상대 코디네이터로의 send 와 로컬 호출은 통과한다", () => {
@@ -900,6 +927,10 @@ describe("multi-mac-policy 설정과 보조 함수", () => {
     assert.equal(parseGithubRemote("https://git.example.com/a/b.git"), null)
     assert.equal(parseGithubRemote("저장소 주소가 아니다"), null)
     assert.deepEqual(parseRemote("git@github-personal:jon890/fos-skills.git"), { host: "github-personal", repo: "jon890/fos-skills" })
+  })
+
+  test("소유자와 저장소 이름에 하이픈과 점이 있어도 이름을 끝까지 읽는다", () => {
+    for (const url of ["git@github.com:acme-corp/site-1.github.io.git", "https://github.com/acme-corp/site-1.github.io"]) assert.equal(parseGithubRemote(url), "acme-corp/site-1.github.io", url)
   })
 
   test("ssh Host 별칭은 실제 hostname 이 github.com 일 때만 GitHub 저장소로 본다", () => {
@@ -1319,6 +1350,12 @@ describe("multi-mac-policy 원격 지정 없는 reply 판정", () => {
     const verdict = reply("orca orchestration reply --id msg_remote --body b", { policy: { ok: true, value: policy }, repoConfig: { ok: true, value: repoConfig } })
     assert.equal(verdict.allow, false)
     if (!verdict.allow) assert.match(verdict.reason, /send --on second-mac --to term_second /)
+  })
+
+  test("상대가 여럿인데 보낸 쪽 장치가 어느 상대인지 모르면 다른 상대의 주소를 send 명령에 적지 않는다", () => {
+    const repoConfig = { ok: true as const, value: { version: 1 as const, peers: [...REPO_CONFIG.peers, { id: "env-peer-2", environment: "second-mac", coordinator: "term_second" }] } }
+    const verdict = reply("orca orchestration reply --id msg_remote --body b", { repoConfig })
+    assert.match(verdict.allow ? "" : verdict.reason, /send --on <상대 환경> --to <상대 코디네이터> /)
   })
 
   test("보낸 쪽을 찾는 함수를 받지 않으면 PATH 의 orca 로 받은편지함을 읽어 다른 맥 메일의 reply 를 막는다", () => {

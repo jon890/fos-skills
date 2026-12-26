@@ -21,7 +21,8 @@ export function specCounts(text: string): { spec_todos: number | null; spec_file
 
 const historyFile = (repo: string): StateFile => stateFile(repo, "launch-history.jsonl")
 
-export function launchHistory(repo: string): LaunchHistory[] {
+// 손상된 줄은 알리고 건너뛴다. 빠진 것이 있는지 알아야 하는 쪽은 skipped 로 받는다
+export function launchHistory(repo: string, skipped?: () => void): LaunchHistory[] {
   const file = historyFile(repo)
   const text = savedText(file) ?? ""
   return text.split("\n").flatMap((line, index) => {
@@ -29,6 +30,7 @@ export function launchHistory(repo: string): LaunchHistory[] {
     const row = parseLaunchHistory(line)
     if (row) return [row]
     process.stderr.write(`LAUNCH-HISTORY-SKIP ${file}:${index + 1} 손상된 줄을 건너뛴다\n`)
+    skipped?.()
     return []
   })
 }

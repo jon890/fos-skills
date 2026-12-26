@@ -13,6 +13,7 @@ import { fakeCommand, test } from "../../../tests/helpers/command-test.ts"
 import {
   ageSeconds,
   closedReason,
+  dismissedFile,
   dismissQuestion,
   liveSendersFor,
   notifyQuestion,
@@ -181,6 +182,51 @@ test("두 명령이 함께 질문을 닫아도 서로의 기록을 덮지 않는
   }
   assert.equal(waiting, false)
   assert.deepEqual(readDismissed(), { q_mine: "dispatch_inactive", q_other: "answer_conflict" })
+})
+
+describe("닫은 질문 기록을 읽지 못하면", () => {
+  const close = (t: TestContext) => {
+    const [log, error] = [t.mock.method(console, "log", () => {}), t.mock.method(console, "error", () => {})]
+    const code = closeQuestion(["--id", "c", "--reason", "z"])
+    return { code, out: log.mock.calls.map((c) => String(c.arguments[0])), err: error.mock.calls.map((c) => String(c.arguments[0])).join("\n") }
+  }
+
+  for (const [name, raw] of [
+    ["끝이 잘렸으면", '{"a":"x","b":"y"'],
+    ["비었으면", ""],
+    ["객체가 아니면", '["a","b"]'],
+  ]) {
+    test(`파일이 ${name} 덮어쓰지 않고, 닫는 명령은 이유를 알리고 1 로 끝난다`, (t) => {
+      mkdirSync(dirname(dismissedFile()), { recursive: true })
+      writeFileSync(dismissedFile(), raw)
+      const got = close(t)
+      assert.equal(readFileSync(dismissedFile(), "utf8"), raw)
+      assert.deepEqual([got.code, got.out], [1, []])
+      assert.match(got.err, /닫은 질문 기록을 읽지 못해 .*questions-dismissed\.json/)
+    })
+  }
+
+  test("읽기만 실패해도 앞 기록을 그대로 두고, 다시 읽히면 이어서 적는다", (t) => {
+    dismissQuestion("a", "x")
+    const { readFileSync: read } = fs
+    const denied = t.mock.method(fs, "readFileSync", (...args: Parameters<typeof read>) => {
+      if (args[0] === dismissedFile()) throw Object.assign(new Error("EACCES: permission denied"), { code: "EACCES" })
+      return read(...args)
+    })
+    syncBuiltinESMExports()
+    let got
+    try {
+      got = close(t)
+    } finally {
+      denied.mock.restore()
+      syncBuiltinESMExports()
+    }
+    assert.deepEqual([got.code, got.out], [1, []])
+    assert.match(got.err, /EACCES/)
+    assert.deepEqual(readDismissed(), { a: "x" })
+    dismissQuestion("c", "z")
+    assert.deepEqual(readDismissed(), { a: "x", c: "z" })
+  })
 })
 
 test("해제된 dispatch 와 끝난 Task 는 답변 메일함을 읽기 전에 뺀다", () => {
@@ -917,6 +963,21 @@ describe("한도에 걸린 dispatch 의 경보", () => {
     assert.deepEqual(ids(snapshot("r", { now: at }).pending), ["msg_stop_a", "msg_stop_b"])
   })
 
+  test("한도에 걸린 dispatch 의 권한 요청은 미답변으로 남기고, 한도로 멈춘 보고만 뺀다", () => {
+    limited(at - 60_000)
+    const request = message("msg_stop_ask", "escalation", {
+      subject: "Worker is waiting for permission",
+      payload: JSON.stringify({ dispatchId: "d", stopReason: "needs-input", approval: { approvalId: "apr_a", state: "open" } }),
+    })
+    const messages = [alert("msg_stop_limit", "2026-12-01T14:00:00Z"), alert("msg_stop_errored"), request]
+    fake({ all: { messages } })
+    const open = snapshot("r", { now: at })
+    assert.deepEqual([ids(open.pending), open.limited.map((m) => m.id)], [["msg_stop_ask"], ["msg_stop_limit", "msg_stop_errored"]])
+    // 답한 권한 요청은 한도와 상관없이 다시 알리지 않는다
+    fake({ all: { messages }, statuses: [message("result", "status", { payload: { approval: { approvalId: "apr_a", state: "answered" } } })] })
+    assert.deepEqual(snapshot("r", { now: at }).pending, [])
+  })
+
   test("시각을 주지 않은 조회도 24시간이 지난 한도 기록으로 멈춤 보고를 빼지 않는다", () => {
     limited(Date.now() - 25 * 60 * 60 * 1000)
     fake({ all: { messages: [alert("msg_stop_a")] } })
@@ -1015,6 +1076,23 @@ describe("closedReason 은 끝난 근거가 모두 확인된 질문만 닫는다
     assert.deepEqual(calls(), [["check", "--run", "r", "--all", "--types", "status,question,merge_ready"]])
     fake({ checkSeq: ["fail"] })
     assert.equal(judge({ 1: merged }, { ...unread }), null)
+  })
+
+  test("준비 보고를 읽지 못하면 브랜치의 PR 이 끝났어도 닫지 않고, 읽었는데 보고가 없을 때만 브랜치로 닫는다", () => {
+    const { reports: _, ...unread } = base()
+    // 끝난 dispatch 의 브랜치에는 닫힌 PR #1 이 있고, 같은 Task 를 다시 맡은 dispatch 는 열린 PR #2 를 알렸다
+    const prs = { 1: { ...merged, state: "CLOSED" }, 2: { ...merged, state: "OPEN", headRefName: "retry" } }
+    fake({ all: { messages: [ready(2, { dispatch_id: "new" })] } })
+    assert.equal(judge(prs, { ...unread }), null)
+    for (const failed of [{ checkSeq: ["fail"] }, { all: { messages: null } }]) {
+      fake(failed)
+      const lookup = { ...unread }
+      assert.equal(judge(prs, lookup), null)
+      // 같은 틱의 다음 질문도 실패한 조회를 「보고가 없다」 로 읽지 않는다
+      assert.equal(judge(prs, lookup), null)
+    }
+    fake({})
+    assert.match(judge(prs, { ...unread }) ?? "", /branch feature, PR #1 CLOSED$/)
   })
 
   test("준비됨으로 알린 PR 이 여럿이면 하나라도 열려 있거나 읽지 못할 때 질문을 남긴다", () => {

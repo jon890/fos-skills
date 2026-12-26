@@ -1,5 +1,5 @@
 import assert from "node:assert/strict"
-import { chmodSync, existsSync, lstatSync, mkdirSync, readFileSync, realpathSync, renameSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs"
+import { chmodSync, existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs"
 import { dirname, join } from "node:path"
 import { describe, test } from "node:test"
 import { captureOutput } from "../../modules/testkit/capture.ts"
@@ -143,6 +143,72 @@ describe("export-to-team 인자", () => {
     assert.equal(done.code, 0)
     assert.equal(done.stdout, `팀 저장소가 없어 건너뛴다: ${e.team}\n`)
   })
+
+  test("적용이나 첫 대조를 시켰는데 팀 저장소가 없으면 건너뛴 성공으로 끝내지 않고 2 다", (t) => {
+    const e = setup(t)
+    e.team = join(e.team, "missing")
+    for (const args of [["--apply"], ["--update-branch", "export/refresh"], ["--first-review", "first.json"]]) {
+      const done = run(e, ...args)
+      assert.equal(done.code, 2, args.join(" "))
+      assert.equal(done.stderr, `팀 저장소가 없다: ${e.team}\n`)
+    }
+  })
+
+  test("팀의 skills 폴더가 없거나 다른 곳을 가리키는 링크면 모든 스킬이 없다고 보고하지 않고 2 다", (t) => {
+    const e = setup(t)
+    const skills = join(e.team, "skills")
+    renameSync(skills, join(e.team, "moved"))
+    for (const linked of [false, true]) {
+      if (linked) symlinkSync("moved", skills)
+      const done = run(e)
+      assert.equal(done.code, 2, done.stdout)
+      assert.match(done.stderr, /팀의 skills 경로를 확인한다/)
+    }
+  })
+
+  test("팀 워크트리의 안쪽 폴더를 주면 그 폴더에 스킬을 새로 쓰지 않고 2 다", (t) => {
+    const e = setup(t)
+    const nested = join(e.team, "nested")
+    mkdirSync(nested)
+    // 메모리 Git 은 저장소 루트에서만 답하므로, 안쪽 폴더에서 루트를 묻는 명령만 여기서 답한다
+    const previous = useSpawn(((_command: string, argv: string[], options: { input?: Buffer }) => {
+      if (argv[1] !== realpathSync(nested)) return memory.spawn(argv, options.input)
+      assert.deepEqual(argv.slice(2), ["rev-parse", "--show-toplevel"])
+      return { status: 0, stdout: Buffer.from(`${e.team}\n`) }
+    }) as never)
+    try {
+      const done = captureOutput(() => runExport(["--apply"], e.repo, { TEAM_SKILLS_DIR: nested }))
+      assert.equal(done.result, 2, done.stdout + done.stderr)
+      assert.match(done.stderr, /팀 워크트리의 루트를 준다/)
+    } finally {
+      useSpawn(previous)
+    }
+    assert.deepEqual(readdirSync(nested), [])
+  })
+
+  test("조회와 적용을 함께 시키거나 받아 둔 팀 main 으로 적용하라고 하면 아무것도 하지 않고 2 다", (t) => {
+    const e = setup(t)
+    git(e.team, ["checkout", "-b", "export/refresh"])
+    const modes = [["--apply"], ["--team-changes"], ["--first-review", "first.json"], ["--update-branch", "export/refresh"]]
+    const pairs = modes.flatMap((one, at) => modes.slice(at + 1).map((two) => [...one, ...two]))
+    const cached = [[], ["--apply"], ["--first-review", "first.json"], ["--update-branch", "export/refresh"]].map((mode) => [...mode, "--cached"])
+    const sourced = [["--team-changes"], ["--first-review", "first.json"]].map((mode) => [...mode, "--source-ref", "HEAD"])
+    for (const args of [...pairs, ...cached, ...sourced]) {
+      const done = run(e, ...args)
+      assert.equal(done.code, 2, args.join(" "))
+      assert.match(done.stderr, /조회와 적용 방식을 하나만 고른다/, args.join(" "))
+    }
+    assert.equal(git(e.team, ["status", "--porcelain"]), "")
+  })
+
+  test("--update-branch 에 브랜치 이름이 없으면 다음 인자를 이름으로 읽거나 비교만 하지 않고 2 다", (t) => {
+    const e = setup(t)
+    for (const args of [["--update-branch"], ["--update-branch", "--source-ref", "HEAD"]]) {
+      const done = run(e, ...args)
+      assert.equal(done.code, 2, args.join(" "))
+      assert.match(done.stderr, /--update-branch 뒤에 체크아웃한 팀 PR 브랜치 이름을 준다/)
+    }
+  })
 })
 
 describe("export-to-team 원본과 어긋남", () => {
@@ -170,6 +236,16 @@ describe("export-to-team 원본과 어긋남", () => {
     const e = setup(t)
     write(join(e.repo, e.skill, "NOTE.md"), "uncommitted\n")
     assert.match(run(e).stdout, new RegExp(`^원본: 작업 트리 \\(HEAD ${e.sha}\\), 커밋하지 않은 변경 있음\n`))
+  })
+
+  test("검토 에이전트 본문만 고치고 커밋하지 않았어도 원본 줄에 적고, 커밋을 고르면 적지 않는다", (t) => {
+    const e = setup(t)
+    for (const name of ["critic", "code-reviewer", "verifier"]) write(join(e.repo, "agents", `${name}.md`), "검토 본문이다.\n")
+    const sha = publishSource(e)
+    assert.ok(run(e).stdout.startsWith(`원본: 작업 트리 (HEAD ${sha})\n`))
+    write(join(e.repo, "agents/critic.md"), "고친 본문이다.\n")
+    assert.ok(run(e).stdout.startsWith(`원본: 작업 트리 (HEAD ${sha}), 커밋하지 않은 변경 있음\n`))
+    assert.ok(run(e, "--source-ref", "HEAD").stdout.startsWith(`원본: HEAD (${sha})\n`))
   })
 
   test("git 저장소가 아니어도 기본 경로는 돈다", (t) => {
@@ -200,6 +276,62 @@ describe("export-to-team 원본과 어긋남", () => {
     const done = run(e)
     assert.equal(done.code, 0)
     assert.equal(done.stdout, `원본: 작업 트리 (HEAD ${e.sha})\n팀 저장소의 사본이 원본과 같다.\n`)
+  })
+
+  test("내용이 같아도 실행 비트가 다르면 같다고 하지 않는다", (t) => {
+    const e = setup(t)
+    const source = join(e.repo, e.skill, "run.sh")
+    write(source, "x\n")
+    chmodSync(source, 0o755)
+    publishSource(e)
+    apply(e)
+    const same = run(e)
+    assert.equal(same.code, 0, same.stdout)
+    chmodSync(join(e.team, "skills", e.skill, "run.sh"), 0o644)
+    const drift = run(e)
+    assert.equal(drift.code, 1, drift.stdout)
+    assert.ok(drift.stdout.includes(`  다름   skills/${e.skill}/run.sh\n`), drift.stdout)
+  })
+
+  test("팀 스킬 링크가 본체 밖을 가리키거나 본체의 상위 폴더가 링크면 비교하지 않고 2 다", (t) => {
+    const e = setup(t)
+    const link = join(e.team, "skills/browser")
+    write(join(e.team, "plugins/nhn-dev/skills/browser/NOTE.md"), "committed\n")
+    write(join(e.team, "..", "outside/NOTE.md"), "committed\n")
+    symlinkSync("../plugins/nhn-dev/skills/browser", link)
+    assert.doesNotMatch(run(e).stdout, /skills\/browser\//)
+    const refused = (reason: string) => {
+      const done = run(e)
+      assert.equal(done.code, 2, `${reason}: ${done.stdout}`)
+      assert.match(done.stderr, /팀 스킬 링크가 정해진 본체를 가리키지 않는다: skills\/browser/, reason)
+    }
+
+    rmSync(link)
+    symlinkSync("../../outside", link)
+    refused("본체 밖")
+    rmSync(link)
+    symlinkSync("../plugins/nhn-dev/skills/browser", link)
+    for (const parent of ["plugins/nhn-dev/skills", "plugins/nhn-dev", "plugins"]) {
+      const moved = join(e.team, "..", `moved-${parent.replaceAll("/", "-")}`)
+      renameSync(join(e.team, parent), moved)
+      symlinkSync(moved, join(e.team, parent))
+      refused(parent)
+      rmSync(join(e.team, parent))
+      renameSync(moved, join(e.team, parent))
+    }
+  })
+
+  test("팀 스킬 링크의 본체가 없거나 다시 링크면 비교하지 않고 2 다", (t) => {
+    const e = setup(t)
+    const bodies = join(e.team, "plugins/nhn-dev/skills")
+    write(join(bodies, "elsewhere/NOTE.md"), "committed\n")
+    symlinkSync("../plugins/nhn-dev/skills/browser", join(e.team, "skills/browser"))
+    for (const linked of [false, true]) {
+      if (linked) symlinkSync("elsewhere", join(bodies, "browser"))
+      const done = run(e)
+      assert.equal(done.code, 2, done.stdout + done.stderr)
+      assert.match(done.stderr, /팀 스킬 경로가 디렉터리가 아니다: skills\/browser/)
+    }
   })
 
   test("팀에서만 고친 파일은 반영 기록을 머지하기 전까지 보존한다", (t) => {
@@ -444,6 +576,53 @@ describe("export-to-team 이 내보내지 않는 파일과 권한", () => {
     assert.equal(statSync(join(e.team, "skills", e.skill, "run.sh")).mode & 0o777, 0o755)
   })
 
+  test("스킬 안의 링크는 가리키는 개인 파일을 내보내거나 말없이 빼지 않고 2 로 멈춘다", (t) => {
+    const e = setup(t)
+    write(join(e.repo, "private.md"), "개인 설정\n")
+    symlinkSync("../private.md", join(e.repo, e.skill, "linked.md"))
+    const preview = run(e)
+    assert.equal(preview.code, 2, preview.stdout + preview.stderr)
+    assert.match(preview.stderr, /스킬에 일반 파일이 아닌 경로가 있다: .*linked\.md/)
+    publishSource(e)
+    const applied = run(e, "--apply")
+    assert.equal(applied.code, 2, applied.stdout + applied.stderr)
+    assert.ok(applied.stderr.includes(`원본 스킬에 일반 파일이 아닌 경로가 있다: ${e.skill}/linked.md`))
+    assert.equal(git(e.team, ["status", "--porcelain"]), "")
+  })
+
+  test("스킬 폴더 자체가 링크면 가리키는 폴더를 읽지 않고 2 로 멈춘다", (t) => {
+    const e = setup(t)
+    renameSync(join(e.repo, e.skill), join(e.repo, "private"))
+    symlinkSync("private", join(e.repo, e.skill))
+    const done = run(e)
+    assert.equal(done.code, 2, done.stdout + done.stderr)
+    assert.ok(done.stderr.includes(`원본 스킬 경로가 디렉터리가 아니다: ${e.skill}`))
+  })
+
+  test("내보내는 스킬과 이름 앞부분만 같은 개인 스킬의 파일은 내보내지 않는다", (t) => {
+    const e = setup(t)
+    nestSources(e)
+    write(join(e.repo, "skills/plan-private/NOTE.md"), "개인 스킬\n")
+    publishSource(e)
+    apply(e)
+    assert.equal(git(e.team, ["status", "--porcelain", "--untracked-files=all"]).includes("private"), false)
+    assert.deepEqual(readdirSync(join(e.team, "skills/plan")), ["NOTE.md"])
+  })
+
+  test("내보낼 스킬이 없어졌으면 이름 앞부분이 같은 폴더가 있어도 빈 스킬로 보고 팀 사본을 지우지 않는다", (t) => {
+    const e = setup(t)
+    nestSources(e)
+    publishSource(e)
+    apply(e)
+    publishTeam(e)
+    renameSync(join(e.repo, "skills/plan"), join(e.repo, "skills/plan-private"))
+    publishSource(e)
+    const done = run(e, "--apply")
+    assert.equal(done.code, 2, done.stdout + done.stderr)
+    assert.match(done.stderr, /그 원본에 내보낼 스킬 디렉터리가 없다: plan/)
+    assert.equal(read(join(e.team, "skills/plan/NOTE.md")), "committed\n")
+  })
+
   test("작업 트리에 내보낼 스킬이 없으면 2 다", (t) => {
     const e = setup(t)
     rmSync(join(e.repo, e.skill), { recursive: true })
@@ -587,6 +766,45 @@ describe("팀 main 기준과 쓰기 전 검사", () => {
     assert.equal(run(e, "--team-changes").code, 0)
   })
 
+  test("팀 배포 전용으로 표시한 파일을 팀이 지웠으면 원본에 있어도 되살리지 않는다", (t) => {
+    const e = setup(t)
+    write(join(e.repo, e.skill, "TEAM.md"), "원본의 안내\n")
+    write(
+      join(e.repo, IMPORT_RECORD),
+      JSON.stringify({
+        teamCommit: git(e.team, ["rev-parse", "origin/main"]),
+        reviewed: [{ skill: e.skill, disposition: "team-only", paths: ["TEAM.md"], reason: "팀은 이 안내를 쓰지 않는다" }],
+      }),
+    )
+    publishSource(e)
+    apply(e)
+    assert.equal(read(join(e.team, "skills", e.skill, "NOTE.md")), "committed\n")
+    assert.ok(!existsSync(join(e.team, "skills", e.skill, "TEAM.md")))
+  })
+
+  test("팀 main 을 새로 받지 못하면 받아 둔 옛 팀 main 으로 판단하지 않고 2 로 멈춘다", (t) => {
+    const e = setup(t)
+    git(e.team, ["remote", "set-url", "origin", join(e.team, "..", "gone.git")])
+    for (const args of [["--team-changes"], ["--apply"]]) {
+      const done = run(e, ...args)
+      assert.equal(done.code, 2, args.join(" ") + done.stdout)
+      assert.match(done.stderr, /Git 명령이 실패했다 .*git fetch/)
+    }
+    assert.equal(git(e.team, ["status", "--porcelain"]), "")
+  })
+
+  test("--cached 로 미반영 팀 변경을 찾아도 GitHub 에 PR 을 묻지 않는다", (t) => {
+    const e = setup(t)
+    apply(e)
+    publishTeam(e)
+    write(join(e.team, "skills", e.skill, "NOTE.md"), "team edit\n")
+    const pending = publishTeam(e)
+    git(e.team, ["remote", "set-url", "origin", "https://team.example.com/group/skills.git"])
+    const done = run(e, "--team-changes", "--cached")
+    assert.equal(done.code, 3, done.stdout + done.stderr)
+    assert.ok(done.stdout.includes(`  ${pending}\n    수정 skills/${e.skill}/NOTE.md\n`), done.stdout)
+  })
+
   test("정해진 역방향 링크는 본체에 적용하고 경로를 벗어나는 링크는 쓰기 전에 막는다", (t) => {
     const e = setup(t)
     const browser = join(e.team, "skills/browser")
@@ -665,6 +883,114 @@ describe("팀 main 기준과 쓰기 전 검사", () => {
     assert.ok(result.stdout.includes(`양쪽 동일 skills/${two}/NOTE.md`))
     assert.ok(result.stdout.includes(otherTeamBase))
     assert.equal(git(e.team, ["status", "--porcelain"]), "")
+  })
+
+  // 스킬마다 [원본 기준, 팀 기준] 커밋을 적은 파일로 첫 대조를 돌린다
+  function firstReview(e: Env, points: unknown) {
+    const file = join(e.repo, "first.json")
+    write(file, JSON.stringify(points))
+    return run(e, "--first-review", file)
+  }
+
+  test("기준 때부터 양쪽이 달랐던 파일은 그 뒤에 아무도 고치지 않았어도 검토할 차이로 보고 3 이다", (t) => {
+    const e = setup(t, false)
+    const [skill, other] = sharedNames
+    write(join(e.team, "skills", skill, "NOTE.md"), "기준 전의 팀 수정\n")
+    write(join(e.team, "skills", other, "NOTE.md"), "committed\n")
+    const teamCommit = publishTeam(e)
+    const done = firstReview(e, [
+      { skill, sourceCommit: e.sha, teamCommit },
+      { skill: other, sourceCommit: e.sha, teamCommit },
+    ])
+    assert.equal(done.code, 3, done.stdout + done.stderr)
+    assert.equal(done.stdout, `${skill} (원본 ${e.sha}, 팀 ${teamCommit})\n  기존 차이 검토 skills/${skill}/NOTE.md\n${other} (원본 ${e.sha}, 팀 ${teamCommit})\n`)
+  })
+
+  test("원본에서만 고쳤거나 팀의 변경이 원본과 이미 같으면 검토할 것이 없어 0 이고, 고치지 않은 파일은 적지 않는다", (t) => {
+    const e = setup(t, false)
+    const source = join(e.repo, e.skill)
+    const target = join(e.team, "skills", e.skill)
+    for (const dir of [source, target]) for (const name of ["NOTE.md", "same.md", "caught-up.md"]) write(join(dir, name), "committed\n")
+    write(join(target, "caught-up.md"), "팀이 먼저 고침\n")
+    write(join(source, "team-late.md"), "원본이 먼저 고침\n")
+    write(join(target, "team-late.md"), "committed\n")
+    const sourceCommit = publishSource(e)
+    const teamCommit = publishTeam(e)
+    write(join(source, "NOTE.md"), "원본만 고침\n")
+    write(join(source, "caught-up.md"), "팀이 먼저 고침\n")
+    write(join(source, "both.md"), "양쪽에 더함\n")
+    publishSource(e)
+    write(join(target, "both.md"), "양쪽에 더함\n")
+    write(join(target, "team-late.md"), "원본이 먼저 고침\n")
+    publishTeam(e)
+    const done = firstReview(e, [{ skill: e.skill, sourceCommit, teamCommit }])
+    assert.equal(done.code, 0, done.stdout + done.stderr)
+    const listed = done.stdout.split("\n").filter((line) => /^ {2}(?:양쪽|원본|팀|기존)/.test(line))
+    const same = ["both.md", "caught-up.md", "team-late.md"].map((name) => `  양쪽 동일 skills/${e.skill}/${name}`)
+    assert.deepEqual(listed, [`  원본 변경 skills/${e.skill}/NOTE.md`, ...same])
+  })
+
+  test("양쪽이 서로 다르게 고친 파일은 양쪽 변경으로 적고, 다른 스킬의 팀 변경은 그 스킬 아래에 섞지 않는다", (t) => {
+    const e = setup(t, false)
+    const [skill, other] = sharedNames
+    write(join(e.team, "skills", skill, "NOTE.md"), "committed\n")
+    const teamCommit = publishTeam(e)
+    write(join(e.repo, skill, "NOTE.md"), "원본 수정\n")
+    publishSource(e)
+    write(join(e.team, "skills", skill, "NOTE.md"), "팀 수정\n")
+    write(join(e.team, "skills", other, "OTHER.md"), "다른 스킬\n")
+    publishTeam(e)
+    const done = firstReview(e, [{ skill, sourceCommit: e.sha, teamCommit }])
+    assert.equal(done.code, 3, done.stdout + done.stderr)
+    assert.ok(done.stdout.includes(`  양쪽 변경 skills/${skill}/NOTE.md\n`), done.stdout)
+    assert.ok(done.stdout.includes(`    수정 skills/${skill}/NOTE.md\n`), done.stdout)
+    assert.doesNotMatch(done.stdout, /OTHER\.md/)
+  })
+
+  test("첫 대조 파일이 비었거나 스킬 이름이 틀리거나 겹치면 검토할 것이 없다고 하지 않고 2 다", (t) => {
+    const e = setup(t, false)
+    const point = { skill: e.skill, sourceCommit: e.sha, teamCommit: git(e.team, ["rev-parse", "HEAD"]) }
+    const empty = firstReview(e, [])
+    assert.equal(empty.code, 2, empty.stdout)
+    assert.match(empty.stderr, /스킬별 마지막 내보내기 커밋을 적는다/)
+    for (const points of [[{ ...point, skill: "private-skill" }], [point, point]]) {
+      const done = firstReview(e, points)
+      assert.equal(done.code, 2, JSON.stringify(points))
+      assert.match(done.stderr, /서로 다른 skill, sourceCommit, teamCommit/)
+    }
+  })
+
+  test("첫 대조 기준이 어느 한쪽 main 에 머지되지 않은 커밋이면 2 다", (t) => {
+    const e = setup(t, false)
+    const teamCommit = git(e.team, ["rev-parse", "HEAD"])
+    git(e.repo, ["commit", "-q", "--allow-empty", "-m", "unmerged"])
+    git(e.team, ["checkout", "-q", "-b", "unmerged"])
+    write(join(e.team, "unmerged.txt"), "x\n")
+    git(e.team, ["add", "-A"])
+    git(e.team, ["commit", "-q", "-m", "unmerged"])
+    for (const point of [
+      { skill: e.skill, sourceCommit: git(e.repo, ["rev-parse", "HEAD"]), teamCommit },
+      { skill: e.skill, sourceCommit: e.sha, teamCommit: git(e.team, ["rev-parse", "HEAD"]) },
+    ]) {
+      const done = firstReview(e, [point])
+      assert.equal(done.code, 2, done.stdout + done.stderr)
+      assert.ok(done.stderr.includes(`첫 대조 기준이 양쪽 main의 조상이 아니다: ${e.skill}`), done.stderr)
+    }
+  })
+
+  test("원본 기준 커밋에 다른 스킬이 아직 없어도 대조하지만, 대조할 스킬이 없으면 2 다", (t) => {
+    const e = setup(t, false)
+    const [skill, later] = sharedNames
+    const teamCommit = git(e.team, ["rev-parse", "HEAD"])
+    git(e.repo, ["rm", "-q", "-r", later])
+    const sourceCommit = publishSource(e)
+    write(join(e.repo, later, "NOTE.md"), "committed\n")
+    publishSource(e)
+    const done = firstReview(e, [{ skill, sourceCommit, teamCommit }])
+    assert.equal(done.code, 3, done.stdout + done.stderr)
+    const missing = firstReview(e, [{ skill: later, sourceCommit, teamCommit }])
+    assert.equal(missing.code, 2, missing.stdout + missing.stderr)
+    assert.ok(missing.stderr.includes(`그 원본에 내보낼 스킬 디렉터리가 없다: ${later}`))
   })
 
   test("첫 부모 이력에 있는 기준 뒤의 커밋을 각각 보여 준다", (t) => {
@@ -873,6 +1199,19 @@ describe("export-to-team 의 팀 PR 브랜치 갱신", () => {
     assert.ok(!existsSync(join(e.team, EXPORT_RECORD)))
   })
 
+  test("갱신 기록은 그대로이고 팀 PR 브랜치의 파일만 되돌렸어도 같다고 하지 않고 고친 파일을 적는다", (t) => {
+    const e = setup(t)
+    apply(e)
+    publishTeam(e)
+    git(e.team, ["checkout", "-b", branch])
+    write(join(e.team, "skills", e.skill, "NOTE.md"), "PR 에서만 고침\n")
+    commitTeam(e)
+    const done = run(e, "--update-branch", branch)
+    assert.equal(done.code, 0, done.stderr)
+    assert.equal(git(e.team, ["status", "--porcelain"]), `M skills/${e.skill}/NOTE.md`)
+    assert.ok(done.stdout.includes(`팀 저장소에 내보냈다:\n  다름   skills/${e.skill}/NOTE.md\n`), done.stdout)
+  })
+
   test("공용 파일이 이미 최신이어도 팀 main이 바뀌면 갱신 기록의 기준을 맞춘다", (t) => {
     const e = setup(t)
     git(e.team, ["checkout", "-b", branch])
@@ -1021,6 +1360,32 @@ describe("export-to-team 의 링크 옮기기", () => {
     assert.equal(exportedNote(t, note("[문서](../../export-only-skills/korean-check/NOTE.md)")), note("[문서](../korean-check/NOTE.md)"))
   })
 
+  test("테스트 폴더의 Markdown 은 다른 스킬을 가리키는 링크도 고치지 않아 테스트 입력이 그대로다", (t) => {
+    const e = setup(t)
+    nestSources(e)
+    const fixture = "[문서](../../../export-only-skills/korean-check/NOTE.md)\n"
+    write(join(e.repo, "skills/plan/tests/fixture.md"), fixture)
+    publishSource(e)
+    apply(e)
+    assert.equal(read(join(e.team, "skills/plan/tests/fixture.md")), fixture)
+  })
+
+  test("탭으로 들여 쓴 코드와, 제목이나 가로줄로 목록이 끝난 뒤의 네 칸 들여 쓴 코드는 링크를 옮기지 않는다", (t) => {
+    const link = "[문서](../../export-only-skills/korean-check/NOTE.md)"
+    const note = `문단\n\n\t탭 코드 ${link}\n\n- 하나\n# 제목\n\n    제목 뒤 코드 ${link}\n\n* * *\n\n    가로줄 뒤 코드 ${link}\n`
+    assert.equal(exportedNote(t, note), note)
+  })
+
+  test("목록 항목의 이어지는 줄을 들여 쓰지 않아도 그 항목의 다음 문단에 있는 링크를 옮긴다", (t) => {
+    const note = (link: string) => `- 하나\n들여 쓰지 않고 이어지는 줄\n\n    같은 항목의 다음 문단 ${link}\n`
+    assert.equal(exportedNote(t, note("[문서](../../export-only-skills/korean-check/NOTE.md)")), note("[문서](../korean-check/NOTE.md)"))
+  })
+
+  test("표의 앞 행에 짝 없는 백틱이 있어도 다음 행의 백틱 앞에 있는 링크를 옮긴다", (t) => {
+    const note = (link: string) => `| 글자 | 뜻 |\n| --- | --- |\n| \` | 백틱 |\n| ${link} | \`가\` |\n`
+    assert.equal(exportedNote(t, note("[문서](../../export-only-skills/korean-check/NOTE.md)")), note("[문서](../korean-check/NOTE.md)"))
+  })
+
   test("검토 에이전트 본문을 부르는 스킬의 review-agents 로 넣고 링크를 그 자리에서 푼다", (t) => {
     const e = setup(t)
     nestSources(e)
@@ -1058,6 +1423,108 @@ describe("export-to-team 의 링크 옮기기", () => {
     const done = run(e, "--apply")
     assert.equal(done.code, 2, done.stdout + done.stderr)
     assert.match(done.stderr, /검토 에이전트 본문이 없다: agents\/code-reviewer\.md/)
+  })
+
+  function writeAgents(e: Env, critic = "검토 본문이다.\n"): void {
+    for (const name of ["code-reviewer", "verifier"]) write(join(e.repo, "agents", `${name}.md`), "검토 본문이다.\n")
+    write(join(e.repo, "agents/critic.md"), critic)
+  }
+
+  test("검토 에이전트 본문에 개인 스킬 이름이 하나라도 있으면 내보내지 않고, 내보내는 스킬 이름은 막지 않는다", (t) => {
+    const e = setup(t)
+    nestSources(e)
+    write(join(e.repo, "skills/private-tool/NOTE.md"), "개인 스킬\n")
+    writeAgents(e, "`plan` 과 technical-design 을 읽는다.\nprivate-tool 로 보고한다.\n")
+    publishSource(e)
+    for (const args of [[], ["--apply"]]) {
+      const done = run(e, ...args)
+      assert.equal(done.code, 2, done.stdout + done.stderr)
+      assert.match(done.stderr, /보내면 안 되는 이름이 있다: agents\/critic\.md:2: private-tool/)
+    }
+    assert.equal(git(e.team, ["status", "--porcelain"]), "")
+
+    writeAgents(e, "`plan` 과 technical-design 을 읽는다.\n")
+    publishSource(e)
+    apply(e)
+    assert.equal(read(join(e.team, "skills/plan/references/review-agents/critic.md")), "`plan` 과 technical-design 을 읽는다.\n")
+  })
+
+  test("작업 트리가 원본 main 보다 뒤처져 새 개인 스킬이 없어도 그 이름이 든 검토 에이전트 본문을 내보내지 않는다", (t) => {
+    const e = setup(t)
+    nestSources(e)
+    writeAgents(e)
+    publishSource(e)
+    git(e.repo, ["branch", "stale"])
+    write(join(e.repo, "skills/private-tool/NOTE.md"), "개인 스킬\n")
+    write(join(e.repo, "export-only-skills/draft/NOTE.md"), "개인 스킬\n")
+    writeAgents(e, "검토 본문이다.\nprivate-tool 로 보고한다.\n`draft` 를 읽는다.\n")
+    publishSource(e)
+    git(e.repo, ["checkout", "stale"])
+    assert.ok(!existsSync(join(e.repo, "skills/private-tool/NOTE.md")))
+    for (const args of [["--apply"], ["--source-ref", "origin/main"]]) {
+      const done = run(e, ...args)
+      assert.equal(done.code, 2, args.join(" ") + done.stdout + done.stderr)
+      assert.match(done.stderr, /보내면 안 되는 이름이 있다: agents\/critic\.md:2: private-tool/)
+    }
+    assert.equal(git(e.team, ["status", "--porcelain"]), "")
+
+    git(e.repo, ["checkout", "main"])
+    writeAgents(e, "`draft` 를 읽는다.\n")
+    publishSource(e)
+    git(e.repo, ["checkout", "stale"])
+    const other = run(e, "--apply")
+    assert.equal(other.code, 2, other.stdout + other.stderr)
+    assert.match(other.stderr, /보내면 안 되는 이름이 있다: agents\/critic\.md:1: draft/)
+  })
+
+  test("내보낼 커밋에서 지운 개인 스킬도 작업 트리에 있으면 그 이름을 막는다", (t) => {
+    const e = setup(t)
+    nestSources(e)
+    writeAgents(e, "private-tool 로 보고한다.\n")
+    publishSource(e)
+    write(join(e.repo, "skills/private-tool/NOTE.md"), "개인 스킬\n")
+    const done = run(e, "--apply")
+    assert.equal(done.code, 2, done.stdout + done.stderr)
+    assert.match(done.stderr, /보내면 안 되는 이름이 있다: agents\/critic\.md:1: private-tool/)
+    assert.equal(git(e.team, ["status", "--porcelain"]), "")
+  })
+
+  test("첫 대조의 옛 원본 기준에만 있던 개인 스킬 이름은 내보낼 내용이 아니라 대조를 막지 않는다", (t) => {
+    const e = setup(t, false)
+    nestSources(e)
+    write(join(e.repo, "skills/private-tool/NOTE.md"), "개인 스킬\n")
+    writeAgents(e, "private-tool 로 보고한다.\n")
+    const sourceCommit = publishSource(e)
+    git(e.repo, ["rm", "-q", "-r", "skills/private-tool"])
+    rmSync(join(e.repo, "skills/private-tool"), { recursive: true, force: true })
+    writeAgents(e)
+    publishSource(e)
+    const file = join(e.repo, "first.json")
+    write(file, JSON.stringify([{ skill: "plan", sourceCommit, teamCommit: git(e.team, ["rev-parse", "HEAD"]) }]))
+    const done = run(e, "--first-review", file)
+    assert.equal(done.code, 3, done.stdout + done.stderr)
+    assert.ok(done.stdout.includes("skills/plan/references/review-agents/critic.md"), done.stdout)
+  })
+
+  test("검토 에이전트 본문이 링크면 가리키는 개인 파일을 내보내지 않고, 작업 트리에서 빠졌으면 빈 본문으로 비교하지 않는다", (t) => {
+    const e = setup(t)
+    nestSources(e)
+    writeAgents(e)
+    const critic = join(e.repo, "agents/critic.md")
+    rmSync(critic)
+    const missing = run(e)
+    assert.equal(missing.code, 2, missing.stdout + missing.stderr)
+    assert.match(missing.stderr, /검토 에이전트 본문이 없다: agents\/critic\.md/)
+
+    write(join(e.repo, "private.md"), "개인 설정\n")
+    symlinkSync("../private.md", critic)
+    publishSource(e)
+    for (const args of [[], ["--apply"]]) {
+      const done = run(e, ...args)
+      assert.equal(done.code, 2, done.stdout + done.stderr)
+      assert.match(done.stderr, /원본 스킬에 일반 파일이 아닌 경로가 있다: agents\/critic\.md/)
+    }
+    assert.equal(git(e.team, ["status", "--porcelain"]), "")
   })
 
   test("어긋남 줄은 경로 조각 순서로 낸다", (t) => {

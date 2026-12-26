@@ -189,8 +189,7 @@ export async function forwardSpec(repo: string, run: string, to: string, from: s
   const body = `이 대화가 다른 dispatch(${from})로도 열려 있어 그쪽을 끝냈다. 그쪽이 받은 후속 지시서 ${spec} 를 읽고, 워크트리에 남은 변경을 확인한 뒤 이어서 처리한다.`
   const sent = await sendToWorker(["--dispatch", to, "--run", run, "--no-reply", "--body", body], { cwd: repo, timeoutMs: SEND_TIMEOUT_MS })
   if (sent.code === 0) return null
-  // 5 는 Orca 가 받아들인 것(sent 줄이 있는데 메시지 id 가 없다)만 갔는지 모르는 것으로 본다. 나머지 5 에는 거절이 섞여 있어 지금처럼 다시 보낸다
-  const lost = sent.code === 5 && !/^sent: /m.test(sent.stdout) ? null : lostReason(sent)
+  const lost = lostReason(sent)
   if (!lost) return { why: `종료 코드 ${sent.code}`, unsure: false }
   markForwarded(repo, from)
   return { why: lost, unsure: true }

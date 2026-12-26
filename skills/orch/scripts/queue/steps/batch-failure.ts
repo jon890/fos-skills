@@ -14,7 +14,8 @@ import { cleanPulls, retired } from "./batch-clean.ts"
 import { why } from "./batch-make.ts"
 import { editBatch, inPhase, memberOf, nowIso, readRecord, Regroup, stays, withMember, withPull, type BatchRun } from "./batch-record.ts"
 import { removeMembers, tellRemoved } from "./batch-tell.ts"
-import { WorkerFix } from "./model.ts"
+import { LimitStop, LimitWaits } from "./limit.ts"
+import { CheckStop, WorkerFix } from "./model.ts"
 import type { StepContext, StepState } from "./model.ts"
 import { log, nap, out, stop } from "./runtime.ts"
 
@@ -34,8 +35,9 @@ export function batchFailed(stepContext: StepContext, state: StepState, run: Bat
   tellRemoved(stepContext, state, run.id, true)
 }
 
-// again 은 같은 묶음 PR 을 다시 검사하는 것, next 는 남은 순서를 이어 가는 것, stop 은 묶음을 멈춘 것, legacy 는 나누지 않고 모두 빼는 것이다
-export type CiFailureAction = "again" | "next" | "stop" | "legacy"
+// again 은 실패한 잡을 다시 돌린 묶음 PR 을, recheck 는 실패가 사라져 다시 돌리지 않은 묶음 PR 을 다시 검사하는 것이다. next 는 남은 순서를 이어 가는 것, stop 은 묶음을 멈춘 것, legacy 는 나누지 않고 모두 빼는 것이다.
+// landed 는 그사이 묶음 PR 이 이미 머지돼 뒤처리만 남은 것이다
+export type CiFailureAction = "again" | "recheck" | "landed" | "next" | "stop" | "legacy"
 
 // 머지된 묶음 PR 의 통과한 체크를 증거로 적는다. 같은 묶음 PR 을 두 번 적지 않는다
 export function recordNewPasses(state: StepState, run: BatchRun): void {
@@ -49,20 +51,42 @@ export function recordNewPasses(state: StepState, run: BatchRun): void {
   }
 }
 
-// 실패한 묶음을 다시 돌리거나 나누거나 멈춘다. 묶음 PR 의 체크를 읽지 못하면 legacy 다
-export async function handleCiFailure(stepContext: StepContext, state: StepState, run: BatchRun, error: unknown): Promise<CiFailureAction> {
+// 실패한 묶음을 다시 돌리거나 나누거나 멈춘다. 묶음 PR 의 체크를 읽지 못하면 legacy 다.
+// 정하는 동안 오래 기다릴 수 있다. 나누거나, 멈추거나, 빼거나, 다시 묶기 전에 묶음 PR 이 이미 머지됐는지 landed 로 본다
+export async function handleCiFailure(stepContext: StepContext, state: StepState, run: BatchRun, error: unknown, landed: () => Promise<boolean>): Promise<CiFailureAction> {
+  let action: Awaited<ReturnType<typeof chooseAction>>
+  try {
+    action = await chooseAction(stepContext, state, run, error)
+  } catch (caught) {
+    if (caught instanceof Regroup && (await landed())) return "landed"
+    throw caught
+  }
+  // 다시 돌린 묶음 PR 은 부르는 쪽이 처음부터 다시 읽는다
+  if (action === "again") return action
+  if (await landed()) return "landed"
+  // 묶음 PR 을 읽는 사이 수정 요청을 받은 PR 이 있으면 정한 것을 버리고 다시 묶는다
+  if (memberLeft(run)) throw new Regroup("묶음 PR 의 상태를 확인하는 동안 구성 PR 이 빠졌다")
+  if (typeof action === "string") return action
+  if (action.kind === "stop") {
+    stopBatch(stepContext, state, run, action.reason)
+    return "stop"
+  }
+  if (action.kind === "split") splitBatch(state, run, action.front, action.back)
+  else dropOne(state, run, action)
+  return "next"
+}
+
+// 실패한 묶음을 어떻게 할지 정한다. 실패한 잡을 다시 돌리는 것만 여기서 하고, 나누거나 멈추거나 빼는 일은 정한 값으로 돌려준다
+async function chooseAction(stepContext: StepContext, state: StepState, run: BatchRun, error: unknown): Promise<"again" | "recheck" | "legacy" | Exclude<SplitAction, { kind: "rerun" }>> {
   const batch = readRecord(run.repo, run.id)
   const pull = batch.current
   if (!pull?.pr) return "legacy"
   const copy = error instanceof WorkerFix
-  let failed: CheckView[] | null
-  try {
-    failed = copy ? [{ name: VERIFY_CHECK, outcome: "failure" as const, run: null }] : failedViews(state, pull)
-  } catch (caught) {
-    if (caught instanceof GhRateLimit) return "legacy"
-    throw caught
-  }
-  if (!failed || failed.length === 0) return "legacy"
+  const failed = copy ? [{ name: VERIFY_CHECK, outcome: "failure" as const, run: null }] : await failedThroughLimits(stepContext, state, run, pull)
+  if (!failed) return "legacy"
+  // 실패를 보고 멈췄는데 다시 읽는 사이 사라졌으면 같은 묶음 PR 을 다시 본다.
+  // 건너뛴 필수 체크, 대기 초과, 나타나지 않은 체크로 막혔으면 다시 봐도 같으므로 나누지 않고 모두 남긴다
+  if (failed.length === 0) return error instanceof CheckStop && error.failed ? "recheck" : "legacy"
   const baseRead = copy ? { ok: true, checks: [] as CheckView[] } : readBase(state, run.rules.ref, pull.baseCommit)
   const baseChecks = baseRead.checks
   if (!copy) rememberBase(run, pull.baseCommit, baseChecks)
@@ -73,12 +97,12 @@ export async function handleCiFailure(stepContext: StepContext, state: StepState
     const seen = await waitUntilSettled(stepContext, state, run, action.runs)
     const current = readRecord(run.repo, run.id).current
     if (!current?.pr) return "legacy"
-    const reread = copy ? failed : failedViews(state, current)
+    const reread = copy ? failed : await failedThroughLimits(stepContext, state, run, current)
     // 한 번 못 읽으면 이미 본 실패로 다시 돌린다. 못 읽었다고 구성 PR 을 모두 빼지 않는다
     const fresh = reread ?? failed
     if (!fresh) return "legacy"
     // 실패한 체크가 없으면 같은 묶음 PR 을 다시 본다. 재실행 기록은 없다
-    if (fresh.length === 0) return "again"
+    if (fresh.length === 0) return "recheck"
     const runs = [...new Set(fresh.flatMap((check) => (check.run === null ? [] : [check.run])))]
     // 기다리는 동안 기준 커밋의 체크가 바뀌었을 수 있다. 조회가 성공했을 때만 아까 본 목록을 바꾼다
     const baseNow = copy ? { ok: true, checks: [] as CheckView[] } : readBase(state, run.rules.ref, current.baseCommit)
@@ -96,19 +120,7 @@ export async function handleCiFailure(stepContext: StepContext, state: StepState
       action = nextSplit({ ...factsNow, reran: true })
     }
   }
-  if (action.kind === "stop") {
-    stopBatch(stepContext, state, run, action.reason)
-    return "stop"
-  }
-  if (action.kind === "split") {
-    splitBatch(state, run, action.front, action.back)
-    return "next"
-  }
-  if (action.kind === "drop") {
-    dropOne(state, run, action)
-    return "next"
-  }
-  return "legacy"
+  return action.kind === "rerun" ? "legacy" : action
 }
 
 function splitFacts(batch: Batch, pull: BatchPull, failed: readonly CheckView[], baseChecks: readonly CheckView[]): SplitFacts {
@@ -153,6 +165,30 @@ function failedViews(state: StepState, pull: BatchPull): CheckView[] | null {
   return judged.checks
     .filter((check) => check.name && failedCheck(check) && !state.o.allowFail.includes(check.name))
     .map((check) => ({ name: check.name, outcome: "failure" as const, run: actionsIds(check.url)?.run ?? null }))
+}
+
+// failedViews 를 읽되 GitHub 한도에 걸리면 풀리기를 기다렸다가 다시 읽는다. 끝내 풀리지 않으면 읽지 못한 것과 같이 null 이다.
+// 기다리는 동안 구성 PR 이 빠지면 더 기다리지 않고 다시 묶게 한다. 마지막으로 자는 사이 빠진 것도 놓치지 않게 다 읽은 뒤 한 번 더 본다. 재실행 기록을 남긴 뒤 처음부터 다시 부르면 안 되므로 조회만 감싼다
+async function failedThroughLimits(stepContext: StepContext, state: StepState, run: BatchRun, pull: BatchPull): Promise<CheckView[] | null> {
+  const stopIfLeft = (): void => {
+    if (memberLeft(run)) throw new Regroup("실패한 체크를 읽는 동안 구성 PR 이 빠졌다")
+  }
+  const watching: StepContext = {
+    ...stepContext,
+    slept: (seconds) => {
+      stepContext.slept?.(seconds)
+      stopIfLeft()
+    },
+  }
+  let failed: CheckView[] | null = null
+  try {
+    failed = await new LimitWaits(watching, state, String(pull.pr)).through("실패한 체크를 조회", () => failedViews(state, pull))
+  } catch (error) {
+    if (!(error instanceof LimitStop)) throw error
+    log(error.message)
+  }
+  stopIfLeft()
+  return failed
 }
 
 // 기준 커밋의 체크. ok 는 체크 실행 목록을 빠짐없이 읽었는가이다. 아니면 보인 실패만 담는다.
@@ -378,11 +414,14 @@ async function waitUntilSettled(stepContext: StepContext, state: StepState, run:
   }
 }
 
-function memberLeft(run: BatchRun): boolean {
-  const batch = readRecord(run.repo, run.id)
-  const current = batch.current
-  if (!current) return true
-  return current.prs.some((pr) => !stays(memberOf(batch, pr)))
+const someLeft = (batch: Batch): boolean => !batch.current || batch.current.prs.some((pr) => !stays(memberOf(batch, pr)))
+
+const memberLeft = (run: BatchRun): boolean => someLeft(readRecord(run.repo, run.id))
+
+// 나누거나 빼기로 정한 뒤 기록을 잠그는 사이에도 다른 프로세스가 수정 요청으로 PR 을 뺄 수 있다. 잠근 채 다시 본다.
+// 빠진 PR 을 검사 순서에 되돌리면 큐가 끝나지 않고, 이미 적힌 빠진 이유를 덮어쓰면 수정 요청이 알려지지 않는다
+function refuseLeft(batch: Batch): void {
+  if (someLeft(batch)) throw new Regroup("기록을 잠그는 동안 구성 PR 이 빠졌다")
 }
 
 // 실행이 모두 끝났으면 시도 번호. 진행 중으로 확인한 실행이 있으면 null 이다.
@@ -479,6 +518,7 @@ function splitBatch(state: StepState, run: BatchRun, front: readonly number[], b
   editBatch(run.repo, run.id, (batch) => {
     const { current } = batch
     if (!current) return batch
+    refuseLeft(batch)
     return inPhase({ ...batch, current: null, past: [...batch.past, current], pending: [[...front], [...back], ...batch.pending] }, "waiting")
   })
   cleanPulls(state, run.id, run.rules.ref)
@@ -490,6 +530,7 @@ function dropOne(state: StepState, run: BatchRun, action: Extract<SplitAction, {
   editBatch(run.repo, run.id, (batch) => {
     const baseCommit = batch.current?.baseCommit
     if (!baseCommit) return batch
+    refuseLeft(batch)
     const next = withMember(batch, action.pr, {
       removed: { reason: action.reason, at, notifiedAt: null, cause: "ci", after: [...action.after] },
       failedAlone: { checks: [...action.checks], baseCommit, at },

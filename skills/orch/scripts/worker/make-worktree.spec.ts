@@ -303,6 +303,32 @@ describe("워크트리 만들기", () => {
     assert.equal(git("-C", wt(), "rev-parse", "HEAD"), git("-C", origin, "rev-parse", "main"))
   })
 
+  test("원격의 기본 브랜치 이름이 바뀌었으면 옛 기본 브랜치의 낡은 커밋에서 만들지 않고, origin/HEAD 를 맞추는 명령을 알린다", async () => {
+    // 원격의 master 를 main 으로 바꾼 뒤다. 로컬의 origin/HEAD 와 추적 ref 는 옛 이름으로 남는다
+    git("-C", repo, "push", "-q", "origin", "HEAD:master")
+    git("-C", repo, "fetch", "-q", "origin")
+    git("-C", repo, "symbolic-ref", "refs/remotes/origin/HEAD", "refs/remotes/origin/master")
+    git("-C", origin, "update-ref", "-d", "refs/heads/master")
+    git("-C", repo, "commit", "-q", "--allow-empty", "-m", "newer")
+    git("-C", repo, "push", "-q", "origin", "HEAD:main")
+    const out = await make([], 1)
+    assert.match(out, /origin\/master 가 없다/)
+    assert.ok(out.includes(`git -C ${repo} remote set-head origin -a`), out)
+    assert.equal(existsSync(wt()), false)
+    assert.equal(localBranch("feature/x"), false)
+    git("-C", repo, "symbolic-ref", "refs/remotes/origin/HEAD", "refs/remotes/origin/main")
+    await make()
+    assert.equal(git("-C", wt(), "rev-parse", "HEAD"), git("-C", origin, "rev-parse", "main"))
+  })
+
+  test("원격을 읽지 못해 저장소의 기본 브랜치가 아직 있는지 모르면 없다고 하지 않고, 확인하지 못했다고 알리며 만든다", async () => {
+    intercept = (argv) => (argv.includes("ls-remote") ? failed("fatal: Could not read from remote repository.\n") : null)
+    const out = await make()
+    assert.match(out, /경고: origin\/main 브랜치가 원격에 아직 있는지 확인하지 못했다/)
+    assert.doesNotMatch(out, /가 없다/)
+    assert.equal(git("-C", wt(), "rev-parse", "HEAD"), git("-C", repo, "rev-parse", "origin/main"))
+  })
+
   test("기준 브랜치가 원격에서 지워졌어도 --resume-remote 는 원격에 있는 작업 브랜치를 이어 받는다", async () => {
     git("-C", repo, "push", "-q", "origin", "HEAD:feature/x")
     await make(["--resume-remote", "--base", "merged-base"])

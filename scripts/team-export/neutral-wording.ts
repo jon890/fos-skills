@@ -16,7 +16,8 @@ const ANYWHERE = new Set(["orch"])
 
 export type Pattern = { name: string; pattern: RegExp }
 
-export function forbiddenPatterns(root: string, shared: string[]): Pattern[] {
+// 막을 스킬 이름은 root 의 폴더에서 모은다. paths 를 주면 그 저장소 상대 파일 경로(내보낼 커밋의 파일 목록)에 있는 스킬 이름도 더한다
+export function forbiddenPatterns(root: string, shared: string[], paths: string[] = []): Pattern[] {
   const names = new Set<string>(["fos-skills"])
   for (const skillRoot of SKILL_ROOTS) {
     const base = join(root, skillRoot)
@@ -24,6 +25,10 @@ export function forbiddenPatterns(root: string, shared: string[]): Pattern[] {
     for (const name of readdirSync(base)) {
       if (!shared.includes(name) && statSync(join(base, name)).isDirectory()) names.add(name)
     }
+  }
+  for (const path of paths) {
+    const [skillRoot, name, ...rest] = path.split("/")
+    if (rest.length > 0 && SKILL_ROOTS.some((r) => r === skillRoot) && !shared.includes(name)) names.add(name)
   }
   return [...names]
     .map((name) => {

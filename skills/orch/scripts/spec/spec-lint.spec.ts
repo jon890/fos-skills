@@ -2821,6 +2821,31 @@ describe("틀린 지시서를 통과시키거나 맞는 지시서를 막지 않�
     assert.equal(commented.code, 0, commented.stdout)
   })
 
+  test("재개 절은 아래 단계의 제목에서 끝나지 않고, 같은 단계나 위 단계의 제목과 문서 제목 아래의 첫 제목에서 끝난다", () => {
+    write(
+      join(
+        withFake(() => orchDir(repo)),
+        "from-workers/pending/other/x.md",
+      ),
+      "앞 세션의 기록\n",
+    )
+    const blocked = (headings: string) => {
+      const r = lint([spec("spec-resume", `${headings}\n앞 세션의 \`from-workers/pending/other/x.md\` 를 읽는다`)])
+      assert.equal(/인계: .*이미 있는 파일이라/.test(r.stdout), r.code === 1, r.stdout)
+      return r.code === 1
+    }
+    for (const inside of ["## 재개\n### 앞 결과", "## 재개\n### 앞 결과\n#### 표", "## 재개\n#### 표\n### 앞 결과", "## 재개\n### 재개 기록\n### 앞 결과"]) assert.equal(blocked(inside), false, inside)
+    for (const outside of ["## 재개\n## 배경", "## 재개\n### 앞 결과\n## 배경", "### 재개\n### 배경", "### 재개\n## 배경", "# 재개 기능을 고친다\n## 배경"])
+      assert.equal(blocked(outside), true, outside)
+  })
+
+  test("완료 기준 절은 아래 단계의 제목에서 끝나지 않고, 같은 단계나 위 단계의 제목과 문서 제목 아래의 첫 제목에서 끝난다", () => {
+    const warned = (headings: string) => /: 완료: /.test(lint([spec("spec-done", `${headings}\n- PR1 과 PR2 가 MERGED 다`)]).stdout)
+    for (const inside of ["## 완료 기준\n### 확인할 것", "## 완료 기준\n### 확인할 것\n#### 표", "## 완료 기준 (이 작업)\n### 완료 기준 표\n### 확인할 것"]) assert.equal(warned(inside), true, inside)
+    for (const outside of ["## 완료 기준\n## 참고", "## 완료 기준\n### 확인할 것\n## 참고", "### 완료 기준\n### 참고", "# 완료 기준 검사를 고친다\n## 참고"])
+      assert.equal(warned(outside), false, outside)
+  })
+
   test("두 지시서가 같은 폴더나 같은 glob 을 적은 것은 한 파일을 같이 고친다는 뜻이 아니라 막지 않고 경고한다", () => {
     for (const same of ["src/net", "src/net/", "src/net/*.ts", "src/fresh/", "src/exchanges/"]) {
       const r = lint([spec("spec-a", `담당: \`${same}\``), spec("spec-b", `담당: \`${same}\``)])
@@ -2928,18 +2953,19 @@ describe("틀린 지시서를 통과시키거나 맞는 지시서를 막지 않�
     }
   })
 
-  test("따옴표나 공백이 낀 orch paths root 로 적은 첨부와, 그대로나 큰따옴표로 적은 남의 보드 항목 자료를 막는다", () => {
-    for (const root of ['"$(orch paths root)"', "$( orch paths root )", "'$(orch paths root)'"]) {
+  test("따옴표나 공백이 낀 orch paths root 로 적은 첨부와 남의 보드 항목 자료를 막고, 자기 항목의 자료는 통과한다", () => {
+    const quoted = ['"$(orch paths root)"', "$( orch paths root )", "'$(orch paths root)'"]
+    for (const root of quoted) {
       const r = lint([spec("spec-attach", `입력은 \`${root}/specs/attach/table.md\` 다`)])
       assert.equal(r.code, 1, `${root}\n${r.stdout}`)
       assert.match(r.stdout, /첨부: .*worker 사본 복사기가 풀지 못한다/)
     }
     const data = (path: string) => lint([spec("spec-data", `보드 항목 id: \`item-a\`\n자료는 \`${path}\` 에 둔다`)])
-    for (const root of ["$(orch paths root)", '"$(orch paths root)"']) {
+    for (const root of ["$(orch paths root)", ...quoted, "'$( orch paths root )'"]) {
       const r = data(`${root}/data/item-b/base.json`)
       assert.equal(r.code, 1, `${root}\n${r.stdout}`)
       assert.match(r.stdout, /자료: `data\/item-b` 는 `data\/item-a\/` 로 둔다/)
-      assert.equal(data(`${root}/data/item-a/base.json`).code, 0)
+      assert.equal(data(`${root}/data/item-a/base.json`).code, 0, root)
     }
   })
 
@@ -2990,6 +3016,39 @@ describe("틀린 지시서를 통과시키거나 맞는 지시서를 막지 않�
     const relaunch = write(join(specs, "spec-again.md"), `# 앞 일\n${SELECTED}\n${NO_LOOP}\n`)
     assert.equal(run(["--repo", repo, "--active", relaunch, relaunch]).code, 0, "옛 지시서를 다시 띄울 때 브랜치 줄을 새로 요구하지 않는다")
     assert.equal(lint([relaunch]).code, 1)
+  })
+
+  test("이미 띄운 지시서의 보드 줄과 소유 경로 위반은 경고로 내고, 새 지시서의 같은 위반과 두 지시서의 겹침은 막는다", () => {
+    const over = overlay("- 코디네이터 소유: `docs/adr/`\n- 소유: `src/net/` spec-net\n")
+    const fresh = spec("spec-new", "담당: `src/ui/panel.ts`")
+    for (const [kind, head] of [
+      ["보드", "보드 항목: 새로\n보드 항목 id: item-a"],
+      ["보드 자동 단계", "자동 진행 단계: 2"],
+      ["코디네이터", "담당: `docs/adr/002.md`"],
+      ["소유", "담당: `src/net/client.ts`"],
+    ]) {
+      const old = spec("spec-old", head)
+      const found = (args: string[]) =>
+        withEnv(undefined, () => withFake(() => lintSpecs({ repo, overlay: over, recommend: fixedRecommend(null), specs: args, active: [old] }))).filter(
+          (one) => one.kind === kind && one.file === "spec-old.md",
+        )
+      const r = run(["--repo", repo, "--overlay", over, "--active", old, fresh])
+      assert.equal(r.code, 0, `${kind}\n${r.stdout}`)
+      assert.deepEqual(
+        found([fresh]).map((one) => one.blocking),
+        [false],
+        kind,
+      )
+      assert.deepEqual(
+        found([old]).map((one) => one.blocking),
+        [true],
+        `${kind}: 띄운 지시서를 다시 검사하면 막는다`,
+      )
+      assert.equal(lint([old], over).code, 1, kind)
+    }
+    const same = run(["--repo", repo, "--overlay", over, "--active", spec("spec-old", "담당: `src/ui/panel.ts`"), fresh])
+    assert.equal(same.code, 1, same.stdout)
+    assert.match(same.stdout, /: 겹침: `src\/ui\/panel\.ts`/)
   })
 
   test("리뷰와 중간 과정 지시서는 브랜치 줄이 없어도 막지 않는다", () => {

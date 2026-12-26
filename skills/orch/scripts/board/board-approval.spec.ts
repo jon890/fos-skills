@@ -4,7 +4,7 @@
 
 import { splitNext } from "../lib/help/next.ts"
 import assert from "node:assert/strict"
-import { existsSync, mkdirSync, mkdtempSync, realpathSync, symlinkSync, readFileSync, readdirSync, rmSync, utimesSync, writeFileSync } from "node:fs"
+import { existsSync, mkdirSync, mkdtempSync, realpathSync, renameSync, symlinkSync, readFileSync, readdirSync, rmSync, utimesSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join, resolve } from "node:path"
 import { fileURLToPath } from "node:url"
@@ -27,6 +27,8 @@ import type { KnowledgeState } from "../lib/records/knowledge-state.schema.ts"
 import type { RunOptions, RunResult, Runner } from "../lib/proc.ts"
 import { main as approval } from "./board-approval.ts"
 import { boardWriteSeam } from "../lib/board/board-file.ts"
+import { APPROVAL_CHECK } from "../lib/help/board.ts"
+import { shSplit } from "../lib/py.ts"
 import { readBoard, transact } from "../../../../modules/work-board/store.ts"
 const SCRIPTS = fileURLToPath(new URL("..", import.meta.url))
 const generator = fileURLToPath(new URL("../../../../export-only-skills/content-preview/scripts/github-preview/generate.ts", import.meta.url))
@@ -80,7 +82,7 @@ function fixture() {
     return { code: result.code, out: result.stdout.trim(), err: result.stderr.trim() }
   }
   // board-approval.ts 의 main 을 부른다
-  const run = (args: string[], extra: Record<string, string | undefined> = {}) => call(() => approval([...args, "--repo", root]), extra)
+  const run = (args: string[], extra: Record<string, string | undefined> = {}, repo = root) => call(() => approval([...args, "--repo", repo]), extra)
   // 진입점(bin/orch.ts)의 main 으로 `orch <args>` 를 부른다. 진입점이 고른 스크립트의 main 을 이 프로세스에서 부른다
   // 진입점 호출은 한 줄에 둔다. check-subcommand-tests.ts 가 한 줄 화살표 도우미를 부르는 곳의 인자를 따라가 하위 명령 확인으로 센다
   const orch = (args: string[]) => call(() => entry([...args, "--repo", root], startScript), {})
@@ -1670,7 +1672,7 @@ function sharingRepo(t: { after: (action: () => void) => void }, boardRoot: stri
   const config = join(f.root, ".orch/config.json")
   writeFileSync(config, JSON.stringify({ finish: { board: join(boardRoot, ".orch/board.json") } }))
   // ORCH_DIR 을 지워 저장소마다 자기 .orch 를 쓰게 한다
-  return { ...f, config, run: (args: string[], extra: Record<string, string | undefined> = {}) => f.run(args, { ORCH_DIR: undefined, ...extra }) }
+  return { ...f, config, run: (args: string[], extra: Record<string, string | undefined> = {}, repo = f.root) => f.run(args, { ORCH_DIR: undefined, ...extra }, repo) }
 }
 const signal = (payload: unknown): FakeRule[] => [{ args: ["inbox"], stdout: envelope({ messages: [{ from_handle: "term_sender", payload }] }) }, { stdout: workers() }]
 test("보드 주인 저장소의 지식 카드를 다른 저장소에서 확인하면 승인을 쓰지 않고 그 저장소를 알린다", async (t) => {
@@ -1683,7 +1685,7 @@ test("보드 주인 저장소의 지식 카드를 다른 저장소에서 확인�
   assert.equal(result.code, 1, result.out)
   assert.equal(
     result.out,
-    `APPROVAL-REJECT ${owner.id} 다른 저장소의 지식 카드. 다음: 승인은 그대로 남아 있다. 카드를 올린 저장소 ${owner.root} 에서 orch board approval check ${owner.id} --version <신호의 버전> 을 다시 부른다`,
+    `APPROVAL-REJECT ${owner.id} 다른 저장소의 지식 카드. 다음: 승인은 그대로 남아 있다. 카드를 올린 저장소 ${owner.root} 의 메인 세션이 orch board approval check ${owner.id} --version <신호의 버전> 을 다시 부른다`,
   )
   assert.equal(readFileSync(owner.file, "utf8"), before)
   // 알려 준 저장소에서 부르면 전처럼 보내기 명령을 안내한다
@@ -1701,17 +1703,99 @@ test("같은 보드를 쓰는 두 저장소는 서로의 지식 카드를 쓰지
   for (const repo of [other, board]) {
     const result = await repo.run(["check", id, "--version", "1"], { ORCH_DIR: undefined })
     assert.equal(result.code, 1, result.out)
-    assert.ok(result.out.includes(`다른 저장소의 지식 카드. 다음: 승인은 그대로 남아 있다. 카드를 올린 저장소 ${mine.root} 에서 `), result.out)
+    assert.ok(result.out.includes(`다른 저장소의 지식 카드. 다음: 승인은 그대로 남아 있다. 카드를 올린 저장소 ${mine.root} 의 메인 세션이 `), result.out)
     assert.equal(board.read().entries[0].state, "approved")
   }
   // 올린 저장소를 확인하지 못하면 경로를 지어내지 않고 카드를 올린 Run 을 알린다
   const config = readFileSync(mine.config, "utf8")
   writeFileSync(mine.config, "{}")
-  assert.match((await other.run(["check", id, "--version", "1"])).out, /카드를 올린 저장소\(Run R\) 에서 orch board approval check/)
+  assert.match((await other.run(["check", id, "--version", "1"])).out, /카드를 올린 저장소\(Run R\) 의 메인 세션이 orch board approval check/)
   writeFileSync(mine.config, config)
   assert.equal((await mine.run(["check", id, "--version", "1"])).out, `APPROVAL-OK ${id}`)
   assert.equal(board.read().entries[0].state, "used")
   assert.equal((await raise("demo")).code, 0)
   other.fake.setRules(signal(board.approve()))
   assert.equal((await other.run(["check", "demo", "--version", "2"])).out, "APPROVAL-OK demo")
+})
+// 보드를 함께 쓰는 저장소가 올려 승인받은 지식 카드. id 를 주면 옛 꼴로 올린 카드처럼 승인 파일의 id 를 바꾼다
+async function approvedShared(t: { after: (action: () => void) => void }, oldId?: string) {
+  const board = fixture()
+  t.after(board.clean)
+  const mine = sharingRepo(t, board.root)
+  const raise = (id: string) => mine.run(["add", id, "--title", "지식 묶음 '첫째'", "--kind", "post", "--preview", mine.preview, "--then", "후보를 보낸다", "--run", "R"])
+  const id = /knowledge-[0-9a-f]{8}-2026-12-12/.exec((await raise("knowledge-2026-12-12")).err)![0]
+  assert.equal((await raise(id)).code, 0)
+  if (oldId) {
+    const data = board.read()
+    data.entries[0].id = oldId
+    board.write(data)
+  }
+  mine.fake.setRules(signal(board.approve()))
+  return { board, mine, id: oldId ?? id, newId: id }
+}
+// 거절 줄이 안내한 명령을 그대로 부르고 승인받은 뒤 확인한다. 안내대로 하면 풀려야 한다
+async function followRaise(card: Awaited<ReturnType<typeof approvedShared>>, out: string, newId: string, repo: string) {
+  const command = /orch board approval (add .+) 로 다시 올려/.exec(out)
+  assert.ok(command, out)
+  const added = await card.mine.run([...shSplit(command[1]), "--run", "R"], {}, repo)
+  assert.equal(added.out, `APPROVAL-ADD ${newId} post 2`, added.err)
+  const [old, raised] = card.board.read().entries
+  assert.deepEqual([raised.title, raised.then, raised.preview!.sha256], [old.title, old.then, old.preview!.sha256])
+  card.mine.fake.setRules(signal(card.board.approve()))
+  assert.equal((await card.mine.run(["check", newId, "--version", "2"], {}, repo)).out, `APPROVAL-OK ${newId}`)
+}
+test("보드를 함께 쓰는 저장소가 옛 꼴 id 로 올린 자기 지식 카드를 확인하면 승인을 쓰지 않고, 안내한 명령으로 새 id 의 승인을 받을 수 있다", async (t) => {
+  const card = await approvedShared(t, "knowledge-2026-12-12")
+  const before = readFileSync(card.board.file, "utf8")
+  const result = await card.mine.run(["check", card.id, "--version", "1"])
+  assert.equal(result.code, 1, result.out)
+  assert.equal(splitNext(result.out).head, `APPROVAL-REJECT ${card.id} 지식 카드 id 가 지금 꼴과 다름`)
+  assert.equal(readFileSync(card.board.file, "utf8"), before)
+  await followRaise(card, result.out, card.newId, card.mine.root)
+})
+test("홈 보드로 옮기기 전에 올린 지식 묶음 카드도 안내한 명령으로 다시 올리면 보내기 명령까지 이어진다", async (t) => {
+  const board = fixture()
+  t.after(board.clean)
+  const mine = knowledgeFixture(t)
+  const here = { ORCH_DIR: undefined }
+  assert.equal((await mine.raise()).code, 0)
+  mine.fake.setRules(signal(mine.approve()))
+  mkdirSync(join(board.root, ".orch/state"), { recursive: true })
+  board.write(mine.read())
+  writeFileSync(join(mine.root, ".orch/config.json"), JSON.stringify({ finish: { board: join(board.root, ".orch/board.json") } }))
+  const old = await mine.run(["check", mine.id, "--version", "1"], here)
+  assert.equal(old.code, 1, old.out)
+  const command = /orch board approval (add .+) 로 다시 올려/.exec(old.out)
+  assert.ok(command, old.out)
+  const added = await mine.run([...shSplit(command[1]), "--run", "R"], here)
+  const newId = /^APPROVAL-ADD (knowledge-[0-9a-f]{8}-2026-12-12-2) post 2$/.exec(added.out)?.[1]
+  assert.ok(newId, added.out + added.err)
+  mine.fake.setRules(signal(board.approve()))
+  assert.match((await mine.run(["check", newId, "--version", "2"], here)).out, new RegExp(`지식 묶음은 보내기 명령이 확인함\\. 다음: .*orch knowledge send --card ${newId} --version`))
+})
+test("저장소 폴더 이름을 바꾸고 옛 경로에 링크를 두면 새 경로에서 앞서 올린 지식 카드를 새 id 로 다시 올리게 안내한다", async (t) => {
+  const card = await approvedShared(t)
+  const moved = `${card.mine.root}-moved`
+  t.after(() => rmSync(moved, { recursive: true, force: true }))
+  renameSync(card.mine.root, moved)
+  symlinkSync(moved, card.mine.root)
+  const newId = /knowledge-[0-9a-f]{8}-2026-12-12/.exec(
+    (await card.mine.run(["add", "knowledge-2026-12-12", "--title", "제목", "--kind", "post", "--preview", card.mine.preview, "--run", "R"], {}, moved)).err,
+  )![0]
+  assert.notEqual(newId, card.id)
+  const result = await card.mine.run(["check", card.id, "--version", "1"], {}, moved)
+  assert.equal(result.code, 1, result.out)
+  assert.equal(splitNext(result.out).head, `APPROVAL-REJECT ${card.id} 지식 카드 id 가 지금 꼴과 다름`)
+  assert.equal(card.board.read().entries[0].state, "approved")
+  await followRaise(card, result.out, newId, moved)
+})
+test("다른 저장소가 옛 꼴 id 로 올린 지식 카드는 자기 카드로 보지 않고 올린 저장소의 메인 세션이 부르게 안내한다", async (t) => {
+  const card = await approvedShared(t, "knowledge-2026-12-12")
+  const other = sharingRepo(t, card.board.root)
+  const result = await other.run(["check", card.id, "--version", "1"])
+  assert.equal(result.code, 1, result.out)
+  assert.match(result.out, /다른 저장소의 지식 카드\. 다음: .*카드를 올린 저장소\(Run R\) 의 메인 세션이 orch board approval check/)
+})
+test("check 도움말이 다른 저장소의 지식 카드를 누가 확인하는지 알린다", () => {
+  assert.match(APPROVAL_CHECK.purpose, /다른 저장소의 지식 카드.*그 카드를 올린 저장소의 메인 세션이 부른다/)
 })
