@@ -1032,6 +1032,23 @@ describe("closedReason 은 끝난 근거가 모두 확인된 질문만 닫는다
     assert.equal(judge({ 1: merged }, { ...unread }), null)
   })
 
+  test("준비 보고를 읽지 못하면 브랜치의 PR 이 끝났어도 닫지 않고, 읽었는데 보고가 없을 때만 브랜치로 닫는다", () => {
+    const { reports: _, ...unread } = base()
+    // 끝난 dispatch 의 브랜치에는 닫힌 PR #1 이 있고, 같은 Task 를 다시 맡은 dispatch 는 열린 PR #2 를 알렸다
+    const prs = { 1: { ...merged, state: "CLOSED" }, 2: { ...merged, state: "OPEN", headRefName: "retry" } }
+    fake({ all: { messages: [ready(2, { dispatch_id: "new" })] } })
+    assert.equal(judge(prs, { ...unread }), null)
+    for (const failed of [{ checkSeq: ["fail"] }, { all: { messages: null } }]) {
+      fake(failed)
+      const lookup = { ...unread }
+      assert.equal(judge(prs, lookup), null)
+      // 같은 틱의 다음 질문도 실패한 조회를 「보고가 없다」 로 읽지 않는다
+      assert.equal(judge(prs, lookup), null)
+    }
+    fake({})
+    assert.match(judge(prs, { ...unread }) ?? "", /branch feature, PR #1 CLOSED$/)
+  })
+
   test("준비됨으로 알린 PR 이 여럿이면 하나라도 열려 있거나 읽지 못할 때 질문을 남긴다", () => {
     const lookup = () => ({ ...base(), reports: [ready(1), ready(2)] })
     assert.equal(judge({ 1: merged, 2: { ...merged, state: "OPEN" } }, lookup()), null)

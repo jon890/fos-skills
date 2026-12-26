@@ -338,7 +338,7 @@ export async function notifyQuestion(notice: Notice, repo: string, run: string |
 // 그 dispatch 가 끝났고(SETTLED) 같은 Task 의 dispatch 가 알린 PR(status 의 `준비됨 #<PR>, head <SHA>`)이 모두 머지되거나 닫혔으면 닫힌 질문이다.
 // PR 은 부른 쪽 저장소에서 `gh pr view` 로 읽고, 준비 상태의 head 가 그 PR 의 커밋에 있을 때만 그 PR 로 본다.
 // 다른 저장소에서 번호만 같은 PR 을 닫힌 것으로 읽지 않으려는 것이다.
-// 준비 상태가 없으면 그 dispatch 의 워크트리에 해당하는 git 브랜치의 PR 을 조회한다. Task 가 달라도 브랜치가 같고 PR 이 모두 끝났으면 닫는다.
+// 준비 상태를 읽지 못했으면 닫지 않는다. 읽었는데 없으면 그 dispatch 의 워크트리에 해당하는 git 브랜치의 PR 을 조회한다. Task 가 달라도 브랜치가 같고 PR 이 모두 끝났으면 닫는다.
 // git 목록에 워크트리가 없으면 띄우기 기록의 branch 를 쓴다. 브랜치 없는 옛 기록은 끝난 dispatch 의 워크트리 경로가 기록과 같고 ENOENT 일 때 닫는다.
 // 어느 경로에서도 종료 근거가 확인되지 않으면 재알림을 계속한다.
 // 준비 상태는 그 Run 의 status 를 100건까지 읽는다. 그보다 오래된 준비 상태는 찾지 못해 재알림이 남는다.
@@ -369,9 +369,11 @@ export function closedReason(message: Message, run: string, repo: string, lookup
       lookup.reports = null
     }
   }
+  // 읽지 못한 것은 「보고가 없다」 가 아니다. 브랜치 조회로 넘어가면 다시 맡은 dispatch 의 열린 PR 을 놓치고 닫는다
+  if (lookup.reports === null) return null
   const task = context(message)[0] || row?.taskId
   const heads = new Map<number, string>()
-  for (const report of lookup.reports ?? []) {
+  for (const report of lookup.reports) {
     const [reportTask, reportDispatch] = context(report)
     const sameWork = reportDispatch === dispatch || (task && reportTask === task && reportDispatch)
     const ready = isReport(report) && sameWork ? readyOf(report) : null
