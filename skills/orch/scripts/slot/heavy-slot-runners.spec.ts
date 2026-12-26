@@ -52,6 +52,48 @@ describe("실행 도구로 감싼 명령", () => {
         assert.deepEqual(judge(["bash", "-c", text], heavy), HEAVY, text)
   })
 
+  test("도구의 옵션이나 값에 따옴표, 줄 이음, 명령 치환이 있어도 안쪽 명령을 찾는다", () => {
+    for (const heavy of REPOS)
+      for (const text of [
+        "timeout \\\n 600 ./gradlew test",
+        "cd backend && nice \\\n -n 5 ./gradlew test",
+        '/usr/bin/time -f "%e|%M" ./gradlew test | tail',
+        "/usr/bin/time -f '%e;%M' ./gradlew test",
+        'env A="x && y" ./gradlew test',
+        "timeout $(cat t.txt) ./gradlew test",
+        "timeout $((60 * 10)) ./gradlew test",
+        "echo don't; nice ./gradlew test",
+      ])
+        assert.deepEqual(judge(["bash", "-c", text], heavy), HEAVY, text)
+  })
+
+  test("도구로 감싼 셸 호출이 여러 겹이어도 겹마다 시간이 두 배가 되지 않는다", () => {
+    const started = performance.now()
+    assert.deepEqual(judge(["bash", "-c", `${"nice bash -c ".repeat(60)}./gradlew test`], REPOS[1]), HEAVY)
+    const took = performance.now() - started
+    assert.ok(took < 3_000, `${took}ms`)
+  })
+
+  test("옵션이 섞인 셸 호출의 글에서도 감싸지 않은 명령과 같다", () => {
+    for (const shell of [
+      ["bash", "-lc"],
+      ["/bin/bash", "-c"],
+      ["zsh", "-c"],
+      ["bash", "-euo", "pipefail", "-c"],
+    ])
+      for (const heavy of REPOS) {
+        const [plain, wrapped] = ["", "timeout 600 "].map((front) => judge([...shell, `cd b && ${front}./gradlew test`], heavy))
+        assert.deepEqual([plain, wrapped], [HEAVY, HEAVY], shell.join(" "))
+      }
+    // heavy.require_slot 이 없는 저장소는 이런 셸의 글을 꺼내지 않으므로 첫 명령은 감싸지 않아도 보통 명령이다
+    for (const front of ["", "nice "])
+      assert.deepEqual(
+        REPOS.map((heavy) => judge(["bash", "-lc", `${front}./gradlew test`], heavy)),
+        [PLAIN, HEAVY],
+        front,
+      )
+  })
+
   test("정규식에는 따옴표를 풀지 않은 원문을 댄다. 감싸지 않은 조각과 같다", () => {
     const heavy = compileHeavy({ exclusive: ['^\\./gradlew test --tests "a b"$'] })
     for (const front of ["", "nice "]) assert.equal(classify(["bash", "-c", `${front}./gradlew test --tests "a b"`], heavy), "exclusive")
