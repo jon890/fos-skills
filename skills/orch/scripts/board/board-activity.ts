@@ -1,4 +1,4 @@
-// 항목 하나의 worker, 열린 PR, 바꿀 상태를 정한다. 보드 동기화(board-sync.ts)와 아침 정리(board-tidy.ts)가 함께 부른다.
+// 항목 하나의 worker, 열린 PR, 바꿀 상태를 정한다. 보드 동기화(board-sync.ts), 아침 정리(board-tidy.ts), 보드 조사(board-audit.ts)가 함께 부른다.
 // 보드를 고치지 않는다. PR 상태는 부르는 쪽이 준 snapshot 으로만 묻고, 받은 PR 마다 한 번씩 칸에 적힌 순서로 부른다.
 //
 // 기다리는 단계: 열린 단계가 하나 이상이고 모두 기다리는 단계이며, 살아 있는 worker, 도는 클라우드 작업, 열린 PR 이 없는 doing 항목은 wait 로 바꾼다.
@@ -25,11 +25,13 @@
 //     다른 저장소가 띄운 worker 줄이 있는 항목은 내리지 않는다. 저장소마다 자기 워크트리와 PR 만 알아서, 한쪽이 내리면 다른 쪽이 올려 틱마다 번갈아 바뀐다.
 //     줄이 모두 다른 저장소의 것이면 그 저장소가 내릴 수 있으므로, worker 와 PR 로는 올리지 않고 두 저장소가 똑같이 읽는 단계 글로만 올린다.
 //
-// 두 명령의 다른 점: 부르는 쪽이 인자(ActivityInput)로 정하고, worker 를 읽는 방법의 차이는 결과(WorkerActivity)의 이름으로 나뉜다.
+// 동기화와 정리의 다른 점: 부르는 쪽이 인자(ActivityInput)로 정하고, worker 를 읽는 방법의 차이는 결과(WorkerActivity)의 이름으로 나뉜다.
 //     skipPrs       동기화는 다른 저장소의 PR 과 되돌린 PR(stages 가 있거나 기능인 항목은 빼지 않는다)을, 정리는 이미 반영한 PR 과 되돌린 PR 을 뺀다
 //     elsewhere     동기화만 준다. 정리는 다른 저장소의 worker 줄이 있는 항목을 처음부터 보지 않는다
 //     ends, closing, unmarked 동기화만 준다. 정리는 동기화가 끝난 뒤의 보드를 봐서 이번에 끝낼 것이 없다
 //     openPrs       동기화만 준다. 정리와 단계 명령은 열린 PR 목록을 읽지 않으므로, 그 목록이 있어야 정할 수 있는 항목은 그대로 둔다
+//
+// 보드 조사는 동기화와 같은 인자를 준다. 동기화가 먼저 반영할 것이 있는 항목은 상태를 정하지 않고 알리기만 한다(board-audit.ts).
 //
 // 단계 명령(board-edit.ts 의 step, add-step)은 commandStatus 로 같은 판정을 바로 한다. GitHub 를 부르지 않으므로 볼 PR 이 있는 항목은 다음 동기화에 맡긴다.
 
@@ -39,11 +41,13 @@ import { parseStepMark } from "../../../../extensions/work-board/hooks/step-mark
 import { autoAdvanceOf } from "../core/auto-advance.ts"
 import { boardWorkerRows, type WorkerRow } from "../core/board-workers.ts"
 import { absorbedIds, isWorkerReportStep, reflectedPrs, type BoardItem, type BoardStep } from "../core/board.ts"
+import { isFeatureItem } from "../core/feature-stages.ts"
 import { isObject } from "../core/json.ts"
 import { humanTurn } from "../core/step-ready.ts"
 import { boardOwnership, itemsOfRepo, itemSteps, prNumbers } from "../lib/board/board.ts"
+import { mergeWaitPr } from "../lib/board/board-ops.ts"
 import { ignoredPrs } from "../lib/board/board-unmatched.ts"
-import { eventNumbers } from "../lib/board/milestones.ts"
+import { eventNumbers, stagesOf } from "../lib/board/milestones.ts"
 import { CloudRecordsError, cloudRecords, counted } from "../lib/cloud/records.ts"
 import { ConfigError, loadConfig } from "../lib/config.ts"
 import { git } from "../lib/git.ts"
@@ -212,6 +216,24 @@ export function ownPrs(item: Record<string, unknown>, ignored: ReadonlySet<strin
   return new Set(found.filter((pr) => !ignored.has(pr)))
 }
 
+// 되돌려서 없는 것으로 보는 PR. stages 가 없고 기능도 아닌 항목의 pr 칸에 되돌린 PR 이 남아 있을 때다. 다시 반영하면 보드가 거절한다
+export function undonePrs(item: Record<string, unknown>): Set<string> {
+  return stagesOf(item) || isFeatureItem(item) ? new Set() : prNumbers(item["auto-undone"])
+}
+
+// `[wait: PR #N 머지]` 로 다른 항목의 PR 을 기다리는 단계와 그 PR(board-sync.ts 머리 주석의 다른 항목의 PR 머지 설명).
+// 부르는 쪽이 이 저장소의 항목인지 먼저 본다. pr 칸의 PR 은 연결된 PR 의 머지 반영이 맡고, 되돌린 PR 은 다시 반영하지 않는다
+export function waitedPrs(repo: Pick<ActivityRepo, "rowsOf">, item: Record<string, unknown>, ignored: ReadonlySet<string> = new Set()): { step: BoardStep; pr: string }[] {
+  if (!JSON.stringify([item.details, item.next]).includes("[wait:")) return []
+  if (repo.rowsOf(item) !== "own") return []
+  const own = new Set([...linkedPrs(item, ignored), ...prNumbers(item["auto-undone"])])
+  const events = eventNumbers(item)
+  return itemSteps(item).flatMap((step) => {
+    const pr = step.done || events.has(step.number) || stageTag(step.text) !== null ? null : mergeWaitPr(step)
+    return pr === null || own.has(pr) ? [] : [{ step, pr }]
+  })
+}
+
 // 열린 단계의 종류. 사건 단계, 사람 차례, 루프가 끝내는 시각·사건 wait, 다른 PR 의 사건, 그 밖(표시 없는 줄과 [auto]).
 // 자동 진행이 꺼지면 [ask] 도 표시 없는 줄이다(표시의 뜻은 orch board step --help).
 type StepKind = "event" | "human" | "loop" | "other" | "work"
@@ -329,16 +351,25 @@ export function itemActivity(repo: WorkerRepo & Pick<ActivityRepo, "autoAdvance"
   return next === "doing" && steps.length === 0 && !progress ? result : { ...result, status: next }
 }
 
+// 이 저장소가 상태를 정하는 항목인지 보는 함수를 만든다. 다른 저장소의 항목, 리뷰와 검증, 보고를 기다리는 항목은 거짓이다
+export function statusItems(repo: string, file: string, items: Record<string, unknown>[]): (item: Record<string, unknown>) => boolean {
+  const local = new Set(itemsOfRepo(repo, file, items).map((item) => String(item.id)))
+  const origins = reviewOriginsByItem(repo, items)
+  return (item) =>
+    local.has(String(item.id)) &&
+    !isReviewItem(item, origins) &&
+    !itemSteps(item).some((step) => !step.done && isWorkerReportStep(step.text)) &&
+    !boardWorkerRows(item).some((row) => row["feature-report"] === "pending")
+}
+
 // 단계 명령이 쓴 항목의 상태를 바로 정하는 함수를 만든다. 저장소의 사실은 여기서 한 번 읽으므로, 만든 함수는 보드 잠금 안에서 불러도 된다.
 // 동기화가 이 자리에서 상태를 정하지 않는 항목(다른 저장소의 항목, 리뷰·검증, 보고를 기다리는 항목)과 볼 PR 이 있는 항목은 null 이다.
 // PR 상태는 조회 실패로 답하므로 itemActivity 가 그대로 둔다. closed 는 그 명령이 단계를 끝냈는지다
 export function commandStatus(repo: string, file: string, items: Record<string, unknown>[]): (item: Record<string, unknown>, closed: boolean) => "wait" | "doing" | null {
   const activity = activityRepo(repo, items)
-  const local = new Set(itemsOfRepo(repo, file, items).map((item) => String(item.id)))
-  const origins = reviewOriginsByItem(repo, items)
+  const settles = statusItems(repo, file, items)
   return (item, closed) => {
-    if (!local.has(String(item.id)) || isReviewItem(item, origins)) return null
-    if (itemSteps(item).some((step) => !step.done && isWorkerReportStep(step.text)) || boardWorkerRows(item).some((row) => row["feature-report"] === "pending")) return null
+    if (!settles(item)) return null
     const ignored = ignoredPrs(repo, item as BoardItem)
     return itemActivity(activity, item, { skipPrs: ignored, ignored, snapshot: () => ({ state: null, draft: false }), emptied: closed }).status
   }

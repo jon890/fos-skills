@@ -90,8 +90,9 @@ export type Nested = {
 
 // 마지막 자동 반영 하나. 규칙은 extensions/work-board/references/behavior.md 의 「자동 반영 기록과 되돌리기」 가 정한다
 export type AutoRecord = {
-  // merge, link, check
+  // merge, link, check, audit
   kind: string
+  // PR 번호. audit(orch board audit --apply)는 PR 이 아니라 실행 시각이다. 실행마다 기록을 따로 두려는 것이다
   pr: string
   // 처음 기록한 시각. 같은 반영의 다음 명령이 기록을 늘려도 그대로다
   at: string

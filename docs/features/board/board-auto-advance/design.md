@@ -334,6 +334,7 @@ flowchart TD
 | --- | --- | --- |
 | `board/board-sync.ts` | 틱마다 | 묶음 조회의 결과 |
 | `board/board-tidy.ts` | 아침 정리 | 조회 |
+| `board/board-audit.ts` | `orch board audit` 를 부를 때 | 묶음 조회의 결과 |
 | `board/board-edit.ts` 의 `step`, `add-step` | 단계를 쓴 직후 | 묻지 않는다 |
 
 - 단계 명령은 GitHub 를 부르지 않는다. PR 상태를 알아야 하는 항목은 그대로 두고 다음 틱이 맞춘다(DECISION20).

@@ -162,7 +162,6 @@ import {
   foldLostOps,
   leftWork,
   mergePrSteps,
-  mergeWaitPr,
   mergeWaitStep,
   mergedOps,
   withoutWait,
@@ -205,7 +204,7 @@ import { parseStepMark } from "../../../../extensions/work-board/hooks/step-mark
 import { stageTag, parseEventTag } from "../../../../extensions/work-board/hooks/event-tags.js"
 import { emit, short } from "../lib/output.ts"
 import { lineProblem } from "../../../../extensions/work-board/hooks/line-rules.js"
-import { activityRepo, currentBranch, itemActivity, linkedPrs, ownPrs, prNumber, prSnapshot, workerActivity, type PrSnapshot } from "./board-activity.ts"
+import { activityRepo, currentBranch, itemActivity, linkedPrs, ownPrs, prNumber, prSnapshot, undonePrs, waitedPrs as waitedPrsOf, workerActivity, type PrSnapshot } from "./board-activity.ts"
 
 const USAGE = "사용법: board-sync.ts [--board PATH] [--repo DIR] [--dry-run]"
 const LEGACY_AUTO = "자동: "
@@ -608,18 +607,8 @@ export function main(argv: string[]): number {
       ...(target === null ? [] : [String(target)]),
     ]
   }
-  // 머리 주석의 「다른 항목의 PR 머지」 로 볼 단계와 그 PR. 번호가 이 저장소의 것으로 확실한 항목만 본다.
-  // pr 칸의 PR 은 연결된 PR 의 머지 반영이 맡고, 되돌린 PR 은 다시 반영하지 않는다
-  const waitedPrs = (item: Record<string, unknown>, ignored: ReadonlySet<string> = new Set()): { step: BoardStep; pr: string }[] => {
-    if (!JSON.stringify([item.details, item.next]).includes("[wait:")) return []
-    if (!repoItems.has(String(item.id)) || activity.rowsOf(item) !== "own") return []
-    const own = new Set([...[...prNumbers(item.pr)].filter((pr) => !ignored.has(pr)), ...prNumbers(item["auto-undone"])])
-    const events = eventNumbers(item)
-    return itemSteps(item).flatMap((step) => {
-      const pr = step.done || events.has(step.number) || stageTag(step.text) !== null ? null : mergeWaitPr(step)
-      return pr === null || own.has(pr) ? [] : [{ step, pr }]
-    })
-  }
+  // 머리 주석의 「다른 항목의 PR 머지」 로 볼 단계와 그 PR. 번호가 이 저장소의 것으로 확실한 항목만 본다
+  const waitedPrs = (item: Record<string, unknown>, ignored?: ReadonlySet<string>) => (repoItems.has(String(item.id)) ? waitedPrsOf(activity, item, ignored) : [])
   // 줄 끝 꼬리표로 기다리는 다른 항목의 PR. 그 PR 이 머지 없이 닫히면 사건이 오지 않아 줄이 끝나지 않는다.
   // 이 항목의 PR 과 다른 저장소의 worker 줄이 있는 항목은 닫혀도 wait 로 내려가지 않아 멈춘 것이 따로 드러나므로 뺀다
   const taggedWaits = (item: Record<string, unknown>, ignored: ReadonlySet<string>): Set<string> => {
@@ -1046,7 +1035,7 @@ export function main(argv: string[]): number {
     }
     const stages = stagesOf(item)
     // stages 가 없는 항목의 pr 칸에 되돌린 PR 이 남아 있으면 없는 것으로 본다. 다시 반영하면 보드가 거절한다
-    const undone = stages || feature ? new Set<string>() : prNumbers(item["auto-undone"])
+    const undone = undonePrs(item)
     const skipPrs = new Set([...foreignPrs, ...undone, ...ignored])
     // 다른 저장소 줄의 PR 이 pr 칸에 남아 있으면(그 저장소가 아직 머지를 반영하지 않았으면) 조회하지 않고 항목 완료를 막는 PR 로 본다
     const foreignPending = [...prNumbers(item.pr)].filter((one) => foreignPrs.has(one) && !prNumbers(item["merged-pr"]).has(one))

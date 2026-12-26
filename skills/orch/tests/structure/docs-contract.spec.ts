@@ -37,6 +37,14 @@ test("자동 진행 표시는 단계 명령의 도움말에, 다음 단계에 �
   assert.equal(read("templates", "spec-common.md").split("orch-rule: remaining-prs").length - 1, 1)
 })
 
+test("단계 명령의 도움말은 PR 대기의 두 뜻과 처음 보는 사람도 아는 글의 예를 담는다", () => {
+  for (const command of ["board step", "board add-step"]) {
+    const help = renderHelp(HELP[command])
+    assert.match(help, /PR #N 머지.{0,12}연결된 PR 이면 단계가 끝나고, 다른 항목의 PR 이면 할 일로 바뀐다/, command)
+    assert.ok(help.includes('"로컬 확인용 자리" 대신 "확인용 서버로 다시 확인한다"'), command)
+  }
+})
+
 test("보드 안내는 파일 직접 수정 대신 등록된 상태·단계 명령과 남는 board.ts 동작을 가리킨다", () => {
   const guide = GROUP_GUIDE.board
   assert.ok(guide.includes("board.json 은 직접 고치지 않는다"))
