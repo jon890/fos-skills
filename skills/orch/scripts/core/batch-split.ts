@@ -10,7 +10,7 @@ export type CheckOutcome = "success" | "failure" | "skipped" | "missing"
 // run 은 다시 돌릴 Actions 실행 번호다. 외부 체크면 null 이다
 export type CheckView = { name: string; outcome: CheckOutcome; run: number | null }
 
-// 이미 머지된 묶음. tree 가 같으면 내용이 같은 묶음의 통과다
+// 이미 머지된 묶음. tree 가 실패한 묶음의 기준 커밋 tree 와 같으면 내용이 같은 묶음의 통과다
 export type PassedBatch = { tree: string; baseCommit: string; pr: number | null; checks: readonly string[] }
 
 // 혼자 검사했는데도 실패한 PR. 증거 없이 둘이 되면 묶음을 멈춘다
@@ -32,8 +32,10 @@ export type SplitFacts = {
   // 이 PR 과 같은 묶음에 있다가 이미 머지된 PR. 혼자 남은 PR 의 이유에 적는다
   mergedPartners: readonly number[]
   baseCommit: string
-  // 이번 묶음 PR 이 합친 tree
+  // 이번 묶음 PR 이 합친 tree. 증거와 비교하지 않는다
   tree: string
+  // 이 묶음을 만든 기준 커밋의 tree. 앞 절반이 머지되면 그 묶음의 tree 와 같다. 비어 있으면 내용이 같은 통과를 증거로 쓰지 않는다
+  baseTree: string
 }
 
 export type SplitAction =
@@ -73,6 +75,18 @@ export function mergedPartners(batch: Batch, pr: number): number[] {
 
 const unique = (names: readonly string[]): string[] => [...new Set(names)]
 
+// 기준 커밋을 만든 머지된 묶음의 tree. 앞 절반을 머지하면 새 기준 커밋의 내용이 그 묶음과 같다
+export function baseContentTree(batch: Batch, baseCommit: string): string {
+  if (!baseCommit) return ""
+  const pulls = [...batch.past, ...(batch.current ? [batch.current] : [])]
+  return pulls.find((pull) => pull.merged?.commit === baseCommit)?.tree ?? ""
+}
+
+// 통과한 묶음의 tree 가 이번 기준 커밋의 tree 와 같은가. 실패한 묶음 자신의 tree 와 비교하면 앞 절반의 통과를 놓친다
+function sameBase(facts: SplitFacts, tree: string): boolean {
+  return facts.baseTree !== "" && tree === facts.baseTree
+}
+
 // name 이 기본 브랜치에서 통과했다는 증거가 있는가. 건너뛴 체크와 읽지 못한 체크는 증거가 아니다
 function covered(name: string, facts: SplitFacts): boolean {
   if (!name) return false
@@ -80,9 +94,9 @@ function covered(name: string, facts: SplitFacts): boolean {
   for (const item of facts.evidence) {
     if (!item.checks.includes(name)) continue
     if ((item.kind === "base-check" || item.kind === "batch") && item.baseCommit === facts.baseCommit) return true
-    if (item.kind === "same-content" && facts.passed.some((pull) => pull.pr === item.pr && pull.tree === facts.tree)) return true
+    if (item.kind === "same-content" && facts.passed.some((pull) => pull.pr === item.pr && sameBase(facts, pull.tree))) return true
   }
-  return facts.passed.some((pull) => pull.tree === facts.tree && pull.checks.includes(name))
+  return facts.passed.some((pull) => sameBase(facts, pull.tree) && pull.checks.includes(name))
 }
 
 // 예전에 혼자 실패했고, 그 체크가 지금도 설명되지 않는 PR 인가
@@ -94,10 +108,11 @@ const listed = (prs: readonly number[]): string => prs.map((pr) => `#${pr}`).joi
 
 function dropReason(pr: number, blame: boolean, after: readonly number[], checks: readonly string[]): string {
   const failed = `실패한 체크: ${checks.join(", ")}`
-  const front = after.length > 0 ? ` ${listed(after)} 과 함께 있으면 실패하고, ${listed(after)} 은 먼저 머지했다.` : ""
-  if (blame && after.length > 0) return `#${pr} 을 혼자 검사해도 실패했다.${front} 이 PR 의 변경 때문이다. ${failed}`
+  const together = after.length > 0 ? `${listed(after)} 과 함께 있으면 실패한다. ` : ""
+  const merged = after.length > 0 ? ` ${listed(after)} 은 먼저 머지했다.` : ""
+  if (blame && after.length > 0) return `${together}#${pr} 을 혼자 검사해도 실패했다.${merged} 이 PR 의 변경 때문이다. ${failed}`
   if (blame) return `#${pr} 을 혼자 검사해도 실패했다. 기본 브랜치가 이 체크를 통과한 기록이 있다. 이 PR 의 변경 때문이다. ${failed}`
-  if (after.length > 0) return `#${pr} 을 혼자 검사해도 실패했다.${front} 기본 브랜치가 정상이라는 증거는 없다. ${failed}`
+  if (after.length > 0) return `${together}#${pr} 을 혼자 검사해도 실패했다.${merged} 기본 브랜치가 정상이라는 증거는 없다. ${failed}`
   return `#${pr} 을 혼자 검사해도 실패했지만 기본 브랜치가 정상이라는 증거는 없다. ${failed}`
 }
 
@@ -111,6 +126,7 @@ export function removalReason(batch: Batch, pr: number): string | null {
   const checks = alone.checks.filter((name) => name)
   const pulls = [...batch.past, ...(batch.current ? [batch.current] : [])]
   const tree = pulls.find((pull) => pull.prs.includes(pr) && pull.baseCommit === alone.baseCommit)?.tree ?? ""
+  const baseTree = baseContentTree(batch, alone.baseCommit)
   const facts: SplitFacts = {
     prs: [pr],
     failed: checks.map((name) => ({ name, outcome: "failure", run: null })),
@@ -129,6 +145,7 @@ export function removalReason(batch: Batch, pr: number): string | null {
     mergedPartners: mergedPartners(batch, pr),
     baseCommit: alone.baseCommit,
     tree,
+    baseTree,
   }
   const blame = checks.length > 0 && checks.every((name) => covered(name, facts))
   return dropReason(pr, blame, facts.mergedPartners, checks)

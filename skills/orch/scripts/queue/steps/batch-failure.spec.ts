@@ -257,8 +257,8 @@ test("따로는 통과하고 함께면 실패하면 앞 PR 을 머지하고 뒤 
   }
   const r = await w.run("--batch", "1", "2")
   assert.deepEqual(states(w, 1, 2), ["MERGED", "OPEN"], r.text)
-  assert.match(r.stdout, /^STOP 2 묶음 \S+ 에서 뺐다: #2 을 혼자 검사해도 실패했다\. #1 과 함께 있으면 실패하고, #1 은 먼저 머지했다/m)
-  assert.doesNotMatch(r.stdout, /이 PR 의 변경 때문이다/)
+  assert.match(r.stdout, /^STOP 2 묶음 \S+ 에서 뺐다: #1 과 함께 있으면 실패한다\. #2 을 혼자 검사해도 실패했다\. #1 은 먼저 머지했다/m)
+  assert.match(r.stdout, /이 PR 의 변경 때문이다/)
 })
 
 test("기준 커밋이 체크를 통과했을 때만 그 PR 의 변경 때문이라고 적는다", async (t) => {
@@ -332,6 +332,21 @@ test("뒤 묶음이 같은 기준 커밋을 통과하면 빼는 이유에 그 PR
   assert.equal(r.code, 1, r.text)
   assert.deepEqual(states(w, 1, 2, 3, 4), ["OPEN", "MERGED", "MERGED", "MERGED"], r.text)
   assert.match(r.stdout, /^STOP 1 .*이 PR 의 변경 때문이다/m)
+})
+
+test("#2 와 #4 만 CI 를 깨면 나머지 넷은 머지되고 둘은 이 PR 의 변경 때문이라고 적는다", async (t) => {
+  const w = batchWorld(t, { prs: [1, 2, 3, 4, 5, 6] })
+  w.checks = (pr) => {
+    const files = names(w, String(pr.headRefOid))
+    return files.includes("modules/m2/a.ts") || files.includes("modules/m4/a.ts") ? FAILED : PASSED
+  }
+  const r = await w.run("--batch", "1", "2", "3", "4", "5", "6")
+  assert.equal(r.code, 1, r.text)
+  assert.deepEqual(states(w, 1, 2, 3, 4, 5, 6), ["MERGED", "OPEN", "MERGED", "OPEN", "MERGED", "MERGED"], r.text)
+  assert.match(r.stdout, /^STOP 2 .*이 PR 의 변경 때문이다/m)
+  assert.match(r.stdout, /^STOP 4 .*이 PR 의 변경 때문이다/m)
+  assert.match(r.stdout, /과 함께 있으면 실패한다/)
+  assert.doesNotMatch(r.stdout, /기본 브랜치가 깨졌을 수 있다/)
 })
 
 test("앞 절반을 머지한 직후에 꺼져도 뒤 절반은 남은 순서에 남는다", async (t) => {

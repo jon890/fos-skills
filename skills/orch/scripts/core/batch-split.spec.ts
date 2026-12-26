@@ -25,6 +25,7 @@ function facts(over: Partial<SplitFacts> = {}): SplitFacts {
     mergedPartners: [],
     baseCommit: SHA,
     tree: TREE,
+    baseTree: "",
     ...over,
   }
 }
@@ -161,7 +162,8 @@ test("함께 실패했던 PR 이 먼저 머지됐으면 이유에 그 번호를 
   assert.equal(action.kind, "drop")
   if (action.kind !== "drop") return
   assert.deepEqual(action.after, [1])
-  assert.match(action.reason, /#1 과 함께 있으면 실패하고, #1 은 먼저 머지했다/)
+  assert.match(action.reason, /#1 과 함께 있으면 실패한다/)
+  assert.match(action.reason, /#1 은 먼저 머지했다/)
   assert.equal(action.blame, false)
 })
 
@@ -179,12 +181,26 @@ test("같은 기준 커밋의 다른 묶음이 통과했으면 그 체크는 증
   assert.equal(action.blame, true)
 })
 
-test("내용이 같은 묶음이 통과했을 때만 그 통과를 증거로 쓴다", () => {
+test("앞 절반이 머지된 기준 커밋의 내용과 같은 묶음이 통과했을 때만 그 통과를 증거로 쓴다", () => {
   const passed = { tree: TREE, baseCommit: OTHER, pr: 80, checks: ["Tests"] }
-  const same = nextSplit(facts({ reran: true, prs: [4], failed: [failure("Tests", null)], passed: [passed] }))
-  const other = nextSplit(facts({ reran: true, prs: [4], failed: [failure("Tests", null)], tree: OTHER, passed: [passed] }))
+  // 실패한 묶음 자신의 tree 가 같아도 기준 커밋의 tree 가 다르면 증거가 아니다
+  const same = nextSplit(facts({ reran: true, prs: [4], failed: [failure("Tests", null)], baseTree: TREE, tree: OTHER, passed: [passed] }))
+  const other = nextSplit(facts({ reran: true, prs: [4], failed: [failure("Tests", null)], baseTree: OTHER, tree: TREE, passed: [passed] }))
   assert.equal(same.kind === "drop" && same.blame, true)
   assert.equal(other.kind === "drop" && other.blame, false)
+})
+
+test("앞 절반을 머지한 커밋이 기준이면 그 통과를 빼는 이유의 증거로 다시 계산한다", () => {
+  const removed = { reason: "옛 이유", at: AT, notifiedAt: null, cause: "ci" as const, after: [1] }
+  const failedAlone = { checks: ["Tests"], baseCommit: OTHER, at: AT }
+  const held = batch({
+    members: [member(1, true), { ...member(2, false), removed, failedAlone }],
+    past: [pull([1], { pr: 80, tree: TREE, merged: { commit: OTHER, at: AT } }), pull([1, 2], { pr: 81, tree: "d".repeat(40), baseCommit: SHA })],
+    evidence: [{ kind: "batch", baseCommit: SHA, checks: ["Tests"], pr: 80, at: AT }],
+  })
+  const reason = removalReason(held, 2)
+  assert.match(reason ?? "", /#1 과 함께 있으면 실패한다/)
+  assert.match(reason ?? "", /이 PR 의 변경 때문이다/)
 })
 
 test("나중에 같은 기준 커밋을 통과한 묶음이 생기면 빼는 이유에 그 PR 의 변경이라고 적는다", () => {

@@ -5,7 +5,7 @@
 
 import type { Batch, BatchEvidence, BatchPull } from "../../core/batches.schema.ts"
 import { actionsIds, currentChecks, failedCheck, judgeChecks } from "../../core/checks.ts"
-import { checkOutcome, mergedPartners, nextSplit, type CheckView, type SplitAction, type SplitFacts } from "../../core/batch-split.ts"
+import { baseContentTree, checkOutcome, mergedPartners, nextSplit, type CheckView, type SplitAction, type SplitFacts } from "../../core/batch-split.ts"
 import { GhRateLimit } from "../../lib/github/gh-call.ts"
 import { github } from "../../lib/github/port.ts"
 import type { RepoRef } from "../../lib/github/types.ts"
@@ -113,6 +113,7 @@ function splitFacts(batch: Batch, pull: BatchPull, failed: readonly CheckView[],
     mergedPartners: prs.length === 1 ? mergedPartners(batch, prs[0]) : [],
     baseCommit: pull.baseCommit,
     tree: pull.tree,
+    baseTree: baseContentTree(batch, pull.baseCommit),
   }
 }
 
