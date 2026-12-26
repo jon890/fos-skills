@@ -36,6 +36,10 @@ export const SAMPLES: Record<string, Record<string, Sample>> = {
       good: [{ enabled: false }, { enabled: true, reverify_paths: ['src/auth/**'] }, { enabled: true, reverify_paths: 'src/pay/**', reverify_labels: ['security'] }],
       bad: [true, [], {}, { enabled: true }, { enabled: 'true', reverify_paths: 'a/**' }, { enabled: true, reverify_paths: [] }, { enabled: true, reverify_paths: '/a/**' }, { enabled: true, reverify_paths: 'a/**', reverify_labels: [] }, { enabled: true, reverify_paths: 'a/**', x: 1 }],
     },
+    batch: {
+      good: [{ enabled: false }, { enabled: true, risky_paths: ['src/auth/**'] }, { enabled: true, risky_paths: 'src/pay' }],
+      bad: [true, [], {}, { enabled: true }, { enabled: 'true', risky_paths: 'a/**' }, { enabled: true, risky_paths: [] }, { enabled: true, risky_paths: '/a/**' }, { enabled: true, risky_paths: 'a/**', x: 1 }],
+    },
     hold_check: { good: ['merge-hold', '', null, 1], bad: [] },
     bot_prs: {
       good: [[{ author: 'app/release-bot', head: 'release-*', after_min: 60 }], [{ author: 'bot[bot]', head: 'bump' }, { author: 'b', head: '*', after_min: 0 }]],
