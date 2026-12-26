@@ -2,7 +2,7 @@
 // 가짜 orca 는 2026-12-23 에 Orca 1.4.320 에서 확인한 규칙을 따른다. 최신순 100건씩 내고, 다른 컴퓨터의 행은 좁히지 않은 첫 쪽 뒤에만 붙이며,
 // 상태가 null 인 행은 어느 상태로 물어도 내지 않는다. 프로세스는 띄우지 않는다.
 import assert from "node:assert/strict"
-import { mkdtempSync, readdirSync, rmSync, writeFileSync } from "node:fs"
+import { mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { afterEach, beforeEach, mock, test } from "node:test"
@@ -200,6 +200,55 @@ test("좁힌 조회를 여러 쪽 읽고도 찾지 못하면 커서 값이 같�
   assert.deepEqual((await orca.board(memories)).ids, [])
 })
 
+// 첫 쪽 밖의 행 하나가 바뀌어도 상태(terminalState)마다의 개수는 그대로인 경우다. 바뀐 행을 다시 읽지 않으면 끝까지 다시 읽을 때까지 옛 값이 남는다
+for (const [name, before, after] of [
+  ["dispatch 가 pending 인", ["pending", "unsupervised"], ["completed", "succeeded"]],
+  ["dispatch 가 dispatched 인", ["dispatched", "unsupervised"], ["completed", "succeeded"]],
+  ["dispatch 가 running 인", ["running", "unsupervised"], ["completed", "succeeded"]],
+  ["완료를 보고했지만 아직 working 인", ["completed", "working"], ["completed", "succeeded"]],
+  ["완료를 보고했지만 아직 ready 인", ["completed", "ready"], ["completed", "succeeded"]],
+] as const) {
+  test(`${name} 옛 worker 가 끝나면 상태마다의 개수가 그대로여도 다음 주기에 끝난 것으로 낸다`, () => {
+    const at = ([status, worker]: readonly [string, string]) => row("late", status, worker, "retained", "external")
+    const orca = new FakeOrca([...history(250), at(before)])
+    orca.tick()
+    orca.rows[250] = at(after)
+    assert.deepEqual(orca.tick().rows[250], orca.rows[250])
+  })
+}
+
+test("끝났는지 모르던 옛 행의 상태가 채워지면 다음 주기에 읽어 형식 실패를 계속 알리지 않는다", () => {
+  const orca = new FakeOrca([...history(250), { ...row("late", "completed", "succeeded", "retained", "external"), dispatchStatus: undefined }])
+  assert.equal(orca.tick().shapeOk, false)
+  orca.rows[250].dispatchStatus = "completed"
+  assert.equal(orca.tick().shapeOk, true)
+})
+
+test("터미널 없이 첫 쪽 밖으로 밀린 worker 가 띄우기에 실패하면 살아 있는 것으로 남기지 않는다", () => {
+  const stuck = (status: string, worker: string) => row("stuck", status, worker, null, null)
+  const orca = new FakeOrca([...history(250), stuck("pending", "starting")])
+  orca.tick()
+  orca.rows[250] = stuck("failed", "failed")
+  assert.equal(orca.tick().rows[250].dispatchStatus, "failed")
+})
+
+test("한 주기에 새 dispatch 가 백 건 생기고 그 뒤에 아직 상태가 없는 worker 가 있어도 빠뜨리지 않는다", () => {
+  const orca = new FakeOrca(history(250))
+  orca.tick()
+  orca.rows.unshift({ ...row("hidden", "pending", "starting", null, null), agentTerminalHandle: null })
+  orca.rows.unshift(...history(100).map((one) => ({ ...one, dispatchId: `burst-${one.dispatchId}` })))
+  assert.deepEqual(orca.tick().rows, orca.rows)
+})
+
+test("다른 Run 의 기억을 섞지 않는다", () => {
+  const named = (run: string, count: number) => new FakeOrca(history(count).map((one) => ({ ...one, dispatchId: `${run}-${one.dispatchId}` })))
+  // B 의 첫 쪽 100건과 A 의 기억 250건을 합치면 B 의 전체 수와 같다
+  const [a, b] = [named("a", 250), named("b", 350)]
+  a.count(() => workerRows("A", undefined, { remember: "all" }))
+  const { value } = b.count(() => workerRows("B", undefined, { remember: "all" }))
+  assert.deepEqual(value.ok && value.rows, b.rows)
+})
+
 test("옵션과 개수를 모르는 옛 Orca 에서는 늘 끝까지 읽고 기억을 남기지 않는다", async () => {
   const orca = new FakeOrca([...history(300), live("late")])
   orca.old = true
@@ -239,6 +288,33 @@ test("기억이 오래됐거나 깨졌으면 끝까지 다시 읽는다", () => 
   const folder = join(dir, "machine", "worker-lists")
   for (const name of readdirSync(folder)) writeFileSync(join(folder, name), "{")
   assert.equal(orca.tick().calls, 4)
+})
+
+test("주기마다 새 dispatch 가 생겨 기억을 고쳐 써도 정한 시간이 지나면 끝까지 다시 읽는다", () => {
+  const orca = new FakeOrca(history(250))
+  orca.tick()
+  // 끝난 행의 바뀜이라 개수로도, 바뀔 수 있는 행의 조회로도 드러나지 않는다
+  orca.rows[249].taskId = "moved"
+  now += REREAD_MS / 2
+  orca.rows.unshift(ended("new"))
+  assert.equal(orca.tick().rows[250].taskId, "task-old-249")
+  now += REREAD_MS / 2
+  assert.equal(orca.tick().rows[250].taskId, "moved")
+})
+
+test("시계가 뒤로 가 기억의 시각이 앞날이면 믿지 않고 끝까지 다시 읽는다", () => {
+  const orca = new FakeOrca(history(250))
+  orca.tick()
+  now -= 60 * 60 * 1000
+  assert.equal(orca.tick().calls, 3)
+})
+
+test("기억을 쓰지 못해도 worker 목록은 그대로 낸다", () => {
+  // 기억을 둘 폴더 자리에 파일이 있다
+  mkdirSync(join(dir, "machine"), { recursive: true })
+  writeFileSync(join(dir, "machine", "worker-lists"), "")
+  const orca = new FakeOrca([...history(300), live("late")])
+  for (let i = 0; i < 2; i++) assert.deepEqual(orca.tick().rows, orca.rows)
 })
 
 test("살아 있는 행의 키가 빠진 응답은 형식 실패로 알리고 고쳐지면 다시 정상으로 본다", () => {
