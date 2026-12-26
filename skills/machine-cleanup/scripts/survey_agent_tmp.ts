@@ -11,13 +11,15 @@
 //
 // 후보는 아래를 모두 확인한 세션 폴더다. 하나라도 확인하지 못하면 후보에서 빼고 이유를 보인다.
 //   1. 지금 세션(`CLAUDE_CODE_SESSION_ID`)도, 살아 있는 다른 세션도 아니다
-//   2. 명령줄, 작업 폴더, 열린 파일로 그 폴더를 쓰는 프로세스가 없다(ps, lsof)
+//   2. 명령줄, 작업 폴더, 열린 파일로 그 세션의 폴더를 쓰는 프로세스가 없다(ps, lsof). 한 세션의 번호 폴더와 세션 id 폴더는 짝이라,
+//      한쪽을 쓰는 프로세스가 있으면 다른 쪽도 뺀다. 환경 변수로만 가리키는 폴더는 ps 와 lsof 에 보이지 않는다
 //   3. 안의 모든 항목이 하루 넘게 바뀌지 않았다. 압축을 풀거나 복사하면 수정 시각이 옛날 값일 수 있어 상태 변경 시각(ctime)도 본다
 //
 // 살아 있는 세션은 `<설정 폴더>/sessions/<pid>.json` 의 세션 id 로 안다. 프로세스보다 먼저 쓴 기록은 PID 가 같은 옛 프로세스의 것이라 버린다.
 // 기록을 찾지 못한 claude 프로세스가 하나라도 있으면 어느 폴더가 그 세션의 것인지 알 수 없어 후보를 만들지 않고 PID 를 보인다.
 // 번호 폴더의 번호는 세션 id 의 sha256 앞 8바이트를 10^12 로 나눈 나머지다. 세션 기록과 번호 모두 공식 문서에 없는 내부 형식이라,
 // 지금 세션의 번호 폴더가 계산한 자리에 없으면 규칙이 바뀐 것으로 보고 번호 폴더를 모두 후보에서 뺀다.
+// 번호 규칙을 확인하지 못했는데 임시 폴더를 쓰는 프로세스가 있으면, 어느 폴더의 짝을 쓰는지 알 수 없어 세션 id 폴더도 모두 뺀다.
 //
 // 폴더 하나에 120초, 모두 600초까지 훑는다. 넘으면 확인하지 못한 것으로 적는다.
 // --json-out 은 후보를 `delete_agent_tmp.ts` 입력 형식으로 쓴다.
@@ -163,8 +165,9 @@ export function measure(path: string, deadline: number): Measured {
 
 export const numberOf = (id: string): string => String(BigInt(`0x${createHash("sha256").update(id).digest("hex").slice(0, 16)}`) % 10n ** 12n).padStart(12, "0")
 
-// lines 는 임시 폴더를 가리키는 ps 와 lsof 의 줄이다. live 는 살아 있는 세션 id, strangers 는 세션을 알 수 없는 claude 의 PID, numbersKnown 은 번호 규칙을 확인했는지다
-export type Usage = { lines: { pid: string; text: string }[]; current: string | null; live: Set<string>; strangers: string[]; numbersKnown: boolean }
+// users 는 세션 번호마다 그 세션의 폴더를 쓰는 PID 다. live 는 살아 있는 세션 id, strangers 는 세션을 알 수 없는 claude 의 PID 다.
+// numbersKnown 은 번호 폴더가 살아 있는 세션의 것인지 가릴 수 있는지, pairsKnown 은 짝을 쓰는 프로세스를 빠짐없이 찾았는지다
+export type Usage = { users: Map<string, Set<string>>; current: string | null; live: Set<string>; strangers: string[]; numbersKnown: boolean; pairsKnown: boolean }
 
 // `lsof -Fpn` 출력에서 프로세스마다 작업 폴더와 열린 파일의 이름을 모은다
 function parseLsof(output: string): { pid: string; text: string }[] {
@@ -249,28 +252,34 @@ export function readUsage(root: string): Usage {
     if (!ids.length && mine && isClaude(text) && !CHROME_HOST_RE.test(text)) strangers.push(pid)
   }
   const hasNumber = (id: string) => exists(osJoin(root, `s/${numberOf(id)}`))
-  const numbersKnown = current !== null ? hasNumber(current) : live.size === 0 || [...live].some(hasNumber)
+  const verified = current !== null ? hasNumber(current) : [...live].some(hasNumber)
   const mark = `${basename(root)}/`
   const own = ownPids(procs)
   // 자신과 조상은 명령줄만 뺀다. 작업 폴더와 열린 파일은 쓰는 것이 맞다
-  return { lines: [...procs.filter((p) => !own.has(p.pid)), ...opened].filter((l) => l.text.includes(mark)), current, live, strangers, numbersKnown }
+  const lines = [...procs.filter((p) => !own.has(p.pid)), ...opened].filter((l) => l.text.includes(mark))
+  const users = new Map<string, Set<string>>()
+  for (const { pid, text } of lines) for (const number of numbersIn(text, root)) users.set(number, (users.get(number) ?? new Set()).add(pid))
+  // 살아 있는 세션이 없으면 번호 규칙을 확인할 수 없지만, 번호로 가릴 세션도 없다
+  return { users, current, live, strangers, numbersKnown: verified || live.size === 0, pairsKnown: verified || lines.length === 0 }
 }
 
-// text 에 tail 경로나 그 아래가 나오는가. `s/123` 이 `s/1234` 에 걸리지 않게 다음 글자를 본다
-function mentions(text: string, tail: string): boolean {
-  for (let at = text.indexOf(tail); at >= 0; at = text.indexOf(tail, at + 1)) if (!/[\w-]/.test(text[at + tail.length] ?? "")) return true
-  return false
-}
-
-// 후보에서 빼는 이유. 후보면 null.
+// text 에 나오는 세션 폴더와 그 아래 경로의 세션 번호. 세션 id 폴더도 번호로 바꿔 짝과 같은 값이 된다. 12자리나 UUID 뒤에 글자가 더 붙은 이름은 다른 폴더라 다음 글자를 본다.
 // 경로는 `claude-<uid>/...` 부분만 맞춘다. 맥에서는 같은 폴더를 /tmp 와 /private/tmp 두 가지로 적는다
-export function whyKept(session: Session, seen: Measured, usage: Usage, root: string, now: number): string | null {
-  const is = (id: string) => session.id === id || session.number === numberOf(id)
+function numbersIn(text: string, root: string): string[] {
+  const found = text.matchAll(new RegExp(`${basename(root)}/(?:s/(\\d{12})|-[^/]*/(${UUID}))(?![\\w-])`, "g"))
+  return [...found].map((m) => m[1] ?? numberOf(m[2]))
+}
+
+// 후보에서 빼는 이유. 후보면 null
+export function whyKept(session: Session, seen: Measured, usage: Usage, now: number): string | null {
+  const number = session.number ?? numberOf(session.id!)
+  const is = (id: string) => number === numberOf(id)
   if (usage.current !== null && is(usage.current)) return "지금 세션이다"
   if ([...usage.live].some(is)) return "살아 있는 세션이다"
-  const pids = [...new Set(usage.lines.filter((l) => mentions(l.text, `${basename(root)}/${session.rel}`)).map((l) => l.pid))]
-  if (pids.length) return `쓰는 프로세스가 있다(PID ${pids.join(", ")})`
+  const pids = usage.users.get(number)
+  if (pids) return `이 세션의 폴더를 쓰는 프로세스가 있다(PID ${[...pids].join(", ")})`
   if (session.number !== null && !usage.numbersKnown) return "확인하지 못함: 번호가 어느 세션인지 알 수 없다"
+  if (!usage.pairsKnown) return "확인하지 못함: 임시 폴더를 쓰는 프로세스가 이 세션의 다른 폴더를 쓰는지 알 수 없다"
   if (usage.strangers.length) return `확인하지 못함: 세션을 알 수 없는 claude 프로세스가 있다(PID ${usage.strangers.join(", ")})`
   if (seen.why) return `확인하지 못함: ${seen.why}`
   if (now - Number(seen.changed_ns) / 1e9 < QUIET_SEC) return "하루 안에 바뀌었다"
@@ -323,7 +332,7 @@ export function survey(jsonOut?: string, limits: Limits = LIMITS): number {
   }
   const now = pyTime()
   for (const { session, id, seen } of measured.sort((a, b) => b.seen.size_bytes - a.seen.size_bytes)) {
-    const why = usage === null ? "확인하지 못함: 쓰는 프로세스를 읽지 못했다" : (whyKept(session, seen, usage, root, now) ?? (id === null ? "확인하지 못함: 폴더가 사라졌다" : null))
+    const why = usage === null ? "확인하지 못함: 쓰는 프로세스를 읽지 못했다" : (whyKept(session, seen, usage, now) ?? (id === null ? "확인하지 못함: 폴더가 사라졌다" : null))
     if (why === null && id) items.push({ path: session.path, size_bytes: seen.size_bytes, changed_ns: String(seen.changed_ns), dev: id.dev, ino: id.ino, birthtime_ns: id.birthtime_ns })
     write(1, row(seen, why === null ? "[후보]" : `[유지] ${why}`, session.path))
   }

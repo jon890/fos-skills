@@ -56,7 +56,7 @@ export function recheck(item: Item, root: string, usage: () => Usage): string | 
   if (id.dev !== item.dev || id.ino !== item.ino || id.birthtime_ns !== item.birthtime_ns) return "조사 때와 다른 폴더다(같은 이름으로 다시 만들어졌다)"
   const seen = measure(item.path, clock() + LIMITS.folderSec)
   if (seen.why === null && String(seen.changed_ns) !== item.changed_ns) return "조사 뒤 안의 항목이 바뀌었다"
-  return whyKept(session, seen, usage(), root, pyTime())
+  return whyKept(session, seen, usage(), pyTime())
 }
 
 function readItems(text: string, root: string): Item[] {

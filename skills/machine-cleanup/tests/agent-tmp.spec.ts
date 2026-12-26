@@ -157,6 +157,41 @@ describe("쓰는 프로세스", () => {
     }
   })
 
+  test("번호 폴더와 세션 id 폴더 가운데 한쪽을 쓰는 프로세스가 있으면 짝도 남기고, 다른 세션의 폴더는 후보다", () => {
+    const uses: ((w: World, path: string) => void)[] = [
+      (w, path) => w.procs([`77 node ${path}/server.js`]),
+      (w, path) => w.opened([{ pid: 77, name: path }]),
+      (w, path) => w.opened([{ pid: 77, name: `${path}/a.txt` }]),
+    ]
+    for (const use of uses)
+      for (const used of [0, 1]) {
+        const w = setup()
+        const pair = [w.numbered(DONE), w.named(DONE)]
+        const others = [w.numbered(OTHER), w.named(OTHER)]
+        use(w, pair[used])
+        for (const path of pair) kept(w, path, "쓰는 프로세스가 있다(PID 77)")
+        assert.deepEqual(w.picked().sort(), others.sort())
+      }
+  })
+
+  test("번호 규칙을 확인하지 못했는데 임시 폴더를 쓰는 프로세스가 있으면 세션 id 폴더도 남긴다", () => {
+    const why = "확인하지 못함: 임시 폴더를 쓰는 프로세스가 이 세션의 다른 폴더를 쓰는지 알 수 없다"
+    const outside = { CLAUDE_CODE_SESSION_ID: undefined, CLAUDECODE: undefined }
+    const w = setup()
+    const path = w.named(DONE)
+    const used = [{ pid: 77, name: join(w.root, "s", "000000000002", "scratchpad") }]
+    // 살아 있는 세션이 없어 번호를 맞춰 볼 수 없다
+    w.opened(used)
+    kept(w, path, why, outside)
+    w.opened([])
+    w.survey(outside)
+    assert.ok(w.picked().includes(path))
+    // 지금 세션의 번호 폴더가 계산한 자리에 없다
+    renameSync(w.current, join(w.root, "s", "000000000001"))
+    w.opened(used)
+    kept(w, path, why)
+  })
+
   test("이름이 앞부분만 같은 폴더를 쓰는 프로세스에는 걸리지 않는다", () => {
     const w = setup()
     const path = w.numbered(DONE)
@@ -376,6 +411,22 @@ describe("delete_agent_tmp", () => {
       assert.equal(done.code, 0, done.stderr)
       assert.ok(done.stdout.includes("[유지]") && done.stdout.includes(why), `${why}: ${done.stdout}`)
       assert.ok(existsSync(join(path, "scratchpad/copy/a.txt")), why)
+    }
+  })
+
+  test("조사 뒤 한쪽을 쓰기 시작하면 짝도 지우지 않는다", () => {
+    for (const used of [0, 1]) {
+      const w = setup()
+      const pair = [w.numbered(DONE), w.named(DONE)]
+      w.survey()
+      assert.deepEqual(w.picked().sort(), [...pair].sort())
+      w.opened([{ pid: 77, name: pair[used] }])
+      for (const args of [[], ["--apply"], ["--apply", "--path", pair[1 - used]]]) {
+        const done = w.del(args)
+        assert.equal(done.code, 0, done.stderr)
+        assert.ok(done.stdout.includes(`${pair[1 - used]}  이 세션의 폴더를 쓰는 프로세스가 있다(PID 77)`), done.stdout)
+      }
+      assert.ok(pair.every((p) => existsSync(p)))
     }
   })
 
