@@ -41,7 +41,7 @@ test("오늘 시작 요청문은 보드 갱신, 정리, 감시, 보고, 확인 �
   for (const text of [
     "orch cleanup handoff --apply",
     "orch board audit --apply 로 보드 상태를",
-    "orch board audit 의 출력에서 확인 단계",
+    "보드의 끝나지 않은 단계 가운데 확인 단계",
     "done 항목은 orch board del --done 으로 비워",
     "cleanup-sweep 이 맡는다",
     "orch loop status 로 상주 루프가 도는지 확인",
