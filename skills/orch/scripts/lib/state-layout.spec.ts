@@ -1,7 +1,8 @@
 // lib/state-layout.ts 의 이름 표, 배치 판단, 상태 구간과 경로 사용처 검사를 본다. 프로세스를 띄우지 않는다.
 // 구간은 orch 루트를 바로 받는 꼴({ root })로 부른다. 저장소로 부르는 길은 두 배치 비교 테스트(tests/cli/state-layouts.spec.ts)가 본다.
 import assert from "node:assert/strict"
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs"
+import fs, { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs"
+import { syncBuiltinESMExports } from "node:module"
 import { tmpdir } from "node:os"
 import { dirname, join, relative, resolve } from "node:path"
 import { afterEach, beforeEach, test } from "node:test"
@@ -10,7 +11,7 @@ import { linkedWorktree, repoGit } from "../../tests/helpers/repo-git.ts"
 import { saveText } from "./fs.ts"
 import { withRun } from "./proc.ts"
 import { withPidTable } from "./process.ts"
-import { folderOf, handOverStatePath, limitStateWait, readState, RETIRED_NAMES, STATE_FOLDERS, stateFile, StateUnavailable, writeState } from "./state-layout.ts"
+import { folderOf, handOverStatePath, limitStateWait, readState, resolveOldName, restReleasing, RETIRED_NAMES, STATE_FOLDERS, stateFile, StateUnavailable, writeState } from "./state-layout.ts"
 
 const plugin = resolve(dirname(fileURLToPath(import.meta.url)), "../../../..")
 
@@ -264,6 +265,227 @@ test("표에 없는 이름, 구간 밖으로 나간 경로, 비동기 콜백은 
   assert.throws(() => readState({ root }, (state) => state.at("loop.json")), /구간 밖으로/)
   assert.throws(() => readState({ root }, async () => {}), /동기여야/)
   assert.equal(handOverStatePath({ root }, "loop.log"), join(root, "state", "loop.log"))
+})
+
+// action 이 도는 동안 fs 함수 하나가 고른 경로에서 code 오류를 내게 한다. root 로 돌아도 권한 오류를 볼 수 있다
+function failing(name: "openSync" | "mkdirSync" | "writeFileSync", target: string, code: string, action: () => void): void {
+  const real = fs[name] as (...args: unknown[]) => unknown
+  let failed = 0
+  Object.assign(fs, {
+    [name]: (...args: unknown[]) => {
+      if (!String(args[0]).startsWith(target)) return real(...args)
+      failed += 1
+      throw Object.assign(new Error(`${code}: 가짜 오류`), { code })
+    },
+  })
+  syncBuiltinESMExports()
+  try {
+    action()
+  } finally {
+    Object.assign(fs, { [name]: real })
+    syncBuiltinESMExports()
+  }
+  assert.ok(failed > 0, `${name} 이 ${target} 에 불리지 않았다`)
+}
+
+test("표시를 만들 권한이 없으면 읽기만 표시 없이 하고, 쓰기는 멈추며, 권한이 아닌 오류로는 읽지 않는다", () => {
+  oldLayout()
+  writeFileSync(join(root, "state", "loop.json"), "{}")
+  const gate = join(root, "store-gate")
+  const read = () => readState({ root }, (state) => readFileSync(state.at("loop.json"), "utf8"))
+  let wrote = false
+  const write = () => writeState({ root }, () => void (wrote = true))
+  // store-gate 를 만들지 못하는 폴더와, 있는 store-gate 에 쓰지 못하는 폴더
+  for (const name of ["mkdirSync", "openSync"] as const) {
+    if (name === "openSync") mkdirSync(gate)
+    for (const code of ["EACCES", "EPERM", "EROFS"]) {
+      failing(name, gate, code, () => {
+        assert.equal(read(), "{}", `${name} ${code}`)
+        assert.throws(write, { code }, `${name} ${code}`)
+      })
+    }
+    failing(name, gate, "EMFILE", () => assert.throws(read, { code: "EMFILE" }, name))
+  }
+  assert.equal(wrote, false)
+  // 옮기는 중이면 표시를 만들지 못해도 읽지 않는다
+  moving("4242 mover")
+  withPidTable(alivePids(4242), () => failing("openSync", gate, "EPERM", () => assert.throws(() => readState({ root }, () => {}, { waitMs: 0 }), /STATE-MOVING/)))
+})
+
+test("표지 파일을 다시 쓸 권한이 없거나 다른 명령이 먼저 만들었어도 새 배치를 읽는다", () => {
+  mkdirSync(join(root, "store"), { recursive: true })
+  for (const code of ["EPERM", "EEXIST"]) {
+    failing("writeFileSync", join(root, "state"), code, () =>
+      assert.equal(
+        readState({ root }, (state) => state.layout),
+        "new",
+        code,
+      ),
+    )
+  }
+})
+
+test("orch 루트 자리가 파일이면 읽기는 상태가 없다고 보고, 쓰기는 오류를 낸다", () => {
+  writeFileSync(root, "폴더가 아니다")
+  assert.equal(
+    readState({ root }, (state) => state.exists),
+    false,
+  )
+  assert.throws(() => writeState({ root }, () => {}), { code: "ENOTDIR" })
+})
+
+test("상태 폴더만 있고 store-gate 가 없는 저장소는 읽을 때도 사용 표시를 만들어 옮기는 쪽이 기다리게 한다", () => {
+  for (const make of [oldLayout, newLayout]) {
+    make()
+    readState({ root }, () => assert.equal(marks().length, 1, make.name))
+    rmSync(root, { recursive: true })
+  }
+})
+
+test("도는 동안 자기 표시가 지워졌어도 구간의 결과를 돌려준다", () => {
+  oldLayout()
+  assert.equal(
+    writeState({ root }, () => {
+      rmSync(join(root, "store-gate", marks()[0]))
+      return "결과"
+    }),
+    "결과",
+  )
+})
+
+test("상태 폴더 안의 파일 경로를 직접 이어 붙여 내보내도 오류다", () => {
+  oldLayout()
+  assert.throws(() => readState({ root }, (state) => join(state.at("launched-workers"), "a.json")), /구간 밖으로/)
+})
+
+test("상태 파일 옆의 잠금은 그 파일 이름 뒤에 붙고, 폴더 안의 파일이면 같은 폴더에 있다", () => {
+  oldLayout()
+  const beside = (file: ReturnType<typeof stateFile>) => file.beside(".lock").read((path) => [path])[0]
+  assert.equal(beside(stateFile({ root }, "approvals.json")), join(root, "state", "approvals.json.lock"))
+  assert.equal(beside(stateFile({ root }, "requests", "앱", "a.json")), join(root, "state", "requests", "앱", "a.json.lock"))
+})
+
+test("잠금을 놓다 난 오류는 숨기지 않고, 옮기는 중이라 놓지 못한 잠금만 뒤로 미룬다", async () => {
+  oldLayout()
+  const lock = stateFile({ root }, "loop.lock")
+  assert.throws(
+    () =>
+      lock.release(() => {
+        throw new Error("놓기 실패")
+      }),
+    /놓기 실패/,
+  )
+  moving("4242 mover")
+  let released = 0
+  await withPidTable(alivePids(4242), async () => {
+    lock.release(() => void (released += 1), { waitMs: 0 })
+    limitStateWait(0)
+    try {
+      assert.equal(String(stateFile({ root }, "launched-workers", "a.json")), "launched-workers/a.json")
+    } finally {
+      limitStateWait(30_000)
+    }
+    // 남은 시간이 30초보다 짧으면 놓지 못한 잠금이 있어도 그 시간만 잔다
+    const slept: number[] = []
+    await restReleasing(10_000, async (ms) => {
+      slept.push(ms)
+      assert.ok(slept.length < 5, "정한 시간보다 오래 잔다")
+    })
+    assert.deepEqual([slept, released], [[10_000], 0])
+  })
+  rmSync(join(root, "store-gate"), { recursive: true })
+  readState({ root }, () => {})
+  assert.equal(released, 1)
+})
+
+test("아무도 잡지 않은 상태 오류는 그 글만 표준 출력에 내고, 다른 오류는 표준 오류에 내며, 둘 다 종료 코드 1 로 끝난다", (t) => {
+  mkdirSync(join(root, "state.moving"), { recursive: true })
+  const fail = (): Error => {
+    try {
+      readState({ root }, () => {})
+    } catch (error) {
+      return error as Error
+    }
+    throw new Error("오류가 나지 않았다")
+  }
+  const saved = process.listeners("uncaughtException")
+  // 이미 처리하는 쪽이 있으면 맡긴다
+  if (saved.length === 0) process.on("uncaughtException", () => {})
+  const before = process.listenerCount("uncaughtException")
+  fail()
+  assert.equal(process.listenerCount("uncaughtException"), before)
+  process.removeAllListeners("uncaughtException")
+  try {
+    const error = fail()
+    fail()
+    const added = process.listeners("uncaughtException")
+    assert.equal(added.length, 1)
+    const exit = t.mock.method(process, "exit", (() => {}) as never)
+    const out = t.mock.method(process.stdout, "write", () => true)
+    const err = t.mock.method(process.stderr, "write", () => true)
+    added[0](error, "uncaughtException")
+    added[0](new TypeError("다른 오류"), "uncaughtException")
+    const seen = [out, err].map((mocked) => mocked.mock.calls.map((call) => String(call.arguments[0])))
+    const codes = exit.mock.calls.map((call) => call.arguments[0])
+    t.mock.restoreAll()
+    assert.deepEqual(seen[0], [`${error.message}\n`])
+    assert.match(error.message, /^STATE-LAYOUT /)
+    assert.equal(seen[1].length, 1)
+    assert.match(seen[1][0], /TypeError: 다른 오류/)
+    assert.deepEqual(codes, [1, 1])
+  } finally {
+    process.removeAllListeners("uncaughtException")
+    for (const listener of saved) process.on("uncaughtException", listener)
+  }
+})
+
+test("저장소를 { repo } 꼴로 주어도 사라진 저장소를 다시 만들지 않고, 상태 폴더가 저장소 밖이면 계속 쓴다", () => {
+  const real = realpathSync(tmp)
+  const outside = join(real, "outside")
+  withRun(
+    repoGit((argv) => {
+      throw new Error(`테스트는 프로세스를 띄우지 않는다: ${argv.join(" ")}`)
+    }),
+    () => {
+      const repo = join(real, "repo")
+      mkdirSync(join(repo, ".git"), { recursive: true })
+      symlinkSync(repo, join(real, "link"))
+      const inner = stateFile({ repo: join(real, "link"), dir: "" }, "loop.json")
+      const outer = stateFile({ repo, dir: outside }, "loop.json")
+      saveText(inner, "{}")
+      saveText(outer, "앞")
+      // 새로 만든 루트는 git 이 무시하게 한다. 저장소 밖의 루트는 적지 않는다
+      assert.equal(readFileSync(join(repo, ".git", "info", "exclude"), "utf8"), "/.orch/\n")
+      rmSync(repo, { recursive: true })
+      rmSync(outside, { recursive: true })
+      assert.throws(() => saveText(inner, "{}"), { code: "ENOENT" })
+      assert.equal(existsSync(repo), false)
+      saveText(outer, "뒤")
+      assert.equal(readFileSync(join(outside, "state", "loop.json"), "utf8"), "뒤")
+    },
+  )
+})
+
+test("저장소 이름만 받아 상태를 처음 쓸 때도 git 이 상태 폴더를 무시하게 한다", () => {
+  const saved = process.env.ORCH_DIR
+  delete process.env.ORCH_DIR
+  try {
+    const repo = join(realpathSync(tmp), "fresh")
+    mkdirSync(join(repo, ".git"), { recursive: true })
+    withRun(
+      repoGit((argv) => {
+        throw new Error(`테스트는 프로세스를 띄우지 않는다: ${argv.join(" ")}`)
+      }),
+      () => {
+        writeState(repo, () => {})
+        assert.equal(readFileSync(join(repo, ".git", "info", "exclude"), "utf8"), "/.orch/\n")
+        assert.equal(resolveOldName(repo, "launched-workers/a.json"), join(repo, ".orch", "state", "launched-workers", "a.json"))
+        for (const name of ["launched-workers/../../config.json", "", "no-such.json"]) assert.equal(resolveOldName(repo, name), null, name)
+      },
+    )
+  } finally {
+    if (saved !== undefined) process.env.ORCH_DIR = saved
+  }
 })
 
 // 아래는 제품 코드의 글을 훑는 검사다.
