@@ -235,6 +235,8 @@ function world(t: TestContext) {
 }
 
 type World = ReturnType<typeof world>
+const REVIEW_SPEC =
+  "---\nversion: 1\nkind: review\nbranch: feat\npr: 7\ncommon: common.md\nworker: {agent: claude, model: claude-opus-5-5, effort: medium, row: impl-planned, reason: 테스트}\nboard: {none: 테스트}\nloop: {none: 테스트}\npermissions: [push]\n---\n# 리뷰 반영\n"
 const LIVE = { path: "/wt", row: { dispatchId: "d1", dispatchStatus: "dispatched" } }
 
 test("미리보기는 worker 에게 맡길 수 없는 충돌도 기록하지 않아 다음 실제 실행이 알린다", async (t) => {
@@ -313,6 +315,31 @@ test("충돌 파일이 10개를 넘으면 앞 10개만 적고 나머지 수를 �
   const names = (count: number) => Array.from({ length: count }, (_, i) => `f${i + 1}.ts`)
   assert.match((await w.resolve({ found: LIVE, files: names(10) })).text, /충돌 파일: f1\.ts, .*, f10\.ts\. /)
   assert.match((await w.resolve({ found: LIVE, files: names(12) })).text, /충돌 파일: f1\.ts, .*, f10\.ts 외 2개\. /)
+})
+
+test("git 이 충돌 파일을 알려 주지 않으면 앞 지시서의 담당 경로를 이어 쓰고, 파일을 알아내지 못했으니 직접 확인하라고 적는다", async (t) => {
+  for (const [label, setup, paths] of [
+    ["담당 경로가 있는 지시서", (w: World) => w.write(), ["src"]],
+    // 리뷰 지시서는 담당 경로 없이도 push 를 허락할 수 있다
+    ["담당 경로가 없는 지시서", (w: World) => writeFileSync(w.spec, REVIEW_SPEC), ["**"]],
+    ["프론트매터 지시서 없음", () => {}, null],
+  ] as const) {
+    const w = world(t)
+    w.launch()
+    setup(w)
+    await w.resolve({ dryRun: false, files: [] })
+    const text = readFileSync(conflictSpecPath(w.repo, 7), "utf8")
+    const spec = readSpecFrontmatter(text)
+    assert.deepEqual(spec.format === "frontmatter" ? spec.meta.paths : null, paths, label)
+    assert.match(text, /^1\. `origin\/main` 를 합쳐 충돌을 직접 확인하고 푼다$/m, label)
+    assert.match(text, /^## 충돌 파일\n\n충돌 파일을 알아내지 못했다\. .*`CONFLICT` 줄/m, label)
+  }
+})
+
+test("git 이 충돌 파일을 알려 주지 않으면 살아 있는 worker 의 알림에 빈 자리 대신 알아내지 못했다고 적는다", async (t) => {
+  const { text } = await world(t).resolve({ found: LIVE, files: [] })
+  assert.doesNotMatch(text, /충돌 파일: \./)
+  assert.match(text, /와 충돌한다\. 충돌 파일을 알아내지 못했다\. .*`CONFLICT` 줄.*\. origin\/main 를 합쳐 충돌을 풀고/)
 })
 
 test("갔는지 모르는 충돌은 그 사이 worker 가 바뀌어도 앞서 보낸 worker 의 일로 두고, 미리보기는 그 결과를 기록하지 않는다", async (t) => {
