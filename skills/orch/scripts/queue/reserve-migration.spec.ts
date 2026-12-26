@@ -1431,7 +1431,7 @@ describe("ADR 예약", () => {
       prepare?.()
       const taken = existsSync(join(repo, v5))
       const out = ok(await reserve(again, { cwd: cwd?.() ?? repo, answer }))
-      assert.ok(out.includes(`\nRENAME-NONE ${reason}`), out)
+      assert.ok(out.startsWith(`RESERVED api V5 ${v5}${own === false ? "" : " new V3"}\nRENAME-NONE ${reason}`), out)
       assert.ok(!out.includes("RENAMED"), out)
       assert.equal(readFileSync(join(repo, v3), "utf8"), "-- V3__add_index\n")
       assert.equal(existsSync(join(repo, v5)), taken)
@@ -1464,7 +1464,10 @@ describe("ADR 예약", () => {
     const [oldPath, newPath] = [`db/api/V${was}__add_index.sql`, `db/api/V${now}__add_index.sql`]
     seed([{ ...entry("feat-a", `V${was}`, OLD), name: "add_index", path: oldPath }])
     write(join(repo, oldPath), "select 1;\n")
-    for (const file of [`taken-${was}`, `taken-${now}`, `stuck-${was}`, `free-${was}`]) write(join(repo, "notes", `${file}.md`), `${file}\n`)
+    // 새 이름의 폴더가 있는데 옮기면 두 폴더가 합쳐진다
+    write(join(repo, "notes", `taken-${was}`, "PLAYBOOK.md"), "old\n")
+    write(join(repo, "notes", `taken-${now}`, "other.md"), "new\n")
+    for (const file of [`stuck-${was}`, `free-${was}`]) write(join(repo, "notes", `${file}.md`), `${file}\n`)
     git(["add", "."])
     git(["commit", "-q", "-m", "migration"])
     github({ open: [openPr(7, "feat-b", `db/api/V${was}__b.sql`)] })
@@ -1473,7 +1476,9 @@ describe("ADR 예약", () => {
       answer: (verb, flags) => (verb === "mv" && flags[1].includes("stuck") ? { code: 128, stdout: "", stderr: "fatal: locked\n", timedOut: false } : null),
     })
     assert.equal(ok(done), `RESERVED api V${now} ${newPath} new V${was}\nRENAMED ${oldPath} ${newPath}\nRENAMED notes/free-${was}.md notes/free-${now}.md\n`)
-    assert.equal(git(["ls-files", "--", "notes"]), [`free-${now}`, `landed-${was}`, `stuck-${was}`, `taken-${was}`, `taken-${now}`].map((file) => `notes/${file}.md\n`).join(""))
-    assert.equal(readFileSync(join(repo, "notes", `taken-${now}.md`), "utf8"), `taken-${now}\n`)
+    assert.equal(
+      git(["ls-files", "--", "notes"]),
+      [`free-${now}.md`, `landed-${was}.md`, `stuck-${was}.md`, `taken-${was}/PLAYBOOK.md`, `taken-${now}/other.md`].map((file) => `notes/${file}\n`).join(""),
+    )
   })
 })

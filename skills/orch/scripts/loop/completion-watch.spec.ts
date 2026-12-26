@@ -635,38 +635,41 @@ test("한 번 되돌린 dispatch 의 완료 보고가 PR 을 연 뒤 또 와도 
   assert.deepEqual(kinds(), ["DONE-RETURNED"])
   assert.ok(state().ids.includes("m2"))
 })
-test("준비 보고의 PR 이 아닌 PR 이 그 브랜치에 열려 있으면 되돌리지도 알리지도 않는다", async () => {
+test("준비 보고의 PR 이 아닌 PR 이 그 브랜치에 열려 있으면 그 PR 로 worker 에게 되돌리지 않는다", async () => {
   const sha = "c".repeat(40)
   const sent = bounceSetup()
   githubHas({ 7: { headRefName: "feat/y", headRefOid: sha, title: "제목", url: "u", state: "OPEN" }, 8: { headRefName: "feat/x", title: "다른 PR", url: "u", state: "OPEN" } })
   bounceRules([done("d1")], [{ id: "r1", type: "status", run_id: "R", task_id: "task", dispatch_id: "d1", from_handle: "worker", body: `준비됨 #7, head ${sha}`, created_at: "2026-11-10T00:00:30Z" }])
   await watch()
   assert.deepEqual(sent(), [])
-  assert.deepEqual(kinds(), [])
 })
+// 항목의 브랜치만 적은 보드와 그 항목의 인계 준비 표시를 둔다
+function preparing(): void {
+  writeFileSync(join(repo, ".orch/config.json"), JSON.stringify({ finish: { board: "chosen.json" } }))
+  writeFileSync(join(repo, "chosen.json"), JSON.stringify({ items: [{ id: "feat-x", title: "넘길 기능", status: "wait", branch: "feat/x" }] }))
+  const peer = { id: "env-b", environment: "mac-b", coordinator: "term_b" }
+  writeRecord(repo, {
+    version: 1,
+    id: "ho-20261207000000-abcd",
+    role: "send",
+    state: "preparing",
+    issue: "",
+    item: "feat-x",
+    peer,
+    branch: "feat/x",
+    commit: "",
+    summary: "",
+    messages: [],
+    updatedAt: "",
+  })
+}
 for (const branchFrom of ["띄우기 기록", "준비 보고의 PR"])
   test(`인계 준비 중인 기능을 ${branchFrom} 브랜치로만 찾아도 되돌리지 않고, 알림이 실패하면 다음 틱이 다시 알린다`, async () => {
     const sha = "c".repeat(40)
     const sent = bounceSetup()
     githubHas({ 7: { headRefName: "feat/x", headRefOid: sha, title: "제목", url: "u", state: "OPEN" } })
     if (branchFrom !== "띄우기 기록") recordLaunch(repo, { dispatch: "d1", terminal: "worker", worktree: repo, run: "R", spec: join(repo, "spec-x.md") })
-    writeFileSync(join(repo, ".orch/config.json"), JSON.stringify({ finish: { board: "chosen.json" } }))
-    writeFileSync(join(repo, "chosen.json"), JSON.stringify({ items: [{ id: "feat-x", title: "넘길 기능", status: "wait", branch: "feat/x" }] }))
-    const peer = { id: "env-b", environment: "mac-b", coordinator: "term_b" }
-    writeRecord(repo, {
-      version: 1,
-      id: "ho-20261207000000-abcd",
-      role: "send",
-      state: "preparing",
-      issue: "",
-      item: "feat-x",
-      peer,
-      branch: "feat/x",
-      commit: "",
-      summary: "",
-      messages: [],
-      updatedAt: "",
-    })
+    preparing()
     const statuses =
       branchFrom === "띄우기 기록"
         ? []
@@ -680,6 +683,16 @@ for (const branchFrom of ["띄우기 기록", "준비 보고의 PR"])
     assert.deepEqual(sent(), [])
     assert.deepEqual(state().suspects, ["d1"])
   })
+test("되돌린 dispatch 의 보고가 인계 준비를 표시한 뒤 또 와도 인계 알림을 보내지 않는다", async () => {
+  bounceSetup()
+  bounceRules([done("d1")])
+  await watch()
+  preparing()
+  bounceRules([done("d1"), done("m2", "d1", "2026-11-10T00:02:00Z")])
+  await watch()
+  assert.deepEqual(kinds(), ["DONE-RETURNED"])
+  assert.ok(state().ids.includes("m2"))
+})
 test("인계 준비 표시가 있는 기능의 완료 보고는 worker 에게 되돌리지 않고 한 번만 알린다", async () => {
   const sent = bounceSetup({ open: false })
   writeFileSync(join(repo, ".orch/config.json"), JSON.stringify({ finish: { board: "chosen.json" } }))
