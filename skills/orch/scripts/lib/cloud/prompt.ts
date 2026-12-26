@@ -206,7 +206,7 @@ export function cloudPrompt({ id, meta, docs, title, body, common, base, default
     "이 환경에는 `orch`, `orca` 명령과 사용자 컴퓨터의 파일이 없다. 그것을 쓰라는 규칙은 건너뛰고, 건너뛴 규칙을 PR 본문에 적는다.",
     `fos-skills 플러그인도 없다. 지시가 fos-skills 스킬의 문서나 스크립트를 말하는데(설치 경로로 적혀 있어도 같다) 작업 저장소에 그 파일이 없으면, 저장소 밖의 새 임시 폴더에 \`git clone --depth 1 ${PLUGIN_REPOSITORY}\` 로 받아 읽는다. 받은 파일은 커밋하지 않는다. clone 도 실패하면 그 파일 없이 할 수 있는 데까지 하고, 하지 못한 일을 PR 본문에 적는다.`,
     // 문서 검사는 CI 가 아니라 작성 단계의 adr-docs.ts 하나다(ADR-026). 플러그인이 없는 세션도 같은 clone 으로 돌린다
-    `Markdown 파일을 바꿨으면 PR 을 열기 전에 작업 저장소에서 \`node <검사 파일> check --changed-since origin/${base}\` 를 돌리고, \`PR 밖 위반:\` 앞의 바뀐 쪽 위반만 고친다. 검사 파일은 \`skills/plan/scripts/adr-docs.ts\` 다. 작업 저장소에 그 파일이 있으면 fos-skills 자신이므로 clone 하지 않고 그 파일을 쓴다. 없으면 위와 같이 clone 한 폴더의 파일을 쓰고, 아직 받지 않았으면 그때 clone 한다. clone 이 실패하거나 종료 코드가 2 이면 문서 검사를 돌리지 못했다고 PR 본문에 적는다.`,
+    `Markdown 파일을 바꿨으면 PR 을 열기 전에 작업 저장소에서 \`node <검사 파일> check --changed-since origin/${base}\` 를 돌린다. 검사 파일은 \`skills/plan/scripts/adr-docs.ts\` 다. 작업 저장소에 그 파일이 있으면 fos-skills 자신이므로 clone 하지 않고 그 파일을 쓴다. 없으면 위와 같이 clone 한 폴더의 파일을 쓰고, 아직 받지 않았으면 그때 clone 한다. \`PR 밖 위반:\` 아래는 고치지 않는다. 그 표시가 없으면 출력된 위반을 모두 고치고, 종료 코드가 0 이 될 때까지 다시 돌린다. clone 이 실패하거나 위반 줄 없이 실행이 실패하거나 종료 코드가 2 이면 문서 검사를 돌리지 못했다고 PR 본문에 적고 PR 은 연다.`,
   ]
   return `# ${title}
 
