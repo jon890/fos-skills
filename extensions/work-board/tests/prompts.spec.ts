@@ -40,6 +40,8 @@ const read = (path: string) => readFileSync(new URL("../../../" + path, import.m
 test("오늘 시작 요청문은 보드 갱신, 정리, 감시, 보고, 확인 단계 확인을 담는다", () => {
   for (const text of [
     "orch cleanup handoff --apply",
+    "orch board audit --apply 로 보드 상태를",
+    "orch board audit 의 출력에서 확인 단계",
     "done 항목은 orch board del --done 으로 비워",
     "cleanup-sweep 이 맡는다",
     "orch loop status 로 상주 루프가 도는지 확인",
@@ -68,6 +70,19 @@ test("정할 것 묻기 요청문은 결정 모으기, 질문, 보드와 worker 
   }
 })
 
+test("정할 것 묻기 요청문은 조사와 정리, 후보 대조, 네 묶음 보고, 사용자가 정할 것만 묻기를 차례로 시킨다 (docs/features/board/board-audit)", () => {
+  const lines = DECIDE_PROMPT.split("\n")
+  assert.match(lines[1], /^1\. orch board audit --apply 를 돌려/)
+  assert.match(lines[2], /^2\. .*후보로만 낸 것.*대조해 orch board 명령으로 고쳐/)
+  assert.match(lines[3], /^3\. 사용자가 할 것, 막고 있는 것, 진행 중, 이번에 정리한 것.*표 하나로/)
+  assert.match(lines[4], /^4\. .*내가 정할 것만.*이미 정했거나 외부 답을 기다리는 것은 빼고/)
+  assert.match(lines[5], /^5\. .*AskUserQuestion/)
+  assert.deepEqual(
+    lines.slice(1).map((line) => line.slice(0, line.indexOf(" "))),
+    lines.slice(1).map((_, i) => `${i + 1}.`),
+  )
+})
+
 test("시작과 결정 요청문은 질문 스레드 답장을 안내하고 별도 지시를 구분한다", () => {
   for (const prompt of [START_PROMPT, DECIDE_PROMPT]) {
     assert.match(prompt, /orch worker send --dispatch <id> --reply-to <질문 id>/)
@@ -77,12 +92,12 @@ test("시작과 결정 요청문은 질문 스레드 답장을 안내하고 별�
   }
   const lines = DECIDE_PROMPT.split("\n")
   assert.match(
-    lines.find((line) => line.startsWith("4. "))!,
+    lines.find((line) => line.startsWith("6. "))!,
     /--reply-to <질문 id>/,
   )
   assert.match(
-    lines.find((line) => line.startsWith("8. "))!,
-    /4번.*스레드/,
+    lines.find((line) => line.startsWith("10. "))!,
+    /6번.*스레드/,
   )
 })
 
@@ -122,7 +137,9 @@ test("오늘 마무리 요청문은 정할 것 묻기를 보내지 않은 대화
   }
   assert.doesNotMatch(NIGHT_PROMPT, /정할 것 묻기 요청문|5~8번/)
   assert.doesNotMatch(NIGHT_PROMPT, /결정으로 물어봐/)
-  const decide = DECIDE_PROMPT.split("\n").slice(6, 8)
+  const decide = DECIDE_PROMPT.split("\n")
+    .slice(8, 10)
+    .map((line) => line.slice(line.indexOf(" ")))
   for (const line of decide) assert.ok(NIGHT_PROMPT.includes(line), line)
 })
 
@@ -181,7 +198,7 @@ test("보드 스킬은 매니페스트에 없고 훅은 요청문을 직접 보�
 
 test("시작 요청은 직접 JSON 수정 대신 보드 명령을 안내한다", () => {
   assert.ok(START_PROMPT.includes("orch board"))
-  assert.match(START_PROMPT, /orch board del --done.*orch board tidy/, "끝난 항목을 비운 다음에 정리한다")
+  assert.match(START_PROMPT, /orch board audit --apply.*orch board del --done.*orch board tidy/, "끝난 항목을 비운 다음에 정리한다")
   assert.match(START_PROMPT, /tidy propose 로 묶어 나에게 한 번에 묻고, 내가 고른 것만 pick/, "묶기는 사용자가 고른 것만 한다")
   assert.ok(!START_PROMPT.includes("board.ts del"))
   assert.ok(START_PROMPT.includes("board.json 은 직접 고치지 마"))
