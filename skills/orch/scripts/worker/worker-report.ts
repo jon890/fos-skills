@@ -29,8 +29,9 @@
 //   HEAD 와 계획 폴더를 확인한 뒤, 메시지를 보내기 전에 선택을 저장한다. needed 면 검증도 등록해 통과할 때까지 머지를 막는다.
 //   저장하지 못하면 보내지 않고 1 이다. 저장한 뒤 전송이 실패하면 기록은 남고, 같은 명령을 다시 실행해도 검증이 늘지 않는다.
 //   막힌 검증이 있으면 `VERIFICATION-HOLD` 한 줄로 그 사실과 할 일을 낸다.
-// --subject: 없으면 본문 첫 줄이다.
-// Orca 응답이 진행 메모(passive)면 보내지 못한 것으로 보고 4 로 끝난다. 메일로 갔다는 근거는 응답의 메시지 ID 다.
+// --subject: 없으면 본문의 비어 있지 않은 첫 줄이다.
+// Orca 응답이 진행 메모(passive)면 보내지 못한 것으로 보고 4 로 끝난다. 메일로 갔다는 근거는 응답의 result 에 있는 메시지 ID 다.
+// 종료 코드가 0 이어도 응답이 ok: false 면 send 실패다(lib/orca.ts 의 orcaJson 과 같은 기준).
 // 확인된 메일 뒤 수정 요청의 Draft 를 해제한다. 새 커밋과 같은 요청의 기록이 있어야 해제한다.
 // 종료: 0 보냈다(`REPORTED <메시지 id>`), 1 수정 요청 Draft 처리나 독립 검증 선택의 저장 실패, 2 사용법 오류나 send 실패, 4 진행 메모로만 남았다(`PASSIVE`).
 // ORCA 환경 변수로 orca 실행 파일을 바꾼다.
@@ -69,14 +70,14 @@ function err(line: string): void {
   process.stderr.write(`${line}\n`)
 }
 
-// 출력의 마지막 JSON 객체의 result(없으면 객체 자체).
+// 출력의 마지막 JSON 객체(Orca 의 응답 봉투). 없으면 빈 객체다.
 // orca --json 은 JSON 을 stdout 에 낸다. 부르는 쪽은 stdout 만 넘긴다.
 // stderr 를 합치면 옛 설치본 경고(lib/bundle.ts 의 STALE-BUNDLE) 한 줄만 섞여도 메시지 ID 를 놓쳐 PASSIVE 로 끝난다(2026-12-07 실측)
-function load(text: string): Json {
+function envelopeOf(text: string): Json {
   for (const candidate of [text, ...text.split("\n").reverse()]) {
     try {
       const found = objectOr(JSON.parse(candidate), null)
-      if (found) return objectOr("result" in found ? found.result : found, null) ?? {}
+      if (found) return found
     } catch {
       // 다음 줄을 본다
     }
@@ -84,14 +85,14 @@ function load(text: string): Json {
   return {}
 }
 
-// 진행 메모로만 남았는가. Orca 는 stdout JSON 의 recordedOnTask 와 「NOT delivered as mail」 안내를 낸다
-function isPassive(stdout: string, output: string): boolean {
-  const result = load(stdout)
-  return "recordedOnTask" in result || /NOT delivered as mail|passive progress note/i.test(output)
+// 진행 메모로만 남았는가. Orca 는 result 의 recordedOnTask 와 「NOT delivered as mail」 안내를 낸다.
+// 안내 문구는 메시지 ID 가 없을 때만 본다. 보낸 본문이 응답에 돌아오면 본문의 같은 문구를 안내로 잘못 읽는다
+function isPassive(result: Json, id: string, output: string): boolean {
+  return "recordedOnTask" in result || (!id && /NOT delivered as mail|passive progress note/i.test(output))
 }
 
-function sentIdOf(output: string): string {
-  const result = load(output)
+// send 결과의 메시지 ID. 봉투 바깥쪽의 id 는 메시지가 갔다는 근거가 아니라서 result 만 받는다
+function sentIdOf(result: Json): string {
   return String(objectOr(result.message, null)?.id || result.messageId || result.id || "").trim()
 }
 
@@ -430,24 +431,26 @@ export function main(argv: string[]): number {
     err(`${USAGE}\nworker-report: --ready, --body, --body-file 중 하나가 필요하다`)
     return 2
   }
-  const subject = (values.subject as string) || body.split(/\r?\n/)[0].trim()
+  const subject = (values.subject as string) || body.trim().split(/\r?\n/)[0].trim()
   const type = values.ready !== undefined ? "merge_ready" : "question"
   const sent = run([
     orcaBin(),
     ...withFull(["orchestration", "send", "--from", ids.from, "--type", type, "--subject", subject, "--body", body, "--task-id", ids.task, "--dispatch-id", ids.dispatch, "--json"]),
   ])
   const output = `${sent.stdout}${sent.stderr}`
-  if (sent.code !== 0) {
+  const envelope = envelopeOf(sent.stdout)
+  if (sent.code !== 0 || envelope.ok === false) {
     err(output.trim())
     err(`worker-report: send 가 실패했다: ${failureDetail(sent.stdout, sent.stderr)}`)
     return 2
   }
-  if (isPassive(sent.stdout, output)) {
+  const result = objectOr(envelope.result)
+  const id = sentIdOf(result)
+  if (isPassive(result, id, output)) {
     process.stdout.write(short() ? "PASSIVE\n" : `PASSIVE\n${output}\n`)
     err("worker-report: Orca 가 진행 메모로만 남겨 코디네이터에게 가지 않았다. orch worker ask 로 같은 내용을 묻는다")
     return 4
   }
-  const id = sentIdOf(sent.stdout)
   if (!id) {
     process.stdout.write(short() ? "PASSIVE\n" : `PASSIVE\n${output}\n`)
     err("worker-report: 응답에 메시지 ID 가 없어 메일로 갔는지 알 수 없다. orch worker ask 로 같은 내용을 묻는다")
