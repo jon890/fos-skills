@@ -3,11 +3,11 @@
 
 import assert from "node:assert/strict"
 import { randomUUID } from "node:crypto"
-import { mkdirSync, readdirSync, writeFileSync } from "node:fs"
+import { existsSync, mkdirSync, readdirSync, symlinkSync, writeFileSync } from "node:fs"
 import { basename, dirname, join } from "node:path"
 import { beforeEach, describe } from "node:test"
 import { test } from "../../tests/helpers/repo-path-test.ts"
-import { exists, fx, git, gone, has, inWorld, lacks, runSweep, runSweepFull, worktree } from "../../tests/fixtures/cleanup-sweep.ts"
+import { type Row, calls, exists, fx, git, gone, has, idleShell, inWorld, lacks, runSweep, runSweepFull, worktree } from "../../tests/fixtures/cleanup-sweep.ts"
 import { stateFile } from "../lib/state-layout.ts"
 import { recordLaunch } from "../lib/launch/launched.ts"
 import { withVerificationLock, verificationFile } from "../lib/verification/store.ts"
@@ -135,6 +135,152 @@ describe("기록한 검증 워크트리", () => {
     const out = await runSweep(["--apply"])
     has(out, "검증 워크트리 기록 정리 vanished")
     assert.equal(readVerifyRecord(fx.repo, "vanished"), null)
+  })
+})
+
+describe("기록한 검증 워크트리에 열린 Orca 터미널", () => {
+  const expired = (name: string) => verifyWorktree(name, VERIFY_TTL_MS + HOUR)
+
+  // 그 워크트리에 자식 없는 로그인 셸 하나가 열려 있다. 기본은 마지막 출력이 2시간 전이다
+  function openShell(path: string, entry: Row = {}, child = false): void {
+    fx.terminals = [{ handle: "term_shell", worktreePath: path, lastOutputAt: Date.now() - 2 * HOUR, ...entry }]
+    fx.processes = idleShell(path, "term_shell", child).processes
+  }
+
+  async function keeps(path: string, ...reasons: string[]): Promise<void> {
+    const out = await runSweep(["--apply"])
+    exists(path, out)
+    has(out, `남김 검증 워크트리 ${path}`)
+    for (const reason of reasons) has(out, reason)
+    lacks(calls(), "terminal close")
+    assert.ok(readVerifyRecord(fx.repo, basename(path).replace(/^verify-/, "")), "기록도 남아야 한다")
+  }
+
+  test("셸이 다른 폴더로 옮겨 가 프로세스가 없어도 터미널이 열려 있으면 남긴다", async () => {
+    const path = expired("moved-shell")
+    openShell(path)
+    fx.processes = idleShell(fx.tmp).processes
+    await keeps(path, "Orca 터미널이 있다(term_shell)")
+  })
+
+  test("Orca 가 다시 연 빈 셸뿐이면 그 터미널을 닫고 지운다", async () => {
+    const path = expired("idle-shell")
+    openShell(path)
+    const dry = await runSweep()
+    exists(path, dry)
+    has(dry, "유휴 셸 터미널을 닫을 것 term_shell")
+    has(dry, `검증 워크트리를 지울 것 ${path}`)
+    lacks(calls(), "terminal close")
+    const out = await runSweep(["--apply"])
+    gone(path, out)
+    has(calls(), "orca terminal close --terminal term_shell")
+    assert.equal(readVerifyRecord(fx.repo, "idle-shell"), null)
+  })
+
+  test("도는 명령, 에이전트, 1시간 안의 출력이 있거나 출력 시각을 모르는 터미널은 닫지 않고 남긴다", async () => {
+    const path = expired("used-shell")
+    openShell(path, {}, true)
+    await keeps(path, "자식이 있는 셸 501")
+    openShell(path, { agentIdentity: "claude" })
+    await keeps(path, "에이전트 터미널 term_shell")
+    openShell(path, { lastOutputAt: Date.now() - HOUR / 2 })
+    await keeps(path, "최근 1시간 안에 출력이 있는 터미널이 있다")
+    openShell(path, { lastOutputAt: undefined })
+    await keeps(path, "터미널의 마지막 출력 시각을 알 수 없다")
+  })
+
+  test("다른 터미널에서 그 폴더로 들어온 셸이 더 있으면 빈 셸도 닫지 않는다", async () => {
+    const path = expired("extra-shell")
+    openShell(path)
+    fx.processes.push({ pid: 503, ppid: 1, cwd: path, command: "-/bin/zsh -l" })
+    await keeps(path, "그 경로를 쓰는 프로세스 2 개")
+  })
+
+  test("Orca 밖에서 그 폴더로 들어온 셸은 터미널의 셸로 보지 않는다", async () => {
+    const path = expired("outside-shell")
+    openShell(path)
+    fx.processes = [
+      { pid: 500, ppid: 1, cwd: "/", command: "/Applications/iTerm.app/Contents/MacOS/iTerm2" },
+      { pid: 501, ppid: 500, cwd: path, command: "-/bin/zsh -l" },
+    ]
+    await keeps(path, "그 경로를 쓰는 프로세스 1 개")
+  })
+
+  test("사용자가 넘겨받은 터미널, 살아 있는 worker 의 터미널, 소유를 읽지 못한 터미널은 닫지 않고 남긴다", async () => {
+    const path = expired("owned-shell")
+    openShell(path)
+    const row = (dispatchStatus: string, ownershipState: string) => ({
+      dispatchId: "ctx_t",
+      dispatchStatus,
+      agentTerminalHandle: "term_shell",
+      resource: { terminalHandle: "term_shell", ownershipState },
+    })
+    fx.runs = { other: [row("completed", "user_owned")] }
+    await keeps(path, "사용자 보유 터미널")
+    fx.runs = { other: [row("dispatched", "owned")] }
+    await keeps(path, "살아 있는 dispatch 가 경로를 쓴다 (ctx_t)")
+    fx.runs = null
+    fx.scope = "bound"
+    await keeps(path, "dispatch 상태와 터미널 소유 상태 조회 실패")
+  })
+
+  test("지울 다른 조건을 채우지 못하면 빈 셸도 닫지 않는다", async () => {
+    const path = expired("outer-shell")
+    git("-C", fx.repo, "worktree", "add", "-q", "--detach", join(path, "nested", "inner"), "origin/main")
+    openShell(path)
+    await keeps(path, "안에 다른 워크트리가 있다")
+  })
+
+  test("닫은 뒤에도 터미널이 남으면 지우지 않는다", async () => {
+    const path = expired("stuck-shell")
+    openShell(path)
+    fx.closeNoop = true
+    const out = await runSweep(["--apply"])
+    exists(path, out)
+    has(out, "빈 셸을 닫은 뒤에도 Orca 터미널이 있다(term_shell)")
+  })
+
+  test("빈 셸을 닫는 사이 워크트리에 어느 브랜치에도 없는 커밋이 생기면 남긴다", async () => {
+    const path = expired("late-commit")
+    openShell(path)
+    fx.answers.set(join(fx.bin, "orca"), (args) => {
+      if (args[1] === "close") {
+        git("-C", path, "commit", "-q", "--allow-empty", "-m", "닫는 사이의 커밋")
+        headLog.set(path, [[git("-C", path, "rev-parse", "HEAD"), VERIFY_TTL_MS + HOUR], ...headLog.get(path)!])
+      }
+      return null
+    })
+    const out = await runSweep(["--apply"])
+    exists(path, out)
+    has(out, "로 움직였다")
+  })
+
+  test("지우기 직전에 터미널 목록을 읽지 못하면 남긴다", async () => {
+    const path = expired("unread-terminals")
+    let listed = 0
+    // 정리를 시작할 때는 읽었다
+    fx.answers.set(join(fx.bin, "orca"), (args) => (args[0] === "terminal" && args[1] === "list" && ++listed > 1 ? { code: 1, stdout: "", stderr: "orca: 응답 없음\n", timedOut: false } : null))
+    await keeps(path, "터미널 목록 조회 실패")
+  })
+
+  test("워크트리와 다른 표기의 경로로 열린 터미널은 빈 셸이어도 닫지 않고, 닫으면 다음 실행에서 치운다고 안내한다", async () => {
+    const path = expired("aliased")
+    symlinkSync(dirname(path), join(fx.tmp, "alias"))
+    openShell(path, { worktreePath: join(fx.tmp, "alias", basename(path)) })
+    await keeps(path, "worker 의 것인지 확인하지 못했다 (term_shell). 다음: 쓰지 않는 터미널이면 닫는다. 닫으면 다음 실행에서 다시 보고 치운다")
+  })
+
+  test("경로가 빈 터미널은 정리를 실행한 폴더의 터미널로 세지 않는다", async () => {
+    const path = expired("empty-path")
+    fx.terminals = [{ handle: "term_lost", worktreePath: "" }]
+    // 도우미가 정리 앞뒤로 작업 폴더를 정하므로 정리가 orca 를 처음 부를 때 옮긴다
+    fx.answers.set(join(fx.bin, "orca"), () => {
+      if (existsSync(path)) process.chdir(path)
+      return null
+    })
+    const out = await runSweep(["--apply"])
+    gone(path, out)
+    lacks(calls(), "terminal close")
   })
 })
 
@@ -540,6 +686,10 @@ describe("워크트리 자리에 남은 폴더", () => {
     const open = await runSweep(["--apply"])
     exists(path, open)
     has(open, `남김 ${path}: 워크트리 자리에 남은 폴더다. Orca 터미널이 있다`)
+    lacks(open, "닫으면 다음 실행에서")
+    symlinkSync(dirname(path), join(fx.tmp, "alias"))
+    fx.terminals = [{ handle: "term_r", worktreePath: join(fx.tmp, "alias", basename(path)) }]
+    has(await runSweep(["--apply"]), `남김 ${path}: 워크트리 자리에 남은 폴더다. Orca 터미널이 있다. 다음: 쓰지 않는 터미널이면 닫는다. 닫으면 다음 실행에서 다시 보고 치운다`)
     fx.terminals = []
     const waits = join(fx.repo, ".orch", "queue", "launch-wait.json")
     mkdirSync(dirname(waits), { recursive: true })

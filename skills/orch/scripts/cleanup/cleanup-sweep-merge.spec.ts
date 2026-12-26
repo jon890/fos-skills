@@ -1000,6 +1000,7 @@ describe("링크를 거친 경로로 터미널이 열린 워크트리", () => {
       const out = await runSweep(["--apply"])
       exists(path, out)
       has(out, reason)
+      has(out, "다음: 쓰지 않는 터미널이면 닫는다. 닫으면 다음 실행에서 다시 보고 치운다")
       lacks(calls(), "terminal close")
     })
   }

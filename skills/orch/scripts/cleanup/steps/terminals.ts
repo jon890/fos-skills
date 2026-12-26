@@ -60,13 +60,18 @@ export function liveTerminals(): Terminal[] | null {
   return result.terminals.filter(isObject)
 }
 
+// 터미널이 열린 워크트리의 실제 경로. 모르면 null 이다.
+// Orca 는 워크트리를 찾지 못한 터미널에 빈 문자열을 답한다. realPath 는 그것을 지금 폴더로 바꾸므로 먼저 거른다
+export function terminalPath(terminal: Terminal): string | null {
+  return typeof terminal.worktreePath === "string" && terminal.worktreePath ? realPath(terminal.worktreePath) : null
+}
+
 // 그 워크트리에 열린 터미널. 링크를 거친 경로로 연 터미널도 찾게 실제 경로로 비교한다
 export function terminalsAt(terminals: Terminal[] | null, path: string): string[] {
   const target = realPath(path)
   const handles: string[] = []
   for (const t of terminals ?? []) {
-    if (typeof t.worktreePath !== "string" || typeof t.handle !== "string" || !t.handle) continue
-    if (t.worktreePath === path || realPath(t.worktreePath) === target) handles.push(t.handle)
+    if (typeof t.handle === "string" && t.handle && terminalPath(t) === target) handles.push(t.handle)
   }
   return handles
 }
@@ -76,6 +81,12 @@ export function unprovenAt(terminals: Terminal[], path: string, rows: WorkerRow[
   const known = new Set<unknown>(rows.flatMap((row) => [...rowHandles(row)]))
   const same = new Set<unknown>(terminals.filter((t) => t.worktreePath === path).map((t) => t.handle))
   return terminalsAt(terminals, path).filter((handle) => !known.has(handle) && !same.has(handle))
+}
+
+// 워크트리를 막은 터미널이 모두 다른 표기의 경로로 열렸을 때 이어서 할 일. 정리가 닫지 않아 사용자가 닫을 때까지 남는다
+export function aliasNext(terminals: Terminal[], path: string, blocking: string[] = terminalsAt(terminals, path)): string | null {
+  const aliases = new Set(unprovenAt(terminals, path, []))
+  return blocking.length && blocking.every((handle) => aliases.has(handle)) ? "쓰지 않는 터미널이면 닫는다. 닫으면 다음 실행에서 다시 보고 치운다" : null
 }
 
 export function closeTerminals(handles: string[], apply: boolean, log: Log, what = "터미널"): void {
