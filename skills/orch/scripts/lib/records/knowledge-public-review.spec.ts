@@ -840,21 +840,23 @@ test("받은 요청은 아직 답하지 않았을 때만 받았다고 답한다"
 
 // ── 원고 ──
 
+// 원고의 주제는 언어 설정에 따라 정렬된다(localeCompare). 순서를 보는 테스트는 어느 언어에서나 순서가 같게 한글 이름만 쓴다
+
 test("고침 후보와 새 사실은 제 문서에만 더하고, 다시 확인한 사실이 함께 온 오래된 쪽 표시는 본문에 넣지 않는다", () => {
-  const files = [file("다른-문서", { topic: "다른 주제" }), file("codex-리뷰", { topic: "Codex 리뷰" })]
+  const files = [file("다른-문서", { topic: "다른 주제" }), file("리뷰-설정", { topic: "리뷰 설정" })]
   const stale = { date: "2026-12-16", fact: "마지막 확인 2025-01-01, 기준 365일", source: "실측 2026-12-16, x 의 검색 결과" }
   const moved = { date: "2026-12-16", fact: "조직 설정으로 옮겨졌다", source: LINK }
-  const got = buildDraft([cand("fix", { topic: "리뷰 메뉴 위치", fix: docPath("codex-리뷰"), facts: [stale, moved] }), cand("new", { topic: "새 도구 설정" })], { commit: BASE, files }, new Map())
+  const got = buildDraft([cand("fix", { topic: "리뷰 메뉴 위치", fix: docPath("리뷰-설정"), facts: [stale, moved] }), cand("new", { topic: "새 도구 설정" })], { commit: BASE, files }, new Map())
   assert.deepEqual(got.closed, [])
   assert.deepEqual(
     got.draft.topics.map((t) => [t.path, t.topic, t.candidates]),
     [
-      [docPath("codex-리뷰"), "Codex 리뷰", ["fix"]],
+      [docPath("리뷰-설정"), "리뷰 설정", ["fix"]],
       [docPath("새-도구-설정"), "새 도구 설정", ["new"]],
     ],
   )
   const text = got.draft.files[0].text
-  assert.match(text, /^# Codex 리뷰$/m)
+  assert.match(text, /^# 리뷰 설정$/m)
   assert.match(text, /조직 설정으로 옮겨졌다/)
   assert.doesNotMatch(text, /기준 365일/)
 })
@@ -891,8 +893,8 @@ test("기존 문서와 합친 글이 공개 검사에 걸리면 그 문서를 �
 
 test("PR 본문에는 바꾸는 문서만 적고, 카드의 미리보기에는 게시하지 않는 주제와 까닭을 따로 적는다", () => {
   const got = buildDraft(
-    [cand("a", { topic: "새 도구 설정" }), cand("b"), cand("c", { topic: "기다리는 주제" })],
-    { commit: BASE, files: [file("codex-리뷰")] },
+    [cand("a", { topic: "새 도구 설정" }), cand("b", { topic: "리뷰 설정" }), cand("c", { topic: "기다리는 주제" })],
+    { commit: BASE, files: [file("리뷰-설정", { topic: "리뷰 설정" })] },
     new Map([[docPath("기다리는-주제"), "https://github.com/o/r/pull/3"]]),
   )
   assert.deepEqual(
@@ -900,10 +902,7 @@ test("PR 본문에는 바꾸는 문서만 적고, 카드의 미리보기에는 �
     [`- \`${docPath("새-도구-설정")}\`: 새 도구 설정`],
   )
   const kept = (topics = got.draft.topics) => previewMarkdown({ ...got.draft, topics, version: 1, review: null, card: null }).split("\n## 게시하지 않는 주제\n\n")
-  assert.deepEqual(kept()[1].trimEnd().split("\n"), [
-    `- Codex 리뷰 설정: 이미 반영 ${docPath("codex-리뷰")}@${BASE.slice(0, 12)}`,
-    "- 기다리는 주제: 열린 PR 을 기다린다 https://github.com/o/r/pull/3",
-  ])
+  assert.deepEqual(kept()[1].trimEnd().split("\n"), ["- 기다리는 주제: 열린 PR 을 기다린다 https://github.com/o/r/pull/3", `- 리뷰 설정: 이미 반영 ${docPath("리뷰-설정")}@${BASE.slice(0, 12)}`])
   assert.equal(kept(got.draft.topics.filter((t) => t.action === "change")).length, 1, "모두 게시하면 그 절을 두지 않는다")
 })
 
