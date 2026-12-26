@@ -67,8 +67,8 @@ GitHub 브랜치 보호와 기존 필수 검사 및 리뷰의 통과 기준 변�
 | DECISION3 | Ready 전환 권한 | 지시서가 권한과 조건을 명시한 worker 또는 코디네이터가 보류를 풀 근거를 확인하고 전환한다 | 사용자 2026-12-16 |
 | DECISION4 | Draft 에서 Codex 리뷰 | 루프가 Draft 에서도 요청하고, 완료되지 않으면 Ready 뒤 기존 절차로 받는다 | 사용자 2026-12-16 |
 | DECISION5 | Draft 의 CI 와 최신화 | PR 을 열거나 커밋을 올릴 때 CI 를 돌리고, Draft 의 자동 최신화는 건너뛴다 | 작성자 |
-| DECISION7 | 묶음에 맡긴 Draft | 코디네이터가 맡긴 Draft 만 Draft 인 채로 묶음과 함께 머지한다. 맡기지 않은 Draft 는 지금처럼 막는다 | 사용자 2026-12-26 |
 | DECISION6 | 보류 전용 검사 실패 알림 | 예외 설정을 폐기한다. 옛 값이 남으면 폐기 안내를 하고 계속 실행한다 | 사용자 2026-12-16 |
+| DECISION7 | 묶음에 맡긴 Draft | 코디네이터가 맡긴 Draft 만 Draft 인 채로 묶음과 함께 머지한다. 맡기지 않은 Draft 는 지금처럼 막는다 | 사용자 2026-12-26 |
 
 - **DECISION1**: 2026-12-16 조사에서 보류 줄은 개인 저장소 B 의 PR 본문에만 실제로 쓰이고 있었다. 그날 보류 수단을 Draft 하나로 정했다.
   - Draft 로는 검증한 커밋과 결과를 알 수 없다. 그래서 2026-12-23 에 독립 인수 검증이 필요한 PR 은 [검증 보류](../verify-before-merge/spec.md)가 Draft 와 별개로 막게 했다.
@@ -78,8 +78,8 @@ GitHub 브랜치 보호와 기존 필수 검사 및 리뷰의 통과 기준 변�
   - 두 대상 저장소에서 Draft PR 에 한 리뷰 요청이 완료된 기록은 확인되지 않았다.
 - **DECISION5**: Draft 에서 CI 가 돈 기록이 있다([fos-skills Draft CI 기록](https://github.com/jon890/fos-skills/pull/572/checks), 개인 저장소 B 의 PR #951).
   - 두 저장소의 CI 는 Ready 전환만으로 다시 시작하지 않고, 기존 자동 최신화도 Draft 를 건너뛴다.
-- **DECISION7**: Ready 로 바꾸면 PR 이 혼자 CI 를 돌려 묶는 효과가 없다. 맡긴 것을 머지 허락으로 본다.
 - **DECISION6**: Draft 가 머지를 막으므로 별도 검사 실패를 숨길 이유가 없다.
+- **DECISION7**: Ready 로 바꾸면 PR 이 혼자 CI 를 돌려 묶는 효과가 없다. 맡긴 것을 머지 허락으로 본다.
 
 ## 도메인 규칙 변경
 
