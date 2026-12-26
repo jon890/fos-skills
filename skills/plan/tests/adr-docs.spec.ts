@@ -766,7 +766,7 @@ describe("관심사 하나와 대체 참조", () => {
 
     write(root, {
       "docs/adr/001-a.md": adr("ADR-001", "처음", "- **대체된 부분**: 전체를 [ADR-003](003-c.md) 가 바꿨다.\n", "superseded"),
-      "docs/adr/003-c.md": adr("ADR-003", "새 결정", "- **대체**: [ADR-001](001-a.md)\n"),
+      "docs/adr/003-c.md": adr("ADR-003", "새 결정", "- **decision-type**: `architecture`\n- **대체**: [ADR-001](001-a.md)\n"),
     })
     r = run(root, "check", "--changed-since", "main", "--flat")
     const lines = warned(r.err)
@@ -1391,6 +1391,269 @@ describe("지운다", () => {
     }
     assert.equal(readFileSync(join(root, "docs/adr/001-a.md"), "utf8"), before)
     assert.equal(run(root, "check", "--delete", "--flat").code, 2)
+  })
+})
+
+describe("ADR 폴더 주제", () => {
+  const overlay = (rows: string) => `# plan 오버레이\n\n| 값 | 값 |\n| --- | --- |\n${rows}`
+  const dirs = "| ADR 폴더 | `docs/adr` `connectors/docs/adr` `modules/board/docs/adr` |\n"
+  const topics = `${dirs}| ADR 폴더 주제 | 이름 \`connector-\` \`connectors/docs/adr\` 이름 \`con-\` \`docs/adr\` 영역 \`board\` \`modules/board/docs/adr\` 영역 \`merge\` \`docs/adr\` |\n`
+  const folders = (errOrOut: string[]) => errOrOut.filter((line) => line.includes("ADR_FOLDER"))
+
+  test("주제를 적지 않으면 이름과 폴더를 가리지 않는다", () => {
+    const root = repo({ "docs/adr/001-connector-retry.md": adr("ADR-001", "재시도") })
+    const r = run(root, "check")
+    assert.equal(r.code, 0, r.out.join("\n"))
+    assert.deepEqual(folders(r.out), [])
+  })
+
+  test("이름 앞부분이 가리키는 폴더에 있으면 통과하고, 다른 폴더에 있으면 있어야 할 폴더를 보인다", () => {
+    const right = repo({
+      ".claude/plan-overlay.md": overlay(topics),
+      "connectors/docs/adr/001-connector-retry.md": adr("ADR-001", "재시도"),
+      "docs/adr/002-con-other.md": adr("ADR-002", "다른 이름"),
+    })
+    assert.equal(run(right, "check").code, 0)
+
+    const wrong = repo({
+      ".claude/plan-overlay.md": overlay(topics),
+      "docs/adr/001-connector-retry.md": adr("ADR-001", "재시도"),
+    })
+    const r = run(wrong, "check")
+    assert.equal(r.code, 1)
+    assert.deepEqual(folders(r.out), ["docs/adr/001-connector-retry.md:1: ADR_FOLDER 이름 connector- 에 해당하는 ADR 은 connectors/docs/adr 에 둔다"])
+  })
+
+  test("어느 규칙에도 없는 이름은 폴더를 보지 않고, 날짜 꼴도 번호 뒤 이름으로 본다", () => {
+    const named = repo({
+      ".claude/plan-overlay.md": overlay(topics),
+      "docs/adr/001-auth.md": adr("ADR-001", "인증"),
+      "modules/board/docs/adr/002-boarding.md": adr("ADR-002", "탑승", "- **영역**: `boarding`\n"),
+    })
+    assert.equal(run(named, "check").code, 0, run(named, "check").out.join("\n"))
+
+    const dated = repo({
+      ".claude/plan-overlay.md": overlay("| ADR 폴더 | `docs/adr` `connectors/docs/adr` |\n| ADR 폴더 주제 | 이름 `connector-` `connectors/docs/adr` |\n"),
+      "docs/adr/ADR-20260101-connector-retry.md": "## ADR-20260101 / connector-retry: 재시도\n\n- **status**: `accepted`\n",
+    })
+    const r = run(dated, "check")
+    assert.equal(r.code, 1)
+    assert.match(r.out.join("\n"), /connectors\/docs\/adr/)
+  })
+
+  test("이름과 영역이 서로 다른 폴더를 가리키면 둘 다 알린다", () => {
+    const root = repo({
+      ".claude/plan-overlay.md": overlay(topics),
+      "connectors/docs/adr/001-connector-retry.md": adr("ADR-001", "재시도", "- **영역**: `board`\n"),
+    })
+    const r = run(root, "check")
+    assert.equal(r.code, 1)
+    assert.match(r.out[0], /^connectors\/docs\/adr\/001-connector-retry\.md:4: ADR_FOLDER /)
+    assert.match(r.out[0], /connectors\/docs\/adr/)
+    assert.match(r.out[0], /modules\/board\/docs\/adr/)
+  })
+
+  test("영역만 맞으면 그 폴더를 요구하고, 기준에 있던 위반은 PR 밖이다", () => {
+    const wrong = repo({
+      ".claude/plan-overlay.md": overlay(topics),
+      "docs/adr/001-auth.md": adr("ADR-001", "인증", "- **영역**: `board`\n"),
+    })
+    const placed = run(wrong, "check")
+    assert.match(placed.out[0], /modules\/board\/docs\/adr 에 둔다/)
+
+    const root = repo({
+      ".claude/plan-overlay.md": overlay("| ADR 폴더 | `docs/adr` `connectors/docs/adr` |\n| ADR 폴더 주제 | 이름 `connector-` `connectors/docs/adr` |\n"),
+      "docs/adr/001-connector-retry.md": adr("ADR-001", "재시도"),
+      "README.md": "# 가\n",
+    })
+    git(root, "checkout", "-qb", "feature")
+    write(root, { "README.md": "# 나\n" })
+    const r = run(root, "check", "--changed-since", "main")
+    assert.equal(r.code, 0, r.out.join("\n"))
+    assert.equal(r.out[0], "PR 밖 위반:")
+    assert.match(r.out[1], /ADR_FOLDER/)
+  })
+
+  test("주제 폴더가 ADR 폴더 glob 과 맞지 않으면 종료 코드 2 고, 한 층을 푼 폴더는 아직 없어도 된다", () => {
+    const missing = repo({
+      ".claude/plan-overlay.md": overlay("| ADR 폴더 | `docs/adr` `modules/*/docs/adr` |\n| ADR 폴더 주제 | 이름 `connector-` `connectors/docs/adr` |\n"),
+      "docs/adr/001-a.md": adr("ADR-001", "가"),
+    })
+    const missed = run(missing, "check")
+    assert.equal(missed.code, 2)
+    assert.match(missed.err, /connectors\/docs\/adr/)
+
+    const deeper = repo({
+      ".claude/plan-overlay.md": overlay("| ADR 폴더 | `modules/*/docs/adr` |\n| ADR 폴더 주제 | 영역 `board` `modules/board/extra/docs/adr` |\n"),
+      "docs/adr/001-a.md": adr("ADR-001", "가"),
+    })
+    assert.equal(run(deeper, "check").code, 2)
+
+    const matched = repo({
+      ".claude/plan-overlay.md": overlay("| ADR 폴더 | `docs/adr` `modules/*/docs/adr` |\n| ADR 폴더 주제 | 영역 `board` `modules/board/docs/adr` |\n"),
+      "docs/adr/001-auth.md": adr("ADR-001", "인증"),
+    })
+    assert.equal(run(matched, "check").code, 0)
+
+    const hidden = repo({
+      ".claude/plan-overlay.md": overlay("| ADR 폴더 | `modules/*/docs/adr` |\n| ADR 폴더 주제 | 영역 `board` `modules/.board/docs/adr` |\n"),
+      "docs/adr/001-a.md": adr("ADR-001", "가"),
+    })
+    const hiddenRun = run(hidden, "check")
+    assert.equal(hiddenRun.code, 2)
+    assert.match(hiddenRun.err, /modules\/\.board\/docs\/adr/)
+
+    const literalHidden = repo({
+      ".claude/plan-overlay.md": overlay("| ADR 폴더 | `modules/.board/docs/adr` |\n| ADR 폴더 주제 | 영역 `board` `modules/.board/docs/adr` |\n"),
+      "docs/adr/001-a.md": adr("ADR-001", "가"),
+    })
+    const literal = run(literalHidden, "check")
+    assert.notEqual(literal.code, 2)
+    assert.doesNotMatch(literal.err, /맞지 않는다/)
+
+    assert.equal(run(missing, "check", "--adr-dir", "docs/adr").code, 2)
+
+    const scoped = repo({
+      ".claude/plan-overlay.md": overlay("| ADR 폴더 | `docs/adr` |\n| ADR 폴더 주제 | 이름 `connector-` `docs/adr` |\n"),
+      "docs/adr/001-connector-retry.md": adr("ADR-001", "재시도"),
+    })
+    assert.equal(run(scoped, "check").code, 0)
+    const other = run(scoped, "check", "--adr-dir", "other/adr")
+    assert.notEqual(other.code, 2, other.err)
+    assert.doesNotMatch(other.err, /맞지 않는다/)
+    assert.deepEqual(folders(other.out), [])
+  })
+
+  test("ADR 폴더 주제 형식이 틀리면 종료 코드 2 다", () => {
+    for (const cell of [
+      "`connector-` `connectors/docs/adr`",
+      "이름 connector- `connectors/docs/adr`",
+      "종류 `connector-` `connectors/docs/adr`",
+      "이름 `connector-` `../secret`",
+      "이름 `connector-` `/tmp/adr`",
+      "이름 `connector-` `connectors/*/docs/adr`",
+      "이름 `connector-` `connectors/docs/adr` 그리고",
+      "이름 `con nector` `connectors/docs/adr`",
+      "이름 `connector-` `connectors/docs/adr` 이름 `connector-` `docs/adr`",
+    ]) {
+      const root = repo({
+        ".claude/plan-overlay.md": overlay(`| ADR 폴더 주제 | ${cell} |\n`),
+        "docs/adr/001-a.md": adr("ADR-001", "가"),
+      })
+      const r = run(root, "check")
+      assert.equal(r.code, 2, cell)
+      assert.match(r.err, /ADR 폴더 주제/, cell)
+    }
+  })
+})
+
+describe("새 ADR 의 decision-type 과 남길 조건", () => {
+  const notes = (err: string, code: string) => err.split("\n").filter((line) => line.includes(code))
+  const typed = (title: string, decision = "큐를 고른다") => `# ADR-002: ${title}\n\n- **status**: \`accepted\`\n- **decision-type**: \`architecture\`\n- **결정**: ${decision}\n${REST}`
+
+  function added(text: string) {
+    const root = repo({ "docs/adr/001-a.md": adr("ADR-001", "가", "- **decision-type**: `architecture`\n") + REST })
+    git(root, "checkout", "-qb", "feature")
+    write(root, { "docs/adr/002-b.md": text })
+    return run(root, "check", "--changed-since", "main")
+  }
+
+  test("decision-type 이 없는 새 ADR 은 경고하고, 있는 ADR 과 기준에 있던 ADR 은 경고하지 않는다", () => {
+    const missing = added(adr("ADR-002", "큐를 고른다") + REST)
+    assert.equal(missing.code, 0, missing.out.join("\n"))
+    assert.equal(notes(missing.err, "ADR_TYPE_MISSING").length, 1, missing.err)
+    assert.match(notes(missing.err, "ADR_TYPE_MISSING")[0], /decision-type 이 없다/)
+
+    const present = added(typed("큐를 고른다"))
+    assert.deepEqual(notes(present.err, "ADR_TYPE_MISSING"), [], present.err)
+    assert.deepEqual(notes(present.err, "ADR_NOT_RECORD"), [], present.err)
+
+    const root = repo({ "docs/adr/001-a.md": adr("ADR-001", "가") + REST })
+    git(root, "checkout", "-qb", "feature")
+    write(root, { "docs/adr/001-a.md": adr("ADR-001", "가") + REST + "고친 문장.\n" })
+    const edited = run(root, "check", "--changed-since", "main")
+    assert.deepEqual(notes(edited.err, "ADR_TYPE_MISSING"), [], edited.err)
+  })
+
+  test("동작 규칙이나 상태를 저장하는 단위는 경고하고, 동작 방식과 상태 저장은 경고하지 않는다", () => {
+    for (const title of ["코드의 동작 규칙을 정한다", "상태를 저장하는 단위를 정한다"]) {
+      const hit = added(typed(title))
+      assert.equal(hit.code, 0, hit.out.join("\n"))
+      const lines = notes(hit.err, "ADR_NOT_RECORD")
+      assert.equal(lines.length, 1, title + hit.err)
+      assert.match(lines[0], /기능 문서의 결정 표/)
+    }
+    for (const title of ["동작 방식을 고른다", "상태를 파일에 저장한다"]) {
+      const miss = added(typed(title))
+      assert.deepEqual(notes(miss.err, "ADR_NOT_RECORD"), [], title + miss.err)
+    }
+  })
+
+  test("파일이나 폴더 하나의 자리와 등록은 경고하고, 잠금이나 플러그인 자리는 경고하지 않는다", () => {
+    for (const title of ["로그 폴더 하나의 자리를 정한다", "설정 파일 하나를 등록한다"]) {
+      const hit = added(typed(title))
+      const lines = notes(hit.err, "ADR_NOT_RECORD")
+      assert.equal(lines.length, 1, title + hit.err)
+      assert.match(lines[0], /구조 문서나 기여 안내/)
+    }
+    for (const title of ["파일을 잠금으로 지킨다", "폴더를 플러그인 안에 둔다"]) {
+      const miss = added(typed(title))
+      assert.deepEqual(notes(miss.err, "ADR_NOT_RECORD"), [], title + miss.err)
+    }
+  })
+
+  test("제품, 화면, 운영 정책은 경고하고, 운영 비용과 화면 확인은 경고하지 않는다", () => {
+    for (const title of ["예약의 운영 정책을 정한다", "로그인 화면 정책을 정한다"]) {
+      const hit = added(typed(title))
+      const lines = notes(hit.err, "ADR_NOT_RECORD")
+      assert.equal(lines.length, 1, title + hit.err)
+      assert.match(lines[0], /spec 결정 표/)
+    }
+    for (const title of ["운영 비용 때문에 Redis 를 고른다", "완료 전에 화면을 확인한다"]) {
+      const miss = added(typed(title))
+      assert.deepEqual(notes(miss.err, "ADR_NOT_RECORD"), [], title + miss.err)
+    }
+  })
+
+  test("단순한 개발 절차 규칙은 경고하고, 도구를 고른 개발 절차는 경고하지 않는다", () => {
+    const hit = added(typed("커밋 전 확인이라는 단순한 개발 절차 규칙을 적는다"))
+    assert.equal(notes(hit.err, "ADR_NOT_RECORD").length, 1, hit.err)
+    assert.match(notes(hit.err, "ADR_NOT_RECORD")[0], /절차 문서/)
+    const miss = added(typed("개발 절차를 도구로 고른다"))
+    assert.deepEqual(notes(miss.err, "ADR_NOT_RECORD"), [], miss.err)
+  })
+
+  test("문서를 쓰는 규칙과 남길 기준은 경고하고, 검사 단계와 링크는 경고하지 않는다", () => {
+    for (const title of ["문서를 쓰는 규칙을 정한다", "ADR 에 무엇을 남길지를 정한다"]) {
+      const hit = added(typed(title))
+      const lines = notes(hit.err, "ADR_NOT_RECORD")
+      assert.equal(lines.length, 1, title + hit.err)
+      assert.match(lines[0], /규칙을 가진 문서/)
+    }
+    for (const title of ["문서를 쓰는 단계에서 검사한다", "ADR 에 링크를 건다"]) {
+      const miss = added(typed(title))
+      assert.deepEqual(notes(miss.err, "ADR_NOT_RECORD"), [], title + miss.err)
+    }
+  })
+
+  test("결정 줄의 문구는 경고하고, 본문에만 있거나 대체된 ADR 이거나 기준 없이 돌리면 경고하지 않는다", () => {
+    const onDecision = added(typed("큐를 고른다", "로그 폴더 하나의 자리를 정한다"))
+    assert.equal(onDecision.code, 0, onDecision.out.join("\n"))
+    const lines = notes(onDecision.err, "ADR_NOT_RECORD")
+    assert.equal(lines.length, 1, onDecision.err)
+    assert.match(lines[0], /docs\/adr\/002-b\.md:5: ADR_NOT_RECORD/)
+
+    const inBody = added(`${typed("큐를 고른다")}\n로그 폴더 하나의 자리를 본문에서만 말한다.\n`)
+    assert.deepEqual(notes(inBody.err, "ADR_NOT_RECORD"), [], inBody.err)
+
+    const archived = added(adr("ADR-002", "로그 폴더 하나의 자리", "", "superseded") + REST)
+    assert.deepEqual(notes(archived.err, "ADR_NOT_RECORD"), [], archived.err)
+    assert.deepEqual(notes(archived.err, "ADR_TYPE_MISSING"), [], archived.err)
+
+    const root = repo({ "docs/adr/001-a.md": adr("ADR-001", "로그 폴더 하나의 자리") + REST })
+    const plain = run(root, "check")
+    assert.deepEqual(notes(plain.err, "ADR_NOT_RECORD"), [])
+    assert.deepEqual(notes(plain.err, "ADR_TYPE_MISSING"), [])
   })
 })
 
