@@ -262,6 +262,7 @@ describe("요청 댓글을 다는 명령을 읽는 조건", () => {
       [`cd "$DIR"; cd ${outside} && gh pr comment 12 --body-file req.txt`, { cwd: outside }],
       [`cd "$DIR" && gh api repos/o/r/issues/12/comments -f body='${REQUEST}'`, { repo: "o/r" }],
       [`cd repo && gh api repos/o/r/issues/12/comments -f body='${REQUEST}'`, { repo: "o/r", cwd: join(cwd, "repo") }],
+      [`cd -; gh pr comment 12 --body '${REQUEST}'`, {}],
     ]))
 })
 
