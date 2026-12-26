@@ -1138,6 +1138,13 @@ describe("handoff-cleanup", () => {
     assert.match((await run({ repo, queue_days: "x" }, ["--queue-days", "1"])).stdout, /후보 \.orch\/queue\/q\.out/)
   })
 
+  test("다른 폴더에서 불러도 --repo 로 준 저장소의 설정을 읽는다", async () => {
+    make(".orch/queue/q.out", "QUEUE-DONE\n", 4)
+    writeFileSync(join(orch, "config.json"), JSON.stringify({ cleanup: { queue_days: 9 } }))
+    const r = await runScript(["--repo", repo, "--board", join(repo, "board.json"), "--trash", trash], { cwd: tmp })
+    assert.deepEqual([r.code, r.stdout], [0, ""], r.stderr)
+  })
+
   test("--repo 를 주지 않으면 지금 폴더의 저장소를 본다", async () => {
     make(".orch/queue/q.out", "QUEUE-DONE\n", 4)
     const r = await runScript(["--board", "board.json", "--trash", trash])
