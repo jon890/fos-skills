@@ -2066,10 +2066,10 @@ export function checkPhasePrompt(
   checkKoreanCommands(path, commands, cwds, entries, repo, warnings)
   checkIntegrationFilters(path, commands, entries, repo, warnings)
 
-  const runs = (part: string) => {
+  const runs = (part: string, kinds: Kind[] = ["test"]) => {
     const chain = commandsOf(`\`\`\`bash\n${part}\n\`\`\``)
     const dirs = commandCwds(chain)
-    return chain.some((command, i) => testCommand(command, entries, repo, dirs[i]))
+    return chain.some((command, i) => kinds.includes(classify(command, entries, repo, dirs[i])))
   }
 
   for (const { language, body } of codeBlocks(validation)) {
@@ -2080,8 +2080,9 @@ export function checkPhasePrompt(
     for (const [i, line] of lines.entries()) {
       const [, test, tail] = hiddenFailure(line) ?? []
       // 블록에 set 이나 trap 이 있으면 `; true` 앞에서 멈출 수 있고, 다음 줄이 있으면 다시 돌리거나 결과를 확인하는 것일 수 있다.
-      // 앞줄에 테스트가 있으면 `pnpm test:db:down || echo 없음` 처럼 뒷정리일 수 있다
-      const hidden = test !== undefined && runs(test) && !(tail.startsWith(";") && /\b(?:set|trap)\b/.test(body)) && !lines.some((other, j) => (j < i ? runs(other) : j > i && pyStrip(other)))
+      // 앞줄에 테스트나 테스트인지 모르는 명령이 있으면 `pnpm test:db:down || echo 없음` 처럼 뒷정리일 수 있다
+      const hidden =
+        test !== undefined && runs(test) && !(tail.startsWith(";") && /\b(?:set|trap)\b/.test(body)) && !lines.some((other, j) => (j < i ? runs(other, ["test", "unknown"]) : j > i && pyStrip(other)))
       if (hidden || (pyre(/\|\|\s*(?:true|:|exit\s+0)(?:\s|;|$)/).test(line) && runs(line.split("||")[0])))
         out.push(`${path} — 테스트 실패를 무시하는 명령: ${pyStrip(line)} (테스트가 실패하면 줄도 실패하게 테스트 뒤의 \`|| true\`, \`|| echo\`, \`; true\` 를 뺀다)`)
       const pipes = line.split(/(?<!\|)\|(?!\|)/)

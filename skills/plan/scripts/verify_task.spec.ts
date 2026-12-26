@@ -882,6 +882,8 @@ test("테스트가 실패하면 줄도 실패하거나 테스트가 아닌 명�
     "pnpm test; true\npnpm lint",
     'set -e\npnpm test\npnpm test:db:down || echo "이미 내려갔다"',
     "pnpm test\npnpm test:db:down; true",
+    "swift test\npnpm test:db:down || echo x",
+    "time pnpm test\npnpm test:db:down || echo x",
     "trap 'exit 1' ERR\npnpm test; true",
     "pnpm test || echo retry\npnpm test --retry=2",
     "(pnpm test 2>&1 || true) | grep -q ok",
