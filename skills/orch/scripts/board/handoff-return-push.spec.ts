@@ -116,9 +116,11 @@ describe("넘겨받은 기능을 원래 맥으로 되돌릴 때 하던 변경을
     assert.match(rawBox(w).messages.at(-1)!.body, /^reason: private-words$/m)
     assert.doesNotMatch(rawBox(w).messages.at(-1)!.body, /secretword/)
 
+    assert.deepEqual(commands.at(-1), ["set", "issue-7", "--branch", "feat/x"], "worker-add 가 바꾸는 대표 브랜치를 되돌릴 이름을 적는다")
+
     // 안내대로 이름과 worker 줄을 함께 고치면 그 작업이 새 이름으로 올라가고, 대표 브랜치는 그대로 원래 맥에 전해진다
     gitIn(w, w.b.repo, "branch", "-m", "feat/secretword", "feat/renamed")
-    const values = { "<역할>": "follow", "<그 줄의 워크트리>": "gone", "<새 이름>": "feat/renamed", "<원래 대표 브랜치>": "feat/x" }
+    const values = { "<역할>": "follow", "<그 줄의 워크트리>": "gone", "<새 이름>": "feat/renamed" }
     for (const command of commands) ok(await boardCli(w.b, ...command.map((word) => values[word as keyof typeof values] ?? word)))
     ok(await giveBack(w))
     assert.match(gitIn(w, w.a.repo, "ls-remote", "origin", "refs/heads/feat/renamed"), /refs\/heads\/feat\/renamed/)
@@ -142,6 +144,20 @@ describe("넘겨받은 기능을 원래 맥으로 되돌릴 때 하던 변경을
     assert.equal(gitIn(w, w.a.repo, "log", "-1", "--format=%s", "FETCH_HEAD").trim(), "wip: issue-7 원래 맥으로 되돌림")
     assert.match(rawBox(w).messages.at(-1)!.body, /^branch: feat\/renamed$/m)
     assert.doesNotMatch(rawBox(w).messages.at(-1)!.body, /secretword/)
+  })
+
+  test("이름이 걸린 안내에서 이미 GitHub 에 있는 대표 브랜치 이름에 비공개 낱말이 있으면 그 이름은 채울 자리로 적는다", async () => {
+    const w = await handedOver()
+    gitIn(w, w.b.repo, "branch", "feat/secretword-main", "feat/x")
+    gitIn(w, w.b.repo, "push", "-q", "origin", "refs/heads/feat/secretword-main:refs/heads/feat/secretword-main")
+    gitIn(w, w.b.repo, "branch", "feat/secretword", "feat/x")
+    ok(await boardCli(w.b, "worker-add", "issue-7", "follow", "--worktree", "gone", "--branch", "feat/secretword"))
+    ok(await boardCli(w.b, "worker-end", "issue-7", "done", "--worktree", "gone"))
+    ok(await boardCli(w.b, "set", "issue-7", "--branch", "feat/secretword-main"))
+    const back = await giveBack(w)
+    assert.equal(back.status, 1)
+    assert.deepEqual(guided(back.stdout).at(-1), ["set", "issue-7", "--branch", "<원래 대표 브랜치>"])
+    assert.doesNotMatch(String(back.stdout), /secretword/)
   })
 
   test("push 가 거절되면 되돌리지 않고 넘긴 맥에 push 실패를 알리며, 준비 표시는 남긴다", async () => {
