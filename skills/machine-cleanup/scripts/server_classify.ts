@@ -114,11 +114,15 @@ export function ownerOf(image: Json, owned: Json[]): Json | null {
   return owned.find((o) => names.some((n) => globRe(o.pattern).test(n))) ?? null
 }
 
-export function imageGrade(image: Json, owned: Json[]): Grade & { owner?: string } {
+const pullNote = (again: boolean, containerd: boolean): string =>
+  again ? "레지스트리에서 다시 받을 수 있다" : `다시 받을 수 없거나 확인하지 못했다${containerd ? "(이 엔진은 직접 빌드한 이미지에도 digest 를 붙인다)" : ""}`
+
+// containerd 와 own 은 canPullAgain 이 본다. containerd 를 모르면 다시 받을 수 있다고 하지 않는다
+export function imageGrade(image: Json, owned: Json[], containerd = true, own: string[] = []): Grade & { owner?: string } {
   const o = ownerOf(image, owned)
   if (o) return { grade: "유지", reason: `${o.owner} 가 소유한다`, owner: o.pattern }
   if (image.configured) return { grade: "유지", reason: "설정이 가리킴. 컨테이너가 없어도 작업이 생기면 바로 쓴다" }
-  if (image.running_other_version) return { grade: "확인 필요", reason: "실행 중인 다른 버전이 있다. 레지스트리에서 다시 받을 수 있다" }
+  if (image.running_other_version) return { grade: "확인 필요", reason: `실행 중인 다른 버전이 있다. ${pullNote(canPullAgain(image, containerd, own), containerd)}` }
   return { grade: "확인 필요", reason: "쓰는 곳이 없어 보인다. 저장소에서 이름을 찾아 쓰는 곳이 없을 때만 지운다" }
 }
 
@@ -126,8 +130,9 @@ export function imageGrade(image: Json, owned: Json[]): Grade & { owner?: string
 // single 이면 묶음으로 고르지 않고 하나씩 고른다
 export function commonImageGrade(image: Json, now: number, containerd: boolean, own: string[] = []): Grade & { single?: boolean } {
   if (isRecent(image, now)) return RECENT
-  if (canPullAgain(image, containerd, own)) return { grade: "확인 필요", reason: `쓰는 컨테이너가 없다. 레지스트리에서 다시 받을 수 있다${image.tagged ? "" : ". 언제 받았는지는 모른다"}` }
-  return { grade: "확인 필요", reason: `쓰는 컨테이너가 없다. 다시 받을 수 없거나 확인하지 못했다${containerd ? "(이 엔진은 직접 빌드한 이미지에도 digest 를 붙인다)" : ""}`, single: true }
+  const again = canPullAgain(image, containerd, own)
+  const reason = `쓰는 컨테이너가 없다. ${pullNote(again, containerd)}`
+  return again ? { grade: "확인 필요", reason: `${reason}${image.tagged ? "" : ". 언제 받았는지는 모른다"}` } : { grade: "확인 필요", reason, single: true }
 }
 
 const canPullAgain = (image: Json, containerd: boolean, own: string[]): boolean => !containerd && (image.digests ?? []).some((d: string) => fromRemoteRegistry(d, own))
@@ -312,7 +317,7 @@ function gradeImage(image: Json, survey: Json, cfg: Json, own: string[]): Grade 
   const containerd = survey.docker.containerd !== false
   if (image.configured === "unknown") return { grade: "유지", reason: "설정이 가리키는 이미지인지 확인하지 못했다(서버에 Node 가 없다)" }
   if (!cfg.configured_images) return ownerOf(image, owned) ? imageGrade(image, owned) : commonImageGrade(image, survey.now, containerd, own)
-  const grade = imageGrade(image, owned)
+  const grade = imageGrade(image, owned, containerd, own)
   if (grade.grade === "유지") return grade
   // 배포 잠금을 모르는 서버에서는 배포가 막 받은 이미지를 남긴다
   if (!locksDeploy(survey, cfg) && isRecent(image, survey.now)) return RECENT

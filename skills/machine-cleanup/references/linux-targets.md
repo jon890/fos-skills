@@ -45,7 +45,7 @@
 | --- | --- | --- |
 | 설정의 `owned_images` 에 맞는 이미지, build cache | 유지 | 자동 정리가 소유한다 |
 | 「설정이 가리킴」 이 붙은 이미지 | 유지 | Compose, Dockerfile 의 FROM, settings, 내용 해시 태그가 지금 쓰도록 정한 것이다. 컨테이너가 없어도 작업이 생기면 바로 쓴다 |
-| 「실행 중인 다른 버전」 이 있는 이미지 | 확인 필요 | 레지스트리에서 다시 받을 수 있다. `server_delete.ts images` |
+| 「실행 중인 다른 버전」 이 있는 이미지 | 확인 필요 | `server_delete.ts images`. 레지스트리에서 다시 받을 수 있는지는 이유 칸이 알린다. 직접 빌드했거나 확인하지 못한 이미지는 다시 받을 수 없을 수 있다 |
 | 그 밖의 쓰지 않는 이미지 | 확인 필요 | 설정의 `checkout` 저장소에서 이름을 `git grep` 해 쓰는 곳이 없을 때만 `server_delete.ts images`. 직접 빌드한 이미지는 다시 만들 수 없다 |
 | dangling volume | 확인 필요 | 내용을 연 뒤 이름을 지정해 `docker volume rm` |
 

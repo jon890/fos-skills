@@ -407,6 +407,15 @@ describe("승인 후보", () => {
     }
   })
 
+  test("실행 중인 다른 버전이 있어도 다시 받을 수 있는 이미지만 그렇게 알린다", () => {
+    const other = { ...image, running_other_version: true }
+    const reason = (img: object, engine = {}) => cleared({ docker: { containerd: false, unused_images: [img], ...engine } }, {}, { names: ["registry.example.com"] }).c.images[0].reason
+    assert.equal(reason(other), "실행 중인 다른 버전이 있다. 레지스트리에서 다시 받을 수 있다")
+    const lost = "실행 중인 다른 버전이 있다. 다시 받을 수 없거나 확인하지 못했다"
+    for (const digests of [[], undefined, ["registry.example.com:5000/app@sha256:1"]]) assert.equal(reason({ ...other, digests }), lost)
+    assert.equal(reason(other, { containerd: true }), `${lost}(이 엔진은 직접 빌드한 이미지에도 digest 를 붙인다)`)
+  })
+
   test("소유한 이미지가 규칙보다 많이 남았으면 묻지 않고 원인을 확인하게 한다", () => {
     const imgs = ["a", "b", "c"].map((n) => ({ ...image, tags: [`recovery/app-${n}:1`] }))
     assert.deepEqual(cleared(docker(...imgs)).c.image_over, [{ pattern: "recovery/app-*", count: 3, keep: 2, verdict: "원인 확인 필요: recovery/app-*" }])
