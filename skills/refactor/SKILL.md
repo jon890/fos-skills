@@ -5,7 +5,7 @@ description: |
   "리팩터링 검토", "구조 개선할 곳 찾아 줘", "새 기능 추가 전에 구조 점검", "변경하기 어려운 코드", "refactor" 같은 요청에 쓴다.
   동작 변경은 spec, 설계 확정은 technical-design, 계획은 plan, 코드 수정은 implementation, 동작 검증은 verify가 맡는다.
 metadata:
-  version: "0.2.1"
+  version: "0.3.0"
 ---
 # refactor
 
