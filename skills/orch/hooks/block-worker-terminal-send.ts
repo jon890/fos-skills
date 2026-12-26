@@ -117,9 +117,10 @@ const callsOrca = (text: string) => text === "$ORCA" || text === "${ORCA}" || pr
 const NEAR_WORDS = 500
 const VALUED = /^--(?:text|terminal|environment|pairing-code)$/
 
-// 옵션 이름과 handle 만 남긴 낱말. 값을 받는 옵션의 바로 뒤 낱말은 본문이라 옵션으로 읽지 않는다
-function shownWord({ text }: Word, index: number, words: Word[]): string {
-  const option = VALUED.test(words[index - 1]?.text ?? "") ? "" : (/^--[\w-]+=?/.exec(text)?.[0] ?? "")
+// 옵션 이름과 handle 만 남긴 낱말. 값을 받는 옵션 바로 뒤에 따옴표로 시작한 낱말은 본문이라 옵션으로 읽지 않는다.
+// 따옴표가 없으면 `--text --enter` 처럼 값이 빠진 것이라 옵션이다. 원문을 바로 읽을 때와 같은 판정이다
+function shownWord({ start, text }: Word, before: string, src: string): string {
+  const option = VALUED.test(before) && src[start] !== "-" ? "" : (/^--[\w-]+=?/.exec(text)?.[0] ?? "")
   const value = text.slice(option.length)
   return option + (/^(?:term_[\w-]+)?$/.test(value) ? value : "_")
 }
@@ -130,12 +131,13 @@ function executedSends(command: string): string[] {
   const sends: string[] = []
   const lexers = new Set([Lexer.read(command)])
   for (const lexer of lexers) {
-    for (const { words: all } of lexer?.commands ?? []) {
+    if (!lexer) continue
+    for (const { words: all } of lexer.commands) {
       const words = all.slice(commandAt(all).at)
       const { starts, script } = layers(words.slice(0, NEAR_WORDS))
       if (script) lexers.add(scripts.read(script))
       const at = starts.find((i) => callsOrca(words[i].text) && words[i + 1]?.text === "terminal" && words[i + 2]?.text === "send")
-      if (at !== undefined && words.length > at + 3) sends.push(["orca terminal send", ...words.slice(at + 3).map(shownWord)].join(" "))
+      if (at !== undefined && words.length > at + 3) sends.push(["orca terminal send", ...words.slice(at + 3).map((word, i) => shownWord(word, words[at + 2 + i].text, lexer.src))].join(" "))
     }
   }
   return sends

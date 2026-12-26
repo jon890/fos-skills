@@ -978,6 +978,8 @@ describe("block-worker-terminal-send", () => {
       "$ORCA terminal send --terminal term_worker-1 --text x",
       '"$ORCA" terminal send --text "--terminal term_dev" --terminal "term_worker-1"',
       "cd /r && ${ORCA} terminal send --terminal term_worker-1 --text x",
+      "FOO=1 $ORCA terminal send --terminal term_worker-1 --text x",
+      "if true; then $ORCA terminal send --terminal term_worker-1 --text x; fi",
       `bash -c '${send}'`,
       `sh -c "cd /r; ${send}"`,
       `/bin/bash -euo pipefail -c '${send}'`,
@@ -1007,6 +1009,7 @@ describe("block-worker-terminal-send", () => {
       ['"orca" terminal send --terminal term_dev"$X" --text x', /handle 글자가 아니라/],
       ["bash -c 'orca terminal send --text x'", /--terminal. 이 없는/],
       ["$ORCA terminal send --environment srv --terminal term_dev --text x", /원격 서버/],
+      ["$ORCA terminal send --terminal term_dev --text --environment srv --enter", /원격 서버/],
     ] as const)
       assert.match((await verdict(HOOK, command, sendEnv(fake.path))).reason, reason, command)
     assert.deepEqual(argvs(fake), [])
@@ -1019,6 +1022,9 @@ describe("block-worker-terminal-send", () => {
       "bash -c 'orca terminal send --terminal term_dev --text hi'",
       '"orca" terminal send --terminal term_dev --text "--environment srv --terminal term_worker-1"',
       'orca terminal send --terminal term_dev --text="--environment srv"',
+      'orca terminal send --terminal term_dev --text "--environment=srv"',
+      "orca terminal send --text --terminal term_dev --enter",
+      "$ORCA terminal send --text --terminal term_dev --enter",
       '$ORCA terminal send "--terminal=term_dev" --text hi',
       '"$ORCA" terminal send "--terminal=term_dev" "--text=npm run dev" --enter',
       `bash -c "orca terminal send '--terminal' 'term_dev' --text hi"`,
