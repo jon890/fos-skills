@@ -18,6 +18,8 @@ beforeEach(() => {
   headLog.clear()
   const git = fx.git
   const run = git.run.bind(git)
+  // reflog 의 시각은 읽을 때마다 같아야 한다
+  const now = Date.now()
   git.run = (args, call) => {
     if (!args.includes("--format=%H %gd"))
       return run(
@@ -25,7 +27,7 @@ beforeEach(() => {
         call,
       )
     const log = headLog.get(args[1])
-    const lines = (log ?? []).map(([sha, ago]) => `${sha} HEAD@{${Math.floor((Date.now() - ago) / 1000)}}\n`)
+    const lines = (log ?? []).map(([sha, ago]) => `${sha} HEAD@{${Math.floor((now - ago) / 1000)}}\n`)
     return { code: log ? 0 : 128, stdout: lines.join(""), stderr: "", timedOut: false }
   }
 })
