@@ -246,12 +246,12 @@ export function keepHookTrust(worker: WorkerHome, cwd: string, opts: { dryRun?: 
   return { lines: [...trusted.map((line) => `HOOK-TRUSTED ${line}`), ...lines], after: readHookTrust(worker, cwd) }
 }
 
-// 자식 프로세스 쪽. app-server 를 띄워 initialize 뒤 요청(id 2) 하나를 보내고 응답 한 줄을 stdout 에 낸다. CODEX_HOME 은 부른 쪽이 준다
+// 자식 프로세스 쪽. app-server 를 띄워 initialize 뒤 요청(id 2) 하나를 보내고 응답 한 줄을 stdout 에 낸다. CODEX_HOME 은 부른 쪽이 준다. start 는 테스트만 준다
 //     --list <cwd>       hooks/list
 //     --write <JSON>     config/batchWrite 로 hooks.state 표에 upsert 한다. JSON 은 key 별 기록 값이다
-function probe(request: { method: string; params: unknown }): Promise<number> {
+export function probe(request: { method: string; params: unknown }, start: typeof spawn = spawn): Promise<number> {
   return new Promise((resolve) => {
-    const child = spawn(codexBin(), ["app-server"], { stdio: ["pipe", "pipe", "ignore"] })
+    const child = start(codexBin(), ["app-server"], { stdio: ["pipe", "pipe", "ignore"] })
     let buffer = ""
     let settled = false
     const finish = (code: number, text: string, stream: NodeJS.WriteStream) => {
@@ -265,6 +265,8 @@ function probe(request: { method: string; params: unknown }): Promise<number> {
     const timer = setTimeout(() => finish(1, `codex app-server 가 ${TIMEOUT_MS / 1000}초 안에 ${request.method} 에 답하지 않았다`, process.stderr), TIMEOUT_MS)
     child.on("error", (e) => finish(1, `codex app-server 를 띄우지 못했다: ${e.message}`, process.stderr))
     child.on("exit", (code) => finish(1, `codex app-server 가 답하기 전에 종료 코드 ${code} 로 끝났다`, process.stderr))
+    // 파일을 더 열 수 없으면(EMFILE) spawn 은 던지지 않고 pid 와 파이프가 없는 자식을 돌려준 뒤 error 를 낸다. 위의 finish 만 기다린다
+    if (child.pid === undefined) return
     child.stdout.setEncoding("utf8")
     child.stdout.on("data", (chunk: string) => {
       buffer += chunk

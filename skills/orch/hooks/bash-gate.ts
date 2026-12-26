@@ -12,6 +12,7 @@
 //     거절이 없고 실패한 규칙이 있으면 stderr 와 0 이 아닌 종료 코드를 낸다. Claude Code 는 오류를 보이고 명령을 막지 않는다.
 //     hooks.json 의 제한 시간은 RULE_LIMIT_MS 에 기동과 정리 시간을 더한 값보다 길어야 한다(bash-gate.spec.ts 가 본다).
 
+import type { spawn } from "node:child_process"
 import { readFileSync } from "node:fs"
 import { join } from "node:path"
 import { isMain } from "../../../modules/kit/is-main.ts"
@@ -25,14 +26,17 @@ export type RuleResult = { code: number; stdout: string; stderr: string }
 // 규칙 파일 하나를 돌린다. signal 이 끊기면 더 기다리지 않으니 자식을 바로 끈다
 export type RunRule = (file: string, input: string, signal: AbortSignal) => Promise<RuleResult>
 
-const spawnRule: RunRule = async (file, input, signal) => {
-  const { spawn } = await import("node:child_process")
+// given 은 자식을 띄운다. 이 함수의 테스트만 가짜 자식을 준다
+export async function spawnRule(file: string, input: string, signal: AbortSignal, given?: typeof spawn): Promise<RuleResult> {
+  const start = given ?? (await import("node:child_process")).spawn
   return new Promise((resolve, reject) => {
-    const child = spawn(process.execPath, ["--disable-warning=ExperimentalWarning", join(import.meta.dirname, file)], { stdio: ["pipe", "pipe", "pipe"] })
+    const child = start(process.execPath, ["--disable-warning=ExperimentalWarning", join(import.meta.dirname, file)], { stdio: ["pipe", "pipe", "pipe"] })
+    child.on("error", reject)
+    // 파일을 더 열 수 없으면(EMFILE) spawn 은 던지지 않고 pid 와 파이프가 없는 자식을 돌려준 뒤 error 를 낸다. 위의 거절만 기다린다
+    if (child.pid === undefined) return
     const out = { stdout: "", stderr: "" }
     child.stdout.setEncoding("utf8").on("data", (text: string) => (out.stdout += text))
     child.stderr.setEncoding("utf8").on("data", (text: string) => (out.stderr += text))
-    child.on("error", reject)
     child.on("close", (code) => resolve({ code: code ?? 1, ...out }))
     signal.addEventListener("abort", () => child.kill("SIGKILL"))
     // 입력을 읽기 전에 끝난 자식의 파이프 오류는 종료 코드로 본다

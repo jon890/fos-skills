@@ -236,15 +236,16 @@ function runOnce(command: string[], cwd: string, start: Start, withCpu: boolean)
     const child = start(file, args, { cwd, env: { ...process.env, RUN_TESTS_NO_RECORD: "1" }, stdio })
     let output = ""
     let report = ""
+    const finish = (code: number) => done({ seconds: (performance.now() - started) / 1000, cpu: parseCpu(report), code, output })
+    child.on("error", () => finish(127))
+    child.on("close", (code, signal) => finish(code ?? (signal ? 128 : 1)))
+    // 파일을 더 열 수 없으면(EMFILE) spawn 은 던지지 않고 pid 와 파이프가 없는 자식을 돌려준 뒤 error 를 낸다. 그때는 stdio 도 없다
     // 한 글자가 두 조각으로 나뉘어 와도 깨지지 않게 글자로 풀어 받는다
     child.stdout?.setEncoding("utf8")
     child.stderr?.setEncoding("utf8")
     child.stdout?.on("data", (chunk) => (output += chunk))
     child.stderr?.on("data", (chunk) => (output += chunk))
-    child.stdio[3]?.on("data", (chunk) => (report += chunk))
-    const finish = (code: number) => done({ seconds: (performance.now() - started) / 1000, cpu: parseCpu(report), code, output })
-    child.on("error", () => finish(127))
-    child.on("close", (code, signal) => finish(code ?? (signal ? 128 : 1)))
+    child.stdio?.[3]?.on("data", (chunk) => (report += chunk))
   })
 }
 
