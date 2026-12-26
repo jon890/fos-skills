@@ -1,13 +1,34 @@
 // 원격 셸의 명령 구성과 전송 목록을 함수로 확인한다. 원격 실행 결과와 로컬 전환은 remote-run-flow.spec.ts 가 확인한다.
+// runRemote 가 띄우는 git, tar, ssh 는 node:child_process 를 바꿔 가짜로 답한다. 프로세스를 띄우지 않는다.
 import assert from "node:assert/strict"
+import childProcess from "node:child_process"
 import { createHash } from "node:crypto"
+import { EventEmitter } from "node:events"
 import { existsSync, mkdirSync, unlinkSync, writeFileSync } from "node:fs"
+import { syncBuiltinESMExports } from "node:module"
 import { join } from "node:path"
-import { test } from "node:test"
+import { PassThrough } from "node:stream"
+import { test, type TestContext } from "node:test"
 import { MemoryGit } from "../../../../modules/testkit/git-memory.ts"
 import { tempDir } from "../../../../modules/testkit/temp.ts"
-import { GRADLE_STALE_DAYS, SETUP_FAILED, depsFailure, depsPlan, gradleHash, gradleSweepLine, judge, lockHash, packList, remoteArgv, remoteScript, shortCommand } from "./remote-run.ts"
-import type { Deps } from "./remote-run.ts"
+import {
+  GRADLE_STALE_DAYS,
+  SETUP_FAILED,
+  depsFailure,
+  depsPlan,
+  gradleHash,
+  gradleSweepLine,
+  judge,
+  lockHash,
+  packList,
+  remoteArgv,
+  remoteScript,
+  runRemote,
+  shortCommand,
+  sshHostname,
+} from "./remote-run.ts"
+import type { Deps, RunResult } from "./remote-run.ts"
+import { remoteSettings } from "../core/remote.ts"
 import { exitCode, remoteLog, wrappedArgs } from "../../../../scripts/run-tests.ts"
 
 test("전송 목록은 추적 파일과 무시 대상이 아닌 새 파일을 담고 삭제된 파일을 뺀다", (t) => {
@@ -57,6 +78,7 @@ test(".git 이 없는 하위 모듈 폴더에 파일이 있으면 말없이 빼�
   for (const name of ["sub/u.txt", "was-file/in.txt"]) writeFileSync(join(repo, name), "x")
   const listed = (...names: string[]) => packList(repo, () => ({ status: 0, stdout: names.map((name) => `${name}\0`).join(""), stderr: "" }))
   assert.throws(() => listed("empty", "sub"), /sub 폴더에 파일이 있지만 \.git 이 없어/)
+  assert.throws(() => listed("was-file/in.txt", "sub"), /sub 폴더에 파일이 있지만/, "다른 폴더의 파일을 보내도 이 폴더가 빠진 것은 그대로다")
   // 추적하던 파일이 폴더로 바뀌면 git 은 옛 이름과 폴더 안의 파일을 함께 낸다
   assert.deepEqual(listed("empty", "was-file/in.txt", "was-file"), ["was-file/in.txt"])
 })
@@ -361,4 +383,190 @@ test("브라우저 리비전은 remote.deps 폴더의 playwright-core 에서 읽
     assert.ok(script.includes(part), part)
   assert.ok(script.indexOf("pm install") < script.indexOf("cores="), "설치한 뒤에 찾는다")
   assert.doesNotMatch(script, /pj=node_modules/)
+})
+
+test("npm 폴더만 있으면 pnpm 이 없는 원격에서도 돌도록 pnpm 의 버전을 묻지 않는다", () => {
+  const script = remoteScript(["x"], "nonce", { lockHash: null, deps: [{ dir: "web", manager: "npm", hash: "n1" }] })
+  assert.doesNotMatch(script, /pm --version/)
+})
+
+// 가짜 ssh. 원격이 낸 표준 오류(remote)와 끝(close, error)을 테스트가 정한다
+class FakeSsh extends EventEmitter {
+  pid = 71_000
+  stdin = new PassThrough()
+  stderr = new PassThrough()
+  // 원격 셸 본문에 든 난수로 끝 표시 한 줄을 만든다
+  mark: (word: string) => string
+  constructor(script: string) {
+    super()
+    const nonce = /n='\\''([0-9a-f]+)'\\''/.exec(script)?.[1]
+    this.mark = (word) => `orch-remote: ${nonce} ${word}`
+  }
+  async finish(remote: string, code: number | null, signal: NodeJS.Signals | null = null): Promise<void> {
+    this.stderr.end(remote)
+    if (remote) await new Promise((resolve) => this.stderr.once("end", resolve))
+    this.emit("close", code, signal)
+  }
+}
+
+type Host = { git?: number; tar?: number; files?: Record<string, string>; remote?: Record<string, unknown>; dir?: string; quiet?: boolean; guard?: (argv: string[]) => string[] }
+
+// runRemote 를 부른다. 묶기 전에 끝나면 ssh 가 없다
+function send(t: TestContext, { git = 0, tar = 0, files = { "check.sh": "exit 0" }, remote = {}, dir = "", quiet, guard }: Host = {}) {
+  const repo = tempDir("remote-send-", t)
+  for (const [name, body] of Object.entries(files)) {
+    mkdirSync(join(repo, name, ".."), { recursive: true })
+    writeFileSync(join(repo, name), body)
+  }
+  const shown: string[] = []
+  const started: { argv: string[]; options: { stdio?: unknown; detached?: boolean }; ssh: FakeSsh }[] = []
+  const tars: { args: string[]; input: string }[] = []
+  t.mock.method(childProcess, "spawnSync", (command: string, args: string[], opts: { input: string }) => {
+    if (command === "git") return { status: git, stdout: Object.keys(files).join("\0"), stderr: "git: broken" }
+    assert.equal(command, "tar")
+    tars.push({ args, input: opts.input })
+    return { status: tar, stdout: Buffer.from("packed"), stderr: Buffer.from("tar: broken") }
+  })
+  t.mock.method(childProcess, "spawn", (command: string, args: string[], options: object) => {
+    const ssh = new FakeSsh(args.at(-1) ?? "")
+    started.push({ argv: [command, ...args], options, ssh })
+    return ssh
+  })
+  syncBuiltinESMExports()
+  t.mock.method(process.stderr, "write", (text: string) => (shown.push(text), true))
+  const spawned: unknown[] = []
+  let done: Promise<RunResult>
+  try {
+    const settings = remoteSettings({ host: "homeserver", commands: ["check"], ...remote })
+    assert.ok(settings)
+    done = runRemote(repo, settings, ["./check.sh"], dir, (child) => spawned.push(child), guard, quiet)
+  } finally {
+    t.mock.restoreAll()
+    syncBuiltinESMExports()
+  }
+  return { done, started, tars, spawned, shown, repo }
+}
+
+// 표준 오류를 낸 뒤 끝난 원격의 결과와 화면에 낸 글
+async function ended(t: TestContext, remote: (ssh: FakeSsh) => string, code: number | null, host: Host = {}, signal: NodeJS.Signals | null = null) {
+  const run = send(t, host)
+  const { ssh } = run.started[0]
+  const write = t.mock.method(process.stderr, "write", (text: string) => (run.shown.push(text), true))
+  try {
+    await ssh.finish(remote(ssh), code, signal)
+    return { result: await run.done, shown: run.shown.join("") }
+  } finally {
+    write.mock.restore()
+  }
+}
+
+test("원격 실행은 보낼 파일을 묶어 ssh 의 표준 입력으로 넘기고, 지킴이로 감싼 ssh 를 새 그룹으로 띄워 부른 쪽에 알린다", async (t) => {
+  const run = send(t, { files: { "check.sh": "x", "a b.txt": "x" }, guard: (argv) => ["guard", ...argv] })
+  assert.deepEqual(run.tars, [{ args: ["-cf", "-", ...(process.platform === "darwin" ? ["--no-mac-metadata", "--no-xattrs"] : []), "-C", run.repo, "--null", "-T", "-"], input: "check.sh\0a b.txt" }])
+  const [{ argv, options, ssh }] = run.started
+  assert.deepEqual(argv.slice(0, 2), ["guard", "ssh"])
+  assert.equal(argv.at(-2), "homeserver")
+  // fd 3 파이프는 지킴이가 부른 쪽이 사라졌는지 보는 데 쓴다
+  assert.deepEqual([options.detached, options.stdio], [true, ["pipe", "inherit", "pipe", "pipe"]])
+  assert.deepEqual(run.spawned, [ssh])
+  assert.equal(ssh.stdin.read()?.toString(), "packed")
+  await ssh.finish("", 255)
+  await run.done
+})
+
+test("원격 준비에 저장소 설정과 보내는 파일에서 읽은 값을 모두 넘긴다", async (t) => {
+  const run = send(t, {
+    files: { "package.json": "{}", "package-lock.json": "{}", "sub/gradlew": "x" },
+    remote: { node: "24", jdk: "21", browsers: ["chromium"] },
+    dir: "sub",
+  })
+  const script = run.started[0].argv.at(-1) ?? ""
+  const hash = createHash("sha256").update("{}").digest("hex")
+  for (const part of ["node --version", "java", "chromium", `orch-remote/deps/${hash}`, "GRADLE_USER_HOME", "sub", "./check.sh"]) assert.ok(script.includes(part), part)
+  await run.started[0].ssh.finish("", 255)
+  await run.done
+
+  const deps = send(t, { files: { "web/package.json": "{}", "web/package-lock.json": "{}" }, remote: { deps: ["web"] } })
+  assert.ok(deps.started[0].argv.at(-1)?.includes(`packages/npm-${hash}`))
+  await deps.started[0].ssh.finish("", 255)
+  await deps.done
+
+  const root = send(t, { files: { "package.json": "{}", "package-lock.json": "{}" }, remote: { deps: ["."] } })
+  assert.ok(root.started[0].argv.at(-1)?.includes(`packages/npm-${hash}`), "맨 위 폴더의 lock 도 보내는 파일에서 찾는다")
+  await root.started[0].ssh.finish("", 255)
+  await root.done
+})
+
+test("실행마다 다른 난수로 끝 표시를 만들어, 검사 출력이 끝난 것처럼 흉내 내지 못한다", async (t) => {
+  const [a, b] = [send(t), send(t)].map((run) => run.started[0].ssh)
+  assert.match(a.mark(""), /^orch-remote: [0-9a-f]{24} $/)
+  assert.notEqual(a.mark(""), b.mark(""))
+  for (const ssh of [a, b]) await ssh.finish("", 255)
+})
+
+test("ssh 가 0 으로 끝나도 끝 표시의 코드가 검사 결과이고, 줄바꿈 없이 끝난 표시도 읽는다", async (t) => {
+  const got = await ended(t, (ssh) => `${ssh.mark("start")}\n검사 출력\n${ssh.mark("exit 3")}`, 0)
+  assert.deepEqual(got, { result: { kind: "result", code: 3 }, shown: "검사 출력\n" })
+})
+
+test("끝 표시 없이 ssh 가 0 으로 끝나거나 신호로 죽으면 성공으로 보지 않는다", async (t) => {
+  for (const [code, signal] of [
+    [0, null],
+    [null, "SIGKILL"],
+    [null, null],
+  ] as const) {
+    const { result } = await ended(t, (ssh) => `${ssh.mark("start")}\n`, code, {}, signal)
+    assert.deepEqual(result, { kind: "unavailable", reason: `검사가 도는 중 연결이 끊겼다(ssh 종료 코드 ${code ?? (signal ? 128 : 1)})` })
+  }
+})
+
+test("다시 보낸 시도가 메모리 부족으로 거절되면 안내를 버리고, 처음 보냈거나 다른 까닭으로 안 됐으면 낸다", async (t) => {
+  const refused = { kind: "unavailable", reason: "원격 메모리가 모자라 받지 않았다", refused: true }
+  assert.deepEqual(await ended(t, () => "메모리가 모자라다\n", 75, { quiet: true }), { result: refused, shown: "" })
+  assert.deepEqual(await ended(t, () => "메모리가 모자라다\n", 75), { result: refused, shown: "메모리가 모자라다\n" })
+  const failed = await ended(t, () => "heavy-slot: 원격에 node 가 없다\n", 70, { quiet: true })
+  assert.deepEqual([failed.result.kind, failed.shown], ["unavailable", "heavy-slot: 원격에 node 가 없다\n"])
+})
+
+test("보낼 파일을 읽거나 묶지 못하거나 설치할 수 없는 폴더가 있으면 ssh 를 띄우지 않고 이유를 낸다", async (t) => {
+  for (const [host, reason] of [
+    [{ git: 128 }, /보낼 파일을 읽지 못했다: git: broken/],
+    [{ tar: 1 }, /tar 로 묶지 못했다: tar: broken/],
+    [{ remote: { deps: ["web"] } }, /remote\.deps 폴더 web: lock 파일/],
+  ] as const) {
+    const run = send(t, host)
+    const got = await run.done
+    assert.ok(got.kind === "unavailable")
+    assert.match(got.reason, reason)
+    assert.deepEqual(run.started, [])
+  }
+})
+
+test("ssh 를 띄우지 못하거나 표준 입력을 다 받기 전에 끝나도 던지지 않고 원격이 안 된 것으로 본다", async (t) => {
+  const missing = send(t)
+  missing.started[0].ssh.emit("error", new Error("spawn perl ENOENT"))
+  assert.deepEqual(await missing.done, { kind: "unavailable", reason: "ssh 를 돌리지 못했다: spawn perl ENOENT" })
+  const closed = send(t)
+  closed.started[0].ssh.stdin.emit("error", new Error("write EPIPE"))
+  await closed.started[0].ssh.finish("", 255)
+  assert.deepEqual(await closed.done, { kind: "unavailable", reason: "접속하지 못했다(ssh 종료 코드 255)" })
+})
+
+test("ssh 설정에서 별칭이 가리키는 호스트를 읽고, 읽지 못하면 null 이라 부른 쪽이 별칭으로 자리를 센다", (t) => {
+  const read = (status: number | null, stdout: string) => {
+    const mock = t.mock.method(childProcess, "spawnSync", (command: string, args: string[]) => {
+      assert.deepEqual([command, ...args], ["ssh", "-G", "homeserver"])
+      return { status, stdout }
+    })
+    syncBuiltinESMExports()
+    try {
+      return sshHostname("homeserver")
+    } finally {
+      mock.mock.restore()
+      syncBuiltinESMExports()
+    }
+  }
+  assert.equal(read(0, "user me\nhostname box.example\nport 22\n"), "box.example")
+  assert.equal(read(255, "hostname box.example\n"), null)
+  assert.equal(read(0, "user me\n"), null)
 })

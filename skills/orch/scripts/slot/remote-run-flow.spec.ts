@@ -7,7 +7,7 @@
 // 원격 셸이 준비와 정리에 쓸 명령을 구성하는 방식과 전송 대상 파일 목록은 remote-run.spec.ts 에서 확인한다.
 
 import assert from "node:assert/strict"
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs"
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { dirname, join } from "node:path"
 import { afterEach, beforeEach, describe, test } from "node:test"
@@ -234,6 +234,17 @@ describe("원격으로 보낼지 정하기", () => {
     assert.match(got.stderr, /remote\.host/)
     assert.deepEqual(got.started.sent, [])
     assert.deepEqual(got.started.spawned, [])
+  })
+
+  test("git 저장소 밖에서 부르면 보낼 워크트리가 없으므로 원격 대상이어도 맥에서 돈다", async () => {
+    const cwd = join(tmp, "plain")
+    mkdirSync(join(cwd, ".orch"), { recursive: true })
+    writeFileSync(join(cwd, ".orch", "config.json"), JSON.stringify({ remote: REMOTE }))
+    writeFileSync(join(cwd, "check.sh"), "#!/bin/sh\n", { mode: 0o755 })
+    const got = await slot(["--", "./check.sh"], {}, { cwd })
+    assert.equal(got.code, 0, got.stderr)
+    assert.notEqual(got.started.local(), undefined)
+    assert.deepEqual(got.started.sent, [])
   })
 
   test("remoteTarget 판정: 없음, 대상 아님, local_only, 대상, HEAVY_LOCAL 로 이 맥 강제", () => {
@@ -544,6 +555,24 @@ describe("원격이 메모리 부족으로 거절한 검사", () => {
     now += 1
     assert.equal(await b.takeRetry(2, 60_000), true)
     await b.cleanup()
+  })
+
+  test("원격에 다시 보낼 자리는 쥔 검사와 먼저 온 검사를 저장소마다 다른 자리 수 가운데 가장 작은 값에서 빼고 센다", async () => {
+    // [pid, ticket, held, slots]
+    const seats = async (slots: number, ...others: [number, number, boolean, number][]) => {
+      const dir = mkdtempSync(join(tmp, "host-"))
+      const make = (pid: number, count: number) => new Queue(dir, count, { pid, alive: () => true, mode: "remote", now: () => 1_000, lock: mem.lock })
+      for (const [pid, ticket, held, count] of others) writeFileSync(join(dir, `${pid}.json`), JSON.stringify({ pid, ticket, held, exclusive: false, slots: count }))
+      const mine = make(1, slots)
+      return { took: await mine.takeRetry(10, 0), next: () => make(99, slots).takeRetry(99, 0) }
+    }
+    assert.equal((await seats(2, [5, 20, true, 1])).took, false, "다른 저장소가 자리를 하나로 적었다")
+    assert.equal((await seats(1, [5, 20, true, 3])).took, false, "이 저장소가 자리를 하나로 적었다")
+    assert.equal((await seats(1, [5, 9, false, 1])).took, false, "먼저 온 검사가 기다린다")
+    assert.equal((await seats(1, [5, 20, false, 1])).took, true, "나중에 온 검사는 세지 않는다")
+    assert.equal((await seats(1, [1, 5, true, 1])).took, true, "같은 pid 를 쓰던 죽은 검사의 등록은 세지 않는다")
+    const alone = await seats(1)
+    assert.deepEqual([alone.took, await alone.next()], [true, false], "잡은 자리를 등록에 남겨 다음 검사가 센다")
   })
 
   test("재시도 시각 기록이 깨졌거나 시계가 되돌아가 먼 미래를 가리켜도 재시도가 멈추지 않는다", async () => {
@@ -873,16 +902,52 @@ describe("원격으로 보내는 명령줄", () => {
       "(cd sub && ls); node ../t.ts",
       "cd $DIR && node ../t.ts",
       "node $X/../t.ts",
+      // 하위 셸 안의 cd 는 뒤의 명령에 듣지 않고, 모르는 폴더에서 옮긴 자리도 모르는 폴더다
+      "(true; cd sub; ls); node ../t.ts",
+      "cd $DIR && cd sub && node ../t.ts",
+      // 앞 글자 때문에 절대경로로 보이지 않는 맥 경로와 file:// 주소
+      "cc -rpath/home/me/lib a.c",
+      "node --import file:///opt/loader.mjs t.ts",
     ]) {
       assert.ok("reason" in convert(["bash", "-c", text]), text)
       assert.ok("reason" in convert(["env", "A=1", "bash", "-o", "pipefail", "-ec", text]), `옵션이 섞인 셸: ${text}`)
     }
     assert.ok("reason" in convert(["bash", "-c", 'cd sub && node "$1"', "x", "/w/tree/t.ts"]), "글 뒤의 인자")
     assert.ok("reason" in convert(["env", "CONF=/w/tree/c.json", "bash", "-c", "cd sub && node t.ts $CONF"]), "글이 cd 한 뒤 쓰는 환경 변수")
-    for (const text of ["cd sub && node ../t.ts | tail -5", "A=1 node t.ts 2>&1 >/dev/null; /usr/bin/env node b.ts", "git diff HEAD~1 a..b && curl https://example.com/x", "sed s/a/b/ sub/../t.txt"]) {
+    for (const text of [
+      "cd sub && node ../t.ts | tail -5",
+      "A=1 node t.ts 2>&1 >/dev/null; /usr/bin/env node b.ts",
+      "git diff HEAD~1 a..b && curl https://example.com/x",
+      "sed s/a/b/ sub/../t.txt",
+      "node a.ts && node sub/../t.ts",
+    ]) {
       assert.deepEqual(convert(["bash", "-c", text]), { argv: ["bash", "-c", text], dir: "" }, text)
     }
     assert.deepEqual(convert(["sh", "-c", "node ../t.ts"], "/w/tree/sub"), { argv: ["sh", "-c", "node ../t.ts"], dir: "sub" })
+    assert.ok("argv" in remoteArgv(["sh", "-c", "node a/t.ts"], wt, wt, "/x/node", "/"), "홈 폴더가 / 인 계정에서도 상대 경로를 맥 경로로 보지 않는다")
+  })
+
+  test("첫 조각이 이 프로세스의 node 이거나 이름이 node 인 절대경로일 때만 원격의 node 로 바꾸고, 뒤의 인자나 저장소 안의 node 는 바꾸지 않는다", () => {
+    const wt = "/w/tree"
+    const convert = (argv: string[], execPath = "/x/node") => remoteArgv(argv, wt, wt, execPath, "/")
+    assert.deepEqual(convert(["/opt/bin/node24", "a.ts"], "/opt/bin/node24"), { argv: ["node", "a.ts"], dir: "" })
+    assert.deepEqual(convert(["/usr/local/bin/node", "a.ts"]), { argv: ["node", "a.ts"], dir: "" })
+    assert.deepEqual(convert(["./tools/node", "a.ts"]), { argv: ["./tools/node", "a.ts"], dir: "" })
+    assert.ok("reason" in convert(["./run.sh", "/usr/local/bin/node"]))
+  })
+
+  test("값을 받는 꼴이 아닌 인자에 = 가 있어도 워크트리 경로를 상대 경로로 바꾼다", () => {
+    assert.deepEqual(remoteArgv(["node", "/w/tree/a=b.ts"], "/w/tree", "/w/tree", "/x/node", "/home/me"), { argv: ["node", "./a=b.ts"], dir: "" })
+  })
+
+  test("셸 글 뒤의 인자가 또 셸 호출이어도 앞의 글부터 확인한다", () => {
+    assert.ok("reason" in remoteArgv(["bash", "-c", 'node ~/t.ts && "$@"', "x", "sh", "-c", "ls"], "/w/tree", "/w/tree", "/x/node", "/home/me"))
+  })
+
+  test("셸의 글이 워크트리 밖을 가리키는 링크로 옮기면 원격에 그 폴더가 없으므로 보내지 않는다", () => {
+    mkdirSync(join(tmp, "outside"))
+    symlinkSync(join(tmp, "outside"), join(repo, "link"))
+    assert.match((remoteArgv(["bash", "-c", "cd link && node t.ts"], repo, repo, "/x/node", "/home/me") as { reason: string }).reason, /워크트리 밖 link 로 옮긴다/)
   })
 })
 
@@ -925,6 +990,23 @@ describe("원격 셸과 결과 해석", () => {
     reader.end()
     assert.deepEqual(out, ["partial\n"])
     assert.deepEqual(judge(3, reader.started(), reader.exitCode()), { kind: "result", code: 3 })
+  })
+
+  test("종료 코드가 오기 전에 끊긴 끝 표시를 0 으로 읽지 않는다", () => {
+    for (const cut of ["", "e", "exit", "exit "]) {
+      const reader = markerReader("n5", () => {})
+      reader.feed(`orch-remote: n5 start\norch-remote: n5 ${cut}`)
+      reader.end()
+      assert.equal(reader.exitCode(), null, JSON.stringify(cut))
+    }
+  })
+
+  test("빈 줄 뒤에 온 표시도 읽는다", () => {
+    const out: string[] = []
+    const reader = markerReader("n6", (text) => out.push(text))
+    reader.feed("\norch-remote: n6 start\n\norch-remote: n6 exit 4\n")
+    reader.end()
+    assert.deepEqual([out, reader.started(), reader.exitCode()], [["\n", "\n"], true, 4])
   })
 
   test("표시 없이 끊기면 마지막 조각도 내고 원격이 안 된 것으로 본다", () => {
