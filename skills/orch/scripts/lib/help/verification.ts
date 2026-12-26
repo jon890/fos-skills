@@ -73,4 +73,5 @@ export const VERIFICATION_GUIDE = `독립 검증은 구현하지 않은 담당�
   4. 실패했거나 통과한 뒤 코드가 바뀌었으면 고친 다음 request 로 다시 검증한다.
 담당 worker 가 결과 없이 끝나면 상주 루프가 중단으로 적고 메인 코디네이터에게 VERIFICATION-HOLD 로 알린다. 검증 지시서를 다시 띄우거나 request 로 다시 요청한다.
 한 번도 고르지 않은 worker 의 PR 은 자동 머지되지 않는다. 클라우드 작업은 지시서의 merge.verification 과 merge.no_verification 이 이 선택을 대신한다. 고르기 전에 worker 가 끝나거나 멈추면 VERIFICATION-CHOICE-MISSING 으로 알린다. 직접 거는 orch queue merge 는 선택을 기다리지 않는다.
+메인 코디네이터 터미널이 끊긴 저장소에서는 그 브랜치의 worker 를 띄운 Run 의 코디네이터가 메인 대신 요청하고 기록한다.
 기능을 다른 맥에 넘기면 기록도 함께 간다. 옛 버전은 검증 기록이 든 인계를 받지 못하므로, 등록하기 전에 모든 맥의 플러그인을 먼저 업데이트한다.`

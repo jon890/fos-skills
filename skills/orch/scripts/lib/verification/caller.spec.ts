@@ -1,10 +1,10 @@
 // `orch verification` 을 부른 쪽을 바르게 정하는지 본다(설계의 "검증 전략" REQ4, REQ12 줄). Orca 응답은 가짜다.
 import assert from "node:assert/strict"
-import { mkdirSync, writeFileSync } from "node:fs"
+import { mkdirSync, utimesSync, writeFileSync } from "node:fs"
 import { join } from "node:path"
 import { describe, test } from "node:test"
 import type { TestContext } from "node:test"
-import { BRANCH, staffed, verificationWorld } from "../../../tests/helpers/verification-world.ts"
+import { BRANCH, COMMIT, staffed, verificationWorld } from "../../../tests/helpers/verification-world.ts"
 import type { VerificationWorld } from "../../../tests/helpers/verification-world.ts"
 import { recordHistory } from "../launch/launch-history.ts"
 import type { LaunchHistory } from "../launch/launch-history.schema.ts"
@@ -80,6 +80,74 @@ describe("메인 코디네이터", () => {
     w.orca.current = "run_other"
     const got = await refused(w, "term_x", /메인 코디네이터 터미널이 끊겨 있다/)
     assert.equal(got.rebind, "orca orchestration run-use --id run_main")
+  })
+})
+
+// 메인이 끊긴 저장소에 다른 저장소의 코디네이터(run_other, 터미널 term_x)가 BRANCH 의 worker 를 띄웠다
+const launchedByOther = (t: TestContext) => {
+  const w = registered(t)
+  w.orca.terminals = [{ handle: "term_x", agentIdentity: "claude", connected: true }]
+  w.orca.current = "run_other"
+  w.launch({ dispatch: "ctx_impl", terminal: "term_impl", worktree: w.worktree("impl", BRANCH), branch: BRANCH, run: "run_other" })
+  return w
+}
+
+describe("메인이 끊긴 저장소에 worker 를 띄운 Run", () => {
+  const launchFile = (w: VerificationWorld, dispatch: string) => join(w.orch, "state", "launched-workers", `${dispatch}.json`)
+
+  test("메인의 상태, 부른 Run, 띄우기 기록의 조합 가운데 받는 것은 메인 Run, 메인이 없던 저장소의 Run, 끊긴 저장소의 띄운 Run 뿐이다", async (t) => {
+    const mains = ["있음", "끊김", "없음", "읽지 못함"]
+    const callers = { 메인: "run_main", "띄운 Run": "run_other", "다른 Run": "run_third", 없음: null }
+    const accepted: string[] = []
+    for (const main of mains)
+      for (const [caller, run] of Object.entries(callers))
+        for (const record of ["있음", "없음", "읽지 못함"]) {
+          const w = main === "없음" ? verificationWorld(t) : registered(t)
+          if (main === "끊김") w.orca.terminals = []
+          if (main === "읽지 못함") w.orca.fail = ["terminal list"]
+          w.orca.current = run
+          w.launch({ dispatch: "ctx_unrelated", terminal: "term_u", worktree: join(w.root, "u"), branch: "feat/unrelated", run: "run_other" })
+          if (record !== "없음") w.launch({ dispatch: "ctx_impl", terminal: "term_impl", worktree: join(w.root, "impl"), branch: BRANCH, run: "run_other" })
+          if (record === "읽지 못함") writeFileSync(launchFile(w, "ctx_impl"), "{")
+          const got = await read(w, "term_x")
+          if (!got.ok) continue
+          assert.deepEqual(got.caller, { kind: "coordinator", run })
+          accepted.push(`${main}/${caller}/${record}`)
+        }
+    const every = (main: string, caller: string) => ["있음", "없음", "읽지 못함"].map((record) => `${main}/${caller}/${record}`)
+    assert.deepEqual(accepted, [...every("있음", "메인"), "끊김/띄운 Run/있음", ...every("없음", "메인"), ...every("없음", "띄운 Run"), ...every("없음", "다른 Run")])
+  })
+
+  test("하위 에이전트로 한 검증의 요청과 결과를 기록하고, 같은 Run 에 묶인 구현 worker 의 결과는 받지 않는다", async (t) => {
+    const w = launchedByOther(t)
+    const pass = ["result", "1", "--commit", COMMIT, "--verdict", "pass", "--required", "all", "--blocking", "none", "--evidence", "보고"]
+    const asked = await w.run("term_x", "request", "1", "--reason", "인수 검증", "--assign-self")
+    assert.equal(asked.code, 0, asked.stdout)
+    const own = await w.run("term_impl", ...pass)
+    assert.equal(own.code, 3)
+    assert.match(own.stdout, /구현 worker 는 자기 PR 의 검증 결과를 기록하지 못한다/)
+    const done = await w.run("term_x", ...pass)
+    assert.equal(done.code, 0, done.stdout)
+    assert.match(done.stdout, /상태 통과/)
+  })
+
+  test("같은 브랜치를 나중에 다른 Run 이 다시 띄웠으면 앞에 띄운 Run 을 거절한다", async (t) => {
+    const w = launchedByOther(t)
+    utimesSync(launchFile(w, "ctx_impl"), 1, 1)
+    w.launch({ dispatch: "ctx_again", terminal: "term_again", worktree: join(w.root, "impl"), branch: BRANCH, run: "run_main" })
+    await refused(w, "term_x", /끊겨 있다\. feat\/x 의 worker 를 띄운 Run\(run_main\)도 이 터미널의 Run\(run_other\)이 아니다/)
+  })
+
+  test("띄우기 기록이 없거나 읽지 못하면 까닭과 다시 묶는 명령을 함께 낸다", async (t) => {
+    const w = launchedByOther(t)
+    writeFileSync(launchFile(w, "ctx_broken"), "{")
+    const broken = await refused(w, "term_x", /끊겨 있다\. 띄우기 기록 ctx_broken 을 읽지 못해/)
+    assert.equal(broken.rebind, "orca orchestration run-use --id run_main")
+    const empty = registered(t)
+    empty.orca.terminals = []
+    empty.orca.current = "run_other"
+    const none = await refused(empty, "term_x", /끊겨 있다\. feat\/x 의 worker 를 띄운 기록도 없다/)
+    assert.equal(none.rebind, "orca orchestration run-use --id run_main")
   })
 })
 
