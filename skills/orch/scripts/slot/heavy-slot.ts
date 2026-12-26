@@ -35,6 +35,7 @@
 //
 // 필요한 메모리(스펙 REQ20~REQ22, REQ24): heavy.memory_gb({ 정규식: GB })에 맞는 조각의 가장 큰 값을 등록의 need_gb 에 적는다. 메모리 한도(cgroup)가 있는 Linux 에서만 쓴다.
 //     그런 검사는 2 의 메모리 기준(%) 대신 lib/machine/memory-need.ts 의 judgeNeed 를 따른다. CPU 기준은 그대로다. 모자라면 까닭이 memory 인 닫힘처럼 기다리고 6 으로 넘기지 않는다.
+//     이렇게 자기 메모리만 모자라면 capacity 를 낮추되, 먼저 온 검사(두 줄 모두)가 지금 3 으로 이어받을 수 있는 무게는 남긴다. 쉬거나 막혔거나 도는 검사가 끝나야 capacity 에 드는 검사의 몫은 남기지 않는다. 맨 앞이면 2 처럼 잡힌 무게 합으로 낮춘다
 //     먼저 등록한 검사가 메모리를 기다리면 줄이 달라도 뒤 검사가 앞지르지 않는다. 적지 않은 검사는 % 기준으로 닫혔을 때 메모리를 기다리는 것이다.
 //     예외: 0GB 로 적은 검사는 메모리만 기다리는 앞 검사와, 그 뒤에 막힌 검사(0GB 가 아니거나 워크트리가 같은 검사)를 맨 앞, 앞 무게, 양보에서 빼고 본다. 여유 1GB, CPU, 안전 상한, 늘리기 간격은 그대로 지킨다.
 //     안전 상한에도 막힌 앞 검사와 wait_idle 로 쉬는 앞 검사는 빼지 않는다. 메모리가 비면 앞 검사는 더는 메모리를 기다리지 않으므로, 새 0GB 검사는 다시 그 뒤에 선다.
@@ -260,7 +261,7 @@ function innerOf(part: string): string[] {
 // layers 가 낸 자리. `bash -n 파일` 은 문법만 보고 실행하지 않으므로 그 파일부터 뺀다
 function startsOf(words: { text: string }[]): number[] {
   const { starts } = layers(words)
-  const unrun = starts.findIndex((at, i) => i > 0 && shellCall([words[starts[i - 1]].text]) && words.slice(starts[i - 1], at).some(({ text }) => /^-[a-z]*n[a-z]*$/.test(text)))
+  const unrun = starts.findIndex((at, i) => i > 0 && shellCall([words[starts[i - 1]].text]) && words.slice(starts[i - 1], at).some(({ text }) => /^-[a-mo-z]*n[a-z]*$/.test(text)))
   return unrun < 0 ? starts : starts.slice(0, unrun)
 }
 
@@ -638,18 +639,21 @@ export class Queue {
         const kept = held.filter((other) => !(limited && other.need_gb === 0 && rows.indexOf(other) > rows.indexOf(row)))
         return kept.reduce((sum, other) => sum + this.weightOf(other), 0) + this.weightOf(row) <= this.slotMax
       }
-      // 0GB 검사가 앞지를 검사. 메모리만 기다리는 검사와 그 뒤에 막힌 검사다. 뒤의 0GB 검사는 같은 워크트리일 때만 막힌다. 0GB 가 아닌 검사에는 비어 있다
-      const stalled = new Set<SlotEntry>()
-      if (own.need_gb === 0 && need?.ok) {
+      const lacks = (row: SlotEntry): boolean => (row.need_gb === undefined ? memoryClosed : need !== null && !enoughFor(need, row.need_gb))
+      // 0GB 검사가 앞지를 검사. 메모리만 기다리는 검사와 그 뒤에 막힌 검사다. 뒤의 0GB 검사는 같은 워크트리일 때만 막힌다
+      const overtaken = new Set<SlotEntry>()
+      if (need && enoughFor(need, 0)) {
         let short = false
         for (const row of active) {
           if (row.idle) continue
-          if (row.need_gb === undefined ? memoryClosed : !enoughFor(need, row.need_gb)) short = true
-          const behind = row.need_gb !== 0 || (row.worktree !== undefined && [...stalled].some((other) => other.worktree === row.worktree))
-          if (short && behind && fits(row)) stalled.add(row)
+          if (lacks(row)) short = true
+          const behind = row.need_gb !== 0 || (row.worktree !== undefined && [...overtaken].some((other) => other.worktree === row.worktree))
+          if (short && behind && fits(row)) overtaken.add(row)
         }
       }
-      const lined = active.filter((row) => !stalled.has(row))
+      // row 가 앞의 검사로 세는 줄. 0GB 가 아닌 검사는 앞지르지 않는다
+      const linedFor = (row: SlotEntry): SlotEntry[] => active.filter((other) => row.need_gb !== 0 || !overtaken.has(other))
+      const lined = linedFor(own)
       const aheadActive = lined.filter((row) => laneAhead.includes(row))
       const head = aheadActive.length === 0
       const heldInLane = held.some((row) => laneOfRow(row) === this.lane)
@@ -691,7 +695,31 @@ export class Queue {
         const aheadIfOpen = aheadActive.reduce((sum, row) => sum + this.weightOf(row), 0)
         const stateOnly =
           heldWeight + aheadIfOpen + mineIfOpen <= Math.min(allowance.capacity, this.slotMax) || (head && this.now() - allowance.raisedAt >= this.raiseMs && heldWeight + mineIfOpen <= this.slotMax)
-        if (allowance.capacity !== heldWeight || allowance.warmUntil !== undefined) this.writeAllowance({ capacity: heldWeight, raisedAt: allowance.raisedAt, last: allowance.last })
+        // 컴퓨터는 바쁘지 않고 자기 메모리만 모자라면, 먼저 온 검사가 지금 이어받을 수 있는 자리는 남긴다. 아래의 3 과 같게 센다. 지우면 그 검사가 늘리기 간격을 기다린다.
+        // 그 밖의 자리는 낮춘다. 그대로 두면 메모리가 풀렸을 때 뒤의 검사가 간격 없이 한꺼번에 들어온다. 맨 앞이면 남길 자리가 없어 잡힌 무게 합이 된다
+        const took: SlotEntry[] = []
+        // 줄마다 남길 무게. took 은 이어받을 검사의 것, rest 는 그 앞에 남아 있어 함께 세는 쉬는 검사의 것이다
+        const kept = { short: { took: 0, rest: 0 }, long: { took: 0, rest: 0 } }
+        if (open && need && (allowance.warmUntil === undefined || this.now() < allowance.warmUntil)) {
+          // 먼저 온 검사가 차례로 자리를 잡는다고 보고 따라간다. 어느 줄이 먼저 잡을지는 정해져 있지 않아 capacity 에 드는지는 줄마다 본다. 잡은 검사와 워크트리가 같은 검사는 active 처럼 줄에서 빠진다
+          const sameTree = (row: SlotEntry, others: SlotEntry[]): boolean => row.worktree !== undefined && others.some((other) => other.worktree === row.worktree)
+          for (const row of active.filter((each) => ahead.includes(each) && !each.idle && !lacks(each))) {
+            const earlier = ahead.slice(0, ahead.indexOf(row))
+            if (sameTree(row, earlier)) continue
+            const before = linedFor(row).filter((other) => earlier.includes(other) && !took.includes(other) && !sameTree(other, took))
+            if (before.some((other) => !other.idle && lacks(other))) continue
+            const lane = kept[laneOfRow(row)]
+            const rest = before.filter((other) => laneOfRow(other) === laneOfRow(row)).reduce((sum, other) => sum + this.weightOf(other), 0)
+            if (heldWeight + lane.took + rest + this.weightOf(row) > Math.min(allowance.capacity, this.slotMax)) continue
+            took.push(row)
+            lane.took += this.weightOf(row)
+            lane.rest = rest
+          }
+        }
+        const reserved = heldWeight + kept.short.took + kept.short.rest + kept.long.took + kept.long.rest
+        const capacity = Math.max(heldWeight, Math.min(allowance.capacity, reserved))
+        const warmUntil = capacity > heldWeight ? allowance.warmUntil : undefined
+        if (allowance.capacity !== capacity || allowance.warmUntil !== warmUntil) this.writeAllowance({ capacity, raisedAt: allowance.raisedAt, warmUntil, last: allowance.last })
         this.waitAhead = laneAhead.length
         this.waitReason = "이 컴퓨터가 바쁘다"
         return { ok: false, why: "busy", head, stateOnly, ...waits }
