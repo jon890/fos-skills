@@ -659,7 +659,11 @@ describe("원격이 메모리 부족으로 거절한 검사", () => {
         },
         stop,
       )
-    const got = await slot(["--", "./gradlew", "test"], { JAVA_HOME: join(tmp, "missing-jdk") }, { remote: answers(REFUSED, REFUSED, PASSED), java: 127, deps: { ...FAST, lock } })
+    const got = await slot(
+      ["--", "./gradlew", "test"],
+      { JAVA_HOME: join(tmp, "missing-jdk"), HEAVY_STATE_WAIT: "5" },
+      { remote: answers(REFUSED, REFUSED, PASSED), java: 127, deps: { ...FAST, lock } },
+    )
     assert.deepEqual([got.code, got.started.sent.length, registered], [0, 3, false], got.stderr)
   })
 
