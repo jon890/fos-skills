@@ -7,7 +7,7 @@ import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { afterEach, beforeEach, mock, test as nodeTest } from "node:test"
 import type { Approval } from "../../core/approvals.ts"
-import { candidatesHash, docPath, type Payload, type PayloadCandidate, payloadBody, renderDoc } from "../../core/knowledge-public.ts"
+import { candidatesHash, docPath, parseDoc, type Payload, type PayloadCandidate, payloadBody, renderDoc } from "../../core/knowledge-public.ts"
 import { approvalsFile } from "../board/approvals.ts"
 import type { RequestRecord } from "../coordinator/requests.ts"
 import { withRun } from "../proc.ts"
@@ -170,6 +170,77 @@ test("기본 브랜치에 같은 경로의 문서가 있는데 꼴을 읽지 못
     ["wait"],
   )
   assert.match(got.draft.topics[0].note, /문서 꼴을 읽지 못했다/)
+})
+
+// 기본 브랜치의 문서를 사람이 GitHub 화면에서 고친 것. 읽기는 filesAt 처럼 느슨하게 한다
+const edited = (key: string, change: (text: string) => string): PublicFile => {
+  const text = change(file(key).text)
+  const doc = parseDoc(text)
+  return { ...file(key), text, doc, verified: doc?.verified ?? null }
+}
+const NEW_FACT = cand("a", { facts: [{ date: "2026-12-16", fact: "조직 설정으로 옮겨졌다", source: LINK }] })
+
+test("기본 브랜치 문서에 사람이 더한 글이 있으면 덮어쓰지 않고, 그 줄을 이유로 적어 기다린다", () => {
+  for (const [what, change, line] of [
+    ["다른 절", (t: string) => `${t}\n## 주의\n\n조직 설정이 앞선다.\n`, 15],
+    ["문단", (t: string) => t.replace("## 근거", "조직 설정이 앞선다.\n\n## 근거"), 11],
+    ["들여 쓴 목록", (t: string) => t.replace("\n\n## 근거", "\n  - 조직 설정이 앞선다\n\n## 근거"), 10],
+    ["머리의 다른 칸", (t: string) => t.replace("---\n# ", "담당: 문서 모임\n---\n# "), 4],
+    ["주제와 다른 제목", (t: string) => t.replace("# Codex 리뷰 설정", "# 다른 제목"), 5],
+    ["본문에 적은 마지막 확인", (t: string) => `${t}마지막 확인: 다음 달에 다시 본다\n`, 14],
+  ] as const) {
+    const got = buildDraft([NEW_FACT], { commit: BASE, files: [edited("codex-리뷰", change)] }, new Map())
+    assert.deepEqual([got.draft.files, got.closed], [[], []], what)
+    assert.deepEqual(
+      got.draft.topics.map((t) => [t.action, t.candidates, t.note]),
+      [["wait", ["a"], `${docPath("codex-리뷰")}@${BASE.slice(0, 12)} 정해진 꼴에 없는 글이 ${line}줄에 있다`]],
+      what,
+    )
+  }
+})
+
+test("빈 줄만 다르거나 확인 날짜를 읽을 수 없는 문서는 잃을 글이 없어 기다리지 않고 고친다", () => {
+  for (const change of [
+    (t: string) => t.replace("## 근거\n", "\n## 근거\n\n"),
+    (t: string) => t.replace(/\n/g, "\r\n"),
+    (t: string) => t.replace("2026-12-01", "모름"),
+    (t: string) => t.replace("2026-12-01", "2026-02-30"),
+    (t: string) => t.replace("마지막 확인: 2026-12-01\n", ""),
+  ]) {
+    const got = buildDraft([NEW_FACT], { commit: BASE, files: [edited("codex-리뷰", change)] }, new Map())
+    assert.deepEqual(
+      got.draft.topics.map((t) => t.action),
+      ["change"],
+    )
+    assert.match(got.draft.files[0].text, /마지막 확인: 2026-12-16\n[^]*Code review 메뉴에 있다\n- 조직 설정으로 옮겨졌다/)
+  }
+})
+
+test("문서가 고쳐지기를 기다리는 까닭과 할 일을 로그에 한 번 알리고, 고쳐지면 원고를 만든다", async () => {
+  updateStore(repo, (s) => registerRequest(s, { number: 7, payload: payload([NEW_FACT]), excluded: {} }))
+  const card: CardState = { approval: null, adds: 0, consumed: [] }
+  const tick = async (commit: string, files: PublicFile[]) => {
+    const got = await publicTick({ ...ctx(), ports: ports(card, { base: () => ({ ok: true, commit, branch: "main", files }) }) })
+    return got.lines.filter((l) => !l.includes("origin 원격 주소"))
+  }
+  const short = shortId(Object.keys(readStore(repo).bundles)[0])
+  const added = edited("codex-리뷰", (t) => `${t}\n## 주의\n\n조직 설정이 앞선다.\n`)
+  const first = await tick(BASE, [added])
+  assert.equal(first.length, 1, first.join("\n"))
+  assert.match(first[0], new RegExp(`^KNOWLEDGE-PUBLIC-WAIT ${short} ${docPath("codex-리뷰")} 정해진 꼴에 없는 글이 15줄에 있다\\. 덮어쓰지 않고 고칠 때까지 기다린다\\. 다음: .*PR 로 고친다`))
+  assert.doesNotMatch(first[0], /앞선다/, "문서의 글은 옮기지 않는다")
+  assert.deepEqual(await tick("d".repeat(40), [added]), [], "커밋만 바뀌면 다시 알리지 않는다")
+  const unread = await tick(BASE, [{ ...added, text: "# 꼴이 깨진 문서\n", doc: null, verified: null, key: "codex-리뷰-설정", path: docPath("codex-리뷰-설정") }])
+  assert.match(unread.join("\n"), /^KNOWLEDGE-PUBLIC-WAIT \S+ \S+ 문서 꼴을 읽지 못했다\. .*고칠 때까지 기다린다/)
+  assert.match((await tick(BASE, [file("codex-리뷰")])).join("\n"), /^KNOWLEDGE-PUBLIC-REVIEW /)
+})
+
+test("승인 카드의 미리보기는 열린 PR 과 고칠 문서 가운데 무엇을 기다리는지 나눠 적는다", () => {
+  const files = [edited("codex-리뷰", (t) => `${t}\n## 주의\n`)]
+  const got = buildDraft([NEW_FACT, cand("b", { topic: "기다리는 주제" })], { commit: BASE, files }, new Map([[docPath("기다리는-주제"), "https://github.com/o/r/pull/3"]]))
+  const shown = previewMarkdown({ ...got.draft, version: 1, review: null, card: null })
+  assert.match(shown, /- Codex 리뷰 설정: 문서를 고칠 때까지 기다린다 \S+ 정해진 꼴에 없는 글이 15줄에 있다/)
+  assert.match(shown, /- 기다리는 주제: 열린 PR 을 기다린다 https/)
 })
 
 const topicFact = (id: string, topic: string) => cand(id, { topic, facts: [{ date: "2026-12-16", fact: `${topic} 의 사실`, source: LINK }] })

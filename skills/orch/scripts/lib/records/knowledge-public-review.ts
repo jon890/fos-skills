@@ -27,6 +27,7 @@ import {
   docPath,
   keyForTopic,
   keyOfPath,
+  lostLine,
   mergeDoc,
   parseEvidence,
   type Payload,
@@ -211,9 +212,11 @@ export function buildDraft(
       continue
     }
     const current = base.files.find((f) => f.key === key)
-    // 기본 브랜치의 문서 꼴을 읽지 못하면 덮어쓰지 않고, 그 문서가 고쳐질 때까지 기다린다
-    if (current && !current.doc) {
-      topics.push({ key, topic: group.topic, path, candidates: ids, action: "wait", note: `${path}@${base.commit.slice(0, 12)} 문서 꼴을 읽지 못했다` })
+    // 기본 브랜치의 문서 꼴을 읽지 못하거나 사람이 더한 절처럼 다시 쓰면 사라질 글이 있으면 덮어쓰지 않고, 그 문서가 고쳐질 때까지 기다린다
+    const lost = current ? lostLine(current.text) : null
+    if (current && (!current.doc || lost !== null)) {
+      const why = current.doc ? `정해진 꼴에 없는 글이 ${lost}줄에 있다` : "문서 꼴을 읽지 못했다"
+      topics.push({ key, topic: group.topic, path, candidates: ids, action: "wait", note: `${path}@${base.commit.slice(0, 12)} ${why}` })
       continue
     }
     const existing = current?.doc ?? null
@@ -239,6 +242,16 @@ export function buildDraft(
   const body = ["공개 지식 문서를 더하거나 고친다.", "", ...topics.filter((t) => t.action === "change").map((t) => `- \`${t.path}\`: ${t.topic}`), ""].join("\n")
   const hash = sha256(JSON.stringify({ files, title, body }))
   return { draft: { hash, baseCommit: base.commit, topics, files, title, body }, closed }
+}
+
+// 열린 PR 이 아니라 기본 브랜치의 문서가 고쳐지기를 기다리는 주제인지. buildDraft 가 문서와 커밋으로 시작하는 이유를 적는다
+const waitsForFile = (t: TopicPlan): boolean => t.action === "wait" && t.note.startsWith(`${t.path}@`)
+
+// 문서가 고쳐지기를 기다리는 이유. 기본 브랜치의 커밋이 바뀌어도 같은 이유는 같은 글이다
+function fileWaits(store: PublicStore): string[] {
+  return Object.values(store.bundles).flatMap((b) =>
+    (openCandidates(store, b).length ? (b.draft?.topics ?? []) : []).filter(waitsForFile).map((t) => `${shortId(b.key)} ${t.note.replace(/@[0-9a-f]+/, "")}`),
+  )
 }
 
 // 받는 쪽 확인 담당자가 고친 본문(orch knowledge public --edit)을 원고에 얹는다. 고친 본문도 같은 자동 규칙을 다시 거친다
@@ -276,7 +289,7 @@ export function previewMarkdown(draft: Draft): string {
   const kept = draft.topics.filter((t) => t.action !== "change")
   if (kept.length) {
     lines.push("## 게시하지 않는 주제", "")
-    for (const t of kept) lines.push(`- ${t.topic}: ${t.action === "existing" ? `이미 반영 ${t.note}` : `열린 PR 을 기다린다 ${t.note}`}`)
+    for (const t of kept) lines.push(`- ${t.topic}: ${t.action === "existing" ? "이미 반영" : waitsForFile(t) ? "문서를 고칠 때까지 기다린다" : "열린 PR 을 기다린다"} ${t.note}`)
     lines.push("")
   }
   return lines.join("\n")
@@ -863,7 +876,14 @@ async function tickSteps(ctx: TickContext, lines: string[], flush: () => void): 
     if (!("error" in place)) {
       for (const bundle of activeBundles(store)) if (bundle.publish?.pr != null) await guarded(bundle.key, lines, () => void lines.push(...collectPr(place, bundle.key).lines))
     }
+    const told = fileWaits(readStore(ctx.repo))
     draftAll(ctx, ports.base(), lines)
+    // 고칠 때까지 회차마다 되풀이하지 않게 새로 생긴 이유만 알린다
+    for (const why of fileWaits(readStore(ctx.repo)))
+      if (!told.includes(why)) {
+        const next = "기본 브랜치의 그 문서를 PR 로 고친다. 남길 글은 작업 맥락이나 근거의 목록으로 옮기고 나머지는 지운다. 고치면 루프가 이어서 원고를 만든다"
+        lines.push(withNext(`KNOWLEDGE-PUBLIC-WAIT ${why}. 덮어쓰지 않고 고칠 때까지 기다린다`, next))
+      }
     const broken = waitBroken(ctx, lines, flush)
     if (!broken) await cardAll(ctx, ports, lines)
     for (const bundle of activeBundles(readStore(ctx.repo))) {

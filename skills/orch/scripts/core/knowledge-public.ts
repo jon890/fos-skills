@@ -220,6 +220,18 @@ export function strictDoc(text: string): PublicDoc | null {
   return renderDoc(doc) === norm ? doc : null
 }
 
+// 문서를 다시 쓰면(renderDoc) 사라질 첫 줄의 번호. 없으면 null 이다.
+// 빈 줄처럼 꼴만 다른 것과 날짜로 읽을 수 없는 마지막 확인은 잃을 내용이 아니라서 세지 않는다
+export function lostLine(text: string): number | null {
+  const doc = parseDoc(text)
+  if (!doc) return 1
+  const kept = new Set(renderDoc(doc).split("\n").map(squash))
+  const lines = text.split(/\r?\n/)
+  const end = lines.findIndex((line, i) => i > 0 && line.trim() === "---")
+  const at = lines.findIndex((line, i) => !kept.has(squash(line)) && !(i < end && /^\s*마지막 확인\s*:/.test(line)))
+  return at < 0 ? null : at + 1
+}
+
 // 파일 하나를 공개 문서로 검사한다. 원문 전체의 비밀값 검사도 함께 한다
 export function checkDocFile(text: string, path: string): Verdict {
   const doc = strictDoc(text)
@@ -362,6 +374,8 @@ const NAME_IN_TEXT = /(?<![\w-])[\w-]*\w(?:\.[\w-]*\w)+/g
 const DOT_FILE = /(?<![^\s`'"(/])\.env\.local(?![\w-]|\.\w)/gi
 const FILE_EXT = /\.(?:jsonc?|json5|mdx?|ya?ml|toml|properties|xml|ini|conf|cfg|txt|[cm]?[jt]s|[jt]sx|py|java|kts?|gradle|sql|log|lock|html|css|csv)$/i
 const FILE_NAME = new RegExp(`^[\\w-]+\\.(?:${INTERNAL_LABELS})${FILE_EXT.source}`, "i")
+// 한글이 든 이름표(위키.corp). 띄우지 않은 문장 끝(확인한다.local)은 이름이 아니라서 문장을 끝내는 글자 뒤는 보지 않는다
+const KOREAN_LABEL = new RegExp(`[가-힣][\\w가-힣-]*(?<![다요죠까])(?=\\.(?:${INTERNAL_LABELS}|home\\.arpa)(?![\\w-]))`, "gi")
 
 function hostsInText(text: string): string[] {
   const ips = [...(text.match(IPV4_IN_TEXT) ?? []), ...(text.match(IPV6_IN_TEXT) ?? [])]
@@ -374,12 +388,19 @@ function hostsInText(text: string): string[] {
   const latin = text.normalize("NFC").replace(DOT_FILE, " ").replace(KOREAN_LABEL, "x")
   const names = (latin.match(NAME_IN_TEXT) ?? []).filter((name) => !/^[\d.]+$|^[\w-]+\.home$/i.test(name) && !FILE_NAME.test(name))
   return [...ips.filter((ip) => parseIp(ip) !== null), ...names.map((name) => name.replace(FILE_EXT, "")).filter((name) => name.includes("."))]
-// 한글이 든 이름표(위키.corp). 띄우지 않은 문장 끝(확인한다.local)은 이름이 아니라서 문장을 끝내는 글자 뒤는 보지 않는다
-const KOREAN_LABEL = new RegExp(`[가-힣][\\w가-힣-]*(?<![다요죠까])(?=\\.(?:${INTERNAL_LABELS}|home\\.arpa)(?![\\w-]))`, "gi")
 }
 
 // 본문 URL 뒤에 붙은 문장 부호와 조사를 뗀다. 남겨 두면 포트를 읽지 못해 검사를 건너뛴다
 const trimUrl = (raw: string): string => raw.replace(/[.,:;!?'"*]+$/, "").replace(/(?<=[a-z0-9\]])[가-힣]+$/i, "")
+
+const PLACEHOLDER_HOST = /:\/\/(?:host|hostname|server|호스트|서버|도메인|주소|\$?\{[^}]*\}|\$\w+)(?=[/?#]|$)/i
+
+// 읽지 못한 링크에서 포트를 뺀다. `https://wiki:포트/a` 처럼 포트를 글로 적어도 호스트는 같은 규칙으로 본다.
+// 주소의 꼴을 설명하는 글(https://호스트:포트)은 읽지 못한 링크로 둔다
+function withoutPort(url: string): string {
+  const bare = url.replace(/^([a-z][a-z0-9+.-]*:\/\/[^/?#]*?):[^/?#:@\]]*(?=[/?#]|$)/i, "$1")
+  return PLACEHOLDER_HOST.test(bare) ? url : bare
+}
 
 // 본문 한 줄의 판정 사유. 이메일과 비밀값, 사내 주소, 계정 이름, 구체적인 설정 값을 본다
 export function textProblems(text: string): string[] {
@@ -393,15 +414,6 @@ export function textProblems(text: string): string[] {
     const host = URL.parse(url)?.hostname ?? ""
     const own = ownHost(host)
     if (INTERNAL_INSIDE.test(host)) out.push("사내 주소")
-const PLACEHOLDER_HOST = /:\/\/(?:host|hostname|server|호스트|서버|도메인|주소|\$?\{[^}]*\}|\$\w+)(?=[/?#]|$)/i
-
-// 읽지 못한 링크에서 포트를 뺀다. `https://wiki:포트/a` 처럼 포트를 글로 적어도 호스트는 같은 규칙으로 본다.
-// 주소의 꼴을 설명하는 글(https://호스트:포트)은 읽지 못한 링크로 둔다
-function withoutPort(url: string): string {
-  const bare = url.replace(/^([a-z][a-z0-9+.-]*:\/\/[^/?#]*?):[^/?#:@\]]*(?=[/?#]|$)/i, "$1")
-  return PLACEHOLDER_HOST.test(bare) ? url : bare
-}
-
     for (const p of linkProblems(url)) if (p !== "링크 꼴" && !(own && p === "비공개 목적지")) out.push(p)
   }
   if (hostsInText(text).some((host) => privateHost(host) || INTERNAL_INSIDE.test(host))) out.push("사내 주소")
