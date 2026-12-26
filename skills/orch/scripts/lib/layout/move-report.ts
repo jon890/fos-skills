@@ -29,6 +29,17 @@ export function trashOf(repo: string): string {
 
 const listed = (names: string[], most = 10): string => names.slice(0, most).join(", ") + (names.length > most ? ` 외 ${names.length - most}개` : "")
 
+// 늦게 생긴 파일의 실제 자리. 자리를 적지 않던 옛 버전의 기록에서 온 이름은 있을 수 있는 두 곳을 알린다
+function lateText(result: MoveResult): string[] {
+  const places = result.late_places ?? []
+  const unsure = [...new Set(result.late)].filter((name) => !places.some((one) => one.name === name))
+  const base = result.outcome === "moved" ? "store/unknown/" : "state/"
+  return [
+    ...(places.length > 0 ? [`옮기는 동안 옛 버전이 만들어 따로 둔 것: ${listed(places.map(({ place }) => place))}`] : []),
+    ...(unsure.length > 0 ? [`옮기는 동안 옛 버전이 만들어 ${base} 바로 아래나 그 안의 late-<시각> 폴더에 따로 둔 것: ${listed(unsure)}`] : []),
+  ]
+}
+
 export function resultText(root: string, result: MoveResult): string {
   const size = `파일 ${result.files}개, ${(result.bytes / 1024 / 1024).toFixed(1)}MB, 기록 ${result.lines}줄`
   const head =
@@ -42,6 +53,6 @@ export function resultText(root: string, result: MoveResult): string {
     ...(result.diff.length > 0 ? [`옮기기 전과 다른 것: ${listed(result.diff)}`] : []),
     ...(result.removed.length > 0 ? [`쓰는 코드가 없어 휴지통(${result.trash})으로 옮긴 것${result.outcome === "moved" ? "" : "(되살리지 않았다)"}: ${listed(result.removed)}`] : []),
     ...(result.outcome === "moved" && result.unknown.length > 0 ? [`orch 가 모르는 이름이라 store/unknown/ 에 둔 것: ${listed(result.unknown)}`] : []),
-    ...(result.late.length > 0 ? [`옮기는 동안 옛 버전이 다시 만들어 late-<시각> 폴더에 따로 둔 것: ${listed(result.late)}`] : []),
+    ...lateText(result),
   ].join(". ")
 }
