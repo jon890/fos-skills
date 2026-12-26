@@ -1488,6 +1488,44 @@ test("한도를 기다리는 동안 사람이 머지하고 수정 요청이 온 
   assertLanded(w, settled, r)
 })
 
+test("머지 직전에 API 한도를 기다렸어도 바뀐 것이 없으면 한 번만 다시 판정하고 같은 묶음 PR 을 머지한다", async (t) => {
+  const w = batchWorld(t, { prs: [1, 2] })
+  const looks = atLastLook(w, 2, (nth) => nth === 1 && w.github.failNext("checks.rollup", { kind: "rateLimit" }))
+  const r = await w.run("--batch", "1", "2")
+  assert.equal(looks(), 2, r.text)
+  assert.equal(r.code, 0, r.text)
+  assert.equal(w.opened.length, 1, r.text)
+  assert.deepEqual(states(w, 1, 2), ["MERGED", "MERGED"], r.text)
+})
+
+for (const [label, place] of [
+  ["묶음 PR 의 체크를", "pull"],
+  ["뒤 구성 PR 을", "member"],
+] as const) {
+  test(`머지 직전에 ${label} 읽다 API 한도를 기다리는 동안 앞 구성 PR 에 새 리뷰 스레드가 달리면 그 PR 을 빼고 머지한다`, async (t) => {
+    const w = batchWorld(t, { prs: [1, 2] })
+    let limited = false
+    let looks = 0
+    const limit = (method: "checks.rollup" | "pulls.view"): void => {
+      limited = true
+      w.github.state.threads["1"] = "1"
+      w.github.failNext(method, { kind: "rateLimit" })
+    }
+    if (place === "pull") atLastLook(w, 2, (nth) => nth === 1 && limit("checks.rollup"))
+    else {
+      w.github.onEveryCall((method, args) => {
+        if (w.opened.length === 0) return
+        if (method === "pulls.unresolvedThreads" && (args[1] as { number: number }).number === 1) looks += 1
+        if (!limited && looks > 0 && method === "pulls.view" && args[0] === "2") limit("pulls.view")
+      })
+    }
+    const r = await w.run("--batch", "1", "2")
+    assert.equal(limited, true, r.text)
+    assert.deepEqual(states(w, 1, 2), ["OPEN", "MERGED"], r.text)
+    assert.match(r.stdout, /^STOP 1 .*미해결 리뷰 스레드/m)
+  })
+}
+
 // 검사가 멈춘 바로 그때 묶음 PR 을 다시 읽는지 본다. 멈춘 뒤에 CI 실패를 다루는 쪽이 대신 알아채지 않게, 체크를 다시 읽지 않은 것까지 본다
 for (const [label, checks, act] of [
   ["CI 가 실패로 끝나는 순간", PASSED, (w: World) => void (w.pr(w.opened[0]).statusCheckRollup = FAILED)],

@@ -330,6 +330,8 @@ export type StepContext = {
   sleepScale: number
   waitLeft?: () => number
   slept?: (seconds: number) => void
+  // API 한도를 기다린 뒤에 부른다(steps/limit.ts). 길게는 한 시간이라 그 전에 읽은 값은 낡았을 수 있다
+  limited?: () => void
   recordWait?: () => (() => void) | undefined
   checkProgress?: string
   // 마지막으로 알린 한도 늦추기 배수(steps/runtime.ts 의 slowedPoll). 바뀔 때만 GH-SLOWDOWN 줄을 낸다

@@ -552,12 +552,16 @@ async function takeLanded(stepContext: StepContext, state: StepState, run: Batch
 
 // 묶음 PR 을 검사하고 머지한다. 머지를 요청할 때 정한 값은 sent 에 적는다
 async function judgeAndMerge(stepContext: StepContext, state: StepState, run: BatchRun, n: string, views: MemberView[], sent: Sent): Promise<Checked> {
+  let waited = false
   // 기다리는 동안에도 기록을 다시 읽는다. 수정 요청으로 빠진 PR 이 있으면 남은 CI 를 기다리지 않고 바로 다시 묶는다
   const watching: StepContext = {
     ...stepContext,
     slept: (seconds) => {
       stepContext.slept?.(seconds)
       follow(state, run)
+    },
+    limited: () => {
+      waited = true
     },
   }
   const limits = new LimitWaits(watching, state, n)
@@ -566,6 +570,7 @@ async function judgeAndMerge(stepContext: StepContext, state: StepState, run: Ba
     follow(state, run)
     const pull = await limits.through("묶음 PR 을 검사", () => inspect(watching, state, run, n, asked))
     if (!pull) return "landed"
+    waited = false
     const latest = await lastLook(watching, state, run, pull, asked)
     if (!latest) return "landed"
     asked = latest
@@ -586,6 +591,11 @@ async function judgeAndMerge(stepContext: StepContext, state: StepState, run: Ba
     const again = (why: string): void => {
       if (round >= REJUDGE_LIMIT) stop(`${n} 다시 판정을 ${REJUDGE_LIMIT}번 했는데도 ${why}`)
       log(`${n} ${why}. 다시 판정한다`)
+    }
+    // 앞에서 읽은 구성 PR 에 그사이 새 커밋이나 리뷰 지적이 올라왔을 수 있다
+    if (waited) {
+      again("API 한도를 기다려 구성 PR 을 다시 읽어야 한다")
+      continue
     }
     if (pull.judgedBase && remoteBase(stepContext, state) !== pull.judgedBase) {
       again(`기준 브랜치(${pull.base}) 가 움직였다`)

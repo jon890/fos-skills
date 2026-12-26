@@ -129,6 +129,7 @@ export class LimitWaits {
       refuseWhenStopping(n)
     }
     state.waiting = []
+    stepContext.limited?.()
     turn(stepContext, state, this.asked ? TURN_PHASES.merge : TURN_PHASES.start)
     log(`${API_RESUME} ${n} ${this.asked ? "머지됐는지 확인한다" : "처음부터 다시 판정한다"}`)
     return !free
