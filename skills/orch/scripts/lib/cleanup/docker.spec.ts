@@ -1234,8 +1234,7 @@ describe("워크트리를 막는 컨테이너", () => {
         assert.equal(held !== null, blocks, why)
         if (held) assert.match(held, /^Docker 컨테이너 목록을 읽지 못했다/)
         assert.equal(orphanContainers(WT, false, [], () => reply).state, blocks ? "unknown" : "pass", why)
-        // 실행 파일이 없을 때의 답은 정해진 것이 없어 보지 않는다
-        if (reply.code !== 127) assert.equal(orphanContainers(WT, true, [], () => reply).state, "unknown", `compose 파일이 있다: ${why}`)
+        assert.equal(orphanContainers(WT, true, [], () => reply).state, "unknown", `compose 파일이 있다: ${why}`)
       }
       // 목록을 읽었으면 경고가 함께 나와도 꺼진 것이 아니다
       const { runner } = fakeDocker({ containers: [holder({})] })
@@ -1294,6 +1293,28 @@ describe("워크트리를 막는 컨테이너", () => {
     const { runner } = fakeDocker({ containers: [] })
     const later = answering(runner, "ps", () => (reads++ ? fail("permission denied") : ok()))
     assert.deepEqual(orphanContainers(WT, false, [], later), { state: "unknown", reason: "Docker 컨테이너 목록을 읽지 못했다 (permission denied)" })
+  })
+
+  test("compose 파일이 있으면 두 조회 가운데 하나만 목록을 읽지 못해도 컨테이너가 없다고 보지 않는다", () => {
+    const stopped = compose("s", "feat-a", WT, { running: false, volumes: ["v1"] })
+    const look = (file: boolean, containers: Container[], replies: (RunResult | null)[]) => {
+      const { runner } = fakeDocker({ containers })
+      let reads = 0
+      return orphanContainers(WT, file, [], (args) => (args.join(" ").startsWith("ps -aq") ? replies[reads++] : null) ?? runner(args))
+    }
+    for (const lost of [fail("spawn docker ENOENT", 127), fail("dial unix /run/docker.sock: connect: connection refused")]) {
+      for (const replies of [
+        [lost, null],
+        [null, lost],
+      ]) {
+        const why = `${lost.stderr} ${replies.indexOf(lost)}`
+        assert.deepEqual(look(true, [], replies), { state: "unknown", reason: "compose 파일이 있는데 Docker 컨테이너 목록을 읽지 못했다" }, why)
+        assert.deepEqual(look(false, [], replies), { state: "pass" }, why)
+      }
+      // 첫 조회만 실패하면 도는 컨테이너는 둘째 목록에 있어도 막는 이유로 보지 않으므로, 모름이 아니면 통과한다
+      assert.equal(look(true, [holder({})], [lost, null]).state, "unknown", lost.stderr)
+      assert.equal(look(true, [stopped], [lost, null]).state, "block", lost.stderr)
+    }
   })
 
   test("labeledContainers 는 orch.created 나 인덱스에 든 ID 만 고른다", () => {
