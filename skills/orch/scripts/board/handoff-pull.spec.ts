@@ -24,6 +24,7 @@ describe("맥으로 가져오기", () => {
     assert.match(pulled.stdout, new RegExp(`^HANDOFF-PULL feat-a ${ho} mac-b$`, "m"))
     assert.equal(subjects(w, "[orch 가져오기] ").length, 1)
     assert.ok(readRecords(w.a.repo).find((r) => r.id === ho)?.pullRequestedAt)
+    assert.equal((await syncA(w)).stdout, "HANDOFF-SYNC 0\n", "보낸 인계의 가져오기를 이 맥이 되돌리려 하지 않는다")
 
     const back = await syncB(w)
     ok(back)

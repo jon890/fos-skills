@@ -78,6 +78,11 @@ test("받은 뒤 재설계로 PR 줄이 바뀌었으면 같은 인계가 다시 
       ["새로 나눈 일", "앞", "뒤"],
       [[1], [2], [3]],
     ],
+    // 다른 줄의 번호와 이름이 그대로여도 머지된 PR 의 줄이 바뀌었으면 적지 않는다
+    [
+      ["다른 일", "뒤"],
+      [[1], [2]],
+    ],
   ] as const) {
     const { w, rows, resend } = await received()
     const table = names.map((name, i) => ({ name, number: i + 1, requirements: ["REQ1"], predecessors: [] }))
@@ -142,4 +147,57 @@ test("넘겨받은 브랜치와 이름이 같은 태그가 있어도 그 브랜�
     (items(w.b)[0]["pr-rows"] as Row[] | undefined)?.map((row) => row.number),
     [1, 2],
   )
+})
+
+const work = (stages: string, row?: number) => WORK.replace(", pr_row: 2", row ? `, pr_row: ${row}` : "").replace("implementation 2/2", stages)
+const stageLines = (w: World) => (items(w.b)[0].details as Array<{ text: string }>).map((line) => line.text).filter((text) => text.includes("기능 "))
+
+test("PR 줄로 받은 항목에는 기능 단계 줄을 만들지 않고, 번호가 없거나 틀린 PR 줄은 빼고 보낸다", async () => {
+  const { w, rows } = await received()
+  assert.deepEqual(stageLines(w), [])
+  const row = (id: string, number: unknown, ...prs: unknown[]) => ({ id, number, name: id, requirements: ["REQ1"], after: [], prs: prs.map((pr) => ({ repo: "", number: pr, merged: true })) })
+  setItems(w.a, [{ ...items(w.a)[0], "pr-rows": [row("앞", 1, 101, 0, 1.5), row("표에서 빠진 줄", null, 102), row("틀린 줄", 1.5, 103), row("영", 0, 104)] }])
+  assert.equal((await handoff(w.a, "feat-a", "--on", B.environment)).status, 0)
+  assert.match(String((await syncB(w)).stdout), /HANDOFF-RECEIVED issue-7/)
+  assert.deepEqual(rows(), [[1, "101 true"], [2]])
+})
+
+test("PR 줄이 없는 지시서는 앞 단계를 마친 것만 기능 단계 줄을 만들고, 다시 받아도 줄을 더하지 않는다", async () => {
+  for (const [stages, expected] of [
+    ["technical-design", []],
+    ["implementation 1/2", []],
+    ["implementation 2/2", ["1. 기능 implementation 2/2"]],
+  ] as const) {
+    const w = world()
+    writeFileSync(w.a.machineConfig, JSON.stringify({ distribute: { instances: [{ id: B.id, unattended: true }] } }))
+    writeFileSync(join(w.a.repo, "w1.md"), work(stages))
+    enqueue(w.a, "w1", "feat-a", 0, { stage: stages })
+    await tick(w.a, 10)
+    for (const _ of ["처음", "다시"]) {
+      assert.match(String((await syncB(w)).stdout), /HANDOFF-RECEIVED issue-7/)
+      assert.deepEqual(stageLines(w), expected)
+      assert.equal((await handoff(w.a, "feat-a", "--on", B.environment)).status, 0)
+    }
+  }
+})
+
+test("표에 없는 줄의 일을 받을 때 표의 줄이 모두 머지됐어도 할 단계 줄을 남긴다", async () => {
+  const w = world()
+  writeFileSync(w.a.machineConfig, JSON.stringify({ distribute: { instances: [{ id: B.id, unattended: true }] } }))
+  mkdirSync(join(w.a.repo, FOLDER), { recursive: true })
+  writeFileSync(join(w.a.repo, FOLDER, "spec.md"), SPEC)
+  writeFileSync(join(w.a.repo, FOLDER, "design.md"), DESIGN)
+  gitA(w, w.a.repo, "add", FOLDER)
+  gitA(w, w.a.repo, "commit", "-q", "-m", "feature")
+  gitA(w, w.a.repo, "push", "-q", "origin", "HEAD:refs/heads/main")
+  const row = (number: number, name: string) => ({ id: `r${number}`, number, name, requirements: ["REQ1"], after: [], prs: [{ repo: "", number: 100 + number, merged: true }] })
+  setItems(
+    w.a,
+    items(w.a).map((item) => ({ ...item, feature: FOLDER, "pr-rows": [row(1, "앞"), row(2, "뒤")] })),
+  )
+  writeFileSync(join(w.a.repo, "w1.md"), work("verify", 3))
+  enqueue(w.a, "w1", "feat-a", 0, { stage: "verify" })
+  await tick(w.a, 10)
+  assert.match(String((await syncB(w)).stdout), /HANDOFF-RECEIVED issue-7/)
+  assert.deepEqual(stageLines(w), ["1. 기능 verify"])
 })

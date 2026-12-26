@@ -7,11 +7,13 @@ import { beforeEach, test } from "node:test"
 import { git, gitRepo, run, states, step, tmp, worker, type Json } from "../../tests/helpers/board-sync-world.ts"
 import { repoRunner } from "../../tests/helpers/repo-git.ts"
 import { setRecord, updateFollowState } from "../lib/board/board-follow-state.ts"
-import { withRun } from "../lib/proc.ts"
+import { withRun, type Runner } from "../lib/proc.ts"
+import { registerRun } from "../lib/coordinator/loop.ts"
 import { applyAdd, type AddInput } from "../core/approvals.ts"
 import { updateApprovals } from "../lib/board/approvals.ts"
 import { nightDate } from "../lib/records/night-log.ts"
 import { boardWriteSeam } from "../lib/board/board-file.ts"
+import { defaultMilestones } from "../lib/board/board.ts"
 import { main as followMain } from "./board-follow.ts"
 import { main as tidyMain } from "./board-tidy.ts"
 
@@ -283,10 +285,15 @@ test("이미 끝낸 다음 할 일 줄은 닫기를 막지 않는다", async () 
 for (const [name, change] of [
   ["끝나지 않은 [wait] 줄", { details: [step("1. 확인", true), step("2. [wait: 사용자] 답", false)] }],
   ["작업 중인 worker 줄", { workers: [worker("impl", "wt", "d1")], worktree: "wt" }],
+  ["인계 표시를 적은 칸", { handoff: "인계 중" }],
+  ["사건 꼬리표가 붙은 끝난 줄", { details: [step("1. 반영 (#7 release)", true)] }],
+  ["대표 브랜치를 연 작업 공간", { branch: "wt" }],
+  ["끝난 worker 가 남긴 작업 공간", { worktree: "bare", workers: [worker("impl", "bare", "d1", { status: "done", branch: "gone" })] }],
   ["남은 일을 적은 줄", { details: [step("1. 확인", true), { text: "남은 일: PR #9", done: false }] }],
 ] as [string, Json][]) {
   test(`${name}이 있으면 닫지 않는다`, async () => {
-    if (change.workers) liveWorktree()
+    if (change.workers || change.branch) liveWorktree()
+    if (change.worktree === "bare") git(tmp, "worktree", "add", "-q", "--detach", join(tmp, "bare"))
     save({ id: "z", title: "일", status: "wait", details: [step("1. 확인", true)], ...change })
     await tidy()
     assert.notEqual(byId("z")!.status, "done")
@@ -360,6 +367,14 @@ for (const [name, rows, prepare, reason] of [
   ["리뷰", () => onRequest({ id: "review-pr-9" }), () => {}, /합치지 않았다: 리뷰 항목이다/],
   ["다른 저장소에서 받은 요청", () => onRequest({ "request-from": "/other" }), () => {}, /합치지 않았다: 다른 저장소에서 받은 요청이다/],
   ["남은 일 줄이 있는", () => [onPr("a", { details: [step("1. PR #5 머지", false), { text: "남은 일: PR #9", done: false }] }), onPr("b")], () => {}, /합치지 않았다: 남은 일 줄이 있다/],
+  ["머지할 단계에서 답을 기다리는", () => [onPr("a"), onPr("b", { details: [step("1. [wait: 사용자] PR #5 머지", false)] })], () => {}, null],
+  ["머지할 단계를 하나로 정하지 못하는", () => [onPr("a"), onPr("b", { stages: undefined, details: [step("1. PR #5 머지", false), step("2. PR #5 배포", false)] })], () => {}, null],
+  [
+    "못 맞춘 머지 기록이 있는",
+    () => [onPr("a"), onPr("b")],
+    () => put("state/board-unmatched.json", JSON.stringify({ items: { b: { "9": { at: "2026-12-20T00:00:00Z", notified: [] } } } })),
+    /합치지 않았다: 맞추지 못한 머지 기록이 있다/,
+  ],
   // 다른 저장소의 작업은 처음부터 보지 않아 알림도 없다
   ["다른 저장소의 worker 줄이 있는", () => [onPr("a"), onPr("b", { workers: [worker("impl", "away", "theirs", { status: "done" })] })], () => history("mine", "own", "/none.md"), null],
 ] as [string, () => Json[], () => void, RegExp | null][]) {
@@ -380,7 +395,14 @@ test("판정한 뒤 보드에 쓰기 전에 생긴 승인 카드, 인계, 배포
     ["인계", () => handoff("b")],
     ["할 일", () => followup("b")],
   ] as [string, () => void][]) {
-    for (const rows of [[onPr("a"), onPr("b")], [{ id: "b", title: "끝난 일", status: "wait", details: [step("1. 확인", true)] }]]) {
+    // 닫을 항목 앞에 다른 항목을 두어 정리할 항목의 기록만 보는지도 본다
+    for (const rows of [
+      [onPr("a"), onPr("b")],
+      [
+        { id: "first", title: "앞", status: "wait", details: [step("1. [wait: 사용자] 답", false)] },
+        { id: "b", title: "끝난 일", status: "wait", details: [step("1. 확인", true)] },
+      ],
+    ]) {
       states["5"] = "OPEN"
       rmSync(join(tmp, ".orch/state"), { recursive: true, force: true })
       save(...rows)
@@ -518,3 +540,225 @@ test("정리 기록이 깨졌으면 사본을 덮지 않고 멈춘다", async ()
   assert.equal((await command([])).code, 1)
   assert.equal(readFileSync(stateFile(), "utf8"), "{")
 })
+
+for (const [name, change, want] of [
+  ["stages 칸이 없고 단계 글에만 PR 번호가 적힌", { stages: undefined }, "merge=1"],
+  ["머지 단계를 글이 아니라 stages 칸으로만 아는", { stages: "pr=1,merge=2", details: [step("1. PR", true), step("2. 머지", false)] }, "merge=2"],
+] as [string, Json, string][])
+  test(`${name} 항목도 같은 PR 의 머지만 남았으면 합치고, 그 머지 단계를 남긴다`, async () => {
+    states["5"] = "OPEN"
+    save(onPr("a", change), onPr("b", change))
+    await tidy()
+    assert.equal(items().length, 1)
+    assert.equal(byId("a")!.stages, want)
+    writeFileSync(join(tmp, "state.json"), JSON.stringify({ 5: "MERGED" }))
+    await syncOnce()
+    await syncOnce()
+    assert.equal(byId("a")!.status, "done")
+  })
+
+// 쓰기 직전에 한 번 happen 을 부르고 정리한다
+const tidyDuring = async (happen: () => ReturnType<NonNullable<typeof boardWriteSeam.before>>) => {
+  boardWriteSeam.before = () => {
+    delete boardWriteSeam.before
+    return happen()
+  }
+  try {
+    return await command([])
+  } finally {
+    delete boardWriteSeam.before
+  }
+}
+
+test("판정한 뒤 보드에 쓰기 전에 없어질 항목의 PR 을 제외하면 합치지 않는다", async () => {
+  states["5"] = "OPEN"
+  save(onPr("a"), onPr("b"))
+  await syncOnce()
+  const result = await tidyDuring(() => exclude("b", "7"))
+  assert.equal(result.code, 0, result.stderr)
+  assert.match(result.stdout, /합치지 않았다: b 에서 제외한 PR #7 의 기록을 옮기지 못한다/)
+  assert.equal(items().length, 2)
+})
+
+test("합치기의 저장이 거절되면 되풀이하지 않고, 끝내지 않은 정리에서는 제안도 받지 않는다", async () => {
+  states["5"] = "OPEN"
+  save(onPr("a"), onPr("b"))
+  assert.equal((await tidyDuring(() => ({ ok: false, refusal: { kind: "invalid", message: "거절" }, warnings: [] }))).code, 1)
+  assert.equal(items().length, 2)
+  assert.deepEqual([readState().finished, readState().groups], [false, []])
+  writeFileSync(join(tmp, "groups.json"), JSON.stringify([{ title: "묶음", items: ["a", "b"], reason: "이유" }]))
+  assert.equal((await command(["propose", join(tmp, "groups.json")])).code, 1)
+  assert.deepEqual(readState().proposals, [])
+})
+
+test("쓰기 직전마다 보드가 바뀌면 몇 번만 다시 읽고 멈춘다", async () => {
+  states["5"] = "OPEN"
+  save(onPr("a"), onPr("b"))
+  await syncOnce()
+  let count = 0
+  boardWriteSeam.before = () => {
+    if (++count <= 20) save(...items().map((item) => (item.id === "b" ? { ...item, title: `바뀐 제목 ${count}` } : item)))
+  }
+  try {
+    assert.equal((await command([])).code, 1)
+  } finally {
+    delete boardWriteSeam.before
+  }
+  assert.ok(count > 1 && count <= 10, `${count}번`)
+  assert.deepEqual([items().length, readState().groups], [2, []])
+})
+
+test("닫기를 쓰기 전에 끊겼으면 닫은 것으로 적지 않고 다시 닫는다", async () => {
+  const front = { id: "first", title: "앞", status: "wait", details: [step("1. [wait: 사용자] 답", false)] }
+  const open = { id: "z", title: "끝난 일", status: "wait", details: [step("1. 확인", true)] }
+  save(front, open)
+  await tidy()
+  const state = readState()
+  assert.deepEqual([state.groups.length, byId("z")!.status], [1, "done"])
+  const cut = { ...state, finished: false, groups: [{ ...state.groups[0], state: "writing" }] }
+  writeFileSync(stateFile(), JSON.stringify(cut))
+  save(front, open)
+  await tidy()
+  assert.deepEqual([readState().groups.length, byId("z")!.status], [1, "done"])
+  // 쓴 뒤에 끊겼으면 끝난 것으로 적어 되돌릴 수 있다
+  writeFileSync(stateFile(), JSON.stringify(cut))
+  assert.match((await undo()).stdout, /BOARD-TIDY-UNDO 1/)
+  assert.equal(byId("z")!.status, "wait")
+})
+
+test("되돌린 닫기는 앞에 다른 항목이 있어도 며칠이 지나도 다시 하지 않고, 항목이 없어지면 기록을 지운다", async () => {
+  const front = { id: "first", title: "앞", status: "wait", details: [step("1. [wait: 사용자] 답", false)] }
+  save(front, { id: "z", title: "끝난 일", status: "wait", stages: "merge=1", "merged-pr": 3, details: [step("1. PR #3 머지", true)] })
+  await tidy()
+  assert.deepEqual([byId("z")!.status, byId("z")!.stages], ["done", "merge=1"])
+  await undo()
+  for (let day = 0; day < 2; day++) {
+    nextDay()
+    await tidy()
+    assert.equal(byId("z")!.status, "wait", `${day}`)
+  }
+  save(front)
+  nextDay()
+  await tidy()
+  assert.deepEqual(readState().reopened, {})
+})
+
+test("한 번만 알릴 것이 아닌 확인은 다음 날에도 다시 알린다", async () => {
+  states["5"] = "CLOSED"
+  save(onPr("a"))
+  assert.match(await tidy(), /확인: a: PR #5 가 머지되지 않고 닫혔다/)
+  nextDay()
+  assert.match(await tidy(), /확인: a: PR #5 가 머지되지 않고 닫혔다/)
+})
+
+test("보드를 되돌린 뒤 끊긴 되돌리기를 다시 부르면 진행이 있었다고 하지 않고 마친다", async () => {
+  states["5"] = "OPEN"
+  save(onPr("a"), onPr("b"))
+  await tidy()
+  const state = readFileSync(stateFile(), "utf8")
+  await undo()
+  const before = bytes()
+  writeFileSync(stateFile(), state)
+  const again = await undo()
+  assert.equal(again.code, 0, again.stdout)
+  assert.equal(readState().groups[0].state, "undone")
+  assert.equal(bytes(), before)
+})
+
+test("다른 세션이 연 PR 의 연결 기록을 읽지 못하면 연결할 PR 이 없는 것으로 보지 않고 알린다", async () => {
+  save(onPr("a", { pr: undefined, stages: undefined, details: [step("1. 문서", false)] }))
+  put("state/board-follow.json", "{")
+  git(tmp, "init", "-q", "--bare", "-b", "main", "origin.git")
+  git(tmp, "remote", "add", "origin", join(tmp, "origin.git"))
+  git(tmp, "push", "-q", "origin", "HEAD:main")
+  assert.match(await tidy(), /확인: 다른 세션이 연 PR 의 연결을 확인하지 못했다/)
+})
+
+test("메인이 아닌 Run 은 동기화도 정리도 하지 못한다", async () => {
+  states["5"] = "OPEN"
+  save(onPr("a"), onPr("b"))
+  withRun(repoRunner, () => ["main", "other"].forEach((id, i) => registerRun(tmp, id, null, false, `t-${id}`, `2026-01-01T0${i}:00:00Z`)))
+  const runs = ["main", "other"].map((id) => ({ id, coordinator_handle: `t-${id}` }))
+  const terminals = runs.map((one) => ({ handle: one.coordinator_handle, agentIdentity: "codex" }))
+  const orca: Runner = (argv, opts) => {
+    if (argv[0] !== join(tmp, "orca")) return repoRunner(argv, opts)
+    const result = argv.includes("run-list") ? { runs } : argv.includes("run-current") ? { run: { id: "other" } } : { terminals }
+    return { code: 0, stdout: JSON.stringify({ ok: true, result }), stderr: "", timedOut: false }
+  }
+  const args = ["--repo", tmp, "--board", file]
+  const result = await run(args, { command: (argv) => withRun(orca, () => tidyMain(argv)), env: { ORCA_TERMINAL_HANDLE: "t-other" } })
+  assert.equal(result.code, 1)
+  assert.match(result.stderr, /NOT-MAIN main=main caller=other/)
+  assert.deepEqual([items().length, existsSync(stateFile())], [2, false])
+})
+
+test("모르는 동사나 남는 인자는 정리하지 않고 사용법 오류로 끝난다", async () => {
+  save(onPr("a"))
+  for (const args of [["none"], ["undo", "more"], ["pick", "1", "2"]]) assert.equal((await command(args)).code, 2, args.join(" "))
+  assert.equal(existsSync(stateFile()), false)
+})
+
+// 요청 기록은 받는 저장소에 있다. 받은 요청의 항목이면 tmp, 보낸 요청의 항목이면 recv 다
+const RECV = () => join(tmp, "recv")
+const record = (repo: string, state: string, items: Json) => {
+  mkdirSync(join(repo, ".orch/state/requests"), { recursive: true })
+  writeFileSync(
+    join(repo, ".orch/state/requests/R1.json"),
+    JSON.stringify({
+      id: "R1",
+      number: 1,
+      title: "요청",
+      state,
+      from: { repo: "/x", run: null },
+      repo,
+      body: "내용",
+      reason: null,
+      to_run: "r",
+      board: { to: "x", from: "x", ...items },
+      history: [{ at: "2026-12-20T00:00:00Z", state, reason: null, run: null }],
+    }),
+  )
+}
+const sentItem = (rest: Json): Json => ({ id: "req-recv-1", title: "요청", status: "wait", "request-to": RECV(), ...rest })
+const recvRepo = () => {
+  mkdirSync(RECV())
+  gitRepo(RECV())
+}
+const target = () => step(`받는 곳: ${RECV()}`, false)
+
+for (const [name, to, status] of [
+  ["끝났으면 닫는다", "req-x-1", "done"],
+  ["다른 항목의 것이면 닫지 않는다", "req-x-9", "wait"],
+])
+  test(`받은 요청의 항목은 단계를 모두 끝냈을 때 요청 기록이 ${name}`, async () => {
+    save({ id: "req-x-1", title: "받은 요청", status: "wait", "request-from": "/x", details: [step("1. 점검", true)] })
+    record(tmp, "done", { to })
+    await tidy()
+    assert.equal(byId("req-x-1")!.status, status)
+  })
+
+test("보낸 요청이 끝났으면 시작하지 않은 기본 단계는 빼고, 그 답을 기다리던 단계만 끝내 닫는다", async () => {
+  recvRepo()
+  const seed = withRun(repoRunner, () => defaultMilestones(tmp))!
+  record(RECV(), "done", { from: "req-recv-1" })
+  save(sentItem({ stages: seed.stages, details: [target(), ...seed.details.map((text) => step(text, false))] }))
+  await tidy()
+  assert.deepEqual([byId("req-recv-1")!.status, byId("req-recv-1")!.details, byId("req-recv-1")!.stages], ["done", [target()], undefined])
+  nextDay()
+  save(sentItem({ absorbed: ["work"], details: [target(), step("1. 문서", true), step("2. [wait: req-recv-1 완료] 답 확인", false)] }))
+  await tidy()
+  assert.deepEqual([byId("req-recv-1")!.status, byId("req-recv-1")!.details], ["done", [target(), step("1. 문서", true), step("2. [wait: req-recv-1 완료] 답 확인", true)]])
+})
+
+for (const [name, details] of [
+  ["다른 일을 먼저 해야 하는", [step("1. 문서", false), step("2. [wait: req-recv-1 완료] 답 확인", false)]],
+  ["그 답을 이미 확인한", [step("1. [wait: req-recv-1 완료] 답 확인", true), step("2. 문서", false)]],
+] as [string, Json[]][])
+  test(`보낸 요청의 항목은 ${name} 항목과 합치지 않는다`, async () => {
+    recvRepo()
+    const seed = withRun(repoRunner, () => defaultMilestones(tmp))!
+    record(RECV(), "accepted", { from: "req-recv-1" })
+    save(sentItem({ stages: seed.stages, details: [target(), ...seed.details.map((text) => step(text, false))] }), { id: "work", title: "일", status: "doing", details })
+    await tidy()
+    assert.equal(items().length, 2)
+  })

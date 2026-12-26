@@ -7,8 +7,8 @@ import { writeFileSync } from "node:fs"
 import { join } from "node:path"
 import { describe } from "node:test"
 import { test } from "../../tests/helpers/repo-path-test.ts"
-import { readRecords } from "../lib/distribution/handoff-records.ts"
-import { A, world, handoff, syncB, syncA, items, ok, rawBox, handedOver, giveBack, pullAsked, remoteLog, ledger } from "../../tests/helpers/handoff-world.ts"
+import { readRecords, writeRecord } from "../lib/distribution/handoff-records.ts"
+import { A, SUMMARY, world, handoff, asMac, gitIn, syncB, syncA, items, ok, rawBox, handedOver, giveBack, pullAsked, remoteLog, ledger } from "../../tests/helpers/handoff-world.ts"
 
 describe("넘겨받은 기능을 원래 맥으로 되돌린다", () => {
   test("worker 를 멈추고 하던 변경을 진행 중 커밋으로 push 한 뒤 넘긴 맥으로 보내고, 넘긴 맥은 되돌아온 기능으로 적는다", async () => {
@@ -111,5 +111,127 @@ describe("넘겨받은 기능을 원래 맥으로 되돌린다", () => {
     ok(back)
     assert.match(String(back.stdout), /^HANDOFF-STOPPED issue-7 wt-b$/m)
     assert.equal(rawBox(w).closed, undefined)
+  })
+})
+
+describe("되돌릴 인계를 고르고 이어 간다", () => {
+  const received = (w: { b: { repo: string } }) => readRecords(w.b.repo).find((r) => r.role === "receive")!
+  const boundary = (w: { b: { repo: string } }, peers: Array<Record<string, string>>) => writeFileSync(join(w.b.repo, ".orch", "peer-boundary.json"), JSON.stringify({ version: 1, peers }))
+  const C = { id: "env-c", environment: "mac-c", coordinator: "term_cccc" }
+
+  test("다른 기능을 나중에 넘겨받았어도 이 항목의 인계를 되돌린다", async () => {
+    const w = await handedOver()
+    const mine = received(w)
+    await asMac(w, w.b, () => writeRecord(w.b.repo, { ...mine, id: "ho-20991224000000-abcd", item: "issue-8", issue: mine.issue.replace(/7$/, "8"), recordedAt: "2099-12-24T00:00:00.000Z" }))
+    ok(await giveBack(w))
+    assert.deepEqual(
+      readRecords(w.b.repo)
+        .filter((r) => r.role === "receive")
+        .map((r) => [r.item, Boolean(r.pullDoneAt)])
+        .sort(),
+      [
+        ["issue-7", true],
+        ["issue-8", false],
+      ],
+    )
+  })
+
+  test("받은 뒤 항목의 이름이 바뀌었으면 이슈로 받은 인계를 찾는다", async () => {
+    const w = await handedOver()
+    await asMac(w, w.b, () => writeRecord(w.b.repo, { ...received(w), item: "옛-이름" }))
+    assert.match(String((await giveBack(w)).stdout), /^HANDOFF-SENT issue-7 /m)
+  })
+
+  test("보드에 없는 항목이거나 받기를 마치지 않은 인계거나 등록에서 빠진 상대면 worker 를 멈추지 않고 이유를 알린다", async () => {
+    const w = await handedOver()
+    pullAsked(w)
+    const refused = async (why: RegExp, item = "issue-7") => {
+      const done = await handoff(w.b, item, "--return")
+      assert.equal(done.status, 1)
+      assert.match(String(done.stdout), why)
+      assert.equal(rawBox(w).closed, undefined)
+    }
+    await refused(/^HANDOFF-REFUSED 보드에 항목이 없다: gone$/m, "gone")
+    const done = received(w)
+    await asMac(w, w.b, () => writeRecord(w.b.repo, { ...done, state: "registered" }))
+    await refused(/^HANDOFF-REFUSED 받은 인계 ho-\S+ 의 회신이 아직 끝나지 않았다/m)
+    await asMac(w, w.b, () => writeRecord(w.b.repo, done))
+    boundary(w, [C])
+    await refused(/^HANDOFF-REFUSED 받은 인계 ho-\S+ 의 상대\(env-a\)가 이 저장소에 등록한 상대가 아니다$/m)
+  })
+
+  test("push 까지 하고 보내지 못했으면 마친 것으로 적지 않고, 다시 부르면 그 뒤의 변경을 섞지 않고 같은 인계를 보낸다", async () => {
+    const w = await handedOver()
+    pullAsked(w)
+    const stuck = await handoff({ ...w.b, env: { ...w.b.env, FAKE_ORCA_FAIL: "1" } }, "issue-7", "--return")
+    assert.equal(stuck.status, 1)
+    assert.equal(received(w).pullDoneAt, undefined)
+    writeFileSync(join(w.wtB, "later.txt"), "그 뒤의 변경\n")
+    ok(await giveBack(w))
+    assert.equal(remoteLog(w), "work")
+    assert.match(gitIn(w, w.wtB, "status", "--porcelain"), /later\.txt/)
+    assert.ok(received(w).pullDoneAt)
+  })
+
+  test("되돌림 실패를 알리지 못했으면 알린 것으로 적지 않고 다음에 다시 알린다", async () => {
+    const w = await handedOver()
+    writeFileSync(join(w.wtB, "half.txt"), "secretword 설정\n")
+    pullAsked(w)
+    await handoff({ ...w.b, env: { ...w.b.env, FAKE_ORCA_FAIL: "1" } }, "issue-7", "--return")
+    assert.equal(received(w).pullFailedReason, undefined)
+    await giveBack(w)
+    assert.match(rawBox(w).messages.at(-1)!.subject, /^\[orch 되돌림 실패\] /)
+    assert.equal(received(w).pullFailedReason, "private-words")
+  })
+
+  test("이미 끝난 worker 는 멈추지 않고, 띄운 기록이 없는 worker 는 지금 Run 에서 찾는다", async () => {
+    const w = await handedOver()
+    const [item] = items(w.b)
+    const row = (name: string, dispatch: string, branch?: string) => ({ role: "impl", worktree: `wt-${name}`, status: "done", dispatch, ...(branch ? { branch } : {}) })
+    writeFileSync(w.b.board, JSON.stringify({ items: [{ ...item, workers: [...(item.workers as unknown[]), row("done", "ctx_2", "feat/x"), row("plain", "ctx_3")] }] }))
+    const worker = (id: string, handle: string) => ({ run: "run_b", dispatchId: id, dispatchStatus: "running", agentTerminalHandle: handle })
+    writeFileSync(w.box, JSON.stringify({ ...rawBox(w), workers: [worker("ctx_1", "term_worker"), worker("ctx_2", "term_done"), worker("ctx_3", "term_plain")] }))
+    ok(await giveBack(w, "--run", "run_b"))
+    assert.deepEqual(rawBox(w).closed, ["term_worker"])
+    assert.doesNotMatch(rawBox(w).messages.at(-1)!.body, /함께 push 한 브랜치/, "브랜치가 없는 worker 는 적지 않는다")
+  })
+
+  test("가져오기 요청을 받았는데 worker 의 터미널을 닫지 못하면 --sync 는 이유를 알리고 끝까지 돌며 다음에 다시 한다", async () => {
+    const w = await handedOver()
+    pullAsked(w)
+    const stuck = await syncB(w, { FAKE_ORCA_CLOSE_FAIL: "1" })
+    ok(stuck)
+    assert.match(String(stuck.stdout), /^HANDOFF-WAIT issue-7 가져오기 요청의 되돌림을 하지 못했다: issue-7 의 worker\(wt-b\)를 멈추지 못했다/m)
+    // 질문 전달만 보는 틱은 GitHub 에 닿지 않으므로 되돌리지 않는다
+    ok(await handoff(w.b, "--sync", "--run", "run_b", "--relay-only"))
+    assert.equal(received(w).pullDoneAt, undefined)
+    assert.match(String((await syncB(w)).stdout), /^HANDOFF-SENT issue-7 /m)
+  })
+
+  test("비공개 낱말 목록이 없어 되돌리지 못했으면 맥이 다시 요청할 때까지 --sync 가 되풀이하지 않는다", async () => {
+    const w = await handedOver()
+    pullAsked(w)
+    const words = { ORCH_PRIVATE_WORDS: join(w.root, "no-words.txt") }
+    assert.match(String((await syncB(w, words)).stdout), /^HANDOFF-RETURN-FAILED issue-7 /m)
+    assert.doesNotMatch(String((await syncB(w, words)).stdout), /HANDOFF-RETURN-FAILED|HANDOFF-WAIT/)
+  })
+
+  test("되돌아온 인계를 받아도 이 맥이 넘긴 다른 이슈의 인계와 아직 준비 중인 인계는 닫지 않는다", async () => {
+    const w = await handedOver()
+    const [sent] = readRecords(w.a.repo)
+    const other = { ...sent, state: "sent" as const, note: undefined, item: "feat-b", summary: SUMMARY }
+    await asMac(w, w.a, () => {
+      writeRecord(w.a.repo, { ...other, id: "ho-20261224000000-aaaa", issue: sent.issue.replace(/7$/, "8") })
+      writeRecord(w.a.repo, { ...other, id: "ho-20261224000000-bbbb", state: "preparing" })
+    })
+    ok(await giveBack(w))
+    assert.match(String((await syncA(w)).stdout), /^HANDOFF-RECEIVED /m)
+    assert.deepEqual(
+      readRecords(w.a.repo)
+        .filter((r) => r.item === "feat-b")
+        .map((r) => r.state)
+        .sort(),
+      ["preparing", "sent"],
+    )
   })
 })

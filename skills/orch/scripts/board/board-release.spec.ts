@@ -12,7 +12,9 @@ import { fileURLToPath } from "node:url"
 import { afterEach, beforeEach, describe, test } from "node:test"
 import { withGitHub } from "../lib/github/port.ts"
 import type { PrFacts } from "../lib/github/types.ts"
+import { boardWriteSeam } from "../lib/board/board-file.ts"
 import { setRecord, updateFollowState } from "../lib/board/board-follow-state.ts"
+import { registerRun } from "../lib/coordinator/loop.ts"
 import { withRun, type RunOptions, type RunResult, type Runner } from "../lib/proc.ts"
 import { main as entry } from "../../bin/orch.ts"
 import { MemoryGitHub } from "../../tests/fixtures/github-memory-model.ts"
@@ -32,12 +34,15 @@ let tmp: string
 let board: string
 let states: Record<string, PrFacts>
 let calls: { method: string; args: unknown[] }[]
+// 로컬에 아직 없는 커밋. 그 커밋을 받아 올 수 있는 원격 ref 마다 적는다
+let remote: Record<string, string>
 beforeEach(() => {
   tmp = realpathSync(mkdtempSync(join(tmpdir(), "board-release-")))
   mkdirSync(join(tmp, ".git"))
   board = join(tmp, "board.json")
   states = {}
   calls = []
+  remote = {}
 })
 afterEach(() => rmSync(tmp, { recursive: true, force: true }))
 
@@ -46,12 +51,28 @@ function history(argv: string[], opts: RunOptions, refuse: Runner): RunResult {
   const args = argv[0] === "git" && argv[1] === "-C" ? argv.slice(3) : argv.slice(1)
   const done = (code: number): RunResult => ({ code, stdout: "", stderr: "", timedOut: false })
   const at = (oid: string) => Object.values(commits).indexOf(oid)
-  if (argv[0] === "git" && args[0] === "cat-file" && args[1] === "-e") return done(at(args[2].replace(/\^\{commit\}$/, "")) >= 0 ? 0 : 1)
+  if (argv[0] === "git" && args[0] === "cat-file" && args[1] === "-e") {
+    const oid = args[2].replace(/\^\{commit\}$/, "")
+    return done(at(oid) >= 0 && !Object.values(remote).includes(oid) ? 0 : 1)
+  }
+  if (argv[0] === "git" && args.slice(0, 3).join(" ") === "fetch -q origin") {
+    delete remote[args[3] ?? ""]
+    return done(0)
+  }
   if (argv[0] === "git" && args[0] === "merge-base" && args[1] === "--is-ancestor") {
     const [ancestor, target] = [at(args[2]), at(args[3])]
     return done(ancestor >= 0 && target >= 0 && ancestor <= target ? 0 : 1)
   }
+  if (argv[0] === "other-run-orca") return otherRun(argv)
   return repoGit(refuse)(argv, opts)
+}
+
+// 메인이 따로 있는 저장소에서 다른 Run 의 세션이 부른 것으로 답하는 Orca
+function otherRun(argv: string[]): RunResult {
+  const runs = ["main", "other"].map((id) => ({ id, coordinator_handle: `t-${id}` }))
+  const terminals = runs.map((run) => ({ handle: run.coordinator_handle, agentIdentity: "codex" }))
+  const result = argv.includes("run-list") ? { runs } : argv.includes("run-current") ? { run: { id: "other" } } : { terminals }
+  return { code: 0, stdout: JSON.stringify({ ok: true, result }), stderr: "", timedOut: false }
 }
 
 // during 은 첫 GitHub 조회 때 한 번 부른다. 조회하는 사이 다른 명령이 보드를 고친 경우를 재현한다
@@ -274,7 +295,7 @@ describe("board-release", () => {
   })
 
   test("--release 와 --pr 을 함께 주거나 둘 다 주지 않으면 사용법 오류다", async () => {
-    for (const args of [[], ["--release", "1", "--pr", "2"], ["--pr", "x"]]) {
+    for (const args of [[], ["--release", "1", "--pr", "2"], ["--pr", "x"], ["--release", "x"]]) {
       const r = await release([], args)
       assert.equal(r.code, 2, `${args.join(" ")}: ${r.result.stderr}`)
     }
@@ -375,4 +396,148 @@ test("진입점의 orch board release 가 board-release.ts 를 짧은 출력으�
   assert.equal(done.code, 0, done.stderr)
   assert.deepEqual(done.stdout.trim().split("\n"), ["BOARD a release PR 7 done", "BOARD-RELEASE 1"])
   assert.equal((JSON.parse(readFileSync(board, "utf8")) as { items: Json[] }).items[0].status, "done")
+})
+
+describe("릴리스에 들지 않은 일을 끝내지 않는다", () => {
+  const RELEASED = { state: "MERGED", mergeCommit: { oid: commits.release }, headRefOid: commits.release }
+  const IN = { state: "MERGED", mergeCommit: { oid: commits.feature } }
+  const LATER = { state: "MERGED", mergeCommit: { oid: commits.later } }
+  // 7 은 다른 저장소의 worker 가 맡은 PR 이고 9 는 이 저장소의 PR 이다
+  const theirs = () => {
+    mkdirSync(join(tmp, ".orch/state"), { recursive: true })
+    writeFileSync(join(tmp, ".orch/state/launch-history.jsonl"), JSON.stringify({ at: "2026-01-01T00:00:00Z", dispatch: "d-mine", worktree: join(tmp, "w-mine"), spec: join(tmp, "x.md") }))
+    const row = (worktree: string, dispatch: string, pr: number): Json => ({ role: "impl", worktree, dispatch, pr, status: "done", at: "2026-01-01T00:00:00Z", endedAt: "2026-01-01T01:00:00Z" })
+    return [row("w-mine", "d-mine", 9), row("w-other", "d-other", 7)]
+  }
+  const exclude = (id: string, pr: string) =>
+    withRun(
+      repoGit(() => ({ code: 1, stdout: "", stderr: "", timedOut: false })),
+      () => updateFollowState(tmp, (state) => setRecord(state, id, pr, { state: "ignored", mergedAt: "", stages: [], notified: null })),
+    )
+  const staged = (extra: Json = {}): Json => ({ id: "a", status: "doing", pr: 7, stages: STAGES, details: four(3), ...extra })
+  const release100 = ["--release", "100"]
+  type Case = { name: string; item: () => Json; args: string[]; prs?: Record<string, PrFacts> }
+
+  const kept: Case[] = [
+    { name: "이미 끝난 항목의 끝나지 않은 release 꼬리표는", item: () => ({ id: "a", status: "done", details: [step("1. 반영 (#7 release)", false)] }), args: ["--pr", "7"] },
+    { name: "같은 PR 의 머지와 배포 꼬리표는", item: () => ({ id: "a", status: "doing", details: [step("1. 머지 (#7 merge)", false), step("2. 배포 (#7 deploy)", false)] }), args: ["--pr", "7"] },
+    {
+      name: "다른 저장소의 worker 가 맡은 PR 의 release 꼬리표는",
+      item: () => ({ id: "a", status: "doing", workers: theirs(), details: [step("1. 반영 (#7 release)", false)] }),
+      args: ["--pr", "7"],
+    },
+    { name: "릴리스 단계가 없는 항목은", item: () => staged({ stages: "pr=1,merge=2", details: four(1) }), args: ["--pr", "7"] },
+    { name: "릴리스 단계를 이미 끝내고 뒤 단계가 남은 항목은", item: () => staged({ details: [...four(4), step("5. 사용자 확인", false)] }), args: ["--pr", "7"] },
+    {
+      name: "다른 저장소의 같은 번호 PR 만 릴리스에 들고 제 PR 은 들지 않은 항목은",
+      item: () => staged({ pr: "7, 9", "merged-pr": "7, 9", workers: theirs() }),
+      args: release100,
+      prs: { "7": IN, "9": LATER },
+    },
+    { name: "merged-pr 칸에 다른 저장소의 같은 번호 PR 만 든 항목은", item: () => staged({ pr: 9, "merged-pr": "7, 9", workers: theirs() }), args: ["--pr", "7"] },
+    {
+      name: "제외한 PR 이 merged-pr 칸에 남은 항목은",
+      item: () => {
+        exclude("a", "7")
+        return staged({ pr: 9, "merged-pr": "7, 9" })
+      },
+      args: ["--pr", "7"],
+    },
+  ]
+  for (const { name, item, args, prs } of kept)
+    test(`${name} 그대로 둔다`, async () => {
+      Object.assign(states, { "100": RELEASED, ...prs })
+      const before = item()
+      const r = await release([before], args)
+      assert.equal(r.code, 0, r.result.stderr)
+      assert.deepEqual(r.board.a, before)
+    })
+
+  const failed: Case[] = [
+    { name: "항목의 PR 을", item: () => staged(), args: release100 },
+    { name: "release 꼬리표의 PR 을", item: () => ({ id: "a", status: "doing", details: [step("1. 반영 (#7 release)", false)] }), args: release100 },
+    { name: "pr 칸에 남은 다른 PR 을", item: () => staged({ pr: "7, 9" }), args: release100, prs: { "7": IN } },
+  ]
+  for (const { name, item, args, prs } of failed)
+    test(`${name} 읽지 못하면 릴리스에 들지 않은 것으로 보지 않고 1 로 끝난다`, async () => {
+      Object.assign(states, { "100": RELEASED, ...prs })
+      const before = item()
+      const r = await release([before], args)
+      assert.equal(r.code, 1, r.result.stdout)
+      assert.deepEqual(r.board.a, before)
+    })
+
+  const ended: Case[] = [
+    { name: "다른 저장소의 PR 을 그 저장소가 이미 반영한 항목", item: () => staged({ pr: "7, 9", "merged-pr": 7, workers: theirs() }), args: ["--pr", "9"] },
+    { name: "릴리스에 들지 않은 앞 PR 을 이미 반영한 항목", item: () => staged({ pr: "7, 9", "merged-pr": 9 }), args: ["--pr", "7"] },
+    { name: "남은 PR 을 모두 --pr 로 준 항목", item: () => staged({ pr: "7, 9" }), args: ["--pr", "7", "--pr", "9"] },
+  ]
+  for (const { name, item, args } of ended)
+    test(`${name}은 GitHub 를 묻지 않고 끝낸다`, async () => {
+      const r = await release([item()], args)
+      assert.equal(r.code, 0, r.result.stderr)
+      assert.equal(r.board.a.status, "done")
+      assert.deepEqual(calls, [])
+    })
+
+  test("이미 끝난 release 꼬리표의 PR 은 묻지 않아, 읽지 못해도 남은 꼬리표를 끝낸다", async () => {
+    Object.assign(states, { "100": RELEASED, "7": IN })
+    const r = await release([{ id: "a", status: "doing", details: [step("1. 앞 반영 (#6 release)", true), step("2. 반영 (#7 release)", false)] }], release100)
+    assert.equal(r.code, 0, r.result.stderr)
+    assert.deepEqual(
+      (r.board.a.details as Json[]).map((line) => line.done),
+      [true, true],
+    )
+  })
+
+  for (const [name, facts, from] of [
+    // 가짜 git 은 참조 이름 없이 origin 을 받은 것을 빈 이름으로 본다
+    ["머지된 릴리스 PR 의 머지 커밋이 아직 없으면 origin 을 받아", RELEASED, ""],
+    ["열린 릴리스 PR 의 head 커밋이 아직 없으면 그 PR 의 head 를 받아", { state: "OPEN", mergeCommit: null, headRefOid: commits.release }, "refs/pull/100/head"],
+    ["아직 머지되지 않은 릴리스 PR 은 head 커밋으로", { state: "OPEN", mergeCommit: null, headRefOid: commits.release }, null],
+  ] as [string, PrFacts, string | null][])
+    test(`${name} 릴리스에 든 PR 을 찾는다`, async () => {
+      Object.assign(states, { "100": facts, "7": IN })
+      if (from !== null) remote[from] = commits.release
+      const r = await release([staged()], release100)
+      assert.equal(r.code, 0, r.result.stderr)
+      assert.equal(r.board.a.status, "done")
+    })
+
+  test("릴리스 커밋을 받아 오지 못하면 든 PR 이 없는 것으로 보지 않고 1 로 끝난다", async () => {
+    Object.assign(states, { "100": RELEASED, "7": IN })
+    remote["없는 원격"] = commits.release
+    const r = await release([staged()], release100)
+    assert.equal(r.code, 1, r.result.stdout)
+    assert.deepEqual(r.board.a, staged())
+  })
+
+  test("보드가 저장을 거절하면 끝냈다고 알리지 않고 1 로 끝난다", async () => {
+    boardWriteSeam.before = () => ({ ok: false, refusal: { kind: "invalid", message: "거절" }, warnings: [] })
+    try {
+      for (const item of [staged(), { id: "a", status: "doing", details: [step("1. 반영 (#7 release)", false)] }]) {
+        const r = await release([item], ["--pr", "7"], { ORCH_OUTPUT: "short" })
+        assert.equal(r.code, 1)
+        assert.equal(r.result.stdout, "")
+        assert.deepEqual(r.board.a, item)
+      }
+    } finally {
+      delete boardWriteSeam.before
+    }
+  })
+
+  test("메인이 아닌 Run 은 보드를 고치지 못하고, 바뀔 것을 미리 보는 --dry-run 은 할 수 있다", async () => {
+    withRun(
+      repoGit(() => ({ code: 1, stdout: "", stderr: "", timedOut: false })),
+      () => ["main", "other"].forEach((run, i) => registerRun(tmp, run, null, false, `t-${run}`, `2026-01-01T0${i}:00:00Z`)),
+    )
+    const env = { ORCA: "other-run-orca", ORCA_TERMINAL_HANDLE: "t-other" }
+    const r = await release([staged()], ["--pr", "7"], env)
+    assert.equal(r.code, 1)
+    assert.match(r.result.stderr, /NOT-MAIN main=main caller=other/)
+    assert.deepEqual(r.board.a, staged())
+    const dry = await release([staged()], ["--pr", "7", "--dry-run"], env)
+    assert.equal(dry.code, 0, dry.result.stderr)
+    assert.match(dry.result.stdout, /a -> done/)
+  })
 })

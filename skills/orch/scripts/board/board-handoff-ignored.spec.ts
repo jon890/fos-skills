@@ -6,6 +6,7 @@ import { test } from "node:test"
 import { MemoryGitHub } from "../../tests/fixtures/github-memory-model.ts"
 import { asMac, box, gitIn, giveBack, handedOver, handoff, items, ok, rawBox, send, SUMMARY, syncA, syncB, world, type Mac, type World } from "../../tests/helpers/handoff-world.ts"
 import { followStateFile, peekFollowState, setRecord, updateFollowState } from "../lib/board/board-follow-state.ts"
+import { boardWriteSeam } from "../lib/board/board-file.ts"
 import { ignoredPrs, releaseIgnored } from "../lib/board/board-unmatched.ts"
 import { parseMessage, readRecords, writeRecord } from "../lib/distribution/handoff-records.ts"
 import { withGitHub } from "../lib/github/port.ts"
@@ -125,12 +126,24 @@ test("자동 반영을 되돌린 뒤 제외한 PR 도 함께 넘긴다", async (
 test("받은 맥에 있던 항목의 merged-pr 에서도 제외한 PR 만 뺀다", async () => {
   const w = world()
   await ignore(w, w.a, "feat-a", "12")
-  writeFileSync(w.b.board, JSON.stringify({ items: [{ id: "mine", title: "먼저 있던 항목", status: "wait", issue: items(w.a)[0].issue, "merged-pr": "11, 12" }] }))
+  writeFileSync(
+    w.b.board,
+    JSON.stringify({
+      items: [
+        { id: "other", title: "다른 일", status: "wait", "merged-pr": "12, 21" },
+        { id: "mine", title: "먼저 있던 항목", status: "wait", issue: items(w.a)[0].issue, "merged-pr": "11, 12" },
+      ],
+    }),
+  )
   await asMac(w, w.b, () => updateFollowState(w.b.repo, (state) => setRecord(state, "mine", "12", { state: "linked", mergedAt: "", stages: [], notified: null })))
   ok(await send(w))
   ok(await syncB(w))
   assert.deepEqual(await ignored(w, w.b, "mine"), ["12"])
-  assert.equal(String(items(w.b)[0]["merged-pr"]), "11")
+  assert.deepEqual(
+    items(w.b).map((item) => String(item["merged-pr"])),
+    ["12, 21", "11"],
+    "다른 항목의 칸을 읽거나 고치지 않는다",
+  )
 })
 
 test("받은 맥이 제외를 풀고 되돌리면 회신을 처리하지 않은 넘긴 맥에서도 풀린다", async () => {
@@ -314,4 +327,94 @@ test("되돌릴 때 연결 기록이 깨졌으면 worker 를 멈추지 않고 �
   assert.match(String((await syncA(w)).stdout), /^HANDOFF-RETURN-FAILED feat-a /m)
   await store(w, w.b, "{}")
   assert.match(String((await syncB(w)).stdout), /^HANDOFF-SENT issue-7 /m)
+})
+
+test("되돌아온 인계를 맡지 못한 동안 새 번호와 함께 다시 와도 그 사이 다시 제외한 PR 을 풀지 않는다", async () => {
+  const w = await handedOver({ prepare: (made) => ignore(made, made.a, "feat-a", "12") })
+  assert.equal(await asMac(w, w.b, () => releaseIgnored(w.b.repo, "issue-7", "12")), true)
+  ok(await giveBack(w))
+  const state = readFileSync(w.gh, "utf8")
+  const hidden = JSON.parse(state)
+  for (const issue of Object.values(hidden.issues) as Array<{ comments: unknown[] }>) issue.comments.pop()
+  writeFileSync(w.gh, JSON.stringify(hidden))
+  assert.match(String((await syncA(w)).stdout), /^HANDOFF-WAIT issue-7 맡음 댓글을 달지 못해/m)
+  writeFileSync(w.gh, state)
+  await ignore(w, w.a, "issue-7", "12")
+  await ignore(w, w.b, "issue-7", "14")
+  // 새 번호가 든 메시지를 앞 메시지보다 먼저 처리하게 한다. 앞 메시지가 남아 있으면 그 메시지로 이미 맡는다
+  writeFileSync(w.box, JSON.stringify({ ...rawBox(w), messages: [] }))
+  ok(await giveBack(w))
+  assert.match(String((await syncA(w)).stdout), /^HANDOFF-RECEIVED issue-7 /m)
+  assert.deepEqual(await ignored(w, w.a, "issue-7"), ["12", "14"])
+})
+
+test("제외 목록을 적지 않는 옛 버전이 이미 맡은 인계는 업데이트한 뒤 다시 와도 이 맥의 제외를 풀지 않는다", async () => {
+  const w = await handedOver({ prepare: (made) => ignore(made, made.a, "feat-a", "12") })
+  assert.equal(await asMac(w, w.b, () => releaseIgnored(w.b.repo, "issue-7", "12")), true)
+  ok(await giveBack(w))
+  ok(await syncA(w))
+  const received = readRecords(w.a.repo).find((record) => record.role === "receive")!
+  writeRecord(w.a.repo, { ...received, ignoredAdopted: undefined })
+  await ignore(w, w.a, "issue-7", "12")
+  ok(await giveBack(w))
+  ok(await syncA(w))
+  assert.deepEqual(await ignored(w, w.a, "issue-7"), ["12"])
+})
+
+test("같은 인계가 여러 번 와도 앞에서 적은 번호를 기억해 그 사이 푼 PR 을 다시 제외하지 않는다", async () => {
+  const w = world()
+  await ignore(w, w.a, "feat-a", "12")
+  ok(await send(w))
+  ok(await syncB(w))
+  await ignore(w, w.a, "feat-a", "14")
+  ok(await send(w))
+  ok(await syncB(w))
+  assert.equal(await asMac(w, w.b, () => releaseIgnored(w.b.repo, "issue-7", "12")), true)
+  ok(await send(w))
+  ok(await syncB(w))
+  assert.deepEqual(await ignored(w, w.b, "issue-7"), ["14"])
+})
+
+test("다른 이슈나 다른 상대에게서 받은 옛 버전의 인계가 있어도 처음 넘기는 목록을 전부로 보낸다", async () => {
+  const w = world()
+  const base = { version: 1 as const, role: "receive" as const, state: "replied" as const, item: "x", branch: "", commit: "", summary: "", messages: [], updatedAt: "" }
+  const peer = { id: "env-b", environment: "mac-b", coordinator: "term_bbbb" }
+  const issue = String(items(w.a)[0].issue)
+  await asMac(w, w.a, () => {
+    writeRecord(w.a.repo, { ...base, id: "ho-20261224000000-aaaa", issue: issue.replace(/7$/, "8"), peer })
+    writeRecord(w.a.repo, { ...base, id: "ho-20261224000000-bbbb", issue, peer: { ...peer, id: "env-c" } })
+  })
+  await ignore(w, w.a, "feat-a", "12")
+  ok(await send(w))
+  assert.match(box(w).at(-1)!.body, /^ignored_prs: 12$/m)
+})
+
+test("다시 보내기 전에 제외를 푼 PR 은 함께 보낸 번호로 기억하지 않는다", async () => {
+  const w = world()
+  await ignore(w, w.a, "feat-a", "12")
+  await ignore(w, w.a, "feat-a", "13")
+  assert.equal((await send(w, { FAKE_ORCA_FAIL: "1" })).status, 1)
+  assert.equal(await asMac(w, w.a, () => releaseIgnored(w.a.repo, "feat-a", "12")), true)
+  ok(await send(w))
+  assert.deepEqual(readRecords(w.a.repo)[0].ignoredSent, ["13"])
+  // 보낸 번호를 적지 않은 옛 기록은 다시 보내도 적지 않는다
+  await asMac(w, w.a, () => writeRecord(w.a.repo, { ...readRecords(w.a.repo)[0], ignoredSent: undefined }))
+  ok(await send(w))
+  assert.equal(readRecords(w.a.repo)[0].ignoredSent, undefined)
+})
+
+test("받은 항목의 merged-pr 에서 제외한 PR 을 빼지 못하면 맡지 않고, 다음 --sync 가 다시 한다", async () => {
+  const w = world()
+  await ignore(w, w.a, "feat-a", "12")
+  writeFileSync(w.b.board, JSON.stringify({ items: [{ id: "mine", title: "먼저 있던 항목", status: "wait", issue: items(w.a)[0].issue, "merged-pr": "11, 12" }] }))
+  ok(await send(w))
+  boardWriteSeam.before = (_file, plan) => (typeof plan === "function" ? { ok: false, refusal: { kind: "invalid", message: "거절" }, warnings: [] } : undefined)
+  try {
+    assert.match(String((await syncB(w)).stdout), /^HANDOFF-WAIT .*제외한 PR 을 merged-pr 칸에서 빼지 못했다/m)
+  } finally {
+    delete boardWriteSeam.before
+  }
+  assert.equal(readRecords(w.b.repo)[0].state, "registered")
+  assert.match(String((await syncB(w)).stdout), /^HANDOFF-RECEIVED mine /m)
+  assert.equal(String(items(w.b)[0]["merged-pr"]), "11")
 })

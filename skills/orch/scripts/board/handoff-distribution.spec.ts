@@ -224,3 +224,62 @@ describe("분배에 쓰는 인계 확장", () => {
     assert.match(String(done.stdout), /^HANDOFF-DONE feat-a /m)
   })
 })
+
+describe("인계 준비 표시를 다는 자리", () => {
+  const add = (w: World, ...rows: Array<Record<string, unknown>>) =>
+    writeFileSync(w.a.board, JSON.stringify({ items: [...items(w.a), ...rows.map((row) => ({ title: "일", status: "wait", ...row }))] }))
+  const prepare = (w: World, id: string, ...args: string[]) => handoff(w.a, id, "--prepare", ...args)
+  const records = (w: World) => readRecords(w.a.repo).map((r) => [r.item, r.state, r.issue, r.branch])
+
+  test("다른 이슈의 인계가 진행 중이거나 이슈 없는 다른 항목의 준비 표시가 있어도 새 표시를 단다", async () => {
+    const w = world()
+    add(w, { id: "feat-b", issue: ISSUE.replace(/7$/, "8") }, { id: "none-1" }, { id: "none-2" })
+    ok(await send(w))
+    for (const id of ["feat-b", "none-1", "none-2"]) ok(await prepare(w, id, "--on", B.environment))
+    assert.deepEqual(records(w).sort(), [
+      ["feat-a", "sent", ISSUE, "feat/x"],
+      ["feat-b", "preparing", ISSUE.replace(/7$/, "8"), ""],
+      ["none-1", "preparing", "", ""],
+      ["none-2", "preparing", "", ""],
+    ])
+  })
+
+  test("같은 이슈의 다른 항목이 인계 중이거나 보드에 없는 항목이면 표시를 달지 않는다", async () => {
+    const w = world()
+    add(w, { id: "feat-c", issue: ISSUE })
+    ok(await send(w))
+    const [{ id }] = readRecords(w.a.repo)
+    const busy = await prepare(w, "feat-c", "--on", B.environment)
+    assert.match(String(busy.stdout), new RegExp(`^HANDOFF-REFUSED feat-c 에 끝나지 않은 인계 ${id} 가 있다$`, "m"))
+    assert.match(String((await prepare(w, "gone", "--on", B.environment)).stdout), /^HANDOFF-REFUSED 보드에 항목이 없다: gone$/m)
+    assert.equal(records(w).length, 1)
+  })
+
+  test("상대가 여럿이면 고른 상대의 표시를 달고, 다른 상대로 단 표시를 바꾸지 않는다", async () => {
+    const w = world()
+    const C = { id: "env-c", environment: "mac-c", coordinator: "term_cccc" }
+    writeFileSync(join(w.a.repo, ".orch", "peer-boundary.json"), JSON.stringify({ version: 1, peers: [C, { id: B.id, environment: B.environment, coordinator: B.coordinator }] }))
+    ok(await prepare(w, "feat-a", "--on", B.environment))
+    const refused = await prepare(w, "feat-a", "--on", C.environment)
+    assert.match(String(refused.stdout), /^HANDOFF-REFUSED feat-a 의 인계 준비 표시 ho-\S+ 가 다른 상대\(mac-b\)로 있다/m)
+    assert.deepEqual(
+      readRecords(w.a.repo).map((r) => r.peer.id),
+      [B.id],
+    )
+  })
+
+  test("보드에서 지워진 표시는 다시 달고, 거둘 때 항목이 가리키는 다른 인계 표시는 지우지 않는다", async () => {
+    const w = world()
+    ok(await prepare(w, "feat-a", "--on", B.environment))
+    const [{ id }] = readRecords(w.a.repo)
+    const mark = (handoffId: string | undefined) => writeFileSync(w.a.board, JSON.stringify({ items: [{ ...items(w.a)[0], handoff: handoffId }] }))
+    mark(undefined)
+    ok(await prepare(w, "feat-a", "--on", B.environment))
+    assert.equal(items(w.a)[0].handoff, id)
+    mark("ho-20261224000000-abcd")
+    ok(await prepare(w, "feat-a", "--cancel"))
+    assert.deepEqual([items(w.a)[0].handoff, readRecords(w.a.repo).length], ["ho-20261224000000-abcd", 0])
+    const none = await prepare(w, "feat-a", "--cancel")
+    assert.match(String(none.stdout), /^HANDOFF-REFUSED feat-a 에 지울 인계 준비 표시가 없다$/m)
+  })
+})
