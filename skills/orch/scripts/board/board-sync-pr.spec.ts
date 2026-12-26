@@ -653,6 +653,41 @@ describe("board-sync 마지막 PR 판정", () => {
     assert.deepEqual([load().stages.status, load().tagged.status, load().opened.status], ["done", "done", "done"])
   })
 
+  test("꼬리표가 있는 기능 항목도 결정에 답할 때 다른 PR 이 열려 있으면 doing 이고, 단계 worker 가 맡은 PR 이 머지되면 닫힌다", async () => {
+    Object.assign(states, { "5": "MERGED", "6": "OPEN" })
+    const details = [step("1. 기능 docs-consolidate", true), step("2. 머지 (#5 merge)", true), step("3. [ask] 저장 방식 결정", false)]
+    const r = await sync([
+      { id: "owned", status: "decide", pr: 6, "merged-pr": 5, details, workers: [worker("impl", "w", "d1", { pr: 6, "feature-steps": "1", status: "done" })] },
+      { id: "other", status: "decide", feature: "docs/features/a", pr: "5, 6", details },
+    ])
+    assert.equal(r.code, 0, r.result.stderr)
+    assert.ok(transact(board, () => ["owned", "other"].map((id) => ({ kind: "step", id, number: "3" }) as const)).ok)
+    assert.deepEqual([load().owned.status, load().other.status], ["doing", "doing"])
+    states["6"] = "MERGED"
+    writeFileSync(join(tmp, "state.json"), JSON.stringify(states))
+    for (let i = 0; i < 2; i++) assert.equal((await run(["--board", board, "--repo", tmp])).code, 0)
+    assert.deepEqual([load().owned.status, load().owned["merged-pr"]], ["done", "5, 6"])
+  })
+
+  test("PR 없는 완료 보고는 답하지 않은 [ask] 단계가 있어도 반영하고 decide 를 지킨다", async () => {
+    const item = (id: string, status: string) => ({
+      id,
+      status,
+      feature: "docs/features/a",
+      details: [step("1. 기능 spec", false), step("2. [ask] 저장 방식 결정", false)],
+      workers: [worker("impl", "w", `d-${id}`, { "feature-steps": "1", "feature-report": "pending", status: "done", endedAt: "2026-01-02" })],
+    })
+    const r = await sync([item("doing", "doing"), item("decide", "decide")])
+    assert.equal(r.code, 0, r.result.stderr)
+    assert.deepEqual(
+      Object.values(r.board).map((one) => [one.status, (one.details as Json[])[0].done, (one.workers as Json[])[0]["feature-report"]]),
+      [
+        ["doing", true, "done"],
+        ["decide", true, "done"],
+      ],
+    )
+  })
+
   test("PR 줄이 숨긴 옛 [ask] 기능 단계만 남은 decide 항목은 마지막 PR 이 머지되면 전처럼 닫힌다", async () => {
     states["5"] = "MERGED"
     const r = await sync([

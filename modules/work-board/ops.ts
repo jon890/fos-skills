@@ -45,7 +45,7 @@ import { isBoardPriority } from "./priority.ts"
 import type { AutoRecord, Board, DeclineMarker, Item, Line, Nested, PrRow, StepCheck, Worker } from "./board.schema.ts"
 import { NOTE, absorbedIds, prNumbers, reflectedPrs } from "../../skills/orch/scripts/core/board.ts"
 import { boardWorkerRows } from "../../skills/orch/scripts/core/board-workers.ts"
-import { featureStageLineHead, featureStageOfLine, nextStageLine, openFeatureStageLine, sameFeatureStage } from "../../skills/orch/scripts/core/feature-stages.ts"
+import { featureStageLineHead, featureStageOfLine, isFeatureItem, nextStageLine, openFeatureStageLine, sameFeatureStage } from "../../skills/orch/scripts/core/feature-stages.ts"
 import { STEP, parseEventTag, stageTag, withEventTag } from "../../extensions/work-board/hooks/event-tags.js"
 import { withStepMark, parseStepMark } from "../../extensions/work-board/hooks/step-marks.js"
 import { lineProblem, waitConditionProblem } from "../../extensions/work-board/hooks/line-rules.js"
@@ -840,7 +840,7 @@ function closeDecided(item: Item): void {
   if (item.status === "decide" && lines.length > 0 && lines.every((line) => line.done)) {
     const tags = lines.flatMap((line) => parseEventTag(line.text) ?? [])
     const reflected = new Set([...reflectedPrs(item), ...tags.filter((tag) => tag.event !== "pr").map((tag) => tag.pr)])
-    const pending = (item.feature || tags.length === 0) && [...prNumbers(item.pr)].some((pr) => !reflected.has(pr))
+    const pending = (isFeatureItem(item) || tags.length === 0) && [...prNumbers(item.pr)].some((pr) => !reflected.has(pr))
     item.status = prRowsOf(item).every(rowMerged) && !pending ? "done" : "doing"
     // decide 의 progress 는 고를 안을 적은 글이나 PR 줄을 세지 않은 값이다
     if (item.status === "doing") delete item.progress
@@ -1543,7 +1543,7 @@ function apply(a: A, board: Board, warn: Warn, now: Date): boolean | OpValue | U
     // 답하지 않은 결정이 남았는가. 이번에 더할 다음 단계 줄, 이번 머지가 끝낼 꼬리표 줄, PR 줄이 대신해 숨기는 단계 줄은 세지 않는다. 이번에 만들 PR 줄은 사본에 먼저 넣어 본다
     const shown = item.status === "decide" && a.prRows !== undefined ? structuredClone(item) : item
     if (shown !== item) applyDesign(shown, a.prRows, a.design!, mergedPr)
-    const closing = (tag: ReturnType<typeof parseEventTag>) => tag?.pr === pr && ["pr", "merge"].includes(tag!.event)
+    const closing = (tag: ReturnType<typeof parseEventTag>) => tag !== null && tag.pr === pr && ["pr", "merge"].includes(tag.event)
     const asking = lines.some((line) => !line.done && parseStepMark(line.text)?.mark === "ask" && !closing(parseEventTag(line.text)) && !hiddenStageLine(shown, line.text, line.done))
     // 더할 단계를 이미 맡은 열린 줄(미리 적은 `기능 implementation 2/4` 등)이 있으면 더하지 않고 그 줄을 다음 단계로 둔다
     // PR 줄이 있는 항목은 구현 이후를 PR 줄로 진행하므로 다음 구현 단계 줄을 더하지 않는다
