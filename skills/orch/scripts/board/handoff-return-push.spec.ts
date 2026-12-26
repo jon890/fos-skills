@@ -5,7 +5,7 @@ import assert from "node:assert/strict"
 import { readFileSync, writeFileSync } from "node:fs"
 import { join } from "node:path"
 import { describe, test, type TestContext } from "node:test"
-import { readRecords } from "../lib/distribution/handoff-records.ts"
+import { readRecords, SUMMARY_MAX } from "../lib/distribution/handoff-records.ts"
 import { boardCli, gitIn, handoff, syncA, ok, rawBox, handedOver, giveBack, pullAsked, remoteLog } from "../../tests/helpers/handoff-world.ts"
 
 describe("넘겨받은 기능을 원래 맥으로 되돌릴 때 하던 변경을 push 한다", () => {
@@ -32,6 +32,40 @@ describe("넘겨받은 기능을 원래 맥으로 되돌릴 때 하던 변경을
     const request = rawBox(w).messages.at(-1)!.body
     assert.match(request, /^branch: feat\/x-follow$/m)
     assert.match(request, /사용자 요청으로 맥으로 가져온다\. 함께 push 한 브랜치: feat\/x\.$/)
+  })
+
+  test("함께 push 한 브랜치 이름이 요약 길이를 넘으면 들어가는 만큼과 나머지 수를 적고, 되돌린 쪽에는 모두 낸다", async () => {
+    const w = await handedOver()
+    const names = Array.from({ length: 12 }, (_, i) => `feat/x-follow-with-a-rather-long-branch-name-${String(i).padStart(2, "0")}`)
+    for (const [i, name] of names.entries()) {
+      gitIn(w, w.b.repo, "branch", name, "feat/x")
+      ok(await boardCli(w.b, "worker-add", "issue-7", "follow", "--worktree", `gone-${i}`, "--branch", name))
+    }
+    // 마지막에 더한 줄의 브랜치가 항목의 대표 브랜치다
+    const others = ["feat/x", ...names.slice(0, -1)]
+    const back = await giveBack(w)
+    ok(back)
+    const [, summary, listed, rest] = /^(사용자 요청으로 맥으로 가져온다\. 함께 push 한 브랜치: (.+) 외 (\d+)개\.)$/m.exec(rawBox(w).messages.at(-1)!.body)!
+    const told = listed.split(", ")
+    assert.deepEqual(told, others.slice(0, told.length))
+    assert.equal(told.length + Number(rest), others.length)
+    assert.ok([...summary].length <= SUMMARY_MAX && [...summary].length + names[0].length + 2 > SUMMARY_MAX, "하나 더 적을 자리가 없을 때까지 적는다")
+    assert.ok(
+      String(back.stdout)
+        .split("\n")
+        .includes(`HANDOFF-PUSHED issue-7 ${others.join(", ")}`),
+      String(back.stdout),
+    )
+  })
+
+  test("함께 push 한 브랜치 이름에 비공개 낱말이 있으면 그 이름만 요약에서 빼고 수로 적는다", async () => {
+    const w = await handedOver()
+    for (const name of ["feat/secretword", "feat/x-last"]) {
+      gitIn(w, w.b.repo, "branch", name, "feat/x")
+      ok(await boardCli(w.b, "worker-add", "issue-7", "follow", "--worktree", `gone-${name.slice(5)}`, "--branch", name))
+    }
+    ok(await giveBack(w))
+    assert.match(rawBox(w).messages.at(-1)!.body, /함께 push 한 브랜치: feat\/x 외 1개\.$/)
   })
 
   test("워크트리는 깨끗하고 push 하지 않은 커밋만 있으면 진행 중 커밋 없이 그 커밋을 push 하고 되돌린다", async () => {

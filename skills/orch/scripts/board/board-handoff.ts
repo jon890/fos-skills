@@ -35,6 +35,7 @@
 //      걸리면 커밋하지 않는다. 검사는 여기서 했고 진행 중 변경은 저장소 훅을 통과하지 못할 수 있어 `--no-verify` 로 커밋한다.
 //   5. 브랜치를 push 하고 받은 인계 기록의 상대(원래 맥)로 송신한다. 요약은 `사용자 요청으로 맥으로 가져온다.` 다.
 //      항목의 worker 줄에 대표 브랜치와 다른 브랜치가 있으면 그 브랜치도 4 처럼 커밋해 push 하고 요약 끝에 `함께 push 한 브랜치: ...` 를 붙인다.
+//      요약에 다 들어가지 않으면 나머지는 `외 N개` 로 적는다. 이 명령의 출력(HANDOFF-PUSHED)에는 모두 적는다.
 //      송신에 성공하면 받은 기록에 pullDoneAt 을 적는다.
 //      push 하기 전에 origin 에 없는 커밋 전부(worker 가 이미 만든 커밋 포함)의 메시지, 파일 이름, 더한 줄을 비공개 낱말 검사에 넣는다.
 //   2 보다 먼저 독립 검증 기록과 제외한 PR 을 보낼 수 있는지 본다. 연결 기록을 읽지 못한 실패도 이유 낱말은 verification 이다. 새 낱말은 옛 버전이 메시지째 버린다.
@@ -76,7 +77,7 @@
 // 짧은 출력: HANDOFF-SENT <항목> <번호> <환경>, HANDOFF-PREPARED <항목> <번호> <환경>, HANDOFF-PREPARE-CANCELLED <항목> <번호>,
 //   HANDOFF-RECEIVED <항목> <번호>, HANDOFF-DONE <항목> <번호> <설명>,
 //   HANDOFF-WAIT <항목|번호> <이유>, HANDOFF-REFUSED <이유>, HANDOFF-SKIP <메시지 id> <이유>, 끝 줄 HANDOFF-SYNC <처리한 수>,
-//   HANDOFF-STOPPED <항목> <워크트리>, HANDOFF-WIP <항목> <커밋>, HANDOFF-RETURN-FAILED <항목> <번호> <이유>(보낸 쪽과 받은 쪽 모두),
+//   HANDOFF-STOPPED <항목> <워크트리>, HANDOFF-WIP <항목> <커밋>, HANDOFF-PUSHED <항목> <함께 push 한 브랜치>, HANDOFF-RETURN-FAILED <항목> <번호> <이유>(보낸 쪽과 받은 쪽 모두),
 //   HANDOFF-ADDRESS <상대 id> <옛 주소> <새 주소>, HANDOFF-PR-ROWS <항목> <설계 표로 맞춘 줄 또는 지시서에서 뺀 이유>,
 //   HANDOFF-VERIFICATION-WAIT <번호> <브랜치와 저장하지 못한 이유>,
 //   HANDOFF-UNOWNED <번호> <넘긴 뒤 어느 맥도 자동으로 맡지 않는 열린 PR 과 다음 할 일>,
@@ -834,9 +835,16 @@ export function returnHandoff(env: Env, itemId: string, runId: string | undefine
     const failed = pushWork(env, itemId, branch)
     if (failed) return fail(failed.reason, failed.detail)
   }
-  const also = others.length > 0 ? ` 함께 push 한 브랜치: ${others.join(", ")}.` : ""
-  const summary = summaryProblem(`${PULL_SUMMARY}${also}`) ? PULL_SUMMARY : `${PULL_SUMMARY}${also}`
-  return done(sendHandoff(env, itemId, peer.id, summary).code)
+  if (others.length === 0) return done(sendHandoff(env, itemId, peer.id, PULL_SUMMARY).code)
+  say(`HANDOFF-PUSHED ${itemId} ${others.join(", ")}`)
+  // 요약에 넣을 수 없는 이름(길이 한도를 넘거나 비공개 낱말이 든 것)은 수만 적는다
+  const summaryOf = (names: string[]): string => {
+    const rest = others.length - names.length
+    return `${PULL_SUMMARY} 함께 push 한 브랜치: ${names.join(", ")}${rest > 0 ? `${names.length > 0 ? " 외 " : ""}${rest}개` : ""}.`
+  }
+  const fits = (names: string[]): boolean => summaryProblem(summaryOf(names)) === null
+  const told = fits(others) ? others : others.reduce<string[]>((kept, name) => (fits([...kept, name]) ? [...kept, name] : kept), [])
+  return done(sendHandoff(env, itemId, peer.id, summaryOf(told)).code)
 }
 
 // ---- 수신 ----
