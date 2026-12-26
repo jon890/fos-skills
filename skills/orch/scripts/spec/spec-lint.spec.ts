@@ -2928,18 +2928,19 @@ describe("틀린 지시서를 통과시키거나 맞는 지시서를 막지 않�
     }
   })
 
-  test("따옴표나 공백이 낀 orch paths root 로 적은 첨부와, 그대로나 큰따옴표로 적은 남의 보드 항목 자료를 막는다", () => {
-    for (const root of ['"$(orch paths root)"', "$( orch paths root )", "'$(orch paths root)'"]) {
+  test("따옴표나 공백이 낀 orch paths root 로 적은 첨부와 남의 보드 항목 자료를 막고, 자기 항목의 자료는 통과한다", () => {
+    const quoted = ['"$(orch paths root)"', "$( orch paths root )", "'$(orch paths root)'"]
+    for (const root of quoted) {
       const r = lint([spec("spec-attach", `입력은 \`${root}/specs/attach/table.md\` 다`)])
       assert.equal(r.code, 1, `${root}\n${r.stdout}`)
       assert.match(r.stdout, /첨부: .*worker 사본 복사기가 풀지 못한다/)
     }
     const data = (path: string) => lint([spec("spec-data", `보드 항목 id: \`item-a\`\n자료는 \`${path}\` 에 둔다`)])
-    for (const root of ["$(orch paths root)", '"$(orch paths root)"']) {
+    for (const root of ["$(orch paths root)", ...quoted, "'$( orch paths root )'"]) {
       const r = data(`${root}/data/item-b/base.json`)
       assert.equal(r.code, 1, `${root}\n${r.stdout}`)
       assert.match(r.stdout, /자료: `data\/item-b` 는 `data\/item-a\/` 로 둔다/)
-      assert.equal(data(`${root}/data/item-a/base.json`).code, 0)
+      assert.equal(data(`${root}/data/item-a/base.json`).code, 0, root)
     }
   })
 

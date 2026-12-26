@@ -440,7 +440,7 @@ function legacyHandoffs(repo: Repo, line: string): string[] {
   }
   return found
 }
-const DATA_PATH = /(?:\.orch|paths root\)"?)\/data\/((?:<[^>\n]*>|[^\s`'"()/<])+)/g
+const DATA_PATH = /(?:\.orch|paths root\s*\)["']?)\/data\/((?:<[^>\n]*>|[^\s`'"()/<])+)/g
 const TEMP_HINT = "임시 폴더라 세션이 끝나거나 재부팅하면 사라진다. 내용을 지시서 본문에 옮기거나 저장소나 orch 폴더에 둔다"
 const GROK_HINT = "결제와 잠금 경로의 일에는 Grok 을 고르지 않는다. 그 행의 Codex 나 Claude 후보로 바꾼다(orch routing models)"
 const REMOTE_HINT = "Codex worker 는 ssh 가 권한 거부로 막힌다. worker 선택을 claude 로 바꾸고 `이유: 후보 밖: 원격 조회` 를 적는다"
