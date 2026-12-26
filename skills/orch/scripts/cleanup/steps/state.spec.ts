@@ -347,6 +347,20 @@ describe("다른 항목에 합친 항목", () => {
   })
 })
 
+for (const [name, id, item] of [
+  ["숫자로 적은", 326, "326"],
+  ["한글 정규형이 다른", "정리".normalize("NFC"), "정리".normalize("NFD")],
+] as const)
+  test(`보드에 ${name} id 의 항목이 끝날 때까지 그 항목의 질문 기록을 남긴다`, async () => {
+    const handoff = "ho-20261201010101-abcd"
+    const rel = `state/relay/${handoff}-q1.json`
+    file(rel, { version: 1, id: `${handoff}-q1`, role: "ask", handoff, item, state: "answered", updatedAt: new Date(Date.now() - 4 * DAY).toISOString() })
+    file("board.json", { items: [{ id, status: "doing" }] })
+    exists(orch(rel), await sweep())
+    file("board.json", { items: [{ id, status: "done" }] })
+    moved([rel], await sweep())
+  })
+
 test("보드 항목 id 와 한글 정규형이 다른 미리보기와 자료도 그 항목이 끝날 때까지 남긴다", async () => {
   const [id, name] = [`정리`.normalize("NFC"), `정리`.normalize("NFD")]
   const rels = [`previews/${name}`, `data/${name}`]

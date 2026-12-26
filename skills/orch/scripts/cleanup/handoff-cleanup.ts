@@ -264,7 +264,7 @@ function specFinished(
 
 // 보드 파일 본문에 이름이 들어 있거나 .keep 에 한 줄로 적혀 있는지. 한글의 정규형(NFC, NFD)이 달라도 같은 이름이다
 function referenced(name: string, boardText: string, keepLines: Set<string>): boolean {
-  return boardText.includes(name) || nfc(boardText).includes(nfc(name)) || keepLines.has(name)
+  return nfc(boardText).includes(nfc(name)) || keepLines.has(name)
 }
 
 // 다른 후보 안에 든 후보는 뺀다. 폴더를 옮기면 그 안의 파일은 함께 가기 때문이다.

@@ -611,10 +611,21 @@ describe("줄 형식 지시서의 예시와 표기", () => {
 })
 
 test("보드 항목 id 줄은 굵은 글씨와 띄운 콜론도 같은 id 로 읽고, 코드 블록 안의 것은 정리가 볼 목록에만 넣는다", () => {
-  for (const line of ["보드 항목 id: x", "보드 항목 id : `x`", "- **보드 항목 id**: `x`", "**보드 항목 id:** x", "**보드 항목 id: x**"]) {
+  for (const line of [
+    "보드 항목 id: x",
+    "보드 항목 id : `x`",
+    "- **보드 항목 id**: `x`",
+    "**보드 항목 id:** x",
+    "**보드 항목 id: x**",
+    "**보드 항목 id: `x`**",
+    "보드 항목 id: **`x`**",
+    "보드 항목 id: **x**",
+    "**보드 항목 id:** **`x`**",
+  ]) {
     assert.deepEqual(boardIdOf(line), { id: "x", note: "" }, line)
     assert.deepEqual(boardIdsOf(line), ["x"], line)
   }
+  for (const line of ["보드 항목 id: **`x`** (5단계)", "보드 항목 id: **x** (5단계)"]) assert.deepEqual(boardIdOf(line), { id: "x", note: "(5단계)" }, line)
   const text = "보드 항목 id: a\n```\n보드 항목 id: `b`\n보드 항목 id: <id>\n```\n"
   assert.equal(boardIdOf(text)?.id, "a")
   assert.deepEqual(boardIdsOf(text), ["a", "b"])

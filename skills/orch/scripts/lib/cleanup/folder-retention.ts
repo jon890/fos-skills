@@ -144,13 +144,12 @@ export function handoffCandidates(dir: string, host: HandoffHost): RetentionCand
   if (kind(dir) !== "dir") return []
   const cutoff = host.now - host.days * DAY_MS
   const stale = (path: string) => newestMtime(path) < cutoff
-  const kept = named(host.keep ?? [])
   const alive = host.worktrees && named(host.worktrees)
   const found: RetentionCandidate[] = []
   const owned: { path: string; name: string; prs: number[]; conforming: boolean }[] = []
 
   for (const name of list(dir)) {
-    if (kept(name)) continue
+    if (host.keep?.has(name)) continue
     const path = join(dir, name)
     const type = kind(path)
     if (!type) continue
@@ -184,10 +183,9 @@ export function handoffCandidates(dir: string, host: HandoffHost): RetentionCand
 // 지시서가 있는데 읽지 못하면 무엇을 가리키는지 몰라 남긴다
 export function liveSpecHold(candidate: Pick<RetentionCandidate, "path" | "rel">, live: ReadonlySet<string> | null): string {
   if (live === null) return "진행 중인 지시서 목록을 읽지 못했다"
-  const mention = (rel: string) => new RegExp(`(?<![\\w-])${`${NAMES["from-workers"]}/${rel}`.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}(?![\\w-]|\\.\\w)`)
-  const exact = mention(candidate.rel)
-  const composed = mention(nfc(candidate.rel))
-  const root = realPath(candidate.path)
+  const rel = nfc(`${NAMES["from-workers"]}/${candidate.rel}`).replace(/[.*+?^${}()|[\]\\]/g, "\\$&")
+  const mention = new RegExp(`(?<![\\w-])${rel}(?![\\w-]|\\.\\w)`)
+  const root = nfc(realPath(candidate.path))
   for (const spec of live) {
     let text = ""
     try {
@@ -196,7 +194,7 @@ export function liveSpecHold(candidate: Pick<RetentionCandidate, "path" | "rel">
       // 지워진 지시서는 경로만 본다
       if ((e as NodeJS.ErrnoException).code !== "ENOENT") return `진행 중인 지시서 ${basename(spec)} 를 읽지 못했다`
     }
-    if (inside(nfc(realPath(spec)), nfc(root)) || exact.test(text) || composed.test(nfc(text))) return `진행 중인 지시서 ${basename(spec)} 가 가리킨다`
+    if (inside(nfc(realPath(spec)), root) || mention.test(nfc(text))) return `진행 중인 지시서 ${basename(spec)} 가 가리킨다`
   }
   return ""
 }
@@ -350,14 +348,14 @@ export function expireApprovals(repo: string, expired: readonly ExpiredCard[], f
   }
 }
 
-// 보드 항목 id 별 상태. id 는 NFC 로 바꿔 담으므로 찾을 때도 nfc 로 바꾼다. 같은 id 가 둘이면 끝나지 않은 쪽을 따른다.
+// 보드 항목 id 별 상태. 숫자로 적은 id 는 글로 바꾸고, id 는 NFC 로 바꿔 담으므로 찾을 때도 nfc 로 바꾼다. 같은 id 가 둘이면 끝나지 않은 쪽을 따른다.
 // 다른 항목에 합친 id(absorbed 칸)는 합친 항목이 끝날 때까지 그 항목의 상태로 넣는다. 끝난 뒤에는 넣지 않는다.
 // done 으로 넣으면 보드에 없는 항목으로 보아 머지된 PR 을 확인하던 지시서를 확인 없이 옮긴다. 자기 항목이 따로 있는 id 는 그 항목을 따른다
 export function itemStatuses(rows: readonly unknown[]): Map<unknown, unknown> {
   const found = new Map<unknown, unknown>()
   const items = rows.filter((row): row is Record<string, unknown> => typeof row === "object" && row !== null && !Array.isArray(row) && Object.hasOwn(row, "id"))
   for (const item of items) {
-    const id = typeof item.id === "string" ? nfc(item.id) : item.id
+    const id = typeof item.id === "string" || typeof item.id === "number" ? nfc(String(item.id)) : item.id
     if (item.status !== "done" || !found.has(id)) found.set(id, item.status ?? null)
   }
   for (const item of items) {

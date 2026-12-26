@@ -207,9 +207,9 @@ export function launchBranch(text: string): { branch: string } | { no: number; e
   return { branch: row.branch }
 }
 
-// 줄 머리의 `보드 항목 id: x`. 목록 기호와 굵은 글씨를 받고, 콜론 앞을 띄워도 읽는다
-const BOARD_ID_FIELD = /^\s*(?:[-*]\s*)?(?:\*\*)?보드 항목 id(?:\*\*)?\s*:(?:\*\*)?\s*/
-const BOARD_ID = new RegExp(`${BOARD_ID_FIELD.source}(.+?)(?:\\*\\*)?\\s*$`)
+// 줄 머리의 `보드 항목 id: x`. 목록 기호와 굵은 글씨(이름만, 값만, 줄 전체)를 받고, 콜론 앞을 띄워도 읽는다
+const BOARD_ID_FIELD = /^\s*(?:[-*]\s*)?(?:\*\*)?보드 항목 id(?:\*\*)?\s*:(?:\*\*)?\s*(?:\*\*)?\s*/
+const BOARD_ID = new RegExp(`${BOARD_ID_FIELD.source}(.+?)\\s*$`)
 const BOARD_ID_TICK = new RegExp(`${BOARD_ID_FIELD.source}\`([^\`]+)\``, "gm")
 
 // `보드 항목 id:` 줄의 id 와 그 뒤 설명. id 는 백틱 안의 글이거나 공백 앞 첫 토큰이다.
@@ -217,10 +217,10 @@ const BOARD_ID_TICK = new RegExp(`${BOARD_ID_FIELD.source}\`([^\`]+)\``, "gm")
 export function boardIdOfLine(line: string): { id: string; note: string } | null {
   const value = BOARD_ID.exec(line)?.[1]
   if (!value) return null
-  const ticked = /^`([^`]+)`\s*(.*)$/.exec(value)
+  const ticked = /^`([^`]+)`(?:\*\*)?\s*(.*)$/.exec(value)
   if (ticked) return { id: ticked[1].trim(), note: ticked[2] }
   const [id, ...rest] = value.split(/\s+/)
-  const bare = id.replaceAll("`", "")
+  const bare = id.replaceAll("`", "").replace(/\*\*$/, "")
   return bare ? { id: bare, note: rest.join(" ") } : null
 }
 

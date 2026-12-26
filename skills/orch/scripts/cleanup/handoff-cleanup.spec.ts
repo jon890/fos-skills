@@ -476,24 +476,34 @@ describe("handoff-cleanup", () => {
       assert.deepEqual(files.map(existsSync), [false, false])
     })
 
-  test("지시서의 보드 항목 id 와 브랜치는 한글 정규형이 달라도 보드, 열린 PR, 워크트리, 원격의 것과 같게 본다", async () => {
-    const [nfc, nfd] = ["정리".normalize("NFC"), "정리".normalize("NFD")]
-    writeFileSync(
-      join(repo, "board.json"),
-      JSON.stringify({
-        items: [
-          { id: nfc, status: "doing" },
-          { id: "item-done", status: "done" },
-        ],
-      }),
-    )
-    worktrees.set(`tree/${nfc}`, join(tmp, "tree"))
-    remoteBranches.add(`remote/${nfc}`)
-    const kept = [make(".orch/specs/spec-item.md", spec("feat/item", nfd)), ...["open", "tree", "remote"].map((at) => make(`.orch/specs/spec-${at}.md`, spec(`${at}/${nfd}`, "item-done")))]
-    const free = make(".orch/specs/spec-free.md", spec(`free/${nfd}`, "item-done"))
-    await ok(["--apply"], {}, { open: [`open/${nfc}`] })
-    assert.deepEqual([...kept, free].map(existsSync), [true, true, true, true, false])
-  })
+  for (const [name, written, actual] of [
+    ["풀어 쓴 꼴", "정리".normalize("NFD"), "정리".normalize("NFC")],
+    ["모아 쓴 꼴", "정리".normalize("NFC"), "정리".normalize("NFD")],
+  ])
+    test(`지시서의 보드 항목 id 와 브랜치가 ${name}이고 보드, 열린 PR, 워크트리, 원격은 다른 꼴이어도 같게 본다`, async () => {
+      writeFileSync(
+        join(repo, "board.json"),
+        JSON.stringify({
+          items: [
+            { id: actual, status: "doing" },
+            { id: "item-done", status: "done" },
+          ],
+        }),
+      )
+      worktrees.set(`tree/${actual}`, join(tmp, "tree"))
+      worktrees.set(`rebase/${actual}`, join(tmp, "rebase"))
+      rebasing.add(`rebase/${actual}`)
+      make(".orch/state/launched-workers/d1.json", JSON.stringify({ dispatch: "d1", run: "A", worktree: join(tmp, "rebase"), spec: null, branch: `rebase/${actual}` }))
+      remoteBranches.add(`remote/${actual}`)
+      const kept = [
+        make(".orch/specs/spec-item.md", spec("feat/item", written)),
+        ...["open", "tree", "rebase", "remote"].map((at) => make(`.orch/specs/spec-${at}.md`, spec(`${at}/${written}`, "item-done"))),
+      ]
+      const free = make(".orch/specs/spec-free.md", spec(`free/${written}`, "item-done"))
+      // 머지된 PR 이 있으면 보드에서 항목을 찾지 못한 지시서는 옮긴다. 남으려면 id 를 찾아야 한다
+      await ok(["--apply"], {}, { open: [`open/${actual}`], merged: { "feat/item": new Date(Date.now() + 3600_000).toISOString() } })
+      assert.deepEqual([...kept, free].map(existsSync), [true, true, true, true, true, false])
+    })
 
   test("원격 브랜치 조회가 「없음」 말고 다른 이유로 실패하면 지시서를 남긴다", async () => {
     const target = make(".orch/specs/spec-finished.md", spec("feat/finished", "item-done"))

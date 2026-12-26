@@ -429,8 +429,9 @@ test(".keep 에 풀어 쓴 한글(NFD)로 적어도 모아 쓴 이름(NFC)의 �
 test("만료 카드가 가리키는 이름 가운데 하나라도 옮기지 못했으면 그 카드를 닫지 않는다", () => {
   const entry = card("item", "approved", join(dir, "a.html"), { pressedDays: 5 })
   const lines: string[] = []
-  const expire = (failed: string[]) => expireApprovals(dir, [{ entry, names: ["a.html", "a.md"] }], new Set(failed), 3, false, (line) => lines.push(line))
+  const expire = (failed: string[]) => expireApprovals(dir, [{ entry, names: ["a.html", "a.md", NFC] }], new Set(failed), 3, false, (line) => lines.push(line))
   expire(["a.md"])
+  expire([NFD])
   assert.deepEqual(lines, [])
   expire([])
   assert.deepEqual(lines, ["APPROVAL-EXPIRED item run-1 item 제목"])
@@ -531,10 +532,11 @@ function failRead(t: TestContext, method: "readdirSync" | "readFileSync", target
 
 test("합친 항목이 끝나지 않았으면 합치면서 없어진 id 도 그 상태로 넣고, 끝났거나 자기 항목이 있으면 넣지 않는다", () => {
   const statuses = itemStatuses([
-    { id: "host", status: "wait", absorbed: ["old", "own", 1, ""] },
+    { id: "host", status: "wait", absorbed: ["old", "own", 1, "", `${NFD}-old`] },
     { id: "own", status: "done" },
     { id: "ended", status: "done", absorbed: ["gone"] },
     { id: "blank" },
+    { id: 326, status: "doing" },
     { id: NFD, status: "doing" },
     { id: NFC, status: "done" },
     null,
@@ -546,8 +548,10 @@ test("합친 항목이 끝나지 않았으면 합치면서 없어진 id 도 그 
       ["own", "done"],
       ["ended", "done"],
       ["blank", null],
+      ["326", "doing"],
       [NFC, "doing"],
       ["old", "wait"],
+      [`${NFC}-old`, "wait"],
     ],
   )
 })
@@ -557,7 +561,8 @@ test("한글 이름의 정규형이 보드 항목 id, 승인 카드, 워크트�
     [NFC, NFD],
     [NFD, NFC],
   ]) {
-    const at = `${disk === NFC ? "nfc" : "nfd"}`
+    // 위 폴더의 이름도 다른 꼴로 적은 경로로 가리킨다
+    const [at, other] = [disk, written].map((form) => `${disk === NFC ? "nfc" : "nfd"}-${form}`)
     const root = join(dir, at)
     file(`${at}/previews/${disk}-v2/a.md`, 9)
     file(`${at}/pending/${disk}/a.md`, 9)
@@ -565,7 +570,7 @@ test("한글 이름의 정규형이 보드 항목 id, 승인 카드, 워크트�
     const previews = join(root, "previews")
     const data = (names: string[]) => dataCandidates(join(root, "data"), { now: NOW, days: 3, protectedNames: new Set(names) }).map(({ rel }) => rel)
     const judge = (entries: Approval[], id: string) => rels(previewCandidates(previews, entries, new Map([[id, "doing"]]), new Set(), host))
-    const open = card("c", "open", join(previews, `${written}-v2`, "a.md"))
+    const open = card("c", "open", join(dir, other, "previews", `${written}-v2`, "a.md"))
     const stale = `${disk}-v2:preview-stale`
     assert.deepEqual([judge([], written), judge([], "다른 항목")], [[], [stale]], `${at} 보드 항목`)
     assert.deepEqual(judge([open], "다른 항목"), [], `${at} 승인 카드`)
@@ -575,19 +580,25 @@ test("한글 이름의 정규형이 보드 항목 id, 승인 카드, 워크트�
       `${at} 워크트리`,
     )
     assert.deepEqual([data([written]), data([])], [[], [disk]], `${at} 보호 이름`)
-    assert.deepEqual(heldDataFolderNames(join(root, "data"), [card("d", "open", join(root, "data", written, "a.md"))], host), new Set([NFC]))
+    assert.deepEqual(heldDataFolderNames(join(root, "data"), [card("d", "open", join(dir, other, "data", written, "a.md"))], host), new Set([NFC]))
     const spec = file(`${at}/spec-follow.md`, 0)
     writeFileSync(spec, `자료: from-workers/${written}/a.md`)
     const hold = (rel: string) => liveSpecHold({ path: join(root, "from-workers", rel), rel }, new Set([spec]))
     assert.match(hold(disk), /spec-follow\.md/, `${at} 지시서`)
     assert.equal(hold(`${disk}-x`), "")
+    const within = (name: string) => liveSpecHold({ path: join(root, "from-workers", disk), rel: disk }, new Set([join(root, "from-workers", name, "review.md")]))
+    assert.match(within(written), /review\.md/, `${at} 지시서의 자리`)
+    assert.equal(within("다른 것"), "")
   }
 })
 
 test("닫힌 카드가 가리키는 이름은 정규형까지 같아야 기한 없이 옮긴다", () => {
   file(`${NFD}/a.md`, 0)
   const judge = (name: string) => rels(previewCandidates(dir, [card("c", "used", join(dir, name, "a.md"), { closedMin: 120 })], new Map(), new Set(), host))
-  assert.deepEqual([judge(NFC), judge(NFD)], [[], [`${NFD}:approval-closed`]])
+  const closed = [`${NFD}:approval-closed`]
+  // macOS 는 두 꼴의 경로를 같은 파일로 열어, 다른 꼴로 적은 카드도 디스크의 이름으로 풀린다
+  const sameFile = existsSync(join(dir, NFC, "a.md"))
+  assert.deepEqual([judge(NFC), judge(NFD)], [sameFile ? closed : [], closed])
 })
 
 test("하위 폴더의 목록을 읽지 못하면 최근 파일이 있는지 몰라 그 폴더를 남긴다", (t) => {
