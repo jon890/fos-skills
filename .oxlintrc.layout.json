@@ -1,0 +1,59 @@
+{
+  "categories": {
+    "correctness": "off"
+  },
+  "ignorePatterns": [
+    "**/fixtures/",
+    "**/golden/",
+    "modules/kit/",
+    "**/scripts/kit/"
+  ],
+  "jsPlugins": [
+    {
+      "name": "style",
+      "specifier": "@stylistic/eslint-plugin"
+    }
+  ],
+  "rules": {
+    "style/padding-line-between-statements": [
+      "error",
+      {
+        "blankLine": "always",
+        "prev": {
+          "selector": ":matches(Program > FunctionDeclaration, Program > ExportNamedDeclaration[declaration.type='FunctionDeclaration'], Program > ExportDefaultDeclaration[declaration.type='FunctionDeclaration'], Program > ClassDeclaration, Program > ExportNamedDeclaration[declaration.type='ClassDeclaration'])"
+        },
+        "next": "*"
+      },
+      {
+        "blankLine": "always",
+        "prev": "*",
+        "next": {
+          "selector": ":matches(Program > FunctionDeclaration, Program > ExportNamedDeclaration[declaration.type='FunctionDeclaration'], Program > ExportDefaultDeclaration[declaration.type='FunctionDeclaration'], Program > ClassDeclaration, Program > ExportNamedDeclaration[declaration.type='ClassDeclaration'])"
+        }
+      },
+      {
+        "blankLine": "always",
+        "prev": {
+          "selector": ":matches(Program > VariableDeclaration[declarations.0.init.type='ArrowFunctionExpression'], Program > ExportNamedDeclaration[declaration.declarations.0.init.type='ArrowFunctionExpression'])",
+          "lineMode": "multiline"
+        },
+        "next": "*"
+      },
+      {
+        "blankLine": "always",
+        "prev": "*",
+        "next": {
+          "selector": ":matches(Program > VariableDeclaration[declarations.0.init.type='ArrowFunctionExpression'], Program > ExportNamedDeclaration[declaration.declarations.0.init.type='ArrowFunctionExpression'])",
+          "lineMode": "multiline"
+        }
+      },
+      {
+        "blankLine": "any",
+        "prev": {
+          "selector": ":matches(Program > TSDeclareFunction, Program > ExportNamedDeclaration[declaration.type='TSDeclareFunction'])"
+        },
+        "next": "*"
+      }
+    ]
+  }
+}
