@@ -1,7 +1,18 @@
 import assert from "node:assert/strict"
 import { test } from "node:test"
-import { autoMergeConfig } from "../../core/auto-merge.ts"
-import { botReviewStarted, botRereviewAwaited, declinedFindingIds, judgeTrustedBotReviews, rereviewNotNeeded } from "./review-bot.ts"
+import { autoMergeConfig, DEFAULT_REVIEW_MAX_ROUNDS } from "../../core/auto-merge.ts"
+import {
+  botReviewInProgress,
+  botReviewStarted,
+  botRereviewAwaited,
+  declinedFindingIds,
+  failedBotReview,
+  judgeTrustedBotReviews,
+  rereviewNotNeeded,
+  REVIEW_BASELINE_PREFIX,
+  reviewCapConfirmMarker,
+  reviewRounds,
+} from "./review-bot.ts"
 import type { BotReviewData } from "./review-bot.ts"
 import { BOT, BOT_SETTING, REVIEWED_AT, receipt } from "../../../tests/fixtures/codex-review.ts"
 
@@ -844,4 +855,298 @@ test("지워진 계정이 단 수정 회신의 커밋도 고친 커밋으로 보
   assert.equal(ok(BOT), true)
   assert.equal(ok({ __typename: "User", login: "dev" }), false)
   assert.equal(ok(null), false)
+})
+
+// 아래는 조건을 하나씩 바꿔도 실패하는 테스트가 없던 자리를 지킨다
+const REQUESTED = autoMergeConfig({ queue: { auto_review: { trusted_bots: [{ ...BOT_SETTING, request_comment: "@codex review" }] } } }).review!.trustedBots!
+const pushed = (oid: string) => ({ __typename: "PullRequestCommit", commit: { oid } })
+const shown = (item: { id: string }, type = "IssueComment") => ({ __typename: type, id: item.id })
+const summary = (status: string, createdAt: string, updatedAt = createdAt) => ({
+  author: BOT,
+  createdAt,
+  updatedAt,
+  body: `<!-- codex-review-state:v1 ${JSON.stringify({ code_review: { commit_sha: HEAD, status } })} -->`,
+})
+const botPair = () => autoMergeConfig({ queue: { auto_review: { trusted_bots: [BOT_SETTING, { ...BOT_SETTING, login: "another-review-app" }] } } }).review!.trustedBots!
+// 해결한 P1 스레드. at 은 지적이 묶인 커밋, replies 는 사람이 답글을 단 커밋이다
+const resolvedP1 = (at: string | null, ...replies: string[]) => ({
+  isResolved: true,
+  comments: { nodes: [{ author: BOT, createdAt: FOUND_AT, body: "![P1 Badge] 제목", originalCommit: at ? { oid: at } : null }] },
+  replies: { nodes: replies.map((oid) => ({ author: ME, pullRequestReview: { commit: { oid } } })) },
+})
+
+test("사람이 봇 영수증을 옮겨 적은 리뷰는 봇의 영수증으로 인정하지 않고, 사람의 의견 리뷰를 봇 지적으로 막지도 않는다", () => {
+  const review = { author: ME, state: "COMMENTED", submittedAt: REREVIEWED_AT, body: receipt(HEAD).body, commit: { oid: HEAD } }
+  assert.deepEqual(judge({ reviews: [review] }), { ok: true, receipts: [] })
+  const passed = judge({ reviews: [{ ...review, body: "의견" }], comments: [receipt(HEAD)] })
+  assert.ok(passed.ok && passed.receipts.length === 1)
+  assert.equal(reviewRounds({ reviews: [review], comments: [], reviewThreads: [], commits: [OLD, HEAD] }, trustedBots!).rounds, 0)
+})
+
+test("설정한 정규식이 짧은 값을 허용해도 7자리보다 짧은 커밋은 지금 HEAD 의 영수증이 아니다", () => {
+  const { trustedBots: bots } = autoMergeConfig({ queue: { auto_review: { trusted_bots: [{ ...BOT_SETTING, reviewed_commit: "^Reviewed: ([0-9a-f]+)$" }] } } }).review!
+  const got = (length: number) => {
+    const comment = { author: BOT, createdAt: REVIEWED_AT, body: `${BOT_SETTING.receipt_marker}\nReviewed: ${HEAD.slice(0, length)}` }
+    const judged = judgeTrustedBotReviews(HEAD, { reviews: [], comments: [comment], reviewThreads: [], commits: [OLD, HEAD] }, bots!)
+    return judged.ok && judged.receipts.length
+  }
+  assert.equal(got(6), 0)
+  assert.equal(got(7), 1)
+})
+
+test("요청한 리뷰의 결과가 아닌 글이 있어도 지금 HEAD 의 봇 결과를 계속 기다린다", () => {
+  const request = { id: "IC_request", author: ME, body: "@codex review", createdAt: FOUND_AT }
+  const review = { id: "PRR_1", author: BOT, state: "COMMENTED", submittedAt: REREVIEWED_AT, body: receipt(HEAD).body, commit: { oid: HEAD } }
+  const inspect = (rows: Partial<BotReviewData>) =>
+    judgeTrustedBotReviews(
+      HEAD,
+      { reviews: [], reviewThreads: [], commits: [OLD, HEAD], timelineItems: [pushed(HEAD), shown(request)], ...rows, comments: [receipt(OLD), request, ...(rows.comments ?? [])] },
+      REQUESTED,
+    )
+  const waiting = { ok: false, pending: true, wait: `${BOT.login} 봇에 요청한 현재 HEAD 의 리뷰 결과를 기다린다` }
+  assert.deepEqual(inspect({}), waiting)
+  assert.deepEqual(inspect({ comments: [{ ...receipt(HEAD), author: ME }] }), waiting, "사람이 옮겨 적은 영수증 댓글")
+  assert.deepEqual(inspect({ reviews: [{ ...review, author: ME }] }), waiting, "사람의 리뷰")
+  assert.deepEqual(inspect({ reviews: [{ ...review, state: "DISMISSED" }] }), waiting, "취소된 봇 리뷰")
+  assert.deepEqual(inspect({ reviews: [{ ...review, body: receipt(OLD).body, commit: { oid: OLD } }] }), waiting, "앞 커밋의 봇 리뷰")
+})
+
+test("재요청 뒤에 온 글이 지금 HEAD 의 봇 결과가 아니면 재요청의 결과를 계속 기다린다", () => {
+  const first = { ...receipt(HEAD), id: "IC_first" }
+  const rerequest = { id: "IC_rerequest", author: ME, body: "@codex review", createdAt: FOUND_AT }
+  const review = { id: "PRR_late", author: BOT, state: "COMMENTED", submittedAt: REREVIEWED_AT, body: receipt(HEAD).body, commit: { oid: HEAD } }
+  const inspect = (comment?: BotReviewData["comments"][number] & { id: string }, late?: BotReviewData["reviews"][number] & { id: string }) =>
+    judgeTrustedBotReviews(
+      HEAD,
+      {
+        comments: [first, rerequest, ...(comment ? [comment] : [])],
+        reviews: late ? [late] : [],
+        reviewThreads: [],
+        commits: [OLD, HEAD],
+        timelineItems: [pushed(HEAD), shown(first), shown(rerequest), ...(comment ? [shown(comment)] : []), ...(late ? [shown(late, "PullRequestReview")] : [])],
+      },
+      REQUESTED,
+    ).ok
+  assert.equal(inspect(), false)
+  assert.equal(inspect({ ...receipt(HEAD, REREVIEWED_AT), id: "IC_copy", author: ME }), false, "사람이 옮겨 적은 영수증")
+  assert.equal(inspect({ ...receipt(OLD, REREVIEWED_AT), id: "IC_old" }), false, "늦게 온 앞 커밋의 영수증")
+  assert.equal(inspect(undefined, { ...review, author: ME }), false, "사람의 리뷰")
+  assert.equal(inspect(undefined, { ...review, body: receipt(OLD).body, commit: { oid: OLD } }), false, "늦게 온 앞 커밋의 봇 리뷰")
+  assert.equal(inspect(undefined, { ...review, state: "DISMISSED" }), false, "취소된 봇 리뷰")
+  assert.equal(inspect(undefined, review), true)
+})
+
+test("push 나 영수증 뒤에 단 일반 댓글과, 요약 댓글로 끝난 리뷰의 요청은 기다리지 않는다", () => {
+  const note = { id: "IC_note", author: ME, body: "확인했습니다", createdAt: REREVIEWED_AT }
+  const request = { ...note, id: "IC_request", body: "@codex review" }
+  const inspect = (comments: BotReviewData["comments"], timelineItems: BotReviewData["timelineItems"]) =>
+    judgeTrustedBotReviews(HEAD, { comments, reviews: [], reviewThreads: [], commits: [OLD, HEAD], timelineItems }, REQUESTED).ok
+  assert.equal(inspect([receipt(OLD), note], [pushed(HEAD), shown(note)]), true)
+  const current = { ...receipt(HEAD), id: "IC_receipt" }
+  assert.equal(inspect([current, note], [pushed(HEAD), shown(current), shown(note)]), true)
+  assert.equal(inspect([receipt(OLD), request, summary("completed", REREVIEWED_AT)], [pushed(HEAD), shown(request)]), true)
+})
+
+test("요약 댓글이 지금 HEAD 의 리뷰를 대기나 진행 중으로 알리면 앞 영수증을 인정하지 않고, 여럿이면 마지막에 갱신한 것을 본다", () => {
+  const waits = (...comments: BotReviewData["comments"]) => {
+    const got = judge({ comments: [receipt(OLD), ...comments] })
+    return !got.ok && got.pending === true
+  }
+  for (const status of ["queued", "pending", "running", "in_progress"]) assert.equal(waits(summary(status, FOUND_AT)), true, status)
+  const [T1, T2, T3, T4] = [1, 2, 3, 4].map((minute) => `2026-01-01T01:0${minute}:00Z`)
+  assert.equal(waits(summary("running", T1, T4), summary("completed", T2, T3)), true, "먼저 단 댓글을 나중에 갱신했다")
+  assert.equal(waits(summary("completed", T1, T3), summary("running", T2, T4)), true, "나중에 단 댓글을 나중에 갱신했다")
+  assert.equal(waits(summary("running", T1), summary("completed", T2)), false, "끝난 상태가 마지막이다")
+})
+
+test("리뷰가 끝난 뒤 남은 👀 리액션만으로는 앞 영수증을 보류하거나 지적을 기다림으로 바꾸지 않는다", () => {
+  const reactions = [{ content: "EYES", reactor: BOT }]
+  assert.equal(judge({ comments: [receipt(OLD)], reactions }).ok, true)
+  const blocked = judge({ comments: [receipt(OLD)], reviewThreads: [resolvedP1(OLD)], reactions })
+  assert.ok(!blocked.ok && blocked.pending === undefined)
+  // 리뷰한 커밋이 PR 에서 빠져 앞 영수증을 쓸 수 없을 때만 새 리뷰의 결과를 기다린다
+  const lost = judge({ comments: [receipt(OLD)], commits: [HEAD], reactions })
+  assert.ok(!lost.ok && lost.unlisted === true && lost.pending === true)
+})
+
+test("봇의 👀 만 리뷰 중으로 보고, 봇의 👍 와 사람의 👀, 이미 끝난 리뷰에 남은 👀 는 기다리지 않는다", () => {
+  const inProgress = (reactor: typeof BOT, content: string, ...comments: BotReviewData["comments"]) =>
+    botReviewInProgress(HEAD, { reviews: [], comments, reviewThreads: [], commits: [OLD, HEAD], reactions: [{ content, reactor }] }, trustedBots![0])
+  assert.equal(inProgress(BOT, "EYES"), true)
+  assert.equal(inProgress(BOT, "THUMBS_UP"), false)
+  assert.equal(inProgress(ME, "EYES"), false)
+  assert.equal(inProgress(BOT, "EYES", receipt(HEAD)), false)
+  assert.equal(inProgress(BOT, "EYES", summary("completed", FOUND_AT)), false)
+})
+
+test("지금 HEAD 에서 봇이 한 일이 있을 때만 리뷰를 시작한 것으로 보아 새 HEAD 의 요청을 빠뜨리지 않는다", () => {
+  const MID = "c".repeat(40)
+  const started = (rows: Partial<BotReviewData>, maxRounds?: number) =>
+    botReviewStarted(HEAD, { reviews: [], comments: [], reviewThreads: [], commits: [OLD, MID, HEAD], ...rows }, REQUESTED[0], maxRounds)
+  const review = { author: BOT, state: "COMMENTED", submittedAt: REVIEWED_AT, body: "", commit: { oid: HEAD } }
+  assert.equal(started({ reviews: [{ ...review, author: ME }] }), false, "사람의 리뷰")
+  assert.equal(started({ reviews: [{ ...review, commit: { oid: MID } }] }), false, "앞 커밋의 봇 리뷰")
+  assert.equal(started({ comments: [summary("completed", FOUND_AT)] }), true, "요약 댓글로 끝난 리뷰")
+  const request = { id: "IC_request", author: ME, body: "@codex review", createdAt: FOUND_AT }
+  assert.equal(started({ comments: [receipt(MID), request], reviewThreads: [resolvedP1(MID)], timelineItems: [pushed(HEAD), shown(request)] }), true, "이미 단 요청")
+  // 기본 상한에 닿은 회차라도 설정한 상한이 더 크면 남은 👀 때문에 재요청을 건너뛰지 않는다
+  const reviewed = Array.from({ length: DEFAULT_REVIEW_MAX_ROUNDS }, (_, index) => String(index + 1).repeat(40))
+  const rows: Partial<BotReviewData> = { comments: reviewed.map((oid) => receipt(oid)), reviewThreads: reviewed.map((oid) => resolvedP1(oid)), commits: [...reviewed, HEAD] }
+  assert.equal(started({ ...rows, reactions: [{ content: "EYES", reactor: BOT }] }, DEFAULT_REVIEW_MAX_ROUNDS + 1), false)
+})
+
+test("실행에 실패한 리뷰를 보고 처음 단 요청도 결과가 올 때까지 앞 영수증을 보류한다", () => {
+  const failed = summary("failed", FOUND_AT)
+  const rows = (...comments: BotReviewData["comments"]): BotReviewData => ({ reviews: [], comments: [receipt(OLD), failed, ...comments], reviewThreads: [], commits: [OLD, HEAD] })
+  const { fingerprint } = failedBotReview(HEAD, rows(), REQUESTED[0])!
+  const body = ["@codex review", "", `<!-- orch-bot-review-request:${HEAD} -->`, `${REVIEW_BASELINE_PREFIX}${fingerprint} -->`].join("\n")
+  const judged = judgeTrustedBotReviews(HEAD, rows({ author: ME, createdAt: REREVIEWED_AT, body }), REQUESTED)
+  assert.ok(!judged.ok && judged.pending === true)
+})
+
+test("반영하지 않기로 한 지적은 상한 회차의 새 지적으로 세지 않고 재리뷰도 기다리지 않는다", () => {
+  const thread = { ...resolvedP1(OLD), id: "PRRT_declined" }
+  const data: BotReviewData = { reviews: [], comments: [receipt(OLD)], reviewThreads: [thread], commits: [OLD, HEAD] }
+  const { allowed } = declinedFindingIds(data, trustedBots!, [thread.id])
+  assert.equal(judgeTrustedBotReviews(HEAD, data, trustedBots!, allowed, 1).ok, true)
+  assert.equal(botRereviewAwaited(HEAD, data, trustedBots!), true)
+  assert.equal(botRereviewAwaited(HEAD, data, trustedBots!, allowed), false)
+})
+
+test("사람이 연 미해결 스레드는 봇 지적으로 세지 않아 보통 판정과 상한을 넘기는 판정을 막지 않는다", () => {
+  const human = { isResolved: false, comments: { nodes: [{ author: ME, createdAt: FOUND_AT, body: "질문" }] } }
+  assert.equal(judge({ comments: [receipt(HEAD)], reviewThreads: [human] }).ok, true)
+  const data: BotReviewData = { reviews: [], comments: [receipt(OLD)], reviewThreads: [resolvedP1(OLD), human], commits: [OLD, HEAD] }
+  assert.equal(judgeTrustedBotReviews(HEAD, data, trustedBots!, undefined, 1).ok, false)
+  assert.equal(judgeTrustedBotReviews(HEAD, data, trustedBots!, undefined, 1, true).ok, true)
+  const confirmed = { ...data, comments: [...data.comments, { author: ME, createdAt: REREVIEWED_AT, body: reviewCapConfirmMarker(HEAD) }] }
+  assert.equal(judgeTrustedBotReviews(HEAD, confirmed, trustedBots!, undefined, 1, false, { onCap: "coordinator", canConfirm: () => true }).ok, true)
+})
+
+test("코디네이터 확인 댓글은 상한을 넘은 회차, 봇 계정, 순서를 모르는 영수증에는 통하지 않고, 깨끗한 상한 회차에는 필요 없다", () => {
+  const MID = "c".repeat(40)
+  const confirm = (author = ME) => ({ author, createdAt: REREVIEWED_AT, body: reviewCapConfirmMarker(HEAD) })
+  const inspect = (limit: number, rows: Partial<BotReviewData>, acknowledge = false) =>
+    judgeTrustedBotReviews(HEAD, { reviews: [], comments: [], reviewThreads: [], commits: [OLD, MID, HEAD], ...rows }, trustedBots!, undefined, limit, acknowledge, {
+      onCap: "coordinator",
+      canConfirm: () => true,
+    })
+  const second = { reviewThreads: [resolvedP1(OLD), resolvedP1(MID)], comments: [receipt(OLD), receipt(MID, FOUND_AT), confirm()] }
+  assert.equal(inspect(2, second).ok, true)
+  assert.deepEqual(inspect(1, second), { ok: false, wait: "사람 판단 필요: 리뷰 2/1회차가 상한을 넘었다" })
+  assert.equal(inspect(2, { ...second, comments: [receipt(OLD), receipt(MID, FOUND_AT), confirm(BOT)] }).ok, false)
+  // 사람이 상한을 직접 넘기면 코디네이터 확인을 기다리지 않는다
+  assert.equal(inspect(2, { ...second, comments: [receipt(OLD), receipt(MID, FOUND_AT)] }, true).ok, true)
+  assert.equal(inspect(1, { reviewThreads: [resolvedP1(OLD)], comments: [receipt(OLD), confirm()], commits: [MID, HEAD] }).ok, false)
+  // 상한 전이면 코디네이터 확인이 아니라 재리뷰를 받는다
+  const before = inspect(2, { reviewThreads: [resolvedP1(OLD)], comments: [receipt(OLD)] })
+  assert.ok(!before.ok && /현재 HEAD 의 영수증을 다시 받아야 한다/.test(before.wait))
+  const clean = inspect(1, { comments: [receipt(HEAD)] })
+  assert.ok(clean.ok && clean.receipts[0].capAck === undefined)
+})
+
+test("링크한 커밋이 하나인 봇 댓글만 그 커밋의 지적으로 보고, 여럿이면 새 지적이 남은 지금 HEAD 영수증으로 닫지 않는다", () => {
+  const link = (kind: string, sha: string) => `https://github.com/o/r/${kind}/${sha}/a.ts`
+  const inspect = (...links: string[]) => judge({ comments: [{ author: BOT, createdAt: REVIEWED_AT, body: ["![P1 Badge] 제목", ...links].join("\n") }, receipt(HEAD, REREVIEWED_AT, FOUND_TEXT)] }).ok
+  for (const kind of ["blob", "commit", "commits"]) assert.equal(inspect(link(kind, OLD)), true, kind)
+  assert.equal(inspect(link("blob", OLD), link("blob", HEAD)), false)
+  assert.equal(inspect(), false)
+})
+
+test("영수증 줄이 없는 봇 댓글은 새 지적이 없다고 적었어도 등급 표시를 지적으로 센다", () => {
+  const comment = { author: BOT, createdAt: FOUND_AT, body: "Didn't find any major issues.\n\n🔴 **P1** 제목" }
+  assert.equal(judge({ comments: [receipt(OLD), comment] }).ok, false)
+})
+
+test("커밋 표식 없는 지적이 깨끗한 영수증과 같은 시각이면 닫히고 1초라도 늦으면 막는다", () => {
+  const at = (createdAt: string) => judge({ comments: [receipt(HEAD, "2026-01-01T00:02:00Z"), { author: BOT, createdAt, body: "![P1 Badge] 제목" }] }).ok
+  assert.equal(at("2026-01-01T00:02:00Z"), true)
+  assert.equal(at("2026-01-01T00:02:01Z"), false)
+})
+
+test("사람의 댓글이나 막지 않는 등급의 ID 는 반영하지 않기로 한 지적으로 받지 않는다", () => {
+  const thread = { ...resolvedP1(HEAD), id: "PRRT_1" }
+  const comment = { id: "IC_1", author: BOT, createdAt: FOUND_AT, body: "![P1 Badge] 제목" }
+  const minor = { ...thread, comments: { nodes: [{ ...thread.comments.nodes[0], body: "![P3 Badge] 제목" }] } }
+  const missing = (rows: Partial<BotReviewData>, id: string) => declinedFindingIds({ reviews: [], comments: [], reviewThreads: [], ...rows }, trustedBots!, [id]).missing.length === 1
+  assert.equal(missing({ reviewThreads: [thread] }, thread.id), false)
+  assert.equal(missing({ reviewThreads: [minor] }, thread.id), true, "막지 않는 등급의 스레드")
+  assert.equal(missing({ comments: [comment] }, comment.id), false)
+  assert.equal(missing({ comments: [{ ...comment, author: ME }] }, comment.id), true, "사람의 댓글")
+  assert.equal(missing({ comments: [{ ...comment, body: "![P3 Badge] 제목" }] }, comment.id), true, "막지 않는 등급의 댓글")
+})
+
+test("한 리뷰의 줄 댓글 가운데 하나는 반영하지 않기로 하고 하나는 P3 이면 빈 부모 리뷰를 지적으로 세지 않는다", () => {
+  const parent = { id: "PRR_two", author: BOT, body: "", submittedAt: REVIEWED_AT, state: "COMMENTED", commit: { oid: HEAD }, comments: { totalCount: 2 } }
+  const thread = (id: string, level: number) => ({
+    id,
+    isResolved: true,
+    comments: { nodes: [{ author: BOT, createdAt: FOUND_AT, body: `![P${level} Badge] 제목`, originalCommit: { oid: HEAD }, pullRequestReview: { id: parent.id } }] },
+  })
+  const threads = [thread("PRRT_p1", 1), thread("PRRT_p3", 3)]
+  for (const reviewThreads of [threads, threads.toReversed()]) {
+    const data: BotReviewData = { comments: [receipt(HEAD)], reviews: [parent], reviewThreads, commits: [OLD, HEAD] }
+    assert.equal(judgeTrustedBotReviews(HEAD, data, trustedBots!, declinedFindingIds(data, trustedBots!, ["PRRT_p1"]).allowed).ok, true)
+  }
+})
+
+test("사람이 취소한 봇 리뷰의 P1 본문은 지적으로 세지 않고, 그 영수증은 회차로 세지 않는다", () => {
+  const review = { author: BOT, state: "DISMISSED", submittedAt: REVIEWED_AT, body: `${receipt(HEAD).body}\n![P1 Badge] 제목`, commit: { oid: HEAD } }
+  assert.equal(judge({ comments: [receipt(HEAD)], reviews: [review] }).ok, true)
+  assert.equal(reviewRounds({ reviews: [review], comments: [], reviewThreads: [], commits: [OLD, HEAD] }, trustedBots!).rounds, 0)
+})
+
+test("수정 회신이 여럿이면 가장 뒤 커밋을 고친 커밋으로 보고, 하나라도 PR 에 없는 커밋이면 지금 HEAD 의 영수증만 인정한다", () => {
+  const ok = (reviewed: string, ...replies: string[]) => judgeAt(LATER, { comments: [receipt(reviewed)], reviewThreads: [resolvedP1(FOUND, ...replies)] }).ok
+  assert.equal(ok(MERGE, MERGE, FIX), false)
+  assert.equal(ok(FIX, MERGE, FIX), true)
+  assert.equal(ok(FIX, "9".repeat(40), FIX), false)
+  assert.equal(ok(LATER, "9".repeat(40), FIX), true)
+})
+
+test("지적의 커밋이 force-push 로 PR 에서 빠졌으면 지금 HEAD 의 영수증으로도 통과하지 않고 재리뷰를 기다리지도 않는다", () => {
+  const lost = "9".repeat(40)
+  assert.equal(judge({ comments: [receipt(HEAD)], reviewThreads: [resolvedP1(lost)] }).ok, false)
+  assert.equal(botRereviewAwaited(HEAD, { reviews: [], comments: [receipt(OLD)], reviewThreads: [resolvedP1(lost)], commits: [OLD, HEAD] }, trustedBots!), false)
+})
+
+test("영수증이 리뷰와 댓글에 섞여 있어도 PR 커밋 순서로 마지막 영수증을 고르고 회차를 센다", () => {
+  const review = (oid: string) => ({ author: BOT, state: "COMMENTED", submittedAt: FOUND_AT, body: receipt(oid, FOUND_AT, FOUND_TEXT).body, commit: { oid } })
+  // FOUND 는 깨끗한 댓글 영수증, MERGE 와 FIX 는 리뷰 영수증이다. MERGE 의 P1 을 FIX 에서 고쳤다
+  const got = judgeAt(LATER, { comments: [receipt(FOUND)], reviews: [review(MERGE), review(FIX)], reviewThreads: [resolvedP1(MERGE, FIX)] })
+  assert.ok(got.ok && got.receipts[0].commit === FIX)
+  // 앞 영수증에 지적이 없던 리뷰는 회차로 세지 않는다
+  const rounds = reviewRounds({ comments: [receipt(FOUND)], reviews: [review(MERGE)], reviewThreads: [resolvedP1(MERGE)], commits: [FOUND, MERGE, FIX, LATER] }, trustedBots!)
+  assert.equal(rounds.rounds, 1)
+})
+
+test("다시 리뷰받을 지적이 남았는지 지적과 고친 커밋의 순서로 가린다", () => {
+  const needed = (reviewed: string, thread: BotReviewData["reviewThreads"][number]) =>
+    !rereviewNotNeeded({ reviews: [], comments: [receipt(reviewed)], reviewThreads: [thread], commits: [FOUND, MERGE, FIX, LATER] }, trustedBots!)
+  assert.equal(needed(MERGE, resolvedP1(FOUND, FIX)), true, "고친 커밋이 영수증보다 뒤다")
+  assert.equal(needed(FIX, resolvedP1(FOUND, FIX)), false, "고친 커밋을 리뷰받았다")
+  assert.equal(needed(FIX, resolvedP1(FOUND, "9".repeat(40))), true, "고친 커밋이 PR 에 없다")
+  assert.equal(needed(FIX, resolvedP1("9".repeat(40))), true, "지적의 커밋이 PR 에 없다")
+  assert.equal(needed(FIX, resolvedP1(null)), true, "지적의 커밋을 모른다")
+  // 등록만 하고 리뷰하지 않는 봇 때문에 push 마다 다시 요청하지 않는다
+  assert.equal(rereviewNotNeeded({ reviews: [], comments: [receipt(FIX)], reviewThreads: [], commits: [FOUND, MERGE, FIX, LATER] }, botPair()), true)
+})
+
+test("봇 둘의 지적 가운데 하나라도 지금 HEAD 에 묶이면 재리뷰를 기다리지 않고, 한 봇만 다시 리뷰했으면 다른 봇을 기다린다", () => {
+  const second = { ...BOT, login: "another-review-app" }
+  const by = (author: typeof BOT, oid: string) => {
+    const thread = resolvedP1(oid)
+    return { ...thread, comments: { nodes: [{ ...thread.comments.nodes[0], author }] } }
+  }
+  const awaited = (rows: Partial<BotReviewData>) => botRereviewAwaited(HEAD, { reviews: [], comments: [], reviewThreads: [], commits: [OLD, HEAD], ...rows }, botPair())
+  assert.equal(awaited({ reviewThreads: [by(BOT, OLD), by(second, HEAD)] }), false)
+  assert.equal(awaited({ reviewThreads: [by(BOT, OLD), by(second, OLD)], comments: [receipt(HEAD)] }), true)
+})
+
+test("문서 PR 에서도 첫 줄이 아닌 P2 표시는 재리뷰를 받고, 등급 없는 지적은 영수증을 요구하되 상한 회차의 새 지적으로 세지 않는다", () => {
+  const thread = (body: string) => ({ isResolved: true, comments: { nodes: [{ author: BOT, createdAt: FOUND_AT, body, originalCommit: { oid: OLD } }] } })
+  const rows = (body: string, comments = [receipt(OLD)]): BotReviewData => ({ comments, reviews: [], reviewThreads: [thread(body)], commits: [OLD, HEAD], firstReviewOnly: "docs" })
+  assert.equal(judgeTrustedBotReviews(HEAD, rows("링크가 깨졌다\n\n🟠 **P2** 높음"), trustedBots!).ok, false)
+  assert.equal(judgeTrustedBotReviews(HEAD, rows("등급 없는 지적", []), trustedBots!).ok, false)
+  assert.equal(judgeTrustedBotReviews(HEAD, rows("등급 없는 지적"), trustedBots!, undefined, 1).ok, true)
 })
