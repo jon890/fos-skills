@@ -834,6 +834,59 @@ describe("multi-mac-policy 셸 명령 판정", () => {
       assert.equal(allowed(command), true, command)
   })
 
+  test("sftp 의 경로에 든 @ 를 목적지의 사용자 이름으로 읽지 않는다", () => {
+    for (const command of ["sftp me@peer-host:/dir/icon@2x.test .", 'sftp "me@peer-host:/srv/@scope/pkg"', "sftp 100.64.0.9:/x@y", "sftp -p peer-host:x@y", "sftp 'me@[100.64.0.9]:/x@y'"])
+      assert.equal(allowed(command), false, command)
+    for (const command of ["sftp build-server:/x@peer-host", "sftp me@build-server:/dir/icon@2x.test .", "sftp build-server:/x@fd7a:115c::9"]) assert.equal(allowed(command), true, command)
+    // 별칭을 푸는 조회에도 호스트만 넘긴다
+    assert.deepEqual(destinations("sftp", shellWords("me@review-alias:/srv/@scope/pkg")).hosts, ["review-alias"])
+  })
+
+  test("값으로 적은 프록시와 경유지, 주소 목록이 상대를 가리키면 막고, 파일 이름이면 막지 않는다", () => {
+    for (const command of [
+      "nc -x peer-host:1080 other 22",
+      "nc -v -x peer-host:3128 b 22",
+      "nc -zx peer-host:3128 b 22",
+      "nc -xpeer-host:3128 b 22",
+      "nc -X 5 -x peer-host:1080 other 22",
+      "nc -x $PROXY other 22",
+      'nc -x "$HOST:1080" other 22',
+      "nc -g peer-host other 22",
+      "wget -i http://peer-host/list",
+      "wget -qi http://peer-host/list",
+      "wget --input-file=http://100.64.0.9/list",
+      "wget --input-file http://100.64.0.9/list",
+      "wget -i $LIST",
+      'wget -i "http://$HOST/list"',
+      "wget -B http://peer-host/ -i list",
+      // --backups 는 = 로 붙인 값만 받는다
+      "wget --backups http://peer-host/x",
+      "wget --backups=3 http://peer-host/x",
+      "telnet -b 10.0.0.1 peer-host",
+      "telnet --bind 10.0.0.1 peer-host",
+    ])
+      assert.equal(allowed(command), false, command)
+    for (const command of [
+      "nc -X 5 -x proxy.example.com:1080 build-server 22",
+      'nc -x "proxy.example.com:$PORT" build-server 22',
+      "wget -i urls.txt",
+      'wget -i "$DIR/urls.txt"',
+      'wget -i "$TMP.txt"',
+      "wget -i http://mirror.example.com/list",
+      "wget --backups=3 https://api.github.com/x",
+      "curl -i https://api.github.com/x",
+      "telnet -b 10.0.0.1 build-server",
+    ])
+      assert.equal(allowed(command), true, command)
+    assert.equal(allowed("curl -i peer-host"), false, "curl 의 -i 는 값을 받지 않는다")
+  })
+
+  test("nc 의 -N 은 뒤가 숫자면 macOS 의 값으로도 읽고, 리눅스처럼 값 없이 쓴 명령은 막지 않는다", () => {
+    for (const command of ["nc -N 5 peer-host 22", "nc -zN 5 peer-host 22", "nc -N5 peer-host 22", "nc -N peer-host 22", "nc -N $N peer-host 22", "nc -N 5 $HOST 22"])
+      assert.equal(allowed(command), false, command)
+    for (const command of ["nc -N 5 build-server 22", "nc -N build-server $PORT", "nc -N 10.0.0.1 $PORT"]) assert.equal(allowed(command), true, command)
+  })
+
   test("ssh 설정의 별칭이 상대를 가리키면 ssh 를 거치는 프로그램은 모두 막는다", () => {
     const target = (program: string, args: string) => remoteShellTarget(shellWords(args), { ok: true, value: POLICY }, program, (_, host) => (host === "review-alias" ? ["100.64.0.9"] : []))
     for (const [program, args] of [
