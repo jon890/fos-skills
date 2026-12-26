@@ -10,6 +10,11 @@
 //     - `--terminal` 값이 `term_` 로 시작하는 낱말이 아니면(`"$T"`, `$(...)`) 거부한다. 첫 화면 승인이어도 거부한다
 //     - 값이 모든 Run 의 active worker 터미널이면 거부한다. 첫 화면 승인은 아래 예외다
 //     - 어느 Run 의 worker 도 아니면 통과한다
+//     - 낱말을 따옴표로 감싼 꼴(`"orca" terminal send`), `$ORCA terminal send`, `bash -c` 와 `sh -c` 의 글, 명령 치환 안도
+//       block-unqueued-heavy.ts 의 Lexer 로 읽어 같은 판정을 한다. 이때 인자가 하나도 없는 `orca terminal send` 는 아무것도 보내지 않아 보지 않는다.
+//       커밋 메시지의 큰따옴표 안에 백틱으로 적은 명령 이름을 막지 않으려는 것이다
+//     - 판정하지 못하는 것: 스크립트 파일 안의 호출, eval, xargs, 셸에 넘기는 heredoc 본문, `$ORCA` 가 아닌 변수에 든 명령,
+//       낱말 사이에 옵션을 둔 `orca --json terminal send`. 실수를 막는 장치이고 일부러 피하는 것은 막지 않는다
 //
 // worker 조회 범위와 페이지·Run 순회는 scripts/lib/worker/worker-terminal.ts 가 소유한다.
 // active 조회 뒤 이 hook 고유의 기억과 terminal show 를 거쳐 LIVE_STATES 를 조회한다.
@@ -54,6 +59,7 @@ import { machineDir } from "../scripts/lib/machine/machine.ts"
 import { orcaBin, withFull } from "../scripts/lib/orca.ts"
 import { runAsync } from "../scripts/lib/proc.ts"
 import type { RunResult } from "../scripts/lib/proc.ts"
+import { commandAt, layers, Lexer, programName, Scripts, type Word } from "./block-unqueued-heavy.ts"
 import { directRun, hookCommand, mask, pieces, stripHeredocs } from "./shell-text.ts"
 
 const SEND = /\borca\s+terminal\s+send\b/
@@ -103,28 +109,62 @@ class LookupFailure extends Error {
   }
 }
 
+// 따옴표를 푼 낱말이 orca 를 부르는가
+const callsOrca = (text: string) => text === "$ORCA" || text === "${ORCA}" || programName(text) === "orca"
+
+// 옵션 이름과 handle 만 남긴 낱말. 본문의 글을 옵션으로 읽지 않게 한다
+function shownWord({ start, text }: Word, src: string): string {
+  const option = src[start] === "-" ? (/^--?[\w-]+=?/.exec(text)?.[0] ?? "") : ""
+  const value = text.slice(option.length)
+  return option + (/^(?:term_[\w-]+)?$/.test(value) ? value : "_")
+}
+
+// 실행되는 `orca terminal send` 를 따옴표 없는 꼴로 고쳐 쓴 글들. `sh -c` 의 글은 목록 뒤에 붙여 차례로 읽는다
+function executedSends(command: string): string[] {
+  const scripts = new Scripts()
+  const sends: string[] = []
+  const lexers = new Set([Lexer.read(command)])
+  for (const lexer of lexers) {
+    for (const { words } of lexer?.commands ?? []) {
+      const { starts, script } = layers(words, commandAt(words).at)
+      if (script) lexers.add(scripts.read(script))
+      const at = starts.find((i) => callsOrca(words[i].text) && words[i + 1]?.text === "terminal" && words[i + 2]?.text === "send")
+      if (lexer && at !== undefined && words.length > at + 3) sends.push(["orca terminal send", ...words.slice(at + 3).map((word) => shownWord(word, lexer.src))].join(" "))
+    }
+  }
+  return sends
+}
+
 // 명령을 읽기만 해서 정할 수 있는 판정. 거부 이유가 있으면 orca 를 조회하지 않는다.
 // targets 는 {handle: 키만 보내는가}. 같은 handle 이 여러 조각이면 본문을 보내는 쪽이 이긴다.
 function staticTargets(command: string): Static {
-  const text = stripHeredocs(command)
-  const masked = mask(text)
   const targets = new Map<string, boolean>()
+  for (const text of [stripHeredocs(command), ...executedSends(command)]) {
+    const denied = readTargets(text, targets)
+    if (denied !== null) return { deny: denied }
+  }
+  return { targets }
+}
+
+// 글 하나의 대상을 targets 에 더한다. 거부할 이유가 있으면 그것을 낸다
+function readTargets(text: string, targets: Map<string, boolean>): string | null {
+  const masked = mask(text)
   for (const { start, end } of pieces(masked)) {
     const piece = masked.slice(start, end)
     if (!SEND.test(piece)) continue
-    if (REMOTE_FLAG.test(piece)) return { deny: REASON.remote }
+    if (REMOTE_FLAG.test(piece)) return REASON.remote
     const keyOnly = ENTER_FLAG.test(piece) && !BODY_FLAG.test(piece)
     const found: Target[] = []
     for (const flag of piece.matchAll(TARGET_FLAG)) {
       TARGET_VALUE.lastIndex = start + flag.index + flag[0].length
       const m = TARGET_VALUE.exec(text)
-      if (!m) return { deny: REASON.variable }
+      if (!m) return REASON.variable
       found.push({ handle: m[2], keyOnly })
     }
-    if (found.length === 0) return { deny: REASON.noTarget }
+    if (found.length === 0) return REASON.noTarget
     for (const t of found) targets.set(t.handle, (targets.get(t.handle) ?? true) && t.keyOnly)
   }
-  return { targets }
+  return null
 }
 
 function budgetMs(): number {

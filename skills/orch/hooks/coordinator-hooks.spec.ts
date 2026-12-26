@@ -968,6 +968,83 @@ describe("block-worker-terminal-send", () => {
       assert.match((await verdict(HOOK, command, sendEnv(fake.path))).reason, /worker 터미널\(term_worker-1\)에/, command)
   })
 
+  test("낱말을 따옴표로 감싸거나 $ORCA 로 부르거나 셸의 -c 글과 명령 치환 안에 둔 send 도 worker 터미널이면 거부한다", async () => {
+    const fake = fakeOrca(BASE_RULES)
+    const send = "orca terminal send --terminal term_worker-1 --text x"
+    for (const command of [
+      '"orca" terminal send --terminal term_worker-1 --text x',
+      "orca 'terminal' \"send\" --terminal 'term_worker-1' --text x",
+      "'/usr/local/bin/orca' terminal send --terminal=term_worker-1 --text x",
+      "$ORCA terminal send --terminal term_worker-1 --text x",
+      '"$ORCA" terminal send --text "--terminal term_dev" --terminal "term_worker-1"',
+      "cd /r && ${ORCA} terminal send --terminal term_worker-1 --text x",
+      `bash -c '${send}'`,
+      `sh -c "cd /r; ${send}"`,
+      `/bin/bash -euo pipefail -c '${send}'`,
+      `bash -c "sh -c '${send}'"`,
+      `echo "$(${send})"`,
+      `echo "\`${send}\`"`,
+      `if [ -z "$(${send} | tail -1)" ]; then ls; fi`,
+    ])
+      assert.match((await verdict(HOOK, command, sendEnv(fake.path))).reason, /worker 터미널\(term_worker-1\)에/, command)
+  })
+
+  test("새로 읽는 꼴도 대상을 모르거나 원격이면 조회 없이 거부한다", async () => {
+    const fake = fakeOrca(BASE_RULES)
+    for (const [command, reason] of [
+      ['$ORCA terminal send --terminal "$T" --text x', /handle 글자가 아니라/],
+      ['bash -c "orca terminal send --terminal $T --text x"', /handle 글자가 아니라/],
+      ['"orca" terminal send --terminal term_dev"$X" --text x', /handle 글자가 아니라/],
+      ["bash -c 'orca terminal send --text x'", /--terminal. 이 없는/],
+      ["$ORCA terminal send --environment srv --terminal term_dev --text x", /원격 서버/],
+    ] as const)
+      assert.match((await verdict(HOOK, command, sendEnv(fake.path))).reason, reason, command)
+    assert.deepEqual(argvs(fake), [])
+  })
+
+  test("새로 읽는 꼴도 worker 가 아닌 터미널이면 통과한다", async () => {
+    const fake = fakeOrca(BASE_RULES)
+    for (const command of [
+      "$ORCA terminal send --terminal term_dev --text 'npm run dev' --enter",
+      "bash -c 'orca terminal send --terminal term_dev --text hi'",
+      '"orca" terminal send --terminal term_dev --text "--environment srv --terminal term_worker-1"',
+      'orca terminal send --terminal term_dev --text="--environment srv"',
+    ])
+      assert.equal(await decide(HOOK, command, sendEnv(fake.path)), "pass", command)
+  })
+
+  test("인용한 글과 다른 명령의 인자에 든 send 는 orca 를 조회하지 않고 통과한다", async () => {
+    const fake = fakeOrca(BASE_RULES)
+    const send = "orca terminal send --terminal term_worker-1 --text x"
+    for (const command of [
+      `echo '${send}'`,
+      `echo "bash -c '${send}'"`,
+      `grep -rn "${send}" docs`,
+      `rg '"orca" terminal send' skills`,
+      `git commit -m "worker 에 \\\`${send}\\\` 하지 않는다"`,
+      'git commit -m "`orca terminal send` 를 막는다"',
+      `git commit -m "$(cat <<'EOF'\n${send}\n$ORCA terminal send --text x\nEOF\n)"`,
+      `cat > spec.md <<'EOF'\nbash -c '${send}'\n"orca" terminal send --text x\nEOF`,
+      `ls # bash -c '${send}'`,
+      "bash -c 'orca terminal read --terminal term_worker-1'",
+      "$ORCA terminal list; echo send",
+      `bash script.sh '${send}'`,
+    ])
+      assert.equal(await decide(HOOK, command, sendEnv(fake.path)), "pass", command)
+    assert.deepEqual(argvs(fake), [])
+  })
+
+  test("되풀이하거나 겹친 긴 명령도 제한 시간 안에 판정한다", async () => {
+    const fake = fakeOrca(BASE_RULES)
+    // 10만 자 안팎이다. 다른 프로세스 때문에 잠깐 느려진 것은 다시 재어 거른다
+    for (const filler of ['echo "$(ls)"; '.repeat(8_000), "bash -c 'ls a'; ".repeat(7_000), `echo '${"가 ".repeat(50_000)}'; `, "nohup ".repeat(17_000)]) {
+      const spent: number[] = []
+      do spent.push((await verdict(HOOK, `${filler}$ORCA terminal send --text x`, sendEnv(fake.path))).ms)
+      while (spent.at(-1)! >= 1_000 && spent.length < 3)
+      assert.ok(spent.at(-1)! < 1_000, `${filler.slice(0, 20)}: ${spent.join(", ")}ms`)
+    }
+  })
+
   test("handle 뒤에 변수나 글자가 붙은 값은 앞부분만 읽지 않고 조회 없이 거부한다", async () => {
     const fake = fakeOrca(BASE_RULES)
     for (const target of ["term_dev$X", 'term_dev"$X"', "term_dev.1"])

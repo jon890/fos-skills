@@ -121,7 +121,7 @@ export const BASH_RULES: readonly BashRule[] = [
   { file: "block-background-wait.ts", needs: all(/orchestration/, /check/, /--wait/, /&|nohup|setsid|disown/) },
   { file: "block-git-after-cd.ts", needs: all(/cd|pushd/, /git/, /merge|commit|push|reset|rebase/) },
   { file: "block-broken-commit-subject.ts", needs: all(/git/, /commit|push/) },
-  { file: "block-worker-terminal-send.ts", needs: all(/orca/, /terminal/, /send/) },
+  { file: "block-worker-terminal-send.ts", needs: all(/orca|ORCA/, /terminal/, /send/) },
   { file: "block-worker-done.ts", needs: all(/orca/, /orchestration/, /send/, /worker_done/) },
   { file: "block-approval-press.ts", needs: all(/approvals\.ts/, /press/, /node|tsx|bun|deno/) },
   { file: "require-spec-line.ts", needs: all(/worker-start/, /--spec|--task/) },
