@@ -8,6 +8,10 @@ import { describe, test, type TestContext } from "node:test"
 import { readRecords, SUMMARY_MAX } from "../lib/distribution/handoff-records.ts"
 import { boardCli, gitIn, handoff, syncA, ok, rawBox, handedOver, giveBack, pullAsked, remoteLog } from "../../tests/helpers/handoff-world.ts"
 
+// 이름이 걸렸을 때 출력이 안내한 board.ts 명령의 인자. 채울 자리(<…>)는 한 낱말로 둔다. boardCli 가 붙이는 --file 은 있는지만 보고 뺀다
+const guided = (stdout: unknown): string[][] =>
+  [...String(stdout).matchAll(/`node <플러그인 폴더>\/extensions\/work-board\/bin\/board\.ts (.+?) --file "[^"]+board\.json"`/g)].map(([, args]) => args.match(/<[^>]+>|\S+/g)!)
+
 describe("넘겨받은 기능을 원래 맥으로 되돌릴 때 하던 변경을 push 한다", () => {
   test("항목에 브랜치가 다른 worker 가 함께 있으면 그 브랜치의 변경도 push 하고 요약에 브랜치 이름을 적는다", async () => {
     const w = await handedOver()
@@ -88,7 +92,7 @@ describe("넘겨받은 기능을 원래 맥으로 되돌릴 때 하던 변경을
     const back = await giveBack(w)
     assert.equal(back.status, 1)
     assert.match(String(back.stdout), /^HANDOFF-RETURN-FAILED issue-7 ho-\S+ 진행 중 변경이 비공개 낱말 검사에 걸려 push 하지 않았다: /m)
-    assert.doesNotMatch(String(back.stdout), /브랜치 칸/, "이름이 걸리지 않았으면 이름을 바꾸라고 하지 않는다")
+    assert.doesNotMatch(String(back.stdout), /브랜치 이름을 바꾸고/, "이름이 걸리지 않았으면 이름을 바꾸라고 하지 않는다")
     assert.equal(remoteLog(w), "work", "워크트리가 깨끗해도 걸린 커밋은 GitHub 에 올리지 않는다")
     assert.match(rawBox(w).messages.at(-1)!.body, /^reason: private-words$/m)
     assert.doesNotMatch(rawBox(w).messages.at(-1)!.body, /secretword|config\.txt/)
@@ -105,17 +109,37 @@ describe("넘겨받은 기능을 원래 맥으로 되돌릴 때 하던 변경을
     const back = await giveBack(w)
     assert.equal(back.status, 1)
     assert.match(String(back.stdout), /^HANDOFF-RETURN-FAILED issue-7 ho-\S+ 진행 중 변경이 비공개 낱말 검사에 걸려 push 하지 않았다: 브랜치 이름 feat\/\*\*\*/m)
-    assert.match(String(back.stdout), /브랜치 이름을 바꾸고 보드의 브랜치 칸도 새 이름으로 고친 뒤 다시 부른다: `node \S.*\/board\.ts set issue-7 --branch <새 이름>`/)
+    const commands = guided(back.stdout)
+    assert.match(String(back.stdout), /보드에서 그 브랜치를 쓴 worker 줄도 새 이름으로 고친 뒤 다시 부른다/)
     assert.doesNotMatch(String(back.stdout), /secretword/)
     assert.equal(gitIn(w, w.a.repo, "ls-remote", "origin", "refs/heads/feat/secretword").trim(), "")
     assert.match(rawBox(w).messages.at(-1)!.body, /^reason: private-words$/m)
     assert.doesNotMatch(rawBox(w).messages.at(-1)!.body, /secretword/)
 
-    // 안내대로 이름과 보드를 함께 고치면 그 작업이 새 이름으로 올라가고 원래 맥에 전해진다
+    // 안내대로 이름과 worker 줄을 함께 고치면 그 작업이 새 이름으로 올라가고, 대표 브랜치는 그대로 원래 맥에 전해진다
     gitIn(w, w.b.repo, "branch", "-m", "feat/secretword", "feat/renamed")
-    ok(await boardCli(w.b, "set", "issue-7", "--branch", "feat/renamed"))
+    const values = { "<역할>": "follow", "<그 줄의 워크트리>": "gone", "<새 이름>": "feat/renamed", "<원래 대표 브랜치>": "feat/x" }
+    for (const command of commands) ok(await boardCli(w.b, ...command.map((word) => values[word as keyof typeof values] ?? word)))
     ok(await giveBack(w))
     assert.match(gitIn(w, w.a.repo, "ls-remote", "origin", "refs/heads/feat/renamed"), /refs\/heads\/feat\/renamed/)
+    assert.match(rawBox(w).messages.at(-1)!.body, /^branch: feat\/x$/m)
+    assert.match(rawBox(w).messages.at(-1)!.body, /함께 push 한 브랜치: feat\/renamed\.$/)
+  })
+
+  test("대표 브랜치 이름이 걸리면 보드의 브랜치 칸을 고치는 명령을 안내하고, 따라 하면 하던 일이 새 이름으로 간다", async () => {
+    const w = await handedOver()
+    gitIn(w, w.wtB, "checkout", "-q", "-b", "feat/secretword")
+    ok(await boardCli(w.b, "worker-add", "issue-7", "impl", "--worktree", "wt-b", "--branch", "feat/secretword"))
+    writeFileSync(join(w.wtB, "half.txt"), "하던 일\n")
+    const back = await giveBack(w)
+    assert.equal(back.status, 1)
+    assert.match(String(back.stdout), /브랜치 이름을 바꾸고 보드의 브랜치 칸도 새 이름으로 고친 뒤 다시 부른다/)
+    assert.doesNotMatch(String(back.stdout), /secretword/)
+    gitIn(w, w.wtB, "branch", "-m", "feat/secretword", "feat/renamed")
+    for (const command of guided(back.stdout)) ok(await boardCli(w.b, ...command.map((word) => (word === "<새 이름>" ? "feat/renamed" : word))))
+    ok(await giveBack(w))
+    gitIn(w, w.a.repo, "fetch", "-q", "origin", "feat/renamed")
+    assert.equal(gitIn(w, w.a.repo, "log", "-1", "--format=%s", "FETCH_HEAD").trim(), "wip: issue-7 원래 맥으로 되돌림")
     assert.match(rawBox(w).messages.at(-1)!.body, /^branch: feat\/renamed$/m)
     assert.doesNotMatch(rawBox(w).messages.at(-1)!.body, /secretword/)
   })

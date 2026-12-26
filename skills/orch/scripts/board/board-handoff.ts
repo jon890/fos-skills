@@ -38,7 +38,7 @@
 //      요약에 다 들어가지 않으면 나머지는 `외 N개` 로 적는다. 이 명령의 출력(HANDOFF-PUSHED)에는 모두 적는다.
 //      송신에 성공하면 받은 기록에 pullDoneAt 을 적는다.
 //      push 하기 전에 origin 에 없는 커밋 전부(worker 가 이미 만든 커밋 포함)의 메시지, 파일 이름, 더한 줄을 비공개 낱말 검사에 넣는다. 처음 push 하는 브랜치는 이름도 넣는다.
-//      이름이 걸리면 브랜치 이름과 보드의 브랜치 칸을 함께 고치라고 이 맥의 출력에 안내한다.
+//      이름이 걸리면 브랜치 이름과 보드의 브랜치 칸(대표가 아니면 그 worker 줄)을 함께 고치라고 이 맥의 출력에 안내한다.
 //   2 보다 먼저 독립 검증 기록과 제외한 PR 을 보낼 수 있는지 본다. 연결 기록을 읽지 못한 실패도 이유 낱말은 verification 이다. 새 낱말은 옛 버전이 메시지째 버린다.
 //   4, 5 의 커밋, 검사, push 가 실패하면 워크트리와 준비 표시를 그대로 두고 원래 맥에 `[orch 되돌림 실패]` 메시지로 실패 이유 낱말만 보낸다.
 //   같은 이유는 한 번만 보낸다(받은 기록의 pullFailedReason). 커밋과 push 실패, 독립 검증 기록을 보내지 못한 실패(그 기록의 비공개 낱말 포함)는 다음 --sync 가 이어 가고, 진행 중 변경의 비공개 낱말과 목록 없음은 사람이 원격 세션에서 푼다.
@@ -729,8 +729,20 @@ function unpushedFindings(cwd: string, local: string, remote: string | null): Ar
   return [...messageFindings(messages.stdout, words), ...nameFindings([...new Set(names.stdout.split(/[\0\n]/).filter(Boolean))], words), ...diffFindings(diff.stdout, words)]
 }
 
-// 진행 중인 변경을 커밋하고 브랜치를 push 한다. 실패하면 원래 맥에 보낼 이유 낱말과 이 맥에 보일 글을 돌려준다
-function pushWork(env: Env, itemId: string, branch: string): { reason: ReturnReason; detail: string } | null {
+// 브랜치 이름이 걸렸을 때의 안내. 로컬 이름만 고치면 보드의 옛 이름은 로컬에 없는 브랜치라 push 없이 넘어가므로 보드도 함께 고치게 한다.
+// worker 줄의 브랜치를 고치는 명령은 worker-add 뿐이고, 그 명령은 줄을 작업 중으로, 그 브랜치를 대표로 바꾼다. 그래서 뒤의 두 명령으로 되돌린다.
+// 워크트리와 대표 브랜치 이름에도 걸린 낱말이 있을 수 있어 자리만 적는다
+function renameGuide(env: Env, itemId: string, main: boolean): string {
+  const file = `--file "${mask(env.board, readPrivateWords())}"`
+  const steps = main
+    ? [`set ${itemId} --branch <새 이름>`]
+    : [`worker-add ${itemId} <역할> --worktree <그 줄의 워크트리> --branch <새 이름>`, `worker-end ${itemId} done --worktree <그 줄의 워크트리>`, `set ${itemId} --branch <원래 대표 브랜치>`]
+  const where = main ? "보드의 브랜치 칸" : "보드에서 그 브랜치를 쓴 worker 줄"
+  return `. 브랜치 이름을 바꾸고 ${where}도 새 이름으로 고친 뒤 다시 부른다: ${steps.map((step) => `\`node <플러그인 폴더>/extensions/work-board/bin/board.ts ${step} ${file}\``).join(", ")}`
+}
+
+// 진행 중인 변경을 커밋하고 브랜치를 push 한다. 실패하면 원래 맥에 보낼 이유 낱말과 이 맥에 보일 글을 돌려준다. main 은 항목의 대표 브랜치인가다
+function pushWork(env: Env, itemId: string, branch: string, main: boolean): { reason: ReturnReason; detail: string } | null {
   if (!branch) return null
   const path = worktreeOf(env.repo, branch)
   if (path) {
@@ -764,9 +776,7 @@ function pushWork(env: Env, itemId: string, branch: string): { reason: ReturnRea
   // 처음 push 하는 브랜치는 이름도 이번에 공개된다
   const words = readPrivateWords()
   const named = remote === null ? nameFindings([branch], words).map((one) => ({ ...one, where: `브랜치 이름 ${mask(branch, words)}` })) : []
-  // 로컬 이름만 고치면 보드의 옛 이름은 로컬에 없는 브랜치라 push 없이 넘어간다. 보드도 함께 고치게 한다
-  const rename = `. 브랜치 이름을 바꾸고 보드의 브랜치 칸도 새 이름으로 고친 뒤 다시 부른다: \`node <플러그인 폴더>/extensions/work-board/bin/board.ts set ${itemId} --branch <새 이름>\``
-  if (named.length + found.length > 0) return { reason: "private-words", detail: `${findingsText([...named, ...found])}${named.length > 0 ? rename : ""}` }
+  if (named.length + found.length > 0) return { reason: "private-words", detail: `${findingsText([...named, ...found])}${named.length > 0 ? renameGuide(env, itemId, main) : ""}` }
   const pushed = git(path ?? env.repo, ["push", "-q", "origin", `${path ? "HEAD" : `refs/heads/${branch}`}:refs/heads/${branch}`])
   return pushed.code === 0 ? null : { reason: "push", detail: pushed.stderr.trim().replace(/\s*\n\s*/g, " ") }
 }
@@ -838,7 +848,7 @@ export function returnHandoff(env: Env, itemId: string, runId: string | undefine
     (b) => b && b !== main,
   )
   for (const branch of [main, ...others]) {
-    const failed = pushWork(env, itemId, branch)
+    const failed = pushWork(env, itemId, branch, branch === main)
     if (failed) return fail(failed.reason, failed.detail)
   }
   if (others.length === 0) return done(sendHandoff(env, itemId, peer.id, PULL_SUMMARY).code)
