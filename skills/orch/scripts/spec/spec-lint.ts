@@ -216,7 +216,7 @@
 // fixedRecommend 는 정해 둔 값(--recommended, launch-worker 가 읽은 1등, 테스트)을 돌려준다.
 
 import { confirmProblem, splitLines } from "../lib/spec/spec-confirm.ts"
-import { commonRefOf, isOwn, missingText, readCommonDocument } from "../lib/spec/common-document.ts"
+import { commonRefOf, headingDepth, isOwn, missingText, readCommonDocument } from "../lib/spec/common-document.ts"
 import { nameIssues, outsideFences } from "../lib/spec/common-rules.ts"
 import { featureStageLineHead, featureStageText, ORDER, parseFeatureStages, parseFeatureStagesWithError, prlessStages } from "../core/feature-stages.ts"
 import { featureSpecOf, featureSpecTarget, featureStageLine, prRowLine, prRowOf, taskFirstLine, workerRoleOf } from "../lib/spec/spec.ts"
@@ -828,8 +828,16 @@ function prDecisionProblem(text: string): number | null {
   return decided.decision === "unknown" ? decided.line : null
 }
 
+// 이 줄까지 읽은 뒤 title 절의 제목 단계. 0 이면 절 밖이다. 절은 같은 단계나 위 단계의 제목에서만 끝난다.
+// `# ` 은 지시서 전체의 제목이라 첫 `## ` 에서 끝낸다. `# 재개 …` 라는 제목 때문에 본문 전체를 재개 절로 읽지 않으려는 것이다
+function sectionDepth(current: number, line: string, title: RegExp): number {
+  const depth = headingDepth(line)
+  if (depth === 0 || (current > 1 && depth > current)) return current
+  return title.test(line) ? depth : 0
+}
+
 function doneProblem(lines: string[]): { no: number; found: string } | null {
-  let inSection = false
+  let section = 0
   const numbers = new Map<string, number>()
   let first = 0
   let loose: string | null = null
@@ -846,8 +854,8 @@ function doneProblem(lines: string[]): { no: number; found: string } | null {
   }
   outsideFences(lines).forEach((line, index) => {
     const no = index + 1
-    if (/^#{1,6}\s/.test(line)) inSection = /^#{1,6}\s*완료 기준/.test(line)
-    else if (inSection) scan(line, no)
+    section = sectionDepth(section, line, /^#{1,6}\s*완료 기준/)
+    if (section > 0 && headingDepth(line) === 0) scan(line, no)
     const rest = field(line, "완료 기준")
     if (rest !== null) scan(rest, no)
   })
@@ -1632,7 +1640,7 @@ function lint(
         }
       }
     }
-    let inResume = false
+    let resume = 0
     const boardId = boardIdOf(text)?.id ?? ""
     const fromWorkers = join(orchDir(repo.root), "from-workers")
     const attachName = removePrefix(spec.stem, "spec-")
@@ -1642,7 +1650,8 @@ function lint(
     spec.lines.forEach((line, index) => {
       const no = index + 1
       // 코드 블록 안의 `# ...` 은 셸 주석이다. 제목으로 보면 재개 절이 거기서 끝난다
-      if (/^#{1,6}\s/.test(visible[index])) inResume = /^#{1,6}\s*재개/.test(line)
+      resume = sectionDepth(resume, visible[index], /^#{1,6}\s*재개/)
+      const inResume = resume > 0
       if (field(line, "예외") !== null || field(line, "담당") !== null) return
       for (const m of line.matchAll(TEMP_PATH)) {
         const path = m[1].replace(/[.,;:]+$/, "")

@@ -2821,6 +2821,31 @@ describe("틀린 지시서를 통과시키거나 맞는 지시서를 막지 않�
     assert.equal(commented.code, 0, commented.stdout)
   })
 
+  test("재개 절은 아래 단계의 제목에서 끝나지 않고, 같은 단계나 위 단계의 제목과 문서 제목 아래의 첫 제목에서 끝난다", () => {
+    write(
+      join(
+        withFake(() => orchDir(repo)),
+        "from-workers/pending/other/x.md",
+      ),
+      "앞 세션의 기록\n",
+    )
+    const blocked = (headings: string) => {
+      const r = lint([spec("spec-resume", `${headings}\n앞 세션의 \`from-workers/pending/other/x.md\` 를 읽는다`)])
+      assert.equal(/인계: .*이미 있는 파일이라/.test(r.stdout), r.code === 1, r.stdout)
+      return r.code === 1
+    }
+    for (const inside of ["## 재개\n### 앞 결과", "## 재개\n### 앞 결과\n#### 표", "## 재개\n#### 표\n### 앞 결과", "## 재개\n### 재개 기록\n### 앞 결과"]) assert.equal(blocked(inside), false, inside)
+    for (const outside of ["## 재개\n## 배경", "## 재개\n### 앞 결과\n## 배경", "### 재개\n### 배경", "### 재개\n## 배경", "# 재개 기능을 고친다\n## 배경"])
+      assert.equal(blocked(outside), true, outside)
+  })
+
+  test("완료 기준 절은 아래 단계의 제목에서 끝나지 않고, 같은 단계나 위 단계의 제목과 문서 제목 아래의 첫 제목에서 끝난다", () => {
+    const warned = (headings: string) => /: 완료: /.test(lint([spec("spec-done", `${headings}\n- PR1 과 PR2 가 MERGED 다`)]).stdout)
+    for (const inside of ["## 완료 기준\n### 확인할 것", "## 완료 기준\n### 확인할 것\n#### 표", "## 완료 기준 (이 작업)\n### 완료 기준 표\n### 확인할 것"]) assert.equal(warned(inside), true, inside)
+    for (const outside of ["## 완료 기준\n## 참고", "## 완료 기준\n### 확인할 것\n## 참고", "### 완료 기준\n### 참고", "# 완료 기준 검사를 고친다\n## 참고"])
+      assert.equal(warned(outside), false, outside)
+  })
+
   test("두 지시서가 같은 폴더나 같은 glob 을 적은 것은 한 파일을 같이 고친다는 뜻이 아니라 막지 않고 경고한다", () => {
     for (const same of ["src/net", "src/net/", "src/net/*.ts", "src/fresh/", "src/exchanges/"]) {
       const r = lint([spec("spec-a", `담당: \`${same}\``), spec("spec-b", `담당: \`${same}\``)])
