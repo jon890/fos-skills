@@ -328,6 +328,12 @@ for (const [name, suffix] of [
     assert.equal(launched.length, 1)
   })
 
+test("배포 뒤 할 일 기록이 없으면 끝낼 할 일이 없는 것으로 보고 마친다", async (t) => {
+  const c = setup(t)
+  assert.deepEqual((await c.tick(undefined, { finishFollowup: undefined })).errors, [])
+  assert.equal((Object.values(c.state())[0] as Json).followup, "done")
+})
+
 test("마지막 단계의 통과로 끝난 decide 항목도 할 일 끝내기를 다시 부르고 기록을 지킨다", async (t) => {
   const c = setup(t)
   c.put(c.item({ status: "decide", details: [{ text: STEP, done: false }] }))
