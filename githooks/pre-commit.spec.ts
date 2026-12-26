@@ -288,17 +288,14 @@ describe("pre-commit 훅", () => {
       assert.ok(done.stderr.endsWith(`: ${FIX} bad.ts\n`), done.stderr)
     })
 
-    test("플러그인은 훅을 부른 워크트리, 훅이 있는 체크아웃 순서로 찾는다", () => {
-      assert.deepEqual(layoutPluginRoots(), [process.cwd(), dirname(import.meta.dirname)])
-    })
-
-    test("훅을 부른 폴더의 플러그인을 기본으로 쓰고, JavaScript 만 스테이징해도 검사한다", () => {
+    test("플러그인은 훅을 부른 워크트리, 훅이 있는 체크아웃 순서로 찾고, JavaScript 만 스테이징해도 검사한다", () => {
       installPlugin(repo)
       write(LAYOUT, LAYOUT_JSON)
       write("bad.mjs", TIGHT)
       const before = process.cwd()
       process.chdir(repo)
       try {
+        assert.deepEqual(layoutPluginRoots(), [repo, dirname(import.meta.dirname)])
         const done = checkCommit(repo, null)
         assert.equal(done.result, 1)
         assert.ok(done.stderr.endsWith(`: ${FIX} bad.mjs\n`), done.stderr)
