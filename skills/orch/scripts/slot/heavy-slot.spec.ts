@@ -2986,6 +2986,7 @@ describe("필요한 메모리", () => {
     const large = () => spaced(101, 4)
     for (const [name, left, kept, ...earlier] of [
       ["남은 허용량보다 무겁다", 1, 0, wide()],
+      ["긴 줄에서도 남은 허용량보다 무겁다", 1, 0, spaced(101, 2, { weight: 3, lane: "long" })],
       ["같은 줄의 무거운 검사 뒤에 막혔다", 1, 0, wide(), spaced(103, 2)],
       ["무거운 검사와 줄이 다르다", 1, 1, wide(), spaced(103, 2, { lane: "long" })],
       ["둘이 이어받을 수 있다", 4, 2, spaced(101, 2), spaced(103, 2)],
@@ -3003,6 +3004,9 @@ describe("필요한 메모리", () => {
     await idle.markIdle(true)
     assert.equal((await c.claimMachine(true)).ok, false)
     assert.equal(capacity(), 1, "wait_idle 로 쉬는 검사는 뒤를 막지 않는다")
+    await b.cleanup()
+    assert.equal((await c.claimMachine(true)).ok, false)
+    assert.equal(capacity(), 0, "쉬는 검사도 메모리가 모자라면 자리를 남기지 않는다")
   })
 
   test("CPU 가 바빠 닫혔으면 메모리도 모자란 뒤 검사는 먼저 온 검사가 기다려도 허용량을 낮춘다", async () => {
