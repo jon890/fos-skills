@@ -322,6 +322,8 @@ function fetchThreads(host: string, query: string, owner: string, repo: string, 
     const more = threads.pageInfo?.hasNextPage === true
     const next = more ? threads.pageInfo.endCursor : undefined
     if (!next || seen.has(next)) {
+      // 읽은 수가 total 과 같으면 부르는 쪽의 "1건 중 1건만" 으로는 이유를 알 수 없다
+      if (more) write(2, "다음 페이지가 있는데 커서가 없거나 되풀이돼 끝까지 읽지 못했다\n")
       const unique = [...new Map(nodes.map((n) => [n.id, n])).values()]
       return { total: threads.totalCount, nodes: unique, cut: more || threads.totalCount > unique.length }
     }
