@@ -30,6 +30,7 @@
 //   머지된 PR 의 완료 보고를 DONE-SUSPECT 로 알렸다(2026-12-07 nhncloud-cli).
 //   머지 알림으로 열린 후속 Task 는 Orca 의 followUpOf 로 이전 준비 보고를 찾고, PR 의 브랜치·head·머지 커밋을 대조한다.
 import { existsSync, readFileSync, statSync } from "node:fs"
+import { join } from "node:path"
 import { writeFileAtomic } from "../../../../modules/kit/atomic-write.ts"
 import { classify, context, isReport, noPrInstruction, payload, priorReadyOf, REPORT_TYPES } from "../lib/spec/completion.ts"
 import { senderOf } from "../core/message-fields.ts"
@@ -93,12 +94,13 @@ function foreignDispatch(repo: string, run: string, dispatch: string, shown: Ret
 }
 
 // dispatch 의 워크트리가 다른 저장소의 것으로 확인됐는지. 저장소를 알 수 없으면 false 다.
-// 띄운 기록이 있고 워크트리가 지워졌으면 dispatchRepo 는 기록을 가진 이 저장소로 답한다. 그래서 Orca 저장소 id 를 먼저 본다
+// 띄운 기록이 있고 워크트리가 지워졌으면 dispatchRepo 는 기록을 가진 이 저장소로 답한다. 그래서 Orca 저장소 id 를 먼저 본다.
+// 기록을 쓰지 못하면 git 없이 남은 워크트리 폴더로도 답한다. 저장소가 아니면 모르는 것으로 본다
 function inOtherRepo(repo: string, dispatch: string): boolean {
   const shown = orcaJson<Json>(["orchestration", "worker-show", "--dispatch", dispatch])
   const owner = orcaRepoOf(shown) ?? dispatchRepo(repo, dispatch, shown)
   const mine = mainCheckout(repo)
-  return owner !== null && owner !== mine && !owner.startsWith(`${mine}/`)
+  return owner !== null && owner !== mine && !owner.startsWith(`${mine}/`) && existsSync(join(owner, ".git"))
 }
 
 // dispatch 의 브랜치에 열린 PR 이 없고 MERGED PR 이 있는지. 브랜치를 모르거나 조회가 실패하면 false.

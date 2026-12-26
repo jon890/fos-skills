@@ -1309,3 +1309,30 @@ for (const launched of [true, false])
     assert.deepEqual([kinds(), state().suspects], [["DONE-SUSPECT"], ["own"]])
     assert.match(notices()[0].argv.join(" "), launched ? /되돌리지 못했다: 지시서를 읽지 못했다/ : /되돌리지 못했다: 띄우기 기록과 이력에 이 dispatch 가 없다/)
   })
+test("Orca 에서 저장소를 찾지 못하고 이 저장소의 워크트리가 git 없이 폴더만 남았으면 다른 저장소의 일로 보지 않고 알린다", async (t) => {
+  mkdirSync(join(repo, ".git"))
+  const left = tempDir("completion-watch-left-", t)
+  // 영구 이력만 있어 dispatchRepo 가 남은 폴더로 답한다
+  recordHistory(repo, {
+    dispatch: "own",
+    terminal: "worker",
+    worktree: left,
+    run: "R",
+    spec: join(repo, "removed.md"),
+    branch: "feat/x",
+    at: "2026-11-10T00:00:10Z",
+    title: null,
+    row: null,
+    retry_of: null,
+  })
+  bin.setRules("orca", [
+    { args: ["check", "worker_done"], stdout: envelope([done("own")]) },
+    { args: ["check", "status,question,merge_ready"], stdout: envelope([readyFor("own")]) },
+    { args: ["worker-show"], stdout: JSON.stringify({ ok: true, result: { dispatch: { id: "own", status: "completed" }, worker: { worktreeId: `unlisted::${left}` } } }) },
+    { args: ["repo", "list"], stdout: "", code: 1 },
+    { args: ["send"], stdout: JSON.stringify({ ok: true, result: { message: { id: "notice" } } }) },
+  ])
+  githubHas({ 7: openOn("feat/x") })
+  await watch()
+  assert.deepEqual([kinds(), state().suspects], [["DONE-SUSPECT"], ["own"]])
+})
