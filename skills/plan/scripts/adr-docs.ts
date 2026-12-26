@@ -60,8 +60,9 @@
 //   그 폴더 안의 ADR 은 status 와 관계없이 ADR_PLACEMENT 다. 폴더 아래를 이 PR 이 고치면 위반은 이번 변경이다.
 //   폴더 밖에서 일부만 대체돼 status 가 accepted 인 ADR 은 위반이 아니다. 보관 폴더로 옮기라고 하지 않는다.
 //
-// 오버레이 기본값: 저장소 루트의 .claude/plan-overlay.md 표에서 「ADR 폴더」, 「ADR 대체 배치」, 「ADR 색인 생성」 행을 읽어
+// 오버레이 기본값: 저장소 루트의 .claude/plan-overlay.md 표에서 「ADR 폴더」, 「ADR 대체 배치」, 「ADR 색인 생성」, 「ADR 폴더 주제」 행을 읽어
 //   --adr-dir, --archive-dir-name 이나 --flat 이나 --delete, --index 를 주지 않았을 때 쓴다. 인자로 준 값이 앞선다.
+//   「ADR 폴더 주제」 는 인자가 없다. 행이 없으면 폴더를 가리지 않는다. 형식이 틀리면 종료 코드 2 다.
 //   값의 형식은 references/monorepo.md 「오버레이가 지정하는 경로 값」 이 소유한다. 형식이 틀리면 종료 코드 2 다.
 //   그래서 부르는 쪽은 보통 `check --changed-since REF` 나 `write-index` 만 적는다.
 //
@@ -85,6 +86,9 @@
 //   <경로>:1: ADR_DUPLICATE ...                   한 ADR 폴더 안에서 같은 식별자가 두 파일에 있다
 //   <경로>:<줄>: ADR_PLACEMENT ...                보관 상태와 보관 폴더 위치가 맞지 않는다.
 //                                                 지우는 저장소에서는 superseded, retired 인 ADR 과 남은 superseded/ 폴더다
+//   <경로>:<줄>: ADR_FOLDER ...                   오버레이 「ADR 폴더 주제」 가 정한 폴더가 아니다. 있어야 할 폴더를 메시지에 적는다.
+//                                                 이름과 영역 줄이 서로 다른 폴더를 가리키면 그 폴더를 함께 적는다.
+//                                                 행이 없거나 칸이 비면 이 검사를 하지 않는다
 //   <경로>:1: ORPHAN_DOC                        다른 Markdown 문서가 이 문서를 링크하지 않는다
 //   <폴더>/README.md:1: README_MISSING <파일>     README 가 같은 폴더의 이 문서를 링크하지 않는다
 //   <경로>:1: ADR_BACKLINK <식별자> ...           이 ADR 이 대체한 ADR(그쪽 `대체된 부분` 이 이 파일을 가리킨다)을 링크하지 않는다
@@ -98,6 +102,10 @@
 //     판정 기준은 technical-design 의 adr-rules.md 「한 ADR 에 관심사 하나」 와 「대체와 이동」 이 소유한다
 //   stderr `경고: <경로>:<줄>: ADR_POLICY_TYPE ...`   --changed-since 기준에 없던(새로 더한) 현행 ADR 의 decision-type 이 domain-policy 다.
 //     종료 코드에 세지 않는다. 기존 ADR 과 --changed-since 없는 실행은 보지 않는다. 기준은 adr-rules.md 「결정 종류와 관심 영역」 이 소유한다
+//   stderr `경고: <경로>:1: ADR_TYPE_MISSING ...`   그 새 ADR 에 decision-type 이 없다. 종료 코드에 세지 않는다
+//   stderr `경고: <경로>:<줄>: ADR_NOT_RECORD ...`   그 새 ADR 의 제목이나 결정 줄이 adr-rules.md 「남길 조건」 표의 문구와 같다.
+//     본문 전체는 보지 않는다. 표에 적힌 문구만 맞춘다. 양식 검사가 이미 막는 빠진 항목은 다시 알리지 않는다.
+//     종료 코드에 세지 않는다. 기존 ADR 과 --changed-since 없는 실행은 보지 않는다
 //   stderr `경고: <경로>:1: NOT_UTF8 ...`   UTF-8 이 아니어서 제대로 읽지 못한 문서다. 놓친 위반이 있을 수 있다. 종료 코드에 세지 않는다
 //   --changed-since 면 바뀐 문서의 양식도 본다. FORM_ 으로 시작하는 위반과 경고의 뜻은 doc-forms.ts 머리 주석에 있다
 //   stderr 마지막 줄: `검사한 Markdown: N개, ADR 폴더: M개`
@@ -147,6 +155,8 @@ export type Options = {
   docsAudit?: boolean
   dryRun?: boolean
   supersede?: { from: string; by: string }
+  // 루트 plan 오버레이의 「ADR 폴더 주제」. 비어 있으면 폴더를 가리지 않는다
+  folderTopics: FolderTopic[]
 }
 export type AdrKind = "number" | "date" | "area"
 export type AdrName = { kind: AdrKind; id: string; date?: string }
@@ -166,7 +176,9 @@ export class UsageError extends Error {}
 const DEFAULT_ARCHIVE_DIR_NAME = "superseded"
 
 // 인자로 주지 않은 값의 기본이다. 루트 plan 오버레이에서 읽는다(readOverlayDefaults)
-export type ArgDefaults = { adrDirs?: string[]; archiveDirName?: string; flat?: boolean; delete?: boolean; index?: IndexMode }
+// 이름 규칙은 슬러그 앞부분, 영역 규칙은 `- **영역**:` 줄의 값 하나다. dir 은 저장소 루트 기준 ADR 폴더다
+export type FolderTopic = { kind: "name" | "area"; key: string; dir: string }
+export type ArgDefaults = { adrDirs?: string[]; archiveDirName?: string; flat?: boolean; delete?: boolean; index?: IndexMode; folderTopics?: FolderTopic[] }
 
 function checkArchiveName(name: string, from: string) {
   if (!name.trim() || name === "." || name === ".." || /[/\\]/.test(name)) throw new UsageError(`${from} 에는 폴더 이름 한 층을 적는다: ${name}`)
@@ -178,7 +190,7 @@ export function parseArgs(argv: string[], defaults: ArgDefaults = {}): Options {
   if (command !== "check" && command !== "write-index" && command !== "supersede") {
     throw new UsageError(`하위 명령은 check, write-index, supersede 다: ${command ?? "(없음)"}`)
   }
-  const opts: Options = { command, adrDirs: [], flat: false, delete: false, index: "ids" }
+  const opts: Options = { command, adrDirs: [], flat: false, delete: false, index: "ids", folderTopics: defaults.folderTopics ?? [] }
   let archiveNameGiven = false
   let flatGiven = false
   let deleteGiven = false
@@ -234,7 +246,7 @@ export function parseArgs(argv: string[], defaults: ArgDefaults = {}): Options {
 
 const PLAN_OVERLAY = ".claude/plan-overlay.md"
 
-// 루트 plan 오버레이의 「ADR 폴더」, 「ADR 대체 배치」, 「ADR 색인 생성」 을 인자 기본값으로 읽는다.
+// 루트 plan 오버레이의 「ADR 폴더」, 「ADR 대체 배치」, 「ADR 색인 생성」, 「ADR 폴더 주제」 를 인자 기본값으로 읽는다.
 // 값의 뜻과 형식은 references/monorepo.md 의 「오버레이가 지정하는 경로 값」 이 소유한다.
 // 검사가 저장소 전체를 보므로 하위 프로젝트 오버레이는 읽지 않는다. 파일이나 행이 없으면 그 값은 비워 둔다
 export function readOverlayDefaults(root: string): ArgDefaults {
@@ -268,7 +280,42 @@ export function readOverlayDefaults(root: string): ArgDefaults {
     else if (index.startsWith("하지 않는다")) found.index = "ids"
     else throw new UsageError(`${PLAN_OVERLAY} 의 ADR 색인 생성은 한다나 하지 않는다로 적는다: ${index}`)
   }
+  const topics = row("ADR 폴더 주제")
+  if (topics) found.folderTopics = parseFolderTopics(topics)
   return found
+}
+
+// 규칙마다 `이름` 또는 `영역`, 백틱으로 감싼 글, 백틱으로 감싼 폴더다. 칸 전체가 이 꼴이 아니면 형식 오류다
+const TOPIC_RULE = /(이름|영역)\s+`([^`]+)`\s+`([^`]+)`/g
+const TOPIC_KEY = /^[\p{L}\p{N}][\p{L}\p{N}_-]*$/u
+
+export function parseFolderTopics(cell: string): FolderTopic[] {
+  const text = cell.trim()
+  const topics: FolderTopic[] = []
+  const seen = new Set<string>()
+  let cursor = 0
+  for (const match of text.matchAll(TOPIC_RULE)) {
+    const at = match.index ?? 0
+    if (text.slice(cursor, at).trim() !== "") break
+    const kind = match[1] === "이름" ? "name" : "area"
+    const key = match[2].trim()
+    const dir = match[3].trim().replace(/\/+$/, "")
+    const id = `${kind}:${key}`
+    if (!TOPIC_KEY.test(key) || seen.has(id) || !isRepoDir(dir)) break
+    seen.add(id)
+    topics.push({ kind, key, dir })
+    cursor = at + match[0].length
+  }
+  if (topics.length === 0 || text.slice(cursor).trim() !== "") {
+    throw new UsageError(`${PLAN_OVERLAY} 의 ADR 폴더 주제는 이름 또는 영역 다음에 백틱으로 감싼 글과 폴더를 규칙마다 적는다: ${text}`)
+  }
+  return topics
+}
+
+// 저장소 루트 기준의 구체적 폴더다. glob, 절대 경로, 상위 폴더는 받지 않는다
+function isRepoDir(dir: string) {
+  if (!dir || dir.startsWith("/") || dir.includes("\\") || dir.includes("*")) return false
+  return dir.split("/").every((part) => part !== "" && part !== "." && part !== "..")
 }
 
 // ---------- ADR 식별자 ----------
@@ -444,14 +491,18 @@ function read(repo: Repo, path: string) {
 const STATUS = /^- \*\*status\*\*:\s*`([^`]+)`/
 const REPLACED_PART = /^- \*\*대체된 부분\*\*:/
 const AREA = /^- \*\*영역\*\*:\s*(\S.*?)\s*$/
+const DECISION = /^- \*\*결정\*\*:\s*(\S.*?)\s*$/
 const DECISION_TYPE = /^- \*\*decision-type\*\*:\s*`?([\w-]+)`?/
 
 export type AdrMeta = {
   title: string
   titleLine: number
   area: string | null
+  areaLine: number
   status: string
   statusLine: number
+  decision: string | null
+  decisionLine: number
   decisionType: string | null
   decisionTypeLine: number
   replacedBy: { adr: AdrFile; text: string }[]
@@ -465,7 +516,10 @@ function metaOf(repo: Repo, adr: AdrFile, byPath: Map<string, AdrFile>): AdrMeta
   let statusLine = 1
   let decisionType: string | null = null
   let decisionTypeLine = 1
+  let decision: string | null = null
+  let decisionLine = 1
   let area: string | null = null
+  let areaLine = 1
   const replacedBy: { adr: AdrFile; text: string }[] = []
   let inReplaced = false
   lines.forEach((line, i) => {
@@ -484,7 +538,20 @@ function metaOf(repo: Repo, adr: AdrFile, byPath: Map<string, AdrFile>): AdrMeta
         statusLine = i + 1
       }
     }
-    area ??= AREA.exec(line)?.[1].replaceAll("`", "") ?? null
+    if (area === null) {
+      const found = AREA.exec(line)
+      if (found) {
+        area = found[1].replaceAll("`", "")
+        areaLine = i + 1
+      }
+    }
+    if (decision === null) {
+      const found = DECISION.exec(line)
+      if (found) {
+        decision = found[1]
+        decisionLine = i + 1
+      }
+    }
     if (decisionType === null) {
       const d = DECISION_TYPE.exec(line)
       if (d) {
@@ -507,7 +574,7 @@ function metaOf(repo: Repo, adr: AdrFile, byPath: Map<string, AdrFile>): AdrMeta
       if (target && !replacedBy.some((x) => x.adr === target)) replacedBy.push({ adr: target, text: l.text.trim() })
     }
   })
-  return { title: title ?? "제목 확인 필요", titleLine, area, status: status ?? "accepted", statusLine, decisionType, decisionTypeLine, replacedBy }
+  return { title: title ?? "제목 확인 필요", titleLine, area, areaLine, status: status ?? "accepted", statusLine, decision, decisionLine, decisionType, decisionTypeLine, replacedBy }
 }
 
 const INDEX_HEAD = "# ADR 목록\n\n결정이 필요하면 이 목록을 먼저 읽고 필요한 파일만 연다. 이 파일은 plan 스킬의 `adr-docs.ts write-index` 가 만든다. 직접 고치지 않는다.\n"
@@ -882,6 +949,108 @@ function checkPolicyType(repo: Repo, metas: Map<string, AdrMeta>, opts: Options,
   return out
 }
 
+// 파일 이름에서 번호나 날짜를 뺀 슬러그다. `012-connector-retry.md` 는 `connector-retry` 다
+function adrSlug(path: string): string | null {
+  const base = posix.basename(path)
+  const date = /^ADR-\d{8}-(.+)\.md$/.exec(base)
+  if (date) return date[1]
+  const area = /^ADR-[A-Za-z]*\d+-(.+)\.md$/.exec(base)
+  if (area) return area[1]
+  const number = /^\d{3,}-(.+)\.md$/.exec(base)
+  if (number) return number[1]
+  return null
+}
+
+function currentAdr(meta: AdrMeta, adr: AdrFile, opts: Options) {
+  return !isArchiveStatus(meta.status) && !placedInArchive(adr.path, adr.dir, opts)
+}
+
+// 이름 규칙은 가장 긴 앞부분 하나만 쓴다. 영역은 쉼표로 나눈 값과 같아야 한다
+function checkFolderTopics(repo: Repo, metas: Map<string, AdrMeta>, opts: Options): Violation[] {
+  const topics = opts.folderTopics
+  if (topics.length === 0) return []
+  const out: Violation[] = []
+  for (const adr of repo.adrs) {
+    const meta = metas.get(adr.path)!
+    const hits: { label: string; dir: string }[] = []
+    const slug = adrSlug(adr.path)
+    const names = topics.filter((topic) => topic.kind === "name" && slug !== null && slug.startsWith(topic.key))
+    const name = names.reduce<FolderTopic | null>((best, topic) => (!best || topic.key.length > best.key.length ? topic : best), null)
+    if (name) hits.push({ label: `이름 ${name.key}`, dir: name.dir })
+    const tokens = [
+      ...new Set(
+        (meta.area ?? "")
+          .split(",")
+          .map((part) => part.trim())
+          .filter(Boolean),
+      ),
+    ]
+    for (const token of tokens) {
+      const area = topics.find((topic) => topic.kind === "area" && topic.key === token)
+      if (area) hits.push({ label: `영역 ${token}`, dir: area.dir })
+    }
+    const dirs = [...new Set(hits.map((hit) => hit.dir))]
+    if (dirs.length === 0 || (dirs.length === 1 && dirs[0] === adr.dir)) continue
+    const labels = hits.map((hit) => hit.label)
+    const listed = labels.length === 1 ? labels[0] : `${labels.slice(0, -1).join(", ")} 와 ${labels[labels.length - 1]}`
+    const message = dirs.length === 1 ? `${listed} 에 해당하는 ADR 은 ${dirs[0]} 에 둔다` : `${hits.map((hit) => `${hit.label} 는 ${hit.dir}`).join(", ")} 를 가리킨다`
+    const line = hits.some((hit) => hit.label.startsWith("영역 ")) ? meta.areaLine : 1
+    out.push({ path: adr.path, line, code: "ADR_FOLDER", message })
+  }
+  return out
+}
+
+// 남길 조건 표의 왼쪽 칸에 적힌 문구만 본다. 비슷한 말은 맞추지 않는다
+const NOT_ADR_RULES: { phrase: RegExp; message: string }[] = [
+  {
+    phrase: /동작 규칙|상태를 저장하는 단위/,
+    message: "코드의 동작 규칙이나 상태를 저장하는 단위는 ADR 이 아니다. 그 기능 문서의 결정 표나 코드 머리 주석에 둔다",
+  },
+  {
+    phrase: /(?:파일|폴더) 하나(?:의|을|를)? (?:자리|이름|등록)/,
+    message: "파일이나 폴더 하나의 자리, 이름, 등록 여부는 ADR 이 아니다. 구조 문서나 기여 안내의 한 줄, PR 본문에 둔다",
+  },
+  {
+    phrase: /(?:제품|화면|운영) 정책/,
+    message: "제품, 화면, 운영 정책은 ADR 이 아니다. spec 결정 표에 두고, 여러 기능에 걸리면 도메인 문서에 둔다",
+  },
+  {
+    phrase: /단순한 개발 절차 규칙/,
+    message: "단순한 개발 절차 규칙은 ADR 이 아니다. 그 절차 문서에 둔다",
+  },
+  {
+    phrase: /문서를 쓰는 규칙|ADR 에 무엇을 남길지/,
+    message: "문서를 쓰는 규칙은 ADR 이 아니다. 그 규칙을 가진 문서에 둔다",
+  },
+]
+
+function checkNewAdrNotes(repo: Repo, metas: Map<string, AdrMeta>, opts: Options, changes: Changes | null): AdrWarning[] {
+  if (!changes?.added) return []
+  const out: AdrWarning[] = []
+  for (const adr of repo.adrs) {
+    if (!changes.added.has(adr.path)) continue
+    const meta = metas.get(adr.path)!
+    if (!currentAdr(meta, adr, opts)) continue
+    if (!meta.decisionType) {
+      out.push({
+        path: adr.path,
+        line: 1,
+        code: "ADR_TYPE_MISSING",
+        message: "새 ADR 에 decision-type 이 없다. architecture 나 engineering-process 를 적는다",
+        related: [],
+      })
+    }
+    const fields = [{ line: meta.titleLine, text: meta.title }]
+    if (meta.decision) fields.push({ line: meta.decisionLine, text: meta.decision })
+    for (const rule of NOT_ADR_RULES) {
+      const hit = fields.find((field) => rule.phrase.test(field.text))
+      if (!hit) continue
+      out.push({ path: adr.path, line: hit.line, code: "ADR_NOT_RECORD", message: rule.message, related: [] })
+    }
+  }
+  return out
+}
+
 // renamed 는 새 경로에서 옛 경로로 가는 짝이다
 export type Changes = { changed: Set<string>; gone: Set<string>; added?: Set<string>; renamed?: Map<string, string> }
 
@@ -1157,9 +1326,10 @@ function collectViolations(root: string, opts: Options, changes: Changes | null 
   }
   const metas = metasOf(repo)
   violations.push(...checkAdrDirs(repo, opts, metas).filter((v) => inScope(v.path, scope)))
+  violations.push(...checkFolderTopics(repo, metas, opts).filter((v) => inScope(v.path, scope)))
   const supersession = checkSupersession(repo, metas, opts)
   violations.push(...supersession.violations.filter((v) => inScope(v.path, scope)))
-  for (const w of [...supersession.warnings, ...checkPolicyType(repo, metas, opts, changes)]) {
+  for (const w of [...supersession.warnings, ...checkPolicyType(repo, metas, opts, changes), ...checkNewAdrNotes(repo, metas, opts, changes)]) {
     if (!inScope(w.path, scope)) continue
     if (changes && ![w.path, ...w.related].some((p) => changes.changed.has(p))) continue
     warnings.push(`${w.path}:${w.line}: ${w.code} ${w.message}`)

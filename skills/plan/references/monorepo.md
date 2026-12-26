@@ -43,6 +43,7 @@ git diff --name-only origin/main...HEAD | node "$PLAN_SKILL_DIR/scripts/overlay_
 | ADR 폴더 | `docs/adr` | `` `docs/adr` `modules/*/docs/adr` `` | `adr-docs.ts` 가 직접 읽는다. 인자 `--adr-dir` 이 앞선다 |
 | ADR 색인 생성 | 하지 않는다(번호 집합만 맞춘다) | 한다 | `adr-docs.ts` 가 직접 읽는다(한다면 `--index generated`) |
 | ADR 대체 배치 | `superseded/` 폴더 | `archive/` 폴더, 폴더 없음, 지운다 | `adr-docs.ts` 가 직접 읽는다(`--archive-dir-name archive`, `--flat`, `--delete`) |
+| ADR 폴더 주제 | 없음. 폴더를 가리지 않는다 | `` 이름 `connector-` `connectors/docs/adr` 영역 `board` `modules/board/docs/adr` `` | `adr-docs.ts` 가 직접 읽는다. 형식이 틀리면 종료 코드 2 |
 
 ```markdown
 ## 저장소 배치
@@ -60,7 +61,9 @@ phase 파일의 경로는 하위 프로젝트 안의 파일도 `frontend/src/app
 
 `$PLAN_SKILL_DIR/scripts/adr-docs.ts` 의 판정, 출력 줄, 종료 코드는 그 파일 머리 주석이 소유한다.
 
-- 검사기가 ADR 세 값을 **루트** `.claude/plan-overlay.md` 에서 직접 읽는다. 부르는 쪽은 인자를 만들지 않고, 하위 프로젝트 오버레이에 나눠 적지 않는다.
+- 검사기가 위 표의 ADR 값을 **루트** `.claude/plan-overlay.md` 에서 직접 읽는다. 부르는 쪽은 인자를 만들지 않고, 하위 프로젝트 오버레이에 나눠 적지 않는다.
+- `ADR 폴더 주제` 는 규칙마다 `이름` 또는 `영역`, 백틱으로 감싼 글, 백틱으로 감싼 폴더를 공백으로 이어 적는다. 이름 글은 파일 이름에서 번호나 날짜를 뺀 슬러그의 앞부분이다. `012-connector-retry.md` 는 `connector-` 와 맞는다. 맞는 앞부분이 둘이면 더 긴 것을 쓴다. 영역 글은 `영역` 항목을 쉼표로 나눈 값 하나와 같아야 한다. 폴더는 저장소 루트 기준이고 `ADR 폴더` 에 적은 폴더와 같은 표기다.
+- 가리키는 폴더가 둘 이상이면 위반으로 알린다. 어느 규칙에도 없는 ADR 은 폴더를 보지 않는다. 칸이 비거나 행이 없으면 검사하지 않는다.
 - 인자(`--adr-dir`, `--archive-dir-name`, `--flat`, `--delete`, `--index`)는 오버레이 없이 한 번 다른 배치를 볼 때만 쓴다.
 - `$BASE` 는 작업 지시서의 base 브랜치(`origin/<base>`)다. pr-review 는 그 PR 의 base 브랜치다. 둘 다 없으면 `git symbolic-ref --short refs/remotes/origin/HEAD` 다.
 
