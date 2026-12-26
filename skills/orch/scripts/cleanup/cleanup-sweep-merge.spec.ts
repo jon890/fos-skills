@@ -2,16 +2,23 @@
 // 가짜 실행 파일, 상태와 공통 도우미는 fixtures/cleanup-sweep.ts 가 소유한다.
 
 import assert from "node:assert/strict"
-import { existsSync, mkdirSync, utimesSync, writeFileSync } from "node:fs"
+import { randomUUID } from "node:crypto"
+import { existsSync, mkdirSync, readFileSync, rmdirSync, utimesSync, writeFileSync } from "node:fs"
 import { basename, join } from "node:path"
 import { describe } from "node:test"
 import { test } from "../../tests/helpers/repo-path-test.ts"
 import { sweepLine } from "./cleanup-sweep.ts"
+import { realPath } from "../lib/fs.ts"
 import { allLaunches, recordLaunch } from "../lib/launch/launched.ts"
+import { stateFile } from "../lib/state-layout.ts"
+import { VERIFY_MERGED_MS, readVerifyRecord, verifyPath, writeVerifyRecord } from "../lib/cleanup/verify-records.ts"
+import { withVerificationLock } from "../lib/verification/store.ts"
 import type { SweepContext } from "./cleanup-sweep.ts"
 import {
   type Row,
+  SCRIPT,
   branches,
+  callIn,
   calls,
   exists,
   freshGoneBranch,
@@ -19,15 +26,20 @@ import {
   git,
   gone,
   has,
+  hook,
+  inWorld,
   lacks,
   mergedWorkerWithTerminal,
   remoteBranches,
   renamedWorktree,
   runSweep,
+  save,
   squashMerge,
   sweepCalls,
   worktree,
 } from "../../tests/fixtures/cleanup-sweep.ts"
+import { orphanGit } from "../../tests/fixtures/orphan-git.ts"
+import { breakTempRecord, recordTemp } from "../../tests/fixtures/temp-worktrees.ts"
 
 describe("머지 판정과 기본 정리", () => {
   // 사용자 결정 2026-11-24: PR 본문의 완료 근거 블록은 정리를 막지 않는다
@@ -444,6 +456,67 @@ describe("머지 판정과 기본 정리", () => {
     assert.ok(branches().has("feat-d"))
   })
 
+  test("원격에 없는 커밋을 세지 못하면 머지된 worktree 도 터미널을 닫지 않고 남긴다", async () => {
+    const path = mergedWorkerWithTerminal("feat-unseen", "succeeded", "completed")
+    const run = fx.git.run.bind(fx.git)
+    fx.git.run = (args, call) => (args.includes(path) && args.includes("rev-list") && args.includes("--not") ? { code: 128, stdout: "", stderr: "fatal: 실패\n", timedOut: false } : run(args, call))
+    const out = await runSweep(["--run", "run_x", "--apply"])
+    exists(path, out)
+    has(out, `건너뜀 ${path}: 원격에 없는 커밋 확인 실패`)
+    lacks(calls(), "terminal close")
+    lacks(calls(), "worker-release")
+  })
+
+  test("다른 도구가 이유 없이 잠근 머지된 worktree 도 터미널을 닫지 않고 남긴다", async () => {
+    const path = mergedWorkerWithTerminal("feat-locked", "succeeded", "completed")
+    orphanGit(fx.git).locks.set(realPath(path), "")
+    const out = await runSweep(["--run", "run_x", "--apply"])
+    exists(path, out)
+    has(out, `남김 ${path}: 남김 표시`)
+    lacks(calls(), "terminal close")
+  })
+
+  test("워크트리 목록 조회가 어느 차례에 한 번 실패해도 잠근 worktree 의 터미널을 닫지 않는다", async () => {
+    const path = mergedWorkerWithTerminal("feat-locked-unread", "succeeded", "completed")
+    orphanGit(fx.git).locks.set(realPath(path), "다시 볼 것")
+    const run = fx.git.run.bind(fx.git)
+    const outs: string[] = []
+    // 몇 번째 조회가 남김 표시를 읽는지에 기대지 않으려고 차례를 하나씩 바꾼다. 실패할 차례가 오지 않으면 모두 본 것이다.
+    // 어느 조회가 실패했는지에 따라 종료 코드가 달라 그것은 보지 않는다
+    for (let nth = 1, failed = true; failed; nth++) {
+      let seen = 0
+      fx.git.run = (args, call) => (args.join(" ").endsWith("worktree list --porcelain") && ++seen === nth ? { code: 128, stdout: "", stderr: "fatal: 실패\n", timedOut: false } : run(args, call))
+      save()
+      const args = ["--repo", fx.repo, "--trash", join(fx.tmp, "trash"), "--wait", "0.01", "--poll-interval", "0.01", "--run", "run_x", "--apply"]
+      outs.push((await callIn(SCRIPT, args)).stdout)
+      failed = seen >= nth
+      exists(path, outs.at(-1)!)
+      lacks(calls(), "terminal close")
+    }
+    has(outs.join("\n"), `남김 ${path}: 남김 표시 확인 실패`)
+  })
+
+  test("git 이 머지된 worktree 를 지우지 못하면 지시서와 브랜치를 남기고 지운 목록에 넣지 않는다", async () => {
+    const path = worktree("feat-stuck")
+    squashMerge("feat-stuck", path)
+    const spec = join(fx.repo, ".orch/specs/spec-feat-stuck.md")
+    mkdirSync(join(fx.repo, ".orch/specs"), { recursive: true })
+    writeFileSync(spec, "브랜치: `feat-stuck`\n")
+    hook("after-cleanup", 0)
+    const run = fx.git.run.bind(fx.git)
+    fx.git.run = (args, call) => (args.includes("worktree") && args.includes("remove") ? { code: 128, stdout: "", stderr: "fatal: 실패\n", timedOut: false } : run(args, call))
+    const out = await runSweep(["--specs-dir", ".orch/specs", "--apply"])
+    exists(path, out)
+    exists(spec, out)
+    assert.ok(branches().has("feat-stuck"), out)
+    const { removed, skipped } = JSON.parse(readFileSync(fx.hookLog, "utf8"))
+    assert.deepEqual(removed, [])
+    assert.deepEqual(
+      skipped.map((one: { path: string }) => one.path),
+      [path],
+    )
+  })
+
   test("살아 있는 worker 의 worktree 는 건너뛴다", async () => {
     const path = worktree("feat-e")
     squashMerge("feat-e", path)
@@ -772,6 +845,22 @@ describe("다른 Run 의 터미널", () => {
     has(calls(), "worker-list --limit 100")
   })
 
+  test("머지 없이 닫은 내 PR 의 커밋이 base 에 있어도 worker 의 것이 아닌 터미널이 열려 있으면 남긴다", async () => {
+    const path = worktree("closed-visited")
+    const head = git("-C", path, "rev-parse", "HEAD")
+    git("-C", fx.repo, "push", "-q", "origin", `${head}:refs/heads/main`)
+    git("-C", fx.repo, "push", "-q", "origin", "--delete", "closed-visited")
+    fx.prs["closed-visited"] = ["CLOSED", head]
+    fx.prAuthors["closed-visited"] = "me"
+    fx.ghUser = "me"
+    fx.workers = [{ dispatchId: "ctx_c", workerState: "succeeded", dispatchStatus: "completed", agentTerminalHandle: "term_c", resource: { worktreeId: `x::${path}` } }]
+    fx.terminals = ["term_c", "term_user"].map((handle) => ({ handle, worktreePath: path }))
+    const out = await runSweep(["--run", "run_x", "--apply"])
+    exists(path, out)
+    has(out, `건너뜀 ${path}: 살아 있는 터미널이 있다`)
+    lacks(calls(), "terminal close")
+  })
+
   test("PR 이 MERGED 가 아니면 터미널을 닫지 않는다", async () => {
     const path = freshGoneBranch("fresh")
     fx.terminals = [{ handle: "term_f", worktreePath: path }]
@@ -895,6 +984,200 @@ describe("PR 찾기", () => {
     await runSweep(["--apply"])
     assert.ok(existsSync(path))
     assert.ok(branches().has("feat-n"))
+  })
+})
+
+describe("브랜치 없는 워크트리를 지우기 전의 확인", () => {
+  const GIT_FAILED = { code: 128, stdout: "", stderr: "fatal: 실패\n", timedOut: false }
+
+  // 조건에 맞는 git 명령만 실패하게 한다
+  function failGit(hit: (args: string[]) => boolean): void {
+    const run = fx.git.run.bind(fx.git)
+    fx.git.run = (args, call) => (hit(args) ? GIT_FAILED : run(args, call))
+  }
+
+  // 끝난 PR 전 검증 worker 가 verify/<이름> 브랜치로 만들어 원격에 있는 커밋을 detached 로 꺼낸 워크트리
+  function verifyFromBranch(name: string): { path: string; origin: string } {
+    const origin = `verify/${name}`
+    const path = join(fx.wts, name)
+    git("-C", fx.repo, "worktree", "add", "-q", "--no-track", "-b", origin, path, "origin/main")
+    git("-C", path, "checkout", "-q", "--detach", "origin/main")
+    const spec = join(fx.repo, ".orch", "specs", `spec-verify-${name}.md`)
+    mkdirSync(join(fx.repo, ".orch", "specs"), { recursive: true })
+    writeFileSync(spec, `# 인수 검증\n\nworker 역할: 검증\n브랜치: \`${origin}\`\n`)
+    recordLaunch(fx.repo, { dispatch: `ctx_${name}`, terminal: null, worktree: path, run: null, spec })
+    return { path, origin }
+  }
+
+  test("git 이 검증 워크트리를 지우지 못하면 지웠다고 알리지 않고 그것을 만든 브랜치도 남긴다", async () => {
+    const { path, origin } = verifyFromBranch("stuck")
+    failGit((args) => args.includes("remove") && args.includes(path))
+    const out = await runSweep(["--apply"])
+    exists(path, out)
+    has(out, `건너뜀 검증 워크트리 ${path} (spec-verify-stuck.md): 삭제 실패: fatal: 실패`)
+    lacks(out, "검증 워크트리 삭제")
+    assert.ok(branches().has(origin), out)
+  })
+
+  test("그 경로를 쓰는 dispatch 가 있는지 조회하지 못하면 끝난 검증의 워크트리도 남긴다", async () => {
+    const { path } = verifyFromBranch("unread-dispatch")
+    fx.answers.set(join(fx.bin, "orca"), (args) => (args[1] === "worker-list" ? { code: 1, stdout: "", stderr: "orca: 응답 없음\n", timedOut: false } : null))
+    const out = await runSweep(["--apply"])
+    exists(path, out)
+    has(out, `남김 ${path}: dispatch 상태와 터미널 소유 상태 조회 실패`)
+  })
+
+  test("dispatch 를 조회하는 사이 worker 가 그 자리에서 띄우기를 기다리기 시작했으면 끝난 검증의 워크트리도 남긴다", async () => {
+    const { path } = verifyFromBranch("requeued")
+    const waits = join(fx.repo, ".orch", "queue", "launch-wait.json")
+    mkdirSync(join(fx.repo, ".orch", "queue"), { recursive: true })
+    fx.answers.set(join(fx.bin, "orca"), (args) => {
+      if (args[1] === "worker-list") writeFileSync(waits, JSON.stringify([{ id: "wait-1", command: "resume", spec: null, args: [], cwd: fx.repo, worktree: path, registeredAt: Date.now() }]))
+      return null
+    })
+    const out = await runSweep(["--apply"])
+    exists(path, out)
+    has(out, `남김 ${path}: worker 띄우기 대기 중 (wait-1)`)
+  })
+
+  test("검증 워크트리를 만든 브랜치가 다른 열린 PR 의 base 면 워크트리만 지우고 브랜치는 남긴다", async () => {
+    const { path, origin } = verifyFromBranch("stacked")
+    fx.openBases = [origin]
+    const out = await runSweep(["--apply"])
+    gone(path, out)
+    has(out, `검증 브랜치 남김 ${origin}: 다른 열린 PR 의 base`)
+    assert.ok(branches().has(origin), out)
+  })
+
+  test("검증 브랜치의 커밋이 이번에 받지 못한 원격 브랜치에만 있으면 브랜치를 남긴다", async () => {
+    const { path, origin } = verifyFromBranch("unseen")
+    const tree = git("-C", fx.repo, "rev-parse", "origin/main^{tree}")
+    const own = git("-C", fx.repo, "commit-tree", tree, "-p", "origin/main", "-m", "옛 원격 브랜치의 커밋")
+    git("-C", fx.repo, "update-ref", `refs/heads/${origin}`, own)
+    git("-C", fx.repo, "update-ref", "refs/remotes/origin/old", own)
+    // 전체 fetch 는 실패하고 기준만 받는다. origin/old 는 원격에서 이미 지워졌을 수 있다
+    failGit((args) => args.includes("--prune") && args.includes("fetch"))
+    const out = await runSweep(["--apply"])
+    gone(path, out)
+    has(out, `검증 브랜치 남김 ${origin}: 원격 브랜치를 모두 받지 못해`)
+    assert.equal(git("-C", fx.repo, "rev-parse", `refs/heads/${origin}`), own)
+  })
+
+  // push 하지 않은 커밋이 있는 끝난 리뷰의 워크트리
+  function reviewWithOwnCommit(n: number, headRefOid: string): string {
+    const path = join(fx.wts, `review-pr-${n}`)
+    git("-C", fx.repo, "worktree", "add", "-q", "-b", `review/pr-${n}`, path, "origin/main")
+    git("-C", path, "checkout", "-q", "--detach", "origin/main")
+    git("-C", path, "commit", "-q", "--allow-empty", "-m", "리뷰하며 만든 커밋")
+    fx.prViews[String(n)] = { state: "MERGED", headRefOid }
+    return path
+  }
+
+  test("원격을 모두 받지 못한 회차에는 리뷰 워크트리를 직접 지우라고 안내하지 않는다", async () => {
+    const path = reviewWithOwnCommit(61, git("-C", fx.repo, "rev-parse", "origin/main"))
+    failGit((args) => args.includes("--prune") && args.includes("fetch"))
+    const out = await runSweep(["--apply"])
+    exists(path, out)
+    has(out, `건너뜀 리뷰 워크트리 ${path} (#61): 원격 브랜치를 모두 받지 못해`)
+    lacks(out, "직접 지운다")
+  })
+
+  test("강제 push 로 사라진 PR head 를 받지 못하면 리뷰하며 만든 커밋이 거기 있다고 보지 않고 남긴다", async () => {
+    const path = reviewWithOwnCommit(62, "f".repeat(40))
+    const out = await runSweep(["--apply"])
+    exists(path, out)
+    has(out, `건너뜀 리뷰 워크트리 ${path} (#62): HEAD 가 원격 브랜치나 PR head 에 있는지 확인하지 못했다`)
+  })
+})
+
+describe("하위 에이전트가 만든 검증 워크트리를 일찍 지우는 판정", () => {
+  // 만든 지 ageMs 가 지난 기록이 있는 검증 워크트리. 메모리 git 은 시각이 든 reflog 와 서브모듈 옵션을 모르므로 그 두 꼴만 여기서 답한다
+  function recordedVerify(name: string, ageMs: number): string {
+    const path = verifyPath(fx.repo, name)
+    git("-C", fx.repo, "worktree", "add", "-q", "--detach", path, "origin/main")
+    const sha = git("-C", path, "rev-parse", "HEAD")
+    const made = Date.now() - ageMs
+    writeVerifyRecord(fx.repo, { name, path, sha, at: new Date(made).toISOString(), session: "sess-1" })
+    const run = fx.git.run.bind(fx.git)
+    fx.git.run = (args, call) =>
+      args.includes("--format=%H %gd") && args.includes(path)
+        ? { code: 0, stdout: `${sha} HEAD@{${Math.floor(made / 1000)}}\n`, stderr: "", timedOut: false }
+        : run(
+            args.filter((arg) => arg !== "--ignore-submodules=none"),
+            call,
+          )
+    return path
+  }
+
+  test("기준 브랜치를 받지 못하면 HEAD 가 머지됐는지 몰라 6시간이 지날 때까지 남긴다", async () => {
+    const path = recordedVerify("unread-base", 2 * VERIFY_MERGED_MS)
+    const run = fx.git.run
+    fx.git.run = (args, call) => (args.includes("fetch") ? { code: 128, stdout: "", stderr: "fatal: unable to access\n", timedOut: false } : run(args, call))
+    const out = await runSweep(["--apply"])
+    exists(path, out)
+    has(out, "6시간이 지나지 않았다")
+    fx.git.run = run
+    gone(path, await runSweep(["--apply"]))
+  })
+
+  test("같은 커밋의 결과가 두 브랜치에 있고 한쪽만 재검증 중이어도 그 결과로 일찍 지우지 않는다", async () => {
+    const path = recordedVerify("two-branches", VERIFY_MERGED_MS / 2)
+    const commit = git("-C", path, "rev-parse", "HEAD")
+    const common = () => ({ id: randomUUID(), at: new Date(Date.now() - 1000).toISOString(), pr: null })
+    const request = { type: "request", source: "command", key: "k", reason: "이유" } as const
+    const assign = { type: "assign", assignee: { kind: "agent", run: "run_x" } } as const
+    const result = { type: "result", commit, verdict: "pass", required: "all", blocking: "none", evidence: "근거" } as const
+    const record = (branch: string, round: string, ...events: (typeof request | typeof assign | typeof result)[]) =>
+      inWorld(() => withVerificationLock(fx.repo, branch, (saved) => saved.append(...events.map((event) => ({ ...common(), round, ...event })))))
+    record("feat/done", "round-1", request, assign, result)
+    record("feat/again", "round-2", request, assign, result)
+    record("feat/again", "round-3", request)
+    const out = await runSweep(["--apply"])
+    exists(path, out)
+    has(out, "그 브랜치에 끝나지 않은 검증이 있다")
+  })
+
+  test("겹친 것을 적지 못한 회차에는 먼저 사라진 상대의 기록을 남겨 다음 회차가 겹친 것을 알게 한다", async () => {
+    const path = recordedVerify("left", VERIFY_MERGED_MS / 2)
+    git("-C", fx.repo, "worktree", "remove", "--force", recordedVerify("vanished", VERIFY_MERGED_MS / 2))
+    // 원자적 쓰기의 임시 파일 자리를 폴더로 막아 기록을 쓰지 못하게 한다
+    const block = stateFile(fx.repo, "verify-worktrees", "left.json").write((file) => `${file}.${process.pid}.tmp`)
+    mkdirSync(block)
+    const out = await runSweep(["--apply"])
+    exists(path, out)
+    assert.ok(readVerifyRecord(fx.repo, "vanished"), out)
+    rmdirSync(block)
+    await runSweep(["--apply"])
+    assert.deepEqual(readVerifyRecord(fx.repo, "left")?.shared, [git("-C", path, "rev-parse", "HEAD")])
+    assert.equal(readVerifyRecord(fx.repo, "vanished"), null)
+  })
+})
+
+describe("브랜치를 꺼낸 임시 워크트리", () => {
+  // 머지로 판정되는 브랜치를 temp-add 로 만든 워크트리에서 꺼낸 상태
+  const tempOnBranch = (name: string, until?: Parameters<typeof recordTemp>[1]) => recordTemp(freshGoneBranch(name), until)
+
+  test("생성 기록이 깨져 끝났는지 모르면 머지로 판정돼도 남긴다", async () => {
+    const path = tempOnBranch("feat-broken-temp")
+    breakTempRecord()
+    const out = await runSweep(["--apply"])
+    exists(path, out)
+    has(out, `남김 ${path}: 읽지 못하는 생성 기록이 있다`)
+    assert.ok(branches().has("feat-broken-temp"), out)
+  })
+
+  test("생성 기록의 dispatch 를 한 번 조회하지 못하면 바로 뒤의 조회가 되더라도 남긴다", async () => {
+    const path = tempOnBranch("feat-temp-dispatch", { dispatch: "ctx_t" })
+    fx.allWorkers = [{ runId: "run_other", dispatchId: "ctx_t", dispatchStatus: "dispatched", workerState: "working", resource: { worktreeId: "x::/elsewhere" } }]
+    let failed = false
+    fx.answers.set(join(fx.bin, "orca"), (args) => {
+      if (failed || args[1] !== "worker-list") return null
+      failed = true
+      return { code: 1, stdout: "", stderr: "orca: 응답 없음\n", timedOut: false }
+    })
+    const out = await runSweep(["--apply"])
+    exists(path, out)
+    has(out, `남김 ${path}: 모든 Run 의 dispatch 조회 실패`)
   })
 })
 
