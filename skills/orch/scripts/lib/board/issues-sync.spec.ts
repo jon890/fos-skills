@@ -5,7 +5,9 @@ import { join } from "node:path"
 import { test } from "node:test"
 import { claimBody } from "../distribution/claims.ts"
 import { ensureIssueForDistribution, featureKey, launchIssueInput, linkPreparedIssue, prepareIssue, syncIssues } from "./issues.ts"
-import { ME, PEER } from "../../../tests/helpers/claims-fixture.ts"
+import { withGitHub } from "../github/port.ts"
+import { FileIssuesGitHub } from "../../../tests/fixtures/issues-github.ts"
+import { claimMarker, ME, PEER } from "../../../tests/helpers/claims-fixture.ts"
 import {
   boardIssue,
   boardItems,
@@ -659,4 +661,352 @@ test("일반 항목의 이슈 생성 응답을 잃어도 인계가 기록의 생
   assert.equal(outcome.issue, URL1, outcome.lines.join("\n"))
   assert.equal(boardItems(f)[0].issue, URL1)
   assert.equal(creates(f).length, 1)
+})
+
+// ---- 닫으면 안 되는 이슈를 지키는 조건 ----
+
+const KEY1 = `${SLUG}#1`
+const ORG = { visibility: "private", owner: "jon890", ownerType: "Organization", default_branch: "main" }
+const COMPANY = { visibility: "private", owner: "company", default_branch: "main" }
+const issuesFile = (f: IssueFixture) => join(f.repo, ".orch", "state", "issues.json")
+
+// 틱 하나를 돌리며 GitHub 호출 사이에 생긴 일을 꾸민다
+const tickWith = (f: IssueFixture, setup: (memory: FileIssuesGitHub) => void) =>
+  inIssues(f, () => {
+    const memory = new FileIssuesGitHub(f.state)
+    setup(memory)
+    return withGitHub(memory, () => syncIssues(f.repo))
+  })
+
+function patchIssue1(f: IssueFixture, patch: Record<string, unknown>): void {
+  const { issues } = ghState(f)
+  patchGh(f, { issues: { ...issues, [KEY1]: { ...issues[KEY1], ...patch } } })
+}
+
+// 넘긴 기록과 받은 기록. day 는 기록한 날이고 파일 이름의 시각도 같다
+function putHandoff(f: IssueFixture, day: number, record: Record<string, unknown>): void {
+  const dir = join(f.repo, ".orch", "state", "handoffs")
+  mkdirSync(dir, { recursive: true })
+  const id = `ho-202612${String(day).padStart(2, "0")}000000-ab`
+  const recordedAt = `2026-12-${String(day).padStart(2, "0")}T00:00:00.000Z`
+  writeFileSync(join(dir, `${id}.json`), JSON.stringify({ version: 1, id, issue: URL1, item: "feat-a", peer: { id: PEER.id }, recordedAt, ...record }))
+}
+
+// GitHub 에 쓴 것 없이 이슈가 열려 있다
+async function assertUntouched(f: IssueFixture, run: () => Promise<string[]>, line?: RegExp): Promise<void> {
+  const before = writes(f)
+  const lines = (await run()).join("\n")
+  if (line) assert.match(lines, line)
+  else assert.equal(lines, "")
+  assert.equal(issue1(f).state, "open")
+  assert.deepEqual(writes(f), before)
+}
+
+test("다른 맥이 맡은 이슈는 이 보드의 항목이 끝나도 댓글을 달거나 닫지 않는다", async () => {
+  const f = await linked()
+  patchIssue1(f, { comments: [{ id: 1, ...claimMarker("jon890", PEER) }] })
+  setBoard(f, [item(f, { status: "done", "merged-pr": "12" })])
+  await assertUntouched(f, () => tick(f), /^ISSUE-CLOSE-HOLD feat-a: 맡음: jon890 \/ 회사 맥$/)
+})
+
+test("이슈를 쓸 권한이 읽기로 줄었으면 끝난 항목의 이슈에도 쓰지 않는다", async () => {
+  const f = await linked()
+  patchGh(f, { permissions: { jon890: "read" } })
+  setBoard(f, [item(f, { status: "done" })])
+  await assertUntouched(f, () => tick(f), /ISSUE-CLOSE-HOLD feat-a: 이슈를 쓸 권한이 없다/)
+})
+
+test("이슈 상태 조회만 실패하고 나머지 호출이 되더라도 닫지 않고 다음 틱에 다시 닫는다", async () => {
+  const f = await linked()
+  setBoard(f, [item(f, { status: "done" })])
+  await assertUntouched(f, () => tickWith(f, (memory) => memory.failNext("issues.view", { kind: "exit", stderr: "HTTP 502\n" })), /ISSUE-ERROR feat-a: 이슈를 읽지 못했다/)
+  assert.deepEqual(await tick(f), [`ISSUE-CLOSED feat-a ${URL1} completed`])
+})
+
+test("사람이 먼저 닫은 이슈에는 완료 댓글을 달지 않고, 사람이 다시 열어도 또 닫지 않는다", async () => {
+  const f = await linked()
+  patchIssue1(f, { state: "closed" })
+  setBoard(f, [item(f, { status: "done", "merged-pr": "12" })])
+  const before = writes(f)
+  assert.deepEqual(await tick(f), [])
+  assert.deepEqual(writes(f), before)
+  patchIssue1(f, { state: "open" })
+  await assertUntouched(f, () => tick(f))
+})
+
+test("연결한 뒤 저장소가 회사 소유 비공개로 바뀌면 이슈에 쓰지 않는다", async () => {
+  const f = await linked()
+  patchGh(f, { repos: { [SLUG]: COMPANY } })
+  setBoard(f, [item(f, { status: "done" })])
+  await assertUntouched(f, () => tick(f), /ISSUE-CLOSE-HOLD feat-a: 비공개 저장소이고 소유자\(company\)/)
+})
+
+const PENDING_CHECK = { step: 1, run: "gh pr view 12", expect: "MERGED", pr: "12", attachedAt: "2026-12-12T00:00:00Z" }
+
+for (const [name, change] of [
+  ["끝난 항목을 다시 진행 중으로 돌리면", (done, next) => [{ ...done, status: "doing" }, next]],
+  ["끝난 항목에 배포 뒤 확인을 붙이면", (done, next) => [{ ...done, details: ["1. 배포 확인"], checks: [PENDING_CHECK] }, next]],
+  ["끝난 항목에 머지된 PR 을 더 적으면", (done, next) => [{ ...done, "merged-pr": "12, 15" }, next]],
+  ["진행 중인 다른 항목에 같은 이슈를 붙이면", (done, next) => [done, { ...next, issue: URL1 }]],
+  ["진행 중인 다른 항목의 업무 칸에 같은 이슈를 적으면", (done, next) => [done, { ...next, task: URL1 }]],
+] as Array<[string, (done: Record<string, unknown>, next: Record<string, unknown>) => Array<Record<string, unknown>>]>) {
+  test(`닫기를 확인하는 사이 ${name} 댓글을 달거나 닫지 않는다`, async () => {
+    const f = await linked()
+    writeFileSync(f.config, JSON.stringify(taskSettings))
+    const done = item(f, { status: "done", "merged-pr": "12" })
+    const next = { id: "next", title: "다른 일", status: "doing" }
+    setBoard(f, [done, next])
+    await assertUntouched(f, () => tickWith(f, (memory) => memory.onCall("issues.comments", 1, () => setBoard(f, change(done, next)))))
+  })
+}
+
+test("완료 댓글을 다는 사이 항목을 다시 진행 중으로 돌리면 이슈를 닫지 않는다", async () => {
+  const f = await linked()
+  const done = item(f, { status: "done", "merged-pr": "12" })
+  setBoard(f, [done])
+  assert.deepEqual(await tickWith(f, (memory) => memory.onCall("issues.comment", 1, () => setBoard(f, [{ ...done, status: "doing" }]))), [])
+  assert.equal(completionComments(f).length, 1)
+  assert.equal(issue1(f).state, "open")
+})
+
+test("한 이슈를 닫는 사이 보드에 올라온 항목이 가리키는 다른 이슈는 닫지 않는다", async () => {
+  const f = await linked()
+  patchGh(f, { issues: { ...ghState(f).issues, ...open7 } })
+  const rows = [item(f, { status: "done" }), { id: "second", title: "둘째", status: "done", issue: URL7 }]
+  setBoard(f, rows)
+  const late = { id: "late", title: "방금 올린 일", status: "doing", issue: URL7 }
+  assert.deepEqual(await tickWith(f, (memory) => memory.onCall("issues.close", 1, () => setBoard(f, [...rows, late]))), [`ISSUE-CLOSED feat-a ${URL1} completed`])
+  assert.equal(ghState(f).issues[`${SLUG}#7`].state, "open")
+})
+
+test("업무 참조로 연결한 이슈는 설정을 켜 둔 채 항목이 끝나면 완료로 닫는다", async () => {
+  const f = issueFixture({ config: taskSettings, gh: { issues: open7 }, items: [{ id: "from-task", title: "업무 연결", status: "wait", task: URL7 }] })
+  await tick(f)
+  setBoard(f, [item(f, { status: "done", "merged-pr": "12" })])
+  assert.deepEqual(await tick(f), [`ISSUE-CLOSED from-task ${URL7} completed`])
+})
+
+for (const [name, method, comments] of [
+  ["맡은 쪽을 확인하는", "issues.comments", 0],
+  ["완료 댓글을 다는", "issues.comment", 1],
+] as const) {
+  test(`${name} 사이 업무 참조 설정을 끄면 업무 참조로 연결한 이슈를 닫지 않는다`, async () => {
+    const f = issueFixture({ config: taskSettings, gh: { issues: open7 }, items: [{ id: "from-task", title: "업무 연결", status: "wait", task: URL7 }] })
+    await tick(f)
+    setBoard(f, [item(f, { status: "done" })])
+    const lines = await tickWith(f, (memory) => memory.onCall(method, 1, () => writeFileSync(f.config, "{}")))
+    assert.match(lines.join("\n"), /^ISSUE-CLOSE-HOLD from-task: 설정 issues\.link_from_task 가 꺼져 있다$/)
+    const issue = ghState(f).issues[`${SLUG}#7`]
+    assert.equal(issue.state, "open")
+    assert.equal(issue.comments.filter(({ body }) => body.startsWith("머지된 PR:")).length, comments)
+  })
+}
+
+test("업무 참조로 연결한 뒤 저장소가 조직 소유 비공개로 바뀌면 이슈를 닫지 않는다", async () => {
+  const f = issueFixture({ config: taskSettings, gh: { issues: open7 }, items: [{ id: "from-task", title: "업무 연결", status: "wait", task: URL7 }] })
+  await tick(f)
+  patchGh(f, { repos: { [SLUG]: ORG } })
+  setBoard(f, [item(f, { status: "done" })])
+  const before = writes(f)
+  assert.match((await tick(f)).join("\n"), /ISSUE-CLOSE-HOLD from-task: 비공개 저장소의 개인 소유 여부/)
+  assert.deepEqual(writes(f), before)
+})
+
+for (const [name, id] of [
+  ["보드에 올린", "보드 항목 id: next\n"],
+  ["아직 보드에 올리지 않은", ""],
+] as const) {
+  test(`${name} 지시서의 업무 참조가 보류 중이면 참조한 이슈를 먼저 끝난 항목 때문에 닫지 않는다`, async () => {
+    const f = await linked()
+    writeFileSync(f.config, JSON.stringify(taskSettings))
+    const next = { id: "next", title: "이어서 할 일", status: "doing" }
+    setBoard(f, [item(f), next])
+    // 참조가 둘이면 어느 이슈인지 정하지 못해 연결을 보류한다
+    const text = `${id}업무: #7\n업무: #1\n## 할 일\n`
+    const held = await inIssues(f, () => prepareIssue(f.repo, launchIssueInput(f.repo, text, join(f.root, "next.md"))))
+    assert.match(held.lines.join("\n"), /이슈 참조가 여러 개다/)
+    setBoard(f, [item(f, { status: "done" }), next])
+    await assertUntouched(f, () => tick(f))
+  })
+}
+
+test("배포 뒤 확인이 둘이면 하나만 끝났을 때 이슈를 닫지 않는다", async () => {
+  const f = await linked()
+  const checks = [PENDING_CHECK, { ...PENDING_CHECK, step: 2 }]
+  const step = (text: string, done: boolean) => ({ text, done })
+  setBoard(f, [item(f, { status: "done", checks, details: [step("1. 서버 확인", true), step("2. 화면 확인", false)] })])
+  await assertUntouched(f, () => tick(f))
+  setBoard(f, [item(f, { details: [step("1. 서버 확인", true), step("2. 화면 확인", true)] })])
+  assert.deepEqual(await tick(f), [`ISSUE-CLOSED feat-a ${URL1} completed`])
+})
+
+// ---- 항목이 보드에서 사라졌을 때 ----
+
+test("항목이 한 틱씩 띄엄띄엄 사라지면 지운 것으로 세지 않는다", async () => {
+  const f = await linked()
+  const rows = boardItems(f)
+  for (const items of [[], rows, []]) {
+    setBoard(f, items)
+    await assertUntouched(f, () => tick(f))
+  }
+  assert.equal(issueRecords(f).items["feat-a"].missing, 1)
+})
+
+test("인계 기록을 읽지 못하는 동안에는 사라진 항목을 지운 것으로 세지 않는다", async () => {
+  const f = await linked()
+  putHandoff(f, 7, { role: "send", state: "done" })
+  const broken = join(f.repo, ".orch", "state", "handoffs", "ho-20261208000000-ab.json")
+  writeFileSync(broken, "{깨진 기록")
+  setBoard(f, [])
+  for (let n = 0; n < 3; n += 1) await assertUntouched(f, () => tick(f))
+  assert.equal(issueRecords(f).items["feat-a"].missing, 0)
+})
+
+test("받은 일을 다시 넘긴 항목은 인계로 내린 것으로 보고 이슈를 닫지 않는다", async () => {
+  const f = await linked()
+  putHandoff(f, 7, { role: "receive", state: "replied" })
+  putHandoff(f, 8, { role: "send", state: "done" })
+  setBoard(f, [])
+  for (let n = 0; n < 3; n += 1) await assertUntouched(f, () => tick(f))
+  assert.equal(issueRecords(f).items["feat-a"].state, "handed-off")
+})
+
+test("되돌려 받았다가 또 넘긴 항목은 되돌아온 것으로 세지 않아 이슈를 닫지 않는다", async () => {
+  const f = await linked()
+  setBoard(f, [])
+  putHandoff(f, 7, { role: "send", state: "done" })
+  await tick(f)
+  putHandoff(f, 8, { role: "receive", state: "replied", returned: true })
+  putHandoff(f, 9, { role: "send", state: "done" })
+  for (let n = 0; n < 2; n += 1) await assertUntouched(f, () => tick(f))
+})
+
+test("다른 맥이 같은 이슈의 새 일을 맡겨도 전에 넘긴 항목이 되돌아온 것은 아니라서 이슈를 닫지 않는다", async () => {
+  const f = await linked()
+  putHandoff(f, 7, { role: "send", state: "done" })
+  setBoard(f, [])
+  await tick(f)
+  putHandoff(f, 8, { role: "receive", state: "replied", item: "feat-b" })
+  setBoard(f, [{ id: "feat-b", title: "새로 받은 일", status: "done", issue: URL1 }])
+  await assertUntouched(f, () => tick(f))
+})
+
+for (const [name, back] of [
+  ["같은 항목", "feat-a"],
+  ["새 항목", "issue-1"],
+] as const) {
+  test(`넘긴 일이 ${name}으로 되돌아와 회신까지 끝났으면 항목을 마칠 때 이슈를 완료로 닫는다`, async () => {
+    const f = await linked()
+    const row = boardItems(f)[0]
+    putHandoff(f, 7, { role: "send", state: "done" })
+    setBoard(f, [])
+    await tick(f)
+    assert.equal(issueRecords(f).items["feat-a"].state, "handed-off")
+    putHandoff(f, 8, { role: "receive", state: "replied", returned: true, item: back })
+    setBoard(f, [{ ...row, id: back, status: "done", "merged-pr": "15" }])
+    assert.match((await tick(f)).join("\n"), /ISSUE-CLOSED .* completed$/)
+  })
+}
+
+test("틱 사이에 마지막 PR 을 반영하고 바로 지운 항목은 그 PR 목록으로 완료 처리한다", async () => {
+  const f = await linked()
+  setBoard(f, [item(f, { "merged-pr": "12, 15", "feature-final-pr": "15" })])
+  const del = await orch(f, "board/board-edit.ts", ["del", "feat-a", "--force", "--repo", f.repo])
+  assert.equal(del.code, 0, del.stderr)
+  await tick(f)
+  assert.deepEqual(await tick(f), [`ISSUE-CLOSED feat-a ${URL1} completed`])
+  assert.match(completionComments(f)[0].body, /^머지된 PR: #12, #15\n/)
+})
+
+// ---- 중간에 실패한 뒤 이어 하기 ----
+
+test("PR 목록이 바뀐 완료 댓글을 고치지 못하면 닫지 않고, 고친 뒤에 닫는다", async () => {
+  const f = await linked()
+  setBoard(f, [item(f, { status: "done", "merged-pr": "12" })])
+  patchGh(f, { loseCompletionComment: true })
+  await tick(f)
+  setBoard(f, [item(f, { "merged-pr": "12, 15" })])
+  assert.match((await tickWith(f, (memory) => memory.failNext("issues.editComment", { kind: "exit", stderr: "HTTP 502\n" }))).join("\n"), /ISSUE-ERROR feat-a: 완료 댓글을 고치지 못했다/)
+  assert.equal(issue1(f).state, "open")
+  await tick(f)
+  assert.equal(issue1(f).state, "closed")
+  assert.match(completionComments(f)[0].body, /^머지된 PR: #12, #15\n/)
+})
+
+test("완료 댓글을 단 직후 프로세스가 죽어도 다음 틱은 댓글을 또 달지 않는다", async () => {
+  const f = await linked()
+  setBoard(f, [item(f, { status: "done", "merged-pr": "12" })])
+  let saved = ""
+  await tickWith(f, (memory) => {
+    memory.onCall("issues.comment", 1, () => {
+      saved = readFileSync(issuesFile(f), "utf8")
+    })
+    memory.failNext("issues.close", { kind: "exit" })
+  })
+  // 댓글을 부르던 순간의 기록으로 되돌려 그 뒤의 저장이 없었던 것으로 만든다
+  writeFileSync(issuesFile(f), saved)
+  assert.deepEqual(await tick(f), [`ISSUE-CLOSED feat-a ${URL1} completed`])
+  assert.equal(completionComments(f).length, 1)
+})
+
+test("이슈를 만든 뒤 맡음 확인이 실패하면 다음 틱이 그 이슈를 보드에 잇고 새로 만들지 않는다", async () => {
+  const f = issueFixture()
+  emptyBaseline(f)
+  patchGh(f, { fail: ["/comments"] })
+  assert.match((await tick(f)).join("\n"), /ISSUE-SKIP feat-a: 맡음을 확인하지 못했다/)
+  assert.equal(boardItems(f)[0].issue, undefined)
+  patchGh(f, { fail: [] })
+  await tick(f)
+  assert.equal(boardItems(f)[0].issue, URL1)
+  assert.equal(creates(f).length, 1)
+})
+
+test("준비한 이슈는 기능 폴더와 저장소가 모두 같은 항목에만 붙는다", async () => {
+  const f = issueFixture({ items: [] })
+  await inIssues(f, () => prepareIssue(f.repo, { item: null, featureRepo: f.repo, folder: FOLDER, ref: null }))
+  const other = join(f.root, "other")
+  mkdirSync(other)
+  assert.equal(f.git.run(["init", "-q"], { cwd: other }).code, 0)
+  const rows = [
+    { id: "other-folder", title: "다른 기능", status: "wait", feature: "docs/features/b", "feature-repo": f.repo },
+    { id: "other-repo", title: "다른 저장소의 기능", status: "wait", feature: FOLDER, "feature-repo": other },
+  ]
+  setBoard(f, rows)
+  await tick(f)
+  assert.deepEqual(
+    boardItems(f).map(({ issue }) => issue),
+    [undefined, undefined],
+  )
+  setBoard(f, [...rows, { id: "feat-a", title: "기능 A", status: "wait", feature: FOLDER, "feature-repo": f.repo }])
+  await tick(f)
+  assert.deepEqual(
+    boardItems(f).map(({ issue }) => issue),
+    [undefined, undefined, URL1],
+  )
+})
+
+test("준비한 이슈가 있어도 사람이 보드에 다른 이슈를 적었으면 사람이 적은 이슈를 남기고 연결하지 않는다", async () => {
+  const f = issueFixture()
+  emptyBaseline(f)
+  await inIssues(f, () => prepareIssue(f.repo, { item: "feat-a", featureRepo: f.repo, folder: FOLDER, ref: null }))
+  patchGh(f, { issues: { ...ghState(f).issues, ...open7 } })
+  setBoard(f, [item(f, { issue: URL7 })])
+  assert.match((await tick(f)).join("\n"), /ISSUE-SKIP feat-a: 보드에 다른 이슈가 연결돼 있다/)
+  assert.equal(boardItems(f)[0].issue, URL7)
+  assert.equal(boardItems(f)[0].claim, undefined)
+  assert.equal(issueRecords(f).items["feat-a"].state, "prepared")
+})
+
+test("보드에만 있는 이슈는 저장소 조회에 실패한 틱을 넘겨 다시 받아들이고, 회사 비공개 저장소면 대상에서 뺀다", async () => {
+  const items = [{ id: "feat-h", title: "받은 기능", status: "doing", issue: URL7 }]
+  const f = issueFixture({ config: {}, repo: null, items, gh: { issues: open7 } })
+  await tick(f)
+  assert.equal(issueRecords(f).items["feat-h"], undefined)
+  patchGh(f, { repos: { [SLUG]: { visibility: "public", owner: "jon890", default_branch: "main" } } })
+  await tick(f)
+  assert.equal(issueRecords(f).items["feat-h"].state, "linked")
+
+  const company = issueFixture({ config: {}, repo: COMPANY, items, gh: { issues: open7 } })
+  assert.match((await tick(company)).join("\n"), /ISSUE-SKIP feat-h: 보드의 이슈 .* 를 닫기와 댓글 대상에서 뺀다/)
+  assert.equal(issueRecords(company).items["feat-h"].state, "skipped")
 })
