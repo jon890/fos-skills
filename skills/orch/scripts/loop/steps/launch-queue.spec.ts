@@ -17,6 +17,7 @@ import {
   launchWaits,
   publishLaunchTurn,
   REPLAY_ID,
+  START_FENCED,
   WAIT_NOTICE_MS,
   type LaunchRequest,
 } from "../../lib/launch/launch-queue.ts"
@@ -473,6 +474,17 @@ test("30분 대기 알림은 다시 시도하는 차례와 다음 시각을 막�
   await world.tick()
   assert.equal(world.notices.length, 1)
   assert.ok(world.notices[0].includes(`막는 것: 잠깐의 문제로 다시 시도한다(4번째, 다음 시각 ${new Date(at).toISOString()})`), world.notices[0])
+})
+
+test("붙잡은 항목이 먼저 등록돼 있어도 30분 대기 알림은 그 항목이 아니라 이 요청이 막힌 이유를 적는다", async () => {
+  await admitLaunch(repo, request("first"))
+  await admitLaunch(repo, request("second"))
+  await hold()
+  const world = retryWorld({})
+  const lastTry = { at: world.now, reason: "메모리가 모자라다", cause: "other" as const }
+  await editLaunchWaits(repo, (rows) => void Object.assign(rows[1], { registeredAt: world.now - WAIT_NOTICE_MS, lastTry }))
+  await world.tick()
+  assert.deepEqual(longNotice(world.notices), ["막는 것: 메모리가 모자라다"])
 })
 
 // 같은 지시서의 후속 지시가 갔는지 모르는 항목으로 만든다
@@ -1311,7 +1323,7 @@ test("끊긴 띄우기의 복구 기록은 --no-pr 로 넣은 요청을 PR 없�
 })
 
 // 지시서의 pr_base 로 띄우다 끊긴 요청 하나를 되살리고 그 기록의 기준을 돌려준다. git 은 기본 브랜치와 갈라진 커밋만 답한다
-async function recoveredWithPrBase(name: string, prBase: string, extra: string[] = [], priorBase?: string, over: Partial<LaunchRequest> = {}) {
+async function recoveredWithPrBase(name: string, prBase: string, extra: string[] = [], priorBase?: string, over: Partial<LaunchRequest> = {}, defaultBranch = "main") {
   const spec = request(name).spec!
   const head = [
     "version: 1",
@@ -1335,7 +1347,7 @@ async function recoveredWithPrBase(name: string, prBase: string, extra: string[]
     const answer = (code: number, stdout = ""): RunResult => ({ code, stdout, stderr: "", timedOut: false })
     // 잠금이 이 프로세스의 시작 시각과 명령줄을 읽는다(lib/process.ts 의 identity)
     if (argv[0] === "ps") return answer(0, "Mon Dec 14 00:00:00 2026 node launch-queue.spec.ts\n")
-    if (argv.includes("refs/remotes/origin/HEAD")) return answer(0, "origin/main\n")
+    if (argv.includes("refs/remotes/origin/HEAD")) return answer(0, `origin/${defaultBranch}\n`)
     if (argv.includes("merge-base")) return answer(0, `${forks[argv.at(-2)!]}\n`)
     return answer(1)
   }
@@ -1371,6 +1383,27 @@ for (const [name, args] of [
   })
 }
 
+test("다시 띄우는 요청의 복구 기록은 같은 Task 의 마지막 기록이 아니라 --retry-of 로 가리킨 기록의 기준 브랜치를 쓴다", async () => {
+  recordHistory(repo, {
+    dispatch: "ctx_later",
+    task: "task_prior",
+    worktree: other,
+    run: "run_a",
+    branch: null,
+    spec: null,
+    base: "release",
+    at: "2026-12-16T00:00:00Z",
+    title: null,
+    row: null,
+    retry_of: null,
+  })
+  assert.deepEqual(await recoveredWithPrBase("retry", "feat/all", ["--task", "task_prior", "--retry-of", "ctx_prior"], "feat/old"), { base: "feat/old", base_commit: "c".repeat(40) })
+})
+
+test("터미널을 이어 쓰는 요청의 복구 기록은 같은 워크트리에 남은 다른 터미널의 기준 브랜치를 쓰지 않는다", async () => {
+  assert.deepEqual(await recoveredWithPrBase("terminal", "feat/all", ["--worktree", "wt", "--", "--terminal", "term_other"], "feat/old"), { base: "feat/all", base_commit: "a".repeat(40) })
+})
+
 test("멈춘 worker 를 이어 띄우는 요청의 복구 기록은 pr_base 보다 그 worker 의 기준 브랜치를 지킨다", async () => {
   assert.deepEqual(await recoveredWithPrBase("resumed", "feat/all", [], "feat/old", { command: "resume", resumeDispatch: "ctx_prior" }), { base: "feat/old", base_commit: "c".repeat(40) })
 })
@@ -1398,6 +1431,14 @@ test("--worktree 만 준 요청은 그 경로의 옛 기록이 아니라 pr_base
 test("pr_base 가 기본 브랜치면 정상 띄우기와 같이 복구 기록에 기준 브랜치를 두지 않는다", async () => {
   assert.deepEqual(await recoveredWithPrBase("plain", "main"), { base: undefined, base_commit: undefined })
 })
+
+for (const [prBase, kept] of [
+  ["trunk", undefined],
+  ["main", "main"],
+])
+  test(`기본 브랜치가 trunk 인 저장소의 복구 기록은 pr_base 가 ${prBase} 면 기준 브랜치를 ${kept ? "남긴다" : "두지 않는다"}`, async () => {
+    assert.equal((await recoveredWithPrBase("based", prBase!, [], undefined, {}, "trunk")).base, kept)
+  })
 
 test("대기열이 비어 있어도 처음 선택을 기다리던 실행이 일하기 시작하면 최초 배정과 이력을 잇는다", async () => {
   const worktree = join(root, "wt-wait-human")
@@ -1891,6 +1932,25 @@ test("실행의 결과는 시작을 알린 줄, 자리를 받은 뒤의 시간 �
   }
 })
 
+test("코디네이터 터미널이 바뀌어 거절된 이어 띄우기는 같은 명령을 다시 적지 않고 출력의 NEXT 를 쓰라고 알린다", async () => {
+  recordLaunch(repo, { dispatch: "ctx_prior", worktree: other, run: "run_a", branch: null, spec: null })
+  for (const [command, from] of [
+    ["launch", "term_old"],
+    ["resume", ""],
+  ] as const) {
+    process.env.ORCH_CAPACITY_FORCE = "memory"
+    await queued({ ...request("first"), command, ...(command === "resume" ? { resumeDispatch: "ctx_prior" } : {}) })
+    let notice = ""
+    const notify = (_run: string, kind: string, text: string) => ((notice = `${kind} ${text}`), { ok: true as const, id: "sent" })
+    await ordered({ first: () => refused(null, START_FENCED) }, { notify, coordinator: () => from }).tick()
+    assert.match(notice, /^LAUNCH-WAIT-READY /)
+    assert.deepEqual(
+      [notice.includes("orch worker launch"), notice.includes("orch worker resume"), notice.includes("NEXT"), notice.includes("run-use")],
+      command === "launch" ? [true, false, false, true] : [false, false, true, false],
+    )
+  }
+})
+
 test("다시 시도한 횟수는 그 항목의 것으로 센다. 다 썼어도 띄우는 사이 붙잡혔으면 빼지 않는다", async () => {
   await queued("first", "second")
   await hold()
@@ -1999,6 +2059,13 @@ test("끊긴 실행의 띄운 기록에는 요청의 PR 상한 이유와 워크�
   const found = readLaunch(repo, "ctx_live")
   assert.deepEqual([found?.branch, found?.run, found?.open_pr_ack, found?.opens_pr, found?.completion], ["feat/cut", "run_worker", "급한 수정", true, undefined])
   assert.equal(launchHistory(repo)[0].branch, "feat/cut")
+})
+
+test("PR 을 열지 않는 지시서로 띄우다 끊긴 실행은 --no-pr 을 주지 않았어도 PR 없는 작업으로 남긴다", async () => {
+  cloudSpec(repo, "cut", { lines: ["permissions: [ push ]"] })
+  await recovered({})
+  const found = readLaunch(repo, "ctx_live")
+  assert.deepEqual([found?.completion, found?.opens_pr], ["none", false])
 })
 
 test("worker 목록에 Run 이 없으면 띄운 Run 을 적고, 상한을 넘긴 이유가 없으면 그 칸을 두지 않는다", async () => {
@@ -2220,7 +2287,7 @@ test("틱이 도는 사이 지시서를 클라우드에서만 시작하도록 �
 // ---- 담당 저장소 ----
 
 // repo 의 루프가 담당 저장소 other 의 대기 목록을 다시 시도하는 틱. Orca 와 띄우기는 함수가 답하고, 다시 띄운 지시서와 보낸 알림을 적는다
-async function coveredTick(over: { runList?: boolean } = {}) {
+async function coveredTick(over: { runList?: boolean; workers?: Record<string, unknown>[]; ctx?: Partial<StepContext> } = {}) {
   const launches: string[] = []
   const sent: string[] = []
   const reply = (result: unknown): RunResult => ({ code: 0, stdout: JSON.stringify({ ok: true, result }), stderr: "", timedOut: false })
@@ -2233,7 +2300,7 @@ async function coveredTick(over: { runList?: boolean } = {}) {
     if (args[1] === "run-list") return over.runList === false ? failed : reply({ runs })
     if (args[0] === "terminal") return reply({ terminals: runs.map((run) => ({ handle: run.coordinator_handle, agentIdentity: "claude", connected: true })), truncated: false })
     if (args[0] === "repo") return reply({ repos: [] })
-    if (args[1] === "worker-list") return reply({ workers: [], scope: { source: "all" }, page: {} })
+    if (args[1] === "worker-list") return reply({ workers: (over.workers ?? []).filter((row) => row.runId === args[args.indexOf("--run") + 1]), scope: { source: "flag" }, page: {} })
     if (args[1] === "send") return reply({ message: { id: `msg_${sent.push(args[args.indexOf("--body") + 1])}` } })
     return failed
   }
@@ -2241,7 +2308,7 @@ async function coveredTick(over: { runList?: boolean } = {}) {
   const runner: Runner = (argv, opts = {}) =>
     argv[0] === "orca" ? orca(argv.slice(1)) : argv[0] === "ps" ? { ...failed, code: 0, stdout: "Mon Dec 14 00:00:00 2026 node x\n" } : repoGit(refuse)(argv, opts)
   process.env.ORCA = "orca"
-  const ctx = { repo, primary: "run_a", runs: [{ run: "run_a", specsDir: null }], previous: {} } as unknown as StepContext
+  const ctx = { repo, primary: "run_a", runs: [{ run: "run_a", specsDir: null }], previous: {}, ...over.ctx } as unknown as StepContext
   const step = await withRun(runner, () =>
     withRunAsync(
       async (argv, opts = {}) => {
@@ -2252,7 +2319,7 @@ async function coveredTick(over: { runList?: boolean } = {}) {
       () => checkLaunchQueue(ctx, { ...initialState(), prs: { ok: true, mine: [] } }),
     ),
   )
-  return { launches, sent, error: step.errors?.launchQueue ?? null }
+  return { launches, sent, error: step.errors?.launchQueue ?? null, step }
 }
 
 async function covered(over: Partial<Wait> = {}): Promise<void> {
@@ -2298,4 +2365,66 @@ test("담당 저장소의 클라우드 항목은 맡은 루프를 찾지 못하�
   cloudSpec(other, "away", { lines: ["cloud: only"] })
   assert.deepEqual((await coveredTick()).launches, [])
   assert.match(launchWaits(other)[0].cloudBlocked ?? "", /자기 상주 루프가 없어/)
+})
+
+test("루프는 자기 메인이 등록돼 있어도 메인 저장소의 대기 항목을 띄우고, 맡은 Run 이 없으면 띄우지 않는다", async () => {
+  mkdirSync(join(repo, ".git"), { recursive: true })
+  registerRun(repo, "run_a", null)
+  await queued("first")
+  assert.deepEqual((await coveredTick({ ctx: { primary: null } })).launches, [])
+  assert.deepEqual((await coveredTick()).launches, ["first"])
+})
+
+test("루프에 함께 등록된 다른 Run 의 worker 가 일하기 시작해도 처음 선택을 기다리던 배정을 잇는다", async () => {
+  mkdirSync(join(repo, ".git"), { recursive: true })
+  const at = "2026-12-16T00:00:00Z"
+  const spec = join(repo, "wait.md")
+  const claim = await claimAssignment(repo, { spec, text: "# 작업\n담당: `src/a.ts`\n## 할 일\n1. 변경", branch: "feat/a", worktree: other, task: null, previous: null, at })
+  assert.ok(claim && claim !== "pending")
+  await rememberAssignmentReceipt(repo, claim, {
+    dispatch: "ctx_live",
+    task: "task_live",
+    terminal: "term_live",
+    run: "run_o",
+    worktree: other,
+    spec,
+    branch: "feat/a",
+    at,
+    title: "작업",
+    row: null,
+    retry_of: null,
+  })
+  const runs = [{ run: "run_a" }, { run: "run_o" }] as StepContext["runs"]
+  await coveredTick({ ctx: { runs }, workers: [{ ...liveRow(other), runId: "run_o" }] })
+  assert.deepEqual([workAssignments(repo)[0].pending, workAssignments(repo)[0].first_dispatch], [undefined, "ctx_live"])
+})
+
+test("대기열 오류는 다음 틱에 풀리면 지우고, 앞 틱에 오류가 없었으면 칸을 두지 않는다", async () => {
+  mkdirSync(join(repo, ".git"), { recursive: true })
+  assert.deepEqual((await coveredTick({ ctx: { previous: { launchQueue: "메일 실패" } as StepContext["previous"] } })).step, { errors: { launchQueue: null } })
+  assert.deepEqual((await coveredTick()).step, {})
+})
+
+test("담당 저장소의 대기 목록이 비어 있어도 처음 선택을 기다리던 worker 가 일하기 시작하면 배정을 잇는다", async () => {
+  await covered()
+  await dropLaunchWait(other, launchWaits(other)[0].id)
+  const at = "2026-12-16T00:00:00Z"
+  const [spec, worktree] = [join(other, "wait.md"), join(root, "wt-away")]
+  const claim = await claimAssignment(other, { spec, text: "# 작업\n담당: `src/a.ts`\n## 할 일\n1. 변경", branch: "feat/a", worktree, task: null, previous: null, at })
+  assert.ok(claim && claim !== "pending")
+  await rememberAssignmentReceipt(other, claim, {
+    dispatch: "ctx_live",
+    task: "task_live",
+    terminal: "term_live",
+    run: "run_a",
+    worktree,
+    spec,
+    branch: "feat/a",
+    at,
+    title: "작업",
+    row: null,
+    retry_of: null,
+  })
+  await coveredTick({ workers: [{ ...liveRow(worktree), runId: "run_a" }] })
+  assert.deepEqual([workAssignments(other)[0].pending, workAssignments(other)[0].first_dispatch], [undefined, "ctx_live"])
 })
