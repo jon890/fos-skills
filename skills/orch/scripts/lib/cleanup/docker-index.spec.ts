@@ -62,4 +62,42 @@ describe("생성 인덱스", () => {
     assert.throws(() => addToIndex({ ...owner, dispatch: "../x" }, {}), /파일 이름으로 쓸 수 없다/)
     assert.equal(readIndex("../x"), null)
   })
+
+  test("인덱스 폴더 밖을 가리키거나 점으로 시작하는 dispatch id 로는 파일을 지우거나 읽지 않는다", () => {
+    const outside = join(tmp, "orch", "victim.json")
+    mkdirSync(indexDir(), { recursive: true })
+    for (const [id, file] of [
+      ["a/../../victim", outside],
+      [".hidden", join(indexDir(), ".hidden.json")],
+    ]) {
+      writeFileSync(file, JSON.stringify({ ...owner, dispatch: id }))
+      assert.throws(() => updateIndex(id, () => null), /파일 이름으로 쓸 수 없다/)
+      assert.ok(existsSync(file), file)
+      assert.equal(readIndex(id), null, id)
+    }
+  })
+
+  test("인덱스 폴더가 없으면 빈 목록이고, 폴더의 다른 파일 때문에 같은 인덱스를 두 번 내지 않는다", () => {
+    assert.deepEqual(allIndexes(), [])
+    addToIndex(owner, { images: ["i1"] })
+    writeFileSync(join(indexDir(), "d1.copy"), "")
+    assert.equal(allIndexes().length, 1)
+  })
+
+  test("이미 지운 인덱스를 다시 지워도 오류가 아니다", () => {
+    assert.equal(
+      updateIndex("d1", () => null),
+      null,
+    )
+  })
+
+  test("자원을 더해도 처음 적은 저장소와 워크트리를 지키고, 비어 있을 때만 채운다", () => {
+    addToIndex(owner, { images: ["i1"] })
+    const other = { ...owner, repo: "/other", worktree: "/other/worktrees/b" }
+    const kept = addToIndex(other, { images: ["i2"] })
+    assert.deepEqual([kept.repo, kept.worktree], [owner.repo, owner.worktree])
+    updateIndex("d1", (current) => ({ ...current!, repo: "", worktree: "" }))
+    const filled = addToIndex(other, {})
+    assert.deepEqual([filled.repo, filled.worktree], [other.repo, other.worktree])
+  })
 })

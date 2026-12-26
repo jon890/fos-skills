@@ -1,9 +1,10 @@
 // 임시 폴더에서 정리 명령을 직접 부른다. Git, GitHub, Orca 는 메모리에서 응답한다.
 import assert from "node:assert/strict"
-import { existsSync, lutimesSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, utimesSync, writeFileSync } from "node:fs"
+import fs, { existsSync, lutimesSync, mkdirSync, mkdtempSync, readFileSync, readlinkSync, realpathSync, rmSync, statSync, symlinkSync, utimesSync, writeFileSync } from "node:fs"
+import { syncBuiltinESMExports } from "node:module"
 import { tmpdir } from "node:os"
 import { dirname, join } from "node:path"
-import { beforeEach, afterEach, describe, test } from "node:test"
+import { beforeEach, afterEach, describe, test, type TestContext } from "node:test"
 import { fileURLToPath } from "node:url"
 import { withGitHub } from "../lib/github/port.ts"
 import type { PrFacts, PrListQuery } from "../lib/github/types.ts"
@@ -14,18 +15,21 @@ import { MemoryGitHub, portCallLine, type MemoryFailure } from "../../tests/fixt
 const SCRIPT = fileURLToPath(new URL("./handoff-cleanup.ts", import.meta.url))
 const DAY = 86400
 
-type HandoffModel = { open?: string[]; states?: Record<string, string>; merged?: Record<string, string>; heads?: Record<string, number>; fails?: boolean }
+type HandoffModel = { open?: string[]; states?: Record<string, string>; merged?: Record<string, string>; heads?: Record<string, number>; fails?: boolean; mergedFails?: boolean }
 
 class HandoffGitHub extends MemoryGitHub {
   private readonly model: HandoffModel
+  // 부를 때마다의 GH_HOST
+  readonly hosts: (string | undefined)[] = []
 
   constructor(model: HandoffModel) {
     super()
     this.model = model
   }
 
-  protected override failureOf(): MemoryFailure | undefined {
-    return this.model.fails ? { kind: "exit", code: 1 } : undefined
+  protected override failureOf(_method: unknown, call: { args: string[] }): MemoryFailure | undefined {
+    this.hosts.push(process.env.GH_HOST)
+    return this.model.fails || (this.model.mergedFails && call.args.includes("merged")) ? { kind: "exit", code: 1 } : undefined
   }
 
   protected override pr(n: number | string): PrFacts {
@@ -95,8 +99,11 @@ function age(target: string, days: number): void {
   utimesSync(target, stamp, stamp)
 }
 
-function fakeGit(argv: string[], extra: NodeJS.ProcessEnv): RunResult {
+function fakeGit(argv: string[], extra: NodeJS.ProcessEnv, cwd?: string): RunResult {
   const args = argv[1] === "-C" ? argv.slice(3) : argv.slice(1)
+  // 저장소를 둔 임시 폴더와 없는 폴더에서는 진짜 git 처럼 저장소를 찾지 못한다
+  const at = argv[1] === "-C" ? argv[2] : cwd
+  if (at === tmp || (at && !existsSync(at))) return result(128)
   gitCalls.push(args.join(" "))
   switch (args.join(" ")) {
     case "rev-parse --path-format=absolute --git-common-dir":
@@ -150,16 +157,16 @@ async function runScript(args: string[], opts: { env?: NodeJS.ProcessEnv; cwd?: 
   gitCalls = []
   github = new HandoffGitHub(opts.github ?? {})
   const unexpected: string[] = []
-  const runner = (argv: string[]) => {
+  const runner = (argv: string[], options?: { cwd?: string }) => {
     if (argv[0] === "lsof") return result(1)
-    if (argv[0] === "git") return fakeGit(argv, opts.env ?? {})
+    if (argv[0] === "git") return fakeGit(argv, opts.env ?? {}, options?.cwd)
     if (argv[0] === "fake-orca") return fakeOrca(argv.slice(1), opts.env ?? {})
     unexpected.push(argv.join(" "))
     return result(127)
   }
   const done = await withRun(runner, () =>
     withRunAsync(
-      async (argv) => runner(argv),
+      async (argv, options) => runner(argv, options),
       () => withGitHub(github, () => callMain(SCRIPT, args, { env, cwd: opts.cwd ?? repo })),
     ),
   )
@@ -736,6 +743,13 @@ describe("handoff-cleanup", () => {
     make(".orch/previews/old.html", "<html>", 9)
     writeFileSync(join(orch, "config.json"), JSON.stringify({ cleanup: { previews: null } }))
     assert.equal((await ok()).stdout, "")
+    make(".orch/old-report", null, 9)
+    make(".orch/raw.csv", "a,b\n", 9)
+    assert.deepEqual(
+      (await ok()).stdout.split("\n").filter((line) => line),
+      ["후보 .orch/old-report", "후보 .orch/raw.csv"],
+      "나머지는 그대로 본다",
+    )
   })
 
   test("csv 와 tsv 는 하루 넘게 지난 것만 옮기고 bin 아래는 뺀다", async () => {
@@ -892,6 +906,295 @@ describe("handoff-cleanup", () => {
     assert.match(r.stderr, /typo_key/)
   })
 
+  // 끝난 것으로 보이는 지시서도 아래 가운데 하나라도 있으면 아직 쓰는 것일 수 있다
+  describe("끝났다고 확신할 수 없는 지시서는 남긴다", () => {
+    const board = (items: unknown[]) => writeFileSync(join(repo, "board.json"), JSON.stringify({ items }))
+    const later = () => new Date(Date.now() + 3600_000).toISOString()
+    const moved = async (text: string, model: HandoffModel = {}) => {
+      const file = make(".orch/specs/spec-x.md", text)
+      await ok(["--apply"], {}, model)
+      return !existsSync(file)
+    }
+
+    test("보드 항목에 상태가 없으면 보드에 없는 항목으로 보지 않는다", async () => {
+      board([{ id: "item-x" }])
+      assert.equal(await moved(spec("feat/x", "item-x"), { merged: { "feat/x": later() } }), false)
+    })
+
+    test("프론트매터로 적은 지시서도 보드 항목이 끝나지 않았으면 남기고, 끝났으면 옮긴다", async () => {
+      const text = (id: string) =>
+        `---\nversion: 1\nkind: work\nbranch: feat/x\ncommon: .orch/specs/spec-common.md\npaths: [a.ts]\nworker: { agent: codex, model: m, effort: low, row: impl-planned, reason: 이유 }\nboard: { id: ${id} }\nloop: { spec: docs/spec.md, stages: implementation 1/3 verify }\npermissions: [push]\n---\n# 제목\n`
+      assert.equal(await moved(text("item-doing")), false)
+      assert.equal(await moved(text("item-done")), true)
+    })
+
+    test("보드에 없는 항목의 브랜치가 여럿이면 모두 머지된 뒤에만 끝난 것이다", async () => {
+      const text = "브랜치: `feat/a`\n브랜치: `feat/b`\n보드 항목 id: `item-none`\n"
+      assert.equal(await moved(text, { merged: { "feat/a": later() } }), false)
+      assert.equal(await moved(text, { merged: { "feat/a": later(), "feat/b": later() } }), true)
+    })
+
+    test("브랜치가 여럿이면 하나만 원격에 남아 있어도 남긴다", async () => {
+      remoteBranches.add("feat/b")
+      assert.equal(await moved("브랜치: `feat/a`\n브랜치: `feat/b`\n보드 항목 id: `item-done`\n"), false)
+    })
+
+    test("머지된 PR 을 읽지 못하면 머지된 것으로 보지 않는다", async () => {
+      assert.equal(await moved(spec("feat/x", "item-none"), { merged: { "feat/x": later() }, mergedFails: true }), false)
+    })
+
+    test("열린 PR 목록에 브랜치 이름이 빠진 행이 있으면 목록을 읽지 못한 것으로 본다", async () => {
+      assert.equal(await moved(spec("feat/x", "item-done"), { open: [undefined as unknown as string] }), false)
+    })
+  })
+
+  test("보드에 모양이 틀린 행이 섞여 있어도 나머지 항목을 읽어, 끝나지 않은 항목의 것은 남기고 끝난 것은 옮긴다", async () => {
+    writeFileSync(
+      join(repo, "board.json"),
+      JSON.stringify({
+        items: [null, "x", [], { status: "doing" }, { id: "item-doing", status: "doing" }, { id: "item-done", status: "done" }],
+      }),
+    )
+    const [doing, done] = ["item-doing-report", "item-done-report"].map((name) => make(`.orch/${name}`, null, 9))
+    const finished = make(".orch/specs/spec-finished.md", spec("feat/finished", "item-done"))
+    await ok(["--apply"])
+    assert.deepEqual([doing, done, finished].map(existsSync), [true, false, false])
+  })
+
+  test("보드 파일이 없으면 지킬 항목이 없어 기한 지난 폴더, 데이터 파일, 미리보기를 옮기고 보드 항목을 적은 지시서는 남긴다", async () => {
+    rmSync(join(repo, "board.json"))
+    const old = [make(".orch/old-report", null, 9), make(".orch/raw.csv", "a,b\n", 9), make(".orch/previews/old.html", "<p>", 9)]
+    const kept = make(".orch/specs/spec-finished.md", spec("feat/finished", "item-done"))
+    const r = await ok(["--apply"])
+    assert.deepEqual(old.map(existsSync), [false, false, false], r.stderr)
+    assert.equal(existsSync(kept), true)
+    assert.doesNotMatch(r.stderr, /남긴다/)
+  })
+
+  test("보드 파일이나 미리보기의 .keep 을 읽지 못하면 미리보기를 남기고 이유를 낸다", async () => {
+    const old = make(".orch/previews/old.html", "<p>", 9)
+    writeFileSync(join(repo, "board.json"), "{")
+    assert.match((await ok(["--apply"])).stderr, /미리보기는 남긴다: 보드를 읽지 못했다/)
+    assert.equal(existsSync(old), true)
+    writeFileSync(join(repo, "board.json"), JSON.stringify({ items: [] }))
+    mkdirSync(join(orch, "previews/.keep"))
+    assert.match((await ok(["--apply"])).stderr, /미리보기는 남긴다: \.keep 을 읽지 못했다/)
+    assert.equal(existsSync(old), true)
+  })
+
+  test("일반 폴더 안에 있어도 끝나지 않은 보드 항목 이름의 데이터 파일은 남긴다", async () => {
+    const live = make(".orch/scratch/item-doing-rows.csv", "a,b\n", 9)
+    const other = make(".orch/scratch/other.csv", "a,b\n", 9)
+    const r = await ok(["--apply", "--folder-days", "100"])
+    assert.deepEqual([live, other].map(existsSync), [true, false])
+    assert.match(r.stderr, /남긴다 scratch\/item-doing-rows\.csv: 보드 항목 item-doing 가 아직 끝나지 않았다/)
+  })
+
+  test("확장자가 맞는 파일만 데이터로 보고, 이름이 점으로 시작하거나 끝나는 파일과 링크로 이은 것은 옮기지 않는다", async () => {
+    const kept = [".csv", "csv", "trailing.", "notes.md"].map((name) => make(`.orch/${name}`, "a,b\n", 9))
+    const outside = make("outside/raw.csv", "a,b\n", 9)
+    symlinkSync(join(repo, "outside"), join(orch, "linked.csv"))
+    symlinkSync(join(repo, "gone"), join(orch, "dangling.csv"))
+    const data = make(".orch/raw.CSV", "a,b\n", 9)
+    await ok(["--apply", "--folder-days", "100", "--data-ext", " .CSV,, tsv "])
+    for (const file of kept) assert.equal(existsSync(file), true, file)
+    assert.equal(readlinkSync(join(orch, "linked.csv")), join(repo, "outside"))
+    assert.equal(existsSync(outside), true, "링크가 가리키는 폴더의 파일")
+    assert.equal(readlinkSync(join(orch, "dangling.csv")), join(repo, "gone"))
+    assert.equal(existsSync(data), false)
+  })
+
+  test("orch 작업 폴더의 오래된 폴더 안에 데이터 파일이 있으면 폴더째 한 번만 옮긴다", async () => {
+    make(".orch/old-dir/data.csv", "a,b\n", 9)
+    age(join(orch, "old-dir"), 9)
+    const note = make(".orch/notes.md", "폴더가 아니다", 9)
+    const r = await ok(["--apply"])
+    assert.equal(existsSync(note), true)
+    assert.deepEqual(
+      r.stdout.split("\n").filter((line) => line.startsWith("옮김")),
+      ["옮김 .orch/old-dir"],
+    )
+    assert.equal(existsSync(join(trash, ".orch/old-dir/data.csv")), true)
+  })
+
+  test("orch 작업 폴더가 없는 저장소는 옮길 것이 없다", async () => {
+    rmSync(orch, { recursive: true })
+    const r = await ok(["--apply"])
+    assert.doesNotMatch(r.stdout, /옮김/)
+  })
+
+  // 휴지통으로 옮기는 이름 바꾸기만 그 오류로 실패시킨다
+  function failRename(t: TestContext, code: string): void {
+    const real = fs.renameSync
+    const mocked = t.mock.method(fs, "renameSync", (from: fs.PathLike, to: fs.PathLike) => {
+      if (String(to).startsWith(trash)) throw Object.assign(new Error(code), { code })
+      real(from, to)
+    })
+    syncBuiltinESMExports()
+    t.after(() => {
+      mocked.mock.restore()
+      syncBuiltinESMExports()
+    })
+  }
+
+  test("휴지통이 다른 볼륨이면 안의 파일, 링크, 수정 시각까지 복사한 뒤에만 원본을 지운다", async (t) => {
+    const file = make(".orch/old-report/a.txt", "보고서", 9)
+    symlinkSync("a.txt", join(orch, "old-report/link"))
+    lutimesSync(join(orch, "old-report/link"), Date.now() / 1000 - 9 * DAY, Date.now() / 1000 - 9 * DAY)
+    age(join(orch, "old-report"), 9)
+    const at = statSync(file).mtimeMs
+    failRename(t, "EXDEV")
+    await ok(["--apply"])
+    const copy = join(trash, ".orch/old-report")
+    assert.equal(existsSync(join(orch, "old-report")), false)
+    assert.equal(readFileSync(join(copy, "a.txt"), "utf8"), "보고서")
+    assert.equal(readlinkSync(join(copy, "link")), "a.txt")
+    assert.ok(Math.abs(statSync(join(copy, "a.txt")).mtimeMs - at) < 1000)
+  })
+
+  test("다른 이유로 옮기지 못하면 원본을 지우지 않고 실패로 끝난다", async (t) => {
+    const file = make(".orch/old-report/a.txt", "보고서", 9)
+    age(join(orch, "old-report"), 9)
+    failRename(t, "EACCES")
+    const r = await clean(["--apply"])
+    assert.equal(r.code, 1)
+    assert.match(r.stderr, /EACCES/)
+    assert.equal(existsSync(file), true)
+    assert.doesNotMatch(r.stdout, /옮김/)
+  })
+
+  describe("명령을 잘못 불렀거나 돌리면 안 되는 저장소", () => {
+    const refused: [string, string[]][] = [
+      ["기한이 빈 값이다", ["--queue-days", ""]],
+      ["기한이 수가 아니다", ["--queue-days", "하루"]],
+      ["모르는 인자가 붙었다", ["extra"]],
+      ["세션 밖에서 쓰는 이유가 비었다", ["--not-main="]],
+    ]
+    for (const [name, args] of refused) {
+      test(`옮기지 않고 2 로 끝난다: ${name}`, async () => {
+        const file = make(".orch/queue/q.out", "QUEUE-DONE\n", 4)
+        const r = await clean(["--apply", ...args])
+        assert.equal(r.code, 2, r.stderr)
+        assert.equal(r.stdout, "")
+        assert.equal(existsSync(file), true)
+      })
+    }
+
+    test("미리 보기는 쓰지 않으므로 세션 밖에서 쓰는 이유를 보지 않는다", async () => {
+      make(".orch/queue/q.out", "QUEUE-DONE\n", 4)
+      assert.match((await ok(["--not-main="])).stdout, /후보 \.orch\/queue\/q\.out/)
+    })
+
+    test("--help 는 도움말만 내고 --apply 를 함께 줘도 옮기지 않는다", async () => {
+      const file = make(".orch/queue/q.out", "QUEUE-DONE\n", 4)
+      const r = await ok(["--help", "--apply"])
+      assert.match(r.stdout, /cleanup handoff/)
+      assert.equal(existsSync(file), true)
+    })
+
+    test("옛 위치를 옮기기 전이면 옮기지 않고 2 로 끝나고, 폴더나 설정 파일을 직접 주면 돈다", async () => {
+      make(".omc/handoffs/specs/spec-old.md", "옛 지시서")
+      const file = make(".orch/queue/q.out", "QUEUE-DONE\n", 4)
+      const r = await clean(["--apply"])
+      assert.equal(r.code, 2)
+      assert.match(r.stderr, /옛 위치가 남아 있다/)
+      assert.equal(existsSync(file), true)
+      const config = join(tmp, "config.json")
+      writeFileSync(config, "{}")
+      for (const args of [
+        ["--orch-dir", ".orch"],
+        ["--config", config],
+      ])
+        assert.match((await ok(args)).stdout, /후보 \.orch\/queue\/q\.out/, args[0])
+    })
+
+    test("설정의 보드 경로가 글자가 아니면 옮기지 않고 2 로 끝난다", async () => {
+      const file = make(".orch/queue/q.out", "QUEUE-DONE\n", 4)
+      writeFileSync(join(orch, "config.json"), JSON.stringify({ finish: { board: 1 } }))
+      const r = await clean(["--apply"], {}, { noBoard: true })
+      assert.equal(r.code, 2, r.stderr)
+      assert.match(r.stderr, /finish\.board/)
+      assert.equal(existsSync(file), true)
+    })
+  })
+
+  test("설정의 cleanup.apply 가 참이면 --apply 없이도 옮긴다", async () => {
+    const file = make(".orch/queue/q.out", "QUEUE-DONE\n", 4)
+    writeFileSync(join(orch, "config.json"), JSON.stringify({ cleanup: { apply: true } }))
+    await ok()
+    assert.equal(existsSync(file), false)
+  })
+
+  test("--config 의 기한과 저장소를 쓰고, 명령줄로 준 값은 설정의 틀린 값을 읽지 않는다", async () => {
+    make(".orch/queue/q.out", "QUEUE-DONE\n", 4)
+    const config = join(tmp, "config.json")
+    const run = async (cleanup: object, args: string[] = []) => {
+      writeFileSync(config, JSON.stringify({ cleanup }))
+      return runScript(["--config", config, "--board", join(repo, "board.json"), "--trash", trash, ...args], { cwd: tmp })
+    }
+    assert.match((await run({ repo })).stdout, /후보 \.orch\/queue\/q\.out/)
+    assert.equal((await run({ repo, queue_days: 9 })).stdout, "")
+    assert.equal((await run({ repo, queue_days: "x" })).code, 2)
+    assert.match((await run({ repo, queue_days: "x" }, ["--queue-days", "1"])).stdout, /후보 \.orch\/queue\/q\.out/)
+  })
+
+  test("다른 폴더에서 불러도 --repo 로 준 저장소의 설정을 읽는다", async () => {
+    make(".orch/queue/q.out", "QUEUE-DONE\n", 4)
+    writeFileSync(join(orch, "config.json"), JSON.stringify({ cleanup: { queue_days: 9 } }))
+    const r = await runScript(["--repo", repo, "--board", join(repo, "board.json"), "--trash", trash], { cwd: tmp })
+    assert.deepEqual([r.code, r.stdout], [0, ""], r.stderr)
+  })
+
+  test("--repo 를 주지 않으면 지금 폴더의 저장소를 본다", async () => {
+    make(".orch/queue/q.out", "QUEUE-DONE\n", 4)
+    const r = await runScript(["--board", "board.json", "--trash", trash])
+    assert.match(r.stdout, /후보 \.orch\/queue\/q\.out/, r.stderr)
+  })
+
+  test("--orch-dir 로 준 폴더만 정리하고, 이 저장소의 기본 폴더가 아니면 옛 handoff 를 옮기지 않는다", async () => {
+    const legacy = make(".orch/handoff/pr-78/body.md", "열린 PR")
+    const mine = make(".orch/queue/q.out", "QUEUE-DONE\n", 4)
+    const other = make("other-orch/queue/q.out", "QUEUE-DONE\n", 4)
+    const r = await ok(["--apply", "--orch-dir", "other-orch"])
+    assert.match(r.stdout, /옮김 other-orch\/queue\/q\.out/)
+    assert.deepEqual([legacy, mine, other].map(existsSync), [true, true, false])
+    await ok(["--apply", "--orch-dir", ".orch"])
+    assert.deepEqual([legacy, mine].map(existsSync), [false, false], "기본 폴더를 이름으로 주면 옛 handoff 도 옮긴다")
+  })
+
+  test("홈 폴더를 뜻하는 ~ 를 풀고, --trash 가 없으면 홈의 휴지통에 날짜 이름으로 둔다", async () => {
+    const home = join(tmp, "home")
+    mkdirSync(home)
+    const run = async (args: string[]) => {
+      make(".orch/queue/q.out", "QUEUE-DONE\n", 4)
+      const r = await runScript(["--repo", repo, "--board", "board.json", "--apply", ...args], { env: { HOME: home } })
+      assert.equal(r.code, 0, r.stderr)
+      return /^휴지통 폴더: (.*)$/m.exec(r.stdout)?.[1] ?? ""
+    }
+    assert.equal(await run(["--trash", "~/bin/"]), join(home, "bin"))
+    assert.equal(await run(["--trash", "~"]), home)
+    const shown = await run([])
+    assert.match(shown.slice(home.length), /^\/\.Trash\/orch-cleanup-\d{8}$/)
+    for (const dir of [join(home, "bin"), home, shown]) assert.equal(existsSync(join(dir, ".orch/queue/q.out")), true, dir)
+  })
+
+  test("열린 PR 은 다른 폴더에서 불러도 --repo 의 저장소에서, 저장해 둔 답을 쓰지 않고 읽는다", async () => {
+    make(".orch/specs/spec-x.md", spec("feat/x", "item-done"))
+    const r = await runScript(["--repo", repo, "--board", join(repo, "board.json"), "--trash", trash], { cwd: tmp })
+    assert.equal(r.code, 0, r.stderr)
+    const [, options] = github.calls.find(({ method }) => method === "pulls.list")!.args as [unknown, { cwd?: string; cache?: boolean }]
+    assert.equal(options.cwd, repo)
+    assert.equal(options.cache, false)
+  })
+
+  test("--gh-host 로 준 서버에서 PR 을 읽고, 주지 않으면 서버를 정하지 않는다", async () => {
+    make(".orch/specs/spec-x.md", spec("feat/x", "item-done"))
+    await ok()
+    assert.deepEqual([...new Set(github.hosts)], [undefined])
+    await ok(["--gh-host", "ghe.example.com"])
+    assert.deepEqual([...new Set(github.hosts)], ["ghe.example.com"])
+  })
+
   test("후보가 없으면 아무것도 내지 않고 0 으로 끝난다", async () => {
     const r = await clean()
     assert.equal(r.code, 0)
@@ -921,6 +1224,13 @@ describe("handoff-cleanup", () => {
       assert.equal(existsSync(otherBody), true)
       assert.ok(r.stderr.includes(`지시서를 남긴다 ${theirs}: Run A 의 Task 가 쓴 지시서가 아니다`), r.stderr)
       assert.doesNotMatch(r.stderr, /경고: --run 이 없어/)
+    })
+
+    test("브랜치와 이름이 다른 지시서는 지시서 이름을 딴 PR 본문도 함께 옮긴다", async () => {
+      const file = make(".orch/specs/spec-report.md", spec("feat/other", "item-done"))
+      const body = make(".orch/pr-report.md", "본문\n")
+      await ok(["--apply", "--run", "A"], { FAKE_RUN_TASKS: JSON.stringify({ A: [{ id: "t1", status: "completed", spec: file }] }) })
+      assert.deepEqual([file, body].map(existsSync), [false, false])
     })
 
     test("--run 이면 큐 로그, 폴더, csv 는 옮기지 않고 남긴다 줄을 낸다", async () => {
@@ -1009,8 +1319,11 @@ describe("handoff-cleanup", () => {
         [closed, live],
       )
       make(".orch/handoff/pending/late/x.md", "늦게 온 파일")
+      rmSync(moved)
       const again = await ok(["--apply"], { ORCH_OUTPUT: "short" }, { states })
       assert.match(again.stdout, /^LEGACY-HANDOFF-REAPPEARED$/m)
+      const left = JSON.parse(readFileSync(join(repo, ".orch/state/from-workers-moves.json"), "utf8")) as { moves: { from: string }[] }
+      assert.ok(!left.moves.some(({ from }) => from === live), "새 자리가 없어진 대응을 지운다")
     })
 
     test("진행 중이거나 띄우기를 기다리는 지시서가 가리키는 PR 폴더는 남기고 이유를 알린다", async () => {
@@ -1046,6 +1359,13 @@ describe("handoff-cleanup", () => {
 
       await ok(["--apply"], done, model)
       assert.equal(existsSync(mine), false)
+    })
+
+    test("워크트리 목록을 읽지 못하면 머지된 PR 에 살아 있는 worker 가 없다고 보지 않는다", async () => {
+      const mine = make(".orch/from-workers/pr-77/review.md", "검토")
+      const r = await ok(["--apply"], { FAKE_RUN_TASKS: "{}", FAKE_WORKTREE_LIST_FAILS: "1" }, { states: { "77": "MERGED" } })
+      assert.match(r.stderr, /pr-77: 살아 있는 worker 의 PR 을 조회하지 못했다/)
+      assert.equal(existsSync(mine), true)
     })
 
     test("머지된 PR 의 살아 있는 worker 가 rebase 로 멈춰 브랜치가 안 보여도 그 PR 폴더를 남긴다", async () => {
@@ -1149,7 +1469,9 @@ describe("handoff-cleanup", () => {
 
     test("--run 이 없으면 저장소 전체를 보고 경고 한 줄을 낸다", async () => {
       const { mine, theirs } = twoRuns()
+      const body = make(".orch/pr-feat-mine.md", "본문\n")
       const r = await ok(["--apply"])
+      assert.equal(existsSync(body), true, "PR 본문은 Run 을 정했을 때만 옮긴다")
       assert.equal(existsSync(mine), false)
       assert.equal(existsSync(theirs), false)
       assert.equal(r.stderr.split("\n").filter((line) => line.startsWith("경고: --run 이 없어 저장소 전체를 본다")).length, 1, r.stderr)

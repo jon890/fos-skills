@@ -7,8 +7,9 @@ import { join } from "node:path"
 import { afterEach, beforeEach, describe } from "node:test"
 import { fakeCommand, fakeCommandRules, test } from "../../../tests/helpers/command-test.ts"
 import type { FakeBin, FakeRule } from "../../../tests/fixtures/fake-bin.ts"
-import { allWorkers, blocker, cached, rowHandles, workerSnapshot } from "./ownership.ts"
+import { JOBS, allWorkers, blocker, cached, rowHandles, sessionBase, workerSnapshot, workerWorktree } from "./ownership.ts"
 import { machineDir } from "../machine/machine.ts"
+import { PAGE } from "../worker/newest-dispatches.ts"
 import { WorkerRunCache, decideProbe } from "../worker/worker-run-cache.ts"
 import type { WorkerRow } from "./ownership.ts"
 
@@ -128,7 +129,13 @@ describe("blocker", () => {
     ["orca 실행 파일이 없다", () => (process.env.ORCA = fakeCommand(join(tmp, "no-orca"), () => ({ code: 127 })))],
     ["출력이 JSON 이 아니다", () => orca.setRules([{ stdout: "not json" }])],
     ["응답에 터미널 목록이 없다", () => orca.setRules([{ stdout: ok({}) }])],
-    ["응답이 실패를 알린다", () => orca.setRules([{ stdout: JSON.stringify({ ok: false, result: {} }) }])],
+    // 아래는 저마다 그 확인이 없으면 빈 목록이나 관계없는 터미널로 읽혀 허락으로 바뀐다
+    ["응답이 실패를 알린다", () => orca.setRules([{ stdout: JSON.stringify({ ok: false, result: { terminals: [] } }) }])],
+    ["응답이 객체가 아니다", () => orca.setRules([{ stdout: "null" }])],
+    ["응답에 결과가 없다", () => orca.setRules([{ stdout: "{}" }])],
+    ["터미널 행이 객체가 아니다", () => orca.setRules([{ stdout: ok({ terminals: ["t"] }) }])],
+    ["터미널 경로가 글자가 아니다", () => orca.setRules([{ stdout: ok({ terminals: [{ handle: "t", worktreePath: 1 }] }) }])],
+    ["터미널에 handle 이 없다", () => orca.setRules(orcaRules([{ worktreePath: wt }], { run_a: [] }))],
   ]
   test("잘린 터미널 목록은 조회 실패다", async () => {
     const [list, ...rest] = orcaRules([], { run_a: [row("t", "user_owned")] })
@@ -146,6 +153,74 @@ describe("blocker", () => {
       assert.equal(await blocker(wt), FAILED)
     })
   }
+
+  // 터미널 t 는 이 워크트리에 있다. 확인이 빠지면 t 의 주인이 없는 것으로 읽혀 허락으로 바뀐다
+  const live = (): FakeRule => ({ args: ["terminal", "list"], stdout: ok({ terminals: [{ handle: "t", worktreePath: wt }] }) })
+  const RUNS: FakeRule = { args: ["run-list"], stdout: ok({ runs: [{ id: "run_a" }] }) }
+  const flag = (result: Record<string, unknown>): FakeRule => ({ args: ["worker-list", "--run", "run_a"], stdout: ok({ scope: { source: "flag" }, workers: [], ...result }) })
+  const unreadable: [string, () => FakeRule[]][] = [
+    ["worker 목록이 배열이 아니다", () => [RUNS, flag({ workers: "" })]],
+    ["worker 행이 객체가 아니다", () => [RUNS, flag({ workers: ["t"] })]],
+    ["worker 행의 resource 가 객체가 아니다", () => [RUNS, flag({ workers: [{ resource: "user_owned" }] })]],
+    ["물은 Run 의 목록이 아니다", () => [RUNS, flag({ scope: { source: "bound" } })]],
+    ["다음 쪽 정보가 객체가 아니다", () => [RUNS, flag({ page: "more" })]],
+    ["다음 쪽 표시가 글자가 아니다", () => [{ ...flag({}), args: ["worker-list", "--run", "run_a", "--cursor"] }, RUNS, flag({ page: { nextCursor: ["p"] } })]],
+    ["Run 목록이 배열이 아니다", () => [{ args: ["run-list"], stdout: ok({ runs: "" }) }]],
+    [
+      "Run 행이 객체가 아니다",
+      () => [
+        { args: ["run-list"], stdout: ok({ runs: [["run_a"]] }) },
+        { ...flag({}), args: ["--run"] },
+      ],
+    ],
+    [
+      "Run 행에 id 가 없다",
+      () => [
+        { args: ["run-list"], stdout: ok({ runs: [{}] }) },
+        { ...flag({}), args: ["--run"] },
+      ],
+    ],
+    ["Run 목록의 다음 쪽 표시가 글자가 아니다", () => [{ ...RUNS, args: ["run-list", "--cursor"] }, { args: ["run-list"], stdout: ok({ runs: [{ id: "run_a" }], nextCursor: ["p"] }) }, flag({})]],
+  ]
+  for (const [name, rules] of unreadable) {
+    test(`소유 목록을 끝까지 읽지 못하면 남긴다: ${name}`, async () => {
+      // 범위 없는 목록은 묶인 Run 만 주어 run-list 대신 쓸 수 없다
+      orca.setRules([live(), ...rules(), { args: ["worker-list"], stdout: ok({ scope: { source: "bound" }, workers: [] }) }])
+      assert.equal(await blocker(wt), FAILED)
+    })
+  }
+
+  const endless: [string, string, Record<string, unknown>][] = [
+    ["Run 목록이 같은 다음 쪽을 되풀이해 가리킨다", "run-list", { nextCursor: "p" }],
+    ["worker 목록이 같은 다음 쪽을 되풀이해 가리킨다", "worker-list", { nextCursor: "p" }],
+    ["worker 목록이 더 있다는데 다음 쪽을 알 수 없다", "worker-list", { hasMore: true }],
+  ]
+  for (const [name, list, more] of endless) {
+    test(`끝까지 읽지 못한 목록은 조회 실패다: ${name}`, async () => {
+      let pages = 0
+      process.env.ORCA = fakeCommand(join(tmp, "endless-orca"), (args) => {
+        if (args.includes("terminal")) return { stdout: live().stdout }
+        // 확인이 빠져도 끝나도록 몇 쪽 뒤에는 다음 쪽을 주지 않는다
+        const page = args.includes(list) && ++pages < 5 ? more : {}
+        if (args.includes("run-list")) return { stdout: ok({ runs: [{ id: "run_a" }], ...page }) }
+        return { stdout: ok({ scope: { source: args.includes("--run") ? "flag" : "bound" }, workers: [], page }) }
+      })
+      assert.equal(await blocker(wt), FAILED)
+    })
+  }
+
+  test("다른 워크트리 터미널의 사용자 보유 상태는 이 워크트리를 막지 않는다", async () => {
+    orca.setRules(orcaRules([{ handle: "t", worktreePath: wt }], { run_a: [row("other", "user_owned"), row("t")] }))
+    assert.equal(await blocker(wt), "")
+  })
+
+  test("조회 실패가 아닌 예외는 남길 이유로 바꾸지 않고 던진다", async () => {
+    orca.setRules([live()])
+    const broken = async () => {
+      throw new RangeError("boom")
+    }
+    await assert.rejects(blocker(wt, new Set(), broken), RangeError)
+  })
 
   for (const scope of ["all", "bound"]) {
     test(`관리되지 않는 터미널은 모든 Run 을 읽은 뒤 허락한다: scope ${scope}`, async () => {
@@ -271,7 +346,34 @@ describe("rowHandles", () => {
   test("resource 와 agent 의 handle 을 모두 내고 빈 값은 뺀다", () => {
     assert.deepEqual(rowHandles({ agentTerminalHandle: "a", resource: { terminalHandle: "b" } }), new Set(["b", "a"]))
     assert.deepEqual(rowHandles({ agentTerminalHandle: "a", resource: { terminalHandle: "a" } }), new Set(["a"]))
-    assert.deepEqual(rowHandles({ agentTerminalHandle: "", resource: null }), new Set())
+    for (const none of ["", 0, null]) assert.deepEqual(rowHandles({ agentTerminalHandle: none, resource: none }), new Set())
+  })
+})
+
+describe("workerWorktree", () => {
+  const cases: [string, WorkerRow, () => string | null][] = [
+    ["resource 의 워크트리를 먼저 쓴다", { resource: { worktreeId: "repo::WT/a" }, workspace: "repo::WT/b" }, () => join(wt, "a")],
+    ["resource 에 경로가 없으면 작업 공간을 쓴다", { resource: { worktreeId: "repo::" }, workspace: "repo::WT/b" }, () => join(wt, "b")],
+    ["요약에 든 작업 공간을 행의 값보다 먼저 쓴다", { projection: { workspace: { id: "repo::WT/c" } }, workspace: "repo::WT/b" }, () => join(wt, "c")],
+    ["요약에 작업 공간이 없으면 행의 값을 쓴다", { projection: {}, workspace: "repo::WT/b" }, () => join(wt, "b")],
+    ["저장소 이름이 비어도 경로를 읽는다", { workspace: "::WT/b" }, () => join(wt, "b")],
+    ["경로 없는 값은 워크트리가 아니다", { resource: { worktreeId: "plain" }, workspace: "repo::" }, () => null],
+    ["글자가 아닌 값은 워크트리가 아니다", { resource: { worktreeId: 1 }, workspace: { id: "repo::WT/b" } }, () => null],
+  ]
+  for (const [name, given, want] of cases) {
+    test(name, () => assert.equal(workerWorktree(JSON.parse(JSON.stringify(given).replaceAll("WT", wt))), want()))
+  }
+})
+
+describe("sessionBase", () => {
+  test("이 세션의 기준 폴더가 그 워크트리나 그 안이면 남기고, 상주 루프와 다른 워크트리는 막지 않는다", () => {
+    const kept = "이 세션의 기준 폴더라 지우지 않는다"
+    assert.equal(sessionBase(wt, { ORCH_SESSION_CWD: wt }), kept)
+    assert.equal(sessionBase(wt, { ORCH_SESSION_CWD: join(wt, "sub") }), kept)
+    assert.equal(sessionBase(wt, { ORCH_SESSION_CWD: `${wt}-other` }), "")
+    assert.equal(sessionBase(wt, { ORCH_SESSION_CWD: wt, ORCH_FROM_LOOP: "1" }), "")
+    // 기준 폴더가 없으면 지금 폴더로 바꿔 읽지 않는다
+    assert.equal(sessionBase(process.cwd(), {}), "")
   })
 })
 
@@ -419,6 +521,65 @@ describe("실행 단위 스냅샷과 끝난 Run 캐시", () => {
     )
   })
 
+  test("최근 dispatch 확인으로 찾은 살아 있는 작업은, 최신 목록에서 새 작업이 밀려나도 다음 조회에서 빠지지 않는다", async () => {
+    const done = { ...finished("old"), dispatchId: "ctx_old" }
+    const live = { ...finished("live"), dispatchId: "ctx_new", dispatchStatus: "dispatched", workerState: "ready" }
+    const other = (id: string) => ({ runId: "run_other", dispatchId: id })
+    const rules = (workers: WorkerRow[], newest: WorkerRow[]): FakeRule[] => [
+      { args: ["terminal", "list"], stdout: ok({ terminals: [] }) },
+      { args: ["run-list"], stdout: ok({ runs: [{ id: "run_a", updated_at: old }] }) },
+      { args: ["worker-list", "--run", "run_a"], stdout: ok({ scope: { source: "flag" }, workers, page: { hasMore: false, total: workers.length } }) },
+      { args: ["worker-list"], stdout: ok({ scope: { source: "all" }, workers: newest }) },
+    ]
+    orca.setRules(rules([done], [done]))
+    await allWorkers()
+    orca.setRules(rules([live, done], [other("ctx_mark"), live, done]))
+    assert.deepEqual(await allWorkers(), [live, done])
+    // 표식은 첫 쪽의 끝에 있고 살아 있는 작업은 그 뒤로 밀렸다
+    const newer = Array.from({ length: PAGE - 1 }, (_, i) => other(`ctx_${i}`))
+    orca.setRules(rules([live, done], [...newer, other("ctx_mark")]))
+    assert.deepEqual(await allWorkers(), [live, done])
+  })
+
+  test("최근 dispatch 를 확인하지 못하면 저장한 목록을 쓰지 않고 그 Run 을 새로 읽는다", async () => {
+    const live = { ...finished("live"), dispatchId: "ctx_new", dispatchStatus: "dispatched", workerState: "ready" }
+    const rules = (workers: WorkerRow[], probe: FakeRule): FakeRule[] => [
+      { args: ["terminal", "list"], stdout: ok({ terminals: [] }) },
+      { args: ["run-list"], stdout: ok({ runs: [{ id: "run_a", updated_at: old }] }) },
+      { ...probe, args: ["worker-list", "--run", "run_a", "--limit", "1"] },
+      { args: ["worker-list", "--run", "run_a"], stdout: ok({ scope: { source: "flag" }, workers }) },
+      { args: ["worker-list"], stdout: ok({ scope: { source: "bound" }, workers: [] }) },
+    ]
+    orca.setRules(rules([finished("old")], { code: 1 }))
+    await allWorkers()
+    orca.setRules(rules([live, finished("old")], { code: 1 }))
+    assert.deepEqual(await allWorkers(), [live, finished("old")], "조회가 실패했다")
+    orca.setRules(rules([live, finished("old")], { stdout: ok({ scope: { source: "bound" }, workers: [finished("old")] }) }))
+    assert.deepEqual(await allWorkers(), [live, finished("old")], "다른 Run 의 목록이 왔다")
+  })
+
+  test("한 Run 을 읽지 못하면 남은 Run 을 더 묻지 않고 처음 실패를 알린다", async () => {
+    const runs = Array.from({ length: JOBS + 4 }, (_, i) => ({ id: `run_${i}.` }))
+    const asked: string[] = []
+    process.env.ORCA = fakeCommand(join(tmp, "failing-orca"), (args) => {
+      if (args.includes("terminal")) return { stdout: ok({ terminals: [] }) }
+      if (args.includes("run-list")) return { stdout: ok({ runs }) }
+      if (args.includes("--run")) asked.push(args[args.indexOf("--run") + 1])
+      return { code: 1 }
+    })
+    await assert.rejects(allWorkers(), new RegExp(`--run ${runs[0].id}`))
+    assert.equal(asked.length, JOBS)
+  })
+
+  test("Run 목록을 읽지 못한 것이 조회 실패가 아니면 다른 목록으로 대신하지 않는다", async () => {
+    process.env.ORCA = fakeCommand(join(tmp, "broken-orca"), (args) => {
+      if (args.includes("run-list")) throw new RangeError("boom")
+      return { stdout: ok({ scope: { source: "all" }, workers: [], terminals: [] }) }
+    })
+    await assert.rejects(allWorkers(), RangeError)
+    await assert.rejects(workerSnapshot(join(tmp, "broken.json")).all(), RangeError)
+  })
+
   test("최근 dispatch 와 행 수가 같으면 저장한 목록을 쓰고, 행 수가 늘면 다시 읽는다", () => {
     const cached = [{ dispatchId: "ctx_old" }, { dispatchId: "ctx_older" }]
     assert.deepEqual(decideProbe(cached, { workers: [{ dispatchId: "ctx_old" }], complete: false, total: 2 }), { use: "cache" })
@@ -467,5 +628,73 @@ describe("실행 단위 스냅샷과 끝난 Run 캐시", () => {
       .map((c) => c.argv[c.argv.indexOf("--run") + 1])
       .sort()
     assert.deepEqual(again, ["run_a", "run_b", "run_changed", "run_new"])
+  })
+
+  test("삭제 직전에는 터미널이나 워크트리나 부른 쪽이 고른 행으로 이어진 Run 과 갱신 시각을 모르는 Run 만 다시 읽는다", async () => {
+    const at = (path: string) => ({ worktreeId: `repo::${path}` })
+    const runs: Record<string, WorkerRow> = {
+      run_terminal: { agentTerminalHandle: "gone", resource: { terminalHandle: "here" } },
+      run_tree: { resource: at(join(wt, "sub")) },
+      run_related: { resource: at(`${wt}-other`), dispatchId: "ctx_mine" },
+      run_undated: {},
+      run_other: { agentTerminalHandle: "elsewhere", resource: at(`${wt}-other`) },
+      run_unknown: { agentTerminalHandle: "nowhere" },
+    }
+    const terminals = [{ handle: "here", worktreePath: wt }, { handle: "elsewhere", worktreePath: `${wt}-other` }, { handle: "nowhere" }]
+    orca.setRules([
+      { args: ["terminal", "list"], stdout: ok({ terminals }) },
+      { args: ["run-list"], stdout: ok({ runs: Object.keys(runs).map((id) => ({ id, ...(id === "run_undated" ? {} : { updated_at: old }) })) }) },
+      ...Object.entries(runs).map(([id, given]) => ({ args: ["worker-list", "--run", id], stdout: ok({ scope: { source: "flag" }, workers: [{ runId: id, ...given }] }) })),
+      { args: ["worker-list"], stdout: ok({ scope: { source: "bound" }, workers: [] }) },
+    ])
+    const snapshot = workerSnapshot()
+    await snapshot.all()
+    const read = async (related?: (row: WorkerRow) => boolean) => (await snapshot.forWorktree(wt, related)).map((row) => row.runId)
+    assert.deepEqual(await read((row) => row.dispatchId === "ctx_mine"), ["run_terminal", "run_tree", "run_related", "run_undated"])
+    assert.deepEqual(await read(), ["run_terminal", "run_tree", "run_undated"])
+  })
+
+  test("삭제 직전에 Run 목록을 읽지 못하고 대신할 전체 목록도 없으면 남긴다", async () => {
+    const [list, ...rest] = orcaRules([{ handle: "t", worktreePath: wt }], { run_a: [row("t")] })
+    orca.setRules([list, ...rest])
+    const snapshot = workerSnapshot()
+    await snapshot.all()
+    orca.setRules([list, { args: ["run-list"], code: 1 }, ...rest])
+    assert.equal(await blocker(wt, new Set(), () => snapshot.forWorktree(wt)), FAILED)
+    process.env.ORCA = fakeCommand(join(tmp, "broken-orca"), (args) => {
+      if (args.includes("run-list")) throw new RangeError("boom")
+      return { stdout: ok({ scope: { source: "all" }, workers: [], terminals: [] }) }
+    })
+    await assert.rejects(snapshot.forWorktree(wt), RangeError)
+  })
+
+  test("Run 목록을 읽은 스냅샷만 Run id 를 알려 주고, 못 읽었으면 빈 목록 대신 모른다고 답한다", async () => {
+    orca.setRules(orcaRules([], { run_a: [], run_b: [] }))
+    assert.deepEqual(await workerSnapshot().runIds(), ["run_a", "run_b"])
+    orca.setRules([
+      { args: ["run-list"], code: 1 },
+      { args: ["worker-list"], stdout: ok({ scope: { source: "all" }, workers: [] }) },
+    ])
+    assert.equal(await workerSnapshot().runIds(), null)
+  })
+
+  test("같은 틱의 저장 파일이 깨졌으면 쓰지 않고 소유 상태를 새로 읽는다", async () => {
+    orca.setRules(orcaRules([], { run_a: [row("t")] }))
+    const saved = { runs: [{ id: "run_a" }], rows: [], listed: true }
+    const broken = {
+      "Run 이 배열이 아니다": { ...saved, runs: {} },
+      "Run 하나가 객체가 아니다": { ...saved, runs: [...saved.runs, "run_b"] },
+      "Run 하나에 id 가 없다": { ...saved, runs: [...saved.runs, {}] },
+      "행이 배열이 아니다": { ...saved, rows: {} },
+      "행 하나가 객체가 아니다": { ...saved, rows: [{}, "t"] },
+      "Run 목록을 읽었는지 적히지 않았다": { ...saved, listed: undefined },
+    }
+    const file = join(tmp, "broken-tick.json")
+    writeFileSync(file, JSON.stringify(saved))
+    assert.deepEqual(await workerSnapshot(file).all(), [], "온전한 파일은 그대로 쓴다")
+    for (const [why, value] of Object.entries(broken)) {
+      writeFileSync(file, JSON.stringify(value))
+      assert.deepEqual(await workerSnapshot(file).all(), [row("t")], why)
+    }
   })
 })
