@@ -30,7 +30,7 @@ metadata:
 | 4 띄우기 | 묶인 Run 을 확인하고 `orch worker launch` | `LAUNCHED` 가 나왔다 | `orch loop --help` 의 Run 고르기, `orch worker --help` |
 | 5 답하기 | `orch loop start` 뒤 턴을 끝낸다. 깨어나면 `orca orchestration check` 로 읽고 `orch worker send` 로 답한다 | `준비됨 #<PR>, head <SHA>` 를 받았다 | `orch loop --help` |
 | 6 검증 | diff 를 읽고 CI 밖 검사를 돌린다. worker 의 보고는 근거가 아니다 | 그 head 의 검사가 통과했다 | `orch queue --help` |
-| 7 머지 | `orch queue merge` 가 정리까지 한다 | `QUEUE-DONE`, PR 마다 `FINISH-DONE` | `orch queue --help`, `orch cleanup --help` |
+| 7 머지 | `orch queue merge` 가 정리까지 한다. `--batch` 로 여럿을 묶는다 | `QUEUE-DONE`, PR 마다 `FINISH-DONE` | `orch queue --help`, `orch cleanup --help` |
 
 - 새 동작, 새 계약, 여러 PR 로 나뉘는 일은 기능 루프를 쓴다. 버그 수정, 정리, 설정은 바로 맡긴다.
 - worker 하나는 PR 하나를 머지될 때까지 맡는다. 설계의 PR 나눔 표에 앞 PR 이 있으면 머지된 뒤 시작한다.

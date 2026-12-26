@@ -70,6 +70,9 @@
 //     --join-head SHA         --join 으로 넘길 PR 의 판정한 HEAD. 큐는 지금 HEAD 가 다르면 머지하지 않는다
 //     래퍼 옵션은 `--옵션 값` 과 `--옵션=값` 을 받는다. 고유 접두로 줄여 쓸 수 없다
 //
+// --batch 는 머지 큐에 그대로 넘긴다. 켜지 않은 저장소나 worker 워크트리면 마무리를 띄우기 전에 2 로 끝난다. PR 마다 띄운 마무리의 인자를
+// ORCH_QUEUE_BATCH_FINISH(lib/queue/batch-entry.ts)로 함께 넘겨, 꺼진 묶음을 이어받은 큐가 같은 마무리를 다시 띄울 수 있게 한다. --batch-resume 은 PR 없이 부른다.
+//
 // merge_queue.ts 옵션은 그대로 쓴다(--repo, --required, --require-up-to-date 같은 것). --repo 는 마무리에도 넘어간다.
 // --repo 가 git 작업 트리 안의 디렉터리가 아니면 사용법 오류다(lib/git.ts 의 repoArgProblem). 큐와 마무리 로그 폴더를 만들기 전에 본다.
 // 값을 받는 머지 큐 옵션은 core/queue-options.ts 의 목록이다. 그 옵션 바로 뒤의 인자는 숫자여도 PR 번호로 읽지 않는다.

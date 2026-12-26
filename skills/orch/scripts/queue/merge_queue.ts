@@ -170,6 +170,16 @@
 //   빠지면(충돌, 보류, 묶음으로 뺌) 뒤 PR 은 `SKIP <PR> 묶음의 앞 PR <번호> 가 머지되지 않았다` 를 찍고 머지하지 않는다.
 //   묶음 밖의 PR 은 이어 머지한다. 묶음의 PR 은 큐에 있어야 하고 큐의 순서와 같은 순서로 적는다. PR 하나는 묶음 하나에만 든다
 //
+// 묶어서 머지하기: `--batch 101 102 103` 은 겹치지 않는 PR 을 네 개까지 임시 브랜치에 합쳐 묶음 PR 하나의 CI 로 함께 머지한다. 위의 --chain 묶음과 다르다.
+//   고르는 규칙과 못 묶는 PR 의 줄(BATCH-REJECT, BATCH-ALONE, BATCH-OFF)은 `orch queue batch-check` 와 같고, 순서와 되풀이는 steps/batch.ts, 이유는 docs/features/merge/batch-merge/design.md 에 있다.
+//   위 PR 마다 하는 일 가운데 CI 대기, 충돌, 합친 사본 검사는 묶음 PR 에 하고, 나머지 조건과 before-merge, after-merge, 브랜치 정리는 원래 PR 마다 한다. --method 와 상관없이 머지 커밋으로 머지한다.
+//     BATCH-START <묶음 id> <PR...> / <PR...>   맡은 PR 과 검사할 순서
+//     BATCH-PR <묶음 id> #<번호> 로 PR ...       묶음 PR 을 열었다
+//     BATCH-MERGED <묶음 id> #<번호> 로 PR ...   함께 머지했다. 이어서 PR 마다 MERGED 가 나온다
+//     STOP <PR> 묶음 <묶음 id> 에서 뺐다: ...     그 PR 을 뺐다. 보류와 같은 알림이 간다
+//     BATCH-OPEN <PR> ...                        머지하고 10분이 지나도 열려 있다. 코디네이터에게도 보낸다
+//   머지를 요청한 뒤 꺼진 묶음은 다음에 도는 아무 머지 큐나 시작할 때 마저 한다(steps/batch-after.ts). 묶음 기록이 없으면 하는 일이 없다
+//
 // origin 은 PR 이 속한 저장소를 가리켜야 한다. fork 를 origin 으로 둔 체크아웃에서는 HEAD 대조가 STOP 으로 끝난다.
 //
 // 옵션
@@ -247,6 +257,9 @@
 //   --stop-on-hold        한 PR 이 조건에 못 미치면 STOP 줄을 찍고 그 자리에서 멈춘다(옛 기본). 정리는 부르지 않는다.
 //                         기본은 STOP 줄을 찍은 뒤 다음 PR 로 가고, 끝에 `QUEUE-HELD 번호...` 를 찍고 정리를 부른 뒤 종료 코드 1 로 끝난다
 //   --continue-on-hold    기본과 같다. 옛 호출을 위해 받는다
+//   --batch               넘긴 PR 을 묶어 머지한다(위 「묶어서 머지하기」). queue.batch 를 켠 저장소의 주 checkout 에서만 된다. 아니면 2 다.
+//                         `PR:명령`, --chain, --stop-on-hold 와 함께 쓰지 못한다
+//   --batch-resume ID     기다리거나 검사하다 꺼진 묶음을 이어 가는 자리다. 아직 하지 않고, 남은 PR 을 알리며 2 로 끝난다
 //   --poll-min-sec N, --poll-max-sec N, --ci-expected-sec N  위 「체크 확인 간격」. 1 이상의 정수(초)다
 //   (설정) SKIPPED 체크  기본은 GitHub 처럼 SKIPPED 를 통과로 본다. queue.block_skipped_required 를 켜면 필수 체크의 SKIPPED 를 막는다.
 //                         queue.required_rules 가 라벨과 바뀐 경로로 더한 필수 체크는 설정과 상관없이 SKIPPED 도 막는다(core/checks.ts 의 requiredFor)
