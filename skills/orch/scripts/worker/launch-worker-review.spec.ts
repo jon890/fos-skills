@@ -11,6 +11,7 @@ import { beforeEach, describe, test } from "node:test"
 import { recordHistory as recordHistoryImpl } from "../lib/launch/launch-history.ts"
 import { launchWaits, REPLAY_ID } from "../lib/launch/launch-queue.ts"
 import { readRetry } from "../lib/launch/launch-retry.ts"
+import { STALE_START_MS } from "../lib/launch/work-assignment.ts"
 import { claudeProfile, codexUsage, CREATOR } from "../../tests/fixtures/usage-limits.ts"
 import {
   CLAUDE,
@@ -1292,6 +1293,28 @@ describe("worker 셸의 orch 판정", () => {
     state({ next_ids: ["ctx_1"], repo_missing: true, screen: probeScreen("/r/bin/orch", "/r/bin/node"), dispatches: { ctx_1: shown("input_accepted") } })
     const r = await launch(["--repo", worktree, "--name", "x", "--", ...CLAUDE, "--environment", "box"])
     assert.equal(r.code, 0, both(r))
+    assert.equal(lines("orca orchestration worker-start").length, 1)
+  })
+
+  test("시작했는지 모르는 원격 작업은 시간이 지나도 이 컴퓨터의 조회로 풀지 않고 다시 띄우지 않는다", async () => {
+    gitCommand(["init", "-q", "-b", "feat/x", worktree])
+    gitCommand(["-C", worktree, "commit", "-q", "--allow-empty", "-m", "init"])
+    const file = join(worktree, ".orch/state/work-assignments.json")
+    const remote = { screen: probeScreen("/r/bin/orch", "/r/bin/node"), capacity_runs: [{ id: "run_a" }] }
+    const start = (...option: string[]) => launch(["--worktree", worktree, "--", ...CLAUDE, ...option])
+    state({ ...remote, start_fail_receipt: {} })
+    const first = await start("--environment", "box")
+    assert.equal(first.code, 1, both(first))
+    const rows = JSON.parse(readFileSync(file, "utf8"))
+    rows[0].pending.at = new Date(Date.now() - 2 * STALE_START_MS).toISOString()
+    delete rows[0].pending.owner
+    writeFileSync(file, JSON.stringify(rows))
+    state({ ...remote, next_ids: ["ctx_1"], dispatches: { ctx_1: shown("input_accepted") } })
+    for (const option of [["--environment", "box"], []]) {
+      const again = await start(...option)
+      assert.equal(again.code, 1, both(again))
+      assert.match(again.stderr, /원격 인스턴스의 시작이라 이 컴퓨터에서 확인하지 못한다/)
+    }
     assert.equal(lines("orca orchestration worker-start").length, 1)
   })
 

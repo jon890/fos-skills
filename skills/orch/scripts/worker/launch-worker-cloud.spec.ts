@@ -1,13 +1,31 @@
 // 띄우기 명령이 클라우드 표시를 대기 목록에 옮기고, 클라우드에서 도는 작업을 다시 띄우지 않는지 본다. 가짜 orca 와 메모리 git 을 쓴다.
 import assert from "node:assert/strict"
-import { mkdirSync, rmSync, writeFileSync } from "node:fs"
+import { appendFileSync, mkdirSync, rmSync, writeFileSync } from "node:fs"
 import { join } from "node:path"
 import { afterEach, beforeEach } from "node:test"
 import { CLOUD_ACCOUNT, accountList } from "../../tests/fixtures/cloud-accounts.ts"
 import { claudeRateLimits, codexUsage, CREATOR } from "../../tests/fixtures/usage-limits.ts"
 import { cloudRow, cloudSpec, PUBLIC_REPO, waitRow } from "../../tests/helpers/cloud-world.ts"
 import { test } from "../../tests/helpers/lock-test.ts"
-import { both, command, env, gitCommand, hook, launch, lines, orcaReply, result, spec, state, tmp, useLaunchWorld, withWorldGit, worktree, shown } from "../../tests/helpers/launch-worker-world.ts"
+import {
+  both,
+  command,
+  env,
+  gitCommand,
+  hook,
+  launch,
+  lines,
+  log,
+  orcaReply,
+  result,
+  spec,
+  state,
+  tmp,
+  useLaunchWorld,
+  withWorldGit,
+  worktree,
+  shown,
+} from "../../tests/helpers/launch-worker-world.ts"
 import { editCloudRecords, type CloudRecord } from "../lib/cloud/records.ts"
 import { editLaunchWaits, launchWaits, REPLAY_ID, type LaunchWait } from "../lib/launch/launch-queue.ts"
 
@@ -265,6 +283,7 @@ for (const [name, on, start, kept, own, after] of [
   ["시작하지 못했으면 붙잡은 표시를 지워 차례를 준다", false, "fails", ["own", "other"], HELD, [undefined, null]],
   ["준비하다 멈췄으면 붙잡은 표시를 지워 차례를 준다", false, "stops", ["own", "other"], HELD, [undefined, null]],
   ["시작했는지 모르면 붙잡은 채 둔다", false, "unknown", ["own", "other"], HELD, [HELD.held, 1]],
+  ["worker-start 를 부르다 예외로 끝나면 붙잡은 채 둔다", false, "cut", ["own", "other"], HELD, [HELD.held, 1]],
 ] as const) {
   test(`기다리던 지시서를 --terminal 로 살아 있는 터미널에 직접 맡겨 ${name}`, async () => {
     // 이 가짜 환경의 워크트리는 자기 저장소라 대기 목록과 설정도 그 안에 있다
@@ -297,6 +316,12 @@ for (const [name, on, start, kept, own, after] of [
       writeFileSync(join(worktree, ".orch/hooks/before-launch.ts"), "")
       hook("before-launch", () => ({ code: 1 }))
     }
+    if (start === "cut")
+      orcaReply((args) => {
+        if (args[1] !== "worker-start") return null
+        appendFileSync(log, `orca ${args.join(" ")}\n`)
+        throw new Error("시작을 부르다 끊겼다")
+      })
     const done = await launch(["--worktree", worktree, "--", "--terminal", "term_old"], false)
     assert.equal(done.code, start === "ok" ? 0 : 1, both(done))
     assert.equal(lines("orca orchestration worker-start").length, start === "stops" ? 0 : 1, both(done))

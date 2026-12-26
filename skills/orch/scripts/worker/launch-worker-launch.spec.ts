@@ -1520,12 +1520,28 @@ describe("시작 직전과 직후의 실패", () => {
     assert.equal(calls, 2)
   })
 
+  // 이 컴퓨터의 동시 띄우기 자리
+  const seat = () => {
+    const dir = join(env.ORCH_MACHINE_DIR!, "worker-launch")
+    const rows = readdirSync(dir).filter((name) => name.startsWith("start-"))
+    return rows.map((name) => JSON.parse(readFileSync(join(dir, name), "utf8")) as { startedAt: number | null; dispatch: string | null })
+  }
+
+  test("worker-start 를 부르기 전에 멈춘 띄우기는 잡아 둔 동시 띄우기 자리를 돌려준다", async () => {
+    let held = 0
+    mkdirSync(join(worktree, ".orch/hooks"), { recursive: true })
+    writeFileSync(join(worktree, ".orch/hooks/before-launch.ts"), "")
+    hook("before-launch", () => {
+      held = seat().length
+      return { code: 1 }
+    })
+    state(once)
+    const r = await run()
+    assert.equal(r.code, 1, both(r))
+    assert.deepEqual([starts().length, held, seat()], [0, 1, []])
+  })
+
   test("맥의 동시 띄우기 자리는 worker-start 를 부르기 전에 시작한 것으로 적고, 뜨면 그 dispatch 를 적는다", async () => {
-    const seat = () => {
-      const dir = join(env.ORCH_MACHINE_DIR!, "worker-launch")
-      const rows = readdirSync(dir).filter((name) => name.startsWith("start-"))
-      return rows.map((name) => JSON.parse(readFileSync(join(dir, name), "utf8")) as { startedAt: number | null; dispatch: string | null })
-    }
     state(once)
     let calling: ReturnType<typeof seat> = []
     orcaReply((args) => {
