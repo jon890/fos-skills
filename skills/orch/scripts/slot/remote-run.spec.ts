@@ -245,7 +245,22 @@ test("워크트리 밖을 가리키는 링크를 지나는 상대 경로는 원�
   ]) {
     assert.equal(reason(argv), `상대 경로 ${path} 의 링크가 워크트리 밖을 가리킨다`)
   }
+  assert.match(reason(["node", "--config=../out/t.ts"]), /워크트리 밖을 가리킨다/, "= 뒤의 값도 .. 은 본다")
   assert.match(reason(["node", "hop/t.ts"], join(wt, "sub")), /hop\/t\.ts 의 링크/, "하위 폴더에서 부르면 그 폴더를 기준으로 본다")
+})
+
+test("링크 글의 .. 은 앞의 링크를 푼 자리에서 풀어, 끝없이 돌지 않고 실제로 여는 파일로 판단한다", (t) => {
+  const wt = linkedTree(
+    t,
+    ["out/t.ts", "out/x", "out/inner/a", "wt/t.ts"],
+    [
+      ["wt/deep", "../out/inner"],
+      // 글자로만 풀면 자기 자신(wt/x)과 워크트리(wt)다. 실제로는 out/x 와 out 이다
+      ["wt/x", "deep/../x"],
+      ["wt/up", "deep/.."],
+    ],
+  )
+  for (const path of ["x", "up/t.ts"]) assert.deepEqual(remoteArgv(["node", path], wt, wt, "/x/node", "/home/me"), { reason: `상대 경로 ${path} 의 링크가 워크트리 밖을 가리킨다` })
 })
 
 test("워크트리 안을 가리키는 링크, 없는 파일, 옵션 값, glob, 파일이 아닌 낱말은 그대로 원격으로 보낸다", (t) => {
@@ -255,12 +270,13 @@ test("워크트리 안을 가리키는 링크, 없는 파일, 옵션 값, glob, 
     [
       ["wt/link", "../out"],
       ["wt/in", "sub"],
+      ["wt/back", "../wt/sub"],
       ["wt/broken", "../nowhere"],
       ["wt/gradle", "../out/t.ts"],
     ],
   )
   for (const argv of [
-    ["node", "in/a.ts", "sub/a.ts"],
+    ["node", "in/a.ts", "back/a.ts", "sub/a.ts"],
     ["node", "link/none.ts", "broken", "none.ts"],
     ["node", "--config=link/t.ts", "sub/a.ts"],
     ["node", "--test", "link/*.ts"],
@@ -280,6 +296,7 @@ test("node_modules 가 워크트리 밖을 가리켜도 원격이 따로 준비�
       ["wt/node_modules", "../main/node_modules"],
       ["wt/web/node_modules/y", "../../../store/y"],
       ["wt/tools", "node_modules/.bin"],
+      ["wt/site", "web"],
       ["wt/web/x.js", "../tools/x"],
     ],
   )
@@ -291,6 +308,7 @@ test("node_modules 가 워크트리 밖을 가리켜도 원격이 따로 준비�
     ["web", "node", "node_modules/y/cli.js"],
     // 워크트리 안의 링크가 node_modules 를 거친다
     ["", "tools/x"],
+    ["", "node", "site/node_modules/y/cli.js"],
     ["web", "node", "x.js"],
   ]) {
     assert.deepEqual(remoteArgv(argv, wt, join(wt, cwd), "/x/node", "/home/me"), { argv, dir: cwd })
