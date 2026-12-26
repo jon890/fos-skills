@@ -434,6 +434,7 @@ test("정하지 않았다는 말뿐인 결정의 답은 막고 다른 말이 있
     "미정(지금처럼 출시 후 확정)",
     "미정(관리자만 허용 후 확정)",
     "미정(다음 회의에서 결정)",
+    "미정(200 으로 운영 중)",
   ])
     assert.equal(answered(answer).code, 0, `${answer}\n${answered(answer).stdout}`)
 })

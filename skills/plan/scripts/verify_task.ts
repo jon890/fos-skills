@@ -33,7 +33,7 @@
 // set -e 가 없는 검증 블록에서 마지막 줄이 정리 명령(rm, git clean, docker rm 등)이거나 반복문이 있으면 블록의 종료 코드가 앞 검증의 실패를 덮으므로 경고한다.
 // 목록 보기, 컴파일만 하기, 미리 보기 옵션이 붙은 명령은 테스트 실행으로 세지 않는다. 옵션은 NO_RUN_OPTIONS 가 실행기별로 갖는다.
 // jest, vitest, pytest 나 그것을 부르는 스크립트에 `/` 가 든 경로만 주었는데 작업 항목의 테스트와 맞지 않으면 위반이다. 다른 꼴의 명령이 섞이면 막지 않는다.
-// 한 줄 전체가 `테스트 || true`, `테스트 || echo ...`, `테스트; true` 거나 그것을 한 번 묶은 줄이면 위반이다.
+// 한 줄 전체가 `테스트 || true`, `테스트 || echo ...`, `테스트; true` 거나 그것을 한 번 묶은 마지막 줄이면 위반이다.
 // 계획에 적힌 명령은 실행하지 않는다.
 //
 // 사용법:
@@ -642,7 +642,9 @@ function gradleRunsTests(args: string[], entries: Entry[]): boolean {
     .map((arg) => arg.replace("--exclude-task=", ""))
     .filter((task) => ["test", "check"].includes(name(task)))
     .map(module)
-  if (args.includes("-m") || excluded.includes("") || entries.some(([rel]) => isTest(rel) && excluded.some((path) => `/${rel}`.includes(`/${path}/`)))) return false
+  // 모듈 폴더는 `src` 앞까지다. `com/acme/api` 같은 패키지 폴더를 모듈로 읽지 않는다
+  const inExcluded = ([rel, action]: Entry) => action !== "삭제" && isTest(rel) && excluded.some((path) => `/${rel.split(/(?:^|\/)src\//)[0]}`.endsWith(`/${path}`))
+  if (args.includes("-m") || excluded.includes("") || entries.some(inExcluded)) return false
   return args.some((arg, i) => !takenOut(arg, i) && ["test", "check", "build"].includes(name(arg)) && !excluded.includes(module(arg)))
 }
 
@@ -2045,11 +2047,16 @@ export function checkPhasePrompt(
     const unknown = commands.filter((command) => classify(command, entries, repo) === "unknown")
     if (unknown.length) warnings.push(`${path} — 테스트 실행 여부를 판정하지 못한 명령이다. 테스트를 실행하는지 직접 확인한다: ${unknown[0].join(" ")}`)
     else {
-      const listed = commands.find((command, i) => {
-        const [program] = runnerCall(unwrap(command))
-        return (TEST_RUNNERS.has(program) || NO_RUN_OPTIONS.has(program) || VALUE_OPTIONS.has(program)) && skipsExecution(unwrap(command), repo, cwds[i])
-      })
-      const hint = listed ? `. 테스트를 돌리지 않는 옵션이나 하위 명령을 뺀다: ${listed.join(" ")}` : ""
+      // 옵션을 떼면 테스트가 되는 명령만 안내한다. `npm publish --dry-run` 에서 옵션을 빼라고 하지 않는다
+      const listed = commands.find((command, i) =>
+        testCommand(
+          command.filter((arg) => !arg.startsWith("-")),
+          entries,
+          repo,
+          cwds[i],
+        ),
+      )
+      const hint = listed ? `. 테스트를 돌리지 않게 하는 옵션을 뺀다: ${listed.join(" ")}` : ""
       out.push(`${path} — 검증 절에 테스트 실행 명령이 없다 (lint/grep/echo 만으로 완료할 수 없다)${hint}`)
     }
   }
@@ -2075,8 +2082,8 @@ export function checkPhasePrompt(
     const lines = logicalLines(body)
     for (const [i, line] of lines.entries()) {
       const [, test, tail] = hiddenFailure(line) ?? []
-      // 블록에 set 이나 trap 이 있으면 `; true` 앞에서 멈출 수 있고, 다음 줄에 테스트가 또 있으면 다시 돌린 것일 수 있다
-      const hidden = test !== undefined && runs(test) && !(tail.startsWith(";") && /\b(?:set|trap)\b/.test(body)) && !lines.slice(i + 1).some(runs)
+      // 블록에 set 이나 trap 이 있으면 `; true` 앞에서 멈출 수 있고, 다음 줄이 있으면 다시 돌리거나 결과를 확인하는 것일 수 있다
+      const hidden = test !== undefined && runs(test) && !(tail.startsWith(";") && /\b(?:set|trap)\b/.test(body)) && !lines.slice(i + 1).some((later) => pyStrip(later))
       if (hidden || (pyre(/\|\|\s*(?:true|:|exit\s+0)(?:\s|;|$)/).test(line) && runs(line.split("||")[0])))
         out.push(`${path} — 테스트 실패를 무시하는 명령: ${pyStrip(line)} (테스트가 실패하면 줄도 실패하게 테스트 뒤의 \`|| true\`, \`|| echo\`, \`; true\` 를 뺀다)`)
       const pipes = line.split(/(?<!\|)\|(?!\|)/)
@@ -2154,8 +2161,9 @@ export function checkPhasePrompt(
     const hint = allPlain ? `. 명령의 경로에 이 파일이나 그 폴더를 넣는다: ${runners.map((command) => command.join(" ")).join(", ")}` : ""
     for (const rel of runnable) {
       if (
+        // `test-utils.ts` 같은 보조 파일은 실행기가 돌리지 않으므로 이름이 테스트인 파일만 맞춰 본다.
         // jest 와 vitest 는 경로의 일부만 맞아도 실행한다. pytest 도 옮긴 폴더를 따지지 않고 같은 규칙으로 본다
-        !(allPlain && (isGlob(rel) || plain.some((paths) => paths!.some((arg) => `${rel}/`.toLowerCase().includes(arg.toLowerCase()))))) &&
+        !(allPlain && (isGlob(rel) || !TEST_NAME.test(pathName(rel)) || plain.some((paths) => paths!.some((arg) => `${rel}/`.toLowerCase().includes(arg.toLowerCase()))))) &&
         !targeted.some((arg) => matches(rel, arg) || pathName(rel) === pathName(arg) || rel.startsWith(`${arg.replace(/\/+$/, "")}/`)) &&
         !pythonTargets.some((file) => matches(rel, file)) &&
         !directories.some((directory) => rel.startsWith(`${directory}/`)) &&
