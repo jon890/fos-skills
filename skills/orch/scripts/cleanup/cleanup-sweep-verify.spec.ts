@@ -279,8 +279,12 @@ describe("6시간을 기다리지 않는 정리", () => {
       args[0] === "-C" && args[1] === path && args.includes("status") ? { code: 128, stdout: "", stderr: "fatal: index file corrupt\nwarning: 둘째 줄\n", timedOut: false } : run(args, call)
     const out = await runSweep(["--apply"])
     exists(path, out)
-    has(out, `남김 검증 워크트리 ${path} (기록 unread-early): git 이 추적하는 파일의 변경을 읽지 못했다 (fatal: index file corrupt)`)
+    has(
+      out,
+      `남김 검증 워크트리 ${path} (기록 unread-early): git 이 추적하는 파일의 변경을 읽지 못했다 (fatal: index file corrupt). 다음: git 이 낸 오류를 고친 뒤 다시 실행한다. 변경이 있는 것으로 보고 커밋하거나 버리지 않는다`,
+    )
     lacks(out, "git 이 추적하는 파일에 변경이 있다")
+    lacks(out, "Orca 와 GitHub 조회가 되는지 확인")
     lacks(out, "둘째 줄")
   })
 
