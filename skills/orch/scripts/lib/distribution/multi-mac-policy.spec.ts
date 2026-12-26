@@ -609,6 +609,16 @@ describe("multi-mac-policy 셸 명령 판정", () => {
     )
   })
 
+  test("ssh 설정을 풀지 못해도 -o 로 적은 경유지와 빈칸으로 이은 접속 호스트를 본다", () => {
+    const target = (args: string) => remoteShellTarget(shellWords(args), { ok: true, value: POLICY }, "ssh", () => [])
+    for (const args of ["-o ProxyJump=me@peer-host:22 build-server ls", "-o 'HostName peer-host' build-server ls"]) assert.equal(target(args), "peer-host", args)
+  })
+
+  test("붙여 쓴 -F 의 설정 파일도 별칭을 푸는 데 써 상대를 가리키는 별칭을 막는다", () => {
+    const resolve = (sshArgs: string[]) => (sshArgs.includes("-Fpeer.conf") ? ["100.64.0.9"] : [])
+    assert.equal(remoteShellTarget(shellWords("-Fpeer.conf review-alias ls"), { ok: true, value: POLICY }, "ssh", resolve), "100.64.0.9")
+  })
+
   test("ssh -G 의 답에서 접속 호스트와 거쳐 가는 호스트만 읽고, 실패한 조회와 옵션 꼴의 이름은 읽지 않는다", () => {
     const asked: string[] = []
     const read = (host: string, status = 0) =>
