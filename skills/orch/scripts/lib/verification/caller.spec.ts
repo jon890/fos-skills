@@ -131,17 +131,40 @@ describe("메인이 끊긴 저장소에 worker 를 띄운 Run", () => {
     assert.match(done.stdout, /상태 통과/)
   })
 
-  test("같은 브랜치를 나중에 다른 Run 이 다시 띄웠으면 앞에 띄운 Run 을 거절한다", async (t) => {
+  test("메인이 있을 때 우회해 띄운 worker 와 표지가 깨진 기록은 띄운 Run 에 맡기지 않는다", async (t) => {
+    const w = launchedByOther(t)
+    const stamp = { version: 1 as const, main: "run_main", caller_repo: "/other", target_repo: w.repo }
+    const impl = { dispatch: "ctx_impl", terminal: "term_impl", worktree: join(w.root, "impl"), branch: BRANCH, run: "run_other" }
+    w.launch({ ...impl, main_guard: stamp, not_main: "급하다" })
+    await refused(w, "term_x", /메인이 없을 때 띄운 것으로 확인되지 않아 메인이 맡는다/)
+    w.launch({ ...impl, main_guard: { ...stamp, main: 1 } as never })
+    await refused(w, "term_x", /메인이 없을 때 띄운 것으로 확인되지 않아 메인이 맡는다/)
+    w.launch({ ...impl, main_guard: { ...stamp, main: null } })
+    assert.equal((await read(w, "term_x")).ok, true)
+  })
+
+  test("메인이 앞서 띄운 옛 기록이 나중에 다시 쓰여도 답이 바뀌지 않고, 끊긴 메인 자신은 다시 묶게 한다", async (t) => {
     const w = launchedByOther(t)
     utimesSync(launchFile(w, "ctx_impl"), 1, 1)
-    w.launch({ dispatch: "ctx_again", terminal: "term_again", worktree: join(w.root, "impl"), branch: BRANCH, run: "run_main" })
-    await refused(w, "term_x", /끊겨 있다\. feat\/x 의 worker 를 띄운 Run\(run_main\)도 이 터미널의 Run\(run_other\)이 아니다/)
+    w.launch({ dispatch: "ctx_old", terminal: "term_old", worktree: join(w.root, "impl"), branch: BRANCH, run: "run_main" })
+    assert.deepEqual(await read(w, "term_x"), { ok: true, caller: { kind: "coordinator", run: "run_other" } })
+    w.orca.current = "run_third"
+    await refused(w, "term_y", /끊겨 있다\. feat\/x 의 worker 를 띄운 Run\(.*run_main.*\)도 이 터미널의 Run\(run_third\)이 아니다/)
+    w.orca.current = "run_main"
+    const own = await refused(w, "term_new", /터미널이 끊겨 있다$/)
+    assert.equal(own.rebind, "orca orchestration run-use --id run_main")
   })
 
   test("띄우기 기록이 없거나 읽지 못하면 까닭과 다시 묶는 명령을 함께 낸다", async (t) => {
     const w = launchedByOther(t)
-    writeFileSync(launchFile(w, "ctx_broken"), "{")
-    const broken = await refused(w, "term_x", /끊겨 있다\. 띄우기 기록 ctx_broken 을 읽지 못해/)
+    writeFileSync(launchFile(w, "ctx_unrelated"), "{")
+    assert.equal((await read(w, "term_x")).ok, true, "띄운 기록을 읽었으면 다른 깨진 기록은 막지 않는다")
+    const alone = registered(t)
+    alone.orca.terminals = []
+    alone.orca.current = "run_other"
+    alone.launch({ dispatch: "ctx_impl", branch: BRANCH, run: "run_other" })
+    writeFileSync(launchFile(alone, "ctx_impl"), "{")
+    const broken = await refused(alone, "term_x", /끊겨 있다\. 띄우기 기록 ctx_impl 을 읽지 못해/)
     assert.equal(broken.rebind, "orca orchestration run-use --id run_main")
     const empty = registered(t)
     empty.orca.terminals = []

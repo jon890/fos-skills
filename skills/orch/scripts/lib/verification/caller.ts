@@ -4,7 +4,7 @@
 // worker: ORCA_TERMINAL_HANDLE 이 띄우기 기록이나 Orca 의 worker 목록에 있다. worker 도 코디네이터와 같은 Run 에 묶여 있어 Run 보다 먼저 본다.
 //   메인도 worker 의 워크트리에 들어가므로 작업 폴더만으로 worker 라고 보지 않는다.
 // 메인 코디네이터: worker 가 아니고, run-current 의 Run 이 저장소의 메인 Run 과 같다. 등록된 Run 이 하나도 없는 저장소에서는 Run 이 있으면 받는다.
-//   메인 터미널이 끊긴 저장소에서는 대상 브랜치의 worker 를 띄운 Run 만 받는다. 메인이 없던 저장소에 띄운 worker 는 띄운 쪽이 끝까지 맡는다(orch-main-coordinator 스펙의 REQ13, DECISION25).
+//   메인 터미널이 끊긴 저장소에서는 메인이 없을 때 대상 브랜치의 worker 를 띄운 Run 만 받는다. 메인이 없던 저장소에 띄운 worker 는 띄운 쪽이 끝까지 맡는다(orch-main-coordinator 스펙의 REQ13, DECISION25).
 // 구현에 쓰였는가(implementer): 그 터미널이나 워크트리의 띄우기 기록 가운데 하나가 대상 브랜치이거나, 그 워크트리나 작업 폴더가 지금 그 브랜치를 열고 있다.
 
 import { readdirSync, readFileSync } from "node:fs"
@@ -12,7 +12,7 @@ import type { VerificationCaller } from "../../core/verification.ts"
 import type { Assignee } from "../../core/verifications.schema.ts"
 import { registeredRuns } from "../coordinator/loop.ts"
 import { findMain } from "../coordinator/main-coordinator.ts"
-import { callerRun, readRebindRun, runRebindCommand, runRebindTarget } from "../coordinator/main-guard.ts"
+import { callerRun, legacyOwned, readRebindRun, runRebindCommand, runRebindTarget } from "../coordinator/main-guard.ts"
 import { namesIn, realPath } from "../fs.ts"
 import { git, mainCheckout } from "../git.ts"
 import { launchHistory } from "../launch/launch-history.ts"
@@ -80,15 +80,17 @@ function unreadRegistration(repo: string): string | null {
   })
 }
 
-// 메인이 끊긴 저장소에서 run 이 branch 의 worker 를 띄운 Run 이 아닌 까닭. 띄운 Run 이면 null 이다.
-// 여러 번 띄웠으면 최신 기록의 Run 이 맡는다. 읽지 못한 기록이 그 브랜치의 최신일 수 있어 하나라도 있으면 거절한다.
-// 이력은 보지 않는다. 정리는 열린 PR 이 있는 브랜치의 기록을 남긴다
+// 메인이 끊긴 저장소에서 run 에게 branch 의 검증을 맡기지 않는 까닭. 맡겨도 되면 null 이다.
+// guardWrite 의 예외와 같은 조건(legacyOwned)이라 메인이 있을 때 띄운 기록은 메인이 맡는다.
+// 띄우기 기록의 순서는 보지 않는다. 옛 기록도 다시 쓰여(dropUndelivered) 수정 시각으로 마지막에 띄운 Run 을 정하지 못한다
 function notLauncher(repo: string, branch: string, run: string): string | null {
+  const launched = allLaunches(repo).filter((launch) => branchOf(launch) === branch)
+  if (launched.some((launch) => legacyOwned(launch, run))) return null
   const broken = namesIn(stateFile(repo, "launched-workers")).find((name) => name.endsWith(".json") && launchUnreadable(repo, name.slice(0, -".json".length)))
   if (broken) return `띄우기 기록 ${broken.slice(0, -".json".length)} 을 읽지 못해 ${branch} 의 worker 를 띄운 Run 인지도 확인하지 못했다`
-  const launch = allLaunches(repo).find((row) => branchOf(row) === branch)
-  if (!launch) return `${branch} 의 worker 를 띄운 기록도 없다`
-  return launch.run === run ? null : `${branch} 의 worker 를 띄운 Run(${launch.run ?? "모름"})도 이 터미널의 Run(${run})이 아니다`
+  if (launched.length === 0) return `${branch} 의 worker 를 띄운 기록도 없다`
+  if (launched.some((launch) => launch.run === run)) return `${branch} 의 worker 를 메인이 없을 때 띄운 것으로 확인되지 않아 메인이 맡는다`
+  return `${branch} 의 worker 를 띄운 Run(${[...new Set(launched.map((launch) => launch.run ?? "모름"))].join(", ")})도 이 터미널의 Run(${run})이 아니다`
 }
 
 function readCoordinator(repo: string, branch: string): CallerRead {
@@ -103,10 +105,16 @@ function readCoordinator(repo: string, branch: string): CallerRead {
     if (main.run === caller.run) return { ok: true, caller: { kind: "coordinator", run: caller.run } }
     return { ok: false, error: `이 터미널의 Run(${caller.run})은 이 저장소의 메인 Run(${main.run})이 아니다` }
   }
-  const refused = main.stale.length === 0 ? null : notLauncher(repo, branch, caller.run)
-  if (refused === null) return { ok: true, caller: { kind: "coordinator", run: caller.run } }
+  // 끊긴 등록의 Run 은 메인 자신이다. 다시 묶으면 메인으로 돌아오므로 띄운 Run 으로 받지 않는다
+  const own = main.stale.includes(caller.run)
+  const refused = main.stale.length === 0 || own ? null : notLauncher(repo, branch, caller.run)
+  if (!own && refused === null) return { ok: true, caller: { kind: "coordinator", run: caller.run } }
   const target = runRebindTarget(repo, caller.run)
-  return { ok: false, error: `이 저장소의 메인 코디네이터 터미널이 끊겨 있다. ${refused}`, ...(target ? { rebind: runRebindCommand(repo, target.run, readRebindRun(target.run)) } : {}) }
+  return {
+    ok: false,
+    error: `이 저장소의 메인 코디네이터 터미널이 끊겨 있다${refused ? `. ${refused}` : ""}`,
+    ...(target ? { rebind: runRebindCommand(repo, target.run, readRebindRun(target.run)) } : {}),
+  }
 }
 
 export async function readCaller(repo: string, branch: string): Promise<CallerRead> {
