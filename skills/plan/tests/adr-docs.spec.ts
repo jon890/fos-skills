@@ -6,7 +6,7 @@ import assert from "node:assert/strict"
 import { chmodSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs"
 import { dirname, join } from "node:path"
 import { describe, test } from "node:test"
-import { anchorsOf, expandDirGlob, hasEntry, idPattern, joinedTitle, parseAdrName, renderIndex, slugify } from "../scripts/adr-docs.ts"
+import { anchorsOf, expandDirGlob, hasEntry, idPattern, isRevisionLine, joinedTitle, parseAdrName, renderIndex, slugify } from "../scripts/adr-docs.ts"
 import { type Command, git, memoryCommand, run as runCommand, SCRIPTS_DIR, tempDir } from "./helpers.ts"
 
 const SCRIPT = [process.execPath, join(SCRIPTS_DIR, "adr-docs.ts")]
@@ -1543,6 +1543,57 @@ describe("ADR 폴더 주제", () => {
       const r = run(root, "check")
       assert.equal(r.code, 2, cell)
       assert.match(r.err, /ADR 폴더 주제/, cell)
+    }
+  })
+})
+
+describe("ADR 개정 방식과 ADR 작성 안내", () => {
+  const overlay = (rows: string) => `# plan 오버레이\n\n| 값 | 값 |\n| --- | --- |\n${rows}`
+  const IN_PLACE = overlay("| ADR 개정 방식 | 본문을 고친다 |\n")
+  const revised = `${adr("ADR-001", "가")}- **개정 2026-11-17(사용자 결정)**: 기본값을 바꾼다\n`
+
+  test("값이 없으면 개정 줄을 보지 않고, 본문을 고친다 면 위반이다", () => {
+    assert.deepEqual(run(repo({ "docs/adr/001-a.md": revised }), "check").out, [])
+    const r = run(repo({ ".claude/plan-overlay.md": IN_PLACE, "docs/adr/001-a.md": revised }), "check")
+    assert.equal(r.code, 1)
+    assert.deepEqual(r.out, ["docs/adr/001-a.md:5: ADR_REVISION 개정 이력 줄이 있다. 본문을 지금 결정으로 고치고 이 줄을 지운다: - **개정 2026-11-17(사용자 결정)**: 기본값을 바꾼다"])
+  })
+
+  test("글자로 확실한 꼴만 개정 줄이다", () => {
+    for (const line of ["- **개정**: 글", "- **개정 이력**:", "* **개정:** 글", "- **개정(2026-01-02)**: 글", "  - **2026-01-02 개정**: 글", "## 개정 이력", "### 개정 2026-01-02"])
+      assert.ok(isRevisionLine(line), line)
+    for (const line of ["- **개정 방식**: 글", "- **결정**: 개정 이력을 두지 않는다", "개정: 글", "- **대체된 부분**: 글", "## 개정 이력을 두지 않는 이유", "- **재개정**: 글"])
+      assert.ok(!isRevisionLine(line), line)
+  })
+
+  test("코드 블록 안과 보관한 ADR 은 보지 않고, 기준에 있던 개정 줄은 PR 밖이다", () => {
+    const root = repo({
+      ".claude/plan-overlay.md": IN_PLACE,
+      "docs/adr/001-a.md": revised,
+      "docs/adr/002-b.md": `${adr("ADR-002", "나")}\n\`\`\`md\n- **개정**: 예시\n\`\`\`\n`,
+      "docs/adr/superseded/003-c.md": `${adr("ADR-003", "다", "", "superseded")}- **개정**: 옛 줄\n`,
+    })
+    assert.equal(run(root, "check").out.length, 1)
+    git(root, "checkout", "-qb", "feature")
+    write(root, { "docs/adr/001-a.md": `${revised}\n글\n` })
+    const kept = run(root, "check", "--changed-since", "main")
+    assert.equal(kept.code, 0, kept.out.join("\n"))
+    assert.equal(kept.out[0], "PR 밖 위반:")
+    write(root, { "docs/adr/001-a.md": `${revised}- **개정 2026-12-01**: 더한 줄\n` })
+    const added = run(root, "check", "--changed-since", "main")
+    assert.equal(added.code, 1)
+    assert.match(added.out[0], /^docs\/adr\/001-a\.md:6: ADR_REVISION .*더한 줄$/)
+  })
+
+  test("정한 글이 아니면 종료 코드 2 이고, 작성 안내를 켜도 검사 결과는 같다", () => {
+    for (const row of ["ADR 개정 방식 | 이력을 쌓는다", "ADR 작성 안내 | 켠다"]) {
+      const r = run(repo({ ".claude/plan-overlay.md": overlay(`| ${row} |\n`), "docs/adr/001-a.md": adr("ADR-001", "가") }), "check")
+      assert.equal(r.code, 2, row)
+      assert.ok(r.err.includes(row.split(" | ")[0]), r.err)
+    }
+    for (const value of ["한다", "`한다`", "하지 않는다", ""]) {
+      const r = run(repo({ ".claude/plan-overlay.md": overlay(`| ADR 작성 안내 | ${value} |\n`), "docs/adr/001-a.md": revised }), "check")
+      assert.deepEqual([r.code, r.out], [0, []], value)
     }
   })
 })
