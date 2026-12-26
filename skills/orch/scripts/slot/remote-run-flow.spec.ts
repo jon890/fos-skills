@@ -583,7 +583,7 @@ describe("원격이 메모리 부족으로 거절한 검사", () => {
       const make = (pid: number, count: number) => new Queue(dir, count, { pid, alive: () => true, mode: "remote", now: () => 1_000, lock: mem.lock })
       for (const [pid, ticket, held, count] of others) writeFileSync(join(dir, `${pid}.json`), JSON.stringify({ pid, ticket, held, exclusive: false, slots: count }))
       const mine = make(1, slots)
-      return { took: await mine.takeRetry(10, 0), next: () => make(99, slots).takeRetry(99, 0) }
+      return { took: await mine.takeRetry(10, 0), next: () => make(99, slots).takeRetry(5, 0) }
     }
     assert.equal((await seats(2, [5, 20, true, 1])).took, false, "다른 저장소가 자리를 하나로 적었다")
     assert.equal((await seats(1, [5, 20, true, 3])).took, false, "이 저장소가 자리를 하나로 적었다")
@@ -591,7 +591,7 @@ describe("원격이 메모리 부족으로 거절한 검사", () => {
     assert.equal((await seats(1, [5, 20, false, 1])).took, true, "나중에 온 검사는 세지 않는다")
     assert.equal((await seats(1, [1, 5, true, 1])).took, true, "같은 pid 를 쓰던 죽은 검사의 등록은 세지 않는다")
     const alone = await seats(1)
-    assert.deepEqual([alone.took, await alone.next()], [true, false], "잡은 자리를 등록에 남겨 다음 검사가 센다")
+    assert.deepEqual([alone.took, await alone.next()], [true, false], "잡은 자리를 쥔 등록으로 남겨, 먼저 온 검사도 센다")
   })
 
   test("재시도 시각 기록이 깨졌거나 시계가 되돌아가 먼 미래를 가리켜도 재시도가 멈추지 않는다", async () => {
@@ -647,10 +647,13 @@ describe("원격이 메모리 부족으로 거절한 검사", () => {
   test("맥에 Java 가 없는 검사는 다시 거절돼도 맥 대기열에 등록을 남기지 않아 뒤 검사를 막지 않는다", async () => {
     setConfig({ remote: { ...REMOTE, commands: ["gradlew"] } })
     writeFileSync(join(repo, "gradlew"), "#!/bin/sh\n", { mode: 0o755 })
-    const run = launch(["--", "./gradlew", "test"], { JAVA_HOME: join(tmp, "missing-jdk") }, { remote: answers(REFUSED, REFUSED, "hold"), java: 127, deps: FAST })
+    const run = launch(["--", "./gradlew", "test"], { JAVA_HOME: join(tmp, "missing-jdk") }, { remote: answers(REFUSED, REFUSED, "hold"), java: 127, deps: { remoteRetryMs: 300 } })
     const done = await during(run, async () => {
+      await until(() => run.sent.length === 2, "첫 재시도", 2_000)
+      // 거절된 뒤 다음 재시도까지 쉬는 사이다
+      await new Promise((resolve) => setTimeout(resolve, 100))
+      assert.deepEqual([run.sent.length, entry(join(tmp, "slots"))], [2, false])
       await until(() => run.sent.length === 3, "둘째 재시도", 2_000)
-      assert.equal(entry(join(tmp, "slots")), false)
       run.release(PASSED)
     })
     assert.equal(done.code, 0, done.stderr)

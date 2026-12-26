@@ -241,6 +241,21 @@ function config(dir: string, heavy: Record<string, unknown>): void {
 }
 
 // 명령이 뜰 때까지 기다렸다가 그 명령을 돌려준다
+// 도중에 실패해도 명령을 끝내고 나간다. 남은 호출이 뒤의 테스트를 막지 않게 한다
+async function during(run: Started, body: () => Promise<void>): Promise<InProcessResult> {
+  const stop = setTimeout(() => run.signal("SIGTERM"), 2_000)
+  try {
+    await body()
+  } catch (e) {
+    run.signal("SIGTERM")
+    await run.done
+    throw e
+  } finally {
+    clearTimeout(stop)
+  }
+  return run.done
+}
+
 async function running(started: Started): Promise<Spawned> {
   await until(() => started.command() !== undefined, "명령 시작")
   return started.command() as Spawned
@@ -677,10 +692,12 @@ describe("설정", () => {
   test("--slot-dir 는 HEAVY_SLOT_DIR 보다 앞선다", async () => {
     const other = join(tmp, "other-slots")
     const run = launch(["--slot-dir", other, "--", "true"], { env: slotEnv(), decide: (call) => (isGate(call) ? 0 : "hold") })
-    const { child } = await running(run)
-    assert.deepEqual([entries(other), entries()], [[`${process.pid}.json`], []])
-    child.finish(0)
-    await run.done
+    const done = await during(run, async () => {
+      const { child } = await running(run)
+      assert.deepEqual([entries(other), entries()], [[`${process.pid}.json`], []])
+      child.finish(0)
+    })
+    assert.equal(done.code, 0)
   })
 
   test("모르거나 여럿에 맞는 옵션, 값이 빠지거나 틀린 옵션, 빠진 명령은 아무것도 실행하지 않고 2 로 끝난다", async () => {
@@ -778,11 +795,13 @@ describe("명령 수명", () => {
     ] as [string, string[], Record<string, string>, Record<string, unknown>, boolean][]) {
       config(tmp, heavy)
       const run = launch([...options, "--", "sleep", "1"], { env: slotEnv(extra), decide: (call) => (isGate(call) ? 0 : "hold") })
-      const command = await running(run)
-      const row = JSON.parse(readFileSync(join(slots, `${process.pid}.json`), "utf8"))
-      assert.deepEqual([row.held, row.exclusive], [true, exclusive], name)
-      command.child.finish(0)
-      assert.equal((await run.done).code, 0)
+      const done = await during(run, async () => {
+        const command = await running(run)
+        const row = JSON.parse(readFileSync(join(slots, `${process.pid}.json`), "utf8"))
+        assert.deepEqual([row.held, row.exclusive], [true, exclusive], name)
+        command.child.finish(0)
+      })
+      assert.equal(done.code, 0)
     }
   })
 
@@ -795,11 +814,10 @@ describe("명령 수명", () => {
     assert.equal(guardedCommand(command).at(-1), "true")
   })
 
-  test("모르는 옵션이나 틀린 컴퓨터 설정이면 아무것도 띄우지 않고 2 로 끝난다", async () => {
-    const usage = await slot(["--exclusiv-e", "--", "true"], { env: slotEnv() })
+  test("컴퓨터 설정의 안전 상한이 틀리면 아무것도 띄우지 않고 2 로 끝난다", async () => {
     machineConfig({ slot_max: 0 })
     const bad = await slot(["--", "true"], { env: baseEnv({ MEM_GATE: gate }) })
-    for (const r of [usage, bad]) assert.deepEqual([r.code, r.started.spawned, r.started.execs], [2, [], []], r.stderr)
+    assert.deepEqual([bad.code, bad.started.spawned, bad.started.execs], [2, [], []], bad.stderr)
     assert.equal((await slot(["--", "true"], { env: slotEnv() })).code, 0, "안전 상한을 쓰지 않는 고정 방식은 그 설정에 막히지 않는다")
   })
 
@@ -1043,9 +1061,12 @@ describe("신호", () => {
     const deps = { lock: mem.lock, spawn: kids.spawn, killGroup: kids.killGroup, alive: () => true }
     const done = inProcess(() => heavySlot(["--", "true"], deps), { env: slotEnv(), cwd: tmp, runner: () => ok() })
     await until(() => kids.spawned.length === 2, "명령 시작")
-    assert.deepEqual([...handlers.keys()].sort(), ["SIGHUP", "SIGINT", "SIGTERM"])
-    handlers.get("SIGHUP")?.("SIGHUP")
-    assert.equal((await done).code, 129)
+    const names = [...handlers.keys()].sort()
+    // 처리기가 빠져도 명령을 끝내 테스트가 멈추지 않게 한다
+    const hup = handlers.get("SIGHUP")
+    if (hup) hup("SIGHUP")
+    else kids.spawned[1].child.finish(0)
+    assert.deepEqual([(await done).code, names], [129, ["SIGHUP", "SIGINT", "SIGTERM"]])
   })
 
   test("메모리 대기를 끄는 사이 그 대기가 성공으로 끝나도 명령을 띄우지 않는다", async () => {
@@ -1056,8 +1077,10 @@ describe("신호", () => {
     })
     await until(() => run.spawned.length === 1, "메모리 대기")
     run.signal("SIGTERM")
-    assert.equal((await run.done).code, 143)
-    assert.equal(run.command(), undefined)
+    const stop = setTimeout(() => run.command()?.child.finish(0), 1_000)
+    const done = await run.done
+    clearTimeout(stop)
+    assert.deepEqual([done.code, run.command()], [143, undefined])
     assert.deepEqual(entries(), [])
   })
 
