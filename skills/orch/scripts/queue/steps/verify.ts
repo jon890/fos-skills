@@ -12,8 +12,9 @@ import { failLabel, git, log, stop } from "./runtime.ts"
 import { dropCopy } from "./setup.ts"
 import { remoteBase } from "./update.ts"
 
-// origin/BASE 에 PR HEAD 를 merge 한 임시 사본에서 verify-merged 를 낸다. 통과하지 않으면 멈춘다
-export async function verifyMerged(stepContext: StepContext, state: StepState): Promise<void> {
+// origin/BASE 에 PR HEAD 를 merge 한 임시 사본에서 verify-merged 를 낸다. 통과하지 않으면 멈춘다.
+// 묶음 PR 을 검사할 때는 아무도 맡기지 않은 묶음 PR 대신 구성 PR 을 넘긴다. as 는 핸들러 입력의 pr(첫 구성 PR)과 함께 검사하는 구성 PR 번호다
+export async function verifyMerged(stepContext: StepContext, state: StepState, as?: { pr: Record<string, unknown>; prs: number[] }): Promise<void> {
   const p = state.p
   let parent = ""
   try {
@@ -34,7 +35,7 @@ export async function verifyMerged(stepContext: StepContext, state: StepState): 
   const merged = git("-C", state.copy, "-c", "core.hooksPath=/dev/null", "-c", "user.name=merge-queue", "-c", "user.email=merge-queue@localhost", "merge", "-q", "--no-edit", p.ph)
   if (merged.code !== 0) stop(`${p.n} base(${p.base}) 와 합치면 충돌한다`)
   log(`${p.n} 합친 사본에서 검사: hooks/verify-merged.ts`)
-  const input = { pr: prInput(stepContext, state), copy: state.copy, base_head: bh, changed_files: changed, overlap_files: p.ov }
+  const input = { pr: as?.pr ?? prInput(stepContext, state), copy: state.copy, base_head: bh, changed_files: changed, overlap_files: p.ov, ...(as ? { batch_prs: as.prs } : {}) }
   const ctx: FireContext = { ...eventContext(stepContext, state), cwd: state.copy }
   const done = await fire("verify-merged", input, ctx)
   dropCopy(stepContext, state)
