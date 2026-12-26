@@ -847,35 +847,12 @@ test("테스트가 실패하면 줄도 실패하거나 테스트가 아닌 명�
 
 test("목록 보기, 컴파일만 하기, 미리 보기는 테스트 실행이 아니다", () => {
   const listed = [
-    ...["npx playwright test --list", "pnpm playwright test --list", "npx vitest list", "pnpm vitest list src", "npx jest --listTests", "pnpm test --listTests"],
-    ...["go test -list .", "go test -list=. ./...", "go test --list .", "go test -c", "go test -c -o a.test ./pkg", "go test -n ./...", "cargo test --no-run", "cargo test -- --list"],
-    ...[
-      "make -n test",
-      "gmake -kn test",
-      "make --just-print test",
-      "make --recon test",
-      "pytest --co",
-      "pytest -q --co",
-      "python3 -m pytest --co",
-      "pytest --setup-plan",
-      "pytest --fixtures",
-      "pytest --markers",
-    ],
-    ...[
-      "tox -l",
-      "tox --listenvs",
-      "tox list",
-      "nox -l",
-      "nox --list",
-      "mocha --list-files",
-      "phpunit --list-tests",
-      "ctest -N",
-      "ctest --show-only=json-v1",
-      "deno test --no-run",
-      "dotnet test --list-tests",
-      "dotnet test -t",
-    ],
-  ]
+    "npx playwright test --list, pnpm playwright test --list, npx vitest list, pnpm vitest list src, npx jest --listTests, pnpm test --listTests, go test -list .",
+    "go test -list=. ./..., go test --list ., go test -c, go test -c -o a.test ./pkg, go test -n ./..., cargo test --no-run, cargo test -- --list, make -n test",
+    "gmake -kn test, make --just-print test, make --recon test, pytest --co, pytest -q --co, python3 -m pytest --co, pytest --setup-plan, pytest --fixtures, pytest --markers",
+    "tox -l, tox --listenvs, tox list, nox -l, nox --list, mocha --list-files, phpunit --list-tests, ctest -N, ctest --show-only=json-v1, deno test --no-run",
+    "dotnet test --list-tests, dotnet test -t",
+  ].flatMap((line) => line.split(", "))
   for (const command of listed) assert.equal(kind(command), "other", command)
   const done = matching(violations("npx playwright test --list"), "검증 절에 테스트 실행 명령이 없다")
   assert.equal(done.length, 1)
@@ -887,30 +864,11 @@ test("목록 보기, 컴파일만 하기, 미리 보기는 테스트 실행이 �
 
 test("같은 글자라도 그 실행기에서 다른 뜻인 옵션은 테스트 실행이다", () => {
   for (const command of [
-    ...[
-      "pytest -n 4",
-      "pytest -c pytest.ini",
-      "pytest -l",
-      "npx vitest run list",
-      "npx vitest -t list",
-      "npx jest -c jest.config.js",
-      "npx jest list",
-      "npx playwright test list",
-      "npx playwright test -c a.ts",
-    ],
-    ...[
-      "go test -count=1 ./...",
-      "go test -cover ./...",
-      "go test -run List ./...",
-      "go test ./... -args -list",
-      "cargo test list",
-      "cargo test -- --nocapture",
-      "make -C pkg test",
-      "make -j4 test",
-      "make -fnew.mk test",
-    ],
-    ...["tox -e list", "tox -- -l", "nox -s tests -- -l", "ctest -n", "dotnet test -c Release", "deno test --no-check", "npm test -- -n", "node --test"],
-  ])
+    "pytest -n 4, pytest -c pytest.ini, pytest -l, npx vitest run list, npx vitest -t list, npx jest -c jest.config.js, npx jest list, npx playwright test list",
+    "npx playwright test -c a.ts, go test -count=1 ./..., go test -cover ./..., go test -run List ./..., go test ./... -args -list, cargo test list, cargo test -- --nocapture",
+    "make -C pkg test, make -j4 test, make -fnew.mk test, tox -e list, tox -- -l, nox -s tests -- -l, ctest -n, dotnet test -c Release, deno test --no-check",
+    "npm test -- -n, node --test",
+  ].flatMap((line) => line.split(", ")))
     assert.equal(kind(command), "test", command)
 })
 
