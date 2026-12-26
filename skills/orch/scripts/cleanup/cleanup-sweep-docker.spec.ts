@@ -217,13 +217,21 @@ describe("컨테이너 목록을 읽지 못한 워크트리", () => {
     // 짧은 출력에서는 Docker 라는 낱말이 대상 자리로 옮겨 간다
     for (const line of [
       "Docker 정리 건너뜀: 컨테이너 목록을 읽지 못했다 (permission denied)",
+      "Docker 정리 건너뜀: 이미지 정보를 읽지 못했다 (종료 코드 1)",
+      "Docker 정리 건너뜀: 볼륨 목록을 읽지 못했다 (종료 코드 1)",
+      "Docker 정리 건너뜀: docker 를 실행하지 못했다 (spawn docker EACCES)",
       "Docker 네트워크 남김 web: 목록을 읽지 못했다 (종료 코드 1)",
       "Docker 인덱스 남김 d1: 지금 Docker 데몬의 ID 를 읽지 못했다",
     ]) {
       assert.equal(next(sweepLine(line, { path: null }) ?? ""), CHECK_DOCKER, line)
     }
-    for (const line of ["남김 /w/docker: 터미널 목록 조회 실패", sweepLine("Docker 정리 건너뜀: worker 목록을 읽지 못해 라벨 회수를 하지 않는다 (orca)", { path: null }) ?? ""]) {
-      assert.equal(next(line), "Orca 와 GitHub 조회가 되는지 확인하고 다시 실행한다", line)
+    // Docker 정리를 건너뛰었어도 까닭이 Docker 가 아닌 줄의 안내는 바꾸지 않는다
+    for (const line of [
+      "남김 /w/docker: 터미널 목록 조회 실패",
+      "Docker 정리 건너뜀: worker 목록을 읽지 못해 라벨 회수를 하지 않는다 (orca)",
+      "Docker 정리 건너뜀: 설정 파일을 읽지 못했다: /w/.orch/config.json: Unexpected token",
+    ]) {
+      assert.equal(next(sweepLine(line, { path: null }) ?? ""), "Orca 와 GitHub 조회가 되는지 확인하고 다시 실행한다", line)
     }
     assert.equal(next("남김 /w/a: Docker 컨테이너 web 가 경로를 쓴다"), null)
   })
