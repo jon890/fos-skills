@@ -1,8 +1,8 @@
 import assert from "node:assert/strict"
 import { beforeEach, afterEach } from "node:test"
 import { test } from "../../tests/helpers/repo-path-test.ts"
-import { existsSync, mkdirSync, readFileSync, utimesSync, writeFileSync } from "node:fs"
-import { dirname, join } from "node:path"
+import { existsSync, mkdirSync, readFileSync, realpathSync, rmSync, utimesSync, writeFileSync } from "node:fs"
+import { basename, dirname, join } from "node:path"
 import { tempDir } from "../../../../modules/testkit/temp.ts"
 import { fakeRun } from "../../../../modules/testkit/fake-run.ts"
 import { ownMark } from "../lib/spec/common-document.ts"
@@ -60,7 +60,20 @@ class MergedListFails extends MemoryGitHub {
 }
 const refuse = (argv: string[]): RunResult => (refused.push(argv), { code: 127, stdout: "", stderr: `테스트는 프로세스를 띄우지 않는다: ${argv.join(" ")}\n`, timedOut: false })
 const runner = (argv: string[], opts: RunOptions = {}): RunResult =>
-  send.runner((args, o) => (args[0] === "orca" ? bin.run(args, o) : args[0] === "gh" ? ghBin.run(args, o) : repoGit(fakePs(refuse))(args, o)))(argv, opts)
+  send.runner((args, o) => (args[0] === "orca" ? bin.run(args, o) : args[0] === "gh" ? ghBin.run(args, o) : gitRunner(args, o)))(argv, opts)
+// 폴더마다의 공용 git 폴더. repoGit 이 모르는 bare 저장소와, 등록이 사라져 git 이 읽지 못하는 워크트리(null)를 꾸민다
+let commonDirs: Record<string, string | null> = {}
+const gitRunner = (argv: string[], opts: RunOptions = {}): RunResult => {
+  const dir = argv[0] === "git" && argv.includes("rev-parse") ? argv[argv.indexOf("-C") + 1] : ""
+  const common = Object.entries(commonDirs).find(([path]) => existsSync(dir) && realpathSync(dir) === realpathSync(path))?.[1]
+  if (common === undefined) return repoGit(fakePs(refuse))(argv, opts)
+  if (common === null) return { code: 128, stdout: "", stderr: "fatal: not a git repository\n", timedOut: false }
+  // bare 저장소에는 작업 트리가 없어 --show-toplevel 이 실패한다
+  const bare = realpathSync(dir) === realpathSync(common)
+  if (argv.includes("--show-toplevel"))
+    return bare ? { code: 128, stdout: "", stderr: "fatal: this operation must be run in a work tree\n", timedOut: false } : { code: 0, stdout: `${realpathSync(dir)}\n`, stderr: "", timedOut: false }
+  return { code: 0, stdout: `${common}\n`, stderr: "", timedOut: false }
+}
 const watch = async () => {
   try {
     return await withRun(runner, () =>
@@ -87,6 +100,7 @@ beforeEach((t) => {
   process.env.GIT_CEILING_DIRECTORIES = repo
   bin = fakeRun({ orca: [] })
   refused = []
+  commonDirs = {}
   // worker 에게 되돌리는 후속 지시는 진짜 send-to-worker 함수가 보낸다. 그 Orca 호출(dispatch 에 보내기, worker-show)은 덧씌우기가 받고
   // 코디네이터 알림은 bin 이 받는다. d1 을 되돌리면 d2, d2 를 되돌리면 d3 가 새 dispatch 다
   send = sendOrcaRun()
@@ -832,6 +846,90 @@ test("준비됨 뒤에도 PR 이 열려 있으면 되돌리고 머지된 PR 이�
   assert.equal(sent().length, 1)
   assert.deepEqual(kinds(), ["DONE-RETURNED"])
 })
+// #1883 이 찾은 세 재현과 그 이웃. 되돌리지 못한 채 알리지 않으면 열린 PR 을 맡은 worker 가 없는 것을 아무도 모른다
+const HEAD = "c".repeat(40)
+const readyFor = (dispatch: string) => ({
+  id: `r-${dispatch}`,
+  type: "status",
+  run_id: "R",
+  task_id: "task",
+  dispatch_id: dispatch,
+  from_handle: "worker",
+  body: `준비됨 #7, head ${HEAD}`,
+  created_at: "2026-11-10T00:00:30Z",
+})
+const openOn = (branch: string) => ({ headRefName: branch, headRefOid: HEAD, title: "제목", url: "u", state: "OPEN" })
+for (const sample of [
+  { name: "지시서 파일이 없으면", noSpec: true, reason: /지시서를 읽지 못했다/ },
+  { name: "dispatch 가 아직 살아 있으면", status: "running", reason: /아직 살아 있다\(running\)/ },
+  { name: "띄운 브랜치에 다른 PR 이 열려 있으면", prs: { 7: openOn("feat/y"), 8: { ...openOn("feat/x"), headRefOid: "d".repeat(40) } }, reason: /준비 보고의 PR #7 이 아니라 #8 이 열려 있다/ },
+  { name: "준비 보고의 PR 이 다른 브랜치에 열려 있고 띄운 브랜치에는 없으면", prs: { 7: openOn("feat/y") }, reason: /PR #7\(feat\/y\) 이 열린 채.*feat\/x 의 열린 PR 이 없다/ },
+] as { name: string; noSpec?: boolean; status?: string; prs?: Record<string, PrFacts>; reason: RegExp }[])
+  test(`준비됨 뒤 PR 이 열린 채 온 완료를 되돌리지 못할 때 ${sample.name} 이유를 붙여 한 번 알린다`, async () => {
+    const sent = bounceSetup()
+    githubHas(sample.prs ?? { 7: openOn("feat/x") })
+    if (sample.noSpec) rmSync(join(repo, "spec-x.md"))
+    bounceRules([done("d1")], [readyFor("d1")], sample.status)
+    await watch()
+    assert.deepEqual(kinds(), ["DONE-SUSPECT"])
+    assert.match(notices()[0].argv.join(" "), /이 열린 채 완료 보고가 왔다 \(되돌리지 못했다: /)
+    assert.match(notices()[0].argv.join(" "), sample.reason)
+    assert.deepEqual([state().suspects, state().returned], [["skip:d1"], undefined])
+    // 다음 틱에도, 같은 dispatch 의 완료 보고가 또 와도 다시 알리지 않는다
+    await watch()
+    bounceRules([done("d1"), done("m2", "d1", "2026-11-10T00:02:00Z")], [readyFor("d1")], sample.status)
+    await watch()
+    assert.deepEqual(kinds(), ["DONE-SUSPECT"])
+    assert.deepEqual(sent(), [])
+    assert.ok(state().ids.includes("m2"))
+  })
+test("dispatch 가 살아 있어 되돌리지 못한 뒤, 끝난 dispatch 의 완료 보고가 또 오면 되돌린다", async () => {
+  const sent = bounceSetup()
+  githubHas({ 7: openOn("feat/x") })
+  bounceRules([done("d1")], [readyFor("d1")], "running")
+  await watch()
+  assert.deepEqual([kinds(), sent()], [["DONE-SUSPECT"], []])
+  dispatches("completed")
+  bounceRules([done("d1"), done("m2", "d1", "2026-11-10T00:02:00Z")], [readyFor("d1")])
+  await watch()
+  assert.deepEqual(kinds(), ["DONE-SUSPECT", "DONE-RETURNED"])
+  assert.equal(sent().length, 1)
+})
+test("되돌리지 못한 이유를 알리는 전송이 실패하면 본 것으로 적지 않고 다음 틱이 다시 알린다", async () => {
+  bounceSetup()
+  githubHas({ 7: openOn("feat/x") })
+  rmSync(join(repo, "spec-x.md"))
+  rules([done("d1")], [readyFor("d1")], [], true)
+  await assert.rejects(watch(), /NOTICE-FAIL DONE-SUSPECT/)
+  assert.deepEqual([state().ids, state().suspects], [["old"], []])
+  rules([done("d1")], [readyFor("d1")])
+  await watch()
+  assert.deepEqual([state().ids, state().suspects], [["old", "d1"], ["skip:d1"]])
+})
+// PR 을 한 번 조회한 뒤에는 그 PR 이 머지돼 있다
+class MergedAfterView extends MemoryGitHub {
+  protected override failureOf(method: string): MemoryFailure | undefined {
+    if (method === "pulls.list") this.state.prs[7] = { ...this.state.prs[7], state: "MERGED", mergedAt: "2026-11-10T00:01:10Z" }
+    return undefined
+  }
+}
+test("준비됨 뒤 온 완료를 되돌리기 전에 PR 이 머지되면 되돌리지도 알리지도 않는다", async () => {
+  const sent = bounceSetup()
+  gh = new MergedAfterView({ prs: { 7: openOn("feat/x") } })
+  bounceRules([done("d1")], [readyFor("d1")])
+  await watch()
+  assert.equal(gh.state.prs[7].state, "MERGED", "PR 을 열린 것으로 조회한 뒤 머지됐다")
+  assert.deepEqual([kinds(), sent(), state().suspects], [[], [], []])
+  assert.ok(state().ids.includes("d1"))
+})
+test("준비됨을 보낸 리뷰 worker 의 완료는 그 PR 이 열려 있어도 알리지 않는다", async () => {
+  const sent = bounceSetup()
+  githubHas({ 7: openOn("feat/x") })
+  writeFileSync(join(repo, "spec-x.md"), "# 리뷰\n\n리뷰 PR: #7\n")
+  bounceRules([done("d1")], [readyFor("d1")])
+  await watch()
+  assert.deepEqual([kinds(), sent()], [[], []])
+})
 test("한 번 되돌린 PR 의 후속 worker 가 준비됨 뒤 또 일찍 끝내면 DONE-SUSPECT 로 알린다", async () => {
   const sha = "d".repeat(40)
   const ready = (dispatch: string) => ({
@@ -1113,7 +1211,14 @@ test("같은 브랜치에 열린 PR 이 남았거나 PR 조회가 실패하면 �
 })
 // 다른 저장소의 루프 상태는 그 저장소의 .orch 에 있다. ORCH_DIR 을 상대 경로로 두어 저장소마다 따로 읽게 한다
 // unregistered 는 루프가 살아 있지만 이 Run 을 보지 않는다. other 를 주면 worker 의 워크트리가 그 저장소다
-function foreignSetup(t: Parameters<Parameters<typeof test>[1]>[0], dispatch: string, loop: "live" | "dead" | "none" | "unregistered", deleted = false, other = tempDir("completion-watch-other-", t)) {
+function foreignSetup(
+  t: Parameters<Parameters<typeof test>[1]>[0],
+  dispatch: string,
+  loop: "live" | "dead" | "none" | "unregistered",
+  deleted = false,
+  other = tempDir("completion-watch-other-", t),
+  statuses: unknown[] = [],
+) {
   mkdirSync(join(repo, ".git"), { recursive: true })
   mkdirSync(join(other, ".git"), { recursive: true })
   process.env.ORCH_DIR = ".orch"
@@ -1125,7 +1230,7 @@ function foreignSetup(t: Parameters<Parameters<typeof test>[1]>[0], dispatch: st
   }
   bin.setRules("orca", [
     { args: ["check", "worker_done"], stdout: envelope([done(`${dispatch}-done`, dispatch)]) },
-    { args: ["check", "status,question,merge_ready"], stdout: envelope([]) },
+    { args: ["check", "status,question,merge_ready"], stdout: envelope(statuses) },
     { args: ["inbox"], stdout: envelope([]) },
     {
       args: ["worker-show"],
@@ -1200,4 +1305,116 @@ test("띄우기 기록이 없어도 Orca 의 워크트리가 이 저장소의 gi
     await watch()
   }
   assert.deepEqual(state().suspects, ["linked", "here"])
+})
+// 준비 보고의 #7 은 다른 저장소의 PR 이고, 이 저장소에도 번호가 같은 PR 이 열려 있다
+for (const sample of [
+  { name: "띄우기 기록이 없고 그 저장소에 루프가 있어도", loop: "live" },
+  { name: "띄우기 기록이 없고 그 저장소에 루프가 없어도", loop: "none" },
+  { name: "이 저장소가 띄웠고 워크트리가 남아 있어도", loop: "none", launched: true },
+  { name: "이 저장소가 띄웠고 워크트리가 지워졌어도", loop: "none", launched: true, deleted: true },
+  { name: "이 저장소가 띄웠고 워크트리가 git 없이 폴더만 남았어도", loop: "none", launched: true, deleted: true, folder: true },
+] as { name: string; loop: "live" | "none"; launched?: boolean; deleted?: boolean; folder?: boolean }[])
+  test(`준비됨 뒤 온 다른 저장소의 완료는 ${sample.name} 번호가 같은 이 저장소의 열린 PR 로 알리지 않는다`, async (t) => {
+    const other = tempDir("completion-watch-other-", t)
+    foreignSetup(t, "elsewhere", sample.loop, sample.deleted, other, [readyFor("elsewhere")])
+    // 저장소 밖에 둬야 폴더의 git 이 바깥 저장소를 찾지 않는다
+    const worktree = sample.folder ? tempDir("completion-watch-left-", t) : sample.deleted ? join(other, "worktrees", "gone") : other
+    if (sample.launched) recordLaunch(repo, { dispatch: "elsewhere", terminal: "worker", worktree, run: "R", branch: "feat/z" })
+    githubHas({ 7: openOn("feat/x") })
+    await watch()
+    assert.deepEqual([kinds(), state().suspects], [[], []])
+    assert.ok(state().ids.includes("elsewhere-done"))
+  })
+for (const launched of [true, false])
+  test(`준비됨 뒤 PR 이 열린 채 온 이 저장소의 완료는 워크트리가 지워졌어도 되돌리지 못한 이유를 알린다 (띄우기 기록: ${launched})`, async (t) => {
+    // Orca 저장소 id 로 찾은 저장소가 이 저장소다
+    foreignSetup(t, "own", "none", true, repo, [readyFor("own")])
+    if (launched) recordLaunch(repo, { dispatch: "own", terminal: "worker", worktree: join(repo, "worktrees", "gone"), run: "R", spec: join(repo, "removed.md"), branch: "feat/x" })
+    githubHas({ 7: openOn("feat/x") })
+    await watch()
+    assert.deepEqual([kinds(), state().suspects], [["DONE-SUSPECT"], ["skip:own"]])
+    assert.match(notices()[0].argv.join(" "), launched ? /되돌리지 못했다: 지시서를 읽지 못했다/ : /되돌리지 못했다: 띄우기 기록과 이력에 이 dispatch 가 없다/)
+  })
+// 준비됨 뒤 PR 이 열린 채 온 완료의 워크트리를 git 으로 읽지 못한다. 이 저장소에는 영구 이력만 있다.
+// outer 면 폴더 바깥에 상관없는 git 저장소가 있다. broken 이면 `.git` 파일은 남았지만 주 저장소의 등록이 사라졌다.
+// maker 면 워크트리가 make-worktree 가 만드는 자리에 있고, 그 주 checkout 이 이 저장소(mine)이거나 다른 저장소(other)다.
+// owner 는 Orca 저장소 id 가 가리키는 저장소다. my-bare 는 이 저장소가 워크트리로 딸린 bare 저장소다
+// 첫 줄이 `완료:` 면 PR 없는 일인지부터 정하므로 다른 길을 지난다
+const unreadable = [
+  { name: "Orca 에서 저장소를 찾지 못하면 알린다", reported: true },
+  { name: "Orca 에서 저장소를 찾지 못하고 바깥에 상관없는 저장소가 있어도 알린다", outer: true, reported: true },
+  { name: "바깥에 상관없는 저장소가 있어도 Orca 가 이 저장소라고 하면 알린다", outer: true, owner: "mine", reported: true },
+  { name: "Orca 에서 저장소를 찾지 못하고 `.git` 파일만 남았으면 알린다", broken: true, reported: true },
+  { name: "Orca 가 이 저장소가 딸린 bare 저장소라고 하면 알린다", owner: "my-bare", reported: true },
+  { name: "Orca 가 bare 인 다른 저장소라고 하면 알리지 않는다", owner: "bare", reported: false },
+  { name: "바깥에 상관없는 저장소가 있고 Orca 가 bare 인 다른 저장소라고 하면 알리지 않는다", outer: true, owner: "bare", reported: false },
+  { name: "Orca 에서 저장소를 찾지 못해도 다른 저장소의 워크트리 자리면 알리지 않는다", maker: "other", reported: false },
+  { name: "Orca 에서 저장소를 찾지 못하고 이 저장소의 워크트리 자리면 알린다", maker: "mine", reported: true },
+  { name: "이름에 / 가 든 다른 저장소의 워크트리 자리면 알리지 않는다", maker: "other", wt: "feat/wt", reported: false },
+  { name: "이름에 / 가 든 이 저장소의 워크트리 자리면 알린다", maker: "mine", wt: "feat/wt", reported: true },
+] as { name: string; maker?: "mine" | "other"; wt?: string; outer?: boolean; broken?: boolean; owner?: "mine" | "my-bare" | "bare"; reported: boolean }[]
+for (const sample of unreadable.flatMap((one) => [
+  { ...one, subject: "끝냈다" },
+  { ...one, subject: "완료: 끝냈다" },
+]))
+  test(`준비됨 뒤 PR 이 열린 채 온 완료(${sample.subject})의 워크트리를 읽지 못할 때 ${sample.name}`, async (t) => {
+    mkdirSync(join(repo, ".git"))
+    const around = tempDir("completion-watch-left-", t)
+    if (sample.outer) mkdirSync(join(around, ".git"))
+    const main = sample.maker === "mine" ? repo : around
+    if (sample.maker) mkdirSync(join(main, ".git"), { recursive: true })
+    const left = sample.maker ? join(main, "worktrees", basename(main), sample.wt ?? "wt") : join(around, "wt")
+    mkdirSync(left, { recursive: true })
+    if (sample.broken) {
+      writeFileSync(join(left, ".git"), "gitdir: /gone\n")
+      commonDirs[left] = null
+    }
+    const bare = tempDir("completion-watch-bare-", t)
+    if (sample.owner?.endsWith("bare")) commonDirs[bare] = bare
+    if (sample.owner === "my-bare") commonDirs[repo] = bare
+    recordHistory(repo, {
+      dispatch: "left",
+      terminal: "worker",
+      worktree: left,
+      run: "R",
+      spec: join(repo, "removed.md"),
+      branch: "feat/x",
+      at: "2026-11-10T00:00:10Z",
+      title: null,
+      row: null,
+      retry_of: null,
+    })
+    const repos = sample.owner ? [{ id: "owner-id", path: sample.owner === "mine" ? repo : bare }] : null
+    bin.setRules("orca", [
+      { args: ["check", "worker_done"], stdout: envelope([{ ...done("left"), subject: sample.subject }]) },
+      { args: ["check", "status,question,merge_ready"], stdout: envelope([readyFor("left")]) },
+      { args: ["worker-show"], stdout: JSON.stringify({ ok: true, result: { dispatch: { id: "left", status: "completed" }, worker: { worktreeId: `owner-id::${left}` } } }) },
+      repos ? { args: ["repo", "list"], stdout: JSON.stringify({ ok: true, result: { repos } }) } : { args: ["repo", "list"], stdout: "", code: 1 },
+      { args: ["send"], stdout: JSON.stringify({ ok: true, result: { message: { id: "notice" } } }) },
+    ])
+    githubHas({ 7: openOn("feat/x") })
+    await watch()
+    assert.deepEqual([kinds(), state().suspects], sample.reported ? [["DONE-SUSPECT"], ["skip:left"]] : [[], []])
+    assert.ok(state().ids.includes("left"))
+  })
+test("한 bare 저장소에 딸린 워크트리에 띄운 일이 준비됨 뒤 PR 이 열린 채 첫 줄 완료로 끝나도 되돌리지 못한 이유를 알린다", async (t) => {
+  const bare = tempDir("completion-watch-bare-", t)
+  const linked = tempDir("completion-watch-linked-", t)
+  for (const dir of [bare, repo, linked]) commonDirs[dir] = bare
+  recordLaunch(repo, { dispatch: "d1", terminal: "worker", worktree: linked, run: "R", spec: join(repo, "removed.md"), branch: "feat/x" })
+  rules([{ ...done("d1"), subject: "완료: 끝냈다" }], [readyFor("d1")])
+  githubHas({ 7: openOn("feat/x") })
+  await watch()
+  assert.deepEqual([kinds(), state().suspects], [["DONE-SUSPECT"], ["skip:d1"]])
+  assert.match(notices()[0].argv.join(" "), /되돌리지 못했다: 지시서를 읽지 못했다/)
+})
+test("Orca 의 worker 조회가 실패해도 남아 있는 다른 저장소의 워크트리로 띄운 일은 번호가 같은 이 저장소의 열린 PR 로 알리지 않는다", async (t) => {
+  mkdirSync(join(repo, ".git"))
+  const other = tempDir("completion-watch-other-", t)
+  mkdirSync(join(other, ".git"))
+  recordLaunch(repo, { dispatch: "elsewhere", terminal: "worker", worktree: other, run: "R", branch: "feat/z" })
+  rules([done("elsewhere")], [readyFor("elsewhere")])
+  githubHas({ 7: openOn("feat/x") })
+  await watch()
+  assert.deepEqual([kinds(), state().suspects], [[], []])
 })

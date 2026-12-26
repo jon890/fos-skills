@@ -8,6 +8,10 @@
 //   이어 맡기지 못하면 이유와 `orch worker continue --dispatch <id>` 를 DONE-SUSPECT 에 적는다. 전송 기록은 되돌린 직후에 남겨 다음 틱이 다시 보내지 않는다.
 //   되돌리는 지시가 갔는지 모르면(continueWorker 의 unsure) 되돌린 것과 같이 기록하고 DONE-SUSPECT 로 확인할 일을 알린다. 그 알림이 실패하면 다음 틱이 알림만 다시 보낸다.
 //   returned 의 `unsure:<dispatch>` 가 returnNotes 의 글을 DONE-SUSPECT 로 보낼 표시다. 보내지 못한 것이 분명한 실패는 기록하지 않아, 알림이 실패하면 다음 틱이 다시 되돌린다.
+//   준비됨 뒤 PR 이 열린 채 온 보고를 되돌릴 대상이 아니라며 건너뛰어도(지시서 없음, dispatch 가 아직 살아 있음, 브랜치에 다른 PR 이 열려 있음 등) 이유를 붙여 DONE-SUSPECT 로 한 번 알린다.
+//   이 알림은 suspects 에 `skip:<dispatch>` 로 남긴다. 같은 dispatch 의 보고가 또 오면 되돌리기만 다시 해 보고, 또 건너뛰면 알리지 않는다.
+//   PR 을 조회한 뒤 되돌리기 전에 머지됐으면 알리지 않는다. 건너뛴 종류가 no-open-pr 이고 찾아본 브랜치가 그 PR 의 브랜치일 때다.
+//   PR 을 맡지 않는 dispatch(리뷰, PR 없는 일)와 다른 저장소의 일로 확인된 dispatch 도 알리지 않는다. 준비 보고의 번호는 그 저장소의 PR 이라, 번호가 같은 이 저장소의 PR 을 잘못 가리킨다.
 // PR 을 열기 전에 온 완료 보고: 근거 없는 worker_done 인데 브랜치에 열린 PR 도, 띄운 뒤 머지된 PR 도 없으면 같은 워크트리의 worker 에게
 //   한 번 되돌리고 DONE-RETURNED 를 알린다(사용자 결정 2026-12-05). 같은 브랜치는 한 번만 되돌린다(state 의 returned: `branch:<브랜치>`).
 //   그 기능에 끝나지 않은 맥 사이 인계 기록(준비 표시 포함)이 있으면 되돌리지 않고 DONE-HANDOFF 를 한 번 알린다(lib/distribution/handoff-hold.ts).
@@ -27,6 +31,7 @@
 //   머지된 PR 의 완료 보고를 DONE-SUSPECT 로 알렸다(2026-12-07 nhncloud-cli).
 //   머지 알림으로 열린 후속 Task 는 Orca 의 followUpOf 로 이전 준비 보고를 찾고, PR 의 브랜치·head·머지 커밋을 대조한다.
 import { existsSync, readFileSync, statSync } from "node:fs"
+import { dirname, isAbsolute, join } from "node:path"
 import { writeFileAtomic } from "../../../../modules/kit/atomic-write.ts"
 import { classify, context, isReport, noPrInstruction, payload, priorReadyOf, REPORT_TYPES } from "../lib/spec/completion.ts"
 import { senderOf } from "../core/message-fields.ts"
@@ -35,6 +40,8 @@ import { orcaJson } from "../lib/orca.ts"
 import { github, jsonResult } from "../lib/github/port.ts"
 import { linkBoardPr, prTaskRef } from "../lib/board/board.ts"
 import { boardPath } from "../lib/board/board-file.ts"
+import { dedicatedFolder } from "../lib/cleanup/orphan-repos.ts"
+import { realPath } from "../lib/fs.ts"
 import { makeParent } from "../lib/paths.ts"
 import { stateFile } from "../lib/state-layout.ts"
 import { isRegistered, loopStatus, runKey } from "../lib/coordinator/loop.ts"
@@ -87,6 +94,38 @@ function foreignDispatch(repo: string, run: string, dispatch: string, shown: Ret
   const mine = mainCheckout(repo)
   if (owner === mine || owner.startsWith(`${mine}/`)) return false
   return isRegistered(owner, run) && loopStatus(owner, Date.now()).alive
+}
+
+// 저장소의 공용 git 폴더. 주 checkout, 연결된 워크트리, bare 저장소가 같은 답을 낸다. git 이 읽지 못하면 null
+function commonDirOf(dir: string): string | null {
+  const got = git(dir, ["rev-parse", "--path-format=absolute", "--git-common-dir"])
+  const path = got.stdout.trim()
+  return got.code === 0 && path ? realPath(path) : null
+}
+
+// 워크트리가 make-worktree 가 만드는 자리(`<주 checkout>/worktrees/<그 폴더 이름>/<이름>`)면 그 주 checkout. 아니면 null.
+// 이름에 `/` 가 들 수 있어 조상을 차례로 본다
+function makerOf(worktree: string): string | null {
+  for (let root = dirname(worktree); root !== dirname(root); root = dirname(root)) {
+    const main = dirname(dirname(root))
+    if (root === dedicatedFolder(main) && existsSync(join(main, ".git"))) return main
+  }
+  return null
+}
+
+// dispatch 가 다른 저장소의 일로 확인됐는지. 저장소를 알 수 없으면 false 다. recorded 는 띄운 기록의 워크트리다.
+// Orca 저장소 id 로 찾은 저장소를 먼저 보고, 없으면 `.git` 이 있는 워크트리의 저장소, 워크트리의 자리로 안 저장소 순서로 본다.
+// `.git` 없이 폴더만 남은 워크트리에 git 을 부르면 바깥의 상관없는 저장소가 나와 쓰지 않는다
+function inOtherRepo(repo: string, dispatch: string, recorded: string | undefined): boolean {
+  const shown = orcaJson<Json>(["orchestration", "worker-show", "--dispatch", dispatch])
+  const worker = shown.ok ? shown.data?.worker : null
+  const id = String(worker?.worktreeId ?? worker?.startOptions?.resolvedWorktreeId ?? worker?.startOptions?.worktree ?? "")
+  const path = id.includes("::") ? id.slice(id.indexOf("::") + 2) : id.replace(/^path:/, "")
+  const worktrees = [path, recorded ?? ""].filter((dir) => isAbsolute(dir))
+  const candidates = [orcaRepoOf(shown), ...worktrees.filter((dir) => existsSync(join(dir, ".git"))), ...worktrees.map(makerOf)]
+  const owner = candidates.map((dir) => (dir ? commonDirOf(dir) : null)).find((dir) => dir !== null)
+  const mine = commonDirOf(repo)
+  return owner !== undefined && mine !== null && owner !== mine
 }
 
 // dispatch 의 브랜치에 열린 PR 이 없고 MERGED PR 이 있는지. 브랜치를 모르거나 조회가 실패하면 false.
@@ -167,10 +206,21 @@ export async function watchCompletions(repo: string, run: string, base: string, 
   const historyByDispatch = new Map(history.map((row) => [row.dispatch, row]))
   const launchOf = (dispatch: string) => readLaunch(repo, dispatch) ?? historyByDispatch.get(dispatch)
   const isReview = (dispatch: string) => reviewPrOfDispatch(repo, dispatch, historyByDispatch) !== null
-  const launchedInOtherRepo = (worktree: string) => {
+  const launchedInOtherRepo = (dispatch: string, worktree: string) => {
     if (!existsSync(repo) || !existsSync(worktree)) return false
-    const [current, target] = [repo, worktree].map((path) => git(path, ["rev-parse", "--show-toplevel"]))
-    return current.code === 0 && target.code === 0 && mainCheckout(repo) !== mainCheckout(worktree)
+    // 폴더만 남았으면 git 이 바깥의 상관없는 저장소를 답할 수 있어 Orca 의 저장소와 워크트리의 자리로 본다
+    if (!existsSync(join(worktree, ".git"))) return inOtherRepo(repo, dispatch, worktree)
+    const [current, target] = [repo, worktree].map(commonDirOf)
+    return current !== null && target !== null && current !== target
+  }
+  const specNoPr = (dispatch: string): boolean | "unreadable" => {
+    const spec = launchOf(dispatch)?.spec
+    if (!spec) return false
+    try {
+      return noPrInstruction(readFileSync(spec, "utf8"))
+    } catch {
+      return "unreadable"
+    }
   }
   const options = {
     isReview,
@@ -178,15 +228,12 @@ export async function watchCompletions(repo: string, run: string, base: string, 
       if (isReview(dispatch)) return false
       const launch = launchOf(dispatch)
       if (launch?.completion === "none") return true
-      if (launch?.worktree && launchedInOtherRepo(launch.worktree)) return true
-      if (!launch?.spec) return false
-      try {
-        return noPrInstruction(readFileSync(launch.spec, "utf8"))
-      } catch {
-        return "unreadable"
-      }
+      if (launch?.worktree && launchedInOtherRepo(dispatch, launch.worktree)) return true
+      return specNoPr(dispatch)
     },
   }
+  // 준비 보고의 PR 을 이 저장소에서 맡은 dispatch 인지
+  const ownsPr = (dispatch: string) => !isReview(dispatch) && specNoPr(dispatch) !== true && !inOtherRepo(repo, dispatch, launchOf(dispatch)?.worktree)
   let classified = classify(fresh, statuses, options)
   if (classified.some((m) => m.type === "suspicious_worker_done")) {
     const inbox = messages(["inbox", "--terminal", `run:${run}`, "--limit", "3000"])
@@ -267,6 +314,8 @@ export async function watchCompletions(repo: string, run: string, base: string, 
         save()
       }
       let notice = verified.status === "suspicious" ? String(verified.reason) : ""
+      const skipped = `skip:${dispatch}`
+      let mark = dispatch
       // 사람이 머지할 PR 은 worker 에게 되돌리지 않는다. 필요한 준비 보고가 없으면 알림만 보낸다.
       let shouldReturn = verified.status === "suspicious" || prState === "OPEN"
       if (shouldReturn && launch?.spec) {
@@ -320,9 +369,12 @@ export async function watchCompletions(repo: string, run: string, base: string, 
           notice = `${notice || "PR 이 열린 채 완료 보고가 왔다"} (이어 맡기지 못했다: ${back.reason}. 고친 뒤 orch worker continue --dispatch ${dispatch})`
         } else if (verified.status === "suspicious" && branchMerged(repo, launch, launchedAt(historyByDispatch, dispatch) ?? launchRecordedAt(repo, dispatch))) {
           notice = ""
-        } else if (back.reason.includes("이미 한 번 되돌렸다")) {
+        } else if (back.why === "returned") {
           // 준비됨 뒤의 두 번째 조기 완료도 알린다. 근거 없는 보고의 이유가 없으면 PR 이 열려 있다는 사실이 이유다
           notice = `${notice || "PR 이 열린 채 완료 보고가 왔다"} (${back.reason})`
+        } else if (pr && prState === "OPEN" && !(back.why === "no-open-pr" && back.branch === pr.branch) && !seen.suspects.includes(skipped) && ownsPr(dispatch)) {
+          notice = `PR #${pr.number}(${pr.branch}) 이 열린 채 완료 보고가 왔다 (되돌리지 못했다: ${back.reason})`
+          mark = skipped
         }
       }
       const pending = seen.returnNotes?.[dispatch]
@@ -338,7 +390,7 @@ export async function watchCompletions(repo: string, run: string, base: string, 
       if (notice && !seen.suspects.includes(dispatch) && !seen.returned?.includes(dispatch)) {
         const sent = notifyRun(run, "DONE-SUSPECT", `${dispatch} ${notice}`)
         if (!sent.ok) throw new Error(`NOTICE-FAIL DONE-SUSPECT ${sent.error}`)
-        seen.suspects.push(dispatch)
+        seen.suspects.push(mark)
       }
     }
     passed(message)

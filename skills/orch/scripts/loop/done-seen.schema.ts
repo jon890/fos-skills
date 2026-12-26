@@ -14,7 +14,8 @@ export type DoneSeen = {
   // 본 worker_done 가운데 가장 늦은 시각. 보고가 하나도 없던 Run 은 파일을 만든 시각이다.
   // 한 번에 읽는 100건보다 많이 와 앞 보고가 밀렸는지 이 시각으로 안다
   last: string
-  // DONE-SUSPECT 나 DONE-HANDOFF 로 알린 dispatch id. 되돌리는 지시가 갔는지 모른다고 알린 것도 든다. 같은 dispatch 의 worker_done 이 또 와도 다시 알리지 않는다
+  // DONE-SUSPECT 나 DONE-HANDOFF 로 알린 dispatch id. 되돌리는 지시가 갔는지 모른다고 알린 것도 든다. 같은 dispatch 의 worker_done 이 또 와도 다시 알리지 않는다.
+  // 준비됨 뒤의 보고를 되돌릴 대상이 아니라며 건너뛰고 알렸으면 `skip:<dispatch>` 를 적는다. 다음 보고에서 되돌리기는 다시 해 보고, 또 건너뛰면 알리지 않는다
   suspects: string[]
   // worker-done 이벤트를 낸 worker_done 메시지의 id. 뒤 단계가 실패해 다시 볼 때 이벤트를 두 번 내지 않는다
   events: string[]

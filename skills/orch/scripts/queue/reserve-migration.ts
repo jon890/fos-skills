@@ -73,7 +73,7 @@
 //     3. 잠금 안: 예약을 다시 읽고 1 의 정리 판정을 (branch, module, name, at) 이 같은 항목에만 적용한다. 그 사이 더해지거나
 //        --again 으로 바뀐 항목은 판정하지 않은 것으로 보고 남긴다. 판정은 근거와 함께 넘긴다(merged 나 gone).
 //        근거가 gone(브랜치 없음)인 항목은 지우기 직전에 `git show-ref --verify --quiet refs/heads/<branch>` 로 로컬 브랜치를
-//        한 번 더 보고, 0(있음)이면 남긴다. 1 과 3 사이에 같은 이름의 브랜치가 다시 생겨 그 예약을 reused 로 받았을 수 있기 때문이다.
+//        한 번 더 보고, 1(없음)일 때만 지운다. 0(있음)이거나 확인하지 못하면 남긴다. 1 과 3 사이에 같은 이름의 브랜치가 다시 생겨 그 예약을 reused 로 받았을 수 있기 때문이다.
 //        로컬 git 만 보고 네트워크는 부르지 않는다. 근거가 merged(예약 뒤 머지)인 항목은 다시 보지 않고 지운다.
 //        쌓인 PR 처럼 다른 base 로 머지된 예약은 번호가 main 최고보다 클 수 있어, 로컬 브랜치가 남는 동안 main 쪽 PR 을 늘 막기 때문이다.
 //        그래서 다른 base 로 머지된 브랜치에서 같은 모듈과 설명으로 다시 부른 reused 예약은 같은 순간의 정리가 지울 수 있다.
@@ -653,11 +653,11 @@ async function lookup(argv: string[]): Promise<number> {
       if (current.skipped > 0) {
         process.stderr.write(`경고: 형식이 틀린 ${store === "adr" ? "ADR " : ""}예약 ${current.skipped} 개를 건너뛴다. 다음 쓰기에서 빠진다\n`)
       }
-      // 브랜치 없음으로 지울 항목은 로컬 브랜치를 한 번 더 본다. 그 사이 다시 생긴 브랜치가 받은 예약을 지우지 않는다(머리 주석의 「순서」 3)
+      // 브랜치 없음으로 지울 항목은 로컬 브랜치를 한 번 더 본다. 그 사이 다시 생긴 브랜치가 받은 예약과 확인하지 못한 예약은 지우지 않는다(머리 주석의 「순서」 3)
       const { kept, removed } = prune(current.list, (r) => {
         const verdict = verdicts.get(verdictKey(store, r)) ?? null
         if (verdict === "merged") return true
-        if (verdict === "gone") return localBranch(repo, r.branch) !== "present"
+        if (verdict === "gone") return localBranch(repo, r.branch) === "absent"
         return verdict
       })
       removedAll.push(...removed)
