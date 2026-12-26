@@ -85,7 +85,8 @@ export function pushBatch(state: StepState, id: string, prs: number[], made: Ext
   return branch
 }
 
-function openNumber(branch: string): number | null {
+// 그 브랜치로 열린 PR 의 번호. 없거나 읽지 못하면 null 이다
+export function openNumber(branch: string): number | null {
   const found = github().pulls.list({ state: "open", head: branch, fields: "number" }, { cache: false })
   const rows = found.ok && Array.isArray(found.value) ? (found.value as { number: number }[]) : []
   return rows[0]?.number ?? null
