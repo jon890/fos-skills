@@ -64,6 +64,8 @@ export async function handleCiFailure(stepContext: StepContext, state: StepState
   // 다시 돌린 묶음 PR 은 부르는 쪽이 처음부터 다시 읽는다
   if (action === "again") return action
   if (await landed()) return "landed"
+  // 묶음 PR 을 읽는 사이 수정 요청을 받은 PR 이 있으면 정한 것을 버리고 다시 묶는다
+  if (memberLeft(run)) throw new Regroup("묶음 PR 의 상태를 확인하는 동안 구성 PR 이 빠졌다")
   if (typeof action === "string") return action
   if (action.kind === "stop") {
     stopBatch(stepContext, state, run, action.reason)
@@ -168,14 +170,14 @@ function failedViews(state: StepState, pull: BatchPull): CheckView[] | null {
 // failedViews 를 읽되 GitHub 한도에 걸리면 풀리기를 기다렸다가 다시 읽는다. 끝내 풀리지 않으면 읽지 못한 것과 같이 null 이다.
 // 기다리는 동안 구성 PR 이 빠지면 더 기다리지 않고 다시 묶게 한다. 마지막으로 자는 사이 빠진 것도 놓치지 않게 다 읽은 뒤 한 번 더 본다. 재실행 기록을 남긴 뒤 처음부터 다시 부르면 안 되므로 조회만 감싼다
 async function failedThroughLimits(stepContext: StepContext, state: StepState, run: BatchRun, pull: BatchPull): Promise<CheckView[] | null> {
-  const refuseLeft = (): void => {
+  const stopIfLeft = (): void => {
     if (memberLeft(run)) throw new Regroup("실패한 체크를 읽는 동안 구성 PR 이 빠졌다")
   }
   const watching: StepContext = {
     ...stepContext,
     slept: (seconds) => {
       stepContext.slept?.(seconds)
-      refuseLeft()
+      stopIfLeft()
     },
   }
   let failed: CheckView[] | null = null
@@ -185,7 +187,7 @@ async function failedThroughLimits(stepContext: StepContext, state: StepState, r
     if (!(error instanceof LimitStop)) throw error
     log(error.message)
   }
-  refuseLeft()
+  stopIfLeft()
   return failed
 }
 
@@ -412,11 +414,14 @@ async function waitUntilSettled(stepContext: StepContext, state: StepState, run:
   }
 }
 
-function memberLeft(run: BatchRun): boolean {
-  const batch = readRecord(run.repo, run.id)
-  const current = batch.current
-  if (!current) return true
-  return current.prs.some((pr) => !stays(memberOf(batch, pr)))
+const someLeft = (batch: Batch): boolean => !batch.current || batch.current.prs.some((pr) => !stays(memberOf(batch, pr)))
+
+const memberLeft = (run: BatchRun): boolean => someLeft(readRecord(run.repo, run.id))
+
+// 나누거나 빼기로 정한 뒤 기록을 잠그는 사이에도 다른 프로세스가 수정 요청으로 PR 을 뺄 수 있다. 잠근 채 다시 본다.
+// 빠진 PR 을 검사 순서에 되돌리면 큐가 끝나지 않고, 이미 적힌 빠진 이유를 덮어쓰면 수정 요청이 알려지지 않는다
+function refuseLeft(batch: Batch): void {
+  if (someLeft(batch)) throw new Regroup("기록을 잠그는 동안 구성 PR 이 빠졌다")
 }
 
 // 실행이 모두 끝났으면 시도 번호. 진행 중으로 확인한 실행이 있으면 null 이다.
@@ -513,6 +518,7 @@ function splitBatch(state: StepState, run: BatchRun, front: readonly number[], b
   editBatch(run.repo, run.id, (batch) => {
     const { current } = batch
     if (!current) return batch
+    refuseLeft(batch)
     return inPhase({ ...batch, current: null, past: [...batch.past, current], pending: [[...front], [...back], ...batch.pending] }, "waiting")
   })
   cleanPulls(state, run.id, run.rules.ref)
@@ -524,6 +530,7 @@ function dropOne(state: StepState, run: BatchRun, action: Extract<SplitAction, {
   editBatch(run.repo, run.id, (batch) => {
     const baseCommit = batch.current?.baseCommit
     if (!baseCommit) return batch
+    refuseLeft(batch)
     const next = withMember(batch, action.pr, {
       removed: { reason: action.reason, at, notifiedAt: null, cause: "ci", after: [...action.after] },
       failedAlone: { checks: [...action.checks], baseCommit, at },

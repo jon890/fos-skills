@@ -3,7 +3,7 @@
 // 고르는 규칙의 갈래는 core/batch.spec.ts 와 queue/batch-check.spec.ts 가 본다.
 
 import assert from "node:assert/strict"
-import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs"
+import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs"
 import { join } from "node:path"
 import { test } from "node:test"
 import { batchMember, batchRecord, putBatch } from "../../../tests/fixtures/batch-record.ts"
@@ -1252,11 +1252,31 @@ const FAILED_RUN = [{ ...FAILED[0], detailsUrl: "https://github.com/owner/repo/a
 // 큐가 CI 실패를 나누려고 묶음 PR 의 체크를 다시 읽는 호출인가
 const rereads = (w: World, method: string, args: unknown[]): boolean => method === "checks.rollup" && args[0] === String(w.opened[0]) && (args[2] as { cache?: boolean }).cache === false
 
-// 기록에서 구성 PR n 을 뺀다. 수정 요청을 받은 것과 같다
-function askFix(w: World, n: number): void {
-  const [record] = w.records()
-  const removed = { reason: "수정 요청을 받았다", at: record.createdAt, notifiedAt: null, cause: "other" as const, after: [] }
-  putBatch(w.orch, { ...record, members: record.members.map((one) => (one.pr === n ? { ...one, removed } : one)) })
+// 구성 PR n 에 수정 요청을 넣는다
+const askFix = (w: World, n: number): void => void leaveBatches(w.repo, { url: `https://github.com/owner/repo/pull/${n}`, number: n }, "수정 요청을 받았다")
+
+// PR 2 를 끝없이 다시 읽는 큐를 끊는다. 끊었으면 단언에서 실패한다
+function assertEnds(w: World): (text: string) => void {
+  const LIMIT = 60
+  let reads = 0
+  w.github.onEveryCall((method, args) => {
+    if (method === "pulls.view" && args[0] === "2" && ++reads > LIMIT) throw new Error("큐가 끝나지 않는다")
+  })
+  return (text) => assert.ok(reads <= LIMIT, `PR 2 를 ${LIMIT}번 넘게 읽었다\n${text}`)
+}
+
+// CI 실패를 어떻게 다룰지 정한 큐가 묶음 PR 이 이미 머지됐는지 읽을 때 act 를 한 번 부른다. nth 는 실패를 몇 번째 다시 읽은 뒤인지다
+function whenDecided(w: World, act: () => void, nth = 1): () => boolean {
+  let read = 0
+  let acted = false
+  w.github.onEveryCall((method, args) => {
+    if (w.opened.length === 0) return
+    if (rereads(w, method, args)) read += 1
+    if (acted || read < nth || method !== "pulls.view" || args[0] !== String(w.opened[0])) return
+    acted = true
+    act()
+  })
+  return () => acted
 }
 
 // 사람이 직접 머지한 묶음의 구성 PR 을 빼거나 나누지 않고 뒤처리를 한 번씩 했는가
@@ -1358,6 +1378,84 @@ test("한도로 거절된 머지 요청이 CI 가 실패로 바뀐 뒤 실패를
   assert.equal(r.code, 0, r.text)
   assertClean(w, r.text)
 })
+
+for (const [label, prs, limited] of [
+  ["PR 이 둘이면", [1, 2], false],
+  ["PR 이 둘이고 그 조회가 API 한도에 걸려도", [1, 2], true],
+  ["PR 이 넷이면", [1, 2, 3, 4], false],
+] as const) {
+  test(`나누기로 정한 뒤 묶음 PR 을 읽는 사이 구성 PR 이 수정 요청을 받았을 때 ${label} 그 PR 만 빼고 나머지를 머지한다`, async (t) => {
+    const w = batchWorld(t, { prs: [...prs] })
+    w.checks = (_pr, index) => (index === 0 ? FAILED : PASSED)
+    const ends = assertEnds(w)
+    const acted = whenDecided(w, () => {
+      askFix(w, 2)
+      if (limited) w.github.failNext("pulls.view", { kind: "rateLimit" })
+    })
+    const r = await w.run("--batch", ...prs.map(String))
+    ends(r.text)
+    assert.equal(acted(), true, r.text)
+    assert.deepEqual(
+      states(w, ...prs),
+      prs.map((n) => (n === 2 ? "OPEN" : "MERGED")),
+      r.text,
+    )
+    assert.match(r.stdout, /^STOP 2 묶음 \S+ 에서 뺐다: 수정 요청을 받았다/m)
+    assert.doesNotMatch(r.stdout, /^STOP [134] |^BATCH-SPLIT/m)
+    assert.equal(w.opened.length, 2, r.text)
+    assertClean(w, r.text)
+  })
+}
+
+test("실패와 통과가 번갈아 보여 그만두기로 정한 뒤 구성 PR 이 수정 요청을 받으면 나머지를 함께 빼지 않고 다시 묶는다", async (t) => {
+  const w = batchWorld(t, { prs: [1, 2] })
+  w.checks = (_pr, index) => (index === 0 ? FAILED : PASSED)
+  w.github.onEveryCall((method, args) => {
+    if (method === "checks.rollup" && w.opened.length === 1 && args[0] === String(w.opened[0])) w.pr(w.opened[0]).statusCheckRollup = rereads(w, method, args) ? PASSED : FAILED
+  })
+  const acted = whenDecided(w, () => askFix(w, 2), 3)
+  const r = await w.run("--batch", "1", "2")
+  assert.equal(acted(), true, r.text)
+  assert.deepEqual(states(w, 1, 2), ["MERGED", "OPEN"], r.text)
+  assert.doesNotMatch(r.stdout, /^STOP 1 /m, r.text)
+  assertClean(w, r.text)
+})
+
+// 다른 프로세스가 묶음 기록을 잠근 채 수정 요청을 적는 동안 큐는 잠금을 기다린다. 기다리는 순간(Atomics.wait)에 요청을 적고 잠금을 놓는다
+for (const [label, fixed, opened, left] of [
+  ["나누려고", 2, 1, { 1: "MERGED", 2: "OPEN" }],
+  ["혼자 실패한 PR 을 빼려고", 1, 2, { 1: "OPEN", 2: "MERGED" }],
+] as const) {
+  test(`${label} 기록의 잠금을 기다리는 사이 구성 PR 이 수정 요청을 받으면 정한 대로 하지 않고 그 이유로 뺀다`, async (t) => {
+    const w = batchWorld(t, { prs: [1, 2] })
+    w.checks = (_pr, index) => (index < opened ? FAILED : PASSED)
+    const ends = assertEnds(w)
+    const folder = join(w.orch, "state", "batches")
+    let lock = ""
+    let read = false
+    w.github.onEveryCall((method, args) => {
+      const pull = String(w.opened[opened - 1])
+      if (method === "checks.rollup" && args[0] === pull && (args[2] as { cache?: boolean }).cache === false) read = true
+      if (!read || lock !== "" || method !== "pulls.view" || args[0] !== pull) return
+      lock = join(folder, `${w.records()[0].id}.json.lock`)
+      mkdirSync(lock)
+      writeFileSync(join(lock, "owner"), `${process.pid} other`)
+    })
+    let waited = 0
+    t.mock.method(Atomics, "wait", () => {
+      waited += 1
+      rmSync(lock, { recursive: true })
+      askFix(w, fixed)
+      return "timed-out"
+    })
+    const r = await w.run("--batch", "1", "2")
+    ends(r.text)
+    assert.equal(waited, 1, r.text)
+    assert.deepEqual({ 1: w.pr(1).state, 2: w.pr(2).state }, left, r.text)
+    assert.match(r.stdout, new RegExp(`^STOP ${fixed} 묶음 \\S+ 에서 뺐다: 수정 요청을 받았다`, "m"))
+    assertClean(w, r.text)
+  })
+}
 
 // 검사가 멈춘 바로 그때 묶음 PR 을 다시 읽는지 본다. 멈춘 뒤에 CI 실패를 다루는 쪽이 대신 알아채지 않게, 체크를 다시 읽지 않은 것까지 본다
 for (const [label, checks, act] of [
