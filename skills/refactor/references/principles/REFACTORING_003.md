@@ -7,7 +7,7 @@ REFACTORING_003
 ## 출처
 
 - 스프링 프레임워크 공식 문서의 [의존성 주입](https://docs.spring.io/spring-framework/reference/core/beans/dependencies/factory-collaborators.html)과 스프링 부트 공식 문서의 [외부 설정](https://docs.spring.io/spring-boot/reference/features/external-config.html). 기능마다의 문서는 "동작 보존과 테스트"에 링크한다.
-- Jakarta Persistence 3.2 API, [AttributeConverter](https://jakarta.ee/specifications/persistence/3.2/apidocs/jakarta.persistence/jakarta/persistence/attributeconverter). 스프링이 아니라 JPA의 것이다.
+- Jakarta Persistence 3.2 API, [AttributeConverter](https://jakarta.ee/specifications/persistence/3.2/apidocs/jakarta.persistence/jakarta/persistence/AttributeConverter.html). 스프링이 아니라 JPA의 것이다.
 
 2026-12-26에 프레임워크 7.1.1, 부트 4.2.1, Persistence 3.2.0의 공식 소스에 든 API 설명과 문서의 검색 결과로 확인했다. 검토할 저장소의 버전이 다르면 그 버전의 문서를 본다.
 
