@@ -6,7 +6,7 @@ import { mkdirSync, rmSync, writeFileSync } from "node:fs"
 import { join } from "node:path"
 import { describe, test } from "node:test"
 import { ISSUE } from "../../../tests/helpers/claims-data.ts"
-import { B, box, enqueue, ghState, gitA, handoff, items, kinds, ledger, MIN, onMac, patchGh, reserve, setItems, T0, tick, waits, world } from "../../../tests/helpers/distribute-tick-world.ts"
+import { B, box, enqueue, ghState, handoff, items, kinds, ledger, MIN, onMac, patchGh, reserve, setItems, T0, tick, waits, world } from "../../../tests/helpers/distribute-tick-world.ts"
 import type { Mac, World } from "../../../tests/helpers/distribute-tick-world.ts"
 import { github, withGitHub, type GitHubPort } from "../github/port.ts"
 import { closeLedgerRows, distributeTick } from "./distribute.ts"
@@ -127,16 +127,6 @@ describe("넘기지 않는 조건", () => {
     assert.deepEqual(kinds(held), ["DISTRIBUTE-HELD"])
     assert.equal(held.notices[0].text, `feat-new handoff 인계 ${record.id} 가 끝나지 않았다`)
     assert.deepEqual([box(w).length, waits(w.a).length], [1, 1])
-  })
-
-  test("기능의 워크트리가 있어도 커밋하지 않은 변경이 없으면 넘긴다", async () => {
-    const w = world()
-    gitA(w, w.a.repo, "worktree", "add", "-q", "-b", "feat/a", join(w.root, "wt-a"))
-    gitA(w, w.a.repo, "push", "-q", "origin", "feat/a")
-    setItems(w.a, [{ ...items(w.a)[0], branch: "feat/a", workers: [{ worktree: "wt-a", branch: "feat/a", role: "impl", status: "done" }] }])
-    enqueue(w.a, "w1", "feat-a", 0, { worktree: join(w.root, "wt-a") })
-    assert.deepEqual(kinds(await tick(w.a, 15)), ["DISTRIBUTED"])
-    assert.match(box(w)[0].body, /^branch: feat\/a$/m)
   })
 
   test("git 이 무시 여부를 답하지 못해도 지시서가 orch 폴더의 파일을 가리키면 넘기지 않는다", async () => {

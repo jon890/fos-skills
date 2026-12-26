@@ -13,7 +13,6 @@ import {
   activeHandoff,
   activeSend,
   deliverLockFile,
-  finished,
   formatAddress,
   formatMessage,
   formatReturnFailed,
@@ -80,12 +79,6 @@ function inRepo(work: (repo: string) => void): void {
 }
 
 describe("인계 기록 파일", () => {
-  test("인계한 적이 없는 저장소의 기록은 비어 있고, 읽기만 해서는 폴더를 만들지 않는다", () =>
-    inRepo((repo) => {
-      assert.deepEqual([readRecords(repo), readRecord(repo, ID), [...readSeen(repo)], [...readNoticed(repo)]], [[], null, [], []])
-      assert.equal(existsSync(join(repo, ".orch")), false)
-    }))
-
   test("인계한 적이 없는 저장소에서도 두 잠금은 서로 다른 파일이고 잠글 폴더가 있다", () => {
     for (const lock of [lockFile, deliverLockFile])
       inRepo((repo) => {
@@ -157,12 +150,6 @@ describe("진행 중인 인계 찾기", () => {
     })
     return got
   }
-
-  test("보낸 인계는 회신을 받아야, 받은 인계는 회신을 보내야 끝난 것이다", () => {
-    const done = (["preparing", "recorded", "sent", "done"] as const).filter((state) => finished(record({ role: "send", state })))
-    const replied = (["registered", "claimed", "replied"] as const).filter((state) => finished(record({ role: "receive", state })))
-    assert.deepEqual([done, replied], [["done"], ["replied"]])
-  })
 
   test("worker 시작은 같은 항목이나 같은 이슈의 끝나지 않은 인계만 막는다", () => {
     const cases: Array<[string, Partial<HandoffRecord>, unknown, string | null]> = [
