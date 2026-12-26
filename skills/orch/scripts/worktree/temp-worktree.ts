@@ -5,6 +5,7 @@
 // 사용법:
 //     orch worktree temp-add --name <이름> --sha <커밋> --for <PR 번호|dispatch id> --reason <용도> [--repo DIR] [--run <Run>]
 //         그 커밋에 detached 워크트리를 만들고 표식과 기록을 남긴다. 커밋은 원격을 받은 뒤 주 checkout 에서 `<커밋>^{commit}` 으로 푼다.
+//         HEAD, FETCH_HEAD, @ 처럼 워크트리마다 다른 이름은 받지 않는다. 진입점이 --repo 를 주 checkout 으로 채워, 부른 워크트리의 커밋과 다른 것을 꺼내게 된다.
 //         --for 가 숫자면 이 저장소의 PR, 아니면 dispatch 다. PR 이 OPEN 이거나 dispatch 가 살아 있을 때만 만든다.
 //         --run 은 진입점이 부른 세션의 Run 으로 채운다. 없으면 비워 둔다.
 //         출력: `TEMP-WORKTREE <경로> <40자리 SHA>` 와 안내. 커밋이 원격에 있는지 확인하지 못했으면 그 이유도 낸다.
@@ -59,6 +60,14 @@ function parseUntil(value: string): TempUntil {
   if (/^[1-9]\d*$/.test(value) && Number.isSafeInteger(Number(value))) return { pr: Number(value) }
   if (/^[A-Za-z][\w.-]*$/.test(value)) return { dispatch: value }
   throw new Usage(`--for 는 PR 번호나 dispatch id 다: ${value}`)
+}
+
+// 워크트리마다 다른 커밋을 가리키는 이름(HEAD, FETCH_HEAD, @{1}, HEAD~1). 대소문자를 가리지 않는 디스크에서는 head 도 HEAD 다
+const PER_WORKTREE = /^(?:@|[Hh][Ee][Aa][Dd]|(?:[A-Z]+_)+HEAD)(?=$|[~^@:{])/
+
+function parseSha(value: string): string {
+  if (PER_WORKTREE.test(value)) throw new Usage(`--sha 에 워크트리마다 다른 이름(${value})을 주지 않는다. 부르는 자리에서 git rev-parse '${value}' 로 얻은 해시를 준다`)
+  return value
 }
 
 const shownUntil = (until: TempUntil): string => ("pr" in until ? `PR #${until.pr}` : `dispatch ${until.dispatch}`)
@@ -195,7 +204,9 @@ async function add(repo: string, asked: Asked): Promise<number> {
   const unread = fetchRemoteHeads(repo)
   const commit = git(repo, ["rev-parse", "--verify", "--quiet", `${asked.sha}^{commit}`])
   if (commit.code !== 0) {
-    process.stderr.write(`temp-worktree: 커밋을 찾지 못했다: ${asked.sha}. ${unread ?? "먼저 git fetch 한다"}\n`)
+    // 브랜치만 받았으므로, 포크 PR 이나 브랜치를 지운 PR 의 커밋은 PR head 를 따로 받아야 있다
+    const how = "pr" in asked.until ? `PR 의 커밋이면 먼저 git fetch origin refs/pull/${asked.until.pr}/head 로 받는다` : "먼저 git fetch 한다"
+    process.stderr.write(`temp-worktree: 커밋을 찾지 못했다: ${asked.sha}. ${unread ?? how}\n`)
     return 1
   }
   const full = commit.stdout.trim()
@@ -235,7 +246,7 @@ export async function main(argv: string[]): Promise<number> {
     if ("problem" in named) throw new Usage(named.problem)
     asked = {
       name: named.name,
-      sha: required(values, "sha", "꺼낼 커밋이나 브랜치를 준다"),
+      sha: parseSha(required(values, "sha", "꺼낼 커밋의 해시나 브랜치를 준다")),
       until: parseUntil(required(values, "for", "이 워크트리를 언제까지 쓰는지 PR 번호나 dispatch id 로 준다")),
       reason: required(values, "reason", "무엇에 쓰는지 한 줄로 준다"),
       run: values.run || null,

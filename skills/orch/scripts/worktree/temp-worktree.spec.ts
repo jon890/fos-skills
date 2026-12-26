@@ -26,7 +26,7 @@ afterEach(() => rmSync(world.tmp, { recursive: true, force: true }))
 
 const pathOf = (name: string) => join(world.repo, "worktrees", "repo", `temp-${name}`)
 const asked = (name: string, more: Record<string, string> = {}) =>
-  Object.entries({ name, sha: "HEAD", for: "7", reason: "합쳐 보기", repo: world.repo, ...more }).flatMap(([key, value]) => [`--${key}`, value])
+  Object.entries({ name, sha: "main", for: "7", reason: "합쳐 보기", repo: world.repo, ...more }).flatMap(([key, value]) => [`--${key}`, value])
 const add = (name: string, more: Record<string, string> = {}, cwd?: string): Promise<InProcessResult> => world.run(() => main(asked(name, more)), cwd)
 
 async function look<T>(read: () => T): Promise<T> {
@@ -139,6 +139,26 @@ describe("orch worktree temp-add 가 만들지 않는 경우", () => {
     }
     for (const bad of [{ name: "../x" }, { for: "0" }, { for: "#7" }, { for: "-1" }]) assert.equal((await add("a", bad)).code, 2, JSON.stringify(bad))
     assert.equal((await add("a", { sha: "deadbeef" })).code, 1)
+    await nothingLeft("a")
+  })
+
+  test("워크트리마다 다른 커밋을 가리키는 이름은 거절하고 해시를 달라고 한다", async () => {
+    const other = join(world.tmp, "other")
+    world.git(["worktree", "add", "-q", "--detach", other, "HEAD"])
+    for (const sha of ["HEAD", "head", "@", "FETCH_HEAD", "CHERRY_PICK_HEAD", "HEAD~1", "@{1}", "HEAD^"]) {
+      const r = await add("a", { sha }, other)
+      assert.equal(r.code, 2, sha)
+      assert.match(r.stderr, /git rev-parse '.+' 로 얻은 해시를 준다/)
+    }
+    assert.equal(await recordOf("a"), "none")
+    world.git(["branch", "feat/overhead"])
+    assert.equal((await add("b", { sha: "feat/overhead" })).code, 0)
+  })
+
+  test("PR 의 커밋을 찾지 못하면 PR head 를 받는 방법을 알려 준다", async () => {
+    const r = await add("a", { sha: "d".repeat(40) })
+    assert.equal(r.code, 1)
+    assert.match(r.stderr, /커밋을 찾지 못했다: d+\. PR 의 커밋이면 먼저 git fetch origin refs\/pull\/7\/head 로 받는다/)
     await nothingLeft("a")
   })
 

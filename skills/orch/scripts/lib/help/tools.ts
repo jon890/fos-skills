@@ -294,7 +294,14 @@ export const TEMP_ADD: HelpDoc = {
   purpose:
     "PR 을 합쳐 보거나 검토할 임시 detached 워크트리를 만들고 용도와 끝나는 조건을 기록한다. PR 이 열려 있거나 dispatch 가 살아 있을 때만 만든다. 지우는 명령은 없다. 다 쓰면 git worktree remove 로 지운다.",
   args: "--name <이름> --sha <커밋> --for <PR 번호|dispatch id> --reason <용도> [--repo DIR]",
-  options: [["--name", "워크트리 이름"], ["--sha", "커밋이나 브랜치"], ["--for", "끝나는 조건. PR 하나나 dispatch 하나"], ["--reason", "무엇에 쓰는지 한 줄"], REPO, RUN],
+  options: [
+    ["--name", "워크트리 이름"],
+    ["--sha", "커밋 해시나 브랜치. HEAD 처럼 워크트리마다 다른 이름은 받지 않는다"],
+    ["--for", "끝나는 조건. PR 하나나 dispatch 하나"],
+    ["--reason", "무엇에 쓰는지 한 줄"],
+    REPO,
+    RUN,
+  ],
   exit: "0 만들었다, 1 만들지 못했다, 2 사용법 오류",
 }
 
