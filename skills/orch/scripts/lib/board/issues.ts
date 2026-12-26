@@ -618,8 +618,13 @@ function distributionLocked(repo: string, itemId: string): Outcome {
   if (found?.issue && isClosed(data, found.issue)) return fail(skipLine(itemId, `이슈 ${found.issue} 가 이미 닫혔다`))
   // 이미 이슈가 있으면 맡음, 보드 칸, 기록만 맞춘다
   const known = boardIssue ?? found?.issue ?? null
-  if (!boardIssue && (found?.source === "task" || found?.taskRef)) {
-    return attachFromTask(repo, { item: itemId, featureRepo, folder }) ?? fail(skipLine(itemId, "업무의 이슈 연결을 먼저 확인한다"))
+  // 첫 틱 전에는 업무 참조가 기록에 없으므로 보드의 업무 칸도 본다
+  if (!boardIssue && (found?.source === "task" || found?.taskRef || (!known && hasTaskWork(featureRepo, item, found)))) {
+    const linked = attachFromTask(repo, { item: itemId, featureRepo, folder: folder || undefined })
+    if (linked && (linked.ok || linked.lines.length)) return linked
+    // 앞서 알린 이유로 또 붙이지 못하면 줄이 없다. 부르는 쪽이 거절한 이유를 알 수 있게 기록의 이유를 붙인다
+    const reason = readIssues(repo).items[itemId]?.reason?.text
+    return fail(skipLine(itemId, `업무의 이슈 연결을 먼저 확인한다${reason ? `(${reason})` : ""}`))
   }
   if (known) {
     const target = parseIssueUrl(known)
@@ -635,9 +640,7 @@ function distributionLocked(repo: string, itemId: string): Outcome {
     return finish(ctx, rec, m, cfg, true)
   }
   if (cfg.enabled && cfg.scope === "all") {
-    const input = { item: itemId, featureRepo, folder: folder || undefined }
-    const linked = hasTaskWork(featureRepo, item, found) ? attachFromTask(repo, input) : null
-    return linked ?? ensureLocked(repo, { ...input, force: true }, cfg, itemId)
+    return ensureLocked(repo, { item: itemId, featureRepo, folder: folder || undefined, force: true }, cfg, itemId)
   }
   const title = typeof item.title === "string" ? item.title.trim() : ""
   if (!title) return fail(skipLine(itemId, "보드 항목에 제목이 없다"))

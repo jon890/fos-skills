@@ -555,3 +555,33 @@ test("분배가 스펙 조회에 실패하면 스펙이 없는 항목으로 보�
   assert.match(done.lines.join("\n"), /ISSUE-SKIP feat-a: 스펙을 읽지 못했다/)
   assert.equal(creates(f).length, 0)
 })
+
+test("업무 칸에 이슈가 있는 항목을 첫 틱 전에 넘기면 새 이슈를 만들지 않고 그 이슈를 붙인다", async () => {
+  const f = issueFixture({ config: { issues: { link_from_task: true } }, gh: { issues: open7 }, items: [{ id: "bug", title: "오류", status: "wait", task: URL7 }] })
+  const done = await distribute(f, "bug")
+  assert.deepEqual([done.ok, done.issue], [true, URL7], done.lines.join("\n"))
+  assert.equal(boardItems(f)[0].issue, URL7)
+  assert.equal(issueRecords(f).items.bug.source, "task")
+  assert.deepEqual(creates(f), [])
+})
+
+test("첫 틱 전에 넘기는 항목의 업무 칸 이슈를 붙이지 못하면 새 이슈를 만들지 않고 부를 때마다 이유를 들어 거절한다", async () => {
+  const f = issueFixture({
+    config: { issues: { link_from_task: true } },
+    gh: { issues: { [`${SLUG}#7`]: openIssue({ state: "closed" }) } },
+    items: [{ id: "bug", title: "오류", status: "wait", task: URL7 }],
+  })
+  for (let n = 0; n < 2; n += 1) {
+    const done = await distribute(f, "bug")
+    assert.equal(done.ok, false)
+    assert.match(done.lines.join("\n"), /^ISSUE-SKIP bug: .*이슈 .*\/7 가 닫혀 있다/)
+  }
+  assert.equal(boardItems(f)[0].issue, undefined)
+  assert.deepEqual(writes(f), [])
+})
+
+test("업무 참조 설정을 끈 저장소에서는 업무 칸에 이슈가 있어도 분배가 지금처럼 새 이슈를 만든다", async () => {
+  const f = issueFixture({ config: {}, gh: { issues: open7 }, items: [{ id: "bug", title: "오류", status: "wait", task: URL7 }] })
+  assert.equal((await distribute(f, "bug")).issue, `https://github.com/${SLUG}/issues/8`)
+  assert.deepEqual(ghState(f).issues[`${SLUG}#7`].comments, [])
+})
