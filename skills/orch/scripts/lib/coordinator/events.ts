@@ -129,6 +129,7 @@ import { ensureIgnored, NAMES, orchDir, pathOf } from "../paths.ts"
 import { asStateFile, stateFile, type StateFile } from "../state-layout.ts"
 import { killGraceMs } from "../env.ts"
 import { groupAlive, killGroup, signalCode, stoppedReason, stopping, trackChild } from "../proc.ts"
+import type { Start } from "../proc.ts"
 import { holderAlive, modifiedAt } from "../owner-lock.ts"
 import type { HookLogLine } from "./hooks-log.schema.ts"
 
@@ -437,7 +438,7 @@ type Outcome = { timedOut: boolean; code: number | null; error: string | null; l
 
 // 핸들러를 띄우는 자리. 테스트는 withHookExec 로 같은 프로세스의 함수를 끼운다(테스트에서 프로세스를 띄우지 않는다, 사용자 결정 2026-12-14).
 // 끼운 함수는 핸들러 파일(argv 의 마지막), 작업 폴더, 환경, stdin 입력을 받아 종료 코드와 출력을 낸다. 줄 나누기와 접두는 실제와 같게 여기서 한다.
-// 시간 제한, 그룹 신호, 파이프 대기는 실제 실행으로만 본다.
+// 시간 제한, 그룹 신호, 파이프 대기는 이 함수를 거치지 않는다. executeWith 가 맡는다.
 export type HookExec = (
   argv: string[],
   opts: { cwd: string; env: NodeJS.ProcessEnv; input: string; timeoutMs: number },
@@ -448,11 +449,9 @@ export function withHookExec<T>(exec: HookExec, action: () => T): T {
   return hookExecs.run(exec, action)
 }
 
-async function executeInjected(
-  exec: HookExec,
-  argv: string[],
-  opts: { cwd: string; env: NodeJS.ProcessEnv; input: string; timeoutMs: number; prefix: string; out: (line: string) => void },
-): Promise<Outcome> {
+type ExecuteOptions = { cwd: string; env: NodeJS.ProcessEnv; input: string; timeoutMs: number; prefix: string; out: (line: string) => void }
+
+async function executeInjected(exec: HookExec, argv: string[], opts: ExecuteOptions): Promise<Outcome> {
   const done = await exec(argv, { cwd: opts.cwd, env: opts.env, input: opts.input, timeoutMs: opts.timeoutMs })
   let lastLine = ""
   const outLines = lines((line) => {
@@ -483,9 +482,14 @@ export function spawnFailed(command: string, e: NodeJS.ErrnoException): Omit<Out
   return { timedOut: false, code: e.code === "ENOENT" ? 127 : 1, error: `${command} 를 실행하지 못했다: ${e.message}` }
 }
 
-function execute(argv: string[], opts: { cwd: string; env: NodeJS.ProcessEnv; input: string; timeoutMs: number; prefix: string; out: (line: string) => void }): Promise<Outcome> {
+function execute(argv: string[], opts: ExecuteOptions): Promise<Outcome> {
   const injected = hookExecs.getStore()
   if (injected) return executeInjected(injected, argv, opts)
+  return executeWith(spawn, argv, opts)
+}
+
+// 테스트는 start 로 가짜 자식을 넣어 시간 제한, 그룹 신호, 파이프 대기를 본다
+export function executeWith(start: Start, argv: string[], opts: ExecuteOptions): Promise<Outcome> {
   const signal = stopping()
   if (signal) return Promise.resolve({ timedOut: false, code: signalCode(signal), error: stoppedReason(argv, signal), lastLine: "" })
   return new Promise((done) => {
@@ -496,7 +500,7 @@ function execute(argv: string[], opts: { cwd: string; env: NodeJS.ProcessEnv; in
     let killTimer: NodeJS.Timeout | undefined
     let pipeTimer: NodeJS.Timeout | undefined
     let exited: Ended | null = null
-    const child = spawn(argv[0], argv.slice(1), { cwd: opts.cwd, env: opts.env, stdio: ["pipe", "pipe", "pipe"], detached: true })
+    const child = start(argv[0], argv.slice(1), { cwd: opts.cwd, env: opts.env, stdio: ["pipe", "pipe", "pipe"], detached: true })
     trackChild(child, true)
     const outLines = lines((line) => {
       if (line.trim()) lastLine = line
@@ -515,11 +519,11 @@ function execute(argv: string[], opts: { cwd: string; env: NodeJS.ProcessEnv; in
       done({ ...outcome, lastLine })
     }
 
-    child.stdout.on("data", (chunk: Buffer) => outLines.push(chunk))
-    child.stderr.on("data", (chunk: Buffer) => errLines.push(chunk))
+    child.stdout!.on("data", (chunk: Buffer) => outLines.push(chunk))
+    child.stderr!.on("data", (chunk: Buffer) => errLines.push(chunk))
     // 핸들러가 stdin 을 읽기 전에 끝나면 EPIPE 가 난다. 결과는 종료 코드로 판정하므로 무시한다. 무시하지 않으면 코어가 죽는다.
-    child.stdin.on("error", () => {})
-    child.stdin.end(opts.input)
+    child.stdin!.on("error", () => {})
+    child.stdin!.end(opts.input)
 
     child.on("error", (e: NodeJS.ErrnoException) => {
       // 띄우지 못한 경우만 여기서 끝낸다(node 가 없거나 작업 디렉터리가 없다). 띄운 뒤의 오류는 close 에서 판정한다.
@@ -540,8 +544,8 @@ function execute(argv: string[], opts: { cwd: string; env: NodeJS.ProcessEnv; in
         killGroup(pid, "SIGTERM")
         pipeTimer = setTimeout(() => {
           if (groupAlive(pid)) killGroup(pid, "SIGKILL")
-          child.stdout.destroy()
-          child.stderr.destroy()
+          child.stdout!.destroy()
+          child.stderr!.destroy()
         }, PIPE_GRACE_MS)
       }, PIPE_GRACE_MS)
     })
@@ -554,8 +558,8 @@ function execute(argv: string[], opts: { cwd: string; env: NodeJS.ProcessEnv; in
       killGroup(pid, "SIGTERM")
       killTimer = setTimeout(() => {
         if (groupAlive(pid)) killGroup(pid, "SIGKILL")
-        child.stdout.destroy()
-        child.stderr.destroy()
+        child.stdout!.destroy()
+        child.stderr!.destroy()
       }, killGraceMs())
     }, opts.timeoutMs)
   })
