@@ -111,6 +111,10 @@ test("기다릴 때 기준 브랜치 합치기만 따라가고 새 작업 커밋
   assert.equal(baseMerge.code, 0, baseMerge.stdout + baseMerge.stderr)
   assert.match(baseMerge.stdout, /^GATE-OK 1$/m)
 
+  // 앞 HEAD 가 체크를 기다리던 중에 합쳤다. 이어 세면 전체 한도보다 체크 대기 한도(1분)에 먼저 걸려 실패한다
+  const restarted = await gate({ transition: { after: 2, pr: { headRefOid: updated } } }, ["--wait", "--check-timeout", "1", "--max-wait", "60"])
+  assert.match(restarted.stdout, /^GATE-PENDING 1$/m, "합친 HEAD 의 체크 대기를 앞 HEAD 의 대기에 이어 세었다")
+
   commitFile("feature.txt")
   const pushed = git(dir, ["rev-parse", "HEAD"])
   const additionalWork = await gate({ transition: { after: 4, pr: { headRefOid: pushed, statusCheckRollup: PASSED } } })

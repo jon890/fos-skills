@@ -260,6 +260,21 @@ describe("읽지 않은 커밋으로 보류한 PR", () => {
     assert.deepEqual([w.kinds(), w.queues], [["BOT-PR-HELD"], []])
   })
 
+  test("넣지 않는 이유에서 비공개 낱말을 가리고, 다음 틱에 쓰는 기록은 원문으로 둔다", async (t) => {
+    const w = step(t, [botPr(1)])
+    w.words("secretbox")
+    w.hold(1)
+    const person = { login: "secretbox-kim", type: "User" }
+    w.github.state.rest["repos/o/r/pulls/1/commits?per_page=100"] = [
+      [{ sha: HEAD, author: person, committer: person, commit: { author: { name: "x", email: "x@example.com" } }, parents: [{ sha: OLD_HEAD }] }],
+    ]
+    await w.tick()
+    await w.tick()
+    assert.equal(w.said().length, 1)
+    assert.match(w.said()[0], /다른 작성자\(\*\*\*-kim\)의 커밋/)
+    assert.match(String(w.state().unread[`1@${HEAD}`].mixed), /다른 작성자\(secretbox-kim\)의 커밋/)
+  })
+
   for (const [name, broken] of [
     ["기준 브랜치를", /fetch -q origin \+?refs\/heads\/main/],
     ["PR 의 HEAD 를", /cat-file -e a+\^\{commit\}|fetch -q origin refs\/heads\/release-please--1/],

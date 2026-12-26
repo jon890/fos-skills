@@ -17,6 +17,7 @@
 //     하네스는 백그라운드 명령의 stderr 를 알리지 않으므로 실패도 Run 메시지로 보낸다. 틱마다 같은 실패로 코디네이터를 깨우지 않으려고 억제한다.
 //     Run 메시지의 HOOK-FAIL 은 tick 핸들러의 것만이다. worker-question 핸들러의 실패는 loop.log 의 HOOK-FAIL 줄로만 남는다.
 //     자세한 이유(detail)는 알림과 로그에 DETAIL_MAX 자까지 붙이고, 이전 이유와 견줄 때는 숫자가 든 낱말을 가린다(stableReason). 시각이나 개수만 달라진 같은 실패를 새 실패로 보지 않게 한다.
+//     알림과 로그에 쓰는 글은 비공개 낱말을 가린다. 이유를 넘긴 단계가 원문을 줘도 여기서 가려진다. 견주는 이유(errors 와 연속 횟수)는 원문이라 가리기가 알림 여부를 바꾸지 않는다.
 //     연속 횟수는 detail 을 뺀 이유로 센다. 자세한 이유가 틱마다 바뀌어도 이어지는 고장은 세 번째 틱에 바로 알린다.
 //
 // 조회 한도: GitHub 조회 한도 때문에만 하지 못한 일(limited)은 고장이 아니다. loop.log 에 `WATCH-LIMITED <출처>: …` 만 남기고 알리지 않는다. 앞 오류와 연속 횟수도 그대로 둔다.
@@ -33,6 +34,7 @@ import { markStreakSent, watchStreak } from "../../lib/coordinator/notice-digest
 import { MAX_MARK_MS, rateLimited, rateLimitedAt, UNKNOWN_RESET_MS } from "../../lib/github/gh-rate-limit.ts"
 import { ghTickOffline, ghTransportError } from "../../lib/github/gh-tick.ts"
 import { sendNotice } from "../../lib/coordinator/run-notice.ts"
+import { mask, readPrivateWords } from "../../lib/private-words.ts"
 import type { StepContext } from "./context.ts"
 import { log, oneLine } from "./shared.ts"
 
@@ -185,7 +187,8 @@ export function reporter(ctx: StepContext): { report: Report; errors: Record<str
       errors[key] = null
       return
     }
-    if (!opts.logged) log(`${kind} ${text}`)
+    const shown = mask(text, readPrivateWords())
+    if (!opts.logged) log(`${kind} ${shown}`)
     if (network) {
       errors[key] = null
       return
@@ -193,7 +196,7 @@ export function reporter(ctx: StepContext): { report: Report; errors: Record<str
     errors[key] = previous[key] === reason ? reason : null
     if (previous[key] === reason && !streak) return
     try {
-      sendNotice(kind, null, text, run, ctx.repo, streak)
+      sendNotice(kind, null, shown, run, ctx.repo, streak)
       if (streak) markStreakSent(ctx.repo, key)
       errors[key] = reason
     } catch (e) {

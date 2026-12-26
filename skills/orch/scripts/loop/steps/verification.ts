@@ -58,6 +58,7 @@ import { jsonOf, saveText } from "../../lib/fs.ts"
 import { stateFile, type StateFile } from "../../lib/state-layout.ts"
 import { checkReadiness } from "../../lib/pr/merge-readiness.ts"
 import { specTargets, verificationSpecs } from "../../lib/pr/spec-targets.ts"
+import { mask, readPrivateWords } from "../../lib/private-words.ts"
 import { isQueueCommand, processes } from "../../lib/queue/queue-process.ts"
 import { readTurns } from "../../lib/queue/queue-turn.ts"
 import { reviewPrOfSpec, verifyTargetOfSpec } from "../../lib/review/review.ts"
@@ -586,7 +587,10 @@ async function notifyHolds(ctx: StepContext, ciNames: StepState["ciNames"], mine
     if (!found) continue
     const key = keyOf(found.round, found.hold.code)
     if (Object.hasOwn(notices.sent, key)) continue
-    announce(ctx, "VERIFICATION-HOLD", pr.number, withNext(`#${pr.number} HEAD ${pr.head.slice(0, 8)} ${found.hold.text}`, found.hold.next), key, notices, save)
+    // 기록을 읽지 못한 이유는 checkReadiness 를 거치지 않은 원문이고 기록의 경로가 든다
+    const words = readPrivateWords()
+    const [text, next] = [mask(found.hold.text, words), mask(found.hold.next, words)]
+    announce(ctx, "VERIFICATION-HOLD", pr.number, withNext(`#${pr.number} HEAD ${pr.head.slice(0, 8)} ${text}`, next), key, notices, save)
   }
 }
 

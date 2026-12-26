@@ -377,7 +377,7 @@ export function unreflectedEvents(repo: string, options: { messages?: () => Json
       }
     },
     followups: () => {
-      // loadFollowups 는 깨진 파일을 옮겨 쓰므로 쓰지 않는다. 읽지 못하면 배포 뒤 할 일 사건만 뺀다
+      // 옮겨 둔 깨진 파일이 있어도 지금 목록은 읽으려고 peekFollowups 를 쓰지 않는다. 읽지 못하면 배포 뒤 할 일 사건만 뺀다
       const text = textOf(followupsFile(root))
       try {
         return text === null ? [] : parseFollowups(JSON.parse(text))
