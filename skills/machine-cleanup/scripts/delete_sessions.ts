@@ -8,7 +8,7 @@
 // --older-than-days N(필수)보다 가장 늦은 수정 시각이 오래된 폴더만 고른다.
 // 나이는 파일의 `created`(조사 시각, 초)로 계산한다. 삭제 시점의 시각으로 다시 재면 조사 때 기준에 안 든 폴더가 그사이 나이를 먹어 승인받은 개수보다 많이 지워진다.
 // 지우기 직전에 폴더마다 다시 확인하고, 하나라도 다르면 남기고 이유를 낸다.
-//   1. 경로가 기록 폴더(`projects`) 바로 아래의 실제 폴더이고 심볼릭 링크가 아니다
+//   1. 경로가 기록 폴더(`projects`)와 폴더 이름 하나를 그대로 이은 것이고, 심볼릭 링크가 아닌 실제 폴더다
 //   2. 기록 안의 `cwd` 가 조사 때와 같고 지금도 없다. 폴더 안 다른 기록의 `cwd` 도 모두 없다
 //   3. 폴더 안 파일의 가장 늦은 수정 시각이 조사 때와 같다(그사이 세션이 기록을 이었으면 남긴다)
 // --apply 가 없으면 아무것도 바꾸지 않고 무엇을 할지만 보인다.
@@ -19,7 +19,7 @@ import { rmSync } from "node:fs"
 import { readArgs, type Entry } from "./cli.ts"
 import { isMain, readInput, rjust, rstrip, write } from "./io.ts"
 import { pyStrCompare } from "./kit/py.ts"
-import { abspath, basename, dirname, exists, isDir, isSymlink, loadJson, osErrorMessage, parsePyFloat, pyG } from "./pylike.ts"
+import { abspath, basename, dirname, exists, isDir, isSymlink, loadJson, osErrorMessage, osJoin, parsePyFloat, pyG } from "./pylike.ts"
 import { folderStats, human, liveCwd, readCwd } from "./survey_sessions.ts"
 
 const USAGE = `usage: delete_sessions.ts [-h] --older-than-days OLDER_THAN_DAYS [--apply]
@@ -63,7 +63,8 @@ const result = (item: Json, status: string, detail = ""): Result => ({ path: ite
 export function recheck(item: Json, base: string): string | null {
   const path = item.path
   if (basename(base) !== "projects") return "기록 폴더가 projects 가 아니다"
-  if (dirname(abspath(path)) !== abspath(base)) return "기록 폴더 바로 아래가 아니다"
+  // abspath 는 `..` 를 글자로만 줄인다. `링크/../x` 와 `링크/` 는 글자로는 바로 아래지만 링크 너머를 지우므로, 이은 글자와도 같아야 한다
+  if (dirname(abspath(path)) !== abspath(base) || path !== osJoin(base, basename(path))) return "기록 폴더 바로 아래가 아니다"
   if (isSymlink(path) || !isDir(path)) return "실제 폴더가 아니거나 이미 없다"
   const cwd = readCwd(path)
   if (cwd === null) return "cwd 를 읽을 수 없다"

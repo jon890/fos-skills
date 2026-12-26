@@ -9,7 +9,7 @@
 // 설정이 없는 서버와 있는 서버가 같은 코드를 지난다. 설정에 적지 않은 항목은 조사에 없고, 그 이유를 「건너뛴 항목」 절에 적는다.
 // 이미지 규칙은 설정의 configured_images 로 갈린다. 있으면 설정이 가리키는 것을 남긴다. 없으면 어느 서버에나 쓰는 규칙(commonImageGrade)이다.
 // 유지 등급은 승인 후보에 넣지 않는다. 유지인데 규칙보다 많이 남은 것은 매일 정리 시각과 비교해
-// `정상(마지막 매일 정리 뒤에 생김)` 이나 `원인 확인 필요: <용도>` 를 붙인다.
+// `정상(마지막 매일 정리 뒤에 생김)` 이나 `원인 확인 필요: <용도>` 를 붙인다. 시각을 모르는 백업이 있으면 정상이라고 하지 않는다.
 // 「명시적 정리」 백업은 보관 칸의 「최신 N개」 를 keep 으로 붙여 server_delete.ts backup --keep N 으로 지우게 한다.
 // 보관 규칙 표에 없는 백업 용도는 「표에 올릴 용도」 로 따로 낸다. 관리자 권한이 필요한 정리는 사용자 터미널용 명령 문자열만 낸다.
 // 설정의 owned_paths 가 링크로 거치는 자리도 지킨다. 어디를 거치는지 모르는 지킬 경로가 하나라도 있으면(옛 조사 파일이면 모두 모른다)
@@ -99,8 +99,9 @@ export function backupOverRetention(row: Json, lastPrune: number | null): string
   const entries: Json[] = row.entries ?? []
   if (entries.length <= keep) return null
   if (lastPrune === null) return NO_PRUNE_TIME
+  const unknown = entries.some((e) => e.mtime === null)
   const beforePrune = entries.filter((e) => e.mtime !== null && e.mtime <= lastPrune).length
-  return beforePrune <= keep ? "정상(마지막 매일 정리 뒤에 생김)" : `원인 확인 필요: ${row.label}`
+  return !unknown && beforePrune <= keep ? "정상(마지막 매일 정리 뒤에 생김)" : `원인 확인 필요: ${row.label}`
 }
 
 // ---------- 이미지 ----------

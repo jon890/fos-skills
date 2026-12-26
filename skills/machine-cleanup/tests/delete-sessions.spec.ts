@@ -207,6 +207,45 @@ describe("지우기 직전 재확인", () => {
     assert.ok(existsSync(nested))
   })
 
+  test("기록 폴더와 폴더 이름 하나를 이은 경로가 아니면 남긴다", () => {
+    const { box, base, session, item, run, age } = setup()
+    const gone = join(box.root, "gone")
+    const target = join(box.root, "other", "dir")
+    const outside = join(box.root, "other", "x")
+    for (const folder of [target, outside]) age(write(join(folder, "a.jsonl"), `${JSON.stringify({ cwd: gone })}\n`), 20)
+    symlinkSync(target, join(base, "link"))
+    // 링크 뒤의 `..` 는 링크가 가리키는 곳에서 풀리고, 끝에 `/` 가 붙은 링크는 폴더로 보인다. 글자로는 모두 바로 아래다
+    for (const path of [`${base}/link/../x`, `${base}/link/`]) {
+      const done = run([item(path, gone)], ["--older-than-days", "14", "--apply"])
+      assert.ok(done.stdout.includes("  기록 폴더 바로 아래가 아니다\n"), `${path}: ${done.stdout}`)
+    }
+    assert.ok(existsSync(join(outside, "a.jsonl")) && existsSync(join(target, "a.jsonl")))
+    // 폴더 이름 자리에 `.`, `..`, 빈 이름이 와도 기록 폴더나 그 위를 지우지 않는다
+    session("a", gone)
+    for (const name of [".", "..", ""]) {
+      const done = run([item(`${base}/${name}`, gone)], ["--older-than-days", "14", "--apply"])
+      assert.ok(done.stdout.includes("  기록 폴더 바로 아래가 아니다\n"), `${name}: ${done.stdout}`)
+    }
+    assert.ok(existsSync(join(base, "a")))
+  })
+
+  test("조사가 낸 경로는 홈이 링크이거나 기록 폴더를 끝의 / 나 상대 경로로 적었어도 지운다", () => {
+    const { box, session } = setup()
+    box.fake("ps", [{ stdout: "" }])
+    symlinkSync(box.root, join(box.root, "home-link"))
+    // 기록 폴더는 모두 같은 projects 다. `~` 는 링크인 홈으로 풀린다
+    for (const dir of ["~", "~/", `${box.root}/`, ".", "home/.."]) {
+      const folder = session("a", join(box.root, "gone"))
+      const opts = { cwd: box.root, env: box.env({ HOME: join(box.root, "home-link"), CLAUDE_CONFIG_DIR: dir }) }
+      const list = join(box.root, "survey.json")
+      const surveyed = box.run("survey_sessions", ["--json-out", list], opts)
+      assert.equal(surveyed.code, 0, surveyed.stderr)
+      const done = box.run("delete_sessions", [list, "--older-than-days", "14", "--apply"], opts)
+      assert.match(done.stdout, /\n {3}1개 .* 삭제\n$/, `${dir}: ${done.stdout}`)
+      assert.ok(!existsSync(folder), dir)
+    }
+  })
+
   test("심볼릭 링크는 따라가지 않고 남긴다", () => {
     const { box, base, run } = setup()
     const gone = join(box.root, "gone")
