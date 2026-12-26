@@ -5,6 +5,7 @@ import { readFileSync } from "node:fs"
 import { join } from "node:path"
 import { describe, test } from "node:test"
 import type { FakeRule } from "../../../modules/testkit/fake-bin.ts"
+import { classifyVolume } from "../scripts/docker_volumes.ts"
 import { Sandbox } from "./helpers.ts"
 
 const HOUR = 3600 * 1000
@@ -106,14 +107,34 @@ describe("분류와 출력", () => {
     const { run } = setup([
       { name: "A".repeat(64), created: OLD1 },
       { name: "a".repeat(63), created: OLD1 },
+      { name: `data-${B}`, created: OLD1 },
+      { name: `${B}0`, created: OLD1 },
       { name: A, created: OLD1 },
     ])
-    assert.equal(
-      run()
-        .stdout.split("\n")
-        .filter((l) => l.includes("2026-10")).length,
-      1,
+    assert.deepEqual(
+      JSON.parse(run(["--json"]).stdout).volumes.map((v: Vol) => v.name),
+      [A],
     )
+  })
+
+  test("컨테이너가 쓰지 않는 volume 만 묻고, 나머지 조회도 읽기 명령만 보낸다", () => {
+    const { run, docker } = setup([{ name: A, created: OLD1 }])
+    run()
+    assert.deepEqual(
+      docker.calls().map((c) => c.argv),
+      [
+        ["volume", "ls", "-f", "dangling=true", "-q"],
+        ["volume", "inspect", A],
+        ["system", "df", "-v", "--format", "{{json .Volumes}}"],
+        ["ps", "--format", "{{.Image}}"],
+        ["images", "--format", "{{.Repository}}:{{.Tag}}"],
+      ],
+    )
+  })
+
+  test("기준 시간을 꼭 채운 volume 은 최근이 아니다", () => {
+    assert.equal(classifyVolume({ created_ts: 1_000_000 }, 1_000_000 + 24 * 3600, 24), "후보")
+    assert.equal(classifyVolume({ created_ts: 1_000_000 }, 1_000_000 + 24 * 3600 - 1, 24), "최근")
   })
 
   test("익명 volume 이 없으면 volume inspect 를 부르지 않는다", () => {
@@ -156,6 +177,21 @@ describe("--peek", () => {
     assert.ok(done.stdout.includes(`${B}\n           내용: [mysql] ibdata1 mysql\n`))
     assert.ok(!done.stdout.includes(`${C}\n           내용:`))
     assert.ok(done.stdout.endsWith(`\n## 열어 본 후보의 종류별 합계\n   1개 ${pad("5.0GB")}  postgres\n   1개 ${pad("4.0GB")}  mysql\n`), done.stdout)
+  })
+
+  test("이름이 뒤여도 큰 후보를 먼저 열고, MySQL 표지가 하나만 있어도 mysql 이며, ubuntu 이미지로도 연다", () => {
+    for (const mark of ["ibdata1", "mysql"]) {
+      const { run, docker } = setup(
+        [
+          { name: A, created: OLD1, size: "1GB" },
+          { name: B, created: OLD1, size: "2GB" },
+        ],
+        { images: ["ubuntu:24.04"], peeks: { [B]: { out: `${mark}\n` } } },
+      )
+      const done = run(["--peek", "1"])
+      assert.ok(done.stdout.includes(`${B}\n           내용: [mysql] ${mark}\n`), done.stdout)
+      assert.equal(docker.calls().filter((c) => c.argv[0] === "run").length, 1)
+    }
   })
 
   test("all 이면 후보를 모두 열고 최근 volume 은 열지 않는다", () => {
@@ -279,6 +315,12 @@ describe("JSON", () => {
 }
 `
     assert.equal(done.stdout, expected)
+  })
+
+  test("생성 시각을 모르는 volume 은 최근이고 created_ts 는 null 이다", () => {
+    const { run } = setup([{ name: A, created: null }])
+    const [vol] = JSON.parse(run(["--json"]).stdout).volumes
+    assert.deepEqual([vol.class, vol.created_ts], ["최근", null])
   })
 
   test("recent_hours 는 옵션으로 주면 실수 꼴이고 안 주면 정수 24 다", () => {

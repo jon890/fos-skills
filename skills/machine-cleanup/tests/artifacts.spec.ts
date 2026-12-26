@@ -4,7 +4,7 @@ import assert from "node:assert/strict"
 import { existsSync, mkdirSync, readFileSync, renameSync, symlinkSync } from "node:fs"
 import { join, relative } from "node:path"
 import { describe, test } from "node:test"
-import { memoryGit, Repo, Sandbox, withUnreadable, write } from "./helpers.ts"
+import { memoryGit, Repo, Sandbox, withUndeletable, withUnreadable, write } from "./helpers.ts"
 
 function setup() {
   const box = new Sandbox()
@@ -38,7 +38,10 @@ function setup() {
   const survey = (projects = [dir]) => box.run("survey_artifacts", ["--json-out", json, ...projects])
   const paths = () => (JSON.parse(readFileSync(json, "utf8")).items as { path: string }[]).map((i) => i.path)
   const remove = (...args: string[]) => box.run("delete_artifacts", [json, ...args])
-  return { box, dir, repo, tracked, source, ref, file, json, survey, paths, remove }
+  // 조사 목록의 항목을 고쳐 다시 쓴다
+  type Item = Record<string, unknown>
+  const edit = (fn: (items: Item[]) => unknown[]) => write(json, JSON.stringify({ items: fn(JSON.parse(readFileSync(json, "utf8")).items as Item[]) }))
+  return { box, dir, repo, tracked, source, ref, file, json, survey, paths, remove, edit }
 }
 
 describe("산출물 조사와 삭제", () => {
@@ -162,11 +165,82 @@ describe("산출물 조사와 삭제", () => {
     assert.ok(existsSync(replaced) && existsSync(modules))
   })
 
+  test("목록의 경로가 조사한 프로젝트 안이 아니거나 링크를 거치면 지우지 않는다", () => {
+    const s = setup()
+    const kept = s.file("app/build/a")
+    s.survey()
+    // `app` 폴더의 이름 앞부분만 같은 프로젝트다
+    s.edit(([item]) => [{ ...item, project: join(s.dir, "ap") }])
+    assert.ok(s.remove("--apply").stdout.includes("[유지]"))
+    assert.ok(existsSync(kept))
+
+    const t = setup()
+    t.file("node_modules/a")
+    t.survey()
+    // 조사 뒤 프로젝트 폴더의 이름이 바뀌고 그 자리에 링크가 생겼다. dev, ino, 생성 시각은 그대로다
+    const moved = join(t.box.root, "moved")
+    renameSync(t.dir, moved)
+    symlinkSync(moved, t.dir)
+    // 메모리 git 은 옮긴 저장소를 모른다. 실제 git 처럼 링크 안에서도 무시하는 폴더이고 추적하는 파일이 없다고 답한다
+    t.box.builtin("git", () => ({}))
+    const done = t.remove("--apply")
+    assert.ok(done.stdout.includes("[유지]"), done.stdout)
+    assert.ok(existsSync(join(moved, "node_modules/a")))
+  })
+
+  test("dev, ino, 생성 시각 가운데 하나만 조사 때와 달라도 지우지 않는다", () => {
+    const s = setup()
+    const kept = s.file("app/build/a")
+    s.survey()
+    const original = JSON.parse(readFileSync(s.json, "utf8")).items
+    for (const key of ["dev", "ino", "birthtime_ns"]) {
+      s.edit(() => original.map((item: object) => ({ ...item, [key]: "1" })))
+      assert.ok(s.remove("--apply").stdout.includes("조사 때와 다른 폴더다"), key)
+      assert.ok(existsSync(kept), key)
+    }
+  })
+
+  test("이미 없는 폴더는 유지로 알리고, 지우지 못한 폴더는 실패로 세며, 나머지는 계속 지운다", () => {
+    const s = setup()
+    s.file("app/build/a")
+    const stuck = s.file("node_modules/a")
+    const last = s.file("web/node_modules/a")
+    s.survey()
+    s.edit((items) => items.map((item, i) => ({ ...item, size_bytes: i === 2 ? null : 2048 })))
+    const [gone, modules, web] = s.paths()
+    renameSync(gone, join(s.dir, "moved"))
+    const dry = s.remove()
+    assert.equal(
+      dry.stdout,
+      `## dry-run (변경 없음, 실제 삭제는 --apply)\n[유지]     2K  ${gone}  이미 없다\n[삭제 예정]     2K  ${modules}\n[삭제 예정]     0K  ${web}\n\n삭제 예정 2개 2K, 유지 1개, 실패 0개\n`,
+    )
+    const done = withUndeletable(modules, () => s.remove("--apply"))
+    assert.equal(done.code, 1, done.stderr)
+    assert.ok(done.stdout.startsWith(`## 실행\n[유지]     2K  ${gone}  이미 없다\n[실패]     2K  ${modules}  `), done.stdout)
+    assert.ok(done.stdout.endsWith(`[삭제]     0K  ${web}\n\n삭제 1개 0K, 유지 1개, 실패 1개\n`), done.stdout)
+    assert.ok(existsSync(stuck) && !existsSync(last))
+  })
+
+  test("목록에 값이 빠지거나 빈 항목이 하나라도 있으면 다른 항목도 지우지 않는다", () => {
+    const s = setup()
+    const kept = s.file("app/build/a")
+    s.survey()
+    const [item] = JSON.parse(readFileSync(s.json, "utf8")).items
+    for (const key of ["path", "project", "dev", "ino", "birthtime_ns"]) {
+      for (const value of [undefined, ""]) {
+        s.edit(() => [item, { ...item, [key]: value }])
+        assert.equal(s.remove("--apply").code, 2, `${key}=${value}`)
+        assert.ok(existsSync(kept), `${key}=${value}`)
+      }
+    }
+  })
+
   test("형식이 틀린 목록, 없는 프로젝트는 2 다", () => {
     const s = setup()
     write(s.json, JSON.stringify({ items: [{ path: s.dir }] }))
     assert.equal(s.remove("--apply").code, 2)
     assert.equal(s.survey([join(s.box.root, "none")]).code, 2)
     assert.equal(s.survey([]).code, 2)
+    assert.equal(s.box.run("delete_artifacts", ["--apply"]).code, 2)
   })
 })

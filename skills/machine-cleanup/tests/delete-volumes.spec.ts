@@ -191,6 +191,23 @@ describe("ryuk 와 docker 상태", () => {
     assert.equal(docker.calls().length, 0)
   })
 
+  test("값 하나만 꼴이 틀려도 다른 volume 까지 지우지 않는다", () => {
+    const { box, removed } = setup()
+    const good = vol(PG, "postgres")
+    // 조사한 엔진을 모르게 된 채 지금 context 의 volume 을 지우면 안 된다
+    for (const body of [
+      { context: 1, volumes: [good] },
+      ...[
+        { ...good, name: 1 },
+        { ...good, size_bytes: "x" },
+      ].map((bad) => ({ volumes: [good, bad] })),
+    ]) {
+      const done = box.run("delete_volumes", [write(join(box.root, "bad.json"), JSON.stringify(body)), "--apply"])
+      assert.equal(done.code, 2, `${JSON.stringify(body)}: ${done.stdout}`)
+    }
+    assert.deepEqual(removed(), [])
+  })
+
   test("- 는 표준 입력에서 읽고 docker 호출 순서는 엔드포인트, ps, volume ls 다", () => {
     const { box, docker } = setup()
     const done = box.run("delete_volumes", ["-"], { input: JSON.stringify({ volumes: [vol(PG, "postgres")] }) })
@@ -283,6 +300,15 @@ describe("context 와 원격 엔진(REQ2, REQ4)", () => {
         .slice(1)
         .every((c) => c.argv[0] === "--context" && c.argv[1] === "desktop"),
     )
+  })
+
+  test("--context 가 조사 파일의 context 와 같으면 지운다", () => {
+    const { box, docker } = setup()
+    docker.setRules(rules({ desktop: "unix:///Users/x/.docker/run/docker.sock" }))
+    const file = write(join(box.root, "ctx.json"), JSON.stringify({ context: "desktop", volumes: [vol(PG, "postgres")] }))
+    const done = box.run("delete_volumes", [file, "--context", "desktop", "--apply"])
+    assert.equal(done.code, 0, done.stderr)
+    assert.deepEqual(removes(docker.calls()), [["--context", "desktop", "volume", "rm", PG]])
   })
 
   test("--context 가 조사 파일의 context 와 다르면 docker 를 부르기 전에 2 다", () => {

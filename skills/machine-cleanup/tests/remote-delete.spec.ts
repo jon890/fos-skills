@@ -5,7 +5,8 @@ import { chmodSync, existsSync, mkdirSync, readFileSync, rmSync, symlinkSync, ut
 import { DatabaseSync } from "node:sqlite"
 import { join } from "node:path"
 import { describe, test } from "node:test"
-import { memoryGit, Repo, Sandbox, withUnreadable, write } from "./helpers.ts"
+import { backupPlan, oldEntries } from "../scripts/remote_delete.ts"
+import { memoryGit, Repo, Sandbox, withGhost, withUndeletable, withUnreadable, write } from "./helpers.ts"
 import { applyArgs, DAY, dryArgs, fakeProc, hermesDb, nowSec, okClearance, sampleConfig } from "./server-samples.ts"
 
 const LOCKED = { MACHINE_CLEANUP_LOCK_HELD: "1" }
@@ -105,6 +106,7 @@ describe("백업(REQ7)", () => {
       const cfgFile = write(join(box.root, "cfg.json"), JSON.stringify({ ...cfg, backup: { root: at }, owned_paths: [{ path: owned, owner: "타이머" }] }))
       const r = box.run("remote_delete", ["backup", "--config", cfgFile, ...applyArgs(box, "db")], { env: box.env(LOCKED) })
       assert.match(r.stderr, /거부 db: 타이머 가 소유한다/, at)
+      assert.equal(r.code, 1, at)
       assert.ok(existsSync(join(root, "db/a")))
     }
   })
@@ -280,6 +282,14 @@ describe("워크트리(REQ9)", () => {
     const free = setup(false)
     assert.deepEqual(free.box.run("check_worktree", [free.real]), { code: 0, stdout: `지워도 됨 ${free.real}\n`, stderr: "" })
     assert.equal(free.box.run("check_worktree", [join(free.box.root, "none")]).code, 2)
+  })
+
+  test("check_worktree 에 경로를 주지 않으면 지워도 된다고 하지 않고 2 다", () => {
+    const { box } = setup(false)
+    const done = box.run("check_worktree", [])
+    assert.equal(done.code, 2)
+    assert.equal(done.stdout, "")
+    assert.equal(box.run("check_worktree", ["-h"]).code, 0)
   })
 
   test("다시 만들 수 있는 무시 파일만 있으면 지운다", () => {
@@ -729,5 +739,315 @@ describe("워크트리 확인 순서(리뷰 P2)", () => {
     const r = box.run("remote_delete", ["worktrees", ...from(box, survey), ...applyArgs(box, w1)], { env: box.env({ ...LOCKED, HS_ROOT: box.root }) })
     assert.match(r.stdout, /남김 .*w1: 안에서 도는 프로세스가 있다/)
     assert.ok(existsSync(w1))
+  })
+})
+
+describe("지우지 않을 백업과 항목 하나의 실패", () => {
+  // 표가 없는 백업 루트. files 는 루트 아래 상대 경로다
+  function setup(files: string[]) {
+    const box = new Sandbox("hsd-")
+    const root = join(box.root, "srv/backup")
+    for (const f of files) write(join(root, f), "x")
+    const cfg = write(join(box.root, "cfg.json"), JSON.stringify({ host: "h", backup: { root } }))
+    const run = (args: string[]) => box.run("remote_delete", ["backup", "--config", cfg, ...args], { env: box.env(LOCKED) })
+    return { box, root, run, at: (path: string) => join(root, path) }
+  }
+
+  test("승인했어도 백업 루트 밖을 가리키는 이름, 없는 용도, 파일, 링크는 지우지 않고 1 로 끝나며, 뒤의 용도는 지운다", () => {
+    for (const [label, why] of [
+      ["../keep", "용도 이름 꼴이 아니다"],
+      ["a/../../keep", "용도 이름 꼴이 아니다"],
+      ["none", "없음 none"],
+      ["plain", "거부 plain: 폴더가 아니다"],
+      ["link", "거부 link: 폴더가 아니다"],
+    ]) {
+      const s = setup(["../keep/x", "a/x", "plain", "last/x"])
+      symlinkSync(s.at("../keep"), s.at("link"))
+      const r = s.run(applyArgs(s.box, label, "last"))
+      assert.equal(r.code, 1, label)
+      assert.ok(r.stderr.includes(why), r.stderr)
+      assert.equal(r.stdout, `지움 ${s.at("last")}\n`)
+      assert.ok(existsSync(s.at("../keep/x")) && existsSync(s.at("plain")) && existsSync(s.at("a/x")) && !existsSync(s.at("last")), label)
+    }
+  })
+
+  test("용도마다 자기 항목과 맞춰 보고, 지우지 못한 용도는 실패로 알리고 나머지를 지운다", () => {
+    const s = setup(["a/1", "b/2"])
+    const args = applyArgs(s.box, "a", "b")
+    const stuck = withUndeletable(s.at("a"), () => s.run(args))
+    assert.deepEqual([stuck.code, stuck.stdout, stuck.stderr], [1, `지움 ${s.at("b")}\n`, `실패 ${s.at("a")}: EPERM\n`])
+    assert.ok(existsSync(s.at("a/1")))
+  })
+
+  test("용도 폴더나 그 안쪽을 읽지 못하면, 조사 때도 읽지 못했더라도 지우지 않는다", () => {
+    const s = setup(["a/locked/1", "b/2"])
+    const whole = withUnreadable(s.at("a"), () => s.run(applyArgs(s.box, "a", "b")))
+    assert.deepEqual([whole.code, whole.stdout, whole.stderr], [1, `지움 ${s.at("b")}\n`, "실패 a: 항목을 읽지 못했다\n"])
+    // 승인 파일도 읽지 못하는 상태로 만든다
+    withUnreadable(s.at("a/locked"), () => {
+      const args = applyArgs(s.box, "a")
+      assert.match(s.run(args).stdout, /남김 a: 권한이 없어 안쪽을 읽지 못한 항목이 있어 바뀌었는지 확인하지 못했다\(locked\)/)
+      assert.match(s.run(["--keep", "1", ...args]).stdout, /남김 a: 최신 1개, 지울 것 0개/)
+    })
+    assert.ok(existsSync(s.at("a/locked/1")))
+  })
+
+  test("--keep 은 수정 시각이 새로운 것을, 시각이 같으면 이름이 뒤인 것을 남기고, 시각을 모르는 항목이 있으면 고르지 않는다", () => {
+    const s = setup(["d/z", "d/a", "d/c", "d/b"])
+    for (const [name, at] of [
+      ["z", 1000],
+      ["a", 2000],
+      ["b", 2000],
+      ["c", 2000],
+    ] as const)
+      utimesSync(s.at(`d/${name}`), at, at)
+    const dir = s.at("d")
+    assert.deepEqual(oldEntries(dir, 1), [`${dir}/z`, `${dir}/a`, `${dir}/b`])
+    assert.equal(oldEntries(s.at("none"), 1), null)
+    // 목록을 읽은 뒤 사라져 시각을 읽지 못하는 항목이 있다
+    assert.equal(
+      withGhost(dir, () => oldEntries(dir, 1)),
+      null,
+    )
+  })
+
+  test("폴더마다 대상이 하나인 용도는 대상별 최신 규칙이어도 개수를 채우면 지우고, 명시적 정리가 아니면 개수를 요구하지 않는다", () => {
+    const rule = (key: string, keep: string) => ({ key, re: /^/, keep })
+    assert.deepEqual(backupPlan(rule("upgrade-{서비스}", "명시적 정리로 서비스별 최신 1개"), undefined, 1), { keep: 1 })
+    assert.deepEqual(backupPlan(rule("app", "사람이 정한다"), undefined, null), { keep: null })
+  })
+})
+
+describe("승인 범위와 사용법", () => {
+  test("다른 종류로 승인한 항목은 지우지 않고 5 로 끝난다", () => {
+    const box = new Sandbox("hsd-")
+    const root = join(box.root, "srv/backup")
+    const file = write(join(root, "x/1"), "x")
+    const cfg = write(join(box.root, "cfg.json"), JSON.stringify({ host: "h", backup: { root } }))
+    const survey = write(join(box.root, "git.json"), "[]")
+    for (const [sub, key] of [
+      ["backup", "backups"],
+      ["worktrees", "worktrees"],
+      ["hermes", "hermes"],
+    ]) {
+      const path = okClearance(box.root, ["x"])
+      write(path, JSON.stringify({ ...JSON.parse(readFileSync(path, "utf8")), [key]: [] }))
+      const r = box.run("remote_delete", [sub, "--config", cfg, "--survey", survey, "--clearance", path, "--apply", "x"], { env: box.env(LOCKED) })
+      assert.equal(r.code, 5, sub)
+      assert.match(r.stderr, /후보로 나오지 않은 항목이다\(x\)/)
+    }
+    assert.ok(existsSync(file))
+  })
+
+  test("종류나 항목, 설정, 조사 파일이 없거나 --keep 이 정수가 아니면 지우지 않고 2 다", () => {
+    const box = new Sandbox("hsd-")
+    const root = join(box.root, "srv/backup")
+    const file = write(join(root, "x/1"), "x")
+    const cfg = write(join(box.root, "cfg.json"), JSON.stringify({ host: "h", backup: { root } }))
+    const items = applyArgs(box, "x")
+    for (const [args, why] of [
+      [["nope", "--config", cfg, ...items], /^usage: /],
+      [[], /^usage: /],
+      [["backup", "--config", cfg, ...items.slice(0, -1)], /^usage: /],
+      [["backup", "--config", cfg, "--force", ...items], /--force/],
+      [["backup", ...items], /^backup 는 --config 이 필요하다/],
+      [["backup", "--config", join(box.root, "none"), ...items], /^--config 을 읽지 못했다/],
+      [["worktrees", "--config", cfg, ...items], /^worktrees 는 --survey 이 필요하다/],
+      [["backup", "--config", cfg, "--keep", "1x", ...items], /^--keep 은/],
+      [["backup", "--config", cfg, "--keep", "x1", ...items], /^--keep 은/],
+    ] as [string[], RegExp][]) {
+      const r = box.run("remote_delete", args, { env: box.env(LOCKED) })
+      assert.equal(r.code, 2, args.join(" ") + r.stderr)
+      assert.match(r.stderr, why)
+    }
+    assert.ok(existsSync(file))
+    // 미리 보기는 잠금이 없어도 된다
+    assert.deepEqual(box.run("remote_delete", ["backup", "--config", cfg, ...dryArgs(box, "x")]), { code: 0, stdout: `지울 것 ${join(root, "x")}\n`, stderr: "" })
+  })
+})
+
+describe("워크트리 하나하나의 재확인", () => {
+  type Reply = { code?: number; stdout?: string; stderr?: string }
+
+  // 워크트리 w1, w2 와 기록만 남은 g1, g2. answer 가 답을 주면 메모리 git 대신 그 답을 쓴다
+  function setup(answer: (args: string[]) => Reply | undefined = () => undefined) {
+    const box = new Sandbox("hsd-")
+    const repo = new Repo(join(box.root, "ops"))
+    const tip = repo.commit("init", 1_700_000_000)
+    for (const b of ["w1", "w2", "g1", "g2"]) {
+      repo.git("branch", b)
+      repo.git("worktree", "add", "-q", join(box.root, b), b)
+    }
+    const list = repo.git("worktree", "list", "--porcelain").split("\n")
+    const at = (name: string) => list.find((l) => l.startsWith("worktree ") && l.endsWith(`/${name}`))!.slice(9)
+    for (const g of ["g1", "g2"]) rmSync(at(g), { recursive: true })
+    fakeProc(box.root, [{ pid: 20, uid: process.getuid!(), cwd: box.home }])
+    const calls: string[][] = []
+    box.builtin("git", ({ args, cwd, env }) => {
+      calls.push(args)
+      return answer(args) ?? (args.includes("--ignored") ? {} : memoryGit.run(args, { cwd, env }))
+    })
+    const wts = [...["w1", "w2"].map((n) => ({ path: at(n), class: "제거 후보", tip })), ...["g1", "g2"].map((n) => ({ path: at(n), class: "기록만 남음", tip }))]
+    const run = (rows: object[], args: string[]) => {
+      const survey = write(join(box.root, "git.json"), JSON.stringify([...rows, { repo: repo.dir, base: "origin/main", worktrees: wts, branches: [] }]))
+      return box.run("remote_delete", ["worktrees", ...from(box, survey), ...args], { env: box.env({ ...LOCKED, HS_ROOT: box.root }) })
+    }
+    // 바꾸는 명령만 센다
+    const changes = () => calls.filter((a) => a.includes("remove") || a.includes("prune")).length
+    return { box, repo, tip, at, wts, run, changes }
+  }
+
+  test("조사에서 제거 후보가 아니라고 본 워크트리는 승인 목록에 있어도 거부하고, PR 이 머지된 후보는 지운다", () => {
+    const s = setup()
+    s.wts[0].class = "유지"
+    s.wts[1].class = "제거 후보(PR 머지됨)"
+    // 조사하지 못한 저장소와, 같은 경로가 없는 다른 저장소가 앞에 있다
+    const others = [
+      { repo: join(s.box.root, "broken"), error: "읽지 못함" },
+      { repo: join(s.box.root, "other"), worktrees: [{ path: join(s.box.root, "elsewhere"), class: "제거 후보", tip: "0" }] },
+    ]
+    const r = s.run(others, applyArgs(s.box, s.at("w1"), s.at("w2")))
+    assert.deepEqual([r.code, r.stdout, r.stderr], [1, `지움 ${s.at("w2")}\n`, `거부 ${s.at("w1")}: 조사 파일의 제거 후보가 아니다\n`])
+    assert.ok(existsSync(s.at("w1")) && !existsSync(s.at("w2")))
+  })
+
+  test("끝 커밋이 달라졌거나, 변경이 있거나, 둘 가운데 하나라도 읽지 못하면 남긴다", () => {
+    for (const [answer, why] of [
+      [(a: string[]) => (a.includes("rev-parse") ? { stdout: `${"1".repeat(40)}\n` } : undefined), "끝 커밋이 조사 때와 다르다"],
+      [(a: string[]) => (a.includes("rev-parse") ? { code: 128 } : undefined), "끝 커밋이나 변경 상태를 읽지 못함"],
+      [(a: string[]) => (a.includes("status") ? { code: 128 } : undefined), "끝 커밋이나 변경 상태를 읽지 못함"],
+      [(a: string[]) => (a.includes("status") ? { stdout: " M a\n?? b\n" } : undefined), "미커밋 변경 2개"],
+    ] as [(args: string[]) => Reply | undefined, string][]) {
+      const s = setup(answer)
+      const r = s.run([], applyArgs(s.box, s.at("w1")))
+      assert.deepEqual([r.code, r.stdout], [0, `남김 ${s.at("w1")}: ${why}\n`])
+      assert.equal(s.changes(), 0)
+    }
+  })
+
+  test("미리 보기는 워크트리와 기록을 지우는 명령을 부르지 않는다", () => {
+    const s = setup()
+    const r = s.run([], dryArgs(s.box, s.at("w1"), s.at("g1"), s.at("g2")))
+    assert.equal(r.code, 0, r.stderr)
+    assert.equal(r.stdout, `지울 것 ${s.at("w1")}\n${["g1", "g2"].map((g) => `정리할 것 ${s.at(g)}: 기록만 남음(worktree prune)\n`).join("")}`)
+    assert.equal(s.changes(), 0)
+  })
+
+  test("지우기나 prune 이 실패하면 지웠다고 하지 않고 1 로 끝나며 나머지를 계속한다", () => {
+    const s = setup((a) => (a.includes("remove") && a.at(-1)!.endsWith("/w1") ? { code: 128, stderr: "busy\n" } : a.includes("prune") ? { code: 1, stderr: "denied\n" } : undefined))
+    const one = s.run([], applyArgs(s.box, s.at("w1"), s.at("w2")))
+    assert.deepEqual([one.code, one.stdout, one.stderr], [1, `지움 ${s.at("w2")}\n`, `실패 ${s.at("w1")}: busy\n`])
+    const both = s.run([], applyArgs(s.box, s.at("g1"), s.at("g2")))
+    assert.deepEqual([both.code, both.stdout, both.stderr], [1, "", ["g1", "g2"].map((g) => `실패 ${s.at(g)}: worktree prune denied\n`).join("")])
+  })
+
+  test("남은 기록이 모두 승인됐으면 prune 을 한 번만 부르고, 목록을 읽지 못하거나 기록이 아니게 됐으면 부르지 않는다", () => {
+    const ok = setup()
+    const r = ok.run([], applyArgs(ok.box, ok.at("g1"), ok.at("g2")))
+    assert.deepEqual([r.code, r.stdout, r.stderr], [0, `정리 ${ok.at("g1")}: worktree prune \n정리 ${ok.at("g2")}: 같은 저장소의 prune 에 포함됨\n`, ""])
+    assert.equal(ok.changes(), 1)
+    for (const [reply, why] of [
+      [{ code: 128 }, "워크트리 목록을 읽지 못함"],
+      [{ stdout: "" }, "지금은 기록만 남은 워크트리가 아니다"],
+    ] as [Reply, string][]) {
+      const s = setup((a) => (a.includes("list") ? reply : undefined))
+      assert.deepEqual(s.run([], applyArgs(s.box, s.at("g1"))), { code: 0, stdout: `건너뜀 ${s.at("g1")}: ${why}\n`, stderr: "" })
+      assert.equal(s.changes(), 0)
+    }
+  })
+})
+
+describe("Hermes 세션 하나하나의 재확인", () => {
+  // default 에 a(자식 a1), b, linked-1 이 있다. remove 는 삭제 명령, linked 는 연결 조회를 대신한다
+  function setup(opts: { remove?: (session: string, drop: (...ids: string[]) => void) => { code?: number; stderr?: string } | void } = {}) {
+    const box = new Sandbox("hsd-")
+    const cfg = sampleConfig(box.root)
+    const cfgFile = write(join(box.root, "cfg.json"), JSON.stringify(cfg))
+    const old = nowSec() - 40 * DAY
+    const db = join(cfg.hermes.data, "state.db")
+    hermesDb(db, [
+      ["a", null, "cron", old],
+      ["a1", "a", "cron", old],
+      ["b", null, "api", old],
+      ["linked-1", null, "api", old],
+    ])
+    const state = { linked: "linked-1\nghost\n" as string | null }
+    box.builtin("linked-sessions", () => (state.linked === null ? { code: 1, stderr: "db down" } : { stdout: state.linked }))
+    const drop = (...ids: string[]) => {
+      const d = new DatabaseSync(db)
+      for (const id of ids) d.prepare("DELETE FROM sessions WHERE id = ?").run(id)
+      d.close()
+    }
+    const sent: string[][] = []
+    box.builtin("hermes-delete", ({ args }) => {
+      sent.push(args)
+      return (opts.remove ?? ((session) => drop(session, `${session}1`)))(args[1], drop) ?? {}
+    })
+    const run = (args: string[]) => box.run("remote_delete", ["hermes", "--config", cfgFile, ...args], { env: box.env(LOCKED) })
+    const profile = (name: string) => join(cfg.hermes.data, "profiles", name, "state.db")
+    return { box, state, sent, run, profile, old }
+  }
+
+  test("미리 보기는 삭제 명령을 부르지 않고, 지운 뒤에는 세션 DB 에 있던 연결 세션만 센다", () => {
+    const h = setup()
+    assert.deepEqual(h.run(dryArgs(h.box, "default:a")), { code: 0, stdout: "지울 것 default:a\n", stderr: "" })
+    assert.deepEqual(h.sent, [])
+    const r = h.run(applyArgs(h.box, "default:a"))
+    assert.equal(r.code, 0, r.stderr)
+    assert.match(r.stdout, /연결된 세션 1개가 모두 남음/)
+    assert.deepEqual(h.sent, [["default", "a"]])
+  })
+
+  test("꼴이 틀린 항목은 거부하고, 그 profile 에서 후보가 아닌 세션은 건너뛰며, 나머지는 지운다", () => {
+    const h = setup()
+    hermesDb(h.profile("p1"), [["z", null, "cron", h.old]])
+    const r = h.run(applyArgs(h.box, "a", ":a", "p1:b", "default:a"))
+    assert.equal(r.code, 1)
+    assert.equal(r.stderr, "거부 a: PROFILE:SESSION 꼴이 아니다\n거부 :a: PROFILE:SESSION 꼴이 아니다\n")
+    assert.match(r.stdout, /^건너뜀 p1:b: .*\n지움 default:a\n/)
+    assert.deepEqual(h.sent, [["default", "a"]])
+    const only = setup()
+    assert.equal(only.run(applyArgs(only.box, "a")).code, 1)
+  })
+
+  test("고른 profile 의 세션 DB 를 읽지 못하면 남은 것을 모두 지우지 않고, 지운 뒤 읽지 못한 DB 가 있으면 확인하지 못했다고 알린다", () => {
+    const h = setup()
+    write(h.profile("bad"), "not a database")
+    const first = h.run(applyArgs(h.box, "bad:x", "default:a"))
+    assert.equal(first.code, 1)
+    assert.match(first.stderr, /^다시 읽기 실패로 남은 2개를 지우지 않는다: .+\n$/)
+    assert.equal(first.stdout, "")
+    assert.deepEqual(h.sent, [])
+    const after = h.run(applyArgs(h.box, "default:a"))
+    assert.equal(after.code, 1)
+    assert.match(after.stderr, /지운 뒤 확인하지 못함: Hermes 세션 DB 를 읽지 못함/)
+  })
+
+  test("삭제 명령이 실패하면 지웠다고 하지 않고 1 로 끝나며 나머지를 계속 지운다", () => {
+    const h = setup({ remove: (session, drop) => (session === "a" ? { code: 1, stderr: "locked\n" } : drop(session)) })
+    assert.deepEqual(h.run(applyArgs(h.box, "default:a")), { code: 1, stdout: "", stderr: "실패 default:a: locked\n" })
+    const r = h.run(applyArgs(h.box, "default:a", "default:b"))
+    assert.equal(r.code, 1)
+    assert.match(r.stdout, /^지움 default:b\n/)
+  })
+
+  test("지우는 동안 연결된 세션이 사라졌거나 연결 목록을 다시 읽지 못하면 1 로 끝나고 알린다", () => {
+    for (const [lost, linked, why] of [
+      // 지우기 전에 연결돼 있던 세션
+      ["linked-1", "", "연결된 세션이 사라짐 1개: linked-1\n"],
+      // 지우는 동안 연결된 세션
+      ["b", "linked-1\nb\n", "연결된 세션이 사라짐 1개: b\n"],
+      ["a1", null, "지운 뒤 확인하지 못함: assistant 연결 세션 조회 실패(종료 코드 1): db down\n"],
+    ] as const) {
+      const h = setup({
+        remove: (session, drop) => {
+          drop(session, "a1", lost)
+          h.state.linked = linked
+        },
+      })
+      const r = h.run(applyArgs(h.box, "default:a"))
+      assert.equal(r.code, 1, r.stdout)
+      assert.equal(r.stderr, why)
+    }
   })
 })

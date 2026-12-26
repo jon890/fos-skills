@@ -1,11 +1,13 @@
 // survey_plugin_cache 와 delete_plugin_cache 의 명령 경계 테스트. 임시 홈의 플러그인 캐시만 쓰고, ps 는 가짜다.
 
 import assert from "node:assert/strict"
-import { existsSync, mkdirSync, readFileSync, realpathSync, rmSync, symlinkSync, utimesSync } from "node:fs"
+import { existsSync, mkdirSync, readFileSync, realpathSync, renameSync, rmSync, symlinkSync, utimesSync } from "node:fs"
 import { join } from "node:path"
 import { describe, test } from "node:test"
+import { pruneOldVersions, type PruneOptions } from "../scripts/delete_plugin_cache.ts"
 import { sessionStarts } from "../scripts/lib/plugin_cache.ts"
-import { Sandbox, write } from "./helpers.ts"
+import { Sandbox, withUndeletable, write } from "./helpers.ts"
+import { withHost } from "./host.ts"
 
 const OLD = Date.now() / 1000 - 7 * 86400
 
@@ -272,6 +274,178 @@ describe("delete_plugin_cache", () => {
     const done = del([], bad)
     assert.equal(done.code, 2)
     assert.ok(done.stderr.includes("형식이 아니다"), done.stderr)
+    assert.equal(box.run("delete_plugin_cache").code, 2)
+  })
+
+  test("값 하나만 꼴이 틀려도 앞의 폴더까지 지우지 않는다", () => {
+    const { version, record, survey, del, items, out } = setup()
+    const old = version("mkt/tool/1.0.0")
+    record({})
+    assert.equal(survey().code, 0)
+    const [item] = items()
+    // JSON 의 1e999 는 유한한 수가 아니다
+    const wrong = ["path", "cache", "marketplace", "plugin", "name", "dev", "ino", "birthtime_ns"]
+      .map((key) => [key, "1"])
+      .concat([
+        ["size_bytes", '"x"'],
+        ["size_bytes", "1e999"],
+      ])
+    for (const [key, value] of wrong) {
+      write(out, JSON.stringify({ items: [item, { ...item, [key]: "@" }] }).replace('"@"', value))
+      const done = del(["--apply"])
+      assert.equal(done.code, 2, `${key}=${value}: ${done.stdout}`)
+      assert.ok(existsSync(old), `${key}=${value}`)
+    }
+  })
+
+  test("찾은 캐시가 아닌 곳, 폴더 이름이 아닌 값, dev 나 ino 하나만 다른 폴더는 지우지 않는다", () => {
+    const { box, cache, real, version, record, survey, del, items, out } = setup()
+    const old = version("mkt/tool/1.0.0")
+    record({})
+    assert.equal(survey().code, 0)
+    const [item] = items()
+    // 같은 폴더를 다른 캐시 경로로 준다. 식별 값은 모두 맞다
+    const other = join(box.root, "other")
+    symlinkSync(real, other)
+    for (const [change, why] of [
+      [{ cache: other, path: join(other, "mkt/tool/1.0.0") }, "지금 이 맥의 플러그인 캐시가 아니다"],
+      [{ marketplace: "mkt/tool", plugin: "1.0.0", name: ".", path: `${real}/mkt/tool/1.0.0/.` }, "을 가리키지 않는다"],
+      [{ plugin: "tool/1.0.0", name: "..", path: `${real}/mkt/tool/1.0.0/..` }, "을 가리키지 않는다"],
+      [{ dev: "1" }, "조사 때와 다른 폴더다"],
+      [{ ino: "1" }, "조사 때와 다른 폴더다"],
+    ] as const) {
+      write(out, JSON.stringify({ items: [{ ...item, ...change }] }))
+      const done = del(["--apply"])
+      assert.equal(done.code, 0, done.stderr)
+      assert.ok(done.stdout.includes("[유지]") && done.stdout.includes(why), done.stdout)
+      assert.ok(existsSync(join(cache, "mkt/tool/1.0.0/file.bin")), JSON.stringify(change))
+    }
+    assert.ok(existsSync(old))
+  })
+
+  test("조사 뒤 플러그인 폴더가 캐시 밖을 가리키는 링크로 바뀌면 지우지 않는다", () => {
+    const { box, real, version, record, survey, del } = setup()
+    version("mkt/tool/1.0.0")
+    record({})
+    assert.equal(survey().code, 0)
+    // 폴더를 옮겨 dev, ino, 생성 시각은 그대로다
+    const moved = join(box.root, "moved")
+    renameSync(join(real, "mkt/tool"), moved)
+    symlinkSync(moved, join(real, "mkt/tool"))
+    const done = del(["--apply"])
+    assert.ok(done.stdout.includes("링크이거나 링크를 거친 경로다"), done.stdout)
+    assert.ok(existsSync(join(moved, "1.0.0/file.bin")))
+  })
+
+  test("이미 없는 폴더는 남긴 것으로, 지우지 못한 폴더는 실패로 세어 1 로 끝나고 오래된 임시 폴더까지 계속 지운다", () => {
+    const { version, record, survey, del } = setup()
+    const [gone, stuck] = [version("mkt/tool/1.0.0"), version("mkt/tool/1.1.0", 1024)]
+    const removed = [version("mkt/tool/1.2.0", 1024), version("mkt/tool/1.3.0.tmp~aaaa", 1024)]
+    record({})
+    assert.equal(survey().code, 0)
+    rmSync(gone, { recursive: true })
+    const done = withUndeletable(stuck, () => del(["--apply"]))
+    assert.equal(done.code, 1, done.stderr)
+    assert.ok(done.stdout.startsWith("## 실행\n") && done.stdout.includes(`${gone}  이미 없다\n`), done.stdout)
+    assert.ok(done.stdout.endsWith("\n## 합계\n   2개     2.0KB  삭제\n   1개     1.0KB  실패\n   1개    100.0B  유지\n"), done.stdout)
+    assert.ok(existsSync(stuck) && !removed.some((path) => existsSync(path)))
+  })
+})
+
+describe("pruneOldVersions", () => {
+  const NOW = Date.now() / 1000
+
+  function prune() {
+    const s = setup()
+    const retired = join(s.box.root, "state", "retired.json")
+    const run = (options: Partial<PruneOptions> = {}) =>
+      pruneOldVersions([s.plugins], { marketplace: "mkt", plugin: "tool", allRoots: [], readPs: () => "", sessions: () => [], now: NOW, retiredFile: retired, ...options })
+    return { ...s, retired, run }
+  }
+
+  test("고른 마켓과 플러그인의 버전 폴더만 지우고 임시 폴더와 설치 기록 버전은 남긴다", () => {
+    const s = prune()
+    const old = s.version("mkt/tool/1.0.0")
+    const kept = [s.version("mkt/tool/2.0.0"), s.version("mkt/other/1.0.0"), s.version("mkt2/tool/1.0.0"), s.version("mkt/tool/1.1.0.tmp~aaaa")]
+    s.record({ "tool@mkt": "2.0.0" })
+    assert.deepEqual(s.run({ retiredFile: undefined }), { removed: 1, bytes: 100, failed: 0 })
+    assert.ok(!existsSync(old) && kept.every((path) => existsSync(path)))
+  })
+
+  test("다른 설정 폴더의 설치 기록이 가리키는 버전도 남긴다", () => {
+    const s = prune()
+    const old = s.version("mkt/tool/1.0.0")
+    s.record({})
+    const elsewhere = join(s.box.root, "profile", "plugins")
+    write(join(elsewhere, "installed_plugins.json"), JSON.stringify({ plugins: { "tool@mkt": [{ version: "1.0.0" }] } }))
+    assert.deepEqual(s.run({ allRoots: [elsewhere] }), { removed: 0, bytes: 0, failed: 0 })
+    assert.ok(existsSync(old))
+    // 갱신한 폴더의 설치 기록은 allRoots 에 없어도 읽는다
+    s.record({ "tool@mkt": "1.0.0" })
+    assert.equal(s.run({ allRoots: [] }).removed, 0)
+    assert.ok(existsSync(old))
+  })
+
+  // 플러그인 자동 갱신은 이 꼴로 부른다. 쓰는 버전을 넘기지 않고 이 컴퓨터에서 찾게 한다
+  test("설정 폴더, 프로세스, 세션을 넘기지 않으면 직접 찾아 쓰는 버전을 남기고, ps 가 실패하면 지우지 않는다", () => {
+    const s = prune()
+    const versions = ["1.0.0", "1.1.0", "1.2.0"].map((v) => s.version(`mkt/tool/${v}`))
+    const [old, used, elsewhere] = versions
+    s.record({})
+    let [commands, sessions] = [`  101 node ${used}/run.js\n`, "  102 01:00 claude\n"]
+    let failing = ""
+    s.box.builtin("ps", ({ args }) => (args.at(-1)!.includes(failing || "없음") ? { code: 1 } : { stdout: args.at(-1)!.includes("etime=") ? sessions : commands }))
+    const env = s.box.env({ CLAUDE_CONFIG_DIR: join(s.box.root, "profile") })
+    write(join(s.box.root, "profile/plugins/installed_plugins.json"), JSON.stringify({ plugins: { "tool@mkt": [{ version: "1.2.0" }] } }))
+    const run = () => withHost(() => pruneOldVersions([s.plugins], { marketplace: "mkt", plugin: "tool", retiredFile: s.retired }), { env }).value
+    // 1분 전에 뜬 세션이 방금 빠진 버전을 읽고 있을 수 있다
+    assert.equal(run().removed, 0)
+    sessions = ""
+    for (failing of ["command=", "etime="]) assert.throws(run, /ps/)
+    assert.ok(versions.every((path) => existsSync(path)))
+    failing = ""
+    assert.equal(run().removed, 1)
+    assert.deepEqual(
+      [old, used, elsewhere].map((path) => existsSync(path)),
+      [false, true, true],
+    )
+    commands = ""
+    assert.equal(run().removed, 1)
+    assert.ok(!existsSync(used) && existsSync(elsewhere))
+  })
+
+  test("지우지 못한 폴더는 failed 로, 재확인에서 남긴 폴더는 어느 쪽으로도 세지 않는다", () => {
+    const s = prune()
+    const [stuck, changed, old] = [s.version("mkt/tool/1.0.0"), s.version("mkt/tool/1.1.0"), s.version("mkt/tool/1.2.0")]
+    s.record({})
+    const remove = (path: string) => {
+      if (path === stuck) {
+        // 앞의 폴더를 지우는 사이에 뒤의 폴더가 다시 만들어진다
+        renameSync(changed, join(s.box.root, "before"))
+        s.version("mkt/tool/1.1.0")
+        throw Object.assign(new Error("EPERM"), { code: "EPERM" })
+      }
+      rmSync(path, { recursive: true })
+    }
+    assert.deepEqual(s.run({ remove }), { removed: 1, bytes: 100, failed: 1 })
+    assert.ok(existsSync(stuck) && existsSync(changed) && !existsSync(old))
+  })
+
+  test("빠진 시각 기록이 없거나 깨졌거나 숫자가 아니면 지금 빠진 것으로 보고 남긴다", () => {
+    const s = prune()
+    const old = s.version("mkt/tool/1.0.0")
+    s.record({})
+    // 세션이 하루 전부터 떠 있다. 그보다 먼저 빠진 기록이 있어야 지운다
+    const sessions = () => [NOW - 86400]
+    const body = (at: string) => `{${JSON.stringify(old)}: ${at}}`
+    for (const text of [null, "{broken", "null", "1", `[${body("1")}]`, body('"1"'), body("null"), body("-1e999")]) {
+      if (text !== null) write(s.retired, text)
+      assert.equal(s.run({ sessions }).removed, 0, String(text))
+      assert.ok(existsSync(old), String(text))
+      assert.deepEqual(JSON.parse(readFileSync(s.retired, "utf8")), { [old]: NOW }, String(text))
+    }
+    write(s.retired, body("1"))
+    assert.equal(s.run({ sessions }).removed, 1)
   })
 })
 

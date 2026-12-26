@@ -77,6 +77,11 @@ describe("프로세스 종료", () => {
       assert.ok(done.stdout.includes(why), done.stdout)
       assert.deepEqual(s.killed, [])
     }
+    // 목록을 읽지 못하면 고른 프로세스마다 남겼다고 알린다
+    const s = setup()
+    s.survey()
+    s.set(null)
+    assert.equal(s.end("--pid", "900001", "--pid", "900100", "--apply").stdout.split("프로세스 목록을 확인하지 못함").length, 3)
   })
 
   test("현재 세션과 조상은 목록에 쓰지 않고, 목록에 있어도 끝내지 않는다", () => {
@@ -90,6 +95,29 @@ describe("프로세스 종료", () => {
     write(s.json, JSON.stringify({ processes: [{ pid: parent.pid, started: START, command: parent.command, group: null }] }))
     const done = s.end("--pid", String(parent.pid), "--apply")
     assert.ok(done.stdout.includes("현재 세션이나 그 조상이다"), done.stdout)
+    assert.deepEqual(s.killed, [])
+  })
+
+  test("이 명령 자신과 1번 프로세스는 조상 목록에 없어도 끝내지 않는다", () => {
+    for (const pid of [process.pid, 1]) {
+      const s = setup([{ pid, command: "claude" }])
+      write(s.json, JSON.stringify({ processes: [{ pid, started: START, command: "claude", group: null }] }))
+      const done = s.end("--pid", String(pid), "--apply")
+      assert.ok(done.stdout.includes("현재 세션이나 그 조상이다"), done.stdout)
+      assert.deepEqual(s.killed, [])
+    }
+  })
+
+  test("값 하나만 꼴이 틀려도 고른 프로세스까지 끝내지 않는다", () => {
+    const s = setup()
+    const good = { pid: SESSION.pid, started: START, command: SESSION.command, group: null }
+    for (const bad of [null, { ...good, pid: 1.5 }, { ...good, started: 1 }, { ...good, started: "" }, { ...good, command: 1 }, { ...good, command: "" }, { ...good, group: "1" }]) {
+      write(s.json, JSON.stringify({ processes: [good, bad] }))
+      const done = s.end("--pid", "900001", "--apply")
+      assert.equal(done.code, 2, JSON.stringify(bad))
+      assert.ok(done.stderr.includes("--process-json-out 형식이 아니다"), done.stderr)
+    }
+    assert.equal(s.box.run("end_processes").code, 2)
     assert.deepEqual(s.killed, [])
   })
 
@@ -122,6 +150,9 @@ describe("프로세스 종료", () => {
       s.killed,
       logins.slice(1).map((l) => ["-TERM", String(l.pid)]),
     )
+    // 사용자가 PID 로 고르면 자손에 세션이 있어도 끝낸다
+    s.end("--pid", String(logins[0].pid), "--apply")
+    assert.deepEqual(s.killed.at(-1), ["-TERM", String(logins[0].pid)])
   })
 
   test("공백이 든 경로의 claude 와 node 로 돌린 codex 도 세션으로 보고 --group 으로 끝내지 않는다", () => {
@@ -185,7 +216,34 @@ describe("프로세스 종료", () => {
     s.box.builtin("kill", () => ({}))
     const done = s.end("--pid", "900001", "--apply")
     assert.equal(done.code, 1)
-    assert.ok(done.stdout.includes("신호 보냄 1개, 아직 남음 1개"), done.stdout)
+    assert.ok(done.stdout.includes("신호 보냄 1개, 아직 남음 1개, 같은 명령의 다른 프로세스 0개"), done.stdout)
+  })
+
+  test("신호를 보내지 못한 프로세스는 실패로 알리고 나머지를 계속 끝낸다", () => {
+    const s = setup()
+    s.survey()
+    s.box.builtin("kill", ({ args }) => {
+      if (args[1] === "900001") return { code: 1, stderr: "not permitted\n" }
+      s.set(helpers.slice(1))
+      return {}
+    })
+    const one = s.end("--pid", "900001", "--apply")
+    assert.deepEqual([one.code, one.stdout], [1, `## 실행\n[실패]  900001  not permitted  ${SESSION.command}\n`])
+    const both = s.end("--pid", "900001", "--pid", "900100", "--apply")
+    assert.equal(both.code, 1)
+    assert.ok(both.stdout.endsWith(`[종료 신호]  900100  ${HELPER}\n\n신호 보냄 1개, 아직 남음 0개, 같은 명령의 다른 프로세스 9개(조사 뒤 떴거나 고르지 않은 것)\n`), both.stdout)
+  })
+
+  test("신호를 보낸 뒤 목록을 읽지 못하면 끝났다고 하지 않고 1 이다", () => {
+    const s = setup()
+    s.survey()
+    s.box.builtin("kill", () => {
+      s.set(null)
+      return {}
+    })
+    const done = s.end("--pid", "900001", "--apply")
+    assert.equal(done.code, 1)
+    assert.ok(done.stdout.endsWith("\n신호 뒤 남은 프로세스를 확인하지 못함\n"), done.stdout + done.stderr)
   })
 
   test("시작 시각을 읽지 못하면 목록을 쓰지 않는다", () => {
