@@ -353,13 +353,19 @@ test("기준 커밋에 있던 틀린 행도 자리를 옮기면 이번에 바꾼
 test("유효한 ID 행이 있는 표에서 ID 로 읽히지 않는 행을 고칠 꼴과 함께 막는다", () => {
   const added = (row: string) => check(edited(VALID_REQ, /(?<=\| REQ2 .*\n)/, `${row}\n`), DESIGN)
   for (const id of ["req3", "REQ 3", "**REQ3**", "`REQ3`", "RQ3", "3", "", "신규"])
-    refused(added(`| ${id} | 알림 | |`), /[0-9]+행: ID 로 읽을 수 없어 검사하지 못하는 행이다\(.*\)\. 첫 칸을 꾸밈 없이 `REQ1` 꼴의 쓰지 않은 번호로 적는다/)
+    refused(added(`| ${id} | 알림 | |`), /[0-9]+행: ID 로 읽을 수 없어 검사하지 못하는 행이다\(.*\)\. 첫 칸을 꾸밈 없이 `REQ1` 꼴의 쓰지 않은 번호로 적는다\. .* 번호를 달 행이 아니면 표 밖에 적는다/)
   for (const id of ["decision3", "**DECISION3**", "DECISION 3"]) {
     const row = `| ${id} | 알림 | 미정 | 작성자 | 관례 |\n`
     refused(check(VALID_REQ + row), /행이다\(.*\)\. 첫 칸을 꾸밈 없이 `DECISION1` 꼴/)
     const table = `## 결정\n| ID | 결정 | 답 | 누가 | 근거 |\n| --- | --- | --- | --- | --- |\n| DECISION1 | 저장 | 한다 | 작성자 | 관례 |\n${row}`
     refused(check(VALID_REQ, edited(DESIGN, /## 결정\n[\s\S]*$/, table)), /첫 칸을 꾸밈 없이 `DECISION1` 꼴/)
   }
+})
+
+test("설계의 검증 전략처럼 ID 를 정하지 않는 절의 표는 ID 로 읽히지 않는 행이 있어도 막지 않는다", () => {
+  const table = "\n| 요구사항 | 확인 |\n| --- | --- |\n| REQ1 | 단위 테스트 |\n| 전체 | 수동 확인 |\n"
+  const done = check(VALID_REQ, edited(DESIGN, /## 검증 전략\n/, `## 검증 전략\n${table}\n`))
+  assert.equal(done.code, 0, done.stdout)
 })
 
 test("머리 행, 구분 행, 빈 행과 ID 를 적는 표가 아닌 표는 ID 를 요구하지 않는다", () => {
@@ -452,6 +458,9 @@ test("칸 전체가 미정인 요구사항과 인수 조건만 막는다", () =>
   const table = (header: string, cells: string) => check(edited(VALID_REQ, /\| ID \| 요구사항[\s\S]*?부작용 없음 \|\n/, `${header}\n|${" --- |".repeat(header.split("|").length - 2)}\n${cells}\n`))
   refused(table("| ID | 요구사항 | 순서 | 인수 조건 |", "| REQ1 | 취소 | 1 | 미정 |"), /REQ1: 요구사항이나 인수 조건을 정하지 않았다/)
   assert.equal(table("| ID | 요구사항 | 순서 | 인수 조건 |", "| REQ1 | 취소 | 미정 | 멈춘다 |").code, 0)
+  const template = "| ID | 요구사항 | 관측할 인수 조건 |"
+  refused(table(template, "| REQ1 | 취소 | 미정 |"), /REQ1: 요구사항이나 인수 조건을 정하지 않았다/)
+  refused(table(template, "| REQ1 | TBD | 멈춘다 |"), /REQ1: 요구사항이나 인수 조건을 정하지 않았다/)
   assert.equal(table("| ID | 상위 요구사항 | 요구사항 | 인수 조건 |", "| REQ1 | 미정 | 취소 | 멈춘다 |").code, 0)
   for (const header of ["| ID | 우선순위 | 기능 요구사항 | 인수 조건 |", "| ID | 우선순위 | **요구사항** | 인수 조건 |"]) assert.equal(table(header, "| REQ1 | 미정 | 취소 | 멈춘다 |").code, 0, header)
   assert.equal(table("| ID | 요구사항 | 우선순위 | 완료 조건 |", "| REQ1 | 취소 | 미정 | 멈춘다 |").code, 0)

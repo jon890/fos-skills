@@ -185,7 +185,12 @@ function unreadableIdRows([header, delimiter, ...body]: ShapeRow[], valid: RegEx
   for (const { lineNo, line, cells } of body) {
     const [id] = cells
     if (cells.length !== header.cells.length || valid.test(id) || like.test(id) || isDelimiter(cells) || cells.every((cell) => cell === "")) continue
-    rowProblem(problems, scope, line, `${lineNo}행: ID 로 읽을 수 없어 검사하지 못하는 행이다(${id || "빈칸"}). 첫 칸을 꾸밈 없이 \`${example}\` 꼴의 쓰지 않은 번호로 적는다`)
+    rowProblem(
+      problems,
+      scope,
+      line,
+      `${lineNo}행: ID 로 읽을 수 없어 검사하지 못하는 행이다(${id || "빈칸"}). 첫 칸을 꾸밈 없이 \`${example}\` 꼴의 쓰지 않은 번호로 적는다. 묶음 제목, 소계, 다른 결정의 링크처럼 번호를 달 행이 아니면 표 밖에 적는다`,
+    )
   }
 }
 
@@ -500,7 +505,8 @@ export function checkSpec(rawText: string, draft = false, warnings?: string[], p
   let columns: number[] = []
   for (const cells of tableRows(requirements)) {
     if (cells.length === 0 || !ID.test(cells[0])) {
-      const named = ["요구사항", "인수 조건"].map((name) => cells.indexOf(name))
+      // 스펙 양식의 머리는 `관측할 인수 조건` 이다
+      const named = [cells.indexOf("요구사항"), cells.findIndex((cell) => cell === "인수 조건" || cell === "관측할 인수 조건")]
       if (!named.includes(-1)) columns = named
       continue
     }
