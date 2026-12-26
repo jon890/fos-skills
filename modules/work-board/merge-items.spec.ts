@@ -17,8 +17,10 @@ beforeEach(() => {
 afterEach(() => rmSync(dir, { recursive: true, force: true }))
 
 const line = (text: string, done = false) => ({ text, done })
+
 const item = (id: string, rest: Record<string, unknown> = {}): Item =>
   ({ id, title: `${id} 제목`, status: "doing", createdAt: "2026-12-01T09:00:00+09:00", details: [line("1. PR #5 머지")], ...rest }) as Item
+
 const save = (...items: Item[]) => writeFileSync(file, JSON.stringify({ items }))
 const ids = () => readBoard(file).items.map((one) => one.id)
 const swap = (from: Item[], to: { item: Item; at?: number }[], loose = false) => transact(file, () => [{ kind: "swap", from, to, loose }])
@@ -158,6 +160,7 @@ const bundle = (parts: [Item, Parameters<typeof mergeBundle>[0][number]["link"]]
     title,
     new Set(["PR 머지"]),
   )
+
 const stepTexts = (merged: Item) => stepsOf(merged).steps.map((step) => step.text)
 
 test("묶을 때 PR 이 없는 항목의 기본 머지 단계는 빼고 제목을 단계로 두며, 고친 머지 단계는 할 일로 남긴다", () => {

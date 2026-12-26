@@ -63,11 +63,13 @@ const queue = async () => {
   const row = waitRow("a", world.repo, { spec: cloudSpec(world.repo, "a"), args: ["--spec", "a.md", "--name", "a"], cloud: { key: null, issue: null } })
   await editLaunchWaits(world.repo, (rows) => void rows.push(row))
 }
+
 const start = async () => {
   started++
   await during()
   return result
 }
+
 const tick = () =>
   world.run(() =>
     retryLaunchWaits(world.repo, "run_a", {
@@ -82,6 +84,7 @@ const tick = () =>
       cloud: { start },
     }),
   )
+
 const record = () => cloudRecords(world.repo)[0]
 const waiting = () => launchWaits(world.repo).map((row) => row.id)
 
@@ -264,6 +267,7 @@ for (const [name, make] of [
 // 기준 브랜치의 기능 문서. known 은 주 checkout 이 받아 둔 것이고 fresh 는 복사본이 새로 받은 것이다
 const FEATURE = "docs/features/pay"
 const DOCS = { [`${FEATURE}/spec.md`]: "# 결제\n\n확인: 2026-12-24\n", [`${FEATURE}/design.md`]: "# 설계\n" }
+
 async function queueStage(known: Record<string, string>, fresh: Record<string, string>, only = false) {
   const answers = world.extra!
   const clone = cloudClone("octo/app")
@@ -281,6 +285,7 @@ async function queueStage(known: Record<string, string>, fresh: Record<string, s
   const row = waitRow("a", world.repo, { spec, args: ["--spec", "a.md", "--name", "a"], cloud: { key: null, issue: null }, ...(only ? { cloudOnly: true as const } : {}) })
   await editLaunchWaits(world.repo, (rows) => void rows.push(row))
 }
+
 const dispatchOnce = async (run: (input: StartInput) => Promise<CloudStart>) => {
   const held = (ensure("queue", world.repo), acquireQueueLock(replayLock(world.repo))!)
   await world.run(() => startCloudWaits(world.repo, held, { now: () => world.now, start: run }))
@@ -386,11 +391,13 @@ test("맥에서 도는 작업과 경로가 겹치는 지시서는 막고, 검사
 })
 
 const ISSUE = "https://github.com/octo/app/issues/7"
+
 const board = (...items: Record<string, unknown>[]) =>
   writeFileSync(
     world.run(() => boardPath(world.repo)),
     JSON.stringify({ items }),
   )
+
 for (const [name, lines, extra] of [
   ["대기 항목에 적힌 보드 항목", ["cloud: true"], { item: "one" }],
   ["지시서가 적은 보드 항목", ["cloud: true", "board: { id: one }"], {}],
@@ -451,6 +458,7 @@ for (const [name, at, expected] of [
 }
 
 const gate = (count: number) => async () => ({ limit: 1, open: { count, branches: new Set<string>() }, recorded: new Set<string>(), live: new Set<string>() })
+
 const dispatchWith = async (deps: Parameters<typeof startCloudWaits>[2]) => {
   const held = (ensure("queue", world.repo), acquireQueueLock(replayLock(world.repo))!)
   await world.run(() => startCloudWaits(world.repo, held, { now: () => world.now, start, ...deps }))

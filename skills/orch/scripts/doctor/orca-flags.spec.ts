@@ -27,6 +27,7 @@ function reject(args: string[], message: string): void {
   const stdout = JSON.stringify({ ok: false, error: { code: "invalid_argument", message } })
   reportFailure(["orca", ...args], { code: 1, stdout, stderr: "", timedOut: false }, performance.now() + 60_000)
 }
+
 const rejectFrom = () => reject(["orchestration", "run-list", "--from", "term_secret"], "Unknown flag --from for command: orchestration run-list")
 
 type Command = { path: string[]; aliases: string[][]; flags: string[] }

@@ -28,6 +28,7 @@ const workersOf = (...handles: string[]) => ({
   args: ["worker-list"],
   stdout: JSON.stringify({ ok: true, result: { workers: handles.map((agentTerminalHandle) => ({ agentTerminalHandle, dispatchId: "ctx_test", runId: "run" })), page: {}, scope: { source: "all" } } }),
 })
+
 const runsOf = (...runs: [string, string][]) => ({ args: ["run-list"], stdout: JSON.stringify({ ok: true, result: { runs: runs.map(([id, coordinator_handle]) => ({ id, coordinator_handle })) } }) })
 
 before(() => {

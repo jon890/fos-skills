@@ -87,12 +87,15 @@ export function receivedCommon(worktree: string, repo: string, spec: string): st
 
 // 글에서 절대경로로 볼 낱말과, 그 낱말에서 문장 부호와 줄 번호를 뗀 경로. 복사와 besideWarnings 가 함께 쓴다
 const ABSOLUTE = "/[^\\s`'\"<>()[\\]]+"
+
 // roots 는 저장소와 지시서 폴더다. 그 경로에 공백이 있어도 거기서 시작하는 경로는 한 낱말로 읽는다
 function absoluteIn(roots: string[]): RegExp {
   const known = [...new Set(roots)].sort((a, b) => b.length - a.length).map((root) => root.replace(/[\\^$.*+?()[\]{}|]/g, "\\$&"))
   return new RegExp(`(?:${known.join("|")})?${ABSOLUTE}`, "g")
 }
+
 const pathOfToken = (token: string): string => token.replace(/[.,;:]$/, "").replace(/(?:#.*|:\d+(?::\d+)?)$/, "")
+
 // 낱말이 가리키는 경로. 그대로는 없고 뒤에 붙은 조사나 굵은 글씨 표시를 떼면 있으면 뗀 경로다
 function pathIn(token: string, exists: (path: string) => boolean): string {
   const plain = pathOfToken(token)

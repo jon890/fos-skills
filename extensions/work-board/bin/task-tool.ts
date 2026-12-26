@@ -12,6 +12,7 @@ const processIo: ToolIo = {
     process.stderr.write(text)
   },
 }
+
 export function main(argv: string[] = process.argv.slice(2), io: ToolIo = processIo): number {
   let repo: string | undefined
   try {
@@ -31,4 +32,5 @@ export function main(argv: string[] = process.argv.slice(2), io: ToolIo = proces
     return 0
   }
 }
+
 if (import.meta.main) process.exitCode = main()

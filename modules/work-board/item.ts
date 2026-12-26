@@ -68,6 +68,7 @@ export function prRowsRev(item: Record<string, unknown> | undefined): string {
 export function fieldText(value: unknown): string | null {
   return typeof value === "string" ? value || null : typeof value === "number" ? String(value) : null
 }
+
 export function itemTitle(item: Record<string, unknown>): string | null {
   return "title" in item ? fieldText(item.title) : String(item.id)
 }

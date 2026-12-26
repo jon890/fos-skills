@@ -27,10 +27,12 @@ function bundle(version: string): string {
   writeFileSync(join(root, ".claude-plugin/plugin.json"), JSON.stringify({ version }))
   return root
 }
+
 function install(root: string): void {
   mkdirSync(join(config, "plugins"), { recursive: true })
   writeFileSync(join(config, "plugins/installed_plugins.json"), JSON.stringify({ version: 2, plugins: { [PLUGIN]: [{ scope: "user", installPath: root }] } }))
 }
+
 const mark = (options: Parameters<typeof markSession>[1] = {}) => markSession(process.pid, { now: NOW, env: { CLAUDE_CONFIG_DIR: config }, dir, ...options })
 
 test("훅의 버전과 orch 가 고르는 설치본의 버전을 따로 적어, 훅만 새 버전인 세션을 알 수 있다", async () => {

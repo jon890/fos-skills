@@ -12,6 +12,7 @@ afterEach(() => {
 })
 
 let calls = 0
+
 function usage(args: string[], cwd: string) {
   return inProcess(
     async () => {
@@ -23,6 +24,7 @@ function usage(args: string[], cwd: string) {
     { now: Date.parse("2026-01-02T12:00:00Z"), env: { ORCH_DIR: undefined }, cwd },
   )
 }
+
 function repoWithCalls(name: string, count: number): string {
   const repo = join(tempDir("gh-usage-"), name)
   mkdirSync(join(repo, ".orch/state/gh/logs"), { recursive: true })

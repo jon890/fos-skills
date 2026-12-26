@@ -113,6 +113,7 @@ import {
 } from "../lib/coordinator/requests.ts"
 
 class Usage extends Error {}
+
 // 연동 JSON 의 실패. 표준 출력에 `{ "code": "...", "reason": "..." }` 한 줄을 쓰고 0 이 아닌 종료 코드로 끝난다. 해당 요청이 이미 있으면 id 를 더한다.
 //     REQUEST-USAGE                    인자나 결과 파일의 칸이 틀렸다. reason 에 틀린 칸과 허용 값이 있다
 //     REQUEST-UNKNOWN                  없는 번호이거나 최초로 보낸 저장소, Run 과 다르다

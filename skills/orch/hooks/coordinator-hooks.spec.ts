@@ -867,12 +867,14 @@ describe("block-broken-commit-subject", () => {
 
 // 가짜 orca 응답. worker-list 는 scope 와 page 를 함께 낸다.
 const envelope = (result: unknown) => JSON.stringify({ ok: true, result })
+
 const workerList = (rows: { handle: string; dispatch?: string }[], source: string, next?: string) =>
   envelope({
     workers: rows.map((r) => ({ agentTerminalHandle: r.handle, dispatchId: r.dispatch ?? null, terminalState: "active" })),
     scope: { source },
     page: next ? { nextCursor: next } : { nextCursor: null },
   })
+
 const terminalShow = (agentIdentity: string | null) => envelope({ terminal: { handle: "term_x", agentIdentity } })
 const runList = (ids: string[], next?: string) => envelope({ runs: ids.map((id, i) => ({ id, updated_at: `2026-10-2${i}T00:00:00Z` })), nextCursor: next ?? null })
 
@@ -895,6 +897,7 @@ const sendEnv = (orca: string, extra: Record<string, string> = {}) => ({
   ORCH_MACHINE_DIR: mkdtempSync(join(root, "machine-")),
   ...extra,
 })
+
 const argvs = (fake: FakeBin) => fake.calls().map((c) => c.argv.join(" "))
 
 describe("block-worker-terminal-send", () => {

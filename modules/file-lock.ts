@@ -9,6 +9,7 @@ import { closeSync, mkdirSync, openSync, readFileSync, renameSync, statSync, unl
 import { dirname } from "node:path"
 
 export class LockTimeout extends Error {}
+
 // pause 는 다시 시도하기 전에 기다리는 함수다. 테스트가 기다리는 사이에 다른 쓰기를 넣는 자리이고, 기본은 스레드를 재운다
 export type LockOptions = { waitMs?: number; staleMs?: number; pollMs?: number; pause?: (ms: number) => void }
 export type Lock = { file: string; held(): boolean }

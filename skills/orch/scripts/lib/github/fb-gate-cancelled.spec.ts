@@ -8,6 +8,7 @@ import type { HeadRun } from "../../core/checks.ts"
 
 const HEAD = "4e9f4c91"
 const url = (run: number, job: number) => `https://github.com/o/r/actions/runs/${run}/job/${job}`
+
 const row = (name: string, workflowName: string, conclusion: string | null, run: number, job: number, startedAt = "2026-12-04T07:39:48Z") => ({
   __typename: "CheckRun",
   name,
@@ -18,6 +19,7 @@ const row = (name: string, workflowName: string, conclusion: string | null, run:
   detailsUrl: url(run, job),
   headSha: HEAD,
 })
+
 const SIZE = 377227317
 const CI = 368770617
 

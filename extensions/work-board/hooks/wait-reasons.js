@@ -82,6 +82,7 @@ export function openPrRowTexts(item) {
 // 대기 사유로 보는 줄. 끝나지 않은 단계와, 끝나지 않은 참고 줄 가운데 기다림을 적은 줄이다
 const WAIT_WORDS = /대기|기다|회신/
 const waitRow = (row) => row.state === "now" || row.state === "todo" || (row.state === "note" && WAIT_WORDS.test(row.text))
+
 export function waitReasons(item) {
   return [
     ...stepRows(item)
@@ -101,6 +102,7 @@ const EXTERNAL_WORDS = /답|회신|배포|릴리스|외부/
 const INTERNAL_WORDS = /큐|체크|CI|차례|승인/i
 const external = (text) => EXTERNAL_WORDS.test(text) && !INTERNAL_WORDS.test(text)
 const DEPLOY_EVENTS = ["deploy", "release"]
+
 function externalStep(row) {
   const event = parseEventTag(row.raw)
   if ((event && DEPLOY_EVENTS.includes(event.event)) || DEPLOY_EVENTS.includes(stageTag(row.raw))) return true
@@ -108,6 +110,7 @@ function externalStep(row) {
   if (mark && mark.mark === "wait") return external(mark.condition ?? mark.body)
   return WAIT_WORDS.test(row.text) && external(row.text)
 }
+
 export function externalWaitReasons(item) {
   const steps = stepRowsWithRaw(item)
     .filter((row) => waitRow(row) && externalStep(row))

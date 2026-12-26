@@ -16,6 +16,7 @@ const FEATURE = "docs/features/demo"
 
 const ignore = (w: World, mac: Mac, id: string, pr: string) =>
   asMac(w, mac, () => updateFollowState(mac.repo, (state) => setRecord(state, id, pr, { state: "ignored", mergedAt: "", stages: [], notified: null })))
+
 const ignored = (w: World, mac: Mac, id: string) => asMac(w, mac, () => [...ignoredPrs(mac.repo, items(mac).find((item) => item.id === id) as { id: string })])
 
 // 연결 기록 파일의 글을 직접 쓴다

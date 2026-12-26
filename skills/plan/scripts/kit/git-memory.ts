@@ -80,9 +80,11 @@ class Refused extends Error {
     this.result = result
   }
 }
+
 const refuse = (code: number, stderr: string): never => {
   throw new Refused(fail(code, stderr))
 }
+
 const unsupported = (args: string[]): never => refuse(129, `git-memory: 지원하지 않는다: git ${args.join(" ")}\n`)
 
 export class MemoryGit {

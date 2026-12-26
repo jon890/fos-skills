@@ -32,6 +32,7 @@ const runner = (argv: string[], opts: RunOptions, refuse: Runner): RunResult => 
   if (argv[0] === "git" && argv.includes("ls-files")) return { code: 1, stdout: "", stderr: "", timedOut: false }
   return repoGit(refuse)(argv, opts)
 }
+
 // 진입점으로 orch 명령을 부른다. env 는 지금 환경 위에 덮는다
 async function orchCommand(args: string[], cwd: string, env: Record<string, string | undefined>) {
   const done = await withInprocReference(() =>

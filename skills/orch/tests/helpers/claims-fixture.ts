@@ -62,6 +62,7 @@ export async function inClaim<T>(f: ClaimFixture, action: () => T | Promise<T>):
 // 저장소 하나, 보드 항목 feat-a(이슈 연결), GitHub 메모리 모델의 상태 파일, self 가 있는 머신 정책. state 를 주면 그 상태 파일을 함께 쓴다.
 // env 의 GH 는 없는 경로라 포트를 거치지 않은 gh 호출은 실패한다
 export type ClaimFixture = { root: string; repo: string; board: string; state: string; env: NodeJS.ProcessEnv; git: MemoryGit; lock: ReturnType<typeof memoryLock>["lock"] }
+
 export function claimFixture(
   comments: Array<{ id?: number; login: string; body: string }> = [],
   extra: Partial<State> = {},

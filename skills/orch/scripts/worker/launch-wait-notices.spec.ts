@@ -39,6 +39,7 @@ beforeEach(() => {
 afterEach(() => world.close())
 
 const check = (conclusion: string, name = "test") => ({ __typename: "CheckRun", name, status: "COMPLETED", conclusion, workflowName: "ci", startedAt: "2026-12-24T00:00:00Z" })
+
 const pr = (...checks: unknown[]) => ({
   number: 3,
   author: { login: "octo" },
@@ -54,7 +55,9 @@ const pr = (...checks: unknown[]) => ({
   updatedAt: "",
   state: "OPEN",
 })
+
 const kinds = () => sent.map((one) => one.kind)
+
 async function ciTick(...checks: unknown[]): Promise<void> {
   world.github = memoryOf({
     state: {
@@ -102,6 +105,7 @@ const queue = (runs: string[], primary: string, row: Partial<LaunchWait>) =>
     const base = stepContext(context(world.repo, primary, undefined), 1, "all")
     return checkLaunchQueue({ ...base, primary, runs: runs.map((run) => ({ ...base.runs[0], run })) }, initialState())
   })
+
 // 띄우기 대기의 알림은 Run 마다 모아 두는 파일에 쌓인다
 const target = () => {
   const dir = join(world.repo, ".orch/state/notice-digest")
@@ -110,6 +114,7 @@ const target = () => {
     return existsSync(file) ? JSON.parse(readFileSync(file, "utf8")).items.map((item: { kind: string }) => [item.kind, run]) : []
   })
 }
+
 const outcome = { kind: "LAUNCH-WAIT-STARTED", text: "LAUNCHED ctx_1 /worktree" }
 
 test("기다리는 동안 다른 Run 이 메인을 넘겨받았으면 띄우기 결과를 지금 메인에 알린다", async () => {

@@ -31,6 +31,7 @@ const result = (value: unknown) => JSON.stringify({ ok: true, result: value })
 const PR = [{ number: 7, title: "제목", url: "https://x/7", headRefName: "feat/x" }]
 
 type Stage = { activity?: string; backgroundWait?: unknown }
+
 function setup(
   options: { status?: string; stage?: Stage; prs?: unknown[]; merged?: unknown[]; spec?: string; completion?: "none"; sendFail?: boolean; branch?: false; at?: string; showRun?: string } = {},
 ) {
@@ -68,9 +69,11 @@ function setup(
     },
   })
 }
+
 // orca 는 덧씌우기가 먼저 받고 나머지는 규칙이 받는다. gh 도 규칙이 받는다. git 은 저장소 위치만 답한다(이 폴더는 저장소 밖이다)
 const runner = (argv: string[], opts: RunOptions, refuse: Runner) => send.runner((args, o) => (args[0] === "orca" || args[0] === "gh" ? bins.run(args, o) : repoGit(refuse)(args, o)))(argv, opts)
 const run = (...args: string[]) => runIn(repo, ...args)
+
 async function runIn(cwd: string, ...args: string[]) {
   // lib/proc.ts 를 거치지 않는 git(modules/kit/git-exec.ts)도 띄우지 않는다. 보드 위치를 찾는 최상위 조회는 임시 폴더로 답해
   // 사용자 홈의 보드를 읽지 않게 하고, 그 밖의 호출은 기록해 아래에서 실패로 본다
@@ -86,6 +89,7 @@ async function runIn(cwd: string, ...args: string[]) {
   )
   return { code: done.code, stdout: done.stdout.trim(), stderr: done.stderr }
 }
+
 const sent = () => send.sent()
 // 후속 지시가 남긴 이력 줄(앞 dispatch d1 을 이어 받은 것)
 const followed = () => launchHistory(repo).filter((row) => row.retry_of === "d1")

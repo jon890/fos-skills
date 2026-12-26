@@ -17,6 +17,7 @@ import { VERIFICATION_HELP } from "../lib/help/verification.ts"
 import { writeTurn } from "../lib/queue/queue-turn.ts"
 
 const REASON = ["--reason", "결제 경로를 바꿨다"]
+
 const answers = (verdict: string, required: string, blocking: string, commit = COMMIT) => [
   "--commit",
   commit,
@@ -29,6 +30,7 @@ const answers = (verdict: string, required: string, blocking: string, commit = C
   "--evidence",
   "실행 기록",
 ]
+
 const PASS = answers("pass", "all", "none")
 const FAIL = answers("fail", "missing", "none")
 const FOUND = answers("fail", "all", "found")
@@ -36,6 +38,7 @@ const CANCEL = ["--cause", "unneeded", "--reason", "범위에서 뺐다"]
 
 const types = (w: VerificationWorld) => w.events().map((event) => event.type)
 const show = (r: InProcessResult) => `종료 코드 ${r.code}\n${r.stdout}${r.stderr}`
+
 function done(r: InProcessResult): string {
   assert.equal(r.code, 0, show(r))
   assert.deepEqual(r.spawned, [])
@@ -235,6 +238,7 @@ const overlapGit =
     if (line.includes("diff --no-renames -z --name-only")) return ok(line.endsWith(`${COMMIT} ${COMMIT}`) || (merged && line.endsWith(`${COMMIT} ${tree}`)) ? "" : "src/a.ts\0")
     return undefined
   }
+
 const CARRY_ON = JSON.stringify({ queue: { required: ["Tests"], verification_carry_over: { enabled: true, reverify_paths: ["src/auth/**"], reverify_labels: ["security"] } } })
 
 describe("조회", () => {

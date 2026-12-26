@@ -158,6 +158,7 @@ export function taskChip(item, tool) {
   if (!ref && !url) return null
   return { tag: (tool && tool.name) || (url ? taskTag(url) : "업무"), label: ref, href: url }
 }
+
 // 이슈를 연결한 항목의 맡은 쪽 칩. claim 칸(orch board claim 이 쓴 표시 글)을 그리고 이슈로 연결한다.
 // 판정 전이라 claim 칸이 없으면 「확인 전」 으로 그린다. 이슈 칸이 없는 항목은 칩이 없다
 export function claimChip(item) {
@@ -166,7 +167,9 @@ export function claimChip(item) {
   const claim = typeof item.claim === "string" && item.claim ? item.claim : "맡은 쪽 확인 전"
   return { tag: "이슈 #" + issue.replace(/.*\//, ""), label: claim, href: issue }
 }
+
 let taskTool = { root: "", name: null }
+
 async function loadTaskTool($, force = false) {
   const root = await boardRoot($)
   if (!force && taskTool.root === root) return
@@ -177,6 +180,7 @@ async function loadTaskTool($, force = false) {
     if (taskTool.root === root) taskTool.name = typeof result.name === "string" ? result.name : null
   } catch {}
 }
+
 const FILE_MS = 5000
 const LIVE_MS = 45000
 const WORKING_FRAME_MS = 120
@@ -653,9 +657,11 @@ export function foldLists(rows) {
 
 // 단계 줄의 표시 칸 폭과 그 칸에 그릴 표시. 본문의 앞 표시(✓ [x] [ ] ▶ ◇)는 이 칸으로 옮긴다
 export const STEP_MARK_WIDTH = 2
+
 export function stepMark(row) {
   return row.state === "done" ? "✓" : row.state === "now" ? "▶" : " "
 }
+
 const PROGRESS = /^\s*(\d+)\s*\/\s*(\d+)\s*$/
 
 // progress 가 「N/M」 이면 그 값을, 아니면 details 의 단계, 그것도 없으면 next 의 줄을 센다. 없으면 null
@@ -691,6 +697,7 @@ export function activityPrRows(item, root) {
 
 // PR 줄을 끼울 자리. 스펙과 설계 단계 줄 가운데 마지막 줄의 순서다(stepRows 의 인덱스). 없으면 -1 이라 맨 앞이다
 const DESIGN_STAGE = /^\d+[.)]?\s+(?:\[[^\]]*\]\s+)?기능 (?:spec|technical-design)(?:\s|:|$)/
+
 export function prRowsAfter(rows) {
   return rows.reduce((last, row, at) => (row.step && DESIGN_STAGE.test(stepBody(row.text)) ? at : last), -1)
 }
@@ -1211,6 +1218,7 @@ export function approvalWait(createdAt, now) {
 export function approvalKey(entry, action) {
   return "approval:" + entry.id + ":" + entry.version + ":" + action
 }
+
 const pressLabel = { approve: "승인을", revise: "고쳐 달라를", decline: "거절을" }
 const sameApproval = (a, b) => a.id === b.id && a.version === b.version
 
@@ -1288,6 +1296,7 @@ function github($, query) {
 // 상태 줄은 글이 바뀔 때만 보낸다. SDK(stream-json)로 실린 세션은 $.ui.status 마다 ui_status 메시지를 host 에 보내고,
 // 그 메시지를 그리지 못하는 host(Orca 의 채팅 view 등)에서는 같은 원문 JSON 줄이 5초마다 쌓인다
 let sentStatus
+
 function refreshStatus($) {
   if (approvalSelf.worker !== true) {
     const items = board && Array.isArray(board.items) ? board.items : []
@@ -1305,6 +1314,7 @@ function refreshStatus($) {
 // 정한 값을 세션 상태에 두어, 창 코드를 다시 로드해도 /cd 나 워크트리 이동을 따라가지 않는다. root() 가 없는 host 는 작업 폴더를 쓴다.
 const START_REF = { plugin: "fos-skills", key: "board-start" }
 let startDir = ""
+
 export async function startFolder($) {
   if (startDir) return startDir
   let dir = ""
@@ -1331,12 +1341,14 @@ export async function startFolder($) {
 let rootCwd = null
 let rootDir = ""
 let rootRetryAt = Infinity // git 조회가 실패했을 때 다시 찾을 시각. git 저장소가 아니거나 찾았으면 다시 찾지 않는다
+
 export function mainRoot(commonDir) {
   const dir = String(commonDir || "")
     .trim()
     .replace(/\/+$/, "")
   return dir.endsWith("/.git") ? dir.slice(0, -5) : ""
 }
+
 async function boardRoot($) {
   const cwd = await startFolder($)
   if (cwd !== rootCwd || now >= rootRetryAt) {
@@ -1357,6 +1369,7 @@ async function boardRoot($) {
 // orch 가 쓰는 보드 파일을 읽도록 경로를 bin/board-file.ts 에서 받는다. 설정이 바뀔 수 있어 LIVE_MS 마다 다시 받는다.
 // path 가 null 이면 명령이 실패해 기본 경로 목록에서 찾는다. error 는 finish.board 설정 오류다.
 let boardFile = { root: null, at: 0, path: null, error: "" }
+
 async function resolveBoardFile($, root) {
   if (boardFile.root === root && now - boardFile.at < LIVE_MS) return boardFile
   const next = { root, at: now, path: null, error: "" }

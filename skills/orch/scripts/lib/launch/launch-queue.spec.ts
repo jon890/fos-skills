@@ -65,12 +65,15 @@ afterEach(() => world.close())
 const waitFile = () => join(world.repo, ".orch/queue/launch-wait.json")
 const row = (id: string, extra: Partial<LaunchWait> = {}) => waitRow(id, world.repo, extra)
 const fill = (...rows: LaunchWait[]) => editLaunchWaits(world.repo, (all) => void all.splice(0, all.length, ...rows))
+
 const writeWaits = (text: string) => {
   mkdirSync(join(world.repo, ".orch/queue"), { recursive: true })
   writeFileSync(waitFile(), text)
 }
+
 const waits = () => launchWaits(world.repo)
 const ids = () => waits().map((one) => one.id)
+
 // 지시서를 쓰고 그 지시서의 띄우기 요청을 낸다
 const request = (name: string, extra: Partial<LaunchRequest> = {}, lines: string[] = []): LaunchRequest => ({
   command: "launch",
@@ -79,17 +82,21 @@ const request = (name: string, extra: Partial<LaunchRequest> = {}, lines: string
   cwd: world.repo,
   ...extra,
 })
+
 // 맥에 자리가 있다
 const room = (async () => ({ lease: { finish() {} } })) as unknown as typeof reserveWorker
 // 자리를 주고, 그 자리를 돌려받으면 알린다
 const counting = (finish: () => void) => (async () => ({ lease: { finish } })) as unknown as typeof reserveWorker
 const admit = (asked: LaunchRequest, reserve?: typeof reserveWorker) => world.run(() => admitLaunch(world.repo, asked, reserve))
+
 // 상주 루프가 이 항목을 다시 부른 실행
 const replay = (id: string, asked: LaunchRequest) => {
   process.env[REPLAY_ID] = id
   return admit(asked, room)
 }
+
 const place = (got: Awaited<ReturnType<typeof admitLaunch>>) => ("id" in got ? got.reason : "자리를 받았다")
+
 // 열린 PR 상한과 지금 열린 내 PR 의 브랜치
 function openPrs(limit: number, ...branches: string[]): void {
   world.config({ cloud: { enabled: true }, pipeline: { max_open_prs: limit, authors: ["octo"] } })
@@ -100,8 +107,10 @@ function openPrs(limit: number, ...branches: string[]): void {
     },
   })
 }
+
 const board = (...items: Record<string, unknown>[]) => writeFileSync(boardPath(world.repo), JSON.stringify({ items }))
 const items = () => (readBoard(boardPath(world.repo)) as Record<string, unknown>[]).map((item) => [item.id, item.status, item.branch])
+
 const handoff = (over: Record<string, unknown>) =>
   writeRecord(world.repo, {
     id: "ho-20261224000000-abcd",
@@ -122,6 +131,7 @@ async function raised(): Promise<string> {
   assert.deepEqual(items(), [["feat-a", "wait", "feat/a"]])
   return queued!.id
 }
+
 const drop = (id: string) => world.run(() => dropLaunchWait(world.repo, id))
 
 // ---- 빠진 작업의 보드 되돌리기 ----
@@ -335,8 +345,10 @@ const withLive = <T>(live: Record<string, string> | null, action: () => T): T =>
     return reply({ workers: live && Object.entries(live).map(([dispatchId, dispatchStatus]) => ({ dispatchId, taskId: dispatchId, dispatchStatus })), scope: { source: "flag" }, page: {} })
   }, action)
 }
+
 const startsFile = () => join(world.repo, ".orch/queue/open-pr-starts.json")
 const forgetStarts = () => writeFileSync(startsFile(), "[]")
+
 const launched = (dispatch: string, over: Partial<Parameters<typeof recordLaunch>[1]> = {}) =>
   recordLaunch(world.repo, { dispatch, worktree: join(world.root, dispatch), terminal: null, run: null, ...over })
 

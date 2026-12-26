@@ -22,6 +22,7 @@ beforeEach(() => {
 afterEach(() => rmSync(repo, { recursive: true, force: true }))
 
 const write = (text: string) => writeFileSync(join(repo, ".orch/state/cloud-sessions.json"), text)
+
 const view = async () => {
   const done = await inProcess(async () => main(["--repo", repo]), { cwd: repo, runner: repoRunner, env: { ORCH_DIR: undefined } })
   assert.equal(done.code, 0, done.stderr)

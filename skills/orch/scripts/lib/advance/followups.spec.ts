@@ -24,7 +24,9 @@ delete process.env.ORCH_DIR
 const refuse: Runner = (argv) => {
   throw new Error(`테스트는 프로세스를 띄우지 않는다: ${argv.join(" ")}`)
 }
+
 const answerGit = repoGit(refuse)
+
 // 테스트 몸통을 가짜 git 안에서 부른다. 저장소 위치 밖의 명령은 예외로 테스트를 실패시킨다
 function test(name: string, body: (t: TestContext) => unknown): void {
   nodeTest(name, (t) =>
@@ -51,6 +53,7 @@ function add(dir: string, pr: number, deploy: Followup["deploy"]): void {
 }
 
 type Sent = { run: string; text: string }
+
 function notifier(sent: Sent[], ok = true) {
   return (run: string, text: string) => {
     sent.push({ run, text })

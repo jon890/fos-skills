@@ -57,6 +57,7 @@ const rows = () => world.run(() => readBoard(boardPath(world.repo))) as Row[]
 // 단계가 바뀐 시각은 보드가 스스로 적는 칸이라 뺀다
 const settled = () => rows().map(({ stepAt: _stepAt, ...row }) => row)
 const seen = () => rows().map((row) => [row.id, row.status, row.branch])
+
 const request = (line = "new: true") => ({
   command: "launch" as const,
   spec: cloudSpec(world.repo, "a", { lines: ["cloud: true", `board: { ${line} }`] }),
@@ -64,13 +65,16 @@ const request = (line = "new: true") => ({
   cwd: world.repo,
   cloud,
 })
+
 const raise = (id?: string) => world.run(() => raiseCloudWaits(world.repo, (line) => void lines.push(line), { id }))
+
 // 띄우기가 대기 목록에 넣고 보드에 올리는 두 걸음
 async function register(line?: string): Promise<string> {
   const queued = await world.run(() => queueCloudFirst(world.repo, request(line)))
   await raise(queued!.id)
   return queued!.id
 }
+
 const tick = () =>
   world.run(() =>
     retryLaunchWaits(world.repo, "run_a", {
@@ -82,7 +86,9 @@ const tick = () =>
       cloud: { start: async () => start() },
     }),
   )
+
 const drop = (id: string) => world.run(() => dropLaunchWait(world.repo, id))
+
 const takeOnMac = async () => {
   const got = await world.run(() => admitLaunch(world.repo, request(), async () => ({ lease: { finish: () => {} } as never })))
   assert.ok("lease" in got, JSON.stringify(got))
@@ -254,6 +260,7 @@ const strictLock: Locker = async (file, fn) => {
     unlinkSync(held)
   }
 }
+
 const handoff = (state: string) =>
   writeRecord(world.repo, { id: "ho-20261224000000-abcd", role: "send", state, item: "a", branch: "feat/a", issue: ISSUE, recordedAt: new Date().toISOString() } as Parameters<typeof writeRecord>[1])
 

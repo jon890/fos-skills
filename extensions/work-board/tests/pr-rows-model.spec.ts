@@ -26,11 +26,13 @@ import { prRowsRev } from "../../../modules/work-board/item.ts"
 
 const entry = (number: number, name: string, predecessors: number[] = []): TableRow => ({ number, name, requirements: [`REQ${number}`], predecessors })
 const row = (over: Partial<PrRow>): PrRow => ({ id: "r1", number: 1, name: "저장", requirements: [], after: [], status: "계획 전", prs: [], ...over })
+
 const itemOf = (table: TableRow[], workers: Record<string, unknown>[] = []) => {
   const item: Record<string, unknown> = { id: "a", workers }
   applyTable(item, table, "c1")
   return item
 }
+
 const rowsOf = (item: Record<string, unknown>) => item["pr-rows"] as PrRow[]
 
 test("PR 줄 글은 PR 번호, 이름, 실제 PR, 상태 순이고 기다림이 없으면 기다림 칸이 없다", () => {

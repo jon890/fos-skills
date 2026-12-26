@@ -4,6 +4,7 @@ import { test } from "node:test"
 import { confirmDraft, planOf, propose, type Choice, type Evidence, type Item } from "./init.ts"
 
 const WHERE = { repo: "o/r", orchRoot: "/work/r" }
+
 const evidence = (over: Partial<Evidence> = {}): Evidence => ({
   workdir: "/work/r",
   ...WHERE,
@@ -16,6 +17,7 @@ const evidence = (over: Partial<Evidence> = {}): Evidence => ({
   state: { config: "missing", spec: "missing" },
   ...over,
 })
+
 const checks = (ev: Evidence): Item => propose(ev).items.find((item) => item.key === "required_checks")!
 
 function plan(ev: Evidence, pick: Partial<Record<Item["key"], { choice: Choice; value?: unknown }>>, changes: unknown[] = []) {

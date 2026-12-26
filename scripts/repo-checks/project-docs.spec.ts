@@ -10,6 +10,7 @@ import { adrViolations, compareDoc, type Kind, REQUIRED_ADR_ITEMS, REQUIRED_SECT
 const SPEC = join(import.meta.dirname, "..", "..", "skills", "spec")
 const FORMS = join(SPEC, "templates", "project-docs")
 const form = (name: string) => readFileSync(join(FORMS, `${name}.md`), "utf8")
+
 // 안내 주석 자리에 내용을 적고 예시 링크의 백틱을 벗긴다. 표시는 그대로 둔다
 const filled = (name: string) =>
   form(name)

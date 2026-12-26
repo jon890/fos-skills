@@ -7,8 +7,10 @@ import { machineGhDir, mergeMarks, rateLimitedAt, readMarks, UNKNOWN_RESET_MS } 
 
 const ONE = "repos/o/r/pulls/7"
 const seconds = (minutes: number) => Math.floor(Date.now() / 1000) + minutes * 60
+
 const headers = (remaining: number, reset: number, status = "403 Forbidden") =>
   `HTTP/2.0 ${status}\r\nX-Ratelimit-Limit: 5000\r\nX-Ratelimit-Remaining: ${remaining}\r\nX-Ratelimit-Reset: ${reset}\r\n\r\n{}`
+
 const plenty = (reset: number) => () => ({ resources: { graphql: { remaining: 4657, limit: 5000, reset }, core: { remaining: 4657, limit: 5000, reset } } })
 const rollup = ["pr", "view", "7", "--json", "statusCheckRollup"]
 const state = ["pr", "view", "7", "--json", "state"]

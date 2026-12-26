@@ -9,6 +9,7 @@ import { runIn } from "./board-main-run.ts"
 import { itemOf, kindOf, seed, tx, valueOf, type BoardOp } from "./board-tx.ts"
 
 const row = (file: string, id: string) => itemOf(file, id) as Record<string, any>
+
 const ok = (file: string, ...ops: BoardOp[]) => {
   const r = tx(file, ...ops)
   assert.equal(kindOf(r), "ok", JSON.stringify(r))

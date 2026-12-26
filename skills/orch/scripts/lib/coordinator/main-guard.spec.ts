@@ -103,10 +103,12 @@ function answer(argv: string[], opts: RunOptions, refuse: Runner): RunResult {
 
 // 거절한 자식 실행. 제품 코드가 몰래 프로세스를 띄우려 하면 남는다
 let refused: string[][] = []
+
 const refuse: Runner = (argv) => {
   refused.push(argv)
   return { code: 127, stdout: "", stderr: `테스트는 프로세스를 띄우지 않는다: ${argv.join(" ")}\n`, timedOut: false }
 }
+
 const runner: Runner = (argv, opts = {}) => answer(argv, opts, refuse)
 // 보드 위치를 찾는 가벼운 git(modules/kit/git-exec.ts)도 같은 가짜로 답한다. 실제 git 이 가짜 저장소를 밖으로 읽어 사용자의 홈 보드를 쓰지 않게 한다
 const gitExec = (args: string[], opts: GitExecOptions) => runner(["git", ...args], { cwd: opts.cwd })
@@ -139,6 +141,7 @@ async function cli(args: string[]): Promise<InProcessResult> {
 let repo: string
 let counter = 0
 const settings = (extra: GuardState = {}) => writeFileSync(state, JSON.stringify({ caller: "other", worktree: repo, ...extra }))
+
 const calls = () =>
   existsSync(log)
     ? readFileSync(log, "utf8")
@@ -147,6 +150,7 @@ const calls = () =>
         .filter(Boolean)
         .map((line) => JSON.parse(line) as string[])
     : []
+
 // git init 대신 .git 폴더 하나로 저장소를 만든다(tests/helpers/repo-git.ts)
 const gitRepo = (dir: string) => mkdirSync(join(dir, ".git"), { recursive: true })
 

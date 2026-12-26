@@ -34,6 +34,7 @@ function whileWaiting(mac: Mac, work: () => void): Mac {
 
 // git 명령마다 answer 를 먼저 부른다. 답을 돌려주면 그 답을 쓰고, 아니면 원래 가짜가 답한다
 type Git = World["a"]["git"]
+
 function gitWith(w: World, answer: (args: string[]) => ReturnType<Git["run"]> | void): Git {
   const run: Git["run"] = (args, call) => answer(args) ?? w.a.git.run(args, call)
   return Object.assign(Object.create(w.a.git) as Git, { run, exec: run })

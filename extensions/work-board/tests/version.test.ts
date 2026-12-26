@@ -95,6 +95,7 @@ test("상태 줄은 글이 바뀔 때만 보낸다", async ($, on) => {
 })
 
 const CACHE = { kind: "cache", version: "1.4.0", commit: OLD, scope: "project", projectPath: "/Users/me", key: "fos-skills@fos-skills" }
+
 const fake = (result) => {
   const calls: { argv: string[]; init: Record<string, unknown> }[] = []
   const fills: string[] = []
@@ -140,6 +141,7 @@ test("갱신이 실패하면 toast 에 이유를 보이고 입력란은 그대�
 // directory 설치본: 폴더 상태를 git 으로 보고 받는다. 실제 체크아웃이 아니라 가짜 process.run 이다
 const DIR = "/Users/me/personal/fos-skills"
 const DIRECTORY = { kind: "directory", version: "1.4.0", commit: OLD, scope: "", projectPath: "", key: "", dir: DIR }
+
 const fakeDirectory = ({ branch = "main", dirty = "", fetch = 0, ancestor = 0, pull = 0 } = {}) => {
   const calls: string[][] = []
   const fills: string[] = []
@@ -178,6 +180,7 @@ const fakeDirectory = ({ branch = "main", dirty = "", fetch = 0, ancestor = 0, p
   }
   return { $, calls, fills, toasts }
 }
+
 const pulled = (calls: string[][]) => calls.some((argv) => argv[3] === "pull")
 
 test("main 이고 변경이 없고 fast-forward 할 수 있으면 pull --ff-only 하고 /reload-plugins 를 채운다 (R3)", async () => {
@@ -220,6 +223,7 @@ test("pull 이 실패하면 갱신 실패 toast 를 보이고 입력란은 그�
 })
 
 const ctx = { installed: "1.4.0", root: "" }
+
 const register = ($, on) => {
   ctx.installed = "1.4.0"
   on("command.register", (_, e) => ({ value: { command: e.name } }))

@@ -95,6 +95,7 @@ function die(message: string): never {
 }
 
 const firstLine = (text: string) => text.split("\n")[0]
+
 const nonEmpty = (path: string) => {
   try {
     return statSync(path).size > 0
@@ -102,6 +103,7 @@ const nonEmpty = (path: string) => {
     return false
   }
 }
+
 const rstrip = (text: string) => text.replace(RSTRIP, "")
 
 function gh(host: string, args: string[], capture = true): string {

@@ -24,14 +24,17 @@ const withBoard = (body: (file: string) => void, ...items: Record<string, unknow
     t.cleanup()
   }
 }
+
 const bytes = (file: string) => readFileSync(file, "utf8")
 const leftovers = (file: string) => readdirSync(join(file, "..")).filter((name) => name.endsWith(".lock") || name.includes(".claim.") || name.endsWith(".tmp"))
+
 // 다른 사람이 잠금을 모른 채 b 의 제목을 고친다
 const touchTitle = (file: string, title: string) => {
   const board = JSON.parse(bytes(file))
   board.items.find((one: { id: string }) => one.id === "b").title = title
   writeFileSync(file, JSON.stringify(board))
 }
+
 const stepOp = (id: string, number: number): BoardOp => ({ kind: "step", id, number })
 
 test("셋째 동작이 없는 항목이면 앞 동작도 저장하지 않고 no-item 과 순번 2 로 거절한다", () =>

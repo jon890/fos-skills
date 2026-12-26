@@ -30,6 +30,7 @@ let probedFiles: string[] = []
 export function useGit(memory: MemoryGit): void {
   git = memory
 }
+
 let bins: Bins
 let hooks: Record<string, HookFake>
 export const result = (code = 0, stdout = "", stderr = ""): RunResult => ({ code, stdout, stderr, timedOut: false })
@@ -111,6 +112,7 @@ export function makeWorktree(dir: string, args?: string[]): void {
 
 let prepared: Record<string, (argv: string[], opts: RunOptions) => RunResult>
 let scripts: Record<string, (argv: string[], opts: RunOptions) => RunResult>
+
 export function shellScript(file: string, run: (args: string[], opts: RunOptions) => RunResult): void {
   scripts[file] = run
 }

@@ -48,6 +48,7 @@ const refuse = () => ({ code: 127, stdout: "", stderr: "refused", timedOut: fals
 const test = (name: string, body: () => void | Promise<void>) => nodeTest(name, () => withRun((argv, opts) => repoRunner(argv, opts, refuse), body))
 
 const LINK = "https://example.com/docs/review 공식 문서"
+
 const cand = (id: string, over: Partial<PayloadCandidate> = {}): PayloadCandidate => ({
   id,
   layer: "공개",
@@ -57,9 +58,11 @@ const cand = (id: string, over: Partial<PayloadCandidate> = {}): PayloadCandidat
   facts: [{ date: "2026-12-16", fact: "리뷰 설정은 저장소 Settings 의 Code review 메뉴에 있다", source: LINK }],
   ...over,
 })
+
 function payload(candidates: PayloadCandidate[], run = "run_s"): Payload {
   return { kind: "orch-knowledge-public", version: 1, bundle: "2026-12-16", deliveryId: "knowledge-public-2026-12-16-1", source: { repo: sender, run }, candidates, hash: candidatesHash(candidates) }
 }
+
 function record(p: Payload, over: Partial<RequestRecord> = {}): RequestRecord {
   return {
     id: "R7",
@@ -80,6 +83,7 @@ function record(p: Payload, over: Partial<RequestRecord> = {}): RequestRecord {
     ...over,
   }
 }
+
 const day = (p: Payload) => ({ deliveryId: p.deliveryId, destination: "fos-skills", hash: p.hash, candidates: p.candidates })
 
 test("허용 목록, 출처, 보낸 쪽 승인 고정본이 모두 맞는 공개 층 후보만 받는다", () => {
@@ -117,6 +121,7 @@ const file = (key: string, over: Partial<{ context: string[]; evidence: string[]
   }
   return { path: docPath(key), key, text: renderDoc(doc), doc, verified: doc.verified }
 }
+
 const BASE = "c".repeat(40)
 
 test("새 주제는 새 문서를, 같은 주제의 정정은 기존 쪽을 갱신하고, 같은 본문과 근거는 기존 문서 링크로 닫는다", () => {
@@ -179,6 +184,7 @@ const edited = (key: string, change: (text: string) => string): PublicFile => {
   const doc = parseDoc(text)
   return { ...file(key), text, doc, verified: doc?.verified ?? null }
 }
+
 const NEW_FACT = cand("a", { facts: [{ date: "2026-12-16", fact: "조직 설정으로 옮겨졌다", source: LINK }] })
 
 test("기본 브랜치 문서에 사람이 더한 글이 있으면 덮어쓰지 않고, 그 줄을 이유로 적어 기다린다", () => {
@@ -1241,6 +1247,7 @@ const publish = (over: Partial<Publish> = {}): Publish => ({
   mergeCommit: null,
   ...over,
 })
+
 const NO_PR = { pr: null, url: null, commit: null } as const
 const MAIN = { ok: true as const, commit: BASE, branch: "main", files: [] as PublicFile[] }
 
@@ -1406,6 +1413,7 @@ const CHANGED: Record<string, (b: StoredBundle, bundles: Record<string, StoredBu
   "없어진 원고": (b) => void (b.draft = null),
   "없어진 묶음": (b, bundles) => void delete bundles[b.key],
 }
+
 // 바뀐 꼴마다 처음 기록에서 다시 시작한다. work 는 change 를 부를 때를 정한다. 돌려준 뒤의 기록은 바꾼 그대로여야 한다
 async function changing(key: string, names: string[], work: (change: () => void) => Promise<void>) {
   const before = readStore(repo)

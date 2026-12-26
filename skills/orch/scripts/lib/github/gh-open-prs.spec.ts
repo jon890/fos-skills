@@ -25,6 +25,7 @@ const row = (number: number, headRefName: string, baseRefName: string) => ({
 
 // gh 가짜. 받은 인자(gh 뒤)로 출력을 정한다. git 은 mem 이 있으면 그 가짜가, 없으면 저장소 밖으로 답한다
 type Fake = { calls: string[][]; answer: (args: string[]) => string; mem?: MemoryGit; viewError?: string }
+
 function runnerOf(fake: Fake) {
   return (argv: string[], opts: RunOptions, refuse: Runner): RunResult => {
     if (argv[0] === "git") {
@@ -197,6 +198,7 @@ function checkServer(total: number, view?: (args: string[]) => string): Fake {
       args[1] === "list" ? JSON.stringify([facts(2, 100), facts(1, 0)].map((one) => pick(one, args))) : (view?.(args) ?? JSON.stringify({ headRefOid: "new", statusCheckRollup: checks })),
   }
 }
+
 const cacheEnv = (repo: string) => ({ ORCH_DIR: join(repo, ".orch"), ORCH_MACHINE_DIR: join(repo, "machine"), ORCH_GH_CACHE: "1", ORCH_GH_CACHE_TTL_SECONDS: undefined })
 const VIEW = ["pr", "view", "2", "--json", "statusCheckRollup,headRefOid"]
 type Row = { number: number; headRefOid?: string; statusCheckRollup: { conclusion: string }[] }

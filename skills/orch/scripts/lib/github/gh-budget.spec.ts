@@ -1205,6 +1205,7 @@ function moveState(root: string): void {
   writeFileSync(join(root, "store-gate/mover.lock/owner"), `${process.ppid} other`)
   writeFileSync(join(root, "store-gate/move.json"), "{}")
 }
+
 const STATE_WAIT_MS = 30_000
 const noPs: Runner = () => ({ code: 1, stdout: "", stderr: "", timedOut: false })
 

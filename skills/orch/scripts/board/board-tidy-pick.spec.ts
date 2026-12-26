@@ -25,10 +25,12 @@ beforeEach(() => {
   mkdirSync(join(tmp, ".orch"), { recursive: true })
 })
 const writeStates = () => writeFileSync(join(tmp, "state.json"), JSON.stringify(states))
+
 const save = (...items: Json[]) => {
   writeStates()
   writeFileSync(file, JSON.stringify({ items }))
 }
+
 const bytes = () => readFileSync(file, "utf8")
 const items = (): Json[] => JSON.parse(bytes()).items
 const byId = (id: string) => items().find((item) => item.id === id)!
@@ -37,28 +39,35 @@ const change = (id: string, rest: Json) => save(...items().map((item) => (item.i
 const stateFile = () => join(tmp, ".orch/state/board-tidy.json")
 const readState = () => JSON.parse(readFileSync(stateFile(), "utf8"))
 const nextDay = () => writeFileSync(stateFile(), JSON.stringify({ ...readState(), date: "2026-01-01" }))
+
 const command = (args: string[], locks?: ReturnType<typeof memoryLock>) =>
   run([...args, "--repo", tmp, "--board", file], { command: tidyMain, locks, env: { ORCH_MACHINE_CONFIG: join(tmp, "machine.json") } })
+
 const ok = async (args: string[]) => {
   const result = await command(args)
   assert.equal(result.code, 0, result.stdout + result.stderr)
   return result.stdout
 }
+
 type Group = [title: string, items: string[], reason?: string]
+
 const propose = (...groups: Group[]) => {
   writeFileSync(join(tmp, "groups.json"), JSON.stringify(groups.map(([title, list, reason]) => ({ title, items: list, reason: reason ?? "같은 화면을 고친다" }))))
   return command(["propose", join(tmp, "groups.json")])
 }
+
 const proposed = async (...groups: Group[]) => {
   const result = await propose(...groups)
   assert.equal(result.code, 0, result.stdout + result.stderr)
   return result.stdout
 }
+
 const syncOnce = async () => {
   writeStates()
   const result = await run(["--repo", tmp, "--board", file])
   assert.equal(result.code, 0, result.stderr)
 }
+
 const liveWorktree = () => git(tmp, "worktree", "add", "-q", "-b", "wt", join(tmp, "wt"))
 const working = { status: "doing", worktree: "wt", workers: [worker("impl", "wt", "d1")] }
 type Line = { text: string; done: boolean }
@@ -66,6 +75,7 @@ const texts = (item: Json) => (item.details as Line[]).map((line) => line.text)
 const open = (item: Json) => (item.details as Line[]).filter((line) => !line.done && /^\d/.test(line.text)).map((line) => line.text)
 const plain = (list: Json[]) => list.map(({ stepAt: _stepAt, ...rest }) => rest)
 const todo = (id: string, title: string, rest: Json = {}): Json => ({ id, title, status: "wait", createdAt: "2026-12-20T09:00:00+09:00", details: [step("1. 문구 고치기", false)], ...rest })
+
 const withPr = (id: string, title: string, pr: number, rest: Json = {}): Json =>
   todo(id, title, { status: "doing", pr, stages: "merge=1", details: [step(`1. PR #${pr} 머지`, false), step("2. 화면 확인", false)], ...rest })
 
@@ -79,12 +89,14 @@ function addCard(item: string): void {
 
 const ISSUE = "https://github.com/jon890/fos-skills/issues/7"
 const issueFile = () => join(tmp, ".orch/state/issues.json")
+
 const linkIssue = (id: string) => {
   const at = "2026-12-21T00:00:00.000Z"
   const record = { item: id, feature: null, issue: ISSUE, token: null, state: "linked", reason: null, missing: 0, project: "none", request: null, linkedAt: at, createdAt: at, updatedAt: at }
   mkdirSync(join(tmp, ".orch/state"), { recursive: true })
   writeFileSync(issueFile(), JSON.stringify({ baseline: {}, items: { [id]: record }, closures: {} }))
 }
+
 const detached = (id: string) => JSON.parse(readFileSync(issueFile(), "utf8")).items[id].detached
 
 test("틱 전에 이슈 칸을 비운 항목을 골라 합치면 없애기 전에 옛 이슈를 떼어 낸 것으로 남기고 알린다", async () => {

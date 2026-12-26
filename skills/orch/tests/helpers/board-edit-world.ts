@@ -32,6 +32,7 @@ export function save(items: unknown[], target = file) {
   mkdirSync(dirname(target), { recursive: true })
   writeFileSync(target, JSON.stringify({ items }, null, 1))
 }
+
 export function item(extra: Record<string, unknown> = {}) {
   return {
     id: "x",
@@ -45,6 +46,7 @@ export function item(extra: Record<string, unknown> = {}) {
     ...extra,
   }
 }
+
 export function config(board: unknown) {
   mkdirSync(join(repo, ".orch"), { recursive: true })
   writeFileSync(join(repo, ".orch/config.json"), JSON.stringify({ finish: { board } }))

@@ -25,8 +25,10 @@ beforeEach(() => {
 afterEach(() => rmSync(world.tmp, { recursive: true, force: true }))
 
 const pathOf = (name: string) => join(world.repo, "worktrees", "repo", `temp-${name}`)
+
 const asked = (name: string, more: Record<string, string> = {}) =>
   Object.entries({ name, sha: "main", for: "7", reason: "합쳐 보기", repo: world.repo, ...more }).flatMap(([key, value]) => [`--${key}`, value])
+
 const add = (name: string, more: Record<string, string> = {}, cwd?: string): Promise<InProcessResult> => world.run(() => main(asked(name, more)), cwd)
 
 async function look<T>(read: () => T): Promise<T> {

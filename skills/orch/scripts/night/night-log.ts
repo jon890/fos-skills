@@ -218,9 +218,11 @@ ${script}
 // 보고서 구조 검사기(report 스킬의 check-report.ts)를 부르는 자리. 기본은 자식 프로세스로 돌린다. 테스트는 withReportCheck 로 바꿔 넣는다
 export type ReportCheck = (checker: string, draft: string) => { status: number | null; stdout: string; error?: Error }
 const reportChecks = new AsyncLocalStorage<ReportCheck>()
+
 export function withReportCheck<T>(check: ReportCheck, action: () => T): T {
   return reportChecks.run(check, action)
 }
+
 const spawnReportCheck: ReportCheck = (checker, draft) =>
   spawnSync(process.execPath, [checker, draft], {
     encoding: "utf8",
@@ -383,6 +385,7 @@ export function check(repo: string, out: (line: string) => void = (line) => cons
 
 // 아침 처리는 지식 묶음 단계의 줄도 함께 낸다
 const print = (line: string) => console.log(nightNext(knowledgeNext(line)))
+
 function usageProblem(verb: string | undefined, problem: string): string {
   const doc = NIGHT_HELP[`night ${verb}`]
   return doc ? usageError(doc, problem) : `${problem}\n${recordHelp(NIGHT_HELP, "night", undefined)}`

@@ -97,6 +97,7 @@ type Sent = keyof CloudRecord["notified"]
 
 const ciText = (ci: CloudCi | null) =>
   ci === null ? "CI 결과 모름" : ci.state === "passed" ? "CI 통과" : ci.state === "failed" ? `CI 실패(${ci.checks.join(", ") || "체크 이름 모름"})` : "CI 가 끝나기 전에 닫힘"
+
 const sessionText = (row: CloudRecord) => `세션: ${row.url ?? `주소 모름(${row.note ?? "이유 모름"}). 웹 목록에서 orch-${row.id} 를 찾는다`}`
 const modelText = (model: string, effort: string | null) => `${model}${effort ? ` ${effort}` : ""}`
 
@@ -565,6 +566,7 @@ const tickOf = (place: CloudPlace): object => place.tickKey ?? place
 export const sentThisTick = (place: CloudPlace): boolean => sentTicks.has(tickOf(place))
 
 type Notify = (kind: string, pr: OwnPr, row: CloudRecord, text: string) => boolean
+
 const notifier =
   (place: CloudPlace, deliver: SendCloud, failures: string[]): Notify =>
   (kind, pr, row, text) => {
