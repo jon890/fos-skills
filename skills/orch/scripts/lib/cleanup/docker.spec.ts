@@ -56,13 +56,14 @@ function fakeDocker(state: State) {
   const missing = (kind: string, ids: string[]) => ids.map((id) => `Error response from daemon: No such ${kind}: ${id}`).join("\n")
   const runner: Runner = (args) => {
     calls.push(args)
+    // 실제 docker 는 빈 이름을 받으면 실패한다
     assert.ok(
-      args.every((arg) => typeof arg === "string"),
+      args.every((arg) => typeof arg === "string" && arg !== ""),
       `실제 docker 에 넘기지 못하는 인자: ${JSON.stringify(args)}`,
     )
     const [cmd, sub] = args
     if (cmd === "info") return ok(state.daemon ?? DAEMON)
-    if (cmd === "ps") return ok(state.containers.map((c) => c.id).join("\n"))
+    if (cmd === "ps") return ok(state.containers.map((c) => `${c.id}\n`).join(""))
     if (cmd === "container" && sub === "inspect") {
       if (args.length === (args.includes("--size") ? 3 : 2)) return noTarget("container")
       const rows = state.containers
@@ -119,8 +120,8 @@ function fakeDocker(state: State) {
       return ok(
         (state.volumes ?? [])
           .filter((v) => Object.hasOwn(v.labels, key))
-          .map((v) => v.name)
-          .join("\n"),
+          .map((v) => `${v.name}\n`)
+          .join(""),
       )
     }
     if (cmd === "volume" && sub === "inspect" && args.length === 2) return noTarget("volume")
