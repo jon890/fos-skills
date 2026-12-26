@@ -5,6 +5,8 @@ import { readFileSync, rmSync, writeFileSync } from "node:fs"
 import { join } from "node:path"
 import { describe, test } from "node:test"
 import { distributeLines } from "../../doctor/orch-doctor.ts"
+import type { StepContext, StepState } from "../../loop/steps/context.ts"
+import { distributeStep } from "../../loop/steps/distribute.ts"
 import { B, gitA, onMac, reserve, SLUG, world, tick, waits, enqueue, box, kinds } from "../../../tests/helpers/distribute-tick-world.ts"
 import type { Mac, World } from "../../../tests/helpers/distribute-tick-world.ts"
 
@@ -119,6 +121,52 @@ describe("분배 설정과 경계", () => {
       told.push((await tick(w.a, minute)).notices.map((n) => /env-[yz]|self/.exec(n.text)?.[0]))
     }
     assert.deepEqual(told, [["env-y", "self"], [], ["env-z"], []])
+  })
+
+  // 분배 단계를 틱마다 부르고, 틱마다 주 Run 에 간 설정 문제를 돌려준다. sends 가 거짓인 틱은 전송이 실패한다
+  async function delivered(w: World, rows: Array<{ sends: boolean; arrange?: () => void }>): Promise<string[][]> {
+    const [[bin, inner]] = [...w.a.orca]
+    let sends = true
+    let got: string[] = []
+    w.a.orca.set(bin, (args, env) => {
+      if (args[1] !== "send") return inner(args, env)
+      if (!sends) return { code: 1, stdout: "", stderr: "send offline", timedOut: false }
+      got.push(/self 칸|읽지 못해|env-[yz]/.exec(args[args.indexOf("--body") + 1])?.[0] ?? "모르는 글")
+      return { code: 0, stdout: JSON.stringify({ ok: true, result: { message: { id: "notice" } } }), stderr: "", timedOut: false }
+    })
+    const told = []
+    for (const row of rows) {
+      row.arrange?.()
+      sends = row.sends
+      got = []
+      const ctx = { repo: w.a.repo, primary: "run_main", previous: {} } as unknown as StepContext
+      await onMac(w.a, () => distributeStep(ctx, {} as StepState, { relay: async () => [], offline: false }))
+      told.push(got)
+    }
+    return told
+  }
+  const breakPolicy = (w: World, text?: string) => {
+    const file = w.a.env.ORCH_MULTI_MAC_POLICY!
+    writeFileSync(file, text ?? JSON.stringify({ ...JSON.parse(readFileSync(file, "utf8")), self: undefined }))
+  }
+
+  test("설정 문제를 알리지 못한 틱은 다음 틱에 다시 알리고, 알린 뒤에는 같은 이유를 다시 알리지 않는다", async () => {
+    const w = world()
+    breakPolicy(w)
+    assert.deepEqual(await delivered(w, [{ sends: false }, { sends: true }, { sends: true }, { sends: true }]), [[], ["self 칸"], [], []], "인계를 보낼 수 없는 이유")
+    const other = world()
+    writeFileSync(other.a.machineConfig, JSON.stringify({ distribute: { instances: [{ id: "env-z" }] } }))
+    assert.deepEqual(await delivered(other, [{ sends: false }, { sends: true }, { sends: true }]), [[], ["env-z"], []], "분배 설정 문제")
+  })
+
+  test("설정 문제를 계속 알리지 못하면 갈 때까지 틱마다 다시 보내고, 그 사이 이유가 바뀌면 지금 이유를 알린다", async () => {
+    const w = world()
+    breakPolicy(w)
+    assert.deepEqual(await delivered(w, [{ sends: false }, { sends: false }, { sends: false }, { sends: true }, { sends: true }]), [[], [], [], ["self 칸"], []])
+    const other = world()
+    breakPolicy(other)
+    const rows = [{ sends: false }, { sends: true, arrange: () => breakPolicy(other, "깨진 정책") }, { sends: true }]
+    assert.deepEqual(await delivered(other, rows), [[], ["읽지 못해"], []])
   })
 
   test("설정 문제가 다른 문제로 바뀌면 새로 알리고, 풀리면 조용히 넘어가며, 같은 문제가 다시 생기면 다시 알린다", async () => {
