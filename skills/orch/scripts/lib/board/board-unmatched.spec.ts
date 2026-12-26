@@ -1,12 +1,12 @@
 // 실제 기록 파일과 명령 main 을 임시 폴더에서 검증한다. 외부 서비스에 닿지 않고 프로세스를 띄우지 않는다.
 // board-sync, board-follow 스크립트와 orca 는 가짜 실행기(withRun, withRunAsync)가 답한다.
 import assert from "node:assert/strict"
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs"
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { test } from "../../../tests/helpers/repo-path-test.ts"
 import type { TestContext } from "node:test"
-import { notifyUnmatched, recordUnmatched, unmatchedLine, unmatchedRecords, pruneUnmatched } from "./board-unmatched.ts"
+import { notifyUnmatched, peekUnmatched, recordUnmatched, unmatchedLine, unmatchedRecords, pruneUnmatched } from "./board-unmatched.ts"
 import type { LinkState } from "./board-follow.schema.ts"
 import { followStateFile, setRecord, updateFollowState } from "./board-follow-state.ts"
 import { syncBoard } from "../../loop/steps/board.ts"
@@ -196,6 +196,21 @@ test("기록 실패는 머지 반영 호출을 실패로 바꾸지 않는다", (
   mkdirSync(join(repo, ".orch"), { recursive: true })
   writeFileSync(join(repo, ".orch/state"), "not a directory")
   assert.equal(recordUnmatched(repo, { id: "a" }, pending, "70"), null)
+})
+
+test("peekUnmatched 는 읽지 못한 기록을 고치지 않고 던지며, 파일이 없으면 만들지 않고 빈 값을 준다", (t) => {
+  const repo = fixture(t)
+  assert.deepEqual(peekUnmatched(repo), {})
+  assert.equal(existsSync(join(repo, ".orch")), false)
+  recordUnmatched(repo, { id: "a" }, pending, "70")
+  assert.deepEqual(Object.keys(peekUnmatched(repo).a), ["70"])
+  const file = join(repo, ".orch/state/board-unmatched.json")
+  for (const broken of ["{", '{"items":[]}']) {
+    writeFileSync(file, broken)
+    assert.throws(() => peekUnmatched(repo))
+    assert.deepEqual(unmatchedRecords(repo), {}, "보이거나 알리는 자리는 지금처럼 빈 값을 받는다")
+    assert.equal(readFileSync(file, "utf8"), broken)
+  }
 })
 
 // 루프 보드 단계가 띄우는 스크립트(BOARD_SYNC, BOARD_FOLLOW)와 orca 를 가짜 실행기로 답한다. scripts 는 스크립트 경로마다 { 종료 코드, 출력 } 이다.

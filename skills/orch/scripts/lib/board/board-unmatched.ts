@@ -15,7 +15,7 @@ import { parseEventTag } from "../../../../../extensions/work-board/hooks/event-
 import type { BoardItem, BoardStep } from "../../core/board.ts"
 import { stepPrs } from "./board-ops.ts"
 import { savedText, withLongStateLock, withStateLock } from "../fs.ts"
-import { stateFile } from "../state-layout.ts"
+import { stateFile, type StateFile } from "../state-layout.ts"
 import type { FollowState } from "./board-follow.schema.ts"
 import { peekFollowState, updateFollowState } from "./board-follow-state.ts"
 import { parseBoardUnmatched, type BoardUnmatched, type UnmatchedEntry } from "./board-unmatched.schema.ts"
@@ -40,18 +40,23 @@ export const unmatchedLine = (id: string, pr: string, unpicked = false): string 
     : withNext(`BOARD-UNMATCHED ${id} PR #${pr}`, unmatchedNext(id, pr))
 const fileOf = (repo: string) => stateFile(repo, "board-unmatched.json")
 
+// 기록 잠금 안에서 읽고, write 면 고친 값을 쓴다. 읽거나 쓰지 못하면 던진다
+function locked<T>(file: StateFile, write: boolean, work: (data: BoardUnmatched) => T): T {
+  return withStateLock(file, (path) => {
+    const data = parseBoardUnmatched(JSON.parse(savedText(file) ?? '{"items":{}}'))
+    const result = work(data)
+    if (write) {
+      writeFileAtomic(path, JSON.stringify(data))
+    }
+    return result
+  })
+}
+
 function access<T>(repo: string, write: boolean, work: (data: BoardUnmatched) => T): T | undefined {
   try {
     const file = fileOf(repo)
     if (!write && !file.read(existsSync)) return undefined
-    return withStateLock(file, (path) => {
-      const data = parseBoardUnmatched(JSON.parse(savedText(file) ?? '{"items":{}}'))
-      const result = work(data)
-      if (write) {
-        writeFileAtomic(path, JSON.stringify(data))
-      }
-      return result
-    })
+    return locked(file, write, work)
   } catch (e) {
     console.error(`board-unmatched: 기록을 읽거나 쓰지 못했다: ${(e as Error).message.replace(/\s+/g, " ")}`)
     return undefined
@@ -60,6 +65,12 @@ function access<T>(repo: string, write: boolean, work: (data: BoardUnmatched) =>
 
 export function unmatchedRecords(repo: string): BoardUnmatched["items"] {
   return access(repo, false, (data) => data.items) ?? {}
+}
+
+// 기록이 없다고 보고 항목을 닫거나 합치는 자리가 쓴다. 파일이 없으면 빈 값이고, 있는데 읽지 못하면 던진다. 파일은 고치지 않는다
+export function peekUnmatched(repo: string): BoardUnmatched["items"] {
+  const file = fileOf(repo)
+  return savedText(file) === null ? {} : locked(file, false, (data) => data.items)
 }
 
 export function followLinks(repo: string): FollowState["prs"] {
