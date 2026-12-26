@@ -88,6 +88,7 @@ describe("넘겨받은 기능을 원래 맥으로 되돌릴 때 하던 변경을
     const back = await giveBack(w)
     assert.equal(back.status, 1)
     assert.match(String(back.stdout), /^HANDOFF-RETURN-FAILED issue-7 ho-\S+ 진행 중 변경이 비공개 낱말 검사에 걸려 push 하지 않았다: /m)
+    assert.doesNotMatch(String(back.stdout), /브랜치 칸/, "이름이 걸리지 않았으면 이름을 바꾸라고 하지 않는다")
     assert.equal(remoteLog(w), "work", "워크트리가 깨끗해도 걸린 커밋은 GitHub 에 올리지 않는다")
     assert.match(rawBox(w).messages.at(-1)!.body, /^reason: private-words$/m)
     assert.doesNotMatch(rawBox(w).messages.at(-1)!.body, /secretword|config\.txt/)
@@ -104,8 +105,18 @@ describe("넘겨받은 기능을 원래 맥으로 되돌릴 때 하던 변경을
     const back = await giveBack(w)
     assert.equal(back.status, 1)
     assert.match(String(back.stdout), /^HANDOFF-RETURN-FAILED issue-7 ho-\S+ 진행 중 변경이 비공개 낱말 검사에 걸려 push 하지 않았다: 브랜치 이름 feat\/\*\*\*/m)
+    assert.match(String(back.stdout), /브랜치 이름을 바꾸고 보드의 브랜치 칸도 새 이름으로 고친 뒤 다시 부른다: `node \S.*\/board\.ts set issue-7 --branch <새 이름>`/)
+    assert.doesNotMatch(String(back.stdout), /secretword/)
     assert.equal(gitIn(w, w.a.repo, "ls-remote", "origin", "refs/heads/feat/secretword").trim(), "")
     assert.match(rawBox(w).messages.at(-1)!.body, /^reason: private-words$/m)
+    assert.doesNotMatch(rawBox(w).messages.at(-1)!.body, /secretword/)
+
+    // 안내대로 이름과 보드를 함께 고치면 그 작업이 새 이름으로 올라가고 원래 맥에 전해진다
+    gitIn(w, w.b.repo, "branch", "-m", "feat/secretword", "feat/renamed")
+    ok(await boardCli(w.b, "set", "issue-7", "--branch", "feat/renamed"))
+    ok(await giveBack(w))
+    assert.match(gitIn(w, w.a.repo, "ls-remote", "origin", "refs/heads/feat/renamed"), /refs\/heads\/feat\/renamed/)
+    assert.match(rawBox(w).messages.at(-1)!.body, /^branch: feat\/renamed$/m)
     assert.doesNotMatch(rawBox(w).messages.at(-1)!.body, /secretword/)
   })
 

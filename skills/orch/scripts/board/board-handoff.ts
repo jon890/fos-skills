@@ -38,6 +38,7 @@
 //      요약에 다 들어가지 않으면 나머지는 `외 N개` 로 적는다. 이 명령의 출력(HANDOFF-PUSHED)에는 모두 적는다.
 //      송신에 성공하면 받은 기록에 pullDoneAt 을 적는다.
 //      push 하기 전에 origin 에 없는 커밋 전부(worker 가 이미 만든 커밋 포함)의 메시지, 파일 이름, 더한 줄을 비공개 낱말 검사에 넣는다. 처음 push 하는 브랜치는 이름도 넣는다.
+//      이름이 걸리면 브랜치 이름과 보드의 브랜치 칸을 함께 고치라고 이 맥의 출력에 안내한다.
 //   2 보다 먼저 독립 검증 기록과 제외한 PR 을 보낼 수 있는지 본다. 연결 기록을 읽지 못한 실패도 이유 낱말은 verification 이다. 새 낱말은 옛 버전이 메시지째 버린다.
 //   4, 5 의 커밋, 검사, push 가 실패하면 워크트리와 준비 표시를 그대로 두고 원래 맥에 `[orch 되돌림 실패]` 메시지로 실패 이유 낱말만 보낸다.
 //   같은 이유는 한 번만 보낸다(받은 기록의 pullFailedReason). 커밋과 push 실패, 독립 검증 기록을 보내지 못한 실패(그 기록의 비공개 낱말 포함)는 다음 --sync 가 이어 가고, 진행 중 변경의 비공개 낱말과 목록 없음은 사람이 원격 세션에서 푼다.
@@ -762,8 +763,10 @@ function pushWork(env: Env, itemId: string, branch: string): { reason: ReturnRea
   if (found === null) return { reason: "commit", detail: "push 할 커밋을 읽지 못했다" }
   // 처음 push 하는 브랜치는 이름도 이번에 공개된다
   const words = readPrivateWords()
-  if (remote === null) found.unshift(...nameFindings([branch], words).map((one) => ({ ...one, where: `브랜치 이름 ${mask(branch, words)}` })))
-  if (found.length > 0) return { reason: "private-words", detail: findingsText(found) }
+  const named = remote === null ? nameFindings([branch], words).map((one) => ({ ...one, where: `브랜치 이름 ${mask(branch, words)}` })) : []
+  // 로컬 이름만 고치면 보드의 옛 이름은 로컬에 없는 브랜치라 push 없이 넘어간다. 보드도 함께 고치게 한다
+  const rename = `. 브랜치 이름을 바꾸고 보드의 브랜치 칸도 새 이름으로 고친 뒤 다시 부른다: \`node <플러그인 폴더>/extensions/work-board/bin/board.ts set ${itemId} --branch <새 이름>\``
+  if (named.length + found.length > 0) return { reason: "private-words", detail: `${findingsText([...named, ...found])}${named.length > 0 ? rename : ""}` }
   const pushed = git(path ?? env.repo, ["push", "-q", "origin", `${path ? "HEAD" : `refs/heads/${branch}`}:refs/heads/${branch}`])
   return pushed.code === 0 ? null : { reason: "push", detail: pushed.stderr.trim().replace(/\s*\n\s*/g, " ") }
 }
