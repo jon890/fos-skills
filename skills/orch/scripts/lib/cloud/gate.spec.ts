@@ -102,6 +102,38 @@ test("비공개여도 머신 정책의 owner 가 가진 저장소는 시작할 �
   assert.equal(world.run(() => cloudRepo(world.repo)).ok, true)
 })
 
+test("비공개 저장소인데 머신 정책을 읽지 못하면 소유자 대신 정책의 오류를 알리고, 클라우드에서만 시작하는 작업도 정책을 고치라며 거절한다", () => {
+  const file = join(world.root, "policy.json")
+  const only = () => world.run(() => cloudOnlyProblem(world.repo, metaOf("{ none: 작은 변경 }")))
+  world.facts = { visibility: "private", private: true, owner: { login: "octo", type: "User" }, default_branch: "main" }
+  const blocked = (expected: RegExp, fix: RegExp) => {
+    const got = verdict()
+    assert.ok(!got.ok)
+    assert.match(got.reason, expected)
+    assert.ok(got.reason.includes(file))
+    assert.doesNotMatch(got.reason, /소유자\(octo\)/)
+    assert.match(got.fix ?? "", fix)
+    assert.equal(only(), `${got.reason}. ${got.fix}`)
+  }
+  for (const [text, expected] of [
+    ["{", /머신 정책\(.*\)을 읽지 못했다/],
+    ["{}", /머신 정책\(.*\)이 틀렸다/],
+  ] as const) {
+    writeFileSync(file, text)
+    blocked(expected, /^머신 정책을 고친다$/)
+  }
+  rmSync(file)
+  blocked(/머신 정책\(.*\)이 없다/, /`cloud` 줄을 지운다/)
+  policy()
+  assert.equal(only(), null)
+  assert.equal(verdict().ok, true)
+  writeFileSync(file, "{")
+  world.facts = null
+  assert.equal(only(), null, "공개 여부를 읽지 못한 것은 지금처럼 기다린다")
+  world.facts = { visibility: "public", owner: { login: "octo" }, default_branch: "main" }
+  assert.equal(verdict().ok, true, "공개 저장소는 정책을 보지 않는다")
+})
+
 test("대상 저장소는 --repo 로, 없으면 띄운 폴더로 정하고 워크트리, 링크, 상대 경로는 같은 저장소로 본다", () => {
   const other = world.addRepo("other")
   const tree = join(world.root, "tree")

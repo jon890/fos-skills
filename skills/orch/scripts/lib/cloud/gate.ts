@@ -45,6 +45,7 @@ export { cloudEnabled } from "./records.ts"
 export type Verdict<T = unknown> = ({ ok: true } & T) | { ok: false; reason: string; fix?: string }
 
 export const MAC_FIX = "맥에서 띄우려면 지시서의 `cloud` 줄을 지운다"
+const POLICY_FIX = "머신 정책을 고친다"
 
 // --repo 를 고유 접두로 줄여 쓴 인자도 읽는다. launch-worker 의 옵션 가운데 --re 로 시작하는 것을 모두 둔다
 const REPO_OPTIONS = { repo: { type: "string" }, "resume-remote": { type: "boolean" }, "retry-of": { type: "string" } } as const
@@ -64,14 +65,17 @@ export function cloudTarget(queueRepo: string, request: { args: string[]; cwd: s
   return own === other ? { ok: true } : { ok: false, reason: `작업의 대상 저장소(${other})가 대기 목록을 가진 저장소(${own})와 달라 맥에서만 띄운다`, fix: MAC_FIX }
 }
 
-// 회사 저장소를 보내지 않으려고 github.com 의 공개 저장소이거나 머신 정책의 owner 가 가진 저장소만 받는다. 확인하지 못하면 거절한다
+// 회사 저장소를 보내지 않으려고 github.com 의 공개 저장소이거나 머신 정책의 owner 가 가진 저장소만 받는다. 확인하지 못하면 거절한다.
+// 정책은 비공개 저장소일 때만 필요하다. 읽지 못했으면 소유자를 견줄 수 없어 정책의 오류를 이유로 낸다. 머신 설정 오류처럼 기다려도 풀리지 않는 이유다
 export function cloudRepo(repo: string): Verdict<{ slug: string; base: string }> {
   const slug = repoIdentity(repo)
   if (!slug) return { ok: false, reason: "origin 이 github.com 저장소인지 확인하지 못했다", fix: MAC_FIX }
   const facts = ghRepoFacts(repo, slug)
   const policy = loadMachinePolicy()
   const allowed = repoAllowed(facts, policy.ok ? policy.value.owner : "")
-  if (!allowed.ok) return { ok: false, reason: `이 저장소에서는 클라우드 세션을 쓸 수 없다: ${allowed.reason}`, ...(allowed.kind === "permanent" ? { fix: MAC_FIX } : {}) }
+  const no = (reason: string, fix?: string) => ({ ok: false as const, reason: `이 저장소에서는 클라우드 세션을 쓸 수 없다: ${reason}`, ...(fix ? { fix } : {}) })
+  if (!allowed.ok && allowed.kind === "permanent") return policy.ok ? no(allowed.reason, MAC_FIX) : no(`비공개 저장소인데 ${policy.error}`, policy.missing ? MAC_FIX : POLICY_FIX)
+  if (!allowed.ok) return no(allowed.reason)
   if (!facts.defaultBranch) return { ok: false, reason: "저장소의 기본 브랜치를 읽지 못했다" }
   return { ok: true, slug, base: facts.defaultBranch }
 }
