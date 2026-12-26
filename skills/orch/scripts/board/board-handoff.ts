@@ -1372,9 +1372,11 @@ function receiveHandoff(env: Env, { message: m, peer, messageId, sequence, termi
 export function syncHandoffs(env: Env, runId: string, opts: { relayOnly?: boolean } = {}): number {
   const inbox = orcaJson<{ messages?: InboxMessage[] }>(["orchestration", "inbox", "--terminal", `run:${runId}`, "--limit", "500"])
   if (!inbox.ok) throw new ClaimError(`받은편지함을 읽지 못했다: ${inbox.error}`)
+  const listed = inbox.data?.messages
+  if (!Array.isArray(listed)) throw new ClaimError("받은편지함을 읽지 못했다: 응답에 메시지 목록이 없다")
   const seen = readSeen(env.repo)
   noticed = readNoticed(env.repo)
-  const messages = [...(inbox.data.messages ?? [])].sort((a, b) => (a.sequence ?? 0) - (b.sequence ?? 0))
+  const messages = [...listed].sort((a, b) => (a.sequence ?? 0) - (b.sequence ?? 0))
   let handled = 0
   const touched = new Set<string>()
   // 상대마다 받은편지함에서 가장 나중에 온 orch 메시지의 순서. 다음 --sync 로 미룬 옛 요청이 그 뒤에 받은 새 주소를 옛 터미널로 되돌리지 않게 한다
