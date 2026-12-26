@@ -37,9 +37,11 @@ export const PUBLIC_BRANCH_PREFIX = "knowledge-public/"
 const DATE_RE = /^\d{4}-\d{2}-\d{2}$/
 const KEY_RE = /^[a-z0-9가-힣][a-z0-9가-힣-]{0,79}$/
 
+// Date 는 2026-02-30 을 3월 2일로 읽는다. 다시 적은 날짜가 같아야 있는 날짜다
 export function isDate(value: string | null | undefined): value is string {
   if (typeof value !== "string" || !DATE_RE.test(value)) return false
-  return !Number.isNaN(Date.parse(`${value}T00:00:00Z`))
+  const time = Date.parse(`${value}T00:00:00Z`)
+  return !Number.isNaN(time) && new Date(time).toISOString().startsWith(value)
 }
 
 export function sha256(text: string): string {
@@ -287,8 +289,11 @@ export function privateHost(host: string): boolean {
 }
 
 const URL_IN_TEXT = /\b[a-z][a-z0-9+.-]*:\/\/(?:\[[0-9a-f:.]+\][^\s)>\]`]*|[^\s)>\]`]+)/gi
-const CONFIG_VALUE = [/(?:^|[\s(`])[A-Za-z_][\w.-]*\s*=\s*\S/, /"[\w.-]+"\s*:\s*[^\s,}]/, /(?:^|\s)--[A-Za-z][\w-]*=\S/]
-const ACCOUNT = /(?:^|[\s(])@[A-Za-z0-9][\w-]*(?![\w/-]*\/)/
+// 옵션은 `--format=` 처럼 이름만 적고 닫은 것을 값으로 보지 않는다
+const CONFIG_VALUE = [/(?:^|[\s(`])[A-Za-z_][\w.-]*\s*=\s*\S/, /"[\w.-]+"\s*:\s*[^\s,}]/, /(?<![\w/=-])--[A-Za-z][\w-]*=(?:[^\s`)\]]|`\w)/]
+// 앞에 영문이나 숫자가 붙으면 메일 주소나 패키지 버전(fake@1.2.3), `/` 나 `=` 이 붙으면 링크의 경로와 쿼리다. 그 밖의 자리는 모두 본다.
+// 뒤에 `/` 가 오면 패키지 이름(@scope/name)이다
+const ACCOUNT = /(?<![A-Za-z0-9/=])@[A-Za-z0-9][\w-]*(?![\w/-]*\/)/
 
 // 링크 하나의 판정 사유. 경로의 계정 이름은 보지 않는다. 인증 정보, 비공개 목적지, 쿼리의 비밀값은 본다
 export function linkProblems(raw: string): string[] {
@@ -325,7 +330,9 @@ function hostsInText(text: string): string[] {
     .filter((ip) => !PRIVATE_RANGES.includes(ip))
     .map((ip) => ip.replace(/\/.*$/, ""))
   // user.home 같은 속성 이름과 구분되지 않아 라벨이 둘인 .home 은 링크에서만 본다. 숫자뿐인 것은 위에서 봤다
-  const names = (text.replace(DOT_FILE, " ").match(NAME_IN_TEXT) ?? []).filter((name) => !/^[\d.]+$|^[\w-]+\.home$/i.test(name) && !FILE_NAME.test(name))
+  // 한글 이름표는 영문 이름표로 바꿔 같은 규칙으로 본다. 맥에서 복사한 글은 한글이 자모로 풀려 있어 먼저 합친다
+  const latin = text.normalize("NFC").replace(DOT_FILE, " ").replace(KOREAN_LABEL, "x")
+  const names = (latin.match(NAME_IN_TEXT) ?? []).filter((name) => !/^[\d.]+$|^[\w-]+\.home$/i.test(name) && !FILE_NAME.test(name))
   return [...ips.filter((ip) => parseIp(ip) !== null), ...names.map((name) => name.replace(FILE_EXT, "")).filter((name) => name.includes("."))]
 }
 
@@ -338,7 +345,8 @@ export function textProblems(text: string): string[] {
   const secret = findSecret(text)
   if (secret) out.push(`비밀값 꼴(${secret})`)
   for (const m of text.matchAll(URL_IN_TEXT)) {
-    const url = trimUrl(m[0])
+    const trimmed = trimUrl(m[0])
+    const url = URL.canParse(trimmed) ? trimmed : withoutPort(trimmed)
     // 자기 컴퓨터 주소는 출처로는 쓸 수 없지만 본문의 설명으로는 쓸 수 있다
     const host = URL.parse(url)?.hostname ?? ""
     const own = ownHost(host)
@@ -369,6 +377,8 @@ export function checkAutomatic(input: CheckInput): Verdict {
     if (e === null) {
       reasons.push("근거 꼴")
       continue
+// 한글이 든 이름표(위키.corp). 띄우지 않은 문장 끝(확인한다.local)은 이름이 아니라서 문장을 끝내는 글자 뒤는 보지 않는다
+const KOREAN_LABEL = new RegExp(`[가-힣][\\w가-힣-]*(?<![다요죠까])(?=\\.(?:${INTERNAL_LABELS}|home\\.arpa)(?![\\w-]))`, "gi")
     }
     if (e.kind === "link") {
       for (const p of linkProblems(e.url)) reasons.push(p)
@@ -384,6 +394,15 @@ export function checkAutomatic(input: CheckInput): Verdict {
 
 // 게시 전 판정. 자동 규칙에 걸리면 blocked, 통과했어도 사람 확인이 없으면 unknown 이다(스펙 DECISION24).
 // 확인이 없으면 승인 카드를 만들지 않는다. 확인 담당자는 공식 공개 링크 또는 공개 화면의 확인 근거와 값이 제거됐다는 확인을 남긴다
+const PLACEHOLDER_HOST = /:\/\/(?:host|hostname|server|호스트|서버|도메인|주소|\$?\{[^}]*\}|\$\w+)(?=[/?#]|$)/i
+
+// 읽지 못한 링크에서 포트를 뺀다. `https://wiki:포트/a` 처럼 포트를 글로 적어도 호스트는 같은 규칙으로 본다.
+// 주소의 꼴을 설명하는 글(https://호스트:포트)은 읽지 못한 링크로 둔다
+function withoutPort(url: string): string {
+  const bare = url.replace(/^([a-z][a-z0-9+.-]*:\/\/[^/?#]*?):[^/?#:@\]]*(?=[/?#]|$)/i, "$1")
+  return PLACEHOLDER_HOST.test(bare) ? url : bare
+}
+
 export function checkPublic(input: CheckInput, review: ReviewNote | null): Verdict {
   const auto = checkAutomatic(input)
   if (auto.verdict !== "pass") return auto

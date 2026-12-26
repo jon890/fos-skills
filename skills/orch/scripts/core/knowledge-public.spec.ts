@@ -343,6 +343,37 @@ test("본문의 계정 이름은 줄 처음, 괄호 안, 숫자로 시작하는 
   for (const text of ["@fake-scope/tool 을 설치한다", "@fake-scope/sub-tool/bin 을 부른다"]) assert.deepEqual(textProblems(text), [], text)
 })
 
+test("백틱, 대괄호, 콜론, 따옴표, 한글, 문장 부호 바로 뒤에 적은 계정 이름도 막는다", () => {
+  for (const text of [
+    "`@fake-person` 이 승인한다",
+    "[@fake-person](https://github.com/fake-person) 이 승인한다",
+    "담당:@fake-person",
+    "담당：@fake-person",
+    '"@fake-person" 이 승인한다',
+    "**@fake-person** 이 승인한다",
+    "_@fake-person_ 이 승인한다",
+    "담당@fake-person",
+    "승인,@fake-person",
+    "확인했다.@fake-person 이 승인한다",
+  ])
+    assert.deepEqual(textProblems(text), ["계정 이름"], text)
+})
+
+test("패키지 이름과 버전, 메일 주소의 뒷부분, 공식 링크의 경로와 쿼리는 계정으로 보지 않는다", () => {
+  for (const text of [
+    "`@fake-scope/tool` 을 설치한다",
+    "[@fake-scope/tool](https://example.com/tool) 을 쓴다",
+    "패키지:@fake-scope/tool",
+    "`fake-tool@latest` 를 설치한다",
+    "`@fake-scope/tool@1.2.3` 을 설치한다",
+  ])
+    assert.deepEqual(textProblems(text), [], text)
+  for (const text of ["fake.person@example.com 으로 묻는다", "`fake.person@example.com`", "[fake.person@example.com](mailto:fake.person@example.com)", "메일:fake.person@example.com"])
+    assert.deepEqual(textProblems(text), ["비밀값 꼴(email)"], text)
+  for (const url of ["https://example.com/@fake-person/docs", "https://example.com/@fake-person", "https://example.com/docs?by=@fake-person"])
+    assert.deepEqual(checkDocFile(renderDoc(doc({ evidence: [url] })), docPath("codex")), { verdict: "pass" }, url)
+})
+
 test("설정 값은 대입뿐 아니라 JSON 과 명령줄 옵션으로 적어도 막는다", () => {
   for (const text of [
     "REVIEW_MODEL=fake 를 둔다",
@@ -355,6 +386,12 @@ test("설정 값은 대입뿐 아니라 JSON 과 명령줄 옵션으로 적어�
   ])
     assert.deepEqual(textProblems(text), ["설정 값"], text)
   assert.deepEqual(textProblems("review_model 은 설정 화면에서 고른다"), [], "값이 없는 설정 이름은 막지 않는다")
+})
+
+test("백틱, 괄호, 따옴표 바로 뒤에 적은 명령줄 옵션의 값도 막는다", () => {
+  for (const text of ["`--model=fake` 로 연다", "(--model=fake) 로 연다", "[--model=fake] 로 연다", '"--model=fake" 로 연다', "옵션:--model=fake", "--model=`fake` 로 연다"])
+    assert.deepEqual(textProblems(text), ["설정 값"], text)
+  for (const text of ["`--model` 로 고른다", "`--dry-run` 을 먼저 돌린다", "`--format=`, `--output` 을 준다", "(--format=) 은 값을 받는다"]) assert.deepEqual(textProblems(text), [], text)
 })
 
 test("근거 링크는 계정이나 비밀번호 하나만 들어도, 자기 컴퓨터를 가리켜도, 읽을 수 없어도 막는다", () => {
@@ -378,6 +415,55 @@ test("본문에 적은 자기 컴퓨터 링크도 인증 정보가 들면 막고
 test("본문 링크의 포트 뒤에 문장 부호나 조사, 닫는 괄호가 붙어도 점 없는 사내 이름을 막는다", () => {
   for (const tail of [".", ",", ":", ";", "!", "?", "'", '"', "*", "**", "?!", "에서", "다", ")", ">", "]", "`"])
     assert.deepEqual(textProblems(`https://wiki:8443${tail} 확인한다`), ["사내 주소"], tail)
+})
+
+test("포트를 읽지 못하는 본문 링크도 점 없는 사내 이름과 인증 정보를 막는다", () => {
+  for (const text of [
+    "https://wiki:포트/a 를 연다",
+    "https://wiki:포트",
+    "`https://wiki:<포트>/a` 를 연다",
+    "https://wiki:${PORT}/a 를 연다",
+    "https://wiki:99999/a 를 연다",
+    "https://위키:포트/a 를 연다",
+    "https://[fd00::1]:포트/a 를 연다",
+  ])
+    assert.deepEqual(textProblems(text), ["사내 주소"], text)
+  assert.deepEqual(textProblems("http://fake:pw@localhost:포트/a 를 연다"), ["URL 인증 정보"])
+  for (const text of [
+    "https://example.com:포트/a 를 연다",
+    "http://localhost:포트/a 를 연다",
+    "주소는 https://호스트:포트 꼴로 적는다",
+    "`https://<호스트>:<포트>/a` 꼴로 적는다",
+    "`https://${HOST}:${PORT}/a` 를 부른다",
+    "http://host:port 꼴이다",
+  ])
+    assert.deepEqual(textProblems(text), [], text)
+})
+
+test("한글로 적은 사내 이름을 막고, 띄우지 않은 문장 끝과 파일 이름, 공개 도메인은 막지 않는다", () => {
+  for (const text of [
+    "위키.corp 를 연다",
+    "위키.corp에서 확인한다",
+    "`사내위키.lan` 을 연다",
+    "문서는 위키.internal.",
+    "개발-위키.CORP 를 연다",
+    "git.위키.corp 를 연다",
+    "위키.corp.example.com 을 연다",
+    "나스.home.arpa 를 연다",
+    "위키.corp 를 연다".normalize("NFD"),
+  ])
+    assert.deepEqual(textProblems(text), ["사내 주소"], text)
+  for (const text of [
+    "설정을 확인한다.local 파일은 그대로 둔다",
+    "설정을 확인했어요.internal 폴더는 비운다",
+    "설정.local.json 을 고친다",
+    "사용자.home 속성을 읽는다",
+    "위키.example.com 을 연다",
+    "사내 이름은 .corp 로 끝난다",
+    "안내.md 와 도구.js 를 읽는다",
+    "리뷰 설정을 바꾼다.local 과 corp 는 다른 말이다",
+  ])
+    assert.deepEqual(textProblems(text), [], text)
 })
 
 test("한 줄에서 공개 주소 뒤에 적은 사내 주소도 막는다", () => {
@@ -408,6 +494,17 @@ test("주제, 링크 설명, 공개 화면의 재현 방법에 든 민감값도 
 
 test("없는 날짜에 확인했다는 공개 화면은 근거가 아니다", () => {
   assert.deepEqual(checkAutomatic(doc({ evidence: ["공개 화면 2026-13-10: 설정 메뉴를 연다"] })), { verdict: "blocked", reasons: ["확인 날짜 없음"] })
+})
+
+test("달력에 없는 날짜는 공개 화면의 근거도 문서의 확인 날짜도 아니다", () => {
+  for (const date of ["2026-02-30", "2026-02-29", "2026-04-31", "2026-00-10"]) {
+    assert.deepEqual(checkAutomatic(doc({ evidence: [`공개 화면 ${date}: 설정 메뉴를 연다`] })), { verdict: "blocked", reasons: ["확인 날짜 없음"] }, date)
+    const text = renderDoc(doc({ verified: date }))
+    assert.equal(parseDoc(text)?.verified, null, date)
+    assert.deepEqual(checkDocFile(text, docPath("codex")), { verdict: "blocked", reasons: ["문서 꼴"] }, date)
+    assert.equal(mergeDoc(null, "새 주제", [{ text: "사실", date }], []).verified, null, date)
+  }
+  assert.deepEqual(checkAutomatic(doc({ evidence: ["공개 화면 2028-02-29: 설정 메뉴를 연다"] })), { verdict: "pass" }, "윤년의 날짜는 있다")
 })
 
 test("파일 검사는 원문에서만 드러난 비밀값과 경로 위반을 저마다 막고, 함께 걸리면 둘 다 알린다", () => {
