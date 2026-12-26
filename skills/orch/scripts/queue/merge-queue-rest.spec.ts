@@ -1126,6 +1126,23 @@ describe("GraphQL 한도에 걸린 PR", () => {
     has(r.stdout, "3 앞지르지 않는다: #2 과 겹친다")
   })
 
+  for (const [what, args] of [
+    ["묶음에 들어 제 차례를 기다리는", ["--chain", "2,5", "1", "2", "3", "4", "5"]],
+    ["머지 전 명령이 있어 제 차례를 기다리는", ["1", "2:deploy-2", "3", "4", "5"]],
+  ] as [string, string[]][]) {
+    test(`${what} 앞 PR 과 겹치는 PR 도 앞지르지 않는다`, async (t) => {
+      const shared = ["modules/shared/a.ts"]
+      const c = setup(t, { ...many(numbers(5), (n) => pr(n)), "2": pr("2", { files: shared }), "3": pr("3", { files: shared }) })
+      c.commands["deploy-2"] = () => {}
+      c.world.limited = threadsOf("1", c.world, 60)
+      const r = await c.queue(...args)
+      assert.equal(r.code, 0, both(r))
+      has(r.stdout, "3 앞지르지 않는다: #2 과 겹친다")
+      const merged = c.world.merged()
+      assert.ok(merged.indexOf("4") < merged.indexOf("1") && merged.indexOf("2") < merged.indexOf("3"), both(r))
+    })
+  }
+
   test("--stop-on-hold 면 뒤 PR 을 먼저 보지 않는다", async (t) => {
     const c = setup(
       t,
@@ -1136,6 +1153,26 @@ describe("GraphQL 한도에 걸린 PR", () => {
     assert.equal(r.code, 0, both(r))
     assert.deepEqual(c.world.merged(), ["1", "2"])
   })
+})
+
+test("정리 전에 다시 판정하는 PR 은 저마다 체크를 기다려, 앞 PR 이 오래 기다렸다고 뒤 PR 을 빼지 않는다", async (t) => {
+  const c = setup(
+    t,
+    many(numbers(3), (n) => pr(n)),
+  )
+  let resolved = false
+  // sync 가 호출마다 0 으로 다시 쓰므로 읽을 때 답을 정한다
+  for (const n of ["1", "2"]) Object.defineProperty(c.world.state.threads, n, { get: () => (resolved ? "0" : "1"), set: () => {} })
+  // 3 을 머지하는 동안 1 과 2 의 스레드가 풀리고 체크가 다시 돈다. 둘을 합치면 한 PR 의 한도인 5분을 넘는다
+  c.commands["resolve"] = () => {
+    resolved = true
+    const { rows, clock } = c.world
+    rows.get("1")!.checks = [{ name: "CI", startedAt: clock, doneAt: clock + 200 }]
+    rows.get("2")!.checks = [{ name: "CI", startedAt: clock, doneAt: clock + 450 }]
+  }
+  const r = await c.queue("1", "2", "3:resolve")
+  assert.equal(r.code, 0, both(r))
+  assert.deepEqual(c.world.merged(), ["3", "1", "2"], both(r))
 })
 
 describe("앞지르기에 걸린 PR 을 다시 보기", () => {
@@ -1170,6 +1207,36 @@ describe("앞지르기에 걸린 PR 을 다시 보기", () => {
     assert.ok(reads.first > 0, both(r))
     assert.equal(reads.second, 0, both(r))
     has(r.stdout, "2 앞지르지 않는다: 앞서 걸린 뒤 HEAD, base, 앞 PR 목록이 그대로다(base 최신화가 필요하다)")
+  })
+
+  test("먼저 보다가 이미 뺀 PR 은 두 번째 앞지르기에서 다시 판정하거나 명령을 다시 내지 않는다", async (t) => {
+    const c = setup(t, {
+      "1": pr("1", { files: ["modules/seed/a.ts"], checks: [{ name: "CI", doneAt: 200 }] }),
+      "2": pr("2"),
+      "3": pr("3", { checks: [{ name: "CI", doneAt: 1200 }] }),
+    })
+    c.world.landed.push(["modules/seed/b.ts"])
+    let ran = 0
+    c.commands["deploy-2"] = () => {
+      ran++
+      return { code: 1, stdout: "", stderr: "", timedOut: false }
+    }
+    const r = await c.queue(...OVERLAP, "1", "2:deploy-2", "3")
+    assert.match(r.stdout, /1 이 첫 체크를 기다리는 동안[^]*1 이 update-branch 뒤 체크를 기다리는 동안/, both(r))
+    assert.deepEqual([ran, r.stdout.match(/^STOP 2 /gm)?.length], [1, 1], both(r))
+    assert.deepEqual(c.world.merged(), ["1", "3"])
+  })
+
+  test("먼저 보던 PR 이 머지 전 명령을 낸 뒤 충돌하면 보류가 아니라 충돌로 큐의 결과에 남긴다", async (t) => {
+    const c = setup(t, { "1": pr("1", { checks: [{ name: "CI", doneAt: 200 }] }), "2": pr("2") })
+    c.commands["deploy-2"] = () => {
+      c.world.landed.push(["modules/m9/a.ts"])
+      c.world.rows.get("2")!.mergeable = false
+    }
+    const r = await c.queue(...OVERLAP, "1", "2:deploy-2")
+    assert.match(r.stdout, /^CONFLICT 2 [^]*1 차례로 돌아와/m, both(r))
+    assert.match(r.stdout, /^QUEUE-CONFLICT 2$/m, both(r))
+    assert.deepEqual(c.world.merged(), ["1"])
   })
 
   test("HEAD 가 바뀌면 다시 읽는다", async (t) => {
