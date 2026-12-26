@@ -1350,7 +1350,9 @@ const unreadable = [
   { name: "바깥에 상관없는 저장소가 있고 Orca 가 bare 인 다른 저장소라고 하면 알리지 않는다", outer: true, owner: "bare", reported: false },
   { name: "Orca 에서 저장소를 찾지 못해도 다른 저장소의 워크트리 자리면 알리지 않는다", maker: "other", reported: false },
   { name: "Orca 에서 저장소를 찾지 못하고 이 저장소의 워크트리 자리면 알린다", maker: "mine", reported: true },
-] as { name: string; maker?: "mine" | "other"; outer?: boolean; broken?: boolean; owner?: "mine" | "my-bare" | "bare"; reported: boolean }[]
+  { name: "이름에 / 가 든 다른 저장소의 워크트리 자리면 알리지 않는다", maker: "other", wt: "feat/wt", reported: false },
+  { name: "이름에 / 가 든 이 저장소의 워크트리 자리면 알린다", maker: "mine", wt: "feat/wt", reported: true },
+] as { name: string; maker?: "mine" | "other"; wt?: string; outer?: boolean; broken?: boolean; owner?: "mine" | "my-bare" | "bare"; reported: boolean }[]
 for (const sample of unreadable.flatMap((one) => [
   { ...one, subject: "끝냈다" },
   { ...one, subject: "완료: 끝냈다" },
@@ -1361,7 +1363,7 @@ for (const sample of unreadable.flatMap((one) => [
     if (sample.outer) mkdirSync(join(around, ".git"))
     const main = sample.maker === "mine" ? repo : around
     if (sample.maker) mkdirSync(join(main, ".git"), { recursive: true })
-    const left = sample.maker ? join(main, "worktrees", basename(main), "wt") : join(around, "wt")
+    const left = sample.maker ? join(main, "worktrees", basename(main), sample.wt ?? "wt") : join(around, "wt")
     mkdirSync(left, { recursive: true })
     if (sample.broken) {
       writeFileSync(join(left, ".git"), "gitdir: /gone\n")

@@ -103,11 +103,14 @@ function commonDirOf(dir: string): string | null {
   return got.code === 0 && path ? realPath(path) : null
 }
 
-// 워크트리가 make-worktree 가 만드는 자리(`<주 checkout>/worktrees/<그 폴더 이름>/<이름>`)면 그 주 checkout. 아니면 null
+// 워크트리가 make-worktree 가 만드는 자리(`<주 checkout>/worktrees/<그 폴더 이름>/<이름>`)면 그 주 checkout. 아니면 null.
+// 이름에 `/` 가 들 수 있어 조상을 차례로 본다
 function makerOf(worktree: string): string | null {
-  const root = dirname(worktree)
-  const main = dirname(dirname(root))
-  return root === dedicatedFolder(main) && existsSync(join(main, ".git")) ? main : null
+  for (let root = dirname(worktree); root !== dirname(root); root = dirname(root)) {
+    const main = dirname(dirname(root))
+    if (root === dedicatedFolder(main) && existsSync(join(main, ".git"))) return main
+  }
+  return null
 }
 
 // dispatch 가 다른 저장소의 일로 확인됐는지. 저장소를 알 수 없으면 false 다. recorded 는 띄운 기록의 워크트리다.
