@@ -47,7 +47,7 @@ REFACTORING_002
 
 ## 예시
 
-알림 채널에 `push`를 더하려 한다. 그 글자가 네 클래스에 있다.
+알림 채널에 `push`를 더하려 한다. 채널의 글자가 네 클래스에 있다.
 
 ```java
 class EmailSender { static final String CHANNEL = "email"; }
