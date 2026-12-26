@@ -11,7 +11,7 @@ import { readSpecFrontmatter } from "../spec/spec-frontmatter.ts"
 import { autoStepNumberOf, boardIdOf, prRowOf, selectionsOf } from "../spec/spec.ts"
 import { git } from "../git.ts"
 import { objectOr } from "../../core/json.ts"
-import { readScreen, screenLines } from "../../core/screen.ts"
+import { readScreen, screenLines, screenRendered } from "../../core/screen.ts"
 import { orcaJson } from "../orca.ts"
 import { identity, sameIdentity } from "../process.ts"
 import { isLive, LOST_WORKER } from "../worker/worker-state.ts"
@@ -376,28 +376,45 @@ function startOutcome(worker: WorkerRow | undefined, task: string, remote = fals
   if (worker?.taskId !== task) return "unknown"
   const [dispatch, state] = [String(worker.dispatchStatus), String(worker.workerState)]
   if (["running", "completed"].includes(dispatch) || ["working", "ready", "succeeded"].includes(state)) return "started"
-  if (["failed", "canceled"].includes(dispatch)) return "ended"
+  // Orca 의 worker-abandon 은 dispatch 를 failed 로 함께 닫지만 에이전트는 멈추지 않는다. 그때는 끊긴 실행과 같이 화면을 본다
+  if (["failed", "canceled"].includes(dispatch) && state !== "abandoned") return "ended"
   if (typeof worker.dispatchStatus !== "string" || isLive(worker) || !LOST_WORKER.has(state)) return "unknown"
   return objectOr(worker.projection).outcome === "succeeded" ? "started" : lostOutcome(worker, remote)
 }
 
+// 화면 읽기와 worker-show 를 기다리는 한도. 넘으면 모르는 것으로 본다. 루프가 끊긴 실행마다 오래 멈추지 않게 한다
+const LOOKUP_MS = 10_000
+
 // 끊긴 것으로 보이는 실행. Orca 가 배정만 버리고 에이전트는 계속 돌 수 있어 worker-state.ts 의 judge 처럼 화면을 본다.
-// judge 와 달리 화면을 읽지 못하면 끊긴 것으로 보지 않는다. 터미널이 없다는 답만 끊긴 것으로 본다. 원격 터미널은 여기서 없다고 나와도 믿지 않는다
+// judge 와 달리 화면을 읽지 못하면 끊긴 것으로 보지 않는다. 다른 컴퓨터의 실행(server 칸이 있는 행도)은 터미널 칸이 비어 오고 여기서 화면을 볼 수 없어 늘 모르는 것이다.
+// terminal_handle_stale 은 터미널이 없을 때도, 화면이 다시 로드될 때도 나온다. 에이전트가 끝난 것이 따로 확인될 때만 없는 것으로 본다
 function lostOutcome(worker: WorkerRow, remote: boolean): StartOutcome {
+  if (remote || worker.server !== undefined) return "unknown"
   const handles = new Set([worker.agentTerminalHandle, objectOr(worker.resource).terminalHandle].filter((handle) => typeof handle === "string" && handle !== ""))
-  if (handles.size && remote) return "unknown"
+  // 터미널이 생기지 않은 dispatch 는 terminalState 가 null 이다(worker-pages.ts). 터미널이 남았는데 handle 을 모르면 화면을 볼 수 없다
+  if (!handles.size && typeof worker.terminalState === "string" && worker.terminalState !== "released") return "unknown"
   let waiting = false
   for (const handle of handles) {
-    const read = orcaJson<unknown>(["terminal", "read", "--terminal", String(handle), "--screen"])
+    const read = orcaJson<unknown>(["terminal", "read", "--terminal", String(handle), "--screen"], { timeoutMs: LOOKUP_MS })
     if (!read.ok) {
       if (read.rejected && read.error.startsWith("terminal_not_found")) continue
+      if (read.rejected && read.error.startsWith("terminal_handle_stale") && agentExited(worker)) continue
       return "unknown"
     }
-    const { state } = readScreen(screenLines(objectOr(read.data)))
+    const result = objectOr(read.data)
+    if (!screenRendered(result)) return "unknown"
+    const { state } = readScreen(screenLines(result))
     if (state === "working") return "started"
     if (state === "permission") waiting = true
   }
   return waiting ? "unknown" : "ended"
+}
+
+// worker-show 의 observation.status 가 exited 인가. worker 목록의 행에는 이 칸이 없어 그 dispatch 를 조회한다
+function agentExited(worker: WorkerRow): boolean {
+  if (worker.observation !== undefined) return objectOr(worker.observation).status === "exited"
+  const shown = showDispatch(String(worker.dispatchId))
+  return shown.ok && objectOr(shown.row?.observation).status === "exited"
 }
 
 // dispatch 하나를 worker 목록의 행 꼴로 읽는다. row 가 null 이면 이 컴퓨터의 Orca 에 그 dispatch 가 없다
@@ -405,10 +422,10 @@ function showDispatch(dispatch: string): { ok: true; row: WorkerRow | null } | {
   // 환경 변수가 고른 원격 Orca 에 없는 것은 이 컴퓨터에 없다는 뜻이 아니다(pending-start.ts 와 같다)
   const { ORCA_PAIRING_CODE: pairing, ORCA_ENVIRONMENT: environment } = process.env
   if (pairing || (environment && environment !== "local")) return { ok: false, error: "환경 변수가 원격 Orca 를 고른다" }
-  const shown = orcaJson<unknown>(["orchestration", "worker-show", "--dispatch", dispatch], { timeoutMs: 10_000 })
+  const shown = orcaJson<unknown>(["orchestration", "worker-show", "--dispatch", dispatch], { timeoutMs: LOOKUP_MS })
   if (!shown.ok) return shown.rejected && shown.error.startsWith("dispatch_not_found") ? { ok: true, row: null } : { ok: false, error: shown.error }
   const data = objectOr(shown.data)
-  const [found, worker] = [objectOr(data.dispatch), objectOr(data.worker)]
+  const [found, worker, terminal] = [objectOr(data.dispatch), objectOr(data.worker), objectOr(data.terminal)]
   if (found.id !== dispatch) return { ok: false, error: "worker-show 가 다른 dispatch 를 답했다" }
   return {
     ok: true,
@@ -417,9 +434,11 @@ function showDispatch(dispatch: string): { ok: true; row: WorkerRow | null } | {
       taskId: found.taskId,
       dispatchStatus: found.status,
       workerState: worker.state,
-      agentTerminalHandle: worker.agentTerminalHandle,
+      agentTerminalHandle: worker.agentTerminalHandle || found.assigneeHandle || terminal.handle,
+      terminalState: terminal.state,
       resource: data.terminalResource,
       projection: data.projection,
+      observation: data.observation,
     },
   }
 }

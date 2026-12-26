@@ -55,6 +55,7 @@
 //     앞 오류 줄이 화면 위로 밀려나 같은 수로 보이면 같은 멈춤으로 센다. 화면이 그만큼 바뀌는 동안 작업 중 화면을 보는 일이 많아 드물다.
 
 import { createHash } from "node:crypto"
+import { objectOr } from "./json.ts"
 
 export type ScreenState = "working" | "error" | "interrupted" | "idle" | "draft" | "permission" | "unknown"
 // errors 는 입력란 위 화면의 오류 줄 수다. 입력란이 없으면 0 이다
@@ -102,6 +103,13 @@ export const LINE_BREAK = /\r\n|[\n\r\u000b\u000c\u001c-\u001e\u0085\u2028\u2029
 export function screenLines(result: Record<string, unknown>): string[] {
   const tail = ((result.terminal as { tail?: unknown }) || {}).tail || []
   return Array.isArray(tail) ? tail.map(String) : String(tail).split(LINE_BREAK)
+}
+
+// `terminal read --screen` 의 답이 실제로 그린 화면인가. Orca 는 화면을 그리지 못해도 성공으로 답하며 source 에 screen-unavailable 이나 stream(출력 기록)을 적는다.
+// 줄이 비었거나 terminal 이 없는 답도 화면이 아니다. 아니면 상태를 판정하지 않는다. 일하지 않는 화면으로 읽으면 살아 있는 에이전트를 끝난 것으로 본다
+const NOT_SCREEN = new Set<unknown>(["screen-unavailable", "stream"])
+export function screenRendered(result: Record<string, unknown>): boolean {
+  return !NOT_SCREEN.has(result.source) && !NOT_SCREEN.has(objectOr(result.terminal).source) && screenLines(result).some((line) => line.trim() !== "")
 }
 
 // 빈 줄을 뺀 화면의 끝 줄들. 줄 끝 공백을 지운다. 핸들러 입력의 lines 가 이 값이다

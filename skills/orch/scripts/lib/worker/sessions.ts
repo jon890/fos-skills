@@ -14,7 +14,7 @@ import { pathOf } from "../paths.ts"
 import { orchWord } from "../commands.ts"
 import { shQuote } from "../py.ts"
 import { objectOr } from "../../core/json.ts"
-import { choicePrompt, classify, LINE_BREAK, screenLines, screenTail } from "../../core/screen.ts"
+import { choicePrompt, classify, LINE_BREAK, screenLines, screenRendered, screenTail } from "../../core/screen.ts"
 import type { Screen, ScreenState } from "../../core/screen.ts"
 import { branchesOf } from "../spec/spec.ts"
 import { LIVE_DISPATCH, worktreePaths } from "./workers.ts"
@@ -299,19 +299,13 @@ export async function discoverAll(repo: string, recover = true): Promise<{ sessi
     if (typeof handle !== "string" || active.has(handle) || terminal.connected === false || terminal.status === "exited") continue
     const branch = paths.get(directory)!
     const screen = orcaJson<Json>(["terminal", "read", "--terminal", handle, "--screen", "--limit", "40"])
-    const rendered =
-      screen.ok &&
-      screen.data.source !== "screen-unavailable" &&
-      screen.data.source !== "stream" &&
-      (screen.data.terminal as Json)?.source !== "screen-unavailable" &&
-      (screen.data.terminal as Json)?.source !== "stream"
     const lines = screen.ok ? screenTail(screenLines(screen.data), 20) : []
     sessions.push({
       terminal: handle,
       worktree: directory,
       branch,
       agent: terminal.agentIdentity ?? null,
-      state: rendered ? classify(lines) : "unknown",
+      state: screen.ok && screenRendered(objectOr(screen.data)) ? classify(lines) : "unknown",
       lines,
       specs: matchingSpecs(pathOf("specs", repo), branch),
       prs: prs.ok && Array.isArray(prs.data) ? prs.data.filter((pr) => pr.headRefName === branch) : null,

@@ -490,6 +490,70 @@ for (const [name, worker, screen, kept, started] of [
   })
 }
 
+// Orca 의 worker-abandon 은 dispatch 를 failed 로 함께 닫지만 에이전트는 멈추지 않는다
+const ABANDONED = { ...LOST, dispatchStatus: "failed", agentTerminalHandle: "term_1" }
+const DEAD = { dispatch: { id: "ctx_1", taskId: "task_1", status: "failed" }, observation: { status: "exited" } }
+
+for (const [name, worker, replies, kept, started] of [
+  ["배정만 버려지고 화면이 작업 중이면", {}, { screen: BUSY }, false, true],
+  ["취소됐어도 화면이 작업 중이면", { dispatchStatus: "canceled" }, { screen: BUSY }, false, true],
+  ["배정만 버려지고 화면이 사람의 선택을 기다리면", {}, { screen: screenOf("Do you want to proceed?", "❯ 1. Yes") }, true, false],
+  ["배정만 버려지고 화면이 일하고 있지 않으면", {}, { screen: screenOf("$ ") }, false, false],
+  ["버려졌고 터미널 응답이 낡았지만 에이전트가 끝난 것이 확인되면", {}, { screen: "terminal_handle_stale", show: DEAD }, false, false],
+  ["버려졌고 터미널 응답이 낡았는데 에이전트가 끝난 근거가 없으면", {}, { screen: "terminal_handle_stale", show: { ...DEAD, observation: { status: "running" } } }, true, false],
+  ["버려졌고 터미널 응답이 낡았는데 그 실행을 조회하지 못하면", {}, { screen: "terminal_handle_stale" }, true, false],
+  ["버려졌고 터미널이 남았는데 어느 터미널인지 모르면", { agentTerminalHandle: null, terminalState: "active" }, {}, true, false],
+  ["화면을 그리지 못했다는 답이면", { dispatchStatus: "dispatched" }, { screen: { ...screenOf("$ "), source: "screen-unavailable" } }, true, false],
+  ["화면 대신 출력 기록을 답하면", { dispatchStatus: "dispatched" }, { screen: { terminal: { tail: ["$ "], source: "stream" } } }, true, false],
+  ["화면 줄이 비었으면", { dispatchStatus: "dispatched" }, { screen: screenOf("", " ") }, true, false],
+  ["화면 답에 터미널이 없으면", { dispatchStatus: "dispatched" }, { screen: {} }, true, false],
+] as const) {
+  test(`결과를 기다리던 실행의 배정이 끊겼을 때 ${name} ${kept ? "표시를 풀지 않는다" : started ? "시작한 것으로 적는다" : "표시를 푼다"}`, async (t) => {
+    await inAssignments(t, async (repo) => {
+      const request = asked(repo)
+      await rememberAssignmentReceipt(repo, await claimed(repo, request), receiptOf(request, "ctx_1", "task_1"))
+      await withOrca(replies, () => reconcileWaitingAssignments(repo, "run_a", () => ({ ok: true, rows: [{ ...ABANDONED, ...worker }] })))
+      const [row] = workAssignments(repo)
+      assert.deepEqual([!!row.pending, row.first_dispatch], [kept, started ? "ctx_1" : undefined])
+      assert.equal((await claimAssignment(repo, request)) === "pending", kept || started)
+    })
+  })
+}
+
+for (const [name, remote, worker] of [
+  ["원격에서 시작한 실행이", true, { ...LOST, agentTerminalHandle: null, resource: null }],
+  ["원격에서 시작해 실패로 닫힌 실행이", true, { ...ABANDONED, agentTerminalHandle: null, resource: null }],
+  ["다른 컴퓨터의 행으로 온 실행이", false, { ...LOST, server: "mac-b", agentTerminalHandle: null, resource: null }],
+] as const) {
+  test(`${name} 터미널 칸 없이 버려진 것으로 와도 여기서 확인하지 못하므로 표시를 풀지 않는다`, async (t) => {
+    await inAssignments(t, async (repo) => {
+      const request = asked(repo, { remote })
+      await rememberAssignmentReceipt(repo, await claimed(repo, request), receiptOf(request, "ctx_1", "task_1"))
+      await withOrca({ show: DEAD }, () => reconcileWaitingAssignments(repo, "run_a", () => ({ ok: true, rows: [worker] })))
+      assert.ok(workAssignments(repo)[0].pending)
+    })
+  })
+}
+
+test("끊긴 실행의 화면은 10초까지만 기다린다", async (t) => {
+  await inAssignments(t, async (repo) => {
+    const request = asked(repo)
+    await rememberAssignmentReceipt(repo, await claimed(repo, request), receiptOf(request, "ctx_1", "task_1"))
+    const rest = currentRunner()
+    const limits: unknown[] = []
+    await withRun(
+      (argv, opts) => {
+        if (argv[1] !== "terminal") return rest(argv, opts)
+        limits.push(opts?.timeoutMs)
+        return { code: 124, stdout: "", stderr: "", timedOut: true }
+      },
+      () => reconcileWaitingAssignments(repo, "run_a", () => ({ ok: true, rows: [{ ...LOST, agentTerminalHandle: "term_1" }] })),
+    )
+    assert.deepEqual(limits, [10_000])
+    assert.ok(workAssignments(repo)[0].pending)
+  })
+})
+
 test("원격에서 시작한 실행이 끊긴 것으로 보여도 그 터미널은 이 컴퓨터에서 확인하지 못하므로 표시를 풀지 않는다", async (t) => {
   await inAssignments(t, async (repo) => {
     const request = asked(repo, { remote: true })
@@ -500,6 +564,24 @@ test("원격에서 시작한 실행이 끊긴 것으로 보여도 그 터미널�
 })
 
 const shownAs = (status: string, state?: string, id = "ctx_1") => ({ dispatch: { id, taskId: "task_1", status }, worker: { state } })
+
+for (const [name, observation, screen, released] of [
+  ["화면이 작업 중이면 시작한 것으로 적고 막는다", undefined, BUSY, false],
+  ["터미널 응답이 낡았고 끝난 것이 확인되면 푼다", { status: "exited" }, "terminal_handle_stale", true],
+  ["터미널 응답이 낡았고 끝난 근거가 없으면 막는다", { status: "running" }, "terminal_handle_stale", false],
+] as const) {
+  test(`목록에서 사라진 실행을 조회했을 때 배정만 버려졌고 ${name}`, async (t) => {
+    await inAssignments(t, async (repo) => {
+      const request = asked(repo)
+      await rememberAssignmentReceipt(repo, await claimed(repo, request), receiptOf(request, "ctx_1", "task_1"))
+      leave(repo)
+      const show = { ...shownAs("failed", "abandoned"), worker: { state: "abandoned", agentTerminalHandle: "term_1" }, observation }
+      const check = await withOrca({ show, screen }, () => releaseStalePending(repo, request, () => assert.fail("그 실행만 조회한다")))
+      assert.equal(check.released, released, JSON.stringify(check))
+      assert.equal(workAssignments(repo)[0].first_dispatch, screen === BUSY ? "ctx_1" : undefined)
+    })
+  })
+}
 
 for (const [name, show, released, started] of [
   ["없다고 확인되면", "dispatch_not_found", true, false],
