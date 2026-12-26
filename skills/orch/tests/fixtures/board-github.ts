@@ -6,12 +6,14 @@
 //   files:<N>, evidence:<N>  파일 목록과 기능 완료 근거 조회(없으면 빈 객체). evidenceFails 면 근거 조회가 실패한다
 //   issue:<N>        묶음 조회(refsByNumbers)가 읽는 이슈의 상태. PR 은 위의 <PR 번호> 를 읽는다. refsFails 면 그 조회가 실패한다
 //   repoUrl          저장소 주소. 없으면 읽지 못해 묶음 조회를 하지 않는다
-//   open             열린 PR 목록(--json number,title,headRefName). list 는 그 밖의 목록이고 --head 면 그 브랜치의 행만 준다. listFails 면 목록 조회가 실패한다
+//   open             열린 PR 목록(--json number,title,headRefName). list 는 그 밖의 목록이고 --head 면 그 브랜치의 행만 준다. listFails 면 목록 조회가 실패한다.
+//                    브랜치 묶음 조회(byHeads)도 list 의 행을 브랜치마다 앞에서 5개까지 준다. headsFails 면 그 조회가 실패한다
 //   runs             배포 실행 목록(포트 밖 호출이라 withOutside 로 준다)
 //   editOnce         첫 GitHub 호출 때 한 번 보드를 고친다(조회 중 사람이 고친 경우). edited.flag 로 한 번만 한다
 import { existsSync, readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { ghArgv } from '../../scripts/lib/github/gh-port.ts'
+import { HEADS_PAGE } from '../../scripts/lib/github/pr-queries.ts'
 import { MemoryGitHub } from './github-memory-model.ts'
 import { withOutside } from '../../scripts/lib/github/outside.ts'
 import { withGitHub } from '../../scripts/lib/github/port.ts'
@@ -69,11 +71,17 @@ export class BoardGitHub extends MemoryGitHub {
           return [[n, { __typename: 'PullRequest', state: pr.state, isDraft: pr.isDraft === true, headRefName: pr.headRefName ?? '' }]]
         }))
       }),
+      byHeads: (ref, heads, read) => this.answer('pulls.byHeads', [ref, heads, read], ghArgv.byHeads(ref, heads, read), ref.host, () => {
+        const st = stateOf(read.cwd)
+        if (st.headsFails) return undefined
+        return new Map(heads.map((head) => [head, ((st.list ?? []) as Json[]).filter((pr) => pr.headRefName === head).slice(0, HEADS_PAGE) as any]))
+      }),
       list: (query, read) => this.answer('pulls.list', [query, read], ghArgv.list(query, read), 'github.com', () => {
         const st = stateOf(read?.cwd)
         if (query.fields === 'number,title,headRefName') return st.open ?? []
         if (st.listFails) return undefined
-        const rows = (st.list ?? []) as Json[]
+        // 상태를 적은 행은 열린 PR 만 묻는 조회에서 가린다
+        const rows = ((st.list ?? []) as Json[]).filter((pr) => query.state !== 'open' || (pr.state ?? 'OPEN') === 'OPEN')
         return query.head === undefined ? rows : rows.filter((pr) => pr.headRefName === query.head)
       }),
     }

@@ -12,12 +12,13 @@
 //   interim  글의 번호가 모두 PR 이고 모두 끝난 「중간 과정:」 줄을 끝낸다
 //   wait     머지된 다른 항목의 PR 을 기다리던 [wait: PR #N 머지] 표시를 뗀다. 단계는 끝내지 않는다
 //   status   항목 상태를 doing 이나 wait 로 맞춘다
-// 동기화가 먼저 반영할 것이 있는 항목(연결된 PR 의 머지, 일어난 사건, 지난 시각)은 대기 표시와 상태를 고치지 않고 후보로 낸다.
-// 반영은 되돌리기 기록과 알림이 따로 있는 동기화의 일이고, 그 전의 상태는 곧 바뀐다.
+// 동기화가 먼저 할 것이 있는 항목(브랜치의 PR 잇기, 연결된 PR 의 머지, 일어난 사건, 지난 시각)은 대기 표시와 상태를 고치지 않고 후보로 낸다.
+// 그 일은 되돌리기 기록과 알림이 따로 있는 동기화의 것이고, 그 전의 상태는 곧 바뀐다. 무엇이 남았는지는 동기화와 같은 규칙(board-links.ts)으로 본다.
+// 동기화가 상태를 정하지 않는 항목(반영이 끝난 기능 PR 이 pr 칸에 남은 항목 따위)은 조사도 정하지 않는다.
 // 번호의 상태나 설정을 읽지 못하면 그것이 필요한 판정을 하지 않고 읽지 못했다고 낸다.
 //
 // 쓰기: 항목마다 한 트랜잭션이다. 읽은 뒤 항목이 바뀌었으면 쓰지 않고 알린다. 동작마다 `audit:<실행 시각>` 표시를 붙여
-// orch board undo 가 그 항목의 이번 조사를 한 번에 되돌린다. 항목의 되돌리기 기록은 하나라 앞의 자동 반영 기록을 덮는다.
+// orch board undo 가 그 항목의 이번 조사를 한 번에 되돌린다. 항목의 되돌리기 기록은 하나라 앞의 자동 반영 기록을 덮고, 덮은 것을 알린다(overwrites).
 //
 // 출력: 머리 줄 BOARD-AUDIT 과 네 묶음(사용자가 할 것, 막고 있는 것, 진행 중, 정리)이다. --json 은 같은 자료(AuditReport)를 낸다.
 import { existsSync, realpathSync } from "node:fs"
@@ -28,23 +29,29 @@ import { hideEventTag, parseEventTag, stageTag } from "../../../../extensions/wo
 import { parseStepMark } from "../../../../extensions/work-board/hooks/step-marks.js"
 import { groupCauses, waitCauses } from "../../../../extensions/work-board/hooks/wait-reasons.js"
 import { allLines, applyOp, find, localIso, progressOf, stepsOf, type Board, type BoardOp, type Item } from "../../../../modules/work-board/ops.ts"
-import { INTERIM, reflectedPrs, type BoardItem, type BoardStep } from "../core/board.ts"
+import { INTERIM, type BoardItem, type BoardStep } from "../core/board.ts"
 import { boardWorkerRows } from "../core/board-workers.ts"
 import { withoutEvidence } from "../core/evidence.ts"
+import { isFeatureItem } from "../core/feature-stages.ts"
+import { isObject } from "../core/json.ts"
 import { waitEventOf, waitTimeMs } from "../core/step-ready.ts"
 import { waitEventsOf } from "../core/wait-events.ts"
 import { expandArgs } from "../lib/args.ts"
-import { itemsOfRepo, itemSteps, prNumbers, readBoard } from "../lib/board/board.ts"
+import { itemsOfRepo, itemSteps, prNumbers, readBoard, taggedItemSteps } from "../lib/board/board.ts"
 import { boardPath, writeBoard } from "../lib/board/board-file.ts"
 import { mergeWaitPr, withAutoOps, withoutWait } from "../lib/board/board-ops.ts"
 import { followLinks, ignoredPrs } from "../lib/board/board-unmatched.ts"
-import { eventNumbers } from "../lib/board/milestones.ts"
+import { boardSettings, eventNumbers, stagesOf, type BoardSettings } from "../lib/board/milestones.ts"
+import { isStageRow } from "../lib/cloud/board.ts"
+import { cloudRecords } from "../lib/cloud/records.ts"
 import { ConfigError, loadConfig } from "../lib/config.ts"
+import { deliveryRequestItems } from "../lib/coordinator/requests.ts"
 import { boardRepo, guardWrite, MAIN_GUARD_OPTIONS } from "../lib/coordinator/main-guard.ts"
 import { boardHelp } from "../lib/help/board.ts"
 import { withNext } from "../lib/help/next.ts"
-import { PrLookup, type NumberRef } from "../lib/pr/pr-lookup.ts"
+import { PrLookup, type NumberRef, type Pr } from "../lib/pr/pr-lookup.ts"
 import { activityRepo, itemActivity, linkedPrs, statusItems, undonePrs, waitedPrs, type PrSnapshot } from "./board-activity.ts"
+import { baseTarget, finishRunning, openPrOps, prToLink, rowTargets, syncTurn, tagReached } from "./board-links.ts"
 
 const USAGE = "사용법: orch board audit [--apply] [--json] [--repo <폴더>] [--board <파일>] [--not-main <이유>]"
 const OPTIONS = {
@@ -65,7 +72,7 @@ const err = (line: string) => process.stderr.write(`${line}\n`)
 // step 은 단계 번호, line 은 board.ts mark 가 받는 줄 번호다. 둘 다 없으면 항목 전체의 것이다
 type Row = { id: string; title: string; step: number | null; line: number | null; text: string }
 export type FixKind = "interim" | "wait" | "status"
-// sync 동기화가 반영할 것이 남았다, ended 끝난 PR 이나 이슈를 가리키는 줄이 열려 있다, wait 저절로 풀리지 않는 대기, old 오래 바뀌지 않은 항목
+// sync 동기화가 먼저 할 것이 남았다, ended 끝난 PR 이나 이슈를 가리키는 줄이 열려 있다, wait 저절로 풀리지 않는 대기, old 오래 바뀌지 않은 항목
 export type CandidateKind = "sync" | "ended" | "wait" | "old"
 export type Fix = Omit<Row, "title"> & { kind: FixKind }
 export type Candidate = Omit<Row, "title"> & { kind: CandidateKind; reason: string }
@@ -90,6 +97,8 @@ export type AuditReport = {
   unread: string[]
   // 고치려 했지만 쓰지 못한 것
   failed: { id: string; reason: string }[]
+  // 고치면서 덮는 앞선 자동 반영 기록. 그 반영은 더 되돌릴 수 없다
+  overwrites: { id: string; kind: string; pr: string }[]
   // 다른 저장소의 worker 나 PR 이 있어 번호와 상태를 보지 않은 항목
   skipped: string[]
 }
@@ -97,8 +106,14 @@ type Plan = { item: Item; ops: BoardOp[]; fixes: Fix[] }
 
 // 글이 가리키는 이 저장소의 번호. 근거 괄호 안의 번호와 `다른-저장소#12` 처럼 이름이 붙은 번호는 뺀다
 function refsIn(text: string): number[] {
-  const found = [...withoutEvidence(hideEventTag(text)).matchAll(/([A-Za-z][\w.-]*)?#([1-9]\d*)(?![A-Za-z0-9])/g)]
+  const found = [...withoutEvidence(hideEventTag(text)).matchAll(/([A-Za-z0-9][\w./-]*)?#([1-9]\d*)(?![A-Za-z0-9])/g)]
   return [...new Set(found.filter((one) => !one[1] || /^(?:pr|issue)$/i.test(one[1])).map((one) => Number(one[2])))]
+}
+// refsIn 이 읽지 않은 번호나 주소가 글에 있는지. 있으면 그 일이 끝났는지 알 수 없다
+function hasOtherRefs(text: string): boolean {
+  const known = new Set(refsIn(text).map(String))
+  const named = [...text.matchAll(/([A-Za-z0-9][\w./-]*)?#(\d+)/g)]
+  return /:\/\/|\/(?:pull|pulls|issues|merge_requests)\/\d/i.test(text) || named.some(([, name, number]) => (name && !/^(?:pr|issue)$/i.test(name)) || !known.has(number))
 }
 const ended = (ref: NumberRef | undefined): boolean => ref !== undefined && ref.state !== "OPEN"
 function endedText(number: number, ref: NumberRef): string {
@@ -110,15 +125,22 @@ const isUserWait = (condition: string | null): boolean => condition?.startsWith(
 // 번호와 설정을 한 실행에서 한 번만 읽는다. 고친 뒤 보드를 다시 볼 때도 같은 값을 쓴다
 class Reader {
   readonly refs = new Map<number, NumberRef>()
+  readonly heads = new Map<string, Pr[] | null>()
   private readonly asked = new Set<number>()
   private readonly lookup: PrLookup
   constructor(repo: string) {
-    this.lookup = new PrLookup(repo, "number,state")
+    this.lookup = new PrLookup(repo, "number,state,headRefName")
   }
   read(numbers: Iterable<number>): void {
     const todo = [...new Set(numbers)].filter((n) => !this.asked.has(n))
     for (const n of todo) this.asked.add(n)
     for (const [n, ref] of this.lookup.refs(todo)) this.refs.set(n, ref)
+  }
+  // 브랜치마다 PR. 읽지 못한 브랜치는 null 이다
+  readHeads(branches: Iterable<string>): void {
+    const todo = [...new Set(branches)].filter((name) => !this.heads.has(name))
+    this.lookup.prefetch(todo)
+    for (const name of todo) this.heads.set(name, this.lookup.all(name))
   }
 }
 
@@ -128,6 +150,7 @@ function audit(repo: string, file: string, reader: Reader, now: Date): { report:
   const settles = statusItems(repo, file, items)
   const local = new Set(itemsOfRepo(repo, file, items).map((item) => String(item.id)))
   const links = followLinks(repo)
+  const requests = deliveryRequestItems(repo)
   const unread: string[] = []
   let events: Record<string, unknown> | null = null
   try {
@@ -135,6 +158,12 @@ function audit(repo: string, file: string, reader: Reader, now: Date): { report:
   } catch (e) {
     if (!(e instanceof ConfigError)) throw e
     unread.push(`설정: ${e.message.replace(/\s+/g, " ")}`)
+  }
+  let doneAfter: BoardSettings["doneAfter"] | null = null
+  try {
+    doneAfter = boardSettings(repo).doneAfter
+  } catch (e) {
+    if (unread.length === 0) unread.push(`설정: ${(e as Error).message.replace(/\s+/g, " ")}`)
   }
   if (activity.autoAdvanceError !== null && unread.length === 0) unread.push(`설정: ${activity.autoAdvanceError}`)
   if (activity.cloudsError !== null) unread.push(`클라우드 작업 기록: ${activity.cloudsError}`)
@@ -157,6 +186,9 @@ function audit(repo: string, file: string, reader: Reader, now: Date): { report:
       return tag && !ignored.has(tag.pr) ? [{ step, pr: Number(tag.pr), event: tag.event }] : []
     })
     const linked = linkedPrs(item, skipPrs)
+    // 동기화가 PR 을 찾아 이을 자리. 꼬리표가 있는 항목에는 잇지 않는다
+    const base = baseTarget(activity, item, skipPrs)
+    const targets = own && settles(item) && (isFeatureItem(item) || taggedItemSteps(item).length === 0) ? [...rowTargets(activity, item), ...(base ? [base] : [])] : []
     const places = new Map<number, string[]>()
     const note = (numbers: number[], place: string) => numbers.forEach((n) => places.set(n, [...(places.get(n) ?? []), place]))
     if (own) {
@@ -166,8 +198,13 @@ function audit(repo: string, file: string, reader: Reader, now: Date): { report:
       for (const { step, pr } of tagged) note([pr], at(step))
       for (const { line } of interim) note(refsIn(line.text), `${item.id} 의 중간 과정`)
     }
-    return { item, own, steps, open, plain, tagged, ignored, skipPrs, linked, interim, places }
+    return { item, own, steps, open, plain, tagged, ignored, skipPrs, linked, targets, interim, places }
   })
+  reader.readHeads(looks.flatMap(({ targets }) => targets.map(({ branch }) => branch)))
+  for (const branch of new Set(looks.flatMap(({ targets }) => targets.map((one) => one.branch)))) {
+    const ids = looks.filter(({ targets }) => targets.some((one) => one.branch === branch)).map(({ item }) => item.id)
+    if (reader.heads.get(branch) === null) unread.push(`브랜치 ${branch} 의 PR (${ids.join(", ")})`)
+  }
   reader.read(looks.flatMap(({ places }) => [...places.keys()]))
   const { refs } = reader
   const missing = new Map<number, string[]>()
@@ -183,11 +220,12 @@ function audit(repo: string, file: string, reader: Reader, now: Date): { report:
     candidates: [],
     unread,
     failed: [],
+    overwrites: [],
     skipped: looks.flatMap(({ item, own }) => (own ? [] : [String(item.id)])),
   }
   const plans: Plan[] = []
   for (const look of looks) {
-    const { item, own, open, plain, tagged, ignored, skipPrs, linked, interim } = look
+    const { item, own, open, plain, tagged, ignored, skipPrs, linked, targets, interim } = look
     const id = String(item.id)
     const title = String(item.title ?? id)
     const lineOf = (text: string): number | null => allLines(item as Item).findIndex((line) => line.text === text) + 1 || null
@@ -195,14 +233,36 @@ function audit(repo: string, file: string, reader: Reader, now: Date): { report:
     const suggest = (kind: CandidateKind, reason: string, step: BoardStep | null = null, line: number | null = null, text = step?.text ?? title) =>
       report.candidates.push({ id, kind, reason, step: step?.number ?? null, line: line ?? (step ? lineOf(step.text) : null), text })
 
-    // 동기화가 먼저 반영할 것
-    const reflected = reflectedPrs(item)
-    const merged = new Set(linked.filter((pr) => !reflected.has(pr) && refs.get(Number(pr))?.state === "MERGED").map(Number))
-    const waiting: string[] = [...merged].map((pr) => `연결된 PR #${pr} 가 머지됐는데 반영되지 않았다`)
+    // 동기화가 먼저 할 것
+    const waiting: string[] = []
+    for (const target of targets) {
+      const prs = reader.heads.get(target.branch) ?? null
+      if (prs === null) {
+        waiting.push(`브랜치 ${target.branch} 의 PR 을 읽지 못했다`)
+        continue
+      }
+      if (target.row && isStageRow(target.row) && activity.cloudsError !== null) {
+        waiting.push(`클라우드 작업 기록을 읽지 못해 브랜치 ${target.branch} 의 PR 을 이을지 모른다`)
+        continue
+      }
+      const found = prToLink(item, target, { opened: prs.filter((pr) => pr.state === "OPEN"), merged: () => prs.find((pr) => pr.state === "MERGED"), skipPrs, ignored, jobs: () => cloudRecords(repo) })
+      if (found) waiting.push(`브랜치 ${target.branch} 의 PR #${found.number} 이 연결되지 않았다`)
+    }
+    const stateFor = (pr: string): string | null => {
+      const ref = refs.get(Number(pr))
+      return ref?.kind === "pr" ? ref.state : null
+    }
+    const turn = own ? syncTurn(item, { skipPrs, ignored, stateFor, held: (pr) => requests.has(id) || finishRunning(repo, pr) }) : null
+    const merged = new Set(turn?.kind === "reflect" ? turn.prs.map(Number) : [])
+    waiting.push(...[...merged].map((pr) => `연결된 PR #${pr} 의 머지를 동기화가 반영할 차례다`))
+    if (own && turn === null && stagesOf(item) && taggedItemSteps(item).length === 0) {
+      const closes = (pr: string) => openPrOps(id, item, itemSteps(item), pr, doneAfter).map((op) => (op.kind === "step" ? op.number : ""))
+      for (const pr of linked.filter((one) => stateFor(one) === "OPEN")) waiting.push(...closes(pr).map((number) => `열린 PR #${pr} 가 끝낼 ${number}번 단계가 남았다`))
+    }
     for (const { step, pr, event } of own ? tagged : []) {
       const ref = refs.get(pr)
-      if (prNumbers(item["auto-undone"]).has(String(pr)) || ref?.kind !== "pr") continue
-      if (event === "pr" || (event === "merge" && ref.state === "MERGED")) waiting.push(`${step.number}번 단계의 사건(#${pr} ${event})이 일어났다`)
+      if ((event === "merge" && prNumbers(item["auto-undone"]).has(String(pr))) || ref?.kind !== "pr") continue
+      if (tagReached(event, ref.state)) waiting.push(`${step.number}번 단계의 사건(#${pr} ${event})이 일어났다`)
       else if (ref.state === "CLOSED") suggest("ended", `기다리는 ${endedText(pr, ref)}`, step)
     }
     for (const step of own ? plain : []) {
@@ -231,18 +291,19 @@ function audit(repo: string, file: string, reader: Reader, now: Date): { report:
       const checked = found.length ? found : linked.map((pr) => [Number(pr), refs.get(Number(pr))] as const)
       if (checked.length === 0 || !checked.every(([, ref]) => ended(ref))) continue
       const reason = checked.map(([n, ref]) => endedText(n, ref!)).join(", ")
-      const sure = found.length > 0 && found.every(([, ref]) => ref!.kind === "pr")
+      const mixed = hasOtherRefs(line.text)
+      const sure = !mixed && found.length > 0 && found.every(([, ref]) => ref!.kind === "pr")
       if (sure && tryOps([{ kind: "mark", id, number: mark }], { kind: "interim", step: null, line: mark, text: `${line.text} (${reason})` })) continue
-      suggest("ended", reason, null, mark, line.text)
+      suggest("ended", mixed ? `${reason}. 다른 번호나 주소가 함께 있어 확실하지 않다` : reason, null, mark, line.text)
     }
 
     const settling = own && settles(item) && (item.status === "doing" || item.status === "wait")
-    const settled = settling && waiting.length === 0
+    const settled = settling && waiting.length === 0 && turn === null
     const unmarked = new Map<number, string>()
     const waited = settling && activity.autoAdvance !== null ? waitedPrs(activity, item, ignored) : []
     const freed = waited.filter(({ pr }) => refs.get(Number(pr))?.state === "MERGED")
     // 동기화를 기다리는 항목의 풀린 대기는 그 동기화가 이어서 뗀다
-    const held = new Set(settled ? [] : freed.map(({ step }) => step.number))
+    const held = new Set(waiting.length === 0 ? [] : freed.map(({ step }) => step.number))
     for (const { step, pr } of settled ? freed : []) {
       const { text, ops: freeing } = withoutWait(id, step)
       if (tryOps(freeing, { kind: "wait", step: step.number, line: lineOf(step.text), text: `PR #${pr} 가 머지돼 대기 표시를 뗀다: ${text}` })) unmarked.set(step.number, text)
@@ -289,6 +350,7 @@ function audit(repo: string, file: string, reader: Reader, now: Date): { report:
     }
     if (ops.length) plans.push({ item: item as Item, ops, fixes })
     report.fixes.push(...fixes)
+    if (ops.length) report.overwrites.push(...overwritten(item as Item))
 
     const since = Date.parse(String(item.stepAt ?? item.createdAt ?? ""))
     const days = Math.floor((now.getTime() - since) / DAY_MS)
@@ -330,20 +392,29 @@ function audit(repo: string, file: string, reader: Reader, now: Date): { report:
   return { report, plans }
 }
 
+function overwritten(item: Item): AuditReport["overwrites"] {
+  const record = item["auto-undo"]
+  if (!isObject(record) || record.kind === "audit") return []
+  return [{ id: String(item.id), kind: String(record.kind), pr: String(record.pr) }]
+}
+
 // 항목마다 따로 쓴다. 한 항목이 그 사이 바뀌었어도 나머지는 고친다
-function applyPlans(file: string, plans: Plan[], stamp: string): Pick<AuditReport, "fixes" | "failed"> {
+function applyPlans(file: string, plans: Plan[], stamp: string): Pick<AuditReport, "fixes" | "failed" | "overwrites"> {
   const fixes: Fix[] = []
   const failed: AuditReport["failed"] = []
+  const overwrites: AuditReport["overwrites"] = []
   for (const { item, ops, fixes: planned } of plans) {
     const { result } = writeBoard(file, (board) => {
       const current = find(board, item.id as string)
       if (current && isDeepStrictEqual(current, item)) return withAutoOps(ops, `audit:${stamp}`)
       return { refuse: { kind: "retry-later", message: "조사하는 사이 항목이 바뀌어 고치지 않았다" } }
     })
-    if (result.ok) fixes.push(...planned)
-    else failed.push({ id: String(item.id), reason: result.refusal.message })
+    if (result.ok) {
+      fixes.push(...planned)
+      overwrites.push(...overwritten(item))
+    } else failed.push({ id: String(item.id), reason: result.refusal.message })
   }
-  return { fixes, failed }
+  return { fixes, failed, overwrites }
 }
 
 const short = (text: string): string => (text.length > TEXT_WIDTH ? `${text.slice(0, TEXT_WIDTH - 1)}…` : text)
@@ -351,6 +422,7 @@ const short = (text: string): string => (text.length > TEXT_WIDTH ? `${text.slic
 const placed = ({ line, step, text }: Pick<Row, "line" | "step" | "text">): string => (step === null && line !== null ? `(줄 ${line}) ${short(text)}` : short(text))
 const STATE_TEXT: Record<string, string> = { OPEN: "열림", MERGED: "머지됨", CLOSED: "닫힘" }
 const FIX_TEXT: Record<FixKind, string> = { interim: "중간 과정 끝냄", wait: "대기 풀림", status: "상태" }
+const AUTO_TEXT: Record<string, string> = { merge: "머지 반영", link: "PR 연결", check: "확인 통과" }
 const CANDIDATE_NEXT: Record<CandidateKind, [name: string, next: string]> = {
   sync: ["동기화 전", "orch board sync 로 반영한 뒤 orch board audit 를 다시 부른다"],
   ended: ["끝난 번호", "일이 끝났으면 orch board step <항목> <번호> done, 할 일이 남았으면 text 로 글을 고친다. 번호 없는 줄은 board.ts mark <항목> <줄>"],
@@ -365,7 +437,7 @@ function groupWaits(waits: Blocking["waits"]): string {
 }
 
 export function auditText(report: AuditReport): string[] {
-  const { applied, user, blocking, doing, fixes, candidates, unread, failed, skipped } = report
+  const { applied, user, blocking, doing, fixes, candidates, unread, failed, overwrites, skipped } = report
   const fixName = applied ? "고침" : "고칠 것"
   const lines = [`BOARD-AUDIT 사용자 ${user.length}, 막힘 ${blocking.length}, 진행 ${doing.length}, ${fixName} ${fixes.length}, 후보 ${candidates.length}, 읽지 못함 ${unread.length}`]
   const section = (name: string, rows: string[]) => lines.push(`${name} ${rows.length}`, ...rows.map((row) => `  ${row}`))
@@ -386,6 +458,7 @@ export function auditText(report: AuditReport): string[] {
   )
   section(applied ? "이번에 정리한 것" : "정리할 것", [
     ...fixes.map((fix) => `${fixName} ${fix.id} ${FIX_TEXT[fix.kind]}: ${short(fix.text)}`),
+    ...overwrites.map(({ id, kind, pr }) => `되돌리기 기록 ${id}: ${applied ? "" : "고치면 "}앞선 ${AUTO_TEXT[kind] ?? kind}(PR #${pr})은 더 되돌릴 수 없다`),
     ...failed.map(({ id, reason }) => `고치지 못함 ${id}: ${reason}`),
     ...candidates.map((one) => `후보 ${one.id} ${CANDIDATE_NEXT[one.kind][0]}: ${one.reason}${one.step === null && one.line === null ? "" : `: ${placed(one)}`}`),
     ...unread.map((what) => `읽지 못함 ${what}`),

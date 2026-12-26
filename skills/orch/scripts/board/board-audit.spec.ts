@@ -4,7 +4,7 @@ import { mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs"
 import { join } from "node:path"
 import { beforeEach, describe, test } from "node:test"
 import type { MemoryGitHub } from "../../tests/fixtures/github-memory-model.ts"
-import { git, gitRepo, run, states, step, tmp, type Json } from "../../tests/helpers/board-sync-world.ts"
+import { git, gitRepo, run, states, step, tmp, worker, type Json } from "../../tests/helpers/board-sync-world.ts"
 import { boardWriteSeam } from "../lib/board/board-file.ts"
 import { notifyAuto } from "../lib/board/board-auto-notice.ts"
 import { github } from "../lib/github/port.ts"
@@ -38,6 +38,8 @@ const item = (id: string, status: string, lines: (string | Json)[], rest: Json =
   details: lines.map((line) => (typeof line === "string" ? step(line, false) : line)),
   ...rest,
 })
+
+const head = (number: number, headRefName: string, state: string): Json => ({ number, headRefName, state, title: `PR ${number}` })
 
 async function call(args: string[], command = (argv: string[]) => main(argv, () => NOW)) {
   let calls: string[] = []
@@ -224,7 +226,7 @@ describe("--apply 가 고치지 않는 것", () => {
     const report = await audit("--apply")
     assert.deepEqual(report.fixes, [])
     assert.deepEqual(candidates(report, "sync"), [
-      ["linked", null, "연결된 PR #5 가 머지됐는데 반영되지 않았다"],
+      ["linked", null, "연결된 PR #5 의 머지를 동기화가 반영할 차례다"],
       ["tag", null, "1번 단계의 사건(#8 merge)이 일어났다"],
       ["time", null, "1번 단계가 기다리던 시각이 지났다"],
     ])
@@ -273,6 +275,86 @@ describe("--apply 가 고치지 않는 것", () => {
     assert.equal(byId("last").status, "decide")
   })
 
+  test("다른 저장소의 번호나 주소가 섞인 중간 과정 줄은 끝내지 않고 후보로 낸다", async () => {
+    Object.assign(states, { 5: "MERGED", 6: "CLOSED" })
+    const lines = [
+      "중간 과정: PR #5 리뷰 반영, shop-api#12 CI 고치기",
+      "중간 과정: PR #5 머지됨. octo-owner/shop-api#40 충돌 풀기",
+      "중간 과정: PR #5 반영, https://github.com/octo-owner/shop/pull/7 CI 고치기",
+      "중간 과정: PR #5 반영, octo-owner/shop-api/pull/8 리뷰",
+      "중간 과정: PR #5 반영, 실행 기록 https://ci.example/runs/9 확인",
+      "중간 과정: PR #5 반영 (앞 사건: #6 merge)",
+      "중간 과정: PR #5 반영, octo/pr#6 확인",
+    ]
+    save(...lines.map((line, i) => item(`i${i}`, "doing", ["1. 구현", line])))
+    const report = await audit("--apply")
+    assert.deepEqual(report.fixes, [])
+    assert.deepEqual(
+      candidates(report, "ended").map(([id]) => id),
+      lines.map((_, i) => `i${i}`),
+    )
+    assert.match(String(candidates(report, "ended")[0][2]), /^PR #5 머지됨\. 다른 번호나 주소가 함께 있어 확실하지 않다$/)
+  })
+
+  test("머지 없이 닫힌 PR 의 (#N pr) 단계는 사건이 일어난 것이 아니다. 상태를 맞추고 후보로 낸다", async () => {
+    Object.assign(states, { 6: "CLOSED", 7: "OPEN" })
+    save(item("a", "doing", ["1. 앞 작업 (#6 pr)"]), item("b", "doing", ["1. 앞 작업 (#7 pr)"]))
+    const report = await audit("--apply")
+    assert.deepEqual(candidates(report, "sync"), [["b", null, "1번 단계의 사건(#7 pr)이 일어났다"]])
+    assert.deepEqual(candidates(report, "ended"), [["a", 1, "기다리는 PR #6 머지 없이 닫힘"]])
+    assert.deepEqual(fixes(report), [["a", "status", null]])
+  })
+
+  test("브랜치의 PR 이 아직 연결되지 않았으면 상태와 대기 표시를 두고 동기화 전 후보로 낸다", async () => {
+    Object.assign(states, { 7: "OPEN", 8: "MERGED", list: [head(7, "feat/open", "OPEN"), head(8, "feat/merged", "MERGED")] })
+    save(
+      item("open", "doing", ["1. [wait: 사용자]"], { branch: "feat/open" }),
+      item("merged", "doing", ["1. [wait: PR #8 머지]"], { branch: "feat/merged" }),
+      item("none", "doing", ["1. [wait: 사용자]"], { branch: "feat/none" }),
+    )
+    const { calls } = await call(["--json", ...where()])
+    assert.deepEqual(calls, ["repos.info", "pulls.byHeads", "pulls.refsByNumbers"])
+    const report = await audit("--apply")
+    assert.deepEqual(candidates(report, "sync"), [
+      ["open", null, "브랜치 feat/open 의 PR #7 이 연결되지 않았다"],
+      ["merged", null, "브랜치 feat/merged 의 PR #8 이 연결되지 않았다"],
+    ])
+    assert.deepEqual(fixes(report), [["none", "status", null]])
+    assert.deepEqual(candidates(report, "ended"), [])
+  })
+
+  test("브랜치의 PR 을 읽지 못하면 고치지 않고 읽지 못했다고 낸다. PR 이 많은 브랜치는 목록으로 다시 읽는다", async () => {
+    const many = [9, 10, 11, 12, 13].map((n) => head(n, "feat/a", "CLOSED"))
+    Object.assign(states, { headsFails: true, list: [...many, head(8, "feat/a", "MERGED")] })
+    save(item("a", "doing", ["1. [wait: 사용자]"], { branch: "feat/a" }))
+    const failed = await audit("--apply")
+    assert.deepEqual([failed.fixes, failed.unread], [[], ["브랜치 feat/a 의 PR (a)"]])
+    assert.deepEqual(candidates(failed, "sync"), [["a", null, "브랜치 feat/a 의 PR 을 읽지 못했다"]])
+    delete states.headsFails
+    writeFileSync(join(tmp, "state.json"), JSON.stringify(states))
+    assert.deepEqual(candidates(await audit(), "sync"), [["a", null, "브랜치 feat/a 의 PR #8 이 연결되지 않았다"]])
+  })
+
+  test("이미 반영한 번호가 pr 칸에 남아 동기화가 다시 반영할 항목은 상태를 두고, 반영하지 않을 항목은 맞춘다", async () => {
+    Object.assign(states, { 5: "MERGED", 7: "OPEN" })
+    save(
+      item("again", "doing", ["1. [wait: 사용자]"], { pr: 5, "merged-pr": 5 }),
+      item("absorbed", "doing", ["1. [wait: 사용자]"], { pr: 5, "merged-pr": 5, absorbed: ["old"] }),
+      item("stages", "doing", [step("1. PR 머지", true), "2. [wait: 사용자]"], { pr: 5, "merged-pr": 5, stages: "merge=1" }),
+      // 꼬리표가 있는 항목의 연결된 PR 은 꼬리표로만 끝난다
+      item("tag", "doing", ["1. 앞 작업 (#7 merge)"], { pr: 5 }),
+    )
+    const report = await audit("--apply")
+    assert.deepEqual(candidates(report, "sync"), [
+      ["again", null, "연결된 PR #5 의 머지를 동기화가 반영할 차례다"],
+      ["absorbed", null, "연결된 PR #5 의 머지를 동기화가 반영할 차례다"],
+    ])
+    assert.deepEqual(fixes(report), [
+      ["stages", "status", null],
+      ["tag", "status", null],
+    ])
+  })
+
   test("살아 있는 worker, 다른 저장소의 worker 줄이 있는 항목은 내리지 않는다", async () => {
     git(tmp, "worktree", "add", "-q", "-b", "feat/a", join(tmp, "wt"))
     save(item("live", "doing", ["1. [wait: 사용자]"], { branch: "feat/a" }), item("other", "doing", ["1. [wait: PR #5 머지]"], { "feature-repo": "/elsewhere" }))
@@ -301,6 +383,106 @@ describe("--apply 가 고치지 않는 것", () => {
       delete boardWriteSeam.before
     }
     assert.deepEqual([byId("a").status, byId("a").title, byId("b").status], ["doing", "사람이 고친 제목", "wait"])
+  })
+})
+
+describe("조사를 먼저 돌려도 동기화를 먼저 돌려도 마지막 보드가 같다", () => {
+  const impl = (extra: Json = {}): Json => worker("impl", "gone-wt", "d1", { status: "done", ...extra })
+  const prRow = (id: string, pr: number | null, extra: Json = {}): Json => ({
+    id,
+    number: 1,
+    name: "구현",
+    requirements: [],
+    after: [],
+    status: "",
+    prs: pr === null ? [] : [{ repo: "", number: pr }],
+    ...extra,
+  })
+  const human = "1. [wait: 사용자]"
+  const stage = "1. 기능 implementation 1/1"
+  const kinds: Record<string, (status: string) => Json> = {
+    "브랜치만 있고 PR 이 열림": (s) => item("x", s, [human], { branch: "feat/open" }),
+    "브랜치만 있고 자기 PR 의 머지를 기다림": (s) => item("x", s, ["1. [wait: PR #8 머지]"], { branch: "feat/merged" }),
+    "브랜치만 있고 자기 PR 이 머지됐고 할 일이 남음": (s) => item("x", s, ["1. [wait: PR #8 머지]", "2. [wait: PR #5 머지] 이어 한다"], { branch: "feat/merged" }),
+    "브랜치만 있고 PR 이 없음": (s) => item("x", s, [human], { branch: "feat/none" }),
+    "worker 줄의 브랜치에 PR 이 열림": (s) => item("x", s, [human], { workers: [impl({ branch: "feat/open" })] }),
+    "이미 반영한 번호가 pr 칸에 남음": (s) => item("x", s, [human], { pr: 5, "merged-pr": 5 }),
+    "이미 반영한 번호와 할 일이 남음": (s) => item("x", s, ["1. [wait: PR #8 머지] 이어 한다"], { pr: 5, "merged-pr": 5 }),
+    "브랜치의 PR 을 이미 반영함": (s) => item("x", s, ["1. [wait: PR #5 머지] 이어 한다"], { branch: "feat/merged", "merged-pr": 8 }),
+    "합친 항목": (s) => item("x", s, [human], { pr: 5, "merged-pr": 5, absorbed: ["old"] }),
+    "합친 항목의 PR 여럿": (s) => item("x", s, [human, "2. PR #8 머지"], { pr: "5, 8", "merged-pr": 5, absorbed: ["old"] }),
+    "합친 항목의 PR 이 열림": (s) => item("x", s, [human], { pr: "5, 7", "merged-pr": 5, absorbed: ["old"] }),
+    "앞 PR 이 열려 뒤 머지를 미룸": (s) => item("x", s, [human], { pr: "7, 5" }),
+    "마일스톤의 반영한 PR": (s) => item("x", s, [step("1. PR 머지", true), "2. [wait: 사용자]"], { pr: 5, "merged-pr": 5, stages: "merge=1" }),
+    "마일스톤의 draft PR": (s) => item("x", s, ["1. PR 올림", "2. [wait: 사용자]", "3. 정리한다"], { pr: 9, stages: "pr=1,merge=3" }),
+    "마일스톤의 PR 이 이슈 번호": (s) => item("x", s, ["1. PR 머지", "2. [wait: PR #8 머지] 이어 한다"], { pr: "12, 7", stages: "merge=1" }),
+    "기능 항목": (s) => item("x", s, [stage, "2. [wait: 사용자]"], { feature: "shop" }),
+    "기능 항목의 반영한 PR": (s) => item("x", s, [step(stage, true), "2. [wait: 사용자]"], { feature: "shop", pr: 5, "merged-pr": 5 }),
+    "기능 항목의 반영한 PR 과 풀린 대기": (s) => item("x", s, [step(stage, true), "2. [wait: PR #8 머지] 이어 한다"], { feature: "shop", pr: 5, "merged-pr": 5 }),
+    "기능 단계 줄의 브랜치에 PR 이 열림": (s) => item("x", s, [stage, "2. [wait: 사용자]"], { feature: "shop", workers: [impl({ branch: "feat/open", "feature-steps": "1" })] }),
+    "PR 줄이 있는 항목": (s) => item("x", s, [stage, "2. [wait: 사용자]"], { feature: "shop", pr: 7, "pr-rows": [prRow("r1", 7)] }),
+    "PR 줄에 걸리지 않은 머지": (s) => item("x", s, [stage, "2. [wait: PR #8 머지] 이어 한다"], { feature: "shop", pr: 5, "pr-rows": [prRow("r1", null)] }),
+    "PR 줄을 맡은 worker 의 브랜치에 PR 이 열림": (s) =>
+      item("x", s, [stage, "2. [wait: 사용자]"], { feature: "shop", "pr-rows": [prRow("r1", null)], workers: [impl({ branch: "feat/open", "pr-row": "r1" })] }),
+    "꼬리표가 있고 브랜치에 PR 이 열림": (s) => item("x", s, ["1. 앞 작업 (#6 pr)"], { branch: "feat/open" }),
+    "꼬리표를 다 끝낸 뒤의 후속 PR": (s) => item("x", s, [step("1. 앞 작업 (#5 merge)", true), "2. [wait: PR #8 머지] 이어 한다"], { pr: 8, "merged-pr": 5 }),
+    "풀린 대기": (s) => item("x", s, ["1. [wait: PR #8 머지] 이어 한다"]),
+  }
+  const world = {
+    5: "MERGED",
+    6: "CLOSED",
+    7: "OPEN",
+    8: "MERGED",
+    9: { state: "OPEN", isDraft: true },
+    "issue:12": "OPEN",
+    list: [head(7, "feat/open", "OPEN"), head(8, "feat/merged", "MERGED")],
+  }
+  // 되돌리기 기록과 바뀐 시각은 차례에 따라 다르다
+  const left = (): Json => {
+    const { "auto-undo": _undo, stepAt: _at, ...rest } = byId("x")
+    return rest
+  }
+  const settle = async (): Promise<Json> => {
+    for (let i = 0; i < 4; i++) {
+      const got = await call(where(), syncMain)
+      assert.equal(got.code, 0, got.stdout + got.stderr)
+    }
+    return left()
+  }
+  for (const [name, make] of Object.entries(kinds)) {
+    for (const status of ["doing", "wait"]) {
+      test(`${name} (${status})`, async () => {
+        Object.assign(states, world)
+        save(make(status))
+        const synced = await settle()
+        // 동기화가 끝난 보드에는 조사가 고칠 상태도, 동기화를 기다리는 후보도 없다
+        const after = synced.status === "done" ? null : await audit("--apply")
+        assert.deepEqual([after?.fixes ?? [], left()], [[], synced])
+        if (name !== "PR 줄에 걸리지 않은 머지") assert.deepEqual(candidates(after ?? ({ candidates: [] } as unknown as AuditReport), "sync"), [])
+        save(make(status))
+        const first = await audit("--apply")
+        // 조사가 맞춘 상태를 바로 다음 동기화가 뒤집지 않는다
+        if (first.fixes.some(({ kind }) => kind === "status")) {
+          const set = byId("x").status
+          await call(where(), syncMain)
+          assert.equal(byId("x").status, set)
+        }
+        assert.deepEqual(await settle(), synced)
+      })
+    }
+  }
+})
+
+describe("앞선 자동 반영 기록", () => {
+  const record = { kind: "merge", pr: "5", at: "2026-12-26T11:00:00+09:00", before: {}, after: {} }
+  test("조사가 덮으면 그 항목에 더 되돌릴 수 없다고 알린다. 고치지 않는 항목은 그대로다", async () => {
+    save(item("a", "doing", ["1. [wait: 사용자]"], { "auto-undo": record }), item("b", "doing", ["1. 구현"], { "auto-undo": record }), item("c", "doing", ["1. [wait: 사용자]"]))
+    assert.match(await text(), /\n {2}되돌리기 기록 a: 고치면 앞선 머지 반영\(PR #5\)은 더 되돌릴 수 없다\n/)
+    const applied = await text("--apply")
+    assert.match(applied, /\n {2}되돌리기 기록 a: 앞선 머지 반영\(PR #5\)은 더 되돌릴 수 없다\n/)
+    assert.equal(applied.match(/되돌리기 기록/g)?.length, 1)
+    assert.deepEqual((byId("b")["auto-undo"] as Json).kind, "merge")
+    assert.doesNotMatch(await text("--apply"), /되돌리기 기록/)
   })
 })
 

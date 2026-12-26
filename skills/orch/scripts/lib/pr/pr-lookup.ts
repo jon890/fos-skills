@@ -112,6 +112,14 @@ export class PrLookup {
     return prs && prs.length < HEADS_PAGE ? prs : null
   }
 
+  // prefetch 로 읽은 그 이름의 PR 전부. 묶음의 한 쪽이 찼으면 그 이름만 목록으로 다시 읽는다. 읽지 못했으면 null 이다
+  all(name: string): Pr[] | null {
+    const known = this.complete(name)
+    if (known || !this.heads.has(name)) return known
+    const done = jsonResult<unknown>(github().pulls.list({ state: "all", head: name, limit: 100, fields: this.fields }, { cwd: this.repo, prHistory: false, lookup: "head-one" }))
+    return done.ok ? validPrs(done.data) : null
+  }
+
   // 그 이름을 head 로 둔 PR. 묶음으로 읽지 못한 이름은 `gh pr list --head` 로 읽는다.
   // 빈 목록은 ok 와 [] 다. JSON 이 아니거나 목록이 아니거나 state 가 모르는 값이면 ok 가 false 다
   list(name: string): Listed {
