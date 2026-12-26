@@ -13,7 +13,7 @@
 //     dispatch 가 아직 살아 있으면(pending, dispatched, running) worker_done 이 정리되기 전이라 보내지 않는다.
 //     exclude 에 든 PR 은 대상에서 뺀다. 루프가 같은 PR 을 되돌린 뒤 이어 맡은 worker 가 또 일찍 끝내도 끝없이 되돌리지 않으려는 것이다.
 // 결과(Continued): ok 면 새 dispatch 와 PR, skip 이면 이어 맡길 대상이 아닌 이유, fail 이면 실패한 이유다.
-//     skip 의 why 는 부르는 쪽이 문구를 읽지 않고 이유를 가르는 종류다(SkipKind). branch 는 열린 PR 을 찾아본 브랜치다.
+//     skip 의 why 는 부르는 쪽이 문구를 읽지 않고 이유를 구분하는 종류다(SkipKind). branch 는 열린 PR 을 찾아본 브랜치다.
 //     fail 의 unsure 는 지시가 worker 에게 갔을 수 있지만 결과를 확인하지 못한 까닭이다(lib/pr/conflicts.ts 의 sentVerdict 와 같은 기준). 다시 띄운 뒤 확인하다가
 //     실패한 것도 든다. 이때 다시 보내면 같은 지시로 worker 가 둘이 될 수 있어 부르는 쪽은 자동으로 다시 보내지 않는다. unsure 가 없는 fail 은 보내지 못한 것이다.
 //

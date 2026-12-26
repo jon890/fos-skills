@@ -1280,23 +1280,29 @@ test("띄우기 기록이 없어도 Orca 의 워크트리가 이 저장소의 gi
   }
   assert.deepEqual(state().suspects, ["linked", "here"])
 })
-test("띄우기 기록이 없는 준비됨 뒤 완료는 다른 저장소의 루프가 맡았으면 번호가 같은 열린 PR 이 있어도 알리지 않고, 맡은 루프가 없으면 알린다", async (t) => {
-  githubHas({ 7: openOn("feat/x") })
-  for (const loop of ["live", "none"] as const) {
-    const dispatch = `ready-${loop}`
-    foreignSetup(t, dispatch, loop, false, undefined, [readyFor(dispatch)])
+// 준비 보고의 #7 은 다른 저장소의 PR 이고, 이 저장소에도 번호가 같은 PR 이 열려 있다
+for (const sample of [
+  { name: "띄우기 기록이 없고 그 저장소에 루프가 있어도", loop: "live" },
+  { name: "띄우기 기록이 없고 그 저장소에 루프가 없어도", loop: "none" },
+  { name: "이 저장소가 띄웠고 워크트리가 남아 있어도", loop: "none", launched: true },
+  { name: "이 저장소가 띄웠고 워크트리가 지워졌어도", loop: "none", launched: true, deleted: true },
+] as { name: string; loop: "live" | "none"; launched?: boolean; deleted?: boolean }[])
+  test(`준비됨 뒤 온 다른 저장소의 완료는 ${sample.name} 번호가 같은 이 저장소의 열린 PR 로 알리지 않는다`, async (t) => {
+    const other = tempDir("completion-watch-other-", t)
+    foreignSetup(t, "elsewhere", sample.loop, sample.deleted, other, [readyFor("elsewhere")])
+    if (sample.launched) recordLaunch(repo, { dispatch: "elsewhere", terminal: "worker", worktree: sample.deleted ? join(other, "worktrees", "gone") : other, run: "R", branch: "feat/z" })
+    githubHas({ 7: openOn("feat/x") })
     await watch()
-    assert.ok(state().ids.includes(`${dispatch}-done`))
-  }
-  assert.deepEqual(state().suspects, ["ready-none"])
-  assert.match(notices()[0].argv.join(" "), /되돌리지 못했다: 띄우기 기록과 이력에 이 dispatch 가 없다/)
-})
-test("다른 저장소에 띄운 dispatch 의 준비됨 번호가 이 저장소의 열린 PR 과 같아도 알리지 않는다", async (t) => {
-  const other = tempDir("completion-watch-other-", t)
-  foreignSetup(t, "elsewhere", "none", false, other, [readyFor("elsewhere")])
-  recordLaunch(repo, { dispatch: "elsewhere", terminal: "worker", worktree: other, run: "R", branch: "feat/z" })
-  githubHas({ 7: openOn("feat/x") })
-  await watch()
-  assert.deepEqual([kinds(), state().suspects], [[], []])
-  assert.ok(state().ids.includes("elsewhere-done"))
-})
+    assert.deepEqual([kinds(), state().suspects], [[], []])
+    assert.ok(state().ids.includes("elsewhere-done"))
+  })
+for (const launched of [true, false])
+  test(`준비됨 뒤 PR 이 열린 채 온 이 저장소의 완료는 워크트리가 지워졌어도 되돌리지 못한 이유를 알린다 (띄우기 기록: ${launched})`, async (t) => {
+    // Orca 저장소 id 로 찾은 저장소가 이 저장소다
+    foreignSetup(t, "own", "none", true, repo, [readyFor("own")])
+    if (launched) recordLaunch(repo, { dispatch: "own", terminal: "worker", worktree: join(repo, "worktrees", "gone"), run: "R", spec: join(repo, "removed.md"), branch: "feat/x" })
+    githubHas({ 7: openOn("feat/x") })
+    await watch()
+    assert.deepEqual([kinds(), state().suspects], [["DONE-SUSPECT"], ["own"]])
+    assert.match(notices()[0].argv.join(" "), launched ? /되돌리지 못했다: 지시서를 읽지 못했다/ : /되돌리지 못했다: 띄우기 기록과 이력에 이 dispatch 가 없다/)
+  })
