@@ -18,6 +18,7 @@ import { BATCH_PR_ASK } from "../../core/merge-readiness.ts"
 import { batchOf } from "../../core/queue-settings.ts"
 import { sameEvents } from "../../core/verification.ts"
 import { ConfigError, loadConfig } from "../../lib/config.ts"
+import { withGhRateLimitErrors } from "../../lib/github/gh.ts"
 import { stopping } from "../../lib/proc.ts"
 import { BATCH_DISABLED } from "../../lib/queue/batch-entry.ts"
 import { createBatch, readBatch, withBatchLock } from "../../lib/queue/batch-store.ts"
@@ -481,15 +482,17 @@ async function checkAndMerge(stepContext: StepContext, state: StepState, run: Ba
   }
   const limits = new LimitWaits(watching, state, n)
   let asked = views
+  // 머지를 요청할 때 정한 값. 한도로 거절된 요청이 나중에 머지로 드러나면 이 값으로 뒤처리한다
+  let sent: { live: Map<number, LiveMember>; kinds: Map<number, "code" | "docs"> } | null = null
   for (let round = 1; ; round++) {
     follow(state, run)
     const pull = await limits.through("묶음 PR 을 검사", () => inspect(watching, state, run, n, asked))
     if (!pull) {
-      // 사람이 묶음 PR 을 직접 머지했다. 구성 PR 이 이미 기준 브랜치에 들어갔으므로 뒤처리를 한다
-      log(`${n} 묶음 PR 이 큐 밖에서 머지됐다. 뒤처리를 이어 한다`)
+      // 사람이 묶음 PR 을 직접 머지했거나 한도로 거절된 요청이 실제로는 머지됐다. 구성 PR 이 이미 기준 브랜치에 들어갔으므로 뒤처리를 한다
+      log(`${n} 묶음 PR 이 이미 머지됐다. 뒤처리를 이어 한다`)
       await saveMerged(stepContext, state, run, n)
-      for (const { pr } of asked) noteMerged(state, String(pr), run.rules.policy.defaultBranch, "code")
-      return new Map(asked.map(({ pr }) => [pr, { declined: [], localAck: null }]))
+      for (const { pr } of asked) noteMerged(state, String(pr), run.rules.policy.defaultBranch, sent?.kinds.get(pr) ?? "code")
+      return new Map(asked.map(({ pr }) => [pr, sent?.live.get(pr) ?? { declined: [], localAck: null }]))
     }
     asked = await lastLook(watching, state, run, pull, asked)
     const live = new Map<number, LiveMember>()
@@ -515,16 +518,24 @@ async function checkAndMerge(stepContext: StepContext, state: StepState, run: Ba
       continue
     }
     turn(stepContext, state, TURN_PHASES.merge)
-    const output = mergeTogether(state, run, pull, asked, kinds)
+    const looked = asked
+    const output = withGhRateLimitErrors(() => mergeTogether(state, run, pull, looked, kinds))
     if (!output) {
       again("구성 PR 의 기록이 바뀌었다")
       continue
     }
-    if (await confirmed(stepContext, state, run, pull, output)) {
+    sent = { live, kinds }
+    const result = await confirmed(stepContext, state, run, pull, output)
+    if (result === "merged") {
       for (const view of asked) noteMerged(state, String(view.pr), pull.base, kinds.get(view.pr) ?? "code")
       return live
     }
-    again("묶음 PR 을 머지하지 못했다")
+    if (result === "limited") {
+      // 확인하면서 이미 기다렸다. PR 하나를 머지할 때처럼 횟수만 세고 필수 체크까지 모두 다시 읽어 판정한다
+      limits.spend("머지를 요청")
+      state.ruleChecks = null
+    }
+    again(result === "limited" ? "머지 요청이 GitHub API 한도로 거절됐다" : "묶음 PR 을 머지하지 못했다")
   }
 }
 
@@ -679,37 +690,37 @@ function mergeTogether(state: StepState, run: BatchRun, pull: Pr, views: readonl
   }
 }
 
-// 묶음 PR 이 머지됐는지 확인하고 머지 커밋을 적는다. 머지되지 않았으면 검사 중으로 되돌린다. 다시 판정해 볼 만하면 false 다
-async function confirmed(stepContext: StepContext, state: StepState, run: BatchRun, pull: Pr, output: MergeOutput): Promise<boolean> {
+// 묶음 PR 이 머지됐는지 확인하고 머지 커밋을 적는다. 머지되지 않았으면 검사 중으로 되돌린다.
+// limited 는 요청이 API 한도로 거절된 것이고 moved 는 기준 브랜치가 움직여 거절됐을 수 있는 것이다. 둘 다 처음부터 다시 판정한다
+async function confirmed(stepContext: StepContext, state: StepState, run: BatchRun, pull: Pr, output: MergeOutput): Promise<"merged" | "limited" | "moved"> {
   const reopen = (): void => {
     const batch = editBatch(run.repo, run.id, (next) => inPhase(next, "checking"))
     reopenMembers(state, batch, batch.current?.prs ?? [])
   }
   try {
-    await confirmMerged(stepContext, state, output, reopen)
+    await withGhRateLimitErrors(() => confirmMerged(stepContext, state, output, reopen))
   } catch (error) {
-    if (error instanceof AskAgain) return false
+    if (error instanceof AskAgain) return "limited"
     // 기준 브랜치가 움직여 거절됐을 수 있다. 새 기준으로 다시 본다
     if (error instanceof Stop && !ending(state) && readRecord(run.repo, run.id).phase === "checking" && remoteBase(stepContext, state) !== (pull.judgedBase ?? batchPull(state, run).baseCommit))
-      return false
+      return "moved"
     throw error
   }
   await saveMerged(stepContext, state, run, pull.n)
-  return true
+  return "merged"
 }
 
 // 머지된 묶음 PR 의 머지 커밋을 적고 머지됨 단계로 옮긴다
 async function saveMerged(stepContext: StepContext, state: StepState, run: BatchRun, n: string): Promise<void> {
+  // 읽는 동안 머지 요청에 머물게 한다. 한도나 신호로 읽지 못하고 끝나도 다음 큐가 머지 커밋을 다시 읽어 뒤처리를 한다
+  editBatch(run.repo, run.id, (batch) => (batch.phase === "merging" ? batch : inPhase(batch, "merging")))
+  const limits = new LimitWaits(stepContext, state, n, true)
   let commit = ""
   for (let i = 0; i < 12 && !/^[0-9a-f]{40}$/.test(commit); i++) {
     if (i > 0) await nap(stepContext, 5)
-    commit = await field(stepContext, state, n, "mergeCommit", '.mergeCommit.oid // ""')
+    commit = await limits.through("머지 커밋을 조회", () => field(stepContext, state, n, "mergeCommit", '.mergeCommit.oid // ""'))
   }
-  // 머지 요청에 머물게 한다. 다음 큐가 머지 커밋을 다시 읽어 뒤처리를 한다
-  if (!/^[0-9a-f]{40}$/.test(commit)) {
-    editBatch(run.repo, run.id, (batch) => (batch.phase === "merging" ? batch : inPhase(batch, "merging")))
-    stop(`${n} 묶음 PR 은 머지됐지만 머지 커밋을 읽지 못했다`)
-  }
+  if (!/^[0-9a-f]{40}$/.test(commit)) stop(`${n} 묶음 PR 은 머지됐지만 머지 커밋을 읽지 못했다`)
   const saved = editBatch(run.repo, run.id, (batch) =>
     inPhase(
       withPull(batch, batch.current?.branch ?? "", () => ({ merged: { commit, at: nowIso() } })),

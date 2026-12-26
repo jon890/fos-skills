@@ -1344,6 +1344,56 @@ test("실패한 체크를 읽지 못하는 사이 구성 PR 이 빠지면 남은
   assert.equal(w.opened.length, 2, r.text)
 })
 
+test("실패한 체크를 다시 읽다 API 한도에 걸리면 모두 빼지 않고, 풀리기를 기다렸다가 다시 돌려 머지한다", async (t) => {
+  const w = batchWorld(t, { prs: [1, 2] })
+  w.checks = () => FAILED_RUN
+  w.github.state.runs["55"] = { status: "completed", run_attempt: 1 }
+  onReread(w, (nth) => {
+    if (nth === 1) w.github.failNext("checks.rollup", { kind: "rateLimit" })
+  })
+  const checks = w.github.checks
+  const rerunFailed = checks.rerunFailed.bind(checks)
+  checks.rerunFailed = (ref, run, read) => {
+    w.pr(w.opened[0]).statusCheckRollup = PASSED
+    return rerunFailed(ref, run, read)
+  }
+  const r = await w.run("--batch", "--poll-min-sec", "1", "--check-timeout", "1", "1", "2")
+  assert.match(r.stdout, /^.*API-WAIT 3 .*실패한 체크를 조회하지 못했다/m)
+  assert.deepEqual(w.github.state.reruns, ["55"], r.text)
+  assert.equal(r.code, 0, r.text)
+  assert.deepEqual(states(w, 1, 2), ["MERGED", "MERGED"], r.text)
+})
+
+test("실패한 체크를 다시 읽는 한도가 풀리지 않으면 정한 횟수만 기다리고 나누지 않은 채 모두 남긴다", async (t) => {
+  const w = batchWorld(t, { prs: [1, 2] })
+  w.checks = () => FAILED
+  // 한도가 없어도 끝나도록 스무 번 뒤에는 읽힌다
+  const reads = onReread(w, (nth) => {
+    if (nth <= 20) w.github.failNext("checks.rollup", { kind: "rateLimit" })
+  })
+  const r = await w.run("--batch", "1", "2")
+  assert.equal(reads(), 4, r.text)
+  assert.equal(r.stdout.match(/API-WAIT 3 /g)?.length, 3, r.text)
+  assert.equal(r.code, 1, r.text)
+  assert.doesNotMatch(r.stdout, /BATCH-SPLIT/)
+  for (const n of [1, 2]) assert.match(r.stdout, new RegExp(`^STOP ${n} .*어느 PR 때문인지는 모른다`, "m"))
+  assert.deepEqual(w.batchBranches(), [], r.text)
+})
+
+test("실패한 체크의 한도를 기다리는 동안 구성 PR 이 빠지면 더 기다리지 않고 남은 PR 을 다시 묶는다", async (t) => {
+  const w = batchWorld(t, { prs: [1, 2, 3] })
+  w.checks = (_pr, index) => (index === 0 ? FAILED_RUN : PASSED)
+  const reads = onReread(w, (nth) => {
+    if (nth !== 1) return
+    removeMember(w, 2)
+    w.github.failNext("checks.rollup", { kind: "rateLimit" })
+  })
+  const r = await w.run("--batch", "1", "2", "3")
+  assert.equal(reads(), 1, r.text)
+  assert.deepEqual(w.github.state.reruns, [], r.text)
+  assert.deepEqual(states(w, 1, 2, 3), ["MERGED", "OPEN", "MERGED"], r.text)
+})
+
 // 신호는 프로세스에 남는다. 이 파일의 마지막 테스트로 둔다
 test("실행이 끝나기를 기다리다 끝내는 신호를 받으면 다시 돌리지도 나누지도 않고 묶음을 남긴다", async (t) => {
   const w = batchWorld(t, { prs: [1, 2] })

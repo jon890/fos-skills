@@ -934,6 +934,189 @@ test("도는 중에 묶음 기록이 깨지면 머지하지 않은 PR 만 모두
   assert.match(held[1].reason, /묶음을 처리하지 못했다/)
 })
 
+// 묶음 PR 의 머지 요청을 처음 times 번 API 한도로 거절한다. 거절할 때마다 act 를 부른다. 요청한 횟수를 돌려준다
+function limitMerges(w: World, times: number, act: (nth: number, pull: number) => void = () => {}): () => number {
+  let nth = 0
+  w.github.onEveryCall((method, args) => {
+    if (method !== "pulls.merge" || ++nth > times) return
+    act(nth, Number(args[0]))
+    w.github.failNext("pulls.merge", { kind: "rateLimit" })
+  })
+  return () => nth
+}
+
+test("머지 요청이 API 한도로 거절되면 PR 을 빼지 않고, 풀리기를 기다려 다시 판정한 뒤 같은 묶음 PR 을 머지한다", async (t) => {
+  const w = batchWorld(t, { prs: [1, 2] })
+  const before = collect(w, "before-merge")
+  const asked = limitMerges(w, 1)
+  const r = await w.run("--batch", "1", "2")
+  assert.equal(r.code, 0, r.text)
+  assert.match(r.stdout, /API-WAIT 3 .*머지 결과를 확인하지 못했다/)
+  assert.equal(asked(), 2, r.text)
+  assert.equal(w.opened.length, 1, r.text)
+  assert.deepEqual(states(w, 1, 2), ["MERGED", "MERGED"], r.text)
+  for (const n of [1, 2]) assert.deepEqual(mergeSteps(w, n), ["attempt", "failed", "attempt", "done"], r.text)
+  assert.equal(before.length, 2, "같은 커밋에서 before-merge 를 다시 냈다")
+  assertClean(w, r.text)
+})
+
+test("한도로 거절된 머지 요청이 실제로는 머지됐으면 다시 요청하지 않고 뒤처리를 한 번 한다", async (t) => {
+  const w = batchWorld(t, { prs: [1, 2] })
+  const after = collect(w, "after-merge")
+  const { merge } = w.github.pulls
+  let asked = 0
+  w.github.pulls.merge = (...args) => {
+    asked += 1
+    const landed = merge(...args)
+    assert.equal(landed.ok, true)
+    w.github.failNext("pulls.merge", { kind: "rateLimit" })
+    return merge(...args)
+  }
+  const r = await w.run("--batch", "1", "2")
+  assert.equal(asked, 1, r.text)
+  assert.equal(r.code, 0, r.text)
+  assert.deepEqual(
+    after.map((one) => one.pr.number),
+    [1, 2],
+    r.text,
+  )
+  assertClean(w, r.text)
+})
+
+test("한도로 거절된 머지 요청이 다시 판정하기 직전에 반영되면 다시 요청하지 않고, 머지하기 전에 정한 문서 PR 구분을 쓴다", async (t) => {
+  const w = batchWorld(t, { prs: [1, 2], files: { 2: { "docs/a.md": "2\n" } } })
+  const queue: { merged_prs: number[]; code_prs: number[] }[] = []
+  w.hook("after-queue", (raw) => {
+    queue.push(JSON.parse(raw))
+    return { code: 0 }
+  })
+  const { merge } = w.github.pulls
+  let asked = 0
+  let land: (() => void) | null = null
+  w.github.pulls.merge = (...args) => {
+    asked += 1
+    land = () => void merge(...args)
+    w.github.failNext("pulls.merge", { kind: "rateLimit" })
+    return merge(...args)
+  }
+  // 세 번 열려 있는 것을 확인하면 구성 PR 의 기록을 되돌린다. 그 뒤 처음 묶음 PR 을 읽을 때 머지됨으로 바뀐다
+  w.github.onEveryCall((method, args) => {
+    if (!land || method !== "pulls.view" || args[0] !== String(w.opened[0]) || mergeSteps(w, 2).at(-1) !== "failed") return
+    const now = land
+    land = null
+    now()
+  })
+  const r = await w.run("--batch", "--docs-glob", "docs/**", "1", "2")
+  assert.equal(land, null, r.text)
+  assert.equal(asked, 1, r.text)
+  assert.equal(r.code, 0, r.text)
+  assert.deepEqual(
+    queue.map((one) => [one.merged_prs, one.code_prs]),
+    [[[1, 2], [1]]],
+    r.text,
+  )
+})
+
+test("머지 요청의 한도를 기다리는 동안 구성 PR 에 새 커밋이 올라오면 앞 판정으로 머지하지 않고 그 PR 을 뺀다", async (t) => {
+  const w = batchWorld(t, { prs: [1, 2, 3] })
+  limitMerges(w, 1, () => void w.push(2, { "modules/m2/b.ts": "더\n" }))
+  const r = await w.run("--batch", "1", "2", "3")
+  assert.deepEqual(states(w, 1, 2, 3), ["MERGED", "OPEN", "MERGED"], r.text)
+  assert.equal(w.opened.length, 2, r.text)
+  assert.equal(w.pr(w.opened[0]).state, "CLOSED", r.text)
+  assert.match(r.stdout, /^STOP 2 .*맡긴 뒤 HEAD 가 바뀌었다/m)
+})
+
+test("머지 요청의 한도를 기다리는 동안 묶음 PR 의 HEAD 가 바뀌면 그 커밋을 머지하지 않고 다시 묶는다", async (t) => {
+  const w = batchWorld(t, { prs: [1, 2] })
+  limitMerges(w, 1, (_nth, pull) => {
+    w.pr(pull).headRefOid = "c".repeat(40)
+  })
+  const r = await w.run("--batch", "1", "2")
+  assert.equal(r.code, 0, r.text)
+  assert.equal(w.opened.length, 2, r.text)
+  assert.notEqual(w.pr(w.opened[0]).state, "MERGED", r.text)
+  assert.deepEqual(states(w, 1, 2), ["MERGED", "MERGED"], r.text)
+})
+
+test("머지 요청의 한도를 기다리는 동안 기준 브랜치가 움직이면 합친 사본을 다시 검사한 뒤 요청한다", async (t) => {
+  const w = batchWorld(t, { prs: [1, 2] })
+  const seen = collect(w, "verify-merged")
+  const asked = limitMerges(w, 1, () => void w.pushMain({ "src/later.ts": "나중\n" }))
+  const r = await w.run("--batch", "--verify-merged-when", "always", "1", "2")
+  assert.equal(r.code, 0, r.text)
+  assert.equal(seen.length, 2, r.text)
+  assert.equal(asked(), 2, r.text)
+  assert.equal(w.opened.length, 1, r.text)
+  assert.deepEqual(states(w, 1, 2), ["MERGED", "MERGED"], r.text)
+})
+
+test("머지 요청의 한도를 기다리는 동안 묶음 PR 의 CI 가 실패로 바뀌면 다시 요청하지 않고 나눠서 검사한다", async (t) => {
+  const w = batchWorld(t, { prs: [1, 2] })
+  limitMerges(w, 1, (_nth, pull) => {
+    w.pr(pull).statusCheckRollup = FAILED
+  })
+  const r = await w.run("--batch", "1", "2")
+  assert.equal(r.code, 0, r.text)
+  assert.match(r.stdout, /BATCH-SPLIT \S+ 1 \| 2/)
+  assert.equal(w.pr(w.opened[0]).state, "CLOSED", r.text)
+  assert.deepEqual(states(w, 1, 2), ["MERGED", "MERGED"], r.text)
+})
+
+test("머지 요청이 계속 API 한도로 거절되면 정한 횟수만 다시 요청하고 이유를 알린다", async (t) => {
+  const w = batchWorld(t, { prs: [1, 2] })
+  // 한도가 없어도 끝나도록 열두 번 뒤에는 받아들인다
+  const asked = limitMerges(w, 12)
+  const r = await w.run("--batch", "1", "2")
+  assert.equal(asked(), 4, r.text)
+  assert.equal(r.code, 1, r.text)
+  assert.deepEqual(states(w, 1, 2), ["OPEN", "OPEN"], r.text)
+  for (const n of [1, 2]) assert.match(r.stdout, new RegExp(`^STOP ${n} .*GitHub API 한도로 머지를 요청하지 못했다`, "m"))
+  assertClean(w, r.text)
+})
+
+test("머지 요청도 결과 확인도 한도로 계속 거절되면 머지 요청 단계로 남기고, 다음 큐가 머지된 것을 확인해 뒤처리한다", async (t) => {
+  const w = batchWorld(t, { prs: [1, 2] })
+  const { merge } = w.github.pulls
+  let asked = false
+  let limited = true
+  // 한도로 보지 않는 코드는 상태를 읽을 때까지 되풀이한다. 스무 번 뒤에는 읽혀 테스트가 멈추지 않고 실패한다
+  let reads = 0
+  w.github.pulls.merge = (...args) => {
+    merge(...args)
+    asked = true
+    w.github.failNext("pulls.merge", { kind: "rateLimit" })
+    return merge(...args)
+  }
+  w.github.onEveryCall((method, args) => {
+    if (asked && limited && method === "pulls.view" && args[0] === String(w.opened[0]) && ++reads <= 20) w.github.failNext("pulls.view", { kind: "rateLimit" })
+  })
+  const r = await w.run("--batch", "1", "2")
+  assert.equal(r.code, 1, r.text)
+  assert.equal(r.stdout.match(/API-WAIT 3 /g)?.length, 3, r.text)
+  for (const n of [1, 2]) assert.match(r.stdout, new RegExp(`^STOP ${n} 묶음 PR #3 의 머지를 요청했지만 결과를 확인하지 못했다`, "m"))
+  assert.equal(w.records()[0]?.phase, "merging", r.text)
+  limited = false
+  const next = await w.run("1")
+  assert.equal(w.remote("feat/1"), "", next.text)
+  assertClean(w, next.text)
+})
+
+test("머지 커밋을 읽다 API 한도에 걸리면 풀리기를 기다렸다가 읽어 뒤처리를 한다", async (t) => {
+  const w = batchWorld(t, { prs: [1, 2] })
+  let limited = 0
+  w.github.onEveryCall((method, args) => {
+    if (method !== "pulls.view" || args[0] !== String(w.opened[0]) || args[1] !== "mergeCommit" || limited > 0) return
+    limited += 1
+    w.github.failNext("pulls.view", { kind: "rateLimit" })
+  })
+  const r = await w.run("--batch", "1", "2")
+  assert.equal(limited, 1, r.text)
+  assert.match(r.stdout, /API-WAIT 3 .*머지 커밋을 조회하지 못했다/)
+  assert.equal(r.code, 0, r.text)
+  assertClean(w, r.text)
+})
+
 // 신호는 프로세스에 남는다. 이 파일의 마지막 테스트로 둔다
 test("머지 직전에 끝내는 신호를 받으면 머지하지 않고, 이어 갈 수 있게 묶음을 그대로 남긴 채 모두 알린다", async (t) => {
   const w = batchWorld(t, { prs: [1, 2, 3, 4, 5, 6] })

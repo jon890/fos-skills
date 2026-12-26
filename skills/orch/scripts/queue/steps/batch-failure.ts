@@ -14,6 +14,7 @@ import { cleanPulls, retired } from "./batch-clean.ts"
 import { why } from "./batch-make.ts"
 import { editBatch, inPhase, memberOf, nowIso, readRecord, Regroup, stays, withMember, withPull, type BatchRun } from "./batch-record.ts"
 import { removeMembers, tellRemoved } from "./batch-tell.ts"
+import { LimitStop, LimitWaits } from "./limit.ts"
 import { WorkerFix } from "./model.ts"
 import type { StepContext, StepState } from "./model.ts"
 import { log, nap, out, stop } from "./runtime.ts"
@@ -55,13 +56,7 @@ export async function handleCiFailure(stepContext: StepContext, state: StepState
   const pull = batch.current
   if (!pull?.pr) return "legacy"
   const copy = error instanceof WorkerFix
-  let failed: CheckView[] | null
-  try {
-    failed = copy ? [{ name: VERIFY_CHECK, outcome: "failure" as const, run: null }] : failedViews(state, pull)
-  } catch (caught) {
-    if (caught instanceof GhRateLimit) return "legacy"
-    throw caught
-  }
+  const failed = copy ? [{ name: VERIFY_CHECK, outcome: "failure" as const, run: null }] : await failedThroughLimits(stepContext, state, run, pull)
   if (!failed || failed.length === 0) return "legacy"
   const baseRead = copy ? { ok: true, checks: [] as CheckView[] } : readBase(state, run.rules.ref, pull.baseCommit)
   const baseChecks = baseRead.checks
@@ -73,7 +68,7 @@ export async function handleCiFailure(stepContext: StepContext, state: StepState
     const seen = await waitUntilSettled(stepContext, state, run, action.runs)
     const current = readRecord(run.repo, run.id).current
     if (!current?.pr) return "legacy"
-    const reread = copy ? failed : failedViews(state, current)
+    const reread = copy ? failed : await failedThroughLimits(stepContext, state, run, current)
     // 한 번 못 읽으면 이미 본 실패로 다시 돌린다. 못 읽었다고 구성 PR 을 모두 빼지 않는다
     const fresh = reread ?? failed
     if (!fresh) return "legacy"
@@ -153,6 +148,25 @@ function failedViews(state: StepState, pull: BatchPull): CheckView[] | null {
   return judged.checks
     .filter((check) => check.name && failedCheck(check) && !state.o.allowFail.includes(check.name))
     .map((check) => ({ name: check.name, outcome: "failure" as const, run: actionsIds(check.url)?.run ?? null }))
+}
+
+// failedViews 를 읽되 GitHub 한도에 걸리면 풀리기를 기다렸다가 다시 읽는다. 끝내 풀리지 않으면 읽지 못한 것과 같이 null 이다.
+// 기다리는 동안 구성 PR 이 빠지면 더 기다리지 않고 다시 묶게 한다. 재실행 기록을 남긴 뒤 처음부터 다시 부르면 안 되므로 조회만 감싼다
+async function failedThroughLimits(stepContext: StepContext, state: StepState, run: BatchRun, pull: BatchPull): Promise<CheckView[] | null> {
+  const watching: StepContext = {
+    ...stepContext,
+    slept: (seconds) => {
+      stepContext.slept?.(seconds)
+      if (memberLeft(run)) throw new Regroup("실패한 체크를 읽기 전에 구성 PR 이 빠졌다")
+    },
+  }
+  try {
+    return await new LimitWaits(watching, state, String(pull.pr)).through("실패한 체크를 조회", () => failedViews(state, pull))
+  } catch (error) {
+    if (!(error instanceof LimitStop)) throw error
+    log(error.message)
+    return null
+  }
 }
 
 // 기준 커밋의 체크. ok 는 체크 실행 목록을 빠짐없이 읽었는가이다. 아니면 보인 실패만 담는다.
