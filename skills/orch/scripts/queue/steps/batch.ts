@@ -179,6 +179,9 @@ async function judged(stepContext: StepContext, state: StepState, n: string, rul
 
 const removedCount = (batch: Batch): number => batch.members.filter((one) => one.removed).length
 
+// 다시 묶기를 세는 값. quiet 는 빠진 PR 없이 이어서 다시 묶은 횟수이고, removed 는 이번에 묶기 전에 이미 빠져 있던 PR 의 수다
+type Regroups = { quiet: number; removed: number }
+
 // 검사 순서가 빌 때까지 묶음을 하나씩 처리한다. known 은 고를 때 읽은 값이고 첫 묶음을 만들 때만 쓴다. 검사하다 꺼진 묶음을 이어 갈 때만 첫 바퀴에 지금 묶음(current)이 있다
 async function processBatch(stepContext: StepContext, state: StepState, run: BatchRun, known: Map<number, MemberView>): Promise<void> {
   let views: Map<number, MemberView> | null = known
@@ -189,6 +192,7 @@ async function processBatch(stepContext: StepContext, state: StepState, run: Bat
       tellRemoved(stepContext, state, run.id, false)
       recordNewPasses(state, run)
       const batch = readRecord(run.repo, run.id)
+      const regroups: Regroups = { quiet, removed: removedCount(batch) }
       const prs = batch.current?.prs ?? batch.pending[0]
       if (!prs) break
       state.remaining = [...(batch.current?.prs ?? []), ...batch.pending.flat()]
@@ -200,13 +204,13 @@ async function processBatch(stepContext: StepContext, state: StepState, run: Bat
         await processGroup(stepContext, state, run, prs, views)
         quiet = 0
       } catch (error) {
-        const next = settleTrouble(state, run, error, quiet)
+        const next = settleTrouble(state, run, error, regroups)
         if (next === "leave") return
         if (typeof next !== "string" && next.cause === "ci" && readRecord(run.repo, run.id).current) {
-          const action = await onCiFailure(stepContext, state, run, error, quiet)
+          const action = await onCiFailure(stepContext, state, run, error, regroups)
           if (action === "return") return
           if (action === "regroup") {
-            quiet = removedCount(readRecord(run.repo, run.id)) > removedCount(batch) ? 0 : quiet + 1
+            quiet = removedCount(readRecord(run.repo, run.id)) > regroups.removed ? 0 : quiet + 1
             views = null
             continue
           }
@@ -219,7 +223,7 @@ async function processBatch(stepContext: StepContext, state: StepState, run: Bat
           if (error instanceof ConfigError) throw error
           return
         }
-        quiet = removedCount(readRecord(run.repo, run.id)) > removedCount(batch) ? 0 : quiet + 1
+        quiet = removedCount(readRecord(run.repo, run.id)) > regroups.removed ? 0 : quiet + 1
       }
       views = null
     }
@@ -231,7 +235,7 @@ async function processBatch(stepContext: StepContext, state: StepState, run: Bat
 }
 
 // 처리하다 난 오류를 어떻게 다룰지 정한다. leave 는 기록을 그대로 두고 끝내는 것, regroup 은 남은 PR 로 다시 묶는 것이다. 그 밖에는 묶음을 그만둘 이유다
-function settleTrouble(state: StepState, run: BatchRun, error: unknown, quiet: number): "leave" | "regroup" | BatchTrouble {
+function settleTrouble(state: StepState, run: BatchRun, error: unknown, regroups: Regroups): "leave" | "regroup" | BatchTrouble {
   const batch = readRecord(run.repo, run.id)
   const pull = `${batch.current?.pr ?? "?"}`
   const raw = error instanceof Error ? error.message : String(error)
@@ -263,7 +267,9 @@ function settleTrouble(state: StepState, run: BatchRun, error: unknown, quiet: n
   // 대기 중에 읽은 오류로 끝났어도 빠진 PR 이 있으면 그 까닭이 먼저다
   const left = here.some((pr) => memberOf(batch, pr).removed)
   if (left || error instanceof Regroup || error instanceof Conflict || error instanceof HeadChanged) {
-    if (quiet >= REJUDGE_LIMIT) return { cause: "other", reason: `다시 묶기를 ${REJUDGE_LIMIT}번 했는데도 기준 브랜치나 묶음 PR 이 계속 바뀐다: ${message}` }
+    // PR 이 빠진 때는 세지 않는다. 빠질 PR 의 수가 정해져 있어 그것만으로는 끝없이 되풀이되지 않는다
+    if (!left && removedCount(batch) <= regroups.removed && regroups.quiet >= REJUDGE_LIMIT)
+      return { cause: "other", reason: `다시 묶기를 ${REJUDGE_LIMIT}번 했는데도 기준 브랜치나 묶음 PR 이 계속 바뀐다: ${message}` }
     log(`묶음 ${run.id} 을 다시 묶는다: ${left ? "구성 PR 이 빠졌다" : message}`)
     editBatch(run.repo, run.id, retired)
     cleanPulls(state, run.id, run.rules.ref)
@@ -301,31 +307,39 @@ const BLANK_AGAIN_CAP = 2
 
 // CI 실패를 나누거나 같은 묶음 PR 을 한 번 다시 검사한다. return 은 이 묶음을 끝내는 것이고 regroup 은 남은 PR 로 다시 묶는 것이다.
 // 기준 브랜치를 합쳐 커밋이 바뀌면 그 커밋의 실패는 새로 한 번 다시 돌린다. 같은 커밋을 두 번 돌리려 하면 멈춘다.
-// quiet 는 지금까지 빠진 PR 없이 다시 묶은 횟수다. 재실행을 거친 묶음도 같은 한도로 센다
-async function onCiFailure(stepContext: StepContext, state: StepState, run: BatchRun, first: unknown, quiet: number): Promise<"return" | "regroup" | "continue"> {
+// 커밋마다 새로 세므로, 실패한 뒤 커밋이 바뀐 횟수도 REJUDGE_LIMIT 까지로 막는다. 재실행을 거친 묶음도 다시 묶은 횟수(regroups)를 이어 센다
+async function onCiFailure(stepContext: StepContext, state: StepState, run: BatchRun, first: unknown, regroups: Regroups): Promise<"return" | "regroup" | "continue"> {
+  const heads = new Set<string>()
   const reran = new Set<string>()
   const blanks = new Map<string, number>()
   let error = first
+  // 구성 PR 이 빠졌으면 남은 PR 을 다시 묶고, 아니면 묶음을 치우고 이유를 알린다. trouble 은 이미 settleTrouble 로 정한 값이다
+  const giveUp = (caught: unknown, trouble = settleTrouble(state, run, caught, regroups)): "return" | "regroup" => {
+    if (trouble === "regroup") return "regroup"
+    if (trouble === "leave") return "return"
+    batchFailed(stepContext, state, run, trouble)
+    if (caught instanceof ConfigError) throw caught
+    return "return"
+  }
   for (;;) {
     noteLiveHead(state, run)
+    const failedPull = readRecord(run.repo, run.id).current
+    heads.add(failedPull?.head ?? "")
+    if (heads.size > REJUDGE_LIMIT + 1) {
+      const why = error instanceof CheckStop ? error.reason : (error as Error).message
+      return giveUp(new CheckStop(`${failedPull?.pr ?? "?"}`, `CI 가 실패한 뒤 기준 브랜치를 합쳐 묶음 PR 의 커밋이 ${REJUDGE_LIMIT}번보다 더 바뀌었다: ${why}`))
+    }
     // 다시 돌리기 전에 구성 PR 이 빠지거나 끝내는 신호를 받으면, 실패를 나누지 않고 묶음을 다시 묶거나 기록을 남긴다
     let action: Awaited<ReturnType<typeof handleCiFailure>>
     try {
       action = await handleCiFailure(stepContext, state, run, error)
     } catch (caught) {
-      if (caught instanceof Regroup) return "regroup"
+      if (caught instanceof Regroup) return giveUp(caught)
       if (caught instanceof Stop && ending(state)) return "return"
       throw caught
     }
     if (action === "stop") return "return"
-    if (action === "legacy") {
-      const trouble = settleTrouble(state, run, error, quiet)
-      // 실패를 읽는 사이 구성 PR 이 빠졌다
-      if (trouble === "regroup") return "regroup"
-      if (typeof trouble !== "string") batchFailed(stepContext, state, run, trouble)
-      if (error instanceof ConfigError) throw error
-      return "return"
-    }
+    if (action === "legacy") return giveUp(error)
     if (action === "next") return "continue"
     const pull = readRecord(run.repo, run.id).current
     const head = pull?.head ?? ""
@@ -345,18 +359,9 @@ async function onCiFailure(stepContext: StepContext, state: StepState, run: Batc
       await resumeCurrent(stepContext, state, run)
       return "continue"
     } catch (again) {
-      const settled = settleTrouble(state, run, again, quiet)
-      if (settled === "leave") return "return"
-      if (settled === "regroup") return "regroup"
-      if (typeof settled !== "string" && settled.cause === "ci" && readRecord(run.repo, run.id).current) {
-        error = again
-        continue
-      }
-      if (typeof settled !== "string") {
-        batchFailed(stepContext, state, run, settled)
-        if (again instanceof ConfigError) throw again
-      }
-      return "return"
+      const settled = settleTrouble(state, run, again, regroups)
+      if (typeof settled === "string" || settled.cause !== "ci" || !readRecord(run.repo, run.id).current) return giveUp(again, settled)
+      error = again
     }
   }
 }

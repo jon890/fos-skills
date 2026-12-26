@@ -1451,6 +1451,86 @@ test("실패와 통과가 번갈아 보이면 같은 묶음 PR 을 두 번까지
   assert.deepEqual([w.pr(w.opened[0]).state, w.batchBranches()], ["CLOSED", []], r.text)
 })
 
+// 묶음 PR 의 HEAD 를 기준 브랜치와 견줄 때마다 main 을 한 커밋씩 움직인다. times 번까지만 움직인다
+function moveMain(w: World, times: number): void {
+  const repos = w.github.repos
+  const behindBy = repos.behindBy.bind(repos)
+  let moved = 0
+  repos.behindBy = (ref, base, head) => {
+    const pull = w.opened.at(-1)
+    if (pull !== undefined && w.pr(pull).headRefOid === head && moved < times) w.pushMain({ "src/later.ts": `${++moved}\n` })
+    w.git("fetch", "-q", "origin", base)
+    w.github.state.behind[`${base}...${head}`] = w.git("rev-list", "--count", `${head}..origin/${base}`)
+    return behindBy(ref, base, head)
+  }
+}
+
+// 새 커밋마다 CI 가 처음에 실패했다가 통과로 바뀌는 두 길. 한도가 없어도 끝나도록 main 은 열두 번만 움직인다
+for (const [label, flip, reruns] of [
+  [
+    "다시 돌려 통과하고",
+    (w: World) => {
+      const checks = w.github.checks
+      const rerunFailed = checks.rerunFailed.bind(checks)
+      checks.rerunFailed = (ref, run, read) => {
+        w.pr(w.opened[0]).statusCheckRollup = PASSED
+        return rerunFailed(ref, run, read)
+      }
+    },
+    6,
+  ],
+  ["다시 읽을 때 사라지고", (w: World) => void onReread(w, (_nth, pull) => (w.pr(pull).statusCheckRollup = PASSED)), 0],
+] as const) {
+  test(`새 커밋마다 실패가 ${label} 그때마다 기준 브랜치가 움직여도 커밋이 다섯 번 바뀔 때까지만 다시 검사한다`, async (t) => {
+    const w = batchWorld(t, { prs: [1, 2] })
+    w.checks = () => FAILED_RUN
+    w.github.state.runs["55"] = { status: "completed", run_attempt: 1 }
+    moveMain(w, 12)
+    flip(w)
+    const r = await w.run("--batch", "--require-up-to-date", "--poll-min-sec", "1", "--check-timeout", "1", "1", "2")
+    assert.equal(w.calls("pulls.updateBranch").length, 6, r.text)
+    assert.equal(w.github.state.reruns.length, reruns, r.text)
+    assert.equal(r.code, 1, r.text)
+    assert.deepEqual(states(w, 1, 2), ["OPEN", "OPEN"], r.text)
+    for (const n of [1, 2]) assert.match(r.stdout, new RegExp(`^STOP ${n} .*묶음 PR 의 커밋이 5번보다 더 바뀌었다`, "m"))
+    assert.deepEqual([w.pr(w.opened[0]).state, w.batchBranches()], ["CLOSED", []], r.text)
+  })
+}
+
+test("빠지는 PR 없이 다섯 번 다시 묶은 뒤라도 PR 이 빠지면 그만두지 않고 남은 PR 을 다시 묶는다", async (t) => {
+  const files = Object.fromEntries(Array.from({ length: 5 }, (_, i) => [`modules/m1/f${i}.ts`, `${i}\n`]))
+  const w = batchWorld(t, { prs: [1, 2, 3], files: { 1: files } })
+  w.checks = (_pr, index) => {
+    if (index < 5) w.pushMain({ [`modules/m1/f${index}.ts`]: `${index}\n` })
+    return PASSED
+  }
+  let removed = false
+  w.github.onEveryCall((method, args) => {
+    if (removed || method !== "checks.rollup" || w.opened.length !== 6 || args[0] !== String(w.opened[5])) return
+    removed = true
+    removeMember(w, 3)
+  })
+  const r = await w.run("--batch", "--stop-on-overlap", "1", "2", "3")
+  assert.equal(removed, true, r.text)
+  assert.equal(w.opened.length, 7, r.text)
+  assert.deepEqual(states(w, 1, 2, 3), ["MERGED", "MERGED", "OPEN"], r.text)
+  assert.doesNotMatch(r.stdout, /^STOP [12] /m)
+})
+
+test("실패한 체크의 한도를 기다리는 마지막 대기에서 구성 PR 이 빠져도 남은 PR 을 혼자 실패한 것으로 빼지 않는다", async (t) => {
+  const w = batchWorld(t, { prs: [1, 2] })
+  w.checks = (_pr, index) => (index === 0 ? FAILED : PASSED)
+  // 두 번째 읽기는 대기를 마친 직후다
+  const reads = onReread(w, (nth) => {
+    if (nth === 1) w.github.failNext("checks.rollup", { kind: "rateLimit" })
+    if (nth === 2) removeMember(w, 2)
+  })
+  const r = await w.run("--batch", "1", "2")
+  assert.equal(reads(), 2, r.text)
+  assert.deepEqual(states(w, 1, 2), ["MERGED", "OPEN"], r.text)
+  assert.doesNotMatch(r.stdout, /혼자 검사해도|^STOP 1 /m)
+})
+
 test("체크 대기 시간을 넘긴 묶음은 실패한 체크가 없어도 다시 기다리지 않고 모두 남긴다", async (t) => {
   const w = batchWorld(t, { prs: [1, 2] })
   w.checks = () => RUNNING

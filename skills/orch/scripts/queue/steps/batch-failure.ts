@@ -154,22 +154,27 @@ function failedViews(state: StepState, pull: BatchPull): CheckView[] | null {
 }
 
 // failedViews 를 읽되 GitHub 한도에 걸리면 풀리기를 기다렸다가 다시 읽는다. 끝내 풀리지 않으면 읽지 못한 것과 같이 null 이다.
-// 기다리는 동안 구성 PR 이 빠지면 더 기다리지 않고 다시 묶게 한다. 재실행 기록을 남긴 뒤 처음부터 다시 부르면 안 되므로 조회만 감싼다
+// 기다리는 동안 구성 PR 이 빠지면 더 기다리지 않고 다시 묶게 한다. 마지막으로 자는 사이 빠진 것도 놓치지 않게 다 읽은 뒤 한 번 더 본다. 재실행 기록을 남긴 뒤 처음부터 다시 부르면 안 되므로 조회만 감싼다
 async function failedThroughLimits(stepContext: StepContext, state: StepState, run: BatchRun, pull: BatchPull): Promise<CheckView[] | null> {
+  const refuseLeft = (): void => {
+    if (memberLeft(run)) throw new Regroup("실패한 체크를 읽는 동안 구성 PR 이 빠졌다")
+  }
   const watching: StepContext = {
     ...stepContext,
     slept: (seconds) => {
       stepContext.slept?.(seconds)
-      if (memberLeft(run)) throw new Regroup("실패한 체크를 읽기 전에 구성 PR 이 빠졌다")
+      refuseLeft()
     },
   }
+  let failed: CheckView[] | null = null
   try {
-    return await new LimitWaits(watching, state, String(pull.pr)).through("실패한 체크를 조회", () => failedViews(state, pull))
+    failed = await new LimitWaits(watching, state, String(pull.pr)).through("실패한 체크를 조회", () => failedViews(state, pull))
   } catch (error) {
     if (!(error instanceof LimitStop)) throw error
     log(error.message)
-    return null
   }
+  refuseLeft()
+  return failed
 }
 
 // 기준 커밋의 체크. ok 는 체크 실행 목록을 빠짐없이 읽었는가이다. 아니면 보인 실패만 담는다.
