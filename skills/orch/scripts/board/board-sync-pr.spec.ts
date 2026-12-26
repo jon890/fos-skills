@@ -550,6 +550,34 @@ describe("board-sync 마지막 PR 판정", () => {
     assert.match(r.result.stdout, /PR 번호의 단계만 끝냄\(판정하지 못했다: PR 제목, 브랜치 이름, 보드 업무 번호에서 업무 번호를 찾지 못했다/)
   })
 
+  test("답하지 않은 [ask] 단계가 남은 decide 항목은 PR 이 머지되고 여러 번 맞춰도 decide 로 둔다", async () => {
+    states["5"] = "MERGED"
+    states["6"] = "OPEN"
+    const details = [step("1. PR #5 머지", false), step("2. [ask] 저장 방식 결정", false)]
+    const r = await sync([
+      { id: "one", status: "decide", pr: "5", details },
+      { id: "two", status: "decide", pr: "5, 6", details },
+    ])
+    assert.equal(r.code, 0, r.result.stderr)
+    assert.deepEqual([r.board.one["merged-pr"], r.board.one.pr, r.board.two["merged-pr"], r.board.two.pr], [5, undefined, 5, 6])
+    for (let i = 0; i < 3; i++) {
+      for (const item of Object.values(load())) assert.deepEqual([item.status, item.details], ["decide", [step("1. PR #5 머지", true), details[1]]])
+      assert.equal((await run(["--board", board, "--repo", tmp])).code, 0)
+    }
+  })
+
+  test("남은 결정이 없는 decide 항목은 PR 이 머지되면 전처럼 decide 에서 벗어난다", async () => {
+    states["5"] = "MERGED"
+    const merge = step("1. PR #5 머지", false)
+    const r = await sync([
+      { id: "none", status: "decide", pr: "5", details: [merge] },
+      { id: "answered", status: "decide", pr: "5", details: [merge, step("2. [ask] 저장 방식 결정", true), step("3. 구현", false)] },
+      { id: "closing", status: "decide", pr: "5", details: [step("1. [ask] PR #5 머지 승인", false), step("2. 구현", false)] },
+    ])
+    assert.equal(r.code, 0, r.result.stderr)
+    assert.deepEqual([r.board.none.status, r.board.answered.status, r.board.closing.status], ["done", "doing", "doing"])
+  })
+
   test("done 이 아닌 항목이면 wait 이어도 같은 브랜치의 열린 PR 을 연결한다", async () => {
     states["9"] = "OPEN"
     const r = await sync([{ id: "a", status: "wait", branch: "feat/a" }], ["--open-prs", JSON.stringify([{ number: 9, headRefName: "feat/a" }])])

@@ -186,7 +186,7 @@ import { matchBoardItems } from "../core/merge-readiness.ts"
 import { hasEventTags, findBoardItems, itemsOfRepo, noteLine, readBoard, boardSteps } from "../lib/board/board.ts"
 import { linesRev, prRowsRev } from "../../../../modules/work-board/item.ts"
 import type { BoardOp } from "../../../../modules/work-board/ops.ts"
-import { absorbedMergeOps, intermediateOps, leftWork, mergePrSteps, mergedOps, rewriteFirst, sameLinesPlan, withAutoOps } from "../lib/board/board-ops.ts"
+import { absorbedMergeOps, intermediateOps, keepsDecide, leftWork, mergePrSteps, mergedOps, rewriteFirst, sameLinesPlan, withAutoOps } from "../lib/board/board-ops.ts"
 import { writeBoard, boardPath } from "../lib/board/board-file.ts"
 import type { BoardDetail, BoardStep } from "../lib/board/board.ts"
 import { conflictSpecFiles, lostReason } from "../lib/pr/conflicts.ts"
@@ -999,7 +999,7 @@ function setBoardLegacy(args: Args, repo: string, item: string, verdict: Verdict
       const keep = cmds.at(-1)!
       if ((managed || absorbed) && remaining.length > 0 && keep.kind === "set") cmds[cmds.length - 1] = { ...keep, fields: { ...keep.fields, pr: remaining.join(", ") } }
       if (done) cmds.push({ kind: "set", id: item, status: "done", fields: { worktree: "" } })
-      else if (!absorbed || row.status !== "decide") cmds.push({ kind: "set", id: item, status: "doing" })
+      else if (!keepsDecide(row, steps, matched)) cmds.push({ kind: "set", id: item, status: "doing" })
       return { cmds, value: done ? ("done" as const) : ("doing" as const) }
     },
     mode.preview,
