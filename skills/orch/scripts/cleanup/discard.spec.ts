@@ -1,12 +1,14 @@
 // orch cleanup discard. 사라질 것을 먼저 보이고, 미리 본 상태 그대로일 때만 지운다. 임시 저장소에서만 지운다.
 
 import assert from "node:assert/strict"
-import { mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs"
+import { createHash } from "node:crypto"
+import { mkdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs"
 import { dirname, join } from "node:path"
 import { beforeEach, describe } from "node:test"
 import { test } from "../../tests/helpers/repo-path-test.ts"
 import { branches, callIn, exists, calls, fx, git, gone, has, hook, idleShell, inWorld, lacks, runSweep, save, squashMerge, worktree } from "../../tests/fixtures/cleanup-sweep.ts"
 import { orphanGit } from "../../tests/fixtures/orphan-git.ts"
+import { plainTemp } from "../../tests/fixtures/temp-worktrees.ts"
 import { COMPARE_MAX_FILES } from "../lib/cleanup/disposable.ts"
 import { loadEntries } from "../lib/cleanup/orphan-record.ts"
 import { stateFile } from "../lib/state-layout.ts"
@@ -140,6 +142,99 @@ describe("orch cleanup discard", () => {
     assert.equal(broken.code, 1, broken.out)
     has(broken.out, "멈춘 작업이 치워 둔 변경을 읽지 못했다")
     lacks(broken.out, "--confirm")
+  })
+
+  // 상태가 깨끗한 워크트리와 그 git 폴더에 파일을 쓰는 함수
+  function clean(kind: string): { path: string; put: (file: string, text: string) => void } {
+    const path = kind === "브랜치" ? worktree("stopped", { commits: 0, push: false }) : plainTemp()
+    const dir = git("-C", path, "rev-parse", "--absolute-git-dir")
+    const put = (file: string, text: string) => {
+      mkdirSync(dirname(join(dir, file)), { recursive: true })
+      writeFileSync(join(dir, file), text)
+    }
+    return { path, put }
+  }
+  const recorded = async (path: string) => (await runSweep(["--orphans", "--apply"]), inWorld(() => loadEntries(fx.repo))[path].fingerprint)
+  const [A, B] = ["a", "b"].map((letter) => `${letter.repeat(40)}\n`)
+
+  for (const kind of ["브랜치", "임시"]) {
+    for (const [what, before, after] of [
+      ["다른 커밋을 merge 하다 멈췄으면", { MERGE_HEAD: A }, { MERGE_HEAD: B }],
+      ["git am 의 남은 패치가 다르면", { "rebase-apply/applying": "", "rebase-apply/0002": "one" }, { "rebase-apply/0002": "two" }],
+      ["rebase 의 남은 차례가 다르면", { "rebase-merge/git-rebase-todo": "pick 1\n" }, { "rebase-merge/git-rebase-todo": "drop 1\n" }],
+      ["멈춘 rebase 에서 merge 도 멈췄으면", { "rebase-merge/git-rebase-todo": "pick 1\n" }, { MERGE_HEAD: A }],
+      ["sequencer 만 남은 곳에서 merge 도 멈췄으면", { "sequencer/todo": "pick 1\n" }, { MERGE_HEAD: A }],
+      ["푼 노트가 다르면", { "NOTES_MERGE_WORKTREE/1": "one" }, { "NOTES_MERGE_WORKTREE/1": "two" }],
+    ] as [string, Record<string, string>, Record<string, string>][]) {
+      test(`${kind} 워크트리를 미리 본 뒤 ${what} 지우지 않고, 유예를 세는 지문은 그대로다`, async () => {
+        const { path, put } = clean(kind)
+        for (const [file, text] of Object.entries(before)) put(file, text)
+        const grace = await recorded(path)
+        const { out } = await discard(path)
+        has(out, "남은 작업: 진행 중인")
+        assert.equal(fingerprint((await discard(path)).out), fingerprint(out))
+        for (const [file, text] of Object.entries(after)) put(file, text)
+        const done = await discard(path, "--confirm", fingerprint(out))
+        assert.equal(done.code, 1, done.out)
+        has(done.out, "내용이 바뀌었다")
+        exists(path, done.out)
+        assert.equal(await recorded(path), grace)
+      })
+    }
+
+    test(`${kind} 워크트리에서 멈춘 작업의 내용을 읽지 못하면 확인값을 내지 않고 거부한다`, async () => {
+      const { path, put } = clean(kind)
+      const dir = git("-C", path, "rev-parse", "--absolute-git-dir")
+      const refused = async (top: string) => {
+        const { code, out } = await discard(path)
+        assert.equal(code, 1, `${top}\n${out}`)
+        has(out, "멈춘 git 작업의 내용을 읽지 못했다")
+        lacks(out, "--confirm")
+        rmSync(join(dir, top), { recursive: true })
+      }
+      // 파일 자리에 폴더가 있거나 링크가 끊겼으면 읽지 못한다
+      mkdirSync(join(dir, "MERGE_HEAD"))
+      await refused("MERGE_HEAD")
+      put("rebase-apply/applying", "")
+      symlinkSync("없다", join(dir, "rebase-apply", "0002"))
+      await refused("rebase-apply")
+      mkdirSync(join(dir, "NOTES_MERGE_WORKTREE", "1"), { recursive: true })
+      await refused("NOTES_MERGE_WORKTREE")
+    })
+  }
+
+  for (const [where, also] of [
+    ["멈춘 merge", { MERGE_HEAD: A }],
+    ["cherry-pick 의 차례가 남은 곳에서 멈춘 merge", { "sequencer/todo": "pick 1\n" }],
+  ] as [string, Record<string, string>][]) {
+    test(`브랜치 워크트리를 미리 본 뒤 ${where} 가 치워 둔 변경이 바뀌면 지우지 않는다`, async () => {
+      const { path, put } = clean("브랜치")
+      const [base, tree] = [git("-C", path, "rev-parse", "HEAD"), git("-C", path, "rev-parse", "HEAD^{tree}")]
+      const stash = (title: string) => `${git("-C", path, "commit-tree", tree, "-p", base, "-p", base, "-m", title)}\n`
+      for (const [file, text] of Object.entries(also)) put(file, text)
+      put("MERGE_AUTOSTASH", stash("one"))
+      const { out } = await discard(path)
+      put("MERGE_AUTOSTASH", stash("two"))
+      const done = await discard(path, "--confirm", fingerprint(out))
+      assert.equal(done.code, 1, done.out)
+      has(done.out, "내용이 바뀌었다")
+      exists(path, done.out)
+    })
+  }
+
+  test("멈춘 작업이 없으면 브랜치 워크트리의 확인값은 유예를 세는 지문이고, 임시 워크트리의 확인값은 섞는 것이 전과 같다", async () => {
+    const [branch, temp] = [clean("브랜치"), clean("임시")]
+    const short = (text: string) => createHash("sha256").update(text).digest("hex").slice(0, 16)
+    for (const { path, expected } of [
+      { path: branch.path, expected: (grace: string) => grace },
+      { path: temp.path, expected: (grace: string) => short(JSON.stringify([grace, [], [], null, [], { state: "pass" }, []])) },
+    ]) {
+      const value = expected(await recorded(path))
+      assert.equal(fingerprint((await discard(path)).out), value)
+      // 끝난 노트 merge 는 빈 폴더를 남긴다
+      mkdirSync(join(git("-C", path, "rev-parse", "--absolute-git-dir"), "NOTES_MERGE_WORKTREE"))
+      assert.equal(fingerprint((await discard(path)).out), value)
+    }
   })
 
   test("남김 표시한 워크트리는 거부한다", async () => {

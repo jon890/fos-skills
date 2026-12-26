@@ -412,6 +412,38 @@ describe("REQ11: 명령 없이 만든 임시 워크트리", () => {
     )
   })
 
+  test("충돌로 멈춘 git notes merge 가 있으면 남은 작업이고, 끝낸 뒤 남는 빈 폴더는 세지 않는다. 브랜치 워크트리도 같다", async () => {
+    const paths = [plainTemp(), worktree("feat-n", { commits: 0, push: false })]
+    const trees = paths.map((path) => join(git("-C", path, "rev-parse", "--absolute-git-dir"), "NOTES_MERGE_WORKTREE"))
+    const run = fx.git.run
+    // NOTES_MERGE_REF 는 reftable 저장소에서 파일로 없다. 끝난 merge 에서는 종료 코드 1 이다
+    const judged = async (code: number) => {
+      fx.git.run = (args, call) => (args.at(-1) === "NOTES_MERGE_REF" ? { code, stdout: code ? "" : "refs/notes/commits\n", stderr: "", timedOut: false } : run.call(fx.git, args, call))
+      await runSweep(["--orphans", "--apply"])
+      return paths.map((path) => entries()[path])
+    }
+    const seen = (list: Entry[]) => list.map((entry) => [entry.verdict, entry.fingerprint])
+    const none = await judged(1)
+    for (const entry of none) assert.equal(entry.verdict, "delete", why(entry))
+    for (const tree of trees) mkdirSync(tree)
+    assert.deepEqual(seen(await judged(1)), seen(none))
+    // 푼 노트를 모두 지워 폴더가 비었어도 끝내지 않았으면 센다
+    for (const entry of await judged(0)) assert.deepEqual([entry.verdict, entry.reasons], ["notify", ["진행 중인 git notes merge"]])
+    for (const entry of await judged(128)) {
+      assert.equal(entry.verdict, "keep", why(entry))
+      assert.match(why(entry), /멈춘 git notes merge 가 있는지 확인하지 못했다/)
+    }
+    for (const tree of trees) writeFileSync(join(tree, "1".repeat(40)), "푼 노트")
+    for (const entry of await judged(1)) assert.deepEqual([entry.verdict, entry.reasons], ["notify", ["진행 중인 git notes merge"]])
+    // 다른 작업과 함께 멈췄으면 둘 다 알린다
+    for (const tree of trees) writeFileSync(join(dirname(tree), "BISECT_LOG"), "x")
+    for (const entry of await judged(1)) assert.deepEqual(entry.reasons, ["진행 중인 bisect, git notes merge"])
+    // 읽지 못해도 커밋 안 된 변경이 있다는 판정은 그대로다
+    for (const tree of trees) rmSync(join(dirname(tree), "BISECT_LOG"))
+    for (const path of paths) writeFileSync(join(path, "draft.txt"), "x")
+    for (const entry of await judged(128)) assert.deepEqual([entry.verdict, entry.reasons], ["notify", ["커밋 안 된 변경 1개"]])
+  })
+
   test("worker 가 브랜치를 놓고 끝난 워크트리는 그 브랜치의 PR 이 열려 있으면 남긴다", async () => {
     const path = worktree("feat-w")
     const head = git("-C", path, "rev-parse", "HEAD")

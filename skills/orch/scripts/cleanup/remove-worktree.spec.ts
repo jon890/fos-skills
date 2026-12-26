@@ -1677,6 +1677,20 @@ describe("git status 에 안 보이는 진행 중인 일", () => {
     assert.equal(tagged.code, 0, tagged.out)
   })
 
+  test("충돌로 멈춘 git notes merge 가 있으면 지우지 않고 끝내는 명령을 알린다. 끝난 뒤 남는 빈 폴더는 막지 않는다", async () => {
+    const tree = join(repo, ".git", "worktrees", "wt", "NOTES_MERGE_WORKTREE")
+    mkdirSync(tree)
+    writeFileSync(join(tree, "1".repeat(40)), "푼 노트")
+    git("-C", wt, "checkout", "-q", "--detach", "origin/main")
+    const r = await removeWorktree({}, [])
+    assert.equal(r.code, 1, r.out)
+    has(r.out, `거부: ${wt} 에 진행 중인 git notes merge`)
+    has(r.out, "`git notes merge --abort`")
+    rmSync(join(tree, "1".repeat(40)))
+    const done = await removeWorktree({}, [])
+    assert.equal(done.code, 0, done.out)
+  })
+
   test("멈춘 것이 git am 이면 git am 을 끝내는 명령을 알린다", async () => {
     const state = join(repo, ".git", "worktrees", "wt", "rebase-apply")
     mkdirSync(state, { recursive: true })

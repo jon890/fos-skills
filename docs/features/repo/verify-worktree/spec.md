@@ -78,7 +78,7 @@ REQ2 는 다음 가운데 하나면 거부하고 남긴다.
 6시간이 지나지 않았거나 HEAD 가 움직였으면 다음도 본다.
 
 - git 이 추적하는 파일이나 서브모듈에 변경이 있다.
-- 멈춘 rebase, `git am`, merge, cherry-pick, revert, bisect 가 있다.
+- 멈춘 rebase, `git am`, merge, cherry-pick, revert, bisect, `git notes merge` 가 있다.
 
 검증 결과를 보고 지우려면 그 결과를 믿을 수 있어야 한다. 다음 가운데 하나면 결과가 없는 것으로 보고, 위의 1시간이나 6시간 조건이 될 때까지 기다린다.
 

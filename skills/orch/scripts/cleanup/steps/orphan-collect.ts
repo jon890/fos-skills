@@ -497,10 +497,11 @@ export async function collectOrphans({ repo, base, allWorkers, now = Date.now(),
         // rebase 나 bisect 중인 브랜치 워크트리도 브랜치 없이 보이고, 멈춘 동안 status 는 깨끗할 수 있다
         const stopped = stoppedGit(path)
         const left = checks.changes.state === "block" ? `${checks.changes.reason}, ` : ""
-        const working = (name: string) => block(`${left}진행 중인 ${name === "am" ? "git am" : name}`)
+        const label = (name: string) => (name === "am" ? "git am" : name === "notes" ? "git notes merge" : name)
+        const working = (name: string) => block(`${left}진행 중인 ${label(name)}${"notes" in stopped && stopped.notes && name !== "notes" ? `, ${label("notes")}` : ""}`)
         if (temp) {
           if ("failed" in stopped) temp.unread = `진행 중인 git 작업이 있는지 확인하지 못했다 (${stopped.failed})`
-          else temp.unread = stopped.unread
+          else temp.unread = stopped.unread ?? stopped.notesUnread
           if ("failed" in stopped) checks.changes = worst(checks.changes, unknown(temp.unread!))
           else if (stopped.name) checks.changes = working(stopped.name)
           else if (stopped.unread) checks.changes = worst(checks.changes, unknown(stopped.unread))
@@ -508,7 +509,8 @@ export async function collectOrphans({ repo, base, allWorkers, now = Date.now(),
         else if (stopped.unread) checks.changes = unknown(stopped.unread)
         else if (stopped.name) checks.changes = working(stopped.sequence?.name ?? stopped.name)
         if (!("failed" in stopped)) {
-          const { name, autostash, sequence } = stopped
+          const { name, autostash, sequence, notesUnread } = stopped
+          if (notesUnread) checks.changes = worst(checks.changes, unknown(notesUnread))
           Object.assign(target, { stopped: name, autostash, sequence })
           // 브랜치를 쥔 채 멈추고 남은 차례는 git 폴더에만 있다. 없을 때는 지문이 전과 같아야 세던 유예가 이어진다
           if (sequence) mark(JSON.stringify(sequence))

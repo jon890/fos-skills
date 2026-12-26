@@ -4,7 +4,7 @@
 // 짧은 출력(진입점의 orch cleanup worktree, lib/output.ts): REMOVED <경로>, REMOVED branch:<브랜치>, KEPT <대상> <이유>, ABSENT <경로>,
 // NOT-WORKTREE <경로>, REFUSED <이유 첫 줄>, CLOSED <터미널> 과 Docker 줄의 판정(lib/cleanup/docker.ts 의 dockerShortLine)만 낸다.
 // 거부하는 경우: 그 경로를 쓰는 프로세스가 --wait 초 뒤에도 남았다, 커밋 안 된 변경이 있다,
-// 원격 어디에도 없는 커밋이 있다, HEAD 가 --merged-head 의 조상이 아니다, 안에 다른 워크트리가 있다, 진행 중인 rebase, git am, merge, cherry-pick, revert, bisect 가 있다. 이유를 출력한다.
+// 원격 어디에도 없는 커밋이 있다, HEAD 가 --merged-head 의 조상이 아니다, 안에 다른 워크트리가 있다, 진행 중인 rebase, git am, merge, cherry-pick, revert, bisect, git notes merge 가 있다. 이유를 출력한다.
 // 안쪽 워크트리: git 이 무시하는 폴더에 있으면 `git worktree remove` 가 막지 않고 그 안의 커밋 안 된 변경까지 지운다. 폴더가 이미 없는 등록은 세지 않는다.
 // 진행 중인 rebase: 멈춘 동안 git status 가 깨끗하고 HEAD 가 원격에 있을 수 있지만, 커밋 안 된 변경은 rebase 폴더의 autostash 만 가리킨다.
 //     `git merge --autostash` 가 커밋 전에 멈춰도 같다. 그 변경은 MERGE_AUTOSTASH 만 가리킨다.
@@ -56,6 +56,7 @@
 // 거부, 남김 줄 끝에는 lib/help/next.ts 로 `다음: <할 일>` 을 붙인다.
 
 import { guardWrite, MAIN_GUARD_OPTIONS } from "../lib/coordinator/main-guard.ts"
+import { createHash } from "node:crypto"
 import { copyFileSync, existsSync, lstatSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, statSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { fileURLToPath } from "node:url"
@@ -327,7 +328,7 @@ export function unsaved(target: string, main: string): string | null {
   }
 }
 
-type StoppedName = "am" | "rebase" | "merge" | "cherry-pick" | "revert" | "bisect"
+type StoppedName = "am" | "rebase" | "merge" | "cherry-pick" | "revert" | "bisect" | "notes"
 
 export type StoppedGit = {
   name: StoppedName | null
@@ -337,15 +338,70 @@ export type StoppedGit = {
   sequence: { name: "cherry-pick" | "revert"; steps: string[] } | null
   // merge 가 멈췄는데 MERGE_HEAD 가 없는지. `git merge --squash --autostash` 가 그렇고, --continue 와 --abort 가 실패한다
   headless: boolean
+  // 충돌로 멈춘 `git notes merge` 가 있는지. 다른 작업과 함께 멈출 수 있고, 그때 name 은 다른 작업이다
+  notes: boolean
   // 멈춘 작업의 파일 가운데 읽지 못한 것
   unread: string | null
+  // 노트 merge 가 멈췄는지 확인하지 못한 이유. 커밋 안 된 변경이 있다는 판정을 이것으로 덮지 않게 따로 둔다
+  notesUnread: string | null
+}
+
+const gitDir = (target: string) => git(target, ["rev-parse", "--absolute-git-dir"])
+
+// 충돌로 멈춘 `git notes merge`. 푼 노트는 이 워크트리의 git 폴더에만 있다. 읽지 못하면 던진다.
+// 끝내거나 abort 해도 빈 NOTES_MERGE_WORKTREE 는 남는다. 그래서 안의 파일과, 끝나면 없어지는 NOTES_MERGE_REF 로 본다.
+// 이 참조는 symbolic ref 라 reftable 저장소에서도 읽히고, 이름이 같은 태그나 브랜치는 읽지 않는다
+function notesMerge(target: string, dir: string): { ref: string; files: string[] } | null {
+  const tree = join(dir, "NOTES_MERGE_WORKTREE")
+  if (!existsSync(tree)) return null
+  const files = readdirSync(tree).sort()
+  const ref = git(target, ["symbolic-ref", "-q", "NOTES_MERGE_REF"])
+  // 없는 것과 파일이 깨진 것은 종료 코드가 같다
+  if (ref.code !== 0 && (ref.code !== 1 || existsSync(join(dir, "NOTES_MERGE_REF")))) throw new Error(`NOTES_MERGE_REF 를 읽지 못했다${ref.stderr.trim() ? `: ${ref.stderr.trim()}` : ""}`)
+  return files.length || ref.code === 0 ? { ref: ref.stdout.trim(), files } : null
+}
+
+// 멈춘 작업의 내용을 줄인 값. 멈춘 것이 없으면 null 이다. discard 가 미리 본 뒤 같은 이름의 다른 작업으로 바뀌었는지 볼 때 쓴다.
+// 치워 둔 변경과 cherry-pick, revert 의 차례는 stoppedGit 이 값으로 내므로 넣지 않는다
+export function stoppedContent(target: string): { value: string | null } | { failed: string } {
+  const dir = gitDir(target)
+  if (dir.code !== 0) return { failed: dir.stderr.trim() }
+  const root = dir.stdout.replace(/\n$/, "")
+  const seen: string[][] = []
+  const read = (name: string) =>
+    void seen.push([
+      name,
+      createHash("sha256")
+        .update(readFileSync(join(root, name)))
+        .digest("hex"),
+    ])
+  try {
+    if (existsSync(join(root, "MERGE_HEAD"))) read("MERGE_HEAD")
+    for (const folder of ["rebase-apply", "rebase-merge"]) {
+      if (!existsSync(join(root, folder))) continue
+      seen.push([folder])
+      for (const rel of (readdirSync(join(root, folder), { recursive: true }) as string[]).sort()) if (!statSync(join(root, folder, rel)).isDirectory()) read(join(folder, rel))
+    }
+    const notes = notesMerge(target, root)
+    if (notes) {
+      // 충돌 없이 합친 노트는 이 커밋에 있다
+      const partial = git(target, ["rev-parse", "-q", "--verify", "NOTES_MERGE_PARTIAL"])
+      if (notes.ref && partial.code !== 0) throw new Error("NOTES_MERGE_PARTIAL 을 읽지 못했다")
+      seen.push([notes.ref, partial.stdout.trim()])
+      for (const file of notes.files) read(join("NOTES_MERGE_WORKTREE", file))
+    }
+  } catch (error) {
+    return { failed: (error as Error).message.split("\n")[0] }
+  }
+  return { value: seen.length ? createHash("sha256").update(JSON.stringify(seen)).digest("hex") : null }
 }
 
 // 그 워크트리에서 멈춰 있는 git 작업. 상태는 워크트리마다 있는 git 폴더에 있다. 그 폴더를 읽지 못하면 failed 가 이유다
 export function stoppedGit(target: string): StoppedGit | { failed: string } {
-  const dir = git(target, ["rev-parse", "--absolute-git-dir"])
+  const dir = gitDir(target)
   if (dir.code !== 0) return { failed: dir.stderr.trim() }
-  const at = (name: string) => join(dir.stdout.replace(/\n$/, ""), name)
+  const root = dir.stdout.replace(/\n$/, "")
+  const at = (name: string) => join(root, name)
   const has = (name: string) => existsSync(at(name))
   let unread: string | null = null
   const text = (name: string, what: string): string | null => {
@@ -393,24 +449,33 @@ export function stoppedGit(target: string): StoppedGit | { failed: string } {
     const name = revert || (!head && todo[0]?.startsWith("revert")) ? "revert" : "cherry-pick"
     sequence = { name, steps: todo.length || !head ? todo : [`${name === "revert" ? "revert" : "pick"} ${head}`] }
   }
+  let notes = false
+  let notesUnread: string | null = null
+  try {
+    notes = notesMerge(target, root) !== null
+  } catch (error) {
+    notesUnread = `멈춘 git notes merge 가 있는지 확인하지 못했다 (${(error as Error).message.split("\n")[0]})`
+  }
   const name = has("rebase-apply/applying")
     ? "am"
     : rebase
       ? "rebase"
       : merged !== null || has("MERGE_AUTOSTASH") || has("MERGE_HEAD")
         ? "merge"
-        : (sequence?.name ?? (has("BISECT_LOG") ? "bisect" : null))
-  return { name, autostash, sequence, headless: name === "merge" && !has("MERGE_HEAD"), unread }
+        : (sequence?.name ?? (has("BISECT_LOG") ? "bisect" : notes ? "notes" : null))
+  return { name, autostash, sequence, headless: name === "merge" && !has("MERGE_HEAD"), notes, unread, notesUnread }
 }
 
 // 멈춘 git 작업 때문에 지울 수 없는 이유. 없으면 null 이다. cleanup/steps/worktrees.ts 도 부른다
 export function stoppedWork(target: string): string | null {
   const found = stoppedGit(target)
   if ("failed" in found) return `커밋 안 된 변경이 있는지 확인하지 못했다(${found.failed})`
-  const { name, headless, unread } = found
+  const { name, headless } = found
+  const unread = found.unread ?? found.notesUnread
   if (name === null) return unread && `커밋 안 된 변경이 있는지 확인하지 못했다(${unread})`
   // 바뀐 내용이 없는 차례에서 --continue 는 실패하고 --skip 을 쓰라고 한다
   const skip = name === "cherry-pick" || name === "revert" ? `(바뀐 내용이 없는 차례는 \`git ${name} --skip\` 으로)` : ""
+  if (name === "notes") return "진행 중인 git notes merge 가 있다. 다음: `git notes merge --commit` 이나 `git notes merge --abort` 로 끝낸 뒤 다시 실행한다"
   // --quit 은 치워 둔 변경을 stash 목록으로 옮긴다
   const finish =
     name === "bisect" ? "`git bisect reset` 으로" : headless ? "`git merge --quit` 으로(치워 둔 변경은 stash 목록에 남는다)" : `\`git ${name} --continue\` 나 \`git ${name} --abort\` 로${skip}`
