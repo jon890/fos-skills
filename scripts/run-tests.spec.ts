@@ -1,7 +1,7 @@
 // scripts/run-tests.ts 의 묶음 찾기, 요약 줄, 끝 줄, 종료 코드, 대조와 감시를 임시 폴더의 테스트로 본다.
 // 실행기 main 을 직접 부르고 Git, Node 시험 결과와 도구 종료 상태는 메모리 가짜로 받는다.
 
-import type { ChildProcess, SpawnOptions } from "node:child_process"
+import type { ChildProcess, spawn, SpawnOptions } from "node:child_process"
 import { EventEmitter } from "node:events"
 import { PassThrough } from "node:stream"
 import { MemoryGit } from "../modules/testkit/git-memory.ts"
@@ -177,7 +177,7 @@ function runnerChild(calls: LaunchCall[], onStall?: () => void) {
   }) as NonNullable<Parameters<typeof main>[1]>["launch"]
 }
 
-async function runner(cwd: string, args: string[], env: Record<string, string | undefined> = {}, isAlive?: (pid: number) => boolean, onStall?: () => void) {
+async function runner(cwd: string, args: string[], env: Record<string, string | undefined> = {}, isAlive?: (pid: number) => boolean, onStall?: () => void, launch?: typeof spawn) {
   const savedEnv = process.env
   const orch: string[][] = []
   const calls: LaunchCall[] = []
@@ -197,7 +197,7 @@ async function runner(cwd: string, args: string[], env: Record<string, string | 
   console.log = (line: string) => out.push(line)
   console.error = (line: string) => err.push(line)
   try {
-    const code = await main(opts, { cwd, launch: runnerChild(calls, onStall), isAlive })
+    const code = await main(opts, { cwd, launch: launch ?? runnerChild(calls, onStall), isAlive })
     return { code, out: out.join("\n"), err: err.join("\n"), calls, orch }
   } finally {
     useSpawn(original)
@@ -444,6 +444,27 @@ describe("run-tests", () => {
     const done = await runner(root, ["--timeout", "2", "t/leak.spec.mjs"], {}, undefined, () => t.mock.timers.tick(2000))
     assert.equal(done.code, 1, done.out + done.err)
     assert.match(done.out, /^실패 t\/leak\.spec\.mjs [\d.]+s \(시간 초과\) 로그: /m)
+  })
+
+  // Node 의 spawn 은 파일을 더 열 수 없으면(EMFILE) 던지지 않고 pid 와 파이프가 없는 자식을 돌려준 뒤, 다음 틱에 error 와 close 를 낸다
+  const starved = (() => {
+    const child = new EventEmitter()
+    process.nextTick(() => {
+      child.emit("error", Object.assign(new Error("spawn node EMFILE"), { code: "EMFILE" }))
+      child.emit("close", -24, null)
+    })
+    return child
+  }) as unknown as typeof spawn
+
+  test("파일을 더 열 수 없어 node 와 tsc 를 띄우지 못하면(EMFILE) 고른 파일마다 보고 없음, tsc 는 실행 실패로 세고 끝 줄과 1 을 낸다", async () => {
+    const root = tempDir()
+    for (const name of ["a", "b"]) write(root, `t/${name}.spec.mjs`, PASS)
+    const done = await runner(root, ["--with-tsc", "t/a.spec.mjs", "t/b.spec.mjs"], { FOS_TSC_DIR: fakeTsc(0) }, undefined, undefined, starved)
+    assert.equal(done.code, 1, done.out + done.err)
+    assert.match(done.out, /^실패 t\/a\.spec\.mjs [\d.]+s \(보고 없음\) 로그: /m)
+    assert.match(done.out, /^실패 t\/b\.spec\.mjs [\d.]+s \(보고 없음\) 로그: /m)
+    assert.match(done.out, /^실패 tsc [\d.]+s \(실행 실패 EMFILE\) 로그: /m)
+    assert.match(done.out, /^결과: 통과 0, 실패 3, 전체 3, /m)
   })
 
   test("tsc 가 실패하면 실패 tsc 와 1 이다", async () => {

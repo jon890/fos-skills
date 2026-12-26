@@ -21,7 +21,8 @@ export function specCounts(text: string): { spec_todos: number | null; spec_file
 
 const historyFile = (repo: string): StateFile => stateFile(repo, "launch-history.jsonl")
 
-export function launchHistory(repo: string): LaunchHistory[] {
+// 손상된 줄은 알리고 건너뛴다. 빠진 것이 있는지 알아야 하는 쪽은 skipped 로 받는다
+export function launchHistory(repo: string, skipped?: () => void): LaunchHistory[] {
   const file = historyFile(repo)
   const text = savedText(file) ?? ""
   return text.split("\n").flatMap((line, index) => {
@@ -29,6 +30,7 @@ export function launchHistory(repo: string): LaunchHistory[] {
     const row = parseLaunchHistory(line)
     if (row) return [row]
     process.stderr.write(`LAUNCH-HISTORY-SKIP ${file}:${index + 1} 손상된 줄을 건너뛴다\n`)
+    skipped?.()
     return []
   })
 }
@@ -80,4 +82,20 @@ export function launchForRetry(repo: string, dispatch: string, task: string, con
   if (own) return own
   const last = lastLaunchOfTask(repo, task)
   return last && confirmed() ? { ...last, dispatch, terminal: null } : null
+}
+
+// 띄운 시각. 이어 맡기기(origin returned, stopped)로 생긴 dispatch 는 retry_of 를 거슬러 처음 띄운 dispatch 의 시각이다. 다시 띄우기(origin 없음)는 새 일이라 거스르지 않는다.
+// 루프가 되돌리는 동안 PR 이 머지되면 mergedAt 이 되돌린 dispatch 의 시각보다 앞서 머지를 놓쳤다(2026-11-29 #687, #689)
+// previous 는 이력에 없는 dispatch 의 앞 dispatch 를 낸다. `orch worker resume` 과 메인 교체(loop/takeover.ts)가 만든 dispatch 는 이력에 없다
+export function launchedAt(history: ReadonlyMap<string, LaunchHistory>, dispatch: string, previous: (dispatch: string) => string | null = () => null): string | null {
+  let at: string | null = null
+  let id: string | null = dispatch
+  const visited = new Set<string>()
+  while (id && !visited.has(id)) {
+    visited.add(id)
+    const row = history.get(id)
+    if (row) at = row.at
+    id = row ? (row.origin ? row.retry_of : null) : previous(id)
+  }
+  return at
 }

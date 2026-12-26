@@ -215,7 +215,7 @@ function coreRetry(ctx: Context, dispatch: string, entry: Stall, runId: string):
   if (readPause(dispatch)) return false
   try {
     return retryStalled(ctx.repo, { dispatch, state: entry.state, since: entry.since }, ctx.stallErrorRetries, (id, body) => {
-      // lostReason 이 긴 출력의 문구를 읽는다. 그 출력은 stderr 에 문맥 줄도 내므로 이유가 든 stdout 을 앞에 둔다
+      // 실패하면 받은 글을 그대로 이유로 적으려고 긴 출력으로 부른다. 그 출력은 stderr 에 문맥 줄도 내므로 이유가 든 stdout 을 앞에 둔다
       const done = runCommand([process.execPath, "--disable-warning=ExperimentalWarning", ORCH_BIN, "worker", "send", "--full", "--dispatch", id, "--body", body])
       const lost = lostReason(done)
       if (lost) log(`orch-loop: ${runId} ${id} 에 이어 하라는 말이 갔는지 모른다(${lost}). 화면이 그대로면 다시 시도한다`)

@@ -4,7 +4,7 @@
 //                    [--options CSV] [--run ID] [--force] [--decision] [--temp-ok] [--expires-at ISO]
 //       worker-ask.ts --check-answer TEXT (--question TEXT | --question-file FILE)
 // --question-file: 질문 본문을 파일에서 읽는다. 긴 결정 블록을 셸 인자로 붙이지 않고 파일 경로로 보내려는 것이다.
-// --question 과 함께 줄 수 없고, 파일이 없거나 비었으면 사용법 오류(2)다. --decision 이면 파일 내용을 아래 규칙으로 검사한다.
+// --question 과 함께 줄 수 없고, 파일이 없거나 비었으면 사용법 오류(2)다. 공백만 있어도 빈 것이고 --question 도 같다. --decision 이면 파일 내용을 아래 규칙으로 검사한다.
 // --from: 없으면 ORCA_TERMINAL_HANDLE 이고, 채웠다고 stderr 에 한 줄 알린다. 둘 다 없으면 사용법 오류(2)다.
 // 질문을 보내면 worker 는 턴을 끝낸다. 답이 오면 Orca 가 worker 를 깨우고, 깬 뒤 orca orchestration check 로 읽는다.
 // --decision: 사용자가 정할 결정 질문이다. 본문이 core/decision-blocks.ts 머리 주석의 형식
@@ -17,6 +17,8 @@
 // 답 대조: 블록이 둘 이상인 결정 질문의 답은 블록 순서대로 `D1=<고른 답>` 한 줄씩이다. 바로 받은 답(`answer: `)은 이 명령이 줄을 세고,
 // 빠진 번호가 있으면 stderr 로 알린다(종료 코드는 그대로 0). 깨운 뒤 `check` 로 읽은 답은 `--check-answer <답 본문>` 에 보낸 질문
 // (`--question` 이나 `--question-file`)을 함께 줘서 대조한다. 모두 있으면 `ANSWER-OK <블록 수>` 와 0, 빠졌으면 `MISSING D3,D4` 와 2 다.
+// 빈 답은 블록 수와 관계없이 모든 결정이 빠진 것이다. 블록이 하나거나 없으면 `MISSING D1` 이다.
+// 사용자에게 올렸다는 수락 답(core/decisions.ts 의 DECISION_ACK)이면 `ANSWER-PENDING` 과 4 다. 사용자 답이 아직 오지 않은 것이라 다시 묻지 않고 턴을 끝내 기다린다.
 // 없어진 옵션: `--resume` 은 orca 를 부르지 않고 안내 한 줄과 2 로 끝난다. `--timeout-ms`, `--max-wait` 는 값을 보지 않고
 // 안내 한 줄만 내고 무시한다. 옛 규칙대로 도는 worker 가 어떤 값을 넘겨도 멈추지 않게 하려는 것이다.
 // 세션 임시 폴더 경로(`$TMPDIR` 값 아래, `/var/folders/`, `/private/tmp/claude-`, `/tmp/claude-`, 글자 그대로의 `$TMPDIR/`)가 질문 본문에 있으면
@@ -30,7 +32,7 @@
 // 시각을 읽지 못하거나 이미 지났으면 보내지 않고 2 다. 바쁨 재시도와 Run 메일함으로 대신 보내기 앞에서도 다시 보고, 그사이 지났으면 2 다. ask 는 비동기라 코디네이터를 거치는 동안 값이 만료된다(2026-11-28 기기 코드 다섯 개가 모두 만료).
 // 그래서 시간 제한이 있는 값은 먼저 「준비되면 답해 달라」 는 준비 신호를 묻고, 답을 받은 뒤 새 값을 내 이 옵션과 함께 보낸다.
 // 종료: 0 보냈다(`ASKED <질문 id>`) 또는 바로 답을 받았다(`answer: `), 2 사용법·실행 오류(--decision 형식 위반, --resume, 다시 불러도 바쁜 Orca,
-// 끝난 dispatch 가 아닌 ask 실패 포함), 3 Run 메일함으로 대신 보냄, 5 읽지 않은 코디네이터 메시지가 있어 묻지 않음.
+// 끝난 dispatch 가 아닌 ask 실패 포함), 3 Run 메일함으로 대신 보냄, 4 --check-answer 의 답이 수락 답이라 사용자 답을 더 기다림, 5 읽지 않은 코디네이터 메시지가 있어 묻지 않음.
 // 2 에는 질문이 닿았는지 확인하지 못한 경우도 든다. ask 가 0 으로 끝났는데 답도 질문 ID 도 없거나, 시간 초과인데 질문 ID 가 없거나,
 // Run 메일함으로 대신 보낸 send 가 메시지 ID 를 내지 않은 경우다. 답 없이 0 을 내면 worker 가 물었다고 믿고 넘어간다.
 // ORCA로 CLI, ORCH_ASK_SEEN으로 읽은 메시지 기록 경로를 바꾼다.
@@ -60,8 +62,10 @@
 //     Run           check 결과의 runId
 //     읽지 않은 메시지 check --peek 결과에서 heartbeat 와 자기가 보낸 것을 뺀 메시지. ORCH_ASK_SEEN 파일에 든 ID 는 건너뛰고,
 //                   보인 ID 를 그 파일에 더한다. worker 가 `check` 로 읽어도 ack 하지 않으면 --peek 에 계속 남아(실측),
-//                   한 번 보여 준 메시지로 다시 막지 않으려는 것이다
-//     출력 앞뒤에 다른 줄이 섞여도 마지막 JSON 객체를 읽는다. JSON 이 없으면 값이 없는 것으로 본다
+//                   한 번 보여 준 메시지로 다시 막지 않으려는 것이다.
+//                   조회가 실패하면(0 이 아닌 종료, `ok: false`, JSON 없음) stderr 로 알리고 묻는다. 묻지 않고 끝내면 조회 한 번의 실패로
+//                   worker 가 멈춘다. 못 본 메시지는 읽지 않은 채 남아 worker 가 `check` 로 읽을 수 있다
+//     출력 앞뒤에 다른 줄이 섞여도 마지막 JSON 객체를 읽는다. JSON 이 없으면 값이 없는 것으로 본다(읽지 않은 메시지 조회는 실패로 본다)
 
 import { objectOr } from "../core/json.ts"
 import { isDecisionAck } from "../core/decisions.ts"
@@ -116,6 +120,12 @@ type Json = Record<string, unknown>
 // orca --json 은 성공과 실패 모두 JSON 을 stdout 에 낸다. 부르는 쪽은 stdout 만 넘긴다.
 // stderr 를 합치면 옛 설치본 경고(lib/bundle.ts 의 STALE-BUNDLE) 한 줄만 섞여도 질문 ID 를 놓쳐 같은 질문을 다시 보내게 된다(2026-12-07 실측)
 function load(text: string): Json {
+  const found = envelopeOf(text)
+  return found ? (objectOr("result" in found ? found.result : found, null) ?? {}) : {}
+}
+
+// 출력에서 찾은 JSON 객체 자체. 없으면 null 이다
+function envelopeOf(text: string): Json | null {
   const lines = text.split(LINE_BREAK)
   for (const candidate of [text, ...lines.reverse()]) {
     let data: unknown
@@ -125,9 +135,9 @@ function load(text: string): Json {
       continue
     }
     const found = objectOr(data, null)
-    if (found) return objectOr("result" in found ? found.result : found, null) ?? {}
+    if (found) return found
   }
-  return {}
+  return null
 }
 
 function bodyOf(value: unknown): string {
@@ -259,10 +269,25 @@ export async function main(argv: string[]): Promise<number> {
       return 2
     }
   }
+  if (question && !question.trim()) {
+    err(`${USAGE}\nworker-ask: --question 이 비었다`)
+    return 2
+  }
   const checked = values["check-answer"]
   if (checked !== undefined) {
     if (!question) {
       err(`${USAGE}\nworker-ask: --check-answer 는 보낸 질문(--question 이나 --question-file)과 함께 준다`)
+      return 2
+    }
+    if (isDecisionAck(checked)) {
+      process.stdout.write("ANSWER-PENDING\n")
+      err("worker-ask: 사용자에게 올렸다는 알림이고 사용자 답은 아직 오지 않았다. 정하거나 다시 묻지 않고 턴을 끝낸다. 사용자의 답은 같은 질문에 다시 온다")
+      return 4
+    }
+    const count = decisionBlocks(decisionLines(question)).length
+    if (!checked.trim()) {
+      process.stdout.write(`MISSING ${Array.from({ length: Math.max(count, 1) }, (_, i) => `D${i + 1}`).join(",")}\n`)
+      err("worker-ask: 대조할 답이 비었다. orca orchestration check 로 답 본문을 다시 읽어 준다. 온 답이 정말 비었을 때만 코디네이터에게 다시 묻는다")
       return 2
     }
     const missing = missingAnswers(question, checked)
@@ -271,7 +296,7 @@ export async function main(argv: string[]): Promise<number> {
       err(`worker-ask: 답에 빠진 결정이 있다(${missing.join(", ")}). 빠진 결정만 코디네이터에게 다시 묻는다`)
       return 2
     }
-    process.stdout.write(`ANSWER-OK ${decisionBlocks(decisionLines(question)).length}\n`)
+    process.stdout.write(`ANSWER-OK ${count}\n`)
     return 0
   }
   const sender = values.from || process.env.ORCA_TERMINAL_HANDLE?.trim() || undefined
@@ -341,15 +366,22 @@ export async function main(argv: string[]): Promise<number> {
     question = `${question}\n${EXPIRY_PREFIX} ${new Date(at).toISOString()}`
   }
   const orca = orcaBin()
-  const peek = () => run([orca, ...withFull(["orchestration", "check", "--terminal", sender, "--peek", "--json"])]).stdout
+  const peek = () => run([orca, ...withFull(["orchestration", "check", "--terminal", sender, "--peek", "--json"])])
   const first = peek()
   if (!values.force) {
     const seen = process.env.ORCH_ASK_SEEN || join(process.env.TMPDIR || "/tmp", `orch-worker-ask-${sender}.seen`)
-    const unread = unreadOf(first, sender, seen)
+    const unread = unreadOf(first.stdout, sender, seen)
     if (unread) {
       process.stdout.write(`${unread}\n`)
       err("worker-ask: 읽지 않은 코디네이터 메시지가 있어 묻지 않았다. 위 메시지를 읽고도 물어야 하면 같은 명령을 다시 부른다")
       return 5
+    }
+    // 조회 실패는 메시지가 없다는 뜻이 아니다. 알리되 질문은 막지 않는다(머리 주석의 「읽지 않은 메시지」)
+    const envelope = envelopeOf(first.stdout)
+    if (first.code !== 0 || !envelope || envelope.ok === false) {
+      err(
+        `worker-ask: 읽지 않은 메시지를 조회하지 못했다(${failureDetail(first.stdout, first.stderr) || `종료 코드 ${first.code}`}). 이미 온 지시나 답이 있을 수 있으니 턴을 끝내기 전에 orca orchestration check 로 확인한다. 질문은 그대로 보낸다`,
+      )
     }
   }
   let busy = 0
@@ -412,7 +444,7 @@ export async function main(argv: string[]): Promise<number> {
       return 2
     }
     err(`worker-ask: ask 가 실패했다(${code || "코드 없음"}). Dispatch 가 끝났을 수 있어 Run 메일함으로 대신 보낸다`)
-    const runId = (values.run as string) || runIdOf(peek())
+    const runId = (values.run as string) || runIdOf(peek().stdout)
     if (!runId) {
       err("worker-ask: Run 을 찾지 못했다. --run 으로 준다")
       return 2

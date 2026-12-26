@@ -141,6 +141,15 @@ describe("compareVersion", () => {
     assert.equal(compareVersion([2], [2, 0]), 0)
     assert.ok(compareVersion([3], [2, 9]) > 0, "[3] 은 [2,9] 보다 높아야 한다")
   })
+
+  test("자릿수가 많은 번호도 1 차이를 구분하고, 앞의 0 은 세지 않는다", () => {
+    const version = (label: string) => migrationsOf([`db/api/${label}__x.sql`], DIRS)[0].version
+    const ascending = ["V3", "V9007199254740991", "V9007199254740992", "V9007199254740993", "V20261201234859123", "V20261201234859124", "V20261201234859124_1", "V100000000000000000000"]
+    for (const [i, label] of ascending.entries()) {
+      for (const [j, other] of ascending.entries()) assert.equal(Math.sign(compareVersion(version(label), version(other))), Math.sign(i - j), `${label} ${other}`)
+    }
+    assert.equal(compareVersion(version("V20261201234859123"), version("V0020261201234859123.0")), 0)
+  })
 })
 
 describe("maxByModule", () => {
@@ -199,6 +208,19 @@ describe("judgeMigrations", () => {
       clashes: [{ module: "api", label: "V12", reason: "base 최고 V12 이하" }],
       lower: [{ pr: 34, branch: null, module: "api", label: "V14", mine: "V15" }],
     })
+  })
+
+  test("17자리 번호가 1 만 달라도 같은 번호로 보지 않고 순서를 가린다", () => {
+    const long = (label: string) => migrationsOf([`db/api/${label}__x.sql`], DIRS)
+    const mine = long("V20261201234859125")
+    const others = [{ pr: 31, migrations: long("V20261201234859124") }]
+    assert.deepEqual(judgeMigrations(30, mine, long("V20261201234859123"), others, [], false), {
+      clashes: [],
+      lower: [{ pr: 31, branch: null, module: "api", label: "V20261201234859124", mine: "V20261201234859125" }],
+    })
+    assert.deepEqual(judgeMigrations(30, mine, long("V20261201234859124"), [], [], true).clashes, [])
+    assert.equal(judgeMigrations(30, mine, long("V20261201234859125"), [], [], true).clashes.length, 0, "같은 파일은 겹침이 아니다")
+    assert.equal(judgeMigrations(30, mine, [], [{ pr: 31, migrations: mine }], [], false).clashes.length, 1)
   })
 
   test("base 최고는 다른 모듈의 번호가 아니라 그 모듈의 번호로 정한다", () => {

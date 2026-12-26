@@ -4,10 +4,11 @@
 import assert from "node:assert/strict"
 import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
-import { basename, delimiter, dirname, join } from "node:path"
+import { basename, delimiter, dirname, join, relative } from "node:path"
 import { afterEach, beforeEach, test } from "node:test"
 import { followDispatch } from "../lib/board/dispatch-links.ts"
 import { orchWord } from "../lib/commands.ts"
+import { registerRun } from "../lib/coordinator/loop.ts"
 import { shQuote, shSplit } from "../lib/py.ts"
 import { activeHandles, handover, matchingSpecs } from "../lib/worker/sessions.ts"
 import { withGitHub } from "../lib/github/port.ts"
@@ -98,7 +99,7 @@ async function run(args: string[] = []) {
   memory = memoryOf(GITHUB)
   const done = await inProcess(() => withGitHub(memory, () => adopt(["--repo", repo, ...args])), {
     runner: answer,
-    env: { ORCA: orca.path, GH: join(root, "gh"), CLAUDE_CONFIG_DIR: join(root, "config"), PATH, ORCH_GH_CACHE: "0", HOME: join(root, "home") },
+    env: { ORCA: orca.path, GH: join(root, "gh"), CLAUDE_CONFIG_DIR: join(root, "config"), PATH, ORCH_GH_CACHE: "0", HOME: join(root, "home"), TMPDIR: root },
   })
   assert.deepEqual(done.spawned, [], "프로세스를 띄우려 하지 않는다")
   return { status: done.code, stdout: done.stdout, stderr: done.stderr }
@@ -235,6 +236,165 @@ test("worker-start 실패는 receipt 를 보존하고 자동 재시도하지 않
   const file = /이어받기 지시서: (.+)\. 자동/.exec(r.stderr)![1]
   rmSync(dirname(file), { recursive: true })
 })
+// 새 dispatch 를 만들려고 부른 worker-start
+const starts = () => orca.calls().filter((c) => c.argv.includes("worker-start") && !c.argv.includes("--help"))
+const screen = (tail: string[]): FakeRule => ({ args: ["terminal", "read"], stdout: envelope({ terminal: { source: "screen", tail } }) })
+
+for (const [label, receipt] of [
+  ["실패를 알리면", { ok: false, error: { code: "outcome_unknown" }, result: { stage: "outcome_unknown" } }],
+  ["결과를 빠뜨리면", { ok: true }],
+] as const)
+  test(`worker-start 가 0 으로 끝났어도 응답이 ${label} 이어 붙였다고 하지 않고 다시 시도하지 않게 알린다`, async () => {
+    orca.setRules([rules[3], { args: ["worker-start"], stdout: JSON.stringify(receipt) }, ...rules])
+    const r = await run(["--apply", "term_old", "--run", "r"])
+    assert.equal(r.status, 1, r.stdout + r.stderr)
+    assert.doesNotMatch(r.stdout, /ADOPTED/)
+    assert.match(r.stderr, /연결 결과를 확인하지 못했다.*자동 재시도하지 않는다/)
+    assert.equal(starts().length, 1)
+    assert.deepEqual(followDispatch(repo, "ctx_failed"), ["ctx_failed"])
+  })
+for (const [label, stdout] of [
+  ["깨진 JSON 이면", "{"],
+  ["비었으면", ""],
+] as const)
+  test(`worker-start 가 0 으로 끝났는데 응답이 ${label} 이미 연결됐을 수 있다고 보고 이어받기 지시서 경로를 알린다`, async () => {
+    orca.setRules([rules[3], { args: ["worker-start"], stdout }, ...rules])
+    const r = await run(["--apply", "term_old", "--run", "r"])
+    assert.equal(r.status, 1, r.stdout + r.stderr)
+    assert.doesNotMatch(r.stdout, /ADOPTED/)
+    assert.match(r.stderr, /^ADOPT-ERROR 연결 결과를 확인하지 못했다.*자동 재시도하지 않는다/)
+    const file = /지시서: (.+)$/m.exec(r.stderr)![1]
+    assert.match(readFileSync(file, "utf8"), /feat\/old/)
+    assert.equal(starts().length, 1)
+    assert.deepEqual(followDispatch(repo, "ctx_failed"), ["ctx_failed"])
+  })
+test("새 dispatch id 를 받지 못해 앞 dispatch 와 잇지 못했어도 이미 이어 붙인 것을 실패로 끝내지 않는다", async () => {
+  orca.setRules([rules[3], { args: ["worker-start"], stdout: envelope({ taskId: "task_new" }) }, ...rules])
+  const r = await run(["--apply", "term_old", "--run", "r"])
+  assert.equal(r.status, 0, r.stderr)
+  assert.match(r.stdout, /^ADOPTED term_old /)
+  assert.match(r.stderr, /^ADOPT-WARN .*dispatch id 가 없다/m)
+})
+test("한 터미널에서 돌던 앞 dispatch 가 여럿이면 모두 새 dispatch 에 잇는다", async () => {
+  const before = ["ctx_a", "ctx_b"].map((dispatchId) => ({ agentTerminalHandle: "term_old", dispatchStatus: "failed", dispatchId, taskId: "task_old" }))
+  orca.setRules([
+    { args: ["worker-list"], stdout: envelope({ scope: { source: "all" }, workers: before }) },
+    rules[3],
+    { args: ["worker-start"], stdout: envelope({ dispatch: { id: "ctx_new" } }) },
+    ...rules,
+  ])
+  const r = await run(["--apply", "term_old", "--run", "r"])
+  assert.equal(r.status, 0, r.stderr)
+  for (const { dispatchId } of before) assert.deepEqual(followDispatch(repo, dispatchId), [dispatchId, "ctx_new"])
+})
+for (const [label, tail] of [
+  ["오류로 멈춘", ['  ⎿  API Error: 529 {"type":"error","error":{"type":"overloaded_error"}}', "", "❯"]],
+  ["사람이 끊은", ["■ Conversation interrupted - tell the model what to do differently.", "› Ask Codex to do anything"]],
+] as const)
+  test(`${label} 화면의 에이전트 터미널도 이어 붙인다`, async () => {
+    orca.setRules([screen([...tail]), ...rules])
+    const r = await run(["--apply", "term_old", "--run", "r"])
+    assert.equal(r.status, 0, r.stderr)
+    assert.equal(starts().length, 1)
+  })
+test("화면을 읽지 못한 터미널은 일하는 중일 수 있어 이어 붙이지 않는다", async () => {
+  orca.setRules([{ args: ["terminal", "read"], code: 1 }, ...rules])
+  const r = await run(["--apply", "term_old", "--run", "r"])
+  assert.equal(r.status, 3, r.stdout + r.stderr)
+  assert.match(r.stderr, /ADOPT-REFUSED/)
+  assert.deepEqual(starts(), [])
+})
+test("같은 브랜치의 지시서가 여럿이면 임의로 고르지 않고, 상대 경로로 고른 지시서를 이어받기 문서에 적는다", async () => {
+  const second = join(dirname(spec), "second.md")
+  writeFileSync(second, "브랜치: `feat/old`\n")
+  const refused = await run(["--apply", "term_old", "--run", "r"])
+  assert.equal(refused.status, 3, refused.stdout + refused.stderr)
+  assert.match(refused.stderr, /--spec 으로 고른다/)
+  assert.deepEqual(starts(), [])
+  const r = await run(["--apply", "term_old", "--run", "r", "--spec", relative(process.cwd(), second)])
+  assert.equal(r.status, 0, r.stderr)
+  assert.ok(readFileSync(/^ADOPTED term_old (.+)$/m.exec(r.stdout)![1], "utf8").includes(`원래 지시서 ${JSON.stringify(second)}`))
+})
+test("그 브랜치의 지시서가 없으면 허락 범위를 모르는 채로 이어 붙이지 않는다", async () => {
+  writeFileSync(spec, "브랜치: `feat/other`\n")
+  const r = await run(["--apply", "term_old", "--run", "r"])
+  assert.equal(r.status, 3, r.stdout + r.stderr)
+  assert.match(r.stderr, /--spec 으로 고른다/)
+  assert.deepEqual(starts(), [])
+})
+test("CLI 의 기능을 확인하지 못하면 재연결을 지원하지 않는다고 단정해 터미널을 닫게 안내하지 않는다", async () => {
+  orca.setRules([{ args: ["worker-start", "--help"], code: 1 }, ...rules])
+  const r = await run(["--apply", "term_old", "--run", "r"])
+  assert.equal(r.status, 1, r.stdout + r.stderr)
+  assert.match(r.stderr, /기능을 확인하지 못했다/)
+  assert.doesNotMatch(r.stdout, /ADOPT-MANUAL/)
+  assert.deepEqual(starts(), [])
+})
+for (const [has, lacks] of [
+  ["--terminal", "--worktree"],
+  ["--worktree", "--terminal"],
+])
+  test(`CLI 에 ${lacks} 없이 ${has} 만 있으면 이어 붙이는 명령을 부르지 않는다`, async () => {
+    orca.setRules([{ args: ["worker-start", "--help"], stdout: `worker-start ${has} VALUE` }, ...rules])
+    const r = await run(["--apply", "term_old", "--run", "r"])
+    assert.equal(r.status, 3, r.stdout + r.stderr)
+    assert.match(r.stdout, /^ADOPT-MANUAL /)
+    assert.deepEqual(starts(), [])
+  })
+test("다른 Run 이 메인인 저장소의 터미널은 목록만 보이고, 이어 붙이려면 우회하는 이유가 있어야 한다", async () => {
+  const registered = await inProcess(
+    () => {
+      registerRun(repo, "main", null, false, "tm")
+      return 0
+    },
+    { runner: answer },
+  )
+  assert.equal(registered.code, 0, registered.stderr)
+  const terminals = [
+    { handle: "tm", agentIdentity: "codex" },
+    { handle: "term_old", worktreePath: worktree, agentIdentity: "claude" },
+  ]
+  orca.setRules([
+    { args: ["terminal", "list"], stdout: envelope({ terminals }) },
+    { args: ["run-current"], stdout: envelope({ run: { id: "other" } }) },
+    { args: ["run-list"], stdout: envelope({ runs: [{ id: "main", coordinator_handle: "tm" }] }) },
+    { args: ["worker-list", "--run", "main"], stdout: envelope({ scope: { source: "flag" }, workers: [] }) },
+    { args: ["orchestration", "send"], stdout: envelope({ message: { id: "notice" } }) },
+    ...rules,
+  ])
+  const listed = await run()
+  assert.equal(listed.status, 0, listed.stderr)
+  assert.match(listed.stdout, /^SESSION term_old$/m)
+  const refused = await run(["--apply", "term_old", "--run", "other"])
+  assert.equal(refused.status, 1, refused.stdout + refused.stderr)
+  assert.match(refused.stderr, /NOT-MAIN main=main caller=other/)
+  assert.deepEqual(starts(), [])
+  const forced = await run(["--apply", "term_old", "--run", "other", "--not-main", "메인이 맡겼다"])
+  assert.equal(forced.status, 0, forced.stderr)
+  assert.equal(starts().length, 1)
+})
+test("worker 워크트리에서 불러도 주 checkout 의 떨어진 터미널을 찾는다", async () => {
+  const r = await run(["--repo", worktree, "--json"])
+  assert.equal(r.status, 0, r.stderr)
+  assert.deepEqual(
+    JSON.parse(r.stdout).sessions.map((s: { terminal: string }) => s.terminal),
+    ["term_old", "term_human"],
+  )
+})
+test("이어 붙일 터미널 없이 Run 이나 지시서만 주면 연결한 것처럼 0 으로 끝나지 않고 사용법 오류로 끝난다", async () => {
+  for (const args of [
+    ["--run", "r"],
+    ["--spec", spec],
+  ])
+    assert.equal((await run(args)).status, 2, args.join(" "))
+  assert.deepEqual(orca.calls(), [])
+})
+test("떨어진 터미널이 없으면 빈 출력으로 끝나지 않고 없다고 알린다", async () => {
+  orca.setRules([{ args: ["terminal", "list"], stdout: envelope({ terminals: [] }) }, ...rules])
+  const r = await run()
+  assert.equal(r.status, 0, r.stderr)
+  assert.match(r.stdout, /^NO-SESSIONS /)
+})
 test("이어받기 문서의 화면 백틱이 코드 블록을 깨지 않는다", () => {
   const doc = handover({ terminal: "term_x", worktree, branch: "feat/old", agent: "codex", state: "idle", lines: ["```", "기록"], specs: [], prs: [], previous: [] }, null)
   assert.match(doc, /````\n```\n기록\n````/)
@@ -261,6 +421,14 @@ test("살아 있는 dispatch 의 화면이 사용 한도 안내면 LIMITED 와 �
   assert.ok(at >= 0, r.stdout)
   assert.equal(out[at + 1], `  ${orchWord(PATH)} worker relaunch --dispatch ctx_live`)
   assert.ok(!out[at + 2]?.startsWith("  "), "들여 쓴 명령 줄은 하나다")
+  // 진입점의 기본인 짧은 출력에서도 다시 띄울 명령이 빠지지 않는다
+  process.env.ORCH_OUTPUT = "short"
+  try {
+    const brief = (await run()).stdout.split("\n")
+    assert.equal(brief[brief.indexOf(out[at]) + 1], out[at + 1], brief.join("\n"))
+  } finally {
+    delete process.env.ORCH_OUTPUT
+  }
   // 한도 안내가 없거나 작업 중이면 내지 않는다
   for (const tail of [
     ["⏺ 고친다.", "❯"],

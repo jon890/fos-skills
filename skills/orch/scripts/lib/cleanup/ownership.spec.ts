@@ -1,7 +1,7 @@
 // lib/cleanup/ownership.ts 를 가짜 orca 로 본다. 사용자 보유와 조회 실패는 삭제 허가로 바뀌지 않는다.
 
 import assert from "node:assert/strict"
-import { mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs"
+import { mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { afterEach, beforeEach, describe } from "node:test"
@@ -246,6 +246,16 @@ describe("blocker", () => {
     assert.equal(await blocker(wt), KEPT)
   })
 
+  test("Orca 가 줄인 보기에서 빼는 소유 정보까지 달라고 해 사용자 보유 터미널을 놓치지 않는다", async () => {
+    process.env.ORCA = fakeCommand(join(tmp, "short-orca"), (args) => {
+      if (args.includes("terminal")) return { stdout: live().stdout }
+      if (args.includes("run-list")) return { stdout: ok({ runs: [{ id: "run_a" }] }) }
+      const workers = [args.includes("--full") ? row("t", "user_owned") : { runId: "run_a", stage: "done" }]
+      return { stdout: ok({ scope: { source: args.includes("--run") ? "flag" : "bound" }, workers }) }
+    })
+    assert.equal(await blocker(wt), KEPT)
+  })
+
   test("released 인 resource 는 남긴다", async () => {
     orca.setRules([
       { args: ["terminal", "list"], stdout: ok({ terminals: [{ handle: "t", worktreePath: wt }] }) },
@@ -289,6 +299,56 @@ describe("blocker", () => {
     orca.setRules(orcaRules([{ handle: "t", worktreePath: `${wt}-other` }, { handle: "u" }], { run_a: [row("t", "user_owned")] }))
     assert.equal(await blocker(wt), "")
     assert.equal(calls("worker-list").length, 0, "worker-list 를 부른 횟수")
+  })
+})
+
+describe("링크로 이은 경로", () => {
+  // 같은 워크트리의 진짜 경로와 링크를 지나는 경로
+  function linkedPath(): string {
+    mkdirSync(wt)
+    const linked = join(tmp, "linked")
+    symlinkSync(wt, linked)
+    return linked
+  }
+
+  test("워크트리나 터미널의 경로가 링크를 지나도 사용자 보유 터미널을 찾아 남긴다", async () => {
+    const linked = linkedPath()
+    for (const [worktree, terminal] of [
+      [linked, wt],
+      [wt, linked],
+    ]) {
+      orca.setRules(orcaRules([{ handle: "t", worktreePath: terminal }], { run_a: [row("t", "user_owned")] }))
+      assert.equal(await blocker(worktree), KEPT, `워크트리 ${worktree}, 터미널 ${terminal}`)
+    }
+  })
+
+  test("삭제 직전에 다시 읽을 Run 도 워크트리, 터미널, worker 행의 경로가 링크를 지나든 빠뜨리지 않는다", async () => {
+    const linked = linkedPath()
+    const rules = (worktreePath: string, given: WorkerRow): FakeRule[] => [
+      { args: ["terminal", "list"], stdout: ok({ terminals: [{ handle: "t", worktreePath }] }) },
+      { args: ["run-list"], stdout: ok({ runs: [{ id: "run_a", updated_at: "2000-01-01T00:00:00Z" }] }) },
+      { args: ["worker-list", "--run"], stdout: ok({ scope: { source: "flag" }, workers: [{ runId: "run_a", ...given }] }) },
+      { args: ["worker-list"], stdout: ok({ scope: { source: "bound" }, workers: [] }) },
+    ]
+    const byTerminal = { agentTerminalHandle: "t" }
+    const byRow = (path: string) => ({ resource: { worktreeId: `repo::${path}` } })
+    const cases: [string, string, string, WorkerRow][] = [
+      ["지울 워크트리가 링크다", linked, wt, byTerminal],
+      ["터미널 경로가 링크다", wt, linked, byTerminal],
+      ["worker 행의 경로가 링크다", wt, `${wt}-other`, byRow(linked)],
+    ]
+    for (const [why, worktree, terminal, given] of cases) {
+      orca.setRules(rules(terminal, given))
+      const snapshot = workerSnapshot()
+      await snapshot.all()
+      assert.equal((await snapshot.forWorktree(worktree)).length, 1, why)
+    }
+  })
+
+  test("이 세션의 기준 폴더나 지울 워크트리가 링크를 지나도 같은 폴더로 보고 남긴다", () => {
+    const linked = linkedPath()
+    assert.notEqual(sessionBase(wt, { ORCH_SESSION_CWD: linked }), "")
+    assert.notEqual(sessionBase(linked, { ORCH_SESSION_CWD: wt }), "")
   })
 })
 

@@ -308,17 +308,7 @@ function readContainers(runner: Runner, log: Log): (Container & { mounts: string
   if (!list.length) return []
   const inspected = call(runner, ["container", "inspect", ...list])
   // 목록과 inspect 사이에 사라진 컨테이너가 있으면 종료 코드가 1 이어도 나머지는 JSON 으로 나온다
-  if (
-    inspected.code !== 0 &&
-    (inspected.timedOut ||
-      !inspected.stderr.trim() ||
-      !inspected.stderr
-        .trim()
-        .split("\n")
-        .every((line) => /^(?:Error: |Error response from daemon: )No such (?:object|container): /i.test(line)))
-  ) {
-    throw new DockerUnavailable(`컨테이너 정보를 읽지 못했다 (${firstLine(inspected)})`)
-  }
+  if (!onlyMissing(inspected, "container")) throw new DockerUnavailable(`컨테이너 정보를 읽지 못했다 (${firstLine(inspected)})`)
   let rows: unknown
   try {
     rows = JSON.parse(inspected.stdout || "[]")
@@ -479,19 +469,29 @@ export function sizeText(sizes: (number | null)[]): string {
   return known.length < sizes.length ? `${sum}(일부 크기를 알 수 없음)` : sum
 }
 
-// inspect 가 사라진 대상 때문에만 실패했는지. 나머지 결과는 stdout 의 JSON 으로 나온다
-function onlyMissing(result: RunResult): boolean {
+type Kind = "container" | "image" | "volume"
+
+// Docker 가 대상이 없다고 알리는 줄. 볼륨은 데몬이 `get <이름>: no such volume` 으로도 알린다
+const MISSING: Record<Kind, RegExp> = {
+  container: /^(?:Error: |Error response from daemon: )No such (?:object|container): /i,
+  image: /^(?:Error: |Error response from daemon: )No such (?:object|image): /i,
+  volume: /^(?:Error: |Error response from daemon: )(?:No such (?:object|volume): |get \S+: no such volume$)/i,
+}
+
+// inspect 나 삭제가 성공했거나, 대상이 이미 없어서만 실패했는지. 다른 오류가 한 줄이라도 섞이면 아니다.
+// inspect 는 이때도 남은 대상의 결과를 stdout 의 JSON 으로 낸다
+function onlyMissing(result: RunResult, kind: Kind): boolean {
   if (result.code === 0) return true
   if (result.timedOut || !result.stderr.trim()) return false
   return result.stderr
     .trim()
     .split("\n")
-    .every((line) => /^(?:Error: |Error response from daemon: )No such (?:object|image|container|volume): /i.test(line))
+    .every((line) => MISSING[kind].test(line))
 }
 
-function inspectRows(runner: Runner, args: string[], what: string): Record<string, unknown>[] {
-  const result = call(runner, args)
-  if (!onlyMissing(result)) throw new DockerUnavailable(`${what} 정보를 읽지 못했다 (${firstLine(result)})`)
+function inspectRows(runner: Runner, kind: Kind, args: string[], what: string): Record<string, unknown>[] {
+  const result = call(runner, [kind, "inspect", ...args])
+  if (!onlyMissing(result, kind)) throw new DockerUnavailable(`${what} 정보를 읽지 못했다 (${firstLine(result)})`)
   let rows: unknown
   try {
     rows = JSON.parse(result.stdout || "[]")
@@ -511,7 +511,7 @@ export function daemonId(runner: Runner): string | null {
 function inspectImages(runner: Runner, ids: string[]): Map<string, ImageInfo> {
   const out = new Map<string, ImageInfo>()
   if (!ids.length) return out
-  for (const row of inspectRows(runner, ["image", "inspect", ...ids], "이미지")) {
+  for (const row of inspectRows(runner, "image", ids, "이미지")) {
     const id = String(row.Id ?? "")
     const config = isObject(row.Config) ? row.Config : {}
     const tags = Array.isArray(row.RepoTags) ? row.RepoTags.filter((t): t is string => typeof t === "string") : []
@@ -530,7 +530,7 @@ function containerSizes(runner: Runner, ids: string[]): Map<string, number> {
   const out = new Map<string, number>()
   if (!ids.length) return out
   try {
-    for (const row of inspectRows(runner, ["container", "inspect", "--size", ...ids], "컨테이너 크기")) {
+    for (const row of inspectRows(runner, "container", ["--size", ...ids], "컨테이너 크기")) {
       if (typeof row.SizeRw === "number") out.set(String(row.Id ?? ""), row.SizeRw)
     }
   } catch (e) {
@@ -548,7 +548,7 @@ function labeledVolumes(runner: Runner): { name: string; labels: Record<string, 
     .map((line) => line.trim())
     .filter(Boolean)
   if (!names.length) return []
-  return inspectRows(runner, ["volume", "inspect", ...names], "볼륨").map((row) => ({
+  return inspectRows(runner, "volume", names, "볼륨").map((row) => ({
     name: String(row.Name ?? ""),
     labels: isObject(row.Labels) ? (row.Labels as Record<string, string>) : {},
   }))
@@ -649,7 +649,7 @@ export function dockerCleanup(opts: CleanupOptions): void {
       }
       if (opts.apply) {
         const removed = call(runner, ["rm", ...(stopped ? [] : ["-f"]), "-v", container.id])
-        if (removed.code !== 0) {
+        if (!onlyMissing(removed, "container")) {
           opts.log(`Docker 컨테이너 남김 ${label}: 삭제 실패 (${firstLine(removed)})`)
           continue
         }
@@ -731,7 +731,7 @@ function reclaimLabeled(runner: Runner, opts: CleanupOptions, reclaim: Reclaim[]
       }
       if (opts.apply) {
         const removed = call(runner, ["image", "rm", "-f", id])
-        if (removed.code !== 0 && !/No such image/i.test(removed.stderr)) {
+        if (!onlyMissing(removed, "image")) {
           opts.log(`Docker 이미지 남김 ${label}: 삭제 실패 (${firstLine(removed)})`)
           continue
         }
@@ -765,7 +765,7 @@ function reclaimLabeled(runner: Runner, opts: CleanupOptions, reclaim: Reclaim[]
     }
     if (opts.apply) {
       const removed = call(runner, ["volume", "rm", volume.name])
-      if (removed.code !== 0 && !/no such volume/i.test(removed.stderr)) {
+      if (!onlyMissing(removed, "volume")) {
         opts.log(`Docker 볼륨 남김 ${volume.name}: 삭제 실패 (${firstLine(removed)})`)
         ;(keepVolumes.get(d) ?? keepVolumes.set(d, new Set()).get(d)!).add(volume.name)
         continue

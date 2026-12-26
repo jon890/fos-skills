@@ -27,7 +27,7 @@ import {
   slug,
   writeReservations,
 } from "./reservations.ts"
-import type { Migration } from "./auto-merge.ts"
+import { migrationOf, type Migration } from "./auto-merge.ts"
 import type { Reservation } from "./migration-reservations.schema.ts"
 
 const AT = "2026-10-27T00:00:00.000Z"
@@ -39,6 +39,13 @@ function mig(module: string, label: string): Migration {
 
 function res(branch: string, label: string, name = "x", module = "api"): Reservation {
   return { module, version: label.slice(1).split(/[._]/).map(Number), label, branch, name, path: `db/${module}/${label}__${name}.sql`, at: AT }
+}
+
+// 파일에서 읽은 마이그레이션. 자릿수가 많은 번호는 실제로 읽는 함수로 만든다
+function fileMig(label: string): Migration {
+  const found = migrationOf(`db/api/${label}__x.sql`, { api: "db/api" })
+  assert.ok(found, label)
+  return found
 }
 
 // base 최고 V12, 다른 브랜치 feat-b 의 열린 PR V13, 다른 브랜치 feat-c 의 예약 V14
@@ -176,6 +183,18 @@ describe("nextVersion", () => {
   test("14자리가 아니면 1 을 더한다", () => {
     assert.deepEqual(nextVersion("api", [mig("api", "V9999999999999")]), { version: [10_000_000_000_000], label: "V10000000000000" })
   })
+
+  test("자릿수가 많은 번호도 정확히 1 을 더한다", () => {
+    const cases: [string, string][] = [
+      ["V20261201234859123", "V20261201234859124"],
+      ["V20261201234859124", "V20261201234859125"],
+      ["V9007199254740990", "V9007199254740991"],
+      ["V9007199254740991", "V9007199254740992"],
+      ["V9007199254740992", "V9007199254740993"],
+      ["V999999999999999999999999", "V1000000000000000000000000"],
+    ]
+    for (const [from, to] of cases) assert.equal(nextVersion("api", [fileMig("V3"), fileMig(from)]).label, to, from)
+  })
 })
 
 describe("choose", () => {
@@ -189,6 +208,20 @@ describe("choose", () => {
     )
     assert.equal(got.reservation.label, "V20261202000000")
     assert.deepEqual(got.reservation.version, [20261202000000])
+  })
+
+  test("17자리 번호에서도 차례로 예약한 브랜치마다 다른 번호를 준다", () => {
+    const base = { baseMax: fileMig("V20261201234859123"), open: [] }
+    const first = choose(input({ ...base, branch: "feat-a", reservations: [] }))
+    const second = choose(input({ ...base, branch: "feat-b", reservations: first.list }))
+    const third = choose(input({ ...base, branch: "feat-c", open: [{ branch: "feat-d", migrations: [fileMig("V20261201234859126")] }], reservations: second.list }))
+    assert.deepEqual(
+      third.list.map((r) => `${r.branch} ${r.path}`),
+      ["feat-a db/api/V20261201234859124__add_index.sql", "feat-b db/api/V20261201234859125__add_index.sql", "feat-c db/api/V20261201234859127__add_index.sql"],
+    )
+    // 바로 앞 번호가 base 에 있어도 내 번호는 유효하다
+    const again = choose(input({ ...base, branch: "feat-b", baseMax: fileMig("V20261201234859124"), reservations: second.list }))
+    assert.deepEqual([again.reused, again.reservation.label], [true, "V20261201234859125"])
   })
 
   test("base 최고, 다른 브랜치의 열린 PR, 다른 브랜치의 예약을 모두 넘는다", () => {
@@ -868,6 +901,78 @@ describe("choose 의 ADR", () => {
     )
   })
 
+  test("같은 날의 예약이 한 브랜치에 둘이면 옛 설명이나 경로로 하나를 골라 날짜를 유지한 채 설명을 바꾼다", () => {
+    const first = datedRes("feat-a", "20261208", "first-title")
+    const second = datedRes("feat-a", "20261208", "second")
+    const args = adrInput({ again: true, name: "new title", baseMax: dated("20261207", "other"), open: [], reservations: [first, second] })
+    for (const againLabel of ["first-title", "First title", first.path]) {
+      const got = choose({ ...args, againLabel })
+      assert.equal(got.reservation.path, "docs/adr/ADR-20261208-new-title.md", againLabel)
+      assert.deepEqual(got.list, [second, got.reservation], againLabel)
+    }
+    assert.throws(() => choose({ ...args, againLabel: "third" }), /third 이 없다/)
+    assert.throws(() => choose({ ...args, againLabel: "third", reservations: [] }), /third 이 없다\. 후보 없음$/)
+  })
+
+  // 거절 안내의 명령 줄에서 옵션 값을 읽는다
+  function commandsIn(message: string): Record<string, string>[] {
+    return message
+      .split("\n")
+      .filter((line) => / queue reserve /.test(line))
+      .map((line) => Object.fromEntries([...line.matchAll(/--([a-z]+) (?:'([^']*)'|(\S+))/g)].map((m) => [m[1], m[2] ?? m[3]])))
+  }
+
+  function rejection(args: Parameters<typeof choose>[0]): string {
+    try {
+      choose(args)
+    } catch (e) {
+      assert.ok(e instanceof ReserveRejected)
+      return e.message
+    }
+    return assert.fail("거절하지 않았다")
+  }
+
+  test("같은 날의 예약이 여럿이라 거절할 때 안내한 명령을 그대로 쓰면 그 예약만 바뀐다", () => {
+    const reservations = [datedRes("feat-a", "20261208", "first"), datedRes("feat-a", "20261208", "second")]
+    const args = adrInput({ again: true, name: "new title", baseMax: dated("20261207", "other"), open: [], reservations })
+    for (const againLabel of ["ADR-20261208", undefined]) {
+      const given = commandsIn(rejection({ ...args, againLabel }))
+      assert.deepEqual(
+        given,
+        reservations.map((r) => ({ module: "root", kind: "adr", name: "new-title", branch: "feat-a", again: r.path })),
+      )
+      for (const [i, options] of given.entries()) {
+        const got = choose({ ...args, name: options.name, againLabel: options.again })
+        assert.deepEqual(got.list, [reservations[1 - i], got.reservation])
+        assert.equal(got.reservation.label, "ADR-20261208")
+      }
+    }
+  })
+
+  test("바꿀 설명을 같은 날의 다른 예약이 쓰면 그 예약을 다시 정하는 명령만 안내한다", () => {
+    const reservations = [datedRes("feat-a", "20261208", "first"), datedRes("feat-a", "20261208", "second")]
+    const args = adrInput({ again: true, name: "second", baseMax: dated("20261207", "other"), open: [], reservations })
+    for (const againLabel of ["first", "ADR-20261208"]) {
+      const message = rejection({ ...args, againLabel })
+      assert.match(message, /설명 second 은 이미 ADR-20261208 예약이 쓴다/, againLabel)
+      assert.deepEqual(
+        commandsIn(message).map((options) => options.again),
+        [reservations[1].path],
+        againLabel,
+      )
+      assert.deepEqual(choose({ ...args, againLabel: reservations[1].path }).list[0], reservations[0])
+    }
+  })
+
+  test("안내한 명령은 종류와 폴더를 담고 셸에 특별한 글자는 따옴표로 감싼다", () => {
+    const java = { ...res("feat-a", "V15", "Old"), path: "src/db migration/V15__Old.java" }
+    const message = rejection(input({ again: true, name: "NewTitle", kind: "java", branch: "feat-a", dir: "src/db migration", reservations: [java, res("feat-a", "V16", "other")] }))
+    assert.deepEqual(commandsIn(message), [
+      { module: "api", kind: "java", dir: "src/db migration", name: "NewTitle", branch: "feat-a", again: java.path },
+      { module: "api", name: "NewTitle", branch: "feat-a", again: "db/api/V16__other.sql" },
+    ])
+  })
+
   test("기준 브랜치에 ADR 이 없으면 이 모듈의 예약으로만 날짜 꼴과 접두사를 정한다", () => {
     const empty = { baseMax: null, open: [] }
     const same = choose(adrInput({ ...empty, name: "another", decided: "20261208", reservations: [datedRes("feat-c", "20261208", "first")] }))
@@ -976,6 +1081,41 @@ describe("readReservations 와 writeReservations", () => {
   test("형식이 틀린 항목은 건너뛰고 센다", () => {
     put(JSON.stringify({ reservations: [res("feat-a", "V3"), { module: "api" }, { ...res("feat-b", "V4"), version: [] }] }))
     assert.deepEqual(readReservations(tmp), { list: [res("feat-a", "V3")], skipped: 2 })
+  })
+
+  test("17자리 번호의 예약을 쓰고 다시 읽어도 번호가 그대로다", () => {
+    const base = { baseMax: fileMig("V20261201234859124"), open: [] }
+    const { list } = choose(input({ ...base, reservations: [] }))
+    writeReservations(tmp, list)
+    const read = readReservations(tmp)
+    assert.deepEqual(read, { list, skipped: 0 })
+    assert.equal(choose(input({ ...base, reservations: read.list })).reused, true)
+    assert.equal(choose(input({ ...base, branch: "feat-b", reservations: read.list })).reservation.label, "V20261201234859126")
+  })
+
+  test("큰 번호를 숫자로 적은 옛 예약은 파일 이름에 쓴 번호로 읽는다", () => {
+    // 옛 기록의 숫자는 JSON 에서 읽을 때 어림된다. 파일 이름의 번호가 실제로 준 번호다
+    const old = (label: string, digits: string) => JSON.stringify({ ...res("feat-a", label), version: ["숫자"] }).replace('"숫자"', digits)
+    put(`{"reservations":[${old("V20261201234859125", "20261201234859125")},${old("V1_20261201234859125", "1,20261201234859125")},${old("V3", "3")}]}`)
+    const { list, skipped } = readReservations(tmp)
+    assert.equal(skipped, 0)
+    assert.deepEqual(
+      list.map((r) => r.version),
+      ["V20261201234859125", "V1_20261201234859125", "V3"].map((label) => fileMig(label).version),
+    )
+    assert.equal(nextVersion("api", list).label, "V20261201234859126")
+  })
+
+  test("이름에서 번호를 읽지 못하는 큰 번호의 예약은 짐작하지 않고 형식이 틀린 것으로 센다", () => {
+    put(
+      JSON.stringify({
+        reservations: [
+          { ...res("feat-a", "V3"), label: "V1e+21", version: [1e21] },
+          { ...res("feat-a", "V3"), version: ["12a"] },
+        ],
+      }),
+    )
+    assert.deepEqual(readReservations(tmp), { list: [], skipped: 2 })
   })
 
   test("ADR 예약은 따로 된 파일에 쓰고, 기본(마이그레이션) 읽기는 그것을 보지 않는다", () => {

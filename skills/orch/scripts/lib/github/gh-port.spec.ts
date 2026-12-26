@@ -68,6 +68,13 @@ test("쓰기 권한을 읽지 못하면 모른다고 답하고, 실패한 까닭
   assert.match(whys[0], /종료 코드 1 로 끝났다: HTTP 502/)
 })
 
+test("권한 조회의 답에 권한 칸이 없으면 쓰기 권한이 없다고 단정하지 않고 모른다고 답한다", () => {
+  const whys: string[] = []
+  const got = calls([ok("{}")], () => writeAccess("/repo", { host: "github.com", slug: "o/r" }, (why) => void whys.push(why))("octo"))
+  assert.equal(got.value, null)
+  assert.deepEqual(whys, ["답에 권한이 없다"])
+})
+
 describe("lib/github/gh.ts 의 얇은 함수", () => {
   test("currentUser 는 host 와 cwd 를 그대로 넘겨 api user 의 login 을 읽고, 실패하거나 비면 null 이다", () => {
     const got = calls([ok("octo\n")], () => currentUser("github.example.com", "/repo"))
@@ -137,6 +144,14 @@ describe("lib/github/gh.ts 의 얇은 함수", () => {
     assert.equal(calls([ok(body([]))], () => checkSnapshot("/repo", "5", head)).calls[0].opts.refresh, false)
   })
 
+  test("필수 체크가 없는 저장소에서 체크가 아직 하나도 나타나지 않은 스냅샷은 300초가 아니라 60초만 나눠 쓴다", () => {
+    const head = "a".repeat(40)
+    const opts = calls([ok("{}")], () => checkSnapshot("/repo", "5", head)).calls[0].opts
+    const ttl = (rows: unknown[]) => opts.ttlSeconds?.(ok(JSON.stringify({ headRefOid: head, statusCheckRollup: rows })))
+    assert.equal(ttl([]), 60)
+    assert.equal(ttl([{ __typename: "CheckRun", name: "unit", status: "COMPLETED", conclusion: "SUCCESS", detailsUrl: "https://ci.example.com/unit" }]), 300)
+  })
+
   test("ghRepoFacts 는 api repos/<slug> 를 공유 캐시로 읽는다", () => {
     const got = calls([ok('{"visibility":"public","owner":{"login":"o","type":"User"},"default_branch":"main"}')], () => ghRepoFacts("/repo", "o/r"))
     assert.deepEqual(got.calls, [{ args: ["api", "repos/o/r"], opts: { cwd: "/repo" } }])
@@ -196,6 +211,12 @@ describe("머지 전 검사가 읽는 다른 호출", () => {
     assert.deepEqual(got.value, { code: 0, stdout: "log\n", stderr: "", timedOut: false })
   })
 
+  test("job 로그를 다른 까닭으로 읽지 못하면 한 번 더 부르지 않고 그 실패를 돌려준다", () => {
+    const got = calls([failed("gh: Not Found (HTTP 404)\n")], () => readJobLog("/repo", "github.com", "o/r", 7))
+    assert.equal(got.value.code, 1)
+    assert.equal(got.calls.length, 1)
+  })
+
   // GitHub 는 per_page 를 주지 않으면 상태를 30개까지만 주고 전체 수를 total_count 로 알린다
   const statusServer = (total: number, failPage = 0) => {
     const all = Array.from({ length: total }, (_, i) => ({ context: `check-${i}`, state: "success" }))
@@ -235,6 +256,36 @@ describe("머지 전 검사가 읽는 다른 호출", () => {
     assert.equal(!got.ok && got.failure.kind, "exit")
   })
 
+  test("다시 읽은 커밋 상태가 전체 수에 못 미치거나 꼴이 틀리면 멈추고 실패를 돌려준다", () => {
+    const page = (statuses: unknown, total_count: unknown) => ok(JSON.stringify({ state: "success", total_count, statuses }))
+    const rows = Array.from({ length: 31 }, (_, i) => ({ context: `check-${i}`, state: "success" }))
+    const first = page(rows.slice(0, 30), 31)
+    for (const [name, pages] of [
+      ["전체 수보다 먼저 빈 쪽이 온다", [page(rows.slice(0, 30), 31), page([], 31)]],
+      ["목록 대신 오류 글이 온다", [ok('{"message":"Server Error"}')]],
+      ["전체 수가 없다", [page(rows, undefined)]],
+    ] as const) {
+      const got = calls([first, ...pages], () => ghPort.checks.commitStatuses(ref, "h", { cwd: "/repo", cache: false }))
+      assert.equal(got.value.ok ? "ok" : got.value.failure.kind, "parse", name)
+      assert.equal(got.calls.length, pages.length + 1, name)
+    }
+  })
+
+  // 한 줄이라도 빠진 목록으로 판단하면 지켜야 할 파일, 비공개 낱말, 이미 맡은 쪽, 이미 만든 이슈를 놓친다
+  for (const [name, good, read] of [
+    ["바뀐 파일 목록", '{"filename":"a.ts","previous_filename":null,"status":"added"}', () => ghPort.pulls.files(ref, 7, "lines")],
+    ["PR 댓글", '["1","확인"]', () => ghPort.pulls.texts(ref, 7, "comments")],
+    ["이슈 댓글", '{"id":1,"login":"octo","body":"확인"}', () => ghPort.issues.comments("o/r", 7, { cwd: "/repo" })],
+    ["내가 만든 이슈 목록", '{"html_url":"https://github.com/o/r/issues/7","body":"본문"}', () => ghPort.issues.byCreator("o/r", "octo", "2026-12-01T00:00:00Z", { cwd: "/repo" })],
+  ] as const) {
+    test(`${name}의 한 줄이 깨졌으면 나머지 줄만 돌려주지 않고 실패로 알린다`, () => {
+      const whole = calls([ok(`${good}\n${good}\n`)], read).value
+      assert.equal(whole.ok && (whole.value as unknown[]).length, 2)
+      const cut = calls([ok(`${good}\n${good.slice(0, -3)}\n`)], read).value
+      assert.equal(cut.ok ? "ok" : cut.failure.kind, "parse")
+    })
+  }
+
   test("리뷰 워크플로 실행은 워크플로 이름을 인코딩해 상태와 쪽마다 읽고 실패는 옛 글로 모은다", () => {
     const none = ok('{"workflow_runs":[]}')
     const got = calls([none, failed("HTTP 404: Not Found"), none, none, none], () => activeReviewRuns("/repo", ref, "h", null, ["claude review.yml"]))
@@ -254,6 +305,30 @@ describe("머지 전 검사가 읽는 다른 호출", () => {
     const withCwd = calls([ok('{"files":[],"state":"OPEN"}')], () => ghPort.pulls.view(5, "files,state", { cwd: "/repo" }))
     assert.deepEqual(withCwd.calls[0].opts, { cwd: "/repo", cache: false })
   })
+})
+
+test("남은 한도 헤더 조회는 표시로 막혔으면 남은 것이 없다고, 거절된 응답이면 그 헤더대로, 응답이 없으면 모른다고 답한다", () => {
+  const until = Date.UTC(2030, 0, 1)
+  const reset = until / 1000 + 600
+  const read = (result: GhResult) => calls([result], () => ghPort.checks.rateLimitHeaders("github.com", "graphql", { cwd: "/repo" }))
+  const blocked = read({ ...failed("RATE-LIMITED"), rateLimitedUntil: until })
+  assert.deepEqual(blocked.value, { ok: true, value: { remaining: 0, limit: 5000, reset: until / 1000 } })
+  assert.deepEqual(blocked.calls[0].opts, { cwd: "/repo", cache: false }, "앞서 받은 헤더를 다시 쓰면 줄어든 한도를 놓친다")
+  const headers = `HTTP/2.0 403 Forbidden\r\nX-Ratelimit-Limit: 6000\r\nX-Ratelimit-Remaining: 0\r\nX-Ratelimit-Reset: ${reset}\r\n\r\n{}`
+  assert.deepEqual(read({ ...failed("HTTP 403"), stdout: headers, rateLimitedUntil: until }).value, { ok: true, value: { remaining: 0, limit: 6000, reset } })
+  assert.deepEqual(read(failed("error connecting to github.com")).value, { ok: true, value: null })
+})
+
+test("Draft 로 바꾸기는 --undo 를 붙이고 리뷰 준비로 바꾸기는 붙이지 않는다", () => {
+  const args = (draft: boolean) => calls([ok("")], () => ghPort.pulls.setDraft({ host: "github.com", slug: "o/r" }, 7, draft, { cwd: "/r" })).calls[0].args
+  assert.deepEqual(args(true), ["pr", "ready", "7", "--repo", "github.com/o/r", "--undo"])
+  assert.deepEqual(args(false), ["pr", "ready", "7", "--repo", "github.com/o/r"])
+})
+
+test("fork 여부를 읽은 출력이 참이나 거짓이 아니면 같은 저장소의 PR 로 읽지 않는다", () => {
+  const read = (stdout: string) => calls([ok(stdout)], () => ghPort.pulls.view(5, "isCrossRepository", { shape: ".isCrossRepository" })).value
+  assert.deepEqual(read("false\n"), { ok: true, value: { isCrossRepository: false } })
+  for (const text of ["", "null"]) assert.deepEqual(read(`${text}\n`), { ok: true, value: { isCrossRepository: text } })
 })
 
 describe("머지 큐 동작이 부르는 PR 조회와 쓰기(PR2)", () => {
@@ -330,7 +405,9 @@ describe("머지 큐 동작이 부르는 PR 조회와 쓰기(PR2)", () => {
   test("대시보드의 비동기 읽기는 gh() 를 거치지 않고 실행 파일을 2.5초 제한, SIGKILL, GH_REPO 와 GH_HOST 없이 부르고 실패는 null 이다", async () => {
     const seen: { file: string; args: string[]; opts: ExecAsyncOptions }[] = []
     const answers = ['{"url":"https://github.example/o/r"}', "not json"]
+    const savedHost = process.env.GH_HOST
     process.env.GH_REPO = "x/y"
+    process.env.GH_HOST = "other.example"
     try {
       const [url, titles] = await withGhExecAsync(
         async (file, args, opts) => {
@@ -343,6 +420,8 @@ describe("머지 큐 동작이 부르는 PR 조회와 쓰기(PR2)", () => {
       assert.equal(titles, null)
     } finally {
       delete process.env.GH_REPO
+      if (savedHost === undefined) delete process.env.GH_HOST
+      else process.env.GH_HOST = savedHost
     }
     assert.equal(seen[0].file, ghBin())
     assert.deepEqual(seen[0].args, ["repo", "view", "--json", "url"])

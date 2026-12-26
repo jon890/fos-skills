@@ -18,7 +18,7 @@ export type WaitImportantLost = {
   [run: string]: Record<string, string>
 }
 
-// 객체가 아니면 빈 기록이다. Run 안의 값은 lostOfRun 이 확인한다
+// 파일 전체가 객체인지는 읽는 쪽(lib/worker/lost-workers.ts)이 먼저 확인한다. Run 안의 값은 lostOfRun 이 확인한다
 export function parseWaitImportantLost(value: unknown): WaitImportantLost {
   return objectOr(value)
 }

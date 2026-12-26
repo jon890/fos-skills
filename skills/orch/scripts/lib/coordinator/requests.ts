@@ -7,6 +7,7 @@
 //     파일이 없으면 이 보관본을 읽는다. 그래서 늦은 답은 REQUEST-CLOSED 를 받고, 다시 온 전송은 새 요청이 되지 않는다. 목록(listRequests)에는 나오지 않는다.
 // 보드: 양쪽 항목 id 는 req-<받는 저장소 이름>-<n> 이다. 보드를 함께 쓰면 받는 쪽 하나만 쓴다. 옛 id 는 기록에서 읽는다.
 //     하위 줄은 기록의 이력을 한 줄씩 쓴다. 연동 요청은 보드와 알림의 남은 일을 원본에 보관해 루프가 재시도한다.
+//     보드 경로는 쪽마다 따로 구한다. 한쪽 설정이 깨졌으면 그쪽만 failed 로 남기고 다른 쪽 쓰기와 알림은 이어 간다. 일반 요청은 그쪽을 board.retry 에 적어 루프가 알림 없이 다시 쓴다.
 // 메시지: lib/coordinator/run-notice.ts 의 notifyRun 으로 `orca orchestration send --to run:<Run>` 을 보낸다. payload 의 source 는 orch-request 다.
 //     답의 대상은 core 의 replyTarget 이다. 보낸 Run 에 닿는지는 lib/coordinator/main-coordinator.ts 의 runReachable 로 본다. 터미널이 바뀌었어도 루프가 그 Run 으로 살아 있으면 닿는다.
 
@@ -31,7 +32,7 @@ import { isIntactRequest, isRequest, type PrEvidence, type RequestHistory, type 
 import { parseClosedRequests, type ClosedRequests } from "./request-closed.schema.ts"
 import { parseRequestSeq, type RequestSeq } from "./request-seq.schema.ts"
 import { realPath } from "../fs.ts"
-import { loadFollowups } from "../advance/followups.ts"
+import { peekFollowups } from "../advance/followups.ts"
 import { findReachableMain, runReachable } from "./main-coordinator.ts"
 import { namesIn, saveText, savedText, withLongStateLock, withStateLock } from "../fs.ts"
 import { handOverStatePath, stateFile, type StateFile } from "../state-layout.ts"
@@ -370,16 +371,17 @@ export function closeAnswered(repo: string, id: string, recover = false): PurePl
 // lib/board/board.ts 의 기존 항목 분기가 doing 으로 바꾸고, finish-pr 이 마일스톤 항목으로 머지와 배포를 반영한다.
 // 있는 항목은 이력 한 줄만 detail-add 로 더한다. 단계 줄을 지우지 않으려는 것이다. 끝 상태면 done 으로 바꾸되
 // worker 가 붙은 받는 쪽 항목(workers 칸이 있다)은 상태를 마무리(finish-pr)에 맡긴다. 끝 상태의 쓰기는 closeAnswered 가 정한다
-function writeItem(repo: string, file: string, item: string, title: string, tag: Fields, head: string, line: string, closed: boolean, created: boolean, recover = false): BoardOutcome {
+// recover 는 연동 요청, again 은 일반 요청의 board.retry 를 다시 쓰는 때다. 둘 다 되풀이할 수 있어 앞서 쓴 항목과 이력을 확인한다
+function writeItem(repo: string, file: string, item: string, title: string, tag: Fields, head: string, line: string, closed: boolean, created: boolean, recover = false, again = false): BoardOutcome {
   if (!existsSync(file)) return { repo, item, result: "skipped" }
   let shownItem: RequestBoardItem = {}
   // send 때 보드가 없어 건너뛴 항목은 지금 만든다
-  if (!created || recover) {
+  if (!created || recover || again) {
     const shown = boardItemObject(file, item)
     if (shown === null) created = true
     else {
       shownItem = shown as RequestBoardItem
-      if (recover) {
+      if (recover || created) {
         if (!hasDetail(shownItem, head)) return { repo, item, result: "failed", error: "같은 번호의 다른 보드 항목이 있다" }
         created = false
       }
@@ -401,7 +403,7 @@ function writeItem(repo: string, file: string, item: string, title: string, tag:
     return done.code === 0 ? { repo, item, result: "written" } : failure(repo, item, done)
   }
   // 보드 쓰기 직후 요청 파일을 갱신하기 전에 끊겨도 같은 줄을 또 붙이지 않는다
-  if (!recover || latestHistoryLine(shownItem) !== line) {
+  if (!(recover || again) || latestHistoryLine(shownItem) !== line) {
     const added = writeBoard(file, [{ kind: "detail-add", id: item, text: line }])
     if (added.code !== 0) return failure(repo, item, added)
   }
@@ -412,38 +414,47 @@ function writeItem(repo: string, file: string, item: string, title: string, tag:
   return { repo, item, result: "written" }
 }
 
+type BoardSide = "to" | "from"
+
+// 보드 파일의 실경로. 설정이 깨졌으면 예외 대신 이유를 돌려준다
+function boardFileOf(repo: string): { path: string } | { error: string } {
+  try {
+    return { path: realPath(boardPath(repo)) }
+  } catch (e) {
+    return { error: (e as Error).message.replace(/\s+/g, " ") }
+  }
+}
+
 // 아직 만들지 못한 항목은 다음 답에서도 생성만 시도한다. 같은 id 의 다른 항목에 이력을 붙이지 않는다.
-function syncBoards(record: RequestRecord): { record: RequestRecord; outcomes: BoardOutcome[] } {
+// again 이면 일반 요청의 board.retry 에 적힌 쪽만 쓴다
+function syncBoards(record: RequestRecord, again = false): { record: RequestRecord; outcomes: BoardOutcome[] } {
   const closed = isClosed(record.state)
-  const fromName = repoName(record.from.repo)
-  const toName = repoName(record.repo)
   const line = historyLine(record.history.at(-1)!)
-  const toFile = realPath(boardPath(record.repo))
-  const fromFile = record.board.from ? realPath(boardPath(record.from.repo)) : null
   const pending = record.board.pending ?? []
+  const retry = record.board.retry ?? []
   const recover = record.delivery_id !== undefined
+  const toFile = boardFileOf(record.repo)
+  const fromFile = record.board.from ? boardFileOf(record.from.repo) : null
+  // 두 경로를 모두 알 때만 같은 보드로 본다. 한쪽이라도 모르면 보낸 쪽 반영을 끝난 것으로 적지 않는다
+  const shared = fromFile !== null && "path" in fromFile && "path" in toFile && fromFile.path === toFile.path
+  const wanted = (side: BoardSide) => (recover ? pending.includes(side) : !again || retry.includes(side))
   // 저장하는 제목은 요청 제목 그대로다. 보낸 곳과 번호는 칸과 항목 id 로 남기고 보드 창이 requestDisplayName 으로 그린다
-  const to =
-    !recover || pending.includes("to")
-      ? writeItem(
-          record.repo,
-          toFile,
-          record.board.to,
-          record.title,
-          record.repo !== record.from.repo ? { "request-from": fromName } : {},
-          receiverBoardHead(record),
-          line,
-          closed,
-          pending.includes("to"),
-          recover,
-        )
-      : null
+  const put = (side: BoardSide, repo: string, file: ReturnType<typeof boardFileOf>, item: string, tag: Fields, head: string): BoardOutcome =>
+    "error" in file ? { repo, item, result: "failed", error: file.error } : writeItem(repo, file.path, item, record.title, tag, head, line, closed, pending.includes(side), recover, again)
+  const to = wanted("to") ? put("to", record.repo, toFile, record.board.to, record.repo !== record.from.repo ? { "request-from": repoName(record.from.repo) } : {}, receiverBoardHead(record)) : null
   const from =
-    record.board.from && fromFile && fromFile !== toFile && (!recover || pending.includes("from"))
-      ? writeItem(record.from.repo, fromFile, record.board.from, record.title, { "request-to": toName }, `받는 곳: ${record.repo}`, line, closed, pending.includes("from"), recover)
-      : null
-  const left = pending.filter((side) => !(side === "from" && recover && fromFile === toFile) && (side === "to" ? to : from)?.result !== "written")
-  const updated = left.length !== pending.length ? updateResponse(record, { board: { ...record.board, pending: left } }) : record
+    record.board.from && fromFile && !shared && wanted("from") ? put("from", record.from.repo, fromFile, record.board.from, { "request-to": repoName(record.repo) }, `받는 곳: ${record.repo}`) : null
+  const left = pending.filter((side) => !(side === "from" && recover && shared) && (side === "to" ? to : from)?.result !== "written")
+  // 연동 요청은 pending 이 다시 쓸 쪽을 갖는다. 일반 요청은 경로를 모르던 쪽만 적고, 쓰거나 보드 파일이 없다고 확인할 때까지 남긴다
+  const unknown = (side: BoardSide) => "error" in (side === "to" ? toFile : (fromFile ?? {}))
+  const retryLeft = recover ? [] : (["to", "from"] as const).filter((side) => (side === "to" ? to : from)?.result === "failed" && (unknown(side) || retry.includes(side)))
+  let updated = record
+  if (retryLeft.join() !== retry.join()) {
+    const { retry: _, ...board } = record.board
+    updated = { ...record, board: retryLeft.length ? { ...board, retry: retryLeft } : board }
+  }
+  if (left.length !== pending.length) updated = updateResponse(updated, { board: { ...updated.board, pending: left } })
+  else if (updated !== record) writeRequest(updated)
   return { record: updated, outcomes: [to, from].filter((outcome): outcome is BoardOutcome => outcome !== null) }
 }
 
@@ -790,8 +801,11 @@ export function registerDelivery(input: DeliveryInput, mainRun: () => string, lo
   )
 }
 
+// 새 요청 알림이 전달됐는지 모르는 일반 요청
+const isUnconfirmed = (record: RequestRecord): boolean => record.delivery_state === "pending" && record.state === "sent"
+
 export function hasPendingDelivery(record: RequestRecord): boolean {
-  if (record.delivery_id === undefined) return record.delivery_state === "pending" && record.state === "sent"
+  if (record.delivery_id === undefined) return isUnconfirmed(record) || !!record.board.retry?.length
   return record.delivery_state === "pending" || !!record.board.pending?.length || !!record.pending_replies?.length || !!record.pending_scope_notices?.length
 }
 
@@ -875,7 +889,12 @@ export function retryDelivery(repo: string, number: number, main: string | null)
     if (record?.repo !== repo) return { record: null, boards: [] }
     if (!hasPendingDelivery(record)) return { record, boards: [] }
     if (isPublicDelivery(record.delivery_id)) return publicDelivery(record, main)
-    if (record.delivery_id === undefined) return main ? confirmPlainDelivery(record, main) : { record, boards: [] }
+    if (record.delivery_id === undefined) {
+      if (isUnconfirmed(record)) return main ? confirmPlainDelivery(record, main) : { record, boards: [] }
+      // 답 알림은 이미 갔다. 설정이 깨져 쓰지 못한 보드만 다시 쓴다
+      const synced = syncBoards(record, true)
+      return { record: synced.record, boards: synced.outcomes }
+    }
     let updated = record
     let error: string | undefined
     let unconfirmed: true | undefined
@@ -1108,7 +1127,12 @@ export function startRequestFinish(snapshot: RequestRecord, final: boolean, scop
 function directWorkProblem(record: RequestRecord): string | null {
   const evidence = completionEvidence(record)
   const prs = new Set(evidence.map((pr) => Number(prOfUrl(pr.url))))
-  if (loadFollowups(record.repo).some((item) => prs.has(item.pr) && item.done_at === null)) return "후속 작업이 남아 있다"
+  // 기록을 읽지 못하면 할 일이 없다고 보지 않는다. PR 근거가 없는 요청에는 걸릴 할 일이 없어 읽지 않는다
+  try {
+    if (prs.size && peekFollowups(record.repo).some((item) => prs.has(item.pr) && item.done_at === null)) return "후속 작업이 남아 있다"
+  } catch (e) {
+    return `배포 뒤 할 일 기록을 읽지 못했다: ${(e as Error).message.replace(/\s+/g, " ")}`
+  }
   // 공개 지식 요청은 보드 항목이 없다. 후보별 종결은 lib/records/knowledge-public-store.ts 가 본다
   if (isPublicDelivery(record.delivery_id)) return null
   const file = realPath(boardPath(record.repo))

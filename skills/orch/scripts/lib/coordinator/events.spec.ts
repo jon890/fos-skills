@@ -1,21 +1,25 @@
 // lib/coordinator/events.ts 의 이벤트 실행기를 핸들러 프로세스 없이 본다(사용자 결정 2026-12-14).
 // 핸들러는 withHookExec 로 끼운 같은 프로세스의 함수가 대신하고, git 은 거절해 저장소 밖 폴더로 읽힌다.
-// 시간 제한의 그룹 신호(TERM, KILL 유예)와 파이프를 쥔 손자 정리는 운영체제의 동작이라 그렇게 동작한다고 보고,
-// 그 끝을 어떻게 판정하는지(closedOutcome, spawnFailed)와 실행기가 결과를 어떻게 읽는지만 본다.
+// 시간 제한의 그룹 신호(TERM, KILL 유예)와 파이프를 쥔 손자 정리는 executeWith 에 가짜 자식과 가짜 시계를 넣어 본다. 실제 신호는 보내지 않는다.
 
 import assert from "node:assert/strict"
+import type { ChildProcess } from "node:child_process"
+import { EventEmitter } from "node:events"
 import fs, { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, unlinkSync, utimesSync, writeFileSync } from "node:fs"
 import { syncBuiltinESMExports } from "node:module"
 import { tmpdir } from "node:os"
-import { delimiter, join, sep } from "node:path"
+import { delimiter, dirname, join, sep } from "node:path"
 import { after, before, describe } from "node:test"
+import type { TestContext } from "node:test"
 import { test } from "../../../tests/helpers/repo-path-test.ts"
 import { setTimeout as sleep } from "node:timers/promises"
 import { fileURLToPath } from "node:url"
 import { ConfigError, HOOK_EVENT_NAMES } from "../config.ts"
-import { planLaunch, withRun, type RunResult } from "../proc.ts"
-import { closedOutcome, EVENTS, fire as fireReal, handlerFile, reclaim, spawnFailed, unknownHandlers, withHookExec } from "./events.ts"
+import { planLaunch, stopChildren, withRun, type RunResult } from "../proc.ts"
+import { acquireLock, closedOutcome, EVENTS, executeWith, fire as fireReal, handlerFile, reclaim, spawnFailed, unknownHandlers, withHookExec } from "./events.ts"
 import type { FireContext, HookExec } from "./events.ts"
+import { errno, groupWorld, PID } from "../../../tests/helpers/group-world.ts"
+import type { Grandchild, Sent, WorldOptions } from "../../../tests/helpers/group-world.ts"
 
 const GUARD = fileURLToPath(new URL("../guard", import.meta.url))
 const ENV_KEYS = ["ORCH_DIR", "ORCA", "GH", "PATH", "ORCH_REAL_ORCA", "ORCH_REAL_GH", "ORCH_KILL_GRACE_SEC"]
@@ -257,6 +261,17 @@ describe("핸들러 찾기와 종료 코드", () => {
     assert.equal(lines.at(-1), "HOOK-FAIL after-merge 10")
   })
 
+  test("멈춘 worker 의 핸들러가 넘긴 것(10)은 reject 이고, 머지 큐가 끝난 뒤의 배포 핸들러가 낸 10 은 실패로 알린다", async () => {
+    for (const [event, result] of [
+      ["worker-stalled", "reject"],
+      ["after-queue", "fail"],
+    ] as const) {
+      const repo = makeRepo()
+      handler(repo, event, out("이유\n", 10))
+      assert.equal((await fire(event, {}, ctx(repo).ctx)).result, result, event)
+    }
+  })
+
   test("잡지 않은 예외로 죽은 핸들러(1)는 거부할 수 있는 이벤트에서도 reject 가 아니라 fail 이고 잠금을 푼다", async () => {
     const repo = makeRepo()
     handler(repo, "before-cleanup", () => ({ code: 1, stderr: "Error: 터졌다\n" }))
@@ -400,7 +415,55 @@ describe("핸들러 환경", () => {
   })
 })
 
+describe("핸들러가 받는 실행 파일", () => {
+  async function envWith(extra: Record<string, string>): Promise<NodeJS.ProcessEnv> {
+    const repo = makeRepo()
+    let env: NodeJS.ProcessEnv = {}
+    handler(repo, "tick", (call) => {
+      env = call.env
+      return { code: 0 }
+    })
+    const prev = Object.fromEntries(Object.keys(extra).map((key) => [key, process.env[key]]))
+    Object.assign(process.env, extra)
+    try {
+      await fire("tick", {}, ctx(repo).ctx)
+    } finally {
+      for (const [key, value] of Object.entries(prev)) {
+        if (value === undefined) delete process.env[key]
+        else process.env[key] = value
+      }
+    }
+    return env
+  }
+
+  test("PATH 앞쪽에 같은 이름의 폴더나 실행할 수 없는 파일이 있으면 건너뛰고 뒤의 진짜 실행 파일을 넘긴다", async () => {
+    const first = mkdtempSync(join(tmp, "first-"))
+    mkdirSync(join(first, "orca"))
+    writeFileSync(join(first, "gh"), "")
+    chmodSync(join(first, "gh"), 0o644)
+    const env = await envWith({ PATH: `${first}${delimiter}${binDir}`, ORCA: "orca", GH: "gh" })
+    assert.deepEqual([env.ORCH_REAL_ORCA, env.ORCH_REAL_GH], [join(binDir, "orca"), join(binDir, "gh")])
+  })
+
+  test("orca 를 찾지 못하면 바깥 핸들러가 물려준 옛 ORCH_REAL_ORCA 를 넘기지 않는다", async () => {
+    const env = await envWith({ ORCA: "orca-missing-for-events-spec", ORCH_REAL_ORCA: "/stale/orca" })
+    assert.equal(env.ORCH_REAL_ORCA, undefined)
+  })
+})
+
 describe("시간 제한", () => {
+  test("다른 이벤트의 시간 제한만 정했으면 머지 핸들러는 원래 30분을 그대로 받는다", async () => {
+    const repo = makeRepo()
+    timeouts(repo, { tick: 5 })
+    let limit = 0
+    handler(repo, "before-merge", (call) => {
+      limit = call.timeoutMs
+      return { code: 0 }
+    })
+    await fire("before-merge", {}, ctx(repo).ctx)
+    assert.equal(limit, 30 * 60 * 1000)
+  })
+
   test("설정한 시간 제한을 실행에 넘기고, 넘겼으면 timeout 과 HOOK-FAIL timeout 이다", async () => {
     const repo = makeRepo()
     timeouts(repo, { "worker-done": 1 })
@@ -467,7 +530,285 @@ describe("핸들러 끝의 판정", () => {
   })
 })
 
+describe("핸들러의 그룹 끝내기", () => {
+  const TERM: Sent = [-PID, "SIGTERM"]
+  const KILL: Sent = [-PID, "SIGKILL"]
+  const TIMEOUT = { timedOut: true, code: null, error: null, lastLine: "" }
+  const DONE = { timedOut: false, code: 0, error: null, lastLine: "" }
+  type Outcome = Awaited<ReturnType<typeof executeWith>>
+  const options = (timeoutMs: number) => ({ cwd: "/w", env: {}, input: "{}", timeoutMs, prefix: "", out: () => {} })
+
+  // 시간 제한은 300ms 이고 KILL 유예는 기본 10초다
+  function start(t: TestContext, grandchild: Grandchild, opts: WorldOptions = {}) {
+    const w = groupWorld(t, grandchild, opts)
+    let result: Outcome | null = null
+    void executeWith(w.start, ["/bin/node", "h.ts"], options(300)).then((r) => (result = r))
+    return { ...w, result: () => result }
+  }
+
+  test("시간 제한으로 끊으면 결과는 바로 내고, TERM 을 무시한 손자에는 유예가 지난 뒤 KILL 을 한 번 보낸다", async (t) => {
+    const w = start(t, "stubborn", { pipesFree: true })
+    await w.pass(250)
+    assert.equal(w.result(), null)
+    await w.pass(50)
+    assert.deepEqual(w.result(), TIMEOUT)
+    assert.equal(w.holding(), 0, "남은 손자를 기다리느라 부른 명령이 늦게 끝난다")
+    await w.pass(9_950)
+    assert.deepEqual(w.sent, [TERM], "유예가 끝나기 전에 KILL 을 보냈다")
+    await w.pass(20_000)
+    assert.deepEqual(w.sent, [TERM, KILL])
+    assert.equal(w.exitHandlers().length, 0)
+  })
+
+  test("결과를 낸 뒤 유예 중에 이 프로세스가 끝나면 남은 손자에 바로 KILL 을 보낸다", async (t) => {
+    const w = start(t, "stubborn", { pipesFree: true })
+    await w.pass(1_000)
+    assert.equal(w.exitHandlers().length, 1)
+    w.exitHandlers()[0].call(process, 0)
+    assert.deepEqual(w.sent, [TERM, KILL])
+    await w.pass(100)
+  })
+
+  test("손자가 없으면 뒤에 남기는 것이 없고 끝난 그룹을 더 확인하지 않는다", async (t) => {
+    const w = start(t, "none", { pipesFree: true })
+    await w.pass(300)
+    assert.deepEqual(w.result(), TIMEOUT)
+    assert.equal(w.holding(), 0, "KILL 유예 타이머가 남아 부른 명령이 늦게 끝난다")
+    assert.equal(w.exitHandlers().length, 0)
+    const asked = w.asked()
+    await w.pass(20_000)
+    assert.equal(w.asked(), asked)
+    assert.deepEqual(w.sent, [TERM])
+  })
+
+  test("손자가 파이프를 쥐고 있으면 시간 제한의 결과는 유예 뒤 KILL 을 보내고 파이프를 닫을 때 나온다", async (t) => {
+    const w = start(t, "stubborn")
+    await w.pass(10_250)
+    assert.equal(w.result(), null)
+    assert.deepEqual(w.sent, [TERM])
+    await w.pass(50)
+    assert.deepEqual(w.result(), TIMEOUT)
+    assert.deepEqual(w.sent, [TERM, KILL])
+  })
+
+  test("핸들러가 스스로 끝났으면 2초 뒤 파이프를 쥔 손자에 TERM, 다시 2초 뒤 KILL 을 보내고 핸들러의 종료 코드를 낸다", async (t) => {
+    const w = start(t, "stubborn")
+    w.end(0, null)
+    await w.pass(1_950)
+    assert.deepEqual(w.sent, [])
+    await w.pass(2_000)
+    assert.deepEqual([w.sent, w.result()], [[TERM], null])
+    await w.pass(50)
+    assert.deepEqual([w.sent, w.result()], [[TERM, KILL], DONE])
+  })
+
+  test("스스로 끝난 핸들러가 파이프를 넘기지 않고 띄운 프로세스에는 신호를 보내지 않는다", async (t) => {
+    const w = start(t, "stubborn", { pipesFree: true })
+    w.end(0, null)
+    await w.settle()
+    assert.deepEqual(w.result(), DONE)
+    const asked = w.asked()
+    await w.pass(20_000)
+    assert.deepEqual([w.sent, w.asked()], [[], asked])
+  })
+
+  // 그룹을 벗어난 손자(setsid)가 파이프를 쥐면 그룹이 빈 뒤에도 close 를 기다린다. 그사이 그룹 100 은 다른 프로세스의 것이 될 수 있다.
+  // 새 주인이 pid 100 으로 살아 있는 경우와, 새 그룹을 만들고 먼저 끝나 그 손자만 남은 경우다
+  for (const [name, taken] of [
+    ["새 프로세스가 그 pid 로 살아 있어도", [PID, -PID]],
+    ["새 그룹의 첫 프로세스가 이미 끝났어도", [PID]],
+  ] as const) {
+    test(`끊은 그룹이 비고 번호가 다시 쓰였으면 ${name} KILL 을 보내지 않고, 결과는 같은 때 나온다`, async (t) => {
+      const w = start(t, "none")
+      await w.pass(1_000)
+      for (const id of taken) w.groups.add(id)
+      await w.pass(9_250)
+      assert.equal(w.result(), null)
+      await w.pass(50)
+      assert.deepEqual([w.sent, w.result()], [[TERM], TIMEOUT])
+    })
+
+    test(`스스로 끝난 핸들러의 그룹이 비고 번호가 다시 쓰였으면 ${name} 신호를 보내지 않는다`, async (t) => {
+      const w = start(t, "none")
+      w.end(0, null)
+      await w.pass(1_000)
+      for (const id of taken) w.groups.add(id)
+      await w.pass(2_950)
+      assert.equal(w.result(), null)
+      await w.pass(50)
+      assert.deepEqual([w.sent, w.result()], [[], DONE])
+    })
+  }
+
+  // Node 의 spawn 은 E2BIG, ENOTDIR 를 error 이벤트로 알리지 않고 던진다
+  for (const [code, exit] of [
+    ["E2BIG", 1],
+    ["ENOTDIR", 1],
+    ["ENOENT", 127],
+  ] as const) {
+    test(`띄우는 순간에 던진 ${code} 는 예외가 아니라 ${exit} 과 이유로 낸다`, async () => {
+      const throwing = () => {
+        throw errno(code, `spawn ${code}`)
+      }
+      const outcome = await (async () => executeWith(throwing, ["/bin/node", "h.ts"], options(300)))()
+      assert.deepEqual(outcome, { timedOut: false, code: exit, error: `/bin/node 를 실행하지 못했다: spawn ${code}`, lastLine: "" })
+    })
+  }
+
+  // Node 의 spawn 은 EMFILE 이면 던지지 않고 pid 와 파이프가 없는 자식을 돌려준 뒤, 다음 틱에 error 와 close 를 낸다
+  test("파일을 더 열 수 없어 파이프 없는 자식을 받아도(EMFILE) 예외가 아니라 1 과 이유로 낸다", async () => {
+    const starved = () => {
+      const child = new EventEmitter()
+      process.nextTick(() => {
+        child.emit("error", errno("EMFILE", "spawn EMFILE"))
+        child.emit("close", -24, null)
+      })
+      return child as ChildProcess
+    }
+    const outcome = await executeWith(starved, ["/bin/node", "h.ts"], options(300))
+    assert.deepEqual(outcome, { timedOut: false, code: 1, error: "/bin/node 를 실행하지 못했다: spawn EMFILE", lastLine: "" })
+  })
+})
+
+describe("띄운 핸들러의 입출력", () => {
+  // 파이프를 쥔 손자가 없는 가짜 자식을 띄운다. 자식이 받은 입력과 띄운 옵션, 밖으로 낸 줄을 적는다
+  function launch(t: TestContext) {
+    const w = groupWorld(t, "none", { pipesFree: true })
+    const lines: string[] = []
+    const got: { input?: string; opts?: Record<string, unknown>; outcome?: Awaited<ReturnType<typeof executeWith>> } = {}
+    Object.assign(w.child.stdin, { end: (text?: string) => void (got.input = text) })
+    const start: Parameters<typeof executeWith>[0] = (_command, _args, opts) => {
+      got.opts = opts as Record<string, unknown>
+      return w.start()
+    }
+    const opts = { cwd: "/w", env: { A: "1" }, input: '{"pr":1}', timeoutMs: 300, prefix: "[hook tick] ", out: (line: string) => void lines.push(line) }
+    void executeWith(start, ["/bin/node", "h.ts"], opts).then((outcome) => (got.outcome = outcome))
+    const write = (name: "stdout" | "stderr", ...chunks: (string | Buffer)[]) => {
+      for (const chunk of chunks) w.child[name].emit("data", Buffer.from(chunk))
+    }
+    return { ...w, lines, got, write }
+  }
+
+  test("입력 JSON 을 stdin 으로 넘기고, 손자까지 끊을 수 있게 새 그룹으로 띄운다", async (t) => {
+    const w = launch(t)
+    assert.equal(w.got.input, '{"pr":1}')
+    assert.deepEqual([w.got.opts?.cwd, w.got.opts?.env, w.got.opts?.detached], ["/w", { A: "1" }, true])
+    w.end(0, null)
+    await w.settle()
+  })
+
+  test("거부 이유는 stdout 의 마지막 빈 줄 아닌 줄이고, 뒤에 온 stderr 나 빈 줄이 이유를 덮지 않는다", async (t) => {
+    const w = launch(t)
+    w.write("stdout", "준비\n백업이 끝나지 않았다\n", "  \n")
+    w.write("stderr", "경고\n")
+    w.end(10, null)
+    await w.settle()
+    assert.deepEqual([w.got.outcome?.code, w.got.outcome?.lastLine], [10, "백업이 끝나지 않았다"])
+    assert.deepEqual(
+      w.lines,
+      ["준비", "백업이 끝나지 않았다", "  ", "경고"].map((line) => PREFIXED("tick", line)),
+    )
+  })
+
+  test("줄바꿈 없이 끝난 마지막 줄도 stdout 과 stderr 모두에서 잃지 않는다", async (t) => {
+    const w = launch(t)
+    w.write("stdout", "막는다")
+    w.write("stderr", "원인")
+    w.end(10, null)
+    await w.settle()
+    assert.equal(w.got.outcome?.lastLine, "막는다")
+    assert.deepEqual(w.lines, [PREFIXED("tick", "막는다"), PREFIXED("tick", "원인")])
+  })
+
+  test("한글 한 글자가 두 조각으로 나뉘어 와도 이유가 깨지지 않는다", async (t) => {
+    const w = launch(t)
+    const bytes = Buffer.from("막는다\n")
+    w.write("stdout", bytes.subarray(0, 4), bytes.subarray(4))
+    w.end(10, null)
+    await w.settle()
+    assert.equal(w.got.outcome?.lastLine, "막는다")
+  })
+
+  test("핸들러가 입력을 읽지 않고 끝나거나(EPIPE) 띄운 뒤에 오류가 나도 죽지 않고 핸들러의 종료 코드로 판정한다", async (t) => {
+    const w = launch(t)
+    w.child.stdin.emit("error", errno("EPIPE"))
+    w.child.emit("error", errno("EPERM"))
+    await w.settle()
+    assert.equal(w.got.outcome, undefined, "핸들러가 도는 중인데 결과를 냈다")
+    w.end(0, null)
+    await w.settle()
+    assert.equal(w.got.outcome?.code, 0)
+  })
+})
+
 describe("잠금", () => {
+  // 기한이 이미 지난 acquireLock 은 살아 있는 잠금을 만나면 기다리지 않고 false 다
+  function lockAt(content: string, ageMs = 0): string {
+    const lock = lockFile(makeRepo(), "tick")
+    mkdirSync(dirname(lock), { recursive: true })
+    writeFileSync(lock, content)
+    const at = new Date(Date.now() - ageMs)
+    utimesSync(lock, at, at)
+    return lock
+  }
+
+  test("방금 만들어 아직 pid 를 쓰지 않은 빈 잠금은 빼앗지 않고, 빈 채로 오래 남은 잠금은 회수한다", async () => {
+    const fresh = lockAt("")
+    assert.equal(await acquireLock(fresh, 0), false)
+    assert.equal(readFileSync(fresh, "utf8"), "", "다른 실행이 막 만든 잠금을 가져갔다")
+    const left = lockAt("", 10_000)
+    assert.equal(await acquireLock(left, 0), true)
+    assert.equal(readFileSync(left, "utf8"), String(process.pid))
+  })
+
+  test("죽은 잠금을 다른 실행이 먼저 옮겼으면 오류로 죽지 않고 다시 만들게 한다", () => {
+    const lock = lockAt(String(DEAD))
+    unlinkSync(lock)
+    assert.equal(reclaim(lock, String(DEAD)), "retry")
+  })
+
+  test("떼어 낸 새 잠금을 되돌리는 사이 셋째 실행이 잠금을 만들었으면 덮어쓰지 않고 기다린다", (t) => {
+    const lock = lockAt("424242")
+    const rename = fs.renameSync
+    const mocked = t.mock.method(fs, "renameSync", (from: string, to: string) => {
+      rename(from, to)
+      if (from === lock) writeFileSync(lock, "535353")
+    })
+    syncBuiltinESMExports()
+    try {
+      assert.equal(reclaim(lock, String(DEAD)), "wait")
+    } finally {
+      mocked.mock.restore()
+      syncBuiltinESMExports()
+    }
+    assert.equal(readFileSync(lock, "utf8"), "535353")
+    assert.deepEqual(readdirSync(dirname(lock)), ["tick.lock"], "회수용 파일이 남았다")
+  })
+
+  test("잠금을 얻은 뒤 띄우기 전에 다른 실행에 빼앗겼으면 핸들러를 함께 돌리지 않고 그 잠금도 지우지 않는다", async (t) => {
+    const repo = makeRepo()
+    let started = false
+    handler(repo, "tick", () => {
+      started = true
+      return { code: 0 }
+    })
+    const lock = lockFile(repo, "tick")
+    const { ctx: c, lines } = ctx(repo)
+    const now = Date.now
+    // 입력의 base 는 잠금을 얻은 뒤 다시 확인하기 전에 읽는다. 그때 잠금을 바꾸고, 기다리지 않게 시계를 기한 뒤로 민다
+    Object.defineProperty(c, "base", {
+      get: () => {
+        assert.equal(readFileSync(lock, "utf8"), String(process.pid))
+        writeFileSync(lock, String(LIVE_OTHER))
+        t.mock.method(Date, "now", () => now() + 60 * 60 * 1000)
+        return "main"
+      },
+    })
+    const r = await fire("tick", {}, c)
+    assert.deepEqual([started, r.result, lines.at(-1)], [false, "fail", "HOOK-FAIL tick lock"])
+    assert.equal(readFileSync(lock, "utf8"), String(LIVE_OTHER))
+  })
+
   test("죽은 pid 나 깨진 내용의 잠금은 회수하고 바로 돌며 실행 뒤 잠금 파일이 없다", async () => {
     for (const content of [String(DEAD), "garbage"]) {
       const repo = makeRepo()
@@ -659,4 +1000,15 @@ describe("출력과 기록", () => {
 
 test("설정 검사표가 쓰는 이벤트 이름 목록은 EVENTS 의 키와 순서까지 같다", () => {
   assert.deepEqual([...HOOK_EVENT_NAMES], Object.keys(EVENTS))
+})
+
+// 받은 신호는 lib/proc.ts 의 모듈에 남아 뒤 테스트의 핸들러를 막는다. 이 파일의 마지막에 둔다
+test("끝내라는 신호를 받은 뒤에는 새 핸들러를 띄우지 않고 신호의 종료 코드와 이유를 낸다", async () => {
+  await stopChildren("SIGTERM", 0)
+  const start = () => {
+    throw new Error("핸들러를 띄웠다")
+  }
+  const outcome = await executeWith(start, ["/bin/node", "h.ts"], { cwd: "/w", env: {}, input: "{}", timeoutMs: 300, prefix: "", out: () => {} })
+  assert.deepEqual([outcome.code, outcome.timedOut], [143, false])
+  assert.match(String(outcome.error), /SIGTERM/)
 })

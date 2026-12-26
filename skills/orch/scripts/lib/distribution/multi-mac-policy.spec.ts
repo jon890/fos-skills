@@ -443,6 +443,15 @@ describe("multi-mac-policy 셸 명령 판정", () => {
     assert.equal(allowed("x=$(grep -c '(' f); ssh build-server"), true)
   })
 
+  test("변수를 펼친 줄의 주석에 아포스트로피가 있어도 다음 줄의 원격 접속을 막는다", () => {
+    assert.equal(allowed("echo ${x} # it's\nssh peer-host # it's"), false)
+  })
+
+  test("호출 앞에 둔 대입의 값이 여러 줄이어도 뒤의 원격 호출을 막는다", () => {
+    for (const command of ["NOTE='첫 줄\n둘째 줄' orca terminal list --on peer-mac", "env NOTE='첫 줄\n둘째 줄' ORCA_ENVIRONMENT=peer-mac orca terminal list", "NOTE='첫 줄\n둘째 줄' ssh peer-host"])
+      assert.equal(allowed(command), false, command)
+  })
+
   test("원격 셸로 상대 맥의 주소나 이름에 닿는 명령은 막는다", () => {
     for (const command of ["ssh user@100.64.0.9 ls", "scp file peer-host:/tmp/", "curl http://100.64.0.9:8080/"]) {
       assert.equal(allowed(command), false, command)
@@ -567,6 +576,388 @@ describe("multi-mac-policy 셸 명령 판정", () => {
     assert.deepEqual(destinations("ssh", shellWords("-o CanonicalDomains=example.com build-server")).sshArgs, ["-o", "CanonicalDomains=example.com"], "ssh -G 에 넘겨 접속 호스트를 풀 옵션이다")
   })
 
+  test("값이 없는 옵션 뒤의 목적지와 묶어 쓴 옵션 뒤의 목적지를 프로그램마다 알아본다", () => {
+    for (const command of [
+      // 값이 없는 옵션이다. 같은 글자가 다른 프로그램에서는 값을 받는다
+      ...["-p", "-O", "-r", "-3", "-pr"].map((option) => `scp ${option} HOST:/x .`),
+      ...["-p", "-a", "-rp"].map((option) => `sftp ${option} HOST`),
+      ...["-L", "-c", "-R", "-P", "-b", "-o", "-l", "-O", "-m", "-W", "-S", "-I", "-D", "-F", "-J", "-aP", "-avzP"].map((option) => `rsync ${option} HOST:/x .`),
+      ...["-a", "-n", "-o"].map((option) => `mosh ${option} HOST`),
+      ...["-c", "-E", "-L", "-K"].map((option) => `telnet ${option} HOST`),
+      // 묶어 쓴 옵션의 마지막 글자가 값을 받는다
+      "ssh -vp 22 HOST ls",
+      "ssh -qp 22 HOST ls",
+      "ssh -fNL 8080:localhost:80 HOST",
+      "ssh -fNR 1:l:2 HOST",
+      "ssh -NT -L 1:l:2 HOST",
+      "scp -rP 22 HOST:/x .",
+      "sftp -qP 22 HOST",
+      "rsync -ave ssh HOST:/x .",
+      "nc -zvw 3 HOST 22",
+      "telnet -El me HOST",
+      // 묶음 가운데서 값을 받으면 남은 글자가 값이다
+      "ssh -vp22 HOST ls",
+      "ssh -vlop HOST ls",
+      "ssh -B en0 HOST",
+      "scp -l 100 -X nrequests=4 HOST:/x .",
+      "sftp -B 1024 -R 8 -s sftp -D /x HOST",
+      "rsync -B 1024 -T /tmp -f '- x' -M --fake-super HOST:/x .",
+      "rsync --exclude node_modules --rsh 'ssh -p 22' HOST:/x .",
+      "mosh -p 60001 HOST",
+      "mosh --ssh 'ssh -p 22' HOST",
+      "ssh -- HOST ls",
+      "scp -p -- HOST:/x .",
+      "sftp -p HOST:/a:b",
+      // 옵션 글자가 변수면 뒤의 낱말을 값으로 건너뛰지 않는다
+      "ssh -$F HOST ls",
+      "ssh 2>/dev/null HOST ls",
+      "ssh > out.log HOST ls",
+    ])
+      for (const host of ["peer-host", "me@100.64.0.9", '"$HOST"']) {
+        const line = command.replace("HOST", () => host)
+        assert.equal(allowed(line), false, line)
+      }
+  })
+
+  test("nc 의 옵션은 macOS 와 리눅스에서 값을 받는 글자가 달라 어느 쪽으로 읽어도 상대에 닿으면 막는다", () => {
+    for (const option of [
+      "-G 5",
+      "-b",
+      "-b en0",
+      "-M",
+      "-M 5",
+      "-O",
+      "-O 9",
+      "-c",
+      "-H 1 -I 1 -J 1",
+      "-K 0 -L 3",
+      "-zG 5",
+      "--apple-tcp-timeout 5",
+      "--apple-recv-anyif",
+      "-X 5 -x proxy:1080",
+      "-q 1 -T lowdelay",
+    ])
+      for (const host of ["peer-host", "$HOST"]) assert.equal(allowed(`nc ${option} ${host} 22`), false, `${option} ${host}`)
+    for (const command of [
+      "nc -zv build-server 22",
+      "nc -G 5 -w 3 build-server 22",
+      "nc -b en0 build-server 22",
+      "nc -l 8080",
+      "nc -l $PORT",
+      "nc -vlk $PORT",
+      "nc -l -p $PORT",
+      "nc -N build-server $PORT",
+      "nc -Nw 3 build-server $PORT",
+      "nc -zvw 3 localhost $PORT",
+    ])
+      assert.equal(allowed(command), true, command)
+  })
+
+  test("묶어 쓴 ssh 옵션의 마지막 글자가 -o, -J, -F 여도 접속 호스트를 바꾸는 값을 읽는다", () => {
+    const target = (args: string, program = "ssh") =>
+      remoteShellTarget(shellWords(args), { ok: true, value: POLICY }, program, (sshArgs) => (sshArgs.join(" ") === "-F peer.conf" ? ["100.64.0.9"] : []))
+    for (const [args, want] of [
+      ["-vJ me@peer-host:22 a ls", "peer-host"],
+      ["-vJpeer-host a ls", "peer-host"],
+      ["-No HostName=100.64.0.9 a", "100.64.0.9"],
+      ["-vF peer.conf a ls", "100.64.0.9"],
+      ["a -J peer-host ls", "peer-host"],
+      ["-- a -J peer-host ls", "peer-host"],
+      // 원격 명령의 옵션은 ssh 의 옵션이 아니다
+      ["a tar -xJ peer-host", null],
+      ["a tar -J peer-host", null],
+      ["a curl -o HostName=peer-host x", null],
+    ] as const)
+      assert.equal(target(args), want, args)
+    // rsync 의 -F, -J, -o 는 ssh 의 옵션이 아니라 값이 없다
+    assert.deepEqual(destinations("rsync", shellWords("-F -J -o box:/x .")), { hosts: ["box"], sshArgs: [] })
+  })
+
+  test("등록하지 않은 호스트와 로컬 파일만 다루는 명령은 옵션을 바꿔도 막지 않는다", () => {
+    const options: Record<string, { rest: string; given: string[] }> = {
+      ssh: {
+        rest: "build-server ls",
+        given: ["-v", "-tt", "-vp 22", "-p22", "-fNL 8080:localhost:80", "-L 8080:peer-host:80", "-B en0", "-i $KEY", "-vi $KEY", "-p $PORT", '-o "UserKnownHostsFile=$F"', "-l $ME", "-J jump", "--"],
+      },
+      scp: { rest: "./f build-server:/tmp/", given: ["-p", "-O", "-r", "-C", "-rp", "-P 22", "-rP $PORT", "-i $KEY", "-3", "-l 100", "-c aes128-ctr", "-X nrequests=4"] },
+      sftp: { rest: "build-server", given: ["-p", "-q", "-P 22", "-b $BATCH", "-B 1024", "-R 8", "-i $KEY", "-rp"] },
+      rsync: {
+        rest: "-a ./f build-server:/tmp/",
+        given: [
+          "-L",
+          "-c",
+          "-R",
+          "-P",
+          "-avzP",
+          "-F",
+          "-J",
+          "-e ssh",
+          '-e "ssh -i $KEY"',
+          '-ave "$SSH_CMD"',
+          '--rsh "ssh -i $KEY"',
+          "--exclude $PATTERN",
+          "--exclude=$PATTERN",
+          "--exclude peer-host:x",
+          "-f $RULE",
+          "--log-file $LOG",
+          "-T $TMP",
+        ],
+      },
+      curl: {
+        rest: "https://api.github.com/x",
+        given: [
+          "-sSL",
+          "-o $OUT",
+          '-o "$DIR/out"',
+          '-fsSLo "$DIR/out"',
+          '-o"$DIR/out"',
+          '--output "$DIR/out"',
+          '-H "$HEADER/x"',
+          '-d "$A/b"',
+          '-T "$DIR/f"',
+          '-u "$ME:$PW"',
+          "-X POST",
+          '-w "$FORMAT"',
+          '--data-binary "@$DIR/f"',
+          "-x http://proxy.example.com:3128",
+          "--cacert $CA",
+          '"${ARGS[@]}"',
+          '"$@"',
+          "${VERBOSE:+-v}",
+          '${T:+-H "X: $T"}',
+        ],
+      },
+      wget: { rest: "https://api.github.com/x", given: ["-q", '-O "$DIR/out"', '-qO "$DIR/out"', '-P "$DIR/sub"', '--output-document "$DIR/out"', '--header="$HEADER/x"', "-nv", "-nc", "-qO-"] },
+      nc: { rest: "build-server 22", given: ["-zv", "-w 3", "-G 5", "-vw $T"] },
+      mosh: { rest: "build-server", given: ["-a", "-p 60001", '--ssh "ssh -i $KEY"'] },
+      telnet: { rest: "build-server 80", given: ["-E", "-l $ME", "-8"] },
+    }
+    for (const [program, { rest, given }] of Object.entries(options)) for (const option of ["", ...given]) assert.equal(allowed(`${program} ${option} ${rest}`), true, `${program} ${option} ${rest}`)
+    for (const option of ["-a", "-L", "-c", "-R", "-avzP", "-aF", "--delete", "--exclude $PATTERN", "--exclude-from $FILE", "-B 1024", "--link-dest $DIR", "-T $TMP", "--files-from $LIST"])
+      for (const rest of ["./a/ ./b/", "/a/peer-host /b/", '"./$DIR/" ./b/']) assert.equal(allowed(`rsync ${option} ${rest}`), true, `rsync ${option} ${rest}`)
+    // 출력을 담을 파일은 목적지가 아니다
+    for (const command of [
+      'scp build-server:/x . > "$LOG"',
+      "curl https://api.github.com/x > $OUT",
+      'curl https://api.github.com/x >"$DIR/out" 2>"$DIR/err"',
+      'curl https://api.github.com/x >$DIR"/out"',
+    ])
+      assert.equal(allowed(command), true, command)
+  })
+
+  test("curl 과 wget 은 호스트 자리의 변수와 주소를 받는 옵션을 보고, 포트와 경로의 변수는 막지 않는다", () => {
+    for (const command of [
+      'curl "$HOST/x"',
+      'curl "$HOST:8080/x"',
+      'curl -s "$BASE/api"',
+      'curl "${BASE}/api"',
+      'curl "${HOST:-localhost}:8080/x"',
+      'curl "api.$DOMAIN/x"',
+      'curl "http://me@$HOST/x"',
+      "curl $(cat host)/x",
+      'wget "$HOST/x"',
+      'wget -O "$OUT" "$HOST/x"',
+      "curl --url=http://100.64.0.9/",
+      "curl --url http://100.64.0.9/",
+      "curl --url=peer-host",
+      'curl --url="$HOST/x"',
+      'curl --url "$HOST/x"',
+      "curl -x http://100.64.0.9:3128 https://api.github.com/x",
+      "curl -sx100.64.0.9:3128 https://api.github.com/x",
+      "curl --proxy=http://peer-host:3128 https://api.github.com/x",
+      'curl --socks5 "$HOST:1080" https://api.github.com/x',
+      'curl "http://100.64.0.9:$PORT/x"',
+      'curl "peer-host:$PORT/x"',
+      'curl "http://$ME:$PW@peer-host/x"',
+      "curl -fsSLo out peer-host/x",
+      "curl -- peer-host",
+    ])
+      assert.equal(allowed(command), false, command)
+    for (const command of [
+      "curl --url=https://api.github.com/x",
+      'curl "localhost:$PORT/x"',
+      'curl "http://localhost:$PORT/x"',
+      'curl --url="https://api.github.com/$P"',
+      'curl "https://api.github.com/x?q=$Q"',
+      'curl "http://[::1]:$PORT/x"',
+      "curl '$HOST/x'",
+    ])
+      assert.equal(allowed(command), true, command)
+  })
+
+  test("IPv6 주소로 등록한 상대를 어느 꼴로 적어도 알아보고, 다른 IPv6 주소는 막지 않는다", () => {
+    const judge = (command: string, address = "fd7a:115c::9") => allowed(command, { policy: { ok: true, value: { ...POLICY, peers: [{ ...POLICY.peers[0], addresses: [address] }] } } })
+    for (const command of [
+      "ssh me@ADDR ls",
+      "ssh ADDR ls",
+      "ssh ssh://me@[ADDR]:22 ls",
+      "scp me@[ADDR]:/x .",
+      "scp f [ADDR]:/x",
+      "rsync -a [ADDR]:/x .",
+      "rsync -a rsync://[ADDR]/mod .",
+      "sftp me@[ADDR]:/x",
+      "sftp ADDR",
+      "mosh me@ADDR",
+      "nc ADDR 22",
+      "telnet ADDR",
+      "curl 'http://[ADDR]:80/'",
+      "curl 'http://[ADDR]/'",
+      "curl '[ADDR]:80/x'",
+      'curl "http://[ADDR]:$PORT/"',
+      "ssh -o HostName=ADDR b ls",
+      "ssh -o ProxyJump=me@[ADDR]:22 b ls",
+      "ssh -J '[ADDR]:22' b ls",
+      "ssh -J 'me@[ADDR]' b ls",
+      "ssh -o 'ProxyCommand=nc ADDR 22' b ls",
+    ])
+      for (const address of ["fd7a:115c::9", "FD7A:115C::9", "fd7a:115c:0:0:0:0:0:9"]) {
+        const line = command.replace("ADDR", () => address)
+        assert.equal(judge(line), false, line)
+        assert.equal(judge(line, "fd7a:115c:0::9"), false, `등록한 꼴이 달라도 ${line}`)
+        const other = command.replace("ADDR", () => "fd7a:115c::8")
+        assert.equal(judge(other), true, other)
+      }
+    const resolved = offline(
+      () => sshResolved([], "a"),
+      () => ({ status: 0, stdout: "hostname fd7a:115c::9\nproxyjump me@[fd7a:115c::8]:22,ssh://b:22\n" }),
+    )
+    assert.deepEqual(resolved, ["fd7a:115c::9", "fd7a:115c::8", "b"])
+  })
+
+  test("큰따옴표 안 패턴에 든 따옴표가 두 번 나와도 그 사이의 명령을 막는다", () => {
+    for (const middle of ["ssh peer-host ls", "orca terminal list --on peer-mac"])
+      for (const pattern of [`//'"'/`, `%%'"'*`, `//"'"/`, `#*'"'`]) {
+        const command = `a="\${x${pattern}}"; ${middle}; b="\${y${pattern}}"`
+        assert.equal(allowed(command), false, command)
+      }
+    for (const command of [`a="\${x//'"'/}"; ssh build-server ls; b="\${y//'"'/}"`, `a="\${x//'"'/}"; echo "ssh peer-host; orca terminal list --on peer-mac"`, `a="\${x//'"; ssh peer-host; "'/}"`])
+      assert.equal(allowed(command), true, command)
+  })
+
+  test("sftp 의 경로에 든 @ 를 목적지의 사용자 이름으로 읽지 않는다", () => {
+    for (const command of ["sftp me@peer-host:/dir/icon@2x.test .", 'sftp "me@peer-host:/srv/@scope/pkg"', "sftp 100.64.0.9:/x@y", "sftp -p peer-host:x@y", "sftp 'me@[100.64.0.9]:/x@y'"])
+      assert.equal(allowed(command), false, command)
+    for (const command of ["sftp build-server:/x@peer-host", "sftp me@build-server:/dir/icon@2x.test .", "sftp build-server:/x@fd7a:115c::9"]) assert.equal(allowed(command), true, command)
+    // 별칭을 푸는 조회에도 호스트만 넘긴다
+    assert.deepEqual(destinations("sftp", shellWords("me@review-alias:/srv/@scope/pkg")).hosts, ["review-alias"])
+  })
+
+  test("값으로 적은 프록시와 경유지, 주소 목록이 상대를 가리키면 막고, 파일 이름이면 막지 않는다", () => {
+    for (const command of [
+      "nc -x peer-host:1080 other 22",
+      "nc -v -x peer-host:3128 b 22",
+      "nc -zx peer-host:3128 b 22",
+      "nc -xpeer-host:3128 b 22",
+      "nc -X 5 -x peer-host:1080 other 22",
+      "nc -x $PROXY other 22",
+      'nc -x "$HOST:1080" other 22',
+      "nc -g peer-host other 22",
+      "wget -i http://peer-host/list",
+      "wget -qi http://peer-host/list",
+      "wget --input-file=http://100.64.0.9/list",
+      "wget --input-file http://100.64.0.9/list",
+      "wget -i $LIST",
+      'wget -i "http://$HOST/list"',
+      "wget -B http://peer-host/ -i list",
+      // --backups 는 = 로 붙인 값만 받는다
+      "wget --backups http://peer-host/x",
+      "wget --backups=3 http://peer-host/x",
+      "wget --restrict-file-names http://peer-host/x",
+      "wget --report-speed http://peer-host/x",
+      "telnet -b 10.0.0.1 peer-host",
+      "telnet --bind 10.0.0.1 peer-host",
+    ])
+      assert.equal(allowed(command), false, command)
+    for (const command of [
+      "nc -X 5 -x proxy.example.com:1080 build-server 22",
+      'nc -x "proxy.example.com:$PORT" build-server 22',
+      "wget -i urls.txt",
+      'wget -i "$DIR/urls.txt"',
+      'wget -i "$TMP.txt"',
+      "wget -i http://mirror.example.com/list",
+      "wget --backups=3 https://api.github.com/x",
+      "wget --restrict-file-names=unix --report-speed=bits https://api.github.com/x",
+      "curl -i https://api.github.com/x",
+      "telnet -b 10.0.0.1 build-server",
+    ])
+      assert.equal(allowed(command), true, command)
+    assert.equal(allowed("curl -i peer-host"), false, "curl 의 -i 는 값을 받지 않는다")
+  })
+
+  test("nc 의 -N 은 뒤가 숫자면 macOS 의 값으로도 읽고, 리눅스처럼 값 없이 쓴 명령은 막지 않는다", () => {
+    for (const command of [
+      "nc -N 5 peer-host 22",
+      "nc -zN 5 peer-host 22",
+      "nc -N5 peer-host 22",
+      "nc -N peer-host 22",
+      "nc -N $N peer-host 22",
+      "nc -N 5 $HOST 22",
+      "nc -N5$X peer-host 22",
+      "nc -N$X peer-host 22",
+      "nc -Nw3 peer-host 22",
+      "nc -Nw 3 peer-host 22",
+      "nc -N5w 3 peer-host 22",
+      "nc -zN5 peer-host 22",
+      "nc -zvm peer-host 22",
+      "nc -m 5 peer-host 22",
+    ])
+      assert.equal(allowed(command), false, command)
+    for (const command of [
+      "nc -N 5 build-server 22",
+      "nc -N build-server $PORT",
+      "nc -N 10.0.0.1 $PORT",
+      "nc -N5 build-server $PORT",
+      "nc -Nw3 build-server $PORT",
+      "nc -N5w 3 build-server $PORT",
+      "nc -m 5 build-server $PORT",
+    ])
+      assert.equal(allowed(command), true, command)
+  })
+
+  test("접속할 곳을 바꾸는 옵션의 값이 변수 하나뿐이면 막고, 글자로 적은 주소 칸이 상대면 막는다", () => {
+    for (const command of [
+      'curl --connect-to "$X" https://a/',
+      'curl --connect-to="$X" https://a/',
+      'curl --resolve "$R" https://a/',
+      "curl --resolve=${R} https://a/",
+      'curl --resolve "$(getent hosts x)" https://a/',
+      'wget -e "$X" https://a/',
+      'wget --execute="$X" https://a/',
+      'mosh --ssh "$SSH_CMD" build-server',
+      'mosh --ssh="$SSH_CMD" build-server',
+      'rsync --rsh "$SSH_CMD" ./f build-server:/tmp/',
+      'rsync --rsh="$SSH_CMD" ./f build-server:/tmp/',
+      "curl --connect-to a:443:peer-host:443 https://a/",
+      "curl --connect-to ::peer-host:443 https://a/",
+      "curl --connect-to=::100.64.0.9: https://a/",
+      "curl --connect-to '[::1]:443:[100.64.0.9]:443' https://a/",
+      "curl --connect-to ::peer-host:$PORT https://a/",
+      "curl --resolve a:443:100.64.0.9 https://a/",
+      "curl --resolve=a:443:100.64.0.9 https://a/",
+      "curl --resolve +a:443:10.0.0.1,100.64.0.9 https://a/",
+      "curl --resolve '[::1]:443:[100.64.0.9]' https://a/",
+      'curl --resolve "$H:443:100.64.0.9" https://a/',
+      'curl --resolve "a:443:$IP,100.64.0.9" https://a/',
+    ])
+      assert.equal(allowed(command), false, command)
+    for (const command of [
+      'curl --resolve "a:443:$IP" https://a/',
+      'curl --connect-to "a:443:$IP:443" https://a/',
+      "curl --resolve a:443:10.0.0.1 https://a/",
+      "curl --resolve=-a:443 https://a/",
+      "curl --connect-to ::build-server:443 https://a/",
+      // 앞의 두 칸은 바꾸기 전의 이름이라 접속할 곳이 아니다
+      "curl --connect-to peer-host:443:build-server:443 https://a/",
+      "curl --resolve peer-host:443:10.0.0.1 https://a/",
+      "wget -e robots=off https://a/",
+      'wget -e "http_proxy=$PROXY" https://a/',
+    ])
+      assert.equal(allowed(command), true, command)
+    const peer = { policy: { ok: true as const, value: { ...POLICY, peers: [{ ...POLICY.peers[0], addresses: ["fd7a:115c::9"] }] } } }
+    for (const command of ["curl --resolve 'a:443:[fd7a:115c::9]' https://a/", "curl --resolve a:443:10.0.0.1,fd7a:115c::9 https://a/", "curl --connect-to '::[fd7a:115c::9]:443' https://a/"])
+      assert.equal(allowed(command, peer), false, command)
+  })
+
   test("ssh 설정의 별칭이 상대를 가리키면 ssh 를 거치는 프로그램은 모두 막는다", () => {
     const target = (program: string, args: string) => remoteShellTarget(shellWords(args), { ok: true, value: POLICY }, program, (_, host) => (host === "review-alias" ? ["100.64.0.9"] : []))
     for (const [program, args] of [
@@ -600,6 +991,16 @@ describe("multi-mac-policy 셸 명령 판정", () => {
     )
   })
 
+  test("ssh 설정을 풀지 못해도 -o 로 적은 경유지와 빈칸으로 이은 접속 호스트를 본다", () => {
+    const target = (args: string) => remoteShellTarget(shellWords(args), { ok: true, value: POLICY }, "ssh", () => [])
+    for (const args of ["-o ProxyJump=me@peer-host:22 build-server ls", "-o 'HostName peer-host' build-server ls"]) assert.equal(target(args), "peer-host", args)
+  })
+
+  test("붙여 쓴 -F 의 설정 파일도 별칭을 푸는 데 써 상대를 가리키는 별칭을 막는다", () => {
+    const resolve = (sshArgs: string[]) => (sshArgs.includes("-Fpeer.conf") ? ["100.64.0.9"] : [])
+    assert.equal(remoteShellTarget(shellWords("-Fpeer.conf review-alias ls"), { ok: true, value: POLICY }, "ssh", resolve), "100.64.0.9")
+  })
+
   test("ssh -G 의 답에서 접속 호스트와 거쳐 가는 호스트만 읽고, 실패한 조회와 옵션 꼴의 이름은 읽지 않는다", () => {
     const asked: string[] = []
     const read = (host: string, status = 0) =>
@@ -625,6 +1026,14 @@ describe("multi-mac-policy 셸 명령 판정", () => {
     )
     assert.equal(verdict.allow, true)
     assert.deepEqual(asked, ["-G a 3000", "-G b 2000"])
+  })
+
+  test("같은 별칭을 앞에서 다른 설정으로 풀었어도 뒤의 설정이 상대를 가리키면 막는다", () => {
+    const verdict = offline(
+      () => judgeShell("ssh review-alias ls; ssh -F peer.conf review-alias ls", ctx()),
+      (_command, args) => ({ status: 0, stdout: `hostname ${args.includes("peer.conf") ? "100.64.0.9" : "review-host"}\n` }),
+    )
+    assert.match(verdict.allow ? "" : verdict.reason, /상대 맥\(100\.64\.0\.9\)/)
   })
 
   test("등록한 상대 코디네이터로의 send 와 로컬 호출은 통과한다", () => {
@@ -664,6 +1073,12 @@ describe("multi-mac-policy 셸 명령 판정", () => {
       "orca terminal list --json >> $W/terms.json",
       'orca terminal list --json >>"$W/terms.json"',
       'orca terminal list --json >"$W/terms.json"',
+      // 연산자 뒤의 글자 다음부터 따옴표여도 낱말 전체가 대상이다
+      'orca terminal list --json >$W"/terms.json"',
+      'orca terminal list --json 2>>$W"/err.log" >$W"/terms.json"',
+      'orca orchestration send --on peer-mac --to term_peer --body b >/tmp/"my log"',
+      "orca orchestration send --on peer-mac --to term_peer --body b >/tmp/'my log'",
+      '>$W"/terms.json" orca terminal list --json',
       'orca terminal list --json > "$W/terms.json"',
       "orca terminal list --json > /tmp/terms.json",
       "orca terminal list --json 2> $W/err.txt",
@@ -740,6 +1155,14 @@ describe("multi-mac-policy 셸 명령 판정", () => {
     assert.equal(allowed('orca terminal list --json &>/tmp/"my log"'), true)
     assert.equal(allowed("orca terminal list --json &>/tmp/my\\ log"), true)
     assert.equal(allowed("orca terminal list --json &>$W$'a\\' b'"), true)
+  })
+
+  test("setsid, ionice, coproc 뒤의 원격 호출도 막고, 다른 명령은 막지 않는다", () => {
+    for (const runner of ["setsid", "setsid -w", "ionice -c 2 -n 7", "ionice --class idle", "coproc", "coproc JOB {"]) {
+      const end = runner.endsWith("{") ? "; }" : ""
+      for (const call of ["orca terminal list --on peer-mac", "ssh peer-host ls"]) assert.equal(allowed(`${runner} ${call}${end}`), false, `${runner} ${call}`)
+      for (const call of ["orca terminal list --json", "ssh build-server ls", "node server.ts --host $H"]) assert.equal(allowed(`${runner} ${call}${end}`), true, `${runner} ${call}`)
+    }
   })
 
   test("리다이렉트가 아닌 것과 대상이 붙은 리다이렉트는 뒤의 원격 옵션을 가리지 않는다", () => {
@@ -900,6 +1323,10 @@ describe("multi-mac-policy 설정과 보조 함수", () => {
     assert.equal(parseGithubRemote("https://git.example.com/a/b.git"), null)
     assert.equal(parseGithubRemote("저장소 주소가 아니다"), null)
     assert.deepEqual(parseRemote("git@github-personal:jon890/fos-skills.git"), { host: "github-personal", repo: "jon890/fos-skills" })
+  })
+
+  test("소유자와 저장소 이름에 하이픈과 점이 있어도 이름을 끝까지 읽는다", () => {
+    for (const url of ["git@github.com:acme-corp/site-1.github.io.git", "https://github.com/acme-corp/site-1.github.io"]) assert.equal(parseGithubRemote(url), "acme-corp/site-1.github.io", url)
   })
 
   test("ssh Host 별칭은 실제 hostname 이 github.com 일 때만 GitHub 저장소로 본다", () => {
@@ -1207,7 +1634,9 @@ describe("multi-mac-policy 설정과 보조 함수", () => {
       ['$(a\\ #b ")") d', "$SSSSSSSSSSS d", ['a\\ #b ")"']],
       ['$(a "\\${b" ")") d', "$SSSSSSSSSSSSSS d", ['a "\\${b" ")"']],
       ["$'a\\' $(b)' $(c)", "$'a\\' $(b)' $SSS", ["c"]],
-      [`"\${a%%'"'*}" $(b)`, `"\${a%%'"'*}" $SSS`, ["b"]],
+      [`"\${a%%'"'*}" $(b)`, `"\${a%%'_'*}" $SSS`, ["b"]],
+      [`"\${a%%"'"*}" $(b)`, `"\${a%%_'_*}" $SSS`, ["b"]],
+      [`\${a%%'"'*} $(b)`, `\${a%%'"'*} $SSS`, ["b"]],
       ["$(a # b) c", "$SSSSSSS c", ["a # b"]],
       ["$(a", "$SS", ["a"]],
       ["`ab", "$SS", ["ab"]],
@@ -1319,6 +1748,12 @@ describe("multi-mac-policy 원격 지정 없는 reply 판정", () => {
     const verdict = reply("orca orchestration reply --id msg_remote --body b", { policy: { ok: true, value: policy }, repoConfig: { ok: true, value: repoConfig } })
     assert.equal(verdict.allow, false)
     if (!verdict.allow) assert.match(verdict.reason, /send --on second-mac --to term_second /)
+  })
+
+  test("상대가 여럿인데 보낸 쪽 장치가 어느 상대인지 모르면 다른 상대의 주소를 send 명령에 적지 않는다", () => {
+    const repoConfig = { ok: true as const, value: { version: 1 as const, peers: [...REPO_CONFIG.peers, { id: "env-peer-2", environment: "second-mac", coordinator: "term_second" }] } }
+    const verdict = reply("orca orchestration reply --id msg_remote --body b", { repoConfig })
+    assert.match(verdict.allow ? "" : verdict.reason, /send --on <상대 환경> --to <상대 코디네이터> /)
   })
 
   test("보낸 쪽을 찾는 함수를 받지 않으면 PATH 의 orca 로 받은편지함을 읽어 다른 맥 메일의 reply 를 막는다", () => {

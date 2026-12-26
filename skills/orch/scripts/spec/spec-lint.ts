@@ -10,7 +10,7 @@
 //     --repo     대상 저장소. 존재 확인과 담당 경로 확장을 이 저장소의 git 으로 한다
 //     --overlay  저장소 값을 읽을 파일. 없으면 <orch 작업 폴더>/overlay.md 를 읽고, 그것도 없으면 저장소 값 없이 돈다
 //     SPEC       검사할 지시서. 공통 지시서(spec-common.md)는 넘기지 않는다
-//     --active   이미 띄운 지시서. 여러 번 준다. 선택 검사와 루프 검사는 하지 않고, 활성 지시서끼리의 겹침과 검사 대상 밖 활성 지시서의 본문 줄 위반은 경고로 낸다.
+//     --active   이미 띄운 지시서. 여러 번 준다. 선택 검사와 루프 검사는 하지 않고, 활성 지시서끼리의 겹침과 검사 대상 밖 활성 지시서의 위반은 경고로 낸다.
 //                두 줄을 강제하기 전에 띄운 worker 의 지시서가 새 지시서의 띄우기를 막지 않게 한다(launch-worker 가 쓴다)
 //     --check-overlay  오버레이와 <orch 작업 폴더>/config.json 이 가리키는 경로가 origin/<base> 에 있는지도 본다.
 //                      이 옵션을 주면 SPEC 을 생략할 수 있다. `--overlay` 는 지금처럼 오버레이 파일 위치다
@@ -216,7 +216,7 @@
 // fixedRecommend 는 정해 둔 값(--recommended, launch-worker 가 읽은 1등, 테스트)을 돌려준다.
 
 import { confirmProblem, splitLines } from "../lib/spec/spec-confirm.ts"
-import { commonRefOf, isOwn, missingText, readCommonDocument } from "../lib/spec/common-document.ts"
+import { commonRefOf, headingDepth, isOwn, missingText, readCommonDocument } from "../lib/spec/common-document.ts"
 import { nameIssues, outsideFences } from "../lib/spec/common-rules.ts"
 import { featureStageLineHead, featureStageText, ORDER, parseFeatureStages, parseFeatureStagesWithError, prlessStages } from "../core/feature-stages.ts"
 import { featureSpecOf, featureSpecTarget, featureStageLine, prRowLine, prRowOf, taskFirstLine, workerRoleOf } from "../lib/spec/spec.ts"
@@ -440,7 +440,7 @@ function legacyHandoffs(repo: Repo, line: string): string[] {
   }
   return found
 }
-const DATA_PATH = /(?:\.orch|paths root\)"?)\/data\/((?:<[^>\n]*>|[^\s`'"()/<])+)/g
+const DATA_PATH = /(?:\.orch|paths root\s*\)["']?)\/data\/((?:<[^>\n]*>|[^\s`'"()/<])+)/g
 const TEMP_HINT = "임시 폴더라 세션이 끝나거나 재부팅하면 사라진다. 내용을 지시서 본문에 옮기거나 저장소나 orch 폴더에 둔다"
 const GROK_HINT = "결제와 잠금 경로의 일에는 Grok 을 고르지 않는다. 그 행의 Codex 나 Claude 후보로 바꾼다(orch routing models)"
 const REMOTE_HINT = "Codex worker 는 ssh 가 권한 거부로 막힌다. worker 선택을 claude 로 바꾸고 `이유: 후보 밖: 원격 조회` 를 적는다"
@@ -828,8 +828,16 @@ function prDecisionProblem(text: string): number | null {
   return decided.decision === "unknown" ? decided.line : null
 }
 
+// 이 줄까지 읽은 뒤 title 절의 제목 단계. 0 이면 절 밖이다. 절은 같은 단계나 위 단계의 제목에서만 끝난다.
+// `# ` 은 지시서 전체의 제목이라 첫 `## ` 에서 끝낸다. `# 재개 …` 라는 제목 때문에 본문 전체를 재개 절로 읽지 않으려는 것이다
+function sectionDepth(current: number, line: string, title: RegExp): number {
+  const depth = headingDepth(line)
+  if (depth === 0 || (current > 1 && depth > current)) return current
+  return title.test(line) ? depth : 0
+}
+
 function doneProblem(lines: string[]): { no: number; found: string } | null {
-  let inSection = false
+  let section = 0
   const numbers = new Map<string, number>()
   let first = 0
   let loose: string | null = null
@@ -846,8 +854,8 @@ function doneProblem(lines: string[]): { no: number; found: string } | null {
   }
   outsideFences(lines).forEach((line, index) => {
     const no = index + 1
-    if (/^#{1,6}\s/.test(line)) inSection = /^#{1,6}\s*완료 기준/.test(line)
-    else if (inSection) scan(line, no)
+    section = sectionDepth(section, line, /^#{1,6}\s*완료 기준/)
+    if (section > 0 && headingDepth(line) === 0) scan(line, no)
     const rest = field(line, "완료 기준")
     if (rest !== null) scan(rest, no)
   })
@@ -1492,6 +1500,8 @@ function lint(
 
   for (const spec of parsed) {
     const { text, document } = spec
+    // 이미 띄운 지시서의 위반은 새 지시서를 막지 않는다
+    const lineFindings = targets.has(spec.key) ? errors : warnings
     if (document.format === "invalid") {
       const diagnostics = document.errors.map(({ line, message }) => draft(spec.name, line, "프론트매터", message))
       if (targets.has(spec.key)) errors.push(...diagnostics)
@@ -1532,12 +1542,12 @@ function lint(
     }
     if (boardNewOf(text) && boardIdOf(text)) {
       const no = spec.lines.findIndex((line) => /^\s*(?:[-*]\s*)?보드 항목\s*:\s*새로\s*$/.test(line)) + 1
-      errors.push(draft(spec.name, no, "보드", `\`보드 항목: 새로\` 와 \`보드 항목 id:\` 를 함께 쓰지 않는다. 하나만 남긴다`))
+      lineFindings.push(draft(spec.name, no, "보드", `\`보드 항목: 새로\` 와 \`보드 항목 id:\` 를 함께 쓰지 않는다. 하나만 남긴다`))
     }
     try {
       autoStepNumberOf(text)
     } catch (e) {
-      errors.push(draft(spec.name, 1, "보드 자동 단계", (e as Error).message))
+      lineFindings.push(draft(spec.name, 1, "보드 자동 단계", (e as Error).message))
     }
     if (!launched.has(spec.key))
       errors.push(...selectionErrors(spec, repo.root), ...loopErrors(spec, repo.root, source), ...featureStageErrors(spec), ...boardErrors(spec, repo.root, source, worktree))
@@ -1622,26 +1632,26 @@ function lint(
         )
       }
       for (const c of coordinator) {
-        if (overlap(repo, glob, c)) errors.push(draft(spec.name, no, "코디네이터", `\`${glob}\` 가 코디네이터 소유 \`${c}\` 와 겹친다`))
+        if (overlap(repo, glob, c)) lineFindings.push(draft(spec.name, no, "코디네이터", `\`${glob}\` 가 코디네이터 소유 \`${c}\` 와 겹친다`))
       }
       for (const [g, owner] of owners) {
         if (owner !== spec.stem && owner !== removePrefix(spec.stem, "spec-") && overlap(repo, glob, g)) {
-          errors.push(draft(spec.name, no, "소유", `\`${glob}\` 는 ${owner} 소유 \`${g}\` 와 겹친다`))
+          lineFindings.push(draft(spec.name, no, "소유", `\`${glob}\` 는 ${owner} 소유 \`${g}\` 와 겹친다`))
         }
       }
     }
-    let inResume = false
+    let resume = 0
     const boardId = boardIdOf(text)?.id ?? ""
     const fromWorkers = join(orchDir(repo.root), "from-workers")
     const attachName = removePrefix(spec.stem, "spec-")
     const attachDir = join(orchDir(repo.root), "specs", attachName)
     const movedTo = new Map((readMoves(repo.root)?.moves ?? []).map((move) => [move.from, move.to]))
-    const lineFindings = targets.has(spec.key) ? errors : warnings
     const visible = outsideFences(spec.lines)
     spec.lines.forEach((line, index) => {
       const no = index + 1
       // 코드 블록 안의 `# ...` 은 셸 주석이다. 제목으로 보면 재개 절이 거기서 끝난다
-      if (/^#{1,6}\s/.test(visible[index])) inResume = /^#{1,6}\s*재개/.test(line)
+      resume = sectionDepth(resume, visible[index], /^#{1,6}\s*재개/)
+      const inResume = resume > 0
       if (field(line, "예외") !== null || field(line, "담당") !== null) return
       for (const m of line.matchAll(TEMP_PATH)) {
         const path = m[1].replace(/[.,;:]+$/, "")

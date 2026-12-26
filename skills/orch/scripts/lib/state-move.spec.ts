@@ -24,10 +24,11 @@ import { tmpdir } from "node:os"
 import { dirname, join } from "node:path"
 import { afterEach, beforeEach, test } from "node:test"
 import * as old from "../../tests/fixtures/old-state-writers.ts"
+import { resultText } from "./layout/move-report.ts"
 import { withRun } from "./proc.ts"
 import { sameProcess, withPidTable } from "./process.ts"
-import { inMoverSection, readState, stateFile, writeState } from "./state-layout.ts"
-import { moveState, readHold, readLast, removeHold, resumeMove, updateLast, withMoveProbe, type MoveOptions, type MoveResult } from "./state-move.ts"
+import { inMoverSection, MARKER_TEXT, readState, stateFile, writeState } from "./state-layout.ts"
+import { holdOld, moveState, readHold, readLast, removeHold, resumeMove, updateLast, withMoveProbe, type MoveOptions, type MoveResult } from "./state-move.ts"
 
 let top: string
 let root: string
@@ -101,15 +102,20 @@ const outcome = () => {
   return rest
 }
 
-// action 이 폴더를 바꾼 직후마다 복사해 둔 것. 이름은 그때의 단계다
-function snapshots(action: () => void): { step: string; restore: () => void }[] {
+// 복사본의 폴더들. 끝날 때 한 번에 지운다
+const stores: string[] = []
+process.once("exit", () => stores.forEach((store) => rmSync(store, { recursive: true, force: true })))
+
+// action 이 폴더를 바꾼 직후마다 복사해 둔 것. 이름은 그때의 단계다. meddle 은 복사하기 전에 다른 프로세스 대신 끼어든다
+function snapshots(action: () => void, meddle: (step: string) => void = () => {}): { step: string; restore: () => void }[] {
   const store = mkdtempSync(join(tmpdir(), "state-move-snaps-"))
   const steps: string[] = []
   withMoveProbe((step) => {
+    meddle(step)
     cpSync(top, join(store, String(steps.length)), { recursive: true, verbatimSymlinks: true })
     steps.push(step)
   }, action)
-  process.once("exit", () => rmSync(store, { recursive: true, force: true }))
+  stores.push(store)
   return steps.map((step, n) => ({
     step: `${n}번째(${step})`,
     restore() {
@@ -559,4 +565,496 @@ test("옮긴 저장소에서 옛 버전의 폴더 만들기, 쓰기, 잠금 잡�
     assert.throws(() => write(root), /EEXIST|ENOTDIR/, name)
   }
   assert.deepEqual(tree(), before)
+})
+
+// 아래는 옮기기를 멈추거나 거절하는 조건, 읽기와 쓰기가 실패했을 때, 다른 프로세스가 끼어들 때를 본다.
+
+// action 이 도는 동안 fs 함수 하나를 바꾼다. 제품 코드가 import 한 이름에도 적용된다
+function withFs<K extends "renameSync" | "writeFileSync">(name: K, make: (real: (typeof fs)[K]) => (...args: string[]) => unknown, action: () => void): void {
+  const real = fs[name]
+  fs[name] = make(real) as (typeof fs)[K]
+  syncBuiltinESMExports()
+  try {
+    action()
+  } finally {
+    fs[name] = real
+    syncBuiltinESMExports()
+  }
+}
+const failure = (code: string) => Object.assign(new Error(`${code}: 가짜 오류`), { code })
+// 고른 이름 바꾸기를 한 번만 실패시킨다
+function failRenameOnce(match: (from: string, to: string) => boolean, code: string, action: () => void): void {
+  let left = 1
+  withFs(
+    "renameSync",
+    (real) => (from, to) => {
+      if (left > 0 && match(from, to)) {
+        left -= 1
+        throw failure(code)
+      }
+      real(from, to)
+    },
+    action,
+  )
+  assert.equal(left, 0, "실패시킬 이름 바꾸기가 불리지 않았다")
+}
+
+test("죽은 잠금을 치운 사이 다른 프로세스가 먼저 잡으면 상태를 옮기지 않고 그 잠금도 그대로 둔다", () => {
+  fill()
+  put(at("store-gate/mover.lock/owner"), `${DEAD} 1-dead`)
+  const before = tree()
+  withFs(
+    "renameSync",
+    (real) => (from, to) => {
+      real(from, to)
+      if (to.includes("mover.lock.dead-")) put(at("store-gate/mover.lock/owner"), `${process.ppid} other`)
+    },
+    () => deferred(move(), /다른 프로세스가/),
+  )
+  assert.deepEqual(tree(), before)
+  assert.equal(read("store-gate/mover.lock/owner"), `${process.ppid} other`)
+})
+
+test("자동 옮기기를 끄는 표시는 옛 배치에서만 새로 적고, 옮기는 중이거나 이미 옮겼으면 적지 않으며, 앞서 되돌린 이유를 덮지 않는다", () => {
+  fill()
+  assert.equal(holdOld(root), true)
+  assert.equal(readHold(root)?.reason, null)
+  put(at("store-gate/hold.json"), '{"at":"2026-12-24T00:00:00Z","reason":"앞 이유"}')
+  assert.equal(holdOld(root), true)
+  assert.equal(readHold(root)?.reason, "앞 이유")
+  removeHold(root)
+  put(at("store-gate/move.json"), "{}")
+  assert.deepEqual([holdOld(root), readHold(root)], [false, null])
+  rmSync(at("store-gate/move.json"))
+  done(move())
+  assert.deepEqual([holdOld(root), readHold(root)], [false, null])
+})
+
+test("다른 프로세스가 옮기는 중이면 자동 옮기기를 다시 켰다고 하지 않고 오류를 내며 끈 표시를 남긴다", () => {
+  fill()
+  holdOld(root)
+  put(at("store-gate/mover.lock/owner"), `${process.ppid} other`)
+  assert.throws(() => removeHold(root), /다른 프로세스가 상태를 옮기는 중/)
+  assert.ok(readHold(root))
+})
+
+for (const [name, lose, expected] of [
+  ["폴더 안쪽의 파일 하나가 없어지면", () => rmSync(at("store.moving/workers/launched-workers/not-main/a.json")), /^launched-workers: 파일 2 → 1/],
+  ["파일이 통째로 없어지면", () => rmSync(at("store.moving/board/approvals.json")), /^approvals\.json: 없어졌다$/],
+  [
+    "로그 경로를 고치는 기록에서 항목이 빠지면",
+    () => writeFileSync(at("store.moving/merge/auto-merge.json"), JSON.stringify({ queue: { log: at("store/merge/auto-merge/1.log"), prs: [1] }, note: "/다른/state/auto-merge/1.log" })),
+    /^auto-merge\.json: 값 7 → 6$/,
+  ],
+] as const) {
+  test(`옮기는 도중 ${name} 알아채고 옛 배치로 끝까지 되돌린다`, () => {
+    fill()
+    let lost = false
+    const result = done(
+      withMoveProbe(
+        (step) => {
+          // 두 기록의 로그 경로를 모두 고친 뒤, 비교하기 전이다
+          if (lost || step !== "로그 경로" || !read("store.moving/merge/bot-prs.json").includes("store/merge")) return
+          lost = true
+          lose()
+        },
+        () => move(),
+      ),
+    )
+    assert.equal(result.outcome, "rolled-back")
+    assert.match(result.diff[0], expected)
+    assert.equal(
+      writeState({ root }, (state) => state.layout),
+      "old",
+    )
+    assert.equal(read("state/launch-history.jsonl"), HISTORY)
+  })
+}
+
+test("도는 큐가 없어 null 이 든 자동 머지와 봇 PR 기록도 로그 경로를 고치고 되돌린다", () => {
+  fill()
+  const auto = JSON.stringify({ queue: null, joins: [{ pr: 3, log: at("state/auto-merge/1.log") }] })
+  const bot = JSON.stringify({ unread: { "8@b": { at: null, mixed: null } }, entries: { "7@a": { end: null, log: at("state/bot-prs/7.log") } } })
+  writeFileSync(at("state/auto-merge.json"), auto)
+  writeFileSync(at("state/bot-prs.json"), bot)
+  done(move())
+  assert.equal(JSON.parse(read("store/merge/auto-merge.json")).joins[0].log, at("store/merge/auto-merge/1.log"))
+  assert.equal(JSON.parse(read("store/merge/bot-prs.json")).entries["7@a"].log, at("store/merge/bot-prs/7.log"))
+  done(revert())
+  assert.deepEqual([read("state/auto-merge.json"), read("state/bot-prs.json")], [auto, bot])
+})
+
+test("없애는 이름으로 시작할 뿐인 상태 파일은 휴지통으로 보내지 않고, 뒤에 글자가 붙은 gh 이름은 gh 폴더에 섞지 않는다", () => {
+  fill()
+  put(at("state/wait-important-lost.json"), "{}")
+  put(at("state/heavy-slot.lock"), "")
+  put(at("state/gh.bak"), "사본")
+  const result = done(move())
+  assert.equal(read("store/notices/wait-important-lost.json"), "{}")
+  assert.deepEqual(result.removed, ["heavy-slot", "heavy-slot.lock", "wait"])
+  assert.equal(read("store/unknown/gh.bak"), "사본")
+  done(revert())
+  assert.equal(read("state/gh.bak"), "사본")
+})
+
+test("결과의 파일 수에 폴더를 세지 않고, 되돌린 결과도 같은 수를 낸다", () => {
+  fill()
+  const moved = done(move())
+  const files = Object.values(tree(at("store"))).filter((text) => text !== "폴더").length
+  assert.equal(moved.files, files)
+  assert.equal(done(revert()).files, files)
+})
+
+test("비어 있는 상태 폴더도 옮기고 되돌린다", () => {
+  mkdirSync(at("state"), { recursive: true })
+  assert.equal(done(move()).outcome, "moved")
+  assert.deepEqual(readdirSync(at("store")), [])
+  assert.equal(done(revert()).outcome, "reverted")
+  assert.deepEqual(readdirSync(at("state")), [])
+})
+
+// 옛 버전이 파일을 센 직후와 state 의 이름을 바꾼 직후에 하나씩 쓴다
+function lateWrites(): (step: string) => void {
+  let records = 0
+  return (step) => {
+    if (step === "진행 기록" && ++records === 2) put(at("state/orphans.json"), "센 뒤")
+    if (step === "옛 폴더") put(at("state/loop.json"), "바꾼 뒤")
+  }
+}
+const lateNames = () => [...new Set(readLast(root).result!.late)].sort()
+
+test("파일을 센 뒤 옛 버전이 쓴 파일은 어느 지점에서 끊겨도 unknown 에 남고 결과에 이름이 있다", () => {
+  fill()
+  const points = snapshots(() => done(move()), lateWrites())
+  const check = (step: string) => {
+    assert.deepEqual([readLast(root).result!.outcome, lateNames()], ["moved", ["loop.json", "orphans.json"]], step)
+    assert.equal(read("store/unknown/orphans.json"), "센 뒤", step)
+    assert.equal(read("store/loop/loop.json"), "{}", step)
+  }
+  check("끊지 않음")
+  for (const { step, restore } of points.slice(points.findIndex((one) => one.step.includes("옛 폴더")))) {
+    restore()
+    resumeMove(root)
+    check(step)
+  }
+})
+
+test("스스로 되돌리는 도중 어느 지점에서 끊겨도 다시 옮기지 않고, 늦게 생긴 파일과 같은 이유와 차이를 남긴다", () => {
+  fill()
+  const late = lateWrites()
+  let lost = false
+  const points = snapshots(
+    () => done(move()),
+    (step) => {
+      late(step)
+      if (lost || step !== "로그 경로") return
+      lost = true
+      writeFileSync(at("store.moving/records/launch-history.jsonl"), '{"n":1}\n')
+    },
+  )
+  const { late: _late, ...want } = outcome()
+  assert.equal(want.outcome, "rolled-back")
+  const turned = points.filter(({ restore }) => {
+    restore()
+    return existsSync(at("store-gate/move.json")) && JSON.parse(read("store-gate/move.json")).direction === "old"
+  })
+  assert.ok(turned.length > 10, `되돌리는 지점이 ${turned.length}개뿐이다`)
+  for (const { step, restore } of turned) {
+    restore()
+    resumeMove(root)
+    const { late: _again, ...now } = outcome()
+    assert.deepEqual(now, want, step)
+    assert.deepEqual(lateNames(), ["loop.json", "orphans.json"], step)
+    assert.equal(read("state/orphans.json"), "센 뒤", step)
+    assert.ok(readHold(root), step)
+  }
+})
+
+// 알림에 적힌 늦게 생긴 파일의 자리. orch 루트 아래의 경로다
+const latePlaces = () =>
+  /만들어 따로 둔 것: (.+)$/
+    .exec(resultText(root, readLast(root).result!))?.[1]
+    .split(", ")
+    .sort() ?? []
+const withoutTime = (places: string[]) => places.map((place) => place.replace(/late-\d+/, "late-N"))
+
+test("늦게 생긴 파일을 치우다 어느 지점에서 끊겨도 결과에 같은 이름을 두 번 적지 않는다", () => {
+  fill()
+  const points = snapshots(() => done(move()), lateWrites())
+  for (const { step, restore } of points.slice(points.findIndex((one) => one.step.includes("옛 폴더")))) {
+    restore()
+    resumeMove(root)
+    assert.deepEqual([...readLast(root).result!.late].sort(), ["loop.json", "orphans.json"], step)
+  }
+})
+
+test("늦게 생긴 파일을 치우다 어느 지점에서 끊겨도 알림에 그 파일이 실제로 있는 자리만 적는다", () => {
+  fill()
+  const points = snapshots(() => done(move()), lateWrites())
+  const check = (step: string) => {
+    const places = latePlaces()
+    assert.deepEqual(withoutTime(places), ["store/unknown/late-N/loop.json", "store/unknown/orphans.json"], step)
+    assert.deepEqual(
+      places.map((place) => read(place)),
+      ["바꾼 뒤", "센 뒤"],
+      step,
+    )
+  }
+  check("끊지 않음")
+  for (const { step, restore } of points.slice(points.findIndex((one) => one.step.includes("옛 폴더")))) {
+    restore()
+    resumeMove(root)
+    check(step)
+  }
+})
+
+test("스스로 되돌리면 늦게 생긴 파일의 자리를 옛 배치의 위치로 알린다", () => {
+  fill()
+  const late = lateWrites()
+  const result = done(
+    withMoveProbe(
+      (step) => {
+        late(step)
+        if (step === "로그 경로" && existsSync(at("store.moving"))) writeFileSync(at("store.moving/records/launch-history.jsonl"), '{"n":1}\n')
+      },
+      () => move(),
+    ),
+  )
+  assert.equal(result.outcome, "rolled-back")
+  const places = latePlaces()
+  assert.deepEqual(withoutTime(places), ["state/late-N/loop.json", "state/orphans.json"])
+  assert.deepEqual(
+    places.map((place) => read(place)),
+    ["바꾼 뒤", "센 뒤"],
+  )
+})
+
+test("같은 이름이 두 자리에 늦게 생기면 이름은 한 번만 적고 자리는 둘 다 알린다", () => {
+  fill()
+  const late = lateWrites()
+  const result = done(
+    withMoveProbe(
+      (step) => {
+        late(step)
+        if (step === "옛 폴더") put(at("state/orphans.json"), "다시 쓴 것")
+      },
+      () => move(),
+    ),
+  )
+  assert.deepEqual([...result.late].sort(), ["loop.json", "orphans.json"])
+  assert.deepEqual(withoutTime(latePlaces()), ["store/unknown/late-N/loop.json", "store/unknown/late-N/orphans.json", "store/unknown/orphans.json"])
+})
+
+test("자리를 적지 않던 옛 버전의 진행 기록을 이어 하고 옛 결과도 읽으며, 모르는 자리는 있을 수 있는 두 곳을 알린다", () => {
+  fill()
+  const points = snapshots(() => done(move()), lateWrites())
+  // 늦게 생긴 파일을 모두 치운 뒤 끊긴 옛 버전의 기록이다. 옛 버전은 같은 이름을 두 번 적기도 했다
+  points[points.findIndex(({ step }) => step.includes("새 배치")) - 1].restore()
+  const { late_places: _record, ...record } = JSON.parse(read("store-gate/move.json"))
+  put(at("store-gate/move.json"), JSON.stringify({ ...record, late: [...record.late, "orphans.json"] }))
+  resumeMove(root)
+  const unsure = /만들어 store\/unknown\/ 바로 아래나 그 안의 late-<시각> 폴더에 따로 둔 것: loop\.json, orphans\.json$/
+  assert.deepEqual(readLast(root).result!.late, ["loop.json", "orphans.json"])
+  assert.match(resultText(root, readLast(root).result!), unsure)
+  const { late_places: _result, ...result } = readLast(root).result!
+  put(at("store-gate/last.json"), JSON.stringify({ result: { ...result, late: [...result.late, "orphans.json"] } }))
+  assert.match(resultText(root, readLast(root).result!), unsure)
+  assert.match(resultText(root, { ...readLast(root).result!, outcome: "reverted" }), /만들어 state\/ 바로 아래나 그 안의 late-<시각> 폴더에 따로 둔 것/)
+})
+
+test("이름을 바꾸기 전에 끊긴 옮기기와 되돌리기는 끝난 것으로 적지 않고 자동 옮기기를 끄지 않는다", () => {
+  fill()
+  const last = (points: ReturnType<typeof snapshots>, step: string) => points[points.findIndex((one) => one.step.includes(step)) - 1]
+  const moving = last(
+    snapshots(() => done(move())),
+    "옛 폴더",
+  )
+  moving.restore()
+  assert.ok(JSON.parse(read("store-gate/move.json")).entries.length > 0)
+  resumeMove(root)
+  assert.deepEqual(readLast(root), {})
+  done(move())
+  last(
+    snapshots(() => done(revert())),
+    "새 폴더",
+  ).restore()
+  resumeMove(root)
+  assert.deepEqual([readLast(root).result!.outcome, readHold(root)], ["moved", null])
+})
+
+test("표지 파일을 쓰다 끊겨 빈 파일이 남아도 이어서 끝내고 안내 글을 채운다", () => {
+  fill()
+  const points = snapshots(() => done(move()))
+  points.find(({ step }) => step.includes("옛 폴더"))!.restore()
+  writeFileSync(at("state"), "")
+  resumeMove(root)
+  assert.equal(readLast(root).result!.outcome, "moved")
+  assert.equal(read("state"), MARKER_TEXT)
+})
+
+test("표지 파일을 쓰려는 순간 옛 버전이 state 폴더를 만들면 치우고 다시 쓰며, 디스크가 차서 쓰지 못하면 되돌린다", () => {
+  fill()
+  const interrupt = (before: () => void, action: () => void) => {
+    let left = 1
+    withFs(
+      "writeFileSync",
+      (real) =>
+        (...args) => {
+          if (args[0] === at("state") && left > 0) {
+            left -= 1
+            before()
+          }
+          return Reflect.apply(real, fs, args)
+        },
+      action,
+    )
+    assert.equal(left, 0)
+  }
+  interrupt(
+    () => put(at("state/loop.json"), "옛 버전"),
+    () => {
+      const result = done(move())
+      assert.deepEqual([result.outcome, result.late], ["moved", ["loop.json"]])
+    },
+  )
+  assert.equal(read("state"), MARKER_TEXT)
+  done(revert())
+  interrupt(
+    () => {
+      throw failure("ENOSPC")
+    },
+    () => {
+      const result = done(move())
+      assert.deepEqual([result.outcome, result.reason], ["rolled-back", "ENOSPC: 가짜 오류"])
+    },
+  )
+  assert.equal(read("state/launch-history.jsonl"), HISTORY)
+})
+
+test("다른 볼륨의 휴지통에 복사하는 도중 끊겨도 없앨 파일을 휴지통에 온전히 남기고 unknown 으로 보내지 않는다", () => {
+  fill()
+  withFs(
+    "renameSync",
+    (real) => (from, to) => {
+      if (to.includes("/trash/") && !from.includes("/trash/")) throw failure("EXDEV")
+      real(from, to)
+    },
+    () => {
+      const points = snapshots(() => done(move()))
+      const [want, wanted] = [tree(), outcome()]
+      const copying = points.filter(({ step }) => step.includes("휴지통"))
+      assert.equal(copying.length, 6)
+      for (const { step, restore } of copying) {
+        restore()
+        // 복사를 마친 뒤 원본을 지우다 끊기면 원본의 일부만 남는다
+        if (step.includes("(휴지통)")) rmSync(at("state.moving/heavy-slot/1.json"), { force: true })
+        resumeMove(root)
+        assert.deepEqual(tree(), want, step)
+        assert.deepEqual(outcome(), wanted, step)
+      }
+    },
+  )
+})
+
+test("되돌리기의 마지막 이름 바꾸기가 디스크 오류로 실패하면 오류를 내고, 다음 명령이 이어서 끝낸다", () => {
+  fill()
+  done(move())
+  failRenameOnce(
+    (from) => from === at("state.moving"),
+    "EIO",
+    () => assert.throws(() => revert(), /EIO/),
+  )
+  assert.equal(existsSync(at("store-gate/mover.lock")), false)
+  assert.equal(
+    readState({ root }, (state) => state.layout),
+    "old",
+  )
+  assert.deepEqual([readLast(root).result!.outcome, readLast(root).result!.diff], ["reverted", []])
+})
+
+test("새 배치가 된 뒤 결과를 적지 못하면 되돌리지 않고 오류를 내며, 다음 명령이 옮긴 결과를 적는다", () => {
+  fill()
+  failRenameOnce(
+    (_, to) => to === at("store-gate/last.json"),
+    "ENOSPC",
+    () => assert.throws(() => move(), /ENOSPC/),
+  )
+  assert.equal(
+    readState({ root }, (state) => state.layout),
+    "new",
+  )
+  assert.deepEqual([readLast(root).result!.outcome, readLast(root).result!.diff, readHold(root)], ["moved", [], null])
+  assert.equal(read("store/records/launch-history.jsonl"), HISTORY)
+})
+
+test("첫 이름 바꾸기가 실패하면 이유를 내고 물러나며, 진행 기록을 남기지 않아 다른 명령을 막지 않는다", () => {
+  fill()
+  const failFirst = (from: string, action: typeof move) =>
+    failRenameOnce(
+      (one) => one === at(from),
+      "EACCES",
+      () => deferred(action(), /옮기기를 시작하지 못했다: EACCES/),
+    )
+  const layout = () => readState({ root }, (state) => state.layout, { waitMs: 0 })
+  failFirst("state", move)
+  assert.deepEqual([existsSync(at("store-gate/move.json")), layout(), read("state/launch-history.jsonl")], [false, "old", HISTORY])
+  done(move())
+  failFirst("store", revert)
+  assert.deepEqual([existsSync(at("store-gate/move.json")), layout(), readHold(root)], [false, "new", null])
+})
+
+test("기다리는 사이 상태를 쓰던 명령이 끝나면 한도를 채우지 않고 옮긴다", (t) => {
+  fill()
+  mark(process.ppid, 1_000)
+  // 쉬는 동안 그 명령이 표시를 지운다. 실제로 쉬지 않는다
+  t.mock.method(Atomics, "wait", () => {
+    rmSync(at("store-gate", `${process.ppid}-1000-abcd1234-0`), { force: true })
+    return "timed-out"
+  })
+  withRun(
+    () => {
+      throw new Error("ps 없음")
+    },
+    () => assert.equal(done(move()).outcome, "moved"),
+  )
+})
+
+test("한도를 주지 않아도 상태를 쓰는 명령을 5초까지만 기다리고 물러나, 상주 루프가 멈추지 않는다", (t) => {
+  fill()
+  mark(process.ppid, 1_000)
+  // 쉴 때마다 시계만 돌린다. 실제로 쉬지 않는다
+  let now = Date.now()
+  let rests = 0
+  t.mock.method(Date, "now", () => now)
+  t.mock.method(Atomics, "wait", (_array: Int32Array, _index: number, _value: number, ms: number) => {
+    rests += 1
+    assert.ok(rests < 10_000, "한도 없이 기다린다")
+    now += ms
+    return "timed-out"
+  })
+  withRun(
+    () => {
+      throw new Error("ps 없음")
+    },
+    () => deferred(move({ waitMs: undefined }), /5초 안에 끝나지 않았다/),
+  )
+  assert.equal(existsSync(at("store-gate/move.json")), false)
+})
+
+test("state 와 store 폴더가 함께 있으면 옮기지도 되돌리지도 않고 사람에게 확인을 맡긴다", () => {
+  fill()
+  put(at("store/loop/loop.json"), "다른 기록")
+  const before = tree()
+  deferred(move(), /함께 있다/)
+  deferred(revert(), /함께 있다/)
+  assert.deepEqual(tree(), before)
+})
+
+test("죽은 옮기기가 남은 저장소에서 옮기기를 바로 부르면 먼저 이어서 끝낸다", () => {
+  fill()
+  const points = snapshots(() => done(move()))
+  points.find(({ step }) => step.includes("이름 옮기기"))!.restore()
+  deferred(move(), /이미 새 배치다/)
+  assert.equal(read("store/records/launch-history.jsonl"), HISTORY)
+  assert.equal(readLast(root).result!.outcome, "moved")
 })

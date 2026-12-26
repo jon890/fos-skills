@@ -7,6 +7,8 @@
 // 없는 항목에 add-step 하면 거절 이유 뒤에 항목을 만드는 명령을 알린다.
 // 경고(stderr)는 board.ts 가 낸다: 단계 줄이 progress 의 전체 값을 넘으면 progress 를 지우고, 글에 #번호 와 머지 낱말이 있는데 --on 이 없으면 알린다.
 // doing 으로 바뀌고 다음 단계가 [auto] 또는 기능 단계이면 worker 를 띄울지 stderr 에 한 줄 안내한다.
+// step 과 add-step 은 단계를 쓴 뒤 항목 상태를 보드 동기화와 같은 규칙으로 바로 맞춘다(board-activity.ts 의 「기다리는 단계」). add-step 은 올리기만 한다. 줄을 차례로 더하는 중에 내리면 뒤에 할 일을 더해도 wait 로 남는다. 상태가 바뀌면 BOARD-STEP, BOARD-STEP-ADD 줄 끝에 status=<상태> 를 붙인다.
+//   GitHub 를 부르지 않는다. PR 상태를 알아야 정할 수 있는 항목은 그대로 두고 다음 동기화가 맞춘다.
 // add-step 의 글이 기능 단계를 적으려 한 것 같은데 단계로 읽히지 않으면(core/feature-stages.ts 의 unreadFeatureStageLine) 저장은 하고 STEP-FORM-WARN <항목> <번호>: <안내> 를 stderr 에 낸다.
 // 쓴 보드가 이 세션의 /board 창이 보는 파일과 다르면 BOARD-OTHER 한 줄을 stderr 에 낸다(lib/board/board-window.ts). 쓰기와 종료 코드는 그대로다.
 // --reason 은 상태를 done 으로 바꿀 때만 쓴다. 끝나지 않은 wait 단계가 있으면 이유 없이 거절하고, 이유를 주면 done-reason 칸에 남긴다.
@@ -38,9 +40,9 @@ import { FEATURE_STAGE_FORM, featureStageOfLine, unreadFeatureStageLine } from "
 import { expandArgs } from "../lib/args.ts"
 import { GET_FIELDS, itemSteps, itemTitle, prNumbers, readBoard, taggedItemSteps } from "../lib/board/board.ts"
 import { mergePrSteps, stepPrs } from "../lib/board/board-ops.ts"
-import { STATUSES, type BoardOp, type Fields, type GetField } from "../../../../modules/work-board/ops.ts"
+import { applyOp, find as findItem, STATUSES, type BoardOp, type Fields, type GetField } from "../../../../modules/work-board/ops.ts"
 import { sortBoardItems } from "../../../../modules/work-board/priority.ts"
-import { fieldOf, itemObject, itemView, readBoardOrEmpty, type Item } from "../../../../modules/work-board/store.ts"
+import { fieldOf, itemObject, itemView, readBoardOrEmpty, type Item, type PurePlan } from "../../../../modules/work-board/store.ts"
 import { createBoardIssue, featureRepoOf, noteBeforeBoardCreate, noteDeleting } from "../lib/board/issues.ts"
 import { boardPath, writeBoard } from "../lib/board/board-file.ts"
 import { closedToday } from "../lib/board/tidy-state.ts"
@@ -59,6 +61,7 @@ import { foldLostOps } from "../lib/board/board-ops.ts"
 import { readonlyTools } from "../lib/advance/step-checks.ts"
 import { boardHelp, boardUsage, DISMISS_NEXT, EDIT_VERBS, UNDO_NEXT } from "../lib/help/board.ts"
 import { withNext } from "../lib/help/next.ts"
+import { commandStatus } from "./board-activity.ts"
 
 const DASH_FIX = '- 로 시작하는 글은 그대로 받지 않는다. "10. - 하위 항목"처럼 단계 번호를 앞에 붙인다.'
 
@@ -520,7 +523,15 @@ export async function main(argv: string[]): Promise<number> {
       process.stderr.write(`ISSUE-ERROR ${id}: ${(e as Error).message}\n`)
     }
   }
-  const result = "op" in call ? writeBoard(file, [call.op]) : readCall(file, call)
+  // 단계 명령이 함께 맞춘 항목 상태. 결과 JSON 은 단계 동작의 것이라 그 앞의 상태가 적혀 있다
+  let settled: string | null = null
+  let result: { code: number; stdout: string; stderr: string }
+  if ("op" in call) {
+    const settles = verb === "step" || verb === "add-step"
+    const written = writeBoard(file, settles ? settledPlan(repo, file, id, call.op) : [call.op])
+    result = written
+    if (settles && written.result.ok) for (const { op } of written.result.outcomes) if (op.kind === "set" && op.status !== undefined) settled = op.status
+  } else result = readCall(file, call)
   if ("op" in call && result.code === 0) noteOtherBoard(repo, file, values.board)
   if (newItem && result.code === 0) {
     try {
@@ -608,8 +619,8 @@ export async function main(argv: string[]): Promise<number> {
   }
   const pending = (view: View, records: ReturnType<typeof unmatchedRecords>) =>
     Object.entries(records[String(view.id)] ?? {})
-      .filter(([pr, entry]) => entry.unpicked || !unmatchedResolved(view.lines.filter((line) => line.number !== null) as { number: number; done: boolean; text: string }[], pr))
-      .map(([pr, entry]) => ({ pr, line: unmatchedLine(String(view.id), pr, entry.unpicked) }))
+      .filter(([pr, entry]) => entry.unpicked || entry.waiting || !unmatchedResolved(view.lines.filter((line) => line.number !== null) as { number: number; done: boolean; text: string }[], pr))
+      .map(([pr, entry]) => ({ pr, line: unmatchedLine(String(view.id), pr, entry) }))
   if (verb === "list") {
     if (values.json) {
       process.stdout.write(result.stdout)
@@ -633,6 +644,7 @@ export async function main(argv: string[]): Promise<number> {
   let view: View
   try {
     view = JSON.parse(result.stdout) as View
+    if (settled !== null) view.status = settled
   } catch {
     process.stderr.write("board.ts 결과를 JSON 으로 읽지 못했다\n")
     return 1
@@ -645,12 +657,12 @@ export async function main(argv: string[]): Promise<number> {
   if (verb === "show") heading = `BOARD ${view.id} ${view.status} ${view.progress ? view.progress.join("/") : "진행률 없음"}${priorityText(view.priority)}`
   else if (verb === "set") heading = `BOARD-SET ${view.id} ${view.status}`
   else if (verb === "add-step") {
-    heading = `BOARD-STEP-ADD ${view.id} ${view.number}`
+    heading = `BOARD-STEP-ADD ${view.id} ${view.number}${settledStatus(view)}`
     if (unreadFeatureStageLine(third))
       process.stderr.write(
         `STEP-FORM-WARN ${view.id} ${view.number}: 기능 단계로 읽지 못하는 줄이다. 기능 단계라면 ${FEATURE_STAGE_FORM}으로 고친다(orch board step ${view.id} ${view.number} text "<글>")\n`,
       )
-  } else heading = `BOARD-STEP ${view.id} ${view.number} ${action}${view.was !== view.status ? ` status=${view.status}` : ""}`
+  } else heading = `BOARD-STEP ${view.id} ${view.number} ${action}${settledStatus(view)}`
   // --on 으로 단계에 직접 건 PR 이면 제외(orch board ignore)를 푼다. 꼬리표는 저장된 줄에서 읽는다
   if (values.on !== undefined) {
     const pr = parseEventTag(view.lines.find((line) => line.number === view.number)?.text ?? "")?.pr
@@ -676,6 +688,26 @@ export async function main(argv: string[]): Promise<number> {
     }
   }
   return 0
+}
+
+const settledStatus = (view: View): string => (view.was !== view.status ? ` status=${view.status}` : "")
+
+// 단계 동작 하나와, 그 결과로 바뀌는 항목 상태를 한 번에 쓰는 계획. 판정은 동기화와 같다(board-activity.ts 의 commandStatus).
+// 상태를 정할 사실을 읽지 못해도 단계는 쓴다. 상태는 다음 동기화가 맞춘다
+function settledPlan(repo: string, file: string, id: string, op: BoardOp): PurePlan {
+  let statusOf: ReturnType<typeof commandStatus>
+  try {
+    statusOf = commandStatus(repo, file, readBoard(file))
+  } catch {
+    return () => [op]
+  }
+  return (board) => {
+    // 받은 보드는 사본이라 여기서 먼저 적용해 본다. 거절될 동작은 저장소가 같은 이유로 거절한다
+    if (!applyOp(op, board).ok) return [op]
+    const item = findItem(board, id)
+    const status = item ? statusOf(item, op.kind === "step" && !op.undo) : null
+    return status && !(op.kind === "step-add" && status === "wait") ? [op, { kind: "set", id, status }] : [op]
+  }
 }
 
 // 사건 꼬리표도 stages 도 없는 항목은 글에 적은 #N 의 PR 이 머지되면 그 단계가 저절로 끝난다(board-sync.ts). 적은 사람이 모르고 지나가지 않게 그 자리에서 알린다.

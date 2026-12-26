@@ -105,6 +105,8 @@
 //       PR 이 MERGED 인 브랜치는 workerState 가 working, ready 가 아니면 남은 터미널만으로 건너뛰지 않는다.
 //       worker 의 Claude 세션 터미널은 일이 끝나도 목록에 남기 때문이다. 그 터미널은 아래에서 닫는다
 //     - --run 을 줬고, 그 경로에 다른 Run 의 worker 터미널이 있다(worktrees.ts 파일 맨 위 설명의 「다른 Run」)
+//     - 링크를 거친 경로처럼 워크트리와 다른 표기의 경로로 열린 터미널이 있고, 그 경로의 worker 행이 그 터미널을 가리키지 않는다.
+//       사용자가 연 것일 수 있어 PR 이 MERGED 여도 닫지 않는다. 터미널의 경로는 모두 실제 경로로 바꿔 비교한다
 //     - 터미널을 닫은 뒤에도 그 경로를 작업 디렉터리로 쓰는 프로세스가 있다. 다음 실행에서 다시 시도한다.
 //       OMC session-end hook worker 는 세지 않는다. 스스로 끝나므로 `remove-worktree.ts` 가 끝날 때까지 기다린다
 //       단, PR 이 MERGED 이고 남은 프로세스가 전부 자식 없는 로그인 셸(Orca 가 worker 를 반납한 뒤 띄운 빈 셸)이고
@@ -149,14 +151,20 @@
 //           정리를 시작할 때 겹친 것을 생성 기록에 적고(noteOverlaps), 적지 못하면 이번 정리는 검증 워크트리와 그 기록을 지우지 않는다. 검증 기록을 읽지 못하면 결과가 없는 것으로 본다
 //           지금 HEAD 가 origin/<기준> 에 들어갔고 VERIFY_MERGED_MS(1시간)가 지났다.
 //           기준 브랜치의 커밋을 비교하려고 방금 만든 워크트리를 지우지 않으려는 시간이다
-//       - 그 경로나 하위 폴더를 작업 디렉터리로 쓰는 프로세스가 없다
+//       - 그 경로나 하위 폴더를 작업 디렉터리로 쓰는 프로세스가 없고, 지우기 직전에 읽은 목록에 그 경로의 Orca 터미널이 없다.
+//         터미널이 모두 닫아도 되는 빈 셸이면 나머지 조건을 다 본 뒤 닫고 처음부터 다시 본다. Orca 가 다시 연 셸 때문에 계속 쌓이지 않게 하려는 것이다.
+//         닫기 직전에 터미널과 프로세스를 다시 읽는다. 다른 것을 조회하는 사이 그 셸에서 명령을 시작했거나 터미널이 더 열렸으면 남긴다.
+//         끝난 것이 확인된 터미널은 열린 것으로 세지 않는다(terminals.ts 의 terminalExited).
+//         닫아도 되는지는 주인 없는 워크트리의 정리(orphan-collect.ts 의 terminalCheck)와 같게 본다: idleShellVerdict 를 통과하고, Orca 가 띄운 셸이고,
+//         마지막 출력이 1시간보다 오래됐고, 살아 있는 dispatch 나 사용자가 가진 터미널이 아니다. 다른 표기의 경로로 열린 터미널은 닫지 않는다
 //       - HEAD 가 기록한 커밋 그대로이거나, 옮겨졌어도 원격 추적 브랜치에 있다. 원격에 없으면 그 커밋을 잃을 수 있어
 //         `orch worktree verify-remove` 처럼 남긴다
 //       - HEAD reflog 에 나온 커밋이 모두 로컬 브랜치나 원격 추적 브랜치에 있다. 워크트리에서 커밋하고 다른 커밋으로 옮겼으면
 //         reflog 만 그 커밋을 가리키고, 워크트리와 함께 사라진다. 처음 만든 커밋은 보지 않는다
 //       - 안쪽에 다른 워크트리가 없다
-//       - 6시간 전에 지우거나 HEAD 가 옮겨졌으면 git 이 추적하는 파일에 변경이 없고, 멈춘 rebase, git am, merge, cherry-pick, revert, bisect 가 없다.
-//         변경을 읽지 못하면 그 이유를 내고 남긴다
+//       - git 이 추적하는 파일에 변경이 없고, 멈춘 rebase, git am, merge, cherry-pick, revert, bisect 가 없다.
+//         변경을 읽지 못하면 그 이유를 내고 남긴다. 만든 지 얼마나 됐든, 셸이 있든 없든 지우기 직전에 본다. 셸이 있으면 닫기 전에도 본다.
+//         그 사이 HEAD 를 옮겼으면 다음 실행에서 다시 본다
 //     같은 경로에 이 정리가 읽은 worker 행이나 띄우기 기록이 있으면 낡은 기록으로 보고 보통 판정을 따른다.
 //     그 밖의 커밋 안 된 변경, 추적하지 않는 파일, 무시된 설정 파일은 막지 않는다. 검증은 의존성 설치와 빌드 산출물을 남기는 것이 보통이고 코드를 고치지 않는다.
 //     출력은 `검증 워크트리를 지울 것 <경로> (기록 <이름>)`, `검증 워크트리 삭제 …`, `남김 검증 워크트리 <경로> (기록 <이름>): <이유>` 다.
@@ -271,17 +279,33 @@ import {
   under,
   worktrees,
 } from "./shared.ts"
-import { HolderLookupError, REAL_HOST, describe, holderPids, holdersOf, onlyIdleShells, sessionEndHooks, stopHolders, waitFree } from "./processes.ts"
+import { HolderLookupError, REAL_HOST, describe, holderPids, holdersOf, onlyIdleShells, sessionEndHooks, startedOutsideOrca, stopHolders, waitFree } from "./processes.ts"
 import { remoteLoss, stoppedWork, unsaved } from "../remove-worktree.ts"
 import type { StepContext, StepResult, StepState } from "./context.ts"
 import type { Verdict } from "../../lib/worker/worker-state.ts"
 import type { WorkerRow } from "../../lib/cleanup/ownership.ts"
 import { allLiveSpecPaths, moveToTrash } from "../../lib/spec/spec.ts"
 import { basename, join } from "node:path"
-import { closeForClosedPr, closeTerminals, externalLaunched, foreignAt, foreignHandles, launchedOwn, liveTerminals, releaseDispatches, takenOverOwn, terminalsAt, workersAt } from "./terminals.ts"
+import {
+  aliasNext,
+  closeForClosedPr,
+  closeTerminals,
+  externalLaunched,
+  foreignAt,
+  foreignHandles,
+  launchedOwn,
+  liveTerminals,
+  releaseDispatches,
+  takenOverOwn,
+  terminalExited,
+  terminalPath,
+  terminalsAt,
+  unprovenAt,
+  workersAt,
+} from "./terminals.ts"
 import { branchTip, deleteRemote, ensureCommit, merged, openHeadReason, openHeadsNow, ownPr, prCandidates, protectedReason, remotePlan, unpushed } from "./prs.ts"
 import type { RemotePlan } from "./prs.ts"
-import { hasCompose } from "./orphan-collect.ts"
+import { RECENT_OUTPUT_MS, hasCompose } from "./orphan-collect.ts"
 import { deleteSpecFiles, liveSpecsAllRuns, specsKept, trashLaunchedSpecs, unsuccessfulKept } from "./specs.ts"
 import { deleteBranch } from "../../lib/cleanup/delete-branch.ts"
 import { finishStarted } from "../../lib/queue/finish-marks.ts"
@@ -295,13 +319,15 @@ import { liveReviewPrs, liveVerify, originBranch, reviewPrState, verifyOriginKep
 import { blocker as ownershipBlocker, LookupError, rowHandles, sessionBase, workerWorktree } from "../../lib/cleanup/ownership.ts"
 import { realPath } from "../../lib/fs.ts"
 import { dockerWorktreeBlocker, finishedReclaims, reclaimCandidates, sharedProjects } from "../../lib/cleanup/docker.ts"
+import { jsonEqual } from "../../core/json.ts"
 import { ConfigError, loadConfig } from "../../lib/config.ts"
 import type { Reclaim } from "../../lib/cleanup/docker.ts"
 import { cwdHolders } from "../../lib/process.ts"
 import { launchWaits } from "../../lib/launch/launch-queue.ts"
 import { relaunchHoldAt } from "../../lib/launch/relaunch-hold.ts"
 import { scriptCommand } from "../../lib/proc.ts"
-import { scriptPath } from "../../lib/commands.ts"
+import { shQuote } from "../../lib/py.ts"
+import { orchWord, scriptPath } from "../../lib/commands.ts"
 import { withNext } from "../../lib/help/next.ts"
 import {
   VERIFY_MERGED_MS,
@@ -425,7 +451,7 @@ async function sweepThrowaway(repo: string, path: string, kind: Throwaway, args:
   if (nestedWorktrees(repo, path).length) return skip("안에 다른 워크트리가 있다")
   const pids = holderPids(path, REAL_HOST)
   if (pids.length) return skip(`그 경로를 쓰는 프로세스 ${pids.length} 개(${describe(pids, REAL_HOST)})`)
-  if (terminalsAt(terminals, path).length) return skip("Orca 터미널이 있다")
+  if (terminalsAt(terminals, path).length) return skip("Orca 터미널이 있다", aliasNext(terminals, path))
   const head = git(path, "rev-parse", "HEAD")
   if (head.code !== 0) return skip("HEAD 를 읽지 못했다")
   if (!onRemote(repo, args.base, head.out)) {
@@ -505,12 +531,60 @@ function verifyUnfinished(repo: string, sha: string, since: number, shared: bool
   return reported.some(({ events }) => verifyingNow(events)) ? `${waiting}. 그 브랜치에 끝나지 않은 검증이 있다` : null
 }
 
-// 기록한 검증 워크트리를 지운다. 조건은 머리 주석의 「기록한 검증 워크트리」 가 정한다
-function sweepRecordedVerify(s: Sweep, path: string, record: VerifyRecord): void {
+// 기록한 검증 워크트리에 열린 터미널과 프로세스를 새로 읽어 닫을 빈 셸 터미널이나 남길 이유를 낸다. 조건은 머리 주석의 「기록한 검증 워크트리」 가 정한다.
+// 터미널의 소유는 verifyShellOwner 가 따로 본다
+function verifyShells(path: string): { close: string[] } | { keep: string; next: string | null } {
+  const kept = (reason: string, next: string | null = null) => ({ keep: reason, next })
+  const terminals = liveTerminals()?.filter((terminal) => !terminalExited(terminal)) ?? null
+  if (terminals === null) return kept("터미널 목록 조회 실패")
+  const here = terminalsAt(terminals, path)
+  const cwds = REAL_HOST.holderCwds(path)
+  const pids = [...cwds.keys()]
+  const using = `그 경로를 쓰는 프로세스 ${pids.length} 개(${describe(pids, REAL_HOST)})`
+  if (!here.length) return pids.length ? kept(using) : { close: [] }
+  const open = `Orca 터미널이 있다(${here.join(", ")})`
+  const unproven = unprovenAt(terminals, path, [])
+  if (unproven.length) return kept(`${open}. 워크트리와 다른 표기의 경로로 열렸고 worker 의 것인지 확인하지 못했다 (${unproven.join(", ")})`, aliasNext(terminals, path))
+  const verdict = idleShellVerdict({ path, terminals, holders: holdersOf(path, REAL_HOST) })
+  if ("keep" in verdict) return kept(`${open}. 닫지 않는 이유: ${verdict.keep}`)
+  const rows = REAL_HOST.psRows()
+  if (pids.length !== here.length || pids.some((pid) => startedOutsideOrca(pid, rows, cwds))) return kept(`${open}. 그 터미널의 것이 아닌 셸이 있다. ${using}`)
+  const outputs = terminals.filter((t) => here.includes(String(t.handle))).map((t) => t.lastOutputAt)
+  if (outputs.some((at) => typeof at !== "number")) return kept(`${open}. 터미널의 마지막 출력 시각을 알 수 없다`)
+  if (outputs.some((at) => Date.now() - Number(at) < RECENT_OUTPUT_MS)) return kept(`${open}. 최근 1시간 안에 출력이 있는 터미널이 있다`)
+  return verdict
+}
+
+// 그 빈 셸 터미널을 살아 있는 worker 나 사용자가 가져 닫으면 안 되는 이유. 닫아도 되면 빈 문자열이다
+async function verifyShellOwner(args: Args, path: string, handles: string[]): Promise<string> {
+  let fresh: WorkerRow[]
+  try {
+    fresh = await args.worktreeWorkers(path)
+  } catch (e) {
+    return `Orca 터미널이 있다(${handles.join(", ")}). dispatch 상태와 터미널 소유 상태 조회 실패 (${(e as Error).message})`
+  }
+  const terminals = handles.map((handle) => ({ handle, worktreePath: path }))
+  const live = workersAt(fresh, path, terminals).filter(isLive)
+  if (live.length) return `살아 있는 dispatch 가 경로를 쓴다 (${live.map((row) => String(row.dispatchId ?? "?")).join(", ")})`
+  return ownershipBlocker(path, new Set(), async () => fresh)
+}
+
+// 그 검증 워크트리에 남은 추적 파일의 변경이나 멈춘 작업. 없으면 null 이다. 읽지 못한 것도 이유로 낸다.
+// 지우다 끊겨 없어진 파일도 변경으로 보이므로 직접 지우는 명령을 함께 알린다. verify-remove 는 HEAD 가 움직였으면 변경이 있을 때 거부한다
+function verifyLeft(repo: string, path: string, name: string, moved: boolean): string | null {
+  const changes = trackedChanges(path)
+  if (changes.kind === "unread") return `git 이 추적하는 파일의 변경을 읽지 못했다 (${changes.line})`
+  if (changes.kind === "clean") return stoppedWork(path)
+  const remove = `${orchWord()} worktree verify-remove --name ${name} --repo ${shQuote(repo)}`
+  return withNext("git 이 추적하는 파일에 변경이 있다", `남길 변경은 커밋해 브랜치에 두거나 옮긴다. 남길 것이 없으면 ${moved ? "변경을 되돌린 뒤 " : ""}${remove} 로 지운다`)
+}
+
+// 기록한 검증 워크트리를 지운다. 조건은 머리 주석의 「기록한 검증 워크트리」 가 정한다. closed 는 빈 셸을 닫고 다시 보는 것이라는 뜻이다
+async function sweepRecordedVerify(s: Sweep, path: string, record: VerifyRecord, closed = false): Promise<void> {
   const { repo, args, log, report, overlaps } = s
   const tag = `기록 ${record.name}`
-  const keep = (reason: string) => {
-    log(`남김 검증 워크트리 ${path} (${tag}): ${reason}`)
+  const keep = (reason: string, next: string | null = null) => {
+    log(withNext(`남김 검증 워크트리 ${path} (${tag}): ${reason}`, next))
     report.skipped.push({ path, reason: `검증 워크트리: ${reason}` })
   }
   const at = Date.parse(record.at)
@@ -525,8 +599,12 @@ function sweepRecordedVerify(s: Sweep, path: string, record: VerifyRecord): void
   const shared = overlaps.paths.has(record.path) || Boolean(record.shared?.includes(head.sha))
   const unfinished = early ? verifyUnfinished(repo, head.sha, since, shared, args.base) : null
   if (unfinished) return keep(unfinished)
-  const pids = holderPids(path, REAL_HOST)
-  if (pids.length) return keep(`그 경로를 쓰는 프로세스 ${pids.length} 개(${describe(pids, REAL_HOST)})`)
+  const seen = verifyShells(path)
+  if ("keep" in seen) return keep(seen.keep, seen.next)
+  if (closed && seen.close.length) return keep(`빈 셸을 닫은 뒤에도 Orca 터미널이 있다(${seen.close.join(", ")})`)
+  // 소유 조회는 오래 걸릴 수 있어 먼저 한다. 그사이 바뀐 것은 아래에서 다시 본다
+  const owner = seen.close.length ? await verifyShellOwner(args, path, seen.close) : ""
+  if (owner) return keep(owner)
   const lost = lostCommit(path, record, head, trustedRefs(repo, args.base))
   if (lost && lost === head.sha && head.moved) return keep(`HEAD 가 만든 커밋 ${record.sha} 에서 원격에 없는 ${head.sha} 로 움직였다`)
   if (lost) return keep(`HEAD 가 거쳐 간 커밋 ${lost} 이 어느 브랜치에도 없다`)
@@ -535,13 +613,24 @@ function sweepRecordedVerify(s: Sweep, path: string, record: VerifyRecord): void
     path,
   )
   if (inner) return keep(`안에 다른 워크트리가 있다(${inner})`)
-  if (early || head.moved) {
-    const changes = trackedChanges(path)
-    if (changes.kind === "unread") return keep(`git 이 추적하는 파일의 변경을 읽지 못했다 (${changes.line})`)
-    if (changes.kind === "dirty") return keep("git 이 추적하는 파일에 변경이 있다")
-    const stopped = stoppedWork(path)
-    if (stopped) return keep(stopped)
+  // 셸을 닫기 전에 본다. 셸이 없으면 아래에서 지우기 직전에 한 번만 본다
+  const left = seen.close.length ? verifyLeft(repo, path, record.name, head.moved) : null
+  if (left) return keep(left)
+  const shells = verifyShells(path)
+  if ("keep" in shells) return keep(shells.keep, shells.next)
+  const opened = shells.close.filter((handle) => !seen.close.includes(handle))
+  if (opened.length) return keep(`확인하는 사이 터미널이 열렸다(${opened.join(", ")})`)
+  closeTerminals(shells.close, args.apply, log, "유휴 셸 터미널")
+  if (args.apply && shells.close.length) {
+    // 닫고 기다리는 사이 커밋이나 터미널이 생길 수 있어 처음부터 다시 본다
+    await waitFree(path, args.wait, args.pollInterval)
+    return sweepRecordedVerify(s, path, record, true)
   }
+  // 겹친 다른 정리가 셸을 닫았거나 사용자가 셸을 끝냈으면 셸이 없어도 그 전에 고친 것이 있을 수 있다. 그래서 나이나 셸과 관계없이 지우기 직전에 언제나 본다.
+  // 커밋하면 변경이 없어지므로 HEAD 를 나중에 읽는다
+  const late = verifyLeft(repo, path, record.name, head.moved)
+  if (late) return keep(late)
+  if (!jsonEqual(verifyHead(path, record), head)) return keep("확인하는 사이 HEAD 를 옮겼다")
   if (!args.apply) {
     log(`검증 워크트리를 지울 것 ${path} (${tag})`)
     planRemoval(report, path)
@@ -645,7 +734,7 @@ async function residueKept(s: Sweep, path: string, terminals: Terminal[]): Promi
     return e.message
   }
   if (pids.length) return `그 경로를 쓰는 프로세스 ${pids.length} 개(${describe(pids, REAL_HOST)})`
-  if (terminalsAt(terminals, path).length) return "Orca 터미널이 있다"
+  if (terminalsAt(terminals, path).length) return withNext("Orca 터미널이 있다", aliasNext(terminals, path))
   try {
     if (!artifactsOnly(path)) return "빌드 산출물(.gradle, build, node_modules) 밖의 파일이 있다. 쓰지 않는 것을 확인했으면 직접 지운다"
   } catch (e) {
@@ -703,7 +792,7 @@ function noPrBlocker(s: Sweep, branch: string, path: string, mine: WorkerRow[], 
     return done.code === 0 && /^\d+$/.test(done.out) ? Number(done.out) : -1
   }
   const local = ahead(`refs/heads/${branch}`)
-  const screens = readScreens(screenHandles(mine, own, new Set(terminalsAt(terminals, path))))
+  const screens = readScreens(screenHandles(mine, own, new Set(terminalsAt(terminals, path))), { past: true })
   const verdict = judge({ rows: mine, pr: "none", ahead: local < 0 ? null : local, screens, own })
   if (verdict.state !== "done") return verdict.reason
   const changes = dirty(path)
@@ -835,7 +924,7 @@ async function sweepWorktree(s: Sweep, path: string, branch: string, listed: Ter
   if (keepQueuedWorktree()) return
   // 살아 있는 dispatch 의 워크트리는 소유 확인과 PR 조회 앞에서 건너뛴다. 워크트리가 많으면 그 조회가 정리 시간을 다 쓴다(머리 주석의 「일하는 중」)
   if (mine.some(isLive)) {
-    const verdict = judge({ rows: mine, screens: readScreens(screenHandles(mine)) })
+    const verdict = judge({ rows: mine, screens: readScreens(screenHandles(mine), { past: true }) })
     if (verdict.state === "taken_over") return keep("사용자 보유 터미널", `남김: 사용자 보유 터미널 (${path}). 근거: ${verdict.reason}`)
     const reason = `살아 있는 worker ${mine
       .filter(isLive)
@@ -929,14 +1018,17 @@ async function sweepWorktree(s: Sweep, path: string, branch: string, listed: Ter
       keep("터미널 목록 조회 실패", `남김 ${path}: 터미널 목록 조회 실패`)
       return false
     }
-    if (current.some((terminal) => typeof terminal.worktreePath === "string" && under(realPath(terminal.worktreePath), target))) {
-      keep("살아 있는 터미널이 있다", `건너뜀 ${path}: 살아 있는 터미널이 있다`)
+    const open = current.filter((terminal) => under(terminalPath(terminal) ?? "", target)).map((terminal) => String(terminal.handle))
+    if (open.length) {
+      keep("살아 있는 터미널이 있다", withNext(`건너뜀 ${path}: 살아 있는 터미널이 있다`, aliasNext(current, path, open)))
       return false
     }
     terminals = current
     return true
   }
   if (orphan && m.ok && !(await checkOrphanUse())) return
+  // 터미널이 worker 의 것인지 볼 행. 아래에서 모든 Run 의 새 행을 더한다
+  let known = mine
   if (!orphan && (m.ok || m.pr?.state === "CLOSED")) {
     let fresh: WorkerRow[]
     try {
@@ -945,6 +1037,7 @@ async function sweepWorktree(s: Sweep, path: string, branch: string, listed: Ter
       return keepDispatchLookupError(e)
     }
     const rows = workersAt(fresh, path, terminals)
+    known = [...mine, ...rows]
     if (keepLiveDispatch(rows)) return
     // 머리 주석의 「남기는 워크트리」 의 끊긴 worker. 터미널을 닫거나 dispatch 를 반납하기 전에 본다
     const held = forced ? null : heldDispatch(rows, { merged: m.pr?.state === "MERGED" })
@@ -1039,9 +1132,15 @@ async function sweepWorktree(s: Sweep, path: string, branch: string, listed: Ter
     return keep(reason, `건너뜀 ${path}: ${reason}. 그 Run 의 코디네이터가 정리한다`)
   }
   const closable = closing ?? []
-  if (!byDone && terminalsAt(terminals, path).some((h) => !closable.includes(h))) {
+  const blocking = byDone ? [] : terminalsAt(terminals, path).filter((h) => !closable.includes(h))
+  if (blocking.length) {
     const reason = "살아 있는 터미널이 있다. 끝난 워크트리(PR MERGED, PR 없이 끝남)가 아니면 터미널을 닫지 않는다"
-    return keep(reason, `건너뜀 ${path}: ${reason}`)
+    return keep(reason, withNext(`건너뜀 ${path}: ${reason}`, aliasNext(terminals, path, blocking)))
+  }
+  const unproven = byDone ? unprovenAt(terminals, path, known) : []
+  if (unproven.length) {
+    const reason = `살아 있는 터미널이 있다. 워크트리와 다른 표기의 경로로 열렸고 worker 의 것인지 확인하지 못했다 (${unproven.join(", ")})`
+    return keep(reason, withNext(`건너뜀 ${path}: ${reason}`, aliasNext(terminals, path, unproven)))
   }
 
   log(`정리 ${path} (${branch}, ${m.why})`)
@@ -1087,6 +1186,7 @@ async function sweepWorktree(s: Sweep, path: string, branch: string, listed: Ter
     return
   }
 
+  let next: string | null = null
   let pids = await waitFree(path, args.wait, args.pollInterval)
   if (pids.length && byDone && onlyIdleShells(pids, REAL_HOST)) {
     // worker 를 반납한 뒤나 워크트리를 화면에서 열 때 Orca 가 띄운 빈 셸이 폴더를 붙잡는다. 터미널과 worker 를 다시 읽어 그 터미널을 닫는다.
@@ -1094,7 +1194,13 @@ async function sweepWorktree(s: Sweep, path: string, branch: string, listed: Ter
     const again = await ownershipBlocker(path, taken, () => args.worktreeWorkers(path))
     if (again) return keep(again, `남김: ${again} (${path})`)
     const listed = liveTerminals() ?? []
-    const verdict = idleShellVerdict({ path, terminals: listed, holders: holdersOf(path, REAL_HOST), claimed: args.foreign ?? new Set() })
+    const unproven = unprovenAt(listed, path, known)
+    next = aliasNext(listed, path, unproven)
+    // idleShellVerdict 는 경로를 글자로 비교하므로 양쪽을 실제 경로로 준다
+    const shells = listed.map((t) => ({ ...t, worktreePath: terminalPath(t) }))
+    const verdict = unproven.length
+      ? { keep: `다른 표기의 경로로 열려 worker 의 것인지 확인하지 못한 터미널 ${unproven.join(", ")}` }
+      : idleShellVerdict({ path: target, terminals: shells, holders: holdersOf(path, REAL_HOST), claimed: args.foreign ?? new Set() })
     if ("close" in verdict) {
       log(`  남은 프로세스 ${pids.length} 개가 유휴 셸뿐이다. Orca 터미널을 닫고 다시 시도한다`)
       closeTerminals(verdict.close, true, log, "유휴 셸 터미널")
@@ -1119,7 +1225,7 @@ async function sweepWorktree(s: Sweep, path: string, branch: string, listed: Ter
   }
   if (pids.length) {
     const reason = `그 경로를 쓰는 프로세스 ${pids.length} 개(${describe(pids, REAL_HOST)})`
-    log(`  건너뜀: ${reason}. 다음 실행에서 다시 시도한다`)
+    log(withNext(`  건너뜀: ${reason}. 다음 실행에서 다시 시도한다`, next))
     report.skipped.push({ path, reason })
     return
   }

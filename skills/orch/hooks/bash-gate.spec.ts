@@ -5,6 +5,8 @@
 // 가짜 orca 는 이 터미널을 worker 로 답하고, GitHub 은 열린 PR 42 를 가진 메모리 모델이다.
 
 import assert from "node:assert/strict"
+import type { spawn } from "node:child_process"
+import { EventEmitter } from "node:events"
 import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs"
 import { join } from "node:path"
 import { after, before, describe, test } from "node:test"
@@ -16,7 +18,7 @@ import { memoryOf } from "../tests/fixtures/github-spec.ts"
 import { makeFixture, probeOf, type Fixture } from "../tests/fixtures/multi-mac.ts"
 import { inProcess } from "../tests/helpers/in-process.ts"
 import { repoRunner } from "../tests/helpers/repo-git.ts"
-import { gate, RULE_LIMIT_MS, type RuleResult, type RunRule } from "./bash-gate.ts"
+import { gate, RULE_LIMIT_MS, type RuleResult, type RunRule, spawnRule } from "./bash-gate.ts"
 import { main as approvalPress } from "./block-approval-press.ts"
 import { main as backgroundWait } from "./block-background-wait.ts"
 import { main as brokenCommitSubject } from "./block-broken-commit-subject.ts"
@@ -315,11 +317,19 @@ describe("bash-gate 의 사전 확인", () => {
 
 // 되풀이하면 규칙이 끝나지 않거나 던지던 글. 시간이 길이의 제곱으로 늘거나 겹마다 두 배가 됐다.
 // unit 이 두 칸이면 앞뒤로 겹친다. count 가 없으면 19만 자가 될 때까지 되풀이한다. 20만 자를 넘으면 사전 확인이 읽지 않고 모든 규칙에 넘긴다
-type Long = { unit: string | [string, string]; count?: number } | { each: (i: number) => string; count: number }
+// around 은 되풀이한 글의 앞뒤에 한 번씩 붙인다
+type Long = { unit: string | [string, string]; count?: number; around?: [string, string] } | { each: (i: number) => string; count: number }
 const of = (...units: (string | [string, string])[]): Long[] => units.map((unit) => ({ unit }))
 const NESTED: Long[] = [...of(["$(", ")"], ["( ", " )"]), { unit: ['sh -c "$(', ')"'], count: 40 }]
 const LONG: Record<string, Long[]> = {
-  "block-cross-mac.ts": of("1", "(", "{", "((", ["} ", " "], "$(cat <<A\n"),
+  "block-cross-mac.ts": [
+    ...of("1", "(", "{", "((", ["} ", " "], "$(cat <<A\n"),
+    { each: (i) => (i === 0 ? "nc -" : "N"), count: 190_000 },
+    { each: (i) => (i === 0 ? "nc -" : "N5"), count: 95_000 },
+    { each: (i) => (i === 0 ? "scp a" : "$"), count: 190_000 },
+    // 줄 끝까지 읽는 정규식은 뒤에 줄바꿈이 있으면 글자마다 다시 읽는다
+    ...["curl --resolve 'a:1:", "curl '", "nc '", "ssh '"].map((head): Long => ({ unit: "%", around: [head, "\nx'"] })),
+  ],
   "block-shared-pr-body.ts": [...of("1"), { each: (i) => (i === 0 ? "gh " : "-R=a "), count: 40 }],
   "block-background-wait.ts": [...of("1", '\\"'), { unit: "orchestration check ", count: 30_000 }],
   "block-git-after-cd.ts": [...of("1", "`", "{ ", "if ", "git -c ", "(a);", ["(a ", ")"]), { unit: "case a in ", count: 60_000 }],
@@ -353,12 +363,13 @@ describe("긴 명령에서 규칙이 끝나는 시간", () => {
     if ("each" in long) return Array.from({ length: count ?? 0 }, (_, i) => long.each(i)).join("")
     const [head, tail] = typeof long.unit === "string" ? [long.unit, ""] : long.unit
     const times = count ?? Math.floor(LENGTH / (head.length + tail.length))
-    return `${head.repeat(times)}${tail === "" ? "" : "x"}${tail.repeat(times)}`
+    const [before, after] = long.around ?? ["", ""]
+    return `${before}${head.repeat(times)}${tail === "" ? "" : "x"}${tail.repeat(times)}${after}`
   }
 
   for (const [file, longs] of Object.entries(LONG))
     for (const long of longs)
-      test(`${file}: ${JSON.stringify("each" in long ? long.each(1) : long.unit)} 을 되풀이해도 제한 시간 안에 짧을 때와 같은 판정을 낸다`, async () => {
+      test(`${file}: ${JSON.stringify("each" in long ? long.each(1) : (long.around?.join(String(long.unit)) ?? long.unit))} 을 되풀이해도 제한 시간 안에 짧을 때와 같은 판정을 낸다`, async () => {
         const { deny, pass } = CASES[file]
         let took = 0
         for (const place of [(text: string) => `${pass[0]}; ${text}`, (text: string) => `${text}\n${deny[0]}`]) {
@@ -426,6 +437,24 @@ describe("bash-gate 의 실패 처리", () => {
     assert.equal(got.code, 1)
     assert.equal(got.stdout, "")
     assert.match(got.stderr, /bad\.ts .*20ms/)
+  })
+
+  // Node 의 spawn 은 파일을 더 열 수 없으면(EMFILE) 던지지 않고 pid 와 파이프가 없는 자식을 돌려준 뒤, 다음 틱에 error 와 close 를 낸다
+  const starved = (() => {
+    const child = new EventEmitter()
+    process.nextTick(() => {
+      child.emit("error", Object.assign(new Error("spawn node EMFILE"), { code: "EMFILE" }))
+      child.emit("close", -24, null)
+    })
+    return child
+  }) as unknown as typeof spawn
+
+  test("파일을 더 열 수 없어 규칙을 띄우지 못하면(EMFILE) 돌리지 못한 규칙으로 알리고, 다른 규칙의 거절은 그대로 낸다", async () => {
+    const run: RunRule = (file, input, signal) => spawnRule(file, input, signal, starved)
+    const stderr = "orch: bad.ts 를 돌리지 못했다: spawn node EMFILE\n"
+    assert.deepEqual(await gate(inputOf("ls"), { rules: rules.slice(0, 1), run }), { code: 1, stdout: "", stderr })
+    const got = await gate(inputOf("ls"), { rules, run: (file, ...rest) => (file === "bad.ts" ? run(file, ...rest) : Promise.resolve(denies)) })
+    assert.deepEqual(got, { code: 0, stdout: denial, stderr })
   })
 })
 

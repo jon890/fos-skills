@@ -2,7 +2,8 @@
 
 import assert from "node:assert/strict"
 import { describe, test } from "node:test"
-import { isFinished, isLive, judge, screenHandles } from "./worker-state.ts"
+import { withRun } from "../proc.ts"
+import { heldDispatch, heldDispatches, heldSince, isFinished, isLive, judge, readScreens, screenHandles, unsuccessfulEnd } from "./worker-state.ts"
 import type { ScreenState } from "../../core/screen.ts"
 
 type Row = Record<string, unknown>
@@ -29,6 +30,38 @@ describe("행의 분류", () => {
     for (const status of ["completed", "failed", "canceled"]) assert.ok(isFinished(row({ dispatchStatus: status, workerState: "fenced" })))
     assert.ok(isFinished(row({ dispatchStatus: "dispatched", workerState: "stopped", terminalState: "released" })))
     assert.ok(!isFinished(row({ dispatchStatus: "dispatched", workerState: "stopped" })))
+  })
+
+  test("worker 상태가 아직 비어 있어도 배정이 진행 중이면 살아 있는 것으로 본다", () => {
+    for (const status of ["pending", "dispatched", "running"]) {
+      assert.ok(isLive(row({ dispatchStatus: status, workerState: null })), status)
+      assert.ok(!isFinished(row({ dispatchStatus: status, workerState: null })), status)
+    }
+  })
+
+  test("배정이 끝났다고 적혔어도 worker 가 일하는 중이면 끝난 것으로 보지 않는다", () => {
+    for (const status of ["completed", "failed", "canceled"]) {
+      for (const worker of ["working", "ready"]) assert.ok(!isFinished(row({ dispatchStatus: status, workerState: worker })), `${status}/${worker}`)
+    }
+    assert.ok(!isFinished(row({ dispatchStatus: "dispatched", workerState: "ready", terminalState: "released" })))
+  })
+
+  test("배정 상태와 worker 상태 가운데 하나만 끝났다고 적혀도 끝난 것으로 본다", () => {
+    for (const status of ["completed", "failed", "canceled"]) assert.ok(isFinished(row({ dispatchStatus: status, workerState: null })), status)
+    for (const worker of ["succeeded", "fenced"]) assert.ok(isFinished(row({ dispatchStatus: null, workerState: worker })), worker)
+  })
+
+  test("worker 가 실패로 사라진 진행 중 배정은 살아 있지도 끝나지도 않은 것으로 본다", () => {
+    const gone = row({ dispatchStatus: "dispatched", workerState: "failed" })
+    assert.deepEqual([isLive(gone), isFinished(gone)], [false, false])
+  })
+
+  test("터미널을 반납한 배정은 어느 칸에 적혔든 살아 있지 않고 끝난 것으로 본다", () => {
+    for (const released of [
+      row({ dispatchStatus: "dispatched", workerState: null, terminalState: "released" }),
+      row({ dispatchStatus: "dispatched", workerState: null }, { releaseState: "released" }),
+    ])
+      assert.deepEqual([isLive(released), isFinished(released)], [false, true])
   })
 })
 
@@ -71,6 +104,22 @@ describe("judge", () => {
 
   test("터미널이 없으면(화면이 없으면) 옛 소유 표시로 붙잡지 않는다", () => {
     assert.equal(judge({ rows: [row({}, takeover)], pr: { state: "MERGED" } }).state, "done")
+  })
+
+  test("행의 두 터미널 가운데 하나만 확인됐어도 그 터미널로 판정한다", () => {
+    // 터미널을 다시 만들면 두 칸의 handle 이 다르다
+    for (const [agentTerminalHandle, terminalHandle] of [
+      ["term_a", "term_b"],
+      ["term_b", "term_a"],
+    ]) {
+      const label = `${agentTerminalHandle}/${terminalHandle}`
+      const live = row({ dispatchStatus: "dispatched", workerState: "ready", agentTerminalHandle }, { ...takeover, terminalHandle })
+      assert.equal(judge({ rows: [live], own: new Set(["term_a"]) }).state, "working", label)
+      assert.equal(judge({ rows: [live], screens: screens("working") }).state, "working", label)
+      const ended = row({ agentTerminalHandle }, { ...takeover, terminalHandle })
+      assert.equal(judge({ rows: [ended], pr: { state: "MERGED" }, screens: screens("idle") }).state, "taken_over", label)
+      assert.deepEqual(screenHandles([ended], new Set(), new Set(["term_a"])), ["term_a"], label)
+    }
   })
 
   test("끝난 dispatch 라도 화면이 작업 중이면 일하는 중이다", () => {
@@ -131,5 +180,60 @@ describe("screenHandles", () => {
     assert.deepEqual(screenHandles(rows), ["term_1"])
     assert.deepEqual(screenHandles(rows, new Set(), new Set(["term_3"])), ["term_1", "term_3"])
     assert.deepEqual(screenHandles(rows, new Set(["term_1"])), [])
+  })
+})
+
+describe("끊긴 dispatch 고르기", () => {
+  const failed = (dispatchId: string, detail: string, over: Row = {}) => row({ dispatchId, dispatchStatus: "failed", workerState: "failed", projection: { stage: { detail } }, ...over })
+
+  test("같은 Run 에서 다시 띄운 worker 가 살아 있거나 일을 마쳤으면 앞의 끊김으로 붙잡지 않는다", () => {
+    const lost = failed("ctx_old", "terminal_missing", { runId: "run_a" })
+    for (const latest of [row({ dispatchId: "ctx_new", dispatchStatus: "running", workerState: "working", runId: "run_a" }), row({ dispatchId: "ctx_new", runId: "run_a" })]) {
+      assert.equal(heldDispatch([latest, lost]), null)
+      assert.deepEqual(heldDispatches([latest, lost]), [])
+    }
+  })
+
+  test("Run 여럿에서 끊긴 worker 를 Run 마다 가장 최근 것으로 모두 낸다", () => {
+    const rows = [
+      failed("ctx_a2", "terminal_missing", { runId: "run_a" }),
+      failed("ctx_a1", "process_exited", { runId: "run_a" }),
+      row({ dispatchId: "ctx_b", runId: "run_b" }),
+      failed("ctx_c", "process_exited", { runId: "run_c" }),
+    ]
+    assert.deepEqual(
+      heldDispatches(rows).map((held) => held.dispatch),
+      ["ctx_a2", "ctx_c"],
+    )
+  })
+
+  test("다시 띄워 성공한 Run 의 앞선 실패는 성공하지 못한 끝으로 보지 않고, 취소도 실패와 같이 찾는다", () => {
+    const again = [row({ dispatchId: "ctx_new", runId: "run_a" }), failed("ctx_old", "process_stopped", { runId: "run_a" })]
+    assert.equal(unsuccessfulEnd(again), null)
+    const canceled = row({ dispatchId: "ctx_c", runId: "run_b", dispatchStatus: "canceled", workerState: "stopped" })
+    assert.equal(unsuccessfulEnd([...again, canceled])?.dispatch, "ctx_c")
+  })
+
+  test("반납을 마친 시각이 없거나 읽히지 않으면 반납을 요청한 시각을 쓰고, 둘 다 없으면 모른다고 한다", () => {
+    const releaseRequestedAt = "2026-11-20T01:02:03Z"
+    for (const releaseCompletedAt of [null, "", "모름"]) assert.equal(heldSince(row({}, { releaseCompletedAt, releaseRequestedAt })), Date.UTC(2026, 10, 20, 1, 2, 3), String(releaseCompletedAt))
+    assert.equal(heldSince(row({}, { releaseCompletedAt: "모름" })), null)
+  })
+})
+
+describe("readScreens", () => {
+  test("읽지 못한 터미널은 담지 않고, 하나가 실패해도 나머지 화면은 읽는다", () => {
+    const got = withRun(
+      (argv) => {
+        const handle = argv[argv.indexOf("--terminal") + 1]
+        const body =
+          handle === "term_gone"
+            ? { ok: false, error: { code: "terminal_not_found", message: "없다" } }
+            : { ok: true, result: { terminal: { source: "screen", tail: ["• Working (3s • esc to interrupt)"] } } }
+        return { code: body.ok ? 0 : 1, stdout: JSON.stringify(body), stderr: "", timedOut: false }
+      },
+      () => readScreens(["term_gone", "term_busy"]),
+    )
+    assert.deepEqual([...got], [["term_busy", "working"]])
   })
 })

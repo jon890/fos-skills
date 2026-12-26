@@ -127,7 +127,7 @@ class Usage extends Error {}
 //     REQUEST-SCOPE-NOT-APPLIED        수락한 범위를 계획에 반영했다는 표시가 없다
 //     REQUEST-SCOPE-CONFLICT           같은 제안 ID 의 내용이나 이미 한 답과 다르다
 //     REQUEST-SCOPE-UNKNOWN            없는 제안이다
-//     REQUEST-WORK-REMAINING           연결된 PR, worker, 단계, 후속 작업이 남았거나 보드를 읽지 못했다
+//     REQUEST-WORK-REMAINING           연결된 PR, worker, 단계, 후속 작업이 남았거나 보드나 배포 뒤 할 일 기록을 읽지 못했다
 //     REQUEST-RESULT-REQUIRED          done 에 결과가 없거나, 결과에 머지된 PR 도 요약도 없다
 //     REQUEST-RESULT-UNCONFIRMED       결과의 PR 이나 배포가 기록한 근거와 다르다. done 에서 배포가 unknown 이거나, 배포가 필요한 저장소의 PR 인데 success 가 아니어도 이 코드다
 //     REQUEST-PR-LOOKUP-FAIL           PR 의 머지 여부를 조회하지 못했다. 요청은 그대로다

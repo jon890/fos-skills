@@ -7,14 +7,31 @@ import fs, { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, real
 import { syncBuiltinESMExports } from "node:module"
 import { tmpdir } from "node:os"
 import { dirname, join } from "node:path"
-import { afterEach, beforeEach, describe, mock } from "node:test"
+import { afterEach, beforeEach, describe, mock, type TestContext } from "node:test"
 import { SESSION_ENV } from "../../../../../scripts/run-tests.ts"
 import { fakeCommand, test } from "../../../tests/helpers/command-test.ts"
-import { ageSeconds, dismissQuestion, poll, readDismissed, REPLY_LIMIT, snapshot, unanswered } from "./questions.ts"
+import {
+  ageSeconds,
+  closedReason,
+  dismissedFile,
+  dismissQuestion,
+  liveSendersFor,
+  notifyQuestion,
+  poll,
+  pruneSharedClosed,
+  readDismissed,
+  REPLY_LIMIT,
+  shareClosedQuestion,
+  sharedClosedReason,
+  snapshot,
+  unanswered,
+} from "./questions.ts"
+import { DECISION_ACK } from "../../core/decisions.ts"
 import { clearLimitCheck, recordWorkerLimited } from "../worker/worker-limited.ts"
 import { main as closeQuestion } from "../../question/close-question.ts"
 import { MemoryGitHub } from "../../../tests/fixtures/github-memory-model.ts"
 import { withGitHub } from "../github/port.ts"
+import { currentRunner, withRun, type Runner } from "../proc.ts"
 
 type Json = Record<string, unknown>
 type Replies = {
@@ -30,6 +47,8 @@ type Replies = {
   tasks?: unknown
   inbox?: Record<string, unknown>
   terminals?: unknown
+  truncated?: boolean
+  workers?: unknown
 }
 
 function fakeOrca(argv: string[]) {
@@ -51,7 +70,8 @@ function fakeOrca(argv: string[]) {
   if (sub === "check") return reply(st.peek === undefined ? { messages: [] } : st.peek)
   if (sub === "task-list") return st.taskFail ? { stderr: "tasks offline", code: 1 } : reply({ tasks: st.tasks ?? [] })
   if (sub === "inbox") return reply({ messages: st.inbox?.[option("--terminal")] ?? [] })
-  if (argv[0] === "terminal" && sub === "list" && st.terminals) return reply({ terminals: st.terminals })
+  if (argv[0] === "terminal" && sub === "list" && st.terminals) return reply({ terminals: st.terminals, truncated: st.truncated })
+  if (sub === "worker-list" && st.workers) return reply({ workers: st.workers })
   return {}
 }
 
@@ -162,6 +182,51 @@ test("두 명령이 함께 질문을 닫아도 서로의 기록을 덮지 않는
   }
   assert.equal(waiting, false)
   assert.deepEqual(readDismissed(), { q_mine: "dispatch_inactive", q_other: "answer_conflict" })
+})
+
+describe("닫은 질문 기록을 읽지 못하면", () => {
+  const close = (t: TestContext) => {
+    const [log, error] = [t.mock.method(console, "log", () => {}), t.mock.method(console, "error", () => {})]
+    const code = closeQuestion(["--id", "c", "--reason", "z"])
+    return { code, out: log.mock.calls.map((c) => String(c.arguments[0])), err: error.mock.calls.map((c) => String(c.arguments[0])).join("\n") }
+  }
+
+  for (const [name, raw] of [
+    ["끝이 잘렸으면", '{"a":"x","b":"y"'],
+    ["비었으면", ""],
+    ["객체가 아니면", '["a","b"]'],
+  ]) {
+    test(`파일이 ${name} 덮어쓰지 않고, 닫는 명령은 이유를 알리고 1 로 끝난다`, (t) => {
+      mkdirSync(dirname(dismissedFile()), { recursive: true })
+      writeFileSync(dismissedFile(), raw)
+      const got = close(t)
+      assert.equal(readFileSync(dismissedFile(), "utf8"), raw)
+      assert.deepEqual([got.code, got.out], [1, []])
+      assert.match(got.err, /닫은 질문 기록을 읽지 못해 .*questions-dismissed\.json/)
+    })
+  }
+
+  test("읽기만 실패해도 앞 기록을 그대로 두고, 다시 읽히면 이어서 적는다", (t) => {
+    dismissQuestion("a", "x")
+    const { readFileSync: read } = fs
+    const denied = t.mock.method(fs, "readFileSync", (...args: Parameters<typeof read>) => {
+      if (args[0] === dismissedFile()) throw Object.assign(new Error("EACCES: permission denied"), { code: "EACCES" })
+      return read(...args)
+    })
+    syncBuiltinESMExports()
+    let got
+    try {
+      got = close(t)
+    } finally {
+      denied.mock.restore()
+      syncBuiltinESMExports()
+    }
+    assert.deepEqual([got.code, got.out], [1, []])
+    assert.match(got.err, /EACCES/)
+    assert.deepEqual(readDismissed(), { a: "x" })
+    dismissQuestion("c", "z")
+    assert.deepEqual(readDismissed(), { a: "x", c: "z" })
+  })
 })
 
 test("해제된 dispatch 와 끝난 Task 는 답변 메일함을 읽기 전에 뺀다", () => {
@@ -765,4 +830,376 @@ test("오랫동안 조회하지 않은 종료 근거만 정리하고 계속 관�
     if (previous === undefined) delete process.env.ORCH_MACHINE_DIR
     else process.env.ORCH_MACHINE_DIR = previous
   }
+})
+
+// stderr 에 나온 줄을 모은다. 테스트가 끝나면 되돌린다
+function stderrOf(t: TestContext): () => string {
+  const write = t.mock.method(process.stderr, "write", () => true)
+  return () => write.mock.calls.map((call) => String(call.arguments[0])).join("")
+}
+
+function mailboxes(): string[] {
+  return calls()
+    .filter((args) => args[0] === "inbox")
+    .map((args) => args[args.indexOf("--terminal") + 1])
+}
+
+const ids = (rows: Json[]) => rows.map((m) => m.id)
+
+describe("답을 기다리는 질문을 잃지 않는다", () => {
+  test("결정 질문에 「사용자에게 올렸다」 고만 답했으면 미답변으로 남고, 사용자 답이 가면 빠진다", () => {
+    const decision = message("q", "question", { body: "결정: 어느 안으로 할까" })
+    const ack = answer("q", { id: "ack", body: DECISION_ACK })
+    fake({ all: { messages: [decision] }, inbox: { "dispatch:d": [ack] } })
+    const held = snapshot("r")
+    assert.deepEqual([ids(held.pending), [...held.acknowledged]], [["q"], ["q"]])
+    fake({ all: { messages: [decision] }, inbox: { "dispatch:d": [answer("q", { body: "A안으로 한다" }), ack] } })
+    assert.deepEqual(snapshot("r").pending, [])
+    // 결정이 아닌 질문에 같은 글로 답했으면 그 글이 답이다
+    fake({ all: { messages: [message("q")] }, inbox: { "dispatch:d": [ack] } })
+    const plain = snapshot("r")
+    assert.deepEqual([plain.pending, [...plain.acknowledged]], [[], []])
+  })
+
+  test("현재 Run 이 없으면 질문이 없다고 답하지 않고 오류를 낸다", () => {
+    fake({})
+    assert.throws(() => snapshot(), /현재 Run 이 없다/)
+    assert.deepEqual(calls(), [["run-current"]])
+  })
+
+  test("최근 질문이나 읽지 않은 질문이 100건이면 더 오래된 질문이 빠질 수 있다고 알린다", (t) => {
+    const many = (count: number) => ({ messages: Array.from({ length: count }, (_, i) => message(`q${i}`)) })
+    const stderr = stderrOf(t)
+    fake({ all: many(99), peek: many(99) })
+    snapshot("r")
+    assert.equal(stderr(), "")
+    for (const state of [{ all: many(100) }, { peek: many(100) }]) {
+      const before = stderr().length
+      fake(state)
+      snapshot("r")
+      assert.match(stderr().slice(before), /더 오래된 미답변은 빠질 수 있다/)
+    }
+  })
+
+  test("dispatch 를 모르는 완료 보고가 와도 dispatch 없이 온 다른 맥의 질문은 남는다", () => {
+    const q = message("q", "question", { from_handle: "term_peer on peer-mac" })
+    fake({ all: { messages: [q] } })
+    assert.deepEqual(ids(snapshot("r", { done: [message("done", "worker_done", { from_handle: "term_w" })] }).pending), ["q"])
+  })
+
+  test("dispatch 가 없는 질문은 있지도 않은 dispatch 메일함을 읽지 않는다", () => {
+    fake({ all: { messages: [message("q", "question", { from_handle: "term_peer on peer-mac" })] } })
+    snapshot("r")
+    assert.deepEqual(mailboxes(), ["term_peer on peer-mac"])
+  })
+
+  test("끝난 dispatch 의 전달 실패 알림만 빼고 같은 Run 의 다른 질문은 남긴다", () => {
+    const notice = message("msg_undelivered_1", "escalation", { from_handle: "term_w", payload: { dispatchId: "ended" } })
+    const state = { all: { messages: [message("q"), notice] } }
+    fake({ ...state, workers: [{ dispatchId: "ended", dispatchStatus: "completed" }] })
+    assert.deepEqual(ids(snapshot("r").pending), ["q"])
+    // 아직 도는 dispatch 이거나 worker 목록을 읽지 못했으면 끝났는지 몰라 알림도 남긴다
+    for (const extra of [{ workers: [{ dispatchId: "ended", dispatchStatus: "running" }] }, {}]) {
+      fake({ ...state, ...extra })
+      assert.deepEqual(ids(snapshot("r").pending), ["q", "msg_undelivered_1"])
+    }
+  })
+
+  test("보낸 터미널과 dispatch 가운데 한 메일함만 한도에 닿아도 답이 없다고 단정하지 않는다", () => {
+    const q = message("q", "question", { from_handle: "term_w", dispatch_id: "d" })
+    const full = Array.from({ length: REPLY_LIMIT }, (_, i) => message(`other${i}`, "status"))
+    for (const handle of ["term_w", "dispatch:d"]) {
+      fake({ all: { messages: [message("first", "question", { from_handle: "dispatch:open" }), q] }, inbox: { [handle]: full } })
+      assert.throws(() => snapshot("r"), /답변 기록 한도/, handle)
+    }
+  })
+
+  test("권한 요청의 결과는 메일을 소비하지 않고 읽어, 결과가 없는 요청만 남긴다", () => {
+    const request = (id: string) => message(id, "escalation", { payload: { dispatchId: "d", approval: { approvalId: `apr_${id}`, state: "open" } } })
+    fake({
+      all: { messages: [request("a"), request("b")] },
+      statuses: [message("result", "status", { payload: { approval: { approvalId: "apr_a", state: "answered" } } })],
+    })
+    assert.deepEqual(ids(snapshot("r").pending), ["b"])
+    // --all 이나 --peek 없이 부르면 코디네이터가 받을 메일을 소비한다
+    assert.deepEqual(
+      calls().filter((args) => args.at(-1) === "status"),
+      [["check", "--run", "r", "--all", "--types", "status"]],
+    )
+  })
+})
+
+describe("한도에 걸린 dispatch 의 경보", () => {
+  const at = Date.parse("2026-12-01T13:00:00Z")
+  const alert = (id: string, resetsAt?: string) =>
+    message(id, "escalation", { payload: { dispatchId: "d", stopReason: "errored", ...(resetsAt ? { failureKind: "usageLimitReached", resetsAt } : {}) } })
+  const limited = (when: number) => recordWorkerLimited(when, { run: "r", provider: "claude", dispatch: "d" })
+
+  test("한도 기록을 읽지 못하면 경보를 빼지 않고 질문으로 센다", (t) => {
+    mkdirSync(join(tmp, "machine"), { recursive: true })
+    writeFileSync(join(tmp, "machine", "worker-limited.json"), "{")
+    const stderr = stderrOf(t)
+    fake({ all: { messages: [alert("msg_stop_a"), message("q")] } })
+    const got = snapshot("r", { now: at })
+    assert.deepEqual([ids(got.pending), got.limited], [["msg_stop_a", "q"], []])
+    assert.match(stderr(), /한도 기록을 읽지 못해/)
+  })
+
+  test("경보마다 풀리는 시각이 다르면 온 순서와 상관없이 가장 늦은 시각까지 뺀다", () => {
+    limited(at - 60_000)
+    const [early, late] = [alert("msg_stop_early", "2026-12-01T12:30:00Z"), alert("msg_stop_late", "2026-12-01T14:00:00Z")]
+    for (const messages of [
+      [early, late],
+      [late, early],
+    ]) {
+      fake({ all: { messages } })
+      assert.deepEqual(snapshot("r", { now: at }).pending, [])
+    }
+  })
+
+  test("풀리는 시각이 읽지 않은 경보에만 있어도 그 시각이 지나면 멈춤 보고를 다시 센다", () => {
+    limited(at - 60_000)
+    fake({ all: { messages: [alert("msg_stop_a")] }, peek: { messages: [alert("msg_stop_b", "2026-12-01T12:59:00Z")] } })
+    assert.deepEqual(ids(snapshot("r", { now: at }).pending), ["msg_stop_a", "msg_stop_b"])
+  })
+
+  test("한도에 걸린 dispatch 의 권한 요청은 미답변으로 남기고, 한도로 멈춘 보고만 뺀다", () => {
+    limited(at - 60_000)
+    const request = message("msg_stop_ask", "escalation", {
+      subject: "Worker is waiting for permission",
+      payload: JSON.stringify({ dispatchId: "d", stopReason: "needs-input", approval: { approvalId: "apr_a", state: "open" } }),
+    })
+    const messages = [alert("msg_stop_limit", "2026-12-01T14:00:00Z"), alert("msg_stop_errored"), request]
+    fake({ all: { messages } })
+    const open = snapshot("r", { now: at })
+    assert.deepEqual([ids(open.pending), open.limited.map((m) => m.id)], [["msg_stop_ask"], ["msg_stop_limit", "msg_stop_errored"]])
+    // 답한 권한 요청은 한도와 상관없이 다시 알리지 않는다
+    fake({ all: { messages }, statuses: [message("result", "status", { payload: { approval: { approvalId: "apr_a", state: "answered" } } })] })
+    assert.deepEqual(snapshot("r", { now: at }).pending, [])
+  })
+
+  test("시각을 주지 않은 조회도 24시간이 지난 한도 기록으로 멈춤 보고를 빼지 않는다", () => {
+    limited(Date.now() - 25 * 60 * 60 * 1000)
+    fake({ all: { messages: [alert("msg_stop_a")] } })
+    assert.deepEqual(ids(snapshot("r").pending), ["msg_stop_a"])
+  })
+
+  test("질문 알림은 받은 시각으로 한도가 풀렸는지 정한다", () => {
+    limited(at - 60_000)
+    fake({ all: { messages: [alert("msg_stop_a", "2026-12-01T14:00:00Z")] } })
+    const noticed = (now: number) => poll("r", plainFile(seenFile()), now / 1000, 600).notices.map((n) => n.message.id)
+    assert.deepEqual(noticed(at), [])
+    assert.deepEqual(noticed(at + 60 * 60 * 1000), ["msg_stop_a"])
+  })
+})
+
+describe("질문 터미널이 살아 있는지", () => {
+  const asked = [message("q", "question", { from_handle: "term_w" })]
+  const line = () => poll("r", plainFile(join(tmp, "seen.json")), 1000, 0).notices[0].line
+
+  test("잘린 터미널 목록에 없다고 질문을 닫으라고 안내하지 않는다", () => {
+    const terminals = [{ handle: "term_other" }]
+    fake({ all: { messages: asked }, terminals, truncated: true })
+    assert.doesNotMatch(line(), /orch question close/)
+    fake({ all: { messages: asked }, terminals })
+    assert.match(line(), /orch question close q /)
+  })
+
+  test("연결이 끊긴 터미널이 보낸 질문은 닫는 명령을 안내한다", () => {
+    fake({ all: { messages: asked }, terminals: [{ handle: "term_w", connected: false }] })
+    assert.match(line(), /orch question close q /)
+  })
+
+  test("터미널 목록을 읽지 못하면 질문이 여럿이어도 한 틱에 한 번만 읽는다", () => {
+    const listed = () => requests.filter((args) => args[0] === "terminal").length
+    fake({ all: { messages: ["a", "b"].map((id) => message(id, "question", { from_handle: `term_${id}` })) } })
+    assert.equal(poll("r", plainFile(seenFile()), 1000, 600).notices.length, 2)
+    assert.equal(listed(), 1)
+  })
+
+  test("이 맥의 터미널이 보낸 질문이 섞여 있을 때만 살아 있는 터미널을 읽는다", () => {
+    fake({ terminals: [{ handle: "term_w" }] })
+    const others = [message("a"), message("b", "question", { from_handle: "term_peer on peer-mac" })]
+    assert.equal(liveSendersFor(others), null)
+    assert.deepEqual(requests, [])
+    assert.deepEqual(liveSendersFor([...others, ...asked]), new Set(["term_w"]))
+  })
+})
+
+test("질문은 온 순서대로 알리고, 같은 시각이면 id 순으로 알린다", () => {
+  const at = (id: string, minute: number) => message(id, "question", { created_at: `2026-01-01T00:0${minute}:00Z`, from_handle: `dispatch:${id}` })
+  const questions = [at("a", 3), at("d", 2), at("b", 1), at("c", 2)]
+  for (const messages of [questions, [...questions].reverse()]) {
+    fake({ all: { messages } })
+    assert.deepEqual(
+      poll("r", plainFile(seenFile()), 1000, 0).notices.map((n) => n.message.id),
+      ["b", "c", "d", "a"],
+    )
+  }
+})
+
+test("이벤트 설정이 깨져 worker-question 을 내지 못해도 질문 감시를 멈추지 않는다", async (t) => {
+  mkdirSync(join(tmp, ".git"))
+  mkdirSync(join(tmp, ".orch/hooks"), { recursive: true })
+  writeFileSync(join(tmp, ".orch/hooks/worker-question.ts"), "")
+  writeFileSync(join(tmp, ".orch/config.json"), "{")
+  const stderr = stderrOf(t)
+  // 원격의 기본 브랜치를 모르는 저장소다. 나머지 git 호출은 바깥 실행기가 답한다
+  const outer = currentRunner()
+  const noBase: Runner = (argv, opts) => (argv.includes("symbolic-ref") ? { code: 1, stdout: "", stderr: "", timedOut: false } : outer(argv, opts))
+  await withRun(noBase, () => notifyQuestion({ line: "", message: message(), reminder: false }, tmp, "r", "watch-questions"))
+  assert.match(stderr(), /^watch-questions: worker-question 을 내지 못했다: ./m)
+})
+
+describe("closedReason 은 끝난 근거가 모두 확인된 질문만 닫는다", () => {
+  const [head, newer] = ["a".repeat(40), "b".repeat(40)]
+  const q = message("q", "question", { task_id: "task", dispatch_id: "old", from_handle: "term_old" })
+  const worktree = "/work/feature"
+  const row = { dispatchId: "old", taskId: "task", dispatchStatus: "completed", resource: { worktreeId: `repo::${worktree}` } }
+  const ready = (pr: number, extra: Json = {}) => message(`ready${pr}`, "merge_ready", { task_id: "task", dispatch_id: "old", subject: `준비됨 #${pr}, head ${head}`, ...extra })
+  const base = () => ({ rows: { ok: true as const, rows: [row] as Json[] }, reports: [] as Json[], branches: new Map([["feature", worktree]]), launches: new Map() })
+  const judge = (prs: Record<string, Json>, lookup: Parameters<typeof closedReason>[3], question = q) => withGitHub(new MemoryGitHub({ prs }), () => closedReason(question, "r", tmp, lookup))
+  const merged = { state: "MERGED", headRefOid: head, headRefName: "feature" }
+
+  test("worker 목록을 읽지 못하면 닫지 않고, 읽으면 끝난 dispatch 의 질문을 닫는다", () => {
+    const { rows: _, ...unread } = base()
+    fake({})
+    assert.equal(judge({ 1: merged }, { ...unread }), null)
+    fake({ workers: [row] })
+    assert.match(judge({ 1: merged }, { ...unread }) ?? "", /branch feature, PR #1 MERGED/)
+  })
+
+  test("준비 보고는 메일을 소비하지 않고 읽고, 읽지 못하면 오류 대신 질문을 남긴다", () => {
+    const { reports: _, ...unread } = { ...base(), branches: new Map<string, string>() }
+    fake({ all: { messages: [ready(1)] } })
+    assert.match(judge({ 1: merged }, { ...unread }) ?? "", /PR #1 MERGED/)
+    assert.deepEqual(calls(), [["check", "--run", "r", "--all", "--types", "status,question,merge_ready"]])
+    fake({ checkSeq: ["fail"] })
+    assert.equal(judge({ 1: merged }, { ...unread }), null)
+  })
+
+  test("준비 보고를 읽지 못하면 브랜치의 PR 이 끝났어도 닫지 않고, 읽었는데 보고가 없을 때만 브랜치로 닫는다", () => {
+    const { reports: _, ...unread } = base()
+    // 끝난 dispatch 의 브랜치에는 닫힌 PR #1 이 있고, 같은 Task 를 다시 맡은 dispatch 는 열린 PR #2 를 알렸다
+    const prs = { 1: { ...merged, state: "CLOSED" }, 2: { ...merged, state: "OPEN", headRefName: "retry" } }
+    fake({ all: { messages: [ready(2, { dispatch_id: "new" })] } })
+    assert.equal(judge(prs, { ...unread }), null)
+    for (const failed of [{ checkSeq: ["fail"] }, { all: { messages: null } }]) {
+      fake(failed)
+      const lookup = { ...unread }
+      assert.equal(judge(prs, lookup), null)
+      // 같은 틱의 다음 질문도 실패한 조회를 「보고가 없다」 로 읽지 않는다
+      assert.equal(judge(prs, lookup), null)
+    }
+    fake({})
+    assert.match(judge(prs, { ...unread }) ?? "", /branch feature, PR #1 CLOSED$/)
+  })
+
+  test("준비됨으로 알린 PR 이 여럿이면 하나라도 열려 있거나 읽지 못할 때 질문을 남긴다", () => {
+    const lookup = () => ({ ...base(), reports: [ready(1), ready(2)] })
+    assert.equal(judge({ 1: merged, 2: { ...merged, state: "OPEN" } }, lookup()), null)
+    assert.equal(judge({ 1: merged }, lookup()), null)
+    assert.match(judge({ 1: merged, 2: { ...merged, state: "CLOSED" } }, lookup()) ?? "", /PR #1 MERGED, #2 CLOSED$/)
+  })
+
+  test("준비됨 뒤 커밋을 더한 PR 은 알린 커밋이 그 PR 에 있을 때만 근거로 쓴다", () => {
+    const lookup = () => ({ ...base(), reports: [ready(1)] })
+    assert.match(judge({ 1: { ...merged, headRefOid: newer, commits: [{ oid: head }, { oid: newer }] } }, lookup()) ?? "", /PR #1 MERGED/)
+    assert.equal(judge({ 1: { ...merged, headRefOid: newer, commits: [{ oid: newer }] } }, lookup()), null)
+  })
+
+  test("어느 dispatch 가 보냈는지 모르는 준비 보고로 질문을 닫지 않는다", () => {
+    const reports = [ready(1, { dispatch_id: undefined, from_handle: "term_x" })]
+    assert.equal(judge({ 1: merged }, { ...base(), branches: new Map<string, string>(), reports }), null)
+  })
+
+  test("브랜치에 PR 이 없거나 열린 PR 이 하나라도 있으면 질문을 남긴다", () => {
+    assert.equal(judge({}, base()), null)
+    assert.equal(judge({ 1: merged, 2: { ...merged, state: "OPEN" } }, base()), null)
+    assert.match(judge({ 1: merged, 2: { ...merged, state: "CLOSED" } }, base()) ?? "", /branch feature, PR #1 MERGED, #2 CLOSED$/)
+  })
+
+  test("띄운 뒤 브랜치가 바뀐 워크트리는 옛 브랜치의 끝난 PR 로 닫지 않는다", () => {
+    const launches = new Map([["old", { dispatch: "old", worktree, branch: "before", terminal: null, run: "r" }]])
+    assert.equal(judge({ 1: { ...merged, headRefName: "before" }, 2: { ...merged, state: "OPEN" } }, { ...base(), launches }), null)
+  })
+
+  test("Orca 가 자원을 비운 옛 dispatch 는 띄우기 기록의 워크트리와 브랜치로 확인한다", () => {
+    const rows = { ok: true as const, rows: [{ ...row, resource: null }] }
+    const lookup = (launch: Json) => ({
+      ...base(),
+      rows,
+      branches: new Map<string, string>(),
+      launches: new Map([["old", { dispatch: "old", worktree, branch: "feature", terminal: null, run: "r", ...launch }]]),
+    })
+    assert.match(judge({ 1: merged }, lookup({})) ?? "", /branch feature, PR #1 MERGED/)
+    // Run 을 적지 않던 옛 기록은 받고, 다른 Run 의 기록은 근거로 쓰지 않는다
+    assert.match(judge({ 1: merged }, lookup({ run: null })) ?? "", /branch feature, PR #1 MERGED/)
+    assert.equal(judge({ 1: merged }, lookup({ run: "other" })), null)
+  })
+
+  test("띄우기 기록의 워크트리가 worker 행과 다르면 그 기록의 브랜치로 닫지 않는다", () => {
+    const launches = new Map([["old", { dispatch: "old", worktree: "/work/another", branch: "feature", terminal: null, run: "r" }]])
+    assert.equal(judge({ 1: merged }, { ...base(), branches: new Map<string, string>(), launches }), null)
+  })
+
+  test("브랜치 없는 옛 기록의 워크트리를 읽지 못한 것은 지워진 것으로 보지 않는다", () => {
+    writeFileSync(join(tmp, "file"), "")
+    const blocked = join(tmp, "file", "feature")
+    const rows = { ok: true as const, rows: [{ ...row, resource: { worktreeId: `repo::${blocked}` } }] }
+    const launches = new Map([["old", { dispatch: "old", worktree: blocked, terminal: null, run: "r" }]])
+    assert.equal(judge({}, { ...base(), rows, branches: new Map<string, string>(), launches }), null)
+  })
+})
+
+describe("공유한 종료 근거", () => {
+  const directory = () => join(tmp, "machine", "questions-closed")
+  const DAY = 24 * 60 * 60 * 1000
+  const aged = (file: string, at: number) => utimesSync(file, new Date(at), new Date(at))
+
+  test("닫힌 질문은 답변 메일함을 읽지 않고 빼며, 읽기 전용 조회는 보존 기간을 늘리지 않는다", () => {
+    shareClosedQuestion("r", "q", "PR merged")
+    const file = join(directory(), readdirSync(directory())[0])
+    const old = Date.parse("2026-01-01T00:00:00Z")
+    aged(file, old)
+    fake({ all: { messages: [message()] } })
+    assert.deepEqual(snapshot("r", { refreshClosed: false }).pending, [])
+    assert.equal(fs.statSync(file).mtimeMs, old)
+    assert.deepEqual(snapshot("r").pending, [])
+    assert.ok(fs.statSync(file).mtimeMs > old)
+    assert.deepEqual(mailboxes(), [])
+  })
+
+  test("보존 시각을 고치지 못해도 닫힌 질문을 다시 알리지 않는다", (t) => {
+    shareClosedQuestion("r", "q", "PR merged")
+    const failing = t.mock.method(fs, "utimesSync", () => {
+      throw new Error("EPERM")
+    })
+    syncBuiltinESMExports()
+    try {
+      assert.equal(sharedClosedReason("r", "q", true), "PR merged")
+      assert.equal(failing.mock.calls.length, 1)
+    } finally {
+      failing.mock.restore()
+      syncBuiltinESMExports()
+    }
+  })
+
+  test("종료 근거 폴더가 아직 없으면 정리할 것이 없고, 폴더를 읽지 못하면 오류를 낸다", () => {
+    pruneSharedClosed()
+    mkdirSync(join(tmp, "machine"), { recursive: true })
+    writeFileSync(directory(), "")
+    assert.throws(() => pruneSharedClosed(), /ENOTDIR/)
+  })
+
+  test("종료 근거는 30일을 넘긴 것만 지우고, 근거 파일이 아닌 것은 오래돼도 둔다", () => {
+    const at = Date.parse("2026-01-01T00:00:00Z")
+    mkdirSync(join(directory(), "folder.json"), { recursive: true })
+    for (const name of ["old.json", "left.tmp", "note.txt"]) writeFileSync(join(directory(), name), "")
+    for (const name of readdirSync(directory())) aged(join(directory(), name), at)
+    pruneSharedClosed(at + 30 * DAY)
+    assert.equal(readdirSync(directory()).length, 4)
+    pruneSharedClosed(at + 30 * DAY + 1)
+    assert.deepEqual(readdirSync(directory()).sort(), ["folder.json", "note.txt"])
+  })
 })

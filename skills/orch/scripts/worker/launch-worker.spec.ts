@@ -134,7 +134,36 @@ describe("거부와 사용법", () => {
       assert.match(r.stderr, /함께 쓰지 못한다/)
       assert.ok(r.stderr.includes(opt), r.stderr)
     }
+    for (const args of [
+      ["--terminal=term_old", "--agent", "claude"],
+      ["--terminal", "term_old", "--model=opus"],
+    ]) {
+      const r = await launch(["--worktree", worktree, "--", ...args])
+      assert.equal(r.code, 1, both(r))
+      assert.match(r.stderr, /함께 쓰지 못한다/)
+    }
     assert.equal(existsSync(log), false)
+  })
+
+  test("등호로 붙인 --terminal= 도 이어 쓰는 터미널로 보고 지시서의 조합을 덧붙이지 않는다", async () => {
+    writeFileSync(spec, "# 일\n허락: push\nworker 선택: `claude` `m` effort `기본`. 행: impl-planned. 이유: 테스트. 후보 밖: 가짜 모델.\n")
+    state({ next_ids: ["ctx_1"], terminals: [{ handle: "term_old", worktreePath: worktree }], dispatches: { ctx_1: shown("input_accepted") } })
+    const r = await launch(["--worktree", worktree, "--", "--terminal=term_old"])
+    assert.equal(r.code, 0, both(r))
+    const [started] = lines("orca orchestration worker-start")
+    assert.ok(started.includes(`--worktree path:${worktree} --terminal term_old`), started)
+    assert.doesNotMatch(started, /--agent|--model|--effort/)
+  })
+
+  test("등호로 붙여 고른 조합은 지시서와 대조하고 한 벌만 넘긴다", async () => {
+    writeFileSync(spec, "# 일\n허락: push\nworker 선택: `claude` `m` effort `기본`. 행: impl-planned. 이유: 테스트. 후보 밖: 가짜 모델.\n")
+    state({ next_ids: ["ctx_1"], dispatches: { ctx_1: shown("input_accepted") } })
+    const joined = CLAUDE.flatMap((word, at) => (at % 2 ? [] : [`${word}=${CLAUDE[at + 1]}`]))
+    const r = await launch(["--worktree", worktree, "--", ...joined])
+    assert.equal(r.code, 0, both(r))
+    const [started] = lines("orca orchestration worker-start")
+    assert.ok(started.endsWith(CLAUDE.join(" ")), started)
+    assert.equal(started.split("--agent").length, 2, started)
   })
 
   test("이어 쓰는 터미널의 agent_unconfigured 는 터미널을 닫지 않고 3 이다", async () => {

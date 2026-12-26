@@ -5,7 +5,7 @@
 //         브랜치가 없는 것과 다르다. 살아 있는 브랜치의 지시서일 수 있다
 //       - 그 브랜치를 쓰는 워크트리가 있거나, 열린 PR 이 있거나, PR 조회가 실패하면 남긴다
 //       - 줄의 브랜치마다 PR 이 있고 모두 MERGED 면 바로 옮긴다. 같은 이름의 로컬 브랜치가 있으면 끝점이 머지된 PR 의 headRefOid 와 같아야 하고,
-//         배포 뒤 할 일(followups.json)에 그 PR 의 끝나지 않은 항목이 없어야 한다. PR 본문의 기능 완료 근거 글은 보지 않는다
+//         배포 뒤 할 일(followups.json)에 그 PR 의 끝나지 않은 항목이 없어야 한다. 그 파일을 읽지 못하면 남긴다. PR 본문의 기능 완료 근거 글은 보지 않는다
 //       - 그 밖(`브랜치:` 줄이 없거나, PR 이 없거나, 닫힌 PR 뿐이거나 섞였다)은 마지막 수정 뒤 cleanup.specs_days(기본 3)일이 지나면 옮긴다.
 //         머지된 PR 이 하나라도 있으면 그 PR 의 배포 뒤 할 일을 먼저 보고, 남았으면 남긴다
 //       - 옮길 후보가 생기면 그때 한 번 모든 Run 의 살아 있는 dispatch 지시서(args.allLiveSpecs)를 읽는다. 이 Run 의 것(args.liveSpecs)과 합쳐
@@ -28,7 +28,7 @@ import { readdirSync, statSync } from "node:fs"
 import { unfinishedClouds } from "../../lib/cloud/records.ts"
 import { loadConfig } from "../../lib/config.ts"
 import { readKeys } from "../../core/config-zone.ts"
-import { loadFollowups } from "../../lib/advance/followups.ts"
+import { peekFollowups } from "../../lib/advance/followups.ts"
 import { inside, realPath } from "../../lib/fs.ts"
 import { mainCheckout } from "../../lib/git.ts"
 import { unsuccessfulEnd } from "../../lib/worker/worker-state.ts"
@@ -117,7 +117,7 @@ export function trashLaunchedSpecs(repo: string, specsDir: string | null, path: 
   deleteSpecs({ root: dirname(realPath(specsDir)), specs, prBodies: [], live, mode: { trash }, apply, log: (line) => log(`  ${line}`) })
 }
 
-// 머지된 PR 의 배포 뒤 할 일(followups.json)이 끝나지 않았으면 지시서를 남긴다. 남기면 true 다.
+// 머지된 PR 의 배포 뒤 할 일(followups.json)이 끝나지 않았거나 그 파일을 읽지 못하면 지시서를 남긴다. 남기면 true 다.
 // PR 본문의 기능 완료 근거 글은 보지 않는다(사용자 결정 2026-11-24)
 export function specsKept(s: Sweep, pr: Pr | null): boolean {
   const { repo, specsDir, log } = s
@@ -137,7 +137,11 @@ export function unsuccessfulKept(s: Sweep, rows: WorkerRow[]): boolean {
 }
 
 function followupPending(repo: string, pr: Pr): string | null {
-  return loadFollowups(repo).some((f) => f.pr === Number(pr.number) && !f.done_at) ? `PR #${pr.number} 의 배포 뒤 할 일이 남았다` : null
+  try {
+    return peekFollowups(repo).some((f) => f.pr === Number(pr.number) && !f.done_at) ? `PR #${pr.number} 의 배포 뒤 할 일이 남았다` : null
+  } catch (e) {
+    return `PR #${pr.number} 의 배포 뒤 할 일을 읽지 못했다: ${(e as Error).message.replace(/\s+/g, " ")}`
+  }
 }
 
 // 판정이 PR 을 물을 브랜치. 브랜치를 읽지 못한 지시서는 묻지 않고, 워크트리가 남은 브랜치를 만나면 그 지시서의 판정이 끝나므로 그 앞까지만 묻는다.

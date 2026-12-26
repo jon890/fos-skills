@@ -45,7 +45,7 @@ export const SWEEP: HelpDoc = {
 export const WORKTREE: HelpDoc = {
   command: "orch cleanup worktree",
   purpose:
-    "끝난 워크트리 하나를 지운다. 커밋 안 된 변경, 원격에 없는 커밋, 진행 중인 rebase, git am, merge, cherry-pick, revert, bisect, 안쪽 워크트리가 있으면 거부한다. 지우기 전에 원격을 받고, 못 받으면 거부한다. 원격 브랜치는 두고 간다. orca worktree rm 을 이미 썼으면 폴더가 사라진 뒤 git worktree prune 을 부른다.",
+    "끝난 워크트리 하나를 지운다. 커밋 안 된 변경, 원격에 없는 커밋, 진행 중인 rebase, git am, merge, cherry-pick, revert, bisect, git notes merge, 안쪽 워크트리가 있으면 거부한다. 지우기 전에 원격을 받고, 못 받으면 거부한다. 원격 브랜치는 두고 간다. orca worktree rm 을 이미 썼으면 폴더가 사라진 뒤 git worktree prune 을 부른다.",
   args: "<워크트리> [--delete-branch] [--merged-head SHA] [--fetched REF]... [--wait SEC] [--not-main 이유]",
   options: [
     ["--delete-branch", "열린 PR 이 없으면 로컬 브랜치도 지운다"],

@@ -11,6 +11,7 @@
 //     4. orphan 이면 Run 에 Orca 메시지로 CONFLICT-ORPHAN(pr 은 PR 번호, text 는 이유)을 쓴다
 //     5. send-to-worker 가 2(사용법 오류)로 끝나면 그 틱의 충돌 처리를 멈추고 `WATCH-ERROR conflicts: send-to-worker 사용법 오류` 를 쓴다.
 //        notify-conflicts 는 2 로 끝나지만 루프는 끝내지 않는다. 끝내면 질문 확인도 멈춘다
+//     6. PR 하나의 처리가 예외로 끝나면 `WATCH-ERROR conflicts: #<PR> 의 충돌을 처리하지 못했다: …` 를 쓰고 뒤 PR 을 이어서 본다. 기록하지 않은 PR 은 다음 틱이 다시 본다
 //     resolveConflict 의 줄(`<dispatch> 에 알렸다` 따위)은 로그에 쓴다. send-to-worker 를 틱 자식 안에서 기다리는 동안에도
 //     부모의 생존 타이머가 alive_at 을 쓴다.
 //     클라우드 작업이 연 PR 은 worker 대신 그 PR 을 연 세션에 보낸다(cloud-notices.ts 의 relayOpenProblems). 여기서 읽은 충돌과, 앞 단계가 읽은 미해결 스레드 수를 함께 넘긴다.
@@ -18,7 +19,7 @@
 //     보내거나 알린 뒤 기록을 쓰지 못한 결과는 루프가 들고 있다가(lib/worker/told-notices.ts) 다음 틱에 기록만 다시 쓴다. 같은 알림을 틱마다 보내지 않는다.
 //     시작 확인 시간 초과는 action stalled 와 CONFLICT-STALLED 로 worker 의 Run 에 Orca 메시지로 쓰고 자동 재전송하지 않는다.
 
-import { concludeConflict, findConflicts, loadNotified, notifiedFile, notifiedKey, resolveConflict } from "../../lib/pr/conflicts.ts"
+import { concludeConflict, conflictFailure, findConflicts, loadNotified, notifiedFile, notifiedKey, resolveConflict } from "../../lib/pr/conflicts.ts"
 import type { ConflictOutcome, Found, OpenPr, WorkerFound } from "../../lib/pr/conflicts.ts"
 import { loadConfig } from "../../lib/config.ts"
 import { contractSettings, onlyContracts } from "../../lib/pr/contract-merge.ts"
@@ -79,58 +80,63 @@ async function handleConflicts(ctx: StepContext, lookup: Lookup, base: string, f
     const key = notifiedKey(pr.number, pr.headRefOid, files)
     if (Object.hasOwn(state, key)) continue
     log(`#${pr.number} CONFLICTING ${pr.headRefName}: ${files.join(" ")}`)
-    lookup.paths ??= worktreePaths(ctx.repo)
-    let path = lookup.paths.get(pr.headRefName)
-    if (!path && clouds.has(pr.number)) {
-      const tree = branchWorktree(ctx.repo, pr.headRefName)
-      // 맥이 이어받았는지 몰라 기록하지 않고 다음 틱에 다시 본다. 이유는 뒤이은 relayOpenProblems 가 낸다
-      if (!tree.ok) continue
-      path = tree.found?.path
-    }
-    let target: WorkerFound
-    // 그 worker 를 띄운 Run. 모르면 주 Run 이다(Run 규칙은 docs/features/orch/orch-main-coordinator/design.md)
-    let run = primary
-    if (!path) {
-      if (clouds.has(pr.number)) {
-        if (!contractsFirst(ctx.repo, pr, files)) {
-          await concludeConflict(notified, { repo: ctx.repo, base, run }, pr, files, baseSha, { kind: "record", value: "cloud", action: "notified", worker: null, reason: null })
+    try {
+      lookup.paths ??= worktreePaths(ctx.repo)
+      let path = lookup.paths.get(pr.headRefName)
+      if (!path && clouds.has(pr.number)) {
+        const tree = branchWorktree(ctx.repo, pr.headRefName)
+        // 맥이 이어받았는지 몰라 기록하지 않고 다음 틱에 다시 본다. 이유는 뒤이은 relayOpenProblems 가 낸다
+        if (!tree.ok) continue
+        path = tree.found?.path
+      }
+      let target: WorkerFound
+      // 그 worker 를 띄운 Run. 모르면 주 Run 이다(Run 규칙은 docs/features/orch/orch-main-coordinator/design.md)
+      let run = primary
+      if (!path) {
+        if (clouds.has(pr.number)) {
+          if (!contractsFirst(ctx.repo, pr, files)) {
+            await concludeConflict(notified, { repo: ctx.repo, base, run }, pr, files, baseSha, { kind: "record", value: "cloud", action: "notified", worker: null, reason: null })
+            continue
+          }
+          target = { orphan: "계약 파일을 자동으로 합치지 못했다. 다음 틱에 이 PR 을 연 클라우드 세션에 보낸다" }
+        } else target = { orphan: "워크트리 없음. 새 worker 는 띄우지 않는다" }
+      } else {
+        const owner = ownerOf(path, lookup)
+        if (!owner.ok) {
+          // 알리지도 기록하지도 않는다. 다음 틱이 다시 본다
+          errors.add(`worker 목록을 읽지 못했다: ${oneLine(owner.error)}`)
           continue
         }
-        target = { orphan: "계약 파일을 자동으로 합치지 못했다. 다음 틱에 이 PR 을 연 클라우드 세션에 보낸다" }
-      } else target = { orphan: "워크트리 없음. 새 worker 는 띄우지 않는다" }
-    } else {
-      const owner = ownerOf(path, lookup)
-      if (!owner.ok) {
-        // 알리지도 기록하지도 않는다. 다음 틱이 다시 본다
-        errors.add(`worker 목록을 읽지 못했다: ${oneLine(owner.error)}`)
-        continue
+        if (owner.found) run = owner.found.run ?? primary
+        target = owner.found ? { path, row: owner.found.row } : { orphan: "그 워크트리의 dispatch 없음. 새 worker 는 띄우지 않는다" }
       }
-      if (owner.found) run = owner.found.run ?? primary
-      target = owner.found ? { path, row: owner.found.row } : { orphan: "그 워크트리의 dispatch 없음. 새 worker 는 띄우지 않는다" }
-    }
-    const fireCtx = { repo: ctx.repo, base, run }
-    const before = told[key]
-    const outcome: ConflictOutcome = before ?? (await resolveConflict({ repo: ctx.repo, base, baseSha, pr, files, found: target, run, dryRun: false, out: log }))
-    if (outcome.kind === "usage") {
-      errors.add("send-to-worker 사용법 오류")
-      break
-    }
-    if (outcome.kind !== "record") continue
-    if ((!before || before.untold) && (outcome.action === "orphan" || outcome.action === "stalled")) {
-      try {
-        if (outcome.action === "stalled") sendNotice("CONFLICT-STALLED", pr.number, outcome.reason ?? "", run)
-        else sendNotice("CONFLICT-ORPHAN", pr.number, outcome.reason ?? "", run)
-      } catch (e) {
-        log(`orch-loop: Orca 알림을 보내지 못했다: ${oneLine(e)}`)
-        // 갔을 수 있는 결과는 unsure 표시까지 쓰지 못했어도 다음 틱이 worker 에게 다시 보내지 않고 알림만 다시 보낸다
-        if (outcome.action === "stalled") told[key] = { ...outcome, untold: true }
-        continue
+      const fireCtx = { repo: ctx.repo, base, run }
+      const before = told[key]
+      const outcome: ConflictOutcome = before ?? (await resolveConflict({ repo: ctx.repo, base, baseSha, pr, files, found: target, run, dryRun: false, out: log }))
+      if (outcome.kind === "usage") {
+        errors.add("send-to-worker 사용법 오류")
+        break
       }
+      if (outcome.kind !== "record") continue
+      if ((!before || before.untold) && (outcome.action === "orphan" || outcome.action === "stalled")) {
+        try {
+          if (outcome.action === "stalled") sendNotice("CONFLICT-STALLED", pr.number, outcome.reason ?? "", run)
+          else sendNotice("CONFLICT-ORPHAN", pr.number, outcome.reason ?? "", run)
+        } catch (e) {
+          log(`orch-loop: Orca 알림을 보내지 못했다: ${oneLine(e)}`)
+          // 갔을 수 있는 결과는 unsure 표시까지 쓰지 못했어도 다음 틱이 worker 에게 다시 보내지 않고 알림만 다시 보낸다
+          if (outcome.action === "stalled") told[key] = { ...outcome, untold: true }
+          continue
+        }
+      }
+      // 기록을 쓰지 못하면 여기서 던진다. 다음 틱은 worker 와 코디네이터에게 다시 보내지 않고 기록만 다시 쓴다
+      told[key] = { ...outcome, untold: undefined }
+      await concludeConflict(notified, fireCtx, pr, files, baseSha, outcome)
+      delete told[key]
+    } catch (e) {
+      // 기록하지 않은 PR 은 다음 틱에 다시 본다. 이 PR 때문에 뒤 PR 의 worker 가 알림을 받지 못하게 하지 않는다
+      errors.add(`#${pr.number} 의 충돌을 처리하지 못했다: ${conflictFailure(e)}`)
     }
-    // 기록을 쓰지 못하면 여기서 던진다. 다음 틱은 worker 와 코디네이터에게 다시 보내지 않고 기록만 다시 쓴다
-    told[key] = { ...outcome, untold: undefined }
-    await concludeConflict(notified, fireCtx, pr, files, baseSha, outcome)
-    delete told[key]
   }
   return [...errors]
 }

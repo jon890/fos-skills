@@ -1,9 +1,10 @@
 // 보드 동작(ops.ts)이 worker 줄과 업무 칸, PR 줄 안내를 저장하는 규칙과 항목, 단계, PR 줄의 상태를 바꾸거나 거절하는 조건을 임시 보드 파일로 본다
 import assert from "node:assert/strict"
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs"
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { afterEach, beforeEach, test } from "node:test"
+import { featureMergePlan } from "../../skills/orch/scripts/core/feature-stages.ts"
 import { prRowsRev } from "./item.ts"
 import { itemFingerprint, leftWork, type BoardOp } from "./ops.ts"
 import { readBoard, transact } from "./store.ts"
@@ -677,4 +678,573 @@ test("PR 줄을 고를 근거가 없는 worker 는 새 브랜치거나 지금 �
     assert.deepEqual([one.pr, one["pr-row"], one["pr-row-lost"]], expected, name)
     assert.deepEqual(rowPrs(), ["5m", ""], name)
   }
+})
+
+// === 통째로 바꾸기, 사본, 진행률 ===
+test("다음 할 일을 통째로 바꾸는 저장도 앞 보드의 사본을 남긴다", () => {
+  seed({ next: ["비용 확인"] })
+  const before = readFileSync(file, "utf8")
+  run({ kind: "set", id: "a", fields: { owner: "담당" } })
+  assert.equal(existsSync(`${file}.bak`), false)
+  writeFileSync(file, before)
+  run({ kind: "set", id: "a", next: ["일정 확인"] })
+  assert.deepEqual(JSON.parse(readFileSync(`${file}.bak`, "utf8")), JSON.parse(before))
+})
+
+test("아침 정리를 되돌릴 때 그 사이 새 워크트리가 적힌 항목은 덮지 않고, 비워진 워크트리만 같은 항목으로 본다", () => {
+  const copy = { id: "a", status: "doing", worktree: "w", details: [line("1. 구현")] }
+  const back: BoardOp = { kind: "swap", from: [copy], to: [{ item: { ...copy, status: "wait" } }], loose: true }
+  seed({ worktree: "w2" })
+  assert.equal(refused(back), "stale")
+  seed({ worktree: undefined })
+  run(back)
+  assert.deepEqual([saved().status, saved().worktree], ["wait", "w"])
+  // 사본의 항목이 보드에서 사라졌으면 예외가 아니라 거절이다
+  assert.equal(refused({ kind: "swap", from: [{ id: "b" }], to: [] }), "no-item")
+})
+
+test("지운 항목 여럿을 한 번에 되돌리면 받은 순서와 상관없이 원래 자리로 돌아간다", () => {
+  const item = (id: string) => ({ id, status: "wait" })
+  writeFileSync(file, JSON.stringify({ items: [item("b"), item("d")] }))
+  run({
+    kind: "swap",
+    from: [],
+    to: [
+      { item: item("c"), at: 2 },
+      { item: item("a"), at: 0 },
+    ],
+  })
+  assert.deepEqual(
+    readBoard(file).items.map((one) => one.id),
+    ["a", "b", "c", "d"],
+  )
+})
+
+test("줄을 바꾸지 않은 저장은 단계 수보다 작은 진행률도 지우지 않는다", () => {
+  seed({ details: ["1. 조사", "2. 구현", "3. 배포"], progress: "1/2" })
+  run({ kind: "set", id: "a", fields: { owner: "담당" } })
+  assert.equal(saved().progress, "1/2")
+})
+
+// === 게시 거절로 닫기 ===
+test("게시 거절로 요청을 닫을 때 대표 워크트리의 worker 줄이 있고 모두 끝났으면 닫고, 줄이 없는 워크트리는 막는다", () => {
+  const closing = () => decline({ closeItem: true })
+  const ended = (worktree: string) => ({ worktree, role: "impl", status: "done" })
+  seed({ status: "wait", details: [line("1. 정리", true)], worktree: "w2", workers: [ended("w1"), ended("w2")] })
+  declineOk(closing())
+  assert.equal(saved().status, "done")
+  // worker 줄이 하나도 없는 옛 항목의 워크트리도 끝났는지 모른다
+  seed({ status: "wait", details: [line("1. 정리", true)], worktree: "w", workers: [] })
+  assert.equal(refused(closing(), declineNow), "condition")
+  // 손으로 적은 진행률이 다 찼어도 열린 단계가 하나라도 있으면 닫지 않는다
+  seed({ status: "wait", details: [line("1. 정리", true), "2. 공유"], progress: "2/2" })
+  assert.equal(refused(closing(), declineNow), "condition")
+})
+
+// === 되돌리기의 범위 ===
+const mergeAuto = { kind: "merge", pr: "10", extend: false }
+
+test("머지 반영 뒤 같은 PR 의 배포 확인이 통과한 것을 되돌리면 확인이 끝낸 단계만 다시 열리고 머지는 남는다", () => {
+  seed({ pr: 10, details: ["1. 머지", "2. 배포 확인"] })
+  run({ kind: "set", id: "a", fields: { pr: "", "merged-pr": "10" }, auto: mergeAuto })
+  run({ kind: "step", id: "a", number: 1, auto: mergeAuto })
+  run({ kind: "step", id: "a", number: 2, auto: { kind: "check", pr: "10", extend: false } })
+  run({ kind: "undo", id: "a" })
+  assert.deepEqual([saved().pr, saved()["merged-pr"], saved().details], [undefined, 10, [line("1. 머지", true), line("2. 배포 확인")]])
+})
+
+test("상태 맞추기는 처음 반영한 때부터 한 시간까지만 기록에 더하고, 그 사이 더해도 시간을 늘리지 않는다", () => {
+  const at = (minutes: number) => ({ now: () => new Date(Date.UTC(2026, 11, 1, 0, minutes)) })
+  const sync = (fields: Json): BoardOp => ({ kind: "set", id: "a", fields, auto: { ...mergeAuto, extend: true } })
+  const recorded = () => Object.keys((saved()["auto-undo"] as { after: { fields: Json } }).after.fields).sort()
+  seed({ pr: 10, worktree: "w", feature: "f" })
+  assert.equal(transact(file, () => [{ kind: "set", id: "a", fields: { pr: "", "merged-pr": "10" }, auto: mergeAuto }], at(0)).ok, true)
+  assert.equal(transact(file, () => [sync({ worktree: "" })], at(40)).ok, true)
+  assert.deepEqual(recorded(), ["merged-pr", "pr", "worktree"])
+  assert.equal(transact(file, () => [sync({ feature: "" })], at(80)).ok, true)
+  assert.deepEqual(recorded(), ["merged-pr", "pr", "worktree"])
+})
+
+test("같은 반영이 바꿨다가 돌려놓은 상태를 사람이 뒤에 바꿨으면 되돌려도 사람이 바꾼 상태가 남는다", () => {
+  const extend = { ...mergeAuto, extend: true }
+  seed({ pr: 10 })
+  run({ kind: "set", id: "a", status: "done", fields: { pr: "", "merged-pr": "10" }, auto: mergeAuto })
+  run({ kind: "set", id: "a", status: "doing", auto: extend })
+  run({ kind: "set", id: "a", status: "wait" })
+  run({ kind: "undo", id: "a" })
+  assert.deepEqual([saved().status, saved()["merged-pr"]], ["wait", undefined])
+})
+
+test("사람이 닫은 항목은 열린 PR 줄이 있어도 뒤에 이은 PR 을 되돌린다고 다시 열리지 않는다", () => {
+  seed({ status: "done", pr: 5, "pr-rows": [prRow(1, [{ number: 5 }])] })
+  run({ kind: "set", id: "a", fields: { pr: "5, 10" }, auto: { kind: "link", pr: "10", extend: false } })
+  run({ kind: "undo", id: "a" })
+  assert.deepEqual([saved().status, saved().pr], ["done", 5])
+})
+
+test("반영이 두 번에 나눠 적혔어도 그 반영이 비운 워크트리를 사람이 다시 적었으면 되돌리기를 거절한다", () => {
+  seed({ pr: 10, worktree: "w" })
+  run({ kind: "set", id: "a", fields: { pr: "", "merged-pr": "10" }, auto: mergeAuto })
+  run({ kind: "set", id: "a", fields: { worktree: "" }, auto: mergeAuto })
+  run({ kind: "step", id: "a", number: 1, auto: mergeAuto })
+  run({ kind: "set", id: "a", fields: { worktree: "w2" } })
+  assert.equal(refused({ kind: "undo", id: "a" }), "invalid")
+})
+
+test("반영이 비어 있던 칸에 처음 더한 줄은 되돌리면 사라지고, 번호 줄 앞의 참고 줄은 제자리로 돌아온다", () => {
+  seed({ pr: 10 })
+  run({ kind: "set", id: "a", fields: { pr: "", "merged-pr": "10" }, next: ["남은 일: PR #11"], auto: mergeAuto })
+  run({ kind: "undo", id: "a" })
+  assert.equal(saved().next, undefined)
+  const details = [line("참고: 요청 배경"), line("1. 구현"), line("2. 배포")]
+  seed({ details })
+  run({ kind: "set", id: "a", detail: ["1. 구현", "2. 배포"], auto: mergeAuto })
+  run({ kind: "undo", id: "a" })
+  assert.deepEqual(saved().details, details)
+})
+
+test("표에서 빠져 남은 줄은 표가 또 바뀌어도 옛 번호를 지키고, 줄을 뺀 반영을 되돌리면 옛 번호가 지워진다", () => {
+  const table = [{ number: 1, name: "줄 1", requirements: [], predecessors: [] }]
+  const apply = (design: string, auto?: typeof mergeAuto): BoardOp => ({ kind: "pr-rows-apply", id: "a", prRows: table, design, auto })
+  const numbers = () => rows().map((row) => [row.id, row.number, row.was])
+  seed({ "pr-rows": [prRow(1), prRow(2, [{ number: 6 }])] })
+  run(apply("c1", mergeAuto))
+  run({ kind: "undo", id: "a" })
+  assert.deepEqual(numbers(), [
+    ["r1", 1, undefined],
+    ["r2", 2, undefined],
+  ])
+  run(apply("c1"))
+  run(apply("c2"))
+  assert.deepEqual(numbers(), [
+    ["r1", 1, undefined],
+    ["r2", null, 2],
+  ])
+})
+
+test("머지한 PR 을 뗀 줄이 새 표에서 없어졌어도 그 머지를 되돌릴 수 있다", () => {
+  seed({ pr: 10, "pr-rows": [prRow(1, [{ number: 10 }], { progress: { text: "구현 중", status: "작업 중" } }), prRow(2)] })
+  run({ kind: "pr-row-merge", id: "a", pr: "10", auto: mergeAuto })
+  run({ kind: "pr-row", id: "a", number: 1, detach: "10" })
+  run({ kind: "pr-rows-apply", id: "a", prRows: [{ number: 1, name: "줄 2", requirements: [], predecessors: [] }], design: "c2" })
+  run({ kind: "undo", id: "a" })
+  assert.deepEqual(
+    rows().map((row) => row.id),
+    ["r2"],
+  )
+  assert.equal(saved()["merged-pr"], undefined)
+})
+
+// === 단계 완료와 설계 표 ===
+test("없는 단계를 끝냈다는 반영은 거절해 PR 만 머지로 적히지 않게 한다", () => {
+  seed({ pr: 5, details: ["1. 기능 spec"] })
+  assert.equal(refused({ kind: "feature-advance", id: "a", status: "doing", done: "1,9", pr: "5", guard: {} }), "invalid")
+})
+
+test("기능 단계를 끝내면 손으로 적은 낡은 진행률을 지우고, 남은 단계가 있으면 작업 중인 워크트리는 지킨다", () => {
+  seed({ details: ["1. 기능 spec", "2. 기능 plan"], progress: "0/2", worktree: "w" })
+  run({ kind: "feature-advance", id: "a", status: "doing", done: "1", guard: {} })
+  assert.deepEqual([saved().progress, saved().worktree], [undefined, "w"])
+})
+
+test("합친 결정 필요 항목은 기능 단계를 끝내도 정할 것과 고를 안을 적은 글이 남는다", () => {
+  for (const [absorbed, expected] of [
+    [["b"], ["decide", "A안과 B안"]],
+    [undefined, ["doing", undefined]],
+  ] as const) {
+    seed({ status: "decide", details: ["1. 기능 spec", "2. 기능 plan"], progress: "A안과 B안", absorbed })
+    run({ kind: "feature-advance", id: "a", status: "doing", done: "1", guard: {} })
+    assert.deepEqual([saved().status, saved().progress], expected)
+  }
+})
+
+test("마지막 단계를 끝냈다는 반영이 와도 머지되지 않은 PR 줄이 있으면 항목을 닫지 않고 마지막 보고로도 적지 않는다", () => {
+  seed({ details: ["1. 기능 technical-design"], "pr-rows": [prRow(1)], workers: [worker("w", "d1", closedAt, { status: "done", "feature-report": "pending" })] })
+  run({ kind: "feature-advance", id: "a", status: "done", done: "1", report: "d1", final: true, guard: {} })
+  assert.deepEqual([saved().status, saved()["feature-final-report"]], ["doing", undefined])
+})
+
+test("끝난 항목에 새 줄이 든 설계 표를 적용하면 다시 진행 중이 된다", () => {
+  const table = [1, 2].map((number) => ({ number, name: `줄 ${number}`, requirements: [], predecessors: [] }))
+  seed({ status: "done", details: [], "pr-rows": [prRow(1, [{ number: 5, merged: true }])] })
+  run({ kind: "pr-rows-apply", id: "a", prRows: table, design: "c2" })
+  assert.equal(saved().status, "doing")
+})
+
+test("되돌린 설계 PR 의 표는 다시 적용하지 않는다", () => {
+  const table = [{ number: 1, name: "줄 1", requirements: [], predecessors: [] }]
+  const apply = (pr: string): BoardOp => ({ kind: "pr-rows-apply", id: "a", prRows: table, design: "c1", pr })
+  seed({ "auto-undone": ["5"] })
+  assert.equal(run(apply("5")).saved, false)
+  assert.equal(saved()["pr-rows"], undefined)
+  // 이미 머지로 적은 설계 PR 은 표만 적용하고 번호를 두 번 적지 않는다
+  seed({ "merged-pr": 6 })
+  run(apply("6"))
+  assert.deepEqual([rows().length, saved()["merged-pr"]], [1, 6])
+})
+
+test("줄에 열린 PR 만 이어도 저장하고, 이미 머지로 이은 PR 을 다시 이으면 바꾸지 않는다", () => {
+  const link = (merged: boolean): BoardOp => ({ kind: "pr-rows-apply", id: "a", prRows: [], design: "c1", links: [{ number: 1, pr: 5, merged }] })
+  seed({ "pr-rows-design": "c1", "pr-rows": [prRow(1), prRow(2)] })
+  run(link(false))
+  assert.deepEqual(rowPrs(), ["5", ""])
+  run(link(true))
+  assert.deepEqual(rowPrs(), ["5m", ""])
+  assert.equal(run(link(true)).saved, false)
+})
+
+test("설계 커밋이나 워커 배정이 읽은 뒤 바뀌면 PR 머지를 적지 않고 다시 읽게 한다", () => {
+  const assigned = worker("w1", "d1", closedAt, { "pr-row": "r1" })
+  const item = { "pr-rows-design": "c1", "pr-rows": [prRow(1, [{ number: 5 }])], workers: [assigned] }
+  seed(item)
+  const prRev = prRowsRev(readBoard(file).items[0])
+  const merge: BoardOp = { kind: "pr-row-merge", id: "a", pr: "5", guard: { prRev } }
+  for (const [name, changed] of [
+    ["설계 커밋", { "pr-rows-design": "c2" }],
+    ["배정 해제", { workers: [{ ...assigned, "pr-row": undefined }] }],
+    ["다른 워크트리", { workers: [{ ...assigned, worktree: "w2" }] }],
+    ["다시 띄운 worker", { workers: [{ ...assigned, dispatch: "d2" }] }],
+  ] as const) {
+    seed({ ...item, ...changed })
+    assert.equal(refused(merge), "stale", name)
+  }
+  // 줄에 배정되지 않은 worker 가 늘어난 것은 PR 줄의 변화가 아니다
+  seed({ ...item, workers: [assigned, worker("review", "d3", closedAt, { role: "review" })] })
+  run(merge)
+  assert.deepEqual(rowPrs(), ["5m"])
+})
+
+test("머지 반영을 놓쳐 줄에 열린 채 남은 PR 을 같은 줄에 머지로 옮기면 줄과 항목이 끝난다", () => {
+  seed({ pr: 5, details: [], "pr-rows": [prRow(1, [{ number: 5 }])] })
+  run({ kind: "pr-row", id: "a", number: 1, move: "5", merged: true })
+  assert.deepEqual([rowPrs(), saved().status, saved().pr, saved()["merged-pr"]], [["5m"], "done", undefined, 5])
+})
+
+test("저장소를 모르고 건 PR 에 저장소가 알려지면 그 저장소를 적어 다른 저장소의 같은 번호 PR 과 섞지 않는다", () => {
+  const prs = () => rows()[0].prs
+  const item = { "pr-rows": [prRow(1, [{ number: 5 }])], workers: [worker("w", "d1", closedAt, { "pr-row": "r1" })] }
+  for (const known of [
+    { kind: "worker-link", id: "a", worktree: "w", pr: "5", repo: "/one" },
+    { kind: "pr-row-merge", id: "a", pr: "5", repo: "/one" },
+  ] as BoardOp[]) {
+    seed(item)
+    run(known)
+    assert.equal((prs() as Json[])[0].repo, "/one", known.kind)
+    assert.equal((prs() as Json[]).length, 1)
+  }
+  seed(item)
+  run({ kind: "worker-link", id: "a", worktree: "w", pr: "5", repo: "/one" })
+  assert.equal(refused({ kind: "pr-row-merge", id: "a", pr: "5", repo: "/two" }), "invalid")
+  // 다른 저장소의 같은 번호 PR 을 리뷰하는 worker 는 이 줄에 붙이지 않는다
+  run({ kind: "worker-add", id: "a", role: "review", fields: { worktree: "r", pr: "5" }, repo: "/two" })
+  assert.equal((saved().workers as Json[])[1]["pr-row"], undefined)
+})
+
+test("한 줄에 머지된 PR 과 함께 걸린 열린 PR 을 다른 줄로 옮겨도 머지로 적지 않고 아는 저장소를 지킨다", () => {
+  seed({
+    "pr-rows": [
+      prRow(1, [
+        { number: 5, merged: true },
+        { number: 6, repo: "/one" },
+      ]),
+      prRow(2),
+    ],
+  })
+  run({ kind: "pr-row", id: "a", number: 2, move: "6" })
+  assert.deepEqual(rowPrs(), ["5m", "6"])
+  assert.equal((rows()[1].prs as Json[])[0].repo, "/one")
+})
+
+test("열린 PR 이 없어진 줄은 앞서 조회한 PR 상태를 보이지 않고, 머지 없이 닫힌 PR 만 남은 줄은 해결할 이유를 보인다", () => {
+  const sync = (open: unknown): BoardOp => ({ kind: "pr-row-sync", id: "a", facts: { r1: { open } } })
+  const shown = () => [rows()[0].status, rows()[0].wait]
+  const review = { open: { status: "리뷰 대기" }, status: "리뷰 대기" }
+  seed({ "pr-rows": [prRow(1, [{ number: 5 }], review)] })
+  run(sync(null))
+  assert.deepEqual(shown(), ["계획 전", undefined])
+  seed({ "pr-rows": [prRow(1, [{ number: 5 }], review)] })
+  run({ kind: "pr-row", id: "a", number: 1, detach: "5" })
+  assert.deepEqual(shown(), ["계획 전", undefined])
+  // 한 줄의 PR 가운데 하나만 머지됐으면 남은 PR 의 상태를 지킨다
+  seed({ "pr-rows": [prRow(1, [{ number: 5 }, { number: 6 }], review)] })
+  run({ kind: "pr-row-merge", id: "a", pr: "5" })
+  assert.deepEqual(shown(), ["리뷰 대기", undefined])
+  for (const [status, expected] of [
+    ["done", "계획 전"],
+    ["working", "작업 중"],
+  ]) {
+    seed({ "pr-rows": [prRow(1, [{ number: 5 }])], workers: [worker("w", "d1", closedAt, { "pr-row": "r1", status })] })
+    run(sync({ status: "", wait: "#5 가 머지 없이 닫힘" }))
+    assert.deepEqual(shown(), [expected, "#5 가 머지 없이 닫힘"])
+  }
+})
+
+test("PR 줄의 진행 문구와 기다림에 여러 줄을 적으면 거절한다", () => {
+  seed({ "pr-rows": [prRow(1)] })
+  for (const text of [{ progress: "구현 끝\n검증 중" }, { wait: "기획 답\n디자인 답" }]) assert.equal(refused({ kind: "pr-row", id: "a", number: 1, ...text }), "invalid")
+})
+
+// === worker 를 맡기고 끝내기 ===
+test("항목에는 적혔지만 worker 줄에 빠진 PR 은 다시 이을 때 worker 줄에 적는다", () => {
+  seed({ pr: 5, workers: [worker("w", "d1", closedAt)] })
+  run({ kind: "worker-link", id: "a", worktree: "w", pr: "5" })
+  assert.equal((saved().workers as Json[])[0].pr, 5)
+})
+
+test("옛 대표는 worker 줄이 없던 항목에서만 한 번 옮기고, 살아 있으면 브랜치와 dispatch 를 지닌 작업 중 줄이 된다", () => {
+  const add = (rest: Json): BoardOp => ({ kind: "worker-add", id: "a", role: "follow", fields: { worktree: "new" }, ...rest })
+  const moved = () => (saved().workers as Json[]).map((one) => [one.worktree, one.role, one.status, one.dispatch, one.branch, one.endedAt === null])
+  const added = ["new", "follow", "working", null, null, true]
+  seed({ worktree: "old", branch: "feat/old" })
+  run(add({ keepCurrent: "impl", keepDispatch: "d1" }))
+  assert.deepEqual(moved(), [["old", "impl", "working", "d1", "feat/old", true], added])
+  seed({ worktree: "old" })
+  run(add({ keepCurrent: "impl" }))
+  assert.deepEqual(moved(), [["old", "impl", "done", null, null, false], added])
+  // 옮길 워크트리가 없으면 새 줄만 만든다
+  seed({})
+  run(add({ keepCurrent: "impl" }))
+  assert.deepEqual(moved(), [added])
+  // 이미 worker 줄이 있는 항목의 대표는 그 줄에 있으므로 하나 더 만들지 않는다
+  seed({ worktree: "old", workers: [worker("old", "d1", closedAt)] })
+  run(add({ keepCurrent: "impl", keepDispatch: "d1" }))
+  assert.deepEqual(
+    moved().map(([name]) => name),
+    ["old", "new"],
+  )
+})
+
+test("끊긴 worker 를 되살리면 맡긴 시각을 지키고, 새 dispatch 로 다시 맡기거나 끝난 worker 를 다시 띄우면 새 시각을 적는다", () => {
+  const old = "2026-12-01T09:00:00+09:00"
+  for (const [status, dispatch, kept] of [
+    ["lost", "d1", true],
+    ["lost", "d2", false],
+    ["done", "d1", false],
+  ] as const) {
+    seed({ workers: [worker("w", "d1", old, { status, endedAt: old })] })
+    run({ kind: "worker-add", id: "a", role: "impl", fields: { worktree: "w" }, dispatch })
+    const [one] = saved().workers as Json[]
+    assert.deepEqual([one.at === old, one.endedAt], [kept, null], `${status} ${dispatch}`)
+  }
+})
+
+test("리뷰 worker 가 끝나도 구현 대표를 지키고, 대표가 끝나면 비우라고 했을 때만 워크트리를 비운다", () => {
+  const impl = worker("impl", "d1", "2026-12-01T09:00:00+09:00", { status: "done" })
+  const review = worker("review", "d2", "2026-12-02T09:00:00+09:00", { role: "review" })
+  const end = (dispatch: string, clear: boolean): BoardOp => ({ kind: "worker-end", id: "a", result: "done", dispatch, clear })
+  seed({ worktree: "impl", workers: [impl, review] })
+  run(end("d2", true))
+  assert.equal(saved().worktree, "impl")
+  // 대표가 아닌 구현 worker 가 끝나도 대표는 그대로다
+  seed({ worktree: "impl", workers: [impl, { ...review, role: "impl" }] })
+  run(end("d2", true))
+  assert.equal(saved().worktree, "impl")
+  for (const clear of [true, false]) {
+    seed({ worktree: "impl", workers: [{ ...impl, status: "working" }] })
+    run(end("d1", clear))
+    assert.equal(saved().worktree, clear ? undefined : "impl")
+  }
+})
+
+test("대표가 끝났을 때 작업 중 worker 가 여럿이면 줄 순서와 상관없이 가장 늦게 맡긴 worker 가 대표가 된다", () => {
+  const at = (day: number) => `2026-12-0${day}T09:00:00+09:00`
+  for (const days of [
+    [1, 3, 2],
+    [3, 1, 2],
+    [1, 2, 3],
+  ]) {
+    seed({ worktree: "main", workers: [worker("main", "d0", at(4)), ...days.map((day) => worker(`w${day}`, `d${day}`, at(day)))] })
+    run({ kind: "worker-end", id: "a", result: "done", dispatch: "d0" })
+    assert.equal(saved().worktree, "w3", days.join())
+  }
+})
+
+const stageWorker = (stages: string[], rest: Json = {}, fields: Json = {}): BoardOp => ({
+  kind: "worker-add",
+  id: "a",
+  role: "impl",
+  fields: { worktree: "w", ...fields },
+  featureStages: stages,
+  ...rest,
+})
+
+test("참고 줄만 있던 항목에 기능 단계를 맡겨도 참고 줄이 남는다", () => {
+  seed({ details: ["요청 배경", line("담당 확인", true)] })
+  run(stageWorker(["기능 spec"]))
+  assert.deepEqual(saved().details, [line("요청 배경"), line("담당 확인", true), line("1. 기능 spec")])
+})
+
+test("끝난 기능 항목에 새 단계를 맡기면 다시 진행 중이 되고 마지막 PR, 진행률, 사건 짝처럼 앞 단계의 값이 지워진다", () => {
+  const ended = { status: "done", progress: "1/1", stages: "merge=1", "feature-final-pr": 5, "feature-final-report": "d0" }
+  const left = () => [saved().status, saved()["feature-final-pr"], saved()["feature-final-report"]]
+  seed({ ...ended, details: [line("1. 기능 docs-consolidate", true)] })
+  run(stageWorker(["기능 spec"]))
+  assert.deepEqual([...left(), saved().progress, saved().stages], ["doing", undefined, undefined, undefined, undefined])
+  // PR 줄에 배정하는 구현 단계도 같다
+  seed({ status: "done", "feature-final-pr": 5, "feature-final-report": "d0", details: [], "pr-rows": [prRow(1, [{ number: 5, merged: true }]), prRow(2)] })
+  run(stageWorker(["기능 implementation 2/2"], { prRow: "2" }))
+  assert.deepEqual(left(), ["doing", undefined, undefined])
+})
+
+test("보고로 끝내던 worker 에게 PR 을 여는 단계를 맡기면 보고 표시를 지워 그 PR 의 머지가 단계를 끝내게 한다", () => {
+  seed({ details: [line("1. 기능 plan", true)], workers: [worker("w", "d1", closedAt, { status: "done", "feature-steps": "1", "feature-report": "done" })] })
+  run(stageWorker(["기능 implementation 1/1"], { featureReport: false }))
+  const [one] = saved().workers as Json[]
+  assert.deepEqual([one["feature-steps"], one["feature-report"]], ["2", undefined])
+})
+
+test("연 PR 이 아직 머지되지 않은 worker 를 같은 브랜치에서 다른 단계로 다시 띄워도 그 PR 과 맡은 단계를 지킨다", () => {
+  const item = { details: ["1. 기능 spec"], workers: [worker("w", "d1", closedAt, { pr: 7, "feature-steps": "1" })] }
+  seed(item)
+  run(stageWorker(["기능 technical-design"], {}, { branch: "feat/w" }))
+  const [one] = saved().workers as Json[]
+  assert.deepEqual([one.pr, one["feature-steps"], saved().details], [7, "1", [line("1. 기능 spec")]])
+})
+
+test("미리 적은 구현 단계 줄은 전체 수가 달라도 그 줄을 맡아 같은 단계 줄이 둘이 되지 않는다", () => {
+  seed({ details: ["1. 기능 implementation 1/6", "2. 기능 verify"] })
+  run(stageWorker(["기능 implementation 1/1"]))
+  assert.deepEqual(saved().details, [line("1. 기능 implementation 1/6"), line("2. 기능 verify")])
+  assert.equal((saved().workers as Json[])[0]["feature-steps"], "1")
+})
+
+test("두 단계를 함께 맡으면 단계마다 기다리던 줄을 번호와 자리를 지킨 채 이어받고, 맡지 않은 단계의 줄은 남긴다", () => {
+  const waiting = "3. [ask] 기능 spec"
+  const plain = "4. 공지"
+  seed({ details: ["1. [ask] 기능 verify", "2. [ask] 기능 docs-consolidate", waiting, plain] })
+  run(stageWorker(["기능 verify", "기능 docs-consolidate"]))
+  assert.deepEqual(saved().details, [line("1. 기능 verify"), line("2. 기능 docs-consolidate"), line(waiting), line(plain)])
+  assert.equal((saved().workers as Json[])[0]["feature-steps"], "1,2")
+})
+
+test("함께 맡은 뒤 단계도 줄의 순서, 같은 이름의 줄, 이미 끝난 줄과 상관없이 같은 단계의 열린 줄을 제자리에서 이어받는다", () => {
+  const implementation = "1. [auto] 기능 implementation 2/2 (앞 사건: #5 merge)"
+  const taken = line("1. 기능 implementation 2/2 (앞 사건: #5 merge)")
+  const both = ["기능 implementation 2/2", "기능 verify"]
+  for (const [name, stages, details, expected, steps] of [
+    ["앞 사건 글이 남는다", both, [implementation, "2. [auto] 기능 verify (앞 사건: #6 merge)", "3. 공지"], [taken, line("2. 기능 verify (앞 사건: #6 merge)"), line("3. 공지")], "1,2"],
+    ["뒤 단계 줄이 앞에 있다", both, ["1. [ask] 기능 verify", "2. 공지", "3. [ask] 기능 implementation 2/2"], [line("1. 기능 verify"), line("2. 공지"), line("3. 기능 implementation 2/2")], "3,1"],
+    [
+      "기다리는 줄이 둘이면 앞줄만 남긴다",
+      both,
+      [implementation, "2. [auto] 기능 verify (앞 사건: #6 merge)", "3. [ask] 기능 verify", "4. 공지"],
+      [taken, line("2. 기능 verify (앞 사건: #6 merge)"), line("4. 공지")],
+      "1,2",
+    ],
+    ["표시 없는 줄이 있으면 그 줄을 맡는다", both, [implementation, "2. [ask] 기능 verify", "3. 기능 verify: 화면"], [taken, line("3. 기능 verify: 화면")], "1,3"],
+    [
+      "끝난 줄은 그대로 두고 열린 줄을 맡는다",
+      both,
+      [implementation, line("2. [ask] 기능 verify", true), "3. [ask] 기능 verify"],
+      [taken, line("2. [ask] 기능 verify", true), line("3. 기능 verify")],
+      "1,3",
+    ],
+    ["끝난 줄뿐이면 새 줄을 더한다", both, [implementation, line("2. [ask] 기능 verify", true)], [taken, line("2. [ask] 기능 verify", true), line("3. 기능 verify")], "1,3"],
+    [
+      "앞 단계의 줄이 없어도 뒤 단계는 있던 줄을 맡고, 구현 전체 수는 맡은 값으로 바뀐다",
+      ["기능 plan", "기능 implementation 1/3"],
+      ["1. [ask] 기능 implementation 1/1", "2. 공지"],
+      [line("1. 기능 implementation 1/3"), line("2. 공지"), line("3. 기능 plan")],
+      "3,1",
+    ],
+  ] as [string, string[], unknown[], Json[], string][]) {
+    seed({ details })
+    run(stageWorker(stages))
+    assert.deepEqual(saved().details, expected, name)
+    assert.equal((saved().workers as Json[])[0]["feature-steps"], steps, name)
+  }
+})
+
+test("번호가 겹친 줄을 두 단계가 함께 이어받지 않아 worker 줄에 단계마다 다른 번호를 적는다", () => {
+  seed({ details: ["1. [ask] 기능 verify", "1. [ask] 기능 docs-consolidate"] })
+  run(stageWorker(["기능 verify", "기능 docs-consolidate"]))
+  assert.equal((saved().workers as Json[])[0]["feature-steps"], "1,2")
+})
+
+test("함께 이어받은 두 단계는 그 PR 이 머지되면 제 번호로 끝나고, 되돌리면 같은 줄이 다시 열린다", () => {
+  const taken = ["2. 기능 verify (앞 사건: #6 merge)", "3. 공지", "4. 기능 implementation 2/2 (앞 사건: #5 merge)"]
+  seed({ details: [line("1. 기능 implementation 1/2", true), "2. [auto] 기능 verify (앞 사건: #6 merge)", "3. 공지", "4. [auto] 기능 implementation 2/2 (앞 사건: #5 merge)"] })
+  run(stageWorker(["기능 implementation 2/2", "기능 verify"], { dispatch: "d1" }))
+  run({ kind: "worker-link", id: "a", worktree: "w", pr: "10" })
+  const launched = saved()
+  assert.deepEqual(launched.details, [line("1. 기능 implementation 1/2", true), ...taken.map((text) => line(text))])
+  const item = readBoard(file).items[0]
+  const steps = (item.details as { text: string; done: boolean }[]).map((one) => ({ ...one, number: parseInt(one.text, 10) }))
+  const plan = featureMergePlan(item, steps, "10", [])!
+  // 다음 단계는 줄의 순서가 아니라 맡은 순서의 마지막 단계(verify) 다음이다
+  const next = "[auto] 기능 docs-consolidate (앞 사건: #10 merge)"
+  assert.deepEqual([plan.done, plan.add, plan.status], [[4, 2], next, "doing"])
+  run({ kind: "feature-advance", id: "a", status: plan.status, done: plan.done.join(","), add: next, pr: "10", guard: {}, auto: mergeAuto })
+  assert.deepEqual(saved().details, [line("1. 기능 implementation 1/2", true), line(taken[0], true), line(taken[1]), line(taken[2], true), line(`5. ${next}`)])
+  assert.deepEqual([saved().pr, saved()["merged-pr"]], [undefined, 10])
+  run({ kind: "undo", id: "a" })
+  // 되돌린 PR 은 항목의 pr 칸에서 빠지고 worker 줄에는 남는다
+  assert.deepEqual([saved().details, saved().workers, saved()["merged-pr"], saved()["auto-undone"]], [launched.details, launched.workers, undefined, ["10"]])
+})
+
+test("PR 줄이 다 머지되기 전의 기능 검증은 단계 줄을 만들지 않고, 설계와 구현을 한 worker 에게 함께 맡기면 거절한다", () => {
+  const item = { details: [line("1. 기능 technical-design", true)], "pr-rows": [prRow(1, [{ number: 5, merged: true }]), prRow(2)] }
+  seed(item)
+  run(stageWorker(["기능 verify"]))
+  assert.deepEqual(saved().details, item.details)
+  assert.equal(refused(stageWorker(["기능 plan", "기능 implementation 2/2"])), "invalid")
+  // 모두 머지된 뒤에도 구현이 섞이면 이미 머지된 줄의 일이라 거절한다
+  seed({ ...item, "pr-rows": [prRow(1, [{ number: 5, merged: true }])] })
+  assert.equal(refused(stageWorker(["기능 implementation 1/1", "기능 verify"])), "invalid")
+})
+
+test("구현 worker 를 다시 띄우면 준 PR, 맡던 줄, 저장된 브랜치 이름 순으로 줄을 찾고 다른 줄에 붙이지 않는다", () => {
+  const two = [prRow(1, [{ number: 5 }]), prRow(2)]
+  const stage = ["기능 implementation"]
+  const assigned = () => (saved().workers as Json[])[0]["pr-row"]
+  for (const [name, op, own, expected] of [
+    ["대상 PR", stageWorker(stage, { rowPr: "5" }), {}, "r1"],
+    ["worker 의 PR", stageWorker(stage, {}, { pr: "#5" }), {}, "r1"],
+    ["맡던 줄", stageWorker(stage, {}, { branch: "feat/w" }), { "pr-row": "r2" }, "r2"],
+    ["새 브랜치면 맡던 줄을 잇지 않는다", stageWorker(stage, {}, { branch: "feat/w-pr1" }), { "pr-row": "r2" }, "r1"],
+    ["저장된 브랜치", stageWorker(stage), { branch: "feat/w-pr2" }, "r2"],
+  ] as const) {
+    seed({ "pr-rows": two, workers: [worker("w", "d1", closedAt, own)] })
+    run(op)
+    assert.equal(assigned(), expected, name)
+  }
+})
+
+test("줄을 고르지 못한 worker 는 앞에 맡던 단계 번호와 보고 표시도 지운다", () => {
+  seed({ details: [line("1. 기능 plan", true)], "pr-rows": [prRow(1), prRow(2)], workers: [worker("w", "d1", closedAt, { status: "done", "feature-steps": "1", "feature-report": "done" })] })
+  run(stageWorker(["기능 implementation"]))
+  const [one] = saved().workers as Json[]
+  assert.deepEqual([one["pr-row"], one["feature-steps"], one["feature-report"]], [undefined, undefined, undefined])
+})
+
+test("브랜치를 몰랐거나 이번에 주지 않은 worker 는 같은 줄로 다시 띄워도 연 PR 을 잃지 않는다", () => {
+  for (const [saidBranch, branch] of [
+    [null, "feat/new"],
+    ["feat/w", undefined],
+  ] as const) {
+    seed({ "pr-rows": [prRow(1, [{ number: 5 }])], workers: [worker("w", "d1", closedAt, { branch: saidBranch, pr: 5, "pr-row": "r1" })] })
+    run(stageWorker(["기능 implementation 1/1"], { prRow: "1" }, branch ? { branch } : {}))
+    assert.equal((saved().workers as Json[])[0].pr, 5)
+  }
+})
+
+test("리뷰 worker 에게 준 줄 번호가 대상 PR 의 줄과 같으면 붙이고, 다르거나 없는 줄이면 거절한다", () => {
+  const review = (prRowNumber: string): BoardOp => ({ kind: "worker-add", id: "a", role: "review", fields: { worktree: "r", pr: "5" }, prRow: prRowNumber })
+  seed({ "pr-rows": [prRow(1, [{ number: 5 }]), prRow(2)] })
+  for (const wrong of ["2", "9"]) assert.equal(refused(review(wrong)), "invalid", wrong)
+  run(review("1"))
+  assert.equal((saved().workers as Json[])[0]["pr-row"], "r1")
+})
+
+test("업무 번호를 확인하고 주소만 채울 때 번호는 바꾸지 않고, 이미 있는 주소는 덮지 않는다", () => {
+  const fill: BoardOp = { kind: "set", id: "a", fields: { task: "https://x/new", "task-ref": "NEW/2" }, fill: true, ifTaskRef: "OLD/1" }
+  seed({ "task-ref": "OLD/1" })
+  run(fill)
+  assert.deepEqual([saved().task, saved()["task-ref"]], ["https://x/new", "OLD/1"])
+  seed({ "task-ref": "OLD/1", task: "https://x/old" })
+  run(fill)
+  assert.deepEqual([saved().task, saved()["task-ref"]], ["https://x/old", "OLD/1"])
+  // 채우기가 아니라 고치기면 확인한 번호를 새 번호로 바꾼다
+  run({ ...fill, fill: false } as BoardOp)
+  assert.deepEqual([saved().task, saved()["task-ref"]], ["https://x/new", "NEW/2"])
 })

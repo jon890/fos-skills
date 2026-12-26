@@ -3,6 +3,7 @@
 
 import assert from "node:assert/strict"
 import { mkdirSync, rmSync, writeFileSync } from "node:fs"
+import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { describe, test } from "node:test"
 import { ISSUE } from "../../../tests/helpers/claims-data.ts"
@@ -152,6 +153,38 @@ describe("넘기지 않는 조건", () => {
     writeFileSync(join(w.a.repo, "w1.md"), "# 일\n\n근거는 .orch/data/plan.md 에 있다.\n")
     enqueue(w.a, "w1", "feat-a")
     assert.match((await tick({ ...w.a, git }, 10)).notices[0].text, /^feat-a local-file .*\(\.orch\/data\/plan\.md\)/)
+  })
+
+  // 임시 홈은 임시 폴더 아래에 있다. 홈 폴더 자신은 임시 폴더 아래 폴더로도 막지 않는다
+  test("지시서가 임시 폴더나 홈 폴더 자신만 가리키면 넘기고, 그 아래에 있는 파일과 폴더를 가리키면 넘기지 않는다", async () => {
+    for (const [ref, want] of [
+      [() => "/tmp", "DISTRIBUTED"],
+      [() => "/tmp/", "DISTRIBUTED"],
+      [() => tmpdir(), "DISTRIBUTED"],
+      [(home: string) => home, "DISTRIBUTED"],
+      [(home: string) => join(home, "notes.md"), "DISTRIBUTE-HELD"],
+      [() => "~/notes.md", "DISTRIBUTE-HELD"],
+      [() => "~/work", "DISTRIBUTE-HELD"],
+      [(_: string, root: string) => join(root, "notes.md"), "DISTRIBUTE-HELD"],
+      [(_: string, root: string) => join(root, "work"), "DISTRIBUTE-HELD"],
+    ] as Array<[(home: string, root: string) => string, string]>) {
+      const w = world()
+      const home = join(w.root, "home")
+      for (const dir of [w.root, home]) {
+        mkdirSync(join(dir, "work"), { recursive: true })
+        writeFileSync(join(dir, "notes.md"), "근거\n")
+      }
+      const path = ref(home, w.root)
+      writeFileSync(join(w.a.repo, "w1.md"), `# 일\n\n${path} 에 임시 파일을 만든다.\n`)
+      enqueue(w.a, "w1", "feat-a")
+      const notices = await onMac(w.a, () => distributeTick(w.a.repo, "run_main", { now: () => T0 + 10 * MIN }), { HOME: home })
+      assert.deepEqual(
+        notices.map((notice) => notice.kind),
+        [want],
+        `${path}: ${notices.map((notice) => notice.text).join("\n")}`,
+      )
+      if (want === "DISTRIBUTE-HELD") assert.ok(notices[0].text.startsWith("feat-a local-file ") && notices[0].text.includes(path), notices[0].text)
+    }
   })
 
   test("보류했던 메시지가 등록을 고친 뒤 끝낼 메시지로 바뀌면 코디네이터에게 다시 알리지 않는다", async () => {

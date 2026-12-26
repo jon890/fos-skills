@@ -1,17 +1,25 @@
 // 자식 프로세스 실행의 한 벌이다. orch 명령은 외부 명령을 모두 이 모듈로 부른다.
 //
-// run 과 runAsync 는 예외를 던지지 않고 RunResult 를 낸다. code 는 아래로 정한다.
+// run 과 runAsync 는 자식의 실패와 띄우지 못한 이유를 예외가 아니라 RunResult 로 낸다. code 는 아래로 정한다.
 //   정상 종료        자식의 종료 코드
 //   실행 파일 없음   127 (이유는 stderr)
 //   시간 초과        124 (timedOut: true)
 //   출력 한도 초과   1   (ENOBUFS 와 이유는 stderr)
 //   시그널로 죽음    128 + 신호 번호 (SIGKILL 은 137)
+//   그 밖의 띄우기 실패  1  (이유는 stderr)
+// 아래는 예외로 나온다.
+//   withRunDeadline 의 한도가 끝나면 run 과 runAsync 가 RunDeadline 을 던진다.
+//   Node 가 받지 않는 인자(NUL 이 든 인자, cwd, 환경 변수와 빈 실행 파일 이름)면 run 은 spawnSync 가 던진 ERR_INVALID_ARG_VALUE 를 그대로 던진다.
+//   runAsync 는 이것도 띄우기 실패로 보고 1 을 낸다.
 //
 // run 은 동기(spawnSync)다. 시간을 넘긴 자식이 TERM 을 무시하면 그 자식이 스스로 끝날 때까지 돌아오지 않는다
 // (Node 22.18 실측: 500ms 제한에 4초 넘게 걸렸다). 병렬이 필요하거나 TERM 을 무시할 수 있는 자식은 runAsync 로 부른다.
 // runAsync 는 시간을 넘기면 TERM 을 보내고, KILL 유예(기본 10초, ORCH_KILL_GRACE_SEC) 뒤에도 살아 있으면 KILL 을 보낸다.
 // runAsync 에 group: true 를 주면 자식을 detached 로 띄워 새 프로세스 그룹을 만든다. 시간 초과와 stopChildren 의 신호가
 // 그 그룹 전체(손자 포함)에 간다. 자식이 신호를 받아 손자를 끝내는 중에 죽어도 손자가 남지 않게 하려는 것이다.
+// 그룹을 끊었는데(시간 초과, signal, 출력 한도, 이벤트 핸들러의 시간 제한) 자식만 끝나고 손자가 남았으면 결과는 바로 내고, 남은 그룹은 뒤에서 끝낸다(leaveGroup).
+// 유예가 지나도 남아 있으면 KILL 을 보낸다. 이 기다림은 프로세스를 붙잡지 않고, 이 프로세스가 먼저 끝나면 그때 KILL 을 보낸다.
+// 한계: 이 프로세스가 처리기 없는 신호나 KILL 로 죽거나 execve 로 바뀌면 남은 그룹에 KILL 을 보내지 못한다.
 // runAsync 에 signal(AbortSignal)을 주면 abort 될 때 시간 초과와 같게 TERM 뒤 KILL 을 보낸다. 결과는 시그널 종료 코드(TERM 이면 143)이고
 // timedOut 은 false 다. 끊은 자식의 파이프는 시간 초과처럼 바로 닫는다. 부르는 쪽이 다른 근거로 기다림을 그만둘 때 쓴다(예: 다른 경로로 답을 먼저 받은 경우).
 // runAsync 는 자식이 끝난 뒤 2초 안에 출력 파이프가 닫히지 않으면(백그라운드 손자가 쥐고 있다) 파이프를 닫고 자식의 종료 코드를 낸다.
@@ -47,7 +55,7 @@
 // (heavy-slot 의 가벼운 검사와 중첩 호출, mem-gate 의 명령)에 쓴다. pid, 신호, 표준 입출력이 그대로 명령에 넘어간다.
 // 판정과 함정은 그 함수 위 주석이 소유한다.
 //
-// 진행 중인 자식: runAsync, runInherit 와 lib/coordinator/events.ts 의 핸들러 실행이 띄운 자식을 끝날 때까지 기억한다(trackChild).
+// 진행 중인 자식: runAsync, runInherit 와 lib/coordinator/events.ts 의 핸들러 실행이 띄운 자식을 끝날 때까지 기억한다(trackChild, cutter).
 // 신호를 받은 명령은 끝내기 전에 stopChildren 을 불러 자식을 남기지 않는다. 기억한 자식에 TERM 을 보내고,
 // 유예(기본 STOP_GRACE_MS, 2초) 뒤에도 살아 있으면 KILL 을 보낸다. 그룹으로 띄운 자식(핸들러, group 을 준 runAsync)은 그룹 전체에 보낸다.
 // 자식도 stopChildren 으로 자기 자식을 끝내는 명령이면, 부르는 쪽은 유예를 STOP_GRACE_MS 보다 길게 준다.
@@ -59,7 +67,7 @@
 import "./bundle.ts"
 import { AsyncLocalStorage } from "node:async_hooks"
 import { spawn, spawnSync } from "node:child_process"
-import type { ChildProcess } from "node:child_process"
+import type { ChildProcess, SpawnOptions } from "node:child_process"
 import { accessSync, closeSync, constants as fsConstants, openSync, readSync, statSync } from "node:fs"
 import { constants } from "node:os"
 import { delimiter, extname, join } from "node:path"
@@ -108,9 +116,13 @@ export function signalCode(signal: NodeJS.Signals): number {
   return 128 + (number ?? 0)
 }
 
+// 자식을 띄우는 함수. 이름이 With 로 끝나는 함수가 받는다. 운영 코드는 spawn 을 넘기고, 테스트는 가짜 자식을 내는 함수를 넘긴다
+export type Start = (file: string, args: string[], options: SpawnOptions) => ChildProcess
+
 // 진행 중인 자식 ---------------------------------------------------------------
 
-type Tracked = { child: ChildProcess; group: boolean }
+// gone 은 띄운 자식이 끝난 뒤 그 그룹이 빈 것을 한 번이라도 봤는지다
+type Tracked = { child: ChildProcess; group: boolean; gone?: boolean }
 const tracked = new Set<Tracked>()
 let stopSignal: NodeJS.Signals | null = null
 
@@ -123,22 +135,29 @@ export function killGroup(pid: number, signal: NodeJS.Signals): void {
   }
 }
 
-export function groupAlive(pid: number): boolean {
+// target 은 pid 이거나, 그룹이면 음수로 바꾼 그룹 번호다. 신호를 보낼 권한이 없어도(EPERM) 있는 것이다.
+// pid 의 생존 확인은 lib/process.ts 의 alive 가 갖지만, 그 파일이 이 파일을 import 해 여기서는 부를 수 없다
+function exists(target: number): boolean {
   try {
-    process.kill(-pid, 0)
+    process.kill(target, 0)
     return true
   } catch (e) {
     return (e as NodeJS.ErrnoException).code === "EPERM"
   }
 }
 
+export function groupAlive(pid: number): boolean {
+  return exists(-pid)
+}
+
 // 띄운 자식을 끝날 때까지(close) 기억한다. group 은 detached 로 띄워 자식의 pid 가 그룹 번호인 경우다.
 // 띄우지 못한 자식(pid 없음)은 기억할 것이 없다
-export function trackChild(child: ChildProcess, group: boolean): void {
-  if (child.pid === undefined) return
-  const entry = { child, group }
+export function trackChild(child: ChildProcess, group: boolean): Tracked {
+  const entry: Tracked = { child, group }
+  if (child.pid === undefined) return entry
   tracked.add(entry)
   child.once("close", () => tracked.delete(entry))
+  return entry
 }
 
 // stopChildren 이 받은 신호. 부르기 전이면 null 이다. 띄우기 전과 쓰기 호출 전에 본다
@@ -146,16 +165,92 @@ export function stopping(): NodeJS.Signals | null {
   return stopSignal
 }
 
+// 그룹은 우리가 띄운 그룹이 남아 있을 때만 참이다. 운영체제는 그룹에 프로세스가 남아 있는 동안 그 번호를 새 pid 로 쓰지 않는다.
+// 그래서 띄운 자식이 끝났는데 그 pid 의 프로세스가 있으면, 우리 그룹은 비었고 다른 프로세스가 번호를 다시 쓴 것이다.
+// 한 번 빈 그룹에는 다시 묻지 않는다. 뒤에 같은 번호의 그룹이 보여도 우리 것이 아니다.
+// 한계: 두 확인 사이에 그룹이 비고, 번호를 다시 쓴 프로세스가 새 그룹을 만들고 먼저 끝나 그 손자만 남았으면 가리지 못한다
 function trackedAlive(entry: Tracked): boolean {
   const pid = entry.child.pid as number
-  if (entry.group) return groupAlive(pid)
-  return entry.child.exitCode === null && entry.child.signalCode === null
+  const running = entry.child.exitCode === null && entry.child.signalCode === null
+  if (!entry.group) return running
+  if (running) return groupAlive(pid)
+  entry.gone ||= !groupAlive(pid) || exists(pid)
+  return !entry.gone
 }
 
 function signalTracked(entry: Tracked, signal: NodeJS.Signals): void {
-  const pid = entry.child.pid as number
-  if (entry.group) killGroup(pid, signal)
-  else entry.child.kill(signal)
+  if (!entry.group) entry.child.kill(signal)
+  else if (trackedAlive(entry)) killGroup(entry.child.pid as number, signal)
+}
+
+// 끊는 중인 그룹(cutter). TERM 을 보낸 때부터 그룹이 비거나 KILL 을 보낼 때까지 둔다. 이 프로세스가 그 전에 끝나면 KILL 을 보낸다
+const cutting = new Set<Tracked>()
+
+function killCutting(): void {
+  for (const entry of cutting) signalTracked(entry, "SIGKILL")
+}
+
+function startCut(entry: Tracked): void {
+  if (cutting.size === 0) process.on("exit", killCutting)
+  cutting.add(entry)
+}
+
+function endCut(entry: Tracked): void {
+  if (cutting.delete(entry) && cutting.size === 0) process.off("exit", killCutting)
+}
+
+// 결과를 먼저 낸 뒤 남은 그룹을 끝까지 본다. KILL 은 killTimer 가 보낸다. 그룹이 비면 바로 잊어, 다시 쓰인 번호에 신호를 보내지 않는다.
+// 그동안 진행 중인 자식으로 두어 stopChildren 의 신호도 받게 한다. 타이머는 이 프로세스가 끝나는 것을 늦추지 않는다
+function leaveGroup(entry: Tracked, killTimer: NodeJS.Timeout | undefined): void {
+  tracked.add(entry)
+  killTimer?.unref()
+  const poll = setInterval(() => {
+    if (cutting.has(entry) && trackedAlive(entry)) return
+    clearInterval(poll)
+    clearTimeout(killTimer)
+    endCut(entry)
+    tracked.delete(entry)
+  }, STOP_POLL_MS)
+  poll.unref()
+}
+
+// 띄운 자식을 기억하고 끊는 한 벌. runAsync 와 lib/coordinator/events.ts 의 핸들러 실행이 함께 쓴다
+export type Cutter = {
+  // 신호를 한 번 보낸다. 그룹이면 우리 그룹이 남아 있을 때만 그룹 전체에 간다
+  send: (signal: NodeJS.Signals) => void
+  // TERM 을 보내고 KILL 유예 뒤에도 끝나지 않았으면 KILL 을 보낸다. after 는 유예가 지나 그 처리를 한 뒤에 부른다. 두 번째 호출은 아무것도 하지 않는다
+  terminate: (after?: () => void) => void
+  // 결과를 낼 때 한 번 부른다. 끊은 그룹이 남았으면 결과를 늦추지 않고 뒤에서 끝낸다(leaveGroup). 이때 terminate 의 after 도 뒤에 돈다
+  release: () => void
+}
+
+export function cutter(child: ChildProcess, group: boolean): Cutter {
+  const entry = trackChild(child, group)
+  let killTimer: NodeJS.Timeout | undefined
+  let watch: NodeJS.Timeout | undefined
+  // 자식이 끝나고도 결과를 내지 않는 동안(그룹을 벗어난 손자가 파이프를 쥔 경우) 그룹이 비는 때를 본다. 비었으면 그 뒤의 신호를 보내지 않는다
+  if (group) child.once("exit", () => (watch = setInterval(() => trackedAlive(entry), STOP_POLL_MS)))
+  return {
+    send: (signal) => signalTracked(entry, signal),
+    terminate: (after) => {
+      if (killTimer || child.pid === undefined) return
+      if (group) startCut(entry)
+      signalTracked(entry, "SIGTERM")
+      killTimer = setTimeout(() => {
+        if (trackedAlive(entry)) signalTracked(entry, "SIGKILL")
+        endCut(entry)
+        after?.()
+      }, killGraceMs())
+    },
+    release: () => {
+      clearInterval(watch)
+      if (cutting.has(entry) && trackedAlive(entry)) leaveGroup(entry, killTimer)
+      else {
+        clearTimeout(killTimer)
+        endCut(entry)
+      }
+    },
+  }
 }
 
 // 기억한 자식에 TERM 을 보내고 모두 끝나거나 graceMs 가 지나기를 기다린 뒤, 남은 것에 KILL 을 보낸다.
@@ -176,7 +271,8 @@ export function stoppedReason(argv: string[], signal: NodeJS.Signals): string {
   return `${argv[0]} 를 띄우지 않았다: ${signal} 를 받아 끝내는 중이다`
 }
 
-// 띄우지 못한 자식의 결과. 실행 파일이 없으면(ENOENT) 127, 그 밖은 1 이고 이유를 stderr 끝에 붙인다
+// 띄우지 못한 자식의 결과. 실행 파일이 없으면(ENOENT) 127, 그 밖은 1 이고 이유를 stderr 끝에 붙인다.
+// Node 의 spawn 은 ENOENT, EACCES, EMFILE 같은 몇 가지만 error 이벤트로 알리고 E2BIG, ENOTDIR 같은 나머지는 그 자리에서 던진다. 띄우는 함수는 둘 다 받는다
 export function spawnFailure(argv: string[], err: NodeJS.ErrnoException, stdout: string, stderr: string): RunResult {
   const reason = `${argv[0]} 를 실행하지 못했다: ${err.code ?? ""} ${err.message}`.trim()
   return { code: err.code === "ENOENT" ? 127 : 1, stdout, stderr: stderr ? `${stderr}\n${reason}` : reason, timedOut: false }
@@ -248,8 +344,18 @@ export function withDetached<T>(launcher: DetachedLauncher, action: () => T): T 
 export function launchDetached(argv: string[], cwd: string, fd: number): Promise<Detached> {
   const injected = detachedLaunchers.getStore()
   if (injected) return injected(argv, cwd, fd)
+  return launchDetachedWith(spawn, argv, cwd, fd)
+}
+
+export function launchDetachedWith(start: Start, argv: string[], cwd: string, fd: number): Promise<Detached> {
   return new Promise((resolve) => {
-    const child = spawn(argv[0], argv.slice(1), { cwd, stdio: ["ignore", fd, fd], detached: true })
+    let child: ChildProcess
+    try {
+      child = start(argv[0], argv.slice(1), { cwd, stdio: ["ignore", fd, fd], detached: true })
+    } catch (e) {
+      resolve({ ok: false, error: (e as Error).message })
+      return
+    }
     child.once("error", (e) => resolve({ ok: false, error: e.message }))
     child.once("spawn", () => {
       child.unref()
@@ -374,12 +480,12 @@ export async function runAsync(argv: string[], given: RunOptions = {}): Promise<
   const timeoutMs = deadlineTimeout(opts)
   const next = timeoutMs === undefined ? opts : { ...opts, timeoutMs, group: true }
   const injected = asyncRunners.getStore()
-  const result = injected ? await asyncRunners.exit(() => injected(argv, next)) : await runAsyncProcess(argv, next, timeoutMs !== undefined)
+  const result = injected ? await asyncRunners.exit(() => injected(argv, next)) : await runAsyncWith(spawn, argv, next, timeoutMs !== undefined)
   if (timeoutMs !== undefined && result.timedOut) throw new RunDeadline()
   return result
 }
 
-function runAsyncProcess(argv: string[], opts: RunOptions, stopAtDeadline: boolean): Promise<RunResult> {
+export function runAsyncWith(start: Start, argv: string[], opts: RunOptions, stopAtDeadline: boolean): Promise<RunResult> {
   const maxBuffer = opts.maxBuffer ?? DEFAULT_MAX_BUFFER
   if (stopSignal) return Promise.resolve({ code: signalCode(stopSignal), stdout: "", stderr: stoppedReason(argv, stopSignal), timedOut: false })
   const launch = planLaunch(argv, opts)
@@ -392,9 +498,7 @@ function runAsyncProcess(argv: string[], opts: RunOptions, stopAtDeadline: boole
     let timedOut = false
     let overflowed = false
     let settled = false
-    let terminating = false
     let timer: NodeJS.Timeout | undefined
-    let killTimer: NodeJS.Timeout | undefined
     let pipeTimer: NodeJS.Timeout | undefined
 
     const text = () => ({ stdout: Buffer.concat(out).toString("utf8"), stderr: Buffer.concat(err).toString("utf8") })
@@ -402,26 +506,22 @@ function runAsyncProcess(argv: string[], opts: RunOptions, stopAtDeadline: boole
       if (settled) return
       settled = true
       clearTimeout(timer)
-      clearTimeout(killTimer)
       clearTimeout(pipeTimer)
+      cut.release()
       opts.signal?.removeEventListener("abort", terminate)
       resolve(reportFailure(argv, result, deadline))
     }
 
     const group = opts.group ?? false
-    const child = spawn(launch.argv[0], launch.argv.slice(1), { cwd: opts.cwd, env: childEnv(opts.env), stdio: ["pipe", "pipe", "pipe"], detached: group })
-    trackChild(child, group)
-
-    // TERM 을 보내고 KILL 유예 뒤에도 끝나지 않았으면 KILL 을 보낸다. 그룹으로 띄웠으면 그룹 전체에 보낸다
-    const entry: Tracked = { child, group }
-    const terminate = () => {
-      if (terminating || child.pid === undefined) return
-      terminating = true
-      signalTracked(entry, "SIGTERM")
-      killTimer = setTimeout(() => {
-        if (trackedAlive(entry)) signalTracked(entry, "SIGKILL")
-      }, killGraceMs())
+    let child: ChildProcess
+    try {
+      child = start(launch.argv[0], launch.argv.slice(1), { cwd: opts.cwd, env: childEnv(opts.env), stdio: ["pipe", "pipe", "pipe"], detached: group })
+    } catch (e) {
+      resolve(reportFailure(argv, launch.failure(e as NodeJS.ErrnoException, "", ""), deadline))
+      return
     }
+    const cut = cutter(child, group)
+    const terminate = () => cut.terminate()
     const collect = (chunks: Buffer[], key: "out" | "err") => (chunk: Buffer) => {
       if (overflowed) return
       size[key] += chunk.length
@@ -433,12 +533,6 @@ function runAsyncProcess(argv: string[], opts: RunOptions, stopAtDeadline: boole
       chunks.push(chunk)
     }
 
-    child.stdout.on("data", collect(out, "out"))
-    child.stderr.on("data", collect(err, "err"))
-    // 자식이 stdin 을 읽기 전에 끝나면 EPIPE 가 난다. 결과는 종료 코드로 판정하므로 무시한다.
-    child.stdin.on("error", () => {})
-    child.stdin.end(opts.input ?? "")
-
     child.on("error", (e: NodeJS.ErrnoException) => {
       // 띄우지 못한 경우만 여기서 끝낸다. 띄운 뒤의 오류(kill 실패 등)는 close 에서 판정한다.
       if (child.pid === undefined) {
@@ -446,13 +540,22 @@ function runAsyncProcess(argv: string[], opts: RunOptions, stopAtDeadline: boole
         finish(launch.failure(e, stdout, stderr))
       }
     })
+    // 파일을 더 열 수 없으면(EMFILE, ENFILE) spawn 은 던지지 않고 파이프가 없는 자식을 돌려준 뒤 error 를 낸다. 띄우지 못한 자식의 파이프는 건드리지 않는다
+    if (child.pid === undefined) return
+
+    child.stdout!.on("data", collect(out, "out"))
+    child.stderr!.on("data", collect(err, "err"))
+    // 자식이 stdin 을 읽기 전에 끝나면 EPIPE 가 난다. 결과는 종료 코드로 판정하므로 무시한다.
+    child.stdin!.on("error", () => {})
+    child.stdin!.end(opts.input ?? "")
+
     // 자식이 끝났는데 손자가 출력 파이프를 쥐고 있으면 close 가 오지 않는다. 시간 초과나 한도 초과로 끝낸 경우에는 바로,
     // 스스로 끝난 경우에는 PIPE_GRACE_MS 뒤에 파이프를 닫아 close 를 부른다. 바로 닫지 않는 것은 파이프에 남은 출력을 받기 위해서다.
     // 끝난 자식에 시간 제한 타이머가 뒤늦게 돌아 124 를 내지 않게 여기서 지운다.
     let exited: Ended | null = null
     const closePipes = () => {
-      child.stdout.destroy()
-      child.stderr.destroy()
+      child.stdout!.destroy()
+      child.stderr!.destroy()
     }
     child.on("exit", (status: number | null, signal: NodeJS.Signals | null) => {
       exited = { status, signal }
@@ -464,7 +567,7 @@ function runAsyncProcess(argv: string[], opts: RunOptions, stopAtDeadline: boole
 
     timer = setTimeout(() => {
       timedOut = true
-      if (stopAtDeadline) signalTracked(entry, "SIGKILL")
+      if (stopAtDeadline) cut.send("SIGKILL")
       else terminate()
     }, launch.timeoutMs)
     if (opts.signal?.aborted) terminate()
@@ -620,6 +723,10 @@ export async function runInherit(argv: string[], opts: Omit<RunOptions, "input" 
   }
   const injected = inheritRunners.getStore()
   if (injected) return injected(argv, opts)
+  return runInheritWith(spawn, argv, opts)
+}
+
+export function runInheritWith(start: Start, argv: string[], opts: Omit<RunOptions, "input" | "maxBuffer">): Promise<{ code: number; timedOut: boolean }> {
   return new Promise((resolve) => {
     let timedOut = false
     let settled = false
@@ -632,12 +739,21 @@ export async function runInherit(argv: string[], opts: Omit<RunOptions, "input" 
       clearTimeout(killTimer)
       resolve({ code, timedOut })
     }
-    const child = spawn(argv[0], argv.slice(1), { cwd: opts.cwd, env: childEnv(opts.env), stdio: "inherit" })
+    const failed = (e: NodeJS.ErrnoException) => {
+      const { code, stderr } = spawnFailure(argv, e, "", "")
+      process.stderr.write(`${stderr}\n`)
+      finish(code)
+    }
+    let child: ChildProcess
+    try {
+      child = start(argv[0], argv.slice(1), { cwd: opts.cwd, env: childEnv(opts.env), stdio: "inherit" })
+    } catch (e) {
+      failed(e as NodeJS.ErrnoException)
+      return
+    }
     trackChild(child, false)
     child.on("error", (e: NodeJS.ErrnoException) => {
-      if (child.pid !== undefined) return
-      process.stderr.write(`${spawnFailure(argv, e, "", "").stderr}\n`)
-      finish(e.code === "ENOENT" ? 127 : 1)
+      if (child.pid === undefined) failed(e)
     })
     // 파이프가 없어 손자가 출력을 쥐어도 기다릴 것이 없다. 자식이 끝나면 바로 판정한다
     child.on("exit", (status: number | null, signal: NodeJS.Signals | null) => finish(inheritCode(timedOut, { status, signal })))

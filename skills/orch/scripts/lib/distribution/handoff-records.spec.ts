@@ -356,3 +356,22 @@ test("요약은 비었거나 구분 줄, 이 맥의 경로가 있으면 거절�
     for (const text of [`${path} 에 있다`, `자료는 ${path} 에 있다`, `자료(${path})`, `자료:\n${path}`]) assert.match(problem(text) ?? "", /파일 경로/, text)
   for (const text of ["PR 1/2 를 끝냈다", "읽기/쓰기를 나눴다", "https://github.com/tmp/x 를 본다", "/tmpfs 를 쓴다"]) assert.equal(problem(text), null, text)
 })
+
+test("요약의 경로는 낱말을 나누는 글자나 한글 바로 뒤에 있어도 거절하고, 주소와 브랜치 이름 안의 빗금은 받는다", () => {
+  const problem = (text: string) => summaryProblem(text, [])
+  const before = [..."\"'“‘:,;=[{<>「『《|*_-→·.!?", "는", "로"]
+  for (const path of ["~/notes.md", "/tmp/x", "/Users/me/x", "/home/me/x"]) for (const mark of before) assert.match(problem(`자료${mark}${path} 에 있다`) ?? "", /파일 경로/, `${mark}${path}`)
+  for (const path of ["./notes.md", "../notes.md"]) for (const mark of [":", ",", '"', "=", "는"]) assert.match(problem(`자료${mark}${path}`) ?? "", /파일 경로/, `${mark}${path}`)
+  for (const text of ["file:///Users/me/x 를 본다", "https://github.com/a/b/issues/7:/Users/me/x", "https://github.com/a/b/issues/7,/tmp/x", "주소(https://github.com/a)는/tmp/x"])
+    assert.match(problem(text) ?? "", /파일 경로/, text)
+  for (const text of [
+    "자료:https://github.com/tmp/x 를 본다",
+    "https://home/x 와 http://localhost:3000/home/x 를 본다",
+    "https://example.com/#/home/x 를 본다",
+    "https://example.com/login?next=/home/x 를 본다",
+    "함께 push 한 브랜치: feat/home/x, fix/tmp/y.",
+    "기다리는 중.../끝",
+    "진행:1/2, 읽기/쓰기",
+  ])
+    assert.equal(problem(text), null, text)
+})

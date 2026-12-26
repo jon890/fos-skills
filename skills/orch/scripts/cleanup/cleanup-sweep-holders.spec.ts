@@ -2,12 +2,34 @@
 // 가짜 실행 파일, 상태와 공통 도우미는 fixtures/cleanup-sweep.ts 가 소유한다.
 
 import assert from "node:assert/strict"
-import { mkdirSync, readFileSync, writeFileSync } from "node:fs"
+import { existsSync, mkdirSync, readFileSync, symlinkSync, writeFileSync } from "node:fs"
 import { join } from "node:path"
 import { describe, test } from "node:test"
-import { HOOK, type Proc, type Row, branches, calls, exists, fx, git, gone, has, idleShell, lacks, runSweep, squashMerge, sweepCalls, worktree } from "../../tests/fixtures/cleanup-sweep.ts"
+import {
+  HOOK,
+  type Proc,
+  type Row,
+  branches,
+  calls,
+  exists,
+  freshGoneBranch,
+  fx,
+  git,
+  gone,
+  has,
+  hook,
+  idleShell,
+  inWorld,
+  lacks,
+  mergedWorkerWithTerminal,
+  runSweep,
+  squashMerge,
+  sweepCalls,
+  worktree,
+} from "../../tests/fixtures/cleanup-sweep.ts"
+import { recordLaunch } from "../lib/launch/launched.ts"
 import { withRun } from "../lib/proc.ts"
-import { liveTerminals } from "./steps/terminals.ts"
+import { liveTerminals, terminalsAt } from "./steps/terminals.ts"
 
 function releasedWorkerWithShell(name: string, child = false): string {
   const path = worktree(name)
@@ -26,6 +48,15 @@ function reopenedShell(name: string, opts: { child?: boolean; agent?: string; sc
   fx.terminals = [{ handle: "term_shell", worktreePath: path, ...(opts.agent ? { agentIdentity: opts.agent } : {}) }]
   fx.processes = [...shell.processes, ...(opts.child ? [{ pid: 502, ppid: 501, cwd: path, command: "sleep 100" }] : [])]
   fx.scope = opts.scope ?? "bound"
+  return path
+}
+
+// 지금 Run 에는 worker 행이 없고 띄우기 기록만 남은 머지된 워크트리
+function launchedByOld(name: string): string {
+  const path = worktree(name)
+  squashMerge(name, path)
+  inWorld(() => recordLaunch(fx.repo, { dispatch: "ctx_old", branch: name, worktree: path, run: "old", terminal: null }))
+  fx.runs = { current: [] }
   return path
 }
 
@@ -143,6 +174,28 @@ describe("Orca 가 worker 반납 뒤 띄운 빈 셸", () => {
     has(again, "다른 Run 의 worker 터미널 term_shell")
     lacks(calls(), "terminal close")
   })
+
+  for (const [what, make, scope] of [
+    ["PR 이 MERGED 인지 모르는 워크트리", () => freshGoneBranch("feat-s6"), []],
+    ["끝난 Run 이 띄운 워크트리", () => launchedByOld("feat-s7"), ["--run", "current"]],
+  ] as const) {
+    test(`${what}에 정리하는 사이 열린 빈 셸은 닫지 않고 남긴다`, async () => {
+      const path = make()
+      // 저장소 핸들러는 열린 터미널이 없는 것을 확인한 뒤 불린다. 그때 사용자가 셸을 연다
+      hook("before-cleanup", 0)
+      const file = join(fx.tmp, "state.json")
+      fx.answers.set(join(fx.bin, "lsof"), () => {
+        if (!existsSync(fx.hookLog)) return null
+        const state = JSON.parse(readFileSync(file, "utf8"))
+        writeFileSync(file, JSON.stringify({ ...state, terminals: [{ handle: "term_shell", worktreePath: path }], processes: idleShell(path).processes }))
+        return null
+      })
+      const out = await runSweep([...scope, "--apply"])
+      exists(path, out)
+      has(out, "다음 실행에서 다시 시도")
+      lacks(calls(), "terminal close")
+    })
+  }
 
   test("--apply 가 없으면 다시 열린 셸을 닫지 않는다", async () => {
     const path = reopenedShell("feat-s5")
@@ -361,6 +414,29 @@ describe("worker 가 끝난 뒤에도 경로를 쥔 프로세스 (--kill-holders
     assert.deepEqual(killCalls(), [])
   })
 
+  test("PR 이 MERGED 인지 모르는 채 머지로 판정한 워크트리의 프로세스는 끄지 않는다", async () => {
+    // 막 만든 브랜치도 커밋이 없고 upstream 이 사라지면 머지된 것으로 판정된다. 그 안의 세션은 일하는 중일 수 있다
+    const path = freshGoneBranch("feat-k11")
+    fx.processes = [{ pid: 900_000_711, ppid: 1, cwd: path, command: "claude --resume" }]
+    const out = await runSweep(["--kill-holders", "--apply"])
+    exists(path, out)
+    has(out, "남은 프로세스를 끄지 않는다: PR 이 MERGED 가 아니고")
+    assert.deepEqual(killCalls(), [])
+  })
+
+  test("프로세스를 끄기 직전에 터미널 목록을 읽지 못하면 끄지 않는다", async () => {
+    const path = finishedWorkerWithHolders("feat-k12")
+    // 저장소 핸들러는 끄기 직전에 불린다. 그 뒤부터 Orca 가 터미널 목록에 답하지 못한다
+    hook("before-cleanup", 0)
+    fx.answers.set(join(fx.bin, "orca"), (args) =>
+      args[0] === "terminal" && args[1] === "list" && existsSync(fx.hookLog) ? { code: 1, stdout: "", stderr: "orca: 응답 없음\n", timedOut: false } : null,
+    )
+    const out = await runSweep(["--run", "run_x", "--kill-holders", "--apply"])
+    exists(path, out)
+    has(out, "남은 프로세스를 끄지 않는다: 그 경로에 Orca 터미널이 남아 있거나 터미널 목록을 읽지 못했다")
+    assert.deepEqual(killCalls(), [])
+  })
+
   test("dry-run 은 신호를 보내지 않는다", async () => {
     const path = finishedWorkerWithHolders("feat-k6")
     // 실제 실행은 MERGED 면 이 터미널을 먼저 닫으므로 dry-run 도 끈다고 낸다
@@ -369,5 +445,134 @@ describe("worker 가 끝난 뒤에도 경로를 쥔 프로세스 (--kill-holders
     exists(path, out)
     has(out, "TERM, HUP, KILL 순으로 끈다")
     assert.deepEqual(killCalls(), [])
+  })
+})
+
+describe("링크를 거친 경로로 열린 터미널", () => {
+  // 워크트리 폴더의 상위 폴더를 가리키는 링크를 거친 경로
+  function linked(name: string): string {
+    const alias = join(fx.tmp, "alias")
+    if (!existsSync(alias)) symlinkSync(fx.wts, alias)
+    return join(alias, name)
+  }
+
+  // 터미널이 없는 것을 확인한 뒤 불리는 저장소 핸들러 때 사용자가 링크를 거친 경로로 터미널을 연다
+  function openLater(name: string, processes: Proc[]): void {
+    hook("before-cleanup", 0)
+    const file = join(fx.tmp, "state.json")
+    let opened = false
+    fx.answers.set(join(fx.bin, "lsof"), () => {
+      if (opened || !existsSync(fx.hookLog)) return null
+      opened = true
+      const state = JSON.parse(readFileSync(file, "utf8"))
+      writeFileSync(file, JSON.stringify({ ...state, terminals: [{ handle: "term_user", worktreePath: linked(name) }], processes }))
+      return null
+    })
+  }
+
+  for (const scope of [["--run", "run_x"], []]) {
+    test(`worker 의 것이 아니면 머지된 워크트리여도 닫지 않고 모두 남긴다 (${scope.join(" ") || "--run 없음"})`, async () => {
+      const path = mergedWorkerWithTerminal("feat-l1", "succeeded", "completed")
+      fx.terminals.push({ handle: "term_user", worktreePath: linked("feat-l1") })
+      for (const apply of [[], ["--apply"]]) {
+        const out = await runSweep([...scope, ...apply])
+        exists(path, out)
+        has(out, `건너뜀 ${path}: 살아 있는 터미널이 있다`)
+        has(out, "(term_user). 다음: 쓰지 않는 터미널이면 닫는다. 닫으면 다음 실행에서 다시 보고 치운다")
+        lacks(calls(), "terminal close")
+        lacks(calls(), "worker-release")
+      }
+    })
+  }
+
+  test("끝난 Run 이 띄운 워크트리를 남길 때도 닫으면 치운다고 안내하고, 같은 표기의 터미널이 함께 막으면 안내하지 않는다", async () => {
+    const path = launchedByOld("feat-l6")
+    fx.terminals = [{ handle: "term_user", worktreePath: linked("feat-l6") }]
+    has(await runSweep(["--run", "current", "--apply"]), `건너뜀 ${path}: 살아 있는 터미널이 있다. 다음: 쓰지 않는 터미널이면 닫는다. 닫으면 다음 실행에서 다시 보고 치운다`)
+    fx.terminals.push({ handle: "term_same", worktreePath: path })
+    const out = await runSweep(["--run", "current", "--apply"])
+    exists(path, out)
+    lacks(out, "닫으면 다음 실행에서")
+  })
+
+  test("끝난 worker 의 것이면 닫고 치운다", async () => {
+    const path = mergedWorkerWithTerminal("feat-l2", "succeeded", "completed")
+    fx.terminals = [{ handle: "term_s", worktreePath: linked("feat-l2") }]
+    const out = await runSweep(["--run", "run_x", "--apply"])
+    gone(path, out)
+    has(calls(), "orca terminal close --terminal term_s")
+  })
+
+  test("넘겨받은 worker 터미널은 --close-own-taken-over 를 줬을 때만 닫는다", async () => {
+    const path = mergedWorkerWithTerminal("feat-l3", "succeeded", "completed")
+    const resource = { worktreeId: `x::${path}`, terminalHandle: "term_s", ownershipState: "user_owned", retainedReason: "user_takeover" }
+    fx.workers = [{ ...fx.workers[0], runId: "run_x", resource }]
+    fx.allWorkers = fx.workers
+    fx.terminals = [{ handle: "term_s", worktreePath: linked("feat-l3") }]
+    fx.processes = idleShell(path, "term_s").processes
+    const kept = await runSweep(["--run", "run_x", "--apply"])
+    exists(path, kept)
+    has(kept, "남김: 사용자 보유 터미널")
+    lacks(calls(), "terminal close")
+    const out = await runSweep(["--run", "run_x", "--close-own-taken-over", "--apply"])
+    gone(path, out)
+    has(calls(), "orca terminal close --terminal term_s")
+  })
+
+  test("정리하는 사이 사용자가 연 빈 셸은 닫지 않고 남긴다", async () => {
+    const path = mergedWorkerWithTerminal("feat-l4", "succeeded", "completed")
+    fx.terminals = []
+    openLater("feat-l4", idleShell(path, "term_user").processes)
+    const out = await runSweep(["--run", "run_x", "--apply"])
+    exists(path, out)
+    has(out, "worker 의 것인지 확인하지 못한 터미널 term_user")
+    has(out, "다음 실행에서 다시 시도한다. 다음: 쓰지 않는 터미널이면 닫는다. 닫으면 다음 실행에서 다시 보고 치운다")
+    lacks(calls(), "terminal close")
+  })
+
+  test("정리하는 사이 사용자가 연 터미널의 프로세스는 --kill-holders 여도 끄지 않는다", async () => {
+    const path = mergedWorkerWithTerminal("feat-l5", "succeeded", "completed")
+    fx.terminals = []
+    openLater("feat-l5", [{ pid: 900_000_721, ppid: 1, cwd: path, command: "claude --resume" }])
+    const out = await runSweep(["--run", "run_x", "--kill-holders", "--apply"])
+    exists(path, out)
+    has(out, "남은 프로세스를 끄지 않는다: 그 경로에 Orca 터미널이 남아 있거나")
+  })
+})
+
+describe("Orca 가 워크트리를 찾지 못해 경로를 빈 문자열로 답한 터미널", () => {
+  const lost = { handle: "term_lost", worktreePath: "" }
+
+  // 그 폴더에서 정리를 실행한 것처럼 만든다. 도우미가 정리 앞뒤로 작업 폴더를 정하므로 정리가 orca 를 부를 때 옮긴다.
+  // 삭제 명령을 부르는 도우미는 작업 폴더로 되돌아가므로, 지우기 전 마지막인 닫기에서 밖으로 나온다
+  function sweepFrom(path: string): void {
+    fx.answers.set(join(fx.bin, "orca"), (args) => {
+      if (existsSync(path)) process.chdir(args[1] === "close" ? fx.tmp : path)
+      return null
+    })
+  }
+
+  test("정리를 실행한 폴더의 터미널로 세지 않는다", () => {
+    assert.deepEqual(terminalsAt([lost, { handle: "term_here", worktreePath: process.cwd() }], process.cwd()), ["term_here"])
+  })
+
+  test("정리를 실행한 폴더여도 끝난 Run 이 띄운 워크트리를 막지 않는다", async () => {
+    const path = launchedByOld("feat-e1")
+    fx.terminals = [lost]
+    sweepFrom(path)
+    const out = await runSweep(["--run", "current"])
+    has(out, "worktree 와 로컬 브랜치를 지울 것 feat-e1")
+    lacks(out, "살아 있는 터미널이 있다")
+  })
+
+  test("정리를 실행한 폴더에 남은 빈 셸은 닫고 경로가 빈 터미널은 닫지 않는다", async () => {
+    const path = releasedWorkerWithShell("feat-e2")
+    fx.runs = { run_x: fx.workers }
+    fx.terminals = [lost]
+    sweepFrom(path)
+    const out = await runSweep(["--run", "run_x", "--apply"])
+    gone(path, out)
+    has(calls(), "orca terminal close --terminal term_shell")
+    lacks(calls(), "terminal close --terminal term_lost")
   })
 })

@@ -9,7 +9,9 @@ import { afterEach, beforeEach, describe, test } from "node:test"
 import { splitNext } from "../lib/help/next.ts"
 import { linkBin } from "../../../../modules/testkit/fake-bin.ts"
 import { recordHistory as recordHistoryImpl } from "../lib/launch/launch-history.ts"
-import { launchWaits as launchWaitsImpl } from "../lib/launch/launch-queue.ts"
+import { launchWaits as launchWaitsImpl, REPLAY_ID } from "../lib/launch/launch-queue.ts"
+import { readLaunch } from "../lib/launch/launched.ts"
+import { readRetry } from "../lib/launch/launch-retry.ts"
 import { grokRules, itemFinishRunning as itemFinishRunningImpl, lintLaunchLines, unackableRefusal } from "./launch-worker.ts"
 import type { Finding } from "../spec/spec-lint.ts"
 import { claudeProfile, codexUsage, CREATOR } from "../../tests/fixtures/usage-limits.ts"
@@ -17,7 +19,9 @@ import { FAKE_LINT_ENV, fakeLintValue, type LoggedLint } from "../../tests/fixtu
 import { cloudSpec } from "../../tests/helpers/cloud-world.ts"
 import { claimMarker, ME, PEER } from "../../tests/helpers/claims-fixture.ts"
 import { boardItems, creates, issueFixture, patchGh, type IssueFixture } from "../../tests/helpers/issues-fixture.ts"
+import { recordFile } from "../../tests/fixtures/verification-events.ts"
 import { verifySpec } from "../../tests/fixtures/verification-specs.ts"
+import { test as lockTest } from "../../tests/helpers/lock-test.ts"
 import {
   CLAUDE,
   CODEX,
@@ -49,6 +53,9 @@ const itemFinishRunning = (...args: Parameters<typeof itemFinishRunningImpl>) =>
 const launchWaits = (...args: Parameters<typeof launchWaitsImpl>) => withWorldGit(() => launchWaitsImpl(...args))
 
 const recordHistory = (...args: Parameters<typeof recordHistoryImpl>) => withWorldGit(() => recordHistoryImpl(...args))
+
+// 원격 터미널이 orch 와 node 를 모두 찾은 화면
+const remoteReady = ["__ORCH_PROBE__ orch=/r/bin/orch node=/r/bin/node"]
 
 describe("claude 프로필 준비 판정", () => {
   // 임시 프로필 폴더에 선택된 프로필 하나를 만든다. ready 면 plugins 링크와 settings.json 을 둔다
@@ -164,6 +171,33 @@ describe("claude 프로필 준비 판정", () => {
     assert.equal(r.code, 1, both(r))
     assert.ok(r.stderr.includes(`PLUGIN-PATH-MISSING gone@test local ${installPath}`), r.stderr)
     assert.ok(r.stderr.includes(`(cd -- ${worktree} && CLAUDE_CONFIG_DIR=${home} claude plugin`), r.stderr)
+    assert.deepEqual(lines("orca orchestration worker-start"), [])
+  })
+
+  for (const [name, option, starts] of [
+    ["원격에 띄우면 이 컴퓨터의 플러그인 설치 경로가 끊겨도 막지 않는다", ["--environment", "box"], 1],
+    ["이름이 local 이어도 --on 으로 고른 원격이면 이 컴퓨터의 플러그인 설치 경로로 막지 않는다", ["--on", "local"], 1],
+    ["--environment local 은 이 컴퓨터라 플러그인 설치 경로가 끊기면 띄우지 않는다", ["--environment", "local"], 0],
+  ] as const)
+    test(name, async () => {
+      const home = profiles(true)
+      const installPath = join(tmp, "old", "plugins", "cache", "gone")
+      writeFileSync(join(home, "plugins", "installed_plugins.json"), JSON.stringify({ plugins: { "gone@test": [{ scope: "user", installPath }] } }))
+      state({ next_ids: ["ctx_1"], screen: remoteReady, dispatches: { ctx_1: shown("input_accepted") } })
+      const r = await launch(["--worktree", worktree, "--", ...CLAUDE, ...option])
+      assert.equal(lines("orca orchestration worker-start").length, starts, both(r))
+      assert.equal(r.stderr.includes("PLUGIN-PATH-MISSING gone@test"), starts === 0, r.stderr)
+    })
+
+  test("Orca 프로필이 없으면 CLAUDE_CONFIG_DIR 의 설치 기록을 보고, 경로가 끊겼으면 띄우지 않는다", async () => {
+    env.CLAUDE_CONFIG_DIR = join(tmp, "config")
+    mkdirSync(join(env.CLAUDE_CONFIG_DIR, "plugins"), { recursive: true })
+    const installPath = join(tmp, "old", "plugins", "cache", "gone")
+    writeFileSync(join(env.CLAUDE_CONFIG_DIR, "plugins", "installed_plugins.json"), JSON.stringify({ plugins: { "gone@test": [{ scope: "user", installPath }] } }))
+    state({ next_ids: ["ctx_1"], dispatches: { ctx_1: shown("input_accepted") } })
+    const r = await launch(["--worktree", worktree, "--", ...CLAUDE])
+    assert.equal(r.code, 1, both(r))
+    assert.ok(r.stderr.includes(`PLUGIN-PATH-MISSING gone@test user ${installPath}`), r.stderr)
     assert.deepEqual(lines("orca orchestration worker-start"), [])
   })
 
@@ -764,6 +798,18 @@ describe("같은 항목의 정리가 도는 동안 단계가 맞지 않으면 �
     assert.deepEqual(lines("make "), [])
   })
 
+  test("막지 않는 발견이 함께 있어도 정리가 끝나기를 기다린다", async () => {
+    localEnv()
+    const proj = projWithBoard({ id: "feature-a", status: "doing", pr: "#289" })
+    finishPid(proj, "289", String(process.pid))
+    stageLint([STAGE, { kind: "길이", blocking: false, file: "spec.md", line: 1, text: "지시서가 길다" }])
+    state({ next_ids: ["ctx_1"] })
+    const r = await launch(["--repo", proj, "--name", "x", "--", ...CLAUDE])
+    assert.equal(r.code, 0, both(r))
+    assert.match(r.stdout, /^LAUNCH-QUEUED /m)
+    assert.deepEqual(lines("make "), [])
+  })
+
   test("독립 검증을 등록하지 못하면 정리가 돌아도 등록 없는 요청을 대기열에 넣지 않는다", async () => {
     localEnv()
     const proj = projWithBoard({ id: "feature-a", status: "doing", pr: "#289" })
@@ -1344,6 +1390,58 @@ describe("함께 쓸 수 없는 인자", () => {
       assert.match(done.stderr, message)
       assert.deepEqual([lines("make "), lines("orca orchestration worker-start")], [[], []])
     })
+
+  for (const wrong of ["--task=task_1", "--retry-of=ctx_1", "--task="])
+    test(`-- 뒤에 등호로 붙인 ${wrong} 도 worker-start 에 넘기지 않고 사용법 오류 2 다`, async () => {
+      writeFileSync(spec, "# 일\n허락: push\nworker 선택: `claude` `m` effort `기본`. 행: impl-planned. 이유: 테스트. 후보 밖: 가짜 모델.\n")
+      state({ next_ids: ["ctx_1"], dispatches: { ctx_1: shown("input_accepted") } })
+      const done = await launch(["--worktree", worktree, "--", ...CLAUDE, wrong], false)
+      assert.deepEqual(lines("orca orchestration worker-start"), [])
+      assert.equal(done.code, 2, both(done))
+      assert.match(done.stderr, /--task 와 --retry-of 는 -- 앞에 준다/)
+    })
+})
+
+describe("독립 검증을 맡기는 띄우기", () => {
+  // 원격에 검증할 브랜치 feat/x 가 있는 저장소. 워크트리는 앞 검증이 커밋을 직접 꺼낸 상태라 브랜치가 없다
+  beforeEach(() => {
+    gitRepo(worktree)
+    const origin = join(tmp, "origin.git")
+    for (const args of [
+      ["init", "-q", "--bare", "-b", "main", origin],
+      ["-C", worktree, "remote", "add", "origin", origin],
+      ["-C", worktree, "commit", "-q", "--allow-empty", "-m", "init"],
+      ["-C", worktree, "push", "-q", "origin", "main"],
+      ["-C", worktree, "push", "-q", "origin", "HEAD:refs/heads/feat/x"],
+      ["-C", worktree, "checkout", "-q", "--detach"],
+    ])
+      assert.equal(gitCommand(args).code, 0, args.join(" "))
+  })
+  const start = (...args: string[]) => launch(["--worktree", worktree, "--dirty-ack", "테스트", ...args], false)
+
+  test("브랜치 없이 커밋을 꺼낸 검증 워크트리로 다시 띄우면 지시서의 브랜치를 기록해 같은 검증을 두 번 띄우지 않는다", async () => {
+    writeFileSync(spec, verifySpec("target: feat/x"))
+    state({ next_ids: ["ctx_1"], dispatches: { ctx_1: shown("input_accepted") } })
+    const first = await start()
+    assert.equal(first.code, 0, both(first))
+    assert.equal(withWorldGit(() => readLaunch(worktree, "ctx_1"))?.branch, "verify/x")
+    state({ next_ids: ["ctx_2"], dispatches: { ctx_2: shown("input_accepted") } })
+    const again = await start()
+    assert.equal(again.code, 1, both(again))
+    assert.equal(lines("orca orchestration worker-start").length, 1)
+  })
+
+  test("원격에 띄우는 검증도 기록이 깨져 등록하지 못하면 등록 없이 시작하지 않는다", async () => {
+    writeFileSync(spec, verifySpec("target: feat/x"))
+    const record = recordFile(join(worktree, ".orch"), "feat/x")
+    mkdirSync(dirname(record), { recursive: true })
+    writeFileSync(record, "{")
+    state({ next_ids: ["ctx_1"], screen: remoteReady, dispatches: { ctx_1: shown("input_accepted") } })
+    const r = await start("--", "--environment", "box")
+    assert.equal(r.code, 1, both(r))
+    assert.match(r.stderr, /거부: 독립 검증을 등록하지 못해 띄우지 않는다/)
+    assert.deepEqual(lines("orca orchestration worker-start"), [])
+  })
 })
 
 describe("grokRules", () => {
@@ -1452,6 +1550,28 @@ describe("기능 이슈(docs/features/orch/issue-tracking)", () => {
     assert.equal(r.code, 0, both(r))
     assert.match(startSpec(), /이슈: https:\/\/github\.com\/jon890\/fos-skills\/issues\/7\./)
     assert.equal(creates(f).length, 0)
+  })
+
+  lockTest("대기열이 다시 부른 띄우기가 이슈를 맡은 쪽을 잠깐 읽지 못해 거절하면 다시 시도할 원인을 남긴다", async () => {
+    const url = "https://github.com/jon890/fos-skills/issues/7"
+    patchGh(f, { issues: { "jon890/fos-skills#7": { title: "이슈", comments: [{ id: 1, ...claimMarker("jon890", ME) }], assignees: [], state: "open" } } })
+    writeFileSync(f.board, JSON.stringify({ items: [{ ...boardItems(f)[0], issue: url }] }))
+    writeFileSync(f.config, "{}")
+    issueSpec()
+    env.ORCH_CAPACITY_FORCE = "memory"
+    const queued = await launchIssue()
+    assert.match(queued.stdout, /^LAUNCH-QUEUED /m, both(queued))
+    env.ORCH_CAPACITY_FORCE = "open"
+    env[REPLAY_ID] = launchWaits(f.repo)[0].id
+    delete env.GITHUB_ISSUES_STATE
+    env.GITHUB_MEMORY = join(tmp, "github.json")
+    writeFileSync(env.GITHUB_MEMORY, JSON.stringify({ state: {}, failures: { "repos.currentUser": [{ kind: "exit", code: 1, stderr: "Could not resolve host: api.github.com" }] } }))
+    const r = await launchIssue()
+    delete env[REPLAY_ID]
+    assert.equal(r.code, 1, both(r))
+    assert.match(r.stdout, /^CLAIM-REFUSED feat-a 의 맡음을 확인하지 못해/m)
+    assert.equal(readRetry(r.stderr)?.cause, "network", both(r))
+    assert.deepEqual([startSpec(), lines("make ")], ["", []])
   })
 
   // 전체 범위로 켠 저장소에서 항목 id 를 적지 않은 지시서

@@ -1,11 +1,11 @@
-// 워크트리 없는 지시서의 정리(specs.ts)가 읽지 못한 지시서를 지울 대상으로 보지 않는지, 지시서의 브랜치를 한 번에 묶어 묻는지 본다.
+// 워크트리 없는 지시서의 정리(specs.ts)가 읽지 못한 지시서와 배포 뒤 할 일 기록을 지울 근거로 보지 않는지, 지시서의 브랜치를 한 번에 묶어 묻는지 본다.
 // 판정의 나머지는 cleanup-sweep-merge.spec.ts 가 본다. 가짜 실행 파일과 저장소는 fixtures/cleanup-sweep.ts 가 소유한다.
 
 import assert from "node:assert/strict"
-import { existsSync, mkdirSync, utimesSync, writeFileSync } from "node:fs"
+import { existsSync, mkdirSync, readFileSync, rmSync, utimesSync, writeFileSync } from "node:fs"
 import { join } from "node:path"
 import { describe, test } from "node:test"
-import { calls, fx, has, lacks, runSweep, sweepCalls } from "../../../tests/fixtures/cleanup-sweep.ts"
+import { calls, fx, gone, has, lacks, runSweep, squashMerge, sweepCalls, worktree } from "../../../tests/fixtures/cleanup-sweep.ts"
 
 describe("읽지 못한 지시서", () => {
   const old = new Date(Date.now() - 30 * 86_400_000)
@@ -41,6 +41,39 @@ describe("읽지 못한 지시서", () => {
     const out = await sweep("--apply")
     assert.ok(!existsSync(file), out)
   })
+})
+
+describe("읽지 못한 배포 뒤 할 일 기록", () => {
+  const sweep = () => runSweep(["--specs-dir", ".orch/specs", "--trash", join(fx.tmp, "trash"), "--apply"])
+  for (const [name, path] of [
+    ["기록이 깨졌으면", "followups.json"],
+    ["다른 명령이 깨진 기록을 옮겨 두었으면", "followups.json.broken-2026-12-20T00-00-00-000Z"],
+  ])
+    test(`${name} 머지된 PR 의 지시서를 이유와 함께 남기고, 기록이 없으면 옮긴다`, async () => {
+      const wt = worktree("feat-domain")
+      squashMerge("feat-domain", wt)
+      fx.prs["gone-1"] = ["MERGED", "a".repeat(40)]
+      const specs = join(fx.repo, ".orch/specs")
+      mkdirSync(specs, { recursive: true })
+      const files = ["feat-domain", "gone-1"].map((branch) => {
+        const file = join(specs, `spec-${branch}.md`)
+        writeFileSync(file, `브랜치: \`${branch}\`\n`)
+        return file
+      })
+      const record = join(fx.repo, ".orch/state", path)
+      mkdirSync(join(fx.repo, ".orch/state"), { recursive: true })
+      writeFileSync(record, "{")
+      const out = await sweep()
+      gone(wt, out)
+      for (const file of files) assert.ok(existsSync(file), out)
+      has(out, "  지시서 남김: PR #1 의 배포 뒤 할 일을 읽지 못했다: ")
+      has(out, `워크트리 없는 지시서 남김 ${files[1]}: PR #1 의 배포 뒤 할 일을 읽지 못했다: `)
+      has(out, record)
+      assert.equal(readFileSync(record, "utf8"), "{", "기록을 옮기거나 고치지 않는다")
+      rmSync(record)
+      const after = await sweep()
+      for (const file of files) assert.ok(!existsSync(file), after)
+    })
 })
 
 describe("지시서의 브랜치를 묶어 묻기", () => {

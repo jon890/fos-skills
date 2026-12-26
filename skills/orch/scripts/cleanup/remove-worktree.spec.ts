@@ -1645,6 +1645,59 @@ describe("git status 에 안 보이는 진행 중인 일", () => {
     has((await removeWorktree({}, ["--delete-branch"])).out, "CHERRY_PICK_HEAD)을 읽지 못했다")
   })
 
+  test("reftable 저장소처럼 MERGE_AUTOSTASH 가 파일로 없어도 지우지 않고, 같은 이름의 태그뿐이면 막지 않는다", async () => {
+    git("-C", wt, "checkout", "-q", "--detach", "origin/main")
+    const run = memoryGit.run
+    // 여러 참조가 이 이름에 맞으면 실제 git(2.43, 2.51)은 core.warnAmbiguousRefs 를 꺼야 첫 참조의 이름을 낸다. 켜 두면 출력 없이 0 으로 끝난다
+    const answer = (code: number, fullName: string, ambiguous = false) =>
+      (memoryGit.run = (args, call) => {
+        if (args.at(-1) !== "MERGE_AUTOSTASH") return run.call(memoryGit, args, call)
+        return {
+          code,
+          stdout: code ? "" : args.includes("--verify") ? `${"1".repeat(40)}\n` : ambiguous && !args.includes("core.warnAmbiguousRefs=false") ? "" : fullName,
+          stderr: "",
+          timedOut: false,
+        }
+      })
+    for (const ambiguous of [false, true]) {
+      answer(0, "MERGE_AUTOSTASH\n", ambiguous)
+      const r = await removeWorktree({}, ["--delete-branch"])
+      assert.equal(r.code, 1, r.out)
+      has(r.out, `거부: ${wt} 에 진행 중인 merge`)
+      // MERGE_HEAD 가 없으면 --continue 와 --abort 는 실패한다
+      has(r.out, "`git merge --quit`")
+    }
+    answer(0, "")
+    has((await removeWorktree({}, ["--delete-branch"])).out, "MERGE_AUTOSTASH)인지 확인하지 못했다")
+    answer(128, "")
+    has((await removeWorktree({}, ["--delete-branch"])).out, "MERGE_AUTOSTASH)을 읽지 못했다")
+    // 태그와 브랜치가 함께 있어도 치워 둔 변경이 아니다
+    answer(0, "refs/tags/MERGE_AUTOSTASH\n", true)
+    const tagged = await removeWorktree({}, [])
+    assert.equal(tagged.code, 0, tagged.out)
+  })
+
+  test("충돌로 멈춘 git notes merge 가 있으면 지우지 않고 끝내는 명령을 알린다. 끝난 뒤 남는 빈 폴더는 막지 않는다", async () => {
+    const tree = join(repo, ".git", "worktrees", "wt", "NOTES_MERGE_WORKTREE")
+    mkdirSync(tree)
+    writeFileSync(join(tree, "1".repeat(40)), "푼 노트")
+    git("-C", wt, "checkout", "-q", "--detach", "origin/main")
+    const r = await removeWorktree({}, [])
+    assert.equal(r.code, 1, r.out)
+    has(r.out, `거부: ${wt} 에 진행 중인 git notes merge`)
+    has(r.out, "`git notes merge --abort`")
+    rmSync(join(tree, "1".repeat(40)))
+    // 참조 파일이 깨지면 git 은 없는 것과 똑같이 1 로 끝난다
+    const ref = join(dirname(tree), "NOTES_MERGE_REF")
+    writeFileSync(ref, "깨짐")
+    const broken = await removeWorktree({}, [])
+    assert.equal(broken.code, 1, broken.out)
+    has(broken.out, "멈춘 git notes merge 가 있는지 확인하지 못했다")
+    rmSync(ref)
+    const done = await removeWorktree({}, [])
+    assert.equal(done.code, 0, done.out)
+  })
+
   test("멈춘 것이 git am 이면 git am 을 끝내는 명령을 알린다", async () => {
     const state = join(repo, ".git", "worktrees", "wt", "rebase-apply")
     mkdirSync(state, { recursive: true })
@@ -1906,6 +1959,8 @@ describe("정리 명령(cleanup-sweep)이 직접 지우는 워크트리", () => 
 
   beforeEach(() => {
     headLog.clear()
+    // reflog 의 시각은 읽을 때마다 같아야 한다
+    const at = Math.floor((Date.now() - VERIFY_TTL_MS - 60_000) / 1000)
     const run = fx.git.run.bind(fx.git)
     fx.git.run = (args, call) => {
       if (!args.includes("--format=%H %gd"))
@@ -1913,7 +1968,6 @@ describe("정리 명령(cleanup-sweep)이 직접 지우는 워크트리", () => 
           args.filter((arg) => arg !== "--ignore-submodules=none"),
           call,
         )
-      const at = Math.floor((Date.now() - VERIFY_TTL_MS - 60_000) / 1000)
       return { code: 0, stdout: (headLog.get(args[1]) ?? []).map((sha) => `${sha} HEAD@{${at}}\n`).join(""), stderr: "", timedOut: false }
     }
   })

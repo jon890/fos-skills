@@ -67,3 +67,19 @@ for (const cache of ["0", "1"]) {
     )
   })
 }
+
+for (const args of [
+  ["run", "download", "5"],
+  ["run", "view", "5", "--json", "jobs"],
+  ["run", "list", "--limit", "10"],
+]) {
+  test(`gh ${args.slice(0, 2).join(" ")} 이 한도에 걸리면 REST 조회만 막고 GraphQL 조회는 그대로 실행한다`, (t) => {
+    const world = ghRestWorld(t)
+    world.graphql = (called) => (called[0] === "run" ? fail(PRIMARY) : { code: 0, stdout: "답", stderr: "", timedOut: false })
+    const call = (args: string[]) => world.run(() => gh(args, { cwd: world.repo, cache: false }))
+    assert.notEqual(call(args).rateLimitedUntil, undefined)
+    assert.equal(call(["api", "graphql", "-f", "query=query{repository{id}}"]).stdout, "답")
+    assert.notEqual(call(["api", "repos/o/r/issues/7"]).rateLimitedUntil, undefined)
+    assert.equal(world.count("rest"), 0)
+  })
+}

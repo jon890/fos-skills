@@ -52,6 +52,7 @@
 //     남은 자원을 코디네이터가 확인해야 한다
 //     agent_unconfigured 로 send-to-worker 가 같은 워크트리에 다시 띄운 것도 resumed 다. 워크트리와 터미널 수가 늘지 않는다
 //     워크트리나 dispatch 를 찾지 못한 경우도 orphan 이고 기록한다. worker-list 를 읽지 못하면 알리지도 기록하지도 않는다
+//     PR 하나의 처리가 예외로 끝나면 `CONFLICT-FAIL <PR> <이유>` 를 내고 기록하지 않은 채 다음 PR 로 넘어간다. 다음 실행이 다시 본다
 //
 // 후속 지시서: 첫 줄은 공통 지시서 <지시서 폴더>/spec-common.md 의 절대경로를 먼저 읽으라는 줄이다. 그 파일이 없으면 이 줄 없이 쓰고
 //     stderr 에 경고를 낸다. 브랜치 줄, `중간 과정: PR #<PR>` 줄, 허락 줄(push 는 허락, PR 은 새로 열지 않는다), 할 일과 충돌 파일 목록을 둔다.
@@ -65,7 +66,7 @@
 //
 // 짧은 출력(진입점의 orch queue conflicts, lib/output.ts): 위 줄 대신 PR 마다 `CONFLICT <PR> <브랜치> <결과>` 한 줄이다. 결과는 notified, resumed,
 //     already(이미 알렸다), would-notify, would-relaunch(--dry-run), send-failed, workers-unread,
-//     local-work(worker 가 없고 로컬 변경 때문에 계약 파일 자동 합치기를 미뤘다. 다음 실행이 다시 본다) 다. worker 가 없는 PR 은 `CONFLICT-ORPHAN` 한 줄만 낸다.
+//     local-work(worker 가 없고 로컬 변경 때문에 계약 파일 자동 합치기를 미뤘다. 다음 실행이 다시 본다) 다. worker 가 없는 PR 은 `CONFLICT-ORPHAN` 한 줄만 낸다. 처리가 예외로 끝난 PR 은 `CONFLICT-FAIL` 줄을 낸다.
 //     충돌한 내 PR 이 없으면 `NO-CONFLICT <base> <SHA 앞 8자리>` 다.
 //
 // 종료 코드: 0 충돌한 내 PR 이 없다, 1 충돌한 내 PR 이 있다(알렸든 못 알렸든), 2 사용법 오류(설정 파일 오류 포함)나 조회 실패
@@ -78,7 +79,7 @@ import { parseArgs } from "node:util"
 import { expandArgs } from "../lib/args.ts"
 import { ConfigError, loadConfig } from "../lib/config.ts"
 import { readKeys } from "../core/config-zone.ts"
-import { concludeConflict, findConflicts, loadNotified, notifiedFile, notifiedKey, resolveConflict } from "../lib/pr/conflicts.ts"
+import { concludeConflict, conflictFailure, findConflicts, loadNotified, notifiedFile, notifiedKey, resolveConflict } from "../lib/pr/conflicts.ts"
 import type { OpenPr, WorkerFound } from "../lib/pr/conflicts.ts"
 import type { FireContext } from "../lib/coordinator/events.ts"
 import { apiTarget, isOwnPr, ownAuthors } from "../lib/github/gh.ts"
@@ -231,11 +232,16 @@ async function executeMain(argv: string[]): Promise<number> {
       const row = workerFor(workers.rows, path)
       target = row ? { path, row } : { orphan: "그 워크트리의 dispatch 없음. 새 worker 는 띄우지 않는다" }
     }
-    const outcome = await resolveConflict({ repo, base, baseSha, pr, files, found: target, run: a.run || null, dryRun: a.dryRun, out: told })
-    if (outcome.kind === "record" && outcome.action !== "orphan") result = outcome.action
-    report()
-    if (outcome.kind === "usage") return 2
-    if (outcome.kind === "record") await concludeConflict(notified, ctx, pr, files, baseSha, outcome)
+    try {
+      const outcome = await resolveConflict({ repo, base, baseSha, pr, files, found: target, run: a.run || null, dryRun: a.dryRun, out: told })
+      if (outcome.kind === "record" && outcome.action !== "orphan") result = outcome.action
+      report()
+      if (outcome.kind === "usage") return 2
+      if (outcome.kind === "record") await concludeConflict(notified, ctx, pr, files, baseSha, outcome)
+    } catch (e) {
+      out(`CONFLICT-FAIL ${number} ${conflictFailure(e)}`)
+      err(`notify-conflicts: #${number} 의 처리가 예외로 끝나 다음 PR 로 넘어간다. 기록하지 못한 PR 은 다음 실행이 다시 본다`)
+    }
   }
   return 1
 }

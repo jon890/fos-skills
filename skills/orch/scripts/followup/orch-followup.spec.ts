@@ -5,7 +5,7 @@
 // 보드 기본 위치를 찾는 git(modules/work-board/path.ts)은 withGitTop 으로 같은 저장소를 답해 사용자의 홈 보드를 쓰지 않게 한다.
 // 진입점(bin/orch.ts)이 `orch followup list`, `orch followup done` 을 이 스크립트로 푸는지 함수로 본다.
 import assert from "node:assert/strict"
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs"
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { test } from "node:test"
@@ -244,6 +244,45 @@ test("--no-finish 면 마무리를 띄우지 않고, 이미 끝난 항목은 ALR
   assert.equal(missing.code, 1)
   assert.match(missing.stdout, /^FOLLOWUP-MISSING #1\. 다음: /m)
   assert.deepEqual(c.launches, [])
+})
+
+for (const [name, suffix, reason, next] of [
+  ["기록이 깨졌으면", "", "후속 검증 파일을 읽지 못했다", "JSON 으로 읽히게 고친 뒤"],
+  ["옮겨 둔 깨진 기록이 있으면", ".broken-2026-12-20T00-00-00-000Z", "깨진 후속 검증 파일이 남아 있다", "followups.json 의 items 에 합치고"],
+])
+  for (const args of [["list"], ["list", "--all"], ["done", "787", "--not-main", "테스트"]])
+    test(`${name} ${args.join(" ")} 는 할 일이 없다고 답하지 않고 경로와 되살리는 법을 알리며 1 로 끝나고, 되살리면 이어 간다`, async (t) => {
+      const c = setup(t)
+      const dir = join(c.repo, ".orch", "state")
+      const file = join(dir, "followups.json")
+      const healthy = readFileSync(file, "utf8")
+      rmSync(file)
+      writeFileSync(`${file}${suffix}`, "{")
+      const files = () => readdirSync(dir).filter((one) => one.startsWith("followups.json"))
+      const r = await c.run(args)
+      assert.equal(r.code, 1, r.stdout + r.stderr)
+      assert.doesNotMatch(r.stdout, /FOLLOWUP-(NONE|MISSING|DONE)/)
+      assert.ok(r.stdout.startsWith(`FOLLOWUP-BROKEN ${reason}: ${file}${suffix}`), r.stdout)
+      assert.ok(r.stdout.split(". 다음: ")[1]?.includes(next), r.stdout)
+      assert.equal(r.stdout.trim().split("\n").length, 1)
+      assert.deepEqual(files(), [`followups.json${suffix}`], "기록을 옮기지 않는다")
+      assert.equal(readFileSync(`${file}${suffix}`, "utf8"), "{", "기록을 고치지 않는다")
+      assert.deepEqual(c.launches, [])
+      rmSync(`${file}${suffix}`)
+      writeFileSync(file, healthy)
+      const again = await c.run(args)
+      assert.equal(again.code, 0, again.stdout + again.stderr)
+      assert.match(again.stdout, args[0] === "list" ? /^FOLLOWUP #787 / : /^FOLLOWUP-DONE #787$/m)
+    })
+
+test("기록 파일이 없으면 list 는 NONE 과 0, done 은 MISSING 과 1 이다", async (t) => {
+  const c = setup(t)
+  rmSync(join(c.repo, ".orch", "state", "followups.json"))
+  const list = await c.run(["list"])
+  assert.deepEqual([list.code, list.stdout.trim()], [0, "FOLLOWUP-NONE"])
+  const done = await c.run(["done", "787", "--not-main", "테스트"])
+  assert.equal(done.code, 1)
+  assert.match(done.stdout, /^FOLLOWUP-MISSING #787\. 다음: /)
 })
 
 test("PR 번호가 없거나 모르는 동작이면 사용법 오류다", async (t) => {

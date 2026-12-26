@@ -10,7 +10,7 @@ import { compareFosPluginVersions } from "../../../modules/kit/fos-plugin-versio
 import { boardFormatProblem } from "../../../modules/work-board/format.ts"
 import { prNumbers as prNumberTexts } from "../../../skills/orch/scripts/core/board-pr-stages.ts"
 import { actionsIds, currentChecks, FAILED_CONCLUSIONS, FAILED_STATES } from "../../../skills/orch/scripts/core/checks.ts"
-import { normalizeLines, openPrRowTexts, parseStep, stepBody, stepProgress, stepRows, waitReasons } from "./wait-reasons.js"
+import { normalizeLines, openPrRowTexts, parseStep, stepBody, stepProgress, stepRows, waitCauseGroups, waitCauses, waitReasons } from "./wait-reasons.js"
 import { requestDisplayName, requestView } from "./request-tag.js"
 import { PR_MS, createNetworkPoll } from "./network-poll.js"
 import { updateSchedules, visibleSchedules, sortSchedules, scheduleLine, scheduleDetail, scheduleSoon } from "./schedules.js"
@@ -994,6 +994,45 @@ export function resumePrompt(item, worker, prs, known = true) {
     "- PR: " + (numbers.length ? numbers.map((n) => "#" + n).join(", ") : "없음"),
     RESUME_PROMPT,
   ].join("\n")
+}
+
+// ---- 기다림의 원인 ----
+// 원인을 읽고 묶는 규칙은 wait-reasons.js 의 waitCauses, waitCauseGroups 가 갖고, 여기서는 보일 글만 만든다
+
+const CAUSES_SHOWN = 3 // 대기 묶음 위에 보일 원인 수
+
+// PR 원인의 쉬운 이름. 이미 읽은 열린 PR 목록의 제목, 없으면 그 PR 을 pr 칸이나 PR 줄에 가진 항목의 제목이다. 둘 다 없으면 빈 글이다
+// 번호가 같은 다른 저장소의 PR 이름을 쓰지 않는다
+export function causeName(cause, items, prs, root) {
+  if (cause.kind !== "pr") return ""
+  const own = !cause.repo || cause.repo === root
+  const open = own && Array.isArray(prs) ? prs.find((pr) => pr.number === cause.pr) : null
+  if (open?.title) return open.title
+  const holds = (item) => {
+    const home = item["feature-repo"] || root
+    const linked = prRowsOf(item).flatMap((row) => row.prs.filter((pr) => pr.number === cause.pr))
+    const repos = linked.length ? linked.map((pr) => pr.repo || home) : prNumbers(item.pr).includes(cause.pr) ? [home] : []
+    return repos.includes(cause.repo || root)
+  }
+  return items.find((item) => item.title && holds(item))?.title || ""
+}
+
+// 원인의 글. 다른 저장소의 PR 에는 저장소 폴더 이름을 붙인다
+export function causeText(cause, root) {
+  return (cause.kind === "pr" && cause.repo && cause.repo !== root ? cause.repo.replace(/\/+$/, "").replace(/.*\//, "") + " " : "") + cause.text
+}
+
+// 목적격 조사까지 붙인 글. 한글이면 받침으로, 숫자면 읽는 소리로 고르고 그 밖은 「을」 이다
+function withObject(text) {
+  const last = text.at(-1) || ""
+  if (/[가-힣]/.test(last)) return text + ((last.charCodeAt(0) - 0xac00) % 28 ? "을" : "를")
+  return text + (/[2459]/.test(last) ? " 를" : " 을")
+}
+
+// 묶은 줄의 글. 항목 수에는 진행 중 항목도 들어 있어 그 수를 괄호로 적는다. 단계 수는 항목 수보다 많을 때만 적어 좁은 창에서 이름 자리를 남긴다
+export function causeGroupText({ cause, items, doing, steps }, root) {
+  const target = cause.kind === "pr" ? causeText({ ...cause, text: "PR #" + cause.pr }, root) : cause.text
+  return withObject(target) + " 기다림 · 항목 " + items + "개" + (doing ? "(진행 중 " + doing + ")" : "") + (steps > items ? " · 단계 " + steps + "개" : "")
 }
 
 // 제목 줄 클릭이 채우는 요청문. 대기 항목은 재개 요청문, 진행 중 항목은 상태 확인 요청문이다
@@ -2350,7 +2389,41 @@ export function register(on) {
         ],
       })
     }
-    // 항목은 「표시 제목」, 제목 아래 막대, 담당·PR 줄(있을 때), 「▶ 지금 단계」, worker 줄을 그린다. 끝낸 단계와 남은 단계는 수 단추로 접는다
+    // 기다림의 원인 한 줄. 좁은 창에서도 한 줄이게 줄바꿈하지 않고 자른다. 번호와 수가 남도록 이름부터 줄인다
+    const causeLine = (key, lead, name, text, look) =>
+      Box({
+        key,
+        flexDirection: "row",
+        columnGap: name ? 1 : 0,
+        children: [
+          ...(name ? [Box({ key: "name", flexShrink: 1000, children: [Text({ ...look, wrap: "truncate", children: [lead + name] })] })] : []),
+          Box({ key: "text", flexShrink: 1, children: [Text({ ...look, wrap: "truncate", children: [(name ? "" : lead) + text] })] }),
+        ],
+      })
+    // 대기 항목의 첫 원인. 접힌 보기에서도 제목 바로 아래에 그린다
+    const firstCause = (item, section) => {
+      const cause = section.status === "wait" ? waitCauses([item])[0] : undefined
+      return cause ? [indent("cause", 2, causeLine("cause-line", "기다림: ", causeName(cause, items, live.prs, rootDir), causeText(cause, rootDir), { color: section.color }))] : []
+    }
+    // 진행 중과 대기 항목 둘 이상이 함께 기다리는 원인. 대기 묶음 맨 위에 많이 막는 순서로 보인다
+    const sharedCauses = () => {
+      const groups = waitCauseGroups(waitCauses([...sectionItems("wait"), ...sectionItems("doing")]), rootDir)
+      const rest = groups.length - CAUSES_SHOWN
+      return groups.length === 0
+        ? []
+        : [
+            Box({
+              key: "wait-causes",
+              flexDirection: "column",
+              children: [
+                ...groups.slice(0, CAUSES_SHOWN).map((group, i) => causeLine("wait-cause-" + i, "", causeName(group.cause, items, live.prs, rootDir), causeGroupText(group, rootDir), { bold: true })),
+                ...(rest > 0 ? [Text({ key: "wait-cause-rest", dimColor: true, wrap: "truncate", children: ["함께 기다리는 원인 " + rest + "개 더 있음"] })] : []),
+              ],
+            }),
+          ]
+    }
+
+    // 항목은 「표시 제목」, 대기 항목의 첫 원인, 막대, 담당·PR 줄(있을 때), 「▶ 지금 단계」, worker 줄을 그린다. 끝낸 단계와 남은 단계는 수 단추로 접는다
     // 완료 항목은 막대 줄이 없다
     const itemView = (item, section) => {
       // board.ts 는 PR 번호 하나를 숫자로 저장한다. 옛 값(「#9」)과 같게 # 를 붙여 그린다
@@ -2405,6 +2478,7 @@ export function register(on) {
         flexDirection: "column",
         children: [
           itemHead(item, section, done, worker, activity.active),
+          ...firstCause(item, section),
           ...(done ? [] : [indent("bar", 2, bar ? Text({ color: section.color, wrap: "truncate", children: [bar] }) : Text({ dimColor: true, children: ["진행률 없음"] }))]),
           ...(meta.length
             ? [
@@ -2792,14 +2866,16 @@ export function register(on) {
       })
     const manualView = (section) => {
       const rows = sectionItems(section.status)
-      if (rows.length === 0) return []
+      // 대기 항목이 없어도 진행 중 항목이 함께 기다리는 원인이 있으면 대기 묶음을 그린다
+      const causes = section.status === "wait" ? sharedCauses() : []
+      if (rows.length === 0 && causes.length === 0) return []
       const views =
         section.status !== "done"
           ? rows.map((item) => itemView(item, section))
           : doneOpen
             ? [doneToggle("done-close", "눌러서 접기"), ...rows.map((item) => itemView(item, section))]
             : [doneToggle("done-open", "눌러서 펼치기")]
-      return [box("section-" + section.status, section.color, section.label + "  " + rows.length, views)]
+      return [box("section-" + section.status, section.color, section.label + "  " + rows.length, [...causes, ...views])]
     }
 
     // 접힌 보기에서 단추가 사라진 목록(줄이 비었거나 항목이 사라짐)은 펼침 상태를 버린다. 다시 생기면 접힌 채 나온다

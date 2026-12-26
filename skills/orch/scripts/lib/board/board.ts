@@ -110,7 +110,8 @@ export function artifactBoardId(repo: string, text: string, worktree: string, na
 
 // 띄우기 이력으로 공유 보드의 항목 주인을 찾는다. worker 를 이어 띄우거나 다른 Run 으로 옮기면 새 dispatch 는 이력에 없어 바뀐 기록(dispatch-links.ts)과 띄우기 기록(launched-workers)을 함께 본다.
 // 바뀐 기록을 남기기 전의 줄도 있으므로, 이력에 있는 워크트리 이름의 줄은 dispatch 를 몰라도 남의 것으로 단정하지 않는다. 워크트리 이름이 겹치거나 이력을 읽지 못하면 끊김 판정에서 남의 워크트리라고 단정하지 않는다.
-export function boardOwnership(repo: string, items: Record<string, unknown>[]): { ownItems: Set<string>; foreignWorktrees: Set<string> } {
+// dispatches 는 이 저장소가 띄운 것으로 아는 dispatch 다. 이력을 읽지 못했으면 비어 있다
+export function boardOwnership(repo: string, items: Record<string, unknown>[]): { ownItems: Set<string>; foreignWorktrees: Set<string>; dispatches: ReadonlySet<string> } {
   const ownItems = new Set<string>()
   const foreignWorktrees = new Set<string>()
   let dispatches: Set<string>
@@ -122,9 +123,9 @@ export function boardOwnership(repo: string, items: Record<string, unknown>[]): 
     addLinkedDispatches(repo, dispatches)
     for (const row of history) localWorktrees.add(basename(row.worktree))
   } catch {
-    return { ownItems, foreignWorktrees }
+    return { ownItems, foreignWorktrees, dispatches: new Set() }
   }
-  if (dispatches.size === 0) return { ownItems, foreignWorktrees }
+  if (dispatches.size === 0) return { ownItems, foreignWorktrees, dispatches }
   for (const item of items) {
     for (const row of boardWorkerRows(item)) {
       if (row.dispatch && dispatches.has(row.dispatch)) ownItems.add(String(item.id))
@@ -133,7 +134,7 @@ export function boardOwnership(repo: string, items: Record<string, unknown>[]): 
     }
   }
   for (const worktree of localWorktrees) foreignWorktrees.delete(worktree)
-  return { ownItems, foreignWorktrees }
+  return { ownItems, foreignWorktrees, dispatches }
 }
 
 // 보드를 함께 쓰는 저장소 가운데 이 저장소의 항목만 남긴다. PR 번호는 저장소마다 따로 매겨져, 번호로 항목을 찾는 곳은 먼저 이 함수로 좁힌다.

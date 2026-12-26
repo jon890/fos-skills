@@ -10,6 +10,12 @@
 //     permission  권한 확인 창에서 기다린다. 코디네이터가 대신 고르지 않는다
 //     unknown     어느 것도 아니다
 //     입력란과 지난 입력 줄(❯, ›, >)의 글은 `Wait…` 처럼 작업 줄과 꼴이 같아도 working 으로 읽지 않는다.
+//     작업 줄은 화면 아래 BOTTOM 줄에서 찾는다. 거기에 없고 입력란이 비었으면 입력란 위로 마지막 메시지 묶음의 시작까지(최대 BLOCK_LIMIT 줄) 더 찾는다.
+//         Claude 는 작업 줄과 입력란 사이에 할 일 목록을, 입력란 아래에 하위 에이전트 목록을 그려 작업 줄이 BOTTOM 줄 밖으로 밀린다.
+//         더 찾을 때는 들여 쓰지 않은 작업 줄만 센다. 답변 본문의 이어지는 줄은 들여 쓴다.
+//         입력란이 BOTTOM 줄 밖으로 밀린 화면은 더 찾지 않고 unknown 이다. 위쪽의 입력란 기호는 지난 입력과 구분되지 않는다.
+//     끝난 작업 줄(「✻ Cooked for 2s」)보다 위에 있는 글은 앞 턴의 것이라 작업 줄로 세지 않는다.
+//     「esc to interrupt」 는 줄 처음이나 구분 기호(·, •, 여는 괄호, 빈칸 둘) 뒤에 있을 때만 센다. 문장 속에 쓴 것은 답변 본문이다.
 //     판정 순서는 permission, working, 입력란이다. 자동 재시도 중인 오류 화면은 「esc to interrupt」 가 있어 working 이다.
 //     입력란이 비었으면 끊김 줄, 오류 줄 순서로 본다. 끊김 줄도 「■ 」 로 시작해 오류 줄의 꼴과 겹치기 때문이다.
 //
@@ -55,14 +61,15 @@
 //     앞 오류 줄이 화면 위로 밀려나 같은 수로 보이면 같은 멈춤으로 센다. 화면이 그만큼 바뀌는 동안 작업 중 화면을 보는 일이 많아 드물다.
 
 import { createHash } from "node:crypto"
+import { objectOr } from "./json.ts"
 
 export type ScreenState = "working" | "error" | "interrupted" | "idle" | "draft" | "permission" | "unknown"
 // errors 는 입력란 위 화면의 오류 줄 수다. 입력란이 없으면 0 이다
 export type Screen = { state: ScreenState; block: string[]; errors: number }
 
-// 상태 줄과 입력란은 화면 아래에 있다. 위쪽 대화 기록의 「›」 와 「❯」 는 보지 않는다
+// 상태 줄과 입력란은 화면 아래에 있다. 위쪽 대화 기록의 「›」 와 「❯」 는 입력란으로 보지 않는다
 const BOTTOM = 12
-// 마지막 메시지 묶음으로 모을 최대 줄 수. 줄바꿈된 긴 오류(JSON 본문)도 첫 줄까지 닿게 BOTTOM 보다 넉넉하다
+// 마지막 메시지 묶음으로 모으고 그 안에서 작업 줄을 찾을 최대 줄 수. 줄바꿈된 긴 오류(JSON 본문)도 첫 줄까지 닿게 BOTTOM 보다 넉넉하다
 const BLOCK_LIMIT = 40
 
 const PERMISSION = /Do you want to (proceed|make this edit|create)|Would you like to (run|make|apply)|Allow command\?/u
@@ -70,7 +77,13 @@ const LIMIT_REQUEST = /^\s*Request a limit increase\b/u
 const OTHER_ACCOUNT = /\bThis session belongs to another account\b/u
 const OPTION = /^\s*([❯›]\s*)?(\d+)\.\s+\S/u
 const YES_NO = /\((?:y|n)\)\s*$/u
-const WORKING = /esc to interrupt|^\s*• Working \(|^[·✢✳✶✻✽*]\s+(?!\S+ for \d+[dhms]\b)\S[^…]*…\s*(?:\(|$)|^●\s+\S[^…]*…\s*\(\d+[hms]\b|^[^\s⏺●•❯›>]\s+[A-Z][a-z]+…/u
+// 들여 쓰지 않은 작업 줄
+const WORKING_LINE = /^• Working \(|^[·✢✳✶✻✽*]\s+(?!\S+ for \d+[dhms]\b)\S[^…]*…\s*(?:\(|$)|^●\s+\S[^…]*…\s*\(\d+[hms]\b|^[^\s⏺●•❯›>]\s+[A-Z][a-z]+…/u
+// 화면 끝에서만 보는 표시. 들여 쓴 Codex 작업 줄과, 작업 줄이나 바닥 줄의 「esc to interrupt」 다
+const WORKING_HINT = /^\s*• Working \(|^(?!\s*[❯›>](?:\s|$))(?:\s*|.*(?:[·•(]\s*|\s{2}))esc to interrupt/u
+// 끝난 작업 줄. 확인한 화면의 끝난 줄은 모두 ✻ 로 시작한다. 도는 줄도 `✻ Waiting for 30s to pass… (` 처럼 겹칠 수 있어 줄임표로 끝나거나 괄호가 이어지면 뺀다.
+// 도는 줄을 끝난 줄로 읽으면 일하는 worker 가 idle 이 되므로, 애매한 줄은 끝난 줄로 보지 않는다
+const FINISHED = /^✻\s+\S+ for \d+[dhms]\b(?![^…]*…\s*(?:\(|$))/u
 const CLAUDE_INPUT = /^\s*❯(?:\s(.*))?$/u
 const CODEX_INPUT = /^\s*›(?:\s(.*))?$/u
 // Codex 는 빈 입력란에 안내 문구를 흐리게 보여 준다. 화면 문자열로는 입력한 글과 구분되지 않아 알려진 문구만 빈 것으로 본다
@@ -104,6 +117,13 @@ export function screenLines(result: Record<string, unknown>): string[] {
   return Array.isArray(tail) ? tail.map(String) : String(tail).split(LINE_BREAK)
 }
 
+// `terminal read --screen` 의 답이 실제로 그린 화면인가. Orca 는 화면을 그리지 못해도 성공으로 답하며 source 에 screen-unavailable 이나 stream(출력 기록)을 적는다.
+// 줄이 비었거나 terminal 이 없는 답도 화면이 아니다. 아니면 상태를 판정하지 않는다. 일하지 않는 화면으로 읽으면 살아 있는 에이전트를 끝난 것으로 본다
+const NOT_SCREEN = new Set<unknown>(["screen-unavailable", "stream"])
+export function screenRendered(result: Record<string, unknown>): boolean {
+  return !NOT_SCREEN.has(result.source) && !NOT_SCREEN.has(objectOr(result.terminal).source) && screenLines(result).some((line) => line.trim() !== "")
+}
+
 // 빈 줄을 뺀 화면의 끝 줄들. 줄 끝 공백을 지운다. 핸들러 입력의 lines 가 이 값이다
 export function screenTail(lines: string[], limit = BLOCK_LIMIT): string[] {
   return lines
@@ -127,12 +147,26 @@ function lastBlock(lines: string[], input: number): string[] {
   return block.reverse()
 }
 
+// 화면 끝 줄에 작업 줄이나 작업 중 표시가 있는지. 끝난 작업 줄보다 위는 보지 않는다
+function workingNear(tail: string[]): boolean {
+  return tail.slice(tail.findLastIndex((line) => FINISHED.test(line)) + 1).some((line) => WORKING_LINE.test(line) || WORKING_HINT.test(line))
+}
+
+// 빈 입력란 위의 마지막 메시지 묶음에 작업 줄이 있는지. 작업 줄도 「•」, 「●」 로 시작할 수 있어 묶음 시작보다 먼저 본다
+function workingAbove(lines: string[], input: number): boolean {
+  for (let i = input - 1; i >= 0 && input - i <= BLOCK_LIMIT; i--) {
+    if (WORKING_LINE.test(lines[i])) return true
+    if (FINISHED.test(lines[i]) || BLOCK_START.test(lines[i])) return false
+  }
+  return false
+}
+
 // 머리 주석의 「화면 상태」 와 「마지막 메시지 묶음」. block 과 errors 는 입력란이 있을 때만 채운다
 export function readScreen(raw: string[]): Screen {
   const lines = screenTail(raw, Number.POSITIVE_INFINITY)
   const tail = lines.slice(-BOTTOM)
   if (tail.some((line) => PERMISSION.test(line))) return { state: "permission", block: [], errors: 0 }
-  if (tail.some((line) => WORKING.test(line))) return { state: "working", block: [], errors: 0 }
+  if (workingNear(tail)) return { state: "working", block: [], errors: 0 }
   for (let i = lines.length - 1; i >= lines.length - tail.length; i--) {
     const line = lines[i]
     const claude = CLAUDE_INPUT.exec(line)
@@ -144,6 +178,7 @@ export function readScreen(raw: string[]): Screen {
     const text = ((claude ?? codex)?.[1] ?? "").trim()
     const empty = claude ? !text : !text || CODEX_PLACEHOLDERS.has(text)
     if (!empty) return { state: "draft", block, errors }
+    if (workingAbove(lines, i)) return { state: "working", block: [], errors: 0 }
     if (block.some((row) => INTERRUPTED.test(row))) return { state: "interrupted", block, errors }
     return { state: block.some(isError) ? "error" : "idle", block, errors }
   }

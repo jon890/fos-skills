@@ -550,10 +550,16 @@ describe("살아 있는 dispatch", () => {
   })
 
   test("보내기가 Orca 오류 코드로 거절됐거나 보내기 전의 조회가 실패한 5 는 갔는지 모르는 것이 아니다", () => {
-    const failed = (command: string, detail: string) => lostReason({ code: 5, stdout: `note: 앞줄\nsend-to-worker: orca orchestration ${command} 실패: ${detail}\n` })
-    for (const detail of ["runtime_unavailable: offline", "send_failed", "dispatch_run_mismatch: 다른 Run 이다 stderr 글"]) assert.equal(failed("send", detail), null, detail)
-    for (const detail of ["", "error: socket hang up", "orca orchestration send 의 출력이 JSON 이 아니다: boom"]) assert.equal(failed("send", detail), "보내기 응답을 읽지 못함, 종료 코드 5", detail)
-    assert.equal(failed("worker-show", ""), null)
+    // 뒤의 것은 짧은 출력의 앞머리다
+    for (const [note, head] of [
+      ["note:", "send-to-worker:"],
+      ["NOTE", "FAIL"],
+    ]) {
+      const failed = (command: string, detail: string) => lostReason({ code: 5, stdout: `${note} 앞줄\n${head} orca orchestration ${command} 실패: ${detail}`.trimEnd() + "\n" })
+      for (const detail of ["runtime_unavailable: offline", "send_failed", "dispatch_run_mismatch: 다른 Run 이다 stderr 글"]) assert.equal(failed("send", detail), null, detail)
+      for (const detail of ["", "error: socket hang up", "orca orchestration send 의 출력이 JSON 이 아니다: boom"]) assert.equal(failed("send", detail), "보내기 응답을 읽지 못함, 종료 코드 5", detail)
+      assert.equal(failed("worker-show", ""), null)
+    }
     assert.equal(lostReason({ code: 5, stdout: "send-to-worker: d1 의 Task 를 d2 가 이어받아 일하고 있다\n" }), null)
   })
 
@@ -852,6 +858,54 @@ describe("worker 를 찾지 못함", () => {
     assert.match(r.stdout, /worker 목록을 읽지 못해 알리지 않았다/)
     assert.deepEqual(sent(), [])
     assert.equal(existsSync(stateFile()), false)
+  })
+})
+
+describe("PR 하나의 처리가 예외로 끝남", () => {
+  // PR 7 의 dispatch 는 끝났고 후속 지시서 자리에 폴더가 있어 쓰지 못한다. PR 9 의 dispatch 는 살아 있다
+  function setupBroken(): string {
+    const one = branch("feat", { "a.txt": "1\nfeat\n3\n" })
+    const two = branch("feat2", { "a.txt": "1\nfeat2\n3\n" })
+    advanceMain({ "a.txt": "1\nmain\n3\n" })
+    prs([7, "feat", one.head], [9, "feat2", two.head])
+    workers({ id: "ctx_old", status: "completed", path: one.path }, { id: "ctx_live", status: "dispatched", path: two.path })
+    const records = join(repo, ".orch/state/launched-workers")
+    mkdirSync(records, { recursive: true })
+    writeFileSync(join(records, "ctx_old.json"), JSON.stringify({ dispatch: "ctx_old", worktree: one.path, agent: "claude", model: "claude-opus-5-5", effort: "medium" }))
+    const blocked = join(repo, ".orch/specs/spec-conflict-7.md")
+    mkdirSync(blocked, { recursive: true })
+    return blocked
+  }
+
+  test("그 PR 만 이유와 함께 남기고 뒤 PR 의 worker 에게 알리며, 다음 실행이 남긴 PR 을 다시 처리한다", async () => {
+    const blocked = setupBroken()
+    const r = await notify()
+    assert.equal(r.code, 1, r.both)
+    assert.match(r.stdout, /^CONFLICT-FAIL 7 .*EISDIR/m, r.both)
+    assert.deepEqual(
+      sent().map((call) => call.to),
+      ["dispatch:ctx_live"],
+    )
+    rmSync(blocked, { recursive: true })
+    const again = await notify()
+    assert.doesNotMatch(again.stdout, /CONFLICT-FAIL/)
+    assert.deepEqual(
+      sent().map((call) => call.to),
+      ["dispatch:ctx_live", "dispatch:ctx_old"],
+    )
+  })
+
+  test("짧은 출력도 실패한 PR 의 이유와 뒤 PR 의 결과를 낸다", async () => {
+    setupBroken()
+    env.ORCH_OUTPUT = "short"
+    try {
+      const lines = (await notify()).stdout.trim().split("\n")
+      assert.equal(lines.length, 2, lines.join("\n"))
+      assert.match(lines[0], /^CONFLICT-FAIL 7 .*EISDIR/)
+      assert.equal(lines[1], "CONFLICT 9 feat2 notified")
+    } finally {
+      delete env.ORCH_OUTPUT
+    }
   })
 })
 

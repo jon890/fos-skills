@@ -24,6 +24,7 @@
 //                     notify-conflicts.ts 머리 주석의 표가 원본이다. 그 명령의 줄은 out 으로, 이유 줄은 stderr 로 같은 문구로 낸다.
 //                     결과가 record 면 기록하고, skip 이면 기록하지 않고(다음 실행이 다시 본다), usage 면 부르는 쪽이 충돌 처리를 멈춘다
 //   concludeConflict  기록한 뒤 pr-conflict 를 낸다. 이벤트를 내지 못한 오류는 stderr 에 한 줄 남기고 넘어간다
+//   conflictFailure   두 함수가 던진 예외를 그 PR 의 실패 이유로 바꾼다. 부르는 쪽은 그 PR 을 기록하지 않은 채 이유를 알리고 다음 PR 로 넘어간다
 //   sentVerdict       send-to-worker 의 종료 코드와 출력을 결과 하나로 분류한다. worker 에게는 send-to-worker 함수(sendToWorker)로 보낸다
 //
 // 후속 지시서 이름: <지시서 폴더>/spec-conflict-<PR>.md(conflictSpecPath). PR 마다 하나이고 다시 알릴 때 덮어쓴다.
@@ -33,6 +34,8 @@
 //   에이전트, 모델, effort 는 원래 dispatch 의 띄우기 기록(실제 실행 값 effective 먼저)에서, 없는 칸은 원래 지시서의 worker 값에서 가져온다.
 //   원래 지시서가 새 형식이면 프론트매터 worker 의 세 칸을 바꾸고, 옛 형식이거나 없으면 본문에 `worker 선택:` 줄을 쓴다(행은 알 때만).
 //   셋 중 하나라도 채우지 못하면 지시서를 쓰지 않고 orphan 으로 기록해 CONFLICT-ORPHAN 을 한 번만 알린다.
+//   충돌해도 파일 목록이 빌 수 있다. 폴더를 여러 곳으로 나눠 옮긴 충돌은 git 이 파일을 알려 주지 않는다. 그때 paths 는 앞 지시서의 값을 이어 쓰고,
+//   그것도 없으면 전체(`**`)다. 알림과 지시서에는 목록 대신 파일을 알아내지 못했다는 안내(FILES_UNKNOWN)를 적는다.
 
 import { BATCH_BRANCH_PREFIX } from "../../core/batch.ts"
 import { readKeys } from "../../core/config-zone.ts"
@@ -43,7 +46,7 @@ import { join } from "node:path"
 import { INTERIM } from "../board/board.ts"
 import { fire } from "../coordinator/events.ts"
 import type { FireContext } from "../coordinator/events.ts"
-import { loadConfig } from "../config.ts"
+import { ConfigError, loadConfig } from "../config.ts"
 import { contractSettings, mergeContracts, onlyContracts } from "./contract-merge.ts"
 import type { ContractMerge } from "./contract-merge.ts"
 import { conflicts, git } from "../git.ts"
@@ -51,6 +54,7 @@ import { localWorkHold } from "./local-work.ts"
 import { baseRefspec, retryRefLock } from "./merge-readiness.ts"
 import { parseNotifyConflicts, type NotifyConflicts } from "./notify-conflicts.schema.ts"
 import { oneLine } from "../output.ts"
+import { RunDeadline } from "../proc.ts"
 import type { RunOptions } from "../proc.ts"
 import { splitNext } from "../help/next.ts"
 import { github, jsonResult } from "../github/port.ts"
@@ -197,16 +201,20 @@ function reserveAdvice(repo: string): string {
 const TIMED_OUT = 124
 // 본문에 이름을 적는 충돌 파일 수
 const SHOWN_FILES = 10
+// 충돌 파일 목록이 비었을 때 목록 대신 적는 안내. 이런 충돌은 합친 뒤 `git status` 에도 나오지 않는다(git 2.43 실측)
+const FILES_UNKNOWN = "충돌 파일을 알아내지 못했다. git 이 충돌이라고만 하고 파일을 알려 주지 않았다. `git status` 에 나오지 않을 수 있으니 합칠 때 나온 `CONFLICT` 줄을 보고 확인한다."
 // 끝난 dispatch 의 send-to-worker 1 과 124 에서 worker-start 가 성공했다는 표시(notify-conflicts.ts 머리 주석의 「끝난 dispatch 의 1」)
 const RELAUNCHED = /^LAUNCHED \S/m
 // 시작은 성공했지만 확인 시간이 넘은 경우도 자동 재전송하지 않는다. 살아 있는 worker 일 수 있다.
 const STALLED_START = /^STALLED-START \S+ \S+ .+/m
-// send-to-worker 의 5 가운데 Orca 가 보내기를 받아들였지만 영수증이 모자란 두 줄이다. 메시지 id 가 없거나(살아 있는 dispatch) 후속 Task 를 확인하지 못했다(끝난 dispatch).
+// send-to-worker 의 5 가운데 Orca 가 보내기를 받아들였지만 영수증이 모자란 두 줄이다. 메시지 id 가 없거나 후속 Task 를 확인하지 못했다(끝난 dispatch 의 --spec).
+// 짧은 출력(FAIL)으로 부르는 곳(lib/distribution/relay.ts, loop/steps/movement.ts)도 있어 메시지 id 줄과 아래 SEND_UNREAD 는 긴 출력과 짧은 출력을 모두 읽는다.
+// 후속 Task 줄은 긴 출력만 읽는다. 짧은 출력으로 --spec 을 보내고 이 결과를 읽는 곳은 없다
 // 5 의 나머지(Orca 의 거절, 다른 dispatch 가 이어받음)와 종료 코드로는 가리지 못해 문구로 가린다
-const NO_RECEIPT = /^(?:send-to-worker: 새 메시지 id 를 받지 못해|note: 전송은 성공했지만 후속 Task 영수증을 확인하지 못했다)/m
+const NO_RECEIPT = /^(?:(?:send-to-worker:|FAIL) 새 메시지 id 를 받지 못해|note: 전송은 성공했지만 후속 Task 영수증을 확인하지 못했다)/m
 // send-to-worker 의 5 가운데 보내기 명령이 깨진 응답을 낸 것이다. 메시지는 이미 갔을 수 있다. 시간 초과와 Orca 가 이미 반영됐을 수 있다고 답한 것은 send-to-worker 가 4 로 알린다.
 // Orca 의 거절은 이유가 `runtime_unavailable: …` 처럼 밑줄이 든 오류 코드로 시작한다. `error: …` 같은 일반 글은 코드로 보지 않는다.
-const SEND_UNREAD = /^send-to-worker: orca orchestration send 실패:(?! [a-z][a-z0-9]*(?:_[a-z0-9]+)+(?:[: ]|$))/m
+const SEND_UNREAD = /^(?:send-to-worker:|FAIL) orca orchestration send 실패:(?! [a-z][a-z0-9]*(?:_[a-z0-9]+)+(?:[: ]|$))/m
 
 export type Worker = { task: unknown; dispatch: string; terminal: unknown; worktree: string; spec: string | null }
 export type WorkerRow = Record<string, unknown>
@@ -223,8 +231,9 @@ function err(line: string): void {
 
 function message(repo: string, number: number, base: string, baseSha: string, files: string[]): string {
   const shown = files.slice(0, SHOWN_FILES).join(", ") + (files.length > SHOWN_FILES ? ` 외 ${files.length - SHOWN_FILES}개` : "")
+  const listed = files.length > 0 ? `충돌 파일: ${shown}.` : FILES_UNKNOWN
   return (
-    `PR #${number} 이 base ${base}(${baseSha.slice(0, 8)}) 와 충돌한다. 충돌 파일: ${shown}. ` +
+    `PR #${number} 이 base ${base}(${baseSha.slice(0, 8)}) 와 충돌한다. ${listed} ` +
     `origin/${base} 를 합쳐 충돌을 풀고 검사를 다시 돌린 뒤 push 한다. ${reserveAdvice(repo)} 머지 전 검사가 통과하면 ${readyCommand(number)} 로 알린다.`
   )
 }
@@ -261,14 +270,14 @@ function followUp(repo: string, pr: OpenPr, base: string, baseSha: string, files
     "",
     "## 할 일",
     "",
-    `1. \`origin/${base}\` 를 합쳐 아래 충돌 파일을 푼다`,
+    `1. \`origin/${base}\` 를 합쳐 ${files.length > 0 ? "아래 충돌 파일을 푼다" : "충돌을 직접 확인하고 푼다"}`,
     `2. ${reserveAdvice(repo)}`,
     "3. 저장소 검증 명령을 돌린다",
     `4. push 한 뒤 머지 전 검사가 통과하면 ${readyCommand(pr.number)} 로 알린다`,
     "",
     "## 충돌 파일",
     "",
-    ...files.map((name) => `- ${name}`),
+    ...(files.length > 0 ? files.map((name) => `- ${name}`) : [FILES_UNKNOWN]),
   )
   const body = `${lines.join("\n")}\n`
   const text = previous
@@ -279,7 +288,7 @@ function followUp(repo: string, pr: OpenPr, base: string, baseSha: string, files
           branch: pr.headRefName,
           pr: pr.number,
           common: previous.common,
-          paths: files,
+          paths: files.length > 0 ? files : (previous.paths ?? ["**"]),
           worker: { ...previous.worker, agent: choice.agent, model: choice.model, effort: choice.effort },
           board: previous.board.none ? { none: previous.board.none } : {},
           loop: { none: "이미 열린 PR 의 충돌을 해결한다" },
@@ -488,6 +497,12 @@ export async function concludeConflict(notified: StateFile, ctx: FireContext, pr
     // 알림과 기록은 이미 끝났다. 이벤트를 내지 못한 것은 결과를 바꾸지 않는다
     err(`notify-conflicts: pr-conflict 를 내지 못했다: ${(e as Error)?.message ?? String(e)}`)
   }
+}
+
+// PR 하나의 처리가 던진 예외를 그 PR 의 실패 이유로 바꾼다. 설정 파일 오류와 끝난 시간 한도는 뒤 PR 도 같은 이유로 실패하므로 다시 던진다
+export function conflictFailure(e: unknown): string {
+  if (e instanceof ConfigError || e instanceof RunDeadline) throw e
+  return oneLine(e instanceof Error ? e.message : String(e))
 }
 
 export { notifiedKey } from "../../core/conflicts.ts"

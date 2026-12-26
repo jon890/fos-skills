@@ -7,12 +7,33 @@ import { fileURLToPath } from "node:url"
 import { chmodSync, existsSync, mkdirSync, rmSync, utimesSync, readFileSync, writeFileSync, symlinkSync } from "node:fs"
 import { basename, dirname, join } from "node:path"
 import { describe, test } from "node:test"
+import { fakeBin } from "../../../../modules/testkit/fake-bin.ts"
 import { cloudRow } from "../../tests/helpers/cloud-world.ts"
 import { editCloudRecords, endCloud } from "../lib/cloud/records.ts"
 import { realPath } from "../lib/fs.ts"
+import { recordLaunch } from "../lib/launch/launched.ts"
 import { queuedSpecPaths } from "./steps/specs.ts"
 import { ownMark } from "../lib/spec/common-document.ts"
-import { type Fixture, type Row, branches, callIn, calls, exists, fx, git, gone, has, inWorld, lacks, runSweep, runSweepFull, save, squashMerge, worktree } from "../../tests/fixtures/cleanup-sweep.ts"
+import {
+  type Fixture,
+  type Row,
+  branches,
+  callIn,
+  calls,
+  exists,
+  fx,
+  git,
+  gone,
+  has,
+  hook,
+  inWorld,
+  lacks,
+  runSweep,
+  runSweepFull,
+  save,
+  squashMerge,
+  worktree,
+} from "../../tests/fixtures/cleanup-sweep.ts"
 
 type Own = { record?: boolean | Row; status?: string; state?: string; otherTerminal?: boolean; detail?: string }
 
@@ -405,6 +426,18 @@ describe("PR 없이 끝난 워크트리", () => {
     exists(path, late)
   })
 
+  test("띄우기 대기 목록이 깨져 기다리는 worker 가 있는지 모르면 머지된 워크트리도 터미널을 닫지 않고 남긴다", async () => {
+    const path = worktree("queue-broken")
+    squashMerge("queue-broken", path)
+    ownTerminal(path)
+    mkdirSync(join(fx.repo, ".orch", "queue"), { recursive: true })
+    writeFileSync(join(fx.repo, ".orch", "queue", "launch-wait.json"), "[")
+    const out = await runSweep(["--run", "run_x", "--apply"])
+    exists(path, out)
+    has(out, `남김 ${path}: 띄우기 대기 목록 조회 실패`)
+    lacks(calls(), "terminal close")
+  })
+
   test("클라우드에서 끝나지 않은 작업의 지시서는 정리가 지킬 목록에 넣고, 끝나면 뺀다", () => {
     const row = cloudRow("cloudy", fx.repo, { state: "overdue" })
     writeFileSync(row.spec, "# 작업\n")
@@ -467,6 +500,17 @@ describe("PR 없이 끝난 워크트리", () => {
     assert.ok(git("-C", fx.repo, "ls-remote", "--heads", "origin", "meas-8").includes("meas-8"))
   })
 
+  test("원격 브랜치의 앞선 커밋을 세지 못하면 없다고 보지 않고 남긴다", async () => {
+    const path = worktree("meas-15", { commits: 0 })
+    ownTerminal(path)
+    const run = fx.git.run.bind(fx.git)
+    fx.git.run = (args, call) => (args.includes("origin/main..refs/remotes/origin/meas-15") ? { code: 128, stdout: "", stderr: "fatal: 실패\n", timedOut: false } : run(args, call))
+    const out = await runSweep(["--run", "run_x", "--apply"])
+    exists(path, out)
+    has(out, "치우지 않는 이유: 원격 브랜치 meas-15 의 앞선 커밋을 세지 못했다")
+    lacks(calls(), "terminal close")
+  })
+
   test("기록 없는 터미널이 있으면 닫지 않고 남긴다", async () => {
     const path = worktree("meas-9", { commits: 0, push: false })
     ownTerminal(path, { record: false })
@@ -520,6 +564,102 @@ describe("PR 없이 끝난 워크트리", () => {
     exists(path, out)
     has(out, "worktree 와 로컬 브랜치를 지울 것 meas-10")
     lacks(calls(), "terminal close")
+  })
+})
+
+describe("워크트리를 지운 자리에 남은 폴더를 쓰는 worker", () => {
+  // 빌드 산출물만 남아 다른 조건이 막지 않으면 휴지통으로 옮기는 폴더
+  function residue(name: string): string {
+    const path = join(fx.repo, "worktrees", "repo", name)
+    mkdirSync(join(path, "build"), { recursive: true })
+    writeFileSync(join(path, "build", "x"), "x")
+    return path
+  }
+
+  test("모든 Run 의 dispatch 를 읽지 못하면 쓰는 worker 가 없다고 보지 않고 남긴다", async () => {
+    const path = residue("unread-workers")
+    fx.answers.set(join(fx.bin, "orca"), (args) => (args[1] === "worker-list" ? { code: 1, stdout: "", stderr: "orca: 응답 없음\n", timedOut: false } : null))
+    const out = await runSweep(["--apply"])
+    exists(path, out)
+    has(out, `남김 ${path}: 워크트리 자리에 남은 폴더다. 모든 Run 의 dispatch 조회 실패`)
+  })
+
+  test("같은 자리에 띄운 worker 가 여럿이면 하나의 지시서만 살아 있어도 남긴다", async () => {
+    const path = residue("relaunched")
+    const specs = ["old", "new"].map((name) => join(fx.repo, ".orch", "specs", `spec-${name}.md`))
+    mkdirSync(join(fx.repo, ".orch", "specs"), { recursive: true })
+    for (const [i, spec] of specs.entries()) {
+      writeFileSync(spec, "# 작업\n")
+      inWorld(() => recordLaunch(fx.repo, { dispatch: `ctx_${i}`, terminal: null, worktree: path, run: null, spec }))
+    }
+    fx.tasks = [{ id: "task_new", status: "running", spec: `지시서 ${specs[1]} 를 읽는다` }]
+    const out = await runSweep(["--apply"])
+    exists(path, out)
+    has(out, `남김 ${path}: 워크트리 자리에 남은 폴더다. 그 경로의 지시서를 살아 있는 dispatch 가 쓴다`)
+  })
+})
+
+describe("끝난 Run 이 띄운 워크트리", () => {
+  // 지금 Run 에는 worker 행이 없고 띄우기 기록만 남은 워크트리
+  function launchedByOld(name: string, commits = 1): string {
+    const path = worktree(name, { commits, push: commits > 0 })
+    inWorld(() => recordLaunch(fx.repo, { dispatch: "ctx_old", branch: name, worktree: path, run: "old", terminal: null }))
+    fx.runs = { current: [] }
+    return path
+  }
+
+  for (const [what, shared, code] of [
+    ["설정에 함께 쓴다고 적은 프로젝트의", ["shared-db"], 0],
+    ["설정이 틀려 함께 쓰는 프로젝트인지 모르는", "shared-db", 2],
+  ] as const) {
+    test(`${what} 컨테이너가 워크트리를 마운트하고 있으면 그 worker 가 만들었어도 남긴다`, async () => {
+      const path = launchedByOld("shared-container")
+      squashMerge("shared-container", path)
+      const labels = { "orch.dispatch": "ctx_old", "orch.created": "ctx_old", "com.docker.compose.project": "shared-db" }
+      const inspect = [{ Id: "db", Name: "/shared-db", State: { Running: true }, Config: { Labels: labels }, Mounts: [{ Type: "bind", Source: path }] }]
+      const docker = fakeBin(fx.tmp, "shared-docker", [
+        { args: ["ps"], stdout: "db\n" },
+        { args: ["container", "inspect", "db"], stdout: JSON.stringify(inspect) },
+      ])
+      fx.env.DOCKER = docker.path
+      writeFileSync(join(fx.repo, ".orch", "config.json"), JSON.stringify({ docker: { shared_projects: shared } }))
+      const out = await runSweep(["--run", "current", "--apply"], { code })
+      exists(path, out)
+      has(out, `남김 ${path}: Docker 컨테이너 shared-db 가 경로를 쓴다`)
+      assert.ok(!docker.calls().some((call) => call.argv[0] === "rm"))
+    })
+  }
+
+  test("다른 표기의 경로로 열린 터미널도 살아 있는 터미널로 보고 남긴다", async () => {
+    const path = launchedByOld("aliased-terminal")
+    squashMerge("aliased-terminal", path)
+    symlinkSync(fx.wts, join(fx.tmp, "alias"))
+    fx.terminals = [{ handle: "term_user", worktreePath: join(fx.tmp, "alias", "aliased-terminal") }]
+    const out = await runSweep(["--run", "current", "--apply"])
+    exists(path, out)
+    has(out, `건너뜀 ${path}: 살아 있는 터미널이 있다`)
+  })
+
+  test("지우기 직전에 터미널 목록을 읽지 못하면 터미널이 없다고 보지 않고 남긴다", async () => {
+    const path = launchedByOld("unread-terminals")
+    squashMerge("unread-terminals", path)
+    // 저장소 핸들러는 지우기 직전에 불린다. 그 뒤로 dispatch 를 조회하며 읽는 첫 목록에는 답하고 다음부터 답하지 못한다
+    hook("before-cleanup", 0)
+    let asked = 0
+    fx.answers.set(join(fx.bin, "orca"), (args) =>
+      args[0] === "terminal" && args[1] === "list" && existsSync(fx.hookLog) && ++asked > 1 ? { code: 1, stdout: "", stderr: "orca: 응답 없음\n", timedOut: false } : null,
+    )
+    const out = await runSweep(["--run", "current", "--apply"])
+    exists(path, out)
+    has(out, `남김 ${path}: 터미널 목록 조회 실패`)
+  })
+
+  test("커밋이 기준 브랜치에 있어도 PR 이 머지된 것이 아니면 프로세스가 끝나 닫힌 worker 의 워크트리를 남긴다", async () => {
+    const path = launchedByOld("lost-worker", 0)
+    fx.runs = { current: [], old: [{ dispatchId: "ctx_old", dispatchStatus: "failed", workerState: "abandoned", projection: { stage: { detail: "process_exited" } } }] }
+    const out = await runSweep(["--run", "current", "--apply"])
+    exists(path, out)
+    has(out, `남김 ${path}: 끊긴 worker ctx_old`)
   })
 })
 
@@ -854,6 +994,18 @@ describe("상태 파일 보존 기한", () => {
     assert.equal(readFileSync(deciding, "utf8"), "item-c")
     gone(dirname(suffixed), out)
     assert.equal(readFileSync(join(trash, "data/item-a-suffix/body.md"), "utf8"), "item-a-suffix")
+  })
+
+  test("공개 지식의 처리 기록과 남긴 본문은 오래 바뀌지 않아도 남긴다", async () => {
+    const trash = join(fx.tmp, "trash")
+    dataConfig()
+    const kept = [file("data/knowledge-public-repo/store.json", "{}"), file("data/knowledge-public-repo/edits/a.md", "고친 본문")]
+    const old = new Date(Date.now() - 30 * 86_400_000)
+    for (const path of [dirname(kept[1]), dirname(kept[0])]) utimesSync(path, old, old)
+    const other = dataFile("item-unlisted")
+    const out = await runSweep(["--apply", "--trash", trash])
+    gone(dirname(other), out)
+    for (const path of kept) exists(path, out)
   })
 
   test("기본 기한을 넘긴 자료를 적용할 때만 옮긴다", async () => {

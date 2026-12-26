@@ -10,6 +10,8 @@
 //       기본 동작은 기존 로컬, 원격 브랜치를 거부하고 origin/<기준 브랜치> 위에 upstream 없는 브랜치를 만든다.
 //       push 전에 upstream 이 있으면 원격 브랜치가 gone 으로 보여 정리가 머지된 것으로 읽는다.
 //       기준 브랜치는 --base(앞의 origin/ 는 뗀다), 없으면 origin/HEAD, 그것도 없으면 main 이다.
+//         원격에 없으면 만들지 않는다. --base 없이 골랐으면 origin/HEAD 를 맞추는 명령을 함께 낸다. 다른 orch 명령도 origin/HEAD 를 읽어, 여기서만 새 이름을 쓰면 서로 어긋난다.
+//         원격을 읽지 못하면 방금 받은 추적 ref 로 만들고, --base 없이 골랐으면 경고 한 줄을 낸다.
 //       --resume-remote 는 기존 origin 브랜치의 최신 커밋에서 만들고 upstream 을 연결한다.
 //       Orca 의 externalWorktreeVisibility 가 hide 면 만들지 않는다. 그 워크트리를 Orca 가 숨겨 worker-start 가 찾지 못한다.
 //       만든 뒤 /worktrees/ 를 info/exclude 에 더하고, 저장소의 .claude/settings.local.json 을 복사하고,
@@ -32,6 +34,7 @@ import { isFile, real } from "../lib/fs.ts"
 import { defaultBase, git, mainCheckout, remoteBranch } from "../lib/git.ts"
 import { repoVisibility, repoVisibilityActions } from "../lib/orca.ts"
 import { run } from "../lib/proc.ts"
+import { shQuote } from "../lib/py.ts"
 import { launchBranch } from "../lib/spec/spec.ts"
 import { short } from "../lib/output.ts"
 import { addDenyRules } from "./worktree-deny.ts"
@@ -98,10 +101,15 @@ function create(opts: { repo: string; name: string; base: string; resumeRemote: 
   }
   const base = opts.base ? opts.base.replace(/^origin\//, "") : (defaultBase(repo) ?? "main")
   const exists = (ref: string) => g(["rev-parse", "--verify", "-q", ref]).code === 0
-  // 일반 fetch 는 원격에서 지워진 브랜치의 추적 ref 를 남긴다. 사람이 준 기준 브랜치는 원격에 있는지 다시 본다
-  if (!resumeRemote && (!exists(`refs/remotes/origin/${base}`) || (opts.base && base !== "HEAD" && remoteBranch(repo, base) === false))) {
-    err(`origin/${base} 가 없다`)
-    return 1
+  if (!resumeRemote) {
+    // 일반 fetch 는 원격에서 지워진 브랜치의 추적 ref 를 남기고 origin/HEAD 도 옛 이름으로 둔다. 기준 브랜치가 원격에 있는지 다시 본다. null 은 원격을 읽지 못한 것이다
+    const there = exists(`refs/remotes/origin/${base}`) && (base === "HEAD" || remoteBranch(repo, base))
+    if (there === false) {
+      const fix = `. 원격의 기본 브랜치 이름이 바뀌었으면 \`git -C ${shQuote(repo)} remote set-head origin -a\` 로 맞춘 뒤 다시 부르거나 --base 를 준다`
+      err(`origin/${base} 가 없다${opts.base ? "" : fix}`)
+      return 1
+    }
+    if (there === null && !opts.base) err(`경고: origin/${base} 브랜치가 원격에 아직 있는지 확인하지 못했다. 방금 받은 origin/${base} 에서 만든다`)
   }
   const wt = join(repo, "worktrees", basename(repo), name)
   let reason = ""

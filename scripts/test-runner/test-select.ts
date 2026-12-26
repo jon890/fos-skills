@@ -31,6 +31,7 @@
 //   문서에서 출발하면 테스트 파일에서 멈춘다. 문서 내용은 그것을 읽는 테스트의 결과만 바꾸고, 그 테스트를 이름이나 폴더로 가리키는 파일에는 영향이 없다.
 //   바뀐 파일 자체가 테스트면 넣고, 바뀐 `<이름>.ts` 옆에 `<이름>.spec.ts` 가 있으면 참조가 없어도 넣는다.
 //   폴더를 훑거나 실행 중에 명령을 찾는 검사는 STRUCTURAL_CHECKS 에 등록된 경로가 바뀌면 직접 관련 테스트로 고른다.
+//   파일이 있는지만 보는 검사는 그 경로를 지웠을 때만 고른다.
 //   기록한 입력으로 명령을 돌리는 고정 출력 검사(RECORDED_CHECKS)는 그 명령이 import 하는 파일이 바뀌면 직접 관련 테스트로 고른다.
 //   실행 설정(RUNTIME_FILES)이 바뀌었거나 그래프 계산이 실패하면 전체를 고른다. 고르기 실패가 통과로 보이지 않게 하려는 것이다.
 //   실행 설정이 바뀌었으면 영역마다 대표 테스트 하나(quickTests)도 고른다. 로컬은 타입 검사, 직접 관련 테스트, 대표 테스트만 돌고
@@ -65,8 +66,9 @@ const STRUCTURE_DIR = "skills/orch/tests/structure/"
 
 const DOC_FILE = /\.md$/
 
-// 파일 이름을 직접 참조하지 않는 검사를 바뀐 경로로 고른다.
-const STRUCTURAL_CHECKS = [
+// 파일 이름을 직접 참조하지 않는 검사를 바뀐 경로로 고른다. deletedOnly 면 지운 파일의 경로만 본다.
+type StructuralCheck = { path: { test: (file: string) => boolean }; tests: string[]; deletedOnly?: boolean }
+const STRUCTURAL_CHECKS: StructuralCheck[] = [
   // 저장소의 모든 글 파일을 읽는 검사. 어느 파일이 바뀌어도 깨질 수 있다.
   // 실행 정책은 확장자 없는 실행 파일의 첫 줄, 문서에 적은 옛 호출, 스킬 밖 TypeScript 의 import 까지 본다.
   { path: /./, tests: ["scripts/repo-checks/public-names.spec.ts", "scripts/repo-checks/runtime-policy.spec.ts"] },
@@ -99,8 +101,12 @@ const STRUCTURAL_CHECKS = [
     path: /^skills\/orch\/scripts\/.+\.ts$/,
     tests: ["board-approval-docs", "board-approval-static", "board-store-boundary", "check-peek", "core-dedup", "docs-contract", "github-port-static"].map((name) => `${STRUCTURE_DIR}${name}.spec.ts`),
   },
+  // scripts/ 와 함께 hooks/ 도 훑는 검사.
+  { path: /^skills\/orch\/hooks\/.+\.ts$/, tests: ["github-port-static", "help-limits"].map((name) => `${STRUCTURE_DIR}${name}.spec.ts`) },
   // 스크립트 옆에 둔 검사 가운데 묶음 폴더나 명령 표의 스크립트를 모두 읽는 것.
   { path: /^skills\/orch\/scripts\/.+\.ts$/, tests: ["bundle", "commands", "spec/spec"].map((name) => `skills/orch/scripts/lib/${name}.spec.ts`) },
+  // 같은 폴더를 훑되 테스트는 빼고 읽는 것. 알림 이름, 설정 검사표를 불러오는 곳, 커밋으로 거르는 CI 조회를 찾는다.
+  { path: /^skills\/orch\/scripts\/.+(?<!\.spec)\.ts$/, tests: ["lib/help/notices", "core/config-schema", "queue/merge-queue"].map((name) => `skills/orch/scripts/${name}.spec.ts`) },
   // 확장자 없는 실행 파일은 경로 후보로 세지 않는다.
   { path: /^skills\/orch\/scripts\/lib\/guard\/[^/.]+$/, tests: ["skills/orch/scripts/lib/guard/guard.spec.ts"] },
   // 상태 폴더 경로를 직접 만드는 코드를 찾는 검사.
@@ -112,6 +118,12 @@ const STRUCTURAL_CHECKS = [
   { path: /^skills\/machine-cleanup\/.+\.md$/, tests: ["skills/machine-cleanup/tests/rm-guard.spec.ts", "skills/machine-cleanup/tests/delete-commands-doc.spec.ts"] },
   { path: /^skills\/machine-cleanup\//, tests: ["skills/machine-cleanup/tests/server-boundary.spec.ts"] },
   { path: /^(?:README\.md|(?:skills|export-only-skills|docs|extensions)\/.+\.md)$/, tests: ["scripts/docs/doc-script-refs.spec.ts"] },
+  // 같은 검사가 문서가 가리키는 스크립트가 있는지도 본다. 내용은 읽지 않으므로 고치기만 한 스크립트에는 고르지 않는다.
+  { path: /^(?:skills|export-only-skills)\/[^/]+\/(?:scripts|bin)\//, deletedOnly: true, tests: ["scripts/docs/doc-script-refs.spec.ts"] },
+  // 문서가 부르는 `orch <묶음> <동작>` 은 명령 표로 푼다. 표의 이름을 바꾸면 문서에 없는 명령이 남는다.
+  { path: /^skills\/orch\/scripts\/lib\/commands\.ts$/, tests: ["scripts/docs/doc-script-refs.spec.ts"] },
+  // 사람이 읽는 문서의 긴 문단과 긴 표 칸을 막는 검사. 대상은 long-blocks.ts 의 DOCS 와 같다.
+  { path: /^(?:docs\/.+\.md|(?:(?:skills|export-only-skills|extensions)\/(?:.+\/)?)?README\.md)$/, tests: ["scripts/repo-checks/long-blocks.spec.ts"] },
   // 스킬 문서와 그 문서가 연결한 표기 규칙 문서의 링크를 따라간다.
   { path: /^(?:skills\/report|export-only-skills\/korean-check\/references)\/.+\.md$/, tests: ["skills/report/tests/skill-doc.spec.ts"] },
   // 스킬 이름을 변수로 이어 두 스킬의 문서 테스트를 읽는다.
@@ -123,7 +135,7 @@ const STRUCTURAL_CHECKS = [
   { path: /^skills\/orch\/scripts\/loop\//, tests: ["skills/orch/tests/structure/loop-steps.spec.ts"] },
   // 공통 지시서의 명령을 진입점에서 이름으로 부르고 실제 도움말과 사용법 오류를 본다(template-script-path.spec.ts).
   {
-    path: /^skills\/orch\/scripts\/(?:queue\/(?:gate|reserve-migration)|worker\/worker-ask|feedback\/feedback-candidates|study\/study-candidates|knowledge\/knowledge-candidates|config\/orch-config|lib\/help\/(?:queue|records|knowledge|config|index|format|next))\.ts$/,
+    path: /^skills\/orch\/scripts\/(?:queue\/(?:gate|reserve-migration)|worker\/worker-ask|feedback\/feedback-candidates|study\/study-candidates|knowledge\/knowledge-candidates|config\/orch-config|lib\/help\/(?:queue|records|knowledge|worker|config|index|format|next))\.ts$/,
     tests: ["skills/orch/scripts/lib/spec/template-script-path.spec.ts"],
   },
   // 쓰기 명령을 진입점에서 부르는 메인 Run 검사(main-guard.spec.ts).
@@ -168,8 +180,15 @@ const STRUCTURAL_CHECKS = [
   },
   // 저장 파일의 형식 정의를 모두 찾아 문서의 목차와 대조하는 검사와, 경로를 적은 줄의 예외를 보는 검사.
   { path: /\.schema\.ts$/, tests: ["scripts/repo-checks/stored-schemas.spec.ts", "skills/orch/scripts/lib/state-layout.spec.ts"] },
-  // 내보내는 스킬 목록에 맞는지는 검사 자체가 판단한다.
+  // 기록 폴더를 훑어 사례마다 다시 돌리는 검사. 상태 폴더 배치 검사는 고정 출력 기록을 새 배치에서 한 번 더 돌린다.
+  { path: /^skills\/orch\/tests\/fixtures\/github-recorded\/.+\.json$/, tests: ["skills/orch/scripts/lib/github/github-contract.spec.ts"] },
+  { path: /^skills\/orch\/tests\/(?:golden|loop-order)\//, tests: ["skills/orch/tests/cli/state-layouts.spec.ts"] },
+  // 테스트 도우미 폴더의 파일이 불러올 때 환경 변수를 넣는지 보는 검사.
+  { path: /^skills\/orch\/tests\/(?:fixtures|helpers)\/[^/]+(?<!\.spec)\.ts$/, tests: ["skills/orch/tests/helpers/session-env.spec.ts"] },
+  // 내보내는 스킬 목록에 맞는지는 검사 자체가 판단한다. orch 는 내보내지 않고 두 검사 모두 그 코드를 읽지 않아 문서만 본다.
   { path: /^(?:skills|export-only-skills)\/[^/]+\/.+\.md$/, tests: ["scripts/team-export/exported-neutral-wording.spec.ts"] },
+  { path: /^(?:skills\/(?!orch\/)|export-only-skills\/)[^/]+\/.+(?<!\.md)$/, tests: ["scripts/team-export/exported-neutral-wording.spec.ts"] },
+  { path: /^(?:skills\/(?!orch\/)|export-only-skills\/)[^/]+\/.+\.[cm]?[tj]s$/, tests: ["scripts/team-export/exported-imports.spec.ts"] },
 ]
 
 // 기록한 입력의 script 칸에 적힌 명령을 실행 중에 import 해서 돌리는 고정 출력 검사(golden-run.ts 의 runGolden).
@@ -604,7 +623,7 @@ export function select(input: SelectInput): Selection {
     if (pair !== file && !TEST_FILE.test(file) && available.has(pair)) direct.add(pair)
   }
   for (const check of STRUCTURAL_CHECKS) {
-    if (!all.some((file) => check.path.test(file))) continue
+    if (!(check.deletedOnly ? changes.deleted : all).some((file) => check.path.test(file))) continue
     for (const test of check.tests) if (available.has(test)) direct.add(test)
   }
   // 파일을 읽다 실패해 그래프를 만들지 못한 때에도 대표는 고른다

@@ -198,7 +198,7 @@ export const RESERVE: HelpDoc = {
     ["--dir", "java 의 watch 폴더가 여럿일 때 고름"],
     ["--branch", "예약 브랜치(기본 현재 브랜치)"],
     ["--base", "기준 브랜치(기본 origin/HEAD, main)"],
-    ["--again", "[옛 번호]. 이 예약을 다시 정함. 같은 모듈 예약이 여럿이면 옛 번호를 준다"],
+    ["--again", "[옛 번호]. 이 예약을 다시 정함. 같은 모듈 예약이 여럿이면 옛 번호를, 번호도 같으면 옛 설명이나 경로를 준다"],
     ["--rename", "--again 과 함께. 옛 파일 이름도 바꿈"],
     REPO,
     NOT_MAIN,

@@ -19,13 +19,16 @@
 //     설정은 앞선 `cd` 를 따라간 폴더의 저장소에서 읽는다. 값에 변수가 있거나 그 폴더가 없으면 세션 폴더로 본다. 괄호 안의 cd 는 바깥을 바꾸지 않는다.
 //
 // 안내: 걸린 명령의 첫 낱말 앞에 `orch slot heavy -- ` 만 끼운다. 나머지 글자를 그대로 두어 cd, 대입, 따옴표, 리다이렉션의 뜻이 바뀌지 않는다.
+//     setsid 로 띄우면 그 바로 안쪽에 끼운다. `setsid -f` 는 명령을 두고 먼저 끝나, 바깥에 끼우면 명령이 도는 동안 자리가 빈다.
+//     `sh -c` 의 글 안에 setsid 가 있으면 글 안은 고치지 않으므로 감싸는 형식을 안내한다.
+//     setsid 앞에 timeout, env, sudo 같은 도구가 있으면 그 시간 제한이나 환경이 대기열에도 걸리므로 감싸는 형식을 안내한다.
 //     orch 를 찾지 못하게 되는 자리(PATH 를 통째로 바꾸는 대입의 뒤, 옵션이 붙은 command 와 exec)면 고친 명령 대신 감싸는 형식을 안내한다.
 //
-// 판정하지 못하는 것: 스크립트 파일 안의 호출, xargs, find -exec, eval, 변수에 든 명령, 셸에 넘기는 heredoc 본문.
+// 판정하지 못하는 것: 스크립트 파일 안의 호출, xargs, find -exec, eval, 변수에 든 명령, 셸에 넘기는 heredoc 본문, `\time -f %e 명령` 처럼 경로 없이 부르고 값을 띄어 쓴 time.
 //     중괄호나 반복문 전체를 `|` 나 `&` 에 물린 것 안의 cd. 바깥 폴더를 바꾼 것으로 읽는다.
 // 무심코 부르는 것을 막는 장치이고 보안 경계가 아니다.
 //
-// 명령을 읽는 부분(Lexer, executed, layers)은 block-kill-by-name.ts 도 쓴다.
+// 명령을 읽는 부분(Lexer, executed)은 다른 훅도 쓴다. 실행 도구를 벗기는 규칙(layers)은 대기열과 함께 쓰려고 core/shell-args.ts 에 있다.
 //
 // 사전 확인(lib/bash-rules.ts)이 unqueuedHeavy 를 훅 프로세스에서 바로 부른다. 그래서 여기서는 git 을 띄우지 않고 파일만 읽고, 무거운 import 는 main 안에서 한다.
 
@@ -33,8 +36,10 @@ import { existsSync, readFileSync } from "node:fs"
 import { homedir } from "node:os"
 import { basename, dirname, isAbsolute, join, relative, resolve } from "node:path"
 import { repoIdOf } from "../scripts/lib/multi-mac/session-repo.ts"
-import { shellCall } from "../scripts/core/shell-args.ts"
+import { ASSIGNMENT, layers, programName } from "../scripts/core/shell-args.ts"
 import { directRun, heredocBody, hookInvocation, MAX_PATH, type Heredoc } from "./shell-text.ts"
+
+export { layers, programName }
 
 // 명령 치환 하나. lexer.commands 의 first 부터 last 앞까지가 그 안의 명령이고 scope 가 그 괄호다. start 와 end 는 lexer.src 의 자리다.
 // left 는 그 안에서 열렸지만 본문이 닫는 괄호 뒤에 오는 heredoc 이다
@@ -419,15 +424,8 @@ type Part = { text: string; shown: string; blank: boolean; spans: readonly Span[
 const prose = (text: string) => (/\s/.test(text) ? "_" : text)
 
 const CONTROL = new Set(["{", "}", "if", "then", "elif", "else", "while", "until", "do", "!"])
-// 다른 명령을 띄우는 도구. 옵션과 시간 값 뒤가 안쪽 명령이다
-const RUNNERS = new Set(["nohup", "nice", "timeout", "gtimeout", "caffeinate", "time", "sudo", "env"])
-const RUNNER_VALUE_FLAGS: Record<string, readonly string[]> = {
-  env: ["-u", "--unset", "-C", "--chdir"],
-  timeout: ["-s", "--signal"],
-  gtimeout: ["-s", "--signal"],
-  sudo: ["-u", "--user", "-g", "--group"],
-}
-const ASSIGNMENT = /^[A-Za-z_]\w*\+?=/
+// 안의 명령에 시간 제한을 걸거나 환경을 바꾸지 않아, 그 안에서 대기열을 불러도 되는 도구
+const HARMLESS = new Set(["nohup", "nice", "ionice", "stdbuf", "caffeinate", "setsid"])
 
 const replacesPath = ({ text }: Word) => text.startsWith("PATH=") && !/\$(?:PATH\b|\{PATH\})/.test(text)
 
@@ -460,32 +458,6 @@ export function commandAt(all: Word[], from = 0): { at: number; safe: boolean } 
 export function executed(all: Word[]): { words: Word[]; safe: boolean } {
   const { at, safe } = commandAt(all)
   return { words: at === 0 ? all : all.slice(at), safe }
-}
-
-// 실행 파일의 이름. 경로가 될 수 없는 긴 글은 그대로 둔다
-export const programName = (text: string) => (text.length > MAX_PATH ? text : basename(text))
-
-// 실행 도구를 한 겹씩 벗긴 명령마다 첫 낱말의 자리. 첫 칸이 적힌 그대로다. script 는 `sh -c` 의 글이다.
-// 겹마다 낱말 목록을 만들지 않는다. `nohup nohup ...` 에서 메모리와 시간이 제곱으로 는다
-export function layers(words: Word[], from = 0): { starts: number[]; script: Word | null } {
-  const starts: number[] = []
-  let at = from
-  while (at < words.length) {
-    starts.push(at)
-    const program = programName(words[at].text)
-    // 셸의 옵션과 그 값까지만 본다. 옵션이 아닌 낱말이 이어지면 그 뒤는 셸 호출을 읽는 데 쓰지 않는다
-    let end = at + 1
-    while (program.endsWith("sh") && end < words.length && (/^[-+]/.test(words[end].text) || /^[-+]/.test(words[end - 1].text))) end++
-    const shell = words[at].text.length > MAX_PATH || !program.endsWith("sh") ? null : shellCall(words.slice(at, end + 1).map((word) => word.text))
-    if (shell?.inline) return { starts, script: words[at + shell.at] ?? null }
-    if (shell) at += shell.at
-    else if (RUNNERS.has(program)) {
-      const valued = RUNNER_VALUE_FLAGS[program] ?? []
-      at++
-      while (words[at] && (/^(?:-|\d+(?:\.\d+)?[smhd]?$)/.test(words[at].text) || (program === "env" && ASSIGNMENT.test(words[at].text)))) at += valued.includes(words[at].text) ? 2 : 1
-    } else break
-  }
-  return { starts, script: null }
 }
 
 // `a | b | c)` 처럼 `|` 로 이은 이름 끝에 `)` 가 있는가를 자리마다 답한다. chain 은 `)` 앞까지 맞추는 sticky 정규식이다.
@@ -525,6 +497,13 @@ export class Scripts {
     this.words.set(word, lexer)
     return lexer
   }
+}
+
+// 대기열을 끼울 낱말의 자리. 마지막 setsid 바로 안쪽이고, setsid 가 없으면 첫 낱말이다. 그 앞의 도구가 대기열을 방해하면 null 이다
+function slotAt(words: Word[], starts: number[]): number | null {
+  const names = starts.map((at) => programName(words[at].text))
+  const outside = names.lastIndexOf("setsid") + 1
+  return names.slice(0, outside).every((name) => HARMLESS.has(name)) ? (starts[outside] ?? 0) : null
 }
 
 // at 에서 시작하는 명령이 `orch slot heavy ...` 인가. 실행 파일은 `node .../orch.ts` 나 변수로도 부른다
@@ -681,7 +660,11 @@ class Judge {
       if (!rules) continue
       const matches = matcher(words, starts)
       const found = (matches(rules.required) && !matches(rules.light)) || (script !== null && this.hitsScript(script, dir))
-      if (found) hits.push({ index, at: words[0].start, safe: safe && !lostPath, dir })
+      if (!found) continue
+      const front = slotAt(words, starts)
+      // `sh -c 'setsid -f 명령'` 은 바깥에서 감싸면 setsid 가 먼저 끝나 자리가 빈다
+      const detaches = script !== null && /\bsetsid\b/.test(script.text)
+      hits.push({ index, at: words[front ?? 0].start, safe: safe && !lostPath && front !== null && !detaches, dir })
     }
     if (outer) this.frames.set(lexer, outer)
     else this.frames.delete(lexer)
@@ -761,9 +744,11 @@ const LATER = "차례를 기다리느라 오래 걸릴 수 있으니 Bash 도구
 
 function reasonOf({ wrapped }: Unqueued): string {
   if (wrapped !== null) return `${WHY}${LATER} 아래 명령을 그대로 다시 부른다.\n\n${wrapped}`
+  // 옵션 없는 setsid 는 셸의 작업 제어가 켜져 있으면 명령을 기다리지 않고 0 으로 끝난다. 맨 앞으로 옮길 때 -w 를 붙여야 실패가 보인다
   return (
     `${WHY}이 명령은 자동으로 고쳐 줄 수 없는 꼴이다. ${LATER}\n` +
-    "명령 하나면 `orch slot heavy -- <명령>`, 환경 변수나 여러 명령이 함께 있으면 `orch slot heavy -- bash -c '<명령 전체>'` 꼴로 감싼다."
+    "명령 하나면 `orch slot heavy -- <명령>`, 환경 변수나 여러 명령이 함께 있으면 `orch slot heavy -- bash -c '<명령 전체>'` 꼴로 감싼다. " +
+    "setsid 로 띄우는 명령이면 setsid 를 옵션 그대로 맨 앞에 두고 `setsid <옵션> orch slot heavy -- <나머지 명령>` 꼴로 감싼다. `-f` 도 `-w` 도 없으면 `-w` 를 더한다. `setsid -f` 를 바깥에서 감싸면 명령이 끝나기 전에 자리가 빈다."
   )
 }
 

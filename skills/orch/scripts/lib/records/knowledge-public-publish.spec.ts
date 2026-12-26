@@ -980,6 +980,21 @@ test("push 전 검사는 바뀐 경로, 처음 공개될 커밋, 커밋 메시�
   assert.equal(inspect(), null, "이미 공개된 커밋만 있으면 더 볼 메시지가 없다")
 })
 
+test("승인한 공개 문서로 이름을 바꾸며 다른 파일을 지운 커밋도 공개 경로 밖의 변경으로 막는다", () => {
+  const text = renderDoc({ topic: "Codex 리뷰 설정", verified: "2026-12-16", context: ["설정 화면 위치는 Settings 다"], evidence: [LINK] })
+  const base = fake.commit({ "docs/notes.md": fake.doc(text) })
+  const commit = fake.commit({ [PUBLIC_DOC]: fake.doc(text) }, [base], "docs: 공개")
+  // 실제 git 은 --no-renames 가 없으면 이름을 바꾼 파일의 새 경로만 낸다. 가짜 git 은 늘 두 경로를 낸다
+  const renames = (argv: string[], opts: RunOptions) => {
+    const done = gitRunner(argv, opts)
+    return argv[3] === "diff" && !argv.includes("--no-renames") ? { ...done, stdout: done.stdout.replace("docs/notes.md\0", "") } : done
+  }
+  assert.equal(
+    withRun(renames, () => inspectPush(repo, { commit, base, files: [{ path: PUBLIC_DOC, text }], title: "제목", body: "본문" })),
+    "승인한 공개 경로 밖의 파일이 바뀌었다",
+  )
+})
+
 test("승인을 아직 쓰지 못한 예정 게시는 원고가 승인받은 그대로여도 올리지 않고 PR 문구도 고치지 않는다", async () => {
   const base = fake.commit({})
   fake.remote.main = base
@@ -1204,6 +1219,31 @@ test("원고를 확인한 시각을 모르거나 그때의 PR 커밋 조회가 �
   assert.match(publishText(key), /보류: .*새 승인/)
   assert.equal(fake.remote[branch], head)
 })
+
+for (const [when, seconds, kept] of [
+  ["전", -60, false],
+  ["뒤", 60, true],
+] as const) {
+  test(`사람이 PR 문서를 고친 때가 원고를 확인하기 ${when}이면 ${kept ? "덮지 않고 새 승인을 받는다" : "승인한 글로 게시한다"}`, async () => {
+    const base = fake.commit({})
+    const key = await renewed(base)
+    const { branch } = published(key)
+    const edited = humanEdit(branch, PUBLIC_DOC, "Settings 다", "Settings 안이다")
+    const reviewed = Date.parse(readStore(repo).bundles[key].draft!.review!.at) / 1000
+    // 사람이 고친 커밋만 시각이 다르고 나머지는 확인하기 하루 전에 생겼다. 시각을 묻지 않으면 실제 git 처럼 가장 새 커밋을 낸다
+    const timeOf = (sha: string) => (sha === edited ? reviewed + seconds : reviewed - 86_400)
+    const timed = (argv: string[], opts: RunOptions) => {
+      if (argv[3] !== "rev-list" || argv[4] !== "-1") return gitRunner(argv, opts)
+      const before = Number(argv.find((arg) => arg.startsWith("--before=@"))?.slice("--before=@".length) ?? Infinity)
+      let sha: string | undefined = argv.at(-1)
+      while (sha && timeOf(sha) > before) sha = fake.commits.get(sha)!.parents[0]
+      return { code: 0, stdout: `${sha ?? ""}\n`, stderr: "", timedOut: false }
+    }
+    const text = withRun(timed, () => publishText(key))
+    assert.equal(/보류: .*새 승인/.test(text), kept, text)
+    assert.equal(fake.remote[branch] === edited, kept)
+  })
+}
 
 test("커밋을 만드는 사이 다른 곳이 묶음 기록을 바꿨으면 그 커밋을 게시 기록에 적거나 올리지 않는다", async () => {
   const { key } = await ready()

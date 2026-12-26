@@ -6,15 +6,28 @@ import { test } from "node:test"
 import { fakeRun } from "../../../../../modules/testkit/fake-run.ts"
 import { MemoryGit } from "../../../../../modules/testkit/git-memory.ts"
 import { tempDir } from "../../../../../modules/testkit/temp.ts"
-import { checkReadiness, defaultThreadsCmd, forgetRunMemo, quotaStillActive, readReadinessBoard, retryRefLock } from "./merge-readiness.ts"
-import type { PrTarget } from "./merge-readiness.ts"
+import {
+  checkReadiness,
+  declinedAnswer,
+  defaultThreadsCmd,
+  forgetRunMemo,
+  quotaStillActive,
+  readinessPolicy,
+  readReadinessBoard,
+  readReviewQuotaDetail,
+  readVacatedPaths,
+  retryRefLock,
+  ruleRequiredChecks,
+} from "./merge-readiness.ts"
+import type { PrTarget, ReadOptions } from "./merge-readiness.ts"
+import { reviewCapConfirmMarker } from "../review/review-bot.ts"
 import { withGitHub } from "../github/port.ts"
 import { ghPort, withGhCall } from "../github/gh-port.ts"
 import { emptyMemoryState, MemoryGitHub } from "../../../tests/fixtures/github-memory-model.ts"
 import type { PrFacts } from "../github/port.ts"
 import { withRun } from "../proc.ts"
 import type { Runner, RunResult } from "../proc.ts"
-import { assign, pass, putRecord, recordFile, request } from "../../../tests/fixtures/verification-events.ts"
+import { assign, choice, pass, putRecord, recordFile, request } from "../../../tests/fixtures/verification-events.ts"
 import { BOT_SETTING, receipt } from "../../../tests/fixtures/codex-review.ts"
 import { diffNameStatusArgs, GITHUB_PR_FILES_MAX, parseDiffNameStatus } from "./pr-files.ts"
 
@@ -924,4 +937,390 @@ test("이전 커밋의 상태가 30개를 넘어도 가장 가까운 커밋의 �
     nearer.reasons.map((r) => r.code),
     ["review-missing"],
   )
+})
+
+// quotaStillActive 의 경계. 기록 시각은 서울 2026-12-13 16:00 이다
+const RECORDED = "2026-12-13T07:00:00Z"
+const activeAt = (reset: string, now: string, recorded = RECORDED) => quotaStillActive(reset, recorded, Date.parse(now))
+
+test("해제 시각의 꼴, 시간대, 기록 시각을 읽지 못하면 앞 커밋의 리뷰 한도를 이어받지 않는다", () => {
+  const now = "2026-12-13T07:00:01Z"
+  assert.equal(activeAt("5pm (Asia/Seoul)", now), true)
+  for (const reset of ["soon", "5pm", "at 5pm (Asia/Seoul)", "5pm (Asia/Seoul) or later", "5pm (Asia/Nowhere)"]) assert.equal(activeAt(reset, now), false, reset)
+  assert.equal(activeAt("5pm (Asia/Seoul)", now, "모름"), false)
+  assert.equal(activeAt("5pm (Asia/Seoul)", "2026-12-13T06:59:59Z"), false, "지금보다 뒤에 기록한 한도다")
+})
+
+test("12시간 표기에 없는 시각이면 리뷰 한도를 이어받지 않고, 정오와 대문자 표기는 그 시각으로 읽는다", () => {
+  const now = "2026-12-13T07:00:01Z"
+  for (const reset of ["0pm", "13pm", "5:60pm"]) assert.equal(activeAt(`${reset} (Asia/Seoul)`, now), false, reset)
+  assert.equal(activeAt("5:59pm (Asia/Seoul)", "2026-12-13T08:58:59Z"), true)
+  const morning = "2026-12-13T02:00:00Z"
+  assert.deepEqual(
+    ["2026-12-13T02:59:59Z", "2026-12-13T03:00:00Z"].map((at) => activeAt("12pm (Asia/Seoul)", at, morning)),
+    [true, false],
+  )
+  assert.deepEqual(
+    ["2026-12-13T07:59:59Z", "2026-12-13T08:00:00Z"].map((at) => activeAt("5PM (Asia/Seoul)", at)),
+    [true, false],
+  )
+})
+
+test("날짜 없는 해제 시각이 기록 시각보다 이르면 다음 날 그 시각까지만 리뷰 한도를 이어받는다", () => {
+  assert.equal(activeAt("9am (Asia/Seoul)", "2026-12-13T23:59:59Z"), true)
+  assert.equal(activeAt("9am (Asia/Seoul)", "2026-12-14T00:00:00Z"), false)
+})
+
+test("날짜가 있는 해제 시각은 기록부터 7일 안일 때만 이어받고, 없는 날짜는 이어받지 않는다", () => {
+  const now = "2026-12-13T07:00:01Z"
+  assert.equal(activeAt("Dec 20, 4pm (Asia/Seoul)", now), true)
+  assert.equal(activeAt("Dec 20, 4:01pm (Asia/Seoul)", now), false)
+  for (const reset of ["Foo 14, 5pm (Asia/Seoul)", "Dec 0, 5pm (Asia/Seoul)", "Dec 32, 5pm (Asia/Seoul)"]) assert.equal(activeAt(reset, now), false, reset)
+  // 2027년 2월에는 30일이 없다. 3월 2일로 넘겨 읽으면 안 된다
+  assert.equal(activeAt("Feb 30, 5pm (Asia/Seoul)", "2027-02-27T07:00:01Z", "2027-02-27T07:00:00Z"), false)
+})
+
+test("연말에 기록한 1월 해제 시각은 이듬해 그 날짜까지 리뷰 한도를 이어받는다", () => {
+  const recorded = "2026-12-30T07:00:00Z"
+  assert.equal(activeAt("Dec 31, 5pm (Asia/Seoul)", "2026-12-31T07:59:59Z", recorded), true)
+  assert.equal(activeAt("Jan 1, 5pm (Asia/Seoul)", "2027-01-01T07:59:59Z", recorded), true)
+  assert.equal(activeAt("Jan 1, 5pm (Asia/Seoul)", "2027-01-01T08:00:00Z", recorded), false)
+})
+
+// 반영하지 않은 봇 지적의 회신(declinedAnswer). 회신 본문은 merge-readiness-declined-answer.spec.ts 가, 큐까지의 흐름은 queue-gate.spec.ts 가 본다
+test("반영하지 않음 회신은 그 지적을 물은 worker 의 질문에 코디네이터가 나중에 답한 것만 인정한다", () => {
+  const [url, coordinator] = ["https://github.com/o/r/pull/7", "term_coordinator"]
+  const decision = { finding: "PRRT_1", run: "run_1", question: "msg_q" }
+  const asked = {
+    id: "msg_q",
+    thread_id: "msg_q",
+    run_id: "run_1",
+    sequence: 10,
+    type: "question",
+    from_handle: "dispatch:ctx_1",
+    to_handle: "run:run_1",
+    body: `결정: ${url} 봇 지적 PRRT_1 처리\n선택지:\n- 반영: 고친다\n- 반영하지 않음: 그대로 둔다`,
+  }
+  const reply = { id: "msg_a", thread_id: "msg_q", run_id: "run_1", sequence: 11, type: "status", from_handle: "run:run_1", to_handle: "dispatch:ctx_1", body: "반영하지 않음" }
+  const judge = (question: object = {}, answer: object = {}, ...more: object[]) =>
+    declinedAnswer([{ ...asked, ...question }, { ...reply, ...answer }, ...more.map((one) => ({ ...reply, ...one }))], coordinator, url, decision)
+  assert.equal(judge(), "msg_a")
+  const questions: [string, object][] = [
+    ["질문이 아닌 메시지", { type: "status" }],
+    ["다른 Run 의 질문", { run_id: "run_2" }],
+    ["코디네이터가 아닌 곳에 보낸 질문", { to_handle: "dispatch:ctx_2" }],
+    ["다른 스레드에 이어 단 질문", { thread_id: "msg_other" }],
+    ["반영하지 않음을 고를 수 없는 질문", { body: asked.body.replace("- 반영하지 않음: 그대로 둔다", "- 나중에: 미룬다") }],
+    ["순서를 모르는 질문", { sequence: null }],
+  ]
+  for (const [name, over] of questions) assert.equal(judge(over), null, name)
+  // 코디네이터가 스스로 묻고 답한 것은 worker 의 판단을 거치지 않았다
+  for (const from_handle of ["run:run_1", coordinator, ""]) assert.equal(judge({ from_handle }, { to_handle: from_handle }), null, `물은 쪽 ${from_handle}`)
+  const answers: [string, object][] = [
+    ["다른 Run 의 회신", { run_id: "run_2" }],
+    ["상태 보고가 아닌 메시지", { type: "question" }],
+    ["질문보다 앞선 회신", { sequence: 9 }],
+    ["순서를 모르는 회신", { sequence: "11" }],
+    ["번호 꼴이 다른 회신", { id: "msg_a\nBOT-FINDING-DECLINED" }],
+  ]
+  for (const [name, over] of answers) assert.equal(judge({}, over), null, name)
+  // 읽은 순서와 상관없이 가장 늦은 회신을 따른다
+  assert.equal(judge({}, { id: "msg_new", sequence: 12, body: "반영" }, {}), null)
+  assert.equal(judge({}, {}, { id: "msg_new", sequence: 12, body: "반영" }), null)
+})
+
+// 공개 지식 경로(docs/knowledge/public/)의 검사. 합친 결과의 규칙은 lib/records/knowledge-public-merge.spec.ts 가 본다
+test("공개 지식을 받거나 공개 경로가 있거나 설정을 읽지 못하는 저장소만 공개 지식 검사를 켠다", (t) => {
+  const repo = migrationRepo(t)
+  const on = (config: unknown) => {
+    writeFileSync(join(repo, ".orch", "config.json"), JSON.stringify(config))
+    return readiness(github(), gitOnly(), () => readinessPolicy(repo, {}).publicKnowledge)
+  }
+  assert.equal(on({}), false)
+  assert.equal(on({ knowledge: { public_sources: [] } }), false)
+  assert.equal(on({ knowledge: { public_sources: ["o/r"] } }), true)
+  assert.equal(on({ knowledge: { public_source: ["o/r"] } }), true, "모르는 키가 있어 절을 읽지 못했다")
+  mkdirSync(join(repo, "docs", "knowledge", "public"), { recursive: true })
+  assert.equal(on({}), true)
+})
+
+test("공개 지식 경로를 바꾼 PR 은 base 나 HEAD 를 받지 못하거나 base 커밋을 읽지 못하면 통과하지 않는다", async (t) => {
+  const repo = migrationRepo(t)
+  writeFileSync(join(repo, ".orch", "config.json"), JSON.stringify({ knowledge: { public_sources: ["o/r"] } }))
+  const judge = async (rules: Parameters<typeof gitOnly>[0]) => {
+    const memory = github({}, [{ filename: "docs/knowledge/public/a.md", previous_filename: null, status: "modified" }])
+    const got = await readiness(memory, gitOnly(rules), () => checkReadiness(target(repo), { scope: "light", only: ["public"] }))
+    return got.reasons.map((r) => [r.kind, r.text])
+  }
+  assert.deepEqual(await judge([{ args: ["fetch"], code: 128, stderr: "fatal: 접속하지 못했다" }, { code: 0 }]), [
+    ["lookup", "공개 지식 검사에 필요한 base 나 HEAD 를 받지 못했다: fatal: 접속하지 못했다"],
+  ])
+  assert.deepEqual(await judge([{ args: ["rev-parse"], code: 1 }, { code: 0 }]), [["lookup", "공개 지식 검사에 필요한 base 커밋을 읽지 못했다"]])
+})
+
+test("이유와 알림 줄에 옮긴 글의 비공개 낱말은 가려서 돌려준다", async (t) => {
+  const repo = setup(t)
+  const words = join(repo, "words.txt")
+  writeFileSync(words, "secretbox\n")
+  process.env.ORCH_PRIVATE_WORDS = words
+  const known: Known = { localWork: { ok: true, value: { path: "/work/secretbox/wt", state: "abc", ahead: 1, files: 0 } } }
+  const ask = (over: Partial<Parameters<typeof checkReadiness>[1]> = {}) => readiness(github(), gitOnly(), () => checkReadiness(target(repo), { scope: "light", only: ["local"], ...over }, { known }))
+  const [reason] = (await ask()).reasons
+  assert.match(reason.text, /\/work\/\*\*\*\/wt/)
+  const { notes } = await ask({ allowLocal: [{ state: "abc", reason: "secretbox 메모만 고쳤다" }] })
+  assert.deepEqual(notes, ["LOCAL-WORK-ACK #7 abc *** 메모만 고쳤다"])
+})
+
+// 낱말 목록만 바꿔 같은 물음을 두 번 판정한다. plain 은 목록이 없을 때, masked 는 words 를 적었을 때다
+async function withAndWithoutWords(t: Parameters<typeof tempDir>[1], words: string[], ask: Parameters<typeof checkReadiness>[1], known: Known, config: object = {}) {
+  const repo = migrationRepo(t)
+  writeFileSync(join(repo, ".orch", "config.json"), JSON.stringify(config))
+  const judge = () => readiness(github(), gitOnly(), () => checkReadiness(target(repo), ask, { known }))
+  const plain = await judge()
+  process.env.ORCH_PRIVATE_WORDS = join(repo, "words.txt")
+  writeFileSync(process.env.ORCH_PRIVATE_WORDS, words.map((word) => `${word}\n`).join(""))
+  return { plain, masked: await judge() }
+}
+
+test("자동 머지가 기다리는 문구에서도 비공개 낱말을 가리고, 낱말이 없으면 문구를 그대로 둔다", async (t) => {
+  const known: Known = { verification: { ok: true, value: [choice(7)] }, localWork: { ok: true, value: { path: "/work/secretbox/wt", state: "abc", ahead: 1, files: 0 } } }
+  const ask = { scope: "light", auto: { attempted: false }, only: ["local"] } as const
+  const { plain, masked } = await withAndWithoutWords(t, ["secretbox"], { ...ask, only: [...ask.only] }, known)
+  const text = "PR #7 의 로컬 워크트리에 PR 에 없는 커밋 1개가 있다(상태 abc, /work/secretbox/wt)"
+  assert.deepEqual(plain.reasons, [{ code: "local-work", kind: "local", stage: "ready", text, wait: text }])
+  const shown = text.replace("secretbox", "***")
+  assert.deepEqual(masked.reasons, [{ code: "local-work", kind: "local", stage: "ready", text: shown, wait: shown }])
+})
+
+test("이유의 할 일에서도 비공개 낱말을 가리되 코드가 비교하는 code, kind, stage 는 그대로 둔다", async (t) => {
+  const known: Known = { verification: { ok: false, error: "/work/secretbox/7.json 을 읽지 못했다" } }
+  const { plain, masked } = await withAndWithoutWords(t, ["secretbox", "verification"], { scope: "light", only: ["verification"] }, known)
+  const [before, after] = [plain.reasons[0], masked.reasons[0]]
+  assert.equal(before.next, "`orch verification status 7`")
+  assert.deepEqual(after, {
+    code: "verification-lookup",
+    kind: "verification",
+    stage: "merge",
+    text: "/work/***/7.json 을 읽지 못했다",
+    wait: "/work/***/7.json 을 읽지 못했다",
+    next: "`orch *** status 7`",
+  })
+  assert.deepEqual([after.code, after.kind, after.stage], [before.code, before.kind, before.stage])
+})
+
+test("루프가 로그에 적는 리뷰 통과 근거에서도 비공개 낱말을 가린다", async (t) => {
+  const known: Known = { reviewRollup: { ok: true, value: [{ __typename: "CheckRun", name: "secretbox-review", status: "COMPLETED", conclusion: "SUCCESS" }] } }
+  const { plain, masked } = await withAndWithoutWords(t, ["secretbox"], { scope: "light", only: ["review"] }, known, { queue: { auto_review: { review_checks: ["secretbox-review"] } } })
+  assert.match(String(plain.basis), /secretbox-review/)
+  assert.deepEqual([masked.reasons, masked.basis], [[], plain.basis?.replaceAll("secretbox", "***")])
+})
+
+test("규칙이 더할 필수 체크는 라벨이나 바뀐 파일을 읽지 못하면 빈 목록이 아니라 실패로 알린다", async (t) => {
+  const repo = setup(t)
+  const rules: Parameters<typeof ruleRequiredChecks>[1] = [
+    { label: "full", paths: null, require: ["e2e"] },
+    { label: "db", paths: [/^db\//], require: ["migration"] },
+    { label: null, paths: [/^web\//], require: ["web"] },
+  ]
+  const read = (pr: PrFacts, files: unknown[] | undefined, only = rules) => {
+    const memory = github(pr, files)
+    return readiness(memory, gitOnly(), () => ruleRequiredChecks(target(repo), only)).then((got) => ({ got, calls: portCalls(memory) }))
+  }
+  const file = (filename: string) => ({ filename, previous_filename: null, status: "modified" })
+  const labels = (...names: string[]) => ({ labels: names.map((name) => ({ name })) }) as PrFacts
+  assert.deepEqual((await read(labels("full"), [file("web/a.ts")])).got, { ok: true, value: ["e2e", "web"], head: HEAD })
+  assert.deepEqual((await read(labels("db"), [file("db/V1__a.sql")])).got, { ok: true, value: ["migration"], head: HEAD })
+  assert.deepEqual((await read({ labels: null } as never, [])).got, { ok: false, error: "PR 라벨 조회 실패" })
+  assert.deepEqual((await read(labels("full"), [{ filename: 3 }])).got, { ok: false, error: "통합 테스트 대상 파일 조회 실패" })
+  // 경로 규칙의 라벨이 없으면 파일을 읽지 않고, 규칙이 없으면 아무것도 읽지 않는다
+  const [byLabel, byPath] = [rules.slice(0, 2), rules.slice(2)]
+  assert.deepEqual((await read(labels("full"), undefined, byLabel)).calls, ["pulls.view labels,headRefOid"])
+  assert.deepEqual((await read({}, [file("web/a.ts")], byPath)).calls, ["pulls.files"])
+  assert.deepEqual(await read({}, undefined, []), { got: { ok: true, value: [] }, calls: [] })
+})
+
+// 실패한 리뷰 체크를 한도로 잘못 보면 리뷰 없이 머지할 수 있다. 큐까지의 흐름은 queue/review-bot-quota.spec.ts 가 본다
+const LIMIT = { output: { title: "You've hit your weekly limit · resets 5pm (UTC)" } }
+const jobUrl = (run: number, job: number, slug = "o/r") => `https://github.com/${slug}/actions/runs/${run}/job/${job}`
+const statusRow = { context: "claude-review", state: "FAILURE", targetUrl: "https://github.com/o/r/actions/runs/10" }
+const jobRow = (name: string, run: number, job: number, slug?: string) => ({ name, conclusion: "FAILURE", detailsUrl: jobUrl(run, job, slug) })
+function quotaNames(rows: Record<string, unknown>[], change: (state: MemoryGitHub["state"]) => void = () => {}): string[] {
+  forgetRunMemo()
+  const memory = github()
+  memory.state.checkRuns["20"] = LIMIT
+  change(memory.state)
+  return withGitHub(memory, () => readReviewQuotaDetail("/repo", "github.com", "o/r", rows)).names
+}
+
+test("커밋 상태로 남은 리뷰 실패는 같은 저장소와 같은 실행의 그 리뷰 job 이 한도로 실패했을 때만 한도로 본다", () => {
+  assert.deepEqual(quotaNames([statusRow, jobRow("claude-review-run", 10, 20)]), ["claude-review", "claude-review-run"])
+  // 같은 실행의 다른 job 이 한도로 실패해도 이 리뷰의 근거가 아니다
+  assert.deepEqual(quotaNames([statusRow, jobRow("summary", 10, 20)]), ["summary"])
+  assert.deepEqual(quotaNames([{ ...statusRow, targetUrl: "https://github.com/fork/r/actions/runs/10" }, jobRow("claude-review-run", 10, 20)]), ["claude-review-run"])
+  const job = { name: "claude-review", conclusion: "failure", html_url: jobUrl(10, 20) }
+  const listed = (jobs: object[], total = jobs.length) => quotaNames([statusRow], (state) => (state.runJobs["10"] = { jobs, total_count: total }))
+  assert.deepEqual(listed([job]), ["claude-review"])
+  assert.deepEqual(listed([{ ...job, name: "summary" }]), [])
+  assert.deepEqual(listed([{ ...job, conclusion: "success" }]), [])
+  assert.deepEqual(listed([{ ...job, html_url: jobUrl(11, 20) }]), [])
+  assert.deepEqual(listed([job], 2), [], "job 목록이 잘렸다")
+})
+
+test("앞 실행의 리뷰 job 실패는 같은 workflow 의 더 새 실행이 한도로 실패했을 때만 한도로 본다", () => {
+  const rerun = (over: { run?: number; workflow?: number; second?: object } = {}) =>
+    quotaNames([{ ...statusRow, targetUrl: `https://github.com/o/r/actions/runs/${over.run ?? 10}` }, jobRow("claude-review-run", 9, 19)], (state) => {
+      const run = over.run ?? 10
+      state.checkRuns["19"] = { output: { title: "Review found problems" } }
+      state.jobLogs["19"] = "review failed"
+      state.checkRuns["21"] = { output: { title: "Review found problems" } }
+      state.jobLogs["21"] = "review failed"
+      const job = { name: "claude-review", conclusion: "failure", html_url: jobUrl(run, 20) }
+      const jobs = over.second ? [job, over.second] : [job]
+      state.runJobs[String(run)] = { jobs, total_count: jobs.length }
+      state.runs["9"] = { workflow_id: 1 }
+      state.runs[String(run)] = { workflow_id: over.workflow ?? 1 }
+    })
+  assert.deepEqual(rerun(), ["claude-review", "claude-review-run"])
+  assert.deepEqual(rerun({ run: 8 }), ["claude-review"], "더 오래된 실행이다")
+  assert.deepEqual(rerun({ workflow: 2 }), ["claude-review"], "다른 workflow 의 실행이다")
+  assert.deepEqual(rerun({ second: { name: "claude-review-run", conclusion: "failure", html_url: jobUrl(10, 21) } }), [], "새 실행의 다른 리뷰 job 은 한도가 아닌 이유로 실패했다")
+})
+
+test("이전 커밋의 리뷰 한도는 지금 HEAD 바로 앞에서부터 읽히는 실패 상태이고 해제 전일 때만 이어받는다", async (t) => {
+  const repo = skipRepo(t, ["release-bot"])
+  const [mid, old] = ["b".repeat(40), "c".repeat(40)]
+  const [ago, soon] = [new Date(Date.now() - 60_000), new Date(Date.now() + 2 * 3_600_000).getUTCHours()]
+  const LIMITED = { context: "claude-review", state: "failure", created_at: ago.toISOString(), target_url: jobUrl(10, 20) }
+  const judge = async (over: object = {}, commits: unknown[] = [{ oid: old }, { oid: HEAD }]) => {
+    forgetRunMemo()
+    const memory = github({ statusCheckRollup: [], commits })
+    memory.state.checkRuns["20"] = { output: { title: `You've hit your weekly limit · resets ${((soon + 11) % 12) + 1}${soon < 12 ? "am" : "pm"} (UTC)` } }
+    memory.state.commitStatuses[old] = { statuses: [{ ...LIMITED, ...over }] }
+    const got = await readiness(memory, gitOnly(), () => checkReadiness(target(repo), { scope: "full", only: ["review"] }))
+    return got.basis ?? got.reasons.map((r) => r.code).join()
+  }
+  assert.equal(await judge(), "review-quota claude-review")
+  assert.equal(await judge({ state: "success" }), "review-missing")
+  assert.equal(await judge({ created_at: null }), "review-missing")
+  assert.equal(await judge({ created_at: new Date(Date.now() - 48 * 3_600_000).toISOString() }), "review-missing", "한도가 풀렸다")
+  // 사이 커밋을 읽지 못하면 그 커밋의 리뷰가 있었는지 모른다
+  assert.equal(await judge({}, [{ oid: old }, { oid: mid }, { oid: HEAD }]), "review-missing")
+  assert.equal(await judge({}, [{ oid: old }, { oid: "abc" }, { oid: HEAD }]), "review-missing")
+  assert.equal(await judge({}, [{ oid: HEAD }, { oid: old }, { oid: mid }]), "review-missing", "목록의 마지막 커밋이 지금 HEAD 가 아니다")
+})
+
+test("PR 이 비우는 경로는 지운 파일과 옮긴 파일의 옛 경로뿐이고, 상태나 옛 경로가 빠진 행이 있으면 모른다고 답한다", (t) => {
+  const repo = setup(t)
+  const row = (filename: string, status: string | null, previous_filename: string | null = null) => ({ filename, status, previous_filename })
+  const vacated = (rows?: unknown[]) => readiness(github({}, rows), gitOnly(), () => readVacatedPaths(target(repo)))
+  assert.deepEqual(vacated([row("a.sql", "removed"), row("b2.sql", "renamed", "b.sql"), row("c2.sql", "copied", "c.sql"), row("d.sql", "added"), row("e.sql", "modified")]), ["a.sql", "b.sql"])
+  assert.equal(vacated([row("a.sql", "removed"), row("b.sql", null)]), null)
+  assert.equal(vacated([row("a.sql", "removed"), row("b2.sql", "renamed")]), null)
+  assert.equal(vacated(), null)
+})
+
+test("마이그레이션 번호 검사는 PR 파일을 읽지 못하면 막는다", async (t) => {
+  const repo = migrationRepo(t)
+  const memory = github().failNext("pulls.view", { kind: "exit", code: 1, stderr: "HTTP 502" })
+  const got = await withGitHub(memory, () =>
+    withRun(
+      () => answer(),
+      () => checkReadiness(target(repo), { scope: "light", only: ["migration"] }),
+    ),
+  )
+  assert.deepEqual(
+    got.reasons.map((reason) => reason.text),
+    ["마이그레이션 파일 조회 실패"],
+  )
+})
+
+test("HEAD 커밋이 로컬에 없으면 PR 의 출처에 맞는 ref 로 받고, 받은 뒤에도 없으면 검사를 통과시키지 않는다", async (t) => {
+  const repo = setup(t)
+  const judge = async (cross: boolean, found: boolean, fetchHead = 0) => {
+    const asked: string[] = []
+    let fetched = false
+    const git: Runner = (argv) => {
+      const ref = argv.at(-1) ?? ""
+      if (argv.includes("cat-file")) return answer(found && fetched ? 0 : 1)
+      if (!argv.includes("fetch") || !/^refs\/(pull|heads)\/[^:]*$/.test(ref)) return answer(argv.includes("fetch") ? 0 : 1)
+      asked.push(ref)
+      fetched = true
+      return answer(fetchHead, "", fetchHead === 0 ? "" : "fatal: 접속하지 못했다")
+    }
+    const memory = github({}, [{ filename: "docs/knowledge/public/a.md", previous_filename: null, status: "modified" }])
+    mkdirSync(join(repo, "docs", "knowledge", "public"), { recursive: true })
+    const got = await withGitHub(memory, () => withRun(git, () => checkReadiness(target(repo, { cross }), { scope: "light", only: ["public"] })))
+    return [asked, got.reasons.map((r) => r.text)]
+  }
+  assert.deepEqual(await judge(false, true), [["refs/heads/feat/x"], ["공개 지식 검사에 필요한 base 커밋을 읽지 못했다"]])
+  assert.deepEqual(await judge(true, true), [["refs/pull/7/head"], ["공개 지식 검사에 필요한 base 커밋을 읽지 못했다"]])
+  assert.deepEqual(await judge(false, false), [["refs/heads/feat/x"], ["공개 지식 검사에 필요한 base 나 HEAD 를 받지 못했다: HEAD 커밋을 찾지 못했다"]])
+  assert.deepEqual(await judge(false, true, 128), [["refs/heads/feat/x"], ["공개 지식 검사에 필요한 base 나 HEAD 를 받지 못했다: fatal: 접속하지 못했다"]])
+})
+
+test("PR 을 만든 시각이 시각 꼴이 아니면 이슈 연결보다 먼저 연 PR 로 보지 않는다", async (t) => {
+  const repo = issueRepo(t, "2026-12-07T00:00:00Z")
+  const judge = async (createdAt: string, byRest?: string) => {
+    const rest = byRest === undefined ? {} : { rest: { createdAt: () => byRest } as unknown as NonNullable<ReadOptions["rest"]> }
+    const got = await readiness(github({ createdAt, body: "본문" }), gitOnly(), () => checkReadiness(target(repo), { scope: "light", only: ["issue"] }, rest))
+    return got.reasons.map((r) => r.kind)
+  }
+  assert.deepEqual(await judge(""), ["lookup"])
+  assert.deepEqual(await judge("2026-12-06T00:00:00Z", "2026-12-06T00:00:00Z"), [])
+  // REST 로 읽은 시각이 깨졌으면 gh 로 다시 읽는다
+  assert.equal((await judge("2026-12-08T00:00:00Z", "어제")).length, 1)
+  assert.deepEqual(await judge("2026-12-06T00:00:00Z", "어제"), [])
+})
+
+test("보드 파일이 없으면 빈 보드이지만 읽지 못하면 이슈 연결을 확인할 수 없다고 알린다", (t) => {
+  const repo = issueRepo(t, null)
+  writeFileSync(join(repo, "board.json"), "{")
+  const read = () => readiness(github(), gitOnly(), () => readReadinessBoard(repo))
+  const broken = read()
+  assert.equal(broken.ok, false)
+  assert.match(broken.ok ? "" : broken.error, /^보드를 읽지 못했다: /)
+  writeFileSync(join(repo, ".orch", "config.json"), JSON.stringify({ finish: { board: join(repo, "none.json") } }))
+  assert.deepEqual(read(), { ok: true, value: [] })
+})
+
+test("리뷰 한도의 확인 댓글은 쓰기 권한이 있는 사람이 지금 HEAD 에 남긴 것만 인정한다", async (t) => {
+  const repo = skipRepo(t, ["release-bot"])
+  const judge = async (body: string, author: object = { __typename: "User", login: "me" }, permission = "write") => {
+    const memory = github()
+    const comment = { id: "c", author, createdAt: "2026-01-02T00:00:00Z", body }
+    const pr = { headRefOid: HEAD, state: "OPEN", isDraft: false, commits: { nodes: [{ commit: { oid: HEAD } }] } }
+    memory.state.reviews["7"] = { pr, comments: [comment] }
+    memory.state.permissions = { me: permission, "helper-bot": "write" }
+    const rows = [{ name: "claude-review", status: "COMPLETED", conclusion: "FAILURE" }]
+    const known: Known = { reviewRollup: { ok: true, value: rows, head: HEAD }, reviewQuota: { ok: true, value: ["claude-review"] } }
+    return (await readiness(memory, gitOnly(), () => checkReadiness(target(repo), { scope: "light", only: ["review"], requireQuotaConfirmation: true }, { known }))).reasons.map((r) => r.code)
+  }
+  const confirmed = `${reviewCapConfirmMarker(HEAD)} diff 를 확인했다`
+  assert.deepEqual(await judge(confirmed), [])
+  assert.deepEqual(await judge("diff 를 확인했다"), ["review-quota-unconfirmed"])
+  assert.deepEqual(await judge(`${reviewCapConfirmMarker("b".repeat(40))} 앞 커밋을 확인했다`), ["review-quota-unconfirmed"])
+  assert.deepEqual(await judge(confirmed, undefined, "read"), ["review-quota-unconfirmed"])
+  assert.deepEqual(await judge(confirmed, { __typename: "Bot", login: "helper-bot" }), ["review-quota-unconfirmed"], "봇이 옮겨 적은 표지다")
+})
+
+test("체크와 충돌 여부 조회는 정한 횟수만큼만 되풀이하고, 충돌 계산이 끝나지 않았으면 다시 읽은 값으로 판정한다", async (t) => {
+  const repo = setup(t)
+  const judge = async (only: "ci" | "conflict", change: (memory: MemoryGitHub) => void) => {
+    const memory = github({ mergeable: "UNKNOWN", statusCheckRollup: [{ name: "Build", status: "COMPLETED", conclusion: "SUCCESS" }] })
+    change(memory)
+    const naps: number[] = []
+    const nap = async (seconds: number) => {
+      // 끝없이 되풀이하면 여기서 끊는다
+      if (naps.push(seconds) > 9) throw new Error("조회를 끝없이 되풀이한다")
+    }
+    const got = await readiness(memory, gitOnly(), () => checkReadiness(target(repo), { scope: "full", only: [only] }, { retries: 2, retrySeconds: 5, nap }))
+    return [got.reasons.map((r) => r.kind), naps]
+  }
+  const failing = (method: "pulls.view" | "checks.rollup") => (memory: MemoryGitHub) => {
+    for (let i = 0; i < 20; i++) memory.failNext(method, { kind: "exit", code: 1, stderr: "HTTP 502" })
+  }
+  assert.deepEqual(await judge("conflict", failing("pulls.view")), [["mergeable"], [5]])
+  assert.deepEqual(await judge("ci", failing("checks.rollup")), [["lookup", "ci"], [5]])
+  assert.deepEqual(await judge("conflict", (memory) => memory.onCall("pulls.view", 3, (state) => (state.prs["7"].mergeable = "MERGEABLE"))), [[], [20, 20]])
+  assert.deepEqual(await judge("ci", (memory) => memory.failNext("checks.rollup", { kind: "exit", code: 1, stderr: "HTTP 502" })), [[], [5]])
 })

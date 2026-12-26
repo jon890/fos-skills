@@ -465,6 +465,44 @@ describe("예약", () => {
     assert.equal(readFileSync(stateFile("migration-reservations.json"), "utf8"), valid)
   })
 
+  test("base 를 받는 사이 다른 worker 가 예약한 번호를 다시 주거나 그 예약을 지우지 않는다", async () => {
+    seed([entry("feat-c", "V4", OLD)])
+    const done = await reserve(["--module", "api", "--name", "add index", "--branch", "feat-a"], {
+      // 아직 만들지 않은 브랜치의 예약이 정리 판정 뒤에 더해진다
+      afterGit: (args) => {
+        if (args.includes("fetch")) seed([entry("feat-c", "V4", OLD), entry("feat-new", "V5", OLD)])
+      },
+    })
+    assert.equal(ok(done), "RESERVED api V6 db/api/V6__add_index.sql\n")
+    assert.deepEqual(
+      reservations().map((r) => [r.branch, r.label]),
+      [
+        ["feat-c", "V4"],
+        ["feat-new", "V5"],
+        ["feat-a", "V6"],
+      ],
+    )
+  })
+
+  test("다른 base 로 가는 열린 PR 의 번호도 피한다", async () => {
+    github({ open: [{ ...openPr(7, "feat-b", "db/api/V3__b.sql"), baseRefName: "release" }] })
+    assert.equal(ok(await reserve(["--module", "api", "--name", "add index", "--branch", "feat-a"])), "RESERVED api V4 db/api/V4__add_index.sql\n")
+  })
+
+  test("예약 기록이 없어도 이 브랜치의 열린 PR 에 올린 번호를 새 설명에 다시 주지 않는다", async () => {
+    github({ open: [openPr(8, "feat-a", "db/api/V3__first.sql")] })
+    assert.equal(ok(await reserve(["--module", "api", "--name", "second", "--branch", "feat-a"])), "RESERVED api V4 db/api/V4__second.sql\n")
+  })
+
+  test("--base 를 주지 않으면 저장소의 기본 브랜치에 머지된 번호를 피한다", async () => {
+    write(join(repo, "db", "api", "V8__develop.sql"), "select 8;\n")
+    git(["add", "."])
+    git(["commit", "-q", "-m", "develop"])
+    git(["push", "-q", "origin", "HEAD:refs/heads/develop"])
+    git(["symbolic-ref", "refs/remotes/origin/HEAD", "refs/remotes/origin/develop"])
+    assert.equal(ok(await reserve(["--module", "api", "--name", "add index", "--branch", "feat-a"])), "RESERVED api V9 db/api/V9__add_index.sql\n")
+  })
+
   test("쓰기 직전에 잠금을 다른 실행이 가져갔으면 LOCK-LOST 와 4 를 내고 예약 파일과 그 잠금을 그대로 둔다", async () => {
     const lock = stateFile("migration-reservations.lock")
     seed([entry("feat-old", "V4", OLD)])
@@ -637,6 +675,21 @@ describe("정리", () => {
     )
   })
 
+  test("브랜치 없음으로 판정했어도 잠금 안에서 로컬 브랜치를 확인하지 못하면 예약을 남긴다", async () => {
+    seed([entry("feat-old", "V4", OLD)])
+    let localChecks = 0
+    const done = await reserve(["--prune"], {
+      // 잠금 밖의 첫 조회는 메모리 git 이 브랜치 없음(1)으로 답하고, 잠금 안의 두 번째 조회만 실패한다
+      answer: (verb) => (verb === "show-ref" && ++localChecks === 2 ? { code: 128, stdout: "", stderr: "fatal: bad ref\n", timedOut: false } : null),
+    })
+    assert.equal(localChecks, 2)
+    assert.equal(ok(done), "PRUNE-DONE 0\n")
+    assert.deepEqual(
+      reservations().map((r) => r.branch),
+      ["feat-old"],
+    )
+  })
+
   test("예약 뒤에 머지 없이 닫힌 PR 만 있고 로컬 브랜치가 있으면 남긴다", async () => {
     git(["branch", "feat-old"])
     seed([entry("feat-old", "V4", "2026-10-27T00:00:00Z")])
@@ -715,6 +768,81 @@ describe("정리", () => {
     assert.equal(ok(await reserve(["--prune"])), "PRUNE-DONE 0\n")
     assert.equal(ok(await reserve(["--prune"], { env: { RESERVE_GONE_GRACE_MS: "1000" } })), "PRUNED api V4 feat-old\nPRUNE-DONE 1\n")
     assert.deepEqual(reservations(), [])
+  })
+
+  test("유예를 주지 않으면 예약한 지 하루가 되기 전까지 브랜치가 없는 예약을 남긴다", async () => {
+    const hoursAgo = (hours: number) => new Date(Date.now() - hours * 3_600_000).toISOString()
+    seed([entry("feat-late", "V4", hoursAgo(25)), entry("feat-new", "V5", hoursAgo(23))])
+    assert.equal(ok(await reserve(["--prune"])), "PRUNED api V4 feat-late\nPRUNE-DONE 1\n")
+  })
+
+  test("유예를 24h 처럼 숫자가 아닌 값으로 줘도 방금 한 예약을 지우지 않는다", async () => {
+    seed([entry("feat-new", "V4", new Date(Date.now() - 60_000).toISOString())])
+    assert.equal(ok(await reserve(["--prune"], { env: { RESERVE_GONE_GRACE_MS: "24h" } })), "PRUNE-DONE 0\n")
+    assert.equal(reservations().length, 1)
+  })
+
+  test("이름 끝이 같은 다른 원격 브랜치가 있어도 사라진 브랜치의 예약을 지운다", async () => {
+    git(["push", "-q", "origin", "main:refs/heads/team/feat-old"])
+    seed([entry("feat-old", "V4", OLD)])
+    assert.equal(ok(await reserve(["--prune"])), "PRUNED api V4 feat-old\nPRUNE-DONE 1\n")
+  })
+
+  test("한 브랜치의 머지나 삭제를 다른 브랜치의 예약에 적용하지 않는다", async () => {
+    git(["push", "-q", "origin", "main:refs/heads/feat-remote"])
+    seed([entry("feat-merged", "V4", OLD), entry("feat-gone", "V5", OLD), entry("feat-remote", "V6", OLD), entry("feat-gone-too", "V7", OLD)])
+    github({ heads: { "feat-merged": prs({ state: "MERGED", mergedAt: LATER, closedAt: LATER }) } })
+    assert.equal(ok(await reserve(["--prune"])), "PRUNED api V4 feat-merged\nPRUNED api V5 feat-gone\nPRUNED api V7 feat-gone-too\nPRUNE-DONE 3\n")
+    assert.deepEqual(
+      reservations().map((r) => r.branch),
+      ["feat-remote"],
+    )
+  })
+
+  test("같은 브랜치에 닫힌 PR 과 예약 전에 머지된 PR 이 섞여 있어도 예약 뒤에 머지된 PR 을 찾아 지운다", async () => {
+    git(["branch", "feat-old"])
+    seed([entry("feat-old", "V4", "2026-10-27T00:00:00Z")])
+    const rows = [
+      { state: "CLOSED", mergedAt: null, closedAt: LATER },
+      { state: "MERGED", mergedAt: LATER, closedAt: LATER },
+      { state: "MERGED", mergedAt: OLD, closedAt: OLD },
+    ]
+    github({ heads: { "feat-old": prs(...rows) } })
+    assert.equal(ok(await reserve(["--prune"])), "PRUNED api V4 feat-old\nPRUNE-DONE 1\n")
+  })
+
+  test("열린 PR 만이 아니라 머지된 PR 까지 조회해, 로컬 브랜치가 남은 머지된 예약을 지운다", async () => {
+    git(["branch", "feat-old"])
+    seed([entry("feat-old", "V4", OLD)])
+    const merged = new MemoryGitHub({ prs: { 8: { ...openPr(8, "feat-old"), state: "MERGED", mergedAt: LATER, closedAt: LATER } } })
+    assert.equal(ok(await reserve(["--prune"], { github: merged })), "PRUNED api V4 feat-old\nPRUNE-DONE 1\n")
+  })
+
+  test("머지된 것으로 판정한 뒤 같은 브랜치가 번호를 다시 받았으면 새 예약을 지우지 않는다", async () => {
+    seed([entry("feat-old", "V4", OLD)])
+    github({ heads: { "feat-old": prs({ state: "MERGED", mergedAt: "2026-10-27T00:00:00Z", closedAt: "2026-10-27T00:00:00Z" }) } })
+    const done = await reserve(["--module", "api", "--name", "add index", "--branch", "feat-a"], {
+      afterGit: (args) => {
+        if (args.includes("fetch")) seed([entry("feat-old", "V6", "2026-10-28T00:00:00Z")])
+      },
+    })
+    assert.equal(ok(done), "RESERVED api V7 db/api/V7__add_index.sql\n")
+    assert.deepEqual(
+      reservations().map((r) => [r.branch, r.label]),
+      [
+        ["feat-old", "V6"],
+        ["feat-a", "V7"],
+      ],
+    )
+  })
+
+  test("있던 예약을 다시 줄 때도 PRUNED 로 알린 예약은 파일에서 뺀다", async () => {
+    seed([entry("feat-gone", "V4", OLD), { ...entry("feat-a", "V5", OLD), name: "add_index", path: "db/api/V5__add_index.sql" }])
+    assert.equal(ok(await reserve(["--module", "api", "--name", "add index", "--branch", "feat-a"])), "PRUNED api V4 feat-gone\nRESERVED api V5 db/api/V5__add_index.sql reused\n")
+    assert.deepEqual(
+      reservations().map((r) => r.branch),
+      ["feat-a"],
+    )
   })
 
   test("원격에만 브랜치가 있으면 남긴다", async () => {
@@ -940,6 +1068,47 @@ describe("실패", () => {
     assert.equal(readFileSync(stateFile("migration-reservations.json"), "utf8"), "{")
   })
 
+  test("잠금 안에서 예약 파일을 읽지 못하면 남은 예약을 빈 목록으로 덮어쓰지 않고 LOOKUP-FAIL 과 1 이다", async () => {
+    const file = stateFile("migration-reservations.json")
+    seed([entry("feat-c", "V4", OLD)])
+    const done = await reserve(["--module", "api", "--name", "add index", "--branch", "feat-a"], {
+      afterGit: (args) => {
+        if (args.includes("fetch")) writeFileSync(file, "{")
+      },
+    })
+    assert.equal(done.status, 1, done.stdout + done.stderr)
+    assert.match(done.stdout, /^LOOKUP-FAIL 예약 파일을 읽지 못했다/)
+    assert.equal(readFileSync(file, "utf8"), "{")
+  })
+
+  test("예약 파일에 쓰지 못하면 번호를 줬다고 하지 않고 LOOKUP-FAIL 과 1 이다", async () => {
+    // 쓰기에 쓰는 임시 파일 자리에 폴더가 있어 쓰지 못한다
+    mkdirSync(stateFile(`migration-reservations.json.${process.pid}.tmp`), { recursive: true })
+    const done = await reserve(["--module", "api", "--name", "add index", "--branch", "feat-a"])
+    assert.equal(done.status, 1, done.stdout + done.stderr)
+    assert.match(done.stdout, /^LOOKUP-FAIL 예약 파일에 쓰지 못했다[^\n]*\n$/)
+    assert.equal(existsSync(stateFile("migration-reservations.lock")), false, "잠금이 남았다")
+  })
+
+  test("잠금 대기 시간을 10s 처럼 숫자가 아닌 값으로 줘도 끝없이 기다리지 않고 LOCK-TIMEOUT 을 낸다", async (t) => {
+    write(stateFile("migration-reservations.lock"), String(process.pid))
+    const now = Date.now
+    // 잠금을 기다리기 시작한 뒤로는 시각을 읽을 때마다 20초씩 흐른다. 끝나지 않으면 예외로 멈춘다
+    let reads = -1
+    t.mock.method(Date, "now", () => {
+      if (reads >= 0 && ++reads > 10) throw new Error("잠금을 끝없이 기다린다")
+      return now() + Math.max(reads, 0) * 20_000
+    })
+    const done = await reserve(["--module", "api", "--name", "add index", "--branch", "feat-a"], {
+      env: { RESERVE_LOCK_WAIT_MS: "10s" },
+      afterGit: (args) => {
+        if (args.includes("ls-tree")) reads = 0
+      },
+    })
+    assert.equal(done.status, 4, done.stdout + done.stderr)
+    assert.match(done.stdout, /^LOCK-TIMEOUT /)
+  })
+
   test("--base 에 origin/ 을 붙여 줘도 브랜치 이름으로 받는다", async () => {
     assert.equal(ok(await reserve(["--module", "api", "--name", "add index", "--branch", "feat-a", "--base", "origin/main"])), "RESERVED api V4 db/api/V4__add_index.sql\n")
   })
@@ -953,7 +1122,7 @@ describe("실패", () => {
     assert.equal(existsSync(stateFile("migration-reservations.json")), false)
   })
 
-  test("브랜치를 모르거나 우회 이유가 비었거나 저장소가 아니거나 --prune 에 다른 옵션을 주면 예약 파일을 바꾸지 않고 2 다", async () => {
+  test("브랜치를 모르거나 우회 이유가 비었거나 저장소가 아니거나 --again 의 옛 번호가 비었거나 --prune 에 다른 옵션을 주면 예약 파일을 바꾸지 않고 2 다", async () => {
     seed([entry("feat-old", "V4", OLD)])
     const before = readFileSync(stateFile("migration-reservations.json"), "utf8")
     for (const [args, reason] of [
@@ -961,6 +1130,8 @@ describe("실패", () => {
       [["--module", "api", "--name", "add index", "--branch", "feat-a", "--not-main", ""], /NOT-MAIN-REASON/],
       [["--prune", "--again"], /--prune 은 --repo 와만/],
       [["--prune", "--rename"], /--prune 은 --repo 와만/],
+      ...["--module", "--name", "--kind", "--dir", "--branch", "--base"].map((option) => [["--prune", option, "api"], /--prune 은 --repo 와만/]),
+      [["--module", "api", "--name", "old", "--branch", "feat-old", "--again", ""], /옛 번호가 비었다/],
       // 뒤에 준 --repo 가 이긴다
       [["--prune", "--repo", join(tmp, "missing")], /reserve-migration: .*missing/],
     ] as [string[], RegExp][]) {
@@ -1379,6 +1550,38 @@ describe("ADR 예약", () => {
     assert.doesNotMatch(status, /^\?\?/m)
     assert.doesNotMatch(status, /^ /m)
     assert.doesNotMatch(status, /^.M/m)
+  })
+
+  test("--again --rename 이 고친 본문을 인덱스에 올리지 못하면 경고해, 옛 이름이 든 채 커밋하지 않게 한다", async () => {
+    checkoutAtHead("feat-a")
+    const args = ["--kind", "adr", "--module", "root", "--name", "a", "--branch", "feat-a"]
+    const oldPath = "docs/adr/019-a.md"
+    const newPath = "docs/adr/020-a.md"
+    assert.equal(ok(await reserve(args, { cwd: repo })), `RESERVED root ADR-019 ${oldPath}\n`)
+    write(join(repo, oldPath), "# ADR-019\n")
+    git(["add", oldPath])
+    git(["commit", "-q", "-m", "adr file"])
+    github({ open: [openPr(7, "feat-b", "docs/adr/019-x.md"), openPr(8, "feat-a", oldPath)] })
+    const done = await reserve([...args, "--again", "--rename"], {
+      cwd: repo,
+      answer: (verb) => (verb === "add" ? { code: 128, stdout: "", stderr: "fatal: index.lock\n", timedOut: false } : null),
+    })
+    assert.equal(ok(done), `RESERVED root ADR-020 ${newPath} new ADR-019\nRENAMED ${oldPath} ${newPath}\n`)
+    assert.match(done.stderr, /본문 수정은 올리지 못했다: fatal: index\.lock/)
+  })
+
+  test("날짜 여덟 자리 번호를 --rename 해도 옛 번호를 이름에 가진 파일을 함께 옮긴다", async () => {
+    checkoutAtHead("feat-a")
+    const [was, now] = ["20261206", "20261207"]
+    const [oldPath, newPath] = [`db/api/V${was}__add_index.sql`, `db/api/V${now}__add_index.sql`]
+    seed([{ ...entry("feat-a", `V${was}`, OLD), name: "add_index", path: oldPath }])
+    write(join(repo, oldPath), "select 1;\n")
+    write(join(repo, "notes", `seed-${was}.csv`), "1\n")
+    git(["add", "."])
+    git(["commit", "-q", "-m", "migration"])
+    github({ open: [openPr(7, "feat-b", `db/api/V${was}__b.sql`)] })
+    const done = await reserve(["--module", "api", "--name", "add_index", "--branch", "feat-a", "--again", "--rename"], { cwd: repo })
+    assert.equal(ok(done), `RESERVED api V${now} ${newPath} new V${was}\nRENAMED ${oldPath} ${newPath}\nRENAMED notes/seed-${was}.csv notes/seed-${now}.csv\n`)
   })
 
   test("--rename 은 기준 브랜치에 있는 파일, 다른 브랜치, 다른 저장소의 파일을 바꾸지 않는다", async () => {

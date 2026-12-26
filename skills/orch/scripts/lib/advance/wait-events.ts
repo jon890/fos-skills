@@ -11,7 +11,7 @@
 //   명령은 맡은 저장소의 설정(board.wait_events, core/wait-events.ts)에서만 찾는다.
 // 실행: 같은 이름은 한 번만, 이름들은 동시에 lib/proc.ts 의 runGroup 으로 주 checkout 에서 `sh -c` 로 돌린다.
 //   시간 상한은 core/wait-events.ts 의 waitEventLimitMs, 출력 한도는 WAIT_EVENT_MAX_OUTPUT(1MB)이다. 느린 틱의 남은 시간이 모자라면 이번 틱에는 돌리지 않는다(실패가 아니다).
-// 결과: 0 이면 `board.ts step <id> <번호>` 로 그 줄만 끝내고 WAIT-EVENT <id> <번호> <이름> 을 주 Run 에 보낸다. 항목 상태는 그대로다.
+// 결과: 0 이면 `board.ts step <id> <번호>` 로 그 줄만 끝내고 WAIT-EVENT <id> <번호> <이름> 을 주 Run 에 보낸다. 그 줄이 wait 항목의 마지막 열린 단계였으면 항목을 doing 으로 올린다. 그 밖의 항목 상태는 그대로다.
 //   1 이면 그대로다. 설정에 이름이 없음, 확인할 저장소가 없거나 모름, 그 밖의 종료 코드, 시간 초과, 출력 초과, 실행 실패, 남은 프로세스는
 //   줄을 그대로 두고 WAIT-EVENT-ERROR <id> <번호> <이름>: <이유> 를 한 번 보낸다.
 // 한 번 알림 기록: <머신 폴더>/wait-events.json(형식은 wait-events.schema.ts). 잠금 안에서 읽고, 줄을 끝내고, 보내고, 쓴다.
@@ -33,7 +33,7 @@ import type { WaitEvent, WaitFailure, WaitVerdict } from "../../core/wait-events
 import { boardOwnership, boardSteps, readBoard } from "../board/board.ts"
 import { writeBoard, boardPath } from "../board/board-file.ts"
 import { dispatchUnknown } from "../board/dispatch-owner.ts"
-import { find, stepsOf } from "../../../../../modules/work-board/ops.ts"
+import { find, stepsOf, type BoardOp } from "../../../../../modules/work-board/ops.ts"
 import { loadConfig } from "../config.ts"
 import { mainCheckout } from "../git.ts"
 import { machineDir } from "../machine/machine.ts"
@@ -173,8 +173,12 @@ export async function checkWaitEvents(repo: string, opts: WaitEventsOptions): Pr
       const closeIfOpen = (line: WaitLine) =>
         writeBoard(board, (fresh) => {
           const item = find(fresh, line.id)
-          const open = item !== undefined && stepsOf(item).steps.some((step) => step.number === line.number && !step.done && step.text === line.text)
-          return open ? [{ kind: "step", id: line.id, number: String(line.number), exact: true }] : { refuse: { kind: "retry-later", message: `${line.id} ${line.number} 줄이 바뀌었다` } }
+          const left = item === undefined ? [] : stepsOf(item).steps.filter((step) => !step.done)
+          const open = left.some((step) => step.number === line.number && step.text === line.text)
+          // 마지막 열린 단계였으면 기다리던 항목을 doing 으로 올린다. 그래야 다음 동기화가 단계를 모두 끝낸 항목으로 닫는다(board/board-activity.ts 의 emptied)
+          const last = item?.status === "wait" && left.every((step) => step.number === line.number)
+          const ops: BoardOp[] = [{ kind: "step", id: line.id, number: String(line.number), exact: true }, ...(last ? [{ kind: "set", id: line.id, status: "doing" } as const] : [])]
+          return open ? ops : { refuse: { kind: "retry-later", message: `${line.id} ${line.number} 줄이 바뀌었다` } }
         })
       for (const line of lines) {
         const verdict: WaitVerdict | undefined =

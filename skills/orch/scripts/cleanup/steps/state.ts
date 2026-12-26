@@ -13,9 +13,11 @@ import {
   expireApprovals,
   handoffCandidates,
   heldDataFolderNames,
+  itemStatuses,
   keepNames,
   liveSpecHold,
   moveRetained,
+  nfc,
   PREVIEW_GRACE_MS,
   previewCandidates,
   reasonText,
@@ -35,6 +37,7 @@ import { LookupError } from "../../lib/cleanup/ownership.ts"
 import { allLiveSpecPaths } from "../../lib/spec/spec.ts"
 import { orchDir, pathOf } from "../../lib/paths.ts"
 import { harvestKeep } from "../../lib/records/knowledge-harvest.ts"
+import { publicDataDir } from "../../lib/records/knowledge-public-read.ts"
 import { claimFile } from "../../lib/queue/pr-claim.ts"
 import { pruneMerged } from "../../lib/pr/pr-lookup.ts"
 import { pidFileAlive } from "../../lib/process.ts"
@@ -202,17 +205,23 @@ async function sweepHandoff(ctx: StepContext, state: StepState, now: number, han
   }
 }
 
-// 보드 파일의 항목 id 와 상태. 정상 보드의 빈 목록은 빈 Map, 파일이 없거나 읽지 못하면 null 이다
-function boardStatuses(repo: string): { statuses: Map<string, unknown> | null; error: string | null } {
+// 보드 파일의 항목 id 와 상태(lib/cleanup/folder-retention.ts 의 itemStatuses). 정상 보드의 빈 목록은 빈 Map, 파일이 없거나 읽지 못하면 null 이다
+function boardStatuses(repo: string): { statuses: Map<unknown, unknown> | null; error: string | null } {
   try {
     const board: unknown = JSON.parse(readFileSync(boardPath(repo), "utf8"))
     const items = isObject(board) && Array.isArray(board.items) ? board.items : null
     if (!items) return { statuses: null, error: "items 목록이 없다" }
-    return { statuses: new Map(items.flatMap((item) => (isObject(item) && typeof item.id === "string" ? [[item.id, item.status ?? null] as [string, unknown]] : []))), error: null }
+    return { statuses: itemStatuses(items), error: null }
   } catch (e) {
     return { statuses: null, error: (e as Error).message }
   }
 }
+
+// 보드에서 지웠거나 끝난 항목인지. 다른 항목에 합친 항목은 합친 항목이 끝나야 끝난다
+const itemOver =
+  (statuses: ReadonlyMap<unknown, unknown>) =>
+  (item: string): boolean =>
+    !statuses.has(nfc(item)) || statuses.get(nfc(item)) === "done"
 
 function protectedDataNames(ctx: StepContext, dir: string, now: number, config: ReturnType<typeof loadConfig>): ReadonlySet<string> | null {
   const { repo, log } = ctx
@@ -236,7 +245,10 @@ function protectedDataNames(ctx: StepContext, dir: string, now: number, config: 
     return null
   }
   const names = heldDataFolderNames(dir, entries, { now, graceMs: PREVIEW_GRACE_MS, folderDays })
+  // 공개 지식의 처리 기록과 남긴 본문은 기한으로 지우지 않는다. 지우면 다시 온 후보의 앞 결과를 모른다
+  names.add(basename(publicDataDir(repo)))
   for (const [id, status] of statuses) {
+    if (typeof id !== "string") continue
     if (status === "doing" || status === "wait" || status === "decide") names.add(id)
   }
   return names
@@ -263,7 +275,7 @@ function sweepPreviews(ctx: StepContext, now: number, folderDays: number): void 
     return
   }
   const board = boardStatuses(repo)
-  const statuses = board.error !== null && !existsSync(boardPath(repo)) ? new Map<string, unknown>() : board.statuses
+  const statuses = board.error !== null && !existsSync(boardPath(repo)) ? new Map<unknown, unknown>() : board.statuses
   // previews 폴더 자체가 링크여도 본다. 옮길 후보는 그 안의 진짜 폴더와 파일뿐이다
   let keep: Set<string>
   try {
@@ -283,14 +295,14 @@ function sweepPreviews(ctx: StepContext, now: number, folderDays: number): void 
 // 원격 쪽은 보드 항목이 없거나 끝났거나 가져오기로 넘긴 기능, 맥 쪽은 넘김 장부의 그 인계 줄이 끝난 기능이다. 보드나 기록을 읽지 못하면 옮기지 않는다
 function relayCandidates(repo: string, cutoff: number): string[] {
   try {
-    const items = new Map((readBoard(boardPath(repo)) as Array<Record<string, unknown>>).map((row) => [String(row.id), row]))
+    const statuses = itemStatuses(readBoard(boardPath(repo)))
     const received = readRecords(repo).filter((r) => r.role === "receive")
     const ledger = readLedger()
     // 장부를 잃었거나 읽지 못하면 빈 장부로 온다. 그때 줄이 없는 것은 끝났다는 뜻이 아니다
     const synced = ledgerSynced(repo, ledger)
     const open = new Set(openRows(ledger).map((row) => row.handoff))
     return relayCleanupCandidates(repo, cutoff, {
-      itemDone: (item) => !items.has(item) || items.get(item)?.status === "done",
+      itemDone: itemOver(statuses),
       pulled: (handoff) => received.some((r) => r.id === handoff && r.pullDoneAt !== undefined),
       handoffEnded: (handoff) => synced && !open.has(handoff),
     })
@@ -380,7 +392,7 @@ async function sweepRetention(ctx: StepContext, state: StepState): Promise<void>
   for (const { file } of oldFiles(at("merged-at"), /^[1-9]\d*$/, cutoff)) trashState(file, "merged-at")
   sweepVerifications(ctx, { now, cutoff }, (file) => trashState(file, "verifications"))
   const { statuses } = boardStatuses(repo)
-  await sweepFinishedState(ctx, { now, cutoff, itemDone: statuses && ((item) => !statuses.has(item) || statuses.get(item) === "done") })
+  await sweepFinishedState(ctx, { now, cutoff, itemDone: statuses && itemOver(statuses) })
   if (directory(at("gh"))) {
     for (const { file, name } of oldFiles(at("gh", "logs"), /^\d{4}-\d\d-\d\d\.jsonl$/, now - ghDays * RETENTION_DAY_MS)) {
       if (name !== `${new Date(now).toISOString().slice(0, 10)}.jsonl`) trashState(file, "gh/logs")

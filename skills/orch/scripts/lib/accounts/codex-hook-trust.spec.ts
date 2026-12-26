@@ -2,6 +2,8 @@
 // launch 가 신뢰 대기 hook 을 보고 claude 로 바꾸는 흐름은 launch-worker.spec.ts 의 「시작 전 모델 한도」 가 본다.
 
 import assert from "node:assert/strict"
+import type { spawn } from "node:child_process"
+import { EventEmitter } from "node:events"
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
@@ -16,6 +18,7 @@ import {
   keepHookTrust,
   parseHookTrust,
   pendingSummary,
+  probe,
   serverMessages,
   shortHash,
   trustDecision,
@@ -56,6 +59,27 @@ test("currentHash 의 명령 해시와 내용 해시를 따로 기록하고, 출
 test("설치 기록은 plugins 표 머리에서 읽고 하위 표도 같은 id 로 본다", () => {
   const ids = installedPlugins('[plugins."a@m"]\nenabled = true\n[plugins."b@m".mcp_servers.x]\n[plugins.c]\n[pluginsx."d@m"]\n# [plugins."e@m"]\n')
   assert.deepEqual([...ids].sort(), ["a@m", "b@m", "c"])
+})
+
+// Node 의 spawn 은 파일을 더 열 수 없으면(EMFILE) 던지지 않고 pid 와 파이프가 없는 자식을 돌려준 뒤, 다음 틱에 error 와 close 를 낸다
+const starved = (() => {
+  const child = Object.assign(new EventEmitter(), { kill: () => false })
+  process.nextTick(() => {
+    child.emit("error", Object.assign(new Error("spawn codex EMFILE"), { code: "EMFILE" }))
+    child.emit("close", -24, null)
+  })
+  return child
+}) as unknown as typeof spawn
+
+test("파일을 더 열 수 없어 app-server 를 띄우지 못하면(EMFILE) 이유 한 줄과 종료 코드 1 이다", async (t) => {
+  const write = t.mock.method(process.stderr, "write", () => true)
+  const code = await probe(hookRequest(["--list", "/repo"]), starved)
+  write.mock.restore()
+  assert.equal(code, 1)
+  assert.deepEqual(
+    write.mock.calls.map((call) => call.arguments[0]),
+    ["codex app-server 를 띄우지 못했다: spawn codex EMFILE\n"],
+  )
 })
 
 describe("자동 신뢰 출처", () => {

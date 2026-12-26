@@ -90,6 +90,8 @@ export type Fixture = {
   lateFile: string
   // `terminal read --screen` 이 줄 화면. handle 에서 화면 줄로. 없는 handle 은 빈 화면이다
   screens: Record<string, string[]>
+  // 화면 답의 source. 없으면 실제로 그린 화면이다
+  screenSources: Record<string, string>
   // 리뷰 흔적 정리가 읽는 `gh pr view <N> --json state,headRefOid`. PR 번호에서 응답으로. 없는 번호는 조회가 실패한다
   prViews: Record<string, { state: string; headRefOid?: string; headRefName?: string; body?: string; baseRefName?: string; mergeCommit?: { oid: string } }>
 }
@@ -150,7 +152,7 @@ if (has('terminal', 'list')) {
   out({ result: { workers: rows.slice(at, at + size), scope: { source: 'flag', run }, page: { nextCursor: more ? String(at + size) : null, hasMore: more } } })
 } else if (has('terminal', 'read')) {
   const h = a[a.indexOf('--terminal') + 1]
-  out({ ok: true, result: { terminal: { tail: st.screens[h] || [] } } })
+  out({ ok: true, result: { terminal: { tail: st.screens[h] || [], source: st.screenSources[h] } } })
 } else if (has('terminal', 'close') && st.close_noop) {
   out({ ok: true, result: {} })
 } else if (has('terminal', 'close')) {
@@ -255,6 +257,7 @@ beforeEach(() => {
   fx.lateOpen = []
   fx.lateFile = ""
   fx.screens = {}
+  fx.screenSources = {}
   fx.prViews = {}
   fx.repo = makeRepo('repo')
   fx.wts = join(fx.tmp, 'wts')
@@ -432,6 +435,7 @@ export function save(): void {
       late_open: fx.lateOpen,
       late_file: fx.lateFile,
       screens: fx.screens,
+      screenSources: fx.screenSources,
       pr_views: fx.prViews,
     }),
   )
