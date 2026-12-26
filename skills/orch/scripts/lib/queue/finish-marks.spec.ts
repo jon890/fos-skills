@@ -12,6 +12,7 @@ import { finishStarted, markFinishStarted, markMergedAt } from "./finish-marks.t
 const refuse = (argv: string[]): RunResult => {
   throw new Error(`테스트는 프로세스를 띄우지 않는다: ${argv.join(" ")}`)
 }
+
 const gitTest = (name: string, body: () => void) => test(name, () => withRun(repoGit(refuse), body))
 
 let repo: string

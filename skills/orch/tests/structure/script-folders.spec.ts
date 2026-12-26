@@ -36,6 +36,7 @@ function isLocalLeftover(name: string): boolean {
 
 // git ls-files 대신 저장소를 훑는다. 커밋하지 않는 로컬 폴더만 빼므로 CI 의 체크아웃에서는 추적 파일 목록과 같다
 const IGNORED = new Set([".git", ".omc", ".orch", "node_modules", "__pycache__"])
+
 function repoFiles(dir = ROOT): string[] {
   return readdirSync(dir, { withFileTypes: true }).flatMap((entry) => {
     if (IGNORED.has(entry.name)) return []

@@ -67,6 +67,7 @@ function row(dispatch: string, over: Row = {}): Row {
     ...over,
   }
 }
+
 const working: Row = { dispatchStatus: "dispatched", workerState: "working", projection: {} }
 
 // 원격 브랜치 theirs 에 올린 남의 커밋

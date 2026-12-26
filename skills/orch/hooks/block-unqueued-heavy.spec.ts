@@ -49,9 +49,11 @@ const wrappedOf = (command: string, cwd = repo) => {
   assert.ok(found, `막지 않았다: ${command}`)
   return found.wrapped
 }
+
 const passes = (command: string, cwd = repo) => assert.equal(unqueuedHeavy(command, cwd), null, `막았다: ${command}`)
 
 const inputOf = (command: string, cwd: string) => JSON.stringify({ hook_event_name: "PreToolUse", tool_name: "Bash", tool_input: { command }, cwd })
+
 async function reasonOf(command: string, cwd = repo): Promise<string | null> {
   const { code, stdout } = await inProcess(() => main(() => inputOf(command, cwd)))
   assert.equal(code, 0)

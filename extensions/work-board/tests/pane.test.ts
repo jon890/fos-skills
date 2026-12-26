@@ -177,6 +177,7 @@ const keys = async (ui, id) => {
   expect(box).toBeDefined()
   return (box.children as Drawn[]).map((child) => child.props.key)
 }
+
 // 누르기 전에 단추가 그려질 때까지 기다린다. 보드를 읽는 동안에는 단추가 아직 없다
 const pressDrawn = async (ui, key) => {
   const until = Date.now() + 3000
@@ -940,6 +941,7 @@ const ROWS = [
   row({ role: "verify", worktree: "wl", dispatch: "d5", status: "lost", pr: 7, at: "2026-11-13T05:00:00Z", endedAt: "2026-11-13T05:10:00Z" }),
 ]
 const WORKER_BOARD = (items) => JSON.stringify({ updatedAt: "2026-10-22T10:00:00+09:00", items })
+
 const liveWorkers = (argv) => ({
   exitCode: 0,
   stderr: "",
@@ -956,6 +958,7 @@ const liveWorkers = (argv) => ({
         : { messages: [] },
   }),
 })
+
 const texts = async (ui, id) => ((await ui.find({ type: "Box", key: "item-" + id })).children as Drawn[]).map((child) => child.props.key + ":" + textOf(child))
 
 test("접힌 보기는 작업 중 worker 를 한 줄씩, 끊김을 빨간 줄로, 끝난 worker 를 개수 한 줄로 그린다", async ($, on) => {
@@ -1142,12 +1145,14 @@ const FOLD_STEPS = [
   { text: "5. 배포", done: false },
   { text: "참고: 메모", done: false },
 ]
+
 const FOLD_BOARD = () =>
   WORKER_BOARD([
     { id: "a", title: "첫째", status: "doing", worktree: "wa", details: FOLD_STEPS, workers: FOLD_ROWS },
     { id: "b", title: "둘째", status: "doing", worktree: "wa", details: FOLD_STEPS, workers: FOLD_ROWS },
     { id: "w", title: "대기", status: "wait", details: FOLD_STEPS },
   ])
+
 const folds = async (ui) => (await ui.findAll({ type: "Button" })).map((b) => String(b.props.key)).filter((k) => k.startsWith("fold-"))
 const foldTexts = async (ui, id) => (await texts(ui, id)).filter((line) => /^(f[dt]-|steps:|wd)/.test(line))
 

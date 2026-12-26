@@ -119,6 +119,7 @@ function relayWorld(piped: Piped, hold = false) {
   }
   return { world, child, stdout, stderr, spawned, written, waiting }
 }
+
 const turn = () => new Promise((resolve) => setImmediate(resolve))
 const BOTH: Piped = { out: true, err: true, same: false }
 

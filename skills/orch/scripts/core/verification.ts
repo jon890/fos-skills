@@ -223,6 +223,7 @@ export type RegisterInput = Omit<RequestInput, "source" | "by"> & { source: Regi
 
 const isOpen = (state: VerificationState): boolean => state.status === "waiting" || state.status === "running"
 type RequestEvent = VerificationEvent & { type: "request" }
+
 export const requestsOf = (events: readonly VerificationEvent[], source: string, key: string): RequestEvent[] =>
   events.filter((event): event is RequestEvent => event.type === "request" && event.source === source && event.key === key)
 
@@ -290,6 +291,7 @@ export function launchedEvents(events: readonly VerificationEvent[], pr: number 
 }
 
 type ChoiceEvent = VerificationEvent & { type: "choice" }
+
 // 이 PR 에 독립 검증이 필요한지 고른 사건 가운데 따를 것. 여러 번 골랐으면 마지막 것이다. 고르지 않았으면 null 이다.
 // 자동 머지의 판정(hasChoice), 준비됨의 등록, 조회가 모두 이 함수로 읽는다
 export const lastChoice = (events: readonly VerificationEvent[] | null, pr: number | null): ChoiceEvent | null =>

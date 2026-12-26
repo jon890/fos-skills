@@ -49,6 +49,7 @@ function world(copy: string, config: Record<string, unknown> = FULL, specs = ".o
     config: () => JSON.parse(readFileSync(configFile, "utf8")),
   }
 }
+
 // 폴더 안 모든 파일의 내용과 수정 시각
 function snapshot(dir: string): Record<string, string> {
   return Object.fromEntries(
@@ -59,6 +60,7 @@ function snapshot(dir: string): Record<string, string> {
       .map((file) => [file, `${statSync(file).mtimeMs} ${readFileSync(file, "utf8")}`]),
   )
 }
+
 const texts = (rows: { text: string }[]) => rows.map((row) => row.text)
 
 test("keep 이 붙은 규칙은 남겨 저장소가 바꿔 쓴 규칙으로 쓴다", () => {
@@ -158,6 +160,7 @@ const COPY = [
   "",
 ].join("\n")
 const BASE = { finish: { base_branch: "main" } }
+
 const copyWorld = (edit: (text: string) => string = (text) => text, config: Record<string, unknown> = BASE, specs?: string) => {
   const w = world("", config, specs)
   writeFileSync(w.file, edit(COPY.replace("REPO_PATH", w.dir)))

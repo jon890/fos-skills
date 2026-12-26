@@ -79,6 +79,7 @@ export function weekStart(now: number): number {
   d.setDate(d.getDate() - ((d.getDay() + 6) % 7))
   return d.getTime()
 }
+
 export function periodRange(period: Period, now: number): { current: Range; previous: Range | null } {
   const week = weekStart(now)
   const back = (t: number, days: number) => {
@@ -109,6 +110,7 @@ function inRepo<T>(repo: Repo, fn: () => T): T {
 }
 
 type RepoLookup = Pick<Context, "memo"> & { deadline?: number }
+
 function checkReadBudget(ctx?: RepoLookup) {
   if (ctx?.deadline !== undefined && Date.now() >= ctx.deadline) throw new Error("추천 자료를 읽을 시간이 남지 않았다")
 }
@@ -253,6 +255,7 @@ function addTokens(list: Array<Tokens | null>): { tokens: Tokens; missing: numbe
   }
   return { tokens: total, missing: miss }
 }
+
 function sumValues(list: Value[]): { value: number | null; missing: number; reason?: string } {
   const known = list.flatMap((v) => (v.value === null ? [] : [v.value]))
   const miss = list.length - known.length
@@ -274,6 +277,7 @@ export type Context = {
 }
 const LIVE_TOKEN_BUDGET_MS = 5_000
 export const READING = "읽는 중"
+
 function remember<T>(memo: Context["memo"], key: string, ttl: number, fn: () => T): T {
   const got = memo?.get(key)
   if (got && Date.now() - got.at < ttl) return got.value as T
@@ -307,6 +311,7 @@ export function snapshot(ctx: Context, data = listRepos(ctx.home, ctx).map(loadR
     },
   }
 }
+
 type Snapshot = ReturnType<typeof snapshot>
 
 // 진행 중인 작업을 기록 꼴로 만든다. 지금 닫혔다고 보고 지금까지 토큰을 dispatch 마다 읽는다.

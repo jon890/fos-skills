@@ -16,6 +16,7 @@ beforeEach(() => {
 afterEach(() => world.close())
 
 const ISSUE = "https://github.com/octo/app/issues/5"
+
 function prompt(lines: string[] = [], { issue = null as string | null, common = commonTemplate(), body = "", docs = null as FeatureDocs | null, base = "main", defaultBranch = base } = {}): string {
   const document = readSpecFrontmatter(readFileSync(cloudSpec(world.repo, "a", { lines: ["cloud: true", ...lines], body }), "utf8"))
   assert.ok(document.format === "frontmatter")

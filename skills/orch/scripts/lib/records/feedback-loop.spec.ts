@@ -45,6 +45,7 @@ const ok = (stdout: string): RunResult => ({
   stderr: "",
   timedOut: false,
 })
+
 const failed = (stderr: string): RunResult => ({
   code: 1,
   stdout: "",
@@ -119,6 +120,7 @@ async function inRepos(body: () => void | Promise<void>): Promise<void> {
   assert.equal(done.code, 0, done.stderr)
   assert.deepEqual(done.spawned, [], "알려 둔 명령 말고는 부르지 않는다")
 }
+
 const test = (name: string, body: () => void | Promise<void>) => nodeTest(name, () => inRepos(body))
 
 // 예전 가짜 gh 와 같다. PR 3 은 닫힘, 4 는 열림, 5 는 조회 실패, 나머지는 merged 커밋으로 머지됨이다
@@ -127,6 +129,7 @@ const defaultGh: GhCall = (args) => {
   if (pr === "5") return failed("")
   return ok(JSON.stringify(pr === "3" ? { state: "CLOSED" } : pr === "4" ? { state: "OPEN" } : { state: "MERGED", mergeCommit: { oid: merged } }))
 }
+
 // origin 호스트를 받았는지 본다. host 가 다르거나 GH_REPO 를 따르면(repoFromCwd 가 아니면) 실패한다
 const hostGh =
   (host: string, reply: unknown): GhCall =>
@@ -150,6 +153,7 @@ function candidate(repo: string, slug: string, status: string, target?: string):
   writeFileSync(file, target ? text : text.replace(/^- 대상: .*\n/m, ""))
   return file
 }
+
 beforeEach(() => {
   root = realpathSync(mkdtempSync(join(tmpdir(), "feedback-loop-")))
   core = join(root, "fos-skills")
@@ -592,7 +596,9 @@ const reposOf = () => [
   { name: "fos-skills", path: core },
   { name: "sample", path: local },
 ]
+
 const statusOf = (file: string) => parse(readFileSync(file, "utf8"))?.values.상태
+
 // 메시지 본문을 모으는 가짜 전송. before 는 전송하는 동안 할 일이다
 function sender(before: () => void = () => {}) {
   const sent: string[] = []
@@ -947,6 +953,7 @@ function webTwins(): { web: string; repos: { name: string; path: string }[]; tra
   }
   return { web, repos, trash, trashAs }
 }
+
 const outcome = (rows: ReturnType<typeof collectFeedback>["rows"]) => rows.map((row) => [row.repo.name, row.candidate.slug, row.group, row.resultStatus ?? row.version])
 
 test("대표를 적은 이름의 저장소가 따로 있으면, 하위 폴더를 그 이름으로 등록한 저장소의 같은 이름 후보보다 그 저장소의 휴지통 기록을 쓴다", () => {

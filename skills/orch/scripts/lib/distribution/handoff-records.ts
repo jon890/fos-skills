@@ -47,6 +47,7 @@ export function remoteSender(fromHandle: string | undefined): { terminal: string
   const found = /^(\S+) on (\S.*)$/.exec(fromHandle ?? "")
   return found ? { terminal: found[1], device: found[2].trim() } : null
 }
+
 export const SUBJECT = { request: "[orch 인계]", reply: "[orch 인계 회신]" } as const
 export type MessageKind = keyof typeof SUBJECT
 // 인계 메시지의 PR 줄 하나. 저장소 경로는 넣지 않는다

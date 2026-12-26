@@ -489,6 +489,7 @@ export function pyPath(text: string): string {
 
 // Path.name 과 Path.suffix
 export const pyName = (path: string): string => pieces(path).at(-1) ?? ""
+
 export function pySuffix(path: string): string {
   const name = pyName(path)
   const dot = name.lastIndexOf(".")

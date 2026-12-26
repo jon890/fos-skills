@@ -10,6 +10,7 @@ import { BOT, BOT_SETTING, receipt } from "../../../tests/fixtures/codex-review.
 
 const HEAD = "a".repeat(40)
 const { trustedBots } = autoMergeConfig({ queue: { auto_review: { pass: "PASS", block: "BLOCK", trusted_bots: [BOT_SETTING] } } }).review!
+
 const finding = (id: string): Thread => ({
   id,
   isResolved: false,
@@ -36,8 +37,10 @@ function server(rows: Record<Connection, unknown[]>, afterRequest: (count: numbe
   }
   return { requests, read: () => readReviewPages(fetchPage, HEAD) }
 }
+
 const people = (count: number) =>
   Array.from({ length: count }, (_, i) => ({ id: `IC_${i}`, author: { __typename: "User", login: "dev" }, body: "의견", createdAt: "2026-01-01T00:00:00Z", updatedAt: "2026-01-01T00:00:00Z" }))
+
 const timelineOf = (comments: readonly { id: string }[]) => comments.map(({ id }) => ({ __typename: "IssueComment", id }))
 const threadIds = (got: ReturnType<typeof readReviewPages>) => (got.ok ? got.data.reviewThreads.map((thread) => thread.id) : null)
 

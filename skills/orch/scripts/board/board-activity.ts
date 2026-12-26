@@ -238,6 +238,7 @@ export function waitedPrs(repo: Pick<ActivityRepo, "rowsOf">, item: Record<strin
 // 자동 진행이 꺼지면 [ask] 도 표시 없는 줄이다(표시의 뜻은 orch board step --help).
 type StepKind = "event" | "human" | "loop" | "other" | "work"
 const WAITING: ReadonlySet<StepKind> = new Set(["human", "loop", "other"])
+
 function stepKind(step: BoardStep, events: Set<number>, autoAdvance: boolean, own: ReadonlySet<string>): StepKind {
   if (events.has(step.number) || stageTag(step.text) !== null) return "event"
   const mark = parseStepMark(step.text)

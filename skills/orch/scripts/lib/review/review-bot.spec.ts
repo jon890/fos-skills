@@ -314,6 +314,7 @@ const MERGE = "d".repeat(40)
 const FIX = "e".repeat(40)
 const LATER = "f".repeat(40)
 const ME = { __typename: "User", login: "me" }
+
 const fixedThread = (replyCommit: string | null) => ({
   isResolved: true,
   comments: { nodes: [{ author: BOT, createdAt: FOUND_AT, body: "![P1 Badge] 지적", originalCommit: { oid: FOUND } }] },
@@ -324,6 +325,7 @@ const fixedThread = (replyCommit: string | null) => ({
     ],
   },
 })
+
 const judgeAt = (head: string, rows: Partial<BotReviewData>) =>
   judgeTrustedBotReviews(head, { reviews: [], comments: [], reviewThreads: [], commits: [FOUND, MERGE, FIX, LATER], ...rows }, trustedBots!)
 
@@ -861,13 +863,16 @@ test("지워진 계정이 단 수정 회신의 커밋도 고친 커밋으로 보
 const REQUESTED = autoMergeConfig({ queue: { auto_review: { trusted_bots: [{ ...BOT_SETTING, request_comment: "@codex review" }] } } }).review!.trustedBots!
 const pushed = (oid: string) => ({ __typename: "PullRequestCommit", commit: { oid } })
 const shown = (item: { id: string }, type = "IssueComment") => ({ __typename: type, id: item.id })
+
 const summary = (status: string, createdAt: string, updatedAt = createdAt) => ({
   author: BOT,
   createdAt,
   updatedAt,
   body: `<!-- codex-review-state:v1 ${JSON.stringify({ code_review: { commit_sha: HEAD, status } })} -->`,
 })
+
 const botPair = () => autoMergeConfig({ queue: { auto_review: { trusted_bots: [BOT_SETTING, { ...BOT_SETTING, login: "another-review-app" }] } } }).review!.trustedBots!
+
 // 해결한 P1 스레드. at 은 지적이 묶인 커밋, replies 는 사람이 답글을 단 커밋이다
 const resolvedP1 = (at: string | null, ...replies: string[]) => ({
   isResolved: true,

@@ -171,11 +171,13 @@ describe("worker report 가 빠진 값을 채운다", () => {
 
 const BLOCK = (title: string) => `결정: ${title}\n- 바꾼다: 빠르다\n- 둔다: 안전하다\n권장: 둔다`
 const decide = async (question: string, extra: NodeJS.ProcessEnv = {}) => await invoke(askMain, ["--from", TERM, "--question", question, "--decision"], extra)
+
 const violations = (stderr: string) =>
   stderr
     .split("\n")
     .filter((line) => line.startsWith("worker-ask: --decision 형식 위반:"))
     .map((line) => line.slice("worker-ask: --decision 형식 위반: ".length))
+
 const asked = (log: string) => log.includes("[orchestration][ask]")
 
 describe("worker ask", () => {

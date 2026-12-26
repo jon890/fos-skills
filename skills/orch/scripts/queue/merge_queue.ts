@@ -396,6 +396,7 @@ let active: StepState | null = null
 // 그동안 받은 신호는 바로 처리되고, 짧은 git, gh 조회 중에 받은 것은 그 호출이 끝난 뒤 처리된다.
 // 진행 중인 자식을 끊은 뒤에 끝낸다. 그냥 끝내면 핸들러의 프로세스 그룹(detached)과 bash -c 자식이 남는다
 let exiting = false
+
 // 진입점이 SIGTERM, SIGINT 에 건다
 function onSignal(signal: NodeJS.Signals): void {
   if (exiting) return
@@ -436,6 +437,7 @@ export function main(argv: string[], runner?: typeof run): Promise<number> {
 }
 
 let claims: Claim[] = []
+
 function dropClaims(): void {
   for (const claim of claims) releaseClaim(claim)
   claims = []
@@ -582,6 +584,7 @@ export function outliveReaders(
 
 // 큐의 출력(1, 2)이 파이프인지와 둘이 같은 파이프인지(`2>&1`)
 export type Piped = { out: boolean; err: boolean; same: boolean }
+
 function pipedOutputs(): Piped {
   const [out, err] = [1, 2].map((fd) => {
     const stat = fstatSync(fd)

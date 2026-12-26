@@ -62,6 +62,7 @@ const text = (data: string | Uint8Array) => (typeof data === "string" ? data : B
 // 머리 2바이트(ff 0f), 길이 4바이트, v8 직렬화 머리(ff 0f) 꼴이다. 호출 동안 가로채면 보고가 사라지고 호출의 출력에 섞이므로 그대로 흘려보낸다.
 // 호출이 환경 변수를 비울 수 있어 모듈을 읽을 때 한 번 본다
 const TEST_CHILD = process.env.NODE_TEST_CONTEXT === "child-v8"
+
 export function testReport(data: string | Uint8Array): boolean {
   return TEST_CHILD && typeof data !== "string" && data.length > 8 && data[0] === 0xff && data[1] === 0x0f && data[6] === 0xff && data[7] === 0x0f
 }

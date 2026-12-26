@@ -5,11 +5,13 @@ import { join, relative } from "node:path"
 import { test } from "node:test"
 import { fileURLToPath } from "node:url"
 const scripts = fileURLToPath(new URL("../../scripts/", import.meta.url))
+
 function sources(dir: string): string[] {
   return readdirSync(dir, { withFileTypes: true }).flatMap((entry) =>
     entry.isDirectory() ? sources(join(dir, entry.name)) : entry.name.endsWith(".ts") && !entry.name.endsWith(".spec.ts") ? [join(dir, entry.name)] : [],
   )
 }
+
 const source = sources(scripts).map((file) => ({ file: relative(scripts, file), text: readFileSync(file, "utf8") }))
 test("객체 검사와 공통 실행 함수의 정의는 정한 파일만 소유한다", () => {
   for (const [name, owner] of Object.entries({ isObject: "core/json.ts", gitBin: "lib/git.ts", closeTerminal: "lib/orca.ts", workerRows: "lib/worker/workers.ts", orcaJson: "lib/orca.ts" })) {

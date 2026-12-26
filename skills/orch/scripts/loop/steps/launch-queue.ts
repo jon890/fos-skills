@@ -812,6 +812,7 @@ export async function retryLaunchWaits(
 // 담당 저장소의 기본 상태 폴더와 GitHub 저장소로 work 를 돌린다. 이 루프의 ORCH_DIR 과 GH_REPO 는 메인 저장소의 것이라 비우고 끝나면 되돌린다.
 // home 은 그 사이에 메인 저장소의 값으로 할 일이다. 메인 루프가 읽는 묶음 알림을 적을 때 쓴다
 const HOME_ENV = ["ORCH_DIR", "GH_REPO"] as const
+
 export async function inCoveredRepo<T>(work: (home: <R>(action: () => R) => R) => Promise<T>): Promise<T> {
   const own = HOME_ENV.map((name) => [name, process.env[name]] as const)
   const clear = () => HOME_ENV.forEach((name) => delete process.env[name])

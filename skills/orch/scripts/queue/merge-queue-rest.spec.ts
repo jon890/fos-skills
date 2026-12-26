@@ -319,6 +319,7 @@ const OVERLAP = ["--require-up-to-date", "--up-to-date-when", "overlap", "--unit
 const both = (r: Done) => `종료 코드 ${r.code}\n${r.stdout}\n${r.stderr}`
 const many = (names: string[], make: (n: string) => Pr) => Object.fromEntries(names.map((n) => [n, make(n)]))
 const numbers = (count: number) => Array.from({ length: count }, (_, i) => String(i + 1))
+
 // 종류를 가리지 않고 PR 하나의 사실을 읽은 횟수
 const prReads = (world: World, n?: string) =>
   world.calls.filter(({ method, args }) => {
@@ -326,6 +327,7 @@ const prReads = (world: World, n?: string) =>
     const read = method === "repos.rest" ? /pulls\/(\d+)$/.exec(String(args[1])) : null
     return read !== null && (n === undefined || read[1] === n)
   }).length
+
 // 같은 주소를 몇 번 물었는지. 앞의 저장소 이름과 뒤의 질의를 떼고 HEAD 는 `<head>` 로 적는다
 const asked = (world: World): Record<string, number> => {
   const found: Record<string, number> = {}
@@ -342,6 +344,7 @@ const asked = (world: World): Record<string, number> => {
   }
   return found
 }
+
 // 지금 HEAD 에 막는 지적을 남긴 봇 리뷰
 const blockedReview = (row: Row): MemoryReviews => ({
   pr: { state: "OPEN", isDraft: false, headRefOid: row.head },
@@ -354,6 +357,7 @@ const blockedReview = (row: Row): MemoryReviews => ({
     },
   ],
 })
+
 const report = (t: TestContext, name: string, world: World) => t.diagnostic(`${name}: GraphQL ${world.count("graphql")}, REST ${world.count("rest")}, PR 조회 ${prReads(world)}`)
 const has = (text: string, part: string) => assert.ok(text.includes(part), `없다: ${part}\n${text}`)
 const lacks = (text: string, part: string) => assert.ok(!text.includes(part), `있다: ${part}\n${text}`)

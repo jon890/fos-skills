@@ -45,6 +45,7 @@ async function inRepo(body: () => void | Promise<void>): Promise<void> {
   assert.equal(done.code, 0, done.stderr)
   assert.deepEqual(done.spawned, [], "저장소 위치를 묻는 git 말고는 부르지 않는다")
 }
+
 const test = (name: string, body: () => void | Promise<void>) => nodeTest(name, () => inRepo(body))
 
 beforeEach(() => {

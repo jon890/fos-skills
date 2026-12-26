@@ -211,6 +211,7 @@ export function isStateLoop(repo: string, state: LoopState | null): boolean | nu
 export function recheckMs(): number {
   return envMs("ORCH_LOOP_ALIVE_SEC", DEFAULT_ALIVE_SEC) + envMs("ORCH_LOOP_RECHECK_MARGIN_SEC", 5)
 }
+
 // 외부 상태는 여기서 읽고, 결과는 값만으로 정한다.
 export function loopStatus(repo: string, now: number, rootOverride?: string): LoopStatus {
   const state = readLoop(repo, rootOverride)

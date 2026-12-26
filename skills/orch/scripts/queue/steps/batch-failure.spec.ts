@@ -15,6 +15,7 @@ const heads = (w: World, ...prs: number[]) => prs.map((n) => [w.pr(n).headRefOid
 const FAILED_RUN = [{ ...FAILED[0], detailsUrl: "https://github.com/owner/repo/actions/runs/55/job/1" }]
 
 const names = (w: World, oid: string): string[] => w.git("ls-tree", "-r", "--name-only", oid).split("\n").filter(Boolean)
+
 // 기준 브랜치에 이미 있는 구성 파일은 세지 않는다. 앞 절반을 머지한 뒤의 묶음은 그 파일을 트리에 그대로 가진다
 const addedMembers = (w: World, oid: string): string[] => {
   const base = new Set(names(w, w.remote("main")))

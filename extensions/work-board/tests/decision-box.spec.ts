@@ -26,6 +26,7 @@ import {
 type Json = Record<string, unknown>
 
 const RUN = "r"
+
 const ask = (id: string, type: string, at: string, extra: Json = {}): Json => ({
   id,
   type,
@@ -37,12 +38,14 @@ const ask = (id: string, type: string, at: string, extra: Json = {}): Json => ({
   payload: JSON.stringify({ dispatchId: "open" }),
   ...extra,
 })
+
 const stop = (id: string, at: string, reason = "finished") =>
   ask(id, "escalation", at, {
     subject: "Worker stopped without reporting",
     body: "Worker structworker_w ended its turn without sending worker_done",
     payload: JSON.stringify({ dispatchId: "open", handle: "structworker_w", stopReason: reason }),
   })
+
 const chatError = (id: string, at: string, extra: Json = {}) =>
   ask(id, "escalation", at, {
     subject: "Agent hit an error: Claude hit its session limit.",
@@ -56,12 +59,14 @@ const chatError = (id: string, at: string, extra: Json = {}) =>
     }),
     ...extra,
   })
+
 const answer = (thread: string) => ({ id: "a-" + thread, type: "status", run_id: RUN, thread_id: thread, from_handle: "term_c", to_handle: "dispatch:open" })
 
 // check 는 rows, inbox 는 replies 를 내는 가짜 $ 다
 function fake(rows: Json[], replies: Json[] = []) {
   return { process: { run: async (argv: string[]) => ({ exitCode: 0, stderr: "", stdout: JSON.stringify({ messages: argv.includes("check") ? rows : replies }) }) } }
 }
+
 const ACTIVE = [{ id: "open", terminal: "structworker_w" }]
 const ids = (list: Json[]) => list.map((m) => m.id)
 

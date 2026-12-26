@@ -18,6 +18,7 @@ beforeEach(() => {
 afterEach(() => rmSync(dir, { recursive: true, force: true }))
 const sol = { agent: "codex", model: "gpt-6.1-sol", effort: "medium" }
 const opus = { agent: "claude", model: "claude-opus-5-5", effort: "medium" }
+
 function record(pr: number, extra: Partial<RoutingRecord> = {}): RoutingRecord {
   return {
     version: 1,
@@ -45,12 +46,14 @@ function record(pr: number, extra: Partial<RoutingRecord> = {}): RoutingRecord {
     ...extra,
   }
 }
+
 function repo(name: string, rows: RoutingRecord[], text = ""): string {
   const root = join(dir, name)
   mkdirSync(join(root, ".orch/state"), { recursive: true })
   writeFileSync(join(root, ".orch/state/routing-log.jsonl"), text + rows.map((row) => JSON.stringify(row)).join("\n") + "\n")
   return root
 }
+
 // orch routing report 를 같은 프로세스에서 부른다. git 은 거절되어 저장소 밖 폴더가 그대로 주 checkout 이 된다
 async function cli(args: string[]) {
   const done = await inProcess(() => routingReport(args), { env: { ORCH_DIR: ".orch", ORCH_OUTPUT: undefined } })

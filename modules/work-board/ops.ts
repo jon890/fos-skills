@@ -900,6 +900,7 @@ function setChecks(item: Item, checks: StepCheck[]): void {
 export function checkMark(check: StepCheck): string {
   return `  [확인: ${check.run} → ${check.expect}]`
 }
+
 export function itemObject(item: Item) {
   const result: Record<string, unknown> = {}
   for (const key of [
@@ -935,10 +936,12 @@ export function itemObject(item: Item) {
   if (isBoardPriority(item.priority)) result.priority = item.priority
   return { ...result, progress: progressOf(item), lines: linesOf(item), ...rowFields(item) }
 }
+
 // PR 줄이 있는 항목의 줄, 적용한 설계 커밋, 지문
 function rowFields(item: Item) {
   return hasPrRows(item) ? { "pr-rows": prRowsOf(item), "pr-rows-design": item["pr-rows-design"] ?? null, "pr-rev": prRowsRev(item) } : {}
 }
+
 export function itemView(item: Item, was: unknown, number?: number) {
   return {
     id: item.id,
@@ -1010,6 +1013,7 @@ function warnStageTextChanged(item: Item, id: string, before: Map<number, string
 // 글에 PR 번호(#N)와 머지·배포·릴리스 낱말이 있는데 사건을 정하지 않았으면 자동으로 끝나지 않는다고 알린다
 // 「나머지」 처럼 다른 낱말의 일부는 빼고, 「재배포」 와 조사·활용형은 받는다
 const MERGE_WORDS = /(?<![가-힣])(?:재)?(?:머지|배포|릴리[스즈])|(?<![A-Za-z])(?:merge|deploy|release)/i
+
 function warnMissingEvent(item: Item, id: string, number: number, text: string, warn: Warn): void {
   if (parseEventTag(text) || stageTag(text) || stageNumbers(item).includes(number)) return
   const body = text.replace(/\((?:스펙|계획|앞 사건)\s*:[^()]*\)/g, "")

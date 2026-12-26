@@ -13,6 +13,7 @@ import { candidateKey, closeCandidate, emptyStore, readStore, registerRequest, r
 const SOURCE = "/repos/notes"
 const fact = (text: string) => ({ date: "2026-12-16", fact: text, source: "https://example.com/docs" })
 const cand = (id: string, text = `${id} 사실`): PayloadCandidate => ({ id, layer: "공개", topic: `${id} 주제`, kind: "새 사실", fix: "", facts: [fact(text)] })
+
 function payload(bundle: string, candidates: PayloadCandidate[]): Payload {
   return { kind: "orch-knowledge-public", version: 1, bundle, deliveryId: `knowledge-public-${bundle}-1`, source: { repo: SOURCE, run: "run_s" }, candidates, hash: candidatesHash(candidates) }
 }

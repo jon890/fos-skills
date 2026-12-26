@@ -53,6 +53,7 @@ export function allowedHost(host: string | undefined, port: number): boolean {
 
 // 서버를 끄는 함수를 받는 자리. 기본은 Ctrl+C(SIGINT)와 SIGTERM 에 건다. 테스트는 받은 함수를 직접 부른다
 export type OnStop = (stop: () => void) => void
+
 const onSignals: OnStop = (stop) => {
   process.once("SIGINT", stop)
   process.once("SIGTERM", stop)

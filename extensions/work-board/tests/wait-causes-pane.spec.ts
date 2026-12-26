@@ -15,12 +15,15 @@ async function drawn(items: object[], prs: object[] = []) {
   await pane.start()
   return { tree: await pane.render(), calls: pane.state.calls }
 }
+
 const keysOf = (node: any) => node.props.children.map((child: any) => child.props.key)
+
 // 이름과 나머지 글 사이의 빈칸은 columnGap 이다
 const causeOf = (tree: unknown, id: string) =>
   byKey(byKey(tree, "item-" + id), "cause-line")!
     .props.children.map(textOf)
     .join(" ")
+
 const groupTexts = (tree: unknown) =>
   elements(tree)
     .filter((one) => /^wait-cause-\d+$/.test(one.props.key ?? ""))

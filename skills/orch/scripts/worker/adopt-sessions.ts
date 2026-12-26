@@ -157,5 +157,6 @@ export async function main(argv: string[] = process.argv.slice(2)): Promise<numb
     return 1
   }
 }
+
 // 직접 실행할 때만 돈다. 테스트는 main 을 import 해 부른다
 if (import.meta.main) process.exitCode = await main()

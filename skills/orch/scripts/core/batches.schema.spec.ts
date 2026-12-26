@@ -7,6 +7,7 @@ import { parseBatch } from "./batches.schema.ts"
 const AT = "2026-12-01T00:00:00.000Z"
 const COMMIT = "a".repeat(40)
 type Json = Record<string, unknown>
+
 const pull = (): Json => ({
   branch: "orch/batch/b1-1",
   pr: 9,
@@ -19,6 +20,7 @@ const pull = (): Json => ({
   merged: { commit: COMMIT, at: AT },
   cleanup: { ciCancelledAt: AT, closedAt: AT, branchDeletedAt: AT },
 })
+
 const member = (pr: number): Json => ({
   pr,
   branch: "feat",
@@ -35,6 +37,7 @@ const member = (pr: number): Json => ({
   afterMerge: { startedAt: AT, endedAt: AT },
   branchCleanedAt: AT,
 })
+
 const record = (): Json => ({
   version: 1,
   id: "b1",
@@ -53,6 +56,7 @@ const record = (): Json => ({
   evidence: [{ kind: "batch", baseCommit: COMMIT, checks: ["Lint"], pr: 9, at: AT }],
   stopped: { reason: "이유", at: AT, notifiedAt: AT },
 })
+
 const parse = (value: unknown, id = "b1") => parseBatch(JSON.stringify(value), id)
 
 // 객체와 목록 안까지 모든 칸의 경로

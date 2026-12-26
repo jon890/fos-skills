@@ -34,16 +34,19 @@ beforeEach(() => {
   }
 })
 afterEach(() => rmSync(dir, { recursive: true, force: true }))
+
 // 참고 파일 생성기가 묻는 ls-files 는 추적하지 않는다(1)로 답한다. 나머지는 저장소 위치를 묻는 git 만 답한다
 const runner = (argv: string[], opts: RunOptions, refuse: Runner): RunResult => {
   if (argv[0] === "git" && argv.includes("ls-files")) return { code: 1, stdout: "", stderr: "", timedOut: false }
   return repoGit(refuse)(argv, opts)
 }
+
 async function run(args: string[]) {
   const result = await withInprocReference(() => inProcess(() => orch(["config", ...args], startScript), { cwd: repo, env, runner }))
   assert.deepEqual(result.spawned, [], "자식 프로세스를 띄우지 않는다")
   return { status: result.code, stdout: result.stdout, stderr: result.stderr }
 }
+
 // git init 대신 `.git` 폴더 하나로 저장소를 만든다
 const gitInit = () => mkdirSync(join(repo, ".git"))
 

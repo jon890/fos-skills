@@ -10,6 +10,7 @@ const BOARD = "/repo/board.json"
 const board = (...items: unknown[]) => JSON.stringify({ items })
 const LIVE_MS = 45_000
 const FILE_MS = 5000
+
 const pr = (number: number, branch: string, conclusion = "SUCCESS") => ({
   number,
   title: "제목",

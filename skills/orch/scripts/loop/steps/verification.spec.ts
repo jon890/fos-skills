@@ -40,6 +40,7 @@ const live = (dispatch: string, over: Row = {}): Row => ({
   resource: { worktreeId: `id::/${dispatch}`, ownershipState: "agent_owned" },
   ...over,
 })
+
 const completed = (dispatch: string, over: Row = {}): Row => live(dispatch, { dispatchStatus: "completed", workerState: "succeeded", ...over })
 
 function own(number: number, over: Partial<OwnPr> = {}): OwnPr {
@@ -1627,6 +1628,7 @@ const overlapGit =
     if (line.includes("diff --no-renames -z --name-only")) return ok(line.endsWith(`${COMMIT} ${COMMIT}`) || (merged && line.endsWith(`${COMMIT} ${tree}`)) ? "" : "src/a.ts\0")
     return undefined
   }
+
 const CARRY_ON = JSON.stringify({ queue: { verification_carry_over: { enabled: true, reverify_paths: ["src/auth/**"], reverify_labels: ["security"] } } })
 
 describe("앞 독립 검증을 이어 쓰는 저장소의 보류 알림", () => {

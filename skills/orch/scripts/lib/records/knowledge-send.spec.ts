@@ -37,6 +37,7 @@ let orcaRepos: unknown[] | null = null
 let mainOpens: string[][]
 let mainReady: boolean
 const envelope = (result: object) => ({ code: 0, stdout: JSON.stringify({ ok: true, result }), stderr: "", timedOut: false })
+
 const runner: InProcessOptions["runner"] = (argv, opts, refuse) => {
   if (argv[0] === "orca" && orcaRepos) {
     if (argv[1] === "repo" && argv[2] === "list") return envelope({ repos: orcaRepos })
@@ -50,6 +51,7 @@ const runner: InProcessOptions["runner"] = (argv, opts, refuse) => {
   }
   return repoRunner(argv, opts, refuse)
 }
+
 // captured-call.ts 는 처음 부를 때 stdout 가로채기를 한 번 설치한다. inProcess 는 호출이 끝나면 stdout.write 를 호출 전 값으로 되돌리므로,
 // inProcess 안에서 처음 설치되면 끝날 때 가로채기가 빠져 다음 기본 함수의 출력이 비어 보인다. 테스트 전에 한 번 설치해 둔다
 callCaptured(() => 0, { timeoutMs: 1_000 })
@@ -75,6 +77,7 @@ async function inRepo(body: () => void | Promise<void>): Promise<void> {
   assert.equal(done.code, 0, done.stderr)
   assert.deepEqual(done.spawned, [], "알려 둔 명령 말고는 부르지 않는다")
 }
+
 const test = (name: string, body: () => void | Promise<void>) => nodeTest(name, () => inRepo(body))
 
 beforeEach(() => {

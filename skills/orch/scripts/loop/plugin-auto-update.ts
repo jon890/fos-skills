@@ -58,6 +58,7 @@ export type Prune = (pluginsDirs: string[], retiredFile: string, installedBefore
 type Options = { home?: string; profiles?: string; stateDir?: string; repository?: string; now?: number; exec?: Exec; prune?: Prune }
 
 const [PLUGIN_NAME] = PLUGIN.split("@")
+
 const defaultPrune: Prune = async (dirs, retiredFile, installedBefore) => {
   const { pruneOldVersions } = await import("../../../machine-cleanup/scripts/delete_plugin_cache.ts")
   return pruneOldVersions(dirs, { marketplace: MARKETPLACE, plugin: PLUGIN_NAME, retiredFile, installedBefore })
@@ -201,9 +202,11 @@ function installedVersion(entry: Entry): string {
 function stateFile(dir: string): string {
   return join(dir, "plugin-auto-update.json")
 }
+
 export function updateStateDir(): string {
   return process.env.ORCH_PLUGIN_UPDATE_STATE_DIR ?? join(homedir(), ".cache", "fos-skills")
 }
+
 export function readUpdateReport(dir: string): UpdateReport | null {
   try {
     const value = JSON.parse(readFileSync(stateFile(dir), "utf8"))

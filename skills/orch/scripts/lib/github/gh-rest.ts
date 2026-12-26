@@ -68,6 +68,7 @@ function targetOf(target: string, repo: string | undefined, opts: GhOptions): (R
 
 // 포트가 쓰는 --jq 꼴만 만든다(gh-port.ts 의 parseShape 와 짝). 모르는 꼴이면 undefined 다
 const SUMMARY = "{title, author: .author.login, isDraft} | tojson"
+
 function shaped(pr: Json, shape: string | undefined): string | undefined {
   if (shape === undefined || shape === ".") return JSON.stringify(pr)
   if (shape === SUMMARY) return JSON.stringify({ title: pr.title, author: (pr.author as Json).login, isDraft: pr.isDraft })

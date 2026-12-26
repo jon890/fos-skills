@@ -471,6 +471,7 @@ function designRepo(spec = VALID_REQ, design = DESIGN): Repo {
   repo.file(DESIGN_PATH, design)
   return repo
 }
+
 const withDesign = (updates: Plan = {}): Plan => ({ spec: SPEC, design: DESIGN_PATH, requirements: ["REQ1"], phases: [{ requirements: ["REQ1"] }], ...updates })
 
 test("새 스펙은 계획을 만들 때까지 기술 설계가 필요 없다", () => {
@@ -531,6 +532,7 @@ test("기존 R 형식 계획은 기술 설계 연결 없이 읽는다", () => {
 
 const VERIFICATION = SAMPLE.replaceAll("REQ1", "R1").replaceAll("REQ2", "R2")
 const PLAN_DIR = "docs/features/cancel/tasks/cancel-api"
+
 const withVerification = (updates: Plan = {}): Plan => ({
   spec: SPEC,
   requirements: ["R1", "R2"],

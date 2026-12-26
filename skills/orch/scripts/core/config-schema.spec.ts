@@ -46,6 +46,7 @@ const SAMPLES = {
 const READER_KEYS = Object.fromEntries(SECTIONS.map((name) => [name, Object.keys(CONFIG_KEYS[name])])) as Record<Section, readonly string[]>
 
 const under = (problem: Problem, section: string, key: string) => problem.path === `${section}.${key}` || problem.path.startsWith(`${section}.${key}.`) || problem.path.startsWith(`${section}.${key}[`)
+
 const valueProblems = (section: string, key: string, value: unknown) =>
   problems({ [section]: { [key]: value } }).filter((problem) => under(problem, section, key) && (problem.kind === "value" || problem.kind === "unknown"))
 

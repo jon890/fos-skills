@@ -42,6 +42,7 @@ function cacheOn(t: TestContext) {
     }
   })
 }
+
 const sweepCalls = (calls: string[][]) =>
   calls.filter((args) => args[0] === "repo" || (args[0] === "api" && args[1] === "graphql") || (args[0] === "pr" && args[1] === "list" && args.includes("closed")))
 

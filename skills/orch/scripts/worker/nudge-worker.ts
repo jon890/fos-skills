@@ -38,4 +38,5 @@ export function main(argv: string[], readInput: () => string = () => readFileSyn
   console.log(classify(screenLines(got.data)))
   return 0
 }
+
 if (import.meta.main || (process.argv[1] && existsSync(process.argv[1]) && realpathSync(process.argv[1]) === fileURLToPath(import.meta.url))) process.exitCode = main(process.argv.slice(2))

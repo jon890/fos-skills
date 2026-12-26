@@ -335,6 +335,7 @@ function extendUndo(item: Record<string, unknown>, ops: BoardOp[]): BoardOp[] {
   if (!undo || typeof undo !== "object" || typeof undo.kind !== "string" || !undo.pr) return ops
   return ops.map((op) => (autoExtendable(op) ? ({ ...op, auto: autoFlag(`${undo.kind}:${undo.pr}`, true) } as BoardOp) : op))
 }
+
 const stepOp = (id: string, number: number | string): BoardOp => ({ kind: "step", id, number: String(number) })
 
 // 닫는 갈래마다 보는 남은 일. 적힌 것이 하나라도 남으면 닫지 않고, 적지 않은 것은 남아도 닫는다. 닫는 조건은 여기서만 고친다.

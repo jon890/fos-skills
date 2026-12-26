@@ -134,6 +134,7 @@ export function parseArgs(argv: string[], command: "merge" | "gate" = "merge"): 
   }
   return validate(o)
 }
+
 // 인자 목록의 Run(`--run X` 또는 `--run=X`). 여럿이면 받는 명령(cleanup-sweep, finish-pr 의 parseArgs)처럼 마지막 값이다. 없거나 비었으면 undefined 다.
 // 머지 큐와 merge-with-finish 는 정리 인자와 마무리 인자의 Run 을 이 함수로 읽는다. 따로 읽으면 한 꼴을 놓쳐 알림과 정리가 다른 Run 으로 간다
 export function runArg(args: string[]): string | undefined {

@@ -18,6 +18,7 @@ const MAIN = "term_main"
 const SECRET = "curl -H token-value"
 
 type Program = { state: string; kind?: string; message?: string } | null
+
 const agent = (address: string, state: string, toolName: string | null, program: Program, stateStartedAt = T0) => ({
   address,
   state,
@@ -27,6 +28,7 @@ const agent = (address: string, state: string, toolName: string | null, program:
   stateStartedAt,
   updatedAt: T0 + 99 * MIN,
 })
+
 const ps = (...agents: unknown[]) => ({ worktrees: [{ repo: "shop", path: "/work/shop", agents }], truncated: false })
 
 const permission = (since = T0) => agent(MAIN, "waiting", "Bash", { state: "blocked", kind: "permission", message: `approve Bash: ${SECRET}` }, since)

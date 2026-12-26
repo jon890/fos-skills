@@ -76,6 +76,7 @@ const received = () =>
         .split("\n")
         .map((line) => JSON.parse(line))
     : []
+
 test("결정 알림은 finish.board 의 남은 결정만 읽는다", async () => {
   hook()
   board([{ id: "fallback", status: "decide", details: ["기본 파일 결정"] }])
@@ -85,10 +86,12 @@ test("결정 알림은 finish.board 의 남은 결정만 읽는다", async () =>
   assert.match(JSON.stringify(received()), /지정 파일 결정/)
   assert.doesNotMatch(JSON.stringify(received()), /기본 파일 결정/)
 })
+
 function hook(code = 0): void {
   hookCode = code
   writeFileSync(join(repo, ".orch", "hooks", "decision-pending.ts"), "")
 }
+
 function board(items: unknown[]): void {
   writeFileSync(join(repo, ".orch", "board.json"), JSON.stringify({ items }))
 }

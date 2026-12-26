@@ -35,6 +35,7 @@ function ask<T>(question: () => T): T {
 
 const loopJson = (pid: number, aliveAt: number) => ask(() => saveText(loopFile(fx.repo), JSON.stringify({ pid, run: "run_a", tick_sec: 60, alive_at: new Date(aliveAt).toISOString() })))
 const present = () => ask(() => loopPresent(fx.repo))
+
 const holdMachineLock = (pid: number) =>
   ask(() =>
     reposLock().write((file) => {

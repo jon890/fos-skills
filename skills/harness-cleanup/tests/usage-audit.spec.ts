@@ -10,6 +10,7 @@ import { Repo, type Result, run, write } from "./helpers.ts"
 
 type Rec = Record<string, unknown>
 const SID = "abcdef1234"
+
 const skillCall = (skill: string, ts: string, id: string, extra: Rec = {}): Rec => ({
   type: "assistant",
   timestamp: ts,
@@ -17,6 +18,7 @@ const skillCall = (skill: string, ts: string, id: string, extra: Rec = {}): Rec 
   ...extra,
   message: { model: "test-model", content: [{ type: "tool_use", id, name: "Skill", input: { skill } }] },
 })
+
 const user = (text: string, ts: string, extra: Rec = {}): Rec => ({ type: "user", timestamp: ts, sessionId: SID, ...extra, message: { content: text } })
 const toolError = (ts: string, body: unknown = "실패"): Rec => ({ type: "user", timestamp: ts, sessionId: SID, message: { content: [{ type: "tool_result", is_error: true, content: body }] } })
 

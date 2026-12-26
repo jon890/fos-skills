@@ -129,6 +129,8 @@ function checkLayout(runner: Runner | { error: string }, files: string[], snapsh
   const root = pluginRoots.find((dir) => existsSync(join(dir, LAYOUT_PLUGIN)))
   if (root === undefined) return skip("플러그인이 없다. npm ci --ignore-scripts 로 설치한다")
   if ("error" in runner) return skip(runner.error.replace(/^pre-commit: /, ""))
+  // 강제로 스테이징한 node_modules/ 의 파일이 사본에 있으면 플러그인 폴더를 링크로 걸 자리가 없다
+  if (existsSync(join(snapshot, "node_modules"))) return skip("스테이징한 파일에 node_modules/ 의 파일이 있다")
   // Oxlint 는 플러그인을 설정 파일이 있는 폴더부터 찾는다
   symlinkSync(join(root, "node_modules"), join(snapshot, "node_modules"), "dir")
   const args = ["--config", LAYOUT_CONFIG, "--format", "json", "--deny-warnings", "--no-error-on-unmatched-pattern", "--", ...files]
@@ -148,7 +150,9 @@ function checkLayout(runner: Runner | { error: string }, files: string[], snapsh
   }
   // 플러그인이 다른 체크아웃에만 있으면 고치는 명령도 이 워크트리에서 플러그인을 찾지 못한다
   const install = root === pluginRoots[0] ? "" : "npm ci --ignore-scripts && "
-  const fix = `${install}npx -y oxlint@${OXLINT_VERSION} -c ${LAYOUT_CONFIG} --fix ${broken.map(shellQuote).join(" ")}`
+  // `-` 로 시작하는 이름은 옵션으로 읽히므로 `./` 를 붙인다
+  const paths = broken.map((path) => shellQuote(path.startsWith("-") ? `./${path}` : path))
+  const fix = `${install}npx -y oxlint@${OXLINT_VERSION} -c ${LAYOUT_CONFIG} --fix ${paths.join(" ")}`
   process.stderr.write(`빈 줄 규칙에 걸려 커밋하지 않았다. 저장소 루트에서 고쳐 스테이징한 뒤 다시 커밋한다: ${fix}\n`)
   return true
 }

@@ -10,6 +10,7 @@ const ext = (text: string) => text.replace(/(check_references|run_checks)\.(py|t
 function repo(): Repo {
   return new Repo("hc-rc-", true)
 }
+
 const row = (done: Result, name: string) => done.stdout.split("\n").find((l) => l.startsWith(`| ${name} |`))!
 
 describe("판정과 종료 코드", () => {

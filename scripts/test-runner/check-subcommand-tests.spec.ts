@@ -12,6 +12,7 @@ import { useSpawn } from "../lib/spawn.ts"
 
 // 명령을 같은 프로세스에서 부른다. 테스트 목록을 읽는 git ls-files 는 git 메모리 가짜가 답한다
 const memory = new MemoryGit()
+
 function gitSpawn(command: string, args: string[], opts?: { cwd?: string }) {
   assert.equal(command, "git")
   // 가짜는 짧은 옵션만 받는다. 같은 뜻으로 바꾼다
@@ -21,6 +22,7 @@ function gitSpawn(command: string, args: string[], opts?: { cwd?: string }) {
   )
   return { status: done.code, stdout: done.stdout, stderr: done.stderr }
 }
+
 async function checker(args: string[]) {
   const out = { stdout: "", stderr: "" }
   const previous = useSpawn(gitSpawn as never)

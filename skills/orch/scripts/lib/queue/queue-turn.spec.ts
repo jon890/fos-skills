@@ -15,13 +15,16 @@ import { repoGit } from "../../../tests/helpers/repo-git.ts"
 const refuse = (argv: string[]): RunResult => {
   throw new Error(`테스트는 프로세스를 띄우지 않는다: ${argv.join(" ")}`)
 }
+
 const gitFake = repoGit(refuse)
 // ps -Ao pid=,ppid=,etime=,command= 의 답이다. 큐(4242)와 그 자손, 상관없는 프로세스가 섞여 있다
 const PS_LINES = "1 0 99:00 launchd\n4242 1 21:00:00 node merge_queue.ts\n4300 4242 20:00 bash -c finish\n4301 4300 20:00 git fetch origin\n5000 1 01:00 node other.ts\n"
+
 function fake(argv: string[], opts: RunOptions = {}): RunResult {
   if (argv.includes("-Ao")) return { code: 0, stdout: PS_LINES, stderr: "", timedOut: false }
   return gitFake(argv, opts)
 }
+
 const turnTest = (name: string, body: () => void) => test(name, () => withRun(fake, body))
 
 const NOW = Date.parse("2026-11-04T12:00:00Z")

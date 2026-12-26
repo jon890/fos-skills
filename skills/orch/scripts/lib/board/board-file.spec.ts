@@ -14,7 +14,9 @@ import { linkedWorktree, repoGit } from "../../../tests/helpers/repo-git.ts"
 const refuse: Runner = (argv) => {
   throw new Error(`테스트는 프로세스를 띄우지 않는다: ${argv.join(" ")}`)
 }
+
 const answer = repoGit(refuse)
+
 // 보드 루트를 찾는 modules/work-board 는 gitExec 로, 설정과 주 checkout 을 찾는 lib/git 은 lib/proc 의 run 으로 git 을 부른다
 const boardPath = (...args: Parameters<typeof realBoardPath>) =>
   withGitExec(
@@ -35,10 +37,12 @@ afterEach(() => {
   else process.env.ORCH_DIR = saved
   rmSync(repo, { recursive: true, force: true })
 })
+
 function config(board: unknown, dir = ".orch") {
   mkdirSync(join(repo, dir), { recursive: true })
   writeFileSync(join(repo, dir, "config.json"), JSON.stringify({ finish: { board } }))
 }
+
 test("명시 값, finish.board, 기본 위치 순서로 고르고 옛 위치의 보드는 고르지 않는다", () => {
   assert.equal(boardPath(repo), join(repo, ".orch/board.json"))
   mkdirSync(join(repo, ".omc/handoffs"), { recursive: true })

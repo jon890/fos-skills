@@ -40,6 +40,7 @@ function setup(t: TestContext, cache = "1", machine?: string): string {
 
 // 저장소 위치와 origin 을 묻는 git 에는 저장소 밖이라고 답한다. 프로세스를 띄우지 않고, git 이 아닌 실행은 실패로 본다
 const OUTSIDE: RunResult = { code: 128, stdout: "", stderr: "fatal: not a git repository (or any of the parent directories): .git\n", timedOut: false }
+
 function inMemory<T>(memory: MemoryGitHub, action: () => T): T {
   return withGitHub(memory, () =>
     withRun((argv: string[]) => {

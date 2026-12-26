@@ -145,6 +145,7 @@ test("닫힌 PR 까지 든 목록은 상태 값으로 머지, 닫힘, 모름을 
 })
 
 const OWN = { number: 1, author: { login: "octo" }, url: "https://github.com/octo/app/pull/1", state: "OPEN", body: "HTTP 429 를 다룬다" }
+
 // 닫힌 PR 까지 든 목록과, 목록을 읽지 못한 까닭들
 const listed = () => {
   const whys: string[] = []

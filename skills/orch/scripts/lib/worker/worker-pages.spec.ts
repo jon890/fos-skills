@@ -41,6 +41,7 @@ const row = (id: string, status: string, worker: string, terminal: string | null
   agentTerminalHandle: terminal === "released" ? null : `term-${id}`,
   resource: owner ? { worktreeId: `repo::${join(dir, id)}`, ownershipState: owner } : null,
 })
+
 const live = (id: string) => row(id, "dispatched", "ready", "active", "owned")
 const ended = (id: string) => row(id, "completed", "succeeded", "released", "released")
 const history = (count: number) => Array.from({ length: count }, (_, i) => ended(`old-${i}`))

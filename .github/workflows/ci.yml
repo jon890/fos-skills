@@ -88,6 +88,13 @@ jobs:
       - name: Check Oxfmt
         if: ${{ !cancelled() }}
         run: npx -y oxfmt@0.82.0 --check
+      - name: Check blank lines between functions
+        if: ${{ !cancelled() }}
+        run: |
+          npx -y oxlint@1.97.0 -c .oxlintrc.layout.json --deny-warnings || {
+            echo "::error::빈 줄 검사가 실패했다. 저장소 루트에서 고친다: npm ci --ignore-scripts && npx -y oxlint@1.97.0 -c .oxlintrc.layout.json --fix"
+            exit 1
+          }
       - name: Check commit emails
         # PR 이 더한 커밋만 본다. checkout 의 HEAD 는 합친 커밋이라 PR 브랜치의 끝을 따로 받는다.
         # 얕은 복제에서는 범위가 끊기므로 나머지 이력을 받되, tree:0 으로 파일 없이 커밋만 받는다

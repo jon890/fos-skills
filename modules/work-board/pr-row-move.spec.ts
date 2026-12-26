@@ -23,7 +23,9 @@ const row = (number: number, pr?: number) => ({
   prs: pr === undefined ? [] : [{ repo: "", number: pr, merged: true }],
   status: pr === undefined ? "계획 전" : "머지됨",
 })
+
 const design = (done: boolean) => ({ text: "1. 기능 technical-design", done })
+
 function move(item: Record<string, unknown>, number: number, pr: string, merged = true) {
   writeFileSync(file, JSON.stringify({ items: [{ id: "a", title: "항목", status: "doing", feature: "docs/features/a", details: [design(true)], ...item }] }))
   const done = transact(file, () => [{ kind: "pr-row", id: "a", number, move: pr, ...(merged ? { merged } : {}) }])

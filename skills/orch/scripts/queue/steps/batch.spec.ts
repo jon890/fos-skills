@@ -292,6 +292,7 @@ test("묶은 뒤 자기 CI 가 통과한 PR 을 혼자 머지할 PR 로 보고 �
   assert.equal(w.opened.length, 2, r.text)
   assert.doesNotMatch(r.stdout, /^STOP [12] /m)
 })
+
 const run = (id: number, status: string) => ({
   id,
   workflow_id: id,

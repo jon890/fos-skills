@@ -16,6 +16,7 @@ export type Field = (typeof FIELDS)[number]
 
 // 새로 적을 때 고르는 `대상`. 옛 파일과 옮긴 메모에는 `확인 필요` 도 있다
 export const TARGETS = ["core 스킬", "이 저장소"] as const
+
 export function isTarget(value: string): boolean {
   return [...TARGETS, "확인 필요"].includes(value as (typeof TARGETS)[number])
 }

@@ -211,6 +211,7 @@ const runOf = (row: Json): number | undefined => actionsIds(str(row.detailsUrl))
 
 // 실행 번호에서 바뀌지 않는 값(event 와 워크플로). 바뀌지 않으므로 공유 캐시(30초)를 쓴다. 읽지 못한 실행은 결과에 없다
 type Workflows = ReadonlyMap<number, { event: string; workflow: number }>
+
 function runFacts(state: StepState, head: string): Workflows {
   const facts = new Map<number, { event: string; workflow: number }>()
   for (const run of eventRuns(state, head)) if (typeof run.id === "number" && typeof run.workflow_id === "number") facts.set(run.id, { event: str(run.event), workflow: run.workflow_id })
@@ -295,6 +296,7 @@ export function restRollup(state: StepState, n: string, head: string, fresh: boo
 
 // 최근 커밋 count 개(옛 것부터). 마지막 커밋이 PR 의 HEAD 가 아니면 읽는 사이 바뀐 것이라 null 이다. GitHub 는 이 목록을 250개까지만 준다
 const COMMITS_MAX = 250
+
 function restCommits(state: StepState, n: string, pr: RestPr, count: number): { headRefOid: string; commits: { oid: string }[] } | null {
   const total = pr.commitCount ?? 0
   if (total < 1 || total > COMMITS_MAX) return null

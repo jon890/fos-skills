@@ -24,6 +24,7 @@ const URL_ORIGIN = "https://github.com/o/r.git"
 const GH = "fake-gh"
 
 const made: string[] = []
+
 export function cleanupRepos(): void {
   for (const dir of made.splice(0)) rmSync(dir, { recursive: true, force: true })
 }

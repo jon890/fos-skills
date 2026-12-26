@@ -13,12 +13,15 @@ import { linkedWorktree, repoGit } from "../../../tests/helpers/repo-git.ts"
 const refuse: Runner = (argv) => {
   throw new Error(`테스트는 프로세스를 띄우지 않는다: ${argv.join(" ")}`)
 }
+
 const answer = repoGit(refuse)
+
 const faked = <T>(action: () => T): T =>
   withGitExec(
     (args, opts) => answer(["git", ...args], { cwd: opts.cwd }),
     () => withRun(answer, action),
   )
+
 const shown = () => faked(() => windowBoard())
 const written = (repo: string) => faked(() => otherBoardNotice(repo, board(repo)))
 const launched = (repo: string, text: string) => faked(() => launchBoardNotice(repo, text))
@@ -27,20 +30,24 @@ const KEYS = ["ORCH_SESSION_ROOT", "ORCH_SESSION_ROOT_ID", "CLAUDE_CODE_SESSION_
 let root: string, home: string, main: string, other: string
 let saved: Record<string, string | undefined>
 const board = (repo: string) => join(repo, ".orch/board.json")
+
 function save(repo: string) {
   mkdirSync(join(repo, ".orch"), { recursive: true })
   writeFileSync(board(repo), JSON.stringify({ items: [] }))
 }
+
 function config(repo: string, text: string) {
   mkdirSync(join(repo, ".orch"), { recursive: true })
   writeFileSync(join(repo, ".orch/config.json"), text)
 }
+
 // 이 세션을 그 폴더에서 띄웠다
 function startedIn(dir: string) {
   process.env.ORCH_SESSION_ROOT = dir
   process.env.ORCH_SESSION_ROOT_ID = "s1"
   process.env.CLAUDE_CODE_SESSION_ID = "s1"
 }
+
 beforeEach(() => {
   saved = Object.fromEntries(KEYS.map((key) => [key, process.env[key]]))
   for (const key of KEYS) delete process.env[key]

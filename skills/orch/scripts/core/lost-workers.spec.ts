@@ -14,6 +14,7 @@ const recovered = (over: Json = {}): Json => ({
   projection: { stage: { worker: "abandoned", dispatch: "failed", detail: "terminal_missing" } },
   ...over,
 })
+
 const lostIds = (row: Json) => lostWorkers([row], new Set([row.dispatchId])).map(([id]) => id)
 
 describe("반납된 dispatch 의 끊김", () => {

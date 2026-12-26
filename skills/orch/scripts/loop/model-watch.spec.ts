@@ -59,6 +59,7 @@ function codexList(models: unknown[], code = 0): void {
 }
 
 const result = (code: number, stdout = "", stderr = ""): RunResult => ({ code, stdout, stderr, timedOut: false })
+
 const exec = (argv: string[], _opts: RunOptions = {}): RunResult => {
   calls.push(argv)
   if (argv[0] === process.env.CODEX_BIN) {
@@ -71,8 +72,10 @@ const exec = (argv: string[], _opts: RunOptions = {}): RunResult => {
   if (argv[0] === "git" && args[0] === "show") return originTable !== null && args[1] === `origin/main:${TABLE_PATH}` ? result(0, originTable) : result(128, "", "fatal: invalid object name\n")
   return repoGit((args) => result(127, "", `모르는 명령: ${args.join(" ")}\n`))(argv)
 }
+
 // 보드 위치는 work-board 가 git 으로 찾는다. git 을 띄우지 않고 `.git` 폴더로 정한다
 const boarded = <T>(action: () => T): T => withGitTop((cwd) => repoTop(cwd) ?? "", action)
+
 // 보드 파일을 둘 저장소. `.git` 폴더 하나로 git 저장소로 보이게 한다
 function boardRepo(): string {
   const dir = join(tmp, "boarded")

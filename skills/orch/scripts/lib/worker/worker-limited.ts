@@ -13,6 +13,7 @@ export const LIMIT_CHECK_MS = 60 * 60_000
 export const LIMIT_CHECK_TTL_MS = 24 * LIMIT_CHECK_MS
 // 한도 창은 길어야 일주일이다. 이보다 먼 시각은 잘못 읽은 것으로 보고 적지 않는다
 const UNTIL_MAX_MS = 8 * LIMIT_CHECK_TTL_MS
+
 function readLimited(): Limited | null {
   try {
     return parseLimited(JSON.parse(readFileSync(fileOf(), "utf8")))

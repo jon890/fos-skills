@@ -45,7 +45,22 @@ npx -y oxfmt@0.82.0 --check
 
 `node githooks/install.ts`로 훅을 걸면 커밋할 코드만 검사해요. PATH에 지정한 버전이 없으면 CI와 같은 `npx -y oxfmt@0.82.0`으로 돌리고, npx도 없을 때만 설치 방법을 한 줄로 안내하고 커밋을 계속해요.
 
-일괄 포맷 전의 수정 이력을 `git blame`에서 보려면 체크아웃마다 아래 설정을 한 번 실행해요.
+### 함수 사이의 빈 줄
+
+최상위의 함수 선언, 클래스, 여러 줄짜리 화살표 함수는 앞뒤를 한 줄 띄워요(사용자 결정 2026-12-26). 한 줄짜리 화살표 함수가 이어진 묶음, 한 함수의 오버로드 선언과 본문은 붙여 둬도 돼요. Oxfmt에는 빈 줄을 넣는 설정이 없어 Oxlint에 플러그인을 연결해 검사해요. 규칙과 제외할 폴더는 `.oxlintrc.layout.json`이 정해요.
+
+```bash
+npx -y oxlint@1.97.0 -c .oxlintrc.layout.json --fix             # 고친다
+npx -y oxlint@1.97.0 -c .oxlintrc.layout.json --deny-warnings   # CI와 같은 검사
+```
+
+두 명령 모두 `npm ci --ignore-scripts`로 의존을 설치한 체크아웃에서 돌아요. 커밋 훅은 스테이징된 파일만 검사하고, 어기면 고칠 명령을 보여요. 플러그인이 없으면 이유를 알리고 이 검사만 건너뛰어요.
+
+`modules/testkit/git-memory.ts`처럼 스킬에 복사본이 있는 파일이 바뀌었으면 `node scripts/repo-checks/sync-kit.ts`로 복사본을 맞춰요. 복사본 폴더는 검사에서 빠져 있어요.
+
+### 일괄 변경을 건너뛰는 git blame
+
+일괄 포맷과 빈 줄을 넣기 전의 수정 이력을 `git blame`에서 보려면 체크아웃마다 아래 설정을 한 번 실행해요.
 
 ```bash
 git config blame.ignoreRevsFile .git-blame-ignore-revs
@@ -146,7 +161,9 @@ node skills/orch/tests/fixtures/loop-order-run.ts
 
 ### CI
 
-CI 는 PR 과 main push 에서 돌아요. 각 shard 가 `node scripts/run-tests.ts --shard` 로 맡은 테스트를 돌려요. shard 는 `scripts/test-runner/shard-times.json` 의 파일별 시간으로 고르게 나눠요. 테스트를 옮겨 시간이 크게 바뀌면 `node scripts/test-runner/shard-times.ts` 로 이 파일을 다시 써요. 플러그인 테스트, 타입 검사, Oxlint와 Oxfmt 검사는 `Checks` job 이 shard 와 나란히 돌려요. `Tests` job 은 모든 shard 와 `Checks` 의 결과를 모아요.
+CI 는 PR 과 main push 에서 돌아요. 각 shard 가 `node scripts/run-tests.ts --shard` 로 맡은 테스트를 돌려요. shard 는 `scripts/test-runner/shard-times.json` 의 파일별 시간으로 고르게 나눠요. 테스트를 옮겨 시간이 크게 바뀌면 `node scripts/test-runner/shard-times.ts` 로 이 파일을 다시 써요.
+
+플러그인 테스트, 타입 검사, Oxlint, Oxfmt, 빈 줄 검사는 `Checks` job 이 shard 와 나란히 돌려요. `Tests` job 은 모든 shard 와 `Checks` 의 결과를 모아요.
 
 각 shard 는 파일별 시간이 든 `summary.txt` 를 `test-times-<shard>` artifact 로 14일 동안 올려요. orch 상주 루프가 설정 `test_times.workflow` 를 가진 저장소에서 이 기록을 모아 느린 테스트를 보드에 올려요. 느린 테스트를 줄일 때는 `orch test-times bench` 로 전후 시간을 재고, 빼거나 줄인 확인을 PR 본문에 적어요.
 

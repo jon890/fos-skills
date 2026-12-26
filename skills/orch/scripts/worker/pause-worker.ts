@@ -48,9 +48,11 @@ const pauseBody = (reason: string) =>
     "지금 하던 변경은 잃지 않게 커밋하고 멈춘다. 새 작업을 시작하거나 PR 을 열지 않는다. 완료 기준을 채우지 않은 채 worker_done 을 보내지 않는다.",
     "「일시 중지를 푼다」 는 메시지가 올 때까지 기다린다. 그 사이에 오는 CI, 충돌, 머지 알림은 재개 지시가 아니다.",
   ].join("\n")
+
 const UNPAUSE_BODY = "일시 중지를 푼다. 지시서의 남은 일을 이어서 한다.\n멈춘 사이에 온 CI, 충돌, 머지 알림이 있으면 그것부터 처리한다."
 
 const out = (line: string) => process.stdout.write(`${line}\n`)
+
 function usage(message: string, doc = PAUSE): number {
   process.stderr.write(`${usageError(doc, `pause-worker: ${message}`)}\n`)
   return 2
@@ -58,6 +60,7 @@ function usage(message: string, doc = PAUSE): number {
 
 // 갔는지 모르는 보내기의 출력에서 Orca 호출이 실패한 이유(send-to-worker.ts 의 deliverOrcaJson 이 적는 문구). 시간 초과처럼 답이 없으면 null 이다
 const ORCA_ANSWER = /^send-to-worker: orca orchestration send (?:이 실패했지만\((.+)\) 이미 반영됐을 수 있어|실패: (.+)$)/m
+
 function orcaAnswer(stdout: string): string | null {
   const found = ORCA_ANSWER.exec(stdout)
   return found && oneLine(found[1] ?? found[2])
