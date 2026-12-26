@@ -299,6 +299,16 @@ test("화면을 켜 둔 동안 새로 연 Codex 코디네이터도 목록을 다
   assert.deepEqual(inputs(reader), [100, 20])
 })
 
+test("목록을 훑은 뒤 지워진 Codex rollout 이 있어도 남은 코디네이터 세션을 센다", () => {
+  const day = codexDay()
+  writeFileSync(join(day, "rollout-a.jsonl"), lines(codexMeta(), codexCall(), codexCount(1, 100, 0, 10)))
+  writeFileSync(join(day, "rollout-b.jsonl"), lines(codexMeta(), codexCall(), codexCount(2, 20, 0, 1)))
+  const reader = createCoordinatorReader()
+  assert.deepEqual(inputs(reader), [100, 20])
+  rmSync(join(day, "rollout-b.jsonl"))
+  assert.ok(inputs(reader).includes(100))
+})
+
 test("Codex 를 읽다가 시간을 넘기면 기록 없음이 아니라 읽는 중이고 다음 부름에서 채운다", () => {
   writeFileSync(join(codexDay(), "rollout-a.jsonl"), lines(codexMeta(), codexCall(), codexCount(1, 100, 0, 10)))
   const reader = createCoordinatorReader()
