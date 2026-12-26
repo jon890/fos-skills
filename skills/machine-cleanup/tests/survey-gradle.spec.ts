@@ -1,10 +1,13 @@
 // survey_gradle 의 명령 경계 테스트. 임시 HOME 의 ~/.gradle 만 읽고 pgrep 은 가짜 실행 파일이다.
 
 import assert from "node:assert/strict"
-import { mkdirSync, rmSync, symlinkSync } from "node:fs"
+import { lstatSync, mkdirSync, rmSync, symlinkSync, utimesSync } from "node:fs"
 import { join } from "node:path"
 import { describe, test } from "node:test"
-import { Sandbox, write } from "./helpers.ts"
+import { buildCacheReport } from "../scripts/survey_gradle.ts"
+import { humanKb } from "../scripts/survey_system.ts"
+import { Sandbox, withUnreadable, write } from "./helpers.ts"
+import { withHost } from "./host.ts"
 
 function setup(daemons: string[] = []) {
   const box = new Sandbox("mc-", ["du"])
@@ -29,13 +32,13 @@ function setup(daemons: string[] = []) {
 const SIZE = "\\S+"
 
 describe("절 구성", () => {
-  test("네 절을 순서대로 내고 마지막 문장으로 끝난다", () => {
+  test("다섯 절을 순서대로 내고 마지막 문장으로 끝난다", () => {
     const { run } = setup()
     const done = run()
     assert.equal(done.code, 0, done.stderr)
     assert.equal(
       done.stdout,
-      "## wrapper 버전과 사용처\n\n## 캐시된 배포판과 크기\n\n## 실행 중 데몬 버전\n없음\n\n## 삭제 후보 (사용처도 데몬도 없는 버전)\n없음\n지워도 wrapper 가 필요할 때 다시 받는다.\n",
+      "## wrapper 버전과 사용처\n\n## 캐시된 배포판과 크기\n\n## 빌드 캐시\n없음\n\n## 실행 중 데몬 버전\n없음\n\n## 삭제 후보 (사용처도 데몬도 없는 버전)\n없음\n지워도 wrapper 가 필요할 때 다시 받는다.\n",
     )
   })
 
@@ -122,6 +125,35 @@ describe("캐시된 배포판", () => {
     const part = section(run().stdout, "캐시된 배포판과 크기")
     assert.ok(!part.includes("9.9.9"))
     assert.ok(part.includes("8.1.0"))
+  })
+})
+
+describe("빌드 캐시", () => {
+  test("크기와 7일 넘게 쓰지 않은 몫을 보이고, 삭제 명령에는 넣지 않는다", () => {
+    const { gradle, run, section } = setup()
+    const now = Date.now() / 1000
+    const entry = (name: string, size: number, atime: number, mtime: number) => {
+      const path = write(gradle(`caches/build-cache-1/${name}`), "x".repeat(size))
+      utimesSync(path, now - atime * 86400, now - mtime * 86400)
+      return lstatSync(path).blocks / 2
+    }
+    const old = entry("a", 40_000, 8, 8)
+    const read = entry("b", 20_000, 1, 30) // 만든 지 오래됐지만 어제 읽었다
+    const fresh = entry("c", 9_000, 6, 6)
+    const done = run()
+    assert.equal(
+      section(done.stdout, "빌드 캐시"),
+      `## 빌드 캐시\n${humanKb(old + read + fresh)} 중 7일 넘게 쓰지 않은 것 ${humanKb(old)}(파일 시각으로 어림)  ~/.gradle/caches/build-cache-1\n확인 필요: 도는 Gradle 빌드가 없을 때만 지운다. 지우면 다음 빌드가 느려질 뿐이다\n`,
+    )
+    assert.ok(!done.stdout.includes("rm -rf"), done.stdout)
+  })
+
+  test("읽지 못하거나 시간이 넘으면 확인하지 못함이다", () => {
+    const { gradle, dirs, run, section } = setup()
+    dirs("caches/build-cache-1")
+    const dir = gradle("caches/build-cache-1")
+    assert.ok(section(withUnreadable(dir, () => run()).stdout, "빌드 캐시").includes("확인하지 못함"))
+    assert.equal(withHost(() => buildCacheReport(dir, -1)).value, "확인하지 못함: -1초 안에 다 훑지 못했다\n")
   })
 })
 

@@ -5,14 +5,18 @@
 // 종료 코드: 0 조사 완료, 1 실행 중 데몬을 확인하지 못함. 이때는 삭제 후보와 명령을 내지 않는다.
 // 지워도 wrapper 가 필요할 때 다시 받는다.
 //
+// 「빌드 캐시」 절은 `~/.gradle/caches/build-cache-1` 의 크기와 7일 넘게 쓰지 않은 몫을 보인다. 삭제 후보와 명령에는 넣지 않는다.
+// Gradle 은 마지막 사용 시각을 자기 기록(`caches/journal-1`)에만 남긴다. 그 형식은 내부용이라 읽지 않고, 파일의 수정 시각과 읽은 시각 가운데 늦은 것으로 어림한다.
+//
 // 옛 셸 스크립트의 find, grep, sort 조합과 같은 결과를 낸다. 줄 정렬과 glob 순서는 바이트(UTF-8) 순서다.
 // 사용처와 데몬 목록에 있는지는 글자가 같은지로 본다(옛 `grep -x` 는 버전의 점을 아무 글자로 읽었다).
 // 사용처가 없는 dists 폴더(버전 이름을 읽지 못한 것)는 후보로 올리지 않는다. 옛 스크립트는 그런 폴더가 있으면
 // 버전이 빈 후보가 되어 `~/.gradle/caches/` 와 `~/.gradle/daemon/` 전체를 지우는 줄을 냈다.
 
-import { readdirSync, readFileSync } from "node:fs"
-import { isMain, ljust, runText, write } from "./io.ts"
-import { expanduser, isDir, isSymlink, osJoin } from "./pylike.ts"
+import { lstatSync, readdirSync, readFileSync } from "node:fs"
+import { clock, isMain, ljust, runText, write } from "./io.ts"
+import { expanduser, isDir, isSymlink, osJoin, pyTime } from "./pylike.ts"
+import { humanKb } from "./survey_system.ts"
 
 // 홈은 부를 때 읽는다. 테스트가 main 을 같은 프로세스에서 HOME 을 바꿔 가며 부른다
 const home = (): string => expanduser("~")
@@ -20,6 +24,9 @@ const gradleDir = (): string => osJoin(home(), ".gradle")
 const PRUNE = new Set(["node_modules", "worktrees", ".orca-worktree-trash"])
 const WRAPPER_SUFFIX = "/gradle/wrapper/gradle-wrapper.properties"
 const MAX_DEPTH = 6
+// Gradle 이 쓰지 않은 빌드 캐시 항목을 스스로 지우는 기본 일수와 같다
+const BUILD_CACHE_DAYS = 7
+export const BUILD_CACHE_LIMIT_SEC = 120
 
 const byteCompare = (a: string, b: string) => Buffer.compare(Buffer.from(a), Buffer.from(b))
 const versionIn = (text: string): string | undefined => /[0-9]+(?:\.[0-9]+)+/.exec(text)?.[0]
@@ -92,6 +99,28 @@ function subdirs(parent: string): string[] {
   }
 }
 
+// 빌드 캐시 절의 본문. 항목은 폴더 바로 아래의 파일이다
+export function buildCacheReport(dir: string, limitSec = BUILD_CACHE_LIMIT_SEC): string {
+  if (!isDir(dir)) return "없음\n"
+  const deadline = clock() + limitSec
+  const cutoff = pyTime() - BUILD_CACHE_DAYS * 86400
+  let total = 0
+  let old = 0
+  try {
+    for (const name of readdirSync(dir)) {
+      if (clock() > deadline) return `확인하지 못함: ${limitSec}초 안에 다 훑지 못했다\n`
+      const st = lstatSync(osJoin(dir, name), { throwIfNoEntry: false })
+      if (!st?.isFile()) continue
+      const kb = (st.blocks * 512) / 1024
+      total += kb
+      if (Math.max(st.mtimeMs, st.atimeMs) / 1000 < cutoff) old += kb
+    }
+  } catch (error) {
+    return `확인하지 못함: ${(error as Error).message}\n`
+  }
+  return `${humanKb(total)} 중 ${BUILD_CACHE_DAYS}일 넘게 쓰지 않은 것 ${humanKb(old)}(파일 시각으로 어림)  ${tilde(dir)}\n확인 필요: 도는 Gradle 빌드가 없을 때만 지운다. 지우면 다음 빌드가 느려질 뿐이다\n`
+}
+
 export function main(argv: string[]): number {
   const roots = argv.length ? argv : [osJoin(home(), "projects"), osJoin(home(), "personal")]
   const used: string[] = []
@@ -144,6 +173,8 @@ export function main(argv: string[]): number {
     const daemon = duSize(isDir(osJoin(gradleDir(), `daemon/${v}`)) ? [osJoin(gradleDir(), `daemon/${v}`)] : []) ?? "-"
     write(1, `${ljust(v, 8)} dists ${ljust(dists, 7)} caches ${ljust(caches, 7)} daemon ${ljust(daemon, 7)}\n`)
   }
+
+  write(1, `\n## 빌드 캐시\n${buildCacheReport(osJoin(gradleDir(), "caches/build-cache-1"))}`)
 
   write(1, "\n## 실행 중 데몬 버전\n")
   const running = new Set<string>()

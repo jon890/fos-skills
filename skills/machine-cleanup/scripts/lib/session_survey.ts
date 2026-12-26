@@ -29,6 +29,7 @@ import {
 // 공식 설치본의 실행 파일은 이름이 버전 번호다(`~/.local/share/claude/versions/2.1.3`)
 const CLAUDE_VERSION_RE = /\/claude\/versions\/[^/ ]+$/
 const AGENT_SCRIPT_RE = /(?:^|\/)(?:claude|codex)(?:\.[cm]?js)?$|\/@anthropic-ai\/claude-code\/[^ ]+$|\/@openai\/codex\/[^ ]+$/
+const CLAUDE_SCRIPT_RE = /(?:^|\/)claude(?:\.[cm]?js)?$|\/@anthropic-ai\/claude-(?:code|agent-sdk)\/[^ ]+$/
 const JS_RUNTIME_RE = /^(?:node|nodejs|bun)\d*$/
 // 값을 다음 단어로 받는 node 옵션
 const RUNTIME_VALUE_OPTIONS = new Set(["-r", "--require", "--import", "--loader", "--experimental-loader", "-C", "--conditions"])
@@ -113,16 +114,21 @@ function pathEnd(words: string[], start: number, test: (path: string) => boolean
   return -1
 }
 
-// 실행 파일이나 node, bun 이 돌리는 스크립트가 claude 또는 codex 인 프로세스인가. 알아보지 못하면 세션을 helper 로 보고 끝낼 수 있다
-export function isAgent(command: string): boolean {
-  if (!/claude|codex/.test(command)) return false
+// 실행 파일이 exe 에 맞거나, node, bun 이 돌리는 스크립트가 script 에 맞는 명령줄인가
+function runsProgram(command: string, exe: (path: string) => boolean, script: RegExp): boolean {
   const words = command.trim().split(" ")
-  if (pathEnd(words, 0, isAgentPath) >= 0) return true
+  if (pathEnd(words, 0, exe) >= 0) return true
   let at = pathEnd(words, 0, (p) => JS_RUNTIME_RE.test(basename(p)))
   if (at < 0) return false
   for (at += 1; words[at]?.startsWith("-"); at++) if (RUNTIME_VALUE_OPTIONS.has(words[at])) at++
-  return at < words.length && pathEnd(words, at, (p) => AGENT_SCRIPT_RE.test(p)) >= 0
+  return at < words.length && pathEnd(words, at, (p) => script.test(p)) >= 0
 }
+
+// 실행 파일이나 node, bun 이 돌리는 스크립트가 claude 또는 codex 인 프로세스인가. 알아보지 못하면 세션을 helper 로 보고 끝낼 수 있다
+export const isAgent = (command: string): boolean => /claude|codex/.test(command) && runsProgram(command, isAgentPath, AGENT_SCRIPT_RE)
+
+// claude 만. Agent SDK 가 띄운 세션도 든다
+export const isClaude = (command: string): boolean => command.includes("claude") && runsProgram(command, isClaudePath, CLAUDE_SCRIPT_RE)
 
 // pid 의 자손 가운데 에이전트 세션의 PID. 부모(터미널의 login 등)를 끝내면 그 아래 세션도 끝난다
 export function agentDescendants(pid: number, rows: { pid: number; ppid: number; command: string }[]): number[] {

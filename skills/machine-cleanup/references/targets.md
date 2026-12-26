@@ -192,6 +192,39 @@ node "$SKILL_DIR/scripts/docker_cleanup.ts" --runtime "$RUNTIME" --apply "$RUNTI
 사용자가 승인한 뒤 출력 끝의 「승인 뒤 돌릴 명령」 줄을 그대로 돌린다. glob 반복문으로 바꿔 쓰지 않는다. 사용자가 승인한 목록과 실행 명령이 같아야 한다.
 종료 코드 1 이면 실행 중 데몬을 확인하지 못한 것이다. Gradle 은 정리하지 않고 보고에 적는다.
 
+### 빌드 캐시
+
+`survey_gradle.ts` 의 「빌드 캐시」 절이 `~/.gradle/caches/build-cache-1` 의 크기와 7일 넘게 쓰지 않은 몫을 보인다. 버전 정리와 다른 묶음으로 묻는다.
+
+| 대상 | 등급 | 이유 |
+| --- | --- | --- |
+| `~/.gradle/caches/build-cache-1` | 확인 필요 | 도는 Gradle 빌드가 없을 때만 지운다. 지우면 다음 빌드가 느려질 뿐이고 Gradle 이 다시 채운다 |
+
+- 승인 질문에 전체 크기와 7일 넘게 쓰지 않은 몫을 함께 적는다. 뒤의 값은 파일 시각으로 어림한 것이라 약속하지 않는다.
+- Gradle 은 쓰지 않은 항목을 기본 7일 뒤 스스로 지운다. 7일 넘은 몫이 작으면 지워도 곧 다시 차므로, 아래 「보관 일수 줄이기」 를 먼저 권한다.
+
+승인 뒤 도는 빌드가 있는지 본다.
+
+```bash
+pgrep -fl 'Gradle(Daemon|Main|WorkerMain)|gradle-wrapper[.]jar'
+```
+
+위 명령이 한 줄이라도 내면 지우지 않고 보고에 적는다. 쉬고 있는 데몬도 보이지만 빌드 중인 것과 구분할 수 없다. 아무것도 내지 않고 종료 코드 1 일 때만 아래를 돌린다.
+
+```bash
+rm -rf "${HOME:?}/.gradle/caches/build-cache-1"
+```
+
+**보관 일수 줄이기.** Gradle 8.8 이상에서 `~/.gradle/init.d/cache-settings.gradle.kts` 에 아래처럼 적으면 5일로 준다. 프로젝트의 설정 파일에서는 바꿀 수 없다. 사용자의 설정이라 스킬이 쓰지 않고 안내만 한다. [Gradle 공식 문서](https://docs.gradle.org/current/userguide/directory_layout.html#dir:gradle_user_home:configure_cache_cleanup)
+
+```kotlin
+beforeSettings {
+    caches {
+        buildCache.setRemoveUnusedEntriesAfterDays(5)
+    }
+}
+```
+
 ## 프로젝트 산출물
 
 더 이상 쓰지 않는 프로젝트(`(deprecated)` 같은 표시)의 `node_modules`, `build`, `.gradle`, `.next` 는 소스를 남기고 지운다. 확인 필요 등급이고, 프로젝트 단위로 사용자에게 묻는다.
@@ -202,6 +235,32 @@ node "$SKILL_DIR/scripts/survey_artifacts.ts" --json-out "$ARTIFACTS" "$PROJECT"
 node "$SKILL_DIR/scripts/delete_artifacts.ts" "$ARTIFACTS"             # dry-run
 node "$SKILL_DIR/scripts/delete_artifacts.ts" "$ARTIFACTS" --apply
 ```
+
+## 끝난 세션의 임시 폴더
+
+Claude Code 는 세션마다 `/private/tmp/claude-<uid>` 아래에 임시 폴더를 만들고 세션이 끝나도 지우지 않는다. 에이전트가 만든 저장소 사본과 빌드 결과가 남아 커진다.
+
+| 대상 | 등급 | 정리 |
+| --- | --- | --- |
+| `survey_agent_tmp.ts` 가 `[후보]` 로 낸 폴더 | 확인 필요 | 아래 명령으로 지운다. 그 세션을 이어서 열어도 임시 파일은 되살아나지 않는다 |
+| `[유지]` 로 낸 폴더 | 유지 | 지금 세션이거나 살아 있는 세션이거나, 쓰는 프로세스가 있거나, 하루 안에 바뀌었거나, 확인하지 못했다. 이유가 줄 끝에 있다 |
+| 「모르는 모양」 절의 항목 | 유지 | 무엇인지 확인되지 않은 배치다. 크기만 보고하고 지우지 않는다 |
+
+- 승인 질문에 폴더마다 경로, 크기, 마지막으로 바뀐 시각을 적는다. 폴더가 많으면 큰 것부터 적고 나머지는 개수와 합계로 적는다. 안의 저장소 사본에 커밋하거나 push 하지 않은 변경이 있으면 함께 사라진다는 점도 적는다. 일부만 승인받았으면 `--path` 로 그 경로만 넘긴다.
+- 조사와 삭제 모두 쓰는 프로세스를 `ps` 와 `lsof` 로 확인하지 못하면 종료 코드 1 로 끝나고 후보를 만들거나 지우지 않는다.
+- 세션 번호로 살아 있는 세션을 찾는 공식 명령은 없다. 스크립트는 Claude Code 가 `~/.claude/sessions` 에 남기는 실행 중 세션 기록과, 세션 id 로 계산한 번호를 쓴다. 둘 다 공식 문서에 없는 내부 형식이다. 지금 세션으로 번호 계산이 맞는지 먼저 확인하고, 맞지 않으면 번호 폴더(`s/<번호>`)를 모두 남긴다.
+- 「세션을 알 수 없는 claude 프로세스가 있다」 로 모두 남았으면 그 PID 와 `ps -o command= -p "$PID"` 로 본 명령을 보고에 적는다. 다른 설정 폴더로 띄웠거나, 기록을 남기지 않는 버전이거나, `claude mcp serve` 처럼 대화 세션이 아닌 실행이라 어느 폴더를 쓰는지 알 수 없다. 스킬이 그 프로세스를 끝내지 않고, 사용자가 닫은 뒤 다시 조사한다.
+- 폴더의 크기를 정한 시간 안에 다 재지 못하면 확인하지 못한 것으로 남긴다.
+
+`$AGENT_TMP` 는 `survey_agent_tmp.ts --json-out "$AGENT_TMP"` 가 쓴 후보 파일이다.
+
+```bash
+node "$SKILL_DIR/scripts/delete_agent_tmp.ts" "$AGENT_TMP"             # dry-run
+node "$SKILL_DIR/scripts/delete_agent_tmp.ts" "$AGENT_TMP" --apply
+node "$SKILL_DIR/scripts/delete_agent_tmp.ts" "$AGENT_TMP" --apply --path "$DIR"   # 일부만 승인받았을 때
+```
+
+지우기 직전에 폴더마다 조건을 다시 확인하므로, 조사 뒤 다시 쓰기 시작한 폴더는 `[유지]` 로 남는다. 이유를 보고에 적는다.
 
 ## 대화 기록과 계정
 
