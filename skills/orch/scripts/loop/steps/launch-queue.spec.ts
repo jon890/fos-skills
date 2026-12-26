@@ -35,7 +35,7 @@ import { launchHistory, recordHistory } from "../../lib/launch/launch-history.ts
 import { readLaunch, recordLaunch } from "../../lib/launch/launched.ts"
 import { launchInProcess } from "../../../tests/helpers/launch-worker-inproc.ts"
 import { inProcess } from "../../../tests/helpers/in-process.ts"
-import { loopCall } from "../../../tests/helpers/loop-inproc.ts"
+import { loopCall, QUIET_DISK } from "../../../tests/helpers/loop-inproc.ts"
 import { unknownFlag } from "../../../tests/helpers/orca-flags.ts"
 import { inprocAsyncRunner } from "../../../tests/fixtures/orch-script-inproc.ts"
 import { main as orch } from "../../../bin/orch.ts"
@@ -61,6 +61,7 @@ beforeEach(() => {
   mkdirSync(other)
   process.env.ORCH_MACHINE_DIR = join(root, "machine")
   process.env.ORCH_MACHINE_CONFIG = join(root, "machine.json")
+  writeFileSync(process.env.ORCH_MACHINE_CONFIG, JSON.stringify(QUIET_DISK))
   process.env.ORCH_CAPACITY_FORCE = "memory"
   process.env.GIT_CEILING_DIRECTORIES = root
   delete process.env.ORCH_DIR
