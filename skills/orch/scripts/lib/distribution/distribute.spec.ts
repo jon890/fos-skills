@@ -9,7 +9,7 @@ import { ISSUE } from "../../../tests/helpers/claims-data.ts"
 import { B, box, enqueue, ghState, handoff, items, kinds, ledger, MIN, onMac, patchGh, reserve, setItems, T0, tick, waits, world } from "../../../tests/helpers/distribute-tick-world.ts"
 import type { Mac, World } from "../../../tests/helpers/distribute-tick-world.ts"
 import { github, withGitHub, type GitHubPort } from "../github/port.ts"
-import { closeLedgerRows, distributeTick } from "./distribute.ts"
+import { closeLedgerRows, distributeTick, rebuildLedger } from "./distribute.ts"
 import { editLedger } from "./handoff-ledger.ts"
 import { formatReturnFailed, handoffDir, readRecords, removeRecord, writeRecord, type HandoffRecord } from "./handoff-records.ts"
 
@@ -113,6 +113,21 @@ test("인계 기록을 읽지 못하면 넘겨 둔 기능을 기록이 없어졌
   assert.equal(await onMac(w.a, () => closeLedgerRows(T0 + 24 * 60 * MIN, w.a.repo)), 0)
   assert.deepEqual(ledger(w.a), before, "끝내면 상한보다 많이 넘긴다")
   assert.equal(before.length, 2)
+})
+
+test("처음 적은 시각이 없는 옛 기록으로도 장부의 줄을 다시 만들고, 마지막에 고친 시각을 넘긴 시각으로 적는다", async () => {
+  const w = world()
+  ok(await handoff(w.a, "feat-a", "--on", B.environment, "--summary", "사람이 직접 넘긴다."))
+  await onMac(w.a, () => {
+    const [{ recordedAt: _, ...old }] = readRecords(w.a.repo)
+    handoffDir(w.a.repo).write((dir) => writeFileSync(join(dir, `${old.id}.json`), JSON.stringify({ ...old, updatedAt: "2026-12-01T00:00:00.000Z" })))
+    rmSync(join(w.a.machine, "distribute"), { recursive: true })
+    rebuildLedger(w.a.repo)
+  })
+  assert.deepEqual(
+    ledger(w.a).map((row) => [row.item, row.recordedAt]),
+    [["feat-a", "2026-12-01T00:00:00.000Z"]],
+  )
 })
 
 describe("넘기지 않는 조건", () => {
