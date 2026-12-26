@@ -128,6 +128,9 @@ const DENIED: Record<string, string[]> = {
     "stdbuf -oL gh run watch 5",
     "stdbuf -o L gh run watch 5",
     "while true; do setsid -f gh pr checks 27; sleep 30; done",
+    "timeout 600 $X gh run watch 5",
+    "ionice -c 3 gh run watch 5",
+    "/usr/bin/time -o t.txt gh run watch 5",
   ],
   "gh 의 watch 에 간격을 적지 않으면 기본값으로 보고 막는다": [
     "gh pr checks 27 --watch",

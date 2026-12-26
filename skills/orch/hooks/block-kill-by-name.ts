@@ -10,8 +10,7 @@
 //     따옴표 안의 글, 주석, heredoc 본문, 다른 명령의 인자(`rg pkill`), `case` 의 패턴은 실행되지 않으므로 막지 않는다. 목록만 보는 `pgrep` 도 막지 않는다.
 //
 // 판정하지 못하는 것: 스크립트 파일 안의 호출, xargs, find -exec, eval, 변수에 든 명령, 셸에 넘기는 heredoc 본문,
-//     `((` 로 시작하는 겹친 괄호 안, `${x:-$( )}` 안, 값을 따로 받는 sudo 옵션(`-u`, `-g` 제외) 뒤의 명령,
-//     다른 실행 도구가 감싼 setsid. `case` 의 `(pkill)` 과 따옴표 친 패턴은 실행되지 않아도 막는다.
+//     `((` 로 시작하는 겹친 괄호 안, `${x:-$( )}` 안, 값을 따로 받는 sudo 옵션(`-u`, `-g` 제외) 뒤의 명령. `case` 의 `(pkill)` 과 따옴표 친 패턴은 실행되지 않아도 막는다.
 // 무심코 부르는 것을 막는 장치이고 보안 경계가 아니다.
 
 import { closedChain, commandAt, layers, Lexer, programName, Scripts, type Word } from "./block-unqueued-heavy.ts"

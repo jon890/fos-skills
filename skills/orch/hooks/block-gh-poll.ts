@@ -106,19 +106,16 @@ function sleepSeconds(args: string[]): number {
   return Math.max(1, total)
 }
 
-// 실행 도구를 벗긴 안쪽 명령과 `sh -c` 의 글. layers 가 모르는 setsid, stdbuf 와 `timeout "$T"` 의 시간 값도 벗긴다
+// 실행 도구를 벗긴 안쪽 명령과 `sh -c` 의 글. layers 가 명령으로 보는 `timeout 600 $X gh ...` 의 `$X` 도 벗긴다
 function innermost(words: Word[], from: number): { words: Word[]; script: Word | null } {
   let at = from
   for (;;) {
     const { starts, script } = layers(words, at)
     const last = starts.at(-1)
     if (last === undefined) return { words: [], script }
-    const wrapper = /^(?:setsid|stdbuf)$/.test(programName(words[last].text))
-    const duration = words[last].text.startsWith("$") && starts.length > 1 && /^g?timeout$/.test(programName(words[starts[starts.length - 2]].text))
-    if (script !== null || (!wrapper && !duration)) return { words: words.slice(last), script }
-    // `stdbuf -o L` 은 옵션의 값을 띄어 쓴다
+    const prefix = words[last].text.startsWith("$") && starts.length > 1 && /^g?timeout$/.test(programName(words[starts[starts.length - 2]].text))
+    if (script !== null || !prefix) return { words: words.slice(last), script }
     at = last + 1
-    while (at < words.length && (words[at].text.startsWith("-") || /^-[ioe]$/.test(words[at - 1].text))) at++
   }
 }
 
