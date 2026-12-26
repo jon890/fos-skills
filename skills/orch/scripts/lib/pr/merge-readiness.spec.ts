@@ -1258,3 +1258,25 @@ test("리뷰 한도의 확인 댓글은 쓰기 권한이 있는 사람이 지금
   assert.deepEqual(await judge(confirmed, undefined, "read"), ["review-quota-unconfirmed"])
   assert.deepEqual(await judge(confirmed, { __typename: "Bot", login: "helper-bot" }), ["review-quota-unconfirmed"], "봇이 옮겨 적은 표지다")
 })
+
+test("체크와 충돌 여부 조회는 정한 횟수만큼만 되풀이하고, 충돌 계산이 끝나지 않았으면 다시 읽은 값으로 판정한다", async (t) => {
+  const repo = setup(t)
+  const judge = async (only: "ci" | "conflict", change: (memory: MemoryGitHub) => void) => {
+    const memory = github({ mergeable: "UNKNOWN", statusCheckRollup: [{ name: "Build", status: "COMPLETED", conclusion: "SUCCESS" }] })
+    change(memory)
+    const naps: number[] = []
+    const nap = async (seconds: number) => {
+      // 끝없이 되풀이하면 여기서 끊는다
+      if (naps.push(seconds) > 9) throw new Error("조회를 끝없이 되풀이한다")
+    }
+    const got = await readiness(memory, gitOnly(), () => checkReadiness(target(repo), { scope: "full", only: [only] }, { retries: 2, retrySeconds: 5, nap }))
+    return [got.reasons.map((r) => r.kind), naps]
+  }
+  const failing = (method: "pulls.view" | "checks.rollup") => (memory: MemoryGitHub) => {
+    for (let i = 0; i < 20; i++) memory.failNext(method, { kind: "exit", code: 1, stderr: "HTTP 502" })
+  }
+  assert.deepEqual(await judge("conflict", failing("pulls.view")), [["mergeable"], [5]])
+  assert.deepEqual(await judge("ci", failing("checks.rollup")), [["lookup", "ci"], [5]])
+  assert.deepEqual(await judge("conflict", (memory) => memory.onCall("pulls.view", 3, (state) => (state.prs["7"].mergeable = "MERGEABLE"))), [[], [20, 20]])
+  assert.deepEqual(await judge("ci", (memory) => memory.failNext("checks.rollup", { kind: "exit", code: 1, stderr: "HTTP 502" })), [[], [5]])
+})

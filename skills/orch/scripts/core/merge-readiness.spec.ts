@@ -1256,11 +1256,10 @@ test("공개 지식 검사는 루프의 물음에도 걸리고 준비됨을 막�
   assert.deepEqual([judged.reasons.map((r) => r.code), blocksReady(judged)], [["public-knowledge"], true])
 })
 
-test("비공개 낱말이 남은 PR 은 준비됨을 막는다", () => {
-  const judged = judgeReadiness(snap({ privateWords: { ok: true, value: { findings: "PR 본문 1번째 줄", failed: [] } } }), { ...policy, privateWords: true }, full)
-  assert.deepEqual([judged.reasons.map((r) => r.code), blocksReady(judged)], [["private"], true])
+test("비공개 낱말은 머지를 판정할 때만 보고 루프의 물음에서는 댓글을 읽지 않는다", () => {
+  const need = (scope: ReadinessAsk["scope"]) => judgeReadiness(snap({ privateWords: undefined }), { ...policy, privateWords: true }, { scope }).need
+  assert.deepEqual([need("full"), need("light")], [["privateWords"], []])
 })
-
 test("Draft 라서 리뷰가 없는 이유에 준비됨을 막는 이유가 섞이면 준비됨을 막는다", () => {
   const review = { trustedBots: null, checks: ["Review"] } as unknown as ReadinessPolicy["review"]
   const facts: FactValues = { reviewRollup: { ok: true, value: [], head: HEAD }, inheritedReviewQuota: { ok: true, value: [] }, threads: { ok: true, value: "1" } }
