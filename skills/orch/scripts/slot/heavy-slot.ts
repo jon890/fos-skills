@@ -101,7 +101,8 @@
 //        heavy.require_slot 이 있는 저장소에서는 줄바꿈, `&`, 명령 치환에서도 나누고, 옵션이 섞인 셸 호출의 본문도 본다
 //        조각이 `nohup`, `timeout 600`, `/usr/bin/time -o t.txt`, `sh 파일` 처럼 다른 명령을 띄우면 안쪽 명령도 조각으로 본다(core/shell-args.ts 의 layers).
 //        감싼 글도 그대로 본다. 안쪽 조각은 exclusive, normal, weights, memory_gb 에만 대고 light 에는 대지 않는다. 감싸서 부른 명령이 전보다 가벼워지지 않게 한다
-//        `bash -c` 의 글에서 안쪽을 찾을 때는 따옴표, 줄 이음, 명령 치환 안에서 나누지 않은 조각도 본다. 도구의 옵션 값에 `|` 가 있어도 안쪽을 찾으려는 것이다
+//        `bash -c` 의 글에서 안쪽을 찾을 때는 따옴표와 명령 치환을 한 덩이로 읽어 나눈 조각과, 명령 치환 안의 조각도 본다(core/shell-args.ts 의 splitShell).
+//        도구의 옵션 값에 `|` 가 있어도 안쪽을 찾으려는 것이다. heredoc 본문의 짝이 없는 따옴표나 `$( )` 안 `case` 패턴의 `)` 가 있으면 이 조각을 잘못 나눠 안쪽을 놓칠 수 있다
 //     3. 조각 하나라도 heavy.exclusive 에 맞으면 exclusive. 모든 자리가 빌 때 혼자 실행한다
 //     4. 아니면 조각 하나라도 heavy.normal 에 맞으면 normal
 //     5. 아니면 모든 조각이 heavy.light 의 정규식 가운데 하나에 맞을 때만 light. 대기열을 거치지 않고 바로 실행한다
@@ -152,7 +153,7 @@ import { real, realPath } from "../lib/fs.ts"
 import { defaultBase, git } from "../lib/git.ts"
 import { readState, stateFile } from "../lib/state-layout.ts"
 import { execCommand, killGroup, run, scriptCommand, signalCode } from "../lib/proc.ts"
-import { layers, shellCall } from "../core/shell-args.ts"
+import { layers, shellCall, shellWords, splitShell } from "../core/shell-args.ts"
 import { scriptPath } from "../lib/commands.ts"
 import { writeFileAtomic } from "../../../../modules/kit/atomic-write.ts"
 import { locked as lockedFile } from "../lib/flock.ts"
@@ -250,46 +251,30 @@ function partsFor(argv: string[], heavy: Heavy): string[] {
 // light 를 가릴 때는 쓰지 않는다. 훅과 달리 여기서는 안쪽이 가벼워도 감싼 명령을 가볍게 보지 않는다
 function partsWithInner(argv: string[], heavy: Heavy): string[] {
   const deep = heavy.require_slot.length > 0
-  return layers(argv.map((text) => ({ text }))).starts.flatMap((at) => withScript(argv.slice(at), deep))
+  // 이미 본 조각. 같은 조각을 두 번 따라가면 겹친 `nice bash -c` 의 시간이 겹마다 두 배가 된다
+  const seen = new Set<string>()
+  return layers(argv.map((text) => ({ text }))).starts.flatMap((at) => [...parts(argv.slice(at), deep), ...innerOfScript(argv.slice(at), deep, seen)])
 }
 
-// 명령의 조각과, 그것이 셸 호출이면 글 안의 조각마다 실행 도구를 벗긴 안쪽
-function withScript(argv: string[], deep: boolean): string[] {
-  const text = shellText(argv, deep)
-  // 두 방법으로 나눈 조각은 대개 같다. 같은 조각을 두 번 보면 겹친 `nice bash -c` 의 시간이 겹마다 두 배가 된다
-  const inner = text === null ? [] : [...new Set([...split(text, deep), ...splitCommands(text, deep)])]
-  return [...parts(argv, deep), ...inner.flatMap((part) => innerOf(part, deep))]
+// 셸 호출이면 그 글에서 실행 도구로 감싼 명령의 안쪽. 셸 호출이 아니면 없다.
+// deep 이 아닌 저장소에서 `bash -lc` 는 글을 꺼내지 않고 통째로 나누므로(parts) 여기서도 그 글을 쓴다
+function innerOfScript(argv: string[], deep: boolean, seen: Set<string>): string[] {
+  const text = scriptOf(argv, deep) ?? (shellCall(argv)?.inline ? argv.join(" ") : null)
+  return text === null ? [] : [...split(text, deep), ...splitShell(text, separator(deep))].flatMap((part) => innerOf(part, deep, seen))
 }
 
-// 셸 호출이면 parts 가 나누는 글, 아니면 null. deep 이 아닌 저장소에서 `bash -lc` 는 글을 꺼내지 않고 통째로 나누므로 여기서도 그 글을 쓴다
-const shellText = (argv: string[], deep: boolean) => scriptOf(argv, deep) ?? (shellCall(argv)?.inline ? argv.join(" ") : null)
-
-// 셸 글의 조각 하나에서 실행 도구를 벗긴 안쪽. 따옴표는 도구를 읽을 때만 풀고, 정규식에는 다른 조각처럼 원문을 댄다
-function innerOf(part: string, deep: boolean): string[] {
-  const words = wordsOf(part)
-  return layers(words)
-    .starts.slice(1)
-    .flatMap((at) => {
-      const argv = words.slice(at).map(({ text }) => text)
-      return [unwrap(part.slice(words[at].start).trim()), ...(shellText(argv, deep) === null ? [] : withScript(argv, deep))]
-    })
-}
-
-// 셸이 한 덩이로 읽는 글. 백슬래시 뒤의 글자, 따옴표, 명령 치환이다. 치환 안의 괄호는 한 겹까지 읽는다
-const UNIT = String.raw`\\[^]|"(?:\\[^]|[^"\\])*"|'[^']*'|\$\((?:[^()]|\([^()]*\))*\)`
-
-// split 과 같은 자리에서 나누되 덩이 안에서는 나누지 않는다. `time -f "%e|%M" 명령` 의 도구와 안쪽 명령이 갈라지지 않게 한다
-function splitCommands(text: string, deep: boolean): string[] {
-  const cuts = Array.from(text.matchAll(new RegExp(`${UNIT}|(${separator(deep).source})`, "g"))).filter((found) => found[1] !== undefined)
-  return [...cuts, null].map((cut, i) => text.slice(i === 0 ? 0 : cuts[i - 1].index + cuts[i - 1][0].length, cut?.index)).filter((part) => part.trim())
-}
-
-// 셸 글을 낱말로 나눈다. 괄호와 줄 이음은 구분 글자로 본다. 조각으로 나누며 짝을 잃은 따옴표는 버린다
-function wordsOf(text: string): { text: string; start: number }[] {
-  return Array.from(text.matchAll(new RegExp(String.raw`(?:(?!\\\n)(?:${UNIT})|[^\s()\\])+`, "g")), (found) => ({
-    start: found.index,
-    text: found[0].replace(/\\([^])|"((?:\\[^]|[^"\\])*)"|'([^']*)'|["']/g, (_, escaped = "", double = "", single = "") => escaped + double.replace(/\\(["\\$`])/g, "$1") + single),
-  }))
+// 셸 글의 조각 하나에서 실행 도구를 벗긴 안쪽. 따옴표는 도구를 읽을 때만 풀고, 정규식에는 다른 조각처럼 원문을 댄다.
+// 감싸지 않은 셸 호출(첫 칸)은 전처럼 조각으로 보지 않고, 그 글 안에서 감싼 명령만 찾는다
+function innerOf(part: string, deep: boolean, seen: Set<string>): string[] {
+  if (seen.has(part)) return []
+  seen.add(part)
+  const words = shellWords(part)
+  return layers(words).starts.flatMap((at, layer) => {
+    const argv = words.slice(at).map(({ text }) => text)
+    const inner = innerOfScript(argv, deep, seen)
+    if (layer === 0) return inner
+    return [unwrap(part.slice(words[at].start).trim()), ...(shellCall(argv)?.inline ? parts(argv, deep) : []), ...inner]
+  })
 }
 
 // 맥 공용 대기열에서 이 명령이 쓰는 자리 수. 조각마다 heavy.weights 에 맞는 값 가운데 가장 큰 값, 없으면 1 이다.

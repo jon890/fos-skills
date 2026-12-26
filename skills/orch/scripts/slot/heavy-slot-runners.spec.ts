@@ -63,13 +63,42 @@ describe("실행 도구로 감싼 명령", () => {
         "timeout $(cat t.txt) ./gradlew test",
         "timeout $((60 * 10)) ./gradlew test",
         "echo don't; nice ./gradlew test",
+        "env A=$'it\\'s; b' ./gradlew test",
+        "timeout `cat t` ./gradlew test",
+        'timeout "`cat t`" ./gradlew test',
+        "timeout $(( (1+2) * 60 )) ./gradlew test",
+        "timeout $(echo $(echo $(cat t))) ./gradlew test",
+        "timeout ${T:-$(cat t | tail -1)} ./gradlew test",
+        "timeout 600 2>err ./gradlew test",
+        "nohup > out.txt 2>&1 ./gradlew test",
       ])
         assert.deepEqual(judge(["bash", "-c", text], heavy), HEAVY, text)
   })
 
-  test("도구로 감싼 셸 호출이 여러 겹이어도 겹마다 시간이 두 배가 되지 않는다", () => {
+  test("명령 치환과 안쪽 셸 호출의 글에서 감싼 명령도 찾는다", () => {
+    for (const heavy of REPOS)
+      for (const text of [
+        'x=$(/usr/bin/time -f "%e|%M" ./gradlew test)',
+        'x=$(cd b && /usr/bin/time -f "%e|%M" ./gradlew test)',
+        "x=$(cd b && timeout \\\n 600 ./gradlew test)",
+        "x=$(cd b && timeout $(cat t) ./gradlew test)",
+        'echo "$(cd b && nice -n "$N" ./gradlew test)"',
+        "echo `cd b && timeout $(cat t) ./gradlew test`",
+        "(cd b; /usr/bin/time -f '%e;%M' ./gradlew test)",
+        "bash -c \"cd b && /usr/bin/time -f '%e|%M' ./gradlew test\"",
+        'bash -c "cd b && timeout $(cat t) ./gradlew test"',
+        'cd b && bash -c "timeout \\\n 600 ./gradlew test"',
+      ])
+        assert.deepEqual(judge(["bash", "-c", text], heavy), HEAVY, text)
+    // 주석의 따옴표가 뒤의 따옴표와 짝지어지지 않는다. 줄바꿈에서 나누는 것은 heavy.require_slot 이 있는 저장소뿐이다
+    assert.deepEqual(judge(["bash", "-c", "# don't\ntimeout $(cat t) ./gradlew test\necho 'x'"], REPOS[1]), HEAVY)
+  })
+
+  test("도구로 감싼 셸 호출이 여러 겹이거나 짝이 없는 글자가 많아도 금방 끝난다", () => {
     const started = performance.now()
     assert.deepEqual(judge(["bash", "-c", `${"nice bash -c ".repeat(60)}./gradlew test`], REPOS[1]), HEAVY)
+    assert.deepEqual(judge(["bash", "-c", `${'bash -c "$('.repeat(60)}nice ./gradlew test${')"'.repeat(60)}`], REPOS[1]), HEAVY)
+    for (const mark of ["'", '"', "$(", "${", "`", "(", "\\"]) judge(["bash", "-c", `nice ${mark.repeat(20_001)}`], REPOS[1])
     const took = performance.now() - started
     assert.ok(took < 3_000, `${took}ms`)
   })
@@ -129,6 +158,8 @@ describe("실행 도구로 감싼 명령", () => {
       ["/usr/bin/time", "-o", "./gradlew", "make"],
       ["timeout", "600", "make", "./gradlew"],
       ["bash", "-c", "git commit -m 'nice ./gradlew test'"],
+      ["bash", "-c", "grep nohup > ./gradlew test"],
+      ["bash", "-c", "nice make # ./gradlew test"],
       ["git", "commit", "-m", "a; nice ./gradlew test"],
     ])
       for (const heavy of REPOS) assert.deepEqual(judge(argv, heavy), PLAIN, argv.join(" "))
