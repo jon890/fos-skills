@@ -2,7 +2,7 @@
 
 import assert from "node:assert/strict"
 import { describe, test } from "node:test"
-import { autoMergeConfig, beforeCommand, compareVersion, judgeReview, judgeMigrations, maxByModule, migrationOf, migrationsOf, queueOrder, reservedFor, sweepArgs } from "./auto-merge.ts"
+import { autoMergeConfig, beforeCommand, compareVersion, judgeReview, judgeMigrations, maxByModule, migrationOf, migrationsOf, queueOrder, reservedFor, sweepArgs, watchedDirs } from "./auto-merge.ts"
 import { ConfigError } from "../config.ts"
 import type { Migration, QueueItem, ReviewConfig, ReviewNote } from "./auto-merge.ts"
 import type { Config } from "../config.ts"
@@ -115,6 +115,24 @@ describe("migrationOf", () => {
       path: "src/main/java/db/migration/V13__add.java",
     })
   })
+
+  test("모듈 폴더가 겹치면 설정에 적은 순서와 관계없이 안쪽 폴더의 모듈로 센다", () => {
+    for (const dirs of [
+      { all: "db", api: "db/api" },
+      { api: "db/api", all: "db" },
+    ]) {
+      assert.equal(migrationOf("db/api/V1__a.sql", dirs)?.module, "api")
+      assert.equal(migrationOf("db/V1__a.sql", dirs)?.module, "all")
+    }
+  })
+})
+
+describe("watchedDirs", () => {
+  test("예약 폴더 없이 감시 폴더만 정한 모듈의 번호도 놓치지 않는다", () => {
+    const dirs = watchedDirs({ web: "db/web" }, { api: ["java/api"] })
+    assert.equal(migrationOf("java/api/V3__Add.java", dirs)?.module, "api")
+    assert.equal(migrationOf("db/web/V3__add.sql", dirs)?.module, "web")
+  })
 })
 
 describe("compareVersion", () => {
@@ -135,6 +153,11 @@ describe("maxByModule", () => {
         ["web", "V1"],
       ],
     )
+  })
+
+  // git ls-tree 는 이름순이라 V10 이 V2 보다 먼저 온다
+  test("이름순 목록에서 V10 뒤에 온 V2 를 최고로 보지 않는다", () => {
+    assert.equal(maxByModule([mig("api", "V10"), mig("api", "V2")]).get("api")?.label, "V10")
   })
 
   test("빈 목록은 빈 맵이다", () => {
@@ -176,6 +199,16 @@ describe("judgeMigrations", () => {
       clashes: [{ module: "api", label: "V12", reason: "base 최고 V12 이하" }],
       lower: [{ pr: 34, branch: null, module: "api", label: "V14", mine: "V15" }],
     })
+  })
+
+  test("base 최고는 다른 모듈의 번호가 아니라 그 모듈의 번호로 정한다", () => {
+    const mixed = [mig("web", "V1"), mig("api", "V12")]
+    assert.deepEqual(judgeMigrations(30, [mig("api", "V5"), mig("web", "V2")], mixed, [], [], false).clashes, [{ module: "api", label: "V5", reason: "base 최고 V12 이하" }])
+  })
+
+  test("base 에 그 모듈의 마이그레이션이 아직 없어도 더 낮은 번호의 열린 PR 을 기다린다", () => {
+    const got = judgeMigrations(30, [mig("api", "V2")], [mig("web", "V9")], [{ pr: 31, migrations: [mig("api", "V1")] }], [], false)
+    assert.deepEqual(got, { clashes: [], lower: [{ pr: 31, branch: null, module: "api", label: "V1", mine: "V2" }] })
   })
 
   const base2 = [mig("api", "V2")]
@@ -303,6 +336,14 @@ describe("beforeCommand", () => {
     assert.deepEqual(beforeCommand(["api", "web"], { api: "dump api", "*": "backup {module}" }), { ok: true, command: "dump api && backup web" })
   })
 
+  test("한 PR 이 같은 모듈에 파일을 여럿 더해도 명령은 한 번만 돌린다", () => {
+    assert.deepEqual(beforeCommand(["api", "api"], { api: "dump api" }), { ok: true, command: "dump api" })
+  })
+
+  test("* 규칙에 {module} 이 여러 번 나오면 모두 모듈 이름으로 바꾼다", () => {
+    assert.deepEqual(beforeCommand(["api"], { "*": "dump {module} > {module}.sql" }), { ok: true, command: "dump api > api.sql" })
+  })
+
   test("규칙이 없는 모듈이 있으면 그 모듈을 낸다", () => {
     assert.deepEqual(beforeCommand(["web"], { api: "b" }), { ok: false, module: "web" })
   })
@@ -333,6 +374,11 @@ describe("queueOrder", () => {
   test("모듈 둘에 걸친 PR 은 두 묶음을 합친다", () => {
     const got = queueOrder([item(1, 1, mig("api", "V5")), item(2, 2, mig("api", "V6"), mig("web", "V2")), item(3, 3, mig("web", "V3")), item(4, 4)])
     assert.deepEqual(got, { order: [1, 2, 3, 4], chains: [[1, 2, 3]] })
+  })
+
+  test("따로 있던 두 묶음을 뒤 PR 이 함께 잇는 경우에도 먼저 온 PR 을 묶음에서 빠뜨리지 않는다", () => {
+    const got = queueOrder([item(1, 1, mig("api", "V5")), item(2, 2, mig("web", "V2")), item(3, 3, mig("api", "V6"), mig("web", "V3"))])
+    assert.deepEqual(got, { order: [1, 2, 3], chains: [[1, 2, 3]] })
   })
 
   test("out_of_order 면 번호로 순서를 바꾸거나 묶거나 빼지 않는다", () => {
