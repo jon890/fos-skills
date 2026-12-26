@@ -154,13 +154,13 @@ describe("메인이 끊긴 저장소에 worker 를 띄운 Run", () => {
       put(JSON.stringify({ ...receipt, ...over }))
       assert.equal((await read(w, "term_x")).ok, true, JSON.stringify(over))
     }
-    for (const text of [JSON.stringify(receipt), "{"]) {
-      put(text)
-      await refused(w, "term_x", /메인을 우회해 worker 를 다룬 적이 있어 feat\/x 의 검증은 메인이 맡는다/)
-    }
+    put(JSON.stringify(receipt))
+    await refused(w, "term_x", /메인을 우회해 worker 를 다룬 적이 있어 메인이 맡는다/)
+    put("{")
+    await refused(w, "term_x", /우회 기록 not-main\/one\.json 을 읽지 못해/)
     const unread = launchedByOther(t)
     writeFileSync(join(unread.orch, "state", "launched-workers", "not-main"), "폴더가 아니다")
-    await refused(unread, "term_x", /메인을 우회해/)
+    await refused(unread, "term_x", /우회 기록 폴더 not-main 을 읽지 못해/)
   })
 
   test("다른 Run 이 같은 브랜치를 띄운 기록이나 이력이 있으면 거절하고, 자기가 이어 띄운 것은 받는다", async (t) => {
@@ -195,6 +195,9 @@ describe("메인이 끊긴 저장소에 worker 를 띄운 Run", () => {
     writeFileSync(launchFile(w, "ctx_broken"), "{")
     const broken = await refused(w, "term_x", /끊겨 있다\. 띄우기 기록 ctx_broken 을 읽지 못해/)
     assert.equal(broken.rebind, "orca orchestration run-use --id run_main")
+    const damaged = launchedByOther(t)
+    writeFileSync(join(damaged.orch, "state", "launch-history.jsonl"), '\n{"dispatch":"ctx_main"')
+    await refused(damaged, "term_x", /띄우기 이력 launch-history\.jsonl 의 2번째 줄을 읽지 못해/)
     const empty = registered(t)
     empty.orca.terminals = []
     empty.orca.current = "run_other"

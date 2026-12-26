@@ -13,11 +13,12 @@ import type { Assignee } from "../../core/verifications.schema.ts"
 import { registeredRuns } from "../coordinator/loop.ts"
 import { findMain } from "../coordinator/main-coordinator.ts"
 import { callerRun, legacyOwned, readRebindRun, runRebindCommand, runRebindTarget } from "../coordinator/main-guard.ts"
-import { namesIn, realPath, textOf } from "../fs.ts"
+import { namesIn, realPath, savedText, textOf } from "../fs.ts"
 import { receiptFile } from "../coordinator/main-guard-context.ts"
 import { parseNotMain } from "../coordinator/not-main.schema.ts"
 import { git, mainCheckout } from "../git.ts"
 import { launchHistory } from "../launch/launch-history.ts"
+import { parseLaunchHistory } from "../launch/launch-history.schema.ts"
 import { allLaunches, launchUnreadable } from "../launch/launched.ts"
 import type { Launch } from "../launch/launched-workers.schema.ts"
 import { readState, stateFile } from "../state-layout.ts"
@@ -82,24 +83,24 @@ function unreadRegistration(repo: string): string | null {
   })
 }
 
-// run 이 살아 있는 메인을 우회해 worker 명령을 부른 적이 있는가. 읽지 못한 우회 기록이 있으면 그렇다고 본다.
+// run 이 살아 있는 메인을 우회해 worker 명령을 부른 적이 있거나 그것을 확인하지 못한 까닭. 우회한 적이 없으면 null 이다.
 // 띄우기 기록의 not_main 은 대기열을 거치면 빠지고 메인이 없을 때도 남아 쓰지 않는다. 우회 기록은 guardWrite 가 우회할 때만 먼저 쓰고 지우지 않는다
-function bypassedMain(repo: string, run: string): boolean {
+function bypassedMain(repo: string, run: string): string | null {
   let names: string[]
   try {
     names = stateFile(repo, "launched-workers", "not-main").read((folder) => readdirSync(folder))
   } catch (error) {
-    return (error as NodeJS.ErrnoException).code !== "ENOENT"
+    return (error as NodeJS.ErrnoException).code === "ENOENT" ? null : "우회 기록 폴더 not-main 을 읽지 못해 메인을 우회한 적이 있는지 확인하지 못했다"
   }
-  return names.some((name) => {
-    if (!name.endsWith(".json")) return false
+  for (const name of names.filter((one) => one.endsWith(".json"))) {
     try {
       const row = parseNotMain(JSON.parse(textOf(receiptFile(repo, name)) ?? ""))
-      return row !== null && row.caller_run === run && row.command.startsWith("worker ")
+      if (row?.caller_run === run && row.command.startsWith("worker ")) return `이 터미널의 Run(${run})이 메인을 우회해 worker 를 다룬 적이 있어 메인이 맡는다`
     } catch {
-      return true
+      return `우회 기록 not-main/${name} 을 읽지 못해 메인을 우회한 적이 있는지 확인하지 못했다`
     }
-  })
+  }
+  return null
 }
 
 // 메인이 끊긴 저장소에서 run 에게 branch 의 검증을 맡기지 않는 까닭. 맡겨도 되면 null 이다.
@@ -109,6 +110,10 @@ function bypassedMain(repo: string, run: string): boolean {
 function notLauncher(repo: string, branch: string, run: string): string | null {
   const broken = namesIn(stateFile(repo, "launched-workers")).find((name) => name.endsWith(".json") && launchUnreadable(repo, name.slice(0, -".json".length)))
   if (broken) return `띄우기 기록 ${broken.slice(0, -".json".length)} 을 읽지 못해 ${branch} 의 worker 를 띄운 Run 인지도 확인하지 못했다`
+  // launchHistory 는 손상된 줄을 건너뛴다. 그 줄이 다른 Run 의 것일 수 있다
+  const lines = (savedText(stateFile(repo, "launch-history.jsonl")) ?? "").split("\n")
+  const damaged = lines.findIndex((line) => line.trim() !== "" && !parseLaunchHistory(line))
+  if (damaged !== -1) return `띄우기 이력 launch-history.jsonl 의 ${damaged + 1}번째 줄을 읽지 못해 ${branch} 의 worker 를 띄운 Run 인지도 확인하지 못했다`
   const launched = allLaunches(repo).filter((launch) => branchOf(launch) === branch)
   if (launched.length === 0) return `${branch} 의 worker 를 띄운 기록도 없다`
   const worktrees = new Set(launched.map((launch) => realPath(launch.worktree)))
@@ -117,7 +122,7 @@ function notLauncher(repo: string, branch: string, run: string): string | null {
   const others = [...new Set(served.filter((launch) => launch.run !== run).map((launch) => launch.run ?? "모름"))]
   if (others.length > 0) return `${branch} 의 worker 를 이 터미널의 Run(${run})이 아닌 Run(${others.join(", ")})이 띄운 기록이 있어 메인이 맡는다`
   if (!served.every((launch) => legacyOwned(launch, run))) return `${branch} 의 worker 를 메인이 없을 때 띄운 것으로 확인되지 않아 메인이 맡는다`
-  return bypassedMain(repo, run) ? `이 터미널의 Run(${run})이 메인을 우회해 worker 를 다룬 적이 있어 ${branch} 의 검증은 메인이 맡는다` : null
+  return bypassedMain(repo, run)
 }
 
 function readCoordinator(repo: string, branch: string): CallerRead {
