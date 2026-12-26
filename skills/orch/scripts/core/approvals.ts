@@ -154,6 +154,7 @@ export type CheckReason =
   | "worker 가 보냄"
   | "신호를 읽지 못함"
   | "다른 저장소의 지식 카드"
+  | "지식 카드 id 가 지금 꼴과 다름"
   | "지식 묶음은 보내기 명령이 확인함"
 export function stateReason(entry: Approval | null): CheckReason | null {
   if (!entry) return "기록 없음"
