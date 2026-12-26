@@ -1003,7 +1003,9 @@ describe("handoff-cleanup", () => {
   test("orch 작업 폴더의 오래된 폴더 안에 데이터 파일이 있으면 폴더째 한 번만 옮긴다", async () => {
     make(".orch/old-dir/data.csv", "a,b\n", 9)
     age(join(orch, "old-dir"), 9)
+    const note = make(".orch/notes.md", "폴더가 아니다", 9)
     const r = await ok(["--apply"])
+    assert.equal(existsSync(note), true)
     assert.deepEqual(
       r.stdout.split("\n").filter((line) => line.startsWith("옮김")),
       ["옮김 .orch/old-dir"],
@@ -1165,6 +1167,15 @@ describe("handoff-cleanup", () => {
     for (const dir of [join(home, "bin"), home, shown]) assert.equal(existsSync(join(dir, ".orch/queue/q.out")), true, dir)
   })
 
+  test("열린 PR 은 다른 폴더에서 불러도 --repo 의 저장소에서, 저장해 둔 답을 쓰지 않고 읽는다", async () => {
+    make(".orch/specs/spec-x.md", spec("feat/x", "item-done"))
+    const r = await runScript(["--repo", repo, "--board", join(repo, "board.json"), "--trash", trash], { cwd: tmp })
+    assert.equal(r.code, 0, r.stderr)
+    const [, options] = github.calls.find(({ method }) => method === "pulls.list")!.args as [unknown, { cwd?: string; cache?: boolean }]
+    assert.equal(options.cwd, repo)
+    assert.equal(options.cache, false)
+  })
+
   test("--gh-host 로 준 서버에서 PR 을 읽고, 주지 않으면 서버를 정하지 않는다", async () => {
     make(".orch/specs/spec-x.md", spec("feat/x", "item-done"))
     await ok()
@@ -1192,18 +1203,23 @@ describe("handoff-cleanup", () => {
     test("--run A 는 A 의 Task 가 쓴 지시서와 그 PR 본문만 옮기고, B 의 지시서는 까닭과 함께 남긴다", async () => {
       const { mine, theirs, runTasks } = twoRuns()
       const body = make(".orch/pr-feat-mine.md", "본문\n")
-      const named = make(".orch/pr-mine.md", "지시서 이름을 딴 본문\n")
       const otherBody = make(".orch/pr-feat-theirs.md", "본문\n")
       const r = await ok(["--apply", "--run", "A"], { FAKE_RUN_TASKS: runTasks })
       assert.equal(existsSync(mine), false)
       assert.equal(existsSync(body), false)
-      assert.equal(existsSync(named), false)
       assert.equal(existsSync(join(trash, ".orch/specs/spec-mine.md")), true)
       assert.equal(existsSync(join(trash, ".orch/pr-feat-mine.md")), true)
       assert.equal(existsSync(theirs), true)
       assert.equal(existsSync(otherBody), true)
       assert.ok(r.stderr.includes(`지시서를 남긴다 ${theirs}: Run A 의 Task 가 쓴 지시서가 아니다`), r.stderr)
       assert.doesNotMatch(r.stderr, /경고: --run 이 없어/)
+    })
+
+    test("브랜치와 이름이 다른 지시서는 지시서 이름을 딴 PR 본문도 함께 옮긴다", async () => {
+      const file = make(".orch/specs/spec-report.md", spec("feat/other", "item-done"))
+      const body = make(".orch/pr-report.md", "본문\n")
+      await ok(["--apply", "--run", "A"], { FAKE_RUN_TASKS: JSON.stringify({ A: [{ id: "t1", status: "completed", spec: file }] }) })
+      assert.deepEqual([file, body].map(existsSync), [false, false])
     })
 
     test("--run 이면 큐 로그, 폴더, csv 는 옮기지 않고 남긴다 줄을 낸다", async () => {
