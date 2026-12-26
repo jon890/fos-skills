@@ -12,6 +12,7 @@ import {
   inboxSender,
   judgeOrca,
   judgeShell,
+  loadMachinePolicy,
   loadRepoConfig,
   machinePolicyFile,
   environmentPeers,
@@ -443,6 +444,15 @@ describe("multi-mac-policy 셸 명령 판정", () => {
     assert.equal(allowed("x=$(grep -c '(' f); ssh build-server"), true)
   })
 
+  test("변수를 펼친 줄의 주석에 아포스트로피가 있어도 다음 줄의 원격 접속을 막는다", () => {
+    assert.equal(allowed("echo ${x} # it's\nssh peer-host # it's"), false)
+  })
+
+  test("호출 앞에 둔 대입의 값이 여러 줄이어도 뒤의 원격 호출을 막는다", () => {
+    for (const command of ["NOTE='첫 줄\n둘째 줄' orca terminal list --on peer-mac", "env NOTE='첫 줄\n둘째 줄' ORCA_ENVIRONMENT=peer-mac orca terminal list", "NOTE='첫 줄\n둘째 줄' ssh peer-host"])
+      assert.equal(allowed(command), false, command)
+  })
+
   test("원격 셸로 상대 맥의 주소나 이름에 닿는 명령은 막는다", () => {
     for (const command of ["ssh user@100.64.0.9 ls", "scp file peer-host:/tmp/", "curl http://100.64.0.9:8080/"]) {
       assert.equal(allowed(command), false, command)
@@ -627,6 +637,14 @@ describe("multi-mac-policy 셸 명령 판정", () => {
     assert.deepEqual(asked, ["-G a 3000", "-G b 2000"])
   })
 
+  test("같은 별칭을 앞에서 다른 설정으로 풀었어도 뒤의 설정이 상대를 가리키면 막는다", () => {
+    const verdict = offline(
+      () => judgeShell("ssh review-alias ls; ssh -F peer.conf review-alias ls", ctx()),
+      (_command, args) => ({ status: 0, stdout: `hostname ${args.includes("peer.conf") ? "100.64.0.9" : "review-host"}\n` }),
+    )
+    assert.match(verdict.allow ? "" : verdict.reason, /상대 맥\(100\.64\.0\.9\)/)
+  })
+
   test("등록한 상대 코디네이터로의 send 와 로컬 호출은 통과한다", () => {
     for (const command of [
       "orca orchestration send --on peer-mac --to term_peer --subject s --body b",
@@ -804,6 +822,11 @@ describe("multi-mac-policy 셸 명령 판정", () => {
     assert.match(verdict.allow ? "" : verdict.reason, /`--on` 하나로만/)
   })
 
+  test("--on 과 ORCA_ENVIRONMENT 가 함께 상대를 가리키면 어느 쪽으로 가는지 알 수 없어 send 도 막는다", () => {
+    const verdict = shell("ORCA_ENVIRONMENT=other-mac orca orchestration send --on peer-mac --to term_peer --body b")
+    assert.match(verdict.allow ? "" : verdict.reason, /`--on` 하나로만/)
+  })
+
   test("본문이나 제목을 두 번 적어 비공개 낱말 검사를 피하는 send 는 막는다", () => {
     for (const name of ["--body", "--subject"]) {
       const verdict = shell(`orca orchestration send --on peer-mac --to term_peer ${name} b ${name} secretword`)
@@ -900,6 +923,10 @@ describe("multi-mac-policy 설정과 보조 함수", () => {
     assert.equal(parseGithubRemote("https://git.example.com/a/b.git"), null)
     assert.equal(parseGithubRemote("저장소 주소가 아니다"), null)
     assert.deepEqual(parseRemote("git@github-personal:jon890/fos-skills.git"), { host: "github-personal", repo: "jon890/fos-skills" })
+  })
+
+  test("소유자와 저장소 이름에 하이픈과 점이 있어도 이름을 끝까지 읽는다", () => {
+    for (const url of ["git@github.com:acme-corp/site-1.github.io.git", "https://github.com/acme-corp/site-1.github.io"]) assert.equal(parseGithubRemote(url), "acme-corp/site-1.github.io", url)
   })
 
   test("ssh Host 별칭은 실제 hostname 이 github.com 일 때만 GitHub 저장소로 본다", () => {
@@ -1074,6 +1101,25 @@ describe("multi-mac-policy 설정과 보조 함수", () => {
       assert.equal(loadRepoConfig(file).ok, false, "두 꼴을 함께 적으면 읽지 않는다")
     } finally {
       rmSync(dir, { recursive: true, force: true })
+    }
+  })
+
+  // 저장소 설정이 없는 저장소는 모든 PR 을 이 컴퓨터가 맡고, 머신 정책이 없는 컴퓨터는 reply 를 살피지 않는다.
+  // 깨진 파일까지 없다고 답하면 다른 컴퓨터가 맡은 PR 도 함께 맡고, 다른 컴퓨터의 메일에 하는 reply 도 나간다
+  test("깨졌거나 꼴이 틀린 머신 정책과 저장소 설정을 없는 파일로 알리지 않는다", (t) => {
+    const dir = mkdtempSync(join(tmpdir(), "peer-broken-"))
+    t.after(() => rmSync(dir, { recursive: true, force: true }))
+    const file = join(dir, "peer-boundary.json")
+    for (const load of [loadMachinePolicy, loadRepoConfig]) {
+      const state = (at: string) => {
+        const loaded = load(at)
+        return loaded.ok ? "읽음" : [loaded.missing ? "없음" : "틀림", loaded.error.includes(at)]
+      }
+      assert.deepEqual(state(join(dir, "none.json")), ["없음", true], load.name)
+      for (const text of ['{"version": 1', '{"version": 1}']) {
+        writeFileSync(file, text)
+        assert.deepEqual(state(file), ["틀림", true], `${load.name} ${text}`)
+      }
     }
   })
 
@@ -1319,6 +1365,12 @@ describe("multi-mac-policy 원격 지정 없는 reply 판정", () => {
     const verdict = reply("orca orchestration reply --id msg_remote --body b", { policy: { ok: true, value: policy }, repoConfig: { ok: true, value: repoConfig } })
     assert.equal(verdict.allow, false)
     if (!verdict.allow) assert.match(verdict.reason, /send --on second-mac --to term_second /)
+  })
+
+  test("상대가 여럿인데 보낸 쪽 장치가 어느 상대인지 모르면 다른 상대의 주소를 send 명령에 적지 않는다", () => {
+    const repoConfig = { ok: true as const, value: { version: 1 as const, peers: [...REPO_CONFIG.peers, { id: "env-peer-2", environment: "second-mac", coordinator: "term_second" }] } }
+    const verdict = reply("orca orchestration reply --id msg_remote --body b", { repoConfig })
+    assert.match(verdict.allow ? "" : verdict.reason, /send --on <상대 환경> --to <상대 코디네이터> /)
   })
 
   test("보낸 쪽을 찾는 함수를 받지 않으면 PATH 의 orca 로 받은편지함을 읽어 다른 맥 메일의 reply 를 막는다", () => {
