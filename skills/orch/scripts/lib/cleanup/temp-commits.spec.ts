@@ -7,7 +7,7 @@ import { join } from "node:path"
 import { afterEach, beforeEach, describe } from "node:test"
 import { test } from "../../../tests/helpers/repo-path-test.ts"
 import { TempWorld } from "../../../tests/helpers/temp-worktree-world.ts"
-import { commitOnRemote, fetchRemoteHeads, LEFT_MAX, localCommits, type LocalCommits, type RemoteCheck } from "./temp-commits.ts"
+import { commitOnRemote, fetchRemoteHeads, LEFT_MAX, localCommits, MISS_MAX, type LocalCommits, type RemoteCheck } from "./temp-commits.ts"
 
 let world: TempWorld
 
@@ -354,6 +354,15 @@ describe("워크트리를 지우면 되찾을 수 없는 커밋", () => {
     assert.deepEqual(found.left, [lost])
     assert.match(found.unsure!, /502/)
     assert.ok(!found.left.includes(mine))
+  })
+
+  test("PR 조회가 계속 실패하면 정한 수까지만 묻고 나머지도 확인하지 못한 커밋으로 낸다", async () => {
+    const shas = Array.from({ length: MISS_MAX + 3 }, (_, i) => commit(`${i}.txt`))
+    for (let i = 0; i < shas.length; i++) world.github.failNext("repos.rest", { kind: "exit", code: 1, stderr: "gh: Server Error (HTTP 502)\n" })
+    const found = await look()
+    assert.deepEqual([found.left, found.rest], [[], [...shas].reverse()])
+    assert.match(found.unsure!, /502/)
+    assert.equal(asked(), MISS_MAX)
   })
 
   test("남은 커밋이 많으면 정한 수까지만 묻고 더 있다고 적는다", async () => {

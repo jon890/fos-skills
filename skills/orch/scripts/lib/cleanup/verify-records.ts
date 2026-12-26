@@ -24,12 +24,12 @@
 //     dropVerifyRecord   기록을 지운다. 없어도 통과한다
 //     verifyRecords      모든 기록. 읽지 못한 파일은 건너뛴다
 //     verifyRecordAt     그 경로(실경로로 비교)의 기록. 없으면 null
-//     brokenVerifyRecord 그 폴더의 것일 수 있는데 읽지 못하는 기록 파일. 없으면 null
+//     brokenVerifyRecord 그 폴더의 것일 수 있는데 내용이 깨진 기록 파일. 없으면 null, 지금 읽지 못하면 던진다
 
 import { existsSync, mkdirSync, rmSync } from "node:fs"
 import { basename, dirname, join } from "node:path"
 import { writeFileAtomic } from "../../../../../modules/kit/atomic-write.ts"
-import { namesIn, realPath, textOf } from "../fs.ts"
+import { namesIn, realPath, savedText, textOf } from "../fs.ts"
 import { git, mainCheckout } from "../git.ts"
 import { stateFile, type StateFile } from "../state-layout.ts"
 import { parseVerifyRecord, type VerifyRecord } from "./verify-worktrees.schema.ts"
@@ -95,11 +95,12 @@ export function verifyRecordAt(repo: string, path: string): VerifyRecord | null 
   return verifyRecords(repo).find((record) => record.path === target) ?? null
 }
 
-// 그 폴더의 것일 수 있는데 읽지 못하는 기록 파일. 없으면 null 이다. `verify-x` 폴더의 기록은 x.json 일 수도 verify-x.json 일 수도 있다
+// 그 폴더의 것일 수 있는데 내용이 깨진 기록 파일. 없으면 null 이다. `verify-x` 폴더의 기록은 x.json 일 수도 verify-x.json 일 수도 있다.
+// 권한이나 입출력 오류로 지금 읽지 못하면 던진다. 풀릴 수 있어 깨진 것과 다르다
 export function brokenVerifyRecord(repo: string, path: string): string | null {
   const folder = basename(path)
   if (!folder.startsWith("verify-")) return null
-  const found = [folder.slice("verify-".length), folder].filter((name) => !verifyName(name)).find((name) => fileOf(repo, name).read(existsSync) && readVerifyRecord(repo, name) === null)
+  const found = [folder.slice("verify-".length), folder].filter((name) => !verifyName(name)).find((name) => savedText(fileOf(repo, name)) !== null && readVerifyRecord(repo, name) === null)
   return found === undefined ? null : `${fileOf(repo, found)}`
 }
 

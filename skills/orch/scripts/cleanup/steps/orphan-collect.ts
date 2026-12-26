@@ -51,6 +51,8 @@ export type TempFacts = {
   // 지우면 되찾을 수 없는 커밋과, 원격에 있는지 확인하지 못한 커밋(temp-commits.ts 의 LocalCommits)
   left: string[]
   rest: string[]
+  // 멈춘 rebase 나 merge 가 치워 둔 변경의 커밋. git stash list 에 나오지 않아 워크트리를 지우면 되찾기 어렵다
+  autostash: string | null
 }
 
 export type Target = {
@@ -62,6 +64,8 @@ export type Target = {
   tip: string
   // 임시 워크트리가 아니면 null
   temp: TempFacts | null
+  // 열린 PR 을 찾은 브랜치와, 그 PR 이 자기 것인지 견준 커밋. 임시 워크트리는 거기 띄운 worker 의 브랜치다
+  heads: { branch: string; tip: string }[]
   // 저절로 풀리지 않는 모름의 이유. 사람이 보고 버릴 수 있다(cleanup discard)
   stuck: string[]
   verdict: Verdict
@@ -245,7 +249,10 @@ export async function collectOrphans({ repo, base, allWorkers, now = Date.now(),
     const recorded = launches()
     if (recorded.ok && recorded.value.some((launch) => realPath(launch.worktree) === path)) return true
     const rows = await readWorkers()
-    return rows.ok && rows.value.some((row) => workerWorktree(row) === path)
+    if (rows.ok && rows.value.some((row) => workerWorktree(row) === path)) return true
+    // 검증 기록이 낡았는지 모른다. 대상에서 빼면 임시 워크트리로 적어 둔 시각이 지워진다
+    if (!recorded.ok || !rows.ok) throw new Error(!recorded.ok ? recorded.reason : (rows as { reason: string }).reason)
+    return false
   }
   type Candidate = { path: string | null; branch: string; locked: string | null; temp: boolean; problem?: string }
   const temps: Candidate[] = []
@@ -322,7 +329,8 @@ export async function collectOrphans({ repo, base, allWorkers, now = Date.now(),
       path,
       branch,
       tip,
-      temp: candidate.temp ? { record: null, finished: false, left: [], rest: [] } : null,
+      temp: candidate.temp ? { record: null, finished: false, left: [], rest: [], autostash: null } : null,
+      heads: [],
       stuck: [],
       checks,
       verdict: { kind: "keep", unknown: true, reasons: [] },
@@ -385,7 +393,8 @@ export async function collectOrphans({ repo, base, allWorkers, now = Date.now(),
 
       // 임시 워크트리에 worker 를 띄운 기록이 있으면 그 worker 가 브랜치를 놓은 것이라 그 브랜치의 PR 을 본다
       const names = temp ? [...new Set(recorded.flatMap((l) => (l.branch && l.branch !== base && !l.branch.startsWith("release/") ? [l.branch] : [])))] : [branch]
-      const prs = joinPrs(names.map((name) => openPrCheck(repo, base, name, temp ? tipOf(name) || tip : tip, bases === null)))
+      target.heads = names.map((name) => ({ branch: name, tip: temp ? tipOf(name) || tip : tip }))
+      const prs = joinPrs(target.heads.map((head) => openPrCheck(repo, base, head.branch, head.tip, bases === null)))
       const ending = path === null || missing ? null : recordCheck(repo, path, workers, stuck)
       const broken = temp && !ending && !mine.length && !recorded.length ? brokenVerifyRecord(repo, path!) : null
       if (broken) stuck.push(`읽지 못하는 검증 기록이 있다: ${broken}`)
@@ -475,6 +484,7 @@ export async function collectOrphans({ repo, base, allWorkers, now = Date.now(),
         // rebase 나 bisect 중인 브랜치 워크트리도 브랜치 없이 보이고, 멈춘 동안 status 는 깨끗할 수 있다
         if (temp) {
           const stopped = stoppedGit(path)
+          if ("autostash" in stopped) temp.autostash = stopped.autostash
           const left = checks.changes.state === "block" ? `${checks.changes.reason}, ` : ""
           if ("failed" in stopped) checks.changes = worst(checks.changes, unknown(`진행 중인 git 작업이 있는지 확인하지 못했다 (${stopped.failed})`))
           else if (stopped.name) checks.changes = block(`${left}진행 중인 ${stopped.name === "am" ? "git am" : stopped.name}`)

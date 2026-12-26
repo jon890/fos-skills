@@ -48,6 +48,8 @@ export type TempTimes = {
   // 마지막으로 쓴 때. 처음부터 주인을 확인하지 못했으면 없다. 하루의 유예를 여기서부터 센다.
   // first_seen 에 적지 않는 것은 옛 버전의 루프가 그 칸을 보고 ORPHAN-KEPT 로 알리기 때문이다
   used_at?: string
+  // 생성 기록의 PR 이나 dispatch 가 끝난 것을 확인했으면 true. 뒤에 끝나지 않은 것이 되면 그 사이 이어 띄운 것이라 하루를 다시 센다
+  ended?: true
 }
 
 // 대상 하나. 처음부터 주인을 확인하지 못한 대상은 branch, path, verdict, reasons 만 있다

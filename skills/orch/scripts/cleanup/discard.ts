@@ -11,6 +11,7 @@
 //
 // 종료 코드: 0 미리 보였거나 지웠다, 1 거부했거나 못 지웠다, 2 사용법 오류
 
+import { createHash } from "node:crypto"
 import { existsSync, realpathSync, statSync } from "node:fs"
 import { fileURLToPath } from "node:url"
 import { parseArgs } from "node:util"
@@ -141,6 +142,14 @@ function commitLines(repo: string, shas: readonly string[]): string[] {
   return shas.flatMap((sha) => rows(shown("원격에 없는 커밋", repo, "log", "-1", "--format=%h %s", sha)))
 }
 
+// 미리 보기를 확인했다는 값. 임시 워크트리는 미리 보기의 내용이 원격의 상태로도 달라지므로 그것을 섞는다.
+// 유예를 세는 지문에 넣으면 조회 결과가 달라질 때마다 하루를 다시 센다
+function confirmation({ fingerprint, temp, stuck, checks }: Target): string {
+  if (!temp) return fingerprint
+  const seen = [fingerprint, temp.left, temp.rest, temp.autostash, stuck, checks.changes]
+  return createHash("sha256").update(JSON.stringify(seen)).digest("hex").slice(0, 16)
+}
+
 function preview(repo: string, base: string, target: Target, given: string): void {
   const { temp } = target
   const commits = temp ? commitLines(repo, temp.left) : rows(shown("기준에 없는 커밋", repo, "log", "--format=%h %s", `origin/${base}..refs/heads/${target.branch}`))
@@ -153,6 +162,10 @@ function preview(repo: string, base: string, target: Target, given: string): voi
   if (temp && target.checks.changes?.state === "block") out(`남은 작업: ${target.checks.changes.reason}`)
   listed(temp ? "원격에 없는 커밋" : "기준에 없는 커밋", commits)
   listed("원격에 있는지 확인하지 못한 커밋", unchecked)
+  if (temp?.autostash) {
+    const files = rows(shown("멈춘 작업이 치워 둔 변경", repo, "-c", "core.quotePath=false", "diff", "--name-only", `${temp.autostash}^1`, temp.autostash))
+    listed(`멈춘 작업이 치워 둔 변경(autostash ${temp.autostash})`, files)
+  }
   if (target.path) {
     listed(
       "커밋 안 된 파일",
@@ -163,7 +176,7 @@ function preview(repo: string, base: string, target: Target, given: string): voi
     droppedLine(target.droppedDirs)
   }
   out("stash 는 지우지 않는다")
-  out(`버리려면: ${orchWord()} cleanup discard ${shQuote(target.path ?? target.branch)} --repo ${shQuote(repo)} --confirm ${target.fingerprint}${given}`)
+  out(`버리려면: ${orchWord()} cleanup discard ${shQuote(target.path ?? target.branch)} --repo ${shQuote(repo)} --confirm ${confirmation(target)}${given}`)
 }
 
 function pause(): void {
@@ -202,19 +215,19 @@ async function closeShells(path: string): Promise<void> {
 }
 
 function unchanged(target: Target, confirm: string): Target {
-  if (target.fingerprint !== confirm) throw new Refused("미리 본 뒤 내용이 바뀌었다. --confirm 없이 다시 보고 확인한다")
+  if (confirmation(target) !== confirm) throw new Refused("미리 본 뒤 내용이 바뀌었다. --confirm 없이 다시 보고 확인한다")
   return target
 }
 
 // 삭제 직전에는 캐시 없이 열린 PR 을 다시 본다. 읽지 못했거나 이 브랜치의 것인지 모르는 PR 이 있어도 남긴다.
-// 임시 워크트리는 뒤의 inspect 가 생성 기록의 PR 을 캐시 없이 조회한다
+// 임시 워크트리는 거기 띄운 worker 의 브랜치를 본다. 생성 기록의 PR 은 inspect 가 늘 캐시 없이 조회한다
 function freshOpenPr(repo: string, base: string, target: Target): void {
-  if (target.temp) return
-  for (const [name, exact] of ownCandidates(repo, base, target.branch)) {
+  const asked = target.heads.flatMap(({ branch, tip }) => ownCandidates(repo, base, branch).map(([name, exact]) => ({ name, exact, tip })))
+  for (const { name, exact, tip } of asked) {
     const query = { state: "open", head: name, fields: "number,headRefName,state,headRefOid,isCrossRepository", limit: 100 } as const
     const found = github().pulls.list(query, { cwd: repo, cache: false, refresh: true, repoFromCwd: true })
     if (!found.ok || !Array.isArray(found.value)) throw new Refused("열린 PR 을 다시 읽지 못했다")
-    const open = (found.value as Pr[]).filter((pr) => pr.state === "OPEN").map((pr) => ({ pr, belongs: countsAsOwn(repo, target.tip, pr, exact) }))
+    const open = (found.value as Pr[]).filter((pr) => pr.state === "OPEN").map((pr) => ({ pr, belongs: countsAsOwn(repo, tip, pr, exact) }))
     if (open.some(({ belongs }) => belongs === "own")) throw new Refused(`열린 PR 이 있다: ${name}`)
     const unsure = open.find(({ belongs }) => belongs === "unknown")?.pr
     if (unsure) {

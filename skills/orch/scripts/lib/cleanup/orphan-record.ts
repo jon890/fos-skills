@@ -50,11 +50,20 @@ export function updateEntries(before: Entries, targets: readonly Judged[], now: 
     // 임시 워크트리는 사용 중인 것이 확인됐으면 다른 조건이 모름이어도 쓴 것으로 적는다
     if (verdict.kind === "keep" && verdict.unknown && !busy) {
       const { stuck: _, ...rest } = old ?? { branch: target.branch, path: target.path }
-      entries[key] = { ...rest, ...(temp && { temp: { ...temp, ...(usedAt && { used_at: usedAt }) } }), ...(stuck?.length && { stuck }), verdict: verdict.kind, reasons: verdict.reasons }
+      entries[key] = {
+        ...rest,
+        ...(temp && { temp: { ...temp, ...(usedAt && { used_at: usedAt }), ...(old?.temp?.ended && { ended: true }) } }),
+        ...(stuck?.length && { stuck }),
+        verdict: verdict.kind,
+        reasons: verdict.reasons,
+      }
       continue
     }
     // 지문을 읽지 못한 확인은 바뀐 것으로 보지 않고 앞 지문을 둔다
-    const changed = fingerprint !== "" && old?.fingerprint !== undefined && old.fingerprint !== "" && old.fingerprint !== fingerprint
+    const edited = fingerprint !== "" && old?.fingerprint !== undefined && old.fingerprint !== "" && old.fingerprint !== fingerprint
+    // 끝난 dispatch 를 확인 사이에 이어 띄웠다가 그것이 끊겼으면 쓴 것이다. 유예 없이 적은 지울 예정도 거둔다
+    const ended = finished || (verdict.unknown && old?.temp?.ended === true)
+    const changed = edited || (old?.temp?.ended === true && !ended)
     const fresh = !usedAt || changed || busy
     const since = fresh ? at : usedAt
     const stalled = !fresh && old?.checked_at !== undefined && now - Date.parse(old.checked_at) > stall
@@ -62,7 +71,7 @@ export function updateEntries(before: Entries, targets: readonly Judged[], now: 
       ...info,
       verdict: verdict.kind,
       reasons: verdict.reasons,
-      ...(temp ? { temp: { ...temp, used_at: since } } : { first_seen: since }),
+      ...(temp ? { temp: { ...temp, used_at: since, ...(ended && { ended: true as const }) } } : { first_seen: since }),
       ...(stuck?.length && { stuck }),
       fingerprint: fingerprint || (old?.fingerprint ?? ""),
     }

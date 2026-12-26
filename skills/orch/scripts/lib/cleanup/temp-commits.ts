@@ -92,6 +92,8 @@ function inAnyPull(repo: string, sha: string): RemoteCheck {
 
 // 남은 커밋으로 적는 수. 하나만 있어도 지우지 않으므로 더 찾느라 커밋마다 GitHub 에 묻지 않는다
 export const LEFT_MAX = 10
+// 이만큼 확인에 실패하면 나머지 커밋은 묻지 않고 확인하지 못한 것으로 둔다. 하나만 실패해도 모름이고, GitHub 가 죽었을 때 커밋마다 물으면 정리의 제한 시간을 넘긴다
+export const MISS_MAX = 3
 
 // 워크트리를 지우면 되찾을 수 없는 커밋. HEAD 와 HEAD 가 거쳐 간 커밋(reflog)에서 찾는다
 //   left   확인된 커밋. 최근 것부터이고 LEFT_MAX 개까지다
@@ -164,6 +166,7 @@ export function localCommits(repo: string, path: string, checkedOut: string | nu
   const absent = new Set<string>()
   const ask = (sha: string) => {
     if (inPull.has(sha) || absent.has(sha) || missed.has(sha)) return
+    if (missed.size >= MISS_MAX) return void missed.set(sha, [...missed.values()][0])
     const found = inAnyPull(repo, sha)
     if (found.on) withAncestors(inPull, sha)
     else if (found.on === null) missed.set(sha, found.why)

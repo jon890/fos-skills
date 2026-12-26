@@ -61,6 +61,20 @@ export function dropTempRecord(repo: string, name: string): void {
   fileOf(repo, name).read((file) => rmSync(file, { force: true }))
 }
 
+// 기록 파일의 이름들. 폴더가 없으면 빈 목록이고, 읽지 못하면 던진다
+function recordNames(repo: string): string[] {
+  return stateFile(repo, DIR).read((path) => {
+    try {
+      return readdirSync(path)
+        .filter((file) => file.endsWith(".json"))
+        .map((file) => file.slice(0, -".json".length))
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code === "ENOENT") return []
+      throw error
+    }
+  })
+}
+
 // 읽을 수 있는 기록 모두
 export function tempRecords(repo: string): TempRecord[] {
   return namesIn(stateFile(repo, DIR))
@@ -121,9 +135,18 @@ export function tempRecordAt(repo: string, worktree: string): TempRecord | "none
   if (marker === null) return "none"
   const found = tempRecords(repo).find((record) => record.marker === marker)
   if (found) return found
-  const broken = namesIn(stateFile(repo, DIR))
-    .filter((file) => file.endsWith(".json") && readTempRecord(repo, file.slice(0, -".json".length)) === "broken")
-    .map((file) => `${stateFile(repo, DIR, file)}`)
+  let broken: string[]
+  try {
+    broken = recordNames(repo)
+      .filter((name) => readTempRecord(repo, name) === "broken")
+      .map((name) => {
+        // 형식이 깨진 것이 아니라 지금 읽지 못하는 것이면 던진다. 권한이나 입출력 오류는 풀릴 수 있어 버리게 하지 않는다
+        savedText(fileOf(repo, name))
+        return `${fileOf(repo, name)}`
+      })
+  } catch (error) {
+    return { why: `생성 기록을 읽지 못했다: ${oneLine((error as Error).message, 300)}`, stuck: false }
+  }
   return { why: broken.length ? `읽지 못하는 생성 기록이 있다: ${broken.join(", ")}` : "temp-add 의 표식만 있고 생성 기록이 없다", stuck: true }
 }
 

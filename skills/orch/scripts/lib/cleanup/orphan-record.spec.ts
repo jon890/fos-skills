@@ -136,6 +136,22 @@ describe("임시 워크트리의 기록", () => {
     assert.deepEqual([entries["/w/a"].would_delete_at, entries["/w/a"].first_seen, history], [iso(START + GRACE_MS), iso(START), []])
   })
 
+  test("끝난 dispatch 를 확인 사이에 이어 띄웠다가 끊겼으면 지울 예정을 거두고 그때부터 하루를 센다", () => {
+    const ended = updateEntries({}, [temp("delete", { finished: true })], START).entries
+    assert.ok(ended["/w/a"].would_delete_at)
+    const now = START + GRACE_MS + MINUTE
+    // 한 번 조회하지 못한 것은 이어 띄운 것이 아니다
+    const unsure = updateEntries(ended, [temp("keep", {}, true)], now - MINUTE).entries
+    assert.equal(unsure["/w/a"].would_delete_at, iso(START))
+    const { entries, history } = updateEntries(unsure, [temp()], now)
+    assert.deepEqual([entries["/w/a"].would_delete_at, entries["/w/a"].temp?.used_at, entries["/w/a"].temp?.ended], [undefined, iso(now), undefined])
+    assert.deepEqual(
+      history.map((row) => row.event),
+      ["changed"],
+    )
+    assert.ok(updateEntries(unsure, [temp("delete", { finished: true })], now).entries["/w/a"].would_delete_at)
+  })
+
   test("컴퓨터를 껐다 켜면 하루가 지났어도 1시간을 더 지켜본다", () => {
     const old = updateEntries({}, [temp()], START).entries
     const back = START + 2 * GRACE_MS

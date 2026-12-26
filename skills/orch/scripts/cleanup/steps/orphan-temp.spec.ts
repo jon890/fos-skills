@@ -1,6 +1,6 @@
 // 임시 워크트리(브랜치 없는 워크트리에서 리뷰와 검증 워크트리를 뺀 것)의 판정과 기록.
 // 설계 docs/features/orch/orphan-cleanup/design.md 의 「확인할 예외」 가운데 임시 워크트리의 REQ10, REQ11 과 REQ12 를 정리 명령으로 본다.
-// 커밋 하나하나의 확인은 lib/cleanup/temp-commits.spec.ts 가, 알림은 lib/cleanup/temp-notice.spec.ts 가 본다.
+// 커밋 하나하나의 확인은 lib/cleanup/temp-commits.spec.ts 가, 알림은 cleanup/temp-worktree-kept.spec.ts 가 본다.
 
 import assert from "node:assert/strict"
 import { mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs"
@@ -206,6 +206,19 @@ describe("REQ10: 생성 기록이 있는 임시 워크트리", () => {
 })
 
 describe("REQ11: 명령 없이 만든 임시 워크트리", () => {
+  test("낡은 검증 기록이 있는 자리를 worker 목록 조회 실패 때문에 대상에서 빼 시각을 잃지 않는다", async () => {
+    const path = plainTemp(join(fx.wts, "x-reused"))
+    inWorld(() => writeVerifyRecord(fx.repo, { name: "added", path, sha: git("-C", path, "rev-parse", "HEAD"), at: new Date().toISOString(), session: null }))
+    fx.allWorkers = [
+      { dispatchId: "ctx_1", dispatchStatus: "failed", workerState: "stopped", runId: "r", resource: { worktreeId: `x::${path}` }, projection: { stage: { detail: "process_stopped" } } },
+    ]
+    const before = (await kept(path)).temp!
+    fx.scope = "bound"
+    const after = await kept(path)
+    assert.deepEqual([after.temp?.unowned_since, after.temp?.used_at], [before.unowned_since, before.used_at])
+    assert.match(after.reasons.join(), /어떤 워크트리인지 확인하지 못했다/)
+  })
+
   test("하루 동안 쓰지 않았고 잃을 것이 없으면 지울 예정이다", async () => {
     plainTemp()
     const first = await kept()

@@ -2,17 +2,18 @@
 // 판정 자체는 cleanup/steps/orphan-temp.spec.ts 가, orch doctor 의 줄은 doctor/orch-doctor-orphan.spec.ts 가 본다. 실제 Orca, gh, lsof, Docker 와 워크트리는 건드리지 않는다.
 
 import assert from "node:assert/strict"
-import { readFileSync, writeFileSync } from "node:fs"
+import { mkdirSync, readFileSync, rmdirSync, writeFileSync } from "node:fs"
 import { join } from "node:path"
 import { beforeEach, describe } from "node:test"
 import { test } from "../../tests/helpers/repo-path-test.ts"
-import { branches, calls, callIn, exists, finishedVerify, fx, git, gone, has, hook, idleShell, inWorld, lacks, runSweep, save } from "../../tests/fixtures/cleanup-sweep.ts"
+import { branches, calls, callIn, exists, finishedVerify, fx, git, gone, has, hook, idleShell, inWorld, lacks, runSweep, save, worktree } from "../../tests/fixtures/cleanup-sweep.ts"
 import { orphanGit, type OrphanGit } from "../../tests/fixtures/orphan-git.ts"
 import { ageTemps, answerNotPushed, breakTempRecord, commitIn, dropTempRecordFile, emptyReflog, plainTemp, recordTemp } from "../../tests/fixtures/temp-worktrees.ts"
 import { sendOrphanNotice, sendTempNotice } from "../lib/cleanup/orphan-notice.ts"
 import { GRACE_MS, loadOrphans } from "../lib/cleanup/orphan-record.ts"
 import { dedicatedFolder } from "../lib/cleanup/orphan-repos.ts"
 import { readTempRecord } from "../lib/cleanup/temp-records.ts"
+import { recordLaunch } from "../lib/launch/launched.ts"
 import { noticeNext } from "../lib/help/notices.ts"
 import { stateFile } from "../lib/state-layout.ts"
 
@@ -251,6 +252,60 @@ describe("REQ13: 임시 워크트리를 버리는 명령", () => {
     assert.equal(done.code, 1, done.out)
     has(done.out, "내용이 바뀌었다")
     exists(path, done.out)
+  })
+
+  // 미리 보기의 지문으로 확인한다. 거부해야 하는 경우에 쓴다
+  async function confirmed(path: string, preview: string): Promise<string> {
+    const { code, out } = await discard(path, "--confirm", /--confirm ([0-9a-f]{16})/.exec(preview)?.[1] ?? assert.fail(preview))
+    assert.equal(code, 1, out)
+    exists(path, out)
+    return out
+  }
+
+  test("미리 본 뒤 원격 브랜치가 지워져 되찾을 수 없는 커밋이 생겼으면 지우지 않는다", async () => {
+    const path = temp("temp-a")
+    git("-C", path, "push", "-q", "origin", `${commitIn(path)}:refs/heads/theirs`)
+    const { out } = await discard(path)
+    lacks(out, "원격에 없는 커밋")
+    git("-C", fx.repo, "push", "-q", "origin", "--delete", "theirs")
+    has(await confirmed(path, out), "내용이 바뀌었다")
+    has(await thrown(path), "원격에 없는 커밋 1개")
+  })
+
+  test("worker 가 브랜치를 놓은 워크트리는 미리 본 뒤 그 브랜치의 PR 이 다시 열렸으면 지우지 않는다", async () => {
+    const path = worktree("feat-w")
+    const head = git("-C", path, "rev-parse", "HEAD")
+    git("-C", path, "checkout", "-q", "--detach", "origin/main")
+    inWorld(() => recordLaunch(fx.repo, { dispatch: "ctx_w", terminal: null, worktree: path, run: null, branch: "feat-w" }))
+    fx.prs["feat-w"] = ["CLOSED", head]
+    const { out } = await discard(path)
+    // 60초 캐시에는 CLOSED 가 남고, 캐시 없는 조회만 열린 것을 본다
+    fx.lateOpen = ["feat-w"]
+    has(await confirmed(path, out), "열린 PR 이 있다: feat-w")
+  })
+
+  test("멈춘 rebase 가 치워 둔 변경의 파일을 보이고, 미리 본 뒤 달라졌으면 지우지 않는다", async () => {
+    const path = temp("temp-a")
+    const stash = commitIn(path, "draft.txt")
+    git("-C", path, "reset", "-q", "--hard", "origin/main")
+    const dir = join(git("-C", path, "rev-parse", "--absolute-git-dir"), "rebase-merge")
+    mkdirSync(dir)
+    const { out } = await discard(path)
+    writeFileSync(join(dir, "autostash"), `${stash}\n`)
+    has(await confirmed(path, out), "내용이 바뀌었다")
+    const again = (await discard(path)).out
+    has(again, `멈춘 작업이 치워 둔 변경(autostash ${stash}) 1개:\n  draft.txt`)
+  })
+
+  test("생성 기록을 지금 읽지 못하면 표식만 남은 것으로 보지 않고 거부한다", async () => {
+    const path = recordTemp(temp("temp-a"))
+    // 폴더 자리에 파일이 있으면 읽기가 ENOENT 가 아닌 오류로 실패한다
+    dropTempRecordFile()
+    inWorld(() => stateFile(fx.repo, "temp-worktrees").write((dir) => (rmdirSync(dir), writeFileSync(dir, ""))))
+    const { code, out } = await discard(path)
+    assert.equal(code, 1, out)
+    has(out, "생성 기록을 읽지 못했다")
+    lacks(out, "--confirm")
   })
 
   test("빈 셸 터미널만 있으면 닫고 지운다", async () => {
