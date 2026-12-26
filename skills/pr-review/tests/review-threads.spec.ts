@@ -1078,6 +1078,24 @@ describe("reply", () => {
     assert.equal(s.gh.calls().length, 0)
   })
 
+  test("답글 명령에 쓰지 않는 옵션이나 값이 빠진 옵션이 섞이면 gh 를 부르지 않고 2", (t) => {
+    const s = setup(t)
+    s.gh.setRules(replyRules({ T1: {} }))
+    const body = s.write("b.md", "본문")
+    const map = s.write("m.json", JSON.stringify({ T1: "본문" }))
+    for (const args of [
+      ["reply", `--fix-commit=${FIX}`, body],
+      ["reply", "--limit=3", body],
+      ["reply", "T1", body, "--count"],
+      ["reply-batch", "--count", map],
+      ["reply-batch", "--marker", "T1", map],
+      ["reply-batch", map, "--repo"],
+    ]) {
+      const done = rt(s, args)
+      assert.deepEqual([done.code, done.stdout, s.gh.calls().length], [2, "", 0], args.join(" "))
+    }
+  })
+
   test("답글 옵션을 다른 명령에 주면 gh 를 부르지 않고 2", (t) => {
     const s = setup(t)
     for (const args of [
@@ -1120,6 +1138,24 @@ describe("resolve", () => {
       assert.deepEqual([done.code, done.ids], [2, []], option)
     }
   })
+
+  for (const [args, reason, input] of [
+    [[`--fix-commit=${FIX}`, "T1"], /ID 나 파일 자리에 하이픈으로 시작하는 인자가 있다: --fix-commit=/],
+    [["--limit=3", "T1"], /ID 나 파일 자리에 하이픈으로 시작하는 인자가 있다: --limit=3/],
+    [["--marker=x", "T1"], /ID 나 파일 자리에 하이픈으로 시작하는 인자가 있다: --marker=x/],
+    [[`T1 --fix-commit=${FIX}`], /ID 나 파일 자리에 하이픈으로 시작하는 인자가 있다: --fix-commit=/],
+    [["-"], /ID 나 파일 자리에 하이픈으로 시작하는 인자가 있다: --fix-commit=/, `T1\n--fix-commit=${FIX}\n`],
+    [["-"], /하이픈으로 시작하는 인자가 있다: -\./, "- T1\n- T2\n"],
+    [["T1", "--repo"], /--repo 는 <owner>\/<repo> 꼴이어야 한다/],
+    [["--marker", "T1", "T2"], /--marker 는 carried 에만 쓴다: resolve/],
+    [["--count", "T1"], /--count 는 list 와 list-all 에만 쓴다: resolve/],
+  ] as [string[], RegExp, string?][]) {
+    test(`쓸 수 없는 옵션이 섞이면 스레드를 하나도 닫지 않고 2: ${args.join(" ")}${input ? ` (입력 ${JSON.stringify(input)})` : ""}`, (t) => {
+      const done = resolveIds(setup(t), args, input)
+      assert.deepEqual([done.code, done.ids, done.stdout], [2, [], ""])
+      assert.match(done.stderr, reason)
+    })
+  }
 
   test("zsh 가 나누지 않은 변수는 인자 하나로 오지만 공백으로 나눈다", (t) => {
     assert.deepEqual(resolveIds(setup(t), ["T1 T2"]).ids, ["T1", "T2"])
@@ -1228,6 +1264,22 @@ describe("--repo 와 호스트", () => {
       const done = rt(s, args)
       assert.deepEqual([done.code, done.stdout], [2, ""])
       assert.match(done.stderr, /--repo 는 <owner>\/<repo> 꼴이어야 한다: bad/)
+    }
+  })
+
+  test("--repo 의 소유자나 이름이 비면 저장소 확인을 건너뛰지 않고 2", (t) => {
+    const s = setup(t)
+    s.gh.setRules([...replyRules({ T1: { url: "https://github.com/x/y/pull/7" } })])
+    const map = s.write("m.json", JSON.stringify({ T1: "본문" }))
+    for (const repo of ["/", "o/", "/r"]) {
+      for (const args of [
+        ["reply-batch", "--repo", repo, map],
+        ["resolve", `--repo=${repo}`, "T1"],
+      ]) {
+        const done = rt(s, args)
+        assert.deepEqual([done.code, done.stdout, s.gh.calls().length], [2, "", 0], args.join(" "))
+        assert.match(done.stderr, /--repo 는 <owner>\/<repo> 꼴이어야 한다/)
+      }
     }
   })
 
