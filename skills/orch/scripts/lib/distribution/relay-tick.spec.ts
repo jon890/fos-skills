@@ -230,7 +230,7 @@ describe("질문 전달의 다시 보내기", () => {
     // 요청을 받아 돌려준 쪽은 같은 시각이 지나도 요청을 되보내지 않는다
     ok(await syncB(w))
     const asked = subjects(w, "[orch 가져오기] ").length
-    assert.ok(readRecords(w.b.repo)[0].pullRequestedAt)
+    assert.ok(readRecords(w.b.repo).find((r) => r.id === id)?.pullRequestedAt)
     await relayTick(w.b, "run_b", 31)
     assert.equal(subjects(w, "[orch 가져오기] ").length, asked)
   })
