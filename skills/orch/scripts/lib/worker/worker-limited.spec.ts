@@ -4,7 +4,7 @@
 // 전송 중 프로세스가 끝난 경우는 그 프로세스가 남기는 파일 상태(기한이 남은 전송 예약)를 직접 만들어 본다.
 // limit-clear 명령은 worker/limit-clear.ts 의 main 을 in-process.ts 의 inProcess 로 부른다.
 import assert from "node:assert/strict"
-import { test } from "node:test"
+import { test, type TestContext } from "node:test"
 import { join } from "node:path"
 import { readFileSync, mkdirSync, writeFileSync } from "node:fs"
 import { tempDir } from "../../../../../modules/testkit/temp.ts"
@@ -20,6 +20,7 @@ import {
   limitResetAt,
   limitedDispatches,
   limitedProviders,
+  limitResetPassed,
   notifyLimitChecks,
   recordLimitReset,
   recordWorkerLimited,
@@ -70,7 +71,10 @@ test("한 시간 전에는 알리지 않고 성공한 주기는 재시작 뒤에
   notifyLimitChecks(["A"], 100 + LIMIT_CHECK_MS, notify)
   assert.deepEqual(sent, ["claude"])
   // 재시작한 루프는 파일의 성공 기록만 읽는다. 같은 주기면 보내지 않는다
-  notifyLimitChecks(["A"], 100 + LIMIT_CHECK_MS, () => assert.fail("재시작 뒤 같은 주기 알림을 보냈다"))
+  assert.deepEqual(
+    notifyLimitChecks(["A"], 100 + LIMIT_CHECK_MS, () => assert.fail("재시작 뒤 같은 주기 알림을 보냈다")),
+    [],
+  )
   notifyLimitChecks(["A"], 100 + 2 * LIMIT_CHECK_MS, notify)
   assert.deepEqual(sent, ["claude", "claude"])
   assert.equal(
@@ -162,7 +166,11 @@ test("전송 중에도 새 한도를 기록할 수 있고 옛 전송이 새 기�
     recordWorkerLimited(now + 1, { run: "A", provider: "claude" })
     sent.push(check.provider)
   })
-  notifyLimitChecks(["A"], now + LIMIT_CHECK_MS, () => assert.fail("새 한도 시각 전"))
+  // 보내기 함수의 예외는 던지지 않고 돌려받는다. 돌려받은 실패가 없어야 보내지 않은 것이다
+  assert.deepEqual(
+    notifyLimitChecks(["A"], now + LIMIT_CHECK_MS, () => assert.fail("새 한도 시각 전")),
+    [],
+  )
   notifyLimitChecks(["A"], now + LIMIT_CHECK_MS + 1, (check) => sent.push(check.provider))
   assert.deepEqual(sent, ["claude", "claude"])
 })
@@ -185,7 +193,10 @@ test("전송 중 프로세스가 끝나 남은 예약은 3분 뒤 다시 시도�
   const left = JSON.parse(claimed)
   assert.equal(left.checks['["A","claude"]'].claim.at, now, "전송하는 동안 파일에 예약이 남는다")
   writeFileSync(file, claimed)
-  notifyLimitChecks(["A"], now + 180_000 - 1, () => assert.fail("전송 예약 기한 전"))
+  assert.deepEqual(
+    notifyLimitChecks(["A"], now + 180_000 - 1, () => assert.fail("전송 예약 기한 전")),
+    [],
+  )
   let count = 0
   notifyLimitChecks(["A"], now + 180_000, () => {
     count++
@@ -205,7 +216,10 @@ test("옛 at 파일에 checks를 추가해도 at 읽기가 유지되고 같은 �
   const file = join(process.env.ORCH_MACHINE_DIR, "worker-limited.json")
   writeFileSync(file, JSON.stringify({ at: 100 }))
   assert.equal(workerLimitedAt(), 100)
-  notifyLimitChecks(["A"], LIMIT_CHECK_MS, () => assert.fail("옛 기록에서 제공자 추측"))
+  assert.deepEqual(
+    notifyLimitChecks(["A"], LIMIT_CHECK_MS, () => assert.fail("옛 기록에서 제공자 추측")),
+    [],
+  )
   recordWorkerLimited(101, { run: "A", provider: "claude" })
   notifyLimitChecks(["A"], 101 + LIMIT_CHECK_MS, () => {})
   recordWorkerLimited(101, { run: "A", provider: "claude" })
@@ -293,4 +307,119 @@ test("Orca 경보의 초기화 시각을 알면 그때까지 한도 확인을 �
   recordLimitReset("A", "d", until, 100)
   recordWorkerLimited(200, { run: "A", provider: "codex", dispatch: "e" })
   assert.equal(limitResetAt("codex", 200), null, "다른 worker 의 새 한도에는 앞 초기화 시각을 쓰지 않는다")
+})
+
+// 임시 머신 폴더를 쓰고 끝나면 되돌린다. 기록 파일의 경로를 낸다
+function machine(t: TestContext): string {
+  const saved = process.env.ORCH_MACHINE_DIR
+  const dir = join(tempDir("limit-machine-", t), "machine")
+  mkdirSync(dir)
+  process.env.ORCH_MACHINE_DIR = dir
+  t.after(() => {
+    if (saved === undefined) delete process.env.ORCH_MACHINE_DIR
+    else process.env.ORCH_MACHINE_DIR = saved
+  })
+  return join(dir, "worker-limited.json")
+}
+const DAY = LIMIT_CHECK_TTL_MS
+
+test("깨진 한도 기록은 없는 기록으로 읽지 않고, 새 한도로 덮어 다른 Run 의 기록을 지우지 않는다", (t) => {
+  const file = machine(t)
+  const broken = '{"at":100,"checks":{"[\\"B\\",\\"codex\\"]":{"run":"B"'
+  writeFileSync(file, broken)
+  assert.throws(() => workerLimitedAt())
+  assert.throws(() => limitedDispatches("B", 100))
+  assert.throws(() => recordWorkerLimited(200, { run: "A", provider: "claude", dispatch: "d" }))
+  assert.equal(readFileSync(file, "utf8"), broken)
+})
+
+test("늦게 적은 다른 Run 의 이른 한도가 머신의 마지막 한도 시각을 되돌리지 않는다", (t) => {
+  machine(t)
+  recordWorkerLimited(200, { run: "A", provider: "claude", dispatch: "d1" })
+  recordWorkerLimited(100, { run: "B", provider: "claude", dispatch: "d2" })
+  assert.equal(workerLimitedAt(), 200)
+  assert.deepEqual([...limitedDispatches("B", 200)], ["d2"])
+})
+
+test("초기화 시각이 지난 뒤 같은 worker 가 다시 한도에 걸리면 풀린 제공자로 보지 않는다", (t) => {
+  machine(t)
+  const until = 100 + DAY
+  recordWorkerLimited(100, { run: "A", provider: "codex", dispatch: "d" })
+  recordLimitReset("A", "d", until, 100)
+  assert.deepEqual(limitedProviders("A", 101), ["codex"])
+  // 초기화 시각에 바로 다시 걸렸다. 앞 창의 시각을 남기면 새 한도가 이미 풀린 것이 된다
+  recordWorkerLimited(until, { run: "A", provider: "codex", dispatch: "d" })
+  assert.deepEqual(limitedProviders("A", until + 1), ["codex"])
+  assert.equal(limitResetPassed("A", "codex", "d", until + 1), false)
+})
+
+test("초기화 시각이 되면 그 한도에 걸린 worker 만 풀린 것으로 보고 다른 Run 의 한도는 섞지 않는다", (t) => {
+  machine(t)
+  const until = 100 + LIMIT_CHECK_MS
+  recordWorkerLimited(100, { run: "A", provider: "codex", dispatch: "d" })
+  recordWorkerLimited(100, { run: "B", provider: "claude", dispatch: "e" })
+  recordLimitReset("A", "d", until, 100)
+  assert.deepEqual(limitedProviders("A", until - 1), ["codex"])
+  assert.equal(limitResetPassed("A", "codex", "d", until - 1), false)
+  assert.deepEqual(limitedProviders("A", until), [])
+  assert.equal(limitResetPassed("A", "codex", "d", until), true)
+  assert.equal(limitResetPassed("A", "codex", "other", until), false, "한도에 걸리지 않은 worker")
+  assert.equal(limitResetPassed("B", "claude", "e", until), false, "초기화 시각을 모르는 한도")
+  assert.deepEqual(limitedProviders("B", until), ["claude"])
+})
+
+test("이미 지난 초기화 시각으로 방금 걸린 한도를 풀지 않는다", (t) => {
+  machine(t)
+  recordWorkerLimited(100, { run: "A", provider: "codex", dispatch: "d" })
+  for (const until of [99, 100]) recordLimitReset("A", "d", until, 100)
+  assert.deepEqual(limitedProviders("A", 100), ["codex"])
+  assert.equal(limitResetPassed("A", "codex", "d", 100), false)
+})
+
+test("창이 여럿이면 가장 늦은 초기화 시각까지 기다린다", (t) => {
+  machine(t)
+  const [five, week] = [100 + 5 * LIMIT_CHECK_MS, 100 + 6 * DAY]
+  recordWorkerLimited(100, { run: "A", provider: "codex", dispatch: "d" })
+  recordLimitReset("A", "d", week, 100)
+  recordLimitReset("A", "d", five, 100)
+  assert.equal(limitResetAt("codex", 100), week, "뒤에 온 짧은 창이 긴 창을 줄이지 않는다")
+  recordWorkerLimited(100, { run: "B", provider: "codex", dispatch: "e" })
+  recordLimitReset("B", "e", five, 100)
+  assert.equal(limitResetAt("codex", 100), week, "다른 Run 의 짧은 창을 고르지 않는다")
+})
+
+test("앞서 걸린 worker 가 있는 기록에 dispatch 를 보충해도 앞 worker 를 잃지 않고, dispatch 없는 옛 기록도 읽는다", (t) => {
+  machine(t)
+  recordWorkerLimited(100, { run: "A", provider: "codex" })
+  recordWorkerLimited(100, { run: "A", provider: "claude", dispatch: "d1" })
+  assert.deepEqual([...limitedDispatches("A", 100)], ["d1"])
+  addLimitedDispatch("A", "claude", "d2")
+  assert.deepEqual([...limitedDispatches("A", 100)].sort(), ["d1", "d2"])
+})
+
+test("한도 확인을 보내는 동안 해제한 제공자는 다시 알리지 않고 실패로도 세지 않는다", (t) => {
+  const file = machine(t)
+  recordWorkerLimited(100, { run: "A", provider: "claude" })
+  recordWorkerLimited(100, { run: "A", provider: "codex" })
+  const sent: string[] = []
+  const failures = notifyLimitChecks(["A"], 100 + LIMIT_CHECK_MS, (check) => {
+    sent.push(check.provider)
+    clearLimitCheck("A", "claude")
+    clearLimitCheck("A", "codex")
+  })
+  assert.deepEqual(failures, [])
+  assert.equal(sent.length, 1)
+  assert.deepEqual(JSON.parse(readFileSync(file, "utf8")).checks, {}, "해제한 기록을 되살리지 않는다")
+})
+
+test("한도 확인을 보낸 뒤 기록을 고치지 못하면 던지지 않고 실패로 돌려준다", (t) => {
+  const file = machine(t)
+  recordWorkerLimited(100, { run: "A", provider: "claude" })
+  let sent = 0
+  const failures = notifyLimitChecks(["A"], 100 + LIMIT_CHECK_MS, () => {
+    sent++
+    writeFileSync(file, "{")
+  })
+  assert.equal(sent, 1)
+  assert.equal(failures.length, 1)
 })
