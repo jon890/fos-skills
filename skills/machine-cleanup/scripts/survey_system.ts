@@ -485,13 +485,17 @@ export function isOrchCopy(name: string): boolean {
 export type EntryId = { dev: string; ino: string; mtime_ms: number; birthtime_ns: string }
 export type TrashItem = { name: string; size_bytes: number | null } & EntryId
 
-// 항목 자체(링크면 링크)의 식별 값을 돌려준다. 읽지 못하면 null 이다. delete_trash.ts 가 같은 값으로 재확인한다
-export function entryId(path: string): EntryId | null {
+// 항목이 있는지 확인하지 못했다. unread 는 이유다
+export type Unread = { unread: string }
+
+// 항목 자체(링크면 링크)의 식별 값을 돌려준다. 정말 없으면 null, 권한 등으로 읽지 못하면 Unread 다. 삭제 스크립트들이 같은 값으로 재확인한다
+export function entryId(path: string): EntryId | Unread | null {
   try {
     const st = lstatSync(path, { bigint: true })
     return { dev: String(st.dev), ino: String(st.ino), mtime_ms: Number(st.mtimeMs), birthtime_ns: String(st.birthtimeNs) }
-  } catch {
-    return null
+  } catch (error) {
+    const code = (error as NodeJS.ErrnoException).code
+    return code === "ENOENT" || code === "ENOTDIR" ? null : { unread: osErrorMessage(error) }
   }
 }
 
@@ -501,7 +505,7 @@ export function trashItems(trash: string, names: string[], sizesKb: Map<string, 
   for (const name of names) {
     const path = osJoin(trash, name)
     const id = entryId(path)
-    if (id === null) continue
+    if (id === null || "unread" in id) continue
     const kb = sizesKb.get(path)
     items.push({ name, size_bytes: kb === undefined ? null : kb * 1024, ...id })
   }

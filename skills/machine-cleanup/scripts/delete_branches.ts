@@ -9,6 +9,7 @@
 //   merged     "삭제 후보(-d)". 브랜치가 이미 없거나 지금 끝 커밋이 조사 JSON 의 tip 과 다르면 `유지` 로 보인다. 같으면 `git branch -d` 를 쓰고, `not fully merged` 로 거절되면
 //              조사 JSON 의 tip 과 `git rev-parse` 가 같고 `merge-base --is-ancestor <브랜치> <base>` 가 0 일 때만 -D 를 쓴다.
 //   pr-merged  "PR 머지됨(-D)". 실행 직전 `git rev-parse` 가 조사 JSON 의 tip 과 같을 때만 -D 를 쓴다.
+// 시간 초과나 읽을 수 없는 저장소처럼 git 이 답하지 못하면 브랜치가 없거나 base 에 포함되지 않은 것으로 보지 않는다. 지우지 않고 `확인하지 못함` 과 이유를 보인다.
 // --branch REPO:NAME 은 그 저장소의 그 브랜치만 처리한다(거듭 줄 수 있다). 워크트리를 지운 뒤 그 워크트리가 체크아웃했던 브랜치만 같은 승인 범위로 지울 때 쓴다.
 //   REPO 는 조사 JSON 의 `repo` 경로와 같은 저장소 경로다. 브랜치 이름에는 `:` 가 못 들어가므로 마지막 `:` 앞이 저장소, 뒤가 브랜치다.
 //   저장소를 함께 받는 것은 다른 저장소에 같은 이름의 머지된 브랜치가 있어도 승인받지 않은 쪽을 지우지 않기 위해서다.
@@ -16,10 +17,10 @@
 // 그 밖의 분류와 `gh 확인 실패`(pr_state 가 error) 는 건드리지 않는다. 원격 브랜치는 지우지 않는다.
 // --apply 가 없으면 아무것도 바꾸지 않고 무엇을 할지만 보인다.
 //
-// 종료 코드: 0 실패 없음, 1 실패가 하나라도 있음, 2 입력 오류.
+// 종료 코드: 0 실패 없음, 1 실패나 확인하지 못한 브랜치가 하나라도 있음, 2 입력 오류.
 
 import { readArgs, type Entry } from "./cli.ts"
-import { gitRun, isMain, readInput, rstrip, write } from "./io.ts"
+import { gitRun, isMain, readInput, rstrip, type RunResult, write } from "./io.ts"
 import { pyHead, pyStrCompare } from "./kit/py.ts"
 import { abspath, loadJson } from "./pylike.ts"
 
@@ -60,20 +61,41 @@ const ENTRY: Entry = {
 }
 
 type Json = Record<string, any>
-export type Result = { repo: string; branch: string; status: string; detail: string }
+export type Result = { repo: string; branch: string; status: string; detail: string; unread?: true }
 
 const result = (repo: string, branch: string, status: string, detail = ""): Result => ({ repo, branch, status, detail })
 
 const git = (repo: string, ...args: string[]) => gitRun(repo, args, { timeoutSec: 60 })
 
-// `-d` 가 거절된 뒤 -D 로 갈 수 있는지 본다. [가능 여부, 이유] 를 돌려준다
-export function canForce(repo: string, base: string, br: Json): [boolean, string] {
-  const head = git(repo, "rev-parse", `refs/heads/${br.name}`)
-  if (head.code !== 0) return [false, "브랜치가 없다"]
-  if (head.stdout.trim() !== br.tip) return [false, `tip 불일치(조사 ${pyHead(br.tip, 8)}, 지금 ${pyHead(head.stdout.trim(), 8)})`]
+// 지우지 않는 이유. unread 면 git 이 답하지 못해 확인하지 못한 것이다
+type Block = { why: string; unread?: true }
+
+const unread = (what: string, done: RunResult): Block => ({ why: `${what} 확인하지 못함: ${done.stderr.trim().split("\n")[0] || `git 종료 코드 ${done.code}`}`, unread: true })
+
+const keep = (repo: string, branch: string, block: Block, before = ""): Result => ({ ...result(repo, branch, "유지", before + block.why), ...(block.unread && { unread: true }) })
+
+// 브랜치의 끝 커밋이 조사 때와 같으면 null, 아니면 지우지 않는 이유
+function tipBlock(repo: string, br: Json): Block | null {
+  const ref = `refs/heads/${br.name}`
+  const head = git(repo, "rev-parse", "--verify", "--quiet", ref)
+  if (head.code === 1) {
+    // rev-parse 는 참조 파일이 깨졌거나 읽을 권한이 없어도 없는 브랜치처럼 1 로 끝난다.
+    // show-ref --exists 는 없으면 2, 읽지 못하면 1 이다. git 2.43 부터 있고, 그 앞 버전은 129(모르는 옵션)라 rev-parse 의 답을 따른다
+    const found = git(repo, "show-ref", "--exists", ref)
+    return found.code === 2 || found.code === 129 ? { why: "브랜치가 없다" } : unread("브랜치가 있는지", found)
+  }
+  if (head.code !== 0) return unread("브랜치가 있는지", head)
+  const now = head.stdout.trim()
+  return now === br.tip ? null : { why: `tip 불일치(조사 ${pyHead(br.tip, 8)}, 지금 ${pyHead(now, 8)})` }
+}
+
+// `-d` 가 거절된 뒤 -D 로 갈 수 있으면 null, 아니면 지우지 않는 이유
+function forceBlock(repo: string, base: string, br: Json): Block | null {
+  const moved = tipBlock(repo, br)
+  if (moved) return moved
   const anc = git(repo, "merge-base", "--is-ancestor", `refs/heads/${br.name}`, base)
-  if (anc.code !== 0) return [false, `${base} 에 포함되지 않음`]
-  return [true, ""]
+  if (anc.code === 0) return null
+  return anc.code === 1 ? { why: `${base} 에 포함되지 않음` } : unread(`${base} 에 포함됐는지`, anc)
 }
 
 // 브랜치 하나를 처리한다. status: 삭제, 삭제 예정, 유지, 건드리지 않음, 실패
@@ -86,27 +108,25 @@ export function processBranch(repo: string, base: string, br: Json, only: string
   if (!br.tip) return result(repo, name, "유지", "조사 JSON 에 tip 이 없다")
 
   if (cls === "PR 머지됨(-D)") {
-    const head = git(repo, "rev-parse", `refs/heads/${name}`)
-    if (head.code !== 0) return result(repo, name, "유지", "브랜치가 없다")
-    if (head.stdout.trim() !== br.tip) return result(repo, name, "유지", `tip 불일치(조사 ${pyHead(br.tip, 8)}, 지금 ${pyHead(head.stdout.trim(), 8)})`)
+    const moved = tipBlock(repo, br)
+    if (moved) return keep(repo, name, moved)
     if (!apply) return result(repo, name, "삭제 예정", "-D (PR 머지됨, tip 일치)")
     const done = git(repo, "branch", "-D", name)
     return result(repo, name, done.code === 0 ? "삭제" : "실패", done.code === 0 ? "-D" : done.stderr.trim())
   }
 
   // 삭제 후보(-d). 조사 뒤 커밋이 올라간 브랜치는 -d 가 추적 브랜치 기준으로 성공할 수 있어 처음부터 tip 을 맞춘다
-  const now = git(repo, "rev-parse", `refs/heads/${name}`)
-  if (now.code !== 0) return result(repo, name, "유지", "브랜치가 없다")
-  if (now.stdout.trim() !== br.tip) return result(repo, name, "유지", `tip 불일치(조사 ${pyHead(br.tip, 8)}, 지금 ${pyHead(now.stdout.trim(), 8)})`)
+  const moved = tipBlock(repo, br)
+  if (moved) return keep(repo, name, moved)
   if (!apply) {
-    const [ok, why] = canForce(repo, base, br)
-    return result(repo, name, "삭제 예정", `-d${ok ? "" : ` (거절되면 유지: ${why})`}`)
+    const block = forceBlock(repo, base, br)
+    return { ...result(repo, name, "삭제 예정", `-d${block ? ` (거절되면 유지: ${block.why})` : ""}`), ...(block?.unread && { unread: true }) }
   }
   let done = git(repo, "branch", "-d", name)
   if (done.code === 0) return result(repo, name, "삭제", "-d")
   if (!done.stderr.includes("not fully merged")) return result(repo, name, "실패", done.stderr.trim())
-  const [ok, why] = canForce(repo, base, br)
-  if (!ok) return result(repo, name, "유지", `-d 거절, ${why}`)
+  const block = forceBlock(repo, base, br)
+  if (block) return keep(repo, name, block, "-d 거절, ")
   done = git(repo, "branch", "-D", name)
   return result(repo, name, done.code === 0 ? "삭제" : "실패", done.code === 0 ? "-d 거절 뒤 -D (tip 일치, base 에 포함)" : done.stderr.trim())
 }
@@ -187,7 +207,7 @@ export function main(argv: string[]): number {
   for (const r of results) counts.set(r.status, (counts.get(r.status) ?? 0) + 1)
   write(1, "\n## 합계\n")
   for (const key of [...counts.keys()].sort(pyStrCompare)) write(1, `${String(counts.get(key)).padStart(4)}  ${key}\n`)
-  return counts.get("실패") ? 1 : 0
+  return counts.get("실패") || results.some((r) => r.unread) ? 1 : 0
 }
 
 if (isMain(import.meta.url, import.meta.main)) process.exitCode = main(process.argv.slice(2))

@@ -6,7 +6,7 @@ import { join } from "node:path"
 import { describe, test } from "node:test"
 import { pruneOldVersions, type PruneOptions } from "../scripts/delete_plugin_cache.ts"
 import { sessionStarts } from "../scripts/lib/plugin_cache.ts"
-import { Sandbox, withUndeletable, write } from "./helpers.ts"
+import { Sandbox, withUndeletable, withUnstatable, write } from "./helpers.ts"
 import { withHost } from "./host.ts"
 
 const OLD = Date.now() / 1000 - 7 * 86400
@@ -335,6 +335,17 @@ describe("delete_plugin_cache", () => {
     const done = del(["--apply"])
     assert.ok(done.stdout.includes("링크이거나 링크를 거친 경로다"), done.stdout)
     assert.ok(existsSync(join(moved, "1.0.0/file.bin")))
+  })
+
+  test("권한이 없어 읽지 못한 폴더는 없다고 하지 않고, 남기며 1 로 끝난다", () => {
+    const { version, record, survey, del } = setup()
+    const locked = version("mkt/tool/1.0.0")
+    record({})
+    assert.equal(survey().code, 0)
+    const done = withUnstatable(locked, () => del(["--apply"]))
+    assert.ok(done.stdout.includes(`${locked}  확인하지 못함: [Errno 13] Permission denied\n`), done.stdout)
+    assert.equal(done.code, 1, done.stderr)
+    assert.ok(existsSync(locked))
   })
 
   test("이미 없는 폴더는 남긴 것으로, 지우지 못한 폴더는 실패로 세어 1 로 끝나고 오래된 임시 폴더까지 계속 지운다", () => {

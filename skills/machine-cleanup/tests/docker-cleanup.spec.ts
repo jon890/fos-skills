@@ -1,6 +1,7 @@
 // docker_cleanup 의 명령 경계 테스트(REQ2, REQ4). docker 는 가짜 실행 파일이라 실제 이미지와 빌드 캐시를 지우지 않는다.
 
 import assert from "node:assert/strict"
+import { rmSync } from "node:fs"
 import { join } from "node:path"
 import { describe, test } from "node:test"
 import type { FakeRule } from "../../../modules/testkit/fake-bin.ts"
@@ -11,6 +12,14 @@ import { makeRow, type Row } from "./runtimes-helpers.ts"
 const LOCAL = "unix:///Users/x/.docker/run/docker.sock"
 
 const D = "d".repeat(12)
+
+const sha = (c: string) => `sha256:${c.repeat(64)}`
+
+// ref 로 이미지를 조회한 답. 태그까지 물었을 때만 tags(docker 가 낸 글자 그대로)를 붙인다
+const inspected = (ref: string, c: string, tags = "[]"): FakeRule[] => [
+  { args: ["image", "inspect", "{{.Id}}", ref], stdout: `${sha(c)}\n` },
+  { args: ["image", "inspect", ref], stdout: `${sha(c)} ${tags}\n` },
+]
 
 const ROWS: Row[] = [
   makeRow("docker-desktop", "docker-desktop", "Docker Desktop", { context: "desktop-linux" }),
@@ -39,7 +48,7 @@ function setup(endpoints: Record<string, string> = { "desktop-linux": LOCAL, orb
   // 이미지 ID 조회. 짧은 ID 는 그 ID 로, 태그는 IDS 표로 답한다
   const rules: FakeRule[] = [
     ...extra,
-    ...Object.entries(IDS).map(([ref, c]) => ({ args: ["image", "inspect", ref], stdout: `sha256:${c.repeat(64)}\n` })),
+    ...Object.entries(IDS).flatMap(([ref, c]) => inspected(ref, c)),
     ...Object.entries(endpoints).map(([name, host]) => ({ args: ["context", "inspect", name], stdout: `${host}\n` })),
     { args: ["builder", "prune"], stdout: "Total: 1GB\n" },
     { args: ["rmi"] },
@@ -248,6 +257,94 @@ describe("이미지 조사 파일로 rmi", () => {
     }
   })
 
+  describe("이미지 ID 로 고른 이미지의 태그", () => {
+    // 조사 때 ref 로 보인 이미지 하나를 ID 로 지운다. tags 는 지금의 태그다
+    const removeById = (ref: string | undefined, tags: string, opts: string[] = ["--apply"], byRef = false) => {
+      const s = setup(undefined, inspected(D, "d", tags))
+      const file = write(join(s.box.root, "images.json"), JSON.stringify({ context: "desktop-linux", images: [{ class: "미사용", ref, rmi: D, id: D, size_bytes: 1 }] }))
+      const pick = byRef ? [s.file, "rmi", D] : ["--class", "미사용", s.file, "rmi"]
+      const done = s.box.run("docker_cleanup", ["--runtime", "docker-desktop", ...opts, "--images-json", file, ...pick])
+      assert.equal(done.code, 0, done.stderr)
+      return { done, sent: s.sent() }
+    }
+    const RMI = ["--context", "desktop-linux", "rmi", D]
+
+    test("조사 때 이름이 없던 이미지에 태그가 붙었으면 지우지 않고 이유를 알린다", () => {
+      for (const byRef of [false, true]) {
+        for (const opts of [[], ["--apply"]]) {
+          const { done, sent } = removeById("<none>", '["keep:1"]', opts, byRef)
+          assert.deepEqual(sent, [])
+          assert.ok(done.stdout.includes(`[건너뜀] docker ${RMI.join(" ")}  조사 뒤 태그가 붙었다(keep:1)\n`), done.stdout)
+        }
+      }
+      // 조사 때부터 있던 태그 말고 새 태그가 더 붙은 이미지와, 그때의 태그를 모르는 조사 파일도 같다
+      for (const [ref, tags] of [
+        ["app:1", '["app:1","keep:1"]'],
+        ["alpine:<none>", '["localhost:5000/keep:1"]'],
+        [undefined, '["keep:1"]'],
+      ] as const) {
+        const { done, sent } = removeById(ref, tags)
+        assert.deepEqual(sent, [], `${ref}: ${done.stdout}`)
+        assert.ok(done.stdout.includes("조사 뒤 태그가 붙었다("), done.stdout)
+      }
+    })
+
+    test("앞 이미지를 지우는 사이에 붙은 태그도 본다", () => {
+      const s = setup()
+      const other = "e".repeat(12)
+      let tagged = false
+      const removed: string[] = []
+      // 가짜 실행 파일은 여러 테스트가 원본 하나를 하드 링크로 나눠 쓴다. 덮어쓰지 않게 링크를 먼저 지운다
+      rmSync(s.docker.path)
+      s.box.builtin("docker", ({ args }) => {
+        const ref = args.at(-1)!
+        if (args[0] === "context") return { stdout: `${LOCAL}\n` }
+        if (args.includes("inspect")) return { stdout: args.includes("{{.Id}}") ? `${sha(ref[0])}\n` : `${sha(ref[0])} ${tagged && ref === other ? '["keep:1"]' : "[]"}\n` }
+        removed.push(ref)
+        tagged = true
+        return {}
+      })
+      const images = [D, other].map((id) => ({ class: "미사용", ref: "<none>", rmi: id, id, size_bytes: 1 }))
+      const file = write(join(s.box.root, "images.json"), JSON.stringify({ context: "desktop-linux", images }))
+      const done = s.box.run("docker_cleanup", ["--runtime", "docker-desktop", "--apply", "--images-json", file, "--class", "미사용", s.file, "rmi"])
+      assert.equal(done.code, 0, done.stderr)
+      assert.deepEqual(removed, [D], done.stdout)
+    })
+
+    test("태그가 조사 때와 같으면 지운다. 태그가 아닌 digest 이름은 새 태그로 보지 않는다", () => {
+      const digest = `@${sha("9")}`
+      for (const [ref, tags] of [
+        ["<none>", "[]"],
+        ["<none>", "null"],
+        ["<none>", '["<none>:<none>"]'],
+        ["alpine:<none>", `["alpine${digest}"]`],
+        ["app:1", '["app:1"]'],
+        ["app:1", `["app:1${digest}"]`],
+        ["app:1", "[]"],
+        [undefined, "[]"],
+      ] as const) {
+        const { done, sent } = removeById(ref, tags)
+        assert.deepEqual(sent, [RMI], `${ref} ${tags}: ${done.stdout}`)
+      }
+    })
+
+    test("태그를 읽지 못하면 지우지 않는다", () => {
+      for (const tags of ["", "<no value>", "{}", '"keep:1"', "[1]", '["keep:1"']) {
+        const { done, sent } = removeById("<none>", tags)
+        assert.deepEqual(sent, [], tags)
+        assert.ok(done.stdout.includes("지금 태그를 확인하지 못함\n"), `${tags}: ${done.stdout}`)
+      }
+    })
+  })
+
+  test("태그로 고른 이미지는 다른 태그가 더 붙었어도 그 태그를 지운다", () => {
+    const s = setup(undefined, inspected("old:1.0", "b", '["old:1.0","keep:1"]'))
+    const file = write(join(s.box.root, "images.json"), JSON.stringify({ context: "desktop-linux", images: [IMAGES[1]] }))
+    const done = s.box.run("docker_cleanup", ["--runtime", "docker-desktop", "--apply", "--images-json", file, s.file, "rmi", "old:1.0"])
+    assert.equal(done.code, 0, done.stderr)
+    assert.deepEqual(s.sent(), [["--context", "desktop-linux", "rmi", "old:1.0"]])
+  })
+
   test("조사 파일에 이미지 ID 가 비었으면 지우지 않고, 합계에는 행마다 더한다", () => {
     const row = { class: "미사용", size_bytes: 10_000_000 }
     const { runFile, docker, sent } = withFile("desktop-linux", [
@@ -327,7 +424,7 @@ describe("이미지 조사 파일로 rmi", () => {
       [["--class", "미사용"], ["builder-prune"], "builder-prune 은 REF"],
     ]
     // 값 하나만 꼴이 틀린 파일. 나머지 이미지까지 지우지 않는다
-    for (const [i, change] of [{ class: 1 }, { rmi: 1 }, { size_bytes: "1" }, { id: 1 }].entries()) {
+    for (const [i, change] of [{ class: 1 }, { rmi: 1 }, { size_bytes: "1" }, { id: 1 }, { ref: 1 }].entries()) {
       const wrong = write(join(box.root, `wrong${i}.json`), JSON.stringify({ context: "desktop-linux", images: [IMAGES[1], { ...IMAGES[3], ...change }] }))
       cases.push([["--apply", "--images-json", wrong, "--class", "미사용"], ["rmi"], "docker_images.ts --json-out 형식이 아니다"])
     }

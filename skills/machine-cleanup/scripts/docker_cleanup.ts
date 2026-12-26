@@ -11,6 +11,8 @@
 // --images-json FILE 은 `survey_docker.ts` 가 쓴 이미지 조사 파일(`docker_images.ts --json-out`)이고 rmi 에 꼭 필요하다.
 // --class 를 주면 그 분류의 `rmi` 값을 모두 지우고, REF 를 주면 그 이미지만 지운다. 파일에 없는 REF 는 입력 오류다.
 // 이미지마다 지우기 직전에 지금 이미지 ID 를 조사 때와 대조한다. 다르거나 확인하지 못하면 건너뛰고 알린다(조사 뒤 태그가 새 이미지로 옮겨 간 경우).
+// REF 가 이미지 ID 면(조사 때 이름이 없던 이미지 등) 지금 태그도 함께 읽어, 조사 때 없던 태그가 있거나 태그를 읽지 못하면 건너뛰고 알린다. `docker rmi <ID>` 는 하나뿐인 태그를 이미지와 함께 지운다.
+// REF 가 태그면 그 태그만 지우므로 다른 태그는 보지 않는다.
 // 그 합계는 이미지 id 가 같은 행을 한 번만 센다. 태그가 둘인 이미지는 행마다 이미지 전체 크기가 적혀 있어 그대로 더하면 두 번 센다. id 가 없는 행은 각각 센다.
 // --class 는 `미사용` 이나 `확인 필요(최근 생성)` 이고, 거듭 주면 분류를 모두 합쳐 한 번에 지운다. `사용 중` 은 받지 않는다. 파일의 context 가 그 런타임의 context 와 다르면 입력 오류다.
 // 그 분류의 이미지가 없으면 아무것도 보내지 않고 0 으로 끝난다.
@@ -81,7 +83,7 @@ export const ACTIONS = ["builder-prune", "rmi"]
 // builder prune 의 시간 제한(초). 실측: 빌드 캐시 38.7GB(633개)에서 300초를 넘겼다(2026-11-20)
 export const BUILDER_PRUNE_TIMEOUT = 1800
 
-type ImageItem = { class: string; rmi: string; size_bytes: number | null; id: string | null }
+type ImageItem = { class: string; ref: string | null; rmi: string; size_bytes: number | null; id: string | null }
 
 // 이미지 조사 파일을 읽어 {context, images} 를 돌려준다. 형식이 맞지 않으면 Error 다
 export function readImagesFile(text: string): { context: string | null; images: ImageItem[] } {
@@ -93,10 +95,11 @@ export function readImagesFile(text: string): { context: string | null; images: 
     if (i === null || typeof i !== "object" || typeof i.class !== "string" || typeof i.rmi !== "string") throw bad
     if (i.size_bytes !== undefined && i.size_bytes !== null && typeof i.size_bytes !== "number") throw bad
     if (i.id !== undefined && i.id !== null && typeof i.id !== "string") throw bad
+    if (i.ref !== undefined && i.ref !== null && typeof i.ref !== "string") throw bad
   }
   return {
     context: data.context ?? null,
-    images: data.images.map((i: any) => ({ class: i.class, rmi: i.rmi, size_bytes: i.size_bytes ?? null, id: typeof i.id === "string" && i.id !== "" ? i.id : null })),
+    images: data.images.map((i: any) => ({ class: i.class, ref: i.ref ?? null, rmi: i.rmi, size_bytes: i.size_bytes ?? null, id: typeof i.id === "string" && i.id !== "" ? i.id : null })),
   }
 }
 
@@ -124,18 +127,40 @@ export function buildCacheBytes(dfText: string): number | null {
   return null
 }
 
-// REF 가 지금도 조사 때의 이미지를 가리키는지 본다. 그대로면 null, 아니면 건너뛸 이유다. 조사 파일의 id 는 앞 12자리다
-function movedReason(ref: string, id: string | null): string | null {
-  if (id === null) return "조사 파일에 이미지 ID 가 없다"
-  let now: string
+// `{{json .RepoTags}}` 출력에서 태그만 고른다. 읽지 못하면 null 이다. 태그가 없으면 docker 가 null 을 내기도 한다.
+// `repo:tag@sha256:...` 으로 저장된 이름은 태그 부분만 남기고, 태그가 없는 `repo@sha256:...` 과 `<none>:<none>` 은 뺀다
+function readTags(text: string): string[] | null {
+  let names: unknown
   try {
-    now = docker(["image", "inspect", "--format", "{{.Id}}", ref], 60).trim()
+    names = loadJson(text) ?? []
+  } catch {
+    return null
+  }
+  if (!Array.isArray(names) || names.some((n) => typeof n !== "string")) return null
+  return names.map((n: string) => n.split("@")[0]).filter((n) => n.split("/").at(-1)!.includes(":") && !n.includes("<none>"))
+}
+
+// REF 가 지금도 조사 때의 이미지를 가리키는지, ID 로 지우는 이미지에 새 태그가 붙지 않았는지 본다. 그대로면 null, 아니면 건너뛸 이유다.
+// 조사 파일의 id 는 앞 12자리다. known 은 조사 때 그 이미지의 이름이다
+function movedReason(ref: string, id: string | null, known: (string | null)[]): string | null {
+  if (id === null) return "조사 파일에 이미지 ID 가 없다"
+  // 태그로 고른 REF 는 늘 repo:tag 다
+  const byId = !ref.includes(":")
+  let now: string
+  let tags = ""
+  try {
+    now = docker(["image", "inspect", "--format", byId ? "{{.Id}} {{json .RepoTags}}" : "{{.Id}}", ref], 60).trim()
+    if (byId) [, now, tags] = /^(\S*)\s*([^]*)$/.exec(now)!
   } catch (error) {
     return `지금 이미지 ID 를 확인하지 못함: ${(error as Error).message}`
   }
   if (!/^sha256:[0-9a-f]{64}$/.test(now)) return "지금 이미지 ID 를 확인하지 못함"
   const surveyed = shortId(id)
-  return shortId(now) === surveyed ? null : `조사 뒤 다른 이미지를 가리킨다(조사 ${surveyed}, 지금 ${shortId(now)})`
+  if (shortId(now) !== surveyed) return `조사 뒤 다른 이미지를 가리킨다(조사 ${surveyed}, 지금 ${shortId(now)})`
+  if (!byId) return null
+  const added = readTags(tags)?.filter((t) => !known.includes(t))
+  if (added === undefined) return "지금 태그를 확인하지 못함"
+  return added.length ? `조사 뒤 태그가 붙었다(${added.join(", ")})` : null
 }
 
 // builder prune 의 실행 결과를 성공 여부와 출력 줄로 바꾼다. 시간 제한에 걸렸으면 readDf 로 남은 빌드 캐시를 다시 읽어 0B 면 성공으로 본다
@@ -188,6 +213,7 @@ export function main(argv: string[]): number {
     return 2
   }
   let picked: ImageItem[] = []
+  let surveyed: ImageItem[] = []
   if (imagesJson !== undefined) {
     let survey
     try {
@@ -200,6 +226,7 @@ export function main(argv: string[]): number {
       write(2, `입력 오류: 이미지 조사 파일의 context(${survey.context ?? "없음"})가 런타임 ${rt.id} 의 context(${rt.context ?? "없음"})와 다르다\n`)
       return 2
     }
+    surveyed = survey.images
     const unknown = refs.find((r) => !r.startsWith("-") && !survey.images.some((i) => i.rmi === r))
     if (unknown !== undefined) {
       write(2, `입력 오류: 이미지 조사 파일에 없는 REF 다(${unknown})\n`)
@@ -248,6 +275,7 @@ export function main(argv: string[]): number {
 
   const commands = action === "builder-prune" ? [["builder", "prune", "-af"]] : refs.map((ref) => ["rmi", ref])
   const surveyedIds = new Map(picked.map((i) => [i.rmi, i.id]))
+  const surveyedNames = (id: string | null) => surveyed.filter((i) => i.id === id).map((i) => i.ref)
   write(1, apply ? "## 실행\n" : "## dry-run (변경 없음, 실제 삭제는 --apply)\n")
   write(1, `런타임: ${rt.label}(${rt.id}), context: ${rt.context}\n`)
   if (cls !== undefined) {
@@ -257,7 +285,8 @@ export function main(argv: string[]): number {
   let failed = false
   for (const command of commands) {
     const shown = dockerArgv(command).join(" ")
-    const moved = action === "rmi" ? movedReason(command[1], surveyedIds.get(command[1]) ?? null) : null
+    const id = surveyedIds.get(command[1]) ?? null
+    const moved = action === "rmi" ? movedReason(command[1], id, surveyedNames(id)) : null
     if (moved !== null) {
       write(1, `[건너뜀] ${shown}  ${moved}\n`)
       continue
