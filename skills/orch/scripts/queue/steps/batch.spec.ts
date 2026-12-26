@@ -280,6 +280,7 @@ test("묶은 뒤 겹치는 변경이 기준 브랜치에 들어오면 verify-mer
       handled ? [[1, [1, 2]]] : [],
       r.text,
     )
+    assert.equal(w.opened.length, handled ? 1 : 2, r.text)
     assertClean(w, r.text)
   }
 })
@@ -327,6 +328,36 @@ test("묶지 못하는 PR 은 이유를 알리고 그대로 두며 다른 호출
   assert.equal(r.code, 1)
   const alone = await w.run("3")
   assert.doesNotMatch(alone.text, /실행권|이미 다른/, alone.text)
+})
+
+test("큐를 걸 때 HEAD 를 읽지 못한 PR 은 묶지 않는다", async (t) => {
+  const w = batchWorld(t, { prs: [1, 2, 3] })
+  let armed = false
+  w.github.onEveryCall((method, args) => {
+    if (armed || method !== "pulls.view") return
+    const [n, fields] = args as [string, string]
+    if (n === "2" && fields.includes("headRefOid")) {
+      armed = true
+      w.github.failNext("pulls.view", { kind: "exit", code: 1, stderr: "HTTP 502" })
+    }
+  })
+  const r = await w.run("--batch", "1", "2", "3")
+  assert.equal(armed, true, r.text)
+  assert.deepEqual(states(w, 1, 2, 3), ["MERGED", "OPEN", "MERGED"], r.text)
+  assert.match(r.stdout, /^BATCH-REJECT 2 큐를 걸 때 HEAD 를 읽지 못했다/m)
+})
+
+test("묶음 PR 의 HEAD 가 합친 커밋과 다르면 그 커밋으로는 머지하지 않고 다시 묶는다", async (t) => {
+  const w = batchWorld(t, { prs: [1, 2] })
+  w.checks = (pr, index) => {
+    if (index === 0) pr.headRefOid = "c".repeat(40)
+    return PASSED
+  }
+  const r = await w.run("--batch", "1", "2")
+  assert.equal(r.code, 0, r.text)
+  assert.equal(w.opened.length, 2, r.text)
+  assert.equal(w.pr(w.opened[0]).state, "CLOSED", r.text)
+  assert.deepEqual(states(w, 1, 2), ["MERGED", "MERGED"], r.text)
 })
 
 test("묶을 수 있는 PR 이 하나뿐이면 묶음 PR 을 열지 않는다", async (t) => {

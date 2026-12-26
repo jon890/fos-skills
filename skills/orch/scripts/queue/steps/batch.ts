@@ -7,7 +7,8 @@
 //   4. PR 마다 뒤처리를 하고 임시 브랜치를 지운다(batch-after.ts)
 //
 // 구성 PR 이 바뀌었거나 조건에 걸리면 그 PR 을 빼고, 기준 브랜치와 충돌하면 충돌한 PR 을 빼고 다시 묶는다(Regroup). 앞 CI 결과는 쓰지 않는다.
-// 통과하지 못하면 묶음 PR 을 치우고 PR 을 모두 원래 상태로 남긴다(batch-failure.ts).
+// CI 나 합친 사본 검사가 실패하면 실패한 잡을 한 번 다시 돌리고, 그래도 실패하면 반으로 나눠 원인 PR 만 뺀다(batch-failure.ts).
+// 묶음 PR 을 만들거나 머지하지 못하면 나누지 않고 PR 을 모두 원래 상태로 남긴다.
 // 신호를 받으면 치우지 않고 기록을 그대로 둔 채 끝낸다. 머지를 요청한 뒤면 다음에 도는 머지 큐가 마저 한다(batch-after.ts).
 
 import { randomBytes } from "node:crypto"
@@ -26,7 +27,7 @@ import { TURN_PHASES } from "../../lib/queue/queue-turn.ts"
 import { withVerificationLock } from "../../lib/verification/store.ts"
 import { closeRecord, reopenMembers, retireMerged, settleMembers, type LiveMember } from "./batch-after.ts"
 import { cleanPulls, retired } from "./batch-clean.ts"
-import { batchFailed, type BatchTrouble } from "./batch-failure.ts"
+import { batchFailed, handleCiFailure, recordNewPasses, type BatchTrouble } from "./batch-failure.ts"
 import { combine, openPull, pushBatch, type Made } from "./batch-make.ts"
 import { batchRules, emptyView, judgeMember, offLine, pickLine, type MemberView } from "./batch-pick.ts"
 import { editBatch, inPhase, memberOf, nowIso, readRecord, Regroup, removal, stays, thisOwner, withMember, withPull, type BatchRun } from "./batch-record.ts"
@@ -187,6 +188,7 @@ async function processBatch(stepContext: StepContext, state: StepState, run: Bat
   try {
     for (;;) {
       tellRemoved(stepContext, state, run.id, false)
+      recordNewPasses(state, run)
       const batch = readRecord(run.repo, run.id)
       const prs = batch.pending[0]
       if (!prs) break
@@ -201,6 +203,18 @@ async function processBatch(stepContext: StepContext, state: StepState, run: Bat
       } catch (error) {
         const next = settleTrouble(state, run, error, quiet)
         if (next === "leave") return
+        if (typeof next !== "string" && next.cause === "ci" && readRecord(run.repo, run.id).current) {
+          const action = await onCiFailure(stepContext, state, run, error)
+          if (action === "return") return
+          if (action === "regroup") {
+            quiet = removedCount(readRecord(run.repo, run.id)) > removedCount(batch) ? 0 : quiet + 1
+            views = null
+            continue
+          }
+          views = null
+          quiet = 0
+          continue
+        }
         if (next !== "regroup") {
           batchFailed(stepContext, state, run, next)
           if (error instanceof ConfigError) throw error
@@ -267,6 +281,59 @@ async function processGroup(stepContext: StepContext, state: StepState, run: Bat
   await extendFinishes(state, run)
   state.batching = { pull: Number(n), pr: members[0] }
   state.readHeads.set(n, made.head)
+  const live = await checkAndMerge(stepContext, state, run, n, views)
+  await settleMembers(stepContext, state, run.id, live)
+  retireMerged(state, run.id, run.rules.ref)
+}
+
+// CI 실패를 나누거나 같은 묶음 PR 을 한 번 다시 검사한다. return 은 이 묶음을 끝내는 것이고 regroup 은 남은 PR 로 다시 묶는 것이다
+async function onCiFailure(stepContext: StepContext, state: StepState, run: BatchRun, error: unknown): Promise<"return" | "regroup" | "continue"> {
+  const action = await handleCiFailure(stepContext, state, run, error)
+  if (action === "stop") return "return"
+  if (action === "legacy") {
+    const trouble = settleTrouble(state, run, error, 0)
+    if (typeof trouble !== "string") batchFailed(stepContext, state, run, trouble)
+    if (error instanceof ConfigError) throw error
+    return "return"
+  }
+  if (action === "again") {
+    try {
+      await resumeCurrent(stepContext, state, run)
+    } catch (again) {
+      const settled = settleTrouble(state, run, again, 0)
+      if (settled === "leave") return "return"
+      if (settled === "regroup") return "regroup"
+      if (typeof settled !== "string" && settled.cause === "ci" && readRecord(run.repo, run.id).current) {
+        const second = await handleCiFailure(stepContext, state, run, again)
+        if (second === "again") stop(`묶음 ${run.id} 의 실패한 잡을 한 번보다 더 다시 돌리려 했다`)
+        if (second === "legacy") batchFailed(stepContext, state, run, settled)
+        if (second === "stop" || second === "legacy") return "return"
+      } else if (typeof settled !== "string") {
+        batchFailed(stepContext, state, run, settled)
+        if (again instanceof ConfigError) throw again
+        return "return"
+      }
+    }
+  }
+  return "continue"
+}
+
+// 실패한 잡을 다시 돌린 같은 묶음 PR 을 새 PR 을 만들지 않고 다시 검사해 머지한다
+async function resumeCurrent(stepContext: StepContext, state: StepState, run: BatchRun): Promise<void> {
+  const pull = batchPull(state, run)
+  if (pull.pr === null) stop(`묶음 ${run.id} 을 다시 검사할 묶음 PR 이 없다`)
+  const n = String(pull.pr)
+  const views: MemberView[] = []
+  for (const pr of pull.prs) {
+    const member = memberOf(readRecord(run.repo, run.id), pr)
+    if (!stays(member)) continue
+    const view = await judged(stepContext, state, String(pr), run.rules, { expected: member.head, again: true })
+    if (!(await keeps(stepContext, state, run, view))) throw new Regroup("다시 검사하기 전에 구성 PR 이 빠졌다")
+    views.push(view)
+  }
+  if (views.length === 0) throw new Regroup("다시 검사할 구성 PR 이 없다")
+  state.batching = { pull: pull.pr, pr: views[0].pr }
+  state.readHeads.set(n, pull.head)
   const live = await checkAndMerge(stepContext, state, run, n, views)
   await settleMembers(stepContext, state, run.id, live)
   retireMerged(state, run.id, run.rules.ref)
