@@ -1,8 +1,8 @@
 // 원격 셸의 명령 구성과 전송 목록을 함수로 확인한다. 원격 실행 결과와 로컬 전환은 remote-run-flow.spec.ts 가 확인한다.
 import assert from "node:assert/strict"
 import { createHash } from "node:crypto"
-import { existsSync, mkdirSync, unlinkSync, writeFileSync } from "node:fs"
-import { join } from "node:path"
+import { existsSync, mkdirSync, realpathSync, symlinkSync, unlinkSync, writeFileSync } from "node:fs"
+import { dirname, join } from "node:path"
 import { test } from "node:test"
 import { MemoryGit } from "../../../../modules/testkit/git-memory.ts"
 import { tempDir } from "../../../../modules/testkit/temp.ts"
@@ -205,6 +205,96 @@ test("변경 검사에서 고른 테스트와 타입 검사를 원격 명령에 
   const script = remoteScript(remote.argv, "nonce", { lockHash: null })
   assert.ok(script.includes("'node' './scripts/run-tests.ts' '--with-tsc' 'tests/ok.spec.ts'"))
   assert.ok(!script.includes(repo) && !script.includes(process.execPath))
+})
+
+// 워크트리와 그 밖의 폴더를 만든다. links 는 [링크, 가리키는 곳], files 는 빈 파일이다. 모두 맨 위 폴더 기준이고 워크트리는 wt 다
+function linkedTree(t: Parameters<typeof tempDir>[1], files: string[], links: [string, string][]): string {
+  const top = realpathSync(tempDir("remote-links-", t))
+  for (const name of files) {
+    mkdirSync(dirname(join(top, name)), { recursive: true })
+    writeFileSync(join(top, name), "")
+  }
+  for (const [name, target] of links) {
+    mkdirSync(dirname(join(top, name)), { recursive: true })
+    symlinkSync(target, join(top, name))
+  }
+  return join(top, "wt")
+}
+
+test("워크트리 밖을 가리키는 링크를 지나는 상대 경로는 원격에 그 파일이 없으므로 보내지 않는다", (t) => {
+  const wt = linkedTree(
+    t,
+    ["out/t.ts", "out/node_modules/x/cli.js", "wt/sub/a.ts"],
+    [
+      ["wt/link", "../out"],
+      ["wt/abs", join("/", "bin")],
+      ["wt/t.ts", "../out/t.ts"],
+      ["wt/sub/hop", "../link"],
+    ],
+  )
+  const reason = (argv: string[], cwd = wt) => (remoteArgv(argv, wt, cwd, "/x/node", "/home/me") as { reason?: string }).reason ?? ""
+  for (const [path, ...argv] of [
+    ["link/t.ts", "node", "link/t.ts"],
+    ["./link/t.ts", "node", "--test", "./link/t.ts"],
+    ["link", "node", "run.ts", "link"],
+    ["t.ts", "node", "t.ts"],
+    ["abs/sh", "abs/sh", "run"],
+    ["sub/hop/t.ts", "node", "sub/hop/t.ts"],
+    // 밖으로 나간 뒤의 node_modules 는 원격이 준비하지 않는다
+    ["link/node_modules/x/cli.js", "node", "link/node_modules/x/cli.js"],
+  ]) {
+    assert.equal(reason(argv), `상대 경로 ${path} 의 링크가 워크트리 밖을 가리킨다`)
+  }
+  assert.match(reason(["node", "hop/t.ts"], join(wt, "sub")), /hop\/t\.ts 의 링크/, "하위 폴더에서 부르면 그 폴더를 기준으로 본다")
+})
+
+test("워크트리 안을 가리키는 링크, 없는 파일, 옵션 값, glob, 파일이 아닌 낱말은 그대로 원격으로 보낸다", (t) => {
+  const wt = linkedTree(
+    t,
+    ["out/t.ts", "wt/sub/a.ts"],
+    [
+      ["wt/link", "../out"],
+      ["wt/in", "sub"],
+      ["wt/broken", "../nowhere"],
+      ["wt/gradle", "../out/t.ts"],
+    ],
+  )
+  for (const argv of [
+    ["node", "in/a.ts", "sub/a.ts"],
+    ["node", "link/none.ts", "broken", "none.ts"],
+    ["node", "--config=link/t.ts", "sub/a.ts"],
+    ["node", "--test", "link/*.ts"],
+    // 첫 조각에 / 가 없으면 실행기가 PATH 에서 찾는다. 같은 이름의 링크를 쓰지 않는다
+    ["gradle", "test"],
+  ]) {
+    assert.deepEqual(remoteArgv(argv, wt, wt, "/x/node", "/home/me"), { argv, dir: "" })
+  }
+})
+
+test("node_modules 가 워크트리 밖을 가리켜도 원격이 따로 준비하므로 그 안의 명령을 원격으로 보낸다", (t) => {
+  const wt = linkedTree(
+    t,
+    ["main/node_modules/x/cli.js", "store/y/cli.js", "wt/web/a.ts", "wt/loop/a.ts"],
+    [
+      ["main/node_modules/.bin/x", "../x/cli.js"],
+      ["wt/node_modules", "../main/node_modules"],
+      ["wt/web/node_modules/y", "../../../store/y"],
+      ["wt/tools", "node_modules/.bin"],
+      ["wt/web/x.js", "../tools/x"],
+    ],
+  )
+  for (const [cwd, ...argv] of [
+    ["", "node_modules/.bin/x", "run"],
+    ["", "node", "./node_modules/x/cli.js"],
+    // pnpm 처럼 폴더는 워크트리에 있고 패키지만 밖의 저장소를 가리킨다
+    ["", "node", "web/node_modules/y/cli.js"],
+    ["web", "node", "node_modules/y/cli.js"],
+    // 워크트리 안의 링크가 node_modules 를 거친다
+    ["", "tools/x"],
+    ["web", "node", "x.js"],
+  ]) {
+    assert.deepEqual(remoteArgv(argv, wt, join(wt, cwd), "/x/node", "/home/me"), { argv, dir: cwd })
+  }
 })
 
 test("원격 검사 결과는 성공, 테스트 실패, 명령을 찾지 못한 경우의 종료 코드를 보존한다", (t) => {
