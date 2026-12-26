@@ -72,6 +72,7 @@
 //                                  지금은 before-merge 만 받는다(EVENTS 의 updatable). 머지 큐가 base 를 합치고 CI 를 다시 기다린 뒤
 //                                  before-merge 부터 다시 판정한다. 큐 실행 하나에서 PR 마다 3번까지 따르고 넷째 요청이면 보류한다(queue/merge_queue.ts 의 「이벤트」 before-merge)
 //   10, 11, 나머지 이벤트, 그 밖    fail. `HOOK-FAIL <이벤트> <종료 코드>`. 시그널로 죽으면 128 + 신호 번호다
+//   띄우지 못함                     fail. 실행 파일이나 작업 폴더가 없으면(ENOENT) 127, 그 밖(E2BIG, ENOTDIR 등)은 1. `HOOK-FAIL <이벤트> <종료 코드>`
 //   시간 초과                       timeout, code null. `HOOK-FAIL <이벤트> timeout`
 //   잠금을 얻지 못함               fail, code null. `HOOK-FAIL <이벤트> lock`
 //   거부를 1 이 아니라 10 으로 둔 것은 node 가 잡지 않은 예외에 1 을 내기 때문이다. 1 을 거부로 읽으면 죽은 핸들러가 의도한 거부가 된다.
@@ -81,13 +82,15 @@
 //   eventTimeoutSec 가 fire 와 같은 값과 검사를 낸다. 머지 뒤에 나는 이벤트의 설정 오류를 시작하기 전에 알리려는 명령이 부른다.
 //   넘으면 프로세스 그룹에 TERM, KILL 유예(기본 10초, ORCH_KILL_GRACE_SEC) 뒤에도 그룹이 살아 있으면 KILL 이다. 자식은 detached 로 띄워 새 그룹을 만든다.
 //   그래서 핸들러가 띄운 bash -c 의 손자 프로세스도 함께 끝난다.
+//   핸들러가 TERM 에 끝나고 파이프도 닫히면 그때 결과를 내고 잠금을 푼다. TERM 을 무시한 손자가 남았으면 부른 명령을 붙잡지 않고 뒤에서 끝낸다.
+//   유예가 지나거나 부른 명령이 먼저 끝나면 KILL 을 보낸다(lib/proc.ts 의 cutter).
 //   핸들러는 끝났는데 백그라운드 손자가 stdout 이나 stderr 를 쥐고 있으면 파이프가 닫히지 않는다. 그때는 시간 제한까지
 //   기다리지 않는다. 핸들러가 끝나고 2초 안에 파이프가 닫히지 않으면 그룹에 TERM, 다시 2초 뒤에도 닫히지 않으면
 //   그룹이 살아 있을 때 KILL 을 보내고 파이프를 닫는다. 결과는 핸들러의 종료 코드로 판정한다. 손자가 그 뒤에 쓴 출력은 버린다.
 //   spawnSync 를 쓰지 않는 이유: TERM 을 무시하는 자식이면 시간이 지나도 돌아오지 않아 KILL 을 보낼 수 없고,
 //   출력 한도(maxBuffer)를 넘으면 자식이 죽으며, 줄을 그때그때 out 으로 옮길 수 없다(Node 22.18 실측).
 //
-// 신호: 띄운 그룹은 lib/proc.ts 의 trackChild 로 기억한다. 부른 명령이 신호를 받아 stopChildren 을 부르면 그룹에 TERM,
+// 신호: 띄운 그룹은 lib/proc.ts 의 cutter 로 기억한다. 비었거나 번호가 다시 쓰인 그룹에는 신호를 보내지 않는다. 부른 명령이 신호를 받아 stopChildren 을 부르면 그룹에 TERM,
 //   유예 뒤 KILL 이 간다. 그 뒤의 fire 는 띄우지 않고 fail 이다(종료 코드는 128 + 받은 신호 번호).
 //
 // 출력: 핸들러의 stdout 과 stderr 를 줄 단위로 나눠 `[hook <이벤트>] ` 를 붙여 바로 out 으로 보낸다. 메모리에 모으지 않고
@@ -111,6 +114,7 @@
 
 import { AsyncLocalStorage } from "node:async_hooks"
 import { spawn } from "node:child_process"
+import type { ChildProcess } from "node:child_process"
 import { randomUUID } from "node:crypto"
 import { accessSync, appendFileSync, closeSync, constants as fsConstants, linkSync, mkdirSync, openSync, readdirSync, readFileSync, renameSync, statSync, unlinkSync, writeSync } from "node:fs"
 import { basename, delimiter, dirname, join, resolve } from "node:path"
@@ -128,7 +132,7 @@ import { orcaBin } from "../orca.ts"
 import { ensureIgnored, NAMES, orchDir, pathOf } from "../paths.ts"
 import { asStateFile, stateFile, type StateFile } from "../state-layout.ts"
 import { killGraceMs } from "../env.ts"
-import { groupAlive, killGroup, signalCode, stoppedReason, stopping, trackChild } from "../proc.ts"
+import { cutter, signalCode, stoppedReason, stopping } from "../proc.ts"
 import type { Start } from "../proc.ts"
 import { holderAlive, modifiedAt } from "../owner-lock.ts"
 import type { HookLogLine } from "./hooks-log.schema.ts"
@@ -497,11 +501,21 @@ export function executeWith(start: Start, argv: string[], opts: ExecuteOptions):
     let timedOut = false
     let lastLine = ""
     let timer: NodeJS.Timeout | undefined
-    let killTimer: NodeJS.Timeout | undefined
     let pipeTimer: NodeJS.Timeout | undefined
     let exited: Ended | null = null
-    const child = start(argv[0], argv.slice(1), { cwd: opts.cwd, env: opts.env, stdio: ["pipe", "pipe", "pipe"], detached: true })
-    trackChild(child, true)
+    let child: ChildProcess
+    try {
+      child = start(argv[0], argv.slice(1), { cwd: opts.cwd, env: opts.env, stdio: ["pipe", "pipe", "pipe"], detached: true })
+    } catch (e) {
+      // Node 의 spawn 은 E2BIG, ENOTDIR 같은 오류를 error 이벤트로 알리지 않고 그 자리에서 던진다
+      done({ ...spawnFailed(argv[0], e as NodeJS.ErrnoException), lastLine })
+      return
+    }
+    const cut = cutter(child, true)
+    const closePipes = () => {
+      child.stdout!.destroy()
+      child.stderr!.destroy()
+    }
     const outLines = lines((line) => {
       if (line.trim()) lastLine = line
       opts.out(`${opts.prefix}${line}`)
@@ -512,8 +526,8 @@ export function executeWith(start: Start, argv: string[], opts: ExecuteOptions):
       if (settled) return
       settled = true
       clearTimeout(timer)
-      clearTimeout(killTimer)
       clearTimeout(pipeTimer)
+      cut.release()
       outLines.end()
       errLines.end()
       done({ ...outcome, lastLine })
@@ -533,19 +547,17 @@ export function executeWith(start: Start, argv: string[], opts: ExecuteOptions):
     // 핸들러가 백그라운드 자식에게 stdout 을 넘기면 close 가 그 자식이 끝날 때까지 늦어진다.
     //   핸들러가 스스로 끝났으면 시간 제한 타이머를 지우고, PIPE_GRACE_MS 안에 close 가 없으면 그룹에 TERM 을 보낸다.
     //   다시 PIPE_GRACE_MS 뒤에도 없으면 그룹이 살아 있을 때 KILL 을 보내고 파이프를 닫는다. 종료 코드는 exit 에서 받은 값이다.
-    //   시간 제한으로 끝낸 경우는 시간 제한 경로가 TERM, KILL 을 보내고 파이프를 닫는다.
+    //   시간 제한으로 끝낸 경우는 시간 제한 경로가 TERM, KILL 을 보내고 파이프를 닫는다. close 가 먼저 오면 남은 그룹은 cutter 가 뒤에서 끝낸다.
     // 그룹을 벗어난 손자(setsid)가 파이프를 쥐고 있어도 마지막에 파이프를 닫으므로 close 가 온다.
     child.on("exit", (status: number | null, signal: NodeJS.Signals | null) => {
       if (timedOut || child.pid === undefined) return
-      const pid = child.pid
       exited = { status, signal }
       clearTimeout(timer)
       pipeTimer = setTimeout(() => {
-        killGroup(pid, "SIGTERM")
+        cut.send("SIGTERM")
         pipeTimer = setTimeout(() => {
-          if (groupAlive(pid)) killGroup(pid, "SIGKILL")
-          child.stdout!.destroy()
-          child.stderr!.destroy()
+          cut.send("SIGKILL")
+          closePipes()
         }, PIPE_GRACE_MS)
       }, PIPE_GRACE_MS)
     })
@@ -553,14 +565,8 @@ export function executeWith(start: Start, argv: string[], opts: ExecuteOptions):
 
     timer = setTimeout(() => {
       if (child.pid === undefined) return
-      const pid = child.pid
       timedOut = true
-      killGroup(pid, "SIGTERM")
-      killTimer = setTimeout(() => {
-        if (groupAlive(pid)) killGroup(pid, "SIGKILL")
-        child.stdout!.destroy()
-        child.stderr!.destroy()
-      }, killGraceMs())
+      cut.terminate(closePipes)
     }, opts.timeoutMs)
   })
 }
