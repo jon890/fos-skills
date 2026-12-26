@@ -119,6 +119,8 @@ describe("block-git-after-cd 의 time, if !, case", () => {
       ["a || { b; continue; }; ", 4_000],
       ["for x in $(ls) cd; do a; done; ", 4_000],
       ["case x in a) cd /r && b;; esac; ", 4_000],
+      ["git --git-dir a --work-tree=b ", 4_000],
+      ['"/usr/bin/git" a; ', 6_000],
     ]
     for (const [unit, times] of units) {
       const command = `${unit.repeat(times)}; cd /r && git push`
@@ -136,6 +138,62 @@ describe("block-git-after-cd 의 time, if !, case", () => {
 describe("block-git-after-cd 가 cd, exit, set -e 를 알아보는 글", () => {
   test("값이 없는 git 전역 옵션과 공백 여럿 뒤의 쓰기도 막고 이름이 비슷한 하위 명령은 막지 않는다", () =>
     check(["cd /r; git --paginate commit -m x", "cd /r; git -p push", "cd /r; git -P push", "cd /r; git --no-optional-locks commit -m x", "cd /r; git  -c  a=b  push"], ["cd /r; git pushx"]))
+
+  test("값을 받는 git 전역 옵션은 값을 붙이거나 띄어 써도 건너뛰고 뒤의 하위 명령을 본다", () =>
+    check(
+      [
+        "cd /r; git --git-dir=.git push",
+        "cd /r; git --git-dir .git push",
+        'cd /r; git --git-dir="$PWD/.git" --work-tree="$PWD" commit -m x',
+        "cd /r; git --work-tree . commit -m x",
+        "cd /r\ngit --work-tree=. -c a=b --no-pager reset --hard",
+        "cd /r; git --exec-path=/x push",
+        "cd /r; git --exec-path /x push",
+      ],
+      [
+        "cd /r && git --git-dir=.git push",
+        "cd /r; git --git-dir=.git status",
+        "cd /r; git --git-dir push status",
+        "cd /r; git --work-tree commit log",
+        "cd /r; git --git-dir=.git -C /r push",
+        "cd /r; git --exec-path; ls",
+        "cd /r; echo 'git --git-dir=.git push'",
+      ],
+    ))
+
+  test("명령 자리에 경로로 쓰거나 따옴표로 감싼 git 도 같은 명령으로 보고 인자와 인용한 글은 보지 않는다", () =>
+    check(
+      [
+        "cd /r; /usr/bin/git push",
+        "cd /r\n./bin/git commit -m x",
+        'cd /r; "git" push',
+        "cd /r; 'git' push",
+        'cd /r; "/usr/bin/git" --git-dir=.git push',
+        'cd /r; "$BIN/git" push',
+        'cd /r; A=1 "git" push',
+        "cd /r; if a; then /usr/bin/git push; fi",
+        "(cd /r; /usr/bin/git push)",
+        "x=$(cd /r; /usr/bin/git push)",
+        "x=`cd /r; /usr/bin/git push`",
+        'for d in a b; do cd $d; "git" commit -m x; done',
+      ],
+      [
+        'cd /r && "git" push',
+        "cd /r && /usr/bin/git push",
+        "cd /r; /usr/bin/git status",
+        'cd /r; "git" -C /r push',
+        "cd /r; /usr/bin/git-lfs push",
+        "cd /r; /opt/legit push",
+        'cd /r; grep "git" push.txt',
+        'cd /r; echo "git" push',
+        "cd /r; ls -l /usr/bin/git push",
+        'cd /r; "git push"',
+        "cd /r; echo '/usr/bin/git push'",
+        "cd /r; git log --grep '\"git\" push'",
+        "cd /r; cat > spec.md <<'EOF'\n/usr/bin/git push\n\"git\" push\nEOF",
+        'cd /r; ls # "git" push',
+      ],
+    ))
 
   test("else, builtin, 묶음 안의 대입 뒤에 온 cd 와 인자 없는 cd 도 cd 로 본다", () =>
     check(["if a; then b; else cd /r; git push; fi", "builtin cd /r; git push", "my_dir=/x cd /r; git push", "{ A=1 cd /r; git push; }", "cd\ngit push"], []))

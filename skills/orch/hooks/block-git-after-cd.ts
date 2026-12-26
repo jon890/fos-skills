@@ -5,6 +5,7 @@
 //
 // 판정:
 //     git 쓰기 명령은 `git [-c 키=값 ...] merge|commit|push|reset|rebase` 다(`merge-base` 같은 읽기 명령은 아니다). `--no-pager` 처럼 값이 없는 전역 옵션도 건너뛴다.
+//     `--git-dir`, `--work-tree`, `--exec-path` 는 값까지 건너뛴다(등호와 띄어 쓴 꼴). 명령 자리의 `/usr/bin/git` 과 `"git"` 도 git 이다.
 //     `git -C 경로 ...` 는 cd 와 무관해 통과한다.
 //     명령을 `;`, 줄바꿈, `&&`, `||`, `|`, `&` 로 나눠 차례로 본다. `cd`(또는 `pushd`)를 만난 뒤 git 쓰기까지 사이의 연결이 모두 `&&` 나 `|` 면 통과한다.
 //     사이에 `;`, 줄바꿈, `||`, `&` 가 하나라도 있으면 거부한다.
@@ -43,13 +44,20 @@
 //     - 괄호 subshell 과 `$(...)` 안의 cd 는 바깥 cwd 를 바꾸지 않는다. 그 안은 따로 판정하고 바깥에서는 지운다
 //     - cd 없이 쓰는 git 쓰기는 Bash 도구의 cwd 에서 돈다. 이 hook 은 보지 않는다
 //
+// 판정하지 못하는 것(드문 꼴이라 통과한다. 실수를 막는 장치이고 일부러 피하는 것은 막지 않는다):
+//     `! cd X`, `\cd X`, 함수 안의 cd, `while` 과 `until` 의 조건에 둔 cd, 조건에 `||` 나 `elif` 가 있는 `if cd X`,
+//     `&&` 로 걸린 묶음 안의 exit(`cd X || { a && exit 1; }`), `;&` 로 다음 갈래에 이어지는 case,
+//     sudo 나 timeout 뒤에 경로나 따옴표로 쓴 git, 따옴표로 감싼 하위 명령(`git "push"`)
+//
 // 입력은 stdin 의 hook JSON 이다. 거부할 때만 deny 결정을 stdout 으로 낸다. 읽지 못한 입력은 통과시킨다.
 // 진입점 bash-gate.ts 가 이 파일을 node 로 띄운다. 판정 범위를 넓히면 lib/bash-rules.ts 의 사전 확인도 함께 넓힌다.
 
-import { directRun, hookCommand, mask, pieces, stripHeredocs } from "./shell-text.ts"
+import { commandStart, directRun, hookCommand, mask, pieces, stripHeredocs } from "./shell-text.ts"
 import type { Piece } from "./shell-text.ts"
 
-const GIT = /(?<![^\s(])git\s+(?:(?:-c\s+\S+|--no-pager|--paginate|-[pP]|--no-optional-locks)\s+)*/g
+const GIT = /(?<![^\s(])git\s+(?:(?:-c\s+\S+|--(?:git-dir|work-tree|exec-path)(?:=\S*|\s+\S+)|--no-pager|--paginate|-[pP]|--no-optional-locks)\s+)*/g
+// 경로로 쓰거나 따옴표로 감싼 명령 이름
+const NAMED_GIT = /(["']?)(?:[^\s"'`;&|()<>\\]*\/)?git\1(?=\s)/y
 const WRITE = /(?:merge|commit|push|reset|rebase)(?![\w-])/y
 const CD = /^\s*(?:(?:do|then|else|\{|command|builtin|[A-Za-z_]\w*=[^\s()]*)\s+)*(?:cd|pushd)(?:\s|$)/
 const GUARD = /^\s*(?:exit|return)\b/
@@ -590,12 +598,27 @@ function judge(text: string): string | null {
   return more === null ? null : REASON + more
 }
 
+// 명령 자리의 `/usr/bin/git` 과 `"git"` 을 같은 길이의 ` git` 으로 바꾼다. 다른 자리의 것은 인자나 인용한 글이라 그대로 둔다
+function plainGit(source: string, masked: string): string {
+  const out: string[] = []
+  let done = 0
+  for (const piece of pieces(masked)) {
+    const at = commandStart(masked, piece)
+    NAMED_GIT.lastIndex = at
+    const name = NAMED_GIT.exec(source)?.[0]
+    if (name === undefined) continue
+    out.push(masked.slice(done, at), "git".padStart(name.length))
+    done = at + name.length
+  }
+  return out.join("") + masked.slice(done)
+}
+
 // 막을 명령이면 거절 문구, 아니면 null 이다
 function denyReason(command: string): string | null {
   const source = stripHeredocs(command)
   // 큰따옴표 안의 명령 치환은 가려져 있다. `D="$(mktemp -d)"` 가 실패할 수 있는 대입으로 보이게 백틱을 남긴다
   // 백틱은 괄호로 바꿔 명령 치환으로 읽는다. 길이가 그대로라 원문과 자리가 맞는다
-  const masked = mask(source).replace(/(?<!\\)`([^`]*)`/g, "($1)")
+  const masked = plainGit(source, mask(source).replace(/(?<!\\)`([^`]*)`/g, "($1)"))
   const text = masked.replace(/"_+"/g, (quoted, at: number) => (/\$\(|`/.test(source.slice(at, at + quoted.length)) ? '"`' + quoted.slice(2) : quoted))
   // 안쪽 괄호부터 따로 판정한다. 바깥에서는 그 안의 cd 를 지우고 git 쓰기가 있었다는 것만 남긴다
   const out: string[] = []
