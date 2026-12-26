@@ -28,12 +28,12 @@ const change = (id: string, rest: Json) => save(...items().map((item) => (item.i
 const ask = (id: string, rest: Json = {}): Json => ({ id, title: `일 ${id}`, status: "wait", createdAt: "2026-12-20T09:00:00+09:00", details: [step("1. [wait: 사용자] 답", false)], ...rest })
 
 // 명령 하나를 돌리고 PR 상태를 물은 번호를 함께 낸다
-async function call(main: (argv: string[]) => number, args: string[] = [], code = 0) {
+async function call(main: (argv: string[]) => number | Promise<number>, args: string[] = [], code = 0) {
   let viewed: string[] = []
-  const command = (argv: string[]): number => {
+  const command = async (argv: string[]): Promise<number> => {
     const model = github() as unknown as MemoryGitHub
     try {
-      return main(argv)
+      return await main(argv)
     } finally {
       viewed = model.calls.filter(({ method, args }) => method === "pulls.viewJson" && args[1] === "state,isDraft").map(({ args }) => String(args[0]))
     }
