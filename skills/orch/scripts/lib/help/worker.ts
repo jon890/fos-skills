@@ -33,18 +33,18 @@ export const WORKER_GUIDE = `띄운 결과
 export const LAUNCH: HelpDoc = {
   command: "orch worker launch",
   purpose:
-    "지시서를 검사하고 워크트리를 만들어 worker 를 띄운다. 후속 지시는 orch worker send --spec, 끊긴 worker 는 orch worker resume 이 먼저다. `--` 뒤를 비우면 지시서 worker 칸의 조합으로 띄운다. 칸과 다른 조합은 거부한다.",
+    "지시서를 검사하고 워크트리를 만들어 worker 를 띄운다. 후속 지시는 orch worker send --spec, 끊긴 worker 는 orch worker resume 이 먼저다. `--` 뒤를 비우면 지시서 worker 칸의 조합이다. 다른 조합은 거부한다.",
   args: "--spec <지시서> (--name <이름> | --worktree <폴더> | --task <Task>) [옵션] [-- <worker 인자>]",
   options: [
     ["--spec", "지시서 파일"],
     ["--name, --base", "새 워크트리 이름, 갈라낼 브랜치"],
     ["--worktree", "기존 워크트리에서 띄운다"],
-    ["--resume-remote", "지시서의 branch 가 원격에 이미 있을 때 이어받는다"],
-    ["--task", "있는 Task 를 다시 띄운다"],
+    ["--resume-remote", "원격에 있는 지시서의 branch 를 이어받는다"],
+    ["--task", "다시 띄울 Task"],
     ["--retry-of", "실패한 dispatch. --task 와 함께"],
-    ["--origin, --continued-from", "returned 나 stopped, 이어받는 앞 dispatch"],
+    ["--origin, --continued-from, --follows", "returned 나 stopped, 앞 dispatch, 까닭 없는 앞 dispatch"],
     ["--limited-provider", "이번에 건너뛸 제공자"],
-    ["--no-pr", "PR 없는 일로 기록한다. 다시 띄울 때도 준다"],
+    ["--no-pr", "PR 없는 일. 다시 띄울 때도 준다"],
     ["--open-pr-ack", "초과 이유"],
     ["--preflight", "검사만 한다. --task 와 함께"],
     WATCH,

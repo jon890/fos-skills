@@ -32,7 +32,7 @@ export const SWEEP: HelpDoc = {
     ["--close-own-taken-over", "--run 필요. 넘겨받은 내 worker 터미널을 모두 닫는다. 먼저 확인받는다"],
     ["--remove-kept", "다시 안 띄울 끊긴 worker 의 워크트리"],
     ["--remote-branches", "로컬 브랜치 없는 내 PR 의 원격도 지운다"],
-    ["--orphans", "주인 없는 것과 임시 워크트리를 판정해 기록한다"],
+    ["--orphans", "주인 없는 것과 임시 워크트리 판정"],
     ["--agent-glob", "효과 없음. 옛 명령을 위해 받기만 한다"],
     ["--trash", "휴지통(기본 ~/.Trash/orch-cleanup-<날짜>)"],
     ["--wait", "프로세스가 빠지기를 기다리는 초(기본 5)"],

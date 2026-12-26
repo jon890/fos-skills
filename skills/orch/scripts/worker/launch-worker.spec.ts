@@ -1,7 +1,7 @@
 // launch-worker.ts 의 거부와 사용법, worker 선택 줄 대조, 시작 전 모델 한도, 모델 세대를 가짜 orca 로 본다. Orca 에는 닿지 않는다.
 // launch-worker.spec.ts 에서 나눈 파일이다. 공유 준비와 도우미는 launch-worker-world.ts 에 있다.
 
-import { followDispatch } from "../lib/board/dispatch-links.ts"
+import { followDispatch as followDispatchImpl } from "../lib/board/dispatch-links.ts"
 import { recordLimitReset, recordWorkerLimited } from "../lib/worker/worker-limited.ts"
 import assert from "node:assert/strict"
 import { appendFileSync, existsSync, mkdirSync, readFileSync, unlinkSync, utimesSync, writeFileSync } from "node:fs"
@@ -48,6 +48,8 @@ const launchHistory = (...args: Parameters<typeof launchHistoryImpl>) => withWor
 const recordHistory = (...args: Parameters<typeof recordHistoryImpl>) => withWorldGit(() => recordHistoryImpl(...args))
 
 const readLaunch = (...args: Parameters<typeof readLaunchImpl>) => withWorldGit(() => readLaunchImpl(...args))
+
+const followDispatch = (...args: Parameters<typeof followDispatchImpl>) => withWorldGit(() => followDispatchImpl(...args))
 
 describe("거부와 사용법", () => {
   test("허락 줄이 없는 지시서는 worker-start 전에 거부한다", async () => {

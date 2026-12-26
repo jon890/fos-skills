@@ -444,7 +444,7 @@ export function finishedVerify(path: string, ref = 'origin/main'): string {
   const spec = join(fx.repo, '.orch', 'specs', `spec-verify-${name}.md`)
   mkdirSync(dirname(spec), { recursive: true })
   writeFileSync(spec, `# 인수 검증\n\nworker 역할: 검증\n보드 항목 id: ${name}\n브랜치: \`${name}\`\n`)
-  recordLaunch(fx.repo, { dispatch: `ctx_verify_${name}`, terminal: null, worktree: path, run: null, spec })
+  inWorld(() => recordLaunch(fx.repo, { dispatch: `ctx_verify_${name}`, terminal: null, worktree: path, run: null, spec }))
   return path
 }
 
