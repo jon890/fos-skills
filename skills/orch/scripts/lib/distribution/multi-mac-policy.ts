@@ -1019,7 +1019,7 @@ function* findingsOf(command: string, known: Findings, depth: number): Generator
     // printf, echo 같은 일반 명령의 인자로 든 orca 는 실행되지 않으므로 보지 않는다
     const at = exec >= 0 && basename(words[exec].text) === "orca" ? exec : words.findIndex((w, i) => i >= head && basename(w.text) === "orca" && (i === head || runner))
     // 원격 셸도 조각 머리이거나 실행기(timeout 10 ssh ...) 뒤에 있으면 실제로 실행된다
-    const remoteAt = words.findIndex((w, i) => i >= head && REMOTE_SHELLS.has(basename(w.text)) && (i === head || runner))
+    const remoteAt = exec >= 0 && REMOTE_SHELLS.has(basename(words[exec].text)) ? exec : words.findIndex((w, i) => i >= head && REMOTE_SHELLS.has(basename(w.text)) && (i === head || runner))
     let found: ShellFinding | null = null
     // 실행기를 벗긴 자리가 변수면 인자에 든 orca 나 ssh 가 아니라 그 변수가 실행된다
     if (exec > head && exec !== at && exec !== remoteAt && words[exec].dynamic && !KNOWN_NAME.test(words[exec].text) && REMOTE_MARK.test(raw)) {

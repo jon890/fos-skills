@@ -415,6 +415,10 @@ describe("multi-mac-policy 셸 명령 판정", () => {
       "y=${line%% #*}; ssh peer-host",
       "y=${line%% #*}; z=$(echo a |\n echo b); ssh peer-host",
       "echo a\\ #b $(echo a\n); ssh peer-host",
+      // 치환 안에서도 실행기가 따옴표 대입 뒤에 부르는 ssh 를 본다
+      "cat <<EOF\n$(sudo 'A=b' ssh peer-host uptime)\nEOF",
+      "sudo 'A=b' ssh peer-host",
+      'sudo "A=$V" scp f peer-host:/tmp/',
       // $$ 뒤의 작은따옴표는 $'...' 가 아니다
       "echo $$'a\\' $(ssh peer-host)",
       "echo $(echo $$'a\\' ')'; ssh peer-host) 'b'",
