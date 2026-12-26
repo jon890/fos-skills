@@ -48,6 +48,8 @@ describe("이미지", () => {
     assert.deepEqual(removed(f), ["docker image rm app:0"])
     // 멈춘 컨테이너가 쓰는 이미지도 쓰는 중이다
     assert.deepEqual(f.server.text("docker ps").at(-1), "docker ps -aq --no-trunc")
+    // 컨테이너가 하나도 없으면 빈 이름으로 묻지 않는다. docker 는 그 물음에 실패한다
+    assert.deepEqual(f.server.text("docker inspect --format {{.Image}}"), [])
     assert.match(f.server.opened.at(-1)!.at(-1)!, /flock -E 76 -w 300 .*\/.* timeout -k 10 900 sh/)
     assert.deepEqual(f.server.text("prune"), [])
   })
