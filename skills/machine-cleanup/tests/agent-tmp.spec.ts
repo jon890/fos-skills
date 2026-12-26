@@ -172,10 +172,15 @@ describe("쓰는 프로세스", () => {
         for (const path of pair) kept(w, path, "쓰는 프로세스가 있다(PID 77)")
         assert.deepEqual(w.picked().sort(), others.sort())
       }
+    // 명령줄 하나에 두 세션의 폴더가 나온다
+    const w = setup()
+    const all = [w.numbered(DONE), w.named(DONE), w.numbered(OTHER), w.named(OTHER)]
+    w.procs([`77 cp -r ${all[0]}/scratchpad/copy ${all[3]}/tasks`])
+    for (const path of all) kept(w, path, "쓰는 프로세스가 있다(PID 77)")
   })
 
   test("번호 규칙을 확인하지 못했는데 임시 폴더를 쓰는 프로세스가 있으면 세션 id 폴더도 남긴다", () => {
-    const why = "확인하지 못함: 임시 폴더를 쓰는 프로세스가 이 세션의 다른 폴더를 쓰는지 알 수 없다"
+    const why = "확인하지 못함: 임시 폴더를 쓰는 프로세스가 이 세션의 다른 폴더를 쓰는지 알 수 없다(PID 77)"
     const outside = { CLAUDE_CODE_SESSION_ID: undefined, CLAUDECODE: undefined }
     const w = setup()
     const path = w.named(DONE)

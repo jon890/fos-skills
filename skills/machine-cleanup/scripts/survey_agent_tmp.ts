@@ -166,8 +166,8 @@ export function measure(path: string, deadline: number): Measured {
 export const numberOf = (id: string): string => String(BigInt(`0x${createHash("sha256").update(id).digest("hex").slice(0, 16)}`) % 10n ** 12n).padStart(12, "0")
 
 // users 는 세션 번호마다 그 세션의 폴더를 쓰는 PID 다. live 는 살아 있는 세션 id, strangers 는 세션을 알 수 없는 claude 의 PID 다.
-// numbersKnown 은 번호 폴더가 살아 있는 세션의 것인지 가릴 수 있는지, pairsKnown 은 짝을 쓰는 프로세스를 빠짐없이 찾았는지다
-export type Usage = { users: Map<string, Set<string>>; current: string | null; live: Set<string>; strangers: string[]; numbersKnown: boolean; pairsKnown: boolean }
+// numbersKnown 은 번호 폴더가 살아 있는 세션의 것인지 가릴 수 있는지, unmatched 는 번호 규칙을 확인하지 못해 어느 짝을 쓰는지 알 수 없는 PID 다
+export type Usage = { users: Map<string, Set<string>>; current: string | null; live: Set<string>; strangers: string[]; numbersKnown: boolean; unmatched: string[] }
 
 // `lsof -Fpn` 출력에서 프로세스마다 작업 폴더와 열린 파일의 이름을 모은다
 function parseLsof(output: string): { pid: string; text: string }[] {
@@ -260,7 +260,7 @@ export function readUsage(root: string): Usage {
   const users = new Map<string, Set<string>>()
   for (const { pid, text } of lines) for (const number of numbersIn(text, root)) users.set(number, (users.get(number) ?? new Set()).add(pid))
   // 살아 있는 세션이 없으면 번호 규칙을 확인할 수 없지만, 번호로 가릴 세션도 없다
-  return { users, current, live, strangers, numbersKnown: verified || live.size === 0, pairsKnown: verified || lines.length === 0 }
+  return { users, current, live, strangers, numbersKnown: verified || live.size === 0, unmatched: verified ? [] : [...new Set(lines.map((l) => l.pid))] }
 }
 
 // text 에 나오는 세션 폴더와 그 아래 경로의 세션 번호. 세션 id 폴더도 번호로 바꿔 짝과 같은 값이 된다. 12자리나 UUID 뒤에 글자가 더 붙은 이름은 다른 폴더라 다음 글자를 본다.
@@ -279,7 +279,7 @@ export function whyKept(session: Session, seen: Measured, usage: Usage, now: num
   const pids = usage.users.get(number)
   if (pids) return `이 세션의 폴더를 쓰는 프로세스가 있다(PID ${[...pids].join(", ")})`
   if (session.number !== null && !usage.numbersKnown) return "확인하지 못함: 번호가 어느 세션인지 알 수 없다"
-  if (!usage.pairsKnown) return "확인하지 못함: 임시 폴더를 쓰는 프로세스가 이 세션의 다른 폴더를 쓰는지 알 수 없다"
+  if (usage.unmatched.length) return `확인하지 못함: 임시 폴더를 쓰는 프로세스가 이 세션의 다른 폴더를 쓰는지 알 수 없다(PID ${usage.unmatched.join(", ")})`
   if (usage.strangers.length) return `확인하지 못함: 세션을 알 수 없는 claude 프로세스가 있다(PID ${usage.strangers.join(", ")})`
   if (seen.why) return `확인하지 못함: ${seen.why}`
   if (now - Number(seen.changed_ns) / 1e9 < QUIET_SEC) return "하루 안에 바뀌었다"
