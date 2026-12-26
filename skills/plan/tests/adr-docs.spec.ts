@@ -1433,7 +1433,7 @@ describe("ADR 폴더 주제", () => {
     assert.equal(run(named, "check").code, 0, run(named, "check").out.join("\n"))
 
     const dated = repo({
-      ".claude/plan-overlay.md": overlay("| ADR 폴더 주제 | 이름 `connector-` `connectors/docs/adr` |\n"),
+      ".claude/plan-overlay.md": overlay("| ADR 폴더 | `docs/adr` `connectors/docs/adr` |\n| ADR 폴더 주제 | 이름 `connector-` `connectors/docs/adr` |\n"),
       "docs/adr/ADR-20260101-connector-retry.md": "## ADR-20260101 / connector-retry: 재시도\n\n- **status**: `accepted`\n",
     })
     const r = run(dated, "check")
@@ -1462,7 +1462,7 @@ describe("ADR 폴더 주제", () => {
     assert.match(placed.out[0], /modules\/board\/docs\/adr 에 둔다/)
 
     const root = repo({
-      ".claude/plan-overlay.md": overlay("| ADR 폴더 주제 | 이름 `connector-` `connectors/docs/adr` |\n"),
+      ".claude/plan-overlay.md": overlay("| ADR 폴더 | `docs/adr` `connectors/docs/adr` |\n| ADR 폴더 주제 | 이름 `connector-` `connectors/docs/adr` |\n"),
       "docs/adr/001-connector-retry.md": adr("ADR-001", "재시도"),
       "README.md": "# 가\n",
     })
@@ -1472,6 +1472,28 @@ describe("ADR 폴더 주제", () => {
     assert.equal(r.code, 0, r.out.join("\n"))
     assert.equal(r.out[0], "PR 밖 위반:")
     assert.match(r.out[1], /ADR_FOLDER/)
+  })
+
+  test("주제 폴더가 ADR 폴더 glob 과 맞지 않으면 종료 코드 2 고, 한 층을 푼 폴더는 아직 없어도 된다", () => {
+    const missing = repo({
+      ".claude/plan-overlay.md": overlay("| ADR 폴더 | `docs/adr` `modules/*/docs/adr` |\n| ADR 폴더 주제 | 이름 `connector-` `connectors/docs/adr` |\n"),
+      "docs/adr/001-a.md": adr("ADR-001", "가"),
+    })
+    const missed = run(missing, "check")
+    assert.equal(missed.code, 2)
+    assert.match(missed.err, /connectors\/docs\/adr/)
+
+    const deeper = repo({
+      ".claude/plan-overlay.md": overlay("| ADR 폴더 | `modules/*/docs/adr` |\n| ADR 폴더 주제 | 영역 `board` `modules/board/extra/docs/adr` |\n"),
+      "docs/adr/001-a.md": adr("ADR-001", "가"),
+    })
+    assert.equal(run(deeper, "check").code, 2)
+
+    const matched = repo({
+      ".claude/plan-overlay.md": overlay("| ADR 폴더 | `docs/adr` `modules/*/docs/adr` |\n| ADR 폴더 주제 | 영역 `board` `modules/board/docs/adr` |\n"),
+      "docs/adr/001-auth.md": adr("ADR-001", "인증"),
+    })
+    assert.equal(run(matched, "check").code, 0)
   })
 
   test("ADR 폴더 주제 형식이 틀리면 종료 코드 2 다", () => {

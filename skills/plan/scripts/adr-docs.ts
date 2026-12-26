@@ -62,7 +62,8 @@
 //
 // 오버레이 기본값: 저장소 루트의 .claude/plan-overlay.md 표에서 「ADR 폴더」, 「ADR 대체 배치」, 「ADR 색인 생성」, 「ADR 폴더 주제」 행을 읽어
 //   --adr-dir, --archive-dir-name 이나 --flat 이나 --delete, --index 를 주지 않았을 때 쓴다. 인자로 준 값이 앞선다.
-//   「ADR 폴더 주제」 는 인자가 없다. 행이 없으면 폴더를 가리지 않는다. 형식이 틀리면 종료 코드 2 다.
+//   「ADR 폴더 주제」 는 인자가 없다. 행이 없으면 폴더를 가리지 않는다.
+//   형식이 틀리거나 주제 폴더가 ADR 폴더 glob 과 맞지 않으면 종료 코드 2 다. 폴더가 아직 없어도 된다.
 //   값의 형식은 references/monorepo.md 「오버레이가 지정하는 경로 값」 이 소유한다. 형식이 틀리면 종료 코드 2 다.
 //   그래서 부르는 쪽은 보통 `check --changed-since REF` 나 `write-index` 만 적는다.
 //
@@ -103,7 +104,7 @@
 //   stderr `경고: <경로>:<줄>: ADR_POLICY_TYPE ...`   --changed-since 기준에 없던(새로 더한) 현행 ADR 의 decision-type 이 domain-policy 다.
 //     종료 코드에 세지 않는다. 기존 ADR 과 --changed-since 없는 실행은 보지 않는다. 기준은 adr-rules.md 「결정 종류와 관심 영역」 이 소유한다
 //   stderr `경고: <경로>:1: ADR_TYPE_MISSING ...`   그 새 ADR 에 decision-type 이 없다. 종료 코드에 세지 않는다
-//   stderr `경고: <경로>:<줄>: ADR_NOT_RECORD ...`   그 새 ADR 의 제목이나 결정 줄이 adr-rules.md 「남길 조건」 표의 문구와 같다.
+//   stderr `경고: <경로>:<줄>: ADR_NOT_RECORD ...`   그 새 ADR 의 제목이나 결정 줄에 adr-rules.md 「남길 조건」 표의 문구가 들어 있다.
 //     본문 전체는 보지 않는다. 표에 적힌 문구만 맞춘다. 양식 검사가 이미 막는 빠진 항목은 다시 알리지 않는다.
 //     종료 코드에 세지 않는다. 기존 ADR 과 --changed-since 없는 실행은 보지 않는다
 //   stderr `경고: <경로>:1: NOT_UTF8 ...`   UTF-8 이 아니어서 제대로 읽지 못한 문서다. 놓친 위반이 있을 수 있다. 종료 코드에 세지 않는다
@@ -230,6 +231,10 @@ export function parseArgs(argv: string[], defaults: ArgDefaults = {}): Options {
   // 값마다 따로 정한다. 인자로 준 값이 오버레이보다 앞서고, 둘 다 없으면 기본값이다
   if (deleteGiven && (flatGiven || archiveNameGiven)) throw new UsageError("--delete 는 --flat 이나 --archive-dir-name 과 함께 쓸 수 없다")
   if (opts.adrDirs.length === 0) opts.adrDirs.push(...(defaults.adrDirs?.length ? defaults.adrDirs : ["docs/adr"]))
+  for (const topic of opts.folderTopics) {
+    if (opts.adrDirs.some((glob) => dirMatchesAdrGlob(topic.dir, glob))) continue
+    throw new UsageError(`${PLAN_OVERLAY} 의 ADR 폴더 주제 폴더는 ADR 폴더와 맞지 않는다: ${topic.dir}`)
+  }
   if (!deleteGiven && !flatGiven && !archiveNameGiven) {
     if (defaults.delete) opts.delete = true
     else if (defaults.flat) opts.flat = true
@@ -418,6 +423,15 @@ function matchGlobSegment(name: string, pattern: string): boolean {
     from = at + piece.length
   }
   return true
+}
+
+// 주제 폴더는 아직 없어도 된다. 층 수가 같고 `*` 가 그 층과 맞으면 ADR 폴더다
+export function dirMatchesAdrGlob(dir: string, glob: string): boolean {
+  const parts = (value: string) => value.split("/").filter((part) => part && part !== ".")
+  const dirParts = parts(dir)
+  const globParts = parts(glob)
+  if (dirParts.length !== globParts.length) return false
+  return globParts.every((part, i) => matchGlobSegment(dirParts[i], part))
 }
 
 // `*` 한 층만 맞추는 glob 을 폴더 목록으로 푼다.
