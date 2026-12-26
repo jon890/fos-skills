@@ -323,6 +323,8 @@ describe("github-preview mermaid", () => {
     const drawn = await draw(["%% 주석\na"], () => SVG, { look: "handDrawn", source: "keep" })
     assert.deepEqual(drawn.shown, ["img", "details:그림의 원문 코드%% 주석\na"])
     assert.equal(drawn.details[0].open, true)
+    assert.equal(drawn.details[0].className, "mermaid-source")
+    assert.match(TEMPLATE, /#content \.mermaid-source :is\(pre, code\) \{ white-space: pre-wrap; overflow-wrap: anywhere; \}/)
     assert.equal(drawn.config.look, "handDrawn")
   })
 
