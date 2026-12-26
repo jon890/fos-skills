@@ -9,7 +9,7 @@ import { join } from "node:path"
 import { after } from "node:test"
 import { fileURLToPath } from "node:url"
 import { MemoryGit } from "../../../../modules/testkit/git-memory.ts"
-import { distributeTick, relaySyncTick, reserveInstance } from "../../scripts/lib/distribution/distribute.ts"
+import { distributeTick, relaySyncTick, rememberNote, reserveInstance } from "../../scripts/lib/distribution/distribute.ts"
 import { withLocker } from "../../scripts/lib/flock.ts"
 import { withPidTable } from "../../scripts/lib/process.ts"
 import { claimMarker, issuesState, ISSUE, KEY } from "./claims-data.ts"
@@ -163,6 +163,8 @@ export function tick(mac: Mac, minutes: number, extra: NodeJS.ProcessEnv = {}): 
       }
       const relay = await relaySyncTick(mac.repo, "run_main", deps, collect)
       const distribute = await distributeTick(mac.repo, "run_main", deps, collect)
+      // 분배 단계처럼 알림이 주 Run 에 간 뒤 적는다
+      for (const { memo, text } of distribute) if (memo) rememberNote(mac.repo, memo, text)
       return { notices: [...relay, ...distribute], log }
     },
     extra,

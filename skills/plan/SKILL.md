@@ -5,7 +5,7 @@ description: |
   "계획 세워줘", "task 파일 만들어줘", "PR 로 나눠줘", "리팩토링 계획" 요청에 쓴다.
   "이 기능 설계해 보자" 처럼 동작을 정하는 일은 spec, 구조와 경계는 technical-design, 구현은 implementation 이 맡는다.
 metadata:
-  version: "0.30.0"
+  version: "0.31.0"
 ---
 # plan
 

@@ -36,7 +36,7 @@ const CROSS_MAC = [
   // 대상과 정책을 바꾸는 변수
   /ORCA_ENVIRONMENT|ORCH_|CLAUDE_CODE_SESSION_ID/,
 ]
-// 규칙은 닫히지 않은 명령 치환의 마지막 글자를 겹마다 하나씩 잘라 읽는다. 줄 끝에서는 뒤에 몇 글자가 더 붙은 낱말도 맞춘다
+// 규칙은 닫히지 않은 명령 치환의 안을 글 끝까지 그대로 읽는다. 여기서는 규칙보다 넓게 골라야 하므로 줄 끝에서는 뒤에 몇 글자가 더 붙은 낱말도 맞춘다
 const CUT_WORD = new RegExp(`(?:${PROGRAMS}|${REMOTE_OPTIONS}).{0,6}$`, "m")
 
 function needsCrossMac(text: string, command: string): boolean {
