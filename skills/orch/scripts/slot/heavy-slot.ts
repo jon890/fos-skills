@@ -261,7 +261,7 @@ function innerOf(part: string): string[] {
 // layers 가 낸 자리. `bash -n 파일` 은 문법만 보고 실행하지 않으므로 그 파일부터 뺀다
 function startsOf(words: { text: string }[]): number[] {
   const { starts } = layers(words)
-  const unrun = starts.findIndex((at, i) => i > 0 && shellCall([words[starts[i - 1]].text]) && words.slice(starts[i - 1], at).some(({ text }) => /^-[a-z]*n[a-z]*$/.test(text)))
+  const unrun = starts.findIndex((at, i) => i > 0 && shellCall([words[starts[i - 1]].text]) && words.slice(starts[i - 1], at).some(({ text }) => /^-[a-mo-z]*n[a-z]*$/.test(text)))
   return unrun < 0 ? starts : starts.slice(0, unrun)
 }
 

@@ -108,4 +108,20 @@ describe("실행 도구로 감싼 명령", () => {
     ])
       for (const heavy of REPOS) assert.deepEqual(judge(argv, heavy), PLAIN, argv.join(" "))
   })
+
+  test("셸의 `-n` 옵션만 문법 검사로 본다. `--norc`, 파일 뒤의 `-n`, 공백이 든 변수 값은 실행을 막지 않는다", () => {
+    for (const heavy of REPOS) {
+      for (const argv of [
+        ["bash", "--norc", "./gradlew"],
+        ["bash", "./gradlew", "-n"],
+        ["env", "A=x y", "./gradlew", "test"],
+      ])
+        assert.deepEqual(judge(argv, heavy), HEAVY, argv.join(" "))
+      for (const argv of [
+        ["bash", "-xn", "./gradlew"],
+        ["bash", "-n", "nohup", "./gradlew"],
+      ])
+        assert.deepEqual(judge(argv, heavy), PLAIN, argv.join(" "))
+    }
+  })
 })
