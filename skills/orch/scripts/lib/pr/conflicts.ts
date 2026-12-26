@@ -24,6 +24,7 @@
 //                     notify-conflicts.ts 머리 주석의 표가 원본이다. 그 명령의 줄은 out 으로, 이유 줄은 stderr 로 같은 문구로 낸다.
 //                     결과가 record 면 기록하고, skip 이면 기록하지 않고(다음 실행이 다시 본다), usage 면 부르는 쪽이 충돌 처리를 멈춘다
 //   concludeConflict  기록한 뒤 pr-conflict 를 낸다. 이벤트를 내지 못한 오류는 stderr 에 한 줄 남기고 넘어간다
+//   conflictFailure   두 함수가 던진 예외를 그 PR 의 실패 이유로 바꾼다. 부르는 쪽은 그 PR 을 기록하지 않은 채 이유를 알리고 다음 PR 로 넘어간다
 //   sentVerdict       send-to-worker 의 종료 코드와 출력을 결과 하나로 분류한다. worker 에게는 send-to-worker 함수(sendToWorker)로 보낸다
 //
 // 후속 지시서 이름: <지시서 폴더>/spec-conflict-<PR>.md(conflictSpecPath). PR 마다 하나이고 다시 알릴 때 덮어쓴다.
@@ -45,7 +46,7 @@ import { join } from "node:path"
 import { INTERIM } from "../board/board.ts"
 import { fire } from "../coordinator/events.ts"
 import type { FireContext } from "../coordinator/events.ts"
-import { loadConfig } from "../config.ts"
+import { ConfigError, loadConfig } from "../config.ts"
 import { contractSettings, mergeContracts, onlyContracts } from "./contract-merge.ts"
 import type { ContractMerge } from "./contract-merge.ts"
 import { conflicts, git } from "../git.ts"
@@ -53,6 +54,7 @@ import { localWorkHold } from "./local-work.ts"
 import { baseRefspec, retryRefLock } from "./merge-readiness.ts"
 import { parseNotifyConflicts, type NotifyConflicts } from "./notify-conflicts.schema.ts"
 import { oneLine } from "../output.ts"
+import { RunDeadline } from "../proc.ts"
 import type { RunOptions } from "../proc.ts"
 import { splitNext } from "../help/next.ts"
 import { github, jsonResult } from "../github/port.ts"
@@ -493,6 +495,12 @@ export async function concludeConflict(notified: StateFile, ctx: FireContext, pr
     // 알림과 기록은 이미 끝났다. 이벤트를 내지 못한 것은 결과를 바꾸지 않는다
     err(`notify-conflicts: pr-conflict 를 내지 못했다: ${(e as Error)?.message ?? String(e)}`)
   }
+}
+
+// PR 하나의 처리가 던진 예외를 그 PR 의 실패 이유로 바꾼다. 설정 파일 오류와 끝난 시간 한도는 뒤 PR 도 같은 이유로 실패하므로 다시 던진다
+export function conflictFailure(e: unknown): string {
+  if (e instanceof ConfigError || e instanceof RunDeadline) throw e
+  return oneLine(e instanceof Error ? e.message : String(e))
 }
 
 export { notifiedKey } from "../../core/conflicts.ts"

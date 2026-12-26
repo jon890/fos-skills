@@ -583,6 +583,38 @@ describe("이어 쓰지 못함", () => {
   })
 })
 
+describe("PR 하나의 처리가 예외로 끝남", () => {
+  test("그 PR 만 WATCH-ERROR 로 한 번 알리고 뒤 PR 의 worker 에게 보내며, 다음 틱이 남긴 PR 을 다시 처리한다", async () => {
+    const two = branch("feat2", { "a.txt": "1\nfeat2\n3\n" })
+    const path = setupConflict("completed")
+    prs([7, "feat", git(repo, "rev-parse", "origin/feat")], [9, "feat2", two.head])
+    workers([
+      { id: "d1", status: "completed", path },
+      { id: "d9", status: "running", path: two.path },
+    ])
+    // 후속 지시서 자리에 폴더가 있어 PR 7 의 지시서를 쓰지 못한다
+    const blocked = orchFile("specs", "spec-conflict-7.md")
+    mkdirSync(blocked, { recursive: true })
+    await once()
+    await once()
+    assert.deepEqual(
+      sends().map((sent) => sent.to),
+      ["dispatch:d9"],
+    )
+    const errors = conflictErrors()
+    assert.equal(errors.length, 1, JSON.stringify(errors))
+    assert.match(String(errors[0].text), /^conflicts: #7 .*EISDIR/)
+    assert.deepEqual(Object.values(record()), ["d9"])
+    rmSync(blocked, { recursive: true })
+    await once()
+    assert.deepEqual(
+      sends().map((sent) => sent.to),
+      ["dispatch:d9", "dispatch:d1"],
+    )
+    assert.equal(record()[featKey()], "d1")
+  })
+})
+
 describe("send-to-worker 의 사용법 오류", () => {
   test("그 틱의 다음 충돌 PR 을 보내지 않고 WATCH-ERROR conflicts 한 줄이며, 틱 자식은 결과 줄과 0 이고 루프는 다음 틱을 돈다", async () => {
     const one = branch("feat", { "a.txt": "1\nfeat\n3\n" })
