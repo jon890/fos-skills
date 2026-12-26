@@ -109,17 +109,21 @@ function refsIn(text: string): number[] {
   const found = [...withoutEvidence(hideEventTag(text)).matchAll(/([A-Za-z0-9][\w./-]*)?#([1-9]\d*)(?![A-Za-z0-9])/g)]
   return [...new Set(found.filter((one) => !one[1] || /^(?:pr|issue)$/i.test(one[1])).map((one) => Number(one[2])))]
 }
+
 // refsIn 이 읽지 않은 번호나 주소가 글에 있는지. 있으면 그 일이 끝났는지 알 수 없다
 function hasOtherRefs(text: string): boolean {
   const known = new Set(refsIn(text).map(String))
   const named = [...text.matchAll(/([A-Za-z0-9][\w./-]*)?#(\d+)/g)]
   return /:\/\/|\/(?:pull|pulls|issues|merge_requests)\/\d/i.test(text) || named.some(([, name, number]) => (name && !/^(?:pr|issue)$/i.test(name)) || !known.has(number))
 }
+
 const ended = (ref: NumberRef | undefined): boolean => ref !== undefined && ref.state !== "OPEN"
+
 function endedText(number: number, ref: NumberRef): string {
   if (ref.kind === "issue") return `이슈 #${number} 닫힘`
   return ref.state === "MERGED" ? `PR #${number} 머지됨` : `PR #${number} 머지 없이 닫힘`
 }
+
 const isUserWait = (condition: string | null): boolean => condition?.startsWith("사용자") ?? false
 
 // 번호와 설정을 한 실행에서 한 번만 읽는다. 고친 뒤 보드를 다시 볼 때도 같은 값을 쓴다

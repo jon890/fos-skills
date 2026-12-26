@@ -25,10 +25,12 @@ const save = (...items: Json[]) => {
   writeFileSync(join(tmp, "state.json"), JSON.stringify(states))
   writeFileSync(file, JSON.stringify({ items }))
 }
+
 const config = (value: Json) => writeFileSync(join(tmp, ".orch/config.json"), JSON.stringify(value))
 const items = (): Json[] => JSON.parse(readFileSync(file, "utf8")).items
 const byId = (id: string) => items().find((item) => item.id === id)!
 const linesOf = (id: string) => (byId(id).details as { text: string; done: boolean }[]).map(({ text, done }) => `${done ? "✓ " : ""}${text}`)
+
 const item = (id: string, status: string, lines: (string | Json)[], rest: Json = {}): Json => ({
   id,
   title: `일 ${id}`,
@@ -53,12 +55,15 @@ async function call(args: string[], command = (argv: string[]) => main(argv, () 
   const result = await run(args, { command: wrapped, env: { ORCH_MACHINE_CONFIG: join(tmp, "machine.json") } })
   return { ...result, calls }
 }
+
 const where = () => ["--repo", tmp, "--board", file]
+
 const text = async (...args: string[]) => {
   const got = await call([...args, ...where()])
   assert.equal(got.code, 0, got.stdout + got.stderr)
   return got.stdout
 }
+
 const audit = async (...args: string[]): Promise<AuditReport> => JSON.parse(await text("--json", ...args))
 const fixes = (report: AuditReport) => report.fixes.map(({ id, kind, step }) => [id, kind, step])
 const candidates = (report: AuditReport, kind: string) => report.candidates.filter((one) => one.kind === kind).map(({ id, step, reason }) => [id, step, reason])
