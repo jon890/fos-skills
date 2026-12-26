@@ -256,6 +256,61 @@ describe("orch queue gate", () => {
     assert.match(r.stdout, /^HOLD draft PR/m)
   })
 
+  describe("묶기를 켠 저장소의 Draft", () => {
+    const passedLint = { name: "Lint", status: "COMPLETED", conclusion: "SUCCESS" }
+    const skippedTests = { name: "Tests", status: "COMPLETED", conclusion: "SKIPPED" }
+    const failedLint = { ...passedLint, conclusion: "FAILURE" }
+    const setBatch = (c: Ctx, enabled: boolean) =>
+      writeFileSync(join(c.tmp, ".orch", "config.json"), JSON.stringify({ queue: { block_skipped_required: true, required: ["Tests"], batch: { enabled, risky_paths: ["src/auth/**"] } } }))
+
+    for (const [name, rollup, hold] of [
+      ["체크가 없으면", [], /^HOLD Draft 에 필수 체크가 나타나지 않았다\(Tests\)/m],
+      ["필수 체크가 나타나지 않으면", [passedLint], /^HOLD Draft 에 필수 체크가 나타나지 않았다\(Tests\)/m],
+      ["필수 체크를 건너뛰었으면", [skippedTests, passedLint], /^HOLD Draft 에서 필수 체크를 건너뛰었다\(Tests\)/m],
+    ] as [string, Json[], RegExp][]) {
+      for (const wait of [[], ["--wait", "--missing-timeout", "1"]]) {
+        test(`${name} HOLD 로 알리고 통과한다${wait.length > 0 ? "(--wait)" : ""}. 묶기를 끄면 막는다`, async (t) => {
+          const c = setup(t)
+          const state = { "1": pr({ isDraft: true, statusCheckRollup: rollup }) }
+          setBatch(c, true)
+          const on = await gate(c, state, 0, wait)
+          assert.equal(on.code, 0, both(on))
+          assert.match(on.stdout, /^GATE-OK 1$/m)
+          assert.match(on.stdout, hold)
+          setBatch(c, false)
+          const off = await gate(c, state, 0, wait)
+          assert.equal(off.code, 1, both(off))
+          assert.doesNotMatch(off.stdout, /^HOLD Draft 에/m)
+        })
+      }
+    }
+
+    test("실패한 체크는 건너뛴 필수 체크와 함께 있어도 막는다", async (t) => {
+      const c = setup(t)
+      setBatch(c, true)
+      const state = { "1": pr({ isDraft: true, statusCheckRollup: [skippedTests, failedLint] }) }
+      for (const wait of [[], ["--wait"]]) {
+        const r = await gate(c, state, 0, wait)
+        assert.equal(r.code, 1, both(r))
+        assert.match(r.stdout, /^ {2}실패한 체크 1 개: Lint\(FAILURE\)/m)
+      }
+    })
+
+    test("--wait 는 필수 체크를 건너뛰었어도 도는 체크가 끝날 때까지 기다리고, 한도에 닿으면 GATE-PENDING 이다", async (t) => {
+      const c = setup(t)
+      setBatch(c, true)
+      const running = { name: "Lint", status: "IN_PROGRESS" }
+      const flags = ["--wait", "--max-wait", "40", "--check-timeout", "1"]
+      const state = { "1": pr({ isDraft: true, statusCheckRollup: [skippedTests, running] }) }
+      const first = await gate(c, state, 0, flags)
+      assert.equal(first.code, 3, both(first))
+      assert.match(first.stdout, /^GATE-PENDING 1$/m)
+      const second = await gate(c, state, 0, flags)
+      assert.equal(second.code, 1, both(second))
+      assert.match(second.stdout, /체크가 아직 끝나지 않았다\(진행 중 1/)
+    })
+  })
+
   test("걸리면 GATE-FAIL 과 이유를 한 줄씩 내고 종료 코드 1 이다. 이유는 모두 모은다", async (t) => {
     const c = setup(t)
     const r = await gate(c, { "1": pr({ statusCheckRollup: FAILED, body: "<!-- fos-feature-evidence -->" }) }, 2)
