@@ -33,6 +33,7 @@
   ],
   "hooks": [
     "./skills/orch/hooks/hooks.json",
+    "./skills/plan/hooks/hooks.json",
     "./export-only-skills/korean-check/hooks/hooks.json",
     "./extensions/work-board/hooks/hooks.json"
   ]
