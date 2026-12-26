@@ -64,13 +64,13 @@ export async function distributeStep(ctx: StepContext, _state: StepState, deps: 
   try {
     await tell(await (deps.relay ?? relaySyncTick)(ctx.repo, ctx.primary, { offline }, log))
     if (!offline) {
-      const notices = await (deps.tick ?? distributeTick)(ctx.repo, ctx.primary, {}, log)
-      // 풀린 문제는 지워 다시 생기면 알린다
-      for (const slot of Object.keys(told)) if (!notices.some((notice) => notice.memo === slot)) delete told[slot]
-      await tell(notices)
+      // 풀린 문제는 지워 다시 생기면 알린다. 틱이 뒤에서 던져도 지운다
+      const settled = (slot: string) => void delete told[slot]
+      await tell(await (deps.tick ?? distributeTick)(ctx.repo, ctx.primary, { settled }, log))
     }
     if (unsaved !== null) report("distribute", "주 Run 에 알린 설정 문제를 기록하지 못했다", { detail: unsaved })
-    else if (Object.keys(ctx.previous).some((key) => key === "distribute" || key.startsWith("distribute@"))) report("distribute", null)
+    // 적지 못한 것이 남은 채 쓰기를 다시 해 보지 않은 틱(offline)은 실패가 이어진 것으로 둔다
+    else if (Object.keys(told).length === 0 && Object.keys(ctx.previous).some((key) => key === "distribute" || key.startsWith("distribute@"))) report("distribute", null)
   } catch (e) {
     report("distribute", oneLine(e))
   }

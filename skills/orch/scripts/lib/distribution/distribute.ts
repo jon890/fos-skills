@@ -82,7 +82,9 @@ import { readNoticeRun, readRelays, writeNoticeRun } from "./relay-records.ts"
 
 // memo 가 있으면 주 Run 에 간 뒤에만 기억할 설정 문제다. 부르는 쪽이 보낸 뒤 configTold 를 부른다
 export type Notice = { kind: string; text: string; memo?: "configNote" | "envNote" }
-export type Deps = { now?: () => number }
+export type NoticeMemo = NonNullable<Notice["memo"]>
+// settled 는 이번 틱에 알릴 설정 문제가 없는 칸마다 부른다. 기억을 지우다 던지기 전에 부른다
+export type Deps = { now?: () => number; settled?: (slot: NoticeMemo) => void }
 
 // 머신에서 장부 끝내기 조회를 하는 가장 짧은 간격. 저장소 여럿의 루프가 같은 틱에 겹쳐 조회하지 않게 한다
 export const CHECK_MS = 60_000
@@ -678,10 +680,14 @@ export async function distributeTick(repo: string, run: string, deps: Deps = {},
   const plan = distributePlan(repo)
   // 같은 설정 문제는 한 번만 알린다. 문제가 풀리면 기억을 지워 다음 문제를 다시 알린다. 새 문제는 알림이 간 뒤 configTold 가 적는다
   const memo = readMemo(repo)
-  const tellOnce = (slot: "configNote" | "envNote", text: string) => {
-    if ((memo[slot] ?? "") === text) return
-    if (text) notices.push({ kind: "DISTRIBUTE-CONFIG", text, memo: slot })
-    else writeMemo(repo, { [slot]: "" })
+  const tellOnce = (slot: NoticeMemo, text: string) => {
+    const known = (memo[slot] ?? "") === text
+    if (!known && text) {
+      notices.push({ kind: "DISTRIBUTE-CONFIG", text, memo: slot })
+      return
+    }
+    deps.settled?.(slot)
+    if (!known) writeMemo(repo, { [slot]: "" })
   }
   const dropped = plan.state === "on" ? plan.dropped.map((row) => `${row.id}: ${row.why}`).join(" | ") : ""
   const configNote = plan.state === "problem" ? plan.text : dropped ? `후보에서 뺀 인스턴스가 있다. ${dropped}` : ""

@@ -124,7 +124,7 @@ describe("분배 설정과 경계", () => {
   })
 
   // 분배 단계를 틱마다 부르고, 틱마다 주 Run 에 간 설정 문제를 돌려준다. sends 가 거짓인 틱은 전송이 실패한다
-  async function delivered(w: World, rows: Array<{ sends: boolean; arrange?: () => void }>): Promise<string[][]> {
+  async function delivered(w: World, rows: Array<{ sends: boolean; offline?: boolean; arrange?: () => void }>): Promise<string[][]> {
     const [[bin, inner]] = [...w.a.orca]
     let sends = true
     let got: string[] = []
@@ -142,7 +142,7 @@ describe("분배 설정과 경계", () => {
       sends = row.sends
       got = []
       const ctx = { repo: w.a.repo, primary: "run_main", previous: { ...previous } } as unknown as StepContext
-      const { errors } = await onMac(w.a, () => distributeStep(ctx, {} as StepState, { relay: async () => [], offline: false }))
+      const { errors } = await onMac(w.a, () => distributeStep(ctx, {} as StepState, { relay: async () => [], offline: row.offline ?? false }))
       Object.assign(previous, errors)
       told.push(got)
     }
@@ -203,6 +203,56 @@ describe("분배 설정과 경계", () => {
       1,
     )
     assert.match(readFileSync(memo, "utf8"), /self 칸/)
+  })
+
+  test("앞 문제가 적힌 기록에 쓰지 못하게 되어도 바뀐 문제를 한 번 알리고, 풀렸다가 다시 생기면 다시 알린다", async () => {
+    const w = world()
+    const set = (id: string) => writeFileSync(w.a.machineConfig, JSON.stringify({ distribute: { instances: [{ id }] } }))
+    const board = join(w.a.repo, ".orch", "store", "board")
+    mkdirSync(board, { recursive: true })
+    const memo = join(board, "distribute.json")
+    // 읽기는 되고 쓰기만 실패하게 임시 파일 자리를 폴더로 막는다
+    const blocked = `${memo}.${process.pid}.tmp`
+    const sends = true
+    const got = await delivered(w, [
+      { sends, arrange: () => set("env-y") },
+      {
+        sends,
+        arrange: () => {
+          mkdirSync(join(blocked, "x"), { recursive: true })
+          set("env-z")
+        },
+      },
+      { sends },
+      { sends, offline: true },
+      { sends },
+      { sends, arrange: () => set(B.id) },
+      { sends, arrange: () => set("env-z") },
+      { sends, arrange: () => rmSync(blocked, { recursive: true }) },
+      { sends },
+    ])
+    assert.deepEqual(
+      got.map((texts) => texts.filter((text) => text.startsWith("env-")).join()),
+      ["env-y", "env-z", "", "", "", "", "env-z", "", ""],
+    )
+    // offline 틱이 끼어도 쓰기 실패는 이어진 것으로 세어 세 번째 실패에 바로 알린다. 첫 실패는 모아 보내는 줄에 든다
+    assert.deepEqual(
+      got.slice(1, 5).map((texts) => texts.filter((text) => text === "기록하지 못했다").length),
+      [0, 0, 0, 1],
+    )
+    assert.match(readFileSync(memo, "utf8"), /env-z/)
+  })
+
+  test("알린 문제를 기록하지 못하는 동안 이유가 바뀌면 바뀐 이유를 알린다", async () => {
+    const w = world()
+    mkdirSync(join(w.a.repo, ".orch", "store", "board", "distribute.json"), { recursive: true })
+    const set = (id: string) => writeFileSync(w.a.machineConfig, JSON.stringify({ distribute: { instances: [{ id }] } }))
+    const sends = true
+    const got = await delivered(w, [{ sends, arrange: () => set("env-y") }, { sends, arrange: () => set("env-z") }, { sends }])
+    assert.deepEqual(
+      got.map((texts) => texts.filter((text) => text !== "기록하지 못했다")),
+      [["env-y"], ["env-z"], []],
+    )
   })
 
   test("설정 문제가 다른 문제로 바뀌면 새로 알리고, 풀리면 조용히 넘어가며, 같은 문제가 다시 생기면 다시 알린다", async () => {
