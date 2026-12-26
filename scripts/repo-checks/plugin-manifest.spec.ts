@@ -12,6 +12,8 @@
 //         기본 설정에서 hooks 는 켜져 있고 plugin_hooks 는 제거된 기능이었다.
 //       - Codex 0.179.0 바이너리는 Stop 이벤트, stop_hook_active, `decision: block` 응답을 지원한다.
 //     훅을 믿는다고 기록하는 일은 skills/orch/scripts/lib/accounts/codex-hook-trust.ts 가 맡는다.
+//     ADR 작성 훅(skills/plan/hooks/adr-write.ts)은 Codex 에 두지 않는다. Codex 0.180.0 에도 PostToolUse 와 additionalContext 는 있지만,
+//     이 목록은 Codex worker 를 막아야 하는 훅만 담고, 안내 훅을 더하면 훅을 믿을지 다시 묻는 일이 는다. 편집 도구의 입력에 파일 경로가 어떻게 오는지도 확인하지 못했다.
 
 import assert from "node:assert/strict"
 import { accessSync, constants, existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from "node:fs"
@@ -76,6 +78,16 @@ describe("플러그인 매니페스트", () => {
     const hooks: string[] = load(PLUGIN).hooks
     assert.ok(hooks.includes("./extensions/work-board/hooks/hooks.json"))
     for (const path of hooks) accessSync(join(ROOT, path))
+  })
+
+  // ADR 작성 훅은 Codex 에 두지 않는다. 이유는 머리 주석에 있다
+  test("ADR 작성 훅은 편집 뒤에 돌고 Codex 에는 등록하지 않는다", () => {
+    assert.ok((load(PLUGIN).hooks as string[]).includes("./skills/plan/hooks/hooks.json"))
+    const { hooks } = load(join(ROOT, "skills/plan/hooks/hooks.json"))
+    assert.deepEqual(Object.keys(hooks), ["PostToolUse"])
+    assert.equal(hooks.PostToolUse[0].matcher, "Edit|Write|MultiEdit")
+    accessSync(join(ROOT, "skills/plan/hooks/adr-write.ts"))
+    assert.ok(!readFileSync(join(ROOT, load(CODEX_PLUGIN).hooks), "utf8").includes("adr-write"))
   })
 
   // Bash 명령마다 도는 훅은 하나당 node 하나다. 새 규칙은 skills/orch/hooks/lib/bash-rules.ts 의 목록에 더한다
