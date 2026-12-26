@@ -117,6 +117,76 @@ describe("감싸지 않은 무거운 명령", () => {
       assert.ok(!reason?.includes("gradlew"), command)
     }
   })
+
+  test("실행 도구와 그 옵션의 값, 시간 값 뒤에 있는 무거운 명령도 막는다", () => {
+    for (const front of [
+      "nice",
+      "caffeinate -i",
+      "/usr/bin/time -v",
+      "sudo -u ci",
+      "sudo --user ci",
+      "sudo -g ci",
+      "sudo --group ci",
+      "env --unset CI",
+      "env -C backend",
+      "env --chdir backend",
+      ...["timeout", "gtimeout"].flatMap((tool) => [`${tool} -s KILL 60`, `${tool} --signal KILL 60`]),
+      ...["60s", "5m", "5h", "5d", "1.5h"].map((time) => `timeout ${time}`),
+    ])
+      assert.equal(wrappedOf(`${front} ./gradlew test`), `orch slot heavy -- ${front} ./gradlew test`)
+    assert.ok(wrappedOf("bash +O extglob -c './gradlew test'"))
+  })
+
+  test("if 와 until 의 어느 자리에 있어도 막는다", () => {
+    for (const command of ["if a; then ls; elif ./gradlew test; then ls; fi", "if a; then ls; else ./gradlew test; fi", "until ./gradlew test; do ls; done"]) assert.ok(wrappedOf(command))
+  })
+
+  test("앞 명령이 실행 도구나 옵션에서 끝나도 뒤의 무거운 명령을 막는다", () => {
+    for (const front of ["env", "nohup -x", "timeout -s", "exec -a", "bash -c", "slot heavy"]) wrappedOf(`${front}; ./gradlew test`)
+  })
+
+  test("명령 앞에 리다이렉션을 적어도 막는다", () => {
+    for (const front of ["> out.txt", ">| out.txt", ">&2", "<&0", "0<in.txt"]) assert.equal(wrappedOf(`${front} ./gradlew test`), `${front} orch slot heavy -- ./gradlew test`)
+  })
+
+  test("명령의 이름을 따옴표로 묶거나 줄을 이어 적어도 막는다", () => {
+    for (const command of ["'./gradlew' test", '$"./gradlew" test', '"./gradle\\\nw" test', "./grad\\\nlew test"]) assert.equal(wrappedOf(command), `orch slot heavy -- ${command}`)
+  })
+
+  test("인자에 명령 치환이 있으면 light 의 낱말이 있어도 가벼운 호출로 보지 않는다", () => {
+    assert.ok(wrappedOf("./gradlew $(cat task.txt) help"))
+  })
+
+  test("heredoc, 배열, 변수의 기본값, 백틱을 읽고 난 뒤의 무거운 명령도 막는다", () => {
+    for (const front of [
+      "cat <<-EOF\n\tx\n\tEOF\n",
+      ...["'EOF'", '"EOF"', "\\EOF"].map((mark) => `cat <<${mark}\nx\\\nEOF\n`),
+      "a=(\\( 2); ",
+      'a=("(" 2); ',
+      "a=($'\\'' 2); ",
+      "a=(1#2); ",
+      "echo ${x:-\\}}; ",
+      "echo ${x:-a #}; ",
+      "echo 'a\\'; ",
+    ])
+      assert.equal(wrappedOf(`${front}./gradlew test`), `${front}orch slot heavy -- ./gradlew test`)
+    for (const command of ["a=(`./gradlew test`)", "echo $(echo `./gradlew test`)", "echo `ls` `./gradlew test`", 'echo $"$(./gradlew test)"', 'echo "$(./grad\\\nlew test)"'])
+      assert.ok(wrappedOf(command))
+  })
+
+  test("다시 부를 명령은 붙여 쓴 구분 글자 뒤에 대기열을 끼우고, orch 를 찾을 수 있으면 빠뜨리지 않는다", () => {
+    for (const [front, command] of [
+      ["ls|", "./gradlew test"],
+      ["ls&", "./gradlew test"],
+      ["CI=1\t", "./gradlew\ttest"],
+      ["PATH=${PATH}:/x ", "./gradlew test"],
+      ["exec ", "./gradlew test"],
+      ["time -p ", "./gradlew test"],
+      ["echo PATH=/x; ", "./gradlew test"],
+    ])
+      assert.equal(wrappedOf(front + command), `${front}orch slot heavy -- ${command}`)
+    for (const builtin of ["declare", "typeset -x"]) assert.equal(wrappedOf(`${builtin} PATH=/x; ./gradlew test`), null)
+  })
 })
 
 test("light 로 시작하는 `bash -c` 글도 감싸면 대기열이 가벼운 명령으로 보지 않는다", () => {
@@ -157,6 +227,10 @@ describe("막지 않는 명령", () => {
       passes(command)
   })
 
+  test("무거운 명령에 slot heavy 라는 인자가 있다고 이미 감싼 것으로 보지 않는다", () => {
+    assert.ok(wrappedOf("./gradlew slot heavy"))
+  })
+
   test("목록에 없는 스크립트는 통과한다", () => {
     for (const command of ["node scripts/dev/check-local.ts", "node scripts/dev/check-local.ts backend", "bun run lint", "ls"]) passes(command)
   })
@@ -180,6 +254,23 @@ describe("막지 않는 명령", () => {
       "command -v ./gradlew",
       "args=(./gradlew test)",
       'echo "${X:-./gradlew test}"',
+    ])
+      passes(command)
+  })
+
+  test("무거운 명령이 없는 `sh -c` 는 다른 폴더로 옮겨 다시 읽어도 통과한다", () => {
+    for (const command of ["bash -c ''", "bash -c 'cd backend && ls'", 'bash -c "$(cd $DIR)"', 'bash -c "$(./gradlew help)"', `sudo bash -c 'cd ${plain}; ./gradlew test'`]) passes(command)
+    passes(`cd ${repo}; bash -c "cd ${plain}; $(ls)"`, plain)
+  })
+
+  test("따옴표로 한 낱말이 된 글, `<<-` 본문, 이름만 이어지는 다른 명령은 통과한다", () => {
+    for (const command of [
+      '"./gradlew test"; ls',
+      "a\\ ./gradlew test",
+      "cat <<-EOF\n\t./gradlew test\n\tEOF",
+      "cat <<EOF\nx\n\tEOF\n./gradlew test\nEOF",
+      "command -V ./gradlew",
+      "nohup x3 ./gradlew test",
     ])
       passes(command)
   })
@@ -286,6 +377,24 @@ describe("설정을 읽는 저장소", () => {
     passes(`ls & cd ${plain} && ./gradlew test`)
     assert.ok(wrappedOf(`ls | cd ${plain}; ./gradlew test`))
     passes(`ls | cat; cd ${plain} || exit; ./gradlew test`)
+  })
+
+  test("pushd, 옵션이 붙은 cd, 파이프가 끝난 뒤의 cd 도 옮겨 간 저장소의 설정을 따른다", () => {
+    for (const move of [`pushd ${repo};`, ...["-L", "-P", "-e", "--"].map((option) => `cd ${option} ${repo};`), `ls | cat\ncd ${repo};`]) assert.ok(wrappedOf(`${move} ./gradlew test`, plain), move)
+    assert.ok(wrappedOf(`(cd ${repo}; (./gradlew test))`, plain))
+    assert.ok(wrappedOf(`cd ${plain} |& ./gradlew test`))
+    passes(`ls |& cd ${repo}; ./gradlew test`, plain)
+  })
+
+  test("대상을 적지 않은 cd 와 `~` 는 홈 폴더로 본다", async () => {
+    const found = await inProcess(
+      () => {
+        for (const move of ["cd", "cd ~", "cd ~/backend"]) process.stdout.write(`${move} ${unqueuedHeavy(`${move}; ./gradlew test`, plain) !== null}\n`)
+        return 0
+      },
+      { env: { ...process.env, HOME: repo, ORCH_DIR: undefined } },
+    )
+    assert.equal(found.stdout, "cd true\ncd ~ true\ncd ~/backend true\n")
   })
 
   test("ORCH_DIR 은 그 저장소 안을 가리킬 때만 따른다", async () => {
