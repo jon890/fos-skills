@@ -1237,6 +1237,77 @@ test("실패한 잡을 다시 돌리는 사이 사람이 묶음 PR 을 머지하
   assertClean(w, r.text)
 })
 
+// 묶음 PR 을 사람이 한 번 직접 머지한다
+function handMerge(w: World): { by: () => void; done: () => boolean } {
+  let done = false
+  const by = (): void => {
+    if (done) return
+    done = true
+    w.github.pulls.merge(w.opened[0], { method: "merge", matchHead: String(w.pr(w.opened[0]).headRefOid) })
+  }
+  return { by, done: () => done }
+}
+
+// 큐가 CI 실패를 나누려고 묶음 PR 의 체크를 다시 읽는 호출인가
+const rereads = (w: World, method: string, args: unknown[]): boolean => method === "checks.rollup" && args[0] === String(w.opened[0]) && (args[2] as { cache?: boolean }).cache === false
+
+// 사람이 직접 머지한 묶음의 구성 PR 을 빼거나 나누지 않고 뒤처리를 한 번씩 했는가
+function assertLanded(w: World, settled: ReturnType<typeof settledBy>, r: Awaited<ReturnType<World["run"]>>): void {
+  assert.deepEqual(states(w, 1, 2), ["MERGED", "MERGED"], r.text)
+  assert.deepEqual(settled, SETTLED, r.text)
+  assert.doesNotMatch(r.stdout, /^(STOP|QUEUE-HELD|BATCH-SPLIT)/m, r.text)
+  assert.equal(r.code, 0, r.text)
+  assertClean(w, r.text)
+}
+
+// 검사가 멈춘 바로 그때 묶음 PR 을 다시 읽는지 본다. 멈춘 뒤에 CI 실패를 다루는 쪽이 대신 알아채지 않게, 체크를 다시 읽지 않은 것까지 본다
+for (const [label, checks, act] of [
+  ["CI 가 실패로 끝나는 순간", PASSED, (w: World) => void (w.pr(w.opened[0]).statusCheckRollup = FAILED)],
+  ["체크 대기 시간을 넘기는 동안", RUNNING, () => {}],
+] as const) {
+  test(`${label} 사람이 묶음 PR 을 머지하면 실패를 다시 읽지 않고 바로 뒤처리를 한다`, async (t) => {
+    const w = batchWorld(t, { prs: [1, 2] })
+    const settled = settledBy(w)
+    w.checks = () => checks
+    const hand = handMerge(w)
+    let again = 0
+    w.github.onEveryCall((method, args) => {
+      if (rereads(w, method, args)) again += 1
+      if (hand.done() || method !== "checks.rollup" || w.opened.length === 0 || args[0] !== String(w.opened[0])) return
+      act(w)
+      hand.by()
+    })
+    const r = await w.run("--batch", "--poll-min-sec", "1", "--check-timeout", "1", "1", "2")
+    assert.equal(hand.done(), true, r.text)
+    assertLanded(w, settled, r)
+    assert.equal(again, 0, r.text)
+  })
+}
+
+test("묶음 PR 의 상태를 읽지 못하면 머지됐다고 보지 않고, 걸린 구성 PR 을 뺀 나머지만 머지한다", async (t) => {
+  const w = batchWorld(t, { prs: [1, 2] })
+  const settled = settledBy(w)
+  let refused = false
+  let unread = 0
+  w.hook("before-merge", (raw) => {
+    if ((JSON.parse(raw) as Hook).pr.number !== 1) return { code: 0 }
+    refused = true
+    return { code: 1 }
+  })
+  w.github.onEveryCall((method, args) => {
+    if (!refused || w.opened.length !== 1 || method !== "pulls.view" || args[0] !== String(w.opened[0])) return
+    unread += 1
+    w.github.failNext("pulls.view", { kind: "exit", stderr: "HTTP 502" })
+  })
+  const r = await w.run("--batch", "1", "2")
+  assert.ok(unread > 0, r.text)
+  assert.deepEqual(states(w, 1, 2), ["OPEN", "MERGED"], r.text)
+  assert.deepEqual(settled, { merged: [2], queue: [[[2], [2]]] }, r.text)
+  assert.match(r.stdout, /^STOP 1 .*HOOK-FAIL/m)
+  assert.equal(r.code, 1, r.text)
+  assertClean(w, r.text)
+})
+
 test("늦게 반영된 머지의 커밋을 읽다 큐가 죽어도 다음 큐가 after-queue 까지 마저 한다", async (t) => {
   const w = batchWorld(t, { prs: [1, 2] })
   const settled = settledBy(w)
