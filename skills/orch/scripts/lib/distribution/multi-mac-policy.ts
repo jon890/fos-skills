@@ -1206,7 +1206,7 @@ function hostOf(address: string): string {
 // 같은 IPv6 주소를 줄여 적은 꼴과 풀어 적은 꼴이 같아지게 한다
 function sameHost(host: string): string {
   const lower = host.toLowerCase().replace(/^\[(.*)\]$/, "$1")
-  const address = lower.replace(/%.*$/, "")
+  const address = lower.replace(/%.*$/s, "")
   return isIPv6(address) ? new URL(`http://[${address}]/`).hostname.slice(1, -1) : lower
 }
 
