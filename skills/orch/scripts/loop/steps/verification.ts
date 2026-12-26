@@ -68,7 +68,7 @@ import { verificationNeedOf, workerRoleOf } from "../../lib/spec/spec.ts"
 import { assignRegistered, pullState, registerFrom, registerSpecChoice } from "../../lib/verification/register.ts"
 import { linkVerification, readVerification, verificationRecords, withVerificationLock } from "../../lib/verification/store.ts"
 import { readPause } from "../../lib/worker/pause.ts"
-import { isLive, LOST_DETAILS } from "../../lib/worker/worker-state.ts"
+import { isLive, terminalGone } from "../../lib/worker/worker-state.ts"
 import { workerRows, worktreePaths } from "../../lib/worker/workers.ts"
 import type { StepContext, StepResult, StepState } from "./context.ts"
 import { reporter } from "./errors.ts"
@@ -128,11 +128,10 @@ const currentAssign = (events: Events, pr: number | null, round: string | null) 
 // ended 는 끝난 dispatch 의 터미널에 다시 맡긴 것이다. 그 dispatch 가 끝나 있는 것은 이유가 아니다.
 // 사용 한도와 일시 중지로 멈춘 worker 는 이어서 할 수 있으므로 이유가 아니다. 한도 알림도 fired 를 켜므로 멈춤의 종류까지 본다
 function endedReason(row: Row, ended: boolean, state: StepState, who = "검증 worker", undone = "결과를"): string | null {
-  const { terminalState, resource, projection, dispatchStatus } = row
+  const { terminalState, resource, dispatchStatus } = row
   const { ownershipState, releaseState } = objectOr(resource)
-  const { stage, liveness } = objectOr(projection)
   if ([terminalState, ownershipState, releaseState].includes("released")) return `${who} 를 반납했다`
-  if (LOST_DETAILS.has(String(objectOr(stage).detail)) || objectOr(liveness).verdict === "exited") return `${who} 의 터미널이 사라졌다`
+  if (terminalGone(row)) return `${who} 의 터미널이 사라졌다`
   if (ended) return null
   if (dispatchReleased(row) || !isLive(row)) return `${who} 가 ${undone} 적지 않고 끝났다(${String(dispatchStatus)})`
   const dispatch = String(row.dispatchId)

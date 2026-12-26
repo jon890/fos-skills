@@ -49,7 +49,7 @@
 //        새 실행은 agent/model/effort 도 대조한다. 지시서와 다른 조합은 같은 행의 후보라도 거부한다. 같은 지시서·설정의 이어하기는 옛 형식을 허용한다.
 //        이어 띄울 때 저장한 최초 배정과 지시서(또는 인자)의 조합이 다르면 지시서를 따른다. 최초 요청과 같으면 최초 배정을 그대로 쓰고, 추첨 배정은 다시 추첨하지 않는다.
 //        최초 요청은 배정에 requested 로 함께 저장한다. 그 칸이 없는 옛 추첨 배정은 추첨 결과가 아니라 첫 실행 기록의 요청값이다. 시작하지 못한 배정도 추첨이 아니면 같은 규칙을 새 띄우기에 적용한다.
-//        같은 작업의 앞 시작이 확인 중이면 거절한다. dispatch 번호 없이 한 시간이 지난 표시는 그 띄우기가 끝났고 그 워크트리나 지시서를 쓰는 worker 가 어느 Run 에도 없을 때만 풀고 시작한다(releaseStalePending). 조회하지 못하면 풀지 않는다.
+//        같은 작업의 앞 시작이 확인 중이면 거절한다. dispatch 번호 없이 한 시간이 지난 표시는 그 띄우기가 끝났고 그 워크트리나 지시서를 쓰는 worker 가 어느 Run 에도 없을 때만 풀고 시작한다(releaseStalePending). dispatch 번호가 있으면 한 시간 뒤 그 실행을 조회해 없거나 끝났거나 끊겼을 때만 푼다. 조회하지 못하면 풀지 않는다.
 //        요청과 배정이 어긋나면 LAUNCH-EFFECTIVE 와 실행 이력의 selection_changes 에 이유를 남긴다: spec_changed(지시서를 고쳐 배정을 버림),
 //        explicit_selection(인자로 고름), assignment_skipped(원격이나 고정 설정처럼 지시서 변경 없이 배정을 쓰지 않음), review_floor(리뷰 등급에 못 미쳐 버림), weighted_assignment(추첨 배정이 지시서와 다른 조합으로 띄움),
 //        assignment_unlaunchable(배정이나 지시서의 조합이 모두 소진돼 띄울 수 있는 후보에서 다시 뽑음. 배정 기록은 그대로 둔다).
@@ -2408,7 +2408,7 @@ async function executeMain(argv: string[], execute: typeof runAsync, admission: 
             reason: `표시를 확인하지 못했다: ${(error as Error).message}`,
           }))
           if (check.released) {
-            err("시작을 확인하지 못한 채 남은 최초 배정 표시를 풀었다. 그 워크트리와 지시서를 쓰는 worker 가 없다")
+            err("시작을 확인하지 못한 채 남은 최초 배정 표시를 풀었다. 그 시작으로 일하는 worker 가 없다")
             claimed = await claim().catch((): "pending" => "pending")
           }
           if (claimed === "pending") {
