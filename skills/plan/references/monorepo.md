@@ -47,6 +47,9 @@ git diff --name-only origin/main...HEAD | node "$PLAN_SKILL_DIR/scripts/overlay_
 | ADR 개정 방식 | 없음. 개정 이력 줄을 보지 않는다 | 본문을 고친다 | `adr-docs.ts` 가 직접 읽는다. 현행 ADR 의 개정 이력 줄이 위반이 된다 |
 | ADR 작성 안내 | 하지 않는다 | 한다 | 작성 훅 `hooks/adr-write.ts` 가 직접 읽는다 |
 | 도메인 규칙 자리 | 없음. [남길 조건](../../technical-design/references/adr-rules.md#남길-조건)의 표를 따른다 | 기능 README 의 "정한 규칙" 절 | 작성 훅이 직접 읽고, technical-design 이 결정을 둘 자리로 먼저 쓴다 |
+| 기능 폴더 배치 | 없음. 검사하지 않는다 | `` `영역` `` 또는 `` `docs/features` 영역 `` | `adr-docs.ts` 가 직접 읽는다 |
+| 기능 영역 | 없음 | `` `board` `merge` `` 또는 `` `docs/feature-areas.json` `` | `adr-docs.ts` 가 직접 읽는다. 형식이 틀리면 종료 코드 2 |
+| 기능 폴더 제외 | 없음. 보지 않는다 | `` `INDEX.md` `` | `adr-docs.ts` 가 직접 읽는다. 행이 없으면 보지 않는다 |
 
 ```markdown
 ## 저장소 배치
@@ -94,6 +97,17 @@ node "$PLAN_SKILL_DIR/scripts/adr-docs.ts" supersede "$OLD_ADR" --by "$NEW_ADR" 
 - 기준 브랜치는 원격의 기본 브랜치다. 알 수 없으면 `origin/main`, `origin/master`, `main`, `master` 가운데 먼저 있는 것을 쓴다.
 - `도메인 규칙 자리` 는 업무 규칙을 적을 자리를 한 구절로 적는다. 훅은 적은 글을 그대로 보인다.
 - 훅은 넘기기 전 검사를 대신하지 않는다. Codex 와 팀 플러그인에는 이 훅이 없다.
+
+### 기능 폴더 검사
+
+`check` 는 위 표의 기능 폴더 값을 루트 `.claude/plan-overlay.md` 에서 함께 읽는다. 규칙을 나누는 방법과 출력 줄은 `$PLAN_SKILL_DIR/scripts/feature-areas.ts` 머리 주석이 정한다.
+
+- 세 행이 없으면 기능 폴더를 보지 않는다. 기본 자리 `docs/features/<기능>/` 만 쓰는 저장소는 행을 적지 않는다.
+- `기능 폴더 배치` 가 `영역` 이면 기능 문서는 `docs/features/<영역>/<기능>/` 에 둔다. `` `app/docs/features` 영역 `` 처럼 폴더를 앞에 적으면 그 폴더가 기능 루트다.
+- `기능 영역` 은 배치가 영역일 때 필요하다. 백틱으로 감싼 이름을 나열하거나, `.json` 파일 경로 하나만 적는다. 이름 목록을 문서와 오버레이에 두 번 적지 않으려면 JSON 경로를 쓴다.
+- JSON 은 `["board"]`, `{ "areas": ["board"] }`, `{ "areas": [{ "name": "board" }] }` 가운데 하나다. 이름 옆의 설명 칸은 읽지 않는다. 파일이 없거나 JSON 이 아니면 종료 코드 2 다.
+- `기능 폴더 제외` 는 기능 폴더에 두지 않을 파일이다. 슬래시가 없으면 파일 이름이고, 있으면 저장소 루트 기준 경로다. 행이 없으면 그 파일은 보지 않는다.
+- 목록에 없는 영역 폴더, 영역 없이 옛 자리에 둔 기능 폴더와 파일, 제외한 파일이 위반이다. `--changed-since` 와 `--scope` 는 다른 위반과 같다. 기준 커밋에 없던 위반은 그 파일을 고치지 않았어도 이번 변경이다.
 
 ## 스크립트가 직접 읽는 값
 

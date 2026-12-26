@@ -1,0 +1,10 @@
+{
+  "areas": [
+    { "name": "board", "holds": "보드 화면과 명령, 공부 패널" },
+    { "name": "routing", "holds": "worker 모델 선택과 사용 한도" },
+    { "name": "merge", "holds": "리뷰, 머지 전 검사, 머지 큐, 배포 뒤 확인" },
+    { "name": "knowledge", "holds": "지식 후보와 스킬 피드백" },
+    { "name": "orch", "holds": "루프, 코디네이터, 설정, 여러 맥처럼 위 네 영역에 들지 않는 orch 동작" },
+    { "name": "repo", "holds": "플러그인 설치와 버전, 테스트, orch 가 아닌 스킬" }
+  ]
+}
