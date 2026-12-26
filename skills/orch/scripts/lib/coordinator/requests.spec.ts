@@ -162,6 +162,13 @@ test("받은 요청이 없어도 손상된 번호 기록에서 1 번부터 다�
     assert.throws(() => transmission(), /손상됐다/)
   }))
 
+test("끝난 요청 보관본이 깨졌으면 빈 보관본으로 보고 새 요청을 만들지 않는다", () =>
+  world(() => {
+    saveRaw("seq.json", { next: 4 })
+    saveRaw("closed.json", [])
+    assert.throws(() => transmission(), /보관본이 손상됐다/)
+  }))
+
 test("전송 식별자가 같아도 보낸 저장소나 받는 저장소가 다르면 다른 요청이고, 제목만 달라도 같은 전송이 아니다", () =>
   world(() => {
     assert.equal(transmission().kind, "created")
@@ -448,6 +455,15 @@ test("항목에서 제외한 PR 만 결과에서 빼고, 근거가 없는 PR 이
     assert.deepEqual(now().result?.merged_prs, [pr(2).url])
   }))
 
+test("다른 보드 파일로 돌린 마무리는 그 보드의 항목에서 제외한 PR 을 근거로 세지 않는다", () =>
+  world(() => {
+    const file = join(tmp, "other-board.json")
+    writeFileSync(file, JSON.stringify({ items: [{ id: "req-receiver-1", title: "로그인 고침", status: "doing", pr: "#1" }] }))
+    receiveIgnored(receiver, "req-receiver-1", ["1"], [])
+    const record = linked({ state: "accepted", pr_evidence: [pr(1)] })
+    assert.match(String(startRequestFinish(record, true, { board: file }).line), /REQUEST-WORK-REMAINING/)
+  }))
+
 test("이 요청의 PR 에 남은 후속 작업만 완료를 막는다", () =>
   world(() => {
     const followup = (number: number, done_at: string | null) => ({ pr: number, title: "t", text: "확인", merge_commit: "c", deploy: "none", added_at: at, done_at })
@@ -555,6 +571,19 @@ test("같은 번호의 다른 보드 항목이 이미 있으면 요청 이력을
     linked({ board: { to: "req-receiver-1", from: null, pending: ["to"] } })
     assert.equal(retryDelivery(receiver, 1, "rR").boards[0].result, "failed")
     assert.deepEqual([board(receiver).items, now().board.pending], [items, ["to"]])
+  }))
+
+test("한쪽 보드의 반영만 남았으면, 이미 반영한 다른 쪽에서 사람이 지운 항목을 되살리지 않는다", () =>
+  world(() => {
+    for (const [side, done] of [
+      ["to", sender],
+      ["from", receiver],
+    ] as const) {
+      for (const repo of [sender, receiver]) setBoard(repo, [])
+      linked({ board: { to: "req-receiver-1", from: "req-receiver-1", pending: [side] } })
+      retryDelivery(receiver, 1, "rR")
+      assert.deepEqual([board(done).items, now().board.pending], [[], []], side)
+    }
   }))
 
 test("보드 반영이나 보내지 못한 답이 남은 끝난 요청은 정리하지 않는다", () =>
