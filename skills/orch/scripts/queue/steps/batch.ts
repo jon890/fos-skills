@@ -201,7 +201,7 @@ async function processBatch(stepContext: StepContext, state: StepState, run: Bat
         const next = settleTrouble(state, run, error, quiet)
         if (next === "leave") return
         if (typeof next !== "string" && next.cause === "ci" && readRecord(run.repo, run.id).current) {
-          const action = await onCiFailure(stepContext, state, run, error)
+          const action = await onCiFailure(stepContext, state, run, error, quiet)
           if (action === "return") return
           if (action === "regroup") {
             quiet = removedCount(readRecord(run.repo, run.id)) > removedCount(batch) ? 0 : quiet + 1
@@ -293,8 +293,9 @@ async function processGroup(stepContext: StepContext, state: StepState, run: Bat
 const BLANK_AGAIN_CAP = 2
 
 // CI 실패를 나누거나 같은 묶음 PR 을 한 번 다시 검사한다. return 은 이 묶음을 끝내는 것이고 regroup 은 남은 PR 로 다시 묶는 것이다.
-// 기준 브랜치를 합쳐 커밋이 바뀌면 그 커밋의 실패는 새로 한 번 다시 돌린다. 같은 커밋을 두 번 돌리려 하면 멈춘다
-async function onCiFailure(stepContext: StepContext, state: StepState, run: BatchRun, first: unknown): Promise<"return" | "regroup" | "continue"> {
+// 기준 브랜치를 합쳐 커밋이 바뀌면 그 커밋의 실패는 새로 한 번 다시 돌린다. 같은 커밋을 두 번 돌리려 하면 멈춘다.
+// quiet 는 지금까지 빠진 PR 없이 다시 묶은 횟수다. 재실행을 거친 묶음도 같은 한도로 센다
+async function onCiFailure(stepContext: StepContext, state: StepState, run: BatchRun, first: unknown, quiet: number): Promise<"return" | "regroup" | "continue"> {
   const reran = new Set<string>()
   const blanks = new Map<string, number>()
   let error = first
@@ -311,7 +312,9 @@ async function onCiFailure(stepContext: StepContext, state: StepState, run: Batc
     }
     if (action === "stop") return "return"
     if (action === "legacy") {
-      const trouble = settleTrouble(state, run, error, 0)
+      const trouble = settleTrouble(state, run, error, quiet)
+      // 실패를 읽는 사이 구성 PR 이 빠졌다
+      if (trouble === "regroup") return "regroup"
       if (typeof trouble !== "string") batchFailed(stepContext, state, run, trouble)
       if (error instanceof ConfigError) throw error
       return "return"
@@ -332,7 +335,7 @@ async function onCiFailure(stepContext: StepContext, state: StepState, run: Batc
       await resumeCurrent(stepContext, state, run)
       return "continue"
     } catch (again) {
-      const settled = settleTrouble(state, run, again, 0)
+      const settled = settleTrouble(state, run, again, quiet)
       if (settled === "leave") return "return"
       if (settled === "regroup") return "regroup"
       if (typeof settled !== "string" && settled.cause === "ci" && readRecord(run.repo, run.id).current) {
