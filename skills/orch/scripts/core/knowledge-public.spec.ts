@@ -437,6 +437,8 @@ test("포트를 읽지 못하는 본문 링크도 점 없는 사내 이름과 �
     "https://wiki:99999/a 를 연다",
     "https://위키:포트/a 를 연다",
     "https://wiki：포트/a 를 연다",
+    "https://wiki:포트：설명",
+
     "https://[fd00::1]:포트/a 를 연다",
   ])
     assert.deepEqual(textProblems(text), ["사내 주소"], text)

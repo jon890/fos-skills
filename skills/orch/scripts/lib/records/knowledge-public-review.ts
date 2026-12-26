@@ -13,7 +13,7 @@
 
 import { splitNext, withNext } from "../help/next.ts"
 import { mkdirSync, writeFileSync } from "node:fs"
-import { join } from "node:path"
+import { dirname, join } from "node:path"
 import { latest, stateReason } from "../../core/approvals.ts"
 import type { Approval } from "../../core/approvals.ts"
 import { parseFile } from "../../core/approvals.schema.ts"
@@ -52,7 +52,7 @@ import { boardApproval } from "../../board/board-approval.ts"
 import { readKnowledgeState } from "./knowledge-due.ts"
 import type { PublicDay } from "./knowledge-state.schema.ts"
 import { publicSettings } from "./knowledge.ts"
-import { byCodeUnit, type PublicFile, type PublicRead, readPublicDocs } from "./knowledge-public-read.ts"
+import { byCodeUnit, publicDataDir, type PublicFile, type PublicRead, readPublicDocs } from "./knowledge-public-read.ts"
 import { collectPr, publishOne, publishPlace, replyAll } from "./knowledge-public-publish.ts"
 import {
   bundleKey,
@@ -60,6 +60,7 @@ import {
   changedCandidates,
   closeCandidate,
   type Draft,
+  type DraftFile,
   openCandidates,
   type PublicStore,
   readStore,
@@ -258,51 +259,52 @@ function fileWaits(store: PublicStore, bundle: StoredBundle): string[] {
   return (bundle.draft?.topics ?? []).filter(waitsForFile).map((t) => t.note.replace(/@[0-9a-f]+/, ""))
 }
 
-// 옛 이름 규칙으로 만든 원고처럼 같은 후보의 문서 이름이 바뀌면, 고친 본문을 새 경로로 옮긴다.
-// 후보가 여러 문서로 나뉘었거나 새 경로에 이미 다른 글이 있으면 옮기지 않고 lostEdits 에 남겨 알린다
-function moveEdits(bundle: StoredBundle, open: readonly PayloadCandidate[], files: readonly PublicFile[]): void {
+// 고친 본문의 후보가 하나라도 다른 문서로 가면(옛 이름 규칙으로 만든 원고, 지워진 고칠 문서) 그 본문을 원고에서 뺀다.
+// 새 경로로 옮기지 않는다. 그 문서에 함께 모이는 다른 후보의 사실을 덮을 수 있다. lostEdits 에 남겨 tellLost 가 파일로 쓰고 알린다
+function dropEdits(bundle: StoredBundle, open: readonly PayloadCandidate[], files: readonly PublicFile[]): void {
   const edits = bundle.overrides ?? {}
   for (const t of bundle.draft?.topics ?? []) {
     const text = edits[t.path]
-    if (text === undefined) continue
-    const paths = [...new Set(open.filter((c) => t.candidates.includes(c.id)).map((c) => docPath(keyFor(c, files))))]
-    if (!paths.length || (paths.length === 1 && paths[0] === t.path)) continue
+    if (text === undefined || open.every((c) => !t.candidates.includes(c.id) || docPath(keyFor(c, files)) === t.path)) continue
     delete edits[t.path]
-    if (paths.length === 1 && edits[paths[0]] === undefined && !files.some((f) => f.path === paths[0])) edits[paths[0]] = text
-    else bundle.lostEdits = { ...bundle.lostEdits, [t.path]: text }
+    bundle.lostEdits = [...(bundle.lostEdits ?? []), { path: t.path, text }]
   }
 }
 
-// 문서가 고쳐지기를 기다리는 이유와 옮기지 못한 본문을 한 번씩 알린다. 로그를 쓴 뒤에 알렸다고 적어, 그 사이 끊기면 다음 회차에 다시 나온다
-function tellDrafts(ctx: TickContext, lines: string[], flush: () => void): void {
+// 문서가 고쳐지기를 기다리는 이유를 한 번씩 알린다. 로그를 쓴 뒤에 알렸다고 적어, 그 사이 끊기면 다음 회차에 다시 나온다
+function tellWaits(ctx: TickContext, key: string, lines: string[], flush: () => void): void {
   const store = readStore(ctx.repo)
-  for (const bundle of Object.values(store.bundles)) {
-    const told = bundle.waitTold ?? []
-    const waits = fileWaits(store, bundle)
-    const lost = Object.entries(bundle.lostEdits ?? {})
-    if (!lost.length && waits.length === told.length && waits.every((why) => told.includes(why))) continue
-    const tag = `KNOWLEDGE-PUBLIC-WAIT ${shortId(bundle.key)}`
-    for (const why of waits) {
-      if (told.includes(why)) continue
-      const next = "기본 브랜치의 그 문서를 PR 로 고친다. 남길 글은 작업 맥락이나 근거의 목록으로 옮기고 나머지는 지운다. 고치면 루프가 이어서 원고를 만든다"
-      lines.push(withNext(`${tag} ${why}. 덮어쓰지 않고 고칠 때까지 기다린다`, next))
-    }
-    for (const [path, text] of lost) {
-      const dir = join(pathOf("previews", ctx.repo), cardId(bundle.key))
-      const file = join(dir, `edit-${keyOfPath(path)}.md`)
-      mkdirSync(dir, { recursive: true })
-      writeFileSync(file, text)
-      lines.push(
-        withNext(`${tag} 문서의 이름이 바뀌어 ${path} 의 고친 본문을 새 원고에 옮기지 못했다. 그 본문은 ${file} 에 있다`, "새 원고를 읽고, 남길 글을 orch knowledge public 의 --edit 로 다시 넣는다"),
-      )
-    }
-    flush()
-    updateStore(ctx.repo, (s) => {
-      const b = s.bundles[bundle.key]
-      if (!b) return
-      b.waitTold = waits
-      delete b.lostEdits
-    })
+  const told = store.bundles[key].waitTold ?? []
+  const waits = fileWaits(store, store.bundles[key])
+  if (waits.length === told.length && waits.every((why) => told.includes(why))) return
+  for (const why of waits) {
+    if (told.includes(why)) continue
+    const next = "기본 브랜치의 그 문서를 PR 로 고친다. 남길 글은 작업 맥락이나 근거의 목록으로 옮기고 나머지는 지운다. 고치면 루프가 이어서 원고를 만든다"
+    lines.push(withNext(`KNOWLEDGE-PUBLIC-WAIT ${shortId(key)} ${why}. 덮어쓰지 않고 고칠 때까지 기다린다`, next))
+  }
+  flush()
+  updateStore(ctx.repo, (s) => void (s.bundles[key].waitTold = waits))
+}
+
+// 원고에서 뺀 고친 본문을 파일로 쓰고 알린다. 알린 것만 기록에서 지운다. 이름에 내용의 해시를 넣어 앞서 남긴 본문을 덮지 않는다
+function tellLost(ctx: TickContext, key: string, edit: DraftFile, lines: string[], flush: () => void): void {
+  const file = join(publicDataDir(ctx.repo), "edits", `${shortId(key)}-${sha256(edit.path + "\0" + edit.text).slice(0, 12)}.md`)
+  mkdirSync(dirname(file), { recursive: true })
+  writeFileSync(file, edit.text)
+  const what = `문서의 이름이 바뀌어 ${edit.path} 의 고친 본문을 새 원고에 쓰지 않았다. 그 본문은 ${file} 에 있다`
+  lines.push(withNext(`KNOWLEDGE-PUBLIC-WAIT ${shortId(key)} ${what}`, "새 원고를 읽고, 남길 글을 orch knowledge public 의 --edit 로 다시 넣는다"))
+  flush()
+  updateStore(ctx.repo, (s) => {
+    const left = (s.bundles[key].lostEdits ?? []).filter((e) => e.path !== edit.path || e.text !== edit.text)
+    if (left.length) s.bundles[key].lostEdits = left
+    else delete s.bundles[key].lostEdits
+  })
+}
+
+async function tellDrafts(ctx: TickContext, lines: string[], flush: () => void): Promise<void> {
+  for (const bundle of Object.values(readStore(ctx.repo).bundles)) {
+    await guarded(bundle.key, lines, () => tellWaits(ctx, bundle.key, lines, flush))
+    for (const edit of bundle.lostEdits ?? []) await guarded(bundle.key, lines, () => tellLost(ctx, bundle.key, edit, lines, flush))
   }
 }
 
@@ -507,7 +509,7 @@ export function draftAll(ctx: TickContext, base: PublicRead, lines: string[]): v
       }
       const open = openCandidates(store, bundle)
       if (!open.length) continue
-      moveEdits(bundle, open, base.files)
+      dropEdits(bundle, open, base.files)
       const others = openPrPaths(store, bundle.key)
       const built = withOverrides(buildDraft(open, base, others, bundle.overrides), bundle.overrides ?? {})
       // 열린 PR 이 게시한 후보는 PR 결과(collectPr)로 닫는다. 기준 브랜치가 바뀌어 검사에 걸려도 PR 은 열려 있고,
@@ -923,14 +925,15 @@ async function tickSteps(ctx: TickContext, lines: string[], flush: () => void): 
   const ports = portsOf(ctx)
   receiveAll(ctx, ports, records, lines)
   store = readStore(ctx.repo)
-  if (activeBundles(store).length) {
+  // 옮기지 못한 본문을 알리기 전에 끊기고 후보가 모두 닫혔어도 알린다
+  if (activeBundles(store).length || Object.values(store.bundles).some((b) => b.lostEdits?.length)) {
     const place = publishPlace(ctx.repo)
     // 열린 PR 의 결과를 원고 대조보다 먼저 읽는다. 머지된 내용이 기본 브랜치에 들어간 뒤 원고 단계가 그 후보를 이미 반영으로 닫지 않게 한다
     if (!("error" in place)) {
       for (const bundle of activeBundles(store)) if (bundle.publish?.pr != null) await guarded(bundle.key, lines, () => void lines.push(...collectPr(place, bundle.key).lines))
     }
     draftAll(ctx, ports.base(), lines)
-    tellDrafts(ctx, lines, flush)
+    await tellDrafts(ctx, lines, flush)
     const broken = waitBroken(ctx, lines, flush)
     if (!broken) await cardAll(ctx, ports, lines)
     for (const bundle of activeBundles(readStore(ctx.repo))) {

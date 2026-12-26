@@ -1,6 +1,7 @@
 // data/knowledge-public-repo/store.json 의 형식. 읽고 쓰는 곳은 lib/records/knowledge-public-store.ts 다.
 // 받는 fos-skills 메인만 쓴다. 같은 폴더의 store.json.lock 잠금 안에서 임시 파일을 쓴 뒤 이름을 바꾼다.
 // 같은 폴더의 `cache.git` 은 검색과 아침 묶음이 원격 기본 브랜치를 받아 두는 bare 저장소다(lib/records/knowledge-public-read.ts 의 publicCacheDir).
+// `edits/` 에는 원고에서 뺀 고친 본문을 파일로 남긴다. 알림이 그 경로를 적는다(lib/records/knowledge-public-review.ts 의 tellLost).
 // 근거는 docs/features/knowledge/knowledge-public-repo/design.md 의 「저장하는 데이터」 와 「실패와 일관성」 이다
 import { isObject } from "../../core/json.ts"
 import type { CandidateResult, PayloadCandidate, ReviewNote } from "../../core/knowledge-public.ts"
@@ -103,8 +104,8 @@ export type StoredBundle = {
   rev: number
   // 확인 담당자가 고친 본문(경로마다). 원고를 다시 만들어도 그 본문을 쓴다
   overrides?: Record<string, string>
-  // 문서의 이름이 바뀌어 새 원고에 옮기지 못한 고친 본문(옛 경로마다). 파일로 남기고 로그에 알린 뒤 지운다
-  lostEdits?: Record<string, string>
+  // 문서의 이름이 바뀌어 원고에서 뺀 고친 본문과 그 옛 경로. 같은 폴더의 edits/ 에 파일로 쓰고 로그에 알린 뒤 지운다
+  lostEdits?: DraftFile[]
   // 기본 브랜치의 문서가 고쳐지기를 기다린다고 로그에 쓴 이유. 로그를 쓴 뒤에 적는다
   waitTold?: string[]
   // 게시 회차. PR 이 끝났는데 열린 후보가 남으면 다음 회차가 새 브랜치로 다시 게시한다. 없으면 1 이다

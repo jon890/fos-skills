@@ -411,7 +411,7 @@ const PLACEHOLDER_HOST = /:\/\/(?:host|hostname|server|호스트|서버|도메�
 // 읽지 못한 링크에서 포트를 뺀다. `https://wiki:포트/a` 처럼 포트를 글로 적어도 호스트는 같은 규칙으로 본다.
 // 주소의 꼴을 설명하는 글(https://호스트:포트)은 읽지 못한 링크로 둔다
 function withoutPort(url: string): string {
-  const bare = url.replace(/^([a-z][a-z0-9+.-]*:\/\/[^/?#]*?)[:：][^/?#:：@\]]*(?=[/?#]|$)/i, "$1")
+  const bare = url.replace(/^([a-z][a-z0-9+.-]*:\/\/[^/?#]*?)[:：][^/?#:@\]]*(?=[/?#]|$)/i, "$1")
   return PLACEHOLDER_HOST.test(bare) ? url : bare
 }
 

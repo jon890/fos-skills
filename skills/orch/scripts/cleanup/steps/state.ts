@@ -35,6 +35,7 @@ import { LookupError } from "../../lib/cleanup/ownership.ts"
 import { allLiveSpecPaths } from "../../lib/spec/spec.ts"
 import { orchDir, pathOf } from "../../lib/paths.ts"
 import { harvestKeep } from "../../lib/records/knowledge-harvest.ts"
+import { publicDataDir } from "../../lib/records/knowledge-public-read.ts"
 import { claimFile } from "../../lib/queue/pr-claim.ts"
 import { pruneMerged } from "../../lib/pr/pr-lookup.ts"
 import { pidFileAlive } from "../../lib/process.ts"
@@ -236,6 +237,8 @@ function protectedDataNames(ctx: StepContext, dir: string, now: number, config: 
     return null
   }
   const names = heldDataFolderNames(dir, entries, { now, graceMs: PREVIEW_GRACE_MS, folderDays })
+  // 공개 지식의 처리 기록과 남긴 본문은 기한으로 지우지 않는다. 지우면 다시 온 후보의 앞 결과를 모른다
+  names.add(basename(publicDataDir(repo)))
   for (const [id, status] of statuses) {
     if (status === "doing" || status === "wait" || status === "decide") names.add(id)
   }
