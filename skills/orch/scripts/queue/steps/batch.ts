@@ -306,7 +306,15 @@ async function onCiFailure(stepContext: StepContext, state: StepState, run: Batc
   let error = first
   for (;;) {
     noteLiveHead(state, run)
-    const action = await handleCiFailure(stepContext, state, run, error)
+    // 다시 돌리기 전에 구성 PR 이 빠지거나 끝내는 신호를 받으면, 실패를 나누지 않고 묶음을 다시 묶거나 기록을 남긴다
+    let action: Awaited<ReturnType<typeof handleCiFailure>>
+    try {
+      action = await handleCiFailure(stepContext, state, run, error)
+    } catch (caught) {
+      if (caught instanceof Regroup) return "regroup"
+      if (caught instanceof Stop && ending(state)) return "return"
+      throw caught
+    }
     if (action === "stop") return "return"
     if (action === "legacy") {
       const trouble = settleTrouble(state, run, error, 0)

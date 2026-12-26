@@ -4,6 +4,7 @@
 
 import assert from "node:assert/strict"
 import { test } from "node:test"
+import { putBatch } from "../../../tests/fixtures/batch-record.ts"
 import { batchWorld, FAILED, PASSED } from "../../../tests/helpers/batch-world.ts"
 
 type World = ReturnType<typeof batchWorld>
@@ -12,6 +13,11 @@ const heads = (w: World, ...prs: number[]) => prs.map((n) => [w.pr(n).headRefOid
 const FAILED_RUN = [{ ...FAILED[0], detailsUrl: "https://github.com/owner/repo/actions/runs/55/job/1" }]
 
 const names = (w: World, oid: string): string[] => w.git("ls-tree", "-r", "--name-only", oid).split("\n").filter(Boolean)
+// 기준 브랜치에 이미 있는 구성 파일은 세지 않는다. 앞 절반을 머지한 뒤의 묶음은 그 파일을 트리에 그대로 가진다
+const addedMembers = (w: World, oid: string): string[] => {
+  const base = new Set(names(w, w.remote("main")))
+  return names(w, oid).filter((file) => /^modules\/m\d+\/a\.ts$/u.test(file) && !base.has(file))
+}
 
 function baseRuns(w: World, runs: { id: number; status?: string; conclusion: string | null }[]): void {
   const sha = w.remote("main")
@@ -334,6 +340,103 @@ test("뒤 묶음이 같은 기준 커밋을 통과하면 빼는 이유에 그 PR
   assert.match(r.stdout, /^STOP 1 .*이 PR 의 변경 때문이다/m)
 })
 
+test("실행이 끝나기 전에는 실패한 잡을 다시 돌리지 않고, 끝난 뒤 다시 돌려 통과하면 모두 머지한다", async (t) => {
+  const w = batchWorld(t, { prs: [1, 2, 3, 4] })
+  w.checks = () => FAILED_RUN
+  w.github.state.runs["55"] = { status: "in_progress", run_attempt: 1 }
+  const checks = w.github.checks
+  const readRun = checks.run.bind(checks)
+  const rerunFailed = checks.rerunFailed.bind(checks)
+  let polls = 0
+  checks.run = (ref, id, read) => {
+    polls += 1
+    if (polls >= 3) w.github.state.runs[String(id)] = { status: "completed", run_attempt: 1 }
+    return readRun(ref, id, read)
+  }
+  checks.rerunFailed = (ref, run, read) => {
+    const row = w.github.state.runs[String(run)] as { status?: string } | undefined
+    if (row?.status !== "completed") return { ok: false, failure: { kind: "exit", code: 1, stdout: "", stderr: "This workflow is already running (HTTP 403)\n", command: "gh" } }
+    const result = rerunFailed(ref, run, read)
+    w.github.state.runs[String(run)] = { status: "completed", run_attempt: 2 }
+    const n = w.opened.at(-1)
+    if (n) w.pr(n).statusCheckRollup = PASSED
+    return result
+  }
+  const r = await w.run("--batch", "--poll-min-sec", "1", "--check-timeout", "5", "1", "2", "3", "4")
+  assert.equal(r.code, 0, r.text)
+  assert.ok(polls >= 3, r.text)
+  assert.deepEqual(states(w, 1, 2, 3, 4), ["MERGED", "MERGED", "MERGED", "MERGED"], r.text)
+  assert.deepEqual(w.github.state.reruns, ["55"], r.text)
+  assert.doesNotMatch(r.stdout, /BATCH-SPLIT/)
+  assert.match(r.stdout, /실행이 끝나기를 기다린다/)
+})
+
+test("실행이 끝나는 동안 실패가 사라지면 다시 돌리지 않고 머지한다", async (t) => {
+  const w = batchWorld(t, { prs: [1, 2, 3, 4] })
+  w.checks = () => FAILED_RUN
+  w.github.state.runs["55"] = { status: "in_progress", run_attempt: 1 }
+  const checks = w.github.checks
+  const readRun = checks.run.bind(checks)
+  let polls = 0
+  checks.run = (ref, id, read) => {
+    polls += 1
+    if (polls >= 2) {
+      w.github.state.runs[String(id)] = { status: "completed", run_attempt: 1 }
+      const n = w.opened.at(-1)
+      if (n) w.pr(n).statusCheckRollup = PASSED
+    }
+    return readRun(ref, id, read)
+  }
+  const r = await w.run("--batch", "--poll-min-sec", "1", "--check-timeout", "5", "1", "2", "3", "4")
+  assert.equal(r.code, 0, r.text)
+  assert.deepEqual(states(w, 1, 2, 3, 4), ["MERGED", "MERGED", "MERGED", "MERGED"], r.text)
+  assert.deepEqual(w.github.state.reruns, [], r.text)
+  assert.match(r.stdout, /실행이 끝나기를 기다린다/)
+})
+
+test("재실행 기록은 요청 전에 남고, 요청 직전에 꺼져도 같은 잡을 다시 돌리지 않는다", async (t) => {
+  const w = batchWorld(t, { prs: [1, 2, 3, 4] })
+  w.checks = () => FAILED_RUN
+  w.github.state.runs["55"] = { status: "completed", run_attempt: 1 }
+  w.killAt((method, _args, when) => method === "checks.rerunFailed" && when === "before")
+  const first = await w.run("--batch", "--poll-min-sec", "1", "--check-timeout", "5", "1", "2", "3", "4")
+  assert.match(first.stderr, /큐가 죽었다/, first.text)
+  const rerun = w.records()[0]?.current?.rerun
+  assert.deepEqual(rerun?.runs, [55], first.text)
+  assert.deepEqual(w.github.state.reruns, [], first.text)
+  const second = await w.run("--batch-resume", w.records()[0].id, "--poll-min-sec", "1", "--check-timeout", "1")
+  // 꺼진 묶음 PR 은 같은 잡을 또 돌리지 않는다. 나눈 뒤의 새 묶음은 각자 한 번 다시 돌릴 수 있다
+  const splitAt = second.stdout.indexOf("BATCH-SPLIT")
+  assert.ok(splitAt >= 0, second.text)
+  assert.equal(second.stdout.slice(0, splitAt).includes("한 번 다시 돌린다"), false, second.text)
+  assert.match(second.stdout, /새 시도를 기다린다/)
+})
+
+test("다시 돌리기 전에 구성 PR 이 빠지면 다시 돌리지 않고 남은 PR 을 묶는다", async (t) => {
+  const w = batchWorld(t, { prs: [1, 2, 3, 4] })
+  w.checks = () => FAILED_RUN
+  w.github.state.runs["55"] = { status: "in_progress", run_attempt: 1 }
+  const checks = w.github.checks
+  const readRun = checks.run.bind(checks)
+  let polls = 0
+  checks.run = (ref, id, read) => {
+    polls += 1
+    if (polls === 1) {
+      const record = w.records()[0]
+      const members = record.members.map((one) =>
+        one.pr === 2 ? { ...one, removed: { reason: "수정 요청을 받았다", at: record.createdAt, notifiedAt: null, cause: "other" as const, after: [] } } : one,
+      )
+      putBatch(w.orch, { ...record, members })
+      w.checks = () => PASSED
+    }
+    return readRun(ref, id, read)
+  }
+  const r = await w.run("--batch", "--poll-min-sec", "1", "--check-timeout", "5", "1", "2", "3", "4")
+  assert.deepEqual(w.github.state.reruns, [], r.text)
+  assert.equal(String(w.pr(2).state), "OPEN", r.text)
+  assert.deepEqual(states(w, 1, 3, 4), ["MERGED", "MERGED", "MERGED"], r.text)
+})
+
 test("#2 와 #4 만 CI 를 깨면 나머지 넷은 머지되고 둘은 이 PR 의 변경 때문이라고 적는다", async (t) => {
   const w = batchWorld(t, { prs: [1, 2, 3, 4, 5, 6] })
   w.checks = (pr) => {
@@ -347,6 +450,19 @@ test("#2 와 #4 만 CI 를 깨면 나머지 넷은 머지되고 둘은 이 PR �
   assert.match(r.stdout, /^STOP 4 .*이 PR 의 변경 때문이다/m)
   assert.match(r.stdout, /과 함께 있으면 실패한다/)
   assert.doesNotMatch(r.stdout, /기본 브랜치가 깨졌을 수 있다/)
+})
+
+test("나눈 뒤 앞 절반을 머지하고 꺼져도 이어 가면 뒤 절반을 머지한다", async (t) => {
+  const w = batchWorld(t, { prs: [1, 2, 3, 4] })
+  // 앞 절반이 머지되면 그 파일이 기준 브랜치에 남는다. 묶음 트리 전체를 세면 뒤 절반도 네 파일을 가진 것으로 보여 실패한다
+  w.checks = (pr) => (addedMembers(w, String(pr.headRefOid)).length >= 3 ? FAILED : PASSED)
+  w.killAt((method, args, when) => method === "pulls.merge" && when === "after" && w.opened.includes(Number(args[0])))
+  const first = await w.run("--batch", "1", "2", "3", "4")
+  assert.match(first.stderr, /큐가 죽었다/, first.text)
+  assert.deepEqual(w.records()[0]?.pending, [[3, 4]], first.text)
+  const second = await w.run("--batch-resume", w.records()[0].id)
+  assert.equal(second.code, 0, second.text)
+  assert.deepEqual(states(w, 1, 2, 3, 4), ["MERGED", "MERGED", "MERGED", "MERGED"], second.text)
 })
 
 test("앞 절반을 머지한 직후에 꺼져도 뒤 절반은 남은 순서에 남는다", async (t) => {
