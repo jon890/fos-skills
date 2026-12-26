@@ -1195,6 +1195,33 @@ test("worker-start 중 끊긴 실행이라도 그 워크트리에 살아 있는 
   assert.equal(readLaunch(repo, "ctx_live")?.work_id, assignment.work_id)
 })
 
+test("끊긴 띄우기를 복구할 때 worker 가 ready 면 최초 배정의 시작을 적고, 아직 준비 중이면 적지 않는다", async () => {
+  for (const [name, workerState, started] of [
+    ["ready", "ready", true],
+    ["starting", "starting", false],
+  ] as const) {
+    process.env.ORCH_CAPACITY_FORCE = "memory"
+    const asked = request(name)
+    assert.ok("id" in (await admitLaunch(repo, asked)))
+    process.env.ORCH_CAPACITY_FORCE = "open"
+    const worktree = join(root, `wt-${name}`)
+    mkdirSync(worktree)
+    const spec = asked.spec!
+    const dispatch = `ctx_${name}`
+    writeFileSync(spec, "# 작업")
+    const claim = await claimAssignment(repo, { spec, text: "# 작업", branch: `feat/${name}`, worktree, at: new Date().toISOString(), task: null, previous: null })
+    assert.ok(claim && claim !== "pending")
+    recordLaunch(repo, { dispatch, task: "task_live", terminal: "term_live", worktree, run: "run_a", branch: `feat/${name}`, spec })
+    await retryLaunchWaits(repo, "run_a", {
+      notify: () => ({ ok: true, id: "sent" }),
+      replay: async () => interrupted(worktree),
+      workers: () => ({ ok: true, rows: [{ ...liveRow(worktree, "dispatched"), dispatchId: dispatch, workerState }] }),
+    })
+    const row = workAssignments(repo).find((entry) => entry.work_id === claim.work_id)!
+    assert.deepEqual([row.first_dispatch, !!row.pending], started ? [dispatch, false] : [undefined, true], name)
+  }
+})
+
 // 2026-12-07 nhncloud-cli: launch-worker 가 시작 실패로 끝나며 띄운 기록만 남겨, 이력이 없는 채로 완료 감시가 DONE-SUSPECT 를 냈다
 test("띄운 기록은 있지만 영구 이력이 빠진 dispatch 를 찾으면 기록은 그대로 두고 이력만 남긴다", async () => {
   const waiting = await admitLaunch(repo, request("half"))

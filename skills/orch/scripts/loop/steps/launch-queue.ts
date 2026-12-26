@@ -88,6 +88,7 @@ import { launchBlock, observe, reserveWorker } from "../../lib/machine/machine-c
 import { growIntervalSec } from "../../lib/machine/machine-config.ts"
 import { runAsync, scriptCommand, type RunResult } from "../../lib/proc.ts"
 import { acquireQueueLock, releaseQueueLock } from "../../lib/queue/queue-lock.ts"
+import { LIVE_WORKER } from "../../lib/worker/worker-state.ts"
 import { LIVE_DISPATCH, workerFor, workerRows } from "../../lib/worker/workers.ts"
 import { DIGEST_KINDS } from "../../lib/coordinator/notice-digest.ts"
 import { coveredRepos, findMain, runCoordinators } from "../../lib/coordinator/main-coordinator.ts"
@@ -354,7 +355,8 @@ async function recordFound(repo: string, run: string, row: LaunchWait, found: Js
     const at = new Date().toISOString()
     let workId: string | undefined
     try {
-      if (found.dispatchStatus === "running" || found.workerState === "working")
+      // Orca 는 일하는 worker 의 dispatch 를 dispatched 로 둘 수 있다. worker 상태는 worker-state.ts 와 같이 working 과 ready 를 돌고 있는 것으로 본다
+      if (found.dispatchStatus === "running" || LIVE_WORKER.has(String(found.workerState)))
         workId = await recoverAssignment(repo, {
           spec: launch.spec ?? null,
           branch: launch.branch ?? null,
