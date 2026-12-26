@@ -322,3 +322,38 @@ for (const [name, old, recent] of [
     moved([`state/${name}/${old}`], out)
   })
 }
+
+describe("다른 항목에 합친 항목", () => {
+  const handoff = "ho-20261201010101-abcd"
+  const relay = `state/relay/${handoff}-q1.json`
+  const kept = ["previews/item-old-report", "data/item-old", relay]
+  beforeEach(() => {
+    for (const rel of ["previews/item-old-report", "data/item-old"]) folder(rel, 9)
+    file(relay, { version: 1, id: `${handoff}-q1`, role: "ask", handoff, item: "item-old", state: "answered", updatedAt: new Date(Date.now() - 4 * DAY).toISOString() })
+  })
+
+  test("합친 항목이 끝날 때까지 옛 id 의 미리보기, 자료, 질문 기록을 남기고, 끝나면 옮긴다", async () => {
+    const board = (status: string) => file("board.json", { items: [{ id: "item-y", status, absorbed: ["item-old"] }] })
+    board("doing")
+    const out = await sweep()
+    for (const rel of kept) exists(orch(rel), out)
+    board("done")
+    moved(kept, await sweep())
+  })
+
+  test("어느 항목에도 합치지 않은 옛 id 의 것은 지금처럼 옮긴다", async () => {
+    file("board.json", { items: [{ id: "item-y", status: "doing" }] })
+    moved(kept, await sweep())
+  })
+})
+
+test("보드 항목 id 와 한글 정규형이 다른 미리보기와 자료도 그 항목이 끝날 때까지 남긴다", async () => {
+  const [id, name] = [`정리`.normalize("NFC"), `정리`.normalize("NFD")]
+  const rels = [`previews/${name}`, `data/${name}`]
+  for (const rel of rels) folder(rel, 9)
+  file("board.json", { items: [{ id, status: "doing" }] })
+  const out = await sweep()
+  for (const rel of rels) exists(orch(rel), out)
+  file("board.json", { items: [{ id, status: "done" }] })
+  moved(rels, await sweep())
+})

@@ -30,13 +30,17 @@
 //     확인을 통과한 직후에는 코디네이터가 그 폴더의 본문으로 등록하므로 닫힌 카드도 graceMs 동안 지킨다.
 //     끝나지 않은 보드 항목이 주인인 폴더는 카드가 모두 닫혔어도 옮기지 않는다. 카드 하나가 승인돼도 그 항목의
 //     발표 자료나 보고서는 아직 쓰는 중일 수 있다(2026-12-07 doing 항목의 previews/<항목 id>/ 가 승인 카드가 닫힌 뒤 옮겨졌다)
-// 폴더는 안의 가장 늦은 수정 시각으로 본다. 심볼릭 링크와 파일·폴더가 아닌 것은 건드리지 않는다.
+// 폴더는 안의 가장 늦은 수정 시각으로 본다. 하위 폴더의 목록을 읽지 못하면 최근 파일이 있는지 몰라 남긴다.
+// 심볼릭 링크와 파일·폴더가 아닌 것은 건드리지 않는다.
+// 남길 이름은 한글을 모아 쓴 꼴(NFC)과 풀어 쓴 꼴(NFD)을 같게 본다(nfc). 옮길 근거가 되는 이름(닫힌 카드가 가리키는 이름)은 글자 그대로만
+// 견준다. 느슨하게 보면 전에 남기던 폴더를 옮긴다
 
 import { DEFAULT_FOLDER_DAYS } from "../../core/config-keys.ts"
 import { cpSync, lstatSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync } from "node:fs"
 import { basename, dirname, join, resolve, sep } from "node:path"
 import { applyExpire, pressExpired } from "../../core/approvals.ts"
 import type { Approval } from "../../core/approvals.ts"
+import { absorbedIds } from "../../core/board-details.ts"
 import { updateApprovals } from "../board/approvals.ts"
 import { inside, realPath } from "../fs.ts"
 import { NAMES } from "../paths.ts"
@@ -81,6 +85,14 @@ const DAY_MS = 86_400_000
 const PR_DIR = /^pr-([1-9]\d*)$/
 const PR_NUMBER = /(?:^|[^a-z0-9])pr-([1-9]\d*)(?![0-9])/gi
 
+export const nfc = (text: string): string => text.normalize("NFC")
+
+// 정규형이 달라도 names 에 그 이름이 있는지 보는 함수
+function named(names: Iterable<string>): (name: string) => boolean {
+  const known = new Set([...names].map(nfc))
+  return (name) => known.has(nfc(name))
+}
+
 function kind(path: string): "file" | "dir" | null {
   try {
     const stat = lstatSync(path)
@@ -98,7 +110,8 @@ function list(dir: string): string[] {
   }
 }
 
-// 폴더면 안의 가장 늦은 수정 시각이다. 링크는 따라가지 않는다
+// 폴더면 안의 가장 늦은 수정 시각이다. 링크는 따라가지 않는다. 폴더의 목록을 읽지 못하면 무한대라 기한으로 옮기지 않는다.
+// 훑는 사이 지워진 폴더(ENOENT)는 안에 남은 것이 없으므로 빈 폴더로 본다
 export function newestMtime(path: string): number {
   let stat
   try {
@@ -106,8 +119,15 @@ export function newestMtime(path: string): number {
   } catch {
     return Number.POSITIVE_INFINITY
   }
+  if (!stat.isDirectory()) return stat.mtimeMs
+  let names: string[]
+  try {
+    names = readdirSync(path)
+  } catch (e) {
+    return (e as NodeJS.ErrnoException).code === "ENOENT" ? stat.mtimeMs : Number.POSITIVE_INFINITY
+  }
   let newest = stat.mtimeMs
-  if (stat.isDirectory()) for (const name of list(path)) newest = Math.max(newest, newestMtime(join(path, name)))
+  for (const name of names) newest = Math.max(newest, newestMtime(join(path, name)))
   return newest
 }
 
@@ -124,19 +144,21 @@ export function handoffCandidates(dir: string, host: HandoffHost): RetentionCand
   if (kind(dir) !== "dir") return []
   const cutoff = host.now - host.days * DAY_MS
   const stale = (path: string) => newestMtime(path) < cutoff
+  const kept = named(host.keep ?? [])
+  const alive = host.worktrees && named(host.worktrees)
   const found: RetentionCandidate[] = []
   const owned: { path: string; name: string; prs: number[]; conforming: boolean }[] = []
 
   for (const name of list(dir)) {
-    if (host.keep?.has(name)) continue
+    if (kept(name)) continue
     const path = join(dir, name)
     const type = kind(path)
     if (!type) continue
     if (name === "pending" && type === "dir") {
-      if (!host.worktrees) continue
+      if (!alive) continue
       for (const child of list(path)) {
         const entry = join(path, child)
-        if (kind(entry) && !host.worktrees.has(child) && stale(entry)) found.push({ path: entry, rel: `pending/${child}`, reason: "stale", pr: null })
+        if (kind(entry) && !alive(child) && stale(entry)) found.push({ path: entry, rel: `pending/${child}`, reason: "stale", pr: null })
       }
       continue
     }
@@ -158,20 +180,23 @@ export function handoffCandidates(dir: string, host: HandoffHost): RetentionCand
 }
 
 // 진행 중인 지시서가 가리켜 옮기지 않을 이유. 없으면 빈 문자열이다. live 는 진행 중이거나 띄우기를 기다리는 지시서 경로이고 읽지 못했으면 null 이다.
-// 지시서 본문의 `from-workers/<이름>` 을 찾으므로 절대 경로, 상대 경로, `$(orch paths root)/…` 꼴이 모두 맞는다
+// 지시서 본문의 `from-workers/<이름>` 을 찾으므로 절대 경로, 상대 경로, `$(orch paths root)/…` 꼴이 모두 맞는다.
+// 지시서가 있는데 읽지 못하면 무엇을 가리키는지 몰라 남긴다
 export function liveSpecHold(candidate: Pick<RetentionCandidate, "path" | "rel">, live: ReadonlySet<string> | null): string {
   if (live === null) return "진행 중인 지시서 목록을 읽지 못했다"
-  const rel = `${NAMES["from-workers"]}/${candidate.rel}`.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")
-  const mention = new RegExp(`(?<![\\w-])${rel}(?![\\w-]|\\.\\w)`)
+  const mention = (rel: string) => new RegExp(`(?<![\\w-])${`${NAMES["from-workers"]}/${rel}`.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}(?![\\w-]|\\.\\w)`)
+  const exact = mention(candidate.rel)
+  const composed = mention(nfc(candidate.rel))
   const root = realPath(candidate.path)
   for (const spec of live) {
     let text = ""
     try {
       text = readFileSync(spec, "utf8")
-    } catch {
+    } catch (e) {
       // 지워진 지시서는 경로만 본다
+      if ((e as NodeJS.ErrnoException).code !== "ENOENT") return `진행 중인 지시서 ${basename(spec)} 를 읽지 못했다`
     }
-    if (inside(realPath(spec), root) || mention.test(text)) return `진행 중인 지시서 ${basename(spec)} 가 가리킨다`
+    if (inside(nfc(realPath(spec)), nfc(root)) || exact.test(text) || composed.test(nfc(text))) return `진행 중인 지시서 ${basename(spec)} 가 가리킨다`
   }
   return ""
 }
@@ -179,12 +204,13 @@ export function liveSpecHold(candidate: Pick<RetentionCandidate, "path" | "rel">
 export function dataCandidates(dir: string, host: DataHost): RetentionCandidate[] {
   if (kind(dir) !== "dir") return []
   const cutoff = host.now - host.days * DAY_MS
+  const guarded = host.protectedNames && named(host.protectedNames)
   const found: RetentionCandidate[] = []
   for (const name of list(dir)) {
     const path = join(dir, name)
     const type = kind(path)
     if (type === "dir") {
-      if (host.protectedNames && !host.protectedNames.has(name) && newestMtime(path) < cutoff) found.push({ path, rel: name, reason: "data-stale", pr: null })
+      if (guarded && !guarded(name) && newestMtime(path) < cutoff) found.push({ path, rel: name, reason: "data-stale", pr: null })
     } else if (type === "file" && newestMtime(path) < cutoff) {
       found.push({ path, rel: name, reason: "nonconforming", pr: null })
     }
@@ -202,10 +228,11 @@ export const FOLDER_DAYS = DEFAULT_FOLDER_DAYS
 // 카드가 가리키는 미리보기 파일이 든 previews/ 바로 아래 이름과, 그 이름 안(어느 깊이든)에 파일이 있는지(nested).
 // 지키는 판정과 옮길 후보 판정이 함께 쓰는 한 곳이다. 심볼릭 링크는 어디에 있든(파일, 미리보기 폴더, 중간 폴더,
 // previews 폴더 자체) 판정을 흐리므로, 파일 경로는 링크를 풀기 전 꼴, 부모만 푼 꼴, 끝까지 푼 꼴을 모두 보고
-// previews 폴더도 받은 경로와 실경로를 모두 본다. 어느 조합이든 겹치는 이름은 모두 낸다. 애매하면 더 많이 내서 남기는 쪽이 된다
-function previewNames(dir: string, path: string): Map<string, boolean> {
-  const roots = [...new Set([resolve(dir), realPath(dir)])]
-  const files = [...new Set([resolve(path), join(realPath(dirname(path)), basename(path)), realPath(path)])]
+// previews 폴더도 받은 경로와 실경로를 모두 본다. 어느 조합이든 겹치는 이름은 모두 낸다. 애매하면 더 많이 내서 남기는 쪽이 된다.
+// form 은 견주기 전에 경로를 바꾸는 함수다. 지키는 판정만 nfc 를 준다
+function previewNames(dir: string, path: string, form: (text: string) => string): Map<string, boolean> {
+  const roots = [...new Set([resolve(dir), realPath(dir)].map(form))]
+  const files = [...new Set([resolve(path), join(realPath(dirname(path)), basename(path)), realPath(path)].map(form))]
   const names = new Map<string, boolean>()
   for (const root of roots) {
     for (const file of files) {
@@ -218,9 +245,9 @@ function previewNames(dir: string, path: string): Map<string, boolean> {
 }
 
 // 카드가 가리키는 이름. HTML 로 만든 카드는 원문(source)도 지킨다. 원문이 옮겨지면 check 가 미리보기가 바뀐 것으로 본다
-function cardNames(dir: string, preview: NonNullable<Approval["preview"]>): Map<string, boolean> {
-  const names = previewNames(dir, preview.path)
-  if (preview.source) for (const [name, nested] of previewNames(dir, preview.source.path)) names.set(name, (names.get(name) ?? false) || nested)
+function cardNames(dir: string, preview: NonNullable<Approval["preview"]>, form = (text: string) => text): Map<string, boolean> {
+  const names = previewNames(dir, preview.path, form)
+  if (preview.source) for (const [name, nested] of previewNames(dir, preview.source.path, form)) names.set(name, (names.get(name) ?? false) || nested)
   return names
 }
 
@@ -239,7 +266,7 @@ export function heldDataFolderNames(dir: string, entries: readonly Approval[], h
   const held = new Set<string>()
   for (const entry of entries) {
     if (!entry.preview || holdOf(entry, host) !== "hold") continue
-    for (const [name, nested] of cardNames(dir, entry.preview)) {
+    for (const [name, nested] of cardNames(dir, entry.preview, nfc)) {
       if (nested) held.add(name)
     }
   }
@@ -279,16 +306,15 @@ export function previewCandidates(dir: string, entries: readonly Approval[], sta
     // 공유 승인 파일에서는 이 저장소 previews 안의 미리보기를 가진 카드만 이 저장소의 보존 기간으로 닫는다
     if (entry.preview && pressExpired(entry, host.now, host.folderDays) && !entries.some((e) => e.id === entry.id && e.version > entry.version) && (names.size > 0 || !host.sharedApprovals))
       expired.push({ entry, names: [...names.keys()] })
-    for (const [name, nested] of names) {
-      if (hold === "hold") held.add(name)
-      else if (nested) closed.add(name)
-    }
+    if (hold === "closed") for (const [name, nested] of names) if (nested) closed.add(name)
+    if (hold === "hold" && entry.preview) for (const name of cardNames(dir, entry.preview, nfc).keys()) held.add(name)
   }
+  const kept = named([...held, ...keep])
   const result: PreviewResult = { candidates: [], live: [], expired }
   if (statuses === null || (kind(dir) !== "dir" && kind(realPath(dir)) !== "dir")) return result
   const cutoff = host.now - host.folderDays * DAY_MS
   for (const name of list(dir)) {
-    if (name === ".keep" || held.has(name) || keep.has(name)) continue
+    if (name === ".keep" || kept(name)) continue
     const path = join(dir, name)
     const type = kind(path)
     if (!type) continue
@@ -306,7 +332,7 @@ export function previewCandidates(dir: string, entries: readonly Approval[], sta
 // failed 는 옮기지 못한 previews/ 바로 아래 이름이다. 그 이름을 가리키는 카드는 닫지 않는다. 파일이 그대로라 다음 정리가 다시 시도한다.
 // apply 가 아니면 카드를 바꾸지 않고 줄만 낸다. 잠금 안에서 다시 판정하므로 그 사이 확인을 통과한 카드는 닫지 않는다
 export function expireApprovals(repo: string, expired: readonly ExpiredCard[], failed: ReadonlySet<string>, days: number, apply: boolean, log: (line: string) => void): void {
-  const targets = expired.filter(({ names }) => !names.some((name) => failed.has(name))).map(({ entry }) => entry)
+  const targets = expired.filter(({ names }) => !names.some(named(failed))).map(({ entry }) => entry)
   if (!targets.length) return
   const line = (entry: Approval) => log(`APPROVAL-EXPIRED ${entry.id} ${entry.run} ${entry.title.replace(/\s+/g, " ").trim()}`)
   if (!apply) {
@@ -324,14 +350,33 @@ export function expireApprovals(repo: string, expired: readonly ExpiredCard[], f
   }
 }
 
+// 보드 항목 id 별 상태. id 는 NFC 로 바꿔 담으므로 찾을 때도 nfc 로 바꾼다. 같은 id 가 둘이면 끝나지 않은 쪽을 따른다.
+// 다른 항목에 합친 id(absorbed 칸)는 합친 항목이 끝날 때까지 그 항목의 상태로 넣는다. 끝난 뒤에는 넣지 않는다.
+// done 으로 넣으면 보드에 없는 항목으로 보아 머지된 PR 을 확인하던 지시서를 확인 없이 옮긴다. 자기 항목이 따로 있는 id 는 그 항목을 따른다
+export function itemStatuses(rows: readonly unknown[]): Map<unknown, unknown> {
+  const found = new Map<unknown, unknown>()
+  const items = rows.filter((row): row is Record<string, unknown> => typeof row === "object" && row !== null && !Array.isArray(row) && Object.hasOwn(row, "id"))
+  for (const item of items) {
+    const id = typeof item.id === "string" ? nfc(item.id) : item.id
+    if (item.status !== "done" || !found.has(id)) found.set(id, item.status ?? null)
+  }
+  for (const item of items) {
+    if (item.status === "done") continue
+    for (const id of absorbedIds(item).map(nfc)) if (!found.has(id)) found.set(id, item.status ?? null)
+  }
+  return found
+}
+
 // 이름의 주인인 끝나지 않은 보드 항목의 id. 없으면 null 이다.
 // 주인은 이름이 항목 id 와 같거나 `<id>-…`, `<id>.…`, `<id>_…` 로 시작하는 항목이다(`<id>-report.md` 같은 보고서 이름).
 // 상태가 done 이면 끝난 항목이다. 그 밖의 상태(doing, wait, todo 등)와 상태 칸이 비어 있는 항목은 살아 있다고 본다.
 // 이름이 어느 항목과도 맞지 않으면 null 이다. 그때는 다른 판정이 옮길지 정한다
 export function liveItemOf(name: string, statuses: ReadonlyMap<unknown, unknown>): string | null {
+  const wanted = nfc(name)
   for (const [id, status] of statuses) {
     if (typeof id !== "string" || !id || status === "done") continue
-    if (name === id || (name.startsWith(id) && /^[-._]/.test(name.slice(id.length)))) return id
+    const owner = nfc(id)
+    if (wanted === owner || (wanted.startsWith(owner) && /^[-._]/.test(wanted.slice(owner.length)))) return id
   }
   return null
 }
