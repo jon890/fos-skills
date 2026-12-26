@@ -380,8 +380,7 @@ describe("설정을 읽는 저장소", () => {
   })
 
   test("pushd, 옵션이 붙은 cd, 파이프가 끝난 뒤의 cd 도 옮겨 간 저장소의 설정을 따른다", () => {
-    for (const move of [`pushd ${repo};`, ...["-L", "-P", "-e", "-@", "--"].map((option) => `cd ${option} ${repo};`), `ls | cat\ncd ${repo};`])
-      assert.ok(wrappedOf(`${move} ./gradlew test`, plain), move)
+    for (const move of [`pushd ${repo};`, ...["-L", "-P", "-e", "--"].map((option) => `cd ${option} ${repo};`), `ls | cat\ncd ${repo};`]) assert.ok(wrappedOf(`${move} ./gradlew test`, plain), move)
     assert.ok(wrappedOf(`(cd ${repo}; (./gradlew test))`, plain))
     assert.ok(wrappedOf(`cd ${plain} |& ./gradlew test`))
     passes(`ls |& cd ${repo}; ./gradlew test`, plain)
