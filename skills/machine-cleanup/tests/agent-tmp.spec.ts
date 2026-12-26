@@ -229,7 +229,13 @@ describe("세션", () => {
 
   test("세션 기록을 찾지 못한 claude 가 있으면 PID 를 보이고 아무것도 후보로 내지 않는다", () => {
     const why = "확인하지 못함: 세션을 알 수 없는 claude 프로세스가 있다(PID 50)"
-    for (const command of ["claude", "/Users/me/.local/share/claude/versions/2.1.3", "node /x/node_modules/@anthropic-ai/claude-agent-sdk/cli.js"]) {
+    for (const command of [
+      "claude",
+      "/Users/me/.local/share/claude/versions/2.1.3",
+      "node /x/node_modules/@anthropic-ai/claude-agent-sdk/cli.js",
+      "claude mcp serve",
+      "claude -p see --chrome-native-host",
+    ]) {
       const w = setup()
       const paths = [w.numbered(DONE), w.named(DONE)]
       w.procs([`50 ${command}`])
@@ -241,9 +247,14 @@ describe("세션", () => {
     }
   })
 
-  test("다른 사용자의 claude 와 codex 는 보지 않는다", () => {
+  test("다른 사용자의 claude, codex, Chrome 확장의 도우미는 보지 않는다", () => {
     const w = setup()
     const path = w.numbered(DONE)
+    for (const exe of ["claude", "/Users/me/.local/share/claude/versions/2.1.3"]) {
+      w.procs([`50 ${exe} --chrome-native-host chrome-extension://abc/`])
+      w.survey()
+      assert.deepEqual(w.picked(), [path])
+    }
     w.procs(["50 claude"], process.getuid!() + 1)
     w.survey()
     assert.deepEqual(w.picked(), [path])

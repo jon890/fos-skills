@@ -55,6 +55,9 @@ export const QUIET_SEC = 86400
 export type Limits = { folderSec: number; totalSec: number }
 export const LIMITS: Limits = { folderSec: 120, totalSec: 600 }
 const START_SLACK_SEC = 5
+// Chrome 확장이 띄우는 도우미. Chrome 을 켜 둔 동안 떠 있고, 세션 기록도 세션 폴더도 만들지 않는다(Claude Code 2.1.358 에서 확인).
+// 다른 인자에 이 글자가 든 세션을 놓치지 않게 실행 파일 바로 뒤만 본다
+const CHROME_HOST_RE = /^\S*(?:\/claude\/versions\/[^/\s]+|(?<![^/\s])claude) --chrome-native-host(?:\s|$)/
 // 모르는 모양은 큰 것부터 이만큼만 보인다. 세션마다 생기는 작은 상태 파일이 많다
 const UNKNOWN_SHOWN = 20
 
@@ -243,7 +246,7 @@ export function readUsage(root: string): Usage {
     // 세션 기록은 프로세스가 뜬 뒤에 쓴다. ps 의 시각은 초 단위로 어림한 값이라 조금 여유를 둔다
     const ids = records.filter((r) => r.pid === pid && r.startedAt >= started - START_SLACK_SEC).map((r) => r.id)
     for (const id of ids) live.add(id)
-    if (!ids.length && mine && isClaude(text)) strangers.push(pid)
+    if (!ids.length && mine && isClaude(text) && !CHROME_HOST_RE.test(text)) strangers.push(pid)
   }
   const hasNumber = (id: string) => exists(osJoin(root, `s/${numberOf(id)}`))
   const numbersKnown = current !== null ? hasNumber(current) : live.size === 0 || [...live].some(hasNumber)
