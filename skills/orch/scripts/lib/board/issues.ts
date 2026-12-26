@@ -790,6 +790,8 @@ function attachLocked(repo: string, input: AttachInput): Outcome {
   const old = takeRecord(data, key, { item: input.item, featureRepo: input.featureRepo, folder: input.folder ?? "" })
   const overridesPendingTask = !input.source && old?.source === "task" && !old.linkedAt
   if (old?.issue && issueKey(old.issue) !== issueKey(target.url) && old.state !== "skipped" && !overridesPendingTask) return refuse(`이미 다른 이슈(${old.issue})를 기록한 항목이다`)
+  // 다른 쪽이 맡아 거절하면 이 기록으로 되돌린다. 이슈가 없던 기록은 되돌리지 않는다. 되돌리면 틱이 새 이슈를 만들 수 있다
+  const before = old?.issue ? readIssues(repo) : null
   const rec = old ?? freshRecord(input.item, input.folder ? { repo: repoKey(input.featureRepo), folder: input.folder } : null)
   if (!rec.pendingSpecLink || issueKey(rec.issue) !== issueKey(target.url)) {
     delete rec.pendingSpecLink
@@ -809,6 +811,7 @@ function attachLocked(repo: string, input: AttachInput): Outcome {
   rec.state = "prepared"
   save(repo, data, key, rec)
   const result = finish(ctx, rec, m, cfg, input.source !== "task")
+  if (before && result.lines.some((line) => line.startsWith("CLAIM-REFUSED "))) writeIssues(repo, before)
   if (result.ok) result.lines.unshift(`ISSUE-ATTACHED ${label} ${target.url}`)
   return result
 }
@@ -931,8 +934,8 @@ function startRecorded(repo: string, input: LaunchInput, id: string): Prepared |
     if (state && !state.ok)
       return refuse([`ISSUE-ERROR ${id}: ${reopenUnknown(url)}: ${state.reason}`, `CLAIM-REFUSED ${id} 이슈 ${url} 의 상태를 조회하지 못해 시작하지 않는다. 다시 띄운다`], state.failure)
     if (state?.state !== "open") return refuse([`CLAIM-REFUSED ${id} ${closedText(url)}`])
-    if (rec.source === "task") {
-      // 업무 참조로 이은 이슈는 그 출처와 설정을 지키도록 업무 연결로 다시 붙인다
+    if (rec.source === "task" && !item?.issue) {
+      // 업무 참조로 이은 이슈는 그 출처와 설정을 지키도록 업무 연결로 다시 붙인다. 이슈 칸에 이미 적혀 있으면 붙일 것이 없어 아래에서 연결한다
       const task = attachFromTask(repo, { item: id, featureRepo: input.featureRepo, board: false, key: id, folder: input.folder ?? undefined }, input.taskRef ?? (item?.task ? [] : [url]))
       return task ? { ...task, ok: true, key: id, item: id } : give(null)
     }
