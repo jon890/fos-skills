@@ -4,6 +4,7 @@
 //
 // 맥 전체 수  머신 폴더 cloud/active/ 에 클라우드 작업이 있는 orch 루트를 한 파일씩 적고, 그 루트의 기록을 읽어 센다.
 //             저장소 경로로 다시 구하면 ORCH_DIR 이 자기 기록을 가리켜 다른 저장소의 작업을 놓친다.
+//             루트는 실제 경로로 적는다. 끝 슬래시나 링크를 거친 글자로 적으면 같은 기록이 두 줄이 되어 도는 작업을 두 번 센다.
 //             적는 일과 루프가 맞추는 일은 cloud/launch.lock 안에서 한다. 루트가 없어진 줄은 세는 쪽이 잠금 없이도 지운다. 머신 폴더를 지우면 루프가 다시 적을 때까지 그 저장소를 세지 못한다.
 import { createHash } from "node:crypto"
 import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync } from "node:fs"
@@ -44,6 +45,7 @@ export { cloudEnabled } from "./records.ts"
 export type Verdict<T = unknown> = ({ ok: true } & T) | { ok: false; reason: string; fix?: string }
 
 export const MAC_FIX = "맥에서 띄우려면 지시서의 `cloud` 줄을 지운다"
+const POLICY_FIX = "머신 정책을 고친다"
 
 // --repo 를 고유 접두로 줄여 쓴 인자도 읽는다. launch-worker 의 옵션 가운데 --re 로 시작하는 것을 모두 둔다
 const REPO_OPTIONS = { repo: { type: "string" }, "resume-remote": { type: "boolean" }, "retry-of": { type: "string" } } as const
@@ -63,14 +65,17 @@ export function cloudTarget(queueRepo: string, request: { args: string[]; cwd: s
   return own === other ? { ok: true } : { ok: false, reason: `작업의 대상 저장소(${other})가 대기 목록을 가진 저장소(${own})와 달라 맥에서만 띄운다`, fix: MAC_FIX }
 }
 
-// 회사 저장소를 보내지 않으려고 github.com 의 공개 저장소이거나 머신 정책의 owner 가 가진 저장소만 받는다. 확인하지 못하면 거절한다
+// 회사 저장소를 보내지 않으려고 github.com 의 공개 저장소이거나 머신 정책의 owner 가 가진 저장소만 받는다. 확인하지 못하면 거절한다.
+// 정책은 비공개 저장소일 때만 필요하다. 읽지 못했으면 소유자를 견줄 수 없어 정책의 오류를 이유로 낸다. 머신 설정 오류처럼 기다려도 풀리지 않는 이유다
 export function cloudRepo(repo: string): Verdict<{ slug: string; base: string }> {
   const slug = repoIdentity(repo)
   if (!slug) return { ok: false, reason: "origin 이 github.com 저장소인지 확인하지 못했다", fix: MAC_FIX }
   const facts = ghRepoFacts(repo, slug)
   const policy = loadMachinePolicy()
   const allowed = repoAllowed(facts, policy.ok ? policy.value.owner : "")
-  if (!allowed.ok) return { ok: false, reason: `이 저장소에서는 클라우드 세션을 쓸 수 없다: ${allowed.reason}`, ...(allowed.kind === "permanent" ? { fix: MAC_FIX } : {}) }
+  const no = (reason: string, fix?: string) => ({ ok: false as const, reason: `이 저장소에서는 클라우드 세션을 쓸 수 없다: ${reason}`, ...(fix ? { fix } : {}) })
+  if (!allowed.ok && allowed.kind === "permanent") return policy.ok ? no(allowed.reason, MAC_FIX) : no(`비공개 저장소인데 ${policy.error}`, policy.missing ? MAC_FIX : POLICY_FIX)
+  if (!allowed.ok) return no(allowed.reason)
   if (!facts.defaultBranch) return { ok: false, reason: "저장소의 기본 브랜치를 읽지 못했다" }
   return { ok: true, slug, base: facts.defaultBranch }
 }
@@ -272,6 +277,8 @@ export function cloudLimits(settings: CloudSettings, model: string, now: number,
 
 const cloudDir = () => join(machineDir(), "cloud")
 const activeDir = () => join(cloudDir(), "active")
+// 이 저장소의 기록 폴더. 실제 경로를 읽지 못하면 적힌 경로다
+const activeRoot = (repo: string) => real(orchDir(repo))
 const lineOf = (root: string) => join(activeDir(), `${createHash("sha1").update(root).digest("hex").slice(0, 16)}.json`)
 
 export function withCloudLock<T>(work: () => T): Promise<Awaited<T>> {
@@ -281,7 +288,7 @@ export function withCloudLock<T>(work: () => T): Promise<Awaited<T>> {
 
 // withCloudLock 안에서 부른다
 export function noteActive(repo: string): void {
-  const root = orchDir(repo)
+  const root = activeRoot(repo)
   writeFileAtomic(lineOf(root), JSON.stringify({ root } satisfies CloudActive), { mode: 0o600 })
 }
 
@@ -297,6 +304,8 @@ function readActive(file: string): CloudActive | null {
 // 맥 전체에서 동시 수에 세는 기록. 시작할 때는 withCloudLock 안에서 읽는다. 미리 보는 판단은 잠그지 않고 읽는다
 function activeRecords(): Verdict<{ rows: CloudRecord[] }> {
   const rows: CloudRecord[] = []
+  // 실제 경로로 바꾸지 않던 때의 줄이 남아 있어도 같은 기록은 한 번만 센다
+  const seen = new Set<string>()
   for (const name of readdirSync(activeDir()).filter((entry) => entry.endsWith(".json"))) {
     const file = join(activeDir(), name)
     const active = readActive(file)
@@ -306,6 +315,8 @@ function activeRecords(): Verdict<{ rows: CloudRecord[] }> {
       rmSync(file, { force: true })
       continue
     }
+    if (seen.has(real(root))) continue
+    seen.add(real(root))
     try {
       rows.push(...cloudRecords({ root }).filter(counted))
     } catch (error) {
@@ -339,15 +350,37 @@ export function roomLeft(settings: CloudSettings, now = Date.now()): Verdict {
   return waiting >= settings.waitingMax ? { ok: false, reason: `시작 확인을 기다리는 클라우드 세션이 ${waiting}개다. ${settings.waitingMax}개보다 적어지면 시작한다` } : { ok: true }
 }
 
-// 이 저장소의 줄을 기록에 맞춘다. 맞으면 잠그지 않는다
+// 이 저장소의 줄로 볼 파일. 파일 이름이 이 저장소의 것이거나(깨져서 읽지 못해도 안다), 다른 글자로 같은 기록 폴더를 가리키는 옛 줄이다.
+// 이름으로도 내용으로도 이 저장소의 것이 아닌 줄은 읽지 못해도 건드리지 않는다
+function ownLines(repo: string): string[] {
+  if (!existsSync(activeDir())) return []
+  const root = activeRoot(repo)
+  const names = [lineOf(root), lineOf(orchDir(repo))]
+  return readdirSync(activeDir())
+    .filter((name) => name.endsWith(".json"))
+    .map((name) => join(activeDir(), name))
+    .filter((file) => {
+      if (names.includes(file)) return true
+      const active = readActive(file)
+      return active !== null && real(active.root) === root
+    })
+}
+
+// 이 저장소의 줄을 기록에 맞춘다. 셀 기록이 있으면 읽을 수 있고 이 저장소를 가리키는 줄 하나만, 없으면 한 줄도 남기지 않는다. 맞으면 잠그지 않는다
 export async function syncActive(repo: string): Promise<void> {
-  const root = orchDir(repo)
-  const wrong = () => cloudRecords(repo).some(counted) !== existsSync(lineOf(root))
-  if (!wrong()) return
+  const root = activeRoot(repo)
+  const line = lineOf(root)
+  const check = () => {
+    const needed = cloudRecords(repo).some(counted)
+    return { rewrite: needed && readActive(line)?.root !== root, extra: ownLines(repo).filter((file) => !needed || file !== line) }
+  }
+  const wrong = ({ rewrite, extra }: ReturnType<typeof check>) => rewrite || extra.length > 0
+  if (!wrong(check())) return
   await withCloudLock(() => {
-    if (!wrong()) return
-    if (existsSync(lineOf(root))) rmSync(lineOf(root), { force: true })
-    else noteActive(repo)
+    const { rewrite, extra } = check()
+    // 맞는 줄을 먼저 적는다. 옛 줄을 먼저 지우면 그 사이 잠그지 않고 세는 쪽이 이 저장소를 빠뜨린다
+    if (rewrite) noteActive(repo)
+    for (const file of extra) rmSync(file, { force: true })
   })
 }
 

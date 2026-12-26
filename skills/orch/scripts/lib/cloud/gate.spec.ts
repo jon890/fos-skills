@@ -1,4 +1,5 @@
 import assert from "node:assert/strict"
+import { createHash } from "node:crypto"
 import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs"
 import { basename, join } from "node:path"
 import { afterEach, beforeEach } from "node:test"
@@ -99,6 +100,38 @@ test("비공개여도 머신 정책의 owner 가 가진 저장소는 시작할 �
   policy()
   world.facts = { visibility: "private", private: true, owner: { login: "octo", type: "User" }, default_branch: "main" }
   assert.equal(world.run(() => cloudRepo(world.repo)).ok, true)
+})
+
+test("비공개 저장소인데 머신 정책을 읽지 못하면 소유자 대신 정책의 오류를 알리고, 클라우드에서만 시작하는 작업도 정책을 고치라며 거절한다", () => {
+  const file = join(world.root, "policy.json")
+  const only = () => world.run(() => cloudOnlyProblem(world.repo, metaOf("{ none: 작은 변경 }")))
+  world.facts = { visibility: "private", private: true, owner: { login: "octo", type: "User" }, default_branch: "main" }
+  const blocked = (expected: RegExp, fix: RegExp) => {
+    const got = verdict()
+    assert.ok(!got.ok)
+    assert.match(got.reason, expected)
+    assert.ok(got.reason.includes(file))
+    assert.doesNotMatch(got.reason, /소유자\(octo\)/)
+    assert.match(got.fix ?? "", fix)
+    assert.equal(only(), `${got.reason}. ${got.fix}`)
+  }
+  for (const [text, expected] of [
+    ["{", /머신 정책\(.*\)을 읽지 못했다/],
+    ["{}", /머신 정책\(.*\)이 틀렸다/],
+  ] as const) {
+    writeFileSync(file, text)
+    blocked(expected, /^머신 정책을 고친다$/)
+  }
+  rmSync(file)
+  blocked(/머신 정책\(.*\)이 없다/, /`cloud` 줄을 지운다/)
+  policy()
+  assert.equal(only(), null)
+  assert.equal(verdict().ok, true)
+  writeFileSync(file, "{")
+  world.facts = null
+  assert.equal(only(), null, "공개 여부를 읽지 못한 것은 지금처럼 기다린다")
+  world.facts = { visibility: "public", owner: { login: "octo" }, default_branch: "main" }
+  assert.equal(verdict().ok, true, "공개 저장소는 정책을 보지 않는다")
 })
 
 test("대상 저장소는 --repo 로, 없으면 띄운 폴더로 정하고 워크트리, 링크, 상대 경로는 같은 저장소로 본다", () => {
@@ -357,6 +390,84 @@ test("두 틱이 함께 줄을 맞춰도 먼저 적은 줄을 나중 틱이 지�
   add(world.repo, cloudRow("a", world.repo, { state: "running" }))
   await Promise.all([syncActive(world.repo), syncActive(world.repo)])
   assert.deepEqual([lines(), countActive()], [1, { ok: true, count: 1 }])
+})
+
+// 맥 전체 자리의 폴더와, 루트를 적힌 글자 그대로 써서 만든 줄의 파일. 실제 경로로 바꾸지 않던 때의 줄도 이 이름이다
+const activeDir = () => join(world.root, "machine/cloud/active")
+const lineFile = (root: string) => join(activeDir(), `${createHash("sha1").update(root).digest("hex").slice(0, 16)}.json`)
+const activeLines = () => readdirSync(activeDir()).map((name) => [join(activeDir(), name), JSON.parse(readFileSync(join(activeDir(), name), "utf8"))])
+// 같은 기록 폴더를 가리키는 다른 글자: 끝 슬래시, 기록 폴더의 링크, 저장소의 링크를 거친 경로
+const aliases = () => {
+  const root = join(world.repo, ".orch")
+  const [link, repoLink] = [join(world.root, "orch-link"), join(world.root, "repo-link")]
+  symlinkSync(root, link)
+  symlinkSync(world.repo, repoLink)
+  return [`${root}/`, link, join(repoLink, ".orch")]
+}
+
+test("같은 기록 폴더를 끝 슬래시나 링크로 다르게 적어도 줄은 실제 경로 하나이고 도는 작업을 한 번만 센다", async () => {
+  add(world.repo, cloudRow("a", world.repo, { state: "running" }))
+  await withCloudLock(() => noteActive(world.repo))
+  const root = join(world.repo, ".orch")
+  for (const alias of aliases()) {
+    process.env.ORCH_DIR = alias
+    await syncActive(world.repo)
+    await withCloudLock(() => noteActive(world.repo))
+    assert.deepEqual([activeLines(), countActive()], [[[lineFile(root), { root }]], { ok: true, count: 1 }], alias)
+  }
+  assert.equal(reason(), "", "작업 하나만 돌면 상한 2 에 차지 않는다")
+})
+
+test("다른 글자로 적힌 옛 줄이 남아 있어도 한 번만 세고, 루프가 맞는 줄 하나로 정리하거나 셀 작업이 없으면 모두 지운다", async () => {
+  add(world.repo, cloudRow("a", world.repo, { state: "running" }))
+  await withCloudLock(() => noteActive(world.repo))
+  const root = join(world.repo, ".orch")
+  const olds = aliases()
+  const leave = () => olds.forEach((old) => writeFileSync(lineFile(old), JSON.stringify({ root: old })))
+  leave()
+  assert.deepEqual(countActive(), { ok: true, count: 1 })
+  await syncActive(world.repo)
+  assert.deepEqual(activeLines(), [[lineFile(root), { root }]])
+  leave()
+  rmSync(lineFile(root))
+  assert.deepEqual(countActive(), { ok: true, count: 1 }, "맞는 줄이 아직 없어도 한 번 센다")
+  await syncActive(world.repo)
+  assert.deepEqual(activeLines(), [[lineFile(root), { root }]])
+  leave()
+  updateCloudRecord(world.repo, "a", (row) => endCloud(row, "끝", 1))
+  await syncActive(world.repo)
+  assert.equal(lines(), 0)
+})
+
+test("기록 폴더의 실제 경로를 읽지 못하면 적힌 경로로 줄을 적는다", async () => {
+  const root = join(world.root, "gone/.orch")
+  process.env.ORCH_DIR = root
+  await withCloudLock(() => noteActive(world.repo))
+  assert.deepEqual(activeLines(), [[lineFile(root), { root }]])
+})
+
+test("도는 작업이 있는 저장소의 줄이 깨졌거나 다른 곳을 가리키면 다시 적고, 다른 저장소의 깨진 줄은 건드리지 않고 막는다", async () => {
+  const other = world.addRepo("other")
+  add(world.repo, cloudRow("a", world.repo, { state: "running" }))
+  await withCloudLock(() => noteActive(world.repo))
+  const root = join(world.repo, ".orch")
+  for (const broken of ["", "{", "{}", JSON.stringify({ root: join(other, ".orch") })]) {
+    writeFileSync(lineFile(root), broken)
+    await syncActive(world.repo)
+    assert.deepEqual(countActive(), { ok: true, count: 1 }, broken)
+    assert.deepEqual(activeLines(), [[lineFile(root), { root }]], broken)
+  }
+  // 끝 슬래시를 붙여 적던 때의 줄이 깨진 채 남았다
+  process.env.ORCH_DIR = `${root}/`
+  writeFileSync(lineFile(`${root}/`), "{")
+  await syncActive(world.repo)
+  assert.deepEqual(activeLines(), [[lineFile(root), { root }]])
+  const foreign = lineFile(join(other, ".orch"))
+  writeFileSync(foreign, "{")
+  writeFileSync(lineFile(root), "")
+  await syncActive(world.repo)
+  assert.deepEqual([readFileSync(foreign, "utf8"), JSON.parse(readFileSync(lineFile(root), "utf8"))], ["{", { root }])
+  assert.deepEqual(countActive(), { ok: false, reason: `다른 저장소의 클라우드 작업 자리를 읽지 못했다: ${foreign}` })
 })
 
 const MINUTE = 60_000
