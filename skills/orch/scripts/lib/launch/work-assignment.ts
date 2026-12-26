@@ -13,6 +13,7 @@ import { git } from "../git.ts"
 import { objectOr } from "../../core/json.ts"
 import { backgroundWork, choicePrompt, readScreen, screenLines, screenRendered } from "../../core/screen.ts"
 import { orcaJson } from "../orca.ts"
+import { shQuote } from "../py.ts"
 import { identity, sameIdentity } from "../process.ts"
 import { isLive, LOST_WORKER, terminalGone } from "../worker/worker-state.ts"
 import { launchHistory, recordHistory } from "./launch-history.ts"
@@ -304,6 +305,7 @@ export async function releaseStalePending(repo: string, request: Request, probe:
     const shown = showDispatch(receipt.dispatch)
     if (!shown.ok) return { released: false, reason: `${since}. 그 실행을 조회하지 못했다(${shown.error}). 조회가 되면 다시 부른다` }
     const outcome = shown.row ? startOutcome(shown.row, receipt.task, { timedOut: false }) : "ended"
+    const handles = shown.row ? terminalHandles(shown.row) : []
     return update(repo, (rows) => {
       const current = rows.find((entry) => entry.work_id === row.work_id)
       if (current?.pending?.token !== pending.token) return { released: false, reason: "확인하는 사이 그 시작의 표시가 정리됐다. 다시 부른다" }
@@ -311,7 +313,7 @@ export async function releaseStalePending(repo: string, request: Request, probe:
       if (settled === "ended") return { released: true }
       return {
         released: false,
-        reason: settled === "started" ? `dispatch ${receipt.dispatch} 가 이미 시작한 작업이다. Orca 실행과 이력을 먼저 확인한다` : unverified(pending.at, receipt.dispatch),
+        reason: settled === "started" ? `dispatch ${receipt.dispatch} 가 이미 시작한 작업이다. Orca 실행과 이력을 먼저 확인한다` : unverified(pending.at, receipt.dispatch, handles),
       }
     })
   }
@@ -325,13 +327,16 @@ export async function releaseStalePending(repo: string, request: Request, probe:
   })
 }
 
-// 끝났는지 확인하지 못한 실행. 사람이 보고 푸는 방법을 함께 적는다. 실측에서 반납된 실행은 모두 exited 판정이라 반납한 뒤 다시 부르면 풀린다
-function unverified(at: string, dispatch: string): string {
+// 끝났는지 확인하지 못한 실행. 사람이 보고 푸는 방법을 함께 적는다. 실측에서 반납된 실행은 모두 exited 판정이라 반납한 뒤 다시 부르면 풀린다.
+// worker-release 는 버려진 worker 의 살아 있는 터미널을 닫지 않고 retained 로 답해, 남은 터미널은 먼저 닫게 한다
+function unverified(at: string, dispatch: string, handles: string[]): string {
+  const close = (handles.length ? handles.map(shQuote) : ["<터미널>"]).map((handle) => `\`orca terminal close --terminal ${handle}\``).join(", ")
   return (
     `${at} 에 부른 시작의 dispatch ${dispatch} 가 끝났는지 확인하지 못해 막는다. ` +
     `\`orca orchestration worker-show --dispatch ${dispatch} --full\` 로 상태와 터미널을 본다. 에이전트가 아직 일하거나 선택을 기다리면 그 실행을 이어 간다. ` +
-    `끝난 것을 확인했으면 \`orca orchestration worker-release --dispatch ${dispatch}\` 로 반납한 뒤 같은 명령을 다시 부른다. ` +
-    `Orca 밖에서 연 터미널이라 반납되지 않으면 새 워크트리와 새 브랜치로 띄운다`
+    `끝난 것을 확인했는데 터미널이 남아 있으면 먼저 ${close} 로 닫는다. ` +
+    `그다음 \`orca orchestration worker-release --dispatch ${dispatch}\` 로 반납하고 같은 명령을 다시 부른다. ` +
+    `반납의 응답이 \`retained\` 면 새 워크트리와 새 브랜치로 띄운다`
   )
 }
 

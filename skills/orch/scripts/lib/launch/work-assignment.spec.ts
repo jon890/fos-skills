@@ -603,6 +603,21 @@ for (const [name, replies, released] of [
   })
 }
 
+test("끝났는지 확인하지 못해 막을 때 남은 터미널을 먼저 닫고 반납하게 하고, 반납이 retained 면 새 워크트리로 띄우라고 알린다", async (t) => {
+  await inAssignments(t, async (repo) => {
+    const request = asked(repo)
+    await rememberAssignmentReceipt(repo, await claimed(repo, request), receiptOf(request, "ctx_1", "task_1"))
+    leave(repo)
+    const why = async (handle: string | null) => {
+      const show = { dispatch: { id: "ctx_1", taskId: "task_1", status: "failed" }, worker: { state: "abandoned", agentTerminalHandle: handle }, terminal: { state: "active" } }
+      const check = await withOrca({ show, screen: PUSHED, terminals: terminalsOf("claude") }, () => releaseStalePending(repo, request, () => assert.fail("그 실행만 조회한다")))
+      return check.released ? "" : check.reason
+    }
+    assert.match(await why("term_1"), /orca terminal close --terminal term_1`.*orca orchestration worker-release --dispatch ctx_1`.*`retained` 면 새 워크트리와 새 브랜치/)
+    assert.match(await why(null), /worker-show --dispatch ctx_1 --full`.*orca terminal close --terminal <터미널>`.*worker-release/)
+  })
+})
+
 for (const slow of ["terminal", "worker-show"]) {
   test(`끊긴 실행을 확인하다 ${slow} 응답이 한 번 시간을 넘기면 같은 틱의 나머지 조회는 미루고, 조회 없이 정할 수 있는 것은 정리한다`, async (t) => {
     await inAssignments(t, async (repo) => {
