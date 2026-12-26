@@ -31,6 +31,7 @@
 //   - nextVersion  그 모듈의 version[0] 최대를 올린 [n] 과 V<n>. 없으면 [1], V1.
 //                  최대가 14자리 UTC 시각(YYYYMMDDHHMMSS)이면 1초 뒤다. 초, 분, 시, 날, 달을 넘긴다.
 //                  초가 이미 60 이상이어도 넘긴 뒤의 시각을 낸다. 그 밖에는 1 을 더한다.
+//                  자릿수가 많은 번호도 어림하지 않는다(core/auto-merge.ts 의 versionPart). 17자리 시각도 1 만 더한다
 //                  V1_2 처럼 자리가 여럿이어도 새 번호는 첫 자리만 보고 V2 다. Flyway 는 V2 를 V1_2 보다 뒤로 정렬한다
 //   - choose       같은 (branch, module, name) 예약이 있고 again 이 아니면 그 예약을 다시 쓴다(reused).
 //                  again 이고 설명이 다르면, 다시 정할 예약(ownReservation)의 번호가 아직 유효할 때만 번호를 유지하고 설명과 경로만 바꾼다.
@@ -45,8 +46,8 @@
 //   - prune        gone 이 true 인 항목만 지운다. null(판정 못 함)과 false 는 남긴다. 지우면 그 번호가 다시 나가기 때문이다
 
 import { isObject } from "../../core/json.ts"
-import { blockedByBase, compareVersion, sameVersion } from "./auto-merge.ts"
-import type { Migration } from "./auto-merge.ts"
+import { blockedByBase, compareVersion, compareVersionPart, sameVersion, versionPart } from "./auto-merge.ts"
+import type { Migration, VersionPart } from "./auto-merge.ts"
 import { adrDateName, adrDirs, adrFileNumber } from "../../core/reservations.ts"
 import { savedText, saveText } from "../fs.ts"
 import { stateFile, type StateFile } from "../state-layout.ts"
@@ -177,7 +178,7 @@ export function adrOf(path: string, dirs: Record<string, string>): Migration | n
   for (const [module, dir] of Object.entries(dirs)) {
     if (parent !== dir) continue
     const number = adrFileNumber(path)
-    return number ? { module, version: [Number(number.digits)], label: `${number.prefix || "ADR-"}${number.digits}`, path } : null
+    return number ? { module, version: [versionPart(number.digits)], label: `${number.prefix || "ADR-"}${number.digits}`, path } : null
   }
   return null
 }
@@ -191,7 +192,8 @@ function adrFormat(module: string, taken: Migration[], base: Migration | null, m
     const number = adrFileNumber(m.path)
     if (!number) continue
     widths.set(number.prefix, Math.max(widths.get(number.prefix) ?? 0, number.digits.length))
-    if (!highest || m.version[0] > highest.version[0] || (m.version[0] === highest.version[0] && m.path < highest.path)) highest = m
+    const diff = highest ? compareVersionPart(m.version[0], highest.version[0]) : 1
+    if (!highest || diff > 0 || (diff === 0 && m.path < highest.path)) highest = m
   }
   const source = base ?? highest
   // 비어 있던 폴더에서도 접두사가 붙은 옛 예약을 다시 잡을 때는 그 형식을 이어 쓴다
@@ -258,10 +260,10 @@ function bumpTimestamp(n: number): number {
   return year * 10_000_000_000 + month * 100_000_000 + day * 1_000_000 + hour * 10_000 + minute * 100 + second
 }
 
-export function nextVersion(module: string, taken: Migration[]): { version: number[]; label: string } {
-  let max = 0
-  for (const m of taken) if (m.module === module && m.version[0] > max) max = m.version[0]
-  const next = isTimestampVersion(max) ? bumpTimestamp(max) : max + 1
+export function nextVersion(module: string, taken: Migration[]): { version: VersionPart[]; label: string } {
+  let max: VersionPart = 0
+  for (const m of taken) if (m.module === module && compareVersionPart(m.version[0], max) > 0) max = m.version[0]
+  const next = typeof max === "number" && isTimestampVersion(max) ? bumpTimestamp(max) : versionPart(String(BigInt(max) + 1n))
   return { version: [next], label: `V${next}` }
 }
 
@@ -325,17 +327,20 @@ export function localDateDigits(at: string): string {
   return `${date.getFullYear()}${month}${day}`
 }
 
+type VersionedPath = { version: VersionPart; path: string }
+
 // 번호가 더 크거나, 같으면 경로가 앞서는 쪽을 남긴다. 다른 모듈은 그대로 둔다.
-function higherPath(best: { version: number; path: string } | null, module: string, mod: string, version: number, path: string): { version: number; path: string } | null {
-  if (mod !== module || !Number.isFinite(version)) return best
-  if (!best || version > best.version || (version === best.version && path < best.path)) return { version, path }
+function higherPath(best: VersionedPath | null, module: string, mod: string, version: VersionPart, path: string): VersionedPath | null {
+  if (mod !== module) return best
+  const diff = best ? compareVersionPart(version, best.version) : 1
+  if (!best || diff > 0 || (diff === 0 && path < best.path)) return { version, path }
   return best
 }
 
 // base 가 있으면 그 파일만 본다. 없으면 가장 높은 열린 PR 이나 예약의 경로를 본다.
 function dateFolder(module: string, base: Migration | null, open: { migrations: Migration[] }[], reservations: Reservation[]): boolean {
   if (base) return adrDateName(base.path) !== null
-  let best: { version: number; path: string } | null = null
+  let best: VersionedPath | null = null
   for (const row of open) for (const found of row.migrations) best = higherPath(best, module, found.module, found.version[0], found.path)
   for (const reservation of reservations) best = higherPath(best, module, reservation.module, reservation.version[0], reservation.path)
   return best !== null && adrDateName(best.path) !== null
