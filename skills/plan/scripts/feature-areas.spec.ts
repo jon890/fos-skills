@@ -78,7 +78,7 @@ describe("기능 영역 검사", () => {
 
   test("기능 루트와 영역 바로 아래의 README.md 는 잡지 않고, 같은 자리의 다른 파일은 잡는다", () => {
     const intro = {
-      ".claude/plan-overlay.md": placed("`board`"),
+      ".claude/plan-overlay.md": placed("`board` `merge`"),
       "docs/features/README.md": "# 기능\n",
       "docs/features/board/README.md": "# 보드\n",
       "docs/features/board/login/spec.md": "# 스펙\n",
@@ -92,15 +92,16 @@ describe("기능 영역 검사", () => {
         ...intro,
         "docs/features/notes.md": "# 메모\n",
         "docs/features/board/notes.md": "# 메모\n",
-        "docs/features/board/readme.md": "# 소문자\n",
+        // 대소문자를 가리지 않는 파일 시스템에서 README.md 를 덮지 않게 README 가 없는 영역에 둔다
+        "docs/features/merge/readme.md": "# 소문자\n",
         "docs/features/login/README.md": "# 옛 기능\n",
       }),
     )
     assert.equal(r.code, 1)
     assert.deepEqual(feature(r.out), [
       "docs/features/board/notes.md:1: FEATURE_FLAT 기능 폴더 없이 영역 바로 아래에 둔 파일이다",
-      "docs/features/board/readme.md:1: FEATURE_FLAT 기능 폴더 없이 영역 바로 아래에 둔 파일이다",
       "docs/features/login:1: FEATURE_FLAT 영역 없이 옛 자리에 둔 기능 폴더다",
+      "docs/features/merge/readme.md:1: FEATURE_FLAT 기능 폴더 없이 영역 바로 아래에 둔 파일이다",
       "docs/features/notes.md:1: FEATURE_FLAT 영역 없이 옛 자리에 둔 파일이다",
     ])
   })
