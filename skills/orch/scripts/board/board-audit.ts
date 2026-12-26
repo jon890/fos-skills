@@ -430,7 +430,7 @@ const STUCK_WHY: Record<NonNullable<MergeTurn["why"]>, string> = {
 function mergeNext(item: BoardItem, { pr, why, steps }: MergeTurn): string {
   const id = String(item.id)
   const merged = [...new Set([...prNumbers(item["merged-pr"]), pr])].join(", ")
-  const record = `플러그인의 extensions/work-board/bin/board.ts set ${id}`
+  const record = `node <플러그인 폴더>/extensions/work-board/bin/board.ts set ${id}`
   if (why === "unjudged") {
     const close = steps.map((number) => `orch board step ${id} ${number} done`).join(", ")
     return `${close ? `${close} 으로 머지 단계를 끝내고, ` : ""}${record} --merged-pr "${merged}" 로 머지를 적는다.`

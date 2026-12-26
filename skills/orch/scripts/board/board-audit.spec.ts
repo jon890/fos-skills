@@ -540,7 +540,7 @@ describe("동기화가 반영하지 않는 머지", () => {
       [2],
     )
     const shown = await text()
-    assert.match(shown, /다음: orch board step a 1 done 으로 머지 단계를 끝내고, .*extensions\/work-board\/bin\/board\.ts set a --merged-pr "5" /)
+    assert.match(shown, /다음: orch board step a 1 done 으로 머지 단계를 끝내고, node <플러그인 폴더>\/extensions\/work-board\/bin\/board\.ts set a --merged-pr "5" /)
     assert.doesNotMatch(shown, /orch board sync/)
   })
 
