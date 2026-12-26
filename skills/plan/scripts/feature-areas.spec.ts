@@ -2,6 +2,7 @@
 // adr-docs.ts check 로 부르므로 종료 코드, --changed-since, --scope 까지 함께 본다.
 
 import assert from "node:assert/strict"
+import { mkdirSync, renameSync } from "node:fs"
 import { join } from "node:path"
 import { describe, test } from "node:test"
 import { git, run, SCRIPTS_DIR, tempDir, write } from "../tests/helpers.ts"
@@ -91,6 +92,18 @@ describe("기능 영역 검사", () => {
       "docs/features/board/tasks/a.md": "# 계획\n",
     })
     assert.equal(check(named).code, 0, "목록에 있는 영역 바로 아래 tasks 는 그 이름의 기능 폴더다")
+  })
+
+  test("커밋하지 않고 기능 폴더를 옮기면 옛 자리 위반이 남지 않는다", () => {
+    const root = repo({
+      ".claude/plan-overlay.md": placed("`board`"),
+      "docs/features/login/spec.md": "# 스펙\n",
+    })
+    mkdirSync(join(root, "docs/features/board"), { recursive: true })
+    renameSync(join(root, "docs/features/login"), join(root, "docs/features/board/login"))
+    const moved = check(root)
+    assert.equal(moved.code, 0, [...moved.out, moved.err].join("\n"))
+    assert.deepEqual(feature(moved.out), [])
   })
 
   test("기능 폴더에 두지 않기로 한 파일은 잡고, 정하지 않았거나 기능 폴더 밖이면 잡지 않는다", () => {

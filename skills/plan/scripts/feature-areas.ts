@@ -29,7 +29,7 @@
 // --changed-since 와 --scope 는 adr-docs 의 다른 위반과 같다. 폴더 위반은 그 아래 파일이 바뀌면 이번 변경이다.
 // 기준 커밋에 없던 위반은 파일을 고치지 않았어도 이번 변경이다. --scope 는 위반 경로가 그 경로거나 그 아래일 때만 남긴다.
 
-import { readFileSync } from "node:fs"
+import { readFileSync, statSync } from "node:fs"
 import { join } from "node:path"
 import { spawnSync } from "./io.ts"
 import { cell } from "./overlay_values.ts"
@@ -171,10 +171,19 @@ function git(root: string, args: string[]) {
   return done.stdout ?? ""
 }
 
+function isFile(path: string) {
+  try {
+    return statSync(path).isFile()
+  } catch {
+    return false
+  }
+}
+
 function listFiles(root: string): string[] {
   const listed = git(root, ["ls-files", "-co", "--exclude-standard", "-z"])
   if (listed === null) throw new Error("git ls-files 를 읽지 못했다")
-  return [...new Set(listed.split("\0").filter((path) => path !== ""))].sort()
+  // 색인에 남은 삭제 파일은 작업 폴더에 없다. adr-docs 의 loadRepo 와 같이 있는 파일만 본다.
+  return [...new Set(listed.split("\0").filter((path) => path !== "" && isFile(join(root, path))))].sort()
 }
 
 type Group = { direct: string[]; childDirs: Set<string>; nested: string[] }
