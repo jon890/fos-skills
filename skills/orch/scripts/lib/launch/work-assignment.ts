@@ -331,15 +331,16 @@ export async function releaseStalePending(repo: string, request: Request, probe:
 }
 
 // 끝났는지 확인하지 못한 실행. 사람이 보고 푸는 방법을 함께 적는다. 실측에서 반납된 실행은 모두 exited 판정이라 반납한 뒤 다시 부르면 풀린다.
-// worker-release 는 버려진 worker 의 살아 있는 터미널을 닫지 않고 retained 로 답해, 남은 터미널은 먼저 닫게 한다
+// worker-release 는 버려진 worker 의 살아 있는 터미널을 닫지 않고 retained 로 답해, 남은 터미널은 먼저 닫게 한다.
+// terminal close 에는 worker-release 의 보호가 없어 누가 쓰는지 먼저 보게 한다. 소유한 터미널이 없는 실행도 retained 로 답하므로 그때도 한 번은 다시 부르게 한다
 function unverified(at: string, dispatch: string, handles: string[]): string {
   const close = (handles.length ? handles.map(shQuote) : ["<터미널>"]).map((handle) => `\`orca terminal close --terminal ${handle}\``).join(", ")
   return (
     `${at} 에 부른 시작의 dispatch ${dispatch} 가 끝났는지 확인하지 못해 막는다. ` +
     `\`orca orchestration worker-show --dispatch ${dispatch} --full\` 로 상태와 터미널을 본다. 에이전트가 아직 일하거나 선택을 기다리면 그 실행을 이어 간다. ` +
-    `끝난 것을 확인했는데 터미널이 남아 있으면 먼저 ${close} 로 닫는다. ` +
-    `그다음 \`orca orchestration worker-release --dispatch ${dispatch}\` 로 반납하고 같은 명령을 다시 부른다. ` +
-    `반납의 응답이 \`retained\` 면 새 워크트리와 새 브랜치로 띄운다`
+    `끝난 것을 확인했는데 터미널이 남아 있으면, 다른 실행이 다시 쓰거나 사용자가 남긴 터미널이 아닌지 먼저 확인하고 ${close} 로 닫는다. ` +
+    `그다음 \`orca orchestration worker-release --dispatch ${dispatch}\` 로 반납하고, 응답이 \`retained\` 여도 같은 명령을 한 번 다시 부른다. ` +
+    `그래도 막히면 새 워크트리와 새 브랜치로 띄운다`
   )
 }
 
