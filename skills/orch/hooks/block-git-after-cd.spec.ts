@@ -176,6 +176,8 @@ describe("block-git-after-cd 가 cd, exit, set -e 를 알아보는 글", () => {
         "x=$(cd /r; /usr/bin/git push)",
         "x=`cd /r; /usr/bin/git push`",
         'for d in a b; do cd $d; "git" commit -m x; done',
+        // 이름을 바꿔 읽어도 뒤 글의 자리가 밀리지 않아야 대입 안의 명령 치환을 알아본다
+        'set -e; /usr/local/bin/git fetch; D="$(mktemp -d)" && cd "$D"; git push',
       ],
       [
         'cd /r && "git" push',

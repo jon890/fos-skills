@@ -47,7 +47,9 @@
 // 판정하지 못하는 것(드문 꼴이라 통과한다. 실수를 막는 장치이고 일부러 피하는 것은 막지 않는다):
 //     `! cd X`, `\cd X`, 함수 안의 cd, `while` 과 `until` 의 조건에 둔 cd, 조건에 `||` 나 `elif` 가 있는 `if cd X`,
 //     `&&` 로 걸린 묶음 안의 exit(`cd X || { a && exit 1; }`), `;&` 로 다음 갈래에 이어지는 case,
-//     sudo 나 timeout 뒤에 경로나 따옴표로 쓴 git, 따옴표로 감싼 하위 명령(`git "push"`)
+//     따옴표로 감싼 하위 명령(`git "push"`).
+//     경로나 따옴표로 쓴 git 은 조각의 첫 명령일 때만 읽는다. sudo, timeout, 옵션을 준 env, 앞에 둔 리다이렉션(`>f /usr/bin/git push`),
+//     case 이름표의 뒤와, 인자나 백틱 대입으로 쓴 명령 치환(`echo $(/usr/bin/git push)`)의 첫 명령은 놓친다. 글자 그대로 `git` 이라고 쓴 것은 이 자리에서도 읽는다
 //
 // 입력은 stdin 의 hook JSON 이다. 거부할 때만 deny 결정을 stdout 으로 낸다. 읽지 못한 입력은 통과시킨다.
 // 진입점 bash-gate.ts 가 이 파일을 node 로 띄운다. 판정 범위를 넓히면 lib/bash-rules.ts 의 사전 확인도 함께 넓힌다.

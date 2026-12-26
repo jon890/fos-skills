@@ -989,6 +989,16 @@ describe("block-worker-terminal-send", () => {
       assert.match((await verdict(HOOK, command, sendEnv(fake.path))).reason, /worker 터미널\(term_worker-1\)에/, command)
   })
 
+  test("다른 명령 뒤에 글자 그대로 쓴 send 도 worker 터미널이면 거부한다", async () => {
+    const fake = fakeOrca(BASE_RULES)
+    for (const command of [
+      "ls | xargs -I{} orca terminal send --terminal term_worker-1 --text {}",
+      "watch orca terminal send --terminal term_worker-1 --text x",
+      "ssh h orca terminal send --terminal term_worker-1 --text x",
+    ])
+      assert.match((await verdict(HOOK, command, sendEnv(fake.path))).reason, /worker 터미널\(term_worker-1\)에/, command)
+  })
+
   test("새로 읽는 꼴도 대상을 모르거나 원격이면 조회 없이 거부한다", async () => {
     const fake = fakeOrca(BASE_RULES)
     for (const [command, reason] of [
@@ -1009,6 +1019,9 @@ describe("block-worker-terminal-send", () => {
       "bash -c 'orca terminal send --terminal term_dev --text hi'",
       '"orca" terminal send --terminal term_dev --text "--environment srv --terminal term_worker-1"',
       'orca terminal send --terminal term_dev --text="--environment srv"',
+      '$ORCA terminal send "--terminal=term_dev" --text hi',
+      '"$ORCA" terminal send "--terminal=term_dev" "--text=npm run dev" --enter',
+      `bash -c "orca terminal send '--terminal' 'term_dev' --text hi"`,
     ])
       assert.equal(await decide(HOOK, command, sendEnv(fake.path)), "pass", command)
   })
@@ -1037,7 +1050,14 @@ describe("block-worker-terminal-send", () => {
   test("되풀이하거나 겹친 긴 명령도 제한 시간 안에 판정한다", async () => {
     const fake = fakeOrca(BASE_RULES)
     // 10만 자 안팎이다. 다른 프로세스 때문에 잠깐 느려진 것은 다시 재어 거른다
-    for (const filler of ['echo "$(ls)"; '.repeat(8_000), "bash -c 'ls a'; ".repeat(7_000), `echo '${"가 ".repeat(50_000)}'; `, "nohup ".repeat(17_000)]) {
+    for (const filler of [
+      'echo "$(ls)"; '.repeat(8_000),
+      "bash -c 'ls a'; ".repeat(7_000),
+      `echo '${"가 ".repeat(50_000)}'; `,
+      "nohup ".repeat(17_000),
+      "bash -x ".repeat(12_500),
+      `${"bash -x ".repeat(400)}; `.repeat(30),
+    ]) {
       const spent: number[] = []
       do spent.push((await verdict(HOOK, `${filler}$ORCA terminal send --text x`, sendEnv(fake.path))).ms)
       while (spent.at(-1)! >= 1_000 && spent.length < 3)
@@ -1458,6 +1478,7 @@ describe("block-worker-terminal-send 의 첫 화면 승인", () => {
     const fake = withShow(envelope({ observation: { agentWait: { reason: "agent-trust-workspace" } } }))
     for (const command of [
       'orca terminal send --terminal term_worker-1 --text "1" --enter',
+      '"orca" terminal send --terminal term_worker-1 "--text=1" --enter',
       "orca terminal send --terminal term_worker-1 --interrupt --enter",
       "orca terminal send --terminal term_worker-1 --enter && orca terminal send --terminal term_worker-1 --text x",
     ]) {
