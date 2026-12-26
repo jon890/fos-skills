@@ -244,19 +244,20 @@ describe("orch cleanup discard", () => {
     ["멈춘 merge", { MERGE_HEAD: A }],
     ["cherry-pick 의 차례가 남은 곳에서 멈춘 merge", { "sequencer/todo": "pick 1\n" }],
   ] as [string, Record<string, string>][]) {
-    test(`브랜치 워크트리를 미리 본 뒤 ${where} 가 치워 둔 변경이 바뀌면 지우지 않는다`, async () => {
-      const { path, put } = clean("브랜치")
-      const [base, tree] = [git("-C", path, "rev-parse", "HEAD"), git("-C", path, "rev-parse", "HEAD^{tree}")]
-      const stash = (title: string) => `${git("-C", path, "commit-tree", tree, "-p", base, "-p", base, "-m", title)}\n`
-      for (const [file, text] of Object.entries(also)) put(file, text)
-      put("MERGE_AUTOSTASH", stash("one"))
-      const { out } = await discard(path)
-      put("MERGE_AUTOSTASH", stash("two"))
-      const done = await discard(path, "--confirm", fingerprint(out))
-      assert.equal(done.code, 1, done.out)
-      has(done.out, "내용이 바뀌었다")
-      exists(path, done.out)
-    })
+    for (const kind of ["브랜치", "임시"])
+      test(`${kind} 워크트리를 미리 본 뒤 ${where} 가 치워 둔 변경이 바뀌면 지우지 않는다`, async () => {
+        const { path, put } = clean(kind)
+        const [base, tree] = [git("-C", path, "rev-parse", "HEAD"), git("-C", path, "rev-parse", "HEAD^{tree}")]
+        const stash = (title: string) => `${git("-C", path, "commit-tree", tree, "-p", base, "-p", base, "-m", title)}\n`
+        for (const [file, text] of Object.entries(also)) put(file, text)
+        put("MERGE_AUTOSTASH", stash("one"))
+        const { out } = await discard(path)
+        put("MERGE_AUTOSTASH", stash("two"))
+        const done = await discard(path, "--confirm", fingerprint(out))
+        assert.equal(done.code, 1, done.out)
+        has(done.out, "내용이 바뀌었다")
+        exists(path, done.out)
+      })
   }
 
   test("멈춘 작업이 없으면 브랜치 워크트리의 확인값은 유예를 세는 지문이고, 임시 워크트리의 확인값은 섞는 것이 전과 같다", async () => {
