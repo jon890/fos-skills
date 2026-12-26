@@ -4,8 +4,8 @@
 //
 // 사용법:
 //     orch worktree temp-add --name <이름> --sha <커밋> --for <PR 번호|dispatch id> --reason <용도> [--repo DIR] [--run <Run>]
-//         그 커밋에 detached 워크트리를 만들고 표식과 기록을 남긴다. 커밋은 원격을 받은 뒤 주 checkout 에서 `<커밋>^{commit}` 으로 푼다.
-//         HEAD, FETCH_HEAD, @ 처럼 워크트리마다 다른 이름은 받지 않는다. 진입점이 --repo 를 주 checkout 으로 채워, 부른 워크트리의 커밋과 다른 것을 꺼내게 된다.
+//         그 커밋에 detached 워크트리를 만들고 표식과 기록을 남긴다. 커밋은 원격을 받은 뒤 주 checkout 에서 푼다.
+//         --sha 는 해시, 브랜치, 원격 추적 브랜치, 태그만 받는다. HEAD, FETCH_HEAD 처럼 워크트리마다 다른 이름은 거절한다(commitOf).
 //         --for 가 숫자면 이 저장소의 PR, 아니면 dispatch 다. PR 이 OPEN 이거나 dispatch 가 살아 있을 때만 만든다.
 //         --run 은 진입점이 부른 세션의 Run 으로 채운다. 없으면 비워 둔다.
 //         출력: `TEMP-WORKTREE <경로> <40자리 SHA>` 와 안내. 커밋이 원격에 있는지 확인하지 못했으면 그 이유도 낸다.
@@ -62,12 +62,27 @@ function parseUntil(value: string): TempUntil {
   throw new Usage(`--for 는 PR 번호나 dispatch id 다: ${value}`)
 }
 
-// 워크트리마다 다른 커밋을 가리키는 이름(HEAD, FETCH_HEAD, @{1}, HEAD~1). 대소문자를 가리지 않는 디스크에서는 head 도 HEAD 다
-const PER_WORKTREE = /^(?:@|[Hh][Ee][Aa][Dd]|(?:[A-Z]+_)+HEAD)(?=$|[~^@:{])/
+// 어느 워크트리에서 풀어도 같은 커밋인 이름의 자리. 앞의 것을 먼저 본다
+const SHARED = ["refs/heads/", "refs/remotes/", "refs/tags/"]
+const HASH = /^[0-9a-f]{4,64}$/
 
-function parseSha(value: string): string {
-  if (PER_WORKTREE.test(value)) throw new Usage(`--sha 에 워크트리마다 다른 이름(${value})을 주지 않는다. 부르는 자리에서 git rev-parse '${value}' 로 얻은 해시를 준다`)
-  return value
+// --sha 가 가리키는 커밋의 해시. 없거나 받지 않는 이름이면 null 이다.
+// HEAD, FETCH_HEAD, bisect/bad 처럼 워크트리마다 다른 이름을 주 checkout 에서 풀면 부른 워크트리와 다른 커밋이 나온다.
+// 막을 이름을 세지 않고, 해시와 함께 쓰는 참조로만 풀어 나머지를 모두 거절한다
+function commitOf(repo: string, value: string): string | null {
+  const names =
+    value.length >= 40 && HASH.test(value) ? [value] : [...(SHARED.some((prefix) => value.startsWith(prefix)) ? [value] : SHARED.map((prefix) => prefix + value)), ...(HASH.test(value) ? [value] : [])]
+  for (const name of names) {
+    const found = git(repo, ["rev-parse", "--verify", "--quiet", `${name}^{commit}`])
+    if (found.code === 0) return found.stdout.trim()
+  }
+  return null
+}
+
+// 커밋을 찾지 못했을 때의 안내. origin 의 브랜치는 이미 받았으므로, 포크 PR 이나 브랜치를 지운 PR 의 커밋은 PR head 를 따로 받아야 있다
+function missing(asked: Asked): string {
+  if (!HASH.test(asked.sha)) return `--sha 는 해시나 이 저장소에 있는 브랜치, 태그다: ${asked.sha}. HEAD 같은 이름은 부르는 자리에서 git rev-parse 로 얻은 해시로 준다`
+  return `커밋을 찾지 못했다: ${asked.sha}. PR 의 커밋이면 먼저 git fetch origin refs/pull/${"pr" in asked.until ? asked.until.pr : "<PR 번호>"}/head 로 받는다`
 }
 
 const shownUntil = (until: TempUntil): string => ("pr" in until ? `PR #${until.pr}` : `dispatch ${until.dispatch}`)
@@ -202,14 +217,11 @@ async function add(repo: string, asked: Asked): Promise<number> {
     return 1
   }
   const unread = fetchRemoteHeads(repo)
-  const commit = git(repo, ["rev-parse", "--verify", "--quiet", `${asked.sha}^{commit}`])
-  if (commit.code !== 0) {
-    // 브랜치만 받았으므로, 포크 PR 이나 브랜치를 지운 PR 의 커밋은 PR head 를 따로 받아야 있다
-    const how = "pr" in asked.until ? `PR 의 커밋이면 먼저 git fetch origin refs/pull/${asked.until.pr}/head 로 받는다` : "먼저 git fetch 한다"
-    process.stderr.write(`temp-worktree: 커밋을 찾지 못했다: ${asked.sha}. ${unread ?? how}\n`)
+  const full = commitOf(repo, asked.sha)
+  if (full === null) {
+    process.stderr.write(`temp-worktree: ${missing(asked)}${unread === null ? "" : `. ${unread}`}\n`)
     return 1
   }
-  const full = commit.stdout.trim()
   return create(repo, path, full, unread === null ? commitOnRemote(repo, full) : { on: null, why: unread }, asked)
 }
 
@@ -246,7 +258,7 @@ export async function main(argv: string[]): Promise<number> {
     if ("problem" in named) throw new Usage(named.problem)
     asked = {
       name: named.name,
-      sha: parseSha(required(values, "sha", "꺼낼 커밋의 해시나 브랜치를 준다")),
+      sha: required(values, "sha", "꺼낼 커밋의 해시나 브랜치를 준다"),
       until: parseUntil(required(values, "for", "이 워크트리를 언제까지 쓰는지 PR 번호나 dispatch id 로 준다")),
       reason: required(values, "reason", "무엇에 쓰는지 한 줄로 준다"),
       run: values.run || null,

@@ -296,7 +296,7 @@ export const TEMP_ADD: HelpDoc = {
   args: "--name <이름> --sha <커밋> --for <PR 번호|dispatch id> --reason <용도> [--repo DIR]",
   options: [
     ["--name", "워크트리 이름"],
-    ["--sha", "커밋 해시나 브랜치. HEAD 처럼 워크트리마다 다른 이름은 받지 않는다"],
+    ["--sha", "커밋 해시, 브랜치, 태그. HEAD 처럼 워크트리마다 다른 이름은 받지 않는다"],
     ["--for", "끝나는 조건. PR 하나나 dispatch 하나"],
     ["--reason", "무엇에 쓰는지 한 줄"],
     REPO,

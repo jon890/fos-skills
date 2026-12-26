@@ -145,20 +145,47 @@ describe("orch worktree temp-add 가 만들지 않는 경우", () => {
   test("워크트리마다 다른 커밋을 가리키는 이름은 거절하고 해시를 달라고 한다", async () => {
     const other = join(world.tmp, "other")
     world.git(["worktree", "add", "-q", "--detach", other, "HEAD"])
-    for (const sha of ["HEAD", "head", "@", "FETCH_HEAD", "CHERRY_PICK_HEAD", "HEAD~1", "@{1}", "HEAD^"]) {
+    world.git(["update-ref", "refs/bisect/bad", "HEAD"])
+    world.git(["fetch", "-q", "origin", "main"])
+    for (const sha of ["HEAD", "head", "@", "FETCH_HEAD", "fetch_head", "main-worktree/HEAD", "bisect/bad", "refs/bisect/bad", "HEAD~1", "@{1}"]) {
       const r = await add("a", { sha }, other)
-      assert.equal(r.code, 2, sha)
-      assert.match(r.stderr, /git rev-parse '.+' 로 얻은 해시를 준다/)
+      assert.equal(r.code, 1, sha)
+      assert.match(r.stderr, /git rev-parse 로 얻은 해시로 준다/)
     }
     assert.equal(await recordOf("a"), "none")
-    world.git(["branch", "feat/overhead"])
-    assert.equal((await add("b", { sha: "feat/overhead" })).code, 0)
+    assert.ok(!existsSync(pathOf("a")))
   })
 
-  test("PR 의 커밋을 찾지 못하면 PR head 를 받는 방법을 알려 준다", async () => {
-    const r = await add("a", { sha: "d".repeat(40) })
-    assert.equal(r.code, 1)
-    assert.match(r.stderr, /커밋을 찾지 못했다: d+\. PR 의 커밋이면 먼저 git fetch origin refs\/pull\/7\/head 로 받는다/)
+  test("브랜치, 원격 추적 브랜치, 태그, 짧은 해시와 그 조상을 받는다", async () => {
+    const first = world.git(["rev-parse", "HEAD"])
+    world.git(["update-ref", "refs/tags/v1", first])
+    const last = world.commit()
+    const names: [string, string][] = [
+      ["main", last],
+      ["refs/heads/main", last],
+      ["main~1", first],
+      ["origin/main", first],
+      ["v1", first],
+      [first.slice(0, 10), first],
+      [last, last],
+    ]
+    for (const [i, [sha, want]] of names.entries()) {
+      const r = await add(`n${i}`, { sha })
+      assert.equal(r.code, 0, `${sha}: ${r.stderr}`)
+      assert.equal(((await recordOf(`n${i}`)) as TempRecord).sha, want, sha)
+    }
+  })
+
+  test("커밋을 찾지 못하면 PR head 를 받는 방법을 알려 준다", async () => {
+    world.workers.ctx_1 = { dispatchId: "ctx_1", runId: "run_9", dispatchStatus: "dispatched", workerState: "working" }
+    for (const [until, ref] of [
+      ["7", "refs/pull/7/head"],
+      ["ctx_1", "refs/pull/<PR 번호>/head"],
+    ]) {
+      const r = await add("a", { sha: "d".repeat(40), for: until })
+      assert.equal(r.code, 1)
+      assert.ok(r.stderr.includes(`커밋을 찾지 못했다: ${"d".repeat(40)}. PR 의 커밋이면 먼저 git fetch origin ${ref} 로 받는다`), r.stderr)
+    }
     await nothingLeft("a")
   })
 
