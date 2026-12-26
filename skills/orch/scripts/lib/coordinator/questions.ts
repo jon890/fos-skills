@@ -12,6 +12,7 @@
 // 그 Run 에서는 조회마다 나오는 안내라 stdout 으로 내지 않는다(watch-questions 가 Monitor 를 깨우지 않게).
 // Orca 가 worker 대신 보낸 턴만 끝낸 멈춤 보고(core/stop-reports.ts 의 quiet)는 escalation 이어도 질문으로 세지 않는다.
 // 한도에 걸린 dispatch: orch 가 한도로 기록한 dispatch(lib/worker/worker-limited.ts 의 limitedDispatches)의 Orca 멈춤 보고도 질문으로 세지 않는다.
+//     권한 요청(core/questions.ts 의 approvalOf)은 예외다. 한도로 멈췄다는 보고가 아니라 답을 기다리는 요청이라 한도 기록이 있어도 미답변으로 남긴다.
 //     기록은 limit-clear 나 24시간 만료로 풀린다. 그 dispatch 의 사용 한도 경보가 알린 resetsAt 가운데 가장 늦은 시각이 지나도 다시 센다.
 //     경보에 답하면 답이 worker 를 깨우고, 한도에 다시 걸린 worker 가 새 경보를 내 같은 답이 되풀이됐다(2026-12-01, 한 dispatch 에서 23건).
 //     뺀 경보는 snapshot 의 limited 로 내고, 상주 루프가 로그에 LIMIT-SKIP 으로 한 번 남긴다.
@@ -149,7 +150,7 @@ function limitedAlerts(run: string, messages: Message[], now: number): (m: Messa
     if (at !== null && dispatch) resets.set(dispatch, Math.max(resets.get(dispatch) ?? at, at))
   }
   return (m) => {
-    if (stopReason(m) === null) return null
+    if (stopReason(m) === null || approvalOf(m)) return null
     const dispatch = stopDispatch(m) || dispatchOf(m)
     if (!dispatch || !limited.has(dispatch)) return null
     const until = resets.get(dispatch) ?? null

@@ -917,6 +917,21 @@ describe("한도에 걸린 dispatch 의 경보", () => {
     assert.deepEqual(ids(snapshot("r", { now: at }).pending), ["msg_stop_a", "msg_stop_b"])
   })
 
+  test("한도에 걸린 dispatch 의 권한 요청은 미답변으로 남기고, 한도로 멈춘 보고만 뺀다", () => {
+    limited(at - 60_000)
+    const request = message("msg_stop_ask", "escalation", {
+      subject: "Worker is waiting for permission",
+      payload: JSON.stringify({ dispatchId: "d", stopReason: "needs-input", approval: { approvalId: "apr_a", state: "open" } }),
+    })
+    const messages = [alert("msg_stop_limit", "2026-12-01T14:00:00Z"), alert("msg_stop_errored"), request]
+    fake({ all: { messages } })
+    const open = snapshot("r", { now: at })
+    assert.deepEqual([ids(open.pending), open.limited.map((m) => m.id)], [["msg_stop_ask"], ["msg_stop_limit", "msg_stop_errored"]])
+    // 답한 권한 요청은 한도와 상관없이 다시 알리지 않는다
+    fake({ all: { messages }, statuses: [message("result", "status", { payload: { approval: { approvalId: "apr_a", state: "answered" } } })] })
+    assert.deepEqual(snapshot("r", { now: at }).pending, [])
+  })
+
   test("시각을 주지 않은 조회도 24시간이 지난 한도 기록으로 멈춤 보고를 빼지 않는다", () => {
     limited(Date.now() - 25 * 60 * 60 * 1000)
     fake({ all: { messages: [alert("msg_stop_a")] } })
