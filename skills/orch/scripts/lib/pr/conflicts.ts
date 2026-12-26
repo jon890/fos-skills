@@ -33,6 +33,8 @@
 //   에이전트, 모델, effort 는 원래 dispatch 의 띄우기 기록(실제 실행 값 effective 먼저)에서, 없는 칸은 원래 지시서의 worker 값에서 가져온다.
 //   원래 지시서가 새 형식이면 프론트매터 worker 의 세 칸을 바꾸고, 옛 형식이거나 없으면 본문에 `worker 선택:` 줄을 쓴다(행은 알 때만).
 //   셋 중 하나라도 채우지 못하면 지시서를 쓰지 않고 orphan 으로 기록해 CONFLICT-ORPHAN 을 한 번만 알린다.
+//   충돌해도 파일 목록이 빌 수 있다. 폴더를 여러 곳으로 나눠 옮긴 충돌은 git 이 파일을 알려 주지 않는다. 그때 paths 는 앞 지시서의 값을 이어 쓰고,
+//   그것도 없으면 전체(`**`)다. 알림과 지시서에는 목록 대신 파일을 알아내지 못했다는 안내(FILES_UNKNOWN)를 적는다.
 
 import { BATCH_BRANCH_PREFIX } from "../../core/batch.ts"
 import { readKeys } from "../../core/config-zone.ts"
@@ -197,6 +199,8 @@ function reserveAdvice(repo: string): string {
 const TIMED_OUT = 124
 // 본문에 이름을 적는 충돌 파일 수
 const SHOWN_FILES = 10
+// 충돌 파일 목록이 비었을 때 목록 대신 적는 안내. 이런 충돌은 합친 뒤 `git status` 에도 나오지 않는다(git 2.43 실측)
+const FILES_UNKNOWN = "충돌 파일을 알아내지 못했다. git 이 충돌이라고만 하고 파일을 알려 주지 않았다. `git status` 에 나오지 않을 수 있으니 합칠 때 나온 `CONFLICT` 줄을 보고 확인한다."
 // 끝난 dispatch 의 send-to-worker 1 과 124 에서 worker-start 가 성공했다는 표시(notify-conflicts.ts 머리 주석의 「끝난 dispatch 의 1」)
 const RELAUNCHED = /^LAUNCHED \S/m
 // 시작은 성공했지만 확인 시간이 넘은 경우도 자동 재전송하지 않는다. 살아 있는 worker 일 수 있다.
@@ -223,8 +227,9 @@ function err(line: string): void {
 
 function message(repo: string, number: number, base: string, baseSha: string, files: string[]): string {
   const shown = files.slice(0, SHOWN_FILES).join(", ") + (files.length > SHOWN_FILES ? ` 외 ${files.length - SHOWN_FILES}개` : "")
+  const listed = files.length > 0 ? `충돌 파일: ${shown}.` : FILES_UNKNOWN
   return (
-    `PR #${number} 이 base ${base}(${baseSha.slice(0, 8)}) 와 충돌한다. 충돌 파일: ${shown}. ` +
+    `PR #${number} 이 base ${base}(${baseSha.slice(0, 8)}) 와 충돌한다. ${listed} ` +
     `origin/${base} 를 합쳐 충돌을 풀고 검사를 다시 돌린 뒤 push 한다. ${reserveAdvice(repo)} 머지 전 검사가 통과하면 ${readyCommand(number)} 로 알린다.`
   )
 }
@@ -261,14 +266,14 @@ function followUp(repo: string, pr: OpenPr, base: string, baseSha: string, files
     "",
     "## 할 일",
     "",
-    `1. \`origin/${base}\` 를 합쳐 아래 충돌 파일을 푼다`,
+    `1. \`origin/${base}\` 를 합쳐 ${files.length > 0 ? "아래 충돌 파일을 푼다" : "충돌을 직접 확인하고 푼다"}`,
     `2. ${reserveAdvice(repo)}`,
     "3. 저장소 검증 명령을 돌린다",
     `4. push 한 뒤 머지 전 검사가 통과하면 ${readyCommand(pr.number)} 로 알린다`,
     "",
     "## 충돌 파일",
     "",
-    ...files.map((name) => `- ${name}`),
+    ...(files.length > 0 ? files.map((name) => `- ${name}`) : [FILES_UNKNOWN]),
   )
   const body = `${lines.join("\n")}\n`
   const text = previous
@@ -279,7 +284,7 @@ function followUp(repo: string, pr: OpenPr, base: string, baseSha: string, files
           branch: pr.headRefName,
           pr: pr.number,
           common: previous.common,
-          paths: files,
+          paths: files.length > 0 ? files : (previous.paths ?? ["**"]),
           worker: { ...previous.worker, agent: choice.agent, model: choice.model, effort: choice.effort },
           board: previous.board.none ? { none: previous.board.none } : {},
           loop: { none: "이미 열린 PR 의 충돌을 해결한다" },
