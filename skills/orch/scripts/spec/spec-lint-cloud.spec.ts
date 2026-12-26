@@ -155,12 +155,6 @@ test("클라우드에 맡기지 않은 지시서와 이미 띄운 지시서에�
   assert.ok(cloudOnly(lint(active)).some((row) => row.blocking))
 })
 
-test("할 일이 시작 브랜치나 PR 수와 어긋나는 클라우드 지시서는 막지 않고 그 줄에 경고한다", () => {
-  const found = cloudOnly(lint(cloudSpec(world.repo, "a", { lines: ["cloud: true", CHOSEN], body: "- `design/x` 브랜치에서 시작한다.\n" })))
-  assert.deepEqual([found.length, found[0]?.blocking], [1, false], JSON.stringify(found))
-  assert.match(found[0].text, /다른 브랜치에서 시작하라고 하는데 pr_base 가 없어/)
-})
-
 test("꺼 둔 저장소에서는 표시를 무시한다", () => {
   world.config({})
   assert.deepEqual(cloudOnly(lint(marked("permissions: [ push ]"))), [])

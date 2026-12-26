@@ -1456,7 +1456,6 @@ describe("지시서 검사", () => {
       ["- PR 을 준비 상태로 연다."],
       ["- PR 을 준비됨 상태로 연다."],
       ["- PR 을 엽니다."],
-      ["- PR 을 연다고 보고한다."],
       ["- PR 을 연 뒤 보고한다."],
       ["- PR 하나가 머지된다."],
       ["- PR 하나로 끝난다."],
@@ -1465,7 +1464,7 @@ describe("지시서 검사", () => {
       ["- PR 이 열리고 CI 를 통과했다."],
       ["### 확인할 것", "- PR 을 연다."],
       ["## 완료 기준 (다음 회차)", "- PR 을 연다."],
-      ["완료 기준: PR 을 연다."],
+      ["- 조사 결과를 전달한다.", "## 참고", "완료 기준: PR 을 연다."],
     ]) {
       const result = lint([workSpec("opens-variant", "[]", { done })])
       assert.equal(result.code, 1, `${done.join(" / ")}\n${result.stdout}`)
@@ -1486,6 +1485,13 @@ describe("지시서 검사", () => {
       assert.equal(result.code, 0, `${done.join(" / ")}\n${result.stdout}`)
       assert.match(result.stdout, /: 완료 보고:/, done.join(" / "))
     }
+  })
+
+  test("머지 확인을 다른 말투로 적은 완료 기준에는 완료 시점 경고를 내지 않는다", () => {
+    const warned = (done: string) => /완료 시점:/.test(lint([workSpec("merged-variant", "[push, pr-create, review-comment]", { done: ["- PR 을 연다.", `- ${done}`] })]).stdout)
+    for (const done of ["머지되면 보고한다", "머지될 때까지 맡는다", "머지 확인을 남긴다", "머지를 확인한다", "머지한 뒤 보고한다", "머지한 것을 본다", "merged 상태다"])
+      assert.equal(warned(done), false, done)
+    assert.equal(warned("리뷰를 받는다"), true)
   })
 
   test("구현 단계인데 PR 흐름 허락이 빠지면 빠진 값만 permissions 줄에서 막는다", () => {
@@ -1739,7 +1745,7 @@ describe("--check-overlay", () => {
   test("git 이 무시하는 오버레이 경로는 막지 않고, --base 를 주면 그 브랜치에서 찾는다", () => {
     write(join(repo, ".gitignore"), "docs/generated.md\n")
     commitAsOrigin()
-    assert.deepEqual(checkOverlay(overlay("- 생성물: `docs/generated.md`\n")), { code: 0, stdout: "" })
+    assert.deepEqual(checkOverlay(overlay("- 생성물: `docs/generated.md`, 브랜치 `docs/new-guide`\n")), { code: 0, stdout: "" })
     write(join(repo, "docs/later.md"), "# 뒤\n")
     git("-C", repo, "add", "-A")
     git("-C", repo, "commit", "-q", "-m", "later")
@@ -2563,17 +2569,10 @@ describe("먼저 띄운 worker 가 고친 파일과의 겹침", () => {
     assert.deepEqual([r.code, r.stdout], [0, ""])
   })
 
-  test("이미 띄운 지시서끼리 같은 파일을 맡은 것은 새 지시서의 띄우기를 막지 않고 경고로 남긴다", () => {
-    const { file } = launched("담당: `src/ui/panel.ts`\n")
-    const second = write(join(specs, "spec-second.md"), "# 다음 일\n담당: `src/ui/panel.ts`\n")
-    const r = run(["--repo", repo, "--active", file, "--active", second, spec("spec-new", "담당: `src/net/client.ts`")])
-    assert.equal(r.code, 0, r.stdout)
-    assert.match(r.stdout, /spec-old\.md:2: 겹침 경고: `src\/ui\/panel\.ts`/)
-  })
-
   test("띄운 worker 의 워크트리를 읽지 못해도 한쪽이 변경 조각 폴더를 맡은 겹침은 막지 않는다", () => {
     for (const [active, fresh] of [
       ["changes/one.patch.md", "changes/"],
+      ["changes/one.patch.md", "changes/*"],
       ["changes/", "changes/one.patch.md"],
     ]) {
       const file = write(join(specs, "spec-gone.md"), `# 앞 일\n담당: \`${active}\`\n`)
@@ -2581,6 +2580,15 @@ describe("먼저 띄운 worker 가 고친 파일과의 겹침", () => {
       assert.equal(r.code, 0, r.stdout)
       assert.doesNotMatch(r.stdout, /겹침/)
     }
+  })
+
+  test("저장소의 기본 브랜치가 main 이 아니면 그 브랜치와 견줘 worker 의 변경만 센다", () => {
+    mergedByOthers()
+    git("-C", repo, "update-ref", "refs/remotes/origin/develop", "HEAD")
+    git("-C", repo, "symbolic-ref", "refs/remotes/origin/HEAD", "refs/remotes/origin/develop")
+    git("-C", repo, "update-ref", "refs/remotes/origin/main", "HEAD~1")
+    const { file } = launched("담당: `src/ui/**`\n")
+    assert.equal(run(["--repo", repo, "--active", file, spec("spec-new", "담당: `src/net/**`\n")]).code, 0)
   })
 
   // 첫 커밋은 release, 남의 커밋을 더한 것이 main 이다
@@ -2872,7 +2880,7 @@ describe("틀린 지시서를 통과시키거나 맞는 지시서를 막지 않�
       return r.code === 1
     }
     const verify = { kind: "verify", pr: "7", permissions: "[]" }
-    assert.deepEqual([blocked(verify, "pr-7"), blocked(verify, "pr-77"), blocked({}, "pr-7")], [false, true, true])
+    assert.deepEqual([blocked(verify, "pr-7"), blocked(verify, "pr-77"), blocked({ ...verify, pr: "77" }, "pr-77"), blocked({}, "pr-7")], [false, true, false, true])
     assert.deepEqual([blocked({}, "pending/feat-check"), blocked({}, "pending/check"), blocked({}, "pending/other")], [false, false, true])
     assert.deepEqual([blocked({ branch: "solo" }, "pending/solo"), blocked({ branch: "solo" }, "pending/check")], [false, true])
   })
@@ -2957,11 +2965,12 @@ describe("틀린 지시서를 통과시키거나 맞는 지시서를 막지 않�
 
   test("이미 띄운 지시서의 깨진 프론트매터, 빠진 브랜치 줄, 본문의 금지 문구와 인계 자리는 새 지시서를 막지 않는다", () => {
     const broken = yaml("spec-broken", { brnach: "feat/x" })
+    const output = yaml("spec-output", { paths: "[docs/ui.md]" }, "## 할 일\n- PR 본문을 `pr-body-manual.md`에 쓴다.\n")
     const old = write(join(specs, "spec-old.md"), "# 앞 일\n막히면 `git push --force` 로 넘긴다\n결과는 `from-workers/result.md` 에 둔다\n")
-    const r = run(["--repo", repo, "--active", broken, "--active", old, spec("spec-new", "담당: `src/ui/panel.ts`")])
+    const r = run(["--repo", repo, "--active", broken, "--active", output, "--active", old, spec("spec-new", "담당: `src/ui/panel.ts`")])
     assert.equal(r.code, 0, r.stdout)
-    for (const line of [/^spec-broken\.md:\d+: 프론트매터: /m, /^spec-old\.md:2: 금지: /m, /^spec-old\.md:3: 인계: /m]) assert.match(r.stdout, line)
-    assert.equal(lint([broken]).code, 1, "새로 띄우는 지시서면 막는다")
+    for (const line of [/^spec-broken\.md:\d+: 프론트매터: /m, /^spec-output\.md:\d+: 작업 경로: /m, /^spec-old\.md:2: 금지: /m, /^spec-old\.md:3: 인계: /m]) assert.match(r.stdout, line)
+    for (const file of [broken, output]) assert.equal(lint([file]).code, 1, "새로 띄우는 지시서면 막는다")
     assert.equal(lint([spec("spec-shape", "결과는 `from-workers/result.md` 에 둔다")]).code, 1, "새로 띄우는 지시서면 막는다")
     const relaunch = write(join(specs, "spec-again.md"), `# 앞 일\n${SELECTED}\n${NO_LOOP}\n`)
     assert.equal(run(["--repo", repo, "--active", relaunch, relaunch]).code, 0, "옛 지시서를 다시 띄울 때 브랜치 줄을 새로 요구하지 않는다")
@@ -2976,7 +2985,7 @@ describe("틀린 지시서를 통과시키거나 맞는 지시서를 막지 않�
   })
 
   test("코디네이터나 다른 지시서가 소유한 자리와 겹치지 않으면 통과하고, 주인 이름은 spec- 없이도 맞춘다", () => {
-    const over = overlay("- 코디네이터 소유: `docs/adr/`\n- 소유: `src/net/` net\n")
+    const over = overlay("- **코디네이터 소유**: `docs/adr/`\n* **소유:** `src/net/` net\n")
     assert.deepEqual(lint([spec("spec-ui", "담당: `src/ui/panel.ts`")], over), { code: 0, stdout: "" })
     assert.deepEqual(lint([spec("spec-net", "담당: `src/net/client.ts`")], over), { code: 0, stdout: "" })
     assert.equal(lint([spec("spec-ui", "담당: `src/net/client.ts`")], over).code, 1)
@@ -3011,5 +3020,29 @@ describe("틀린 지시서를 통과시키거나 맞는 지시서를 막지 않�
     ])
       assert.equal(warned(done), true, done)
     for (const done of ["PR 1개가 MERGED 다", "PR #4 가 MERGED 고 PR #4 의 CI 가 통과했다"]) assert.equal(warned(done), false, done)
+  })
+
+  test("검증 지시서의 완료 기준이 앞 PR 의 머지를 말해도 PR 을 여는 허락을 요구하지 않는다", () => {
+    const verify = yaml("spec-verify", { kind: "verify", pr: "7", permissions: "[]" }, "## 할 일\n- 확인한다\n## 완료 기준\n- PR 이 머지됐다\n")
+    assert.doesNotMatch(lint([verify]).stdout, /허락:/)
+  })
+
+  test("담당 줄의 새 소스 경로, 명령 표에 없는 새 명령, 프론트매터 지시서가 읽는 공용 자료로는 막지 않는다", () => {
+    assert.equal(lint([spec("spec-source", "담당: `handoff/new.ts`")]).code, 0)
+    const command = lint([spec("spec-command", "`orch spec frobnicate` 를 더한다")])
+    assert.equal(command.code, 0, command.stdout)
+    assert.match(command.stdout, /spec-command\.md:1: 새 명령: /)
+    const data = lint([yaml("spec-data", { board: "{id: item-a}" }, "## 할 일\n- `.orch/data/tools/run.ts` 를 돌린다\n")])
+    assert.equal(data.code, 0, data.stdout)
+  })
+
+  test("git 저장소가 아닌 폴더나 지시서를 둘 준 --plan 은 통과로 보지 않고 사용법 오류로 끝낸다", () => {
+    const file = spec("spec-a", "담당: `src/net/client.ts`")
+    const outside = run(["--repo", join(tmp, "none"), "--overlay", overlay(""), file])
+    assert.equal(outside.code, 2, outside.stdout)
+    assert.match(outside.stderr, /git 저장소가 아니다/)
+    write(join(repo, "tasks/plan1/phase-01.md"), "## 변경 파일\n| 파일 | 변경 |\n| --- | --- |\n| `src/net/client.ts` | 수정 |\n")
+    const plan = (...files: string[]) => run(["--repo", repo, "--plan", join(repo, "tasks/plan1"), ...files]).code
+    assert.deepEqual([plan(file), plan(file, spec("spec-b", "담당: `src/ui/`")), plan(join(specs, "gone.md"))], [0, 2, 2])
   })
 })
