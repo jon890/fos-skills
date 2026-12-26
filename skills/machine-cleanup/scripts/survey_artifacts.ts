@@ -141,6 +141,10 @@ export function main(argv: string[]): number {
     for (const { path, source } of found.items) {
       const id = entryId(path)
       if (id === null) continue
+      if ("unread" in id) {
+        found.unreadable.push(path)
+        continue
+      }
       const kb = duKb(["-s", path])[0]?.[0]
       items.push({ path, project, size_bytes: kb === undefined ? null : kb * 1024, dev: id.dev, ino: id.ino, birthtime_ns: id.birthtime_ns })
       const look = [...(path.slice(project.length).split("/").includes("src") ? ["src/ 아래"] : []), ...(source ? [`소스 파일 ${source.slice(path.length + 1)}`] : [])]

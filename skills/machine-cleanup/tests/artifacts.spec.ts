@@ -4,7 +4,7 @@ import assert from "node:assert/strict"
 import { existsSync, mkdirSync, readFileSync, renameSync, symlinkSync } from "node:fs"
 import { join, relative } from "node:path"
 import { describe, test } from "node:test"
-import { memoryGit, Repo, Sandbox, withUndeletable, withUnreadable, write } from "./helpers.ts"
+import { memoryGit, Repo, Sandbox, withUndeletable, withUnreadable, withUnstatable, write } from "./helpers.ts"
 
 function setup() {
   const box = new Sandbox()
@@ -231,6 +231,34 @@ describe("산출물 조사와 삭제", () => {
     assert.ok(done.stdout.startsWith(`## 실행\n[유지]     2K  ${gone}  이미 없다\n[실패]     2K  ${modules}  `), done.stdout)
     assert.ok(done.stdout.endsWith(`[삭제]     0K  ${web}\n\n삭제 1개 0K, 유지 1개, 실패 1개\n`), done.stdout)
     assert.ok(existsSync(stuck) && !existsSync(last))
+  })
+
+  test("권한이 없어 읽지 못한 폴더는 없다고 하지 않고, 남기며 1 로 끝난다. 나머지는 계속 지운다", () => {
+    for (const args of [[], ["--apply"]]) {
+      const s = setup()
+      const kept = s.file("app/build/a")
+      const other = s.file("node_modules/a")
+      s.survey()
+      const locked = join(s.dir, "app/build")
+      const done = withUnstatable(locked, () => s.remove(...args))
+      assert.ok(done.stdout.includes(`${locked}  확인하지 못함: [Errno 13] Permission denied\n`) && !done.stdout.includes("이미 없다"), done.stdout)
+      assert.ok(done.stdout.endsWith("유지 1개, 실패 0개\n"), done.stdout)
+      assert.equal(done.code, 1, done.stderr)
+      assert.ok(existsSync(kept))
+      assert.equal(existsSync(other), args.length === 0)
+    }
+  })
+
+  test("조사할 때 식별 값을 읽지 못한 폴더는 읽지 못했다고 알리고 후보에 넣지 않는다", () => {
+    const s = setup()
+    s.file("app/build/a")
+    const locked = join(s.dir, "app/build")
+    // 메모리 git 은 같은 lstat 을 쓰므로, 무시하고 추적하지 않는 폴더라는 답을 대신 준다
+    s.box.builtin("git", () => ({}))
+    const done = withUnstatable(locked, () => s.survey())
+    assert.equal(done.code, 1, done.stderr)
+    assert.ok(done.stdout.includes(`[읽지 못함] ${locked}\n`), done.stdout)
+    assert.ok(!s.paths().includes(locked))
   })
 
   test("목록에 값이 빠지거나 빈 항목이 하나라도 있으면 다른 항목도 지우지 않는다", () => {

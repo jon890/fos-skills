@@ -263,7 +263,7 @@ export type Item = { path: string; cache: string; marketplace: string; plugin: s
 // 조사 JSON 의 항목. 식별 값을 읽지 못하면 null
 export function toItem(entry: CacheEntry): Item | null {
   const id = entryId(entry.path)
-  if (id === null) return null
+  if (id === null || "unread" in id) return null
   const { path, cache, marketplace, plugin, name, kind, size_bytes } = entry
   return { path, cache, marketplace, plugin, name, kind, size_bytes, dev: id.dev, ino: id.ino, birthtime_ns: id.birthtime_ns }
 }

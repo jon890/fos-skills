@@ -7,7 +7,7 @@ import { join } from "node:path"
 import { afterEach, describe, mock, test } from "node:test"
 import { numberOf, survey as surveyWith } from "../scripts/survey_agent_tmp.ts"
 import { withHost, type Builtin } from "./host.ts"
-import { Sandbox, withUndeletable, withUnreadable, write } from "./helpers.ts"
+import { Sandbox, withUndeletable, withUnreadable, withUnstatable, write } from "./helpers.ts"
 
 const HOUR = 3600
 const DAY = 24 * HOUR
@@ -548,6 +548,21 @@ describe("delete_agent_tmp", () => {
     w.procs([], undefined, `node delete_agent_tmp.ts x.json --apply --path ${a}`)
     assert.equal(w.del(["--apply", "--path", a]).code, 0)
     assert.ok(!existsSync(a) && existsSync(b))
+  })
+
+  test("이미 없는 폴더는 유지로 0 이고, 권한이 없어 읽지 못한 폴더는 없다고 하지 않고 남기며 1 이다", () => {
+    const w = setup()
+    const path = w.numbered(DONE)
+    w.survey()
+    const locked = withUnstatable(path, () => w.del())
+    assert.ok(locked.stdout.includes(`${path}  확인하지 못함: [Errno 13] Permission denied\n`), locked.stdout)
+    assert.ok(locked.stdout.endsWith("유지 1개, 실패 0개\n"), locked.stdout)
+    assert.equal(locked.code, 1)
+    assert.ok(existsSync(path))
+    renameSync(path, join(w.box.root, "moved"))
+    const gone = w.del()
+    assert.ok(gone.stdout.includes(`${path}  이미 없다\n`), gone.stdout)
+    assert.equal(gone.code, 0)
   })
 
   test("지우지 못한 폴더는 실패로 세고 1 이다", () => {

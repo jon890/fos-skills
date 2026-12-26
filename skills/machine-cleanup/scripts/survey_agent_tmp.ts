@@ -358,8 +358,10 @@ export function survey(jsonOut?: string, limits: Limits = LIMITS): number {
   }
   const now = pyTime()
   for (const { session, id, seen } of measured.sort((a, b) => b.seen.size_bytes - a.seen.size_bytes)) {
-    const why = usage === null ? "확인하지 못함: 쓰는 프로세스를 읽지 못했다" : (whyKept(session, seen, usage, now) ?? (id === null ? "확인하지 못함: 폴더가 사라졌다" : null))
-    if (why === null && id) items.push({ path: session.path, size_bytes: seen.size_bytes, changed_ns: String(seen.changed_ns), dev: id.dev, ino: id.ino, birthtime_ns: id.birthtime_ns })
+    const lost = id === null ? "확인하지 못함: 폴더가 사라졌다" : "unread" in id ? `확인하지 못함: ${id.unread}` : null
+    const why = usage === null ? "확인하지 못함: 쓰는 프로세스를 읽지 못했다" : (whyKept(session, seen, usage, now) ?? lost)
+    if (why === null && id && !("unread" in id))
+      items.push({ path: session.path, size_bytes: seen.size_bytes, changed_ns: String(seen.changed_ns), dev: id.dev, ino: id.ino, birthtime_ns: id.birthtime_ns })
     write(1, row(seen, why === null ? "[후보]" : `[유지] ${why}`, session.path))
   }
   if (measured.length === 0) write(1, "없음\n")

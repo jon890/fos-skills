@@ -8,14 +8,14 @@
 // 사용자가 승인한 것은 조사 때 본 폴더다. 조사 뒤에 생긴 버전 폴더는 목록에 없으므로 건드리지 않는다.
 // 지우기 직전에 설치 기록과 프로세스 목록을 다시 읽고, 항목마다 다시 확인한다. 하나라도 다르면 남기고 이유를 낸다.
 //   1. 항목의 캐시가 지금도 이 맥의 플러그인 캐시이고, 경로가 그 캐시의 `<마켓>/<플러그인>/<이름>` 이다(`/` 나 `..` 가 든 이름, 링크를 거친 경로는 거부)
-//   2. 폴더가 아직 있고 링크가 아니다(없으면 이미 지워진 것이라 건너뛴다)
+//   2. 폴더가 아직 있고 링크가 아니다(없으면 이미 지워진 것이라 건너뛴다. 권한 등으로 읽지 못하면 `확인하지 못함` 으로 남긴다)
 //   3. 폴더의 dev, ino, 생성 시각이 조사 때와 같다
 //   4. 지금 설치 기록이 가리키지 않고, 지금 실행 중인 프로세스도 쓰지 않는다(조사 뒤 그 버전을 쓰는 프로세스가 새로 생겼으면 남긴다)
 //   5. 임시 폴더는 지금도 한 시간 넘게 바뀌지 않았다(조사 뒤 설치가 다시 쓰기 시작했으면 남긴다)
 // 설치 기록이나 프로세스 목록을 읽지 못하면 아무것도 지우지 않는다. --apply 가 없으면 무엇을 할지만 보인다.
 // orch 상주 루프의 자동 갱신은 이 명령 대신 pruneOldVersions 를 import 해 같은 판정과 재확인으로 바로 지운다.
 //
-// 종료 코드: 0 실패 없음, 1 실패가 하나라도 있거나 쓰는 버전을 확인하지 못함, 2 입력 오류.
+// 종료 코드: 0 실패 없음, 1 실패가 하나라도 있거나 쓰는 버전이나 폴더가 있는지를 확인하지 못함, 2 입력 오류.
 
 import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs"
 import { dirname } from "node:path"
@@ -44,7 +44,7 @@ import {
   toItem,
 } from "./lib/plugin_cache.ts"
 import { human } from "./lib/session_survey.ts"
-import { entryId } from "./survey_system.ts"
+import { entryId, type Unread } from "./survey_system.ts"
 
 const USAGE = `usage: delete_plugin_cache.ts [-h] [--apply] cache_json
 `
@@ -68,7 +68,7 @@ const ENTRY: Entry = {
 }
 
 type Json = Record<string, any>
-type Result = { path: string; status: string; detail: string; size_bytes: number }
+type Result = { path: string; status: string; detail: string; size_bytes: number; unread?: true }
 
 const result = (item: Json, status: string, detail = ""): Result => ({ path: item.path, status, detail, size_bytes: item.size_bytes || 0 })
 
@@ -78,14 +78,15 @@ const validItem = (i: Json): boolean =>
   ["path", "cache", "marketplace", "plugin", "name", "dev", "ino", "birthtime_ns"].every((k) => typeof i[k] === "string") &&
   (i.size_bytes === undefined || (typeof i.size_bytes === "number" && Number.isFinite(i.size_bytes)))
 
-// 지우기 직전 재확인. 문제가 있으면 이유 문장, 없으면 null
-export function recheck(item: Json, caches: Set<string>, guarded: Set<string>): string | null {
+// 지우기 직전 재확인. 문제가 있으면 이유 문장, 폴더가 있는지 확인하지 못했으면 Unread, 없으면 null
+export function recheck(item: Json, caches: Set<string>, guarded: Set<string>): string | Unread | null {
   if (!caches.has(item.cache)) return "지금 이 맥의 플러그인 캐시가 아니다"
   if (![item.marketplace, item.plugin, item.name].every(plainName)) return "경로가 캐시의 <마켓>/<플러그인>/<이름> 을 가리키지 않는다"
   const path = osJoin(osJoin(osJoin(item.cache, item.marketplace), item.plugin), item.name)
   if (path !== item.path) return "경로가 캐시의 <마켓>/<플러그인>/<이름> 을 가리키지 않는다"
   const id = entryId(path)
   if (id === null) return "이미 없다"
+  if ("unread" in id) return id
   if (isSymlink(path) || pyResolve(path) !== path) return "링크이거나 링크를 거친 경로다"
   if (id.dev !== item.dev || id.ino !== item.ino || id.birthtime_ns !== item.birthtime_ns) return "조사 때와 다른 폴더다(같은 이름으로 다시 만들어졌다)"
   if (guarded.has(path)) return "지금 설치 기록이 가리키거나 실행 중 프로세스가 쓴다"
@@ -100,7 +101,8 @@ const rmtree: Remover = (path) => rmSync(path, { recursive: true })
 
 export function processItem(item: Json, caches: Set<string>, guarded: Set<string>, apply: boolean, remove: Remover = rmtree): Result {
   const why = recheck(item, caches, guarded)
-  if (why) return result(item, "유지", why)
+  if (typeof why === "string") return result(item, "유지", why)
+  if (why) return { ...result(item, "유지", `확인하지 못함: ${why.unread}`), unread: true }
   if (!apply) return result(item, "삭제 예정")
   try {
     remove(item.path)
@@ -245,7 +247,7 @@ export function main(argv: string[]): number {
     const [count, size] = counts.get(key)!
     write(1, `${rjust(String(count), 4)}개 ${rjust(human(size), 9)}  ${key}\n`)
   }
-  return counts.get("실패") ? 1 : 0
+  return counts.get("실패") || results.some((r) => r.unread) ? 1 : 0
 }
 
 if (isMain(import.meta.url, import.meta.main)) process.exitCode = main(process.argv.slice(2))

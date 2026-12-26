@@ -8,18 +8,18 @@
 // 사용자가 승인한 것은 조사 때 본 항목이다. 승인 뒤에 휴지통에 들어온 항목은 목록에 없으므로 건드리지 않고 개수만 보인다.
 // 지우기 직전에 항목마다 다시 확인하고, 하나라도 다르면 남기고 이유를 낸다.
 //   1. 목록의 기준 폴더가 이 맥의 `~/.Trash` 이고, 항목 이름이 그 폴더 바로 아래를 가리킨다(`/` 나 `..` 가 든 이름은 거부)
-//   2. 항목이 아직 있다(없으면 이미 비워진 것이라 건너뛴다)
+//   2. 항목이 아직 있다(없으면 이미 비워진 것이라 건너뛴다. 권한 등으로 읽지 못하면 `확인하지 못함` 으로 남긴다)
 //   3. 항목의 dev, ino, 수정 시각, 생성 시각이 조사 때와 같다(같은 이름과 수정 시각을 가진 다른 항목이 다시 들어왔어도 남긴다)
 // --apply 가 없으면 아무것도 바꾸지 않고 무엇을 할지만 보인다.
 //
-// 종료 코드: 0 실패 없음, 1 실패가 하나라도 있음, 2 입력 오류.
+// 종료 코드: 0 실패 없음, 1 실패나 있는지 확인하지 못한 항목이 하나라도 있음, 2 입력 오류.
 
 import { readdirSync, rmSync } from "node:fs"
 import { readArgs, type Entry } from "./cli.ts"
 import { isMain, readInput, rjust, rstrip, write } from "./io.ts"
 import { pyStrCompare } from "./kit/py.ts"
 import { abspath, basename, dirname, expanduser, loadJson, osErrorMessage, osJoin } from "./pylike.ts"
-import { entryId, humanKb } from "./survey_system.ts"
+import { entryId, humanKb, type Unread } from "./survey_system.ts"
 
 const USAGE = `usage: delete_trash.ts [-h] [--apply] trash_json
 `
@@ -44,7 +44,7 @@ const ENTRY: Entry = {
 }
 
 type Json = Record<string, any>
-type Result = { name: string; status: string; detail: string; size_bytes: number }
+type Result = { name: string; status: string; detail: string; size_bytes: number; unread?: true }
 
 const result = (item: Json, status: string, detail = ""): Result => ({ name: item.name, status, detail, size_bytes: item.size_bytes || 0 })
 
@@ -55,14 +55,15 @@ export function checkBase(base: string): string | null {
   return null
 }
 
-// 지우기 직전 재확인. 문제가 있으면 이유 문장, 없으면 null
-export function recheck(item: Json, base: string): string | null {
+// 지우기 직전 재확인. 문제가 있으면 이유 문장, 항목이 있는지 확인하지 못했으면 Unread, 없으면 null
+export function recheck(item: Json, base: string): string | Unread | null {
   const name: string = item.name
   if (name === "" || name === "." || name === ".." || name.includes("/") || name.includes("\0")) return "항목 이름이 휴지통 바로 아래를 가리키지 않는다"
   const path = osJoin(base, name)
   if (dirname(abspath(path)) !== abspath(base)) return "휴지통 바로 아래가 아니다"
   const id = entryId(path)
   if (id === null) return "이미 없다"
+  if ("unread" in id) return id
   if (id.dev !== item.dev || id.ino !== item.ino) return "조사 때와 다른 항목이다(같은 이름으로 다른 항목이 들어왔다)"
   if (id.mtime_ms !== item.mtime_ms || id.birthtime_ns !== item.birthtime_ns) return "조사 뒤 항목이 바뀌었다(수정 시각이나 생성 시각이 다르다)"
   return null
@@ -76,7 +77,8 @@ const rmtree: Remover = (path) => rmSync(path, { recursive: true })
 // 항목 하나를 처리한다. status: 삭제, 삭제 예정, 유지, 실패
 export function processItem(item: Json, base: string, apply: boolean, remove: Remover = rmtree): Result {
   const why = recheck(item, base)
-  if (why) return result(item, "유지", why)
+  if (typeof why === "string") return result(item, "유지", why)
+  if (why) return { ...result(item, "유지", `확인하지 못함: ${why.unread}`), unread: true }
   if (!apply) return result(item, "삭제 예정")
   try {
     remove(osJoin(base, item.name))
@@ -147,7 +149,7 @@ export function main(argv: string[]): number {
   } catch {
     write(1, "휴지통을 다시 읽지 못해 목록에 없는 항목 수는 알 수 없다\n")
   }
-  return counts.get("실패") ? 1 : 0
+  return counts.get("실패") || results.some((r) => r.unread) ? 1 : 0
 }
 
 if (isMain(import.meta.url, import.meta.main)) process.exitCode = main(process.argv.slice(2))

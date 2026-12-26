@@ -4,7 +4,7 @@ import assert from "node:assert/strict"
 import { existsSync, lstatSync, mkdirSync, readFileSync, rmSync, symlinkSync, utimesSync } from "node:fs"
 import { join } from "node:path"
 import { describe, test } from "node:test"
-import { Sandbox, withUndeletable, withUnreadable, write } from "./helpers.ts"
+import { Sandbox, withUndeletable, withUnreadable, withUnstatable, write } from "./helpers.ts"
 
 function setup() {
   const box = new Sandbox()
@@ -144,6 +144,19 @@ describe("지우기 직전 재확인", () => {
     const again = run([it], ["--apply"])
     assert.equal(again.code, 0, again.stderr)
     assert.ok(again.stdout.includes("  이미 없다\n"), again.stdout)
+  })
+
+  test("권한이 없어 읽지 못한 항목은 없다고 하지 않고, 남기며 1 로 끝난다. 나머지는 계속 지운다", () => {
+    for (const args of [[], ["--apply"]]) {
+      const { file, item, run } = setup()
+      const [locked, other] = [file("a.txt"), file("b.txt")]
+      const items = [item("a.txt"), item("b.txt")]
+      const done = withUnstatable(locked, () => run(items, args))
+      assert.ok(done.stdout.includes(`[유지]     1K  ${locked}  확인하지 못함: [Errno 13] Permission denied\n`) && !done.stdout.includes("이미 없다"), done.stdout)
+      assert.equal(done.code, 1, done.stderr)
+      assert.ok(existsSync(locked))
+      assert.equal(existsSync(other), args.length === 0)
+    }
   })
 
   test("휴지통 바로 아래가 아닌 이름은 지우지 않고 남긴다", () => {

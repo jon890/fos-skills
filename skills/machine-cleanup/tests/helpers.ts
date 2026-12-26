@@ -73,6 +73,22 @@ export function withUndeletable<T>(path: string, fn: () => T): T {
   }
 }
 
+// fn 을 부르는 동안 path 의 lstat 만 code 로 실패시킨다. 항목은 그대로 있다
+export function withUnstatable<T>(path: string, fn: () => T, code = "EACCES"): T {
+  const real = fs.lstatSync
+  fs.lstatSync = ((target: string, ...rest: unknown[]) => {
+    if (target === path) throw Object.assign(new Error(code), { code })
+    return (real as (...args: unknown[]) => unknown)(target, ...rest)
+  }) as typeof real
+  syncBuiltinESMExports()
+  try {
+    return fn()
+  } finally {
+    fs.lstatSync = real
+    syncBuiltinESMExports()
+  }
+}
+
 // 임시 홈과 가짜 실행 파일 폴더. env 의 PATH 는 가짜 폴더와 도구(git, du) 자리표시 폴더뿐이다
 export class Sandbox {
   readonly root: string
