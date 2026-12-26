@@ -673,15 +673,10 @@ const REDIRECT_WORD = /^(\d*(?:<<<|<<-|<<|<>|&>>|>>&|&>|[<>]&|>\||>>?|<))(.*)$/
 // shell-text.ts mask 가 `&` 를 연산자로 나누지 않으려고 지우는 리다이렉트와 같다. fd 복제(2>&1)는 여기서 파일 이름이 없다.
 const MASKED_REDIRECT = /(?:\d*>&\d*-?|&>>?|<&\d*-?)/y
 
-// 따옴표가 연산자 뒤에만 있으면(`>"$파일"`) 리다이렉트다. 낱말 전체가 따옴표면(`'>'`) 글자 인자다.
+// 연산자가 따옴표 밖에 있으면(`>"$파일"`, `>$폴더"/파일"`) 리다이렉트이고 대상은 낱말의 끝까지다. 낱말 전체가 따옴표면(`'>'`) 글자 인자다.
 function redirectOf(w: Word): { rest: string } | null {
   if (w.quoted) {
-    const plain = w.plain ?? 0
-    if (plain === 0) return null
-    const head = w.text.slice(0, plain)
-    const matched = REDIRECT_WORD.exec(head)
-    if (!matched || matched[1] !== head || matched[2] !== "") return null
-    return { rest: "attached" }
+    return REDIRECT_WORD.test(w.text.slice(0, w.plain ?? 0)) ? { rest: "attached" } : null
   }
   const matched = REDIRECT_WORD.exec(w.text)
   return matched ? { rest: matched[2] } : null

@@ -691,6 +691,12 @@ describe("multi-mac-policy 셸 명령 판정", () => {
       "orca terminal list --json >> $W/terms.json",
       'orca terminal list --json >>"$W/terms.json"',
       'orca terminal list --json >"$W/terms.json"',
+      // 연산자 뒤의 글자 다음부터 따옴표여도 낱말 전체가 대상이다
+      'orca terminal list --json >$W"/terms.json"',
+      'orca terminal list --json 2>>$W"/err.log" >$W"/terms.json"',
+      'orca orchestration send --on peer-mac --to term_peer --body b >/tmp/"my log"',
+      "orca orchestration send --on peer-mac --to term_peer --body b >/tmp/'my log'",
+      '>$W"/terms.json" orca terminal list --json',
       'orca terminal list --json > "$W/terms.json"',
       "orca terminal list --json > /tmp/terms.json",
       "orca terminal list --json 2> $W/err.txt",
