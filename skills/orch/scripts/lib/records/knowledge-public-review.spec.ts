@@ -1,5 +1,6 @@
 // 받는 쪽 공개 처리의 수신 검증, 주제별 원고, 원고 확인과 게시 승인(lib/records/knowledge-public-review.ts)을 본다(스펙 REQ1, REQ2, REQ3, REQ5, REQ6, REQ8).
 // 카드, 미리보기, 보낸 쪽 고정본은 가짜 포트다. 저장소 위치를 묻는 git 만 repo-git.ts 의 가짜가 답한다. 프로세스를 띄우지 않는다.
+import "../../../tests/helpers/session-env.ts"
 import assert from "node:assert/strict"
 import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
@@ -1388,6 +1389,8 @@ test("원고, 카드, 승인 기록을 바꿀 때마다 rev 가 올라 게시 �
   const file = t.bundle().draft!.files[0]
   confirmDraft(repo, shortId(t.key), { edit: file.path, text: file.text.replace("Code review 메뉴", "Review 메뉴") }, "")
   rises("고친 본문")
+  confirmDraft(repo, shortId(t.key), { exclude: "a", reason: "사용자가 뺐다" }, "")
+  rises("뺀 후보")
 })
 
 // ── 원고 확인과 제외 ──

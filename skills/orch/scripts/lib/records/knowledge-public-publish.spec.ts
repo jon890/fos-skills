@@ -1088,19 +1088,18 @@ test("PR 브랜치가 원고의 기준과 이어지지 않는 이력으로 바�
   assert.equal(fake.pushes.length, pushes)
 })
 
-test("새 기준 브랜치에서 승인한 문서를 읽지 못하면 바뀌지 않은 것으로 보지 않는다", async () => {
+test("새 기준 브랜치에서 승인한 문서를 읽지 못하면 그 기준으로 커밋을 만들지 않는다", async () => {
   const base = fake.commit({})
   const key = await renewed(base)
   const moved = newBase(base)
   const { branch } = published(key)
   fake.remote[branch] = fake.commit({ ...fake.commits.get(fake.remote[branch])!.tree, ...fake.commits.get(moved)!.tree }, [fake.remote[branch], moved], "Merge branch main")
-  assert.match(
-    broken(
-      (args) => args[0] === "ls-tree" && [base, moved].includes(args[2]),
-      () => publishText(key),
-    ),
-    /보류: 기준 브랜치에서 같은 공개 문서가 바뀌었다/,
+  const pushes = fake.pushes.length
+  broken(
+    (args) => args[0] === "ls-tree" && [base, moved].includes(args[2]),
+    () => publishText(key),
   )
+  assert.deepEqual([published(key).commit, fake.pushes.length], [null, pushes])
 })
 
 // 사람이 PR 을 고쳤는지 확인하지 못한 경우. 고친 것으로 보고 덮지 않는다
@@ -1181,6 +1180,13 @@ test("게시 기록을 쓸 때마다 rev 를 올려 앞서 읽은 쪽이 낡은 
   const { rev } = readStore(repo).bundles[key]
   publishOne(place(), key)
   assert.equal(readStore(repo).bundles[key].rev, rev + 3, "커밋, push, PR")
+  gh.state.prs[String(published(key).pr)].state = "CLOSED"
+  updateStore(repo, (s) => {
+    // 결과가 이미 있는 후보는 rev 를 올리지 않는다. PR 의 결과를 적는 것만 본다
+    for (const c of Object.values(s.candidates)) c.result = { status: "excluded", note: "사용자가 뺐다" }
+  })
+  collectPr(place(), key)
+  assert.equal(readStore(repo).bundles[key].rev, rev + 4, "PR 의 결과")
 })
 
 test("만든 커밋을 올리기 직전에 원격이나 PR 상태를 읽지 못하면 올리지 않는다", async () => {
