@@ -81,8 +81,8 @@ function unreadRegistration(repo: string): string | null {
 }
 
 // 메인이 끊긴 저장소에서 run 에게 branch 의 검증을 맡기지 않는 까닭. 맡겨도 되면 null 이다.
-// guardWrite 의 예외와 같은 조건(legacyOwned)이라 메인이 있을 때 띄운 기록은 메인이 맡는다. 이어 띄우면 앞 기록의 표지(main=null)를 물려받아
-// 메인을 우회한 것이 가려지므로 우회 이유(not_main)가 있는 기록도 뺀다
+// guardWrite 의 예외와 같은 조건(legacyOwned)이라 메인이 있을 때 띄운 기록은 메인이 맡는다. 이어 띄우면 앞 기록의 표지(main=null)만 물려받아
+// 메인을 우회한 것이 가려지므로, 이 브랜치를 우회해 띄운 적이 있는 Run(기록이나 이력의 not_main)은 그 뒤의 기록으로도 받지 않는다
 // 다른 Run 이 나중에 이어받았으면 앞에 띄운 Run 에게 권한이 돌아가지 않는다. 옛 기록도 다시 쓰여(dropUndelivered) 수정 시각은 믿지 못하므로
 // 덧붙이기만 하는 이력의 시각으로 앞뒤를 정하고, 이력에 없는 다른 Run 의 기록이나 읽지 못한 기록이 있으면 거절한다
 function notLauncher(repo: string, branch: string, run: string): string | null {
@@ -90,18 +90,17 @@ function notLauncher(repo: string, branch: string, run: string): string | null {
   if (broken) return `띄우기 기록 ${broken.slice(0, -".json".length)} 을 읽지 못해 ${branch} 의 worker 를 띄운 Run 인지도 확인하지 못했다`
   const launched = allLaunches(repo).filter((launch) => branchOf(launch) === branch)
   if (launched.length === 0) return `${branch} 의 worker 를 띄운 기록도 없다`
-  const mine = (launch: Launch) => legacyOwned(launch, run) && !launch.not_main
-  const own = launched.filter(mine)
+  const worktrees = new Set(launched.map((launch) => realPath(launch.worktree)))
+  // 브랜치를 모르는 기록은 같은 워크트리면 이 브랜치의 것일 수 있다
+  const served = launches(repo).filter((launch) => (branchOf(launch) ?? (worktrees.has(realPath(launch.worktree)) ? branch : null)) === branch)
+  const own = served.some((launch) => launch.run === run && launch.not_main) ? [] : launched.filter((launch) => legacyOwned(launch, run))
   if (own.length === 0) {
     if (launched.some((launch) => launch.run === run)) return `${branch} 의 worker 를 메인이 없을 때 띄운 것으로 확인되지 않아 메인이 맡는다`
     return `${branch} 의 worker 를 띄운 Run(${[...new Set(launched.map((launch) => launch.run ?? "모름"))].join(", ")})도 이 터미널의 Run(${run})이 아니다`
   }
   const at = new Map(launchHistory(repo).map((row) => [row.dispatch, Date.parse(row.at)]))
   const last = Math.max(...own.map((launch) => at.get(launch.dispatch) ?? -Infinity))
-  const worktrees = new Set(launched.map((launch) => realPath(launch.worktree)))
-  // 브랜치를 모르는 기록은 같은 워크트리면 이 브랜치의 것일 수 있다
-  const mayServe = (launch: Launch) => (branchOf(launch) ?? (worktrees.has(realPath(launch.worktree)) ? branch : null)) === branch
-  const later = launches(repo).find((launch) => !mine(launch) && mayServe(launch) && !((at.get(launch.dispatch) ?? Infinity) < last))
+  const later = served.find((launch) => !legacyOwned(launch, run) && !((at.get(launch.dispatch) ?? Infinity) < last))
   return later ? `${branch} 의 worker 를 Run ${later.run ?? "모름"} 이 나중에 이어받았거나(${later.dispatch}) 띄운 순서를 확인하지 못했다` : null
 }
 

@@ -144,6 +144,9 @@ describe("메인이 끊긴 저장소에 worker 를 띄운 Run", () => {
     await refused(w, "term_x", /메인이 없을 때 띄운 것으로 확인되지 않아 메인이 맡는다/)
     w.launch({ ...impl, main_guard: { ...stamp, main: null } })
     assert.equal((await read(w, "term_x")).ok, true)
+    // 한 번 더 이어 띄우면 새 기록에 우회 이유가 없고 앞 기록과 이력에만 남는다
+    recordHistory(w.repo, { ...impl, dispatch: "ctx_bypass", main_guard: { ...stamp, main: null }, not_main: "급하다", at: "2026-12-01T00:00:00.000Z", title: null, row: null, retry_of: null })
+    await refused(w, "term_x", /메인이 없을 때 띄운 것으로 확인되지 않아 메인이 맡는다/)
   })
 
   test("다른 Run 이 함께 띄운 브랜치는 이력의 시각으로 마지막에 띄운 Run 만 받고, 앞뒤를 모르면 거절한다", async (t) => {
