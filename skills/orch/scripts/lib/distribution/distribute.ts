@@ -80,11 +80,12 @@ import { defaultBranch } from "../records/test-times.ts"
 import { relayTick, renotice } from "./relay.ts"
 import { readNoticeRun, readRelays, writeNoticeRun } from "./relay-records.ts"
 
-// memo 가 있으면 주 Run 에 간 뒤에만 기억할 설정 문제다. 부르는 쪽이 보낸 뒤 configTold 를 부른다
-export type Notice = { kind: string; text: string; memo?: "configNote" | "envNote" }
-export type NoticeMemo = NonNullable<Notice["memo"]>
-// settled 는 이번 틱에 알릴 설정 문제가 없는 칸마다 부른다. 기억을 지우다 던지기 전에 부른다
-export type Deps = { now?: () => number; settled?: (slot: NoticeMemo) => void }
+// memo 가 있으면 주 Run 에 간 뒤에만 기억할 설정 문제다. 부르는 쪽이 보낸 뒤 rememberNote 로 적는다
+export type NoticeMemo = "configNote" | "envNote"
+export type Notice = { kind: string; text: string; memo?: NoticeMemo }
+// told 는 앞 틱이 기록 파일에 적지 못한 칸이고 파일보다 먼저 본다. 빈 글은 풀렸다는 뜻이다
+// remember 는 풀린 칸을 빈 글로 적는다. 기본은 rememberNote 이고, 분배 단계는 쓰기가 실패해도 던지지 않는 것을 준다
+export type Deps = { now?: () => number; told?: DistributeMemo; remember?: (slot: NoticeMemo, text: string) => void }
 
 // 머신에서 장부 끝내기 조회를 하는 가장 짧은 간격. 저장소 여럿의 루프가 같은 틱에 겹쳐 조회하지 않게 한다
 export const CHECK_MS = 60_000
@@ -105,9 +106,9 @@ function writeMemo(repo: string, patch: DistributeMemo): void {
   saveText(memoFile(repo), JSON.stringify({ ...readMemo(repo), ...patch }) + "\n")
 }
 
-// 설정 문제가 주 Run 에 갔다고 적는다. 적기 전에는 틱마다 다시 낸다. 보내지 못한 것을 적으면 같은 이유를 다시 알리지 않는다
-export function configTold(repo: string, notice: Notice): void {
-  if (notice.memo) writeMemo(repo, { [notice.memo]: notice.text })
+// 주 Run 에 간 설정 문제를 적는다. 풀렸으면 빈 글이다. 적기 전에는 틱마다 다시 낸다. 보내지 못한 것을 적으면 같은 이유를 다시 알리지 않는다
+export function rememberNote(repo: string, slot: NoticeMemo, text: string): void {
+  writeMemo(repo, { [slot]: text })
 }
 
 // ---- 설정 -----------------------------------------------------------------------------------------------
@@ -678,38 +679,29 @@ export async function distributeTick(repo: string, run: string, deps: Deps = {},
   const notices: Notice[] = []
   closeLedgerRows(now, repo)
   const plan = distributePlan(repo)
-  // 같은 설정 문제는 한 번만 알린다. 문제가 풀리면 기억을 지워 다음 문제를 다시 알린다. 새 문제는 알림이 간 뒤 configTold 가 적는다
-  const memo = readMemo(repo)
-  const cleared: DistributeMemo = {}
+  // 같은 설정 문제는 한 번만 알린다. 문제가 풀리면 기억을 지워 다음 문제를 다시 알린다. 새 문제는 알림이 간 뒤 부르는 쪽이 적는다
+  const memo = { ...readMemo(repo), ...deps.told }
+  const remember = deps.remember ?? ((slot: NoticeMemo, text: string) => rememberNote(repo, slot, text))
   const tellOnce = (slot: NoticeMemo, text: string) => {
-    const known = (memo[slot] ?? "") === text
-    if (!known && text) {
-      notices.push({ kind: "DISTRIBUTE-CONFIG", text, memo: slot })
-      return
-    }
-    deps.settled?.(slot)
-    if (!known) cleared[slot] = ""
+    if ((memo[slot] ?? "") === text) return
+    if (text) notices.push({ kind: "DISTRIBUTE-CONFIG", text, memo: slot })
+    else remember(slot, "")
   }
   const dropped = plan.state === "on" ? plan.dropped.map((row) => `${row.id}: ${row.why}`).join(" | ") : ""
   const configNote = plan.state === "problem" ? plan.text : dropped ? `후보에서 뺀 인스턴스가 있다. ${dropped}` : ""
+  tellOnce("configNote", configNote)
   let env: Env | null = null
   let envNote = ""
-  try {
-    tellOnce("configNote", configNote)
-    if (plan.state === "on") {
-      try {
-        env = handoffEnv(repo, boardPath(repo))
-      } catch (e) {
-        if (!(e instanceof Refused) && !(e instanceof ClaimError)) throw e
-        envNote = oneLine(e)
-      }
+  if (plan.state === "on") {
+    try {
+      env = handoffEnv(repo, boardPath(repo))
+    } catch (e) {
+      if (!(e instanceof Refused) && !(e instanceof ClaimError)) throw e
+      envNote = oneLine(e)
     }
-    // configNote 와 따로 기억한다. 후보에서 뺀 인스턴스가 바뀌어도 그대로인 이 이유를 다시 알리지 않는다
-    tellOnce("envNote", envNote)
-  } finally {
-    // 두 칸의 settled 를 부른 뒤 한 번에 비운다. 먼저 비우다 던지면 뒤 칸의 settled 를 부르지 못한다
-    if (Object.keys(cleared).length > 0) writeMemo(repo, cleared)
   }
+  // configNote 와 따로 기억한다. 후보에서 뺀 인스턴스가 바뀌어도 그대로인 이 이유를 다시 알리지 않는다
+  tellOnce("envNote", envNote)
   if (plan.state !== "on" || !env) return notices
   await retrySends(env, now, notices, log)
   // 넘길 인스턴스를 적지 않은 머신은 받기만 한다. 받은 인계 처리와 장부 맞추기까지만 한다

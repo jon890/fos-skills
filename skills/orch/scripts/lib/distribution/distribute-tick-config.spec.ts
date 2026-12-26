@@ -129,7 +129,8 @@ describe("분배 설정과 경계", () => {
     let sends = true
     let got: string[] = []
     w.a.orca.set(bin, (args, env) => {
-      if (args[1] !== "send") return inner(args, env)
+      // 주 Run 에 가는 것만 받는다. 상대에게 가는 인계는 우편함이 받는다
+      if (args[1] !== "send" || !args.includes("run:run_main")) return inner(args, env)
       if (!sends) return { code: 1, stdout: "", stderr: "send offline", timedOut: false }
       got.push(/기록하지 못했다|self 칸|읽지 못해|env-[yz]/.exec(args[args.indexOf("--body") + 1])?.[0] ?? "모르는 글")
       return { code: 0, stdout: JSON.stringify({ ok: true, result: { message: { id: "notice" } } }), stderr: "", timedOut: false }
@@ -280,6 +281,47 @@ describe("분배 설정과 경계", () => {
       [0, 1, 0, 1],
     )
   })
+
+  for (const [name, text, damage] of [
+    ["머신 정책의 self", "self 칸", (w: World) => breakPolicy(w)],
+    ["후보에서 뺀 인스턴스", "env-z", (w: World) => writeFileSync(w.a.machineConfig, JSON.stringify({ distribute: { instances: [{ id: B.id }, { id: "env-z" }] } }))],
+  ] as const) {
+    // 문제를 알려 기록에 적은 뒤, 고친 틱에만 기록에 쓰지 못한다
+    const fixedWhileBlocked = async (w: World, after: Array<{ sends: boolean; arrange?: () => void }>) => {
+      const files = [w.a.env.ORCH_MULTI_MAC_POLICY!, w.a.machineConfig].map((file) => [file, readFileSync(file, "utf8")])
+      const board = join(w.a.repo, ".orch", "store", "board")
+      mkdirSync(board, { recursive: true })
+      const blocked = join(board, `distribute.json.${process.pid}.tmp`)
+      const fix = () => {
+        mkdirSync(join(blocked, "x"), { recursive: true })
+        for (const [file, whole] of files) writeFileSync(file, whole)
+        enqueue(w.a, "w1", "feat-a", -15)
+      }
+      const unblock = () => rmSync(blocked, { recursive: true })
+      return {
+        got: await delivered(w, [
+          { sends: true, arrange: () => damage(w) },
+          { sends: true, arrange: fix },
+          ...after.map((row, i) => (i === 0 ? { ...row, arrange: () => (unblock(), row.arrange?.()) } : row)),
+        ]),
+      }
+    }
+
+    test(`${name} 문제를 고친 틱에 기록을 비우지 못해도 기다리던 기능을 넘긴다`, async () => {
+      const w = world()
+      await fixedWhileBlocked(w, [])
+      assert.deepEqual([box(w).length, waits(w.a).length], [1, 0])
+    })
+
+    test(`${name} 문제를 고친 틱에만 기록을 비우지 못했어도 다시 생기면 다시 알린다`, async () => {
+      const w = world()
+      const { got } = await fixedWhileBlocked(w, [{ sends: true, arrange: () => damage(w) }, { sends: true }])
+      assert.deepEqual(
+        got.map((texts) => texts.filter((one) => one === text).length),
+        [1, 0, 1, 0],
+      )
+    })
+  }
 
   test("알린 문제를 기록하지 못하는 동안 이유가 바뀌면 바뀐 이유를 알린다", async () => {
     const w = world()
