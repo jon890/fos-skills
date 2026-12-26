@@ -114,6 +114,8 @@ export const CLEANUP_NEXT: NextRule[] = [
   [/원격 브랜치 삭제 실패|FAILED remote:/, "`git push origin --delete refs/heads/<브랜치>` 로 지운다"],
   [/옛 검증 워크트리/, "쓰는 곳이 없는지 확인하고 `git worktree remove <경로>` 로 지운다"],
   [/워크트리 자리에 남은 폴더다/, "내용을 확인하고 필요 없으면 직접 지운다"],
+  // 짧은 출력의 `KEPT docker <이유>` 도 본다. worker 목록을 읽지 못한 줄은 Orca 조회가 까닭이라 아래 규칙에 맡긴다
+  [/Docker (?:컨테이너 (?:목록을|정보를) 읽지|\S+ 를 실행하지) 못|^KEPT docker(?::\S+)? (?!worker ).*(?:읽지|실행하지) 못/, "Docker 가 켜져 있는지 확인하고 다시 실행한다"],
   [/조회 실패|읽지 못/, "Orca 와 GitHub 조회가 되는지 확인하고 다시 실행한다"],
   [/(?:^|\s)(?:없음:|ABSENT |git worktree 가 아니다|NOT-WORKTREE )/, "`git worktree list` 로 경로를 확인한다"],
 ]

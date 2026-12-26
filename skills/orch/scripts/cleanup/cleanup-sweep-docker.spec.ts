@@ -8,8 +8,11 @@ import { dirname, join } from "node:path"
 import { beforeEach, describe } from "node:test"
 import { linkBin } from "../../../../modules/testkit/fake-bin.ts"
 import { test } from "../../tests/helpers/repo-path-test.ts"
+import { CLEANUP_NEXT } from "../lib/help/cleanup.ts"
+import { nextAction } from "../lib/help/next.ts"
 import { recordLaunch } from "../lib/launch/launched.ts"
 import { exists, fx, git, gone, has, lacks, runSweep, runSweepFull, squashMerge, worktree } from "../../tests/fixtures/cleanup-sweep.ts"
+import { sweepLine } from "./steps/output.ts"
 
 let dockerState: string
 
@@ -151,6 +154,7 @@ function launchedOnly(name: string, compose?: string): string {
 describe("컨테이너 목록을 읽지 못한 워크트리", () => {
   const APPLY = ["--run", "current", "--apply"]
   const UNREAD = "compose 파일이 있는데 Docker 컨테이너 목록을 읽지 못했다"
+  const CHECK_DOCKER = "Docker 가 켜져 있는지 확인하고 다시 실행한다"
 
   // 공통 도우미는 없는 실행 파일에 실제와 다른 문구를 내므로 실제 답을 직접 준다
   function dockerFails(code: number, stderr: string): void {
@@ -173,7 +177,7 @@ describe("컨테이너 목록을 읽지 못한 워크트리", () => {
       const out = await runSweep(APPLY)
       for (const path of [top, nested, named, prefixed]) {
         exists(path, out)
-        has(out, `남김 ${path}: ${UNREAD}`)
+        has(out, `남김 ${path}: ${UNREAD}. 다음: ${CHECK_DOCKER}\n`)
       }
       gone(plain, out)
       // 컨테이너가 없다고 봤다는 줄은 지우는 워크트리의 정리 바로 앞에만 있다
@@ -190,12 +194,37 @@ describe("컨테이너 목록을 읽지 못한 워크트리", () => {
     fx.git.run = (args, call) => (args.join(" ") === `-C ${unread} ls-files -z` ? { code: 128, stdout: "", stderr: "fatal: index file corrupt\n", timedOut: false } : run(args, call))
     const out = await runSweep(APPLY)
     exists(unread, out)
-    has(out, `남김 ${unread}: Docker 컨테이너 목록을 읽지 못했고 compose 파일이 있는지도 확인하지 못했다 (추적 파일 목록을 읽지 못했다)`)
+    has(out, `남김 ${unread}: Docker 컨테이너 목록을 읽지 못했고 compose 파일이 있는지도 확인하지 못했다 (추적 파일 목록을 읽지 못했다). 다음: ${CHECK_DOCKER}\n`)
     gone(next, out)
   })
 
   test("Docker 목록을 읽었으면 compose 파일이 있어도 정리한다", async () => {
     const path = launchedOnly("readable", "compose.yaml")
     gone(path, await runSweep(APPLY))
+  })
+
+  test("Docker 를 읽지 못해 남긴 줄은 짧은 출력에서도 Docker 를, Orca 나 GitHub 를 읽지 못한 줄은 그 조회를 확인하라고 안내한다", () => {
+    const next = (line: string) => nextAction(line, CLEANUP_NEXT)
+    for (const line of [
+      `남김 /w/a: ${UNREAD}`,
+      "남김 /w/a: Docker 컨테이너 목록을 읽지 못했다 (Error response from daemon: permission denied)",
+      "남김 /w/a: Docker 컨테이너 정보를 읽지 못했다 (종료 코드 1)",
+      "남김 /w/a: Docker /usr/local/bin/docker 를 실행하지 못했다 (spawn docker EACCES)",
+    ]) {
+      assert.equal(next(line), CHECK_DOCKER, line)
+      assert.equal(next(sweepLine(line, { path: null }) ?? ""), CHECK_DOCKER, line)
+    }
+    // 짧은 출력에서는 Docker 라는 낱말이 대상 자리로 옮겨 간다
+    for (const line of [
+      "Docker 정리 건너뜀: 컨테이너 목록을 읽지 못했다 (permission denied)",
+      "Docker 네트워크 남김 web: 목록을 읽지 못했다 (종료 코드 1)",
+      "Docker 인덱스 남김 d1: 지금 Docker 데몬의 ID 를 읽지 못했다",
+    ]) {
+      assert.equal(next(sweepLine(line, { path: null }) ?? ""), CHECK_DOCKER, line)
+    }
+    for (const line of ["남김 /w/docker: 터미널 목록 조회 실패", sweepLine("Docker 정리 건너뜀: worker 목록을 읽지 못해 라벨 회수를 하지 않는다 (orca)", { path: null }) ?? ""]) {
+      assert.equal(next(line), "Orca 와 GitHub 조회가 되는지 확인하고 다시 실행한다", line)
+    }
+    assert.equal(next("남김 /w/a: Docker 컨테이너 web 가 경로를 쓴다"), null)
   })
 })
