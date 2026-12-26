@@ -317,11 +317,19 @@ describe("bash-gate 의 사전 확인", () => {
 
 // 되풀이하면 규칙이 끝나지 않거나 던지던 글. 시간이 길이의 제곱으로 늘거나 겹마다 두 배가 됐다.
 // unit 이 두 칸이면 앞뒤로 겹친다. count 가 없으면 19만 자가 될 때까지 되풀이한다. 20만 자를 넘으면 사전 확인이 읽지 않고 모든 규칙에 넘긴다
-type Long = { unit: string | [string, string]; count?: number } | { each: (i: number) => string; count: number }
+// around 은 되풀이한 글의 앞뒤에 한 번씩 붙인다
+type Long = { unit: string | [string, string]; count?: number; around?: [string, string] } | { each: (i: number) => string; count: number }
 const of = (...units: (string | [string, string])[]): Long[] => units.map((unit) => ({ unit }))
 const NESTED: Long[] = [...of(["$(", ")"], ["( ", " )"]), { unit: ['sh -c "$(', ')"'], count: 40 }]
 const LONG: Record<string, Long[]> = {
-  "block-cross-mac.ts": of("1", "(", "{", "((", ["} ", " "], "$(cat <<A\n"),
+  "block-cross-mac.ts": [
+    ...of("1", "(", "{", "((", ["} ", " "], "$(cat <<A\n"),
+    { each: (i) => (i === 0 ? "nc -" : "N"), count: 190_000 },
+    { each: (i) => (i === 0 ? "nc -" : "N5"), count: 95_000 },
+    { each: (i) => (i === 0 ? "scp a" : "$"), count: 190_000 },
+    // 줄 끝까지 읽는 정규식은 뒤에 줄바꿈이 있으면 글자마다 다시 읽는다
+    ...["curl --resolve 'a:1:", "curl '", "nc '", "ssh '"].map((head): Long => ({ unit: "%", around: [head, "\nx'"] })),
+  ],
   "block-shared-pr-body.ts": [...of("1"), { each: (i) => (i === 0 ? "gh " : "-R=a "), count: 40 }],
   "block-background-wait.ts": [...of("1", '\\"'), { unit: "orchestration check ", count: 30_000 }],
   "block-git-after-cd.ts": [...of("1", "`", "{ ", "if ", "git -c ", "(a);", ["(a ", ")"]), { unit: "case a in ", count: 60_000 }],
@@ -355,12 +363,13 @@ describe("긴 명령에서 규칙이 끝나는 시간", () => {
     if ("each" in long) return Array.from({ length: count ?? 0 }, (_, i) => long.each(i)).join("")
     const [head, tail] = typeof long.unit === "string" ? [long.unit, ""] : long.unit
     const times = count ?? Math.floor(LENGTH / (head.length + tail.length))
-    return `${head.repeat(times)}${tail === "" ? "" : "x"}${tail.repeat(times)}`
+    const [before, after] = long.around ?? ["", ""]
+    return `${before}${head.repeat(times)}${tail === "" ? "" : "x"}${tail.repeat(times)}${after}`
   }
 
   for (const [file, longs] of Object.entries(LONG))
     for (const long of longs)
-      test(`${file}: ${JSON.stringify("each" in long ? long.each(1) : long.unit)} 을 되풀이해도 제한 시간 안에 짧을 때와 같은 판정을 낸다`, async () => {
+      test(`${file}: ${JSON.stringify("each" in long ? long.each(1) : (long.around?.join(String(long.unit)) ?? long.unit))} 을 되풀이해도 제한 시간 안에 짧을 때와 같은 판정을 낸다`, async () => {
         const { deny, pass } = CASES[file]
         let took = 0
         for (const place of [(text: string) => `${pass[0]}; ${text}`, (text: string) => `${text}\n${deny[0]}`]) {

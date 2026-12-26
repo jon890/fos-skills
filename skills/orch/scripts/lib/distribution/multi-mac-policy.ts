@@ -33,6 +33,7 @@
 import { AsyncLocalStorage } from "node:async_hooks"
 import { spawnSync } from "node:child_process"
 import { existsSync, readFileSync } from "node:fs"
+import { isIPv6 } from "node:net"
 import { userInfo } from "node:os"
 import { join } from "node:path"
 import { writeFileAtomic } from "../../../../../modules/kit/atomic-write.ts"
@@ -414,6 +415,9 @@ const RUNNERS: ReadonlyMap<string, Runner> = new Map<string, Runner>([
   ["exec", { short: "a" }],
   ["sudo", { short: "ughpCDRTUrt", long: ["--user", "--group", "--host", "--prompt", "--close-from", "--chdir", "--chroot", "--command-timeout", "--other-user", "--role", "--type"], assigns: true }],
   ["time", { short: "fo", long: ["--format", "--output"] }],
+  ["setsid", {}],
+  ["ionice", { short: "cn", long: ["--class", "--classdata"] }],
+  ["coproc", {}],
 ])
 // 명령 안에서 바꾸면 두 맥 경계가 읽는 대상이나 파일이 바뀌는 변수
 const GUARDED_VARS: ReadonlySet<string> = new Set([
@@ -570,8 +574,8 @@ export function substitutions(text: string, heredoc = false): { text: string; in
   let out = ""
   let i = 0
   let inDouble = heredoc
-  // 열린 `${`. outer 는 들어오기 전의 inDouble, inside 는 들어온 뒤의 inDouble 이다
-  const braces: Array<{ outer: boolean; inside: boolean; pattern: boolean }> = []
+  // 열린 `${`. outer 는 들어오기 전의 inDouble, inside 는 들어온 뒤의 inDouble 이다. wrapped 는 바깥 어딘가에 큰따옴표가 열려 있다는 뜻이다
+  const braces: Array<{ outer: boolean; inside: boolean; pattern: boolean; wrapped: boolean }> = []
   // closingParen 이 한 번 글 끝까지 읽고 못 찾았으면 뒤 치환은 괄호만 센다. 치환마다 끝까지 읽으면 긴 명령에서 훅의 시간 한도를 넘긴다
   let paired = true
   // 역슬래시로 이스케이프한 마지막 글자의 자리. 아직 없으면 어느 글자의 앞도 아닌 -2 다
@@ -580,7 +584,9 @@ export function substitutions(text: string, heredoc = false): { text: string; in
     const c = text[i]
     if (c === "'" && !inDouble) {
       const stop = closeQuote(text, i + 1, afterDollar(text, i, escaped)).end
-      out += text.slice(i, stop)
+      const literal = text.slice(i, stop)
+      // `"${값//'"'/}"` 의 안쪽 큰따옴표는 글자다. 뒤에서 text 를 읽는 mask 가 바깥 따옴표의 끝으로 읽지 않게 다른 글자로 바꾼다
+      out += braces.at(-1)?.wrapped ? literal.replaceAll('"', "_") : literal
       i = stop
       continue
     }
@@ -605,10 +611,16 @@ export function substitutions(text: string, heredoc = false): { text: string; in
       continue
     }
     const brace = braces.at(-1)
-    if (c === '"' && (!heredoc || brace?.pattern)) inDouble = !inDouble
-    else if (c === "$" && text[i + 1] === "{") {
+    if (c === '"' && (!heredoc || brace?.pattern)) {
+      inDouble = !inDouble
+      if (brace?.pattern && brace.wrapped) {
+        out += "_"
+        i++
+        continue
+      }
+    } else if (c === "$" && text[i + 1] === "{") {
       const pattern = isPattern(text, i + 1)
-      braces.push({ outer: inDouble, inside: !pattern && inDouble, pattern })
+      braces.push({ outer: inDouble, inside: !pattern && inDouble, pattern, wrapped: inDouble || brace?.wrapped === true })
       inDouble = !pattern && inDouble
     } else if (c === "}" && brace?.inside === inDouble) {
       inDouble = brace.outer
@@ -673,15 +685,10 @@ const REDIRECT_WORD = /^(\d*(?:<<<|<<-|<<|<>|&>>|>>&|&>|[<>]&|>\||>>?|<))(.*)$/
 // shell-text.ts mask 가 `&` 를 연산자로 나누지 않으려고 지우는 리다이렉트와 같다. fd 복제(2>&1)는 여기서 파일 이름이 없다.
 const MASKED_REDIRECT = /(?:\d*>&\d*-?|&>>?|<&\d*-?)/y
 
-// 따옴표가 연산자 뒤에만 있으면(`>"$파일"`) 리다이렉트다. 낱말 전체가 따옴표면(`'>'`) 글자 인자다.
+// 연산자가 따옴표 밖에 있으면(`>"$파일"`, `>$폴더"/파일"`) 리다이렉트이고 대상은 낱말의 끝까지다. 낱말 전체가 따옴표면(`'>'`) 글자 인자다.
 function redirectOf(w: Word): { rest: string } | null {
   if (w.quoted) {
-    const plain = w.plain ?? 0
-    if (plain === 0) return null
-    const head = w.text.slice(0, plain)
-    const matched = REDIRECT_WORD.exec(head)
-    if (!matched || matched[1] !== head || matched[2] !== "") return null
-    return { rest: "attached" }
+    return REDIRECT_WORD.test(w.text.slice(0, w.plain ?? 0)) ? { rest: "attached" } : null
   }
   const matched = REDIRECT_WORD.exec(w.text)
   return matched ? { rest: matched[2] } : null
@@ -1031,7 +1038,7 @@ function* findingsOf(command: string, known: Findings, depth: number): Generator
     }
     // ssh <목적지> orca ... 는 목적지에서 orca 를 실행한다. 원격 셸이 orca 보다 앞이면 목적지를 먼저 검사하고,
     // 뒤의 orca 인자도 같은 규칙으로 판정한다(상대가 아닌 서버로 가는 원격 호출도 닫힌 쪽으로 둔다)
-    if (remoteAt >= 0 && (at < 0 || remoteAt < at)) yield { kind: "remote-shell", program: basename(words[remoteAt].text), argv: words.slice(remoteAt + 1) }
+    if (remoteAt >= 0 && (at < 0 || remoteAt < at)) yield { kind: "remote-shell", program: basename(words[remoteAt].text), argv: withoutRedirects(words.slice(remoteAt + 1)) }
     if (at >= 0) {
       // env X=Y orca 처럼 앞에 둔 대입도 orca 의 환경이다
       for (let i = head; i < at; i++) {
@@ -1061,111 +1068,248 @@ function* findingsOf(command: string, known: Findings, depth: number): Generator
 export const DYNAMIC_TARGET = "<변수>"
 // ssh 류의 목적지를 주소(URL)로 적은 꼴(ssh://[user@]host[:port][/경로])의 앞부분. 호스트는 그 뒤부터 첫 `/` 앞까지에 있다
 const SSH_URL = /^(?:ssh|scp|sftp|rsync):\/\//i
-const SSH_VALUE_OPTS = new Set(["-b", "-c", "-D", "-E", "-e", "-F", "-I", "-i", "-J", "-L", "-l", "-m", "-O", "-o", "-p", "-P", "-Q", "-R", "-S", "-W", "-w"])
 
-function dynamicDestination(program: string, argv: Word[]): boolean {
-  if (program === "curl" || program === "wget") {
-    return argv.some((w) => w.dynamic && /^(?:[a-z]+:\/\/)?[^/\s]*\$/i.test(w.text) && (w.text.includes("://") || /^\$\{?\w+\}?$/.test(w.text)))
-  }
+// 원격 셸마다 값을 받는 옵션. 여기 없는 옵션은 값이 없다고 읽는다.
+//   short  값을 받는 한 글자 옵션. 묶어 쓴 옵션(-vp 22)은 값을 받는 글자가 나올 때까지 읽고, 남은 글자가 없으면 다음 낱말이 값이다
+//   number 뒤의 글이 숫자나 변수일 때만 값으로 읽는 한 글자 옵션
+//   long   값을 받는 긴 옵션. `=` 로 잇지 않았으면 다음 낱말이 값이다. all 은 모든 긴 옵션이 값을 받는다고 읽는다
+// 한 프로그램에 줄이 여럿이면 줄마다 따로 읽어 하나라도 상대에 닿으면 막는다. 운영체제마다 값을 받는 글자가 달라도 접속할 곳을 놓치지 않게 하려는 것이다
+type RemoteOptions = { short: string; number?: string; long?: ReadonlySet<string> | "all" }
+const optionNames = (list: string): ReadonlySet<string> => new Set(list.trim().split(/\s+/))
+const NC_LINUX = "IiMmOPpqsTVWwXx"
+const NC_MACOS = "bGHIiJKLpswXx"
+const REMOTE_OPTIONS_TAKING_VALUE: Readonly<Record<string, readonly RemoteOptions[]>> = {
+  // 출처: OpenSSH 9.6p1 의 ssh(1), scp(1), sftp(1) SYNOPSIS. macOS 도 OpenSSH 를 쓴다
+  ssh: [{ short: "BbcDEeFIiJLlmOoPpQRSWw" }],
+  scp: [{ short: "cDFiJloPSX" }],
+  sftp: [{ short: "BbcDFiJloPRSsX" }],
+  // 출처: rsync 3.2 의 rsync(1) OPTION SUMMARY. macOS 의 openrsync(1) 에서 확인한 -e, -B, -f 도 값을 받는다
+  rsync: [
+    {
+      short: "BefMT@",
+      long: optionNames(`--info --debug --stderr --backup-dir --suffix --confine-root --chmod --checksum-choice --cc --block-size --rsh --rsync-path --max-delete --max-size --min-size
+        --max-alloc --partial-dir --usermap --groupmap --chown --timeout --contimeout --modify-window --temp-dir --compare-dest --copy-dest --link-dest --compress-choice --zc
+        --compress-level --zl --skip-compress --filter --exclude --exclude-from --include --include-from --files-from --copy-as --address --port --sockopts --outbuf --remote-option
+        --out-format --log-file --log-file-format --password-file --early-input --bwlimit --stop-after --stop-at --write-batch --only-write-batch --read-batch --protocol --iconv
+        --checksum-seed --config --dparam`),
+    },
+  ],
+  // 출처: 리눅스는 netcat-openbsd 1.226 의 nc(1), macOS 는 Apple 의 nc(1) 과 `nc -h`. 한쪽에만 있는 글자는 다른 쪽에서도 값을 받는다고 읽고,
+  // 양쪽의 뜻이 다른 글자(-b, -M, -m, -O, -c, -o)는 갈라 읽는다. -c, -e, -g, -o 는 netcat-traditional 의 옵션이다.
+  // macOS 의 -N 은 횟수를 받고 리눅스의 -N 은 값이 없다. `nc -N 호스트 $PORT` 의 포트를 목적지로 읽지 않게 숫자일 때만 값으로 읽는다
+  nc: [{ short: `${NC_LINUX}cegoGHJKL` }, { short: `${NC_MACOS}PqTVWeg`, number: "N" }, { short: `${NC_MACOS}PqTVWeg`, number: "N", long: "all" }],
+  // 출처: mosh 1.4.0 의 mosh(1)
+  mosh: [{ short: "p", long: optionNames("--client --server --ssh --predict --port --family --bind-server --experimental-remote-ip") }],
+  // 출처: GNU inetutils 2.5 의 `telnet --help` 와 BSD 의 telnet(1)
+  telnet: [{ short: "beklnPSsX", long: optionNames("--bind --escape --user --trace --disable-auth --realm") }],
+  // 출처: `curl --help all`(8.5.0)
+  curl: [
+    {
+      short: "AbCcDdEeFHKmoPQrTtUuwXxYyz",
+      long: optionNames(`--abstract-unix-socket --alt-svc --aws-sigv4 --cacert --capath --cert --cert-type --ciphers --config --connect-timeout --connect-to --continue-at --cookie --cookie-jar
+        --create-file-mode --crlfile --curves --data --data-ascii --data-binary --data-raw --data-urlencode --delegation --dns-interface --dns-ipv4-addr --dns-ipv6-addr --dns-servers
+        --doh-url --dump-header --egd-file --engine --etag-compare --etag-save --expect100-timeout --form --form-string --ftp-account --ftp-alternative-to-user --ftp-method --ftp-port
+        --ftp-ssl-ccc-mode --happy-eyeballs-timeout-ms --header --hostpubmd5 --hostpubsha256 --hsts --interface --ipfs-gateway --json --keepalive-time --key --key-type --krb --libcurl
+        --limit-rate --local-port --login-options --mail-auth --mail-from --mail-rcpt --max-filesize --max-redirs --max-time --netrc-file --noproxy --oauth2-bearer --output --output-dir
+        --parallel-max --pass --pinnedpubkey --preproxy --proto --proto-default --proto-redir --proxy --proxy-cacert --proxy-capath --proxy-cert --proxy-cert-type --proxy-ciphers
+        --proxy-crlfile --proxy-header --proxy-key --proxy-key-type --proxy-pass --proxy-pinnedpubkey --proxy-service-name --proxy-tls13-ciphers --proxy-tlsauthtype --proxy-tlspassword
+        --proxy-tlsuser --proxy-user --proxy1.0 --pubkey --quote --random-file --range --rate --referer --request --request-target --resolve --retry --retry-delay --retry-max-time
+        --sasl-authzid --service-name --socks4 --socks4a --socks5 --socks5-gssapi-service --socks5-hostname --speed-limit --speed-time --stderr --telnet-option --tftp-blksize --time-cond
+        --tls-max --tls13-ciphers --tlsauthtype --tlspassword --tlsuser --trace --trace-ascii --trace-config --unix-socket --upload-file --url --url-query --user --user-agent --variable
+        --write-out`),
+    },
+  ],
+  // 출처: `wget --help`(1.21.4). --backups, --report-speed, --restrict-file-names 는 `=` 로 붙인 값만 받아 넣지 않는다
+  wget: [
+    {
+      short: "AaBDeIilOoPQRTtUwX",
+      long: optionNames(`--execute --output-file --append-output --input-file --base --config --rejected-log --tries --retry-on-http-error --output-document --start-pos --progress
+        --timeout --dns-timeout --connect-timeout --read-timeout --wait --waitretry --quota --bind-address --limit-rate --prefer-family --user --password --use-askpass
+        --local-encoding --remote-encoding --directory-prefix --cut-dirs --http-user --http-password --default-page --header --compression --max-redirect --proxy-user --proxy-password
+        --referer --user-agent --load-cookies --save-cookies --post-data --post-file --method --body-data --body-file --secure-protocol --certificate --certificate-type --private-key
+        --private-key-type --ca-certificate --ca-directory --crl-file --pinnedpubkey --random-file --ciphers --hsts-file --ftp-user --ftp-password --warc-file --warc-header
+        --warc-max-size --warc-dedup --warc-tempdir --level --accept --reject --accept-regex --reject-regex --regex-type --domains --exclude-domains --follow-tags --ignore-tags
+        --include-directories --exclude-directories`),
+    },
+  ],
+}
+// 접속할 주소를 값으로 받는 옵션. nc 의 -x 는 프록시, -g 는 거쳐 가는 주소다
+const ADDRESS_OPTIONS: Readonly<Record<string, ReadonlySet<string>>> = {
+  curl: optionNames("--url -x --proxy --preproxy --proxy1.0 --socks4 --socks4a --socks5 --socks5-hostname --doh-url --dns-servers --ipfs-gateway"),
+  wget: optionNames("-i --input-file -B --base"),
+  nc: optionNames("-x -g"),
+}
+// 값의 일부가 접속할 곳을 정하는 옵션. 값이 변수 하나뿐이면 무엇이 들었는지 몰라 막는다. rsync -e 는 값이 변수여도 전부터 막지 않아 넣지 않는다
+const TARGET_OPTIONS: Readonly<Record<string, ReadonlySet<string>>> = {
+  curl: optionNames("--connect-to --resolve"),
+  wget: optionNames("-i --input-file -e --execute"),
+  mosh: optionNames("--ssh"),
+  rsync: optionNames("--rsh"),
+}
+const SOLE_VARIABLE = /^\$\{?\w+\}?$/
+
+// given 은 명령에 적은 꼴이다. 묶어 썼으면 그 옵션만 떼어 낸 꼴이다
+type RemoteOption = { name: string; value: Word; given: string[] }
+type RemoteArgs = { options: RemoteOption[]; operands: Word[] }
+
+// 원격 셸의 인자를 값을 받은 옵션과 피연산자로 나눈다. ssh 는 목적지 뒤의 옵션까지 읽고, 그다음 피연산자부터는 원격 명령이라 읽지 않는다
+const ATTACHED_NUMBER = /\d*(?:$|\$)/y
+function readArgs(program: string, argv: Word[], { short, number, long }: RemoteOptions): RemoteArgs {
+  const options: RemoteOption[] = []
   const operands: Word[] = []
   for (let i = 0; i < argv.length; i++) {
-    const t = argv[i].text
-    if (t.startsWith("-")) {
-      if (SSH_VALUE_OPTS.has(t)) i++
-      continue
+    const { text, dynamic } = argv[i]
+    if (text === "--" && program !== "ssh") {
+      operands.push(...argv.slice(i + 1))
+      break
     }
-    operands.push(argv[i])
+    if (!text.startsWith("-") || text === "-") {
+      if (program === "ssh" && operands.length > 0) break
+      operands.push(argv[i])
+    } else if (text.startsWith("--")) {
+      const eq = text.indexOf("=")
+      if (eq > 0) options.push({ name: text.slice(0, eq), value: { text: text.slice(eq + 1), dynamic }, given: [text] })
+      else if ((long === "all" || long?.has(text)) && i + 1 < argv.length) options.push({ name: text, value: argv[++i], given: [text, argv[i].text] })
+    } else {
+      // 변수가 섞인 묶음(-$X)은 변수 뒤의 글자를 옵션으로 읽지 않는다
+      // 붙여 쓴 값은 옵션 글자 바로 뒤에서만 맞춘다. 글자마다 남은 글을 다시 읽으면 긴 묶음에서 훅의 시간 한도를 넘긴다
+      const numberAt = (at: number) => {
+        if (at === text.length) return /^\d+$|\$/.test(argv[i + 1]?.text ?? "")
+        ATTACHED_NUMBER.lastIndex = at
+        return ATTACHED_NUMBER.test(text)
+      }
+      const takesValue = (at: number) => short.includes(text[at]) || (number?.includes(text[at]) && numberAt(at + 1))
+      let k = 1
+      while (k < text.length && !takesValue(k) && text[k] !== "$") k++
+      // nc -l 은 접속하지 않고 이 컴퓨터에서 연결을 기다린다. 뒤의 낱말은 기다릴 주소와 포트다
+      if (program === "nc" && text.slice(1, k).includes("l")) return { options, operands: [] }
+      if (k === text.length || text[k] === "$") continue
+      const name = `-${text[k]}`
+      const rest = text.slice(k + 1)
+      if (rest !== "") options.push({ name, value: { text: rest, dynamic }, given: [name + rest] })
+      else if (i + 1 < argv.length) options.push({ name, value: argv[++i], given: [name, argv[i].text] })
+    }
   }
+  return { options, operands }
+}
+
+const readings = (program: string, argv: Word[]): RemoteArgs[] => (REMOTE_OPTIONS_TAKING_VALUE[program] ?? [{ short: "" }]).map((rule) => readArgs(program, argv, rule))
+
+// [user@]host[:port] 의 host. 대괄호 없이 적은 IPv6 주소는 콜론에서 자르지 않는다
+function hostOf(address: string): string {
+  const host = address.replace(/^.*@/s, "")
+  const bracketed = /^\[([^\]]*)\]/.exec(host)
+  if (bracketed) return bracketed[1]
+  return isIPv6(host) ? host : host.split(":")[0]
+}
+
+// 같은 IPv6 주소를 줄여 적은 꼴과 풀어 적은 꼴이 같아지게 한다
+function sameHost(host: string): string {
+  const lower = host.toLowerCase().replace(/^\[(.*)\]$/, "$1")
+  const address = lower.replace(/%.*$/s, "")
+  return isIPv6(address) ? new URL(`http://[${address}]/`).hostname.slice(1, -1) : lower
+}
+
+const isWeb = (program: string) => program === "curl" || program === "wget"
+
+// 주소의 호스트 자리에 적힌 글. 변수 펼침(`${값:-글}`)은 안의 글자를 가르지 않게 변수 이름 하나로 줄인다
+const webHost = (text: string) =>
+  hostOf(
+    text
+      .replace(/\$\{[^}]*\}?/g, "$V")
+      .replace(/^[a-z][a-z\d+.-]*:\/\//i, "")
+      .split(/[/?#\\]/)[0],
+  )
+// 옵션과 주소 여럿으로 펼쳐지는 낱말(`"${ARGS[@]}"`, `"$@"`, `${값:+-v}`). 주소를 변수로 적은 것이 아니라 막지 않는다
+const EXPANDED_ARGS = /^\$(?:[@*]$|\{\w+(?:\[[@*]\]|:?\+))/
+
+// 옵션의 값으로 적은 주소. wget -i 의 값은 파일 이름일 수도 있어, 변수가 들었으면 `://` 가 있을 때만 주소로 본다
+const optionAddresses = (program: string, { options }: RemoteArgs): Word[] =>
+  options.filter(({ name, value }) => ADDRESS_OPTIONS[program]?.has(name) && !(/^(?:-i|--input-file)$/.test(name) && value.dynamic && !value.text.includes("://"))).map((o) => o.value)
+
+// curl --connect-to 이름:포트:주소:포트 와 --resolve 이름:포트:주소[,주소] 의 주소. 앞의 두 칸은 바꾸기 전의 이름과 포트다
+const mappedHosts = (program: string, { options }: RemoteArgs): string[] =>
+  options.flatMap(({ name, value }) => {
+    if (program !== "curl" || !(name === "--connect-to" || name === "--resolve")) return []
+    const mapped = /^[+-]?(?:\[[^\]]*\]|[^:]*):[^:]*:(.*)$/s.exec(value.text.replace(/\$\{[^}]*\}?/g, "$V"))
+    return mapped ? mapped[1].split(",").map(hostOf) : []
+  })
+
+// 호스트 자리가 변수인 주소
+const dynamicAddress = (w: Word) => w.dynamic && webHost(w.text).includes("$") && (w.text.includes("://") || !EXPANDED_ARGS.test(w.text))
+
+function dynamicDestination(program: string, args: RemoteArgs): boolean {
+  if (args.options.some(({ name, value }) => TARGET_OPTIONS[program]?.has(name) && value.dynamic && SOLE_VARIABLE.test(value.text))) return true
+  if (optionAddresses(program, args).some(dynamicAddress)) return true
+  if (isWeb(program)) return args.operands.some(dynamicAddress)
+  const { operands } = args
   if (program === "scp" || program === "rsync" || program === "sftp") {
-    return operands.some((w) => w.dynamic && (w.text.startsWith("$") || /\$[^:]*:/.test(w.text) || (SSH_URL.test(w.text) && w.text.replace(SSH_URL, "").split("/")[0].includes("$"))))
+    // 변수 뒤에 `:` 가 있으면 호스트 자리의 변수일 수 있다
+    const beforeColon = (s: string) => s.includes("$") && s.indexOf("$") < s.lastIndexOf(":")
+    return operands.some((w) => w.dynamic && (w.text.startsWith("$") || beforeColon(w.text) || (SSH_URL.test(w.text) && w.text.replace(SSH_URL, "").split("/")[0].includes("$"))))
   }
   return operands.length > 0 && operands[0].dynamic
 }
 
 // ssh 옵션이 실제 접속 호스트를 바꾸는 자리(-o HostName=, -o ProxyJump=, -o ProxyCommand=, -J)의 값들. 값이 변수면 DYNAMIC_TARGET
 const HOST_OPTIONS = /^(hostname|proxyjump|proxycommand|hostkeyalias)\s*[= ]\s*(.*)$/is
-function optionHosts(argv: Word[]): string[] {
+function optionHosts(options: RemoteOption[]): string[] {
   const out: string[] = []
-  for (let i = 0; i < argv.length; i++) {
-    const t = argv[i].text
-    let value: Word | undefined
-    let jump = false
-    if (t === "-o" || t === "-J") {
-      value = argv[++i]
-      jump = t === "-J"
-    } else if (t.startsWith("-o") && t.length > 2) value = { text: t.slice(2), dynamic: argv[i].dynamic }
-    else if (t.startsWith("-J") && t.length > 2) {
-      value = { text: t.slice(2), dynamic: argv[i].dynamic }
-      jump = true
-    }
-    if (!value) continue
-    const m = jump ? ["", "proxyjump", value.text] : HOST_OPTIONS.exec(value.text)
+  for (const { name, value } of options) {
+    const m = name === "-J" ? ["", "proxyjump", value.text] : name === "-o" ? HOST_OPTIONS.exec(value.text) : null
     if (!m) continue
     if (value.dynamic) out.push(DYNAMIC_TARGET)
     // ProxyCommand 는 명령 글이라 낱말마다 본다. 그 밖은 쉼표로 이은 [user@]host[:port] 목록이다
     const parts = m[1].toLowerCase() === "proxycommand" ? m[2].split(/\s+/) : m[2].split(",")
-    for (const part of parts)
-      out.push(
-        part
-          .replace(SSH_URL, "")
-          .replace(/^[^@]*@/, "")
-          .replace(/:\d+$/, "")
-          .replace(/^\[|\]$/g, ""),
-      )
+    for (const part of parts) out.push(hostOf(part.replace(SSH_URL, "")))
   }
   return out
 }
 
 // 원격 셸 인자를 옵션(-F, -o, -J 처럼 ssh 설정을 바꾸는 것)과 접속 목적지 호스트로 나눈다.
-//   ssh, sftp, mosh, nc, telnet  옵션 값을 건너뛴 첫 피연산자가 목적지다. 그 뒤는 원격 명령과 인자라 보지 않는다
+//   ssh, sftp, mosh, nc, telnet  옵션 값을 건너뛴 첫 피연산자가 목적지다. 그 뒤는 원격 명령과 인자라 보지 않는다. nc 는 프록시도 본다
 //                                ssh://host/경로 꼴이면 그 호스트다
 //   scp, rsync                   host:경로 꼴과 scp://host/경로 꼴의 피연산자마다 host 가 목적지다
-//   curl, wget                   URL 꼴 낱말의 호스트가 목적지다
+//   curl, wget                   피연산자와 주소를 받는 옵션(ADDRESS_OPTIONS)의 값에서 호스트가 목적지다
 const SSH_CONFIG_OPTS = new Set(["-F", "-o", "-J"])
+const SSH_CLIENTS = new Set(["ssh", "scp", "sftp"])
 export function destinations(program: string, argv: Word[]): { hosts: string[]; sshArgs: string[] } {
-  const hosts: string[] = []
-  const sshArgs: string[] = []
-  const operands: string[] = []
-  const stripUser = (s: string) => s.replace(/^[^@]*@/, "").replace(/^\[|\]$/g, "")
-  if (program === "curl" || program === "wget") {
-    for (const w of argv) {
-      if (w.text.startsWith("-") || /\s/.test(w.text)) continue
+  const read = readings(program, argv)
+  return {
+    hosts: [...new Set(read.flatMap((args) => hostsOf(program, args)))],
+    sshArgs: SSH_CLIENTS.has(program) ? read.flatMap(({ options }) => options.filter((o) => SSH_CONFIG_OPTS.has(o.name)).flatMap((o) => o.given)) : [],
+  }
+}
+
+function hostsOf(program: string, args: RemoteArgs): string[] {
+  if (isWeb(program)) {
+    const hosts = [...args.operands, ...optionAddresses(program, args)].map(({ text }) => {
       try {
-        hosts.push(new URL(w.text.includes("://") ? w.text : `http://${w.text}`).hostname)
+        // 숫자로 적은 IPv4 주소도 점으로 나눈 꼴이 된다
+        return new URL(text.includes("://") ? text : `http://${text}`).hostname
       } catch {
-        // URL 이 아니다
+        // 포트가 변수면 URL 로 읽지 못한다
+        return webHost(text)
       }
-    }
-    return { hosts, sshArgs }
+    })
+    return [...hosts, ...mappedHosts(program, args)]
   }
-  for (let i = 0; i < argv.length; i++) {
-    const t = argv[i].text
-    if (t.startsWith("-")) {
-      if (SSH_CONFIG_OPTS.has(t) && i + 1 < argv.length) sshArgs.push(t, argv[i + 1].text)
-      else if (/^-[FoJ]./.test(t)) sshArgs.push(t)
-      if ((SSH_VALUE_OPTS.has(t) || t === "-P") && i + 1 < argv.length) i++
-      continue
-    }
-    operands.push(t)
+  // `호스트:경로` 의 호스트. 경로에도 `@` 와 `:` 가 올 수 있어 먼저 떼어 낸다. 경로만 적었으면 null 이다
+  const remoteHost = (s: string) => {
+    const m = /^((?:[^/:[\]]*@)?\[[^\]/]*\]|[^/:]+):/.exec(s)
+    return m ? hostOf(m[1]) : null
   }
-  const urlHost = (s: string) =>
-    SSH_URL.test(s)
-      ? s
-          .replace(SSH_URL, "")
-          .split("/")[0]
-          .replace(/^[^@]*@/, "")
-          .replace(/:\d*$/, "")
-          .replace(/^\[|\]$/g, "")
-      : null
+  const urlHost = (s: string) => (SSH_URL.test(s) ? hostOf(s.replace(SSH_URL, "").split("/")[0]) : null)
+  const operands = args.operands.map((w) => w.text)
   if (program === "scp" || program === "rsync") {
-    for (const op of operands) {
-      const host = urlHost(op)
-      const m = /^([^/:]+):/.exec(op)
-      if (host !== null) hosts.push(host)
-      else if (m) hosts.push(stripUser(m[1]))
-    }
-  } else if (operands.length > 0) hosts.push(urlHost(operands[0]) ?? stripUser(operands[0].split(":")[0]))
-  return { hosts, sshArgs }
+    return operands.flatMap((op) => urlHost(op) ?? remoteHost(op) ?? [])
+  }
+  const target = operands.slice(0, 1).map((op) => {
+    // 대괄호 없이 적은 IPv6 주소의 콜론은 경로의 앞이 아니다
+    const path = program === "sftp" && !isIPv6(op.replace(/^[^/:]*@/, ""))
+    return urlHost(op) ?? (path ? remoteHost(op) : null) ?? hostOf(op)
+  })
+  return [...target, ...optionAddresses(program, args).map((w) => webHost(w.text))]
 }
 
 // ssh 설정(Host 별칭, HostName, ProxyJump)과 명령의 -F, -o, -J 를 거친 실제 접속 호스트를 `ssh -G` 로 읽는다. 접속은 하지 않는다.
@@ -1180,7 +1324,7 @@ export function sshResolved(sshArgs: string[], host: string, timeout = 3_000): s
     return rest
       .join(" ")
       .split(",")
-      .map((h) => h.replace(/^[^@]*@/, "").replace(/:\d+$/, ""))
+      .map((h) => hostOf(h.replace(SSH_URL, "")))
   })
 }
 
@@ -1188,14 +1332,14 @@ const SSH_FAMILY = new Set(["ssh", "scp", "sftp", "mosh", "rsync"])
 
 export function remoteShellTarget(argv: Word[], policy: Loaded<MachinePolicy>, program = "ssh", resolve: (sshArgs: string[], host: string) => string[] = sshResolved): string | null {
   if (!policy.ok) return null
-  if (dynamicDestination(program, argv)) return DYNAMIC_TARGET
-  const marks = new Set(policy.value.peers.flatMap((p) => [p.id, ...p.names, ...p.addresses]).map((s) => s.toLowerCase()))
-  const viaOptions = SSH_FAMILY.has(program) ? optionHosts(argv) : []
+  const read = readings(program, argv)
+  if (read.some((args) => dynamicDestination(program, args))) return DYNAMIC_TARGET
+  const marks = new Set(policy.value.peers.flatMap((p) => [p.id, ...p.names, ...p.addresses]).map(sameHost))
+  const viaOptions = SSH_CLIENTS.has(program) ? read.flatMap(({ options }) => optionHosts(options)) : []
   if (viaOptions.includes(DYNAMIC_TARGET)) return DYNAMIC_TARGET
   const { hosts, sshArgs } = destinations(program, argv)
   const resolved = SSH_FAMILY.has(program) ? hosts.flatMap((host) => resolve(sshArgs, host)) : []
-  for (const host of [...viaOptions, ...hosts, ...resolved]) if (marks.has(host.toLowerCase())) return host.toLowerCase()
-  return null
+  return [...viaOptions, ...hosts, ...resolved].map(sameHost).find((host) => marks.has(host)) ?? null
 }
 
 // ssh -G 를 한 명령에서 부를 수 있는 시간의 합. 넘기면 조회에 실패했을 때처럼 풀지 못한 이름으로 둔다
