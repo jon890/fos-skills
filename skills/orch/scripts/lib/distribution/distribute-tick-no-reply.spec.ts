@@ -5,8 +5,8 @@ import { writeFileSync } from "node:fs"
 import { join } from "node:path"
 import { describe, test } from "node:test"
 import { putRecord, request } from "../../../tests/fixtures/verification-events.ts"
-import { B, box, enqueue, handoff, items, kinds, MIN, setItems, syncB, T0, tick, world, type World } from "../../../tests/helpers/distribute-tick-world.ts"
-import { readRecords } from "./handoff-records.ts"
+import { B, box, enqueue, handoff, items, kinds, MIN, onMac, setItems, syncB, T0, tick, world, type World } from "../../../tests/helpers/distribute-tick-world.ts"
+import { readRecords, writeRecord } from "./handoff-records.ts"
 
 // 항목의 worker 줄 브랜치에 검증을 맡겨 둔다. 항목에 브랜치를 적으면 push 한 브랜치가 필요하다
 function verified(): World {
@@ -39,6 +39,17 @@ describe("검증 기록을 넣은 인계의 회신 없음", () => {
     assert.deepEqual(kinds(await tick(w.a, minute(record(w).sentAt) + 30)), ["HANDOFF-NO-REPLY"])
   })
 
+  test("회신이 없는 인계가 여럿이면 30분이 지난 것만 알린다", async () => {
+    const w = verified()
+    await direct(w)
+    const first = record(w)
+    const late = { ...first, id: "ho-20260101000000-late", item: "feat-late", sentAt: new Date(Date.parse(first.sentAt!) + 10 * MIN).toISOString() }
+    await onMac(w.a, () => writeRecord(w.a.repo, late))
+    const at = minute(first.sentAt)
+    const told = async (minutes: number) => (await tick(w.a, at + minutes)).notices.map((n) => `${n.kind} ${n.text.split(" ")[0]}`)
+    assert.deepEqual([await told(30), await told(40)], [["HANDOFF-NO-REPLY feat-a"], ["HANDOFF-NO-REPLY feat-late"]])
+  })
+
   test("회신을 받았으면 알리지 않는다", async () => {
     const w = verified()
     await direct(w)
@@ -63,7 +74,7 @@ describe("검증 기록을 넣은 인계의 회신 없음", () => {
     enqueue(w.a, "w1", "feat-a")
     await tick(w.a, 10, { FAKE_ORCA_FAIL: "1" })
     const at = minute(record(w).recordedAt)
-    await tick(w.a, at + 30, { FAKE_ORCA_FAIL: "1" })
+    assert.match((await tick(w.a, at + 30, { FAKE_ORCA_FAIL: "1" })).notices[0].text, / 다시 보내지 못했다: /)
     assert.equal(record(w).sentAt, undefined)
     assert.deepEqual(kinds(await tick(w.a, at + 61)), ["HANDOFF-NO-REPLY"])
   })

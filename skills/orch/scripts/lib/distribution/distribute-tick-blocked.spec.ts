@@ -1,12 +1,45 @@
 // 분배가 상한, 동시 예약, 장부 잠금, 넘길 수 없는 기능, 커밋하지 않은 변경 때문에 넘기지 않거나 기다리는 경우를 본다. 준비 도구는 distribute-tick-world.ts 에 있다.
 
 import assert from "node:assert/strict"
-import { mkdirSync, utimesSync, writeFileSync } from "node:fs"
+import { mkdirSync, rmSync, utimesSync, writeFileSync } from "node:fs"
 import { join } from "node:path"
 import { describe, test } from "node:test"
 import { claimMarker, ISSUE, KEY } from "../../../tests/helpers/claims-fixture.ts"
-import { B, MIN, T0, handoff, reserve, world, gitA, tick, waitFile, waits, enqueue, items, setItems, box, patchGh, ledger, kinds } from "../../../tests/helpers/distribute-tick-world.ts"
+import {
+  A,
+  B,
+  MIN,
+  T0,
+  ghState,
+  handoff,
+  onMac,
+  reserve,
+  world,
+  gitA,
+  tick,
+  waitFile,
+  waits,
+  enqueue,
+  items,
+  setItems,
+  box,
+  patchGh,
+  ledger,
+  kinds,
+} from "../../../tests/helpers/distribute-tick-world.ts"
 import type { World } from "../../../tests/helpers/distribute-tick-world.ts"
+import { github, withGitHub } from "../github/port.ts"
+import { closeLedgerRows, reserveInstance } from "./distribute.ts"
+import { acquireQueueLock, releaseQueueLock } from "../queue/queue-lock.ts"
+import { editLedger, endByHandoff } from "./handoff-ledger.ts"
+import { readRecords, writeRecord, type HandoffRecord } from "./handoff-records.ts"
+
+// 그 글이 든 git 명령만 실패하는 맥 A 의 git
+function failingGit(w: World, failing: string): World["a"]["git"] {
+  const real = w.a.git
+  const run: typeof real.run = (args, call) => (args.join(" ").includes(failing) ? { code: 128, stdout: "", stderr: "fatal: 읽지 못했다\n", timedOut: false } : real.run(args, call))
+  return Object.assign(Object.create(real) as typeof real, { run, exec: run })
+}
 
 describe("기다린 기능을 다른 인스턴스로 넘긴다", () => {
   test("인스턴스가 상한에 차면 넘기지 않고 기다리다가, 넘긴 기능의 이슈가 닫히면 다음 기능을 넘긴다", async () => {
@@ -65,6 +98,123 @@ describe("기다린 기능을 다른 인스턴스로 넘긴다", () => {
       [
         ["other-a", null],
         ["other-b", null],
+      ],
+    )
+  })
+
+  test("이 저장소의 장부 줄은 인계 기록이 없거나 보낸 뒤 되돌아왔을 때 끝내고, 인계가 없는 오래된 예약은 지운다", async () => {
+    const w = world()
+    const sent = await handoff(w.a, "feat-a", "--on", B.environment, "--summary", "넘긴다.")
+    assert.equal(sent.status, 0, sent.stdout + sent.stderr)
+    const [base] = readRecords(w.a.repo)
+    const at = (minutes: number) => new Date(T0 + minutes * MIN).toISOString()
+    // 줄마다 이슈를 따로 둔다. 줄은 0 분에 적었다
+    type Back = { returned?: boolean; issue?: number; minutes?: number; role?: "send" }
+    const cases: Array<[string, { record: boolean; back?: Back }, string | null]> = [
+      ["기록이 사라진 인계", { record: false }, "record-gone"],
+      ["아직 돌아오지 않은 인계", { record: true }, null],
+      ["되돌아온 인계", { record: true, back: {} }, "returned"],
+      ["넘기기 전에 되돌아왔던 인계", { record: true, back: { minutes: -5 } }, null],
+      ["다른 이슈가 되돌아온 인계", { record: true, back: { issue: 9000 } }, null],
+      ["넘겨받기만 한 이슈의 인계", { record: true, back: { returned: undefined } }, null],
+      ["다시 넘긴 기록만 있는 인계", { record: true, back: { role: "send" } }, null],
+    ]
+    const id = (kind: string, n: number) => `ho-20260101000000-${kind}${n}`
+    const url = (n: number) => ISSUE.replace(/7$/, String(n))
+    const reserved: Array<[string, Partial<HandoffRecord> | null, number, boolean]> = [
+      ["보내는 중인 인계가 있는 예약", { state: "recorded" }, 0, true],
+      ["앞 인계가 끝난 예약", { state: "done" }, 0, false],
+      ["받은 기록만 있는 예약", { role: "receive" }, 0, false],
+      ["10분이 되지 않은 예약", null, 0.01, true],
+      ["10분이 된 예약", null, 0, false],
+    ]
+    await onMac(w.a, () => {
+      cases.forEach(([name, { record, back }], n) => {
+        const row = { ...base, item: name, issue: url(500 + n), auto: undefined }
+        if (record) writeRecord(w.a.repo, { ...row, id: id("s", n), recordedAt: at(0) })
+        if (back) writeRecord(w.a.repo, { ...row, id: id("r", n), role: "receive", returned: true, ...back, issue: url(back.issue ?? 500 + n), recordedAt: at(back.minutes ?? 5) })
+      })
+      reserved.forEach(([name, record], n) => record && writeRecord(w.a.repo, { ...base, item: name, issue: url(600 + n), id: id("v", n), ...record }))
+      editLedger((ledger) => {
+        ledger.rows = [
+          ...cases.map(([name], n) => ({ instance: B.id, repo: w.a.repo, item: name, handoff: id("s", n), recordedAt: at(0) })),
+          ...reserved.map(([name, , minutes]) => ({ instance: B.id, repo: w.a.repo, item: name, recordedAt: at(minutes) })),
+        ]
+      })
+      closeLedgerRows(T0 + 10 * MIN, w.a.repo)
+    })
+    const after = new Map(ledger(w.a).map((row) => [row.item, row]))
+    for (const [name, , reason] of cases) assert.equal(after.get(name)?.endReason ?? null, reason, name)
+    for (const [name, , , kept] of reserved) assert.equal(after.has(name), kept, name)
+  })
+
+  test("이슈가 닫혀도 인계 번호가 없는 예약은 끝내지 않고, 맥 전체에서 1분에 한 번만 이슈를 조회한다", async () => {
+    const w = world()
+    patchGh(w, (state) => {
+      state.issues[KEY].state = "closed"
+    })
+    const at = new Date(T0).toISOString()
+    const row = { instance: B.id, repo: join(w.root, "gone"), recordedAt: at }
+    await onMac(w.a, () =>
+      editLedger((ledger) => {
+        ledger.rows = [
+          { ...row, item: "예약", issue: ISSUE },
+          { ...row, item: "이슈를 모르는 인계", handoff: "ho-x" },
+          { ...row, item: "이슈 주소가 아닌 인계", handoff: "ho-z", issue: "업무 7" },
+          { ...row, item: "열린 이슈", handoff: "ho-y", issue: ISSUE.replace(/7$/, "404") },
+        ]
+      }),
+    )
+    const asked: number[] = []
+    for (const seconds of [0, 59, 60, 61]) {
+      const before = ghState(w).calls.length
+      await onMac(w.a, () => closeLedgerRows(T0 + seconds * 1000, w.a.repo))
+      asked.push(ghState(w).calls.length - before)
+    }
+    assert.deepEqual(asked, [1, 0, 1, 0])
+    assert.deepEqual(
+      ledger(w.a).map((r) => [r.item, r.endedAt]),
+      [
+        ["예약", undefined],
+        ["이슈를 모르는 인계", undefined],
+        ["이슈 주소가 아닌 인계", undefined],
+        ["열린 이슈", undefined],
+      ],
+    )
+  })
+
+  test("오래된 예약을 지우기 전 이슈를 조회하는 사이 그 예약을 이어 쓰면 지우지 않고, 지울 때도 그 예약만 지운다", async () => {
+    const w = world()
+    const at = new Date(T0 - 20 * MIN).toISOString()
+    const row = { instance: B.id, recordedAt: at }
+    const sent = await handoff(w.a, "feat-a", "--on", B.environment, "--summary", "넘긴다.")
+    assert.equal(sent.status, 0, sent.stdout + sent.stderr)
+    await onMac(w.a, () => {
+      editLedger((ledger) => {
+        ledger.rows = [
+          { ...row, repo: "/other", item: "stale" },
+          { ...row, repo: w.a.repo, item: "feat-a" },
+          { ...row, repo: w.a.repo, item: "stale" },
+          { ...row, repo: w.a.repo, item: "renewed" },
+          { ...row, repo: "/other", item: "asked", issue: ISSUE, handoff: "ho-x" },
+        ]
+      })
+      const port = github()
+      const issues = Object.assign(Object.create(port.issues) as typeof port.issues, {
+        view: (...args: Parameters<typeof port.issues.view>) => {
+          reserveInstance([{ id: B.id, max: 9 }], w.a.repo, "renewed", T0)
+          return port.issues.view(...args)
+        },
+      })
+      withGitHub(Object.assign(Object.create(port) as typeof port, { issues }), () => closeLedgerRows(T0, w.a.repo))
+    })
+    assert.deepEqual(
+      ledger(w.a).map((r) => [r.repo === w.a.repo ? "이 저장소" : "다른 저장소", r.item, r.recordedAt]),
+      [
+        ["다른 저장소", "stale", at],
+        ["이 저장소", "feat-a", at],
+        ["이 저장소", "renewed", new Date(T0).toISOString()],
+        ["다른 저장소", "asked", at],
       ],
     )
   })
@@ -152,6 +302,12 @@ describe("기다린 기능을 다른 인스턴스로 넘긴다", () => {
       },
       /^feat-a handoff /,
     ],
+    ["보드에서 없어진 항목의 띄우기", (w) => setItems(w.a, []), /^feat-a no-item /],
+    [
+      "대기열 단계가 지시서를 잃었다고 알렸지만 다른 이유로 막힌 기능",
+      (w) => writeFileSync(waitFile(w.a), JSON.stringify(waits(w.a).map((row) => ({ ...row, cloudSpecLost: true, args: ["--terminal", "t"] })))),
+      /^feat-a not-new /,
+    ],
     ["기능 폴더가 다른 저장소에 있는 기능", (w) => setItems(w.a, [{ ...items(w.a)[0], "feature-repo": w.b.repo }]), /^feat-a other-repo /],
   ]
   for (const [name, arrange, expected] of refusals) {
@@ -168,13 +324,131 @@ describe("기다린 기능을 다른 인스턴스로 넘긴다", () => {
     })
   }
 
-  test("커밋하지 않은 변경이 있는 기능 워크트리가 있으면 넘기지 않는다", async () => {
+  test("GitHub 의 브랜치를 확인하지 못하면 push 하지 않았다고 하지 않고 확인하지 못했다고 알린다", async () => {
     const w = world()
-    const worktree = join(w.root, "wt-a")
-    gitA(w, w.a.repo, "worktree", "add", "-q", "-b", "feat/a", worktree)
-    writeFileSync(join(worktree, "dirty.txt"), "x")
-    enqueue(w.a, "w1", "feat-a", 0, { worktree })
-    assert.match((await tick(w.a, 15)).notices[0].text, /^feat-a dirty /)
+    setItems(w.a, [{ ...items(w.a)[0], branch: "feat/a" }])
+    enqueue(w.a, "w1", "feat-a")
+    const done = await tick({ ...w.a, git: failingGit(w, "ls-remote") }, 15)
+    assert.match(done.notices[0].text, /^feat-a remote /)
+    assert.equal(box(w).length, 0)
+  })
+
+  test("넘기지 못한 이유는 그 기능의 대기 항목에만 적는다", async () => {
+    const w = world()
+    setItems(w.a, [...items(w.a), { id: "feat-b", title: "둘째 기능", status: "wait" }])
+    enqueue(w.a, "w1", "feat-a", 0, { args: ["--terminal", "t"] })
+    enqueue(w.a, "w2", "feat-b", 12)
+    await tick(w.a, 15)
+    assert.deepEqual(
+      waits(w.a).map((row) => [row.id, row.distributeNote?.split(" ")[0]]),
+      [
+        ["w1", "not-new"],
+        ["w2", undefined],
+      ],
+    )
+  })
+
+  test("대기 목록을 다시 시도하는 단계가 잠금을 쥔 틱에는 넘기지 않고, 풀리면 넘긴다", async () => {
+    const w = world()
+    enqueue(w.a, "w1", "feat-a")
+    const lock = join(w.a.repo, ".orch", "queue", "launch-wait-replay.lock")
+    const token = await onMac(w.a, () => acquireQueueLock(lock))
+    assert.ok(token)
+    assert.deepEqual([(await tick(w.a, 15)).notices, box(w).length], [[], 0], "두 단계가 같은 기능을 함께 시작하지 않는다")
+    await onMac(w.a, () => releaseQueueLock(lock, token))
+    assert.deepEqual(kinds(await tick(w.a, 16)), ["DISTRIBUTED"])
+  })
+
+  test("비공개 낱말 목록이 없는 사람 없는 인스턴스는 보내지 않고, 예약을 지우고 대기 항목을 둔다", async () => {
+    const w = world()
+    writeFileSync(w.a.machineConfig, JSON.stringify({ machine: { unattended: true }, distribute: { instances: [{ id: B.id }] } }))
+    writeFileSync(w.a.env.ORCH_PRIVATE_WORDS!, "")
+    enqueue(w.a, "w1", "feat-a")
+    const held = await tick(w.a, 15)
+    assert.deepEqual(kinds(held), ["DISTRIBUTE-HELD"])
+    assert.match(held.notices[0].text, /^feat-a handoff .*비공개 낱말 목록이 없어/)
+    assert.deepEqual([box(w).length, ledger(w.a), waits(w.a).length], [0, [], 1])
+  })
+
+  test("남은 예약은 같은 인스턴스로 시각만 새로 적어 이어 쓰고, 고를 수 없게 된 인스턴스의 예약은 지우고 다시 고른다. 넘긴 기능은 다시 예약하지 않는다", async () => {
+    const w = world()
+    const at = new Date(T0 - 5 * MIN).toISOString()
+    const now = new Date(T0).toISOString()
+    const pick = async (rows: Array<Record<string, unknown>>) => {
+      await onMac(w.a, () => editLedger((book) => (book.rows = rows.map((row) => ({ instance: B.id, repo: "repo-1", item: "feat-a", recordedAt: at, ...row })))))
+      const picked = await onMac(w.a, () =>
+        reserveInstance(
+          [
+            { id: "env-c", max: 1 },
+            { id: B.id, max: 1 },
+          ],
+          "repo-1",
+          "feat-a",
+          T0,
+        ),
+      )
+      return ["instance" in picked ? picked.instance.id : picked.reason, ledger(w.a).map((row) => [row.instance, row.recordedAt])]
+    }
+    assert.deepEqual(await pick([{}]), [B.id, [[B.id, now]]], "앞 순서의 인스턴스가 비어 있어도 이어 쓴다")
+    assert.deepEqual(await pick([{ instance: "env-old" }]), ["env-c", [["env-c", now]]])
+    assert.deepEqual(await pick([{ handoff: "ho-x" }]), ["handoff", [[B.id, at]]])
+  })
+
+  // 이 맥에 커밋하지 않은 변경이 든 워크트리(폴더 wt-a, 브랜치 feat/a)가 있다. 기능과 이어진 것만 넘기지 않는 이유가 된다
+  const linked: Array<[string, (w: World, dir: string) => { item?: Record<string, unknown>; wait?: Record<string, unknown> }, boolean]> = [
+    ["대기 항목이 적은 경로의", (_w, worktree) => ({ wait: { worktree } }), true],
+    ["대기 항목이 적은 폴더 이름의", () => ({ wait: { worktree: "wt-a" } }), true],
+    ["보드 항목의 브랜치인", (w) => (gitA(w, w.a.repo, "push", "-q", "origin", "feat/a"), { item: { branch: "feat/a" } }), true],
+    ["끝난 worker 의 폴더인", () => ({ item: { workers: [{ worktree: "/elsewhere/wt-a", role: "impl", status: "done" }] } }), true],
+    ["끝난 worker 의 브랜치인", () => ({ item: { workers: [{ worktree: "wt-gone", branch: "feat/a", role: "impl", status: "done" }] } }), true],
+    ["이 기능과 관계없는", () => ({ item: { workers: [{ worktree: "wt-gone", role: "impl", status: "done" }] } }), false],
+    ["폴더를 이미 지운", (_w, dir) => (rmSync(dir, { recursive: true }), { wait: { worktree: "wt-a" } }), false],
+  ]
+  for (const [name, arrange, held] of linked)
+    test(`커밋하지 않은 변경이 ${name} 워크트리에 있으면 ${held ? "넘기지 않는다" : "그대로 넘긴다"}`, async () => {
+      const w = world()
+      const worktree = join(w.root, "wt-a")
+      gitA(w, w.a.repo, "worktree", "add", "-q", "-b", "feat/a", worktree)
+      writeFileSync(join(worktree, "dirty.txt"), "x")
+      const { item, wait } = arrange(w, worktree)
+      setItems(w.a, [{ ...items(w.a)[0], ...item }])
+      enqueue(w.a, "w1", "feat-a", 0, wait)
+      assert.match((await tick(w.a, 15)).notices[0].text, held ? /^feat-a dirty / : /^feat-a env-b /)
+    })
+
+  for (const [name, item, failing, held] of [
+    ["워크트리 목록을 읽지 못하면 폴더를 아는 기능은", { workers: [{ worktree: "wt-a", role: "impl", status: "done" }] }, "worktree list", true],
+    ["워크트리 목록을 읽지 못하면 브랜치를 아는 기능은", { branch: "feat/a" }, "worktree list", true],
+    ["워크트리 목록을 읽지 못해도 쓴 워크트리가 없는 기능은", {}, "worktree list", false],
+    ["워크트리의 변경을 읽지 못하면", { branch: "feat/a" }, "status", true],
+  ] as const)
+    test(`${name} ${held ? "넘기지 않는다" : "넘긴다"}`, async () => {
+      const w = world()
+      gitA(w, w.a.repo, "worktree", "add", "-q", "-b", "feat/a", join(w.root, "wt-a"))
+      gitA(w, w.a.repo, "push", "-q", "origin", "feat/a")
+      setItems(w.a, [{ ...items(w.a)[0], ...item }])
+      enqueue(w.a, "w1", "feat-a")
+      assert.match((await tick({ ...w.a, git: failingGit(w, failing) }, 15)).notices[0].text, held ? /^feat-a dirty / : /^feat-a env-b /)
+    })
+
+  test("맡은 쪽이 없는 이슈는 이 맥이 맡아 넘기고, 다른 이슈를 받았거나 같은 이슈를 넘긴 적이 있는 것은 막는 이유가 아니다", async () => {
+    const w = world()
+    const sent = await handoff(w.a, "feat-a", "--on", B.environment, "--summary", "넘긴다.")
+    assert.equal(sent.status, 0, sent.stdout + sent.stderr)
+    const [base] = readRecords(w.a.repo)
+    await onMac(w.a, () => {
+      writeRecord(w.a.repo, { ...base, state: "done", recordedAt: new Date(T0 - 60 * MIN).toISOString() })
+      writeRecord(w.a.repo, { ...base, id: "ho-20260101000000-othr", role: "receive", state: "replied", item: "other", issue: `${ISSUE}7` })
+      endByHandoff(base.id, "issue-closed")
+    })
+    setItems(w.a, [{ id: "feat-a", title: "두 맥 인계", status: "wait", issue: ISSUE }])
+    patchGh(w, (state) => {
+      state.issues[KEY].comments = []
+    })
+    enqueue(w.a, "w1", "feat-a")
+    const done = await tick(w.a, 15)
+    assert.deepEqual(kinds(done), ["DISTRIBUTED"], JSON.stringify(done.notices))
+    assert.match(ghState(w).issues[KEY].comments[0].body, new RegExp(A.id))
   })
 
   test("끝난 worker 가 다른 브랜치의 워크트리에 커밋하지 않은 변경을 남겼으면 넘기지 않는다. 보드는 워크트리를 폴더 이름으로만 적는다", async () => {

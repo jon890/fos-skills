@@ -1,12 +1,12 @@
 // 분배 설정(머신 정책, 저장소 선택, 머신 설정의 분배 절)과 띄운 세션의 경계를 본다. 준비 도구는 distribute-tick-world.ts 에 있다.
 
 import assert from "node:assert/strict"
-import { writeFileSync } from "node:fs"
+import { readFileSync, rmSync, writeFileSync } from "node:fs"
 import { join } from "node:path"
 import { describe, test } from "node:test"
 import { distributeLines } from "../../doctor/orch-doctor.ts"
-import { B, onMac, world, tick, waits, enqueue, box, kinds } from "../../../tests/helpers/distribute-tick-world.ts"
-import type { Mac } from "../../../tests/helpers/distribute-tick-world.ts"
+import { B, gitA, onMac, reserve, SLUG, world, tick, waits, enqueue, box, kinds } from "../../../tests/helpers/distribute-tick-world.ts"
+import type { Mac, World } from "../../../tests/helpers/distribute-tick-world.ts"
 
 describe("분배 설정과 경계", () => {
   test("머신 정책이 이 저장소에 허용하지 않았거나 등록하지 않은 인스턴스는 후보에서 빼고 인계를 부르지 않는다", async () => {
@@ -50,6 +50,59 @@ describe("분배 설정과 경계", () => {
     assert.match(done.notices[0].text, /머신 설정의 distribute 절이 틀려 분배하지 않는다.*distribute\.instances: 배열이어야 한다/)
     assert.deepEqual((await tick(w.a, 16)).notices, [])
     assert.equal(waits(w.a).length, 1)
+  })
+
+  const broken: Array<[string, (w: World) => void, RegExp]> = [
+    ["저장소 설정의 분배 절이 틀리면", (w) => writeFileSync(join(w.a.repo, ".orch", "config.json"), JSON.stringify({ distribute: { enabled: "예" } })), /^저장소 설정이 틀려 분배하지 않는다/],
+    ["머신 정책을 읽지 못하면", (w) => rmSync(w.a.env.ORCH_MULTI_MAC_POLICY!), /^머신 정책을 읽지 못해 분배하지 않는다/],
+    ["저장소 경계 설정이 없으면", (w) => rmSync(join(w.a.repo, ".orch", "peer-boundary.json")), /^저장소 경계 설정을 읽지 못해 분배하지 않는다/],
+    ["origin 이 GitHub 저장소가 아니면", (w) => void gitA(w, w.a.repo, "remote", "set-url", "origin", "git@example.com:jon890/fos-skills.git"), /^origin 이 GitHub 저장소가 아니라/],
+  ]
+  for (const [name, arrange, expected] of broken)
+    test(`${name} 넘기지 않고 이유를 한 번 알린다`, async () => {
+      const w = world()
+      enqueue(w.a, "w1", "feat-a")
+      // 끝나지 않은 줄이 있어 질문 전달 틱도 돈다
+      await reserve(w.a, w.a.repo, "feat-b", 2)
+      arrange(w)
+      const done = await tick(w.a, 15)
+      assert.deepEqual(kinds(done), ["DISTRIBUTE-CONFIG"], JSON.stringify(done.notices))
+      assert.match(done.notices[0].text, expected)
+      assert.deepEqual((await tick(w.a, 16)).notices, [])
+      assert.deepEqual([box(w).length, waits(w.a).length], [0, 1])
+    })
+
+  test("설정 문제가 풀리면 조용히 넘어가고, 같은 문제가 다시 생기면 다시 알린다", async () => {
+    const w = world()
+    const set = (distribute: unknown) => writeFileSync(join(w.a.repo, ".orch", "config.json"), JSON.stringify({ distribute }))
+    const told = []
+    for (const [minute, value] of [{ enabled: "예" }, { enabled: true }, { enabled: "예" }].entries()) {
+      set(value)
+      told.push(kinds(await tick(w.a, minute)))
+    }
+    assert.deepEqual(told, [["DISTRIBUTE-CONFIG"], [], ["DISTRIBUTE-CONFIG"]])
+  })
+
+  test("상대가 여럿이면 후보마다 그 상대의 주소로 경계를 확인해, 다른 상대가 막혀도 허용된 상대로 넘긴다", async () => {
+    const w = world()
+    const C = { id: "env-c", environment: "mac-c", coordinator: "term_cccc" }
+    const policy = JSON.parse(readFileSync(w.a.env.ORCH_MULTI_MAC_POLICY!, "utf8")) as { peers: object[]; repos: object[] }
+    policy.peers.unshift({ id: C.id, names: [C.environment], addresses: ["100.64.0.10"] })
+    // 머신 정책이 허용한 C 의 코디네이터는 저장소에 등록한 것과 다르다
+    policy.repos.unshift({ repo: SLUG, peer: C.id, coordinators: ["term_other"] })
+    writeFileSync(w.a.env.ORCH_MULTI_MAC_POLICY!, JSON.stringify(policy))
+    const file = join(w.a.repo, ".orch", "peer-boundary.json")
+    writeFileSync(file, JSON.stringify({ version: 1, peers: [C, ...(JSON.parse(readFileSync(file, "utf8")) as { peers: object[] }).peers] }))
+    writeFileSync(w.a.machineConfig, JSON.stringify({ distribute: { instances: [{ id: C.id }, { id: B.id }] } }))
+    enqueue(w.a, "w1", "feat-a")
+    const done = await tick(w.a, 15)
+    assert.deepEqual(kinds(done), ["DISTRIBUTE-CONFIG", "DISTRIBUTED"])
+    assert.match(done.notices[0].text, /후보에서 뺀 인스턴스가 있다\. env-c: /)
+    assert.doesNotMatch(done.notices[0].text, /env-b: /)
+    assert.deepEqual(
+      box(w).map((m) => m.to),
+      [B.environment],
+    )
   })
 
   test("검증한 에이전트 세션이 띄우지 않은 루프는 상대에게 보내지 못하고 이유를 알린다", async () => {

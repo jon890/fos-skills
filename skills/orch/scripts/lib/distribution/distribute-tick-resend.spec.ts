@@ -6,11 +6,11 @@ import { join } from "node:path"
 import { describe, test } from "node:test"
 import { main as orch } from "../../../bin/orch.ts"
 import { freshReference, throughEntry } from "../../../tests/helpers/entry-start.ts"
-import { ledgerSynced } from "./distribute.ts"
-import { readLedger } from "./handoff-ledger.ts"
-import { readRecords } from "./handoff-records.ts"
+import { distributeStatus, distributeSummary, ledgerSynced } from "./distribute.ts"
+import { editLedger, readLedger } from "./handoff-ledger.ts"
+import { readRecords, writeRecord } from "./handoff-records.ts"
 import { ISSUE } from "../../../tests/helpers/claims-fixture.ts"
-import { onMac, A, B, MIN, T0, world, tick, waits, enqueue, items, box, ledger, kinds, syncB, handoff, reserve, status } from "../../../tests/helpers/distribute-tick-world.ts"
+import { onMac, A, B, MIN, T0, world, tick, waits, enqueue, items, setItems, box, ledger, kinds, syncB, handoff, reserve, status } from "../../../tests/helpers/distribute-tick-world.ts"
 
 const ok = (r: { status: number | null; stdout: string; stderr: string }) => assert.equal(r.status, 0, r.stdout + r.stderr)
 
@@ -79,6 +79,57 @@ describe("회신이 없는 인계와 넘긴 수", () => {
     assert.match((await status(w.a)).stdout, / 회신함$/m)
     const json = JSON.parse((await status(w.a, "--json")).stdout)
     assert.deepEqual([json.instances[0].id, json.instances[0].open, json.instances[0].max], [B.id, 1, 2])
+  })
+
+  test("다시 보낼 기능이 보드에 없으면 틱을 멈추지 않고 다시 보내지 못했다고 한 번 알린다", async () => {
+    const w = world()
+    enqueue(w.a, "w1", "feat-a")
+    await tick(w.a, 10)
+    const sentAt = (Date.parse(readRecords(w.a.repo)[0].recordedAt!) - T0) / MIN
+    setItems(w.a, [])
+    const done = await tick(w.a, sentAt + 30)
+    assert.deepEqual(kinds(done), ["DISTRIBUTE-RESENT"])
+    assert.match(done.notices[0].text, /^feat-a ho-\S+ 다시 보내지 못했다: 보드에 항목이 없다/)
+    assert.equal(box(w).length, 1)
+  })
+
+  test("넘긴 수와 회신 여부는 인스턴스와 인계마다 따로 세고, 머신 설정에 없는 인스턴스로 넘긴 것도 보인다", async () => {
+    const w = world()
+    writeFileSync(w.a.machineConfig, JSON.stringify({ distribute: { instances: [{ id: "env-c", max: 5 }, { id: B.id, max: 2 }, { id: "env-idle" }] } }))
+    const sent = await handoff(w.a, "feat-a", "--on", B.environment, "--summary", "사람이 직접 넘긴다.")
+    ok(sent)
+    const [base] = readRecords(w.a.repo)
+    const got = await onMac(w.a, () => {
+      writeRecord(w.a.repo, { ...base, id: "ho-20260101000000-done", state: "done" })
+      const row = { repo: w.a.repo, recordedAt: new Date(T0).toISOString() }
+      editLedger((book) => {
+        book.rows = [
+          { ...row, instance: "env-c", item: "예약" },
+          { ...row, instance: B.id, item: "회신함", handoff: "ho-20260101000000-done" },
+          { ...row, instance: B.id, item: "회신 없음", handoff: base.id },
+          { ...row, instance: "env-gone", item: "기록 없음", handoff: "ho-20260101000000-none" },
+        ]
+      })
+      return { ...distributeStatus(), summary: distributeSummary() }
+    })
+    assert.deepEqual(
+      got.instances.map((row) => [row.id, row.open, row.max, row.rows.map((r) => [r.item, r.replied])]),
+      [
+        ["env-c", 1, 5, [["예약", false]]],
+        [
+          B.id,
+          2,
+          2,
+          [
+            ["회신함", true],
+            ["회신 없음", false],
+          ],
+        ],
+        ["env-idle", 0, 2, []],
+        ["env-gone", 1, null, [["기록 없음", null]]],
+      ],
+    )
+    assert.equal(got.summary, "env-c 1/5, env-b 2/2, env-gone 1/?")
   })
 
   test("넘김 장부를 잃으면 끝나지 않은 보낸 기록으로 줄을 다시 만든다", async () => {

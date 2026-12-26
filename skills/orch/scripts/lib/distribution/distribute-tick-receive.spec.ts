@@ -5,7 +5,7 @@ import { mkdirSync, readFileSync, writeFileSync } from "node:fs"
 import { join } from "node:path"
 import { describe, test } from "node:test"
 import { formatRelay } from "../../core/relay.ts"
-import { relaySyncTick } from "./distribute.ts"
+import { distributeTick, relaySyncTick } from "./distribute.ts"
 import { parseMessage, readRecords } from "./handoff-records.ts"
 import { readSpecFiles } from "../pr/last-pr.ts"
 import { readSpecFrontmatter } from "../spec/spec-frontmatter.ts"
@@ -54,7 +54,7 @@ describe("받은 기능과 사람 없는 인스턴스", () => {
     enqueue(w.b, "b1", "issue-7", 12)
     const held = await tick(w.b, 40)
     assert.deepEqual(kinds(held), ["DISTRIBUTE-HELD"])
-    assert.match(held.notices[0].text, /^issue-7 received /)
+    assert.match(held.notices[0].text, /^issue-7 received 다른 인스턴스에서 넘겨받은/)
     assert.equal(box(w).filter((m) => m.to === A.environment && m.subject.startsWith("[orch 인계] ")).length, 0)
   })
 
@@ -281,6 +281,41 @@ describe("받은 기능과 사람 없는 인스턴스", () => {
     enqueue(w.a, "w1", "feat-a", 0, { cloudOnly: true, cloudSpecLost: true })
     assert.deepEqual([(await tick(w.a, 10)).notices, box(w).length], [[], 0])
     assert.match(String((waits(w.a)[0] as Record<string, unknown>).distributeNote), /^only-spec /)
+  })
+
+  test("클라우드에서만 시작하는 작업의 표시가 남으면, 같은 기능의 다른 지시서에 형식이 없거나 지시서가 없는 대기 항목이 있어도 본문과 함께 넘긴다", async () => {
+    const w = world()
+    writeFileSync(join(w.a.repo, "w1.md"), onlyText())
+    writeFileSync(join(w.a.repo, "w2.md"), "형식 없이 쓴 글이다.\n")
+    enqueue(w.a, "w1", "feat-a", 0, { cloudOnly: true })
+    enqueue(w.a, "w2", "feat-a", 0)
+    enqueue(w.a, "w3", "feat-a", 0, { spec: null })
+    enqueue(w.a, "w4", "feat-a", 0, { spec: "" })
+    assert.deepEqual(kinds(await tick(w.a, 10)), ["DISTRIBUTED"])
+    assert.deepEqual(parseMessage(box(w)[0].subject, box(w)[0].body)?.specs, [onlyText(), "형식 없이 쓴 글이다.\n"])
+  })
+
+  test("지시서 가운데 하나라도 읽지 못하면 읽은 것만 보내지 않고 본문 없이 넘긴다", async () => {
+    const w = world()
+    writeFileSync(join(w.a.repo, "w1.md"), specText("loop: {none: 테스트}", "읽은 본문이다."))
+    enqueue(w.a, "w1", "feat-a")
+    enqueue(w.a, "w2", "feat-a")
+    assert.deepEqual(kinds(await tick(w.a, 10)), ["DISTRIBUTED"])
+    assert.equal(parseMessage(box(w)[0].subject, box(w)[0].body)?.specs, undefined)
+  })
+
+  test("기준 브랜치 스펙의 목표에 비공개 낱말이 있으면 목표를 빼고 고정 문장만 보낸다", async () => {
+    const w = world()
+    mkdirSync(join(w.a.repo, FOLDER), { recursive: true })
+    writeFileSync(join(w.a.repo, FOLDER, "spec.md"), "# 기능\n\n## 목표\n\nsecretword 와 연동한다.\n")
+    gitA(w, w.a.repo, "add", FOLDER)
+    gitA(w, w.a.repo, "commit", "-q", "-m", "spec")
+    gitA(w, w.a.repo, "push", "-q", "origin", "HEAD:refs/heads/main")
+    gitA(w, w.a.repo, "fetch", "-q", "origin")
+    setItems(w.a, [{ ...items(w.a)[0], feature: FOLDER }])
+    enqueue(w.a, "w1", "feat-a")
+    assert.deepEqual(kinds(await tick(w.a, 10)), ["DISTRIBUTED"])
+    assert.match(box(w)[0].body, /\n---\n자동 인계: 이 맥 대기 10분\. 다음 단계 미정\.$/)
   })
 
   test("클라우드에 먼저 보내 보는 작업은 지시서를 읽지 못해도 지금처럼 본문 없이 넘긴다", async () => {
@@ -542,6 +577,34 @@ describe("받은 기능과 사람 없는 인스턴스", () => {
       assert.deepEqual((await tick(w.a, 11)).notices, [], "같은 이유는 다시 알리지 않는다")
     }
   })
+
+  for (const [name, ref, held] of [
+    ["홈 폴더의 파일을 가리키면", "~/notes.md", true],
+    ["git 이 무시하는 저장소 안 파일을 가리키면", "local/notes.md", true],
+    ["없는 파일만 가리키면", "~/none.md 와 /tmp/none-here.md", false],
+    ["홈과 임시 폴더 밖의 시스템 파일만 가리키면", process.execPath, false],
+  ] as const)
+    test(`지시서 본문이 ${name} ${held ? "넘기지 않는다" : "그대로 넘긴다"}. 상대 경로는 루프가 도는 폴더가 아니라 저장소에서 찾는다`, async () => {
+      const w = world()
+      const home = join(w.root, "home")
+      mkdirSync(home)
+      mkdirSync(join(w.a.repo, "local"))
+      for (const file of [join(home, "notes.md"), join(w.a.repo, "local", "notes.md")]) writeFileSync(file, "근거\n")
+      writeFileSync(join(w.a.repo, ".gitignore"), "local/\n")
+      writeFileSync(join(w.a.repo, "w1.md"), specText("loop: {none: 테스트}", `근거는 ${ref} 에 있다.`))
+      enqueue(w.a, "w1", "feat-a")
+      const run = (HOME: string, minutes: number) =>
+        onMac(
+          w.a,
+          () => {
+            process.chdir(w.root)
+            return distributeTick(w.a.repo, "run_main", { now: () => T0 + minutes * MIN })
+          },
+          { HOME },
+        )
+      const [notice] = await run(held ? home : join(w.root, "no-home"), 10)
+      assert.match(notice.text, held ? /^feat-a local-file / : /^feat-a env-b /)
+    })
 
   test("지시서 본문이 git 이 무시하지 않는 저장소 안 파일만 가리키면 그대로 넘긴다", async () => {
     const w = world()
