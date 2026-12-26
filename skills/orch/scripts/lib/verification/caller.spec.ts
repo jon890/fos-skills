@@ -6,6 +6,8 @@ import { describe, test } from "node:test"
 import type { TestContext } from "node:test"
 import { BRANCH, COMMIT, staffed, verificationWorld } from "../../../tests/helpers/verification-world.ts"
 import type { VerificationWorld } from "../../../tests/helpers/verification-world.ts"
+import { cloudRow } from "../../../tests/helpers/cloud-world.ts"
+import { editCloudRecords, type CloudRecord } from "../cloud/records.ts"
 import { recordHistory } from "../launch/launch-history.ts"
 import type { LaunchHistory } from "../launch/launch-history.schema.ts"
 import { readAssignee, readCaller } from "./caller.ts"
@@ -173,7 +175,7 @@ describe("메인이 끊긴 저장소에 worker 를 띄운 Run", () => {
   })
 
   test("다른 Run 이 같은 브랜치를 띄운 기록이나 이력이 있으면 거절하고, 자기가 이어 띄운 것은 받는다", async (t) => {
-    const other = /아닌 Run\(run_main\)이 띄운 기록이 있어 메인이 맡는다/
+    const other = /Run\(run_other\)만 띄운 것이 아니라서\(다른 Run: run_main\) 기록할 수 없다$/
     const at = "2026-12-01T00:00:00.000Z"
     for (const branch of [BRANCH, null]) {
       const w = launchedByOther(t)
@@ -189,11 +191,44 @@ describe("메인이 끊긴 저장소에 worker 를 띄운 Run", () => {
     }
   })
 
+  test("다른 Run 이 같은 브랜치를 클라우드로 맡긴 기록이 있거나 그 기록을 읽지 못하면 거절한다", async (t) => {
+    const w = launchedByOther(t)
+    const put = (repo: string, edit: Partial<CloudRecord>) => editCloudRecords(repo, (rows) => void rows.splice(0, rows.length, cloudRow("c", repo, { state: "pr-open", ...edit })))
+    for (const edit of [
+      { branch: "feat/y", specBranch: "feat/y", run: "run_main" },
+      { branch: BRANCH, specBranch: BRANCH, run: "run_other" },
+    ]) {
+      put(w.repo, edit)
+      assert.equal((await read(w, "term_x")).ok, true, JSON.stringify(edit))
+    }
+    for (const [edit, other] of [
+      [{ branch: BRANCH, specBranch: "feat/y", run: "run_main" }, "run_main"],
+      [{ branch: "claude/x", specBranch: BRANCH, run: "run_main", state: "ended" }, "run_main"],
+      [{ branch: BRANCH, specBranch: BRANCH, run: null }, "모름"],
+    ] as const) {
+      put(w.repo, edit)
+      await refused(w, "term_x", new RegExp(`만 띄운 것이 아니라서\\(다른 Run: ${other}\\) 기록할 수 없다$`))
+      const asked = await w.run("term_x", "request", "1", "--reason", "인수 검증", "--assign-self")
+      assert.equal(asked.code, 3, asked.stdout)
+    }
+    for (const text of ["{", "{}"]) {
+      writeFileSync(join(w.orch, "state", "cloud-sessions.json"), text)
+      const unread = await refused(w, "term_x", /끊겨 있다\. 클라우드 작업 기록.*만 띄웠는지 확인하지 못했다$/)
+      assert.equal(unread.rebind, "orca orchestration run-use --id run_main")
+    }
+    // 스스로 클라우드로 맡겼어도 띄우기 기록이 없으면 받지 않는다
+    const alone = registered(t)
+    alone.orca.terminals = []
+    alone.orca.current = "run_other"
+    put(alone.repo, { branch: BRANCH, specBranch: BRANCH, run: "run_other" })
+    await refused(alone, "term_x", /worker 를 띄운 기록도 없다$/)
+  })
+
   test("끊긴 등록의 Run 자신과 띄우지 않은 Run 은 거절하고 다시 묶는 명령을 준다", async (t) => {
     const w = launchedByOther(t)
     w.launch({ dispatch: "ctx_main", terminal: "term_m", worktree: join(w.root, "impl"), branch: BRANCH, run: "run_main" })
     w.orca.current = "run_third"
-    await refused(w, "term_y", /끊겨 있다\. feat\/x 의 worker 를 이 터미널의 Run\(run_third\)이 아닌 Run\(.*run_main.*\)이 띄운 기록이 있어/)
+    await refused(w, "term_y", /끊겨 있다\. feat\/x 의 작업을 이 터미널의 Run\(run_third\)만 띄운 것이 아니라서\(다른 Run: .*run_other.*\) 기록할 수 없다$/)
     w.orca.current = "run_main"
     const own = await refused(w, "term_new", /터미널이 끊겨 있다$/)
     assert.equal(own.rebind, "orca orchestration run-use --id run_main")

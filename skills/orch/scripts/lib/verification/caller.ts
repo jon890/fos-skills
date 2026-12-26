@@ -11,6 +11,7 @@ import { readdirSync, readFileSync } from "node:fs"
 import { isObject } from "../../core/json.ts"
 import type { VerificationCaller } from "../../core/verification.ts"
 import type { Assignee } from "../../core/verifications.schema.ts"
+import { cloudRecords, CloudRecordsError, type CloudRecord } from "../cloud/records.ts"
 import { registeredRuns } from "../coordinator/loop.ts"
 import { findMain } from "../coordinator/main-coordinator.ts"
 import { callerRun, legacyOwned, readRebindRun, runRebindCommand, runRebindTarget } from "../coordinator/main-guard.ts"
@@ -109,7 +110,7 @@ function bypassedMain(repo: string, run: string): string | null {
 }
 
 // 메인이 끊긴 저장소에서 run 에게 branch 의 검증을 맡기지 않는 까닭. 맡겨도 되면 null 이다.
-// 그 브랜치의 띄우기 기록과 이력이 모두 run 이 메인 없이 띄운 것(guardWrite 의 예외와 같은 legacyOwned)일 때만 맡긴다.
+// 그 브랜치의 띄우기 기록과 이력이 모두 run 이 메인 없이 띄운 것(guardWrite 의 예외와 같은 legacyOwned)이고, 클라우드로 맡긴 다른 Run 이 없을 때만 맡긴다.
 // 다른 Run 이 함께 띄웠으면 앞뒤를 가리지 않고 거절한다. 이어 띄우기와 후속 지시가 앞 기록의 표지를 물려받고 이력에 빠지는 것도 있어 누가 이어받았는지 정하지 못한다.
 // 메인을 우회한 것도 물려받은 표지에 가려지므로, 이 저장소에서 worker 명령으로 메인을 우회한 적이 있는 Run 은 받지 않는다
 function notLauncher(repo: string, branch: string, run: string): string | null {
@@ -124,8 +125,16 @@ function notLauncher(repo: string, branch: string, run: string): string | null {
   const worktrees = new Set(launched.map((launch) => realPath(launch.worktree)))
   // 브랜치를 모르는 기록은 같은 워크트리면 이 브랜치의 것일 수 있다
   const served = launches(repo).filter((launch) => (branchOf(launch) ?? (worktrees.has(realPath(launch.worktree)) ? branch : null)) === branch)
-  const others = [...new Set(served.filter((launch) => launch.run !== run).map((launch) => launch.run ?? "모름"))]
-  if (others.length > 0) return `${branch} 의 worker 를 이 터미널의 Run(${run})이 아닌 Run(${others.join(", ")})이 띄운 기록이 있어 메인이 맡는다`
+  // 클라우드로 맡긴 작업은 띄우기 기록과 이력에 없다
+  let clouds: CloudRecord[]
+  try {
+    clouds = cloudRecords(repo).filter((row) => row.branch === branch || row.specBranch === branch)
+  } catch (error) {
+    if (!(error instanceof CloudRecordsError)) throw error
+    return `${error.message}. ${branch} 를 이 터미널의 Run(${run})만 띄웠는지 확인하지 못했다`
+  }
+  const others = [...new Set([...served, ...clouds].filter((row) => row.run !== run).map((row) => row.run ?? "모름"))]
+  if (others.length > 0) return `${branch} 의 작업을 이 터미널의 Run(${run})만 띄운 것이 아니라서(다른 Run: ${others.join(", ")}) 기록할 수 없다`
   if (!served.every((launch) => legacyOwned(launch, run))) return `${branch} 의 worker 를 메인이 없을 때 띄운 것으로 확인되지 않아 메인이 맡는다`
   return bypassedMain(repo, run)
 }

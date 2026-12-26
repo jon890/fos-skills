@@ -171,7 +171,7 @@ orch worker report --ready <PR> --verification <needed 또는 not-needed>
 - 메인 터미널이 끊긴 저장소(`stale` 이 있다)에서는 메인 Run 대신, 메인이 없을 때 대상 브랜치의 worker 를 띄운 Run 과 같아야 한다. 메인이 없던 저장소에 띄운 worker 는 [띄운 쪽이 머지와 정리까지 맡기](../../orch/orch-main-coordinator/spec.md) 때문이다(그 스펙의 REQ13, DECISION25).
 
 메인이 없을 때 띄운 기록인지는 `guardWrite` 의 예외와 같은 조건(`legacyOwned`)으로 본다. 그 저장소에서 `--not-main` 으로 메인을 우회해 worker 명령을 부른 적이 있는 Run 도 뺀다. 우회 기록(`not-main.schema.ts`)으로 확인한다.
-다른 Run 이 같은 브랜치를 띄운 기록이나 이력이 있으면 앞뒤를 가리지 않고 거절한다.
+다른 Run 이 같은 브랜치를 띄운 기록이나 이력, 클라우드로 맡긴 기록이 있으면 앞뒤를 가리지 않고 거절한다.
 
 `guardWrite` 의 통과를 근거로 쓰지 않는다. 그 함수는 Run 없는 셸과 `--not-main` 우회도 허용한다. 여기서는 Run 없는 셸, 조회 실패, 우회를 모두 "확인하지 못한 호출자" 로 거절하고, `다음:` 줄에 메인 코디네이터 터미널에서 실행하라고 낸다.
 메인 터미널이 끊긴 저장소에서 그런 띄우기 기록을 찾지 못하면 까닭을 적어 거절한다. 끊긴 등록의 Run 자신이 불러도 거절한다. 메인이 세션을 다시 열어 터미널이 바뀐 경우일 수 있으므로 `다음:` 줄에 `runRebindCommand` 의 다시 묶기 명령을 낸다.
