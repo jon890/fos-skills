@@ -465,6 +465,7 @@ function applyApprovalDecline(op: ApprovalDeclineOp, board: Board, now: Date): b
     if (
       parseEventTag(line.text) ||
       stageTag(line.text) ||
+      featureStageOfLine(line.text) ||
       hiddenStageLine(item, line.text, line.done) ||
       stageNumbers(item).includes(op.step) ||
       mark?.mark === "auto" ||
@@ -1873,8 +1874,7 @@ function apply(a: A, board: Board, warn: Warn, now: Date): boolean | OpValue | U
           steps = steps.filter((line) => {
             const number = parseStep(line)?.[0]
             if (number === undefined || line.done || assigned.has(number) || !nextStageLine(line.text)) return true
-            const stage = featureStageOfLine(line.text)
-            return !a.featureStages!.some((text, index) => adoptsAskStage(text, featureStageLineHead(line.text)) || (stage && wanted[index] && sameFeatureStage(stage, wanted[index]!)))
+            return !a.featureStages!.some((text) => adoptsAskStage(text, featureStageLineHead(line.text)))
           })
           item[target] = steps
           item.status = "doing"

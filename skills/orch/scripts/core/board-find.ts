@@ -14,7 +14,7 @@
 
 import { itemById, type BoardItem } from "./board-details.ts"
 import { boardWorkerRows } from "./board-workers.ts"
-import { FEATURE_STAGE_FORM, ORDER, featureStageOfLine, featureStageText, followStageLine, unreadFeatureStageLine, type FeatureStage } from "./feature-stages.ts"
+import { FEATURE_STAGE_FORM, ORDER, featureStageOfLine, featureStageText, followStageLine, sameFeatureStage, unreadFeatureStageLine, type FeatureStage } from "./feature-stages.ts"
 
 export type FeatureRef = { path: string; repo: string }
 export type BoardQuery = { worktree: string; branch: string; ref: string | null; taskNumber: string | null; feature: FeatureRef | null; explicit?: string }
@@ -113,10 +113,9 @@ function stageLines(steps: { text: string; done: boolean }[]): StageLine[] {
 
 // 지시서의 첫 기능 단계가 보드 항목과 맞는지. 맞으면 null, 아니면 spec-lint 의 `보드` 발견 문구(지시서 이름과 줄 번호 뒤)다.
 // steps 는 보드 명령이 단계로 읽는 칸의 줄이다(modules/work-board/item.ts 의 stepSource). 항목이 아직 없으면 빈 목록을 준다.
-//   - 끝나지 않은 다음 단계 줄 `기능 <X>` 가 있으면 X 하나만 받는다. implementation 은 차수까지 같아야 한다.
+//   - 끝나지 않은 다음 단계 줄 `기능 <X>` 가 있으면 X 하나만 받는다. implementation 은 순번까지 같아야 하고 전체 수는 보지 않는다(sameFeatureStage).
 //     다음 단계 줄은 `[ask]` 줄과, 열린 기능 단계 가운데 가장 앞 단계인 followStageLine(`[auto] … (앞 사건: #N merge)`) 줄이다.
-//     단 `기능 implementation 1/1` 줄은 구현 PR 수를 모를 때의 자리 줄이라 implementation 1/n 을 받는다
-//   - 다음 단계 줄 없이 끝나지 않은 기능 단계 줄이 있으면 그 단계를 다시 띄우는 것으로 보고 그 단계만 받는다
+//   - 다음 단계 줄 없이 끝나지 않은 기능 단계 줄이 있으면 그 단계를 다시 띄우는 것으로 보고 그 단계만 받는다. 같은 단계인지는 위와 같게 본다
 //   - 기능 단계 줄이 모두 끝났으면 막는다
 //   - PR 줄이 있는 항목(opts.rows)은 구현 이후 단계를 단계 줄이 아니라 PR 줄로 진행한다. 미머지 줄이 있으면 구현 이후 단계를 받고,
 //     단계 줄이 모두 끝났어도 PR 나눔을 고치는 재설계(technical-design)를 받는다. steps 에는 숨긴 구현 이후 단계 줄을 뺀 줄을 준다
@@ -182,7 +181,8 @@ function stageProblem(
   if (allowed.length > 0) {
     const texts = [...new Set(allowed.map((line) => featureStageText(line.stage)))]
     // 다음 단계 줄은 보드 명령의 worker-add 가 이어받는 규칙(adoptsAskStage)과 같게 본다
-    const ok = asked.length > 0 ? asked.some((line) => opts.adopts(`기능 ${want}`, line.text)) : texts.includes(want)
+    // 표시 없는 줄도 worker-add 는 구현 전체 수가 달라도 같은 단계면 그 줄을 쓴다
+    const ok = asked.length > 0 ? asked.some((line) => opts.adopts(`기능 ${want}`, line.text)) : open.some((line) => sameFeatureStage(line.stage, first))
     // plan 은 고를 수 있는 단계라 설계 머지 뒤의 `기능 implementation 1/n` 다음 단계 줄 앞에 끼워 띄울 수 있다. 그 줄은 plan 이 끝난 뒤 구현이 이어받는다
     const planFirst = first.name === "plan" && asked.some((line) => line.stage.name === "implementation" && line.stage.part === 1)
     return ok || planFirst ? null : stageMismatch(opts.id, texts.join(", "), want)

@@ -247,3 +247,18 @@ test("머지 반영이 더한 [auto] 다음 단계 줄과 옛 [ask] 줄은 그 �
   // 코디네이터가 뒤 단계에 미리 적은 (앞 사건) 줄은 앞 단계의 재실행을 막지 않는다
   assert.equal(check(["1. 기능 implementation 1/2", "2. [auto] 기능 implementation 2/2 (앞 사건: #99 merge)"], "implementation", 1, 2), null)
 })
+
+test("구현 전체 수만 다른 열린 단계 줄은 보드 명령이 이어받는 것과 같게 받고, 구현 순번이 다르면 막는다", () => {
+  const check = (text: string, part: number, total: number) =>
+    startStageProblem(
+      [{ text, done: false }],
+      { name: "implementation", part, total },
+      { id: "a", newSpec: false, hasDesign: true, adopts: (stage, line) => adopts(stage, featureStageLineHead(line)) },
+    )
+  // 다음 단계 줄, 표시 없는 줄, 근거 없는 [auto] 줄. 보드 명령은 셋 다 worker 에게 이어 준다
+  for (const line of ["2. [auto] 기능 implementation 2/2 (앞 사건: #5 merge)", "2. [ask] 기능 implementation 2/2", "2. 기능 implementation 2/2", "2. [auto] 기능 implementation 2/2: 저장"]) {
+    assert.equal(check(line, 2, 3), null, line)
+    assert.match(check(line, 1, 3)!, /다음 단계는 implementation 2\/2 인데 지시서는 implementation 1\/3 부터/, line)
+    assert.match(check(line, 3, 3)!, /다음 단계는 implementation 2\/2 인데 지시서는 implementation 3\/3 부터/, line)
+  }
+})

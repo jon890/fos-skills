@@ -1,6 +1,7 @@
 // 보드 항목을 읽는 orch 와 항목을 편집하는 board.ts 가 같은 형식과 줄 지문을 쓴다.
 import { createHash } from "node:crypto"
 import { rowsRevText } from "./pr-rows.ts"
+import { featureStageOfLine, sameFeatureStage } from "../../skills/orch/scripts/core/feature-stages.ts"
 import type { Line } from "./board.schema.ts"
 
 export type { Line } from "./board.schema.ts"
@@ -73,12 +74,14 @@ export function itemTitle(item: Record<string, unknown>): string | null {
 
 // 시작 단계 글(`기능 implementation 1/3`)이 끝나지 않은 다음 단계 줄(`3. [auto] 기능 implementation 1/1`, 옛 `[ask]` 줄)을 이어받는가.
 // 다음 단계 줄인지는 부르는 쪽이 core/feature-stages.ts 의 nextStageLine 으로 먼저 고른다. lineText 는 근거 괄호를 뺀 앞부분이다.
-// 글이 같으면 받는다. 설계 PR 머지 뒤의 `기능 implementation 1/1` 줄은 구현 PR 수를 모를 때의 자리 줄이라 implementation 1/n 도 받는다.
+// 글이 같거나 같은 단계(core/feature-stages.ts 의 sameFeatureStage)면 받는다. 구현은 순번이 같으면 전체 수가 달라도 같은 단계다.
 // 보드 명령의 worker-add 와 띄우기 전 검사(skills/orch/scripts/core/board-find.ts)가 같이 쓴다
 export function adoptsAskStage(stage: string, lineText: string): boolean {
   const asked = lineText.replace(/^\s*\d+[.)]?\s+/, "")
   const text = asked.replace(/^\[(?:auto|ask)\] /, "")
-  return text !== asked && (text === stage || (/^기능 implementation 1\/\d+$/.test(stage) && text === "기능 implementation 1/1"))
+  if (text === asked) return false
+  const [wanted, waiting] = [featureStageOfLine(`1. ${stage}`), featureStageOfLine(lineText)]
+  return text === stage || Boolean(wanted && waiting && sameFeatureStage(wanted, waiting))
 }
 
 // 단계 줄을 읽을 칸과 그 줄. details 에 번호 단계 줄이 있으면 details, 없으면 next, 둘 다 없으면 빈 목록이다.
