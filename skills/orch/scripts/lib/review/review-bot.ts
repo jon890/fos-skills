@@ -752,7 +752,7 @@ export function judgeTrustedBotReviews(
           receiptBot: bot.login,
           reviewed: (reviewed ?? commit).toLowerCase(),
           onHead,
-          clean: body.includes(NO_NEW_FINDINGS),
+          clean: cleanReceipt(body, bot),
           ...(onHead ? {} : { earlier: true }),
         })
       }

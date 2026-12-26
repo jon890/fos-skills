@@ -1150,3 +1150,16 @@ test("문서 PR 에서도 첫 줄이 아닌 P2 표시는 재리뷰를 받고, �
   assert.equal(judgeTrustedBotReviews(HEAD, rows("등급 없는 지적", []), trustedBots!).ok, false)
   assert.equal(judgeTrustedBotReviews(HEAD, rows("등급 없는 지적"), trustedBots!, undefined, 1).ok, true)
 })
+
+test("새 지적이 있다는 영수증이 새 지적이 없다는 문장을 인용하거나 코드 블록에 적어도 앞의 P1 댓글을 닫지 않는다", () => {
+  const finding = { author: BOT, createdAt: REVIEWED_AT, body: "![P1 Badge] 제목" }
+  const inspect = (text: string) => {
+    const comment = receipt(HEAD, REREVIEWED_AT, FOUND_TEXT)
+    return judge({ comments: [finding, { ...comment, body: `${comment.body}\n\n${text}` }] }).ok
+  }
+  assert.equal(inspect(""), false)
+  assert.equal(inspect("> Didn't find any major issues"), false, "인용")
+  assert.equal(inspect("```\nDidn't find any major issues\n```"), false, "코드 블록")
+  // 봇이 직접 쓴 문장이면 인용이 함께 있어도 닫는다
+  assert.equal(inspect("> 앞 리뷰\n\nDidn't find any major issues."), true)
+})
