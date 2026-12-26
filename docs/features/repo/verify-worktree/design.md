@@ -16,7 +16,7 @@
 | REQ1 | `verify-add` 가 주 checkout 아래 `worktrees/<저장소>/verify-<이름>` 에 워크트리를 만들고 기록을 쓴다. 이름이 이미 `verify-` 로 시작하면 다시 붙이지 않는다 |
 | REQ2 | `verify-remove` 가 확인하고 지운다. 기록이 없거나 경로가 다르면 worker 의 워크트리일 수 있어 거부한다 |
 | REQ3 | 정리 도구가 브랜치 없는 워크트리에서 생성 기록을 찾으면 아래 "정리 순서" 로 판단한다 |
-| REQ4 | 기록이 없고, 저장소 안에 있고, 이름이 `verify-` 로 시작하고, worker 가 쓴 흔적이 없으면 한 줄로 알리고 남긴다 |
+| REQ4 | 기록이 없고, 저장소 안에 있고, 이름이 `verify-` 로 시작하고, worker 가 쓴 흔적이 없으면 한 줄로 알리고 남긴다. [주인 없이 남은 워크트리 정리](../../orch/orphan-cleanup/design.md#임시-워크트리)의 PR 5 부터 그 판정으로 넘기고, 삭제는 PR 3 이 켠다 |
 | REQ5 | `orch worktree --help` 와 검증 지시서 양식 [`spec-verify.md`](../../../../skills/orch/templates/spec-verify.md) 에 명령과 지시 예시를 둔다 |
 
 `verify-remove` 는 잃을 커밋, HEAD 를 옮긴 뒤의 변경, 안쪽 워크트리를 정리와 같은 함수로 본다. 쓰는 프로세스와 잠금은 정리만 본다.
