@@ -83,15 +83,15 @@ describe("분배 설정과 경계", () => {
     assert.deepEqual([box(w).length, waits(w.a).length], [0, 1])
   })
 
-  test("설정 문제가 풀리면 조용히 넘어가고, 같은 문제가 다시 생기면 다시 알린다", async () => {
+  test("설정 문제가 다른 문제로 바뀌면 새로 알리고, 풀리면 조용히 넘어가며, 같은 문제가 다시 생기면 다시 알린다", async () => {
     const w = world()
     const set = (distribute: unknown) => writeFileSync(join(w.a.repo, ".orch", "config.json"), JSON.stringify({ distribute }))
     const told = []
-    for (const [minute, value] of [{ enabled: "예" }, { enabled: true }, { enabled: "예" }].entries()) {
+    for (const [minute, value] of [{ enabled: "예" }, { enabled: true, instances: "env-b" }, { enabled: true }, { enabled: "예" }].entries()) {
       set(value)
       told.push(kinds(await tick(w.a, minute)))
     }
-    assert.deepEqual(told, [["DISTRIBUTE-CONFIG"], [], ["DISTRIBUTE-CONFIG"]])
+    assert.deepEqual(told, [["DISTRIBUTE-CONFIG"], ["DISTRIBUTE-CONFIG"], [], ["DISTRIBUTE-CONFIG"]])
   })
 
   test("상대가 여럿이면 후보마다 그 상대의 주소로 경계를 확인해, 다른 상대가 막혀도 허용된 상대로 넘긴다", async () => {

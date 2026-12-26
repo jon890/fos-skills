@@ -6,7 +6,7 @@ import { join } from "node:path"
 import { describe, test } from "node:test"
 import { main as orch } from "../../../bin/orch.ts"
 import { freshReference, throughEntry } from "../../../tests/helpers/entry-start.ts"
-import { distributeStatus, distributeSummary, ledgerSynced } from "./distribute.ts"
+import { distributeStatus, distributeSummary, ledgerSynced, rebuildLedger } from "./distribute.ts"
 import { editLedger, readLedger } from "./handoff-ledger.ts"
 import { readRecords, writeRecord } from "./handoff-records.ts"
 import { ISSUE } from "../../../tests/helpers/claims-fixture.ts"
@@ -93,7 +93,7 @@ describe("회신이 없는 인계와 넘긴 수", () => {
     assert.match(done.notices[0].text, /^feat-a ho-\S+ 다시 보내지 못했다: gh api /)
   })
 
-  test("다시 보낼 기능이 보드에 없으면 틱을 멈추지 않고 다시 보내지 못했다고 한 번 알린다", async () => {
+  test("다시 보낼 기능이 보드에 없으면 틱을 멈추지 않고 다시 보내지 못했다고 알린다", async () => {
     const w = world()
     enqueue(w.a, "w1", "feat-a")
     await tick(w.a, 10)
@@ -167,6 +167,27 @@ describe("회신이 없는 인계와 넘긴 수", () => {
       ledger(w.a).map((row) => [row.instance, row.item, row.handoff, row.recordedAt]),
       [[B.id, "feat-a", record.id, record.recordedAt]],
     )
+  })
+
+  test("장부에 없는 보낸 기록은 준비 중인 것을 빼고 줄을 만든다. 회신까지 끝난 기록은 장부를 새로 만들 때만 넣는다", async () => {
+    const w = world()
+    enqueue(w.a, "w1", "feat-a")
+    await tick(w.a, 10)
+    await tick(w.a, 11)
+    const [record] = readRecords(w.a.repo)
+    const add = (item: string, change: Partial<typeof record>) => onMac(w.a, () => writeRecord(w.a.repo, { ...record, id: `ho-20260101000000-${item}`, item, ...change }))
+    await add("preparing", { state: "preparing" })
+    await add("sent", { state: "sent" })
+    await add("done", { state: "done" })
+    const rebuilt = async () => {
+      await onMac(w.a, () => rebuildLedger(w.a.repo))
+      return ledger(w.a)
+        .map((row) => row.item)
+        .sort()
+    }
+    assert.deepEqual(await rebuilt(), ["feat-a", "sent"])
+    rmSync(join(w.a.machine, "distribute"), { recursive: true })
+    assert.deepEqual(await rebuilt(), ["done", "feat-a", "sent"])
   })
 
   test("분배를 끈 저장소도 넘김 장부를 잃으면 회신까지 끝난 보낸 기록으로 줄을 다시 만든다", async () => {

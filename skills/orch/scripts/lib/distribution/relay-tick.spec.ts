@@ -3,12 +3,15 @@
 // 스펙: docs/features/orch/instance-distribution/spec.md 의 REQ20(다시 보내기), REQ23(무응답 표시), REQ24(루프에서 도는 자리).
 import assert from "node:assert/strict"
 import { readFileSync, writeFileSync } from "node:fs"
+import { join } from "node:path"
 import { describe, test } from "node:test"
 import { bodyHash } from "../../core/relay.ts"
-import { readRecords, type Env } from "./handoff-records.ts"
+import { putRecord, request } from "../../../tests/fixtures/verification-events.ts"
+import { editLedger, endByHandoff } from "./handoff-ledger.ts"
+import { readRecords, writeRecord, type Env, type HandoffRecord } from "./handoff-records.ts"
 import { writeRelay, type RelayRecord } from "./relay-records.ts"
 import { markResend, renotice } from "./relay.ts"
-import { asMac, B, byEnvironment, handoff, notifyAddress, ok, syncA, syncB } from "../../../tests/helpers/handoff-world.ts"
+import { asMac, B, byEnvironment, gitIn, handedOver, handoff, items, notifyAddress, ok, send, syncA, syncB, world, type World } from "../../../tests/helpers/handoff-world.ts"
 import { ask, board, cards, DECISION, idOf, relay, relays, relayTick, relayWorld, subjects, workerState } from "../../../tests/helpers/relay-world.ts"
 
 // 주 Run 에 알린 줄(notices)과 loop.log 에만 남는 줄(RELAY-RESENT 같은)을 함께 본다. 알림 줄은 log 에도 있다
@@ -216,7 +219,7 @@ describe("질문 전달의 다시 보내기", () => {
     const [{ id, item }] = readRecords(w.a.repo)
     ok(await handoff(w.a, "--pull", id))
     const pulls = async (minutes: number, env?: NodeJS.ProcessEnv) =>
-      kinds(await relayTick(w.a, "run_a", minutes, { env }))
+      told(await relayTick(w.a, "run_a", minutes, { env }))
         .filter((k) => k.includes(` ${id}`))
         .map((k) => k.split(" 가져오기")[0])
     assert.deepEqual(await pulls(29), [])
@@ -224,6 +227,12 @@ describe("질문 전달의 다시 보내기", () => {
     assert.deepEqual([await pulls(32), await pulls(60)], [[], []])
     assert.deepEqual(await pulls(62), [`HANDOFF-PULL-UNANSWERED ${item} ${id}`])
     assert.deepEqual(await pulls(120), [])
+    // 요청을 받아 돌려준 쪽은 같은 시각이 지나도 요청을 되보내지 않는다
+    ok(await syncB(w))
+    const asked = subjects(w, "[orch 가져오기] ").length
+    assert.ok(readRecords(w.b.repo)[0].pullRequestedAt)
+    await relayTick(w.b, "run_b", 31)
+    assert.equal(subjects(w, "[orch 가져오기] ").length, asked)
   })
 
   test("바로 다시 보내기도 실패하면 틱마다 되풀이하지 않고 30분 다시 보내기와 무응답 알림 규칙으로 넘어간다", async () => {
@@ -329,6 +338,16 @@ describe("루프에서 도는 자리", () => {
       open().map((card) => [card.run, card.title]),
       [["run_a2", before[0].title]],
     )
+    // 이 맥이 답했거나 원격이 닫은 질문은 기다리는 답이 없다
+    const [rec] = relays(w.a)
+    for (const change of [
+      { state: "answered", answeredBy: "mac", answer: "1시간" },
+      { state: "closed", closedBy: "session" },
+    ] as const) {
+      await asMac(w, w.a, () => writeRelay(w.a.repo, { ...rec, ...change }))
+      assert.deepEqual(await again("run_a3"), [], change.state)
+    }
+    await asMac(w, w.a, () => writeRelay(w.a.repo, rec))
     // 되물은 질문은 원격의 새 버전을 기다린다
     ok(await relay(w.a, "answer", id, "--answer", "얼마나 자주 바뀌나", "--followup"))
     assert.deepEqual(await again("run_a3"), [])
@@ -343,6 +362,8 @@ describe("루프에서 도는 자리", () => {
         return renotice({ repo: w.b.repo, peers: [] } as unknown as Env, "run_b2")
       })
     assert.deepEqual([await again("run_b"), await again("run_b retrying")], [[`RELAY-ANSWER ${id} issue-7`], [`RELAY-ANSWER ${id} issue-7`]])
+    await asMac(w, w.b, () => writeRelay(w.b.repo, { ...relays(w.b)[0], state: "closed" }))
+    assert.deepEqual(await asMac(w, w.b, () => renotice({ repo: w.b.repo, peers: [] } as unknown as Env, "run_b2")), [], "답을 전하기 전에 닫힌 질문이다")
     assert.deepEqual([await again("run_b unsure"), await again("run_b unsure told"), await again("run_b unsure ended")], [[], [], []])
   })
 
@@ -360,6 +381,105 @@ describe("루프에서 도는 자리", () => {
       [],
     )
     assert.equal(told(await relayTick(w.b, "run_b2", 3)).filter((k) => k.startsWith(`RELAY-ANSWER ${id} issue-7`)).length, 1)
+  })
+
+  test("되물음, 닫힘, 늦은 답, 바뀐 주소는 기록에만 남기지 않고 코디네이터에게 알린다", async () => {
+    const w = await relayWorld()
+    byEnvironment(w)
+    const said = async (mac: typeof w.a, run: string) => told(await relayTick(mac, run, 1)).map((k) => k.split(" ")[0])
+    const id = idOf((await ask(w)).stdout)
+    ok(await syncA(w))
+    ok(await relay(w.a, "answer", id, "--answer", "얼마나 자주 바뀌나", "--followup"))
+    assert.deepEqual(await said(w.b, "run_b"), ["RELAY-FOLLOWUP"])
+    ok(await relay(w.b, "close", id, "--answer", "1일"))
+    assert.deepEqual(await said(w.a, "run_a"), ["RELAY-CLOSED"])
+    const crossed = idOf((await ask(w, DECISION.replace("캐시 만료 시간", "캐시 크기"))).stdout)
+    ok(await syncA(w))
+    ok(await relay(w.b, "close", crossed, "--answer", "작게"))
+    ok(await relay(w.a, "answer", crossed, "--answer", "크게"))
+    ok(await syncB(w))
+    assert.deepEqual(await said(w.a, "run_a"), ["RELAY-CLOSED", "RELAY-LATE"])
+    ok(await notifyAddress(w.a, "term_a_new", { FAKE_ORCA_SELF: "term_a_new" }))
+    assert.deepEqual(await said(w.b, "run_b"), ["HANDOFF-ADDRESS"])
+  })
+
+  test("틱이 받은 인계나 가져오기 요청에서 사람이 할 일이 생기면 코디네이터에게 알린다", async () => {
+    const said = async (w: World, mac: typeof w.a, minutes = 1) => told(await relayTick(mac, mac === w.a ? "run_a" : "run_b", minutes)).map((k) => k.split(" ")[0])
+    const pull = async (w: World) => {
+      byEnvironment(w)
+      ok(await handoff(w.a, "--pull", readRecords(w.a.repo)[0].id))
+    }
+    const unsaved = world()
+    writeFileSync(join(unsaved.b.repo, ".orch", "config.json"), JSON.stringify({ distribute: { enabled: true } }))
+    writeFileSync(unsaved.b.env.ORCH_MACHINE_CONFIG!, JSON.stringify({ distribute: { instances: [{ id: "env-a" }] } }))
+    putRecord(join(unsaved.a.repo, ".orch"), "feat/x", [request(1)])
+    ok(await send(unsaved))
+    writeFileSync(putRecord(join(unsaved.b.repo, ".orch"), "feat/x", []), "{")
+    assert.deepEqual(await said(unsaved, unsaved.b), ["HANDOFF-VERIFICATION-WAIT"])
+
+    const failed = await handedOver()
+    gitIn(failed, failed.worktree, "commit", "-q", "--allow-empty", "-m", "other")
+    gitIn(failed, failed.worktree, "push", "-q", "origin", "feat/x")
+    writeFileSync(join(failed.wtB, "half.txt"), "하던 일\n")
+    await pull(failed)
+    assert.ok((await said(failed, failed.b)).includes("HANDOFF-RETURN-FAILED"))
+
+    const unowned = await handedOver()
+    writeFileSync(unowned.b.board, JSON.stringify({ items: items(unowned.b).map((item) => ({ ...item, workers: [{ role: "impl", worktree: "wt-c", branch: "feat/x-3", status: "done" }] })) }))
+    const pulls = { "13": { headRefName: "feat/x-3", state: "OPEN", closedAt: null, isCrossRepository: false } }
+    writeFileSync(unowned.gh, JSON.stringify({ ...JSON.parse(readFileSync(unowned.gh, "utf8")), pulls }))
+    await pull(unowned)
+    assert.ok((await said(unowned, unowned.b)).includes("HANDOFF-UNOWNED"))
+
+    const silent = await handedOver()
+    await pull(silent)
+    assert.deepEqual(await said(silent, silent.a, 31), ["HANDOFF-PULL-RESENT"])
+  })
+
+  test("GitHub 에 닿지 않는 틱은 회신 없음 알림을 다음 틱으로 미룬다", async () => {
+    const w = world()
+    putRecord(join(w.a.repo, ".orch"), "feat/x", [request(1)])
+    ok(await send(w))
+    const noReply = async (offline: boolean) => told(await relayTick(w.a, "run_a", 31, { offline })).filter((k) => k.startsWith("HANDOFF-NO-REPLY")).length
+    assert.deepEqual([await noReply(true), await noReply(false)], [0, 1])
+  })
+
+  test("분배를 켜지 않은 저장소는 끝나지 않은 질문이나 인계나 넘긴 줄이 있을 때만 받은편지함을 읽는다", async () => {
+    const w = await relayWorld()
+    ok(await ask(w))
+    const [asked] = relays(w.b)
+    const [taken] = readRecords(w.b.repo)
+    const at = new Date().toISOString()
+    const question: RelayRecord = { ...asked, worker: undefined, stepMark: undefined, sentAt: at, ackedAt: at, state: "closed", closedSentAt: at, closedAckedAt: at }
+    const received: HandoffRecord = { ...taken, pullDoneAt: at }
+    const sent: HandoffRecord = { ...taken, id: "ho-20260101000000-sent", role: "send", state: "done", recordedAt: at, sentAt: at }
+    const reads = async (change: { question?: Partial<RelayRecord>; received?: Partial<HandoffRecord>; sent?: Partial<HandoffRecord> } = {}) => {
+      await asMac(w, w.b, () => {
+        writeRelay(w.b.repo, { ...question, ...change.question })
+        writeRecord(w.b.repo, { ...received, ...change.received })
+        writeRecord(w.b.repo, { ...sent, ...change.sent })
+      })
+      return (await relayTick(w.b, "run_b", 1)).log.some((line) => line.startsWith("HANDOFF-SYNC"))
+    }
+    assert.equal(await reads(), true, "보낸 인계의 넘김 장부를 아직 만들지 않았다")
+    assert.equal(await reads(), true, "넘김 장부에 끝나지 않은 줄이 있다")
+    await asMac(w, w.b, () => endByHandoff(sent.id, "issue-closed", new Date()))
+    assert.equal(await reads(), false, "모두 끝났다")
+    await asMac(w, w.b, () => editLedger((ledger) => void ledger.rows.push({ instance: "env-c", repo: "/other", item: "feat-z", handoff: "ho-z", recordedAt: at })))
+    const open: Array<[string, boolean, Parameters<typeof reads>[0]]> = [
+      ["다른 저장소가 넘긴 줄", false, {}],
+      ["열린 질문", true, { question: { state: "open" } }],
+      ["다시 보낼 질문", true, { question: { resendDue: true } }],
+      ["받음이 없는 답", true, { question: { role: "relay", answerSentAt: at } }],
+      ["받음이 온 답", false, { question: { role: "relay", answerSentAt: at, answerAckedAt: at } }],
+      ["보낸 적이 없는 답과 닫힘 알림", false, { question: { closedSentAt: undefined, closedAckedAt: undefined } }],
+      ["받음이 없는 닫힘 알림", true, { question: { closedAckedAt: undefined } }],
+      ["돌려주지 않은 받은 인계", true, { received: { pullDoneAt: undefined } }],
+      ["회신이 없는 보낸 인계", true, { sent: { state: "sent" } }],
+      ["답이 없는 가져오기 요청", true, { sent: { pullRequestedAt: at } }],
+      ["끝난 가져오기 요청", false, { sent: { pullRequestedAt: at, pullSettledAt: at } }],
+    ]
+    for (const [name, want, change] of open) assert.equal(await reads(change), want, name)
   })
 
   test("질문 기록도 인계도 없는 저장소는 받은편지함을 읽지 않는다", async () => {
