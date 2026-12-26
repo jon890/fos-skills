@@ -232,6 +232,43 @@ describe("list --count", () => {
     assert.deepEqual([done.code, done.stdout], [1, ""])
   })
 
+  const STUCK = "다음 페이지가 있는데 커서가 없거나 되풀이돼 끝까지 읽지 못했다\n"
+
+  // 다음 페이지를 물어도 첫 페이지가 그대로 온다. 두 번 센 200건이 총수 150건보다 많다
+  const repeatedPage = () => {
+    const first = pagedRules(Array(150).fill(true)).at(-1)!
+    return [{ ...first, match: ["graphql", "after=C100"] }, first]
+  }
+
+  test("되풀이된 페이지를 두 번 세어 총수를 넘겨도 잘린 조회로 보고 1", (t) => {
+    const s = setup(t)
+    s.gh.setRules(repeatedPage())
+    const done = rt(s, ["list", "--count", "o", "r", "1"])
+    assert.deepEqual([done.code, done.stdout, done.stderr], [1, "", `${STUCK}스레드 150건 중 100건만 조회해 수를 세지 못했다\n`])
+    for (const args of [
+      ["list", "o", "r", "1"],
+      ["carried", "o", "r", "1"],
+    ]) {
+      assert.equal(rt(s, args).stdout.split("\n")[0], "경고: 스레드 150건 중 100건만 조회했다", args[0])
+    }
+  })
+
+  test("다음 페이지가 있다면서 커서를 주지 않으면 읽은 수가 총수와 같아도 잘린 조회로 본다", (t) => {
+    const s = setup(t)
+    const data = JSON.parse(threadsResponse([true]))
+    data.data.repository.pullRequest.reviewThreads.pageInfo = { hasNextPage: true, endCursor: null }
+    s.gh.setRules([{ match: ["graphql"], stdout: JSON.stringify(data) }])
+    const done = rt(s, ["list", "--count", "o", "r", "1"])
+    assert.deepEqual([done.code, done.stdout], [1, ""])
+    for (const args of [
+      ["list", "o", "r", "1"],
+      ["carried", "o", "r", "1"],
+    ]) {
+      const listed = rt(s, args)
+      assert.deepEqual([listed.stdout, listed.stderr], ["경고: 스레드 1건 중 1건만 조회했다\n", STUCK], args[0])
+    }
+  })
+
   test("미해결 수를 정하는 스레드 총수, 해결 여부, 다음 페이지를 GitHub 에 묻는다", (t) => {
     const s = setup(t)
     s.gh.setRules([listRule([false])])
@@ -1078,6 +1115,24 @@ describe("reply", () => {
     assert.equal(s.gh.calls().length, 0)
   })
 
+  test("답글 명령에 쓰지 않는 옵션이나 값이 빠진 옵션이 섞이면 gh 를 부르지 않고 2", (t) => {
+    const s = setup(t)
+    s.gh.setRules(replyRules({ T1: {} }))
+    const body = s.write("b.md", "본문")
+    const map = s.write("m.json", JSON.stringify({ T1: "본문" }))
+    for (const args of [
+      ["reply", `--fix-commit=${FIX}`, body],
+      ["reply", "--limit=3", body],
+      ["reply", "T1", body, "--count"],
+      ["reply-batch", "--count", map],
+      ["reply-batch", "--marker", "T1", map],
+      ["reply-batch", map, "--repo"],
+    ]) {
+      const done = rt(s, args)
+      assert.deepEqual([done.code, done.stdout, s.gh.calls().length], [2, "", 0], args.join(" "))
+    }
+  })
+
   test("답글 옵션을 다른 명령에 주면 gh 를 부르지 않고 2", (t) => {
     const s = setup(t)
     for (const args of [
@@ -1121,6 +1176,24 @@ describe("resolve", () => {
     }
   })
 
+  for (const [args, reason, input] of [
+    [[`--fix-commit=${FIX}`, "T1"], /ID 나 파일 자리에 하이픈으로 시작하는 인자가 있다: --fix-commit=/],
+    [["--limit=3", "T1"], /ID 나 파일 자리에 하이픈으로 시작하는 인자가 있다: --limit=3/],
+    [["--marker=x", "T1"], /ID 나 파일 자리에 하이픈으로 시작하는 인자가 있다: --marker=x/],
+    [[`T1 --fix-commit=${FIX}`], /ID 나 파일 자리에 하이픈으로 시작하는 인자가 있다: --fix-commit=/],
+    [["-"], /ID 나 파일 자리에 하이픈으로 시작하는 인자가 있다: --fix-commit=/, `T1\n--fix-commit=${FIX}\n`],
+    [["-"], /하이픈으로 시작하는 인자가 있다: -\./, "- T1\n- T2\n"],
+    [["T1", "--repo"], /--repo 는 <owner>\/<repo> 꼴이어야 한다/],
+    [["--marker", "T1", "T2"], /--marker 는 carried 에만 쓴다: resolve/],
+    [["--count", "T1"], /--count 는 list 와 list-all 에만 쓴다: resolve/],
+  ] as [string[], RegExp, string?][]) {
+    test(`쓸 수 없는 옵션이 섞이면 스레드를 하나도 닫지 않고 2: ${args.join(" ")}${input ? ` (입력 ${JSON.stringify(input)})` : ""}`, (t) => {
+      const done = resolveIds(setup(t), args, input)
+      assert.deepEqual([done.code, done.ids, done.stdout], [2, [], ""])
+      assert.match(done.stderr, reason)
+    })
+  }
+
   test("zsh 가 나누지 않은 변수는 인자 하나로 오지만 공백으로 나눈다", (t) => {
     assert.deepEqual(resolveIds(setup(t), ["T1 T2"]).ids, ["T1", "T2"])
   })
@@ -1142,6 +1215,19 @@ describe("resolve", () => {
     ])
     const done = rt(s, ["resolve", "T1", "T2"])
     assert.deepEqual([done.code, done.stdout, done.stderr], [1, "T2 resolved=true\n", "boom\n"])
+  })
+
+  test("닫혔다는 응답이 아니면 그 스레드를 실패로 세고 나머지를 돌린 뒤 1", (t) => {
+    for (const answer of ["T1 resolved=false\n", "null resolved=null\n"]) {
+      const s = setup(t)
+      s.gh.setRules([
+        { match: ["threadId=T1"], stdout: answer },
+        { match: ["threadId=T2"], stdout: "T2 resolved=true\n" },
+      ])
+      const done = rt(s, ["resolve", "T1", "T2"])
+      assert.deepEqual([done.code, done.stdout], [1, `${answer}T2 resolved=true\n`])
+      assert.match(done.stderr, /^\[T1\] resolve 실패/)
+    }
   })
 })
 
@@ -1228,6 +1314,22 @@ describe("--repo 와 호스트", () => {
       const done = rt(s, args)
       assert.deepEqual([done.code, done.stdout], [2, ""])
       assert.match(done.stderr, /--repo 는 <owner>\/<repo> 꼴이어야 한다: bad/)
+    }
+  })
+
+  test("--repo 의 소유자나 이름이 비면 저장소 확인을 건너뛰지 않고 2", (t) => {
+    const s = setup(t)
+    s.gh.setRules([...replyRules({ T1: { url: "https://github.com/x/y/pull/7" } })])
+    const map = s.write("m.json", JSON.stringify({ T1: "본문" }))
+    for (const repo of ["/", "o/", "/r"]) {
+      for (const args of [
+        ["reply-batch", "--repo", repo, map],
+        ["resolve", `--repo=${repo}`, "T1"],
+      ]) {
+        const done = rt(s, args)
+        assert.deepEqual([done.code, done.stdout, s.gh.calls().length], [2, "", 0], args.join(" "))
+        assert.match(done.stderr, /--repo 는 <owner>\/<repo> 꼴이어야 한다/)
+      }
     }
   })
 

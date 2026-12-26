@@ -209,6 +209,8 @@ Orca 조회가 실패해 모르면 3번으로 단정하지 않고 보낸 Run 으
 
 연동 요청은 [결과와 범위 변경 계약](../../board/layer-split/design.md#완료-시점과-pr-근거)을 따른다. 범위나 배포가 맞지 않으면 `REQUEST-OPEN` 을 내고 마무리가 실패로 끝난다.
 
+요청이 이미 끝났으면 완료 조건을 보지 않는다. 마무리는 PR 정리와 보드 반영만 하고, 끝난 요청의 기록은 바꾸지 않으며 보낸 쪽에 다시 알리지 않는다.
+
 메인이 직접 닫을 때는 `request done` 이나 `request fail` 을 쓴다. 이때 배운 것을 남겼는지 `--knowledge` 나 `--no-knowledge` 로 적는다([지식 거두기 설계](../../knowledge/knowledge-harvest/design.md)).
 
 ### 명령 표

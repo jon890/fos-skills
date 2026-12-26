@@ -1091,12 +1091,14 @@ export function startRequestFinish(snapshot: RequestRecord, final: boolean, scop
   return lockRequest(snapshot.repo, snapshot.number, () => {
     const record = readRequestStrict(snapshot.repo, snapshot.number)
     if (!record) return { line: `REQUEST-UNKNOWN ${snapshot.id}` }
+    // 끝난 요청에는 새 근거를 적지 않아(recordRequestPr) 완료 조건을 보면 다시 돌려도 계속 막힌다. 남은 보드는 finishDeliveryRequest 가 닫는다
+    if (isClosed(record.state)) return {}
     const scopeVersion = snapshot.scope_version ?? 1
     const problem = final
       ? completionProblem(record, "done", { scopeVersion, result: resultFromEvidence(completionEvidence(record, scope)) }, scope)
       : scopeCompletionProblem(record, scopeVersion, true)
     if (problem) return { line: problem.line }
-    if (!final || isClosed(record.state)) return {}
+    if (!final) return {}
     const taken = takeClaim(closingClaim(record))
     if (taken.kind !== "taken") return { line: `REQUEST-FINISHING ${record.id}` }
     return { release: () => releaseClaim(taken.claim) }

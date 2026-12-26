@@ -162,7 +162,7 @@ describe("요청 기록", () => {
     const target = request(1, "done", { delivery_id: "same", delivery_state: "delivered", response_version: 2 })
     file("requests/seq.json", { next: 2 })
     moved([target], await sweep())
-    await inProcess(() => {
+    const done = await inProcess(() => {
       assert.equal(readRequestStrict(fx.repo, 1)?.state, "done")
       assert.equal(readDelivery(fx.repo, { repo: "/sender", run: "run_sender", id: "same" })?.number, 1)
       assert.deepEqual(listRequests(fx.repo), [])
@@ -173,6 +173,7 @@ describe("요청 기록", () => {
       assert.equal(allocateNumber(fx.repo), 2)
       return 0
     })
+    assert.equal(done.code, 0, done.stderr)
   })
 })
 

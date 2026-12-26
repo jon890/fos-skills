@@ -98,6 +98,51 @@ describe("프로세스 종료", () => {
     assert.deepEqual(s.killed, [])
   })
 
+  test("셸을 거쳐 이 명령을 띄운 세션도 조상으로 보고 --pid 로 골라도 끝내지 않는다", () => {
+    const session: P = { pid: 900_300, command: "claude" }
+    const s = setup([session, { pid: process.ppid, ppid: session.pid, command: "-zsh" }])
+    write(s.json, JSON.stringify({ processes: [{ pid: session.pid, started: START, command: session.command, group: null }] }))
+    const done = s.end("--pid", String(session.pid), "--apply")
+    assert.ok(done.stdout.includes("현재 세션이나 그 조상이다"), done.stdout)
+    assert.deepEqual(s.killed, [])
+  })
+
+  test("앞 프로세스를 끝내는 동안 다음 PID 를 다른 프로세스가 쓰기 시작했으면 끝내지 않는다", () => {
+    const s = setup()
+    s.survey()
+    const killed: string[] = []
+    s.box.builtin("kill", ({ args }) => {
+      killed.push(args[1])
+      s.set([{ pid: 900_100, day: "25", command: "postgres" }])
+      return {}
+    })
+    const done = s.end("--pid", "900001", "--pid", "900100", "--apply")
+    assert.deepEqual(killed, ["900001"])
+    assert.ok(done.stdout.includes("[유지]  900100  조사 때와 다른 프로세스다"), done.stdout)
+  })
+
+  test("묶음이 둘이면 --group 으로 고른 묶음만 끝내고 다른 묶음은 남긴다", () => {
+    const others: P[] = helpers.map((h) => ({ pid: h.pid + 100, command: "node /ide/other-helper.js" }))
+    const s = setup([...helpers, ...others])
+    s.survey()
+    const listed = JSON.parse(readFileSync(s.json, "utf8")).processes as { pid: number; group: number }[]
+    assert.deepEqual([...new Set(listed.map((p) => p.group))].sort(), [1, 2])
+    s.end("--group", "2", "--apply")
+    assert.deepEqual(
+      s.killed.map(([, pid]) => Number(pid)),
+      listed.filter((p) => p.group === 2).map((p) => p.pid),
+    )
+  })
+
+  test("--pid 와 --group 을 함께 주면 묶음의 세션은 PID 로 고른 것만 끝내고, 남긴 세션을 끝나지 않은 것으로 세지 않는다", () => {
+    const s = setup(helpers.map((h) => ({ ...h, command: "claude" })))
+    s.survey()
+    const done = s.end("--pid", "900100", "--group", "1", "--apply")
+    assert.deepEqual(s.killed, [["-TERM", "900100"]])
+    assert.equal(done.code, 0, done.stdout)
+    assert.ok(done.stdout.includes("신호 보냄 1개, 아직 남음 0개"), done.stdout)
+  })
+
   test("이 명령 자신과 1번 프로세스는 조상 목록에 없어도 끝내지 않는다", () => {
     for (const pid of [process.pid, 1]) {
       const s = setup([{ pid, command: "claude" }])
@@ -232,6 +277,18 @@ describe("프로세스 종료", () => {
     const both = s.end("--pid", "900001", "--pid", "900100", "--apply")
     assert.equal(both.code, 1)
     assert.ok(both.stdout.endsWith(`[종료 신호]  900100  ${HELPER}\n\n신호 보냄 1개, 아직 남음 0개, 같은 명령의 다른 프로세스 9개(조사 뒤 떴거나 고르지 않은 것)\n`), both.stdout)
+  })
+
+  test("끝난 프로세스의 PID 를 다른 프로세스가 곧바로 쓰면 아직 남았다고 알리지 않는다", () => {
+    const s = setup()
+    s.survey()
+    s.box.builtin("kill", () => {
+      s.set([{ pid: SESSION.pid, day: "25", command: "postgres" }])
+      return {}
+    })
+    const done = s.end("--pid", "900001", "--apply")
+    assert.equal(done.code, 0, done.stdout)
+    assert.ok(done.stdout.includes("신호 보냄 1개, 아직 남음 0개"), done.stdout)
   })
 
   test("신호를 보낸 뒤 목록을 읽지 못하면 끝났다고 하지 않고 1 이다", () => {

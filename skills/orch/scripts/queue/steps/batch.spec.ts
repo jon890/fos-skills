@@ -92,7 +92,7 @@ test("다섯을 맡기면 넷까지만 먼저 묶고, 앞 묶음이 끝난 뒤 �
   assert.match(r.stdout, /^BATCH-NEXT 5 /m)
   assert.deepEqual(states(w, 1, 2, 3, 4, 5), ["MERGED", "MERGED", "MERGED", "MERGED", "OPEN"], r.text)
   assert.equal(w.opened.length, 1)
-  assert.match(r.stdout, /^STOP 5 묶음 \S+ 에서 뺐다: 묶을 수 있는 PR 이 이것 하나라 묶지 않는다\. 다음: `orch queue merge 5` 로 혼자 머지한다$/m)
+  assert.match(r.stdout, /^STOP 5 묶음 \S+ 에서 뺐다: 묶을 수 있는 PR 이 이것 하나라 묶지 않는다\. 다음: Draft 면 Ready 로 바꾼 뒤 `orch queue merge 5` 로 혼자 머지한다$/m)
   assert.equal(r.code, 1, r.text)
   assert.notEqual(w.remote("feat/5"), "")
   assertClean(w, r.text)
@@ -323,11 +323,26 @@ test("묶지 못하는 PR 은 이유를 알리고 그대로 두며 다른 호출
   putBatch(w.orch, { ...batchRecord([batchMember(4, String(w.pr(4).headRefOid))]), repository: "github.com/owner/repo" })
   const r = await w.run("--batch", "1", "2", "3", "4")
   assert.deepEqual(states(w, 1, 2, 3, 4), ["MERGED", "MERGED", "OPEN", "OPEN"], r.text)
-  assert.match(r.stdout, /^BATCH-REJECT 3 혼자 검사할 위험 경로를 고쳤다: src\/auth\/login\.ts\. 다음: `orch queue merge 3` 로 혼자 머지한다$/m)
+  assert.match(r.stdout, /^BATCH-REJECT 3 혼자 검사할 위험 경로를 고쳤다: src\/auth\/login\.ts\. 다음: Draft 면 Ready 로 바꾼 뒤 `orch queue merge 3` 로 혼자 머지한다$/m)
   assert.match(r.stdout, /^BATCH-REJECT 4 이미 묶음 b1 에 들어 있다/m)
   assert.equal(r.code, 1)
   const alone = await w.run("3")
   assert.doesNotMatch(alone.text, /실행권|이미 다른/, alone.text)
+})
+
+test("묶지 않은 PR 의 보류 알림에 이유가 들어 있다", async (t) => {
+  const w = batchWorld(t, { prs: [1, 2], files: { 2: { "src/auth/login.ts": "x\n" } } })
+  const r = await w.run("--batch", "1", "2")
+  // 상주 루프는 차례 기록의 held 를 읽어 QUEUE-DROPPED 로 코디네이터에게 알린다
+  const { held } = JSON.parse(readFileSync(join(w.orch, "state", "queue-turn", `${process.pid}.json`), "utf8"))
+  assert.deepEqual(
+    held,
+    [
+      { pr: 1, reason: "묶지 않았다: 묶을 수 있는 PR 이 하나뿐이라 묶지 않는다" },
+      { pr: 2, reason: "묶지 않았다: 혼자 검사할 위험 경로를 고쳤다: src/auth/login.ts" },
+    ],
+    r.text,
+  )
 })
 
 test("큐를 걸 때 HEAD 를 읽지 못한 PR 은 묶지 않는다", async (t) => {

@@ -84,6 +84,17 @@ describe("queue 출력의 다음 할 일", () => {
     assert.match(splitNext(addNext("STOP 7 독립 검증이 진행 중이다", mergeNext(true))).action ?? "", /orch queue merge 7 <남은 PR>.*뒤 PR/)
   })
 
+  test("묶지 않았거나 묶음에서 뺀 PR 은 Draft 면 Ready 로 바꾼 뒤 혼자 머지하라고 한다", () => {
+    for (const line of [
+      "BATCH-REJECT 7 혼자 검사할 위험 경로를 고쳤다: src/auth/login.ts",
+      "BATCH-ALONE 7 묶을 수 있는 PR 이 하나뿐이라 묶지 않는다",
+      "STOP 7 묶음 b1 에서 뺐다: 묶을 수 있는 PR 이 이것 하나라 묶지 않는다",
+      "STOP 7 묶음 b1 에서 뺐다: 앞 묶음이 끝나지 못해 검사하지 않았다",
+    ]) {
+      assert.equal(splitNext(addNext(line, MERGE_NEXT)).action, "Draft 면 Ready 로 바꾼 뒤 `orch queue merge 7` 로 혼자 머지한다", line)
+    }
+  })
+
   test("PR 셋 묶음의 SKIP 은 가운데 PR 을 빼는 명령을 만들지 않는다", () => {
     const action = splitNext(addNext("SKIP 103 묶음의 앞 PR 101 가 머지되지 않았다", MERGE_NEXT)).action ?? ""
     assert.match(action, /모두 같은 순서로/)

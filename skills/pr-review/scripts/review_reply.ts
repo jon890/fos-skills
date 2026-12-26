@@ -321,6 +321,7 @@ export function replyAsReview(gh: Gh, entries: Entry[], opts: Options): number {
       try {
         const thread = call(gh, RESOLVE, { threadId: tid }).resolveReviewThread?.thread
         write(1, `${thread?.id ?? tid} resolved=${thread?.isResolved ?? false}\n`)
+        if (thread?.isResolved !== true) throw new Failed("GitHub 가 닫혔다고 답하지 않았다")
       } catch (error) {
         if (!(error instanceof Failed)) throw error
         write(2, `[${tid}] resolve 실패: ${error.message}\n`)
