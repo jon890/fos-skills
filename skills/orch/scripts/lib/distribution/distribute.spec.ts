@@ -177,6 +177,19 @@ describe("넘기지 않는 조건", () => {
   })
 })
 
+test("독립 검증 기록을 넣어 다시 보낸 인계의 회신 없음은 받는 쪽 버전을 확인하라는 알림에 맡기고 일반 알림을 내지 않는다", async () => {
+  // 다시 보낸 시각보다 보낸 것을 확인한 시각이 조금 늦어, 그 사이의 틱에서는 분배가 먼저 30분을 채운다
+  for (const [verified, want] of [
+    [{ messageVersion: 2, verificationTargets: [{ branch: "feat/a", prs: [1] }] }, []],
+    [{}, ["DISTRIBUTE-NO-REPLY"]],
+  ] as Array<[Partial<HandoffRecord>, string[]]>) {
+    const { w, record, at } = await resendDue()
+    const time = (minutes: number) => new Date(T0 + minutes * MIN).toISOString()
+    await onMac(w.a, () => writeRecord(w.a.repo, { ...record, ...verified, retriedAt: time(at), sentAt: time(at + 1) }))
+    assert.deepEqual(kinds(await tick(w.a, at + 30)), want)
+  }
+})
+
 describe("넘긴 뒤 남는 PR", () => {
   test("자동으로 넘기거나 다시 보낸 뒤 어느 쪽도 맡지 않는 열린 PR 이 있으면 그 번호를 알림에 붙인다", async () => {
     const w = world()
