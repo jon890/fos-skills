@@ -198,7 +198,8 @@ test("이어 가다 다시 꺼져도 기록에서 이어 가고, 이어 간 큐�
   w.killAt(waiting(w))
   await w.run("--batch", "1", "2")
   const [record] = w.records()
-  putBatch(w.orch, { ...record, owner: { pid: 1, identity: "끝난 프로세스" }, resumeNotifiedAt: record.createdAt })
+  // 없는 pid 다. 1 은 root 가 아니면 살아 있지만 확인하지 못한 프로세스로 읽혀 거절된다
+  putBatch(w.orch, { ...record, owner: { pid: 99999999, identity: "끝난 프로세스" }, resumeNotifiedAt: record.createdAt })
   w.killAt((method, args, when) => isMerge(w, method, args) && when === "before")
   const second = await w.run("--batch-resume", record.id, "--sweep-arg", "--run=run_new")
   const [taken] = w.records()
