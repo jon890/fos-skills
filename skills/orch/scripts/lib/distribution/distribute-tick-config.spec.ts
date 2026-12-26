@@ -83,6 +83,44 @@ describe("분배 설정과 경계", () => {
     assert.deepEqual([box(w).length, waits(w.a).length], [0, 1])
   })
 
+  test("머신 정책에 이 인스턴스의 id 가 없다는 이유는 그대로면 다시 알리지 않고, 고친 뒤 다시 깨지거나 다른 설정 문제가 끼어들었으면 다시 알린다", async () => {
+    const w = world()
+    const file = w.a.env.ORCH_MULTI_MAC_POLICY!
+    const whole = readFileSync(file, "utf8")
+    const noSelf = JSON.stringify({ ...JSON.parse(whole), self: undefined })
+    const steps: Array<[string, string, string[]]> = [
+      ["깨졌다", noSelf, ["self"]],
+      ["그대로다", noSelf, []],
+      ["그대로다", noSelf, []],
+      ["고쳤다", whole, []],
+      ["다시 깨졌다", noSelf, ["self"]],
+      ["정책을 읽지 못한다", "깨진 정책", ["읽지 못해"]],
+      ["정책은 읽지만 self 가 없다", noSelf, ["self"]],
+      ["그대로다", noSelf, []],
+    ]
+    for (const [minute, [name, policy, want]] of steps.entries()) {
+      writeFileSync(file, policy)
+      const { notices } = await tick(w.a, minute)
+      assert.deepEqual(
+        notices.map((n) => [n.kind, /self 칸|읽지 못해/.exec(n.text)?.[0].replace(" 칸", "")]),
+        want.map((text) => ["DISTRIBUTE-CONFIG", text]),
+        `${minute}분 ${name}`,
+      )
+    }
+  })
+
+  test("후보에서 뺀 인스턴스가 바뀌어도 그대로인 self 이유는 다시 알리지 않는다", async () => {
+    const w = world()
+    const file = w.a.env.ORCH_MULTI_MAC_POLICY!
+    writeFileSync(file, JSON.stringify({ ...JSON.parse(readFileSync(file, "utf8")), self: undefined }))
+    const told = []
+    for (const [minute, ids] of [["env-y"], ["env-y"], ["env-z"], [B.id]].entries()) {
+      writeFileSync(w.a.machineConfig, JSON.stringify({ distribute: { instances: ids.map((id) => ({ id })) } }))
+      told.push((await tick(w.a, minute)).notices.map((n) => /env-[yz]|self/.exec(n.text)?.[0]))
+    }
+    assert.deepEqual(told, [["env-y", "self"], [], ["env-z"], []])
+  })
+
   test("설정 문제가 다른 문제로 바뀌면 새로 알리고, 풀리면 조용히 넘어가며, 같은 문제가 다시 생기면 다시 알린다", async () => {
     const w = world()
     const set = (distribute: unknown) => writeFileSync(join(w.a.repo, ".orch", "config.json"), JSON.stringify({ distribute }))

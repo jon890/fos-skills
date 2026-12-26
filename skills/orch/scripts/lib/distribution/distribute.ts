@@ -678,15 +678,22 @@ export async function distributeTick(repo: string, run: string, deps: Deps = {},
     writeMemo(repo, { configNote })
     if (configNote) notices.push({ kind: "DISTRIBUTE-CONFIG", text: configNote })
   }
-  if (plan.state !== "on") return notices
-  let env: Env
-  try {
-    env = handoffEnv(repo, boardPath(repo))
-  } catch (e) {
-    if (!(e instanceof Refused) && !(e instanceof ClaimError)) throw e
-    notices.push({ kind: "DISTRIBUTE-CONFIG", text: oneLine(e) })
-    return notices
+  let env: Env | null = null
+  let envNote = ""
+  if (plan.state === "on") {
+    try {
+      env = handoffEnv(repo, boardPath(repo))
+    } catch (e) {
+      if (!(e instanceof Refused) && !(e instanceof ClaimError)) throw e
+      envNote = oneLine(e)
+    }
   }
+  // configNote 와 따로 기억한다. 후보에서 뺀 인스턴스가 바뀌어도 그대로인 이 이유를 다시 알리지 않는다
+  if ((memo.envNote ?? "") !== envNote) {
+    writeMemo(repo, { envNote })
+    if (envNote) notices.push({ kind: "DISTRIBUTE-CONFIG", text: envNote })
+  }
+  if (plan.state !== "on" || !env) return notices
   await retrySends(env, now, notices, log)
   // 넘길 인스턴스를 적지 않은 머신은 받기만 한다. 받은 인계 처리와 장부 맞추기까지만 한다
   if (plan.machine.instances.length > 0) await distributeWaiting(env, plan, now, notices, log)
