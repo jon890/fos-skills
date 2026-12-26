@@ -1,7 +1,7 @@
 // 보드 동작 적용(modules/work-board/ops.ts)을 메모리 보드로 본다. 파일과 프로세스를 쓰지 않는다
 import assert from "node:assert/strict"
 import { test } from "node:test"
-import { applyOp, itemFingerprint, normalizeItem, stepsOf, type Board, type BoardOp, type Item } from "../../../modules/work-board/ops.ts"
+import { applyOp, itemFingerprint, leftWork, normalizeItem, progressOf, stepsOf, type Board, type BoardOp, type Item } from "../../../modules/work-board/ops.ts"
 import { linesRev } from "../../../modules/work-board/item.ts"
 
 const board = (...items: Record<string, unknown>[]): Board => {
@@ -252,4 +252,131 @@ test("고를 안을 적어 둔 decide 항목은 PR 줄이 머지돼도 그 글�
   const doing = board(rowsItem({ progress: "1/2" }))
   applyOp(lastRow, doing)
   assert.equal(doing.items[0].progress, undefined)
+})
+
+const kindOf = (b: Board, op: BoardOp) => {
+  const result = applyOp(op, b)
+  return result.ok ? "ok" : result.refusal.kind
+}
+
+test("명령줄을 거치지 않은 저장도 읽을 수 없는 진행률과 사건 짝을 거절한다", () => {
+  const item = { id: "a", status: "wait", details: ["1. 구현"] }
+  const set = (fields: Record<string, string>): BoardOp => ({ kind: "set", id: "a", fields })
+  const add = (fields: Record<string, string>): BoardOp => ({ kind: "worker-add", id: "a", role: "impl", fields: { worktree: "w", ...fields } })
+  for (const make of [set, add]) {
+    for (const bad of [{ progress: "절반" }, { progress: "2" }, { stages: "1=merge" }, { stages: "merge=1;pr=2" }]) assert.equal(kindOf(board(item), make(bad)), "invalid", JSON.stringify(bad))
+    // 빈 글과 auto 는 적은 값을 지우라는 뜻이다
+    for (const good of [{ progress: "" }, { progress: "auto" }, { progress: "2/5" }, { stages: "" }, { stages: "pr=1, merge=2" }])
+      assert.equal(kindOf(board(item), make(good)), "ok", JSON.stringify(good))
+  }
+})
+
+test("진행률 auto 만 적은 진행률을 지우고, 다른 칸의 auto 라는 글은 그대로 저장한다", () => {
+  const b = board({ id: "a", status: "doing", progress: "2/5", details: ["1. 구현"] })
+  applyOp({ kind: "set", id: "a", fields: { progress: "auto", owner: "auto" } }, b)
+  assert.deepEqual(["progress" in b.items[0], b.items[0].owner], [false, "auto"])
+})
+
+test("전체가 0 인 진행률은 적지 않은 것으로 보고 단계 줄로 센다", () => {
+  assert.deepEqual(progressOf({ id: "a", progress: "0/0", details: [{ text: "1. 구현", done: true }, "2. 배포"] }), [1, 2])
+  assert.equal(kindOf(board(), { kind: "set", id: "a", status: "doing", fields: { progress: "0/0" } }), "needs-progress")
+  const b = board({ id: "a", status: "doing", progress: "0/0", details: [{ text: "1. 구현", done: true }, "2. 배포"] })
+  applyOp({ kind: "clear-done", id: "a" }, b)
+  assert.deepEqual(progressOf(b.items[0]), [0, 1])
+})
+
+test("줄을 통째로 다시 적을 때 새로 더한 줄은 다른 줄의 완료 표시를 이어받지 않는다", () => {
+  const b = board({ id: "a", status: "doing", details: ["1. 구현", { text: "2. 검증", done: true }] })
+  applyOp({ kind: "set", id: "a", detail: ["3. 배포", "1. 구현", "2. 검증"] }, b)
+  assert.deepEqual(b.items[0].details, [
+    { text: "3. 배포", done: false },
+    { text: "1. 구현", done: false },
+    { text: "2. 검증", done: true },
+  ])
+})
+
+test("하위 항목의 단계가 모두 끝났어도 다음 할 일에 남은 번호 줄은 단계 밖의 남은 일이다", () => {
+  const [item] = board({ id: "a", status: "doing", details: [{ text: "1. 구현", done: true }], next: ["1. 다음 묶음"] }).items
+  assert.equal(leftWork(item), "번호 단계 밖의 다음 할 일이 있다")
+  const { steps, outside } = stepsOf(item)
+  assert.deepEqual([steps.map((one) => one.text), outside.map((one) => [one.mark, one.line.text])], [["1. 구현"], [[2, "1. 다음 묶음"]]])
+})
+
+test("이번에 끝낼 단계만 빼고 나머지 열린 단계를 남은 일로 본다", () => {
+  const [item] = board({ id: "a", status: "doing", details: ["1. 구현", "2. 배포"] }).items
+  assert.deepEqual([leftWork(item), leftWork(item, { closing: [1] }), leftWork(item, { closing: [1, 2] })], ["끝나지 않은 단계가 있다", "끝나지 않은 단계가 있다", null])
+})
+
+test("합친 결정 필요 항목은 줄을 모두 끝내도 저절로 닫지 않고, 합치지 않은 항목은 닫는다", () => {
+  for (const [absorbed, status] of [
+    [["b"], "decide"],
+    [[], "done"],
+    [undefined, "done"],
+  ] as const) {
+    for (const op of [
+      { kind: "step", id: "a", number: 1 },
+      { kind: "mark", id: "a", number: 1 },
+    ] as BoardOp[]) {
+      const b = board({ id: "a", status: "decide", details: ["1. 비용을 정한다"], ...(absorbed ? { absorbed } : {}) })
+      applyOp(op, b)
+      assert.equal(b.items[0].status, status, `${op.kind} ${JSON.stringify(absorbed)}`)
+    }
+  }
+})
+
+test("비었거나 칸이 빠졌거나 이름이 겹친 설계 표는 거절해 있던 PR 줄을 없애지 않는다", () => {
+  const good = { number: 1, name: "저장", requirements: [], predecessors: [] }
+  for (const table of [
+    [],
+    good,
+    [null],
+    ["저장"],
+    [{ ...good, number: "1" }],
+    [{ ...good, name: 1 }],
+    [{ ...good, name: " " }],
+    [{ ...good, requirements: "REQ1" }],
+    [{ ...good, predecessors: undefined }],
+    [good, { ...good, number: 2, name: "저장 " }],
+    // 맞는 줄이 하나 있어도 틀린 줄이 섞이면 거절한다
+    [good, { ...good, name: "화면", number: 1.5 }],
+  ]) {
+    const b = board(rowsItem())
+    assert.equal(kindOf(b, { kind: "pr-rows-apply", id: "a", prRows: table, design: "c2" }), "invalid", JSON.stringify(table))
+    assert.equal((b.items[0]["pr-rows"] as unknown[]).length, 2)
+  }
+})
+
+test("빈 글로는 단계를 고치거나 단계와 하위 줄을 더하지 않는다", () => {
+  for (const op of [
+    { kind: "step-edit", id: "a", number: 1, text: " " },
+    { kind: "step-add", id: "a", text: " " },
+    { kind: "detail-add", id: "a", text: " " },
+  ] as BoardOp[]) {
+    const b = board({ id: "a", status: "doing", details: ["1. 구현"] })
+    const before = snap(b)
+    assert.equal(kindOf(b, op), "invalid", op.kind)
+    assert.equal(snap(b), before)
+  }
+})
+
+test("이슈 번호까지 적힌 GitHub 이슈 주소만 저장한다", () => {
+  const set = (issue: string) => kindOf(board({ id: "a", status: "wait" }), { kind: "set", id: "a", fields: { issue } })
+  for (const bad of ["5", "https://github.com/o/r/pull/5", "https://github.com/o/r/issues/0", "https://github.com/o/r/issues/5#c1"]) assert.equal(set(bad), "invalid", bad)
+  assert.equal(set("https://github.com/o/r/issues/5"), "ok")
+})
+
+test("단계가 없는 항목이 섞여도 끝난 단계 묶음 정리는 멈추지 않고, 진행률만 적은 항목은 끝낸 수만 뺀다", () => {
+  const b = board(
+    { id: "a", status: "doing", details: [{ text: "1. 구현", done: true }, "2. 배포"] },
+    { id: "b", status: "wait" },
+    { id: "c", status: "wait" },
+    { id: "d", status: "doing", progress: "2/5" },
+  )
+  const result = applyOp({ kind: "clear-done", all: true, except: ["c"] }, b)
+  assert.deepEqual(result.ok && (result.value as { cleared: { id: string; removed: number }[] }).cleared.map((one) => [one.id, one.removed]), [
+    ["a", 1],
+    ["d", 2],
+  ])
+  assert.deepEqual(result.ok && result.value?.skipped, [])
+  assert.deepEqual(b.items[3], { id: "d", status: "doing", progress: "0/3" })
 })
