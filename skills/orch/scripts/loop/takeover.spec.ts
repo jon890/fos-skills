@@ -1,7 +1,7 @@
 // loop/takeover.ts 의 worker 옮기기를 임시 저장소와 가짜 orca, 가짜 git 으로 본다. 자식 프로세스를 띄우지 않고 Orca 에도 닿지 않는다.
 // 가짜 git 은 저장소 위치와 `worktree list --porcelain` 만 답한다. 워크트리 목록은 setup 이 만든 두 워크트리(a, b)다.
 import assert from "node:assert/strict"
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs"
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { afterEach, beforeEach, test } from "node:test"
@@ -261,6 +261,69 @@ test(
     recordLaunch(repo, { ...readLaunch(repo, "d1")!, worktree: repo, branch: "main" })
     editOrca((state) => (state.workers.r_old = [row("d1", repo, "h1")]))
     assert.deepEqual(moveWorkers(repo, ["r_old"], "r_new").lines, [`WORKER-OTHER-REPO h1 d1 ${repo}`])
+    assert.deepEqual(called("worker-abandon"), [])
+  }),
+)
+
+// 저장소로 가는 심볼릭 링크. 가짜 git 은 실제 git 처럼 링크를 푼 경로로 답한다
+function linkToRepo(): string {
+  const link = join(tmp, "link")
+  symlinkSync(repo, link)
+  return link
+}
+
+test(
+  "링크를 거친 경로로 열린 worker 도 이 저장소의 것으로 보고 옮기며, 옮기지 못하면 남겨 마지막 보고를 보인다",
+  world(() => {
+    const a = scene()
+    const link = linkToRepo()
+    editOrca((state) => (state.workers.r_old = [row("d1", join(link, "worktrees", "a"), "h1"), row("d2", join(link, "worktrees", "b"), "h2")]))
+    writePending(repo, ["r_old"])
+    assert.equal(oldWorkerReports(repo).lines.length, 2, "추적 기록이 없어도 이 저장소의 worker 로 찾는다")
+    const moved = moveWorkers(repo, ["r_old"], "r_new")
+    assert.deepEqual(moved.lines, ["WORKER-MOVED h1 d1 new_h1", "WORKER-NOT-MOVED h2 d2 작업 중(working)"])
+    const [start] = called("worker-start")
+    assert.equal(start[start.indexOf("--worktree") + 1], `path:${join(link, "worktrees", "a")}`, "Orca 가 준 표기로 워크트리를 가리킨다")
+    assert.equal(readLaunch(repo, "new_h1")?.worktree, a)
+    settlePending(repo, ["r_old"], moved.remaining, moved.workers)
+    assert.deepEqual(pendingRuns(repo), ["r_old"])
+    // 가짜 orca 는 끊은 dispatch 의 상태를 스스로 바꾸지 않는다
+    editOrca((state) => (state.workers.r_old[0].dispatchStatus = "abandoned"))
+    assert.match(oldWorkerReports(repo).lines.join("\n"), /^OLD-RUN-WORKER run=r_old dispatch=d2 [^\n]*$/)
+  }),
+)
+
+test(
+  "워크트리 폴더가 이미 없어도 git 목록에 남아 있으면 링크를 거친 경로의 worker 를 잃지 않는다",
+  world(() => {
+    const a = scene()
+    const link = linkToRepo()
+    editOrca((state) => {
+      state.terminals = []
+      state.workers.r_old = [row("d1", join(link, "worktrees", "a"), "h1")]
+    })
+    rmSync(a, { recursive: true })
+    const moved = moveWorkers(repo, ["r_old"], "r_new")
+    assert.deepEqual(moved.lines, ["WORKER-NOT-MOVED - d1 터미널 없음"])
+    settlePending(repo, ["r_old"], moved.remaining, moved.workers)
+    assert.deepEqual(pendingRuns(repo), ["r_old"])
+    assert.match(oldWorkerReports(repo).lines.join("\n"), /^OLD-RUN-WORKER run=r_old dispatch=d1 [^\n]*$/)
+  }),
+)
+
+test(
+  "주 checkout 의 worker 는 worker 나 저장소의 경로가 링크를 거쳐도 끊지 않는다",
+  world(() => {
+    scene()
+    const link = linkToRepo()
+    recordLaunch(repo, { ...readLaunch(repo, "d1")!, worktree: repo, branch: "main" })
+    for (const [given, at] of [
+      [repo, link],
+      [link, repo],
+    ]) {
+      editOrca((state) => (state.workers.r_old = [row("d1", at, "h1")]))
+      assert.deepEqual(moveWorkers(given, ["r_old"], "r_new").lines, [`WORKER-OTHER-REPO h1 d1 ${at}`])
+    }
     assert.deepEqual(called("worker-abandon"), [])
   }),
 )
@@ -730,6 +793,24 @@ test(
     // 닫힌 터미널은 화면도 읽지 못한다. 그래도 끝난 것이다
     answers.read = offline
     assert.equal(coordinatorActivity("h1").kind, "gone")
+  }),
+)
+
+test(
+  "잘린 터미널 목록에 앞 코디네이터가 없으면 끝난 것으로 보지 않고, 있으면 그 행으로 판단한다",
+  world(() => {
+    scene()
+    const list = (...terminals: Json[]) => out({ ok: true, result: { terminals, truncated: true } })
+    answers.list = list({ handle: "h2", agentIdentity: "claude", lastOutputAt: Date.now() })
+    assert.equal(coordinatorActivity("h1").kind, "unknown")
+    for (const [found, kind] of [
+      [{ lastOutputAt: Date.now() }, "active"],
+      [{ lastOutputAt: 1 }, "idle"],
+      [{ connected: false }, "gone"],
+    ] as const) {
+      answers.list = list({ handle: "h1", agentIdentity: "claude", ...found })
+      assert.equal(coordinatorActivity("h1").kind, kind)
+    }
   }),
 )
 

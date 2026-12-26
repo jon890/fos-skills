@@ -514,8 +514,36 @@ describe("worker-report", () => {
     assert.match(r.stdout, /^PASSIVE/)
   })
 
+  test("메시지 ID 가 있으면, 돌아온 본문에 진행 메모 안내와 같은 문구가 있어도 간 것이다", async () => {
+    for (const body of ["passive progress note 안내를 고쳤다", "NOT delivered as mail 문구를 확인한다"]) {
+      const r = await report(["--body", body], JSON.stringify({ ok: true, result: { message: { id: "msg_r", body } } }))
+      assert.deepEqual([r.status, r.stdout], [0, "REPORTED msg_r\n"], body)
+    }
+  })
+
+  test("recordedOnTask 가 있는 응답은 다른 ID 가 함께 있어도 진행 메모다", async () => {
+    const r = await report(["--body", "검증 요청"], '{"ok":true,"result":{"recordedOnTask":"task_1","id":"note_1"}}')
+    assert.deepEqual([r.status, r.stdout], [4, "PASSIVE\n"])
+  })
+
   test("send 실패는 2 다", async () => {
     assert.equal((await report(["--body", "x"], '{"ok":false}', 1)).status, 2)
+  })
+
+  test("종료 코드가 0 이어도 응답이 ok: false 면 보내지 못한 것으로 보고 Orca 가 낸 이유와 함께 2 다", async () => {
+    const refused = { id: "req_1", ok: false, error: { code: "dispatch_inactive", message: "Dispatch ctx_1 is not active." } }
+    for (const out of [JSON.stringify(refused), JSON.stringify(refused, null, 2), JSON.stringify({ ...refused, result: { message: { id: "msg_r" } } })]) {
+      const r = await report(["--body", "검증 요청"], out)
+      assert.deepEqual([r.status, r.stdout], [2, ""], out)
+      assert.equal(r.stderr.trim().split("\n").at(-1), "worker-report: send 가 실패했다: dispatch_inactive: Dispatch ctx_1 is not active.")
+    }
+  })
+
+  test("응답 바깥쪽의 id 는 메시지 ID 로 읽지 않는다", async () => {
+    for (const out of ['{"id":"req_1","ok":true}', '{"id":"req_1","ok":true,"result":{}}']) {
+      const r = await report(["--body", "검증 요청"], out)
+      assert.deepEqual([r.status, r.stdout], [4, "PASSIVE\n"], out)
+    }
   })
 
   test("잘못된 PR 번호와 SHA, 빈 본문은 보내지 않고 2 다", async () => {
@@ -556,6 +584,20 @@ describe("worker-report", () => {
     assert.equal(r.status, 0, r.stderr)
     const { flags } = readOrcaArgs(orcaArgv.at(-1)!)
     assert.deepEqual([flags.get("subject"), flags.get("body")], ["화면 검증", "검증 요청: #42\n\n- 화면을 본다"])
+  })
+
+  test("첫 줄이 빈 본문은 비어 있지 않은 첫 줄을 제목으로 쓰고 본문은 그대로 보낸다", async () => {
+    const file = join(tmp, "body.md")
+    writeFileSync(file, "\n  \r\n검증 요청: #42\n- 화면을 본다\n")
+    for (const [args, body] of [
+      [["--body-file", file], "\n  \r\n검증 요청: #42\n- 화면을 본다"],
+      [["--body", "\n검증 요청: #42"], "\n검증 요청: #42"],
+    ] as const) {
+      const r = await report([...args])
+      assert.equal(r.status, 0, r.stderr)
+      const { flags } = readOrcaArgs(orcaArgv.at(-1)!)
+      assert.deepEqual([flags.get("subject"), flags.get("body")], ["검증 요청: #42", body])
+    }
   })
 
   test("본문 파일이 없거나 빈 줄뿐이거나 --body 와 겹치면, 보고할 글을 잃은 채 보내지 않고 2 다", async () => {

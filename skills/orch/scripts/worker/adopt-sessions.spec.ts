@@ -253,6 +253,21 @@ for (const [label, receipt] of [
     assert.equal(starts().length, 1)
     assert.deepEqual(followDispatch(repo, "ctx_failed"), ["ctx_failed"])
   })
+for (const [label, stdout] of [
+  ["깨진 JSON 이면", "{"],
+  ["비었으면", ""],
+] as const)
+  test(`worker-start 가 0 으로 끝났는데 응답이 ${label} 이미 연결됐을 수 있다고 보고 이어받기 지시서 경로를 알린다`, async () => {
+    orca.setRules([rules[3], { args: ["worker-start"], stdout }, ...rules])
+    const r = await run(["--apply", "term_old", "--run", "r"])
+    assert.equal(r.status, 1, r.stdout + r.stderr)
+    assert.doesNotMatch(r.stdout, /ADOPTED/)
+    assert.match(r.stderr, /^ADOPT-ERROR 연결 결과를 확인하지 못했다.*자동 재시도하지 않는다/)
+    const file = /지시서: (.+)$/m.exec(r.stderr)![1]
+    assert.match(readFileSync(file, "utf8"), /feat\/old/)
+    assert.equal(starts().length, 1)
+    assert.deepEqual(followDispatch(repo, "ctx_failed"), ["ctx_failed"])
+  })
 test("새 dispatch id 를 받지 못해 앞 dispatch 와 잇지 못했어도 이미 이어 붙인 것을 실패로 끝내지 않는다", async () => {
   orca.setRules([rules[3], { args: ["worker-start"], stdout: envelope({ taskId: "task_new" }) }, ...rules])
   const r = await run(["--apply", "term_old", "--run", "r"])

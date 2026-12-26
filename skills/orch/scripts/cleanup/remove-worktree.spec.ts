@@ -1959,6 +1959,8 @@ describe("정리 명령(cleanup-sweep)이 직접 지우는 워크트리", () => 
 
   beforeEach(() => {
     headLog.clear()
+    // reflog 의 시각은 읽을 때마다 같아야 한다
+    const at = Math.floor((Date.now() - VERIFY_TTL_MS - 60_000) / 1000)
     const run = fx.git.run.bind(fx.git)
     fx.git.run = (args, call) => {
       if (!args.includes("--format=%H %gd"))
@@ -1966,7 +1968,6 @@ describe("정리 명령(cleanup-sweep)이 직접 지우는 워크트리", () => 
           args.filter((arg) => arg !== "--ignore-submodules=none"),
           call,
         )
-      const at = Math.floor((Date.now() - VERIFY_TTL_MS - 60_000) / 1000)
       return { code: 0, stdout: (headLog.get(args[1]) ?? []).map((sha) => `${sha} HEAD@{${at}}\n`).join(""), stderr: "", timedOut: false }
     }
   })

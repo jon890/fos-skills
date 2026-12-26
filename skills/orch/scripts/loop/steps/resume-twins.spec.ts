@@ -16,7 +16,7 @@ import { ENDING_WAIT_MS, settleResumeTwins, WATCH_MS } from "./resume-twins.ts"
 
 type Json = Record<string, any>
 const ok = (result: unknown): RunResult => ({ code: 0, stdout: JSON.stringify({ ok: true, result }), stderr: "", timedOut: false })
-const failed = (message: string): RunResult => ({ code: 1, stdout: JSON.stringify({ ok: false, error: { code: "broken", message } }), stderr: "", timedOut: false })
+const failed = (message: string): RunResult => ({ code: 1, stdout: JSON.stringify({ ok: false, error: { code: "request_failed", message } }), stderr: "", timedOut: false })
 
 // 옛 dispatch(ctx_old)를 ctx_kept 로 이어 띄웠고(term_kept), 후속 지시로 되살아난 ctx_twin 이 term_twin 에서 같은 세션을 도는 상태다
 function world(t: TestContext) {

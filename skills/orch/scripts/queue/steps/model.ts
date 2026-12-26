@@ -47,11 +47,14 @@ export class UnreadCommits extends Stop {
 
 // 필수 체크를 기다리다 넘지 못한 보류(실패, 대기 초과, 나타나지 않음). 다른 보류 이유와 한 번에 내려고 이유(reason)를 따로 둔다.
 // 메시지는 `<PR> <이유>` 다. 머지 큐는 이것을 잡아 스레드, 충돌, 통합 테스트 기록의 이유를 함께 모아 STOP 한다(steps/gate.ts)
+// failed 는 실패로 끝난 체크를 보고 멈췄는가다. 건너뛴 필수 체크, 대기 초과, 나타나지 않은 체크면 거짓이다. 묶음이 다시 볼지 정할 때만 읽는다(steps/batch-failure.ts)
 export class CheckStop extends Stop {
   reason: string
-  constructor(n: string, reason: string) {
+  failed: boolean
+  constructor(n: string, reason: string, failed = false) {
     super(`${n} ${reason}`)
     this.reason = reason
+    this.failed = failed
   }
 }
 
@@ -298,8 +301,9 @@ export class StepState {
     this.o = opts
   }
 
-  // 묶음(steps/batch.ts)을 처리하는 동안의 묶음 PR 번호(열기 전에는 null)와 차례 기록에 대신 적을 구성 PR 번호. 묶음을 처리하지 않으면 null 이다
-  batching: { pull: number | null; pr: number } | null = null
+  // 묶음(steps/batch.ts)을 처리하는 동안의 묶음 PR 번호(열기 전에는 null)와 차례 기록에 대신 적을 구성 PR 번호. 묶음을 처리하지 않으면 null 이다.
+  // prs 는 그 묶음 PR 에 든 구성 PR 이다. 묶음 PR 을 연 뒤에만 둔다
+  batching: { pull: number | null; pr: number; prs?: number[] } | null = null
   // 래퍼가 PR 마다 띄운 마무리의 인자(lib/queue/batch-entry.ts 의 BATCH_FINISH_ENV). 묶음 기록에 적는다
   finishArgs = new Map<number, string[]>()
 
@@ -326,6 +330,8 @@ export type StepContext = {
   sleepScale: number
   waitLeft?: () => number
   slept?: (seconds: number) => void
+  // API 한도를 기다린 뒤에 부른다(steps/limit.ts). 길게는 한 시간이라 그 전에 읽은 값은 낡았을 수 있다
+  limited?: () => void
   recordWait?: () => (() => void) | undefined
   checkProgress?: string
   // 마지막으로 알린 한도 늦추기 배수(steps/runtime.ts 의 slowedPoll). 바뀔 때만 GH-SLOWDOWN 줄을 낸다

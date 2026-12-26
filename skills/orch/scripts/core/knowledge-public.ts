@@ -37,9 +37,11 @@ export const PUBLIC_BRANCH_PREFIX = "knowledge-public/"
 const DATE_RE = /^\d{4}-\d{2}-\d{2}$/
 const KEY_RE = /^[a-z0-9가-힣][a-z0-9가-힣-]{0,79}$/
 
+// Date 는 2026-02-30 을 3월 2일로 읽는다. 다시 적은 날짜가 같아야 있는 날짜다
 export function isDate(value: string | null | undefined): value is string {
   if (typeof value !== "string" || !DATE_RE.test(value)) return false
-  return !Number.isNaN(Date.parse(`${value}T00:00:00Z`))
+  const time = Date.parse(`${value}T00:00:00Z`)
+  return !Number.isNaN(time) && new Date(time).toISOString().startsWith(value)
 }
 
 export function sha256(text: string): string {
@@ -62,15 +64,55 @@ export function isPublicBranch(branch: string | null | undefined): boolean {
 
 // ── 주제 키 ──
 
-// 정규화한 주제를 안전한 파일 이름으로 옮긴다. 한글, 영문 소문자, 숫자 밖의 글자는 `-` 로 바꾼다.
-// 남는 글자가 없으면 주제의 해시를 쓴다. 기존 문서를 갱신할 때는 이 값 대신 기존 키를 그대로 쓴다
-export function topicKey(topic: string): string {
-  const slug = normTopic(topic)
+// 바꾸거나 빼도 같은 주제인 표기: 낱말을 나누는 기호와 괄호, 따옴표, 강조 표시, 줄임표, 폭 없는 빈칸, 문장 끝의 부호, 낱말 사이의 점(Node.js).
+// 여기에 없는 기호(C++, C#, .NET 의 점)는 주제를 가른다
+const NOTATION = /[\s\p{Cf}\p{Pd}\p{Ps}\p{Pe}\p{Pi}\p{Pf}_/·ㆍ・•*…‥|,:;，、：；"'`]+|[.!?。！？]+(?![a-z0-9가-힣])|(?<=[a-z0-9가-힣])\.(?=[a-z0-9가-힣])/gu
+
+// 표기만 다른 주제가 같아지는 값. 주제를 가르는 기호 옆의 빈칸도 표기로 본다(C++ 빌드, C++빌드). 표기뿐인 주제는 정규화한 주제 그대로다
+function topicId(topic: string): string {
+  const norm = normTopic(topic)
+  const words = norm.replace(NOTATION, " ").replace(/ +/g, " ").trim()
+  return words.replace(/ ?([^a-z0-9가-힣 ]) ?/g, "$1") || norm
+}
+
+export function sameSubject(a: string, b: string): boolean {
+  return topicId(a) === topicId(b)
+}
+
+const withHash = (slug: string, topic: string): string => `${slug}-${sha256(topicId(topic)).slice(0, 8)}`
+
+// 정규화한 주제에서 한글, 영문 소문자, 숫자 밖의 글자를 `-` 로 바꾼 60자
+const slugOf = (topic: string): string =>
+  normTopic(topic)
     .replace(/[^a-z0-9가-힣]+/g, "-")
     .replace(/^-+|-+$/g, "")
     .slice(0, 60)
     .replace(/-+$/, "")
-  return slug === "" ? `topic-${sha256(normTopic(topic)).slice(0, 8)}` : slug
+
+// 주제를 안전한 파일 이름으로 옮긴다. 남는 글자가 없으면 주제의 해시를 쓴다. 다른 주제와 이름이 같을 수 있다. 새 문서의 이름은 topicKey 가 정한다
+function plainKey(topic: string): string {
+  return slugOf(topic) || `topic-${sha256(normTopic(topic)).slice(0, 8)}`
+}
+
+// 새 문서의 이름. 주제를 가르는 기호나 60자 뒤의 글이 빠지면 해시를 붙인다. 다른 후보와 견주지 않고 주제만으로 정해,
+// 후보를 빼거나 순서가 바뀌어도 이름이 그대로다. 기존 문서를 갱신할 때는 이 값 대신 기존 키를 그대로 쓴다(keyForTopic)
+export function topicKey(topic: string): string {
+  const slug = slugOf(topic)
+  return slug === "" || slug === topicId(topic).replaceAll(" ", "-") ? plainKey(topic) : withHash(slug, topic)
+}
+
+type KnownDoc = { key: string; doc: Pick<PublicDoc, "topic"> | null }
+
+// 꼴을 읽지 못해 주제를 모르는 문서는 파일 이름으로만 찾는다. 해시를 붙이지 않던 때에 만든 이름일 수도 있다
+const unreadSame = (file: KnownDoc, topic: string): boolean => file.doc === null && [plainKey(topic), topicKey(topic)].includes(file.key)
+
+// 주제를 담을 문서의 키. 같은 주제의 기존 문서가 있으면 그 키를, 없으면 새 키를 쓴다. 새 키를 다른 주제의 문서가 쓰고 있으면 해시를 붙인다
+export function keyForTopic(topic: string, files: readonly KnownDoc[]): string {
+  const same =
+    files.find((f) => f.doc !== null && normTopic(f.doc.topic) === normTopic(topic)) ?? files.find((f) => f.doc !== null && sameSubject(f.doc.topic, topic)) ?? files.find((f) => unreadSame(f, topic))
+  if (same) return same.key
+  const key = topicKey(topic)
+  return files.some((f) => f.key === key) ? withHash(plainKey(topic), topic) : key
 }
 
 export function docPath(key: string): string {
@@ -88,12 +130,12 @@ export function underPublic(path: string): boolean {
 }
 
 // 주제가 같거나 한쪽이 다른 쪽을 품으면 맞는 문서다. 파일 이름(주제 키)도 같은 기준으로 본다
-export function matchesTopic(file: { key: string; doc: Pick<PublicDoc, "topic"> | null }, topic: string): boolean {
+export function matchesTopic(file: KnownDoc, topic: string): boolean {
   const want = normTopic(topic)
   if (!want) return false
   const have = file.doc ? normTopic(file.doc.topic) : ""
-  if (have && (have === want || have.includes(want) || want.includes(have))) return true
-  return file.key === topicKey(topic)
+  if (have && (have.includes(want) || want.includes(have) || sameSubject(have, want))) return true
+  return file.key === topicKey(topic) || unreadSame(file, topic)
 }
 
 // ── 근거 ──
@@ -176,6 +218,18 @@ export function strictDoc(text: string): PublicDoc | null {
   if (!doc) return null
   const norm = text.replace(/\r\n/g, "\n").replace(/\n*$/, "\n")
   return renderDoc(doc) === norm ? doc : null
+}
+
+// 문서를 다시 쓰면(renderDoc) 사라질 첫 줄의 번호. 없으면 null 이다.
+// 빈 줄처럼 꼴만 다른 것과, 날짜 칸이 비었거나 `모름` 이거나 있지 않은 날짜뿐인 것은 잃을 내용이 아니라서 세지 않는다. 날짜 칸에 적은 다른 글은 센다
+export function lostLine(text: string): number | null {
+  const doc = parseDoc(text)
+  if (!doc) return 1
+  const kept = new Set(renderDoc(doc).split("\n").map(squash))
+  const lines = text.split(/\r?\n/)
+  const end = lines.findIndex((line, i) => i > 0 && line.trim() === "---")
+  const at = lines.findIndex((line, i) => !kept.has(squash(line)) && !(i < end && /^\s*마지막 확인\s*:\s*(?:모름|[\d./-]*)\s*$/.test(line)))
+  return at < 0 ? null : at + 1
 }
 
 // 파일 하나를 공개 문서로 검사한다. 원문 전체의 비밀값 검사도 함께 한다
@@ -287,8 +341,21 @@ export function privateHost(host: string): boolean {
 }
 
 const URL_IN_TEXT = /\b[a-z][a-z0-9+.-]*:\/\/(?:\[[0-9a-f:.]+\][^\s)>\]`]*|[^\s)>\]`]+)/gi
-const CONFIG_VALUE = [/(?:^|[\s(`])[A-Za-z_][\w.-]*\s*=\s*\S/, /"[\w.-]+"\s*:\s*[^\s,}]/, /(?:^|\s)--[A-Za-z][\w-]*=\S/]
-const ACCOUNT = /(?:^|[\s(])@[A-Za-z0-9][\w-]*(?![\w/-]*\/)/
+const CONFIG_VALUE = [
+  /(?:^|[\s(`])[A-Za-z_][\w.-]*\s*=\s*\S/,
+  /"[\w.-]+"\s*:\s*[^\s,}]/,
+  // 옵션 앞이 줄 처음이나 빈칸이면 `=` 뒤의 어떤 글도 값이다
+  /(?:^|\s)--[A-Za-z][\w-]*=\S/,
+  // 괄호나 따옴표 뒤의 옵션. 이름만 적고 닫은 것(`(--format=)`)은 값이 없다
+  /(?<![\w/=`-])--[A-Za-z][\w-]*=[^\s)\]]/,
+  // 백틱 안의 옵션. `=` 뒤의 백틱은 값의 시작이 아니라 닫는 표시다
+  /`--[A-Za-z][\w-]*=[^\s`]/,
+  // 이름만 백틱으로 감싼 옵션(`--path`=값)
+  /`--[A-Za-z][\w-]*`=\S/,
+]
+// 앞에 영문이나 숫자가 붙으면 메일 주소나 패키지 버전(fake@1.2.3), `/` 나 `=` 이 붙으면 링크의 경로와 쿼리다. 그 밖의 자리는 모두 본다.
+// 뒤에 `/` 가 오면 패키지 이름(@scope/name)이다. `/` 뒤가 `@` 나 한글이면 이름을 나열한 것이라 계정이다
+const ACCOUNT = /(?<![A-Za-z0-9/=])@[A-Za-z0-9](?![\w-]*\/(?![@가-힣]))/
 
 // 링크 하나의 판정 사유. 경로의 계정 이름은 보지 않는다. 인증 정보, 비공개 목적지, 쿼리의 비밀값은 본다
 export function linkProblems(raw: string): string[] {
@@ -317,6 +384,9 @@ const NAME_IN_TEXT = /(?<![\w-])[\w-]*\w(?:\.[\w-]*\w)+/g
 const DOT_FILE = /(?<![^\s`'"(/])\.env\.local(?![\w-]|\.\w)/gi
 const FILE_EXT = /\.(?:jsonc?|json5|mdx?|ya?ml|toml|properties|xml|ini|conf|cfg|txt|[cm]?[jt]s|[jt]sx|py|java|kts?|gradle|sql|log|lock|html|css|csv)$/i
 const FILE_NAME = new RegExp(`^[\\w-]+\\.(?:${INTERNAL_LABELS})${FILE_EXT.source}`, "i")
+// 한글이 든 이름표(위키.corp). 띄우지 않은 문장 끝(확인한다.local)은 이름이 아니라서 문장을 끝내는 글자 뒤는 보지 않는다.
+// 낱말의 처음에서만 찾기 시작한다. 가운데에서도 시작하면 띄우지 않은 긴 글에서 시간이 길이의 제곱으로 는다
+const KOREAN_LABEL = new RegExp(`(?<![\\w가-힣-])[\\w-]*[가-힣][\\w가-힣-]*(?<![다요죠까])(?=\\.(?:${INTERNAL_LABELS}|home\\.arpa)(?![\\w-]))`, "gi")
 
 function hostsInText(text: string): string[] {
   const ips = [...(text.match(IPV4_IN_TEXT) ?? []), ...(text.match(IPV6_IN_TEXT) ?? [])]
@@ -325,12 +395,25 @@ function hostsInText(text: string): string[] {
     .filter((ip) => !PRIVATE_RANGES.includes(ip))
     .map((ip) => ip.replace(/\/.*$/, ""))
   // user.home 같은 속성 이름과 구분되지 않아 라벨이 둘인 .home 은 링크에서만 본다. 숫자뿐인 것은 위에서 봤다
-  const names = (text.replace(DOT_FILE, " ").match(NAME_IN_TEXT) ?? []).filter((name) => !/^[\d.]+$|^[\w-]+\.home$/i.test(name) && !FILE_NAME.test(name))
+  // 한글 이름표는 영문 이름표로 바꿔 같은 규칙으로 본다. 맥에서 복사한 글은 한글이 자모로 풀려 있어 먼저 합친다.
+  // 바꾸면 앞뒤의 영문 이름이 이어질 수 있어(git.corp위키.home.arpa) 바꾸기 전의 글도 본다
+  const plain = text.replace(DOT_FILE, " ")
+  const latin = plain.normalize("NFC").replace(KOREAN_LABEL, "x")
+  const names = [plain, latin].flatMap((t) => t.match(NAME_IN_TEXT) ?? []).filter((name) => !/^[\d.]+$|^[\w-]+\.home$/i.test(name) && !FILE_NAME.test(name))
   return [...ips.filter((ip) => parseIp(ip) !== null), ...names.map((name) => name.replace(FILE_EXT, "")).filter((name) => name.includes("."))]
 }
 
 // 본문 URL 뒤에 붙은 문장 부호와 조사를 뗀다. 남겨 두면 포트를 읽지 못해 검사를 건너뛴다
 const trimUrl = (raw: string): string => raw.replace(/[.,:;!?'"*]+$/, "").replace(/(?<=[a-z0-9\]])[가-힣]+$/i, "")
+
+const PLACEHOLDER_HOST = /:\/\/(?:host|hostname|server|호스트|서버|도메인|주소|\$?\{[^}]*\}|\$\w+)(?=[/?#]|$)/i
+
+// 읽지 못한 링크에서 포트를 뺀다. `https://wiki:포트/a` 처럼 포트를 글로 적어도 호스트는 같은 규칙으로 본다.
+// 주소의 꼴을 설명하는 글(https://호스트:포트)은 읽지 못한 링크로 둔다
+function withoutPort(url: string): string {
+  const bare = url.replace(/^([a-z][a-z0-9+.-]*:\/\/[^/?#]*?)[:：][^/?#:@\]]*(?=[/?#]|$)/i, "$1")
+  return PLACEHOLDER_HOST.test(bare) ? url : bare
+}
 
 // 본문 한 줄의 판정 사유. 이메일과 비밀값, 사내 주소, 계정 이름, 구체적인 설정 값을 본다
 export function textProblems(text: string): string[] {
@@ -338,7 +421,8 @@ export function textProblems(text: string): string[] {
   const secret = findSecret(text)
   if (secret) out.push(`비밀값 꼴(${secret})`)
   for (const m of text.matchAll(URL_IN_TEXT)) {
-    const url = trimUrl(m[0])
+    const trimmed = trimUrl(m[0])
+    const url = URL.canParse(trimmed) ? trimmed : withoutPort(trimmed)
     // 자기 컴퓨터 주소는 출처로는 쓸 수 없지만 본문의 설명으로는 쓸 수 있다
     const host = URL.parse(url)?.hostname ?? ""
     const own = ownHost(host)

@@ -476,6 +476,24 @@ describe("dockerCleanup", () => {
     assert.ok(calls.some((c) => c.join(" ") === "image rm runner-test:b"))
   })
 
+  test("멈춰서 지우려던 규칙 컨테이너가 이미 없으면 지운 것으로 보아 쓰던 이미지까지 지운다", () => {
+    for (const reply of [fail("Error response from daemon: No such container: a"), fail("Error: No such container: a")]) {
+      const { runner, calls } = fakeDocker({
+        containers: [box("a", "tmp", { labels: { temp: "1" }, running: false, image: "sha256:b" })],
+        images: [
+          { repository: "runner-test", tag: "a", id: "sha256:a", created: "2026-11-02T00:00:00Z" },
+          { repository: "runner-test", tag: "b", id: "sha256:b", created: "2026-11-01T00:00:00Z" },
+        ],
+      })
+      const rules = dockerRules({ docker: { containers: [{ label: "temp" }], images: [{ repository: "runner-test" }] } })
+      const { lines, log } = collect()
+      dockerCleanup({ rules, apply: true, log, runner: answering(runner, "rm -v a", reply) })
+      assert.equal(lines[0], "Docker 컨테이너 삭제 tmp (a): 표식 temp: 멈춘 컨테이너", reply.stderr)
+      // `rm -f` 로 불렀으면 위 답을 받지 않고 여기에 남는다
+      assert.deepEqual(removals(calls), ["image rm runner-test:b"], reply.stderr)
+    }
+  })
+
   test("삭제가 실패하면 남김 줄을 내고 이어 간다", () => {
     const state = { containers: [box("a", "x", { labels: { temp: "1" }, running: false }), box("b", "y", { labels: { temp: "1" }, running: false })] }
     const { runner } = fakeDocker(state)
@@ -1098,6 +1116,54 @@ describe("라벨 회수", () => {
     const index = fakeIndex([d1])
     run(fail("Error response from daemon: get v1: no such volume"), index, d1)
     assert.equal(index.store.get("d1"), null)
+  })
+
+  // 이미지 i1 과 볼륨 v1 가운데 kind 의 삭제만 reply 로 답하고, 그것만 남김으로 알리고 인덱스에 남기는지 본다
+  const keepsAfter = (kind: "image" | "volume", reply: RunResult) => {
+    const { runner } = fakeDocker({
+      containers: [],
+      infos: [{ id: "sha256:i1", tags: ["app:d1"], labels: { "orch.dispatch": "d1" } }],
+      volumes: [{ name: "v1", labels: { "orch.dispatch": "d1", "com.docker.compose.project": "app" } }],
+    })
+    const d1 = reclaimOf("d1", { images: ["sha256:i1"], volumes: ["v1"] })
+    const index = fakeIndex([d1])
+    const { lines, log } = collect()
+    dockerCleanup({ apply: true, log, runner: answering(runner, `${kind} rm`, reply), reclaim: [d1], updateIndex: index.update, gone: () => true })
+    const why = `${kind} rm: ${reply.stderr}`
+    const name = kind === "image" ? "이미지 남김 app:d1 (i1)" : "볼륨 남김 v1"
+    assert.deepEqual(
+      lines.filter((line) => line.includes(" 남김 ")),
+      [`Docker ${name}: 삭제 실패 (${reply.stderr.split("\n")[0]})`],
+      why,
+    )
+    assert.deepEqual(index.store.get("d1")?.resources, { containers: [], images: kind === "image" ? ["sha256:i1"] : [], volumes: kind === "volume" ? ["v1"] : [] }, why)
+  }
+
+  test("이미지와 볼륨 삭제의 응답에 없다는 줄과 다른 오류가 섞였으면 지웠다고 하지 않고 인덱스에 남긴다", () => {
+    const other = "Error response from daemon: context deadline exceeded"
+    for (const [kind, missing] of [
+      ["image", "Error response from daemon: No such image: sha256:i1"],
+      ["volume", "Error response from daemon: get v1: no such volume"],
+    ] as const) {
+      for (const lines of [
+        [missing, other],
+        [other, missing],
+      ])
+        keepsAfter(kind, fail(lines.join("\n")))
+    }
+  })
+
+  test("이미지와 볼륨 삭제가 시간을 초과했으면 없다는 줄이 있어도 지웠다고 하지 않고 인덱스에 남긴다", () => {
+    keepsAfter("image", { ...fail("Error response from daemon: No such image: sha256:i1", 124), timedOut: true })
+    keepsAfter("volume", { ...fail("Error response from daemon: get v1: no such volume", 124), timedOut: true })
+  })
+
+  test("볼륨이 없다는 응답의 끝에 다른 글이 붙었으면 다른 오류로 보아 지웠다고 하지 않고 인덱스에 남긴다", () => {
+    keepsAfter("volume", fail("Error response from daemon: get v1: no such volume driver"))
+  })
+
+  test("이미지 삭제에 다른 종류의 자원이 없다는 응답이 오면 지웠다고 하지 않고 인덱스에 남긴다", () => {
+    for (const reason of ["No such container: c1", "No such volume: v1", "get v1: no such volume"]) keepsAfter("image", fail(`Error response from daemon: ${reason}`))
   })
 
   test("볼륨을 조회하는 사이 하나가 사라져도 나머지 볼륨을 지우고 인덱스와 요약까지 끝낸다", () => {

@@ -1,17 +1,18 @@
 // 옛 wait 의 끊김 판정을 루프에서 재사용한다. 일부러 끝낸 작업, 끝난 task, 해제된 dispatch, 작업 중인 화면은 알리지 않는다.
 // 그 Run 의 기록이 없으면 이미 끊긴 dispatch 를 기록만 하고 보내지 않는다. 같은 틱의 새 끊김은 WORKER-LOST 하나로 보낸다.
+// 기록 파일을 읽지 못하거나 JSON 객체가 아니면 던지고 파일을 덮지 않는다. 빈 기록으로 보면 새 끊김을 이력으로 묻고 다른 Run 의 기록도 지운다.
 
 import { writeFileAtomic } from "../../../../../modules/kit/atomic-write.ts"
-import { objectOr } from "../../core/json.ts"
+import { isObject, objectOr } from "../../core/json.ts"
 import { lostWorkers, retriedLost, deliberateEnd, taskClosed } from "../../core/lost-workers.ts"
 import type { Json, Lost } from "../../core/lost-workers.ts"
-import { readFileSync } from "node:fs"
 import { orcaJson } from "../orca.ts"
 import { workerRows } from "./workers.ts"
 import { judge, readScreens, screenHandles } from "./worker-state.ts"
 import { lostOfRun, parseWaitImportantLost, type WaitImportantLost } from "./wait-important-lost.schema.ts"
+import { savedText } from "../fs.ts"
 import { makeParent } from "../paths.ts"
-import { stateFile, type StateFile } from "../state-layout.ts"
+import { stateFile, StateUnavailable, type StateFile } from "../state-layout.ts"
 import { fire } from "../coordinator/events.ts"
 import { notifyRun } from "../coordinator/run-notice.ts"
 import { lostNotice } from "../coordinator/notice-digest.ts"
@@ -29,14 +30,19 @@ function latestDispatch(taskId: unknown): Json {
   return objectOr(orcaResult(["dispatch-show", "--task", String(taskId)])?.dispatch)
 }
 
+// 파일이 없을 때만 빈 기록이다
 function loadState(file: StateFile): WaitImportantLost {
-  return file.read((path) => {
-    try {
-      return parseWaitImportantLost(JSON.parse(readFileSync(path, "utf8")))
-    } catch {
-      return {}
-    }
-  })
+  try {
+    const text = savedText(file)
+    if (text === null) return {}
+    const value: unknown = JSON.parse(text)
+    if (!isObject(value)) throw new Error("JSON 객체가 아니다")
+    return parseWaitImportantLost(value)
+  } catch (e) {
+    // 상태를 옮기는 중이면 기록이 깨진 것이 아니다
+    if (e instanceof StateUnavailable) throw e
+    throw new Error(`끊김 기록을 읽지 못했다: ${file}: ${(e as Error).message}`, { cause: e })
+  }
 }
 
 function loadReported(file: StateFile, runId: string): Record<string, string> {

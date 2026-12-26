@@ -29,7 +29,7 @@ import {
 } from "../../tests/fixtures/cleanup-sweep.ts"
 import { recordLaunch } from "../lib/launch/launched.ts"
 import { withRun } from "../lib/proc.ts"
-import { liveTerminals } from "./steps/terminals.ts"
+import { liveTerminals, terminalsAt } from "./steps/terminals.ts"
 
 function releasedWorkerWithShell(name: string, child = false): string {
   const path = worktree(name)
@@ -478,12 +478,22 @@ describe("링크를 거친 경로로 열린 터미널", () => {
         const out = await runSweep([...scope, ...apply])
         exists(path, out)
         has(out, `건너뜀 ${path}: 살아 있는 터미널이 있다`)
-        has(out, "term_user")
+        has(out, "(term_user). 다음: 쓰지 않는 터미널이면 닫는다. 닫으면 다음 실행에서 다시 보고 치운다")
         lacks(calls(), "terminal close")
         lacks(calls(), "worker-release")
       }
     })
   }
+
+  test("끝난 Run 이 띄운 워크트리를 남길 때도 닫으면 치운다고 안내하고, 같은 표기의 터미널이 함께 막으면 안내하지 않는다", async () => {
+    const path = launchedByOld("feat-l6")
+    fx.terminals = [{ handle: "term_user", worktreePath: linked("feat-l6") }]
+    has(await runSweep(["--run", "current", "--apply"]), `건너뜀 ${path}: 살아 있는 터미널이 있다. 다음: 쓰지 않는 터미널이면 닫는다. 닫으면 다음 실행에서 다시 보고 치운다`)
+    fx.terminals.push({ handle: "term_same", worktreePath: path })
+    const out = await runSweep(["--run", "current", "--apply"])
+    exists(path, out)
+    lacks(out, "닫으면 다음 실행에서")
+  })
 
   test("끝난 worker 의 것이면 닫고 치운다", async () => {
     const path = mergedWorkerWithTerminal("feat-l2", "succeeded", "completed")
@@ -516,6 +526,7 @@ describe("링크를 거친 경로로 열린 터미널", () => {
     const out = await runSweep(["--run", "run_x", "--apply"])
     exists(path, out)
     has(out, "worker 의 것인지 확인하지 못한 터미널 term_user")
+    has(out, "다음 실행에서 다시 시도한다. 다음: 쓰지 않는 터미널이면 닫는다. 닫으면 다음 실행에서 다시 보고 치운다")
     lacks(calls(), "terminal close")
   })
 
@@ -526,5 +537,42 @@ describe("링크를 거친 경로로 열린 터미널", () => {
     const out = await runSweep(["--run", "run_x", "--kill-holders", "--apply"])
     exists(path, out)
     has(out, "남은 프로세스를 끄지 않는다: 그 경로에 Orca 터미널이 남아 있거나")
+  })
+})
+
+describe("Orca 가 워크트리를 찾지 못해 경로를 빈 문자열로 답한 터미널", () => {
+  const lost = { handle: "term_lost", worktreePath: "" }
+
+  // 그 폴더에서 정리를 실행한 것처럼 만든다. 도우미가 정리 앞뒤로 작업 폴더를 정하므로 정리가 orca 를 부를 때 옮긴다.
+  // 삭제 명령을 부르는 도우미는 작업 폴더로 되돌아가므로, 지우기 전 마지막인 닫기에서 밖으로 나온다
+  function sweepFrom(path: string): void {
+    fx.answers.set(join(fx.bin, "orca"), (args) => {
+      if (existsSync(path)) process.chdir(args[1] === "close" ? fx.tmp : path)
+      return null
+    })
+  }
+
+  test("정리를 실행한 폴더의 터미널로 세지 않는다", () => {
+    assert.deepEqual(terminalsAt([lost, { handle: "term_here", worktreePath: process.cwd() }], process.cwd()), ["term_here"])
+  })
+
+  test("정리를 실행한 폴더여도 끝난 Run 이 띄운 워크트리를 막지 않는다", async () => {
+    const path = launchedByOld("feat-e1")
+    fx.terminals = [lost]
+    sweepFrom(path)
+    const out = await runSweep(["--run", "current"])
+    has(out, "worktree 와 로컬 브랜치를 지울 것 feat-e1")
+    lacks(out, "살아 있는 터미널이 있다")
+  })
+
+  test("정리를 실행한 폴더에 남은 빈 셸은 닫고 경로가 빈 터미널은 닫지 않는다", async () => {
+    const path = releasedWorkerWithShell("feat-e2")
+    fx.runs = { run_x: fx.workers }
+    fx.terminals = [lost]
+    sweepFrom(path)
+    const out = await runSweep(["--run", "run_x", "--apply"])
+    gone(path, out)
+    has(calls(), "orca terminal close --terminal term_shell")
+    lacks(calls(), "terminal close --terminal term_lost")
   })
 })

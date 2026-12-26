@@ -261,6 +261,16 @@ function failedLine(state: StepState, checks: Judged | null, count: number): str
 
 export type Judged = Awaited<ReturnType<typeof queueChecks>>
 
+// 실패한 체크 때문에 멈춘다. 건너뛴 필수 체크만 막았으면 실패로 끝난 체크는 없는 것이다
+function failedStop(state: StepState, checks: Judged | null, count: number): CheckStop {
+  const allowed = allowedOf(state, checks)
+  return new CheckStop(
+    state.p.n,
+    failedLine(state, checks, count),
+    checks?.checks.some((check) => failedCheck(check) && !allowed.includes(check.name)),
+  )
+}
+
 const RERUN_NOTE = "단계 없이 취소된 필수 체크를 다시 돌렸다. 새 결과를 기다린다"
 
 type RunInfo = { status?: unknown; run_attempt?: unknown }
@@ -446,7 +456,7 @@ export async function waitChecks(stepContext: StepContext, state: StepState, opt
     }
     if ((f ?? 0) !== 0) {
       // 단계 없이 취소된 필수 체크를 다시 돌렸으면 실패로 멈추지 않고 아래에서 새 결과를 기다린다
-      if (!rerunCancelled(state, judged)) throw new CheckStop(n, failedLine(state, judged, f ?? 0))
+      if (!rerunCancelled(state, judged)) throw failedStop(state, judged, f ?? 0)
     }
     const checks = judged
     if (checks === null) stop(`${n} 체크 조회 실패`)
@@ -540,7 +550,7 @@ export async function waitChecks(stepContext: StepContext, state: StepState, opt
   const missing = checks?.missing.length
   if (checkpoint && checks?.failed.length) {
     if (rerunCancelled(state, checks)) throw new CheckPending(RERUN_NOTE)
-    throw new CheckStop(n, failedLine(state, checks, checks.failed.length))
+    throw failedStop(state, checks, checks.failed.length)
   }
   if (checkpoint && checkpoint.settle < settle && checks) {
     throw new CheckPending(pending === 0 && checks.state === "passed" ? "체크가 통과했다. 새 체크가 붙는지 다시 확인한다" : waitNote(n, waited, pending ?? 0, checks.missing, checks.none))
