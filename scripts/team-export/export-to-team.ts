@@ -303,7 +303,7 @@ function preview(repo: string, team: string, sourceRef: string, sourceSha?: stri
   if (sourceSha) description = `${sourceRef} (${sourceSha})`
   else if (head.status === 0) {
     description = `작업 트리 (HEAD ${head.stdout.toString().trim()})`
-    const roots = SHARED_SKILLS.flatMap((name) => [...SKILL_ROOTS.map((prefix) => `${prefix}/${name}`), name])
+    const roots = ["agents", ...SHARED_SKILLS.flatMap((name) => [...SKILL_ROOTS.map((prefix) => `${prefix}/${name}`), name])]
     if (git(repo, ["--no-optional-locks", "status", "--porcelain", "--", ...roots]).length) description += ", 커밋하지 않은 변경 있음"
   }
   console.log(`원본: ${description}`)

@@ -238,6 +238,16 @@ describe("export-to-team 원본과 어긋남", () => {
     assert.match(run(e).stdout, new RegExp(`^원본: 작업 트리 \\(HEAD ${e.sha}\\), 커밋하지 않은 변경 있음\n`))
   })
 
+  test("검토 에이전트 본문만 고치고 커밋하지 않았어도 원본 줄에 적고, 커밋을 고르면 적지 않는다", (t) => {
+    const e = setup(t)
+    for (const name of ["critic", "code-reviewer", "verifier"]) write(join(e.repo, "agents", `${name}.md`), "검토 본문이다.\n")
+    const sha = publishSource(e)
+    assert.ok(run(e).stdout.startsWith(`원본: 작업 트리 (HEAD ${sha})\n`))
+    write(join(e.repo, "agents/critic.md"), "고친 본문이다.\n")
+    assert.ok(run(e).stdout.startsWith(`원본: 작업 트리 (HEAD ${sha}), 커밋하지 않은 변경 있음\n`))
+    assert.ok(run(e, "--source-ref", "HEAD").stdout.startsWith(`원본: HEAD (${sha})\n`))
+  })
+
   test("git 저장소가 아니어도 기본 경로는 돈다", (t) => {
     const e = setup(t)
     rmSync(join(e.repo, ".git"), { recursive: true })
