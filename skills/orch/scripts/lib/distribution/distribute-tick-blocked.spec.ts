@@ -30,7 +30,7 @@ import {
 import type { World } from "../../../tests/helpers/distribute-tick-world.ts"
 import { claimBody } from "./claims.ts"
 import { github, withGitHub } from "../github/port.ts"
-import { closeLedgerRows, reserveInstance } from "./distribute.ts"
+import { closeLedgerRows, distributeTick, reserveInstance } from "./distribute.ts"
 import { acquireQueueLock, releaseQueueLock } from "../queue/queue-lock.ts"
 import { editLedger, endByHandoff, recordSend } from "./handoff-ledger.ts"
 import { readRecords, writeRecord, type HandoffRecord } from "./handoff-records.ts"
@@ -388,6 +388,31 @@ describe("기다린 기능을 다른 인스턴스로 넘긴다", () => {
     assert.deepEqual([(await tick(w.a, 15)).notices, box(w).length], [[], 0], "두 단계가 같은 기능을 함께 시작하지 않는다")
     await onMac(w.a, () => releaseQueueLock(lock, token))
     assert.deepEqual(kinds(await tick(w.a, 16)), ["DISTRIBUTED"])
+  })
+
+  test("넘기는 도중 GitHub 조회가 실패하면 예약을 지우고 대기 항목을 두며, 인계 기록이 남은 뒤면 예약을 두고 대기 항목을 지운다", async () => {
+    // 이슈 댓글을 몇 번째로 읽을 때 실패하는가: 자격 확인, 이슈 준비, 보내기 전 맡음 확인, 넘김 댓글 전 확인
+    const seen = []
+    for (const nth of [1, 2, 3, 4]) {
+      const w = world()
+      enqueue(w.a, "w1", "feat-a")
+      let calls = 0
+      const notices = await onMac(w.a, () => {
+        const port = github()
+        const issues = Object.assign(Object.create(port.issues) as typeof port.issues, {
+          comments: (...args: Parameters<typeof port.issues.comments>) =>
+            ++calls === nth ? { ok: false, failure: { kind: "timeout", command: "gh api comments", stdout: "", stderr: "" } } : port.issues.comments(...args),
+        })
+        return withGitHub(Object.assign(Object.create(port) as typeof port, { issues }), () => distributeTick(w.a.repo, "run_main", { now: () => T0 + 15 * MIN }))
+      })
+      seen.push([notices.map((n) => n.kind).join(), box(w).length, ledger(w.a).length, waits(w.a).length])
+    }
+    assert.deepEqual(seen, [
+      ["DISTRIBUTE-HELD", 0, 0, 1],
+      ["DISTRIBUTE-HELD", 0, 0, 1],
+      ["DISTRIBUTE-HELD", 0, 0, 1],
+      ["DISTRIBUTED", 0, 1, 0],
+    ])
   })
 
   test("비공개 낱말 목록이 없는 사람 없는 인스턴스는 보내지 않고, 예약을 지우고 대기 항목을 둔다", async () => {

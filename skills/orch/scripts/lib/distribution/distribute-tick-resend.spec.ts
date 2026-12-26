@@ -10,7 +10,7 @@ import { distributeStatus, distributeSummary, ledgerSynced } from "./distribute.
 import { editLedger, readLedger } from "./handoff-ledger.ts"
 import { readRecords, writeRecord } from "./handoff-records.ts"
 import { ISSUE } from "../../../tests/helpers/claims-fixture.ts"
-import { onMac, A, B, MIN, T0, world, tick, waits, enqueue, items, setItems, box, ledger, kinds, syncB, handoff, reserve, status } from "../../../tests/helpers/distribute-tick-world.ts"
+import { onMac, A, B, MIN, T0, world, tick, waits, enqueue, items, patchGh, setItems, box, ledger, kinds, syncB, handoff, reserve, status } from "../../../tests/helpers/distribute-tick-world.ts"
 
 const ok = (r: { status: number | null; stdout: string; stderr: string }) => assert.equal(r.status, 0, r.stdout + r.stderr)
 
@@ -80,6 +80,17 @@ describe("회신이 없는 인계와 넘긴 수", () => {
     assert.match((await status(w.a)).stdout, / 회신함$/m)
     const json = JSON.parse((await status(w.a, "--json")).stdout)
     assert.deepEqual([json.instances[0].id, json.instances[0].open, json.instances[0].max], [B.id, 1, 2])
+  })
+
+  test("다시 보낼 때 GitHub 조회가 실패하면 틱을 멈추지 않고 다시 보내지 못했다고 알린다", async () => {
+    const w = world()
+    enqueue(w.a, "w1", "feat-a")
+    await tick(w.a, 10)
+    const sentAt = (Date.parse(readRecords(w.a.repo)[0].recordedAt!) - T0) / MIN
+    patchGh(w, (state) => void Object.assign(state, { fail: ["/comments"] }))
+    const done = await tick(w.a, sentAt + 30)
+    assert.deepEqual(kinds(done), ["DISTRIBUTE-RESENT"])
+    assert.match(done.notices[0].text, /^feat-a ho-\S+ 다시 보내지 못했다: gh api /)
   })
 
   test("다시 보낼 기능이 보드에 없으면 틱을 멈추지 않고 다시 보내지 못했다고 한 번 알린다", async () => {

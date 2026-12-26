@@ -72,6 +72,17 @@ describe("분배 설정과 경계", () => {
       assert.deepEqual([box(w).length, waits(w.a).length], [0, 1])
     })
 
+  test("머신 정책에 이 인스턴스의 id 가 없으면 틱을 멈추지 않고 넘기지 않으며 이유를 알린다", async () => {
+    const w = world()
+    const file = w.a.env.ORCH_MULTI_MAC_POLICY!
+    writeFileSync(file, JSON.stringify({ ...JSON.parse(readFileSync(file, "utf8")), self: undefined }))
+    enqueue(w.a, "w1", "feat-a")
+    const done = await tick(w.a, 15)
+    assert.deepEqual(kinds(done), ["DISTRIBUTE-CONFIG"])
+    assert.match(done.notices[0].text, /^머신 정책에 self 칸/)
+    assert.deepEqual([box(w).length, waits(w.a).length], [0, 1])
+  })
+
   test("설정 문제가 풀리면 조용히 넘어가고, 같은 문제가 다시 생기면 다시 알린다", async () => {
     const w = world()
     const set = (distribute: unknown) => writeFileSync(join(w.a.repo, ".orch", "config.json"), JSON.stringify({ distribute }))
