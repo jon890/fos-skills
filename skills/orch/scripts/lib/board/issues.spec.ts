@@ -814,6 +814,82 @@ for (const on of [true, false]) {
   })
 }
 
+// 업무 칸으로 이슈 7 을 연결하고 틱이 본 항목을 orch board del 로 지운다
+async function deletedTask(extra: Record<string, unknown> = {}): Promise<IssueFixture> {
+  const f = issueFixture({ config: { issues: { link_from_task: true } }, gh: { issues: open7 }, items: [{ id: "feat-a", title: "오류", status: "wait", task: URL7, createdAt: HOUR_AGO }] })
+  await tick(f)
+  setBoard(f, [{ ...boardItems(f)[0], ...extra }])
+  await tick(f)
+  assert.equal((await orch(f, "board/board-edit.ts", ["del", "feat-a", "--force", "--repo", f.repo])).code, 0)
+  return f
+}
+const specWithIssue = (ref: number) => SPEC.replace("feat-a\n", `feat-a\n이슈: ${ref}\n`)
+// 지시서로 띄우고 보드 등록과 연결까지 끝낸다
+async function relaunch(f: IssueFixture, text: string, url: string): Promise<void> {
+  const first = await launchText(f, text)
+  assert.deepEqual([first.ok, first.issue], [true, url], first.lines.join("\n"))
+  await register(f)
+  await inIssues(f, () => linkPreparedIssue(f.repo, "feat-a", first.key))
+}
+
+for (const reopened of [false, true]) {
+  test(`업무 참조로 연결했던 항목을 지우고 ${reopened ? "닫힌 이슈를 사람이 다시 연 뒤 " : ""}지시서의 이슈 줄로 다시 띄우면 보드에 연결하고 끝나면 닫는다`, async () => {
+    const f = await deletedTask(reopened ? { status: "done", "merged-pr": "12" } : {})
+    if (reopened) {
+      assert.equal(ghState(f).issues[`${SLUG}#7`].state, "closed")
+      patchGh(f, { issues: { [`${SLUG}#7`]: { ...ghState(f).issues[`${SLUG}#7`], state: "open" } } })
+    }
+    await relaunch(f, specWithIssue(7), URL7)
+    const { state, source } = issueRecords(f).items["feat-a"]
+    assert.deepEqual([boardItems(f)[0].issue, state, source], [URL7, "linked", "explicit"])
+    for (let n = 0; n < 3; n += 1) assert.deepEqual(await tick(f), [])
+    setBoard(f, [{ ...boardItems(f)[0], status: "done", "merged-pr": "15" }])
+    assert.deepEqual(await tick(f), [`ISSUE-CLOSED feat-a ${URL7} completed`])
+  })
+}
+
+test("이슈 칸을 비워 떼어 낸 항목을 지우고 지시서의 이슈 줄로 다시 띄우는 사이 이슈를 함께 쓰던 항목이 끝나도 받은 이슈를 닫지 않는다", async () => {
+  const f = issueFixture()
+  setBoard(f, [{ ...boardItems(f)[0], createdAt: HOUR_AGO }])
+  assert.equal((await boardIssue(f, "feat-a")).code, 0)
+  const other = { id: "feat-b", title: "함께 쓰는 일", status: "doing", issue: URL1, createdAt: HOUR_AGO }
+  setBoard(f, [boardItems(f)[0], other])
+  await tick(f)
+  setBoard(f, [{ ...boardItems(f)[0], issue: undefined }, other])
+  assert.match((await tick(f)).join("\n"), /^ISSUE-DETACHED feat-a: /)
+  setBoard(f, [other])
+  const first = await launchText(f, specWithIssue(1))
+  assert.deepEqual([first.ok, first.issue], [true, URL1], first.lines.join("\n"))
+  setBoard(f, [{ ...other, status: "done", "merged-pr": "21" }])
+  for (let n = 0; n < 2; n += 1) assert.deepEqual(await tick(f), [])
+  await register(f)
+  await inIssues(f, () => linkPreparedIssue(f.repo, "feat-a", first.key))
+  assert.deepEqual(await tick(f), [])
+  assert.equal(ghState(f).issues[`${SLUG}#1`].state, "open")
+  setBoard(
+    f,
+    boardItems(f).map((row) => (row.id === "feat-a" ? { ...row, status: "done", "merged-pr": "22" } : row)),
+  )
+  assert.match((await tick(f)).join("\n"), new RegExp(`^ISSUE-CLOSED feat-[ab] ${URL1} completed$`))
+})
+
+for (const [how, prepareGone, text, url] of [
+  ["지시서의 이슈 줄로", () => deleted(true), specWithIssue(1), URL1],
+  ["업무 참조로", () => deletedTask({ "merged-pr": "12" }), SPEC, URL7],
+] as const) {
+  test(`지운 항목의 이슈를 ${how} 다시 붙인 새 항목이 한 틱만 없어지면 닫지 않고, 두 틱 없으면 옛 항목의 PR 없이 닫는다`, async () => {
+    const f = await prepareGone()
+    assert.deepEqual(await tick(f), [])
+    const counted = () => (({ missing, mergedPrs }) => [missing, mergedPrs])(issueRecords(f).items["feat-a"])
+    assert.deepEqual(counted(), [1, "12"])
+    await relaunch(f, text, url)
+    assert.deepEqual(counted(), [0, null])
+    setBoard(f, [])
+    assert.deepEqual(await tick(f), [])
+    assert.deepEqual(await tick(f), [`ISSUE-CLOSED feat-a ${url} not-planned`])
+  })
+}
+
 test("업무 참조로 연결했던 항목을 지우고 같은 업무로 새로 올리면 틱이 그 이슈를 다시 잇는다", async () => {
   const f = issueFixture({ config: { issues: { link_from_task: true } }, gh: { issues: open7 }, items: [{ id: "bug", title: "오류", status: "wait", task: URL7, createdAt: HOUR_AGO }] })
   await tick(f)

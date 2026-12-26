@@ -350,7 +350,7 @@ const isClosed = (data: IssuesData, url: unknown): boolean => data.closures[issu
 const closedText = (url: string): string => `이슈 ${url} 가 이미 닫혔다. 새 일이면 다른 항목 id 로 올린다`
 const reopenUnknown = (url: string): string => `이슈 ${url} 가 다시 열렸는지 확인하지 못했다`
 
-// 이 기록이 지금 보드에 있는 그 항목(id 가 같은 줄)의 것인가. 띄우기 준비, 분배 전 확인, 틱이 모두 이 답만 쓴다. 따로 판단하면 띄우기가 준 이슈를 틱이 닫는다.
+// 이 기록이 지금 보드에 있는 그 항목(id 가 같은 줄)의 것인가. 띄우기 준비와 틱이 모두 이 답만 쓴다. 따로 판단하면 띄우기가 준 이슈를 틱이 닫는다.
 //   yes      이슈를 연결한 그 항목이다. 이슈 칸이 다르면 사람이 바꾼 것이다
 //   no       그 항목이 보드에 없다. 같은 id 의 항목이 있어도 새로 올린 것이다
 //   unknown  itemCreatedAt 이 없는 옛 기록이거나 만든 시각이 없는 항목이라 구분하지 못한다. 틱은 닫지 않고, 띄우기는 막지 않는다
@@ -797,7 +797,14 @@ function attachLocked(repo: string, input: AttachInput): Outcome {
   }
   rec.issue = target.url
   rec.repo = repoKey(input.featureRepo)
-  rec.source = rec.linkedAt ? (rec.source ?? "explicit") : (input.source ?? "explicit")
+  // 떼어 낸 표시가 남으면 연결하기 전에 이 이슈를 함께 쓰던 다른 항목이 끝날 때 닫는다
+  delete rec.detached
+  // 연결했던 항목이 없어졌으면 새 항목의 기록으로 돌린다. 옛 출처가 task 로 남으면 `이슈:` 줄로 붙인 이슈를 보드에 연결하지 못한다
+  const board = input.item && rec.linkedAt ? readBoardItems(repo, false) : null
+  const row = board?.ok ? board.items.find((item) => item.id === input.item) : undefined
+  const gone = board?.ok === true && ownedBy(rec, row) === "no"
+  rec.source = rec.linkedAt && (!gone || input.source) ? (rec.source ?? "explicit") : (input.source ?? "explicit")
+  if (gone && rec.state !== "prepared") reuseRecord(data, rec)
   if (rec.source === "explicit") delete rec.taskRef
   rec.state = "prepared"
   save(repo, data, key, rec)
