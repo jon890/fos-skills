@@ -1323,7 +1323,7 @@ test("끊긴 띄우기의 복구 기록은 --no-pr 로 넣은 요청을 PR 없�
 })
 
 // 지시서의 pr_base 로 띄우다 끊긴 요청 하나를 되살리고 그 기록의 기준을 돌려준다. git 은 기본 브랜치와 갈라진 커밋만 답한다
-async function recoveredWithPrBase(name: string, prBase: string, extra: string[] = [], priorBase?: string, over: Partial<LaunchRequest> = {}) {
+async function recoveredWithPrBase(name: string, prBase: string, extra: string[] = [], priorBase?: string, over: Partial<LaunchRequest> = {}, defaultBranch = "main") {
   const spec = request(name).spec!
   const head = [
     "version: 1",
@@ -1347,7 +1347,7 @@ async function recoveredWithPrBase(name: string, prBase: string, extra: string[]
     const answer = (code: number, stdout = ""): RunResult => ({ code, stdout, stderr: "", timedOut: false })
     // 잠금이 이 프로세스의 시작 시각과 명령줄을 읽는다(lib/process.ts 의 identity)
     if (argv[0] === "ps") return answer(0, "Mon Dec 14 00:00:00 2026 node launch-queue.spec.ts\n")
-    if (argv.includes("refs/remotes/origin/HEAD")) return answer(0, "origin/main\n")
+    if (argv.includes("refs/remotes/origin/HEAD")) return answer(0, `origin/${defaultBranch}\n`)
     if (argv.includes("merge-base")) return answer(0, `${forks[argv.at(-2)!]}\n`)
     return answer(1)
   }
@@ -1431,6 +1431,14 @@ test("--worktree 만 준 요청은 그 경로의 옛 기록이 아니라 pr_base
 test("pr_base 가 기본 브랜치면 정상 띄우기와 같이 복구 기록에 기준 브랜치를 두지 않는다", async () => {
   assert.deepEqual(await recoveredWithPrBase("plain", "main"), { base: undefined, base_commit: undefined })
 })
+
+for (const [prBase, kept] of [
+  ["trunk", undefined],
+  ["main", "main"],
+])
+  test(`기본 브랜치가 trunk 인 저장소의 복구 기록은 pr_base 가 ${prBase} 면 기준 브랜치를 ${kept ? "남긴다" : "두지 않는다"}`, async () => {
+    assert.equal((await recoveredWithPrBase("based", prBase!, [], undefined, {}, "trunk")).base, kept)
+  })
 
 test("대기열이 비어 있어도 처음 선택을 기다리던 실행이 일하기 시작하면 최초 배정과 이력을 잇는다", async () => {
   const worktree = join(root, "wt-wait-human")

@@ -33,6 +33,7 @@ import {
   lowerWaitItem,
   newWorkOfSpec,
   openPrGate,
+  publishLaunchTurn,
   queueCloudFirst,
   raiseCloudWaits,
   releaseCloudFirst,
@@ -1019,7 +1020,27 @@ test("클라우드를 시작할 루프가 없어 맥의 차례로 돌릴 때 클
   )
 })
 
+test("새 요청은 맥에 자리가 있어도 다른 저장소가 먼저 등록한 요청에 차례를 넘긴다", async () => {
+  process.env.ORCH_CAPACITY_FORCE = "open"
+  const elsewhere = join(world.root, "elsewhere")
+  mkdirSync(elsewhere)
+  const now = Date.now()
+  publishLaunchTurn(elsewhere, [row("ahead", { registeredAt: now - 1_000 })], now)
+  assert.match(place(await withLive({}, () => admit(request("a")))), /elsewhere\)에서 먼저 등록한 띄우기 요청 ahead/)
+})
+
 // ---- 자리를 잡지 않고 기다리기 ----
+
+for (const [name, act] of [
+  ["다시 불러 자리를 받아도", (asked: LaunchRequest) => replay("a", asked)],
+  ["다시 부르다 정리 때문에 미뤄도", (asked: LaunchRequest) => ((process.env[REPLAY_ID] = "a"), world.run(() => deferLaunch(world.repo, asked)))],
+] as const)
+  test(`네트워크 문제로 다시 시도한 횟수는 ${name} 남아, 실패가 이어질 때 끝없이 되풀이하지 않는다`, async () => {
+    const asked = request("a")
+    await fill(row("a", { ...asked, retry: { count: 3, at: Date.now() - 1, reason: "끊김" } }))
+    await act(asked)
+    assert.equal(waits()[0].retry?.count, 3)
+  })
 
 test("정리를 기다리는 요청은 지시서마다 한 줄씩 남고, 이미 띄우는 중인 항목은 건드리지 않는다", async () => {
   const defer = (name: string) => world.run(() => deferLaunch(world.repo, { ...request(name), cloudPending: true }))
