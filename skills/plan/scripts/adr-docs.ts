@@ -104,7 +104,7 @@
 //   stderr `경고: <경로>:<줄>: ADR_POLICY_TYPE ...`   --changed-since 기준에 없던(새로 더한) 현행 ADR 의 decision-type 이 domain-policy 다.
 //     종료 코드에 세지 않는다. 기존 ADR 과 --changed-since 없는 실행은 보지 않는다. 기준은 adr-rules.md 「결정 종류와 관심 영역」 이 소유한다
 //   stderr `경고: <경로>:1: ADR_TYPE_MISSING ...`   그 새 ADR 에 decision-type 이 없다. 종료 코드에 세지 않는다
-//   stderr `경고: <경로>:<줄>: ADR_NOT_RECORD ...`   그 새 ADR 의 제목이나 결정 줄에 adr-rules.md 「남길 조건」 표의 문구가 들어 있다.
+//   stderr `경고: <경로>:<줄>: ADR_NOT_RECORD ...`   그 새 ADR 의 제목이나 결정 줄에 adr-rules.md 「남길 조건」 표의 문구 조각이 들어 있다.
 //     본문 전체는 보지 않는다. 표에 적힌 문구만 맞춘다. 양식 검사가 이미 막는 빠진 항목은 다시 알리지 않는다.
 //     종료 코드에 세지 않는다. 기존 ADR 과 --changed-since 없는 실행은 보지 않는다
 //   stderr `경고: <경로>:1: NOT_UTF8 ...`   UTF-8 이 아니어서 제대로 읽지 못한 문서다. 놓친 위반이 있을 수 있다. 종료 코드에 세지 않는다
@@ -231,8 +231,10 @@ export function parseArgs(argv: string[], defaults: ArgDefaults = {}): Options {
   // 값마다 따로 정한다. 인자로 준 값이 오버레이보다 앞서고, 둘 다 없으면 기본값이다
   if (deleteGiven && (flatGiven || archiveNameGiven)) throw new UsageError("--delete 는 --flat 이나 --archive-dir-name 과 함께 쓸 수 없다")
   if (opts.adrDirs.length === 0) opts.adrDirs.push(...(defaults.adrDirs?.length ? defaults.adrDirs : ["docs/adr"]))
+  // 주제 폴더는 오버레이의 ADR 폴더와 맞춘다. --adr-dir 는 이번 실행의 범위만 바꾼다
+  const topicGlobs = defaults.adrDirs?.length ? defaults.adrDirs : opts.adrDirs
   for (const topic of opts.folderTopics) {
-    if (opts.adrDirs.some((glob) => dirMatchesAdrGlob(topic.dir, glob))) continue
+    if (topicGlobs.some((glob) => dirMatchesAdrGlob(topic.dir, glob))) continue
     throw new UsageError(`${PLAN_OVERLAY} 의 ADR 폴더 주제 폴더는 ADR 폴더와 맞지 않는다: ${topic.dir}`)
   }
   if (!deleteGiven && !flatGiven && !archiveNameGiven) {
@@ -431,7 +433,11 @@ export function dirMatchesAdrGlob(dir: string, glob: string): boolean {
   const dirParts = parts(dir)
   const globParts = parts(glob)
   if (dirParts.length !== globParts.length) return false
-  return globParts.every((part, i) => matchGlobSegment(dirParts[i], part))
+  // `*` 로 고르는 층은 폴더 펼치기와 같이 점으로 시작하는 이름을 빼 둔다
+  return globParts.every((part, i) => {
+    if (part.includes("*") && dirParts[i].startsWith(".")) return false
+    return matchGlobSegment(dirParts[i], part)
+  })
 }
 
 // `*` 한 층만 맞추는 glob 을 폴더 목록으로 푼다.

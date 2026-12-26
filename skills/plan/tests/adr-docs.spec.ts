@@ -1494,6 +1494,36 @@ describe("ADR 폴더 주제", () => {
       "docs/adr/001-auth.md": adr("ADR-001", "인증"),
     })
     assert.equal(run(matched, "check").code, 0)
+
+    const hidden = repo({
+      ".claude/plan-overlay.md": overlay("| ADR 폴더 | `modules/*/docs/adr` |\n| ADR 폴더 주제 | 영역 `board` `modules/.board/docs/adr` |\n"),
+      "docs/adr/001-a.md": adr("ADR-001", "가"),
+    })
+    const hiddenRun = run(hidden, "check")
+    assert.equal(hiddenRun.code, 2)
+    assert.match(hiddenRun.err, /modules\/\.board\/docs\/adr/)
+
+    const literalHidden = repo({
+      ".claude/plan-overlay.md": overlay("| ADR 폴더 | `modules/.board/docs/adr` |\n| ADR 폴더 주제 | 영역 `board` `modules/.board/docs/adr` |\n"),
+      "docs/adr/001-a.md": adr("ADR-001", "가"),
+    })
+    const literal = run(literalHidden, "check")
+    assert.notEqual(literal.code, 2)
+    assert.doesNotMatch(literal.err, /맞지 않는다/)
+
+    const narrowed = repo({
+      ".claude/plan-overlay.md": overlay("| ADR 폴더 | `docs/adr` `connectors/docs/adr` |\n| ADR 폴더 주제 | 이름 `connector-` `connectors/docs/adr` |\n"),
+      "docs/adr/001-connector-retry.md": adr("ADR-001", "재시도"),
+    })
+    const onlyRoot = run(narrowed, "check", "--adr-dir", "docs/adr")
+    assert.equal(onlyRoot.code, 1, onlyRoot.err)
+    assert.match(onlyRoot.out.join("\n"), /connectors\/docs\/adr 에 둔다/)
+
+    const given = repo({
+      ".claude/plan-overlay.md": overlay("| ADR 폴더 주제 | 이름 `connector-` `connectors/docs/adr` |\n"),
+      "connectors/docs/adr/001-connector-retry.md": adr("ADR-001", "재시도"),
+    })
+    assert.equal(run(given, "check", "--adr-dir", "connectors/docs/adr").code, 0)
   })
 
   test("ADR 폴더 주제 형식이 틀리면 종료 코드 2 다", () => {
