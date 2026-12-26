@@ -996,6 +996,18 @@ describe("상태 파일 보존 기한", () => {
     assert.equal(readFileSync(join(trash, "data/item-a-suffix/body.md"), "utf8"), "item-a-suffix")
   })
 
+  test("공개 지식의 처리 기록과 남긴 본문은 오래 바뀌지 않아도 남긴다", async () => {
+    const trash = join(fx.tmp, "trash")
+    dataConfig()
+    const kept = [file("data/knowledge-public-repo/store.json", "{}"), file("data/knowledge-public-repo/edits/a.md", "고친 본문")]
+    const old = new Date(Date.now() - 30 * 86_400_000)
+    for (const path of [dirname(kept[1]), dirname(kept[0])]) utimesSync(path, old, old)
+    const other = dataFile("item-unlisted")
+    const out = await runSweep(["--apply", "--trash", trash])
+    gone(dirname(other), out)
+    for (const path of kept) exists(path, out)
+  })
+
   test("기본 기한을 넘긴 자료를 적용할 때만 옮긴다", async () => {
     const trash = join(fx.tmp, "trash")
     dataConfig([{ id: "item-done", status: "done" }])

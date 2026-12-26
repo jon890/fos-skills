@@ -16,6 +16,7 @@
 // data/ 의 이름 꼴은 `data/<보드 항목 id>/` 다.
 //     - 진행·대기·결정 필요 항목과 이름이 같거나 사용 중인 승인 미리보기가 들어 있는 폴더는 남긴다.
 //       나머지 폴더는 days 일 넘게 바뀌지 않았으면 `data-stale`. 보호 이름을 읽지 못하면(null) 폴더를 남긴다
+//       공개 지식의 처리 기록(`knowledge-public-repo/`)은 부르는 쪽이 보호 이름에 늘 넣는다
 //     - 폴더가 아닌 항목은 days 일 넘게 바뀌지 않았으면 `nonconforming`
 // previews/ 는 previewCandidates 한 판정을 두 정리(정기 정리, orch cleanup handoff)가 함께 쓴다. Run 과 상관없이 본다.
 //     1. 카드마다 지키는지 정한다. 열린 카드, 닫힌 지 graceMs 가 안 된 카드, 누른 지 folderDays 가 안 된 approved·revise 카드가 지킨다.
