@@ -24,6 +24,7 @@ import { tmpdir } from "node:os"
 import { dirname, join } from "node:path"
 import { afterEach, beforeEach, test } from "node:test"
 import * as old from "../../tests/fixtures/old-state-writers.ts"
+import { resultText } from "./layout/move-report.ts"
 import { withRun } from "./proc.ts"
 import { sameProcess, withPidTable } from "./process.ts"
 import { inMoverSection, MARKER_TEXT, readState, stateFile, writeState } from "./state-layout.ts"
@@ -767,6 +768,98 @@ test("스스로 되돌리는 도중 어느 지점에서 끊겨도 다시 옮기�
     assert.equal(read("state/orphans.json"), "센 뒤", step)
     assert.ok(readHold(root), step)
   }
+})
+
+// 알림에 적힌 늦게 생긴 파일의 자리. orch 루트 아래의 경로다
+const latePlaces = () =>
+  /만들어 따로 둔 것: (.+)$/
+    .exec(resultText(root, readLast(root).result!))?.[1]
+    .split(", ")
+    .sort() ?? []
+const withoutTime = (places: string[]) => places.map((place) => place.replace(/late-\d+/, "late-N"))
+
+test("늦게 생긴 파일을 치우다 어느 지점에서 끊겨도 결과에 같은 이름을 두 번 적지 않는다", () => {
+  fill()
+  const points = snapshots(() => done(move()), lateWrites())
+  for (const { step, restore } of points.slice(points.findIndex((one) => one.step.includes("옛 폴더")))) {
+    restore()
+    resumeMove(root)
+    assert.deepEqual([...readLast(root).result!.late].sort(), ["loop.json", "orphans.json"], step)
+  }
+})
+
+test("늦게 생긴 파일을 치우다 어느 지점에서 끊겨도 알림에 그 파일이 실제로 있는 자리만 적는다", () => {
+  fill()
+  const points = snapshots(() => done(move()), lateWrites())
+  const check = (step: string) => {
+    const places = latePlaces()
+    assert.deepEqual(withoutTime(places), ["store/unknown/late-N/loop.json", "store/unknown/orphans.json"], step)
+    assert.deepEqual(
+      places.map((place) => read(place)),
+      ["바꾼 뒤", "센 뒤"],
+      step,
+    )
+  }
+  check("끊지 않음")
+  for (const { step, restore } of points.slice(points.findIndex((one) => one.step.includes("옛 폴더")))) {
+    restore()
+    resumeMove(root)
+    check(step)
+  }
+})
+
+test("스스로 되돌리면 늦게 생긴 파일의 자리를 옛 배치의 위치로 알린다", () => {
+  fill()
+  const late = lateWrites()
+  const result = done(
+    withMoveProbe(
+      (step) => {
+        late(step)
+        if (step === "로그 경로" && existsSync(at("store.moving"))) writeFileSync(at("store.moving/records/launch-history.jsonl"), '{"n":1}\n')
+      },
+      () => move(),
+    ),
+  )
+  assert.equal(result.outcome, "rolled-back")
+  const places = latePlaces()
+  assert.deepEqual(withoutTime(places), ["state/late-N/loop.json", "state/orphans.json"])
+  assert.deepEqual(
+    places.map((place) => read(place)),
+    ["바꾼 뒤", "센 뒤"],
+  )
+})
+
+test("같은 이름이 두 자리에 늦게 생기면 이름은 한 번만 적고 자리는 둘 다 알린다", () => {
+  fill()
+  const late = lateWrites()
+  const result = done(
+    withMoveProbe(
+      (step) => {
+        late(step)
+        if (step === "옛 폴더") put(at("state/orphans.json"), "다시 쓴 것")
+      },
+      () => move(),
+    ),
+  )
+  assert.deepEqual([...result.late].sort(), ["loop.json", "orphans.json"])
+  assert.deepEqual(withoutTime(latePlaces()), ["store/unknown/late-N/loop.json", "store/unknown/late-N/orphans.json", "store/unknown/orphans.json"])
+})
+
+test("자리를 적지 않던 옛 버전의 진행 기록을 이어 하고 옛 결과도 읽으며, 모르는 자리는 있을 수 있는 두 곳을 알린다", () => {
+  fill()
+  const points = snapshots(() => done(move()), lateWrites())
+  // 늦게 생긴 파일을 모두 치운 뒤 끊긴 옛 버전의 기록이다. 옛 버전은 같은 이름을 두 번 적기도 했다
+  points[points.findIndex(({ step }) => step.includes("새 배치")) - 1].restore()
+  const { late_places: _record, ...record } = JSON.parse(read("store-gate/move.json"))
+  put(at("store-gate/move.json"), JSON.stringify({ ...record, late: [...record.late, "orphans.json"] }))
+  resumeMove(root)
+  const unsure = /만들어 store\/unknown\/ 바로 아래나 그 안의 late-<시각> 폴더에 따로 둔 것: loop\.json, orphans\.json$/
+  assert.deepEqual(readLast(root).result!.late, ["loop.json", "orphans.json"])
+  assert.match(resultText(root, readLast(root).result!), unsure)
+  const { late_places: _result, ...result } = readLast(root).result!
+  put(at("store-gate/last.json"), JSON.stringify({ result: { ...result, late: [...result.late, "orphans.json"] } }))
+  assert.match(resultText(root, readLast(root).result!), unsure)
+  assert.match(resultText(root, { ...readLast(root).result!, outcome: "reverted" }), /만들어 state\/ 바로 아래나 그 안의 late-<시각> 폴더에 따로 둔 것/)
 })
 
 test("이름을 바꾸기 전에 끊긴 옮기기와 되돌리기는 끝난 것으로 적지 않고 자동 옮기기를 끄지 않는다", () => {

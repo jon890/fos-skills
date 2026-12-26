@@ -28,6 +28,9 @@ export type Entry = {
   removed?: boolean
 } & Count
 
+// 옮기는 동안 늦게 생긴 것 하나의 이름과 자리
+export type LatePlace = { name: string; place: string }
+
 export type MoveRecord = {
   version: 1
   // 가려는 배치. new 는 옮기기, old 는 되돌리기다
@@ -42,6 +45,8 @@ export type MoveRecord = {
   entries?: Entry[]
   // 옮기는 동안 옛 버전이 다시 만든 파일. 비교에서 뺀다
   late: string[]
+  // late 의 것을 둔 자리. 새 배치면 store/unknown/, 옛 배치면 state/ 아래의 경로다. 옛 버전이 쓴 기록에는 없다
+  late_places?: LatePlace[]
   // 앞뒤 비교에서 다른 이름과 수. 사람이 읽는 글이다
   diff: string[]
   // 되돌린 뒤 비교를 마쳤다

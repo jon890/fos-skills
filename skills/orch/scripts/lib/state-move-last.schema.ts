@@ -1,5 +1,6 @@
 // store-gate/last.json 의 형식. 읽고 쓰는 곳은 lib/state-move.ts 의 readLast, updateLast 다. mover.lock 을 쥐고 쓴다.
 import { isObject } from "../core/json.ts"
+import type { LatePlace } from "./state-move.schema.ts"
 
 export const STORED = {
   path: "store-gate/last.json",
@@ -29,8 +30,10 @@ export type MoveResult = {
   trash: string
   // unknown/ 에 둔 이름
   unknown: string[]
-  // 옮기는 동안 옛 버전이 다시 만든 파일
+  // 옮기는 동안 옛 버전이 다시 만든 파일. 같은 이름은 한 번만 적는다
   late: string[]
+  // late 의 것이 있는 자리. orch 루트 아래의 경로다. 같은 이름이 두 자리에 있을 수 있다. 옛 버전이 쓴 결과에는 없다
+  late_places?: LatePlace[]
   // 앞뒤 비교에서 다른 이름과 수
   diff: string[]
   // 상주 루프가 알렸다
