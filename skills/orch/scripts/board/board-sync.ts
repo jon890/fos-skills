@@ -30,7 +30,6 @@ import { endCountsAsReport, boardWorkerRows, hasOpenPr, rowsReviewPr, superseded
 //     - 그 밖의 이유로 판정하지 못하면(task_pattern 이 없다, 제목에 업무 번호가 없다) 그 PR 번호의 단계만 끝낸다.
 //       남은 단계가 있으면 pr 칸을 비우고 merged-pr 에 적는다.
 //       머지 뒤 검증이나 후속 PR 이 남은 항목을 끝난 것으로 보지 않기 위해서다. finish 절이 틀렸으면 stderr 에 한 줄 남기고 PR 번호의 단계만 끝낸다
-//     - 단계가 남아 doing 으로 둘 때도 답하지 않은 [ask] 단계가 남은 decide 항목은 decide 로 둔다(lib/board/board-ops.ts 의 keepsDecide)
 //     - 그 PR 의 마무리(finish-pr)가 돌고 있으면(<orch 작업 폴더>/queue/finish-<PR>.pid 의 프로세스가 살아 있으면) 머지를 반영하지 않는다.
 //       마무리가 배포 뒤 판정과 표시(PR!, PR~)로 항목을 고친다. merge-with-finish --finish-log-dir 로 폴더를 바꾸면 보지 못한다
 //     - done 으로 바꿀 때는 남은 일 줄을 지운다
@@ -155,7 +154,6 @@ import {
   autoExtendable,
   autoFlag,
   foldLostOps,
-  keepsDecide,
   leftWork,
   mergePrSteps,
   mergeWaitStep,
@@ -1254,7 +1252,7 @@ export function main(argv: string[]): number {
           after.push(...matched.map((n) => stepOp(id, n)))
           if (!closable()) {
             const mergedPrs = [...new Set([...prNumbers(item["merged-pr"]), num])].join(", ")
-            after.push({ kind: "set", id, ...(keepsDecide(item, steps, matched) ? {} : { status: "doing" }), fields: { pr: remaining.join(", "), "merged-pr": mergedPrs } })
+            after.push({ kind: "set", id, ...(absorbed && item.status === "decide" ? {} : { status: "doing" }), fields: { pr: remaining.join(", "), "merged-pr": mergedPrs } })
           }
           reflected = { pr: num, steps }
         }

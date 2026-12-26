@@ -3639,15 +3639,6 @@ test("정리와 배포 확인의 fetch 가 ref 잠금 충돌이면 다시 받은
   }
 })
 
-test("답하지 않은 [ask] 단계가 남은 decide 항목은 마무리와 보드 맞추기를 지나도 decide 로 둔다", async (t) => {
-  const ask = line("2. [ask] 저장 방식 결정")
-  const item = { ...closingItem("마무리, stages 없음"), status: "decide" }
-  const after = await closeBy(t, "마무리, stages 없음", { ...item, details: [...(item.details as Json[]), ask] })
-  assert.deepEqual([after.status, after.pr, after["merged-pr"], (after.details as Json[])[1]], ["decide", undefined, 77, ask])
-  const answered = await closeBy(t, "마무리, stages 없음", { ...item, details: [...(item.details as Json[]), { ...ask, done: true }, line("3. 구현")] })
-  assert.equal(answered.status, "doing", "남은 결정이 없으면 전처럼 doing 이다")
-})
-
 test("absorbed 가 없는 항목의 결과는 합친 항목의 규칙과 상관없이 지금 그대로다", async (t) => {
   const table: Record<string, string[]> = {}
   for (const path of PATHS) {

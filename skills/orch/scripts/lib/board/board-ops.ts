@@ -4,7 +4,7 @@
 import { linesRev, prRowsRev } from "../../../../../modules/work-board/item.ts"
 import { find, type AutoFlag, type BoardOp } from "../../../../../modules/work-board/ops.ts"
 import type { PurePlan } from "../../../../../modules/work-board/store.ts"
-import { absorbedIds, detailLines, detailText, prNumbers, withNote, type BoardDetail, type BoardItem, type BoardStep } from "../../core/board.ts"
+import { detailLines, detailText, prNumbers, withNote, type BoardDetail, type BoardItem, type BoardStep } from "../../core/board.ts"
 import type { WorkerRow } from "../../core/board-workers.ts"
 import { withoutEvidence } from "../../core/evidence.ts"
 import { advanceSteps, mergedList, prMergeEditLines } from "../../core/milestones.ts"
@@ -43,13 +43,6 @@ export function mergePrSteps(steps: BoardStep[], pr: string): number[] {
       return mergeWaitStep(step, pr)
     })
     .map((step) => step.number)
-}
-
-// 옛 단계 항목에 머지를 반영해도 decide 로 둘 항목인가. closing(이번에 끝낼 단계) 말고 답하지 않은 [ask] 단계가 남은 decide 항목이다.
-// 합친 항목의 정할 것은 다른 작업의 것일 수 있어 단계를 보지 않고 둔다. board-sync.ts 와 finish-pr.ts 가 함께 쓴다
-export function keepsDecide(item: BoardItem | Record<string, unknown>, steps: BoardStep[], closing: number[]): boolean {
-  if (item.status !== "decide") return false
-  return absorbedIds(item).length > 0 || steps.some((step) => !step.done && !closing.includes(step.number) && parseStepMark(step.text)?.mark === "ask")
 }
 
 // 끊김 줄 하나를 끝남으로 접는 동작. 같은 dispatch 로 다시 쓰고(배정 시각을 지킨다) 끝낸다.

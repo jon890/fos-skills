@@ -45,7 +45,7 @@ import { isBoardPriority } from "./priority.ts"
 import type { AutoRecord, Board, DeclineMarker, Item, Line, Nested, PrRow, StepCheck, Worker } from "./board.schema.ts"
 import { NOTE, absorbedIds, prNumbers, reflectedPrs } from "../../skills/orch/scripts/core/board.ts"
 import { boardWorkerRows } from "../../skills/orch/scripts/core/board-workers.ts"
-import { featureStageLineHead, featureStageOfLine, isFeatureItem, nextStageLine, openFeatureStageLine, sameFeatureStage } from "../../skills/orch/scripts/core/feature-stages.ts"
+import { featureStageLineHead, featureStageOfLine, nextStageLine, openFeatureStageLine, sameFeatureStage } from "../../skills/orch/scripts/core/feature-stages.ts"
 import { STEP, parseEventTag, stageTag, withEventTag } from "../../extensions/work-board/hooks/event-tags.js"
 import { withStepMark, parseStepMark } from "../../extensions/work-board/hooks/step-marks.js"
 import { lineProblem, waitConditionProblem } from "../../extensions/work-board/hooks/line-rules.js"
@@ -475,7 +475,6 @@ function applyApprovalDecline(op: ApprovalDeclineOp, board: Board, now: Date): b
     }
     line.done = true
     item[source] = lines
-    if (!closes && isAsk(line)) resumeDecided(item)
   }
   if (closes) {
     const progress = progressOf(item)
@@ -830,37 +829,17 @@ export function stepKey(item: Item): string {
   return JSON.stringify([item.status ?? null, item.details ?? null, item.next ?? null])
 }
 
-const isAsk = (line: Line): boolean => parseStepMark(line.text)?.mark === "ask"
-
 // 줄이 하나 이상 있고 모두 끝난 decide 항목을 done 으로 바꾼다. 결정 필요 수에서 그 항목을 빼기 위해서다.
 // 합친 항목(absorbed 칸)은 다른 작업의 줄이 섞여 있어, 줄이 모두 끝나도 정할 것이 끝났다고 보지 않는다
-// 머지되지 않은 PR 줄이나 pr 칸에 아직 반영하지 않은 PR 이 남았으면 정할 것만 끝난 것이라 doing 으로 둔다. done 이면 그 PR 의 머지가 반영되지 않는다.
-// 끝난 merge, deploy, release 꼬리표의 PR 은 merged-pr 에 없어도 반영한 것으로 본다. 기능 항목이 아닌 꼬리표 항목은 보드 맞추기가 상태를 바꾸지 않아
-// doing 으로 두면 닫을 곳이 없으므로 pr 칸을 보지 않는다
-function closeDecided(item: Item, answered: Line): void {
+// 머지되지 않은 PR 줄이 남았으면 정할 것만 끝난 것이라 doing 으로 둔다. done 이면 그 PR 의 머지가 반영되지 않는다
+function closeDecided(item: Item): void {
   if (Array.isArray(item.absorbed) && item.absorbed.length > 0) return
   const lines = allLines(item)
   if (item.status === "decide" && lines.length > 0 && lines.every((line) => line.done)) {
-    const tags = lines.flatMap((line) => parseEventTag(line.text) ?? [])
-    const reflected = new Set([...reflectedPrs(item), ...tags.filter((tag) => tag.event !== "pr").map((tag) => tag.pr)])
-    const pending = (isFeatureItem(item) || tags.length === 0) && [...prNumbers(item.pr)].some((pr) => !reflected.has(pr))
-    item.status = prRowsOf(item).every(rowMerged) && !pending ? "done" : "doing"
+    item.status = prRowsOf(item).every(rowMerged) ? "done" : "doing"
     // decide 의 progress 는 고를 안을 적은 글이나 PR 줄을 세지 않은 값이다
     if (item.status === "doing") delete item.progress
-  } else if (isAsk(answered)) resumeDecided(item)
-}
-
-// [ask] 줄에 답한 뒤(끝냄, 표시 바꿈, 거절) 부른다. 머지나 완료 보고를 반영할 때 그 답을 기다리느라 decide 로 둔 항목은 남은 결정이 없으면 할 일이 남았어도 doing 으로 바꾼다.
-// 기능 단계 줄의 [ask] 는 자동 진행을 끈 저장소가 다음 단계에 붙이는 표시라 결정으로 세지 않는다.
-// 합친 항목, 마일스톤 항목, 기능 항목이 아닌 꼬리표 항목은 반영이 상태를 바꾸지 않으므로 뺀다
-function resumeDecided(item: Item): void {
-  const lines = allLines(item)
-  if (item.status !== "decide" || absorbedIds(item).length > 0 || item.stages) return
-  if (!isFeatureItem(item) && lines.some((line) => parseEventTag(line.text))) return
-  if (mergedPrs(item).size === 0 && !boardWorkerRows(item).some((row) => row["feature-report"] === "done")) return
-  if (lines.some((line) => !line.done && isAsk(line) && !featureStageOfLine(line.text))) return
-  item.status = "doing"
-  delete item.progress
+  }
 }
 
 // datetime.now().astimezone().isoformat(timespec='seconds') 의 꼴(2026-10-24T15:00:00+09:00)
@@ -1555,12 +1534,6 @@ function apply(a: A, board: Board, warn: Warn, now: Date): boolean | OpValue | U
       if (number !== undefined && done.delete(number)) line.done = true
     }
     if (done.size) throw new Refused(`끝낼 단계가 없다: ${id}`)
-    const mergedPr = a.prRow === undefined ? undefined : { row: Number(a.prRow), repo: a.repo!, number: Number(pr) }
-    // 답하지 않은 결정이 남았는가. 이번에 더할 다음 단계 줄, 이번 머지가 끝낼 꼬리표 줄, PR 줄이 대신해 숨기는 단계 줄은 세지 않는다. 이번에 만들 PR 줄은 사본에 먼저 넣어 본다
-    const shown = item.status === "decide" && a.prRows !== undefined ? structuredClone(item) : item
-    if (shown !== item) applyDesign(shown, a.prRows, a.design!, mergedPr)
-    const closing = (tag: ReturnType<typeof parseEventTag>) => tag !== null && tag.pr === pr && ["pr", "merge"].includes(tag.event)
-    const asking = lines.some((line) => !line.done && isAsk(line) && !closing(parseEventTag(line.text)) && !hiddenStageLine(shown, line.text, line.done))
     // 더할 단계를 이미 맡은 열린 줄(미리 적은 `기능 implementation 2/4` 등)이 있으면 더하지 않고 그 줄을 다음 단계로 둔다
     // PR 줄이 있는 항목은 구현 이후를 PR 줄로 진행하므로 다음 구현 단계 줄을 더하지 않는다
     const add = hasPrRows(item) && a.advanceAdd && laterStage(a.advanceAdd.replace(/^\[(?:auto|ask)\] /, "")) ? undefined : a.advanceAdd
@@ -1571,8 +1544,8 @@ function apply(a: A, board: Board, warn: Warn, now: Date): boolean | OpValue | U
       lines.push({ text: `${number}. ${add}`, done: false })
     }
     item[source] = lines
-    // 합친 항목의 정할 것은 다른 작업의 것일 수 있다. 단계를 끝내도 decide 와 고를 안을 적은 progress 를 둔다. 답하지 않은 [ask] 단계가 남은 항목도 같다
-    if (item.status !== "decide" || (absorbedIds(item).length === 0 && !asking)) {
+    // 합친 항목의 정할 것은 다른 작업의 것일 수 있다. 단계를 끝내도 decide 와 고를 안을 적은 progress 를 둔다
+    if (item.status !== "decide" || absorbedIds(item).length === 0) {
       delete item.progress
       item.status = a.status
       if (a.status === "done") delete item.worktree
@@ -1592,6 +1565,7 @@ function apply(a: A, board: Board, warn: Warn, now: Date): boolean | OpValue | U
       item["feature-repo"] = a.fields["feature-repo"]
     }
     // 설계 단계 완료와 표의 PR 줄 생성을 같은 저장에 담는다. 줄이 있는 항목의 상태는 줄과 남은 단계로 정한다
+    const mergedPr = a.prRow === undefined ? undefined : { row: Number(a.prRow), repo: a.repo!, number: Number(pr) }
     const applied = a.prRows !== undefined ? applyDesign(item, a.prRows, a.design!, mergedPr, a.settle) : null
     if (hasPrRows(item)) {
       settleStatus(item, a.settle)
@@ -1974,7 +1948,7 @@ function apply(a: A, board: Board, warn: Warn, now: Date): boolean | OpValue | U
       const { source, lines, index } = findStep(item, id, number)
       lines[index].done = !a.undo
       item[source] = lines
-      if (!a.undo) closeDecided(item, lines[index])
+      if (!a.undo) closeDecided(item)
       return itemView(item, was, number)
     }
     const [source, lines] = stepSource(item)
@@ -1984,7 +1958,7 @@ function apply(a: A, board: Board, warn: Warn, now: Date): boolean | OpValue | U
     }
     line.done = !a.undo
     item[source] = lines
-    if (!a.undo) closeDecided(item, line)
+    if (!a.undo) closeDecided(item)
     return true
   }
   if (a.cmd === "step-edit" || a.cmd === "step-add") {
@@ -2079,7 +2053,6 @@ function apply(a: A, board: Board, warn: Warn, now: Date): boolean | OpValue | U
     }
     lines[index] = { text, done: old.done }
     item[source] = lines
-    if (isAsk(old) && mark !== "ask") resumeDecided(item)
     return itemView(item, was, number)
   }
   if (a.cmd === "mark") {
@@ -2091,7 +2064,7 @@ function apply(a: A, board: Board, warn: Warn, now: Date): boolean | OpValue | U
     const line = lines[number - 1]
     if (number < 1 || !line) throw new Refused(`${number} 번 줄이 없다. 줄은 ${lines.length} 개다. 번호는 board.ts list 로 본다`)
     line.done = !a.undo
-    if (!a.undo) closeDecided(item, line)
+    if (!a.undo) closeDecided(item)
     return true
   }
   if (a.cmd === "detail-edit" || a.cmd === "detail-add") {

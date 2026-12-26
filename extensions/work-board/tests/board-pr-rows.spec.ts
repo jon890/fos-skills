@@ -677,23 +677,6 @@ test("PR 줄이 있는 항목은 구현 이후 자동 단계 줄을 단계 목�
   }
 })
 
-test("decide 항목에 PR 줄을 만들 때 그 줄이 숨기는 [ask] 단계는 답하지 않은 결정으로 세지 않고, 보이는 [ask] 단계가 있으면 decide 로 둔다", () => {
-  const cases: [string, "doing" | "decide"][] = [
-    ["3. [ask] 기능 implementation 1/1", "doing"],
-    ["3. [ask] 저장 방식 결정", "decide"],
-  ]
-  for (const [line, status] of cases) {
-    const b = tempBoard()
-    try {
-      seed(b.file, { ...designItem(), status: "decide", progress: "A안과 B안", details: [step("1. 기능 spec", true), step("2. 기능 technical-design"), step(line)] })
-      ok(b.file, advance(b.file))
-      assert.deepEqual([saved(b.file).status, saved(b.file).progress, rows(b.file).length], [status, status === "decide" ? "A안과 B안" : undefined, 3])
-    } finally {
-      b.cleanup()
-    }
-  }
-})
-
 test("마지막 PR 줄이 머지돼도 끝나지 않은 기능 verify, docs-consolidate 줄이 있으면 항목은 진행 중이고 그 줄이 단계와 진행률에 다시 보이며, 끝내면 다시 숨는다", () => {
   const b = tempBoard()
   try {
