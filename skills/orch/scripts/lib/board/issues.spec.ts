@@ -244,6 +244,29 @@ test("사람이 보드에서 다른 저장소의 이슈를 지우면 그 이슈�
   assert.equal(boardItems(f)[0].issue, URL7)
 })
 
+test("스펙 링크를 달기 전에 저장소가 회사 비공개로 바뀌면 이슈 본문을 고치지 않는다", async () => {
+  const f = issueFixture({ config: ALL, items: [] })
+  setBoard(f, [{ id: "feat-a", title: "기능 A", status: "wait", "feature-repo": f.repo }])
+  await inIssues(f, () => ensureIssue(f.repo, { item: "feat-a", featureRepo: f.repo, force: true }))
+  assert.equal(issueRecords(f).items["feat-a"].pendingSpecLink, true)
+  setBoard(f, [{ ...boardItems(f)[0], feature: FOLDER }])
+  patchGh(f, { repos: { [SLUG]: COMPANY } })
+  await tick(f)
+  assert.doesNotMatch(ghState(f).issues[`${SLUG}#1`].body ?? "", /스펙: /)
+})
+
+for (const [name, run] of [
+  ["이슈 추적", tick],
+  ["분배", distribute],
+] as const) {
+  test(`${name}: 보드의 이슈 칸이 주소가 아니면 오류로 멈추지 않고 건너뛰며 GitHub 에 쓰지 않는다`, async () => {
+    const f = issueFixture({ gh: { issues: open7 }, items: [{ id: "feat-a", title: "기능 A", status: "wait", issue: "#7" }] })
+    const done = await run(f)
+    assert.match((Array.isArray(done) ? done : done.lines).join("\n"), /^ISSUE-SKIP feat-a: /)
+    assert.deepEqual(writes(f), [])
+  })
+}
+
 // ---- 만들기가 중간에 끊긴 뒤 ----
 
 test("만들기에 실패한 뒤 같은 계정이 직접 올린 다른 이슈를 자기가 만든 이슈로 잇지 않는다", async () => {
@@ -307,6 +330,20 @@ for (const [name, gh] of [
     assert.deepEqual(Object.keys(issueRecords(f).items), ["feat-a"])
   })
 }
+
+test("보드에 이슈를 적지 못하면 연결했다고 기록하지 않고, 적을 수 있게 되면 같은 이슈를 잇는다", async () => {
+  const f = issueFixture()
+  emptyBaseline(f)
+  // 진행 중인데 진행률이 없는 항목은 보드가 쓰기를 거절한다
+  const row = { id: "feat-a", title: "기능 A", feature: FOLDER, status: "doing" }
+  setBoard(f, [row])
+  assert.match((await tick(f)).join("\n"), /ISSUE-ERROR feat-a: 보드 feat-a 에 이슈를 적지 못했다/)
+  assert.equal(issueRecords(f).items["feat-a"].state, "prepared")
+  setBoard(f, [{ ...row, status: "wait" }])
+  await tick(f)
+  assert.equal(boardItems(f)[0].issue, URL1)
+  assert.equal(creates(f).length, 1)
+})
 
 // ---- 띄우기 ----
 
@@ -386,6 +423,14 @@ test("업무 참조로 찾은 이슈를 다른 맥이 맡아 보류했으면 사
   assert.equal(done.code, 0, done.stdout)
   assert.equal(boardItems(f)[0].issue, `https://github.com/${SLUG}/issues/8`)
   assert.equal(issueRecords(f).items.bug.source, "explicit")
+})
+
+test("업무 참조로 이미 연결한 항목은 보드 칸을 비워도 다른 이슈로 옮기지 않는다", async () => {
+  const f = issueFixture({ config: { issues: { link_from_task: true } }, gh: { issues: { ...open7, [`${SLUG}#8`]: openIssue() } }, items: [{ id: "bug", title: "오류", status: "wait", task: URL7 }] })
+  await tick(f)
+  setBoard(f, [{ id: "bug", title: "오류", status: "wait", task: URL7 }])
+  assert.match((await boardIssue(f, "bug", "--attach", "8")).stdout, /ISSUE-ATTACH-REFUSED bug: 이미 다른 이슈\(.*\/7\)를 기록한 항목이다/)
+  assert.deepEqual(ghState(f).issues[`${SLUG}#8`].comments, [])
 })
 
 test("업무 참조로 연결한 이슈를 다시 붙여도 출처가 남아, 설정을 끄면 닫지 않는다", async () => {

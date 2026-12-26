@@ -741,6 +741,13 @@ test("연결한 뒤 저장소가 회사 소유 비공개로 바뀌면 이슈에 
   await assertUntouched(f, () => tick(f), /ISSUE-CLOSE-HOLD feat-a: 비공개 저장소이고 소유자\(company\)/)
 })
 
+test("연결한 뒤 origin 이 다른 저장소로 바뀌면 전 저장소의 이슈에 쓰지 않는다", async () => {
+  const f = await linked()
+  assert.equal(f.git.run(["remote", "set-url", "origin", "git@github.com:jon890/moved.git"], { cwd: f.repo }).code, 0)
+  setBoard(f, [item(f, { status: "done" })])
+  await assertUntouched(f, () => tick(f), /ISSUE-CLOSE-HOLD feat-a: 이슈에 연결한 항목의 저장소를 확인하지 못했다/)
+})
+
 const PENDING_CHECK = { step: 1, run: "gh pr view 12", expect: "MERGED", pr: "12", attachedAt: "2026-12-12T00:00:00Z" }
 
 for (const [name, change] of [
