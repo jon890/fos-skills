@@ -85,6 +85,12 @@ describe("기능 영역 검사", () => {
     const r = check(root)
     assert.equal(r.code, 1)
     assert.deepEqual(feature(r.out), ["docs/features/billing:1: FEATURE_AREA 목록에 없는 영역 폴더다", "docs/features/login:1: FEATURE_FLAT 영역 없이 옛 자리에 둔 기능 폴더다"])
+
+    const named = repo({
+      ".claude/plan-overlay.md": placed("`board`"),
+      "docs/features/board/tasks/a.md": "# 계획\n",
+    })
+    assert.equal(check(named).code, 0, "목록에 있는 영역 바로 아래 tasks 는 그 이름의 기능 폴더다")
   })
 
   test("기능 폴더에 두지 않기로 한 파일은 잡고, 정하지 않았거나 기능 폴더 밖이면 잡지 않는다", () => {
@@ -156,6 +162,13 @@ describe("기능 영역 검사", () => {
     })
     const r = check(objects)
     assert.deepEqual(feature(r.out), ["docs/features/billing:1: FEATURE_AREA 목록에 없는 영역 폴더다"])
+
+    const bom = repo({
+      ".claude/plan-overlay.md": placed("`docs/areas.json`"),
+      "docs/areas.json": '\uFEFF["board"]\n',
+      "docs/features/board/login/spec.md": "# 스펙\n",
+    })
+    assert.equal(check(bom).code, 0, check(bom).err)
   })
 
   test("주석 안의 기능 영역 행은 읽지 않는다", () => {
@@ -215,6 +228,29 @@ describe("기능 영역 검사", () => {
     assert.ok(added.out.includes("PR 밖 위반:"))
   })
 
+  test("기준에 없던 기능 폴더 위반은 파일을 고치지 않아도 이번 변경이다", () => {
+    const root = repo({
+      ".claude/plan-overlay.md": placed("`board` `billing`"),
+      "docs/features/billing/pay/spec.md": "# 스펙\n",
+      "README.md": "# 가\n",
+    })
+    git(root, "checkout", "-qb", "feature")
+    writeFiles(root, { ".claude/plan-overlay.md": placed("`board`") })
+    const removed = check(root, ["check", "--changed-since", "main"])
+    assert.equal(removed.code, 1, removed.out.join("\n"))
+    assert.equal(removed.out[0], "docs/features/billing:1: FEATURE_AREA 목록에 없는 영역 폴더다")
+
+    const turnedOn = repo({
+      "docs/features/login/spec.md": "# 스펙\n",
+      "README.md": "# 가\n",
+    })
+    git(turnedOn, "checkout", "-qb", "feature")
+    writeFiles(turnedOn, { ".claude/plan-overlay.md": placed("`board`") })
+    const added = check(turnedOn, ["check", "--changed-since", "main"])
+    assert.equal(added.code, 1, added.out.join("\n"))
+    assert.match(added.out[0], /docs\/features\/login:1: FEATURE_FLAT/)
+  })
+
   test("--scope 밖 위반은 내지 않는다", () => {
     const root = repo({
       ".claude/plan-overlay.md": placed("`board`"),
@@ -227,5 +263,10 @@ describe("기능 영역 검사", () => {
     const shown = check(root, ["check", "--scope", "docs/features"])
     assert.equal(shown.code, 1)
     assert.deepEqual(feature(shown.out), ["docs/features/billing:1: FEATURE_AREA 목록에 없는 영역 폴더다"])
+    const fileScope = check(root, ["check", "--scope", "docs/features/billing/pay/spec.md"])
+    assert.equal(fileScope.code, 0, fileScope.out.join("\n"))
+    assert.deepEqual(feature(fileScope.out), [])
+    const folderScope = check(root, ["check", "--scope", "docs/features/billing"])
+    assert.deepEqual(feature(folderScope.out), ["docs/features/billing:1: FEATURE_AREA 목록에 없는 영역 폴더다"])
   })
 })

@@ -27,6 +27,7 @@
 //
 // 출력 경로: 폴더 위반은 그 폴더, 파일 위반은 그 파일이다. 줄 번호는 1 이다.
 // --changed-since 와 --scope 는 adr-docs 의 다른 위반과 같다. 폴더 위반은 그 아래 파일이 바뀌면 이번 변경이다.
+// 기준 커밋에 없던 위반은 파일을 고치지 않았어도 이번 변경이다. --scope 는 위반 경로가 그 경로거나 그 아래일 때만 남긴다.
 
 import { readFileSync } from "node:fs"
 import { join } from "node:path"
@@ -122,7 +123,7 @@ function readAreaFile(root: string, rel: string): string[] {
   }
   let data: unknown
   try {
-    data = JSON.parse(text)
+    data = JSON.parse(text.charCodeAt(0) === 0xfeff ? text.slice(1) : text)
   } catch {
     throw new Error(`${PLAN_OVERLAY} 의 기능 영역 파일이 JSON 이 아니다: ${rel}`)
   }

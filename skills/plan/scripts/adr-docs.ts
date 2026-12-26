@@ -71,6 +71,7 @@
 // 기능 폴더: check 가 같은 오버레이의 「기능 폴더 배치」, 「기능 영역」, 「기능 폴더 제외」를 feature-areas.ts 로 읽는다.
 //   행이 없으면 그 검사는 하지 않는다. 형식이 틀리거나 영역 목록 파일을 읽지 못하면 종료 코드 2 다.
 //   --changed-since 와 --scope 는 다른 위반과 같다. 폴더 위반은 그 아래 파일이 바뀌면 이번 변경이다.
+//   기준 커밋에 없던 FEATURE_ 위반은 그 파일을 고치지 않았어도 이번 변경이다. 기준에도 있던 위반은 그 아래 파일이 바뀐 것만 이번 변경이다.
 //
 // 검사 대상: git 이 추적하거나, 추적하지 않았어도 무시하지 않는 .md 파일. 코드 블록(들여 쓴 펜스 포함)과 코드 스팬 안은 보지 않는다.
 //   각주 정의(`[^1]:`)는 링크가 아니다. 저장소 안 링크 대상은 대소문자까지 맞아야 한다. 한글 조합형 차이는 NFC 로 맞춰 본다.
@@ -1384,8 +1385,15 @@ export function runCheck(root: string, opts: Options): CheckResult {
   const { violations, warnings, notice, checked, adrDirs } = collectViolations(root, opts, changes)
   if (!changes || !opts.changedSince) return { lines: violations.map(format), failed: violations.length > 0, checked, adrDirs, notice, warnings }
   let mine = violations.filter((v) => isChanged(v, changes))
-  // 기준 쪽 검사는 비교할 위반이 있을 때만 돌린다. 저장소 전체를 한 번 더 꺼내야 해서 느리다
-  if (mine.some((v) => BASELINE_CODES.has(v.code))) mine = splitPreexisting(mine, baselineViolations(root, opts.changedSince, opts)).fresh
+  // 기준 쪽 검사는 비교할 위반이 있을 때만 돌린다. 저장소 전체를 한 번 더 꺼내야 해서 느리다.
+  // 기능 폴더 위반은 파일을 고치지 않아도 목록이나 배치를 바꿔 새로 생길 수 있다. 기준에 없으면 이번 변경이다.
+  const featureOutside = violations.filter((v) => v.code.startsWith("FEATURE_") && !mine.includes(v))
+  if (mine.some((v) => BASELINE_CODES.has(v.code)) || featureOutside.length > 0) {
+    const base = baselineViolations(root, opts.changedSince, opts)
+    if (mine.some((v) => BASELINE_CODES.has(v.code))) mine = splitPreexisting(mine, base).fresh
+    const seen = new Set(base.filter((v) => v.code.startsWith("FEATURE_")).map(baselineKey))
+    for (const v of featureOutside) if (!seen.has(baselineKey(v))) mine.push(v)
+  }
   const others = violations.filter((v) => !mine.includes(v))
   const forms = checkChangedForms(root, opts.changedSince, opts, changes)
   mine.push(...forms.violations)
