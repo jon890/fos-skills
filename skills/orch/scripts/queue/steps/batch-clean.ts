@@ -4,12 +4,12 @@
 import type { Batch, BatchPull } from "../../core/batches.schema.ts"
 import { parseHeadRuns } from "../../core/checks.ts"
 import type { RepoRef } from "../../lib/github/types.ts"
-import { failureText, github } from "../../lib/github/port.ts"
-import { oneLine } from "../../lib/output.ts"
+import { github } from "../../lib/github/port.ts"
 import { stopping } from "../../lib/proc.ts"
 import { editBatch, inPhase, memberOf, nowIso, readRecord, stays, withPull } from "./batch-record.ts"
 import type { StepState } from "./model.ts"
 import { git, log, out } from "./runtime.ts"
+import { why } from "./batch-make.ts"
 
 export const pullCleaned = ({ merged, cleanup }: BatchPull): boolean => cleanup.branchDeletedAt !== null && (merged !== null || (cleanup.closedAt !== null && cleanup.ciCancelledAt !== null))
 
@@ -26,12 +26,12 @@ export function retired(batch: Batch): Batch {
 // 이미 끝난 실행을 취소하면 GitHub 는 409 로 답한다. 실행 목록을 읽지 못했거나 하나라도 취소하지 못하면 이유를 준다
 function cancelRuns(ref: RepoRef, cwd: string, head: string): string | null {
   const read = github().checks.headRuns(ref, head, { cwd, refresh: true })
-  if (!read.ok) return failureText(read.failure)
+  if (!read.ok) return why(read.failure)
   const runs = parseHeadRuns(read.value)
   if (!runs) return "실행 목록의 꼴을 읽지 못했다"
   for (const run of runs.filter((one) => one.status !== "completed")) {
     const done = github().checks.cancelRun(ref, run.id, { cwd })
-    if (!done.ok && !/\b409\b/.test(failureText(done.failure))) return failureText(done.failure)
+    if (!done.ok && !/\b409\b/.test(done.failure.stderr)) return why(done.failure)
   }
   return null
 }
@@ -41,13 +41,13 @@ function closePull(ref: RepoRef, cwd: string, pull: BatchPull): string | null {
   let numbers = pull.pr === null ? [] : [pull.pr]
   if (pull.pr === null) {
     const found = github().pulls.list({ state: "open", head: pull.branch, fields: "number" }, { cache: false })
-    if (!found.ok) return failureText(found.failure)
+    if (!found.ok) return why(found.failure)
     if (!Array.isArray(found.value)) return "열린 PR 목록을 읽지 못했다"
     numbers = (found.value as { number: number }[]).map((one) => one.number)
   }
   for (const n of numbers) {
     const done = github().pulls.close(ref, n, { cwd })
-    if (!done.ok) return failureText(done.failure)
+    if (!done.ok) return why(done.failure)
   }
   return null
 }
@@ -56,7 +56,8 @@ function deleteBranch(ref: RepoRef, cwd: string, branch: string): string | null 
   const done = github().repos.deleteBatchBranch(ref, branch, { cwd })
   if (done.ok) return null
   // 저장소가 머지하며 스스로 지웠거나 앞 큐가 지운 뒤 적지 못하고 꺼졌다
-  return git("ls-remote", "--exit-code", "--heads", "origin", `refs/heads/${branch}`).code === 2 ? null : failureText(done.failure)
+  const left = git("ls-remote", "--heads", "origin", `refs/heads/${branch}`)
+  return left.code === 0 && left.stdout.trim() === "" ? null : why(done.failure)
 }
 
 // 지난 묶음 가운데 치우지 못한 것을 치운다. 실패해도 큐를 멈추지 않는다
@@ -75,7 +76,7 @@ export function cleanPulls(state: StepState, id: string, ref: RepoRef): void {
       const failed = act()
       if (failed !== null) {
         left = true
-        out(`경고: ${nameOf(pull)} 의 ${what} 못했다. 다음 머지 큐가 다시 한다: ${oneLine(failed, 200)}`)
+        out(`경고: ${nameOf(pull)} 의 ${what} 못했다. 다음 머지 큐가 다시 한다: ${failed}`)
         // 닫지 못한 PR 의 브랜치를 먼저 지우지 않는다. 취소하지 못한 CI 는 결과를 쓰지 않으므로 나머지를 마저 치운다
         if (key === "closedAt") break
         continue

@@ -130,8 +130,9 @@ async function settleMember(stepContext: StepContext, state: StepState, id: stri
 function tellOpen(state: StepState, batch: Batch, pr: number, pull: BatchPull): void {
   const text = `#${pr} 은 묶음 PR #${pull.pr ?? "?"} 으로 ${batch.base} 에 들어갔는데(${pull.merged?.commit.slice(0, 8) ?? "?"}) ${OPEN_SEC / 60}분이 지나도 머지됨이 되지 않았다. 원격 브랜치는 남겼다`
   out(`BATCH-OPEN ${pr} ${text}`)
+  const run = batch.run ?? runArg(state.o.sweepArgs)
   try {
-    sendNotice("BATCH-OPEN", pr, text, batch.run ?? runArg(state.o.sweepArgs) ?? null)
+    if (run) sendNotice("BATCH-OPEN", pr, text, run)
   } catch (error) {
     // 알렸다고 적지 않아 다음 큐가 다시 보낸다
     out(`경고: ${pr} BATCH-OPEN 알림을 보내지 못했다: ${(error as Error).message}`)

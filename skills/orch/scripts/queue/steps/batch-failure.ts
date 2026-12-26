@@ -17,8 +17,7 @@ export function batchFailed(stepContext: StepContext, state: StepState, run: Bat
   const here = (batch.current?.prs ?? batch.pending[0] ?? []).filter((pr) => stays(memberOf(batch, pr)))
   const later = batch.pending.flat().filter((pr) => !here.includes(pr))
   const together = here.map((pr) => `#${pr}`).join(", ")
-  const next = "하나씩 머지하면 어느 PR 때문인지 알 수 있다"
-  removeMembers(state, run.id, here, cause === "ci" ? `${together} 를 함께 검사한 묶음이 통과하지 못했다. ${next}: ${reason}` : reason, cause)
+  removeMembers(state, run.id, here, cause === "ci" ? `${together} 를 함께 검사한 묶음이 통과하지 못했다. 어느 PR 때문인지는 모른다: ${reason}` : reason, cause)
   removeMembers(state, run.id, later, "앞 묶음이 끝나지 못해 검사하지 않았다")
   editBatch(repo, run.id, retired)
   cleanPulls(state, run.id, run.rules.ref)

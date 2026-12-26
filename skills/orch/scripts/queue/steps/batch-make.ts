@@ -6,6 +6,7 @@ import { BATCH_BRANCH_PREFIX } from "../../core/batch.ts"
 import type { Batch, BatchPull } from "../../core/batches.schema.ts"
 import { callerGitSshEnv, git as gitIn } from "../../lib/git.ts"
 import { failureText, github } from "../../lib/github/port.ts"
+import type { GhFailure } from "../../lib/github/types.ts"
 import { oneLine } from "../../lib/output.ts"
 import { baseHead, fetchPrHead } from "../../lib/pr/conflicts.ts"
 import type { MemberView } from "./batch-pick.ts"
@@ -14,6 +15,9 @@ import type { StepState } from "./model.ts"
 import { git, stop } from "./runtime.ts"
 
 const COMMIT = /^[0-9a-f]{40}$/
+
+// GitHub 호출이 실패한 까닭 한 줄. 명령줄에는 PR 본문까지 들어 있어 gh 가 낸 글을 먼저 쓴다
+export const why = (failure: GhFailure): string => oneLine(failure.stderr.trim() || failureText(failure), 200)
 
 export type Made = { ok: true; head: string; tree: string; baseCommit: string } | { ok: false; pr: number; files: string[] }
 
@@ -96,7 +100,7 @@ export function openPull(state: StepState, run: BatchRun, views: readonly Member
   if (number === null) {
     const labels = [...new Set(views.flatMap((view) => view.labels))]
     const opened = github().pulls.create(ref, { head: branch, base: policy.defaultBranch, title: `chore: ${list(views)} 를 묶어 머지한다`, body: body(views), labels }, { cwd })
-    if (!opened.ok) stop(`묶음 PR 을 열지 못했다(${branch}): ${oneLine(failureText(opened.failure), 200)}`)
+    if (!opened.ok) stop(`묶음 PR 을 열지 못했다(${branch}): ${why(opened.failure)}`)
     number = Number(/\/pull\/(\d+)$/.exec(opened.value.trim().split("\n").pop() ?? "")?.[1] ?? 0) || openNumber(branch)
   }
   if (number === null) stop(`묶음 PR 의 번호를 읽지 못했다(${branch})`)

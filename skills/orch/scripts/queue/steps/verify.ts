@@ -4,7 +4,7 @@ import { mkdirSync, realpathSync } from "node:fs"
 import type { FireContext } from "../../lib/coordinator/events.ts"
 import { fire } from "../../lib/coordinator/events.ts"
 import type { StepContext } from "./model.ts"
-import { WorkerFix } from "./model.ts"
+import { Conflict, WorkerFix } from "./model.ts"
 import type { StepState } from "./model.ts"
 import { names } from "./overlap.ts"
 import { eventContext, prInput } from "./pr.ts"
@@ -33,7 +33,11 @@ export async function verifyMerged(stepContext: StepContext, state: StepState, a
   state.copy = `${parent}/merge-queue-pr${p.n}-${process.pid}`
   if (git("worktree", "add", "-q", "--detach", state.copy, bh).code !== 0) stop(`${p.n} 사본을 만들지 못했다: ${state.copy}`)
   const merged = git("-C", state.copy, "-c", "core.hooksPath=/dev/null", "-c", "user.name=merge-queue", "-c", "user.email=merge-queue@localhost", "merge", "-q", "--no-edit", p.ph)
-  if (merged.code !== 0) stop(`${p.n} base(${p.base}) 와 합치면 충돌한다`)
+  if (merged.code !== 0) {
+    // 묶음은 충돌한 PR 만 빼고 다시 묶는다
+    if (as) throw new Conflict(`${p.n} base(${p.base}) 와 합치면 충돌한다`)
+    stop(`${p.n} base(${p.base}) 와 합치면 충돌한다`)
+  }
   log(`${p.n} 합친 사본에서 검사: hooks/verify-merged.ts`)
   const input = { pr: as?.pr ?? prInput(stepContext, state), copy: state.copy, base_head: bh, changed_files: changed, overlap_files: p.ov, ...(as ? { batch_prs: as.prs } : {}) }
   const ctx: FireContext = { ...eventContext(stepContext, state), cwd: state.copy }

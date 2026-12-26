@@ -41,6 +41,7 @@ import { docsOnly, overlapFiles } from "./overlap.ts"
 import { dropPending, notePending } from "./pending.ts"
 import { field, prInput, turn } from "./pr.ts"
 import { git, log, nap, out, refuseWhenStopping, stop } from "./runtime.ts"
+import { dropCopy } from "./setup.ts"
 import { bringUpToDate, remoteBase } from "./update.ts"
 import { verifyMerged } from "./verify.ts"
 
@@ -218,10 +219,13 @@ async function processBatch(stepContext: StepContext, state: StepState, run: Bat
 
 // 처리하다 난 오류를 어떻게 다룰지 정한다. leave 는 기록을 그대로 두고 끝내는 것, regroup 은 남은 PR 로 다시 묶는 것이다. 그 밖에는 묶음을 그만둘 이유다
 function settleTrouble(state: StepState, run: BatchRun, error: unknown, quiet: number): "leave" | "regroup" | BatchTrouble {
-  const message = error instanceof Error ? error.message : String(error)
+  const batch = readRecord(run.repo, run.id)
+  const pull = `${batch.current?.pr ?? "?"}`
+  const raw = error instanceof Error ? error.message : String(error)
+  // 큐의 오류는 처리하던 PR 번호로 시작한다. 구성 PR 의 이유에 묶음 PR 번호만 남지 않게 풀어 쓴다
+  const message = raw.startsWith(`${pull} `) ? `묶음 PR #${raw}` : raw
   const expected = error instanceof Stop || error instanceof Regroup || error instanceof ConfigError
   if (!expected) process.stderr.write(`${(error as Error)?.stack ?? message}\n`)
-  const batch = readRecord(run.repo, run.id)
   const live = [...(batch.current?.prs ?? []), ...batch.pending.flat()].filter((pr) => stays(memberOf(batch, pr)))
   const leaveAll = (why: string): "leave" => {
     for (const pr of live) {
@@ -233,10 +237,10 @@ function settleTrouble(state: StepState, run: BatchRun, error: unknown, quiet: n
   }
   if (batch.phase === "merged") {
     state.notifyFailed = true
-    out(`경고: 묶음 PR #${batch.current?.pr ?? "?"} 은 머지됐지만 뒤처리를 마치지 못했다. 다음 머지 큐가 이어 한다: ${message}`)
+    out(`경고: 묶음 PR #${pull} 은 머지됐지만 뒤처리를 마치지 못했다. 다음 머지 큐가 이어 한다: ${message}`)
     return batch.pending.length > 0 ? leaveAll(`앞 묶음의 뒤처리를 마치지 못해 검사하지 않았다(묶음 ${run.id})`) : "leave"
   }
-  if (batch.phase === "merging") return leaveAll(`묶음 PR #${batch.current?.pr ?? "?"} 의 머지를 요청했지만 결과를 확인하지 못했다. 다음 머지 큐가 확인해 뒤처리를 한다`)
+  if (batch.phase === "merging") return leaveAll(`묶음 PR #${pull} 의 머지를 요청했지만 결과를 확인하지 못했다. 다음 머지 큐가 확인해 뒤처리를 한다`)
   if (ending(state)) return leaveAll(`머지 큐가 신호를 받아 끝났다. 묶음 ${run.id} 의 기록을 남긴다`)
   // 대기 중에 읽은 오류로 끝났어도 빠진 PR 이 있으면 그 까닭이 먼저다
   const left = batch.current?.prs.some((pr) => memberOf(batch, pr).removed) ?? false
@@ -456,9 +460,11 @@ async function checkCopy(stepContext: StepContext, state: StepState, views: read
     await verifyMerged(stepContext, state, { pr, prs: views.map((view) => view.pr) })
   } catch (error) {
     // 검사하는 동안 기준 브랜치가 움직였으면 실패가 아니다. 새 기준으로 다시 묶어 검사한다
-    if (error instanceof Stop && !(error instanceof WorkerFix) && !ending(state) && remoteBase(stepContext, state) !== p.judgedBase)
+    if (error instanceof Stop && !(error instanceof WorkerFix) && !(error instanceof Conflict) && !ending(state) && remoteBase(stepContext, state) !== p.judgedBase)
       throw new Regroup("합친 사본을 검사하는 동안 기준 브랜치가 움직였다")
     throw error
+  } finally {
+    dropCopy(stepContext, state)
   }
 }
 
@@ -474,6 +480,7 @@ async function lastLook(stepContext: StepContext, state: StepState, run: BatchRu
     if (done?.head === view.pull?.ph && done?.batchHead === pull.ph) continue
     refuseWhenStopping(String(view.pr))
     state.pr = view.pull
+    turn(stepContext, state, TURN_PHASES.batch, view.pr)
     try {
       const { update } = await beforeMerge(stepContext, state, null, pull.ph)
       if (update !== null) drop(view.pr, `before-merge 가 기준 브랜치 합치기를 요청했다: ${update}`)
