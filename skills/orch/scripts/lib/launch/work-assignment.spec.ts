@@ -663,6 +663,44 @@ test("한 터미널의 확인이 틱마다 시간을 넘겨도 다음 틱은 뒤
   })
 })
 
+test("터미널 목록이 시간을 넘겨도 나머지 확인을 다음 틱으로 미루고 그 표시를 뒤로 보낸다", async (t) => {
+  await inAssignments(t, async (repo) => {
+    for (const id of ["1", "2"]) {
+      const request = asked(repo, { spec: join(repo, `spec${id}.md`), branch: `feat/${id}`, worktree: join(repo, `wt${id}`) })
+      await rememberAssignmentReceipt(repo, await claimed(repo, request), receiptOf(request, `ctx_${id}`, `task_${id}`))
+    }
+    const rows = ["1", "2"].map((id) => ({ ...ABANDONED, dispatchId: `ctx_${id}`, taskId: `task_${id}`, agentTerminalHandle: `term_${id}` }))
+    const calls: string[] = []
+    await withOrca({ screen: PUSHED }, () => {
+      const rest = currentRunner()
+      return withRun(
+        (argv, opts) => {
+          if (argv[1] === "terminal") calls.push(argv[2])
+          return argv[1] === "terminal" && argv[2] === "list" ? { code: 124, stdout: "", stderr: "", timedOut: true } : rest(argv, opts)
+        },
+        () => reconcileWaitingAssignments(repo, "run_a", () => ({ ok: true, rows })),
+      )
+    })
+    assert.deepEqual(calls, ["read", "list"])
+    assert.deepEqual(
+      workAssignments(repo).map((row) => !!row.pending?.lookup_timed_out_at),
+      [true, false],
+    )
+  })
+})
+
+test("이력에 같은 dispatch 가 있어도 다른 작업의 것이면 이 작업이 시작한 것으로 보지 않는다", async (t) => {
+  await inAssignments(t, async (repo) => {
+    const request = asked(repo)
+    const receipt = receiptOf(request, "ctx_1", "task_1")
+    await rememberAssignmentReceipt(repo, await claimed(repo, request), receipt)
+    recordHistory(repo, { ...receipt, work_id: "다른 작업" })
+    await reconcileWaitingAssignments(repo, "run_a", () => ({ ok: true, rows: [{ ...ABANDONED, workerState: "failed" }] }))
+    const [row] = workAssignments(repo)
+    assert.deepEqual([row.pending, row.first_dispatch, row.failed_dispatches], [undefined, undefined, ["ctx_1"]])
+  })
+})
+
 test("시간을 넘긴 표시라도 시간 안에 확인하면 뒤로 보내는 표지를 지우고, 조회 없이 정할 수 있으면 미루지 않고 정리한다", async (t) => {
   await inAssignments(t, async (repo) => {
     const request = asked(repo)

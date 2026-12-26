@@ -2409,11 +2409,20 @@ for (const [slow, order, left] of [
       if (handle === stuck) return { code: 124, stdout: "", stderr: "", timedOut: true }
       return { code: 0, stdout: JSON.stringify({ ok: true, result: { terminal: { tail: ["$ "] } } }), stderr: "", timedOut: false }
     }
-    await coveredTick({ workers, ctx, read: answer(slow) })
+    // 메인 루프의 작업 폴더가 ORCH_DIR 로 정해져 있어도 담당 저장소의 표시는 그 저장소에서 정리한다
+    const tick = async (stuck: string | null) => {
+      process.env.ORCH_DIR = join(repo, ".orch")
+      try {
+        await coveredTick({ workers, ctx, read: answer(stuck) })
+      } finally {
+        delete process.env.ORCH_DIR
+      }
+    }
+    await tick(slow)
     reads.splice(0)
-    await coveredTick({ workers, ctx, read: answer(slow) })
+    await tick(slow)
     assert.deepEqual([reads, held()], [order, left])
-    await coveredTick({ workers, ctx, read: answer(null) })
+    await tick(null)
     assert.deepEqual(held(), [0, 0])
   })
 }
