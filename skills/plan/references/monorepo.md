@@ -42,7 +42,7 @@ git diff --name-only origin/main...HEAD | node "$PLAN_SKILL_DIR/scripts/overlay_
 | plan 이름 형식 | `{접두사}plan{N}-` | `area-(\d{3})-` | `plan_number.ts --name-regex` (접두사 대신 준다) |
 | ADR 폴더 | `docs/adr` | `` `docs/adr` `modules/*/docs/adr` `` | `adr-docs.ts` 가 직접 읽는다. 인자 `--adr-dir` 이 앞선다 |
 | ADR 색인 생성 | 하지 않는다(번호 집합만 맞춘다) | 한다 | `adr-docs.ts` 가 직접 읽는다(한다면 `--index generated`) |
-| ADR 대체 배치 | `superseded/` 폴더 | `archive/` 폴더 또는 폴더 없음 | `adr-docs.ts` 가 직접 읽는다(`--archive-dir-name archive` 또는 `--flat`) |
+| ADR 대체 배치 | `superseded/` 폴더 | `archive/` 폴더, 폴더 없음, 지운다 | `adr-docs.ts` 가 직접 읽는다(`--archive-dir-name archive`, `--flat`, `--delete`) |
 
 ```markdown
 ## 저장소 배치
@@ -61,7 +61,7 @@ phase 파일의 경로는 하위 프로젝트 안의 파일도 `frontend/src/app
 `$PLAN_SKILL_DIR/scripts/adr-docs.ts` 의 판정, 출력 줄, 종료 코드는 그 파일 머리 주석이 소유한다.
 
 - 검사기가 ADR 세 값을 **루트** `.claude/plan-overlay.md` 에서 직접 읽는다. 부르는 쪽은 인자를 만들지 않고, 하위 프로젝트 오버레이에 나눠 적지 않는다.
-- 인자(`--adr-dir`, `--archive-dir-name`, `--flat`, `--index`)는 오버레이 없이 한 번 다른 폴더를 볼 때만 쓴다.
+- 인자(`--adr-dir`, `--archive-dir-name`, `--flat`, `--delete`, `--index`)는 오버레이 없이 한 번 다른 배치를 볼 때만 쓴다.
 - `$BASE` 는 작업 지시서의 base 브랜치(`origin/<base>`)다. pr-review 는 그 PR 의 base 브랜치다. 둘 다 없으면 `git symbolic-ref --short refs/remotes/origin/HEAD` 다.
 
 ```bash
@@ -71,7 +71,7 @@ node "$PLAN_SKILL_DIR/scripts/adr-docs.ts" check --changed-since "$BASE"
 node "$PLAN_SKILL_DIR/scripts/adr-docs.ts" supersede "$OLD_ADR" --by "$NEW_ADR"   # 저장소 루트 기준 옛 ADR 과 새 ADR 경로   # 결정 전체를 대체할 때
 ```
 
-- `supersede` 가 status, 대체 표시, 폴더 이동, 링크 고침, 색인과 `check` 까지 한다. 절차는 [ADR 규칙의 대체와 이동](../../technical-design/references/adr-rules.md#대체와-이동)이 소유한다.
+- `supersede` 가 status, 대체 표시, 폴더 이동, 링크 고침, 색인과 `check` 까지 한다. ADR 대체 배치가 `지운다` 이면 파일을 지우고 링크는 고치지 않는다. 절차는 [ADR 규칙의 대체와 이동](../../technical-design/references/adr-rules.md#대체와-이동)이 소유한다.
 - `--changed-since` 는 이 PR 이 고친 제품, 구조, 스키마, 흐름 문서와 용어집, 새 ADR 의 [공통 양식](../../spec/references/project-docs.md#검사)도 본다. 하위 프로젝트의 `docs/` 도 같다.
 - `PR 밖 위반:` 아래 줄은 고치지 않는다. 링크 없는 ADR 식별자(`ADR_UNLINKED`)는 후보 경로를 보고 작성자가 링크를 건다.
 - 색인 생성을 켠 저장소는 `INDEX.md` 를 직접 고치지 않는다.

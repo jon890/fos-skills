@@ -9,6 +9,7 @@ import type { StepContext, StepState } from "./model.ts"
 import { turn } from "./pr.ts"
 import { out } from "./runtime.ts"
 import { dropClaim, hold } from "./select.ts"
+import { removedText } from "../../lib/queue/batch-state.ts"
 import { TURN_PHASES } from "../../lib/queue/queue-turn.ts"
 
 // 이 큐가 더 보지 않을 PR 이다. 다른 호출이 바로 다시 걸 수 있게 실행권을 놓는다
@@ -51,7 +52,7 @@ export function tellRemoved(stepContext: StepContext, state: StepState, id: stri
   if (fresh.length === 0) return
   for (const { pr, removed } of fresh) {
     const n = String(pr)
-    const reason = `묶음 ${id} 에서 뺐다: ${removed?.reason ?? ""}`
+    const reason = removedText(id, removed as BatchRemoval)
     if (!state.conflicted.includes(n)) out(`STOP ${n} ${reason}`)
     leave(stepContext, state, n, reason)
   }

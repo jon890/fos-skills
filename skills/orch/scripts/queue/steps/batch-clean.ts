@@ -6,12 +6,11 @@ import { parseHeadRuns } from "../../core/checks.ts"
 import type { RepoRef } from "../../lib/github/types.ts"
 import { github } from "../../lib/github/port.ts"
 import { stopping } from "../../lib/proc.ts"
+import { pullCleaned } from "../../lib/queue/batch-state.ts"
 import { editBatch, inPhase, memberOf, nowIso, readRecord, stays, withPull } from "./batch-record.ts"
 import type { StepState } from "./model.ts"
 import { git, log, out } from "./runtime.ts"
 import { why } from "./batch-make.ts"
-
-export const pullCleaned = ({ merged, cleanup }: BatchPull): boolean => cleanup.branchDeletedAt !== null && (merged !== null || (cleanup.closedAt !== null && cleanup.ciCancelledAt !== null))
 
 const nameOf = (pull: BatchPull): string => (pull.pr === null ? `임시 브랜치 ${pull.branch}` : `묶음 PR #${pull.pr}`)
 

@@ -14,7 +14,7 @@
 | REQ4 | [CI 가 실패할 때](#ci-가-실패할-때) |
 | REQ5 | 구성 PR 마다 `--no-ff` 머지 커밋을 만들고, 묶음 PR 도 머지 커밋으로 머지한다 |
 | REQ6 | [묶음을 기다리는 Draft](#묶음을-기다리는-draft) |
-| REQ7 | 맡길 때는 명령 출력으로, 그 뒤에는 큐가 뺀 PR 의 기존 알림으로 알린다 |
+| REQ7 | 맡길 때는 명령 출력으로, 그 뒤에는 큐가 뺀 PR 의 기존 알림(`QUEUE-DROPPED`)으로 알린다. 큐가 꺼져 보내지 못한 이유는 상주 루프가 같은 알림으로 보낸다 |
 | REQ8 | 설정이 없으면 `--batch` 를 거절한다. 상주 루프는 부르지 않는다 |
 
 ## 책임과 경계
@@ -23,8 +23,11 @@
 | --- | --- |
 | `core/batch.ts`(새로) | 묶을 PR 고르기, 다음에 검사할 묶음, 원인 판단. 순수 함수다 |
 | `lib/queue/batch-store.ts`(새로) | 묶음 기록과 그 잠금. 칸과 뜻은 `core/batches.schema.ts` 가 갖는다 |
+| `lib/queue/batch-state.ts`(새로) | 기록 하나만 보고 정하는 판정. 주인이 살아 있는지, 이어 갈 일이 남았는지, 끝난 기록인지 |
+| `lib/queue/batch-guard.ts`(새로) | 묶음에 든 HEAD 를 상주 루프가 건드리지 않게 하고, 수정 요청을 받은 PR 을 묶음에서 빼기 |
 | `lib/queue/batch-rules.ts`(새로) | 저장소가 머지 커밋을 막거나 사람의 승인을 요구하는지 읽기 |
-| `queue/steps/batch*.ts`(새로) | 임시 브랜치 만들기, 실패 처리, 머지와 뒤처리 |
+| `queue/steps/batch*.ts`(새로) | 임시 브랜치 만들기, 실패 처리, 머지와 뒤처리, 꺼진 묶음 이어 가기 |
+| `loop/steps/batch-notices.ts`(새로) | 꺼진 묶음과 큐가 보내지 못한 이유를 한 번씩 알리고, 끝난 기록을 지우기 |
 | `core/merge-readiness.ts` | 구성 PR 과 묶음 PR 에 물을 조건의 범위 |
 
 겹침 판정(`core/overlap.ts`), 최신화, 큐 잠금, PR 실행권, 도는 큐에 PR 넘기기, PR 마다 도는 마무리(`finish-pr.ts`)는 그대로 쓴다.
@@ -56,7 +59,11 @@
 | 머지 요청 | 묶음 PR 의 머지를 부르기 전 | 머지됐으면 뒤처리로, 열려 있으면 검사 중으로 간다 |
 | 머지됨 | 머지를 확인한 때 | 남은 뒤처리를 한다. 검사할 PR 이 남았으면 기다림으로 돌아간다 |
 
-기다림과 검사 중은 코디네이터가 `orch queue merge --batch-resume <묶음 id>` 로 이어서 한다. 상주 루프는 주인 프로세스가 죽은 기록을 보면 그 명령을 한 번 알린다. 머지 요청과 머지됨은 다음에 도는 아무 머지 큐나 마저 한다. 앞 큐의 `after-queue` 를 이어받기(`queue/steps/pending.ts`) 전에 하고, 묶음 PR 이 머지됐는지로 판단한다.
+기다림과 검사 중은 코디네이터가 `orch queue merge --batch-resume <묶음 id>` 로 이어서 한다. 상주 루프는 주인 프로세스가 죽은 기록을 보면 그 명령을 `BATCH-LOST` 로 한 번 알린다. 받는 쪽은 묶음을 맡긴 Run 이고, 등록이 풀렸으면 주 Run 이다. 이어받은 큐도 꺼지면 다시 한 번 알린다.
+
+`--batch-resume` 은 PR 을 받지 않고 기록에서 읽는다. 주인이 살아 있거나, 기록이 없거나 깨졌거나, 이어 갈 일이 없는 묶음은 이유를 알리고 2 로 끝난다. 머지 요청이나 머지됨에서 꺼진 묶음도 받는다. 뒤처리를 먼저 마치고 남은 PR 을 이어서 검사한다. 묶기를 끈 저장소에서는 위험 경로를 알 수 없어 `--batch` 처럼 거절한다.
+
+머지 요청과 머지됨은 다음에 도는 아무 머지 큐나 마저 한다. 앞 큐의 `after-queue` 를 이어받기(`queue/steps/pending.ts`) 전에 하고, 묶음 PR 이 머지됐는지로 판단한다.
 
 PR 마다 띄운 마무리는 머지를 180분까지만 기다린다. 묶음을 바꿀 때마다 그 기한을 다시 재게 하고, 이어받은 쪽은 마무리가 돌지 않으면 기록의 인자로 다시 띄운다.
 
@@ -78,7 +85,7 @@ PR 마다 띄운 마무리는 머지를 180분까지만 기다린다. 묶음을 
 | 합치거나 최신화할 때 충돌 | 지금 기본 브랜치에서 다시 합치고, 충돌한 PR 만 뺀다 |
 | 기본 브랜치에 변경이 들어옴 | 묶음 PR 에 지금 큐의 최신화 규칙을 적용한다 |
 
-쓰지 않을 묶음 PR 은 CI 를 취소하고 닫은 뒤 임시 브랜치를 지운다. 상주 루프는 기록에 있는 HEAD 를 최신화하거나 스스로 머지 큐에 걸지 않는다. 큐가 꺼졌거나 묶음에서 빠진 뒤에도 같다. 기록은 뒤처리, 알림, 옛 묶음 PR 정리가 끝나고, 거기 적힌 PR 이 모두 닫히거나 HEAD 가 바뀐 뒤 지운다.
+쓰지 않을 묶음 PR 은 CI 를 취소하고 닫은 뒤 임시 브랜치를 지운다. 상주 루프는 기록에 있는 HEAD 를 최신화하거나 스스로 머지 큐에 걸지 않는다. 큐가 꺼졌거나 묶음에서 빠진 뒤에도 같다. 기록은 뒤처리, 알림, 옛 묶음 PR 정리가 끝나고, 거기 적힌 PR 이 모두 닫히거나 HEAD 가 바뀐 뒤 지운다. 머지 큐가 묶음을 마치거나 이어받을 때 지우고, 그 뒤에 조건이 채워진 기록은 상주 루프가 지운다. 상주 루프는 이미 읽은 열린 PR 목록으로만 판단한다.
 
 ### CI 가 실패할 때
 
@@ -89,7 +96,7 @@ PR 마다 띄운 마무리는 머지를 180분까지만 기다린다. 묶음을 
 
 혼자 남아 실패한 PR 은 뺀다. **기본 브랜치가 정상이라는 증거가 있을 때만 그 PR 때문이라고 적는다.** 증거는 기준 커밋에서 같은 체크가 성공한 기록, 그 위에 만든 다른 묶음의 통과, 내용이 같은 묶음의 통과다. 건너뛴 체크는 증거가 아니다.
 
-증거 없이 PR 두 개가 혼자서도 실패하면 멈추고, 기본 브랜치가 깨졌을 수 있다고 알린다. CI 때문에 빠진 이유는 증거를 기다려 묶음이 끝날 때 보내고, 다른 이유는 바로 보낸다. 큐가 꺼지면 상주 루프가 기록을 보고 보낸다.
+증거 없이 PR 두 개가 혼자서도 실패하면 멈추고, 기본 브랜치가 깨졌을 수 있다고 알린다. CI 때문에 빠진 이유는 증거를 기다려 묶음이 끝날 때 보내고, 다른 이유는 바로 보낸다. 큐가 꺼지면 상주 루프가 기록을 보고 `QUEUE-DROPPED` 로 한 번 보낸다.
 
 따로는 통과하는데 함께면 실패하는 두 PR 은 앞 PR 이 먼저 머지되고 뒤 PR 이 빠진다. 이유에 앞 PR 번호를 함께 적는다.
 
@@ -172,13 +179,15 @@ GitHub 가 구성 PR 을 머지됨으로 바꾸는 동작은 가짜 응답으로
   - `core/config-keys.ts`, `core/queue-settings.ts`, `core/merge-readiness.ts`, `lib/pr/merge-readiness.ts`
   - `queue/batch-check.ts`, `lib/commands.ts`, `lib/help/queue.ts`, `lib/github/gh-port.ts`
 - PR 2
-  - `lib/board/fix-hold.ts`, `lib/board/fix-drafts.schema.ts`, [Draft 보류 설계](../merge-hold-draft/design.md)
-  - `loop/steps/` 의 `prs.ts`, `refresh.ts`, `auto-merge.ts`, 그리고 `lib/pr/conflicts.ts`, `queue/gate.ts`
+  - `lib/queue/batch-guard.ts`, `lib/board/fix-hold.ts`, `lib/board/fix-drafts.schema.ts`, [Draft 보류 설계](../merge-hold-draft/design.md)
+  - `loop/steps/` 의 `prs.ts`, `refresh.ts`, `auto-merge.ts`, `bot-prs.ts`, 그리고 `lib/pr/conflicts.ts`, `queue/gate.ts`
 - PR 3
-  - `queue/merge_queue.ts`, `queue/merge-with-finish.ts`, `core/queue-options.ts`, `lib/queue/queue-turn.ts`
-  - `queue/steps/` 의 `options.ts`, `select.ts`, `merge.ts`, `pending.ts`, `batch.ts`, `batch-failure.ts`, `batch-resume.ts`
+  - `queue/merge_queue.ts`, `queue/merge-with-finish.ts`, `core/queue-options.ts`, `lib/queue/queue-turn.ts`, `lib/queue/batch-entry.ts`, `lib/queue/finish-launch.ts`
+  - `queue/steps/` 의 `options.ts`, `select.ts`, `merge.ts`, `pending.ts`, `verify.ts`, `batch.ts`, `batch-pick.ts`, `batch-make.ts`, `batch-record.ts`, `batch-tell.ts`, `batch-after.ts`, `batch-clean.ts`, `batch-failure.ts`, `batch-resume.ts`
   - `lib/coordinator/events.ts`, `lib/help/queue.ts`, `lib/help/notices.ts`, [머지 큐 흐름](../merge-readiness/flow.md), orch 스킬 문서
 - PR 4: `core/batch-split.ts`, `queue/steps/batch-failure.ts`, `queue/steps/checks.ts`
-- PR 5: `queue/steps/batch-resume.ts`, `loop/steps/batch-notices.ts`, `loop/orch-loop.ts`, `lib/help/notices.ts`
+- PR 5
+  - `queue/merge_queue.ts`, `lib/queue/batch-state.ts`, `queue/steps/` 의 `batch-resume.ts`, `batch.ts`, `batch-after.ts`
+  - `loop/steps/batch-notices.ts`, `loop/orch-loop.ts`, `lib/help/notices.ts`, `lib/help/queue.ts`, [머지 큐 흐름](../merge-readiness/flow.md)
 
-함께 맡기는 PR 끼리는 같은 파일을 고치지 않게, PR 1 이 묶음 기록의 모든 칸과 GitHub 호출을, PR 3 이 PR 4 와 5 가 채울 파일과 `--batch-resume` 옵션을 만들어 둔다.
+함께 맡기는 PR 끼리는 되도록 같은 파일을 고치지 않게, PR 1 이 묶음 기록의 모든 칸과 GitHub 호출을, PR 3 이 PR 4 와 5 가 채울 파일과 `--batch-resume` 옵션을 만들어 둔다. `queue/steps/batch.ts` 는 PR 4 와 5 가 모두 고친다. PR 4 는 실패 처리를, PR 5 는 이어 가기를 시작하는 부분을 맡는다.

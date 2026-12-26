@@ -7,15 +7,17 @@
 //   (docs/features/repo/docs-check-ownership/spec.md DECISION1, DECISION5).
 //
 // 사용법 (cwd: 대상 저장소 안. 루트는 git rev-parse --show-toplevel 로 찾는다)
-//   node adr-docs.ts check [--adr-dir GLOB]... [--archive-dir-name NAME] [--flat] [--index generated|ids] [--changed-since REF] [--scope PATH] [--docs-audit]
-//   node adr-docs.ts write-index [--adr-dir GLOB]... [--archive-dir-name NAME] [--flat]
-//   node adr-docs.ts supersede <옛 경로> --by <새 경로> [--dry-run] [--adr-dir GLOB]... [--archive-dir-name NAME] [--flat] [--index generated|ids]
+//   node adr-docs.ts check [--adr-dir GLOB]... [--archive-dir-name NAME] [--flat] [--delete] [--index generated|ids] [--changed-since REF] [--scope PATH] [--docs-audit]
+//   node adr-docs.ts write-index [--adr-dir GLOB]... [--archive-dir-name NAME] [--flat] [--delete]
+//   node adr-docs.ts supersede <옛 경로> --by <새 경로> [--dry-run] [--adr-dir GLOB]... [--archive-dir-name NAME] [--flat] [--delete] [--index generated|ids]
 //
 // 옵션
 //   --adr-dir GLOB      ADR 폴더. 저장소 루트 기준이고 `*` 는 경로 한 층만 맞춘다. 여러 번 준다 (기본 docs/adr).
 //                       맞는 폴더가 없으면 ADR 검사를 건너뛰고 링크 검사만 한다
 //   --archive-dir-name NAME  각 ADR 폴더 바로 아래의 보관 폴더 이름 (기본 superseded)
 //   --flat              위치 검사를 건너뛰고 색인에서는 상태만으로 구분한다
+//   --delete            대체한 ADR 을 보관 폴더로 옮기지 않고 지운다. --flat, --archive-dir-name 과 함께 주면 종료 코드 2 다.
+//                       오버레이 「ADR 대체 배치」 가 지운다 일 때와 같다. 인자로 준 배치가 오버레이보다 앞선다
 //   --index MODE        generated: INDEX.md 가 write-index 결과와 글자까지 같아야 한다.
 //                       ids (기본): 파일 이름의 식별자 집합과 INDEX.md 가 링크로 가리키는 ADR 집합만 맞춘다.
 //                       INDEX.md 가 없는 폴더는 ids 에서 건너뛰고, generated 에서 INDEX_STALE 이다.
@@ -45,8 +47,21 @@
 //   실행이 끝나면 같은 ADR 옵션으로 check 를 돌리고 check 의 종료 코드를 따른다.
 //   출력 줄: SUPERSEDE_STATUS, SUPERSEDE_MARKER, LINK_REWRITE, ADR_MOVE, INDEX_WRITE
 //
+// 지운다(--delete, 또는 오버레이가 지운다): 옛 파일을 고치거나 옮기지 않고 지운다.
+//   그 파일을 가리키던 Markdown 링크는 새 ADR 로 바꾸지 않는다. `경로:줄: LINK_LEFT <링크 대상>` 으로 보인다.
+//   코드 블록, 코드 스팬 안은 링크가 아니다. 지우는 파일 자신 안의 링크는 보이지 않는다.
+//   지우기 전에 git 이 그 파일을 커밋과 같게 보는지 본다. 커밋에 없거나, 작업 트리나 색인이 HEAD 와 다르면 지우지 않고 종료 코드 2 다.
+//   --dry-run 은 지울 파일(ADR_DELETE), 고칠 링크(LINK_LEFT), 다시 쓸 색인(INDEX_WRITE)만 보이고 파일을 쓰지 않으며 커밋 비교도 하지 않는다.
+//   --index generated 면 색인을 그 파일 없이 다시 쓴다. ids 면 색인을 고치지 않고 그 안의 링크도 LINK_LEFT 로 보인다.
+//   실행이 끝나면 check 를 돌린다. 남은 링크는 BROKEN_LINK 가 되어 종료 코드 1 이 될 수 있다. 문장은 사람이 고친다.
+//
+// check 가 지운다 일 때: status 가 superseded 또는 retired 인 ADR 은 ADR_PLACEMENT 다.
+//   ADR 폴더 바로 아래 superseded/ 가 남아 있어도 ADR_PLACEMENT 다. 빈 폴더도 남긴 것이다.
+//   그 폴더 안의 ADR 은 status 와 관계없이 ADR_PLACEMENT 다. 폴더 아래를 이 PR 이 고치면 위반은 이번 변경이다.
+//   폴더 밖에서 일부만 대체돼 status 가 accepted 인 ADR 은 위반이 아니다. 보관 폴더로 옮기라고 하지 않는다.
+//
 // 오버레이 기본값: 저장소 루트의 .claude/plan-overlay.md 표에서 「ADR 폴더」, 「ADR 대체 배치」, 「ADR 색인 생성」 행을 읽어
-//   --adr-dir, --archive-dir-name 이나 --flat, --index 를 주지 않았을 때 쓴다. 인자로 준 값이 앞선다.
+//   --adr-dir, --archive-dir-name 이나 --flat 이나 --delete, --index 를 주지 않았을 때 쓴다. 인자로 준 값이 앞선다.
 //   값의 형식은 references/monorepo.md 「오버레이가 지정하는 경로 값」 이 소유한다. 형식이 틀리면 종료 코드 2 다.
 //   그래서 부르는 쪽은 보통 `check --changed-since REF` 나 `write-index` 만 적는다.
 //
@@ -68,7 +83,8 @@
 //   <폴더>/INDEX.md:1: INDEX_STALE ...            generated 모드에서 색인이 write-index 결과와 다르다
 //   <폴더>/INDEX.md:1: INDEX_DESYNC ...           ids 모드에서 식별자 집합이 다르다
 //   <경로>:1: ADR_DUPLICATE ...                   한 ADR 폴더 안에서 같은 식별자가 두 파일에 있다
-//   <경로>:<줄>: ADR_PLACEMENT ...                보관 상태와 보관 폴더 위치가 맞지 않는다
+//   <경로>:<줄>: ADR_PLACEMENT ...                보관 상태와 보관 폴더 위치가 맞지 않는다.
+//                                                 지우는 저장소에서는 superseded, retired 인 ADR 과 남은 superseded/ 폴더다
 //   <경로>:1: ORPHAN_DOC                        다른 Markdown 문서가 이 문서를 링크하지 않는다
 //   <폴더>/README.md:1: README_MISSING <파일>     README 가 같은 폴더의 이 문서를 링크하지 않는다
 //   <경로>:1: ADR_BACKLINK <식별자> ...           이 ADR 이 대체한 ADR(그쪽 `대체된 부분` 이 이 파일을 가리킨다)을 링크하지 않는다
@@ -102,7 +118,8 @@
 //   1  위반 있음 (--changed-since 면 바뀐 쪽 위반만 센다. supersede 는 파일을 쓴 뒤 check 가 위반이면 1)
 //   2  실행하지 못했다. 인자 오류, git 저장소 밖, 기준 ref 를 읽지 못함, 읽기·쓰기 실패, write-index 할 폴더가 없음,
 //      supersede 경로가 ADR 이 아님, 옛 경로와 새 경로가 같음, 보관 경로에 이미 파일이 있음,
-//      supersede 가 고칠 문서가 UTF-8 이 아님(쓰면 글자가 깨져 아무것도 쓰지 않는다)
+//      supersede 가 고칠 문서가 UTF-8 이 아님(쓰면 글자가 깨져 아무것도 쓰지 않는다),
+//      --delete 를 --flat 이나 --archive-dir-name 과 함께 줌, 지울 파일이 커밋과 다름
 
 import { isUtf8 } from "node:buffer"
 import { existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, unlinkSync, writeFileSync } from "node:fs"
@@ -122,6 +139,8 @@ export type Options = {
   adrDirs: string[]
   archiveDirName?: string
   flat: boolean
+  // 대체한 ADR 을 보관하지 않고 지운다. flat, archiveDirName 과 함께 true 가 되지 않는다
+  delete: boolean
   index: IndexMode
   changedSince?: string
   scope?: string
@@ -147,7 +166,7 @@ export class UsageError extends Error {}
 const DEFAULT_ARCHIVE_DIR_NAME = "superseded"
 
 // 인자로 주지 않은 값의 기본이다. 루트 plan 오버레이에서 읽는다(readOverlayDefaults)
-export type ArgDefaults = { adrDirs?: string[]; archiveDirName?: string; flat?: boolean; index?: IndexMode }
+export type ArgDefaults = { adrDirs?: string[]; archiveDirName?: string; flat?: boolean; delete?: boolean; index?: IndexMode }
 
 function checkArchiveName(name: string, from: string) {
   if (!name.trim() || name === "." || name === ".." || /[/\\]/.test(name)) throw new UsageError(`${from} 에는 폴더 이름 한 층을 적는다: ${name}`)
@@ -159,8 +178,10 @@ export function parseArgs(argv: string[], defaults: ArgDefaults = {}): Options {
   if (command !== "check" && command !== "write-index" && command !== "supersede") {
     throw new UsageError(`하위 명령은 check, write-index, supersede 다: ${command ?? "(없음)"}`)
   }
-  const opts: Options = { command, adrDirs: [], flat: false, index: "ids" }
-  let archiveGiven = false
+  const opts: Options = { command, adrDirs: [], flat: false, delete: false, index: "ids" }
+  let archiveNameGiven = false
+  let flatGiven = false
+  let deleteGiven = false
   let indexGiven = false
   const positionals: string[] = []
   let byPath: string | undefined
@@ -174,10 +195,13 @@ export function parseArgs(argv: string[], defaults: ArgDefaults = {}): Options {
     if (arg === "--adr-dir") opts.adrDirs.push(value(++i, arg))
     else if (arg === "--archive-dir-name") {
       opts.archiveDirName = checkArchiveName(value(++i, arg), arg)
-      archiveGiven = true
+      archiveNameGiven = true
     } else if (arg === "--flat") {
       opts.flat = true
-      archiveGiven = true
+      flatGiven = true
+    } else if (arg === "--delete") {
+      opts.delete = true
+      deleteGiven = true
     } else if (arg === "--index") {
       const mode = value(++i, arg)
       if (mode !== "generated" && mode !== "ids") throw new UsageError(`--index 는 generated 나 ids 다: ${mode}`)
@@ -192,9 +216,11 @@ export function parseArgs(argv: string[], defaults: ArgDefaults = {}): Options {
     else throw new UsageError(`모르는 옵션: ${arg}`)
   }
   // 값마다 따로 정한다. 인자로 준 값이 오버레이보다 앞서고, 둘 다 없으면 기본값이다
+  if (deleteGiven && (flatGiven || archiveNameGiven)) throw new UsageError("--delete 는 --flat 이나 --archive-dir-name 과 함께 쓸 수 없다")
   if (opts.adrDirs.length === 0) opts.adrDirs.push(...(defaults.adrDirs?.length ? defaults.adrDirs : ["docs/adr"]))
-  if (!archiveGiven) {
-    if (defaults.flat) opts.flat = true
+  if (!deleteGiven && !flatGiven && !archiveNameGiven) {
+    if (defaults.delete) opts.delete = true
+    else if (defaults.flat) opts.flat = true
     else if (defaults.archiveDirName) opts.archiveDirName = defaults.archiveDirName
   }
   if (!indexGiven && defaults.index) opts.index = defaults.index
@@ -227,10 +253,12 @@ export function readOverlayDefaults(root: string): ArgDefaults {
   }
   const archive = row("ADR 대체 배치")
   if (archive) {
-    if (archive.includes("폴더 없음")) found.flat = true
+    // 지운다는 폴더 이름이 아니다. 칸 전체가 그 낱말일 때만 파일을 지운다
+    if (archive.replace(/`/g, "").trim() === "지운다") found.delete = true
+    else if (archive.includes("폴더 없음")) found.flat = true
     else {
       const named = [...archive.matchAll(/`([^`]+)`/g)].map((m) => m[1].trim().replace(/\/+$/, ""))
-      if (named.length !== 1) throw new UsageError(`${PLAN_OVERLAY} 의 ADR 대체 배치는 \`<폴더>/\` 폴더나 폴더 없음으로 적는다: ${archive}`)
+      if (named.length !== 1) throw new UsageError(`${PLAN_OVERLAY} 의 ADR 대체 배치는 \`<폴더>/\` 폴더, 폴더 없음, 지운다 가운데 하나로 적는다: ${archive}`)
       found.archiveDirName = checkArchiveName(named[0], `${PLAN_OVERLAY} 의 ADR 대체 배치`)
     }
   }
@@ -293,6 +321,15 @@ function git(root: string, args: string[]) {
   const done = spawnSync("git", args, { cwd: root, encoding: "utf8", maxBuffer: 64 * 1024 * 1024 })
   if (done.error || done.status !== 0) return null
   return done.stdout
+}
+
+// git 이 그 파일을 커밋과 같게 보는가. 커밋에 없으면 지울 내용이 아직 이력에 없다.
+// diff 는 추적하지 않는 파일을 비교하지 않으므로 커밋 존재는 따로 본다.
+// 글자로 비교하면 잘못된 바이트가 같은 대체 문자로 보여 커밋에 없는 수정을 지운다. git 의 비교를 쓴다.
+function committedSame(root: string, path: string) {
+  if (git(root, ["cat-file", "-e", `HEAD:${path}`]) === null) return false
+  if (git(root, ["diff", "--quiet", "HEAD", "--", path]) === null) return false
+  return git(root, ["diff", "--quiet", "--cached", "HEAD", "--", path]) !== null
 }
 
 function isDir(path: string) {
@@ -490,6 +527,11 @@ function archivePrefix(dir: string, opts: Options) {
   return `${dir}/${opts.archiveDirName ?? DEFAULT_ARCHIVE_DIR_NAME}/`
 }
 
+// 지우는 저장소는 보관 폴더를 올바른 자리로 보지 않는다. 폴더가 남아 있으면 그 자체가 위반이다
+function placedInArchive(path: string, dir: string, opts: Options) {
+  return !opts.flat && !opts.delete && path.startsWith(archivePrefix(dir, opts))
+}
+
 export function renderIndex(rows: IndexRow[]): string {
   const areas = rows.some((r) => r.area)
   const table = (items: IndexRow[]) => {
@@ -537,7 +579,6 @@ function relationLabel(dir: string, target: AdrFile, text: string) {
 }
 
 function indexFor(repo: Repo, dir: string, metas: Map<string, AdrMeta>, opts: Options) {
-  const prefix = archivePrefix(dir, opts)
   const rows = repo.adrs
     .filter((a) => a.dir === dir)
     .sort(byName)
@@ -549,7 +590,7 @@ function indexFor(repo: Repo, dir: string, metas: Map<string, AdrMeta>, opts: Op
         title: meta.title,
         area: meta.area,
         status: meta.status,
-        inArchive: !opts.flat && adr.path.startsWith(prefix),
+        inArchive: placedInArchive(adr.path, dir, opts),
         replacedBy: meta.replacedBy.map((t) => ({ id: t.adr.id, link: linkFrom(dir, t.adr.path), label: relationLabel(dir, t.adr, t.text) })),
       }
     })
@@ -709,6 +750,24 @@ function checkAdrDirs(repo: Repo, opts: Options, metas: Map<string, AdrMeta>): V
       else seen.set(adr.id, adr)
     }
 
+    if (opts.delete) {
+      const archiveDir = `${dir}/${DEFAULT_ARCHIVE_DIR_NAME}`
+      const insideArchive = `${archiveDir}/`
+      if (isDir(join(repo.root, archiveDir))) {
+        // adrDir 이 있어야 폴더 안 파일만 바뀐 PR 도 이 위반을 이번 변경으로 센다. git 변경 목록에는 폴더 경로가 없다
+        out.push({ path: archiveDir, line: 1, code: "ADR_PLACEMENT", message: `지우는 저장소에는 보관 폴더 ${DEFAULT_ARCHIVE_DIR_NAME}/ 를 두지 않는다`, adrDir: archiveDir })
+      }
+      for (const adr of files) {
+        const meta = metas.get(adr.path)!
+        if (adr.path.startsWith(insideArchive)) {
+          out.push({ path: adr.path, line: meta.statusLine, code: "ADR_PLACEMENT", message: "지우는 저장소의 보관 폴더에 ADR 을 두지 않는다" })
+          continue
+        }
+        if (!isArchiveStatus(meta.status)) continue
+        out.push({ path: adr.path, line: meta.statusLine, code: "ADR_PLACEMENT", message: `지우는 저장소에는 status 가 ${meta.status} 인 ADR 을 두지 않는다` })
+      }
+      continue
+    }
     if (opts.flat) continue
     const prefix = archivePrefix(dir, opts)
     for (const adr of files) {
@@ -756,7 +815,7 @@ function checkSupersession(repo: Repo, metas: Map<string, AdrMeta>, opts: Option
   const violations: Violation[] = []
   const warnings: AdrWarning[] = []
   const byPath = new Map(repo.adrs.map((a) => [a.path, a]))
-  const archived = (adr: AdrFile) => isArchiveStatus(metas.get(adr.path)!.status) || (!opts.flat && adr.path.startsWith(archivePrefix(adr.dir, opts)))
+  const archived = (adr: AdrFile) => isArchiveStatus(metas.get(adr.path)!.status) || placedInArchive(adr.path, adr.dir, opts)
 
   for (const adr of repo.adrs) {
     const meta = metas.get(adr.path)!
@@ -811,7 +870,7 @@ function checkPolicyType(repo: Repo, metas: Map<string, AdrMeta>, opts: Options,
     if (!changes.added.has(adr.path)) continue
     const meta = metas.get(adr.path)!
     if (meta.decisionType !== "domain-policy" || isArchiveStatus(meta.status)) continue
-    if (!opts.flat && adr.path.startsWith(archivePrefix(adr.dir, opts))) continue
+    if (placedInArchive(adr.path, adr.dir, opts)) continue
     out.push({
       path: adr.path,
       line: meta.decisionTypeLine,
@@ -1062,7 +1121,7 @@ function checkChangedForms(root: string, ref: string, opts: Options, changes: Ch
     return null
   }
   const metas = metasOf(repo)
-  const archived = (adr: AdrFile) => isArchiveStatus(metas.get(adr.path)!.status) || (!opts.flat && adr.path.startsWith(archivePrefix(adr.dir, opts)))
+  const archived = (adr: AdrFile) => isArchiveStatus(metas.get(adr.path)!.status) || placedInArchive(adr.path, adr.dir, opts)
   const newAdrs = repo.adrs.filter((adr) => changed.includes(adr.path) && !archived(adr) && base(adr.path) === null).map((adr) => adr.path)
   const adrs = new Set(repo.adrs.map((adr) => adr.path))
   return checkForms({ changed: changed.filter((path) => !adrs.has(path)), newAdrs, read: (path) => read(repo, path), base, isDir: (path) => isDir(join(root, path)) })
@@ -1252,6 +1311,34 @@ function mapShifted(oldFile: string, newFile: string): (target: string) => strin
   }
 }
 
+// 대상 경로가 그 파일인 Markdown 링크의 줄과 링크 대상. 코드 블록과 코드 스팬 안은 빼 둔다
+function linksToFile(text: string, fromFile: string, targetFile: string): LinkEdit[] {
+  const { lines } = splitLines(text)
+  const hidden = hiddenFlags(lines)
+  const shown = maskedLines(lines, hidden)
+  const found: LinkEdit[] = []
+  const see = (line: number, target: string) => {
+    const local = splitLinkTarget(target)
+    if (local && resolveRepo(fromFile, local.path) === targetFile) found.push({ line, target })
+  }
+  lines.forEach((raw, index) => {
+    if (hidden[index]) return
+    const shownLine = shown[index] ?? ""
+    const def = REFERENCE_DEF.exec(raw)
+    if (def) {
+      const at = def.index + def[0].lastIndexOf(def[2])
+      if (shownLine[at] !== undefined && shownLine[at] !== " ") see(index + 1, def[2].replace(/^<|>$/g, ""))
+      return
+    }
+    for (const [start, end] of bracketEnds(raw)) {
+      if (shownLine[start] !== "[" || raw[end + 1] !== "(") continue
+      const destination = inlineDestination(raw, end + 2)
+      if (destination?.target) see(index + 1, destination.target)
+    }
+  })
+  return found
+}
+
 // 대상 경로가 옛 파일인 링크만 새 경로로 고친다. 링크 글의 번호는 보지 않는다.
 function mapIncoming(fromFile: string, oldFile: string, newFile: string): (target: string) => string | null {
   return (target) => {
@@ -1277,7 +1364,7 @@ function requireAdr(repo: Repo, path: string, label: string): AdrFile {
 }
 
 function archiveDest(adr: AdrFile, opts: Options): string {
-  if (opts.flat) return adr.path
+  if (opts.flat || opts.delete) return adr.path
   const prefix = archivePrefix(adr.dir, opts)
   if (adr.path.startsWith(prefix)) return adr.path
   return `${prefix}${posix.basename(adr.path)}`
@@ -1395,6 +1482,53 @@ function applySupersede(root: string, from: string, dest: string, texts: Map<str
   }
 }
 
+function previewWithout(repo: Repo, opts: Options, from: string) {
+  const text = new Map(repo.text)
+  text.delete(from)
+  const next: Repo = {
+    ...repo,
+    text,
+    adrs: repo.adrs.filter((adr) => adr.path !== from),
+    markdown: repo.markdown.filter((path) => path !== from),
+    dirs: new Map(),
+  }
+  const metas = metasOf(next)
+  return repo.adrDirs.map((dir) => {
+    const content = indexFor(next, dir, metas, opts)
+    const path = `${dir}/INDEX.md`
+    const have = isFile(join(repo.root, path)) ? readFileSync(join(repo.root, path), "utf8") : null
+    return { path, content, changed: have !== content }
+  })
+}
+
+function applyDelete(root: string, from: string, indexes: { path: string; content: string; changed: boolean }[]) {
+  unlinkSync(join(root, from))
+  for (const index of indexes) {
+    if (!index.changed) continue
+    mkdirSync(dirname(join(root, index.path)), { recursive: true })
+    writeFileSync(join(root, index.path), index.content)
+  }
+}
+
+function deleteSuperseded(root: string, opts: Options, repo: Repo, from: string): string[] {
+  const generated = opts.index === "generated"
+  const reports: Report[] = [{ path: from, line: 1, code: "ADR_DELETE", message: "파일을 지운다" }]
+  for (const path of repo.markdown) {
+    if (path === from || (generated && isAdrIndex(repo, path))) continue
+    for (const edit of linksToFile(read(repo, path), path, from)) reports.push({ path, line: edit.line, code: "LINK_LEFT", message: edit.target })
+  }
+  const indexes = generated ? previewWithout(repo, opts, from) : []
+  for (const index of indexes) {
+    if (index.changed) reports.push({ path: index.path, line: 1, code: "INDEX_WRITE", message: "색인을 다시 만든다" })
+  }
+  reports.sort((a, b) => (a.path < b.path ? -1 : a.path > b.path ? 1 : a.line - b.line || (a.code < b.code ? -1 : a.code > b.code ? 1 : 0)))
+  if (!opts.dryRun) {
+    if (!committedSame(root, from)) throw new UsageError(`${from}: 커밋하지 않은 변경이 있어 지우지 않는다`)
+    applyDelete(root, from, indexes)
+  }
+  return reports.map((item) => `${item.path}:${item.line}: ${item.code} ${item.message}`)
+}
+
 function runSupersede(root: string, opts: Options): string[] {
   const spec = opts.supersede
   if (!spec) throw new UsageError("supersede 는 옛 ADR 경로와 --by 가 필요하다")
@@ -1404,6 +1538,7 @@ function runSupersede(root: string, opts: Options): string[] {
   const repo = loadRepo(root, opts.adrDirs)
   const oldAdr = requireAdr(repo, from, "옛 경로는")
   const newAdr = requireAdr(repo, by, "새 경로는")
+  if (opts.delete) return deleteSuperseded(root, opts, repo, from)
   const dest = archiveDest(oldAdr, opts)
   if (dest !== from && isFile(join(root, dest))) throw new UsageError(`보관 경로에 이미 파일이 있다: ${dest}`)
 

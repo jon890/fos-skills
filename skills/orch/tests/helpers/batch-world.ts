@@ -101,9 +101,14 @@ export function batchWorld(t: TestContext, given: BatchWorld) {
   const isBatch = (branch: unknown): boolean => String(branch).startsWith("orch/batch/")
   let dead = false
   let killer: ((method: string, args: unknown[], when: "before" | "after") => boolean) | null = null
-  const saved = join(dir, "saved")
+  // 죽을 때마다 다른 폴더를 쓴다. 이어 간 큐도 죽을 수 있다
+  let deaths = 0
+  let saved = ""
   const die = (): never => {
-    if (!dead) cpSync(orch, saved, { recursive: true })
+    if (!dead) {
+      saved = join(dir, `saved-${++deaths}`)
+      cpSync(orch, saved, { recursive: true })
+    }
     dead = true
     throw new Killed("큐가 죽었다")
   }
@@ -213,7 +218,7 @@ export function batchWorld(t: TestContext, given: BatchWorld) {
       if (dead) {
         // 죽은 큐는 그 뒤의 정리를 하지 못한다. 상태 파일을 죽은 순간으로 되돌린다. 잠금은 주인이 죽어 다음 큐가 치우므로 두지 않는다
         for (const folder of ["state", "queue"]) {
-          if (existsSync(join(orch, folder))) renameSync(join(orch, folder), join(dir, `after-death-${folder}`))
+          if (existsSync(join(orch, folder))) renameSync(join(orch, folder), join(dir, `after-death-${deaths}-${folder}`))
           if (existsSync(join(saved, folder))) cpSync(join(saved, folder), join(orch, folder), { recursive: true, filter: (path) => !/lock|claims?/.test(path.slice(saved.length)) })
         }
         dead = false

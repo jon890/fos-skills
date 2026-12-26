@@ -55,13 +55,19 @@ import { isObject } from "../../core/json.ts"
 import { sweepLine } from "./output.ts"
 import { CLEANUP_NEXT, SWEEP } from "../../lib/help/cleanup.ts"
 import { renderHelp, usageError } from "../../lib/help/format.ts"
-import { nextAction, splitNext, withNext } from "../../lib/help/next.ts"
+import { nextAction, splitNext, withNext, type NextRule } from "../../lib/help/next.ts"
 
 // 남기거나 실패한 줄에만 할 일을 붙인다
 const NEEDS_NEXT = /^\s*(?:KEPT |FAILED |건너뜀|남김|거부:|옛 검증 워크트리|.*(?:남긴다|실패))/
 
+// git status 를 읽지 못한 문장은 CLEANUP_NEXT 보다 먼저 맞춘다.
+// 「커밋 안 된 변경」은 커밋하거나 버리라고 하고, 「읽지 못」은 Orca 와 GitHub 조회를 확인하라고 한다.
+// 둘 다 이 실패의 할 일이 아니다. sweep 출력이 이 문구에 할 일을 붙이는 자리다.
+const STATUS_UNREAD_NEXT = "git 이 낸 오류를 고친 뒤 다시 실행한다. 변경이 있는 것으로 보고 커밋하거나 버리지 않는다"
+const SWEEP_NEXT: NextRule[] = [[/커밋 안 된 변경을 읽지 못했다|git 이 추적하는 파일의 변경을 읽지 못했다/, STATUS_UNREAD_NEXT], ...CLEANUP_NEXT]
+
 function nextFor(line: string): string | null {
-  return NEEDS_NEXT.test(line) ? nextAction(line, CLEANUP_NEXT) || null : null
+  return NEEDS_NEXT.test(line) ? nextAction(line, SWEEP_NEXT) || null : null
 }
 
 // argparse 의 float 와 같은 꼴만 받는다. 무한대와 NaN 도 받아 범위 검사가 거부하게 한다. 수가 아니면 null 이다

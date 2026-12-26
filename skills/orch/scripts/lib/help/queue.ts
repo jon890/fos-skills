@@ -57,7 +57,7 @@ export const RUN: HelpDoc = {
     ["--up-to-date-when", "always(기본), overlap(단위가 겹칠 때만)"],
     ["--shared-paths, --shared-group, --unit-prefix, --unit-group", "overlap 의 겹침 규칙. `orch queue overlap --help`"],
     ["--chain", "101,102. 앞 PR 이 머지돼야 뒤 PR 을 머지"],
-    ["--batch, --batch-resume", "묶어 머지, 이어 가기(아직 거절)"],
+    ["--batch, --batch-resume", "묶어 머지, 꺼진 묶음 이어 가기"],
     ["--stop-on-hold, --continue-on-hold", "첫 보류에서 멈춤, 다음 PR 로(기본)"],
     ["--check-timeout, --missing-timeout, --review-timeout", "분. 기본 60, 5, 20"],
     ["--poll-min-sec, --poll-max-sec, --ci-expected-sec", "확인 간격 초. 기본 60, 300, 없음"],
@@ -130,6 +130,7 @@ export const BATCH_CHECK: HelpDoc = {
   purpose: `여러 PR 을 한 번의 CI 로 묶어 머지할 수 있는지 미리 본다. 읽기만 한다. queue.batch 를 켠 저장소에서만 쓴다.
 넘긴 순서대로 네 개까지 첫 묶음으로 고르고 PR 마다 결과와 이유를 한 줄씩 낸다.
   BATCH-OK 첫 묶음, BATCH-NEXT 앞 묶음이 끝난 뒤, BATCH-ALONE 하나뿐이라 묶지 않음, BATCH-REJECT 묶을 수 없음, BATCH-OFF 저장소가 묶기를 막음
+도중에 꺼진 묶음은 상주 루프가 BATCH-LOST 로 알린다. \`orch queue merge --batch-resume <묶음 id>\` 로 이어 간다. PR 은 주지 않는다.
 머지는 주 checkout 에서 \`orch queue merge --batch <PR>...\` 로 한다. 같은 규칙으로 고른 PR 을 임시 브랜치에 합쳐 묶음 PR 하나를 열고, 그 CI 가 통과하면 함께 머지한다. 도중에 바뀐 PR 은 이유를 알리고 뺀다. CI 가 실패하면 아무 PR 도 머지하지 않는다. 묶음 PR 을 직접 머지하거나 닫지 않는다`,
   args: "PR... [--repo DIR]",
   options: [REPO],
@@ -221,6 +222,9 @@ export const LOCAL_WORK = /PR #(\d+) 의 로컬 워크트리에 .*?\(상태 ([0-
 const localWorkNext = (m: RegExpExecArray): string =>
   `worker 가 커밋해 push 하거나 변경을 되돌린다. 머지에서 빼도 되는 변경이면 코디네이터가 확인하고 \`orch queue merge ${m[1]} --allow-local '${m[1]}:${m[2]}:<이유>'\` 로 넘긴다`
 
+// 꺼진 묶음에 할 일. 알림의 할 일(notices.ts)도 쓴다
+export const resumeBatch = (id: string): string => `\`orch queue merge --batch-resume ${id}\` 로 이어 간다`
+
 // 머지 큐(`STOP`, `CONFLICT`, `SKIP`)와 래퍼의 출력. `QUEUE-HELD`, `QUEUE-CONFLICT`, `QUEUE-DONE` 은 읽는 코드가 줄 끝까지 맞추므로 붙이지 않는다
 export const MERGE_NEXT: NextRule[] = [
   [/^QUEUE-DUP /, "다시 걸지 않는다. 진행 중인 큐가 끝까지 맡는다. 다른 PR 은 이 PR 을 빼고 다시 건다"],
@@ -233,9 +237,13 @@ export const MERGE_NEXT: NextRule[] = [
   [/^STOP (\d+) GitHub API 한도로 /, (m) => `한도가 풀린 뒤 PR 상태를 \`gh pr view ${m[1]}\` 로 확인하고, 열려 있으면 그 PR 만 다시 건다`],
   [/^CONFLICT (\d+) /, (m) => `worker 가 base 를 합치게 하고(\`orch queue conflicts\`) 푼 뒤 \`orch queue merge ${m[1]}\``],
   [/^SKIP (\d+) 묶음의 앞 PR (\d+) /, (m) => `#${m[2]} 를 고친 뒤 원래 묶음에서 머지되지 않은 PR 을 모두 같은 순서로 주고 \`--chain\` 도 그 PR 들로 다시 주어 \`orch queue merge\` 를 건다`],
-  [/^BATCH-REJECT (\d+) 이미 묶음 /, "그 묶음이 끝나기를 기다린다"],
+  [/^BATCH-REJECT \d+ 이미 묶음 (\S+) /, (m) => `그 묶음이 끝나기를 기다린다. 처리하던 큐가 꺼졌으면 ${resumeBatch(m[1])}`],
   [/^(?:BATCH-REJECT|BATCH-ALONE) (\d+) /, (m) => `\`orch queue merge ${m[1]}\` 로 혼자 머지한다`],
   [/^STOP (\d+) 묶음 \S+ 에서 뺐다: (?:묶을 수 있는 PR 이 이것 하나라|#\d+.* 함께 검사한 묶음이|앞 묶음이 끝나지 못해)/, (m) => `\`orch queue merge ${m[1]}\` 로 혼자 머지한다`],
+  [/^STOP \d+ .*(?:묶음 (\S+) 의 기록을 남긴다|검사하지 않았다\(묶음 (\S+)\))/, (m) => resumeBatch(m[1] ?? m[2])],
+  [/^묶음 \S+ 은 다른 머지 큐\(pid \d+\)가 처리하고 있다/, "그 큐가 끝나기를 기다린다. 꺼지면 상주 루프가 BATCH-LOST 로 알린다"],
+  [/^이미 끝난 묶음이다: /, "이어 갈 일이 없다. 남은 정리는 다음 머지 큐가 한다. 묶음에서 빠진 PR 은 이유를 해결하고 `orch queue merge <PR>` 로 건다"],
+  [/^묶음 기록이 없다: /, "BATCH-LOST 알림이나 큐 로그의 BATCH-START 줄에서 id 를 확인한다. 정리까지 끝난 묶음의 기록은 지운다"],
   [/^STOP (\d+) .*?실패한 체크/, (m) => `\`orch ci log ${m[1]}\` 로 원인을 보고 고쳐 push 한 뒤 \`orch queue merge ${m[1]}\``],
   [/^STOP .*?미해결 리뷰 스레드/, "지적을 반영해 스레드를 해결한 뒤 그 PR 만 다시 건다"],
   [new RegExp(`^STOP .*?${LOCAL_WORK.source}`), localWorkNext],

@@ -9,7 +9,7 @@
 // 구성 PR 이 바뀌었거나 조건에 걸리면 그 PR 을 빼고, 기준 브랜치와 충돌하면 충돌한 PR 을 빼고 다시 묶는다(Regroup). 앞 CI 결과는 쓰지 않는다.
 // CI 나 합친 사본 검사가 실패하면 실패한 잡을 한 번 다시 돌리고, 그래도 실패하면 반으로 나눠 원인 PR 만 뺀다(batch-failure.ts).
 // 묶음 PR 을 만들거나 머지하지 못하면 나누지 않고 PR 을 모두 원래 상태로 남긴다.
-// 신호를 받으면 치우지 않고 기록을 그대로 둔 채 끝낸다. 머지를 요청한 뒤면 다음에 도는 머지 큐가 마저 한다(batch-after.ts).
+// 신호를 받으면 치우지 않고 기록을 그대로 둔 채 끝낸다. 머지를 요청한 뒤면 다음에 도는 머지 큐가 마저 하고(batch-after.ts), 그 전이면 `--batch-resume` 으로 이어 간다(batch-resume.ts).
 
 import { randomBytes } from "node:crypto"
 import { BATCH_MAX, pickBatch } from "../../core/batch.ts"
@@ -21,7 +21,6 @@ import { ConfigError, loadConfig } from "../../lib/config.ts"
 import { stopping } from "../../lib/proc.ts"
 import { BATCH_DISABLED } from "../../lib/queue/batch-entry.ts"
 import { createBatch, readBatch, readBatches, withBatchLock } from "../../lib/queue/batch-store.ts"
-import { keepFinish } from "../../lib/queue/finish-launch.ts"
 import { ownsQueueLock } from "../../lib/queue/queue-lock.ts"
 import { TURN_PHASES } from "../../lib/queue/queue-turn.ts"
 import { withVerificationLock } from "../../lib/verification/store.ts"
@@ -29,8 +28,9 @@ import { closeRecord, reopenMembers, retireMerged, settleMembers, type LiveMembe
 import { cleanPulls, retired } from "./batch-clean.ts"
 import { awaitRerun, batchFailed, handleCiFailure, recordNewPasses, type BatchTrouble } from "./batch-failure.ts"
 import { combine, openPull, pushBatch, type Made } from "./batch-make.ts"
-import { batchRules, emptyView, judgeMember, offLine, pickLine, type MemberView } from "./batch-pick.ts"
+import { batchRules, emptyView, judgeMember, offLine, pickLine, type BatchRules, type MemberView } from "./batch-pick.ts"
 import { editBatch, inPhase, memberOf, nowIso, readRecord, Regroup, removal, stays, thisOwner, withMember, withPull, type BatchRun } from "./batch-record.ts"
+import { keepFinishes, openedPull, resumeBatch } from "./batch-resume.ts"
 import { leave, reasonFor, removeConflict, removeMembers, tellRemoved } from "./batch-tell.ts"
 import { askReadiness, loadPr } from "./gate.ts"
 import { LimitWaits } from "./limit.ts"
@@ -53,7 +53,9 @@ export async function runBatch(stepContext: StepContext, state: StepState): Prom
   // 구성 PR 에도 묶음 PR 에도 앞 독립 검증을 이어 쓰지 않는다
   state.carryOver = false
   try {
-    const opened = await openBatch(stepContext, state)
+    const rules = await readRules(stepContext, state)
+    const { batchResume } = state.o
+    const opened = rules && (batchResume === undefined ? await openBatch(stepContext, state, rules) : await resumeBatch(stepContext, state, batchResume, rules))
     if (opened) await processBatch(stepContext, state, opened.run, opened.views)
     return { kind: "done", changes: {} }
   } catch (error) {
@@ -84,8 +86,8 @@ const newId = (): string => `${nowIso().slice(0, 19).replaceAll(/[-:]/g, "").rep
 
 const chunks = (prs: readonly number[]): number[][] => Array.from({ length: Math.ceil(prs.length / BATCH_MAX) }, (_, i) => prs.slice(i * BATCH_MAX, (i + 1) * BATCH_MAX))
 
-// 맡긴 PR 을 고르고 기록을 만든다. 묶을 PR 이 없으면 null 이다
-async function openBatch(stepContext: StepContext, state: StepState): Promise<{ run: BatchRun; views: Map<number, MemberView> } | null> {
+// 저장소가 묶기를 막으면 PR 을 모두 보류로 알리고 null 이다
+async function readRules(stepContext: StepContext, state: StepState): Promise<BatchRules | null> {
   const prs = state.o.items
   state.remaining = prs.map(Number)
   const settings = batchOf(loadConfig(state.repoDir))
@@ -96,7 +98,12 @@ async function openBatch(stepContext: StepContext, state: StepState): Promise<{ 
     for (const n of prs) leave(stepContext, state, n, `저장소가 묶어서 머지하기를 막는다: ${read.off.join("; ")}`)
     return null
   }
-  const { rules } = read
+  return read.rules
+}
+
+// 맡긴 PR 을 고르고 기록을 만든다. 묶을 PR 이 없으면 null 이다
+async function openBatch(stepContext: StepContext, state: StepState, rules: BatchRules): Promise<{ run: BatchRun; views: Map<number, MemberView> } | null> {
+  const prs = state.o.items
   const repository = `${rules.ref.host}/${rules.ref.slug}`.toLowerCase()
   const busy = busyMember(state, repository)
   const views = new Map<number, MemberView>()
@@ -180,7 +187,7 @@ async function judged(stepContext: StepContext, state: StepState, n: string, rul
 
 const removedCount = (batch: Batch): number => batch.members.filter((one) => one.removed).length
 
-// 검사 순서가 빌 때까지 묶음을 하나씩 처리한다. known 은 고를 때 읽은 값이고 첫 묶음을 만들 때만 쓴다
+// 검사 순서가 빌 때까지 묶음을 하나씩 처리한다. known 은 고를 때 읽은 값이고 첫 묶음을 만들 때만 쓴다. 검사하다 꺼진 묶음을 이어 갈 때만 첫 바퀴에 지금 묶음(current)이 있다
 async function processBatch(stepContext: StepContext, state: StepState, run: BatchRun, known: Map<number, MemberView>): Promise<void> {
   let views: Map<number, MemberView> | null = known
   // 빠진 PR 없이 이어서 다시 묶은 횟수. 기준 브랜치가 계속 움직여도 끝나게 한다
@@ -190,9 +197,9 @@ async function processBatch(stepContext: StepContext, state: StepState, run: Bat
       tellRemoved(stepContext, state, run.id, false)
       recordNewPasses(state, run)
       const batch = readRecord(run.repo, run.id)
-      const prs = batch.pending[0]
+      const prs = batch.current?.prs ?? batch.pending[0]
       if (!prs) break
-      state.remaining = batch.pending.flat()
+      state.remaining = [...(batch.current?.prs ?? []), ...batch.pending.flat()]
       state.pr = null
       state.batching = { pull: null, pr: prs[0] }
       turn(stepContext, state, TURN_PHASES.batch, prs[0])
@@ -271,16 +278,22 @@ function settleTrouble(state: StepState, run: BatchRun, error: unknown, quiet: n
 
 // 묶음 하나를 만들고 검사해 머지한다. 묶을 PR 이 남지 않았으면 그대로 돌아온다
 async function processGroup(stepContext: StepContext, state: StepState, run: BatchRun, prs: number[], known: Map<number, MemberView> | null): Promise<void> {
-  const group = await makeGroup(stepContext, state, run, prs, known)
+  const resumed = await reopenGroup(stepContext, state, run)
+  const group = resumed ?? (await makeGroup(stepContext, state, run, prs, known))
   if (!group) return
   const { views, made } = group
   const members = views.map((view) => view.pr)
-  const branch = pushBatch(state, run.id, members, made)
-  const n = String(await new LimitWaits(stepContext, state, String(members[0])).through("묶음 PR 을 열", (again) => openPull(state, run, views, branch, again)))
-  out(`BATCH-PR ${run.id} #${n} 로 PR ${members.join(" ")} 를 함께 검사한다`)
-  await extendFinishes(state, run)
+  let n = resumed?.n
+  if (n === undefined) {
+    const branch = pushBatch(state, run.id, members, made)
+    n = String(await new LimitWaits(stepContext, state, String(members[0])).through("묶음 PR 을 열", (again) => openPull(state, run, views, branch, again)))
+    out(`BATCH-PR ${run.id} #${n} 로 PR ${members.join(" ")} 를 함께 검사한다`)
+    await extendFinishes(run)
+  }
   state.batching = { pull: Number(n), pr: members[0] }
   state.readHeads.set(n, made.head)
+  // 꺼진 사이에 다시 돌린 잡이 있으면 그 새 시도가 끝나기 전에는 옛 실패로 보지 않는다. 다시 돌리지 않았으면 바로 돌아온다
+  await awaitRerun(stepContext, state, run)
   const live = await checkAndMerge(stepContext, state, run, n, views)
   await settleMembers(stepContext, state, run.id, live)
   retireMerged(state, run.id, run.rules.ref)
@@ -348,14 +361,27 @@ async function resumeCurrent(stepContext: StepContext, state: StepState, run: Ba
 }
 
 // 마무리가 머지를 기다리는 기한은 묶음을 바꿀 때마다 다시 잰다. 뒤 묶음에서 기다리는 PR 의 마무리도 함께 늘린다. 처음 띄운 마무리는 방금 시작했으므로 건드리지 않는다
-async function extendFinishes(state: StepState, run: BatchRun): Promise<void> {
+async function extendFinishes(run: BatchRun): Promise<void> {
+  if (readRecord(run.repo, run.id).past.length > 0) await keepFinishes(run.repo, run.id)
+}
+
+// 검사하다 꺼진 묶음 PR 을 그대로 이어 쓴다. 구성 PR 이나 묶음 PR 이 바뀌었으면 다시 묶게 한다. 이어 갈 묶음이 없으면 null 이다
+async function reopenGroup(stepContext: StepContext, state: StepState, run: BatchRun): Promise<(Group & { n: string }) | null> {
   const batch = readRecord(run.repo, run.id)
-  if (batch.past.length === 0) return
-  for (const { pr, finishArgs } of batch.members.filter((one) => stays(one) && one.finishSince !== null)) {
-    const failed = await keepFinish(run.repo, String(pr), finishArgs)
-    if (failed) out(`경고: ${pr} 마무리를 이어 가지 못했다: ${failed}. 머지된 뒤 직접 \`orch queue finish ${pr}\` 를 부른다`)
-    else editBatch(run.repo, run.id, (next) => withMember(next, pr, { finishSince: nowIso() }))
+  const { current } = batch
+  if (!current) return null
+  const views: MemberView[] = []
+  for (const pr of current.prs) {
+    const member = memberOf(batch, pr)
+    if (member.removed) continue
+    const view = await judged(stepContext, state, String(pr), run.rules, { expected: member.head, again: true })
+    if (await keeps(stepContext, state, run, view)) views.push(view)
   }
+  if (views.length < current.prs.length) throw new Regroup("꺼진 사이 구성 PR 이 빠졌다")
+  const n = await openedPull(stepContext, state, run, current)
+  out(`BATCH-PR ${run.id} #${n} 로 PR ${current.prs.join(" ")} 를 이어서 검사한다`)
+  const { head, tree, baseCommit } = current
+  return { views, made: { ok: true, head, tree, baseCommit }, n }
 }
 
 type Group = { views: MemberView[]; made: Extract<Made, { ok: true }> }

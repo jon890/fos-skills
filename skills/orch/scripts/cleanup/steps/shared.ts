@@ -353,9 +353,23 @@ export function keepMarkReason(reason: string): string {
   return reason ? `남김 표시 (${reason})` : "남김 표시"
 }
 
-export function dirty(path: string): boolean {
+// 커밋 안 된 변경을 읽은 결과. unread 는 git status 가 실패한 것이고, line 은 오류의 첫 줄이다
+export type DirtyState = { kind: "clean" } | { kind: "dirty" } | { kind: "unread"; line: string }
+
+function firstErrorLine(text: string): string {
+  return (
+    text
+      .split("\n")
+      .find((row) => row.trim() !== "")
+      ?.trim() || "오류 글이 없다"
+  )
+}
+
+// 커밋 안 된 변경. 상태를 읽지 못하면 변경이 있다고 하지 않고 오류의 첫 줄을 돌려준다
+export function dirty(path: string): DirtyState {
   const done = git(path, "status", "--porcelain")
-  return done.code !== 0 || done.out !== ""
+  if (done.code !== 0) return { kind: "unread", line: firstErrorLine(done.err) }
+  return { kind: done.out === "" ? "clean" : "dirty" }
 }
 
 export function under(child: string, parent: string): boolean {

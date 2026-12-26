@@ -63,7 +63,7 @@
 //     PR 이 「없음」 이면(조회 실패는 아니다. 이름만 같은 PR 은 없음과 같다) 아래가 모두 참일 때 치운다.
 //       - lib/worker/worker-state.ts 의 판정이 done 이다. 그 경로의 worker 행이 하나 이상이고 모두 끝났으며(completed, failed, canceled, 반납),
 //         브랜치에 origin/<기준> 보다 앞선 커밋이 없다. 살아 있는 터미널의 화면을 읽어 넘겨받은 터미널이나 작업 중인 화면이 있으면 아니다
-//       - 커밋 안 된 변경이 없다
+//       - 커밋 안 된 변경이 없다. 상태를 읽지 못하면 변경이 있다고 하지 않고 그 이유를 낸다
 //       - 브랜치가 쓰는 원격 브랜치(upstream, `branch.<b>.merge`, 로컬 이름)가 있으면 그것도 앞선 커밋이 없다
 //     원격 브랜치도 위 조건을 채웠을 때만 지운다(원격 브랜치 삭제의 끝점 확인은 그대로다).
 //     하나라도 아니면 남기고 `남김 <경로>: PR 없음, upstream 이 남아 있다. 치우지 않는 이유: <이유>` 를 낸다.
@@ -155,7 +155,8 @@
 //       - HEAD reflog 에 나온 커밋이 모두 로컬 브랜치나 원격 추적 브랜치에 있다. 워크트리에서 커밋하고 다른 커밋으로 옮겼으면
 //         reflog 만 그 커밋을 가리키고, 워크트리와 함께 사라진다. 처음 만든 커밋은 보지 않는다
 //       - 안쪽에 다른 워크트리가 없다
-//       - 6시간 전에 지우거나 HEAD 가 옮겨졌으면 git 이 추적하는 파일에 변경이 없고, 멈춘 rebase, git am, merge 가 없다
+//       - 6시간 전에 지우거나 HEAD 가 옮겨졌으면 git 이 추적하는 파일에 변경이 없고, 멈춘 rebase, git am, merge 가 없다.
+//         변경을 읽지 못하면 그 이유를 내고 남긴다
 //     같은 경로에 이 정리가 읽은 worker 행이나 띄우기 기록이 있으면 낡은 기록으로 보고 보통 판정을 따른다.
 //     그 밖의 커밋 안 된 변경, 추적하지 않는 파일, 무시된 설정 파일은 막지 않는다. 검증은 의존성 설치와 빌드 산출물을 남기는 것이 보통이고 코드를 고치지 않는다.
 //     출력은 `검증 워크트리를 지울 것 <경로> (기록 <이름>)`, `검증 워크트리 삭제 …`, `남김 검증 워크트리 <경로> (기록 <이름>): <이유>` 다.
@@ -567,7 +568,9 @@ function sweepRecordedVerify(s: Sweep, path: string, record: VerifyRecord): void
   )
   if (inner) return keep(`안에 다른 워크트리가 있다(${inner})`)
   if (early || head.moved) {
-    if (trackedChanges(path)) return keep("git 이 추적하는 파일에 변경이 있다")
+    const changes = trackedChanges(path)
+    if (changes.kind === "unread") return keep(`git 이 추적하는 파일의 변경을 읽지 못했다 (${changes.line})`)
+    if (changes.kind === "dirty") return keep("git 이 추적하는 파일에 변경이 있다")
     const stopped = stoppedWork(path)
     if (stopped) return keep(stopped)
   }
@@ -717,7 +720,9 @@ function noPrBlocker(s: Sweep, branch: string, path: string, mine: WorkerRow[], 
   const screens = readScreens(screenHandles(mine, own, new Set(terminalsAt(terminals, path))))
   const verdict = judge({ rows: mine, pr: "none", ahead: local < 0 ? null : local, screens, own })
   if (verdict.state !== "done") return verdict.reason
-  if (dirty(path)) return "커밋 안 된 변경"
+  const changes = dirty(path)
+  if (changes.kind === "dirty") return "커밋 안 된 변경"
+  if (changes.kind === "unread") return `커밋 안 된 변경을 읽지 못했다 (${changes.line})`
   for (const [name, exact] of prCandidates(repo, branch)) {
     const ref = `refs/remotes/origin/${name}`
     if (!exact || git(repo, "rev-parse", "--verify", "-q", ref).code !== 0) continue
