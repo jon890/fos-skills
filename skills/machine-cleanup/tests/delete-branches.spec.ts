@@ -218,6 +218,47 @@ describe("--apply", () => {
     assert.ok(repo.has("feature"))
   })
 
+  test("같은 이름의 태그가 조사 때 커밋을 가리켜도 끝 커밋이 바뀐 브랜치는 지우지 않는다", () => {
+    const { box, repo, a, b, br, run, row } = setup()
+    // git 은 짧은 이름을 브랜치보다 태그로 먼저 읽는다
+    repo.git("update-ref", "refs/tags/merged", b)
+    repo.git("update-ref", "refs/tags/feature", a)
+    const moved = run([br("merged", b, D), br("feature", a, PRM)], ["--only", "merged", "pr-merged", "--apply"])
+    assert.ok(moved.stdout.includes(`${row("유지", "merged", `tip 불일치(조사 ${b.slice(0, 8)}, 지금 ${a.slice(0, 8)})`)}\n`), moved.stdout)
+    assert.ok(moved.stdout.includes(`${row("유지", "feature", `tip 불일치(조사 ${a.slice(0, 8)}, 지금 ${b.slice(0, 8)})`)}\n`), moved.stdout)
+    assert.ok(repo.has("merged") && repo.has("feature"))
+
+    // -d 가 거절되는 사이에 옮겨 간 브랜치도 같다
+    repo.git("update-ref", "refs/tags/feature", b)
+    refuseBranch(box, {
+      "-d": () => {
+        repo.git("update-ref", "refs/heads/feature", a)
+        return { code: 1, stderr: "error: the branch 'feature' is not fully merged\n" }
+      },
+    })
+    const late = run([br("feature", b, D)], ["--apply"])
+    assert.ok(late.stdout.includes("[유지]"), late.stdout)
+    assert.ok(repo.has("feature"))
+  })
+
+  test("같은 이름의 태그가 기준에 포함돼도 브랜치가 포함되지 않았으면 -D 로 지우지 않는다", () => {
+    const { repo, a, b, br, run } = setup()
+    repo.git("update-ref", "refs/remotes/origin/main", a)
+    repo.git("update-ref", "refs/tags/feature", a)
+    const done = run([br("feature", b, D)], ["--apply"])
+    assert.ok(done.stdout.includes("[유지]"), done.stdout)
+    assert.ok(repo.has("feature"))
+  })
+
+  test("-d 가 거절된 뒤 기준 브랜치를 읽지 못하면 포함된 것으로 보지 않고 남긴다", () => {
+    const { repo, b, br, run } = setup()
+    // 조사 뒤 원격의 기준 브랜치 이름이 바뀌어 추적 참조가 사라졌다
+    repo.git("update-ref", "-d", "refs/remotes/origin/main")
+    const done = run([br("feature", b, D)], ["--apply"])
+    assert.ok(done.stdout.includes("[유지]"), done.stdout)
+    assert.ok(repo.has("feature"))
+  })
+
   test("-d 가 거절된 뒤 -D 도 실패하면 삭제가 아니라 실패로 알린다", () => {
     const { box, repo, b, br, run, row } = setup()
     refuseBranch(box, {
