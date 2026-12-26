@@ -26,6 +26,8 @@
 //     이 Run 의 worker 행이 없는 경로는 띄우기 기록이 있는 브랜치 워크트리만 다시 본다. 모든 Run 에서 경로나 기록의
 //     dispatch 를 쓰는 worker 를 확인하고, PR 이 MERGED 이거나 origin/<기준> 에 들어간 브랜치만 대상으로 삼는다.
 //     변경, 터미널, 프로세스, 실행 중인 Docker 컨테이너가 있거나 조회에 실패하면 남긴다. 프로세스를 끄지 않는다.
+//     Docker 실행 파일이 없거나 데몬이 꺼져 컨테이너 목록을 읽지 못하면 compose 파일이 있는 워크트리만 남긴다.
+//     compose 파일이 있는지도 읽지 못하면 남긴다. 없으면 Docker 를 쓰지 않는 컴퓨터에서도 정리하게 컨테이너가 없다고 본다.
 //     띄우기 기록이 없어 남긴 경로도 머지 PR 에 마무리 표시가 없으면 FINISH-MISSING 을 낸다.
 //     worker 상태는 lib/worker/worker-state.ts 의 판정이 정한다. 그 경로의 이 Run worker 행 가운데 살아 있는 dispatch 가 있으면
 //     터미널 소유 확인과 PR 조회(gh) 앞에서 건너뛴다. 워크트리가 많을 때 그 조회가 루프의 제한 시간을 다 썼다.
@@ -286,6 +288,7 @@ import { basename, join } from "node:path"
 import { closeForClosedPr, closeTerminals, externalLaunched, foreignAt, foreignHandles, launchedOwn, liveTerminals, releaseDispatches, takenOverOwn, terminalsAt, workersAt } from "./terminals.ts"
 import { branchTip, deleteRemote, ensureCommit, merged, openHeadReason, openHeadsNow, ownPr, prCandidates, protectedReason, remotePlan, unpushed } from "./prs.ts"
 import type { RemotePlan } from "./prs.ts"
+import { hasCompose } from "./orphan-collect.ts"
 import { deleteSpecFiles, liveSpecsAllRuns, specsKept, trashLaunchedSpecs, unsuccessfulKept } from "./specs.ts"
 import { deleteBranch } from "../../lib/cleanup/delete-branch.ts"
 import { finishStarted } from "../../lib/queue/finish-marks.ts"
@@ -724,6 +727,15 @@ function noPrBlocker(s: Sweep, branch: string, path: string, mine: WorkerRow[], 
   return null
 }
 
+// Docker 컨테이너 목록을 읽지 못했을 때 남기는 이유. compose 파일이 없으면 null 이다
+function unreadDockerReason(path: string): string | null {
+  try {
+    return hasCompose(path) ? "compose 파일이 있는데 Docker 컨테이너 목록을 읽지 못했다" : null
+  } catch (e) {
+    return `Docker 컨테이너 목록을 읽지 못했고 compose 파일이 있는지도 확인하지 못했다 (${(e as Error).message.split("\n")[0]})`
+  }
+}
+
 // 끊긴 worker 로 남기는 이유. 줄 문구는 스펙 REQ1 이 정했다
 function heldReason(held: Held): string {
   if (held.kind === "lost") return `끊긴 worker ${held.dispatch}, 다시 띄우거나 직접 정리한다`
@@ -1013,8 +1025,11 @@ async function sweepWorktree(s: Sweep, path: string, branch: string, listed: Ter
       if (!(e instanceof ConfigError)) throw e
       own = []
     }
-    const reason = dockerWorktreeBlocker(target, log, own, undefined, { sharedProjects: shared })
+    // dockerWorktreeBlocker 는 목록을 읽지 못했을 때만 log 를 부른다. 그 줄은 컨테이너가 없다고 보고 지울 때만 낸다
+    const unread: string[] = []
+    const reason = dockerWorktreeBlocker(target, (line) => unread.push(line), own, undefined, { sharedProjects: shared }) ?? (unread.length ? unreadDockerReason(path) : null)
     if (reason) return keep(reason, `남김 ${path}: ${reason}`)
+    for (const line of unread) log(line)
   }
   const alive = new Set(terminals.map((t) => t.handle ?? null))
   // PR 이 MERGED 면 끝난 worker 의 세션 터미널이 남아 있어도 살아 있다고 보지 않는다. 아래에서 그 터미널을 닫는다.

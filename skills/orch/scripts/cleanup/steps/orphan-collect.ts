@@ -122,10 +122,12 @@ function psRows(): Map<string, [string, string]> | null {
 
 const COMPOSE = /(^|\/)(docker-)?compose(\.[\w-]+)?\.ya?ml$/
 
-function hasCompose(path: string): boolean {
-  const tracked = git(path, "ls-files")
+// 추적 파일이나 맨 위 폴더에 compose 파일이 있는지. 추적 파일 목록을 읽지 못하면 던진다
+export function hasCompose(path: string): boolean {
+  // -z 가 없으면 한글 경로가 따옴표로 감싸여 나와 이름이 맞지 않는다
+  const tracked = git(path, "ls-files", "-z")
   if (tracked.code !== 0) throw new Error("추적 파일 목록을 읽지 못했다")
-  const names = [...lines(tracked.out), ...readdirSync(path)]
+  const names = [...tracked.out.split("\0"), ...readdirSync(path)]
   return names.some((name) => COMPOSE.test(name))
 }
 
