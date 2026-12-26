@@ -8,6 +8,7 @@
 // 구현에 쓰였는가(implementer): 그 터미널이나 워크트리의 띄우기 기록 가운데 하나가 대상 브랜치이거나, 그 워크트리나 작업 폴더가 지금 그 브랜치를 열고 있다.
 
 import { readdirSync, readFileSync } from "node:fs"
+import { isObject } from "../../core/json.ts"
 import type { VerificationCaller } from "../../core/verification.ts"
 import type { Assignee } from "../../core/verifications.schema.ts"
 import { registeredRuns } from "../coordinator/loop.ts"
@@ -94,8 +95,12 @@ function bypassedMain(repo: string, run: string): string | null {
   }
   for (const name of names.filter((one) => one.endsWith(".json"))) {
     try {
-      const row = parseNotMain(JSON.parse(textOf(receiptFile(repo, name)) ?? ""))
-      if (row?.caller_run === run && row.command.startsWith("worker ")) return `이 터미널의 Run(${run})이 메인을 우회해 worker 를 다룬 적이 있어 메인이 맡는다`
+      const saved: unknown = JSON.parse(textOf(receiptFile(repo, name)) ?? "")
+      // 메인에게 알리지 못한 우회(notified: false)는 명령을 실행하지 않았다. parseNotMain 이 이것도 null 로 답하므로 나머지 형식만 본다
+      const stopped = isObject(saved) && saved.notified === false
+      const row = parseNotMain(stopped ? { ...saved, notified: true } : saved)
+      if (!row) throw new Error("우회 기록의 형식이 틀렸다")
+      if (!stopped && row.caller_run === run && row.command.startsWith("worker ")) return `이 터미널의 Run(${run})이 메인을 우회해 worker 를 다룬 적이 있어 메인이 맡는다`
     } catch {
       return `우회 기록 not-main/${name} 을 읽지 못해 메인을 우회한 적이 있는지 확인하지 못했다`
     }

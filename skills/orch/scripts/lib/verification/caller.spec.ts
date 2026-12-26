@@ -156,8 +156,17 @@ describe("메인이 끊긴 저장소에 worker 를 띄운 Run", () => {
     }
     put(JSON.stringify(receipt))
     await refused(w, "term_x", /메인을 우회해 worker 를 다룬 적이 있어 메인이 맡는다/)
-    put("{")
-    await refused(w, "term_x", /우회 기록 not-main\/one\.json 을 읽지 못해/)
+    for (const text of [
+      "{",
+      "[]",
+      "{}",
+      JSON.stringify({ ...receipt, caller_run: 1 }),
+      JSON.stringify({ ...receipt, notified: "아니오" }),
+      JSON.stringify({ ...receipt, main_run: null, notified: false }),
+    ]) {
+      put(text)
+      await refused(w, "term_x", /우회 기록 not-main\/one\.json 을 읽지 못해/)
+    }
     const unread = launchedByOther(t)
     writeFileSync(join(unread.orch, "state", "launched-workers", "not-main"), "폴더가 아니다")
     await refused(unread, "term_x", /우회 기록 폴더 not-main 을 읽지 못해/)
