@@ -1136,7 +1136,7 @@ describe("handoff-cleanup", () => {
 
   test("--repo 를 주지 않으면 지금 폴더의 저장소를 본다", async () => {
     make(".orch/queue/q.out", "QUEUE-DONE\n", 4)
-    const r = await runScript(["--trash", trash])
+    const r = await runScript(["--board", "board.json", "--trash", trash])
     assert.match(r.stdout, /후보 \.orch\/queue\/q\.out/, r.stderr)
   })
 
