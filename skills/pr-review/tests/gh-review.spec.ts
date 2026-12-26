@@ -25,10 +25,10 @@ const ENV_KEYS = ["GH_HOST", "DRY_RUN"]
 const NOTICE = "🤖 이 리뷰는 AI 가 작성했습니다."
 const HUMAN_NOTICE = "🤖 이 리뷰는 AI 가 작성했고, 등록 전에 사람이 확인했습니다."
 
-// gh 규칙: 인자가 match 의 낱말을 모두 가진 첫 규칙의 stdout 과 종료 코드를 낸다
-type Rule = { match: string[]; stdout?: string; code?: number }
+// gh 규칙: 인자가 match 의 낱말을 모두 가진 첫 규칙의 stdout 과 종료 코드를 낸다. code 가 null 이면 gh 가 신호로 끝난 것이다
+type Rule = { match: string[]; stdout?: string; code?: number | null }
 type Call = { argv: string[]; input: string | null; ghHost: string | null }
-type Spawned = { status: number; stdout: string; stderr: string }
+type Spawned = { status: number | null; stdout: string; stderr: string }
 
 function setup(t: TestContext, opts: { origin?: string | null } = {}) {
   const root = tempDir("pr-review-", t)
@@ -56,7 +56,7 @@ function setup(t: TestContext, opts: { origin?: string | null } = {}) {
     ghCalls.push({ argv, input: at >= 0 ? readFileSync(argv[at + 1], "utf8") : null, ghHost: env?.GH_HOST ?? null })
     const line = argv.join(" ")
     const rule = rules.find((r) => r.match.every((m) => line.includes(m))) ?? { stdout: "", code: 0 }
-    return { status: rule.code ?? 0, stdout: rule.stdout ?? "", stderr: "" }
+    return { status: rule.code === undefined ? 0 : rule.code, stdout: rule.stdout ?? "", stderr: "" }
   }
   const git = (argv: string[]): Spawned => {
     const line = argv.join(" ")
@@ -335,6 +335,10 @@ describe("gh-review-post", () => {
       ["봇 재트리거 토큰", (s) => ["o/r", "5", "a.ts", "1", s.write("b.md", `${REVIEW}@claude 봐줘\n`), "낱말A"], /봇 재트리거 토큰/],
       ["대소문자가 다른 봇 재트리거 토큰", (s) => ["o/r", "5", "a.ts", "1", s.write("b.md", `${REVIEW}@Claude 봐줘\n`), "낱말A"], /봇 재트리거 토큰/],
       ["요약 첫 줄", (s) => ["--summary", "o/r", "5", s.write("b.md", REVIEW), "낱말A"], /요약 첫 줄이 '## 코드 리뷰' 로 시작하지 않습니다/],
+      ["핵심 낱말 중 하나만 있음", (s) => ["o/r", "5", "a.ts", "1", s.write("b.md", REVIEW), "낱말A", "없는낱말"], /본문에 '없는낱말' 가 없습니다/],
+      ["빈 PR 번호", (s) => ["--summary", "o/r", "", s.write("b.md", SUMMARY), "낱말S"], /PR 번호/],
+      ["요약 모드에 준 인라인", (s) => ["--summary", "o/r", "5", s.write("b.md", SUMMARY), "낱말S", "--", `a.ts:3:${s.write("i.md", REVIEW)}`], /본문에 '--' 가 없습니다/],
+      ["묶음의 요약 첫 줄", (s) => ["--batch", "o/r", "5", s.write("b.md", REVIEW), "낱말A", "--", `a.ts:3:${s.write("i.md", REVIEW)}`], /요약 첫 줄이 '## 코드 리뷰' 로 시작하지 않습니다/],
       ["묶음에 인라인 없음", (s) => ["--batch", "o/r", "5", s.write("b.md", SUMMARY), "낱말S"], /묶음 모드는 '--' 뒤에/],
       ["묶음 줄 번호", (s) => ["--batch", "o/r", "5", s.write("b.md", SUMMARY), "낱말S", "--", `a.ts:x:${s.write("i.md", REVIEW)}`], /줄 번호를 읽지 못했습니다/],
       ["묶음 인라인 등급", (s) => ["--batch", "o/r", "5", s.write("b.md", SUMMARY), "낱말S", "--", `a.ts:3:${s.write("i.md", "글\n")}`], /첫 줄이 색 원과 등급/],
@@ -480,6 +484,47 @@ describe("gh-review-post", () => {
     assert.equal(done.stderr, "경고: 인라인 1건을 등록했지만 줄에 붙은 것은 0건입니다. 줄이 diff 에 없을 수 있습니다.\n")
   })
 
+  test("묶음 인라인 가운데 일부만 줄에 붙었으면 1 과 경고", (t) => {
+    const s = setup(t)
+    const body = s.write("body.md", REVIEW)
+    s.setRules([
+      { match: ["reviews", "POST"], stdout: posted() },
+      { match: ["--jq"], stdout: verifyLine },
+    ])
+    const done = post(s, ["--batch", "o/r", "5", s.write("s.md", SUMMARY), "낱말S", "--", `a/b.ts:12:${body}`, `c.ts:4:${body}`])
+    assert.equal(done.code, 1)
+    assert.match(done.stderr, /인라인 2건을 등록했지만 줄에 붙은 것은 1건/)
+  })
+
+  test("등록 확인은 이번 리뷰의 댓글 가운데 줄에 붙은 것만 센다", (t) => {
+    const s = setup(t)
+    s.setRules([
+      { match: ["reviews", "POST"], stdout: posted() },
+      { match: ["--jq"], stdout: verifyLine },
+    ])
+    assert.equal(post(s, ["o/r", "5", "a/b.ts", "12", s.write("body.md", REVIEW), "낱말A"]).code, 0)
+    assert.match(s.calls().at(-1)!.argv.at(-1)!, /select\(\.pull_request_review_id == 77 and \.line != null\)/)
+  })
+
+  test("등록하던 gh 가 신호로 끊기면 등록했다고 하지 않고 1", (t) => {
+    const s = setup(t)
+    s.setRules([{ match: ["reviews", "POST"], code: null }])
+    const done = post(s, ["--summary", "o/r", "5", s.write("s.md", SUMMARY), "낱말S"])
+    assert.equal(done.code, 1)
+    assert.doesNotMatch(done.stdout, /등록 완료/)
+  })
+
+  test("다른 저장소에서 등록해도 origin 이 아니라 대상 저장소가 있는 호스트에 올린다", (t) => {
+    const s = setup(t, { origin: "git@wrong.example:other/repo.git" })
+    s.setRules([
+      { match: ["auth", "status"], stdout: "ghe.example.com\n" },
+      { match: ["reviews", "POST"], stdout: posted() },
+    ])
+    const done = post(s, ["--summary", "o/r", "5", s.write("s.md", SUMMARY), "낱말S"])
+    assert.equal(done.code, 0, done.stderr)
+    assert.equal(s.calls().find((call) => call.input !== null)!.ghHost, "ghe.example.com")
+  })
+
   describe("--reviewed-commit", () => {
     const REVIEWED = "a".repeat(40)
     const PUSHED = "b".repeat(40)
@@ -518,6 +563,19 @@ describe("gh-review-post", () => {
       assert.deepEqual(
         payloads.map((payload) => payload.commit_id),
         [REVIEWED, REVIEWED, REVIEWED],
+      )
+    })
+
+    test("세 모드 모두 조회와 등록을 지정한 PR 에만 요청한다", (t) => {
+      const s = setup(t)
+      s.setRules([headRule(REVIEWED), { match: ["reviews", "POST"], stdout: posted() }, { match: ["--paginate", "--jq"], stdout: verifyLine }])
+      for (const args of modes(s)) assert.equal(post(s, ["--reviewed-commit", REVIEWED, ...args]).code, 0)
+      const paths = s.calls().map((call) => call.argv.find((arg) => arg.startsWith("repos/"))!)
+      for (const path of paths) assert.match(path, /^repos\/o\/r\/pulls\/5(\/|$)/)
+      const writes = s.calls().filter((call) => call.input !== null)
+      assert.deepEqual(
+        writes.map((call) => call.argv[1]),
+        Array(3).fill("repos/o/r/pulls/5/reviews"),
       )
     })
 
@@ -640,6 +698,23 @@ describe("gh-review-post", () => {
       assert.ok(!s.calls().some((call) => call.argv.includes("PATCH")))
     })
   }
+
+  test("수정 모드는 댓글의 PR 번호와 내가 썼는지를 GitHub 에 묻는다", (t) => {
+    const s = setup(t)
+    assert.equal(post(s, ["--edit", "o/r", "5", "9", s.write("b.md", REVIEW), "낱말A"], { DRY_RUN: "1" }).code, 0)
+    const query = s
+      .calls()
+      .find((call) => call.argv.includes("graphql"))!
+      .argv.find((arg) => arg.startsWith("query="))!
+    for (const field of [/\bviewerDidAuthor\b/, /pullRequest \{ number \}/]) assert.match(query, field)
+  })
+
+  test("수정 모드는 지정한 저장소의 그 댓글만 읽고 고친다", (t) => {
+    const s = setup(t)
+    assert.equal(post(s, ["--edit", "o/r", "5", "9", s.write("b.md", REVIEW), "낱말A"]).code, 0)
+    const paths = s.calls().flatMap((call) => call.argv.filter((arg) => arg.startsWith("repos/")))
+    assert.deepEqual(paths, ["repos/o/r/pulls/comments/9", "repos/o/r/pulls/comments/9"])
+  })
 
   test("답글 등록은 본문 파일을 -F 로 보낸다", (t) => {
     const s = setup(t)
