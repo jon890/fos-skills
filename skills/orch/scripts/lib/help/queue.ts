@@ -25,41 +25,42 @@ export const QUEUE_GUIDE = `준비됨을 받은 뒤 머지 전 확인
 export const MERGE: HelpDoc = {
   command: "orch queue merge",
   purpose:
-    "PR 을 순서대로 머지하고 PR 마다 머지 뒤 마무리(queue finish)를 함께 건다. 오래 걸리니 Bash 의 run_in_background 로 건다(&, nohup 금지). 머지할 순서대로 주고, 앞 PR 에 기대는 PR 은 --chain 으로 묶는다. 작은 PR 도 gh pr merge 대신 이것으로 머지한다. 명령줄에 없는 큐 옵션은 설정 queue 절에서 채운다. 빠진 PR 만 다시 걸어도 마무리는 겹쳐 돌지 않는다. PR 하나는 도는 큐가 먼저 머지할 수 있다(JOIN-MERGED). API-WAIT, JOIN-DECLINED, QUEUE-WAIT 는 기다리는 중이니 끄거나 다시 걸지 않는다.",
+    "PR 을 순서대로 머지하고 PR 마다 머지 뒤 마무리(queue finish)를 함께 건다. 오래 걸리니 Bash 의 run_in_background 로 건다(&, nohup 금지). 머지할 순서대로 주고, 앞 PR 에 기대는 PR 은 --chain 으로 묶는다. 작은 PR 도 gh pr merge 대신 쓴다. 안 준 큐 옵션은 설정 queue 절에서 채운다. 빠진 PR 만 다시 걸어도 마무리는 겹쳐 돌지 않는다. PR 하나는 도는 큐가 먼저 머지할 수 있다(JOIN-MERGED). API-WAIT, JOIN-DECLINED, QUEUE-WAIT 는 기다리는 중이니 끄거나 다시 걸지 않는다.",
   args: "[옵션] PR[!|~][:머지 전 명령]...",
   options: [
     ["PR! PR~", "남은 일이 없다고 알 때만 !(마지막 PR), 뒤 작업이 남았으면 ~(중간 PR). 없으면 마무리가 판정한다"],
-    ["--run", "worker 를 찾고 정리를 한정할 Run(기본 코디네이터 Run)"],
-    ["--no-finish", "마무리 없이 머지만 한다"],
+    ["--run", "worker 를 찾고 정리할 Run(기본 코디네이터 Run)"],
+    ["--no-finish", "마무리 없이 머지만"],
     ["--board-item", "PR=ID. 판정과 상관없이 done 으로 바꿀 보드 항목"],
     ["--finish-config", "마무리와 큐 설정 파일"],
     ["--finish-arg", "마무리에 더 넘길 인자(--finish-arg=--x)"],
     ["--finish-log-dir", "마무리 출력 폴더(기본 <orch>/queue)"],
-    ["--join", "도는 큐(pid)에 PR 하나를 넘긴다. 상주 루프용"],
-    ["--join-head", "--join 의 PR HEAD SHA. --run 도 필요"],
+    ["--join, --join-head", "루프용. 도는 큐(pid)에 PR 과 HEAD SHA 를 넘긴다"],
+    ["--batch", "PR 을 묶어 머지(`orch queue batch-check --help`)"],
     NOT_MAIN,
-    ["(그 밖)", "`orch queue run` 의 옵션을 모두 받는다"],
+    ["(그 밖)", "`orch queue run` 의 모든 옵션"],
   ],
-  exit: "0 모두 머지, 1 보류나 충돌, 큐를 걸지 못함, 2 사용법 오류, 3 머지 뒤 핸들러 실패, 4 다른 큐가 맡음(다시 걸지 않는다), 129, 130, 143 신호(표는 queue run)",
+  exit: "0 모두 머지, 1 보류나 충돌, 큐를 걸지 못함, 2 사용법 오류, 3 머지 뒤 핸들러 실패, 4 다른 큐가 맡음(다시 걸지 않는다), 129, 130, 143 신호(queue run)",
 }
 
 export const RUN: HelpDoc = {
   command: "orch queue run",
   purpose:
-    "PR 을 순서대로 머지한다. 마무리는 걸지 않는다(보통은 `orch queue merge`). 조건에 못 미친 PR 은 빼고 다음으로 간다. 건 뒤 새 커밋이 올라온 PR 도 머지하지 않고 뺀다. 그 커밋을 읽고 다시 건다. GitHub API 한도에 걸리면 빼지 않고 API-WAIT 줄의 시각까지 기다린 뒤 그 PR 을 처음부터 다시 판정한다(before-merge 와 머지 전 명령도 다시 돈다). 3번 기다려도 거절되면 뺀다.",
+    "마무리 없이 PR 을 순서대로 머지한다(보통은 `orch queue merge`). 조건에 못 미친 PR 은 빼고 다음으로 간다. 건 뒤 새 커밋이 올라온 PR 도 뺀다. 그 커밋을 읽고 다시 건다. GitHub API 한도에 걸리면 빼지 않고 API-WAIT 줄의 시각까지 기다린 뒤 그 PR 을 처음부터 다시 판정한다(before-merge 와 머지 전 명령도 다시 돈다). 3번 기다려도 거절되면 뺀다.",
   args: "[옵션] PR[:머지 전 명령]...",
   options: [
     ["--repo", "저장소 경로(기본 .)"],
     ["--method", "merge(기본), squash, rebase"],
     ["--required, --required-check", "필수 체크. 뒤의 것은 쉼표가 든 이름 하나. 기본은 저장소 규칙"],
-    ["--allow-fail, --allow-fail-check", "실패를 허용할 비필수 체크. 코드와 무관한 실패이고 그 체크가 하던 일을 다른 방법으로 끝냈을 때만 쓴다. 실패한 이유와 대신한 검증을 사용자에게 먼저 알린다"],
+    ["--allow-fail, --allow-fail-check", "실패를 허용할 비필수 체크. 코드와 무관한 실패이고 그 체크가 하던 일을 다른 방법으로 끝냈을 때만. 실패한 이유와 대신한 검증을 사용자에게 먼저 알린다"],
     ["--require-up-to-date", "base 를 합치고 CI 를 다시 기다린 뒤 머지"],
     ["--up-to-date-when", "always(기본), overlap(단위가 겹칠 때만)"],
     ["--shared-paths, --shared-group, --unit-prefix, --unit-group", "overlap 의 겹침 규칙. `orch queue overlap --help`"],
     ["--chain", "101,102. 앞 PR 이 머지돼야 뒤 PR 을 머지"],
+    ["--batch, --batch-resume", "묶어 머지, 이어 가기(아직 거절)"],
     ["--stop-on-hold, --continue-on-hold", "첫 보류에서 멈춤, 다음 PR 로(기본)"],
     ["--check-timeout, --missing-timeout, --review-timeout", "분. 기본 60, 5, 20"],
-    ["--poll-min-sec, --poll-max-sec, --ci-expected-sec", "확인 간격 초. 기본 60, 300, 없음. 남은 체크가 2개 이하면 20초마다 REST 로 본다"],
+    ["--poll-min-sec, --poll-max-sec, --ci-expected-sec", "확인 간격 초. 기본 60, 300, 없음"],
     ["--review-cap-ack", "이유. 재리뷰 상한을 건너뜀. 사람이 판단했을 때만"],
     ["--declined-bot", "PR:지적ID:RunID:질문ID. 반영하지 않기로 한 지적. `orch queue gate --help`"],
     ["--allow-local", "PR:상태값:이유. 막힌 로컬 변경을 넘김. worker 는 못 씀. 보통은 그 worker 의 push 를 기다린다. 워크트리의 diff 나 worker 에게 버려도 된다고 확인했을 때만 쓴다"],
@@ -128,7 +129,8 @@ export const BATCH_CHECK: HelpDoc = {
   command: "orch queue batch-check",
   purpose: `여러 PR 을 한 번의 CI 로 묶어 머지할 수 있는지 미리 본다. 읽기만 한다. queue.batch 를 켠 저장소에서만 쓴다.
 넘긴 순서대로 네 개까지 첫 묶음으로 고르고 PR 마다 결과와 이유를 한 줄씩 낸다.
-  BATCH-OK 첫 묶음, BATCH-NEXT 앞 묶음이 끝난 뒤, BATCH-ALONE 하나뿐이라 묶지 않음, BATCH-REJECT 묶을 수 없음, BATCH-OFF 저장소가 묶기를 막음`,
+  BATCH-OK 첫 묶음, BATCH-NEXT 앞 묶음이 끝난 뒤, BATCH-ALONE 하나뿐이라 묶지 않음, BATCH-REJECT 묶을 수 없음, BATCH-OFF 저장소가 묶기를 막음
+머지는 주 checkout 에서 \`orch queue merge --batch <PR>...\` 로 한다. 같은 규칙으로 고른 PR 을 임시 브랜치에 합쳐 묶음 PR 하나를 열고, 그 CI 가 통과하면 함께 머지한다. 도중에 바뀐 PR 은 이유를 알리고 뺀다. CI 가 실패하면 아무 PR 도 머지하지 않는다. 묶음 PR 을 직접 머지하거나 닫지 않는다`,
   args: "PR... [--repo DIR]",
   options: [REPO],
   exit: "0 모두 묶을 수 있음, 1 묶지 못하는 PR 이나 저장소, 2 사용법이나 설정 오류(꺼짐 포함), 3 GitHub 연결 실패나 API 한도(다시 실행)",
@@ -231,6 +233,9 @@ export const MERGE_NEXT: NextRule[] = [
   [/^STOP (\d+) GitHub API 한도로 /, (m) => `한도가 풀린 뒤 PR 상태를 \`gh pr view ${m[1]}\` 로 확인하고, 열려 있으면 그 PR 만 다시 건다`],
   [/^CONFLICT (\d+) /, (m) => `worker 가 base 를 합치게 하고(\`orch queue conflicts\`) 푼 뒤 \`orch queue merge ${m[1]}\``],
   [/^SKIP (\d+) 묶음의 앞 PR (\d+) /, (m) => `#${m[2]} 를 고친 뒤 원래 묶음에서 머지되지 않은 PR 을 모두 같은 순서로 주고 \`--chain\` 도 그 PR 들로 다시 주어 \`orch queue merge\` 를 건다`],
+  [/^BATCH-REJECT (\d+) 이미 묶음 /, "그 묶음이 끝나기를 기다린다"],
+  [/^(?:BATCH-REJECT|BATCH-ALONE) (\d+) /, (m) => `\`orch queue merge ${m[1]}\` 로 혼자 머지한다`],
+  [/^STOP (\d+) 묶음 \S+ 에서 뺐다: (?:묶을 수 있는 PR 이 이것 하나라|#\d+.* 함께 검사한 묶음이|앞 묶음이 끝나지 못해)/, (m) => `\`orch queue merge ${m[1]}\` 로 혼자 머지한다`],
   [/^STOP (\d+) .*?실패한 체크/, (m) => `\`orch ci log ${m[1]}\` 로 원인을 보고 고쳐 push 한 뒤 \`orch queue merge ${m[1]}\``],
   [/^STOP .*?미해결 리뷰 스레드/, "지적을 반영해 스레드를 해결한 뒤 그 PR 만 다시 건다"],
   [new RegExp(`^STOP .*?${LOCAL_WORK.source}`), localWorkNext],

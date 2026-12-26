@@ -1,0 +1,594 @@
+// `orch queue merge --batch <PR>...`. 겹치지 않는 PR 을 임시 브랜치에 합쳐 묶음 PR 하나의 CI 로 함께 머지한다(docs/features/merge/batch-merge/design.md).
+//
+// 한 번 맡긴 PR 을 기록 하나(lib/queue/batch-store.ts)에 적고, 검사 순서의 첫 칸(최대 BATCH_MAX 개)부터 아래를 되풀이한다.
+//   1. 남은 PR 을 다시 보고(batch-pick.ts) 합쳐 묶음 PR 을 연다(batch-make.ts)
+//   2. 묶음 PR 의 CI 를 지금 큐의 규칙으로 기다린다. 묶음 PR 에는 CI, 충돌, 합친 사본 검사만 묻는다
+//   3. 머지 직전에 PR 마다 before-merge 를 내고 PR 의 값과 머지 조건을 캐시 없이 다시 읽는다. 묶음 기록과 PR 마다의 독립 검증 기록을 잠근 채 검사한 커밋을 지정해 머지한다
+//   4. PR 마다 뒤처리를 하고 임시 브랜치를 지운다(batch-after.ts)
+//
+// 구성 PR 이 바뀌었거나 조건에 걸리면 그 PR 을 빼고, 기준 브랜치와 충돌하면 충돌한 PR 을 빼고 다시 묶는다(Regroup). 앞 CI 결과는 쓰지 않는다.
+// 통과하지 못하면 묶음 PR 을 치우고 PR 을 모두 원래 상태로 남긴다(batch-failure.ts).
+// 신호를 받으면 치우지 않고 기록을 그대로 둔 채 끝낸다. 머지를 요청한 뒤면 다음에 도는 머지 큐가 마저 한다(batch-after.ts).
+
+import { randomBytes } from "node:crypto"
+import { BATCH_MAX, pickBatch } from "../../core/batch.ts"
+import { BATCH_VERSION, type Batch, type BatchMember } from "../../core/batches.schema.ts"
+import { BATCH_PR_ASK } from "../../core/merge-readiness.ts"
+import { batchOf } from "../../core/queue-settings.ts"
+import { sameEvents } from "../../core/verification.ts"
+import { ConfigError, loadConfig } from "../../lib/config.ts"
+import { stopping } from "../../lib/proc.ts"
+import { BATCH_DISABLED } from "../../lib/queue/batch-entry.ts"
+import { createBatch, readBatch, readBatches, withBatchLock } from "../../lib/queue/batch-store.ts"
+import { keepFinish } from "../../lib/queue/finish-launch.ts"
+import { ownsQueueLock } from "../../lib/queue/queue-lock.ts"
+import { TURN_PHASES } from "../../lib/queue/queue-turn.ts"
+import { withVerificationLock } from "../../lib/verification/store.ts"
+import { closeRecord, reopenMembers, retireMerged, settleMembers, type LiveMember } from "./batch-after.ts"
+import { cleanPulls, retired } from "./batch-clean.ts"
+import { batchFailed, type BatchTrouble } from "./batch-failure.ts"
+import { combine, openPull, pushBatch, type Made } from "./batch-make.ts"
+import { batchRules, emptyView, judgeMember, offLine, pickLine, type MemberView } from "./batch-pick.ts"
+import { editBatch, inPhase, memberOf, nowIso, readRecord, Regroup, removal, stays, thisOwner, withMember, withPull, type BatchRun } from "./batch-record.ts"
+import { leave, reasonFor, removeConflict, removeMembers, tellRemoved } from "./batch-tell.ts"
+import { askReadiness, loadPr } from "./gate.ts"
+import { LimitWaits } from "./limit.ts"
+import { AskAgain, beforeMerge, callMerge, confirmMerged, mergeEvent, noteMerged, type MergeOutput } from "./merge.ts"
+import { CheckStop, Conflict, HeadChanged, REJUDGE_LIMIT, Stop, WorkerFix } from "./model.ts"
+import type { Pr, SelectionResult, StepContext, StepState } from "./model.ts"
+import { runArg } from "./options.ts"
+import { docsOnly, overlapFiles } from "./overlap.ts"
+import { dropPending, notePending } from "./pending.ts"
+import { field, prInput, turn } from "./pr.ts"
+import { git, log, nap, out, refuseWhenStopping, stop } from "./runtime.ts"
+import { dropCopy } from "./setup.ts"
+import { bringUpToDate, remoteBase } from "./update.ts"
+import { verifyMerged } from "./verify.ts"
+
+const ending = (state: StepState): boolean => (state.stopped ?? stopping()) !== null
+
+export async function runBatch(stepContext: StepContext, state: StepState): Promise<SelectionResult> {
+  state.mode = "normal"
+  // 구성 PR 에도 묶음 PR 에도 앞 독립 검증을 이어 쓰지 않는다
+  state.carryOver = false
+  try {
+    const opened = await openBatch(stepContext, state)
+    if (opened) await processBatch(stepContext, state, opened.run, opened.views)
+    return { kind: "done", changes: {} }
+  } catch (error) {
+    if (error instanceof ConfigError) return { kind: "config", error, changes: {} }
+    // 묶음 기록을 읽거나 쓰지 못했다. 맡긴 PR 이 말없이 남지 않게 모두 보류로 알린다
+    process.stderr.write(`${(error as Error)?.stack ?? String(error)}\n`)
+    const known = new Set([...state.held, ...state.merged.map(([n]) => n)])
+    for (const n of state.o.items.filter((one) => !known.has(one))) leave(stepContext, state, n, `묶음을 처리하지 못했다: ${(error as Error)?.message ?? String(error)}`)
+    return { kind: "done", changes: {} }
+  } finally {
+    state.batching = null
+    state.pr = null
+    state.remaining = []
+  }
+}
+
+// 이미 다른 묶음에 든 PR 은 두 번 묶지 않는다. 기록을 읽지 못하면 어느 PR 이 묶였는지 몰라 모두 거절한다
+function busyMember(state: StepState, repository: string): (pr: number) => string | null {
+  const { batches, errors } = readBatches(state.repoDir)
+  if (errors.length > 0) return () => `묶음 기록을 읽지 못해 이미 묶인 PR 인지 모른다: ${errors.join("; ")}`
+  return (pr) => {
+    const found = batches.find((batch) => batch.repository === repository && batch.members.some((one) => one.pr === pr && stays(one)))
+    return found ? `이미 묶음 ${found.id} 에 들어 있다` : null
+  }
+}
+
+const newId = (): string => `${nowIso().slice(0, 19).replaceAll(/[-:]/g, "").replace("T", "-")}-${randomBytes(2).toString("hex")}`
+
+const chunks = (prs: readonly number[]): number[][] => Array.from({ length: Math.ceil(prs.length / BATCH_MAX) }, (_, i) => prs.slice(i * BATCH_MAX, (i + 1) * BATCH_MAX))
+
+// 맡긴 PR 을 고르고 기록을 만든다. 묶을 PR 이 없으면 null 이다
+async function openBatch(stepContext: StepContext, state: StepState): Promise<{ run: BatchRun; views: Map<number, MemberView> } | null> {
+  const prs = state.o.items
+  state.remaining = prs.map(Number)
+  const settings = batchOf(loadConfig(state.repoDir))
+  if (!settings) throw new ConfigError(BATCH_DISABLED)
+  const read = await new LimitWaits(stepContext, state, "묶음 준비").through("저장소의 머지 규칙을 조회", () => batchRules(state, settings.riskyPaths))
+  if (!read.ok) {
+    out(offLine(read.off))
+    for (const n of prs) leave(stepContext, state, n, `저장소가 묶어서 머지하기를 막는다: ${read.off.join("; ")}`)
+    return null
+  }
+  const { rules } = read
+  const repository = `${rules.ref.host}/${rules.ref.slug}`.toLowerCase()
+  const busy = busyMember(state, repository)
+  const views = new Map<number, MemberView>()
+  for (const n of prs) {
+    state.batching = { pull: null, pr: Number(n) }
+    turn(stepContext, state, TURN_PHASES.batch, Number(n))
+    const view = await judged(stepContext, state, n, rules, { expected: state.readHeads.get(n) })
+    // 큐를 걸 때 HEAD 를 읽지 못했으면 그 뒤 올라온 커밋을 가려낼 수 없다
+    const unread = state.unreadableHeads.get(n)
+    const more = view.merged ? [] : [busy(view.pr), unread === undefined ? null : `큐를 걸 때 HEAD 를 읽지 못했다(${unread})`].filter((why): why is string => why !== null)
+    views.set(view.pr, { ...view, blocks: [...more, ...view.blocks] })
+  }
+  for (const view of [...views.values()].filter((one) => one.merged)) {
+    log(`${view.pr} 이미 MERGED`)
+    if (view.base) state.sweepBases.add(view.base)
+    views.delete(view.pr)
+  }
+  const picks = pickBatch([...views.values()], rules.overlap)
+  for (const pick of picks) out(pickLine(pick))
+  for (const pick of picks.filter(({ state: picked }) => picked === "reject" || picked === "alone")) {
+    const view = views.get(pick.pr) as MemberView
+    const reason = pick.state === "alone" ? pick.reasons.join("; ") : await reasonFor(stepContext, state, { ...view, blocks: pick.reasons })
+    leave(stepContext, state, String(pick.pr), `묶지 않았다: ${reason}`)
+  }
+  const chosen = picks.filter(({ state: picked }) => picked === "first" || picked === "next").map(({ pr }) => pr)
+  if (chosen.length === 0) return null
+  const id = newId()
+  const at = nowIso()
+  const members = chosen.map((pr): BatchMember => {
+    const pull = views.get(pr)?.pull as Pr
+    const finishArgs = state.finishArgs.get(pr) ?? []
+    return {
+      pr,
+      branch: pull.branch,
+      head: pull.ph,
+      draft: pull.draft,
+      finishArgs,
+      finishSince: finishArgs.length > 0 ? at : null,
+      removed: null,
+      failedAlone: null,
+      beforeMerge: null,
+      merged: null,
+      openNotifiedAt: null,
+      closedAt: null,
+      afterMerge: null,
+      branchCleanedAt: null,
+    }
+  })
+  createBatch(state.repoDir, {
+    version: BATCH_VERSION,
+    id,
+    repository,
+    base: rules.policy.defaultBranch,
+    createdAt: at,
+    run: runArg(state.o.sweepArgs) ?? null,
+    owner: thisOwner(),
+    resumeNotifiedAt: null,
+    phase: "waiting",
+    phaseSince: at,
+    members,
+    pending: chunks(chosen),
+    current: null,
+    past: [],
+    evidence: [],
+    stopped: null,
+  })
+  out(`BATCH-START ${id} ${chunks(chosen).join(" / ").replaceAll(",", " ")}`)
+  return { run: { repo: state.repoDir, id, rules }, views }
+}
+
+// 한도에 걸리면 기다렸다가 PR 을 처음부터 다시 읽는다. 끝내 읽지 못한 PR 은 그 이유로 막힌 것이다
+async function judged(stepContext: StepContext, state: StepState, n: string, rules: BatchRun["rules"], ask: Parameters<typeof judgeMember>[4]): Promise<MemberView> {
+  try {
+    return await new LimitWaits(stepContext, state, n).through("머지 조건을 조회", () => judgeMember(stepContext, state, n, rules.policy, ask))
+  } catch (error) {
+    refuseWhenStopping(n)
+    if (!(error instanceof Stop)) throw error
+    return { ...emptyView(Number(n)), blocks: [error.message] }
+  }
+}
+
+const removedCount = (batch: Batch): number => batch.members.filter((one) => one.removed).length
+
+// 검사 순서가 빌 때까지 묶음을 하나씩 처리한다. known 은 고를 때 읽은 값이고 첫 묶음을 만들 때만 쓴다
+async function processBatch(stepContext: StepContext, state: StepState, run: BatchRun, known: Map<number, MemberView>): Promise<void> {
+  let views: Map<number, MemberView> | null = known
+  // 빠진 PR 없이 이어서 다시 묶은 횟수. 기준 브랜치가 계속 움직여도 끝나게 한다
+  let quiet = 0
+  try {
+    for (;;) {
+      tellRemoved(stepContext, state, run.id, false)
+      const batch = readRecord(run.repo, run.id)
+      const prs = batch.pending[0]
+      if (!prs) break
+      state.remaining = batch.pending.flat()
+      state.pr = null
+      state.batching = { pull: null, pr: prs[0] }
+      turn(stepContext, state, TURN_PHASES.batch, prs[0])
+      try {
+        if (ending(state)) stop(`묶음 ${run.id} 을 처리하다 끝내는 신호를 받았다`)
+        await processGroup(stepContext, state, run, prs, views)
+        quiet = 0
+      } catch (error) {
+        const next = settleTrouble(state, run, error, quiet)
+        if (next === "leave") return
+        if (next !== "regroup") {
+          batchFailed(stepContext, state, run, next)
+          if (error instanceof ConfigError) throw error
+          return
+        }
+        quiet = removedCount(readRecord(run.repo, run.id)) > removedCount(batch) ? 0 : quiet + 1
+      }
+      views = null
+    }
+    tellRemoved(stepContext, state, run.id, true)
+  } finally {
+    // 신호를 받았으면 주인이 죽은 기록으로 남겨 이어 갈 묶음인 것을 알 수 있게 한다
+    if (!ending(state)) await closeRecord(stepContext, state, run.id)
+  }
+}
+
+// 처리하다 난 오류를 어떻게 다룰지 정한다. leave 는 기록을 그대로 두고 끝내는 것, regroup 은 남은 PR 로 다시 묶는 것이다. 그 밖에는 묶음을 그만둘 이유다
+function settleTrouble(state: StepState, run: BatchRun, error: unknown, quiet: number): "leave" | "regroup" | BatchTrouble {
+  const batch = readRecord(run.repo, run.id)
+  const pull = `${batch.current?.pr ?? "?"}`
+  const raw = error instanceof Error ? error.message : String(error)
+  // 큐의 오류는 처리하던 PR 번호로 시작한다. 구성 PR 의 이유에 묶음 PR 번호만 남지 않게 풀어 쓴다
+  const message = raw.startsWith(`${pull} `) ? `묶음 PR #${raw}` : raw
+  const expected = error instanceof Stop || error instanceof Regroup || error instanceof ConfigError
+  if (!expected) process.stderr.write(`${(error as Error)?.stack ?? message}\n`)
+  const live = [...(batch.current?.prs ?? []), ...batch.pending.flat()].filter((pr) => stays(memberOf(batch, pr)))
+  const leaveAll = (why: string): "leave" => {
+    for (const pr of live) {
+      out(`STOP ${pr} ${why}`)
+      state.held.push(String(pr))
+      state.heldReasons.push({ pr, reason: why })
+    }
+    return "leave"
+  }
+  if (batch.phase === "merged") {
+    state.notifyFailed = true
+    out(`경고: 묶음 PR #${pull} 은 머지됐지만 뒤처리를 마치지 못했다. 다음 머지 큐가 이어 한다: ${message}`)
+    return batch.pending.length > 0 ? leaveAll(`앞 묶음의 뒤처리를 마치지 못해 검사하지 않았다(묶음 ${run.id})`) : "leave"
+  }
+  if (batch.phase === "merging") return leaveAll(`묶음 PR #${pull} 의 머지를 요청했지만 결과를 확인하지 못했다. 다음 머지 큐가 확인해 뒤처리를 한다`)
+  if (ending(state)) return leaveAll(`머지 큐가 신호를 받아 끝났다. 묶음 ${run.id} 의 기록을 남긴다`)
+  // 대기 중에 읽은 오류로 끝났어도 빠진 PR 이 있으면 그 까닭이 먼저다
+  const left = batch.current?.prs.some((pr) => memberOf(batch, pr).removed) ?? false
+  if (left || error instanceof Regroup || error instanceof Conflict || error instanceof HeadChanged) {
+    if (quiet >= REJUDGE_LIMIT) return { cause: "other", reason: `다시 묶기를 ${REJUDGE_LIMIT}번 했는데도 기준 브랜치나 묶음 PR 이 계속 바뀐다: ${message}` }
+    log(`묶음 ${run.id} 을 다시 묶는다: ${left ? "구성 PR 이 빠졌다" : message}`)
+    editBatch(run.repo, run.id, retired)
+    cleanPulls(state, run.id, run.rules.ref)
+    return "regroup"
+  }
+  if (error instanceof CheckStop || error instanceof WorkerFix) return { cause: "ci", reason: error instanceof CheckStop ? error.reason : error.why }
+  return { cause: "other", reason: expected ? message : "예상 못 한 오류" }
+}
+
+// 묶음 하나를 만들고 검사해 머지한다. 묶을 PR 이 남지 않았으면 그대로 돌아온다
+async function processGroup(stepContext: StepContext, state: StepState, run: BatchRun, prs: number[], known: Map<number, MemberView> | null): Promise<void> {
+  const group = await makeGroup(stepContext, state, run, prs, known)
+  if (!group) return
+  const { views, made } = group
+  const members = views.map((view) => view.pr)
+  const branch = pushBatch(state, run.id, members, made)
+  const n = String(await new LimitWaits(stepContext, state, String(members[0])).through("묶음 PR 을 열", (again) => openPull(state, run, views, branch, again)))
+  out(`BATCH-PR ${run.id} #${n} 로 PR ${members.join(" ")} 를 함께 검사한다`)
+  await extendFinishes(state, run)
+  state.batching = { pull: Number(n), pr: members[0] }
+  state.readHeads.set(n, made.head)
+  const live = await checkAndMerge(stepContext, state, run, n, views)
+  await settleMembers(stepContext, state, run.id, live)
+  retireMerged(state, run.id, run.rules.ref)
+}
+
+// 마무리가 머지를 기다리는 기한은 묶음을 바꿀 때마다 다시 잰다. 뒤 묶음에서 기다리는 PR 의 마무리도 함께 늘린다. 처음 띄운 마무리는 방금 시작했으므로 건드리지 않는다
+async function extendFinishes(state: StepState, run: BatchRun): Promise<void> {
+  const batch = readRecord(run.repo, run.id)
+  if (batch.past.length === 0) return
+  for (const { pr, finishArgs } of batch.members.filter((one) => stays(one) && one.finishSince !== null)) {
+    const failed = await keepFinish(run.repo, String(pr), finishArgs)
+    if (failed) out(`경고: ${pr} 마무리를 이어 가지 못했다: ${failed}. 머지된 뒤 직접 \`orch queue finish ${pr}\` 를 부른다`)
+    else editBatch(run.repo, run.id, (next) => withMember(next, pr, { finishSince: nowIso() }))
+  }
+}
+
+type Group = { views: MemberView[]; made: Extract<Made, { ok: true }> }
+
+// 합치기 전에 PR 을 다시 보고, 걸린 PR 과 충돌하는 PR 을 뺀 나머지를 합친다. 남은 것이 없으면 null 이다
+async function makeGroup(stepContext: StepContext, state: StepState, run: BatchRun, prs: number[], known: Map<number, MemberView> | null): Promise<Group | null> {
+  let views: MemberView[] = []
+  for (const pr of prs) {
+    const view = known?.get(pr) ?? (await judged(stepContext, state, String(pr), run.rules, { expected: memberOf(readRecord(run.repo, run.id), pr).head, again: true }))
+    if (await keeps(stepContext, state, run, view)) views.push(view)
+  }
+  for (;;) {
+    if (views.length === 0) return null
+    // 앞에서 함께 묶었던 PR 은 하나만 남아도 그 PR 만 든 묶음 PR 로 다시 검사한다
+    const batch = readRecord(run.repo, run.id)
+    const [{ pr }] = views
+    if (views.length === 1 && !batch.past.some((pull) => pull.prs.includes(pr))) {
+      removeMembers(state, run.id, [pr], "묶을 수 있는 PR 이 이것 하나라 묶지 않는다")
+      return null
+    }
+    const made = combine(state, run.rules.policy.defaultBranch, views)
+    if (made.ok) return { views, made }
+    removeConflict(stepContext, state, run.id, made.pr, `기준 브랜치나 함께 묶은 PR 과 충돌한다. 충돌 파일: ${made.files.join(", ")}`)
+    views = views.filter((view) => view.pr !== made.pr)
+  }
+}
+
+// 묶음에 그대로 둘 PR 인가. 아니면 이유를 적고 뺀다
+async function keeps(stepContext: StepContext, state: StepState, run: BatchRun, view: MemberView): Promise<boolean> {
+  if (view.merged) {
+    // 묶음 밖에서 머지됐다. 고칠 것이 없으므로 보류로 알리지 않는다
+    log(`${view.pr} 이미 MERGED`)
+    if (view.base) state.sweepBases.add(view.base)
+    editBatch(run.repo, run.id, (batch) => ({
+      ...withMember(batch, view.pr, { removed: { ...removal("묶음 밖에서 이미 머지됐다"), notifiedAt: nowIso() } }),
+      pending: batch.pending.map((group) => group.filter((pr) => pr !== view.pr)).filter((group) => group.length > 0),
+    }))
+    return false
+  }
+  const member = memberOf(readRecord(run.repo, run.id), view.pr)
+  if (member.removed) return false
+  const blocks = !member.draft && view.pull?.draft ? ["Ready 로 맡긴 PR 이 Draft 로 바뀌었다", ...view.blocks] : view.blocks
+  if (blocks.length === 0) return true
+  removeMembers(state, run.id, [view.pr], await reasonFor(stepContext, state, { ...view, blocks }))
+  return false
+}
+
+// 기록을 다시 읽어 지금 묶음에서 빠진 PR 이 있으면 다시 묶게 한다. 큐가 기준 브랜치를 합친 묶음 PR 의 새 HEAD 도 적는다
+function follow(state: StepState, run: BatchRun): void {
+  const read = readBatch(run.repo, run.id)
+  const current = read.ok ? read.batch?.current : null
+  if (!read.ok || !read.batch || !current) stop(`묶음 기록을 읽지 못했다: ${read.ok ? run.id : read.error}`)
+  if (current.prs.some((pr) => memberOf(read.batch as Batch, pr).removed)) throw new Regroup("구성 PR 이 빠졌다")
+  const p = state.pr
+  if (p?.n === String(current.pr) && p.ph && p.ph !== current.head) saveHead(state, run, p)
+}
+
+function saveHead(state: StepState, run: BatchRun, p: Pr): void {
+  const tree = git("rev-parse", "-q", "--verify", `${p.ph}^{tree}`).stdout.trim()
+  editBatch(run.repo, run.id, (batch) => (batch.current ? withPull(batch, batch.current.branch, () => ({ head: p.ph, tree })) : batch))
+}
+
+// 묶음 PR 을 검사하고 머지한다. 머지를 확인하면 PR 마다 머지 기록에 남길 값을 준다
+async function checkAndMerge(stepContext: StepContext, state: StepState, run: BatchRun, n: string, views: MemberView[]): Promise<Map<number, LiveMember>> {
+  // 기다리는 동안에도 기록을 다시 읽는다. 수정 요청으로 빠진 PR 이 있으면 남은 CI 를 기다리지 않고 바로 다시 묶는다
+  const watching: StepContext = {
+    ...stepContext,
+    slept: (seconds) => {
+      stepContext.slept?.(seconds)
+      follow(state, run)
+    },
+  }
+  const limits = new LimitWaits(watching, state, n)
+  let asked = views
+  for (let round = 1; ; round++) {
+    follow(state, run)
+    const pull = await limits.through("묶음 PR 을 검사", () => inspect(watching, state, run, n, asked))
+    if (!pull) {
+      // 사람이 묶음 PR 을 직접 머지했다. 구성 PR 이 이미 기준 브랜치에 들어갔으므로 뒤처리를 한다
+      log(`${n} 묶음 PR 이 큐 밖에서 머지됐다. 뒤처리를 이어 한다`)
+      await saveMerged(stepContext, state, run, n)
+      for (const { pr } of asked) noteMerged(state, String(pr), run.rules.policy.defaultBranch, "code")
+      return new Map(asked.map(({ pr }) => [pr, { declined: [], localAck: null }]))
+    }
+    asked = await lastLook(watching, state, run, pull, asked)
+    const live = new Map<number, LiveMember>()
+    const kinds = new Map<number, "code" | "docs">()
+    for (const view of asked) {
+      state.pr = view.pull
+      // 머지 뒤에는 merge-base 가 바뀌어 문서 PR 인지 다시 판정할 수 없다. 머지 전에 정한다
+      kinds.set(view.pr, state.o.docsGlob && docsOnly(stepContext, state) ? "docs" : "code")
+      const noted = (mark: string) => view.notes.filter((note) => note.startsWith(mark))
+      live.set(view.pr, { declined: noted("BOT-FINDING-DECLINED "), localAck: noted("LOCAL-WORK-ACK ")[0] ?? null })
+    }
+    state.pr = pull
+    // PR 을 다시 읽는 사이 체크가 다시 돌기 시작했거나 기준 브랜치가 움직였을 수 있다
+    await limits.through("묶음 PR 의 체크를 확인", () => refuseBlocked(watching, state, true))
+    refuseWhenStopping(n)
+    if (state.queueLock && !ownsQueueLock(state.queueLock, state.queueLockToken)) stop(`${n} 머지 큐 잠금을 잃었다`)
+    const again = (why: string): void => {
+      if (round >= REJUDGE_LIMIT) stop(`${n} 다시 판정을 ${REJUDGE_LIMIT}번 했는데도 ${why}`)
+      log(`${n} ${why}. 다시 판정한다`)
+    }
+    if (pull.judgedBase && remoteBase(stepContext, state) !== pull.judgedBase) {
+      again(`기준 브랜치(${pull.base}) 가 움직였다`)
+      continue
+    }
+    turn(stepContext, state, TURN_PHASES.merge)
+    const output = mergeTogether(state, run, pull, asked, kinds)
+    if (!output) {
+      again("구성 PR 의 기록이 바뀌었다")
+      continue
+    }
+    if (await confirmed(stepContext, state, run, pull, output)) {
+      for (const view of asked) noteMerged(state, String(view.pr), pull.base, kinds.get(view.pr) ?? "code")
+      return live
+    }
+    again("묶음 PR 을 머지하지 못했다")
+  }
+}
+
+const batchPull = (state: StepState, run: BatchRun) => {
+  const { current } = readRecord(run.repo, run.id)
+  if (!current) stop(`묶음 ${run.id} 에 지금 묶음이 없다`)
+  return current
+}
+
+// 묶음 PR 을 읽고 지금 큐의 규칙으로 최신화와 CI 대기를 마친 뒤 충돌과 합친 사본을 본다. 이미 머지됐으면 null 이다
+async function inspect(stepContext: StepContext, state: StepState, run: BatchRun, n: string, views: readonly MemberView[]): Promise<Pr | null> {
+  if ((await loadPr(stepContext, state, n)) === "merged") return null
+  const p = state.p
+  const { head } = batchPull(state, run)
+  if (p.ph !== head) throw new Regroup(`묶음 PR #${n} 의 HEAD(${p.ph.slice(0, 8)}) 가 합친 커밋(${head.slice(0, 8)}) 이 아니다`)
+  // 방금 만들었거나 기준 브랜치를 합친 HEAD 라 체크가 아직 붙지 않았을 수 있다. 없다고 멈추지 않고 붙기를 기다린다
+  p.followedHead = p.ph
+  await bringUpToDate(stepContext, state)
+  follow(state, run)
+  await refuseBlocked(stepContext, state, false)
+  await checkCopy(stepContext, state, views)
+  return p
+}
+
+// 묶음 PR 에는 CI 와 충돌만 묻는다. 나머지 조건은 구성 PR 에서 본다
+async function refuseBlocked(stepContext: StepContext, state: StepState, fresh: boolean): Promise<void> {
+  const { reasons } = await askReadiness(stepContext, state, { only: BATCH_PR_ASK.only, requireQuotaConfirmation: true, ...(fresh ? { fresh: true } : {}) })
+  if (reasons.length === 0) return
+  const text = reasons.map((reason) => reason.text).join("; ")
+  if (reasons.some((reason) => reason.kind === "conflict")) throw new Conflict(`${state.p.n} ${text}`)
+  if (reasons.some((reason) => reason.kind === "ci")) throw new CheckStop(state.p.n, text)
+  stop(`${state.p.n} ${text}`)
+}
+
+// 묶음을 만든 뒤 기준 브랜치에 들어온 변경과 겹치면 합친 사본을 검사한다. 언제 검사할지는 PR 하나를 머지할 때(steps/merge.ts 의 readyOnce)와 같다
+async function checkCopy(stepContext: StepContext, state: StepState, views: readonly MemberView[]): Promise<void> {
+  const { o, p } = state
+  p.ov = []
+  if (!o.overlap) return
+  p.judgedBase ??= remoteBase(stepContext, state)
+  const shared = overlapFiles(stepContext, state)
+  if (shared === null) stop(`${p.n} 겹침 판정 실패(묶음 PR 의 HEAD 나 base 를 받지 못했다)`)
+  p.ov = shared
+  if (shared.length > 0) log(`${p.n} 겹침: ${shared.join(" ")}`)
+  if (!state.verify) {
+    // 검사할 방법이 없는 저장소는 겹친 채 머지하지 않는다. 지금 기준 브랜치에서 다시 묶으면 겹치지 않고 CI 도 새로 돈다
+    if (shared.length > 0) throw new Regroup(`묶은 뒤 기준 브랜치에 겹치는 변경이 들어왔다: ${shared.join(" ")}`)
+    return
+  }
+  if (o.verifyWhen === "overlap" && shared.length === 0) return
+  if (o.verifyWhen !== "always" && o.docsGlob && docsOnly(stepContext, state)) {
+    log(`${p.n} 문서만 바꿨다(--docs-glob). 합친 사본 검사 없이 머지한다`)
+    return
+  }
+  state.pr = views[0]?.pull ?? p
+  const pr = prInput(stepContext, state)
+  state.pr = p
+  try {
+    await verifyMerged(stepContext, state, { pr, prs: views.map((view) => view.pr) })
+  } catch (error) {
+    // 검사하는 동안 기준 브랜치가 움직였으면 실패가 아니다. 새 기준으로 다시 묶어 검사한다
+    if (error instanceof Stop && !(error instanceof WorkerFix) && !(error instanceof Conflict) && !ending(state) && remoteBase(stepContext, state) !== p.judgedBase)
+      throw new Regroup("합친 사본을 검사하는 동안 기준 브랜치가 움직였다")
+    throw error
+  } finally {
+    dropCopy(stepContext, state)
+  }
+}
+
+// 머지 직전에 PR 마다 before-merge 를 내고 값과 머지 조건을 캐시 없이 다시 읽는다. 하나라도 걸리면 그 PR 을 빼고 다시 묶는다
+async function lastLook(stepContext: StepContext, state: StepState, run: BatchRun, pull: Pr, views: readonly MemberView[]): Promise<MemberView[]> {
+  let dropped = false
+  const drop = (pr: number, reason: string): void => {
+    removeMembers(state, run.id, [pr], reason)
+    dropped = true
+  }
+  for (const view of state.hooks.has("before-merge") ? views : []) {
+    const { beforeMerge: done } = memberOf(readRecord(run.repo, run.id), view.pr)
+    if (done?.head === view.pull?.ph && done?.batchHead === pull.ph) continue
+    refuseWhenStopping(String(view.pr))
+    state.pr = view.pull
+    turn(stepContext, state, TURN_PHASES.batch, view.pr)
+    try {
+      const { update } = await beforeMerge(stepContext, state, null, pull.ph)
+      if (update !== null) drop(view.pr, `before-merge 가 기준 브랜치 합치기를 요청했다: ${update}`)
+      else editBatch(run.repo, run.id, (batch) => withMember(batch, view.pr, { beforeMerge: { head: state.p.ph, batchHead: pull.ph, at: nowIso() } }))
+    } catch (error) {
+      if (!(error instanceof Stop) || ending(state)) throw error
+      drop(view.pr, error.message.slice(String(view.pr).length + 1))
+    }
+    // 이미 다시 묶기로 했다. 버릴 묶음 때문에 뒤 PR 의 핸들러를 내지 않는다
+    if (dropped) break
+  }
+  const latest: MemberView[] = []
+  for (const { pr } of views) {
+    const member = memberOf(readRecord(run.repo, run.id), pr)
+    if (member.removed) continue
+    const view = await judged(stepContext, state, String(pr), run.rules, { expected: member.head, again: true, fresh: true })
+    if (await keeps(stepContext, state, run, view)) latest.push(view)
+    else dropped = true
+  }
+  if (dropped) throw new Regroup("머지 직전에 구성 PR 이 빠졌다")
+  return latest
+}
+
+// 묶음 기록과 PR 마다의 독립 검증 기록을 잠근 채 검사한 커밋을 지정해 머지한다. 판정한 뒤 기록이 바뀌었으면 머지하지 않고 null 이다.
+// 잠그는 순서를 정해 둔다. 묶음 기록이 먼저고 검증 기록은 브랜치 이름 순서다. 두 큐가 서로를 기다리지 않는다.
+// 머지를 부르기 전에 머지 요청 단계로 적는다. 그 뒤의 수정 요청은 기록이 거절하고, 여기서 꺼져도 다음 큐가 머지됐는지 확인한다
+function mergeTogether(state: StepState, run: BatchRun, pull: Pr, views: readonly MemberView[], kinds: ReadonlyMap<number, "code" | "docs">): MergeOutput | null {
+  type Verification = Parameters<Parameters<typeof withVerificationLock>[2]>[0]
+  const sorted = [...views].sort((a, b) => ((a.pull?.branch ?? "") < (b.pull?.branch ?? "") ? -1 : 1))
+  const prs = views.map((view) => String(view.pr))
+  let called = false
+  try {
+    return withBatchLock(run.repo, run.id, (record) => {
+      const { batch } = record
+      if (!batch?.current || batch.current.head !== pull.ph || batch.current.prs.some((pr) => memberOf(batch, pr).removed)) return null
+      const merge = (locked: Verification[]): MergeOutput => {
+        const note = (step: "attempt" | "done" | "failed") => {
+          for (const [i, view] of sorted.entries()) locked[i].append(mergeEvent({ n: String(view.pr), ph: view.pull?.ph ?? "" }, step))
+        }
+        record.save(inPhase(batch, "merging"))
+        try {
+          note("attempt")
+          for (const n of prs) notePending(state, n, pull.base, kinds.get(Number(n)) ?? "code", "asked")
+        } catch (error) {
+          record.save(batch)
+          throw error
+        }
+        called = true
+        // 저장소가 squash 나 rebase 를 써도 묶음은 머지 커밋으로 머지한다. 다른 방법은 구성 PR 의 커밋을 없애 머지됨이 되지 않는다
+        const output = callMerge(pull.n, "merge", pull.ph)
+        if (output.limited) return output
+        try {
+          note(output.ok ? "done" : "failed")
+        } catch (error) {
+          out(`경고: ${pull.n} 머지 결과를 독립 검증 기록에 적지 못했다: ${(error as Error).message}`)
+        }
+        return output
+      }
+      const lockNext = (locked: Verification[]): MergeOutput | null => {
+        const view = sorted[locked.length]
+        if (!view) return merge(locked)
+        return withVerificationLock(run.repo, view.pull?.branch ?? "", (one) => (sameEvents(one.events, view.events) ? lockNext([...locked, one]) : null))
+      }
+      return lockNext([])
+    })
+  } catch (error) {
+    if (called) throw error
+    dropPending(state, prs)
+    return stop(`묶음 기록이나 독립 검증 기록을 잠그거나 쓰지 못해 머지하지 않았다: ${(error as Error).message}`)
+  }
+}
+
+// 묶음 PR 이 머지됐는지 확인하고 머지 커밋을 적는다. 머지되지 않았으면 검사 중으로 되돌린다. 다시 판정해 볼 만하면 false 다
+async function confirmed(stepContext: StepContext, state: StepState, run: BatchRun, pull: Pr, output: MergeOutput): Promise<boolean> {
+  const reopen = (): void => {
+    const batch = editBatch(run.repo, run.id, (next) => inPhase(next, "checking"))
+    reopenMembers(state, batch, batch.current?.prs ?? [])
+  }
+  try {
+    await confirmMerged(stepContext, state, output, reopen)
+  } catch (error) {
+    if (error instanceof AskAgain) return false
+    // 기준 브랜치가 움직여 거절됐을 수 있다. 새 기준으로 다시 본다
+    if (error instanceof Stop && !ending(state) && readRecord(run.repo, run.id).phase === "checking" && remoteBase(stepContext, state) !== (pull.judgedBase ?? batchPull(state, run).baseCommit))
+      return false
+    throw error
+  }
+  await saveMerged(stepContext, state, run, pull.n)
+  return true
+}
+
+// 머지된 묶음 PR 의 머지 커밋을 적고 머지됨 단계로 옮긴다
+async function saveMerged(stepContext: StepContext, state: StepState, run: BatchRun, n: string): Promise<void> {
+  let commit = ""
+  for (let i = 0; i < 12 && !/^[0-9a-f]{40}$/.test(commit); i++) {
+    if (i > 0) await nap(stepContext, 5)
+    commit = await field(stepContext, state, n, "mergeCommit", '.mergeCommit.oid // ""')
+  }
+  // 머지 요청에 머물게 한다. 다음 큐가 머지 커밋을 다시 읽어 뒤처리를 한다
+  if (!/^[0-9a-f]{40}$/.test(commit)) {
+    editBatch(run.repo, run.id, (batch) => (batch.phase === "merging" ? batch : inPhase(batch, "merging")))
+    stop(`${n} 묶음 PR 은 머지됐지만 머지 커밋을 읽지 못했다`)
+  }
+  const saved = editBatch(run.repo, run.id, (batch) =>
+    inPhase(
+      withPull(batch, batch.current?.branch ?? "", () => ({ merged: { commit, at: nowIso() } })),
+      "merged",
+    ),
+  )
+  out(`BATCH-MERGED ${run.id} #${n} 로 PR ${(saved.current?.prs ?? []).join(" ")} 를 머지했다(${commit.slice(0, 8)})`)
+}

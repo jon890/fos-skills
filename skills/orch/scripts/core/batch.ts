@@ -1,5 +1,5 @@
 // 여러 PR 을 한 번의 CI 로 머지하는 묶기에서, 묶을 PR 을 고르고 거절할 이유를 정한다(설계 docs/features/merge/batch-merge/design.md 의 「맡길 때 거절하는 PR」).
-// 값은 읽지 않는다. 저장소 규칙은 lib/queue/batch-rules.ts 가, PR 의 값과 머지 조건은 queue/batch-check.ts 가 읽어 넘긴다.
+// 값은 읽지 않는다. 저장소 규칙은 lib/queue/batch-rules.ts 가, PR 의 값과 머지 조건은 queue/steps/batch-pick.ts 가 읽어 넘긴다.
 
 import { migrationOf, type MigrationDirs } from "./auto-merge.ts"
 import { isObject } from "./json.ts"

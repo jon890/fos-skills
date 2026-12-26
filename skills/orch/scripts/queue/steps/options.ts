@@ -3,6 +3,8 @@
 import { groupMap, parseSharedGroup } from "../../core/overlap.ts"
 import { QUEUE_VALUE_OPTIONS } from "../../core/queue-options.ts"
 import { optionValue } from "../../lib/args.ts"
+import { BATCH_OPTION, BATCH_RESUME_OPTION } from "../../lib/queue/batch-entry.ts"
+import { BATCH_ID } from "../../core/batches.schema.ts"
 import type { Options } from "./model.ts"
 import { Usage } from "./model.ts"
 import { isDigits, splitNames } from "./runtime.ts"
@@ -114,6 +116,7 @@ export function parseArgs(argv: string[], command: "merge" | "gate" = "merge"): 
       else if (arg === "--poll-min-sec") o.pollMinSec = value
       else if (arg === "--poll-max-sec") o.pollMaxSec = value
       else if (arg === "--ci-expected-sec") o.ciExpectedSec = value
+      else if (arg === BATCH_RESUME_OPTION) o.batchResume = value
       continue
     }
     if (arg === "--wait" && command === "gate") o.wait = true
@@ -124,6 +127,7 @@ export function parseArgs(argv: string[], command: "merge" | "gate" = "merge"): 
     else if (arg === "--stop-on-overlap") o.overlap = true
     else if (arg === "--update-docs-on-overlap") o.updateDocs = o.overlap = true
     else if (arg === "--no-sweep") o.sweep = false
+    else if (arg === BATCH_OPTION && command === "merge") o.batch = true
     else if (arg.startsWith("-")) throw new Usage(`모르는 옵션: ${arg}`)
     else o.items.push(arg)
     i += 1
@@ -136,8 +140,25 @@ export function runArg(args: string[]): string | undefined {
   return optionValue(args, "--run") || undefined
 }
 
+// 묶음 하나는 한 번의 CI 와 머지로 끝나 PR 마다 다르게 다루는 옵션을 받지 않는다. 기록을 읽어 PR 을 정하는 --batch-resume 은 PR 도 받지 않는다
+function batchProblem(o: Options): string | null {
+  if (o.batchResume !== undefined) {
+    if (o.batch) return `${BATCH_RESUME_OPTION} 은 ${BATCH_OPTION} 와 함께 쓰지 않는다`
+    if (!BATCH_ID.test(o.batchResume)) return `${BATCH_RESUME_OPTION} 은 묶음 id 를 받는다: ${o.batchResume}`
+    return o.items.length > 0 ? `${BATCH_RESUME_OPTION} 은 묶음 기록의 PR 을 이어 가므로 PR 번호를 함께 받지 않는다` : null
+  }
+  if (!o.batch) return null
+  if (o.items.some((item) => item.includes(":"))) return `${BATCH_OPTION} 는 머지 전 명령(PR:명령)을 받지 않는다. before-merge 핸들러를 쓴다`
+  if (o.chains.length > 0) return `${BATCH_OPTION} 는 --chain 과 함께 쓰지 않는다`
+  if (!o.continueOnHold) return `${BATCH_OPTION} 는 --stop-on-hold 와 함께 쓰지 않는다`
+  const items = new Set(o.items)
+  return items.size !== o.items.length ? `${BATCH_OPTION} 에 같은 PR 을 두 번 주었다` : null
+}
+
 export function validate(o: Options): Options {
-  if (o.items.length === 0) throw new Usage("")
+  const batch = batchProblem(o)
+  if (batch) throw new Usage(batch)
+  if (o.items.length === 0 && o.batchResume === undefined) throw new Usage("")
   if (!["merge", "squash", "rebase"].includes(o.method)) throw new Usage("--method 는 merge, squash, rebase 중 하나다")
   if (!isDigits(o.checkTimeout)) throw new Usage("--check-timeout 은 분 단위 정수다")
   if (!isDigits(o.missingTimeout)) throw new Usage("--missing-timeout 은 분 단위 정수다")
