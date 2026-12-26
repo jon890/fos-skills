@@ -897,6 +897,8 @@ test("뒤처리하다 설정 파일이 깨지면 뒤 묶음을 검사하지 않�
   assert.match(r.stdout, /^경고: 묶음 PR #7 은 머지됐지만 뒤처리를 마치지 못했다/m)
   assert.doesNotMatch(r.stdout, /BATCH-SPLIT|에서 뺐다/)
   for (const n of [5, 6]) assert.match(r.stdout, new RegExp(`^STOP ${n} 앞 묶음의 뒤처리를 마치지 못해 검사하지 않았다`, "m"))
+  assert.doesNotMatch(r.stdout, /^STOP [1-4] /m, "이미 머지한 PR 을 검사하지 않았다고 알렸다")
+  assert.match(r.stdout, /^QUEUE-HELD 5 6$/m)
   assert.equal(w.records()[0]?.phase, "merged", r.text)
 })
 

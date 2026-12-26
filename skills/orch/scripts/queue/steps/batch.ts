@@ -237,9 +237,8 @@ function settleTrouble(state: StepState, run: BatchRun, error: unknown, quiet: n
   const message = raw.startsWith(`${pull} `) ? `묶음 PR #${raw}` : raw
   const expected = error instanceof Stop || error instanceof Regroup || error instanceof ConfigError
   if (!expected) process.stderr.write(`${(error as Error)?.stack ?? message}\n`)
-  const live = [...(batch.current?.prs ?? []), ...batch.pending.flat()].filter((pr) => stays(memberOf(batch, pr)))
-  const leaveAll = (why: string): "leave" => {
-    for (const pr of live) {
+  const leaveAll = (why: string, prs = [...(batch.current?.prs ?? []), ...batch.pending.flat()]): "leave" => {
+    for (const pr of prs.filter((one) => stays(memberOf(batch, one)))) {
       out(`STOP ${pr} ${why}`)
       state.held.push(String(pr))
       state.heldReasons.push({ pr, reason: why })
@@ -249,7 +248,8 @@ function settleTrouble(state: StepState, run: BatchRun, error: unknown, quiet: n
   if (batch.phase === "merged") {
     state.notifyFailed = true
     out(`경고: 묶음 PR #${pull} 은 머지됐지만 뒤처리를 마치지 못했다. 다음 머지 큐가 이어 한다: ${message}`)
-    return batch.pending.length > 0 ? leaveAll(`앞 묶음의 뒤처리를 마치지 못해 검사하지 않았다(묶음 ${run.id})`) : "leave"
+    // 지금 묶음의 PR 은 이미 머지됐다. 아직 검사하지 않은 뒤 묶음의 PR 만 알린다
+    return leaveAll(`앞 묶음의 뒤처리를 마치지 못해 검사하지 않았다(묶음 ${run.id})`, batch.pending.flat())
   }
   if (batch.phase === "merging") return leaveAll(`묶음 PR #${pull} 의 머지를 요청했지만 결과를 확인하지 못했다. 다음 머지 큐가 확인해 뒤처리를 한다`)
   if (ending(state)) return leaveAll(`머지 큐가 신호를 받아 끝났다. 묶음 ${run.id} 의 기록을 남긴다`)
