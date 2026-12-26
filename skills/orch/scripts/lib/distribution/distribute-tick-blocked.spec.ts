@@ -28,10 +28,11 @@ import {
   kinds,
 } from "../../../tests/helpers/distribute-tick-world.ts"
 import type { World } from "../../../tests/helpers/distribute-tick-world.ts"
+import { claimBody } from "./claims.ts"
 import { github, withGitHub } from "../github/port.ts"
 import { closeLedgerRows, reserveInstance } from "./distribute.ts"
 import { acquireQueueLock, releaseQueueLock } from "../queue/queue-lock.ts"
-import { editLedger, endByHandoff } from "./handoff-ledger.ts"
+import { editLedger, endByHandoff, recordSend } from "./handoff-ledger.ts"
 import { readRecords, writeRecord, type HandoffRecord } from "./handoff-records.ts"
 
 // 그 글이 든 git 명령만 실패하는 맥 A 의 git
@@ -183,7 +184,7 @@ describe("기다린 기능을 다른 인스턴스로 넘긴다", () => {
     )
   })
 
-  test("오래된 예약을 지우기 전 이슈를 조회하는 사이 그 예약을 이어 쓰면 지우지 않고, 지울 때도 그 예약만 지운다", async () => {
+  test("오래된 예약을 지우기 전 이슈를 조회하는 사이 그 예약을 이어 쓰거나 인계가 채워지면 지우지 않고, 지울 때도 그 예약만 지운다", async () => {
     const w = world()
     const at = new Date(T0 - 20 * MIN).toISOString()
     const row = { instance: B.id, recordedAt: at }
@@ -196,17 +197,23 @@ describe("기다린 기능을 다른 인스턴스로 넘긴다", () => {
           { ...row, repo: w.a.repo, item: "feat-a" },
           { ...row, repo: w.a.repo, item: "stale" },
           { ...row, repo: w.a.repo, item: "renewed" },
+          { ...row, repo: w.a.repo, item: "filled" },
           { ...row, repo: "/other", item: "asked", issue: ISSUE, handoff: "ho-x" },
+          { ...row, repo: w.b.repo, item: "asked", issue: ISSUE, handoff: "ho-y" },
         ]
       })
+      const folders: Array<string | undefined> = []
       const port = github()
       const issues = Object.assign(Object.create(port.issues) as typeof port.issues, {
         view: (...args: Parameters<typeof port.issues.view>) => {
+          folders.push(args[2]?.cwd)
           reserveInstance([{ id: B.id, max: 9 }], w.a.repo, "renewed", T0)
+          recordSend({ instance: B.id, repo: w.a.repo, item: "filled", issue: ISSUE, handoff: "ho-z" })
           return port.issues.view(...args)
         },
       })
       withGitHub(Object.assign(Object.create(port) as typeof port, { issues }), () => closeLedgerRows(T0, w.a.repo))
+      assert.deepEqual(folders, [w.a.repo, w.b.repo], "없어진 저장소의 이슈는 이 저장소에서 조회한다")
     })
     assert.deepEqual(
       ledger(w.a).map((r) => [r.repo === w.a.repo ? "이 저장소" : "다른 저장소", r.item, r.recordedAt]),
@@ -214,6 +221,8 @@ describe("기다린 기능을 다른 인스턴스로 넘긴다", () => {
         ["다른 저장소", "stale", at],
         ["이 저장소", "feat-a", at],
         ["이 저장소", "renewed", new Date(T0).toISOString()],
+        ["이 저장소", "filled", at],
+        ["다른 저장소", "asked", at],
         ["다른 저장소", "asked", at],
       ],
     )
@@ -279,6 +288,28 @@ describe("기다린 기능을 다른 인스턴스로 넘긴다", () => {
           state.issues[KEY].comments = [{ id: 1, ...claimMarker("jon890", B) }] as never
         }),
       /^feat-a not-ours /,
+    ],
+    [
+      "이 맥이 넘기는 중인 이슈의 기능",
+      (w) =>
+        patchGh(w, (state) => {
+          state.issues[KEY].comments.push({ id: 2, login: "jon890", body: claimBody({ kind: "handoff", mac: A.id, name: A.name, to: B.id, toName: B.name, handoff: "ho-x" }, "jon890") } as never)
+        }),
+      /^feat-a not-ours /,
+    ],
+    [
+      "같은 이슈를 다른 이름의 항목으로 넘긴 기능",
+      async (w) => {
+        const sent = await handoff(w.a, "feat-a", "--on", B.environment, "--summary", "넘긴다.")
+        assert.equal(sent.status, 0, sent.stdout + sent.stderr)
+        await onMac(w.a, () => writeRecord(w.a.repo, { ...readRecords(w.a.repo)[0], item: "old-name" }))
+        patchGh(w, (state) => void state.issues[KEY].comments.pop())
+        setItems(w.a, [{ id: "feat-a", title: "두 맥 인계", status: "wait", issue: ISSUE }])
+        writeFileSync(w.box, JSON.stringify({ next: 9, messages: [] }))
+        // 직접 보낸 인계가 그 항목의 대기를 지웠다
+        enqueue(w.a, "w1", "feat-a")
+      },
+      /^feat-a handoff /,
     ],
     [
       "이어 띄우는 요청",
@@ -398,6 +429,16 @@ describe("기다린 기능을 다른 인스턴스로 넘긴다", () => {
   const linked: Array<[string, (w: World, dir: string) => { item?: Record<string, unknown>; wait?: Record<string, unknown> }, boolean]> = [
     ["대기 항목이 적은 경로의", (_w, worktree) => ({ wait: { worktree } }), true],
     ["대기 항목이 적은 폴더 이름의", () => ({ wait: { worktree: "wt-a" } }), true],
+    [
+      "이 저장소의 워크트리 목록에 없는 경로의",
+      (w) => {
+        const clone = join(w.root, "clone")
+        gitA(w, w.a.repo, "init", "-q", clone)
+        writeFileSync(join(clone, "dirty.txt"), "x")
+        return { wait: { worktree: clone } }
+      },
+      true,
+    ],
     ["보드 항목의 브랜치인", (w) => (gitA(w, w.a.repo, "push", "-q", "origin", "feat/a"), { item: { branch: "feat/a" } }), true],
     ["끝난 worker 의 폴더인", () => ({ item: { workers: [{ worktree: "/elsewhere/wt-a", role: "impl", status: "done" }] } }), true],
     ["끝난 worker 의 브랜치인", () => ({ item: { workers: [{ worktree: "wt-gone", branch: "feat/a", role: "impl", status: "done" }] } }), true],

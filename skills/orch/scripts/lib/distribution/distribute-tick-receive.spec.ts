@@ -4,6 +4,7 @@ import assert from "node:assert/strict"
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs"
 import { join } from "node:path"
 import { describe, test } from "node:test"
+import { KEY } from "../../../tests/helpers/claims-fixture.ts"
 import { formatRelay } from "../../core/relay.ts"
 import { distributeTick, relaySyncTick } from "./distribute.ts"
 import { parseMessage, readRecords } from "./handoff-records.ts"
@@ -31,6 +32,7 @@ import {
   syncB,
   handoff,
   onMac,
+  patchGh,
 } from "../../../tests/helpers/distribute-tick-world.ts"
 import type { World } from "../../../tests/helpers/distribute-tick-world.ts"
 
@@ -127,6 +129,24 @@ describe("받은 기능과 사람 없는 인스턴스", () => {
     assert.equal(items(w.b)[0].id, "issue-7")
     enqueue(w.b, "b1", "issue-7", 12)
     assert.deepEqual((await tick(w.b, 40)).notices, [])
+  })
+
+  test("받은 기능이 있는 채 코디네이터 터미널이 바뀌면 틱이 넘긴 맥에 새 주소를 한 번 알리고, 보내지 못하면 다시 보내며, 이슈가 닫혔으면 알리지 않는다", async () => {
+    const w = world()
+    enqueue(w.a, "w1", "feat-a")
+    await tick(w.a, 10)
+    await syncB(w)
+    const told = async (terminal: string, minutes: number, extra: NodeJS.ProcessEnv = {}) => {
+      const done = await tick(w.b, minutes, { ORCA_TERMINAL_HANDLE: terminal, FAKE_ORCA_SELF: terminal, ...extra })
+      return [done.notices.filter((n) => n.kind.startsWith("ADDRESS")).map((n) => n.text.split(" ").slice(0, 2).join(" ")), done.log.filter((line) => line.startsWith("ADDRESS-NOTICE-FAIL ")).length]
+    }
+    assert.deepEqual(await told("term_b_new", 11, { FAKE_ORCA_FAIL: "1" }), [[], 1], "보내지 못한 것은 기록에만 남긴다")
+    assert.deepEqual(await told("term_b_new", 12), [["env-a term_b_new"], 0])
+    assert.deepEqual(await told("term_b_new", 13), [[], 0])
+    patchGh(w, (state) => {
+      state.issues[KEY].state = "closed"
+    })
+    assert.deepEqual(await told("term_b_2", 14), [[], 0])
   })
 
   test("되돌아온 기능은 되돌아온 뒤 새로 등록한 띄우기도 다시 넘기지 않는다", async () => {

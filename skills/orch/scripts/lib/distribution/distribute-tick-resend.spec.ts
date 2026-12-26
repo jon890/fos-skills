@@ -23,6 +23,7 @@ describe("회신이 없는 인계와 넘긴 수", () => {
     assert.deepEqual((await tick(w.a, sentAt + 29)).notices, [])
     const again = await tick(w.a, sentAt + 30)
     assert.deepEqual(kinds(again), ["DISTRIBUTE-RESENT"])
+    assert.match(again.notices[0].text, /^feat-a ho-\S+ 회신이 없어 같은 인계를 다시 보냈다$/)
     assert.equal(box(w).length, 2)
     assert.equal(box(w)[1].subject, box(w)[0].subject, "같은 번호로 다시 보낸다")
     assert.equal(box(w)[1].body, box(w)[0].body, "같은 본문으로 다시 보낸다")
@@ -130,6 +131,18 @@ describe("회신이 없는 인계와 넘긴 수", () => {
       ],
     )
     assert.equal(got.summary, "env-c 1/5, env-b 2/2, env-gone 1/?")
+  })
+
+  test("머신 설정의 분배 절이 틀려도 상태는 그 이유와 함께 넘겨 둔 기능을 보인다", async () => {
+    const w = world()
+    await reserve(w.a, w.a.repo, "feat-a", 2)
+    writeFileSync(w.a.machineConfig, JSON.stringify({ distribute: { instances: "env-b" } }))
+    const got = await onMac(w.a, () => distributeStatus())
+    assert.match(String(got.problem), /instances/)
+    assert.deepEqual(
+      got.instances.map((row) => [row.id, row.open, row.max]),
+      [[B.id, 1, null]],
+    )
   })
 
   test("넘김 장부를 잃으면 끝나지 않은 보낸 기록으로 줄을 다시 만든다", async () => {

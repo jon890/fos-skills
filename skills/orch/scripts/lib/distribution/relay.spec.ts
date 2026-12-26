@@ -338,8 +338,10 @@ test("worker 없이 코디네이터가 물은 질문의 답은 코디네이터�
   const w = await relayWorld()
   const id = idOf((await relay(w.b, "ask", "issue-7", "--question", DECISION)).stdout)
   ok(await syncA(w))
-  ok(await relay(w.a, "answer", id, "--answer", "1시간"))
   const told = async (minutes: number) => (await relayTick(w.b, "run_b", minutes)).notices.filter((n) => n.kind === "RELAY-ANSWER").map((n) => n.text)
+  // 처음 보는 Run 의 첫 틱은 남은 알림을 모두 다시 내므로, 답이 오기 전에 한 번 돈다
+  assert.deepEqual(await told(0), [])
+  ok(await relay(w.a, "answer", id, "--answer", "1시간"))
   assert.deepEqual([await told(1), await told(2)], [[`${id} issue-7`], []])
 })
 
