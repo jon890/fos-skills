@@ -113,6 +113,7 @@
 | `queue.up_to_date_when: overlap` | 앞 PR 과 바꾼 모듈이 겹치지 않으면 base 를 다시 합치지 않고 바로 머지해요. 겹침은 아래 두 값으로 넓혀요 |
 | `queue.shared_paths` | PR 과 base 가운데 한쪽만 바꿔도 겹친 것으로 봐요. 공용 모듈, 루트 빌드 파일, 계약처럼 한쪽만 바꿔도 다른 모듈이 깨질 수 있는 경로를 적어요 |
 | `queue.shared_groups` | PR 과 base 가 같은 묶음을 함께 바꿨을 때만 겹친 것으로 봐요. CI 설정, 순번이 겹치는 마이그레이션을 적어요. base 에 push CI 가 없으면 이 경로도 `shared_paths` 에 적어요 |
+| `queue.batch` | 켜면 겹치지 않는 PR 을 네 개까지 묶어 CI 한 번으로 함께 머지할 수 있어요. 켜는 법은 [머지 큐 흐름](../../docs/features/merge/merge-readiness/flow.md#여러-pr-을-ci-한-번으로-머지할-때)에 있어요 |
 | `pipeline.refresh_slots` | 상주 루프가 뒤처진 PR 에 base 를 머지 차례 전에 미리 합쳐 CI 를 함께 돌려요. 값은 동시에 도는 최신화의 상한이라 CI runner 수보다 작게 둬요. 머지는 머지 큐가 하나씩 해요 |
 | `pipeline.fragment_prs` | 공통 지침 조각의 사본이 낡으면 상주 루프가 표지 사이만 바꾼 PR 을 열고, 원본이 또 바뀌면 그 PR 을 갱신해요. 기본은 꺼져 있고, 메인이 머지까지 맡은 저장소에서만 켜요. 직접 고친 사본은 바꾸지 않아요 |
 | `migrations.dirs`, `before` | 마이그레이션이 든 PR 은 번호 순서를 지켜 머지하고, 머지 직전에 그 모듈의 DB 를 백업해요 |

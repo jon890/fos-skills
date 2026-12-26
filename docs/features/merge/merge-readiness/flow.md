@@ -243,7 +243,20 @@ PR 브랜치를 연 워크트리에 PR 에 없는 커밋이나 커밋하지 않�
 
 ## 여러 PR 을 CI 한 번으로 머지할 때
 
-코디네이터가 `orch queue merge --batch <PR>...` 로 부를 때만 한다. 상주 루프는 스스로 묶지 않는다. 저장소 설정 `queue.batch` 를 켜야 쓸 수 있다.
+코디네이터가 `orch queue merge --batch <PR>...` 로 부를 때만 한다. 상주 루프는 스스로 묶지 않는다.
+
+처음 쓸 때는 아래 순서로 한다. 명령은 모두 저장소의 주 checkout 에서 부른다.
+
+1. 아래처럼 설정 `queue.batch` 를 켠다. `risky_paths` 에는 묶지 않고 혼자 검사할 로그인, 결제, 권한 경로를 적는다. 켤 수 없는 저장소와 값의 뜻은 `orch config show --all queue.batch` 에 있다.
+
+   ```bash
+   orch config set --json queue.batch '{"enabled":true,"risky_paths":["src/auth/**"]}'
+   ```
+
+2. `orch queue batch-check <PR>...` 로 묶을 수 있는 PR 인지 미리 본다. 출력 줄의 뜻은 그 명령의 `--help` 에 있다.
+3. `orch queue merge --batch <PR>...` 로 맡긴다. Draft PR 도 Ready 로 바꾸지 않고 그대로 맡긴다.
+
+맡기면 큐가 아래 일을 한다.
 
 1. 묶을 수 없는 PR 은 이유를 알리고 뺀다(`BATCH-REJECT`). `orch queue batch-check` 와 같은 규칙이다.
 2. 남은 PR 을 넷까지 임시 브랜치 `orch/batch/...` 에 합쳐 **묶음 PR** 을 하나 연다. 원래 PR 마다 머지 커밋이 하나씩 생긴다.
@@ -253,7 +266,8 @@ PR 브랜치를 연 워크트리에 PR 에 없는 커밋이나 커밋하지 않�
 | 생긴 일 | 큐가 하는 일 |
 | --- | --- |
 | 묶은 PR 에 새 커밋, 새 지적, 수정 요청이 생기거나 PR 이 닫혔다 | 그 PR 을 빼고 남은 PR 을 다시 묶어 CI 를 새로 돌린다 |
-| 묶음 PR 의 CI 가 실패했다 | 아무 PR 도 머지하지 않는다. 묶음 PR 과 임시 브랜치를 치우고 PR 을 그대로 남긴다. 어느 PR 때문인지는 아직 찾지 않는다 |
+| 묶음 PR 의 CI 가 실패했다 | 실패한 잡만 한 번 다시 돌린다. 통과하면 모두 머지하고, 또 실패하면 반으로 나눠 원인 PR 만 뺀다. 자세한 순서는 [설계](../batch-merge/design.md#ci-가-실패할-때)에 있다 |
+| 기본 브랜치에서도 같은 체크가 실패했다 | 묶기를 멈추고, 머지하지 않은 PR 을 그대로 남긴다 |
 | 머지를 요청한 뒤 큐가 꺼졌다 | 다음에 도는 머지 큐가 남은 일만 마저 한다. `--batch` 를 쓰지 않은 큐도 같다 |
 | CI 를 기다리다 큐가 꺼졌다 | 상주 루프가 `BATCH-LOST` 로 한 번 알린다. `orch queue merge --batch-resume <묶음 id>` 를 부르면 이어 간다. 묶음 PR 과 원래 PR 이 그대로면 돌던 CI 를 이어서 기다리고, 바뀐 PR 이 있으면 빼고 다시 묶는다 |
 | 머지하고 10분이 지나도 원래 PR 이 열려 있다 | `BATCH-OPEN` 으로 알리고 그 브랜치를 남긴다. 커밋은 이미 들어갔으므로 다시 머지하지 않는다 |
