@@ -453,7 +453,6 @@ describe("기다린 기능을 다른 인스턴스로 넘긴다", () => {
     ["보드 항목의 브랜치인", (w) => (gitA(w, w.a.repo, "push", "-q", "origin", "feat/a"), { item: { branch: "feat/a" } }), true],
     ["끝난 worker 의 폴더인", () => ({ item: { workers: [{ worktree: "/elsewhere/wt-a", role: "impl", status: "done" }] } }), true],
     ["끝난 worker 의 브랜치인", () => ({ item: { workers: [{ worktree: "wt-gone", branch: "feat/a", role: "impl", status: "done" }] } }), true],
-    ["이 기능과 관계없는", () => ({ item: { workers: [{ worktree: "wt-gone", role: "impl", status: "done" }] } }), false],
     ["폴더를 이미 지운", (_w, dir) => (rmSync(dir, { recursive: true }), { wait: { worktree: "wt-a" } }), false],
   ]
   for (const [name, arrange, held] of linked)

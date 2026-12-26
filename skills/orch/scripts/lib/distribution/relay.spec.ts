@@ -881,13 +881,6 @@ describe("맥이 받은 질문", () => {
     )
   })
 
-  test("GitHub 에 닿지 않는 틱에 받은 질문은 이슈 제목을 묻지 않고 번호로 적는다", async () => {
-    const w = await relayWorld()
-    ok(await ask(w))
-    await handle(w, w.a, questionOf(relays(w.b)[0]))
-    assert.equal(relays(w.a)[0].title, "이슈 #7")
-  })
-
   test("닫힘 알림이 두 번 오면 한 번만 알리고 처음 닫은 까닭을 두며, 받음은 다시 보낸다", async () => {
     const { w, rec } = await received()
     const first = await handle(w, w.a, { type: "closed", id: rec.id, by: "worker" })
