@@ -832,14 +832,16 @@ export function stepKey(item: Item): string {
 // 줄이 하나 이상 있고 모두 끝난 decide 항목을 done 으로 바꾼다. 결정 필요 수에서 그 항목을 빼기 위해서다.
 // 합친 항목(absorbed 칸)은 다른 작업의 줄이 섞여 있어, 줄이 모두 끝나도 정할 것이 끝났다고 보지 않는다
 // 머지되지 않은 PR 줄이나 pr 칸에 아직 반영하지 않은 PR 이 남았으면 정할 것만 끝난 것이라 doing 으로 둔다. done 이면 그 PR 의 머지가 반영되지 않는다.
-// 꼬리표가 있는 항목은 머지를 merged-pr 에 적지 않으므로 끝난 merge, deploy, release 꼬리표의 PR 도 반영한 것으로 본다
+// 끝난 merge, deploy, release 꼬리표의 PR 은 merged-pr 에 없어도 반영한 것으로 본다. 기능 항목이 아닌 꼬리표 항목은 보드 맞추기가 상태를 바꾸지 않아
+// doing 으로 두면 닫을 곳이 없으므로 pr 칸을 보지 않는다
 function closeDecided(item: Item): void {
   if (Array.isArray(item.absorbed) && item.absorbed.length > 0) return
   const lines = allLines(item)
   if (item.status === "decide" && lines.length > 0 && lines.every((line) => line.done)) {
-    const tags = lines.map((line) => parseEventTag(line.text)).filter((tag) => tag && tag.event !== "pr")
-    const reflected = new Set([...reflectedPrs(item), ...tags.map((tag) => tag!.pr)])
-    item.status = prRowsOf(item).every(rowMerged) && [...prNumbers(item.pr)].every((pr) => reflected.has(pr)) ? "done" : "doing"
+    const tags = lines.flatMap((line) => parseEventTag(line.text) ?? [])
+    const reflected = new Set([...reflectedPrs(item), ...tags.filter((tag) => tag.event !== "pr").map((tag) => tag.pr)])
+    const pending = (item.feature || tags.length === 0) && [...prNumbers(item.pr)].some((pr) => !reflected.has(pr))
+    item.status = prRowsOf(item).every(rowMerged) && !pending ? "done" : "doing"
     // decide 의 progress 는 고를 안을 적은 글이나 PR 줄을 세지 않은 값이다
     if (item.status === "doing") delete item.progress
   }
@@ -1541,7 +1543,7 @@ function apply(a: A, board: Board, warn: Warn, now: Date): boolean | OpValue | U
     // 답하지 않은 결정이 남았는가. 이번에 더할 다음 단계 줄, 이번 머지가 끝낼 꼬리표 줄, PR 줄이 대신해 숨기는 단계 줄은 세지 않는다. 이번에 만들 PR 줄은 사본에 먼저 넣어 본다
     const shown = item.status === "decide" && a.prRows !== undefined ? structuredClone(item) : item
     if (shown !== item) applyDesign(shown, a.prRows, a.design!, mergedPr)
-    const closing = (tag: ReturnType<typeof parseEventTag>) => tag?.event === "merge" && tag.pr === pr
+    const closing = (tag: ReturnType<typeof parseEventTag>) => tag?.pr === pr && ["pr", "merge"].includes(tag!.event)
     const asking = lines.some((line) => !line.done && parseStepMark(line.text)?.mark === "ask" && !closing(parseEventTag(line.text)) && !hiddenStageLine(shown, line.text, line.done))
     // 더할 단계를 이미 맡은 열린 줄(미리 적은 `기능 implementation 2/4` 등)이 있으면 더하지 않고 그 줄을 다음 단계로 둔다
     // PR 줄이 있는 항목은 구현 이후를 PR 줄로 진행하므로 다음 구현 단계 줄을 더하지 않는다

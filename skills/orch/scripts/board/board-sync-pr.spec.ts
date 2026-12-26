@@ -592,19 +592,19 @@ describe("board-sync 마지막 PR 판정", () => {
   test("이번 머지가 끝내는 꼬리표가 붙은 [ask] 단계만 남은 기능 항목은 전처럼 doing 이 되고 다른 PR 이 열려 있으면 닫지 않는다", async () => {
     states["5"] = "MERGED"
     states["6"] = "OPEN"
-    const row = (id: string, stage: string, pr: number | string) => ({
+    const row = (id: string, stage: string, pr: number | string, event = "merge") => ({
       id,
       status: "decide",
       feature: "docs/features/a",
       pr,
-      details: [step(`1. 기능 ${stage}`, false), step("2. [ask] 머지 (#5 merge)", false)],
+      details: [step(`1. 기능 ${stage}`, false), step(`2. [ask] 확인 (#5 ${event})`, false)],
       workers: [worker("impl", "w", "d1", { pr: 5, "feature-steps": "1", status: "done" })],
     })
-    const r = await sync([row("next", "implementation 1/1", 5), row("last", "docs-consolidate", "5, 6")])
+    const r = await sync([row("next", "implementation 1/1", 5), row("last", "docs-consolidate", "5, 6"), row("opened", "implementation 1/1", 5, "pr")])
     assert.equal(r.code, 0, r.result.stderr)
     for (let i = 0; i < 3; i++) {
-      const { next, last } = load()
-      assert.deepEqual([next.status, last.status, last.pr, last["merged-pr"], (last.details as Json[]).every((one) => one.done)], ["doing", "doing", 6, 5, true])
+      const { next, last, opened } = load()
+      assert.deepEqual([next.status, opened.status, last.status, last.pr, last["merged-pr"], (last.details as Json[]).every((one) => one.done)], ["doing", "doing", "doing", 6, 5, true])
       assert.equal((await run(["--board", board, "--repo", tmp])).code, 0)
     }
   })
@@ -646,10 +646,11 @@ describe("board-sync 마지막 PR 판정", () => {
     const r = await sync([
       { id: "stages", status: "decide", stages: "merge=1", pr: 5, "merged-pr": 5, details: [step("1. PR 머지", true), ask] },
       { id: "tagged", status: "decide", pr: 5, details: [step("1. 머지 (#5 merge)", false), ask] },
+      { id: "opened", status: "decide", pr: 5, details: [step("1. PR 올리기 (#5 pr)", false), ask] },
     ])
     assert.equal(r.code, 0, r.result.stderr)
-    assert.ok(transact(board, () => ["stages", "tagged"].map((id) => ({ kind: "step", id, number: "2" }) as const)).ok)
-    assert.deepEqual([load().stages.status, load().tagged.status, load().tagged.pr], ["done", "done", 5])
+    assert.ok(transact(board, () => ["stages", "tagged", "opened"].map((id) => ({ kind: "step", id, number: "2" }) as const)).ok)
+    assert.deepEqual([load().stages.status, load().tagged.status, load().opened.status], ["done", "done", "done"])
   })
 
   test("PR 줄이 숨긴 옛 [ask] 기능 단계만 남은 decide 항목은 마지막 PR 이 머지되면 전처럼 닫힌다", async () => {
