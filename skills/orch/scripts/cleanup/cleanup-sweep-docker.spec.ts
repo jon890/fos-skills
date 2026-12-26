@@ -166,15 +166,19 @@ describe("컨테이너 목록을 읽지 못한 워크트리", () => {
       dockerFails(code, stderr)
       const top = launchedOnly("with-compose", "compose.yaml")
       const nested = launchedOnly("with-nested", "배포/docker-compose.dev.yml")
-      const plain = launchedOnly("without-compose")
+      const named = launchedOnly("with-names", "docker-compose-dev.yml")
+      const prefixed = launchedOnly("with-prefix", "infra/dev-compose.yml")
+      const plain = launchedOnly("without-compose", "decompose.yml")
       lacks(await runSweep(["--run", "current"]), "지울 것 with-")
       const out = await runSweep(APPLY)
-      for (const path of [top, nested]) {
+      for (const path of [top, nested, named, prefixed]) {
         exists(path, out)
         has(out, `남김 ${path}: ${UNREAD}`)
       }
       gone(plain, out)
-      lacks(out.slice(0, out.indexOf(`남김 ${nested}`)), "컨테이너 0개로 본다")
+      // 컨테이너가 없다고 봤다는 줄은 지우는 워크트리의 정리 바로 앞에만 있다
+      const before = out.slice(0, out.indexOf(`정리 ${plain}`))
+      assert.equal(before.split("컨테이너 0개로 본다").length, 2, before)
     })
   }
 

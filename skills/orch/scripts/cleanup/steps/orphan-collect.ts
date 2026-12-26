@@ -120,7 +120,8 @@ function psRows(): Map<string, [string, string]> | null {
   return rows
 }
 
-const COMPOSE = /(^|\/)(docker-)?compose(\.[\w-]+)?\.ya?ml$/
+// `-f` 로 주는 docker-compose-dev.yml, dev-compose.yml 같은 이름도 맞는다
+const COMPOSE = /(^|\/)([^/]*[-_.])?compose([-_.][^/]*)?\.ya?ml$/
 
 // 추적 파일이나 맨 위 폴더에 compose 파일이 있는지. 추적 파일 목록을 읽지 못하면 던진다
 export function hasCompose(path: string): boolean {
