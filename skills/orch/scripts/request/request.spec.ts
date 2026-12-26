@@ -2778,7 +2778,10 @@ test("공개 지식 요청은 받는 저장소의 메인이 자기 저장소에 
 
 test("보내는 저장소에 메인이 없는데 그 저장소로 요청하면 세션을 열겠다고 묻지 않고 메인이 없다고 알린다", async () => {
   orca({})
-  const r = await send(["--to", sender, "--open-main", "열어 주세요", "--agent", "claude"])
+  // 잘못 열면 새 메인을 기다리게 되므로, 실제 시간이 걸리지 않게 시계를 넘긴다
+  let now = Date.now()
+  const timing = { now: () => now, sleep: (ms: number) => void (now += ms) }
+  const r = await request(["send", "--to", sender, "--repo", sender, "--run", "rA", "--title", "제목", "--body", "본문", "--open-main", "열어 주세요", "--agent", "claude"], sender, timing)
   assert.equal(r.code, 3)
   assert.equal(r.lines[0], `REQUEST-NO-MAIN ${sender}`)
   assert.match(r.stdout, /loop start/)
