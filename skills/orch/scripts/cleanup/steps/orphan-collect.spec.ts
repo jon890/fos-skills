@@ -322,6 +322,32 @@ describe("주인 없는 대상의 수집", () => {
     assert.equal(await kind("assume"), "notify")
   })
 
+  for (const [file, name] of [
+    ["MERGE_HEAD", "merge"],
+    ["MERGE_AUTOSTASH", "merge"],
+    ["BISECT_LOG", "bisect"],
+    ["rebase-apply/applying", "git am"],
+    ["rebase-merge/autostash", "rebase"],
+  ]) {
+    test(`브랜치 워크트리에 멈춘 ${name} 의 ${file} 가 있으면 상태가 깨끗해도 알리고, 끝내면 지문이 전과 같다`, async () => {
+      const path = merged("stopped")
+      const before = await of("stopped")
+      const at = join(git("-C", path, "rev-parse", "--absolute-git-dir"), file)
+      mkdirSync(dirname(at), { recursive: true })
+      writeFileSync(at, `${"a".repeat(40)}\n`)
+      const target = await of("stopped")
+      assert.deepEqual([target.verdict.kind, target.verdict.reasons], ["notify", [`진행 중인 ${name}`]])
+      assert.notEqual(target.fingerprint, before.fingerprint)
+      writeFileSync(join(path, "new.txt"), "x")
+      assert.deepEqual((await of("stopped")).verdict.reasons, [`커밋 안 된 변경 1개, 진행 중인 ${name}`])
+      rmSync(join(path, "new.txt"))
+      rmSync(at)
+      if (file.includes("/")) rmSync(dirname(at), { recursive: true })
+      const after = await of("stopped")
+      assert.deepEqual([after.verdict.kind, after.fingerprint], ["delete", before.fingerprint])
+    })
+  }
+
   test("그 브랜치에서 만든 stash 가 있으면 알린다", async () => {
     merged("stashed")
     world.stashes = ["WIP on stashed: 1234567 work"]

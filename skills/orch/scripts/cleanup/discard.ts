@@ -147,14 +147,14 @@ function commitLines(repo: string, shas: readonly string[]): string[] {
 
 // 미리 보기를 확인했다는 값. 임시 워크트리는 미리 보기의 내용이 원격의 상태로도 달라지므로 그것을 섞는다.
 // 유예를 세는 지문에 넣으면 조회 결과가 달라질 때마다 하루를 다시 센다
-function confirmation({ fingerprint, temp, stuck, checks, droppedDirs }: Target): string {
+function confirmation({ fingerprint, temp, autostash, stuck, checks, droppedDirs }: Target): string {
   if (!temp) return fingerprint
-  const seen = [fingerprint, temp.left, temp.rest, temp.autostash, stuck, checks.changes, droppedDirs]
+  const seen = [fingerprint, temp.left, temp.rest, autostash, stuck, checks.changes, droppedDirs]
   return createHash("sha256").update(JSON.stringify(seen)).digest("hex").slice(0, 16)
 }
 
 function preview(repo: string, base: string, target: Target, given: string): void {
-  const { temp } = target
+  const { temp, autostash } = target
   const commits = temp ? commitLines(repo, temp.left) : rows(shown("기준에 없는 커밋", repo, "log", "--format=%h %s", `origin/${base}..refs/heads/${target.branch}`))
   const unchecked = temp ? commitLines(repo, temp.rest) : []
   const status = target.path ? shown("커밋 안 된 파일", target.path, "--no-optional-locks", "status", "--porcelain", "-z", "--untracked-files=all", "--ignore-submodules=none") : ""
@@ -162,15 +162,16 @@ function preview(repo: string, base: string, target: Target, given: string): voi
   const name = temp ? `${target.path} (임시 워크트리${temp.record ? `, ${temp.record.reason}` : ""})` : target.path ? `${target.path} (브랜치 ${target.branch})` : `브랜치 ${target.branch}`
   out(`버릴 대상: ${name}, 끝 커밋 ${target.tip.slice(0, 12)}`)
   for (const reason of target.stuck) out(`확인할 수 없는 것: ${reason}`)
-  if ((temp || target.sequence) && target.checks.changes?.state === "block") out(`남은 작업: ${target.checks.changes.reason}`)
+  if ((temp || target.stopped) && target.checks.changes?.state === "block") out(`남은 작업: ${target.checks.changes.reason}`)
   if (target.sequence) listed(`멈춘 ${target.sequence.name} 의 차례`, target.sequence.steps)
   listed(temp ? "원격에 없는 커밋" : "기준에 없는 커밋", commits)
   listed("원격에 있는지 확인하지 못한 커밋", unchecked)
-  if (temp?.autostash) {
+  // 빈 값도 치워 둔 변경이 있다는 뜻이라, 아래에서 읽지 못해 거부하게 둔다
+  if (autostash !== null) {
     // 둘째 부모는 index 다. git add 한 뒤 작업 파일만 되돌린 변경은 거기에만 있다
-    const changed = (to: string) => rows(shown("멈춘 작업이 치워 둔 변경", repo, "-c", "core.quotePath=false", "diff", "--name-only", `${temp.autostash}^1`, to))
-    out(`멈춘 작업이 치워 둔 변경: autostash ${temp.autostash}`)
-    listed("치워 둔 파일", [...new Set([...changed(temp.autostash), ...changed(`${temp.autostash}^2`)])])
+    const changed = (to: string) => rows(shown("멈춘 작업이 치워 둔 변경", repo, "-c", "core.quotePath=false", "diff", "--name-only", `${autostash}^1`, to))
+    out(`멈춘 작업이 치워 둔 변경: autostash ${autostash}`)
+    listed("치워 둔 파일", [...new Set([...changed(autostash), ...changed(`${autostash}^2`)])])
   }
   if (target.path) {
     listed(

@@ -373,7 +373,7 @@ describe("REQ11: 명령 없이 만든 임시 워크트리", () => {
         assert.equal(entry.verdict, "keep", why(entry))
         assert.match(why(entry), new RegExp(`${name}\\)을 읽지 못했다`))
       }
-      // 브랜치 워크트리는 bisect 와 merge 를 세지 않는다. 함께 있어도 읽지 못한 것을 버리지 않는다
+      // 브랜치 워크트리에 멈춘 bisect 나 merge 가 함께 있어도 읽지 못한 것을 버리지 않는다
       for (const file of ["BISECT_LOG", "MERGE_HEAD"]) {
         const other = join(git("-C", paths[1], "rev-parse", "--absolute-git-dir"), file)
         writeFileSync(other, "x")
@@ -383,6 +383,33 @@ describe("REQ11: 명령 없이 만든 임시 워크트리", () => {
       }
       for (const entry of await answered(1, "")) assert.equal(entry.verdict, "delete", why(entry))
     }
+  })
+
+  test("reftable 저장소처럼 merge 가 치워 둔 변경이 파일로 없어도 남은 작업이고, 읽지 못하면 모름이다. 브랜치 워크트리도 같다", async () => {
+    // `git merge --squash --autostash` 를 한쪽으로 풀면 상태가 깨끗하고 MERGE_HEAD 도 없다
+    const paths = [plainTemp(), worktree("feat-b", { commits: 0, push: false })]
+    const run = fx.git.run
+    const answered = async (code: number, fullName = "MERGE_AUTOSTASH\n") => {
+      fx.git.run = (args, call) => {
+        if (args.at(-1) !== "MERGE_AUTOSTASH") return run.call(fx.git, args, call)
+        return { code, stdout: code ? "" : args.includes("--verify") ? `${"a".repeat(40)}\n` : fullName, stderr: "", timedOut: false }
+      }
+      await runSweep(["--orphans", "--apply"])
+      return paths.map((path) => entries()[path])
+    }
+    for (const entry of await answered(0)) assert.deepEqual([entry.verdict, entry.reasons], ["notify", ["진행 중인 merge"]])
+    for (const entry of await answered(128)) {
+      assert.equal(entry.verdict, "keep", why(entry))
+      assert.match(why(entry), /MERGE_AUTOSTASH\)을 읽지 못했다/)
+    }
+    const none = await answered(1)
+    for (const entry of none) assert.equal(entry.verdict, "delete", why(entry))
+    // 이름이 같은 태그는 치워 둔 변경이 아니다. 지문도 그대로라 세던 유예가 이어진다
+    const tagged = await answered(0, "refs/tags/MERGE_AUTOSTASH\n")
+    assert.deepEqual(
+      tagged.map((entry) => [entry.verdict, entry.fingerprint]),
+      none.map((entry) => ["delete", entry.fingerprint]),
+    )
   })
 
   test("worker 가 브랜치를 놓고 끝난 워크트리는 그 브랜치의 PR 이 열려 있으면 남긴다", async () => {

@@ -1645,6 +1645,28 @@ describe("git status 에 안 보이는 진행 중인 일", () => {
     has((await removeWorktree({}, ["--delete-branch"])).out, "CHERRY_PICK_HEAD)을 읽지 못했다")
   })
 
+  test("reftable 저장소처럼 MERGE_AUTOSTASH 가 파일로 없어도 지우지 않고, 같은 이름의 태그뿐이면 막지 않는다", async () => {
+    git("-C", wt, "checkout", "-q", "--detach", "origin/main")
+    const run = memoryGit.run
+    // 참조와 태그가 함께 있으면 실제 git(2.43, 2.51)은 --symbolic-full-name 에 표준 출력 없이 0 으로 끝난다
+    const answer = (code: number, fullName: string) =>
+      (memoryGit.run = (args, call) => {
+        if (args.at(-1) !== "MERGE_AUTOSTASH") return run.call(memoryGit, args, call)
+        return { code, stdout: code ? "" : args.includes("--verify") ? `${"1".repeat(40)}\n` : fullName, stderr: "", timedOut: false }
+      })
+    for (const fullName of ["MERGE_AUTOSTASH\n", ""]) {
+      answer(0, fullName)
+      const r = await removeWorktree({}, ["--delete-branch"])
+      assert.equal(r.code, 1, r.out)
+      has(r.out, `거부: ${wt} 에 진행 중인 merge`)
+    }
+    answer(128, "")
+    has((await removeWorktree({}, ["--delete-branch"])).out, "MERGE_AUTOSTASH)을 읽지 못했다")
+    answer(0, "refs/tags/MERGE_AUTOSTASH\n")
+    const tagged = await removeWorktree({}, [])
+    assert.equal(tagged.code, 0, tagged.out)
+  })
+
   test("멈춘 것이 git am 이면 git am 을 끝내는 명령을 알린다", async () => {
     const state = join(repo, ".git", "worktrees", "wt", "rebase-apply")
     mkdirSync(state, { recursive: true })

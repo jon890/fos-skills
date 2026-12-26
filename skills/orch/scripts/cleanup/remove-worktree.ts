@@ -357,7 +357,7 @@ export function stoppedGit(target: string): StoppedGit | { failed: string } {
   }
   // 이 값들은 참조라서 reftable 저장소에는 파일이 없다. 값이 없으면 종료 코드 1 이고 출력이 없다.
   // 파일이 있는데 값을 읽지 못한 것도 -q 로는 똑같이 끝나므로 없는 것으로 보지 않는다
-  const ref = (name: "CHERRY_PICK_HEAD" | "REVERT_HEAD" | "REBASE_HEAD"): string | null => {
+  const ref = (name: "CHERRY_PICK_HEAD" | "REVERT_HEAD" | "REBASE_HEAD" | "MERGE_AUTOSTASH"): string | null => {
     const done = git(target, ["rev-parse", "-q", "--verify", name])
     const sha = done.stdout.trim()
     if (done.code === 0 && sha) return sha
@@ -365,7 +365,13 @@ export function stoppedGit(target: string): StoppedGit | { failed: string } {
     return null
   }
   const stash = ["rebase-merge/autostash", "rebase-apply/autostash", "MERGE_AUTOSTASH"].find(has)
-  const autostash = stash ? text(stash, "멈춘 작업이 치워 둔 변경") : null
+  // MERGE_AUTOSTASH 도 참조다. 같은 이름의 태그나 브랜치만 있으면 git 이 그 커밋을 내므로 가려낸다.
+  // 참조와 태그가 함께 있으면 앞의 값은 참조의 것이고 뒤의 출력은 비어 있다
+  const mergeStash = () => {
+    const sha = ref("MERGE_AUTOSTASH")
+    return sha && git(target, ["rev-parse", "--symbolic-full-name", "MERGE_AUTOSTASH"]).stdout.startsWith("refs/") ? null : sha
+  }
+  const autostash = stash ? text(stash, "멈춘 작업이 치워 둔 변경") : mergeStash()
   const rebase = has("rebase-merge") || has("rebase-apply")
   // rebase 가 스스로 둔 CHERRY_PICK_HEAD 는 REBASE_HEAD 와 같다. 다르면 rebase 를 멈춘 사이에 사람이 한 cherry-pick 이다
   const picked = ref("CHERRY_PICK_HEAD")
@@ -379,7 +385,13 @@ export function stoppedGit(target: string): StoppedGit | { failed: string } {
     const name = revert || (!head && todo[0]?.startsWith("revert")) ? "revert" : "cherry-pick"
     sequence = { name, steps: todo.length || !head ? todo : [`${name === "revert" ? "revert" : "pick"} ${head}`] }
   }
-  const name = has("rebase-apply/applying") ? "am" : rebase ? "rebase" : has("MERGE_AUTOSTASH") || has("MERGE_HEAD") ? "merge" : (sequence?.name ?? (has("BISECT_LOG") ? "bisect" : null))
+  const name = has("rebase-apply/applying")
+    ? "am"
+    : rebase
+      ? "rebase"
+      : autostash !== null || has("MERGE_AUTOSTASH") || has("MERGE_HEAD")
+        ? "merge"
+        : (sequence?.name ?? (has("BISECT_LOG") ? "bisect" : null))
   return { name, autostash, sequence, unread }
 }
 

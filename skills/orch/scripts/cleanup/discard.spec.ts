@@ -102,6 +102,39 @@ describe("orch cleanup discard", () => {
     lacks((await discard(path)).out, "--confirm")
   })
 
+  test("브랜치 워크트리에서 멈춘 merge 가 치워 둔 파일을 보이고, 미리 본 뒤 멈췄거나 치워 둔 변경을 읽지 못하면 지우지 않는다", async () => {
+    const path = worktree("merging", { commits: 0, push: false })
+    // autostash 는 부모가 HEAD 와 index 인 커밋이다. staged.txt 는 index 에만 있다
+    const base = git("-C", path, "rev-parse", "HEAD")
+    const made = (file: string) => {
+      git("-C", path, "checkout", "-q", "--detach", base)
+      writeFileSync(join(path, file), "x")
+      git("-C", path, "add", "-A")
+      git("-C", path, "commit", "-q", "-m", file)
+      return git("-C", path, "rev-parse", "HEAD")
+    }
+    const [index, tree] = [made("staged.txt"), git("-C", path, "rev-parse", `${made("draft.txt")}^{tree}`)]
+    git("-C", path, "checkout", "-q", "merging")
+    const stash = git("-C", path, "commit-tree", tree, "-p", base, "-p", index, "-m", "autostash")
+    const { out } = await discard(path)
+    lacks(out, "남은 작업")
+    const dir = git("-C", path, "rev-parse", "--absolute-git-dir")
+    writeFileSync(join(dir, "MERGE_HEAD"), `${index}\n`)
+    writeFileSync(join(dir, "MERGE_AUTOSTASH"), `${stash}\n`)
+    const done = await discard(path, "--confirm", fingerprint(out))
+    assert.equal(done.code, 1, done.out)
+    has(done.out, "내용이 바뀌었다")
+    exists(path, done.out)
+    const again = (await discard(path)).out
+    has(again, "남은 작업: 진행 중인 merge\n")
+    has(again, `멈춘 작업이 치워 둔 변경: autostash ${stash}\n치워 둔 파일 2개:\n  draft.txt\n  staged.txt`)
+    writeFileSync(join(dir, "MERGE_AUTOSTASH"), "")
+    const broken = await discard(path)
+    assert.equal(broken.code, 1, broken.out)
+    has(broken.out, "멈춘 작업이 치워 둔 변경을 읽지 못했다")
+    lacks(broken.out, "--confirm")
+  })
+
   test("남김 표시한 워크트리는 거부한다", async () => {
     const path = leftover("marked")
     world.locks.set(path, "보관")
