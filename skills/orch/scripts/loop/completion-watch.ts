@@ -39,6 +39,7 @@ import { orcaJson } from "../lib/orca.ts"
 import { github, jsonResult } from "../lib/github/port.ts"
 import { linkBoardPr, prTaskRef } from "../lib/board/board.ts"
 import { boardPath } from "../lib/board/board-file.ts"
+import { realPath } from "../lib/fs.ts"
 import { makeParent } from "../lib/paths.ts"
 import { stateFile } from "../lib/state-layout.ts"
 import { isRegistered, loopStatus, runKey } from "../lib/coordinator/loop.ts"
@@ -93,18 +94,26 @@ function foreignDispatch(repo: string, run: string, dispatch: string, shown: Ret
   return isRegistered(owner, run) && loopStatus(owner, Date.now()).alive
 }
 
+// 저장소의 공용 git 폴더. 주 checkout, 연결된 워크트리, bare 저장소가 같은 답을 낸다. git 이 읽지 못하면 null
+function commonDirOf(dir: string): string | null {
+  const got = git(dir, ["rev-parse", "--path-format=absolute", "--git-common-dir"])
+  const path = got.stdout.trim()
+  return got.code === 0 && path ? realPath(path) : null
+}
+
 // dispatch 가 다른 저장소의 일로 확인됐는지. 저장소를 알 수 없으면 false 다. recorded 는 띄운 기록의 워크트리다.
-// Orca 저장소 id 로 찾은 답을 먼저 쓰고, 없으면 `.git` 이 있는 워크트리의 저장소를 쓴다.
-// 폴더만 남은 워크트리에 git 을 부르면 그 폴더나 바깥의 상관없는 저장소가 나와 쓰지 않는다
+// Orca 저장소 id 로 찾은 저장소를 먼저 보고, 없으면 `.git` 이 있는 워크트리의 저장소를 본다.
+// `.git` 없이 폴더만 남은 워크트리에 git 을 부르면 바깥의 상관없는 저장소가 나와 쓰지 않는다
 function inOtherRepo(repo: string, dispatch: string, recorded: string | undefined): boolean {
   const shown = orcaJson<Json>(["orchestration", "worker-show", "--dispatch", dispatch])
   const worker = shown.ok ? shown.data?.worker : null
   const id = String(worker?.worktreeId ?? worker?.startOptions?.resolvedWorktreeId ?? worker?.startOptions?.worktree ?? "")
   const path = id.includes("::") ? id.slice(id.indexOf("::") + 2) : id.replace(/^path:/, "")
-  const checkout = [path, recorded ?? ""].find((dir) => isAbsolute(dir) && existsSync(join(dir, ".git")))
-  const owner = orcaRepoOf(shown) ?? (checkout ? mainCheckout(checkout) : null)
-  const mine = mainCheckout(repo)
-  return owner !== null && owner !== mine && !owner.startsWith(`${mine}/`)
+  const checkouts = [path, recorded ?? ""].filter((dir) => isAbsolute(dir) && existsSync(join(dir, ".git")))
+  const registered = orcaRepoOf(shown)
+  const owner = [...(registered ? [registered] : []), ...checkouts].map(commonDirOf).find((dir) => dir !== null)
+  const mine = commonDirOf(repo)
+  return owner !== undefined && mine !== null && owner !== mine
 }
 
 // dispatch 의 브랜치에 열린 PR 이 없고 MERGED PR 이 있는지. 브랜치를 모르거나 조회가 실패하면 false.

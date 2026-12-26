@@ -1,7 +1,7 @@
 import assert from "node:assert/strict"
 import { beforeEach, afterEach } from "node:test"
 import { test } from "../../tests/helpers/repo-path-test.ts"
-import { existsSync, mkdirSync, readFileSync, rmSync, utimesSync, writeFileSync } from "node:fs"
+import { existsSync, mkdirSync, readFileSync, realpathSync, rmSync, utimesSync, writeFileSync } from "node:fs"
 import { dirname, join } from "node:path"
 import { tempDir } from "../../../../modules/testkit/temp.ts"
 import { fakeRun } from "../../../../modules/testkit/fake-run.ts"
@@ -60,7 +60,20 @@ class MergedListFails extends MemoryGitHub {
 }
 const refuse = (argv: string[]): RunResult => (refused.push(argv), { code: 127, stdout: "", stderr: `테스트는 프로세스를 띄우지 않는다: ${argv.join(" ")}\n`, timedOut: false })
 const runner = (argv: string[], opts: RunOptions = {}): RunResult =>
-  send.runner((args, o) => (args[0] === "orca" ? bin.run(args, o) : args[0] === "gh" ? ghBin.run(args, o) : repoGit(fakePs(refuse))(args, o)))(argv, opts)
+  send.runner((args, o) => (args[0] === "orca" ? bin.run(args, o) : args[0] === "gh" ? ghBin.run(args, o) : gitRunner(args, o)))(argv, opts)
+// 폴더마다의 공용 git 폴더. repoGit 이 모르는 bare 저장소와, 등록이 사라져 git 이 읽지 못하는 워크트리(null)를 꾸민다
+let commonDirs: Record<string, string | null> = {}
+const gitRunner = (argv: string[], opts: RunOptions = {}): RunResult => {
+  const dir = argv[0] === "git" && argv.includes("rev-parse") ? argv[argv.indexOf("-C") + 1] : ""
+  const common = Object.entries(commonDirs).find(([path]) => existsSync(dir) && realpathSync(dir) === realpathSync(path))?.[1]
+  if (common === undefined) return repoGit(fakePs(refuse))(argv, opts)
+  if (common === null) return { code: 128, stdout: "", stderr: "fatal: not a git repository\n", timedOut: false }
+  // bare 저장소에는 작업 트리가 없어 --show-toplevel 이 실패한다
+  const bare = realpathSync(dir) === realpathSync(common)
+  if (argv.includes("--show-toplevel"))
+    return bare ? { code: 128, stdout: "", stderr: "fatal: this operation must be run in a work tree\n", timedOut: false } : { code: 0, stdout: `${realpathSync(dir)}\n`, stderr: "", timedOut: false }
+  return { code: 0, stdout: `${common}\n`, stderr: "", timedOut: false }
+}
 const watch = async () => {
   try {
     return await withRun(runner, () =>
@@ -87,6 +100,7 @@ beforeEach((t) => {
   process.env.GIT_CEILING_DIRECTORIES = repo
   bin = fakeRun({ orca: [] })
   refused = []
+  commonDirs = {}
   // worker 에게 되돌리는 후속 지시는 진짜 send-to-worker 함수가 보낸다. 그 Orca 호출(dispatch 에 보내기, worker-show)은 덧씌우기가 받고
   // 코디네이터 알림은 bin 이 받는다. d1 을 되돌리면 d2, d2 를 되돌리면 d3 가 새 dispatch 다
   send = sendOrcaRun()
@@ -1309,20 +1323,30 @@ for (const launched of [true, false])
     assert.deepEqual([kinds(), state().suspects], [["DONE-SUSPECT"], ["own"]])
     assert.match(notices()[0].argv.join(" "), launched ? /되돌리지 못했다: 지시서를 읽지 못했다/ : /되돌리지 못했다: 띄우기 기록과 이력에 이 dispatch 가 없다/)
   })
-// 준비됨 뒤 PR 이 열린 채 온 완료의 워크트리가 git 없이 폴더만 남았다. 이 저장소에는 영구 이력만 있다.
-// outer 면 폴더 바깥에 상관없는 git 저장소가 있다. owner 는 Orca 저장소 id 가 가리키는 저장소이고, bare 저장소에는 .git 폴더가 없다
+// 준비됨 뒤 PR 이 열린 채 온 완료의 워크트리를 git 으로 읽지 못한다. 이 저장소에는 영구 이력만 있다.
+// outer 면 폴더 바깥에 상관없는 git 저장소가 있다. broken 이면 `.git` 파일은 남았지만 주 저장소의 등록이 사라졌다.
+// owner 는 Orca 저장소 id 가 가리키는 저장소다. my-bare 는 이 저장소가 워크트리로 딸린 bare 저장소다
 for (const sample of [
   { name: "Orca 에서 저장소를 찾지 못하면 알린다", reported: true },
   { name: "Orca 에서 저장소를 찾지 못하고 바깥에 상관없는 저장소가 있어도 알린다", outer: true, reported: true },
   { name: "바깥에 상관없는 저장소가 있어도 Orca 가 이 저장소라고 하면 알린다", outer: true, owner: "mine", reported: true },
+  { name: "Orca 에서 저장소를 찾지 못하고 `.git` 파일만 남았으면 알린다", broken: true, reported: true },
+  { name: "Orca 가 이 저장소가 딸린 bare 저장소라고 하면 알린다", owner: "my-bare", reported: true },
   { name: "Orca 가 bare 인 다른 저장소라고 하면 알리지 않는다", owner: "bare", reported: false },
-] as { name: string; outer?: boolean; owner?: "mine" | "bare"; reported: boolean }[])
-  test(`준비됨 뒤 PR 이 열린 채 온 완료의 워크트리가 폴더만 남았을 때 ${sample.name}`, async (t) => {
+] as { name: string; outer?: boolean; broken?: boolean; owner?: "mine" | "my-bare" | "bare"; reported: boolean }[])
+  test(`준비됨 뒤 PR 이 열린 채 온 완료의 워크트리를 읽지 못할 때 ${sample.name}`, async (t) => {
     mkdirSync(join(repo, ".git"))
     const around = tempDir("completion-watch-left-", t)
     if (sample.outer) mkdirSync(join(around, ".git"))
     const left = join(around, "wt")
     mkdirSync(left)
+    if (sample.broken) {
+      writeFileSync(join(left, ".git"), "gitdir: /gone\n")
+      commonDirs[left] = null
+    }
+    const bare = tempDir("completion-watch-bare-", t)
+    if (sample.owner?.endsWith("bare")) commonDirs[bare] = bare
+    if (sample.owner === "my-bare") commonDirs[repo] = bare
     recordHistory(repo, {
       dispatch: "left",
       terminal: "worker",
@@ -1335,7 +1359,7 @@ for (const sample of [
       row: null,
       retry_of: null,
     })
-    const repos = sample.owner ? [{ id: "owner-id", path: sample.owner === "mine" ? repo : tempDir("completion-watch-bare-", t) }] : null
+    const repos = sample.owner ? [{ id: "owner-id", path: sample.owner === "mine" ? repo : bare }] : null
     bin.setRules("orca", [
       { args: ["check", "worker_done"], stdout: envelope([done("left")]) },
       { args: ["check", "status,question,merge_ready"], stdout: envelope([readyFor("left")]) },
