@@ -35,6 +35,7 @@
 //
 // 필요한 메모리(스펙 REQ20~REQ22, REQ24): heavy.memory_gb({ 정규식: GB })에 맞는 조각의 가장 큰 값을 등록의 need_gb 에 적는다. 메모리 한도(cgroup)가 있는 Linux 에서만 쓴다.
 //     그런 검사는 2 의 메모리 기준(%) 대신 lib/machine/memory-need.ts 의 judgeNeed 를 따른다. CPU 기준은 그대로다. 모자라면 까닭이 memory 인 닫힘처럼 기다리고 6 으로 넘기지 않는다.
+//     이렇게 자기 메모리만 모자라면 capacity 를 낮추되, 먼저 온 검사(두 줄 모두)가 3 으로 이어받을 수 있는 무게는 남긴다. 메모리가 모자라거나 capacity 에 들지 않는 검사의 몫은 남기지 않는다. 맨 앞이면 2 처럼 잡힌 무게 합으로 낮춘다
 //     먼저 등록한 검사가 메모리를 기다리면 줄이 달라도 뒤 검사가 앞지르지 않는다. 적지 않은 검사는 % 기준으로 닫혔을 때 메모리를 기다리는 것이다.
 //     예외: 0GB 로 적은 검사는 메모리만 기다리는 앞 검사와, 그 뒤에 막힌 검사(0GB 가 아니거나 워크트리가 같은 검사)를 맨 앞, 앞 무게, 양보에서 빼고 본다. 여유 1GB, CPU, 안전 상한, 늘리기 간격은 그대로 지킨다.
 //     안전 상한에도 막힌 앞 검사와 wait_idle 로 쉬는 앞 검사는 빼지 않는다. 메모리가 비면 앞 검사는 더는 메모리를 기다리지 않으므로, 새 0GB 검사는 다시 그 뒤에 선다.
@@ -691,7 +692,25 @@ export class Queue {
         const aheadIfOpen = aheadActive.reduce((sum, row) => sum + this.weightOf(row), 0)
         const stateOnly =
           heldWeight + aheadIfOpen + mineIfOpen <= Math.min(allowance.capacity, this.slotMax) || (head && this.now() - allowance.raisedAt >= this.raiseMs && heldWeight + mineIfOpen <= this.slotMax)
-        if (allowance.capacity !== heldWeight || allowance.warmUntil !== undefined) this.writeAllowance({ capacity: heldWeight, raisedAt: allowance.raisedAt, last: allowance.last })
+        // 컴퓨터는 바쁘지 않고 자기 메모리만 모자라면, 먼저 온 검사가 이어받을 수 있는 자리는 남긴다. 지우면 그 검사가 늘리기 간격을 기다린다.
+        // 그 밖의 자리는 낮춘다. 그대로 두면 메모리가 풀렸을 때 뒤의 검사가 간격 없이 한꺼번에 들어온다. 맨 앞이면 남길 자리가 없어 잡힌 무게 합이 된다
+        let kept = 0
+        if (open && need && (allowance.warmUntil === undefined || this.now() < allowance.warmUntil)) {
+          const line = { short: 0, long: 0 }
+          let short = false
+          for (const row of active.filter((each) => ahead.includes(each))) {
+            const lacks = row.need_gb === undefined ? memoryClosed : !enoughFor(need, row.need_gb)
+            if (lacks && !row.idle) short = true
+            // 메모리를 기다리는 검사와 그 뒤에 막힌 검사는 지금 이어받지 못한다. 0GB 검사는 앞지른다
+            if (lacks || (short && row.need_gb !== 0)) continue
+            // 무게가 남은 허용량에 들지 않는 검사도 같은 줄의 뒤 검사를 막으므로 줄의 무게에는 넣는다
+            line[laneOfRow(row)] += this.weightOf(row)
+            if (line[laneOfRow(row)] <= allowance.capacity) kept += this.weightOf(row)
+          }
+        }
+        const capacity = Math.max(heldWeight, Math.min(allowance.capacity, heldWeight + kept))
+        const warmUntil = capacity > heldWeight ? allowance.warmUntil : undefined
+        if (allowance.capacity !== capacity || allowance.warmUntil !== warmUntil) this.writeAllowance({ capacity, raisedAt: allowance.raisedAt, warmUntil, last: allowance.last })
         this.waitAhead = laneAhead.length
         this.waitReason = "이 컴퓨터가 바쁘다"
         return { ok: false, why: "busy", head, stateOnly, ...waits }

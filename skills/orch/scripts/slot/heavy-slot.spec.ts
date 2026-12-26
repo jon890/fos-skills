@@ -2919,6 +2919,131 @@ describe("필요한 메모리", () => {
     assert.equal((await rival.claimMachine(true)).ok, true)
   })
 
+  // 늘리기 간격이 2분이고, 앞서 무게 weight 로 돈 검사가 10초 전에 시작해 지금 막 자리를 돌려준 상태. 기다리는 all 이 있어 허용량은 weight 로 남는다
+  const released = async (weight: number, ...all: Queue[]) => {
+    now = T
+    rmSync(join(slots, "allowance.state"), { force: true })
+    const before = queue(90, 0, { weight, raiseMs: 120_000 })
+    await before.register(false, 1)
+    await line(...all)
+    assert.equal((await before.claimMachine(true)).ok, true)
+    now = T + 10_000
+    await before.cleanup()
+    assert.equal(capacity(), weight)
+  }
+  const capacity = () => JSON.parse(readFileSync(join(slots, "allowance.state"), "utf8")).capacity
+  const spaced = (pid: number, needGb?: number, opts: Parameters<typeof queue>[2] = {}) => queue(pid, needGb, { ...opts, raiseMs: 120_000 })
+
+  for (const lane of ["short", "long"] as const)
+    test(`메모리가 모자란 ${lane} 줄의 뒤 검사가 먼저 물어도, 먼저 온 검사는 반납된 자리를 간격 없이 이어받는다`, async () => {
+      const [b, c] = [spaced(101, 2), spaced(102, 4, { lane })]
+      await released(1, b, c)
+      const refused = await c.claimMachine(true)
+      assert.deepEqual([refused.ok, refused.why], [false, "busy"])
+      let waited = 0
+      for (; !(await b.claimMachine(true)).ok && waited < 300; waited += 5) now += 5_000
+      assert.equal(waited, 0, `${waited}초 늦게 시작했다`)
+    })
+
+  test("메모리가 모자란 뒤 검사는 먼저 온 검사가 쓸 자리만 남겨, 메모리가 풀려도 뒤의 검사들이 한꺼번에 시작하지 않는다", async () => {
+    const [b, c, d] = [spaced(101, 2), spaced(102, 4), spaced(103, 0)]
+    await released(4, b, c, d)
+    assert.equal((await c.claimMachine(true)).ok, false)
+    assert.equal(capacity(), 1, "b 의 무게만 남긴다")
+    root.left(10)
+    const got = []
+    for (const each of [b, c, d]) got.push((await each.claimMachine(true)).ok)
+    assert.deepEqual(got, [true, false, false])
+  })
+
+  test("맨 앞 검사가 메모리를 기다리면 허용량을 낮춰, 메모리가 풀려도 뒤의 검사들이 한꺼번에 시작하지 않는다", async () => {
+    const [large, ...later] = [spaced(101, 4), spaced(102, 2), spaced(103, 2)]
+    await released(4, large, ...later)
+    assert.equal((await large.claimMachine(true)).ok, false)
+    assert.equal(capacity(), 0)
+    root.left(10)
+    now = T + 120_000
+    const got = []
+    for (const each of [large, ...later]) got.push((await each.claimMachine(true)).ok)
+    assert.deepEqual(got, [true, false, false])
+  })
+
+  test("먼저 온 검사도 메모리가 모자라면 뒤 검사가 그 자리를 남기지 않는다", async () => {
+    for (const [needGb, memoryClosed] of [
+      [4, false],
+      [undefined, true],
+    ] as const) {
+      const [front, back] = [spaced(101, needGb), spaced(102, 4)]
+      await released(1, front, back)
+      assert.equal((await back.claimMachine(true, { memoryClosed })).ok, false)
+      assert.equal(capacity(), 0, String(needGb))
+      for (const each of [front, back]) await each.cleanup()
+    }
+  })
+
+  test("뒤 검사는 먼저 온 검사가 지금 이어받을 수 있는 자리만 남긴다", async () => {
+    const wide = () => spaced(101, 2, { weight: 3 })
+    const large = () => spaced(101, 4)
+    for (const [name, left, kept, ...earlier] of [
+      ["남은 허용량보다 무겁다", 1, 0, wide()],
+      ["같은 줄의 무거운 검사 뒤에 막혔다", 1, 0, wide(), spaced(103, 2)],
+      ["무거운 검사와 줄이 다르다", 1, 1, wide(), spaced(103, 2, { lane: "long" })],
+      ["둘이 이어받을 수 있다", 4, 2, spaced(101, 2), spaced(103, 2)],
+      ["메모리를 기다리는 검사 뒤에 막혔다", 1, 0, large(), spaced(103, 2)],
+      ["0GB 검사는 메모리를 기다리는 검사를 앞지른다", 1, 1, large(), spaced(103, 0)],
+    ] as const) {
+      const c = spaced(102, 4)
+      await released(left, ...earlier, c)
+      assert.equal((await c.claimMachine(true)).ok, false, name)
+      assert.equal(capacity(), kept, name)
+      for (const each of [...earlier, c]) await each.cleanup()
+    }
+    const [idle, b, c] = [large(), spaced(103, 2), spaced(102, 4)]
+    await released(1, idle, b, c)
+    await idle.markIdle(true)
+    assert.equal((await c.claimMachine(true)).ok, false)
+    assert.equal(capacity(), 1, "wait_idle 로 쉬는 검사는 뒤를 막지 않는다")
+  })
+
+  test("CPU 가 바빠 닫혔으면 메모리도 모자란 뒤 검사는 먼저 온 검사가 기다려도 허용량을 낮춘다", async () => {
+    for (const state of [{}, { override: true }]) {
+      const [b, c] = [spaced(101, 2), spaced(102, 4)]
+      await released(1, b, c)
+      assert.equal((await c.claimMachine(false, { cpuBusy: true, ...state })).ok, false)
+      assert.equal(capacity(), 0)
+      for (const each of [b, c]) await each.cleanup()
+    }
+  })
+
+  test("같은 워크트리의 도는 검사에 막힌 앞 검사의 자리는 따로 남기지 않는다", async () => {
+    const [holder, same, c] = [spaced(100, 0, { worktree: "/w/a" }), spaced(101, 2, { worktree: "/w/a" }), spaced(102, 4)]
+    await released(2, holder, same, c)
+    assert.equal((await holder.claimMachine(true)).ok, true)
+    assert.equal((await c.claimMachine(true)).ok, false)
+    assert.equal(capacity(), 1, "도는 검사의 자리를 이어받는다")
+    await holder.cleanup()
+    assert.equal((await same.claimMachine(true)).ok, true)
+  })
+
+  test("남겨 둔 자리의 기한은 메모리가 모자란 뒤 검사가 물어도 그대로다", async () => {
+    now = T
+    const before = spaced(90, 0)
+    await before.register(false, 1)
+    assert.equal((await before.claimMachine(true)).ok, true)
+    now = T + 10_000
+    await before.cleanup()
+    const [b, c] = [spaced(101, 2), spaced(102, 4)]
+    await line(b, c)
+    const saved = readFileSync(join(slots, "allowance.state"), "utf8")
+    assert.equal(JSON.parse(saved).warmUntil, T + 130_000)
+    now = T + 129_999
+    assert.equal((await c.claimMachine(true)).ok, false)
+    assert.equal(readFileSync(join(slots, "allowance.state"), "utf8"), saved)
+    now = T + 130_000
+    assert.equal((await c.claimMachine(true)).ok, false)
+    assert.deepEqual(JSON.parse(readFileSync(join(slots, "allowance.state"), "utf8")), { capacity: 0, raisedAt: T, last: "short" })
+  })
+
   test("앞지른 0GB 검사가 안전 상한을 채워도 앞 검사는 메모리를 기다리는 것으로 센다", async () => {
     const wide = queue(101, 4, { weight: 4 })
     const lights = [queue(102, 0), queue(103, 0, { lane: "long" })]
