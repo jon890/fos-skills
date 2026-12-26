@@ -48,6 +48,8 @@ git -c core.quotePath=false log -n 300 --no-merges --name-only --pretty=format: 
 - 테스트하려고 순수 함수만 떼어 냈는데, 실제 버그는 그 함수를 부르는 방식에 숨는다.
 - 모듈끼리 서로의 내부 사정을 알아야 한다.
 - 지금 인터페이스로는 테스트가 없거나 쓰기 어렵다.
+- 정해진 종류를 나타내는 글자나 글자 상수가 여러 곳에 흩어져, 종류를 더할 때 함께 고친다. [REFACTORING_002](principles/REFACTORING_002.md)로도 본다.
+- 스프링 저장소라면, bean 을 직접 훑어 등록하는 것처럼 스프링이 주는 방식을 두고 직접 만들었다. [REFACTORING_003](principles/REFACTORING_003.md)으로도 본다.
 
 판단 기준은 다음과 같다.
 
