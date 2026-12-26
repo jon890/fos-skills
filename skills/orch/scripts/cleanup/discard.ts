@@ -109,7 +109,10 @@ async function inspect(repo: string, base: string, where: Where): Promise<Target
   })
   const missing = names.filter((name) => !target.checks[name])
   if (stopped.length) throw new Refused([...new Set(stopped)].join(", "))
+  if (target.temp?.unread) throw new Refused(target.temp.unread)
   if (missing.length) throw new Refused(`확인하지 않은 것이 있다: ${missing.join(", ")}`)
+  // 지문이 없으면 다 읽지 못한 것이다. 남은 작업에 가려져 위에서 걸리지 않았을 수 있다
+  if (!target.fingerprint) throw new Refused(`내용을 모두 읽지 못했다${target.checks.commits?.state === "pass" ? "" : ` (${target.checks.commits?.reason})`}`)
   // 위의 기준과 열린 PR 의 base 확인은 처음 읽은 브랜치로 했다
   if (target.branch !== branch) throw new Refused("워크트리의 브랜치가 바뀌었다. 다시 실행한다")
   return target
@@ -163,8 +166,10 @@ function preview(repo: string, base: string, target: Target, given: string): voi
   listed(temp ? "원격에 없는 커밋" : "기준에 없는 커밋", commits)
   listed("원격에 있는지 확인하지 못한 커밋", unchecked)
   if (temp?.autostash) {
-    const files = rows(shown("멈춘 작업이 치워 둔 변경", repo, "-c", "core.quotePath=false", "diff", "--name-only", `${temp.autostash}^1`, temp.autostash))
-    listed(`멈춘 작업이 치워 둔 변경(autostash ${temp.autostash})`, files)
+    // 둘째 부모는 index 다. git add 한 뒤 작업 파일만 되돌린 변경은 거기에만 있다
+    const changed = (to: string) => rows(shown("멈춘 작업이 치워 둔 변경", repo, "-c", "core.quotePath=false", "diff", "--name-only", `${temp.autostash}^1`, to))
+    out(`멈춘 작업이 치워 둔 변경: autostash ${temp.autostash}`)
+    listed("치워 둔 파일", [...new Set([...changed(temp.autostash), ...changed(`${temp.autostash}^2`)])])
   }
   if (target.path) {
     listed(

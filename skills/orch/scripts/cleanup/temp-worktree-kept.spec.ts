@@ -286,15 +286,40 @@ describe("REQ13: 임시 워크트리를 버리는 명령", () => {
 
   test("멈춘 rebase 가 치워 둔 변경의 파일을 보이고, 미리 본 뒤 달라졌으면 지우지 않는다", async () => {
     const path = temp("temp-a")
-    const stash = commitIn(path, "draft.txt")
-    git("-C", path, "reset", "-q", "--hard", "origin/main")
+    // autostash 는 부모가 HEAD 와 index 인 커밋이다. staged.txt 는 index 에만 있다
+    const base = git("-C", path, "rev-parse", "HEAD")
+    const index = commitIn(path, "staged.txt")
+    git("-C", path, "checkout", "-q", "--detach", base)
+    const tree = git("-C", path, "rev-parse", `${commitIn(path, "draft.txt")}^{tree}`)
+    git("-C", path, "checkout", "-q", "--detach", base)
+    const stash = git("-C", path, "commit-tree", tree, "-p", base, "-p", index, "-m", "autostash")
     const dir = join(git("-C", path, "rev-parse", "--absolute-git-dir"), "rebase-merge")
     mkdirSync(dir)
     const { out } = await discard(path)
     writeFileSync(join(dir, "autostash"), `${stash}\n`)
     has(await confirmed(path, out), "내용이 바뀌었다")
     const again = (await discard(path)).out
-    has(again, `멈춘 작업이 치워 둔 변경(autostash ${stash}) 1개:\n  draft.txt`)
+    has(again, `멈춘 작업이 치워 둔 변경: autostash ${stash}\n치워 둔 파일 2개:\n  draft.txt\n  staged.txt`)
+  })
+
+  test("치워 둔 변경이나 reflog 를 읽지 못하면, 남은 작업이 함께 있어도 거부한다", async () => {
+    const path = temp("temp-a")
+    writeFileSync(join(path, "note.txt"), "x")
+    const stash = join(git("-C", path, "rev-parse", "--absolute-git-dir"), "rebase-merge", "autostash")
+    // 파일 자리에 폴더가 있으면 읽지 못한다
+    mkdirSync(stash, { recursive: true })
+    const refused = async (reason: string) => {
+      const { code, out } = await discard(path)
+      assert.equal(code, 1, out)
+      has(out, reason)
+      lacks(out, "--confirm")
+    }
+    await refused("autostash)을 읽지 못했다")
+    rmdirSync(stash)
+    commitIn(path)
+    const run = fx.git.run
+    fx.git.run = (args, call) => (args.includes("reflog") ? { code: 128, stdout: "", stderr: "fatal: 읽기 오류\n", timedOut: false } : run.call(fx.git, args, call))
+    await refused("reflog)을 읽지 못했다")
   })
 
   test("생성 기록을 지금 읽지 못하면 표식만 남은 것으로 보지 않고 거부한다", async () => {

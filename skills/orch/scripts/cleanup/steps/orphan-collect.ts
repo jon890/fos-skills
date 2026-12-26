@@ -53,6 +53,8 @@ export type TempFacts = {
   rest: string[]
   // 멈춘 rebase 나 merge 가 치워 둔 변경의 커밋. git stash list 에 나오지 않아 워크트리를 지우면 되찾기 어렵다
   autostash: string | null
+  // 멈춘 git 작업에서 읽지 못한 것. 커밋 안 된 변경이 함께 있으면 판정은 남은 작업이라, 버리는 명령(discard)이 거부하게 따로 적는다
+  unread: string | null
 }
 
 export type Target = {
@@ -329,7 +331,7 @@ export async function collectOrphans({ repo, base, allWorkers, now = Date.now(),
       path,
       branch,
       tip,
-      temp: candidate.temp ? { record: null, finished: false, left: [], rest: [], autostash: null } : null,
+      temp: candidate.temp ? { record: null, finished: false, left: [], rest: [], autostash: null, unread: null } : null,
       heads: [],
       stuck: [],
       checks,
@@ -484,9 +486,10 @@ export async function collectOrphans({ repo, base, allWorkers, now = Date.now(),
         // rebase 나 bisect 중인 브랜치 워크트리도 브랜치 없이 보이고, 멈춘 동안 status 는 깨끗할 수 있다
         if (temp) {
           const stopped = stoppedGit(path)
-          if ("autostash" in stopped) temp.autostash = stopped.autostash
+          if ("failed" in stopped) temp.unread = `진행 중인 git 작업이 있는지 확인하지 못했다 (${stopped.failed})`
+          else Object.assign(temp, { autostash: stopped.autostash, unread: stopped.unread })
           const left = checks.changes.state === "block" ? `${checks.changes.reason}, ` : ""
-          if ("failed" in stopped) checks.changes = worst(checks.changes, unknown(`진행 중인 git 작업이 있는지 확인하지 못했다 (${stopped.failed})`))
+          if ("failed" in stopped) checks.changes = worst(checks.changes, unknown(temp.unread!))
           else if (stopped.name) checks.changes = block(`${left}진행 중인 ${stopped.name === "am" ? "git am" : stopped.name}`)
         }
 

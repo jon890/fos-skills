@@ -328,24 +328,25 @@ export function unsaved(target: string, main: string): string | null {
 }
 
 // 그 워크트리에서 멈춰 있는 git 작업. 상태는 워크트리마다 있는 git 폴더에 있다. 그 폴더를 읽지 못하면 failed 가 이유다
-export function stoppedGit(target: string): { name: "am" | "rebase" | "merge" | "bisect" | null; autostash: string | null } | { failed: string } {
+export function stoppedGit(target: string): { name: "am" | "rebase" | "merge" | "bisect" | null; autostash: string | null; unread: string | null } | { failed: string } {
   const dir = git(target, ["rev-parse", "--absolute-git-dir"])
   if (dir.code !== 0) return { failed: dir.stderr.trim() }
   const at = (name: string) => join(dir.stdout.replace(/\n$/, ""), name)
   const has = (name: string) => existsSync(at(name))
   const stash = ["rebase-merge/autostash", "rebase-apply/autostash", "MERGE_AUTOSTASH"].find(has)
   let autostash: string | null = null
+  let unread: string | null = null
   if (stash) {
     try {
       autostash = readFileSync(at(stash), "utf8").trim()
     } catch (error) {
-      return { failed: (error as Error).message.split("\n")[0] }
+      unread = `멈춘 작업이 치워 둔 변경(${stash})을 읽지 못했다 (${(error as Error).message.split("\n")[0]})`
     }
   }
-  if (has("rebase-apply/applying")) return { name: "am", autostash }
-  if (has("rebase-merge") || has("rebase-apply")) return { name: "rebase", autostash }
-  if (has("MERGE_AUTOSTASH") || has("MERGE_HEAD")) return { name: "merge", autostash }
-  return { name: has("BISECT_LOG") ? "bisect" : null, autostash }
+  if (has("rebase-apply/applying")) return { name: "am", autostash, unread }
+  if (has("rebase-merge") || has("rebase-apply")) return { name: "rebase", autostash, unread }
+  if (has("MERGE_AUTOSTASH") || has("MERGE_HEAD")) return { name: "merge", autostash, unread }
+  return { name: has("BISECT_LOG") ? "bisect" : null, autostash, unread }
 }
 
 // 멈춘 git 작업 때문에 지울 수 없는 이유. 없으면 null 이다. cleanup/steps/worktrees.ts 도 부른다
