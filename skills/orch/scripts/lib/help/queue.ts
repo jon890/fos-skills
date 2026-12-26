@@ -131,7 +131,8 @@ export const BATCH_CHECK: HelpDoc = {
 넘긴 순서대로 네 개까지 첫 묶음으로 고르고 PR 마다 결과와 이유를 한 줄씩 낸다.
   BATCH-OK 첫 묶음, BATCH-NEXT 앞 묶음이 끝난 뒤, BATCH-ALONE 하나뿐이라 묶지 않음, BATCH-REJECT 묶을 수 없음, BATCH-OFF 저장소가 묶기를 막음
 도중에 꺼진 묶음은 상주 루프가 BATCH-LOST 로 알린다. \`orch queue merge --batch-resume <묶음 id>\` 로 이어 간다. PR 은 주지 않는다.
-머지는 주 checkout 에서 \`orch queue merge --batch <PR>...\` 로 한다. 같은 규칙으로 고른 PR 을 임시 브랜치에 합쳐 묶음 PR 하나를 열고, 그 CI 가 통과하면 함께 머지한다. 도중에 바뀐 PR 은 이유를 알리고 뺀다. CI 가 실패하면 아무 PR 도 머지하지 않는다. 묶음 PR 을 직접 머지하거나 닫지 않는다`,
+머지는 주 checkout 에서 \`orch queue merge --batch <PR>...\` 로 한다. 같은 규칙으로 고른 PR 을 임시 브랜치에 합쳐 묶음 PR 하나를 열고, 그 CI 가 통과하면 함께 머지한다. 도중에 바뀐 PR 은 이유를 알리고 뺀다. 묶음 PR 을 직접 머지하거나 닫지 않는다
+CI 가 실패하면 실패한 잡을 한 번 다시 돌리고, 또 실패하면 묶음을 반씩 나눠 검사해 원인 PR 만 빼고 나머지를 머지한다. 묶음을 전부 다시 맡기지 말고 STOP 줄로 빠진 PR 만 이유를 해결해 다시 건다. 기본 브랜치가 깨진 것 같거나 묶음 PR 의 체크를 읽지 못하면 더 나누지 않고 남은 PR 을 모두 뺀다`,
   args: "PR... [--repo DIR]",
   options: [REPO],
   exit: "0 모두 묶을 수 있음, 1 묶지 못하는 PR 이나 저장소, 2 사용법이나 설정 오류(꺼짐 포함), 3 GitHub 연결 실패나 API 한도(다시 실행)",
