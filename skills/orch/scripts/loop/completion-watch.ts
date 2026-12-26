@@ -196,8 +196,8 @@ export async function watchCompletions(repo: string, run: string, base: string, 
   const isReview = (dispatch: string) => reviewPrOfDispatch(repo, dispatch, historyByDispatch) !== null
   const launchedInOtherRepo = (worktree: string) => {
     if (!existsSync(repo) || !existsSync(worktree)) return false
-    const [current, target] = [repo, worktree].map((path) => git(path, ["rev-parse", "--show-toplevel"]))
-    return current.code === 0 && target.code === 0 && mainCheckout(repo) !== mainCheckout(worktree)
+    const [current, target] = [repo, worktree].map(commonDirOf)
+    return current !== null && target !== null && current !== target
   }
   const specNoPr = (dispatch: string): boolean | "unreadable" => {
     const spec = launchOf(dispatch)?.spec

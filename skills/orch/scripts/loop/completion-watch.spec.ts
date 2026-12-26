@@ -1372,6 +1372,17 @@ for (const sample of [
     assert.deepEqual([kinds(), state().suspects], sample.reported ? [["DONE-SUSPECT"], ["left"]] : [[], []])
     assert.ok(state().ids.includes("left"))
   })
+test("한 bare 저장소에 딸린 워크트리에 띄운 일이 준비됨 뒤 PR 이 열린 채 첫 줄 완료로 끝나도 되돌리지 못한 이유를 알린다", async (t) => {
+  const bare = tempDir("completion-watch-bare-", t)
+  const linked = tempDir("completion-watch-linked-", t)
+  for (const dir of [bare, repo, linked]) commonDirs[dir] = bare
+  recordLaunch(repo, { dispatch: "d1", terminal: "worker", worktree: linked, run: "R", spec: join(repo, "removed.md"), branch: "feat/x" })
+  rules([{ ...done("d1"), subject: "완료: 끝냈다" }], [readyFor("d1")])
+  githubHas({ 7: openOn("feat/x") })
+  await watch()
+  assert.deepEqual([kinds(), state().suspects], [["DONE-SUSPECT"], ["d1"]])
+  assert.match(notices()[0].argv.join(" "), /되돌리지 못했다: 지시서를 읽지 못했다/)
+})
 test("Orca 의 worker 조회가 실패해도 남아 있는 다른 저장소의 워크트리로 띄운 일은 번호가 같은 이 저장소의 열린 PR 로 알리지 않는다", async (t) => {
   mkdirSync(join(repo, ".git"))
   const other = tempDir("completion-watch-other-", t)
