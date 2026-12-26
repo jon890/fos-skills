@@ -2,7 +2,7 @@
 // 프로세스를 띄우지 않는다. 보드 도구는 extensions/work-board/bin/board.ts 의 main 을 이 프로세스에서 부르고,
 // 저장소는 `.git` 폴더 하나이며 저장소 위치를 묻는 git 은 repoGit 이 lib/proc 의 run 과 gitExec 자리에서 답한다.
 import assert from "node:assert/strict"
-import { mkdirSync, readFileSync, realpathSync, writeFileSync } from "node:fs"
+import { mkdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs"
 import { join } from "node:path"
 import { test } from "../../../tests/helpers/repo-path-test.ts"
 import type { TestContext } from "node:test"
@@ -10,9 +10,10 @@ import { tempDir } from "../../../../../modules/testkit/temp.ts"
 import { withGitExec } from "../../../../../modules/kit/git-exec.ts"
 import { main as boardTool } from "../../../../../extensions/work-board/bin/board.ts"
 import { repoGit } from "../../../tests/helpers/repo-git.ts"
-import { withRun, type Runner } from "../proc.ts"
+import { withDetached, withRun, type Runner } from "../proc.ts"
+import { followupsFile } from "./followups.ts"
 import { checkStepChecks as realCheckStepChecks, stepChecksFile } from "./step-checks.ts"
-import type { Executed, MergeInfo } from "./step-checks.ts"
+import type { Executed, MergeInfo, StepChecksDeps } from "./step-checks.ts"
 import { checkedFollowups, dueFollowups } from "../../core/followups.ts"
 import type { Followup } from "../../core/followups.ts"
 import { setRecord, updateFollowState } from "../board/board-follow-state.ts"
@@ -81,7 +82,7 @@ function setup(t: TestContext) {
   const runs: string[][] = []
   const sent: string[] = []
   const finished: number[] = []
-  const tick = (deploy: { workflow: string; branch: string } | null = { workflow: "deploy.yml", branch: "main" }) =>
+  const tick = (deploy: { workflow: string; branch: string } | null = { workflow: "deploy.yml", branch: "main" }, extra: Partial<StepChecksDeps> = {}) =>
     checkStepChecks(repo, {
       now: () => now,
       deploy,
@@ -101,6 +102,7 @@ function setup(t: TestContext) {
         sent.push(`${kind} ${text}`)
       },
       log: () => {},
+      ...extra,
     })
   put(item())
   return {
@@ -292,6 +294,39 @@ test("할 일 끝내기가 실패하면 다음 틱에 다시 부른다", async (
   assert.deepEqual(c.finished, [12, 12, 12], "끝낸 뒤로는 부르지 않는다")
   assert.equal(c.runs.length, 1)
 })
+
+for (const [name, suffix] of [
+  ["배포 뒤 할 일 기록이 깨졌으면", ""],
+  ["다른 명령이 깨진 배포 뒤 할 일 기록을 옮겨 두었으면", ".broken-2026-12-20T00-00-00-000Z"],
+])
+  test(`${name} 할 일을 끝낸 것으로 적지 않고, 되살리면 다음 틱에 끝낸다`, async (t) => {
+    const c = setup(t)
+    // 할 일 끝내기를 바꿔 넣지 않고 실제 기록을 읽게 한다. 마무리는 띄우지 않고 부른 것만 센다
+    const launched: string[][] = []
+    const tick = () =>
+      withDetached(
+        async (argv) => (launched.push(argv), { ok: true, pid: 1 }),
+        () => c.tick(undefined, { finishFollowup: undefined }),
+      )
+    const file = String(followupsFile(c.repo))
+    writeFileSync(`${file}${suffix}`, "{")
+    for (const at of [T0, T0 + MIN]) {
+      c.at(at)
+      const held = await tick()
+      assert.equal(held.errors.length, 1)
+      assert.match(held.errors[0], /^PR #12 배포 뒤 할 일을 끝내지 못했다: .*followups\.json/)
+      assert.equal((Object.values(c.state())[0] as Json).followup, "pending")
+      assert.equal(readFileSync(`${file}${suffix}`, "utf8"), "{", "기록을 옮기거나 고치지 않는다")
+    }
+    assert.equal(launched.length, 0)
+    rmSync(`${file}${suffix}`)
+    writeFileSync(file, JSON.stringify({ items: [{ pr: 12, title: "t", text: "화면 확인", merge_commit: "c", deploy: "success", added_at: new Date(T0).toISOString(), board_item: "a" }] }))
+    c.at(T0 + 2 * MIN)
+    assert.deepEqual((await tick()).errors, [])
+    assert.equal((Object.values(c.state())[0] as Json).followup, "done")
+    assert.ok(JSON.parse(readFileSync(file, "utf8")).items[0].done_at)
+    assert.equal(launched.length, 1)
+  })
 
 test("마지막 단계의 통과로 끝난 decide 항목도 할 일 끝내기를 다시 부르고 기록을 지킨다", async (t) => {
   const c = setup(t)
