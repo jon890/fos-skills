@@ -498,11 +498,12 @@ function fromSessions(rows: LaunchHistory[], history: LaunchHistory[], ended: nu
   return { total: found.every((t) => t) ? sumTokens(found as Tokens[]) : null, each, usage }
 }
 
-// 두 세션 기록 모두 못 읽을 때만 쓴다. 파일이 dispatch 시작보다 오래됐으면 null 이고 이유를 stale 로 남긴다.
+// 세션 기록으로 PR 합을 내지 못할 때만 쓴다. fromSessions 와 같이 dispatch 하나라도 세션을 찾지 못하면 null 이다.
+// 파일이 dispatch 시작보다 오래됐으면 null 이고 이유를 stale 로 남긴다.
 function fromOrcaUsage(rows: LaunchHistory[], history: LaunchHistory[], ended: number): { tokens: Tokens | null; stale: boolean } {
   const dir = process.env.ORCA_USAGE_DIR ?? join(homedir(), "Library", "Application Support", "Orca")
   const total = { input: 0, output: 0, cache_read: 0, cache_write: 0 }
-  let found = false
+  const found = new Set<string>()
   const worktrees = attempt(() => {
     const got = orcaJson<Json>(["worktree", "list"], { timeoutMs: 10_000 })
     if (!got.ok || !Array.isArray(got.data.worktrees) || got.data.truncated) throw new Error("워크트리 조회 실패")
@@ -532,11 +533,11 @@ function fromOrcaUsage(rows: LaunchHistory[], history: LaunchHistory[], ended: n
           ? [session.totalInputTokens, session.totalOutputTokens, session.totalCacheReadTokens, session.totalCacheWriteTokens]
           : [session.totalInputTokens - session.totalCachedInputTokens, session.totalOutputTokens, session.totalCachedInputTokens, 0]
       if (!counts.every((n) => typeof n === "number" && Number.isFinite(n) && n >= 0)) return { tokens: null, stale: false }
-      found = true
+      found.add(row.dispatch)
       for (const [i, key] of (["input", "output", "cache_read", "cache_write"] as const).entries()) total[key] += counts[i]
     }
   }
-  return { tokens: found ? total : null, stale: false }
+  return { tokens: rows.every((row) => found.has(row.dispatch)) ? total : null, stale: false }
 }
 
 export type Collected = { tokens: Tokens | null; tokens_source: TokensSource; each: Map<string, Tokens | null>; usage: Map<string, SessionUsage> }
