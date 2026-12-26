@@ -748,6 +748,38 @@ test("저장한 기본 후보가 계열째 목록에서 사라지면 모델 표�
   assert.equal(row?.history?.length, 2)
 })
 
+test("저장한 기본 후보와 옮길 후보가 모두 목록에서 빠지면 저장한 기본 후보를 두고, 목록이 돌아오면 이력과 맞는 채로 배정을 잇는다", () => {
+  const table = selectionTable([modelRow("work", codex("gpt-6.3-sol", "medium"), claude("claude-opus-5-6", "high"))])
+  const both = [listed("gpt-6.3-sol", ["medium"]), listed("gpt-6.3-astra", ["medium"])]
+  const only = (model: string) => (_rowId: string, candidate: { model: string | null }) => (candidate.model === model ? 1 : null)
+  const start = () => runPolicy({ table, models: both, rankOf: only("gpt-6.3-astra") })
+  const first = start()
+  const before = first.snap?.rows[0]
+  assert.equal(before?.default_candidate?.model, "gpt-6.3-astra")
+
+  const gone = runPolicy({ file: first.file, now: NOW + WATCH_MS, table, models: [] }).snap?.rows[0]
+  assert.equal(gone?.distribution, "withheld")
+  const back = runPolicy({ file: first.file, now: NOW + 2 * WATCH_MS, table, models: both }).snap?.rows[0]
+  assert.equal(back?.distribution, "ready")
+  close(byModel(back?.candidates).get("gpt-6.3-astra") ?? NaN, 0.1 / 3 + 0.9)
+  for (const row of [gone, back]) {
+    assert.equal(row?.default_candidate?.model, "gpt-6.3-astra")
+    assert.deepEqual(row?.history, before?.history)
+    assert.deepEqual([row?.previous_default, row?.changed_at, row?.change_reason], [before?.previous_default, before?.changed_at, before?.change_reason])
+  }
+
+  // 빠져 있는 동안 다른 후보가 단독 1위가 되면 이력은 저장한 기본 후보에서 이어진다
+  const moved = runPolicy({ file: start().file, now: NOW + WATCH_MS, table, models: [], rankOf: only("claude-opus-5-6") }).snap?.rows[0]
+  assert.equal(moved?.default_candidate?.model, "claude-opus-5-6")
+  assert.deepEqual(
+    moved?.history?.map((change) => [change.from.model, change.to.model]),
+    [
+      ["gpt-6.3-sol", "gpt-6.3-astra"],
+      ["gpt-6.3-astra", "claude-opus-5-6"],
+    ],
+  )
+})
+
 test("비율과 순위가 같아도 기본 후보나 계산 시각이 다르면 배정 기록이 가리키는 버전이 다르다", () => {
   const [opus, fable] = [claude("claude-opus-5-6", "high"), claude("claude-fable-5-2", "high")]
   const version = (now: number, ...workers: RowWorker[]) => runPolicy({ now, table: selectionTable([modelRow("work", ...workers)]), rankOf: () => 1 }).snap?.rows[0].policy_version
