@@ -647,16 +647,20 @@ describe("원격이 메모리 부족으로 거절한 검사", () => {
   test("맥에 Java 가 없는 검사는 다시 거절돼도 맥 대기열에 등록을 남기지 않아 뒤 검사를 막지 않는다", async () => {
     setConfig({ remote: { ...REMOTE, commands: ["gradlew"] } })
     writeFileSync(join(repo, "gradlew"), "#!/bin/sh\n", { mode: 0o755 })
-    const run = launch(["--", "./gradlew", "test"], { JAVA_HOME: join(tmp, "missing-jdk") }, { remote: answers(REFUSED, REFUSED, "hold"), java: 127, deps: { remoteRetryMs: 300 } })
-    const done = await during(run, async () => {
-      await until(() => run.sent.length === 2, "첫 재시도", 2_000)
-      // 거절된 뒤 다음 재시도까지 쉬는 사이다
-      await new Promise((resolve) => setTimeout(resolve, 100))
-      assert.deepEqual([run.sent.length, entry(join(tmp, "slots"))], [2, false])
-      await until(() => run.sent.length === 3, "둘째 재시도", 2_000)
-      run.release(PASSED)
-    })
-    assert.equal(done.code, 0, done.stderr)
+    let registered = false
+    // 등록은 잠금 안에서만 바뀐다. 잠금을 놓을 때마다 봐서 쉬는 시간의 길이에 기대지 않는다
+    const lock: SlotDeps["lock"] = (file, fn, stop) =>
+      mem.lock(
+        file,
+        () => {
+          const got = fn()
+          registered ||= entry(join(tmp, "slots"))
+          return got
+        },
+        stop,
+      )
+    const got = await slot(["--", "./gradlew", "test"], { JAVA_HOME: join(tmp, "missing-jdk") }, { remote: answers(REFUSED, REFUSED, PASSED), java: 127, deps: { ...FAST, lock } })
+    assert.deepEqual([got.code, got.started.sent.length, registered], [0, 3, false], got.stderr)
   })
 
   test("맥에 Java 가 없고 when 이 busy 여도 맥이 닫혀 있는 동안은 원격에 다시 보낸다", async () => {

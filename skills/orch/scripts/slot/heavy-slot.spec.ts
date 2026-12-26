@@ -240,22 +240,23 @@ function config(dir: string, heavy: Record<string, unknown>): void {
   writeFileSync(join(dir, ".orch/config.json"), JSON.stringify({ heavy }))
 }
 
-// 명령이 뜰 때까지 기다렸다가 그 명령을 돌려준다
 // 도중에 실패해도 명령을 끝내고 나간다. 남은 호출이 뒤의 테스트를 막지 않게 한다
 async function during(run: Started, body: () => Promise<void>): Promise<InProcessResult> {
-  const stop = setTimeout(() => run.signal("SIGTERM"), 2_000)
   try {
     await body()
   } catch (e) {
-    run.signal("SIGTERM")
-    await run.done
+    try {
+      run.signal("SIGTERM")
+      await run.done
+    } catch {
+      // 신호 처리기를 걸기 전에 끝났다. 처음 오류를 낸다
+    }
     throw e
-  } finally {
-    clearTimeout(stop)
   }
   return run.done
 }
 
+// 명령이 뜰 때까지 기다렸다가 그 명령을 돌려준다
 async function running(started: Started): Promise<Spawned> {
   await until(() => started.command() !== undefined, "명령 시작")
   return started.command() as Spawned
