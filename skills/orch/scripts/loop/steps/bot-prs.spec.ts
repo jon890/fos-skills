@@ -4,6 +4,7 @@ import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs"
 import { dirname, join } from "node:path"
 import { describe, test } from "node:test"
 import type { TestContext } from "node:test"
+import { batchMember, batchRecord, putBatch } from "../../../tests/fixtures/batch-record.ts"
 import { noticeHead } from "../../../tests/helpers/notice-head.ts"
 import { verificationWorld } from "../../../tests/helpers/verification-world.ts"
 import { autoMergeConfig } from "../../core/auto-merge.ts"
@@ -312,5 +313,21 @@ describe("예외와 기록", () => {
     w.record({ [`1@${OLD_HEAD}`]: { end: "merged" } })
     assert.match(String(await w.tick()), /bot-prs/)
     assert.deepEqual([w.queues, w.state().entries], [[], {}])
+  })
+})
+
+describe("묶음에 든 PR", () => {
+  test("묶음 기록에 적힌 HEAD 는 넣지 않고 다른 봇 PR 만 넣는다", async (t) => {
+    const w = step(t, [botPr(1), botPr(2)])
+    putBatch(w.orch, batchRecord([batchMember(1, HEAD)]))
+    assert.equal(await w.tick(), null)
+    assert.deepEqual(w.queued(), [["2~"]])
+  })
+
+  test("묶음 기록을 읽지 못하면 아무것도 넣지 않고 까닭을 오류로 알린다", async (t) => {
+    const w = step(t, [botPr(1)])
+    putBatch(w.orch, "{")
+    assert.match(String(await w.tick()), /묶음 기록을 읽지 못해 어느 PR 이 묶였는지 모른다/)
+    assert.deepEqual(w.queued(), [])
   })
 })

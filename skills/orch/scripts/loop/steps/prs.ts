@@ -1,6 +1,9 @@
 // 열린 PR 조회(틱 2): gh pr list 한 번으로 읽어 보드, CI, tick, 자동 머지, 충돌 처리, 최신화가 함께 쓴다. 내 PR 은 lib/github/gh.ts 의 ownAuthors 와 isOwnPr 로 가린다.
 // 내 PR 이 아닌 PR 은 others 에 두고 봇 PR 단계(bot-prs.ts)와 외부 PR 감시(external-prs.ts)만 읽는다
+// 묶음 머지의 임시 브랜치(orch/batch/)에서 연 내 PR 은 어디에도 넣지 않는다. 묶음을 처리하는 머지 큐가 CI, 머지, 닫기를 모두 맡으므로
+// 다른 단계가 봇 리뷰를 부르거나 보드에 잇거나 멈췄다고 알리거나 최신화하지 않게 한다. 남의 PR 은 이름이 같아도 others 에 둔다
 
+import { BATCH_BRANCH_PREFIX } from "../../core/batch.ts"
 import { isObject } from "../../core/json.ts"
 import type { Config } from "../../lib/config.ts"
 import { apiTarget, isOwnPr, readOwnAuthors } from "../../lib/github/gh.ts"
@@ -52,6 +55,7 @@ export function openPrs(repo: string, foreignConfig?: Config): Prs {
         })
       continue
     }
+    if (text(pr.headRefName).startsWith(BATCH_BRANCH_PREFIX)) continue
     mine.push({
       number: pr.number as number,
       title: typeof pr.title === "string" ? pr.title : null,
@@ -72,7 +76,7 @@ export function openPrs(repo: string, foreignConfig?: Config): Prs {
   return { ok: true, mine, others, full: got.data.length >= LIST_LIMIT, at }
 }
 
-// 내 열린 PR 번호. 읽지 못했으면 null 이다
+// 내 열린 PR 번호. 묶음 머지의 임시 PR 은 들지 않는다. 읽지 못했으면 null 이다
 export function openNumbers(prs: Prs): number[] | null {
   return prs.ok ? prs.mine.map((pr) => pr.number) : null
 }

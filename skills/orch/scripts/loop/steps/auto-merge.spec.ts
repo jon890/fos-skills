@@ -7,6 +7,7 @@ import type { TestContext } from "node:test"
 import { MemoryGit } from "../../../../../modules/testkit/git-memory.ts"
 import { tempDir } from "../../../../../modules/testkit/temp.ts"
 import { MemoryGitHub } from "../../../tests/fixtures/github-memory-model.ts"
+import { batchMember, batchRecord, putBatch } from "../../../tests/fixtures/batch-record.ts"
 import { choice, putRecord } from "../../../tests/fixtures/verification-events.ts"
 import { noticeHead } from "../../../tests/helpers/notice-head.ts"
 import { verificationWorld } from "../../../tests/helpers/verification-world.ts"
@@ -673,4 +674,48 @@ describe("알림을 보내지 못한 틱", () => {
         [kind],
       )
     })
+})
+
+describe("묶음에 든 PR", () => {
+  const removed = { reason: "수정 요청", at: AT, notifiedAt: AT, cause: "other" as const, after: [] }
+
+  test("묶음 기록에 적힌 HEAD 는 묶음에서 빠졌어도 걸지 않고, 다른 PR 과 HEAD 가 바뀐 PR 은 건다", async (t) => {
+    const w = step(t, [own(1), own(2), own(3, { head: HEAD_B }), own(4)])
+    putBatch(w.orch, batchRecord([batchMember(1, HEAD), batchMember(2, HEAD, { removed }), batchMember(3, HEAD)], { pending: [[1, 3]] }))
+    assert.equal((await w.tick()).error, null)
+    assert.deepEqual(
+      w.queued().map((prs) => [...prs].sort()),
+      [["3", "4"]],
+    )
+  })
+
+  test("도는 큐에도 넘기지 않는다", async (t) => {
+    const w = step(t, [own(1), own(2)])
+    const log = w.log("q", "")
+    w.record({ queue: { pid: 7, log, run: "run_main", prs: [9], at: AT, announced: true } })
+    w.ps = [w.line(7)]
+    putBatch(w.orch, batchRecord([batchMember(1, HEAD)]))
+    await w.tick()
+    assert.deepEqual(w.queued(), [["join 7", "2"]])
+  })
+
+  test("판정하는 사이 묶음에 들면 그 틱에는 큐를 띄우지 않는다", async (t) => {
+    const w = step(t, [own(1), own(2)])
+    const skipPeerPr = (n: number) => {
+      // 1 은 이미 판정을 마쳤다
+      if (n === 2) putBatch(w.orch, batchRecord([batchMember(1, HEAD)]))
+      return false
+    }
+    await w.tick({}, { skipPeerPr })
+    assert.deepEqual(w.queued(), [])
+    await w.tick()
+    assert.deepEqual(w.queued(), [["2"]])
+  })
+
+  test("묶음 기록을 읽지 못하면 아무 PR 도 걸지 않고 까닭을 오류로 알린다", async (t) => {
+    const w = step(t, [own(1), own(2)])
+    putBatch(w.orch, "{")
+    assert.match(String((await w.tick()).error), /묶음 기록을 읽지 못해 어느 PR 이 묶였는지 모른다: .*broken\.json/)
+    assert.deepEqual(w.queued(), [])
+  })
 })

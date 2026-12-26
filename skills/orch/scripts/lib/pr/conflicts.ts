@@ -18,6 +18,7 @@
 //                     브랜치의 로컬 워크트리에 PR 에 없는 변경이 있거나 그 상태를 읽지 못해도 합치지 않는다. worker 의 push 가 거절되지 않게
 //                     합치기 전과 push 바로 앞에서 본다(lib/pr/local-work.ts 의 localWorkHold). 이때 알릴 worker 가 없으면 skip 이다.
 //                     기록하지 않아 변경이 push 되거나 없어지면 다음 실행이 다시 합친다.
+//                     묶음 기록에 적힌 HEAD(lib/queue/batch-guard.ts)거나 묶음 기록을 읽지 못한 때도 합치지 않고 worker 에게 보낸다. worker 가 없으면 orphan 이다.
 //                     dryRun 이면 `CONTRACT-MERGE <PR> 합칠 것` 만 내고 skip 이다.
 //                     그다음 찾은 worker 에게 보내고 결과를 낸다. 보내는 방법과 send-to-worker 종료 코드의 분류는
 //                     notify-conflicts.ts 머리 주석의 표가 원본이다. 그 명령의 줄은 out 으로, 이유 줄은 stderr 로 같은 문구로 낸다.
@@ -33,6 +34,7 @@
 //   원래 지시서가 새 형식이면 프론트매터 worker 의 세 칸을 바꾸고, 옛 형식이거나 없으면 본문에 `worker 선택:` 줄을 쓴다(행은 알 때만).
 //   셋 중 하나라도 채우지 못하면 지시서를 쓰지 않고 orphan 으로 기록해 CONFLICT-ORPHAN 을 한 번만 알린다.
 
+import { BATCH_BRANCH_PREFIX } from "../../core/batch.ts"
 import { readKeys } from "../../core/config-zone.ts"
 import { notifiedKey } from "../../core/conflicts.ts"
 import { readyCommand } from "../../core/verification.ts"
@@ -54,6 +56,7 @@ import { splitNext } from "../help/next.ts"
 import { github, jsonResult } from "../github/port.ts"
 import { jsonOf, saveText } from "../fs.ts"
 import { makeParent, pathOf } from "../paths.ts"
+import { batchHold } from "../queue/batch-guard.ts"
 import { stateFile, type StateFile } from "../state-layout.ts"
 import { LIVE_DISPATCH } from "../worker/workers.ts"
 import { readLaunch } from "../launch/launched.ts"
@@ -106,6 +109,7 @@ export function fetchPrHead(repo: string, pr: Pick<OpenPr, "number" | "headRefNa
 }
 
 // base 와 충돌하는 열린 PR 과 충돌 파일. 작성자로 고르지 않는다. 내 PR 판정은 부르는 쪽이 lib/github/gh.ts 로 한다.
+// 묶음 머지의 임시 브랜치(orch/batch/)에서 연 PR 은 보지 않는다. 충돌하면 묶음을 처리하는 머지 큐가 다시 묶는다. fork 의 같은 이름 브랜치는 본다.
 // clean 은 충돌하지 않은 열린 PR 이다. HEAD 를 이미 받아 두었으므로 상주 루프의 최신화(lib/queue/refresh.ts)가 다시 받지 않고 쓴다.
 export type Found = { ok: true; baseSha: string; found: { pr: OpenPr; files: string[] }[]; clean: OpenPr[] }
 
@@ -124,6 +128,7 @@ export function findConflicts(repo: string, base: string): Found | Failure {
   const found: { pr: OpenPr; files: string[] }[] = []
   const clean: OpenPr[] = []
   for (const pr of prs) {
+    if (!pr.isCrossRepository && pr.headRefName.startsWith(BATCH_BRANCH_PREFIX)) continue
     const fetched = fetchPrHead(repo, pr)
     if (!fetched.ok) return { ok: false, error: `#${pr.number} 를 base 와 합쳐 보지 못했다: ${fetched.error}` }
     const merged = conflicts(repo, head.sha, pr.headRefOid)
@@ -326,12 +331,15 @@ export async function resolveConflict(args: {
       out(`CONTRACT-MERGE ${number} 합칠 것: ${files.join(", ")}`)
       return { kind: "skip" }
     }
-    let held: string | null = null
-    const localHold = () => (held = localWorkHold(repo, pr.headRefName, pr.headRefOid))
+    let local: string | null = null
+    // 묶음 기록에 적힌 HEAD 는 기록이 남는 동안 풀리지 않는다. 로컬 변경처럼 다음 실행으로 미루지 않고 worker 나 코디네이터에게 알린다
+    const holdPush = (): string | null => {
+      const batch = batchHold(repo, { url: pr.url, number, head: pr.headRefOid })
+      return batch ? batch.reason : (local = localWorkHold(repo, pr.headRefName, pr.headRefOid))
+    }
+    const held = holdPush()
     const merged: ContractMerge =
-      localHold() === null
-        ? await mergeContracts(repo, { number, branch: pr.headRefName, head: pr.headRefOid, base, baseSha }, contracts, localHold)
-        : { kind: "failed", reason: held ?? "", output: "" }
+      held === null ? await mergeContracts(repo, { number, branch: pr.headRefName, head: pr.headRefOid, base, baseSha }, contracts, holdPush) : { kind: "failed", reason: held, output: "" }
     if (merged.kind === "pushed") {
       out(`CONTRACT-MERGED ${number} ${merged.head.slice(0, 8)}`)
       if (merged.output) out(`  ${merged.output.replaceAll("\n", "\n  ")}`)
@@ -341,7 +349,7 @@ export async function resolveConflict(args: {
     out(`CONTRACT-MERGE-FAIL ${number} ${why}`)
     if (merged.kind === "failed" && merged.output) out(`  ${merged.output.replaceAll("\n", "\n  ")}`)
     // 알릴 worker 가 없는데 기록하면 로컬 변경이 없어져도 같은 HEAD 를 다시 합치지 않는다
-    if (held !== null && "orphan" in found) {
+    if (local !== null && "orphan" in found) {
       out("  로컬 변경이 없어지면 다시 합친다")
       return { kind: "skip" }
     }
