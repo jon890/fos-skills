@@ -1,0 +1,83 @@
+{
+  "name": "refs-by-numbers",
+  "source": "synthetic",
+  "method": "pulls.refsByNumbers",
+  "params": [
+    {
+      "host": "github.com",
+      "slug": "octo-owner/fos-skills"
+    },
+    [
+      5,
+      7
+    ],
+    {
+      "cwd": "<REPO>"
+    }
+  ],
+  "calls": [
+    {
+      "args": [
+        "api",
+        "graphql",
+        "--hostname",
+        "github.com",
+        "-f",
+        "query=query { repository(owner: \"octo-owner\", name: \"fos-skills\") { n0: issueOrPullRequest(number: 5) { __typename ... on PullRequest { state isDraft headRefName } ... on Issue { issueState: state } } n1: issueOrPullRequest(number: 7) { __typename ... on PullRequest { state isDraft headRefName } ... on Issue { issueState: state } } } }"
+      ],
+      "opts": {
+        "cwd": "<REPO>",
+        "refresh": true
+      },
+      "result": {
+        "code": 0,
+        "stdout": "{\"data\":{\"repository\":{\"n0\":{\"__typename\":\"PullRequest\",\"state\":\"MERGED\",\"isDraft\":false,\"headRefName\":\"feat\"},\"n1\":{\"__typename\":\"Issue\",\"issueState\":\"CLOSED\"}}}}\n",
+        "stderr": "",
+        "timedOut": false
+      }
+    }
+  ],
+  "memory": {
+    "prs": {
+      "5": {
+        "headRefOid": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "url": "https://github.com/octo-owner/fos-skills/pull/5",
+        "state": "MERGED",
+        "headRefName": "feat",
+        "baseRefName": "main",
+        "isCrossRepository": false
+      }
+    },
+    "issues": {
+      "octo-owner/fos-skills#7": {
+        "title": "기능 A",
+        "state": "closed",
+        "comments": [],
+        "assignees": []
+      }
+    }
+  },
+  "expected": {
+    "ok": true,
+    "value": {
+      "map": [
+        [
+          5,
+          {
+            "__typename": "PullRequest",
+            "state": "MERGED",
+            "isDraft": false,
+            "headRefName": "feat"
+          }
+        ],
+        [
+          7,
+          {
+            "__typename": "Issue",
+            "issueState": "CLOSED"
+          }
+        ]
+      ]
+    }
+  }
+}

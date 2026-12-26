@@ -34,7 +34,7 @@ import type {
   RepoRef,
   TitleKey,
 } from "./types.ts"
-import { closedQuery, headsQuery, numbersQuery, parseHeads, parseNumbers, parseTitles, titlesQuery } from "./pr-queries.ts"
+import { closedQuery, headsQuery, numbersQuery, parseHeads, parseNumbers, parseTitles, refsQuery, titlesQuery } from "./pr-queries.ts"
 import { readReviewPages, withCause } from "./review-pages.ts"
 import type { ReviewPageRequest } from "./review-pages.ts"
 
@@ -272,6 +272,13 @@ export const ghArgv = {
     return {
       args: ["api", "graphql", "--hostname", ref.host, "-f", `query=${numbersQuery(owner ?? "", name ?? "", numbers, withHead, read.draft)}`],
       opts: callOpts({ cwd: read.cwd, refresh: read.draft ? undefined : true, lookup: read.lookup }),
+    }
+  },
+  refsByNumbers: (ref: RepoRef, numbers: readonly number[], read: BatchRead): Invocation => {
+    const [owner, name] = ref.slug.split("/")
+    return {
+      args: ["api", "graphql", "--hostname", ref.host, "-f", `query=${refsQuery(owner ?? "", name ?? "", numbers)}`],
+      opts: callOpts({ cwd: read.cwd, refresh: true, lookup: read.lookup }),
     }
   },
   replyRows: (ref: RepoRef, n: number | string, kind: ReplyKind, read: { cwd: string }): Invocation => ({
@@ -599,6 +606,9 @@ export const ghPort: GitHub = {
     },
     byNumbers(ref, numbers, withHead, readOpt) {
       return got(read(ghArgv.byNumbers(ref, numbers, withHead, readOpt), (stdout) => parseNumbers(JSON.parse(stdout), numbers)))
+    },
+    refsByNumbers(ref, numbers, readOpt) {
+      return got(read(ghArgv.refsByNumbers(ref, numbers, readOpt), (stdout) => parseNumbers(JSON.parse(stdout), numbers)))
     },
     replyRows(ref, n, kind, readOpt) {
       return got(read(ghArgv.replyRows(ref, n, kind, readOpt), raw))

@@ -347,6 +347,12 @@ function synthetic(): Scenario[] {
   add('by-numbers', 'pulls.byNumbers', [SYN_REF, [5], true, { cwd }], [
     { args: ['api', 'graphql', '--hostname', 'github.com', '-f', `query=${numbersText}`], opts: { cwd, refresh: true }, result: ok(JSON.stringify({ data: { repository: { n0: { state: 'MERGED', headRefName: 'feat' } } } }) + '\n') },
   ], { prs: { 5: { ...pr5, state: 'MERGED' } } })
+  const refFields = '__typename ... on PullRequest { state isDraft headRefName } ... on Issue { issueState: state }'
+  const refsText = `query { repository(owner: "octo-owner", name: "fos-skills") { n0: issueOrPullRequest(number: 5) { ${refFields} } n1: issueOrPullRequest(number: 7) { ${refFields} } } }`
+  const refNodes = { n0: { __typename: 'PullRequest', state: 'MERGED', isDraft: false, headRefName: 'feat' }, n1: { __typename: 'Issue', issueState: 'CLOSED' } }
+  add('refs-by-numbers', 'pulls.refsByNumbers', [SYN_REF, [5, 7], { cwd }], [
+    { args: ['api', 'graphql', '--hostname', 'github.com', '-f', `query=${refsText}`], opts: { cwd, refresh: true }, result: ok(JSON.stringify({ data: { repository: refNodes } }) + '\n') },
+  ], { prs: { 5: { ...pr5, state: 'MERGED' } }, issues: { [`${slug}#7`]: { title: '기능 A', state: 'closed', comments: [], assignees: [] } } })
   add('reply-rows', 'pulls.replyRows', [SYN_REF, 5, 'lineComments', { cwd }], [
     { args: ['api', '--hostname', 'github.com', '--paginate', `repos/${slug}/pulls/5/comments?per_page=100`, '--jq', '.[] | [.user.login, .created_at, .html_url] | @tsv'], opts: { cwd, cache: false }, result: ok('octo-owner\t2026-12-01T00:00:00Z\thttps://github.com/x\n') },
   ], { replies: { '5:lineComments': [['octo-owner', '2026-12-01T00:00:00Z', 'https://github.com/x']] } })

@@ -4,6 +4,8 @@
 //   옛 가짜 gh 처럼 호출의 cwd 에 state.json 이 있으면 그 파일을 읽는다(저장소마다 PR 번호가 따로인 경우)
 //   info:<N>         마지막 PR 판정의 title,headRefName 조회. 없으면 조회 실패다
 //   files:<N>, evidence:<N>  파일 목록과 기능 완료 근거 조회(없으면 빈 객체). evidenceFails 면 근거 조회가 실패한다
+//   issue:<N>        묶음 조회(refsByNumbers)가 읽는 이슈의 상태. PR 은 위의 <PR 번호> 를 읽는다. refsFails 면 그 조회가 실패한다
+//   repoUrl          저장소 주소. 없으면 읽지 못해 묶음 조회를 하지 않는다
 //   open             열린 PR 목록(--json number,title,headRefName). list 는 그 밖의 목록이고 --head 면 그 브랜치의 행만 준다. listFails 면 목록 조회가 실패한다
 //   runs             배포 실행 목록(포트 밖 호출이라 withOutside 로 준다)
 //   editOnce         첫 GitHub 호출 때 한 번 보드를 고친다(조회 중 사람이 고친 경우). edited.flag 로 한 번만 한다
@@ -20,6 +22,7 @@ type Json = Record<string, any>
 export class BoardGitHub extends MemoryGitHub {
   constructor(st: Json, dir: string) {
     super()
+    if (st.repoUrl) this.state.repo.url = st.repoUrl
     const edit = st.editOnce as { board: string; id: string; fields?: Json; firstLine?: string } | undefined
     const flag = join(dir, 'edited.flag')
     this.onEveryCall(() => {
@@ -55,6 +58,16 @@ export class BoardGitHub extends MemoryGitHub {
         if (facts === undefined || read.shape !== '.mergeCommit.oid') return facts
         const oid = (facts.mergeCommit as { oid?: unknown } | null | undefined)?.oid
         return { mergeCommit: typeof oid === 'string' && oid ? { oid } : null }
+      }),
+      refsByNumbers: (ref, numbers, read) => this.answer('pulls.refsByNumbers', [ref, numbers, read], ghArgv.refsByNumbers(ref, numbers, read), ref.host, () => {
+        const st = stateOf(read.cwd)
+        if (st.refsFails) return undefined
+        return new Map(numbers.flatMap((n): [number, Json][] => {
+          if (st[`issue:${n}`]) return [[n, { __typename: 'Issue', issueState: st[`issue:${n}`] }]]
+          if (!(n in st)) return []
+          const pr = typeof st[n] === 'string' ? { state: st[n] } : st[n]
+          return [[n, { __typename: 'PullRequest', state: pr.state, isDraft: pr.isDraft === true, headRefName: pr.headRefName ?? '' }]]
+        }))
       }),
       list: (query, read) => this.answer('pulls.list', [query, read], ghArgv.list(query, read), 'github.com', () => {
         const st = stateOf(read?.cwd)

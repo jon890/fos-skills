@@ -126,6 +126,8 @@ export interface GitHub {
     // PR 번호마다 state(withHead 면 headRefName 도). 캐시를 건너뛰고 새로 읽는다.
     // read.draft 면 isDraft 도 읽고 pr view 처럼 공유 캐시를 쓴다(보드 맞추기의 상태 조회)
     byNumbers(ref: RepoRef, numbers: readonly number[], withHead: boolean, read: BatchRead & { draft?: true }): Got<Map<number, PrNode>>
+    // 번호마다 PR 이나 이슈의 상태(pr-queries.ts 의 refsQuery). 캐시를 건너뛰고 새로 읽는다. 없는 번호는 담지 않는다(orch board audit)
+    refsByNumbers(ref: RepoRef, numbers: readonly number[], read: BatchRead): Got<Map<number, PrNode>>
     // 브랜치마다 닫힌 PR(pr-queries.ts 의 closedQuery) 응답 JSON 그대로. 별칭 h<i> 가 i 번째 브랜치다. 캐시 없이 30초 안에 읽는다(처리 기록 훑기)
     closedByHeads(ref: RepoRef, heads: readonly string[], read: { cwd: string }): Got<unknown>
     // PR 의 댓글마다 [작성자, 쓴 시각, 주소] 의 tsv 줄. 출력 글 그대로다

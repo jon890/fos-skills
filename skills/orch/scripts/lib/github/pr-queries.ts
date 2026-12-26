@@ -57,7 +57,13 @@ export function numbersQuery(owner: string, name: string, numbers: readonly numb
   return `query { repository(owner: ${JSON.stringify(owner)}, name: ${JSON.stringify(name)}) { ${numbers.map((n, i) => `n${i}: pullRequest(number: ${n}) { state${withHead ? " headRefName" : ""}${withDraft ? " isDraft" : ""} }`).join(" ")} } }`
 }
 
-// numbersQuery 의 응답에서 번호마다 노드. 별칭이 객체가 아니면 그 번호는 담지 않는다
+// 번호가 PR 인지 이슈인지 모를 때 쓰는 질의(orch board audit). 두 state 는 타입이 달라 한 이름으로 묻지 못해 이슈 쪽에 별칭을 붙인다
+export function refsQuery(owner: string, name: string, numbers: readonly number[]): string {
+  const fields = "__typename ... on PullRequest { state isDraft headRefName } ... on Issue { issueState: state }"
+  return `query { repository(owner: ${JSON.stringify(owner)}, name: ${JSON.stringify(name)}) { ${numbers.map((n, i) => `n${i}: issueOrPullRequest(number: ${n}) { ${fields} }`).join(" ")} } }`
+}
+
+// numbersQuery 와 refsQuery 의 응답에서 번호마다 노드. 별칭이 객체가 아니면 그 번호는 담지 않는다
 export function parseNumbers(data: unknown, numbers: readonly number[]): Map<number, Record<string, unknown>> {
   const found = new Map<number, Record<string, unknown>>()
   const repo = isObject(data) && isObject(data.data) && isObject(data.data.repository) ? data.data.repository : null
