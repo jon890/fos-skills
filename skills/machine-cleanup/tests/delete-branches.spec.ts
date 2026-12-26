@@ -4,6 +4,7 @@ import assert from "node:assert/strict"
 import { join } from "node:path"
 import { describe, test } from "node:test"
 import { memoryGit, Repo, Sandbox, write } from "./helpers.ts"
+import type { BuiltinReply } from "./host.ts"
 
 const BASE = "origin/main"
 const D = "삭제 후보(-d)"
@@ -284,6 +285,82 @@ describe("--apply", () => {
     }
   })
 
+  // 고른 git 호출만 대신 답하고 나머지는 메모리 git 으로 보낸다
+  const answerGit = (box: Sandbox, command: string, reply: BuiltinReply) => box.builtin("git", ({ args, cwd, env }) => (args.includes(command) ? reply : memoryGit.run(args, { cwd, env })))
+  const UNKNOWN = "브랜치가 있는지 확인하지 못함: "
+
+  test("git 이 답하지 못하면 브랜치가 없다고 하지 않고, 지우지 않으며 1 로 끝난다", () => {
+    for (const [reply, reason] of [
+      [{ timeout: true }, "timed out after 60 seconds"],
+      [{ code: 128, stderr: "fatal: detected dubious ownership in repository\nTo add an exception\n" }, "fatal: detected dubious ownership in repository"],
+      [{ code: 128 }, "git 종료 코드 128"],
+    ] as const) {
+      for (const [cls, only] of [
+        [D, "merged"],
+        [PRM, "pr-merged"],
+      ]) {
+        for (const args of [[], ["--apply"]]) {
+          const { box, repo, a, br, run } = setup()
+          answerGit(box, "rev-parse", reply)
+          const done = run([br("merged", a, cls)], ["--only", only, ...args])
+          assert.ok(done.stdout.includes(UNKNOWN) && done.stdout.includes(`${reason}\n`) && !done.stdout.includes("브랜치가 없다"), done.stdout)
+          assert.ok(done.stdout.includes("[유지]") && done.stdout.endsWith("\n## 합계\n   1  유지\n"), done.stdout)
+          assert.equal(done.code, 1)
+          assert.ok(repo.has("merged"))
+        }
+      }
+    }
+  })
+
+  test("참조 파일을 읽지 못한 브랜치는 없다고 하지 않는다", () => {
+    const { box, a, br, run, row } = setup()
+    // 실제 git 은 참조 파일을 읽지 못해도 rev-parse --verify --quiet 가 없는 브랜치처럼 1 로 끝난다(git 2.43 에서 확인)
+    answerGit(box, "show-ref", { code: 1, stderr: "error: failed to look up reference: Permission denied\n" })
+    const done = run([br("gone", a, D)], ["--apply"])
+    assert.ok(done.stdout.includes(`${row("유지", "gone", `${UNKNOWN}error: failed to look up reference: Permission denied`)}\n`), done.stdout)
+    assert.equal(done.code, 1)
+  })
+
+  test("브랜치가 정말 없으면 git 의 버전과 무관하게 없다고 알리고 0 으로 끝난다", () => {
+    // show-ref --exists 는 git 2.43 부터 있고, 그 앞 버전은 모르는 옵션이라 129 다
+    for (const code of [2, 129]) {
+      const { box, a, br, run, row } = setup()
+      answerGit(box, "show-ref", { code, stderr: "error: reference does not exist\n" })
+      const done = run([br("gone", a, D)], ["--apply"])
+      assert.ok(done.stdout.includes(`${row("유지", "gone", "브랜치가 없다")}\n`), done.stdout)
+      assert.equal(done.code, 0)
+    }
+  })
+
+  test("기준 브랜치에 포함됐는지 읽지 못하면 포함되지 않았다고 하지 않고 1 로 끝난다", () => {
+    const why = "origin/main 에 포함됐는지 확인하지 못함: "
+    for (const args of [[], ["--apply"]]) {
+      // 조사 뒤 기준 브랜치의 추적 참조가 사라졌다
+      const s = setup()
+      s.repo.git("update-ref", "-d", "refs/remotes/origin/main")
+      const lost = s.run([s.br("feature", s.b, D)], args)
+      assert.ok(lost.stdout.includes(`${why}fatal: Not a valid object name origin/main`) && !lost.stdout.includes("포함되지 않음"), lost.stdout)
+      assert.equal(lost.code, 1)
+      assert.ok(s.repo.has("feature"))
+
+      const t = setup()
+      answerGit(t.box, "merge-base", { timeout: true })
+      const late = t.run([t.br("feature", t.b, D)], args)
+      assert.ok(late.stdout.includes(why) && late.stdout.includes("timed out"), late.stdout)
+      assert.equal(late.code, 1)
+      assert.ok(t.repo.has("feature"))
+    }
+  })
+
+  test("확인하지 못한 브랜치가 있어도 나머지는 계속 지운다", () => {
+    const { box, repo, a, br, run } = setup()
+    box.builtin("git", ({ args, cwd, env }) => (args.includes("refs/heads/feature") ? { timeout: true } : memoryGit.run(args, { cwd, env })))
+    const done = run([br("feature", a, D), br("merged", a, D)], ["--apply"])
+    assert.equal(done.code, 1)
+    assert.ok(done.stdout.endsWith("\n## 합계\n   1  삭제\n   1  유지\n"), done.stdout)
+    assert.ok(repo.has("feature") && !repo.has("merged"))
+  })
+
   test("tip 이 없으면 유지다", () => {
     const { run, row } = setup()
     const done = run([{ name: "merged", class: D }], ["--apply"])
@@ -358,7 +435,8 @@ describe("옵션과 입력", () => {
     const { box, a, br } = setup()
     const file = write(join(box.root, "o.json"), JSON.stringify([{ repo: join(box.root, "nowhere"), base: BASE, branches: [br("merged", a, D)] }]))
     const done = box.run("delete_branches", [file, "--apply"])
-    assert.ok(done.stdout.includes("  merged  브랜치가 없다\n"))
+    assert.ok(done.stdout.includes("  merged  브랜치가 있는지 확인하지 못함: fatal: cannot change to "), done.stdout)
+    assert.equal(done.code, 1)
   })
 })
 
