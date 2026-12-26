@@ -257,11 +257,36 @@ describe("multi-mac-policy 셸 명령 판정", () => {
       "sudo -u me nice",
       "env >/dev/null",
       "env 2> err.log",
+      // 값을 받는 옵션의 값을 실행 파일로 읽지 않는다
+      "timeout -s TERM 5",
+      "env --unset X --chdir /tmp",
+      "nice --adjustment 5",
+      "stdbuf --output L",
+      "command time -f %e -o out.txt",
+      "sudo --user me -g staff",
+      "xargs -P 4 -L 1 -d x",
+      "xargs --max-procs 4",
+      "xargs -i",
     ]) {
       const verdict = shell(`${runner} ${call}`)
       assert.match(verdict.allow ? "" : verdict.reason, /실행 파일 자리가 변수/, runner)
     }
+    // 낱말 여럿으로 펼쳐지는 변수도 뒤가 orca 의 하위 명령이면 실행 파일일 수 있다
     for (const command of [
+      "env $BIN terminal list --on peer-mac",
+      "env $(which orca) terminal list --on peer-mac",
+      'timeout 5 "${CALL[@]}" orchestration send --on peer-mac',
+      "env $VARS --on peer-mac",
+      'env $VARS "$BIN" terminal list --on peer-mac',
+      'env "${BIN:-/usr/local/bin/orca}" terminal list --on peer-mac',
+    ])
+      assert.equal(allowed(command), false, command)
+    for (const command of [
+      "env $VARS node server.ts --host 127.0.0.1",
+      'env "${VARS[@]}" node server.ts --host 127.0.0.1',
+      "nice $NICE node server.ts --host 127.0.0.1",
+      'timeout 30 "$ROOT/node_modules/.bin/vite" --host 127.0.0.1',
+      'sudo -u postgres "$PGBIN/psql" --host localhost',
       'env "$BIN" terminal list',
       'timeout "$T" node server.ts --host 127.0.0.1',
       'nice -n "$N" node server.ts --host 127.0.0.1',
@@ -355,8 +380,19 @@ describe("multi-mac-policy 셸 명령 판정", () => {
       // 닫는 자리를 끝내 찾지 못해도 마지막 낱말까지 읽는다
       "echo $(ls; ssh peer-host",
       "echo `ssh peer-host",
+      // 주석이 아닌 # 는 닫는 괄호를 가리지 않는다
+      "y=$(echo ${line%% #*}); ssh peer-host",
+      "y=$(echo ${line%% #*} | tr a b); orca terminal list --on peer-mac",
+      "x=$(echo a\\ #b); ssh peer-host",
+      "x=$(ls # note); ssh peer-host",
+      // heredoc 본문의 치환 안에서는 따옴표가 다시 따옴표다
+      "cat <<EOF\n$(grep -v '#' f) $(ssh peer-host)\nEOF",
+      'cat <<EOF\n"$(tr -d \'"\' <f; ssh peer-host)"\nEOF',
+      "cat <<EOF\nit's $(ssh peer-host)\nEOF",
     ])
       assert.equal(allowed(command), false, command)
+    const lines = (line: string) => `cat > out.md <<EOF\n${`${line}\n`.repeat(8)}ssh peer-host 로 접속하지 않는다\nEOF`
+    for (const line of [`a: $(jq .a p.json | tr -d '"')`, `a: $(sed 's/"//g' f)`, "a: $(grep -v '#' f | wc -l)"]) assert.equal(allowed(lines(line)), true, line)
     assert.equal(allowed("x=$(grep -c '(' f); ssh build-server"), true)
   })
 
@@ -1113,10 +1149,19 @@ describe("multi-mac-policy 설정과 보조 함수", () => {
       ["$(a $(b) c) d", "$SSSSSSSSSS d", ["a $(b) c"]],
       ["`a b` c", "$SSSS c", ["a b"]],
       ["$(a ')' \"(\") b", "$SSSSSSSSSSS b", ["a ')' \"(\""]],
+      ["$(a # b's )\nc) d", "$SSSSSSSSSSSSS d", ["a # b's )\nc"]],
+      ["$(a \\) b) c", "$SSSSSSSS c", ["a \\) b"]],
+      ["$(a $'\\')' b) c", "$SSSSSSSSSSSS c", ["a $'\\')' b"]],
+      ["$(a ${b%%)*} c) d", "$SSSSSSSSSSSSSS d", ["a ${b%%)*} c"]],
+      ['$(a "${b%%\'"\'*}" "(") d', "$SSSSSSSSSSSSSSSSSSSS d", ['a "${b%%\'"\'*}" "("']],
+      ['$(a "${b:-it\'s}" "(") d', "$SSSSSSSSSSSSSSSSSSSS d", ['a "${b:-it\'s}" "("']],
+      ["$(a # b) c", "$SSSSSSS c", ["a # b"]],
       ["$(a", "$SS", ["a"]],
       ["`ab", "$SS", ["ab"]],
     ]
     for (const [text, outside, inner] of cases) assert.deepEqual(substitutions(text), { text: outside, inner }, text)
+    // heredoc 본문의 치환 밖 따옴표와 # 는 글자다
+    assert.deepEqual(substitutions(`it's "# $(a '"' ")") b`, true), { text: `it's "# $SSSSSSSSSSS b`, inner: [`a '"' ")"`] })
   })
 
   test("구분자를 인용하지 않은 heredoc 의 본문만 하나씩 낸다", () => {

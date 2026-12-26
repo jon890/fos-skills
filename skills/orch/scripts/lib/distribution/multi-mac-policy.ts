@@ -327,7 +327,10 @@ function judgeLocalReply(call: OrcaCall, ctx: Context): Verdict {
 }
 
 export function judgeOrca(call: OrcaCall, ctx: Context): Verdict {
-  if (!call.remote && call.uncertain) return deny("orca 의 위치 인자나 옵션 이름 자리에 변수나 명령 치환, `xargs` 가 넣는 인자가 있어 원격 지정인지 확인할 수 없다. 글자 그대로 적는다")
+  if (!call.remote && call.uncertain)
+    return deny(
+      "orca 의 위치 인자나 옵션 이름 자리에 변수나 명령 치환, `xargs` 가 넣는 인자가 있어 원격 지정인지 확인할 수 없다. 글자 그대로 적고, `xargs` 는 `-I{} … --terminal {}` 처럼 옵션 값 자리에만 넣는다",
+    )
   if (!call.remote && call.positionals[0] === "orchestration" && call.positionals[1] === "reply") return judgeLocalReply(call, ctx)
   if (!call.remote) return { allow: true }
   if (!ctx.agent || !VERIFIED_AGENTS.includes(ctx.agent)) return deny(`정식 경계를 확인한 에이전트(${VERIFIED_AGENTS.join(", ")})가 아닌 실행 환경(${ctx.agent ?? "판별 못 함"})의 교차 맥 호출이다`)
@@ -509,37 +512,49 @@ export function shellWords(text: string): Word[] {
   return out
 }
 
-// open 의 `(` 를 닫는 `)` 의 자리. 따옴표, 이스케이프, 주석에 든 괄호는 세지 않는다. 큰따옴표 안의 `$(` 는 다시 명령이다. 찾지 못하면 -1 이다
+// 뒤가 패턴인 `${값%%패턴}`, `${값/패턴/글}` 꼴. 큰따옴표 안에서도 패턴의 작은따옴표는 따옴표다. `${값:-글}` 은 아니다
+const PATTERN_EXPANSION = /^\{!?\w+(?:\[[^\]]*\])?[%#/^,]/
+
+// open 의 `(` 를 닫는 `)` 의 자리. 따옴표, 이스케이프, 주석, `${…}` 에 든 괄호는 세지 않는다. 큰따옴표 안의 `$(` 는 다시 명령이다.
+// 이렇게 찾지 못하면 짝이 어긋난 글이다. 뒤에 이어진 명령이 치환 안에 묻히지 않게 괄호만 세어 다시 찾고, 그래도 없으면 -1 이다
 function closingParen(text: string, open: number): number {
   const stack: string[] = []
+  let escaped = -1
   for (let i = open; i < text.length; i++) {
     const c = text[i]
-    const inDouble = stack.at(-1) === '"'
-    if (c === "\\") i++
+    const top = stack.at(-1)
+    if (c === "\\") escaped = ++i
     else if (c === '"') {
-      if (inDouble) stack.pop()
+      if (top === '"') stack.pop()
       else stack.push('"')
-    } else if (c === "(" && (!inDouble || text[i - 1] === "$")) stack.push(")")
-    else if (inDouble) continue
-    else if (c === "'") i = closeQuote(text, i + 1, text[i - 1] === "$").end - 1
-    else if (c === "#" && /[\s;&|()]/.test(text[i - 1])) {
+    } else if (c === "{" && text[i - 1] === "$") stack.push(PATTERN_EXPANSION.test(text.slice(i, i + 80)) ? "}'" : "}")
+    else if (c === "(" && (top === ")" || i === open || text[i - 1] === "$")) stack.push(")")
+    else if (c === "}" && top?.startsWith("}")) stack.pop()
+    else if (c === "'" && (top === "}'" || !stack.slice(stack.lastIndexOf(")") + 1).includes('"'))) i = closeQuote(text, i + 1, text[i - 1] === "$").end - 1
+    else if (top !== ")") continue
+    else if (c === "#" && escaped !== i - 1 && /[\s;&|()]/.test(text[i - 1])) {
       const nl = text.indexOf("\n", i)
-      if (nl < 0) return -1
+      if (nl < 0) break
       i = nl
     } else if (c === ")") {
       stack.pop()
       if (stack.length === 0) return i
     }
   }
+  for (let i = open, depth = 0; i < text.length; i++) {
+    if (text[i] === "(") depth++
+    else if (text[i] === ")" && --depth === 0) return i
+  }
   return -1
 }
 
-// 명령 치환을 떼어 낸다. 작은따옴표 안은 건너뛴다. 닫는 자리를 찾지 못한 치환의 안은 글의 끝까지다. text 는 치환 자리를 같은 길이의 `$SSS..` 로 바꾼 글이다
-export function substitutions(text: string): { text: string; inner: string[] } {
+// 명령 치환을 떼어 낸다. 작은따옴표 안은 건너뛴다. 닫는 자리를 찾지 못한 치환의 안은 글의 끝까지다. text 는 치환 자리를 같은 길이의 `$SSS..` 로 바꾼 글이다.
+// heredoc 본문은 셸이 큰따옴표 안처럼 읽는다. 치환 밖의 따옴표와 # 는 글자이고, 치환 안에서는 다시 따옴표와 주석이다
+export function substitutions(text: string, heredoc = false): { text: string; inner: string[] } {
   const inner: string[] = []
   let out = ""
   let i = 0
-  let inDouble = false
+  let inDouble = heredoc
   while (i < text.length) {
     const c = text[i]
     if (c === "'" && !inDouble) {
@@ -562,7 +577,7 @@ export function substitutions(text: string): { text: string; inner: string[] } {
       i = stop
       continue
     }
-    if (c === '"') inDouble = !inDouble
+    if (c === '"' && !heredoc) inDouble = !inDouble
     let end = -1
     let body = ""
     // $(...) 와 프로세스 치환 <(...), >(...) 는 안의 명령을 실행한다
@@ -763,8 +778,18 @@ function fedArgs(argv: Word[], { replace, single }: Fed): Word[] {
   return [...argv, input, ...(single ? [] : [input])]
 }
 
-// substitutions 가 명령 치환 자리에 남긴 글. 따옴표 없이 env 뒤에 두면 `env $(cat .env) node …` 처럼 대입 여럿을 펼치는 꼴이라 실행 파일로 보지 않는다
-const SUBSTITUTED = /^\$S{2,}$/
+// 마지막 `/` 뒤가 글자 그대로인 실행 파일(`"$DIR/vite"`). 앞의 폴더가 변수여도 무엇을 부르는지 안다
+const KNOWN_NAME = /\/[\w.+-]+$/
+// orca 의 첫 위치 인자
+const ORCA_GROUPS: ReadonlySet<string> = new Set(["account", "accounts", "agent", "automations", "computer", "environment", "orchestration", "plugin", "repo", "search", "tab", "terminal", "worktree"])
+
+// 실행기 뒤의 변수가 낱말 여럿으로 펼쳐지는 꼴(`$VARS`, `$(cat .env)`, `"${ARGS[@]}"`)이고 뒤에 다른 명령이 오면, 실행 파일이 아니라
+// 그 앞의 대입이나 옵션이다(`env $VARS node …`). 뒤가 orca 의 하위 명령이면 변수가 orca 일 수 있어 실행 파일로 본다
+function spreads(w: Word, next: Word | undefined): boolean {
+  if (!w.dynamic || KNOWN_NAME.test(w.text)) return false
+  if (w.quoted && !/^\$(?:@|\{\w+\[@\]\})$/.test(w.text)) return false
+  return next !== undefined && !next.text.startsWith("-") && !ORCA_GROUPS.has(next.text)
+}
 
 // from 의 실행기를 겹친 만큼 벗긴다. exec 는 실제 실행 파일의 자리(없으면 -1), assigned 는 실행기가 환경 변수로 읽는 `이름=값` 인자의 자리다
 function unwrap(words: Word[], from: number): { exec: number; assigned: Set<number>; fed: Fed | null } {
@@ -811,9 +836,8 @@ function unwrap(words: Word[], from: number): { exec: number; assigned: Set<numb
       skipRedirects()
       if (i >= words.length) break
       if (rule.assigns && words[i].text.includes("=")) assigned.add(i)
-      else if (name === "env" && !words[i].quoted && SUBSTITUTED.test(words[i].text)) continue
       else if (left > 0) left--
-      else break
+      else if (!spreads(words[i], words[i + 1])) break
     }
   }
 }
@@ -872,9 +896,9 @@ function* findingsOf(command: string, known: Findings, depth: number): Generator
   const subs = substitutions(stripHeredocs(command))
   let height = 0
   for (const inner of subs.inner) height = Math.max(height, 1 + (yield* eachFinding(inner, known, depth + 1)))
-  // 구분자를 인용하지 않은 heredoc 본문은 셸이 명령 치환을 실행한다. 본문의 작은따옴표는 글자일 뿐이라 지우고 치환을 찾는다
+  // 구분자를 인용하지 않은 heredoc 본문은 셸이 명령 치환을 실행한다. 본문의 따옴표는 글자일 뿐이다
   for (const body of unquotedHeredocBodies(command)) {
-    for (const inner of substitutions(body.replaceAll("'", " ")).inner) height = Math.max(height, 1 + (yield* eachFinding(inner, known, depth + 1)))
+    for (const inner of substitutions(body, true).inner) height = Math.max(height, 1 + (yield* eachFinding(inner, known, depth + 1)))
   }
   const text = subs.text
   const masked = maskText(text)
@@ -938,7 +962,7 @@ function* findingsOf(command: string, known: Findings, depth: number): Generator
     const remoteAt = words.findIndex((w, i) => i >= head && REMOTE_SHELLS.has(basename(w.text)) && (i === head || runner))
     let found: ShellFinding | null = null
     // 실행기를 벗긴 자리가 변수면 인자에 든 orca 나 ssh 가 아니라 그 변수가 실행된다
-    if (exec > head && exec !== at && exec !== remoteAt && words[exec].dynamic && REMOTE_MARK.test(raw)) {
+    if (exec > head && exec !== at && exec !== remoteAt && words[exec].dynamic && !KNOWN_NAME.test(words[exec].text) && REMOTE_MARK.test(raw)) {
       yield { kind: "deny", reason: DYNAMIC_EXEC }
       continue
     }
