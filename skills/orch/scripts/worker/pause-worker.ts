@@ -16,7 +16,7 @@
 // 출력 줄:
 //     PAUSED <dispatch> <이유>             종료 코드 0
 //     UNPAUSED <dispatch>                  종료 코드 0
-//     PAUSE-SKIP <dispatch> <이유>         끝난 dispatch 다. 종료 코드 3
+//     PAUSE-SKIP <dispatch> <이유>         끝난 dispatch 다. 남은 표시는 그대로 두고, 완료 보고를 확인한 루프가 지운다. 종료 코드 3
 //     UNPAUSE-SKIP <dispatch> <이유>       표시가 없거나 끝난 dispatch 다(남은 표시는 지운다). 종료 코드 3
 //     PAUSE-FAIL, UNPAUSE-FAIL <dispatch> <이유>   조회나 전송이 실패했다. 종료 코드 1
 //     PAUSE-UNSURE, UNPAUSE-UNSURE <dispatch> <이유>   글이 갔는지 모른다. 표시는 남아 있고, 이어서 할 일을 `다음:` 뒤에 적는다. 종료 코드 4
@@ -121,7 +121,8 @@ export async function main([command, ...argv]: string[]): Promise<number> {
   }
   const shown = objectOr(objectOr(got.data).dispatch)
   if (!LIVE_DISPATCH.has(String(shown.status))) {
-    clearPause(dispatch)
+    // pause 는 남은 표시를 지우지 않는다. 루프가 완료 보고를 확인하기 전에 지우면 일찍 온 보고를 되돌려 멈춘 일이 다시 움직인다
+    if (command === "unpause") clearPause(dispatch)
     out(`${word}-SKIP ${dispatch} 끝난 dispatch 다(${shown.status ?? "-"})`)
     return 3
   }
