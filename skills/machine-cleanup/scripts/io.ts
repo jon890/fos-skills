@@ -39,25 +39,28 @@ export type Host = {
 
 const realSleep = (seconds: number) => Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, seconds * 1000)
 
-function realPipe(command: string, args: string[]): Pipe {
-  const child = spawn(command, args, { stdio: ["pipe", "pipe", "pipe"] })
+// start 는 자식을 띄운다. 이 함수의 테스트만 가짜 자식을 준다
+export function realPipe(command: string, args: string[], start: typeof spawn = spawn): Pipe {
+  const child = start(command, args, { stdio: ["pipe", "pipe", "pipe"] })
   let failure: Error | null = null
   child.on("error", (error) => {
     failure = error
   })
   // 자식이 먼저 끝나면 쓰기가 EPIPE 로 실패한다. 끝난 이유는 onExit 가 알린다
-  child.stdin.on("error", () => {})
+  // 파일을 더 열 수 없으면(EMFILE) spawn 은 던지지 않고 pid 와 파이프가 없는 자식을 돌려준 뒤 error 를 낸다.
+  // 부르는 쪽은 바로 write 를 부르므로 던지지 않고, 이유는 역시 onExit 가 알린다
+  child.stdin?.on("error", () => {})
   return {
-    write: (text) => void child.stdin.write(text),
-    end: () => void child.stdin.end(),
+    write: (text) => void child.stdin?.write(text),
+    end: () => void child.stdin?.end(),
     kill: () => {
       child.kill("SIGKILL")
       // 자식이 띄운 명령이 출력을 쥐고 있어도 기다리지 않는다
-      child.stdout.destroy()
-      child.stderr.destroy()
+      child.stdout?.destroy()
+      child.stderr?.destroy()
     },
-    onStdout: (fn) => void child.stdout.on("data", fn),
-    onStderr: (fn) => void child.stderr.on("data", fn),
+    onStdout: (fn) => void child.stdout?.on("data", fn),
+    onStderr: (fn) => void child.stderr?.on("data", fn),
     onExit: (fn) => void child.on("close", (code) => fn(code, failure)),
   }
 }
