@@ -3,7 +3,7 @@
 //
 // distributeTick 의 순서
 //   1. 넘김 장부 끝내기(closeLedgerRows). 분배를 끈 저장소의 루프도 한다. 인계 기록으로 보는 판단은 그 저장소의 루프만 하고, 이슈 조회는 머신에서 CHECK_MS 에 한 번만 돈다.
-//   2. 분배 설정을 읽는다. 저장소 설정 distribute.enabled 가 참이 아니면 여기서 끝낸다. 설정이 틀리면 그 절만 쓰지 않고 이유를 한 번 알린다.
+//   2. 분배 설정을 읽는다. 저장소 설정 distribute.enabled 가 참이 아니면 여기서 끝낸다. 설정이 틀리면 그 절만 쓰지 않고 이유를 한 번 알린다. 알림이 주 Run 에 가지 못하면 다음 틱에 다시 낸다.
 //   3. 루프가 넘긴 인계(auto)에 회신이 없으면 30분 뒤 한 번 다시 보내고, 다시 30분 뒤 한 번 알린다.
 //   4. 대기 목록 재시도 잠금(launch-wait-replay.lock)을 잡고, 대기 시간을 넘긴 기능을 등록 순서로 본다. 한 틱에 한 기능만 넘긴다.
 //      넘기지 못한 이유는 대기 항목의 distributeNote 에 적고, 이유(첫 낱말)가 바뀌었을 때만 알린다.
@@ -80,8 +80,12 @@ import { defaultBranch } from "../records/test-times.ts"
 import { relayTick, renotice } from "./relay.ts"
 import { readNoticeRun, readRelays, writeNoticeRun } from "./relay-records.ts"
 
-export type Notice = { kind: string; text: string }
-export type Deps = { now?: () => number }
+// memo 가 있으면 주 Run 에 간 뒤에만 기억할 설정 문제다. 부르는 쪽이 보낸 뒤 rememberNote 로 적는다
+export type NoticeMemo = "configNote" | "envNote"
+export type Notice = { kind: string; text: string; memo?: NoticeMemo }
+// told 는 앞 틱이 기록 파일에 적지 못한 칸이고 파일보다 먼저 본다. 빈 글은 풀렸다는 뜻이다
+// remember 는 풀린 칸을 빈 글로 적는다. 기본은 rememberNote 이고, 분배 단계는 쓰기가 실패해도 던지지 않는 것을 준다
+export type Deps = { now?: () => number; told?: DistributeMemo; remember?: (slot: NoticeMemo, text: string) => void }
 
 // 머신에서 장부 끝내기 조회를 하는 가장 짧은 간격. 저장소 여럿의 루프가 같은 틱에 겹쳐 조회하지 않게 한다
 export const CHECK_MS = 60_000
@@ -100,6 +104,11 @@ const readMemo = (repo: string): DistributeMemo => parseDistributeMemo(jsonOf(me
 
 function writeMemo(repo: string, patch: DistributeMemo): void {
   saveText(memoFile(repo), JSON.stringify({ ...readMemo(repo), ...patch }) + "\n")
+}
+
+// 주 Run 에 간 설정 문제를 적는다. 풀렸으면 빈 글이다. 적기 전에는 틱마다 다시 낸다. 보내지 못한 것을 적으면 같은 이유를 다시 알리지 않는다
+export function rememberNote(repo: string, slot: NoticeMemo, text: string): void {
+  writeMemo(repo, { [slot]: text })
 }
 
 // ---- 설정 -----------------------------------------------------------------------------------------------
@@ -670,23 +679,30 @@ export async function distributeTick(repo: string, run: string, deps: Deps = {},
   const notices: Notice[] = []
   closeLedgerRows(now, repo)
   const plan = distributePlan(repo)
-  // 같은 설정 문제는 한 번만 알린다. 문제가 풀리면 기억을 지워 다음 문제를 다시 알린다
-  const memo = readMemo(repo)
+  // 같은 설정 문제는 한 번만 알린다. 문제가 풀리면 기억을 지워 다음 문제를 다시 알린다. 새 문제는 알림이 간 뒤 부르는 쪽이 적는다
+  const memo = { ...readMemo(repo), ...deps.told }
+  const remember = deps.remember ?? ((slot: NoticeMemo, text: string) => rememberNote(repo, slot, text))
+  const tellOnce = (slot: NoticeMemo, text: string) => {
+    if ((memo[slot] ?? "") === text) return
+    if (text) notices.push({ kind: "DISTRIBUTE-CONFIG", text, memo: slot })
+    else remember(slot, "")
+  }
   const dropped = plan.state === "on" ? plan.dropped.map((row) => `${row.id}: ${row.why}`).join(" | ") : ""
   const configNote = plan.state === "problem" ? plan.text : dropped ? `후보에서 뺀 인스턴스가 있다. ${dropped}` : ""
-  if ((memo.configNote ?? "") !== configNote) {
-    writeMemo(repo, { configNote })
-    if (configNote) notices.push({ kind: "DISTRIBUTE-CONFIG", text: configNote })
+  tellOnce("configNote", configNote)
+  let env: Env | null = null
+  let envNote = ""
+  if (plan.state === "on") {
+    try {
+      env = handoffEnv(repo, boardPath(repo))
+    } catch (e) {
+      if (!(e instanceof Refused) && !(e instanceof ClaimError)) throw e
+      envNote = oneLine(e)
+    }
   }
-  if (plan.state !== "on") return notices
-  let env: Env
-  try {
-    env = handoffEnv(repo, boardPath(repo))
-  } catch (e) {
-    if (!(e instanceof Refused) && !(e instanceof ClaimError)) throw e
-    notices.push({ kind: "DISTRIBUTE-CONFIG", text: oneLine(e) })
-    return notices
-  }
+  // configNote 와 따로 기억한다. 후보에서 뺀 인스턴스가 바뀌어도 그대로인 이 이유를 다시 알리지 않는다
+  tellOnce("envNote", envNote)
+  if (plan.state !== "on" || !env) return notices
   await retrySends(env, now, notices, log)
   // 넘길 인스턴스를 적지 않은 머신은 받기만 한다. 받은 인계 처리와 장부 맞추기까지만 한다
   if (plan.machine.instances.length > 0) await distributeWaiting(env, plan, now, notices, log)

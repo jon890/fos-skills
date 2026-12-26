@@ -7,8 +7,10 @@ export const STORED = {
 }
 
 export type DistributeMemo = {
-  // 마지막으로 알린 분배 설정 문제. 같은 문제는 다시 알리지 않는다
+  // 마지막으로 주 Run 에 간 분배 설정 문제. 같은 문제는 다시 알리지 않는다
   configNote?: string
+  // 분배 설정은 맞지만 인계를 보낼 준비가 안 된 이유(머신 정책에 self 가 없다 등) 가운데 마지막으로 주 Run 에 간 것
+  envNote?: string
   // 이 저장소가 줄을 다시 만든 넘김 장부의 id
   ledger?: string
 }
