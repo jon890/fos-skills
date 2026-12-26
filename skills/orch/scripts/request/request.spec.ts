@@ -2921,7 +2921,9 @@ test("요청을 받은 메인이 끝났으면 그 저장소를 맡은 메인이 
   // 받은 Run 이 끝났는지 묻는 첫 조회만 실패한다. 끝난 것으로 보고 다른 메인의 답을 받지 않는다
   rmSync(join(tmp, "run-list.count"))
   orca({ ...state, caller: "rH", run_list_alternates: true })
-  assert.equal((await machine(answerArgs())).code, 1)
+  const unread = await machine(answerArgs())
+  assert.deepEqual([unread.code, unread.value.code], [1, "REQUEST-MAIN-UNKNOWN"])
+  assert.match(unread.value.reason, /rB 이 끝났는지 조회하지 못했다.*다시 부른다/)
   assert.equal(record(receiver, "R1").scope_version ?? 1, 1)
   orca({ ...state, caller: "rH" })
   assert.equal((await machine(["get", "--repo", receiver, "--id", "R9"])).value.code, "REQUEST-UNKNOWN")
