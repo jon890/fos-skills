@@ -1163,3 +1163,32 @@ test("새 지적이 있다는 영수증이 새 지적이 없다는 문장을 인
   // 봇이 직접 쓴 문장이면 인용이 함께 있어도 닫는다
   assert.equal(inspect("> 앞 리뷰\n\nDidn't find any major issues."), true)
 })
+
+test("줄 댓글이 모두 P3 이하인 빈 봇 리뷰는 지적으로 세지 않고, 줄 댓글을 다 읽지 못했거나 막는 지적이 섞이면 막는다", () => {
+  const parent = { id: "PRR_minor", author: BOT, body: "", submittedAt: REVIEWED_AT, state: "COMMENTED", commit: { oid: HEAD }, comments: { totalCount: 1 } }
+  const thread = (body: string, isResolved = true) => ({
+    isResolved,
+    comments: { nodes: [{ author: BOT, createdAt: FOUND_AT, body, originalCommit: { oid: HEAD }, pullRequestReview: { id: parent.id } }] },
+  })
+  const p3 = thread("![P3 Badge] 제목")
+  const rows = (reviewThreads: BotReviewData["reviewThreads"], review: Partial<typeof parent> = {}): BotReviewData => ({
+    comments: [receipt(HEAD)],
+    reviews: [{ ...parent, comments: { totalCount: reviewThreads.length }, ...review }],
+    reviewThreads,
+    commits: [OLD, HEAD],
+  })
+  const ok = (...args: Parameters<typeof rows>) => judge(rows(...args)).ok
+  assert.equal(ok([p3]), true)
+  assert.equal(ok([p3, thread("🔵 **P4** 제목")]), true)
+  assert.equal(rereviewNotNeeded(rows([p3]), trustedBots!), true)
+
+  assert.equal(ok([p3], { comments: { totalCount: 2 } }), false, "줄 댓글을 일부만 읽었다")
+  assert.equal(ok([p3], { comments: undefined }), false, "줄 댓글 수를 모른다")
+  assert.equal(ok([]), false, "줄 댓글이 없다")
+  assert.equal(ok([p3, thread("등급 없는 지적")]), false, "등급을 모르는 지적이 섞였다")
+  assert.equal(ok([p3], { body: "본문 지적" }), false, "본문이 있다")
+  assert.equal(ok([p3], { state: "CHANGES_REQUESTED" }), false, "변경 요청이다")
+  for (const level of [0, 1, 2]) {
+    for (const resolved of [true, false]) assert.equal(ok([p3, thread(`![P${level} Badge] 제목`, resolved)]), false, `P${level} 해결 ${resolved}`)
+  }
+})

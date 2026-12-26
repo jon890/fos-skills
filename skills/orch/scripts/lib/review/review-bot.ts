@@ -376,12 +376,10 @@ function commentInstant(comment: { createdAt: string; updatedAt?: string }): str
 // 봇의 막는 지적 목록(아래 judgeTrustedBotReviews 의 표)
 function blockingFindings(data: BotReviewData, bot: TrustedReviewBot, declined?: ReadonlySet<string>): Blocking[] {
   const blocking: Blocking[] = []
-  // 부모 리뷰마다 이미 판정한 줄 댓글 수와, 그 가운데 처리를 마친 지적(반영하지 않기로 한 것, 해결한 minor 지적)이 있는지
-  const clearCommentsByReview = new Map<string, { count: number; settled: boolean }>()
-  const markClear = (reviewId: string | undefined, settled: boolean) => {
-    if (!reviewId) return
-    const previous = clearCommentsByReview.get(reviewId)
-    clearCommentsByReview.set(reviewId, { count: (previous?.count ?? 0) + 1, settled: settled || previous?.settled === true })
+  // 부모 리뷰마다 재리뷰가 필요 없다고 판정한 줄 댓글 수(P3 이하, 반영하지 않기로 한 것, minor 지적)
+  const clearCommentsByReview = new Map<string, number>()
+  const markClear = (reviewId: string | undefined) => {
+    if (reviewId) clearCommentsByReview.set(reviewId, (clearCommentsByReview.get(reviewId) ?? 0) + 1)
   }
   for (const thread of data.reviewThreads) {
     const first = thread.comments.nodes[0]
@@ -392,10 +390,10 @@ function blockingFindings(data: BotReviewData, bot: TrustedReviewBot, declined?:
       const minor = data.firstReviewOnly !== undefined && threadGrade(first.body) === undefined
       blocking.push({ at: first.originalCommit?.oid.toLowerCase(), ...(fixed === undefined ? {} : { fixed }), ...(minor ? { minor: true as const } : {}) })
       // minor 지적의 빈 부모 리뷰는 그 지적과 같은 것이라 따로 재리뷰 대상으로 세지 않는다. 미해결 스레드는 판정이 따로 막는다
-      if (minor) markClear(first.pullRequestReview?.id, true)
+      if (minor) markClear(first.pullRequestReview?.id)
       continue
     }
-    markClear(first.pullRequestReview?.id, waived)
+    markClear(first.pullRequestReview?.id)
   }
   for (const review of data.reviews) {
     if (!fromBot(review.author, bot) || review.state === "PENDING" || review.state === "DISMISSED") continue
@@ -403,8 +401,9 @@ function blockingFindings(data: BotReviewData, bot: TrustedReviewBot, declined?:
     const reviewOid = review.commit?.oid.toLowerCase()
     const matchesReview = commit && reviewOid?.startsWith(commit)
     // 본문이 비었고 모든 댓글을 확인했으면 이미 판정한 줄 지적과 부모 리뷰를 두 번 세지 않는다.
+    // 읽지 못한 댓글이나 막는 지적이 하나라도 있으면 수가 맞지 않아 부모 리뷰도 지적으로 센다
     const clear = review.id ? clearCommentsByReview.get(review.id) : undefined
-    const duplicate = review.body.trim() === "" && clear?.settled && clear.count === review.comments?.totalCount
+    const duplicate = review.body.trim() === "" && clear !== undefined && clear === review.comments?.totalCount
     if (review.state === "CHANGES_REQUESTED" || (review.state === "COMMENTED" && !matchesReview && !duplicate) || blockingBody(review.body, matchesReview === true && cleanReceipt(review.body, bot)))
       blocking.push({ at: reviewOid })
   }
@@ -663,7 +662,7 @@ export function botRereviewAwaited(head: string, data: BotReviewData, bots: read
 // | 막는 지적이 오는 곳 | 막는 조건 | 묶는 커밋 |
 // | --- | --- | --- |
 // | 줄 댓글 스레드(봇이 연 것) | 가장 높은 등급이 P0·P1·P2 이거나 등급을 읽지 못함. 미해결이면 곧바로 기다린다 | 댓글의 originalCommit. 고친 커밋은 사람이 단 마지막 답글의 리뷰 커밋 |
-// | 리뷰 state | CHANGES_REQUESTED, 또는 영수증이 리뷰 커밋과 맞지 않는 COMMENTED(등급을 모른다) | 리뷰의 commit |
+// | 리뷰 state | CHANGES_REQUESTED, 또는 영수증이 리뷰 커밋과 맞지 않는 COMMENTED(등급을 모른다). 본문이 비었고 줄 댓글을 모두 읽어 막는 등급이 없는 COMMENTED 는 뺀다 | 리뷰의 commit |
 // | 리뷰 본문 | P0·P1·P2 등급. 새 지적이 없다는 영수증이면 배지만 | 리뷰의 commit |
 // | 이슈 댓글 본문 | 리뷰 본문과 같다 | 그 댓글의 영수증 커밋. 없으면 본문 링크의 커밋이 하나일 때 그 커밋. 없거나 여럿이면 모른다 |
 //
