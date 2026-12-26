@@ -56,4 +56,17 @@ describe("주인 없는 대상의 판정", () => {
     for (const name of [...of("work"), ...of("busy")]) assert.equal(judge(all({ [name]: unknown("모름") }), inside).kind, "keep", name)
     for (const name of of("busy")) assert.equal(judge(all({ [name]: block("사용 중") }), inside).kind, "keep", name)
   })
+
+  test("남김 표시와 주인이 함께 있으면 주인이 있는 것이고, 확인된 까닭만 적으며 모름이 아니다", () => {
+    const both = all({ mark: block("남김 표시"), openPr: block("열린 PR"), launchWait: unknown("대기열") })
+    assert.deepEqual(judge(both, inside), { kind: "owned", unknown: false, reasons: ["열린 PR", "남김 표시"] })
+  })
+
+  test("알리거나 남길 때 확인하지 못한 것이 하나라도 있으면 모름으로 적고, 모두 확인했으면 모름이 아니다", () => {
+    const work = { changes: block("변경") }
+    assert.deepEqual(judge(all(work), inside), { kind: "notify", unknown: false, reasons: ["변경"] })
+    assert.deepEqual(judge(all({ ...work, containers: unknown("Docker") }), inside), { kind: "notify", unknown: true, reasons: ["Docker", "변경"] })
+    assert.deepEqual(judge(all({ processes: block("사용 중") }), inside), { kind: "keep", unknown: false, reasons: ["사용 중"] })
+    assert.deepEqual(judge(all({ processes: block("사용 중"), stash: unknown("stash") }), inside), { kind: "keep", unknown: true, reasons: ["사용 중", "stash"] })
+  })
 })
