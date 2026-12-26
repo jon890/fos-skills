@@ -31,7 +31,7 @@
 //   머지된 PR 의 완료 보고를 DONE-SUSPECT 로 알렸다(2026-12-07 nhncloud-cli).
 //   머지 알림으로 열린 후속 Task 는 Orca 의 followUpOf 로 이전 준비 보고를 찾고, PR 의 브랜치·head·머지 커밋을 대조한다.
 import { existsSync, readFileSync, statSync } from "node:fs"
-import { isAbsolute, join } from "node:path"
+import { dirname, isAbsolute, join } from "node:path"
 import { writeFileAtomic } from "../../../../modules/kit/atomic-write.ts"
 import { classify, context, isReport, noPrInstruction, payload, priorReadyOf, REPORT_TYPES } from "../lib/spec/completion.ts"
 import { senderOf } from "../core/message-fields.ts"
@@ -40,6 +40,7 @@ import { orcaJson } from "../lib/orca.ts"
 import { github, jsonResult } from "../lib/github/port.ts"
 import { linkBoardPr, prTaskRef } from "../lib/board/board.ts"
 import { boardPath } from "../lib/board/board-file.ts"
+import { dedicatedFolder } from "../lib/cleanup/orphan-repos.ts"
 import { realPath } from "../lib/fs.ts"
 import { makeParent } from "../lib/paths.ts"
 import { stateFile } from "../lib/state-layout.ts"
@@ -102,17 +103,24 @@ function commonDirOf(dir: string): string | null {
   return got.code === 0 && path ? realPath(path) : null
 }
 
+// 워크트리가 make-worktree 가 만드는 자리(`<주 checkout>/worktrees/<그 폴더 이름>/<이름>`)면 그 주 checkout. 아니면 null
+function makerOf(worktree: string): string | null {
+  const root = dirname(worktree)
+  const main = dirname(dirname(root))
+  return root === dedicatedFolder(main) && existsSync(join(main, ".git")) ? main : null
+}
+
 // dispatch 가 다른 저장소의 일로 확인됐는지. 저장소를 알 수 없으면 false 다. recorded 는 띄운 기록의 워크트리다.
-// Orca 저장소 id 로 찾은 저장소를 먼저 보고, 없으면 `.git` 이 있는 워크트리의 저장소를 본다.
+// Orca 저장소 id 로 찾은 저장소를 먼저 보고, 없으면 `.git` 이 있는 워크트리의 저장소, 워크트리의 자리로 안 저장소 순서로 본다.
 // `.git` 없이 폴더만 남은 워크트리에 git 을 부르면 바깥의 상관없는 저장소가 나와 쓰지 않는다
 function inOtherRepo(repo: string, dispatch: string, recorded: string | undefined): boolean {
   const shown = orcaJson<Json>(["orchestration", "worker-show", "--dispatch", dispatch])
   const worker = shown.ok ? shown.data?.worker : null
   const id = String(worker?.worktreeId ?? worker?.startOptions?.resolvedWorktreeId ?? worker?.startOptions?.worktree ?? "")
   const path = id.includes("::") ? id.slice(id.indexOf("::") + 2) : id.replace(/^path:/, "")
-  const checkouts = [path, recorded ?? ""].filter((dir) => isAbsolute(dir) && existsSync(join(dir, ".git")))
-  const registered = orcaRepoOf(shown)
-  const owner = [...(registered ? [registered] : []), ...checkouts].map(commonDirOf).find((dir) => dir !== null)
+  const worktrees = [path, recorded ?? ""].filter((dir) => isAbsolute(dir))
+  const candidates = [orcaRepoOf(shown), ...worktrees.filter((dir) => existsSync(join(dir, ".git"))), ...worktrees.map(makerOf)]
+  const owner = candidates.map((dir) => (dir ? commonDirOf(dir) : null)).find((dir) => dir !== null)
   const mine = commonDirOf(repo)
   return owner !== undefined && mine !== null && owner !== mine
 }
@@ -197,7 +205,7 @@ export async function watchCompletions(repo: string, run: string, base: string, 
   const isReview = (dispatch: string) => reviewPrOfDispatch(repo, dispatch, historyByDispatch) !== null
   const launchedInOtherRepo = (dispatch: string, worktree: string) => {
     if (!existsSync(repo) || !existsSync(worktree)) return false
-    // 폴더만 남았으면 git 이 바깥의 상관없는 저장소를 답할 수 있어 Orca 의 저장소로 본다
+    // 폴더만 남았으면 git 이 바깥의 상관없는 저장소를 답할 수 있어 Orca 의 저장소와 워크트리의 자리로 본다
     if (!existsSync(join(worktree, ".git"))) return inOtherRepo(repo, dispatch, worktree)
     const [current, target] = [repo, worktree].map(commonDirOf)
     return current !== null && target !== null && current !== target

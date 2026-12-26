@@ -2,7 +2,7 @@ import assert from "node:assert/strict"
 import { beforeEach, afterEach } from "node:test"
 import { test } from "../../tests/helpers/repo-path-test.ts"
 import { existsSync, mkdirSync, readFileSync, realpathSync, rmSync, utimesSync, writeFileSync } from "node:fs"
-import { dirname, join } from "node:path"
+import { basename, dirname, join } from "node:path"
 import { tempDir } from "../../../../modules/testkit/temp.ts"
 import { fakeRun } from "../../../../modules/testkit/fake-run.ts"
 import { ownMark } from "../lib/spec/common-document.ts"
@@ -1337,6 +1337,7 @@ for (const launched of [true, false])
   })
 // 준비됨 뒤 PR 이 열린 채 온 완료의 워크트리를 git 으로 읽지 못한다. 이 저장소에는 영구 이력만 있다.
 // outer 면 폴더 바깥에 상관없는 git 저장소가 있다. broken 이면 `.git` 파일은 남았지만 주 저장소의 등록이 사라졌다.
+// maker 면 워크트리가 make-worktree 가 만드는 자리에 있고, 그 주 checkout 이 이 저장소(mine)이거나 다른 저장소(other)다.
 // owner 는 Orca 저장소 id 가 가리키는 저장소다. my-bare 는 이 저장소가 워크트리로 딸린 bare 저장소다
 // 첫 줄이 `완료:` 면 PR 없는 일인지부터 정하므로 다른 길을 지난다
 const unreadable = [
@@ -1347,7 +1348,9 @@ const unreadable = [
   { name: "Orca 가 이 저장소가 딸린 bare 저장소라고 하면 알린다", owner: "my-bare", reported: true },
   { name: "Orca 가 bare 인 다른 저장소라고 하면 알리지 않는다", owner: "bare", reported: false },
   { name: "바깥에 상관없는 저장소가 있고 Orca 가 bare 인 다른 저장소라고 하면 알리지 않는다", outer: true, owner: "bare", reported: false },
-] as { name: string; outer?: boolean; broken?: boolean; owner?: "mine" | "my-bare" | "bare"; reported: boolean }[]
+  { name: "Orca 에서 저장소를 찾지 못해도 다른 저장소의 워크트리 자리면 알리지 않는다", maker: "other", reported: false },
+  { name: "Orca 에서 저장소를 찾지 못하고 이 저장소의 워크트리 자리면 알린다", maker: "mine", reported: true },
+] as { name: string; maker?: "mine" | "other"; outer?: boolean; broken?: boolean; owner?: "mine" | "my-bare" | "bare"; reported: boolean }[]
 for (const sample of unreadable.flatMap((one) => [
   { ...one, subject: "끝냈다" },
   { ...one, subject: "완료: 끝냈다" },
@@ -1356,8 +1359,10 @@ for (const sample of unreadable.flatMap((one) => [
     mkdirSync(join(repo, ".git"))
     const around = tempDir("completion-watch-left-", t)
     if (sample.outer) mkdirSync(join(around, ".git"))
-    const left = join(around, "wt")
-    mkdirSync(left)
+    const main = sample.maker === "mine" ? repo : around
+    if (sample.maker) mkdirSync(join(main, ".git"), { recursive: true })
+    const left = sample.maker ? join(main, "worktrees", basename(main), "wt") : join(around, "wt")
+    mkdirSync(left, { recursive: true })
     if (sample.broken) {
       writeFileSync(join(left, ".git"), "gitdir: /gone\n")
       commonDirs[left] = null
