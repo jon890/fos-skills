@@ -475,6 +475,7 @@ function applyApprovalDecline(op: ApprovalDeclineOp, board: Board, now: Date): b
     }
     line.done = true
     item[source] = lines
+    if (!closes && isAsk(line)) resumeDecided(item)
   }
   if (closes) {
     const progress = progressOf(item)
@@ -836,25 +837,30 @@ const isAsk = (line: Line): boolean => parseStepMark(line.text)?.mark === "ask"
 // 머지되지 않은 PR 줄이나 pr 칸에 아직 반영하지 않은 PR 이 남았으면 정할 것만 끝난 것이라 doing 으로 둔다. done 이면 그 PR 의 머지가 반영되지 않는다.
 // 끝난 merge, deploy, release 꼬리표의 PR 은 merged-pr 에 없어도 반영한 것으로 본다. 기능 항목이 아닌 꼬리표 항목은 보드 맞추기가 상태를 바꾸지 않아
 // doing 으로 두면 닫을 곳이 없으므로 pr 칸을 보지 않는다
-// 할 일이 남았어도 머지나 완료 보고를 이미 반영한 항목의 마지막 [ask] 줄에 답했으면 doing 으로 바꾼다. 반영할 때 그 답을 기다리느라 decide 로 둔 항목이다.
-// 마일스톤 항목과 기능 항목이 아닌 꼬리표 항목은 반영이 상태를 바꾸지 않으므로 뺀다
 function closeDecided(item: Item, answered: Line): void {
   if (Array.isArray(item.absorbed) && item.absorbed.length > 0) return
   const lines = allLines(item)
-  const tags = lines.flatMap((line) => parseEventTag(line.text) ?? [])
-  const synced = isFeatureItem(item) || tags.length === 0
   if (item.status === "decide" && lines.length > 0 && lines.every((line) => line.done)) {
+    const tags = lines.flatMap((line) => parseEventTag(line.text) ?? [])
     const reflected = new Set([...reflectedPrs(item), ...tags.filter((tag) => tag.event !== "pr").map((tag) => tag.pr)])
-    const pending = synced && [...prNumbers(item.pr)].some((pr) => !reflected.has(pr))
+    const pending = (isFeatureItem(item) || tags.length === 0) && [...prNumbers(item.pr)].some((pr) => !reflected.has(pr))
     item.status = prRowsOf(item).every(rowMerged) && !pending ? "done" : "doing"
     // decide 의 progress 는 고를 안을 적은 글이나 PR 줄을 세지 않은 값이다
     if (item.status === "doing") delete item.progress
-  } else if (item.status === "decide" && synced && !item.stages && isAsk(answered)) {
-    const reflected = reflectedPrs(item).size > 0 || boardWorkerRows(item).some((row) => row["feature-report"] === "done")
-    if (!reflected || lines.some((line) => !line.done && isAsk(line) && !hiddenStageLine(item, line.text, false))) return
-    item.status = "doing"
-    delete item.progress
-  }
+  } else if (isAsk(answered)) resumeDecided(item)
+}
+
+// [ask] 줄에 답한 뒤(끝냄, 표시 바꿈, 거절) 부른다. 머지나 완료 보고를 반영할 때 그 답을 기다리느라 decide 로 둔 항목은 남은 결정이 없으면 할 일이 남았어도 doing 으로 바꾼다.
+// 기능 단계 줄의 [ask] 는 자동 진행을 끈 저장소가 다음 단계에 붙이는 표시라 결정으로 세지 않는다.
+// 합친 항목, 마일스톤 항목, 기능 항목이 아닌 꼬리표 항목은 반영이 상태를 바꾸지 않으므로 뺀다
+function resumeDecided(item: Item): void {
+  const lines = allLines(item)
+  if (item.status !== "decide" || absorbedIds(item).length > 0 || item.stages) return
+  if (!isFeatureItem(item) && lines.some((line) => parseEventTag(line.text))) return
+  if (mergedPrs(item).size === 0 && !boardWorkerRows(item).some((row) => row["feature-report"] === "done")) return
+  if (lines.some((line) => !line.done && isAsk(line) && !featureStageOfLine(line.text))) return
+  item.status = "doing"
+  delete item.progress
 }
 
 // datetime.now().astimezone().isoformat(timespec='seconds') 의 꼴(2026-10-24T15:00:00+09:00)
@@ -2073,6 +2079,7 @@ function apply(a: A, board: Board, warn: Warn, now: Date): boolean | OpValue | U
     }
     lines[index] = { text, done: old.done }
     item[source] = lines
+    if (isAsk(old) && mark !== "ask") resumeDecided(item)
     return itemView(item, was, number)
   }
   if (a.cmd === "mark") {

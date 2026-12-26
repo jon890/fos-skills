@@ -7,6 +7,7 @@ import { describe, test } from "node:test"
 import { tmp, board, states, run, sync, load, step, worker, git, gitRepo } from "../../tests/helpers/board-sync-world.ts"
 import type { Json } from "../../tests/helpers/board-sync-world.ts"
 import { tagFirst } from "../../tests/helpers/tag-first-git.ts"
+import { itemFingerprint } from "../../../../modules/work-board/ops.ts"
 import { transact } from "../../../../modules/work-board/store.ts"
 import { MemoryGit } from "../../../../modules/testkit/git-memory.ts"
 import { MemoryGitHub } from "../../tests/fixtures/github-memory-model.ts"
@@ -658,6 +659,61 @@ describe("board-sync 마지막 PR 판정", () => {
     assert.deepEqual(statuses(), ["decide", "decide", "decide", "decide", "decide", "decide"])
     assert.ok(transact(board, () => items.map(({ id }) => ({ kind: "step", id, number: "2" }) as const)).ok)
     assert.deepEqual(statuses(), ["doing", "doing", "doing", "decide", "decide", "decide"])
+  })
+
+  test("표시를 바꾸거나 거절해 답해도 decide 에서 벗어나고, 자동 진행을 끈 저장소의 다음 단계 줄은 결정으로 세지 않는다", async () => {
+    states["5"] = "MERGED"
+    const ask = "2. [ask] 저장 방식 결정"
+    const item = (id: string) => ({ id, status: "decide", pr: 5, details: [step("1. PR #5 머지", false), step(ask, false), step("3. 구현", false)] })
+    mkdirSync(join(tmp, ".orch"), { recursive: true })
+    writeFileSync(join(tmp, ".orch", "config.json"), JSON.stringify({ board: { auto_advance: false } }))
+    const r = await sync([
+      item("plain"),
+      item("auto"),
+      item("decline"),
+      item("undone"),
+      {
+        id: "feature",
+        status: "decide",
+        feature: "docs/features/a",
+        pr: 5,
+        details: [step("1. 기능 spec", false), step(ask, false)],
+        workers: [worker("impl", "w", "d1", { pr: 5, "feature-steps": "1", status: "done" })],
+      },
+    ])
+    assert.equal(r.code, 0, r.result.stderr)
+    assert.equal((r.board.feature.details as Json[])[2].text, "3. [ask] 기능 technical-design")
+    const decline = JSON.parse(readFileSync(board, "utf8")).items.find((one: Json) => one.id === "decline")
+    const answered = transact(board, () => [
+      { kind: "step-mark", id: "plain", number: "2", mark: "plain" },
+      { kind: "step-mark", id: "auto", number: "2", mark: "auto" },
+      {
+        kind: "approval-decline",
+        id: "decline",
+        approvalId: "a1",
+        version: 1,
+        closedAt: new Date().toISOString(),
+        retainMs: 60_000,
+        itemFingerprint: itemFingerprint(decline),
+        step: 2,
+        stepText: ask,
+        closeItem: false,
+      },
+      { kind: "undo", id: "undone" },
+      { kind: "step", id: "undone", number: "2" },
+      { kind: "step", id: "feature", number: "2" },
+    ])
+    assert.ok(answered.ok, JSON.stringify(answered))
+    assert.deepEqual(
+      Object.values(load()).map((one) => [one.id, one.status]),
+      [
+        ["plain", "doing"],
+        ["auto", "doing"],
+        ["decline", "doing"],
+        ["undone", "decide"],
+        ["feature", "doing"],
+      ],
+    )
   })
 
   test("pr 칸에 머지된 PR 만 남은 decide 항목은 결정에 답하면 바로 닫힌다", async () => {
