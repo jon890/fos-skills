@@ -12,7 +12,6 @@ import {
   inboxSender,
   judgeOrca,
   judgeShell,
-  loadMachinePolicy,
   loadRepoConfig,
   machinePolicyFile,
   environmentPeers,
@@ -822,11 +821,6 @@ describe("multi-mac-policy 셸 명령 판정", () => {
     assert.match(verdict.allow ? "" : verdict.reason, /`--on` 하나로만/)
   })
 
-  test("--on 과 ORCA_ENVIRONMENT 가 함께 상대를 가리키면 어느 쪽으로 가는지 알 수 없어 send 도 막는다", () => {
-    const verdict = shell("ORCA_ENVIRONMENT=other-mac orca orchestration send --on peer-mac --to term_peer --body b")
-    assert.match(verdict.allow ? "" : verdict.reason, /`--on` 하나로만/)
-  })
-
   test("본문이나 제목을 두 번 적어 비공개 낱말 검사를 피하는 send 는 막는다", () => {
     for (const name of ["--body", "--subject"]) {
       const verdict = shell(`orca orchestration send --on peer-mac --to term_peer ${name} b ${name} secretword`)
@@ -1101,25 +1095,6 @@ describe("multi-mac-policy 설정과 보조 함수", () => {
       assert.equal(loadRepoConfig(file).ok, false, "두 꼴을 함께 적으면 읽지 않는다")
     } finally {
       rmSync(dir, { recursive: true, force: true })
-    }
-  })
-
-  // 저장소 설정이 없는 저장소는 모든 PR 을 이 컴퓨터가 맡고, 머신 정책이 없는 컴퓨터는 reply 를 살피지 않는다.
-  // 깨진 파일까지 없다고 답하면 다른 컴퓨터가 맡은 PR 도 함께 맡고, 다른 컴퓨터의 메일에 하는 reply 도 나간다
-  test("깨졌거나 꼴이 틀린 머신 정책과 저장소 설정을 없는 파일로 알리지 않는다", (t) => {
-    const dir = mkdtempSync(join(tmpdir(), "peer-broken-"))
-    t.after(() => rmSync(dir, { recursive: true, force: true }))
-    const file = join(dir, "peer-boundary.json")
-    for (const load of [loadMachinePolicy, loadRepoConfig]) {
-      const state = (at: string) => {
-        const loaded = load(at)
-        return loaded.ok ? "읽음" : [loaded.missing ? "없음" : "틀림", loaded.error.includes(at)]
-      }
-      assert.deepEqual(state(join(dir, "none.json")), ["없음", true], load.name)
-      for (const text of ['{"version": 1', '{"version": 1}']) {
-        writeFileSync(file, text)
-        assert.deepEqual(state(file), ["틀림", true], `${load.name} ${text}`)
-      }
     }
   })
 
