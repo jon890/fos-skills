@@ -69,6 +69,7 @@
 | `store/merge/adr-reservations.json` | 브랜치마다 예약한 ADR 번호를 적어 두 worker 가 같은 번호로 문서를 만들지 않게 한다. | [`adr-reservations.schema.ts`](../skills/orch/scripts/lib/pr/adr-reservations.schema.ts) |
 | `store/merge/auto-merge.json` | 상주 루프의 자동 머지가 PR 마다 준비를 본 시각, 이미 걸거나 알린 것, 지금 도는 큐와 그 큐에 넘긴 PR 을 적는다. | [`auto-merge.schema.ts`](../skills/orch/scripts/loop/steps/auto-merge.schema.ts) |
 | `store/merge/auto-merge/<YYYYMMDDTHHMMSSZ>.log` | 자동 머지 단계가 띄운 `merge-with-finish` 의 출력이다. | [`auto-merge-log.schema.ts`](../skills/orch/scripts/loop/steps/auto-merge-log.schema.ts) |
+| `store/merge/batches/<묶음 id>.json` | 여러 PR 을 한 번의 CI 로 머지하려고 맡긴 PR 들의 HEAD, 남은 검사 순서, 지금 묶음의 단계와 남은 뒤처리를 적는다. | [`batches.schema.ts`](../skills/orch/scripts/core/batches.schema.ts) |
 | `store/merge/bot-prs.json` | 상주 루프가 머지 큐에 넣은 봇 PR 과 그 큐의 결과를 적어 같은 HEAD 를 다시 넣거나 두 번 알리지 않게 한다. | [`bot-prs.schema.ts`](../skills/orch/scripts/loop/steps/bot-prs.schema.ts) |
 | `store/merge/bot-prs/<YYYYMMDDTHHMMSSZ>.log` | 봇 PR 단계가 띄운 `merge-with-finish` 의 출력이다. | [`bot-prs-log.schema.ts`](../skills/orch/scripts/loop/steps/bot-prs-log.schema.ts) |
 | `store/merge/bot-review-requests/<키>` | PR 마다 봇 리뷰를 마지막으로 요청한 HEAD 를 적어 댓글 조회가 늦어도 같은 HEAD 에 두 번 요청하지 않게 한다. | [`bot-review-requests.schema.ts`](../skills/orch/scripts/lib/review/bot-review-requests.schema.ts) |

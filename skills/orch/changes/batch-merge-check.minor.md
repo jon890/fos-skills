@@ -1,0 +1,2 @@
+- 여러 PR 을 한 번의 CI 로 묶어 머지할 수 있는지 `orch queue batch-check <PR>...` 로 미리 볼 수 있어요. 묶을 수 없으면 PR 마다 이유를 알려요.
+- 저장소 설정 `queue.batch` 를 켜야 쓸 수 있어요. 켤 때는 혼자 검사할 위험 경로(`risky_paths`)를 함께 적어요.

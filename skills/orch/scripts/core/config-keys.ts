@@ -956,7 +956,7 @@ export const CLEANUP = {
 // ---- queue 절 -------------------------------------------------------------------------------------------------
 // 공통 꼴은 머지 큐 옵션을 만드는 lib/queue/queue-defaults.ts 의 queueDefaults 기준이다(merge-with-finish, orch queue gate).
 // 명령별 꼴: refresh 는 core/refresh.ts 의 refreshSettings, required-names 는 lib/github/gh.ts 의 requiredNames 다.
-// 나머지 읽는 곳: core/queue-settings.ts(allow_no_checks, block_skipped_required, required_rules, verification_carry_over), core/auto-merge.ts 의 autoMergeConfig(auto_merge, auto_review),
+// 나머지 읽는 곳: core/queue-settings.ts(allow_no_checks, block_skipped_required, required_rules, verification_carry_over, batch), core/auto-merge.ts 의 autoMergeConfig(auto_merge, auto_review),
 // core/bot-prs.ts 의 botPrRules, core/integration-evidence.ts 의 integrationRules.
 // auto_review 의 하위 키는 표 밖에서 판정한다. 표는 객체인지만 보고 core/auto-merge.ts 의 reviewRule 이 configError 로 판정한다.
 // 옛 문구 판정 키를 하위 경로로 받는 knownPath 결과를 지키려고 검사표도 autoMergeConfig 를 그대로 부른다.
@@ -1188,6 +1188,26 @@ const requiredRules: Form<RequiredRule[]> = (raw) => {
   return ok(rules)
 }
 
+// 경로 glob 하나나 그 목록. 비었거나 문자열이 아니면 null 이다
+function globsOf(value: unknown): string[] | null {
+  const list = typeof value === "string" ? [value] : value
+  return Array.isArray(list) && list.length > 0 && list.every(isNonEmpty) ? list : null
+}
+
+// 지키려는 경로로 쓸 수 없는 glob 이면 그 까닭. 이런 경로는 어떤 파일과도 맞지 않아 지키려던 경로를 조용히 놓친다
+function guardGlobProblem(paths: string[]): string | null {
+  // 저장소 최상위에서 시작하지 않는 경로
+  if (paths.some((glob) => /^(?:\/|\.\.?\/)/.test(glob))) return "저장소 최상위 기준 경로여야 한다. 앞의 /, ./, ../ 를 뗀다"
+  // git 이 주는 파일 이름에는 . 과 .. 조각이 없고 폴더는 / 로 나뉜다
+  if (paths.some((glob) => /(?:^|\/)\.\.?(?:\/|$)|\\/.test(glob))) return "경로 조각 ., .. 과 백슬래시는 쓸 수 없다. git 이 보여 주는 파일 경로처럼 / 로 나눠 적는다"
+  if (paths.some((glob) => glob !== glob.trim() || glob.startsWith("!") || /\/\/|[{}]/.test(glob)))
+    return "앞뒤 공백, 앞의 !, 이어진 //, 중괄호는 쓸 수 없다. 쓸 수 있는 glob 은 **, *, ? 이고 여러 경로는 목록으로 나눠 적는다"
+  return null
+}
+
+// 폴더 이름만 적어도 그 아래 파일이 모두 맞는다
+const guardPath = (glob: string): RegExp => new RegExp(`^${globPart(glob.replace(/\/+$/, ""))}(?:/.*)?$`, "s")
+
 // queue.verification_carry_over 의 값. 기준 브랜치가 PR 과 같은 파일을 바꿨을 때 앞 독립 검증의 통과를 이어 쓰는 조건이다(독립 검증 스펙 DECISION23).
 // 끄거나 없으면 null 이다. 라벨은 소문자로 바꿔 둔다. GitHub 의 라벨 이름은 대소문자를 구분하지 않는다
 export type VerificationCarryOver = { paths: RegExp[]; labels: string[] }
@@ -1200,24 +1220,36 @@ const verificationCarryOver: Form<VerificationCarryOver | null> = (raw) => {
     .sort()
   if (extra.length > 0) return fail("모르는 키다", extra[0])
   if (typeof raw.enabled !== "boolean") return fail("true 나 false 여야 한다", "enabled")
-  const listOf = (value: unknown): string[] | null => {
-    const list = typeof value === "string" ? [value] : value
-    return Array.isArray(list) && list.length > 0 && list.every(isNonEmpty) ? list : null
-  }
-  const paths = raw.reverify_paths === undefined ? [] : listOf(raw.reverify_paths)
+  const paths = raw.reverify_paths === undefined ? [] : globsOf(raw.reverify_paths)
   if (paths === null) return fail("비지 않은 glob 문자열이나 그 목록이어야 한다", "reverify_paths")
-  // 저장소 최상위에서 시작하지 않는 경로는 어떤 파일과도 맞지 않아 지키려던 경로를 조용히 놓친다
-  if (paths.some((glob) => /^(?:\/|\.\.?\/)/.test(glob))) return fail("저장소 최상위 기준 경로여야 한다. 앞의 /, ./, ../ 를 뗀다", "reverify_paths")
-  // git 이 주는 파일 이름에는 . 과 .. 조각이 없고 폴더는 / 로 나뉜다. 이런 경로도 어떤 파일과도 맞지 않는다
-  if (paths.some((glob) => /(?:^|\/)\.\.?(?:\/|$)|\\/.test(glob))) return fail("경로 조각 ., .. 과 백슬래시는 쓸 수 없다. git 이 보여 주는 파일 경로처럼 / 로 나눠 적는다", "reverify_paths")
-  if (paths.some((glob) => glob !== glob.trim() || glob.startsWith("!") || /\/\/|[{}]/.test(glob)))
-    return fail("앞뒤 공백, 앞의 !, 이어진 //, 중괄호는 쓸 수 없다. 쓸 수 있는 glob 은 **, *, ? 이고 여러 경로는 목록으로 나눠 적는다", "reverify_paths")
-  const labels = raw.reverify_labels === undefined ? [] : listOf(raw.reverify_labels)
+  const problem = guardGlobProblem(paths)
+  if (problem) return fail(problem, "reverify_paths")
+  const labels = raw.reverify_labels === undefined ? [] : globsOf(raw.reverify_labels)
   if (labels === null) return fail("비지 않은 라벨 이름이나 그 목록이어야 한다", "reverify_labels")
   if (!raw.enabled) return ok(null)
   if (paths.length === 0) return fail("켤 때는 다시 검증할 로그인, 결제, 권한 경로를 적어야 한다", "reverify_paths")
-  // 폴더 이름만 적어도 그 아래 파일이 모두 맞는다
-  return ok({ paths: paths.map((glob) => new RegExp(`^${globPart(glob.replace(/\/+$/, ""))}(?:/.*)?$`, "s")), labels: labels.map((label) => label.toLowerCase()) })
+  return ok({ paths: paths.map(guardPath), labels: labels.map((label) => label.toLowerCase()) })
+}
+
+// queue.batch 의 값. 여러 PR 을 한 번의 CI 로 머지하는 묶기의 설정이다(묶음 머지 스펙 REQ3, REQ8). 끄거나 없으면 null 이다.
+// 위험 경로를 적지 않은 저장소에서는 켤 수 없다. 끈 값에도 경로의 꼴은 본다
+export type BatchSetting = { riskyPaths: RegExp[] }
+const BATCH_KEYS = ["enabled", "risky_paths"]
+
+const batch: Form<BatchSetting | null> = (raw) => {
+  if (!isObject(raw)) return fail("{ enabled, risky_paths } 객체여야 한다")
+  const extra = Object.keys(raw)
+    .filter((name) => !BATCH_KEYS.includes(name))
+    .sort()
+  if (extra.length > 0) return fail("모르는 키다", extra[0])
+  if (typeof raw.enabled !== "boolean") return fail("true 나 false 여야 한다", "enabled")
+  const paths = raw.risky_paths === undefined ? [] : globsOf(raw.risky_paths)
+  if (paths === null) return fail("비지 않은 glob 문자열이나 그 목록이어야 한다", "risky_paths")
+  const problem = guardGlobProblem(paths)
+  if (problem) return fail(problem, "risky_paths")
+  if (!raw.enabled) return ok(null)
+  if (paths.length === 0) return fail("켤 때는 묶지 않고 혼자 검사할 로그인, 결제, 권한 경로를 적어야 한다", "risky_paths")
+  return ok({ riskyPaths: paths.map(guardPath) })
 }
 
 const REFRESH = "refresh"
@@ -1261,6 +1293,12 @@ export const QUEUE = {
       },
     },
   ),
+  batch: optional(batch, "PR 을 묶지 않는다", "겹치지 않는 PR 여러 개를 한 번의 CI 로 머지하는 묶기의 설정({enabled, risky_paths})", {
+    fields: {
+      enabled: { text: "true 면 코디네이터가 PR 을 묶을 수 있다. 켤 때는 risky_paths 가 꼭 있어야 한다", default: { kind: "none", note: "꼭 적는다" } },
+      risky_paths: { text: "PR 이 고쳤으면 묶지 않고 혼자 검사할 경로 glob 목록. 로그인, 결제, 권한 경로를 적는다", default: { kind: "none", note: "켤 때는 꼭 적는다" } },
+    },
+  }),
   // 읽는 쪽은 null 을 생략으로 보지만 검사표는 null 을 거절한다. nullNote 가 없어 검사표만 꼴로 거절한다
   auto_merge: valued(bool, DEFAULT_AUTO_MERGE, "true 면 상주 루프가 머지할 수 있는 PR 을 스스로 머지 큐에 건다", { nullIsAbsent: true }),
   auto_review: optional(objectOf('{"trusted_bots": [...]} 나 {"review_checks": [...]} 객체여야 한다'), "리뷰 조건을 보지 않는다", "상주 루프의 자동 머지와 머지 전 검사가 확인할 독립 리뷰 조건", {

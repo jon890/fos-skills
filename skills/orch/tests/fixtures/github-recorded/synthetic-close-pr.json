@@ -1,0 +1,50 @@
+{
+  "name": "close-pr",
+  "source": "synthetic",
+  "method": "pulls.close",
+  "params": [
+    {
+      "host": "github.com",
+      "slug": "octo-owner/fos-skills"
+    },
+    5,
+    {
+      "cwd": "<REPO>"
+    }
+  ],
+  "calls": [
+    {
+      "args": [
+        "api",
+        "--hostname",
+        "github.com",
+        "-X",
+        "PATCH",
+        "repos/octo-owner/fos-skills/pulls/5",
+        "-f",
+        "state=closed"
+      ],
+      "opts": {
+        "cwd": "<REPO>",
+        "cache": false
+      },
+      "result": {
+        "code": 0,
+        "stdout": "{}\n",
+        "stderr": "",
+        "timedOut": false
+      }
+    }
+  ],
+  "memory": {
+    "prs": {
+      "5": {
+        "state": "OPEN"
+      }
+    }
+  },
+  "expected": {
+    "ok": true,
+    "value": "{}\n"
+  }
+}

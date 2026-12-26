@@ -268,6 +268,14 @@ function synthetic(): Scenario[] {
   add('rerun-failed', 'checks.rerunFailed', [SYN_REF, 10, { cwd }], [
     { args: ['api', '--hostname', 'github.com', '-X', 'POST', 'repos/octo-owner/fos-skills/actions/runs/10/rerun-failed-jobs'], opts: { cwd, cache: false }, result: ok('') },
   ], {})
+  // 묶음 PR(docs/features/merge/batch-merge). 실제 저장소에 쓰지 않아 응답은 GitHub REST 문서의 꼴을 줄여 적었다
+  const batchBranch = 'orch/batch/b1-1'
+  const write = (verb: string, path: string, fields: string[], stdout: string): RecordedCall =>
+    ({ args: ['api', '--hostname', 'github.com', '-X', verb, `repos/octo-owner/fos-skills/${path}`, ...fields.flatMap((field) => ['-f', field])], opts: { cwd, cache: false }, result: ok(stdout) })
+  add('create-branch', 'repos.createBranch', [SYN_REF, batchBranch, 'a'.repeat(40), { cwd }], [write('POST', 'git/refs', [`ref=refs/heads/${batchBranch}`, `sha=${'a'.repeat(40)}`], '{}\n')], {})
+  add('delete-batch-branch', 'repos.deleteBatchBranch', [SYN_REF, batchBranch, { cwd }], [write('DELETE', `git/refs/heads/${batchBranch}`, [], '')], { heads: { [batchBranch]: 'a'.repeat(40) } })
+  add('close-pr', 'pulls.close', [SYN_REF, 5, { cwd }], [write('PATCH', 'pulls/5', ['state=closed'], '{}\n')], { prs: { 5: { state: 'OPEN' } } })
+  add('cancel-run', 'checks.cancelRun', [SYN_REF, 10, { cwd }], [write('POST', 'actions/runs/10/cancel', [], '{}\n')], {})
   // 머지 큐 동작(PR2). calls 는 옛 호출부의 리터럴(queue/steps/merge.ts, update.ts, lib/review/review-request.ts, queue/finish-pr.ts, hooks/*)에서 옮겼다
   const head = 'a'.repeat(40)
   const slug = 'octo-owner/fos-skills'

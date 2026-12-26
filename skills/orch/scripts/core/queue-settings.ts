@@ -3,7 +3,7 @@
 
 import { readKeys } from "./config-zone.ts"
 import type { Config } from "./config.ts"
-import type { RequiredRule, VerificationCarryOver } from "./config-keys.ts"
+import type { BatchSetting, RequiredRule, VerificationCarryOver } from "./config-keys.ts"
 
 // queue.allow_no_checks. 없으면 false 이고 참거짓이 아니면 ConfigError 다
 export function allowNoChecksOf(config: Config): boolean {
@@ -23,4 +23,9 @@ export function requiredRulesOf(config: Config): RequiredRule[] {
 // queue.verification_carry_over. 없거나 끄면 null 이고, 꼴이 틀리거나 경로 없이 켜면 ConfigError 다
 export function verificationCarryOverOf(config: Config): VerificationCarryOver | null {
   return readKeys(config, "queue", ["verification_carry_over"]).verification_carry_over ?? null
+}
+
+// queue.batch. 없거나 끄면 null 이고, 꼴이 틀리거나 위험 경로 없이 켜면 ConfigError 다
+export function batchOf(config: Config): BatchSetting | null {
+  return readKeys(config, "queue", ["batch"]).batch ?? null
 }

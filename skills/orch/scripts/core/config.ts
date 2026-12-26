@@ -65,7 +65,7 @@ export const QUEUE_LOOP_KEYS: readonly string[] = ["auto_merge", "auto_review", 
 export const QUEUE_GATE_KEYS: readonly string[] = ["integration_tests"]
 
 // 머지 전 검사, 머지 큐, 상주 루프가 설정 파일에서 읽는 키. 머지 큐 옵션으로 바꾸지 않는다.
-export const QUEUE_READINESS_KEYS: readonly string[] = ["allow_no_checks", "block_skipped_required", "required_rules", "verification_carry_over"]
+export const QUEUE_READINESS_KEYS: readonly string[] = ["allow_no_checks", "block_skipped_required", "required_rules", "verification_carry_over", "batch"]
 
 export function isFeedbackReviewer(value: unknown): value is string {
   return typeof value === "string" && /^[A-Za-z0-9][A-Za-z0-9_.:-]*$/.test(value)

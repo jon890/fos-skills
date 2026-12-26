@@ -1,10 +1,12 @@
 import assert from "node:assert/strict"
 import { test } from "node:test"
 import {
+  BATCH_PR_ASK,
   blocksMerge,
   blocksReady,
   botQuotaLogins,
   carriedNote,
+  ciPassed,
   CONDITIONS,
   judgeReadiness,
   matchBoardItems,
@@ -1056,4 +1058,70 @@ test("커밋 목록은 목록에 있는 봇의 건너뛴 리뷰를 인정하려 
   assert.deepEqual(need([reviewRow("FAILURE")], releaseBot), [])
   assert.deepEqual(need([reviewRow("SKIPPED")], { login: "app/other-bot", bot: true }), [])
   assert.deepEqual(need([reviewRow("SKIPPED")], releaseBot, { checks: ["Review"], maxRounds: 5 }), [])
+})
+
+const failedLint = { name: "Lint", status: "COMPLETED", conclusion: "FAILURE" }
+const running = { name: "Tests", status: "IN_PROGRESS", conclusion: null }
+const skipped = { name: "Tests", status: "COMPLETED", conclusion: "SKIPPED" }
+const member = (head = HEAD): ReadinessAsk => ({ scope: "full", batchMember: { head } })
+const withChecks = (value: unknown[], pr: Partial<ReadinessSnapshot["pr"]> = {}) => snap({ checks: { ok: true, value, head: HEAD } as FactValues["checks"] }, pr)
+
+test("묶음의 구성 PR 은 체크가 실패했을 때만 CI 로 막는다", () => {
+  const strict = { ...policy, allowNoChecks: false, blockSkippedRequired: true }
+  for (const rows of [[], [running], [skipped], [pass]]) assert.deepEqual(texts(withChecks(rows), member(), strict), [])
+  assert.deepEqual(texts(withChecks([running, failedLint]), member(), strict), ["실패한 체크 1 개: Lint(FAILURE). 실패 로그는 orch ci log 7 로 본다"])
+  assert.deepEqual(texts(withChecks([failedLint]), member(), { ...strict, allowFail: ["Lint"] }), [])
+  // 구성 PR 로 묻지 않으면 지금처럼 막는다
+  for (const rows of [[], [running], [skipped]]) assert.equal(texts(withChecks(rows), full, strict).length, 1)
+})
+
+test("Draft 는 맡긴 HEAD 와 같은 구성 PR 일 때만 넘긴다", () => {
+  const draft = snap({}, { draft: true })
+  const codes = (ask: ReadinessAsk) => judgeReadiness(draft, policy, ask).reasons.map((reason) => reason.code)
+  assert.deepEqual(codes(member()), [])
+  assert.deepEqual(codes(member(OTHER)), ["draft"])
+  assert.deepEqual(codes(full), ["draft"])
+})
+
+test("구성 PR 도 스레드, 충돌, 독립 검증 같은 나머지 조건을 그대로 본다", () => {
+  const blocked = snap({ threads: { ok: true, value: "2" }, mergeable: { ok: true, value: "CONFLICTING" }, verification: { ok: true, value: [request(7)] } })
+  assert.deepEqual(
+    judgeReadiness(blocked, policy, member()).reasons.map((reason) => reason.kind),
+    ["threads", "conflict", "verification"],
+  )
+})
+
+test("구성 PR 에는 앞 독립 검증을 이어 쓰지 않고, 이어 쓸지 정할 값도 읽지 않는다", () => {
+  const s = carriedWith()
+  assert.deepEqual(texts(s, full, CARRY), [])
+  const reasons = judgeReadiness(s, CARRY, member()).reasons
+  assert.deepEqual(
+    reasons.map((reason) => [reason.kind, reason.code]),
+    [["verification", "verification-stale"]],
+  )
+  assert.match(reasons[0].text, /묶을 PR 에는 앞 독립 검증을 이어 쓰지 않는다/)
+  const { verification, verificationCommit } = s.facts
+  assert.deepEqual(judgeReadiness({ pr: s.pr, facts: { ...clean, labels: undefined, verification, verificationCommit } }, CARRY, member()).need, [])
+})
+
+test("묶음 PR 에는 CI 와 충돌만 묻고 체크 규칙은 지금과 같다", () => {
+  const s = snap({ threads: { ok: true, value: "2" }, verification: { ok: true, value: [request(7)] } })
+  assert.deepEqual(texts(s, BATCH_PR_ASK), [])
+  assert.deepEqual(new Set(judgeReadiness({ pr: snap().pr, facts: {} }, policy, BATCH_PR_ASK).need), new Set(["checks", "mergeable"]))
+  const strict = { ...policy, blockSkippedRequired: true }
+  assert.equal(texts(withChecks([skipped]), BATCH_PR_ASK, strict).length, 1)
+  assert.equal(texts(withChecks([running]), BATCH_PR_ASK).length, 1)
+  assert.equal(texts(snap({ mergeable: { ok: true, value: "CONFLICTING" } }), BATCH_PR_ASK).length, 1)
+})
+
+test("CI 를 이미 통과했는지는 Draft 의 건너뛴 체크를 통과로 세지 않는다", () => {
+  const draft = { draft: true }
+  assert.equal(ciPassed(withChecks([pass]), policy), true)
+  assert.equal(ciPassed(withChecks([pass], draft), policy), true)
+  assert.equal(ciPassed(withChecks([pass, { name: "Deploy", status: "COMPLETED", conclusion: "SKIPPED" }]), policy), true)
+  assert.equal(ciPassed(withChecks([pass, { name: "Deploy", status: "COMPLETED", conclusion: "SKIPPED" }], draft), policy), false)
+  assert.equal(ciPassed(withChecks([], draft), { ...policy, required: [] }), false)
+  for (const rows of [[running], [failedLint, pass]]) assert.equal(ciPassed(withChecks(rows), policy), false)
+  assert.equal(ciPassed(withChecks([pass]), { ...policy, required: ["Tests", "Lint"] }), false)
+  assert.equal(ciPassed(snap({ checks: { ok: false, error: "체크 조회 실패" } }), policy), false)
 })

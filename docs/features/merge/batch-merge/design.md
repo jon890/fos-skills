@@ -22,7 +22,8 @@
 | 맡는 곳 | 맡는 일 |
 | --- | --- |
 | `core/batch.ts`(새로) | 묶을 PR 고르기, 다음에 검사할 묶음, 원인 판단. 순수 함수다 |
-| `lib/queue/batch-store.ts`(새로) | 묶음 기록과 그 잠금 |
+| `lib/queue/batch-store.ts`(새로) | 묶음 기록과 그 잠금. 칸과 뜻은 `core/batches.schema.ts` 가 갖는다 |
+| `lib/queue/batch-rules.ts`(새로) | 저장소가 머지 커밋을 막거나 사람의 승인을 요구하는지 읽기 |
 | `queue/steps/batch*.ts`(새로) | 임시 브랜치 만들기, 실패 처리, 머지와 뒤처리 |
 | `core/merge-readiness.ts` | 구성 PR 과 묶음 PR 에 물을 조건의 범위 |
 
@@ -42,7 +43,7 @@
 - 수정 요청이 끝나지 않았다(`fix-drafts.json` 에 기록이 있다).
 - 기준 브랜치가 기본 브랜치가 아니거나 fork 의 PR 이다. fork 코드를 저장소 브랜치에 올리면 CI 의 비밀값을 읽을 수 있다.
 
-저장소가 머지 커밋을 막거나 사람의 승인을 요구하면 시작하지 않는다. 규칙을 읽지 못해도 같다. 머지 방식이 squash 나 rebase 인 저장소도 묶음 PR 만은 머지 커밋으로 머지한다.
+저장소가 머지 커밋을 막거나 사람의 승인을 요구하면 시작하지 않는다. 규칙을 읽지 못해도 같다. 브랜치를 보호한 저장소에서는 그 설정을 읽을 관리자 권한이 필요하다. 머지 방식이 squash 나 rebase 인 저장소도 묶음 PR 만은 머지 커밋으로 머지한다.
 
 ### 묶음 기록
 
@@ -162,7 +163,7 @@ PR 3 을 시작하기 전에 코디네이터가 버려도 되는 개인 비공�
 고칠 파일:
 
 - PR 1
-  - `core/batch.ts`, `lib/queue/batch-store.ts` 와 스키마, `lib/state-folders.ts`, `docs/data-schema.md`
+  - `core/batch.ts`, `core/batches.schema.ts`, `lib/queue/batch-store.ts`, `lib/queue/batch-rules.ts`, `lib/state-folders.ts`, `docs/data-schema.md`
   - `core/config-keys.ts`, `core/queue-settings.ts`, `core/merge-readiness.ts`, `lib/pr/merge-readiness.ts`
   - `queue/batch-check.ts`, `lib/commands.ts`, `lib/help/queue.ts`, `lib/github/gh-port.ts`
 - PR 2

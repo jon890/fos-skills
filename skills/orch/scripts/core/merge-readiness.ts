@@ -172,7 +172,15 @@ export type ReadinessAsk = {
   reviewCapAck?: string
   // 코디네이터가 확인하고 넘기기로 한 로컬 변경. state 가 지금 로컬 상태와 같을 때만 넘긴다. 루프의 물음(auto)에는 쓰지 않는다
   allowLocal?: readonly LocalAllowance[]
+  // 여러 PR 을 한 번의 CI 로 머지하는 묶음에 든 PR(구성 PR)로 묻는다. head 는 맡긴 HEAD 다. 없으면 이 칸이 생기기 전과 같은 판단이다.
+  //   - Draft 는 HEAD 가 맡긴 HEAD 와 같을 때만 넘긴다
+  //   - 체크는 실패만 막는다. 없거나 건너뛰었거나 도는 중이면 넘긴다. 그 CI 는 묶음 PR 에서 돈다
+  //   - 앞 독립 검증을 이어 쓰지 않는다
+  // 묶음 PR 은 이 칸 대신 BATCH_PR_ASK 로 묻는다
+  batchMember?: { head: string }
 }
+// 묶음 PR 에 묻는 범위. 나머지 조건은 구성 PR 에서 본다. 체크 규칙은 지금 큐와 같아 건너뛴 필수 체크도 그대로 막는다
+export const BATCH_PR_ASK: ReadinessAsk = { scope: "full", only: ["ci", "conflict"] }
 export type LocalAllowance = { state: string; reason: string }
 
 export type Judged = { reasons: Reason[]; need: FactName[]; notes: string[]; summary: string; basis: string | null }
@@ -339,6 +347,8 @@ function requiredOf(ctx: Ctx): { required: string[]; skippedFails: string[] } {
 // 통과한 검증의 커밋 판정에 필요한 값. 이어 쓰는 통과일 때만 CI 와 라벨을 더 읽는다. 라벨을 정하지 않은 저장소는 라벨을 읽지 않는다
 function carryNeeds(ctx: Ctx): FactName[] {
   return chain(ctx, ["verificationCommit"], () => {
+    // 묶음의 구성 PR 에는 이어 쓰지 않으므로 이어 쓸지 정할 값도 읽지 않는다
+    if (ctx.ask.batchMember) return []
     const commit = value(ctx, "verificationCommit")
     if (typeof commit !== "object" || commit === null) return []
     const labels: FactName[] = ctx.policy.carryOver?.labels.length ? ["labels"] : []
@@ -437,6 +447,19 @@ export function carriedNote(note: string): string | null {
   return note.startsWith(`${CARRIED}: `) ? note.slice(CARRIED.length + 2) : null
 }
 
+// 이 HEAD 가 스스로 CI 를 이미 통과했는가. 묶어도 CI 를 아낄 수 없는 PR 을 가리는 데 쓴다.
+// 필수 체크, 규칙, 허용 목록은 ci 조건과 같다. Draft 는 체크가 없거나 하나라도 건너뛰었으면 통과로 보지 않는다. Ready 로 바꾸면 CI 가 다시 돈다.
+// 체크를 읽지 않았거나 읽지 못했으면 false 다
+export function ciPassed(snapshot: ReadinessSnapshot, policy: ReadinessPolicy): boolean {
+  const ctx: Ctx = { pr: snapshot.pr, facts: snapshot.facts, policy, ask: { scope: "full" } }
+  const rows = value(ctx, "checks")
+  if (!rows) return false
+  if (ctx.pr.draft && (rows.length === 0 || rows.some((row) => row.conclusion === "SKIPPED"))) return false
+  const { required, skippedFails } = requiredOf(ctx)
+  const allowFail = [...allowedFailures(policy.allowFail, required), ...quotaChecks(ctx)]
+  return judgeChecks(rows, { allowNoChecks: policy.allowNoChecks, required, allowFail, skippedFails }).state === "passed"
+}
+
 // 이어 쓰는 통과를 막는 CI. 겹친 파일의 다른 줄이 주는 영향은 CI 만 확인하므로, 실패를 허용한 체크와 체크 없는 HEAD 를 인정하지 않는다.
 // 아직 돌거나 막는 실패가 있거나 필수 체크가 나타나지 않았으면 null 이다. 그 이유는 ci 조건이 낸다
 function carriedCi(ctx: Ctx, rows: Facts["checks"]): string | null {
@@ -461,7 +484,7 @@ export const CONDITIONS: readonly Condition[] = [
     output: 1,
     needs: () => [],
     judge(ctx) {
-      return ctx.pr.draft ? { reasons: [reason(this, "draft", "draft PR 이다. Ready 로 바꾸기 전에는 머지하지 않는다", "draft", "draft")] } : {}
+      return ctx.pr.draft && ctx.ask.batchMember?.head !== ctx.pr.head ? { reasons: [reason(this, "draft", "draft PR 이다. Ready 로 바꾸기 전에는 머지하지 않는다", "draft", "draft")] } : {}
     },
   },
   {
@@ -482,6 +505,11 @@ export const CONDITIONS: readonly Condition[] = [
       // 규칙이 더한 필수 체크는 기존 필수 체크와 같게 판정하고 SKIPPED 도 막는다. 필수 체크는 허용 목록에 있어도 실패를 허용하지 않는다
       const { required, skippedFails } = requiredOf(ctx)
       const allowFail = [...allowedFailures(ctx.policy.allowFail, required), ...quota]
+      if (ctx.ask.batchMember && fact.ok) {
+        const { failed, checks } = judgeChecks(fact.value, { allowNoChecks: true, required: [], allowFail })
+        const text = failedChecksText(failed.length, checks, allowFail, ctx.pr.number)
+        return { reasons: failed.length > 0 ? [reason(this, "ci-failed", text, "ci", "CI failed")] : [], notes: quotaNotes(quota), summary: [`fails=${failed.length}`] }
+      }
       const checks = fact.ok ? judgeChecks(fact.value, { allowNoChecks: ctx.policy.allowNoChecks, required, allowFail, skippedFails }) : null
       const reasons: Reason[] = []
       const failed = checks?.failed.length
@@ -529,6 +557,7 @@ export const CONDITIONS: readonly Condition[] = [
       if (typeof commit.value === "string") return again(commit.value)
       const why = carriedText(commit.value)
       const first = commit.value.needsBase ? `. ${MERGE_BASE_FIRST}` : ""
+      if (ctx.ask.batchMember) return again(`${why}. 묶을 PR 에는 앞 독립 검증을 이어 쓰지 않는다${first}`)
       const { checks, labels } = ctx.facts
       if (labels && !labels.ok) return hold("verification-lookup", `독립 검증을 이어 쓸지 정할 라벨을 읽지 못했다: ${labels.error}`)
       const marked = (value(ctx, "labels") ?? []).filter((label) => ctx.policy.carryOver?.labels.includes(label.toLowerCase()))

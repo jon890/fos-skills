@@ -19,12 +19,12 @@ import type { Connection, ReviewPageRequest } from '../../scripts/lib/github/rev
 
 export type MemoryMethod =
   | 'repos.requiredChecks' | 'repos.currentUser' | 'repos.permission' | 'repos.info'
-  | 'repos.behindBy' | 'repos.rest' | 'repos.urlAsync'
+  | 'repos.behindBy' | 'repos.rest' | 'repos.urlAsync' | 'repos.createBranch' | 'repos.deleteBatchBranch'
   | 'pulls.byHeads' | 'pulls.closedByHeads' | 'pulls.byNumbers' | 'pulls.replyRows' | 'pulls.titlesAsync'
   | 'pulls.view' | 'pulls.files' | 'pulls.texts' | 'pulls.reviews' | 'pulls.unresolvedThreads' | 'pulls.updateBranch'
-  | 'pulls.viewJson' | 'pulls.list' | 'pulls.merge' | 'pulls.editBase' | 'pulls.setDraft' | 'pulls.comment' | 'pulls.create' | 'pulls.edit'
+  | 'pulls.viewJson' | 'pulls.list' | 'pulls.merge' | 'pulls.editBase' | 'pulls.setDraft' | 'pulls.comment' | 'pulls.create' | 'pulls.edit' | 'pulls.close'
   | 'checks.rollup' | 'checks.headRuns' | 'checks.run' | 'checks.job' | 'checks.runJobs' | 'checks.commitStatuses'
-  | 'checks.checkRun' | 'checks.jobLog' | 'checks.reviewRuns' | 'checks.rerunFailed' | 'checks.rateLimitReset' | 'checks.rateLimitHeaders'
+  | 'checks.checkRun' | 'checks.jobLog' | 'checks.reviewRuns' | 'checks.rerunFailed' | 'checks.cancelRun' | 'checks.rateLimitReset' | 'checks.rateLimitHeaders'
   | 'repos.permissionText'
   | 'issues.view' | 'issues.byCreator' | 'issues.create' | 'issues.editBody' | 'issues.comments' | 'issues.comment'
   | 'issues.editComment' | 'issues.assign' | 'issues.close' | 'issues.file'
@@ -102,8 +102,10 @@ export type MemoryState = {
   repoFacts: Record<string, unknown>
   // "<owner/repo>:<브랜치>:<경로>" 마다 파일 글
   contents: Record<string, string>
-  // pulls.create 가 새 PR 의 headRefOid 로 쓸 브랜치별 커밋
+  // pulls.create 가 새 PR 의 headRefOid 로 쓸 브랜치별 커밋. repos.createBranch 가 더하고 repos.deleteBatchBranch 가 지운다
   heads: Record<string, string>
+  // 취소한 Actions 실행
+  cancelled: string[]
 }
 
 export function emptyMemoryState(): MemoryState {
@@ -111,7 +113,7 @@ export function emptyMemoryState(): MemoryState {
     requiredChecks: {}, user: null, permissions: {}, repo: {}, prs: {}, threads: {}, files: {}, texts: {}, reviews: {},
     headRuns: {}, runs: {}, jobs: {}, runJobs: {}, commitStatuses: {}, checkRuns: {}, jobLogs: {}, reviewRuns: {},
     rateLimits: null, rateLimitHeaders: {}, updated: [], reruns: [], behind: {}, mergeStdout: '', merges: [], edits: [], comments: [], replies: {}, rest: {},
-    issues: {}, nextId: 100, repoFacts: {}, contents: {}, heads: {},
+    issues: {}, nextId: 100, repoFacts: {}, contents: {}, heads: {}, cancelled: [],
   }
 }
 
@@ -252,6 +254,17 @@ export class MemoryGitHub implements GitHub {
       () => this.state.permissions[login] ?? null),
     rest: (host, endpoint, read, paginate) => this.answer('repos.rest', [host, endpoint, read, paginate], ghArgv.rest(host, endpoint, read, paginate), host,
       () => this.state.rest[endpoint]),
+    // 같은 이름이 있으면 GitHub 처럼 실패다
+    createBranch: (ref, branch, sha, read) => this.answer('repos.createBranch', [ref, branch, sha, read], ghArgv.createBranch(ref, branch, sha, read), ref.host, () => {
+      if (this.state.heads[branch] !== undefined) return undefined
+      this.state.heads[branch] = sha
+      return '{}\n'
+    }),
+    deleteBatchBranch: (ref, branch, read) => this.answer('repos.deleteBatchBranch', [ref, branch, read], ghArgv.deleteBatchBranch(ref, branch, read), ref.host, () => {
+      if (this.state.heads[branch] === undefined) return undefined
+      delete this.state.heads[branch]
+      return ''
+    }),
     urlAsync: async (cwd) => {
       this.calls.push({ method: 'repos.urlAsync', args: [cwd] })
       return typeof this.state.repo.url === 'string' ? this.state.repo.url : null
@@ -389,8 +402,14 @@ export class MemoryGitHub implements GitHub {
     create: (ref, pr, read) => this.answer('pulls.create', [ref, pr, read], ghArgv.createPr(ref, pr, read), ref.host, () => {
       const n = Math.max(0, ...Object.keys(this.state.prs).map(Number).filter(Number.isFinite)) + 1
       const url = `https://${ref.host}/${ref.slug}/pull/${n}`
-      this.state.prs[String(n)] = { state: 'OPEN', headRefName: pr.head, baseRefName: pr.base, title: pr.title, body: pr.body, url, headRefOid: this.state.heads[pr.head] ?? '', createdAt: new Date().toISOString() }
+      this.state.prs[String(n)] = { state: 'OPEN', headRefName: pr.head, baseRefName: pr.base, title: pr.title, body: pr.body, url, headRefOid: this.state.heads[pr.head] ?? '', createdAt: new Date().toISOString(), ...(pr.labels?.length ? { labels: pr.labels.map((name) => ({ name })) } : {}) }
       return `${url}\n`
+    }),
+    close: (ref, n, read) => this.answer('pulls.close', [ref, n, read], ghArgv.closePr(ref, n, read), ref.host, () => {
+      const pr = this.pr(n)
+      if (!pr) return undefined
+      pr.state = 'CLOSED'
+      return '{}\n'
     }),
     edit: (ref, n, text, read) => this.answer('pulls.edit', [ref, n, text, read], ghArgv.editPr(ref, n, text, read), ref.host, () => {
       const pr = this.pr(n)
@@ -497,6 +516,10 @@ export class MemoryGitHub implements GitHub {
     rerunFailed: (ref, run, read) => this.answer('checks.rerunFailed', [ref, run, read], ghArgv.rerunFailed(ref, run, read), ref.host, () => {
       this.state.reruns.push(String(run))
       return ''
+    }),
+    cancelRun: (ref, run, read) => this.answer('checks.cancelRun', [ref, run, read], ghArgv.cancelRun(ref, run, read), ref.host, () => {
+      this.state.cancelled.push(String(run))
+      return '{}\n'
     }),
     rateLimitReset: (host, read) => this.answer('checks.rateLimitReset', [host, read], ghArgv.rateLimit(host, read), host, () => this.state.rateLimits),
     rateLimitHeaders: (host, resource, read) =>

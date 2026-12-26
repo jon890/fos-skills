@@ -81,6 +81,7 @@ lib 는 조건을 더하거나 빼지 않고 표를 따로 돌지 않는다. 호
 | 머지 큐: 체크를 모두 통과한 뒤 | `full` |
 | 머지 큐: `before-merge` 까지 마친 머지 직전 | `full`, 조건은 `ci`, `migration`, `plan`, `review`, `public`, `verification` 만. 체크는 캐시 없이 읽는다(`fresh`) |
 | 머지 큐: 머지 명령 바로 앞 | `full`, 조건은 `draft`, `verification`, `local` 만 |
+| `orch queue batch-check` | `full`, `batchMember`. PR 마다 한 번 묻는다 |
 | 루프 자동 머지 | `light`, `auto`, 첫 이유에서 멈춤(`stopAtFirst`), `migration` 조건은 뺀다 |
 
 - **`orch queue gate --wait`**: 이미 충돌했으면 기다리지 않고 바로 실패한다. 체크 대기가 실패하면 `ci` 를 빼고 물어 다른 이유도 함께 낸다. 봇 리뷰도 기다린다.
@@ -116,6 +117,15 @@ lib 는 조건을 더하거나 빼지 않고 표를 따로 돌지 않는다. 호
 | `reviewCapAck` | 재리뷰 횟수가 상한에 이르렀고 무거운 지적이 남은 PR 을 넘기는 이유. 이 차단은 9번 `review` 조건이 낸다 |
 | `requireQuotaConfirmation` | 리뷰 계정의 사용 한도로 리뷰가 없을 때, 코디네이터의 확인 댓글을 요구한다. 머지 큐가 준다 |
 | `allowLocal` | 코디네이터가 확인하고 넘기기로 한 로컬 변경 |
+| `batchMember` | 한 번의 CI 로 묶어 머지할 PR 로 묻는다. 맡긴 HEAD 를 담는다. 아래에 달라지는 조건을 적는다 |
+
+`batchMember` 를 주면 세 가지만 달라진다. 주지 않으면 판단이 그대로다([묶음 머지 설계](../batch-merge/design.md)).
+
+- `draft`: HEAD 가 맡긴 HEAD 와 같으면 Draft 도 넘긴다.
+- `ci`: 실패한 체크만 막는다. 없거나 건너뛰었거나 도는 중인 체크는 넘긴다.
+- `verification`: 앞 독립 검증을 이어 쓰지 않는다.
+
+묶음 PR 에는 `BATCH_PR_ASK`(`ci`, `conflict` 만)로 묻는다. 체크 규칙은 다른 PR 과 같다.
 
 답에 드는 것은 아래와 같다.
 
@@ -380,6 +390,7 @@ work-board 는 이 문구를 정규식(`WAIT_TEXTS`)으로 찾아 짧은 말로 
 | `queue.block_skipped_required` | bool, false | true 면 필수 체크가 SKIPPED 로 끝났을 때 막는다(저장소가 보낸 요청 141) |
 | `queue.required_rules` | `{ when: { label?, paths? }, require }` 목록, 없음 | `when` 이 맞으면 `require` 의 체크를 필수로 더한다(요청 141) |
 | `queue.verification_carry_over` | `{ enabled, reverify_paths, reverify_labels? }`, 없음 | 켜면 기준 브랜치가 PR 과 같은 파일을 바꿔도, 정한 조건을 모두 만족할 때 앞 독립 검증의 통과를 이어 쓴다 |
+| `queue.batch` | `{ enabled, risky_paths }`, 없음 | 켜면 여러 PR 을 한 번의 CI 로 묶어 머지할 수 있다. `risky_paths` 를 고친 PR 은 묶지 않는다 |
 
 - **`queue.block_skipped_required`**: 경로에 따라 필수 체크를 건너뛰게 짠 저장소가 갑자기 막히지 않게 기본은 통과다.
 - **`queue.required_rules`**: `label` 은 PR 에 그 라벨이 있다는 뜻이고, `paths` 는 바뀐 파일 가운데 glob 에 맞는 것이 하나라도 있다는 뜻이다. 둘 다 적으면 둘 다 맞아야 한다.

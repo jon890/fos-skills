@@ -88,6 +88,10 @@ export interface GitHub {
     behindBy(ref: RepoRef, base: string, head: string): Got<string>
     // REST 읽기 한 번. endpoint 는 쿼리까지 든 경로다. paginate 면 끝 쪽까지 쪽마다 읽은 배열이다(--paginate --slurp)
     rest(host: string, endpoint: string, read: CallRead, paginate: boolean): Got<unknown>
+    // 원격 브랜치를 sha 에 만든다. sha 는 이미 원격에 있는 커밋이어야 한다. 같은 이름이 있으면 실패다
+    createBranch(ref: RepoRef, branch: string, sha: string, read: { cwd: string }): Got<string>
+    // 묶음의 임시 브랜치를 지운다. `orch/batch/` 로 시작하지 않는 브랜치면 부르지 않고 던진다
+    deleteBatchBranch(ref: RepoRef, branch: string, read: { cwd: string }): Got<string>
     // gh 가 SSH 별칭까지 풀어 준 저장소 주소. 캐시 없이 2.5초 안에 비동기로 읽고, 실패나 JSON 아님은 null 이다(대시보드)
     urlAsync(cwd: string): Promise<string | null>
   }
@@ -108,8 +112,11 @@ export interface GitHub {
     merge(n: number | string, how: { method: string; matchHead: string }): Got<GhText>
     editBase(n: number | string, base: string): Got<string>
     setDraft(ref: RepoRef, n: number | string, draft: boolean, context: { cwd: string }): Got<string>
-    // 새 PR 을 연다(gh pr create). 출력 끝 줄이 PR 주소다. 공개 지식 게시(lib/records/knowledge-public-publish.ts)가 쓴다
-    create(ref: RepoRef, pr: { head: string; base: string; title: string; body: string }, read: { cwd: string }): Got<string>
+    // 새 PR 을 연다(gh pr create). 출력 끝 줄이 PR 주소다. labels 는 저장소에 이미 있는 라벨 이름이다.
+    // 공개 지식 게시(lib/records/knowledge-public-publish.ts)가 쓴다
+    create(ref: RepoRef, pr: { head: string; base: string; title: string; body: string; labels?: readonly string[] }, read: { cwd: string }): Got<string>
+    // 머지하지 않고 닫는다. 브랜치는 그대로 둔다
+    close(ref: RepoRef, n: number, read: { cwd: string }): Got<string>
     // 열린 PR 의 제목과 본문을 고친다(gh pr edit)
     edit(ref: RepoRef, n: number, text: { title: string; body: string }, read: { cwd: string }): Got<string>
     // PR 의 일반 댓글(issues/<n>/comments)을 단다
@@ -160,6 +167,8 @@ export interface GitHub {
     jobLog(ref: RepoRef, job: number | string, read: { cwd: string }): Got<string>
     reviewRuns(ref: RepoRef, query: { workflow: string; status: string; perPage: number; page: number }, read: { cwd: string }): Got<unknown>
     rerunFailed(ref: RepoRef, run: number | string, read: { cwd: string }): Got<string>
+    // 도는 Actions 실행을 취소한다. 이미 끝난 실행이면 409 실패다
+    cancelRun(ref: RepoRef, run: number | string, read: { cwd: string }): Got<string>
     rateLimitReset(host: string, read: { cwd: string }): Got<RateLimits | null>
     // 자원 하나를 실제로 조회해 응답 헤더의 남은 한도를 읽는다. 헤더가 없으면 null 이다
     rateLimitHeaders(host: string, resource: "core" | "graphql", read: { cwd: string }): Got<{ remaining: number; limit: number; reset: number } | null>

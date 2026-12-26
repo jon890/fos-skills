@@ -124,6 +124,16 @@ export const GATE: HelpDoc = {
   exit: "0 GATE-OK 나 이미 머지, 1 GATE-FAIL(이유를 고친 뒤 다시 검사), 2 사용법 오류, 3 GATE-PENDING(같은 명령을 다시)",
 }
 
+export const BATCH_CHECK: HelpDoc = {
+  command: "orch queue batch-check",
+  purpose: `여러 PR 을 한 번의 CI 로 묶어 머지할 수 있는지 미리 본다. 읽기만 한다. queue.batch 를 켠 저장소에서만 쓴다.
+넘긴 순서대로 네 개까지 첫 묶음으로 고르고 PR 마다 결과와 이유를 한 줄씩 낸다.
+  BATCH-OK 첫 묶음, BATCH-NEXT 앞 묶음이 끝난 뒤, BATCH-ALONE 하나뿐이라 묶지 않음, BATCH-REJECT 묶을 수 없음, BATCH-OFF 저장소가 묶기를 막음`,
+  args: "PR... [--repo DIR]",
+  options: [REPO],
+  exit: "0 모두 묶을 수 있음, 1 묶지 못하는 PR 이나 저장소, 2 사용법이나 설정 오류(꺼짐 포함), 3 GitHub 연결 실패나 API 한도(다시 실행)",
+}
+
 export const REVIEW_REQUEST: HelpDoc = {
   command: "orch queue review-request",
   purpose: "믿는 봇의 리뷰를 지금 HEAD 에 다시 요청한다. 상한(queue.auto_review.max_rounds)이면 요청하지 않는다.",
