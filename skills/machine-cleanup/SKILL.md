@@ -7,7 +7,7 @@ description: |
   worker PR 의 머지 뒤 워크트리, 브랜치 정리는 `orch` 가 맡는다. 이 스킬은 orch 가 띄운 워크트리를 지우지 않는다.
   하네스 지침(CLAUDE.md, 스킬 문서) 정리는 `harness-cleanup` 이 맡는다.
 metadata:
-  version: "0.12.0"
+  version: "0.13.0"
 ---
 
 # machine-cleanup
