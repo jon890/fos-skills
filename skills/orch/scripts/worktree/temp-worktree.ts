@@ -64,8 +64,8 @@ function parseUntil(value: string): TempUntil {
 
 // 모든 워크트리가 함께 쓰는 참조의 자리
 const SHARED = ["refs/heads/", "refs/remotes/", "refs/tags/"]
-// 줄이지 않은 해시(SHA-1 과 SHA-256 저장소). git 은 이 길이를 늘 해시로 읽는다
-const FULL_HASH = /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/i
+// 줄이지 않은 해시. git 은 이 길이를 참조보다 먼저 해시로 읽는다. GitHub 가 받지 않는 SHA-256 저장소의 64자리는 이름으로 본다
+const FULL_HASH = /^[0-9a-f]{40}$/i
 // 워크트리마다 다른 커밋을 가리키는 이름. 같은 이름의 브랜치가 있어도 전체 이름으로 줘야 그 브랜치로 본다
 const PER_WORKTREE = /^(?:(?:[a-z]+_)*head$|(?:bisect|worktree|rewritten)\/)/i
 

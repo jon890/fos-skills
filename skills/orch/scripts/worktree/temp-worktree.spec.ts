@@ -181,7 +181,9 @@ describe("orch worktree temp-add 가 만들지 않는 경우", () => {
     world.git(["update-ref", "refs/remotes/origin/HEAD", first])
     for (const branch of ["main-old/x", "build-v1-3-g0123abc", "work_head"]) world.git(["branch", branch, first])
     const last = world.commit()
+    world.git(["update-ref", `refs/tags/${first}`, last])
     const names: [string, string][] = [
+      [first, first],
       ["main", last],
       ["refs/heads/main", last],
       ["heads/main", last],
@@ -208,11 +210,13 @@ describe("orch worktree temp-add 가 만들지 않는 경우", () => {
 
   test("겹친 이름은 거절하고 전체 이름을 받는다", async () => {
     const first = world.git(["rev-parse", "HEAD"])
-    for (const ref of ["refs/tags/v1", "refs/stash", "refs/remotes/upstream/HEAD"]) world.git(["update-ref", ref, first])
+    const digest = "0a".repeat(32)
+    for (const ref of ["refs/tags/v1", "refs/stash", "refs/remotes/upstream/HEAD", `refs/tags/${digest}`]) world.git(["update-ref", ref, first])
     const last = world.commit()
     for (const [name, other] of [
       ["v1", "refs/tags/v1"],
       ["stash", "refs/stash"],
+      [digest, `refs/tags/${digest}`],
       ["upstream", "refs/remotes/upstream/HEAD"],
     ]) {
       world.git(["branch", name, last])

@@ -271,6 +271,8 @@ export class MemoryGit {
     }
     if (peeled === "HEAD") return this.headSha(repo, tree)
     if (peeled === "FETCH_HEAD") return tree?.fetchHead
+    // 40자리 해시는 같은 이름의 참조보다 먼저다(실제 git 과 같다)
+    if (/^[0-9a-f]{40}$/.test(peeled) && repo.objects.has(peeled)) return peeled
     const ref = this.findRef(repo, peeled)
     if (ref) return this.refSha(repo, ref)
     if (/^[0-9a-f]{4,40}$/.test(peeled)) {
