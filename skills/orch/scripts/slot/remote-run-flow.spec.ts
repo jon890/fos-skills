@@ -343,6 +343,16 @@ describe("원격 실행 결과", () => {
     assert.equal(busy.started.local(), undefined)
   })
 
+  test("맥이 바빠 원격으로 보낸 동안에는 맥 대기열에 등록을 남기지 않아 뒤 검사를 막지 않는다", async () => {
+    setConfig({ remote: { ...REMOTE, when: "busy" } })
+    const run = launch(["--", "./check.sh"], { HEAVY_SLOT_DIR: "", ORCH_CAPACITY_FORCE: "cpu" }, { remote: () => "hold" })
+    await until(() => run.sent.length === 1, "원격 검사 시작")
+    const left = existsSync(join(tmp, "machine", "heavy-slot", `${process.pid}.json`))
+    run.release({ kind: "result", code: 0 })
+    assert.equal((await run.done).code, 0)
+    assert.equal(left, false)
+  })
+
   test("로컬 Java 가 없어도 맥이 바쁘면 원격 Gradle 을 실행한다", async () => {
     setConfig({ remote: { ...REMOTE, commands: ["gradlew"], when: "busy" } })
     writeFileSync(join(repo, "gradlew"), "#!/bin/sh\npwd\n", { mode: 0o755 })
@@ -352,6 +362,15 @@ describe("원격 실행 결과", () => {
       got.started.sent.map((s) => s.argv),
       [["./gradlew", "test"]],
     )
+  })
+
+  test("로컬 Java 가 없고 when 이 busy 인데 맥이 열려 있거나 자리 수가 고정된 대기열이면, 원격에 보내지 않고 Java 오류로 끝난다", async () => {
+    setConfig({ remote: { ...REMOTE, commands: ["gradlew"], when: "busy" } })
+    writeFileSync(join(repo, "gradlew"), "#!/bin/sh\n", { mode: 0o755 })
+    for (const extra of [{ HEAVY_SLOT_DIR: "", ORCH_CAPACITY_FORCE: "open" }, { ORCH_CAPACITY_FORCE: "cpu" }]) {
+      const got = await slot(["--", "./gradlew", "test"], { ...extra, JAVA_HOME: join(tmp, "missing-jdk") }, { java: 127 })
+      assert.deepEqual([got.code, got.started.sent], [127, []], got.stderr)
+    }
   })
 
   test("원격 Gradle 에 연결하지 못하면 로컬 Java 를 확인하고 대기 없이 끝낸다", async () => {
@@ -625,6 +644,26 @@ describe("원격이 메모리 부족으로 거절한 검사", () => {
     assert.equal(existsSync(join(tmp, "slots", "queue.lock")) || entry(join(tmp, "slots")), false)
   })
 
+  test("맥에 Java 가 없는 검사는 다시 거절돼도 맥 대기열에 등록을 남기지 않아 뒤 검사를 막지 않는다", async () => {
+    setConfig({ remote: { ...REMOTE, commands: ["gradlew"] } })
+    writeFileSync(join(repo, "gradlew"), "#!/bin/sh\n", { mode: 0o755 })
+    const run = launch(["--", "./gradlew", "test"], { JAVA_HOME: join(tmp, "missing-jdk") }, { remote: answers(REFUSED, REFUSED, "hold"), java: 127, deps: FAST })
+    const done = await during(run, async () => {
+      await until(() => run.sent.length === 3, "둘째 재시도", 2_000)
+      assert.equal(entry(join(tmp, "slots")), false)
+      run.release(PASSED)
+    })
+    assert.equal(done.code, 0, done.stderr)
+  })
+
+  test("맥에 Java 가 없고 when 이 busy 여도 맥이 닫혀 있는 동안은 원격에 다시 보낸다", async () => {
+    setConfig({ remote: { ...REMOTE, commands: ["gradlew"], when: "busy" } })
+    writeFileSync(join(repo, "gradlew"), "#!/bin/sh\n", { mode: 0o755 })
+    const got = await slot(["--", "./gradlew", "test"], { ...MACHINE, ORCH_CAPACITY_FORCE: "cpu", JAVA_HOME: join(tmp, "missing-jdk") }, { remote: answers(REFUSED, PASSED), java: 127, deps: FAST })
+    assert.equal(got.code, 0, got.stderr)
+    assert.equal(got.started.sent.length, 2)
+  })
+
   test("맥에 Java 가 없고 원격이 계속 거절하면 대기 한도 뒤에 Java 오류로 끝난다", async () => {
     setConfig({ remote: { ...REMOTE, commands: ["gradlew"] } })
     writeFileSync(join(repo, "gradlew"), "#!/bin/sh\n", { mode: 0o755 })
@@ -681,6 +720,8 @@ describe("원격이 메모리 부족으로 거절한 검사", () => {
       })
       assert.equal(done.code, 143, done.stderr)
       assert.equal(run.local(), undefined)
+      const last = run.spawned.at(-1)
+      assert.deepEqual(run.kills, sends === 1 ? [] : [`SIGTERM ${last?.pid}`], "이미 끝난 ssh 의 pid 에는 신호를 보내지 않는다")
       assert.deepEqual([entry(join(tmp, "slots")), entry(hostQueue())], [false, false])
       rmSync(join(hostQueue(), "retry.state"), { force: true })
     }
@@ -722,6 +763,26 @@ describe("호스트별 자리와 보내기 직전 확인", () => {
     )
   })
 
+  for (const [name, body] of [
+    ["remote 절을 지우면", {}],
+    ["remote.commands 에서 이 명령을 빼면", { remote: { ...REMOTE, commands: ["other"] } }],
+    ["heavy.local_only 에 이 명령을 넣으면", { remote: REMOTE, heavy: { local_only: ["check"] } }],
+    ["설정을 틀리게 고치면", { remote: { host: "-oProxyCommand=evil", commands: ["check"] } }],
+  ] as const)
+    test(`원격 차례를 기다리는 사이 ${name} 보내지 않고 맥에서 돈다`, async () => {
+      setConfig({ remote: { ...REMOTE, slots: 1 } })
+      const holder = new Queue(join(tmp, "machine", "remote-slot", "fake-homeserver.example"), 1, { pid: 900_999_102, alive: () => true, mode: "remote", lock: mem.lock })
+      await holder.register(false)
+      assert.equal(await holder.claim(), true)
+      const run = launch(["--", "./check.sh"])
+      await until(() => /차례를 기다린다/.test(run.stderr()), "원격 차례 기다리기")
+      setConfig(body)
+      await holder.cleanup()
+      assert.equal((await run.done).code, 0, run.stderr())
+      assert.deepEqual(run.sent, [])
+      assert.notEqual(run.local(), undefined)
+    })
+
   test("옵션이 섞인 셸 호출도 처음과 같은 방법으로 다시 판정해, 설정이 그대로면 원격으로 보낸다", async () => {
     setConfig({ remote: { host: "homeserver", commands: ["^\\./check\\.sh"] }, heavy: { require_slot: ["check"] } })
     const got = await slot(["--", "bash", "-euo", "pipefail", "-c", "./check.sh"])
@@ -745,10 +806,29 @@ describe("호스트별 자리와 보내기 직전 확인", () => {
     assert.equal(done.code, 143, done.stderr)
     const ssh = run.spawned.find((call) => guardedCommand(call)[0] === "ssh") as Spawned
     assert.deepEqual(run.kills, [`SIGTERM ${ssh.pid}`])
+    await until(() => run.kills.length > 1, "KILL", 1_000)
+    assert.equal(run.kills[1], `SIGKILL ${ssh.pid}`, "ssh 가 먼저 끝나도 남은 그룹을 유예 뒤 끈다")
     assert.deepEqual(
       records().map((row) => [row.result, row.reason]),
       [["stopped", "신호 SIGTERM"]],
     )
+    assert.equal(run.local(), undefined)
+  })
+
+  test("ssh 를 띄우는 사이에 신호가 오면 뜨자마자 그 그룹을 끈다", async () => {
+    setConfig({ remote: REMOTE })
+    const kids = children(() => "hold")
+    const runRemote: SlotDeps["runRemote"] = (_worktree, _remote, _argv, _dir, onSpawn) => {
+      run.signal("SIGTERM")
+      const ssh = kids.spawn("ssh", [], {})
+      onSpawn(ssh)
+      return new Promise((resolve) => ssh.once("exit", () => resolve(judge(128, true, null))))
+    }
+    const run: Started = launch(["--", "./check.sh"], {}, { deps: { runRemote, killGroup: kids.killGroup } })
+    const stop = setTimeout(() => kids.spawned[0]?.child.finish(1), 1_000)
+    assert.equal((await run.done).code, 143)
+    clearTimeout(stop)
+    assert.deepEqual(kids.sent, [`SIGTERM ${kids.spawned[0].pid}`])
     assert.equal(run.local(), undefined)
   })
 
