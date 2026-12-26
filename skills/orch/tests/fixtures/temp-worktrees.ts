@@ -1,0 +1,66 @@
+// 정리 테스트의 임시 워크트리. 세계(fx)는 fixtures/cleanup-sweep.ts 가 소유한다.
+import { rmSync, writeFileSync } from "node:fs"
+import { join } from "node:path"
+import { GRACE_MS, loadEntries, saveEntries } from "../../scripts/lib/cleanup/orphan-record.ts"
+import { writeMarker, writeTempRecord } from "../../scripts/lib/cleanup/temp-records.ts"
+import type { TempRecord } from "../../scripts/lib/cleanup/temp-worktrees.schema.ts"
+import { stateFile } from "../../scripts/lib/state-layout.ts"
+import { fx, git, inWorld } from "./cleanup-sweep.ts"
+
+// push 한 적 없는 커밋이 든 PR 을 물으면 GitHub 가 422 를 낸다
+export function answerNotPushed(): void {
+  fx.ghFailOn = ["/pulls?per_page"]
+  fx.ghFailText = "gh: No commit found for SHA (HTTP 422)\n"
+}
+
+// 명령 없이 만든 임시 워크트리
+export function plainTemp(path = join(fx.wts, "temp-a"), ref = "origin/main"): string {
+  git("-C", fx.repo, "worktree", "add", "-q", "--detach", path, ref)
+  return path
+}
+
+// 이미 있는 워크트리에 temp-add 가 남기는 표식과 기록을 둔다. 이름은 a 하나다
+export function recordTemp(path: string, until: TempRecord["until"] = { pr: 7 }, over: Partial<TempRecord> = {}): string {
+  const sha = git("-C", path, "rev-parse", "HEAD")
+  inWorld(() => {
+    writeMarker(path, "m-a")
+    writeTempRecord(fx.repo, { name: "a", path, sha, on_remote: true, at: new Date().toISOString(), session: null, run: "run_maker", reason: "합쳐 보기", until, marker: "m-a", ...over })
+  })
+  return path
+}
+
+export function breakTempRecord(): void {
+  inWorld(() => stateFile(fx.repo, "temp-worktrees", "a.json").write((at) => writeFileSync(at, "{")))
+}
+
+export function dropTempRecordFile(): void {
+  inWorld(() => stateFile(fx.repo, "temp-worktrees", "a.json").write((at) => rmSync(at)))
+}
+
+// 그 워크트리의 HEAD reflog 가 git gc 로 비워진 상태
+export function emptyReflog(path: string): void {
+  const run = fx.git.run.bind(fx.git)
+  fx.git.run = (args, call) => (args.includes("reflog") && (args.includes(path) || call?.cwd === path) ? { code: 0, stdout: "", stderr: "", timedOut: false } : run(args, call))
+}
+
+// 워크트리에서 커밋 하나를 만든다. push 하지 않는다
+export function commitIn(path: string, file = "mine.txt"): string {
+  writeFileSync(join(path, file), file)
+  git("-C", path, "add", "-A")
+  git("-C", path, "commit", "-q", "-m", file)
+  return git("-C", path, "rev-parse", "HEAD")
+}
+
+// 임시 워크트리를 처음 본 때와 마지막으로 쓴 때를 하루 앞으로 당긴다. checked 면 마지막으로 확인한 때도 당긴다
+export function ageTemps(checked = false): void {
+  const past = new Date(Date.now() - GRACE_MS - 1000).toISOString()
+  inWorld(() => {
+    const all = loadEntries(fx.repo)
+    for (const entry of Object.values(all)) {
+      if (!entry.temp) continue
+      Object.assign(entry.temp, { unowned_since: past, ...(entry.temp.used_at && { used_at: past }) })
+      if (checked && entry.checked_at) entry.checked_at = past
+    }
+    saveEntries(fx.repo, all)
+  })
+}

@@ -4,7 +4,7 @@ import { isObject } from "../../core/json.ts"
 export const STORED = {
   path: "store/workers/temp-worktrees/<이름>.json",
   summary: "`orch worktree temp-add` 로 만든 임시 워크트리를 누가 무엇에 쓰려고 어느 커밋으로 만들었고 언제 끝나는지 적는다.",
-  cleanup: "아직 지우지 않는다. 워크트리 폴더와 git 등록이 모두 없으면 같은 이름으로 다시 만들 때 덮어쓴다.",
+  cleanup: "워크트리가 사라지면 정리가 지운다. `orch cleanup discard` 로 버릴 때도 함께 지운다. 깨진 기록은 같은 이름으로 다시 만들 때 덮어쓴다.",
 }
 
 // 끝나는 조건. 이 저장소의 PR 하나나 worker 에게 맡긴 dispatch 하나다
@@ -13,7 +13,7 @@ export type TempUntil = { pr: number } | { dispatch: string }
 export type TempRecord = {
   // 만들 때 준 이름에서 앞의 `temp-` 하나를 뺀 것. 파일 이름이 되므로 [A-Za-z0-9._-] 로만 쓰고 `.` 으로 시작하지 않는다
   name: string
-  // 만들 때의 워크트리 실경로. `<주 checkout>/worktrees/<주 checkout 폴더 이름>/temp-<이름>` 이다. 저장소를 옮기면 옛 경로가 남으므로 기록은 이름과 marker 로 찾는다
+  // 만들 때의 워크트리 실경로. `<주 checkout>/worktrees/<주 checkout 폴더 이름>/temp-<이름>` 이다. 저장소를 옮기면 정리가 새 경로로 고치기 전까지 옛 경로가 남으므로 기록은 이름과 marker 로 찾는다
   path: string
   // 처음 꺼낸 커밋의 해시
   sha: string

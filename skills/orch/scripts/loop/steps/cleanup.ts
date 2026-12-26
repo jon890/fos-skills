@@ -1,6 +1,7 @@
 // 정리(틱 4): Run 마다 cleanup-sweep --repo <repo> --kill-holders [--remote-branches] --apply [--run <run>] [--specs-dir <그 Run 의 dir>].
 //     --remote-branches 와 --orphans 는 저장소 공유 일이라 주 Run 의 차례에서만 준다.
 //     --orphans 뒤에는 기록을 읽어 주인 없이 남은 것을 ORPHAN-KEPT 로 알린다(lib/cleanup/orphan-notice.ts).
+//     남긴 임시 워크트리는 TEMP-WORKTREE-KEPT 로 저장소마다 하루 한 번 알린다(같은 파일).
 //     정리 출력의 `FINISH-MISSING #<PR> <글>` 줄(cleanup/steps/worktrees.ts 의 「마무리 빠짐」)은 그 Run 에 Orca 메시지로 FINISH-MISSING(pr 그 PR,
 //     text `<글>. 마무리를 뒤늦게 돌리려면 orch queue finish <PR> --repo <repo> [--run <Run>]`)으로 옮긴다.
 //     다른 Run 의 워크트리면 담당 Run 을 모른다고 알리고 명령에서 --run 을 뺀다. 같은 PR 은
@@ -25,7 +26,7 @@ import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs"
 import { join } from "node:path"
 import { tmpdir } from "node:os"
 import { pruneFixDrafts } from "../../lib/board/fix-hold.ts"
-import { sendOrphanNotice } from "../../lib/cleanup/orphan-notice.ts"
+import { sendOrphanNotice, sendTempNotice } from "../../lib/cleanup/orphan-notice.ts"
 import { clearSweepFailures, readSweepFailures } from "../../lib/cleanup/sweep-failures.ts"
 import { orchWord, scriptPath } from "../../lib/commands.ts"
 import { stateFile } from "../../lib/state-layout.ts"
@@ -186,6 +187,7 @@ export async function sweepRuns(ctx: StepContext, state: StepState): Promise<Ste
         relayFinishMissing(ctx.repo, done.stdout, run)
         relayApprovalExpired(ctx.repo, done.stdout)
         if (i === 0) await sendOrphanNotice(ctx.repo, run).catch((e) => log(`orch-loop: 주인 없는 워크트리를 알리지 못했다: ${oneLine(e)}`))
+        if (i === 0) await sendTempNotice(ctx.repo, run).catch((e) => log(`orch-loop: 남긴 임시 워크트리를 알리지 못했다: ${oneLine(e)}`))
         const sleptKey = run ? `cleanup-slept@${run}` : "cleanup-slept"
         const why = sweepReasons(done, readSweepFailures(cacheDir))
         const limited = why.limited === null ? null : { why: why.limited, startedAt: wallStart }

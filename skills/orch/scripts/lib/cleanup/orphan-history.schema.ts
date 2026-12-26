@@ -13,8 +13,9 @@ export type OrphanHistory = {
   event: "owner" | "changed" | "discarded"
   // 대상. 워크트리의 실경로나 `branch:<이름>`
   key: string
+  // 임시 워크트리면 빈 글이다
   branch: string
-  // 브랜치 끝 커밋의 전체 해시
+  // 브랜치 끝 커밋의 전체 해시. 임시 워크트리면 HEAD 다
   tip: string
   // 판정 이유를 쉼표로 이은 글. discarded 인데 브랜치를 지우지 않았으면 "브랜치 남김" 이 붙는다
   reason: string

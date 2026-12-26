@@ -210,6 +210,7 @@
 //     남김 표시(orch cleanup keep)한 워크트리는 내지 않는다
 // 주인 없이 남은 것 판정:
 //     루프가 적은 orphans.json(lib/cleanup/orphan-record.ts)에서 남은 작업이 24시간 넘게 있는 것과 지울 예정인 것을 ORPHAN-KEPT 로 낸다.
+//     임시 워크트리(브랜치 없는 워크트리)는 사용 중이거나 확인하지 못해 남긴 것도 낸다. TEMP-WORKTREE-KEPT 로 알리는 것과 같은 목록이다(lib/cleanup/orphan-notice.ts 의 tempKept).
 //     남김 표시한 경로와 KEPT-LOST 로 낸 경로는 뺀다. 경고라 종료 코드를 바꾸지 않는다.
 //     폴더가 사라진 워크트리는 `branch:` 로 적힌 것만 낸다(다른 저장소의 루프가 prune 하지 않고 적은 것). 등록이 남아 discard 가 거절하므로 그 등록을 지우는 명령을 앞에 붙인다.
 //     경로로 적힌 것은 다음 판정이 고쳐 적으므로 뺀다
@@ -327,7 +328,9 @@ import type { Config } from "../lib/config.ts"
 import { fire, unknownHandlers } from "../lib/coordinator/events.ts"
 import { isFile, real, realPath } from "../lib/fs.ts"
 import { peekFollowups } from "../lib/advance/followups.ts"
+import { tempKept } from "../lib/cleanup/orphan-notice.ts"
 import { GRACE_MS, loadEntries } from "../lib/cleanup/orphan-record.ts"
+import type { Entry } from "../lib/cleanup/orphans.schema.ts"
 import { merged } from "../cleanup/steps/prs.ts"
 import { lockedWorktrees, worktrees } from "../cleanup/steps/shared.ts"
 import { defaultBase, git as repoGit, mainCheckout } from "../lib/git.ts"
@@ -1443,6 +1446,17 @@ function heldLost(runId: string | null, repo: string, now: number, marked: (path
   return lines
 }
 
+// 임시 워크트리 하나의 줄. 유예가 끝나지 않은 것은 부르는 쪽이 뺀다
+function tempLines(repo: string, path: string, entry: Entry): string[] {
+  const made = entry.temp!.reason ? `임시 워크트리(${entry.temp!.reason})` : "임시 워크트리"
+  const state = entry.verdict === "delete" ? "지워도 되는 상태라 지울 예정이다" : entry.reasons.join(", ")
+  return [
+    `ORPHAN-KEPT ${path} ${entry.temp!.unowned_since}`,
+    `  고칠 명령: ${orchWord()} cleanup discard ${shQuote(path)} --repo ${shQuote(repo)}`,
+    `  안내: ${made}. ${state}. 위 명령은 사라질 것만 보인다. 남기려면 ${orchWord()} cleanup keep ${shQuote(path)} --reason <이유>${repoOption(repo)}`,
+  ]
+}
+
 // 머리 주석의 「주인 없이 남은 것 판정」. skip 은 남김 표시했거나 KEPT-LOST 로 이미 낸 경로다
 function orphanLines(repo: string, now: number, skip: (path: string) => boolean): string[] {
   const lines: string[] = []
@@ -1458,16 +1472,21 @@ function orphanLines(repo: string, now: number, skip: (path: string) => boolean)
     return [...lines, `ORPHAN-KEPT 확인 불가: ${(e as Error).message.split("\n")[0]}`]
   }
   for (const [key, entry] of Object.entries(entries)) {
+    if (entry.temp) {
+      if (entry.path && !skip(entry.path) && existsSync(entry.path) && (tempKept(entry, now) || entry.would_delete_at)) lines.push(...tempLines(repo, entry.path, entry))
+      continue
+    }
     const vanished = entry.path != null && !existsSync(entry.path)
     if (entry.path && (skip(entry.path) || (vanished && !key.startsWith("branch:")))) continue
     const waited = entry.verdict === "notify" && entry.first_seen !== undefined && now - Date.parse(entry.first_seen) > GRACE_MS
-    if (!waited && !entry.would_delete_at) continue
+    // 임시 워크트리에서 브랜치를 꺼냈는데 생성 기록이 깨졌으면 기다려도 풀리지 않는다. 알림 대상이 아니라 여기서만 보인다
+    if (!waited && !entry.would_delete_at && !entry.stuck?.length) continue
     const path = vanished ? null : entry.path
     const name = path ?? entry.branch ?? key.replace(/^branch:/, "")
     const unregister = vanished ? `git -C ${shQuote(repo)} worktree remove ${shQuote(entry.path!)} && ` : ""
     const moved = vanished ? `. 워크트리 폴더 ${entry.path} 가 없다. 저장소를 옮겼으면 위 명령 대신 git worktree repair 로 되살린다` : ""
     lines.push(
-      `ORPHAN-KEPT ${path ?? key} ${entry.first_seen}`,
+      `ORPHAN-KEPT ${path ?? key} ${entry.first_seen ?? "처음 본 때 모름"}`,
       `  고칠 명령: ${unregister}${orchWord()} cleanup discard ${shQuote(name)} --repo ${shQuote(repo)}`,
       `  안내: ${entry.verdict === "delete" ? "지워도 되는 상태라 지울 예정이다" : entry.reasons.join(", ")}. 위 명령은 사라질 것만 보인다${moved}${path ? `. 남기려면 ${orchWord()} cleanup keep ${shQuote(path)} --reason <이유>${repoOption(repo)}` : ""}`,
     )

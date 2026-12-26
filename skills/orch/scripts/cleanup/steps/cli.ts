@@ -58,7 +58,7 @@ import { renderHelp, usageError } from "../../lib/help/format.ts"
 import { nextAction, splitNext, withNext, type NextRule } from "../../lib/help/next.ts"
 
 // 남기거나 실패한 줄에만 할 일을 붙인다
-const NEEDS_NEXT = /^\s*(?:KEPT |FAILED |건너뜀|남김|거부:|옛 검증 워크트리|.*(?:남긴다|실패))/
+const NEEDS_NEXT = /^\s*(?:KEPT |FAILED |건너뜀|남김|거부:|.*(?:남긴다|실패))/
 
 // git status 를 읽지 못한 문장은 CLEANUP_NEXT 보다 먼저 맞춘다.
 // 「커밋 안 된 변경」은 커밋하거나 버리라고 하고, 「읽지 못」은 Orca 와 GitHub 조회를 확인하라고 한다.

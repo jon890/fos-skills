@@ -32,7 +32,7 @@ export const SWEEP: HelpDoc = {
     ["--close-own-taken-over", "--run 필요. 넘겨받은 내 worker 터미널을 모두 닫는다. 먼저 확인받는다"],
     ["--remove-kept", "다시 안 띄울 끊긴 worker 의 워크트리"],
     ["--remote-branches", "로컬 브랜치 없는 내 PR 의 원격도 지운다"],
-    ["--orphans", "주인 없는 것을 기록한다"],
+    ["--orphans", "주인 없는 것과 임시 워크트리를 판정해 기록한다"],
     ["--agent-glob", "효과 없음. 옛 명령을 위해 받기만 한다"],
     ["--trash", "휴지통(기본 ~/.Trash/orch-cleanup-<날짜>)"],
     ["--wait", "프로세스가 빠지기를 기다리는 초(기본 5)"],
@@ -45,7 +45,7 @@ export const SWEEP: HelpDoc = {
 export const WORKTREE: HelpDoc = {
   command: "orch cleanup worktree",
   purpose:
-    "끝난 워크트리 하나를 지운다. 커밋 안 된 변경, 원격에 없는 커밋, 진행 중인 rebase, git am, merge, 안쪽 워크트리가 있으면 거부한다. 지우기 전에 원격을 받고, 못 받으면 거부한다. 원격 브랜치는 두고 간다. orca worktree rm 을 이미 썼으면 폴더가 사라진 뒤 git worktree prune 을 부른다.",
+    "끝난 워크트리 하나를 지운다. 커밋 안 된 변경, 원격에 없는 커밋, 진행 중인 rebase, git am, merge, bisect, 안쪽 워크트리가 있으면 거부한다. 지우기 전에 원격을 받고, 못 받으면 거부한다. 원격 브랜치는 두고 간다. orca worktree rm 을 이미 썼으면 폴더가 사라진 뒤 git worktree prune 을 부른다.",
   args: "<워크트리> [--delete-branch] [--merged-head SHA] [--fetched REF]... [--wait SEC] [--not-main 이유]",
   options: [
     ["--delete-branch", "열린 PR 이 없으면 로컬 브랜치도 지운다"],
@@ -67,7 +67,8 @@ export const KEEP: HelpDoc = {
 
 export const DISCARD: HelpDoc = {
   command: "orch cleanup discard",
-  purpose: "남은 작업이 있는 워크트리나 브랜치를 버린다. 사라질 것을 먼저 보이고 --confirm 을 줄 때만 지운다. stash 는 남긴다.",
+  purpose:
+    "남은 작업이 있는 워크트리(브랜치 없는 임시 워크트리도)나 브랜치를 버린다. 사라질 것을 먼저 보이고 --confirm 을 줄 때만 지운다. stash 는 남긴다. 임시 워크트리는 만들 때 준 PR 이나 dispatch 가 끝나기 전에는 거부한다.",
   args: "<워크트리|브랜치> [--confirm 지문] [--repo DIR] [--base BR] [--not-main 이유]",
   options: [["--confirm", "미리 보기가 낸 지문. 그 뒤 바뀌었으면 거부한다"], ["--repo", "주 checkout(기본: 대상이나 작업 폴더)"], ["--base", "기준 브랜치(기본 origin/HEAD)"], NOT_MAIN],
   exit: "0 미리 보였거나 지웠다, 1 거부했거나 못 지웠다, 2 사용법 오류",
@@ -112,7 +113,7 @@ export const CLEANUP_NEXT: NextRule[] = [
   [/(?:^|\s)(?:FAILED terminal:|.*닫기 실패)/, "`orca terminal close --terminal <터미널>` 로 닫는다"],
   [/FAILED dispatch:|release 실패/, "`orca orchestration worker-release --dispatch <id>` 를 부른다"],
   [/원격 브랜치 삭제 실패|FAILED remote:/, "`git push origin --delete refs/heads/<브랜치>` 로 지운다"],
-  [/옛 검증 워크트리/, "쓰는 곳이 없는지 확인하고 `git worktree remove <경로>` 로 지운다"],
+  [/브랜치가 없다\(detached\)|임시 워크트리/, "쓰지 않으면 `orch cleanup discard <경로>` 로 사라질 것을 보고 버린다. 그대로 두면 상주 루프가 하루 뒤부터 알린다"],
   [/워크트리 자리에 남은 폴더다/, "내용을 확인하고 필요 없으면 직접 지운다"],
   // lib/cleanup/docker.ts 가 내는 문구만 맞춘다. 짧은 출력에서는 `KEPT docker <이유>`, `KEPT docker:<대상> <이유>` 다.
   // worker 목록이나 설정 파일을 읽지 못해 Docker 정리를 건너뛴 줄은 Docker 가 까닭이 아니라 맞지 않게 둔다

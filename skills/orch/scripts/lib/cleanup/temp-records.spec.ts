@@ -77,10 +77,16 @@ describe("임시 워크트리 표식", () => {
       writeMarker(path, "m-a")
       assert.equal(readFileSync(join(world.git(["rev-parse", "--absolute-git-dir"], path), MARKER_FILE), "utf8"), "m-a\n")
       assert.deepEqual(tempRecordAt(world.repo, path), record("a"))
+      const problem = () => {
+        const found = tempRecordAt(world.repo, path)
+        assert.ok(found !== "none" && "why" in found, JSON.stringify(found))
+        return found
+      }
       breakRecord("a")
-      assert.equal(tempRecordAt(world.repo, path), "unknown")
+      assert.equal(problem().stuck, true)
+      assert.match(problem().why, /a\.json/, "버릴 파일을 알 수 있어야 한다")
       dropTempRecord(world.repo, "a")
-      assert.equal(tempRecordAt(world.repo, path), "unknown")
+      assert.equal(problem().stuck, true)
       assert.throws(() => writeMarker(path, "m-b"), /EEXIST/)
     }))
 

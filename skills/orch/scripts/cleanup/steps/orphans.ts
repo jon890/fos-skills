@@ -1,8 +1,10 @@
 // 주인 없이 남은 워크트리와 브랜치를 판정해 기록한다(--orphans). 아무것도 지우거나 닫지 않는다.
+// 임시 워크트리(브랜치 없는 워크트리)도 여기서 판정한다. 지울 예정으로 적기만 하고 지우지 않는다.
 // --apply 가 없으면 기록을 쓰지 않고 판정만 낸다. 알림은 상주 루프가 기록을 읽어 보낸다(lib/cleanup/orphan-notice.ts).
 // 루프가 꺼진 다른 저장소(--other-repo)에서는 알릴 루프가 없으므로 이 단계가 판정 뒤에 알림까지 보낸다.
 
 import { appendHistory, loadEntries, saveEntries, updateEntries, withOrphanLock, type Judged } from "../../lib/cleanup/orphan-record.ts"
+import { busyNow, keptWhy } from "../../lib/cleanup/orphan-judge.ts"
 import { sendOtherRepoNotice } from "../../lib/cleanup/orphan-notice.ts"
 import { loopPresent, OTHER_REPO_CYCLE_MS } from "../../lib/cleanup/orphan-repos.ts"
 import { readKeys } from "../../core/config-zone.ts"
@@ -14,8 +16,15 @@ import { collectOrphans, type Target } from "./orphan-collect.ts"
 const LABEL = { delete: "지울 대상", notify: "알림 대상", keep: "남김" } as const
 
 export function judged(target: Target): Judged {
-  const { key, verdict, fingerprint, path, branch, tip, ahead, dirtyCount, lastCommitAt, keptIgnored, lost } = target
-  return { key, verdict, fingerprint, path, branch, tip, ahead, dirty: dirtyCount, lastCommitAt, kept: keptIgnored, lost }
+  const { key, verdict, fingerprint, path, branch, tip, ahead, dirtyCount, lastCommitAt, keptIgnored, lost, temp, stuck, checks } = target
+  const made = temp?.record
+  const facts = { key, verdict, fingerprint, path, branch, tip, ahead, dirty: dirtyCount, lastCommitAt, kept: keptIgnored, lost, stuck }
+  return {
+    ...facts,
+    ...(temp && {
+      temp: { run: made?.run ?? null, reason: made?.reason ?? null, left: temp.left, rest: temp.rest.length, why: keptWhy(checks, verdict), finished: temp.finished, busy: busyNow(checks) },
+    }),
+  }
 }
 
 // 다른 저장소는 30분에 한 번 본다(loop/steps/orphan-repos.ts). 틀린 slow_sec 은 루프처럼 거절해 던진다
@@ -33,7 +42,7 @@ export async function cleanupOrphans(ctx: StepContext, _state: StepState): Promi
     if (present) return log(`주인 없음 건너뜀: ${present}`)
     const base = args.otherRepo ? defaultBase(repo) : args.base
     if (base === null) return log("주인 없음 건너뜀: origin/HEAD 를 읽지 못해 기준 브랜치를 모른다")
-    const collected = await collectOrphans({ repo, base, allWorkers: args.allWorkers, missingAsBranch: args.otherRepo })
+    const collected = await collectOrphans({ repo, base, allWorkers: args.allWorkers, missingAsBranch: args.otherRepo, skipVerify: args.otherRepo })
     if (!collected.ok) return log(`주인 없음 건너뜀: ${collected.reason}`)
     const targets = collected.targets
     const update = updateEntries(loadEntries(repo), targets.map(judged), Date.now(), cycleMs(repo, args.otherRepo))

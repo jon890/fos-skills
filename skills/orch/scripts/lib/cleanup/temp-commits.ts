@@ -95,14 +95,14 @@ export const LEFT_MAX = 10
 
 // 워크트리를 지우면 되찾을 수 없는 커밋. HEAD 와 HEAD 가 거쳐 간 커밋(reflog)에서 찾는다
 //   left   확인된 커밋. 최근 것부터이고 LEFT_MAX 개까지다
-//   more   더 있을 수 있다
+//   rest   원격에 있는지 확인하지 못했거나 LEFT_MAX 를 넘어 확인하지 않은 커밋. 버리기 전에 사람에게 보인다
 //   unsure 확인하지 못한 이유. left 가 있어도 있을 수 있다
 //   stuck  reflog 가 비어 거쳐 간 커밋을 알 길이 없다. 기다려도 풀리지 않는다
 //   last   reflog 의 마지막 줄. 읽지 못했으면 빈 글이다. 다른 커밋으로 옮겼다 돌아온 것을 알아보는 데 쓴다
-export type LocalCommits = { left: string[]; more: boolean; unsure: string | null; stuck: boolean; last: string }
+export type LocalCommits = { left: string[]; rest: string[]; unsure: string | null; stuck: boolean; last: string }
 
 // HEAD 가 거쳐 간 커밋. 겹치는 것은 뺀다
-function visited(path: string): Omit<LocalCommits, "left" | "more"> & { shas: string[] } {
+function visited(path: string): Omit<LocalCommits, "left" | "rest"> & { shas: string[] } {
   const head = git(path, ["rev-parse", "--verify", "HEAD^{commit}"])
   const log = git(path, ["reflog", "show", "--format=%H %gd", "--date=unix", "HEAD"])
   const now = head.code === 0 ? head.stdout.trim() : ""
@@ -115,6 +115,11 @@ function visited(path: string): Omit<LocalCommits, "left" | "more"> & { shas: st
   // 마지막 줄이 지금 HEAD 가 아니면 옮긴 기록이 빠져 있다
   if (shas[0] !== now) return { shas: all, last, stuck: true, unsure: "HEAD 를 옮긴 기록(reflog)이 비었거나 빠져 거쳐 간 커밋을 모른다" }
   return { shas: all, last, stuck: false, unsure: null }
+}
+
+// 지금 reflog 의 마지막 줄(LocalCommits 의 last). GitHub 에 묻는 동안 HEAD 가 움직였는지 보는 데 쓴다
+export function lastMove(path: string): string {
+  return visited(path).last
 }
 
 // 두 부모를 다시 합쳐 병합 커밋과 같은지. 다르면 손으로 고친 내용이 들어 있다
@@ -131,10 +136,10 @@ function sameMerge(repo: string, sha: string, [ours, theirs]: string[]): { same:
 // 다만 그것을 부모로 삼은 병합에서는 원격에 있는 부모로 치지 않는다. 부모가 사라지면 그 병합을 다시 만들 수 없다
 export function localCommits(repo: string, path: string, checkedOut: string | null): LocalCommits {
   const { shas, ...seen } = visited(path)
-  const done = (left: string[], more: boolean, unsure: string | null): LocalCommits => ({ ...seen, left, more, unsure: unsure ?? seen.unsure, stuck: seen.stuck && unsure === null })
-  if (!shas.length) return done([], false, null)
+  const done = (left: string[], rest: string[], unsure: string | null): LocalCommits => ({ ...seen, left, rest, unsure: unsure ?? seen.unsure, stuck: seen.stuck && unsure === null })
+  if (!shas.length) return done([], [], null)
   const listed = git(repo, ["rev-list", "--topo-order", "--reverse", "--parents", ...shas, "--not", `--glob=${REMOTE_HEADS}*`])
-  if (listed.code !== 0) return done([], false, `거쳐 간 커밋의 이력을 읽지 못했다: ${gitError(listed)}`)
+  if (listed.code !== 0) return done([], [], `거쳐 간 커밋의 이력을 읽지 못했다: ${gitError(listed)}`)
 
   // 받은 브랜치에 없는 커밋과 그 부모. 부모가 먼저 온다
   const parents = new Map(
@@ -166,18 +171,20 @@ export function localCommits(repo: string, path: string, checkedOut: string | nu
   }
 
   // 최근 것부터 물으면 PR 하나를 통째로 꺼낸 워크트리는 한 번만 묻는다. 부모가 둘이 아닌 것은 PR 에 없으면 바로 남은 커밋이다
+  const order = [...parents.keys()].reverse()
   const left: string[] = []
-  let more = false
-  for (const sha of [...parents.keys()].reverse()) {
+  for (const sha of order) {
     if (dropped.has(sha) || inPull.has(sha)) continue
     if (left.length === LEFT_MAX) {
-      more = true
-      break
+      return done(
+        left,
+        order.filter((other) => !dropped.has(other) && !inPull.has(other) && !left.includes(other)),
+        null,
+      )
     }
     ask(sha)
     if (absent.has(sha) && parents.get(sha)!.length !== 2) left.push(sha)
   }
-  if (more) return done(left, true, null)
 
   const again = new Set<string>()
   const merges: string[] = []
@@ -204,7 +211,7 @@ export function localCommits(repo: string, path: string, checkedOut: string | nu
     if (why === undefined) merges.push(sha)
     else unsure ??= why
   }
-  const order = [...parents.keys()].reverse()
   const all = order.filter((sha) => left.includes(sha) || merges.includes(sha))
-  return done(all.slice(0, LEFT_MAX), all.length > LEFT_MAX, unsure)
+  const missing = order.filter((sha) => missed.has(sha) && !dropped.has(sha) && !inPull.has(sha))
+  return done(all.slice(0, LEFT_MAX), [...all.slice(LEFT_MAX), ...missing], unsure)
 }

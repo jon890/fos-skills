@@ -93,3 +93,63 @@ describe("주인 없는 대상의 기록", () => {
     assert.deepEqual(updateEntries(old, [], START + 2 * MINUTE).entries, {})
   })
 })
+
+describe("임시 워크트리의 기록", () => {
+  const facts = { run: null, reason: null, left: [], rest: 0, why: null, finished: false, busy: false }
+  const temp = (kind: Verdict["kind"] = "delete", over: Partial<typeof facts> = {}, unknown = false, more: Partial<Judged> = {}) =>
+    target(kind, { branch: "", temp: { ...facts, ...over }, ...more }, unknown)
+  const iso = (ms: number) => new Date(ms).toISOString()
+
+  test("마지막으로 쓴 때부터 하루가 지나야 지울 예정이고, 생성 기록의 조건이 끝났으면 바로다", () => {
+    const early = run({}, START, START + GRACE_MS - 30 * MINUTE, temp())
+    assert.equal(early["/w/a"].would_delete_at, undefined)
+    assert.ok(run(early, START + GRACE_MS, START + GRACE_MS, temp())["/w/a"].would_delete_at)
+    assert.ok(updateEntries({}, [temp("delete", { finished: true })], START).entries["/w/a"].would_delete_at)
+  })
+
+  test("옛 버전의 루프가 ORPHAN-KEPT 로 알리지 않게 처음 본 시각을 브랜치 워크트리의 칸에 적지 않는다", () => {
+    const entry = updateEntries({}, [temp("notify")], START).entries["/w/a"]
+    assert.equal(entry.first_seen, undefined)
+    assert.deepEqual([entry.temp?.used_at, entry.temp?.unowned_since], [iso(START), iso(START)])
+  })
+
+  test("사용 중인 것을 봤으면 다른 조건이 모름이어도 쓴 때를 고치고, 처음 본 때는 되돌리지 않는다", () => {
+    const old = run({}, START, START + MINUTE, temp())
+    const now = START + GRACE_MS
+    const busy = updateEntries(old, [temp("keep", { busy: true }, true)], now).entries["/w/a"]
+    assert.deepEqual([busy.temp?.used_at, busy.temp?.unowned_since], [iso(now), iso(START)])
+    const unsure = updateEntries(old, [temp("keep", {}, true)], now).entries["/w/a"]
+    assert.equal(unsure.temp?.used_at, iso(START))
+  })
+
+  test("처음부터 모름이면 처음 본 때만 적고, 확인되면 그때부터 하루를 센다", () => {
+    const first = updateEntries({}, [temp("keep", {}, true)], START).entries
+    assert.deepEqual([first["/w/a"].temp?.unowned_since, first["/w/a"].temp?.used_at, first["/w/a"].checked_at], [iso(START), undefined, undefined])
+    const next = updateEntries(first, [temp()], START + GRACE_MS).entries["/w/a"]
+    assert.deepEqual([next.temp?.unowned_since, next.temp?.used_at, next.would_delete_at], [iso(START), iso(START + GRACE_MS), undefined])
+  })
+
+  test("옛 버전이 적은 브랜치 워크트리의 지울 예정 시각은 임시 워크트리가 함께 있어도 그대로다", () => {
+    const old = run({}, START, START + GRACE_MS)
+    const now = START + GRACE_MS + 30 * MINUTE
+    const { entries, history } = updateEntries(old, [target(), temp("notify", {}, false, { key: "/w/t", path: "/w/t" })], now)
+    assert.deepEqual([entries["/w/a"].would_delete_at, entries["/w/a"].first_seen, history], [iso(START + GRACE_MS), iso(START), []])
+  })
+
+  test("컴퓨터를 껐다 켜면 하루가 지났어도 1시간을 더 지켜본다", () => {
+    const old = updateEntries({}, [temp()], START).entries
+    const back = START + 2 * GRACE_MS
+    const woke = updateEntries(old, [temp()], back).entries
+    assert.equal(woke["/w/a"].would_delete_at, undefined)
+    assert.ok(run(woke, back + 30 * MINUTE, back + STALL_MS, temp())["/w/a"].would_delete_at)
+  })
+
+  test("같은 자리에서 브랜치를 꺼내거나 놓으면 시각을 이어 세지 않는다", () => {
+    const branch = run({}, START, START + GRACE_MS)
+    assert.ok(branch["/w/a"].would_delete_at)
+    const released = updateEntries(branch, [temp()], START + GRACE_MS + MINUTE)
+    assert.equal(released.entries["/w/a"].would_delete_at, undefined)
+    const taken = updateEntries(run({}, START, START + GRACE_MS, temp()), [target()], START + GRACE_MS + MINUTE).entries["/w/a"]
+    assert.deepEqual([taken.would_delete_at, taken.temp, taken.first_seen], [undefined, undefined, iso(START + GRACE_MS + MINUTE)])
+  })
+})

@@ -360,7 +360,7 @@ describe("워크트리를 지우면 되찾을 수 없는 커밋", () => {
     const shas = Array.from({ length: LEFT_MAX + 3 }, (_, i) => commit(`${i}.txt`))
     noPulls(...shas)
     const found = await look()
-    assert.deepEqual([found.left, found.more], [shas.slice(-LEFT_MAX).reverse(), true])
+    assert.deepEqual([found.left, found.rest], [shas.slice(-LEFT_MAX).reverse(), shas.slice(0, -LEFT_MAX).reverse()])
     assert.equal(asked(), LEFT_MAX)
   })
 })

@@ -292,7 +292,7 @@ export const VERIFY_REMOVE: HelpDoc = {
 export const TEMP_ADD: HelpDoc = {
   command: "orch worktree temp-add",
   purpose:
-    "PR 을 합쳐 보거나 검토할 임시 detached 워크트리를 만들고 용도와 끝나는 조건을 기록한다. PR 이 열려 있거나 dispatch 가 살아 있을 때만 만든다. 지우는 명령은 없다. 다 쓰면 git worktree remove 로 지운다.",
+    "PR 을 합쳐 보거나 검토할 임시 detached 워크트리를 만들고 용도와 끝나는 조건을 기록한다. PR 이 열려 있거나 dispatch 가 살아 있을 때만 만든다. 다 쓰면 git worktree remove 로 지운다. 조건이 끝났는데 남아 있으면 정리가 기록하고 하루 뒤부터 알린다.",
   args: "--name <이름> --sha <커밋> --for <PR 번호|dispatch id> --reason <용도> [--repo DIR]",
   options: [
     ["--name", "워크트리 이름"],

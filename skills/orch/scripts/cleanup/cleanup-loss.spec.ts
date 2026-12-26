@@ -5,7 +5,24 @@ import assert from "node:assert/strict"
 import { existsSync, mkdirSync, symlinkSync, writeFileSync } from "node:fs"
 import { basename, dirname, join, relative } from "node:path"
 import { describe } from "node:test"
-import { branches, calls, exists, freshGoneBranch, fx, git, gone, has, inWorld, lacks, remoteBranches, runSweep, save, squashMerge, worktree } from "../../tests/fixtures/cleanup-sweep.ts"
+import {
+  branches,
+  calls,
+  exists,
+  finishedVerify,
+  freshGoneBranch,
+  fx,
+  git,
+  gone,
+  has,
+  inWorld,
+  lacks,
+  remoteBranches,
+  runSweep,
+  save,
+  squashMerge,
+  worktree,
+} from "../../tests/fixtures/cleanup-sweep.ts"
 import { test } from "../../tests/helpers/repo-path-test.ts"
 import { recordLaunch } from "../lib/launch/launched.ts"
 import { withCleanupGitHub } from "../../tests/fixtures/cleanup-github.ts"
@@ -176,16 +193,9 @@ describe("리뷰 워크트리의 커밋", () => {
 })
 
 describe("브랜치 없는 워크트리의 사라질 작업", () => {
-  // 저장소 밖 detached 워크트리와 PR 이 머지된 리뷰 워크트리
+  // 끝난 PR 전 검증 워크트리와 PR 이 머지된 리뷰 워크트리
   const kinds: [string, () => string][] = [
-    [
-      "detached",
-      () => {
-        const path = join(fx.tmp, "outside")
-        git("-C", fx.repo, "worktree", "add", "-q", "--detach", path, "origin/main")
-        return path
-      },
-    ],
+    ["검증", () => finishedVerify(join(fx.tmp, "outside"))],
     [
       "리뷰",
       () => {

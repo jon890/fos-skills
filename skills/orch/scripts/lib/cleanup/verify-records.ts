@@ -24,6 +24,7 @@
 //     dropVerifyRecord   기록을 지운다. 없어도 통과한다
 //     verifyRecords      모든 기록. 읽지 못한 파일은 건너뛴다
 //     verifyRecordAt     그 경로(실경로로 비교)의 기록. 없으면 null
+//     brokenVerifyRecord 그 폴더의 것일 수 있는데 읽지 못하는 기록 파일. 없으면 null
 
 import { existsSync, mkdirSync, rmSync } from "node:fs"
 import { basename, dirname, join } from "node:path"
@@ -92,6 +93,14 @@ export function verifyRecords(repo: string): VerifyRecord[] {
 export function verifyRecordAt(repo: string, path: string): VerifyRecord | null {
   const target = realPath(path)
   return verifyRecords(repo).find((record) => record.path === target) ?? null
+}
+
+// 그 폴더의 것일 수 있는데 읽지 못하는 기록 파일. 없으면 null 이다. `verify-x` 폴더의 기록은 x.json 일 수도 verify-x.json 일 수도 있다
+export function brokenVerifyRecord(repo: string, path: string): string | null {
+  const folder = basename(path)
+  if (!folder.startsWith("verify-")) return null
+  const found = [folder.slice("verify-".length), folder].filter((name) => !verifyName(name)).find((name) => fileOf(repo, name).read(existsSync) && readVerifyRecord(repo, name) === null)
+  return found === undefined ? null : `${fileOf(repo, found)}`
 }
 
 // 검증 워크트리의 지금 HEAD. HEAD 나 그 기록(reflog)을 읽지 못하면 null 이고 부르는 쪽이 남긴다.

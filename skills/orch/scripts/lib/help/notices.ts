@@ -228,6 +228,10 @@ export const NOTICE_NEXT: NextRule[] = [
     /^ORPHAN-KEPT /,
     "본문의 이어 가기 명령으로 이어 간다. 버리는 것은 `orch cleanup discard` 로 사라질 것을 보고 사용자에게 확인받은 뒤에만 `--confirm` 을 붙인다. 남길 것은 `orch cleanup keep <경로> --reason <이유>` 로 표시한다",
   ],
+  [
+    /^TEMP-WORKTREE-KEPT /,
+    "까닭마다 묶인 임시 워크트리를 하나씩 본다. 쓰지 않는 것은 본문의 버리기 명령으로 사라질 것을 보고 사용자에게 확인받은 뒤에만 `--confirm` 을 붙인다. 계속 쓸 것은 남기기 명령으로 표시한다. 그대로 두면 하루 뒤 다시 온다",
+  ],
   [/^LEGACY-NOTICE /, "옛 루프가 전하지 못한 알림이다. 아직 유효한 것만 처리한다"],
   // 기록과 모델
   [/^NIGHT-LOG /, "`orch night morning`"],

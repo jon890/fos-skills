@@ -7,6 +7,11 @@ export const PASS: Check = { state: "pass" }
 export const block = (reason: string): Check => ({ state: "block", reason })
 export const unknown = (reason: string): Check => ({ state: "unknown", reason })
 
+// 같은 조건을 여러 곳에서 봤을 때 하나로 줄인다. 막음이 모름보다 앞서고, 같으면 먼저 준 것이다
+export function worst(...checks: Check[]): Check {
+  return checks.find((check) => check.state === "block") ?? checks.find((check) => check.state === "unknown") ?? PASS
+}
+
 // owner: 주인이 있다. mark: 남김 표시. busy: 사용 중이거나 git 이 지키는 것이 있어 지우지 못한다. work: 남은 작업이 있다
 export const CHECKS = {
   liveWorker: "owner",
@@ -35,6 +40,28 @@ export type Checks = Partial<Record<CheckName, Check>>
 // keep: 사용 중이거나 확인하지 못해 남긴다
 // delete: 모두 통과해 지울 대상이다
 export type Verdict = { kind: "owned" | "marked" | "notify" | "keep" | "delete"; unknown: boolean; reasons: string[] }
+
+// 임시 워크트리를 남긴 까닭. 알림을 이것으로 묶는다
+//   work     남은 작업이 있다
+//   outside  전용 폴더 밖이라 스스로 지우지 않는다
+//   busy     사용 중이 확인됐다
+//   unsure   확인하지 못했다
+export type KeptWhy = "work" | "outside" | "busy" | "unsure"
+
+const blocked = (checks: Checks, kind: string): boolean => (Object.keys(CHECKS) as CheckName[]).some((name) => CHECKS[name] === kind && checks[name]?.state === "block")
+
+// 다른 조건이 모름이어도 사용 중인 것은 확인됐는지
+export function busyNow(checks: Checks): boolean {
+  return blocked(checks, "busy")
+}
+
+// 주인이나 표시가 있거나 지울 대상이면 null 이다
+export function keptWhy(checks: Checks, verdict: Verdict): KeptWhy | null {
+  if (verdict.kind === "notify") return blocked(checks, "work") ? "work" : "outside"
+  if (verdict.kind !== "keep") return null
+  const ownerUnsure = (Object.keys(CHECKS) as CheckName[]).some((name) => (CHECKS[name] === "owner" || CHECKS[name] === "mark") && checks[name]?.state !== "pass")
+  return !ownerUnsure && busyNow(checks) ? "busy" : "unsure"
+}
 
 export function judge(checks: Checks, { outside }: { outside: boolean }): Verdict {
   const rows = (Object.keys(CHECKS) as CheckName[]).map((name) => ({ kind: CHECKS[name], check: checks[name] ?? unknown(`확인하지 않았다(${name})`) }))

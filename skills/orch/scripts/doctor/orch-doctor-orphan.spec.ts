@@ -5,8 +5,9 @@ import { chmodSync, writeFileSync } from "node:fs"
 import { join } from "node:path"
 import { beforeEach, describe } from "node:test"
 import { test } from "../../tests/helpers/repo-path-test.ts"
-import { fx, has, inWorld, lacks, runSweep, squashMerge, worktree } from "../../tests/fixtures/cleanup-sweep.ts"
+import { fx, git, has, inWorld, lacks, runSweep, squashMerge, worktree } from "../../tests/fixtures/cleanup-sweep.ts"
 import { orphanGit } from "../../tests/fixtures/orphan-git.ts"
+import { ageTemps, breakTempRecord, plainTemp, recordTemp } from "../../tests/fixtures/temp-worktrees.ts"
 import { dedicatedFolder } from "../lib/cleanup/orphan-repos.ts"
 import { followupsFile } from "../lib/advance/followups.ts"
 import { GRACE_MS, loadEntries, saveEntries } from "../lib/cleanup/orphan-record.ts"
@@ -110,5 +111,35 @@ describe("doctor 의 ORPHAN-KEPT", () => {
     has(lines(Date.now(), lost), `KEPT-LOST ${path} ctx_lost`)
     world.locks.set(path, "보관")
     lacks(lines(Date.now(), lost), "KEPT-LOST")
+  })
+})
+
+describe("REQ13: doctor 의 임시 워크트리", () => {
+  const judge = () => runSweep(["--orphans", "--apply"])
+
+  test("알림과 같은 목록을 ORPHAN-KEPT 로 내고 버리는 명령을 안내한다", async () => {
+    const path = plainTemp()
+    writeFileSync(join(path, "note.txt"), "x")
+    const clean = plainTemp(join(fx.wts, "temp-clean"))
+    await judge()
+    lacks(lines(), "ORPHAN-KEPT")
+    ageTemps()
+    const text = lines()
+    assert.match(text, new RegExp(`^ORPHAN-KEPT ${path} \\d{4}-`, "m"))
+    has(text, `cleanup discard ${path} --repo ${fx.repo}`)
+    has(text, "커밋 안 된 변경 1개")
+    lacks(text, clean)
+    await judge()
+    has(lines(), `ORPHAN-KEPT ${clean}`)
+    has(lines(), "지울 예정")
+  })
+
+  test("브랜치를 꺼낸 임시 워크트리의 생성 기록이 깨졌으면 기다려도 풀리지 않으므로 그 파일을 알린다", async () => {
+    const path = recordTemp(plainTemp())
+    git("-C", path, "checkout", "-q", "-b", "feat-a")
+    breakTempRecord()
+    await judge()
+    has(lines(), `ORPHAN-KEPT ${path}`)
+    has(lines(), "a.json")
   })
 })
