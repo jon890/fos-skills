@@ -6,12 +6,15 @@
 //     전체 테스트(exported-neutral-wording.spec.ts)와 같다. 목록은 인덱스에서 읽고, 인덱스에 목록 파일이 없는 저장소에서는 보지 않는다.
 //   - TypeScript 는 Oxlint 로, 코드 파일의 형식은 Oxfmt 로 본다. 전역 도구가 지정 버전이 아니거나 없으면 CI 와 같은 `npx -y <도구>@<버전>` 으로 돌린다.
 //     npx 도 없으면 설치 방법을 한 줄로 안내하고 통과한다. Oxfmt 는 스테이징된 내용에 포맷 설정(.oxfmtrc.json)이 있을 때만 본다.
+//   - 빈 줄 규칙은 스테이징된 내용에 설정(.oxlintrc.layout.json)이 있을 때만 Oxlint 를 한 번 더 돌려 본다. 규칙을 가진 플러그인은
+//     커밋하는 워크트리의 node_modules 에서 찾고, 없으면 훅이 있는 체크아웃의 것을 쓴다. 둘 다 없거나 검사를 실행하지 못하면
+//     이유를 알리고 이 검사만 건너뛴다. CI 가 다시 본다.
 //
 // 종료 코드: 0 커밋한다, 1 검사에 걸리거나 스테이징된 내용을 읽지 못해 막는다
 // 설치: node githooks/install.ts
 
 import { spawnSync } from "node:child_process"
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs"
+import { existsSync, mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { basename, dirname, join } from "node:path"
 import { fileURLToPath } from "node:url"
@@ -25,6 +28,9 @@ const OXLINT_VERSION = "1.97.0"
 const OXLINT_CONFIG = fileURLToPath(new URL("../.oxlintrc.json", import.meta.url))
 const OXFMT_VERSION = "0.82.0"
 const OXFMT_CONFIG = ".oxfmtrc.json"
+const LAYOUT_CONFIG = ".oxlintrc.layout.json"
+const LAYOUT_PLUGIN = "node_modules/@stylistic/eslint-plugin/package.json"
+const HOOK_CHECKOUT = fileURLToPath(new URL("..", import.meta.url))
 const REF_CHECKER = "scripts/docs/command-refs.ts"
 // scripts/docs/command-refs.ts 의 VIOLATION 과 같은 값이다
 const REF_VIOLATION = 3
@@ -100,6 +106,53 @@ function runPinned(tool: Tool, runner: Runner, args: string[], cwd: string, run:
   return result.status !== 0
 }
 
+type Diagnostic = { message: string; code?: string; filename: string; labels?: { span: { line: number; column: number } }[] }
+
+// `--format json` 출력의 진단. 플러그인이나 설정을 읽지 못하면 Oxlint 는 JSON 대신 글을 내므로 null 이다
+function diagnostics(stdout: string): Diagnostic[] | null {
+  try {
+    const list = JSON.parse(stdout).diagnostics
+    return Array.isArray(list) ? list : null
+  } catch {
+    return null
+  }
+}
+
+const shellQuote = (path: string): string => (/^[\w./@+-]+$/.test(path) ? path : `'${path.replaceAll("'", "'\\''")}'`)
+
+// 임시 사본(snapshot)에서 빈 줄 규칙을 검사한다. pluginRoots 는 플러그인을 찾을 체크아웃이고 앞의 것이 커밋하는 워크트리다.
+// 규칙 위반에는 규칙 이름(code)이 붙는다. 위반이 있을 때만 막고, 검사를 실행하지 못한 것은 알리고 넘어간다. 반환은 막을지 여부다
+function checkLayout(runner: Runner, files: string[], snapshot: string, pluginRoots: string[], run: typeof spawnSync): boolean {
+  const skip = (reason: string): boolean => {
+    process.stderr.write(`pre-commit: 빈 줄 규칙을 검사하지 못해 건너뛴다. ${reason}\n`)
+    return false
+  }
+  const root = pluginRoots.find((dir) => existsSync(join(dir, LAYOUT_PLUGIN)))
+  if (root === undefined) return skip("플러그인이 없다. npm ci --ignore-scripts 로 설치한다")
+  // Oxlint 는 플러그인을 설정 파일이 있는 폴더부터 찾는다
+  symlinkSync(join(root, "node_modules"), join(snapshot, "node_modules"), "dir")
+  const args = ["--config", LAYOUT_CONFIG, "--format", "json", "--deny-warnings", "--no-error-on-unmatched-pattern", "--", ...files]
+  const result = run(runner.command, [...runner.args, ...args], { cwd: snapshot, encoding: "utf8", maxBuffer: 64 * 1024 * 1024 })
+  if (result.error) return skip(result.error.message)
+  if (result.status === 0) return false
+
+  const found = diagnostics(result.stdout)
+  const broken = [...new Set((found ?? []).filter((one) => one.code).map((one) => one.filename))]
+  if (found === null || broken.length === 0) {
+    const output = found?.length ? found.map((one) => `${one.filename}: ${one.message}`).join("\n") : `${result.stdout}${result.stderr}`
+    return skip(`Oxlint 종료 코드 ${result.status}\n${output.trim()}`)
+  }
+  for (const { filename, labels, message, code } of found) {
+    const at = labels?.[0]?.span
+    process.stderr.write(`${filename}${at ? `:${at.line}:${at.column}` : ""}: ${message}${code ? ` ${code}` : ""}\n`)
+  }
+  // 플러그인이 다른 체크아웃에만 있으면 고치는 명령도 이 워크트리에서 플러그인을 찾지 못한다
+  const install = root === pluginRoots[0] ? "" : "npm ci --ignore-scripts && "
+  const fix = `${install}npx -y oxlint@${OXLINT_VERSION} -c ${LAYOUT_CONFIG} --fix ${broken.map(shellQuote).join(" ")}`
+  process.stderr.write(`빈 줄 규칙에 걸려 커밋하지 않았다. 고쳐 스테이징한 뒤 다시 커밋한다: ${fix}\n`)
+  return true
+}
+
 // 스테이징한 내보내는 스킬 파일의 개인 도구 이름. read 는 스테이징된 내용이고 읽지 못하면 null 이다.
 // 내보내기 목록도 스테이징된 내용으로 읽어 커밋될 목록을 기준으로 본다.
 // 스킬 폴더 밖의 파일만 스테이징했거나 인덱스에 내보내기 목록 파일이 없는 저장소면 보지 않는다
@@ -141,30 +194,32 @@ function checkNeutral(staged: string[], run: typeof spawnSync): number {
   return findings.length > 0 || unreadable.length > 0 ? 1 : 0
 }
 
-function checkSources(files: string[], run: typeof spawnSync): number {
+function checkSources(files: string[], pluginRoots: string[], run: typeof spawnSync): number {
   if (files.length === 0) return 0
-  const typescript = files.filter((file) => file.endsWith(".ts"))
-  const lint = typescript.length ? oxlintRunner(run("oxlint", ["--version"], { encoding: "utf8" })) : null
-  if (lint && "error" in lint) {
-    process.stderr.write(`${lint.error}\n`)
-    return 1
-  }
   // 훅을 공유하는 워크트리에서는 커밋할 브랜치의 설정을 쓴다.
-  const config = run("git", ["ls-files", "-z", "--", OXFMT_CONFIG], { encoding: "utf8" })
+  const config = run("git", ["ls-files", "-z", "--", OXFMT_CONFIG, LAYOUT_CONFIG], { encoding: "utf8" })
   if (config.error || config.status !== 0) {
-    process.stderr.write(`pre-commit: 포맷 설정을 확인하지 못했다. ${config.error?.message ?? config.stderr.trim()}\n`)
+    process.stderr.write(`pre-commit: 포맷과 빈 줄 규칙의 설정을 확인하지 못했다. ${config.error?.message ?? config.stderr.trim()}\n`)
     return 1
   }
-  const format = config.stdout ? oxfmtRunner(run("oxfmt", ["--version"], { encoding: "utf8" })) : null
+  const configs = config.stdout.split("\0").filter(Boolean)
+  const layout = configs.includes(LAYOUT_CONFIG)
+  const typescript = files.filter((file) => file.endsWith(".ts"))
+  const oxlint = typescript.length || layout ? oxlintRunner(run("oxlint", ["--version"], { encoding: "utf8" })) : null
+  if (oxlint && "error" in oxlint) {
+    process.stderr.write(`${oxlint.error}\n`)
+    return 1
+  }
+  const format = configs.includes(OXFMT_CONFIG) ? oxfmtRunner(run("oxfmt", ["--version"], { encoding: "utf8" })) : null
   if (format && "error" in format) {
     process.stderr.write(`${format.error}\n`)
     return 1
   }
-  if (!lint && !format) return 0
+  if (!oxlint && !format) return 0
 
   const snapshot = mkdtempSync(join(tmpdir(), "pre-commit-code-"))
   try {
-    const snapshotFiles = format ? [OXFMT_CONFIG, ...files] : typescript
+    const snapshotFiles = configs.length ? [...configs, ...files] : typescript
     for (const file of snapshotFiles) {
       const blob = run("git", ["show", `:${file}`], { maxBuffer: 64 * 1024 * 1024 })
       if (blob.error || blob.status !== 0) {
@@ -175,16 +230,18 @@ function checkSources(files: string[], run: typeof spawnSync): number {
       mkdirSync(dirname(copy), { recursive: true })
       writeFileSync(copy, blob.stdout)
     }
-    if (lint && runPinned(OXLINT, lint, ["--config", OXLINT_CONFIG, "--deny-warnings", "--", ...typescript], snapshot, run)) return 1
+    if (oxlint && typescript.length && runPinned(OXLINT, oxlint, ["--config", OXLINT_CONFIG, "--deny-warnings", "--", ...typescript], snapshot, run)) return 1
     const paths = files.map((file) => `./${file}`)
     if (format && runPinned(OXFMT, format, ["--config", OXFMT_CONFIG, "--check", "--no-error-on-unmatched-pattern", "--", ...paths], snapshot, run)) return 1
+    if (oxlint && layout && checkLayout(oxlint, files, snapshot, pluginRoots, run)) return 1
     return 0
   } finally {
     rmSync(snapshot, { recursive: true, force: true })
   }
 }
 
-export function main(_argv: string[] = [], run: typeof spawnSync = spawnSync): number {
+// pluginRoots 는 빈 줄 규칙의 플러그인을 찾을 체크아웃이다. git 은 훅을 커밋하는 워크트리의 최상위에서 부른다
+export function main(_argv: string[] = [], run: typeof spawnSync = spawnSync, pluginRoots: string[] = [process.cwd(), HOOK_CHECKOUT]): number {
   // --no-renames 와 -z 를 함께 써서 변경마다 메타데이터와 경로를 하나씩 받는다.
   const staged = run("git", ["diff", "--cached", "--raw", "--no-renames", "--diff-filter=AMT", "-z"], { encoding: "utf8", maxBuffer: 64 * 1024 * 1024 })
   if (staged.error || staged.status !== 0) {
@@ -204,5 +261,5 @@ export function main(_argv: string[] = [], run: typeof spawnSync = spawnSync): n
     files.push(file)
     if (FORMAT_SOURCE.test(file)) sources.push(file)
   }
-  return checkFragments(fragments, run) || checkFragmentRefs(fragments, run) || checkNeutral(files, run) || checkSources(sources, run)
+  return checkFragments(fragments, run) || checkFragmentRefs(fragments, run) || checkNeutral(files, run) || checkSources(sources, pluginRoots, run)
 }
