@@ -4,7 +4,7 @@
 //                    [--options CSV] [--run ID] [--force] [--decision] [--temp-ok] [--expires-at ISO]
 //       worker-ask.ts --check-answer TEXT (--question TEXT | --question-file FILE)
 // --question-file: 질문 본문을 파일에서 읽는다. 긴 결정 블록을 셸 인자로 붙이지 않고 파일 경로로 보내려는 것이다.
-// --question 과 함께 줄 수 없고, 파일이 없거나 비었으면 사용법 오류(2)다. --decision 이면 파일 내용을 아래 규칙으로 검사한다.
+// --question 과 함께 줄 수 없고, 파일이 없거나 비었으면 사용법 오류(2)다. 공백만 있어도 빈 것이고 --question 도 같다. --decision 이면 파일 내용을 아래 규칙으로 검사한다.
 // --from: 없으면 ORCA_TERMINAL_HANDLE 이고, 채웠다고 stderr 에 한 줄 알린다. 둘 다 없으면 사용법 오류(2)다.
 // 질문을 보내면 worker 는 턴을 끝낸다. 답이 오면 Orca 가 worker 를 깨우고, 깬 뒤 orca orchestration check 로 읽는다.
 // --decision: 사용자가 정할 결정 질문이다. 본문이 core/decision-blocks.ts 머리 주석의 형식
@@ -258,6 +258,10 @@ export async function main(argv: string[]): Promise<number> {
       err(`${USAGE}\nworker-ask: --question-file 이 비었다: ${questionFile}`)
       return 2
     }
+  }
+  if (question && !question.trim()) {
+    err(`${USAGE}\nworker-ask: --question 이 비었다`)
+    return 2
   }
   const checked = values["check-answer"]
   if (checked !== undefined) {

@@ -767,6 +767,18 @@ describe("사용법", () => {
     assert.deepEqual(r.calls, [])
   })
 
+  test("공백만 있는 --question 은 빈 파일처럼 orca 를 부르지 않고 2 다", async () => {
+    fake('{"result":{"messageId":"m1"}}', 0)
+    for (const question of ["   ", "\n \t\n", "\u3000"]) {
+      for (const args of [[], ["--expires-at", "2099-01-01T00:00:00Z"], ["--check-answer", "D1=A"]]) {
+        const r = await ask("--from", "term_w", "--question", question, ...args)
+        assert.deepEqual([r.code, r.stdout], [2, ""], JSON.stringify([question, ...args]))
+        assert.match(r.stderr, /--question 이 비었다/)
+        assert.deepEqual(r.calls, [])
+      }
+    }
+  })
+
   test("--from 이 없거나 모르는 옵션이면 2 다", async () => {
     fake('{"result":{"answer":"x"}}', 0)
     assert.equal((await ask("--question", "q")).code, 2)
