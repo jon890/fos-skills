@@ -202,7 +202,8 @@ const RELAUNCHED = /^LAUNCHED \S/m
 // 시작은 성공했지만 확인 시간이 넘은 경우도 자동 재전송하지 않는다. 살아 있는 worker 일 수 있다.
 const STALLED_START = /^STALLED-START \S+ \S+ .+/m
 // send-to-worker 의 5 가운데 Orca 가 보내기를 받아들였지만 영수증이 모자란 두 줄이다. 메시지 id 가 없거나 후속 Task 를 확인하지 못했다(끝난 dispatch 의 --spec).
-// 짧은 출력(FAIL)으로 부르는 곳(lib/distribution/relay.ts, loop/steps/movement.ts)도 있어 이 줄과 아래 SEND_UNREAD 는 두 앞머리를 모두 읽는다
+// 짧은 출력(FAIL)으로 부르는 곳(lib/distribution/relay.ts, loop/steps/movement.ts)도 있어 메시지 id 줄과 아래 SEND_UNREAD 는 긴 출력과 짧은 출력을 모두 읽는다.
+// 후속 Task 줄은 긴 출력만 읽는다. 짧은 출력으로 --spec 을 보내고 이 결과를 읽는 곳은 없다
 // 5 의 나머지(Orca 의 거절, 다른 dispatch 가 이어받음)와 종료 코드로는 가리지 못해 문구로 가린다
 const NO_RECEIPT = /^(?:(?:send-to-worker:|FAIL) 새 메시지 id 를 받지 못해|note: 전송은 성공했지만 후속 Task 영수증을 확인하지 못했다)/m
 // send-to-worker 의 5 가운데 보내기 명령이 깨진 응답을 낸 것이다. 메시지는 이미 갔을 수 있다. 시간 초과와 Orca 가 이미 반영됐을 수 있다고 답한 것은 send-to-worker 가 4 로 알린다.
@@ -439,11 +440,6 @@ export async function resolveConflict(args: {
   return { kind: "record", value: dispatch, action: live ? "notified" : "resumed", worker, reason: null }
 }
 
-// Orca 가 보내기를 받아들였지만 영수증이 모자란 5 인가
-export function noReceipt(sent: { code: number; stdout: string }): boolean {
-  return sent.code === 5 && NO_RECEIPT.test(sent.stdout)
-}
-
 // 보내기가 끝났지만 갔는지 모르는 까닭. 갔거나 가지 않은 것이 분명하면 null 이다. 다시 띄운 표시(LAUNCHED, STALLED-START)는 보지 않는다.
 // 이미 갔을 수 있어 부르는 쪽은 자동으로 다시 보내지 않는다. 시한이 보내기를 시작하기 전에 끝난 것(unsent)은 가지 않은 것이 분명하다.
 // 상주 루프의 최신화, 머지 알림, CI 실패(loop/steps 의 refresh.ts, merged.ts, ci.ts)도 쓴다
@@ -451,7 +447,7 @@ export function lostReason(sent: { code: number; stdout: string; unsent?: true }
   if (sent.code === TIMED_OUT) return sent.unsent ? null : "시간 초과"
   if (sent.code === 4) return "종료 코드 4"
   if (sent.code !== 5) return null
-  if (noReceipt(sent)) return "영수증 확인 실패, 종료 코드 5"
+  if (NO_RECEIPT.test(sent.stdout)) return "영수증 확인 실패, 종료 코드 5"
   return SEND_UNREAD.test(sent.stdout) ? "보내기 응답을 읽지 못함, 종료 코드 5" : null
 }
 

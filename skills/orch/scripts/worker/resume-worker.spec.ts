@@ -85,7 +85,7 @@ else if (has('terminal', 'read')) {
   if (s.twinSettled) { say({ state: 'succeeded', alreadySettled: true }); process.exit(0) }
   s.twins = s.twins.filter((w) => w.dispatchId !== val('--dispatch')); save(); say({})
 } else if (has('task-update')) { if (s.fail.cancel) fail('update failed'); say({}) }
-else if (has('orchestration', 'send')) { if (s.sendEnded) { say({}); process.exit(0) } if (s.fail.send) fail(s.fail.send === 'lost' ? 'the request may already have taken effect' : 'send failed'); say({ message: { id: 'msg_1' } }) }
+else if (has('orchestration', 'send')) { if (s.sendEnded) { say({}); process.exit(0) } if (s.fail.send) fail(s.fail.send === 'lost' ? 'the request may already have taken effect' : 'send failed', s.fail.send === 'lost' ? undefined : 'send_failed'); say({ message: { id: 'msg_1' } }) }
 else if (has('run-current')) say({ run: null })
 else if (has('worker-abandon')) {
   if (s.fail.abandon) fail('abandon failed')

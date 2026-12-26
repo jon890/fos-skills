@@ -22,6 +22,8 @@ const LOST: [string, () => RunResult, boolean?][] = [
   ["시간을 넘겼으면", () => ({ code: 124, stdout: "", stderr: "", timedOut: true })],
   ["받아들여졌지만 메시지 id 가 없으면", () => ok({})],
   ["그사이 끝난 worker 의 터미널에 보낸 답에 메시지 id 와 dispatch 가 없으면", () => ok({}), true],
+  ["연결이 끊긴 일반 오류로 끝났으면", () => ({ code: 1, stdout: "", stderr: "error: socket hang up", timedOut: false })],
+  ["잘린 JSON 을 받았으면", () => ({ code: 0, stdout: '{"ok":true,"result":{"mess', stderr: "", timedOut: false })],
   ["이미 반영됐을 수 있다는 답을 받았으면", () => failed("runtime_unavailable", "the request may already have taken effect")],
 ]
 const ENTRY: Undelivered = { dispatch: "ctx_twin", task: "task_twin", terminal: "term_twin", spec: "/specs/next.md" }
