@@ -828,6 +828,7 @@ test("한 줄 전체가 테스트의 실패를 덮는 꼴이면 한 번 묶었�
   ])
     assert.equal(matching(violations(command), `테스트 실패를 무시하는 명령: ${command} (`).length, 1, command)
   for (const block of ["pnpm lint\npnpm test || echo x", "set -e\npnpm test || echo x"]) assert.equal(matching(violations(block), "무시하는 명령").length, 1, block)
+  assert.equal(matching(violations("set -e\npnpm test\npnpm test:db:down || true"), "무시하는 명령").length, 1)
   assert.match(matching(violations("(pnpm test || true)"), "무시하는 명령")[0], /를 뺀다\)$/)
 })
 
@@ -879,6 +880,8 @@ test("테스트가 실패하면 줄도 실패하거나 테스트가 아닌 명�
     "set -e\npnpm test; true",
     "npx jest --json --outputFile=o.json || echo done\njq -e .success o.json",
     "pnpm test; true\npnpm lint",
+    'set -e\npnpm test\npnpm test:db:down || echo "이미 내려갔다"',
+    "pnpm test\npnpm test:db:down; true",
     "trap 'exit 1' ERR\npnpm test; true",
     "pnpm test || echo retry\npnpm test --retry=2",
     "(pnpm test 2>&1 || true) | grep -q ok",
@@ -903,7 +906,8 @@ test("목록 보기, 컴파일만 하기, 미리 보기는 테스트 실행이 �
   const files = { "web/package.json": JSON.stringify({ scripts: { e2e: "playwright test" } }) }
   assert.equal(matching(violations("cd web && npm run e2e -- --list", SOURCE, TEST, { files }), "검증 절에 테스트 실행 명령이 없다").length, 1)
   assert.deepEqual(violations("npx playwright test --list\nnpx playwright test"), PASSES)
-  for (const command of ["npm publish --dry-run", "make -n deploy", "pnpm lint --help"]) assert.match(violations(command).join("\n"), /완료할 수 없다\)$/m, command)
+  for (const command of ["npm publish --dry-run", "make -n deploy", "pnpm lint --help", "pnpm list vitest", "npm list jest", "dotnet list test"])
+    assert.match(violations(command).join("\n"), /완료할 수 없다\)$/m, command)
 })
 
 test("같은 글자라도 그 실행기에서 다른 뜻인 옵션은 테스트 실행이다", () => {
@@ -950,6 +954,8 @@ test("다른 모듈의 테스트만 뺀 Gradle 명령은 테스트로 센다", (
     assert.deepEqual(violations(command, SOURCE, web), PASSES, command)
   assert.deepEqual(violations("cd backend && ./gradlew build -x :api:test", SOURCE, "backend/web/src/test/ATest.java"), PASSES)
   assert.deepEqual(violations("gradle :web:test -x :api:test", SOURCE, "web/src/test/java/com/acme/api/OrderApiTest.java"), PASSES)
+  // 이름이 `api` 로 끝나는 다른 모듈은 api 모듈이 아니다
+  assert.deepEqual(violations("gradle :web-api:test -x :api:test", SOURCE, "web-api/src/test/ATest.java"), PASSES)
   const removed: [string, string][] = [
     [SOURCE, "수정"],
     [web, "수정"],

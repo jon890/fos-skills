@@ -2047,15 +2047,12 @@ export function checkPhasePrompt(
     const unknown = commands.filter((command) => classify(command, entries, repo) === "unknown")
     if (unknown.length) warnings.push(`${path} — 테스트 실행 여부를 판정하지 못한 명령이다. 테스트를 실행하는지 직접 확인한다: ${unknown[0].join(" ")}`)
     else {
-      // 옵션이나 `list` 를 떼면 테스트가 되는 명령만 안내한다. `npm publish --dry-run` 에서 옵션을 빼라고 하지 않는다
-      const listed = commands.find((command, i) =>
-        testCommand(
-          command.filter((arg) => !arg.startsWith("-") && arg !== "list"),
-          entries,
-          repo,
-          cwds[i],
-        ),
-      )
+      // 옵션이나 목록 보기 하위 명령을 떼면 테스트가 되는 명령만 안내한다. `npm publish --dry-run`, `npm list jest` 에는 안내하지 않는다
+      const listed = commands.find((command, i) => {
+        const lists = LIST_SUBCOMMANDS.get(runnerCall(unwrap(command))[0]) ?? []
+        const bare = command.filter((arg) => !arg.startsWith("-") && !lists.includes(arg))
+        return testCommand(bare, entries, repo, cwds[i])
+      })
       const hint = listed ? `. 테스트를 돌리지 않게 하는 옵션이나 하위 명령을 뺀다: ${listed.join(" ")}` : ""
       out.push(`${path} — 검증 절에 테스트 실행 명령이 없다 (lint/grep/echo 만으로 완료할 수 없다)${hint}`)
     }
@@ -2082,8 +2079,9 @@ export function checkPhasePrompt(
     const lines = logicalLines(body)
     for (const [i, line] of lines.entries()) {
       const [, test, tail] = hiddenFailure(line) ?? []
-      // 블록에 set 이나 trap 이 있으면 `; true` 앞에서 멈출 수 있고, 다음 줄이 있으면 다시 돌리거나 결과를 확인하는 것일 수 있다
-      const hidden = test !== undefined && runs(test) && !(tail.startsWith(";") && /\b(?:set|trap)\b/.test(body)) && !lines.slice(i + 1).some((later) => pyStrip(later))
+      // 블록에 set 이나 trap 이 있으면 `; true` 앞에서 멈출 수 있고, 다음 줄이 있으면 다시 돌리거나 결과를 확인하는 것일 수 있다.
+      // 앞줄에 테스트가 있으면 `pnpm test:db:down || echo 없음` 처럼 뒷정리일 수 있다
+      const hidden = test !== undefined && runs(test) && !(tail.startsWith(";") && /\b(?:set|trap)\b/.test(body)) && !lines.some((other, j) => (j < i ? runs(other) : j > i && pyStrip(other)))
       if (hidden || (pyre(/\|\|\s*(?:true|:|exit\s+0)(?:\s|;|$)/).test(line) && runs(line.split("||")[0])))
         out.push(`${path} — 테스트 실패를 무시하는 명령: ${pyStrip(line)} (테스트가 실패하면 줄도 실패하게 테스트 뒤의 \`|| true\`, \`|| echo\`, \`; true\` 를 뺀다)`)
       const pipes = line.split(/(?<!\|)\|(?!\|)/)
