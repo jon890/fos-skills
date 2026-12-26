@@ -1,5 +1,6 @@
 import assert from "node:assert/strict"
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, writeFileSync } from "node:fs"
+import fs, { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, writeFileSync } from "node:fs"
+import { syncBuiltinESMExports } from "node:module"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { fileURLToPath, pathToFileURL } from "node:url"
@@ -14,8 +15,10 @@ import { apiEndpoint, budgetGh, entryUsable, pollSeconds, queuePollSeconds, read
 import type { BudgetOptions } from "./gh-budget.ts"
 import type { Entry } from "./gh-cache.schema.ts"
 import { gh } from "./gh.ts"
-import { withRun } from "../proc.ts"
+import { machineGhDir, recordMark } from "./gh-rate-limit.ts"
+import { withRun, withRunDeadline } from "../proc.ts"
 import type { RunOptions, RunResult, Runner } from "../proc.ts"
+import { releaseLeftLocks } from "../state-layout.ts"
 
 import { createHash } from "node:crypto"
 
@@ -1023,3 +1026,163 @@ for (const [name, prepare] of [
     assert.equal(existsSync(join(home, ".orch")), usable)
   })
 }
+
+// 조회의 잠금, 캐시, 한도 표시를 임시 폴더에서 본다
+function budgetWorld(t: TestContext) {
+  const repo = tempDir("gh-conditions-", t)
+  const set: Record<string, string | undefined> = {
+    ORCH_DIR: join(repo, ".orch"),
+    ORCH_MACHINE_DIR: join(repo, "machine"),
+    ORCH_GH_CACHE: "1",
+    ORCH_GH_CACHE_TTL_SECONDS: undefined,
+  }
+  const saved = Object.fromEntries(Object.keys(set).map((key) => [key, process.env[key]]))
+  const apply = (values: Record<string, string | undefined>) => {
+    for (const [key, value] of Object.entries(values)) {
+      if (value === undefined) delete process.env[key]
+      else process.env[key] = value
+    }
+  }
+  apply(set)
+  t.after(() => apply(saved))
+  let calls = 0
+  // 실제로 실행하면 실행 번호를, 캐시로 답하면 앞 번호를 stdout 에 준다. during 은 gh 가 도는 도중에 부르고, 준 칸으로 결과를 바꾼다
+  const call = (args: string[], options: BudgetOptions = {}, during?: () => Partial<RunResult> | void) =>
+    budgetGh(args, repo, "same", () => ({ code: 0, stdout: String(++calls), stderr: "", timedOut: false, ...during?.() }), options)
+  return { root: join(repo, ".orch"), lock: join(repo, ".orch/state/gh/lock"), call, count: () => calls }
+}
+
+// 기다리는 대신 시계만 돌린다. 지금까지 기다린 밀리초를 준다
+function fakeWaits(t: TestContext): () => number {
+  let now = Date.now()
+  let waited = 0
+  t.mock.method(Date, "now", () => now)
+  t.mock.method(Atomics, "wait", (_array: Int32Array, _index: number, _value: number, ms: number) => {
+    now += ms
+    waited += ms
+    return "timed-out"
+  })
+  return () => waited
+}
+
+const VIEW = ["pr", "view", "7", "--json", "state"]
+
+test("명령에 남은 시간이 1초면 다른 프로세스의 잠금을 65초 기다리지 않고 그 안에 gh 를 실행한다", (t) => {
+  const { lock, call } = budgetWorld(t)
+  mkdirSync(lock, { recursive: true })
+  writeFileSync(join(lock, "pid"), String(process.pid))
+  const waited = fakeWaits(t)
+  assert.equal(withRunDeadline(performance.now() + 1_000, () => call(VIEW)).stdout, "1")
+  assert.ok(waited() <= 1_025, `${waited()}ms 를 기다렸다`)
+})
+
+test("디스크가 가득 차 잠금을 만들 수 없으면 기다리지 않고 바로 gh 를 실행한다", (t) => {
+  const { lock, call } = budgetWorld(t)
+  const real = fs.mkdirSync as (...args: unknown[]) => unknown
+  let refused = 0
+  const mocked = t.mock.method(fs, "mkdirSync", (...args: unknown[]) => {
+    if (args[0] !== lock) return real(...args)
+    refused++
+    throw Object.assign(new Error("ENOSPC"), { code: "ENOSPC" })
+  })
+  syncBuiltinESMExports()
+  t.after(() => {
+    mocked.mock.restore()
+    syncBuiltinESMExports()
+  })
+  const waited = fakeWaits(t)
+  assert.equal(call(VIEW).stdout, "1")
+  assert.equal(refused, 1)
+  assert.equal(waited(), 0)
+})
+
+test("다른 프로세스가 막 만들어 아직 pid 를 적지 않은 잠금은 죽은 잠금으로 보고 지우지 않는다", (t) => {
+  const { lock, call } = budgetWorld(t)
+  mkdirSync(lock, { recursive: true })
+  writeFileSync(join(lock, "pid"), "")
+  assert.equal(call(VIEW, { lockWaitMs: 0 }).stdout, "1")
+  assert.equal(existsSync(lock), true)
+})
+
+// 다른 프로세스가 상태를 옮기는 중으로 보이게 한다. 옮기는 쪽은 살아 있는 부모 프로세스의 pid 로 흉내 낸다
+function moveState(root: string): void {
+  mkdirSync(join(root, "store-gate/mover.lock"), { recursive: true })
+  writeFileSync(join(root, "store-gate/mover.lock/owner"), `${process.ppid} other`)
+  writeFileSync(join(root, "store-gate/move.json"), "{}")
+}
+const STATE_WAIT_MS = 30_000
+const noPs: Runner = () => ({ code: 1, stdout: "", stderr: "", timedOut: false })
+
+test("상태를 옮기는 중에 시작한 조회는 캐시, 잠금, 기록마다 다시 기다리지 않고 한 번만 기다린 뒤 gh 를 실행한다", (t) => {
+  const { root, call } = budgetWorld(t)
+  moveState(root)
+  const waited = fakeWaits(t)
+  assert.equal(withRun(noPs, () => call(VIEW)).stdout, "1")
+  assert.ok(waited() >= STATE_WAIT_MS && waited() < STATE_WAIT_MS * 1.5, `${waited()}ms 를 기다렸다`)
+})
+
+test("gh 가 도는 사이 상태 옮기기가 시작되면 응답을 적으려고 한 번만 기다리고 잠금을 놓으려고 또 기다리지 않는다", (t) => {
+  const { root, lock, call } = budgetWorld(t)
+  const waited = fakeWaits(t)
+  assert.equal(withRun(noPs, () => call(VIEW, {}, () => moveState(root))).stdout, "1")
+  assert.ok(waited() >= STATE_WAIT_MS && waited() < STATE_WAIT_MS * 1.5, `${waited()}ms 를 기다렸다`)
+  rmSync(join(root, "store-gate/move.json"))
+  releaseLeftLocks()
+  assert.equal(existsSync(lock), false, "옮기기가 끝난 뒤에도 잠금이 남았다")
+})
+
+test("CI 산출물 내려받기는 쓰기로 세지 않아 다른 조회의 캐시를 비우지 않는다", (t) => {
+  const { call } = budgetWorld(t)
+  const shown = call(VIEW).stdout
+  call(["run", "download", "5", "--pattern", "test-times", "--dir", "out"], { passthrough: true })
+  assert.equal(call(VIEW).stdout, shown)
+})
+
+test("캐시 시간 환경 변수에 숫자가 아니거나 음수인 값을 적어도 기본 시간 동안 캐시한다", (t) => {
+  budgetWorld(t)
+  for (const value of ["60s", "-1", "Infinity"]) {
+    process.env.ORCH_GH_CACHE_TTL_SECONDS = value
+    assert.equal(readTtl(VIEW), 60, value)
+  }
+})
+
+test("머지된 PR 조회의 응답이 잘렸거나 PR 목록이 아니면 캐시하지 않는다", (t) => {
+  budgetWorld(t)
+  const history = ["pr", "list", "--state", "merged", "--head", "feature", "--json", "number"]
+  for (const stdout of ['[{"number":1},', '{"number":1}', "[null]"]) {
+    assert.equal(readTtl(history, { code: 0, stdout, stderr: "", timedOut: false }), 0, stdout)
+  }
+})
+
+const LIMIT = { account: "me", machineAccount: "me", host: "github.com", resource: "graphql" }
+
+test("초기화 시각을 모르는 거절을 받아도 그사이 다른 프로세스가 적은 더 늦은 시각까지 기다리라고 알린다", (t) => {
+  const { call } = budgetWorld(t)
+  const now = Date.now()
+  const later = now + 40 * 60_000
+  const refused = call(VIEW, { limit: LIMIT }, () => {
+    recordMark(machineGhDir(), { account: LIMIT.machineAccount, host: LIMIT.host, resource: LIMIT.resource, until: later, at: now }, now)
+    return { code: 1, stdout: "", stderr: "GraphQL: API rate limit already exceeded for user ID 1.\n" }
+  })
+  assert.equal(refused.rateLimitedUntil, later)
+  assert.ok(refused.stderr.startsWith(`RATE-LIMITED ${new Date(later).toISOString()}\n`), refused.stderr)
+})
+
+test("한도 초과 표시가 있어도 한도를 쓰지 않는 남은 한도 조회는 실행하고, 같은 자원의 다른 조회는 막는다", (t) => {
+  const { call, count } = budgetWorld(t)
+  const now = Date.now()
+  const limit = { ...LIMIT, resource: "core" }
+  recordMark(machineGhDir(), { account: limit.machineAccount, host: limit.host, resource: limit.resource, until: now + 60_000, at: now }, now)
+  assert.equal(call(["api", "repos/o/r/pulls/7"], { limit, passthrough: true }).code, 1)
+  assert.equal(count(), 0)
+  assert.equal(call(["api", "--hostname", "github.com", "rate_limit"], { limit, passthrough: true }).code, 0)
+  assert.equal(count(), 1)
+})
+
+test("GraphQL 오류 응답의 종류가 RATE_LIMITED 가 아니어도 글이 한도 초과면 표시를 적어 다음 호출을 막는다", (t) => {
+  const { call, count } = budgetWorld(t)
+  const stdout = JSON.stringify({ errors: [{ type: "RATE_LIMIT", message: "API rate limit already exceeded for user ID 1." }] })
+  assert.notEqual(call(VIEW, { limit: LIMIT }, () => ({ code: 1, stdout })).rateLimitedUntil, undefined)
+  call(VIEW, { limit: LIMIT })
+  assert.equal(count(), 1, "표시가 없어 gh 를 다시 실행했다")
+})
