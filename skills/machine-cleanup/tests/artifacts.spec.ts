@@ -152,6 +152,18 @@ describe("산출물 조사와 삭제", () => {
     assert.ok(!existsSync(build) && existsSync(modules))
   })
 
+  test("--path 로 승인한 경로와 앞부분만 같은 폴더나 그 상위 폴더는 승인한 것으로 보지 않는다", () => {
+    const s = setup()
+    const build = s.file("app/build/a")
+    const sibling = s.file("app/build-tools/node_modules/a")
+    s.survey()
+    assert.equal(s.paths().length, 2)
+    assert.equal(s.remove("--apply", "--path", s.dir).code, 2)
+    assert.ok(existsSync(build) && existsSync(sibling))
+    assert.equal(s.remove("--apply", "--path", join(s.dir, "app/build")).code, 0)
+    assert.ok(!existsSync(build) && existsSync(sibling))
+  })
+
   test("조사 뒤 다른 폴더로 바뀌었거나 더는 무시하지 않으면 남긴다", () => {
     const s = setup()
     s.file("app/build/a")
