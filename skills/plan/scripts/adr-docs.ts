@@ -68,6 +68,10 @@
 //   값의 형식은 references/monorepo.md 「오버레이가 지정하는 경로 값」 이 소유한다. 형식이 틀리면 종료 코드 2 다.
 //   그래서 부르는 쪽은 보통 `check --changed-since REF` 나 `write-index` 만 적는다.
 //
+// 기능 폴더: check 가 같은 오버레이의 「기능 폴더 배치」, 「기능 영역」, 「기능 폴더 제외」를 feature-areas.ts 로 읽는다.
+//   행이 없으면 그 검사는 하지 않는다. 형식이 틀리거나 영역 목록 파일을 읽지 못하면 종료 코드 2 다.
+//   --changed-since 와 --scope 는 다른 위반과 같다. 폴더 위반은 그 아래 파일이 바뀌면 이번 변경이다.
+//
 // 검사 대상: git 이 추적하거나, 추적하지 않았어도 무시하지 않는 .md 파일. 코드 블록(들여 쓴 펜스 포함)과 코드 스팬 안은 보지 않는다.
 //   각주 정의(`[^1]:`)는 링크가 아니다. 저장소 안 링크 대상은 대소문자까지 맞아야 한다. 한글 조합형 차이는 NFC 로 맞춰 본다.
 //   앵커는 # 제목, setext 제목, <a id|name=...> 에서 만든다.
@@ -91,6 +95,9 @@
 //   <경로>:<줄>: ADR_FOLDER ...                   오버레이 「ADR 폴더 주제」 가 정한 폴더가 아니다. 있어야 할 폴더를 메시지에 적는다.
 //                                                 이름과 영역 줄이 서로 다른 폴더를 가리키면 그 폴더를 함께 적는다.
 //                                                 행이 없거나 칸이 비면 이 검사를 하지 않는다
+//   <폴더>:1: FEATURE_AREA ...                    기능 영역 목록에 없는 영역 폴더다. 배치를 적지 않으면 검사하지 않는다
+//   <경로>:1: FEATURE_FLAT ...                    영역 없이 옛 자리에 둔 기능 폴더나 파일이다. 영역 바로 아래의 파일도 포함한다
+//   <경로>:1: FEATURE_EXCLUDED ...                기능 폴더에 두지 않기로 한 파일이다. 그 행이 없으면 보지 않는다
 //   <경로>:1: ORPHAN_DOC                        다른 Markdown 문서가 이 문서를 링크하지 않는다
 //   <폴더>/README.md:1: README_MISSING <파일>     README 가 같은 폴더의 이 문서를 링크하지 않는다
 //   <경로>:1: ADR_BACKLINK <식별자> ...           이 ADR 이 대체한 ADR(그쪽 `대체된 부분` 이 이 파일을 가리킨다)을 링크하지 않는다
@@ -139,6 +146,7 @@ import { checkForms, type FormResult, kindByPath } from "./doc-forms.ts"
 import { isMain, spawnSync, write } from "./io.ts"
 import { anchorInfo, BOM, bracketEnds, decode, documentLinkTargets, hiddenFlags, inlineDestination, inlineLinks, linksOf, prose, REFERENCE_DEF, replaceLinks, splitLocal } from "./markdown-text.ts"
 import { searchOrder } from "./overlay_paths.ts"
+import { checkFeatureAreas } from "./feature-areas.ts"
 import { cell as overlayCell, codes, targets } from "./overlay_values.ts"
 
 export { anchorsOf, prose, slugify } from "./markdown-text.ts"
@@ -1141,6 +1149,11 @@ function changesSince(root: string, ref: string): Changes {
 
 export function isChanged(v: Violation, changes: Changes) {
   if (changes.changed.has(v.path)) return true
+  // 기능 폴더 위반의 경로는 폴더일 수 있다. 그 아래 파일이 바뀌면 이번 변경이다
+  if (v.code.startsWith("FEATURE_")) {
+    for (const path of changes.changed) if (path.startsWith(`${v.path}/`)) return true
+    return false
+  }
   if (v.adrDir) {
     const prefix = `${v.adrDir}/`
     for (const p of [...changes.changed, ...changes.gone]) if (p.startsWith(prefix)) return true
@@ -1361,6 +1374,7 @@ function collectViolations(root: string, opts: Options, changes: Changes | null 
     warnings.push(`${w.path}:${w.line}: ${w.code} ${w.message}`)
   }
   if (opts.docsAudit) violations.push(...checkDocumentStructure(repo, scope))
+  violations.push(...checkFeatureAreas(root).filter((v) => inScope(v.path, scope)))
   violations.sort((a, b) => (a.path < b.path ? -1 : a.path > b.path ? 1 : a.line - b.line))
   return { violations, warnings, notice, checked, adrDirs: repo.adrDirs.length }
 }

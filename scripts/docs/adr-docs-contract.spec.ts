@@ -42,7 +42,8 @@ describe("adr-docs.ts 를 부르는 스킬 문서", () => {
 
   test("인자 만드는 법은 plan 의 monorepo.md 한 곳에 있다", () => {
     const text = read("plan/references/monorepo.md")
-    for (const row of ["ADR 폴더", "ADR 색인 생성", "ADR 대체 배치", "ADR 폴더 주제"]) assert.match(text, new RegExp(`^\\| ${row} \\|.*adr-docs\\.ts`, "m"))
+    for (const row of ["ADR 폴더", "ADR 색인 생성", "ADR 대체 배치", "ADR 폴더 주제", "기능 폴더 배치", "기능 영역", "기능 폴더 제외"])
+      assert.match(text, new RegExp(`^\\| ${row} \\|.*adr-docs\\.ts`, "m"))
     assert.ok(!text.includes(OLD))
   })
 
