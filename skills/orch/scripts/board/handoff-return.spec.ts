@@ -9,6 +9,7 @@ import { describe } from "node:test"
 import { setTimeout as sleep } from "node:timers/promises"
 import { test } from "../../tests/helpers/repo-path-test.ts"
 import { readRecords, writeRecord } from "../lib/distribution/handoff-records.ts"
+import { KEY } from "../../tests/helpers/claims-data.ts"
 import { inProcess } from "../../tests/helpers/in-process.ts"
 import { ensureIssueForDistribution, readIssues, syncIssues } from "../lib/board/issues.ts"
 import { main as editMain } from "./board-edit.ts"
@@ -97,6 +98,30 @@ describe("넘겨받은 기능을 원래 맥으로 되돌린다", () => {
       assert.deepEqual(JSON.parse(readFileSync(w.gh, "utf8")).issues, before)
     })
   }
+
+  test("다시 받는 도중에 이슈 칸을 비워도 받은 이슈로 연결했다가 떼어 낸 것으로 알고, 항목을 지워도 닫지 않는다", async () => {
+    const w = await handedOver()
+    const patch = (extra: Record<string, unknown>) => writeFileSync(w.gh, JSON.stringify({ ...JSON.parse(readFileSync(w.gh, "utf8")), ...extra }))
+    patch({ repos: { "jon890/fos-skills": { visibility: "public", owner: "jon890", default_branch: "main" } } })
+    const tick = () => asMac(w, w.b, () => syncIssues(w.b.repo))
+    await tick()
+    ok(await giveBack(w))
+    ok(await syncA(w))
+    ok(await syncB(w))
+    await tick()
+    ok(await handoff(w.a, "issue-7", "--on", B.environment, "--summary", SUMMARY))
+    patch({ fail: ['-f body=<!-- orch-claim v1 {"kind":"claim"'] })
+    assert.match(String((await syncB(w)).stdout), /HANDOFF-WAIT issue-7 맡음/)
+    const { issue, ...cleared } = items(w.b).find((row) => row.id === "issue-7")!
+    assert.ok(issue)
+    writeFileSync(w.b.board, JSON.stringify({ items: [cleared] }))
+    patch({ fail: [] })
+    ok(await syncB(w))
+    assert.match((await tick()).join("\n"), /^ISSUE-DETACHED issue-7: /)
+    writeFileSync(w.b.board, JSON.stringify({ items: [] }))
+    for (let n = 0; n < 3; n += 1) assert.doesNotMatch((await tick()).join("\n"), /ISSUE-CLOSED/)
+    assert.notEqual(JSON.parse(readFileSync(w.gh, "utf8")).issues[KEY].state, "closed")
+  })
 
   test("맥의 가져오기 요청이 없으면 되돌리지 않고, 질문 요지 인자는 더 받지 않는다", async () => {
     const w = await handedOver()

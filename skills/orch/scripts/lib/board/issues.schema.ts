@@ -59,9 +59,11 @@ export type IssueRecord = {
   project: "added" | "failed" | "none" | null
   // 연결한 요청 번호
   request: number | null
-  // 지금 보드의 항목에 이 이슈를 연결한 시각. 같은 id 로 새로 올리거나 다시 받은 항목에 연결하면 새로 적는다.
-  // 이보다 나중에 만든 항목의 이슈 칸이 다르면 사람이 칸을 바꾼 것이 아니라 옛 항목이 없어진 것이다
+  // 보드 칸을 적은 시각
   linkedAt: string | null
+  // 이 이슈를 연결한 보드 항목의 createdAt 글. 지금 보드의 항목과 다르면 옛 항목이 없어지고 같은 id 로 새로 올린 것이다.
+  // 항목에 createdAt 이 없었으면 빈 글이다. 옛 기록에는 없고, 이슈가 그대로인 항목을 볼 때 채운다
+  itemCreatedAt?: string
   // 만들고도 보드에 연결되지 않은 이슈를 이미 알렸다
   orphanNotified?: boolean
   // 옛 기록의 칸. 완료 닫기의 PR 목록 댓글을 이미 달아, 닫기가 실패해 다시 할 때 또 달지 않으려고 적었다. 읽을 때 closures 로 옮긴다
@@ -75,8 +77,6 @@ export type IssueRecord = {
 type Closure = {
   // 이슈를 닫았다
   closed?: boolean
-  // 닫은 것을 기록한 시각. 이보다 나중에 만든 같은 id 의 보드 항목은 다른 일이다. 옛 기록에는 없다
-  closedAt?: string
   // 닫는 이유
   reason?: "completed" | "not planned"
   // 완료 댓글. token 은 댓글 끝 표지(`<!-- orch-issue-close <token> -->`)의 값, login 은 쓴 계정, id 는 GitHub 댓글 id 다. 쓰기 결과를 확인하기 전에는 id 가 없다

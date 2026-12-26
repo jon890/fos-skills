@@ -879,6 +879,20 @@ test("받은 일을 다시 넘긴 항목은 인계로 내린 것으로 보고 �
   assert.equal(issueRecords(f).items["feat-a"].state, "handed-off")
 })
 
+test("다른 맥에 넘긴 항목의 id 로 이 맥에서 띄우면 이슈 번호를 주지 않고 거절하며, 넘긴 기록을 바꾸지 않는다", async () => {
+  const f = await linked()
+  setBoard(f, [])
+  putHandoff(f, 7, { role: "send", state: "done" })
+  await tick(f)
+  patchIssue1(f, { comments: [{ id: 1, ...claimMarker("jon890", PEER) }] })
+  const before = issueRecords(f)
+  assert.equal(before.items["feat-a"].state, "handed-off")
+  const done = await inIssues(f, () => prepareIssue(f.repo, { item: "feat-a", featureRepo: f.repo, folder: FOLDER, ref: null }))
+  assert.deepEqual([done.ok, done.issue], [false, null])
+  assert.match(done.lines.join("\n"), /^CLAIM-REFUSED feat-a /)
+  assert.deepEqual(issueRecords(f), before)
+})
+
 test("되돌려 받았다가 또 넘긴 항목은 되돌아온 것으로 세지 않아 이슈를 닫지 않는다", async () => {
   const f = await linked()
   setBoard(f, [])
@@ -1055,7 +1069,8 @@ test("같은 id 로 새로 올린 다른 일을 틱 전에 지워도 옛 항목�
   assert.equal((await orch(f, "board/board-edit.ts", ["del", "feat-a", "--force", "--repo", f.repo])).code, 0)
   setBoard(f, [fresh])
   const del = await orch(f, "board/board-edit.ts", ["del", "feat-a", "--force", "--repo", f.repo])
-  assert.deepEqual([del.code, del.stderr], [0, ""])
+  assert.equal(del.code, 0, del.stderr)
+  assert.doesNotMatch(del.stderr, /ISSUE-DETACHED/)
   await tick(f)
   assert.deepEqual(await tick(f), [`ISSUE-CLOSED feat-a ${URL1} completed`])
 })
