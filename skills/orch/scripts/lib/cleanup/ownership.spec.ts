@@ -164,7 +164,6 @@ describe("blocker", () => {
     ["worker 행의 resource 가 객체가 아니다", () => [RUNS, flag({ workers: [{ resource: "user_owned" }] })]],
     ["물은 Run 의 목록이 아니다", () => [RUNS, flag({ scope: { source: "bound" } })]],
     ["다음 쪽 정보가 객체가 아니다", () => [RUNS, flag({ page: "more" })]],
-    ["더 있다는데 다음 쪽을 알 수 없다", () => [RUNS, flag({ page: { hasMore: true } })]],
     ["다음 쪽 표시가 글자가 아니다", () => [{ ...flag({}), args: ["worker-list", "--run", "run_a", "--cursor"] }, RUNS, flag({ page: { nextCursor: ["p"] } })]],
     ["Run 목록이 배열이 아니다", () => [{ args: ["run-list"], stdout: ok({ runs: "" }) }]],
     [
@@ -191,15 +190,20 @@ describe("blocker", () => {
     })
   }
 
-  for (const list of ["run-list", "worker-list"]) {
-    test(`같은 다음 쪽을 되풀이해 가리키는 ${list} 는 끝까지 읽은 것으로 보지 않는다`, async () => {
+  const endless: [string, string, Record<string, unknown>][] = [
+    ["Run 목록이 같은 다음 쪽을 되풀이해 가리킨다", "run-list", { nextCursor: "p" }],
+    ["worker 목록이 같은 다음 쪽을 되풀이해 가리킨다", "worker-list", { nextCursor: "p" }],
+    ["worker 목록이 더 있다는데 다음 쪽을 알 수 없다", "worker-list", { hasMore: true }],
+  ]
+  for (const [name, list, more] of endless) {
+    test(`끝까지 읽지 못한 목록은 조회 실패다: ${name}`, async () => {
       let pages = 0
-      process.env.ORCA = fakeCommand(join(tmp, "loop-orca"), (args) => {
+      process.env.ORCA = fakeCommand(join(tmp, "endless-orca"), (args) => {
         if (args.includes("terminal")) return { stdout: live().stdout }
         // 확인이 빠져도 끝나도록 몇 쪽 뒤에는 다음 쪽을 주지 않는다
-        const nextCursor = args.includes(list) && ++pages < 5 ? "p" : null
-        if (args.includes("run-list")) return { stdout: ok({ runs: [{ id: "run_a" }], nextCursor }) }
-        return { stdout: ok({ scope: { source: args.includes("--run") ? "flag" : "bound" }, workers: [], page: { nextCursor } }) }
+        const page = args.includes(list) && ++pages < 5 ? more : {}
+        if (args.includes("run-list")) return { stdout: ok({ runs: [{ id: "run_a" }], ...page }) }
+        return { stdout: ok({ scope: { source: args.includes("--run") ? "flag" : "bound" }, workers: [], page }) }
       })
       assert.equal(await blocker(wt), FAILED)
     })
