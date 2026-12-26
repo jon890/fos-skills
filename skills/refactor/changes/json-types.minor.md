@@ -1,0 +1,1 @@
+- JSON 을 안쪽까지 `Map` 이나 `JsonNode` 로 다루는 코드를 판단하는 원칙 `REFACTORING_004` 를 추가해요.
