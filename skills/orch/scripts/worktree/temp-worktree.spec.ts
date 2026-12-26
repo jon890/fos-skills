@@ -1,0 +1,233 @@
+// worktree/temp-worktree.ts(orch worktree temp-add)의 main 을 같은 프로세스에서 부른다. git, GitHub, orca 는 tests/helpers/temp-worktree-world.ts 의 가짜다.
+// 스펙: docs/features/orch/orphan-cleanup/spec.md 의 REQ9.
+
+import assert from "node:assert/strict"
+import { existsSync, mkdirSync, readdirSync, renameSync, rmSync, writeFileSync } from "node:fs"
+import { dirname, join } from "node:path"
+import { afterEach, beforeEach, describe } from "node:test"
+import { main as orch } from "../../bin/orch.ts"
+import { throughEntry } from "../../tests/helpers/entry-start.ts"
+import type { InProcessResult } from "../../tests/helpers/in-process.ts"
+import { test } from "../../tests/helpers/repo-path-test.ts"
+import { TempWorld } from "../../tests/helpers/temp-worktree-world.ts"
+import { readTempRecord, tempRecordAt } from "../lib/cleanup/temp-records.ts"
+import type { TempRecord } from "../lib/cleanup/temp-worktrees.schema.ts"
+import { stateFile } from "../lib/state-layout.ts"
+import { main } from "./temp-worktree.ts"
+
+const FAILED = { code: 128, stdout: "", stderr: "fatal: 하지 못한다\n", timedOut: false }
+let world: TempWorld
+
+beforeEach(() => {
+  world = new TempWorld()
+  world.github.state.prs["7"] = { state: "OPEN" }
+})
+afterEach(() => rmSync(world.tmp, { recursive: true, force: true }))
+
+const pathOf = (name: string) => join(world.repo, "worktrees", "repo", `temp-${name}`)
+const asked = (name: string, more: Record<string, string> = {}) =>
+  Object.entries({ name, sha: "HEAD", for: "7", reason: "합쳐 보기", repo: world.repo, ...more }).flatMap(([key, value]) => [`--${key}`, value])
+const add = (name: string, more: Record<string, string> = {}, cwd?: string): Promise<InProcessResult> => world.run(() => main(asked(name, more)), cwd)
+
+async function look<T>(read: () => T): Promise<T> {
+  let found: T | undefined
+  await world.run(() => {
+    found = read()
+    return 0
+  })
+  return found as T
+}
+
+const recordOf = (name: string) => look(() => readTempRecord(world.repo, name))
+
+// 워크트리, git 등록(표식은 등록과 함께 있다), 기록이 하나도 없는지
+async function nothingLeft(name: string): Promise<void> {
+  assert.ok(!existsSync(pathOf(name)), "폴더가 남았다")
+  assert.ok(!world.git(["worktree", "list", "--porcelain"]).includes(pathOf(name)), "git 등록이 남았다")
+  const registered = join(world.repo, ".git", "worktrees")
+  assert.deepEqual(existsSync(registered) ? readdirSync(registered) : [], [])
+  assert.equal(await recordOf(name), "none")
+}
+
+describe("orch worktree temp-add 로 만들기", () => {
+  test("지정한 커밋에 detached 워크트리를 만들고 기록과 표식을 남긴다", async () => {
+    const first = world.git(["rev-parse", "HEAD"])
+    world.commit()
+    const r = await add("pr7", { sha: first, run: "run_1", reason: "PR 7 과\n합쳐 보기" })
+    assert.equal(r.code, 0, r.stdout + r.stderr)
+    assert.match(r.stdout, new RegExp(`^TEMP-WORKTREE ${pathOf("pr7")} ${first}$`, "m"))
+    assert.match(r.stdout, /끝나는 조건은 PR #7 이다\. 그 전에 다 썼으면 git worktree remove /)
+    assert.match(world.git(["worktree", "list", "--porcelain"]), new RegExp(`worktree ${pathOf("pr7")}\nHEAD ${first}\ndetached`))
+    const record = (await recordOf("pr7")) as TempRecord
+    const { at, marker, ...rest } = record
+    assert.deepEqual(rest, { name: "pr7", path: pathOf("pr7"), sha: first, on_remote: true, session: "sess-test", run: "run_1", reason: "PR 7 과 합쳐 보기", until: { pr: 7 } })
+    assert.ok(Math.abs(Date.parse(at) - Date.now()) < 60_000)
+    assert.ok(marker)
+    assert.deepEqual(await look(() => tempRecordAt(world.repo, pathOf("pr7"))), record)
+  })
+
+  test("살아 있는 dispatch 를 끝나는 조건으로 받고, Run 이 없으면 비워 둔다", async () => {
+    world.workers.ctx_1 = { dispatchId: "ctx_1", runId: "run_9", dispatchStatus: "dispatched", workerState: "working" }
+    const r = await add("d", { for: "ctx_1" })
+    assert.equal(r.code, 0, r.stdout + r.stderr)
+    const record = (await recordOf("d")) as TempRecord
+    assert.deepEqual([record.until, record.run], [{ dispatch: "ctx_1" }, null])
+  })
+
+  test("워크트리 안에서 불러도 주 checkout 아래에 만들고, temp- 로 시작하는 이름에 접두사를 다시 붙이지 않는다", async () => {
+    const other = join(world.tmp, "other")
+    world.git(["worktree", "add", "-q", "--detach", other, "HEAD"])
+    const r = await add("temp-w", { repo: other }, other)
+    assert.equal(r.code, 0, r.stdout + r.stderr)
+    assert.ok(existsSync(pathOf("w")))
+    assert.equal(((await recordOf("w")) as TempRecord).path, pathOf("w"))
+  })
+
+  test("원격에 없는 커밋과 확인하지 못한 커밋은 만들되 원격에 없던 것으로 적는다", async () => {
+    world.notPushed(world.commit())
+    const local = await add("local")
+    assert.equal(local.code, 0, local.stderr)
+    assert.doesNotMatch(local.stdout, /확인하지 못해/)
+    assert.equal(((await recordOf("local")) as TempRecord).on_remote, false)
+    world.intercept = (args) => (args.includes("fetch") ? FAILED : null)
+    const unread = await add("unread", { sha: "origin/main" })
+    assert.equal(unread.code, 0, unread.stderr)
+    assert.match(unread.stdout, /원격에 있는지 확인하지 못해 없던 것으로 적었다: origin 의 브랜치를 받지 못했다/)
+    assert.equal(((await recordOf("unread")) as TempRecord).on_remote, false)
+  })
+})
+
+describe("orch worktree temp-add 가 만들지 않는 경우", () => {
+  async function refused(name: string, until: string, reason: RegExp): Promise<void> {
+    const r = await add(name, { for: until })
+    assert.equal(r.code, 1, r.stdout)
+    assert.match(r.stdout, reason)
+    assert.match(r.stdout, /^TEMP-WORKTREE-REFUSED .*\. 다음: \S/m)
+    await nothingLeft(name)
+  }
+
+  test("끝난 PR 과 조회하지 못한 PR", async () => {
+    world.github.state.prs["8"] = { state: "MERGED" }
+    world.github.state.prs["9"] = { state: "CLOSED" }
+    await refused("a", "8", /PR #8 이 이미 끝났다\(MERGED\)/)
+    await refused("a", "9", /PR #9 이 이미 끝났다\(CLOSED\)/)
+    await refused("a", "10", /PR #10 의 상태를 조회하지 못했다/)
+  })
+
+  test("끝났거나 실패했거나 끊긴 dispatch 와 조회하지 못한 dispatch", async () => {
+    const row = (dispatchId: string, dispatchStatus: string, workerState: string, detail?: string) => {
+      world.workers[dispatchId] = { dispatchId, runId: "run_9", dispatchStatus, workerState, projection: { stage: { detail } } }
+    }
+    row("ctx_done", "completed", "succeeded")
+    row("ctx_ready", "completed", "ready")
+    row("ctx_failed", "failed", "failed", "worker_failed")
+    row("ctx_canceled", "canceled", "stopped")
+    row("ctx_lost", "dispatched", "abandoned")
+    await refused("a", "ctx_done", /ctx_done 가 이미 끝났다\(completed\)/)
+    await refused("a", "ctx_ready", /ctx_ready 가 이미 끝났다\(completed\)/)
+    await refused("a", "ctx_failed", /ctx_failed 가 (?:실패했거나 멈췄다|끊겼거나)/)
+    await refused("a", "ctx_canceled", /ctx_canceled 가 실패했거나 멈췄다\(canceled\)/)
+    await refused("a", "ctx_lost", /ctx_lost 가 끊겼거나 끊긴 것인지 알 수 없다/)
+    await refused("a", "ctx_none", /ctx_none 의 상태를 조회하지 못했다/)
+  })
+
+  test("빠진 옵션과 잘못된 값은 사용법 오류 2 이고, 없는 커밋은 1 이다", async () => {
+    for (const key of ["name", "sha", "for", "reason"]) {
+      const r = await add("a", { [key]: "" })
+      assert.equal(r.code, 2, key)
+      assert.match(r.stderr, /다음: orch worktree temp-add --help/)
+    }
+    for (const bad of [{ name: "../x" }, { for: "0" }, { for: "#7" }, { for: "-1" }]) assert.equal((await add("a", bad)).code, 2, JSON.stringify(bad))
+    assert.equal((await add("a", { sha: "deadbeef" })).code, 1)
+    await nothingLeft("a")
+  })
+
+  test("이미 있는 폴더, 남은 git 등록, 다른 자리로 옮긴 워크트리의 기록을 덮어쓰지 않는다", async () => {
+    const taken = async (why: RegExp) => {
+      const r = await add("a")
+      assert.equal(r.code, 1, r.stdout)
+      assert.match(r.stdout, new RegExp(`^TEMP-WORKTREE-EXISTS ${pathOf("a")}$`, "m"))
+      assert.match(r.stderr, why)
+      assert.match(r.stderr, /다음: /)
+    }
+    mkdirSync(pathOf("a"), { recursive: true })
+    writeFileSync(join(pathOf("a"), "mine.txt"), "x")
+    await taken(/같은 이름의 폴더가 이미 있다/)
+    assert.deepEqual(readdirSync(pathOf("a")), ["mine.txt"])
+    rmSync(pathOf("a"), { recursive: true })
+    assert.equal((await add("a")).code, 0)
+    const record = await recordOf("a")
+    await taken(/같은 이름의 폴더가 이미 있다/)
+    renameSync(pathOf("a"), join(world.tmp, "aside"))
+    await taken(/등록이 남아 있다/)
+    assert.deepEqual(await recordOf("a"), record)
+  })
+
+  test("폴더와 git 등록이 모두 없으면 옛 기록을 덮어쓴다", async () => {
+    assert.equal((await add("a")).code, 0)
+    const old = (await recordOf("a")) as TempRecord
+    world.git(["worktree", "remove", "--force", pathOf("a")])
+    assert.deepEqual(await recordOf("a"), old)
+    const r = await add("a", { reason: "다시" })
+    assert.equal(r.code, 0, r.stdout + r.stderr)
+    const record = (await recordOf("a")) as TempRecord
+    assert.equal(record.reason, "다시")
+    assert.notEqual(record.marker, old.marker)
+  })
+})
+
+describe("orch worktree temp-add 의 되돌리기", () => {
+  // 기록 폴더 자리에 파일을 두어 기록 쓰기를 실패시킨다
+  function blockRecords(): void {
+    stateFile(world.repo, "temp-worktrees").write((folder) => {
+      mkdirSync(dirname(folder), { recursive: true })
+      writeFileSync(folder, "")
+    })
+  }
+
+  test("기록을 쓰지 못하면 만든 워크트리를 되돌린다", async () => {
+    blockRecords()
+    const r = await add("a")
+    assert.equal(r.code, 1)
+    assert.match(r.stderr, /만든 것을 모두 되돌렸다/)
+    assert.doesNotMatch(r.stdout, /TEMP-WORKTREE/)
+    assert.ok(!existsSync(pathOf("a")))
+    assert.ok(!world.git(["worktree", "list", "--porcelain"]).includes(pathOf("a")))
+    assert.deepEqual(readdirSync(join(world.repo, ".git", "worktrees")), [])
+  })
+
+  test("git 이 워크트리를 만들지 못하면 먼저 만든 폴더도 남기지 않는다", async () => {
+    world.intercept = (args) => (args.includes("add") ? FAILED : null)
+    const r = await add("a")
+    assert.equal(r.code, 1)
+    assert.match(r.stderr, /워크트리를 만들지 못했다\(종료 코드 128\): fatal: 하지 못한다/)
+    await nothingLeft("a")
+  })
+
+  test("git 이 등록까지 하고 실패로 끝나도(post-checkout 훅) 되돌린다", async () => {
+    world.intercept = (args) => {
+      if (!args.includes("add")) return null
+      world.memory.run(args, { cwd: world.repo })
+      return FAILED
+    }
+    assert.equal((await add("a")).code, 1)
+    await nothingLeft("a")
+  })
+
+  test("되돌리기도 실패하면 무엇이 남았는지 알린다", async () => {
+    blockRecords()
+    world.intercept = (args) => (args.includes("remove") ? FAILED : null)
+    const r = await add("a")
+    assert.equal(r.code, 1)
+    assert.match(r.stdout, new RegExp(`^TEMP-WORKTREE-LEFT ${pathOf("a")}: 폴더\\(.*git 등록과 표식.*다음: `, "m"))
+    assert.match(r.stderr, /만든 것을 다 되돌리지 못했다/)
+    assert.ok(existsSync(pathOf("a")))
+  })
+})
+
+test("진입점은 temp-add 를 이 스크립트로 보낸다", async () => {
+  const r = await throughEntry((start) => orch(["worktree", "temp-add", ...asked("a")], start), world.tmp)
+  assert.equal(r.code, 0, r.stderr)
+  assert.equal(r.started[0].script, "worktree/temp-worktree.ts")
+  assert.deepEqual(r.started[0].args.slice(0, asked("a").length), asked("a"))
+})
