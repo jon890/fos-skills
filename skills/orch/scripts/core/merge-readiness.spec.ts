@@ -12,8 +12,11 @@ import {
   matchBoardItems,
   MERGE_BASE_FIRST,
   onlyNeedsBase,
+  prIssueOf,
+  reviewCheckName,
   reviewQuotaHit,
   reviewQuotaReset,
+  reviewsAny,
 } from "./merge-readiness.ts"
 import { waitText } from "../../../../extensions/work-board/hooks/register.js"
 import { assign, cancel, choice, fail, pass as verified, request, stopped } from "../../tests/fixtures/verification-events.ts"
@@ -1150,4 +1153,212 @@ test("묶기를 켠 저장소의 Draft 는 CI 가 돌지 않은 것만 머지 �
     assert.ok(ci(rows, strict, false).every((line) => line.startsWith("ready ")) && ci(rows, strict, false).length === 1)
     assert.deepEqual(ci(rows, { ...strict, batch: false }), ci(rows, strict, false))
   }
+})
+
+// 봇의 한도 댓글(botQuotaLogins)을 가르는 조건. 시각과 타임라인 자리는 위의 테스트와 같은 꼴이다
+const quotaBots = [{ login: "codex-bot", receiptMarker: "<!-- r -->", requestComment: "@codex review" }]
+const quotaPost = (over: object = {}) => ({
+  id: "q",
+  author: { __typename: "Bot", login: "codex-bot" },
+  body: "You have reached your Codex usage limits for code reviews",
+  createdAt: "2026-12-18T09:38:00Z",
+  ...over,
+})
+const headCommit = (oid = HEAD) => ({ __typename: "PullRequestCommit", commit: { oid } })
+const posted = (id: string) => ({ __typename: "IssueComment", id })
+
+test("봇의 마지막 글에 한도 문구가 없으면 한도로 보지 않고 영수증을 기다린다", () => {
+  const timelineItems = [headCommit(), posted("q"), posted("next")]
+  const next = quotaPost({ id: "next", body: "리뷰를 시작했다", createdAt: "2026-12-18T10:00:00Z" })
+  assert.deepEqual(botQuotaLogins({ comments: [next], reviews: [], timelineItems }, quotaBots, HEAD), [])
+  assert.deepEqual(botQuotaLogins({ comments: [quotaPost(), next], reviews: [], timelineItems }, quotaBots, HEAD), [], "한도 뒤에 다른 글을 남겼다")
+})
+
+test("타임라인에서 지금 HEAD 커밋을 찾지 못하면 앞 커밋에 남긴 한도 댓글을 지금 HEAD 의 한도로 보지 않는다", () => {
+  assert.deepEqual(botQuotaLogins({ comments: [quotaPost()], reviews: [], timelineItems: [headCommit(OTHER), posted("q")] }, quotaBots, HEAD), [])
+})
+
+test("믿지 않는 봇의 한도 댓글과 다른 사람의 뒤 리뷰는 믿는 봇의 한도 판정을 바꾸지 않는다", () => {
+  const timelineItems = [headCommit(), posted("q")]
+  const other = quotaPost({ author: { __typename: "Bot", login: "other-bot" } })
+  assert.deepEqual(botQuotaLogins({ comments: [other], reviews: [], timelineItems }, quotaBots, HEAD), [])
+  const human = { author: { __typename: "User", login: "me" }, body: "확인했다", submittedAt: "2026-12-18T10:00:00Z" }
+  assert.deepEqual(botQuotaLogins({ comments: [quotaPost()], reviews: [human], timelineItems }, quotaBots, HEAD), ["codex-bot"])
+})
+
+test("한도 댓글 뒤에 사람이 단 리뷰 요청만 다시 요청한 것으로 본다", () => {
+  const judge = (body: string, over: object = {}, bots: Parameters<typeof botQuotaLogins>[1] = quotaBots) => {
+    const comment = { id: "c", author: { __typename: "User", login: "me" }, body, createdAt: "2026-12-18T09:50:00Z", ...over }
+    return botQuotaLogins({ comments: [quotaPost(), comment], reviews: [], timelineItems: [headCommit(), posted("q"), posted("c")] }, bots, HEAD)
+  }
+  // orch 가 단 요청은 설정의 요청 글이 바뀌었어도 표지로 알아본다
+  const marked = `@codex 다시 봐 줘\n<!-- orch-bot-review-request:${HEAD} -->\n`
+  assert.deepEqual(judge(marked), [])
+  assert.deepEqual(judge(marked, {}, [{ login: "codex-bot" }]), [], "요청 글을 설정하지 않았다")
+  assert.deepEqual(judge("diff 를 읽는 중이다\n조금 뒤에 답한다"), ["codex-bot"], "요청이 아닌 댓글이다")
+  assert.deepEqual(judge("@codex review", { createdAt: "2026-12-18T09:00:00Z" }), ["codex-bot"], "한도 앞의 요청이다")
+  assert.deepEqual(judge("@codex review", { author: { __typename: "Bot", login: "other-bot" } }), ["codex-bot"], "봇이 옮겨 적은 글이다")
+})
+
+test("한도 댓글 뒤에 리뷰어로 다시 지정했으면 그 뒤에 다른 댓글이 붙어도 결과를 기다린다", () => {
+  const assigned = { __typename: "ReviewRequestedEvent", requestedReviewer: { __typename: "Bot", login: "codex-bot" } }
+  const note = { id: "n", author: { __typename: "User", login: "me" }, body: "메모", createdAt: "2026-12-18T10:00:00Z" }
+  assert.deepEqual(botQuotaLogins({ comments: [quotaPost(), note], reviews: [], timelineItems: [headCommit(), posted("q"), assigned, posted("n")] }, quotaBots, HEAD), [])
+})
+
+test("5시간 한도와 크레딧 부족 문구도 리뷰 계정의 한도로 본다", () => {
+  assert.ok(reviewQuotaHit("5-hour limit reached ∙ resets 3am"))
+  assert.ok(reviewQuotaHit("Credit balance is too low"))
+})
+
+test("리뷰 영수증의 커밋은 7자 이상일 때만 HEAD 와 맞춰 보고 대소문자는 가리지 않는다", () => {
+  const heads = [`abcdef0${"1".repeat(33)}`]
+  const reviewed = (commit: string | null) => reviewsAny({ body: "", at: "", commit } as Parameters<typeof reviewsAny>[0], heads)
+  assert.deepEqual(["abcdef0", "ABCDEF0", heads[0]].map(reviewed), [true, true, true])
+  // 커밋을 읽지 못한 영수증이 어느 HEAD 든 확인한 것이 되면 안 된다
+  assert.deepEqual(["abcdef", "", null, "bbbbbbb"].map(reviewed), [false, false, false, false])
+})
+
+test("리뷰 실행만 끝나고 리뷰 상태가 없으면 앞 커밋의 한도를 찾지 않고, 실행도 건너뛰었으면 찾는다", () => {
+  const review = { ...skipReview, skipAuthors: undefined, checks: ["Review"] } as typeof skipReview
+  const need = (rows: unknown[]) => judgeReadiness(snap({ reviewRollup: { ok: true, value: rows, head: HEAD } }), { ...policy, review }, full).need
+  const job = (conclusion: string) => ({ ...reviewRow(conclusion), name: "Review-run" })
+  assert.deepEqual(need([job("SUCCESS")]), [])
+  assert.deepEqual(need([job("SKIPPED")]), ["inheritedReviewQuota"])
+  assert.deepEqual(need([]), ["inheritedReviewQuota"])
+  assert.deepEqual(need([{ context: "Review", state: "FAILURE" }]), [])
+})
+
+test("조건 3: 커밋 상태(StatusContext)로 성공한 CI 도 이어 쓰는 통과로 인정한다", () => {
+  assert.deepEqual(codes(carriedWith({ checks: { ok: true, value: [{ context: "ci/build", state: "SUCCESS" }], head: HEAD } })), [])
+})
+
+test("묶기를 켠 저장소의 Draft 가 필수가 아닌 체크를 건너뛴 것은 CI 이유로 내지 않는다", () => {
+  const rows = [pass, { name: "Deploy", status: "COMPLETED", conclusion: "SKIPPED" }]
+  const judged = judgeReadiness(withChecks(rows, { draft: true }), { ...policy, batch: true }, full)
+  assert.deepEqual(
+    judged.reasons.map((r) => r.code),
+    ["draft"],
+  )
+})
+
+test("실패를 허용한 체크와 한도로 실패한 리뷰 체크만 실패한 HEAD 는 CI 를 이미 통과한 것으로 본다", () => {
+  const review = { trustedBots: null, checks: ["Review"] } as unknown as ReadinessPolicy["review"]
+  assert.equal(ciPassed(withChecks([pass, failedLint]), { ...policy, allowFail: ["Lint"] }), true)
+  const quota = { checks: { ok: true, value: [pass, reviewRow("FAILURE")], head: HEAD }, reviewQuota: { ok: true, value: ["Review"] } } as FactValues
+  assert.equal(ciPassed(snap(quota), { ...policy, review }), true)
+  assert.equal(ciPassed(snap({ ...quota, reviewQuota: { ok: true, value: [] } }), { ...policy, review }), false)
+})
+
+test("공개 지식 검사는 루프의 물음에도 걸리고 준비됨을 막는다", () => {
+  const facts: FactValues = { integrationFiles: { ok: true, value: ["docs/knowledge/public/a.md"] }, publicMerge: { ok: true, value: "위반" } }
+  const judged = judgeReadiness(snap(facts), { ...policy, publicKnowledge: true }, { scope: "light" })
+  assert.deepEqual([judged.reasons.map((r) => r.code), blocksReady(judged)], [["public-knowledge"], true])
+})
+
+test("비공개 낱말은 머지를 판정할 때만 보고 루프의 물음에서는 댓글을 읽지 않는다", () => {
+  const need = (scope: ReadinessAsk["scope"]) => judgeReadiness(snap({ privateWords: undefined }), { ...policy, privateWords: true }, { scope }).need
+  assert.deepEqual([need("full"), need("light")], [["privateWords"], []])
+})
+test("Draft 라서 리뷰가 없는 이유에 준비됨을 막는 이유가 섞이면 준비됨을 막는다", () => {
+  const review = { trustedBots: null, checks: ["Review"] } as unknown as ReadinessPolicy["review"]
+  const facts: FactValues = { reviewRollup: { ok: true, value: [], head: HEAD }, inheritedReviewQuota: { ok: true, value: [] }, threads: { ok: true, value: "1" } }
+  assert.equal(blocksReady(judgeReadiness(snap(facts, { draft: true }), { ...policy, review }, full)), true)
+})
+
+test("자동 머지의 리뷰 설정이 없는 이유는 준비됨을 막지 않는다", () => {
+  const judged = judgeReadiness(snap(), loopPolicy, loop)
+  assert.deepEqual([judged.reasons.map((r) => r.code), blocksReady(judged), blocksMerge(judged)], [["review-config"], false, true])
+})
+
+test("비공개 낱말만 물어도 본문을 함께 달라고 하고, 본문을 읽지 못해도 댓글에서 찾은 낱말로 막는다", () => {
+  const p = { ...policy, privateWords: true }
+  const only: ReadinessAsk = { scope: "full", only: ["private"] }
+  assert.deepEqual(judgeReadiness({ pr: snap().pr, facts: {} }, p, only).need, ["body", "privateWords"])
+  const facts: FactValues = { body: { ok: false, error: "본문 조회 실패" }, privateWords: { ok: true, value: { findings: "리뷰 3번째 줄", failed: [] } } }
+  assert.deepEqual(codes(snap(facts), only, p), ["private"])
+})
+
+test("번호 순서를 가리지 않는 저장소에서 base 와 번호가 같으면 PR 이 옮긴 경로를 달라고 한다", () => {
+  const need = (path: string, migrationsOutOfOrder: boolean) =>
+    judgeReadiness(
+      snap({ files: { ok: true, value: [path], head: HEAD }, baseMigrations: { ok: true, value: ["db/V3__b.sql"] } }),
+      { ...policy, migrationDirs: { api: ["db"] }, migrationsOutOfOrder },
+      full,
+    ).need
+  assert.deepEqual(need("db/V3__a.sql", true), ["vacatedPaths"])
+  assert.deepEqual(need("db/V2__a.sql", true), [])
+  assert.deepEqual(need("db/V3__a.sql", false), [])
+})
+
+test("이슈를 연결한 PR 은 본문까지 달라고 해, 링크를 면제받는 PR 의 닫는 낱말을 놓치지 않는다", () => {
+  const bare: ReadinessSnapshot = { pr: snap().pr, facts: { ...clean, body: undefined, boardItems: issueBoard } }
+  assert.deepEqual(judgeReadiness(bare, policy, { scope: "light" }).need, ["body", "issueLink"])
+})
+
+test("PR 의 이슈는 그 PR 의 보드 항목에서만 찾고, 저장소 이름의 대소문자는 가리지 않는다", () => {
+  const pr = { ...snap().pr, repository: "github.com/jon890/fos-skills" }
+  const mine = { id: "mine", status: "doing", pr: "7" }
+  const other = { id: "other", status: "doing", pr: "8", issue: ISSUE_URL }
+  assert.equal(prIssueOf([mine, other], pr), null)
+  const cased = ISSUE_URL.replace("jon890/fos-skills", "Jon890/Fos-Skills")
+  assert.deepEqual(prIssueOf([other, { ...mine, issue: cased }], pr), { id: "mine", issue: cased })
+  assert.deepEqual(prIssueOf([{ ...mine, issue: ISSUE_URL }], { ...pr, repository: "github.com/Jon890/Fos-Skills" }), { id: "mine", issue: ISSUE_URL })
+})
+
+test("첫 이유만 물으면 조회에 실패한 조건에서 멈추고 뒤 조건의 값을 달라고 하지 않는다", () => {
+  const facts: FactValues = { ...clean, localWork: { ok: false, error: "git 실패" }, threads: undefined }
+  const judged = judgeReadiness({ pr: snap().pr, facts }, policy, { scope: "light", stopAtFirst: true })
+  assert.deepEqual([judged.reasons.map((r) => r.text), judged.need], [["git 실패"], []])
+})
+
+test("worker 줄로 보드 항목을 찾을 때 끝난 항목과 다른 워크트리의 줄은 빼고 가장 늦게 뜬 줄을 쓴다", () => {
+  const row = (worktree: string, over: object = {}) => ({ role: "impl", worktree, branch: "feat/x", pr: null, at: "2026-01-01", ...over })
+  const items = [
+    { id: "done", status: "done", workers: [row("wt-done")] },
+    { id: "open", status: "doing", pr: 9, workers: [row("wt-new", { at: "2026-01-02" }), row("wt-old")] },
+    { id: "elsewhere", status: "doing", pr: 9, workers: [row("wt-other", { branch: "feat/y" })] },
+  ]
+  assert.deepEqual(matchBoardItems(items, "7", "feat/x", null), { by: "branch", ids: ["open"], rows: { open: "wt-new" } })
+  assert.deepEqual(matchBoardItems(items, "7", "feat/z", "wt-old"), { by: "branch", ids: ["open"], rows: { open: "wt-old" } })
+  assert.deepEqual(matchBoardItems([{ id: "impl", status: "doing", pr: 9, workers: [row("wt-a", { pr: 7 })] }], "7", "", null), { by: "pr", ids: ["impl"] }, "구현 줄에 PR 번호가 적혔다")
+})
+
+test("필수 체크 규칙은 라벨 조건이 섞여 있으면 라벨을, 맞는 규칙에 경로가 있으면 바뀐 파일을 달라고 한다", () => {
+  const byLabel = { label: "full", paths: null, require: ["e2e"] }
+  const byPath = { label: null, paths: [/^web\//], require: ["web"] }
+  const both = { label: "db", paths: [/^db\//], require: ["migration"] }
+  const need = (requiredRules: ReadinessPolicy["requiredRules"], labels?: string[]) =>
+    judgeReadiness(
+      snap({ checks: { ok: true, value: [pass], head: HEAD }, ...(labels ? { labels: { ok: true, value: labels } } : {}) }),
+      { ...policy, requiredRules },
+      { scope: "light", only: ["ci"] },
+    ).need
+  assert.deepEqual(need([byLabel, byPath]), ["labels"])
+  assert.deepEqual(need([byLabel, byPath], []), ["integrationFiles"])
+  assert.deepEqual(need([byLabel, both], ["full"]), [])
+  assert.deepEqual(need([byLabel, both], ["db"]), ["integrationFiles"])
+})
+
+test("리뷰만 물어도 실패한 리뷰 체크가 한도 때문인지 보고, 설정한 리뷰 체크가 여럿이면 하나만 맞아도 본다", () => {
+  const review = { trustedBots: null, checks: ["Review", "Second"] } as unknown as ReadinessPolicy["review"]
+  const need = (rows: unknown[]) => judgeReadiness(snap({ reviewRollup: { ok: true, value: rows, head: HEAD }, checks: undefined }), { ...policy, review }, { scope: "light", only: ["review"] }).need
+  assert.deepEqual(need([reviewRow("FAILURE")]), ["reviewQuota"])
+  assert.equal(reviewCheckName("Review", ["Review", "Second"]), true)
+  assert.equal(reviewCheckName("Lint review", ["Review", "Second"]), false)
+})
+
+test("리뷰 체크로 정하지 않은 체크의 한도 실패는 믿는 봇의 영수증을 대신하지 않는다", () => {
+  const review = { trustedBots: [{ login: "codex-bot" }], checks: [] } as unknown as ReadinessPolicy["review"]
+  const failed = { ...reviewRow("FAILURE"), name: "extra-review" }
+  const facts = {
+    reviewRollup: { ok: true, value: [failed], head: HEAD },
+    receipts: { ok: true, value: { receipts: [] } },
+    reviewQuota: { ok: true, value: ["extra-review"] },
+  } as unknown as FactValues
+  const judged = judgeReadiness(snap(facts), { ...policy, review }, { scope: "light", only: ["review"] })
+  assert.deepEqual(
+    judged.reasons.map((r) => r.code),
+    ["review-missing"],
+  )
 })
