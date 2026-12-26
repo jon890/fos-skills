@@ -879,18 +879,23 @@ test("받은 일을 다시 넘긴 항목은 인계로 내린 것으로 보고 �
   assert.equal(issueRecords(f).items["feat-a"].state, "handed-off")
 })
 
-test("다른 맥에 넘긴 항목의 id 로 이 맥에서 띄우면 이슈 번호를 주지 않고 거절하며, 넘긴 기록을 바꾸지 않는다", async () => {
+test("다른 맥에 넘긴 항목의 id 로 이 맥에서 띄우면 이슈 번호를 주지 않고 거절하며, 되돌려 받으면 다시 연결한다", async () => {
   const f = await linked()
+  const row = item(f)
   setBoard(f, [])
   putHandoff(f, 7, { role: "send", state: "done" })
   await tick(f)
   patchIssue1(f, { comments: [{ id: 1, ...claimMarker("jon890", PEER) }] })
-  const before = issueRecords(f)
-  assert.equal(before.items["feat-a"].state, "handed-off")
+  assert.equal(issueRecords(f).items["feat-a"].state, "handed-off")
   const done = await inIssues(f, () => prepareIssue(f.repo, { item: "feat-a", featureRepo: f.repo, folder: FOLDER, ref: null }))
   assert.deepEqual([done.ok, done.issue], [false, null])
   assert.match(done.lines.join("\n"), /^CLAIM-REFUSED feat-a /)
-  assert.deepEqual(issueRecords(f), before)
+  await assertUntouched(f, () => tick(f))
+  patchIssue1(f, { comments: [] })
+  setBoard(f, [row])
+  assert.deepEqual(await tick(f), [])
+  assert.equal(issueRecords(f).items["feat-a"].state, "linked")
+  assert.equal(issue1(f).state, "open")
 })
 
 test("되돌려 받았다가 또 넘긴 항목은 되돌아온 것으로 세지 않아 이슈를 닫지 않는다", async () => {

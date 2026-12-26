@@ -762,16 +762,6 @@ test("닫힌 이슈를 새 항목의 이슈 칸에 적으면 틱이 돈 뒤에�
   assert.deepEqual(started(await launchText(f, SPEC)), [false, null, [STARTED_CLOSED]])
 })
 
-test("지운 항목의 이슈를 다른 맥이 맡았으면 시작하지 않고, 기록을 그대로 두어 옛 항목이 없어진 것으로 센다", async () => {
-  const f = await deleted(false)
-  patchGh(f, { issues: { [`${SLUG}#1`]: { ...ghState(f).issues[`${SLUG}#1`], comments: [{ id: 99, ...claimMarker("jon890", PEER) }] } } })
-  const before = issueRecords(f)
-  const refused = await launchText(f, SPEC)
-  assert.deepEqual([refused.ok, refused.issue], [false, null])
-  assert.match(refused.lines.join("\n"), /^CLAIM-REFUSED feat-a /)
-  assert.deepEqual(issueRecords(f), before)
-})
-
 test("사람이 명령을 부르면 새로 올린 항목에 지운 항목의 열린 이슈를 연결한다", async () => {
   const f = issueFixture()
   setBoard(f, [{ ...boardItems(f)[0], createdAt: HOUR_AGO }])
@@ -823,6 +813,7 @@ async function deletedTask(extra: Record<string, unknown> = {}): Promise<IssueFi
   assert.equal((await orch(f, "board/board-edit.ts", ["del", "feat-a", "--force", "--repo", f.repo])).code, 0)
   return f
 }
+const REVIEW = SPEC.replace("feat-a\n", "feat-a\n리뷰 PR: #12\n")
 const specWithIssue = (ref: number) => SPEC.replace("feat-a\n", `feat-a\n이슈: ${ref}\n`)
 // 지시서로 띄우고 보드 등록과 연결까지 끝낸다
 async function relaunch(f: IssueFixture, text: string, url: string): Promise<void> {
@@ -933,18 +924,184 @@ test("지운 항목의 이슈를 이슈 줄로 붙인 뒤 시작하지 못해 �
   assert.match((await tick(f)).join("\n"), /^ISSUE-ORPHAN /)
 })
 
-for (const [what, prepareGone, ref] of [
-  ["연결했던", () => deleted(true), 1],
-  ["업무 참조로 연결했던", () => deletedTask({ "merged-pr": "12" }), 7],
+// 다른 맥이 이슈를 맡았다가 놓거나, 닫고 놓는다
+const patchIssue = (f: IssueFixture, ref: number, extra: Record<string, unknown>) => patchGh(f, { issues: { [`${SLUG}#${ref}`]: { ...ghState(f).issues[`${SLUG}#${ref}`], ...extra } } })
+const hold = (f: IssueFixture, ref: number) => patchIssue(f, ref, { comments: [{ id: 99, ...claimMarker("jon890", PEER) }] })
+const release = (f: IssueFixture, ref: number, state = "open") => patchIssue(f, ref, { comments: [], state })
+async function ticks(f: IssueFixture, count = 4): Promise<string[]> {
+  const lines: string[] = []
+  for (let n = 0; n < count; n += 1) lines.push(...(await tick(f)))
+  return lines
+}
+
+for (const [how, prepareGone, text, ref] of [
+  ["항목 id 로", () => deleted(false), SPEC, 1],
+  ["이슈 줄로", () => deleted(false), specWithIssue(1), 1],
+  ["이슈 줄로(업무 참조로 연결했던 항목)", () => deletedTask(), specWithIssue(7), 7],
 ] as const) {
-  test(`${what} 항목을 지우고 이슈 줄로 다시 띄울 때 다른 맥이 맡은 이슈면 거절하고 앞 기록을 바꾸지 않는다`, async () => {
+  test(`지운 항목의 이슈를 ${how} 다시 띄우다 다른 맥이 맡아 거절되면, 그 맥이 놓은 뒤에도 틱이 이슈를 닫지 않고 다시 띄우면 연결한다`, async () => {
     const f = await prepareGone()
-    patchGh(f, { issues: { [`${SLUG}#${ref}`]: { ...ghState(f).issues[`${SLUG}#${ref}`], comments: [{ id: 99, ...claimMarker("jon890", PEER) }] } } })
-    const before = issueRecords(f)
-    const refused = await launchText(f, specWithIssue(ref))
+    hold(f, ref)
+    const refused = await launchText(f, text)
     assert.equal(refused.ok, false)
-    assert.match(refused.lines.join("\n"), /^CLAIM-REFUSED feat-a /m)
-    assert.deepEqual(issueRecords(f), before)
+    assert.match(refused.lines.join("\n"), /^CLAIM-REFUSED feat-a /)
+    assert.equal(issueRecords(f).items["feat-a"].state, "prepared")
+    assert.deepEqual(await ticks(f), [])
+    release(f, ref)
+    assert.deepEqual(await ticks(f), [])
+    assert.equal(ghState(f).issues[`${SLUG}#${ref}`].state, "open")
+    const url = `https://github.com/${SLUG}/issues/${ref}`
+    await relaunch(f, text, url)
+    assert.equal(boardItems(f)[0].issue, url)
+  })
+}
+
+test("새로 올린 항목에 지운 항목의 이슈를 명령으로 붙이다 거절되면 같은 이유를 다시 알리지 않고, 다른 맥이 놓으면 틱이 연결한다", async () => {
+  const f = await deleted(false)
+  await register(f)
+  hold(f, 1)
+  const refused = await boardIssue(f, "feat-a", "--attach", "1")
+  assert.equal(refused.code, 1)
+  assert.match(refused.stdout, /^CLAIM-REFUSED feat-a /m)
+  assert.deepEqual(await ticks(f), [])
+  release(f, 1)
+  assert.deepEqual(await ticks(f), [])
+  assert.deepEqual([boardItems(f)[0].issue, ghState(f).issues[`${SLUG}#1`].state], [URL1, "open"])
+})
+
+// 업무 참조로 연결해 끝낸 이슈 7 을 사람이 다시 열고, 같은 id 로 새로 올린 항목의 이슈 칸에 적었다
+async function taskReopened(linkFromTask: boolean): Promise<IssueFixture> {
+  const f = await deletedTask({ status: "done", "merged-pr": "12" })
+  reopenIssue(f, 7)
+  await register(f)
+  setBoard(f, [{ ...boardItems(f)[0], issue: URL7 }])
+  if (!linkFromTask) writeFileSync(f.config, "{}")
+  return f
+}
+
+for (const on of [true, false]) {
+  test(`이슈 칸에 업무 이슈가 있는 항목을 다른 맥이 맡은 채 띄우면 틱이 같은 이유를 되풀이하지 않고, 놓으면 연결한다(link_from_task ${on ? "켬" : "끔"})`, async () => {
+    const f = await taskReopened(on)
+    hold(f, 7)
+    assert.match((await launchText(f, SPEC)).lines.join("\n"), /이미 맡은 쪽이 있다/)
+    assert.deepEqual(await ticks(f), [])
+    release(f, 7)
+    assert.deepEqual(await ticks(f), [])
+    assert.equal(issueRecords(f).items["feat-a"].state, "linked")
+  })
+
+  test(`이슈 칸에 업무 이슈가 있는 항목을 띄우다 거절된 뒤 다른 맥이 이슈를 닫으면 한 번만 알리고, 다시 띄우면 거절한다(link_from_task ${on ? "켬" : "끔"})`, async () => {
+    const f = await taskReopened(on)
+    hold(f, 7)
+    await launchText(f, SPEC)
+    release(f, 7, "closed")
+    const before = writes(f)
+    assert.deepEqual(await ticks(f), [`ISSUE-ATTACH-REFUSED feat-a: 이슈 ${URL7} 가 닫혀 있다`])
+    assert.deepEqual(writes(f), before, "닫힌 이슈에 맡음 댓글을 달지 않는다")
+    assert.deepEqual(started(await launchText(f, SPEC)), [false, null, [STARTED_CLOSED.replace(URL1, URL7)]])
+  })
+
+  test(`이슈 칸에 업무 이슈가 있는 항목을 띄울 때 맡음 조회가 시간 초과로 실패해도 다음 틱이 연결한다(link_from_task ${on ? "켬" : "끔"})`, async () => {
+    const f = await taskReopened(on)
+    const first = await inIssues(f, () => {
+      const memory = new FileIssuesGitHub(f.state)
+      memory.failNext("issues.comments", { kind: "timeout" })
+      return withGitHub(memory, () => prepareIssue(f.repo, launchIssueInput(f.repo, SPEC)))
+    })
+    assert.deepEqual([first.ok, first.issue], [true, URL7], first.lines.join("\n"))
+    assert.match(first.lines.join("\n"), /^ISSUE-SKIP feat-a: 맡음을 확인하지 못했다/)
+    await inIssues(f, () => linkPreparedIssue(f.repo, "feat-a", first.key))
+    assert.deepEqual(await ticks(f), [])
+    assert.equal(issueRecords(f).items["feat-a"].state, "linked")
+  })
+}
+
+test("지운 항목의 이슈를 띄우다 거절된 뒤 다른 맥이 이슈를 닫으면, 새 항목에 닫힌 이슈를 연결하지 않고 한 번만 알린다", async () => {
+  const f = await deleted(false)
+  hold(f, 1)
+  await launchText(f, SPEC)
+  release(f, 1, "closed")
+  assert.deepEqual(started(await launchText(f, SPEC)), [false, null, [STARTED_CLOSED]])
+  await register(f)
+  assert.deepEqual(await ticks(f), [`ISSUE-ATTACH-REFUSED feat-a: 이슈 ${URL1} 가 닫혀 있다`])
+  assert.equal(boardItems(f)[0].issue, undefined)
+})
+
+test("거절 이유가 바뀌면 틱이 새 이유를 한 번 알린다", async () => {
+  const f = await deleted(false)
+  await register(f)
+  hold(f, 1)
+  await launchText(f, SPEC)
+  patchIssue(f, 1, { comments: [{ id: 99, ...claimMarker("jon890", { ...PEER, name: "다른 이름" }) }] })
+  const lines = await ticks(f)
+  assert.equal(lines.length, 1, lines.join("\n"))
+  assert.match(lines[0], /^CLAIM-REFUSED feat-a .*다른 이름/)
+})
+
+test("틱이 다시 연 이슈를 새 항목에 연결하려다 다른 맥이 맡아 거절되면 네 틱 동안 한 번만 알린다", async () => {
+  const { f, recreated } = await finished()
+  setBoard(f, [recreated])
+  reopenIssue(f)
+  hold(f, 1)
+  const lines = await ticks(f)
+  assert.equal(lines.length, 1, lines.join("\n"))
+  assert.match(lines[0], /^CLAIM-REFUSED feat-a /)
+  release(f, 1)
+  assert.deepEqual(await ticks(f), [])
+  assert.equal(boardItems(f)[0].issue, URL1)
+})
+
+test("직접 붙였던 이슈를 같은 업무로 새로 올린 항목에 틱이 다시 이으려다 거절되면 네 틱 동안 한 번만 알린다", async () => {
+  const f = issueFixture({ config: { issues: { link_from_task: true } }, gh: { issues: open7 }, items: [{ id: "feat-a", title: "오류", status: "wait", issue: URL7, createdAt: HOUR_AGO }] })
+  await tick(f)
+  setBoard(f, [{ id: "feat-a", title: "오류", status: "wait", task: URL7, createdAt: new Date().toISOString() }])
+  hold(f, 7)
+  const lines = await ticks(f)
+  assert.equal(lines.length, 1, lines.join("\n"))
+  assert.match(lines[0], /^ISSUE-SKIP feat-a: 이미 맡은 쪽이 있다/)
+  release(f, 7)
+  assert.deepEqual(await ticks(f), [])
+  assert.equal(boardItems(f)[0].issue, URL7)
+})
+
+test("다시 띄우다 거절된 항목에도 리뷰 지시서는 이슈 없이 시작한다", async () => {
+  const f = await deleted(true)
+  hold(f, 1)
+  await launchText(f, SPEC)
+  assert.deepEqual(started(await launchText(f, REVIEW)), [true, null, []])
+})
+
+test("같은 이유로 거절된 항목을 다시 띄워도 매번 거절한다", async () => {
+  const f = await deleted(false)
+  hold(f, 1)
+  for (const text of [SPEC, SPEC, specWithIssue(1), specWithIssue(1)]) {
+    const refused = await launchText(f, text)
+    assert.equal(refused.ok, false)
+    assert.match(refused.lines.join("\n"), /^CLAIM-REFUSED feat-a 이미 맡은 쪽이 있다/)
+  }
+})
+
+test("준비 상태의 이슈가 이슈 칸에 있거나 닫혀 있어도 리뷰 지시서는 그 이슈로 시작한다", async () => {
+  const f = await taskReopened(true)
+  hold(f, 7)
+  await launchText(f, SPEC)
+  assert.equal(issueRecords(f).items["feat-a"].state, "prepared")
+  assert.deepEqual(started(await launchText(f, REVIEW)), [true, URL7, []])
+  // 처음 붙인 뒤 보드에 연결하기 전에 닫힌 이슈
+  const fresh = issueFixture({ gh: { issues: open7 }, items: [] })
+  assert.equal((await launchText(fresh, specWithIssue(7))).issue, URL7)
+  patchIssue(fresh, 7, { state: "closed" })
+  assert.deepEqual(started(await launchText(fresh, REVIEW)), [true, URL7, []])
+})
+
+for (const on of [true, false]) {
+  test(`업무 참조로 준비한 이슈를 연결하지 못했으면 link_from_task 가 ${on ? "켜져 있을 때 틱이 연결한다" : "꺼진 동안 틱이 연결하지 않는다"}`, async () => {
+    const f = await deletedTask()
+    assert.equal((await launchText(f, SPEC)).issue, URL7)
+    await register(f)
+    if (!on) writeFileSync(f.config, "{}")
+    assert.deepEqual(await ticks(f), on ? [`ISSUE-ATTACHED feat-a ${URL7}`] : [])
+    assert.equal(boardItems(f)[0].issue, on ? URL7 : undefined)
   })
 }
 
