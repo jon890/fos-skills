@@ -76,6 +76,36 @@ describe("기능 영역 검사", () => {
     ])
   })
 
+  test("기능 루트와 영역 바로 아래의 README.md 는 잡지 않고, 같은 자리의 다른 파일은 잡는다", () => {
+    const intro = {
+      ".claude/plan-overlay.md": placed("`board` `merge`"),
+      "docs/features/README.md": "# 기능\n",
+      "docs/features/board/README.md": "# 보드\n",
+      "docs/features/board/login/spec.md": "# 스펙\n",
+    }
+    const clean = check(repo(intro))
+    assert.equal(clean.code, 0, [...clean.out, clean.err].join("\n"))
+    assert.deepEqual(feature(clean.out), [])
+
+    const r = check(
+      repo({
+        ...intro,
+        "docs/features/notes.md": "# 메모\n",
+        "docs/features/board/notes.md": "# 메모\n",
+        // 대소문자를 가리지 않는 파일 시스템에서 README.md 를 덮지 않게 README 가 없는 영역에 둔다
+        "docs/features/merge/readme.md": "# 소문자\n",
+        "docs/features/login/README.md": "# 옛 기능\n",
+      }),
+    )
+    assert.equal(r.code, 1)
+    assert.deepEqual(feature(r.out), [
+      "docs/features/board/notes.md:1: FEATURE_FLAT 기능 폴더 없이 영역 바로 아래에 둔 파일이다",
+      "docs/features/login:1: FEATURE_FLAT 영역 없이 옛 자리에 둔 기능 폴더다",
+      "docs/features/merge/readme.md:1: FEATURE_FLAT 기능 폴더 없이 영역 바로 아래에 둔 파일이다",
+      "docs/features/notes.md:1: FEATURE_FLAT 영역 없이 옛 자리에 둔 파일이다",
+    ])
+  })
+
   test("tasks 만 있는 옛 폴더는 기능 폴더이고, 다른 기능 폴더를 담으면 목록에 없는 영역이다", () => {
     const root = repo({
       ".claude/plan-overlay.md": placed("`board`"),
@@ -184,6 +214,21 @@ describe("기능 영역 검사", () => {
     assert.equal(check(bom).code, 0, check(bom).err)
   })
 
+  test("areas 가 객체면 열쇠를 영역 이름으로 읽고 값은 보지 않는다", () => {
+    const files = {
+      ".claude/plan-overlay.md": placed("`docs/areas.json`"),
+      "docs/areas.json": '{"areas":{"board":"보드 화면","merge":{"name":"billing"}}}\n',
+      "docs/features/board/login/spec.md": "# 스펙\n",
+      "docs/features/merge/queue/spec.md": "# 스펙\n",
+    }
+    const known = check(repo(files))
+    assert.equal(known.code, 0, [...known.out, known.err].join("\n"))
+
+    const unknown = check(repo({ ...files, "docs/features/billing/pay/spec.md": "# 스펙\n" }))
+    assert.equal(unknown.code, 1)
+    assert.deepEqual(feature(unknown.out), ["docs/features/billing:1: FEATURE_AREA 목록에 없는 영역 폴더다"])
+  })
+
   test("주석 안의 기능 영역 행은 읽지 않는다", () => {
     const root = repo({
       ".claude/plan-overlay.md": "<!--\n| 기능 폴더 배치 | `영역` |\n| 기능 영역 | `billing` |\n-->\n| ADR 색인 생성 | 한다 |\n",
@@ -208,6 +253,9 @@ describe("기능 영역 검사", () => {
       ["목록 아님", { ".claude/plan-overlay.md": placed("`docs/areas.json`"), "docs/areas.json": '{"areas":"board"}\n' }, /이름 목록이 아니다/],
       ["빈 목록", { ".claude/plan-overlay.md": placed("`docs/areas.json`"), "docs/areas.json": "[]\n" }, /비어 있다/],
       ["이름 없는 객체", { ".claude/plan-overlay.md": placed("`docs/areas.json`"), "docs/areas.json": '{"areas":[{}]}\n' }, /name 칸이 아니다/],
+      ["빈 객체", { ".claude/plan-overlay.md": placed("`docs/areas.json`"), "docs/areas.json": '{"areas":{}}\n' }, /비어 있다/],
+      ["객체의 틀린 이름", { ".claude/plan-overlay.md": placed("`docs/areas.json`"), "docs/areas.json": '{"areas":{"board/x":"보드"}}\n' }, /이름이 아니다/],
+      ["areas 없는 객체", { ".claude/plan-overlay.md": placed("`docs/areas.json`"), "docs/areas.json": '{"board":"보드"}\n' }, /이름 목록이 아니다/],
       ["상위 경로", { ".claude/plan-overlay.md": placed("`../areas.json`") }, /저장소 루트 아래/],
       ["json 이 아닌 경로", { ".claude/plan-overlay.md": placed("`docs/areas`") }, /\.json 경로/],
       ["제외 중복", { ".claude/plan-overlay.md": placed("`board`", "| 기능 폴더 제외 | `INDEX.md` `INDEX.md` |\n") }, /기능 폴더 제외가 중복/],

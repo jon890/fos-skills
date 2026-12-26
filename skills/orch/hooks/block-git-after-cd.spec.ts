@@ -1,4 +1,5 @@
-// cd 가 실패해도 원래 폴더에 git 쓰기를 하는 명령 가운데 `time cd`, `if ! cd` 의 then, case 갈래의 꼴을 본다.
+// cd 가 실패해도 원래 폴더에 git 쓰기를 하는 명령 가운데 `time cd`, `if ! cd` 의 then, case 갈래의 꼴과,
+// cd, exit, `set -e` 를 알아보는 글의 경계(비슷한 글, 묶어 쓴 옵션, 앞에 붙는 낱말)를 본다.
 // 그 밖의 꼴은 coordinator-hooks.spec.ts 가 본다.
 
 import assert from "node:assert/strict"
@@ -89,6 +90,22 @@ describe("block-git-after-cd 의 time, if !, case", () => {
       ],
     ))
 
+  test("pushd 나 공백 여럿으로 쓰거나 묶음 안에 든 time, if !, case 도 막는다", () =>
+    check(
+      [
+        "time pushd /r; git push",
+        "time   cd /r; git push",
+        "if ! pushd /r; then git push; fi",
+        "if  !  cd /r; then git push; fi",
+        "{ if ! cd /r; then git push; fi; }",
+        "if ! cd /r; then git push; elif a; then b; fi",
+        "case $x in\n  a)\n    cd /s\n    git push\n    ;;\nesac",
+        "{ case $x in a) cd /s; git push;; esac; }",
+        "case $x in b) ls;& a) cd /s; git push;; esac",
+      ],
+      ["for d in a b; do time cd $d || break; git push; done"],
+    ))
+
   test("if ! cd 의 then 을 막을 때만 그 까닭을 거절 문구에 더한다", async () => {
     assert.match(await reasonOf("if ! cd /r; then git push; fi"), /then 은 cd 가 실패했을 때 돈다/)
     assert.doesNotMatch(await reasonOf("cd /r; git push"), /then 은/)
@@ -114,4 +131,82 @@ describe("block-git-after-cd 의 time, if !, case", () => {
       assert.ok(spent.at(-1)! < 1_000, `${unit}: ${spent.map(Math.round).join(", ")}ms`)
     }
   })
+})
+
+describe("block-git-after-cd 가 cd, exit, set -e 를 알아보는 글", () => {
+  test("값이 없는 git 전역 옵션과 공백 여럿 뒤의 쓰기도 막고 이름이 비슷한 하위 명령은 막지 않는다", () =>
+    check(["cd /r; git --paginate commit -m x", "cd /r; git -p push", "cd /r; git -P push", "cd /r; git --no-optional-locks commit -m x", "cd /r; git  -c  a=b  push"], ["cd /r; git pushx"]))
+
+  test("else, builtin, 묶음 안의 대입 뒤에 온 cd 와 인자 없는 cd 도 cd 로 본다", () =>
+    check(["if a; then b; else cd /r; git push; fi", "builtin cd /r; git push", "my_dir=/x cd /r; git push", "{ A=1 cd /r; git push; }", "cd\ngit push"], []))
+
+  test("exit 로 시작하지 않는 글과 && 로 이은 exit 는 cd 실패를 막은 것으로 보지 않는다", () =>
+    check(
+      [
+        "cd /r || echo exit; git push",
+        "cd /r || exit_now; git push",
+        "cd /r || { echo noexit; }; git push",
+        "cd /r || { exit_code=1; }; git push",
+        "cd /r && exit; git push",
+        "cd /r && return\ngit push",
+        "if cd /r; then ls; else echo noexit; fi; git push",
+        "if cd /r; then ls; else exit_code=1; fi; git push",
+      ],
+      ["cd /r ||\n  exit 1\ngit push"],
+    ))
+
+  test("set -e 는 명령일 때만 켜고 끈 것으로 보고 다른 글자와 묶은 옵션도 읽는다", () =>
+    check(
+      ["echo set -e; cd /r; git push", "set -e\nset +ue\ncd /r\ngit push", "set -e\nset +eu\ncd /r\ngit push", "set -e\n  set +e\ncd /r\ngit push"],
+      ["set -Eeuo pipefail\ncd /r\ngit push", "set -e\necho set +e\ncd /r\ngit push"],
+    ))
+
+  test("set -e 뒤에서 실패할 수 있는 명령에 && 로 이은 cd 는 막고 실패하지 않는 명령에 이은 cd 는 통과시킨다", () =>
+    check(
+      [
+        "set -e\nmake true && cd /r\ngit push",
+        "set -e\nA=1 make && cd /r\ngit push",
+        "set -e\necho x </no/f && cd /r\ngit push",
+        "set -e\necho x >/dev/null2 && cd /r\ngit push",
+        'set -e\nD="`mktemp -d`" && cd "$D"\ngit push',
+      ],
+      ["set -e\nprintf x && cd /r\ngit push", "set -e\n: && cd /r\ngit push", "set -e\ntrue && cd /r\ngit push", "set -e\necho x >> /dev/null && cd /r\ngit push"],
+    ))
+
+  test("조건에 pushd 를 두거나 앞 명령에 붙여 쓴 if 도 fi 뒤의 git 쓰기를 막는다", () => check(["if pushd /r; then ls; fi; git push", "ls;if cd /r; then ls; fi; git push"], []))
+
+  test("cd 뒤에 && 로 이은 제어문은 안에 cd 가 없을 때만 통째로 건너뛰는 것으로 본다", () =>
+    check(
+      ["cd /r && for f in a; do case $f in a) cd s;; esac; ls; done && git push"],
+      [
+        "cd /r && until a; do b; c; done && git push",
+        "cd /r && select f in a; do b; c; done && git push",
+        "cd /r && if a; then { b; c; }; fi && git push",
+        "cd /r && if a; then b; else { c; d; }; fi && git push",
+        "cd /r && ! { b; c; } && git push",
+        "cd /r && time { b; c; } && git push",
+        "cd /r &&{ a; b; } && git push",
+      ],
+    ))
+
+  test("파이프에 물린 제어문과 묶음은 종류와 앞에 붙은 낱말에 관계없이 안의 cd 와 멈춤이 밖에 미치지 않는다", () =>
+    check(
+      [
+        "select d in x; do cd $d || exit 1; done | cat; git push",
+        "if a; then cd /r || exit 1; fi | cat; git push",
+        "if a; then b; elif c; then { cd /r || exit 1; } | cat; git push; fi",
+        "if a; then b; else { cd /r || exit 1; } | cat; git push; fi",
+        "while a; do { cd /r || exit 1; } | cat; git push; done",
+        "{ pushd /r || exit 1; } | cat; git push",
+        "{ set -o errexit; cd /r; ls; } | cat; git push",
+        "{ set -ue; cd /r; ls; } | cat; git push",
+        "{ set -Ee; cd /r; ls; } | cat; git push",
+        "! { cd /r || exit 1; } | cat; git push",
+        "time { cd /r || exit 1; } | cat; git push",
+        "{ function f { ls; }; cd /r || exit 1; } | cat; git push",
+        "{ cd /r || exit 1; echo ${x:-;}; } | cat; git push",
+        "a |& { cd /r || exit 1; b; }; git push",
+      ],
+      [],
+    ))
 })

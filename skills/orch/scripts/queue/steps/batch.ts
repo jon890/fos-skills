@@ -20,7 +20,7 @@ import { sameEvents } from "../../core/verification.ts"
 import { ConfigError, loadConfig } from "../../lib/config.ts"
 import { stopping } from "../../lib/proc.ts"
 import { BATCH_DISABLED } from "../../lib/queue/batch-entry.ts"
-import { createBatch, readBatch, readBatches, withBatchLock } from "../../lib/queue/batch-store.ts"
+import { createBatch, readBatch, withBatchLock } from "../../lib/queue/batch-store.ts"
 import { ownsQueueLock } from "../../lib/queue/queue-lock.ts"
 import { TURN_PHASES } from "../../lib/queue/queue-turn.ts"
 import { withVerificationLock } from "../../lib/verification/store.ts"
@@ -28,7 +28,7 @@ import { closeRecord, reopenMembers, retireMerged, settleMembers, type LiveMembe
 import { cleanPulls, retired } from "./batch-clean.ts"
 import { awaitRerun, batchFailed, handleCiFailure, recordNewPasses, type BatchTrouble } from "./batch-failure.ts"
 import { combine, openPull, pushBatch, type Made } from "./batch-make.ts"
-import { batchRules, emptyView, judgeMember, offLine, pickLine, type BatchRules, type MemberView } from "./batch-pick.ts"
+import { batchRules, busyMember, emptyView, judgeMember, offLine, pickLine, repositoryKey, type BatchRules, type MemberView } from "./batch-pick.ts"
 import { editBatch, inPhase, memberOf, nowIso, readRecord, Regroup, removal, stays, thisOwner, withMember, withPull, type BatchRun } from "./batch-record.ts"
 import { keepFinishes, openedPull, resumeBatch } from "./batch-resume.ts"
 import { leave, reasonFor, removeConflict, removeMembers, tellRemoved } from "./batch-tell.ts"
@@ -72,16 +72,6 @@ export async function runBatch(stepContext: StepContext, state: StepState): Prom
   }
 }
 
-// 이미 다른 묶음에 든 PR 은 두 번 묶지 않는다. 기록을 읽지 못하면 어느 PR 이 묶였는지 몰라 모두 거절한다
-function busyMember(state: StepState, repository: string): (pr: number) => string | null {
-  const { batches, errors } = readBatches(state.repoDir)
-  if (errors.length > 0) return () => `묶음 기록을 읽지 못해 이미 묶인 PR 인지 모른다: ${errors.join("; ")}`
-  return (pr) => {
-    const found = batches.find((batch) => batch.repository === repository && batch.members.some((one) => one.pr === pr && stays(one)))
-    return found ? `이미 묶음 ${found.id} 에 들어 있다` : null
-  }
-}
-
 const newId = (): string => `${nowIso().slice(0, 19).replaceAll(/[-:]/g, "").replace("T", "-")}-${randomBytes(2).toString("hex")}`
 
 const chunks = (prs: readonly number[]): number[][] => Array.from({ length: Math.ceil(prs.length / BATCH_MAX) }, (_, i) => prs.slice(i * BATCH_MAX, (i + 1) * BATCH_MAX))
@@ -104,7 +94,7 @@ async function readRules(stepContext: StepContext, state: StepState): Promise<Ba
 // 맡긴 PR 을 고르고 기록을 만든다. 묶을 PR 이 없으면 null 이다
 async function openBatch(stepContext: StepContext, state: StepState, rules: BatchRules): Promise<{ run: BatchRun; views: Map<number, MemberView> } | null> {
   const prs = state.o.items
-  const repository = `${rules.ref.host}/${rules.ref.slug}`.toLowerCase()
+  const repository = repositoryKey(rules.ref)
   const busy = busyMember(state, repository)
   const views = new Map<number, MemberView>()
   for (const n of prs) {

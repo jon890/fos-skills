@@ -21,7 +21,7 @@
 //
 // 종료 코드:
 //   0  성공
-//   1  GitHub 호출 실패. `--count` 는 스레드를 끝 페이지까지 읽지 못해도 1 이다
+//   1  GitHub 호출 실패. `--count` 는 스레드를 끝 페이지까지 읽지 못해도, 닫기는 닫혔다는 응답이 없어도 1 이다
 //   2  사용법 오류. map 이 틀리거나 스레드가 없거나 다른 PR 의 것이면 아무것도 달지 않고 2 다.
 //      인자나 map 이 틀려 멈추면 stderr 첫 줄에 스크립트 이름과, 읽을 수 있으면 플러그인 버전을 낸다.
 //      이어서 그 명령이 받는 꼴과 바로 고쳐 부를 수 있는 예시를 낸다. map 꼴이 틀리면 JSON 과 TSV 예시를 둘 다 낸다.
@@ -304,8 +304,9 @@ function failure(err: string, out: string): void {
 }
 
 // 스레드를 끝 페이지까지 모은다. 조회가 실패하면 이유를 stderr 에 쓰고 null 이다.
-// 다음 페이지의 커서가 없거나 되풀이되면 거기서 멈춘다. 부르는 쪽이 total 과 견줘 모자란 것을 알린다
-function fetchThreads(host: string, query: string, owner: string, repo: string, num: string): { total: number; nodes: Json[] } | null {
+// 다음 페이지의 커서가 없거나 되풀이되면 거기서 멈춘다. 이때와 total 보다 적게 읽었을 때 cut 이 참이고, 부르는 쪽이 잘린 것을 알린다.
+// 되풀이된 페이지를 두 번 세면 읽은 수가 total 을 넘을 수 있어 스레드마다 한 번만 남긴다
+function fetchThreads(host: string, query: string, owner: string, repo: string, num: string): { total: number; nodes: Json[]; cut: boolean } | null {
   const nodes: Json[] = []
   const seen = new Set<string>()
   let after: string | undefined
@@ -318,8 +319,14 @@ function fetchThreads(host: string, query: string, owner: string, repo: string, 
     }
     const threads = JSON.parse(out).data.repository.pullRequest.reviewThreads
     nodes.push(...threads.nodes)
-    const next = threads.pageInfo?.hasNextPage ? threads.pageInfo.endCursor : undefined
-    if (!next || seen.has(next)) return { total: threads.totalCount, nodes }
+    const more = threads.pageInfo?.hasNextPage === true
+    const next = more ? threads.pageInfo.endCursor : undefined
+    if (!next || seen.has(next)) {
+      // 읽은 수가 total 과 같으면 부르는 쪽의 "1건 중 1건만" 으로는 이유를 알 수 없다
+      if (more) write(2, "다음 페이지가 있는데 커서가 없거나 되풀이돼 끝까지 읽지 못했다\n")
+      const unique = [...new Map(nodes.map((n) => [n.id, n])).values()]
+      return { total: threads.totalCount, nodes: unique, cut: more || threads.totalCount > unique.length }
+    }
     seen.add(next)
     after = next
   }
@@ -328,10 +335,10 @@ function fetchThreads(host: string, query: string, owner: string, repo: string, 
 function cmdList(host: string, owner: string, repo: string, num: string, onlyUnresolved: boolean, countOnly = false): number {
   const threads = fetchThreads(host, LIST_QUERY, owner, repo, num)
   if (!threads) return 1
-  const { total } = threads
+  const { total, cut } = threads
   const read = threads.nodes.length
   if (countOnly) {
-    if (total > read) {
+    if (cut) {
       // 잘린 조회의 수는 머지 판단에 쓸 수 없다. 0 으로 보일 수도 있어 실패로 낸다
       write(2, `스레드 ${total}건 중 ${read}건만 조회해 수를 세지 못했다\n`)
       return 1
@@ -340,7 +347,7 @@ function cmdList(host: string, owner: string, repo: string, num: string, onlyUnr
     write(1, `${nodes.length}\n`)
     return 0
   }
-  if (total > read) emit(`경고: 스레드 ${total}건 중 ${read}건만 조회했다`)
+  if (cut) emit(`경고: 스레드 ${total}건 중 ${read}건만 조회했다`)
 
   for (const node of threads.nodes) {
     if (onlyUnresolved && node.isResolved) continue
@@ -396,7 +403,7 @@ function cmdShow(host: string, threadId: string): number {
 function cmdCarried(host: string, owner: string, repo: string, num: string, marker: string): number {
   const threads = fetchThreads(host, CARRIED_QUERY, owner, repo, num)
   if (!threads) return 1
-  if (threads.total > threads.nodes.length) emit(`경고: 스레드 ${threads.total}건 중 ${threads.nodes.length}건만 조회했다`)
+  if (threads.cut) emit(`경고: 스레드 ${threads.total}건 중 ${threads.nodes.length}건만 조회했다`)
   for (const node of threads.nodes) {
     const comments: Json[] = node.comments.nodes
     const hits = comments.slice(1).filter((c) => (c.body || "").includes(marker))
@@ -531,16 +538,22 @@ function cmdResolve(host: string, threadIds: string[]): number {
       continue
     }
     write(1, `${pyStrip(out)}\n`)
+    if (!pyStrip(out).endsWith(" resolved=true")) {
+      write(2, `[${tid}] resolve 실패: GitHub 가 닫혔다고 답하지 않았다\n`)
+      failed = 1
+    }
   }
   return failed
 }
+
+const strayMessage = (arg: string) => `ID 나 파일 자리에 하이픈으로 시작하는 인자가 있다: ${arg}. 옵션이면 값을 띄어 쓴다`
 
 class BadRepo extends Error {}
 
 // args 에서 `--repo <owner>/<repo>` 를 떼어내고 나머지를 그대로 돌려준다.
 //
-// 값에 `/` 가 없으면 `BadRepo` 를 낸다.
-// 조용히 버리면 현재 디렉터리로 되돌아가 엉뚱한 호스트를 쓰게 된다.
+// 값이 빠졌거나, `/` 가 없거나, 소유자나 이름이 비면 `BadRepo` 를 낸다.
+// 조용히 버리면 현재 디렉터리로 되돌아가 엉뚱한 호스트를 쓰고, 답글을 달 스레드가 그 저장소의 것인지도 보지 않는다.
 export function takeRepo(args: string[]): { rest: string[]; owner?: string; repo?: string } {
   const rest: string[] = []
   let owner: string | undefined
@@ -549,8 +562,8 @@ export function takeRepo(args: string[]): { rest: string[]; owner?: string; repo
   while (index < args.length) {
     const item = args[index]
     let value: string | undefined
-    if (item === "--repo" && index + 1 < args.length) {
-      value = args[index + 1]
+    if (item === "--repo") {
+      value = args[index + 1] ?? ""
       index += 2
     } else if (item.startsWith("--repo=")) {
       value = item.slice("--repo=".length)
@@ -560,8 +573,8 @@ export function takeRepo(args: string[]): { rest: string[]; owner?: string; repo
       index += 1
     }
     if (value !== undefined) {
-      if (!value.includes("/")) throw new BadRepo(`--repo 는 <owner>/<repo> 꼴이어야 한다: ${value}`)
       const at = value.indexOf("/")
+      if (at < 1 || at === value.length - 1) throw new BadRepo(`--repo 는 <owner>/<repo> 꼴이어야 한다: ${value}`)
       owner = value.slice(0, at)
       repo = value.slice(at + 1)
     }
@@ -638,6 +651,12 @@ export function main(argv: string[]): number {
   if (replyOnly && cmd !== "reply" && cmd !== "reply-batch") {
     return failUsage(`--pr, --resolve, --no-fix, --dry-run, --with-pending, --allow-refs 는 reply 와 reply-batch 에만 쓴다: ${cmd}`, cmd)
   }
+  if (countOnly && cmd !== "list" && cmd !== "list-all") return failUsage(`--count 는 list 와 list-all 에만 쓴다: ${cmd}`, cmd)
+  // 값이 빠진 `resolve --marker T1 T2` 는 T1 을 값으로 삼키고 T2 만 닫는다
+  if (at >= 0 && cmd !== "carried") return failUsage(`--marker 는 carried 에만 쓴다: ${cmd}`, cmd)
+  // `--fix-commit=SHA` 처럼 위에서 떼지 못한 옵션을 스레드 ID 로 넘기면 확인 없이 나머지 스레드를 닫는다
+  const stray = rest.find(flagName)
+  if (stray) return failUsage(strayMessage(stray), cmd)
   if (noFix && !resolveAfter) return failUsage("--no-fix 는 --resolve 와 함께 준다", cmd)
   if (noFix && fixCommit) return failUsage("--fix-commit 과 --no-fix 는 함께 주지 않는다. 고친 스레드와 고치지 않은 스레드는 map 을 나눠 따로 단다", cmd)
   if (resolveAfter && !fixCommit && !noFix) {
@@ -700,6 +719,9 @@ export function main(argv: string[]): number {
   if (cmd === "rounds") return rest.length === 3 ? cmdRounds(host, rest[0], rest[1], rest[2], reviewer, limit) : usage(cmd)
   if (cmd === "resolve") {
     const ids = splitThreadIds(rest)
+    // 인자 하나에 섞여 오거나 표준 입력에서 읽은 ID 도 본다
+    const option = ids.find((id) => id.startsWith("-"))
+    if (option) return failUsage(strayMessage(option), cmd)
     return ids.length ? cmdResolve(host, ids) : usage(cmd)
   }
   return usage(cmd)
