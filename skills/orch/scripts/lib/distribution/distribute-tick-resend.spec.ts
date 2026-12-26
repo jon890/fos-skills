@@ -176,7 +176,7 @@ describe("회신이 없는 인계와 넘긴 수", () => {
     await tick(w.a, 11)
     const [record] = readRecords(w.a.repo)
     const add = (item: string, change: Partial<typeof record>) => onMac(w.a, () => writeRecord(w.a.repo, { ...record, id: `ho-20260101000000-${item}`, item, ...change }))
-    await add("preparing", { state: "preparing" })
+    await add("prep", { state: "preparing" })
     await add("sent", { state: "sent" })
     await add("done", { state: "done" })
     const rebuilt = async () => {
