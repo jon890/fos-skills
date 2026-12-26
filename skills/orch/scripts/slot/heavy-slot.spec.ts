@@ -2429,8 +2429,11 @@ describe("필요한 메모리", () => {
           return Promise.resolve({ kind: "result", code: 0 })
         },
       }
-      const r = await slot(["--", "true", name], { env: env({ ORCH_CAPACITY_FORCE: force }), deps })
-      assert.deepEqual([r.code, sends, r.started.command() === undefined], [0, remote ? 1 : 0, remote], name)
+      const run = launch(["--", "true", name], { env: env({ ORCH_CAPACITY_FORCE: force }), deps })
+      const stop = setTimeout(() => run.signal("SIGTERM"), 1_000)
+      const r = await run.done
+      clearTimeout(stop)
+      assert.deepEqual([r.code, sends, run.command() === undefined], [0, remote ? 1 : 0, remote], name)
     }
   })
 
