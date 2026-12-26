@@ -18,8 +18,8 @@
 // 종료 코드: 0 성공, 1 만들지 못함, 2 사용법 오류
 
 import { randomUUID } from "node:crypto"
-import { existsSync, mkdirSync, rmdirSync } from "node:fs"
-import { dirname } from "node:path"
+import { existsSync, lstatSync, mkdirSync, rmdirSync } from "node:fs"
+import { dirname, join } from "node:path"
 import { parseArgs } from "node:util"
 import { objectOr } from "../core/json.ts"
 import { expandArgs } from "../lib/args.ts"
@@ -159,10 +159,18 @@ async function dispatchProblem(id: string): Promise<Refusal | null> {
 
 // 그 자리를 쓸 수 없는 이유. 쓸 수 있으면 null 이다
 function taken(repo: string, name: string, path: string): Refusal | null {
-  if (existsSync(path)) return { reason: "같은 이름의 폴더가 이미 있다", action: `쓰지 않는 것이면 \`git worktree remove ${path}\` 로 지우거나 다른 이름을 준다` }
   const listed = listedWorktrees(repo)
   if (!listed) throw new Error("워크트리 목록을 읽지 못했다")
-  if (listed.some((worktree) => worktree.path === realPath(path))) return { reason: "폴더는 없지만 git 에 등록이 남아 있다", action: "`git worktree prune` 으로 등록을 지우거나 다른 이름을 준다" }
+  const registered = listed.some((worktree) => worktree.path === realPath(path))
+  // 끊긴 링크도 그 자리를 차지하므로 링크를 따라가지 않고 본다
+  const there = lstatSync(path, { throwIfNoEntry: false })
+  if (there) {
+    // 등록만 남은 자리에 다른 폴더가 들어섰을 수 있다. 연결 워크트리에는 .git 파일이 있다
+    if (registered && there.isDirectory() && lstatSync(join(path, ".git"), { throwIfNoEntry: false })?.isFile())
+      return { reason: "같은 이름의 워크트리가 이미 있다", action: `쓰지 않는 것이면 \`git worktree remove ${path}\` 로 지우거나 다른 이름을 준다` }
+    return { reason: "그 자리에 이 저장소의 워크트리가 아닌 것이 이미 있다", action: "내용을 보고 직접 치우거나 다른 이름을 준다" }
+  }
+  if (registered) return { reason: "폴더는 없지만 git 에 등록이 남아 있다", action: "`git worktree prune` 으로 등록을 지우거나 다른 이름을 준다" }
   const used = recordInUse(repo, name)
   return used === null ? null : { reason: used, action: "`git worktree list` 로 그 워크트리를 확인하고 다른 이름을 준다" }
 }

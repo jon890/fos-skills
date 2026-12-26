@@ -2,7 +2,7 @@
 // 스펙: docs/features/orch/orphan-cleanup/spec.md 의 REQ9.
 
 import assert from "node:assert/strict"
-import { existsSync, mkdirSync, readdirSync, renameSync, rmSync, writeFileSync } from "node:fs"
+import { existsSync, mkdirSync, readdirSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs"
 import { dirname, join } from "node:path"
 import { afterEach, beforeEach, describe } from "node:test"
 import { main as orch } from "../../bin/orch.ts"
@@ -296,15 +296,42 @@ describe("orch worktree temp-add 가 만들지 않는 경우", () => {
     }
     mkdirSync(pathOf("a"), { recursive: true })
     writeFileSync(join(pathOf("a"), "mine.txt"), "x")
-    await taken(/같은 이름의 폴더가 이미 있다/)
+    await taken(/워크트리가 아닌 것이 이미 있다/)
     assert.deepEqual(readdirSync(pathOf("a")), ["mine.txt"])
     rmSync(pathOf("a"), { recursive: true })
     assert.equal((await add("a")).code, 0)
     const record = await recordOf("a")
-    await taken(/같은 이름의 폴더가 이미 있다/)
+    await taken(/같은 이름의 워크트리가 이미 있다.*\n?.*git worktree remove /)
     renameSync(pathOf("a"), join(world.tmp, "aside"))
     await taken(/등록이 남아 있다/)
     assert.deepEqual(await recordOf("a"), record)
+  })
+
+  test("워크트리가 아닌 폴더, 파일, 링크에는 git worktree remove 를 권하지 않는다", async () => {
+    const other = join(world.tmp, "other")
+    world.git(["worktree", "add", "-q", "--detach", other, "HEAD"])
+    const path = pathOf("a")
+    mkdirSync(dirname(path), { recursive: true })
+    const put: [string, () => void][] = [
+      ["폴더", () => mkdirSync(path)],
+      ["파일", () => writeFileSync(path, "x")],
+      ["다른 워크트리를 가리키는 링크", () => symlinkSync(other, path)],
+      ["끊긴 링크", () => symlinkSync(join(world.tmp, "none"), path)],
+    ]
+    for (const [what, make] of put) {
+      make()
+      const r = await add("a")
+      assert.equal(r.code, 1, what)
+      assert.match(r.stdout, new RegExp(`^TEMP-WORKTREE-EXISTS ${path}$`, "m"))
+      assert.doesNotMatch(r.stdout + r.stderr, /git worktree remove/, what)
+      assert.match(r.stderr, /내용을 보고 직접 치우거나 다른 이름을 준다/, what)
+      rmSync(path, { recursive: true })
+    }
+    // 등록만 남고 폴더는 다른 것으로 바뀌었다
+    assert.equal((await add("a")).code, 0)
+    renameSync(path, join(world.tmp, "aside"))
+    mkdirSync(path)
+    assert.doesNotMatch((await add("a")).stderr, /git worktree remove/)
   })
 
   test("폴더와 git 등록이 모두 없으면 옛 기록을 덮어쓴다", async () => {
