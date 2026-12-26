@@ -280,6 +280,10 @@ describe("multi-mac-policy 셸 명령 판정", () => {
       "env $BIN 모르는명령 --on peer-mac",
       "timeout 5 $BIN $SUB list --on peer-mac",
       "env $BIN status --host peer-mac",
+      "env $BIN $SUB list --pairing-code x",
+      "env $BIN $SUB list --host environment:env-peer-1",
+      "ORCA_ENVIRONMENT=peer-mac env $BIN $SUB list",
+      "env $VARS timeout 5 orca terminal list --on peer-mac",
       "env $BIN > out.txt terminal list --host peer-mac",
       'timeout 5 "$BIN" server.ts --host 127.0.0.1',
       'env $VARS "$BIN" terminal list --on peer-mac',
@@ -291,6 +295,13 @@ describe("multi-mac-policy 셸 명령 판정", () => {
       "env $VARS > out.txt node server.ts --host 127.0.0.1",
       "env $(cat .env) npx deploy --environment production",
       "env $VARS orca terminal list --on local",
+      "env $(cat .env) FOO=1 orca orchestration send --on peer-mac --to term_peer --subject a --body b",
+      "env $VARS timeout 5 orca orchestration send --on peer-mac --to term_peer --subject a --body b",
+      "env $A $B orca orchestration send --on peer-mac --to term_peer --subject a --body b",
+      "env $VARS ssh build-server run --on x",
+      "env $VARS node server.ts --host x --on-error y",
+      "env $VARS git commit -m '--on 을 막는다'",
+      "env $VARS grep -rn 'ORCA_ENVIRONMENT=' skills",
       'env "${VARS[@]}" node server.ts --host 127.0.0.1',
       "nice $NICE node server.ts --host 127.0.0.1",
       'timeout 30 "$ROOT/node_modules/.bin/vite" --host 127.0.0.1',
@@ -393,6 +404,11 @@ describe("multi-mac-policy 셸 명령 판정", () => {
       "y=$(echo ${line%% #*} | tr a b); orca terminal list --on peer-mac",
       "x=$(echo a\\ #b); ssh peer-host",
       "x=$(ls # note); ssh peer-host",
+      "y=${line%% #*}; ssh peer-host",
+      "y=${line%% #*}; z=$(echo a |\n echo b); ssh peer-host",
+      "echo a\\ #b $(echo a\n); ssh peer-host",
+      // $$ 뒤의 작은따옴표는 $'...' 가 아니다
+      "echo $$'a\\' $(ssh peer-host)",
       // heredoc 본문의 치환 안에서는 따옴표가 다시 따옴표다
       "cat <<EOF\n$(grep -v '#' f) $(ssh peer-host)\nEOF",
       'cat <<EOF\n"$(tr -d \'"\' <f; ssh peer-host)"\nEOF',
@@ -1154,8 +1170,8 @@ describe("multi-mac-policy 설정과 보조 함수", () => {
       ["a '$(b)' $(c) d", "a '$(b)' $SSS d", ["c"]],
       [`"it's $(b)" '$(c)' x`, `"it's $SSS" '$(c)' x`, ["b"]],
       ["a \\$(b) c", "a \\$(b) c", []],
-      ["a\\ # $(b)", "a\\ # $SSS", ["b"]],
-      ["${a%% #*} $(b)", "${a%% #*} $SSS", ["b"]],
+      ["a\\ # $(b)", "a\\ _ $SSS", ["b"]],
+      ["${a%% #*} $(b)", "${a%% _*} $SSS", ["b"]],
       ["# $(a)\nb $(c)", "# $(a)\nb $SSS", ["c"]],
       ["a # $(b)", "a # $(b)", []],
       ['"a # $(b)" c', '"a # $SSS" c', ["b"]],
@@ -1178,6 +1194,10 @@ describe("multi-mac-policy 설정과 보조 함수", () => {
       ["`ab", "$SS", ["ab"]],
     ]
     for (const [text, outside, inner] of cases) assert.deepEqual(substitutions(text), { text: outside, inner }, text)
+    // ${…} 를 나오면 들어오기 전의 따옴표 상태로 돌아온다
+    assert.deepEqual(substitutions(`"\${a%"}"}'$(b)'" '$(c)'`).inner, ["b"])
+    assert.deepEqual(substitutions(`"\${a:-x}'$(b)'" '$(c)'`).inner, ["b"])
+    assert.deepEqual(substitutions(`\${a%"}"} '$(b)'`, true).inner, ["b"])
     // heredoc 본문의 치환 밖 따옴표와 # 는 글자다
     assert.deepEqual(substitutions(`it's "# $(a '"' ")") b`, true), { text: `it's "# $SSSSSSSSSSS b`, inner: [`a '"' ")"`] })
   })

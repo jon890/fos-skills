@@ -512,6 +512,13 @@ export function shellWords(text: string): Word[] {
   return out
 }
 
+// i 바로 앞의 `$` 가 뒤 글자와 한 묶음인가. `$$` 는 그 자체로 변수라 뒤의 따옴표나 중괄호와 묶이지 않고, 이스케이프한 `$` 는 글자다
+function afterDollar(text: string, i: number, escaped: number): boolean {
+  let k = i - 1
+  while (k > escaped && text[k] === "$") k--
+  return (i - 1 - k) % 2 === 1
+}
+
 // 뒤가 패턴인 `${값%%패턴}`, `${값/패턴/글}` 꼴. 큰따옴표 안에서도 패턴의 작은따옴표는 따옴표다. `${값:-글}` 은 아니다
 const PATTERN_EXPANSION = /^\{!?\w+(?:\[[^\]]*\])?[%#/^,]/
 
@@ -525,7 +532,7 @@ function closingParen(text: string, open: number): number {
   for (let i = open; i < text.length; i++) {
     const c = text[i]
     const top = stack.at(-1)
-    const dollar = text[i - 1] === "$" && escaped !== i - 1
+    const dollar = /["'{(]/.test(c) && afterDollar(text, i, escaped)
     if (c === "\\") escaped = ++i
     else if (c === '"') {
       if (top?.end === '"') stack.pop()
@@ -572,7 +579,7 @@ export function substitutions(text: string, heredoc = false): { text: string; in
   while (i < text.length) {
     const c = text[i]
     if (c === "'" && !inDouble) {
-      const stop = closeQuote(text, i + 1, text[i - 1] === "$" && escaped !== i - 1).end
+      const stop = closeQuote(text, i + 1, afterDollar(text, i, escaped)).end
       out += text.slice(i, stop)
       i = stop
       continue
@@ -583,8 +590,14 @@ export function substitutions(text: string, heredoc = false): { text: string; in
       i += 2
       continue
     }
-    // 낱말 머리의 # 부터 줄 끝까지는 주석이라 실행되지 않는다. 글자는 그대로 두고 치환을 꺼내지 않는다
-    if (c === "#" && !inDouble && braces.length === 0 && escaped !== i - 1 && (i === 0 || /\s/.test(text[i - 1]))) {
+    if (c === "#" && !inDouble && (i === 0 || /\s/.test(text[i - 1]))) {
+      // `${값%% #*}` 와 `a\ #b` 의 # 는 주석이 아니다. 뒤에서 text 를 읽는 mask 가 주석으로 지우지 않게 다른 글자로 바꾼다
+      if (braces.length > 0 || escaped === i - 1) {
+        out += "_"
+        i++
+        continue
+      }
+      // 낱말 머리의 # 부터 줄 끝까지는 주석이라 실행되지 않는다. 글자는 그대로 두고 치환을 꺼내지 않는다
       const nl = text.indexOf("\n", i)
       const stop = nl < 0 ? text.length : nl
       out += text.slice(i, stop)
@@ -811,37 +824,38 @@ const KNOWN_NAME = /\/[\w.+-]+$/
 const ORCA_GROUPS: ReadonlySet<string> = new Set(
   "account accounts agent agent-context automations computer environment orchestration plugin repo screenshot search status tab terminal wait worktree".split(" "),
 )
-// 다른 프로그램이 드물게 쓰는 원격 지정. `--host`, `--environment` 는 개발 서버와 배포 명령도 흔히 쓴다
-const ORCA_ONLY_MARK = /--(?:on|pairing-code)(?![\w-])|ORCA_ENVIRONMENT/
+// 다른 프로그램이 드물게 쓰는 원격 지정. `--host`, `--environment` 는 개발 서버와 배포 명령도 흔히 써서 값이 `environment:` 꼴일 때만 넣는다
+const ORCA_ONLY_MARK = /^(?:--(?:on|pairing-code)(?:=|$)|(?:--(?:host|environment)=)?environment:)/
 
-// 실행기 뒤의 변수가 낱말 여럿으로 펼쳐지는 꼴(`$VARS`, `$(cat .env)`, `"${ARGS[@]}"`)이고 뒤에 다른 명령이 오면, 실행 파일이 아니라
-// 그 앞의 대입이나 옵션이다(`env $VARS node …`). 뒤가 orca 의 하위 명령이거나 orcaOnly(ORCA_ONLY_MARK 가 있다)면 변수가 orca 일 수 있어 실행 파일로 본다
-function spreads(w: Word, next: Word | undefined, orcaOnly: boolean): boolean {
-  if (!w.dynamic || KNOWN_NAME.test(w.text)) return false
-  if (w.quoted && !/^\$(?:@|\{\w+\[@\]\})$/.test(w.text)) return false
-  if (next === undefined || next.text.startsWith("-")) return false
-  const name = basename(next.text)
-  return name === "orca" || REMOTE_SHELLS.has(name) || (!orcaOnly && !ORCA_GROUPS.has(next.text))
+// 낱말 여럿으로 펼쳐질 수 있는 변수(`$VARS`, `$(cat .env)`, `"${ARGS[@]}"`). 실행기 뒤에서는 실행 파일일 수도, 그 앞의 대입이나 옵션일 수도 있다
+const spreads = (w: Word) => w.dynamic && !KNOWN_NAME.test(w.text) && (!w.quoted || /^\$(?:@|\{\w+\[@\]\})$/.test(w.text))
+
+// 펼쳐질 수 있는 변수(at)가 실행 파일이 아니라 그 뒤의 낱말(next)이 실행 파일인가(`env $VARS node …`).
+// 뒤가 orca 의 하위 명령이거나, orca 가 주로 쓰는 원격 지정이 있으면 변수가 orca 일 수 있어 아니라고 본다
+function runsNext(words: Word[], at: number, next: number): boolean {
+  const { text } = words[next]
+  const name = basename(text)
+  if (name === "orca" || REMOTE_SHELLS.has(name)) return true
+  if (text.startsWith("-") || ORCA_GROUPS.has(text)) return false
+  return !words.some((w, i) => ORCA_ONLY_MARK.test(w.text) || (i < at && w.text.startsWith("ORCA_ENVIRONMENT=")))
 }
 
 // from 의 실행기를 겹친 만큼 벗긴다. exec 는 실제 실행 파일의 자리(없으면 -1), assigned 는 실행기가 환경 변수로 읽는 `이름=값` 인자의 자리다
-function unwrap(words: Word[], from: number, orcaOnly: boolean): { exec: number; assigned: Set<number>; fed: Fed | null } {
+function unwrap(words: Word[], from: number): { exec: number; assigned: Set<number>; fed: Fed | null } {
   const assigned = new Set<number>()
   let fed: Fed | null = null
   let i = from
-  const afterRedirects = (k: number): number => {
-    for (let found = k < words.length ? redirectOf(words[k]) : null; found; found = k < words.length ? redirectOf(words[k]) : null) k += found.rest === "" ? 2 : 1
-    return k
-  }
+  // 지나온 변수 가운데 실행 파일일 수 있는 첫 자리
+  let maybe = -1
   const skipRedirects = () => {
-    i = afterRedirects(i)
+    for (let found = i < words.length ? redirectOf(words[i]) : null; found; found = i < words.length ? redirectOf(words[i]) : null) i += found.rest === "" ? 2 : 1
   }
   for (;;) {
     skipRedirects()
-    if (i >= words.length) return { exec: -1, assigned, fed }
+    if (i >= words.length) return { exec: maybe, assigned, fed }
     const name = basename(words[i].text)
     const rule = RUNNERS.get(name)
-    if (!rule) return { exec: i, assigned, fed }
+    if (!rule) return { exec: maybe < 0 || runsNext(words, maybe, i) ? i : maybe, assigned, fed }
     const given = new Map<string, string>()
     for (i++, skipRedirects(); i < words.length && words[i].text.startsWith("-"); i++, skipRedirects()) {
       const t = words[i].text
@@ -874,7 +888,8 @@ function unwrap(words: Word[], from: number, orcaOnly: boolean): { exec: number;
       if (i >= words.length) break
       if (rule.assigns && words[i].text.includes("=")) assigned.add(i)
       else if (left > 0) left--
-      else if (!spreads(words[i], words[afterRedirects(i + 1)], orcaOnly)) break
+      else if (!spreads(words[i])) break
+      else if (maybe < 0) maybe = i
     }
   }
 }
@@ -992,7 +1007,7 @@ function* findingsOf(command: string, known: Findings, depth: number): Generator
     const before = first.text.startsWith("-") && head > 0 ? words[head - 1].text : ""
     const runner = RUNNERS.has(basename(first.text)) || (RUNNERS.has(before) && !(before === "command" && /^-\w*[vV]/.test(first.text)))
     const shell = words.find((w, i) => (i === head && SHELLS.has(basename(w.text))) || (i > head && runner && RUN_SHELLS.has(basename(w.text))))
-    const { exec, assigned, fed } = unwrap(words, wrapper < 0 ? head : wrapper, ORCA_ONLY_MARK.test(raw))
+    const { exec, assigned, fed } = unwrap(words, wrapper < 0 ? head : wrapper)
     // printf, echo 같은 일반 명령의 인자로 든 orca 는 실행되지 않으므로 보지 않는다
     const at = exec >= 0 && basename(words[exec].text) === "orca" ? exec : words.findIndex((w, i) => i >= head && basename(w.text) === "orca" && (i === head || runner))
     // 원격 셸도 조각 머리이거나 실행기(timeout 10 ssh ...) 뒤에 있으면 실제로 실행된다
