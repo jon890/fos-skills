@@ -253,6 +253,8 @@ PR 브랜치를 연 워크트리에 PR 에 없는 커밋이나 커밋하지 않�
    orch config set --json queue.batch '{"enabled":true,"risky_paths":["src/auth/**"]}'
    ```
 
+   브랜치 push 에도 CI 를 거는 저장소는 임시 브랜치에서 CI 가 한 번 더 돈다. 그 워크플로의 `on.push.branches-ignore` 에 `orch/batch/**` 를 넣는다.
+
 2. `orch queue batch-check <PR>...` 로 묶을 수 있는 PR 인지 미리 본다. 출력 줄의 뜻은 그 명령의 `--help` 에 있다.
 3. `orch queue merge --batch <PR>...` 로 맡긴다. Draft PR 도 Ready 로 바꾸지 않고 그대로 맡긴다.
 
