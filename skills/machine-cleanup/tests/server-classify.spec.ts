@@ -42,11 +42,17 @@ describe("백업 등급(REQ6)", () => {
   })
 
   test("유지인데 규칙보다 많으면 매일 정리 시각과 비교해 정상이나 원인 확인 필요를 붙인다", () => {
-    const row = (mtimes: number[]) => ({ label: "db", rule: "최신 2개", rule_key: "db", entries: mtimes.map((m, i) => ({ name: String(i), mtime: m })) })
+    const row = (mtimes: (number | null)[]) => ({ label: "db", rule: "최신 2개", rule_key: "db", entries: mtimes.map((m, i) => ({ name: String(i), mtime: m })) })
     assert.equal(backupOverRetention(row([before, before]), PRUNE), null)
     assert.equal(backupOverRetention(row([before, before, after]), PRUNE), "정상(마지막 매일 정리 뒤에 생김)")
     assert.equal(backupOverRetention(row([before, before, before]), PRUNE), "원인 확인 필요: db")
     assert.equal(backupOverRetention(row([before, before, PRUNE]), PRUNE), "원인 확인 필요: db", "정리한 그 시각에 있던 것도 남은 것이다")
+    for (const times of [
+      [null, null, null],
+      [before, after, null],
+    ])
+      assert.equal(backupOverRetention(row(times), PRUNE), "원인 확인 필요: db", "시각을 모르는 백업이 있으면 정상이라고 하지 않는다")
+    assert.equal(backupOverRetention(row([null, null]), PRUNE), null)
     assert.match(backupOverRetention(row([before, before, before]), null)!, /^판정하지 못함/)
     for (const rule of [null, "", "매일 정리가 지운다"]) assert.equal(backupOverRetention({ ...row([before, before, before]), rule }, PRUNE), null)
     assert.equal(backupOverRetention({ label: "db", rule: "최신 2개" }, PRUNE), null)
