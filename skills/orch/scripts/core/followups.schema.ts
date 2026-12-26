@@ -8,7 +8,7 @@ export const DONE_KEEP_DAYS = 30
 export const STORED = {
   path: "store/board/followups.json",
   summary: "옛 마무리가 옮긴 기능 PR 의 배포 뒤 할 일과 배포 확인, 알림, 끝남을 적는다.",
-  cleanup: "쓰기마다 끝난 지 30일이 지난 항목을 지운다. JSON 이 아닌 파일은 `followups.json.broken-<시각>` 으로 옮기고 빈 목록으로 다시 시작한다. 옮긴 파일은 명령이 지우지 않는다.",
+  cleanup: "쓰기마다 끝난 지 30일이 지난 항목을 지운다. JSON 이 아닌 파일은 옮기거나 고치지 않고 오류로 멈춘다. 예전 버전이 옮겨 둔 `followups.json.broken-<시각>` 도 명령이 지우지 않는다.",
 }
 
 // success(배포 성공), none(배포 설정 없음, 머지 즉시 확인한 것으로 본다), failure, timeout

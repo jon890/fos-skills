@@ -16,7 +16,9 @@
 //         다시 띄우는 마무리에는 처음 마무리의 옵션(항목의 finish_args: 보드, --complete 같은 마지막 PR 표시, 지시서 폴더, 배포 설정)을 그대로 준다.
 //         보드 항목도 그 보드에서 done 으로 바꾼다. --run 을 주면 처음 값 대신 그 값을 넘긴다. 둘 다 없으면 마무리가 설정의 finish.run 을 읽는다
 //
-// 종료 코드: 0 성공, 1 없는 항목이나 마무리를 띄우지 못함, 2 사용법이나 설정 오류
+// 두 명령 모두 목록이 깨졌거나 옮겨 둔 깨진 목록(.broken-*)이 있으면 파일을 그대로 두고 `FOLLOWUP-BROKEN <이유와 경로>` 와 종료 코드 1 이다.
+//
+// 종료 코드: 0 성공, 1 없는 항목, 깨진 목록이나 마무리를 띄우지 못함, 2 사용법이나 설정 오류
 // FINISH_PR 환경 변수로 마무리 스크립트 경로를 바꾼다.
 
 import { existsSync, realpathSync } from "node:fs"
@@ -26,7 +28,7 @@ import { followupLine, openFollowups } from "../core/followups.ts"
 import { expandArgs } from "../lib/args.ts"
 import { usageError } from "../lib/help/format.ts"
 import { FOLLOWUP_HELP, followupNext, recordHelp } from "../lib/help/records.ts"
-import { finishFollowup, loadFollowups } from "../lib/advance/followups.ts"
+import { finishFollowup, FollowupsBroken, peekFollowups } from "../lib/advance/followups.ts"
 import { real } from "../lib/fs.ts"
 import { mainCheckout, repoArgProblem } from "../lib/git.ts"
 import { guardWrite, MAIN_GUARD_OPTIONS } from "../lib/coordinator/main-guard.ts"
@@ -42,7 +44,7 @@ const OPTIONS = {
 } as const
 
 function list(repo: string, all: boolean): number {
-  const items = loadFollowups(repo)
+  const items = peekFollowups(repo)
   const shown = all ? items : openFollowups(items)
   if (shown.length === 0) console.log("FOLLOWUP-NONE")
   for (const item of shown) console.log(followupNext(followupLine(item)))
@@ -108,6 +110,10 @@ export async function main(argv: string[]): Promise<number> {
     if (verb === "list" && number === undefined) return list(repo, values.all ?? false)
     if (verb === "done" && /^\d+$/.test(number ?? "") && rest.length === 0) return await done(repo, Number(number), values)
   } catch (e) {
+    if (e instanceof FollowupsBroken) {
+      console.log(followupNext(`FOLLOWUP-BROKEN ${e.message.replace(/\s+/g, " ")}`))
+      return 1
+    }
     process.stderr.write(`orch-followup: ${(e as Error).message.replace(/\s+/g, " ")}\n`)
     return 2
   }
