@@ -216,10 +216,10 @@ describe("github-preview mermaid", () => {
 
   const SVG = '<svg viewBox="0 0 120.5 40"><style>#m .a path{fill:#fff!important;stroke:#111!important;}</style><g class="node"></g></svg>'
   type Gantt = { interval?: string; fromConfig?: string; excludes?: string[]; days: number }
-  type Drawn = { shown: string[]; images: Node[]; frames: Node[]; config: Record<string, unknown> }
+  type Drawn = { shown: string[]; details: Node[]; images: Node[]; frames: Node[]; config: Record<string, unknown> }
 
   // render 가 없으면 mermaid 를 받지 못한 경우다
-  async function draw(sources: string[], render?: (source: string) => string, dataset: Record<string, string> = {}, gantt?: Gantt): Promise<Drawn> {
+  async function draw(sources: string[], render?: (source: string) => string, dataset: Record<string, string> = {}, gantt?: Gantt, imageHeight = 40): Promise<Drawn> {
     const content = new Node(
       "article",
       "",
@@ -230,7 +230,7 @@ describe("github-preview mermaid", () => {
     tag.dataset = dataset
     const images: Node[] = []
     const frames: Node[] = []
-    const drawn: Drawn = { shown: [], images, frames, config: {} }
+    const drawn: Drawn = { shown: [], details: [], images, frames, config: {} }
     const mermaid = {
       initialize: (config: Record<string, unknown>) => (drawn.config = config),
       parse: async () => {},
@@ -272,6 +272,18 @@ describe("github-preview mermaid", () => {
         }
         async decode() {}
       },
+      // 상자의 높이는 2000px 에서 막힌다
+      ResizeObserver: class {
+        callback: () => void
+        constructor(callback: () => void) {
+          this.callback = callback
+        }
+        observe(box: Node) {
+          box.scrollHeight = imageHeight
+          box.clientHeight = Math.min(imageHeight, 2000)
+          this.callback()
+        }
+      },
       DOMParser: class {
         parseFromString = (svg: string) => ({ querySelector: () => ({ svg, getAttribute: () => /viewBox="([^"]*)"/.exec(svg)?.[1] }) })
       },
@@ -280,7 +292,10 @@ describe("github-preview mermaid", () => {
       },
     })
     assert.equal(body.children.length, 1, "그린 뒤 iframe 을 지운다")
-    drawn.shown = content.children.map((node) => (node.className === "mermaid-box" ? node.children[0].tag : `${node.tag}:${node.textContent}`))
+    drawn.details = content.children.filter((node) => node.tag === "details")
+    drawn.shown = content.children
+      .map((node) => (node.className === "mermaid-box" ? node.children[0].tag : node.className === "mermaid-more" ? (node.hidden ? "" : node.textContent) : `${node.tag}:${node.textContent}`))
+      .filter(Boolean)
     return drawn
   }
   const svgOf = (image: Node) => decodeURIComponent((image.src as string).replace("data:image/svg+xml;charset=utf-8,", ""))
@@ -304,9 +319,10 @@ describe("github-preview mermaid", () => {
     assert.equal(drawn.config.securityLevel, "strict")
   })
 
-  test("원문을 남기라는 표시가 있으면 그림 아래에 접어 두고, 기본 모양을 따른다", async () => {
+  test("원문을 남기라는 표시가 있으면 그림 아래에 펼쳐 두고, 기본 모양을 따른다", async () => {
     const drawn = await draw(["%% 주석\na"], () => SVG, { look: "handDrawn", source: "keep" })
     assert.deepEqual(drawn.shown, ["img", "details:그림의 원문 코드%% 주석\na"])
+    assert.equal(drawn.details[0].open, true)
     assert.equal(drawn.config.look, "handDrawn")
   })
 
@@ -341,6 +357,11 @@ describe("github-preview mermaid", () => {
 
   test("아주 긴 그림이 뒤의 본문을 밀어내지 않게 높이를 막은 상자에 넣는다", () => {
     assert.match(TEMPLATE, /\.mermaid-box \{ max-height: \d{1,4}px; overflow: auto;/)
+  })
+
+  test("상자보다 긴 그림에만 더 있다는 줄을 바로 위에 보인다", async () => {
+    assert.deepEqual((await draw(["a"], () => SVG, {}, undefined, 2001)).shown, ["그림이 더 있다. 상자 안에서 스크롤한다", "img"])
+    assert.deepEqual((await draw(["a"], () => SVG, {}, undefined, 2000)).shown, ["img"])
   })
 
   test("classDef 의 테두리 색이 손그림 노드의 빗금은 덮지 않고 다른 도형에는 남는다", async () => {

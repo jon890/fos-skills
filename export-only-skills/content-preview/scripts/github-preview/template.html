@@ -8,7 +8,7 @@
 <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/github-markdown-css/5.5.1/github-markdown-light.min.css" integrity="sha384-6m5l3OirEPBJwQnP92C6vJDl4iWEkZguzrbksDH3xivPSy/YH52aIdaxpQpFMllj" crossorigin="anonymous">
 <script src="https://cdn.jsdelivr.net/npm/marked@15.0.12/marked.min.js" integrity="sha384-948ahk4ZmxYVYOc+rxN1H2gM1EJ2Duhp7uHtZ4WSLkV4Vtx5MUqnV+l7u9B+jFv+" crossorigin="anonymous"></script>
 <!-- mermaid 는 2.5MB 라 그림이 있는 본문에서만 받는다. template 안의 script 는 받지도 돌지도 않는다. 주소가 여기 있어야 CSP 가 허용한다.
-     data-look 은 머리에 look 이 없는 그림의 모양, data-source="keep" 은 그림 아래에 원문을 접어 두는 표시다. 승인 미리보기가 둘을 넣는다. -->
+     data-look 은 머리에 look 이 없는 그림의 모양, data-source="keep" 은 그림 아래에 원문을 펼쳐 두는 표시다. 승인 미리보기가 둘을 넣는다. -->
 <template id="mermaid-script"><script src="https://cdn.jsdelivr.net/npm/mermaid@11.4.1/dist/mermaid.min.js" integrity="sha384-rbtjAdnIQE/aQJGEgXrVUlMibdfTSa4PQju4HDhN3sR2PmaKFzhEafuePsl9H/9I" crossorigin="anonymous"></script></template>
 <style>
   body {
@@ -63,6 +63,7 @@
   }
   /* 높이를 막지 않으면 아주 긴 그림 하나가 브라우저의 배치 한계에 닿아 뒤의 본문이 문서 밖으로 밀려 안 보인다. 긴 그림은 상자 안에서 스크롤한다 */
   .mermaid-box { max-height: 2000px; overflow: auto; margin: 0 0 16px; }
+  .mermaid-more { margin: 0 0 4px; color: #9a6700; font-size: 12px; }
   .mermaid-image { display: block; max-width: 100%; height: auto; margin: 0 auto; }
   .mermaid-note { margin: 0 0 4px; color: #cf222e; font-size: 12px; }
 </style>
@@ -118,8 +119,11 @@
         box.className = 'mermaid-box';
         box.append(image);
         pre.before(box);
+        markLong(box);
         if (tag.dataset.source === 'keep') {
           var details = document.createElement('details');
+          // 라벨의 style 이나 themeCSS 로 감춘 글은 그림에 안 보이므로 처음부터 펼친다
+          details.open = true;
           var summary = document.createElement('summary');
           summary.textContent = '그림의 원문 코드';
           pre.before(details);
@@ -135,6 +139,17 @@
       }
     }
     frame.remove();
+
+    // 상자에서 잘린 그림은 거기서 끝난 것처럼 보인다. 창 너비에 따라 그림의 높이가 달라지므로 크기가 바뀔 때마다 본다.
+    // 가로는 그림이 상자 너비에 맞춰 줄어 잘리지 않는다
+    function markLong(box) {
+      var more = document.createElement('p');
+      more.className = 'mermaid-more';
+      more.textContent = '그림이 더 있다. 상자 안에서 스크롤한다';
+      more.hidden = true;
+      box.before(more);
+      new ResizeObserver(function () { more.hidden = box.scrollHeight <= box.clientHeight; }).observe(box);
+    }
 
     async function draw(mermaid, id, source) {
       // 한도를 넘으면 mermaid 는 오류 대신 원문에 없는 안내 그림을 그린다

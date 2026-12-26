@@ -161,6 +161,52 @@ test("그림은 손그림이 기본이고 원문을 아래에 남기며, 바깥 
   assert.equal(external[1], tag[1])
 })
 
+// 틀의 mermaid 스크립트를 승인 화면에 적힌 표시로 돌린다. 그림은 가짜 mermaid 가 낸다
+test("승인 화면의 그림 아래 원문은 처음부터 펼쳐져 있어 그림에서 감춘 글도 보인다", async () => {
+  const source = "flowchart LR\n  C[\"<span style='display:none'>운영 DB 삭제</span>백업\"]"
+  const page = renderApprovalPreview(`\`\`\`mermaid\n${source}\n\`\`\``, "제목", "/abs/spec.md", TEMPLATE)
+  const script = [...page.matchAll(/<script>([\s\S]*?)<\/script>/g)].map(([, code]) => code).find((code) => code.includes("securityLevel"))!
+  const [, look, keep] = /<template id="mermaid-script" data-look="([^"]*)" data-source="([^"]*)">/.exec(page)!
+  type Element = Record<string, unknown> & { tag: string; children: unknown[] }
+  const shown: Element[] = []
+  const element = (tag: string) => {
+    const children: unknown[] = []
+    return { tag, children, style: {}, append: (...nodes: unknown[]) => children.push(...nodes), before: (node: Element) => shown.push(node), remove() {} } as Element
+  }
+  const pre = element("pre")
+  const svg = '<svg viewBox="0 0 10 10"></svg>'
+  const mermaid = {
+    initialize() {},
+    parse: async () => {},
+    render: async () => ({ svg }),
+    mermaidAPI: { getConfig: () => ({ maxTextSize: 50000 }), getDiagramFromText: async () => ({ type: "flowchart-v2" }) },
+  }
+  await vm.runInNewContext(script, {
+    document: {
+      body: { append: (frame: Element) => ((frame.contentWindow = { mermaid }), (frame.onload as () => void)()) },
+      getElementById: () => ({ innerHTML: "", dataset: { look, source: keep } }),
+      querySelectorAll: () => [{ parentNode: pre, textContent: source }],
+      createElement: element,
+    },
+    Image: class {
+      async decode() {}
+    },
+    ResizeObserver: class {
+      observe() {}
+    },
+    DOMParser: class {
+      parseFromString = () => ({ querySelector: () => ({ getAttribute: () => "0 0 10 10" }) })
+    },
+    XMLSerializer: class {
+      serializeToString = () => svg
+    },
+  })
+  const details = shown.find((node) => node.tag === "details")
+  assert.ok(details, "원문 자리가 없다")
+  assert.equal(details.open, true)
+  assert.ok(details.children.includes(pre), "펼친 자리에 원문 코드가 있어야 한다")
+})
+
 test("mermaid 자리가 없는 틀로는 만들지 않아 원문이 빠진 그림을 보이지 않는다", () => {
   const folder = mkdtempSync(join(tmpdir(), "approval-preview-"))
   try {
