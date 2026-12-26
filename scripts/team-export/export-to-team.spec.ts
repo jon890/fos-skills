@@ -1439,6 +1439,63 @@ describe("export-to-team 의 링크 옮기기", () => {
     assert.equal(read(join(e.team, "skills/plan/references/review-agents/critic.md")), "`plan` 과 technical-design 을 읽는다.\n")
   })
 
+  test("작업 트리가 원본 main 보다 뒤처져 새 개인 스킬이 없어도 그 이름이 든 검토 에이전트 본문을 내보내지 않는다", (t) => {
+    const e = setup(t)
+    nestSources(e)
+    writeAgents(e)
+    publishSource(e)
+    git(e.repo, ["branch", "stale"])
+    write(join(e.repo, "skills/private-tool/NOTE.md"), "개인 스킬\n")
+    write(join(e.repo, "export-only-skills/draft/NOTE.md"), "개인 스킬\n")
+    writeAgents(e, "검토 본문이다.\nprivate-tool 로 보고한다.\n`draft` 를 읽는다.\n")
+    publishSource(e)
+    git(e.repo, ["checkout", "stale"])
+    assert.ok(!existsSync(join(e.repo, "skills/private-tool/NOTE.md")))
+    for (const args of [["--apply"], ["--source-ref", "origin/main"]]) {
+      const done = run(e, ...args)
+      assert.equal(done.code, 2, args.join(" ") + done.stdout + done.stderr)
+      assert.match(done.stderr, /보내면 안 되는 이름이 있다: agents\/critic\.md:2: private-tool/)
+    }
+    assert.equal(git(e.team, ["status", "--porcelain"]), "")
+
+    git(e.repo, ["checkout", "main"])
+    writeAgents(e, "`draft` 를 읽는다.\n")
+    publishSource(e)
+    git(e.repo, ["checkout", "stale"])
+    const other = run(e, "--apply")
+    assert.equal(other.code, 2, other.stdout + other.stderr)
+    assert.match(other.stderr, /보내면 안 되는 이름이 있다: agents\/critic\.md:1: draft/)
+  })
+
+  test("내보낼 커밋에서 지운 개인 스킬도 작업 트리에 있으면 그 이름을 막는다", (t) => {
+    const e = setup(t)
+    nestSources(e)
+    writeAgents(e, "private-tool 로 보고한다.\n")
+    publishSource(e)
+    write(join(e.repo, "skills/private-tool/NOTE.md"), "개인 스킬\n")
+    const done = run(e, "--apply")
+    assert.equal(done.code, 2, done.stdout + done.stderr)
+    assert.match(done.stderr, /보내면 안 되는 이름이 있다: agents\/critic\.md:1: private-tool/)
+    assert.equal(git(e.team, ["status", "--porcelain"]), "")
+  })
+
+  test("첫 대조의 옛 원본 기준에만 있던 개인 스킬 이름은 내보낼 내용이 아니라 대조를 막지 않는다", (t) => {
+    const e = setup(t, false)
+    nestSources(e)
+    write(join(e.repo, "skills/private-tool/NOTE.md"), "개인 스킬\n")
+    writeAgents(e, "private-tool 로 보고한다.\n")
+    const sourceCommit = publishSource(e)
+    git(e.repo, ["rm", "-q", "-r", "skills/private-tool"])
+    rmSync(join(e.repo, "skills/private-tool"), { recursive: true, force: true })
+    writeAgents(e)
+    publishSource(e)
+    const file = join(e.repo, "first.json")
+    write(file, JSON.stringify([{ skill: "plan", sourceCommit, teamCommit: git(e.team, ["rev-parse", "HEAD"]) }]))
+    const done = run(e, "--first-review", file)
+    assert.equal(done.code, 3, done.stdout + done.stderr)
+    assert.ok(done.stdout.includes("skills/plan/references/review-agents/critic.md"), done.stdout)
+  })
+
   test("검토 에이전트 본문이 링크면 가리키는 개인 파일을 내보내지 않고, 작업 트리에서 빠졌으면 빈 본문으로 비교하지 않는다", (t) => {
     const e = setup(t)
     nestSources(e)

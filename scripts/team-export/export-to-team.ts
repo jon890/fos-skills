@@ -186,13 +186,15 @@ function readAgentFile(repo: string, tree: Map<string, { mode: string; oid: stri
 }
 
 // agents/ 가 없는 옛 커밋은 건너뛴다. 있으면 스냅샷에 든 스킬이 요구하는 본문이 빠졌을 때 멈춘다.
-function attachReviewAgents(repo: string, tree: Map<string, { mode: string; oid: string }> | undefined, pairs: Pair[], files: Snapshot): void {
+// 막을 스킬 이름은 작업 트리와 내보낼 커밋 양쪽에서 모은다. 작업 트리는 커밋보다 뒤처질 수 있고, 커밋에서 지운 이름도 개인 이름이다.
+// baseline 은 첫 대조가 읽는 옛 커밋이다. 내보내지 않으므로 그때만 있던 이름은 더하지 않는다.
+function attachReviewAgents(repo: string, tree: Map<string, { mode: string; oid: string }> | undefined, pairs: Pair[], files: Snapshot, baseline: boolean): void {
   const skills = new Set([...files.keys()].map((key) => key.slice(0, key.indexOf("/"))))
   const needed = [...skills].filter((name) => REVIEW_BY_SKILL[name])
   if (needed.length === 0) return
   const present = tree ? [...tree.keys()].some((path) => path.startsWith("agents/")) : isDir(join(repo, "agents"))
   if (!present) return
-  const patterns = forbiddenPatterns(repo, [...SHARED_SKILLS])
+  const patterns = forbiddenPatterns(repo, [...SHARED_SKILLS], tree && !baseline ? [...tree.keys()] : [])
   for (const skill of needed) {
     for (const name of REVIEW_BY_SKILL[skill]) {
       const sourcePath = `agents/${name}.md`
@@ -251,7 +253,7 @@ function sourceSnapshot(repo: string, sha?: string, skill?: string): Snapshot {
       }
     }
   }
-  attachReviewAgents(repo, tree, pairs, files)
+  attachReviewAgents(repo, tree, pairs, files, Boolean(skill))
   return files
 }
 
