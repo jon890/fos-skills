@@ -70,8 +70,11 @@ export async function handleCiFailure(stepContext: StepContext, state: StepState
   let action = nextSplit(facts)
   if (action.kind === "rerun") {
     const runs = action.runs
-    const posted = rerun(state, run.rules.ref, runs)
-    editBatch(run.repo, run.id, (current) => withPull(current, pull.branch, () => ({ rerun: { runs: [...runs], at: nowIso() } })))
+    const { posted, before } = rerun(state, run.rules.ref, runs)
+    // before 는 스키마에 없는 칸이다. 이미 쓴 기록은 runs 와 at 만 있고, 칸을 필수로 더하면 그 기록을 읽지 못한다.
+    // 검사(shape)는 모르는 칸을 지우지 않으므로 재시작된 큐도 다시 돌리기 직전 시도 번호를 본다
+    const rerunNote = Object.assign({ runs: [...runs], at: nowIso() }, { before })
+    editBatch(run.repo, run.id, (current) => withPull(current, pull.branch, () => ({ rerun: rerunNote })))
     if (posted) return "again"
     action = nextSplit({ ...facts, reran: true })
   }
@@ -236,16 +239,17 @@ function passedNames(state: StepState, pull: BatchPull): string[] {
 }
 
 // 다시 돌린 실행의 새 시도가 끝나기 전에는 옛 실패로 나누지 않는다.
-// 롤업이 아직 옛 실패를 보여도, 실행이 그대로 끝나 있거나 새 시도가 진행 중이면 기다린다.
+// 롤업이 아직 옛 실패를 보여도, 롤업을 읽지 못해도, 실행이 그대로 끝나 있거나 새 시도가 진행 중이면 기다린다.
 // 새 시도가 실패로 끝났거나 기다리는 시간이 다 되면 돌아간다. 그다음 검사가 실패를 확정한다
 export async function awaitRerun(stepContext: StepContext, state: StepState, run: BatchRun): Promise<void> {
   const pull = readRecord(run.repo, run.id).current
   if (!pull?.pr || !pull.rerun || pull.rerun.runs.length === 0) return
   const runs = pull.rerun.runs
+  const noted = attemptsBefore(pull)
   const limit = Math.max(0, Number(state.o.checkTimeout) * 60)
   const baseline = new Map<number, number>()
   let waited = 0
-  let noted = false
+  let announced = false
   for (;;) {
     let failed: CheckView[] | null | "rate" = "rate"
     try {
@@ -253,14 +257,12 @@ export async function awaitRerun(stepContext: StepContext, state: StepState, run
     } catch (caught) {
       if (!(caught instanceof GhRateLimit)) throw caught
     }
-    if (failed === null) return
-    if (failed !== "rate") {
-      if (failed.length === 0) return
-      if (newAttemptsDone(state, run.rules.ref, runs, baseline)) return
-    }
+    // 읽기에 성공했고 실패한 체크가 없을 때만 바로 돌아간다. 실패(null)와 한도는 옛 롤업으로 나가지 않는다
+    if (failed !== null && failed !== "rate" && failed.length === 0) return
+    if (newAttemptsDone(state, run.rules.ref, runs, noted, baseline)) return
     if (waited >= limit) return
-    if (!noted) {
-      noted = true
+    if (!announced) {
+      announced = true
       log(`실패한 잡 ${runs.join(", ")} 의 새 시도를 기다린다`)
     }
     const step = Math.min(Math.max(Number(state.o.pollMinSec) || 60, 1), limit - waited)
@@ -269,21 +271,34 @@ export async function awaitRerun(stepContext: StepContext, state: StepState, run
   }
 }
 
-// 다시 돌린 실행이 모두 처음 본 시도보다 큰 번호로 끝났는가. 한도이거나 아직 모르면 더 기다린다
-function newAttemptsDone(state: StepState, ref: RepoRef, runs: readonly number[], baseline: Map<number, number>): boolean {
+// 다시 돌리기 직전에 적어 둔 시도 번호. 없거나 숫자가 아니면 처음 본 시도로 기준을 잡는다
+function attemptsBefore(pull: BatchPull): Map<number, number> {
+  const extra = (pull.rerun as { before?: unknown } | null)?.before
+  const noted = new Map<number, number>()
+  if (!extra || typeof extra !== "object" || Array.isArray(extra)) return noted
+  for (const [key, value] of Object.entries(extra)) {
+    const id = Number(key)
+    if (Number.isInteger(id) && id > 0 && typeof value === "number" && Number.isFinite(value)) noted.set(id, value)
+  }
+  return noted
+}
+
+// 다시 돌린 실행이 모두 직전 시도보다 큰 번호로 끝났는가. 한도이거나 아직 모르면 더 기다린다.
+// 직전 번호를 기록해 뒀으면 첫 조회가 이미 끝난 다음 시도여도 바로 참이다. 재시작으로 번호를 모르면 처음 본 끝난 시도를 기준으로 삼는다
+function newAttemptsDone(state: StepState, ref: RepoRef, runs: readonly number[], noted: ReadonlyMap<number, number>, baseline: Map<number, number>): boolean {
   for (const id of runs) {
     const row = runAttempt(state, ref, id)
     if (row === "wait") return false
+    const known = noted.get(id) ?? baseline.get(id)
     if (row.status !== "completed") {
-      if (!baseline.has(id)) baseline.set(id, row.attempt - 1)
+      if (known === undefined) baseline.set(id, row.attempt - 1)
       return false
     }
-    const first = baseline.get(id)
-    if (first === undefined) {
+    if (known === undefined) {
       baseline.set(id, row.attempt)
       return false
     }
-    if (row.attempt <= first) return false
+    if (row.attempt <= known) return false
   }
   return true
 }
@@ -303,16 +318,20 @@ function runAttempt(state: StepState, ref: RepoRef, id: number): { status: strin
   }
 }
 
-// 하나라도 다시 돌렸으면 새 결과를 읽는다. 모두 실패하면 다시 돌린 것으로 보고 바로 다음으로 간다
-function rerun(state: StepState, ref: RepoRef, runs: readonly number[]): boolean {
+// 하나라도 다시 돌렸으면 새 결과를 읽는다. 모두 실패하면 다시 돌린 것으로 보고 바로 다음으로 간다.
+// before 는 다시 돌리기 직전의 시도 번호다. 그 사이에 새 시도가 이미 끝났어도 첫 조회에서 알아보게 한다
+function rerun(state: StepState, ref: RepoRef, runs: readonly number[]): { posted: boolean; before: Record<string, number> } {
+  const before: Record<string, number> = {}
   let posted = false
   for (const id of runs) {
+    const prior = runAttempt(state, ref, id)
+    if (prior !== "wait") before[String(id)] = prior.attempt
     const done = github().checks.rerunFailed(ref, id, { cwd: state.repoDir })
     if (done.ok) posted = true
     else log(`실패한 실행 ${id} 를 다시 돌리지 못했다: ${why(done.failure)}`)
   }
   if (posted) log(`실패한 잡 ${runs.join(", ")} 을 한 번 다시 돌린다`)
-  return posted
+  return { posted, before }
 }
 
 function splitBatch(state: StepState, run: BatchRun, front: readonly number[], back: readonly number[]): void {

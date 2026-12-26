@@ -130,6 +130,63 @@ test("다시 돌린 잡이 진행 중이면 옛 실패로 나누지 않고 새 �
   assert.doesNotMatch(r.stdout, /BATCH-SPLIT/)
 })
 
+test("묶음 PR 의 체크를 한 번 읽지 못해도 옛 실패로 나누지 않고 새 시도가 통과하면 모두 머지한다", async (t) => {
+  const w = batchWorld(t, { prs: [1, 2, 3, 4] })
+  w.checks = () => FAILED_RUN
+  const checks = w.github.checks
+  const readRun = checks.run.bind(checks)
+  const rollup = checks.rollup.bind(checks)
+  let seen = 0
+  let missed = false
+  checks.run = (ref, id, read) => {
+    seen += 1
+    const attempt = seen < 2 ? 1 : 2
+    const status = seen === 1 ? "completed" : seen === 2 ? "in_progress" : "completed"
+    w.github.state.runs[String(id)] = { status, run_attempt: attempt }
+    if (seen >= 3) {
+      const n = w.opened.at(-1)
+      if (n) w.pr(n).statusCheckRollup = PASSED
+    }
+    return readRun(ref, id, read)
+  }
+  checks.rollup = (n, head, opts) => {
+    if (!missed && w.github.state.reruns.length > 0 && n === String(w.opened.at(-1))) {
+      missed = true
+      return { ok: false, failure: { kind: "exit", code: 1, stdout: "", stderr: "일시 오류\n", command: "gh pr view" } }
+    }
+    return rollup(n, head, opts)
+  }
+  const r = await w.run("--batch", "--poll-min-sec", "1", "--check-timeout", "5", "1", "2", "3", "4")
+  assert.equal(r.code, 0, r.text)
+  assert.equal(missed, true, r.text)
+  assert.ok(seen >= 3, r.text)
+  assert.deepEqual(states(w, 1, 2, 3, 4), ["MERGED", "MERGED", "MERGED", "MERGED"], r.text)
+  assert.equal(w.opened.length, 1, r.text)
+  assert.deepEqual(w.github.state.reruns, ["55"])
+  assert.doesNotMatch(r.stdout, /BATCH-SPLIT/)
+})
+
+test("다시 돌린 잡이 이미 실패로 끝났으면 한도까지 기다리지 않고 원인 PR 만 뺀다", async (t) => {
+  const w = batchWorld(t, { prs: [1, 2, 3, 4] })
+  w.checks = (pr) => (names(w, String(pr.headRefOid)).includes("modules/m1/a.ts") ? FAILED_RUN : PASSED)
+  const checks = w.github.checks
+  const readRun = checks.run.bind(checks)
+  const reads = new Map<string, number>()
+  checks.run = (ref, id, read) => {
+    const key = String(id)
+    const nth = (reads.get(key) ?? 0) + 1
+    reads.set(key, nth)
+    // 홀수 조회는 다시 돌리기 직전이다. 짝수는 그 사이 이미 실패로 끝난 다음 시도다. 나뉜 묶음도 같은 실행 번호를 쓴다
+    w.github.state.runs[key] = { status: "completed", run_attempt: nth % 2 === 1 ? 1 : 2 }
+    return readRun(ref, id, read)
+  }
+  const r = await w.run("--batch", "--poll-min-sec", "1", "--check-timeout", "5", "1", "2", "3", "4")
+  assert.equal(r.code, 1, r.text)
+  assert.deepEqual(states(w, 1, 2, 3, 4), ["OPEN", "MERGED", "MERGED", "MERGED"], r.text)
+  assert.doesNotMatch(r.stdout, /새 시도를 기다린다/)
+  assert.match(r.stdout, /이 PR 의 변경 때문이다/)
+})
+
 test("기준 브랜치를 합친 새 커밋이 실패하면 그 커밋의 실패한 잡을 한 번 더 돌린다", async (t) => {
   const w = batchWorld(t, { prs: [1, 2, 3, 4] })
   w.checks = () => FAILED_RUN
