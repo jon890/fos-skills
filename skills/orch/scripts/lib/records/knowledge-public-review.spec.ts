@@ -1,5 +1,6 @@
 // 받는 쪽 공개 처리의 수신 검증, 주제별 원고, 원고 확인과 게시 승인(lib/records/knowledge-public-review.ts)을 본다(스펙 REQ1, REQ2, REQ3, REQ5, REQ6, REQ8).
 // 카드, 미리보기, 보낸 쪽 고정본은 가짜 포트다. 저장소 위치를 묻는 git 만 repo-git.ts 의 가짜가 답한다. 프로세스를 띄우지 않는다.
+import "../../../tests/helpers/session-env.ts"
 import assert from "node:assert/strict"
 import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
@@ -7,12 +8,29 @@ import { join } from "node:path"
 import { afterEach, beforeEach, test as nodeTest } from "node:test"
 import type { Approval } from "../../core/approvals.ts"
 import { candidatesHash, docPath, type Payload, type PayloadCandidate, payloadBody, renderDoc } from "../../core/knowledge-public.ts"
+import { approvalsFile } from "../board/approvals.ts"
 import type { RequestRecord } from "../coordinator/requests.ts"
 import { withRun } from "../proc.ts"
 import { repoRunner } from "../../../tests/helpers/repo-git.ts"
 import type { PublicFile } from "./knowledge-public-read.ts"
-import { approveOne, buildDraft, cardAll, cardId, confirmDraft, draftAll, publicTick, receive, type ReviewPorts, shortId, withOverrides } from "./knowledge-public-review.ts"
-import { emptyStore, readStore, registerRequest, updateStore } from "./knowledge-public-store.ts"
+import {
+  approveOne,
+  buildDraft,
+  cardAll,
+  cardId,
+  confirmDraft,
+  contribution,
+  draftAll,
+  openPrPaths,
+  previewMarkdown,
+  publicTick,
+  receive,
+  receiveAll,
+  type ReviewPorts,
+  shortId,
+  withOverrides,
+} from "./knowledge-public-review.ts"
+import { emptyStore, type Publish, readStore, registerRequest, type StoredBundle, updateStore } from "./knowledge-public-store.ts"
 
 let sandbox: string
 let repo: string
@@ -644,8 +662,10 @@ for (const [state, over, said] of ANSWERS) {
     assert.deepEqual(t.card.consumed, [])
     assert.equal(t.bundle().publish, null)
     t.card.approval = open
-    await t.tick()
+    const cleared = await t.tick()
     assert.equal(t.card.approval?.state, "cancelled")
+    // 거둔 카드는 거두지 못했다고 알리지 않는다
+    assert.equal(cleared.filter((l) => l.includes("거두지 못했다") || l.includes("오류가 났다")).length, 0, cleared.join("\n"))
     // 답한 카드의 기록이 먼저 지워져도 거둔 카드를 답으로 보지 않는다
     t.card.past = []
     assert.deepEqual(await t.tick(), [])
@@ -754,4 +774,716 @@ test("열린 PR 의 새 버전을 거절하면 고칠 명령만 안내한다. �
   assert.match(step.line, /--edit /)
   assert.doesNotMatch(step.line, /--exclude/)
   assert.equal(t.bundle().publish?.pr, 3)
+})
+
+// ── 받기 ──
+
+test("이미 받은 요청과 출처가 다른 요청, 승인 고정본과 다른 공개 데이터는 등록하지 않는다", () => {
+  const p = payload([cand("a")])
+  const input = { sources: ["notes"], snapshot: day(p), store: emptyStore() }
+  const store = emptyStore()
+  registerRequest(store, { number: 7, payload: p, excluded: {} })
+  assert.deepEqual(receive(record(p), { ...input, store }), { verdict: { action: "known" }, payload: null, excluded: {} })
+  const origin = { action: "rejected", reason: "요청 기록의 출처와 공개 데이터의 출처가 다르다" }
+  assert.deepEqual(receive(record(p, { delivery_id: "knowledge-public-2026-12-16-2" }), input).verdict, origin, "전달 번호가 다르다")
+  assert.deepEqual(receive(record(p, { from: { repo: join(sandbox, "blog"), run: "run_s", terminal: null } }), { ...input, sources: ["blog"] }).verdict, origin, "허용한 저장소가 남의 묶음을 보냈다")
+  for (const over of [{ hash: "다른 지문" }, { deliveryId: "knowledge-public-2026-12-16-2" }]) {
+    assert.deepEqual(receive(record(p), { ...input, snapshot: { ...day(p), ...over } }).verdict, { action: "rejected", reason: "보낸 쪽 승인 고정본과 공개 데이터가 다르다" })
+  }
+})
+
+// 받기 단계만 돌리고 줄과 보낸 답을 돌려준다
+function receiveOnce(records: RequestRecord[], over: Partial<ReviewPorts> = {}) {
+  mkdirSync(join(repo, ".orch"), { recursive: true })
+  writeFileSync(join(repo, ".orch/config.json"), JSON.stringify({ knowledge: { public_sources: ["notes"] } }))
+  const lines: string[] = []
+  const answers: unknown[][] = []
+  receiveAll(ctx(), ports({ approval: null, adds: 0, consumed: [] }, { answer: (number, action, reason) => (answers.push([number, action, reason]), { ok: true }), ...over }), records, lines)
+  return { lines, answers }
+}
+
+test("공개 요청이 아니거나 닫혔거나 다른 저장소가 받은 요청에는 답하지 않는다", () => {
+  const p = payload([cand("a")])
+  const snapshot = () => day(p)
+  const got = receiveOnce([record(p, { delivery_id: "approval" }), record(p, { state: "done" }), record(p, { repo: join(sandbox, "other") })], { snapshot })
+  assert.deepEqual(got, { lines: [], answers: [] })
+  assert.deepEqual(readStore(repo), emptyStore())
+})
+
+test("보낸 쪽 고정본을 읽지 못한 요청은 거절하지 않고 보류한다. 보류했다는 답은 한 번만 보낸다", () => {
+  const p = payload([cand("a")])
+  const snapshot = () => {
+    throw new Error("권한이 없다")
+  }
+  const why = "보낸 쪽 승인 고정본을 읽지 못했다"
+  assert.deepEqual(receiveOnce([record(p)], { snapshot }), { lines: [`KNOWLEDGE-PUBLIC-HOLD R7 ${why}`], answers: [[7, "hold", why]] })
+  assert.deepEqual(receiveOnce([record(p, { state: "held" })], { snapshot }), { lines: [`KNOWLEDGE-PUBLIC-HOLD R7 ${why}`], answers: [] })
+})
+
+test("거절한 요청은 이유를 답하고 알린다. 답을 남기지 못했으면 그렇게 알린다", () => {
+  const p = payload([cand("a")])
+  const why = "보낸 쪽 승인 고정본과 공개 데이터가 다르다"
+  assert.deepEqual(receiveOnce([record(p)]), { lines: [`KNOWLEDGE-PUBLIC-REJECT R7 ${why}`], answers: [[7, "reject", why]] })
+  assert.deepEqual(receiveOnce([record(p)], { answer: () => ({ ok: false, line: "REQUEST-LOCKED R7" }) }).lines, ["KNOWLEDGE-PUBLIC-REJECT-FAIL R7 REQUEST-LOCKED R7"])
+  assert.deepEqual(readStore(repo), emptyStore())
+})
+
+test("받은 요청은 아직 답하지 않았을 때만 받았다고 답한다", () => {
+  const p = payload([cand("a")])
+  const snapshot = () => day(p)
+  assert.deepEqual(receiveOnce([record(p)], { snapshot }).answers, [[7, "accept", "공개 지식 처리로 받았다"]])
+  const later = { ...payload([cand("b")]), bundle: "2026-12-17", deliveryId: "knowledge-public-2026-12-17-1" }
+  const again = receiveOnce([record(later, { id: "R8", number: 8, state: "accepted", delivery_id: later.deliveryId })], { snapshot: () => day(later) })
+  assert.deepEqual(again.answers, [])
+  assert.match(again.lines.join("\n"), /^KNOWLEDGE-PUBLIC-RECEIVED R8 /)
+})
+
+// ── 원고 ──
+
+// 원고의 주제는 언어 설정에 따라 정렬된다(localeCompare). 순서를 보는 테스트는 어느 언어에서나 순서가 같게 한글 이름만 쓴다
+
+test("고침 후보와 새 사실은 제 문서에만 더하고, 다시 확인한 사실이 함께 온 오래된 쪽 표시는 본문에 넣지 않는다", () => {
+  const files = [file("다른-문서", { topic: "다른 주제" }), file("리뷰-설정", { topic: "리뷰 설정" })]
+  const stale = { date: "2026-12-16", fact: "마지막 확인 2025-01-01, 기준 365일", source: "실측 2026-12-16, x 의 검색 결과" }
+  const moved = { date: "2026-12-16", fact: "조직 설정으로 옮겨졌다", source: LINK }
+  const got = buildDraft([cand("fix", { topic: "리뷰 메뉴 위치", fix: docPath("리뷰-설정"), facts: [stale, moved] }), cand("new", { topic: "새 도구 설정" })], { commit: BASE, files }, new Map())
+  assert.deepEqual(got.closed, [])
+  assert.deepEqual(
+    got.draft.topics.map((t) => [t.path, t.topic, t.candidates]),
+    [
+      [docPath("리뷰-설정"), "리뷰 설정", ["fix"]],
+      [docPath("새-도구-설정"), "새 도구 설정", ["new"]],
+    ],
+  )
+  const text = got.draft.files[0].text
+  assert.match(text, /^# 리뷰 설정$/m)
+  assert.match(text, /조직 설정으로 옮겨졌다/)
+  assert.doesNotMatch(text, /기준 365일/)
+})
+
+test("출처가 빈 사실은 빈 근거를 만들지 않는다", () => {
+  const facts = [
+    { date: "2026-12-16", fact: "출처가 있는 사실", source: LINK },
+    { date: "2026-12-16", fact: "이어지는 사실", source: " " },
+  ]
+  assert.deepEqual(contribution(cand("a", { facts })).evidence, [{ text: LINK, date: "2026-12-16" }])
+})
+
+test("기존 문서와 확인 날짜가 같아도 새 사실이 있으면 이미 반영한 것으로 닫지 않는다", () => {
+  const got = buildDraft(
+    [cand("a", { facts: [{ date: "2026-12-16", fact: "조직 설정으로 옮겨졌다", source: LINK }] })],
+    { commit: BASE, files: [file("codex-리뷰", { verified: "2026-12-16" })] },
+    new Map(),
+  )
+  assert.deepEqual(
+    got.draft.topics.map((t) => t.action),
+    ["change"],
+  )
+})
+
+test("기존 문서와 합친 글이 공개 검사에 걸리면 그 문서를 원고에 넣지 않고 후보를 이유와 함께 닫는다", () => {
+  const got = buildDraft(
+    [cand("a", { facts: [{ date: "2026-12-16", fact: "조직 설정으로 옮겨졌다", source: LINK }] })],
+    { commit: BASE, files: [file("codex-리뷰", { context: ["담당 메일 fake.person@example.com"] })] },
+    new Map(),
+  )
+  assert.deepEqual([got.draft.files, got.draft.topics], [[], []])
+  assert.deepEqual(got.closed, [{ id: "a", result: { status: "excluded", note: "공개 검사: 비밀값 꼴(email)" } }])
+})
+
+test("PR 본문에는 바꾸는 문서만 적고, 카드의 미리보기에는 게시하지 않는 주제와 까닭을 따로 적는다", () => {
+  const got = buildDraft(
+    [cand("a", { topic: "새 도구 설정" }), cand("b", { topic: "리뷰 설정" }), cand("c", { topic: "기다리는 주제" })],
+    { commit: BASE, files: [file("리뷰-설정", { topic: "리뷰 설정" })] },
+    new Map([[docPath("기다리는-주제"), "https://github.com/o/r/pull/3"]]),
+  )
+  assert.deepEqual(
+    got.draft.body.split("\n").filter((l) => l.startsWith("- ")),
+    [`- \`${docPath("새-도구-설정")}\`: 새 도구 설정`],
+  )
+  const kept = (topics = got.draft.topics) => previewMarkdown({ ...got.draft, topics, version: 1, review: null, card: null }).split("\n## 게시하지 않는 주제\n\n")
+  assert.deepEqual(kept()[1].trimEnd().split("\n"), ["- 기다리는 주제: 열린 PR 을 기다린다 https://github.com/o/r/pull/3", `- 리뷰 설정: 이미 반영 ${docPath("리뷰-설정")}@${BASE.slice(0, 12)}`])
+  assert.equal(kept(got.draft.topics.filter((t) => t.action === "change")).length, 1, "모두 게시하면 그 절을 두지 않는다")
+})
+
+const publish = (over: Partial<Publish> = {}): Publish => ({
+  version: 1,
+  hash: "앞 버전",
+  branch: "knowledge-public/x",
+  baseCommit: BASE,
+  commit: BASE,
+  pr: 3,
+  url: "https://github.com/o/r/pull/3",
+  state: "open",
+  mergeCommit: null,
+  ...over,
+})
+const NO_PR = { pr: null, url: null, commit: null } as const
+const MAIN = { ok: true as const, commit: BASE, branch: "main", files: [] as PublicFile[] }
+
+// 원고까지 만든 묶음 하나
+function drafted(candidates: PayloadCandidate[] = [cand("a", { topic: "새 도구 설정" })]) {
+  updateStore(repo, (s) => registerRequest(s, { number: 7, payload: payload(candidates), excluded: {} }))
+  const key = Object.keys(readStore(repo).bundles)[0]
+  draftAll(ctx(), MAIN, [])
+  const card: CardState = { approval: null, adds: 0, consumed: [] }
+  const edit = (change: (b: StoredBundle) => void) => updateStore(repo, (s) => change(s.bundles[key]))
+  const confirm = () => confirmDraft(repo, shortId(key), { by: "원고 확인 담당", note: "공식 문서를 확인했다" }, "2026-12-16T01:00:00Z")
+  const cards = async (over: Partial<ReviewPorts> = {}) => {
+    const lines: string[] = []
+    await cardAll(ctx(), ports(card, over), lines)
+    return lines
+  }
+  return { key, card, edit, confirm, cards, bundle: () => readStore(repo).bundles[key] }
+}
+
+test("다른 묶음이 브랜치를 올렸거나 PR 을 연 문서만 기다린다. 끝난 게시와 예정만 한 게시는 기다리지 않는다", () => {
+  const t = drafted()
+  const path = docPath("새-도구-설정")
+  const seen = (over: Partial<Publish> | null) => {
+    t.edit((b) => void (b.publish = over && publish(over)))
+    return [...openPrPaths(readStore(repo), "다른 묶음")]
+  }
+  const url = "https://github.com/o/r/pull/3"
+  assert.deepEqual(seen({ state: "open" }), [[path, url]])
+  assert.deepEqual(seen({ state: "reserved" }), [[path, url]], "열린 PR 의 새 버전을 예정한 묶음")
+  assert.deepEqual(seen({ ...NO_PR, state: "pushed" }), [[path, "knowledge-public/x 브랜치"]])
+  for (const over of [null, { ...NO_PR, state: "reserved" }, { ...NO_PR, state: "ready" }, { state: "merged" }, { state: "closed" }] as const) assert.deepEqual(seen(over), [])
+  t.edit((b) => void (b.draft = null))
+  assert.deepEqual(seen({ state: "open" }), [])
+})
+
+test("기본 브랜치를 읽지 못한 회차는 이유 한 줄만 남기고 원고를 만들지 않는다", async () => {
+  updateStore(repo, (s) => registerRequest(s, { number: 7, payload: payload([cand("a")]), excluded: {} }))
+  const card: CardState = { approval: null, adds: 0, consumed: [] }
+  const got = await publicTick({ ...ctx(), ports: ports(card, { base: () => ({ ok: false, error: "시간 한도" }) }) })
+  assert.deepEqual(
+    got.lines.filter((l) => !l.includes("origin 원격 주소")),
+    ["KNOWLEDGE-PUBLIC-WAIT 기본 브랜치를 읽지 못했다: 시간 한도"],
+  )
+  assert.equal(Object.values(readStore(repo).bundles)[0].draft, null)
+})
+
+test("승인을 예정했거나 쓴 게시는 기본 브랜치가 바뀌어도 원고와 승인을 되돌리지 않는다", () => {
+  const t = drafted()
+  for (const state of ["reserved", "ready"] as const) {
+    t.edit((b) => void (b.publish = publish({ ...NO_PR, state, hash: b.draft!.hash })))
+    const before = t.bundle()
+    draftAll(ctx(), { ...MAIN, commit: "d".repeat(40), files: [file("새-도구-설정", { topic: "새 도구 설정", context: ["다른 묶음이 넣은 사실"] })] }, [])
+    assert.deepEqual(t.bundle(), before)
+  }
+})
+
+test("이미 반영된 후보는 원고 단계가 닫고, 열린 PR 이 게시한 후보는 닫지 않는다", () => {
+  const t = drafted([cand("a")])
+  const base = { ...MAIN, files: [file("codex-리뷰")] }
+  const result = () => readStore(repo).candidates[`${sender}\0a`].result
+  t.edit((b) => void (b.publish = publish({ candidates: ["a"] })))
+  draftAll(ctx(), base, [])
+  assert.equal(result(), null)
+  t.edit((b) => void (b.publish = null))
+  draftAll(ctx(), base, [])
+  assert.deepEqual(result(), { status: "existing", note: `${docPath("codex-리뷰")}@${BASE.slice(0, 12)}` })
+  const closed = t.bundle()
+  draftAll(ctx(), MAIN, [])
+  assert.deepEqual(t.bundle(), closed, "남은 후보가 없는 묶음의 원고는 다시 만들지 않는다")
+})
+
+test("같은 내용의 후보가 뒤에 와 원고가 그대로여도 그 후보를 원고의 주제에 적어 함께 게시한다", () => {
+  const t = drafted([cand("a")])
+  updateStore(repo, (s) => registerRequest(s, { number: 8, payload: payload([cand("c")]), excluded: {} }))
+  draftAll(ctx(), MAIN, [])
+  assert.equal(t.bundle().draft!.version, 1)
+  assert.deepEqual(
+    t.bundle().draft!.topics.map((x) => x.candidates),
+    [["a", "c"]],
+  )
+})
+
+test("게시할 파일이 없는 원고는 확인을 청하지 않고, 확인을 남겨도 카드를 올리지 않는다", async () => {
+  const t = drafted([cand("a")])
+  t.edit((b) => void (b.draft = null))
+  const lines: string[] = []
+  draftAll(ctx(), { ...MAIN, files: [{ ...file("codex-리뷰-설정"), text: "# 꼴이 깨진 문서\n", doc: null, verified: null }] }, lines)
+  assert.deepEqual(t.bundle().draft!.files, [])
+  assert.deepEqual(lines, [])
+  t.confirm()
+  assert.deepEqual(await t.cards(), [])
+  assert.equal(t.card.adds, 0)
+})
+
+// ── 카드 ──
+
+for (const [what, line, evidence, why] of [
+  ["본문의 메일 주소", "담당 메일 fake.person@example.com", LINK, "비밀값 꼴(email)"],
+  ["근거 링크의 사내 주소 꼴", "고친 문장", "https://example.com/docs/wiki.lan/ 공식 문서", "사내 주소"],
+] as const) {
+  test(`고친 본문이 공개 검사에 걸리면 확인을 남겼어도 카드를 올리지 않고 까닭을 알린다: ${what}`, async () => {
+    const t = drafted([cand("a", { topic: "가 설정" }), cand("b", { topic: "나 설정" })])
+    // 앞 문서는 깨끗하고 뒤 문서만 걸린다
+    const text = renderDoc({ topic: "나 설정", verified: "2026-12-16", context: [line], evidence: [evidence] })
+    assert.equal(confirmDraft(repo, shortId(t.key), { edit: docPath("나-설정"), text }, "").ok, true)
+    draftAll(ctx(), MAIN, [])
+    assert.equal(t.confirm().ok, true)
+    assert.deepEqual(await t.cards(), [`KNOWLEDGE-PUBLIC-HOLD ${shortId(t.key)} 공개 검사: ${why}`])
+    assert.equal(t.card.adds, 0)
+  })
+}
+
+test("미리보기를 만들지 못했거나 미리보기 파일이 없으면 까닭을 알리고 카드를 올리지 않는다", async () => {
+  const t = drafted()
+  t.confirm()
+  const tag = `KNOWLEDGE-PUBLIC-WAIT ${shortId(t.key)}`
+  // 실패한 생성기가 파일을 남겼어도 그 파일로 올리지 않는다
+  assert.deepEqual(await t.cards({ preview: () => null }), [`${tag} 미리보기 파일이 없다`])
+  assert.deepEqual(await t.cards({ preview: ({ html }) => (writeFileSync(html, "<html>반쪽</html>"), "미리보기를 만들지 못했다: 끊김") }), [`${tag} 미리보기를 만들지 못했다: 끊김`])
+  assert.equal(t.card.adds, 0)
+  assert.equal(t.bundle().draft!.card, null)
+})
+
+test("승인을 예정했거나 쓴 게시와 올린 내용이 그대로인 PR 에는 카드를 올리지 않는다. 열린 PR 의 내용이 바뀌면 올린다", async () => {
+  const t = drafted()
+  t.confirm()
+  const { hash } = t.bundle().draft!
+  for (const over of [{ ...NO_PR, state: "ready", hash }, { ...NO_PR, state: "ready" }, { state: "open", hash }, { state: "pushed", hash }, { state: "merged" }] as const) {
+    t.edit((b) => void (b.publish = publish(over)))
+    assert.deepEqual(await t.cards(), [], JSON.stringify(over))
+  }
+  assert.equal(t.card.adds, 0)
+  t.edit((b) => void (b.publish = publish()))
+  await t.cards()
+  assert.equal(t.card.adds, 1)
+})
+
+// 다른 과정이 그 사이 기록을 바꾼 꼴
+const CHANGED: Record<string, (b: StoredBundle, bundles: Record<string, StoredBundle>) => void> = {
+  "원고 해시": (b) => void (b.draft!.hash = "다른 해시"),
+  "원고 버전": (b) => void (b.draft!.version = 9),
+  "카드 버전": (b) => void (b.draft!.card!.version = 9),
+  "미리보기 해시": (b) => void (b.draft!.card!.previewSha = "9".repeat(64)),
+  "먼저 적은 카드": (b) => void (b.draft!.card = { id: cardId(b.key), version: 90, previewSha: "9".repeat(64) }),
+  "없어진 원고": (b) => void (b.draft = null),
+  "없어진 묶음": (b, bundles) => void delete bundles[b.key],
+}
+// 바뀐 꼴마다 처음 기록에서 다시 시작한다. work 는 change 를 부를 때를 정한다. 돌려준 뒤의 기록은 바꾼 그대로여야 한다
+async function changing(key: string, names: string[], work: (change: () => void) => Promise<void>) {
+  const before = readStore(repo)
+  for (const name of names) {
+    updateStore(repo, (s) => void Object.assign(s, structuredClone(before)))
+    let after: unknown
+    await work(() => {
+      if (after) return
+      updateStore(repo, (s) => CHANGED[name](s.bundles[key], s.bundles))
+      after = readStore(repo)
+    })
+    assert.ok(after, `${name}: 바꾸는 때를 지나지 않았다`)
+    assert.deepEqual(readStore(repo), after, name)
+  }
+}
+
+test("카드를 올리는 사이 원고가 바뀌거나 없어지면 그 카드를 새 원고의 카드로 적지 않는다", async () => {
+  const t = drafted()
+  t.confirm()
+  await changing(t.key, ["원고 해시", "먼저 적은 카드", "없어진 원고", "없어진 묶음"], async (change) => {
+    const lines = await t.cards({ addCard: async (input) => (change(), ports(t.card).addCard(input)) })
+    assert.deepEqual(lines, [])
+  })
+})
+
+test("끊긴 첫 카드를 찾는 사이 원고가 바뀌거나 없어지면 그 카드를 새 원고의 카드로 적지 않는다", async () => {
+  const t = await openCard()
+  updateStore(repo, (s) => void (s.bundles[t.key].draft!.card = null))
+  await changing(t.key, ["원고 해시", "원고 버전", "먼저 적은 카드", "없어진 원고", "없어진 묶음"], async (change) => {
+    const base = ports(t.card)
+    const lines: string[] = []
+    // 찾은 카드를 적지 않은 회차는 새 카드로 이어 간다. 미리보기에서 멈춰 찾는 단계만 본다
+    await cardAll(ctx(), { ...base, cards: (id) => (change(), base.cards!(id)), preview: () => "여기서 멈춘다" }, lines)
+    assert.deepEqual(lines, [`KNOWLEDGE-PUBLIC-WAIT ${shortId(t.key)} 여기서 멈춘다`])
+  })
+})
+
+// ── 승인 ──
+
+// 원고와 어긋난 카드를 한 번 새로 올린 묶음. 다시 올린 카드(again)는 제목과 미리보기가 그대로인 새 버전이다
+async function reissued() {
+  const t = await openCard()
+  t.tamper()
+  await t.tick()
+  await t.tick()
+  assert.equal(t.bundle().draft!.card!.version, 2)
+  const again = () => t.answer("open", { version: t.card.approval!.version + 1 })
+  return { ...t, again }
+}
+
+for (const [what, prepare] of [
+  ["어긋난 카드", async () => ((t) => (t.tamper(), t))(await openCard())],
+  ["거절한 카드", async () => ((t) => (t.answer("declined"), t))(await openCard())],
+  ["승인한 카드", async () => ((t) => (t.answer("approved"), t))(await openCard())],
+  ["같은 내용으로 다시 올린 카드", async () => ((t) => (t.again(), t))(await reissued())],
+  ["기록이 없는 카드", async () => ((t) => ((t.card.approval = null), t))(await openCard())],
+] as const) {
+  test(`${what}를 읽는 사이 원고나 카드가 바뀌면 바뀐 기록에 아무것도 적지 않고 알리지도 않는다`, async () => {
+    const t = await prepare()
+    await changing(t.key, Object.keys(CHANGED), async (change) => {
+      const step = await approveOne(ctx(), ports(t.card, { card: () => (change(), t.card.approval) }), t.key)
+      assert.ok(step.action === "wait" && step.line === undefined, JSON.stringify(step))
+    })
+    assert.deepEqual(t.card.consumed, [])
+  })
+}
+
+test("알린 줄을 쓴 뒤 원고나 카드가 바뀌었으면 새 원고에 이미 알렸다고 적지 않는다", async () => {
+  const t = await openCard()
+  t.answer("declined")
+  await changing(t.key, Object.keys(CHANGED), async (change) => {
+    const step = await approveOne(ctx(), ports(t.card), t.key)
+    assert.ok(step.action === "wait" && step.logged)
+    change()
+    step.logged()
+  })
+})
+
+test("승인을 쓰는 사이 예정 게시가 바뀌거나 없어지면 게시할 차례로 적지 않는다", async () => {
+  const t = await openCard()
+  t.answer("approved")
+  const before = readStore(repo)
+  for (const change of [(p: Publish) => void (p.hash = "다른 해시"), (p: Publish) => void (p.version = 9), null]) {
+    updateStore(repo, (s) => void Object.assign(s, structuredClone(before)))
+    t.answer("approved")
+    const consume: ReviewPorts["consume"] = async () => {
+      updateStore(repo, (s) => (change ? change(s.bundles[t.key].publish!) : void (s.bundles[t.key].publish = null)))
+      return { ok: true }
+    }
+    assert.deepEqual(await approveOne(ctx(), ports(t.card, { consume }), t.key), { action: "wait", why: "예정 게시 기록이 원고와 다르다" })
+    assert.notEqual(t.bundle().publish?.state, "ready")
+  }
+  updateStore(repo, (s) => void Object.assign(s, structuredClone(before)))
+  t.answer("approved")
+  // 다른 과정이 같은 승인으로 먼저 올렸다
+  const consume: ReviewPorts["consume"] = async () => (updateStore(repo, (s) => void (s.bundles[t.key].publish!.state = "pushed")), { ok: true })
+  await approveOne(ctx(), ports(t.card, { consume }), t.key)
+  assert.equal(t.bundle().publish!.state, "pushed")
+})
+
+test("승인을 쓰지 못한 뒤 사용자가 답을 되돌리면 예정 게시가 있어도 게시하지 않는다", async () => {
+  const t = await openCard()
+  t.answer("approved")
+  await t.tick({ consume: async () => ({ ok: false, reason: "신호를 읽지 못함" }) })
+  assert.equal(t.bundle().publish?.state, "reserved")
+  t.answer("open")
+  assert.deepEqual(await approveOne(ctx(), ports(t.card), t.key), { action: "wait", why: "카드가 open 상태다" })
+  assert.equal(t.bundle().publish?.state, "reserved")
+})
+
+test("이미 쓴 카드인데 예정 게시가 없으면 게시하지 않는다", async () => {
+  const t = await openCard()
+  t.answer("used")
+  assert.deepEqual(await approveOne(ctx(), ports(t.card), t.key), { action: "wait", why: "카드가 used 상태다" })
+  assert.equal(t.bundle().publish, null)
+})
+
+test("게시를 이미 시작한 원고와 끝난 게시에는 승인을 다시 쓰지 않는다", async () => {
+  const t = await openCard()
+  t.answer("approved")
+  const { hash } = t.bundle().draft!
+  for (const over of [{ ...NO_PR, state: "ready", hash }, { state: "open", hash }, { state: "pushed", hash }, { state: "merged" }, { state: "closed" }] as const) {
+    updateStore(repo, (s) => void (s.bundles[t.key].publish = publish(over)))
+    assert.deepEqual(await approveOne(ctx(), ports(t.card), t.key), { action: "wait", why: "이미 승인을 썼다" }, JSON.stringify(over))
+  }
+  assert.deepEqual(t.card.consumed, [])
+})
+
+test("카드를 읽는 사이 다른 과정이 게시를 시작했으면 그 게시를 예정으로 되돌리지 않는다", async () => {
+  const t = await openCard()
+  t.answer("approved")
+  const { hash } = t.bundle().draft!
+  for (const over of [
+    { state: "open", hash },
+    { ...NO_PR, state: "ready" },
+  ] as const) {
+    updateStore(repo, (s) => void (s.bundles[t.key].publish = null))
+    t.answer("approved")
+    const card = () => (updateStore(repo, (s) => void (s.bundles[t.key].publish = publish(over))), t.card.approval)
+    await approveOne(ctx(), ports(t.card, { card }), t.key)
+    assert.deepEqual(t.bundle().publish, publish(over))
+  }
+})
+
+test("새 승인은 게시할 후보를 예정에 적는다. 이미 올린 버전이 있으면 그 후보는 두고 다음 후보로 적는다", async () => {
+  const t = await openCard()
+  t.answer("approved")
+  const { hash } = t.bundle().draft!
+  const before = readStore(repo)
+  for (const [over, candidates, next] of [
+    [{ ...NO_PR, state: "reserved" }, ["a"], undefined],
+    [{ ...NO_PR, state: "pushed" }, ["앞 후보"], ["a"]],
+    [{ state: "reserved" }, ["앞 후보"], ["a"]],
+    [{ state: "open" }, ["앞 후보"], ["a"]],
+  ] as const) {
+    updateStore(repo, (s) => {
+      Object.assign(s, structuredClone(before))
+      s.bundles[t.key].publish = publish({ ...over, version: 0, candidates: ["앞 후보"] })
+    })
+    t.answer("approved")
+    assert.deepEqual(await approveOne(ctx(), ports(t.card), t.key), { action: "go", version: 1, hash }, over.state)
+    const now = t.bundle().publish!
+    assert.deepEqual([now.state, now.version, now.hash, now.commit, now.candidates, now.next], ["ready", 1, hash, null, candidates, next])
+  }
+})
+
+test("카드에 적힌 미리보기 해시가 원고와 다르면 파일이 그대로여도 승인을 쓰지 않는다", async () => {
+  const t = await openCard()
+  t.answer("approved", { preview: { ...t.card.approval!.preview!, sha256: "9".repeat(64) } })
+  const step = await approveOne(ctx(), ports(t.card), t.key)
+  assert.ok(step.action === "wait")
+  assert.match(step.why, /^미리보기가 바뀌었다/)
+  assert.deepEqual(t.card.consumed, [])
+  assert.equal(t.bundle().publish, null)
+})
+
+test("다른 묶음이 다른 문서를 게시하는 중이면 기다리지 않고 승인을 쓴다", async () => {
+  const { t, key, both } = await twoBundles()
+  updateStore(repo, (s) => void (s.bundles[key].publish = publish({ ...NO_PR, state: "ready" })))
+  t.answer("approved")
+  assert.equal((await approveOne(ctx(), ports(t.card, both), t.key)).action, "go")
+})
+
+test("없는 묶음과 카드가 없는 원고는 승인을 기다린다", async () => {
+  const t = drafted()
+  for (const key of ["없는 묶음", t.key]) assert.deepEqual(await approveOne(ctx(), ports(t.card), key), { action: "wait", why: "카드가 없다" })
+})
+
+test("의견 없이 고쳐 달라고 한 답도 회차마다 알린다", async () => {
+  const t = await openCard()
+  t.answer("revise")
+  for (let i = 0; i < 2; i++) assert.deepEqual(await t.tick(), [`KNOWLEDGE-PUBLIC-REVISE ${cardId(t.key)}`])
+})
+
+test("열린 PR 의 새 버전 카드가 어긋나도 올린 버전의 기록은 지우지 않는다", async () => {
+  const t = await openCard()
+  updateStore(repo, (s) => void (s.bundles[t.key].publish = publish()))
+  t.tamper()
+  const step = await approveOne(ctx(), ports(t.card), t.key)
+  assert.ok(step.action === "wait")
+  assert.match(step.why, /새 카드를 올린다$/)
+  assert.deepEqual(t.bundle().publish, publish())
+})
+
+test("앞 원고의 카드를 거절했어도 새 원고의 카드가 어긋나면 새 카드를 올린다", async () => {
+  const t = await openCard()
+  t.answer("declined")
+  await t.tick()
+  const file = t.bundle().draft!.files[0]
+  confirmDraft(repo, shortId(t.key), { edit: file.path, text: file.text.replace("Code review 메뉴", "Review 메뉴") }, "")
+  await t.tick()
+  confirmDraft(repo, shortId(t.key), { by: "원고 확인 담당", note: "공식 문서를 확인했다" }, "")
+  await t.tick()
+  assert.equal(t.card.adds, 2)
+  t.tamper()
+  await t.tick()
+  assert.match((await t.tick()).join("\n"), /^KNOWLEDGE-PUBLIC-CARD \S+ v3 원고 v2$/)
+})
+
+test("모든 카드를 주지 않는 포트에서는 최신 카드의 답을 따른다", async () => {
+  const t = await openCard()
+  t.tamper()
+  await t.tick({ cards: undefined })
+  t.answer("declined", { note: "공개하지 않는다" })
+  assert.match((await t.tick({ cards: undefined })).join("\n"), /^KNOWLEDGE-PUBLIC-CLOSED \S+ v1 거절됨: 공개하지 않는다/)
+})
+
+test("새 카드를 올리지 못한 회차는 그 까닭만 알리고, 되돌린 답은 답한 것으로 남기지 않는다", async () => {
+  const t = await openCard()
+  t.tamper()
+  await t.tick()
+  const addCard: ReviewPorts["addCard"] = async () => ({ error: "잠시 실패" })
+  assert.deepEqual(await t.tick({ addCard }), [`KNOWLEDGE-PUBLIC-WAIT ${shortId(t.key)} 카드를 올리지 못했다: 잠시 실패`])
+  // 거절을 적은 회차가 알림 줄을 남기기 전에 끊기고, 신호를 보내지 못한 거절이 되돌려졌다
+  t.answer("declined")
+  await cardAll(ctx(), ports(t.card), [])
+  t.answer("open")
+  await t.tick({ addCard })
+  t.card.approval = null
+  const log = [...(await t.tick()), ...(await t.tick()), ...(await t.tick())]
+  assert.equal(log.length, 1, log.join("\n"))
+  assert.match(log[0], /카드 기록이 없다\. 사용자의 답을 알 수 없다/)
+})
+
+test("어긋났다고 알린 카드를 같은 내용으로 다시 올린 뒤 그 기록이 지워지면 다시 알린다", async () => {
+  const t = await reissued()
+  const html = t.card.approval!.preview!.path
+  t.tamper()
+  assert.match((await t.tick()).join("\n"), /^KNOWLEDGE-PUBLIC-CLOSED \S+ v2 미리보기가 바뀌었다/)
+  writeFileSync(html, "<html>1</html>")
+  t.again()
+  assert.deepEqual(await t.tick(), [])
+  assert.equal(t.bundle().draft!.card!.version, 3)
+  t.card.approval = null
+  assert.match((await t.tick()).join("\n"), /^KNOWLEDGE-PUBLIC-CLOSED \S+ v3 카드 기록이 없다/)
+})
+
+for (const [what, state, over] of [
+  ["종류가 다르게 다시 올린 카드의 승인", "approved", { kind: "step" }],
+  ["다시 올렸지만 이미 쓴 카드", "used", {}],
+] as const) {
+  test(`${what}는 따르지 않고 까닭을 알린다`, async () => {
+    const t = await reissued()
+    t.again()
+    t.answer(state, over)
+    assert.match((await t.tick()).join("\n"), /^KNOWLEDGE-PUBLIC-CLOSED \S+ v3 카드 버전이 원고와 다르다/)
+    assert.equal(t.bundle().draft!.card!.version, 2)
+    assert.deepEqual(t.card.consumed, [])
+  })
+}
+
+test("원고, 카드, 승인 기록을 바꿀 때마다 rev 가 올라 게시 단계가 옛 기록 위에 쓰지 않는다", async () => {
+  const t = drafted()
+  let rev = 1
+  const rises = (what: string) => {
+    assert.ok(t.bundle().rev > rev, `${what}: ${t.bundle().rev}`)
+    rev = t.bundle().rev
+  }
+  rises("원고")
+  t.confirm()
+  rises("확인")
+  await t.cards()
+  rises("카드")
+  const first = readStore(repo)
+  const again = () => updateStore(repo, (s) => void Object.assign(s, structuredClone(first)))
+  const approve = (over: Partial<ReviewPorts> = {}) => approveOne(ctx(), ports(t.card, over), t.key)
+  const opened = t.card.approval!
+  t.card.approval = { ...opened, state: "approved" }
+  await approve({ consume: async () => (rises("예정"), { ok: true }) })
+  rises("승인")
+
+  again()
+  rev = t.bundle().rev
+  t.card.approval = { ...opened, state: "declined" }
+  const step = await approve()
+  assert.ok(step.action === "wait" && step.logged)
+  step.logged()
+  rises("알림")
+
+  again()
+  rev = t.bundle().rev
+  t.card.approval = opened
+  t.edit((b) => void (b.draft!.card = null))
+  await t.cards({ preview: () => "여기서 멈춘다" })
+  rises("끊긴 첫 카드")
+
+  again()
+  rev = t.bundle().rev
+  t.card.approval = { ...opened, version: 2 }
+  t.edit((b) => void Object.assign(b.draft!, { reissued: true }))
+  await approve()
+  rises("다시 올린 카드")
+
+  again()
+  rev = t.bundle().rev
+  writeFileSync(opened.preview!.path, "<html>바뀐 미리보기</html>")
+  t.card.approval = opened
+  await approve()
+  rises("어긋난 카드")
+
+  const file = t.bundle().draft!.files[0]
+  confirmDraft(repo, shortId(t.key), { edit: file.path, text: file.text.replace("Code review 메뉴", "Review 메뉴") }, "")
+  rises("고친 본문")
+  confirmDraft(repo, shortId(t.key), { exclude: "a", reason: "사용자가 뺐다" }, "")
+  rises("뺀 후보")
+})
+
+// ── 원고 확인과 제외 ──
+
+test("없는 묶음, 원고에 없는 문서, 묶음에 없는 후보, 원고가 없는 묶음, 지난 버전의 확인은 거절하고 기록을 바꾸지 않는다", () => {
+  const t = drafted()
+  const short = shortId(t.key)
+  const by = { by: "원고 확인 담당", note: "공식 문서를 확인했다" }
+  const text = t.bundle().draft!.files[0].text
+  const refuses = (bundle: string, input: Parameters<typeof confirmDraft>[2], reason: string) => {
+    const before = readStore(repo)
+    assert.deepEqual(confirmDraft(repo, bundle, input, ""), { ok: false, reason })
+    assert.deepEqual(readStore(repo), before)
+  }
+  refuses("00000000", by, "묶음 00000000 이 없다")
+  refuses(short, { edit: docPath("다른-문서"), text }, `원고에 ${docPath("다른-문서")} 가 없다`)
+  refuses(short, { exclude: "z", reason: "사용자가 뺐다" }, "묶음에 후보 z 가 없다")
+  refuses(short, { ...by, version: 2 }, "지금 원고는 v1 이다. 그 버전을 다시 읽고 확인한다")
+  t.edit((b) => void (b.draft = null))
+  refuses(short, by, "아직 원고가 없다")
+})
+
+test("게시를 시작한 묶음에서는 후보를 빼지 않는다. 승인 전 예정만 있으면 빼고 예정을 지운다", () => {
+  const t = drafted()
+  const input = { exclude: "a", reason: "사용자가 뺐다" }
+  for (const over of [{ ...NO_PR, state: "ready" }, { state: "reserved" }, { state: "open" }] as const) {
+    t.edit((b) => void (b.publish = publish(over)))
+    const before = readStore(repo)
+    assert.deepEqual(confirmDraft(repo, shortId(t.key), input, ""), { ok: false, reason: "이미 게시를 시작한 묶음이다. 열린 PR 에서 고친다" })
+    assert.deepEqual(readStore(repo), before)
+  }
+  t.edit((b) => void (b.publish = publish({ ...NO_PR, state: "reserved" })))
+  assert.deepEqual(confirmDraft(repo, shortId(t.key), input, ""), { ok: true, line: `KNOWLEDGE-PUBLIC-EXCLUDED ${shortId(t.key)} a 사용자가 뺐다` })
+  assert.equal(t.bundle().publish, null)
+  assert.equal(t.bundle().draft!.hash, "")
+})
+
+test("원고를 만들기 전에도 후보를 뺄 수 있다", () => {
+  const t = drafted()
+  t.edit((b) => void (b.draft = null))
+  assert.equal(confirmDraft(repo, shortId(t.key), { exclude: "a", reason: "사용자가 뺐다" }, "").ok, true)
+  assert.deepEqual(readStore(repo).candidates[`${sender}\0a`].result, { status: "excluded", note: "사용자가 뺐다" })
+})
+
+test("본문을 고치면 앞 원고로 예정한 게시를 지운다. 이미 올린 PR 의 기록은 둔다", () => {
+  const t = drafted()
+  const file = t.bundle().draft!.files[0]
+  const input = { edit: file.path, text: file.text.replace("Code review 메뉴", "Review 메뉴") }
+  const line = `KNOWLEDGE-PUBLIC-EDITED ${shortId(t.key)} ${file.path}`
+  t.edit((b) => void (b.publish = publish()))
+  assert.deepEqual(confirmDraft(repo, shortId(t.key), input, ""), { ok: true, line })
+  assert.deepEqual(t.bundle().publish, publish())
+  t.edit((b) => void (b.publish = publish({ ...NO_PR, state: "reserved" })))
+  assert.deepEqual(confirmDraft(repo, shortId(t.key), input, ""), { ok: true, line })
+  assert.equal(t.bundle().publish, null)
+})
+
+// ── 회차 ──
+
+test("후보의 결과가 모두 정해졌어도 PR 이 열려 있으면 계속 보고, 끝난 묶음은 더 보지 않는다", async () => {
+  const t = drafted()
+  updateStore(repo, (s) => void (s.candidates[`${sender}\0a`].result = { status: "excluded", note: "사용자가 뺐다" }))
+  let bases = 0
+  const tick = async (over: Partial<Publish> | null) => {
+    t.edit((b) => void (b.publish = over && publish(over)))
+    const base = () => (bases++, MAIN)
+    return (await publicTick({ ...ctx(), ports: ports(t.card, { base }) })).lines
+  }
+  const open = await tick({ state: "open" })
+  assert.equal(open.length, 1, open.join("\n"))
+  assert.match(open[0], /^KNOWLEDGE-PUBLIC-WAIT .*origin 원격 주소/)
+  assert.equal(bases, 1)
+  for (const over of [null, { state: "merged" }, { state: "closed" }] as const) assert.deepEqual(await tick(over), [])
+  assert.equal(bases, 1, "볼 묶음이 없으면 기본 브랜치도 읽지 않는다")
+})
+
+test("회차가 만든 줄은 로그에 한 번씩만 쓴다", async () => {
+  const t = await openCard()
+  t.answer("declined")
+  const log: string[] = []
+  const got = await publicTick({ ...ctx(), ports: ports(t.card), log: (line) => void log.push(line) })
+  assert.ok(got.lines.length > 1)
+  assert.deepEqual(log, got.lines)
+})
+
+test("승인 파일이 깨졌다는 줄을 로그에 쓰지 못하고 끊기면 다음 회차에 다시 알린다", async () => {
+  const t = await openCard()
+  const file = String(approvalsFile(repo))
+  mkdirSync(join(file, ".."), { recursive: true })
+  writeFileSync(file, "{")
+  const cut = (line: string) => {
+    if (line.includes("승인 파일이 깨져")) throw new Error("끊김")
+  }
+  await assert.rejects(publicTick({ ...ctx(), ports: ports(t.card), log: cut }), /끊김/)
+  assert.match((await t.tick()).join("\n"), /^KNOWLEDGE-PUBLIC-WAIT 승인 파일이 깨져/)
+  assert.deepEqual(await t.tick(), [])
 })

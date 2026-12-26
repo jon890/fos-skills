@@ -658,3 +658,81 @@ test(`답, 끊김, 바뀐 미리보기, 지난 기한을 섞은 무작위 순서
   assert.ok(seen.ready > 0 && seen.refused > 0 && seen.cuts > 0 && seen.edits > 0 && seen.expired > 0, JSON.stringify(seen))
   if (process.env.KP_LOCK_ROUNDS) console.log(JSON.stringify(seen))
 })
+
+// ── 기본 포트 ──
+
+test("기본 포트는 누르지 않은 카드의 승인을 쓰지 못하고, 거두지 못한 카드를 거뒀다고 하지 않는다", async () => {
+  const t = world()
+  await t.tick()
+  const real = portsOf({ repo, main: "run_main", today: "2026-12-16", now: "2026-12-16T00:00:00Z" })
+  assert.deepEqual(await real.consume(t.id, 1), { ok: false, reason: `${t.id} 아직 누르지 않음` })
+  assert.deepEqual(t.states(), ["open"])
+  assert.equal(await real.cancel(t.id, "앞 카드에 이미 답했다"), null)
+  assert.deepEqual(t.states(), ["cancelled"])
+  assert.match((await real.cancel(t.id, "앞 카드에 이미 답했다")) ?? "", /\S/)
+})
+
+test("기본 포트는 다른 id 의 카드를 이 묶음의 카드로 주지 않는다", async () => {
+  const t = world()
+  await t.tick()
+  const real = portsOf({ repo, main: "run_main", today: "2026-12-16", now: "2026-12-16T00:00:00Z" })
+  assert.deepEqual(real.cards!("다른-카드"), [])
+  assert.equal(real.cards!(t.id).length, 1)
+})
+
+test("기본 포트는 요청에 답을 남기지 못하면 남겼다고 하지 않는다", async () => {
+  const real = portsOf({ repo, main: "run_main", today: "2026-12-16", now: "2026-12-16T00:00:00Z" })
+  const missing = real.answer(7, "hold", "허용 목록이 없다")
+  assert.equal(missing.ok, false)
+  assert.match(missing.line ?? "", /\S/)
+  const at = "2026-12-16T00:00:00Z"
+  const file = join(repo, ".orch/state/requests/R7.json")
+  mkdirSync(dirname(file), { recursive: true })
+  writeFileSync(
+    file,
+    JSON.stringify({
+      id: "R7",
+      number: 7,
+      repo,
+      title: "지식 묶음",
+      body: "b",
+      state: "sent",
+      reason: null,
+      from: { repo: join(sandbox, "notes"), run: "run_s", terminal: null },
+      to_run: "run_main",
+      created_at: at,
+      updated_at: at,
+      ack_notice_at: null,
+      board: { to: "r7", from: null, pending: [] },
+      history: [{ at, state: "sent", reason: null, run: "run_s" }],
+      delivery_id: "knowledge-public-2026-12-16-1",
+      delivery_state: "delivered",
+      response_version: 1,
+    }),
+  )
+  assert.deepEqual(real.answer(7, "hold", "허용 목록이 없다"), { ok: true })
+  assert.equal(JSON.parse(readFileSync(file, "utf8")).state, "held")
+})
+
+test("기본 포트는 미리보기 생성기가 실패하면 까닭을 돌려준다", async () => {
+  const real = portsOf({ repo, main: "run_main", today: "2026-12-16", now: "2026-12-16T00:00:00Z" })
+  const input = { md: join(sandbox, "a.md"), html: join(sandbox, "a.html"), title: "공개 지식 문서" }
+  assert.equal(real.preview(input), "미리보기를 만들지 못했다: refused")
+  const seen: string[][] = []
+  assert.equal(
+    withRun(
+      (argv) => (seen.push(argv), answered("")),
+      () => real.preview(input),
+    ),
+    null,
+  )
+  assert.equal(seen.length, 1)
+  assert.equal(seen[0][seen[0].indexOf("--out") + 1], input.html)
+})
+
+test("승인 파일을 읽지 못하면 묶음마다 오류를 알리고 카드를 올리지 않는다", async () => {
+  const t = world()
+  mkdirSync(String(approvalsFile(repo)), { recursive: true })
+  assert.match((await t.tick()).join("\n"), /^KNOWLEDGE-PUBLIC-WAIT \S+ 처리하다 오류가 났다: /)
+  assert.equal(t.bundle().draft!.card, null)
+})
