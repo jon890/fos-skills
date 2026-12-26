@@ -77,6 +77,13 @@ export function command(name: string, run: (argv: string[], opts: RunOptions) =>
   bins[name] = run
 }
 
+// 가짜 orca 의 답 하나를 바꾼다. reply 가 null 이면 상태 파일로 움직이는 본래 가짜가 답한다. 조회 실패처럼 상태 파일로 만들 수 없는 답에 쓴다
+export function orcaReply(reply: (args: string[], opts: RunOptions) => RunResult | null): void {
+  const usual = bins.orca
+  assert.ok(typeof usual === "function")
+  bins.orca = (argv, opts) => reply(argv.slice(1), opts) ?? usual(argv, opts)
+}
+
 export function hook(event: string, run: HookFake): void {
   hooks[`${event}.ts`] = run
 }

@@ -9,6 +9,9 @@ import { appendFileSync, chmodSync, existsSync, mkdirSync, readFileSync, realpat
 import { dirname, join } from "node:path"
 import { beforeEach, describe, test } from "node:test"
 import { recordHistory as recordHistoryImpl } from "../lib/launch/launch-history.ts"
+import { launchWaits, REPLAY_ID } from "../lib/launch/launch-queue.ts"
+import { readRetry } from "../lib/launch/launch-retry.ts"
+import { STALE_START_MS } from "../lib/launch/work-assignment.ts"
 import { claudeProfile, codexUsage, CREATOR } from "../../tests/fixtures/usage-limits.ts"
 import {
   CLAUDE,
@@ -17,9 +20,12 @@ import {
   command,
   env,
   gitCommand,
+  gitRepo,
+  hook,
   launch,
   lines,
   makeWorktree,
+  orcaReply,
   prepare,
   result,
   shown,
@@ -31,6 +37,7 @@ import {
   withWorldGit,
 } from "../../tests/helpers/launch-worker-world.ts"
 import type { Launch } from "../../tests/helpers/launch-worker-world.ts"
+import { test as lockTest } from "../../tests/helpers/lock-test.ts"
 import { MemoryGitHub } from "../../tests/fixtures/github-memory-model.ts"
 import { withGitHub } from "../lib/github/port.ts"
 import { reviewTarget } from "./launch-worker.ts"
@@ -132,6 +139,30 @@ describe("리뷰 worker 준비", () => {
     const [work] = JSON.parse(readFileSync(join(proj, ".orch/state/work-assignments.json"), "utf8"))
     assert.equal(work.allocation.reason, "filtered")
     assert.deepEqual(work.allocation.shares, [{ ...codex, ratio: 1 }])
+  })
+
+  test("실제 모델을 확인하지 못한 구현은 띄울 때 고른 제공자가 구현했다고 단정하지 않는다", () => {
+    const gh = new MemoryGitHub()
+    gh.state.prs[5] = { headRefName: "feat/impl", url: "https://github.com/o/r/pull/5" }
+    const implementer = () => withGitHub(gh, () => withWorldGit(() => reviewTarget(proj, 5).agent))
+    const row = {
+      task: "task_impl",
+      run: null,
+      terminal: null,
+      branch: "feat/impl",
+      worktree,
+      spec,
+      title: "구현",
+      agent: "codex",
+      model: "gpt-6.2-sol",
+      effort: "medium",
+      row: "impl-explore",
+      retry_of: null,
+    }
+    recordHistory(proj, { ...row, dispatch: "ctx_1", at: "2026-11-20T00:00:00.000Z", effective: { model_unverified: true } })
+    assert.equal(implementer(), null)
+    recordHistory(proj, { ...row, dispatch: "ctx_2", at: "2026-11-21T00:00:00.000Z", effective: { agent: "claude", model_unverified: true } })
+    assert.equal(implementer(), "claude")
   })
 
   const fable = { agent: "claude", model: "claude-fable-5-2", effort: "medium" }
@@ -309,6 +340,49 @@ describe("리뷰 worker 준비", () => {
     assert.deepEqual(lines("orca orchestration worker-start"), [])
     const same = await reviewLaunch(chooseReviewer("codex", "gpt-6.2-sol", "high"))
     assert.equal(same.code, 0, both(same))
+  })
+
+  test("추첨으로 고를 리뷰라도 지시서의 리뷰 모델이 구현 모델보다 낮으면 effort 를 올려 띄우지 않고 거절한다", async () => {
+    implementedBy("claude", "claude-opus-5-5", "high")
+    chooseReviewer("codex", "gpt-6.2-sol", "medium")
+    const [low, high] = ["medium", "high"].map((effort) => ({ agent: "codex", model: "gpt-6.2-sol", effort }))
+    mkdirSync(env.ORCH_MACHINE_DIR!, { recursive: true })
+    const row = { id: "review", default_candidate: low, distribution: "ready", policy_version: "p", candidates: [{ ...high, rank: 1, ratio: 1 }] }
+    writeFileSync(join(env.ORCH_MACHINE_DIR!, "routing-policy.json"), JSON.stringify({ recalculated_at: Date.now(), catalog: [high], rows: [row] }))
+    const r = await launch(["--repo", proj, "--name", "review-pr-5"], false)
+    assert.equal(r.code, 1, both(r))
+    assert.match(r.stderr, /거부: 리뷰 모델 .*보다 낮다/)
+    assert.deepEqual([existsSync(reviewWt), lines("orca orchestration worker-start")], [false, []])
+  })
+
+  // 두 후보의 비율을 반씩 두고 띄운 뒤, 저장된 최초 배정을 돌려준다
+  const drawReview = async (row: string, agent: string, candidates: object[]) => {
+    const [text, choice] = [readFileSync(spec, "utf8"), candidates[0]]
+    writeFileSync(spec, `${text}담당: \`src/a.ts\`\n## 할 일\n1. 검토한다\n`)
+    mkdirSync(env.ORCH_MACHINE_DIR!, { recursive: true })
+    const rows = [{ id: row, default_candidate: choice, distribution: "ready", policy_version: "p", candidates: candidates.map((one) => ({ ...one, rank: 1, ratio: 0.5 })) }]
+    writeFileSync(join(env.ORCH_MACHINE_DIR!, "routing-policy.json"), JSON.stringify({ recalculated_at: Date.now(), catalog: candidates, rows }))
+    state({ next_ids: ["ctx_1"], dispatches: { ctx_1: shown("input_accepted") } })
+    const r = await launch(["--repo", proj, "--name", "review-pr-5"], false)
+    assert.equal(r.code, 0, both(r))
+    assert.match(lines("orca orchestration worker-start")[0], new RegExp(`--agent ${agent} `))
+    return JSON.parse(readFileSync(join(proj, ".orch/state/work-assignments.json"), "utf8"))[0].allocation
+  }
+  const opusHigh = { agent: "claude", model: "claude-opus-5-6", effort: "high" }
+  const solHigh = { agent: "codex", model: "gpt-6.2-sol", effort: "high" }
+
+  test("보안 리뷰는 구현이 Claude 여도 추첨에서 Claude 만 고른다", async () => {
+    implementedBy("claude", "claude-opus-5-5", "high")
+    chooseReviewer(opusHigh.agent, opusHigh.model, opusHigh.effort, "security-review")
+    const allocation = await drawReview("security-review", "claude", [opusHigh, solHigh])
+    assert.deepEqual(allocation.shares, [{ ...opusHigh, ratio: 1 }])
+  })
+
+  test("구현한 제공자를 모르는 리뷰는 같은 제공자를 뽑을 수 있으므로 추첨하지 않고 지시서의 조합을 쓴다", async () => {
+    chooseReviewer(solHigh.agent, solHigh.model, solHigh.effort)
+    writeFileSync(spec, readFileSync(spec, "utf8").replace(/^리뷰 PR: .*\n/m, ""))
+    const allocation = await drawReview("review", "codex", [solHigh, opusHigh])
+    assert.deepEqual([allocation.kind, allocation.selected], ["default", solHigh])
   })
 
   test("보안 리뷰도 구현 모델보다 낮으면 거절하고 같은 등급 이상의 Claude 를 알린다", async () => {
@@ -563,6 +637,141 @@ describe("리뷰 worker 준비", () => {
     assert.doesNotMatch(r.stdout, /REVIEW-/)
     assert.equal(git("-C", reviewWt, "branch", "--show-current"), "review/pr-5")
   })
+
+  // 고른 Git 명령만 끼어들어 답을 바꾼다. null 이면 본래 가짜가 답한다
+  function gitReply(reply: (args: string[], opts: Parameters<typeof gitCommand>[1]) => ReturnType<typeof result> | null): void {
+    command("git", (argv, opts) => reply(argv.slice(1), opts) ?? gitCommand(argv.slice(1), opts))
+  }
+  const verifyFetch = (args: string[]) => args.includes("fetch") && args.some((word) => word.includes(":refs/orch/verify/"))
+  const notStarted = (r: Launch) => {
+    assert.equal(r.code, 1, both(r))
+    assert.match(r.stderr, new RegExp(`^워크트리는 남아 있다: ${reviewWt}$`, "m"))
+    assert.deepEqual(lines("orca orchestration worker-start"), [])
+    assert.equal(git("-C", proj, "for-each-ref", "refs/orch/"), "")
+  }
+
+  test("검증 대상 브랜치를 받지 못하면 띄우지 않고 1 이며 임시 ref 를 남기지 않는다", async () => {
+    verifySpec("`feat/impl`")
+    gitReply((args) => (verifyFetch(args) ? result(128, "", "fatal: couldn't find remote ref\n") : null))
+    const r = await launchReview()
+    notStarted(r)
+    assert.match(r.stderr, /검증 대상 브랜치를 받지 못했다\(feat\/impl\): fatal: couldn't find remote ref/)
+    assert.doesNotMatch(r.stdout, /VERIFY-CHECKOUT/)
+  })
+
+  lockTest("대기열이 다시 부른 검증에서 대상 브랜치를 받다 끊기면 만든 워크트리로 다시 시도할 원인을 남긴다", async () => {
+    verifySpec("`feat/impl`")
+    env.ORCH_CAPACITY_FORCE = "memory"
+    assert.match((await launchReview()).stdout, /^LAUNCH-QUEUED /m)
+    env.ORCH_CAPACITY_FORCE = "open"
+    gitReply((args) => (verifyFetch(args) ? result(128, "", "fatal: unable to access: Could not resolve host: github.com\n") : null))
+    env[REPLAY_ID] = withWorldGit(() => launchWaits(proj))[0].id
+    const r = await launchReview()
+    delete env[REPLAY_ID]
+    notStarted(r)
+    const retry = readRetry(r.stderr)
+    assert.match(retry?.reason ?? "", /Could not resolve host/)
+    assert.equal(retry?.worktree, reviewWt)
+  })
+
+  test("등록한 뒤 검증 대상 브랜치가 다른 커밋으로 바뀌어 적은 커밋이 없으면 옮기지 않고 1 이다", async () => {
+    verifySpec(`\`feat/impl\` ${prHead}`)
+    gitReply((args) => {
+      if (verifyFetch(args)) git("-C", proj, "push", "-q", "--force", "origin", "origin/main:refs/heads/feat/impl")
+      return null
+    })
+    const r = await launchReview()
+    notStarted(r)
+    assert.match(r.stderr, new RegExp(`검증 대상 커밋 ${prHead} 이 feat/impl 에 없다`))
+    assert.equal(git("-C", reviewWt, "branch", "--show-current"), "review/pr-5")
+  })
+
+  lockTest("만든 워크트리가 다른 저장소의 것이면 그 워크트리로 이어 다시 시도하라고 남기지 않는다", async () => {
+    verifySpec("`feat/impl`")
+    makeWorktree(reviewWt, ["init", "-q", "-b", "elsewhere", reviewWt])
+    env.ORCH_CAPACITY_FORCE = "memory"
+    assert.match((await launchReview()).stdout, /^LAUNCH-QUEUED /m)
+    env.ORCH_CAPACITY_FORCE = "open"
+    gitReply((args) => (verifyFetch(args) ? result(128, "", "fatal: unable to access: Could not resolve host: github.com\n") : null))
+    env[REPLAY_ID] = withWorldGit(() => launchWaits(proj))[0].id
+    const r = await launchReview()
+    delete env[REPLAY_ID]
+    notStarted(r)
+    assert.equal(readRetry(r.stderr), null)
+  })
+
+  test("다시 띄우는 사이 PR head 가 움직였으면 앞 head 에 놓인 워크트리를 새 head 로 옮긴다", async () => {
+    reviewSpec(5)
+    assert.equal((await launchReview()).code, 0)
+    git("-C", proj, "checkout", "-q", "--detach", prHead)
+    git("-C", proj, "commit", "-q", "--allow-empty", "-m", "pr 5 고침")
+    const moved = git("-C", proj, "rev-parse", "HEAD")
+    git("-C", proj, "push", "-q", "origin", "HEAD:refs/pull/5/head")
+    state({ next_ids: ["ctx_2"], dispatches: { ctx_2: shown("input_accepted") } })
+    const r = await launch(["--repo", proj, "--task", "task_1", "--", ...CLAUDE])
+    assert.equal(r.code, 0, both(r))
+    assert.match(r.stdout, new RegExp(`^REVIEW-CHECKOUT #5 ${moved}$`, "m"))
+    assert.equal(git("-C", reviewWt, "rev-parse", "HEAD"), moved)
+  })
+
+  test("리뷰 워크트리의 변경을 조회하지 못하면 변경이 없다고 보지 않고 옮기지 않는다", async () => {
+    reviewSpec(5)
+    gitReply((args) => (args.includes("status") && args.includes(reviewWt) ? result(128, "", "fatal: index file corrupt\n") : null))
+    const r = await launchReview()
+    notStarted(r)
+    assert.match(r.stderr, /PR head 로 옮기지 않는다/)
+    assert.equal(git("-C", reviewWt, "branch", "--show-current"), "review/pr-5")
+  })
+
+  test("PR head 를 꺼내지 못하면 기준 브랜치의 내용으로 리뷰를 띄우지 않는다", async () => {
+    reviewSpec(5)
+    gitReply((args) => (args.includes("checkout") && args.includes(prHead) ? result(1, "", "error: unable to write file\n") : null))
+    const r = await launchReview()
+    notStarted(r)
+    assert.match(r.stderr, /리뷰 PR head 를 꺼내지 못했다\(#5\): error: unable to write file/)
+    assert.doesNotMatch(r.stdout, /REVIEW-CHECKOUT/)
+  })
+
+  test("리뷰 실행 정보를 저장하지 못하면 PR 을 모르는 리뷰 worker 를 시작하지 않는다", async () => {
+    reviewSpec(5)
+    beforeLaunch(() => mkdirSync(git("-C", reviewWt, "rev-parse", "--path-format=absolute", "--git-path", "review-launch.json")))
+    const r = await launchReview()
+    assert.equal(r.code, 1, both(r))
+    assert.match(r.stderr, /리뷰 실행 정보를 저장하지 못했다/)
+    assert.deepEqual(lines("orca orchestration worker-start"), [])
+  })
+
+  // 준비를 마치고 worker 를 시작하기 직전에 도는 before-launch 핸들러
+  function beforeLaunch(change: () => void): void {
+    mkdirSync(join(proj, ".orch", "hooks"), { recursive: true })
+    writeFileSync(join(proj, ".orch", "hooks", "before-launch.ts"), "")
+    hook("before-launch", () => {
+      change()
+      return { code: 0 }
+    })
+  }
+
+  for (const [name, same, used] of [
+    ["준비하는 사이 계정이 바뀌면", 0, { codex: 0, claude: 0 }],
+    ["한도 때문에 바꾼 리뷰에서 리뷰 실행 정보를 적는 사이 계정이 바뀌어도", 1, { codex: 100, claude: 0 }],
+  ] as const)
+    test(`${name} 앞 계정의 한도로 고른 리뷰 worker 를 시작하지 않는다`, async () => {
+      implementedBy("codex", "gpt-6.2-sol", "medium")
+      const args = used.codex ? chooseReviewer("codex", "gpt-6.3-astra", "medium") : chooseReviewer("claude", "claude-opus-5-6", "high")
+      usage(used)
+      let reads = -1
+      beforeLaunch(() => void (reads = 0))
+      // 시작 직전의 확인은 계정마다 한 번씩 다시 읽는다. same 번의 확인까지는 앞 계정이 그대로다
+      orcaReply((asked) => {
+        if (asked[0] !== "account" || reads < 0 || !asked.includes("claude")) return null
+        return ++reads <= same ? null : result(0, JSON.stringify({ ok: true, result: { activeAccountId: "other", accounts: [{ id: "other", home: tmp, authMethod: "subscription-oauth" }] } }))
+      })
+      const r = await reviewLaunch(args)
+      assert.equal(r.code, 1, both(r))
+      assert.match(r.stderr, /선택 계정이 준비 중 바뀌었다/)
+      assert.deepEqual(lines("orca orchestration worker-start"), [])
+      assert.equal(existsSync(git("-C", reviewWt, "rev-parse", "--path-format=absolute", "--git-path", "review-launch.json")), same > 0)
+    })
 })
 
 describe("중간 과정과 다시 열기", () => {
@@ -1061,6 +1270,54 @@ describe("worker 셸의 orch 판정", () => {
     })
   }
 
+  for (const [name, vars, args, remote] of [
+    ["--environment 로 고른 원격", {}, ["--environment", "box"], true],
+    ["이름이 local 이어도 --on 으로 고른 원격", {}, ["--on", "local"], true],
+    ["ORCA_ENVIRONMENT 로 고른 원격", { ORCA_ENVIRONMENT: "box" }, [], true],
+    ["ORCA_PAIRING_CODE 로 고른 원격", { ORCA_PAIRING_CODE: "code" }, [], true],
+    ["--environment local", {}, ["--environment", "local"], false],
+    ["ORCA_ENVIRONMENT=local", { ORCA_ENVIRONMENT: "local" }, [], false],
+  ] as const)
+    test(`이 컴퓨터에 자리가 없으면 ${name} 작업은 ${remote ? "기다리지 않고 바로 띄운다" : "대기열에서 기다린다"}`, async () => {
+      gitRepo(worktree)
+      Object.assign(env, vars, { ORCH_CAPACITY_FORCE: "memory" })
+      state({ next_ids: ["ctx_1"], screen: probeScreen("/r/bin/orch", "/r/bin/node"), dispatches: { ctx_1: shown("input_accepted") } })
+      const r = await launch(["--worktree", worktree, "--", ...CLAUDE, ...args])
+      assert.equal(r.code, 0, both(r))
+      assert.equal(lines("orca orchestration worker-start").length, remote ? 1 : 0, both(r))
+      assert.equal(/^LAUNCH-QUEUED /m.test(r.stdout), !remote, both(r))
+    })
+
+  test("원격에 띄우는 저장소는 이 컴퓨터의 Orca 에 등록돼 있지 않아도 띄운다", async () => {
+    gitRepo(worktree)
+    state({ next_ids: ["ctx_1"], repo_missing: true, screen: probeScreen("/r/bin/orch", "/r/bin/node"), dispatches: { ctx_1: shown("input_accepted") } })
+    const r = await launch(["--repo", worktree, "--name", "x", "--", ...CLAUDE, "--environment", "box"])
+    assert.equal(r.code, 0, both(r))
+    assert.equal(lines("orca orchestration worker-start").length, 1)
+  })
+
+  test("시작했는지 모르는 원격 작업은 시간이 지나도 이 컴퓨터의 조회로 풀지 않고 다시 띄우지 않는다", async () => {
+    gitCommand(["init", "-q", "-b", "feat/x", worktree])
+    gitCommand(["-C", worktree, "commit", "-q", "--allow-empty", "-m", "init"])
+    const file = join(worktree, ".orch/state/work-assignments.json")
+    const remote = { screen: probeScreen("/r/bin/orch", "/r/bin/node"), capacity_runs: [{ id: "run_a" }] }
+    const start = (...option: string[]) => launch(["--worktree", worktree, "--", ...CLAUDE, ...option])
+    state({ ...remote, start_fail_receipt: {} })
+    const first = await start("--environment", "box")
+    assert.equal(first.code, 1, both(first))
+    const rows = JSON.parse(readFileSync(file, "utf8"))
+    rows[0].pending.at = new Date(Date.now() - 2 * STALE_START_MS).toISOString()
+    delete rows[0].pending.owner
+    writeFileSync(file, JSON.stringify(rows))
+    state({ ...remote, next_ids: ["ctx_1"], dispatches: { ctx_1: shown("input_accepted") } })
+    for (const option of [["--environment", "box"], []]) {
+      const again = await start(...option)
+      assert.equal(again.code, 1, both(again))
+      assert.match(again.stderr, /원격 인스턴스의 시작이라 이 컴퓨터에서 확인하지 못한다/)
+    }
+    assert.equal(lines("orca orchestration worker-start").length, 1)
+  })
+
   test("원격의 node 경로에 공백이 있어도 확인 줄을 읽어 띄운다", async () => {
     withoutOrchOnPath(false)
     env.LAUNCH_PROBE_WAIT = "0"
@@ -1102,6 +1359,27 @@ describe("worker 셸의 orch 판정", () => {
     assert.equal(r.code, 1, both(r))
     assert.match(r.stderr, /^거부: 원격 환경.*확인하지 못했다\. 확인 터미널을 열지 못했다/m)
     assert.equal(lines("orca terminal close").length, 0)
+  })
+
+  test("원격 확인 터미널을 열었다는 답에 터미널 이름이 없으면 확인한 것으로 보지 않고 띄우지 않는다", async () => {
+    withoutOrchOnPath(false)
+    state({ next_ids: ["ctx_1"], screen: probeScreen("/r/orch", "/r/node"), dispatches: { ctx_1: shown("input_accepted") } })
+    orcaReply((args) => (args[0] === "terminal" && args[1] === "create" ? result(0, JSON.stringify({ ok: true, result: null })) : null))
+    const r = await launch(["--worktree", worktree, "--", ...CODEX, "--on", "macbook"])
+    assert.equal(r.code, 1, both(r))
+    assert.match(r.stderr, /확인 터미널을 열지 못했다/)
+    assert.deepEqual(lines("orca orchestration worker-start"), [])
+  })
+
+  test("원격에 명령이 있어도 지시서가 같은지 읽지 못했으면 띄우지 않는다", async () => {
+    withoutOrchOnPath(false)
+    env.LAUNCH_PROBE_WAIT = "0"
+    state({ next_ids: ["ctx_1"], dispatches: { ctx_1: shown("input_accepted") } })
+    orcaReply((args) => (args[0] === "terminal" && args[1] === "read" ? result(0, JSON.stringify({ ok: true, result: { terminal: { tail: probeScreen("/r/orch", "/r/node") } } })) : null))
+    const r = await launch(["--worktree", worktree, "--", ...CODEX, "--on", "macbook"])
+    assert.equal(r.code, 1, both(r))
+    assert.match(r.stderr, /0초 안에 확인 터미널의 결과를 읽지 못했다/)
+    assert.deepEqual(lines("orca orchestration worker-start"), [])
   })
 
   test("원격 확인 터미널의 결과를 시간 안에 읽지 못하면 띄우지 않고 터미널을 닫는다", async () => {

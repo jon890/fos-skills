@@ -7,9 +7,10 @@ import { describe, test } from "node:test"
 import { test as lockTest } from "../../tests/helpers/lock-test.ts"
 import { retryLaunchWaits } from "../loop/steps/launch-queue.ts"
 import { launchHistory } from "../lib/launch/launch-history.ts"
-import { editLaunchWaits, launchWaits, REPLAY_ID } from "../lib/launch/launch-queue.ts"
+import { editLaunchWaits, launchWaits, REPLAY_FROM, REPLAY_ID, REPLAY_RUN } from "../lib/launch/launch-queue.ts"
+import { holdRelaunch, relaunchHoldAt } from "../lib/launch/relaunch-hold.ts"
 import { claudeProfile, codexUsage, CREATOR } from "../../tests/fixtures/usage-limits.ts"
-import { both, command, env, gitCommand, gitRepo, launch, lines, result, shown, spec, state, tmp, useLaunchWorld, withWorldGit, worktree } from "../../tests/helpers/launch-worker-world.ts"
+import { both, command, env, gitCommand, gitRepo, launch, lines, orcaReply, result, shown, spec, state, tmp, useLaunchWorld, withWorldGit, worktree } from "../../tests/helpers/launch-worker-world.ts"
 import { linkBin } from "../../../../modules/testkit/fake-bin.ts"
 
 useLaunchWorld()
@@ -177,6 +178,80 @@ describe("지시서를 고치고 다시 띄우기", () => {
     const edited = await launch(firstArgs(), false)
     assert.equal(edited.code, 0, both(edited))
     assert.match(starts().at(-1)!, /--agent codex --model gpt-6\.3-astra/)
+  })
+
+  test("시작 응답에 실제 모델이 없으면 Orca 가 뒤에 알려 준 모델을 구현한 모델로 기록한다", async () => {
+    writeSpec(astra)
+    prepare()
+    nextStart("ctx_first")
+    orcaReply((args) => {
+      if (args[1] !== "worker-show") return null
+      return result(0, JSON.stringify({ ok: true, result: { dispatch: { id: "ctx_first", taskId: "task_1" }, worker: { stage: "input_accepted", launch: { effective: sol } } } }))
+    })
+    const r = await launch(firstArgs(), false)
+    assert.equal(r.code, 0, both(r))
+    const { agent, model, model_unverified } = history().at(-1)!.effective!
+    assert.deepEqual([agent, model, model_unverified], [sol.agent, sol.model, undefined])
+  })
+
+  test("Run 을 적지 않은 재시도는 앞 실행의 Run 에서 다시 시작한다", async () => {
+    writeSpec(astra)
+    await launchFirst()
+    const r = await launch(["--repo", worktree, "--task", "task_1", "--retry-of", "ctx_first", "--dirty-ack", "임시 설정"], false)
+    assert.equal(r.code, 0, both(r))
+    assert.match(starts().at(-1)!, / --run run_a --task task_1 --retry-of ctx_first /)
+  })
+
+  test("--retry-of 가 다른 Task 의 dispatch 면 그 dispatch 의 워크트리에 시작하지 않는다", async () => {
+    writeSpec(astra)
+    await launchFirst()
+    const r = await launch(["--repo", worktree, "--task", "task_other", "--retry-of", "ctx_first", "--dirty-ack", "임시 설정"], false)
+    assert.equal(r.code, 1, both(r))
+    assert.match(r.stderr, /다시 띄울 dispatch 와 Task 를 이력에서 찾지 못했다/)
+    assert.equal(starts().length, 1)
+  })
+
+  // 대기열에 넣은 재시도를 상주 루프가 다시 부른 것처럼 돌린다
+  const replayRetry = async (queue: string[], next: Parameters<typeof state>[0]) => {
+    env.ORCH_CAPACITY_FORCE = "memory"
+    const queued = await launch(queue, false)
+    assert.match(queued.stdout, /^LAUNCH-QUEUED /m, both(queued))
+    env.ORCH_CAPACITY_FORCE = "open"
+    state(next)
+    env[REPLAY_ID] = withWorldGit(() => launchWaits(worktree))[0].id
+    try {
+      return await launch(queue, false)
+    } finally {
+      for (const name of [REPLAY_ID, REPLAY_FROM, REPLAY_RUN]) delete env[name]
+    }
+  }
+  const ready = { next_ids: ["ctx_next"], dispatches: { ctx_next: shown("input_accepted") } }
+  const failedWith = (more: object) => ({ start_fail_receipt: { error: { code: "start_failed" }, dispatchId: "ctx_next", taskId: "task_1", failedStage: "agent_readiness", ...more } })
+
+  for (const [name, next, held] of [
+    ["새 worker 가 떴으면 옛 worker 의 보존 표시를 지운다", ready, false],
+    ["새 worker 가 첫 화면에서 사람을 기다려도 떠 있으므로 보존 표시를 지운다", failedWith({ blockedReason: "agent-trust-workspace" }), false],
+    ["새 worker 가 시작에 실패했으면 워크트리를 정리하지 못하게 보존 표시를 남긴다", failedWith({}), true],
+  ] as const)
+    lockTest(`대기열이 다시 부른 재시도에서 ${name}`, async () => {
+      writeSpec(astra)
+      await launchFirst()
+      withWorldGit(() => holdRelaunch(worktree, { dispatch: "ctx_first", worktree, spec }))
+      const r = await replayRetry(retryArgs(), next)
+      assert.equal(starts().length, 2, both(r))
+      assert.equal(withWorldGit(() => relaunchHoldAt(worktree, worktree)) !== null, held, both(r))
+    })
+
+  lockTest("대기열이 다시 부른 띄우기는 등록할 때의 코디네이터 터미널 대신 지금 코디네이터의 터미널과 Run 으로 시작한다", async () => {
+    writeSpec(astra)
+    prepare()
+    env[REPLAY_FROM] = "term_now"
+    env[REPLAY_RUN] = "run_now"
+    const r = await replayRetry(["--worktree", worktree, "--dirty-ack", "임시 설정", "--", "--from", "term_old", "--from=term_older"], ready)
+    assert.match(r.stdout, /^LAUNCHED ctx_next/m, both(r))
+    assert.match(starts()[0], / --run run_now /)
+    assert.match(starts()[0], / --agent codex .*--from term_now$/)
+    assert.doesNotMatch(starts()[0], /term_old/)
   })
 
   lockTest("대기열에서 다시 부른 재시도도 고친 지시서로 띄우고 알림에 실제 에이전트, 모델, effort 를 보인다", async () => {

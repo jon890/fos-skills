@@ -17,12 +17,14 @@ import { FAKE_LINT_ENV, fakeLintValue, type LoggedLint } from "../../tests/fixtu
 import { cloudSpec } from "../../tests/helpers/cloud-world.ts"
 import { claimMarker, ME, PEER } from "../../tests/helpers/claims-fixture.ts"
 import { boardItems, creates, issueFixture, patchGh, type IssueFixture } from "../../tests/helpers/issues-fixture.ts"
+import { verifySpec } from "../../tests/fixtures/verification-specs.ts"
 import {
   CLAUDE,
   CODEX,
   both,
   env,
   gitCommand,
+  gitRepo,
   launch,
   lines,
   makeWorktree,
@@ -74,6 +76,22 @@ describe("claude 프로필 준비 판정", () => {
     assert.match(r.stderr, /프로필 p1 에 plugins 링크, settings\.json 가 없어/)
     assert.match(r.stderr, / worker link-profile p1 --apply$/m)
     assert.equal(lines("orca orchestration").length, 0)
+  })
+
+  test("추첨이 고른 Claude 의 프로필이 갖춰지지 않았으면 플러그인을 보지 못하는 worker 를 시작하지 않는다", async () => {
+    profiles(false)
+    gitRepo(worktree)
+    const codex = { agent: "codex", model: "gpt-6.2-sol", effort: "medium" }
+    const claude = { agent: "claude", model: "claude-opus-5-5", effort: "medium" }
+    mkdirSync(env.ORCH_MACHINE_DIR!, { recursive: true })
+    const row = { id: "impl-explore", default_candidate: codex, distribution: "ready", policy_version: "p", candidates: [{ ...claude, rank: 1, ratio: 1 }] }
+    writeFileSync(join(env.ORCH_MACHINE_DIR!, "routing-policy.json"), JSON.stringify({ recalculated_at: Date.now(), catalog: [codex, claude], rows: [row] }))
+    writeFileSync(spec, "# 일\n허락: push\nworker 선택: `codex` `gpt-6.2-sol` effort `medium`. 행: impl-explore. 이유: 테스트.\n담당: `src/a.ts`\n## 할 일\n1. 한 가지 일\n")
+    state({ next_ids: ["ctx_1"], dispatches: { ctx_1: shown("input_accepted") } })
+    const r = await launch(["--worktree", worktree, "--dirty-ack", "테스트"], false)
+    assert.equal(r.code, 1, both(r))
+    assert.match(r.stderr, /프로필 p1 에 plugins 링크, settings\.json 가 없어/)
+    assert.deepEqual(lines("orca orchestration worker-start"), [])
   })
 
   test("갖춰진 프로필이면 띄운다", async () => {
@@ -417,6 +435,16 @@ describe("spec-lint 검사", () => {
     assert.match(r.stderr, /경고: spec-lint 가 종료 코드 2 로 끝나/)
   })
 
+  test("지시서 검사가 예기치 않게 죽으면 통과로 보지 않고 이유와 함께 5 로 멈춘다", async () => {
+    // 발견 목록이 아닌 값을 돌려줘 검사가 TypeError 로 죽는다
+    env[FAKE_LINT_ENV] = JSON.stringify({ findings: null })
+    state({ next_ids: ["ctx_1"], dispatches: { ctx_1: shown("input_accepted") } })
+    const r = await launch(["--worktree", worktree, "--", ...CLAUDE])
+    assert.equal(r.code, 5, both(r))
+    assert.match(r.stderr, /TypeError/)
+    assert.deepEqual(lines("orca orchestration worker-start"), [])
+  })
+
   test("같은 폴더에서 살아 있는 dispatch 의 지시서만 함께 넘기고 자신과 공통 지시서는 뺀다", async () => {
     fakeLint(0)
     const other = join(tmp, "spec-other.md")
@@ -736,6 +764,37 @@ describe("같은 항목의 정리가 도는 동안 단계가 맞지 않으면 �
     assert.deepEqual(lines("make "), [])
   })
 
+  test("독립 검증을 등록하지 못하면 정리가 돌아도 등록 없는 요청을 대기열에 넣지 않는다", async () => {
+    localEnv()
+    const proj = projWithBoard({ id: "feature-a", status: "doing", pr: "#289" })
+    finishPid(proj, "289", String(process.pid))
+    stageLint([STAGE])
+    // 원격에 검증할 브랜치가 없다
+    gitCommand(["init", "-q", "--bare", "-b", "main", join(tmp, "origin.git")])
+    gitCommand(["-C", proj, "remote", "add", "origin", join(tmp, "origin.git")])
+    writeFileSync(spec, verifySpec("target: feat/none").replace("board: {none: 테스트}", "board: { id: feature-a }"))
+    state({ next_ids: ["ctx_1"] })
+    const r = await launch(["--repo", proj, "--name", "x"], false)
+    assert.equal(r.code, 1, both(r))
+    assert.match(r.stderr, /거부: 독립 검증을 등록하지 못해 띄우지 않는다/)
+    assert.doesNotMatch(r.stderr, /TypeError/)
+    assert.doesNotMatch(r.stdout, /LAUNCH-QUEUED/)
+    assert.deepEqual(launchWaits(proj), [])
+  })
+
+  test("클라우드에 맡길 수 있는 지시서를 정리 뒤로 미루면 클라우드 차례를 잃지 않게 표시한다", async () => {
+    localEnv()
+    const proj = projWithBoard({ id: "feature-a", status: "doing", pr: "#289" })
+    writeFileSync(join(proj, ".orch/config.json"), JSON.stringify({ cloud: { enabled: true } }))
+    finishPid(proj, "289", String(process.pid))
+    stageLint([STAGE])
+    cloudSpec(tmp, "spec", { lines: ["branch: feat/a", "cloud: true", "board: { id: feature-a }"] })
+    state({ next_ids: ["ctx_1"] })
+    const r = await launch(["--repo", proj, "--name", "x"], false)
+    assert.match(r.stdout, /^LAUNCH-QUEUED /m, both(r))
+    assert.equal(launchWaits(proj)[0].cloudPending, true)
+  })
+
   test("preflight 는 정리가 돌아도 대기열에 넣지 않고 막는다", async () => {
     localEnv()
     const proj = projWithBoard({ id: "feature-a", status: "doing", pr: "#289" })
@@ -846,6 +905,8 @@ describe("같은 항목의 정리가 도는 동안 단계가 맞지 않으면 �
     clear()
     writeItem({ id: "other", pr: "#289" })
     mark("289", alive)
+    assert.equal(itemFinishRunning(proj, specPath, ""), false)
+    writeFileSync(board, "{")
     assert.equal(itemFinishRunning(proj, specPath, ""), false)
     rmSync(board)
     assert.equal(itemFinishRunning(proj, specPath, ""), false)
@@ -1165,6 +1226,57 @@ describe("번호 미리 잡기", () => {
     assert.equal((await launch(["--worktree", worktree, "--", ...CLAUDE])).code, 2)
     assert.equal(lines("orca orchestration worker-start").length, 0)
   })
+
+  const RESERVED = "RESERVED analysis-api V157 db/V157__x.sql\n"
+  const ONE = SPEC.replace(/번호 예약: adr.*\n/, "")
+
+  test("브랜치 줄이 없는 지시서의 번호는 예약하지 않는다", async () => {
+    writeFileSync(spec, ONE.replace("브랜치: `feat/x`\n", ""))
+    reserveFake(() => result(0, RESERVED))
+    state({ next_ids: ["ctx_1"], dispatches: { ctx_1: shown("input_accepted") } })
+    const r = await launch(["--worktree", worktree, "--", ...CLAUDE])
+    assert.equal(r.code, 2, both(r))
+    assert.deepEqual([lines("reserve "), lines("orca orchestration worker-start")], [[], []])
+  })
+
+  test("--base 를 주면 그 기준 브랜치에서 다음 번호를 잡는다", async () => {
+    writeFileSync(spec, ONE)
+    reserveFake(() => result(0, RESERVED))
+    state({ next_ids: ["ctx_1"], dispatches: { ctx_1: shown("input_accepted") } })
+    const r = await launch(["--worktree", worktree, "--base", "release/2", "--", ...CLAUDE])
+    assert.equal(r.code, 0, both(r))
+    assert.match(lines("reserve ")[0], / --branch feat\/x --base release\/2$/)
+  })
+
+  for (const [name, answer] of [
+    ["실패로 끝난 예약이 번호를 출력해도", result(1, RESERVED)],
+    ["성공으로 끝난 예약이 번호를 출력하지 않으면", result(0, "예약했다\n")],
+  ] as const)
+    test(`${name} 그 번호를 잡은 것으로 지시서에 적지 않는다`, async () => {
+      writeFileSync(spec, ONE)
+      reserveFake(() => answer)
+      state({ next_ids: ["ctx_1"], dispatches: { ctx_1: shown("input_accepted") } })
+      const r = await launch(["--worktree", worktree, "--", ...CLAUDE])
+      assert.equal(r.code, 0, both(r))
+      assert.doesNotMatch(r.stdout, /RESERVED-FOR-SPEC/)
+      assert.doesNotMatch(readFileSync(spec, "utf8"), /V157/)
+    })
+
+  test("번호를 잡는 동안 다른 쪽이 지시서를 고쳤으면 덮어쓰지 않고 멈춘다", async () => {
+    writeFileSync(spec, ONE)
+    let edited = ""
+    reserveFake(() => {
+      edited = readFileSync(spec, "utf8") + "사용자가 더한 줄\n"
+      writeFileSync(spec, edited)
+      return result(0, RESERVED)
+    })
+    state({ next_ids: ["ctx_1"], dispatches: { ctx_1: shown("input_accepted") } })
+    const r = await launch(["--worktree", worktree, "--", ...CLAUDE])
+    assert.equal(r.code, 2, both(r))
+    assert.match(r.stderr, /번호를 잡는 동안 지시서가 바뀌었다/)
+    assert.equal(readFileSync(spec, "utf8"), edited)
+    assert.deepEqual(lines("orca orchestration worker-start"), [])
+  })
 })
 
 test("메인이 아닌 Run 의 이유 있는 띄우기는 알림 뒤 dispatch 기록에도 이유를 남긴다", async () => {
@@ -1180,6 +1292,58 @@ test("메인이 아닌 Run 의 이유 있는 띄우기는 알림 뒤 dispatch �
   assert.equal(record.main_guard.target_repo, worktree)
   const called = readFileSync(log, "utf8")
   assert.ok(called.indexOf("orchestration send") < called.indexOf("orchestration worker-start"))
+})
+
+test("메인이 아닌 Run 이 이유 없이 띄우면 워크트리도 worker 도 만들지 않는다", async () => {
+  const entries = join(worktree, ".orch", "state", "loop-runs")
+  mkdirSync(entries, { recursive: true })
+  writeFileSync(join(entries, "main.json"), JSON.stringify({ run: "main", registered_at: "2026-11-17T00:00:00Z", coordinator_terminal: "tm" }))
+  state({ main_guard: true, terminals: [{ handle: "tm", agentIdentity: "codex" }], next_ids: ["ctx_1"], dispatches: { ctx_1: shown("input_accepted") } })
+  const done = await launch(["--worktree", worktree, "--run", "other", "--", ...CODEX])
+  assert.equal(done.code, 1, both(done))
+  assert.match(done.stderr, /^NOT-MAIN main=main caller=other /m)
+  assert.deepEqual(lines("orca orchestration worker-start"), [])
+})
+
+test("--not-main 이유는 새 워크트리를 만드는 명령에도 넘긴다", async () => {
+  state({ next_ids: ["ctx_1"], dispatches: { ctx_1: shown("input_accepted") } })
+  const done = await launch(["--repo", tmp, "--name", "new", "--not-main", "승인받은 긴급 수정", "--", ...CODEX])
+  assert.equal(done.code, 0, both(done))
+  assert.match(lines("make ")[0], / --not-main 승인받은 긴급 수정$/)
+})
+
+test("옛 위치의 설정이 남은 저장소에서는 저장소 값 없이 띄우지 않고 2 로 멈춘다", async () => {
+  mkdirSync(join(worktree, ".omc", "orch"), { recursive: true })
+  writeFileSync(join(worktree, ".omc", "orch", "config.json"), "{}")
+  state({ next_ids: ["ctx_1"], dispatches: { ctx_1: shown("input_accepted") } })
+  const done = await launch(["--worktree", worktree, "--", ...CODEX])
+  assert.equal(done.code, 2, both(done))
+  assert.match(done.stderr, /옛 위치가 남아 있다: \.omc\/orch/)
+  assert.deepEqual(lines("orca orchestration worker-start"), [])
+})
+
+describe("함께 쓸 수 없는 인자", () => {
+  const NEW = () => ["--repo", tmp, "--name", "new"]
+  for (const [name, args, message] of [
+    ["빈 --spec", () => ["--spec=", ...NEW()], /--spec 이 필요하다/],
+    ["--task 없는 --retry-of", () => [...NEW(), "--retry-of", "ctx_1"], /--task 와 --retry-of 를 함께 준다/],
+    ["모르는 --limited-provider", () => [...NEW(), "--limited-provider", "codex,gemini"], /--limited-provider 는 claude, codex, grok/],
+    ["--task 없는 --preflight", () => [...NEW(), "--preflight"], /--preflight 는 --task 와 함께 준다/],
+    ["--task 와 --worktree", () => ["--task", "task_1", "--worktree", worktree], /다시 띄우기의 워크트리는 이력에서 읽는다/],
+    ["--task 와 --name", () => ["--task", "task_1", "--name", "new"], /다시 띄우기의 워크트리는 이력에서 읽는다/],
+    ["--worktree 와 --resume-remote", () => ["--worktree", worktree, "--resume-remote"], /--worktree 와 --repo\/--name\/--resume-remote 은 함께 쓰지 않는다/],
+    ["--name 없는 --repo", () => ["--repo", tmp], /새 워크트리는 --repo 와 --name/],
+    ["--repo 없는 --name", () => ["--name", "new"], /새 워크트리는 --repo 와 --name/],
+    ["-- 뒤의 --task", () => [...NEW(), "--", "--task", "task_1"], /--task 와 --retry-of 는 -- 앞에 준다/],
+    ["-- 뒤의 --retry-of", () => [...NEW(), "--", "--retry-of", "ctx_1"], /--task 와 --retry-of 는 -- 앞에 준다/],
+  ] as const)
+    test(`${name} 는 사용법 오류 2 이고 아무것도 만들지 않는다`, async () => {
+      state({ next_ids: ["ctx_1"], dispatches: { ctx_1: shown("input_accepted") } })
+      const done = await launch(args(), false)
+      assert.equal(done.code, 2, both(done))
+      assert.match(done.stderr, message)
+      assert.deepEqual([lines("make "), lines("orca orchestration worker-start")], [[], []])
+    })
 })
 
 describe("grokRules", () => {
@@ -1289,6 +1453,54 @@ describe("기능 이슈(docs/features/orch/issue-tracking)", () => {
     assert.match(startSpec(), /이슈: https:\/\/github\.com\/jon890\/fos-skills\/issues\/7\./)
     assert.equal(creates(f).length, 0)
   })
+
+  // 전체 범위로 켠 저장소에서 항목 id 를 적지 않은 지시서
+  const plainSpec = (head = "") => {
+    writeFileSync(f.config, JSON.stringify({ issues: { enabled: true, scope: "all" } }))
+    writeFileSync(
+      spec,
+      `# 저장 오류를 고친다\n\n${head}브랜치: \`fix/save\`\n허락: push 와 draft PR 생성은 사용자가 허락했다.\n\n## 배경\n저장이 끊긴다.\n\n## 할 일\n루프를 쓰지 않는다(기존 동작을 고친다).\n`,
+    )
+  }
+  // 다른 맥이 맡은 이슈가 붙은 항목 하나만 있는 보드
+  const heldItem = (item: Record<string, unknown>) => {
+    patchGh(f, { issues: { "jon890/fos-skills#7": { title: "저장 오류", comments: [{ id: 1, ...claimMarker("jon890", PEER) }], assignees: [], state: "open" } } })
+    writeFileSync(f.board, JSON.stringify({ items: [{ title: "저장 오류", status: "doing", issue: "https://github.com/jon890/fos-skills/issues/7", ...item }] }))
+  }
+  for (const [name, head, item] of [
+    ["같은 브랜치의 항목", "", { id: "save", branch: "fix/save" }],
+    ["보드 항목을 새로 만든다고 적었지만 같은 이름이 이미 있는 항목", "보드 항목: 새로\n", { id: "issue" }],
+  ] as const)
+    test(`지시서에 항목 id 가 없어도 ${name}을 다른 맥이 맡았으면 이슈를 새로 만들지 않고 시작하지 않는다`, async () => {
+      plainSpec(head)
+      heldItem(item)
+      const r = await launchIssue()
+      assert.equal(r.code, 1, both(r))
+      assert.match(r.stdout, new RegExp(`^CLAIM-REFUSED ${item.id} `, "m"))
+      assert.deepEqual([creates(f).length, startSpec()], [0, ""])
+    })
+
+  test("원격 환경에 띄우는 작업은 이 컴퓨터의 보드에 이슈를 새로 만들지 않는다", async () => {
+    plainSpec()
+    const r = await launch(["--repo", f.repo, "--name", "issue", "--", ...CLAUDE, "--environment", "box"])
+    assert.doesNotMatch(both(r), /ISSUE-CREATED/)
+    assert.equal(creates(f).length, 0, both(r))
+  })
+
+  for (const [name, head, code] of [
+    ["지시서가 고른 이슈가 있으면 붙이지 못한 채 시작하지 않는다", "이슈: 7\n", 1],
+    ["자동으로 만들 이슈면 알리고 띄운다", "", 0],
+  ] as const)
+    test(`이슈 기록이 깨져 이슈를 준비하지 못할 때 ${name}`, async () => {
+      patchGh(f, { issues: { "jon890/fos-skills#7": { title: "이슈", comments: [], assignees: [], state: "open" } } })
+      writeFileSync(join(f.repo, ".orch", "state", "issues.json"), "{")
+      issueSpec(head)
+      const r = await launchIssue()
+      assert.equal(r.code, code, both(r))
+      assert.equal(startSpec() === "", code === 1, both(r))
+      if (code) assert.match(r.stdout, /^ISSUE-ATTACH-REFUSED feat-a: /m)
+      else assert.match(r.stderr, /경고: 이슈를 준비하지 못했다: /)
+    })
 })
 
 describe("--repo 를 저장소 루트로 풀기", () => {

@@ -23,7 +23,9 @@ import {
   launch,
   lines,
   log,
+  orcaReply,
   resetLog,
+  shellScript,
   shown,
   spec,
   state,
@@ -399,6 +401,16 @@ describe("worker 선택 줄 대조", () => {
     })
   }
 })
+
+for (const value of ["-1", "3초"])
+  test(`기다릴 시간의 환경 변수가 0 이상의 초가 아니면 끝없이 기다리지 않고 worker 를 띄우기 전에 2 로 멈춘다: ${value}`, async () => {
+    env.LAUNCH_WT_WAIT = value
+    state({ next_ids: ["ctx_1"], dispatches: { ctx_1: shown("input_accepted") } })
+    const r = await launch(["--worktree", worktree, "--", ...CLAUDE])
+    assert.equal(r.code, 2, both(r))
+    assert.match(r.stderr, /LAUNCH_WT_WAIT 는 0 이상의 초여야 한다/)
+    assert.deepEqual(lines("orca orchestration worker-start"), [])
+  })
 
 describe("시작 전 모델 한도", () => {
   const SOL = ["--agent", "codex", "--model", "gpt-6.2-sol", "--effort", "medium"]
@@ -1080,6 +1092,112 @@ describe("시작 전 모델 한도", () => {
     assert.equal(r.code, 1, both(r))
     assert.match(r.stderr, /선택 계정이 준비 중 바뀌었다/)
     assert.equal(started(), "")
+  })
+
+  // 계정을 처음 읽은 뒤로 읽을 때마다 다른 계정이 선택돼 있다. from 은 그대로 답할 횟수다
+  const accountsKeepChanging = (first: unknown, from = 1) => {
+    let reads = 0
+    orcaReply((args) => {
+      if (args[0] !== "account") return null
+      const codex = ++reads <= from ? first : { activeAccountId: null, systemDefault: { providerAccountId: `creator-${reads}` } }
+      return result(0, JSON.stringify({ ok: true, result: args.includes("--agent") ? codex : { codex } }))
+    })
+  }
+
+  test("계정이 검사하는 동안 계속 바뀌면 어느 계정의 한도인지 모르므로 워크트리를 만들지 않고 멈춘다", async () => {
+    const { account } = codex(0)
+    state(once)
+    accountsKeepChanging(account)
+    writeFileSync(spec, PLANNED + "\n브랜치: feat/limit\n")
+    gitRepo(worktree)
+    const r = await launch(["--repo", worktree, "--name", "limit", "--", ...SOL], false)
+    assert.equal(r.code, 1, both(r))
+    assert.match(r.stderr, /거부: Orca 의 선택 계정이 검사 중 계속 바뀌었다/)
+    assert.deepEqual([lines("make "), started()], [[], ""])
+  })
+
+  test("검사하는 사이 바뀐 계정까지 모두 소진이면 앞 계정의 여유를 믿지 않고 워크트리를 만들기 전에 멈춘다", async () => {
+    gitRepo(worktree)
+    grok(100)
+    const { account } = codex(100)
+    const before = { activeAccountId: null, systemDefault: { providerAccountId: "old-creator" } }
+    state({ ...once, accounts: { codex: account, claude: claudeProfile(env.ORCA_CLAUDE_PROFILES!, 100) }, account_schedule: { codex: [before, account] } })
+    writeFileSync(spec, PLANNED.replace("행: impl-explore", "행: design") + "\n브랜치: feat/limit\n")
+    const r = await launch(["--repo", worktree, "--name", "limit", "--", ...SOL], false)
+    assert.equal(r.code, 1, both(r))
+    assert.match(both(r), /^USAGE-LIMIT 한도: gpt-6\.2-sol 주간/m)
+    assert.deepEqual([lines("make "), started()], [[], ""])
+  })
+
+  const exhaust = (account: unknown) => {
+    codex(100)
+    state({ ...once, accounts: { codex: account, claude: claudeProfile(env.ORCA_CLAUDE_PROFILES!, 100) } })
+  }
+
+  for (const [name, change, reason] of [
+    ["계정이 계속 바뀌면", accountsKeepChanging, /거부: Orca 의 선택 계정이 검사 중 계속 바뀌었다/],
+    ["그 계정과 대신할 모델의 한도가 모두 차면", exhaust, /^USAGE-LIMIT 한도: gpt-6\.2-sol 주간/m],
+  ] as const)
+    test(`추첨한 뒤 ${name} worker 를 시작하지 않는다`, async () => {
+      gitRepo(worktree)
+      const { account } = codex(0)
+      grok(100)
+      state(once)
+      const sol = { agent: "codex", model: "gpt-6.2-sol", effort: "medium" }
+      mkdirSync(env.ORCH_MACHINE_DIR!, { recursive: true })
+      const row = { id: "impl-explore", default_candidate: sol, distribution: "ready", policy_version: "p", candidates: [{ ...sol, rank: 1, ratio: 1 }] }
+      writeFileSync(join(env.ORCH_MACHINE_DIR!, "routing-policy.json"), JSON.stringify({ recalculated_at: 1, catalog: [sol], rows: [row] }))
+      writeFileSync(spec, PLANNED + "\n브랜치: feat/limit\n")
+      let made = false
+      const usual = env.MAKE_WORKTREE!
+      shellScript(usual, () => {
+        mkdirSync(join(tmp, "new"), { recursive: true })
+        made = true
+        change(account)
+        return result(0, `${join(tmp, "new")}\n`)
+      })
+      const r = await launch(["--repo", worktree, "--name", "limit"], false)
+      assert.equal(made, true, both(r))
+      assert.equal(r.code, 1, both(r))
+      assert.match(both(r), reason)
+      assert.equal(started(), "")
+    })
+
+  test("워크트리 선택 거절 뒤 다시 부르기 전에 계정이 바뀌면 다시 부르지 않고 배정을 풀어 준다", async () => {
+    gitRepo(worktree)
+    gitCommand(["-C", worktree, "commit", "-q", "--allow-empty", "-m", "init"])
+    const { account } = codex(0)
+    state({ ...once, accounts: { codex: account } })
+    writeFileSync(spec, PLANNED)
+    const other = { activeAccountId: null, systemDefault: { providerAccountId: "new-creator" } }
+    orcaReply((args) => {
+      if (args[1] !== "worker-start") return null
+      state({ ...once, accounts: { codex: other }, start_errors: ["selector_not_found"] })
+      return null
+    })
+    const r = await launch(["--worktree", worktree, "--", ...SOL], false)
+    assert.equal(r.code, 1, both(r))
+    assert.match(r.stderr, /선택 계정이 준비 중 바뀌었다/)
+    assert.equal(lines("orca orchestration worker-start").length, 1)
+    const [work] = JSON.parse(readFileSync(join(worktree, ".orch/state/work-assignments.json"), "utf8"))
+    assert.equal(work.pending, undefined)
+  })
+
+  test("워크트리 선택 거절 뒤 계정을 다시 읽다 실패해도 다시 부르지 않고 배정을 풀어 준다", async () => {
+    gitRepo(worktree)
+    gitCommand(["-C", worktree, "commit", "-q", "--allow-empty", "-m", "init"])
+    const { account } = codex(0)
+    state({ ...once, accounts: { codex: account }, start_errors: ["selector_not_found"] })
+    writeFileSync(spec, PLANNED)
+    orcaReply((args) => {
+      if (args[0] === "account" && lines("orca orchestration worker-start").length) throw new Error("계정 조회가 끊겼다")
+      return null
+    })
+    const r = await launch(["--worktree", worktree, "--", ...SOL], false)
+    assert.notEqual(r.code, 0, both(r))
+    assert.equal(lines("orca orchestration worker-start").length, 1)
+    const [work] = JSON.parse(readFileSync(join(worktree, ".orch/state/work-assignments.json"), "utf8"))
+    assert.equal(work.pending, undefined)
   })
 
   test("--task 재시도는 한도를 읽고 터미널 이어 쓰기는 읽지 않는다", async () => {

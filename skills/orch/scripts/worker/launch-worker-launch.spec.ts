@@ -2,7 +2,7 @@
 // launch-worker.spec.ts 에서 나눈 파일이다. 공유 준비와 도우미는 launch-worker-world.ts 에 있다.
 
 import assert from "node:assert/strict"
-import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs"
+import { appendFileSync, existsSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs"
 import { dirname, join, resolve } from "node:path"
 import { describe, test } from "node:test"
 import { fileURLToPath } from "node:url"
@@ -24,7 +24,10 @@ import {
   hook,
   launch,
   lines,
+  log,
+  orcaReply,
   resetLog,
+  result,
   shellScript,
   shown,
   spec,
@@ -723,6 +726,27 @@ describe("선택 정책과 영구 이력", () => {
     assert.match(raised.stderr, /후보 밖/)
   })
 
+  // 정리와 PR 갈무리는 기록의 기준 브랜치로 머지됐는지 본다
+  const recordedLaunch = () => JSON.parse(readFileSync(join(tmp, ".orch/state/launched-workers/ctx_1.json"), "utf8"))
+
+  test("같은 터미널에 다시 이은 worker 의 기록에 앞 기록의 계정과 기준 브랜치를 물려준다", async () => {
+    select()
+    recordLaunch(tmp, prior({ account: "account_1", base: "release/1" }))
+    state({ next_ids: ["ctx_1"], terminals: [{ handle: "term_new", worktreePath: worktree }], dispatches: { ctx_1: shown("input_accepted") } })
+    const r = await launch(["--repo", tmp, "--task", "task_1", "--", "--terminal", "term_new"], false)
+    assert.equal(r.code, 0, both(r))
+    assert.deepEqual([recordedLaunch().account, recordedLaunch().base], ["account_1", "release/1"])
+  })
+
+  test("앞 worker 를 이어 맡은 띄우기는 그 뒤 지시서의 pr_base 가 바뀌었어도 워크트리가 갈라진 기준 브랜치를 남긴다", async () => {
+    cloudSpec(tmp, "spec", { lines: ["branch: feat/a", "pr_base: design/x"] })
+    recordLaunch(tmp, prior({ base: "release/1" }))
+    state({ next_ids: ["ctx_1"], dispatches: { ctx_1: shown("input_accepted") } })
+    const r = await launch(["--repo", tmp, "--task", "task_1", "--origin", "returned", "--continued-from", "ctx_old"], false)
+    assert.equal(r.code, 0, both(r))
+    assert.equal(recordedLaunch().base, "release/1")
+  })
+
   for (const mode of ["task-retry", "resume-terminal", "terminal"] as const) {
     test(`옛 선택 줄의 행 누락은 이미 띄운 지시서의 ${mode} 경로에서 호환한다`, async () => {
       select()
@@ -930,6 +954,22 @@ describe("띄우기", () => {
       assert.doesNotMatch(r.stdout, /LAUNCH-QUEUED/)
       assert.deepEqual(lines("make"), [])
       assert.deepEqual(lines("orca orchestration worker-start"), [])
+    })
+
+    lockTest("기다리는 동안 같은 브랜치가 원격에 생겼으면 대기열이 다시 부른 띄우기도 워크트리를 만들기 전에 거부한다", async () => {
+      const proj = projWithRemote("feat/b")
+      state({ next_ids: ["ctx_1"], dispatches: { ctx_1: shown("input_accepted") } })
+      env.ORCH_CAPACITY_FORCE = "memory"
+      const queued = await launch(["--repo", proj, "--name", "feat", "--", ...CODEX])
+      assert.match(queued.stdout, /^LAUNCH-QUEUED /m, both(queued))
+      gitCommand(["-C", proj, "push", "-q", "origin", "HEAD:refs/heads/feat/b"])
+      env.ORCH_CAPACITY_FORCE = "open"
+      env[REPLAY_ID] = withWorldGit(() => launchWaits(proj))[0].id
+      const r = await launch(["--repo", proj, "--name", "feat", "--", ...CODEX])
+      delete env[REPLAY_ID]
+      assert.equal(r.code, 1, both(r))
+      assert.match(r.stderr, /^거부: 원격 브랜치 origin\/feat\/b 가 이미 있는데/m)
+      assert.deepEqual([lines("make"), lines("orca orchestration worker-start")], [[], []])
     })
 
     test("원격에 없는 브랜치를 --resume-remote 로 띄우면 바로 거부하고 옵션을 뺀 명령을 보인다", async () => {
@@ -1232,7 +1272,10 @@ describe("Orca 의 워크트리 인식", () => {
     gitRepo(worktree)
     writeFileSync(spec, "# 일\n\n브랜치: `feat/x`\n허락: push 는 허락했다.\n번호 예약: sql analysis-api x\n")
     const reserve = join(tmp, "reserve.sh")
-    writeFileSync(reserve, 'echo "reserve $*" >> "$FAKE_LOG"\n')
+    shellScript(reserve, () => {
+      appendFileSync(log, "reserve 호출\n")
+      return result(0)
+    })
     env.RESERVE_MIGRATION = reserve
     state({ next_ids: ["ctx_1"], repo_missing: true })
     const r = await launch(["--repo", worktree, "--name", "x", "--", ...CLAUDE])
@@ -1243,6 +1286,16 @@ describe("Orca 의 워크트리 인식", () => {
     assert.deepEqual(lines("reserve "), [])
     assert.deepEqual(lines("orca orchestration worker-start"), [])
     assert.ok(!readFileSync(spec, "utf8").includes("orch-reserved"))
+  })
+
+  test("워크트리를 만드는 명령이 실패로 끝났으면 경로를 냈어도 그 자리에 시작하지 않는다", async () => {
+    gitRepo(worktree)
+    state({ next_ids: ["ctx_1"], dispatches: { ctx_1: shown("input_accepted") } })
+    shellScript(env.MAKE_WORKTREE!, () => ({ code: 1, stdout: `${worktree}\n`, stderr: "설정 파일을 복사하지 못했다", timedOut: false }))
+    const r = await launch(["--repo", worktree, "--name", "x", "--", ...CLAUDE])
+    assert.equal(r.code, 1, both(r))
+    assert.match(r.stderr, /설정 파일을 복사하지 못했다/)
+    assert.deepEqual(lines("orca orchestration worker-start"), [])
   })
 
   test("등록 여부를 읽지 못하면 경고하고 띄운다", async () => {
@@ -1354,6 +1407,189 @@ describe("Orca 의 워크트리 인식", () => {
     r = await launch(["--worktree", worktree, "--", ...CLAUDE])
     assert.equal(r.code, 1, both(r))
     assert.equal(lines("orca orchestration worker-start").length, 1)
+  })
+})
+
+describe("시작 직전과 직후의 실패", () => {
+  const starts = () => lines("orca orchestration worker-start")
+  const once = { next_ids: ["ctx_1"], dispatches: { ctx_1: shown("input_accepted") } }
+  const assignments = () => JSON.parse(readFileSync(join(worktree, ".orch/state/work-assignments.json"), "utf8"))
+  // 최초 배정은 브랜치가 있는 워크트리에서만 남는다
+  const branched = () => {
+    gitCommand(["init", "-q", "-b", "feat/x", worktree])
+    gitCommand(["-C", worktree, "commit", "-q", "--allow-empty", "-m", "init"])
+  }
+  const run = (...args: string[]) => launch(["--worktree", worktree, ...args, "--", ...CLAUDE])
+
+  for (const [name, listed] of [
+    ["실패 코드로 끝난다", () => result(1, JSON.stringify({ result: { worktrees: [{ path: worktree }] } }))],
+    ["JSON 이 아니다", () => result(0, "잠깐의 오류")],
+    ["목록 자리에 목록이 없다", () => result(0, JSON.stringify({ result: { worktrees: { path: worktree } } }))],
+  ] as const)
+    test(`Orca 의 워크트리 목록을 읽지 못하면 알아본 것으로 보지 않고 띄우지 않는다: ${name}`, async () => {
+      state(once)
+      orcaReply((args) => (args[0] === "worktree" && args[1] === "list" ? listed() : null))
+      const r = await run()
+      assert.equal(r.code, 1, both(r))
+      assert.match(r.stderr, /Orca 가 워크트리를 알아보지 못했다/)
+      assert.deepEqual(starts(), [])
+    })
+
+  test("없는 워크트리로 띄우면 폴더를 만들거나 worker 를 시작하지 않고 멈춘다", async () => {
+    state(once)
+    const missing = join(tmp, "new")
+    const r = await launch(["--worktree", missing, "--", ...CLAUDE])
+    assert.equal(r.code, 1, both(r))
+    assert.match(r.stderr, /^워크트리가 없다: /m)
+    assert.deepEqual([starts(), existsSync(missing)], [[], false])
+  })
+
+  test("worker-start 답에서 dispatch 를 읽지 못하면 떴다고 알리지 않고 확인 대기로 남긴다", async () => {
+    branched()
+    state(once)
+    orcaReply((args) => (args[1] === "worker-start" ? result(0, JSON.stringify({ ok: true, result: { task: { id: "task_1" } } })) : null))
+    const r = await run("--watch", "0")
+    assert.equal(r.code, 1, both(r))
+    assert.doesNotMatch(r.stdout, /LAUNCHED/)
+    assert.match(r.stderr, /dispatch id 를 읽지 못했다/)
+    assert.ok(assignments()[0].pending)
+  })
+
+  for (const [name, receipt] of [
+    ["dispatchId", { dispatchId: "ctx_made" }],
+    ["dispatch.id", { dispatch: { id: "ctx_made" } }],
+    ["taskId", { taskId: "task_made" }],
+    ["task.id", { task: { id: "task_made" } }],
+  ] as const)
+    test(`selector_not_found 라도 만든 실행이나 Task(${name})가 답에 있으면 다시 부르지 않고 같은 명령도 막는다`, async () => {
+      branched()
+      state({ ...once, start_fail_receipt: { error: { code: "selector_not_found" }, ...receipt } })
+      const failed = await run()
+      assert.equal(failed.code, 1, both(failed))
+      assert.equal(starts().length, 1)
+      assert.ok(assignments()[0].pending)
+      state(once)
+      const again = await run()
+      assert.equal(again.code, 1, both(again))
+      assert.equal(starts().length, 1)
+    })
+
+  for (const [name, receipt] of [
+    ["만든 것이 답에 없다", {}],
+    ["만든 dispatch 와 Task 가 답에 있다", { dispatchId: "ctx_made", taskId: "task_made" }],
+  ] as const)
+    test(`시간 안에 끝나지 않은 worker-start 는 오류 답이 있어도 시작하지 않은 것으로 보지 않고 같은 명령을 막는다: ${name}`, async () => {
+      branched()
+      state(once)
+      let calls = 0
+      orcaReply((args) => {
+        if (args[1] !== "worker-start") return null
+        calls++
+        return { ...result(124, JSON.stringify({ ok: false, error: { code: "runtime_timeout" }, result: receipt })), timedOut: true }
+      })
+      const failed = await run()
+      assert.equal(failed.code, 1, both(failed))
+      assert.ok(assignments()[0].pending, both(failed))
+      const again = await run()
+      assert.equal(again.code, 1, both(again))
+      assert.equal(calls, 1, both(again))
+    })
+
+  test("이어 띄우는 Task 의 selector_not_found 는 그 Task 만 답에 있으면 한 번 다시 부른다", async () => {
+    gitRepo(worktree)
+    recordHistory(worktree, {
+      dispatch: "ctx_old",
+      task: "task_1",
+      run: null,
+      terminal: null,
+      worktree,
+      branch: "main",
+      at: "2026-11-05T00:00:00Z",
+      title: "일",
+      row: "impl-planned",
+      agent: "claude",
+      model: "m",
+      effort: null,
+      retry_of: null,
+    })
+    state(once)
+    let calls = 0
+    orcaReply((args) => (args[1] === "worker-start" && ++calls === 1 ? result(1, JSON.stringify({ ok: false, error: { code: "selector_not_found" }, result: { task: { id: "task_1" } } })) : null))
+    const r = await launch(["--repo", worktree, "--task", "task_1", "--", ...CLAUDE])
+    assert.equal(r.code, 0, both(r))
+    assert.equal(calls, 2)
+  })
+
+  // 이 컴퓨터의 동시 띄우기 자리
+  const seat = () => {
+    const dir = join(env.ORCH_MACHINE_DIR!, "worker-launch")
+    const rows = readdirSync(dir).filter((name) => name.startsWith("start-"))
+    return rows.map((name) => JSON.parse(readFileSync(join(dir, name), "utf8")) as { startedAt: number | null; dispatch: string | null })
+  }
+
+  test("worker-start 를 부르기 전에 멈춘 띄우기는 잡아 둔 동시 띄우기 자리를 돌려준다", async () => {
+    let held = 0
+    mkdirSync(join(worktree, ".orch/hooks"), { recursive: true })
+    writeFileSync(join(worktree, ".orch/hooks/before-launch.ts"), "")
+    hook("before-launch", () => {
+      held = seat().length
+      return { code: 1 }
+    })
+    state(once)
+    const r = await run()
+    assert.equal(r.code, 1, both(r))
+    assert.deepEqual([starts().length, held, seat()], [0, 1, []])
+  })
+
+  test("맥의 동시 띄우기 자리는 worker-start 를 부르기 전에 시작한 것으로 적고, 뜨면 그 dispatch 를 적는다", async () => {
+    state(once)
+    let calling: ReturnType<typeof seat> = []
+    orcaReply((args) => {
+      if (args[1] === "worker-start") calling = seat()
+      return null
+    })
+    const r = await run()
+    assert.equal(r.code, 0, both(r))
+    // 여기서 끊기면 시작했는지 모르므로 다음 띄우기가 이 자리를 비우지 않는다
+    assert.deepEqual(
+      calling.map((row) => [row.startedAt !== null, row.dispatch]),
+      [[true, null]],
+    )
+    assert.deepEqual(
+      seat().map((row) => row.dispatch),
+      ["ctx_1"],
+    )
+  })
+
+  test("Orca 가 dispatch 를 running 으로 답하면 단계가 늦어도 일하는 것으로 본다", async () => {
+    state({ next_ids: ["ctx_1"], dispatches: { ctx_1: { ...shown("worktree_creating"), dispatch: { status: "running" } } } })
+    const r = await run("--watch", "1")
+    assert.equal(r.code, 0, both(r))
+    assert.match(r.stdout, /일하는 흔적이 있어\(dispatch running\)/)
+  })
+
+  for (const broken of ["rev-parse", "status"])
+    test(`시작을 확인하는 동안 워크트리를 읽지 못하면 워크트리 변경으로 보지 않는다: git ${broken} 실패`, async () => {
+      branched()
+      // 커밋 안 된 변경이 있어야 실패한 status 의 빈 출력이 앞과 달라진다
+      writeFileSync(join(worktree, "left.txt"), "하던 일")
+      state({ next_ids: ["ctx_1"], dispatches: { ctx_1: shown("worktree_creating") } })
+      command("git", (argv, opts) => {
+        const failing = starts().length > 0 && argv[2] === worktree && (broken === "status" ? argv.at(-1) === "--porcelain" : argv.at(-1) === "HEAD")
+        return failing ? result(128, "", "fatal: 읽지 못했다") : gitCommand(argv.slice(1), opts)
+      })
+      const r = await run("--watch", "1", "--dirty-ack", "이어 할 일")
+      assert.equal(r.code, 1, both(r))
+      assert.match(r.stdout, /^STALLED-START ctx_1 /m)
+      assert.doesNotMatch(r.stdout, /LAUNCHED/)
+    })
+
+  test("화면을 읽은 답이 실패 코드면 일하는 화면이 담겨 있어도 흔적으로 보지 않는다", async () => {
+    state({ next_ids: ["ctx_1"], dispatches: { ctx_1: { ...shown("worktree_creating"), worker: { agentTerminalHandle: "term_wait" } } } })
+    orcaReply((args) => (args[1] === "read" ? result(1, JSON.stringify({ result: { terminal: { tail: ["• Working (1s • esc to interrupt)"] } } })) : null))
+    const r = await run("--watch", "1")
+    assert.equal(r.code, 1, both(r))
+    assert.match(r.stdout, /^STALLED-START ctx_1 .*screen=unknown/m)
   })
 })
 

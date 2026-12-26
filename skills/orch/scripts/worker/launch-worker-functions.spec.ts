@@ -6,6 +6,7 @@ import { fileURLToPath } from "node:url"
 import { tempDir } from "../../../../modules/testkit/temp.ts"
 import { inProcess } from "../../tests/helpers/in-process.ts"
 import { main as specLineMain, specLine } from "../spec/spec-line.ts"
+import { failedStartOf } from "./launch-worker.ts"
 
 test("판정 명령을 불러와도 인자, 출력, 종료 코드와 신호 처리기가 그대로다", async () => {
   for (const name of ["spec-line", "spec-lint"]) {
@@ -75,4 +76,9 @@ test("명령 경로가 심볼릭 링크여도 진입점에서 도움말을 출�
     assert.equal(done.stderr, "")
     assert.deepEqual(done.spawned, [])
   }
+})
+
+test("실패한 시작의 receipt 에 빈 칸과 null 이 섞여 있어도 안쪽에 있는 dispatch 와 Task 를 찾는다", () => {
+  const receipt = { ok: false, dispatchId: "", taskId: null, error: null, result: [{ failed: null }, { dispatchId: "ctx_made", taskId: "task_made", agentTerminalHandle: "" }] }
+  assert.deepEqual(failedStartOf(JSON.stringify(receipt)), { dispatch: "ctx_made", task: "task_made", run: null, terminal: null, blockedReason: null })
 })
