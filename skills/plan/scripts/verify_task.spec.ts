@@ -4,8 +4,8 @@ import assert from "node:assert/strict"
 import { realpathSync, symlinkSync } from "node:fs"
 import { join } from "node:path"
 import { test } from "node:test"
-import { type Entry, type Extra, git, inspect, type Phase, Repo, run, tempDir, VERIFY, verify, writePlan } from "../tests/helpers.ts"
-import { checkEstimatedSize, checkTestReferences, shellCommands } from "./verify_task.ts"
+import { type Entry, type Extra, git, inspect, kind, type Phase, Repo, run, tempDir, VERIFY, verify, writePlan } from "../tests/helpers.ts"
+import { checkEstimatedSize, checkTestReferences, isTest, runnableTest, shellCommands } from "./verify_task.ts"
 
 const SOURCE = "src/a.ts"
 const TEST = "src/a.spec.ts"
@@ -316,4 +316,353 @@ test("staged: 하위 폴더에서 불러 phase 를 찾지 못하면 실행한 �
   const done = run(VERIFY, { cwd: join(repo.root, "src"), args: ["--staged", phase] })
   assert.equal(done.code, 2, done.stdout)
   assert.ok(done.stderr.includes(`지금 실행한 위치는 ${realpathSync(join(repo.root, "src"))} 다. 저장소 루트에서 부른다`), done.stderr)
+})
+
+test("변경 파일 행은 경로 하나와 아는 변경 종류를 적고 저장소 안의 경로여야 한다", () => {
+  const rows = (row: string) => violations("pnpm test", SOURCE, TEST, { text: (t) => edited(t, /(?<=수정 \|\n)(?!\|)/, `${row}\n`) })
+  assert.deepEqual(rows("| `./src/b.ts` | 수정 (설명) |"), PASSES)
+  for (const row of ["| `src/b.ts` `src/c.ts` | 수정 |", "| `src/b.ts` | 변경 |", "| `src/b.ts` | 수정함 |", "| `src/b.ts` | 미수정 |", "| `src/b.ts` | |"])
+    assert.equal(matching(rows(row), "변경 파일 행의 경로 또는 변경 종류가 잘못됐다").length, 1, row)
+  for (const path of ["/src/b.ts", "../b.ts", "$HOME/b.ts", "~/b.ts"]) assert.equal(matching(rows(`| \`${path}\` | 수정 |`), "저장소 상대경로가 필요하다").length, 1, path)
+  assert.equal(matching(rows("| `./src/a.ts` | 수정 |"), "변경 파일 중복: src/a.ts").length, 1)
+})
+
+// phase 파일은 하나인데 index 의 phases 만 바꿔 index.json 위반을 낸다
+function indexed(phases: unknown, extra: Record<string, unknown> = {}): string[] {
+  const index = { phases, total_phases: Array.isArray(phases) ? phases.length : 1, ...extra }
+  return matching(verify(planRepo("plan1-x", { command: "pnpm test" }, index), ["plan1-x"]).violations, "index.json")
+}
+
+test("index 의 phase 는 실제 phase 파일과 하나씩 맞고 아는 실행 등급을 하나만 적는다", () => {
+  const phase = { number: 1, file: "phase-01.md" }
+  for (const grade of [{ execution_profile: "fast" }, { execution_profile: "standard" }, { execution_profile: "deep" }, { model: "haiku" }, { model: "sonnet" }, { model: "opus" }])
+    assert.deepEqual(indexed([{ ...phase, ...grade }]), [], JSON.stringify(grade))
+  for (const grade of [{}, { execution_profile: "slow" }, { model: "gpt" }, { model: 1 }, { execution_profile: "fast", model: "opus" }, { execution_profile: "fast", model: "gpt" }])
+    assert.equal(matching(indexed([{ ...phase, ...grade }]), "execution_profile/model schema 오류").length, 1, JSON.stringify(grade))
+  const good = { ...phase, execution_profile: "fast" }
+  assert.equal(matching(indexed([null]), "phases[0] 가 객체가 아니다").length, 1)
+  assert.equal(matching(indexed([{ number: 1, execution_profile: "fast" }]), "phases[0] 에 file 가 없다").length, 1)
+  assert.equal(matching(indexed([{ ...good, file: "phase-02.md" }]), "phase-02.md 가 없다").length, 1)
+  for (const phases of [[], [good, { ...good, number: 2 }]]) assert.equal(matching(indexed(phases), "phases 목록과 실제 phase 파일이 일치하지 않는다").length, 1)
+  for (const phases of [{}, undefined]) assert.equal(matching(indexed(phases ?? null), "index 객체와 phases 배열이 필요하다").length, 1)
+})
+
+test("앞 phase 가 만들거나 지운 파일을 glob 으로 적어도 뒤 phase 의 파일 상태에 반영한다", () => {
+  const states = (first: Entry[], second: Entry[]) => {
+    const repo = new Repo("verify-task-", true)
+    repo.file("docs/flow.md")
+    repo.file("gen/a.ts")
+    writePlan(repo, "plan1-x", [{ entries: first }, { entries: second }])
+    return verify(repo, ["plan1-x"]).violations.filter((line) => /존재|덮는다/.test(line))
+  }
+  assert.deepEqual(states([["src/new.ts", "신규"]], [["src/*.ts", "수정"]]), [])
+  assert.deepEqual(states([["src/*.ts", "신규/수정"]], [["src/new.ts", "수정"]]), [])
+  for (const second of ["gen/a.ts", "gen/*.ts"]) assert.equal(matching(states([["gen/*.ts", "삭제"]], [[second, "수정"]]), `수정 파일이 존재하지 않는다: ${second}`).length, 1, second)
+  assert.deepEqual(states([["src/a*.ts", "신규"]], [["src/*.ts", "수정"]]), [])
+  assert.deepEqual(states([["gen/*.ts", "삭제"]], [["gen/a.ts", "신규"]]), [])
+  assert.equal(matching(states([["src/*.ts", "신규"]], [["src/new.ts", "신규"]]), "앞 phase 의 glob src/*.ts 이 이미 덮는다: src/new.ts").length, 1)
+})
+
+test("파일을 다루거나 검사만 하는 명령은 테스트 실행으로 세지 않는다", () => {
+  const programs =
+    "echo printf cat ls cd pwd git grep rg egrep sed awk find jq curl wc head tail diff cmp mkdir rm cp mv touch export source set sleep exit true false : test [ ruff flake8 pylint mypy black isort eslint prettier tsc shellcheck shfmt docker kubectl"
+  for (const program of programs.split(" ")) assert.equal(kind(`${program} src`), "other", program)
+  for (const command of ["bash", "sh -n scripts/check-a.sh", "python3 -c pass", "python manage.py", "python3 manage.py", "bash build.sh", "sh build.sh", "tools/check-a.sh"])
+    assert.equal(kind(command), "other", command)
+  assert.equal(kind("just src"), "unknown")
+})
+
+test("테스트를 빼고 돌리거나 테스트가 아닌 하위 명령은 테스트 실행이 아니다", () => {
+  for (const command of [
+    "gradle build -x test",
+    "gradle build --exclude-task :api:test",
+    "./gradlew build --exclude-task=check",
+    "gradle -m test",
+    "gradle assemble",
+    "mvn compile",
+    "mvnw clean",
+    "mvn test --skipTests",
+    "mvn test -DskipTests=true",
+    "go vet ./...",
+    "cargo build",
+    "deno lint",
+    "dotnet build",
+    "gmake lint",
+    "playwright install",
+    "npm exec playwright install",
+    "python3 -m http.server",
+    "npm run",
+    "pnpm lint test",
+    "eslint --test",
+    "eslint -m pytest",
+    "python3 tool.py pytest",
+  ])
+    assert.equal(kind(command), "other", command)
+  const runners = [
+    "gradle clean test",
+    "pytest-3",
+    "nox",
+    "mocha",
+    "phpunit",
+    "ctest",
+    "python -m pytest",
+    "python3 -m unittest",
+    "gradle check",
+    "gradle :api:build",
+    "mvn package",
+    "mvn install",
+    "./mvnw verify",
+    "gmake check",
+    "playwright test",
+    "npm exec playwright test",
+  ]
+  for (const command of runners) assert.equal(kind(command), "test", command)
+})
+
+test("저장소 안에 있고 검사 이름을 가진 스크립트만 테스트로 센다", () => {
+  const files = {
+    "scripts/check-a.sh": "",
+    "scripts/test_a.sh": "",
+    "tests/verify.a.sh": "",
+    "test/run.sh": "",
+    "scripts/build.sh": "",
+    "scripts/recheck-a.sh": "",
+    "tools/test_a.py": "",
+    "tools/a.py": "",
+    "test/test-b.sh": "",
+    "scripts/test-b.sh": "",
+  }
+  for (const command of [
+    "bash scripts/check-a.sh",
+    "bash test/test-b.sh",
+    "bash scripts/test-b.sh",
+    "sh ./scripts/test_a.sh",
+    "tests/verify.a.sh",
+    "cd scripts && bash ../scripts/check-a.sh",
+    "python3 tools/test_a.py",
+    "python tools/test_a.py",
+  ])
+    assert.equal(kind(command, files), command.startsWith("cd") ? "other" : "test", command)
+  for (const command of ["python3 tools/a.py", "bash scripts/build.sh", "bash scripts/recheck-a.sh", "bash scripts/check-none.sh", "python3 tools/test_none.py", "bash ../scripts/check-a.sh"])
+    assert.equal(kind(command, files), "other", command)
+})
+
+test("node 는 값 옵션을 건너뛰고 --test 와 스크립트를 찾는다", () => {
+  const files = { "scripts/run-tests.ts": "", "scripts/run-tests.mjs": "", "scripts/run-tests.js": "", "scripts/run-tests.cjs": "", "myscripts/run-tests.ts": "" }
+  for (const option of ["--import", "--require", "-r", "--loader", "--experimental-loader", "--env-file", "--conditions", "-C"])
+    for (const rest of ["--test", "scripts/run-tests.ts"]) assert.equal(kind(`node ${option} tsx ${rest}`, files), "test", `${option} ${rest}`)
+  for (const suffix of ["js", "mjs", "cjs"]) assert.equal(kind(`node scripts/run-tests.${suffix}`, files), "test", suffix)
+})
+
+test("값을 따로 받는 옵션의 값은 실행할 폴더로 읽지 않는다", () => {
+  const packages =
+    "-t --testNamePattern --test-name-pattern --testPathPattern --testPathPatterns --coverageDirectory --coverage-dir --coverage.reportsDirectory --outputFile --output-file --reporter --reporters --maxWorkers -w --config -c --testTimeout --test-timeout --project"
+  const bun = "-t --test-name-pattern --timeout --rerun-each --preload -r --reporter --reporter-outfile --coverage-dir --coverage-reporter --seed --max-concurrency"
+  const cases = [
+    ...packages.split(" ").map((option) => `pnpm test -- ${option} value`),
+    ...bun.split(" ").map((option) => `bun test ${option} value`),
+    ...["--concurrency", "--timeout", "--max-wait", "--out", "--wait"].map((option) => `node scripts/run-tests.ts ${option} value`),
+  ]
+  const run = (command: string) => violations(command, SOURCE, TEST, { files: { "scripts/run-tests.ts": "" } })
+  for (const command of cases) assert.deepEqual(run(command), PASSES, command)
+  // 값 옵션이 아니면 그 폴더만 돌리는 것으로 본다
+  for (const command of ["pnpm test -- --silent value", "bun test --bail value", "node scripts/run-tests.ts --changed value"])
+    assert.equal(matching(run(command), `실행하지 않는다: ${TEST}`).length, 1, command)
+})
+
+test("감싼 명령과 패키지 관리자의 값 옵션을 건너뛰고 테스트 명령을 찾는다", () => {
+  const commands = ["pnpm dlx jest", "yarn dlx jest", "yarn exec jest", "npm --workspace web test", "pnpm -F web test", "pnpm -C web test", "pnpm --dir web test", "bun --filter web test"]
+  for (const option of ["--python", "--project", "--directory", "--package", "--from", "-p"]) commands.push(`uv run ${option} value pytest`)
+  for (const command of commands) assert.equal(kind(command), "test", command)
+})
+
+test("통과를 강제하는 꼬리는 모양이 달라도 실패를 무시하는 명령이다", () => {
+  for (const tail of ["true", ":", "exit 0", "true;", "true # 정리", ": ; echo x"]) assert.equal(matching(violations(`pnpm test || ${tail}`), "테스트 실패를 무시하는 명령").length, 1, tail)
+  for (const command of ["pnpm test || truefalse", "rm x || true\npnpm test"]) assert.deepEqual(violations(command), PASSES, command)
+})
+
+test("사람이 보고 판정하는 검증과 뒤로 미룬 테스트를 여러 말로 적어도 막는다", () => {
+  const work = (line: string, command = "pnpm test") => violations(command, SOURCE, TEST, { work: `### 1. \`${SOURCE}\` 와 \`${TEST}\` 을 고친다\n${line}` })
+  for (const line of ["수동 검토", "수동 확인", "수동검증", "눈으로 확인", "직접 확인", "육안"]) assert.equal(matching(work(`결과를 ${line}한다.`), "사람 의존 검증").length, 1, line)
+  for (const verb of ["작성", "추가", "미루", "미룬", "넘기", "넘긴", "진행", "수행", "다루", "다룬", "구현", "보강", "처리"])
+    assert.equal(matching(work(`회귀 검증은 이후 단계에서 ${verb}다.`), "테스트를 다른 phase 로 미루는 지시").length, 1, verb)
+  for (const line of ["테스트는 이 phase 에서 작성한다.", "문서는 다음 phase 에서 작성한다.", "테스트를 다음 phase 로 미루지 말고 작성한다.", "회귀 테스트를 후속 plan 으로 넘기지 않는다."])
+    assert.deepEqual(work(line), PASSES, line)
+  for (const verb of ["수정", "변경", "적용", "교체", "리팩토링", "삭제"]) assert.equal(matching(work(`전체 ${verb}`), "모호한 범위 지시").length, 1, verb)
+  for (const tail of ["으로", "로", "에서", "및", "할", "해", "합", "되", "된", "될", "시키", "시켜"]) assert.equal(matching(work(`전체 적용${tail} 둔다`), "모호한 범위 지시").length, 1, tail)
+  const manual = (line: string) => violations("", SOURCE, TEST, { text: (t) => edited(t, /```bash[\s\S]*?```/, line) })
+  for (const line of ["사람이 확인", "담당자가 검토", "사용자가 판정", "화면에서 확인", "화면을 검토"]) assert.equal(matching(manual(`${line}한다.`), "명령 없는 사람 의존 검증").length, 1, line)
+})
+
+test("테스트 이름과 코드 확장자로 테스트 파일을 가린다", () => {
+  for (const suffix of "java kt groovy scala py js mjs cjs ts tsx jsx go rs cs rb php swift sh bash c cpp".split(" ")) {
+    for (const name of [`test_a.${suffix}`, `aTest.${suffix}`, `aTests.${suffix}`, `a.test.${suffix}`, `a_test.${suffix}`, `a-test.${suffix}`, `a.spec.${suffix}`, `a_spec.${suffix}`])
+      assert.ok(isTest(`src/${name}`) && runnableTest(`./src/${name}`), name)
+    for (const name of [`tests/test-a.${suffix}`, `test/aSpec.${suffix}`, `__tests__/aIT.${suffix}`]) assert.ok(runnableTest(name), name)
+  }
+  for (const name of ["src/latest_a.ts", "src/a.test.ts.md", "src/aTest.b.ts", "src/a.spec.md", "src/a-spec.ts", "src/aSpec.java", "src/test-a.ts"]) assert.equal(isTest(name), false, name)
+  for (const name of ["tests/helper.ts", "tests/a.md", "tests/fixtures/a.test.ts", "tests/my-test-a.ts", "tests/aSpec.b.ts"]) assert.equal(runnableTest(name), false, name)
+})
+
+test("스킬 번들 명령을 부르는 셸 블록은 cwd 주석이 있어야 한다", () => {
+  const paths = ["$SKILL_DIR", "${SKILL_DIR}", "~/.claude/skills", "~/.codex/skills", "$HOME/.claude/skills", "$HOME/.codex/skills"]
+  const block = (language: string, body: string) => matching(violations("pnpm test", SOURCE, TEST, { text: (t) => `${t}\n\`\`\`${language}\n${body}\n\`\`\`\n` }), "cwd 주석 누락").length
+  for (const path of paths) assert.equal(block("bash", `node ${path}/a.ts`), 1, path)
+  for (const language of ["sh", "shell", "zsh"]) assert.equal(block(language, "node $SKILL_DIR/a.ts"), 1, language)
+  assert.equal(block("bash", "node $SKILL_DIR/a.ts # cwd: 저장소"), 1)
+  assert.equal(block("bash", "# cwd: 저장소\nnode $SKILL_DIR/a.ts"), 0)
+  assert.equal(block("text", "node $SKILL_DIR/a.ts"), 0)
+})
+
+test("변경 파일 절이 없는 phase 와 읽지 못한 셸 블록을 통과시키지 않는다", () => {
+  const text = (from: RegExp, to: string) => violations("pnpm test", SOURCE, TEST, { text: (t) => edited(t, from, to) })
+  assert.equal(matching(text(/## 변경 파일[\s\S]*/, ""), "변경 파일 절이 없다").length, 1)
+  for (const language of ["", "sh", "shell", "zsh"]) {
+    assert.deepEqual(text(/```bash/, `\`\`\`${language}`), PASSES, language)
+    assert.equal(matching(text(/```bash\npnpm test/, `\`\`\`${language}\npnpm test || true`), "테스트 실패를 무시하는 명령").length, 1, language)
+  }
+  assert.equal(matching(text(/```bash/, "```text"), "검증 절에 실행할 명령이 없다").length, 1)
+})
+
+test("코드를 고치면 작업 항목이 이번에 바꾸는 테스트나 검증 스크립트를 가리켜야 한다", () => {
+  const NONE = "코드 변경을 검증할 테스트 파일 또는 검증 스크립트 작업이 같은 phase 에 없다"
+  const work = (text: string, command: string, ...entries: Entry[]) => matching(inspect(`### 1. ${text}`, command, [[SOURCE, "수정"], ...entries]).violations, NONE).length
+  const glob: Entry = ["src/*.spec.ts", "수정"]
+  for (const name of ["CancelTest", "CancelTests", "CancelSpec", "src/a.spec.ts"]) assert.equal(work(`\`src/a.ts\` 와 \`${name}\``, "pnpm test", glob), 0, name)
+  for (const name of ["src/a.ts", "CancelTester"]) assert.equal(work(`\`${name}\``, "pnpm test", glob), 1, name)
+  // 이름을 적지 않은 테스트, 다른 테스트만 가리킨 작업, 지우는 테스트는 세지 않는다
+  assert.equal(work("`src/a.ts` 와 `src/b.spec.ts`", "pnpm test", [TEST, "수정"]), 1)
+  assert.equal(work("`src/a.ts` 와 `src/a.spec.ts`", "pnpm test", [TEST, "삭제"]), 1)
+  // 명령의 낱말이 작업 항목에 있어도 바꾸는 검증 스크립트가 아니면 테스트 작업이 아니다
+  assert.equal(work("`src/a.ts` 를 고치고 pnpm test 를 돌린다", "pnpm test"), 1)
+  const script: Entry = ["scripts/check-a.sh", "신규"]
+  for (const command of ["bash scripts/check-a.sh", "bash ./scripts/check-a.sh"]) assert.equal(work(`\`${command.slice(5)}\` 추가`, command, script), 0, command)
+  assert.equal(work("`src/a.ts` 만 고친다", "bash scripts/check-a.sh", script), 1)
+})
+
+test("테스트가 아닌 명령의 폴더와 다른 Python 파일은 작업 항목의 테스트를 실행한 것이 아니다", () => {
+  const missed = (command: string, spec: string) => matching(violations(command, SOURCE, spec), `실행하지 않는다: ${spec}`).length
+  assert.equal(missed("pnpm lint src/auth\npnpm test src/other", "src/auth/a.spec.ts"), 1)
+  assert.equal(missed("pytest tests/test_b.py", "tests/test_a.py"), 1)
+  assert.equal(missed("pytest tests/test_a.py", "tests/test_a.py"), 0)
+  for (const program of ["gradle", "gradlew", "mvn", "mvnw"]) assert.deepEqual(violations(`${program} test`), PASSES, program)
+})
+
+test("claude plugin test 는 그 폴더 아래의 .test.ts 만 실행한 것으로 센다", () => {
+  const run = (command: string, spec: string) => violations(command, SOURCE, spec).length
+  for (const spec of ["skills/a/x.test.ts", "skills/a/deep/x.test.tsx"])
+    for (const command of ["claude plugin test skills/a", "claude plugin test --json skills/a/", "cd skills && claude plugin test a", "claude plugin test"])
+      assert.equal(run(command, spec), 0, `${command} ${spec}`)
+  for (const [command, spec] of [
+    ["claude plugin test skills/a", "skills/b/x.test.ts"],
+    ["claude plugin test skills/a", "skills/ab/x.test.ts"],
+    ["claude plugin test skills/a", "skills/a/x.spec.ts"],
+    ["claude plugin list skills/a", "skills/a/x.test.ts"],
+    ["claude mcp test skills/a", "skills/a/x.test.ts"],
+  ])
+    assert.equal(run(command, spec), 1, `${command} ${spec}`)
+})
+
+test("하위 명령 test 의 솔루션, 프로젝트, 줄 번호, 이름 필터를 읽어 실행할 폴더를 정한다", () => {
+  const files = { "test/App.Tests/App.Tests.csproj": "", "test/Other/Other.csproj": "", "e2e/login.spec.ts": "" }
+  const ran = (command: string, spec: string) => {
+    const done = inspect(`### 1. \`${SOURCE}\` 와 \`${spec}\``, command, [[SOURCE, "수정"], [spec, "수정"]], { files }) // prettier-ignore
+    return matching(done.warnings, "실행할 경로를 판정하지 못했다").length ? "모름" : done.violations.length === 0
+  }
+  const cs = "test/App.Tests/FooTests.cs"
+  for (const target of ["App.sln", "App.slnx", "bin/App.dll", "/p:CollectCoverage=true", "test/App.Tests/App.Tests.csproj", "test/App.Tests", "--filter Foo"])
+    assert.equal(ran(`dotnet test ${target}`, cs), true, target)
+  assert.equal(ran("dotnet test test/Other/Other.csproj", cs), false)
+  assert.equal(ran("dotnet test App.sln.bak", cs), "모름")
+  for (const target of ["login", "e2e/login.spec.ts:42", "e2e/login.spec.ts:42:7", "e2e"]) assert.equal(ran(`playwright test ${target}`, "e2e/login.spec.ts"), true, target)
+  assert.equal(ran("playwright test e2e/login.spec.ts:42", "e2e/cancel.spec.ts"), false)
+  assert.equal(ran("playwright test logout", "e2e/login.spec.ts"), "모름")
+  for (const command of ["cd pkg && cargo test --all", "cargo test cancel"]) assert.equal(ran(command, "tests/a_test.rs"), true, command)
+  assert.equal(ran("go test example.com/x ./pkg", "pkg/a_test.go"), "모름")
+})
+
+test("모듈 이름이 될 수 없는 Python 테스트는 그 파일을 직접 실행할 때만 받는다", () => {
+  const skipped = (command: string, spec = "tests/test-foo.py") => matching(violations(command, SOURCE, spec), "모듈 이름이 될 수 없어").length
+  for (const runner of ["python", "python3", "pytest", "pytest-3", "python3 -m pytest", "python -m pytest -q"]) assert.equal(skipped(`${runner} tests/test-foo.py`), 0, runner)
+  assert.equal(skipped("pytest tests/test-foo.py::test_a"), 0)
+  for (const command of ["pytest tests", "python3 -m unittest discover", "python3 -m unittest tests/test-foo.py", "python3 tests/run.py tests/test-foo.py", "mocha tests/test-foo.py"])
+    assert.equal(skipped(command), 1, command)
+  assert.equal(skipped("pytest tests", "tests/test_foo.py"), 0)
+})
+
+test("원격 검증 표는 시점 말고 다른 열이 빠지면 막는다", () => {
+  const columns = ["선행 조건", "시점", "실행 위치", "명령", "기대값"]
+  const remote = (names: string[]) => {
+    const repo = planRepo("plan1-x", { command: "pnpm test" })
+    repo.file("tasks/plan1-x/remote-verification.md", `| ${names.join(" | ")} |\n|${" --- |".repeat(names.length)}\n| ${names.map((name) => (name === "시점" ? "PR 뒤" : "없음")).join(" | ")} |\n`)
+    return matching(verify(repo, ["plan1-x"]).violations, "원격 검증 표에 열이 없다")
+  }
+  for (const missing of columns) assert.equal(remote(columns.filter((name) => name !== missing)).length, missing === "시점" ? 0 : 1, missing)
+})
+
+test("검증에 적은 테스트 파일은 확장자와 관계없이 저장소나 신규 계획에 있어야 한다", () => {
+  const repo = new Repo("verify-task-", true)
+  repo.file("web/tests/b.spec.ts")
+  commit(repo)
+  const missing = (text: string, ...entries: Entry[]) => {
+    const out: string[] = []
+    checkTestReferences("p", text, entries, repo.root, out)
+    return out.length
+  }
+  for (const suffix of ["ts", "tsx", "js", "jsx", "py", "java", "kt", "mjs", "sh", "rb"]) assert.equal(missing(`tests/none.${suffix}`), 1, suffix)
+  for (const text of ["./tests/b.spec.ts", "tests/b.spec.ts", "tests/[ab].spec.ts", "tests/*.spec.ts"]) assert.equal(missing(text), 0, text)
+  assert.equal(missing("tests/new.spec.ts", ["tests/*.spec.ts", "신규"]), 0)
+  assert.equal(missing("tests/new.spec.ts", ["web/tests/new.spec.ts", "신규"]), 0)
+  for (const entry of [["tests/new.spec.ts", "수정"], ["other/*.spec.ts", "신규"], ["tests/renew.spec.ts", "신규"]] as Entry[]) assert.equal(missing("tests/new.spec.ts", entry), 1, entry[0]) // prettier-ignore
+  // 이 날짜에 만든 계획부터 위반이다
+  for (const [created_at, count] of [
+    ["2026-10-24", 0],
+    ["2026-10-25", 1],
+  ] as const) {
+    const plan = planRepo("plan1-x", { command: "node --test tests/none.spec.ts" }, { created_at, pr_scope: "하나", deferred: [] })
+    assert.equal(matching(verify(plan, ["plan1-x"]).violations, "tests/none.spec.ts").length, count, created_at)
+  }
+})
+
+test("원격 브랜치에만 있는 계획과도 번호가 겹치면 막는다", () => {
+  const repo = planRepo("plan3-a", { command: "pnpm test" })
+  commit(repo)
+  repo.git("update-ref", "refs/remotes/origin/work", repo.git("rev-parse", "HEAD").trim())
+  repo.git("rm", "--quiet", "-r", "tasks/plan3-a")
+  repo.git("commit", "--quiet", "-m", "remove")
+  writePlan(repo, "plan03-b", [{ command: "pnpm test" }])
+  writePlan(repo, "fe-plan3-c", [{ command: "pnpm test" }])
+  assert.match(matching(verify(repo, ["plan03-b"]).violations, "번호가 겹친다").join("\n"), /^[^\n]*겹친다: plan3-a \(origin\/work, [^\n]*$/)
+})
+
+test("계약 검증 규칙이 틀리면 건너뛰지 않고 멈추고 규칙의 명령을 인자까지 대조한다", () => {
+  const contract = (command: string, rules: unknown, config = "rules.json") =>
+    inspect("### 1. 계약 수정", command, [["contracts/api.yaml", "수정"]], { files: { "rules.json": JSON.stringify(rules), ".claude/plan-overlay.md": `| 계약 검증 규칙 | \`${config}\` |\n` } })
+  const rule = { files: ["contracts/*.yaml"], commands: ["./scripts/verify.sh contracts"] }
+  for (const [rules, config] of [
+    [[rule], "/rules.json"],
+    [[rule], "../rules.json"],
+    [{ ...rule }],
+    [["rule"]],
+    [[{ ...rule, files: "contracts/*.yaml" }]],
+    [[{ ...rule, files: [" "] }]],
+    [[{ ...rule, commands: [] }]],
+    [[{ ...rule, commands: [1] }]],
+    [[{ ...rule, commands: ["pnpm test && pnpm lint"] }]],
+  ] as [unknown, string?][]) {
+    const done = contract("pnpm test", rules, config)
+    assert.equal(done.code, 2, JSON.stringify(rules))
+    assert.match(done.stderr, /계약 검증 규칙|files glob 목록|명령 하나를 적는다/)
+  }
+  const missing = (command: string) => matching(contract(command, [rule]).violations, "계약 파일 변경에 필요한 검증 명령이 없다").length
+  for (const command of ["scripts/verify.sh contracts", "./scripts/verify.sh contracts", "cd contracts && ../scripts/verify.sh contracts"]) assert.equal(missing(command), 0, command)
+  for (const command of ["scripts/verify.sh", "scripts/verify.sh contracts --dry", "/scripts/verify.sh contracts"]) assert.equal(missing(command), 1, command)
+})
+
+test("함께 쓰지 못하는 옵션과 phase 가 없는 계획 폴더는 검사하지 않고 2 로 끝낸다", () => {
+  const repo = planRepo("plan1-x", { command: "pnpm test" })
+  repo.file("tasks/plan2-y/index.json", "{}")
+  const phase = "tasks/plan1-x/phase-01.md"
+  for (const args of [["plan1-x", "--staged", phase], ["--staged", phase, "--audit"], ["--staged", phase, "--require-verification"], ["plan2-y"], []])
+    assert.equal(verify(repo, args).code, 2, args.join(" "))
 })
