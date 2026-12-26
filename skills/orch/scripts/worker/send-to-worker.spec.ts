@@ -1881,7 +1881,7 @@ describe("Orca 후속 일과 기록", () => {
         () =>
           faked(async () => {
             const r = await sendToWorker(["--dispatch", "ctx_1", "--body", "x"], { timeoutMs: 60_000 })
-            seen.push([r.code, r.timedOut, process.env[RECEIPT_ENV]])
+            seen.push([r.code, r.timedOut, process.env[RECEIPT_ENV], /^send-to-worker: Error: 뜻밖의 오류\n +at /m.test(r.stderr)])
             return 0
           }),
         {
@@ -1895,9 +1895,18 @@ describe("Orca 후속 일과 기록", () => {
       )
     }
     assert.deepEqual(seen, [
-      [1, false, undefined],
-      [1, false, "부른 쪽 값"],
+      [1, false, undefined, true],
+      [1, false, "부른 쪽 값", true],
     ])
+  })
+
+  test("명령으로 부른 보내기가 뜻밖의 오류로 끝나면 이유를 적고 1 이다", async () => {
+    const failing = () => {
+      throw new Error("뜻밖의 오류")
+    }
+    const r = await inProcess(() => faked(() => cliMain(["--dispatch", "ctx_1", "--body", "x"])), { env, runner: failing, cwd: tmp })
+    assert.equal(r.code, 1, r.stdout + r.stderr)
+    assert.match(r.stderr, /^send-to-worker: Error: 뜻밖의 오류\n +at /m)
   })
 
   test("후속 지시서와 함께 복사할 자료의 옆 폴더가 worker 쪽에 없으면 경로를 알리고 보낸다", async () => {
@@ -2420,9 +2429,20 @@ describe("Orca 후속 일과 기록", () => {
     stalled = { action: "send" }
     const r = await sendTimed("--spec", join(tmp, "next.md"))
     assert.equal(r.code, 4, both(r))
+    assert.match(r.stderr, /대기 항목 next 를 알리지 못했다. 상주 루프가 대신 알린다/)
     const [row] = rowsNow()
     assert.equal(row.notifiedAt, null)
     assert.deepEqual([row.held?.reason, row.retry], ["후속 지시가 worker 에게 갔는지 몰라", undefined])
+  })
+
+  lockTest("갔는지 모르는데 대기 목록까지 읽지 못하면 결과는 4 그대로 두고 새 worker 가 뜰 수 있다고 알린다", async () => {
+    follow()
+    queued(false)
+    stalled = { action: "send" }
+    duringSend = () => writeFileSync(waitFile(), "{")
+    const r = await send("--spec", join(tmp, "next.md"))
+    assert.equal(r.code, 4, both(r))
+    assert.match(r.stderr, /대기 항목을 붙잡지 못했다.*orch worker wait-list --repo /)
   })
 
   lockTest("다른 저장소 폴더에서 안내한 버리기 명령을 그대로 실행하면 붙잡은 항목이 빠진다", async () => {
@@ -2662,6 +2682,17 @@ describe("Orca 후속 일과 기록", () => {
     const r = await send("--body", "main 을 합쳐라")
     assert.equal(r.code, 0, both(r))
     assert.deepEqual(linked(), ["ctx_1 ctx_new"])
+  })
+
+  test("돌고 있는 끝난 dispatch 에 짧은 글을 보내면 부른 쪽이 전달을 알아보는 SENT 줄에 메시지 id 를 남긴다", async () => {
+    follow("follow_up", {
+      terminals: [{ handle: "term_w" }],
+      screen: ["✻ Cooking… (12s · esc to interrupt)"],
+      receipt: { delivery: "follow_up", dispatchId: "ctx_new", taskId: "task_new", message: { id: "msg_follow" } },
+    })
+    const r = await sendCalled(true, "--body", "main 을 합쳐라")
+    assert.equal(r.code, 0, both(r))
+    assert.match(r.stdout, /^SENT ctx_1 msg_follow$/m)
   })
 
   test("worker 의 워크트리가 없어졌어도 그 경로에 폴더를 만들려다 멈추지 않고 후속 지시를 보낸다", async () => {
