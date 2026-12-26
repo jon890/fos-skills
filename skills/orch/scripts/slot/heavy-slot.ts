@@ -232,10 +232,7 @@ function split(argv: string[], deep: boolean): string[] {
   const shell = deep ? shellCall(argv) : null
   const inline = (argv[0] === "bash" || argv[0] === "sh") && argv[1] === "-c" ? argv.slice(2).join(" ") : argv.join(" ")
   const body = shell?.inline ? argv.slice(shell.at).join(" ") : inline
-  return body
-    .split(deep ? /&&|\|\||;|\||\n|(?<![<>&])&(?![>&])|\$\(|`|[<>]\(/ : /&&|\|\||;|\|/)
-    .filter((part) => part.trim())
-    .map((part) => part.trim())
+  return body.split(deep ? /&&|\|\||;|\||\n|(?<![<>&])&(?![>&])|\$\(|`|[<>]\(/ : /&&|\|\||;|\|/).flatMap((part) => part.trim() || [])
 }
 
 // 훅이 감싼 명령을 안내하는 저장소(heavy.require_slot)에서는 훅이 막은 명령을 대기열도 찾아야 한다. 놓치면 무거운 명령이 light 로 대기열 밖에서 돈다.
@@ -246,23 +243,25 @@ function partsFor(argv: string[], heavy: Heavy): string[] {
 
 // partsFor 의 조각에, 실행 도구를 벗긴 안쪽 명령의 조각을 더한 것(머리 주석의 분류 2)
 function partsWithInner(argv: string[], heavy: Heavy): string[] {
-  const starts = layers(argv.map((text) => ({ text }))).starts.filter((at) => !SYNTAX_ONLY.test(argv.slice(0, at).join(" ")))
-  return starts.flatMap((at) => {
+  return startsOf(argv.map((text) => ({ text }))).flatMap((at) => {
     const inner = argv.slice(at)
     const script = shellCall(inner)?.inline ? split(inner, heavy.require_slot.length > 0) : []
     return [...partsFor(inner, heavy), ...script.flatMap((part) => innerOf(bare(part)))]
   })
 }
 
-// `bash -n 파일` 은 문법만 보고 파일을 실행하지 않는다
-const SYNTAX_ONLY = /(?:^|[\s/])(?:ba|da|z)?sh(?:\s+-\S+)*\s+-[a-z]*n[a-z]*(?:\s+-\S+)*\s*$/
-
 // 셸 글의 조각에서 실행 도구를 벗긴 안쪽마다의 원문. 낱말은 공백으로만 나누고, 따옴표 안에서 시작하는 것은 뺀다
 function innerOf(part: string): string[] {
   const words = Array.from(part.matchAll(/\S+/g), ({ 0: text, index }) => ({ text, index }))
-  const fronts = layers(words).starts.map((at) => part.slice(0, words[at].index))
-  const inner = fronts.slice(1).filter((front) => !SYNTAX_ONLY.test(front) && !/["']/.test(front.replace(/"[^"]*"|'[^']*'/g, "")))
-  return inner.map((front) => part.slice(front.length))
+  const fronts = startsOf(words).map((at) => part.slice(0, words[at].index))
+  return fronts.filter((front) => front && !/["']/.test(front.replace(/"[^"]*"|'[^']*'/g, ""))).map((front) => part.slice(front.length))
+}
+
+// layers 가 낸 자리. `bash -n 파일` 은 문법만 보고 실행하지 않으므로 그 파일부터 뺀다
+function startsOf(words: { text: string }[]): number[] {
+  const { starts } = layers(words)
+  const unrun = starts.findIndex((at, i) => i > 0 && shellCall([words[starts[i - 1]].text]) && words.slice(starts[i - 1], at).some(({ text }) => /^-[a-z]*n[a-z]*$/.test(text)))
+  return unrun < 0 ? starts : starts.slice(0, unrun)
 }
 
 // 맥 공용 대기열에서 이 명령이 쓰는 자리 수. 조각마다 heavy.weights 에 맞는 값 가운데 가장 큰 값, 없으면 1 이다.

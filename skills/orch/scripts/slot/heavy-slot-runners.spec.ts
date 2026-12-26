@@ -22,6 +22,7 @@ const FRONTS = [
   ["ionice", "-c", "3"],
   ["/usr/bin/time", "-o", "t.txt"],
   ["env", "A=x y"],
+  ["env", "CHECK=/bin/bash -n"],
   ["nohup", "setsid", "-w", "timeout", "-k", "5", "10m"],
 ]
 
@@ -103,6 +104,7 @@ describe("실행 도구로 감싼 명령", () => {
       ["bash", "-c", "cd web && sh -n ./gradlew"],
       ["bash", "-n", "./gradlew"],
       ["nice", "bash", "-x", "-nv", "./gradlew"],
+      ["bash", "-no", "pipefail", "./gradlew"],
     ])
       for (const heavy of REPOS) assert.deepEqual(judge(argv, heavy), PLAIN, argv.join(" "))
   })
