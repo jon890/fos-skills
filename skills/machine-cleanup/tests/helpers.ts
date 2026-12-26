@@ -28,12 +28,12 @@ export function write(path: string, text = "", mode = 0o644): string {
   return path
 }
 
-// fn 을 부르는 동안 dir 의 목록 읽기만 EACCES 로 실패시킨다. 권한 비트로 막으면 root 에서는 읽힌다
-export function withUnreadable<T>(dir: string, fn: () => T): T {
+// fn 을 부르는 동안 dir 의 목록 읽기만 list 로 바꾼다
+function withListing<T>(dir: string, list: (names: string[]) => string[], fn: () => T): T {
   const real = fs.readdirSync
   fs.readdirSync = ((path: string, ...rest: unknown[]) => {
-    if (path === dir) throw Object.assign(new Error("EACCES"), { code: "EACCES" })
-    return (real as (...args: unknown[]) => unknown)(path, ...rest)
+    const names = () => (real as (...args: unknown[]) => unknown)(path, ...rest)
+    return path === dir ? list(names() as string[]) : names()
   }) as typeof real
   syncBuiltinESMExports()
   try {
@@ -43,6 +43,19 @@ export function withUnreadable<T>(dir: string, fn: () => T): T {
     syncBuiltinESMExports()
   }
 }
+
+// fn 을 부르는 동안 dir 의 목록 읽기만 EACCES 로 실패시킨다. 권한 비트로 막으면 root 에서는 읽힌다
+export const withUnreadable = <T>(dir: string, fn: () => T): T =>
+  withListing(
+    dir,
+    () => {
+      throw Object.assign(new Error("EACCES"), { code: "EACCES" })
+    },
+    fn,
+  )
+
+// fn 을 부르는 동안 dir 의 목록에 이미 사라진 항목 ghost 를 더한다
+export const withGhost = <T>(dir: string, fn: () => T): T => withListing(dir, (names) => [...names, "ghost"], fn)
 
 // fn 을 부르는 동안 path 를 지우는 호출만 EPERM 으로 실패시킨다
 export function withUndeletable<T>(path: string, fn: () => T): T {
