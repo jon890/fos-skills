@@ -5,6 +5,7 @@
 
 import { AsyncLocalStorage } from "node:async_hooks"
 import { execFile } from "node:child_process"
+import { BATCH_BRANCH_PREFIX } from "../../core/batch.ts"
 import { currentChecks, judgeChecks } from "../../core/checks.ts"
 import { gh, ghBin, parseNames, RULES_JQ, rulesPlanLimited, throwOnGhRateLimit } from "./gh-call.ts"
 import { headerBudget } from "./gh-rate-limit.ts"
@@ -304,10 +305,38 @@ export const ghArgv = {
     args: ["pr", "ready", String(n), "--repo", `${ref.host}/${ref.slug}`, ...(draft ? ["--undo"] : [])],
     opts: { cwd: context.cwd, cache: false },
   }),
-  createPr: (ref: RepoRef, pr: { head: string; base: string; title: string; body: string }, read: { cwd: string }): Invocation => ({
-    args: ["pr", "create", "--repo", `${ref.host}/${ref.slug}`, "--head", pr.head, "--base", pr.base, "--title", pr.title, "--body", pr.body],
+  createPr: (ref: RepoRef, pr: { head: string; base: string; title: string; body: string; labels?: readonly string[] }, read: { cwd: string }): Invocation => ({
+    args: [
+      "pr",
+      "create",
+      "--repo",
+      `${ref.host}/${ref.slug}`,
+      "--head",
+      pr.head,
+      "--base",
+      pr.base,
+      "--title",
+      pr.title,
+      "--body",
+      pr.body,
+      // gh 는 --label 의 값을 CSV 로 읽어 쉼표에서 나눈다. 쉼표나 따옴표가 든 이름은 감싸 하나로 읽게 한다
+      ...(pr.labels ?? []).flatMap((label) => ["--label", /[",]/.test(label) ? `"${label.replaceAll('"', '""')}"` : label]),
+    ],
     opts: { cwd: read.cwd, cache: false },
   }),
+  closePr: (ref: RepoRef, n: number, read: { cwd: string }): Invocation => ({
+    args: api(ref, "-X", "PATCH", `repos/${ref.slug}/pulls/${n}`, "-f", "state=closed"),
+    opts: { cwd: read.cwd, cache: false },
+  }),
+  createBranch: (ref: RepoRef, branch: string, sha: string, read: { cwd: string }): Invocation => ({
+    args: api(ref, "-X", "POST", `repos/${ref.slug}/git/refs`, "-f", `ref=refs/heads/${branch}`, "-f", `sha=${sha}`),
+    opts: { cwd: read.cwd, cache: false },
+  }),
+  // 지운 브랜치는 되돌리기 어렵다. 잘못된 이름을 받아도 사람의 브랜치를 지우지 않게 이름을 먼저 본다
+  deleteBatchBranch: (ref: RepoRef, branch: string, read: { cwd: string }): Invocation => {
+    if (!new RegExp(`^${BATCH_BRANCH_PREFIX}[A-Za-z0-9][A-Za-z0-9-]*$`).test(branch)) throw new Error(`묶음의 임시 브랜치가 아니라 지우지 않는다: ${branch}`)
+    return { args: api(ref, "-X", "DELETE", `repos/${ref.slug}/git/refs/heads/${branch}`), opts: { cwd: read.cwd, cache: false } }
+  },
   editPr: (ref: RepoRef, n: number, text: { title: string; body: string }, read: { cwd: string }): Invocation => ({
     args: ["pr", "edit", String(n), "--repo", `${ref.host}/${ref.slug}`, "--title", text.title, "--body", text.body],
     opts: { cwd: read.cwd, cache: false },
@@ -351,6 +380,10 @@ export const ghArgv = {
   }),
   rerunFailed: (ref: RepoRef, run: number | string, read: { cwd: string }): Invocation => ({
     args: api(ref, "-X", "POST", `repos/${ref.slug}/actions/runs/${run}/rerun-failed-jobs`),
+    opts: { cwd: read.cwd, cache: false },
+  }),
+  cancelRun: (ref: RepoRef, run: number | string, read: { cwd: string }): Invocation => ({
+    args: api(ref, "-X", "POST", `repos/${ref.slug}/actions/runs/${run}/cancel`),
     opts: { cwd: read.cwd, cache: false },
   }),
   rateLimit: (host: string, read: { cwd: string }): Invocation => ({ args: ["api", "--hostname", host, "rate_limit"], opts: { cwd: read.cwd, cache: false } }),
@@ -471,6 +504,12 @@ export const ghPort: GitHub = {
     rest(host, endpoint, readOpt, paginate) {
       return got(read(ghArgv.rest(host, endpoint, readOpt, paginate), json))
     },
+    createBranch(ref, branch, sha, readOpt) {
+      return got(read(ghArgv.createBranch(ref, branch, sha, readOpt), raw))
+    },
+    deleteBatchBranch(ref, branch, readOpt) {
+      return got(read(ghArgv.deleteBatchBranch(ref, branch, readOpt), raw))
+    },
     async urlAsync(cwd) {
       const info = (await ghJsonAsync(cwd, ghArgv.urlAsync())) as { url?: unknown } | null
       return typeof info?.url === "string" ? info.url : null
@@ -546,6 +585,9 @@ export const ghPort: GitHub = {
     },
     create(ref, pr, readOpt) {
       return got(read(ghArgv.createPr(ref, pr, readOpt), raw))
+    },
+    close(ref, n, readOpt) {
+      return got(read(ghArgv.closePr(ref, n, readOpt), raw))
     },
     edit(ref, n, text, readOpt) {
       return got(read(ghArgv.editPr(ref, n, text, readOpt), raw))
@@ -666,6 +708,9 @@ export const ghPort: GitHub = {
     },
     rerunFailed(ref, run, readOpt) {
       return got(read(ghArgv.rerunFailed(ref, run, readOpt), raw))
+    },
+    cancelRun(ref, run, readOpt) {
+      return got(read(ghArgv.cancelRun(ref, run, readOpt), raw))
     },
     rateLimitReset(host, readOpt) {
       return got(

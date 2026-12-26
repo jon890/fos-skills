@@ -1,0 +1,47 @@
+{
+  "name": "create-branch",
+  "source": "synthetic",
+  "method": "repos.createBranch",
+  "params": [
+    {
+      "host": "github.com",
+      "slug": "octo-owner/fos-skills"
+    },
+    "orch/batch/b1-1",
+    "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    {
+      "cwd": "<REPO>"
+    }
+  ],
+  "calls": [
+    {
+      "args": [
+        "api",
+        "--hostname",
+        "github.com",
+        "-X",
+        "POST",
+        "repos/octo-owner/fos-skills/git/refs",
+        "-f",
+        "ref=refs/heads/orch/batch/b1-1",
+        "-f",
+        "sha=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+      ],
+      "opts": {
+        "cwd": "<REPO>",
+        "cache": false
+      },
+      "result": {
+        "code": 0,
+        "stdout": "{}\n",
+        "stderr": "",
+        "timedOut": false
+      }
+    }
+  ],
+  "memory": {},
+  "expected": {
+    "ok": true,
+    "value": "{}\n"
+  }
+}

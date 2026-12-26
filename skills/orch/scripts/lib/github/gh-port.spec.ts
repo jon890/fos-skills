@@ -354,3 +354,17 @@ describe("머지 큐 동작이 부르는 PR 조회와 쓰기(PR2)", () => {
     )
   })
 })
+
+test("묶음 PR 을 만들 때 라벨을 이름마다 하나씩 넘기고, 쉼표가 든 이름은 감싼다", () => {
+  const ref = { host: "github.com", slug: "o/r" }
+  const pr = { head: "orch/batch/b1-1", base: "main", title: "t", body: "b" }
+  const create = (labels?: string[]) => calls([ok("https://github.com/o/r/pull/9\n")], () => ghPort.pulls.create(ref, { ...pr, labels }, { cwd: "/r" })).calls[0].args
+  assert.deepEqual(create(["ci:full", 'a,"b"']).slice(create().length), ["--label", "ci:full", "--label", '"a,""b"""'])
+  assert.deepEqual(create([]), create())
+})
+
+test("묶음의 임시 브랜치가 아닌 이름은 GitHub 를 부르지 않고 지우기를 거절한다", () => {
+  for (const branch of ["main", "feat/x", "orch/batch/", "orch/batch/../main", "x/orch/batch/b1", "orch/batch/b1/x", "orch/batch/b1?x=1"]) {
+    calls([], () => assert.throws(() => ghPort.repos.deleteBatchBranch({ host: "github.com", slug: "o/r" }, branch, { cwd: "/r" }), /묶음의 임시 브랜치가 아니라 지우지 않는다/, branch))
+  }
+})

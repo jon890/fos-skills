@@ -1,0 +1,46 @@
+{
+  "name": "delete-batch-branch",
+  "source": "synthetic",
+  "method": "repos.deleteBatchBranch",
+  "params": [
+    {
+      "host": "github.com",
+      "slug": "octo-owner/fos-skills"
+    },
+    "orch/batch/b1-1",
+    {
+      "cwd": "<REPO>"
+    }
+  ],
+  "calls": [
+    {
+      "args": [
+        "api",
+        "--hostname",
+        "github.com",
+        "-X",
+        "DELETE",
+        "repos/octo-owner/fos-skills/git/refs/heads/orch/batch/b1-1"
+      ],
+      "opts": {
+        "cwd": "<REPO>",
+        "cache": false
+      },
+      "result": {
+        "code": 0,
+        "stdout": "",
+        "stderr": "",
+        "timedOut": false
+      }
+    }
+  ],
+  "memory": {
+    "heads": {
+      "orch/batch/b1-1": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+    }
+  },
+  "expected": {
+    "ok": true,
+    "value": ""
+  }
+}
