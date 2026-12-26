@@ -9,7 +9,7 @@ import assert from "node:assert/strict"
 import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
-import { afterEach, beforeEach, describe, test } from "node:test"
+import { afterEach, beforeEach, describe, test, type TestContext } from "node:test"
 import { main as orch } from "../../bin/orch.ts"
 import { throughEntry } from "../../tests/helpers/entry-start.ts"
 import { inProcess } from "../../tests/helpers/in-process.ts"
@@ -234,6 +234,71 @@ describe("mem-gate", () => {
       },
     })
     assert.deepEqual([r.code, sleeps], [1, 4], r.stderr)
+  })
+
+  // 메모리가 늘 모자랄 때 몇 번 쉬고 포기하는지 센다. sleep 한 번이 restMs, 메모리를 한 번 재는 데 probeMs 가 걸린 것으로 시계가 간다
+  async function restsUntilTimeout(t: TestContext, { poll, max, restMs, probeMs }: { poll: number; max: number; restMs: number; probeMs: number }): Promise<number> {
+    let clock = 0
+    t.mock.method(performance, "now", () => clock)
+    let sleeps = 0
+    const r = await inProcess(() => memGate([], { exec: () => 0, say: () => {} }), {
+      env: { ...Object.fromEntries(KEYS.map((key) => [key, undefined])), ORCH_MACHINE_CONFIG: join(tmp, "machine.json"), ORCH_MEMORY_PLATFORM: "darwin", POLL: String(poll), MAX_WAIT: String(max) },
+      runner: (argv, _opts, refuse) => {
+        if (argv[0] === "memory_pressure") {
+          clock += probeMs
+          return ok("System-wide memory free percentage: 5%\n")
+        }
+        if (argv[0] === "sysctl") return ok("used = 0.00M\n")
+        // 끝나지 않는 코드에서 테스트가 멈추지 않게 한다
+        if (argv[0] !== "sleep" || ++sleeps > 50) return refuse(argv)
+        clock += restMs
+        return ok("")
+      },
+    })
+    assert.equal(r.code, 1, r.stderr)
+    return sleeps
+  }
+
+  for (const [name, given, expected] of [
+    ["쉰 시간이 0 으로 재어져도 POLL 만큼은 세어, 자리를 쥔 채 끝없이 기다리지 않는다", { poll: 30, max: 120, restMs: 0, probeMs: 0 }, 4],
+    ["쉰 시간이 POLL 보다 60초까지 늦으면 바쁜 것이라 실제로 쉰 시간을 센다", { poll: 30, max: 90, restMs: 90_000, probeMs: 0 }, 1],
+    ["메모리를 재는 데 걸린 시간도 120초까지 세어 MAX_WAIT 를 넘기지 않는다", { poll: 30, max: 150, restMs: 30_000, probeMs: 120_000 }, 1],
+    ["메모리를 재는 동안 컴퓨터가 잠들었다 깨면 그 시간은 세지 않는다", { poll: 30, max: 120, restMs: 30_000, probeMs: 900_000 }, 4],
+  ] as const) {
+    test(name, async (t) => {
+      assert.equal(await restsUntilTimeout(t, given), expected)
+    })
+  }
+
+  test("sleep 이 실패하면 쉬지 않은 채 다시 보지 않고 실패한다", async () => {
+    // 가짜 실행기는 POLL 이 1 인 sleep 만 답한다
+    const r = await gate({ frees: [20, 50], args: ["--", "make"], env: { POLL: "9" } })
+    assert.equal(r.code, 1)
+    assert.match(r.stderr, /sleep 9 이 종료 코드 \d+ 로 끝났다/)
+    assert.deepEqual(r.execs, [])
+  })
+
+  for (const need of ["-5", "many", "Infinity"]) {
+    test(`대기열이 넘긴 필요한 메모리가 ${need} 처럼 0 이상의 수가 아니면 통과시키거나 기다리지 않고 실패한다`, async () => {
+      const root = memoryRoot(join(tmp, "root"), { limitGb: 10, leftGb: 3.9 })
+      const r = await gate({ args: ["--", "make"], env: { ORCH_MEMORY_PLATFORM: "linux", ORCH_MEMORY_ROOT: root.dir, MAX_WAIT: "2", HEAVY_NEED_GB: need } })
+      assert.deepEqual([r.code, r.sleeps, r.execs], [1, 0, []])
+      assert.match(r.stderr, /HEAVY_NEED_GB 는 0 이상의 수여야 한다/)
+    })
+  }
+
+  test("머신 설정의 메모리 기준이 소수여도 그 값으로 판단한다", async () => {
+    writeFileSync(join(tmp, "machine.json"), JSON.stringify({ capacity: { min_mem: 20.5 } }))
+    assert.equal((await gate({ frees: [21], env: { MAX_WAIT: "0" } })).code, 0)
+    assert.equal((await gate({ frees: [20], env: { MAX_WAIT: "0" } })).code, 1)
+  })
+
+  test("대기열처럼 명령 없이 부르면 통과했다고만 알리고, -- 없이 준 글은 명령으로 실행하지 않는다", async () => {
+    for (const args of [[], ["echo", "hi"]]) {
+      const r = await gate({ frees: [50], args })
+      assert.deepEqual([r.code, r.execs], [0, []], args.join(" "))
+    }
+    assert.equal((await gate({ frees: [5], args: ["make"], env: { MAX_WAIT: "0" } })).code, 1, "인자가 하나여도 메모리를 본다")
   })
 
   test("통과하면 -- 뒤 명령으로 이 프로세스를 바꾸고, 바꾸지 못해 돌아온 종료 코드를 그대로 낸다", async () => {
