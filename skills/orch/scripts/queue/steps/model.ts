@@ -301,8 +301,9 @@ export class StepState {
     this.o = opts
   }
 
-  // 묶음(steps/batch.ts)을 처리하는 동안의 묶음 PR 번호(열기 전에는 null)와 차례 기록에 대신 적을 구성 PR 번호. 묶음을 처리하지 않으면 null 이다
-  batching: { pull: number | null; pr: number } | null = null
+  // 묶음(steps/batch.ts)을 처리하는 동안의 묶음 PR 번호(열기 전에는 null)와 차례 기록에 대신 적을 구성 PR 번호. 묶음을 처리하지 않으면 null 이다.
+  // prs 는 그 묶음 PR 에 든 구성 PR 이다. 묶음 PR 을 연 뒤에만 둔다
+  batching: { pull: number | null; pr: number; prs?: number[] } | null = null
   // 래퍼가 PR 마다 띄운 마무리의 인자(lib/queue/batch-entry.ts 의 BATCH_FINISH_ENV). 묶음 기록에 적는다
   finishArgs = new Map<number, string[]>()
 

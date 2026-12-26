@@ -144,7 +144,7 @@ export async function settleMembers(stepContext: StepContext, state: StepState, 
     const late: { pr: number; pull: BatchPull }[] = []
     for (const { pr, pull } of unsettled(batch).filter((one) => !troubled.has(one.pr))) {
       const n = String(pr)
-      state.batching = { pull: pull.pr, pr }
+      state.batching = { pull: pull.pr, pr, prs: pull.prs }
       refuseWhenStopping(n)
       const now = await look(stepContext, state, n)
       const passed = waited + Math.max(0, started - Date.parse(pull.merged?.at ?? "")) / 1000

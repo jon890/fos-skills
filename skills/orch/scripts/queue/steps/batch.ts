@@ -239,7 +239,9 @@ function settleTrouble(state: StepState, run: BatchRun, error: unknown, quiet: n
   const message = raw.startsWith(`${pull} `) ? `묶음 PR #${raw}` : raw
   const expected = error instanceof Stop || error instanceof Regroup || error instanceof ConfigError
   if (!expected) process.stderr.write(`${(error as Error)?.stack ?? message}\n`)
-  const leaveAll = (why: string, prs = [...(batch.current?.prs ?? []), ...batch.pending.flat()]): "leave" => {
+  const here = batch.current?.prs ?? []
+  const later = batch.pending.flat()
+  const leaveAll = (why: string, prs = [...here, ...later]): "leave" => {
     for (const pr of prs.filter((one) => stays(memberOf(batch, one)))) {
       out(`STOP ${pr} ${why}`)
       state.held.push(String(pr))
@@ -251,12 +253,15 @@ function settleTrouble(state: StepState, run: BatchRun, error: unknown, quiet: n
     state.notifyFailed = true
     out(`경고: 묶음 PR #${pull} 은 머지됐지만 뒤처리를 마치지 못했다. 다음 머지 큐가 이어 한다: ${message}`)
     // 지금 묶음의 PR 은 이미 머지됐다. 아직 검사하지 않은 뒤 묶음의 PR 만 알린다
-    return leaveAll(`앞 묶음의 뒤처리를 마치지 못해 검사하지 않았다(묶음 ${run.id})`, batch.pending.flat())
+    return leaveAll(`앞 묶음의 뒤처리를 마치지 못해 검사하지 않았다(묶음 ${run.id})`, later)
   }
-  if (batch.phase === "merging") return leaveAll(`묶음 PR #${pull} 의 머지를 요청했지만 결과를 확인하지 못했다. 다음 머지 큐가 확인해 뒤처리를 한다`)
+  if (batch.phase === "merging") {
+    leaveAll(`묶음 PR #${pull} 의 머지를 요청했지만 결과를 확인하지 못했다. 다음 머지 큐가 확인해 뒤처리를 한다`, here)
+    return leaveAll(`앞 묶음의 머지 결과를 확인하지 못해 검사하지 않았다(묶음 ${run.id})`, later)
+  }
   if (ending(state)) return leaveAll(`머지 큐가 신호를 받아 끝났다. 묶음 ${run.id} 의 기록을 남긴다`)
   // 대기 중에 읽은 오류로 끝났어도 빠진 PR 이 있으면 그 까닭이 먼저다
-  const left = batch.current?.prs.some((pr) => memberOf(batch, pr).removed) ?? false
+  const left = here.some((pr) => memberOf(batch, pr).removed)
   if (left || error instanceof Regroup || error instanceof Conflict || error instanceof HeadChanged) {
     if (quiet >= REJUDGE_LIMIT) return { cause: "other", reason: `다시 묶기를 ${REJUDGE_LIMIT}번 했는데도 기준 브랜치나 묶음 PR 이 계속 바뀐다: ${message}` }
     log(`묶음 ${run.id} 을 다시 묶는다: ${left ? "구성 PR 이 빠졌다" : message}`)
@@ -282,7 +287,7 @@ async function processGroup(stepContext: StepContext, state: StepState, run: Bat
     out(`BATCH-PR ${run.id} #${n} 로 PR ${members.join(" ")} 를 함께 검사한다`)
     await extendFinishes(run)
   }
-  state.batching = { pull: Number(n), pr: members[0] }
+  state.batching = { pull: Number(n), pr: members[0], prs: members }
   state.readHeads.set(n, made.head)
   // 꺼진 사이에 다시 돌린 잡이 있으면 그 새 시도가 끝나기 전에는 옛 실패로 보지 않는다. 다시 돌리지 않았으면 바로 돌아온다
   await awaitRerun(stepContext, state, run)
@@ -370,7 +375,7 @@ async function resumeCurrent(stepContext: StepContext, state: StepState, run: Ba
     views.push(view)
   }
   if (views.length === 0) throw new Regroup("다시 검사할 구성 PR 이 없다")
-  state.batching = { pull: pull.pr, pr: views[0].pr }
+  state.batching = { pull: pull.pr, pr: views[0].pr, prs: pull.prs }
   state.readHeads.set(n, pull.head)
   await awaitRerun(stepContext, state, run)
   const live = await checkAndMerge(stepContext, state, run, n, views)

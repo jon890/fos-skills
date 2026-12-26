@@ -119,8 +119,9 @@ export class LimitWaits {
     log(
       `${API_WAIT} ${n} GitHub API 한도(${error.resource})로 ${what}하지 못했다. ${reset === undefined ? "초기화 시각을 몰라 " : ""}${at} 까지 기다린다(${free ? `${clock(this.freeUntil)} 전이라 횟수로 세지 않는다` : `${step + 1}/${LIMIT_WAITS}`})`,
     )
-    // 머지를 요청한 것은 차례 PR 하나다. 뒤 PR 은 아직 판정하지 않았다
-    const next = (pr: number) => (this.asked && pr === Number(n) ? "머지 요청은 이미 보냈다. PR 상태를 먼저 확인한다" : "자동 머지를 켰으면 상주 루프가 다시 걸고, 아니면 이 PR 을 직접 다시 건다")
+    // 머지를 요청한 것은 차례 PR 하나다. 뒤 PR 은 아직 판정하지 않았다. 묶음이면 묶음 PR 에 든 구성 PR 을 모두 요청한 것이다
+    const requested = (pr: number) => pr === Number(n) || state.batching?.prs?.includes(pr) === true
+    const next = (pr: number) => (this.asked && requested(pr) ? "머지 요청은 이미 보냈다. PR 상태를 먼저 확인한다" : "자동 머지를 켰으면 상주 루프가 다시 걸고, 아니면 이 PR 을 직접 다시 건다")
     state.waiting = state.remaining.map((pr) => ({ pr, reason: `GitHub API 한도가 ${at} 에 풀리기를 기다리다 머지 큐가 끝났다. ${next(pr)}` }))
     turn(stepContext, state, TURN_PHASES.limit)
     for (let left = Math.ceil((until - now) / 1000); left > 0 && Date.now() < until; left -= NAP_SEC) {

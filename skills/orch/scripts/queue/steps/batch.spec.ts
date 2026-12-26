@@ -3,7 +3,7 @@
 // 고르는 규칙의 갈래는 core/batch.spec.ts 와 queue/batch-check.spec.ts 가 본다.
 
 import assert from "node:assert/strict"
-import { mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs"
+import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs"
 import { join } from "node:path"
 import { test } from "node:test"
 import { batchMember, batchRecord, putBatch } from "../../../tests/fixtures/batch-record.ts"
@@ -1115,6 +1115,48 @@ test("머지 커밋을 읽다 API 한도에 걸리면 풀리기를 기다렸다�
   assert.match(r.stdout, /API-WAIT 3 .*머지 커밋을 조회하지 못했다/)
   assert.equal(r.code, 0, r.text)
   assertClean(w, r.text)
+})
+
+test("머지됐지만 머지 커밋을 읽지 못하면 뒤 묶음의 PR 에는 머지를 요청했다고 알리지 않는다", async (t) => {
+  const w = batchWorld(t, { prs: [1, 2, 3, 4, 5, 6] })
+  w.github.onEveryCall((method, args) => {
+    if (method === "pulls.view" && args[0] === String(w.opened[0]) && args[1] === "mergeCommit") w.pr(w.opened[0]).mergeCommit = null
+  })
+  const r = await w.run("--batch", "1", "2", "3", "4", "5", "6")
+  assert.equal(r.code, 1, r.text)
+  assert.equal(w.opened.length, 1, r.text)
+  for (const n of [1, 2, 3, 4]) assert.match(r.stdout, new RegExp(`^STOP ${n} 묶음 PR #7 의 머지를 요청했지만 결과를 확인하지 못했다`, "m"))
+  for (const n of [5, 6]) assert.match(r.stdout, new RegExp(`^STOP ${n} 앞 묶음의 머지 결과를 확인하지 못해 검사하지 않았다`, "m"))
+  assert.doesNotMatch(r.stdout, /^STOP [56] .*요청했/m)
+})
+
+test("머지 뒤 한도를 기다리는 동안 차례 기록에는 머지한 구성 PR 을 직접 다시 걸라고 적지 않는다", async (t) => {
+  const w = batchWorld(t, { prs: [1, 2, 3, 4, 5, 6] })
+  let limited = false
+  w.github.onEveryCall((method, args) => {
+    if (limited || method !== "pulls.view" || args[0] !== String(w.opened[0]) || args[1] !== "mergeCommit") return
+    limited = true
+    w.github.failNext("pulls.view", { kind: "rateLimit" })
+  })
+  // 큐가 자는 동안 죽으면 그때의 차례 기록이 그대로 남는다
+  const seen = new Map<number, string>()
+  const timer = globalThis.setTimeout
+  t.mock.method(globalThis, "setTimeout", ((...args: Parameters<typeof timer>) => {
+    const folder = join(w.orch, "state", "queue-turn")
+    if (existsSync(folder)) {
+      for (const name of readdirSync(folder).filter((one) => /^\d+\.json$/.test(one))) {
+        const { waiting = [] } = JSON.parse(readFileSync(join(folder, name), "utf8")) as { waiting?: { pr: number; reason: string }[] }
+        for (const { pr, reason } of waiting) seen.set(pr, reason)
+      }
+    }
+    return timer(...args)
+  }) as typeof timer)
+  const r = await w.run("--batch", "1", "2", "3", "4", "5", "6")
+  assert.equal(limited, true, r.text)
+  assert.equal(r.code, 0, r.text)
+  assert.deepEqual([...seen.keys()], [1, 2, 3, 4, 5, 6], r.text)
+  for (const n of [1, 2, 3, 4]) assert.match(seen.get(n) ?? "", /머지 요청은 이미 보냈다/, `${n}`)
+  for (const n of [5, 6]) assert.match(seen.get(n) ?? "", /다시 건다/, `${n}`)
 })
 
 // 신호는 프로세스에 남는다. 이 파일의 마지막 테스트로 둔다
