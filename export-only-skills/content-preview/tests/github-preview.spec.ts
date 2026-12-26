@@ -215,10 +215,11 @@ describe("github-preview mermaid", () => {
   }
 
   const SVG = '<svg viewBox="0 0 120.5 40"><style>#m .a path{fill:#fff!important;stroke:#111!important;}</style><g class="node"></g></svg>'
+  type Gantt = { interval?: string; fromConfig?: string; days: number }
   type Drawn = { shown: string[]; images: Node[]; frames: Node[]; config: Record<string, unknown> }
 
   // render 가 없으면 mermaid 를 받지 못한 경우다
-  async function draw(sources: string[], render?: (source: string) => string, dataset: Record<string, string> = {}): Promise<Drawn> {
+  async function draw(sources: string[], render?: (source: string) => string, dataset: Record<string, string> = {}, gantt?: Gantt): Promise<Drawn> {
     const content = new Node(
       "article",
       "",
@@ -232,7 +233,14 @@ describe("github-preview mermaid", () => {
     const drawn: Drawn = { shown: [], images, frames, config: {} }
     const mermaid = {
       initialize: (config: Record<string, unknown>) => (drawn.config = config),
-      mermaidAPI: { getConfig: () => ({ maxTextSize: 100 }) },
+      parse: async () => {},
+      mermaidAPI: {
+        getConfig: () => ({ maxTextSize: 100, gantt: { tickInterval: gantt?.fromConfig } }),
+        getDiagramFromText: async () => ({
+          type: gantt ? "gantt" : "flowchart-v2",
+          db: { getTickInterval: () => gantt?.interval, getTasks: () => [{ startTime: new Date(0), endTime: new Date(gantt!.days * 86400000) }] },
+        }),
+      },
       render: async (_id: string, source: string) => ({ svg: render!(source) }),
     }
     const append = body.append.bind(body)
@@ -266,7 +274,7 @@ describe("github-preview mermaid", () => {
       },
     })
     assert.equal(body.children.length, 1, "그린 뒤 iframe 을 지운다")
-    drawn.shown = content.children.map((node) => (node.tag === "img" ? "img" : `${node.tag}:${node.textContent}`))
+    drawn.shown = content.children.map((node) => (node.className === "mermaid-box" ? node.children[0].tag : `${node.tag}:${node.textContent}`))
     return drawn
   }
   const svgOf = (image: Node) => decodeURIComponent((image.src as string).replace("data:image/svg+xml;charset=utf-8,", ""))
@@ -313,9 +321,23 @@ describe("github-preview mermaid", () => {
     assert.deepEqual((await draw(["a", "b"])).shown, [note, "pre:a", note, "pre:b"])
   })
 
-  test("손그림에서만 classDef 의 path 규칙에서 stroke 를 뺀다", async () => {
-    assert.equal(svgOf((await draw(["a"], () => SVG)).images[0]), SVG)
-    const hand = SVG.replace('class="node"', 'class="rough-node a"')
-    assert.equal(svgOf((await draw(["a"], () => hand)).images[0]), hand.replace("stroke:#111!important;", ""))
+  test("눈금이 너무 많은 gantt 는 그리는 동안 탭이 멈추므로 코드로 둔다", async () => {
+    const note = "p:그림을 그리지 못해 코드를 그대로 둔다: gantt 의 눈금이 너무 촘촘하다"
+    const shown = async (gantt: Gantt) => (await draw(["a"], () => SVG, {}, gantt)).shown
+    assert.deepEqual(await shown({ interval: "1second", days: 30 }), [note, "pre:a"])
+    assert.deepEqual(await shown({ fromConfig: "1minute", days: 365 }), [note, "pre:a"])
+    assert.deepEqual(await shown({ interval: "1day", days: 365 }), ["img"])
+    assert.deepEqual(await shown({ days: 3650 }), ["img"])
+  })
+
+  test("아주 긴 그림이 뒤의 본문을 밀어내지 않게 높이를 막은 상자에 넣는다", () => {
+    assert.match(TEMPLATE, /\.mermaid-box \{ max-height: \d{1,4}px; overflow: auto;/)
+  })
+
+  test("classDef 의 테두리 색이 손그림 노드의 빗금은 덮지 않고 다른 도형에는 남는다", async () => {
+    assert.equal(
+      svgOf((await draw(["a"], () => SVG)).images[0]),
+      SVG.replace("#m .a path{fill:#fff!important;stroke:#111!important;}", "#m .a:not(.rough-node) path{stroke:#111!important}#m .a path{fill:#fff!important;}"),
+    )
   })
 })

@@ -963,16 +963,18 @@ describe("dooray-preview 옵션과 입력", () => {
     assert.match(done.html, /mermaid\.initialize\(\{[^}]*look: 'handDrawn'/)
   })
 
-  test("손그림에서 classDef 의 테두리 색이 빗금을 덮는 규칙을 빼고 그린다", () => {
+  test("classDef 의 테두리 색이 손그림 노드의 빗금은 덮지 않고 다른 도형에는 남는다", () => {
     const template = readFileSync(join(SCRIPTS_DIR, "dooray-preview", "template.html"), "utf8")
     assert.match(template, /el\.innerHTML = keepHatch\(svg\)/)
     const code = /\n  function keepHatch[\s\S]*?\n  \}\n/.exec(template)![0]
     const keepHatch = (svg: string) => runInNewContext(`${code}; keepHatch(svg)`, { svg })
-    const css = "#m .a rect{stroke:#111!important;}#m .a path{fill:#fff!important;stroke:#111!important;stroke-width:2px!important;}#m .b path{stroke:#222;}"
-    const classic = `<svg><style>${css}</style><g class="node a"></g></svg>`
-    const hand = classic.replace("node a", "rough-node a")
-    assert.equal(keepHatch(classic), classic)
-    assert.equal(keepHatch(hand), hand.replace("#fff!important;stroke:#111!important;", "#fff!important;"))
+    const page = (css: string) => `<svg><style>${css}</style><g class="rough-node a"></g></svg>`
+    const rest = "#m .a rect{stroke:#111!important;}#m .b path{stroke:#222;}"
+    assert.equal(keepHatch(page(rest)), page(rest))
+    assert.equal(
+      keepHatch(page(`${rest}#m .a path{fill:#fff!important;stroke:#111!important;stroke-width:2px!important;}`)),
+      page(`${rest}#m .a:not(.rough-node) path{stroke:#111!important}#m .a path{fill:#fff!important;stroke-width:2px!important;}`),
+    )
   })
 })
 
