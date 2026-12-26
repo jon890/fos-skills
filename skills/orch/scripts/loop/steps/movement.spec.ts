@@ -1,4 +1,4 @@
-// 움직임 확인의 재촉이 갔는지 모르는 때(orch worker send 의 종료 코드 4)를 본다. 나머지 움직임 확인은 loop/orch-loop-stall.spec.ts 가 본다.
+// 움직임 확인의 재촉이 갔는지 모르는 때(orch worker send 의 종료 코드 4 와 5 의 일부)를 본다. 나머지 움직임 확인은 loop/orch-loop-stall.spec.ts 가 본다.
 // 틱은 이 프로세스에서 돌고(tests/helpers/loop-tick.ts) git, orca, GitHub 는 메모리 가짜가 답한다.
 
 import assert from "node:assert/strict"
@@ -18,8 +18,8 @@ import type { RunResult } from "../../lib/proc.ts"
 const MINUTE = 60_000
 const SCREEN = "⏺ 검사를 다시 돌린다.\n✳ Lollygagging… (3m 0s · esc to interrupt)\n❯ "
 
-// 45분 동안 멈춘 worker d1 이 있는 저장소. 재촉은 code 로 끝난다
-function setup(t: TestContext, code: number) {
+// 45분 동안 멈춘 worker d1 이 있는 저장소. 재촉은 code 와 stdout 으로 끝난다
+function setup(t: TestContext, code: number, stdout = "") {
   const tmp = realpathSync(mkdtempSync(join(tmpdir(), "loop-movement-")))
   t.after(() => rmSync(tmp, { recursive: true, force: true }))
   const repo = join(tmp, "repo")
@@ -67,7 +67,7 @@ function setup(t: TestContext, code: number) {
   }
   const workerSend = (args: string[]): RunResult => {
     nudges.push(args[args.indexOf("--dispatch") + 1])
-    return { code, stdout: "", stderr: "", timedOut: false }
+    return { code, stdout, stderr: "", timedOut: false }
   }
   const tick = async () => {
     const done = await tickCall(git, ["--repo", repo, "--tick", "--tick-number", "1"], { env, cwd: tmp, orca, workerSend })
@@ -79,18 +79,23 @@ function setup(t: TestContext, code: number) {
   return { tick, nudges, idle, record }
 }
 
-test("재촉이 갔는지 모르면(4) 다시 재촉하지 않고, 그대로 멈춰 있으면 WORKER-IDLE 을 알린다", async (t) => {
-  const { tick, nudges, idle, record } = setup(t, 4)
-  await tick()
-  assert.equal(record().nudged, true)
-  await tick()
-  await tick()
-  assert.deepEqual(nudges, ["d1"])
-  assert.deepEqual(idle, ["d1 idle N분 wt-a tA"])
-})
+for (const [name, code, stdout] of [
+  ["4", 4, ""],
+  ["영수증에 메시지 id 가 없는 5", 5, "FAIL 새 메시지 id 를 받지 못해 끝난 d1 에 갔는지 모른다. worker 화면을 확인한 뒤 필요할 때만 다시 보낸다\n"],
+  ["응답을 읽지 못한 5", 5, "FAIL orca orchestration send 실패: error: socket hang up\n"],
+] as const)
+  test(`재촉이 갔는지 모르면(${name}) 다시 재촉하지 않고, 그대로 멈춰 있으면 WORKER-IDLE 을 알린다`, async (t) => {
+    const { tick, nudges, idle, record } = setup(t, code, stdout)
+    await tick()
+    assert.equal(record().nudged, true)
+    await tick()
+    await tick()
+    assert.deepEqual(nudges, ["d1"])
+    assert.deepEqual(idle, ["d1 idle N분 wt-a tA"])
+  })
 
-test("재촉을 보내지 못하면(5) 기록을 되돌려 다음 틱에 다시 재촉한다", async (t) => {
-  const { tick, nudges, idle } = setup(t, 5)
+test("재촉을 보내지 못하면(거절된 5) 기록을 되돌려 다음 틱에 다시 재촉한다", async (t) => {
+  const { tick, nudges, idle } = setup(t, 5, "FAIL orca orchestration send 실패: runtime_unavailable: offline\n")
   await tick()
   await tick()
   assert.deepEqual(nudges, ["d1", "d1"])

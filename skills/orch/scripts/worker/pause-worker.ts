@@ -64,7 +64,7 @@ function orcaAnswer(stdout: string): string | null {
 }
 
 // 보냈으면 null, 아니면 이유. unsure 는 worker 가 글을 받았을 수 있다는 뜻이다.
-// lostReason 이 긴 출력의 문구를 읽으므로 짧은 출력(short)으로 부르지 않는다
+// 이유를 뽑는 orcaAnswer 가 긴 출력의 문구만 읽으므로 짧은 출력(short)으로 부르지 않는다
 async function tell(dispatch: string, body: string, notMain: string | undefined): Promise<{ unsure: boolean; why: string } | null> {
   const sent = await sendToWorker(["--dispatch", dispatch, "--no-reply", "--body", body, ...(notMain === undefined ? [] : ["--not-main", notMain])], { timeoutMs: SEND_MS })
   if (sent.code === 0) return null
