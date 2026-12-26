@@ -2,13 +2,15 @@
 // 프로세스를 띄우지 않는다. 저장소의 git 은 git 메모리 가짜이고, 명령이 부르는 git 도 scripts/lib/spawn.ts 의 useSpawn 으로 같은 가짜에 보낸다.
 
 import assert from "node:assert/strict"
-import { globSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs"
+import { cpSync, globSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
-import { dirname, join } from "node:path"
+import { dirname, join, relative } from "node:path"
 import { after, before, describe, test } from "node:test"
 import { fileURLToPath } from "node:url"
 import { MemoryGit } from "../../modules/testkit/git-memory.ts"
-import { COMMANDS, isGroup } from "../../skills/orch/scripts/lib/commands.ts"
+import { checkScripts } from "../../skills/orch/scripts/doctor/orch-doctor.ts"
+import { COMMANDS, isGroup, SCRIPTS_DIR } from "../../skills/orch/scripts/lib/commands.ts"
+import { helpDoc } from "../../skills/orch/scripts/lib/help/index.ts"
 import { useSpawn } from "../lib/spawn.ts"
 import { changedAction, parseArgs } from "../run-tests.ts"
 import { ALLOWLIST } from "./no-process-allowlist.ts"
@@ -604,12 +606,12 @@ describe("폴더를 훑는 검사 선택", () => {
   const cases = [
     { name: "스킬 진입 스크립트를 고치면 실행 정책을 검사한다", changed: ["skills/plan/scripts/plan.ts"], expected: [runtime, folders] },
     { name: "스킬에 중첩 스크립트를 추가하면 실행 정책을 검사한다", changed: ["skills/plan/scripts/lib/nested/new.ts"], expected: [runtime, folders] },
-    { name: "orch 코어 스크립트를 지우면 실행 정책과 코어 경계를 검사한다", deleted: ["skills/orch/scripts/core/old.ts"], expected: [runtime, core, folders] },
+    { name: "orch 코어 스크립트를 지우면 문서의 참조 경로와 실행 정책과 코어 경계를 검사한다", deleted: ["skills/orch/scripts/core/old.ts"], expected: [docs, runtime, core, folders] },
     {
-      name: "루프 단계를 옮기면 실행 정책과 단계 순서와 파일 배치를 검사한다",
+      name: "루프 단계를 옮기면 문서의 참조 경로와 실행 정책과 단계 순서와 파일 배치를 검사한다",
       changed: ["skills/orch/scripts/loop/steps/new.ts"],
       deleted: ["skills/orch/scripts/loop/steps/old.ts"],
-      expected: [runtime, steps, folders],
+      expected: [docs, runtime, steps, folders],
     },
     { name: "내보내는 스킬의 문서를 고치면 중립 문구를 검사한다", changed: ["skills/plan/references/guide.md"], expected: [docs, runtime, wording, folders] },
     { name: "내보내기 전용 스킬의 문서를 지워도 중립 문구를 검사한다", deleted: ["export-only-skills/korean-check/README.md"], expected: [docs, runtime, wording, folders] },
@@ -662,6 +664,9 @@ describe("폴더를 훑는 검사 선택", () => {
     ["extensions/work-board/bin/approvals.ts", "skills/orch/scripts/lib/state-layout.spec.ts"],
     ["skills/orch/hooks/new-hook.ts", "skills/orch/hooks/coordinator-hooks.spec.ts"],
     ["skills/orch/hooks/new-rule.ts", "skills/orch/hooks/bash-gate.spec.ts"],
+    ["skills/orch/hooks/new-hook.ts", "skills/orch/tests/structure/github-port-static.spec.ts"],
+    ["skills/orch/hooks/lib/new-rule.ts", "skills/orch/tests/structure/github-port-static.spec.ts"],
+    ["skills/orch/hooks/new-hook.ts", "skills/orch/tests/structure/help-limits.spec.ts"],
     ["skills/orch/hooks/hooks.json", "scripts/repo-checks/plugin-manifest.spec.ts"],
     ["bin/new-entry", "scripts/repo-checks/plugin-manifest.spec.ts"],
     ["export-only-skills/korean-check/references/korean-core.md", "skills/report/tests/skill-doc.spec.ts"],
@@ -705,7 +710,7 @@ describe("폴더를 훑는 검사 선택", () => {
     [".github/workflows/ci.yml", "skills/orch/tests/structure/script-folders.spec.ts"],
     ["scripts/docs/board-shot/pty_bridge.py", "skills/orch/tests/structure/script-folders.spec.ts"],
     // 진입점에서 이름으로 부르는 명령과 도움말. 테스트의 import 에는 나오지 않는다
-    ...["queue", "records", "knowledge", "config", "index", "format", "next"].map((name): [string, string] => [
+    ...["queue", "records", "knowledge", "worker", "config", "index", "format", "next"].map((name): [string, string] => [
       `skills/orch/scripts/lib/help/${name}.ts`,
       "skills/orch/scripts/lib/spec/template-script-path.spec.ts",
     ]),
@@ -749,6 +754,63 @@ describe("폴더를 훑는 검사 선택", () => {
     assert.deepEqual(
       s.directTests,
       scanning.filter((name) => !elsewhere.includes(name)).map((name) => `skills/orch/tests/structure/${name}`),
+    )
+  })
+
+  test("orch 훅을 고치거나 더하면 훅 폴더를 훑는 구조 검사를 모두 고른다", () => {
+    const root = fileURLToPath(new URL("../../", import.meta.url))
+    const read = (file: string) => (file.endsWith(".spec.ts") ? readFileSync(join(root, file), "utf8") : "")
+    // 폴더를 훑는 검사 가운데 hooks 로 끝나는 폴더 이름을 적은 것. 새 검사를 만들고 등록을 빠뜨리면 여기서 걸린다
+    const scanning = globSync("skills/orch/tests/structure/*.spec.ts", { cwd: root })
+      .filter((file) => /readdirSync\(/.test(read(file)) && /(["'])(?:[^"'\n]*\/)?hooks\1/.test(read(file)))
+      .sort()
+    assert.ok(scanning.length > 1, `훅 폴더를 훑는 검사를 찾지 못했다: ${scanning}`)
+    for (const changed of [...globSync("skills/orch/hooks/**/*.ts", { cwd: root }).filter((file) => !TEST_FILE.test(file)), "skills/orch/hooks/new-hook.ts"]) {
+      const s = select({ changes: { changed: [changed], deleted: [] }, known: [...scanning, changed], tests: scanning, read })
+      assert.deepEqual(s.directTests, scanning, changed)
+    }
+  })
+
+  test("스킬 문서가 가리키는 스크립트를 지우면 그 문서를 보는 검사를 직접 관련 테스트로 고르고, 고치기만 하면 고르지 않는다", (t) => {
+    const root = fileURLToPath(new URL("../../", import.meta.url))
+    // 스크립트 없이 문서만 옮긴 폴더에서 검사를 돌리면 문서가 가리키는 스크립트가 모두 없다고 나온다
+    const copy = mkdtempSync(join(tmpdir(), "test-select-docs-"))
+    t.after(() => rmSync(copy, { recursive: true, force: true }))
+    const referred = new Set<string>()
+    for (const top of ["skills", "export-only-skills"]) {
+      cpSync(join(root, top), join(copy, top), { recursive: true, filter: (from) => !from.includes("node_modules") && (from.endsWith(".md") || statSync(from).isDirectory()) })
+    }
+    for (const skill of globSync("{skills,export-only-skills}/*/SKILL.md", { cwd: copy }).map((file) => dirname(file))) {
+      const { lines } = checkScripts(join(copy, skill), (path) => {
+        referred.add(join("skills/orch/scripts", relative(SCRIPTS_DIR, path)))
+        return true
+      })
+      for (const line of lines) {
+        const missing = /^MISSING (.+):\d+ (\S+)$/.exec(line)
+        if (!missing) continue
+        // 출력의 스크립트 경로는 문서를 담은 폴더 가운데 하나를 기준으로 적힌다
+        for (let dir = dirname(join(skill, missing[1])); ; dir = dirname(dir)) {
+          const file = join(dir, missing[2])
+          if (globSync(file, { cwd: root }).length > 0) referred.add(file)
+          if (dir === ".") break
+        }
+      }
+    }
+    // 폴더 경로로 적으면 이 테스트가 그 스킬의 모든 변경에 골라진다
+    for (const skill of ["plan", "machine-cleanup", "orch", "content-preview"]) {
+      assert.ok(
+        [...referred].some((file) => file.split("/")[1] === skill),
+        `${skill} 의 문서가 가리키는 스크립트를 찾지 못했다`,
+      )
+    }
+    const chosen = (file: string, deleted: string[]) => select({ changes: { changed: [file], deleted }, known: [docs], tests: [docs], read: () => "" }).directTests
+    assert.deepEqual(
+      [...referred].filter((file) => !chosen(file, [file])?.includes(docs)),
+      [],
+    )
+    assert.deepEqual(
+      [...referred].filter((file) => chosen(file, [])?.includes(docs)),
+      [],
     )
   })
 
@@ -878,10 +940,10 @@ describe("실행 중에 명령을 찾는 테스트 선택", () => {
 describe("이 저장소의 테스트가 진입점에서 이름으로 부르는 명령", () => {
   const read = (file: string) => readFileSync(new URL(`../../${file}`, import.meta.url), "utf8")
   // 명령 이름을 테스트의 원문에서 읽는다. 명령을 더 부르게 고치고 등록을 빠뜨리면 여기서 걸린다
-  const callers = [
-    { spec: "skills/orch/scripts/lib/coordinator/main-guard.spec.ts", call: /\bcli\(\["([\w-]+)", "([\w-]+)"/g },
-    { spec: "skills/orch/scripts/lib/spec/template-script-path.spec.ts", call: /(?:^ {2}\["[\w-]+", |orchCommand\(\[)"([\w-]+)(?: |", ")([\w-]+)"/gm },
-  ]
+  const template = { spec: "skills/orch/scripts/lib/spec/template-script-path.spec.ts", call: /(?:^ {2}\["[\w-]+", |orchCommand\(\[)"([\w-]+)(?: |", ")([\w-]+)"/gm }
+  const callers = [{ spec: "skills/orch/scripts/lib/coordinator/main-guard.spec.ts", call: /\bcli\(\["([\w-]+)", "([\w-]+)"/g }, template]
+  const missedBy = (spec: string, files: string[]) =>
+    files.filter((file) => !select({ changes: { changed: [file], deleted: [] }, known: [spec, file], tests: [spec], read: () => "" }).directTests?.includes(spec))
   for (const { spec, call } of callers) {
     test(`${spec} 가 부르는 명령의 스크립트를 고치면 그 테스트를 직접 관련 테스트로 고른다`, () => {
       const scripts = new Set<string>()
@@ -894,10 +956,30 @@ describe("이 저장소의 테스트가 진입점에서 이름으로 부르는 �
         scripts.add(`skills/orch/scripts/${row.script}`)
       }
       assert.ok(scripts.size > 5, `부르는 명령을 찾지 못했다: ${[...scripts]}`)
-      const missed = [...scripts].filter((file) => !select({ changes: { changed: [file], deleted: [] }, known: [spec, file], tests: [spec], read: () => "" }).directTests?.includes(spec))
-      assert.deepEqual(missed, [])
+      assert.deepEqual(missedBy(spec, [...scripts]), [])
     })
   }
+
+  test("공통 지시서 검사가 부르는 명령의 도움말을 고치면 그 검사를 직접 관련 테스트로 고른다", async () => {
+    const folder = "skills/orch/scripts/lib/help"
+    const files = globSync(`${folder}/*.ts`, { cwd: fileURLToPath(new URL("../../", import.meta.url)) }).filter((file) => !TEST_FILE.test(file))
+    // 도움말 글을 내보내는 파일을 글 객체로 찾는다. 이름으로 짝지으면 `feedback add` 가 records.ts 에 있는 것을 놓친다
+    const exported = new Map<string, unknown[]>()
+    for (const file of files) {
+      const values = Object.values((await import(new URL(`../../${file}`, import.meta.url).href)) as Record<string, unknown>)
+      exported.set(file, [...values, ...values.flatMap((value) => (value && typeof value === "object" ? Object.values(value) : []))])
+    }
+    const owners = new Set<string>()
+    for (const [, group, verb] of read(template.spec).matchAll(template.call)) {
+      const doc = helpDoc(group, verb)
+      assert.ok(doc, `${group} ${verb} 의 도움말이 없다`)
+      const found = files.filter((file) => file !== `${folder}/index.ts` && exported.get(file)?.includes(doc))
+      assert.ok(found.length > 0, `${group} ${verb} 의 도움말을 둔 파일을 찾지 못했다`)
+      for (const file of found) owners.add(file)
+    }
+    const used = importedFiles([...owners], new Set(files), read)
+    assert.deepEqual(missedBy(template.spec, [...used]), [])
+  })
 })
 
 describe("이 저장소의 파일로 보는 고정 출력 검사 선택", () => {

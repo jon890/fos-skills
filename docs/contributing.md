@@ -62,7 +62,7 @@ node scripts/run-tests.ts --changed --changed-all  # 고른 검사를 모두 돌
 ```
 
 - 바뀐 파일을 import 하거나 경로로 읽고 띄우는 테스트를 거슬러 찾아 골라요. 바뀐 `.ts` 가 있으면 tsc 도 돌아요.
-- 폴더를 훑는 구조 검사도 관련 경로가 바뀌면 골라요. 새로 만든 파일과 지운 파일에도 같은 규칙을 적용해요.
+- 폴더를 훑는 구조 검사도 관련 경로가 바뀌면 골라요. 새로 만든 파일과 지운 파일에도 같은 규칙을 적용해요. 스킬 스크립트를 지우면 문서에 옛 경로가 남았는지 보는 검사도 골라요.
   스킬의 TypeScript 스크립트, orch 코어와 루프, 스킬 Markdown 에 걸리는 검사는 `scripts/test-runner/test-select.ts` 의 `STRUCTURAL_CHECKS` 표에서 확인해요.
 - 기록한 출력과 비교하는 고정 출력 검사(`golden.spec.ts`, `loop-order.spec.ts`)는 기록이 돌리는 명령의 import 를 따라가 골라요. 명령이 불러오는 파일을 바꾸면 폴더가 어디든 직접 관련 테스트로 돌아요. 대상은 같은 파일의 `RECORDED_CHECKS` 가 가져요.
 - 실행 설정(`package.json`, `package-lock.json`, `tsconfig*.json`, 실행기와 고르기 모듈)을 바꿨으면 타입 검사, 직접 관련 테스트, 영역마다 빠른 대표 테스트 하나를 1~2분 안에 돌아요. 전체는 CI 가 확인해요(사용자 결정 2026-12-25).
