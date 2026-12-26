@@ -105,6 +105,7 @@ describe("후보", () => {
       join(w.root, "state.json"),
       join(w.root, "s", "123"),
       join(w.root, "s", "123456789012"),
+      join(w.root, "s", "123456789013"),
       join(w.root, WORK, "notes"),
       join(w.root, WORK, DONE),
       join(w.root, "-linked"),
@@ -114,10 +115,13 @@ describe("후보", () => {
     write(join(odd[2], "scratchpad", "f"), "x")
     write(join(odd[3], "scratchpad", "f"), "x")
     write(join(odd[3], "new-thing"), "x")
-    write(join(odd[4], "f"), "x")
-    symlinkSync(join(outside, ".."), odd[5])
+    // 이름순으로 scratchpad 보다 뒤인 것도 있어야, 첫 항목만 보는 코드가 걸린다
+    write(join(odd[4], "scratchpad", "f"), "x")
+    write(join(odd[4], "z-new-thing"), "x")
+    write(join(odd[5], "f"), "x")
+    symlinkSync(join(outside, ".."), odd[6])
     mkdirSync(join(w.box.root, "elsewhere", OTHER), { recursive: true })
-    symlinkSync(join(w.box.root, "elsewhere"), odd[6])
+    symlinkSync(join(w.box.root, "elsewhere"), odd[7])
     const done = w.survey()
     assert.equal(done.code, 0, done.stderr)
     assert.deepEqual(w.picked(), [])
