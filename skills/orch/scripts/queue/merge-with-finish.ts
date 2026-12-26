@@ -70,6 +70,9 @@
 //     --join-head SHA         --join 으로 넘길 PR 의 판정한 HEAD. 큐는 지금 HEAD 가 다르면 머지하지 않는다
 //     래퍼 옵션은 `--옵션 값` 과 `--옵션=값` 을 받는다. 고유 접두로 줄여 쓸 수 없다
 //
+// --batch 는 머지 큐에 그대로 넘긴다. 켜지 않은 저장소나 worker 워크트리면 마무리를 띄우기 전에 2 로 끝난다. PR 마다 띄운 마무리의 인자를
+// ORCH_QUEUE_BATCH_FINISH(lib/queue/batch-entry.ts)로 함께 넘겨, 꺼진 묶음을 이어받은 큐가 같은 마무리를 다시 띄울 수 있게 한다. --batch-resume 은 PR 없이 부른다.
+//
 // merge_queue.ts 옵션은 그대로 쓴다(--repo, --required, --require-up-to-date 같은 것). --repo 는 마무리에도 넘어간다.
 // --repo 가 git 작업 트리 안의 디렉터리가 아니면 사용법 오류다(lib/git.ts 의 repoArgProblem). 큐와 마무리 로그 폴더를 만들기 전에 본다.
 // 값을 받는 머지 큐 옵션은 core/queue-options.ts 의 목록이다. 그 옵션 바로 뒤의 인자는 숫자여도 PR 번호로 읽지 않는다.
@@ -116,11 +119,9 @@
 //     - `| tail` 처럼 이으면 셸은 뒤 명령의 코드를 낸다. 코드를 읽을 때는 잇지 않거나 pipefail 을 켠다.
 
 import { guardWrite, MAIN_GUARD_OPTIONS } from "../lib/coordinator/main-guard.ts"
-import { AsyncLocalStorage } from "node:async_hooks"
-import { spawn } from "node:child_process"
 import type { ChildProcess } from "node:child_process"
 import { setTimeout as sleep } from "node:timers/promises"
-import { closeSync, existsSync, mkdtempSync, openSync, realpathSync, rmSync } from "node:fs"
+import { existsSync, mkdtempSync, realpathSync, rmSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { extname, join } from "node:path"
 import { fileURLToPath } from "node:url"
@@ -131,17 +132,18 @@ import type { Config } from "../lib/config.ts"
 import { eventTimeoutSec, handlerFile } from "../lib/coordinator/events.ts"
 import { FINISH_OPTIONS } from "../core/finish-options.ts"
 import { readKeys } from "../core/config-zone.ts"
-import { isFile, real } from "../lib/fs.ts"
+import { real } from "../lib/fs.ts"
 import { repoArgProblem } from "../lib/git.ts"
 import { makeParent, pathOf, requireMigrated } from "../lib/paths.ts"
 import { allowLocalProblem } from "../lib/pr/local-work.ts"
-import { askRerun, finishRunning, takeRerun } from "../lib/queue/finish-claim.ts"
+import { BATCH_FINISH_ENV, BATCH_OPTION, batchEntryProblem, BATCH_RESUME_OPTION } from "../lib/queue/batch-entry.ts"
+import { finishRunning } from "../lib/queue/finish-claim.ts"
+import { extendFinish, finishBaseArgs, finishOutFile, finishPidFile, launchFinish, launcher, NO_FINISH_SCRIPT } from "../lib/queue/finish-launch.ts"
 import { claimPrs, newToken, refusal, releaseClaim } from "../lib/queue/pr-claim.ts"
 import type { Claim } from "../lib/queue/pr-claim.ts"
-import { NO_LIMIT_MS, runInherit, scriptCommand, signalCode, stopChildren } from "../lib/proc.ts"
+import { NO_LIMIT_MS, signalCode, stopChildren } from "../lib/proc.ts"
 import { alive, signal as sendSignal } from "../lib/process.ts"
 import { queueDefaults } from "../lib/queue/queue-defaults.ts"
-import { stateFile } from "../lib/state-layout.ts"
 import { QUEUE_VALUE_OPTIONS } from "../core/queue-options.ts"
 import { renderHelp } from "../lib/help/format.ts"
 import { withNext } from "../lib/help/next.ts"
@@ -152,6 +154,9 @@ import { scriptPath } from "../lib/commands.ts"
 import { outliveReaders } from "./merge_queue.ts"
 import { joinDir, joinFile, JOIN_DIR_ENV, readJoin, writeJoin } from "./steps/join.ts"
 import { DECLINED_BOT_OPTION, runArg } from "./steps/options.ts"
+
+export { launcher, withLaunch } from "../lib/queue/finish-launch.ts"
+export type { Launcher } from "../lib/queue/finish-launch.ts"
 
 const SCRIPT = fileURLToPath(import.meta.url)
 const USAGE_NEXT = "`orch queue merge --help` 로 옵션을 확인한다"
@@ -335,6 +340,7 @@ function splitArgs(argv: string[]): { wrapper: Wrapper; queue: string[]; prs: Pr
     if (wrapper.run === null) throw new Usage("--join 에는 --run 이 있어야 한다")
     if (prs.length !== 1) throw new Usage("--join 은 PR 하나만 넘긴다")
     if (queue.includes("--allow-local")) throw new Usage("--join 에는 --allow-local 을 쓸 수 없다")
+    if (queue.includes(BATCH_OPTION) || queue.includes(BATCH_RESUME_OPTION)) throw new Usage(`--join 은 ${BATCH_OPTION}, ${BATCH_RESUME_OPTION} 과 함께 쓰지 않는다`)
   } else if (wrapper.joinHead !== null) {
     throw new Usage("--join-head 는 --join 과 함께 쓴다")
   }
@@ -350,46 +356,25 @@ function validateFinishArgs(wrapper: Wrapper): void {
   }
 }
 
-// 머지 큐 실행과 마무리 띄우기를 바꿔 넣는 자리다. 운영 경로는 아래 기본 함수를 쓰고, 테스트가 withLaunch 로 바꾼다
-export type Launcher = { runInherit: typeof runInherit; launch: typeof launch; pause: (ms: number) => Promise<void> }
-const launchers = new AsyncLocalStorage<Partial<Launcher>>()
+const finishDir = (wrapper: Wrapper): string => wrapper.logDir ?? pathOf("queue", real(wrapper.repo))
 
-export function withLaunch<T>(swap: Partial<Launcher>, action: () => T): T {
-  return launchers.run(swap, action)
-}
-
-export function launcher(): Launcher {
-  const swap = launchers.getStore() ?? {}
-  return { runInherit: swap.runInherit ?? runInherit, launch: swap.launch ?? launch, pause: swap.pause ?? sleep }
-}
-
-// 새 세션으로 띄워 이 명령이 끝나도 마무리가 이어 돌게 한다. 프로세스가 시작되면 null, 띄우지 못하면 이유다
-function launch(cmd: string[], fd: number): Promise<ChildProcess | string> {
-  return new Promise((resolve) => {
-    const child = spawn(cmd[0], cmd.slice(1), { stdio: ["ignore", fd, fd], detached: true })
-    child.once("error", (e) => resolve(`${cmd[0]} 를 실행하지 못했다: ${e.message}`))
-    child.once("spawn", () => {
-      child.unref()
-      resolve(child)
-    })
-  })
-}
-
-// 도는 마무리가 머지 대기 기한을 다시 재게 한다(머리 주석의 1). 머지를 확인한 마무리에는 표시를 남기지 않는다.
-// 마무리는 머지 시각을 적은 뒤 표시를 가져간다. 그래서 표시를 쓴 뒤 한 번 더 보고, 그 사이 적혔으면 도로 지운다
-function extendFinish(repo: string, pr: string): void {
-  const merged = () => stateFile(repo, "merged-at", pr).read(existsSync)
-  if (merged()) return
-  askRerun(repo, pr)
-  if (merged()) takeRerun(repo, pr)
+// 이 PR 의 마무리에 넘기는 인자
+function finishArgs(wrapper: Wrapper, pr: PrArg): string[] {
+  const args = finishBaseArgs(real(wrapper.repo), finishDir(wrapper), pr.number)
+  if (wrapper.finishConfig) args.push("--config", wrapper.finishConfig)
+  if (pr.mark === "!") args.push("--complete")
+  else if (pr.mark === "~") args.push("--intermediate")
+  const boardId = wrapper.boardItems.get(pr.number)
+  if (boardId) args.push("--board-id", boardId)
+  return [...args, ...wrapper.finishArg]
 }
 
 // 마무리를 걸었거나 이미 돌고 있으면 true. 띄우지 못하면 이유를 stderr 에 내고 false 다
 async function startFinish(wrapper: Wrapper, pr: PrArg, started: StartedFinish[]): Promise<boolean> {
   const repo = real(wrapper.repo)
-  const logDir = wrapper.logDir ?? pathOf("queue", repo)
+  const logDir = finishDir(wrapper)
   makeParent(join(logDir, "x"), repo)
-  const pidFile = join(logDir, `finish-${pr.number}.pid`)
+  const pidFile = finishPidFile(logDir, pr.number)
   if (finishRunning(repo, pr.number)) {
     extendFinish(repo, pr.number)
     // 표시를 보기 전에 끝난 마무리면 아래에서 새로 띄운다. 새 마무리는 시작하면서 표시를 지운다
@@ -398,29 +383,11 @@ async function startFinish(wrapper: Wrapper, pr: PrArg, started: StartedFinish[]
       return true
     }
   }
-  const script = process.env.FINISH_PR || scriptPath("finish-pr")
-  // 인터프리터는 없는 스크립트도 띄운 뒤 실패로 끝나, 띄우기 결과만으로는 알 수 없다
-  if (!isFile(script)) {
-    process.stderr.write(`merge-with-finish: 마무리를 띄우지 못했다: PR ${pr.number}: 마무리 스크립트가 없다: ${script}. 다음: 플러그인 설치를 확인하고 같은 명령을 다시 건다\n`)
-    return false
-  }
-  const args = [pr.number, "--repo", repo, "--pid-file", pidFile]
-  if (wrapper.finishConfig) args.push("--config", wrapper.finishConfig)
-  if (pr.mark === "!") args.push("--complete")
-  else if (pr.mark === "~") args.push("--intermediate")
-  const boardId = wrapper.boardItems.get(pr.number)
-  if (boardId) args.push("--board-id", boardId)
-  args.push(...wrapper.finishArg)
-  const outFile = join(logDir, `finish-${pr.number}.out`)
-  const fd = openSync(outFile, "w")
-  let launched: ChildProcess | string
-  try {
-    launched = await launcher().launch(scriptCommand(script, args), fd)
-  } finally {
-    closeSync(fd)
-  }
+  const outFile = finishOutFile(logDir, pr.number)
+  const launched = await launchFinish(finishArgs(wrapper, pr), outFile)
   if (typeof launched === "string") {
-    process.stderr.write(`merge-with-finish: 마무리를 띄우지 못했다: PR ${pr.number}: ${launched}. 다음: 원인을 고친 뒤 같은 명령을 다시 건다\n`)
+    const next = launched.startsWith(NO_FINISH_SCRIPT) ? "플러그인 설치를 확인하고" : "원인을 고친 뒤"
+    process.stderr.write(`merge-with-finish: 마무리를 띄우지 못했다: PR ${pr.number}: ${launched}. 다음: ${next} 같은 명령을 다시 건다\n`)
     return false
   }
   started.push({ child: launched })
@@ -529,7 +496,10 @@ export async function main(argv: string[]): Promise<number> {
     return 2
   }
   const { wrapper, prs } = parsed
-  if (prs.length === 0) {
+  // 이어 갈 PR 은 묶음 기록에 있다
+  const resumes = parsed.queue.includes(BATCH_RESUME_OPTION)
+  const batches = parsed.queue.includes(BATCH_OPTION)
+  if (prs.length === 0 && !resumes) {
     out(renderHelp(MERGE))
     return 2
   }
@@ -548,6 +518,12 @@ export async function main(argv: string[]): Promise<number> {
       validateFinishArgs(wrapper)
       // 마무리는 배포를 기다린 뒤에야 after-deploy 를 낸다. 시간 제한 값이 틀린 것을 머지 큐를 걸기 전에 알린다
       if (handlerFile("after-deploy", wrapper.repo)) eventTimeoutSec("after-deploy", wrapper.repo)
+    }
+    // 묶음을 맡길 수 없으면 마무리를 띄우기 전에 거절한다. --batch-resume 은 마무리를 띄우지 않아 큐가 거절한다
+    const refused = batches ? batchEntryProblem(wrapper.repo, process.cwd(), config) : null
+    if (refused) {
+      process.stderr.write(`merge-with-finish: ${refused}\n`)
+      return 2
     }
     const lastOfTask = prs.filter((pr) => pr.mark === "!").flatMap((pr) => ["--last-of-task", pr.number])
     const queueArgs = [...queueDefaults(parsed.queue, config), ...parsed.queue]
@@ -605,7 +581,13 @@ export async function main(argv: string[]): Promise<number> {
     // 코드 2 여도 큐가 이미 시작됐으면 머지된 PR 의 마무리를 남긴다.
     const done = await launcher().runInherit(queueCommand(process.env.MERGE_QUEUE || scriptPath("merge_queue"), queue), {
       timeoutMs: NO_LIMIT_MS,
-      env: { ...shortEnv(), MERGE_QUEUE_ACCEPTED_FILE: accepted, ORCH_QUEUE_CLAIM_TOKEN: token, ...(joins ? { [JOIN_DIR_ENV]: joins } : {}) },
+      env: {
+        ...shortEnv(),
+        MERGE_QUEUE_ACCEPTED_FILE: accepted,
+        ORCH_QUEUE_CLAIM_TOKEN: token,
+        ...(joins ? { [JOIN_DIR_ENV]: joins } : {}),
+        ...(batches ? { [BATCH_FINISH_ENV]: JSON.stringify(wrapper.noFinish ? {} : Object.fromEntries(prs.map((pr) => [pr.number, finishArgs(wrapper, pr)]))) } : {}),
+      },
     })
     keepFinishes = done.code !== 2 || existsSync(accepted)
     return queueCode(done.code, signalled)

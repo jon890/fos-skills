@@ -85,6 +85,7 @@ lib 는 조건을 더하거나 빼지 않고 표를 따로 돌지 않는다. 호
 | 루프 자동 머지 | `light`, `auto`, 첫 이유에서 멈춤(`stopAtFirst`), `migration` 조건은 뺀다 |
 
 - **`orch queue gate --wait`**: 이미 충돌했으면 기다리지 않고 바로 실패한다. 체크 대기가 실패하면 `ci` 를 빼고 물어 다른 이유도 함께 낸다. 봇 리뷰도 기다린다.
+  - 묶기를 켠 저장소의 Draft 면 `ci` 도 물어 [돌지 않은 CI](#체크-판단)를 `HOLD` 로 낸다. 다른 체크가 아직 돌면 끝날 때까지 이어 기다린다.
 - **차례 시작**: base 최신화와 체크 대기 전에 빨리 멈추려고 묻는다.
 - **base 합치기 바로 앞**: 차례를 시작한 뒤 체크를 기다리는 사이에 생긴 로컬 변경을 본다. 충돌한 계약 파일을 자동으로 합칠 때도 명령을 부르기 전과 push 바로 앞에서 본다.
 - **앞 독립 검증을 이어 쓸지 볼 때**: `queue.verification_carry_over` 를 켠 저장소에서만 묻는다.
@@ -244,7 +245,7 @@ lib 는 조건을 더하거나 빼지 않고 표를 따로 돌지 않는다. 호
 | 평가 | 출력 | 종류(`kind`) | 막는 때 | 단계 | 범위 |
 | --- | --- | --- | --- | --- | --- |
 | 1 | 1 | `draft` | Draft PR 이다 | merge | light |
-| 2 | 2 | `ci` | 체크가 실패했거나, 끝나지 않았거나, 하나도 없다 | ready | light |
+| 2 | 2 | `ci` | 체크가 실패했거나, 끝나지 않았거나, 하나도 없다 | ready. 묶기를 켠 저장소의 Draft 에서 돌지 않은 CI 는 merge | light |
 | 3 | 17 | `verification` | 독립 검증을 요청했는데 지금 HEAD 와 base 에서 유효한 통과가 없다 | merge | light |
 | 4 | 19 | `verification-choice` | 독립 검증이 필요한지 worker 가 아직 고르지 않았다 | merge | light, 루프만 |
 | 5 | 18 | `local` | 이 PC 의 워크트리에 PR 에 없는 변경이 있다 | ready | light |
@@ -314,6 +315,12 @@ HEAD 변경(`head`)은 표의 조건이 아니다. 값이 snapshot 에 들어올
 - **나타나지 않은 필수 체크**: 이름은 필수인데 행이 없으면 진행 중으로 본다.
 - **SKIPPED**: 나타난 체크로 세고 기본으로 통과다. GitHub 브랜치 보호와 같다. 막기로 정한 체크의 SKIPPED 만 실패로 세고 실패 줄에 `<이름>(SKIPPED)` 로 적는다.
 
+묶기(`queue.batch`)를 켠 저장소의 Draft 는 다르게 판단한다. CI 를 묶음 PR 에서 돌리므로 Draft 에서 CI 가 돌지 않아도 worker 가 준비됨을 보고할 수 있어야 한다.
+
+- 도는 체크가 없을 때, 체크가 하나도 없거나 필수 체크가 나타나지 않았으면 `ready` 가 아니라 `merge` 단계의 이유로 낸다.
+- 필수 체크를 건너뛴 것(`ci-skipped`)도 같다. `queue.block_skipped_required` 를 켜지 않았어도 낸다.
+- 실패한 체크와 도는 체크는 그대로 `ready` 단계에서 막는다.
+
 무엇이 필수이고 어느 SKIPPED 를 막는지는 `requiredFor` 가 정한다.
 
 - 규칙(`queue.required_rules`)이 더한 체크는 `rulesRequire` 가 라벨과 바뀐 파일로 고른다. 기존 필수 체크와 같게 판정하고, 설정과 상관없이 SKIPPED 도 막는다. 라벨로 일부러 돌리려는 체크라서다.
@@ -368,6 +375,7 @@ work-board 는 이 문구를 정규식(`WAIT_TEXTS`)으로 찾아 짧은 말로 
 | --- | --- | --- |
 | HEAD 변경(`head`) | `GATE-FAIL` 과 그 이유 하나 | 가장 먼저 본다. base 만 합친 새 HEAD 면 이어서 검사하고, 다른 커밋이 섞였으면 보류한다(`HeadChanged`) |
 | 준비 단계(`ready`) | `GATE-FAIL <PR>` 과 이유 줄 | 종류에 따라 나눈다(아래) |
+| 묶기를 켠 저장소의 Draft 에서 돌지 않은 CI | `HOLD <문구>` | Draft 라 이 이유를 보기 전에 멈춘다 |
 | Draft | `HOLD <문구>`. 준비 조건이 통과하면 종료 코드 0 | `GATE-HOLD <문구>` 와 `STOP <PR> <문구>` |
 | 독립 검증 | `HOLD <문구>` | `GATE-HOLD <문구>` 와 `STOP <PR> <문구>`. 구현한 worker 에게 알리지 않는다 |
 | 로컬에서 고치는 중 | `GATE-FAIL` 과 이유 줄 | `STOP <PR> <문구>`. worker 에게 알린다 |
@@ -390,7 +398,7 @@ work-board 는 이 문구를 정규식(`WAIT_TEXTS`)으로 찾아 짧은 말로 
 | `queue.block_skipped_required` | bool, false | true 면 필수 체크가 SKIPPED 로 끝났을 때 막는다(저장소가 보낸 요청 141) |
 | `queue.required_rules` | `{ when: { label?, paths? }, require }` 목록, 없음 | `when` 이 맞으면 `require` 의 체크를 필수로 더한다(요청 141) |
 | `queue.verification_carry_over` | `{ enabled, reverify_paths, reverify_labels? }`, 없음 | 켜면 기준 브랜치가 PR 과 같은 파일을 바꿔도, 정한 조건을 모두 만족할 때 앞 독립 검증의 통과를 이어 쓴다 |
-| `queue.batch` | `{ enabled, risky_paths }`, 없음 | 켜면 여러 PR 을 한 번의 CI 로 묶어 머지할 수 있다. `risky_paths` 를 고친 PR 은 묶지 않는다 |
+| `queue.batch` | `{ enabled, risky_paths }`, 없음 | 켜면 여러 PR 을 한 번의 CI 로 묶어 머지할 수 있다. `risky_paths` 를 고친 PR 은 묶지 않는다. Draft 의 `ci` 단계도 바꾼다 |
 
 - **`queue.block_skipped_required`**: 경로에 따라 필수 체크를 건너뛰게 짠 저장소가 갑자기 막히지 않게 기본은 통과다.
 - **`queue.required_rules`**: `label` 은 PR 에 그 라벨이 있다는 뜻이고, `paths` 는 바뀐 파일 가운데 glob 에 맞는 것이 하나라도 있다는 뜻이다. 둘 다 적으면 둘 다 맞아야 한다.
@@ -447,6 +455,7 @@ gh 를 부르는 비용은 아래와 같이 정했다.
 | 세 호출부의 같은 답 | 같은 PR 상태를 머지 전 검사, 머지 큐, 루프에 넣고 출력에서 읽은 이유 종류를 대조한다 | REQ1 |
 | 두 단계 | 보류가 있으면 `blocksReady` 는 false, `blocksMerge` 는 true 인지 본다 | REQ2 |
 | 체크 판단 | 허용한 실패, SKIPPED, 진행 중, 체크 없음을 한 표로 본다 | REQ1, REQ4 |
+| 묶기를 켠 저장소의 Draft | 돌지 않은 CI 만 `merge` 단계가 되고, 실패와 진행 중, Ready PR, 묶기를 끈 저장소는 그대로인지 본다 | 묶음 머지 스펙 REQ6 |
 | HEAD 변경 | 값 하나의 `head` 가 다를 때 다른 이유가 버려지고 `head` 하나만 남는지 본다 | REQ6 |
 | 값 읽기 | 가짜 gh 로 재시도, `UNKNOWN` 다시 읽기, 캐시 끄기, 읽지 않아도 되는 값을 건너뛰는지, 읽지 못하면 `ok: false` 가 되는지 본다 | REQ6, 스펙 DECISION11 |
 | 옵션 제거 | 옛 설정 키가 있어도 설정을 읽고, doctor 가 `DRAFT-CI-RETIRED` 를 내는지 본다 | REQ3 |

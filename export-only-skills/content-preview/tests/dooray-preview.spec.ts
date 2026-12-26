@@ -962,6 +962,20 @@ describe("dooray-preview 옵션과 입력", () => {
     const done = generate(COMMAND, ["--mode", "comment", "--title", "T", "--md-file", "-"], { input: "x" })
     assert.match(done.html, /mermaid\.initialize\(\{[^}]*look: 'handDrawn'/)
   })
+
+  test("classDef 의 테두리 색이 손그림 노드의 빗금은 덮지 않고 다른 도형에는 남는다", () => {
+    const template = readFileSync(join(SCRIPTS_DIR, "dooray-preview", "template.html"), "utf8")
+    assert.match(template, /el\.innerHTML = keepHatch\(svg\)/)
+    const code = /\n  function keepHatch[\s\S]*?\n  \}\n/.exec(template)![0]
+    const keepHatch = (svg: string) => runInNewContext(`${code}; keepHatch(svg)`, { svg })
+    const page = (css: string) => `<svg><style>${css}</style><g class="rough-node a"></g></svg>`
+    const rest = "#m .a rect{stroke:#111!important;}#m .b path{stroke:#222;}"
+    assert.equal(keepHatch(page(rest)), page(rest))
+    assert.equal(
+      keepHatch(page(`${rest}#m .a path{fill:#fff!important;stroke:#111!important;stroke-width:2px!important;}`)),
+      page(`${rest}#m .a:not(.rough-node, .rough-node *) path{stroke:#111!important}#m .a path{fill:#fff!important;stroke-width:2px!important;}`),
+    )
+  })
 })
 
 const TILDE_BODY = "근무 시간은 05:00~07:00, 17:00~19:00 이다.\n"

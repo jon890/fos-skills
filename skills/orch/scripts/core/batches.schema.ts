@@ -88,7 +88,7 @@ export type BatchMember = {
   openNotifiedAt: string | null
   // 묶음 PR 을 머지한 뒤 이 PR 이 머지됨이 되지 않고 닫힌 것을 확인한 때. 더 기다리지 않는다. 그런 일이 없으면 null 이다
   closedAt: string | null
-  // `after-merge` 를 낸 때와 마친 때. endedAt 이 null 이면 도는 중이거나 도중에 꺼진 것이다. 내지 않았으면 null 이다
+  // `after-merge` 를 낸 때와 마친 때. endedAt 이 null 이면 도는 중이거나 도중에 꺼진 것이다. 핸들러가 없어도 시작과 끝을 적는다. 아직 거기까지 가지 않았으면 null 이다
   afterMerge: { startedAt: string; endedAt: string | null } | null
   // 원격 브랜치 정리를 마친 시각. 남길 브랜치라 지우지 않기로 했어도 적는다. 마치기 전에는 null 이다
   branchCleanedAt: string | null

@@ -48,7 +48,6 @@ import { bringUpToDate, mergeForHook, remoteBase } from "./update.ts"
 import { verifyMerged } from "./verify.ts"
 
 export async function processPr(stepContext: StepContext, state: StepState, item: string): Promise<void> {
-  const o = state.o
   const colon = item.indexOf(":")
   const n = colon >= 0 ? item.slice(0, colon) : item
   // `PR:명령` 은 이벤트가 아니라 before-merge 다음에 따로 돈다.
@@ -57,17 +56,37 @@ export async function processPr(stepContext: StepContext, state: StepState, item
   state.retryHeld.delete(n)
   const done = await judgeThroughLimits(stepContext, state, n, prCommand)
   if (!done) return
-  const { kind, declined } = done
-  const p = state.p
-  log(`${n} MERGED`)
+  recordMerged(state, done.kind, done.declined)
+  await cleanMerged(stepContext, state)
+}
+
+// 머지를 확인한 PR(state.pr)을 머지한 것으로 적는다. 큐 끝의 뒤처리와 정리가 읽을 값, 머지 기록, 풀린 보류를 함께 다룬다
+export function recordMerged(state: StepState, kind: Merged["kind"], declined: string[]): void {
+  log(`${state.p.n} MERGED`)
+  noteMerged(state, state.p.n, state.p.base, kind)
+  recordNotes(state, declined)
+}
+
+// 큐 끝의 after-queue 와 정리가 다룰 PR 로 적는다
+export function noteMerged(state: StepState, n: string, base: string, kind: Merged["kind"]): void {
   state.merged.push([n, kind])
-  state.mergedBases.set(n, p.base)
-  state.sweepBases.add(p.base)
-  notePending(state, n, p.base, kind, "merged")
+  state.mergedBases.set(n, base)
+  state.sweepBases.add(base)
+  notePending(state, n, base, kind, "merged")
+}
+
+// 머지한 PR(state.pr)을 확인하고 넘긴 이유를 머지 기록에 남기고, 머지해서 풀린 보류 기록을 지운다
+export function recordNotes(state: StepState, declined: string[]): void {
   recordDeclined(state, declined)
   recordReviewCapAck(state)
   recordLocalAck(state)
   recordCarried(state)
+  clearHolds(state)
+}
+
+// 머지한 PR(state.pr)에 남은 보류 기록을 지운다
+export function clearHolds(state: StepState): void {
+  const n = state.p.n
   try {
     clearHookUpdateLimit(state.repoDir, Number(n))
   } catch (e) {
@@ -83,20 +102,49 @@ export async function processPr(stepContext: StepContext, state: StepState, item
   } catch (e) {
     out(`경고: ${n} 독립 검증 보류 기록을 지우지 못했다: ${(e as Error)?.message ?? String(e)}`)
   }
+}
+
+// 큐가 꺼졌다 이어져도 같은 일을 두 번 하지 않게 단계마다 적는 자리. 묶음(steps/batch-after.ts)만 넘긴다
+export type PostMarks = {
+  // 원격 브랜치 정리를 앞 큐가 이미 마쳤다
+  branchCleaned: boolean
+  // after-merge 를 앞 큐가 이미 냈다(끝까지 돌지 않았어도 다시 내지 않는다)
+  notified: boolean
+  // 이미 읽은 머지 커밋. 읽지 못했으면 빈 글이다
+  mergeCommit: string
+  onBranchCleaned: () => void
+  onNotifying: () => void
+  onNotified: () => void
+}
+
+// 머지한 PR(state.pr)의 원격 브랜치를 정리하고 after-merge 를 낸다
+export async function cleanMerged(stepContext: StepContext, state: StepState, marks?: PostMarks): Promise<void> {
+  const { o, p } = state
+  const n = p.n
   // 머지 뒤 원격 추적 브랜치를 갱신해야 remove-worktree.ts 가 워크트리 커밋을 원격에 있다고 본다
   // fetch.prune 과 remote.origin.pruneTags 를 함께 켠 저장소에서는 이 fetch 도 push 하지 않은 로컬 태그를 지운다. 이 실행에서만 끈다
   retryRefLock(() => git("-c", "remote.origin.pruneTags=false", "fetch", "-q", "origin"))
   // 머지한 뒤의 한도 대기는 원격 브랜치 정리와 머지 커밋 조회를 합쳐 PR 마다 LIMIT_WAITS 번이다. 머지 요청을 보낸 뒤라 asked 다
   const post = { limits: new LimitWaits(stepContext, state, n, true), waited: 0 }
-  const branch = !o.keepBranch && !p.cross ? await cleanBranch(stepContext, state, post) : { retargeted: [], deleted: false }
+  let branch: { retargeted: number[]; deleted: boolean } = { retargeted: [], deleted: false }
+  if (marks?.branchCleaned) branch.deleted = !p.cross && remoteGone(p.branch)
+  else {
+    if (!o.keepBranch && !p.cross) branch = await cleanBranch(stepContext, state, post)
+    marks?.onBranchCleaned()
+  }
   if (branch.deleted || branchGone(state)) moveBase(state, p.branch, p.base)
-  await afterMerge(stepContext, state, branch, post)
+  if (marks?.notified) return
+  marks?.onNotifying()
+  await afterMerge(stepContext, state, branch, post, marks?.mergeCommit || undefined)
+  marks?.onNotified()
 }
+
+const remoteGone = (branch: string): boolean => git("ls-remote", "--exit-code", "--heads", "origin", `refs/heads/${branch}`).code === 2
 
 // 앞에서 머지한 PR 의 base 였던 브랜치가 원격에 없는가. GitHub 가 머지하며 스스로 지우면 이 큐의 삭제는 실패로 보인다
 function branchGone(state: StepState): boolean {
   const { branch, cross } = state.p
-  return !cross && state.sweepBases.has(branch) && git("ls-remote", "--exit-code", "--heads", "origin", `refs/heads/${branch}`).code === 2
+  return !cross && state.sweepBases.has(branch) && remoteGone(branch)
 }
 
 // 없어진 브랜치를 base 로 머지한 PR 을 이 PR 의 base 로 옮긴다. 뒤처리가 살아 있는 base 에서 한 번만 돌고 그 PR 번호도 함께 넘어간다.
@@ -202,7 +250,7 @@ type Resume = {
 }
 
 // 머지 요청이 한도로 거절됐고 PR 이 아직 열려 있다. 확인하면서 이미 기다렸으므로 바로 다시 판정한다
-class AskAgain extends Error {}
+export class AskAgain extends Error {}
 
 // 판정부터 머지 확인까지 한다. GitHub API 한도로 조회하지 못하면 풀리기를 기다린 뒤 처음부터 다시 판정한다(머리 주석의 「한도 대기」).
 // 이미 머지된 PR 이면 null 이다. 머지한 뒤의 처리는 이 밖에서 한다. 그때의 한도로 머지된 PR 을 보류로 읽지 않게 하려는 것이다
@@ -337,7 +385,8 @@ const UNREAD_NOTE_MIN = 5
 // 머지 요청을 보낸 뒤 MERGED 인지 확인한다. 한도로 읽지 못하면 앞지르기 시도라도 그 자리에서 기다려 상태를 먼저 본다.
 // 빈 응답은 머지되지 않은 것이 아니라 확인하지 못한 것이다. 상태를 읽을 때까지 이어 묻는다. 오래 걸리면 상주 루프가 QUEUE-STUCK 으로 알린다.
 // 요청 자체가 한도로 거절됐고 PR 이 열려 있으면 AskAgain 이다. 거절된 요청이 실제로는 머지됐을 수 있어 확인 없이 다시 요청하지 않는다
-async function confirmMerged(stepContext: StepContext, state: StepState, output: MergeOutput): Promise<void> {
+// onOpen 은 머지되지 않은 것을 확인했을 때 앞서 적은 기록을 되돌린다
+export async function confirmMerged(stepContext: StepContext, state: StepState, output: MergeOutput, onOpen = () => reopened(state, output)): Promise<void> {
   const n = state.p.n
   // 옛 명령은 stderr 를 stdout 에 합쳐 마지막 줄만 찍었다
   const last =
@@ -390,12 +439,16 @@ async function confirmMerged(stepContext: StepContext, state: StepState, output:
       limited = error
       continue
     }
-    dropPending(state, [n])
-    // 호출은 성공했는데 머지되지 않았다. done 으로 두면 다음 등록이 이미 머지된 PR 로 보고 거절한다
-    if (output.ok || output.limited) recordMergeFailed(state)
+    onOpen()
     if (output.limited) throw new AskAgain()
     stop(short() && last ? `${n} 머지 실패: ${oneLine(last)}` : `${n} 머지 실패`)
   }
+}
+
+function reopened(state: StepState, output: MergeOutput): void {
+  dropPending(state, [state.p.n])
+  // 호출은 성공했는데 머지되지 않았다. done 으로 두면 다음 등록이 이미 머지된 PR 로 보고 거절한다
+  if (output.ok || output.limited) recordMergeFailed(state)
 }
 
 // 한도를 기다리기 전에 기준 브랜치만 합친 HEAD 에서 PR 이 처음 겹쳤으면, 앞 독립 검증을 이어 쓰는 PR 인지 아직 적히지 않았다(state.carrying).
@@ -424,18 +477,18 @@ async function startPr(stepContext: StepContext, state: StepState, n: string, sn
 }
 
 // limited 는 머지 요청 자체가 GitHub API 한도로 거절된 것이다. 실제로 머지됐는지는 모른다
-type MergeOutput = { ok: boolean; stdout: string; stderr: string; limited?: GhRateLimit }
+export type MergeOutput = { ok: boolean; stdout: string; stderr: string; limited?: GhRateLimit }
 
 const verificationReason = (n: string, text: string): GateReason => ({ kind: "verification", stage: "merge", text, next: `\`${VERIFICATION_COMMANDS.status(n)}\`` })
 
-const mergeEvent = (state: StepState, step: "attempt" | "done" | "failed"): VerificationEvent => ({
+export const mergeEvent = (pr: { n: string; ph: string; carried?: string | null }, step: "attempt" | "done" | "failed"): VerificationEvent => ({
   id: randomUUID(),
   at: new Date().toISOString(),
   type: "merge",
-  pr: Number(state.p.n),
-  head: state.p.ph,
+  pr: Number(pr.n),
+  head: pr.ph,
   step,
-  ...(state.p.carried ? { carried: state.p.carried } : {}),
+  ...(pr.carried ? { carried: pr.carried } : {}),
 })
 
 // 검증 기록을 잠근 채 머지한다. 판정에 쓴 사건(events)이 바뀌었으면 머지하지 않고 null 이다.
@@ -447,25 +500,19 @@ function mergeLocked(state: StepState, events: VerificationEvent[] | null, kind:
   try {
     return withVerificationLock(state.repoDir, branch, (record) => {
       if (!sameEvents(record.events, events)) return null
-      record.append(mergeEvent(state, "attempt"))
+      record.append(mergeEvent(state.p, "attempt"))
       called = true
       // 머지 호출 중에 큐가 끝나도 다음 큐가 머지됐는지 보고 after-queue 를 이어 한다
       notePending(state, n, state.p.base, kind, "asked")
-      let merge: ReturnType<ReturnType<typeof github>["pulls"]["merge"]>
+      const output = callMerge(n, state.o.method, ph)
+      // 한도로 거절됐으면 attempt 만 남겨 둔다. 결과는 confirmMerged 가 PR 상태를 보고 정한다
+      if (output.limited) return output
       try {
-        merge = github().pulls.merge(n, { method: state.o.method, matchHead: ph })
-      } catch (error) {
-        // attempt 만 남겨 둔다. 결과는 confirmMerged 가 PR 상태를 보고 정한다
-        if (error instanceof GhRateLimit) return { ok: false, stdout: "", stderr: "", limited: error }
-        throw error
-      }
-      try {
-        record.append(mergeEvent(state, merge.ok ? "done" : "failed"))
+        record.append(mergeEvent(state.p, output.ok ? "done" : "failed"))
       } catch (error) {
         out(`경고: ${n} 머지 결과를 독립 검증 기록에 적지 못했다: ${(error as Error).message}`)
       }
-      const { stdout, stderr } = merge.ok ? merge.value : merge.failure
-      return { ok: merge.ok, stdout, stderr }
+      return output
     })
   } catch (error) {
     if (called) throw error
@@ -473,9 +520,21 @@ function mergeLocked(state: StepState, events: VerificationEvent[] | null, kind:
   }
 }
 
+// 확인한 HEAD 를 지정해 머지한다. API 한도로 거절되면 던지지 않고 limited 로 낸다
+export function callMerge(n: string, method: string, matchHead: string): MergeOutput {
+  try {
+    const merge = github().pulls.merge(n, { method, matchHead })
+    const { stdout, stderr } = merge.ok ? merge.value : merge.failure
+    return { ok: merge.ok, stdout, stderr }
+  } catch (error) {
+    if (error instanceof GhRateLimit) return { ok: false, stdout: "", stderr: "", limited: error }
+    throw error
+  }
+}
+
 function recordMergeFailed(state: StepState): void {
   try {
-    withVerificationLock(state.repoDir, state.p.branch, (record) => record.append(mergeEvent(state, "failed")))
+    withVerificationLock(state.repoDir, state.p.branch, (record) => record.append(mergeEvent(state.p, "failed")))
   } catch (error) {
     out(`경고: ${state.p.n} 머지 실패를 독립 검증 기록에 적지 못했다: ${(error as Error).message}`)
   }
@@ -717,7 +776,8 @@ async function waitForReview<T extends { reasons: Reason[]; notes: string[] }>(s
 }
 
 // before-merge 를 내고 `PR:명령` 을 돌린다. 핸들러가 base 합치기를 요청하면(update) `PR:명령` 을 돌리지 않고 그 이유를 update 로 돌려준다
-export async function beforeMerge(stepContext: StepContext, state: StepState, prCommand: string | null): Promise<{ update: string | null }> {
+// batchHead 는 이 PR 을 함께 머지할 묶음 PR 의 HEAD 다. 묶음이 아니면 주지 않는다
+export async function beforeMerge(stepContext: StepContext, state: StepState, prCommand: string | null, batchHead?: string): Promise<{ update: string | null }> {
   const o = state.o
   const p = state.p
   const n = p.n
@@ -725,7 +785,14 @@ export async function beforeMerge(stepContext: StepContext, state: StepState, pr
   if (state.hooks.has("before-merge")) {
     p.commandHead = p.ph
     const ctx = eventContext(stepContext, state)
-    const input = { pr: prInput(stepContext, state), owner: p.owner, name: p.repo, last_of_task: o.lastOfTask.includes(n), has_pr_command: prCommand !== null }
+    const input = {
+      pr: prInput(stepContext, state),
+      owner: p.owner,
+      name: p.repo,
+      last_of_task: o.lastOfTask.includes(n),
+      has_pr_command: prCommand !== null,
+      ...(batchHead ? { batch_head: batchHead } : {}),
+    }
     const done = await fire("before-merge", input, ctx)
     if (done.result === "reject") stop(`${n} HOOK-REJECT`)
     if (failed(done)) stop(`${n} HOOK-FAIL`)
@@ -739,18 +806,21 @@ export async function beforeMerge(stepContext: StepContext, state: StepState, pr
   return { update: null }
 }
 
-// after-merge 를 낸다. PR 은 이미 머지됐으므로 실패해도 멈추지 않고 HOOK-FAIL 줄만 남긴다(종료 코드 3)
-export async function afterMerge(stepContext: StepContext, state: StepState, branch: { retargeted: number[]; deleted: boolean }, post: PostMerge): Promise<void> {
+// after-merge 를 낸다. PR 은 이미 머지됐으므로 실패해도 멈추지 않고 HOOK-FAIL 줄만 남긴다(종료 코드 3). known 은 이미 읽은 머지 커밋이다
+export async function afterMerge(stepContext: StepContext, state: StepState, branch: { retargeted: number[]; deleted: boolean }, post: PostMerge, known?: string): Promise<void> {
   if (!state.hooks.has("after-merge")) return
   const p = state.p
   const read = readMergeCommit(p)
-  const done = await afterMergeThroughLimits(
-    state,
-    post,
-    "머지 커밋을 조회",
-    () => out(`경고: ${p.n} 머지는 끝났다. GitHub API 한도가 풀리면 after-merge 를 낸다. 그 전에 큐가 끝나면 ${lostHooks(state)} 핸들러는 돌지 않는다. 머지 커밋은 ${read} 로 읽는다`),
-    () => field(stepContext, state, p.n, "mergeCommit", '.mergeCommit.oid // ""'),
-  )
+  const done =
+    known !== undefined
+      ? { ok: true as const, value: known }
+      : await afterMergeThroughLimits(
+          state,
+          post,
+          "머지 커밋을 조회",
+          () => out(`경고: ${p.n} 머지는 끝났다. GitHub API 한도가 풀리면 after-merge 를 낸다. 그 전에 큐가 끝나면 ${lostHooks(state)} 핸들러는 돌지 않는다. 머지 커밋은 ${read} 로 읽는다`),
+          () => field(stepContext, state, p.n, "mergeCommit", '.mergeCommit.oid // ""'),
+        )
   if (!done.ok) out(`경고: ${p.n} 머지 커밋을 읽지 못해 after-merge 에 빈 값으로 넘긴다: ${done.why}. 직접 읽는다: ${read}`)
   const commit = done.ok ? done.value : ""
   const input = { pr: prInput(stepContext, state), merge_commit: commit || null, remote_branch_deleted: branch.deleted, retargeted: branch.retargeted }

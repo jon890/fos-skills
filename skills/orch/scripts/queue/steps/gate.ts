@@ -221,6 +221,11 @@ export function judgedAgain(state: StepState): boolean {
   return !commanded || (state.stopped ?? stopping()) !== null || (state.queueLock !== null && !ownsQueueLock(state.queueLock, state.queueLockToken))
 }
 
+const WORKER_KINDS: readonly string[] = ["threads", "evidence", "migration", "private", "plan", "local"]
+
+// 구현 worker 가 고칠 이유가 있는가
+export const workerFixes = (reasons: readonly { kind: string }[]): boolean => reasons.some((reason) => WORKER_KINDS.includes(reason.kind))
+
 // 모은 이유로 그 PR 을 멈춘다. 이유가 여럿이어도 STOP 줄 하나와 worker 에게 보내는 보류 이유 하나에 모두 담는다.
 // 충돌이 있으면 큐에서 빼는 충돌 처리로, worker 가 고칠 것(스레드, 통합 테스트 기록, 로컬 변경)이 있으면 worker 에게 알리는 보류로, 그 밖에는 알리지 않는 보류로 간다.
 // 체크 실패는 상주 루프의 CI 감시가 worker 에게 알리므로 체크만 걸렸을 때는 알리지 않는다
@@ -246,7 +251,7 @@ export function holdWith(state: StepState, reasons: GateReason[]): never {
     noteRetryHold(state, n, state.p.ph, why, retried.map((r) => r.text).join("; "))
   }
   if (reasons.some((r) => r.kind === "conflict")) throw new Conflict(`${n} ${joined}`)
-  if (reasons.some((r) => r.kind === "threads" || r.kind === "evidence" || r.kind === "migration" || r.kind === "private" || r.kind === "plan" || r.kind === "local")) {
+  if (workerFixes(reasons)) {
     // 스레드는 worker 가 고치는 동안 다른 PR 을 먼저 처리하고 정리 전에 한 번 다시 본다
     throw new WorkerFix(
       `${n} ${joined}`,

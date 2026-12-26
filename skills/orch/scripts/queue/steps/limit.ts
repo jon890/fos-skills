@@ -1,7 +1,7 @@
 // GitHub API 한도로 조회하지 못했을 때의 대기(merge_queue.ts 머리 주석의 「한도 대기」).
 // 여기는 기다리기만 한다. 다 기다린 뒤 무엇을 다시 판정할지는 부른 쪽(merge.ts, setup.ts)이 정한다.
 
-import { GhRateLimit, rateLimitReset } from "../../lib/github/gh.ts"
+import { GhRateLimit, rateLimitReset, withGhRateLimitErrors } from "../../lib/github/gh.ts"
 import { API_RESUME, API_WAIT } from "../../lib/queue/limit-wait.ts"
 import { TURN_PHASES } from "../../lib/queue/queue-turn.ts"
 import type { StepContext, StepState } from "./model.ts"
@@ -86,6 +86,20 @@ export class LimitWaits {
     const slid = now < this.announced && later > this.announced
     this.announced = Math.max(this.announced, later)
     return slid ? undefined : later
+  }
+
+  // action 이 한도에 걸리면 풀리기를 기다렸다가 처음부터 다시 부른다. 다시 불러도 되는 일에만 쓴다. again 은 기다린 뒤에 다시 부른 것인지다
+  async through<T>(what: string, action: (again: boolean) => T | Promise<T>): Promise<T> {
+    for (let again = false; ; again = true) {
+      try {
+        const done = await withGhRateLimitErrors(async () => action(again))
+        this.state.limitGaveUp = false
+        return done
+      } catch (error) {
+        if (!(error instanceof GhRateLimit)) throw error
+        await this.wait(error, what)
+      }
+    }
   }
 
   // 한도가 풀리는 시각까지 기다린다. what 은 거절된 일이다. 대기 횟수로 셌으면 참이다

@@ -111,8 +111,14 @@ export function eventContext(stepContext: StepContext, state: StepState): FireCo
 }
 
 // 차례 기록을 쓴다(머리 주석의 「차례 기록」). 쓰지 못해도 큐는 이어 간다. 첫 실패만 stderr 에 남긴다
+// 묶음을 처리하는 동안에는 단계를 「묶음 처리」 하나로 적고, 묶음 PR 대신 구성 PR 번호를 적는다. 보드와 알림에 아무도 맡기지 않은 PR 번호가 나오지 않는다
 export function turn(stepContext: StepContext, state: StepState, phase: string, pr: number | null = state.pr ? Number(state.pr.n) : null): void {
   if (!state.repoDir) return
+  const { batching } = state
+  if (batching && phase !== TURN_PHASES.end) {
+    phase = TURN_PHASES.batch
+    if (pr !== null && pr === batching.pull) pr = batching.pr
+  }
   try {
     const turn: QueueTurn = { pid: process.pid, prs: state.remaining, pr, phase, since: new Date().toISOString(), held: state.heldReasons, verification: 1 }
     const run = runArg(state.o.sweepArgs)

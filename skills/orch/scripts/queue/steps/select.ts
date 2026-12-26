@@ -224,7 +224,7 @@ export function left(stepContext: StepContext, state: StepState, i: number, hand
 
 // 큐에서 뺀 PR 의 실행권을 놓는다. 이 큐는 그 PR 을 다시 보지 않으므로, 보류가 풀리면 다른 호출이 바로 다시 걸 수 있어야 한다.
 // 정리 전에 한 번 다시 판정할 PR(retryItems)은 그 판정이 끝난 뒤에 놓는다
-function dropClaim(state: StepState, n: string): void {
+export function dropClaim(state: StepState, n: string): void {
   if (state.claimTokens.length > 0) releaseByToken(claimFile(state.repoDir, "queue", n), state.claimTokens)
 }
 

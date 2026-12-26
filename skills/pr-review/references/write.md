@@ -22,6 +22,8 @@
 gh pr view "$PR" --json headRefOid --jq .headRefOid
 ```
 
+정한 범위에 이 PR 이 새로 더한 ADR 이 있으면 ADR 마다 [new-adr.md](new-adr.md) 의 질문을 확인한다.
+
 ## 등급을 정할 때
 
 - 측정하지 않은 성능 지적과 구조 개선은 P4 다. P3 으로 올리려면 그 때문에 생기는 비용을 잰다.

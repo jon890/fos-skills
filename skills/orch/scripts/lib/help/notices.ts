@@ -9,7 +9,7 @@ import type { StuckReason } from "../../core/stuck-prs.schema.ts"
 import { unmatchedNext } from "./board.ts"
 import { nextAction } from "./next.ts"
 import type { NextRule } from "./next.ts"
-import { LOCAL_WORK } from "./queue.ts"
+import { LOCAL_WORK, resumeBatch } from "./queue.ts"
 
 const FOLLOW_UP = '그 PR 의 worker 에게 고칠 일을 보낸다. 살아 있으면 `orch worker send --dispatch <id> --no-reply --body "<고칠 일>"`, 끝났으면 `orch worker send --dispatch <id> --spec <지시서>`'
 const TAKE_CLOUD =
@@ -113,7 +113,10 @@ export const NOTICE_NEXT: NextRule[] = [
   [/^QUEUE-CONFLICT /, `PR 을 만든 worker 가 충돌을 풀게 한다. ${FOLLOW_UP}`],
   [/^QUEUE-DROPPED #(\d+)[\s\S]* 에 갔는지 모른다\(/, (m) => `worker 가 이유를 받았는지 모른다. worker 화면을 확인하고 받지 않았을 때만 전한다. 해결되면 \`orch queue merge ${m[1]}\` 로 다시 넣는다`],
   [/^QUEUE-DROPPED #(\d+)[\s\S]* 에 보내지 못했다\(/, (m) => `worker 가 이유를 받지 못했다. 이유를 대신 전하고, 해결되면 \`orch queue merge ${m[1]}\` 로 다시 넣는다`],
+  [/^QUEUE-DROPPED #\d+[\s\S]*(?:묶음 (\S+) 의 기록을 남긴다|검사하지 않았다\(묶음 (\S+)\))/, (m) => resumeBatch(m[1] ?? m[2])],
   [/^QUEUE-DROPPED #(\d+)/, (m) => `이유를 해결하고 \`orch queue merge ${m[1]}\` 로 다시 넣는다`],
+  [/^BATCH-OPEN #?(\d+)/, (m) => `기준 브랜치에 그 PR 의 커밋이 있는지 확인한다. 있으면 PR 을 닫고 원격 브랜치를 지운다. 없으면 \`orch queue merge ${m[1]}\` 로 다시 건다`],
+  [/^BATCH-LOST (\S+) /, (m) => `${resumeBatch(m[1])}. 상주 루프는 스스로 이어 가지 않는다`],
   [/^QUEUE-STUCK /, "프로세스가 정말 멈췄는지 확인한 뒤 위 `멈추기:` 명령을 부른다"],
   [/^AUTO-MERGE-END [\s\S]*(?:QUEUE-DONE|JOIN-MERGED)/, "그 보드 항목의 다음 단계를 본다"],
   [

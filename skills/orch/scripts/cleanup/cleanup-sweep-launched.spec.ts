@@ -312,7 +312,22 @@ describe("PR 없이 끝난 워크트리", () => {
     ownTerminal(path)
     const out = await runSweep(["--run", "run_x", "--apply"])
     exists(path, out)
-    has(out, "치우지 않는 이유: 커밋 안 된 변경")
+    has(out, "치우지 않는 이유: 커밋 안 된 변경. 다음: `git -C <워크트리> status` 로 보고 커밋해 push 하거나 버린 뒤 다시 실행한다")
+  })
+
+  test("커밋 안 된 변경을 읽지 못하면 변경이 있다고 하지 않고 오류 첫 줄과 함께 남긴다", async () => {
+    const path = worktree("meas-unread", { commits: 0, push: false })
+    ownTerminal(path)
+    const run = fx.git.run.bind(fx.git)
+    fx.git.run = (args, call) =>
+      args[0] === "-C" && args[1] === path && args.includes("status") ? { code: 128, stdout: "", stderr: "fatal: index file corrupt\nwarning: 둘째 줄\n", timedOut: false } : run(args, call)
+    const out = await runSweep(["--run", "run_x", "--apply"])
+    exists(path, out)
+    has(out, "치우지 않는 이유: 커밋 안 된 변경을 읽지 못했다 (fatal: index file corrupt). 다음: git 이 낸 오류를 고친 뒤 다시 실행한다. 변경이 있는 것으로 보고 커밋하거나 버리지 않는다")
+    // 긴 이유가 짧은 이유를 글자로 포함하므로, 짧은 이유는 그 줄이 거기서 끝나는지로 가른다
+    lacks(out, "치우지 않는 이유: 커밋 안 된 변경\n")
+    lacks(out, "커밋해 push 하거나 버린")
+    lacks(out, "둘째 줄")
   })
 
   test("끝나지 않은 dispatch 는 PR 을 보기 전에 남긴다", async () => {

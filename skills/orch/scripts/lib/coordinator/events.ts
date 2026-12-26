@@ -33,8 +33,8 @@
 //   ci-passed, ci-failed, ci-missing  pr, checks(이름, 상태, 결론, URL 의 목록), required(이름 목록)
 //   pr-conflict  pr, base_head, files, worker(터미널이 없으면 null), action
 //       action 은 notified(살아 있는 dispatch 에 보냄), resumed(남은 터미널에 후속 지시서로 이어 씀), orphan(이어 쓰지 못함), stalled(시작 확인 시간 초과)다
-//   before-merge  pr, owner, name(GitHub 저장소 이름), last_of_task(bool), has_pr_command(bool. 빈 PR:도 true)
-//   verify-merged  pr, copy(사본 절대경로), base_head, changed_files, overlap_files
+//   before-merge  pr, owner, name(GitHub 저장소 이름), last_of_task(bool), has_pr_command(bool. 빈 PR:도 true), batch_head(묶어서 머지할 때만. 이 PR 을 함께 머지할 묶음 PR 의 HEAD)
+//   verify-merged  pr, copy(사본 절대경로), base_head, changed_files, overlap_files, batch_prs(묶어서 머지할 때만. 사본에 함께 합친 PR 번호 목록이고 pr 은 그 첫 PR 이다)
 //   after-merge  pr, merge_commit, remote_branch_deleted(bool), retargeted(base 를 옮긴 PR 번호 목록)
 //   after-queue  merged_prs, code_prs, held_prs
 //   after-deploy  pr, merge_commit, deploy(success, failure, timeout, none), last_of_task(bool), task_number(판정에 쓴 업무 번호. PR 제목에 없으면 브랜치 이름이나 보드 task-ref 에서 찾은 값, 못 찾으면 null)

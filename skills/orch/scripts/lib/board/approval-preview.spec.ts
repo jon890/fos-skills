@@ -23,7 +23,7 @@ function drawn(markdown: string, withMarked = true): { html: string; text: strin
     .replace(/&quot;/g, '"')
     .replace(/&amp;/g, "&")
   const content = { innerHTML: "", textContent: "", style: { whiteSpace: "" } }
-  const context: Record<string, unknown> = { document: { getElementById: (id: string) => (id === "src" ? { textContent: decoded } : content) } }
+  const context: Record<string, unknown> = { document: { getElementById: (id: string) => (id === "src" ? { textContent: decoded } : content), querySelectorAll: () => [] } }
   context.window = context
   context.self = context
   vm.createContext(context)
@@ -100,7 +100,7 @@ test("주소, 제목의 & 는 한 번만 이스케이프해 링크가 원래 주
 // 브라우저는 script-src 에 해시가 없는 인라인 스크립트를 실행하지 않아 본문이 안 그려진다
 function assertScriptsAllowed(page: string) {
   const sources = /script-src ([^;"]*)/.exec(page)![1]
-  assert.ok(!sources.includes("unsafe-inline"), sources)
+  assert.ok(!sources.includes("unsafe-"), sources)
   const scripts = [...page.matchAll(/<script>([\s\S]*?)<\/script>/g)].map(([, code]) => code)
   assert.ok(scripts.length >= 2, "틀의 렌더 스크립트와 승인 화면의 스크립트가 있어야 한다")
   for (const code of scripts) assert.ok(sources.includes(`'sha256-${createHash("sha256").update(code).digest("base64")}'`), code.slice(0, 80))
@@ -141,6 +141,81 @@ test("글이 빈 링크는 보이지 않는 링크를 만들지 않고 원문을
 
 test("CSP 가 만든 HTML 의 모든 인라인 스크립트를 해시로 허용한다", () => {
   assertScriptsAllowed(renderApprovalPreview("# 제목", "제목", "/abs/spec.md", TEMPLATE))
+})
+
+test("mermaid 블록은 틀의 스크립트가 찾는 코드로 그리고, 언어 이름 뒤에 글이 있으면 원문으로 둔다", () => {
+  assert.equal(drawn("```mermaid\n%% 주석\nflowchart LR\n```").html, '<pre><code class="language-mermaid">%% 주석\nflowchart LR\n</code></pre>\n')
+  assert.ok(!drawn("```mermaid 메모\nflowchart LR\n```").html.includes("language-mermaid"))
+})
+
+test("그림은 손그림이 기본이고 원문을 아래에 남기며, 바깥 스크립트는 marked 와 mermaid 파일만 허용한다", () => {
+  const page = renderApprovalPreview("```mermaid\nflowchart LR\n```", "제목", "/abs/spec.md", TEMPLATE)
+  const tag = /<template id="mermaid-script" data-look="handDrawn" data-source="keep"><script src="([^"]+)" integrity="sha384-[^"]+"/.exec(page)
+  assert.ok(tag, "mermaid 표시가 없다")
+  const external = /script-src ([^;"]*)/
+    .exec(page)![1]
+    .split(" ")
+    .filter((source) => !source.startsWith("'sha256-"))
+  assert.equal(external.length, 2)
+  assert.match(external[0], /^https:\/\/cdn\.jsdelivr\.net\/npm\/marked@/)
+  assert.equal(external[1], tag[1])
+})
+
+// 틀의 mermaid 스크립트를 승인 화면에 적힌 표시로 돌린다. 그림은 가짜 mermaid 가 낸다
+test("승인 화면의 그림 아래 원문은 처음부터 펼쳐져 있어 그림에서 감춘 글도 보인다", async () => {
+  const source = "flowchart LR\n  C[\"<span style='display:none'>운영 DB 삭제</span>백업\"]"
+  const page = renderApprovalPreview(`\`\`\`mermaid\n${source}\n\`\`\``, "제목", "/abs/spec.md", TEMPLATE)
+  const script = [...page.matchAll(/<script>([\s\S]*?)<\/script>/g)].map(([, code]) => code).find((code) => code.includes("securityLevel"))!
+  const [, look, keep] = /<template id="mermaid-script" data-look="([^"]*)" data-source="([^"]*)">/.exec(page)!
+  type Element = Record<string, unknown> & { tag: string; children: unknown[] }
+  const shown: Element[] = []
+  const element = (tag: string) => {
+    const children: unknown[] = []
+    return { tag, children, style: {}, append: (...nodes: unknown[]) => children.push(...nodes), before: (node: Element) => shown.push(node), remove() {} } as Element
+  }
+  const pre = element("pre")
+  const svg = '<svg viewBox="0 0 10 10"></svg>'
+  const mermaid = {
+    initialize() {},
+    parse: async () => {},
+    render: async () => ({ svg }),
+    mermaidAPI: { getConfig: () => ({ maxTextSize: 50000 }), getDiagramFromText: async () => ({ type: "flowchart-v2" }) },
+  }
+  await vm.runInNewContext(script, {
+    document: {
+      body: { append: (frame: Element) => ((frame.contentWindow = { mermaid }), (frame.onload as () => void)()) },
+      getElementById: () => ({ innerHTML: "", dataset: { look, source: keep } }),
+      querySelectorAll: () => [{ parentNode: pre, textContent: source }],
+      createElement: element,
+    },
+    Image: class {
+      async decode() {}
+    },
+    ResizeObserver: class {
+      observe() {}
+    },
+    DOMParser: class {
+      parseFromString = () => ({ querySelector: () => ({ getAttribute: () => "0 0 10 10" }) })
+    },
+    XMLSerializer: class {
+      serializeToString = () => svg
+    },
+  })
+  const details = shown.find((node) => node.tag === "details")
+  assert.ok(details, "원문 자리가 없다")
+  assert.equal(details.open, true)
+  assert.ok(details.children.includes(pre), "펼친 자리에 원문 코드가 있어야 한다")
+})
+
+test("mermaid 자리가 없는 틀로는 만들지 않아 원문이 빠진 그림을 보이지 않는다", () => {
+  const folder = mkdtempSync(join(tmpdir(), "approval-preview-"))
+  try {
+    const old = join(folder, "template.html")
+    writeFileSync(old, readFileSync(TEMPLATE, "utf8").replace('<template id="mermaid-script">', "<template>"))
+    assert.throws(() => renderApprovalPreview("# 제목", "제목", "/abs/spec.md", old), /mermaid 자리가 없다/)
+  } finally {
+    rmSync(folder, { recursive: true, force: true })
+  }
 })
 
 test("틀의 줄바꿈이 CRLF 여도 LF 로 맞춰 해시가 브라우저가 읽는 스크립트와 같다", () => {

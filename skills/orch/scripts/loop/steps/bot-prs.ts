@@ -13,6 +13,7 @@
 //     2-1. queue.auto_review 가 없으면 넣지 않고 `BOT-PR-WAIT` 를 로그에 쓴 뒤 오류 이유 `queue.bot_prs 를 쓰려면 queue.auto_review 가 있어야 한다` 를 낸다.
 //        리뷰 설정이 없으면 머지 큐의 검사가 리뷰 조건을 건너뛰어 리뷰 없이 머지되기 때문이다. 자동 머지의 review-config 조건과 같다.
 //     3. 끝나지 않은 항목이 있거나 이 저장소의 다른 머지 큐가 돌면(lib/queue/queue-process.ts 의 repoQueues) 이 틱에는 넣지 않고 `BOT-PR-WAIT` 를 로그에 쓴다.
+//        묶음 기록에 적힌 HEAD(lib/queue/batch-guard.ts)도 빼고 `BOT-PR-WAIT` 를 쓴다. 묶음 기록을 읽지 못하면 아무것도 넣지 않고 그 까닭을 오류 이유로 둔다. 띄우기 직전에 한 번 더 본다.
 //     3-1. 머지 큐가 읽지 않은 커밋으로 보류한 PR(state/unread-holds.json, lib/queue/unread-hold.ts)은 아래 하나일 때만 넣는다. 아니면 빼고 `BOT-PR-WAIT` 를 로그에 쓴다.
 //        HEAD 마다 한 번 BOT-PR-HELD(text `큐가 읽지 않은 커밋으로 보류했다. <이유>`)를 주 Run 에 쓰고 unread[<PR>@<HEAD>] 의 at 에 시각을 둔다.
 //        조회 실패는 오류 이유로만 알리고 at 을 비워 두어, 다음 틱에 확인한 이유를 BOT-PR-HELD 로 알린다.
@@ -38,6 +39,7 @@ import { dueBotPrs, heldReason, matchesRule } from "../../core/bot-prs.ts"
 import { apiTarget } from "../../lib/github/gh.ts"
 import { baseHead, fetchPrHead } from "../../lib/pr/conflicts.ts"
 import { checkReadiness } from "../../lib/pr/merge-readiness.ts"
+import { batchHold } from "../../lib/queue/batch-guard.ts"
 import { botCommitsOnly } from "../../lib/queue/bot-commits.ts"
 import { readUnreadHolds, reviewableHeads } from "../../lib/queue/unread-hold.ts"
 import type { UnreadHolds } from "../../lib/queue/unread-hold.schema.ts"
@@ -199,7 +201,13 @@ async function botPrStep(ctx: StepContext, others: OtherPr[], state: BotPrState,
   announce(ctx, state, rows)
 
   // 3. 도는 큐
-  const waiting = due.filter((d) => !Object.hasOwn(state.entries, `${d.row.number}@${d.row.head}`))
+  const unbatched = ({ row }: (typeof due)[number]): boolean => {
+    const hold = batchHold(ctx.repo, row)
+    if (hold?.unread) errors.add(hold.reason)
+    else if (hold) log(`BOT-PR-WAIT #${row.number} ${hold.reason}`)
+    return hold === null
+  }
+  const waiting = due.filter((d) => !Object.hasOwn(state.entries, `${d.row.number}@${d.row.head}`)).filter(unbatched)
   if (waiting.length === 0) return
   if (Object.values(state.entries).some((entry) => entry.end === null) || repoQueues(listed, ctx.repo).length > 0) {
     log(`BOT-PR-WAIT ${waiting.map((d) => `#${d.row.number}`).join(" ")} 도는 머지 큐가 끝나기를 기다린다`)
@@ -215,14 +223,14 @@ async function botPrStep(ctx: StepContext, others: OtherPr[], state: BotPrState,
 
   // 3-1, 3-2. 읽지 않은 커밋으로 보류한 PR 과 봇이 아닌 커밋이 섞인 PR
   const holds = readUnreadHolds(ctx.repo)
-  const fresh: typeof waiting = []
+  const passed: typeof waiting = []
   for (const d of waiting) {
     const key = `${d.row.number}@${d.row.head}`
     const known = state.unread[key] ?? { at: null, mixed: null }
     const held = Object.hasOwn(holds, String(d.row.number))
     const notYet = held ? await unreadReason(ctx, holds, d.row, known, errors) : await foreignReason(ctx, d.row, known, errors)
     if (notYet === null) {
-      fresh.push(d)
+      passed.push(d)
       continue
     }
     const text = held ? `큐가 읽지 않은 커밋으로 보류했다. ${notYet.reason}` : notYet.reason
@@ -231,6 +239,7 @@ async function botPrStep(ctx: StepContext, others: OtherPr[], state: BotPrState,
     if (known.at !== null || notYet.failed) log(`BOT-PR-WAIT #${d.row.number} ${text}`)
     else if (notify(ctx, "BOT-PR-HELD", d.row.number, text)) known.at = iso()
   }
+  const fresh = passed.filter(unbatched)
   if (fresh.length === 0) return
 
   // 4. 띄우기
