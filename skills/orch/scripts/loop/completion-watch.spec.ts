@@ -1286,10 +1286,12 @@ for (const sample of [
   { name: "띄우기 기록이 없고 그 저장소에 루프가 없어도", loop: "none" },
   { name: "이 저장소가 띄웠고 워크트리가 남아 있어도", loop: "none", launched: true },
   { name: "이 저장소가 띄웠고 워크트리가 지워졌어도", loop: "none", launched: true, deleted: true },
-] as { name: string; loop: "live" | "none"; launched?: boolean; deleted?: boolean }[])
+  { name: "이 저장소가 띄웠고 워크트리가 git 없이 폴더만 남았어도", loop: "none", launched: true, deleted: true, folder: true },
+] as { name: string; loop: "live" | "none"; launched?: boolean; deleted?: boolean; folder?: boolean }[])
   test(`준비됨 뒤 온 다른 저장소의 완료는 ${sample.name} 번호가 같은 이 저장소의 열린 PR 로 알리지 않는다`, async (t) => {
     const other = tempDir("completion-watch-other-", t)
     foreignSetup(t, "elsewhere", sample.loop, sample.deleted, other, [readyFor("elsewhere")])
+    if (sample.folder) mkdirSync(join(other, "worktrees", "gone"), { recursive: true })
     if (sample.launched) recordLaunch(repo, { dispatch: "elsewhere", terminal: "worker", worktree: sample.deleted ? join(other, "worktrees", "gone") : other, run: "R", branch: "feat/z" })
     githubHas({ 7: openOn("feat/x") })
     await watch()

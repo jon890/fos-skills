@@ -199,12 +199,8 @@ export async function watchCompletions(repo: string, run: string, base: string, 
       }
     },
   }
-  // 준비 보고의 PR 을 이 저장소에서 맡은 dispatch 인지. 띄운 워크트리가 남아 있으면 isNoPr 이 다른 저장소인지 이미 봤다. 없으면 Orca 에 묻는다
-  const ownsPr = (dispatch: string) => {
-    if (isReview(dispatch) || options.isNoPr(dispatch) === true) return false
-    const worktree = launchOf(dispatch)?.worktree
-    return (worktree !== undefined && existsSync(worktree)) || !inOtherRepo(repo, dispatch)
-  }
+  // 준비 보고의 PR 을 이 저장소에서 맡은 dispatch 인지. isNoPr 은 띄운 워크트리의 git 을 읽을 때만 다른 저장소인지 알아서, 지워졌거나 폴더만 남은 워크트리는 Orca 에 묻는다
+  const ownsPr = (dispatch: string) => !isReview(dispatch) && options.isNoPr(dispatch) !== true && !inOtherRepo(repo, dispatch)
   let classified = classify(fresh, statuses, options)
   if (classified.some((m) => m.type === "suspicious_worker_done")) {
     const inbox = messages(["inbox", "--terminal", `run:${run}`, "--limit", "3000"])
