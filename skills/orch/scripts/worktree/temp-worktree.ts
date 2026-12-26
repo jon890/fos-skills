@@ -101,7 +101,8 @@ function commitOf(repo: string, asked: Asked, fetched: boolean): { full: string 
 }
 
 // 원격 추적 브랜치 ref 를 그대로 쓸 수 없는 이유. 원격의 지금 끝과 같으면 null 이다.
-// 추적 브랜치는 마지막으로 받은 때의 것이라 옛 커밋일 수 있다. 어느 쪽을 원했는지 모르므로 새것을 대신 고르지 않는다
+// 추적 브랜치는 마지막으로 받은 때의 것이라 옛 커밋일 수 있다. 어느 쪽을 원했는지 모르므로 새것을 대신 고르지 않는다.
+// origin/X 가 원격의 X 인 것은 받는 설정이 기본값 하나일 때뿐이다. 다르면 이름만 같은 다른 브랜치와 비교하게 되므로 비교하지 않는다
 function staleTracking(repo: string, ref: string, full: string, fetched: boolean): string | null {
   const mine = `${ref}(${full})`
   // origin/HEAD 는 origin 의 기본 브랜치를 가리키는 기호 참조다
@@ -109,6 +110,9 @@ function staleTracking(repo: string, ref: string, full: string, fetched: boolean
   const branch = (target.code === 0 ? target.stdout.trim() : ref).match(/^refs\/remotes\/origin\/(.+)$/)?.[1]
   if (!branch) return `${mine} 를 원격의 지금 끝과 비교하지 못했다. 이 명령은 origin 의 브랜치만 받아 본다`
   if (!fetched) return `${mine} 를 원격의 지금 끝과 비교하지 못했다`
+  const refspecs = git(repo, ["config", "--get-all", "remote.origin.fetch"])
+  if (refspecs.code !== 0 || refspecs.stdout.trim().replace(/^\+/, "") !== "refs/heads/*:refs/remotes/origin/*")
+    return `${mine} 를 원격의 지금 끝과 비교하지 못했다. remote.origin.fetch 가 기본값 하나가 아니라 원격의 어느 브랜치인지 알 수 없다`
   const now = git(repo, ["rev-parse", "--verify", "--quiet", `${REMOTE_HEADS}${branch}^{commit}`])
   if (now.code !== 0) return `지금 origin 에 ${branch} 브랜치가 없다. 지워졌을 수 있다. 남아 있는 것은 ${mine} 다`
   const tip = now.stdout.trim()

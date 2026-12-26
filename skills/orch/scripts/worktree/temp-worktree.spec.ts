@@ -273,6 +273,43 @@ describe("orch worktree temp-add 가 만들지 않는 경우", () => {
     for (const [i, sha] of ["main", "v1", old].entries()) assert.equal((await add(`n${i}`, { sha })).code, 0, sha)
   })
 
+  test("remote.origin.fetch 가 기본값 하나가 아니면 원격 추적 브랜치를 비교하지 않고 거절한다", async () => {
+    const old = world.git(["rev-parse", "HEAD"])
+    const now = world.commit()
+    // 원격의 x 는 이름만 같은 다른 브랜치이고 끝이 옛 커밋과 같다. y 는 끝이 다르다
+    for (const [sha, branch] of [
+      [old, "x"],
+      [now, "team/x"],
+      [now, "y"],
+    ])
+      world.git(["push", "-q", "origin", `${sha}:refs/heads/${branch}`])
+    for (const name of ["x", "y", "main", "pr/7"]) world.git(["update-ref", `refs/remotes/origin/${name}`, old])
+    const standard = "refs/heads/*:refs/remotes/origin/*"
+    const refused = async (sha: string, what: string) => {
+      const r = await add("a", { sha })
+      assert.equal(r.code, 1, what)
+      assert.match(r.stderr, /원격의 지금 끝과 비교하지 못했다.*remote\.origin\.fetch.*40자리 해시를 --sha 로 준다/, what)
+      assert.ok(r.stderr.includes(old) && !r.stderr.includes(now), `${what}: ${r.stderr}`)
+      await nothingLeft("a")
+    }
+    const set = (value: string) => world.git(["config", "remote.origin.fetch", value])
+    set("+refs/heads/team/*:refs/remotes/origin/*")
+    await refused("origin/x", "이름만 같은 브랜치의 끝이 옛 커밋과 같다")
+    await refused("origin/y", "이름만 같은 브랜치의 끝이 다르다")
+    set(`+${standard}\n+refs/pull/*/head:refs/remotes/origin/pr/*`)
+    await refused("origin/pr/7", "PR 을 함께 받는다")
+    await refused("origin/main", "값이 여럿이다")
+    set("+refs/heads/main:refs/remotes/origin/main")
+    await refused("origin/main", "한 브랜치만 받는다")
+    world.git(["config", "--unset", "remote.origin.fetch"])
+    await refused("origin/main", "값이 없다")
+    assert.equal((await add("hash", { sha: old })).code, 0)
+    for (const [i, value] of [standard, `+${standard}`].entries()) {
+      set(value)
+      assert.equal((await add(`n${i}`, { sha: "origin/main" })).code, 0, value)
+    }
+  })
+
   test("커밋을 찾지 못하면 PR head 를 받는 방법을 알려 준다", async () => {
     world.workers.ctx_1 = { dispatchId: "ctx_1", runId: "run_9", dispatchStatus: "dispatched", workerState: "working" }
     for (const [until, ref] of [

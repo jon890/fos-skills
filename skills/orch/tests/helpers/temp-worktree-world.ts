@@ -29,6 +29,8 @@ export class TempWorld {
     this.git(["init", "-q", "--bare", "-b", "main", this.origin], this.tmp)
     this.git(["init", "-q", "-b", "main", this.repo], this.tmp)
     this.git(["remote", "add", "origin", this.origin])
+    // 실제 git 의 remote add 가 적는 값. 가짜는 적지 않는다
+    this.git(["config", "remote.origin.fetch", "+refs/heads/*:refs/remotes/origin/*"])
     this.commit()
     this.git(["push", "-q", "-u", "origin", "main"])
     this.github.state.repo.url = `https://github.com/${SLUG}`
@@ -89,7 +91,10 @@ export class TempWorld {
       runner: (argv, opts, refuse) => {
         if (argv[0] === "orca") return this.orca(argv.slice(1))
         if (argv[0] !== "git") return refuse(argv, opts)
-        return this.intercept(argv.slice(1)) ?? this.memory.run(argv.slice(1), { cwd: opts.cwd })
+        const args = argv.slice(1)
+        // 가짜는 열쇠마다 값이 하나라 --get-all 의 답이 --get 과 같다. 여러 항목은 줄바꿈이 든 값 하나로 둔다
+        const known = args.map((arg) => (arg === "--get-all" ? "--get" : arg))
+        return this.intercept(args) ?? this.memory.run(known, { cwd: opts.cwd })
       },
     })
     assert.deepEqual(done.spawned, [], `가짜가 모르는 명령을 불렀다: ${JSON.stringify(done.spawned)}`)
