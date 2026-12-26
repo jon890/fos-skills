@@ -60,10 +60,22 @@ export function liveTerminals(): Terminal[] | null {
   return result.terminals.filter(isObject)
 }
 
+// 그 워크트리에 열린 터미널. 링크를 거친 경로로 연 터미널도 찾게 실제 경로로 비교한다
 export function terminalsAt(terminals: Terminal[] | null, path: string): string[] {
+  const target = realPath(path)
   const handles: string[] = []
-  for (const t of terminals ?? []) if (t.worktreePath === path && typeof t.handle === "string" && t.handle) handles.push(t.handle)
+  for (const t of terminals ?? []) {
+    if (typeof t.worktreePath !== "string" || typeof t.handle !== "string" || !t.handle) continue
+    if (t.worktreePath === path || realPath(t.worktreePath) === target) handles.push(t.handle)
+  }
   return handles
+}
+
+// 워크트리와 다른 표기의 경로로 열렸고 worker 행이 가리키지 않는 터미널. 사용자가 연 것일 수 있어 닫지 않는다
+export function unprovenAt(terminals: Terminal[], path: string, rows: WorkerRow[]): string[] {
+  const known = new Set<unknown>(rows.flatMap((row) => [...rowHandles(row)]))
+  const same = new Set<unknown>(terminals.filter((t) => t.worktreePath === path).map((t) => t.handle))
+  return terminalsAt(terminals, path).filter((handle) => !known.has(handle) && !same.has(handle))
 }
 
 export function closeTerminals(handles: string[], apply: boolean, log: Log, what = "터미널"): void {
@@ -77,6 +89,7 @@ export function closeTerminals(handles: string[], apply: boolean, log: Log, what
 export function takenOverOwn(args: Args, mine: WorkerRow[], terminals: Terminal[], path: string): Set<unknown> {
   if (!(args.closeOwnTakenOver && args.run)) return new Set()
   const entries = new Map(terminals.map((t) => [t.handle, t] as const))
+  const here = new Set<unknown>(terminalsAt(terminals, path))
   const handles = new Set<unknown>()
   for (const w of mine) {
     const resource = resourceOf(w)
@@ -89,7 +102,7 @@ export function takenOverOwn(args: Args, mine: WorkerRow[], terminals: Terminal[
       resource.ownershipState === "user_owned" &&
       resource.retainedReason === "user_takeover" &&
       entry &&
-      entry.worktreePath === path &&
+      here.has(handle) &&
       !truthy(entry.agentIdentity)
     ) {
       handles.add(handle)

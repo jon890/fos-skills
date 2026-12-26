@@ -3,7 +3,7 @@
 
 import assert from "node:assert/strict"
 import { randomUUID } from "node:crypto"
-import { existsSync, mkdirSync, readFileSync, rmdirSync, utimesSync, writeFileSync } from "node:fs"
+import { existsSync, mkdirSync, readFileSync, rmdirSync, symlinkSync, utimesSync, writeFileSync } from "node:fs"
 import { basename, join } from "node:path"
 import { describe } from "node:test"
 import { test } from "../../tests/helpers/repo-path-test.ts"
@@ -21,6 +21,7 @@ import {
   callIn,
   calls,
   exists,
+  finishedVerify,
   freshGoneBranch,
   fx,
   git,
@@ -985,6 +986,23 @@ describe("PR 찾기", () => {
     assert.ok(existsSync(path))
     assert.ok(branches().has("feat-n"))
   })
+})
+
+describe("링크를 거친 경로로 터미널이 열린 워크트리", () => {
+  for (const [what, make, reason] of [
+    ["끝난 검증 워크트리", (name: string) => finishedVerify(join(fx.wts, name)), "Orca 터미널이 있다"],
+    ["머지로 판정된 브랜치의 워크트리", freshGoneBranch, "살아 있는 터미널이 있다"],
+  ] as const) {
+    test(`${what}를 터미널이 있다며 남긴다`, async () => {
+      const path = make("aliased")
+      symlinkSync(fx.wts, join(fx.tmp, "alias"))
+      fx.terminals = [{ handle: "term_user", worktreePath: join(fx.tmp, "alias", "aliased") }]
+      const out = await runSweep(["--apply"])
+      exists(path, out)
+      has(out, reason)
+      lacks(calls(), "terminal close")
+    })
+  }
 })
 
 describe("브랜치 없는 워크트리를 지우기 전의 확인", () => {

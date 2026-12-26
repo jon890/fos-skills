@@ -105,6 +105,8 @@
 //       PR 이 MERGED 인 브랜치는 workerState 가 working, ready 가 아니면 남은 터미널만으로 건너뛰지 않는다.
 //       worker 의 Claude 세션 터미널은 일이 끝나도 목록에 남기 때문이다. 그 터미널은 아래에서 닫는다
 //     - --run 을 줬고, 그 경로에 다른 Run 의 worker 터미널이 있다(worktrees.ts 파일 맨 위 설명의 「다른 Run」)
+//     - 링크를 거친 경로처럼 워크트리와 다른 표기의 경로로 열린 터미널이 있고, 그 경로의 worker 행이 그 터미널을 가리키지 않는다.
+//       사용자가 연 것일 수 있어 PR 이 MERGED 여도 닫지 않는다. 터미널의 경로는 모두 실제 경로로 바꿔 비교한다
 //     - 터미널을 닫은 뒤에도 그 경로를 작업 디렉터리로 쓰는 프로세스가 있다. 다음 실행에서 다시 시도한다.
 //       OMC session-end hook worker 는 세지 않는다. 스스로 끝나므로 `remove-worktree.ts` 가 끝날 때까지 기다린다
 //       단, PR 이 MERGED 이고 남은 프로세스가 전부 자식 없는 로그인 셸(Orca 가 worker 를 반납한 뒤 띄운 빈 셸)이고
@@ -278,7 +280,20 @@ import type { Verdict } from "../../lib/worker/worker-state.ts"
 import type { WorkerRow } from "../../lib/cleanup/ownership.ts"
 import { allLiveSpecPaths, moveToTrash } from "../../lib/spec/spec.ts"
 import { basename, join } from "node:path"
-import { closeForClosedPr, closeTerminals, externalLaunched, foreignAt, foreignHandles, launchedOwn, liveTerminals, releaseDispatches, takenOverOwn, terminalsAt, workersAt } from "./terminals.ts"
+import {
+  closeForClosedPr,
+  closeTerminals,
+  externalLaunched,
+  foreignAt,
+  foreignHandles,
+  launchedOwn,
+  liveTerminals,
+  releaseDispatches,
+  takenOverOwn,
+  terminalsAt,
+  unprovenAt,
+  workersAt,
+} from "./terminals.ts"
 import { branchTip, deleteRemote, ensureCommit, merged, openHeadReason, openHeadsNow, ownPr, prCandidates, protectedReason, remotePlan, unpushed } from "./prs.ts"
 import type { RemotePlan } from "./prs.ts"
 import { hasCompose } from "./orphan-collect.ts"
@@ -937,6 +952,8 @@ async function sweepWorktree(s: Sweep, path: string, branch: string, listed: Ter
     return true
   }
   if (orphan && m.ok && !(await checkOrphanUse())) return
+  // 터미널이 worker 의 것인지 볼 행. 아래에서 모든 Run 의 새 행을 더한다
+  let known = mine
   if (!orphan && (m.ok || m.pr?.state === "CLOSED")) {
     let fresh: WorkerRow[]
     try {
@@ -945,6 +962,7 @@ async function sweepWorktree(s: Sweep, path: string, branch: string, listed: Ter
       return keepDispatchLookupError(e)
     }
     const rows = workersAt(fresh, path, terminals)
+    known = [...mine, ...rows]
     if (keepLiveDispatch(rows)) return
     // 머리 주석의 「남기는 워크트리」 의 끊긴 worker. 터미널을 닫거나 dispatch 를 반납하기 전에 본다
     const held = forced ? null : heldDispatch(rows, { merged: m.pr?.state === "MERGED" })
@@ -1043,6 +1061,11 @@ async function sweepWorktree(s: Sweep, path: string, branch: string, listed: Ter
     const reason = "살아 있는 터미널이 있다. 끝난 워크트리(PR MERGED, PR 없이 끝남)가 아니면 터미널을 닫지 않는다"
     return keep(reason, `건너뜀 ${path}: ${reason}`)
   }
+  const unproven = byDone ? unprovenAt(terminals, path, known) : []
+  if (unproven.length) {
+    const reason = `살아 있는 터미널이 있다. 워크트리와 다른 표기의 경로로 열렸고 worker 의 것인지 확인하지 못했다 (${unproven.join(", ")})`
+    return keep(reason, `건너뜀 ${path}: ${reason}`)
+  }
 
   log(`정리 ${path} (${branch}, ${m.why})`)
   // 머리 주석의 「마무리 빠짐」
@@ -1094,7 +1117,12 @@ async function sweepWorktree(s: Sweep, path: string, branch: string, listed: Ter
     const again = await ownershipBlocker(path, taken, () => args.worktreeWorkers(path))
     if (again) return keep(again, `남김: ${again} (${path})`)
     const listed = liveTerminals() ?? []
-    const verdict = idleShellVerdict({ path, terminals: listed, holders: holdersOf(path, REAL_HOST), claimed: args.foreign ?? new Set() })
+    const unproven = unprovenAt(listed, path, known)
+    // idleShellVerdict 는 경로를 글자로 비교하므로 양쪽을 실제 경로로 준다
+    const shells = listed.map((t) => (typeof t.worktreePath === "string" ? { ...t, worktreePath: realPath(t.worktreePath) } : t))
+    const verdict = unproven.length
+      ? { keep: `다른 표기의 경로로 열려 worker 의 것인지 확인하지 못한 터미널 ${unproven.join(", ")}` }
+      : idleShellVerdict({ path: target, terminals: shells, holders: holdersOf(path, REAL_HOST), claimed: args.foreign ?? new Set() })
     if ("close" in verdict) {
       log(`  남은 프로세스 ${pids.length} 개가 유휴 셸뿐이다. Orca 터미널을 닫고 다시 시도한다`)
       closeTerminals(verdict.close, true, log, "유휴 셸 터미널")
