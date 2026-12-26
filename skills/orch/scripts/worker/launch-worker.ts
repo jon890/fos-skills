@@ -41,7 +41,8 @@
 //     WORKER_ARGS      worker-start 에 그대로 넘긴다(--agent, --model, --effort, --terminal 같은 것). 생략하면 지시서의 `worker 선택:` 값이다.
 //                      --terminal 은 --agent, --model, --effort 와 함께 쓰지 못한다
 //                      launch 의 옵션(--lint-ack 같은 것)이 -- 뒤에 있으면 대기열 등록과 워크트리 생성 전에 종료 코드 2 로 거절한다.
-//                      worker-start 도 받는 이름(ALSO_WORKER_START)은 통과한다
+//                      worker-start 도 받는 이름(ALSO_WORKER_START)은 통과한다. --task 와 --retry-of 는 거절한다
+//                      `--agent=값` 처럼 등호로 붙인 꼴은 `--agent 값` 과 같게 다룬다(splitWorkerArgs)
 //
 // 차례:
 //     0. 선택 인자가 모두 없으면 fillSelectionDefaults 가 지시서 값을 넣는다. 넣은 값은 직접 준 값과 같게 이어하기 판단과 기록을 거친다.
@@ -607,6 +608,20 @@ function launchEnvironmentReady(passthru: string[], remote: ReturnType<typeof re
 function passValue(passthru: string[], name: string): string | null {
   const at = passthru.indexOf(name)
   return at >= 0 && at + 1 < passthru.length ? passthru[at + 1] : null
+}
+
+// 띄우기와 다시 띄우기가 값을 읽는 WORKER_ARGS 옵션
+const READ_WORKER_ARGS = ["--agent", "--model", "--effort", "--terminal", "--task", "--retry-of", "--worktree", "--spec"]
+
+// 첫 `--` 뒤의 `--이름=값` 을 `--이름 값` 으로 나눈 argv. 뒤의 검사와 대기열은 띄어 적은 꼴만 읽는다
+export function splitWorkerArgs(argv: string[]): string[] {
+  const split = argv.indexOf("--")
+  if (split < 0) return argv
+  const words = argv.slice(split + 1).flatMap((word) => {
+    const name = READ_WORKER_ARGS.find((option) => word.startsWith(`${option}=`))
+    return name ? [name, word.slice(name.length + 1)] : [word]
+  })
+  return [...argv.slice(0, split + 1), ...words]
 }
 
 // 그 워크트리에 붙은 터미널(handle 과 제목). reuse 는 이어 쓸 터미널이라 뺀다. 읽지 못하면 Stop(1).
@@ -1780,14 +1795,15 @@ function worktreeArgs(a: Args, argv: string[], worktree: string): string[] {
   return ["--spec", a.spec, "--worktree", worktree, "--watch", String(a.watch), ...(a.run ? [`--run=${a.run}`] : []), ...keptOptions(a), ...(split < 0 ? [] : argv.slice(split))]
 }
 
-async function executeMain(argv: string[], execute: typeof runAsync, admission: Admission, lint: SpecLint, random: () => number): Promise<number> {
+async function executeMain(given: string[], execute: typeof runAsync, admission: Admission, lint: SpecLint, random: () => number): Promise<number> {
+  const argv = splitWorkerArgs(given)
   const a = parse(argv)
   if (a === "help") {
     out(USAGE)
     return 0
   }
   const { passthru } = a
-  if (passValue(passthru, "--task") || passValue(passthru, "--retry-of")) throw new Stop("--task 와 --retry-of 는 -- 앞에 준다", 2)
+  if (passthru.includes("--task") || passthru.includes("--retry-of")) throw new Stop("--task 와 --retry-of 는 -- 앞에 준다", 2)
   // --repo 는 무엇을 만들기 전에 저장소 루트 경로로 푼다. 이름을 상대경로로 쓰면 지금 폴더 아래에 orch 루트를 만든다
   if (a.repo) {
     const resolved = resolveRepoArg(a.repo)

@@ -44,7 +44,8 @@
 //                                                              보존 표시는 남는다(8 에서 dispatch 가 살아 있는 abandon 실패는 지운다). NEXT 는 받은 옵션을 그대로 다시 준다
 //     RELAUNCHED <옛 dispatch> <새 dispatch>                   성공. 종료 코드 0. 그 앞에 자식의 LAUNCHED 줄이 있다
 //     자식이 STALLED-START 나 LAUNCH-WAITING-PERSON(첫 화면에서 사람 대기)으로 끝나면 자식의 종료 코드(1)를 그대로 낸다
-// 사용법 오류는 2 다. WORKER_ARGS 에 --terminal, --task, --retry-of 를 주면 사용법 오류다.
+// 사용법 오류는 2 다. WORKER_ARGS 에 --terminal, --task, --retry-of, --worktree, --spec 을 주거나 --agent, --model, --effort 를 두 번 주면 사용법 오류다.
+// `--task=값` 처럼 등호로 붙인 꼴도 띄어 적은 것과 같다(launch-worker 의 splitWorkerArgs).
 
 import { guardWrite, MAIN_GUARD_OPTIONS } from "../lib/coordinator/main-guard.ts"
 import { existsSync, readFileSync, realpathSync } from "node:fs"
@@ -70,7 +71,7 @@ import { limitedScreen, structuredScreen, isStructured } from "../lib/worker/ses
 import { screenLines } from "../core/screen.ts"
 import { selectionsOf } from "../lib/spec/spec.ts"
 import { readSpecFrontmatter, specDiagnostics } from "../lib/spec/spec-frontmatter.ts"
-import { fillSelectionDefaults, leftTerminals, readUncommitted, selectionReject } from "./launch-worker.ts"
+import { fillSelectionDefaults, leftTerminals, readUncommitted, selectionReject, splitWorkerArgs } from "./launch-worker.ts"
 import { limitedDispatches, limitedProviders, limitResetPassed, recordWorkerLimited } from "../lib/worker/worker-limited.ts"
 import { renderHelp, usageError } from "../lib/help/format.ts"
 import { launchNext, RELAUNCH } from "../lib/help/worker.ts"
@@ -301,7 +302,8 @@ type Args = {
   passthru: string[]
 }
 
-function parse(argv: string[]): Args | "help" | string {
+function parse(given: string[]): Args | "help" | string {
+  const argv = splitWorkerArgs(given)
   const split = argv.includes("--") ? argv.indexOf("--") : argv.length
   const passthru = argv.slice(split + 1)
   const options = {
@@ -332,6 +334,8 @@ function parse(argv: string[]): Args | "help" | string {
   for (const name of ["--terminal", "--task", "--retry-of", "--worktree", "--spec"]) {
     if (passthru.includes(name)) return `${name} 는 relaunch 가 정한다. -- 뒤에 주지 않는다`
   }
+  const repeated = SELECTION_OPTIONS.filter((name) => passthru.indexOf(name) !== passthru.lastIndexOf(name))
+  if (repeated.length) return `${repeated.join(", ")} 를 두 번 줬다. 하나만 남긴다`
   const ack = (name: "dirty-ack" | "working-ack" | "lint-ack" | "grade-ack") => (values[name] === undefined ? null : String(values[name]).trim())
   if (ack("dirty-ack") === "" || ack("working-ack") === "" || ack("lint-ack") === "" || ack("grade-ack") === "") return "--dirty-ack, --working-ack, --lint-ack, --grade-ack 에는 이유를 적는다"
   if (values.watch !== undefined && !/^\d+$/.test(values.watch)) return "--watch 는 초 단위 정수다"
