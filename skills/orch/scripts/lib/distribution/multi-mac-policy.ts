@@ -570,8 +570,8 @@ export function substitutions(text: string, heredoc = false): { text: string; in
   let out = ""
   let i = 0
   let inDouble = heredoc
-  // 열린 `${`. outer 는 들어오기 전의 inDouble, inside 는 들어온 뒤의 inDouble 이다
-  const braces: Array<{ outer: boolean; inside: boolean; pattern: boolean }> = []
+  // 열린 `${`. outer 는 들어오기 전의 inDouble, inside 는 들어온 뒤의 inDouble 이다. wrapped 는 바깥 어딘가에 큰따옴표가 열려 있다는 뜻이다
+  const braces: Array<{ outer: boolean; inside: boolean; pattern: boolean; wrapped: boolean }> = []
   // closingParen 이 한 번 글 끝까지 읽고 못 찾았으면 뒤 치환은 괄호만 센다. 치환마다 끝까지 읽으면 긴 명령에서 훅의 시간 한도를 넘긴다
   let paired = true
   // 역슬래시로 이스케이프한 마지막 글자의 자리. 아직 없으면 어느 글자의 앞도 아닌 -2 다
@@ -580,7 +580,9 @@ export function substitutions(text: string, heredoc = false): { text: string; in
     const c = text[i]
     if (c === "'" && !inDouble) {
       const stop = closeQuote(text, i + 1, afterDollar(text, i, escaped)).end
-      out += text.slice(i, stop)
+      const literal = text.slice(i, stop)
+      // `"${값//'"'/}"` 의 안쪽 큰따옴표는 글자다. 뒤에서 text 를 읽는 mask 가 바깥 따옴표의 끝으로 읽지 않게 다른 글자로 바꾼다
+      out += braces.at(-1)?.wrapped ? literal.replaceAll('"', "_") : literal
       i = stop
       continue
     }
@@ -605,10 +607,16 @@ export function substitutions(text: string, heredoc = false): { text: string; in
       continue
     }
     const brace = braces.at(-1)
-    if (c === '"' && (!heredoc || brace?.pattern)) inDouble = !inDouble
-    else if (c === "$" && text[i + 1] === "{") {
+    if (c === '"' && (!heredoc || brace?.pattern)) {
+      inDouble = !inDouble
+      if (brace?.pattern && brace.wrapped) {
+        out += "_"
+        i++
+        continue
+      }
+    } else if (c === "$" && text[i + 1] === "{") {
       const pattern = isPattern(text, i + 1)
-      braces.push({ outer: inDouble, inside: !pattern && inDouble, pattern })
+      braces.push({ outer: inDouble, inside: !pattern && inDouble, pattern, wrapped: inDouble || brace?.wrapped === true })
       inDouble = !pattern && inDouble
     } else if (c === "}" && brace?.inside === inDouble) {
       inDouble = brace.outer

@@ -576,6 +576,16 @@ describe("multi-mac-policy 셸 명령 판정", () => {
     assert.deepEqual(destinations("ssh", shellWords("-o CanonicalDomains=example.com build-server")).sshArgs, ["-o", "CanonicalDomains=example.com"], "ssh -G 에 넘겨 접속 호스트를 풀 옵션이다")
   })
 
+  test("큰따옴표 안 패턴에 든 따옴표가 두 번 나와도 그 사이의 명령을 막는다", () => {
+    for (const middle of ["ssh peer-host ls", "orca terminal list --on peer-mac"])
+      for (const pattern of [`//'"'/`, `%%'"'*`, `//"'"/`, `#*'"'`]) {
+        const command = `a="\${x${pattern}}"; ${middle}; b="\${y${pattern}}"`
+        assert.equal(allowed(command), false, command)
+      }
+    for (const command of [`a="\${x//'"'/}"; ssh build-server ls; b="\${y//'"'/}"`, `a="\${x//'"'/}"; echo "ssh peer-host; orca terminal list --on peer-mac"`, `a="\${x//'"; ssh peer-host; "'/}"`])
+      assert.equal(allowed(command), true, command)
+  })
+
   test("ssh 설정의 별칭이 상대를 가리키면 ssh 를 거치는 프로그램은 모두 막는다", () => {
     const target = (program: string, args: string) => remoteShellTarget(shellWords(args), { ok: true, value: POLICY }, program, (_, host) => (host === "review-alias" ? ["100.64.0.9"] : []))
     for (const [program, args] of [
@@ -1244,7 +1254,9 @@ describe("multi-mac-policy 설정과 보조 함수", () => {
       ['$(a\\ #b ")") d', "$SSSSSSSSSSS d", ['a\\ #b ")"']],
       ['$(a "\\${b" ")") d', "$SSSSSSSSSSSSSS d", ['a "\\${b" ")"']],
       ["$'a\\' $(b)' $(c)", "$'a\\' $(b)' $SSS", ["c"]],
-      [`"\${a%%'"'*}" $(b)`, `"\${a%%'"'*}" $SSS`, ["b"]],
+      [`"\${a%%'"'*}" $(b)`, `"\${a%%'_'*}" $SSS`, ["b"]],
+      [`"\${a%%"'"*}" $(b)`, `"\${a%%_'_*}" $SSS`, ["b"]],
+      [`\${a%%'"'*} $(b)`, `\${a%%'"'*} $SSS`, ["b"]],
       ["$(a # b) c", "$SSSSSSS c", ["a # b"]],
       ["$(a", "$SS", ["a"]],
       ["`ab", "$SS", ["ab"]],
