@@ -10,7 +10,7 @@
 //     --repo     대상 저장소. 존재 확인과 담당 경로 확장을 이 저장소의 git 으로 한다
 //     --overlay  저장소 값을 읽을 파일. 없으면 <orch 작업 폴더>/overlay.md 를 읽고, 그것도 없으면 저장소 값 없이 돈다
 //     SPEC       검사할 지시서. 공통 지시서(spec-common.md)는 넘기지 않는다
-//     --active   이미 띄운 지시서. 여러 번 준다. 선택 검사와 루프 검사는 하지 않고, 활성 지시서끼리의 겹침과 검사 대상 밖 활성 지시서의 본문 줄 위반은 경고로 낸다.
+//     --active   이미 띄운 지시서. 여러 번 준다. 선택 검사와 루프 검사는 하지 않고, 활성 지시서끼리의 겹침과 검사 대상 밖 활성 지시서의 위반은 경고로 낸다.
 //                두 줄을 강제하기 전에 띄운 worker 의 지시서가 새 지시서의 띄우기를 막지 않게 한다(launch-worker 가 쓴다)
 //     --check-overlay  오버레이와 <orch 작업 폴더>/config.json 이 가리키는 경로가 origin/<base> 에 있는지도 본다.
 //                      이 옵션을 주면 SPEC 을 생략할 수 있다. `--overlay` 는 지금처럼 오버레이 파일 위치다
@@ -1492,6 +1492,8 @@ function lint(
 
   for (const spec of parsed) {
     const { text, document } = spec
+    // 이미 띄운 지시서의 위반은 새 지시서를 막지 않는다
+    const lineFindings = targets.has(spec.key) ? errors : warnings
     if (document.format === "invalid") {
       const diagnostics = document.errors.map(({ line, message }) => draft(spec.name, line, "프론트매터", message))
       if (targets.has(spec.key)) errors.push(...diagnostics)
@@ -1532,12 +1534,12 @@ function lint(
     }
     if (boardNewOf(text) && boardIdOf(text)) {
       const no = spec.lines.findIndex((line) => /^\s*(?:[-*]\s*)?보드 항목\s*:\s*새로\s*$/.test(line)) + 1
-      errors.push(draft(spec.name, no, "보드", `\`보드 항목: 새로\` 와 \`보드 항목 id:\` 를 함께 쓰지 않는다. 하나만 남긴다`))
+      lineFindings.push(draft(spec.name, no, "보드", `\`보드 항목: 새로\` 와 \`보드 항목 id:\` 를 함께 쓰지 않는다. 하나만 남긴다`))
     }
     try {
       autoStepNumberOf(text)
     } catch (e) {
-      errors.push(draft(spec.name, 1, "보드 자동 단계", (e as Error).message))
+      lineFindings.push(draft(spec.name, 1, "보드 자동 단계", (e as Error).message))
     }
     if (!launched.has(spec.key))
       errors.push(...selectionErrors(spec, repo.root), ...loopErrors(spec, repo.root, source), ...featureStageErrors(spec), ...boardErrors(spec, repo.root, source, worktree))
@@ -1622,11 +1624,11 @@ function lint(
         )
       }
       for (const c of coordinator) {
-        if (overlap(repo, glob, c)) errors.push(draft(spec.name, no, "코디네이터", `\`${glob}\` 가 코디네이터 소유 \`${c}\` 와 겹친다`))
+        if (overlap(repo, glob, c)) lineFindings.push(draft(spec.name, no, "코디네이터", `\`${glob}\` 가 코디네이터 소유 \`${c}\` 와 겹친다`))
       }
       for (const [g, owner] of owners) {
         if (owner !== spec.stem && owner !== removePrefix(spec.stem, "spec-") && overlap(repo, glob, g)) {
-          errors.push(draft(spec.name, no, "소유", `\`${glob}\` 는 ${owner} 소유 \`${g}\` 와 겹친다`))
+          lineFindings.push(draft(spec.name, no, "소유", `\`${glob}\` 는 ${owner} 소유 \`${g}\` 와 겹친다`))
         }
       }
     }
@@ -1636,7 +1638,6 @@ function lint(
     const attachName = removePrefix(spec.stem, "spec-")
     const attachDir = join(orchDir(repo.root), "specs", attachName)
     const movedTo = new Map((readMoves(repo.root)?.moves ?? []).map((move) => [move.from, move.to]))
-    const lineFindings = targets.has(spec.key) ? errors : warnings
     const visible = outsideFences(spec.lines)
     spec.lines.forEach((line, index) => {
       const no = index + 1

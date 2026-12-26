@@ -2993,6 +2993,39 @@ describe("틀린 지시서를 통과시키거나 맞는 지시서를 막지 않�
     assert.equal(lint([relaunch]).code, 1)
   })
 
+  test("이미 띄운 지시서의 보드 줄과 소유 경로 위반은 경고로 내고, 새 지시서의 같은 위반과 두 지시서의 겹침은 막는다", () => {
+    const over = overlay("- 코디네이터 소유: `docs/adr/`\n- 소유: `src/net/` spec-net\n")
+    const fresh = spec("spec-new", "담당: `src/ui/panel.ts`")
+    for (const [kind, head] of [
+      ["보드", "보드 항목: 새로\n보드 항목 id: item-a"],
+      ["보드 자동 단계", "자동 진행 단계: 2"],
+      ["코디네이터", "담당: `docs/adr/002.md`"],
+      ["소유", "담당: `src/net/client.ts`"],
+    ]) {
+      const old = spec("spec-old", head)
+      const found = (args: string[]) =>
+        withEnv(undefined, () => withFake(() => lintSpecs({ repo, overlay: over, recommend: fixedRecommend(null), specs: args, active: [old] }))).filter(
+          (one) => one.kind === kind && one.file === "spec-old.md",
+        )
+      const r = run(["--repo", repo, "--overlay", over, "--active", old, fresh])
+      assert.equal(r.code, 0, `${kind}\n${r.stdout}`)
+      assert.deepEqual(
+        found([fresh]).map((one) => one.blocking),
+        [false],
+        kind,
+      )
+      assert.deepEqual(
+        found([old]).map((one) => one.blocking),
+        [true],
+        `${kind}: 띄운 지시서를 다시 검사하면 막는다`,
+      )
+      assert.equal(lint([old], over).code, 1, kind)
+    }
+    const same = run(["--repo", repo, "--overlay", over, "--active", spec("spec-old", "담당: `src/ui/panel.ts`"), fresh])
+    assert.equal(same.code, 1, same.stdout)
+    assert.match(same.stdout, /: 겹침: `src\/ui\/panel\.ts`/)
+  })
+
   test("리뷰와 중간 과정 지시서는 브랜치 줄이 없어도 막지 않는다", () => {
     for (const head of ["리뷰 PR: #7", "중간 과정: PR #7"]) {
       const r = lint([write(join(specs, "spec-review.md"), `# 리뷰\n${head}\n${SELECTED}\n`)])
