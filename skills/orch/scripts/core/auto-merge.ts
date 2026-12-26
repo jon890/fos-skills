@@ -34,6 +34,7 @@
 //                      review_workflows 는 리뷰 체크 이름에서 그 체크를 쓰는 워크플로 파일 이름으로 가는 객체다. 판정에는 쓰지 않고
 //                      gate --wait 가 같은 PR 의 리뷰 워크플로 실행이 끝나기를 기다리는 데만 쓴다(queue/gate.ts 머리 주석의 「리뷰 워크플로 대기」)
 //   - migrationOf      모듈 폴더 아래 Flyway 버전 마이그레이션(`V<버전>__<설명>`). 버전은 `.` 과 `_` 로 나눈 숫자 목록이다.
+//                      number 로 정확히 적을 수 없는 큰 자리는 십진수 문자열로 둔다(versionPart). 어림하면 1 차이인 번호를 같다고 본다
 //                      반복 마이그레이션(`R__`)과 되돌리기(`U`)는 번호를 차지하지 않아 세지 않는다
 //   - judgeMigrations  base 가 막는 번호(blockedByBase)이거나 다른 열린 PR 이나 다른 브랜치의 예약(docs/features/merge/migration-reserve/flow.md)과 같은 번호는 clash 다.
 //                      base 가 막으면 그 이유 하나만 낸다. 같은 모듈에 base 최고보다 크고 이 PR 보다 낮은 번호를 더한 다른 열린 PR 과
@@ -297,10 +298,25 @@ export function judgeReview(input: { receipts: ReviewNote[]; passedChecks: strin
   return basis.length > 0 ? { ok: true, basis } : { ok: false, wait: REVIEW_WAIT, missing: true }
 }
 
-export type Migration = { module: string; version: number[]; label: string; path: string }
+// 버전의 한 자리. Number.MAX_SAFE_INTEGER 이하는 number, 더 크면 앞의 0 을 뗀 십진수 문자열이다. versionPart 로만 만든다
+export type VersionPart = number | string
+export type Migration = { module: string; version: VersionPart[]; label: string; path: string }
 export type MigrationDirs = Record<string, string | string[]>
 
 const VERSIONED = /^V(\d+(?:[._]\d+)*)__/
+
+// digits 는 숫자만 있는 문자열이다
+export function versionPart(digits: string): VersionPart {
+  const value = Number(digits)
+  return Number.isSafeInteger(value) ? value : String(BigInt(digits))
+}
+
+export function compareVersionPart(a: VersionPart, b: VersionPart): number {
+  if (typeof a === "number" && typeof b === "number") return a - b
+  const left = BigInt(a)
+  const right = BigInt(b)
+  return left < right ? -1 : left > right ? 1 : 0
+}
 
 // 폴더가 겹치면(db 와 db/api) 가장 깊은 폴더의 모듈로 본다
 export function migrationOf(path: string, dirs: MigrationDirs): Migration | null {
@@ -318,12 +334,12 @@ export function migrationOf(path: string, dirs: MigrationDirs): Migration | null
   if (module === null) return null
   const m = VERSIONED.exec(path.slice(path.lastIndexOf("/") + 1))
   if (!m) return null
-  return { module, version: m[1].split(/[._]/).map(Number), label: `V${m[1]}`, path }
+  return { module, version: m[1].split(/[._]/).map(versionPart), label: `V${m[1]}`, path }
 }
 
-export function compareVersion(a: number[], b: number[]): number {
+export function compareVersion(a: VersionPart[], b: VersionPart[]): number {
   for (let i = 0; i < Math.max(a.length, b.length); i++) {
-    const diff = (a[i] ?? 0) - (b[i] ?? 0)
+    const diff = compareVersionPart(a[i] ?? 0, b[i] ?? 0)
     if (diff !== 0) return diff
   }
   return 0
@@ -469,8 +485,8 @@ export function beforeCommand(modules: string[], before: Record<string, string> 
 export type QueueItem = { pr: number; readyAt: string; migrations: Migration[] }
 
 // 모듈마다 그 PR 의 가장 낮은 버전
-function lowestByModule(item: QueueItem): Map<string, number[]> {
-  const lowest = new Map<string, number[]>()
+function lowestByModule(item: QueueItem): Map<string, VersionPart[]> {
+  const lowest = new Map<string, VersionPart[]>()
   for (const m of item.migrations) {
     const current = lowest.get(m.module)
     if (!current || compareVersion(m.version, current) < 0) lowest.set(m.module, m.version)
@@ -491,7 +507,7 @@ export function queueOrder(queued: QueueItem[], outOfOrder = false): { order: nu
     return Number.isNaN(t) ? Infinity : t
   }
   const byPr = new Map(items.map((item) => [item.pr, lowestByModule(item)]))
-  const lowest = (pr: number): Map<string, number[]> => byPr.get(pr) ?? new Map()
+  const lowest = (pr: number): Map<string, VersionPart[]> => byPr.get(pr) ?? new Map()
   const order = [...items]
     .sort((a, b) => {
       const ta = time(a.readyAt)
@@ -510,7 +526,7 @@ export function queueOrder(queued: QueueItem[], outOfOrder = false): { order: nu
     })
   }
 
-  const last = new Map<string, number[]>()
+  const last = new Map<string, VersionPart[]>()
   let kept = 0
   for (; kept < order.length; kept++) {
     const versions = [...lowest(order[kept])]

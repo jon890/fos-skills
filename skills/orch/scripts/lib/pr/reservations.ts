@@ -4,8 +4,8 @@
 // 파일: 예약 종류(ReservationStore)마다 하나다. 마이그레이션은 <orch 루트>/state/migration-reservations.json,
 //   ADR 은 같은 폴더의 adr-reservations.json 이다. ADR 예약을 따로 두는 것은 자동 머지가 ADR 번호를 마이그레이션 번호로 세지 않게 하려는 것이다.
 //   칸의 뜻과 어느 값이 한 항목에만 있는지는 migration-reservations.schema.ts 와 adr-reservations.schema.ts 가 정의한다. 같은 예약인지는 name 으로 가린다.
-//   again 이고 그 브랜치와 모듈의 예약이 하나면 설명이 달라도 그 예약을 다시 정한다. 여럿이면 옛 번호(againLabel)로 고른 것만 다시 정하고,
-//   번호가 없으면 ReserveRejected 로 후보를 보인다.
+//   again 이고 그 브랜치와 모듈의 예약이 하나면 설명이 달라도 그 예약을 다시 정한다. 여럿이면 옛 번호, 경로, 설명(againLabel)으로 고른 것만
+//   다시 정하고, 하나로 고르지 못하면 ReserveRejected 로 후보와 예약마다의 명령을 보인다.
 //   쓰는 쪽은 잠금 안에서 옆 파일(<파일>.<pid>.tmp)에 쓰고 rename 한다. 읽는 쪽은 잠금 없이 읽어도 반쯤 쓴 파일을 보지 않는다.
 //   쓰기나 rename 이 실패하면 옆 파일을 지우고(실패는 무시) 그 오류를 다시 던진다.
 //   최상위가 틀리면(JSON 이 아님, reservations 목록이 없음) Error 다. 부르는 쪽은 읽지 못한 것으로 다룬다.
@@ -31,10 +31,11 @@
 //   - nextVersion  그 모듈의 version[0] 최대를 올린 [n] 과 V<n>. 없으면 [1], V1.
 //                  최대가 14자리 UTC 시각(YYYYMMDDHHMMSS)이면 1초 뒤다. 초, 분, 시, 날, 달을 넘긴다.
 //                  초가 이미 60 이상이어도 넘긴 뒤의 시각을 낸다. 그 밖에는 1 을 더한다.
+//                  자릿수가 많은 번호도 어림하지 않는다(core/auto-merge.ts 의 versionPart). 17자리 시각도 1 만 더한다
 //                  V1_2 처럼 자리가 여럿이어도 새 번호는 첫 자리만 보고 V2 다. Flyway 는 V2 를 V1_2 보다 뒤로 정렬한다
 //   - choose       같은 (branch, module, name) 예약이 있고 again 이 아니면 그 예약을 다시 쓴다(reused).
 //                  again 이고 설명이 다르면, 다시 정할 예약(ownReservation)의 번호가 아직 유효할 때만 번호를 유지하고 설명과 경로만 바꾼다.
-//                  그 번호가 무효면 새로 정한다. 예약이 여럿인데 againLabel 이 없으면 ReserveRejected 다(새 번호를 잡지 않는다).
+//                  그 번호가 무효면 새로 정한다. 예약이 여럿인데 againLabel 로 하나를 고르지 못하면 ReserveRejected 다(새 번호를 잡지 않는다).
 //                  설명이 같은 예약의 번호가 base 최고 이하가 됐거나 다른 브랜치의 열린 PR 이나 다른 예약과 같은 번호면 새로 정한다(renewed).
 //                  outOfOrder(migrations.out_of_order)면 base 최고보다 낮은 것은 무효가 아니고 base 에 같은 번호가 있을 때만 무효다.
 //                  예약의 경로가 이번에 받은 폴더와 종류로 만든 경로와 다르면(SQL 로 받고 Java 로 다시 부름) 새로 정한다(renewed).
@@ -45,10 +46,12 @@
 //   - prune        gone 이 true 인 항목만 지운다. null(판정 못 함)과 false 는 남긴다. 지우면 그 번호가 다시 나가기 때문이다
 
 import { isObject } from "../../core/json.ts"
-import { blockedByBase, compareVersion, sameVersion } from "./auto-merge.ts"
-import type { Migration } from "./auto-merge.ts"
+import { blockedByBase, compareVersion, compareVersionPart, sameVersion, versionPart } from "./auto-merge.ts"
+import type { Migration, VersionPart } from "./auto-merge.ts"
 import { adrDateName, adrDirs, adrFileNumber } from "../../core/reservations.ts"
+import { orchWord } from "../commands.ts"
 import { savedText, saveText } from "../fs.ts"
+import { shQuote } from "../py.ts"
 import { stateFile, type StateFile } from "../state-layout.ts"
 import { parseReservations, type Reservation, type Reservations } from "./migration-reservations.schema.ts"
 
@@ -177,7 +180,7 @@ export function adrOf(path: string, dirs: Record<string, string>): Migration | n
   for (const [module, dir] of Object.entries(dirs)) {
     if (parent !== dir) continue
     const number = adrFileNumber(path)
-    return number ? { module, version: [Number(number.digits)], label: `${number.prefix || "ADR-"}${number.digits}`, path } : null
+    return number ? { module, version: [versionPart(number.digits)], label: `${number.prefix || "ADR-"}${number.digits}`, path } : null
   }
   return null
 }
@@ -191,7 +194,8 @@ function adrFormat(module: string, taken: Migration[], base: Migration | null, m
     const number = adrFileNumber(m.path)
     if (!number) continue
     widths.set(number.prefix, Math.max(widths.get(number.prefix) ?? 0, number.digits.length))
-    if (!highest || m.version[0] > highest.version[0] || (m.version[0] === highest.version[0] && m.path < highest.path)) highest = m
+    const diff = highest ? compareVersionPart(m.version[0], highest.version[0]) : 1
+    if (!highest || diff > 0 || (diff === 0 && m.path < highest.path)) highest = m
   }
   const source = base ?? highest
   // 비어 있던 폴더에서도 접두사가 붙은 옛 예약을 다시 잡을 때는 그 형식을 이어 쓴다
@@ -258,32 +262,75 @@ function bumpTimestamp(n: number): number {
   return year * 10_000_000_000 + month * 100_000_000 + day * 1_000_000 + hour * 10_000 + minute * 100 + second
 }
 
-export function nextVersion(module: string, taken: Migration[]): { version: number[]; label: string } {
-  let max = 0
-  for (const m of taken) if (m.module === module && m.version[0] > max) max = m.version[0]
-  const next = isTimestampVersion(max) ? bumpTimestamp(max) : max + 1
+export function nextVersion(module: string, taken: Migration[]): { version: VersionPart[]; label: string } {
+  let max: VersionPart = 0
+  for (const m of taken) if (m.module === module && compareVersionPart(m.version[0], max) > 0) max = m.version[0]
+  const next = typeof max === "number" && isTimestampVersion(max) ? bumpTimestamp(max) : versionPart(String(BigInt(max) + 1n))
   return { version: [next], label: `V${next}` }
 }
 
-// 다시 정할 예약. again 에 옛 번호(label)를 주면 그 브랜치와 모듈에서 그 번호의 예약이다. 없거나 둘 이상이면 ReserveRejected 다.
-// 번호가 없으면 설명이 같은 항목이다. again 이고 설명이 다르면, 그 브랜치와 모듈의 예약이 하나일 때만 그 항목이다.
-// 여럿이면 어느 파일을 바꿀지 정하지 않고 ReserveRejected 로 후보 번호를 보인다. 새 번호를 잡으면 쓰지 않는 예약이 남기 때문이다.
+// 다시 정할 예약. again 에 값(label)을 주면 그 브랜치와 모듈에서 옛 번호, 경로, 설명 순서로 맞는 예약이다. 없거나 둘 이상이면 ReserveRejected 다.
+// 날짜 꼴 ADR 은 같은 날의 예약이 번호까지 같아 경로나 설명으로 고른다.
+// 값이 없으면 설명이 같은 항목이다. again 이고 설명이 다르면, 그 브랜치와 모듈의 예약이 하나일 때만 그 항목이다.
+// 여럿이면 어느 파일을 바꿀지 정하지 않고 ReserveRejected 로 후보와 그대로 쓸 명령을 보인다. 새 번호를 잡으면 쓰지 않는 예약이 남기 때문이다.
 export function ownReservation(reservations: Reservation[], branch: string, module: string, name: string, again: boolean, label?: string): Reservation | null {
   const slot = reservations.filter((r) => r.branch === branch && r.module === module)
-  if (again && label !== undefined) {
-    const picked = slot.filter((r) => sameLabel(r.label, label))
-    if (picked.length !== 1) {
-      const why = picked.length === 0 ? `이 브랜치의 ${module} 예약에 ${label} 이 없다` : `${label} 예약이 여럿이다`
-      throw new ReserveRejected(`${why}. ${candidates(slot)}`)
-    }
-    const other = slot.find((r) => r !== picked[0] && r.name === name)
-    if (other) throw new ReserveRejected(`설명 ${name} 은 이미 ${other.label} 예약이 쓴다. 그 번호를 --again 에 준다`)
-    return picked[0]
-  }
   const exact = slot.find((r) => r.name === name) ?? null
+  if (again && label !== undefined) {
+    const picked = pickedBy(slot, label)
+    if (picked.length === 1 && (exact === null || exact === picked[0])) return picked[0]
+    const why = picked.length === 1 ? "" : `${picked.length === 0 ? `이 브랜치의 ${module} 예약에 ${label} 이 없다` : `${label} 예약이 여럿이다`}. ${candidates(slot)}`
+    // 새 설명을 이미 쓰는 예약이 있으면 다른 예약을 고르는 명령은 모두 거절된다
+    if (exact) {
+      throw new ReserveRejected(
+        `${why && `${why}. `}설명 ${name} 은 이미 ${exact.label} 예약이 쓴다. 다른 예약을 바꾸려면 --name 을 다르게 주고, 이 예약을 다시 정하려면 아래 명령을 쓴다.${againCommands([exact], name)}`,
+      )
+    }
+    throw new ReserveRejected(`${why}${chooseOne(picked.length === 0 ? slot : picked, name)}`)
+  }
   if (exact || !again || slot.length === 0) return exact
   if (slot.length === 1) return slot[0]
-  throw new ReserveRejected(`이 브랜치의 ${module} 예약이 여럿이라 어느 것을 바꿀지 정하지 못했다. --again <옛 번호> 로 고른다. ${candidates(slot)}`)
+  throw new ReserveRejected(`이 브랜치의 ${module} 예약이 여럿이라 어느 것을 바꿀지 정하지 못했다. --again <옛 번호> 로 고른다. ${candidates(slot)}${chooseOne(slot, name)}`)
+}
+
+// --again 에 준 값에 맞는 예약. 번호로 맞는 것이 있으면 경로와 설명은 보지 않는다
+function pickedBy(slot: Reservation[], given: string): Reservation[] {
+  const text = given.trim()
+  for (const same of [(r: Reservation) => sameLabel(r.label, text), (r: Reservation) => r.path === text, (r: Reservation) => sameName(r, text)]) {
+    const found = slot.filter(same)
+    if (found.length > 0) return found
+  }
+  return []
+}
+
+function kindOfPath(path: string): ReserveKind {
+  if (path.endsWith(".md")) return "adr"
+  return path.endsWith(".java") ? "java" : "sql"
+}
+
+// 처음 예약할 때 준 설명 그대로도, 파일 이름 조각으로도 고를 수 있다
+function sameName(reservation: Reservation, given: string): boolean {
+  try {
+    return reservation.name === migrationName(given, kindOfPath(reservation.path))
+  } catch {
+    return false
+  }
+}
+
+function chooseOne(reservations: Reservation[], name: string): string {
+  if (reservations.length === 0) return ""
+  return `. 옛 설명이나 경로로도 고를 수 있다. 바꿀 예약의 명령을 쓴다. --rename, --date, --base 를 줬으면 함께 붙인다.${againCommands(reservations, name)}`
+}
+
+// 예약마다 그것 하나만 다시 정하는 명령. 번호와 달리 경로는 예약마다 다르다
+function againCommands(reservations: Reservation[], name: string): string {
+  return reservations
+    .map((r) => {
+      const kind = kindOfPath(r.path)
+      const args = ["--module", r.module, ...(kind === "sql" ? [] : ["--kind", kind]), ...(kind === "java" ? ["--dir", reservationDir(r.path)] : [])]
+      return `\n  ${orchWord()} queue reserve ${[...args, "--name", name, "--branch", r.branch, "--again", r.path].map(shQuote).join(" ")}`
+    })
+    .join("")
 }
 
 // V13 과 13, ADR-084 와 084 를 같은 번호로 본다
@@ -325,17 +372,20 @@ export function localDateDigits(at: string): string {
   return `${date.getFullYear()}${month}${day}`
 }
 
+type VersionedPath = { version: VersionPart; path: string }
+
 // 번호가 더 크거나, 같으면 경로가 앞서는 쪽을 남긴다. 다른 모듈은 그대로 둔다.
-function higherPath(best: { version: number; path: string } | null, module: string, mod: string, version: number, path: string): { version: number; path: string } | null {
-  if (mod !== module || !Number.isFinite(version)) return best
-  if (!best || version > best.version || (version === best.version && path < best.path)) return { version, path }
+function higherPath(best: VersionedPath | null, module: string, mod: string, version: VersionPart, path: string): VersionedPath | null {
+  if (mod !== module) return best
+  const diff = best ? compareVersionPart(version, best.version) : 1
+  if (!best || diff > 0 || (diff === 0 && path < best.path)) return { version, path }
   return best
 }
 
 // base 가 있으면 그 파일만 본다. 없으면 가장 높은 열린 PR 이나 예약의 경로를 본다.
 function dateFolder(module: string, base: Migration | null, open: { migrations: Migration[] }[], reservations: Reservation[]): boolean {
   if (base) return adrDateName(base.path) !== null
-  let best: { version: number; path: string } | null = null
+  let best: VersionedPath | null = null
   for (const row of open) for (const found of row.migrations) best = higherPath(best, module, found.module, found.version[0], found.path)
   for (const reservation of reservations) best = higherPath(best, module, reservation.module, reservation.version[0], reservation.path)
   return best !== null && adrDateName(best.path) !== null
@@ -391,7 +441,7 @@ export function choose(input: {
   name: string
   branch: string
   again: boolean
-  // --again 에 준 옛 번호. 같은 브랜치와 모듈의 예약 가운데 그 번호의 것만 다시 정한다
+  // --again 에 준 옛 번호, 경로, 설명. 같은 브랜치와 모듈의 예약 가운데 그것만 다시 정한다
   againLabel?: string
   dir: string
   // 기본 sql. java 면 name 을 대소문자 그대로 쓰고 .java 경로를, adr 이면 폴더의 ADR 형식에 맞춘 경로를 낸다
