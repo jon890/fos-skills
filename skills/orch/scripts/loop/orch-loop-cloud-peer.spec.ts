@@ -13,6 +13,7 @@ import { queuedNotices } from "../../tests/fixtures/queued-notices.ts"
 import { cloudRow } from "../../tests/helpers/cloud-world.ts"
 import { conflictGit } from "../../tests/helpers/conflict-git.ts"
 import { memoryLock } from "../../tests/helpers/heavy-slot-world.ts"
+import { QUIET_DISK } from "../../tests/helpers/loop-inproc.ts"
 import { memoryLoopRepo, must, tickCall } from "../../tests/helpers/loop-tick.ts"
 import { noticeHead } from "../../tests/helpers/notice-head.ts"
 import type { CloudRecord } from "../lib/cloud/records.ts"
@@ -56,6 +57,7 @@ beforeEach(() => {
     ORCH_PLUGIN_UPDATE_STATE_DIR: join(tmp, "plugin-update-state"),
   }
   for (const key of ["ORCH_DIR", "ORCA_TERMINAL_HANDLE", "NODE_OPTIONS", "GH_HOST"]) delete env[key]
+  write(env.ORCH_MACHINE_CONFIG!, QUIET_DISK)
   repo = join(tmp, "repo")
   orders = []
   notices = []

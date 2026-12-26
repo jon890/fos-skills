@@ -3,7 +3,8 @@
 // 공유 준비와 도우미는 tests/helpers/loop-harness.ts 에 있다. '여러 Run' 의 --stop 두 테스트는 --start 가 띄우는 루프를 가짜 프로세스 표(loop-host.ts)로 받는다.
 
 import assert from "node:assert/strict"
-import { chmodSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs"
+import fs, { chmodSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs"
+import { syncBuiltinESMExports } from "node:module"
 import { join } from "node:path"
 import { describe, test } from "node:test"
 import { DECISION_ACK } from "../core/decisions.ts"
@@ -58,6 +59,24 @@ test("질문·멈춤·끊김 확인과 정리는 한 틱의 worker 목록을 함
   assert.equal(calls.filter((args) => args.includes("worker-list")).length, 1)
   assert.deepEqual(JSON.parse(readFileSync(join(tmp, "sweep-workers.json"), "utf8")).r, [{ dispatchId: "done", dispatchStatus: "completed", taskId: "t" }])
   assert.equal(existsSync(readFileSync(join(tmp, "sweep-cache.txt"), "utf8")), false, "틱이 끝나면 임시 목록을 치운다")
+})
+
+// 도우미의 기본 머신 설정(loop-inproc.ts 의 QUIET_DISK)이 빠지면 여유가 적은 컴퓨터에서만 다른 테스트가 실패한다. 어디서 돌려도 여기서 드러나게 한다
+test("디스크 여유가 1GB 여도 테스트의 틱은 DISK-LOW 를 보내지 않고, 알림 기준을 준 틱만 보낸다", async (t) => {
+  const real = fs.statfsSync(tmp)
+  t.mock.method(fs, "statfsSync", () => ({ ...real, bsize: 4096, bavail: 1024 ** 3 / 4096 }))
+  syncBuiltinESMExports()
+  t.after(() => {
+    t.mock.restoreAll()
+    syncBuiltinESMExports()
+  })
+  const diskLow = () => sentEvents().filter((event) => event.kind === "DISK-LOW").length
+  await once()
+  assert.equal(diskLow(), 0)
+  const machine = join(tmp, "machine-config.json")
+  writeFileSync(machine, JSON.stringify({ machine: { disk_free_gb: 50 } }))
+  await once({ ORCH_MACHINE_CONFIG: machine })
+  assert.equal(diskLow(), 1)
 })
 
 test("이어 띄우던 실행이 전하지 못하고 남긴 지시를 루프 한 바퀴가 메인에 알린다", async () => {
