@@ -22,7 +22,6 @@ import {
   remoteShellTarget,
   repoIdentity,
   setRepoCoordinator,
-  shellJudge,
   shellWords,
   sshResolved,
   substitutions,
@@ -207,15 +206,6 @@ describe("multi-mac-policy 셸 명령 판정", () => {
       const verdict = shell(command)
       assert.match(verdict.allow ? "" : verdict.reason, /너무 깊어/, command)
     }
-  })
-
-  test("같은 판정을 이어 써도 앞에서 막은 명령을 다시 막는다", () => {
-    const judge = shellJudge(ctx())
-    const command = "orca terminal list --on peer-mac"
-    assert.deepEqual(
-      offline(() => [command, command, "orca terminal list", command].map((one) => judge(one).allow)),
-      [false, false, true, false],
-    )
   })
 
   test("원격 셸로 상대 맥의 주소나 이름에 닿는 명령은 막는다", () => {

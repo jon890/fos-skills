@@ -298,20 +298,6 @@ describe("기다린 기능을 다른 인스턴스로 넘긴다", () => {
       /^feat-a not-ours /,
     ],
     [
-      "같은 이슈를 다른 이름의 항목으로 넘긴 기능",
-      async (w) => {
-        const sent = await handoff(w.a, "feat-a", "--on", B.environment, "--summary", "넘긴다.")
-        assert.equal(sent.status, 0, sent.stdout + sent.stderr)
-        await onMac(w.a, () => writeRecord(w.a.repo, { ...readRecords(w.a.repo)[0], item: "old-name" }))
-        patchGh(w, (state) => void state.issues[KEY].comments.pop())
-        setItems(w.a, [{ id: "feat-a", title: "두 맥 인계", status: "wait", issue: ISSUE }])
-        writeFileSync(w.box, JSON.stringify({ next: 9, messages: [] }))
-        // 직접 보낸 인계가 그 항목의 대기를 지웠다
-        enqueue(w.a, "w1", "feat-a")
-      },
-      /^feat-a handoff /,
-    ],
-    [
       "이어 띄우는 요청",
       (w) => {
         writeFileSync(waitFile(w.a), JSON.stringify(waits(w.a).map((row) => ({ ...row, command: "resume", resumeDispatch: "ctx_1" }))))

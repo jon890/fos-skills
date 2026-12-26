@@ -82,12 +82,12 @@ describe("회신이 없는 인계와 넘긴 수", () => {
     assert.deepEqual([json.instances[0].id, json.instances[0].open, json.instances[0].max], [B.id, 1, 2])
   })
 
-  test("다시 보낼 때 GitHub 조회가 실패하면 틱을 멈추지 않고 다시 보내지 못했다고 알린다", async () => {
+  test("다시 보낼 때 GitHub 로그인 계정을 읽지 못하면 틱을 멈추지 않고 다시 보내지 못했다고 알린다", async () => {
     const w = world()
     enqueue(w.a, "w1", "feat-a")
     await tick(w.a, 10)
     const sentAt = (Date.parse(readRecords(w.a.repo)[0].recordedAt!) - T0) / MIN
-    patchGh(w, (state) => void Object.assign(state, { fail: ["/comments"] }))
+    patchGh(w, (state) => void Object.assign(state, { fail: ["api user"] }))
     const done = await tick(w.a, sentAt + 30)
     assert.deepEqual(kinds(done), ["DISTRIBUTE-RESENT"])
     assert.match(done.notices[0].text, /^feat-a ho-\S+ 다시 보내지 못했다: gh api /)
