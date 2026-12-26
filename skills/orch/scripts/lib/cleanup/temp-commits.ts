@@ -1,5 +1,5 @@
-// 임시 워크트리의 커밋이 지금 원격에 있는지 본다. 설계: docs/features/orch/orphan-cleanup/design.md 의 「원격에 없는 커밋」 1번과 2번.
-// 부르는 쪽은 fetchRemoteHeads 를 한 번 부르고, 성공했을 때만 커밋마다 commitOnRemote 를 부른다.
+// 임시 워크트리의 커밋이 지금 원격에 있는지, 없으면 다시 만들 수 있는 병합인지 본다. 설계: docs/features/orch/orphan-cleanup/design.md 의 「원격에 없는 커밋」.
+// 부르는 쪽은 fetchRemoteHeads 를 한 번 부르고, 성공했을 때만 커밋 하나를 볼 commitOnRemote 나 워크트리를 볼 localCommits 를 부른다.
 //
 // 원격 추적 브랜치(refs/remotes/)를 근거로 쓰지 않는다. 원격에서 사라진 옛 브랜치가 남아 있을 수 있다.
 // 전용 자리에만 받고 refs/remotes/ 와 로컬 태그는 바꾸지 않는다. `--prune` 으로 받으면 옛 추적 브랜치만 가리키던 커밋을 잃기 때문이다.
@@ -75,6 +75,10 @@ export function commitOnRemote(repo: string, sha: string): RemoteCheck {
   const heads = git(repo, ["for-each-ref", "--contains", sha, "--format=%(refname)", REMOTE_HEADS])
   if (heads.code !== 0) return unsure(`받은 브랜치의 이력을 읽지 못했다: ${gitError(heads)}`)
   if (heads.stdout.trim()) return { on: true }
+  return inAnyPull(repo, sha)
+}
+
+function inAnyPull(repo: string, sha: string): RemoteCheck {
   const pulls = pullsWith(repo, sha)
   if ("why" in pulls) return unsure(`커밋이 든 PR 을 조회하지 못했다: ${pulls.why}`)
   let missed: RemoteCheck = { on: false }
@@ -84,4 +88,123 @@ export function commitOnRemote(repo: string, sha: string): RemoteCheck {
     if (seen.on === null) missed = seen
   }
   return missed
+}
+
+// 남은 커밋으로 적는 수. 하나만 있어도 지우지 않으므로 더 찾느라 커밋마다 GitHub 에 묻지 않는다
+export const LEFT_MAX = 10
+
+// 워크트리를 지우면 되찾을 수 없는 커밋. HEAD 와 HEAD 가 거쳐 간 커밋(reflog)에서 찾는다
+//   left   확인된 커밋. 최근 것부터이고 LEFT_MAX 개까지다
+//   more   더 있을 수 있다
+//   unsure 확인하지 못한 이유. left 가 있어도 있을 수 있다
+//   stuck  reflog 가 비어 거쳐 간 커밋을 알 길이 없다. 기다려도 풀리지 않는다
+//   last   reflog 의 마지막 줄. 읽지 못했으면 빈 글이다. 다른 커밋으로 옮겼다 돌아온 것을 알아보는 데 쓴다
+export type LocalCommits = { left: string[]; more: boolean; unsure: string | null; stuck: boolean; last: string }
+
+// HEAD 가 거쳐 간 커밋. 겹치는 것은 뺀다
+function visited(path: string): Omit<LocalCommits, "left" | "more"> & { shas: string[] } {
+  const head = git(path, ["rev-parse", "--verify", "HEAD^{commit}"])
+  const log = git(path, ["reflog", "show", "--format=%H %gd", "--date=unix", "HEAD"])
+  const now = head.code === 0 ? head.stdout.trim() : ""
+  const rows = log.code === 0 ? log.stdout.split("\n").filter(Boolean) : []
+  const shas = rows.map((row) => row.split(" ")[0])
+  const all = [...new Set([now, ...shas].filter(Boolean))]
+  const last = rows[0] ?? ""
+  if (!now) return { shas: all, last, stuck: false, unsure: `HEAD 를 읽지 못했다: ${gitError(head)}` }
+  if (log.code !== 0) return { shas: all, last, stuck: false, unsure: `HEAD 를 옮긴 기록(reflog)을 읽지 못했다: ${gitError(log)}` }
+  // 마지막 줄이 지금 HEAD 가 아니면 옮긴 기록이 빠져 있다
+  if (shas[0] !== now) return { shas: all, last, stuck: true, unsure: "HEAD 를 옮긴 기록(reflog)이 비었거나 빠져 거쳐 간 커밋을 모른다" }
+  return { shas: all, last, stuck: false, unsure: null }
+}
+
+// 두 부모를 다시 합쳐 병합 커밋과 같은지. 다르면 손으로 고친 내용이 들어 있다
+function sameMerge(repo: string, sha: string, [ours, theirs]: string[]): { same: boolean } | { why: string } {
+  const tree = git(repo, ["rev-parse", `${sha}^{tree}`])
+  if (tree.code !== 0) return { why: `병합 커밋 ${sha.slice(0, 8)} 를 읽지 못했다: ${gitError(tree)}` }
+  const again = git(repo, ["merge-tree", "--write-tree", "--name-only", "--no-messages", ours, theirs])
+  const made = again.stdout.split("\n")[0]
+  if ((again.code !== 0 && again.code !== 1) || !/^[0-9a-f]{40,64}$/.test(made)) return { why: `병합 커밋 ${sha.slice(0, 8)} 를 다시 합쳐 보지 못했다: ${gitError(again)}` }
+  return { same: again.code === 0 && made === tree.stdout.trim() }
+}
+
+// checkedOut 은 낡지 않은 생성 기록에 만들 때 원격에 있었다고 적힌, 처음 꺼낸 커밋이다. 그 커밋과 조상은 지금 원격에 없어도 버린다.
+// 다만 그것을 부모로 삼은 병합에서는 원격에 있는 부모로 치지 않는다. 부모가 사라지면 그 병합을 다시 만들 수 없다
+export function localCommits(repo: string, path: string, checkedOut: string | null): LocalCommits {
+  const { shas, ...seen } = visited(path)
+  const done = (left: string[], more: boolean, unsure: string | null): LocalCommits => ({ ...seen, left, more, unsure: unsure ?? seen.unsure, stuck: seen.stuck && unsure === null })
+  if (!shas.length) return done([], false, null)
+  const listed = git(repo, ["rev-list", "--topo-order", "--reverse", "--parents", ...shas, "--not", `--glob=${REMOTE_HEADS}*`])
+  if (listed.code !== 0) return done([], false, `거쳐 간 커밋의 이력을 읽지 못했다: ${gitError(listed)}`)
+
+  // 받은 브랜치에 없는 커밋과 그 부모. 부모가 먼저 온다
+  const parents = new Map(
+    listed.stdout
+      .split("\n")
+      .filter(Boolean)
+      .map((row) => row.split(" "))
+      .map(([sha, ...up]) => [sha, up] as const),
+  )
+  const withAncestors = (into: Set<string>, from: string) => {
+    for (const queue = [from]; queue.length;) {
+      const sha = queue.pop()!
+      if (into.has(sha) || !parents.has(sha)) continue
+      into.add(sha)
+      queue.push(...parents.get(sha)!)
+    }
+  }
+  const dropped = new Set<string>()
+  if (checkedOut) withAncestors(dropped, checkedOut)
+  const inPull = new Set<string>()
+  const missed = new Map<string, string>()
+  const absent = new Set<string>()
+  const ask = (sha: string) => {
+    if (inPull.has(sha) || absent.has(sha) || missed.has(sha)) return
+    const found = inAnyPull(repo, sha)
+    if (found.on) withAncestors(inPull, sha)
+    else if (found.on === null) missed.set(sha, found.why)
+    else absent.add(sha)
+  }
+
+  // 최근 것부터 물으면 PR 하나를 통째로 꺼낸 워크트리는 한 번만 묻는다. 부모가 둘이 아닌 것은 PR 에 없으면 바로 남은 커밋이다
+  const left: string[] = []
+  let more = false
+  for (const sha of [...parents.keys()].reverse()) {
+    if (dropped.has(sha) || inPull.has(sha)) continue
+    if (left.length === LEFT_MAX) {
+      more = true
+      break
+    }
+    ask(sha)
+    if (absent.has(sha) && parents.get(sha)!.length !== 2) left.push(sha)
+  }
+  if (more) return done(left, true, null)
+
+  const again = new Set<string>()
+  const merges: string[] = []
+  let unsure: string | null = null
+  for (const [sha, up] of parents) {
+    if (dropped.has(sha) || inPull.has(sha) || left.includes(sha)) continue
+    if (up.length !== 2) {
+      unsure ??= missed.get(sha) ?? null
+      continue
+    }
+    for (const parent of up) if (dropped.has(parent)) ask(parent)
+    const good = (parent: string) => !parents.has(parent) || inPull.has(parent) || again.has(parent)
+    const bad = up.filter((parent) => !good(parent))
+    if (!bad.length) {
+      const result = sameMerge(repo, sha, up)
+      if ("why" in result) missed.set(sha, result.why)
+      else if (result.same) {
+        again.add(sha)
+        continue
+      }
+      // 부모를 확인하지 못했을 뿐이면 남은 커밋으로 단정하지 않는다
+    } else if (bad.every((parent) => missed.has(parent))) missed.set(sha, missed.get(bad[0])!)
+    const why = missed.get(sha)
+    if (why === undefined) merges.push(sha)
+    else unsure ??= why
+  }
+  const order = [...parents.keys()].reverse()
+  const all = order.filter((sha) => left.includes(sha) || merges.includes(sha))
+  return done(all.slice(0, LEFT_MAX), all.length > LEFT_MAX, unsure)
 }
