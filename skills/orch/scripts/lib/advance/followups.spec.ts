@@ -74,6 +74,29 @@ test("목록 파일이 없으면 배포도 알림도 보지 않는다", (t) => {
   assert.equal(existsSync(String(followupsFile(dir))), false)
 })
 
+for (const [name, suffix] of [
+  ["목록이 깨졌으면", ""],
+  ["다른 명령이 깨진 목록을 옮겨 두었으면", ".broken-2026-12-20T00-00-00-000Z"],
+])
+  test(`${name} 할 일이 없다고 보지 않고 틱마다 던지며, 되살리면 알린다`, (t) => {
+    const dir = repo(t)
+    add(dir, 787, "success")
+    const file = String(followupsFile(dir))
+    const saved = readFileSync(file, "utf8")
+    rmSync(file)
+    writeFileSync(`${file}${suffix}`, "{")
+    const sent: Sent[] = []
+    const tick = () => followupTick(dir, { deploy: { workflow: "deploy.yml", branch: "main" }, run: "run_1", notify: notifier(sent), now: () => AT, deployed: () => true })
+    for (let n = 0; n < 2; n++) {
+      assert.throws(tick, /후속 검증 파일.*followups\.json/)
+      assert.equal(readFileSync(`${file}${suffix}`, "utf8"), "{", "기록을 옮기거나 고치지 않는다")
+    }
+    assert.equal(sent.length, 0)
+    rmSync(`${file}${suffix}`)
+    writeFileSync(file, saved)
+    assert.deepEqual(tick().notified, [787])
+  })
+
 test("배포를 확인한 항목을 한 번 묶어 알리고 다음 틱에는 되풀이하지 않는다", (t) => {
   const dir = repo(t)
   add(dir, 787, "success")

@@ -61,7 +61,8 @@
 //
 // 기능 PR 도 PR 본문의 완료 근거 글을 읽어 마무리를 막거나 배포 뒤 할 일을 만들지 않는다(사용자 결정 2026-11-24).
 //     배포 뒤 할 일 목록(lib/advance/followups.ts)에 그 PR 의 끝나지 않은 항목이 이미 있으면 단계 6 의 판정 뒤 지시서, 업무 완료(after-deploy),
-//     보드를 남기고 FINISH-DONE 이다(배포가 실패했거나 from-workers 정리가 남았으면 FINISH-FAIL). 목록을 읽지 못하면 FINISH-FAIL 이다.
+//     보드를 남기고 FINISH-DONE 이다(배포가 실패했거나 from-workers 정리가 남았으면 FINISH-FAIL). 목록이 깨졌거나 다른 명령이 옮겨 둔 깨진 목록이 남아 있으면
+//     할 일이 없다고 보지 않고 같은 것들을 남긴 채 FINISH-FAIL 이다. 목록을 되살리거나 치우고 다시 실행하면 이어 간다.
 //     `orch followup done <PR>` 이 항목을 끝내고 이 마무리를 다시 띄우면 나머지를 이어 간다
 //
 // 마무리 표시: 시작할 때 lib/queue/finish-marks.ts 로 그 PR 에 마무리가 돈 것을 남긴다. cleanup-sweep 이 머지된 워크트리를 치울 때
@@ -210,7 +211,7 @@ import { pollSeconds } from "../lib/github/gh-budget.ts"
 import { featureBranch } from "../lib/pr/feature-evidence.ts"
 import { pathOf, requireMigrated } from "../lib/paths.ts"
 import { restReleasing } from "../lib/state-layout.ts"
-import { loadFollowups } from "../lib/advance/followups.ts"
+import { peekFollowups } from "../lib/advance/followups.ts"
 import { baseRefspec, retryRefLock } from "../lib/pr/merge-readiness.ts"
 import { cleanupPrHandoff } from "../lib/pr/pr-handoff.ts"
 import { run, runAsync, scriptCommand, withRun } from "../lib/proc.ts"
@@ -1152,7 +1153,7 @@ async function finish(args: Args, repo: string): Promise<number> {
     const recorded = managed ? requestOfPr(root, url!) : null
     const recordedPrs = recorded ? completionEvidence(recorded, evidenceScope) : []
     const linkedPrs = new Set([args.pr, ...recordedPrs.map((pr) => pr.url.split("/").at(-1))])
-    pendingFollowup = loadFollowups(repo).find((item) => linkedPrs.has(String(item.pr)) && item.done_at === null)
+    pendingFollowup = peekFollowups(repo).find((item) => linkedPrs.has(String(item.pr)) && item.done_at === null)
   } catch (e) {
     return fail(`배포 뒤 할 일 목록을 읽지 못했다: ${oneLine((e as Error).message)}`)
   }

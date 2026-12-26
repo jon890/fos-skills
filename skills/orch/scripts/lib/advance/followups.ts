@@ -4,7 +4,9 @@
 //     마무리 여럿과 루프, 코디네이터 명령이 함께 쓰므로 쓰기는 옆 잠금(followups.json.lock, lib/owner-lock.ts) 안에서 읽고 고쳐 rename 한다.
 //     잠금은 쥔 프로세스가 살아 있으면 넘겨받지 않는다. 보드 명령(60초까지)이 잠금 안에서 돌기 때문이다. 잡지 못하면 던진다.
 //     파일이 JSON 이 아니면 `followups.json.broken-<시각>` 으로 옮기고 빈 목록으로 다시 시작하며 stderr 에 경고 한 줄을 낸다.
-//     그대로 두면 그 저장소의 기능 PR 마무리가 모두 FINISH-FAIL 로 멈추고 고칠 명령이 없었다(PR 558 리뷰). 옮긴 파일에서 항목을 직접 되살린다
+//     그대로 두면 그 저장소의 기능 PR 마무리가 모두 FINISH-FAIL 로 멈추고 고칠 명령이 없었다(PR 558 리뷰). 옮긴 파일에서 항목을 직접 되살린다.
+//     할 일이 없다고 보고 끝내거나 치우는 자리(마무리, 요청 완료, 지시서 정리)와 루프는 옮기지 않는 peekFollowups 로 읽는다.
+//     깨진 파일이나 옮겨 둔 파일이 있으면 되살리거나 치울 때까지 멈추고 그 경로를 알린다. `orch doctor` 도 같은 파일을 알린다
 //
 // 보드 반영(updateWithBoard): 연결된 보드 항목에는 대기 단계를 붙이고, 없으면 별도 followup-<PR> 항목을 만든다.
 //     완료하면 해당 단계나 별도 항목을 끝낸다. 보드가 없으면 건너뛴다.
@@ -20,7 +22,7 @@
 //        보드의 미러 줄에 배포 뒤 확인이 붙은 항목은 빼고 알리지 않는다. 확인이 통과하면 finishFollowup 으로 끝난다(lib/advance/step-checks.ts)
 //        항목에서 제외한 PR 을 기다리는 확인은 돌지 않으므로 그 항목은 빼지 않고 알린다
 //        보낸 뒤에만 notified_at 을 적는다. 보내지 못하면 다음 틱이 다시 보낸다. 알린 항목은 다시 알리지 않는다
-//     목록 파일이 없으면 gh 와 Orca 를 부르지 않는다.
+//     목록 파일이 없거나 비었으면 gh 와 Orca 를 부르지 않는다. 목록을 읽지 못하면 던지고, 루프가 틱마다 이유를 남긴다.
 //
 // 끝내기(finishFollowup): `orch followup done` 과 배포 뒤 확인의 통과가 함께 쓴다. 목록을 끝내고 같은 잠금 안에서 보드를 쓴 뒤
 //     그 PR 의 마무리(finish-pr.ts)를 백그라운드로 다시 띄워 지시서 정리, 업무 완료, 보드 done 까지 가게 한다.
@@ -258,18 +260,20 @@ export type TickResult = { deployed: number[]; notified: number[]; error: string
 // 머리 주석의 「루프 확인」
 export function followupTick(repo: string, deps: TickDeps): TickResult {
   const result: TickResult = { deployed: [], notified: [], error: null }
-  if (!followupsFile(repo).read(existsSync)) return result
+  // 파일이 없는지부터 보면 옮겨 둔 깨진 파일을 할 일 없음으로 본다
+  const items = peekFollowups(repo)
+  if (items.length === 0) return result
   const now = deps.now ?? (() => new Date().toISOString())
   const cache = { runs: null as RunRow[] | null }
   const deployed = deps.deployed ?? ((merge: string) => deps.deploy !== null && deployedNow(repo, merge, deps.deploy, cache))
-  const pending = deps.deploy ? undeployedFollowups(loadFollowups(repo)) : []
+  const pending = deps.deploy ? undeployedFollowups(items) : []
   const confirmed = pending.filter((item) => deployed(item.merge_commit)).map((item) => item.pr)
   if (confirmed.length > 0) {
     updateFollowups(repo, (items) => ({ items: markDeployed(items, confirmed), value: null }))
     result.deployed = confirmed
   }
   if (!deps.run) return result
-  const due = dueFollowups(loadFollowups(repo), deps.checked ?? checkedOnBoard(repo))
+  const due = dueFollowups(peekFollowups(repo), deps.checked ?? checkedOnBoard(repo))
   if (due.length === 0) return result
   const sent = deps.notify(deps.run, noticeText(due))
   if (!sent.ok) {

@@ -33,7 +33,7 @@ import { writeBoard, boardPath } from "../board/board-file.ts"
 import { find, stepsOf, type Item } from "../../../../../modules/work-board/ops.ts"
 import { readKeys } from "../../core/config-zone.ts"
 import { loadConfig } from "../config.ts"
-import { deployedNow, finishFollowup, loadFollowups } from "./followups.ts"
+import { deployedNow, finishFollowup, peekFollowups } from "./followups.ts"
 import type { DeploySettings } from "./followups.ts"
 import type { RunRow } from "../../core/deploy.ts"
 import { github, jsonResult } from "../github/port.ts"
@@ -287,7 +287,8 @@ export async function checkStepChecks(repo: string, deps: StepChecksDeps): Promi
     deps.finishFollowup ??
     (async (pr: number, boardItem: string) => {
       // 이 저장소 목록의 그 PR 이 이 보드 항목에 미러된 할 일일 때만 끝낸다. 같은 보드를 나눠 쓰는 다른 저장소의 같은 번호를 끝내지 않는다
-      if (!loadFollowups(repo).some((one) => one.pr === pr && one.board_item === boardItem)) return { ok: true, lines: [`FOLLOWUP-SKIP #${pr} ${boardItem} 의 할 일이 이 저장소 목록에 없다`] }
+      // 목록을 읽지 못하면 던져 pending 으로 남긴다. 없다고 보면 끝낸 것으로 적어 다시 부르지 않는다
+      if (!peekFollowups(repo).some((one) => one.pr === pr && one.board_item === boardItem)) return { ok: true, lines: [`FOLLOWUP-SKIP #${pr} ${boardItem} 의 할 일이 이 저장소 목록에 없다`] }
       return finishFollowup(repo, pr)
     })
   for (const { key, pr, id } of pendingFollowups) {

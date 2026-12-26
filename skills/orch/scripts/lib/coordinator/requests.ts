@@ -31,7 +31,7 @@ import { isIntactRequest, isRequest, type PrEvidence, type RequestHistory, type 
 import { parseClosedRequests, type ClosedRequests } from "./request-closed.schema.ts"
 import { parseRequestSeq, type RequestSeq } from "./request-seq.schema.ts"
 import { realPath } from "../fs.ts"
-import { loadFollowups } from "../advance/followups.ts"
+import { peekFollowups } from "../advance/followups.ts"
 import { findReachableMain, runReachable } from "./main-coordinator.ts"
 import { namesIn, saveText, savedText, withLongStateLock, withStateLock } from "../fs.ts"
 import { handOverStatePath, stateFile, type StateFile } from "../state-layout.ts"
@@ -1108,7 +1108,12 @@ export function startRequestFinish(snapshot: RequestRecord, final: boolean, scop
 function directWorkProblem(record: RequestRecord): string | null {
   const evidence = completionEvidence(record)
   const prs = new Set(evidence.map((pr) => Number(prOfUrl(pr.url))))
-  if (loadFollowups(record.repo).some((item) => prs.has(item.pr) && item.done_at === null)) return "후속 작업이 남아 있다"
+  // 기록을 읽지 못하면 할 일이 없다고 보지 않는다. PR 근거가 없는 요청에는 걸릴 할 일이 없어 읽지 않는다
+  try {
+    if (prs.size && peekFollowups(record.repo).some((item) => prs.has(item.pr) && item.done_at === null)) return "후속 작업이 남아 있다"
+  } catch (e) {
+    return `배포 뒤 할 일 기록을 읽지 못했다: ${(e as Error).message.replace(/\s+/g, " ")}`
+  }
   // 공개 지식 요청은 보드 항목이 없다. 후보별 종결은 lib/records/knowledge-public-store.ts 가 본다
   if (isPublicDelivery(record.delivery_id)) return null
   const file = realPath(boardPath(record.repo))

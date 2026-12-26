@@ -500,6 +500,33 @@ test("이 요청의 PR 에 남은 후속 작업만 완료를 막는다", () =>
     }
   }))
 
+for (const [name, suffix] of [
+  ["배포 뒤 할 일 기록이 깨졌으면", ""],
+  ["다른 명령이 깨진 배포 뒤 할 일 기록을 옮겨 두었으면", ".broken-2026-12-20T00-00-00-000Z"],
+])
+  test(`${name} 요청을 완료하지 않고, 기록이 없으면 완료한다`, () =>
+    world(() => {
+      const before = linked({ state: "accepted", pr_evidence: [pr(1)] })
+      const file = `${String(followupsFile(receiver))}${suffix}`
+      mkdirSync(dirname(file), { recursive: true })
+      writeFileSync(file, "{")
+      const held = answer("done", null, { scopeVersion: 1, result: result([1]) })
+      assert.equal(verdict(held), "REQUEST-WORK-REMAINING")
+      assert.match(held.ok ? "" : held.line, /^REQUEST-WORK-REMAINING R1 배포 뒤 할 일 기록을 읽지 못했다: .*followups\.json/)
+      assert.deepEqual([now(), notices()], [before, []])
+      assert.equal(readFileSync(file, "utf8"), "{", "기록을 옮기거나 고치지 않는다")
+      rmSync(file)
+      assert.equal(verdict(answer("done", null, { scopeVersion: 1, result: result([1]) })), "done")
+    }))
+
+test("PR 없이 끝나는 요청은 배포 뒤 할 일 기록이 깨졌어도 완료한다", () =>
+  world(() => {
+    setBoard(receiver, [])
+    linked({ state: "accepted", board: { to: "req-receiver-1", from: null, pending: ["to"] } })
+    followupsFile(receiver).write((path) => (mkdirSync(dirname(path), { recursive: true }), writeFileSync(path, "{")))
+    assert.equal(verdict(answer("done", null, { scopeVersion: 1, result: result([]) })), "done")
+  }))
+
 test("작업 중인 worker 가 있거나, 걸린 PR 을 모두 제외해 근거가 하나도 없으면 완료하지 않는다", () =>
   world(() => {
     const worker = { worktree: "/w", role: "impl", dispatch: "d", status: "working", at }
