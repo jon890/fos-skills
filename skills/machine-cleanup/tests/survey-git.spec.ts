@@ -4,7 +4,7 @@ import assert from "node:assert/strict"
 import { mkdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs"
 import { join } from "node:path"
 import { describe, test } from "node:test"
-import { memoryGit, Repo, Sandbox } from "./helpers.ts"
+import { memoryGit, Repo, Sandbox, withoutRealpath } from "./helpers.ts"
 
 const short = (tip: string) => tip.slice(0, 8)
 
@@ -417,6 +417,13 @@ describe("조회 실패", () => {
       const line = done.stdout.split("\n").find((l) => l.includes(`${join(s.fx.wts, "wm")} `))
       assert.ok(line?.includes("[워크트리 유지]") && line.includes(shown), done.stdout)
     }
+  })
+
+  test("워크트리의 실제 경로를 읽지 못하면 쓰는지 알 수 없어 제거 후보로 내지 않는다", () => {
+    const s = standard()
+    const done = withoutRealpath(join(s.fx.wts, "wm"), () => s.run())
+    assert.ok(!done.stdout.includes(`제거 후보] orca ${join(s.fx.wts, "wm")} `), done.stdout)
+    assert.ok(done.stdout.includes(`[워크트리 제거 후보(PR 머지됨)] orca ${join(s.fx.wts, "wsq")} `), done.stdout)
   })
 
   test("lsof 로 사용 여부를 확인하지 못하면 경고하고 제거 후보로 내지 않는다", () => {

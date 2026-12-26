@@ -12,7 +12,8 @@
 //          설정에 표를 적었는데 읽지 못하면 --keep 이 있어도 거부한다. 표를 적지 않은 서버는 승인한 폴더를 지운다.
 //          백업 루트 아래에 홈이나 운영 폴더가 있으면 아무것도 지우지 않는다. 설정의 owned_paths 가 거치는 용도는 거부한다.
 // worktrees  server_classify.ts --git-out 파일에서 제거 후보인 워크트리만 지운다. 항목마다 지우기 직전에 끝 커밋, 미커밋 변경,
-//          설정의 owned_paths 가 거치는지, 이 사용자 uid 의 프로세스 cwd 를 다시 본다. 읽지 못하거나 확인하지 못한 프로세스가 있으면 지우지 않는다. --force 는 쓰지 않는다.
+//          설정의 owned_paths 가 거치는지, 이 사용자 uid 의 프로세스 cwd 를 다시 본다.
+//          cwd 는 적힌 경로와 링크를 따라간 실제 경로 모두와 비교한다. 읽지 못하거나 확인하지 못한 프로세스가 있으면 지우지 않는다. --force 는 쓰지 않는다.
 //          git 이 무시하는 파일 가운데 다시 만들 수 없는 설정 파일로 보이는 것(.env 등)이 있거나 그 목록을 읽지 못하면 이름을 알리고 남긴다.
 //          기록만 남은 워크트리는 폴더가 이미 없어 owned_paths 와 프로세스를 다시 보지 않는다. 그 저장소의 남은 기록이 모두 승인 목록에 있을 때만 `git worktree prune` 한다.
 // hermes   고른 세션 트리의 루트를 CONFIG 의 hermes.delete 명령으로 지운다. 루트마다 보내기 직전에 세션 DB 와 assistant 연결 목록을
@@ -33,7 +34,7 @@ import { gitRun, isMain, runText, write } from "./io.ts"
 import { backupGrade, HERMES_DAYS, hermesCandidates, keptCount } from "./server_classify.ts"
 import { type BackupRule, backupRootProblem, expandHome, hermesDbs, ownerOnDisk, procCwds, readHermesDb, readLinked, readRules, ruleFor, treeMark } from "./remote_survey.ts"
 import { type Clearance, readClearance } from "./lib/server_state.ts"
-import { parseWorktrees, worktreeLoss } from "./lib/git_survey.ts"
+import { inUse, parseWorktrees, UNKNOWN, worktreeLoss } from "./lib/git_survey.ts"
 
 type Json = Record<string, any>
 
@@ -256,18 +257,20 @@ function worktrees(cfg: Json, survey: Json[], paths: string[], apply: boolean): 
     // git 조회가 끝난 뒤 프로세스를 본다. 지우기 직전 마지막 확인이 프로세스가 되어 git 조회 중 시작한 작업도 잡는다
     const { cwds, unreadable } = procCwds(process.getuid?.() ?? -1)
     const dirty = status.stdout.split("\n").filter(Boolean).length
-    const busy = [...cwds].some((c) => c === path || c.startsWith(`${path}/`))
+    const used = inUse(path, cwds)
     const reason = unreadable
       ? `사용 여부를 확인하지 못함(프로세스 ${unreadable}개를 읽지 못함)`
-      : busy
-        ? "안에서 도는 프로세스가 있다"
-        : head.code !== 0 || status.code !== 0
-          ? "끝 커밋이나 변경 상태를 읽지 못함"
-          : head.stdout.trim() !== wt.tip
-            ? "끝 커밋이 조사 때와 다르다"
-            : dirty
-              ? `미커밋 변경 ${dirty}개`
-              : loss
+      : used === UNKNOWN
+        ? "사용 여부를 확인하지 못함(실제 경로를 읽지 못함)"
+        : used
+          ? "안에서 도는 프로세스가 있다"
+          : head.code !== 0 || status.code !== 0
+            ? "끝 커밋이나 변경 상태를 읽지 못함"
+            : head.stdout.trim() !== wt.tip
+              ? "끝 커밋이 조사 때와 다르다"
+              : dirty
+                ? `미커밋 변경 ${dirty}개`
+                : loss
     if (reason) {
       write(1, `남김 ${path}: ${reason}\n`)
       continue

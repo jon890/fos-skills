@@ -89,6 +89,20 @@ export function withUnstatable<T>(path: string, fn: () => T, code = "EACCES"): T
   }
 }
 
+// fn 을 부르는 동안 path 의 실제 경로만 읽지 못하게 한다
+export function withoutRealpath<T>(path: string, fn: () => T): T {
+  const real = fs.realpathSync.native
+  fs.realpathSync.native = ((target: string, ...rest: unknown[]) => {
+    if (target === path) throw Object.assign(new Error("EACCES"), { code: "EACCES" })
+    return (real as (...args: unknown[]) => unknown)(target, ...rest)
+  }) as typeof real
+  try {
+    return fn()
+  } finally {
+    fs.realpathSync.native = real
+  }
+}
+
 // 임시 홈과 가짜 실행 파일 폴더. env 의 PATH 는 가짜 폴더와 도구(git, du) 자리표시 폴더뿐이다
 export class Sandbox {
   readonly root: string
