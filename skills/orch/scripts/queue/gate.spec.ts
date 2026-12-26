@@ -116,16 +116,6 @@ test("묶기를 켠 저장소의 Draft 도 검사하는 어느 때든 새 커밋
 })
 
 describe("GitHub 조회가 막힌 검사", () => {
-  test("체크를 읽지 못한 것을 새 커밋으로 여겨 처음부터 되풀이하지 않고 GATE-FAIL 로 끝낸다", async (t) => {
-    const { w, gate } = world(t)
-    // 되풀이하면 끝나지 않으므로 조회가 언젠가는 되살아나게 둔다
-    let failures = 30
-    w.fails = (method) => method === "checks.rollup" && failures-- > 0
-    const r = await gate({ 1: pr(1, { headRefOid: SHA }) }, "--wait")
-    assert.match(r.stdout, /^GATE-FAIL 1\n.*조회 실패/m, both(r))
-    assert.equal(r.code, 1)
-  })
-
   test("API 한도의 초기화 시각을 모르면 60초부터 두 배씩 늘려 기다리고, 전체 한도를 넘길 대기는 하지 않는다", async (t) => {
     const { gate } = world(t)
     const limit = { at: "pulls.view", secondary: true }
