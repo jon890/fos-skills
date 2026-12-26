@@ -253,7 +253,10 @@ PR 브랜치를 연 워크트리에 PR 에 없는 커밋이나 커밋하지 않�
    orch config set --json queue.batch '{"enabled":true,"risky_paths":["src/auth/**"]}'
    ```
 
-   브랜치 push 에도 CI 를 거는 저장소는 임시 브랜치에서 CI 가 한 번 더 돈다. 그 워크플로의 `on.push.branches-ignore` 에 `orch/batch/**` 를 넣는다.
+   모든 브랜치의 push 에도 CI 를 거는 저장소는 임시 브랜치에서 CI 가 한 번 더 돈다. 그 워크플로의 `on.push` 에서 임시 브랜치를 뺀다.
+
+   - `branches` 가 있으면 그 목록 끝에 `"!orch/batch/**"` 를 더한다. GitHub 는 `branches` 와 `branches-ignore` 를 함께 쓰지 못하게 한다.
+   - `branches` 가 없으면 `branches-ignore: ["orch/batch/**"]` 를 넣는다. 태그 push 로도 돌던 워크플로면 `tags: ["**"]` 도 함께 넣는다. 브랜치 조건만 적으면 태그 push 로는 돌지 않는다.
 
 2. `orch queue batch-check <PR>...` 로 묶을 수 있는 PR 인지 미리 본다. 출력 줄의 뜻은 그 명령의 `--help` 에 있다.
 3. `orch queue merge --batch <PR>...` 로 맡긴다. Draft PR 도 Ready 로 바꾸지 않고 그대로 맡긴다.
