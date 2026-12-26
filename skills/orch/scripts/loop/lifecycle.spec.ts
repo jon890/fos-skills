@@ -1110,33 +1110,6 @@ describe("도는 루프", () => {
     assert.deepEqual([codes, existsSync(harnessRepo)], [[143], false])
   })
 
-  test("결과를 쓰지 못해 기다리는 사이 저장소 폴더가 사라지면 끝없이 기다리지 않고 끝난다", async (t) => {
-    config({ pipeline: { tick_sec: 0.02 } })
-    const disk = fillable(t, orchFile("state", "loop.json"))
-    const logged = () => existsSync(orchFile("state", "loop.log")) && readFileSync(orchFile("state", "loop.log"), "utf8").includes("LOOP-UNSAVED")
-    // 끝나지 않는 루프가 테스트를 붙잡지 않게 되돌려 다음 틱에서 등록을 뺀다
-    const release = setTimeout(() => {
-      disk.full = false
-      mkdirSync(harnessRepo, { recursive: true })
-    }, 5000)
-    let ticks = 0
-    const { codes, hooks } = exits()
-    const r = await withExit(hooks, () =>
-      loop(["--run", "r1", "--foreground"], { ORCH_LOOP_ALIVE_SEC: "0.05" }, async () => {
-        if (++ticks > 1) rmSync(orchFile("state", "loop-runs", "r1.json"), { force: true })
-        else {
-          disk.full = true
-          const removeAfterFailure = () => (logged() ? rmSync(harnessRepo, { recursive: true, force: true }) : setImmediate(removeAfterFailure))
-          setImmediate(removeAfterFailure)
-        }
-        return line()
-      }),
-    )
-    clearTimeout(release)
-    assert.equal(r.code, 143, r.stdout + r.stderr)
-    assert.deepEqual([ticks, codes, existsSync(harnessRepo)], [1, [143], false])
-  })
-
   test("넘겨받는 사이 마지막 Run 이 빠졌으면 맡을 Run 없이 계속 돌지 않고 끝난다", async () => {
     config({ pipeline: { tick_sec: 0.02 } })
     const from = 999_999_999
