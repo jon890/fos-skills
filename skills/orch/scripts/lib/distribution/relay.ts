@@ -266,6 +266,15 @@ function receivedOf(env: Env, item: string): HandoffRecord | null {
   )
 }
 
+// 맥에 전한 worker 질문을 닫은 질문으로 적는다. 질문은 이미 보냈으므로, 적지 못해도 보낸 결과와 worker 안내를 잃지 않게 이유만 알린다
+function dismissRelayed(message: string, id: string): void {
+  try {
+    dismissQuestion(message, `relayed ${id}`)
+  } catch (e) {
+    process.stderr.write(`orch relay: ${message} 를 닫은 질문으로 적지 못했다: ${(e as Error).message}\n`)
+  }
+}
+
 // 부르는 쪽은 저장소 인계 잠금 안에서 부른다. notify 는 잠금 밖에서 질문한 worker 에게 알릴 안내다
 export function askRelay(env: Env, opts: AskOptions): Result & { notify?: { dispatch: string; id: string } } {
   const lines: Lines = []
@@ -306,7 +315,7 @@ export function askRelay(env: Env, opts: AskOptions): Result & { notify?: { disp
       // 앞 호출이 표시하기 전에 끊겼으면 보드 표시가 빠져 있다. 같은 항목의 다른 질문이 표시를 가졌으면 그 표시를 둔다
       const holder = all.find((r) => r.role === "ask" && r.item === item && r.stepMark)
       if (!same.unreachableAt && (!holder || holder === same)) lines.push(...markStep(env, same, WAIT_ASKED))
-      if (opts.message) dismissQuestion(opts.message, `relayed ${same.id}`)
+      if (opts.message) dismissRelayed(opts.message, same.id)
       return { code: 0, lines: [...lines, `RELAY-SAME ${same.id}`], ...(worker ? { notify: { dispatch: worker.dispatch, id: same.id } } : {}) }
     }
     const id = relayId(
@@ -336,7 +345,7 @@ export function askRelay(env: Env, opts: AskOptions): Result & { notify?: { disp
     lines.push(`RELAY-WAIT ${rec.id} 질문을 보내지 못했다: ${sent.error}. 다음 틱에 다시 보낸다`)
   }
   writeRelay(env.repo, rec)
-  if (opts.message) dismissQuestion(opts.message, `relayed ${rec.id}`)
+  if (opts.message) dismissRelayed(opts.message, rec.id)
   lines.push(`RELAY-SENT ${rec.id} ${peer.environment}`)
   return { code: 0, lines, ...(worker ? { notify: { dispatch: worker.dispatch, id: rec.id } } : {}) }
 }

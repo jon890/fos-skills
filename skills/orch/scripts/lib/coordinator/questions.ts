@@ -35,7 +35,7 @@
 
 import { withFileLock } from "../../../../../modules/file-lock.ts"
 import { writeFileAtomic } from "../../../../../modules/kit/atomic-write.ts"
-import { objectOr } from "../../core/json.ts"
+import { isObject, objectOr } from "../../core/json.ts"
 import { isDecisionAck, isUserDecision } from "../../core/decisions.ts"
 import {
   approvalOf,
@@ -506,12 +506,25 @@ export function readDismissed(): DismissedQuestions {
   }
 }
 
+// 기록에 더하려고 읽는다. 파일이 없을 때만 빈 기록이다. 읽지 못했거나 깨졌는데 빈 기록에서 시작하면 앞 기록을 모두 덮으므로 오류를 던진다
+function dismissedToUpdate(file: string): DismissedQuestions {
+  try {
+    const value: unknown = JSON.parse(readFileSync(file, "utf8"))
+    if (!isObject(value)) throw new Error("JSON 객체가 아니다")
+    return parseDismissed(value)
+  } catch (e) {
+    if ((e as NodeJS.ErrnoException).code === "ENOENT") return {}
+    throw new Error(`닫은 질문 기록을 읽지 못해 적지 않았다(${file}): ${(e as Error).message}`, { cause: e })
+  }
+}
+
+// 적지 못하면 던진다. 부르는 쪽은 닫았다고 답하지 않는다
 export function dismissQuestion(id: string, reason: string): void {
   const file = dismissedFile()
   mkdirSync(dirname(file), { recursive: true })
   // 저장소마다 도는 명령이 함께 쓰는 머신 파일이다. 잠금 안에서 다시 읽어 다른 질문의 기록을 덮지 않는다
   withFileLock(file, () => {
-    const all: DismissedQuestions = { ...readDismissed(), [id]: reason }
+    const all: DismissedQuestions = { ...dismissedToUpdate(file), [id]: reason }
     writeFileAtomic(file, `${JSON.stringify(all)}\n`)
   })
 }
