@@ -1267,6 +1267,49 @@ describe("finish-pr 흐름", { concurrency: 4 }, () => {
     assert.equal(existsSync(spec), false)
   })
 
+  // 연동 요청 R1 을 closed 의 상태로 끝낸 뒤 PR 77 을 마무리한다. 보드 항목은 아직 열려 있다
+  async function finishClosedRequest(t: TestContext, closed: Json, how: { item?: Json; args?: string[] } = {}) {
+    const c = setup(t)
+    const record = requestScene(c)
+    const saved = () => JSON.parse(readFileSync(record, "utf8"))
+    writeFileSync(record, JSON.stringify({ ...saved(), delivery_id: "approved", delivery_state: "delivered", response_version: 4, ...closed }))
+    const before = saved()
+    const file = join(c.tmp, "board.json")
+    writeFileSync(file, JSON.stringify({ items: [{ id: "req-1", status: "doing", title: "로그인", pr: "77", details: ["1. PR #77"], ...how.item }] }))
+    c.state.runs = runs([c.merge, "completed", "success"])
+    c.state.orca = { runs: [{ id: "run_from", coordinator_handle: "term_f" }], terminals: [{ handle: "term_f", agentIdentity: "claude", connected: true }] }
+    const r = await c.finish([...COMPLETE, "--board", file, ...(how.args ?? [])])
+    assert.deepEqual(saved(), before, "끝난 요청의 상태, 이유, 결과, 응답 버전을 바꾸지 않는다")
+    assert.deepEqual(starting(c.calls(), SEND), [], "보낸 쪽에 다시 알리지 않는다")
+    lacks(r.stdout, "REQUEST-", both(r))
+    return { r, status: JSON.parse(readFileSync(file, "utf8")).items[0].status }
+  }
+
+  const closedPr = { url: "https://git.example.com/owner/repo/pull/77", merge_commit: "a".repeat(40), deployment: "unknown", deploy_commit: null, deploy_verdict: "failure" }
+  for (const [name, closed, args] of [
+    ["PR 근거 없이 실패로 닫은", { state: "failed", reason: "하지 않는다" }, []],
+    [
+      "배포 실패로 닫은 뒤 재배포가 성공한",
+      { state: "failed", reason: "배포가 실패했다", pr_evidence: [closedPr], result: { merged_prs: [closedPr.url], deployment: "unknown", summary: "배포 실패" } },
+      DEPLOY,
+    ],
+    ["요약만으로 완료한", { state: "done", result: { merged_prs: [], deployment: "not_required", summary: "설정으로 끝냈다" } }, []],
+  ] as [string, Json, string[]][]) {
+    test(`${name} 요청의 PR 을 머지하면 마무리가 보드 항목만 닫고 끝난 요청은 그대로 둔다`, async (t) => {
+      const got = await finishClosedRequest(t, closed, { args })
+      assert.equal(got.r.code, 0, both(got.r))
+      assert.equal(lastLine(got.r), "FINISH-DONE", both(got.r))
+      assert.equal(got.status, "done", both(got.r))
+    })
+  }
+
+  test("끝난 요청은 반영하지 않은 범위가 남았어도 마지막이 아닌 PR 의 마무리를 막지 않고, 남은 일이 있는 보드 항목은 열어 둔다", async (t) => {
+    const got = await finishClosedRequest(t, { state: "failed", reason: "하지 않는다", scope_version: 2, scope_body: "새 범위" }, { item: { pr: "77, 78", details: ["1. PR #77", "2. PR #78"] } })
+    assert.equal(got.r.code, 0, both(got.r))
+    assert.equal(lastLine(got.r), "FINISH-DONE", both(got.r))
+    assert.equal(got.status, "doing", both(got.r))
+  })
+
   test("정리 스크립트가 지우지 못한 워크트리는 알리고 흐름을 이어 간다", async (t) => {
     const c = setup(t)
     const r = await c.finish(DEPLOY, { FAKE_SWEEP_REMOVES: "0" })
