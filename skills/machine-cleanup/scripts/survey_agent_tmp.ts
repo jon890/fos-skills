@@ -14,8 +14,8 @@
 //   2. 명령줄, 작업 폴더, 열린 파일로 그 폴더를 쓰는 프로세스가 없다(ps, lsof)
 //   3. 안의 모든 항목이 하루 넘게 바뀌지 않았다. 압축을 풀거나 복사하면 수정 시각이 옛날 값일 수 있어 상태 변경 시각(ctime)도 본다
 //
-// 살아 있는 세션은 `<설정 폴더>/sessions/<pid>.json` 의 세션 id 로 안다. 이 기록이 없는 claude 프로세스는
-// 그 작업 폴더에서 연 적이 있는 세션(대화 기록과 임시 폴더의 이름)을 모두 살아 있는 것으로 본다.
+// 살아 있는 세션은 `<설정 폴더>/sessions/<pid>.json` 의 세션 id 로 안다. 프로세스보다 먼저 쓴 기록은 PID 가 같은 옛 프로세스의 것이라 버린다.
+// 기록을 찾지 못한 claude 프로세스가 하나라도 있으면 어느 폴더가 그 세션의 것인지 알 수 없어 후보를 만들지 않고 PID 를 보인다.
 // 번호 폴더의 번호는 세션 id 의 sha256 앞 8바이트를 10^12 로 나눈 나머지다. 세션 기록과 번호 모두 공식 문서에 없는 내부 형식이라,
 // 지금 세션의 번호 폴더가 계산한 자리에 없으면 규칙이 바뀐 것으로 보고 번호 폴더를 모두 후보에서 뺀다.
 //
@@ -29,6 +29,7 @@ import { lstatSync, readdirSync, readFileSync, writeFileSync, type BigIntStats }
 import { readArgs, type Entry } from "./cli.ts"
 import { clock, isMain, rjust, runText, write } from "./io.ts"
 import { pySplitLines, pyStrCompare } from "./kit/py.ts"
+import { psEnv } from "./lib/processes.ts"
 import { expandLogDirs, isClaude } from "./lib/session_survey.ts"
 import { basename, dirname, dumpJson, exists, formatLocal, loadJson, osErrorMessage, osJoin, PyFloat, pyResolve, pyTime, splitWhitespace } from "./pylike.ts"
 import { entryId, humanKb } from "./survey_system.ts"
@@ -53,6 +54,7 @@ const CONFIG_DIRS = ["~/.claude", "~/Library/Application Support/orca/claude-pro
 export const QUIET_SEC = 86400
 export type Limits = { folderSec: number; totalSec: number }
 export const LIMITS: Limits = { folderSec: 120, totalSec: 600 }
+const START_SLACK_SEC = 5
 // 모르는 모양은 큰 것부터 이만큼만 보인다. 세션마다 생기는 작은 상태 파일이 많다
 const UNKNOWN_SHOWN = 20
 
@@ -158,37 +160,46 @@ export function measure(path: string, deadline: number): Measured {
 
 export const numberOf = (id: string): string => String(BigInt(`0x${createHash("sha256").update(id).digest("hex").slice(0, 16)}`) % 10n ** 12n).padStart(12, "0")
 
-// lines 는 임시 폴더를 가리키는 ps 와 lsof 의 줄이다. live 는 살아 있는 세션 id, numbersKnown 은 번호 규칙을 확인했는지다
-export type Usage = { lines: { pid: string; text: string }[]; current: string | null; live: Set<string>; numbersKnown: boolean }
+// lines 는 임시 폴더를 가리키는 ps 와 lsof 의 줄이다. live 는 살아 있는 세션 id, strangers 는 세션을 알 수 없는 claude 의 PID, numbersKnown 은 번호 규칙을 확인했는지다
+export type Usage = { lines: { pid: string; text: string }[]; current: string | null; live: Set<string>; strangers: string[]; numbersKnown: boolean }
 
-// `lsof -Fpfn` 출력에서 프로세스마다 이름과 작업 폴더를 모은다
-function parseLsof(output: string): { lines: { pid: string; text: string }[]; cwds: Map<string, string> } {
+// `lsof -Fpn` 출력에서 프로세스마다 작업 폴더와 열린 파일의 이름을 모은다
+function parseLsof(output: string): { pid: string; text: string }[] {
   const lines: { pid: string; text: string }[] = []
-  const cwds = new Map<string, string>()
   let pid = ""
-  let fd = ""
   for (const line of pySplitLines(output)) {
-    const value = line.slice(1)
-    if (line.startsWith("p")) pid = value
-    else if (line.startsWith("f")) fd = value
-    else if (line.startsWith("n")) {
-      lines.push({ pid, text: value })
-      if (fd === "cwd") cwds.set(pid, value)
-    }
+    if (line.startsWith("p")) pid = line.slice(1)
+    else if (line.startsWith("n")) lines.push({ pid, text: line.slice(1) })
   }
-  return { lines, cwds }
+  return lines
 }
 
-// 모든 사용자의 프로세스. mine 은 지금 사용자의 것인지다. 다른 사용자의 claude 는 임시 폴더도 다르다
-function readProcs(): { pid: string; mine: boolean; text: string }[] {
-  const done = runText(["ps", "-axww", "-o", "pid=,uid=,command="], { timeoutSec: 30, closeStdin: true })
-  if (done.failure || done.code !== 0) throw new Error(`ps 를 실행하지 못했다: ${done.message || done.stderr.trim() || `종료 코드 ${done.code}`}`)
-  const rows = pySplitLines(done.stdout).map((line) => splitWhitespace(line, 2))
-  return rows.filter((f) => f.length === 3).map(([pid, uid, text]) => ({ pid, mine: Number(uid) === process.getuid?.(), text }))
+// started 는 시작 시각(초), mine 은 지금 사용자의 것인지다. 다른 사용자의 claude 는 임시 폴더도 다르다
+type Row = { pid: string; ppid: string; mine: boolean; started: number; text: string }
+
+function readProcs(): Row[] {
+  const done = runText(["ps", "-axww", "-o", "pid=,ppid=,uid=,lstart=,command="], { timeoutSec: 30, closeStdin: true, env: psEnv() })
+  // pid, ppid, uid, 요일, 월, 일, 시각, 연도, 명령
+  const words = pySplitLines(done.stdout).map((line) => splitWhitespace(line, 8))
+  const rows = words
+    .filter((f) => f.length === 9)
+    .map((f) => ({ pid: f[0], ppid: f[1], mine: Number(f[2]) === process.getuid?.(), started: Date.parse(`${f.slice(3, 8).join(" ")} UTC`) / 1000, text: f[8] }))
+  // 이 프로세스가 목록에 있어야 제대로 읽은 것으로 본다
+  if (done.failure || done.code !== 0 || !rows.some((r) => r.pid === String(process.pid)))
+    throw new Error(`ps 로 프로세스를 읽지 못했다: ${done.message || done.stderr.trim() || `종료 코드 ${done.code}`}`)
+  return rows
+}
+
+// 이 프로세스와 그 조상의 PID. 명령줄에 `--path` 로 받은 폴더가 들어 있어 쓰는 프로세스로 잡히면 안 된다
+function ownPids(rows: Row[]): Set<string> {
+  const parents = new Map(rows.map((r) => [r.pid, r.ppid]))
+  const own = new Set<string>()
+  for (let pid: string | undefined = String(process.pid); pid !== undefined && !own.has(pid); pid = parents.get(pid)) own.add(pid)
+  return own
 }
 
 function readLsof(): string {
-  const done = runText(["lsof", "-n", "-P", "-w", "-Fpfn"], { timeoutSec: 120, closeStdin: true })
+  const done = runText(["lsof", "-n", "-P", "-w", "-Fpn"], { timeoutSec: 120, closeStdin: true })
   // lsof 는 일부 프로세스를 읽지 못해도 1 로 끝난다. 이 프로세스가 목록에 있어야 제대로 읽은 것으로 본다
   if (done.failure || done.code > 1 || !pySplitLines(done.stdout).includes(`p${process.pid}`))
     throw new Error(`lsof 로 열린 파일을 읽지 못했다: ${done.message || done.stderr.trim() || `종료 코드 ${done.code}`}`)
@@ -203,15 +214,15 @@ const listDir = (dir: string): string[] => {
   }
 }
 
-// 설정 폴더마다 `sessions/<pid>.json` 을 읽어 {pid: 세션 id} 로. 읽지 못한 기록은 뺀다(그 프로세스는 기록이 없는 claude 로 다룬다)
-function sessionRecords(configs: string[]): Map<string, string> {
-  const out = new Map<string, string>()
+// 설정 폴더마다 `sessions/<pid>.json` 을 읽는다. 같은 PID 의 기록이 여러 폴더에 있을 수 있어 모두 모은다. 읽지 못한 기록은 뺀다
+function sessionRecords(configs: string[]): { pid: string; id: string; startedAt: number }[] {
+  const out: { pid: string; id: string; startedAt: number }[] = []
   for (const file of configs.flatMap((dir) => listDir(osJoin(dir, "sessions")).map((n) => osJoin(osJoin(dir, "sessions"), n)))) {
     const pid = /\/(\d+)\.json$/.exec(file)?.[1]
     if (!pid) continue
     try {
-      const { sessionId } = loadJson(readFileSync(file, "utf8")) as { sessionId?: unknown }
-      if (typeof sessionId === "string" && UUID_RE.test(sessionId)) out.set(pid, sessionId)
+      const { sessionId, startedAt } = loadJson(readFileSync(file, "utf8")) as { sessionId?: unknown; startedAt?: unknown }
+      if (typeof sessionId === "string" && UUID_RE.test(sessionId) && typeof startedAt === "number") out.push({ pid, id: sessionId, startedAt: startedAt / 1000 })
     } catch {
       continue
     }
@@ -219,39 +230,27 @@ function sessionRecords(configs: string[]): Map<string, string> {
   return out
 }
 
-// cwd 에서 연 적이 있는 세션 id. Claude Code 는 작업 폴더 경로의 영문자와 숫자 밖의 글자를 `-` 로 바꿔 폴더 이름으로 쓴다
-function sessionsOf(cwd: string, root: string, configs: string[]): string[] {
-  const folder = cwd.replace(/[^a-zA-Z0-9]/g, "-")
-  // 긴 이름은 Claude Code 가 잘라서 써 맞춰 볼 수 없다
-  if (!cwd.startsWith("/") || folder.length > 200) throw new Error("작업 폴더로 세션을 찾지 못했다")
-  const logs = configs.flatMap((dir) => listDir(osJoin(osJoin(dir, "projects"), folder))).map((n) => n.replace(/\.jsonl$/, ""))
-  return [...logs, ...listDir(osJoin(root, folder))].filter((n) => UUID_RE.test(n))
-}
-
 // 지금 임시 폴더를 쓰는 프로세스와 살아 있는 세션을 읽는다. 확인하지 못하면 던진다
 export function readUsage(root: string): Usage {
   const current = process.env.CLAUDE_CODE_SESSION_ID || null
   if (current === null && process.env.CLAUDECODE) throw new Error("지금 세션의 id(CLAUDE_CODE_SESSION_ID)를 알 수 없다")
   const procs = readProcs()
-  const lsof = parseLsof(readLsof())
-  const configs = expandLogDirs([...CONFIG_DIRS, ...(process.env.CLAUDE_CONFIG_DIR ? [process.env.CLAUDE_CONFIG_DIR] : [])])
-  const records = sessionRecords(configs)
+  const opened = parseLsof(readLsof())
+  const records = sessionRecords(expandLogDirs([...CONFIG_DIRS, ...(process.env.CLAUDE_CONFIG_DIR ? [process.env.CLAUDE_CONFIG_DIR] : [])]))
   const live = new Set<string>(current === null ? [] : [current])
-  for (const { pid, mine, text } of procs) {
-    const id = records.get(pid)
-    if (id) live.add(id)
-    else if (mine && isClaude(text)) {
-      try {
-        for (const found of sessionsOf(lsof.cwds.get(pid) ?? "", root, configs)) live.add(found)
-      } catch (error) {
-        throw new Error(`claude 프로세스 ${pid} 의 세션을 알 수 없다: ${(error as Error).message}`)
-      }
-    }
+  const strangers: string[] = []
+  for (const { pid, mine, started, text } of procs) {
+    // 세션 기록은 프로세스가 뜬 뒤에 쓴다. ps 의 시각은 초 단위로 어림한 값이라 조금 여유를 둔다
+    const ids = records.filter((r) => r.pid === pid && r.startedAt >= started - START_SLACK_SEC).map((r) => r.id)
+    for (const id of ids) live.add(id)
+    if (!ids.length && mine && isClaude(text)) strangers.push(pid)
   }
   const hasNumber = (id: string) => exists(osJoin(root, `s/${numberOf(id)}`))
   const numbersKnown = current !== null ? hasNumber(current) : live.size === 0 || [...live].some(hasNumber)
   const mark = `${basename(root)}/`
-  return { lines: [...procs, ...lsof.lines].filter((l) => l.text.includes(mark)), current, live, numbersKnown }
+  const own = ownPids(procs)
+  // 자신과 조상은 명령줄만 뺀다. 작업 폴더와 열린 파일은 쓰는 것이 맞다
+  return { lines: [...procs.filter((p) => !own.has(p.pid)), ...opened].filter((l) => l.text.includes(mark)), current, live, strangers, numbersKnown }
 }
 
 // text 에 tail 경로나 그 아래가 나오는가. `s/123` 이 `s/1234` 에 걸리지 않게 다음 글자를 본다
@@ -269,6 +268,7 @@ export function whyKept(session: Session, seen: Measured, usage: Usage, root: st
   const pids = [...new Set(usage.lines.filter((l) => mentions(l.text, `${basename(root)}/${session.rel}`)).map((l) => l.pid))]
   if (pids.length) return `쓰는 프로세스가 있다(PID ${pids.join(", ")})`
   if (session.number !== null && !usage.numbersKnown) return "확인하지 못함: 번호가 어느 세션인지 알 수 없다"
+  if (usage.strangers.length) return `확인하지 못함: 세션을 알 수 없는 claude 프로세스가 있다(PID ${usage.strangers.join(", ")})`
   if (seen.why) return `확인하지 못함: ${seen.why}`
   if (now - Number(seen.changed_ns) / 1e9 < QUIET_SEC) return "하루 안에 바뀌었다"
   return null

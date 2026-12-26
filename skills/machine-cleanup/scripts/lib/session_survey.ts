@@ -29,7 +29,7 @@ import {
 // 공식 설치본의 실행 파일은 이름이 버전 번호다(`~/.local/share/claude/versions/2.1.3`)
 const CLAUDE_VERSION_RE = /\/claude\/versions\/[^/ ]+$/
 const AGENT_SCRIPT_RE = /(?:^|\/)(?:claude|codex)(?:\.[cm]?js)?$|\/@anthropic-ai\/claude-code\/[^ ]+$|\/@openai\/codex\/[^ ]+$/
-const CLAUDE_SCRIPT_RE = /(?:^|\/)claude(?:\.[cm]?js)?$|\/@anthropic-ai\/claude-code\/[^ ]+$/
+const CLAUDE_SCRIPT_RE = /(?:^|\/)claude(?:\.[cm]?js)?$|\/@anthropic-ai\/claude-(?:code|agent-sdk)\/[^ ]+$/
 const JS_RUNTIME_RE = /^(?:node|nodejs|bun)\d*$/
 // 값을 다음 단어로 받는 node 옵션
 const RUNTIME_VALUE_OPTIONS = new Set(["-r", "--require", "--import", "--loader", "--experimental-loader", "-C", "--conditions"])
@@ -127,7 +127,7 @@ function runsProgram(command: string, exe: (path: string) => boolean, script: Re
 // 실행 파일이나 node, bun 이 돌리는 스크립트가 claude 또는 codex 인 프로세스인가. 알아보지 못하면 세션을 helper 로 보고 끝낼 수 있다
 export const isAgent = (command: string): boolean => /claude|codex/.test(command) && runsProgram(command, isAgentPath, AGENT_SCRIPT_RE)
 
-// 그 가운데 claude 만
+// claude 만. Agent SDK 가 띄운 세션도 든다
 export const isClaude = (command: string): boolean => command.includes("claude") && runsProgram(command, isClaudePath, CLAUDE_SCRIPT_RE)
 
 // pid 의 자손 가운데 에이전트 세션의 PID. 부모(터미널의 login 등)를 끝내면 그 아래 세션도 끝난다

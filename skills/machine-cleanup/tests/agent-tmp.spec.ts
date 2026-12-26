@@ -24,7 +24,8 @@ function later(seconds: number) {
 }
 afterEach(() => mock.restoreAll())
 
-type Open = { pid: number; fd: string; name: string }
+type Open = { pid: number; name: string }
+const STARTED = Date.parse("2026-01-05T00:00:00Z")
 
 function setup() {
   later(2 * DAY)
@@ -35,11 +36,14 @@ function setup() {
   const env = (extra: Record<string, string | undefined> = {}) => box.env({ CLAUDE_CODE_TMPDIR: join(box.root, "tmp"), CLAUDE_CODE_SESSION_ID: CURRENT, CLAUDECODE: "1", ...extra })
   // 세션 폴더 하나와 그 안의 파일
   const numbered = (id: string) => join(write(join(root, "s", numberOf(id), "scratchpad", "copy", "a.txt"), "x".repeat(5000)), "../../..")
-  const named = (id: string, work = WORK) => join(write(join(root, work, id, "tasks", "a.output"), "x"), "../..")
+  const named = (id: string) => join(write(join(root, WORK, id, "tasks", "a.output"), "x"), "../..")
   const ps = box.fake("ps", [])
   const lsof = box.fake("lsof", [])
-  const procs = (lines: string[], owner = uid) => ps.setRules([{ stdout: lines.map((l) => `${l.replace(" ", ` ${owner} `)}\n`).join("") }])
-  const opened = (files: Open[], code = 0) => lsof.setRules([{ code, stdout: [{ pid: process.pid, fd: "cwd", name: "/" }, ...files].map((f) => `p${f.pid}\nf${f.fd}\nn${f.name}\n`).join("") }])
+  // `PID 명령` 줄을 ps 출력으로 바꾼다. 이 테스트 프로세스와 그것을 부른 셸(PID 40)은 실제처럼 언제나 있다
+  const row = (pid: number, ppid: number, owner: number, command: string) => `${pid} ${ppid} ${owner} Mon Jan  5 00:00:00 2026 ${command}\n`
+  const procs = (lines: string[], owner = uid, own = "node delete_agent_tmp.ts") =>
+    ps.setRules([{ stdout: row(process.pid, 40, uid, own) + row(40, 1, uid, `/bin/zsh -c ${own}`) + lines.map((l) => row(Number(l.split(" ")[0]), 1, owner, l.slice(l.indexOf(" ") + 1))).join("") }])
+  const opened = (files: Open[], code = 0) => lsof.setRules([{ code, stdout: [{ pid: process.pid, name: "/" }, ...files].map((f) => `p${f.pid}\nfcwd\nn${f.name}\n`).join("") }])
   // 가짜 실행 파일은 여러 테스트가 원본 하나를 하드 링크로 나눠 쓴다. 덮어쓰면 다른 테스트의 가짜도 바뀌어 링크를 먼저 지운다
   const lsofCall = (fn: Builtin) => {
     rmSync(join(box.fakes, "lsof"))
@@ -51,7 +55,7 @@ function setup() {
   const survey = (extra: Record<string, string | undefined> = {}) => box.run("survey_agent_tmp", ["--json-out", out], { env: env(extra) })
   const picked = (): string[] => JSON.parse(readFileSync(out, "utf8")).items.map((i: any) => i.path)
   const del = (args: string[] = ["--apply"], extra: Record<string, string | undefined> = {}) => box.run("delete_agent_tmp", [out, ...args], { env: env(extra) })
-  const record = (pid: number, sessionId: string) => write(join(box.home, ".claude", "sessions", `${pid}.json`), JSON.stringify({ pid, sessionId }))
+  const record = (pid: number, sessionId: string, dir = ".claude", startedAt = STARTED + 3000) => write(join(box.home, dir, "sessions", `${pid}.json`), JSON.stringify({ pid, sessionId, startedAt }))
   // 지금 세션의 번호 폴더. 번호 규칙을 확인하는 데 쓰인다
   const current = numbered(CURRENT)
   return { box, root, env, numbered, named, ps, lsof, procs, opened, lsofCall, out, survey, picked, del, record, current }
@@ -138,8 +142,8 @@ describe("쓰는 프로세스", () => {
       (w, path) => w.procs([`77 node ${path}/scratchpad/server.js`]),
       // 맥에서는 /private 없이 적기도 한다. 앞부분이 달라도 알아본다
       (w, path) => w.procs([`77 tail -f /elsewhere${path.slice(path.lastIndexOf("/claude-"))}`]),
-      (w, path) => w.opened([{ pid: 77, fd: "cwd", name: `${path}/scratchpad` }]),
-      (w, path) => w.opened([{ pid: 77, fd: "12", name: `${path}/scratchpad/copy/a.txt` }], 1),
+      (w, path) => w.opened([{ pid: 77, name: `${path}/scratchpad` }]),
+      (w, path) => w.opened([{ pid: 77, name: `${path}/scratchpad/copy/a.txt` }], 1),
     ]
     for (const use of uses) {
       const w = setup()
@@ -160,6 +164,7 @@ describe("쓰는 프로세스", () => {
   test("ps 나 lsof 를 읽지 못하면 크기만 보이고 후보를 만들지 않으며 종료 코드 1 이다", () => {
     const breaks: ((w: World) => void)[] = [
       (w) => w.ps.setRules([{ code: 1 }]),
+      (w) => w.ps.setRules([{ stdout: "" }]), // 이 프로세스도 보이지 않는 목록
       (w) => rmSync(join(w.box.fakes, "lsof")),
       (w) => w.lsof.setRules([{ code: 0, stdout: "" }]), // 이 프로세스도 보이지 않는 목록
       (w) => w.opened([], 2),
@@ -207,24 +212,38 @@ describe("세션", () => {
     assert.deepEqual(w.picked(), [path])
   })
 
-  test("기록이 없는 claude 프로세스는 그 작업 폴더의 세션을 모두 살아 있는 것으로 본다", () => {
+  test("같은 PID 의 기록이 설정 폴더 두 곳에 있으면 프로세스보다 먼저 쓴 기록만 버린다", () => {
     const w = setup()
-    write(join(w.box.home, ".claude", "projects", WORK, `${OTHER}.jsonl`), "{}")
-    const path = w.numbered(OTHER)
-    const same = w.named(DONE)
-    const elsewhere = w.named(DONE, "-Users-me-other")
-    w.procs(["50 /Users/me/.local/share/claude/versions/2.1.3"])
-    w.opened([{ pid: 50, fd: "cwd", name: "/Users/me/projects/app" }])
+    const live = w.numbered(OTHER)
+    const path = w.numbered(DONE)
+    const profile = "Library/Application Support/orca/claude-profiles/p/home"
+    w.procs(["50 claude"])
+    w.record(50, OTHER)
+    w.record(50, DONE, profile, STARTED - DAY * 1000)
+    kept(w, live, "살아 있는 세션이다")
+    assert.deepEqual(w.picked(), [path])
+    w.record(50, DONE, profile)
+    kept(w, live, "살아 있는 세션이다")
     kept(w, path, "살아 있는 세션이다")
-    assert.deepEqual(w.picked(), [])
-    assert.ok(existsSync(same) && existsSync(elsewhere))
   })
 
-  test("기록이 없는 claude 의 작업 폴더를 모르면 후보를 만들지 않는다. 다른 사용자의 claude 와 codex 는 보지 않는다", () => {
+  test("세션 기록을 찾지 못한 claude 가 있으면 PID 를 보이고 아무것도 후보로 내지 않는다", () => {
+    const why = "확인하지 못함: 세션을 알 수 없는 claude 프로세스가 있다(PID 50)"
+    for (const command of ["claude", "/Users/me/.local/share/claude/versions/2.1.3", "node /x/node_modules/@anthropic-ai/claude-agent-sdk/cli.js"]) {
+      const w = setup()
+      const paths = [w.numbered(DONE), w.named(DONE)]
+      w.procs([`50 ${command}`])
+      for (const path of paths) kept(w, path, why)
+      // PID 가 같은 옛 프로세스의 기록만 있어도 같다
+      w.record(50, OTHER, ".claude", STARTED - DAY * 1000)
+      for (const path of paths) kept(w, path, why)
+      assert.deepEqual(w.picked(), [])
+    }
+  })
+
+  test("다른 사용자의 claude 와 codex 는 보지 않는다", () => {
     const w = setup()
     const path = w.numbered(DONE)
-    w.procs(["50 claude"])
-    kept(w, path, "확인하지 못함", {}, 1)
     w.procs(["50 claude"], process.getuid!() + 1)
     w.survey()
     assert.deepEqual(w.picked(), [path])
@@ -301,7 +320,7 @@ describe("delete_agent_tmp", () => {
 
   test("조사 뒤 쓰기 시작했거나 바뀌었거나 살아났거나 다시 만든 폴더는 남긴다", () => {
     const cases: [string, (w: World, path: string) => void][] = [
-      ["쓰는 프로세스가 있다(PID 77)", (w, path) => w.opened([{ pid: 77, fd: "cwd", name: path }])],
+      ["쓰는 프로세스가 있다(PID 77)", (w, path) => w.opened([{ pid: 77, name: path }])],
       ["조사 뒤 안의 항목이 바뀌었다", (_, path) => void write(join(path, "scratchpad/copy/a.txt"), "new")],
       [
         "살아 있는 세션이다",
@@ -376,6 +395,8 @@ describe("delete_agent_tmp", () => {
     const [a, b] = [w.numbered(DONE), w.numbered(OTHER)]
     w.survey()
     assert.equal(w.del(["--apply", "--path", w.current]).code, 2)
+    // 자신과 부른 셸의 명령줄에 그 경로가 들어 있어도 쓰는 프로세스로 보지 않는다
+    w.procs([], undefined, `node delete_agent_tmp.ts x.json --apply --path ${a}`)
     assert.equal(w.del(["--apply", "--path", a]).code, 0)
     assert.ok(!existsSync(a) && existsSync(b))
   })
