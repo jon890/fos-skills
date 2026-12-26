@@ -101,9 +101,9 @@ function age(target: string, days: number): void {
 
 function fakeGit(argv: string[], extra: NodeJS.ProcessEnv, cwd?: string): RunResult {
   const args = argv[1] === "-C" ? argv.slice(3) : argv.slice(1)
-  // 저장소를 둔 임시 폴더와 없는 폴더에서는 진짜 git 처럼 저장소를 찾지 못한다
+  // 저장소를 둔 임시 폴더, 보드만 둔 폴더(hub), 없는 폴더에서는 진짜 git 처럼 저장소를 찾지 못한다
   const at = argv[1] === "-C" ? argv[2] : cwd
-  if (at === tmp || (at && !existsSync(at))) return result(128)
+  if (at === tmp || at === join(tmp, "hub") || (at && !existsSync(at))) return result(128)
   gitCalls.push(args.join(" "))
   switch (args.join(" ")) {
     case "rev-parse --path-format=absolute --git-common-dir":
@@ -577,6 +577,21 @@ describe("handoff-cleanup", () => {
     assert.equal(existsSync(open) && existsSync(csv), true)
   })
 
+  test("orch 작업 폴더를 링크로 이어도 대기열의 지시서와 그 안에 둔 열린 카드의 미리보기를 남긴다", async () => {
+    const real = join(tmp, "orch-real")
+    fs.renameSync(orch, real)
+    symlinkSync(real, orch)
+    const queued = make(".orch/specs/spec-queued.md", spec("queued", "item-done"))
+    make(".orch/queue/launch-wait.json", JSON.stringify([{ command: "launch", cwd: repo, args: [], registeredAt: 1, id: "queued", spec: queued }]))
+    const open = make(".orch/shots/card-1/index.html", "<p>", 9)
+    const csv = make(".orch/shots/card-1/rows.csv", "a,b\n", 9)
+    for (const dir of ["shots/card-1", "shots"]) age(join(orch, dir), 9)
+    make(".orch/state/approvals.json", JSON.stringify({ seq: 1, entries: [{ ...pressedCard(1, "card-1", "open", open, 9), closedAt: null, press: null }] }), 0)
+    const other = make(".orch/raw.csv", "a,b\n", 9)
+    const r = await ok(["--apply", "--previews", ".orch/shots"])
+    assert.deepEqual([queued, open, csv, other].map(existsSync), [true, true, true, false], r.stdout + r.stderr)
+  })
+
   test("새 배치의 상태 폴더와 표지 파일은 3일이 지나도 옮기지 않고, 같은 날짜의 모르는 폴더만 옮긴다", async () => {
     rmSync(join(orch, "state"), { recursive: true })
     make(".orch/state", "표지", 5)
@@ -737,6 +752,40 @@ describe("handoff-cleanup", () => {
       ["item-young", "revise", null],
     ])
     assert.doesNotMatch((await ok(["--apply"])).stdout, /APPROVAL-EXPIRED/)
+  })
+
+  test("승인 파일을 다른 저장소와 함께 쓰면 이 저장소의 미리보기 밖을 가리키는 카드는 기한이 지나도 닫지 않는다", async () => {
+    const hub = join(tmp, "hub")
+    const theirs = make("../other/previews/theirs.html", "<p>", 0)
+    const mine = make(".orch/previews/mine.html", "<p>", 0)
+    const entries = [pressedCard(1, "mine", "approved", mine, 4), pressedCard(2, "theirs", "approved", theirs, 4)]
+    const approvals = make("../hub/.orch/state/approvals.json", JSON.stringify({ seq: 2, entries }), 0)
+    make("../hub/.orch/board.json", JSON.stringify({ items: [] }), 0)
+    writeFileSync(join(orch, "config.json"), JSON.stringify({ finish: { board: join(hub, ".orch/board.json") } }))
+    const r = await clean(["--apply"], {}, { noBoard: true })
+    assert.equal(r.code, 0, r.stderr)
+    assert.deepEqual(r.stdout.match(/APPROVAL-EXPIRED \S+/g), ["APPROVAL-EXPIRED mine"])
+    const states = (JSON.parse(readFileSync(approvals, "utf8")).entries as { state: string }[]).map(({ state }) => state)
+    assert.deepEqual(states, ["cancelled", "approved"])
+  })
+
+  test("만료 카드를 닫지 못하면 닫았다는 줄 대신 이유를 낸다", async (t) => {
+    const old = make(".orch/previews/item-old/body.md", "본문", 0)
+    make(".orch/state/approvals.json", JSON.stringify({ seq: 1, entries: [pressedCard(1, "item-old", "approved", old, 4)] }), 0)
+    const real = fs.renameSync
+    const mocked = t.mock.method(fs, "renameSync", (from: fs.PathLike, to: fs.PathLike) => {
+      if (String(to).endsWith("approvals.json")) throw Object.assign(new Error("ENOSPC"), { code: "ENOSPC" })
+      real(from, to)
+    })
+    syncBuiltinESMExports()
+    try {
+      const r = await ok(["--apply"])
+      assert.match(r.stdout, /승인 카드를 닫지 못했다: ENOSPC/)
+      assert.doesNotMatch(r.stdout, /APPROVAL-EXPIRED/)
+    } finally {
+      mocked.mock.restore()
+      syncBuiltinESMExports()
+    }
   })
 
   test("설정의 cleanup.previews 가 null 이면 미리보기 폴더를 보지 않는다", async () => {
@@ -1066,6 +1115,7 @@ describe("handoff-cleanup", () => {
   describe("명령을 잘못 불렀거나 돌리면 안 되는 저장소", () => {
     const refused: [string, string[]][] = [
       ["기한이 빈 값이다", ["--queue-days", ""]],
+      ["기한이 공백뿐이다", ["--queue-days", " "]],
       ["기한이 수가 아니다", ["--queue-days", "하루"]],
       ["모르는 인자가 붙었다", ["extra"]],
       ["세션 밖에서 쓰는 이유가 비었다", ["--not-main="]],
@@ -1153,11 +1203,14 @@ describe("handoff-cleanup", () => {
 
   test("--orch-dir 로 준 폴더만 정리하고, 이 저장소의 기본 폴더가 아니면 옛 handoff 를 옮기지 않는다", async () => {
     const legacy = make(".orch/handoff/pr-78/body.md", "열린 PR")
+    const theirs = make("other-orch/handoff/pr-78/body.md", "열린 PR", 9)
+    for (const dir of ["pr-78", "."]) age(join(repo, "other-orch/handoff", dir), 9)
     const mine = make(".orch/queue/q.out", "QUEUE-DONE\n", 4)
     const other = make("other-orch/queue/q.out", "QUEUE-DONE\n", 4)
     const r = await ok(["--apply", "--orch-dir", "other-orch"])
     assert.match(r.stdout, /옮김 other-orch\/queue\/q\.out/)
     assert.deepEqual([legacy, mine, other].map(existsSync), [true, true, false])
+    assert.equal(existsSync(theirs), true, "그 폴더의 옛 handoff 도 오래된 폴더로 보고 옮기지 않는다")
     await ok(["--apply", "--orch-dir", ".orch"])
     assert.deepEqual([legacy, mine].map(existsSync), [false, false], "기본 폴더를 이름으로 주면 옛 handoff 도 옮긴다")
   })
@@ -1359,6 +1412,19 @@ describe("handoff-cleanup", () => {
 
       await ok(["--apply"], done, model)
       assert.equal(existsSync(mine), false)
+    })
+
+    test("이름에 PR 번호가 둘이면 뒤 번호의 worker 만 살아 있어도 폴더를 남긴다", async () => {
+      const path = join(tmp, "wt", "feat-live")
+      worktrees.set("feat-live", path)
+      const both = make(".orch/from-workers/pr-77-pr-79-compare/body.md", "비교")
+      const env = {
+        FAKE_RUN_TASKS: JSON.stringify({ run_a: [{ id: "t1", status: "dispatched", spec: "리뷰 지적을 반영한다" }] }),
+        FAKE_WORKERS: JSON.stringify([{ runId: "run_a", taskId: "t1", dispatchId: "d1", dispatchStatus: "dispatched", workerState: "running", resource: { worktreeId: `repo::${path}` } }]),
+      }
+      const r = await ok(["--apply"], env, { states: { "77": "MERGED", "79": "MERGED" }, heads: { "feat-live": 79 } })
+      assert.match(r.stderr, /pr-77-pr-79-compare: PR 79 의 worker 가 아직 살아 있다/)
+      assert.equal(existsSync(both), true)
     })
 
     test("워크트리 목록을 읽지 못하면 머지된 PR 에 살아 있는 worker 가 없다고 보지 않는다", async () => {

@@ -4,6 +4,7 @@ import { existsSync, mkdirSync, mkdtempSync, readdirSync, realpathSync, rmSync, 
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { afterEach, beforeEach, describe, test } from "node:test"
+import { LockTimeout, withFileLock } from "../../../../../modules/file-lock.ts"
 import { addToIndex, allIndexes, indexDir, readIndex, updateIndex } from "./docker-index.ts"
 
 let tmp: string
@@ -82,6 +83,17 @@ describe("생성 인덱스", () => {
     addToIndex(owner, { images: ["i1"] })
     writeFileSync(join(indexDir(), "d1.copy"), "")
     assert.equal(allIndexes().length, 1)
+  })
+
+  test("인덱스를 읽어 고치는 동안에는 래퍼나 다른 정리가 같은 인덱스에 쓰지 못한다", () => {
+    addToIndex(owner, { images: ["i1"] })
+    const file = join(indexDir(), "d1.json")
+    updateIndex("d1", (current) => {
+      assert.throws(() => withFileLock(file, () => {}, { waitMs: 0 }), LockTimeout)
+      return current
+    })
+    // 고친 뒤에는 잠금을 놓는다
+    withFileLock(file, () => {}, { waitMs: 0 })
   })
 
   test("이미 지운 인덱스를 다시 지워도 오류가 아니다", () => {

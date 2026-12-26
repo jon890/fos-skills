@@ -57,7 +57,9 @@ if (is('repo', 'show')) out({ repo: {} })
 // terminals_default 는 --limit 을 주지 않았을 때, terminals_max 는 언제나 낼 수 있는 가장 큰 수다
 // terminals_lost 는 옛 dispatch 를 abandon 한 뒤의 목록 읽기를 실패시킨다
 // late_shell 은 다시 연 빈 셸을 옛 터미널을 닫은 뒤 두 번째 목록부터 낸다
+// shell_list_fails 는 옛 터미널을 닫은 뒤의 첫 목록 읽기를 실패시킨다
 if (is('terminal', 'list')) {
+  if (state.shell_list_fails && !state.terminals.some((t) => t.handle === 'term_old')) { state.shell_list_fails = false; out({}, 1) }
   if (state.late && --state.late.reads < 0) { state.terminals.push(state.late.shell); state.late = null }
   if (state.terminals_lost && state.dispatches.ctx_old.status === 'abandoned') out({}, 1)
   const shown = state.terminals.slice(0, Math.min(Number(opt('--limit') || state.terminals_default || 1000), state.terminals_max || Infinity))
@@ -80,6 +82,7 @@ if (is('orchestration', 'worker-show')) {
   if (!d) out({}, 1)
   out({ dispatch: Object.assign({ id }, d), worker: { agentTerminalHandle: d.terminal, worktreeId: 'repo::' + state.worktree, startOptions: { launch: { effective: d.effective } }, stage: 'input_accepted', ...d.worker } })
 }
+if (is('orchestration', 'dispatch-show') && state.latest_fails) out({}, 1)
 if (is('orchestration', 'dispatch-show')) out({ dispatch: { id: state.latest, status: (state.dispatches[state.latest] || {}).status } })
 if (is('orchestration', 'task-list')) {
   if (state.task_list_fails && state.dispatches.ctx_old.status === 'abandoned') { state.task_list_fails = false; out({}, 1) }
@@ -681,6 +684,17 @@ describe("띄우기 전 확인", () => {
       "claude",
     ],
     ["걸린 dispatch 가운데 띄운 계정을 모르는 것이 있으면 Codex 를 건너뛴다", () => (codexLimited({ dispatches: ["ctx_old", "ctx_unknown"] }), launchedWith("codex-other")), "claude"],
+    [
+      "지금 Codex 계정을 읽지 못하면 계정을 바꿨다고 보지 않고 Codex 를 건너뛴다",
+      () => {
+        codexLimited()
+        launchedWith("codex-other")
+        const saved = JSON.parse(readFileSync(stateFile, "utf8"))
+        delete saved.accounts.codex
+        writeFileSync(stateFile, JSON.stringify(saved))
+      },
+      "claude",
+    ],
   ] as const) {
     test(`한도 기록이 24시간 안이어도 ${name}`, async () => {
       state({ accounts: codexLooksFine() })
@@ -1172,6 +1186,11 @@ describe("옛 worker 를 확인하지 못하면 건드리지 않는다", () => {
     assert.equal((await relaunchFake(launched, 0)).code, 0)
   })
 
+  test("같은 Task 의 마지막 dispatch 조회가 실패하면 더 새 worker 가 없다고 보지 않고 거부한다", async () => {
+    state({ latest_fails: true })
+    await refuses(/^RELAUNCH-REFUSED orca orchestration dispatch-show 를 읽지 못했다/m)
+  })
+
   // 새 지시서에는 쓰지 못하는 비교 칸이 남은 옛 지시서
   const oldSelection = (effort: string) =>
     writeFileSync(spec, readFileSync(spec, "utf8").replace(/^worker 선택:.*$/m, `worker 선택: \`codex\` \`gpt-6.1-sol\` effort \`${effort}\`. 행: impl-explore. 비교: 없음. 이유: 테스트.`))
@@ -1315,6 +1334,26 @@ describe("옛 worker 를 멈춘 뒤 새 worker 를 띄우기까지", () => {
     assert.match(r.stdout, /^RELAUNCH-SHELL term_shell /m)
   })
 
+  test("옛 터미널을 닫은 뒤 목록을 한 번 읽지 못해도 멈춘 worker 를 그대로 두지 않고 새 worker 를 띄운다", async () => {
+    state({ shell_list_fails: true })
+    const r = await relaunchFake(launched, 0)
+    assert.equal(r.code, 0, r.out)
+    assert.equal(starts().length, 1)
+  })
+
+  for (const [name, path] of [
+    ["한도 기록이", () => join(env.ORCH_MACHINE_DIR!, "worker-limited.json")],
+    ["띄우기 이력이", () => join(repo, ".orch/state/launch-history.jsonl")],
+  ] as const)
+    test(`${name} 깨져 읽지 못해도 방금 걸린 제공자를 건너뛰고 다시 띄운다`, async () => {
+      writeSpec("codex", "gpt-6.2-sol", "medium")
+      mkdirSync(path(), { recursive: true })
+      const r = await relaunch([], [], { ...env, LAUNCH_WORKER: join(binDir, "fake-launcher.ts"), FAKE_LAUNCH_OUT: launched })
+      assert.equal(r.code, 0, r.out)
+      assert.equal(starts().length, 1)
+      for (const line of launcherCalls()) assert.match(line, /--limited-provider codex/)
+    })
+
   test("Task 상태는 목록의 다른 Task 가 아니라 이 Task 의 것으로 정한다", async () => {
     state({ other_tasks: [{ id: "task_0", status: "failed" }] })
     const r = await relaunchFake(launched, 0)
@@ -1348,6 +1387,25 @@ describe("옛 worker 를 멈춘 뒤 새 worker 를 띄우기까지", () => {
     const r = await relaunchFake("", 0)
     const texts = [...launcherCalls(), r.stdout.split(" NEXT ")[1]]
     for (const line of texts) assert.doesNotMatch(line, /--(?:dirty-ack|working-ack|lint-ack|grade-ack|watch|not-main|limited)\b/)
+  })
+
+  test("새 worker 를 지켜보는 시간이 끝나기 전에 띄우는 자식을 끊지 않는다", async () => {
+    const fake = { ...env, LAUNCH_WORKER: join(binDir, "fake-launcher.ts"), FAKE_LAUNCH_OUT: launched }
+    for (const [extra, seconds] of [
+      [[], 90],
+      [["--watch", "3600"], 3600],
+    ] as const) {
+      state({})
+      const limits: (number | undefined)[] = []
+      const timed: AsyncRunner = (argv, opts) => {
+        if (!argv.includes("--preflight")) limits.push(opts?.timeoutMs)
+        return execute(argv, opts)
+      }
+      const r = await inRelaunch(() => main(["--dispatch", "ctx_old", "--run", "run_1", ...extra, "--", "--agent", "claude", "--model", "claude-opus-5-5", "--effort", "medium"], timed), fake)
+      assert.equal(r.code, 0, r.stdout + r.stderr)
+      assert.equal(limits.length, 1)
+      assert.ok((limits[0] ?? 0) > seconds * 1000, `${seconds}초를 지켜보는 자식을 ${limits[0]}ms 에 끊는다`)
+    }
   })
 
   test("끝난 dispatch 라도 --limited 를 주면 그 제공자를 건너뛰고 한도 기록에 적는다", async () => {

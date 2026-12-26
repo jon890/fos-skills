@@ -12,6 +12,7 @@ import {
   isPublicDelivery,
   keyOfPath,
   linkProblems,
+  matchesTopic,
   mergeDoc,
   parseDoc,
   parseEvidence,
@@ -333,4 +334,184 @@ test("표준 사설 대역 자체의 설명은 통과시키고 더 잘게 나눈
     assert.deepEqual(textProblems(text), ["사내 주소"], text)
   // URL 은 같은 주소를 숫자 하나, 이름 끝의 점, IPv4 를 담은 IPv6 로도 받는다
   for (const url of ["https://2886730500/", "https://wiki.lan./", "https://[::ffff:10.1.2.3]/", "https://wiki/", "https://nas.home/"]) assert.deepEqual(linkProblems(url), ["사내 주소"], url)
+})
+
+// 아래 테스트의 본문은 한 줄에 사유가 하나만 나오게 적었다. 사유가 둘이면 한 규칙이 빠져도 다른 규칙이 막아 드러나지 않는다
+test("본문의 계정 이름은 줄 처음, 괄호 안, 숫자로 시작하는 꼴도 막고 패키지 이름은 계정으로 보지 않는다", () => {
+  for (const text of ["@fake-person 이 승인한다", "승인은 (@fake-person) 이 한다", "@9fake 가 승인한다", "@Fake 가 승인한다", "@f 가 승인한다"])
+    assert.deepEqual(textProblems(text), ["계정 이름"], text)
+  for (const text of ["@fake-scope/tool 을 설치한다", "@fake-scope/sub-tool/bin 을 부른다"]) assert.deepEqual(textProblems(text), [], text)
+})
+
+test("설정 값은 대입뿐 아니라 JSON 과 명령줄 옵션으로 적어도 막는다", () => {
+  for (const text of [
+    "REVIEW_MODEL=fake 를 둔다",
+    "`review.model=fake` 를 둔다",
+    "(timeout = 30) 을 둔다",
+    '{"timeout": 30} 을 둔다',
+    '{"review.model":"fake-model"} 을 둔다',
+    "--model=fake 로 연다",
+    "실행할 때 --review-model=fake 를 준다",
+  ])
+    assert.deepEqual(textProblems(text), ["설정 값"], text)
+  assert.deepEqual(textProblems("review_model 은 설정 화면에서 고른다"), [], "값이 없는 설정 이름은 막지 않는다")
+})
+
+test("근거 링크는 계정이나 비밀번호 하나만 들어도, 자기 컴퓨터를 가리켜도, 읽을 수 없어도 막는다", () => {
+  for (const [url, reason] of [
+    ["https://fake@example.com/docs", "URL 인증 정보"],
+    ["https://:pw@example.com/docs", "URL 인증 정보"],
+    ["https://0.0.0.0/docs", "비공개 목적지"],
+    ["https://[::1]/docs", "비공개 목적지"],
+    ["https://[::]/docs", "비공개 목적지"],
+    ["https://app.localhost/docs", "비공개 목적지"],
+    ["https://example.com:포트/docs", "링크 꼴"],
+  ])
+    assert.deepEqual(checkAutomatic(doc({ evidence: [url] })), { verdict: "blocked", reasons: [reason] }, url)
+})
+
+test("본문에 적은 자기 컴퓨터 링크도 인증 정보가 들면 막고, 밖의 http 링크는 비공개 목적지로 막는다", () => {
+  assert.deepEqual(textProblems("http://fake:pw@localhost:3000 을 연다"), ["URL 인증 정보"])
+  assert.deepEqual(textProblems("http://example.com/docs 를 연다"), ["비공개 목적지"])
+})
+
+test("본문 링크의 포트 뒤에 문장 부호나 조사, 닫는 괄호가 붙어도 점 없는 사내 이름을 막는다", () => {
+  for (const tail of [".", ",", ":", ";", "!", "?", "'", '"', "*", "**", "?!", "에서", "다", ")", ">", "]", "`"])
+    assert.deepEqual(textProblems(`https://wiki:8443${tail} 확인한다`), ["사내 주소"], tail)
+})
+
+test("한 줄에서 공개 주소 뒤에 적은 사내 주소도 막는다", () => {
+  for (const text of ["2001:db8::1 과 fd12:3456::1 을 쓴다", "example.com 과 wiki.lan 을 쓴다", "8.8.8.8 과 10.1.2.3 을 쓴다", "https://example.com/a 와 https://wiki/a 를 쓴다"])
+    assert.deepEqual(textProblems(text), ["사내 주소"], text)
+})
+
+test("대문자, 줄이지 않은 IPv6, 이름표 뒤, 파일이나 숫자처럼 보이는 이름으로 적은 사내 주소도 막는다", () => {
+  for (const text of [
+    "NAS.HOME.ARPA 를 연다",
+    "HTTPS://WIKI/a 를 연다",
+    "FD12:3456::1 에 접속한다",
+    "fd12:3456:789a:bcde:f012:3456:789a:bcde 에 접속한다",
+    "ip:fd00::1 에 접속한다",
+    "dev.env.local 에 접속한다",
+    "10gw.corp 에 접속한다",
+    "db.internal.node1 에 접속한다",
+  ])
+    assert.deepEqual(textProblems(text), ["사내 주소"], text)
+})
+
+test("주제, 링크 설명, 공개 화면의 재현 방법에 든 민감값도 막는다", () => {
+  const blocked = { verdict: "blocked", reasons: ["계정 이름"] }
+  assert.deepEqual(checkAutomatic(doc({ topic: "@fake-person 의 리뷰 설정" })), blocked)
+  assert.deepEqual(checkAutomatic(doc({ evidence: ["https://example.com/docs @fake-person 의 글"] })), blocked)
+  assert.deepEqual(checkAutomatic(doc({ evidence: ["공개 화면 2026-12-10: @fake-person 의 화면을 연다"] })), blocked)
+})
+
+test("없는 날짜에 확인했다는 공개 화면은 근거가 아니다", () => {
+  assert.deepEqual(checkAutomatic(doc({ evidence: ["공개 화면 2026-13-10: 설정 메뉴를 연다"] })), { verdict: "blocked", reasons: ["확인 날짜 없음"] })
+})
+
+test("파일 검사는 원문에서만 드러난 비밀값과 경로 위반을 저마다 막고, 함께 걸리면 둘 다 알린다", () => {
+  const path = docPath("codex")
+  const secret = renderDoc(doc({ evidence: [`https://example.com/ghp_${"z".repeat(36)}`] }))
+  const account = "docs/knowledge/public/@fake-person.md"
+  assert.deepEqual(checkAutomatic({ ...parseDoc(secret)!, path }), { verdict: "pass" }, "칸마다 보는 규칙은 링크 경로를 보지 않는다")
+  assert.deepEqual(checkDocFile(secret, path), { verdict: "blocked", reasons: ["비밀값 꼴(github-token)"] })
+  assert.deepEqual(checkDocFile(renderDoc(doc()), account), { verdict: "blocked", reasons: ["파일 경로"] })
+  assert.deepEqual(checkDocFile(secret, account), { verdict: "blocked", reasons: ["파일 경로", "비밀값 꼴(github-token)"] })
+})
+
+test("공개 폴더의 파일 이름은 80자까지의 한글, 영문 소문자, 숫자, 하이픈만 받고 아주 긴 주제의 키도 그 안에 든다", () => {
+  for (const key of ["a".repeat(80), "가".repeat(80), "2026-codex-설정"]) assert.equal(keyOfPath(docPath(key)), key, key)
+  for (const key of ["a".repeat(81), "@fake-person", ".hidden", "-a", "a b", "a.fake", ""]) assert.equal(keyOfPath(docPath(key)), null, key)
+  for (const path of [`other/${docPath("codex")}`, `${docPath("codex")}.ts`]) assert.equal(keyOfPath(path), null, path)
+  for (const topic of ["가".repeat(200), `${"a".repeat(59)} ${"b".repeat(100)}`]) {
+    const key = topicKey(topic)
+    assert.equal(keyOfPath(docPath(key)), key)
+    assert.doesNotMatch(key, /-$/)
+  }
+})
+
+test("머리가 닫히지 않았거나 주제가 없는 파일은 문서로 읽지 않고, 날이 빠진 확인 날짜는 날짜 모름이다", () => {
+  assert.equal(parseDoc("---\n주제: Codex 리뷰 설정\n마지막 확인: 2026-12-10\n"), null)
+  assert.equal(parseDoc("---\n마지막 확인: 2026-12-10\n---\n"), null)
+  assert.equal(parseDoc(renderDoc(doc()).replace("2026-12-10", "2026-12"))?.verified, null)
+})
+
+test("정해진 절 밖의 목록과 머리의 모르는 줄은 맥락이나 근거로 읽지 않고, 읽다가 멈추지도 않는다", () => {
+  const text = renderDoc(doc())
+  const loose = text.replace("---\n# ", "알 수 없는 줄\n---\n- 절 앞의 목록\n# ")
+  assert.deepEqual(parseDoc(`${loose}\n## 메모\n\n- 다른 절의 목록\n`), doc())
+  assert.equal(strictDoc("# 꼴이 없는 글\n"), null)
+})
+
+test("기존 문서에 새 근거를 더해도 기존 문서는 그대로라 새 근거를 이미 반영한 것으로 보지 않는다", () => {
+  const base = doc()
+  const merged = mergeDoc(base, base.topic, [{ text: base.context[0], date: "2026-12-16" }], [{ text: SCREEN, date: "2026-12-16" }])
+  assert.deepEqual(base, doc())
+  assert.equal(sameContent(base, merged), false)
+  const more = mergeDoc(base, base.topic, [{ text: "조직 설정이 앞선다", date: "2026-12-16" }], [])
+  assert.deepEqual(base, doc())
+  assert.equal(sameContent(base, more), false, "앞줄이 모두 같아도 줄이 늘었으면 다른 내용이다")
+})
+
+test("빈칸이나 한글 조합 방식만 다른 사실과 근거는 이미 있는 줄로 보고 다시 싣지 않는다", () => {
+  const again = (line: string) => ({ text: ` ${line.normalize("NFD").replaceAll(" ", "  ")} `, date: "2026-12-16" })
+  const base = doc({ evidence: [LINK, SCREEN] })
+  assert.deepEqual(mergeDoc(base, base.topic, base.context.map(again), base.evidence.map(again)), base)
+})
+
+test("찾는 주제가 문서 주제의 일부이거나 더 길어도 찾고, 꼴을 읽지 못한 문서는 파일 이름이 같을 때만 찾는다", () => {
+  const read = { key: "codex", doc: { topic: "Codex 리뷰 설정" } }
+  for (const topic of ["codex  리뷰 설정", "리뷰 설정", "Codex 리뷰 설정 화면", "Codex"]) assert.equal(matchesTopic(read, topic), true, topic)
+  for (const topic of ["배포 알림", " "]) assert.equal(matchesTopic(read, topic), false, topic)
+  const broken = { key: "codex-리뷰-설정", doc: null }
+  assert.equal(matchesTopic(broken, "Codex 리뷰 설정"), true)
+  assert.equal(matchesTopic(broken, "Codex"), false)
+})
+
+// 받은 요청 본문의 공개 데이터를 고친다. 지문은 그대로 둔다
+function receivedPayload(): Payload {
+  const candidates = [{ id: "a", layer: "회사", topic: "Codex 리뷰 설정", kind: "새 사실", fix: "", facts: [{ date: "2026-12-16", fact: "설정 화면 위치", source: LINK }] }]
+  return {
+    kind: "orch-knowledge-public",
+    version: 1,
+    bundle: "2026-12-16",
+    deliveryId: "knowledge-public-2026-12-16-1",
+    source: { repo: "/r", run: "run_1" },
+    candidates,
+    hash: candidatesHash(candidates),
+  }
+}
+
+test("승인한 뒤 후보의 층, 주제, 날짜, 출처 가운데 하나만 바뀌어도 지문이 맞지 않아 받지 않는다", () => {
+  const sent = receivedPayload()
+  assert.equal(readPayload(payloadBody(sent)).ok, true)
+  const [c] = sent.candidates
+  const changed = [
+    ...[{ id: "b" }, { layer: "공개" }, { topic: "다른 주제" }, { kind: "기존 쪽 고침" }, { fix: docPath("codex") }].map((over) => ({ ...c, ...over })),
+    ...[{ date: "2026-12-17" }, { fact: "다른 사실" }, { source: SCREEN }].map((over) => ({ ...c, facts: [{ ...c.facts[0], ...over }] })),
+  ]
+  for (const one of changed) assert.deepEqual(readPayload(payloadBody({ ...sent, candidates: [one] })), { ok: false, reason: "공개 데이터 지문이 맞지 않는다" }, JSON.stringify(one))
+  assert.equal(readPayload(payloadBody({ ...sent, candidates: [] })).ok, false, "후보를 모두 지웠다")
+})
+
+test("칸이 빠지거나 끊긴 공개 데이터는 예외 없이 이유를 돌려줘 다른 요청의 처리를 막지 않는다", () => {
+  const sent = receivedPayload()
+  const [c] = sent.candidates
+  const broken = { ok: false, reason: "공개 데이터 꼴이 깨졌다" }
+  const read = (value: unknown) => readPayload(payloadBody(value as Payload))
+  for (const key of ["bundle", "deliveryId", "hash", "source", "candidates"]) assert.deepEqual(read({ ...sent, [key]: undefined }), broken, key)
+  for (const key of ["repo", "run"]) assert.deepEqual(read({ ...sent, source: { ...sent.source, [key]: undefined } }), broken, key)
+  for (const key of ["id", "layer", "topic", "kind", "fix", "facts"]) assert.deepEqual(read({ ...sent, candidates: [c, { ...c, [key]: undefined }] }), broken, key)
+  for (const key of ["date", "fact", "source"]) assert.deepEqual(read({ ...sent, candidates: [{ ...c, facts: [c.facts[0], { ...c.facts[0], [key]: undefined }] }] }), broken, key)
+  for (const none of [null, 0]) {
+    assert.deepEqual(read({ ...sent, candidates: [none] }), broken)
+    assert.deepEqual(read({ ...sent, candidates: [{ ...c, facts: [none] }] }), broken)
+  }
+  const body = payloadBody(sent)
+  const at = body.lastIndexOf("\n```")
+  assert.deepEqual(readPayload(body.slice(0, at)), { ok: false, reason: "공개 데이터 블록이 닫히지 않았다" })
+  assert.deepEqual(readPayload(body.replace(JSON.stringify(sent), "null")), { ok: false, reason: "공개 데이터 종류가 다르다" })
+  assert.deepEqual(read({ ...sent, kind: "orch-knowledge" }), { ok: false, reason: "공개 데이터 종류가 다르다" })
+  assert.deepEqual(readPayload(body.replace(JSON.stringify(sent), "{")), { ok: false, reason: "공개 데이터가 JSON 이 아니다" })
 })

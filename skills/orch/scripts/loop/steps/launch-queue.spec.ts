@@ -32,6 +32,7 @@ import { baseArg, checkLaunchQueue, coordinatorFor, exitText, failureText, noPrA
 import { memoryOf, prsState } from "../../../tests/fixtures/github-spec.ts"
 import { withGitHub } from "../../lib/github/port.ts"
 import { claimAssignment, rememberAssignmentReceipt, workAssignments } from "../../lib/launch/work-assignment.ts"
+import { launch } from "../../../tests/fixtures/routing-fakes.ts"
 import { launchHistory, recordHistory } from "../../lib/launch/launch-history.ts"
 import { readLaunch, recordLaunch } from "../../lib/launch/launched.ts"
 import { launchInProcess } from "../../../tests/helpers/launch-worker-inproc.ts"
@@ -1207,6 +1208,33 @@ test("worker-start 중 끊긴 실행이라도 그 워크트리에 살아 있는 
   assert.equal(readLaunch(repo, "ctx_live")?.work_id, assignment.work_id)
 })
 
+test("끊긴 띄우기를 복구할 때 worker 가 ready 면 최초 배정의 시작을 적고, 아직 준비 중이면 적지 않는다", async () => {
+  for (const [name, workerState, started] of [
+    ["ready", "ready", true],
+    ["starting", "starting", false],
+  ] as const) {
+    process.env.ORCH_CAPACITY_FORCE = "memory"
+    const asked = request(name)
+    assert.ok("id" in (await admitLaunch(repo, asked)))
+    process.env.ORCH_CAPACITY_FORCE = "open"
+    const worktree = join(root, `wt-${name}`)
+    mkdirSync(worktree)
+    const spec = asked.spec!
+    const dispatch = `ctx_${name}`
+    writeFileSync(spec, "# 작업")
+    const claim = await claimAssignment(repo, { spec, text: "# 작업", branch: `feat/${name}`, worktree, at: new Date().toISOString(), task: null, previous: null })
+    assert.ok(claim && claim !== "pending")
+    recordLaunch(repo, { dispatch, task: "task_live", terminal: "term_live", worktree, run: "run_a", branch: `feat/${name}`, spec })
+    await retryLaunchWaits(repo, "run_a", {
+      notify: () => ({ ok: true, id: "sent" }),
+      replay: async () => interrupted(worktree),
+      workers: () => ({ ok: true, rows: [{ ...liveRow(worktree, "dispatched"), dispatchId: dispatch, workerState }] }),
+    })
+    const row = workAssignments(repo).find((entry) => entry.work_id === claim.work_id)!
+    assert.deepEqual([row.first_dispatch, !!row.pending], started ? [dispatch, false] : [undefined, true], name)
+  }
+})
+
 // 2026-12-07 nhncloud-cli: launch-worker 가 시작 실패로 끝나며 띄운 기록만 남겨, 이력이 없는 채로 완료 감시가 DONE-SUSPECT 를 냈다
 test("띄운 기록은 있지만 영구 이력이 빠진 dispatch 를 찾으면 기록은 그대로 두고 이력만 남긴다", async () => {
   const waiting = await admitLaunch(repo, request("half"))
@@ -2287,7 +2315,7 @@ test("틱이 도는 사이 지시서를 클라우드에서만 시작하도록 �
 // ---- 담당 저장소 ----
 
 // repo 의 루프가 담당 저장소 other 의 대기 목록을 다시 시도하는 틱. Orca 와 띄우기는 함수가 답하고, 다시 띄운 지시서와 보낸 알림을 적는다
-async function coveredTick(over: { runList?: boolean; workers?: Record<string, unknown>[]; ctx?: Partial<StepContext> } = {}) {
+async function coveredTick(over: { runList?: boolean; workers?: Record<string, unknown>[]; read?: () => RunResult; ctx?: Partial<StepContext> } = {}) {
   const launches: string[] = []
   const sent: string[] = []
   const reply = (result: unknown): RunResult => ({ code: 0, stdout: JSON.stringify({ ok: true, result }), stderr: "", timedOut: false })
@@ -2298,6 +2326,7 @@ async function coveredTick(over: { runList?: boolean; workers?: Record<string, u
   ]
   const orca = (args: string[]): RunResult => {
     if (args[1] === "run-list") return over.runList === false ? failed : reply({ runs })
+    if (args[1] === "read" && over.read) return over.read()
     if (args[0] === "terminal") return reply({ terminals: runs.map((run) => ({ handle: run.coordinator_handle, agentIdentity: "claude", connected: true })), truncated: false })
     if (args[0] === "repo") return reply({ repos: [] })
     if (args[1] === "worker-list") return reply({ workers: (over.workers ?? []).filter((row) => row.runId === args[args.indexOf("--run") + 1]), scope: { source: "flag" }, page: {} })
@@ -2331,6 +2360,32 @@ async function covered(over: Partial<Wait> = {}): Promise<void> {
   await editLaunchWaits(other, (rows) => void Object.assign(rows[0], over))
   process.env.ORCH_CAPACITY_FORCE = "open"
 }
+
+test("끊긴 실행의 화면 읽기가 시간을 넘기면 다른 Run 과 담당 저장소의 확인도 다음 틱으로 미룬다", async () => {
+  await covered()
+  await editLaunchWaits(other, (rows) => void rows.splice(0))
+  const starts = [
+    [repo, "1", "run_a"],
+    [repo, "2", "run_b"],
+    [other, "3", "run_a"],
+  ] as const
+  for (const [at, id, run] of starts) {
+    const [spec, worktree, branch] = [join(at, `lost${id}.md`), join(at, `wt-lost${id}`), `feat/lost${id}`]
+    writeFileSync(spec, "# 작업")
+    const claim = await claimAssignment(at, { spec, text: "# 작업", branch, worktree, at: new Date().toISOString(), task: null, previous: null })
+    assert.ok(claim && claim !== "pending")
+    await rememberAssignmentReceipt(at, claim, launch({ dispatch: `ctx_${id}`, task: `task_${id}`, run, worktree, spec, branch, at: new Date().toISOString() }))
+  }
+  const workers = starts.map(([, id, run]) => ({ dispatchId: `ctx_${id}`, taskId: `task_${id}`, runId: run, dispatchStatus: "failed", workerState: "abandoned", agentTerminalHandle: `term_${id}` }))
+  const ctx = { runs: ["run_a", "run_b"].map((run) => ({ run, specsDir: null })) } as unknown as Partial<StepContext>
+  const held = () => [repo, other].map((at) => workAssignments(at).filter((row) => row.pending).length)
+  let reads = 0
+  await coveredTick({ workers, ctx, read: () => (reads++, { code: 124, stdout: "", stderr: "", timedOut: true }) })
+  assert.deepEqual([reads, held()], [1, [2, 1]])
+  const shell = { code: 0, stdout: JSON.stringify({ ok: true, result: { terminal: { tail: ["$ "] } } }), stderr: "", timedOut: false }
+  await coveredTick({ workers, ctx, read: () => shell })
+  assert.deepEqual(held(), [0, 0])
+})
 
 test("담당 저장소에 자기 메인이 없으면 대신 띄우고, 있거나 있는지 모르면 띄우지 않는다", async () => {
   await covered()

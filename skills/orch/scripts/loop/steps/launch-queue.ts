@@ -80,7 +80,7 @@ import {
   type OpenPrGate,
 } from "../../lib/launch/launch-queue.ts"
 import { LAUNCH_RETRY, limitWaiting, nextRetry, readRetry, retryText, retryWaiting } from "../../lib/launch/launch-retry.ts"
-import { reconcileWaitingAssignments, recoverAssignment } from "../../lib/launch/work-assignment.ts"
+import { type LookupRound, reconcileWaitingAssignments, recoverAssignment } from "../../lib/launch/work-assignment.ts"
 import type { Launch } from "../../lib/launch/launched-workers.schema.ts"
 import { launchesAt, readLaunch, recordLaunch } from "../../lib/launch/launched.ts"
 import { TURN_BUSY_MS } from "../../lib/machine/launch-turn.ts"
@@ -88,6 +88,7 @@ import { launchBlock, observe, reserveWorker } from "../../lib/machine/machine-c
 import { growIntervalSec } from "../../lib/machine/machine-config.ts"
 import { runAsync, scriptCommand, type RunResult } from "../../lib/proc.ts"
 import { acquireQueueLock, releaseQueueLock } from "../../lib/queue/queue-lock.ts"
+import { LIVE_WORKER } from "../../lib/worker/worker-state.ts"
 import { LIVE_DISPATCH, workerFor, workerRows } from "../../lib/worker/workers.ts"
 import { DIGEST_KINDS } from "../../lib/coordinator/notice-digest.ts"
 import { coveredRepos, findMain, runCoordinators } from "../../lib/coordinator/main-coordinator.ts"
@@ -354,7 +355,8 @@ async function recordFound(repo: string, run: string, row: LaunchWait, found: Js
     const at = new Date().toISOString()
     let workId: string | undefined
     try {
-      if (found.dispatchStatus === "running" || found.workerState === "working")
+      // Orca 는 일하는 worker 의 dispatch 를 dispatched 로 둘 수 있다. worker 상태는 worker-state.ts 와 같이 working 과 ready 를 돌고 있는 것으로 본다
+      if (found.dispatchStatus === "running" || LIVE_WORKER.has(String(found.workerState)))
         workId = await recoverAssignment(repo, {
           spec: launch.spec ?? null,
           branch: launch.branch ?? null,
@@ -486,10 +488,12 @@ export async function retryLaunchWaits(
     runs?: readonly { run: string | null }[]
     // 이번 틱이 이미 읽은 열린 내 PR. 읽지 못했으면 null 이고, 주지 않으면 공유 목록의 캐시를 읽는다
     openPrs?: OpenPrs | null
+    // 이번 틱의 조회. 다른 Run 이나 저장소를 정리하다 시간을 넘겼으면 끊긴 실행의 확인을 미룬다
+    lookups?: LookupRound
   } = {},
 ): Promise<void> {
   try {
-    await reconcileWaitingAssignments(repo, run, deps.workers ?? workerRows)
+    await reconcileWaitingAssignments(repo, run, deps.workers ?? workerRows, deps.lookups)
   } catch (error) {
     log(`WORK-ASSIGNMENT-RECOVERY-FAIL ${oneLine(error)}`)
   }
@@ -852,7 +856,7 @@ export const withRepoName = (text: string, repo: string): string => text.replace
 
 const cloudWait = (row: LaunchWait) => Boolean(row.cloud || row.cloudPending || row.cloudFirst || row.cloudOnly)
 
-async function retryCoveredLaunchWaits(repo: string, run: string, ctx: StepContext, cloud: CloudDeps): Promise<void> {
+async function retryCoveredLaunchWaits(repo: string, run: string, ctx: StepContext, cloud: CloudDeps, lookups: LookupRound): Promise<void> {
   await inCoveredRepo(async (home) => {
     if (findMain(repo).kind !== "none") return
     // 클라우드 표시한 항목이 없으면 맡은 메인을 찾느라 Orca 를 부르지 않는다. 그 뒤에 들어온 항목은 다음 틱이 본다
@@ -862,6 +866,7 @@ async function retryCoveredLaunchWaits(repo: string, run: string, ctx: StepConte
       retryLaunchWaits(repo, run, {
         cloud: by === "mine" ? cloud : by === "none" ? false : "leave",
         runs: ctx.runs,
+        lookups,
         notify: (target, kind, text, pr, options) => {
           const named = withRepoName(text, repo)
           // 담당 저장소의 기본 경로로 재시도하되, 묶음 알림은 메인 루프가 읽는 곳에 기록한다
@@ -878,15 +883,16 @@ async function retryCoveredLaunchWaits(repo: string, run: string, ctx: StepConte
 export async function checkLaunchQueue(ctx: StepContext, state: StepState, cloud: CloudDeps = {}): Promise<StepResult> {
   if (!ctx.primary) return {}
   let error: string | null = null
+  const lookups: LookupRound = { timedOut: false }
   for (const repo of new Set([ctx.repo, ...coveredRepos(ctx.repo)])) {
     try {
       if (repo === ctx.repo) {
         const openPrs = state.prs.ok ? { count: state.prs.mine.length, branches: new Set(state.prs.mine.map((pr) => pr.branch)) } : null
-        await retryLaunchWaits(repo, ctx.primary, { runs: ctx.runs, openPrs, cloud })
+        await retryLaunchWaits(repo, ctx.primary, { runs: ctx.runs, openPrs, cloud, lookups })
         for (const { run } of ctx.runs) {
-          if (run && run !== ctx.primary) await reconcileWaitingAssignments(repo, run, workerRows)
+          if (run && run !== ctx.primary) await reconcileWaitingAssignments(repo, run, workerRows, lookups)
         }
-      } else await retryCoveredLaunchWaits(repo, ctx.primary, ctx, cloud)
+      } else await retryCoveredLaunchWaits(repo, ctx.primary, ctx, cloud, lookups)
     } catch (e) {
       const message = oneLine(e)
       log(`LAUNCH-WAIT-ERROR ${message}`)

@@ -1856,7 +1856,11 @@ function apply(a: A, board: Board, warn: Warn, now: Date): boolean | OpValue | U
                 assigned.add(number)
                 return number
               }
-              const asked = index === 0 ? steps.find((line) => !line.done && nextStageLine(line.text) && adoptsAskStage(stage, featureStageLineHead(line.text))) : undefined
+              // 앞 단계가 이미 맡은 줄은 뺀다. 번호가 겹친 줄을 함께 맡으면 feature-steps 의 번호가 같아진다
+              const asked = steps.find((line) => {
+                const number = parseStep(line)?.[0]
+                return number !== undefined && !assigned.has(number) && !line.done && nextStageLine(line.text) && adoptsAskStage(stage, featureStageLineHead(line.text))
+              })
               if (asked) {
                 const head = featureStageLineHead(asked.text)
                 const suffix = asked.text.slice(head.length)
@@ -1870,7 +1874,7 @@ function apply(a: A, board: Board, warn: Warn, now: Date): boolean | OpValue | U
               return max
             })
             .join(",")
-          // 맡은 단계와 같은 단계를 기다리던 열린 다음 단계 줄은 이 worker 가 이어받았으므로 지운다. 남기면 같은 단계 줄이 둘이 된다
+          // 이어받고도 남은, 맡은 단계와 같은 단계를 기다리던 열린 다음 단계 줄은 지운다. 남기면 같은 단계 줄이 둘이 된다
           steps = steps.filter((line) => {
             const number = parseStep(line)?.[0]
             if (number === undefined || line.done || assigned.has(number) || !nextStageLine(line.text)) return true
