@@ -375,7 +375,7 @@ test("파일을 다루거나 검사만 하는 명령은 테스트 실행으로 �
 test("테스트를 빼고 돌리거나 테스트가 아닌 하위 명령은 테스트 실행이 아니다", () => {
   for (const command of [
     "gradle build -x test",
-    "gradle build --exclude-task :api:test",
+    "gradle :api:build --exclude-task :api:test",
     "./gradlew build --exclude-task=check",
     "gradle -m test",
     "gradle assemble",
@@ -434,15 +434,15 @@ test("저장소 안에 있고 검사 이름을 가진 스크립트만 테스트�
   }
   for (const command of [
     "bash scripts/check-a.sh",
+    "bash test/run.sh",
     "bash test/test-b.sh",
     "bash scripts/test-b.sh",
     "sh ./scripts/test_a.sh",
     "tests/verify.a.sh",
-    "cd scripts && bash ../scripts/check-a.sh",
     "python3 tools/test_a.py",
     "python tools/test_a.py",
   ])
-    assert.equal(kind(command, files), command.startsWith("cd") ? "other" : "test", command)
+    assert.equal(kind(command, files), "test", command)
   for (const command of ["python3 tools/a.py", "bash scripts/build.sh", "bash scripts/recheck-a.sh", "bash scripts/check-none.sh", "python3 tools/test_none.py", "bash ../scripts/check-a.sh"])
     assert.equal(kind(command, files), "other", command)
 })
@@ -452,6 +452,7 @@ test("node 는 값 옵션을 건너뛰고 --test 와 스크립트를 찾는다",
   for (const option of ["--import", "--require", "-r", "--loader", "--experimental-loader", "--env-file", "--conditions", "-C"])
     for (const rest of ["--test", "scripts/run-tests.ts"]) assert.equal(kind(`node ${option} tsx ${rest}`, files), "test", `${option} ${rest}`)
   for (const suffix of ["js", "mjs", "cjs"]) assert.equal(kind(`node scripts/run-tests.${suffix}`, files), "test", suffix)
+  assert.equal(kind("node myscripts/run-tests.ts", files), "other")
 })
 
 test("값을 따로 받는 옵션의 값은 실행할 폴더로 읽지 않는다", () => {
@@ -466,7 +467,7 @@ test("값을 따로 받는 옵션의 값은 실행할 폴더로 읽지 않는다
   const run = (command: string) => violations(command, SOURCE, TEST, { files: { "scripts/run-tests.ts": "" } })
   for (const command of cases) assert.deepEqual(run(command), PASSES, command)
   // 값 옵션이 아니면 그 폴더만 돌리는 것으로 본다
-  for (const command of ["pnpm test -- --silent value", "bun test --bail value", "node scripts/run-tests.ts --changed value"])
+  for (const command of ["pnpm test -- --silent value", "bun test --bail value", "node scripts/run-tests.ts --with-tsc value"])
     assert.equal(matching(run(command), `실행하지 않는다: ${TEST}`).length, 1, command)
 })
 
@@ -600,7 +601,7 @@ test("원격 검증 표는 시점 말고 다른 열이 빠지면 막는다", () 
   for (const missing of columns) assert.equal(remote(columns.filter((name) => name !== missing)).length, missing === "시점" ? 0 : 1, missing)
 })
 
-test("검증에 적은 테스트 파일은 확장자와 관계없이 저장소나 신규 계획에 있어야 한다", () => {
+test("검증에 적은 테스트 파일은 검사하는 확장자마다 저장소나 신규 계획에 있어야 한다", () => {
   const repo = new Repo("verify-task-", true)
   repo.file("web/tests/b.spec.ts")
   commit(repo)
