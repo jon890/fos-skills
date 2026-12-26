@@ -296,7 +296,7 @@ export const TEMP_ADD: HelpDoc = {
   args: "--name <이름> --sha <커밋> --for <PR 번호|dispatch id> --reason <용도> [--repo DIR]",
   options: [
     ["--name", "워크트리 이름"],
-    ["--sha", "커밋 해시나 브랜치, 태그의 이름. HEAD, main~1 같은 것은 git rev-parse 로 얻은 해시로 준다"],
+    ["--sha", "40자리 커밋 해시나 브랜치, 태그의 이름. HEAD, 짧은 해시, main~1 같은 것은 git rev-parse 로 얻은 해시로 준다"],
     ["--for", "끝나는 조건. PR 하나나 dispatch 하나"],
     ["--reason", "무엇에 쓰는지 한 줄"],
     REPO,

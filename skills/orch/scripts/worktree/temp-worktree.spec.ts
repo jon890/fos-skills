@@ -149,7 +149,22 @@ describe("orch worktree temp-add 가 만들지 않는 경우", () => {
     world.git(["update-ref", "refs/stash", "HEAD"])
     world.git(["update-ref", "refs/heads/HEAD", "HEAD"])
     world.git(["fetch", "-q", "origin", "main"])
-    for (const sha of ["HEAD", "head", "FETCH_HEAD", "fetch_head", "bisect/bad", "refs/bisect/bad", "stash", "@", "@{1}", "HEAD~1", "main~1", "main^", "main-worktree/HEAD"]) {
+    for (const sha of [
+      "HEAD",
+      "head",
+      "FETCH_HEAD",
+      "fetch_head",
+      "bisect/bad",
+      "refs/bisect/bad",
+      "stash",
+      "@",
+      "@{1}",
+      "HEAD~1",
+      "main~1",
+      "main^",
+      "main-worktree/HEAD",
+      world.git(["rev-parse", "HEAD"]).slice(0, 8),
+    ]) {
       const r = await add("a", { sha }, other)
       assert.equal(r.code, 1, sha)
       assert.match(r.stderr, /git rev-parse 로 얻은 해시로 준다/, sha)
@@ -162,7 +177,9 @@ describe("orch worktree temp-add 가 만들지 않는 경우", () => {
     const first = world.git(["rev-parse", "HEAD"])
     world.git(["update-ref", "refs/tags/v1", first])
     world.git(["update-ref", "refs/heads/HEAD", first])
-    world.git(["branch", "main-old/x", first])
+    world.git(["update-ref", "refs/tags/20261226", first])
+    world.git(["update-ref", "refs/remotes/origin/HEAD", first])
+    for (const branch of ["main-old/x", "build-v1-3-g0123abc", "work_head"]) world.git(["branch", branch, first])
     const last = world.commit()
     const names: [string, string][] = [
       ["main", last],
@@ -172,7 +189,9 @@ describe("orch worktree temp-add 가 만들지 않는 경우", () => {
       ["v1", first],
       ["tags/v1", first],
       ["refs/heads/HEAD", first],
-      [first.slice(0, 10), first],
+      ["build-v1-3-g0123abc", first],
+      ["20261226", first],
+      ["origin", first],
       [last, last],
     ]
     for (const [i, [sha, want]] of names.entries()) {
@@ -181,30 +200,32 @@ describe("orch worktree temp-add 가 만들지 않는 경우", () => {
       assert.equal(((await recordOf(`n${i}`)) as TempRecord).sha, want, sha)
     }
     assert.equal((await add("folder", { sha: "main-old" })).code, 1, "브랜치 폴더 이름은 브랜치가 아니다")
+    const head = await add("w", { sha: "work_head" })
+    assert.equal(head.code, 1)
+    assert.match(head.stderr, /브랜치면 refs\/heads\/work_head 로 준다/)
+    assert.equal((await add("w", { sha: "refs/heads/work_head" })).code, 0)
   })
 
-  test("겹친 이름은 거절하고 전체 이름이나 해시를 받는다", async () => {
+  test("겹친 이름은 거절하고 전체 이름을 받는다", async () => {
     const first = world.git(["rev-parse", "HEAD"])
-    const short = first.slice(0, 8)
-    world.git(["update-ref", "refs/tags/v1", first])
+    for (const ref of ["refs/tags/v1", "refs/stash", "refs/remotes/upstream/HEAD"]) world.git(["update-ref", ref, first])
     const last = world.commit()
-    world.git(["branch", "v1", last])
-    world.git(["branch", short, last])
-    const both = await add("a", { sha: "v1" })
-    assert.equal(both.code, 1)
-    assert.match(both.stderr, /v1 라는 이름이 겹친다\(refs\/heads\/v1, refs\/tags\/v1\)/)
-    const hash = await add("a", { sha: short })
-    assert.equal(hash.code, 1)
-    assert.match(hash.stderr, /겹친다\(refs\/heads\/[0-9a-f]+, 해시\)/)
-    await nothingLeft("a")
-    for (const [name, sha, want] of [
-      ["b", "refs/heads/v1", last],
-      ["t", "refs/tags/v1", first],
-      ["h", `refs/heads/${short}`, last],
+    for (const [name, other] of [
+      ["v1", "refs/tags/v1"],
+      ["stash", "refs/stash"],
+      ["upstream", "refs/remotes/upstream/HEAD"],
     ]) {
-      assert.equal((await add(name, { sha })).code, 0, sha)
-      assert.equal(((await recordOf(name)) as TempRecord).sha, want, sha)
+      world.git(["branch", name, last])
+      const both = await add("a", { sha: name })
+      assert.equal(both.code, 1, name)
+      assert.ok(both.stderr.includes(`${name} 라는 이름이 겹친다(refs/heads/${name}, ${other})`), both.stderr)
+      assert.equal((await add(name, { sha: `refs/heads/${name}` })).code, 0, name)
+      assert.equal(((await recordOf(name)) as TempRecord).sha, last, name)
     }
+    assert.equal(await recordOf("a"), "none")
+    assert.ok(!existsSync(pathOf("a")))
+    assert.equal((await add("t", { sha: "refs/tags/v1" })).code, 0)
+    assert.equal(((await recordOf("t")) as TempRecord).sha, first)
   })
 
   test("커밋을 찾지 못하면 PR head 를 받는 방법을 알려 준다", async () => {
