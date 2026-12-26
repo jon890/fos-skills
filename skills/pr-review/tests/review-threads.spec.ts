@@ -232,6 +232,34 @@ describe("list --count", () => {
     assert.deepEqual([done.code, done.stdout], [1, ""])
   })
 
+  // 다음 페이지를 물어도 첫 페이지가 그대로 온다. 두 번 센 200건이 총수 150건보다 많다
+  const repeatedPage = () => {
+    const first = pagedRules(Array(150).fill(true)).at(-1)!
+    return [{ ...first, match: ["graphql", "after=C100"] }, first]
+  }
+
+  test("되풀이된 페이지를 두 번 세어 총수를 넘겨도 잘린 조회로 보고 1", (t) => {
+    const s = setup(t)
+    s.gh.setRules(repeatedPage())
+    const done = rt(s, ["list", "--count", "o", "r", "1"])
+    assert.deepEqual([done.code, done.stdout, done.stderr], [1, "", "스레드 150건 중 100건만 조회해 수를 세지 못했다\n"])
+    for (const args of [
+      ["list", "o", "r", "1"],
+      ["carried", "o", "r", "1"],
+    ]) {
+      assert.equal(rt(s, args).stdout.split("\n")[0], "경고: 스레드 150건 중 100건만 조회했다", args[0])
+    }
+  })
+
+  test("다음 페이지가 있다면서 커서를 주지 않으면 읽은 수가 총수와 같아도 1", (t) => {
+    const s = setup(t)
+    const data = JSON.parse(threadsResponse([true]))
+    data.data.repository.pullRequest.reviewThreads.pageInfo = { hasNextPage: true, endCursor: null }
+    s.gh.setRules([{ match: ["graphql"], stdout: JSON.stringify(data) }])
+    const done = rt(s, ["list", "--count", "o", "r", "1"])
+    assert.deepEqual([done.code, done.stdout], [1, ""])
+  })
+
   test("미해결 수를 정하는 스레드 총수, 해결 여부, 다음 페이지를 GitHub 에 묻는다", (t) => {
     const s = setup(t)
     s.gh.setRules([listRule([false])])

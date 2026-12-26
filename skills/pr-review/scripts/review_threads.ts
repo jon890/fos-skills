@@ -304,8 +304,9 @@ function failure(err: string, out: string): void {
 }
 
 // 스레드를 끝 페이지까지 모은다. 조회가 실패하면 이유를 stderr 에 쓰고 null 이다.
-// 다음 페이지의 커서가 없거나 되풀이되면 거기서 멈춘다. 부르는 쪽이 total 과 견줘 모자란 것을 알린다
-function fetchThreads(host: string, query: string, owner: string, repo: string, num: string): { total: number; nodes: Json[] } | null {
+// 다음 페이지의 커서가 없거나 되풀이되면 거기서 멈춘다. 이때와 total 보다 적게 읽었을 때 cut 이 참이고, 부르는 쪽이 잘린 것을 알린다.
+// 되풀이된 페이지를 두 번 세면 읽은 수가 total 을 넘을 수 있어 스레드마다 한 번만 남긴다
+function fetchThreads(host: string, query: string, owner: string, repo: string, num: string): { total: number; nodes: Json[]; cut: boolean } | null {
   const nodes: Json[] = []
   const seen = new Set<string>()
   let after: string | undefined
@@ -318,8 +319,12 @@ function fetchThreads(host: string, query: string, owner: string, repo: string, 
     }
     const threads = JSON.parse(out).data.repository.pullRequest.reviewThreads
     nodes.push(...threads.nodes)
-    const next = threads.pageInfo?.hasNextPage ? threads.pageInfo.endCursor : undefined
-    if (!next || seen.has(next)) return { total: threads.totalCount, nodes }
+    const more = threads.pageInfo?.hasNextPage === true
+    const next = more ? threads.pageInfo.endCursor : undefined
+    if (!next || seen.has(next)) {
+      const unique = [...new Map(nodes.map((n) => [n.id, n])).values()]
+      return { total: threads.totalCount, nodes: unique, cut: more || threads.totalCount > unique.length }
+    }
     seen.add(next)
     after = next
   }
@@ -328,10 +333,10 @@ function fetchThreads(host: string, query: string, owner: string, repo: string, 
 function cmdList(host: string, owner: string, repo: string, num: string, onlyUnresolved: boolean, countOnly = false): number {
   const threads = fetchThreads(host, LIST_QUERY, owner, repo, num)
   if (!threads) return 1
-  const { total } = threads
+  const { total, cut } = threads
   const read = threads.nodes.length
   if (countOnly) {
-    if (total > read) {
+    if (cut) {
       // 잘린 조회의 수는 머지 판단에 쓸 수 없다. 0 으로 보일 수도 있어 실패로 낸다
       write(2, `스레드 ${total}건 중 ${read}건만 조회해 수를 세지 못했다\n`)
       return 1
@@ -340,7 +345,7 @@ function cmdList(host: string, owner: string, repo: string, num: string, onlyUnr
     write(1, `${nodes.length}\n`)
     return 0
   }
-  if (total > read) emit(`경고: 스레드 ${total}건 중 ${read}건만 조회했다`)
+  if (cut) emit(`경고: 스레드 ${total}건 중 ${read}건만 조회했다`)
 
   for (const node of threads.nodes) {
     if (onlyUnresolved && node.isResolved) continue
@@ -396,7 +401,7 @@ function cmdShow(host: string, threadId: string): number {
 function cmdCarried(host: string, owner: string, repo: string, num: string, marker: string): number {
   const threads = fetchThreads(host, CARRIED_QUERY, owner, repo, num)
   if (!threads) return 1
-  if (threads.total > threads.nodes.length) emit(`경고: 스레드 ${threads.total}건 중 ${threads.nodes.length}건만 조회했다`)
+  if (threads.cut) emit(`경고: 스레드 ${threads.total}건 중 ${threads.nodes.length}건만 조회했다`)
   for (const node of threads.nodes) {
     const comments: Json[] = node.comments.nodes
     const hits = comments.slice(1).filter((c) => (c.body || "").includes(marker))
