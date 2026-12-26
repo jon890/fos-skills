@@ -656,6 +656,7 @@ export function substitutions(text: string, heredoc = false): { text: string; in
 
 // 구분자를 인용하지 않은 heredoc(<<EOF, <<-EOF)의 본문들. 인용한 구분자(<<'EOF', <<"EOF")의 본문은 글자 그대로라 내지 않는다
 const HEREDOC_OPEN = /(?<![<\w])<<(?!<)-?\s*(['"]?)([A-Za-z_]\w*)\1/
+
 export function unquotedHeredocBodies(command: string): string[] {
   const bodies: string[] = []
   let end: string | null = null
@@ -831,6 +832,7 @@ const KNOWN_NAME = /\/[\w.+-]+$/
 const ORCA_GROUPS: ReadonlySet<string> = new Set(
   "account accounts agent agent-context automations computer environment orchestration plugin repo screenshot search status tab terminal wait worktree".split(" "),
 )
+
 // 다른 프로그램이 드물게 쓰는 원격 지정. `--host`, `--environment` 는 개발 서버와 배포 명령도 흔히 써서 값이 `environment:` 로 시작할 때만 넣는다
 const orcaOnlyMark = (words: Word[]) =>
   words.some(
@@ -1154,6 +1156,7 @@ type RemoteArgs = { options: RemoteOption[]; operands: Word[] }
 
 // 원격 셸의 인자를 값을 받은 옵션과 피연산자로 나눈다. ssh 는 목적지 뒤의 옵션까지 읽고, 그다음 피연산자부터는 원격 명령이라 읽지 않는다
 const ATTACHED_NUMBER = /\d*(?:$|\$)/y
+
 function readArgs(program: string, argv: Word[], { short, number, long }: RemoteOptions): RemoteArgs {
   const options: RemoteOption[] = []
   const operands: Word[] = []
@@ -1220,6 +1223,7 @@ const webHost = (text: string) =>
       .replace(/^[a-z][a-z\d+.-]*:\/\//i, "")
       .split(/[/?#\\]/)[0],
   )
+
 // 옵션과 주소 여럿으로 펼쳐지는 낱말(`"${ARGS[@]}"`, `"$@"`, `${값:+-v}`). 주소를 변수로 적은 것이 아니라 막지 않는다
 const EXPANDED_ARGS = /^\$(?:[@*]$|\{\w+(?:\[[@*]\]|:?\+))/
 
@@ -1253,6 +1257,7 @@ function dynamicDestination(program: string, args: RemoteArgs): boolean {
 
 // ssh 옵션이 실제 접속 호스트를 바꾸는 자리(-o HostName=, -o ProxyJump=, -o ProxyCommand=, -J)의 값들. 값이 변수면 DYNAMIC_TARGET
 const HOST_OPTIONS = /^(hostname|proxyjump|proxycommand|hostkeyalias)\s*[= ]\s*(.*)$/is
+
 function optionHosts(options: RemoteOption[]): string[] {
   const out: string[] = []
   for (const { name, value } of options) {
@@ -1273,6 +1278,7 @@ function optionHosts(options: RemoteOption[]): string[] {
 //   curl, wget                   피연산자와 주소를 받는 옵션(ADDRESS_OPTIONS)의 값에서 호스트가 목적지다
 const SSH_CONFIG_OPTS = new Set(["-F", "-o", "-J"])
 const SSH_CLIENTS = new Set(["ssh", "scp", "sftp"])
+
 export function destinations(program: string, argv: Word[]): { hosts: string[]; sshArgs: string[] } {
   const read = readings(program, argv)
   return {

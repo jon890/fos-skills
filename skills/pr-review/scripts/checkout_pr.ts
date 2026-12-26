@@ -119,6 +119,7 @@ const read = (...args: string[]) => {
   const done = git(...args)
   return done.code === 0 ? pyStrip(done.stdout) : ""
 }
+
 const succeeds = (...args: string[]) => git(...args).code === 0
 const currentBranch = () => read("branch", "--show-current")
 const branchRemote = (branch: string) => read("config", "--get", `branch.${branch}.remote`)

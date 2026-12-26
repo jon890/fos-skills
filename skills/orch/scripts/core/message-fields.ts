@@ -28,6 +28,7 @@ export function threadOf(message: Json): string {
 export function subjectOf(message: Json): string {
   return first(message.subject, message.title)
 }
+
 export function payloadOf(message: Json): Json {
   let value = message.payload
   if (typeof value === "string") {

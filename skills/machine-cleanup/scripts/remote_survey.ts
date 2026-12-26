@@ -236,6 +236,7 @@ export type BackupRule = { key: string; re: RegExp; keep: string }
 const HEADING = /^(?:#|\s*=+\s*$|\s*-+\s*$)/
 const NEXT_SECTION = /^#{1,2}(?=[ \t]|$)/
 const UNSURE = /^(?:[\s>*+-]|\d+[.)])*(?:`{3}|~{3}|<[!?/a-z])|^\s+#|^#{1,6}[^# \t]|^#{7}/i
+
 function ruleSection(markdown: string, section: string): { body: string[]; unread: string[]; problem: string | null } {
   const lines = nfc(markdown).split(/\r?\n/)
   const title = nfc(section)

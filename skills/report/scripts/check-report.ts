@@ -339,12 +339,15 @@ type Element = {
   hasCaption: boolean
 }
 const SVG_CSS_ATTRS = new Set(["clip-path", "cursor", "fill", "filter", "marker", "marker-end", "marker-mid", "marker-start", "mask", "stroke"])
+
 const allowed = (url: string) => {
   const trimmed = url.replace(new RegExp(`^${PY_SPACE}+|${PY_SPACE}+$`, "g"), "")
   return trimmed === "" || trimmed.startsWith("data:") || trimmed.startsWith("#")
 }
+
 // srcset 의 주소들. 주소는 공백까지다. `data:` 주소에는 쉼표가 들 수 있어 쉼표로 자르지 않는다
 const srcsetUrls = (value: string) => [...value.matchAll(/[\s,]*(\S*[^\s,])(?:,|\s+(?:\([^)]*\)|[^,(])*|$)/g)].map((m) => m[1])
+
 // 퍼센트로 적은 앵커를 푼다. 풀 수 없으면 그대로다
 function decodeAnchor(target: string): string {
   try {
@@ -353,6 +356,7 @@ function decodeAnchor(target: string): string {
     return target
   }
 }
+
 const compare = (a: string, b: string) => (a < b ? -1 : a > b ? 1 : 0)
 
 function readExternalStylesheets(): ReadonlySet<string> {

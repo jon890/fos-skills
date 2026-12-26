@@ -15,7 +15,9 @@ export const DECISION_HOLD = "사용자 결정의 답을 기다린다"
 export function isDecisionAck(body: unknown): boolean {
   return typeof body === "string" && withoutFollowUpTurn(body) === DECISION_ACK
 }
+
 export const hash = (value: unknown) => createHash("sha256").update(JSON.stringify(value)).digest("hex")
+
 export const flatten = (value: unknown) =>
   String(value || "")
     .replace(/\s+/g, " ")
@@ -24,6 +26,7 @@ export const flatten = (value: unknown) =>
 export function isUserDecision(message: Message): boolean {
   return /^결정:\s*\S/.test(String(payload(message).question || message.body || "").trim())
 }
+
 export function lines(value: unknown): string[] {
   return (Array.isArray(value) ? value : String(value || "").split("\n")).flatMap((line) => {
     const text = typeof line === "string" ? line : line?.text
@@ -64,4 +67,5 @@ export function decisionEntries(pending: Message[], items: BoardItem[], active: 
   }
   return [...new Map(entries.map((entry) => [entry.key, entry])).values()]
 }
+
 export const sameKeys = (a: string[], b: string[]) => a.length === b.length && a.every((key) => b.includes(key))

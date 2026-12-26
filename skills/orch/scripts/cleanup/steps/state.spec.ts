@@ -34,6 +34,7 @@ function put(target: string, value: unknown, days = 4): string {
   age(target, days)
   return target
 }
+
 const file = (rel: string, value: unknown, days = 4): string => put(orch(rel), value, days)
 const config = (value: unknown): string => file("config.json", value)
 

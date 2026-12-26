@@ -9,6 +9,7 @@ const board = (...items: Record<string, unknown>[]): Board => {
   for (const item of made.items) normalizeItem(item)
   return made
 }
+
 const snap = (value: Board) => JSON.stringify(value)
 
 test("게시 거절을 반영할 때 만료 표지만 정리하고 같은 신호로 다시 쓰지 않는다", () => {
@@ -194,6 +195,7 @@ const rowsItem = (rest: Record<string, unknown> = {}) => ({
   ],
   ...rest,
 })
+
 const lastRow = { kind: "pr-row-merge", id: "a", pr: "5", repo: "/r" } as const
 
 test("마지막 PR 줄이 머지돼도 합친 항목에 남은 일이 있으면 닫지 않고 워크트리 칸을 지킨다", () => {

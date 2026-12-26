@@ -37,6 +37,7 @@ const RECLAIM = "reclaim"
 const FRESH_MS = 2_000
 
 const text = (value: unknown): string => (typeof value === "string" ? value : "")
+
 const heldAlive = (lock: Partial<ResumeLock>): boolean =>
   typeof lock.pid === "number" && holderAlive(lock.pid, Date.parse(text(lock.startedAt)), typeof lock.origin === "number" ? lock.origin : undefined)
 

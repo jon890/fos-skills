@@ -206,6 +206,7 @@ export type RecordView = { rev: number; hash: string; state: "open" | "answered"
 
 // 맥이 받은 질문. new 새 기록, revise 같은 번호의 다음 버전, duplicate 같은 메시지(받음만 다시), stale 낮은 버전이나 같은 버전의 다른 본문, closed 닫힌 질문의 새 버전
 export type QuestionVerdict = "new" | "newer" | "duplicate" | "stale" | "closed"
+
 export function questionVerdict(record: RecordView | null, m: { rev: number; hash: string }): QuestionVerdict {
   if (!record) return "new"
   if (m.rev < record.rev) return "stale"
@@ -217,6 +218,7 @@ export function questionVerdict(record: RecordView | null, m: { rev: number; has
 // 원격이 받은 답. apply 적용, again 같은 맥 답이 다시 옴(applied 를 다시 보낸다), followup 되물음, followup-again 같은 되물음,
 // already-closed 이미 닫혔거나 다른 쪽 답이 먼저 적용됨, stale 지금보다 낮은 버전에 대한 답
 export type AnswerVerdict = "apply" | "again" | "followup" | "followup-again" | "already-closed" | "stale"
+
 export function answerVerdict(record: RecordView, m: { rev: number; hash: string; answerType: AnswerType }): AnswerVerdict {
   if (record.state === "answered" && record.answeredBy === "mac" && record.answerHash === m.hash) return "again"
   if (record.state !== "open") return "already-closed"

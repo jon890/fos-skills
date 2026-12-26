@@ -192,12 +192,14 @@ export type Held = { kind: "lost" | "unknown"; dispatch: string; detail: string;
 
 export const EXITED_DETAIL = "process_exited"
 export const LOST_DETAILS = new Set(["terminal_missing", EXITED_DETAIL])
+
 // 에이전트나 터미널이 사라진 근거가 행에 있는가. Orca 의 생존 판정(liveness)이 exited 이거나, 끊긴 이유가 위의 둘이다.
 // 터미널을 읽지 못한 것이나 unverifiable 판정만으로는 사라졌다고 하지 않는다
 export function terminalGone(row: Row): boolean {
   const { stage, liveness } = objectOr(row.projection)
   return LOST_DETAILS.has(String(objectOr(stage).detail)) || objectOr(liveness).verdict === "exited"
 }
+
 export const ERROR_DETAILS = new Set(["settled", "process_stopped", "abandoned", "agent_readiness", "dispatch_input"])
 export const START_FAILURE_DETAILS = new Set(["agent_readiness", "dispatch_input"])
 

@@ -22,6 +22,7 @@ const save = (...items: Json[]) => {
   writeFileSync(join(tmp, "state.json"), JSON.stringify(states))
   writeFileSync(file, JSON.stringify({ items }))
 }
+
 const items = (): Json[] => JSON.parse(readFileSync(file, "utf8")).items
 const byId = (id: string) => items().find((item) => item.id === id)!
 const change = (id: string, rest: Json) => save(...items().map((item) => (item.id === id ? { ...item, ...rest } : item)))
@@ -42,6 +43,7 @@ async function call(main: (argv: string[]) => number, args: string[] = [], code 
   assert.equal(result.code, code, result.stdout + result.stderr)
   return { ...result, viewed }
 }
+
 const sync = (args: string[] = []) => call(syncMain, args)
 const tidy = (args: string[] = [], code = 0) => call(tidyMain, args, code)
 

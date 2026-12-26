@@ -26,6 +26,7 @@ function write(file: string, body: unknown): void {
   mkdirSync(dirname(file), { recursive: true })
   writeFileSync(file, typeof body === "string" ? body : JSON.stringify(body))
 }
+
 function profile(id: string, codex?: string): string {
   const file = join(orca, "profiles", id, "orca-data.json")
   write(file, { settings: { agentDefaultArgs: codex === undefined ? {} : { codex } } })

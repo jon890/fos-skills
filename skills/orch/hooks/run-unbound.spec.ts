@@ -83,7 +83,9 @@ async function within<T>(action: () => T): Promise<T> {
   assert.deepEqual(r.spawned, [])
   return value as T
 }
+
 const liveTerminal = (handle: string) => ({ handle, agentIdentity: "claude", connected: true })
+
 const worker = (handle: string, runId: string) => ({
   agentTerminalHandle: handle,
   dispatchId: "ctx_a",

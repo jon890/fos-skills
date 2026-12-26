@@ -21,6 +21,7 @@ export const both = (r: Done) => `종료 코드 ${r.code}\n--- stdout\n${r.stdou
 const LONG_AGO = "2026-01-01T00:00:00Z"
 // 오래전에 통과한 체크
 export const CI = [{ name: "CI", status: "COMPLETED", conclusion: "SUCCESS", startedAt: LONG_AGO, completedAt: LONG_AGO }]
+
 export const pr = (n: number, over: Json = {}): Json => ({
   state: "OPEN",
   headRefOid: "abc",

@@ -12,11 +12,13 @@ import { realpathSync, symlinkSync } from "node:fs"
 // 실패한 QUOTE, DOT 아래 붙는 제안 줄은 「제안」 describe 가 따로 본다. 다른 사례는 발견 줄만 비교하도록 제안 줄을 뺀다
 const SUGGESTION = /^.*  제안 \[[A-Z]+\] .*\n/gm
 const readAll = (args: string[], opts: { cwd?: string; input?: string } = {}) => run(READABILITY, { ...opts, args })
+
 const read = (args: string[], opts: { cwd?: string; input?: string } = {}) => {
   const done = readAll(args, opts)
   // 훅 모드는 JSON 한 줄이라 줄 단위로 빼면 출력 전체가 사라진다
   return args[0] === "--hook" ? done : { ...done, stdout: done.stdout.replace(SUGGESTION, "") }
 }
+
 const on = (text: string, name = "a.md") => {
   const path = write(join(tempDir(), name), text)
   return { path, ...read([path]) }
@@ -45,6 +47,7 @@ function batch(samples: string[], code: string, expectWarning: boolean) {
     assert.equal(has, expectWarning, expectWarning ? `경고가 나야 하는 표본이 조용했다: ${JSON.stringify(sample)}` : `경고가 나면 안 되는 표본에서 경고가 났다: ${JSON.stringify(sample)}`)
   })
 }
+
 const warned = (samples: string[], code: string) => batch(samples, code, true)
 const quiet = (samples: string[], code: string) => batch(samples, code, false)
 
@@ -53,6 +56,7 @@ function assertCaught(text: string, code: string) {
   assert.equal(done.code, isFailure(code) ? 1 : 0, done.stdout)
   assert.ok(done.stdout.includes(`${isFailure(code) ? "실패" : "경고"} [${code}]`), `경고가 나야 하는 표본이 조용했다: ${JSON.stringify(text)}`)
 }
+
 function assertPassed(text: string) {
   const done = on(text)
   assert.equal(done.code, 0, done.stdout)

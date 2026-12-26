@@ -381,6 +381,7 @@ const NO_CHECKS = "PR 에 CI 체크가 하나도 없다."
 const NO_CHECKS_HINT = " CI 가 없는 저장소면 queue.allow_no_checks 를 켠다"
 const NO_CHECKS_STOP_HINT = NO_CHECKS_HINT + ". 방금 push 해 CI 가 아직 붙지 않았으면 체크가 나타난 뒤 다시 건다"
 export const NO_CHECKS_STOP = NO_CHECKS + NO_CHECKS_STOP_HINT
+
 // allow_no_checks 를 켰는데도 체크를 기다린 HEAD(state.carryHeads)의 다음 할 일. 설정을 켜라는 안내는 맞지 않는다.
 // 뒤에 다른 이유가 `; ` 로 이어질 수 있어 `다음:` 을 쓰지 않는다
 const carryChecksHint = (n: string) =>

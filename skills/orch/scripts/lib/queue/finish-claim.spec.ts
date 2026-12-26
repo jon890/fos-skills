@@ -19,7 +19,9 @@ import { claimFile } from "./pr-claim.ts"
 const refuse = (argv: string[]): RunResult => {
   throw new Error(`테스트는 프로세스를 띄우지 않는다: ${argv.join(" ")}`)
 }
+
 const gitFake = repoGit(refuse)
+
 function fake(argv: string[], opts: RunOptions = {}): RunResult {
   if (argv.includes("-p") && argv.includes("lstart=")) {
     const pid = Number(argv[argv.indexOf("-p") + 1])
@@ -28,6 +30,7 @@ function fake(argv: string[], opts: RunOptions = {}): RunResult {
   }
   return gitFake(argv, opts)
 }
+
 const finishTest = (name: string, body: (t: TestContext) => void) => test(name, (t) => withRun(fake, () => body(t)))
 
 function setup(t: TestContext): { repo: string; pidFile: string; marker: string } {

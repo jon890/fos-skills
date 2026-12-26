@@ -18,6 +18,7 @@ export function waitEventsOf(config: Config): Record<string, WaitEvent> {
 // 남은 시간(설계 「남은 시간」). 마감까지 RESERVE_MS 를 남기고, 그 뒤가 MIN_LEFT_MS 보다 적으면 이번 틱에는 돌리지 않는다(null)
 export const WAIT_EVENT_RESERVE_MS = 30_000
 export const WAIT_EVENT_MIN_LEFT_MS = 40_000
+
 export function waitEventLimitMs(timeoutSec: number, deadline: number | null, now: number): number | null {
   const own = timeoutSec * 1000
   if (deadline === null) return own

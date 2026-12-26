@@ -382,6 +382,7 @@ function ownReturn(spec: Spec, rest: string): boolean {
   }
   return names.has(pending)
 }
+
 const ONE_TIME_FILE = /(?:preview[^/]*|\.html)$/i
 // `$(orch paths root)/` 는 명령 치환 안 공백을 접두에 남긴다.
 // 깊이 0의 `(` 는 Markdown 링크나 문장 괄호라 접두에 넣지 않는다. 깊이 0의 공백, 백틱, 따옴표에서 멈춘다.
@@ -440,6 +441,7 @@ function legacyHandoffs(repo: Repo, line: string): string[] {
   }
   return found
 }
+
 const DATA_PATH = /(?:\.orch|paths root\s*\)["']?)\/data\/((?:<[^>\n]*>|[^\s`'"()/<])+)/g
 const TEMP_HINT = "임시 폴더라 세션이 끝나거나 재부팅하면 사라진다. 내용을 지시서 본문에 옮기거나 저장소나 orch 폴더에 둔다"
 const GROK_HINT = "결제와 잠금 경로의 일에는 Grok 을 고르지 않는다. 그 행의 Codex 나 Claude 후보로 바꾼다(orch routing models)"
@@ -727,6 +729,7 @@ const OPENS_PR = /(?<![A-Za-z])PR(?:\s*(?:을|를))?(?:\s*하나(?:를|을)?)?(?
 // 완료 기준이 PR 을 결과물로 적은 꼴. 「PR 하나에 고침과 테스트가 있다」, 「PR 이 머지됐다」, 「PR 이 MERGED 다」, 「PR 이 열리고 CI 가 통과했다」.
 // 「리뷰 PR」 은 남의 PR 이라 빼고, 맞은 곳부터 그 문장 끝까지에 「없」, 「않」, 「아니」 가 있으면 PR 을 열지 않는 꼴로 본다(「PR 이 머지되지 않았음을 확인한다」)
 const PR_RESULT = /(?<![A-Za-z])(?<!리뷰\s*)PR\s*(?:하나\s*(?:에|가|로|만)|(?:이|가)\s+(?:MERGED|머지|병합|[^.\n]*?CI\s*(?:가|를|이)?\s*통과))/
+
 function opensPrText(text: string): boolean {
   if (OPENS_PR.test(text)) return true
   const found = PR_RESULT.exec(text)
@@ -734,6 +737,7 @@ function opensPrText(text: string): boolean {
   const sentence = text.slice(found.index).split(/[.\n]/)[0]
   return !/없|않|아니/.test(sentence)
 }
+
 const PR_DECISION_HINT =
   "허락 줄에서 PR 을 여는지 읽지 못했다. `PR 생성(base main)은 사용자가 허락했다` 나 `PR 은 열지 않는다` 를 적는다. " +
   "둘 다 없으면 완료 판정이 준비됨 status 를 기다려 PR 없는 worker_done 을 DONE-SUSPECT 로 알린다"
@@ -767,6 +771,7 @@ const OPEN_PR_DONE_HINT =
   "완료 기준이 PR 을 여는 데서 끝나고 머지 확인도, 사람이 머지한다는 표시도 없다. " +
   "dispatch 머리말은 CI 나 리뷰를 기다리면 바로 worker_done 을 보내라 하고 공통 지시서는 MERGED 를 확인한 뒤 보내라 해서 worker 가 완료 시점을 헷갈린다. " +
   "사람이 머지하면 `merge.by: human`(줄 형식은 `머지는 사람이 한다`)을 적고, 아니면 완료 기준에 MERGED 확인을 적는다"
+
 function openPrDoneProblem(spec: Spec): number | null {
   const rows = completionLines(spec.lines)
   const opens = rows.find(({ text }) => opensPrText(text))

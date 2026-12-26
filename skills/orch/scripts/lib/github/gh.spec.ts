@@ -191,6 +191,7 @@ describe("updateBranch", () => {
 function run(name: string, conclusion: string | null, status = "COMPLETED") {
   return { __typename: "CheckRun", name, status, conclusion, detailsUrl: `https://ci.example.com/${name}` }
 }
+
 function commitStatus(context: string, state: string) {
   return { __typename: "StatusContext", context, state, targetUrl: `https://status.example.com/${context}` }
 }

@@ -18,6 +18,7 @@ beforeEach(() => {
 afterEach(() => rmSync(dir, { recursive: true, force: true }))
 
 const opus = { agent: "claude", model: "claude-opus-5-5", effort: "medium" }
+
 function record(pr: number, extra: Record<string, unknown> = {}, dispatch: Record<string, unknown> = {}) {
   return {
     version: 1,
@@ -52,6 +53,7 @@ function record(pr: number, extra: Record<string, unknown> = {}, dispatch: Recor
     ...extra,
   }
 }
+
 function repo(rows: unknown[], cycles: Record<string, unknown> | null) {
   const root = join(dir, "a")
   mkdirSync(join(root, ".orch/state"), { recursive: true })
@@ -59,10 +61,12 @@ function repo(rows: unknown[], cycles: Record<string, unknown> | null) {
   if (cycles) writeFileSync(join(root, ".orch/state/limit-cycles.json"), JSON.stringify(cycles))
   return root
 }
+
 async function cli(args: string[]) {
   const done = await inProcess(() => main(args), { cwd: dir, env: { ORCH_DIR: ".orch", HOME: dir, ORCH_OUTPUT: undefined } })
   return { status: done.code, stdout: done.stdout, stderr: done.stderr }
 }
+
 const weekly = {
   "claude\tacct-a\t주간\t2026-12-14T08:00:00.000Z": {
     provider: "claude",

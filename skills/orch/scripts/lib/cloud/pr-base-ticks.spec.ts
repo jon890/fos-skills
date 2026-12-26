@@ -87,6 +87,7 @@ const pr = (edit: Record<string, unknown> = {}) => ({
   state: "OPEN",
   ...edit,
 })
+
 const seed = (edit: Partial<CloudRecord> = {}) => {
   const at = Date.now() - 10 * MINUTE
   editCloudRecords(world.repo, (rows) => {
@@ -94,6 +95,7 @@ const seed = (edit: Partial<CloudRecord> = {}) => {
     rows.push(cloudRow("a", world.repo, { state: "running", startedAt: at, launchedAt: at, base: BASE, notified: { start: true }, ...edit }))
   })
 }
+
 const tracking = (edit: Partial<CloudRecord> = {}) => seed({ state: "pr-open", pr: 3, prAt: Date.now(), prBase: BASE, ...edit })
 const record = () => cloudRecords(world.repo)[0]
 const kinds = () => sent.map((one) => one.kind).filter((kind) => kind.startsWith("CLOUD"))
@@ -243,6 +245,7 @@ test("맞게 연 PR 의 base 를 코디네이터가 바꾼 것과, pr_base 가 �
 
 const OWNER = "octo"
 const MEMBER = "member"
+
 const reviews = (readable: string[], ...rows: [id: string, login: string, done?: boolean][]) => {
   threads = rows.filter(([, , done]) => !done).length
   github = {
@@ -260,6 +263,7 @@ const reviews = (readable: string[], ...rows: [id: string, login: string, done?:
     rest: { "repos/octo/app/pulls/3/comments?per_page=100": [rows.map(([id]) => ({ node_id: id, html_url: `https://github.com/octo/app/pull/3#discussion_${id}`, path: "src/a.ts", line: 1 }))] },
   }
 }
+
 const pass = (minutes: number) =>
   updateCloudRecord(world.repo, "a", (row) => {
     for (const one of Object.values(row.problems ?? {})) {
@@ -268,8 +272,10 @@ const pass = (minutes: number) =>
     }
     for (const one of Object.values(row.passes ?? {})) one.at -= minutes * MINUTE
   })
+
 const links = (text: string) => [...text.matchAll(/discussion_(\w+)/g)].map((one) => one[1])
 const stuck = () => sent.filter((one) => one.kind === "CLOUD-FIX-STUCK").map((one) => links(one.body))
+
 const twice = async () => {
   tracking({ notified: { start: true, ci: true }, url: "https://claude.ai/code/session_fake01" })
   prs = [pr()]

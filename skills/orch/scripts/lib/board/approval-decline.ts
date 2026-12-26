@@ -7,6 +7,7 @@ import { readApprovals, readDeclineSignal, signalWorkers, updateApprovals } from
 import { boardPath, writeBoard } from "./board-file.ts"
 
 const RETAIN_MS = KEEP_DAYS * 86_400_000
+
 export class DeclineUsageError extends Error {}
 
 type DeclineRequest = {

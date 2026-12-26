@@ -17,12 +17,14 @@ async function orch(args: string[], cwd = repo) {
   assert.deepEqual(result.spawned, [])
   return result
 }
+
 async function ok(args: string[], output: string, cwd = repo) {
   const result = await orch(args, cwd)
   assert.equal(result.code, 0, result.err)
   assert.equal(result.out, output + "\n")
   return result
 }
+
 async function refused(args: string[], reason: RegExp, code = 1) {
   const before = readFileSync(file, "utf8")
   const result = await orch(args)

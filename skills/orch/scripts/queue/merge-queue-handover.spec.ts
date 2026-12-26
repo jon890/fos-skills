@@ -108,6 +108,7 @@ function setup(t: TestContext) {
 }
 
 const check = (name: string, over: Json = {}): Json => ({ name, status: "COMPLETED", conclusion: "SUCCESS", ...over })
+
 const pr = (n: number, over: Json = {}): Json => ({
   state: "OPEN",
   statusCheckRollup: [check("backend", { completedAt: new Date(Date.now() - 5 * 60_000).toISOString() })],
@@ -119,6 +120,7 @@ const pr = (n: number, over: Json = {}): Json => ({
   isCrossRepository: false,
   ...over,
 })
+
 // 필수 체크가 조회를 여러 번 한 뒤에 나타난다. 그동안 큐는 CI 를 기다린다
 const waiting = (n: number, left = 14): Json => pr(n, { statusCheckRollup: [], appear: { left, checks: [check("backend")] } })
 
@@ -126,6 +128,7 @@ const SETTINGS = [...BASE, "--require-up-to-date", "--up-to-date-when", "overlap
 const prOf = (input: string) => (JSON.parse(input) as { pr: { number: number } }).pr.number
 const readJson = (file: string) => JSON.parse(readFileSync(file, "utf8")) as Json
 const count = (text: string, part: string) => text.split(part).length - 1
+
 function deadPid(): number {
   for (let pid = 4_000_000; ; pid++) {
     try {

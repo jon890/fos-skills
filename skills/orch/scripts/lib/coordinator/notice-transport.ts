@@ -14,6 +14,7 @@ import { noticeBody } from "../help/notices.ts"
 //   같은 저장소의 기록이거나 오래된 기록이면 보낸다. 같은 저장소의 되풀이 억제는 호출한 쪽의 기록이 맡는다. 보내지 못하면 기록을 지운다.
 export const NOTICE_PEER_SEC = 600
 let noticeOwner: string | null = null
+
 export function setNoticeOwner(owner: string | null): void {
   noticeOwner = owner
 }
@@ -22,6 +23,7 @@ export function setNoticeOwner(owner: string | null): void {
 export function noticeOwnerRepo(): string | null {
   return noticeOwner
 }
+
 function claim(run: string, kind: string, text: string, owner: string, repo?: string): { peer: boolean; file: string } {
   const hash = createHash("sha1")
     .update(`${run}\0${kind}\0${text}${repo ? `\0${repo}` : ""}`)

@@ -40,13 +40,16 @@ beforeEach(() => {
 afterEach(() => world.close())
 
 const verdict = (model = OPUS) => world.run(() => cloudVerdict(world.repo, model, world.now))
+
 const reason = (model = OPUS) => {
   const got = verdict(model)
   return got.ok ? "" : got.reason
 }
+
 const limits = (values: Partial<Parameters<typeof accountList>[1]>) => {
   world.accounts = accountList(join(world.root, "account"), { now: world.now, ...values })
 }
+
 const policy = () => writeFileSync(join(world.root, "policy.json"), JSON.stringify({ version: 1, role: "personal", owner: "octo", peers: [{ id: "p", names: ["p"], addresses: ["p"] }], repos: [] }))
 const add = (repo: string, ...rows: ReturnType<typeof cloudRow>[]) => editCloudRecords(repo, (all) => void all.push(...rows))
 const lines = () => readdirSync(join(world.root, "machine/cloud/active")).length
@@ -229,6 +232,7 @@ const forgotten = () => {
   world.accounts = list
   return list
 }
+
 const HOUR = 3_600_000
 const MENU = /사용량 메뉴를 열고, 컴퓨터가 이 맥이 아니면 이 맥을 고른 뒤, Claude 줄을 펼친다/
 
@@ -396,6 +400,7 @@ test("두 틱이 함께 줄을 맞춰도 먼저 적은 줄을 나중 틱이 지�
 const activeDir = () => join(world.root, "machine/cloud/active")
 const lineFile = (root: string) => join(activeDir(), `${createHash("sha1").update(root).digest("hex").slice(0, 16)}.json`)
 const activeLines = () => readdirSync(activeDir()).map((name) => [join(activeDir(), name), JSON.parse(readFileSync(join(activeDir(), name), "utf8"))])
+
 // 같은 기록 폴더를 가리키는 다른 글자: 끝 슬래시, 기록 폴더의 링크, 저장소의 링크를 거친 경로
 const aliases = () => {
   const root = join(world.repo, ".orch")
@@ -471,9 +476,11 @@ test("도는 작업이 있는 저장소의 줄이 깨졌거나 다른 곳을 가
 })
 
 const MINUTE = 60_000
+
 // minutes 분 전에 시작해 신호를 기다리는 세션
 const signal = (id: string, repo: string, minutes: number, edit: Parameters<typeof cloudRow>[2] = {}) =>
   cloudRow(id, repo, { state: "running", startSignal: true, launchedAt: world.now - minutes * MINUTE, ...edit })
+
 const wide = () => world.machine({ cloud: { account: CLOUD_ACCOUNT, max: 9 } })
 
 test("시작을 확인하지 못한 세션이 다른 저장소까지 합쳐 둘이면 새 시작을 미루고, 하나만 남으면 풀린다", async () => {
@@ -550,11 +557,13 @@ function onMain(files: Record<string, string> | null, branch = "main") {
     return answer(argv.includes("cat-file") ? "blob\n" : text)
   }
 }
+
 const metaOf = (loop: string, ...more: string[]) => {
   const spec = readSpecFrontmatter(readFileSync(cloudSpec(world.repo, "a", { lines: ["cloud: only", `loop: ${loop}`, ...more] }), "utf8"))
   assert.ok(spec.format === "frontmatter")
   return spec.meta
 }
+
 const SPEC = "docs/features/pay/spec.md"
 const DESIGN = "docs/features/pay/design.md"
 const CONFIRMED = "# 결제\n\n확인: 2026-12-24\n\n## 목표\n\n- 결제한다.\n"
@@ -672,9 +681,11 @@ const loopOf = (repo: string, alive: boolean) => {
     JSON.stringify({ pid: alive ? process.pid : 2 ** 30, run: "run", repo, tick_sec: 300, started_at: at, alive_at: at, last_tick: at, ticks: 1, errors: {}, runs: ["run"] }),
   )
 }
+
 const unfinishedRow = (id: string, repo: string) => add(repo, cloudRow(id, repo, { state: "running" }))
 // Orca 의 답. null 이면 그 조회가 실패한다
 type Orca = { repos: string[] | null; runs: string[] | null }
+
 const answerOrca = (orca: Orca) => {
   world.extra = (argv) => {
     if (basename(argv[0]) !== "orca" || argv[1] === "account") return null
@@ -686,6 +697,7 @@ const answerOrca = (orca: Orca) => {
     return null
   }
 }
+
 // world.repo 를 함께 맡고 루프가 살아 있는 메인
 const addHub = () => {
   const hub = world.addRepo("hub")

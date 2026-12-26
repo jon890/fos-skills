@@ -154,6 +154,7 @@ type GithubOpts = {
 }
 let githubRows: Json[] = []
 let githubOpts: GithubOpts = {}
+
 function github(rows: Json[], opts: GithubOpts = {}): void {
   githubRows = rows
   githubOpts = opts

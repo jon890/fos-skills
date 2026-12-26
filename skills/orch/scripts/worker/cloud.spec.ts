@@ -26,6 +26,7 @@ const edit = (change: (rows: CloudRecord[]) => void) => world.run(() => editClou
 const put = (...rows: CloudRecord[]) => edit((all) => void all.push(...rows))
 const records = () => world.run(() => cloudRecords(world.repo))
 const refusal = (spec: string) => world.run(() => cloudRefusal(world.repo, spec))
+
 const call = async (...args: string[]) => {
   const write = args[0] === "list" ? [] : ["--not-main", "테스트"]
   // inProcess 는 자식 실행을 거절하므로 가짜 환경의 실행기를 그 안에서 다시 건다

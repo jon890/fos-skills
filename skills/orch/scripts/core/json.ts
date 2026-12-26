@@ -2,11 +2,13 @@
 export function isObject(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value)
 }
+
 export function objectOr(value: unknown): Record<string, any>
 export function objectOr<T>(value: unknown, fallback: T): Record<string, any> | T
 export function objectOr(value: unknown, fallback: unknown = {}): any {
   return isObject(value) ? value : fallback
 }
+
 // JSON 값 비교. 객체의 키 순서는 결과에 영향을 주지 않는다.
 export function jsonEqual(a: unknown, b: unknown): boolean {
   if (Object.is(a, b)) return true

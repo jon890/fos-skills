@@ -20,6 +20,7 @@ const original = {
   to_handle: `run:${run}`,
   body: `결정: ${url} 봇 지적 ${finding} 처리\n배경: 봇이 두 가지를 제안했다\n선택지:\n- 반영: 고친다\n- 반영하지 않음: 지금 동작을 유지한다\n권장: 반영하지 않음`,
 }
+
 const answer = (body: string) =>
   declinedAnswer([original, { id: "msg_answer", thread_id: question, run_id: run, sequence: 11, type: "status", from_handle: `run:${run}`, to_handle: worker, body }], "term_coordinator", url, {
     finding,

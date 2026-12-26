@@ -104,6 +104,7 @@ async function run(args: string[] = []) {
   assert.deepEqual(done.spawned, [], "프로세스를 띄우려 하지 않는다")
   return { status: done.code, stdout: done.stdout, stderr: done.stderr }
 }
+
 // 마지막 실행의 포트 호출
 const portCalls = () => memory.calls.map(portCallLine)
 test("살아 있는 dispatch, 끝난 dispatch, 사람 셸을 구분하고 기본 실행은 읽기만 한다", async () => {

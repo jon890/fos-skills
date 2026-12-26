@@ -60,6 +60,7 @@ function launchThenSweep(text: string) {
   forgetLaunch(repo, "d")
   renameSync(spec, join(repo, ".orch", "trash", "spec-x.md"))
 }
+
 const notices = () => bin.calls().filter((c) => c.argv.includes("send"))
 const suspects = () => JSON.parse(readFileSync(join(repo, ".orch", "state", "done-seen", "R.json"), "utf8")).suspects
 

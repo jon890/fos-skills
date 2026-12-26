@@ -8,6 +8,7 @@ const now = Date.parse("2026-12-08T01:30:00Z")
 const worker = (id: string, activity = "working") => ({ id, worktree: "tree-" + id, host: "local", terminal: "term_" + id, activity })
 const assigned = (id: string, row: string, extra = {}) => ({ status: "working", worktree: "tree-" + id, dispatch: id, at: "2026-12-08T01:00:00Z", "pr-row": row, ...extra })
 const terminal = (id: string) => ({ host: "local", handle: "term_" + id, lastOutputAt: now - 180_000 })
+
 const input = (answering: string[] = [], workers = [worker("a"), worker("b")]) => ({
   workers,
   terminals: workers.map((one) => terminal(one.id)),
@@ -15,6 +16,7 @@ const input = (answering: string[] = [], workers = [worker("a"), worker("b")]) =
   gateWaits: new Set<string>(),
   now,
 })
+
 const row = (id: string, number: number | null, name: string, extra: Record<string, unknown> = {}) => ({ id, number, name, requirements: [], after: [], status: "계획 전", prs: [], ...extra })
 const refs = [
   { id: "r1", open: true, prs: [41] },

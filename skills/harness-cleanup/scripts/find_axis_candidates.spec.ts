@@ -13,6 +13,7 @@ function verdicts(rules: string, settings: unknown): string[] {
   assert.ok(done.code === 0 || done.code === 1, done.stderr)
   return [...done.stdout.matchAll(/대상: rules\.md:(\d+)\n축: .+\n판정: (.+)\n/g)].map((m) => `${m[1]} ${m[2]}`)
 }
+
 const deny = (...entries: string[]) => ({ permissions: { deny: entries } })
 
 describe("권한 항목", () => {

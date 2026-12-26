@@ -17,9 +17,11 @@ type T = { after(fn: () => void): void }
 // 서브명령별 응답. 없는 서브명령은 종료 코드 1 이다. 받는 인자는 서브명령 뒤의 것이다
 type Reply = { status: number; stdout?: string }
 type Handlers = Partial<Record<"url" | "worktree" | "nav" | "open" | "close" | "config-path", (args: string[]) => Reply>>
+
 const ok =
   (stdout?: string): (() => Reply) =>
   () => ({ status: 0, stdout: stdout === undefined ? "" : `${stdout}\n` })
+
 const exit =
   (status: number): (() => Reply) =>
   () => ({ status })

@@ -29,6 +29,7 @@ afterEach(() => world.close())
 const board = (...items: Record<string, unknown>[]) => world.run(() => writeFileSync(boardPath(world.repo), JSON.stringify({ items })))
 const rows = () => world.run(() => readBoard(boardPath(world.repo))) as Record<string, unknown>[]
 const issue = (key: string, edit: Partial<IssueRecord> = {}) => writeIssues(world.repo, { baseline: {}, closures: {}, items: { [key]: { state: "prepared", issue: ISSUE, ...edit } as IssueRecord } })
+
 function item(line: string, known: string | null = null): string | null {
   const text = readFileSync(cloudSpec(world.repo, "a", { lines: ["cloud: true", `board: { ${line} }`] }), "utf8")
   const spec = readSpecFrontmatter(text)
@@ -161,6 +162,7 @@ test("끝난 항목을 id 로 고른 지시서는 맥의 띄우기처럼 항목�
 const PAY = "docs/features/pay"
 const prRow = (number: number, name: string, prs: unknown[] = []) => ({ id: `r${number}`, number, name, requirements: ["REQ1"], after: [], status: "계획 전", prs })
 let noted: WaitBoard | undefined
+
 // 구현 단계 지시서로 보드를 맞춘다. waited 는 기다리는 동안 올려 둔 항목이다
 function stageItem(line: string, { stages = "implementation 2/3", waited = null as WaitBoard | null, known = null as string | null, log = [] as string[] } = {}): string | null {
   const text = readFileSync(cloudSpec(world.repo, "a", { lines: ["cloud: true", `board: { ${line} }`, `loop: { spec: ${PAY}/spec.md, stages: ${stages} }`] }), "utf8")
@@ -175,8 +177,10 @@ function stageItem(line: string, { stages = "implementation 2/3", waited = null 
     ),
   )
 }
+
 type Row = Record<string, unknown> & { details: { text: string; done: boolean }[]; workers: Record<string, unknown>[]; "pr-rows": { prs: unknown[]; status: string }[] }
 const row = (id: string) => rows().find((one) => one.id === id) as Row
+
 // PR 을 찾아 항목에 적고, 그 PR 이 머지된 뒤의 보드 맞추기를 실제 코드로 한 번 돈다. 저장소 경로만 맞추기 테스트의 폴더로 바꾼다
 async function merge(id: string, number = 51, branch = "feat/a") {
   world.run(() => linkCloudPr(world.repo, id, { number, branch, before: "feat/a" }))

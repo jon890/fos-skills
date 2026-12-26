@@ -1940,6 +1940,7 @@ async function doneWithDirectPr(facts: Json | null, result: Json, url = DIRECT_P
   const before = file(receiver, "R1")
   return { done: await withGitHub(github, () => request(args)), before, calls: github.calls }
 }
+
 const DIRECT_PR = "https://github.com/example/repo/pull/8"
 const MERGED = { state: "MERGED", mergeCommit: { oid: "b".repeat(40) } }
 
@@ -2262,6 +2263,7 @@ async function answerAbsorbed(rest: Json): Promise<Json> {
   assert.equal(done.code, 0, done.lines.join("\n") + done.stderr)
   return board(sender)[0]
 }
+
 const waiting = { text: "1. [wait: req-receiver-1 완료] 답 확인", done: false }
 const stepsLeft = (item: Json) => item.details.filter((line: Json) => /^\d/.test(line.text) && !/요청 /.test(line.text)).map((line: Json) => line.done)
 
@@ -2377,6 +2379,7 @@ async function tidySender(gh = new MemoryGitHub()): Promise<string> {
   assert.equal(done.code, 0, done.stdout + done.stderr)
   return done.stdout
 }
+
 const addToSender = (...items: Json[]) => writeFileSync(join(sender, ".orch/board.json"), JSON.stringify({ items: [...board(sender), ...items] }))
 
 test("같은 요청의 답을 기다리는 항목은 아침 정리가 요청 항목에 합치고, 답이 끝나면 기다리던 단계만 끝난다", async () => {
@@ -2400,8 +2403,10 @@ const pairWork = {
   details: [{ text: "1. 도구를 없애는 PR 머지 (#3 merge)", done: true }, wordedWait, { text: "3. 설치 확인", done: false }],
 }
 const pairSteps = (item: Json) => item.details.filter((line: Json) => /^\d\./.test(line.text)).map((line: Json) => line.done)
+
 const tidyArgs = async (args: string[], gh = new MemoryGitHub()): Promise<Awaited<ReturnType<typeof call>>> =>
   call(() => withGitHub(gh, () => tidyMain([...args, "--repo", sender, "--run", "rA"])), sender)
+
 const proposePair = async (items: string[], gh?: MemoryGitHub) => {
   const path = join(tmp, "groups.json")
   writeFileSync(path, JSON.stringify([{ title: "검사 도구 없애기", items, reason: "같은 요청이다" }]))
@@ -2593,6 +2598,7 @@ const scopeFile = () => {
   writeFileSync(path, "모바일 로그인도 고친다\n")
   return path
 }
+
 const proposeArgs = (extra: string[] = []) => [
   "propose-scope",
   "--id",
@@ -2612,18 +2618,22 @@ const proposeArgs = (extra: string[] = []) => [
   "--json",
   ...extra,
 ]
+
 const answerArgs = (extra: string[] = []) => ["answer-scope", "--id", "R1", "--repo", receiver, "--proposal-id", "a", "--decision", "accept", "--reason", "검토 결과", "--json", ...extra]
+
 // 진입점은 요청 번호가 없으면 스크립트를 부르기 전에 막는다. 스크립트의 인자 검사는 main 을 바로 불러 본다
 async function direct(args: string[]) {
   const done = await request(args)
   assert.equal(done.stdout.trim().split("\n").length, 1, `${args.join(" ")} ${done.stdout}${done.stderr}`)
   return { code: done.code, value: JSON.parse(done.stdout) as Json }
 }
+
 const resultFile = (result: Json) => {
   const path = join(tmp, "result.json")
   writeFileSync(path, JSON.stringify(result))
   return path
 }
+
 const edit = (change: Json) => writeFileSync(join(receiver, ".orch/state/requests/R1.json"), JSON.stringify({ ...record(receiver, "R1"), ...change }))
 
 test("연동 명령에 받지 않는 옵션이나 읽지 못할 번호를 주면 사용 오류로 끝나고 요청과 알림이 그대로다", async () => {

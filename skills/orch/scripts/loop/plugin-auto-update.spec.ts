@@ -21,6 +21,7 @@ import {
 const updatePlugins = (options: Parameters<typeof update>[0]) => update({ ...options, prune: pruneWithoutSessions })
 
 const SHA = "a".repeat(40)
+
 function fixture(t: { after: (fn: () => void) => void }) {
   const root = mkdtempSync(join(tmpdir(), "plugin-auto-update-"))
   t.after(() => rmSync(root, { recursive: true, force: true }))

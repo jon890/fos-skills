@@ -42,11 +42,13 @@ afterEach(() => {
 const write = (capacity: Record<string, unknown>) => writeFileSync(config, JSON.stringify({ capacity }))
 const row = (id: string) => ({ dispatchId: id, workerState: "ready", dispatchStatus: "dispatched", agentTerminalHandle: `term_${id}` })
 const reserve = (rows: ReturnType<typeof row>[] = [], extra: Parameters<typeof reserveWorker>[0] = {}) => reserveWorker({ now: () => now, workers: async () => rows, ...extra })
+
 const measured = (cpuIdlePct: number, memFreePct: number): Observed => {
   const memory = memFreePct < 35
   const open = !memory && cpuIdlePct >= 30
   return { open, reason: open ? null : memory ? "memory" : "cpu", cpuIdlePct, memFreePct, load1: 0, windowSec: 60 }
 }
+
 const request = (name: string, command: LaunchRequest["command"] = "launch"): LaunchRequest => ({
   command,
   spec: command === "launch" ? join(repo, `${name}.md`) : null,

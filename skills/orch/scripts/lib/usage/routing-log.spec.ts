@@ -362,6 +362,7 @@ test("읽기 보고서는 손상 줄을 건너뛰고 쓰기는 경로와 줄 번
 })
 
 const assistant = (id: string, at: string, usage: Record<string, number>) => ({ type: "assistant", timestamp: at, message: { id, usage } })
+
 const codexRows = (cwd: string, start: string, total: Record<string, number>) => [
   { type: "session_meta", payload: { cwd, timestamp: start } },
   { type: "event_msg", timestamp: "2026-11-06T01:10:00Z", payload: { type: "token_count", info: { total_token_usage: { input_tokens: 1, cached_input_tokens: 0, output_tokens: 1 } } } },
@@ -762,6 +763,7 @@ test("실행 시작 뒤 영구 이력 저장 전에 들어온 원 질문과 CI�
 
 const claudeLaunch = (extra: Parameters<typeof launch>[0] = {}) =>
   launch({ agent: "claude", model: "claude-sonnet-5-5", effective: { agent: "claude", model: "claude-sonnet-5-5", effort: "medium" }, ...extra })
+
 const usage = (n: number) => ({ input_tokens: n, output_tokens: 0, cache_read_input_tokens: 0, cache_creation_input_tokens: 0 })
 
 test("다른 에이전트가 넘겨받으면 앞 실행의 마지막 5분 토큰도 세고 같은 에이전트면 다음 세션 몫으로 남긴다", async () => {
@@ -960,6 +962,7 @@ function failOnce(part: string, failure: Parameters<typeof f.github.failNext>[1]
     f.github.failNext("repos.rest", failure)
   })
 }
+
 // 마무리 시작 표시의 시각을 정해 남긴다
 function finishStartedAt(at: number): void {
   markFinishStarted(f.dir, 7)
@@ -1139,9 +1142,12 @@ test("계정 전환 기록은 앞 쓰기가 줄 중간에서 끊겼어도 다음
 
 const READY = `준비됨 #7, head ${"a".repeat(40)}`
 const ready = (extra: Record<string, unknown> = {}) => msg("ready", { body: READY, ...extra })
+
 const reply = (id: string, thread: string, created_at: string, extra: Record<string, unknown> = {}) =>
   msg(id, { from_handle: "coordinator", to_handle: "dispatch:ctx_a", thread_id: thread, created_at, ...extra })
+
 const stateText = (name: string, text: string) => writeFileSync(join(f.dir, ".orch/state", name), text)
+
 // PR #7 을 처음부터 다시 수집한 줄. 앞서 적은 줄은 비운다
 async function collected(outcome: "merged" | "closed" = "merged") {
   stateText("routing-log.jsonl", "")
@@ -1149,10 +1155,12 @@ async function collected(outcome: "merged" | "closed" = "merged") {
   await recordRouting(f.dir, 7, outcome)
   return f.rows()[0]
 }
+
 function onlyHistory(...rows: Parameters<typeof f.history>): void {
   stateText("launch-history.jsonl", "")
   f.history(...rows)
 }
+
 async function stderrOf(t: TestContext, body: () => Promise<unknown>): Promise<string[]> {
   const lines: string[] = []
   const write = t.mock.method(process.stderr, "write", (line: string) => lines.push(line) > 0)
@@ -1160,6 +1168,7 @@ async function stderrOf(t: TestContext, body: () => Promise<unknown>): Promise<s
   write.mock.restore()
   return lines
 }
+
 const assignment = (extra: Record<string, unknown> = {}) => ({
   work_id: "w1",
   first_requested_at: "2026-11-06T01:00:00.000Z",
@@ -1170,6 +1179,7 @@ const assignment = (extra: Record<string, unknown> = {}) => ({
   input_size: { version: 1, todo_count: 1, owned_file_count: 1, planned_file_count: null, bucket: "small", sources: { plan_linked: false } },
   ...extra,
 })
+
 // 처음 맡긴 때를 아는 작업. 이 기록이 없으면 사람에게 한 질문과 재시도 여부는 늘 null 이다
 const known = () => stateText("work-assignments.json", JSON.stringify([assignment()]))
 const viewed = () => f.calls().filter(([method]) => method === "pulls.viewJson").length

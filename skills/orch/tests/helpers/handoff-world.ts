@@ -183,6 +183,7 @@ export function world(): World {
 
 // 명령을 부르는 도우미는 mac 만 받는다. 그 맥이 든 세계를 저장소 경로로 찾는다
 const live: World[] = []
+
 export const worldOf = (mac: Mac): World => {
   const found = live.find((w) => w.a.repo === mac.repo || w.b.repo === mac.repo || w.root === mac.repo)
   if (!found) throw new Error(`이 맥의 세계를 찾지 못했다: ${mac.repo}`)
@@ -215,8 +216,10 @@ export function byEnvironment(w: World): void {
 
 export const rawBox = (w: World) =>
   JSON.parse(readFileSync(w.box, "utf8")) as { next: number; messages: Array<{ id: string; to: string; target?: string; subject: string; body: string }>; workers?: unknown[]; closed?: string[] }
+
 export const peerConfig = (mac: Mac) =>
   JSON.parse(readFileSync(join(mac.repo, ".orch", "peer-boundary.json"), "utf8")) as { peers?: Array<{ id: string; coordinator: string }>; peer?: { coordinator: string } }
+
 // 테스트가 orca 로 직접 보내는 메시지. 그 맥의 환경으로 가짜 orca 에 묻는다
 export const orcaSend = (mac: Mac, on: string, to: string, text: { subject: string; body: string }, extra: NodeJS.ProcessEnv = {}) => {
   const done = fakeOrca(["orchestration", "send", "--on", on, "--to", to, "--subject", text.subject, "--body", text.body, "--json"], { ...mac.env, ...extra })
@@ -245,8 +248,10 @@ export async function handedOver(opts: { prepare?: (w: World) => Promise<void> }
   writeFileSync(w.b.env.ORCH_MACHINE_CONFIG!, JSON.stringify({ machine: { unattended: true } }))
   return Object.assign(w, { wtB })
 }
+
 // 보드 CLI(extensions/work-board/bin/board.ts)를 그 맥의 보드 파일로 부른다
 export const boardCli = (mac: Mac, ...args: string[]) => script(worldOf(mac), mac, BOARD, [...args, "--file", mac.board])
+
 // B 의 받은 기록에 맥의 가져오기 요청을 받았다고 적는다. --return 은 그 요청이 있을 때만 돈다
 export function pullAsked(w: World): void {
   for (const record of readRecords(w.b.repo)) {
@@ -254,10 +259,13 @@ export function pullAsked(w: World): void {
     writeRecord(w.b.repo, { ...record, pullRequestedAt: new Date().toISOString() })
   }
 }
+
 export const giveBack = (w: World, ...args: string[]) => (pullAsked(w), handoff(w.b, "issue-7", "--return", ...args))
+
 // GitHub 의 feat/x 끝 커밋 제목. 보내는 맥에서 받아 읽는다
 export const remoteLog = (w: World) => {
   gitIn(w, w.a.repo, "fetch", "-q", "origin", "feat/x")
   return gitIn(w, w.a.repo, "log", "-1", "--format=%s", "FETCH_HEAD").trim()
 }
+
 export const ledger = (mac: Mac) => JSON.parse(readFileSync(join(mac.env.ORCH_MACHINE_DIR!, "distribute", "ledger.json"), "utf8")).rows as Array<{ endReason?: string }>

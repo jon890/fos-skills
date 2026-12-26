@@ -7,16 +7,19 @@ import { PublicGit } from "../../tests/helpers/public-git.ts"
 import { main } from "./verify-public-merge.ts"
 
 let fake: PublicGit
+
 const test = (name: string, body: () => void) =>
   nodeTest(name, () => {
     fake = new PublicGit()
     withRun(fake.runner, body)
   })
+
 const call = (argv: string[]) => {
   const lines: string[] = []
   const code = main(argv, (line) => lines.push(line))
   return { code, lines }
 }
+
 const doc = (context: string) => fake.doc(renderDoc({ topic: "Codex 리뷰", verified: "2026-12-16", context: [context], evidence: ["https://example.com/docs 공식 문서"] }))
 const A = docPath("codex-리뷰")
 

@@ -13,6 +13,7 @@ import { usageOf, type UsageTurn } from "./session-usage.ts"
 import { readSessionFile, type SessionFileReader } from "./session-files.ts"
 
 const num = (v: unknown): number => (typeof v === "number" && Number.isFinite(v) && v >= 0 ? v : 0)
+
 const names = (dir: string): string[] => {
   try {
     return readdirSync(dir)

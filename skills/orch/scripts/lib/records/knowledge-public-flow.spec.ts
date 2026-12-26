@@ -67,6 +67,7 @@ function runner(argv: string[], opts: RunOptions) {
   if (argv.includes("send")) sent.push(argv)
   return { code: 0, stdout: `${JSON.stringify({ ok: true, result: { message: { id: "m" }, runs: [{ id: "run_notes" }] } })}\n`, stderr: "", timedOut: false }
 }
+
 const world = (body: () => Promise<void>) => withRepoGitTop(() => withRun(runner, () => withGitHub(gh, body)))
 
 // 받는 쪽 카드. 사용자가 누르는 것은 approve() 로 흉내 낸다

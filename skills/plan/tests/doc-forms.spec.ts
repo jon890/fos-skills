@@ -39,6 +39,7 @@ function call(root: string, script: string, ...args: string[]) {
 }
 
 const check = (root: string) => call(root, "adr-docs.ts", "check", "--changed-since", "main")
+
 // 기준 저장소에 before 를, 작업 브랜치에 after 를 커밋하고 검사한다
 function changed(before: Files, after: Files) {
   const root = repo(before)
@@ -46,6 +47,7 @@ function changed(before: Files, after: Files) {
   commit(root, "work")
   return check(root)
 }
+
 const added = (files: Files) => changed({}, files)
 const codes = (out: string[]) => out.map((line) => line.split(" ")[1])
 
@@ -74,6 +76,7 @@ const STRUCTURE = `# 코드 구조
 | --- | --- |
 | \`*.spec.ts\` | 테스트 |
 `
+
 const SCHEMA = (rows: string) => `# 저장 형식
 
 ## 관리 원칙
@@ -86,6 +89,7 @@ const SCHEMA = (rows: string) => `# 저장 형식
 | --- | --- |
 ${rows}
 `
+
 const PRD = "# 제품\n\n## 제품 목적과 대상\n\n가족.\n\n## 주요 사용자 시나리오\n\n기록한다.\n\n## 제품 범위와 성공 기준\n\n기록이 남는다.\n"
 const FLOW = "# 흐름\n\n## 주요 상호작용\n\n주문이 결제로 간다.\n\n## 상세 설계\n\n없음: 기능 하나만 있다.\n"
 const GLOSSARY = "# 용어집\n\n**회차**:\n한 번의 실행.\n"

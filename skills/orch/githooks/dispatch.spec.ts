@@ -88,10 +88,12 @@ function hook(name: string, opts: { args?: string[]; env?: Record<string, string
 
 const checker = () => join(hooks, "korean-check", "scripts", "check.ts")
 const privateChecker = () => join(hooks, "private-words.ts")
+
 const answerChecker =
   (done: Done): Answer =>
   (call) =>
     call.command === "/node" && call.args[0] === checker() ? done : undefined
+
 const answerPrivate =
   (done: Done): Answer =>
   (call) =>

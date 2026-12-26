@@ -58,14 +58,17 @@ export const RUNTIMES: RuntimeDef[] = [
 // 런타임 종류와 프로필로 정해지는 값. 표의 값이 한곳에 모이도록 이 함수들이 소유한다
 export const socketsOf = (kind: RuntimeDef["kind"], profile: string): string[] =>
   kind === "docker-desktop" ? ["~/.docker/run/docker.sock", "~/.docker/desktop/docker.sock"] : kind === "orbstack" ? ["~/.orbstack/run/docker.sock"] : [`~/.colima/${profile}/docker.sock`]
+
 export const contextOf = (kind: RuntimeDef["kind"], profile: string): string =>
   kind === "docker-desktop" ? "desktop-linux" : kind === "orbstack" ? "orbstack" : profile === "default" ? "colima" : `colima-${profile}`
+
 export const diskOf = (kind: RuntimeDef["kind"], profile: string): string =>
   kind === "docker-desktop"
     ? "~/Library/Containers/com.docker.docker/Data/vms/0/data/Docker.raw"
     : kind === "orbstack"
       ? "~/.orbstack/data/data.img"
       : `~/.colima/_lima/_disks/${profile === "default" ? "colima" : `colima-${profile}`}/datadisk`
+
 export const startOf = (kind: RuntimeDef["kind"], profile: string): string[] =>
   kind === "docker-desktop" ? ["open", "-a", "Docker"] : kind === "orbstack" ? ["orb", "start"] : ["colima", "start", "-p", profile]
 

@@ -54,6 +54,7 @@ export function selectOpenPrs(snapshot: RunResult, selection: NonNullable<Return
 // shared 는 TTL 안의 공유 목록을, tick 은 캐시를 끈 조회라 tickStart 뒤에 받은 공유 목록만 쓴다(없으면 새로 받아 공유 목록에 넣는다).
 // 캐시를 끈 조회가 틱 밖이면 지금처럼 원래 인자로 조회한다
 export type SnapshotUse = { kind: "shared" } | { kind: "tick"; freshSince: number }
+
 export function openPrSnapshotUse(
   args: string[],
   opts: { cache?: boolean; refresh?: boolean; cacheKey?: string; ttlSeconds?: unknown },

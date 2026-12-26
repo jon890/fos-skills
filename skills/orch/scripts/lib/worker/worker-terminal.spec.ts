@@ -9,8 +9,10 @@ import { UNBOUND } from "./newest-dispatches.ts"
 import { WorkerRunCache } from "./worker-run-cache.ts"
 import { activeWorkers, allWorkerHandles, APPROVAL_STATES, LIVE_STATES, lookupWorkerTerminals } from "./worker-terminal.ts"
 const envelope = (result: unknown) => JSON.stringify({ ok: true, result })
+
 const rows = (handles: string[], scope = "all", next: string | null = null) =>
   envelope({ workers: handles.map((agentTerminalHandle) => ({ agentTerminalHandle, dispatchId: "d" })), scope: { source: scope }, page: { nextCursor: next } })
+
 test("approval 은 released 를 읽고 hook 상태 목록은 읽지 않는다", async () => {
   const dir = mkdtempSync(join(tmpdir(), "worker-terminal-"))
   const old = process.env.ORCA
@@ -62,6 +64,7 @@ const old = "2000-01-01T00:00:00Z"
 const done = (id: string, runId = "run_a") => ({ dispatchId: `ctx_${id}`, runId, agentTerminalHandle: `term_${id}`, dispatchStatus: "completed", workerState: "succeeded" })
 const newestRow = done("mark", "run_other")
 type Listed = { all: unknown[]; run: unknown[]; source?: string }
+
 async function withCache(body: (fake: ReturnType<typeof fakeCommandRules>, rules: (listed: Listed) => Parameters<typeof fakeCommandRules>[2]) => Promise<void>) {
   const dir = mkdtempSync(join(tmpdir(), "worker-terminal-"))
   const previous = { ORCA: process.env.ORCA, ORCH_MACHINE_DIR: process.env.ORCH_MACHINE_DIR }
@@ -85,6 +88,7 @@ async function withCache(body: (fake: ReturnType<typeof fakeCommandRules>, rules
     rmSync(dir, { recursive: true, force: true })
   }
 }
+
 const lookup = (handle: string) => lookupWorkerTerminals([handle], { states: LIVE_STATES })
 
 test("저장한 뒤 새 작업이 없으면 끝난 Run 을 따로 묻지 않고, 전체 목록은 터미널 변수 없이 / 에서 부른다", () =>
@@ -188,6 +192,7 @@ async function withOrca(rules: Parameters<typeof fakeCommandRules>[2], body: (fa
     rmSync(dir, { recursive: true, force: true })
   }
 }
+
 // 답하지 않고 멈춘 조회를 실행기의 시간 제한까지 기다리지 않고 바로 실패로 낸다. 가짜 orca 는 바로 답하므로 이만큼 돌면 끝난 것이다
 async function answered<T>(asked: Promise<T>): Promise<T> {
   const stuck = Symbol("stuck")
@@ -199,6 +204,7 @@ async function answered<T>(asked: Promise<T>): Promise<T> {
   assert.notEqual(result, stuck, "조회가 답하지 않고 멈췄다")
   return result as T
 }
+
 const runList = (...ids: string[]) => ({ args: ["run-list"], stdout: envelope({ runs: ids.map((id) => ({ id })), nextCursor: null }) })
 
 for (const state of LIVE_STATES)

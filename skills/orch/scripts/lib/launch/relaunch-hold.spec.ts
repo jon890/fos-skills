@@ -43,6 +43,7 @@ function heldBy(pid: number, token = "other"): void {
   mkdirSync(lock)
   writeFileSync(join(lock, "owner"), `${pid} ${token}`)
 }
+
 const owner = () => readFileSync(join(lock, "owner"), "utf8")
 
 test("잡은 동안 두 번째 실행은 주인의 pid 를 받고, 놓으면 다시 잡는다", () => {

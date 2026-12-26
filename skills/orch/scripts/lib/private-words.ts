@@ -34,6 +34,7 @@ import type { RepoVisibility, Visibility } from "./repo-visibility.schema.ts"
 // git 실행. 테스트는 modules/kit/git-exec.ts 의 withGitExec 로 바꿔 끼운다. 이 파일은 훅이 사본으로 부르므로 그 모듈을 불러오지 않고 같은 열쇠의 자리를 읽는다
 type GitExec = (args: string[], opts: { cwd?: string; maxBuffer?: number }) => { code: number; stdout: string; stderr: string }
 const gitExecs = ((globalThis as unknown as Record<symbol, AsyncLocalStorage<GitExec> | undefined>)[Symbol.for("fos-skills.git-exec")] ??= new AsyncLocalStorage<GitExec>())
+
 function gitExec(args: string[], opts: { cwd?: string; maxBuffer?: number } = {}): { code: number; stdout: string; stderr: string } {
   const injected = gitExecs.getStore()
   if (injected) return injected(args, opts)

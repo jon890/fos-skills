@@ -10,6 +10,7 @@ import { stateFile } from "../state-layout.ts"
 import { parseTaskLinks } from "./task-links.schema.ts"
 
 const oneLine = (e: unknown) => (e instanceof Error ? e.message : String(e)).replace(/\s+/g, " ").trim()
+
 export async function fillTaskUrls(
   repo: string,
   opts: { now?: () => number; budgetMs?: number; log: (line: string) => void; resolve?: typeof resolveTaskUrl },

@@ -23,6 +23,7 @@ export type FeedbackRow = { repo: FeedbackRepo; candidate: Candidate; group: str
 export type FeedbackCollected = { rows: FeedbackRow[]; errors: string[]; core: FeedbackRepo }
 const BOARD_CACHE_MS = 30 * 60 * 1000
 const cacheFile = (core: FeedbackRepo) => stateFile(core.path, "feedback-board-cache.json")
+
 function canonical(path: string): string {
   try {
     return realpathSync(path)
@@ -34,6 +35,7 @@ function canonical(path: string): string {
 // 후보 폴더 하나와 그것을 함께 쓰는 등록 저장소들. Orca 에는 저장소와 그 하위 폴더, 워크트리가 따로 등록될 수 있고 이들의 후보 폴더는 하나다.
 // repo 는 git 루트로 등록한 저장소이고, 그런 등록이 없으면 먼저 나온 것이다. repos 는 등록된 순서다.
 export type FeedbackFolder = { dir: string; repo: FeedbackRepo; repos: FeedbackRepo[] }
+
 // 저장소마다 후보 폴더를 도는 곳은 모두 이 목록을 돈다. 등록된 이름마다 읽으면 같은 후보를 두 번 센다
 export function feedbackFolders(repos: FeedbackRepo[]): FeedbackFolder[] {
   const byDir = new Map<string, FeedbackRepo[]>()
@@ -88,6 +90,7 @@ export function localFeedbackCount(repoPath: string, repos: FeedbackRepo[] = fee
   }
   return count
 }
+
 // 세션 마무리(session/report.ts)의 판정할 개선 후보. 상태가 「후보」 인 후보를 보드 개수(localFeedbackCount)와 같은 범위로 읽기만 한다.
 // core 저장소(fos-skills)면 모든 저장소의 core 후보와 이 저장소의 후보, 아니면 이 저장소의 저장소 몫 후보다.
 // collectFeedback 과 달리 PR 을 조회하지 않고 캐시를 쓰지 않는다. repos 에 이 저장소가 없어도(Orca 미등록) 폴더 이름으로 더해 읽는다.
@@ -96,6 +99,7 @@ export type PendingFeedback = {
   rows: Array<{ repo: FeedbackRepo; candidate: Candidate }>
   errors: Array<{ repo: FeedbackRepo; here: boolean; reason: string }>
 }
+
 export function pendingFeedback(repoPath: string, repos: FeedbackRepo[]): PendingFeedback {
   const current = canonical(repoPath)
   const core = repos.find((row) => row.name === "fos-skills")
@@ -122,6 +126,7 @@ export function pendingFeedback(repoPath: string, repos: FeedbackRepo[]): Pendin
 }
 
 type Pr = { state: string; mergeCommit?: { oid?: string } }
+
 export function sentMarker(file: string): string {
   return `${file}.sent`
 }
@@ -400,6 +405,7 @@ export function feedbackTrash(): string {
 }
 
 export type FinishedLocal = { finished: Array<{ candidate: Candidate; why: string }>; unknown: Array<{ candidate: Candidate; pr: number }> }
+
 // 끝난 저장소 몫 후보. 기각했거나(중복 포함) 채택한 PR 이 MERGED 인 것이다. 대상 칸이 비었거나 읽지 못하는 파일은 저장소 몫으로 보지 않는다.
 // states 는 PR 번호를 한 번에 받아 상태를 돌려주고, 읽지 못한 번호는 담지 않는다. 채택한 후보가 없으면 부르지 않는다
 export function finishedLocal(repo: string, states: (numbers: number[]) => Map<number, string>): FinishedLocal {

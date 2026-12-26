@@ -41,6 +41,7 @@ export type StageStart = {
 export type SavedIssue = { key: string | null; issue: string | null }
 
 const validHad = (value: unknown): boolean => isObject(value) && Array.isArray(value.rows) && value.rows.every((one) => typeof one === "string") && typeof value.pr === "string"
+
 const validStage = (value: unknown): boolean =>
   value === undefined ||
   (isObject(value) && typeof value.row === "string" && isObject(value.from) && (value.to === undefined || isObject(value.to)) && (value.had === undefined || validHad(value.had)))

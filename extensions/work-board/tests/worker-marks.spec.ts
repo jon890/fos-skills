@@ -45,7 +45,9 @@ const row = (extra: Record<string, unknown> = {}) => ({
   resource: { worktreeId: "x::" + tree },
   ...extra,
 })
+
 const workerOutput = (rows: unknown[]) => JSON.stringify({ ok: true, result: { workers: rows } })
+
 // orca worker-list 는 answer 로 답하고, git 은 저장소가 없는 것처럼 128 로 끝난다
 const fakeOrca = (answer: Partial<RunResult>) =>
   noRepoGit((argv) => {

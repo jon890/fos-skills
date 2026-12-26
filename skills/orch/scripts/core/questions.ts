@@ -24,6 +24,7 @@ export function isQuestionCandidate(message: Message): boolean {
 // 끝난 worker 후속 알림의 payload 는 { dispatchId, reason } 이다. worker 가 보낸 질문이 아니라 답할 곳이 없다.
 // 그 dispatch 가 끝났거나 해제됐으면 미답변으로 세지 않는다
 const FINISHED_MAIL_SUBJECT = "Mail did not reach the finished worker"
+
 export function isDeliveryNotice(message: Message): boolean {
   const id = String(message.id ?? "")
   return id.startsWith("msg_undelivered_") || id.startsWith("msg_followup_") || String(message.subject ?? "") === FINISHED_MAIL_SUBJECT
@@ -33,6 +34,7 @@ export function isDeliveryNotice(message: Message): boolean {
 // 살아 있는 상태는 core/workers.ts 의 LIVE_DISPATCH, 해제 판정은 core/lost-workers.ts 의 dispatchReleased 와 같다.
 // 이 파일은 플러그인 hooks 모듈이 불러 node: 모듈을 가져오는 두 파일을 import 하지 않는다
 const LIVE = new Set(["pending", "dispatched", "running"])
+
 export function dispatchEnded(row: Record<string, unknown>): boolean {
   const status = typeof row.dispatchStatus === "string" ? row.dispatchStatus : ""
   const resource = objectOr(row.resource)
@@ -179,6 +181,7 @@ export function isExpired(message: Message, now: number): boolean {
 }
 
 export type Notice = { line: string; message: Message; reminder: boolean }
+
 export function brief(body: unknown): string {
   const flat = String(body || "")
     .split(/\s+/)

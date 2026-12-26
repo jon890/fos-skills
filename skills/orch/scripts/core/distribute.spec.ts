@@ -25,6 +25,7 @@ import {
 
 const MIN = 60_000
 const NOW = 1_800_000_000_000
+
 const row = (id: string, minutesAgo: number, extra: Partial<WaitRow> = {}): WaitRow => ({
   id,
   command: "launch",
@@ -33,6 +34,7 @@ const row = (id: string, minutesAgo: number, extra: Partial<WaitRow> = {}): Wait
   item: "feat-a",
   ...extra,
 })
+
 const waiting = (rows: WaitRow[], item: string | null = "feat-a"): Waiting => ({ item, rows, registeredAt: Math.min(...rows.map((r) => r.registeredAt)) })
 const FREE: Facts = { working: false, dirty: false, received: [], holder: "self", handoff: null }
 const inst = (id: string, max = 2): Instance => ({ id, max })

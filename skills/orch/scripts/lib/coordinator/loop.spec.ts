@@ -25,10 +25,12 @@ let commands: Map<number, string>
 // ps 가 실패하게 한다
 let psFails = false
 const refused: string[][] = []
+
 const refuse: Runner = (argv) => {
   refused.push(argv)
   return { code: 127, stdout: "", stderr: `테스트는 프로세스를 띄우지 않는다: ${argv.join(" ")}\n`, timedOut: false }
 }
+
 // ps 는 표로, git 은 .git 없는 임시 폴더라 저장소 밖으로 답한다(repo-git.ts)
 const runner: Runner = (argv: string[], opts: RunOptions = {}): RunResult => {
   if (argv[0] !== "ps") return repoGit(refuse)(argv, opts)
@@ -47,6 +49,7 @@ function fakeProcesses(t: TestContext, table: Record<number, string>): void {
     throw Object.assign(new Error("ESRCH"), { code: "ESRCH" })
   })
 }
+
 const faked = <T>(action: () => T): T => withRun(runner, action)
 
 beforeEach(() => {

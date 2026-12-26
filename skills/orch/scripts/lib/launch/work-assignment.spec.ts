@@ -230,6 +230,7 @@ async function inAssignments(t: { after(fn: () => void): void }, body: (repo: st
   })
   await withRepoPathGit(() => body(repo))
 }
+
 const asked = (repo: string, extra: Partial<Parameters<typeof claimAssignment>[1]> = {}) => ({
   spec: join(repo, "spec.md"),
   text: sample(["src/a.ts"]),
@@ -303,6 +304,7 @@ function withoutPs<T>(action: () => T): T {
 // terminals 를 주지 않으면 터미널 목록은 모두 에이전트가 없는 셸이다. Orca 1.4.323 은 셸이면 agentIdentity 칸을 빼고 답한다
 type OrcaReply = Record<string, unknown> | string | undefined
 const terminalsOf = (agentIdentity?: string | null) => ({ terminals: ["term_1", "term_2", "term_3"].map((handle) => ({ handle, agentIdentity, connected: true })) })
+
 function withOrca<T>(replies: { show?: OrcaReply; screen?: OrcaReply; terminals?: OrcaReply }, action: () => T): T {
   const rest = currentRunner()
   const listed = "terminals" in replies ? replies.terminals : terminalsOf()
@@ -315,6 +317,7 @@ function withOrca<T>(replies: { show?: OrcaReply; screen?: OrcaReply; terminals?
     return { code: body.ok ? 0 : 1, stdout: JSON.stringify(body), stderr: "", timedOut: false }
   }, action)
 }
+
 const screenOf = (...tail: string[]) => ({ terminal: { tail } })
 
 test("처음 시작을 확인하지 못한 작업도 실패하지 않은 실행이 하나라도 있으면 같은 지시서를 다시 띄우지 않는다", async (t) => {

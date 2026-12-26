@@ -4,17 +4,21 @@ import { join } from "node:path"
 import { fileURLToPath } from "node:url"
 import { test } from "node:test"
 const root = fileURLToPath(new URL("../../../../", import.meta.url))
+
 function sources(dir: string): string[] {
   if (!existsSync(dir)) return []
   return readdirSync(dir, { withFileTypes: true }).flatMap((e) =>
     e.isDirectory() ? (e.name === "tests" ? [] : sources(join(dir, e.name))) : /\.(ts|js)$/.test(e.name) && !e.name.endsWith(".spec.ts") ? [join(dir, e.name)] : [],
   )
 }
+
 const code = (line: string) => !line.trimStart().startsWith("//")
+
 // approved 는 어디서든 센다. revise 는 동작 이름이고 declined 는 큐의 status 로도 쓰므로 state 가 있는 줄만 센다.
 function stateLiterals(source: string): number[] {
   return source.split("\n").flatMap((line, i) => (code(line) && (/['"]approved['"]/.test(line) || /\bstate\b['"]?\]?\s*[:=].*['"](?:revise|declined)['"]/.test(line)) ? [i + 1] : []))
 }
+
 const read = (path: string) => readFileSync(join(root, path), "utf8")
 const lines = (path: string) => read(path).split("\n").filter(code).join("\n")
 const count = (text: string, pattern: RegExp) => (text.match(pattern) ?? []).length

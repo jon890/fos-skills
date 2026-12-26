@@ -12,6 +12,7 @@ import { github } from "./port.ts"
 const PATH = "repos/o/r/pulls/7"
 const args = ["api", "--hostname", "github.com", PATH]
 const fresh = (world: ReturnType<typeof ghRestWorld>, call = args) => world.run(() => gh(call, { cwd: world.repo, cache: false }))
+
 const files = (world: ReturnType<typeof ghRestWorld>) => {
   const dir = join(world.repo, ".orch/state/gh/cache")
   return readdirSync(dir)
@@ -168,6 +169,7 @@ test("리뷰 워크플로를 기다리며 되풀이해 묻는 실행 목록은 �
 
 // 무엇을 바꾸는지 모르는 쓰기(gh-scope.ts 의 writeScopes 가 null). 실제로 부르는 것 가운데 하나다
 const RERUN = "repos/o/r/actions/runs/5/rerun-failed-jobs"
+
 const rerun = (world: ReturnType<typeof ghRestWorld>) => {
   world.rest.set(RERUN, {})
   const done = world.run(() => github().checks.rerunFailed({ host: "github.com", slug: "o/r" }, 5, { cwd: world.repo }))

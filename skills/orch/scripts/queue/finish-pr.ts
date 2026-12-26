@@ -707,6 +707,7 @@ function deleteConflictSpecs(args: Args, repo: string): void {
 // retry 는 gh 조회가 실패해 다시 보면 풀릴 수 있다는 뜻이다. 이때는 보드 항목을 닫지 않는다
 // taskRef 는 보드 항목의 task-ref 다. PR 제목과 브랜치 이름에 업무 번호가 없을 때 쓴다(lib/pr/last-pr.ts 의 taskNumberOf)
 type Verdict = { last: boolean; known: boolean; retry: boolean; reason: string; prs: string[]; specs: string[]; number: string | null }
+
 function judgeLast(args: Args, repo: string, merged: Merged, taskRef: string | null): Verdict {
   if (args.complete) return { last: true, known: true, retry: false, reason: "--complete 로 지정", prs: [], specs: [], number: null }
   if (args.intermediate) return { last: false, known: true, retry: false, reason: "--intermediate 로 지정", prs: [], specs: [], number: null }

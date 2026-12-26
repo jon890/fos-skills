@@ -19,12 +19,15 @@ beforeEach(() => {
 afterEach(() => rmSync(dir, { recursive: true, force: true }))
 
 const seed = (item: Json): void => writeFileSync(file, JSON.stringify({ items: [{ id: "a", status: "doing", details: ["1. 구현"], ...item }] }))
+
 const run = (op: BoardOp) => {
   const got = transact(file, () => [op])
   assert.equal(got.ok, true, JSON.stringify(got))
   return got
 }
+
 const saved = (): Json => JSON.parse(readFileSync(file, "utf8")).items[0]
+
 const worker = (worktree: string, dispatch: string, at: string, rest: Json = {}): Json => ({
   role: "impl",
   dispatch,
@@ -122,7 +125,9 @@ const refused = (op: BoardOp, now?: Date): string => {
   assert.equal(readFileSync(file, "utf8"), before)
   return got.ok ? "" : got.refusal.kind
 }
+
 const line = (text: string, done = false): Json => ({ text, done })
+
 const prRow = (number: number, prs: Json[] = [], rest: Json = {}): Json => ({
   id: `r${number}`,
   number,
@@ -133,6 +138,7 @@ const prRow = (number: number, prs: Json[] = [], rest: Json = {}): Json => ({
   prs: prs.map((pr) => ({ repo: "", ...pr })),
   ...rest,
 })
+
 const rows = (): Json[] => saved()["pr-rows"] as Json[]
 // 줄마다 걸린 PR. 머지는 m 을 붙인다
 const rowPrs = (): string[] => rows().map((row) => (row.prs as Json[]).map((pr) => `${pr.number}${pr.merged ? "m" : ""}`).join(" "))
@@ -140,6 +146,7 @@ const rowPrs = (): string[] => rows().map((row) => (row.prs as Json[]).map((pr) 
 // === 게시 거절 마무리(docs/features/board/board-approval-decline/design.md 「코디네이터의 마무리」) ===
 const closedAt = "2026-12-16T00:00:00.000Z"
 const declineNow = new Date("2026-12-16T01:00:00Z")
+
 // 지금 보드의 항목을 확인한 코디네이터가 보내는 마무리
 const decline = (rest: Partial<Extract<BoardOp, { kind: "approval-decline" }>> = {}): BoardOp => ({
   kind: "approval-decline",
@@ -154,6 +161,7 @@ const decline = (rest: Partial<Extract<BoardOp, { kind: "approval-decline" }>> =
   retainMs: 7 * 86_400_000,
   ...rest,
 })
+
 const declineOk = (op: BoardOp): void => assert.equal(transact(file, () => [op], { now: () => declineNow }).ok, true, JSON.stringify(op))
 
 test("게시를 거절해 요청을 닫을 때 단계, PR, 워크트리, 작업 중 worker 가 하나라도 남았으면 닫지 않는다", () => {

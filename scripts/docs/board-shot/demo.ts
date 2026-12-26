@@ -21,10 +21,12 @@ const REPO_URL = "https://github.com/example-shop/shop-api"
 
 const line = (text: string, done = false) => ({ text, done })
 const merged = (number: number) => [{ repo: "", number, merged: true }]
+
 const checks = (ok: number, pending = 0) => [
   ...Array.from({ length: ok }, (_, i) => ({ name: `c${i}`, conclusion: "SUCCESS" })),
   ...Array.from({ length: pending }, (_, i) => ({ name: `p${i}`, status: "IN_PROGRESS", conclusion: "" })),
 ]
+
 const pr = (number: number, title: string, headRefName: string, mergeStateStatus: string, statusCheckRollup: unknown[]) => ({
   number,
   title,
@@ -34,6 +36,7 @@ const pr = (number: number, title: string, headRefName: string, mergeStateStatus
   statusCheckRollup,
   author: { login: "shop-dev" },
 })
+
 const worker = (id: string, tree: string, activity: string) => ({
   dispatchId: id,
   dispatchStatus: "dispatched",
@@ -45,6 +48,7 @@ const worker = (id: string, tree: string, activity: string) => ({
 
 // PR 나눔 표가 있는 기능 항목. 앞 둘은 머지됐고, 셋째는 PR 이 열렸고, 넷째는 사용자의 결정을, 다섯째는 셋째의 머지를 기다린다
 type Feature = { id: string; title: string; names: string[]; merged: [number, number]; open: number; openStatus: string; trees: [string, string] }
+
 function feature(spec: Feature, ago: (minutes: number) => string) {
   const [first, second, third, fourth, fifth] = spec.names
   const [screen, asking] = spec.trees

@@ -42,6 +42,7 @@ function gitDirOf(repo: string): string {
     .replace(/^gitdir: /, "")
     .trim()
 }
+
 // 워크트리의 gitdir(<주 저장소>/.git/worktrees/<이름>)이면 주 저장소의 .git, 아니면 그대로다
 function commonDirOf(gitDir: string): string {
   const at = gitDir.lastIndexOf("/.git/worktrees/")

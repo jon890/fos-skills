@@ -1017,6 +1017,7 @@ function tickResult(done: RunResult, staleLogged: boolean): { result: TickResult
 
 // 루프가 볼 다른 설치본. 테스트는 withInstalled 로 정한다. 체크아웃에서 도는 테스트는 늘 설치본이 없다고 나온다
 const installedScope = new AsyncLocalStorage<() => string | null>()
+
 export function withInstalled<T>(installed: () => string | null, action: () => T): T {
   return installedScope.run(installed, action)
 }

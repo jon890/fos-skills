@@ -33,6 +33,7 @@ beforeEach(() => {
 afterEach(() => rmSync(sandbox, { recursive: true, force: true }))
 // 가짜 git 이 모르는 조회에 답한다. `rev-parse <커밋>^1` 은 첫 부모이고, `rev-list -1 --before` 는 원고 확인 뒤에 생긴 커밋(afterReview)을 뺀 가장 새 커밋이다
 const afterReview = new Set<string>()
+
 const gitRunner = (argv: string[], opts: RunOptions) => {
   const reply = (stdout: string) => ({ code: 0, stdout, stderr: "", timedOut: false })
   // 실제 git 은 빈 값, null, undefined 를 커밋 자리에 받으면 실패한다
@@ -48,9 +49,11 @@ const gitRunner = (argv: string[], opts: RunOptions) => {
   if (argv[3] === "merge-base" && argv[4] === "--is-ancestor") return { ...reply(""), code: fake.mergeBase(argv[6], argv[5]) === argv[5] ? 0 : 1 }
   return fake.runner(argv, opts)
 }
+
 const test = (name: string, body: () => void | Promise<void>) => nodeTest(name, () => withRepoGitTop(() => withRun(gitRunner, () => withGitHub(gh, body))))
 
 const LINK = "https://example.com/docs 공식 문서"
+
 const cand = (id: string, topic: string, fact = `${topic} 설정 화면 위치는 Settings 다`): PayloadCandidate => ({
   id,
   layer: "공개",
@@ -59,6 +62,7 @@ const cand = (id: string, topic: string, fact = `${topic} 설정 화면 위치�
   fix: "",
   facts: [{ date: "2026-12-16", fact, source: LINK }],
 })
+
 const payload = (candidates: PayloadCandidate[]): Payload => ({
   kind: "orch-knowledge-public",
   version: 1,
@@ -68,6 +72,7 @@ const payload = (candidates: PayloadCandidate[]): Payload => ({
   candidates,
   hash: candidatesHash(candidates),
 })
+
 const ctx = () => ({ repo, main: "run_main", today: "2026-12-16", now: "2026-12-16T00:00:00Z" })
 
 // 카드는 올리자마자 승인된 것으로 둔다. 승인 경로 자체는 knowledge-public-review.spec.ts 가 본다
@@ -424,6 +429,7 @@ async function withOrca(body: () => Promise<void>): Promise<void> {
     else process.env.ORCA = saved
   }
 }
+
 const AT = "2026-12-16T00:00:00Z"
 const merge = (pr: number | null, oid: string | null) => Object.assign(gh.state.prs[String(pr)], { state: "MERGED", mergeCommit: oid && { oid } })
 const published = (key: string) => readStore(repo).bundles[key].publish!
@@ -553,6 +559,7 @@ async function reservedRenewal(base: string): Promise<string> {
   await reserve(key, base)
   return key
 }
+
 // 원고를 만들고 승인을 받지만 승인을 쓰지는 못한다
 async function reserve(key: string, base: string): Promise<void> {
   draftAll(ctx(), { ok: true, commit: base, branch: "main", files: [] }, [])
@@ -764,6 +771,7 @@ for (const old of [false, true]) {
 }
 
 const PUBLIC_DOC = docPath("codex-리뷰-설정")
+
 // PR 을 연 뒤 새 후보를 더한 v2 를 승인해 게시를 기다리게 한다
 async function renewed(base: string): Promise<string> {
   fake.remote.main = base
@@ -908,23 +916,28 @@ test("기준 브랜치가 원격에 없으면 그 이름과 푸는 방법을 알
 // ── 확인하지 못했거나 승인하지 않은 게시를 막는 조건 ──
 
 type Match = (args: string[]) => boolean
+
 // match 에 맞는 git 호출만 실패로 답하며 부른다. args 는 `git -C <저장소>` 뒤의 인자다
 function broken<T>(match: Match, body: () => T): T {
   return withRun((argv, opts) => (match(argv.slice(3)) ? { code: 128, stdout: "", stderr: "", timedOut: false } : gitRunner(argv, opts)), body)
 }
+
 const on =
   (...head: string[]): Match =>
   (args) =>
     head.every((x, i) => args[i] === x)
+
 const publishText = (key: string) => publishOne(place(), key).lines.join("\n")
 const newBase = (base: string) => (fake.remote.main = fake.commit({ "README.md": fake.doc("새 내용") }, [base], "docs: 다른 변경"))
 const redraft = (commit: string) => draftAll(ctx(), { ok: true, commit, branch: "main", files: [] }, [])
+
 // 승인한 원고 하나를 게시할 차례로 둔다
 async function ready(): Promise<{ key: string; base: string }> {
   const base = fake.commit({})
   fake.remote.main = base
   return { key: await approved([cand("a", "Codex 리뷰 설정")], base), base }
 }
+
 // 승인한 원고 하나의 PR 을 연다
 async function opened(): Promise<{ key: string; base: string }> {
   const got = await ready()
@@ -1112,10 +1125,12 @@ function mergeNewBase(branch: string, base: string, docs: Record<string, string>
   fake.remote[branch] = fake.commit({ ...fake.commits.get(head)!.tree, ...tree }, [head, moved], "Merge branch main")
   return moved
 }
+
 const approval = (key: string) => {
   const { hash, version, review, card } = readStore(repo).bundles[key].draft!
   return { hash, version, review, card }
 }
+
 const UNREAD = /대기: 기준 브랜치를 확인하지 못했다\(docs\/knowledge\/public\/\S+\.md 를 읽지 못했다\)/
 
 for (const [what, unread] of [
@@ -1411,6 +1426,7 @@ async function lostPr(): Promise<{ key: string; branch: string; commit: string }
   gh.calls.length = 0
   return { key, branch: published(key).branch, commit: published(key).commit! }
 }
+
 const created = () => gh.calls.filter((c) => c.method === "pulls.create").length
 
 test("브랜치의 PR 이나 끝난 PR 의 커밋을 확인하지 못하면 새 PR 을 열지 않고 기다린다", async () => {

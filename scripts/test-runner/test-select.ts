@@ -216,6 +216,7 @@ const TESTS_DIR = /(^|\/)tests\//
 export function isTestSide(file: string) {
   return TESTS_DIR.test(file) || TEST_FILE.test(file)
 }
+
 const CODE_FILE = /\.(ts|mts|js|mjs|cjs)$/
 // 설치돼 다른 저장소에서 도는 코드가 든 폴더
 const SHIPPED_DIRS = /^(?:skills|export-only-skills|extensions|modules)\//

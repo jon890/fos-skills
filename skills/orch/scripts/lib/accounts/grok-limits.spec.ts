@@ -10,6 +10,7 @@ import { withRun } from "../proc.ts"
 
 const now = Date.now()
 const future = new Date(now + 3_600_000).toISOString()
+
 // Grok CLI 2.0.6 통합판의 성공 응답 꼴. 계정 내용과 실측 수치는 뺐다
 const ok = (extra: Record<string, unknown> = {}) =>
   JSON.stringify({
