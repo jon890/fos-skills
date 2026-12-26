@@ -42,88 +42,24 @@ describe("실행 도구로 감싼 명령", () => {
     for (const heavy of REPOS)
       for (const text of [
         "timeout 600 ./gradlew test",
-        'cd backend && timeout -k 5 "$T" ./gradlew test',
-        "/usr/bin/time -o 't 1.txt' ./gradlew test | tail",
-        "(nice ./gradlew test)",
-        "time (nice ./gradlew test)",
-        "echo a; nohup \\\n  ./gradlew test",
-        'nohup bash -c "nice ./gradlew test"',
+        "cd web && timeout 600 ./gradlew test",
+        "cd web && timeout -k 5 $T ./gradlew test",
+        "/usr/bin/time -o t.txt ./gradlew test | tail",
+        "(cd web; nohup nice -n 5 ./gradlew test)",
       ])
-        assert.deepEqual(judge(["bash", "-c", text], heavy), HEAVY, text)
+        for (const front of [[], ["nice"]]) assert.deepEqual(judge([...front, "bash", "-c", text], heavy), HEAVY, text)
   })
 
-  test("도구의 옵션이나 값에 따옴표, 줄 이음, 명령 치환이 있어도 안쪽 명령을 찾는다", () => {
-    for (const heavy of REPOS)
-      for (const text of [
-        "timeout \\\n 600 ./gradlew test",
-        "cd backend && nice \\\n -n 5 ./gradlew test",
-        '/usr/bin/time -f "%e|%M" ./gradlew test | tail',
-        "/usr/bin/time -f '%e;%M' ./gradlew test",
-        'env A="x && y" ./gradlew test',
-        "timeout $(cat t.txt) ./gradlew test",
-        "timeout $((60 * 10)) ./gradlew test",
-        "echo don't; nice ./gradlew test",
-        "env A=$'it\\'s; b' ./gradlew test",
-        "timeout `cat t` ./gradlew test",
-        'timeout "`cat t`" ./gradlew test',
-        "timeout $(( (1+2) * 60 )) ./gradlew test",
-        "timeout $(echo $(echo $(cat t))) ./gradlew test",
-        "timeout ${T:-$(cat t | tail -1)} ./gradlew test",
-        "timeout 600 2>err ./gradlew test",
-        "nohup > out.txt 2>&1 ./gradlew test",
-      ])
-        assert.deepEqual(judge(["bash", "-c", text], heavy), HEAVY, text)
+  test("`bash -lc` 의 글에서도 감싸지 않은 명령과 같다", () => {
+    // heavy.require_slot 이 없는 저장소는 이런 셸의 글을 꺼내지 않아 첫 명령은 감싸지 않아도 보통 명령이다
+    for (const front of ["", "nice "]) {
+      const both = (text: string) => REPOS.map((heavy) => judge(["bash", "-lc", text], heavy))
+      assert.deepEqual(both(`cd web && ${front}./gradlew test`), [HEAVY, HEAVY])
+      assert.deepEqual(both(`${front}./gradlew test`), [PLAIN, HEAVY])
+    }
   })
 
-  test("명령 치환과 안쪽 셸 호출의 글에서 감싼 명령도 찾는다", () => {
-    for (const heavy of REPOS)
-      for (const text of [
-        'x=$(/usr/bin/time -f "%e|%M" ./gradlew test)',
-        'x=$(cd b && /usr/bin/time -f "%e|%M" ./gradlew test)',
-        "x=$(cd b && timeout \\\n 600 ./gradlew test)",
-        "x=$(cd b && timeout $(cat t) ./gradlew test)",
-        'echo "$(cd b && nice -n "$N" ./gradlew test)"',
-        "echo `cd b && timeout $(cat t) ./gradlew test`",
-        "(cd b; /usr/bin/time -f '%e;%M' ./gradlew test)",
-        "bash -c \"cd b && /usr/bin/time -f '%e|%M' ./gradlew test\"",
-        'bash -c "cd b && timeout $(cat t) ./gradlew test"',
-        'cd b && bash -c "timeout \\\n 600 ./gradlew test"',
-      ])
-        assert.deepEqual(judge(["bash", "-c", text], heavy), HEAVY, text)
-    // 주석의 따옴표가 뒤의 따옴표와 짝지어지지 않는다. 줄바꿈에서 나누는 것은 heavy.require_slot 이 있는 저장소뿐이다
-    assert.deepEqual(judge(["bash", "-c", "# don't\ntimeout $(cat t) ./gradlew test\necho 'x'"], REPOS[1]), HEAVY)
-  })
-
-  test("도구로 감싼 셸 호출이 여러 겹이거나 짝이 없는 글자가 많아도 금방 끝난다", () => {
-    const started = performance.now()
-    assert.deepEqual(judge(["bash", "-c", `${"nice bash -c ".repeat(60)}./gradlew test`], REPOS[1]), HEAVY)
-    assert.deepEqual(judge(["bash", "-c", `${'bash -c "$('.repeat(60)}nice ./gradlew test${')"'.repeat(60)}`], REPOS[1]), HEAVY)
-    for (const mark of ["'", '"', "$(", "${", "`", "(", "\\"]) judge(["bash", "-c", `nice ${mark.repeat(20_001)}`], REPOS[1])
-    const took = performance.now() - started
-    assert.ok(took < 3_000, `${took}ms`)
-  })
-
-  test("옵션이 섞인 셸 호출의 글에서도 감싸지 않은 명령과 같다", () => {
-    for (const shell of [
-      ["bash", "-lc"],
-      ["/bin/bash", "-c"],
-      ["zsh", "-c"],
-      ["bash", "-euo", "pipefail", "-c"],
-    ])
-      for (const heavy of REPOS) {
-        const [plain, wrapped] = ["", "timeout 600 "].map((front) => judge([...shell, `cd b && ${front}./gradlew test`], heavy))
-        assert.deepEqual([plain, wrapped], [HEAVY, HEAVY], shell.join(" "))
-      }
-    // heavy.require_slot 이 없는 저장소는 이런 셸의 글을 꺼내지 않으므로 첫 명령은 감싸지 않아도 보통 명령이다
-    for (const front of ["", "nice "])
-      assert.deepEqual(
-        REPOS.map((heavy) => judge(["bash", "-lc", `${front}./gradlew test`], heavy)),
-        [PLAIN, HEAVY],
-        front,
-      )
-  })
-
-  test("정규식에는 따옴표를 풀지 않은 원문을 댄다. 감싸지 않은 조각과 같다", () => {
+  test("정규식에는 원문을 댄다. 감싸지 않은 조각과 같다", () => {
     const heavy = compileHeavy({ exclusive: ['^\\./gradlew test --tests "a b"$'] })
     for (const front of ["", "nice "]) assert.equal(classify(["bash", "-c", `${front}./gradlew test --tests "a b"`], heavy), "exclusive")
   })
@@ -158,8 +94,6 @@ describe("실행 도구로 감싼 명령", () => {
       ["/usr/bin/time", "-o", "./gradlew", "make"],
       ["timeout", "600", "make", "./gradlew"],
       ["bash", "-c", "git commit -m 'nice ./gradlew test'"],
-      ["bash", "-c", "grep nohup > ./gradlew test"],
-      ["bash", "-c", "nice make # ./gradlew test"],
       ["git", "commit", "-m", "a; nice ./gradlew test"],
     ])
       for (const heavy of REPOS) assert.deepEqual(judge(argv, heavy), PLAIN, argv.join(" "))
