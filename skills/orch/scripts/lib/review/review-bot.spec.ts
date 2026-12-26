@@ -990,8 +990,9 @@ test("지금 HEAD 에서 봇이 한 일이 있을 때만 리뷰를 시작한 것
   const request = { id: "IC_request", author: ME, body: "@codex review", createdAt: FOUND_AT }
   assert.equal(started({ comments: [receipt(MID), request], reviewThreads: [resolvedP1(MID)], timelineItems: [pushed(HEAD), shown(request)] }), true, "이미 단 요청")
   // 기본 상한에 닿은 회차라도 설정한 상한이 더 크면 남은 👀 때문에 재요청을 건너뛰지 않는다
-  const second = { comments: [receipt(OLD), receipt(MID)], reviewThreads: [resolvedP1(OLD), resolvedP1(MID)], reactions: [{ content: "EYES", reactor: BOT }] }
-  assert.equal(started(second, DEFAULT_REVIEW_MAX_ROUNDS + 1), false)
+  const reviewed = Array.from({ length: DEFAULT_REVIEW_MAX_ROUNDS }, (_, index) => String(index + 1).repeat(40))
+  const rows: Partial<BotReviewData> = { comments: reviewed.map((oid) => receipt(oid)), reviewThreads: reviewed.map((oid) => resolvedP1(oid)), commits: [...reviewed, HEAD] }
+  assert.equal(started({ ...rows, reactions: [{ content: "EYES", reactor: BOT }] }, DEFAULT_REVIEW_MAX_ROUNDS + 1), false)
 })
 
 test("실행에 실패한 리뷰를 보고 처음 단 요청도 결과가 올 때까지 앞 영수증을 보류한다", () => {
