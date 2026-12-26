@@ -166,6 +166,17 @@ describe("임시 워크트리의 기록", () => {
     assert.ok(updateEntries(cut, [done([])], seen + MINUTE).entries["/w/a"].would_delete_at, "이어받은 dispatch 가 끝났으면 기다리지 않는다")
   })
 
+  test("사용 중인데 worker 목록은 읽지 못한 차례가 끼어도 앞서 본 끊긴 dispatch 를 잊지 않아 하루가 이어진다", () => {
+    const done = temp("delete", { finished: true, cut: ["ctx_1"] })
+    const cut = updateEntries({}, [done], START).entries
+    const used = START + 30 * MINUTE
+    const unread = updateEntries(cut, [temp("keep", { busy: true, cut: null }, true)], used).entries
+    assert.deepEqual(unread["/w/a"].temp?.cut, ["ctx_1"])
+    const back = run(unread, used + 30 * MINUTE, used + GRACE_MS - 30 * MINUTE, done)
+    assert.deepEqual([back["/w/a"].temp?.used_at, back["/w/a"].would_delete_at], [iso(used), undefined], "돌아온 것을 새로 본 것으로 세지 않는다")
+    assert.ok(run(back, used + GRACE_MS, used + GRACE_MS, done)["/w/a"].would_delete_at)
+  })
+
   test("컴퓨터를 껐다 켜면 하루가 지났어도 1시간을 더 지켜본다", () => {
     const old = updateEntries({}, [temp()], START).entries
     const back = START + 2 * GRACE_MS
