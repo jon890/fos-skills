@@ -4,7 +4,7 @@ import { mergeBundle, mergeSamePr } from "../../../../modules/work-board/merge-i
 import { render as renderKnowledge } from "../core/knowledge.ts"
 import assert from "node:assert/strict"
 import { AsyncLocalStorage } from "node:async_hooks"
-import { appendFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs"
+import { appendFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { basename, dirname, join } from "node:path"
 import { describe, test } from "node:test"
@@ -453,6 +453,47 @@ describe("finish-pr 흐름", { concurrency: 4 }, () => {
       true,
     )
   })
+
+  for (const [name, path] of [
+    ["배포 뒤 할 일 목록이 깨졌으면", "followups.json"],
+    ["다른 명령이 깨진 배포 뒤 할 일 목록을 옮겨 두었으면", "followups.json.broken-2026-12-20T00-00-00-000Z"],
+  ])
+    test(`${name} 지시서, 업무 완료, 보드를 남기고 멈추며, 목록을 되살리고 다시 돌면 이어서 끝낸다`, async (t) => {
+      const c = setup(t)
+      hook(c, taskCompleter())
+      const board = join(c.tmp, "board.json")
+      writeFileSync(board, JSON.stringify({ items: [{ id: "a", title: "로그인", status: "doing", pr: "77", details: ["1. PR #77"] }] }))
+      const dir = join(c.repo, ".orch", "state")
+      mkdirSync(dir, { recursive: true })
+      writeFileSync(join(dir, path), "{")
+      const args = ["--specs-dir", c.specs, "--complete", "--board", board]
+      const left = () => [existsSync(join(c.specs, "spec-x.md")), c.calls().some((line) => line.startsWith("task-cli ")), JSON.parse(readFileSync(board, "utf8")).items[0].status]
+      // 다시 돌려도 깨진 파일을 옮기거나 고치지 않아 같은 이유로 멈춘다
+      for (let n = 0; n < 2; n++) {
+        const stopped = await c.finish(args)
+        assert.equal(stopped.code, 1, both(stopped))
+        assert.match(stopped.stdout, /배포 뒤 할 일 목록을 읽지 못했다: .*followups\.json.*다시 실행한다/)
+        assert.equal(lastLine(stopped), "FINISH-FAIL")
+        assert.deepEqual(left(), [true, false, "doing"])
+        assert.deepEqual(
+          readdirSync(dir).filter((file) => file.startsWith("followups.json")),
+          [path],
+        )
+        assert.equal(readFileSync(join(dir, path), "utf8"), "{")
+      }
+      rmSync(join(dir, path))
+      const item = { pr: 77, title: "t", text: "배포 후 smoke", merge_commit: null, deploy: "none", added_at: "2026-11-20T00:00:00.000Z", notified_at: null, done_at: null, note: null }
+      writeFileSync(join(dir, "followups.json"), JSON.stringify({ items: [item] }))
+      const waiting = await c.finish(args)
+      assert.equal(waiting.code, 0, both(waiting))
+      assert.match(waiting.stdout, /followup done 77/)
+      assert.deepEqual(left(), [true, false, "doing"])
+      writeFileSync(join(dir, "followups.json"), JSON.stringify({ items: [{ ...item, done_at: "2026-11-21T00:00:00.000Z" }] }))
+      const done = await c.finish(args)
+      assert.equal(done.code, 0, both(done))
+      assert.equal(lastLine(done), "FINISH-DONE")
+      assert.deepEqual(left(), [false, true, "done"])
+    })
 
   test("끊긴 worker 로 남긴 워크트리의 from-workers 가 있으면 지금처럼 FINISH-FAIL 이다", async (t) => {
     const c = setup(t)
@@ -1139,7 +1180,7 @@ describe("finish-pr 흐름", { concurrency: 4 }, () => {
   })
 
   // 연동 요청 R1 의 항목에 PR 77 이 걸려 있고, 요청 기록에는 앞서 머지된 PR 78 의 근거가 있다
-  async function finishWithEarlierPr(t: TestContext, how: { excluded: string[]; undone?: string; deployment?: string; followup?: boolean; args?: string[] }) {
+  async function finishWithEarlierPr(t: TestContext, how: { excluded: string[]; undone?: string; deployment?: string; followup?: boolean; broken?: boolean; args?: string[] }) {
     const c = setup(t)
     const record = requestScene(c)
     const saved = () => JSON.parse(readFileSync(record, "utf8"))
@@ -1169,12 +1210,17 @@ describe("finish-pr 흐름", { concurrency: 4 }, () => {
           items: [{ pr: 78, title: "t", text: "배포 후 smoke", merge_commit: null, deploy: "none", added_at: "2026-11-20T00:00:00.000Z", notified_at: null, done_at: null, note: null }],
         }),
       )
+    const followupsJson = join(c.repo, ".orch", "state", "followups.json")
+    if (how.broken) writeFileSync(followupsJson, "{")
     withRun(
       ([, ...args], opts) => c.memory.run(args, opts),
       () => updateFollowState(c.repo, (state) => how.excluded.forEach((pr) => setRecord(state, "req-1", pr, { state: "ignored", mergedAt: "", stages: [], notified: null }))),
     )
-    const r = await c.finish(["--complete", "--board", file, ...(how.args ?? [])])
-    return { r, request: saved(), item: JSON.parse(readFileSync(file, "utf8")).items[0] as Json }
+    const finish = async () => {
+      const r = await c.finish(["--complete", "--board", file, ...(how.args ?? [])])
+      return { r, request: saved(), item: JSON.parse(readFileSync(file, "utf8")).items[0] as Json }
+    }
+    return { ...(await finish()), finish, followupsJson }
   }
 
   test("항목에서 제외한 PR 의 확인되지 않은 배포는 다른 PR 의 마무리와 요청 완료를 막지 않고, 제외하지 않은 PR 과 되돌린 PR 은 막는다", async (t) => {
@@ -1201,6 +1247,18 @@ describe("finish-pr 흐름", { concurrency: 4 }, () => {
     assert.notEqual(held.r.code, 0, both(held.r))
     has(both(held.r), "PR 78 의 배포 뒤 할 일이 남았다")
     assert.deepEqual([held.item.status, held.request.state], ["doing", "accepted"])
+  })
+
+  test("배포 뒤 할 일 목록이 깨졌으면 연동 요청을 완료하지 않고, 목록을 되살리고 다시 돌면 완료한다", async (t) => {
+    const held = await finishWithEarlierPr(t, { excluded: [], broken: true })
+    assert.equal(held.r.code, 1, both(held.r))
+    has(held.r.stdout, "배포 뒤 할 일 목록을 읽지 못했다")
+    assert.deepEqual([held.item.status, held.request.state], ["doing", "accepted"])
+    writeFileSync(held.followupsJson, JSON.stringify({ items: [] }))
+    const done = await held.finish()
+    assert.equal(done.r.code, 0, both(done.r))
+    has(done.r.stdout, "REQUEST-DONE R1")
+    assert.deepEqual([done.item.status, done.request.state], ["done", "done"])
   })
 
   test("--board-id 로 항목을 직접 준 마무리는 그 항목이 제외한 PR 이어도 자기 머지를 요청 완료의 근거로 쓴다", async (t) => {
