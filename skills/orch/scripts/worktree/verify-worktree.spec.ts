@@ -412,6 +412,8 @@ describe("orch worktree verify-remove", () => {
     ["rebase", "rebase-merge/autostash"],
     ["git am", "rebase-apply/applying"],
     ["merge", "MERGE_AUTOSTASH"],
+    ["merge", "MERGE_HEAD"],
+    ["bisect", "BISECT_LOG"],
   ]) {
     test(`멈춘 ${work} 가 있으면 담아 둔 변경을 잃지 않게 거부한다`, async () => {
       assert.equal((await verify("add", "--name", "stopped", "--sha", "HEAD")).code, 0)

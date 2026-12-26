@@ -4,10 +4,11 @@
 // 짧은 출력(진입점의 orch cleanup worktree, lib/output.ts): REMOVED <경로>, REMOVED branch:<브랜치>, KEPT <대상> <이유>, ABSENT <경로>,
 // NOT-WORKTREE <경로>, REFUSED <이유 첫 줄>, CLOSED <터미널> 과 Docker 줄의 판정(lib/cleanup/docker.ts 의 dockerShortLine)만 낸다.
 // 거부하는 경우: 그 경로를 쓰는 프로세스가 --wait 초 뒤에도 남았다, 커밋 안 된 변경이 있다,
-// 원격 어디에도 없는 커밋이 있다, HEAD 가 --merged-head 의 조상이 아니다, 안에 다른 워크트리가 있다, 진행 중인 rebase, git am, merge 가 있다. 이유를 출력한다.
+// 원격 어디에도 없는 커밋이 있다, HEAD 가 --merged-head 의 조상이 아니다, 안에 다른 워크트리가 있다, 진행 중인 rebase, git am, merge, bisect 가 있다. 이유를 출력한다.
 // 안쪽 워크트리: git 이 무시하는 폴더에 있으면 `git worktree remove` 가 막지 않고 그 안의 커밋 안 된 변경까지 지운다. 폴더가 이미 없는 등록은 세지 않는다.
 // 진행 중인 rebase: 멈춘 동안 git status 가 깨끗하고 HEAD 가 원격에 있을 수 있지만, 커밋 안 된 변경은 rebase 폴더의 autostash 만 가리킨다.
 //     `git merge --autostash` 가 커밋 전에 멈춰도 같다. 그 변경은 MERGE_AUTOSTASH 만 가리킨다.
+//     충돌을 한쪽으로만 풀고 커밋하지 않은 merge(MERGE_HEAD)와 bisect(BISECT_LOG)도 상태가 깨끗해 보인다.
 // 브랜치 없는 워크트리는 지우기 바로 앞에서 HEAD 를 다시 읽는다. 확인한 뒤 생긴 커밋은 워크트리와 함께 사라진다.
 // 쓰는 프로세스는 지우기 바로 앞에서도 한 번 더 본다. 기다림이 끝난 뒤 원격을 받는 동안 시작한 것이 있으면 다시 기다리지 않고 거부한다.
 // 원격 확인: 지금 있는 원격 추적 ref 로 잃을 커밋이 없어 보여도, 지우기 전에 원격을 한 번 받아 받은 ref 만 근거로 다시 센다(steps/shared.ts 의 RemoteProof).
@@ -326,13 +327,25 @@ export function unsaved(target: string, main: string): string | null {
   }
 }
 
-// 멈춘 rebase, git am, merge 때문에 지울 수 없는 이유. 없으면 null 이다. 상태는 워크트리마다 있는 git 폴더에 있다. cleanup/steps/worktrees.ts 도 부른다
-export function stoppedWork(target: string): string | null {
+// 그 워크트리에서 멈춰 있는 git 작업. 상태는 워크트리마다 있는 git 폴더에 있다. 그 폴더를 읽지 못하면 failed 가 이유다
+export function stoppedGit(target: string): { name: "am" | "rebase" | "merge" | "bisect" | null } | { failed: string } {
   const dir = git(target, ["rev-parse", "--absolute-git-dir"])
-  if (dir.code !== 0) return `커밋 안 된 변경이 있는지 확인하지 못했다(${dir.stderr.trim()})`
+  if (dir.code !== 0) return { failed: dir.stderr.trim() }
   const has = (name: string) => existsSync(join(dir.stdout.replace(/\n$/, ""), name))
-  const stopped = has("rebase-apply/applying") ? "am" : has("rebase-merge") || has("rebase-apply") ? "rebase" : has("MERGE_AUTOSTASH") ? "merge" : null
-  return stopped && `진행 중인 ${stopped === "am" ? "git am 이" : `${stopped} 가`} 있다. 다음: \`git ${stopped} --continue\` 나 \`git ${stopped} --abort\` 로 끝낸 뒤 다시 실행한다`
+  if (has("rebase-apply/applying")) return { name: "am" }
+  if (has("rebase-merge") || has("rebase-apply")) return { name: "rebase" }
+  if (has("MERGE_AUTOSTASH") || has("MERGE_HEAD")) return { name: "merge" }
+  return { name: has("BISECT_LOG") ? "bisect" : null }
+}
+
+// 멈춘 git 작업 때문에 지울 수 없는 이유. 없으면 null 이다. cleanup/steps/worktrees.ts 도 부른다
+export function stoppedWork(target: string): string | null {
+  const found = stoppedGit(target)
+  if ("failed" in found) return `커밋 안 된 변경이 있는지 확인하지 못했다(${found.failed})`
+  const { name } = found
+  if (name === null) return null
+  const finish = name === "bisect" ? "`git bisect reset` 으로" : `\`git ${name} --continue\` 나 \`git ${name} --abort\` 로`
+  return `진행 중인 ${name === "am" ? "git am 이" : `${name} 가`} 있다. 다음: ${finish} 끝낸 뒤 다시 실행한다`
 }
 
 type Listed = { sha: string; parents: string[]; subject: string; files: string }

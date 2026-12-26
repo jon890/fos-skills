@@ -14,7 +14,7 @@
 import assert from 'node:assert/strict'
 import { appendFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { delimiter, dirname, join, resolve } from 'node:path'
+import { basename, delimiter, dirname, join, resolve } from 'node:path'
 import { after, before, beforeEach, afterEach } from 'node:test'
 import { fileURLToPath } from 'node:url'
 import { withGitExec } from '../../../../modules/kit/git-exec.ts'
@@ -22,6 +22,7 @@ import { MemoryGit } from '../../../../modules/testkit/git-memory.ts'
 import { linkBin } from '../../../../modules/testkit/fake-bin.ts'
 import { evalNodeBin, isNodeBin } from '../../../../modules/testkit/inproc-bin.ts'
 import { withHookExec, type HookExec } from '../../scripts/lib/coordinator/events.ts'
+import { recordLaunch } from '../../scripts/lib/launch/launched.ts'
 import { withRun, withRunAsync, type RunOptions, type RunResult } from '../../scripts/lib/proc.ts'
 import { withRemoveWorktree, type RemoveWorktree } from '../../scripts/cleanup/steps/worktrees.ts'
 import { main as removeMain } from '../../scripts/cleanup/remove-worktree.ts'
@@ -434,6 +435,17 @@ export function save(): void {
       pr_views: fx.prViews,
     }),
   )
+}
+
+// 끝난 PR 전 검증 worker 가 ref 를 detached 로 읽은 워크트리. 정리가 바로 지우는 브랜치 없는 워크트리다(scripts/cleanup/steps/worktrees.ts 의 「검증 워크트리」)
+export function finishedVerify(path: string, ref = 'origin/main'): string {
+  git('-C', fx.repo, 'worktree', 'add', '-q', '--detach', path, ref)
+  const name = basename(path)
+  const spec = join(fx.repo, '.orch', 'specs', `spec-verify-${name}.md`)
+  mkdirSync(dirname(spec), { recursive: true })
+  writeFileSync(spec, `# 인수 검증\n\nworker 역할: 검증\n보드 항목 id: ${name}\n브랜치: \`${name}\`\n`)
+  recordLaunch(fx.repo, { dispatch: `ctx_verify_${name}`, terminal: null, worktree: path, run: null, spec })
+  return path
 }
 
 export function worktree(name: string, opts: { push?: boolean; commits?: number; repo?: string } = {}): string {
