@@ -5,10 +5,12 @@ import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node
 import { join } from "node:path"
 import { beforeEach, test } from "node:test"
 import { git, gitRepo, run, states, step, tmp, worker, type Json } from "../../tests/helpers/board-sync-world.ts"
+import { cloudRow } from "../../tests/helpers/cloud-world.ts"
 import { repoRunner } from "../../tests/helpers/repo-git.ts"
 import { setRecord, updateFollowState } from "../lib/board/board-follow-state.ts"
 import { withRun, type Runner } from "../lib/proc.ts"
 import { registerRun } from "../lib/coordinator/loop.ts"
+import { editCloudRecords } from "../lib/cloud/records.ts"
 import { applyAdd, type AddInput } from "../core/approvals.ts"
 import { updateApprovals } from "../lib/board/approvals.ts"
 import { nightDate } from "../lib/records/night-log.ts"
@@ -350,12 +352,12 @@ const put = (name: string, text: string) => {
 }
 const history = (dispatch: string, worktree: string, spec: string) =>
   put("state/launch-history.jsonl", `${JSON.stringify({ at: "2026-12-20T09:00:00+09:00", dispatch, spec, worktree: join(tmp, worktree), branch: "f" })}\n`)
-const followup = (item: string) =>
-  put("state/followups.json", JSON.stringify({ items: [{ pr: 3, title: "t", text: "배포 확인", merge_commit: "c", deploy: "success", added_at: "2026-12-20", board_item: item }] }))
-const handoff = (item: string) =>
+const followup = (item: string, rest: Json = {}) =>
+  put("state/followups.json", JSON.stringify({ items: [{ pr: 3, title: "t", text: "배포 확인", merge_commit: "c", deploy: "success", added_at: "2026-12-20", board_item: item, ...rest }] }))
+const handoff = (item: string, issue = "") =>
   put(
     "state/handoffs/ho-20261224000000-a1.json",
-    JSON.stringify({ version: 1, id: "ho-20261224000000-a1", role: "send", state: "sent", issue: "", item, peer: {}, branch: "f", commit: "c", summary: "", messages: [] }),
+    JSON.stringify({ version: 1, id: "ho-20261224000000-a1", role: "send", state: "sent", issue, item, peer: {}, branch: "f", commit: "c", summary: "", messages: [] }),
   )
 const onRequest = (rest: Json = {}): Json[] => [
   { id: "req-x-1", title: "요청", status: "wait", "request-to": "/x", details: [step("1. PR 머지", false)] },
@@ -762,3 +764,264 @@ for (const [name, details] of [
     await tidy()
     assert.equal(items().length, 2)
   })
+
+// 아래 테스트가 지키는 조건이 틀리면 끝나지 않은 항목이 닫히거나, 되돌릴 사본을 잃거나, 결과를 틀리게 알린다
+const finishedItem = (id: string, rest: Json = {}): Json => ({ id, title: `끝난 일 ${id}`, status: "wait", details: [step("1. 확인", true)], ...rest })
+const todoItem = (id: string, rest: Json = {}): Json => ({ id, title: `할 일 ${id}`, status: "wait", details: [step("1. 문구 고치기", false)], ...rest })
+const statuses = () => items().map((item) => [item.id, item.status])
+const propose = (...groups: [title: string, items: string[]][]) => {
+  writeFileSync(join(tmp, "groups.json"), JSON.stringify(groups.map(([title, list]) => ({ title, items: list, reason: "같은 화면을 고친다" }))))
+  return command(["propose", join(tmp, "groups.json")])
+}
+const ok = async (result: Promise<{ code: number; stdout: string; stderr: string }>) => {
+  const { code, stdout, stderr } = await result
+  assert.equal(code, 0, stdout + stderr)
+  return stdout
+}
+
+for (const [name, path] of [
+  ["인계 기록", "state/handoffs/ho-20261224000000-a1.json"],
+  ["클라우드 작업 기록", "state/cloud-sessions.json"],
+  ["다른 세션 PR 연결 기록", "state/board-follow.json"],
+])
+  test(`${name}을 읽지 못하면 막을 것이 없다고 보지 않고, 끝난 항목도 닫지 않고 중복도 합치지 않는다`, async () => {
+    states["5"] = "OPEN"
+    save(onPr("a"), onPr("b"), finishedItem("z"))
+    put(path, "{")
+    const text = await tidy()
+    assert.deepEqual(statuses(), [
+      ["a", "doing"],
+      ["b", "doing"],
+      ["z", "wait"],
+    ])
+    assert.match(text, new RegExp(`a, b: .*합치지 않았다: ${name}을 읽지 못했다`))
+  })
+
+// 항목 id 가 아닌 다른 값으로 항목을 가리키는 기록. blocked 만 막고 other 는 닫는다
+for (const [name, blocked, prepare] of [
+  [
+    "합치면서 없어진 항목의 id 로 클라우드에서 도는 작업",
+    finishedItem("z", { absorbed: ["old"] }),
+    () => withRun(repoRunner, () => editCloudRecords(tmp, (rows) => void rows.push(cloudRow("w", tmp, { state: "running", item: "old" })))),
+  ],
+  ["배포 뒤 할 일이 따로 만든 항목", finishedItem("followup-3"), () => followup("")],
+  ["이슈 주소로만 맞는 인계 기록", finishedItem("z", { issue: "https://github.com/a/b/issues/1" }), () => handoff("elsewhere", "https://github.com/a/b/issues/1")],
+  [
+    "리뷰 지시서로 띄운 이력",
+    finishedItem("z"),
+    () => {
+      writeFileSync(join(tmp, "review.md"), "# 리뷰\n보드 항목 id: z\n리뷰 PR: #7\n")
+      history("d1", "wt", join(tmp, "review.md"))
+    },
+  ],
+] as [string, Json, () => void][])
+  test(`${name}이 있으면 단계를 모두 끝냈어도 닫지 않고, 상관없는 항목은 닫는다`, async () => {
+    save(blocked, finishedItem("other"))
+    prepare()
+    await tidy()
+    assert.deepEqual(statuses(), [
+      [blocked.id, "wait"],
+      ["other", "done"],
+    ])
+  })
+
+test("끝난 배포 뒤 할 일과 이미 쓴 승인 카드는 닫기를 막지 않는다", async () => {
+  save(finishedItem("a"), finishedItem("b"))
+  followup("a", { done_at: "2026-12-21" })
+  withRun(repoRunner, () => {
+    addCard("b")
+    updateApprovals(tmp, (current) => ({ file: { ...current, entries: current.entries.map((entry) => ({ ...entry, state: "used" as const })) }, result: null }))
+  })
+  await tidy()
+  assert.deepEqual(statuses(), [
+    ["a", "done"],
+    ["b", "done"],
+  ])
+})
+
+test("요청 기록이 깨져 끝났는지 모르면 단계를 모두 끝낸 요청 항목을 닫지 않고 알린다", async () => {
+  save({ id: "req-x-1", title: "받은 요청", status: "wait", "request-from": "/x", details: [step("1. 점검", true)] })
+  put("state/requests/R1.json", "{")
+  assert.match(await tidy(), /확인: req-x-1: 요청 기록을 읽지 못해 끝났는지 모른다/)
+  assert.equal(byId("req-x-1")!.status, "wait")
+})
+
+test("다음 날 첫 동기화가 실패하면 정리를 마친 것으로 적지 않고, 풀린 뒤 같은 날 다시 부르면 정리한다", async (t) => {
+  states["5"] = "OPEN"
+  save(todoItem("x"))
+  await tidy()
+  nextDay()
+  save(onPr("a", { status: "wait" }), finishedItem("z"))
+  // 다른 프로세스가 보드 잠금을 쥐고 있다. 기다리는 시간은 시계만 앞으로 돌린다
+  writeFileSync(`${file}.lock`, "other")
+  const now = Date.now
+  let skew = 0
+  t.mock.method(Date, "now", () => now() + skew)
+  t.mock.method(Atomics, "wait", () => ((skew += 5001), "timed-out"))
+  const failed = await command([])
+  t.mock.restoreAll()
+  assert.equal(failed.code, 1)
+  assert.match(failed.stderr, /동기화가 실패해 정리하지 않았다/)
+  assert.equal(readState().finished, false)
+  rmSync(`${file}.lock`)
+  assert.match(await tidy(), /닫음: z/)
+})
+
+test("어제 닫은 항목은 오늘 정리하기 전에도 뒤에도 되돌리기가 다시 열지 않고, 끝난 항목은 오늘의 항목 수에 들지 않는다", async () => {
+  save(finishedItem("z"), todoItem("x"))
+  await tidy()
+  nextDay()
+  assert.match(await ok(undo()), /오늘 한 정리가 없어/)
+  assert.equal(byId("z")!.status, "done")
+  assert.match(await tidy(), /BOARD-TIDY 1 -> 1/)
+  assert.match(await ok(undo()), /BOARD-TIDY-UNDO 0/)
+  assert.equal(byId("z")!.status, "done")
+})
+
+test("되돌린 뒤 같은 날 다시 부르면 되돌린 것으로 보이고 항목 수도 되돌아가며, 더 되돌릴 것이 있다고 하지 않는다", async () => {
+  states["5"] = "OPEN"
+  save(onPr("a"), onPr("b"), finishedItem("z"))
+  await tidy()
+  await ok(undo())
+  const text = await tidy()
+  assert.match(text, /BOARD-TIDY 3 -> 3/)
+  assert.match(text, /합침: a .*\(되돌렸다\)/)
+  assert.match(text, /닫음: z .*\(되돌렸다\)/)
+  assert.doesNotMatch(text, /되돌리기: orch board tidy undo/)
+})
+
+test("정리에 앞선 동기화가 바꾼 항목은 그날 결과에만 보인다", async () => {
+  states["5"] = "OPEN"
+  save(todoItem("x"), onPr("a", { status: "wait" }))
+  assert.match(await tidy(), /동기화: a "작업 a" wait -> doing/)
+  nextDay()
+  assert.doesNotMatch(await tidy(), /동기화: a "작업 a" wait -> doing/)
+})
+
+test("합친 뒤 워크트리가 정리돼 동기화가 그 칸을 비워도 되돌릴 수 있다", async () => {
+  states["5"] = "OPEN"
+  git(tmp, "worktree", "add", "-q", "--detach", join(tmp, "bare"))
+  save(onPr("a", { worktree: "bare", workers: [worker("impl", "bare", "d1", { status: "done", pr: 5 })] }), onPr("b"))
+  await tidy()
+  assert.deepEqual([items().length, byId("a")!.worktree], [1, "bare"])
+  git(tmp, "worktree", "remove", "--force", join(tmp, "bare"))
+  await syncOnce()
+  assert.ok(!byId("a")!.worktree, "동기화가 칸을 비운다")
+  assert.match(await ok(undo()), /BOARD-TIDY-UNDO 1/)
+  assert.deepEqual(
+    items().map((item) => item.id),
+    ["a", "b"],
+  )
+})
+
+test("앞서 합친 항목이 든 합치기도 되돌리면 다음 날 다시 합치지 않는다", async () => {
+  states["5"] = "OPEN"
+  save(onPr("a"), onPr("b", { absorbed: ["old"] }))
+  await tidy()
+  assert.equal(items().length, 1)
+  await ok(undo())
+  nextDay()
+  await tidy()
+  assert.equal(items().length, 2)
+})
+
+test("쓰기 직전에 합칠 항목이 없어지면 멈추지 않고 다시 판정해 정리를 마친다", async () => {
+  states["5"] = "OPEN"
+  save(onPr("a"), onPr("b"))
+  await syncOnce()
+  const result = await tidyDuring(() => save(...items().filter((item) => item.id !== "b")))
+  assert.equal(result.code, 0, result.stderr)
+  assert.deepEqual([statuses(), readState().finished, readState().groups], [[["a", "doing"]], true, []])
+})
+
+test("보드를 함께 쓰는 다른 저장소에서 불러도 보드가 있는 저장소의 기록 하나만 쓴다", async () => {
+  recvRepo()
+  save(finishedItem("z"))
+  await ok(run(["--repo", RECV(), "--board", file], { command: tidyMain }))
+  assert.deepEqual([existsSync(stateFile()), existsSync(join(RECV(), ".orch"))], [true, false])
+})
+
+// 제안과 고르기(propose, pick)
+test("고른 묶음의 저장이 거듭 거절돼도 그날 자동 정리의 사본은 남아 되돌릴 수 있다", async () => {
+  save(finishedItem("z"), todoItem("a"), todoItem("b"))
+  await tidy()
+  await ok(propose(["묶음", ["a", "b"]]))
+  let count = 0
+  boardWriteSeam.before = () => save(...items().map((item) => (item.id === "b" ? { ...item, title: `바뀐 제목 ${++count}` } : item)))
+  try {
+    assert.equal((await command(["pick", "1"])).code, 1)
+  } finally {
+    delete boardWriteSeam.before
+  }
+  assert.match(await ok(undo()), /BOARD-TIDY-UNDO 1/)
+  assert.equal(byId("z")!.status, "wait")
+})
+
+test("고른 묶음을 보드에 쓰기 전에 끊겼으면 합쳤다고 알리지 않고, 다시 고르면 한 번만 합친 것으로 적는다", async () => {
+  save(todoItem("a"), todoItem("b"))
+  await tidy()
+  await ok(propose(["묶음", ["a", "b"]]))
+  const before = bytes()
+  const asked = readState()
+  await ok(command(["pick", "1"]))
+  const cut = JSON.stringify({ ...asked, groups: [{ ...readState().groups[0], state: "writing" }] })
+  writeFileSync(file, before)
+  writeFileSync(stateFile(), cut)
+  const text = await tidy()
+  assert.doesNotMatch(text, /합침/)
+  assert.match(text, /BOARD-TIDY-PROPOSE 1/)
+  writeFileSync(stateFile(), cut)
+  await ok(command(["pick", "1"]))
+  assert.equal(readState().groups.length, 1)
+  assert.match(await ok(undo()), /BOARD-TIDY-UNDO 1/)
+})
+
+test("쓰기 직전에 고른 항목이 없어지면 그 묶음만 빼고 나머지 묶음은 합친다", async () => {
+  save(todoItem("a"), todoItem("b"), todoItem("c"), todoItem("d"))
+  await tidy()
+  await ok(propose(["앞", ["a", "b"]], ["뒤", ["c", "d"]]))
+  boardWriteSeam.before = () => {
+    delete boardWriteSeam.before
+    save(...items().filter((item) => item.id !== "b"))
+  }
+  let picked
+  try {
+    picked = await command(["pick", "1,2"])
+  } finally {
+    delete boardWriteSeam.before
+  }
+  assert.match(picked.stdout, /BOARD-TIDY-PICK 1[\s\S]*합치지 않음: 1\. 앞\. b: 보드에 없다/)
+  assert.deepEqual(
+    items().map((item) => item.id),
+    ["a", "c"],
+  )
+})
+
+test("끝난 줄에만 남은 사건 꼬리표는 고른 묶음을 막지 않고, 정할 것이 남았으면 묶기 전에 알린다", async () => {
+  save(todoItem("a", { status: "decide", progress: "A안과 B안 가운데 고르기" }), todoItem("b", { details: [step("1. 반영 (#7 merge)", true), step("2. 문서", false)] }))
+  await tidy()
+  assert.match(await ok(propose(["묶음", ["a", "b"]])), /묶으면: .*정할 것이 남음/)
+  await ok(command(["pick", "1"]))
+  assert.deepEqual([items().length, byId("a")!.status], [1, "decide"])
+})
+
+test("다른 저장소의 작업은 이유를 알리고 제안에서 뺀다", async () => {
+  history("mine", "own", "/none.md")
+  save(todoItem("a"), todoItem("b", { workers: [worker("impl", "away", "theirs", { status: "done" })] }))
+  await tidy()
+  const refused = await propose(["묶음", ["a", "b"]])
+  assert.equal(refused.code, 1)
+  assert.match(refused.stdout, /제안에서 뺌: 묶음\. "할 일 b"\(b\): 다른 저장소의 작업이다/)
+})
+
+test("고르지 않은 두 항목만 남았으면 다음 날 후보로 다시 묻지 않고, 새 항목이 생기면 다시 묻는다", async () => {
+  save(todoItem("a"), todoItem("b"))
+  assert.match(await tidy(), /BOARD-TIDY-CANDIDATES 2/)
+  await ok(propose(["묶음", ["a", "b"]]))
+  await ok(command(["pick", "none"]))
+  nextDay()
+  assert.doesNotMatch(await tidy(), /CANDIDATES/)
+  save(...items(), todoItem("c"))
+  nextDay()
+  assert.match(await tidy(), /BOARD-TIDY-CANDIDATES 3/)
+})
