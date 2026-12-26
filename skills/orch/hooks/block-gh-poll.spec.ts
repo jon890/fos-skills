@@ -177,12 +177,12 @@ const DENIED: Record<string, string[]> = {
     (label) => `while true; do gh pr checks 5; case $s in a) sleep 60;; ${label} sleep 70;; esac; done`,
   ),
   "`b*)` 는 모든 값을 받는 갈래가 아니라 남은 값으로 되풀이할 수 있어 막는다": ["while true; do gh pr checks 5; case $s in a) exit 0;; b*) exit 1;; esac; sleep 5; done"],
-  "sh -c 의 글에 든 명령 치환의 조회와 sleep 도 세어 막는다": [
-    'while true; do bash -c "$(gh pr view 5)"; sleep 30; done',
-    'while true; do bash -c "$(gh pr view 5; sleep 30)"; done',
+  "sh -c 의 글에 든 명령 치환의 조회와 sleep 도 세어 막는다": ['while true; do bash -c "$(gh pr view 5)"; sleep 30; done', 'while true; do bash -c "$(gh pr view 5; sleep 30)"; done'],
+  "명령 치환이 든 sh -c 의 글이나 그 뒤에 있는 조회도 막는다": [
     'bash -c "x=$(date); while true; do gh pr view 5; sleep 30; done"',
+    'bash -c "echo $()"; gh run watch 5',
+    'bash -c "x=$(gh pr view 5); echo $x"; gh run watch 5',
   ],
-  "명령 치환이 든 sh -c 뒤에 있는 조회도 막는다": ['bash -c "echo $()"; gh run watch 5', 'bash -c "x=$(gh pr view 5); echo $x"; gh run watch 5'],
   "명령이 변수이거나 실행 도구 뒤에 명령이 없어도 그 옆의 조회를 막는다": ["$CMD a; gh run watch 5", "setsid; gh run watch 5", "gh; gh run watch 5"],
   // `$( )` 안의 case 는 이름표의 `)` 에서 끝난 것으로 읽혀, 남은 done 이 바깥에 나타난다
   "명령 치환 안의 case 때문에 done 만 남아도 그 뒤의 조회를 막는다": ["x=$(for i in 1 2; do case $i in 1) echo a;; esac; done); gh run watch 5"],
@@ -342,7 +342,7 @@ describe("PR 과 CI 상태의 반복 조회", () => {
     assert.equal(await denial(inputOf(`${watch}; cd sub; ${watch}`, plain), plain), null)
   })
 
-  test("파이프, `&`, 옵션이 붙은 cd 를 따라가고, 옮길 폴더가 없는 cd 뒤에는 세션 폴더로 본다", async (t) => {
+  test("옵션이 붙은 cd 는 따라가고, 파이프나 `&` 에 물린 cd 는 따라가지 않고, 옮길 폴더가 없는 cd 뒤에는 세션 폴더로 본다", async (t) => {
     const [plain, orch] = [makeRepo(t, false), makeRepo(t)]
     const watch = "gh pr checks 27 --watch"
     for (const [text, cwd] of [
