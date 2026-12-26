@@ -2,17 +2,19 @@
 // 순수 판정의 갈래는 core/batch.spec.ts, 저장소 규칙 읽기는 lib/queue/batch-rules.spec.ts 가 본다.
 
 import assert from "node:assert/strict"
-import { mkdirSync, readdirSync, writeFileSync } from "node:fs"
+import { mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs"
 import { join } from "node:path"
 import { test, type TestContext } from "node:test"
 import { tempDir } from "../../../../modules/testkit/temp.ts"
 import "../../tests/fixtures/queue-fake-git.ts"
 import { main as orch } from "../../bin/orch.ts"
+import { batchMember, batchRecord, putBatch } from "../../tests/fixtures/batch-record.ts"
 import { MemoryGitHub, type MemoryFailure, type MemoryState } from "../../tests/fixtures/github-memory-model.ts"
 import { choice, putRecord, request } from "../../tests/fixtures/verification-events.ts"
 import { throughEntry } from "../../tests/helpers/entry-start.ts"
 import { inProcess } from "../../tests/helpers/in-process.ts"
 import { repoGit } from "../../tests/helpers/repo-git.ts"
+import type { Batch, BatchMember } from "../core/batches.schema.ts"
 import type { VerificationEvent } from "../core/verifications.schema.ts"
 import { withGitHub } from "../lib/github/port.ts"
 import type { PrFacts } from "../lib/github/types.ts"
@@ -41,6 +43,8 @@ type World = {
   args?: string[]
   // PR 마다 독립 검증 기록의 사건. 없으면 검증이 필요 없다고 고른 PR 이다
   verification?: Record<number, VerificationEvent[]>
+  // 이미 있는 묶음 기록. 글이면 깨진 기록이다
+  batches?: (Batch | string)[]
 }
 
 const head = (n: number) => String(n % 10).repeat(40)
@@ -95,6 +99,8 @@ async function run(t: TestContext, world: World) {
     ]),
   )
   for (const n of numbers) putRecord(join(repo, ".orch"), `feat/${n}`, world.verification?.[n] ?? [choice(n)])
+  const records = (world.batches ?? []).map((batch) => putBatch(join(repo, ".orch"), batch))
+  const contents = () => records.map((file) => readFileSync(file, "utf8"))
   const memory = new MemoryGitHub({
     prs,
     threads: Object.fromEntries(numbers.map((n) => [n, "0"])),
@@ -106,13 +112,15 @@ async function run(t: TestContext, world: World) {
   for (const [method, failure] of world.failures ?? []) memory.failNext(method, failure)
   const args = [...(world.args ?? numbers.map(String)), "--repo", repo]
   const before = readdirSync(join(repo, ".orch", "state"), { recursive: true }).sort()
+  const written = contents()
   const done = await inProcess(() => withGitHub(memory, () => main(args)), {
     env: { ORCH_DIR: undefined, GH_REPO: undefined, GH_HOST: undefined, MERGE_QUEUE_GH_RETRIES: "1", MERGE_QUEUE_GH_RETRY_SECONDS: "0", ORCH_MULTI_MAC_POLICY: join(repo, "peer-boundary.json") },
     runner: fakeGit(world),
   })
   assert.deepEqual(done.spawned, [])
-  // 읽기만 한다. 상태 파일을 더하지 않고 GitHub 에 쓰는 메서드를 부르지 않는다
+  // 읽기만 한다. 상태 파일을 더하거나 묶음 기록을 바꾸지 않고 GitHub 에 쓰는 메서드를 부르지 않는다
   assert.deepEqual(readdirSync(join(repo, ".orch", "state"), { recursive: true }).sort(), before)
+  assert.deepEqual(contents(), written)
   const writes = memory.calls.map((call) => call.method).filter((method) => /create|delete|close|cancel|rerun|merge|edit|setDraft|updateBranch|comment$/i.test(method))
   assert.deepEqual(writes, [])
   return { ...done, lines: done.stdout.trimEnd().split("\n"), methods: memory.calls.map((call) => call.method) }
@@ -173,6 +181,37 @@ test("마이그레이션을 고친 PR 은 거절한다", async (t) => {
 test("독립 검증을 기다리는 PR 은 거절한다", async (t) => {
   const r = await run(t, { prs: { 1: {}, 2: {}, 3: {} }, verification: { 3: [request(3)] } })
   assert.match(r.lines[2], /^BATCH-REJECT 3 .*독립 검증/, r.stdout + r.stderr)
+})
+
+const batched = (member: Partial<BatchMember> = {}, over: Partial<Batch> = {}): Batch => batchRecord([batchMember(3, head(3), member)], { repository: "github.com/owner/repo", ...over })
+
+test("이미 묶음에 든 PR 은 머지 큐와 같은 이유로 거절한다", async (t) => {
+  const r = await run(t, { prs: { 1: {}, 2: {}, 3: {} }, batches: [batched()] })
+  assert.deepEqual(r.lines, ["BATCH-OK 1", "BATCH-OK 2", "BATCH-REJECT 3 이미 묶음 b1 에 들어 있다"], r.stderr)
+  assert.equal(r.code, 1)
+})
+
+test("이미 묶음에 든 PR 에 다른 이유도 걸리면 함께 알리고, 이미 머지된 PR 은 머지됐다고만 알린다", async (t) => {
+  const conflicting = await run(t, { prs: { 1: {}, 2: {}, 3: { isCrossRepository: true } }, batches: [batched()] })
+  assert.equal(conflicting.lines[2], "BATCH-REJECT 3 이미 묶음 b1 에 들어 있다; fork 의 PR 이다", conflicting.stderr)
+  const merged = await run(t, { prs: { 1: {}, 2: {}, 3: { state: "MERGED" } }, batches: [batched()] })
+  assert.equal(merged.lines[2], "BATCH-REJECT 3 이미 머지됐다", merged.stderr)
+})
+
+test("다른 저장소의 묶음에 든 같은 번호의 PR 과 묶음에서 이미 빠진 PR 은 묶을 수 있다", async (t) => {
+  const removed = { reason: "수정 요청", at: "2026-12-01T00:00:00Z", notifiedAt: null, cause: "other" as const, after: [] }
+  for (const batch of [batched({}, { repository: "github.com/owner/other" }), batched({ removed }, { pending: [] })]) {
+    const r = await run(t, { prs: { 1: {}, 2: {}, 3: {} }, batches: [batch] })
+    assert.deepEqual(r.lines, ["BATCH-OK 1", "BATCH-OK 2", "BATCH-OK 3"], r.stderr)
+    assert.equal(r.code, 0)
+  }
+})
+
+test("묶음 기록을 읽지 못하면 어느 PR 이 묶였는지 몰라 모두 거절한다", async (t) => {
+  const r = await run(t, { prs: { 1: {}, 2: {} }, batches: ["{"] })
+  assert.equal(r.lines.length, 2, r.stdout + r.stderr)
+  for (const [i, line] of r.lines.entries()) assert.match(line, new RegExp(`^BATCH-REJECT ${i + 1} 묶음 기록을 읽지 못해 이미 묶인 PR 인지 모른다: 묶음 기록이 깨졌다`))
+  assert.equal(r.code, 1)
 })
 
 test("CI 를 통과했어도 기준 브랜치를 합쳐야 하는 PR 은 묶을 수 있다", async (t) => {

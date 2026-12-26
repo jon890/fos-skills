@@ -15,6 +15,8 @@ import type { RepoRef } from "../../lib/github/types.ts"
 import { withNext } from "../../lib/help/next.ts"
 import { readinessPolicy } from "../../lib/pr/merge-readiness.ts"
 import { readBatchRepo } from "../../lib/queue/batch-rules.ts"
+import { stays } from "../../lib/queue/batch-state.ts"
+import { readBatches } from "../../lib/queue/batch-store.ts"
 import { stateFile } from "../../lib/state-layout.ts"
 import { overlapVerdict } from "../overlap_units.ts"
 import { askReadiness, loadPr, readOptions, workerFixes } from "./gate.ts"
@@ -51,6 +53,19 @@ export function batchRules(state: StepState, riskyPaths: readonly RegExp[]): { o
     groups: o.unitGroups.map((group) => group.split(",")),
   }
   return { ok: true, rules: { ref, policy, overlap } }
+}
+
+// 묶음 기록의 repository 칸에 적는 이름
+export const repositoryKey = (ref: RepoRef): string => `${ref.host}/${ref.slug}`.toLowerCase()
+
+// 이미 다른 묶음에 든 PR 은 두 번 묶지 않는다. 기록을 읽지 못하면 어느 PR 이 묶였는지 몰라 모두 거절한다
+export function busyMember(state: StepState, repository: string): (pr: number) => string | null {
+  const { batches, errors } = readBatches(state.repoDir)
+  if (errors.length > 0) return () => `묶음 기록을 읽지 못해 이미 묶인 PR 인지 모른다: ${errors.join("; ")}`
+  return (pr) => {
+    const found = batches.find((batch) => batch.repository === repository && batch.members.some((one) => one.pr === pr && stays(one)))
+    return found ? `이미 묶음 ${found.id} 에 들어 있다` : null
+  }
 }
 
 export const offLine = (off: readonly string[]): string => withNext(`BATCH-OFF ${off.join("; ")}`, "`orch queue merge <PR>...` 로 하나씩 머지한다")
