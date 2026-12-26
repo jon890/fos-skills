@@ -13,10 +13,11 @@ import type { RepoRef } from "../../lib/github/types.ts"
 import { ConfigError } from "../../lib/config.ts"
 import { sendNotice } from "../../lib/coordinator/run-notice.ts"
 import { stopping } from "../../lib/proc.ts"
-import { readBatches, withBatchLock } from "../../lib/queue/batch-store.ts"
+import { finished, pullCleaned, resumable, unsettled } from "../../lib/queue/batch-state.ts"
+import { readBatch, readBatches, withBatchLock } from "../../lib/queue/batch-store.ts"
 import { keepFinish } from "../../lib/queue/finish-launch.ts"
 import { withVerificationLock } from "../../lib/verification/store.ts"
-import { cleanPulls, pullCleaned, retired } from "./batch-clean.ts"
+import { cleanPulls, retired } from "./batch-clean.ts"
 import { editBatch, inPhase, memberOf, nowIso, ownedElsewhere, readRecord, stays, withMember, withPull } from "./batch-record.ts"
 import { loadPr } from "./gate.ts"
 import { LimitWaits } from "./limit.ts"
@@ -40,15 +41,6 @@ export const refOf = (batch: Batch): RepoRef => {
   const [host, ...slug] = batch.repository.split("/")
   return { host, slug: slug.join("/") }
 }
-
-const mergedPulls = (batch: Batch): BatchPull[] => [batch.current, ...batch.past].filter((pull): pull is BatchPull => pull?.merged != null)
-
-function settled(batch: Batch, pr: number): boolean {
-  const member = memberOf(batch, pr)
-  return member.closedAt !== null || (member.merged !== null && member.branchCleanedAt !== null && member.afterMerge?.endedAt != null)
-}
-
-const unsettled = (batch: Batch): { pr: number; pull: BatchPull }[] => mergedPulls(batch).flatMap((pull) => pull.prs.filter((pr) => !settled(batch, pr)).map((pr) => ({ pr, pull })))
 
 // 상태를 읽지 못하면 null 이다. 신호를 받아 멈춘 것이면 그대로 던진다
 async function look(stepContext: StepContext, state: StepState, n: string): Promise<GatePr | null> {
@@ -190,13 +182,15 @@ export function retireMerged(state: StepState, id: string, ref: RepoRef): void {
   cleanPulls(state, id, ref)
 }
 
+// 뒤처리를 마친 기록의 주인. 이 큐가 이어 갈 묶음이면 그대로 둔다. 비우면 상주 루프가 그사이 꺼진 묶음으로 알린다
+const ownerAfter = (state: StepState, batch: Batch): Batch["owner"] => (state.o.batchResume === batch.id && resumable(batch) ? batch.owner : null)
+
 // 이 큐가 할 일을 마친 기록의 주인을 비우고, 더 남길 까닭이 없으면 지운다.
 // 상주 루프는 기록에 적힌 HEAD 를 건드리지 않으므로(lib/queue/batch-guard.ts), 빠진 PR 이 열린 채 같은 HEAD 면 기록을 남긴다
 export async function closeRecord(stepContext: StepContext, state: StepState, id: string): Promise<void> {
   const repo = state.repoDir
-  const batch = editBatch(repo, id, (next) => (ownedElsewhere(next.owner) ? next : { ...next, owner: null }))
-  const busy = batch.phase !== "waiting" || batch.pending.length > 0 || batch.past.some((pull) => !pullCleaned(pull)) || unsettled(batch).length > 0
-  if (busy || batch.members.some(({ removed }) => removed && removed.notifiedAt === null) || (batch.stopped && batch.stopped.notifiedAt === null)) return
+  const batch = editBatch(repo, id, (next) => (ownedElsewhere(next.owner) ? next : { ...next, owner: ownerAfter(state, next) }))
+  if (!finished(batch)) return
   for (const member of batch.members.filter((one) => one.removed)) {
     const now = await look(stepContext, state, String(member.pr))
     if (!now || (now.state === "OPEN" && now.headRefOid === member.head)) return
@@ -236,7 +230,7 @@ export async function confirmBatches(stepContext: StepContext, state: StepState)
         )
       } else {
         out(`경고: 앞 큐가 머지를 요청한 묶음 PR #${current.pr} 은 머지되지 않았다. 구성 PR ${prs.join(" ")} 은 그대로 열려 있다(묶음 ${id})`)
-        now = editBatch(state.repoDir, id, (next) => ({ ...inPhase(next, "checking"), owner: null }))
+        now = editBatch(state.repoDir, id, (next) => ({ ...inPhase(next, "checking"), owner: ownerAfter(state, next) }))
         reopenMembers(state, now, current.prs)
       }
     }
@@ -251,11 +245,15 @@ export async function settleBatches(stepContext: StepContext, state: StepState, 
   try {
     for (const id of ids) {
       try {
+        const read = readBatch(state.repoDir, id)
+        // 상주 루프가 그사이 끝난 기록을 지웠다
+        if (read.ok && !read.batch) continue
         await settleMembers(stepContext, state, id, null)
         const batch = readRecord(state.repoDir, id)
         retireMerged(state, id, refOf(batch))
         const left = batch.pending.flat().filter((pr) => stays(memberOf(batch, pr)))
-        if (batch.phase === "merged" && left.length > 0) out(`경고: 앞 큐가 꺼져 묶음 ${id} 의 남은 PR ${left.join(" ")} 은 검사하지 않았다`)
+        // 이 큐가 이어 갈 묶음이면 곧 검사한다
+        if (batch.phase === "merged" && left.length > 0 && state.o.batchResume !== id) out(`경고: 앞 큐가 꺼져 묶음 ${id} 의 남은 PR ${left.join(" ")} 은 검사하지 않았다`)
         await closeRecord(stepContext, state, id)
       } catch (error) {
         if (state.stopped || stopping()) return

@@ -124,6 +124,7 @@
 //     8-0. 봇 PR. steps/bot-prs.ts. queue.bot_prs 에 맞는 오래 열린 봇 PR 을 머지 큐에 넣는다. 자동 머지가 먼저 큐를 걸게 그 뒤에 둔다
 //     8-0a. 외부 PR 감시. steps/external-prs.ts. pipeline.watch_authors 에 맞는 외부 PR 의 새 커밋과 작성자 답글을 알린다
 //     8-1. 큐 기록. steps/queue-turns.ts
+//     8-1a. 묶음 알림. steps/batch-notices.ts. 처리하던 큐가 꺼진 묶음과 보내지 못한 이유를 알린다. 큐 기록이 같은 이유를 이미 보냈는지 보게 바로 뒤에 둔다
 //     9. 충돌 처리. steps/conflicts.ts. 끝난 dispatch 에 이어 쓰면 65분까지 걸려 마지막에 둔다. 밀리는 것은 다음 틱뿐이다
 //     9-1. 최신화. steps/refresh.ts. 충돌 처리가 받은 base 와 PR HEAD 를 쓰므로 그 뒤에 둔다
 //     9-1a. 공통 지침 조각의 갱신 PR. steps/fragment-pr.ts. pipeline.fragment_prs 가 true 일 때만 낡은 사본을 맞추는 PR 을 열거나 갱신한다. push 와 PR 쓰기가 앞 단계를 늦추지 않게 PR 단계 뒤에 둔다
@@ -195,6 +196,7 @@ import { aliveSec, foreground, givenParent, handleSignals, start, status, stop, 
 import type { ParentGuard, TickRunner } from "./lifecycle.ts"
 import { runAutoMerge } from "./steps/auto-merge.ts"
 import { runBotPrs } from "./steps/bot-prs.ts"
+import { tellBatches } from "./steps/batch-notices.ts"
 import { watchExternalPrs } from "./steps/external-prs.ts"
 import { syncBoard } from "./steps/board.ts"
 import { checkCi } from "./steps/ci.ts"
@@ -349,6 +351,7 @@ async function tick(config: Context, n: number, kind: TickKind, parent: ParentGu
         if (!ghTickOffline()) collect(state, await step("runBotPrs", () => runBotPrs(ctx, state)))
         if (!ghTickOffline()) collect(state, await step("watchExternalPrs", () => watchExternalPrs(ctx, state)))
         collect(state, await step("relayQueueTurns", () => relayQueueTurns(ctx, state)))
+        collect(state, await step("tellBatches", () => tellBatches(ctx, state)))
         if (!ghTickOffline()) collect(state, await step("settleConflicts", () => settleConflicts(ctx, state)))
         if (!ghTickOffline()) collect(state, await step("refreshPrs", () => refreshPrs(ctx, state)))
         if (!ghTickOffline()) collect(state, await step("syncFragmentPrs", () => syncFragmentPrs(ctx, state)))
