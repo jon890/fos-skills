@@ -459,3 +459,32 @@ test(
     assert.match(lines[0], /KNOWLEDGE-PUBLIC-HOLD R1 .* 다음: /)
   }),
 )
+
+test(
+  "보낸 저장소의 설정이 깨져 쓰지 못한 일반 요청의 보드는 이유를 로그에 쓰고, 고친 다음 틱에 답 알림 없이 쓴다",
+  world(async () => {
+    const at = new Date().toISOString()
+    const sender = join(tmp, "sender")
+    const config = join(sender, ".orch/config.json")
+    const boardFile = join(sender, ".orch/board.json")
+    mkdirSync(join(sender, ".git"), { recursive: true })
+    mkdirSync(dirname(config))
+    writeFileSync(config, "{")
+    writeFileSync(boardFile, JSON.stringify({ items: [{ id: "req-repo-1", title: "정리", status: "wait" }] }))
+    const file = record({ created_at: at, state: "accepted", from: { repo: sender, run: "rA", terminal: null }, board: { to: "req-repo-1", from: "req-repo-1", pending: [] } })
+    assert.equal(answerRequest(repo, 1, "fail", "되돌렸다", "rB", at, { knowledge: { mode: "auto" } }).ok, true)
+    const log = join(repo, ".orch/state/loop.log")
+    setLogFile(log)
+    try {
+      await notifyUnacked(ctx(), state)
+      assert.match(readFileSync(log, "utf8"), /BOARD-FAIL \S+\/sender req-repo-1 설정 파일을 읽지 못했다/)
+      writeFileSync(config, "{}")
+      await notifyUnacked(ctx(), state)
+    } finally {
+      setLogFile(null)
+    }
+    assert.equal(JSON.parse(readFileSync(boardFile, "utf8")).items[0].status, "done")
+    assert.equal(JSON.parse(readFileSync(file, "utf8")).board.retry, undefined)
+    assert.equal(sends().length, 1)
+  }),
+)

@@ -724,6 +724,141 @@ test("요청 뒤에 두 저장소가 보드를 함께 쓰게 됐으면 항목 �
     assert.deepEqual([boards.map((row) => row.result), board(sender).items.length, now().board.pending], [["written"], 1, []])
   }))
 
+// 저장소 설정을 깨거나 고친다. 돌려주는 값은 다시 보내기나 답이 낸 보드 결과다
+const setConfig = (repo: string, text: string) => writeFileSync(join(repo, ".orch/config.json"), text)
+const brokenConfigs = [
+  ["JSON 이 깨졌으면", "{", /설정 파일을 읽지 못했다/],
+  ["보드 위치가 문자열이 아니면", '{"finish":{"board":1}}', /finish\.board/],
+] as const
+const results = (done: AnswerResult | ReturnType<typeof retryDelivery>) => ("boards" in done ? done.boards.map((row) => [row.repo === sender ? "from" : "to", row.result]) : done)
+const historyOf = (repo: string) => lines(repo).filter((line) => /요청 (받음|보류|실패)/.test(line))
+const plainFromRun = (): RequestRecord => ({ ...plain(), from: { repo: sender, run: "rS", terminal: null } })
+
+for (const [name, config, reason] of brokenConfigs)
+  test(`보낸 저장소의 설정에서 ${name} 연동 요청의 답을 한 번 알리고 받는 쪽 보드에 쓰며, 고친 뒤 보낸 쪽에도 쓴다`, () =>
+    world(() => {
+      linked({ board: both })
+      retryDelivery(receiver, 1, "rR")
+      setConfig(sender, config)
+      const accepted = answer("accept")
+      assert.deepEqual(results(accepted), [
+        ["to", "written"],
+        ["from", "failed"],
+      ])
+      assert.match(String(accepted.ok && accepted.boards[1].error), reason)
+      assert.deepEqual([notices(), historyOf(receiver), now().board.pending], [["rS REQUEST-ACCEPTED"], ["2026-12-20 00:00 요청 받음"], ["from"]])
+      const version = now().response_version
+      for (let i = 0; i < 3; i++) assert.deepEqual(results(retryDelivery(receiver, 1, "rR")), [["from", "failed"]])
+      assert.deepEqual([notices().length, now().response_version, historyOf(receiver).length], [1, version, 1], "고칠 때까지 알림, 버전, 이력을 되풀이하지 않는다")
+      setConfig(sender, "{}")
+      assert.deepEqual(results(retryDelivery(receiver, 1, "rR")), [["from", "written"]])
+      assert.deepEqual([historyOf(sender), now().board.pending, notices().length], [["2026-12-20 00:00 요청 받음"], [], 1])
+    }))
+
+for (const [name, config, reason] of brokenConfigs)
+  test(`보낸 저장소의 설정에서 ${name} 일반 요청의 답도 받는 쪽 보드를 닫고, 고친 뒤 알림 없이 보낸 쪽을 닫는다`, () =>
+    world(() => {
+      openRequest(plainFromRun(), () => ({ ok: true }))
+      setConfig(sender, config)
+      const failed = answer("fail", "되돌렸다")
+      assert.deepEqual(results(failed), [
+        ["to", "written"],
+        ["from", "failed"],
+      ])
+      assert.match(String(failed.ok && failed.boards[1].error), reason)
+      assert.deepEqual([notices(), board(receiver).items[0].status, board(sender).items[0].status], [["rS REQUEST-FAILED"], "done", "wait"])
+      const saved = now()
+      for (let i = 0; i < 3; i++) assert.deepEqual(results(retryDelivery(receiver, 1, "rR")), [["from", "failed"]])
+      assert.deepEqual([notices().length, now()], [1, saved])
+      assert.deepEqual(
+        archivableRequests(receiver, Date.parse(at) + 1, () => true),
+        [],
+        "반영하기 전에 보관하지 않는다",
+      )
+      setConfig(sender, "{}")
+      assert.deepEqual(results(retryDelivery(receiver, 1, null)), [["from", "written"]])
+      assert.deepEqual([board(sender).items[0].status, historyOf(sender), now().board.retry], ["done", ["2026-12-20 00:00 요청 실패: 되돌렸다"], undefined])
+      assert.deepEqual([results(retryDelivery(receiver, 1, "rR")), notices().length, historyOf(receiver).length], [[], 1, 1])
+    }))
+
+test("받는 저장소의 설정이 깨졌으면 답을 알리고 보낸 쪽 보드에 쓰며, 고친 뒤 받는 쪽에도 쓴다", () =>
+  world(() => {
+    for (const start of [() => (linked({ board: both }), void retryDelivery(receiver, 1, "rR")), () => void openRequest(plainFromRun(), () => ({ ok: true }))]) {
+      for (const repo of [sender, receiver]) setBoard(repo, [])
+      sends = []
+      start()
+      setConfig(receiver, "{")
+      assert.deepEqual(results(answer("fail", "되돌렸다")), [
+        ["to", "failed"],
+        ["from", "written"],
+      ])
+      assert.deepEqual(results(retryDelivery(receiver, 1, "rR")), [["to", "failed"]])
+      setConfig(receiver, "{}")
+      assert.deepEqual(results(retryDelivery(receiver, 1, "rR")), [["to", "written"]])
+      assert.deepEqual(
+        [board(sender), board(receiver)].flatMap(({ items }) => items.map((item) => item.status)),
+        ["done", "done"],
+      )
+      assert.deepEqual([notices(), now().board.pending, now().board.retry], [["rS REQUEST-FAILED"], [], undefined])
+    }
+  }))
+
+test("받는 저장소의 설정이 깨져 남은 일을 볼 수 없으면 연동 요청을 완료하지 않고 기록과 알림을 그대로 둔다", () =>
+  world(() => {
+    const before = linked({ state: "accepted", pr_evidence: [pr(1)], board: both })
+    setConfig(receiver, "{")
+    assert.throws(() => answer("done", null, { scopeVersion: 1, result: result([1]) }), /설정 파일을 읽지 못했다/)
+    assert.deepEqual([now(), notices()], [before, []])
+  }))
+
+test("두 저장소의 설정이 모두 깨졌으면 같은 보드로 보지 않고 양쪽 반영을 남긴다", () =>
+  world(() => {
+    for (const start of [() => (linked({ board: both }), void retryDelivery(receiver, 1, "rR")), () => void openRequest(plainFromRun(), () => ({ ok: true }))]) {
+      for (const repo of [sender, receiver]) setBoard(repo, [])
+      start()
+      for (const repo of [sender, receiver]) setConfig(repo, "{")
+      const both = (result: string) => [
+        ["to", result],
+        ["from", result],
+      ]
+      assert.deepEqual(results(answer("fail", "되돌렸다")), both("failed"))
+      assert.deepEqual(results(retryDelivery(receiver, 1, "rR")), both("failed"))
+      for (const repo of [sender, receiver]) setConfig(repo, "{}")
+      assert.deepEqual(results(retryDelivery(receiver, 1, "rR")), both("written"))
+    }
+  }))
+
+test("깨진 설정을 고치면서 두 저장소가 보드를 함께 쓰게 됐으면 보낸 쪽 반영을 더 기다리지 않는다", () =>
+  world(() => {
+    for (const start of [() => (linked({ board: both }), void retryDelivery(receiver, 1, "rR")), () => void openRequest(plainFromRun(), () => ({ ok: true }))]) {
+      for (const repo of [sender, receiver]) setBoard(repo, [])
+      setConfig(sender, "{}")
+      start()
+      setConfig(sender, "{")
+      answer("accept")
+      setConfig(sender, JSON.stringify({ finish: { board: join(receiver, ".orch/board.json") } }))
+      assert.deepEqual(results(retryDelivery(receiver, 1, "rR")), [])
+      assert.deepEqual([historyOf(receiver), now().board.pending, now().board.retry], [["2026-12-20 00:00 요청 받음"], [], undefined])
+    }
+  }))
+
+test("일반 요청의 보드를 다시 쓰다가 잠금에 막히면 다음에 또 쓰고, 이미 붙인 이력은 되풀이하지 않는다", () =>
+  world(() => {
+    openRequest(plainFromRun(), () => ({ ok: true }))
+    setConfig(sender, "{")
+    answer("fail", "되돌렸다")
+    setConfig(sender, "{}")
+    // 이력을 붙인 뒤 끝내기만 막힌다
+    boardWriteSeam.before = (_, plan) => (typeof plan === "function" ? { ok: false, refusal: { kind: "busy", message: "보드 잠금을 얻지 못했다" }, warnings: [] } : undefined)
+    try {
+      assert.deepEqual(results(retryDelivery(receiver, 1, "rR")), [["from", "failed"]])
+    } finally {
+      delete boardWriteSeam.before
+    }
+    assert.deepEqual(results(retryDelivery(receiver, 1, "rR")), [["from", "written"]])
+    assert.deepEqual([board(sender).items[0].status, historyOf(sender).length, now().board.retry], ["done", 1, undefined])
+  }))
+
 test("같은 저장소 안의 연동 요청에 답하면 없는 보낸 쪽 항목의 반영을 기다리지 않는다", () =>
   world(() => {
     linked({ from: { repo: receiver, run: "rS", terminal: null }, board: { to: "req-receiver-1", from: null, pending: ["to"] } })
