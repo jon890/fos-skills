@@ -1,30 +1,39 @@
 // lib/proc.ts 의 판정을 자식 프로세스 없이 본다(사용자 결정 2026-12-14).
 // 띄우기, 신호, 그룹 정리, 파이프를 쥔 손자 같은 운영체제 동작은 그렇게 동작한다고 보고, 그 결과를 RunResult 와 결과 종류로 읽는 함수와
 // 주입 자리(withRun, withRunAsync, withRunDeadline), 실행 파일 찾기를 본다.
+// 신호를 보내는 함수는 가짜 자식과 가짜 process.kill 로 보고, 실제 프로세스에는 신호를 보내지 않는다.
 
 import assert from "node:assert/strict"
-import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs"
+import type { ChildProcess } from "node:child_process"
+import { EventEmitter } from "node:events"
+import fs, { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs"
+import { syncBuiltinESMExports } from "node:module"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { after, before, describe, test } from "node:test"
+import type { TestContext } from "node:test"
 import {
   asyncResult,
   childEnv,
   execCommand,
   findExecutable,
+  groupAlive,
   groupOutcome,
   inheritCode,
+  killGroup,
   liveInGroup,
   overflow,
   run,
   RunDeadline,
   runAsync,
+  runDeadlineLeft,
   scriptCommand,
   signalCode,
   spawnFailure,
   syncResult,
   withRun,
   withRunAsync,
+  withRunCwd,
   withRunDeadline,
 } from "./proc.ts"
 import type { RunOptions, RunResult } from "./proc.ts"
@@ -32,6 +41,10 @@ import type { RunOptions, RunResult } from "./proc.ts"
 const ARGV = ["/bin/tool", "x"]
 const ok = (stdout = ""): RunResult => ({ code: 0, stdout, stderr: "", timedOut: false })
 const errno = (code: string, message = code) => Object.assign(new Error(message), { code })
+
+// stopChildren 이 적은 신호, 기억한 자식, routeLaunches 로 등록한 함수는 모듈에 남는다. 이를 바꾸는 테스트는 모듈을 새로 읽는다
+let copies = 0
+const freshProc = async (): Promise<typeof import("./proc.ts")> => import(new URL(`./proc.ts?copy=${++copies}`, import.meta.url).href)
 
 describe("주입과 함께 쓰는 한도", () => {
   test("실행 여러 개가 공유하는 한도가 남은 시간을 시간 제한으로 넘기고, 넘기면 RunDeadline 이다", async () => {
@@ -61,6 +74,287 @@ describe("주입과 함께 쓰는 한도", () => {
     )
     assert.deepEqual(seen, { timeoutMs: 200 })
     assert.equal(r.code, 124)
+  })
+
+  // 지금 시각을 1000 으로 고정한다. 남은 시간의 경계를 실제 시간 없이 정확히 만든다
+  const freeze = (t: TestContext) => t.mock.method(performance, "now", () => 1_000)
+
+  test("함께 쓰는 한도가 이미 끝났으면 명령을 부르지 않고 RunDeadline 이다", async (t) => {
+    freeze(t)
+    let called = 0
+    for (const deadline of [1_000, 400]) {
+      assert.throws(
+        () =>
+          withRun(
+            () => (called++, ok()),
+            () => withRunDeadline(deadline, () => run(ARGV)),
+          ),
+        RunDeadline,
+        `한도 ${deadline}`,
+      )
+      await assert.rejects(
+        withRunAsync(
+          async () => (called++, ok()),
+          () => withRunDeadline(deadline, () => runAsync(ARGV)),
+        ),
+        RunDeadline,
+        `한도 ${deadline}`,
+      )
+    }
+    assert.equal(called, 0, "끝난 한도로 명령을 불렀다")
+  })
+
+  test("남은 시간은 지난 한도면 음수가 아니라 0 이고, 1ms 보다 적게 남으면 1 로 올린다", (t) => {
+    freeze(t)
+    const left = (deadline: number) => withRunDeadline(deadline, runDeadlineLeft)
+    assert.deepEqual([left(400), left(1_000), left(1_000.2), left(1_250)], [0, 0, 1, 250])
+    assert.equal(runDeadlineLeft(), undefined)
+  })
+
+  test("명령의 시간 제한이 남은 한도보다 짧으면 그 제한을 그대로 쓰고, 시간 초과는 그 명령의 결과로만 낸다", async (t) => {
+    freeze(t)
+    const timedOut: RunResult = { code: 124, stdout: "", stderr: "", timedOut: true }
+    const seen: (RunOptions | undefined)[] = []
+    // 뒤의 것은 시간 제한을 주지 않아 기본 60초이고, 한도는 90초 남았다
+    for (const opts of [{ timeoutMs: 200 }, {}]) {
+      const within = <T>(action: () => T) => withRunDeadline(91_000, action)
+      assert.equal(
+        withRun(
+          (_argv, o) => (seen.push(o), timedOut),
+          () => within(() => run(ARGV, opts)),
+        ),
+        timedOut,
+      )
+      assert.equal(
+        await withRunAsync(
+          async (_argv, o) => (seen.push(o), timedOut),
+          () => within(() => runAsync(ARGV, opts)),
+        ),
+        timedOut,
+      )
+    }
+    assert.deepEqual(seen, [{ timeoutMs: 200 }, { timeoutMs: 200 }, {}, {}])
+  })
+
+  test("한도로 끊길 수 있던 명령도 그 안에 끝났으면 실패한 종료 코드를 그대로 낸다", async (t) => {
+    freeze(t)
+    const failed: RunResult = { code: 1, stdout: "", stderr: "rejected", timedOut: false }
+    const seen: (number | undefined)[] = []
+    assert.equal(
+      withRun(
+        (_argv, o) => (seen.push(o?.timeoutMs), failed),
+        () => withRunDeadline(6_000, () => run(ARGV)),
+      ),
+      failed,
+    )
+    assert.equal(
+      await withRunAsync(
+        async (_argv, o) => (seen.push(o?.timeoutMs), failed),
+        () => withRunDeadline(6_000, () => runAsync(ARGV)),
+      ),
+      failed,
+    )
+    assert.deepEqual(seen, [5_000, 5_000])
+  })
+})
+
+describe("작업 폴더와 실행 직전의 판정", () => {
+  test("흐름의 작업 폴더는 cwd 를 주지 않은 명령에만 쓰고, 준 cwd 를 덮지 않는다", async () => {
+    const seen: (string | undefined)[] = []
+    await withRunCwd("/flow", async () => {
+      withRun(
+        (_argv, o) => (seen.push(o?.cwd), ok()),
+        () => (run(ARGV), run(ARGV, { cwd: "/own" })),
+      )
+      await withRunAsync(
+        async (_argv, o) => (seen.push(o?.cwd), ok()),
+        async () => (await runAsync(ARGV), await runAsync(ARGV, { cwd: "/own" })),
+      )
+    })
+    assert.deepEqual(seen, ["/flow", "/own", "/flow", "/own"])
+  })
+
+  test("띄우기 직전의 판정이 부르는 명령은 원래 명령의 한도와 작업 폴더를 물려받지 않는다", async () => {
+    const proc = await freshProc()
+    const seen: unknown[] = []
+    proc.routeLaunches(() => {
+      proc.withRun(
+        (_argv, o) => (seen.push(o?.cwd, proc.runDeadlineLeft()), ok()),
+        () => proc.run(["git", "status"]),
+      )
+      return { done: ok("routed") }
+    })
+    const plan = proc.withRunCwd("/flow", () => proc.withRunDeadline(performance.now() + 5_000, () => proc.planLaunch(ARGV)))
+    assert.deepEqual(plan, { done: ok("routed") })
+    assert.deepEqual(seen, [undefined, undefined])
+  })
+
+  test("판정이 결과를 냈으면 명령을 띄우지 않고, 주입한 함수가 다시 부른 runAsync 는 주입으로 돌아오지 않는다", async () => {
+    const proc = await freshProc()
+    proc.routeLaunches(() => ({ done: ok("routed") }))
+    assert.deepEqual(proc.run(["/nonexistent/tool"]), ok("routed"))
+    let injected = 0
+    const r = await proc.withRunAsync(
+      (argv, o) => (injected++, proc.runAsync(argv, o)),
+      () => proc.runAsync(["/nonexistent/tool"]),
+    )
+    assert.deepEqual([r, injected], [ok("routed"), 1])
+  })
+})
+
+describe("그룹 신호와 stopChildren", () => {
+  type Sent = [pid: number, signal: NodeJS.Signals | 0 | undefined]
+  // 음수 pid(그룹)에 온 신호를 적고, groups 에 남은 그룹만 살아 있다고 답한다. 실제 신호는 보내지 않는다.
+  // onSignal 이 신호를 받은 그룹을 끝낸다
+  function fakeGroups(t: TestContext, groups: Set<number>, onSignal: (pid: number, signal: NodeJS.Signals) => void = () => {}): Sent[] {
+    const sent: Sent[] = []
+    t.mock.method(process, "kill", (pid: number, signal?: NodeJS.Signals | 0) => {
+      if (signal !== 0) sent.push([pid, signal])
+      if (!groups.has(-pid)) throw errno("ESRCH")
+      if (signal) onSignal(-pid, signal)
+      return true
+    })
+    return sent
+  }
+
+  // 신호를 받으면 react 가 정한 대로 끝나는 가짜 자식. 돌려주는 값이 종료 코드나 신호이고, null 이면 무시한다
+  function fakeChild(sent: Sent[], pid: number | undefined, react: (signal: NodeJS.Signals) => number | NodeJS.Signals | null = (signal) => signal) {
+    const child = Object.assign(new EventEmitter(), {
+      pid,
+      exitCode: null as number | null,
+      signalCode: null as NodeJS.Signals | null,
+      kill: (signal: NodeJS.Signals) => {
+        sent.push([pid ?? 0, signal])
+        const end = react(signal)
+        if (typeof end === "number") child.exitCode = end
+        else if (end) child.signalCode = end
+        return true
+      },
+    })
+    return child as typeof child & ChildProcess
+  }
+
+  // 신호를 받고도 KILL 전에는 끝나지 않는다
+  const stubborn = (signal: NodeJS.Signals) => (signal === "SIGKILL" ? signal : null)
+
+  // 가짜 시계를 50ms 씩 밀며 at 이 정한 시각에 일을 벌이고, stopChildren 이 돌아온 시각을 낸다. limit 까지 돌아오지 않으면 null 이다
+  async function stoppedAt(t: TestContext, stop: () => Promise<void>, at: Record<number, () => void>, limit: number): Promise<number | null> {
+    t.mock.timers.enable({ apis: ["setTimeout", "Date"], now: 0 })
+    let done = false
+    void stop().then(() => (done = true))
+    for (let now = 0; ; now += 50) {
+      at[now]?.()
+      await new Promise((resolve) => setImmediate(resolve))
+      if (done) return now
+      if (now >= limit) return null
+      t.mock.timers.tick(50)
+    }
+  }
+
+  test("다른 사용자의 프로세스가 든 그룹(EPERM)은 살아 있고 없는 그룹(ESRCH)은 끝났으며, pid 가 아니라 그룹에 묻는다", (t) => {
+    let code = "EPERM"
+    const asked: unknown[][] = []
+    t.mock.method(process, "kill", (...args: unknown[]) => {
+      asked.push(args)
+      if (code) throw errno(code)
+      return true
+    })
+    assert.equal(groupAlive(4242), true)
+    code = "ESRCH"
+    assert.equal(groupAlive(4242), false)
+    code = ""
+    assert.equal(groupAlive(4242), true)
+    assert.deepEqual(asked, [
+      [-4242, 0],
+      [-4242, 0],
+      [-4242, 0],
+    ])
+  })
+
+  test("이미 사라진 그룹에 신호를 보내도 예외로 끝내기를 멈추지 않는다", (t) => {
+    const sent = fakeGroups(t, new Set())
+    killGroup(4242, "SIGTERM")
+    assert.deepEqual(sent, [[-4242, "SIGTERM"]])
+  })
+
+  test("그룹으로 띄운 자식은 그룹 전체를, 아닌 자식은 그 자식만 TERM 으로 끝내고 끝난 것에는 KILL 을 보내지 않는다", async (t) => {
+    const proc = await freshProc()
+    const groups = new Set([100])
+    const sent = fakeGroups(t, groups, (pid) => groups.delete(pid))
+    proc.trackChild(fakeChild(sent, 100), true)
+    // 신호로 끝난 자식과, 신호를 받아 정리하고 스스로 0 으로 끝난 자식이다. 파이프가 아직 닫히지 않아 close 는 오지 않았다
+    proc.trackChild(fakeChild(sent, 200), false)
+    proc.trackChild(
+      fakeChild(sent, 300, () => 0),
+      false,
+    )
+    await proc.stopChildren("SIGTERM", 0)
+    assert.deepEqual(sent, [
+      [-100, "SIGTERM"],
+      [200, "SIGTERM"],
+      [300, "SIGTERM"],
+    ])
+  })
+
+  test("TERM 을 무시한 자식과, 띄운 자식은 끝났지만 손자가 남은 그룹에는 KILL 을 보낸다", async (t) => {
+    const proc = await freshProc()
+    const sent = fakeGroups(t, new Set([100]))
+    const leader = fakeChild(sent, 100)
+    leader.exitCode = 0
+    proc.trackChild(leader, true)
+    proc.trackChild(fakeChild(sent, 200, stubborn), false)
+    assert.equal(await stoppedAt(t, () => proc.stopChildren("SIGTERM", 0), {}, 500), 0)
+    assert.deepEqual(sent, [
+      [-100, "SIGTERM"],
+      [200, "SIGTERM"],
+      [-100, "SIGKILL"],
+      [200, "SIGKILL"],
+    ])
+  })
+
+  test("이미 닫힌 자식의 pid 는 다른 프로세스가 다시 쓸 수 있어 신호를 보내지 않고, 띄우지 못한 자식은 기억하지 않는다", async (t) => {
+    const proc = await freshProc()
+    const sent = fakeGroups(t, new Set([100]))
+    const closed = [fakeChild(sent, 100), fakeChild(sent, 200)]
+    proc.trackChild(closed[0], true)
+    proc.trackChild(closed[1], false)
+    for (const child of closed) child.emit("close", 0, null)
+    proc.trackChild(fakeChild(sent, undefined), false)
+    await proc.stopChildren("SIGTERM", 0)
+    assert.deepEqual(sent, [])
+  })
+
+  test("유예 안에 모두 끝나면 바로 돌아오고, 하나만 끝났을 때는 남은 자식을 더 기다린다", async (t) => {
+    const proc = await freshProc()
+    const sent = fakeGroups(t, new Set())
+    const [early, late] = [fakeChild(sent, 200, stubborn), fakeChild(sent, 300, stubborn)]
+    for (const child of [early, late]) proc.trackChild(child, false)
+    const at = await stoppedAt(t, () => proc.stopChildren("SIGTERM", 1_000), { 100: () => (early.exitCode = 0), 300: () => (late.exitCode = 0) }, 3_000)
+    assert.ok(at !== null && at >= 300 && at <= 400, `${at}ms 에 돌아왔다`)
+    assert.deepEqual(sent, [
+      [200, "SIGTERM"],
+      [300, "SIGTERM"],
+    ])
+  })
+
+  test("끝나지 않는 자식은 유예가 지난 뒤에만 KILL 하고 더 기다리지 않는다", async (t) => {
+    const proc = await freshProc()
+    const sent = fakeGroups(t, new Set())
+    proc.trackChild(fakeChild(sent, 200, stubborn), false)
+    let before: Sent[] = []
+    const at = await stoppedAt(t, () => proc.stopChildren("SIGTERM", 1_000), { 950: () => (before = [...sent]) }, 3_000)
+    assert.deepEqual(before, [[200, "SIGTERM"]], "유예가 끝나기 전에 KILL 을 보냈다")
+    assert.ok(at !== null && at >= 1_000 && at <= 1_100, `${at}ms 에 돌아왔다`)
+    assert.deepEqual(sent.at(-1), [200, "SIGKILL"])
+  })
+
+  test("끝내는 중에는 runAsync 가 새 명령을 띄우지 않고, 신호를 다시 받아도 처음 받은 신호의 종료 코드를 낸다", async () => {
+    const proc = await freshProc()
+    assert.equal(proc.stopping(), null)
+    await proc.stopChildren("SIGINT", 0)
+    await proc.stopChildren("SIGTERM", 0)
+    assert.equal(proc.stopping(), "SIGINT")
+    assert.deepEqual(await proc.runAsync(["/nonexistent/tool"]), { code: 130, stdout: "", stderr: "/nonexistent/tool 를 띄우지 않았다: SIGINT 를 받아 끝내는 중이다", timedOut: false })
   })
 })
 
@@ -259,6 +553,99 @@ describe("execCommand 의 실행 파일 찾기", () => {
     } finally {
       process.env.PATH = saved
     }
+  })
+
+  function withPath<T>(path: string | undefined, action: () => T): T {
+    const saved = process.env.PATH
+    if (path === undefined) delete process.env.PATH
+    else process.env.PATH = path
+    try {
+      return action()
+    } finally {
+      process.env.PATH = saved
+    }
+  }
+
+  // PATH 에 둘 폴더. files 는 이름마다 [내용, 권한]이고, null 이면 그 이름의 폴더를 만든다
+  function bin(files: Record<string, [string, number] | null>): string {
+    const dir = mkdtempSync(join(tmp, "bin-"))
+    for (const [name, file] of Object.entries(files)) {
+      if (file) writeFileSync(join(dir, name), file[0], { mode: file[1] })
+      else mkdirSync(join(dir, name))
+    }
+    return dir
+  }
+
+  const GOOD: [string, number] = ["#!/bin/sh\n", 0o755]
+
+  test("명령과 이름이 같은 폴더는 실행 파일로 넘기지 않고, 뒤 폴더의 실행 파일을 쓴다", () => {
+    const folder = bin({ tool: null })
+    const good = bin({ tool: GOOD })
+    assert.deepEqual(findExecutable(join(folder, "tool")), { code: 126 })
+    assert.deepEqual(
+      withPath(`${folder}:${good}`, () => findExecutable("tool")),
+      { path: join(good, "tool") },
+    )
+  })
+
+  test("앞 폴더가 없거나 그 안에 명령이 없어도 뒤 폴더를 본다", () => {
+    const good = bin({ tool: GOOD })
+    assert.deepEqual(
+      withPath([join(tmp, "no-such-dir"), bin({}), good].join(":"), () => findExecutable("tool")),
+      { path: join(good, "tool") },
+    )
+  })
+
+  test("쓸 수 있는 파일이 없으면 PATH 에서 처음 만난 실패의 종료 코드를 낸다", () => {
+    const denied = bin({ tool: ["#!/bin/sh\n", 0o644] })
+    const malformed = bin({ tool: ["echo ran\n", 0o755] })
+    const find = (dirs: string[]) => withPath(dirs.join(":"), () => findExecutable("tool"))
+    assert.deepEqual([find([denied, malformed]), find([malformed, denied])], [{ code: 126 }, { code: 1 }])
+  })
+
+  test("주석(#)으로 시작하고 #! 가 없는 스크립트는 실행 파일로 넘기지 않는다", () => {
+    assert.deepEqual(findExecutable(join(bin({ tool: ["# 설명\necho ran\n", 0o755] }), "tool")), { code: 1 })
+  })
+
+  test("읽기 권한 없이 실행 권한만 있는 바이너리는 형식을 읽지 못해도 넘긴다", (t) => {
+    const path = join(bin({ tool: ["binary", 0o755] }), "tool")
+    const open = fs.openSync
+    // 관리자 권한으로 도는 CI 에서는 권한으로 읽기 실패를 만들 수 없어 여는 호출만 바꾼다
+    fs.openSync = (...args) => {
+      if (args[0] === path) throw errno("EACCES")
+      return open(...args)
+    }
+    syncBuiltinESMExports()
+    t.after(() => {
+      fs.openSync = open
+      syncBuiltinESMExports()
+    })
+    assert.deepEqual(findExecutable(path), { path })
+  })
+
+  test("PATH 의 빈 칸은 현재 폴더이고, PATH 가 없으면 /usr/bin 과 /bin 에서 찾는다", (t) => {
+    const cwd = process.cwd()
+    t.after(() => process.chdir(cwd))
+    process.chdir(bin({ tool: GOOD }))
+    assert.deepEqual(
+      withPath(`${join(tmp, "no-such-dir")}:`, () => findExecutable("tool")),
+      { path: "tool" },
+    )
+    const sh = withPath(undefined, () => findExecutable("sh"))
+    assert.match("path" in sh ? sh.path : String(sh.code), /^(?:\/usr)?\/bin\/sh$/)
+  })
+
+  test("이름으로 부른 명령은 PATH 에서 찾은 경로로 바꾸고, 인자와 환경은 받은 그대로 넘긴다", (t) => {
+    // 실제로 바꾸면 이 테스트 프로세스가 사라진다. 넘긴 값만 적는다
+    const calls: unknown[][] = []
+    t.mock.method(process as { execve: (...args: unknown[]) => void }, "execve", (...args: unknown[]) => void calls.push(args))
+    const good = bin({ tool: GOOD })
+    withPath(good, () => execCommand(["tool", "a", "b c"], "label"))
+    assert.deepEqual(
+      calls.map(([path, argv]) => [path, argv]),
+      [[join(good, "tool"), ["tool", "a", "b c"]]],
+    )
+    assert.equal(calls[0][2], process.env)
   })
 })
 
