@@ -35,6 +35,19 @@ function failsOn(w: World, file: string): void {
   w.checks = (pr) => (names(w, String(pr.headRefOid)).includes(file) ? FAILED : PASSED)
 }
 
+// prs 만 함께 검사한 묶음 PR 번호
+function pullOf(w: World, ...prs: number[]): number {
+  const found = w.records()[0].past.find((pull) => pull.prs.join() === prs.join())?.pr
+  assert.ok(found, `PR ${prs.join(" ")} 만 든 묶음 PR 이 없다`)
+  return found
+}
+
+// n 의 STOP 줄이 이유와 할 일에 실패한 묶음 PR 번호를 적었는가
+function assertFailedPull(stdout: string, n: number, pull: number): void {
+  const line = stdout.split("\n").find((one) => one.startsWith(`STOP ${n} `)) ?? ""
+  assert.ok(line.includes(`실패 로그는 orch ci log ${pull} 로 본다. 다음: \`orch ci log ${pull}\` 로 원인을 보고 고친 뒤, Draft 면 Ready 로 바꿔 \`orch queue merge ${n}\``), line)
+}
+
 // 아무 PR 도 머지되지 않았고 묶음의 흔적이 없는가
 function assertUntouched(w: World, before: unknown, main: string, text: string, ...prs: number[]): void {
   assert.deepEqual(
@@ -70,6 +83,9 @@ test("증거가 없는 CI 실패는 혼자 실패한 PR 이 둘이 되면 멈추
   assert.deepEqual(after, [])
   assert.match(r.stdout, /^STOP 1 묶음 \S+ 에서 뺐다: #1 을 혼자 검사해도 실패했지만 기본 브랜치가 정상이라는 증거는 없다/m)
   for (const n of [2, 3, 4, 5, 6]) assert.match(r.stdout, new RegExp(`^STOP ${n} 묶음 \\S+ 에서 뺐다: 혼자 실패한 PR 이 둘이고`, "m"))
+  assertFailedPull(r.stdout, 1, pullOf(w, 1))
+  // 멈춘 이유에는 멈추게 한 묶음, 곧 두 번째로 혼자 실패한 PR 의 묶음 PR 을 적는다
+  for (const n of [2, 3, 4, 5, 6]) assertFailedPull(r.stdout, n, pullOf(w, 2))
   assert.doesNotMatch(r.stdout, /이 PR 의 변경 때문이다/)
   assert.match(r.stdout, /^QUEUE-HELD 1 2 3 4 5 6$/m)
   const [record] = w.records()
@@ -236,6 +252,7 @@ test("기준 커밋도 같은 체크가 실패하면 원인으로 적지 않고 
   assertUntouched(w, before, main, r.text, 1, 2, 3, 4)
   assert.equal(w.opened.length, 1, r.text)
   assert.match(r.stdout, /기본 브랜치가 깨졌다/)
+  for (const n of [1, 2, 3, 4]) assertFailedPull(r.stdout, n, pullOf(w, 1, 2, 3, 4))
   assert.doesNotMatch(r.stdout, /이 PR 의 변경 때문이다/)
   assert.match(w.records()[0].stopped?.reason ?? "", /기본 브랜치가 깨졌다/)
 })
@@ -252,6 +269,7 @@ for (const bad of [1, 2, 3, 4]) {
       r.text,
     )
     assert.deepEqual(w.batchBranches(), [], r.text)
+    assertFailedPull(r.stdout, bad, pullOf(w, bad))
   })
 }
 
@@ -265,6 +283,7 @@ test("따로는 통과하고 함께면 실패하면 앞 PR 을 머지하고 뒤 
   assert.deepEqual(states(w, 1, 2), ["MERGED", "OPEN"], r.text)
   assert.match(r.stdout, /^STOP 2 묶음 \S+ 에서 뺐다: #1 과 함께 있으면 실패한다\. #2 을 혼자 검사해도 실패했다\. #1 은 먼저 머지했다/m)
   assert.match(r.stdout, /이 PR 의 변경 때문이다/)
+  assertFailedPull(r.stdout, 2, pullOf(w, 2))
 })
 
 test("기준 커밋이 체크를 통과했을 때만 그 PR 의 변경 때문이라고 적는다", async (t) => {
@@ -776,6 +795,27 @@ test("합친 사본의 검사가 실패해도 CI 실패처럼 묶음을 치운�
     w.records()[0].members.map((one) => one.removed?.cause),
     ["ci", "ci"],
   )
+})
+
+test("실패한 체크를 다시 읽지 못해 나누지 못하고 함께 빼도 묶음 PR 번호로 실패 로그를 보라고 한다", async (t) => {
+  const w = batchWorld(t, { prs: [1, 2] })
+  w.checks = () => FAILED
+  const { checks } = w.github
+  const rollup = checks.rollup.bind(checks)
+  // 캐시 없이 읽는 것은 큐가 실패를 본 뒤 나누려고 다시 읽을 때(failedViews)뿐이다
+  let missed = 0
+  checks.rollup = (n, head, opts) => {
+    if (opts.cache !== false) return rollup(n, head, opts)
+    missed += 1
+    return { ok: false, failure: { kind: "exit", code: 1, stdout: "", stderr: "일시 오류\n", command: "gh pr view" } }
+  }
+  const r = await w.run("--batch", "1", "2")
+  assert.equal(missed, 1, r.text)
+  assert.equal(r.code, 1, r.text)
+  for (const n of [1, 2]) {
+    assert.match(r.stdout, new RegExp(`^STOP ${n} 묶음 \\S+ 에서 뺐다: #1, #2 를 함께 검사한 묶음이 통과하지 못했다`, "m"))
+    assertFailedPull(r.stdout, n, pullOf(w, 1, 2))
+  }
 })
 
 test("묶음 PR 을 열지 못하면 올린 임시 브랜치를 지우고 CI 때문이 아니라고 적는다", async (t) => {
