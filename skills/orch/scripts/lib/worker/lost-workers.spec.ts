@@ -348,6 +348,25 @@ test("프로세스가 끝났다는 열린 dispatch 는 화면을 읽지 못해�
   assert.match(s.sent()[0], /d stage=liveness_exited/)
 })
 
+// Orca 는 화면을 그리지 못해도 성공으로 답한다. 지나간 출력은 바뀌지 않아 작업 중으로 읽으면 끊긴 worker 를 계속 알리지 않는다
+for (const [name, row] of [
+  ["닫힌 dispatch", { agentTerminalHandle: "term_a" }],
+  ["프로세스가 끝났다는 열린 dispatch", { ...exited, agentTerminalHandle: "term_a" }],
+] as const)
+  for (const [place, screen] of [
+    ["terminal 의 source 가 stream 인", { terminal: { tail: [BUSY], source: "stream" } }],
+    ["source 가 screen-unavailable 인", { terminal: { tail: [ASKING] }, source: "screen-unavailable" }],
+  ] as const)
+    test(`${name} 의 화면 대신 ${place} 지나간 출력이 오면 작업 중으로 읽지 않고 끊긴 worker 로 한 번 알린다`, async (t) => {
+      const s = scene(t)
+      s.orca(workersRule(lostRow("d", "t", row)), tasksRule("t"), latestRule("d"), { args: ["terminal", "read", "term_a"], stdout: ok(screen) })
+      await s.tick()
+      await s.tick()
+      assert.equal(s.sent().length, 1)
+      assert.match(s.sent()[0], /WORKER-LOST.* d stage=/s)
+      assert.match(s.recorded().R.d, /^lost /)
+    })
+
 for (const [name, tasks, latest] of [
   ["worker 목록에 없는 새 dispatch 가 같은 Task 를 이어받았으면", ["t"], "newer"],
   ["그 Run 의 Task 목록에 없는 dispatch 면", ["other"], "d"],
@@ -435,4 +454,55 @@ test("worker-lost 핸들러를 부르지 못해도 나머지 끊긴 worker 의 �
   await s.tick()
   assert.equal(s.sent().length, 1)
   assert.equal(errors.mock.calls.filter((call) => /worker-lost 이벤트 실패/.test(String(call.arguments[0]))).length, 2)
+})
+
+for (const [name, broken] of [
+  ["JSON 이 깨졌으면", '{"OTHER":{"x":"lost 2026-11-01T00:00:00Z"}'],
+  ["비었으면", ""],
+  ["객체가 아니면", "[]"],
+] as const)
+  test(`끊김 기록이 ${name} 새 끊김을 이력으로 묻지 않고 틱을 실패로 끝내며 파일을 덮지 않는다`, async (t) => {
+    const s = scene(t, broken)
+    s.orca(workersRule(lostRow("d", "t")), tasksRule("t"), latestRule("d"))
+    for (let i = 0; i < 2; i++) await assert.rejects(s.tick(), /끊김 기록을 읽지 못했다: .*wait-important-lost\.json/)
+    assert.deepEqual(s.sent(), [])
+    assert.equal(readFileSync(s.file, "utf8"), broken)
+    // 사람이 기록을 되돌리면 그때 끊겨 있던 worker 를 알린다
+    writeFileSync(s.file, '{"R":{}}')
+    await s.tick()
+    assert.equal(s.sent().length, 1)
+  })
+
+test("끊김 기록이 있는데 읽지 못하면 없는 기록으로 보지 않고 틱을 실패로 끝낸다", async (t) => {
+  const s = scene(t, null)
+  // 폴더라서 읽기가 ENOENT 가 아닌 오류로 실패한다
+  mkdirSync(s.file)
+  s.orca(workersRule(lostRow("d", "t")), tasksRule("t"), latestRule("d"))
+  await assert.rejects(s.tick(), /끊김 기록을 읽지 못했다: .*EISDIR/)
+  assert.deepEqual(s.sent(), [])
+})
+
+test("알리는 사이에 끊김 기록이 깨지면 다른 Run 의 기록을 지우며 덮지 않는다", async (t) => {
+  const s = scene(t)
+  s.orca(workersRule(lostRow("d", "t")), tasksRule("t"), latestRule("d"))
+  const inner = process.env.ORCA!
+  process.env.ORCA = fakeCommand(join(s.repo, "orca-then-break"), (args) => {
+    if (args.includes("send")) writeFileSync(s.file, '{"OTHER":')
+    return currentRunner()([inner, ...args])
+  })
+  await assert.rejects(s.tick(), /끊김 기록 저장 실패/)
+  assert.equal(readFileSync(s.file, "utf8"), '{"OTHER":')
+})
+
+test("상태를 옮기는 중이라 기록을 읽지 못하면 끊김 기록이 깨졌다고 하지 않고 옮기는 중이라고 알린다", async (t) => {
+  const s = scene(t)
+  // 진행 기록이 깨졌고 옮기던 폴더가 남아, 이어서 옮기지 못한다
+  mkdirSync(join(s.repo, ".orch", "store-gate"))
+  writeFileSync(join(s.repo, ".orch", "store-gate", "move.json"), "깨진 글")
+  renameSync(join(s.repo, ".orch", "state"), join(s.repo, ".orch", "state.moving"))
+  await assert.rejects(watchLost(s.repo, "R", "main", { ok: true, rows: [] }), (error: Error) => {
+    assert.match(error.message, /^STATE-MOVING /)
+    assert.doesNotMatch(error.message, /끊김 기록을 읽지 못했다/)
+    return true
+  })
 })

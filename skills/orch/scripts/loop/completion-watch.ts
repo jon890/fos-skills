@@ -25,7 +25,7 @@
 //   띄운 루프는 지시서를 지운 뒤 「(지시서를 읽지 못했다)」 를 붙여 본문이 달라, Run 알림의 중복 억제(lib/coordinator/run-notice.ts)를 지나 두 번 갔다(2026-11-19).
 // 머지된 dispatch: 근거 없는 보고라도 띄우기 기록의 브랜치(없으면 지시서의 첫 `브랜치:` 줄)에 열린 PR 이 없고 MERGED PR 이 있으면
 //   이미 끝난 일이라 DONE-SUSPECT 를 보내지 않는다. PR 조회가 실패하면 판단하지 않고 그대로 알린다.
-//   띄운 시각 뒤에 머지된 PR 만 센다. 되돌린 dispatch 는 영구 이력의 retry_of 로 처음 띄운 dispatch 의 시각을 쓴다(launchedAt).
+//   띄운 시각 뒤에 머지된 PR 만 센다. 되돌린 dispatch 는 영구 이력의 retry_of 로 처음 띄운 dispatch 의 시각을 쓴다(lib/launch/launch-history.ts 의 launchedAt).
 //   되돌리는 사이에 머지되면 준비됨 status 는 앞 Task 에 있고 머지 시각은 새 dispatch 보다 앞서 거짓 DONE-SUSPECT 가 났다.
 //   영구 이력에 없는 dispatch 는 띄운 기록 파일을 쓴 시각을 쓴다. worker-start 가 실패를 돌려줬지만 worker 가 뜬 띄우기는 띄운 기록만 남아
 //   머지된 PR 의 완료 보고를 DONE-SUSPECT 로 알렸다(2026-12-07 nhncloud-cli).
@@ -47,8 +47,7 @@ import { stateFile } from "../lib/state-layout.ts"
 import { isRegistered, loopStatus, runKey } from "../lib/coordinator/loop.ts"
 import { reviewPrOfDispatch } from "../lib/review/review.ts"
 import { readLaunch } from "../lib/launch/launched.ts"
-import { launchHistory } from "../lib/launch/launch-history.ts"
-import type { LaunchHistory } from "../lib/launch/launch-history.schema.ts"
+import { launchedAt, launchHistory } from "../lib/launch/launch-history.ts"
 import { git, mainCheckout } from "../lib/git.ts"
 import { fire } from "../lib/coordinator/events.ts"
 import { notifyRun } from "../lib/coordinator/run-notice.ts"
@@ -148,18 +147,6 @@ function branchMerged(repo: string, launch: { branch?: string | null; spec?: str
   const got = jsonResult<Json[]>(github().pulls.list({ state: "merged", head: branch, limit: 5, fields: "number,state,mergedAt", order: "head-first" }, { cwd: repo, prHistory: false }))
   if (!got.ok || !Array.isArray(got.data)) return false
   return got.data.some((pr) => Date.parse(String(pr?.mergedAt ?? "")) >= after)
-}
-
-// 띄운 시각. 이어 맡기기(origin returned, stopped)로 생긴 dispatch 는 retry_of 를 거슬러 처음 띄운 dispatch 의 시각이다.
-// 루프가 되돌리는 동안 PR 이 머지되면 mergedAt 이 되돌린 dispatch 의 시각보다 앞서 머지를 놓쳤다(2026-11-29 #687, #689)
-export function launchedAt(history: ReadonlyMap<string, LaunchHistory>, dispatch: string): string | null {
-  let row = history.get(dispatch)
-  const visited = new Set([dispatch])
-  while (row?.origin && row.retry_of && !visited.has(row.retry_of) && history.has(row.retry_of)) {
-    visited.add(row.retry_of)
-    row = history.get(row.retry_of)
-  }
-  return row?.at ?? null
 }
 
 // 띄운 기록 파일(lib/launch/launched.ts 의 state/launched-workers/<dispatch>.json)을 쓴 시각. 기록은 dispatch 마다 한 번 쓴다.

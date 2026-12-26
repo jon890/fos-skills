@@ -66,7 +66,7 @@
 
 import { objectOr } from "../../core/json.ts"
 import { orcaJson } from "../orca.ts"
-import { readScreen, screenLines } from "../../core/screen.ts"
+import { readScreen, screenLines, screenRendered } from "../../core/screen.ts"
 import type { ScreenState } from "../../core/screen.ts"
 
 type Row = Record<string, unknown>
@@ -290,12 +290,16 @@ export function screenHandles(rows: Row[], own: ReadonlySet<unknown> = new Set()
 }
 
 // 터미널 화면을 읽어 core/screen.ts 의 상태로 낸다. 읽지 못한 handle 은 담지 않는다.
-export function readScreens(handles: unknown[]): Map<unknown, ScreenState> {
+// 화면 대신 지나간 출력이 온 handle(core/screen.ts 의 screenRendered)도 담지 않는다. 지나간 출력은 바뀌지 않아, 작업 중이던 마지막 줄을 믿으면 끊긴 worker 를 계속 일하는 것으로 본다.
+// past 면 지나간 출력도 화면처럼 읽는다. 정리(cleanup/steps/worktrees.ts)가 쓴다. 담지 않으면 judge 가 작업 중이라는 근거를 잃고 done 으로 판정해, 아직 일하는 worker 의 터미널과 워크트리를 치울 수 있다
+export function readScreens(handles: unknown[], options: { past?: boolean } = {}): Map<unknown, ScreenState> {
   const screens = new Map<unknown, ScreenState>()
   for (const handle of handles) {
     if (typeof handle !== "string" || !handle) continue
     const read = orcaJson<Row>(["terminal", "read", "--terminal", handle, "--screen"])
-    if (read.ok) screens.set(handle, readScreen(screenLines(objectOr(read.data))).state)
+    if (!read.ok) continue
+    const result = objectOr(read.data)
+    if (options.past || screenRendered(result)) screens.set(handle, readScreen(screenLines(result)).state)
   }
   return screens
 }

@@ -792,7 +792,7 @@ function noPrBlocker(s: Sweep, branch: string, path: string, mine: WorkerRow[], 
     return done.code === 0 && /^\d+$/.test(done.out) ? Number(done.out) : -1
   }
   const local = ahead(`refs/heads/${branch}`)
-  const screens = readScreens(screenHandles(mine, own, new Set(terminalsAt(terminals, path))))
+  const screens = readScreens(screenHandles(mine, own, new Set(terminalsAt(terminals, path))), { past: true })
   const verdict = judge({ rows: mine, pr: "none", ahead: local < 0 ? null : local, screens, own })
   if (verdict.state !== "done") return verdict.reason
   const changes = dirty(path)
@@ -924,7 +924,7 @@ async function sweepWorktree(s: Sweep, path: string, branch: string, listed: Ter
   if (keepQueuedWorktree()) return
   // 살아 있는 dispatch 의 워크트리는 소유 확인과 PR 조회 앞에서 건너뛴다. 워크트리가 많으면 그 조회가 정리 시간을 다 쓴다(머리 주석의 「일하는 중」)
   if (mine.some(isLive)) {
-    const verdict = judge({ rows: mine, screens: readScreens(screenHandles(mine)) })
+    const verdict = judge({ rows: mine, screens: readScreens(screenHandles(mine), { past: true }) })
     if (verdict.state === "taken_over") return keep("사용자 보유 터미널", `남김: 사용자 보유 터미널 (${path}). 근거: ${verdict.reason}`)
     const reason = `살아 있는 worker ${mine
       .filter(isLive)
