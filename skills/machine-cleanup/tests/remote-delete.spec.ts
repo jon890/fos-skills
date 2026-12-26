@@ -282,6 +282,14 @@ describe("워크트리(REQ9)", () => {
     assert.equal(free.box.run("check_worktree", [join(free.box.root, "none")]).code, 2)
   })
 
+  test("check_worktree 에 경로를 주지 않으면 지워도 된다고 하지 않고 2 다", () => {
+    const { box } = setup(false)
+    const done = box.run("check_worktree", [])
+    assert.equal(done.code, 2)
+    assert.equal(done.stdout, "")
+    assert.equal(box.run("check_worktree", ["-h"]).code, 0)
+  })
+
   test("다시 만들 수 있는 무시 파일만 있으면 지운다", () => {
     const { box, survey, real } = setup(false, [
       "node_modules/a/config.json",

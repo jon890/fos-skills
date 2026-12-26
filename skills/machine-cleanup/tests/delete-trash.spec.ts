@@ -1,10 +1,10 @@
 // delete_trash 의 명령 경계 테스트. 임시 홈의 .Trash 안 항목만 지운다.
 
 import assert from "node:assert/strict"
-import { existsSync, lstatSync, mkdirSync, rmSync, symlinkSync, utimesSync } from "node:fs"
+import { existsSync, lstatSync, mkdirSync, readFileSync, rmSync, symlinkSync, utimesSync } from "node:fs"
 import { join } from "node:path"
 import { describe, test } from "node:test"
-import { Sandbox, write } from "./helpers.ts"
+import { Sandbox, withUndeletable, withUnreadable, write } from "./helpers.ts"
 
 function setup() {
   const box = new Sandbox()
@@ -92,6 +92,49 @@ describe("지우기 직전 재확인", () => {
     assert.ok(existsSync(path), "승인받지 않은 파일은 지우지 않는다")
   })
 
+  test("dev, ino, 생성 시각 가운데 하나만 조사 때와 달라도 남긴다", () => {
+    const { file, item, run } = setup()
+    const path = file("a.txt")
+    for (const key of ["dev", "ino", "birthtime_ns"]) {
+      const done = run([{ ...item("a.txt"), [key]: "1" }], ["--apply"])
+      assert.ok(done.stdout.includes("[유지]"), `${key}: ${done.stdout}`)
+      assert.ok(existsSync(path), key)
+    }
+  })
+
+  test("이름이 휴지통 안의 링크를 거쳐 바깥 항목을 가리키면 지우지 않는다", () => {
+    const { box, trash, run, id } = setup()
+    mkdirSync(join(box.root, "outside", "folder"), { recursive: true })
+    const victim = write(join(box.root, "outside", "victim.txt"), "v")
+    symlinkSync(join(box.root, "outside", "folder"), join(trash, "link"))
+    // 글자로 풀면 ~/.Trash/victim.txt 지만 실제로는 링크를 따라간 폴더의 옆 파일이다
+    const done = run([{ name: "link/../victim.txt", size_bytes: 1, ...id(victim) }], ["--apply"])
+    assert.ok(done.stdout.includes("[유지]"), done.stdout)
+    assert.ok(existsSync(victim))
+  })
+
+  test("지우지 못한 항목은 실패로 세고 종료 코드 1 이며, 나머지는 계속 지운다", () => {
+    const { trash, file, item, run } = setup()
+    const stuck = file("a.txt")
+    const other = file("b.txt")
+    const items = [item("a.txt", 1024), item("b.txt", 2048), { ...item("a.txt", 4096), dev: "1" }, { ...item("b.txt"), size_bytes: null, ino: "1" }]
+    const done = withUndeletable(stuck, () => run(items, ["--apply"]))
+    assert.equal(done.code, 1, done.stderr)
+    assert.ok(done.stdout.includes(`[실패]     1K  ${join(trash, "a.txt")}  `), done.stdout)
+    assert.ok(done.stdout.includes("\n## 합계\n   1개     2K  삭제\n   1개     1K  실패\n   2개     4K  유지\n"), done.stdout)
+    assert.ok(existsSync(stuck) && !existsSync(other))
+  })
+
+  test("목록에 없는 항목의 수에는 남긴 항목을 넣지 않고, 휴지통을 다시 읽지 못하면 모른다고 알린다", () => {
+    const { trash, file, item, run } = setup()
+    for (const name of ["a.txt", "late.txt"]) file(name)
+    const items = [item("a.txt")]
+    assert.ok(run(items).stdout.includes("목록에 없어 건드리지 않은 항목 1개"))
+    const done = withUnreadable(trash, () => run(items))
+    assert.equal(done.code, 0, done.stderr)
+    assert.ok(done.stdout.includes("알 수 없다") && !done.stdout.includes("건드리지 않은 항목"), done.stdout)
+  })
+
   test("이미 없는 항목은 유지로 알리고 실패로 세지 않는다", () => {
     const { item, file, run } = setup()
     const path = file("gone.txt")
@@ -142,6 +185,44 @@ describe("입력 검사", () => {
     const broken = write(join(box.root, "b.json"), JSON.stringify({ base: trash }))
     assert.equal(box.run("delete_trash", [broken, "--apply"]).code, 2)
     assert.equal(box.run("delete_trash", [join(box.root, "none.json")]).code, 2)
+  })
+
+  test("한 항목의 값 하나만 꼴이 틀려도 다른 항목까지 지우지 않는다", () => {
+    const { file, item, input, box } = setup()
+    const path = file("a.txt")
+    // JSON 의 1e999 는 유한한 수가 아니다
+    const wrong: [string, string][] = [
+      ["name", "1"],
+      ["dev", "1"],
+      ["ino", "1"],
+      ["mtime_ms", '"x"'],
+      ["mtime_ms", "1e999"],
+      ["birthtime_ns", "1"],
+      ["size_bytes", '"x"'],
+      ["size_bytes", "1e999"],
+    ]
+    for (const [key, value] of wrong) {
+      const list = input([item("a.txt"), { ...item("a.txt"), [key]: "@" }])
+      write(list, readFileSync(list, "utf8").replace('"@"', value))
+      const done = box.run("delete_trash", [list, "--apply"])
+      assert.equal(done.code, 2, `${key}=${value}: ${done.stdout}`)
+      assert.ok(existsSync(path), `${key}=${value}`)
+    }
+  })
+
+  test("크기를 재지 못한 항목도 지운다", () => {
+    const { file, item, run } = setup()
+    const paths = [file("a.txt"), file("b.txt")]
+    const done = run(
+      [
+        { ...item("a.txt"), size_bytes: null },
+        { ...item("b.txt"), size_bytes: undefined },
+      ],
+      ["--apply"],
+    )
+    assert.equal(done.code, 0, done.stderr)
+    assert.ok(done.stdout.includes("\n## 합계\n   2개     0K  삭제\n"), done.stdout)
+    assert.ok(!paths.some((p) => existsSync(p)))
   })
 
   test("인자 없이 부르면 사용법 오류이고 -h 는 도움말이다", () => {
