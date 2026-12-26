@@ -28,7 +28,7 @@ import { BATCH_CHECK } from "../lib/help/queue.ts"
 import { oneLine } from "../lib/output.ts"
 import { BATCH_DISABLED } from "../lib/queue/batch-entry.ts"
 import { queueDefaults } from "../lib/queue/queue-defaults.ts"
-import { batchRules, judgeMember, offLine, pickLine } from "./steps/batch-pick.ts"
+import { batchRules, busyMember, judgeMember, offLine, pickLine, repositoryKey } from "./steps/batch-pick.ts"
 import { StepState, Usage, type StepContext } from "./steps/model.ts"
 import { parseArgs } from "./steps/options.ts"
 import { readQueueEnv } from "./steps/setup.ts"
@@ -44,7 +44,12 @@ async function check(stepContext: StepContext, state: StepState, prs: string[], 
     return 1
   }
   const candidates: BatchCandidate[] = []
-  for (const n of prs) candidates.push(await judgeMember(stepContext, state, n, read.rules.policy))
+  const busy = busyMember(state, repositoryKey(read.rules.ref))
+  for (const n of prs) {
+    const view = await judgeMember(stepContext, state, n, read.rules.policy)
+    const batched = view.merged ? null : busy(view.pr)
+    candidates.push(batched === null ? view : { ...view, blocks: [batched, ...view.blocks] })
+  }
   const picks = pickBatch(candidates, read.rules.overlap)
   for (const pick of picks) print(pickLine(pick))
   return picks.every((pick) => pick.state === "first" || pick.state === "next") ? 0 : 1
