@@ -256,6 +256,7 @@ import { defaultBase, git, mainCheckout, remoteBranch } from "../lib/git.ts"
 import { lintLine } from "../lib/help/spec.ts"
 import { launchNext } from "../lib/help/worker.ts"
 import { launchesAt, readLaunch, recordLaunch } from "../lib/launch/launched.ts"
+import { recordDispatchLink } from "../lib/board/dispatch-links.ts"
 import type { CandidateOverride, Effective } from "../lib/launch/launched-workers.schema.ts"
 import type { RoutingAllocation } from "../lib/launch/work-assignments.schema.ts"
 import { closeTerminal, orca, orcaBin, repoRegistered, repoVisibility, repoVisibilityActions, withFull } from "../lib/orca.ts"
@@ -367,7 +368,7 @@ import { prRowsOf } from "../../../../modules/work-board/pr-rows.ts"
 const USAGE = [
   "사용법: launch-worker.ts --spec FILE (--repo DIR --name NAME | --worktree DIR | --repo DIR --task ID)",
   "            [--task ID [--retry-of DISPATCH] [--preflight]] [--base BRANCH] [--resume-remote] [--run ID] [--watch SEC] [--lint-ack REASON] [--dirty-ack REASON] [--grade-ack REASON] [--open-pr-ack REASON]",
-  "            [--origin returned|stopped --continued-from DISPATCH] [--limited-provider claude,codex,grok] -- WORKER_ARGS...",
+  "            [--origin returned|stopped --continued-from DISPATCH | --follows DISPATCH] [--limited-provider claude,codex,grok] -- WORKER_ARGS...",
 ].join("\n")
 // worker-start 는 에이전트가 뜰 때까지, make-worktree 는 fetch 와 worktree add 가 끝날 때까지 기다린다. 기본 60초로는 모자랄 수 있다
 const LONG_MS = 600_000
@@ -1235,6 +1236,8 @@ type Args = {
   // 이어 맡기기(lib/worker/continue-worker.ts)의 후속 전송이 거절돼 send-to-worker 가 다시 띄울 때 넘기는 까닭과 앞 dispatch. 영구 이력의 origin, retry_of 가 된다
   origin: "returned" | "stopped" | null
   continuedFrom: string
+  // send-to-worker 가 까닭 없이 다시 띄울 때 넘기는 앞 dispatch. 이어 띄운 기록(lib/board/dispatch-links.ts)에만 쓰고 배정과 이력은 바꾸지 않는다
+  follows: string
   repo: string
   name: string
   base: string
@@ -1331,6 +1334,7 @@ function parse(argv: string[]): Args | "help" {
     "retry-of": { type: "string", default: "" },
     origin: { type: "string", default: "" },
     "continued-from": { type: "string", default: "" },
+    follows: { type: "string", default: "" },
     repo: { type: "string", default: "" },
     name: { type: "string", default: "" },
     base: { type: "string", default: "" },
@@ -1385,6 +1389,7 @@ function parse(argv: string[]): Args | "help" {
     retryOf: values["retry-of"] as string,
     origin: (values.origin || null) as Args["origin"],
     continuedFrom: values["continued-from"] as string,
+    follows: values.follows as string,
     repo: values.repo as string,
     name: values.name as string,
     base: values.base as string,
@@ -1758,6 +1763,7 @@ function keptOptions(a: Args): string[] {
     ["--limited-provider", a.limitedProviders.join(",") || null],
     ["--origin", a.origin],
     ["--continued-from", a.continuedFrom || null],
+    ["--follows", a.follows || null],
   ]
   return [...values.flatMap(([name, value]) => (value === null || value === undefined ? [] : [`${name}=${value}`])), ...(a.noPr ? ["--no-pr"] : [])]
 }
@@ -2831,6 +2837,12 @@ async function executeMain(argv: string[], execute: typeof runAsync, admission: 
       recordLaunch(repo, launch)
     } catch (e) {
       err(`launch-worker: 띄운 worker 를 기록하지 못했다. cleanup-sweep 이 이 터미널을 코디네이터의 것으로 알아보지 못한다: ${(e as Error).message}`)
+    }
+    // 시작하지 못했어도 남긴다. 그 dispatch 를 다시 띄우면 여기서 이어진다
+    try {
+      recordDispatchLink(repo, a.continuedFrom || a.follows || retryDispatch || inherited?.dispatch || "", dispatch)
+    } catch (e) {
+      err(`launch-worker: 앞 dispatch 에서 이어 띄운 기록을 남기지 못했다: ${(e as Error).message}`)
     }
     // 시작하지 못한 worker 는 담당자로 적지 않는다. 등록은 대기로 남아 다시 띄운 worker 가 맡는다
     if (registered !== "none" && !startFailed) {
