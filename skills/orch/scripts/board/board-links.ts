@@ -4,20 +4,23 @@
 //   잇기      linkBase, rowTargets, baseTarget 이 PR 을 찾을 브랜치를, prToLink 가 그 브랜치의 PR 가운데 이을 것을 정한다
 //   반영      prToReflect 가 연결된 PR 가운데 이번에 볼 하나를, followUpPrs 가 꼬리표를 다 끝낸 항목의 후속 PR 을 정한다
 //   사건      tagReached 가 줄 끝 꼬리표의 사건이 일어났는지, openPrOps 가 열린 PR 이 끝낼 [pr] 단계를 정한다
-//   차례      syncTurn 은 위 규칙을 모아 동기화가 반영할지(reflect), 상태를 정하지 않고 넘어갈지(hold) 를 낸다. 조사만 쓴다
+//   차례      syncTurn 은 위 규칙을 모아 동기화가 어느 머지를 반영하는지(merge), 상태를 정하지 않고 넘어갈지(hold)를 낸다. 조사만 쓴다
 import { join } from "node:path"
 import type { BoardOp } from "../../../../modules/work-board/ops.ts"
+import { hasPrRows } from "../../../../modules/work-board/pr-rows.ts"
 import { boardWorkerRows, type WorkerRow } from "../core/board-workers.ts"
-import { absorbedIds, mergeTagsComplete, reflectedPrs, type BoardStep } from "../core/board.ts"
+import { absorbedIds, detailLines, mergeTagsComplete, NOTE, reflectedPrs, type BoardItem, type BoardStep } from "../core/board.ts"
 import { isFeatureItem } from "../core/feature-stages.ts"
-import { prNumbers, taggedItemSteps } from "../lib/board/board.ts"
-import { advanceOps } from "../lib/board/board-ops.ts"
+import { mergeStageHold } from "../core/merge-stage.ts"
+import { itemSteps, prNumbers, taggedItemSteps } from "../lib/board/board.ts"
+import { advanceOps, mergedOps } from "../lib/board/board-ops.ts"
 import { eventReferences } from "../lib/board/board-unmatched.ts"
-import { hasFeaturePr } from "../lib/board/feature-advance.ts"
+import { hasFeaturePr, rowUnpicked } from "../lib/board/feature-advance.ts"
 import { eventKinds, hasPrGroup, prStages, stagesOf, type BoardSettings } from "../lib/board/milestones.ts"
 import { isStageRow, otherJobPr } from "../lib/cloud/board.ts"
 import type { CloudRecord } from "../lib/cloud/records.ts"
 import { pathOf } from "../lib/paths.ts"
+import { taskNumberOf, type LastPrRules } from "../lib/pr/last-pr.ts"
 import { pidFileAlive } from "../lib/process.ts"
 import { currentBranch, linkedPrs, type ActivityRepo } from "./board-activity.ts"
 
@@ -149,27 +152,80 @@ export function finishRunning(repo: string, pr: string): boolean {
   return pidFileAlive(join(pathOf("queue", repo), `finish-${pr}.pid`))
 }
 
-export type SyncTurn = { kind: "reflect"; prs: string[] } | { kind: "hold" } | null
+// 업무 번호로 마지막 PR 인지 판정할 수 있는지. 제목을 봐야 알면 maybe 다. 판정 규칙은 lib/pr/last-pr.ts 의 judgeLastPr 가 갖는다. rules 가 null 이면 규칙을 읽지 못한 것이다
+function judgeable(rules: LastPrRules | null, pr: string, branch: string, taskRef: unknown): "yes" | "maybe" | "no" {
+  if (!rules?.taskPattern || (rules.specsDir && !rules.specTaskPattern)) return "no"
+  return taskNumberOf({ number: pr, title: "", branch, taskRef: typeof taskRef === "string" ? taskRef : null }, rules.taskPattern) ? "yes" : "maybe"
+}
 
-// 연결된 PR 을 보고 동기화가 이번에 할 일. reflect 는 그 PR 의 머지를 반영한다. hold 는 반영하지 않고 상태와 대기 표시도 정하지 않는다. null 이면 상태를 정한다.
-// 이미 반영한 번호도 다시 반영할 수 있다. 마일스톤과 기능이 아닌 항목은 pr 칸에 남은 머지 PR 을 merged-pr 과 견주지 않는다.
-// held 는 다른 곳이 그 머지를 맡았는지다(다른 저장소에 보낸 요청의 항목, 도는 마무리)
-export function syncTurn(
-  item: Record<string, unknown>,
-  { skipPrs, ignored, stateFor, held }: { skipPrs: ReadonlySet<string>; ignored: ReadonlySet<string>; stateFor: StateFor; held: (pr: string) => boolean },
-): SyncTurn {
+// 연결된 머지 하나를 동기화가 반영하는지. maybe 는 PR 의 제목이나 파일, 설계를 읽어야 아는 것이다
+export type MergeTurn = {
+  pr: string
+  reflects: "yes" | "maybe" | "no"
+  // 반영하지 않거나 모르는 까닭. unlinked 어느 PR 줄에도 걸리지 않았다, unpicked 걸 PR 줄의 근거가 없다, feature 기능 단계를 읽어야 한다,
+  // unjudged 마지막 PR 인지 모른다, tagged 꼬리표가 있는 기능 항목인데 어느 worker 줄에도 걸리지 않았다
+  why: "unlinked" | "unpicked" | "feature" | "unjudged" | "tagged" | null
+  // 이 머지가 끝낼 마일스톤 단계의 번호. unjudged 만 채운다
+  steps: number[]
+}
+// merge 는 연결된 머지를 볼 차례다. settles 면 그 머지를 두고 상태를 정한다
+export type SyncTurn = { kind: "merge"; merges: MergeTurn[]; settles: boolean } | { kind: "hold" } | null
+type TurnInput = {
+  skipPrs: ReadonlySet<string>
+  ignored: ReadonlySet<string>
+  stateFor: StateFor
+  branchFor: (pr: string) => string
+  // 다른 곳이 그 머지를 맡았는지(다른 저장소에 보낸 요청의 항목, 도는 마무리)
+  held: (pr: string) => boolean
+  rules: LastPrRules | null
+  doneAfter: BoardSettings["doneAfter"] | null
+}
+
+// 연결된 PR 을 보고 동기화가 이번에 할 일. hold 는 반영하지 않고 상태와 대기 표시도 정하지 않는다. null 이면 상태를 정한다.
+// 이미 반영한 번호도 다시 반영할 수 있다. 마일스톤과 기능이 아닌 항목은 pr 칸에 남은 머지 PR 을 merged-pr 과 견주지 않는다
+export function syncTurn(item: BoardItem, { skipPrs, ignored, stateFor, branchFor, held, rules, doneAfter }: TurnInput): SyncTurn {
   const feature = isFeatureItem(item)
-  if (!feature && taggedItemSteps(item).length > 0) {
+  const tagged = taggedItemSteps(item).length > 0
+  const sure = (pr: string): MergeTurn => ({ pr, reflects: "yes", why: null, steps: [] })
+  if (!feature && tagged) {
     const prs = (followUpPrs(item, new Set(), ignored)?.pending ?? []).filter((pr) => stateFor(pr) === "MERGED" && !held(pr))
-    return prs.length > 0 ? { kind: "reflect", prs } : null
+    return prs.length > 0 ? { kind: "merge", merges: prs.map(sure), settles: false } : null
   }
-  const { numbers, states, pending, num, state } = prToReflect(item, linkedPrs(item, skipPrs), stateFor)
+  const steps = itemSteps(item)
+  const own = linkedPrs(item, skipPrs)
+  const reflected = reflectedPrs(item)
+  const unlinked = (pr: string): boolean => hasPrRows(item) && !hasFeaturePr(item, pr)
+  // 바뀐 파일을 읽지 않으므로 걸린 단계와 어긋난 PR 도 여기 든다. 그래서 반영하지 않는다고 단정하지 않는다
+  const unpicked = (pr: string): boolean => hasPrRows(item) && rowUnpicked(item, steps, pr) && mergeStageHold(item, steps, pr, () => null) === null
+  const { numbers, states, pending, num, state } = prToReflect(item, own, stateFor, (prs) => prs.filter((pr) => !unlinked(pr) && !unpicked(pr)))
   if (numbers.length > 1 && [...states.values()].includes(null)) return { kind: "hold" }
   if (state !== "MERGED") return null
   if (held(num)) return { kind: "hold" }
-  if (reflectedPrs(item).has(num)) {
+  if (reflected.has(num)) {
     if (feature) return { kind: "hold" }
     if (stagesOf(item)) return null
   }
-  return { kind: "reflect", prs: pending.length > 0 ? pending : [num] }
+  const turnOf = (pr: string): MergeTurn => {
+    if (unlinked(pr)) return { pr, reflects: "no", why: "unlinked", steps: [] }
+    if (unpicked(pr)) return { pr, reflects: "maybe", why: "unpicked", steps: [] }
+    if (hasFeaturePr(item, pr)) return { pr, reflects: "maybe", why: "feature", steps: [] }
+    const stages = prStages(item, pr)
+    if (!stagesOf(item) || !stages) return tagged ? { pr, reflects: "no", why: "tagged", steps: [] } : sure(pr)
+    // 다른 PR 이 남았거나 합친 항목이면 마지막 PR 인지 보지 않고 반영한다
+    if (absorbedIds(item).length > 0 || own.some((one) => one !== pr && !reflected.has(one) && stateFor(one) !== "CLOSED")) return sure(pr)
+    const known = judgeable(rules, pr, branchFor(pr), item["task-ref"])
+    if (known === "yes") return sure(pr)
+    // 판정하지 못한 머지는 모든 단계가 끝날 때만 반영한다(lib/pr/last-pr.ts 의 closeUnjudged). 배포와 worker 는 읽지 않으므로 끝날 수 있으면 maybe 다
+    const opts = { doneAfter, note: null, kinds: eventKinds(item) }
+    const closing = (reached: "merge" | "deploy", last: boolean) => {
+      const got = mergedOps(item, steps, stages, pr, reached, { ...opts, last })
+      return { done: got.done, steps: got.ops.flatMap((op) => (op.kind === "step" ? [Number(op.number)] : [])) }
+    }
+    const most = closing("deploy", true)
+    const noted = detailLines(item.details as Parameters<typeof detailLines>[0]).some((line) => line.replace(/^✓\s*/, "").startsWith(NOTE))
+    const closes = rules !== null && !noted && most.done && steps.every((step) => step.done || most.steps.includes(step.number))
+    return { pr, reflects: known === "maybe" || closes ? "maybe" : "no", why: "unjudged", steps: closing("merge", false).steps }
+  }
+  const merges = (pending.length > 0 ? pending : [num]).map(turnOf)
+  return { kind: "merge", merges, settles: merges.every(({ why }) => why === "tagged") }
 }

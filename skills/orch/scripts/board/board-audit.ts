@@ -9,11 +9,12 @@
 //   기다림의 원인     extensions/work-board/hooks/wait-reasons.js 의 waitCauses, groupCauses
 //
 // --apply 가 고치는 것(FixKind). 나머지는 후보(CandidateKind)로만 낸다.
-//   interim  글의 번호가 모두 PR 이고 모두 끝난 「중간 과정:」 줄을 끝낸다
+//   interim  `PR #N` 으로 시작하고 다른 번호나 주소가 없는 「중간 과정:」 줄을 그 PR 이 끝났을 때 끝낸다(interimPrs)
 //   wait     머지된 다른 항목의 PR 을 기다리던 [wait: PR #N 머지] 표시를 뗀다. 단계는 끝내지 않는다
 //   status   항목 상태를 doing 이나 wait 로 맞춘다
 // 동기화가 먼저 할 것이 있는 항목(브랜치의 PR 잇기, 연결된 PR 의 머지, 일어난 사건, 지난 시각)은 대기 표시와 상태를 고치지 않고 후보로 낸다.
 // 그 일은 되돌리기 기록과 알림이 따로 있는 동기화의 것이고, 그 전의 상태는 곧 바뀐다. 무엇이 남았는지는 동기화와 같은 규칙(board-links.ts)으로 본다.
+// 동기화가 반영하지 않을 머지는 푸는 명령과 함께 따로 낸다. 반영할지를 제목이나 파일을 읽어야 알면 더 조회하지 않고, 동기화한 뒤에도 남을 때의 명령을 함께 낸다.
 // 동기화가 상태를 정하지 않는 항목(반영이 끝난 기능 PR 이 pr 칸에 남은 항목 따위)은 조사도 정하지 않는다.
 // 번호의 상태나 설정을 읽지 못하면 그것이 필요한 판정을 하지 않고 읽지 못했다고 낸다.
 //
@@ -31,6 +32,7 @@ import { groupCauses, waitCauses } from "../../../../extensions/work-board/hooks
 import { allLines, applyOp, find, localIso, progressOf, stepsOf, type Board, type BoardOp, type Item } from "../../../../modules/work-board/ops.ts"
 import { INTERIM, type BoardItem, type BoardStep } from "../core/board.ts"
 import { boardWorkerRows } from "../core/board-workers.ts"
+import { rawSection } from "../core/config-zone.ts"
 import { withoutEvidence } from "../core/evidence.ts"
 import { isFeatureItem } from "../core/feature-stages.ts"
 import { isObject } from "../core/json.ts"
@@ -49,9 +51,10 @@ import { deliveryRequestItems } from "../lib/coordinator/requests.ts"
 import { boardRepo, guardWrite, MAIN_GUARD_OPTIONS } from "../lib/coordinator/main-guard.ts"
 import { boardHelp } from "../lib/help/board.ts"
 import { withNext } from "../lib/help/next.ts"
+import { rulesFrom, type LastPrRules } from "../lib/pr/last-pr.ts"
 import { PrLookup, type NumberRef, type Pr } from "../lib/pr/pr-lookup.ts"
 import { activityRepo, itemActivity, linkedPrs, statusItems, undonePrs, waitedPrs, type PrSnapshot } from "./board-activity.ts"
-import { baseTarget, finishRunning, openPrOps, prToLink, rowTargets, syncTurn, tagReached } from "./board-links.ts"
+import { baseTarget, finishRunning, openPrOps, prToLink, rowTargets, syncTurn, tagReached, type MergeTurn } from "./board-links.ts"
 
 const USAGE = "사용법: orch board audit [--apply] [--json] [--repo <폴더>] [--board <파일>] [--not-main <이유>]"
 const OPTIONS = {
@@ -72,10 +75,11 @@ const err = (line: string) => process.stderr.write(`${line}\n`)
 // step 은 단계 번호, line 은 board.ts mark 가 받는 줄 번호다. 둘 다 없으면 항목 전체의 것이다
 type Row = { id: string; title: string; step: number | null; line: number | null; text: string }
 export type FixKind = "interim" | "wait" | "status"
-// sync 동기화가 먼저 할 것이 남았다, ended 끝난 PR 이나 이슈를 가리키는 줄이 열려 있다, wait 저절로 풀리지 않는 대기, old 오래 바뀌지 않은 항목
-export type CandidateKind = "sync" | "ended" | "wait" | "old"
+// sync 동기화가 먼저 할 것이 남았다, stuck 동기화가 반영하지 않는 머지다, ended 끝난 PR 이나 이슈를 가리키는 줄이 열려 있다, wait 저절로 풀리지 않는 대기, old 오래 바뀌지 않은 항목
+export type CandidateKind = "sync" | "stuck" | "ended" | "wait" | "old"
 export type Fix = Omit<Row, "title"> & { kind: FixKind }
-export type Candidate = Omit<Row, "title"> & { kind: CandidateKind; reason: string }
+// next 는 그 후보에만 맞는 다음 명령이다. 종류마다 같은 안내는 CANDIDATE_NEXT 가 갖는다
+export type Candidate = Omit<Row, "title"> & { kind: CandidateKind; reason: string; next: string | null }
 export type Blocking = {
   kind: "pr" | "time" | "event" | "text"
   text: string
@@ -110,11 +114,12 @@ function refsIn(text: string): number[] {
   return [...new Set(found.filter((one) => !one[1] || /^(?:pr|issue)$/i.test(one[1])).map((one) => Number(one[2])))]
 }
 
-// refsIn 이 읽지 않은 번호나 주소가 글에 있는지. 있으면 그 일이 끝났는지 알 수 없다
-function hasOtherRefs(text: string): boolean {
-  const known = new Set(refsIn(text).map(String))
-  const named = [...text.matchAll(/([A-Za-z0-9][\w./-]*)?#(\d+)/g)]
-  return /:\/\/|\/(?:pull|pulls|issues|merge_requests)\/\d/i.test(text) || named.some(([, name, number]) => (name && !/^(?:pr|issue)$/i.test(name)) || !known.has(number))
+// 끝낼 수 있는 「중간 과정:」 줄의 PR 번호. 줄이 `PR #N` 이나 `PR #N, #M` 으로 시작하고 그 뒤에 숫자, `#`, 주소가 하나도 없을 때만 낸다.
+// 다른 일을 함께 적은 줄은 번호를 적는 꼴이 많아 가려낼 수 없다. 그래서 뺄 꼴이 아니라 끝낼 꼴을 정한다. 줄은 지시서의 제목이다(lib/board/board.ts, lib/pr/conflicts.ts)
+function interimPrs(text: string): number[] | null {
+  const found = /^PR (#[1-9]\d*(?:, ?#[1-9]\d*)*)(?![A-Za-z])([^\p{N}#＃]*)$/u.exec(text.slice(INTERIM.length))
+  if (!found || /:\/\/|[\w-]\.[A-Za-z]{2,}\//.test(found[2])) return null
+  return found[1].split(",").map((one) => Number(one.trim().slice(1)))
 }
 
 const ended = (ref: NumberRef | undefined): boolean => ref !== undefined && ref.state !== "OPEN"
@@ -166,6 +171,12 @@ function audit(repo: string, file: string, reader: Reader, now: Date): { report:
   let doneAfter: BoardSettings["doneAfter"] | null = null
   try {
     doneAfter = boardSettings(repo).doneAfter
+  } catch (e) {
+    if (unread.length === 0) unread.push(`설정: ${(e as Error).message.replace(/\s+/g, " ")}`)
+  }
+  let rules: LastPrRules | null = null
+  try {
+    rules = rulesFrom(rawSection(loadConfig(repo), "finish"), repo)
   } catch (e) {
     if (unread.length === 0) unread.push(`설정: ${(e as Error).message.replace(/\s+/g, " ")}`)
   }
@@ -234,8 +245,8 @@ function audit(repo: string, file: string, reader: Reader, now: Date): { report:
     const title = String(item.title ?? id)
     const lineOf = (text: string): number | null => allLines(item as Item).findIndex((line) => line.text === text) + 1 || null
     const rowOf = (step: BoardStep): Row => ({ id, title, step: step.number, line: lineOf(step.text), text: step.text })
-    const suggest = (kind: CandidateKind, reason: string, step: BoardStep | null = null, line: number | null = null, text = step?.text ?? title) =>
-      report.candidates.push({ id, kind, reason, step: step?.number ?? null, line: line ?? (step ? lineOf(step.text) : null), text })
+    const suggest = (kind: CandidateKind, reason: string, step: BoardStep | null = null, line: number | null = null, text = step?.text ?? title, next: string | null = null) =>
+      report.candidates.push({ id, kind, reason, step: step?.number ?? null, line: line ?? (step ? lineOf(step.text) : null), text, next })
 
     // 동기화가 먼저 할 것
     const waiting: string[] = []
@@ -256,9 +267,18 @@ function audit(repo: string, file: string, reader: Reader, now: Date): { report:
       const ref = refs.get(Number(pr))
       return ref?.kind === "pr" ? ref.state : null
     }
-    const turn = own ? syncTurn(item, { skipPrs, ignored, stateFor, held: (pr) => requests.has(id) || finishRunning(repo, pr) }) : null
-    const merged = new Set(turn?.kind === "reflect" ? turn.prs.map(Number) : [])
-    waiting.push(...[...merged].map((pr) => `연결된 PR #${pr} 의 머지를 동기화가 반영할 차례다`))
+    const turn = own
+      ? syncTurn(item, { skipPrs, ignored, stateFor, branchFor: (pr) => refs.get(Number(pr))?.head ?? "", held: (pr) => requests.has(id) || finishRunning(repo, pr), rules, doneAfter })
+      : null
+    const merges = turn?.kind === "merge" ? turn.merges : []
+    // 확실히 반영할 머지만 그 PR 을 가리키는 단계를 후보에서 뺀다
+    const merged = new Set(merges.flatMap(({ pr, reflects }) => (reflects === "yes" ? [Number(pr)] : [])))
+    waiting.push(...merges.flatMap(({ pr, reflects }) => (reflects === "no" ? [] : [`연결된 PR #${pr} 의 머지를 동기화가 반영할 차례다`])))
+    for (const merge of merges)
+      if (merge.reflects === "no") suggest("stuck", `연결된 PR #${merge.pr} 가 머지됐지만 ${STUCK_WHY[merge.why!]} 동기화가 반영하지 않는다`, null, null, title, mergeNext(item, merge))
+    // 머지가 끝낼 단계인데 동기화가 끝내지 않거나 끝낼지 모르는 것
+    const passed = new Set(merges.flatMap(({ steps }) => steps))
+    for (const { pr, steps } of merges) for (const step of open.filter(({ number }) => steps.includes(number))) suggest("ended", `PR #${pr} 머지됨. 그 머지가 끝낼 단계다`, step)
     if (own && turn === null && stagesOf(item) && taggedItemSteps(item).length === 0) {
       const closes = (pr: string) => openPrOps(id, item, itemSteps(item), pr, doneAfter).map((op) => (op.kind === "step" ? op.number : ""))
       for (const pr of linked.filter((one) => stateFor(one) === "OPEN")) waiting.push(...closes(pr).map((number) => `열린 PR #${pr} 가 끝낼 ${number}번 단계가 남았다`))
@@ -274,7 +294,8 @@ function audit(repo: string, file: string, reader: Reader, now: Date): { report:
       const at = mark?.mark === "wait" ? waitTimeMs(mark.condition) : null
       if (at !== null && at <= now.getTime()) waiting.push(`${step.number}번 단계가 기다리던 시각이 지났다`)
     }
-    if (waiting.length) suggest("sync", waiting.join(", "))
+    const unsure = merges.flatMap((merge) => (merge.reflects === "maybe" ? [mergeNext(item, merge)] : []))
+    if (waiting.length) suggest("sync", waiting.join(", "), null, null, title, unsure.length ? `동기화한 뒤에도 남으면 ${unsure.join(" ")}` : null)
 
     const ops: BoardOp[] = []
     const fixes: Fix[] = []
@@ -295,14 +316,14 @@ function audit(repo: string, file: string, reader: Reader, now: Date): { report:
       const checked = found.length ? found : linked.map((pr) => [Number(pr), refs.get(Number(pr))] as const)
       if (checked.length === 0 || !checked.every(([, ref]) => ended(ref))) continue
       const reason = checked.map(([n, ref]) => endedText(n, ref!)).join(", ")
-      const mixed = hasOtherRefs(line.text)
-      const sure = !mixed && found.length > 0 && found.every(([, ref]) => ref!.kind === "pr")
+      const only = interimPrs(line.text)
+      const sure = only !== null && only.every((n) => refs.get(n)?.kind === "pr" && ended(refs.get(n)))
       if (sure && tryOps([{ kind: "mark", id, number: mark }], { kind: "interim", step: null, line: mark, text: `${line.text} (${reason})` })) continue
-      suggest("ended", mixed ? `${reason}. 다른 번호나 주소가 함께 있어 확실하지 않다` : reason, null, mark, line.text)
+      suggest("ended", found.length > 0 && only === null ? `${reason}. 이 PR 의 일만 적은 줄인지 확실하지 않다` : reason, null, mark, line.text)
     }
 
     const settling = own && settles(item) && (item.status === "doing" || item.status === "wait")
-    const settled = settling && waiting.length === 0 && turn === null
+    const settled = settling && waiting.length === 0 && (turn === null || (turn.kind === "merge" && turn.settles))
     const unmarked = new Map<number, string>()
     const waited = settling && activity.autoAdvance !== null ? waitedPrs(activity, item, ignored) : []
     const freed = waited.filter(({ pr }) => refs.get(Number(pr))?.state === "MERGED")
@@ -365,11 +386,12 @@ function audit(repo: string, file: string, reader: Reader, now: Date): { report:
       report.user.push(...(lines.length ? lines : [{ id, title, step: null, line: null, text: title }]))
     } else {
       // 앞 단계가 끝나야 할 수 있는 것은 아직 사용자가 할 것이 아니다
-      const later = open.findIndex((step) => {
+      const ahead = open.filter(({ number }) => !passed.has(number))
+      const later = ahead.findIndex((step) => {
         const mark = parseStepMark(step.text)
         return mark?.mark !== "ask" && !(mark?.mark === "wait" && isUserWait(mark.condition))
       })
-      report.user.push(...open.slice(0, later < 0 ? open.length : later).map(rowOf))
+      report.user.push(...ahead.slice(0, later < 0 ? ahead.length : later).map(rowOf))
     }
     if (item.status === "doing") {
       const progress = progressOf(item as Item)
@@ -394,6 +416,31 @@ function audit(repo: string, file: string, reader: Reader, now: Date): { report:
     })
   }
   return { report, plans }
+}
+
+const STUCK_WHY: Record<NonNullable<MergeTurn["why"]>, string> = {
+  unlinked: "어느 PR 줄에도 걸리지 않아",
+  unpicked: "걸 PR 줄을 고를 근거가 없어",
+  feature: "끝낼 기능 단계를 정하지 못해",
+  unjudged: "마지막 PR 인지 판정할 수 없어",
+  tagged: "어느 worker 줄에도 걸리지 않아",
+}
+
+// 동기화가 반영하지 않는 머지를 사람이 푸는 명령
+function mergeNext(item: BoardItem, { pr, why, steps }: MergeTurn): string {
+  const id = String(item.id)
+  const merged = [...new Set([...prNumbers(item["merged-pr"]), pr])].join(", ")
+  const record = `플러그인의 extensions/work-board/bin/board.ts set ${id}`
+  if (why === "unjudged") {
+    const close = steps.map((number) => `orch board step ${id} ${number} done`).join(", ")
+    return `${close ? `${close} 으로 머지 단계를 끝내고, ` : ""}${record} --merged-pr "${merged}" 로 머지를 적는다.`
+  }
+  if (why === "tagged") {
+    const rest = [...prNumbers(item.pr)].filter((one) => one !== pr).join(", ")
+    return `이 PR 로 끝난 단계는 orch board step ${id} <번호> done 으로 끝내고, ${record} --pr "${rest}" --merged-pr "${merged}" 로 머지를 적는다.`
+  }
+  if (why === "feature") return `orch board sync 가 낸 BOARD-SYNC-SKIP ${id} 줄대로 단계나 PR 줄을 고친다.`
+  return `맞는 줄에 orch board pr-row ${id} <번호> --move ${pr} --merged 로 건다. 이 항목과 관계없는 PR 이면 orch board ignore ${id} ${pr} 로 뺀다.`
 }
 
 function overwritten(item: Item): AuditReport["overwrites"] {
@@ -427,8 +474,10 @@ const placed = ({ line, step, text }: Pick<Row, "line" | "step" | "text">): stri
 const STATE_TEXT: Record<string, string> = { OPEN: "열림", MERGED: "머지됨", CLOSED: "닫힘" }
 const FIX_TEXT: Record<FixKind, string> = { interim: "중간 과정 끝냄", wait: "대기 풀림", status: "상태" }
 const AUTO_TEXT: Record<string, string> = { merge: "머지 반영", link: "PR 연결", check: "확인 통과" }
-const CANDIDATE_NEXT: Record<CandidateKind, [name: string, next: string]> = {
+const CANDIDATE_NEXT: Record<CandidateKind, [name: string, next: string | null]> = {
   sync: ["동기화 전", "orch board sync 로 반영한 뒤 orch board audit 를 다시 부른다"],
+  // 푸는 명령은 후보마다 다르다(mergeNext)
+  stuck: ["반영되지 않는 머지", null],
   ended: ["끝난 번호", "일이 끝났으면 orch board step <항목> <번호> done, 할 일이 남았으면 text 로 글을 고친다. 번호 없는 줄은 board.ts mark <항목> <줄>"],
   wait: ["풀리지 않는 대기", '풀렸으면 orch board step <항목> <번호> done, 아니면 wait "<조건>" 으로 PR 머지, 시각, 사건을 적는다'],
   old: ["오래된 항목", "실제로 하고 있는지 확인해 상태와 단계를 고친다"],
@@ -471,7 +520,10 @@ export function auditText(report: AuditReport): string[] {
   if (!applied && fixes.length) lines.push(withNext("고칠 것은 확실한 것만이다", "orch board audit --apply"))
   if (applied && fixes.length) lines.push("되돌리기: orch board undo <항목>")
   for (const kind of Object.keys(CANDIDATE_NEXT) as CandidateKind[]) {
-    if (candidates.some((one) => one.kind === kind)) lines.push(withNext(`후보(${CANDIDATE_NEXT[kind][0]})`, CANDIDATE_NEXT[kind][1]))
+    const [name, next] = CANDIDATE_NEXT[kind]
+    const found = candidates.filter((one) => one.kind === kind)
+    if (found.length && next !== null) lines.push(withNext(`후보(${name})`, next))
+    for (const one of found) if (one.next !== null) lines.push(withNext(`후보 ${one.id}(${name})`, one.next))
   }
   if (failed.length) lines.push(withNext("고치지 못한 항목이 있다", "orch board audit --apply 를 다시 부른다"))
   return lines

@@ -4,6 +4,7 @@ import { mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs"
 import { join } from "node:path"
 import { beforeEach, describe, test } from "node:test"
 import type { MemoryGitHub } from "../../tests/fixtures/github-memory-model.ts"
+import { main as boardMain } from "../../../../extensions/work-board/bin/board.ts"
 import { git, gitRepo, run, states, step, tmp, worker, type Json } from "../../tests/helpers/board-sync-world.ts"
 import { boardWriteSeam } from "../lib/board/board-file.ts"
 import { notifyAuto } from "../lib/board/board-auto-notice.ts"
@@ -273,7 +274,7 @@ describe("--apply 가 고치지 않는 것", () => {
     const report = await audit("--apply")
     assert.deepEqual(fixes(report), [["both", "interim", null]])
     assert.deepEqual(candidates(report, "ended"), [
-      ["issue", null, "PR #5 머지됨, 이슈 #12 닫힘"],
+      ["issue", null, "PR #5 머지됨, 이슈 #12 닫힘. 이 PR 의 일만 적은 줄인지 확실하지 않다"],
       ["bare", null, "PR #6 머지 없이 닫힘"],
       ["last", null, "PR #5 머지됨"],
     ])
@@ -298,7 +299,37 @@ describe("--apply 가 고치지 않는 것", () => {
       candidates(report, "ended").map(([id]) => id),
       lines.map((_, i) => `i${i}`),
     )
-    assert.match(String(candidates(report, "ended")[0][2]), /^PR #5 머지됨\. 다른 번호나 주소가 함께 있어 확실하지 않다$/)
+    assert.equal(candidates(report, "ended")[0][2], "PR #5 머지됨. 이 PR 의 일만 적은 줄인지 확실하지 않다")
+  })
+
+  test("중간 과정 줄은 PR 번호로 시작하고 뒤에 숫자, #, 주소가 없을 때만 끝낸다. 나머지는 모두 후보다", async () => {
+    Object.assign(states, { 5: "MERGED", 6: "CLOSED", 7: "OPEN", 12: "MERGED" })
+    // 앞의 둘은 충돌 지시서의 제목(lib/pr/conflicts.ts)과 띄우기가 남기는 줄의 꼴이다
+    const done = ["PR #5 의 base 충돌 풀기", "PR #5 CI 고치기", "PR #5", "PR #5, #6 충돌 풀기", "PR #5: 리뷰 반영", "PR #5의 리뷰 반영"]
+    const kept = [
+      "PR #5 리뷰 반영, shop-api PR #12 CI 고치기",
+      "PR #5 리뷰 반영, shop-api #12 CI 고치기",
+      "PR #5 리뷰 반영, 정산서버#12 CI 고치기",
+      "PR #5, 7 CI 고치기",
+      ...["PR 7", "PR7", "GH-7", "shop-api!7", "pulls/7", "PR ７", "PR ＃7"].map((name) => `PR #5 머지됨, ${name} 충돌 풀기`),
+      "PR #5 반영, https://ci.example/runs 확인",
+      "PR #5 반영, github.com/octo-owner/shop/pulls 확인",
+      "PR #5a 반영",
+      "리뷰 반영 PR #5",
+      "#5 리뷰 반영",
+      "shop-api PR #5 리뷰 반영",
+    ]
+    save(...[...done, ...kept].map((line, i) => item(`i${i}`, "doing", ["1. 구현", `중간 과정: ${line}`])))
+    const report = await audit("--apply")
+    assert.deepEqual(
+      report.fixes.map(({ id }) => id),
+      done.map((_, i) => `i${i}`),
+    )
+    assert.deepEqual(
+      candidates(report, "ended").map(([id]) => id),
+      // `#5a` 는 번호로 읽지 않아 끝났는지 모른다
+      kept.flatMap((line, i) => (line.startsWith("PR #5a") ? [] : [`i${done.length + i}`])),
+    )
   })
 
   test("머지 없이 닫힌 PR 의 (#N pr) 단계는 사건이 일어난 것이 아니다. 상태를 맞추고 후보로 낸다", async () => {
@@ -431,6 +462,12 @@ describe("조사를 먼저 돌려도 동기화를 먼저 돌려도 마지막 보
       item("x", s, [stage, "2. [wait: 사용자]"], { feature: "shop", "pr-rows": [prRow("r1", null)], workers: [impl({ branch: "feat/open", "pr-row": "r1" })] }),
     "꼬리표가 있고 브랜치에 PR 이 열림": (s) => item("x", s, ["1. 앞 작업 (#6 pr)"], { branch: "feat/open" }),
     "꼬리표를 다 끝낸 뒤의 후속 PR": (s) => item("x", s, [step("1. 앞 작업 (#5 merge)", true), "2. [wait: PR #8 머지] 이어 한다"], { pr: 8, "merged-pr": 5 }),
+    "마지막 PR 인지 모르는 마일스톤의 머지": (s) => item("x", s, ["1. PR 머지", "2. [wait: 사용자]"], { pr: 5, stages: "merge=1" }),
+    "마지막 PR 인지 모르는 마일스톤의 머지와 풀린 대기": (s) => item("x", s, ["1. PR 머지", "2. [wait: PR #8 머지] 이어 한다"], { pr: 5, stages: "pr=1,merge=1" }),
+    "마지막 PR 인지 몰라도 모든 단계가 끝나는 머지": (s) => item("x", s, ["1. PR 머지"], { pr: 5, stages: "merge=1" }),
+    "마일스톤의 머지 여럿": (s) => item("x", s, ["1. PR 머지", "2. [wait: 사용자]"], { pr: "5, 8", stages: "merge=1" }),
+    "꼬리표가 있는 기능 항목의 걸리지 않은 머지": (s) => item("x", s, [stage, "2. 앞 작업 (#7 merge)", "3. [wait: PR #8 머지] 이어 한다"], { feature: "shop", pr: 5 }),
+    "PR 줄에 걸린 머지와 걸리지 않은 머지": (s) => item("x", s, [stage, "2. [wait: 사용자]"], { feature: "shop", pr: "5, 8", "pr-rows": [prRow("r1", 8)] }),
     "풀린 대기": (s) => item("x", s, ["1. [wait: PR #8 머지] 이어 한다"]),
   }
   const world = {
@@ -463,7 +500,7 @@ describe("조사를 먼저 돌려도 동기화를 먼저 돌려도 마지막 보
         // 동기화가 끝난 보드에는 조사가 고칠 상태도, 동기화를 기다리는 후보도 없다
         const after = synced.status === "done" ? null : await audit("--apply")
         assert.deepEqual([after?.fixes ?? [], left()], [[], synced])
-        if (name !== "PR 줄에 걸리지 않은 머지") assert.deepEqual(candidates(after ?? ({ candidates: [] } as unknown as AuditReport), "sync"), [])
+        assert.deepEqual(candidates(after ?? ({ candidates: [] } as unknown as AuditReport), "sync"), [])
         save(make(status))
         const first = await audit("--apply")
         // 조사가 맞춘 상태를 바로 다음 동기화가 뒤집지 않는다
@@ -476,6 +513,95 @@ describe("조사를 먼저 돌려도 동기화를 먼저 돌려도 마지막 보
       })
     }
   }
+})
+
+describe("동기화가 반영하지 않는 머지", () => {
+  const human = "2. [wait: 사용자] 문구 확인"
+  const milestone = (rest: Json = {}) => item("a", "doing", ["1. PR 머지", human], { pr: 5, stages: "merge=1", ...rest })
+  const rowLess = [{ id: "r1", number: 1, name: "구현", requirements: [], after: [], status: "", prs: [] }]
+  const syncTwice = async () => {
+    for (let i = 0; i < 2; i++) assert.equal((await call(where(), syncMain)).code, 0)
+  }
+  // 안내하는 board.ts set 을 그대로 부른다
+  const boardSet = (...args: string[]) => boardMain(["set", ...args, "--file", file], { stdout: () => {}, stderr: () => {}, env: {}, cwd: tmp })
+  beforeEach(() => {
+    Object.assign(states, { 5: "MERGED", 7: "OPEN", "info:5": { title: "로그인 화면", headRefName: "feat/login" } })
+  })
+
+  test("task_pattern 이 없는 마일스톤의 머지는 푸는 명령과 함께 내고, 머지 단계와 사용자가 할 것을 가리지 않는다", async () => {
+    save(milestone())
+    await syncTwice()
+    const report = await audit("--apply")
+    assert.deepEqual([report.fixes, candidates(report, "sync")], [[], []])
+    assert.deepEqual(candidates(report, "stuck"), [["a", null, "연결된 PR #5 가 머지됐지만 마지막 PR 인지 판정할 수 없어 동기화가 반영하지 않는다"]])
+    assert.deepEqual(candidates(report, "ended"), [["a", 1, "PR #5 머지됨. 그 머지가 끝낼 단계다"]])
+    assert.deepEqual(
+      report.user.map(({ step }) => step),
+      [2],
+    )
+    const shown = await text()
+    assert.match(shown, /다음: orch board step a 1 done 으로 머지 단계를 끝내고, .*extensions\/work-board\/bin\/board\.ts set a --merged-pr "5" /)
+    assert.doesNotMatch(shown, /orch board sync/)
+  })
+
+  test("안내한 명령을 실행하면 후보가 사라지고 상태가 맞춰진다. 동기화도 그대로 둔다", async () => {
+    save(milestone())
+    await syncTwice()
+    assert.equal((await call(["step", "a", "1", "done", ...where()], editMain)).code, 0)
+    assert.equal(boardSet("a", "--merged-pr", "5"), 0)
+    const report = await audit("--apply")
+    assert.deepEqual([fixes(report), report.candidates], [[["a", "status", null]], []])
+    await syncTwice()
+    assert.equal(byId("a").status, "wait")
+    assert.deepEqual((await audit("--apply")).fixes, [])
+  })
+
+  test("PR 제목을 봐야 아는 머지는 동기화 전 후보로 내되, 동기화한 뒤에도 남을 때 푸는 명령을 함께 낸다", async () => {
+    config({ finish: { task_pattern: "^\\[(P-[0-9]+)\\]" } })
+    save(milestone())
+    const { calls } = await call(["--json", ...where()])
+    assert.deepEqual(calls, ["repos.info", "pulls.refsByNumbers"])
+    await syncTwice()
+    const report = await audit("--apply")
+    assert.deepEqual(candidates(report, "sync"), [["a", null, "연결된 PR #5 의 머지를 동기화가 반영할 차례다"]])
+    assert.deepEqual(candidates(report, "ended"), [["a", 1, "PR #5 머지됨. 그 머지가 끝낼 단계다"]])
+    assert.match(await text(), /다음: 동기화한 뒤에도 남으면 orch board step a 1 done 으로 .* set a --merged-pr "5" /)
+  })
+
+  test("업무 번호를 브랜치나 항목에서 찾으면 동기화가 반영한다. 그 머지는 전처럼 동기화만 안내한다", async () => {
+    config({ finish: { task_pattern: "^\\[(P-[0-9]+)\\]" } })
+    save(milestone({ "task-ref": "P-7" }))
+    const report = await audit()
+    assert.deepEqual(candidates(report, "sync"), [["a", null, "연결된 PR #5 의 머지를 동기화가 반영할 차례다"]])
+    assert.deepEqual([candidates(report, "ended"), candidates(report, "stuck")], [[], []])
+    assert.doesNotMatch(await text(), /남으면/)
+    await syncTwice()
+    assert.deepEqual((await audit("--apply")).candidates, [])
+  })
+
+  test("꼬리표 단계가 있는 기능 항목에서 어느 worker 줄에도 걸리지 않은 머지는 옮기는 명령을 낸다", async () => {
+    save(item("a", "doing", ["1. 기능 implementation 1/1", "2. PR #5 결과를 적는다", "3. 앞 작업 (#7 merge)"], { feature: "shop", pr: "5, 7" }))
+    await syncTwice()
+    const report = await audit("--apply")
+    assert.deepEqual(candidates(report, "sync"), [])
+    assert.deepEqual(candidates(report, "stuck"), [["a", null, "연결된 PR #5 가 머지됐지만 어느 worker 줄에도 걸리지 않아 동기화가 반영하지 않는다"]])
+    assert.deepEqual(candidates(report, "ended"), [["a", 2, "가리키는 PR #5 머지됨"]])
+    assert.match(await text(), /다음: 이 PR 로 끝난 단계는 orch board step a <번호> done 으로 끝내고, .*board\.ts set a --pr "7" --merged-pr "5" /)
+    assert.equal(boardSet("a", "--pr", "7", "--merged-pr", "5"), 0)
+    await syncTwice()
+    assert.deepEqual(candidates(await audit(), "stuck"), [])
+  })
+
+  test("어느 PR 줄에도 걸리지 않은 머지는 줄에 거는 명령을 낸다", async () => {
+    save(item("a", "doing", ["1. 기능 implementation 1/1", "2. [wait: 사용자]"], { feature: "shop", pr: 5, "pr-rows": rowLess }))
+    await syncTwice()
+    const report = await audit("--apply")
+    assert.deepEqual([report.fixes, candidates(report, "sync")], [[], []])
+    assert.deepEqual(candidates(report, "stuck"), [["a", null, "연결된 PR #5 가 머지됐지만 어느 PR 줄에도 걸리지 않아 동기화가 반영하지 않는다"]])
+    assert.match(await text(), /다음: 맞는 줄에 orch board pr-row a <번호> --move 5 --merged 로 건다\. 이 항목과 관계없는 PR 이면 orch board ignore a 5/)
+    assert.equal((await call(["pr-row", "a", "1", "--move", "5", "--merged", ...where()], editMain)).code, 0)
+    assert.deepEqual(candidates(await audit(), "stuck"), [])
+  })
 })
 
 describe("앞선 자동 반영 기록", () => {
