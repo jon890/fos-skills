@@ -329,12 +329,19 @@ type StartEvidence = { task: string | null; dispatch: string | null; startedAt: 
 
 function applyStart(row: WorkAssignment, evidence: StartEvidence): string {
   delete row.pending
+  return recordStart(row, evidence)
+}
+
+// 실행의 시작이나 실패를 적는다. 표시는 건드리지 않는다
+function recordStart(row: WorkAssignment, evidence: StartEvidence): string {
   row.last_settled_at = new Date().toISOString()
   if (evidence.task && !row.tasks.includes(evidence.task)) row.tasks.push(evidence.task)
   if (evidence.dispatch && !row.dispatches.includes(evidence.dispatch)) row.dispatches.push(evidence.dispatch)
-  if (evidence.dispatch && !evidence.startedAt) {
-    row.failed_dispatches ??= []
-    if (!row.failed_dispatches.includes(evidence.dispatch)) row.failed_dispatches.push(evidence.dispatch)
+  if (evidence.dispatch) {
+    const failed = (row.failed_dispatches ?? []).filter((id) => id !== evidence.dispatch)
+    if (!evidence.startedAt) failed.push(evidence.dispatch)
+    if (failed.length) row.failed_dispatches = failed
+    else delete row.failed_dispatches
   }
   if (evidence.dispatch && evidence.startedAt && !row.first_started_at && row.input_size.reason !== "first_dispatch_unverified") {
     row.first_started_at = evidence.startedAt
@@ -455,6 +462,14 @@ export async function recoverAssignment(
   repo: string,
   match: { spec: string | null; branch: string | null; worktree: string; task: string | null; dispatch: string; at: string },
 ): Promise<string | undefined> {
+  // 시작 실패로 적은 실행이 돌고 있으면 시작한 것으로 고친다. 그 사이 다시 띄우는 중이면 새 표시는 그 띄우기의 것이라 남긴다
+  const failed = (row: WorkAssignment) => !!row.failed_dispatches?.includes(match.dispatch)
+  if (workAssignments(repo).some(failed)) {
+    return update(repo, (rows) => {
+      const row = rows.find(failed)
+      return row ? recordStart(row, { task: match.task, dispatch: match.dispatch, startedAt: match.at }) : assignedWorkId(repo, match.dispatch)
+    })
+  }
   if (!match.spec || !match.branch || !match.task) return undefined
   const spec = relative(realPath(repo), realPath(match.spec))
   const candidates = workAssignments(repo).filter(

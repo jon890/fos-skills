@@ -555,6 +555,36 @@ for (const [name, edit, remoteOrca] of [
   })
 }
 
+test("시작 실패로 적은 실행이 돌고 있는 것을 찾으면 시작한 것으로 고쳐 적어 같은 지시서를 다시 띄우지 않는다", async (t) => {
+  await inAssignments(t, async (repo) => {
+    const request = asked(repo)
+    const { work_id } = await claimed(repo, request)
+    await settleAssignment(repo, { work_id, token: workAssignments(repo)[0].pending!.token }, { task: "task_1", dispatch: "ctx_1", startedAt: null })
+    assert.deepEqual(workAssignments(repo)[0].failed_dispatches, ["ctx_1"])
+    const found = { spec: request.spec, branch: request.branch, worktree: request.worktree, task: "task_1", dispatch: "ctx_1", at: START }
+    assert.equal(await recoverAssignment(repo, found), work_id)
+    const [row] = workAssignments(repo)
+    assert.deepEqual([row.failed_dispatches, row.first_dispatch, row.first_started_at], [undefined, "ctx_1", START])
+    assert.equal(await claimAssignment(repo, request), "pending")
+  })
+})
+
+test("실패로 적은 실행을 찾았을 때 이미 다시 띄우는 중이면 새 표시를 남기고 다른 실패 기록도 지우지 않는다", async (t) => {
+  await inAssignments(t, async (repo) => {
+    const request = asked(repo)
+    for (const dispatch of ["ctx_1", "ctx_2"]) await settleAssignment(repo, await claimed(repo, request), { task: "task_1", dispatch, startedAt: null })
+    const next = await claimed(repo, request)
+    // 지시서나 브랜치를 읽지 못한 실행도 dispatch 로 작업을 찾는다
+    const found = { spec: null, branch: null, worktree: request.worktree, task: null, dispatch: "ctx_1", at: new Date().toISOString() }
+    assert.equal(await recoverAssignment(repo, found), next.work_id)
+    const [row] = workAssignments(repo)
+    assert.deepEqual([row.pending?.token, row.failed_dispatches, row.first_dispatch], [next.token, ["ctx_2"], "ctx_1"])
+    // 다시 띄운 실행이 시작하지 못해도 돌고 있는 실행이 계속 막는다
+    await settleAssignment(repo, next, { task: null, dispatch: null, startedAt: null })
+    assert.equal(await claimAssignment(repo, request), "pending")
+  })
+})
+
 test("기다리던 실행이 worker 목록에서 사라져도 이력에 시작이 남아 있으면 표시를 정리하고 이력을 두 번 적지 않는다", async (t) => {
   await inAssignments(t, async (repo) => {
     const request = asked(repo)

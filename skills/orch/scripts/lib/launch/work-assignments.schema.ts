@@ -73,7 +73,7 @@ export type WorkAssignment = {
   // 이 작업을 맡은 Orca Task 와 dispatch 의 id
   tasks: string[]
   dispatches: string[]
-  // 시작하지 못하고 끝난 dispatch. dispatches 에도 있다.
+  // 시작하지 못하고 끝난 dispatch. dispatches 에도 있다. 나중에 돌고 있는 것을 찾으면 뺀다
   failed_dispatches?: string[]
   // 시작이나 실패의 결과를 마지막으로 적은 시각. 오래된 pending 을 결과 없이 풀 때는 적지 않는다
   last_settled_at?: string
