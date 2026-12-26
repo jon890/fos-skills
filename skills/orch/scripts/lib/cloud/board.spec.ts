@@ -121,6 +121,21 @@ test("본문의 이슈는 보드에 연결된 것, 이슈 기록, 띄울 때 저
   assert.equal(pick(null, "key-a"), ISSUE)
 })
 
+test("연결까지 끝난 이슈인데 보드의 이슈 칸이 비었으면 본문에 넣지 않고, 아직 잇지 못한 이슈는 넣는다", () => {
+  const pick = (key: string | null) => world.run(() => cloudIssue(world.repo, "feat-a", { key, issue: SAVED }))
+  board({ id: "feat-a", title: "a", status: "doing" })
+  assert.equal(pick(null), null)
+  assert.equal(pick("key-a"), SAVED)
+  for (const [state, expected] of [
+    ["prepared", ISSUE],
+    ["linked", null],
+    ["handed-off", null],
+  ] as const) {
+    issue("feat-a", { state })
+    assert.deepEqual([pick("feat-a"), pick(null)], [expected, expected], state)
+  }
+})
+
 test("준비한 이슈를 항목으로 옮기고, 머신 정책이 없어 보드에 적지 못해도 기록은 항목 이름으로 남는다", async () => {
   board({ id: "feat-a", title: "a", status: "doing" })
   issue("key-a", { repo: world.repo })

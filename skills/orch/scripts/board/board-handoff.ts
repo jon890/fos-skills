@@ -152,7 +152,7 @@ import {
   type ReturnReason,
 } from "../lib/distribution/handoff-records.ts"
 import type { VerificationTarget } from "../lib/distribution/handoff.schema.ts"
-import { adoptLinkedIssue, readIssues, repoKey } from "../lib/board/issues.ts"
+import { adoptLinkedIssue, noteDeletingLocked, readIssues, repoKey } from "../lib/board/issues.ts"
 import { issueKey } from "../core/issue-text.ts"
 import { boardRepo, guardWrite, MAIN_GUARD_OPTIONS } from "../lib/coordinator/main-guard.ts"
 import { unattended } from "../lib/machine/machine-config.ts"
@@ -1225,7 +1225,8 @@ function continueReceive(env: Env, record: HandoffRecord): Outcome {
   // 받은 이슈를 이슈 기록에 연결 상태로 적는다. 이 맥의 항목이 끝날 때 이슈 추적의 닫기 규칙이 닫는다. 실패는 다음 루프 틱의 이슈 동기화가 다시 한다
   try {
     const item = findItem(env, record.item)
-    if (item) for (const line of adoptLinkedIssue(env.repo, item, record.issueSource)) say(line)
+    // 받는 도중에 이슈 칸이 바뀌었어도 받은 이슈로 적는다. 다음 틱이 바뀐 것을 알아본다
+    if (item) for (const line of adoptLinkedIssue(env.repo, { ...item, issue: record.issue }, record.issueSource)) say(line)
   } catch (e) {
     say(`HANDOFF-WAIT ${record.item} 이슈 기록에 연결하지 못했다: ${(e as Error).message}. 다음 이슈 동기화가 다시 한다`)
   }
@@ -1266,7 +1267,16 @@ function finishSend(env: Env, m: HandoffMessage, messageId: string): Outcome {
   // 두 맥이 다른 계정이면 넘긴 쪽 계정을 담당자에서 뺀다(담당자는 맡은 사람이다)
   if (state.holder.login.toLowerCase() !== ctx.login.toLowerCase()) assignee(ctx, false)
   const item = findItem(env, record.item)
-  if (item?.handoff === record.id) absorbedOf.set(record.id, absorbedIds(item))
+  if (item?.handoff === record.id) {
+    absorbedOf.set(record.id, absorbedIds(item))
+    // 틱 사이에 이슈를 바꾼 항목이면 옛 이슈를 떼어 낸 것으로 남긴다. 남기지 않으면 항목이 사라진 뒤 옛 이슈가 닫힌다
+    try {
+      for (const line of noteDeletingLocked(env.repo, record.item, item)) say(line)
+    } catch (e) {
+      say(`HANDOFF-WAIT ${record.item} 이슈 기록에 내리는 항목의 상태를 남기지 못했다: ${(e as Error).message}`)
+      return "retry"
+    }
+  }
   const deleted = boardCall(env, { kind: "del", id: record.item, ifHandoff: record.id })
   let note: string
   if (deleted.ok) note = "원본 항목을 내렸다"

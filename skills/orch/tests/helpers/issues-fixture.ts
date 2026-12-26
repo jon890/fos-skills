@@ -5,7 +5,7 @@
 import { mkdirSync, readFileSync, realpathSync, writeFileSync } from "node:fs"
 import { join } from "node:path"
 import { fileURLToPath } from "node:url"
-import { claimFixture, inClaim, withClaimPorts, type ClaimFixture } from "./claims-fixture.ts"
+import { claimFixture, inClaim, PEER, withClaimPorts, type ClaimFixture } from "./claims-fixture.ts"
 import { callMain } from "../fixtures/in-process.ts"
 
 export const SLUG = "jon890/fos-skills"
@@ -91,3 +91,12 @@ export function emptyBaseline(f: ClaimFixture): void {
 }
 
 export const inIssues = inClaim
+
+// 넘긴 기록과 받은 기록. day 는 기록한 날이고 파일 이름의 시각도 같다
+export function putHandoff(f: ClaimFixture, day: number, record: Record<string, unknown>): void {
+  const dir = join(f.repo, ".orch", "state", "handoffs")
+  mkdirSync(dir, { recursive: true })
+  const id = `ho-202612${String(day).padStart(2, "0")}000000-ab`
+  const recordedAt = `2026-12-${String(day).padStart(2, "0")}T00:00:00.000Z`
+  writeFileSync(join(dir, `${id}.json`), JSON.stringify({ version: 1, id, issue: `https://github.com/${SLUG}/issues/1`, item: "feat-a", peer: { id: PEER.id }, recordedAt, ...record }))
+}

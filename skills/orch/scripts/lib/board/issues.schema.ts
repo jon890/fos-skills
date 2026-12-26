@@ -52,12 +52,21 @@ export type IssueRecord = {
   finalPr: string | null
   // 보드에서 항목이 없다고 본 연속 틱 수. 2 까지만 센다. 두 틱 연속 없을 때만 삭제로 본다
   missing: number
+  // 연결한 뒤 보드의 이슈 칸이 이 이슈와 달라졌다(다른 이슈로 바꿨거나 비웠다). 이 이슈를 닫을지 정할 때 이 기록은 빼고 남은 연결만 본다.
+  // 보드가 이 이슈로 돌아오면 지운다. 옛 기록에는 없다
+  detached?: true
+  // 옛 항목이 없어진 이 이슈를 다시 연결하려다 다른 쪽이 맡고 있어 거절됐다. 다른 칸은 거절되기 전 그대로다.
+  // 옛 항목이 끝나지 않고 없어졌다는 이유로는 이슈를 닫지 않는다. 연결하면 지운다. 옛 기록에는 없다
+  refused?: true
   // Project 에 넣은 결과. 설정이 없거나 이미 연결된 이슈를 받아들인 항목이면 none, 아직 넣어 보지 않았으면 null
   project: "added" | "failed" | "none" | null
   // 연결한 요청 번호
   request: number | null
   // 보드 칸을 적은 시각
   linkedAt: string | null
+  // 이 이슈를 연결한 보드 항목의 createdAt 글. 지금 보드의 항목과 다르면 옛 항목이 없어지고 같은 id 로 새로 올린 것이다.
+  // 항목에 createdAt 이 없었으면 빈 글이다. 옛 기록에는 없고, 이슈가 그대로인 항목을 볼 때 채운다
+  itemCreatedAt?: string
   // 만들고도 보드에 연결되지 않은 이슈를 이미 알렸다
   orphanNotified?: boolean
   // 옛 기록의 칸. 완료 닫기의 PR 목록 댓글을 이미 달아, 닫기가 실패해 다시 할 때 또 달지 않으려고 적었다. 읽을 때 closures 로 옮긴다
