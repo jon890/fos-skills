@@ -73,7 +73,7 @@ export type WorkAssignment = {
   // 이 작업을 맡은 Orca Task 와 dispatch 의 id
   tasks: string[]
   dispatches: string[]
-  // 시작하지 못하고 끝난 dispatch. dispatches 에도 있다
+  // 시작하지 못하고 끝난 dispatch. dispatches 에도 있다.
   failed_dispatches?: string[]
   // 시작이나 실패의 결과를 마지막으로 적은 시각. 오래된 pending 을 결과 없이 풀 때는 적지 않는다
   last_settled_at?: string
@@ -82,8 +82,8 @@ export type WorkAssignment = {
 
 // 시작 소유권. 띄우기 직전에 배정과 함께 work-assignments.lock 안에서 확보하고 파일을 원자적으로 교체한다. Orca 를 부르는 동안에는 잠금을 푼다.
 // 시작 여부가 불명확하면 남겨 동시 시작을 막는다. 대기열 복구가 같은 워크트리에서 새 실행을 확인하면 시작 기록을 이어 쓴다.
-// 시작을 확인했거나, Orca 가 Task 생성 전에 시작을 거절했거나, 실행이 실패 또는 취소로 끝난 것이 확인되면 지운다.
-// 1시간이 지났고 owner 가 살아 있지 않고 그 시작의 dispatch 도 없다고 확인되면 같은 작업의 다음 띄우기가 푼다
+// 시작을 확인했거나, Orca 가 Task 생성 전에 시작을 거절했거나, 실행이 실패 또는 취소로 끝나거나 끊긴 것이 확인되면 지운다.
+// 1시간이 지났고 owner 가 살아 있지 않고 그 시작의 dispatch 도 없다고 확인되면 같은 작업의 다음 띄우기가 푼다. receipt 가 있으면 그 dispatch 를 조회해 없거나 끝났거나 끊겼을 때만 푼다
 export type PendingStart = {
   // 이 표시를 알아보는 UUID. 푸는 순간 같은 표시인지 본다
   token: string

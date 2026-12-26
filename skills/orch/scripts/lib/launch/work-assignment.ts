@@ -10,7 +10,11 @@ import { changeFiles, ownedPaths, planDirectory, planReferences } from "../spec/
 import { readSpecFrontmatter } from "../spec/spec-frontmatter.ts"
 import { autoStepNumberOf, boardIdOf, prRowOf, selectionsOf } from "../spec/spec.ts"
 import { git } from "../git.ts"
+import { objectOr } from "../../core/json.ts"
+import { readScreen, screenLines } from "../../core/screen.ts"
+import { orcaJson } from "../orca.ts"
 import { identity, sameIdentity } from "../process.ts"
+import { isLive, LOST_WORKER } from "../worker/worker-state.ts"
 import { launchHistory, recordHistory } from "./launch-history.ts"
 import type { DocumentVersion, HistoricalDocument, LaunchHistory } from "./launch-history.schema.ts"
 import { launchesAt, readLaunch } from "./launched.ts"
@@ -276,8 +280,9 @@ function ownerMayLive(owner: PendingStart["owner"]): boolean {
 }
 
 // worker-start 가 시간 초과나 JSON 없는 오류로 끝나거나 띄우기가 도중에 죽어, dispatch 번호 없이 남은 표시를 푼다.
-// 오래됐고, 적은 띄우기가 살아 있지 않고, probe 가 그 시작의 dispatch 가 없다고 확인했을 때만 푼다. 번호가 있는 표시는 reconcileWaitingAssignments 가 정리한다.
-// probe 는 잠금 밖에서 부르고, 푸는 순간 같은 표시인지 token 으로 다시 본다. 동시에 확인한 둘째 요청은 새 표시를 건드리지 못한다
+// 오래됐고, 적은 띄우기가 살아 있지 않고, probe 가 그 시작의 dispatch 가 없다고 확인했을 때만 푼다.
+// 번호가 있는 표시는 reconcileWaitingAssignments 가 정리한다. worker 목록에서 사라졌거나 그 Run 을 도는 루프가 없으면 남으므로, 같은 기준으로 오래되면 그 dispatch 를 조회해 정리한다.
+// probe 와 조회는 잠금 밖에서 부르고, 푸는 순간 같은 표시인지 token 으로 다시 본다. 동시에 확인한 둘째 요청은 새 표시를 건드리지 못한다
 export async function releaseStalePending(repo: string, request: Request, probe: StartProbe, now = Date.now()): Promise<PendingCheck> {
   const { find } = requestedWork(repo, request)
   const rows = workAssignments(repo)
@@ -286,8 +291,8 @@ export async function releaseStalePending(repo: string, request: Request, probe:
   const other = pending ? undefined : startingHere(rows, request)
   if (other) return { released: false, reason: `지시서 ${other.spec} 를 이 워크트리에 띄우는 중이다(pid ${other.pending?.owner?.pid}). 그 띄우기가 끝난 뒤 다시 부른다` }
   if (!row || !pending) return { released: false, reason: "이미 시작한 작업이다. Orca 실행과 이력을 먼저 확인한다" }
-  const since = `${pending.at} 에 부른 시작이 확인 중이다`
-  if (pending.receipt) return { released: false, reason: `${since}. dispatch ${pending.receipt.dispatch} 의 결과를 상주 루프가 정리할 때까지 기다린다` }
+  const receipt = pending.receipt
+  const since = `${pending.at} 에 부른 시작이 확인 중이다${receipt ? `. dispatch ${receipt.dispatch} 의 결과를 상주 루프가 정리할 때까지 기다린다` : ""}`
   if (pending.remote || request.remote) return { released: false, reason: `${since}. 원격 인스턴스의 시작이라 이 컴퓨터에서 확인하지 못한다. 그곳의 Orca 실행을 먼저 확인한다` }
   const until = Date.parse(pending.at) + STALE_START_MS
   if (!(now >= until)) {
@@ -295,6 +300,21 @@ export async function releaseStalePending(repo: string, request: Request, probe:
     return { released: false, reason: `${since}.${when} Orca 실행과 이력을 먼저 확인한다` }
   }
   if (ownerMayLive(pending.owner)) return { released: false, reason: `${since}. 그 띄우기(pid ${pending.owner?.pid})가 아직 돈다` }
+  if (receipt?.task) {
+    const shown = showDispatch(receipt.dispatch)
+    if (!shown.ok) return { released: false, reason: `${since}. 그 실행을 조회하지 못했다(${shown.error}). 조회가 되면 다시 부른다` }
+    const outcome = shown.row ? startOutcome(shown.row, receipt.task) : "ended"
+    return update(repo, (rows) => {
+      const current = rows.find((entry) => entry.work_id === row.work_id)
+      if (current?.pending?.token !== pending.token) return { released: false, reason: "확인하는 사이 그 시작의 표시가 정리됐다. 다시 부른다" }
+      const settled = settleReceipt(repo, current, receipt, outcome)
+      if (settled === "ended") return { released: true }
+      return {
+        released: false,
+        reason: settled === "started" ? `dispatch ${receipt.dispatch} 가 이미 시작한 작업이다. Orca 실행과 이력을 먼저 확인한다` : `${since}. 그 실행이 끝났는지 확인하지 못했다`,
+      }
+    })
+  }
   const found = await probe(pending)
   if (!found.clear) return { released: false, reason: `${since}. ${found.reason}` }
   return update(repo, (rows) => {
@@ -342,6 +362,72 @@ export async function rememberAssignmentReceipt(repo: string, claim: AssignmentC
 type WorkerRow = Record<string, unknown>
 type WorkerList = { ok: true; rows: WorkerRow[] } | { ok: false; error: string }
 
+// 결과를 기다리던 실행이 어떻게 됐는지. ended 는 시작하지 못하고 끝나 다시 띄워도 된다는 뜻이다. unknown 이면 두 번 띄우지 않게 표시를 남긴다
+type StartOutcome = "started" | "ended" | "unknown"
+
+function startOutcome(worker: WorkerRow | undefined, task: string, remote = false): StartOutcome {
+  if (worker?.taskId !== task) return "unknown"
+  const [dispatch, state] = [String(worker.dispatchStatus), String(worker.workerState)]
+  if (["running", "completed"].includes(dispatch) || ["working", "ready", "succeeded"].includes(state)) return "started"
+  if (["failed", "canceled"].includes(dispatch)) return "ended"
+  if (typeof worker.dispatchStatus !== "string" || isLive(worker) || !LOST_WORKER.has(state)) return "unknown"
+  return objectOr(worker.projection).outcome === "succeeded" ? "started" : lostOutcome(worker, remote)
+}
+
+// 끊긴 것으로 보이는 실행. Orca 가 배정만 버리고 에이전트는 계속 돌 수 있어 worker-state.ts 의 judge 처럼 화면을 본다.
+// judge 와 달리 화면을 읽지 못하면 끊긴 것으로 보지 않는다. 터미널이 없다는 답만 끊긴 것으로 본다. 원격 터미널은 여기서 없다고 나와도 믿지 않는다
+function lostOutcome(worker: WorkerRow, remote: boolean): StartOutcome {
+  const handles = new Set([worker.agentTerminalHandle, objectOr(worker.resource).terminalHandle].filter((handle) => typeof handle === "string" && handle !== ""))
+  if (handles.size && remote) return "unknown"
+  let waiting = false
+  for (const handle of handles) {
+    const read = orcaJson<unknown>(["terminal", "read", "--terminal", String(handle), "--screen"])
+    if (!read.ok) {
+      if (read.rejected && read.error.startsWith("terminal_not_found")) continue
+      return "unknown"
+    }
+    const { state } = readScreen(screenLines(objectOr(read.data)))
+    if (state === "working") return "started"
+    if (state === "permission") waiting = true
+  }
+  return waiting ? "unknown" : "ended"
+}
+
+// dispatch 하나를 worker 목록의 행 꼴로 읽는다. row 가 null 이면 이 컴퓨터의 Orca 에 그 dispatch 가 없다
+function showDispatch(dispatch: string): { ok: true; row: WorkerRow | null } | { ok: false; error: string } {
+  // 환경 변수가 고른 원격 Orca 에 없는 것은 이 컴퓨터에 없다는 뜻이 아니다(pending-start.ts 와 같다)
+  const { ORCA_PAIRING_CODE: pairing, ORCA_ENVIRONMENT: environment } = process.env
+  if (pairing || (environment && environment !== "local")) return { ok: false, error: "환경 변수가 원격 Orca 를 고른다" }
+  const shown = orcaJson<unknown>(["orchestration", "worker-show", "--dispatch", dispatch], { timeoutMs: 10_000 })
+  if (!shown.ok) return shown.rejected && shown.error.startsWith("dispatch_not_found") ? { ok: true, row: null } : { ok: false, error: shown.error }
+  const data = objectOr(shown.data)
+  const [found, worker] = [objectOr(data.dispatch), objectOr(data.worker)]
+  if (found.id !== dispatch) return { ok: false, error: "worker-show 가 다른 dispatch 를 답했다" }
+  return {
+    ok: true,
+    row: {
+      dispatchId: found.id,
+      taskId: found.taskId,
+      dispatchStatus: found.status,
+      workerState: worker.state,
+      agentTerminalHandle: worker.agentTerminalHandle,
+      resource: data.terminalResource,
+      projection: data.projection,
+    },
+  }
+}
+
+// 영수증이 온 표시를 정리한다. 이력에 시작이 남아 있으면 outcome 보다 앞선다. unknown 이면 아무것도 바꾸지 않는다
+function settleReceipt(repo: string, row: WorkAssignment, receipt: LaunchHistory, outcome: StartOutcome): StartOutcome {
+  const task = receipt.task ?? null
+  const recorded = launchHistory(repo).some((entry) => entry.dispatch === receipt.dispatch && entry.task === task && entry.work_id === row.work_id)
+  const settled = recorded ? "started" : outcome
+  if (settled === "unknown") return settled
+  if (settled === "started" && !recorded) recordHistory(repo, receipt)
+  applyStart(row, { task, dispatch: receipt.dispatch, startedAt: settled === "started" ? receipt.at : null })
+  return settled
+}
+
 export async function reconcileWaitingAssignments(repo: string, run: string, readWorkers: (run: string) => WorkerList): Promise<void> {
   const pending = workAssignments(repo).flatMap((row) => {
     const current = row.pending
@@ -352,20 +438,15 @@ export async function reconcileWaitingAssignments(repo: string, run: string, rea
   const workers = readWorkers(run)
   if (!workers.ok) throw new Error(workers.error)
   const byDispatch = new Map(workers.rows.map((row) => [row.dispatchId, row]))
+  // 화면을 읽을 수 있어 잠금을 잡기 전에 정한다. 목록에 없는 실행은 여기서 풀지 않는다(releaseStalePending)
+  const judged = pending.flatMap((entry) => {
+    const { task, dispatch } = entry.receipt
+    return task ? [{ ...entry, outcome: startOutcome(byDispatch.get(dispatch), task, entry.current.remote) }] : []
+  })
   await update(repo, (rows) => {
-    const history = new Map(launchHistory(repo).map((row) => [row.dispatch, row]))
-    for (const { workId, current, receipt } of pending) {
+    for (const { workId, current, receipt, outcome } of judged) {
       const row = rows.find((entry) => entry.work_id === workId && entry.pending?.token === current.token)
-      if (!row || !receipt.task) continue
-      const worker = byDispatch.get(receipt.dispatch)
-      const saved = history.get(receipt.dispatch)
-      const recordedStart = saved?.task === receipt.task && saved.work_id === workId
-      const matches = worker?.taskId === receipt.task
-      const started = recordedStart || (matches && (["running", "completed"].includes(String(worker.dispatchStatus)) || ["working", "ready", "succeeded"].includes(String(worker.workerState))))
-      const ended = matches && ["failed", "canceled"].includes(String(worker.dispatchStatus))
-      if (!started && !ended) continue
-      if (started && !recordedStart) recordHistory(repo, receipt)
-      applyStart(row, { task: receipt.task, dispatch: receipt.dispatch, startedAt: started ? receipt.at : null })
+      if (row) settleReceipt(repo, row, receipt, outcome)
     }
   })
 }
