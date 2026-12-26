@@ -271,6 +271,26 @@ describe("6시간을 기다리지 않는 정리", () => {
     gone(expired.path, out)
   })
 
+  test("일찍 지울 검증 워크트리의 추적 변경을 읽지 못하면 변경이 있다고 하지 않고 오류 첫 줄과 함께 남긴다", async () => {
+    const { path, sha } = branchVerify("unread-early", 10 * MINUTE)
+    recordRound(sha, MINUTE)
+    const run = fx.git.run.bind(fx.git)
+    fx.git.run = (args, call) =>
+      args[0] === "-C" && args[1] === path && args.includes("status") ? { code: 128, stdout: "", stderr: "fatal: index file corrupt\nwarning: 둘째 줄\n", timedOut: false } : run(args, call)
+    const out = await runSweep(["--apply"])
+    exists(path, out)
+    has(out, `남김 검증 워크트리 ${path} (기록 unread-early): git 이 추적하는 파일의 변경을 읽지 못했다 (fatal: index file corrupt)`)
+    lacks(out, "git 이 추적하는 파일에 변경이 있다")
+    lacks(out, "둘째 줄")
+  })
+
+  test("6시간이 지났고 HEAD 가 그대로면 추적 변경을 읽지 못해도 지운다", async () => {
+    const path = verifyWorktree("unread-expired", VERIFY_TTL_MS + HOUR)
+    const run = fx.git.run.bind(fx.git)
+    fx.git.run = (args, call) => (args[0] === "-C" && args[1] === path && args.includes("status") ? { code: 128, stdout: "", stderr: "fatal: index file corrupt\n", timedOut: false } : run(args, call))
+    gone(path, await runSweep(["--apply"]))
+  })
+
   test("결과가 있어도 그 경로를 쓰는 프로세스가 있으면 남긴다", async () => {
     const { path, sha } = branchVerify("busy", 10 * MINUTE)
     recordRound(sha, MINUTE)

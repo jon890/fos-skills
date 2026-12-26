@@ -72,6 +72,9 @@ class RepoGit {
     this.run(["commit", "-q", "--allow-empty", "-m", "commit"], path)
   }
 
+  // 주면 그 워크트리의 git status 가 이 오류로 실패한다. 첫 줄만 이유에 보여야 한다
+  statusError: string | null = null
+
   // git 의 워크트리 목록에 있는 연결 워크트리의 HEAD. 없으면 undefined
   headOf(path: string): string | undefined {
     const blocks = this.run(["worktree", "list", "--porcelain"]).split("\n\n")
@@ -97,6 +100,7 @@ class RepoGit {
         this.afterFetch?.()
         return done
       }
+      if (this.statusError && argv.includes("status")) return { code: 128, stdout: "", stderr: this.statusError, timedOut: false }
       if (!argv.includes("--format=%H %gd"))
         return this.memory.run(
           // 열쇠마다 값이 하나라 --get-all 의 답이 --get 과 같다
@@ -229,6 +233,36 @@ describe("orch worktree verify-remove", () => {
     assert.equal(removed.code, 0, removed.stderr)
     assert.ok(!existsSync(path))
     assert.equal(readVerifyRecord(repo, "pushed"), null)
+  })
+
+  test("움직인 HEAD 의 추적 변경을 읽지 못하면 변경이 있다고 하지 않고 오류 첫 줄과 함께 거부한다", async () => {
+    const origin = join(tmp, "origin.git")
+    git.run(["init", "-q", "--bare", "-b", "main", origin], tmp)
+    git.addOrigin(origin)
+    assert.equal((await verify("add", "--name", "unread", "--sha", "HEAD")).code, 0)
+    const path = join(repo, "worktrees", "repo", "verify-unread")
+    writeFileSync(join(repo, "code.txt"), "a")
+    git.run(["add", "code.txt"])
+    const next = git.commit()
+    git.run(["push", "-q", "-u", "origin", "main"])
+    git.run(["checkout", "-q", "--detach", next], path)
+    git.statusError = "fatal: index file corrupt\nwarning: 둘째 줄\n"
+    const refused = await verify("remove", "--name", "unread")
+    assert.equal(refused.code, 1)
+    assert.match(refused.stdout, /^VERIFY-WORKTREE-MOVED /m)
+    assert.match(refused.stderr, /git 이 추적하는 파일의 변경을 읽지 못했다 \(fatal: index file corrupt\)/)
+    assert.doesNotMatch(refused.stderr, /추적하는 파일에 변경이 있다/)
+    assert.doesNotMatch(refused.stderr, /둘째 줄/)
+    assert.ok(existsSync(path))
+  })
+
+  test("HEAD 가 그대로면 추적 변경을 읽지 못해도 지운다", async () => {
+    assert.equal((await verify("add", "--name", "still", "--sha", "HEAD")).code, 0)
+    const path = join(repo, "worktrees", "repo", "verify-still")
+    git.statusError = "fatal: index file corrupt\n"
+    const removed = await verify("remove", "--name", "still")
+    assert.equal(removed.code, 0, removed.stderr)
+    assert.ok(!existsSync(path))
   })
 
   describe("움직인 HEAD 의 원격 확인", () => {
