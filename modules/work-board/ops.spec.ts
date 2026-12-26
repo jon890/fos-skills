@@ -4,6 +4,7 @@ import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "no
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { afterEach, beforeEach, test } from "node:test"
+import { featureMergePlan } from "../../skills/orch/scripts/core/feature-stages.ts"
 import { prRowsRev } from "./item.ts"
 import { itemFingerprint, leftWork, type BoardOp } from "./ops.ts"
 import { readBoard, transact } from "./store.ts"
@@ -1107,20 +1108,78 @@ test("미리 적은 구현 단계 줄은 전체 수가 달라도 그 줄을 맡�
   assert.equal((saved().workers as Json[])[0]["feature-steps"], "1")
 })
 
-test("두 단계를 함께 맡으면 뒤 단계를 기다리던 줄도 지우고, 맡지 않은 단계의 줄은 남긴다", () => {
+test("두 단계를 함께 맡으면 단계마다 기다리던 줄을 번호와 자리를 지킨 채 이어받고, 맡지 않은 단계의 줄은 남긴다", () => {
   const waiting = "3. [ask] 기능 spec"
   const plain = "4. 공지"
   seed({ details: ["1. [ask] 기능 verify", "2. [ask] 기능 docs-consolidate", waiting, plain] })
   run(stageWorker(["기능 verify", "기능 docs-consolidate"]))
-  // 뒤 단계 줄의 번호와 자리는 설계와 달라 보지 않고, 맡은 단계마다 줄이 하나인지만 본다
-  const texts = (saved().details as { text: string }[]).map((one) => one.text)
-  const stage = (text: string) => text.replace(/^\d+\. /, "")
-  assert.deepEqual(texts.map(stage).sort(), [waiting, plain, "1. 기능 verify", "2. 기능 docs-consolidate"].map(stage).sort())
-  const assigned = String((saved().workers as Json[])[0]["feature-steps"]).split(",")
-  assert.deepEqual(
-    assigned.map((number) => stage(texts.find((text) => text.startsWith(`${number}. `)) ?? "")),
-    ["기능 verify", "기능 docs-consolidate"],
-  )
+  assert.deepEqual(saved().details, [line("1. 기능 verify"), line("2. 기능 docs-consolidate"), line(waiting), line(plain)])
+  assert.equal((saved().workers as Json[])[0]["feature-steps"], "1,2")
+})
+
+test("함께 맡은 뒤 단계도 줄의 순서, 같은 이름의 줄, 이미 끝난 줄과 상관없이 같은 단계의 열린 줄을 제자리에서 이어받는다", () => {
+  const implementation = "1. [auto] 기능 implementation 2/2 (앞 사건: #5 merge)"
+  const taken = line("1. 기능 implementation 2/2 (앞 사건: #5 merge)")
+  const both = ["기능 implementation 2/2", "기능 verify"]
+  for (const [name, stages, details, expected, steps] of [
+    ["앞 사건 글이 남는다", both, [implementation, "2. [auto] 기능 verify (앞 사건: #6 merge)", "3. 공지"], [taken, line("2. 기능 verify (앞 사건: #6 merge)"), line("3. 공지")], "1,2"],
+    ["뒤 단계 줄이 앞에 있다", both, ["1. [ask] 기능 verify", "2. 공지", "3. [ask] 기능 implementation 2/2"], [line("1. 기능 verify"), line("2. 공지"), line("3. 기능 implementation 2/2")], "3,1"],
+    [
+      "기다리는 줄이 둘이면 앞줄만 남긴다",
+      both,
+      [implementation, "2. [auto] 기능 verify (앞 사건: #6 merge)", "3. [ask] 기능 verify", "4. 공지"],
+      [taken, line("2. 기능 verify (앞 사건: #6 merge)"), line("4. 공지")],
+      "1,2",
+    ],
+    ["표시 없는 줄이 있으면 그 줄을 맡는다", both, [implementation, "2. [ask] 기능 verify", "3. 기능 verify: 화면"], [taken, line("3. 기능 verify: 화면")], "1,3"],
+    [
+      "끝난 줄은 그대로 두고 열린 줄을 맡는다",
+      both,
+      [implementation, line("2. [ask] 기능 verify", true), "3. [ask] 기능 verify"],
+      [taken, line("2. [ask] 기능 verify", true), line("3. 기능 verify")],
+      "1,3",
+    ],
+    ["끝난 줄뿐이면 새 줄을 더한다", both, [implementation, line("2. [ask] 기능 verify", true)], [taken, line("2. [ask] 기능 verify", true), line("3. 기능 verify")], "1,3"],
+    [
+      "앞 단계의 줄이 없어도 뒤 단계는 있던 줄을 맡고, 구현 전체 수는 맡은 값으로 바뀐다",
+      ["기능 plan", "기능 implementation 1/3"],
+      ["1. [ask] 기능 implementation 1/1", "2. 공지"],
+      [line("1. 기능 implementation 1/3"), line("2. 공지"), line("3. 기능 plan")],
+      "3,1",
+    ],
+  ] as [string, string[], unknown[], Json[], string][]) {
+    seed({ details })
+    run(stageWorker(stages))
+    assert.deepEqual(saved().details, expected, name)
+    assert.equal((saved().workers as Json[])[0]["feature-steps"], steps, name)
+  }
+})
+
+test("번호가 겹친 줄을 두 단계가 함께 이어받지 않아 worker 줄에 단계마다 다른 번호를 적는다", () => {
+  seed({ details: ["1. [ask] 기능 verify", "1. [ask] 기능 docs-consolidate"] })
+  run(stageWorker(["기능 verify", "기능 docs-consolidate"]))
+  assert.equal((saved().workers as Json[])[0]["feature-steps"], "1,2")
+})
+
+test("함께 이어받은 두 단계는 그 PR 이 머지되면 제 번호로 끝나고, 되돌리면 같은 줄이 다시 열린다", () => {
+  const taken = ["2. 기능 verify (앞 사건: #6 merge)", "3. 공지", "4. 기능 implementation 2/2 (앞 사건: #5 merge)"]
+  seed({ details: [line("1. 기능 implementation 1/2", true), "2. [auto] 기능 verify (앞 사건: #6 merge)", "3. 공지", "4. [auto] 기능 implementation 2/2 (앞 사건: #5 merge)"] })
+  run(stageWorker(["기능 implementation 2/2", "기능 verify"], { dispatch: "d1" }))
+  run({ kind: "worker-link", id: "a", worktree: "w", pr: "10" })
+  const launched = saved()
+  assert.deepEqual(launched.details, [line("1. 기능 implementation 1/2", true), ...taken.map((text) => line(text))])
+  const item = readBoard(file).items[0]
+  const steps = (item.details as { text: string; done: boolean }[]).map((one) => ({ ...one, number: parseInt(one.text, 10) }))
+  const plan = featureMergePlan(item, steps, "10", [])!
+  // 다음 단계는 줄의 순서가 아니라 맡은 순서의 마지막 단계(verify) 다음이다
+  const next = "[auto] 기능 docs-consolidate (앞 사건: #10 merge)"
+  assert.deepEqual([plan.done, plan.add, plan.status], [[4, 2], next, "doing"])
+  run({ kind: "feature-advance", id: "a", status: plan.status, done: plan.done.join(","), add: next, pr: "10", guard: {}, auto: mergeAuto })
+  assert.deepEqual(saved().details, [line("1. 기능 implementation 1/2", true), line(taken[0], true), line(taken[1]), line(taken[2], true), line(`5. ${next}`)])
+  assert.deepEqual([saved().pr, saved()["merged-pr"]], [undefined, 10])
+  run({ kind: "undo", id: "a" })
+  // 되돌린 PR 은 항목의 pr 칸에서 빠지고 worker 줄에는 남는다
+  assert.deepEqual([saved().details, saved().workers, saved()["merged-pr"], saved()["auto-undone"]], [launched.details, launched.workers, undefined, ["10"]])
 })
 
 test("PR 줄이 다 머지되기 전의 기능 검증은 단계 줄을 만들지 않고, 설계와 구현을 한 worker 에게 함께 맡기면 거절한다", () => {
