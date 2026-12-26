@@ -7,6 +7,7 @@ import { mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs"
 import { join } from "node:path"
 import { describe, test } from "node:test"
 import { bodyHash, FALLBACK_TEXT, WAIT_ASKED, WAIT_UNREACHABLE, type RelayMessage } from "../../core/relay.ts"
+import { approvalsFile } from "../board/approvals.ts"
 import { readDismissed } from "../coordinator/questions.ts"
 import type { RunResult } from "../proc.ts"
 import type { StepContext, StepState } from "../../loop/steps/context.ts"
@@ -16,7 +17,21 @@ import { ask, board, cards, DECISION, idOf, MIN, relay, relays, relayTick, relay
 import { relaySyncTick } from "./distribute.ts"
 import { readRecords, writeRecord, type Env } from "./handoff-records.ts"
 import { handOverStatePath } from "../state-layout.ts"
-import { answerRelay, answerTold, askRelay, closeOpenForPull, closeRelay, closeRelaysOfHandoff, delivered, deliverAnswers, handleRelayMessage, pullHandoff, relayTick as tickRecords } from "./relay.ts"
+import {
+  answerRelay,
+  answerTold,
+  askRelay,
+  closeOpenForPull,
+  closeRelay,
+  closeRelaysOfHandoff,
+  delivered,
+  deliverAnswers,
+  handleRelayMessage,
+  noticeWorker,
+  pullHandoff,
+  relayTick as tickRecords,
+  renotice,
+} from "./relay.ts"
 import { writeRelay, type RelayRecord } from "./relay-records.ts"
 
 const answer = (result: unknown): RunResult => ({ code: 0, stdout: JSON.stringify({ ok: true, result }) + "\n", stderr: "", timedOut: false })
@@ -209,6 +224,39 @@ for (const [name, shown] of [
     assert.deepEqual(kinds(await tick("run_b", 1)), ["RELAY-DELIVERED"])
     assert.equal(state.bodies.length, 0)
   })
+
+test("worker 의 터미널을 모르면 dispatch 메일함만 보고 답을 전한다", async () => {
+  const { w, state, tick } = await answered()
+  const orca = w.orca.get(w.b.env.ORCA!)!
+  w.orca.set(w.b.env.ORCA!, (argv, env) => {
+    if (argv[1] === "worker-show") return answer({ dispatch: { id: "ctx_1", status: "dispatched", runId: "run_b" } })
+    if (argv[1] === "inbox" && !argv[argv.indexOf("--terminal") + 1]) return failed("terminal_not_found", "터미널이 비었다")
+    return orca(argv, env)
+  })
+  assert.deepEqual(kinds(await tick("run_b", 1)), ["RELAY-DELIVERED"])
+  assert.equal(state.bodies.length, 1)
+})
+
+test("끝난 worker 의 메일함에 답이 있으면 다시 띄운 worker 에게 전하기 전에 반영됐는지 먼저 보라고 하고, 없으면 바로 전하라고 한다", async () => {
+  for (const arrived of [true, false]) {
+    const { w, id, state, tick } = await answered()
+    workerState(w, { ended: true, answerable: false })
+    state.bodies = [`질문 ${id} 에 맥에서 사용자가 답했다.\n\n1시간`]
+    state.arrived = arrived
+    const [told] = await tick("run_b", 1)
+    assert.equal(told.kind, "RELAY-ANSWER")
+    assert.match(told.text, /다시 띄운 worker 에게 전하고/)
+    assert.equal(/답이 반영됐는지 먼저 보고/.test(told.text), arrived, told.text)
+  }
+})
+
+test("질문을 전했다는 안내를 worker 에게 보내지 못하면 이유를 알린다", async () => {
+  const w = await relayWorld()
+  const notice = () => asMac(w, w.b, () => noticeWorker("ctx_1", "ho-20260101000000-ab12-q1", "run_b"))
+  assert.deepEqual(await notice(), [])
+  w.worker.set({ dispatches: { ctx_1: { status: "dispatched", run: "run_b", handle: "term_ctx_1", sendFail: true } }, replyTo: [], terminals: [] })
+  assert.match((await notice()).join("\n"), /^RELAY-WAIT ho-20260101000000-ab12-q1 worker 에게 안내를 보내지 못했다: ./)
+})
 
 test("앞 답을 보내는 사이 코디네이터가 전했다고 적은 답은 보내지 않는다", async () => {
   const { w, state } = await answered()
@@ -754,6 +802,44 @@ describe("맥이 보내는 답", () => {
   })
 })
 
+test("보내지 못한 되물음은 다음 틱에 되물음으로 다시 보내고, 받음이 없으면 30분 뒤 한 번 더 보낸 뒤 알린다", async () => {
+  const { w, rec, answerA } = await received()
+  assert.equal((await answerA("얼마나 자주 바뀌나", { followup: true }, rec.id, { FAKE_ORCA_FAIL: "1" })).code, 0)
+  const start = Date.now()
+  const tick = (minutes: number) => asMac(w, w.a, () => tickRecords(envOf(w.a, A, B), start + minutes * MIN))
+  const questions = subjects(w, "[orch 질문] ").length
+  assert.deepEqual([await tick(1), await tick(30), await tick(32), await tick(63)], [[`RELAY-RESENT ${rec.id} 답`], [], [`RELAY-RESENT ${rec.id} 답`], [`RELAY-UNACKED ${rec.id} 답`]])
+  const sent = subjects(w, "[orch 답] ")
+  assert.deepEqual(
+    sent.map((m) => /^type: (\S+)$/m.exec(m.body)?.[1]),
+    ["followup", "followup"],
+  )
+  assert.equal(subjects(w, "[orch 질문] ").length, questions, "받은 질문을 되보내지 않는다")
+  assert.equal(relays(w.a)[0].state, "open")
+})
+
+test("주 Run 이 바뀔 때 한 질문의 카드를 옮기지 못해도 이유를 알리고, 그 질문과 나머지 질문을 모두 다시 알린다", async () => {
+  const w = await relayWorld()
+  ok(await ask(w))
+  ok(await ask(w, other("캐시 크기")))
+  ok(await syncA(w))
+  const [first, second] = relays(w.a)
+  // 첫 질문의 미리보기 자리에 폴더를 두어 쓰지 못하게 한다
+  const preview = cards(w.a).find((card) => card.id === first.card)!.preview.path
+  rmSync(preview)
+  mkdirSync(preview)
+  const lines = await asMac(w, w.a, () => renotice(envOf(w.a, A, B), "run_a2"))
+  assert.match(lines[0], new RegExp(`^RELAY-WAIT ${first.id} 카드를 지금 주 Run 으로 옮기지 못했다: .`))
+  assert.deepEqual(
+    lines.slice(1),
+    [first, second].map((rec) => `RELAY-QUESTION ${rec.id} ${B.environment} ${rec.issue}`),
+  )
+  assert.deepEqual(
+    relays(w.a).map((rec) => rec.run),
+    ["run_a", "run_a2"],
+  )
+})
+
 describe("등록에서 빠진 상대와 둘 이상의 상대", () => {
   test("다시 보낼 때 그 기록의 상대에게만 보내고, 등록에서 빠진 상대의 것은 보내지 않는다", async () => {
     const w = await relayWorld()
@@ -903,6 +989,19 @@ describe("맥이 받은 질문", () => {
     assert.deepEqual(
       cards(w.a).map((card) => card.state),
       ["open"],
+    )
+  })
+
+  test("승인 파일이 깨져 있어도 받은 질문의 카드를 올리고 받음을 보낸다", async () => {
+    const w = await relayWorld()
+    await askB(w, {})
+    const [asked] = relays(w.b)
+    await asMac(w, w.a, () => approvalsFile(w.a.repo).write((path) => writeFileSync(path, "{")))
+    const got = await handle(w, w.a, questionOf(asked))
+    assert.deepEqual([got.outcome, got.acks], ["done", ["1 open"]], got.lines.join("\n"))
+    assert.deepEqual(
+      cards(w.a).map((card) => [card.id, card.state]),
+      [[`relay-${asked.id}`, "open"]],
     )
   })
 
