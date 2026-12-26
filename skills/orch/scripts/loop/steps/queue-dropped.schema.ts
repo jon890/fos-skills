@@ -1,4 +1,4 @@
-// store/notices/queue-dropped.json 의 형식. 읽고 쓰는 곳은 loop/steps/queue-turns.ts 다.
+// store/notices/queue-dropped.json 의 형식. 읽고 쓰는 곳은 loop/steps/queue-turns.ts 와 loop/steps/batch-notices.ts 다.
 import { isObject } from "../../core/json.ts"
 
 export const STORED = {
@@ -10,7 +10,7 @@ export const STORED = {
 export type QueueDropped = {
   // 열쇠는 두 가지고, 값은 모두 적은 시각(ISO 8601 UTC)이다.
   //   <큐 pid>:<PR 번호>            그 큐의 차례 기록에서 루프 로그로 옮겼다
-  //   reason:<PR 번호>:<뺀 이유>    그 PR 을 그 이유로 알렸다. 큐를 다시 돌려도 같은 이유는 다시 알리지 않는다
+  //   reason:<PR 번호>:<뺀 이유>    그 PR 을 그 이유로 알렸다. 큐를 다시 돌려도, 묶음 기록에 같은 이유가 남아도 다시 알리지 않는다
   [key: string]: string
 }
 
