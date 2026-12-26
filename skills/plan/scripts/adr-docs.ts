@@ -50,14 +50,15 @@
 // 지운다(--delete, 또는 오버레이가 지운다): 옛 파일을 고치거나 옮기지 않고 지운다.
 //   그 파일을 가리키던 Markdown 링크는 새 ADR 로 바꾸지 않는다. `경로:줄: LINK_LEFT <링크 대상>` 으로 보인다.
 //   코드 블록, 코드 스팬 안은 링크가 아니다. 지우는 파일 자신 안의 링크는 보이지 않는다.
-//   지우기 전에 그 파일의 작업 트리와 색인이 HEAD 의 내용과 같은지 본다. 커밋에 없거나 다르면 지우지 않고 종료 코드 2 다.
+//   지우기 전에 git 이 그 파일을 커밋과 같게 보는지 본다. 커밋에 없거나, 작업 트리나 색인이 HEAD 와 다르면 지우지 않고 종료 코드 2 다.
 //   --dry-run 은 지울 파일(ADR_DELETE), 고칠 링크(LINK_LEFT), 다시 쓸 색인(INDEX_WRITE)만 보이고 파일을 쓰지 않으며 커밋 비교도 하지 않는다.
 //   --index generated 면 색인을 그 파일 없이 다시 쓴다. ids 면 색인을 고치지 않고 그 안의 링크도 LINK_LEFT 로 보인다.
 //   실행이 끝나면 check 를 돌린다. 남은 링크는 BROKEN_LINK 가 되어 종료 코드 1 이 될 수 있다. 문장은 사람이 고친다.
 //
 // check 가 지운다 일 때: status 가 superseded 또는 retired 인 ADR 은 ADR_PLACEMENT 다.
 //   ADR 폴더 바로 아래 superseded/ 가 남아 있어도 ADR_PLACEMENT 다. 빈 폴더도 남긴 것이다.
-//   일부만 대체돼 status 가 accepted 인 ADR 은 위반이 아니다. 보관 폴더로 옮기라고 하지 않는다.
+//   그 폴더 안의 ADR 은 status 와 관계없이 ADR_PLACEMENT 다. 폴더 아래를 이 PR 이 고치면 위반은 이번 변경이다.
+//   폴더 밖에서 일부만 대체돼 status 가 accepted 인 ADR 은 위반이 아니다. 보관 폴더로 옮기라고 하지 않는다.
 //
 // 오버레이 기본값: 저장소 루트의 .claude/plan-overlay.md 표에서 「ADR 폴더」, 「ADR 대체 배치」, 「ADR 색인 생성」 행을 읽어
 //   --adr-dir, --archive-dir-name 이나 --flat 이나 --delete, --index 를 주지 않았을 때 쓴다. 인자로 준 값이 앞선다.
@@ -322,12 +323,13 @@ function git(root: string, args: string[]) {
   return done.stdout
 }
 
-// 작업 트리와 색인이 커밋된 그 파일과 같은가. 커밋에 없으면 지울 내용이 아직 이력에 없다
+// git 이 그 파일을 커밋과 같게 보는가. 커밋에 없으면 지울 내용이 아직 이력에 없다.
+// diff 는 추적하지 않는 파일을 비교하지 않으므로 커밋 존재는 따로 본다.
+// 글자로 비교하면 잘못된 바이트가 같은 대체 문자로 보여 커밋에 없는 수정을 지운다. git 의 비교를 쓴다.
 function committedSame(root: string, path: string) {
-  const committed = git(root, ["show", `HEAD:${path}`])
-  if (committed === null) return false
-  if (readFileSync(join(root, path), "utf8") !== committed) return false
-  return git(root, ["show", `:${path}`]) === committed
+  if (git(root, ["cat-file", "-e", `HEAD:${path}`]) === null) return false
+  if (git(root, ["diff", "--quiet", "HEAD", "--", path]) === null) return false
+  return git(root, ["diff", "--quiet", "--cached", "HEAD", "--", path]) !== null
 }
 
 function isDir(path: string) {
@@ -750,11 +752,17 @@ function checkAdrDirs(repo: Repo, opts: Options, metas: Map<string, AdrMeta>): V
 
     if (opts.delete) {
       const archiveDir = `${dir}/${DEFAULT_ARCHIVE_DIR_NAME}`
+      const insideArchive = `${archiveDir}/`
       if (isDir(join(repo.root, archiveDir))) {
-        out.push({ path: archiveDir, line: 1, code: "ADR_PLACEMENT", message: `지우는 저장소에는 보관 폴더 ${DEFAULT_ARCHIVE_DIR_NAME}/ 를 두지 않는다` })
+        // adrDir 이 있어야 폴더 안 파일만 바뀐 PR 도 이 위반을 이번 변경으로 센다. git 변경 목록에는 폴더 경로가 없다
+        out.push({ path: archiveDir, line: 1, code: "ADR_PLACEMENT", message: `지우는 저장소에는 보관 폴더 ${DEFAULT_ARCHIVE_DIR_NAME}/ 를 두지 않는다`, adrDir: archiveDir })
       }
       for (const adr of files) {
         const meta = metas.get(adr.path)!
+        if (adr.path.startsWith(insideArchive)) {
+          out.push({ path: adr.path, line: meta.statusLine, code: "ADR_PLACEMENT", message: "지우는 저장소의 보관 폴더에 ADR 을 두지 않는다" })
+          continue
+        }
         if (!isArchiveStatus(meta.status)) continue
         out.push({ path: adr.path, line: meta.statusLine, code: "ADR_PLACEMENT", message: `지우는 저장소에는 status 가 ${meta.status} 인 ADR 을 두지 않는다` })
       }

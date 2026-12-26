@@ -1363,6 +1363,24 @@ describe("지운다", () => {
     assert.equal(run(byOverlay, "check").code, 0, run(byOverlay, "check").out.join("\n"))
   })
 
+  test("이번 PR 이 보관 폴더 안을 만들면 위반이고, 그 안의 ADR 도 위반이다", () => {
+    const root = repo({
+      "docs/adr/001-a.md": adr("ADR-001", "가"),
+      "docs/adr/INDEX.md": "- [ADR-001](001-a.md)\n- [ADR-010](superseded/010-kept.md)\n",
+    })
+    git(root, "checkout", "-qb", "feature")
+    write(root, {
+      "docs/adr/superseded/README.md": "# 보관\n",
+      "docs/adr/superseded/010-kept.md": adr("ADR-010", "남긴 결정", REST),
+    })
+    const found = run(root, "check", "--delete", "--changed-since", "main")
+    assert.equal(found.code, 1, found.out.join("\n"))
+    assert.deepEqual(found.out, [
+      "docs/adr/superseded:1: ADR_PLACEMENT 지우는 저장소에는 보관 폴더 superseded/ 를 두지 않는다",
+      "docs/adr/superseded/010-kept.md:3: ADR_PLACEMENT 지우는 저장소의 보관 폴더에 ADR 을 두지 않는다",
+    ])
+  })
+
   test("--delete 는 --flat 이나 --archive-dir-name 과 함께 쓸 수 없다", () => {
     const root = repo(pair)
     const before = readFileSync(join(root, "docs/adr/001-a.md"), "utf8")
