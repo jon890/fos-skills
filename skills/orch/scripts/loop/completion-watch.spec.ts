@@ -1291,8 +1291,9 @@ for (const sample of [
   test(`준비됨 뒤 온 다른 저장소의 완료는 ${sample.name} 번호가 같은 이 저장소의 열린 PR 로 알리지 않는다`, async (t) => {
     const other = tempDir("completion-watch-other-", t)
     foreignSetup(t, "elsewhere", sample.loop, sample.deleted, other, [readyFor("elsewhere")])
-    if (sample.folder) mkdirSync(join(other, "worktrees", "gone"), { recursive: true })
-    if (sample.launched) recordLaunch(repo, { dispatch: "elsewhere", terminal: "worker", worktree: sample.deleted ? join(other, "worktrees", "gone") : other, run: "R", branch: "feat/z" })
+    // 저장소 밖에 둬야 폴더의 git 이 바깥 저장소를 찾지 않는다
+    const worktree = sample.folder ? tempDir("completion-watch-left-", t) : sample.deleted ? join(other, "worktrees", "gone") : other
+    if (sample.launched) recordLaunch(repo, { dispatch: "elsewhere", terminal: "worker", worktree, run: "R", branch: "feat/z" })
     githubHas({ 7: openOn("feat/x") })
     await watch()
     assert.deepEqual([kinds(), state().suspects], [[], []])
