@@ -80,7 +80,7 @@ const layoutOxlint: Command = (args, { cwd }) => {
   } catch {
     return { status: 1, stdout: `Failed to parse oxlint configuration file.\n\n  x Failed to load JS plugin: ${PLUGIN}\n` }
   }
-  const diagnostics = args.slice(7).flatMap((filename) => {
+  const diagnostics = args.slice(7).flatMap((filename): object[] => {
     const lines = readFileSync(join(cwd, filename), "utf8").split("\n")
     if (lines.includes("// 규칙이 죽는 내용")) return [{ message: "Error running JS plugin.", severity: "error", filename, labels: [] }]
     const tight = lines.flatMap((line, i) => (i > 0 && line.startsWith("function ") && lines[i - 1] !== "" ? [i + 1] : []))
