@@ -195,6 +195,9 @@
 //       - 그 경로를 작업 디렉터리로 쓰는 프로세스가 없고, 그 경로에 Orca 터미널이 없다
 //       - HEAD 가 원격 추적 브랜치 어딘가에 들어 있다. 아니면 그 커밋이 사라진다
 //     저장소 폴더 안(`worktrees/` 아래 같은 곳)의 detached 워크트리는 코디네이터가 쓰는 것일 수 있어 건드리지 않는다.
+//     `orch worktree temp-add` 의 표식이 있는 것(lib/cleanup/temp-records.ts)은 저장소 안팎과 상관없이 리뷰, 검증 워크트리보다 먼저 보고 남긴다.
+//     --repo 로 연결 워크트리를 주면 전용 폴더도 저장소 폴더 밖으로 보인다. 끝나는 조건을 보고 지우는 것은 아직 없다.
+//     출력은 `남김 <경로>: <이유>` 다.
 //
 // 넘겨받은 터미널 (--close-own-taken-over 와 --run):
 //     worker 가 끝나 claude 가 빠진 뒤 그 터미널에 입력이 들어가면 Orca 가 `user_owned` / `user_takeover` 로 기록한다.
@@ -324,6 +327,7 @@ import {
   verifyRecords,
 } from "../../lib/cleanup/verify-records.ts"
 import type { VerifyRecord } from "../../lib/cleanup/verify-worktrees.schema.ts"
+import { tempRecordAt } from "../../lib/cleanup/temp-records.ts"
 import { verificationRecords } from "../../lib/verification/store.ts"
 import { verificationState } from "../../core/verification.ts"
 import type { VerificationEvent } from "../../core/verifications.schema.ts"
@@ -484,6 +488,11 @@ async function sweepDetached(repo: string, path: string, args: Args, terminals: 
   const skip = (reason: string, line: string) => {
     log(line)
     report.skipped.push({ path, reason })
+  }
+  const temp = tempRecordAt(repo, path)
+  if (temp !== "none") {
+    const reason = temp === "unknown" ? "임시 워크트리인지 모른다. 표식과 맞는 기록이 없거나 읽지 못했다" : `temp-add 로 만든 임시 워크트리다(${temp.reason})`
+    return skip(reason, `남김 ${path}: ${reason}`)
   }
   const throwaway = throwawayOf(repo, path)
   if (throwaway !== null) return sweepThrowaway(repo, path, throwaway, args, terminals, log, report)

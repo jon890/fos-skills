@@ -16,6 +16,7 @@ import {
   gone,
   has,
   idleShell,
+  inWorld,
   lacks,
   makeRepo,
   remoteBranches,
@@ -25,6 +26,7 @@ import {
   squashMerge,
   worktree,
 } from "../../tests/fixtures/cleanup-sweep.ts"
+import { writeMarker, writeTempRecord } from "../lib/cleanup/temp-records.ts"
 
 // 그 이름의 PR 이 예전에 squash 머지되고 브랜치와 워크트리가 지워진 상태. 옛 PR HEAD 를 돌려준다.
 function oldMergedPr(name: string): string {
@@ -201,6 +203,41 @@ describe("저장소 밖 detached 워크트리", () => {
     const out = await runSweep(["--apply"])
     exists(path, out)
     has(out, "브랜치가 없다(detached)")
+  })
+
+  test("orch worktree temp-add 로 만든 워크트리는 연결 워크트리를 --repo 로 주거나 저장소 밖으로 옮겼거나 기록이 없어도 남긴다", async () => {
+    const plain = detached("d-plain")
+    const inside = join(fx.repo, "worktrees", "repo", "temp-a")
+    git("-C", fx.repo, "worktree", "add", "-q", "--detach", inside, "origin/main")
+    const outside = detached("d-temp")
+    const lost = detached("d-temp-lost")
+    inWorld(() => {
+      for (const [name, path] of [
+        ["a", inside],
+        ["b", outside],
+      ]) {
+        writeMarker(path, `m-${name}`)
+        writeTempRecord(fx.repo, {
+          name,
+          path,
+          sha: "a".repeat(40),
+          on_remote: true,
+          at: new Date().toISOString(),
+          session: null,
+          run: null,
+          reason: "합쳐 보기",
+          until: { pr: 7 },
+          marker: `m-${name}`,
+        })
+      }
+      writeMarker(lost, "m-lost")
+    })
+    const linked = worktree("feat-linked")
+    const out = await runSweep(["--apply"], { repos: [linked] })
+    for (const path of [inside, outside]) has(out, `남김 ${path}: temp-add 로 만든 임시 워크트리다(합쳐 보기)`)
+    has(out, `남김 ${lost}: 임시 워크트리인지 모른다`)
+    for (const path of [inside, outside, lost]) exists(path, out)
+    gone(plain, out)
   })
 
   test("지워진 폴더의 등록을 먼저 prune 한다", async () => {
