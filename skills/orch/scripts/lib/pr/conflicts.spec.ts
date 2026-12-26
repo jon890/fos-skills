@@ -93,3 +93,25 @@ test("기준 브랜치만 받고, 다른 프로세스와 ref 잠금이 부딪히
     assert.deepEqual(got, ok ? { ok: true, sha } : { ok: false, error: `git fetch origin main 실패: ${stderr}` })
   }
 })
+
+test("묶음 머지의 임시 브랜치에서 연 PR 은 충돌해도 내지 않고, 이름이 같은 fork 의 PR 은 낸다", () => {
+  const pull = (number: number, isCrossRepository: boolean): PrFacts => ({
+    state: "OPEN",
+    title: `PR ${number}`,
+    headRefName: `orch/batch/b1-${number}`,
+    headRefOid: oid(number),
+    baseRefName: "main",
+    isCrossRepository,
+    isDraft: false,
+    author: { login: "dev" },
+    url: `https://github.com/o/r/pull/${number}`,
+  })
+  const done = (code: number, stdout = ""): RunResult => ({ code, stdout, stderr: "", timedOut: false })
+  const runner = (argv: string[]): RunResult => {
+    if (argv.includes("rev-parse")) return done(0, `${"f".repeat(40)}\n`)
+    return argv.includes("merge-tree") ? done(1, `${"e".repeat(40)}\nshared.ts\n\nCONFLICT\n`) : done(0)
+  }
+  const got = withGitHub(new MemoryGitHub({ prs: { 1: pull(1, false), 2: pull(2, true) } }), () => withRun(runner, () => findConflicts("/repo", "main")))
+  assert.ok(got.ok)
+  assert.deepEqual([got.found.map((one) => one.pr.number), got.clean], [[2], []])
+})

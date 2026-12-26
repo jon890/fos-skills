@@ -145,6 +145,11 @@ const rejected: [name: string, world: Partial<World> & { pr?: Partial<PrFacts> }
   ["체크가 실패한", { pr: { statusCheckRollup: [{ ...TESTS, conclusion: "FAILURE" }] } }, /^실패한 체크 1 개: Tests\(FAILURE\)/],
   ["리뷰 스레드가 남은", { state: { threads: { 1: "0", 2: "0", 3: "2" } } }, /^미해결 리뷰 스레드 2 개$/],
   ["수정 요청이 끝나지 않은", { fixes: { "github.com/owner/repo#3": { dispatch: "d", head: head(3), nonce: "n", at: "2026-12-01T00:00:00Z" } } }, /^수정 요청이 끝나지 않았다$/],
+  [
+    "원래 Draft 이고 수정 요청이 끝나지 않은",
+    { fixes: { "github.com/owner/repo#3": { dispatch: "d", head: head(3), nonce: "n", at: "2026-12-01T00:00:00Z", wasDraft: true } } },
+    /^수정 요청이 끝나지 않았다$/,
+  ],
   ["CI 를 통과했고 최신화도 필요 없는", { pr: { isDraft: false, statusCheckRollup: [TESTS] } }, /^CI 를 이미 통과했고 .*바로 머지할 수 있다$/],
 ]
 for (const [name, { pr, ...world }, reason] of rejected) {

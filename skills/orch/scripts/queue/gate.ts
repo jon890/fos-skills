@@ -5,6 +5,8 @@
 // Draft 와 Draft 의 리뷰 미완료, 통과하지 못한 독립 검증은 머지만 막는다(`HOLD <이유>`).
 //   1. 체크가 나타났고, 필수 체크가 빠짐없이 끝났으며 실패가 없다. --wait 를 주면 체크가 나타나 끝날 때까지 기다린다.
 //      CI 가 없는 저장소는 queue.allow_no_checks 로 빈 체크 목록을 허용할 수 있다.
+//      묶기(queue.batch)를 켠 저장소의 Draft 는 체크가 없거나 필수 체크가 나타나지 않았거나 건너뛰었어도 `HOLD <이유>` 로만 알린다.
+//      Draft 인 동안 CI 가 돌지 않는 저장소에서도 worker 가 준비됨을 보고할 수 있게 하려는 것이다. 실패한 체크는 그대로 막는다.
 //   2. 미해결 리뷰 스레드가 없다
 //   3. base 와 충돌하지 않는다(mergeable 이 MERGEABLE)
 //   4. queue.auto_review 에 trusted_bots 나 review_checks 가 있으면 지금 HEAD 의 봇 영수증이나 리뷰 체크 success 가 있다(core/auto-merge.ts 의 judgeReview)
@@ -73,7 +75,7 @@
 //                 판정 줄과 이유 줄 뒤에 붙는다. PR 본문이 이유를 적어 통합 테스트 기록 없이 넘긴 모듈이다. 판정에는 넣지 않는다
 //   자동 리뷰 한도, 코디네이터 리뷰로 대신: <체크>
 //                 같은 자리에 붙는다. 한도로 실패한 리뷰 체크다. 코디네이터가 diff 를 직접 읽는다
-//   HOLD <이유>     Draft, Draft 의 리뷰 대기, 통과하지 못한 독립 검증을 한 줄씩 낸다. 보류는 gate 종료 코드에 넣지 않는다
+//   HOLD <이유>     Draft, Draft 의 리뷰 대기, 묶기를 켠 저장소의 Draft 에서 돌지 않은 CI, 통과하지 못한 독립 검증을 한 줄씩 낸다. 보류는 gate 종료 코드에 넣지 않는다
 //   GATE-MERGED <머지 커밋>
 //                 이미 머지된 PR 의 판정을 마친다
 //   GATE-FAIL <PR>
@@ -93,7 +95,7 @@ import { existsSync, realpathSync, rmSync } from "node:fs"
 import { dirname } from "node:path"
 import { fileURLToPath } from "node:url"
 import { autoMergeConfig } from "../core/auto-merge.ts"
-import { allowNoChecksOf } from "../core/queue-settings.ts"
+import { allowNoChecksOf, batchOf } from "../core/queue-settings.ts"
 import { ConfigError, loadConfig } from "../lib/config.ts"
 import { GhOffline, GhRateLimit, rateLimitReset, withGhRetryableErrors } from "../lib/github/gh.ts"
 import { repoArgProblem } from "../lib/git.ts"
@@ -348,6 +350,27 @@ async function waitingPr(stepContext: StepContext, state: StepState) {
   return pr
 }
 
+// 묶기를 켠 저장소의 Draft 에서 체크 대기가 멈췄을 때 조건 표로 다시 판정한다. 대기는 건너뛴 필수 체크와 나타나지 않은 체크를 실패로 보고 멈추지만,
+// 조건 표는 그것을 머지 단계의 이유(HOLD)로 낸다. 다른 체크가 아직 돌면 그 실패를 놓치지 않게 끝날 때까지 이어 기다린다.
+async function waitDraftBatch(stepContext: StepContext, state: StepState, remember: (progress: GateResult) => void): Promise<GateResult> {
+  const limit = Number(state.o.checkTimeout) * 60
+  for (let attempt = 0; ;) {
+    const { rest } = await waitingPr(stepContext, state)
+    const readiness = await gateReasons(stepContext, state, "all", rest ? { pr: rest } : {})
+    await waitingPr(stepContext, state)
+    const blocking = readiness.reasons.filter((r) => r.stage === "ready" && r.kind !== "review")
+    const running = blocking.length > 0 && blocking.every((r) => r.code === "ci-pending")
+    if (!running || state.gateWait.ci >= limit) return readiness
+    const pending: GateResult = { ...readiness, pending: waitLimit(state), resume: true }
+    remember(pending)
+    const left = stepContext.waitLeft?.() ?? 0
+    if (left <= 0) return pending
+    const seconds = Math.min(slowedPoll(stepContext, state.repoDir, queuePollSeconds(attempt++, Number(state.o.pollMinSec), Number(state.o.pollMaxSec))), limit - state.gateWait.ci, left)
+    await nap(stepContext, seconds)
+    state.gateWait.ci += seconds
+  }
+}
+
 // current 는 부르는 쪽이 방금 읽은 PR 이다. 충돌이 없다고 답했으면 다시 읽지 않는다. 아직 계산하는 중이거나 충돌이면 다시 읽어 확인한다.
 // 그 뒤에 바뀐 HEAD 와 상태는 체크를 읽은 뒤와 판정을 마친 뒤의 waitingPr 가 새로 읽어 찾는다
 async function waitGate(stepContext: StepContext, state: StepState, remember: (progress: GateResult) => void, requestReview: boolean, current?: GatePr): Promise<GateResult> {
@@ -366,6 +389,7 @@ async function waitGate(stepContext: StepContext, state: StepState, remember: (p
       throw e
     }
     ciPending = e instanceof CheckPending
+    if (!ciPending && state.p.draft && batchOf(loadConfig(state.repoDir)) !== null) return await waitDraftBatch(stepContext, state, remember)
     ci = { kind: "ci", stage: "ready", text: e instanceof CheckStop ? e.reason : e.message }
     if (!ciPending) remember({ reasons: [ci], notes: [] })
   }

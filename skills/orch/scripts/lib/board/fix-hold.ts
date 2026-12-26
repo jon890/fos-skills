@@ -1,9 +1,12 @@
 import { randomUUID } from "node:crypto"
+import { batchOf } from "../../core/queue-settings.ts"
+import { loadConfig } from "../config.ts"
 import { apiTarget } from "../github/gh.ts"
 import { failureText, github, type RepoRef } from "../github/port.ts"
 import { git } from "../git.ts"
 import { withOwnerLock } from "../owner-lock.ts"
 import { saveText, savedText } from "../fs.ts"
+import { leaveBatches } from "../queue/batch-guard.ts"
 import { stateFile, type StateFile } from "../state-layout.ts"
 import { FIX_KEY, parseFixDrafts, SHA, type FixDrafts } from "./fix-drafts.schema.ts"
 
@@ -31,7 +34,7 @@ function openPr(repo: string, pr: string) {
   if (state !== "OPEN" || typeof headRefName !== "string" || !headRefName || typeof headRefOid !== "string" || !SHA.test(headRefOid) || !target || typeof isDraft !== "boolean") {
     throw new Error(`열린 PR #${pr} 의 저장소, 브랜치, head 와 Draft 상태를 확인하지 못했다`)
   }
-  return { branch: headRefName, head: headRefOid.toLowerCase(), target, key: repositoryKey(target, pr), draft: isDraft }
+  return { branch: headRefName, head: headRefOid.toLowerCase(), target, url: url as string, key: repositoryKey(target, pr), draft: isDraft }
 }
 
 function setDraft(repo: string, target: RepoRef, pr: string, draft: boolean): void {
@@ -39,6 +42,19 @@ function setDraft(repo: string, target: RepoRef, pr: string, draft: boolean): vo
   if (!changed.ok) throw new Error(failureText(changed.failure))
 }
 
+// 원래 Draft 인 PR 에도 기록을 남길 저장소인가. 묶기를 켜지 않고 묶음 기록도 없으면 Draft 는 수정 요청 기록 없이 둔다.
+// 설정을 읽지 못하면 묶기를 켰는지 모르므로 남긴다. 남은 기록은 준비 보고가 지우고, 없으면 고치는 중에 다시 묶인다
+function batching(repo: string, batches: number): boolean {
+  if (batches > 0) return true
+  try {
+    return batchOf(loadConfig(repo)) !== null
+  } catch {
+    return true
+  }
+}
+
+// 묶음에서 먼저 빼고 Draft 로 바꾼 뒤 적는다. 묶음이 머지 요청 단계거나 묶음 기록을 읽지 못하면 아무것도 바꾸지 않고 던진다.
+// 잠금 순서: 이 기록을 먼저 잠그고 묶음 기록을 잠근다. 묶음 기록을 잠근 채 이 잠금을 잡지 않는다
 export function holdForFix(repo: string, pr: string, dispatch: string, takeOver: boolean): boolean {
   const file = draftFile(repo)
   return withOwnerLock(file.beside(".lock"), () => {
@@ -53,10 +69,13 @@ export function holdForFix(repo: string, pr: string, dispatch: string, takeOver:
     if (previous && previous.dispatch !== dispatch && !takeOver) {
       throw new Error(`PR #${pr} 에 다른 worker 가 맡은 수정 요청이 있다. 담당을 바꾸려면 --take-over 를 쓴다`)
     }
-    if (!previous && remote.draft) return false
+    const batches = leaveBatches(repo, { url: remote.url, number: Number(pr) }, "수정 요청을 받았다. 고친 뒤 다시 묶는다")
+    if (!previous && remote.draft && !batching(repo, batches)) return false
+    // 다시 요청하거나 담당을 넘길 때도 처음 요청의 표시를 그대로 둔다. 그 사이 누가 Ready 로 바꿨으면 여기서 Draft 로 바꾼 PR 이다
+    const wasDraft = remote.draft && (!previous || previous.wasDraft === true)
 
     if (!remote.draft) setDraft(repo, remote.target, pr, true)
-    records[remote.key] = { dispatch, head: remote.head, nonce: randomUUID(), at: new Date().toISOString() }
+    records[remote.key] = { dispatch, head: remote.head, nonce: randomUUID(), at: new Date().toISOString(), ...(wasDraft ? { wasDraft } : {}) }
     try {
       writeDrafts(file, records)
     } catch (error) {
@@ -91,8 +110,11 @@ export function prepareFixDraftRelease(repo: string, pr: string, dispatch: strin
       if (remote.key !== key || remote.head !== head) {
         throw new Error(`PR #${pr} 의 저장소나 원격 head 가 준비 보고와 다르다. push 뒤 다시 보고한다`)
       }
-      if (remote.head === record.head) return remote.draft ? `PR #${pr} 의 원격 head 가 바뀌지 않아 Draft 로 남았다` : undefined
-      if (remote.draft) setDraft(repo, remote.target, pr, false)
+      // 원래 Draft 였던 PR 은 커밋을 더하지 않고 끝났어도 요청이 끝난 것이다. 기록이 남으면 다시 묶지 못한다
+      if (!record.wasDraft) {
+        if (remote.head === record.head) return remote.draft ? `PR #${pr} 의 원격 head 가 바뀌지 않아 Draft 로 남았다` : undefined
+        if (remote.draft) setDraft(repo, remote.target, pr, false)
+      }
       delete current[key]
       writeDrafts(file, current)
     })

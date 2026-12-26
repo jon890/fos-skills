@@ -7,8 +7,11 @@ import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { test, type TestContext } from "node:test"
 import { MemoryGit } from "../../../../../modules/testkit/git-memory.ts"
+import { batchMember, batchPull, batchRecord, putBatch } from "../../../tests/fixtures/batch-record.ts"
 import { memoryOf } from "../../../tests/fixtures/github-spec.ts"
 import { inProcess } from "../../../tests/helpers/in-process.ts"
+import { checkBatch, type Batch } from "../../core/batches.schema.ts"
+import { parseFixDrafts } from "./fix-drafts.schema.ts"
 import { main as sendMain } from "../../worker/send-to-worker.ts"
 import { main as reportMain } from "../../worker/worker-report.ts"
 import { withGitHub } from "../github/port.ts"
@@ -246,4 +249,122 @@ test("정리는 닫힘을 확인한 기록만 지우고 열린 목록에서 빠�
   assert.deepEqual(c.record(), request)
   assert.equal((await sweep()).code, 0)
   assert.equal(c.record(), undefined)
+})
+
+// 묶음에 든 PR 의 수정 요청(묶음 머지 스펙 REQ6). PR 42 와 43 을 맡긴 묶음에서 42 를 고친다
+const members = [batchMember(42, BEFORE), batchMember(43, AFTER)]
+
+function batched(t: TestContext, over: Partial<Batch> = {}, draft = true) {
+  const c = setup(t)
+  c.pr.isDraft = draft
+  const file = putBatch(join(c.repo, ".orch"), batchRecord(members, over))
+  const batch = (): Batch => {
+    const read = checkBatch(JSON.parse(readFileSync(file, "utf8")), "b1")
+    assert.ok(read.ok, JSON.stringify(read))
+    return read.batch
+  }
+  return { ...c, batchFile: file, batch }
+}
+
+test("묶음에 든 PR 의 수정 요청은 메일 전에 PR 을 묶음에서 빼고, 고치는 동안 다시 묶을 수 없게 기록을 남긴다", async (t) => {
+  const c = batched(t)
+  const sent = await c.send(undefined, undefined, () => {
+    const [fixed, other] = c.batch().members
+    assert.equal(fixed.removed?.cause, "other")
+    assert.match(fixed.removed?.reason ?? "", /수정 요청/)
+    assert.equal(fixed.removed?.notifiedAt, null)
+    assert.equal(other.removed, null)
+    assert.deepEqual(c.batch().pending, [[43]])
+  })
+  assert.equal(sent.code, 0, sent.stderr)
+  assert.equal(c.mailed(), 1)
+  // orch queue batch-check 는 이 기록이 있는 PR 을 거절한다(queue/batch-check.spec.ts)
+  assert.ok(Object.hasOwn(parseFixDrafts(JSON.parse(readFileSync(c.file, "utf8"))) ?? {}, KEY))
+})
+
+test("원래 Draft 인 묶음 PR 은 준비됨 보고가 오면 커밋이 같아도 기록만 지우고 Draft 로 둔다", async (t) => {
+  for (const head of [BEFORE, AFTER]) {
+    const c = batched(t)
+    assert.equal((await c.send()).code, 0)
+    assert.equal(c.record().wasDraft, true)
+    // 다시 요청해도 원래 Draft 였다는 표시가 남는다
+    assert.equal((await c.send()).code, 0)
+    assert.equal(c.record().wasDraft, true)
+    c.pr.headRefOid = head
+    const ready = await c.ready(head)
+    assert.equal(ready.code, 0, ready.stderr)
+    assert.doesNotMatch(ready.stdout, /Draft 로 남았다/)
+    assert.equal(c.record(), undefined)
+    assert.equal(c.pr.isDraft, true)
+    assert.ok(!c.memory.calls.some(({ method }) => method === "pulls.setDraft"))
+  }
+})
+
+test("Ready 로 맡긴 묶음 PR 은 빼고 Draft 로 바꾼 뒤 준비됨 보고에서 Ready 로 돌린다", async (t) => {
+  const c = batched(t, {}, false)
+  assert.equal((await c.send()).code, 0)
+  assert.ok(c.batch().members[0].removed)
+  assert.deepEqual([c.pr.isDraft, c.record().wasDraft], [true, undefined])
+  c.pr.headRefOid = AFTER
+  assert.equal((await c.ready(AFTER)).code, 0)
+  assert.deepEqual([c.pr.isDraft, c.record()], [false, undefined])
+})
+
+test("원래 Draft 였어도 그 사이 Ready 가 된 PR 에 다시 요청하면 준비됨 보고가 Ready 로 돌린다", async (t) => {
+  const c = batched(t)
+  assert.equal((await c.send()).code, 0)
+  c.pr.isDraft = false
+  assert.equal((await c.send()).code, 0)
+  assert.deepEqual([c.pr.isDraft, c.record().wasDraft], [true, undefined])
+  c.pr.headRefOid = AFTER
+  assert.equal((await c.ready(AFTER)).code, 0)
+  assert.equal(c.pr.isDraft, false)
+})
+
+test("검사 중인 묶음에서 빼면 묶음 PR 에 합친 순서는 그대로 두고 빠진 것만 적는다", async (t) => {
+  const c = batched(t, { phase: "checking", pending: [], current: batchPull([42, 43]) })
+  assert.equal((await c.send()).code, 0)
+  assert.ok(c.batch().members[0].removed)
+  assert.deepEqual([c.batch().phase, c.batch().current?.prs], ["checking", [42, 43]])
+})
+
+const mergedPull = batchPull([42, 43], { merged: { commit: AFTER, at: "2026-12-01T00:00:00Z" } })
+for (const [name, over, reason] of [
+  ["머지 요청 단계인", { phase: "merging", pending: [], current: batchPull([42, 43]) }, /묶음 b1 은 머지 요청 단계라 수정 요청을 받지 않는다/],
+  ["묶음 PR 을 머지한", { phase: "merged", pending: [], current: mergedPull }, /묶음 b1 으로 이미 머지됐다/],
+  ["묶음 PR 을 머지하고 다음 묶음으로 넘어간", { pending: [], past: [mergedPull] }, /묶음 b1 으로 이미 머지됐다/],
+] as [string, Partial<Batch>, RegExp][]) {
+  test(`${name} 묶음의 PR 은 수정 요청을 거절하고 아무것도 바꾸지 않는다`, async (t) => {
+    const c = batched(t, over, false)
+    const before = readFileSync(c.batchFile, "utf8")
+    const sent = await c.send()
+    assert.equal(sent.code, 1, sent.stdout)
+    assert.match(sent.stderr, reason)
+    assert.equal(readFileSync(c.batchFile, "utf8"), before)
+    assert.deepEqual([c.mailed(), c.pr.isDraft, c.record()], [0, false, undefined])
+  })
+}
+
+test("다른 묶음이 머지 요청 단계여도 거기서 빠진 PR 과 남은 순서의 PR 은 뺀다", async (t) => {
+  const c = batched(t, { phase: "merging", pending: [[42]], current: batchPull([43]) })
+  assert.equal((await c.send()).code, 0)
+  assert.deepEqual([c.batch().members[0].removed?.cause, c.batch().pending], ["other", []])
+})
+
+test("묶음 기록을 읽지 못하면 묶였는지 몰라 수정 요청을 거절한다", async (t) => {
+  const c = setup(t)
+  putBatch(join(c.repo, ".orch"), "{")
+  const sent = await c.send()
+  assert.equal(sent.code, 1, sent.stdout)
+  assert.match(sent.stderr, /묶음 기록을 읽지 못해 어느 PR 이 묶였는지 모른다/)
+  assert.deepEqual([c.mailed(), c.pr.isDraft, c.record()], [0, false, undefined])
+})
+
+test("묶기를 켠 저장소는 묶음 기록이 없어도 원래 Draft 인 PR 의 수정 요청을 적는다", async (t) => {
+  const c = setup(t)
+  c.pr.isDraft = true
+  writeFileSync(join(c.repo, ".orch", "config.json"), JSON.stringify({ queue: { batch: { enabled: true, risky_paths: ["src/auth/**"] } } }))
+  const sent = await c.send()
+  assert.equal(sent.code, 0, sent.stderr)
+  assert.equal(c.record().wasDraft, true)
 })

@@ -149,6 +149,8 @@ export type ReadinessPolicy = {
   requiredRules?: RequiredRule[]
   // queue.verification_carry_over. 없거나 null 이면 겹친 PR 을 늘 다시 검증한다
   carryOver?: VerificationCarryOver | null
+  // queue.batch 를 켰는가. 켜면 Draft 에 CI 가 돌지 않은 것은 「준비됨」 을 막지 않고 머지만 막는다. CI 는 묶음 PR 에서 돈다. 없으면 꺼진 것이다
+  batch?: boolean
 }
 
 export type DeclinedBotDecision = { finding: string; run: string; question: string }
@@ -510,17 +512,27 @@ export const CONDITIONS: readonly Condition[] = [
         const text = failedChecksText(failed.length, checks, allowFail, ctx.pr.number)
         return { reasons: failed.length > 0 ? [reason(this, "ci-failed", text, "ci", "CI failed")] : [], notes: quotaNotes(quota), summary: [`fails=${failed.length}`] }
       }
-      const checks = fact.ok ? judgeChecks(fact.value, { allowNoChecks: ctx.policy.allowNoChecks, required, allowFail, skippedFails }) : null
+      // 묶기를 켠 저장소의 Draft 는 Draft 인 동안 CI 가 돌지 않을 수 있다. 체크가 없거나 필수 체크가 나타나지 않았거나 건너뛰었으면 머지만 막는다.
+      // 실패한 체크와 도는 체크는 다른 PR 과 같게 막는다
+      const draftBatch = ctx.policy.batch === true && ctx.pr.draft
+      const blockedSkips = draftBatch ? [] : skippedFails
+      const checks = fact.ok ? judgeChecks(fact.value, { allowNoChecks: ctx.policy.allowNoChecks, required, allowFail, skippedFails: blockedSkips }) : null
       const reasons: Reason[] = []
       const failed = checks?.failed.length
       if (!fact.ok) reasons.push(reason(this, "lookup", fact.error, "lookup", fact.wait))
       else if (failed !== 0) {
         // 어느 체크가 어떤 결론으로 실패했는지와 로그를 볼 명령을 붙인다(failedChecksText)
-        reasons.push(reason(this, "ci-failed", failedChecksText(failed ?? 0, checks?.checks ?? null, allowFail, ctx.pr.number, skippedFails), "ci", "CI failed"))
+        reasons.push(reason(this, "ci-failed", failedChecksText(failed ?? 0, checks?.checks ?? null, allowFail, ctx.pr.number, blockedSkips), "ci", "CI failed"))
       }
       const pending = checks?.pending
       const missing = checks?.missing.length
-      if (pending !== 0 || missing !== 0) {
+      if (draftBatch && checks && pending === 0) {
+        const hold = (code: string, text: string) => reasons.push(reason({ ...this, stage: "merge" }, code, `${text}. 묶으면 묶음 PR 에서 CI 를 돌린다`, "ci", "CI pending"))
+        const skipped = checks.checks.filter((check) => check.conclusion === "SKIPPED" && required.includes(check.name)).map((check) => check.name)
+        if (missing !== 0) hold("ci-pending", `Draft 에 필수 체크가 나타나지 않았다(${checks.missing.join(", ")})`)
+        else if (checks.state === "pending") hold("ci-none", "Draft 에 CI 체크가 하나도 없다")
+        if (skipped.length > 0) hold("ci-skipped", `Draft 에서 필수 체크를 건너뛰었다(${[...new Set(skipped)].join(", ")})`)
+      } else if (pending !== 0 || missing !== 0) {
         const names = missing ? checks?.missing.join(", ") : ""
         reasons.push(reason(this, "ci-pending", `체크가 아직 끝나지 않았다(진행 중 ${pending ?? "?"}, 나타나지 않은 필수 체크 ${names || missing?.toString() || "?"})`, "ci", "CI pending"))
       } else if (checks?.state === "pending") {

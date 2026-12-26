@@ -1125,3 +1125,29 @@ test("CI 를 이미 통과했는지는 Draft 의 건너뛴 체크를 통과로 �
   assert.equal(ciPassed(withChecks([pass]), { ...policy, required: ["Tests", "Lint"] }), false)
   assert.equal(ciPassed(snap({ checks: { ok: false, error: "체크 조회 실패" } }), policy), false)
 })
+
+test("묶기를 켠 저장소의 Draft 는 CI 가 돌지 않은 것만 머지 단계로 미루고 실패와 도는 체크는 막는다", () => {
+  const on = { ...policy, allowNoChecks: false, required: ["Tests"], batch: true }
+  const ci = (rows: unknown[], one: ReadinessPolicy, draft = true) =>
+    judgeReadiness(withChecks(rows, { draft }), one, full)
+      .reasons.filter((reason) => reason.kind === "ci")
+      .map((reason) => `${reason.stage} ${reason.code}`)
+  const other = { name: "Lint", status: "COMPLETED", conclusion: "SUCCESS" }
+  for (const blockSkippedRequired of [false, true]) {
+    const one = { ...on, blockSkippedRequired }
+    assert.deepEqual(ci([], one), ["merge ci-pending"])
+    assert.deepEqual(ci([], { ...one, required: [] }), ["merge ci-none"])
+    assert.deepEqual(ci([other], one), ["merge ci-pending"])
+    assert.deepEqual(ci([skipped, other], one), ["merge ci-skipped"])
+    assert.deepEqual(ci([pass], one), [])
+    assert.deepEqual(ci([skipped, failedLint], one), ["ready ci-failed", "merge ci-skipped"])
+    assert.deepEqual(ci([failedLint], one), ["ready ci-failed", "merge ci-pending"])
+    assert.deepEqual(ci([skipped, { ...running, name: "Lint" }], one), ["ready ci-pending"])
+  }
+  // Ready 이거나 묶기를 켜지 않았으면 지금과 같다
+  for (const rows of [[], [other], [skipped]]) {
+    const strict = { ...on, blockSkippedRequired: true }
+    assert.ok(ci(rows, strict, false).every((line) => line.startsWith("ready ")) && ci(rows, strict, false).length === 1)
+    assert.deepEqual(ci(rows, { ...strict, batch: false }), ci(rows, strict, false))
+  }
+})
