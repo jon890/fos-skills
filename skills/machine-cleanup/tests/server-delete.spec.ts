@@ -108,6 +108,34 @@ describe("이미지", () => {
     }
   })
 
+  test("받은 지 23시간 됐거나, digest 로 받았거나, 파일에서 불러와 ID 로만 기록됐거나, 만든 시각이 없는 이미지도 하루 안에 받았으면 남긴다", async () => {
+    const event = (Action: string, ID: string, ago = 60) => ({ Action, time: NOW - ago, Actor: { ID } })
+    for (const [name, change] of [
+      ["23시간 전", (f) => f.server.events.push(event("pull", "app:0", 23 * 3600))],
+      [
+        "digest",
+        (f) => {
+          f.server.images[0].digests = ["ghcr.io/x/app@sha256:1"]
+          f.server.events.push(event("pull", "ghcr.io/x/app@sha256:1"))
+        },
+      ],
+      ["ID", (f) => f.server.events.push(event("load", ID("a")))],
+      [
+        "만든 시각 없음",
+        (f) => {
+          f.server.images[0].created = ""
+          f.server.events.push(event("pull", "app:0"))
+        },
+      ],
+    ] as [string, (f: Flow) => void][]) {
+      const f = await ready()
+      change(f)
+      const r = await f.delete("images", "--apply", item("app:0", "a"))
+      assert.match(r.stdout, /남김 app:0: 받거나 만든 지 24시간이 안 됐다/, name)
+      assert.deepEqual(removed(f), [], name)
+    }
+  })
+
   test("배포 잠금을 잡았어도 조사가 24시간 유예를 정했으면 그사이 받은 이미지를 남긴다", async () => {
     const f = await ready({ lock: "/srv/ops.lock" })
     f.server.events.push({ Action: "pull", time: NOW - 60, Actor: { ID: "app:0" } })
