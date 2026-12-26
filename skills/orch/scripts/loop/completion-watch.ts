@@ -9,6 +9,7 @@
 //   되돌리는 지시가 갔는지 모르면(continueWorker 의 unsure) 되돌린 것과 같이 기록하고 DONE-SUSPECT 로 확인할 일을 알린다. 그 알림이 실패하면 다음 틱이 알림만 다시 보낸다.
 //   returned 의 `unsure:<dispatch>` 가 returnNotes 의 글을 DONE-SUSPECT 로 보낼 표시다. 보내지 못한 것이 분명한 실패는 기록하지 않아, 알림이 실패하면 다음 틱이 다시 되돌린다.
 //   준비됨 뒤 PR 이 열린 채 온 보고를 되돌릴 대상이 아니라며 건너뛰어도(지시서 없음, dispatch 가 아직 살아 있음, 브랜치에 다른 PR 이 열려 있음 등) 이유를 붙여 DONE-SUSPECT 로 한 번 알린다.
+//   이 알림은 suspects 에 `skip:<dispatch>` 로 남긴다. 같은 dispatch 의 보고가 또 오면 되돌리기만 다시 해 보고, 또 건너뛰면 알리지 않는다.
 //   PR 을 조회한 뒤 되돌리기 전에 머지됐으면 알리지 않는다. 건너뛴 종류가 no-open-pr 이고 찾아본 브랜치가 그 PR 의 브랜치일 때다.
 //   PR 을 맡지 않는 dispatch(리뷰, PR 없는 일)와 다른 저장소의 일로 확인된 dispatch 도 알리지 않는다. 준비 보고의 번호는 그 저장소의 PR 이라, 번호가 같은 이 저장소의 PR 을 잘못 가리킨다.
 // PR 을 열기 전에 온 완료 보고: 근거 없는 worker_done 인데 브랜치에 열린 PR 도, 띄운 뒤 머지된 PR 도 없으면 같은 워크트리의 worker 에게
@@ -194,8 +195,10 @@ export async function watchCompletions(repo: string, run: string, base: string, 
   const historyByDispatch = new Map(history.map((row) => [row.dispatch, row]))
   const launchOf = (dispatch: string) => readLaunch(repo, dispatch) ?? historyByDispatch.get(dispatch)
   const isReview = (dispatch: string) => reviewPrOfDispatch(repo, dispatch, historyByDispatch) !== null
-  const launchedInOtherRepo = (worktree: string) => {
+  const launchedInOtherRepo = (dispatch: string, worktree: string) => {
     if (!existsSync(repo) || !existsSync(worktree)) return false
+    // 폴더만 남았으면 git 이 바깥의 상관없는 저장소를 답할 수 있어 Orca 의 저장소로 본다
+    if (!existsSync(join(worktree, ".git"))) return inOtherRepo(repo, dispatch, worktree)
     const [current, target] = [repo, worktree].map(commonDirOf)
     return current !== null && target !== null && current !== target
   }
@@ -214,7 +217,7 @@ export async function watchCompletions(repo: string, run: string, base: string, 
       if (isReview(dispatch)) return false
       const launch = launchOf(dispatch)
       if (launch?.completion === "none") return true
-      if (launch?.worktree && launchedInOtherRepo(launch.worktree)) return true
+      if (launch?.worktree && launchedInOtherRepo(dispatch, launch.worktree)) return true
       return specNoPr(dispatch)
     },
   }
@@ -300,6 +303,8 @@ export async function watchCompletions(repo: string, run: string, base: string, 
         save()
       }
       let notice = verified.status === "suspicious" ? String(verified.reason) : ""
+      const skipped = `skip:${dispatch}`
+      let mark = dispatch
       // 사람이 머지할 PR 은 worker 에게 되돌리지 않는다. 필요한 준비 보고가 없으면 알림만 보낸다.
       let shouldReturn = verified.status === "suspicious" || prState === "OPEN"
       if (shouldReturn && launch?.spec) {
@@ -356,8 +361,9 @@ export async function watchCompletions(repo: string, run: string, base: string, 
         } else if (back.why === "returned") {
           // 준비됨 뒤의 두 번째 조기 완료도 알린다. 근거 없는 보고의 이유가 없으면 PR 이 열려 있다는 사실이 이유다
           notice = `${notice || "PR 이 열린 채 완료 보고가 왔다"} (${back.reason})`
-        } else if (pr && prState === "OPEN" && !(back.why === "no-open-pr" && back.branch === pr.branch) && ownsPr(dispatch)) {
+        } else if (pr && prState === "OPEN" && !(back.why === "no-open-pr" && back.branch === pr.branch) && !seen.suspects.includes(skipped) && ownsPr(dispatch)) {
           notice = `PR #${pr.number}(${pr.branch}) 이 열린 채 완료 보고가 왔다 (되돌리지 못했다: ${back.reason})`
+          mark = skipped
         }
       }
       const pending = seen.returnNotes?.[dispatch]
@@ -373,7 +379,7 @@ export async function watchCompletions(repo: string, run: string, base: string, 
       if (notice && !seen.suspects.includes(dispatch) && !seen.returned?.includes(dispatch)) {
         const sent = notifyRun(run, "DONE-SUSPECT", `${dispatch} ${notice}`)
         if (!sent.ok) throw new Error(`NOTICE-FAIL DONE-SUSPECT ${sent.error}`)
-        seen.suspects.push(dispatch)
+        seen.suspects.push(mark)
       }
     }
     passed(message)

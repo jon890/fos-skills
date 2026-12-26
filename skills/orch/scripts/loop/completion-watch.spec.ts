@@ -874,7 +874,7 @@ for (const sample of [
     assert.deepEqual(kinds(), ["DONE-SUSPECT"])
     assert.match(notices()[0].argv.join(" "), /이 열린 채 완료 보고가 왔다 \(되돌리지 못했다: /)
     assert.match(notices()[0].argv.join(" "), sample.reason)
-    assert.deepEqual([state().suspects, state().returned], [["d1"], undefined])
+    assert.deepEqual([state().suspects, state().returned], [["skip:d1"], undefined])
     // 다음 틱에도, 같은 dispatch 의 완료 보고가 또 와도 다시 알리지 않는다
     await watch()
     bounceRules([done("d1"), done("m2", "d1", "2026-11-10T00:02:00Z")], [readyFor("d1")], sample.status)
@@ -883,6 +883,18 @@ for (const sample of [
     assert.deepEqual(sent(), [])
     assert.ok(state().ids.includes("m2"))
   })
+test("dispatch 가 살아 있어 되돌리지 못한 뒤, 끝난 dispatch 의 완료 보고가 또 오면 되돌린다", async () => {
+  const sent = bounceSetup()
+  githubHas({ 7: openOn("feat/x") })
+  bounceRules([done("d1")], [readyFor("d1")], "running")
+  await watch()
+  assert.deepEqual([kinds(), sent()], [["DONE-SUSPECT"], []])
+  dispatches("completed")
+  bounceRules([done("d1"), done("m2", "d1", "2026-11-10T00:02:00Z")], [readyFor("d1")])
+  await watch()
+  assert.deepEqual(kinds(), ["DONE-SUSPECT", "DONE-RETURNED"])
+  assert.equal(sent().length, 1)
+})
 test("되돌리지 못한 이유를 알리는 전송이 실패하면 본 것으로 적지 않고 다음 틱이 다시 알린다", async () => {
   bounceSetup()
   githubHas({ 7: openOn("feat/x") })
@@ -892,7 +904,7 @@ test("되돌리지 못한 이유를 알리는 전송이 실패하면 본 것으�
   assert.deepEqual([state().ids, state().suspects], [["old"], []])
   rules([done("d1")], [readyFor("d1")])
   await watch()
-  assert.deepEqual([state().ids, state().suspects], [["old", "d1"], ["d1"]])
+  assert.deepEqual([state().ids, state().suspects], [["old", "d1"], ["skip:d1"]])
 })
 // PR 을 한 번 조회한 뒤에는 그 PR 이 머지돼 있다
 class MergedAfterView extends MemoryGitHub {
@@ -1320,21 +1332,27 @@ for (const launched of [true, false])
     if (launched) recordLaunch(repo, { dispatch: "own", terminal: "worker", worktree: join(repo, "worktrees", "gone"), run: "R", spec: join(repo, "removed.md"), branch: "feat/x" })
     githubHas({ 7: openOn("feat/x") })
     await watch()
-    assert.deepEqual([kinds(), state().suspects], [["DONE-SUSPECT"], ["own"]])
+    assert.deepEqual([kinds(), state().suspects], [["DONE-SUSPECT"], ["skip:own"]])
     assert.match(notices()[0].argv.join(" "), launched ? /되돌리지 못했다: 지시서를 읽지 못했다/ : /되돌리지 못했다: 띄우기 기록과 이력에 이 dispatch 가 없다/)
   })
 // 준비됨 뒤 PR 이 열린 채 온 완료의 워크트리를 git 으로 읽지 못한다. 이 저장소에는 영구 이력만 있다.
 // outer 면 폴더 바깥에 상관없는 git 저장소가 있다. broken 이면 `.git` 파일은 남았지만 주 저장소의 등록이 사라졌다.
 // owner 는 Orca 저장소 id 가 가리키는 저장소다. my-bare 는 이 저장소가 워크트리로 딸린 bare 저장소다
-for (const sample of [
+// 첫 줄이 `완료:` 면 PR 없는 일인지부터 정하므로 다른 길을 지난다
+const unreadable = [
   { name: "Orca 에서 저장소를 찾지 못하면 알린다", reported: true },
   { name: "Orca 에서 저장소를 찾지 못하고 바깥에 상관없는 저장소가 있어도 알린다", outer: true, reported: true },
   { name: "바깥에 상관없는 저장소가 있어도 Orca 가 이 저장소라고 하면 알린다", outer: true, owner: "mine", reported: true },
   { name: "Orca 에서 저장소를 찾지 못하고 `.git` 파일만 남았으면 알린다", broken: true, reported: true },
   { name: "Orca 가 이 저장소가 딸린 bare 저장소라고 하면 알린다", owner: "my-bare", reported: true },
   { name: "Orca 가 bare 인 다른 저장소라고 하면 알리지 않는다", owner: "bare", reported: false },
-] as { name: string; outer?: boolean; broken?: boolean; owner?: "mine" | "my-bare" | "bare"; reported: boolean }[])
-  test(`준비됨 뒤 PR 이 열린 채 온 완료의 워크트리를 읽지 못할 때 ${sample.name}`, async (t) => {
+  { name: "바깥에 상관없는 저장소가 있고 Orca 가 bare 인 다른 저장소라고 하면 알리지 않는다", outer: true, owner: "bare", reported: false },
+] as { name: string; outer?: boolean; broken?: boolean; owner?: "mine" | "my-bare" | "bare"; reported: boolean }[]
+for (const sample of unreadable.flatMap((one) => [
+  { ...one, subject: "끝냈다" },
+  { ...one, subject: "완료: 끝냈다" },
+]))
+  test(`준비됨 뒤 PR 이 열린 채 온 완료(${sample.subject})의 워크트리를 읽지 못할 때 ${sample.name}`, async (t) => {
     mkdirSync(join(repo, ".git"))
     const around = tempDir("completion-watch-left-", t)
     if (sample.outer) mkdirSync(join(around, ".git"))
@@ -1361,7 +1379,7 @@ for (const sample of [
     })
     const repos = sample.owner ? [{ id: "owner-id", path: sample.owner === "mine" ? repo : bare }] : null
     bin.setRules("orca", [
-      { args: ["check", "worker_done"], stdout: envelope([done("left")]) },
+      { args: ["check", "worker_done"], stdout: envelope([{ ...done("left"), subject: sample.subject }]) },
       { args: ["check", "status,question,merge_ready"], stdout: envelope([readyFor("left")]) },
       { args: ["worker-show"], stdout: JSON.stringify({ ok: true, result: { dispatch: { id: "left", status: "completed" }, worker: { worktreeId: `owner-id::${left}` } } }) },
       repos ? { args: ["repo", "list"], stdout: JSON.stringify({ ok: true, result: { repos } }) } : { args: ["repo", "list"], stdout: "", code: 1 },
@@ -1369,7 +1387,7 @@ for (const sample of [
     ])
     githubHas({ 7: openOn("feat/x") })
     await watch()
-    assert.deepEqual([kinds(), state().suspects], sample.reported ? [["DONE-SUSPECT"], ["left"]] : [[], []])
+    assert.deepEqual([kinds(), state().suspects], sample.reported ? [["DONE-SUSPECT"], ["skip:left"]] : [[], []])
     assert.ok(state().ids.includes("left"))
   })
 test("한 bare 저장소에 딸린 워크트리에 띄운 일이 준비됨 뒤 PR 이 열린 채 첫 줄 완료로 끝나도 되돌리지 못한 이유를 알린다", async (t) => {
@@ -1380,7 +1398,7 @@ test("한 bare 저장소에 딸린 워크트리에 띄운 일이 준비됨 뒤 P
   rules([{ ...done("d1"), subject: "완료: 끝냈다" }], [readyFor("d1")])
   githubHas({ 7: openOn("feat/x") })
   await watch()
-  assert.deepEqual([kinds(), state().suspects], [["DONE-SUSPECT"], ["d1"]])
+  assert.deepEqual([kinds(), state().suspects], [["DONE-SUSPECT"], ["skip:d1"]])
   assert.match(notices()[0].argv.join(" "), /되돌리지 못했다: 지시서를 읽지 못했다/)
 })
 test("Orca 의 worker 조회가 실패해도 남아 있는 다른 저장소의 워크트리로 띄운 일은 번호가 같은 이 저장소의 열린 PR 로 알리지 않는다", async (t) => {
