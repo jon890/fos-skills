@@ -114,6 +114,12 @@ export const CLEANUP_NEXT: NextRule[] = [
   [/원격 브랜치 삭제 실패|FAILED remote:/, "`git push origin --delete refs/heads/<브랜치>` 로 지운다"],
   [/옛 검증 워크트리/, "쓰는 곳이 없는지 확인하고 `git worktree remove <경로>` 로 지운다"],
   [/워크트리 자리에 남은 폴더다/, "내용을 확인하고 필요 없으면 직접 지운다"],
+  // lib/cleanup/docker.ts 가 내는 문구만 맞춘다. 짧은 출력에서는 `KEPT docker <이유>`, `KEPT docker:<대상> <이유>` 다.
+  // worker 목록이나 설정 파일을 읽지 못해 Docker 정리를 건너뛴 줄은 Docker 가 까닭이 아니라 맞지 않게 둔다
+  [
+    /(?:Docker |^KEPT docker )(?:(?:컨테이너|이미지|볼륨) (?:목록을|정보를) 읽지|\S+ 를 실행하지) 못|^KEPT docker:\S+ 목록을 읽지 못|Docker 데몬의 ID 를 읽지 못/,
+    "Docker 가 켜져 있는지 확인하고 다시 실행한다",
+  ],
   [/조회 실패|읽지 못/, "Orca 와 GitHub 조회가 되는지 확인하고 다시 실행한다"],
   [/(?:^|\s)(?:없음:|ABSENT |git worktree 가 아니다|NOT-WORKTREE )/, "`git worktree list` 로 경로를 확인한다"],
 ]

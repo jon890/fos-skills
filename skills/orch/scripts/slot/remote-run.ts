@@ -10,6 +10,10 @@
 //     첫 조각이 이 프로세스의 node(process.execPath)나 이름이 node 인 절대경로면 원격 PATH 의 `node` 로 바꾼다.
 //     워크트리 안 절대경로(`--x=/경로`, `env X=/경로` 의 값 포함)는 작업 폴더 기준 상대 경로(`./` 나 `../` 로 시작)로 바꾼다.
 //     워크트리 밖 절대경로나 `..` 로 워크트리 밖을 가리키는 상대 경로가 하나라도 있으면 바꿀 수 없다.
+//     상대 경로가 지나는 링크가 워크트리 밖을 가리켜도 같다(leavesByLink). 링크만 보내고 가리키는 폴더는 보내지 않는다.
+//     없는 파일, `--x=` 와 `X=` 뒤의 값, 셸의 `-c` 글, PATH 에서 찾는 첫 조각에는 이 확인을 하지 않는다.
+//     작업 이름이 그런 링크의 이름과 같으면(`gradle build`) 파일과 구분할 수 없어 맥에서 돈다.
+//     node_modules 는 원격이 따로 준비하므로(원격 셸 5) 밖을 가리켜도 보낸다.
 //     글 가운데에 워크트리나 홈 폴더의 경로가 든 조각(`bash -c "cd /경로 && ..."`, `file:///경로`)도 바꿀 수 없다. 그대로 보내면 원격에 그 경로가 없어
 //     검사가 실패로 끝나고, 그 실패를 검사 결과로 알린다.
 //     셸의 `-c` 글과 그 뒤 인자는 글 안에서 cd 하거나 변수로 받을 수 있어 경로를 고치지 않는다. 원격에서 뜻이 달라질 것이 있으면 바꿀 수 없다고 본다(shellReason).
@@ -69,9 +73,9 @@
 import { spawn, spawnSync } from "node:child_process"
 import type { ChildProcess } from "node:child_process"
 import { createHash, randomBytes } from "node:crypto"
-import { appendFileSync, existsSync, lstatSync, readdirSync, readFileSync, realpathSync } from "node:fs"
+import { appendFileSync, existsSync, lstatSync, readdirSync, readFileSync, readlinkSync, realpathSync } from "node:fs"
 import { homedir } from "node:os"
-import { basename, isAbsolute, join, relative, resolve } from "node:path"
+import { basename, dirname, isAbsolute, join, relative, resolve } from "node:path"
 import { loadConfig } from "../lib/config.ts"
 import { compileHeavy } from "../core/heavy.ts"
 import { shellCall } from "../core/shell-args.ts"
@@ -404,6 +408,34 @@ function shellReason(text: string, here: string, local: string[], inside: (targe
   return null
 }
 
+const outside = (rel: string): boolean => rel === ".." || rel.startsWith("../") || isAbsolute(rel)
+
+// 있는 파일의 경로가 링크를 따라 워크트리 밖으로 나가는지. 나가기 전에 node_modules 를 거치면 아니다.
+// 실제 자리는 운영체제에 묻는다(native). realpathSync 의 기본 구현은 링크 글의 `링크/..` 을 글자로만 풀어, 다른 자리를 내거나 끝나지 않는다
+function leavesByLink(worktree: string, target: string): boolean {
+  try {
+    if (!outside(relative(realpathSync.native(worktree), realpathSync.native(target)))) return false
+    let at = worktree
+    const left = relative(worktree, target).split("/")
+    // 40 은 Linux 가 한 경로에서 따라가는 링크 수의 상한이다
+    for (let hops = 0; left.length > 0 && hops < 40;) {
+      const name = left.shift() as string
+      if (name === "node_modules") return false
+      at = join(at, name)
+      if (outside(relative(worktree, at))) return true
+      if (!lstatSync(at).isSymbolicLink()) continue
+      hops++
+      const link = readlinkSync(at)
+      left.unshift(...(isAbsolute(link) ? relative(worktree, link) : link).split("/"))
+      at = isAbsolute(link) ? worktree : dirname(at)
+    }
+    return true
+  } catch {
+    // 없는 파일, 끊긴 링크, 경로가 아닌 긴 글
+    return false
+  }
+}
+
 // 원격으로 보낼 명령줄(머리 주석의 "보내는 명령줄"). worktree 는 실체 경로다. 바꿀 수 없으면 reason 을 낸다
 export function remoteArgv(argv: string[], worktree: string, cwd: string, execPath: string = process.execPath, home: string = homedir()): { argv: string[]; dir: string } | { reason: string } {
   const real = (target: string) => {
@@ -415,7 +447,7 @@ export function remoteArgv(argv: string[], worktree: string, cwd: string, execPa
   }
   const inside = (target: string) => {
     const rel = relative(worktree, real(target))
-    return rel === "" || (rel !== ".." && !rel.startsWith("../") && !isAbsolute(rel)) ? rel : null
+    return outside(rel) ? null : rel
   }
   const dir = inside(cwd)
   if (dir === null) return { reason: `작업 폴더 ${cwd} 가 워크트리 밖이다` }
@@ -443,7 +475,11 @@ export function remoteArgv(argv: string[], worktree: string, cwd: string, execPa
       const found = localPath(value)
       if (found) return { reason: `명령의 글 안에 맥 경로 ${found} 가 있다` }
       // .. 로 워크트리 밖을 가리키는 상대 경로는 원격 임시 폴더 밖이라 뜻이 달라진다
-      if (value.split("/").includes("..") && inside(resolve(cwd, value)) === null) return { reason: `상대 경로 ${value} 가 워크트리 밖을 가리킨다` }
+      if (value.split("/").includes("..")) {
+        if (inside(resolve(cwd, value)) === null) return { reason: `상대 경로 ${value} 가 워크트리 밖을 가리킨다` }
+      } else if (eq < 0 && (i > 0 || value.includes("/")) && leavesByLink(worktree, resolve(here, value))) {
+        return { reason: `상대 경로 ${value} 의 링크가 워크트리 밖을 가리킨다` }
+      }
       out.push(arg)
       continue
     }
