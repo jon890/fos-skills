@@ -47,7 +47,7 @@ npx -y oxfmt@0.82.0 --check
 
 ### 함수 사이의 빈 줄
 
-최상위의 함수 선언, 클래스, 여러 줄짜리 화살표 함수는 앞뒤를 한 줄 띄워요(사용자 결정 2026-12-26). 한 줄짜리 화살표 함수가 이어진 묶음과 오버로드 선언은 붙여 둬도 돼요. Oxfmt에는 빈 줄을 넣는 설정이 없어 Oxlint에 플러그인을 연결해 검사해요. 규칙과 제외할 폴더는 `.oxlintrc.layout.json`이 정해요.
+최상위의 함수 선언, 클래스, 여러 줄짜리 화살표 함수는 앞뒤를 한 줄 띄워요(사용자 결정 2026-12-26). 한 줄짜리 화살표 함수가 이어진 묶음, 한 함수의 오버로드 선언과 본문은 붙여 둬도 돼요. Oxfmt에는 빈 줄을 넣는 설정이 없어 Oxlint에 플러그인을 연결해 검사해요. 규칙과 제외할 폴더는 `.oxlintrc.layout.json`이 정해요.
 
 ```bash
 npx -y oxlint@1.97.0 -c .oxlintrc.layout.json --fix             # 고친다
@@ -55,6 +55,8 @@ npx -y oxlint@1.97.0 -c .oxlintrc.layout.json --deny-warnings   # CI와 같은 �
 ```
 
 두 명령 모두 `npm ci --ignore-scripts`로 의존을 설치한 체크아웃에서 돌아요. 커밋 훅은 스테이징된 파일만 검사하고, 어기면 고칠 명령을 보여요. 플러그인이 없으면 이유를 알리고 이 검사만 건너뛰어요.
+
+`modules/testkit/git-memory.ts`처럼 스킬에 복사본이 있는 파일이 바뀌었으면 `node scripts/repo-checks/sync-kit.ts`로 복사본을 맞춰요. 복사본 폴더는 검사에서 빠져 있어요.
 
 ### 일괄 변경을 건너뛰는 git blame
 

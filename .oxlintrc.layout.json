@@ -20,7 +20,7 @@
       {
         "blankLine": "always",
         "prev": {
-          "selector": ":matches(Program > FunctionDeclaration, Program > ExportNamedDeclaration[declaration.type='FunctionDeclaration'], Program > ExportDefaultDeclaration[declaration.type='FunctionDeclaration'], Program > ClassDeclaration, Program > ExportNamedDeclaration[declaration.type='ClassDeclaration'])"
+          "selector": ":matches(Program > FunctionDeclaration, Program > ExportNamedDeclaration[declaration.type='FunctionDeclaration'], Program > ExportDefaultDeclaration[declaration.type='FunctionDeclaration'], Program > ClassDeclaration, Program > ExportNamedDeclaration[declaration.type='ClassDeclaration'], Program > ExportDefaultDeclaration[declaration.type='ClassDeclaration'], Program > TSDeclareFunction, Program > ExportNamedDeclaration[declaration.type='TSDeclareFunction'], Program > ExportDefaultDeclaration[declaration.type='TSDeclareFunction'])"
         },
         "next": "*"
       },
@@ -28,13 +28,13 @@
         "blankLine": "always",
         "prev": "*",
         "next": {
-          "selector": ":matches(Program > FunctionDeclaration, Program > ExportNamedDeclaration[declaration.type='FunctionDeclaration'], Program > ExportDefaultDeclaration[declaration.type='FunctionDeclaration'], Program > ClassDeclaration, Program > ExportNamedDeclaration[declaration.type='ClassDeclaration'])"
+          "selector": ":matches(Program > FunctionDeclaration, Program > ExportNamedDeclaration[declaration.type='FunctionDeclaration'], Program > ExportDefaultDeclaration[declaration.type='FunctionDeclaration'], Program > ClassDeclaration, Program > ExportNamedDeclaration[declaration.type='ClassDeclaration'], Program > ExportDefaultDeclaration[declaration.type='ClassDeclaration'], Program > TSDeclareFunction, Program > ExportNamedDeclaration[declaration.type='TSDeclareFunction'], Program > ExportDefaultDeclaration[declaration.type='TSDeclareFunction'])"
         }
       },
       {
         "blankLine": "always",
         "prev": {
-          "selector": ":matches(Program > VariableDeclaration[declarations.0.init.type='ArrowFunctionExpression'], Program > ExportNamedDeclaration[declaration.declarations.0.init.type='ArrowFunctionExpression'])",
+          "selector": ":matches(Program > VariableDeclaration[declarations.0.init.type='ArrowFunctionExpression'], Program > ExportNamedDeclaration[declaration.declarations.0.init.type='ArrowFunctionExpression'], Program > ExportDefaultDeclaration[declaration.type='ArrowFunctionExpression'])",
           "lineMode": "multiline"
         },
         "next": "*"
@@ -43,16 +43,18 @@
         "blankLine": "always",
         "prev": "*",
         "next": {
-          "selector": ":matches(Program > VariableDeclaration[declarations.0.init.type='ArrowFunctionExpression'], Program > ExportNamedDeclaration[declaration.declarations.0.init.type='ArrowFunctionExpression'])",
+          "selector": ":matches(Program > VariableDeclaration[declarations.0.init.type='ArrowFunctionExpression'], Program > ExportNamedDeclaration[declaration.declarations.0.init.type='ArrowFunctionExpression'], Program > ExportDefaultDeclaration[declaration.type='ArrowFunctionExpression'])",
           "lineMode": "multiline"
         }
       },
       {
         "blankLine": "any",
         "prev": {
-          "selector": ":matches(Program > TSDeclareFunction, Program > ExportNamedDeclaration[declaration.type='TSDeclareFunction'])"
+          "selector": ":matches(Program > TSDeclareFunction, Program > ExportNamedDeclaration[declaration.type='TSDeclareFunction'], Program > ExportDefaultDeclaration[declaration.type='TSDeclareFunction'])"
         },
-        "next": "*"
+        "next": {
+          "selector": ":matches(Program > FunctionDeclaration, Program > ExportNamedDeclaration[declaration.type='FunctionDeclaration'], Program > ExportDefaultDeclaration[declaration.type='FunctionDeclaration'], Program > TSDeclareFunction, Program > ExportNamedDeclaration[declaration.type='TSDeclareFunction'], Program > ExportDefaultDeclaration[declaration.type='TSDeclareFunction'])"
+        }
       }
     ]
   }
