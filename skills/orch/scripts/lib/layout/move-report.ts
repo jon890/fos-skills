@@ -33,10 +33,10 @@ const listed = (names: string[], most = 10): string => names.slice(0, most).join
 function lateText(result: MoveResult): string[] {
   const places = result.late_places ?? []
   const unsure = [...new Set(result.late)].filter((name) => !places.some((one) => one.name === name))
-  const base = result.outcome === "moved" ? "store/unknown/" : "state/"
+  const where = result.outcome === "moved" ? "옛 버전이 만들어 store/unknown/ 바로 아래나" : "옛 버전이 만들어 state/ 바로 아래나"
   return [
     ...(places.length > 0 ? [`옮기는 동안 옛 버전이 만들어 따로 둔 것: ${listed(places.map(({ place }) => place))}`] : []),
-    ...(unsure.length > 0 ? [`옮기는 동안 옛 버전이 만들어 ${base} 바로 아래나 그 안의 late-<시각> 폴더에 따로 둔 것: ${listed(unsure)}`] : []),
+    ...(unsure.length > 0 ? [`옮기는 동안 ${where} 그 안의 late-<시각> 폴더에 따로 둔 것: ${listed(unsure)}`] : []),
   ]
 }
 
