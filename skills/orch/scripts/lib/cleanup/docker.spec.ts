@@ -1036,6 +1036,8 @@ describe("라벨 회수", () => {
       ["빈 줄만 낸 실패", fail("\n")],
       ["시간 초과", { ...fail(gone), timedOut: true }],
       ["없는 대상과 섞인 다른 오류", fail(`${gone}\nError response from daemon: context deadline exceeded`)],
+      ["사라진 볼륨과 섞인 다른 오류", fail("Error response from daemon: get v2: no such volume\nError response from daemon: get v1: context deadline exceeded")],
+      ["볼륨을 찾다가 난 다른 오류", fail("Error response from daemon: get v1: plugin lookup failed: no such volume driver")],
       ["깨진 출력", ok("[{")],
     ]
     for (const head of ["image inspect", "volume inspect"]) {
@@ -1096,6 +1098,20 @@ describe("라벨 회수", () => {
     const index = fakeIndex([d1])
     run(fail("Error response from daemon: get v1: no such volume"), index, d1)
     assert.equal(index.store.get("d1"), null)
+  })
+
+  test("볼륨을 조회하는 사이 하나가 사라져도 나머지 볼륨을 지우고 인덱스와 요약까지 끝낸다", () => {
+    for (const reason of ["get v2: no such volume", "No such volume: v2"]) {
+      const { runner, calls } = fakeDocker({ containers: [], volumes: [{ name: "v1", labels: { "orch.dispatch": "d1", "com.docker.compose.project": "app" } }] })
+      const d1 = reclaimOf("d1", { volumes: ["v1", "v2"] })
+      const index = fakeIndex([d1])
+      const { lines, log } = collect()
+      const vanishing = answering(answering(runner, "volume ls", ok("v1\nv2\n")), "volume inspect", (args) => ({ ...fail(`Error response from daemon: ${reason}`), stdout: runner(args).stdout }))
+      dockerCleanup({ apply: true, log, runner: vanishing, reclaim: [d1], updateIndex: index.update, gone: () => true })
+      assert.deepEqual(removals(calls), ["volume rm v1"], `${reason}: ${lines.join("\n")}`)
+      assert.match(lines.at(-1) ?? "", /^Docker 회수 요약: .*볼륨 1 /)
+      assert.equal(index.store.get("d1"), null)
+    }
   })
 
   test("Docker 데몬이 다르거나 ID 조회가 실패하면 같은 라벨의 자원이 보여도 지우지 않는다", () => {
