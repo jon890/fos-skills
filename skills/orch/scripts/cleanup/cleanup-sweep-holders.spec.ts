@@ -2,10 +2,31 @@
 // 가짜 실행 파일, 상태와 공통 도우미는 fixtures/cleanup-sweep.ts 가 소유한다.
 
 import assert from "node:assert/strict"
-import { mkdirSync, readFileSync, writeFileSync } from "node:fs"
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs"
 import { join } from "node:path"
 import { describe, test } from "node:test"
-import { HOOK, type Proc, type Row, branches, calls, exists, fx, git, gone, has, idleShell, lacks, runSweep, squashMerge, sweepCalls, worktree } from "../../tests/fixtures/cleanup-sweep.ts"
+import {
+  HOOK,
+  type Proc,
+  type Row,
+  branches,
+  calls,
+  exists,
+  freshGoneBranch,
+  fx,
+  git,
+  gone,
+  has,
+  hook,
+  idleShell,
+  inWorld,
+  lacks,
+  runSweep,
+  squashMerge,
+  sweepCalls,
+  worktree,
+} from "../../tests/fixtures/cleanup-sweep.ts"
+import { recordLaunch } from "../lib/launch/launched.ts"
 import { withRun } from "../lib/proc.ts"
 import { liveTerminals } from "./steps/terminals.ts"
 
@@ -26,6 +47,15 @@ function reopenedShell(name: string, opts: { child?: boolean; agent?: string; sc
   fx.terminals = [{ handle: "term_shell", worktreePath: path, ...(opts.agent ? { agentIdentity: opts.agent } : {}) }]
   fx.processes = [...shell.processes, ...(opts.child ? [{ pid: 502, ppid: 501, cwd: path, command: "sleep 100" }] : [])]
   fx.scope = opts.scope ?? "bound"
+  return path
+}
+
+// 지금 Run 에는 worker 행이 없고 띄우기 기록만 남은 머지된 워크트리
+function launchedByOld(name: string): string {
+  const path = worktree(name)
+  squashMerge(name, path)
+  inWorld(() => recordLaunch(fx.repo, { dispatch: "ctx_old", branch: name, worktree: path, run: "old", terminal: null }))
+  fx.runs = { current: [] }
   return path
 }
 
@@ -143,6 +173,28 @@ describe("Orca 가 worker 반납 뒤 띄운 빈 셸", () => {
     has(again, "다른 Run 의 worker 터미널 term_shell")
     lacks(calls(), "terminal close")
   })
+
+  for (const [what, make, scope] of [
+    ["PR 이 MERGED 인지 모르는 워크트리", () => freshGoneBranch("feat-s6"), []],
+    ["끝난 Run 이 띄운 워크트리", () => launchedByOld("feat-s7"), ["--run", "current"]],
+  ] as const) {
+    test(`${what}에 정리하는 사이 열린 빈 셸은 닫지 않고 남긴다`, async () => {
+      const path = make()
+      // 저장소 핸들러는 열린 터미널이 없는 것을 확인한 뒤 불린다. 그때 사용자가 셸을 연다
+      hook("before-cleanup", 0)
+      const file = join(fx.tmp, "state.json")
+      fx.answers.set(join(fx.bin, "lsof"), () => {
+        if (!existsSync(fx.hookLog)) return null
+        const state = JSON.parse(readFileSync(file, "utf8"))
+        writeFileSync(file, JSON.stringify({ ...state, terminals: [{ handle: "term_shell", worktreePath: path }], processes: idleShell(path).processes }))
+        return null
+      })
+      const out = await runSweep([...scope, "--apply"])
+      exists(path, out)
+      has(out, "다음 실행에서 다시 시도")
+      lacks(calls(), "terminal close")
+    })
+  }
 
   test("--apply 가 없으면 다시 열린 셸을 닫지 않는다", async () => {
     const path = reopenedShell("feat-s5")
@@ -358,6 +410,29 @@ describe("worker 가 끝난 뒤에도 경로를 쥔 프로세스 (--kill-holders
     const out = await runSweep(["--run", "run_x", "--kill-holders", "--apply"])
     exists(path, out)
     has(out, "Orca 터미널이 남아 있거나")
+    assert.deepEqual(killCalls(), [])
+  })
+
+  test("PR 이 MERGED 인지 모르는 채 머지로 판정한 워크트리의 프로세스는 끄지 않는다", async () => {
+    // 막 만든 브랜치도 커밋이 없고 upstream 이 사라지면 머지된 것으로 판정된다. 그 안의 세션은 일하는 중일 수 있다
+    const path = freshGoneBranch("feat-k11")
+    fx.processes = [{ pid: 900_000_711, ppid: 1, cwd: path, command: "claude --resume" }]
+    const out = await runSweep(["--kill-holders", "--apply"])
+    exists(path, out)
+    has(out, "남은 프로세스를 끄지 않는다: PR 이 MERGED 가 아니고")
+    assert.deepEqual(killCalls(), [])
+  })
+
+  test("프로세스를 끄기 직전에 터미널 목록을 읽지 못하면 끄지 않는다", async () => {
+    const path = finishedWorkerWithHolders("feat-k12")
+    // 저장소 핸들러는 끄기 직전에 불린다. 그 뒤부터 Orca 가 터미널 목록에 답하지 못한다
+    hook("before-cleanup", 0)
+    fx.answers.set(join(fx.bin, "orca"), (args) =>
+      args[0] === "terminal" && args[1] === "list" && existsSync(fx.hookLog) ? { code: 1, stdout: "", stderr: "orca: 응답 없음\n", timedOut: false } : null,
+    )
+    const out = await runSweep(["--run", "run_x", "--kill-holders", "--apply"])
+    exists(path, out)
+    has(out, "남은 프로세스를 끄지 않는다: 그 경로에 Orca 터미널이 남아 있거나 터미널 목록을 읽지 못했다")
     assert.deepEqual(killCalls(), [])
   })
 
