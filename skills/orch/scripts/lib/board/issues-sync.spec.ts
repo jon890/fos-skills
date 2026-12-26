@@ -974,6 +974,55 @@ for (const issue of [URL7, undefined]) {
   })
 }
 
+const second = (extra: Record<string, unknown> = {}) => ({ id: "feat-b", title: "함께 쓰는 항목", status: "doing", issue: URL1, ...extra })
+
+for (const [change, patch] of [
+  ["다른 이슈로 바꾼", { issue: URL7 }],
+  ["비운", { issue: undefined }],
+  ["비웠지만 업무 칸에는 그 이슈가 남은", { issue: undefined, task: URL1 }],
+] as const) {
+  for (const gone of [false, true]) {
+    test(`이슈를 나눠 쓰던 항목 하나가 이슈 칸을 ${change} 뒤 ${gone ? "보드에서 사라져도" : "보드에 남아 있어도"} 남은 항목이 끝나면 그 항목의 PR 로 완료 닫기를 한다`, async () => {
+      const f = await linked()
+      writeFileSync(f.config, JSON.stringify({ issues: { enabled: true, link_from_task: true } }))
+      patchGh(f, { issues: { ...ghState(f).issues, ...open7 } })
+      setBoard(f, [item(f), second()])
+      await tick(f)
+      const changed = item(f, { ...patch, "merged-pr": "99" })
+      setBoard(f, [changed, second()])
+      await assertUntouched(f, () => tick(f), detachedLine(patch.issue ?? "빈 칸"))
+      const rest = gone ? [] : [changed]
+      for (let n = 0; n < 3; n += 1) {
+        setBoard(f, [...rest, second()])
+        await assertUntouched(f, () => tick(f))
+      }
+      setBoard(f, [...rest, second({ status: "done", "merged-pr": "12" })])
+      assert.deepEqual(await tick(f), [`ISSUE-CLOSED feat-b ${URL1} completed`])
+      assert.match(issue1(f).comments.at(-1)!.body, /^머지된 PR: #12\n/)
+      assert.equal(ghState(f).issues[`${SLUG}#7`].state, "open")
+    })
+  }
+}
+
+test("이슈를 한 항목에서 다른 항목으로 옮기면 옮겨 받은 항목이 끝날 때 닫는다", async () => {
+  const f = await linked()
+  setBoard(f, [item(f, { issue: undefined, status: "done" }), second()])
+  await assertUntouched(f, () => tick(f), detachedLine("빈 칸"))
+  await assertUntouched(f, () => tick(f))
+  setBoard(f, [second({ status: "done", "merged-pr": "12" })])
+  assert.deepEqual(await tick(f), [`ISSUE-CLOSED feat-b ${URL1} completed`])
+})
+
+test("이슈를 나눠 쓰던 항목을 모두 떼어 내면 모두 끝나고 사라져도 닫지 않는다", async () => {
+  const f = await linked()
+  setBoard(f, [item(f), second()])
+  await tick(f)
+  setBoard(f, [item(f, { issue: undefined, status: "done" }), second({ issue: undefined, status: "done" })])
+  assert.equal((await tick(f)).filter((line) => line.startsWith("ISSUE-DETACHED ")).length, 2)
+  setBoard(f, [])
+  for (let n = 0; n < 3; n += 1) await assertUntouched(f, () => tick(f))
+})
+
 test("틱 사이에 이슈 칸을 원래 이슈로 되돌리고 바로 지운 항목은 지금처럼 완료로 닫는다", async () => {
   const f = await linked()
   setBoard(f, [item(f, { issue: URL7 })])

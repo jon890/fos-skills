@@ -12,7 +12,7 @@ import { stagesOf } from "../core/milestones.ts"
 import { describe, test, type TestContext } from "node:test"
 import { claimBody, parseMarker } from "../lib/distribution/claims.ts"
 import { cloudRecords, editCloudRecords } from "../lib/cloud/records.ts"
-import { issuesFile } from "../lib/board/issues.ts"
+import { issuesFile, syncIssues } from "../lib/board/issues.ts"
 import { cloudRow } from "../../tests/helpers/cloud-world.ts"
 import { captured, handoffEnv, sendHandoff } from "./board-handoff.ts"
 import {
@@ -697,6 +697,45 @@ describe("루프가 넘기는 인계", () => {
     await assert.rejects(auto(w), /사람이 단 인계 준비 표시 ho-\S+ 가 있어 루프가 넘기지 않는다/)
     assert.deepEqual([readRecords(w.a.repo)[0].state, box(w).length], ["preparing", 0])
   })
+})
+
+test("이슈를 바꾸고 첫 틱 전에 인계로 내린 항목의 옛 이슈는 닫지 않는다", async () => {
+  const w = world()
+  const old = "jon890/fos-skills#8"
+  const gh = JSON.parse(readFileSync(w.gh, "utf8"))
+  gh.issues[old] = { title: "옛 이슈", state: "open", comments: [], assignees: [] }
+  gh.repos = { "jon890/fos-skills": { visibility: "public", owner: "jon890", default_branch: "main" } }
+  writeFileSync(w.gh, JSON.stringify(gh))
+  const now = new Date().toISOString()
+  await asMac(w, w.a, () =>
+    issuesFile(w.a.repo).write((path) => {
+      mkdirSync(dirname(path), { recursive: true })
+      const record = {
+        item: "feat-a",
+        feature: null,
+        issue: "https://github.com/jon890/fos-skills/issues/8",
+        token: null,
+        state: "linked",
+        reason: null,
+        missing: 0,
+        project: "none",
+        request: null,
+        linkedAt: now,
+        createdAt: now,
+        updatedAt: now,
+      }
+      writeFileSync(path, JSON.stringify({ baseline: {}, items: { "feat-a": record }, closures: {} }))
+    }),
+  )
+  ok(await send(w))
+  ok(await syncB(w))
+  const done = await syncA(w)
+  ok(done)
+  assert.match(String(done.stdout), /^ISSUE-DETACHED feat-a: 보드의 이슈가 \S+\/8 에서 \S+ 로 바뀌었다/m)
+  assert.match(String(done.stdout), /^HANDOFF-DONE feat-a \S+ 원본 항목을 내렸다$/m)
+  for (let n = 0; n < 3; n += 1) assert.deepEqual(await asMac(w, w.a, () => syncIssues(w.a.repo)), [])
+  const state = JSON.parse(readFileSync(w.gh, "utf8")).issues[old]
+  assert.deepEqual([state.state, state.comments], ["open", []])
 })
 
 test("이슈가 업무 관리에서 온 것이면 그 사실을 함께 보내고, 이슈 기록이 다른 이슈의 것이면 출처를 적지 않는다", async () => {

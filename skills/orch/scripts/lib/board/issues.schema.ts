@@ -52,7 +52,7 @@ export type IssueRecord = {
   finalPr: string | null
   // 보드에서 항목이 없다고 본 연속 틱 수. 2 까지만 센다. 두 틱 연속 없을 때만 삭제로 본다
   missing: number
-  // 연결한 뒤 보드의 이슈 칸이 이 이슈와 달라졌다(다른 이슈로 바꿨거나 비웠다). 항목이 사라진 뒤에도 이 이슈에 댓글을 달거나 닫지 않는다.
+  // 연결한 뒤 보드의 이슈 칸이 이 이슈와 달라졌다(다른 이슈로 바꿨거나 비웠다). 이 이슈를 닫을지 정할 때 이 기록은 빼고 남은 연결만 본다.
   // 보드가 이 이슈로 돌아오면 지운다. 옛 기록에는 없다
   detached?: true
   // Project 에 넣은 결과. 설정이 없거나 이미 연결된 이슈를 받아들인 항목이면 none, 아직 넣어 보지 않았으면 null
@@ -74,6 +74,8 @@ export type IssueRecord = {
 type Closure = {
   // 이슈를 닫았다
   closed?: boolean
+  // 닫은 것을 기록한 시각. 이보다 나중에 만든 같은 id 의 보드 항목은 다른 일이다. 옛 기록에는 없다
+  closedAt?: string
   // 닫는 이유
   reason?: "completed" | "not planned"
   // 완료 댓글. token 은 댓글 끝 표지(`<!-- orch-issue-close <token> -->`)의 값, login 은 쓴 계정, id 는 GitHub 댓글 id 다. 쓰기 결과를 확인하기 전에는 id 가 없다

@@ -25,6 +25,7 @@ import {
 } from "../../../tests/helpers/issues-fixture.ts"
 import { newRecord, writeRequest } from "../coordinator/requests.ts"
 import { withGitHub } from "../github/port.ts"
+import { ghTransient } from "../launch/launch-retry.ts"
 import { ensureIssue, ensureIssueForDistribution, launchIssueInput, linkPreparedIssue, prepareIssue, recordBaseline, syncIssues, type LaunchInput } from "./issues.ts"
 
 const DEVICE = "peer-device-name"
@@ -397,27 +398,32 @@ test("지시서로 준비한 이슈가 이미 다른 이슈를 기록한 항목�
   assert.equal(boardItems(f)[0].issue, recorded)
 })
 
-// 완료해 이슈가 닫힌 feat-a. 돌려주는 값은 이슈가 닫히기 전의 항목이다
-async function finished(): Promise<{ f: IssueFixture; row: Record<string, unknown> }> {
+// 완료해 이슈가 닫힌 feat-a. row 는 이슈가 닫히기 전의 항목, recreated 는 끝난 항목이 없어진 뒤 같은 id 로 올린 다른 일이다
+const CREATED = "2026-12-01T09:00:00+09:00"
+const LATER = "2099-01-01T09:00:00+09:00"
+async function finished(): Promise<{ f: IssueFixture; row: Record<string, unknown>; recreated: Record<string, unknown> }> {
   const f = issueFixture()
-  const [row] = boardItems(f)
+  const row = { ...boardItems(f)[0], createdAt: CREATED }
+  setBoard(f, [row])
   assert.equal((await boardIssue(f, "feat-a")).code, 0)
-  setBoard(f, [{ ...boardItems(f)[0], status: "done" }])
+  setBoard(f, [{ ...boardItems(f)[0], status: "done", "merged-pr": "12" }])
   assert.match((await tick(f)).join("\n"), /ISSUE-CLOSED feat-a/)
-  return { f, row }
+  return { f, row, recreated: { ...row, createdAt: LATER } }
 }
 const STARTED_CLOSED = `CLAIM-REFUSED feat-a 이슈 ${URL1} 가 이미 닫혔다. 새 일이면 다른 항목 id 로 올린다`
+const reopenIssue = (f: IssueFixture) => patchGh(f, { issues: { [`${SLUG}#1`]: { ...ghState(f).issues[`${SLUG}#1`], state: "open" } } })
+const launchText = (f: IssueFixture, text: string) => inIssues(f, () => prepareIssue(f.repo, launchIssueInput(f.repo, text)))
+const started = ({ ok, issue, lines }: Awaited<ReturnType<typeof prepare>>) => [ok, issue, lines]
 
 test("이슈가 닫힌 항목의 id 로 새 항목을 올리면 닫힌 이슈로 시작하지 않고 이유를 알리며 새 이슈도 만들지 않는다", async () => {
-  const { f, row } = await finished()
+  const { f, recreated } = await finished()
   setBoard(f, [])
   await tick(f)
-  setBoard(f, [row])
+  setBoard(f, [recreated])
   const before = writes(f)
   assert.deepEqual(await tick(f), [`ISSUE-SKIP feat-a: 이슈 ${URL1} 가 이미 닫혔다. 새 일이면 다른 항목 id 로 올린다`])
   assert.deepEqual(await tick(f), [], "같은 이유는 다시 알리지 않는다")
-  const prepared = await prepare(f)
-  assert.deepEqual([prepared.ok, prepared.issue, prepared.lines], [false, null, [STARTED_CLOSED]])
+  assert.deepEqual(started(await prepare(f)), [false, null, [STARTED_CLOSED]])
   const command = await boardIssue(f, "feat-a")
   assert.equal(command.code, 1)
   assert.match(command.stdout, /^ISSUE-SKIP feat-a: 이슈 .* 가 이미 닫혔다/)
@@ -425,19 +431,122 @@ test("이슈가 닫힌 항목의 id 로 새 항목을 올리면 닫힌 이슈로
   assert.equal(boardItems(f)[0].issue, undefined)
 })
 
-test("닫힌 이슈가 적힌 항목을 다시 열어도 그 이슈로 시작하지 않고, 사람이 이슈를 다시 열었거나 다른 이슈를 적었으면 시작한다", async () => {
+test("끝난 항목을 지운 뒤 같은 id 의 지시서를 띄우면 보드에 새 항목이 생기기 전에도 닫힌 이슈로 시작하지 않는다", async () => {
   const { f } = await finished()
-  const row = { ...boardItems(f)[0], status: "wait" }
-  setBoard(f, [row])
-  const prepared = await prepare(f)
-  assert.deepEqual([prepared.ok, prepared.issue, prepared.lines], [false, null, [STARTED_CLOSED]])
-  setBoard(f, [{ ...row, issue: URL7 }])
-  assert.deepEqual([(await prepare(f)).ok, (await prepare(f)).issue], [true, URL7])
-  setBoard(f, [row])
-  const { issues } = ghState(f)
-  patchGh(f, { issues: { [`${SLUG}#1`]: { ...issues[`${SLUG}#1`], state: "open" } } })
-  assert.deepEqual([(await prepare(f)).ok, (await prepare(f)).issue], [true, URL1])
+  setBoard(f, [])
+  assert.deepEqual(started(await launchText(f, "# 다른 일\n\n보드 항목 id: feat-a\n\n## 할 일\n\n일\n")), [false, null, [STARTED_CLOSED]])
 })
+
+for (const [name, head] of [
+  ["리뷰", "보드 항목 id: feat-a\n리뷰 PR: #12\n"],
+  ["검증", "보드 항목 id: feat-a\n리뷰 PR: #12\nworker 역할: 검증\n"],
+  ["후속 구현", "보드 항목 id: feat-a\n"],
+] as const) {
+  test(`보드에 남은 끝난 항목에 ${name} worker 를 붙이면 전처럼 그 항목의 이슈로 시작한다`, async () => {
+    const { f } = await finished()
+    const calls = ghState(f).calls.length
+    assert.deepEqual(started(await launchText(f, `# 일\n\n${head}\n## 할 일\n\n일\n`)), [true, URL1, []])
+    assert.equal(ghState(f).calls.length, calls, "닫힌 이슈를 조회하거나 고치지 않는다")
+  })
+}
+
+for (const [name, issue] of [
+  ["이슈 칸이 그대로인", URL1],
+  ["이슈 칸을 비운", undefined],
+] as const) {
+  test(`후속 구현으로 다시 연 ${name} 항목은 틱이 돈 뒤 이어 띄우거나 다시 띄워도 막히지 않는다`, async () => {
+    const { f } = await finished()
+    setBoard(f, [{ ...boardItems(f)[0], status: "doing", issue }])
+    for (let n = 0; n < 2; n += 1) {
+      assert.deepEqual(started(await prepare(f)), [true, URL1, []])
+      assert.deepEqual(await tick(f), [])
+    }
+  })
+}
+
+test("끝난 항목인지 구분할 값이 없거나 보드를 읽지 못하면 전처럼 시작하고 한 줄로 알린다", async () => {
+  const { f } = await finished()
+  const { createdAt: _, ...old } = boardItems(f)[0]
+  const unsure = /^ISSUE-REUSED feat-a: 이슈 \S+\/1 가 이미 닫혔다\. 그 이슈로 끝낸 항목인지 구분하지 못해 그대로 시작한다/
+  for (const issue of [URL1, undefined]) {
+    setBoard(f, [{ ...old, issue }])
+    const done = await prepare(f)
+    assert.deepEqual([done.ok, done.issue, done.lines.length], [true, URL1, 1])
+    assert.match(done.lines[0], unsure)
+  }
+  writeFileSync(f.board, "{깨진 보드")
+  const broken = await prepare(f)
+  assert.deepEqual([broken.ok, broken.issue], [true, URL1])
+  assert.match(broken.lines[0], unsure)
+})
+
+test("닫은 시각이 없는 옛 기록은 연결한 시각과, 항목이 없어졌던 기록으로 끝난 항목과 다른 일을 구분한다", async () => {
+  const { f, recreated } = await finished()
+  const row = boardItems(f)[0]
+  const file = join(f.repo, ".orch", "state", "issues.json")
+  const data = issueRecords(f)
+  delete data.closures["jon890/fos-skills#1"].closedAt
+  writeFileSync(file, JSON.stringify(data))
+  assert.deepEqual(started(await prepare(f)), [true, URL1, []])
+  setBoard(f, [recreated])
+  assert.match((await prepare(f)).lines[0], /^ISSUE-REUSED feat-a: /)
+  setBoard(f, [])
+  await tick(f)
+  await tick(f)
+  setBoard(f, [recreated])
+  assert.deepEqual(started(await prepare(f)), [false, null, [STARTED_CLOSED]])
+  setBoard(f, [row])
+  assert.deepEqual(started(await prepare(f)), [true, URL1, []])
+})
+
+test("같은 id 의 다른 일이라도 사람이 이슈를 다시 열었거나 다른 이슈를 적었으면 시작한다", async () => {
+  const { f, recreated } = await finished()
+  setBoard(f, [{ ...recreated, issue: URL1 }])
+  assert.deepEqual(started(await prepare(f)), [false, null, [STARTED_CLOSED]])
+  setBoard(f, [{ ...recreated, issue: URL7 }])
+  assert.deepEqual(started(await prepare(f)), [true, URL7, []])
+  reopenIssue(f)
+  for (const issue of [URL1, undefined]) {
+    setBoard(f, [{ ...recreated, issue }])
+    assert.deepEqual(started(await prepare(f)), [true, URL1, []])
+  }
+})
+
+test("다시 연 이슈의 조회가 실패하면 닫혔다고 하지 않고 조회 실패를 알리며 다시 시도할 실패로 남긴다", async () => {
+  const { f, recreated } = await finished()
+  setBoard(f, [{ ...recreated, issue: URL1 }])
+  reopenIssue(f)
+  const failed = await inIssues(f, () => {
+    const memory = new FileIssuesGitHub(f.state)
+    memory.failNext("issues.view", { kind: "timeout" })
+    return withGitHub(memory, () => prepareIssue(f.repo, { item: "feat-a", featureRepo: f.repo, folder: FOLDER, ref: null }))
+  })
+  assert.deepEqual([failed.ok, failed.issue, failed.failure], [false, null, "timeout"])
+  assert.match(failed.lines[0], /^ISSUE-ERROR feat-a: 이슈 \S+\/1 가 다시 열렸는지 확인하지 못했다: /)
+  assert.match(failed.lines[1], /^CLAIM-REFUSED feat-a 이슈 \S+\/1 의 상태를 조회하지 못해 시작하지 않는다/)
+  assert.doesNotMatch(failed.lines.join("\n"), /이미 닫혔다/)
+  const waits = failed.lines.filter((line) => line.startsWith("ISSUE-")).join("\n")
+  assert.equal(ghTransient(waits, failed.failure)?.cause, "network")
+  assert.deepEqual(started(await prepare(f)), [true, URL1, []])
+})
+
+for (const ticked of [true, false]) {
+  test(`사람이 이슈 칸을 비운 항목을 ${ticked ? "틱이 돈 뒤" : "첫 틱 전에"} 넘기면 옛 이슈를 되돌리지 않고 이유를 들어 거절한다`, async () => {
+    const f = issueFixture({ config: {}, items: [{ id: "feat-a", title: "기능 A", status: "wait" }] })
+    await distribute(f)
+    const { issue: _, ...cleared } = boardItems(f)[0]
+    setBoard(f, [cleared])
+    if (ticked) await tick(f)
+    const before = [writes(f), issueRecords(f)]
+    const done = await distribute(f)
+    assert.deepEqual([done.ok, done.issue], [false, null])
+    assert.match(done.lines.join("\n"), /^ISSUE-SKIP feat-a: 연결했던 이슈 \S+\/1 가 보드의 이슈 칸에 없다/)
+    assert.deepEqual([writes(f), issueRecords(f)], before)
+    assert.equal(boardItems(f)[0].issue, undefined)
+    setBoard(f, [{ ...cleared, issue: URL1 }])
+    assert.deepEqual([(await distribute(f)).issue, issueRecords(f).items["feat-a"].detached], [URL1, undefined])
+  })
+}
 
 // ---- 붙이기와 업무 참조 ----
 
