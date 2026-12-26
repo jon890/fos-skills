@@ -18,8 +18,12 @@
 // 살아 있는 세션은 `<설정 폴더>/sessions/<pid>.json` 의 세션 id 로 안다. 프로세스보다 먼저 쓴 기록은 PID 가 같은 옛 프로세스의 것이라 버린다.
 // 기록을 찾지 못한 claude 프로세스가 하나라도 있으면 어느 폴더가 그 세션의 것인지 알 수 없어 후보를 만들지 않고 PID 를 보인다.
 // 번호 폴더의 번호는 세션 id 의 sha256 앞 8바이트를 10^12 로 나눈 나머지다. 세션 기록과 번호 모두 공식 문서에 없는 내부 형식이라,
-// 지금 세션의 번호 폴더가 계산한 자리에 없으면 규칙이 바뀐 것으로 보고 번호 폴더를 모두 후보에서 뺀다.
-// 번호 규칙을 확인하지 못했는데 임시 폴더를 쓰는 프로세스가 있으면, 어느 폴더의 짝을 쓰는지 알 수 없어 세션 id 폴더도 모두 뺀다.
+// 규칙이 바뀌었을 수 있다고 보고 번호 폴더마다 주인을 찾는다. 디스크의 세션 id 폴더, 지금 세션, 살아 있는 세션의 id 로 계산한 번호면 주인을 안다.
+// 살아 있는 세션에 번호 폴더가 없는 것이 정상인 환경도 있어, 없다는 것만으로 규칙이 바뀌었다고 보지 않는다.
+//   - 살아 있는 세션의 번호 폴더가 모두 계산한 자리에 있으면 규칙을 확인한 것이다. 주인을 모르는 번호 폴더도 후보가 될 수 있다
+//   - 확인하지 못했고 주인을 모르는 폴더가 `s/` 에 하나라도 있으면, 새 규칙으로 만든 살아 있는 세션의 것일 수 있어 번호 폴더를 모두 뺀다
+//   - 확인하지 못했고 프로세스가 주인을 모르는 `s/` 아래를 쓰면, 어느 세션의 짝인지 알 수 없어 세션 id 폴더도 모두 뺀다
+// 옛 폴더끼리 번호가 맞는 것은 확인으로 보지 않는다. 규칙이 바뀌어도 옛 폴더는 여전히 맞는다.
 //
 // 폴더 하나에 120초, 모두 600초까지 훑는다. 넘으면 확인하지 못한 것으로 적는다.
 // --json-out 은 후보를 `delete_agent_tmp.ts` 입력 형식으로 쓴다.
@@ -84,6 +88,9 @@ export function rootProblem(root: string): string | null {
 }
 
 export type Session = { path: string; rel: string; id: string | null; number: string | null }
+
+// 디스크를 보지 않고 경로의 끝이 `<작업 폴더 이름>/<세션 id>` 면 그 세션 id
+export const sessionIdOf = (path: string): string | null => SESSION_REL.exec(`${basename(dirname(path))}/${basename(path)}`)?.[2] ?? null
 
 // path 가 아는 배치의 세션 폴더면 그 세션, 아니면 null. 링크는 폴더로 보지 않는다
 export function sessionAt(root: string, path: string): Session | null {
@@ -166,7 +173,7 @@ export function measure(path: string, deadline: number): Measured {
 export const numberOf = (id: string): string => String(BigInt(`0x${createHash("sha256").update(id).digest("hex").slice(0, 16)}`) % 10n ** 12n).padStart(12, "0")
 
 // users 는 세션 번호마다 그 세션의 폴더를 쓰는 PID 다. live 는 살아 있는 세션 id, strangers 는 세션을 알 수 없는 claude 의 PID 다.
-// numbersKnown 은 번호 폴더가 살아 있는 세션의 것인지 가릴 수 있는지, unmatched 는 번호 규칙을 확인하지 못해 어느 짝을 쓰는지 알 수 없는 PID 다
+// numbersKnown 은 번호 폴더가 살아 있는 세션의 것인지 가릴 수 있는지, unmatched 는 주인을 모르는 번호 폴더를 써서 어느 짝을 쓰는지 알 수 없는 PID 다
 export type Usage = { users: Map<string, Set<string>>; current: string | null; live: Set<string>; strangers: string[]; numbersKnown: boolean; unmatched: string[] }
 
 // `lsof -Fpn` 출력에서 프로세스마다 작업 폴더와 열린 파일의 이름을 모은다
@@ -236,8 +243,9 @@ function sessionRecords(configs: string[]): { pid: string; id: string; startedAt
   return out
 }
 
-// 지금 임시 폴더를 쓰는 프로세스와 살아 있는 세션을 읽는다. 확인하지 못하면 던진다
-export function readUsage(root: string): Usage {
+// 지금 임시 폴더를 쓰는 프로세스와 살아 있는 세션을 읽는다. 확인하지 못하면 던진다.
+// knownIds 는 디스크에 없어도 번호의 주인으로 볼 세션 id 다. 삭제가 세션 id 폴더를 먼저 지워도 짝의 주인을 잃지 않게 한다
+export function readUsage(root: string, knownIds: string[] = []): Usage {
   const current = process.env.CLAUDE_CODE_SESSION_ID || null
   if (current === null && process.env.CLAUDECODE) throw new Error("지금 세션의 id(CLAUDE_CODE_SESSION_ID)를 알 수 없다")
   const procs = readProcs()
@@ -252,15 +260,22 @@ export function readUsage(root: string): Usage {
     if (!ids.length && mine && isClaude(text) && !CHROME_HOST_RE.test(text)) strangers.push(pid)
   }
   const hasNumber = (id: string) => exists(osJoin(root, `s/${numberOf(id)}`))
-  const verified = current !== null ? hasNumber(current) : [...live].some(hasNumber)
+  const verified = live.size > 0 && [...live].every(hasNumber)
+  const disk = exists(root) ? scan(root) : { sessions: [], unknown: [] }
+  const owned = new Set([...disk.sessions.flatMap((s) => s.id ?? []), ...knownIds, ...live].map(numberOf))
+  const ownerless = [...disk.sessions.filter((s) => s.number !== null).map((s) => s.path), ...disk.unknown.filter((p) => basename(dirname(p)) === "s" && isRealDir(p))].some(
+    (p) => !owned.has(basename(p)),
+  )
   const mark = `${basename(root)}/`
   const own = ownPids(procs)
   // 자신과 조상은 명령줄만 뺀다. 작업 폴더와 열린 파일은 쓰는 것이 맞다
   const lines = [...procs.filter((p) => !own.has(p.pid)), ...opened].filter((l) => l.text.includes(mark))
   const users = new Map<string, Set<string>>()
   for (const { pid, text } of lines) for (const number of numbersIn(text, root)) users.set(number, (users.get(number) ?? new Set()).add(pid))
-  // 살아 있는 세션이 없으면 번호 규칙을 확인할 수 없지만, 번호로 가릴 세션도 없다
-  return { users, current, live, strangers, numbersKnown: verified || live.size === 0, unmatched: verified ? [] : [...new Set(lines.map((l) => l.pid))] }
+  // 새 규칙의 이름은 12자리가 아닐 수도 있어 모양을 가리지 않는다
+  const numbered = new RegExp(`${mark}s/([\\w-]+)`, "g")
+  const unmatched = verified ? [] : lines.filter((l) => [...l.text.matchAll(numbered)].some((m) => !owned.has(m[1]))).map((l) => l.pid)
+  return { users, current, live, strangers, numbersKnown: verified || !ownerless, unmatched: [...new Set(unmatched)] }
 }
 
 // text 에 나오는 세션 폴더와 그 아래 경로의 세션 번호. 세션 id 폴더도 번호로 바꿔 짝과 같은 값이 된다. 12자리나 UUID 뒤에 글자가 더 붙은 이름은 다른 폴더라 다음 글자를 본다.
@@ -279,7 +294,7 @@ export function whyKept(session: Session, seen: Measured, usage: Usage, now: num
   const pids = usage.users.get(number)
   if (pids) return `이 세션의 폴더를 쓰는 프로세스가 있다(PID ${[...pids].join(", ")})`
   if (session.number !== null && !usage.numbersKnown) return "확인하지 못함: 번호가 어느 세션인지 알 수 없다"
-  if (usage.unmatched.length) return `확인하지 못함: 임시 폴더를 쓰는 프로세스가 이 세션의 다른 폴더를 쓰는지 알 수 없다(PID ${usage.unmatched.join(", ")})`
+  if (usage.unmatched.length) return `확인하지 못함: 어느 세션의 것인지 모르는 번호 폴더를 쓰는 프로세스가 있다(PID ${usage.unmatched.join(", ")})`
   if (usage.strangers.length) return `확인하지 못함: 세션을 알 수 없는 claude 프로세스가 있다(PID ${usage.strangers.join(", ")})`
   if (seen.why) return `확인하지 못함: ${seen.why}`
   if (now - Number(seen.changed_ns) / 1e9 < QUIET_SEC) return "하루 안에 바뀌었다"
