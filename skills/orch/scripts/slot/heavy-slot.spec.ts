@@ -2989,10 +2989,13 @@ describe("필요한 메모리", () => {
       ["같은 줄의 무거운 검사 뒤에 막혔다", 1, 0, wide(), spaced(103, 2)],
       ["무거운 검사와 줄이 다르다", 1, 1, wide(), spaced(103, 2, { lane: "long" })],
       ["둘이 이어받을 수 있다", 4, 2, spaced(101, 2), spaced(103, 2)],
-      ["메모리를 기다리는 검사 뒤에 막혔다", 1, 0, large(), spaced(103, 2)],
+      ["두 줄에서 하나씩 이어받을 수 있다", 4, 2, spaced(101, 2), spaced(103, 2, { lane: "long" })],
+      ["같은 워크트리는 하나만 시작한다", 3, 1, spaced(101, 2, { worktree: "/w/a" }), spaced(103, 2, { worktree: "/w/a" })],
+      ["메모리를 기다리는 검사 뒤에 막혔다", 2, 0, large(), spaced(103, 2)],
       ["0GB 검사는 메모리를 기다리는 검사를 앞지른다", 1, 1, large(), spaced(103, 0)],
     ] as const) {
-      const c = spaced(102, 4)
+      // 마지막에 돈 줄이 짧은 줄이라, 긴 줄의 c 는 다른 줄에 양보하지 않고 메모리로 거절된다
+      const c = spaced(102, 4, { lane: "long" })
       await released(left, ...earlier, c)
       assert.equal((await c.claimMachine(true)).ok, false, name)
       assert.equal(capacity(), kept, name)
@@ -3003,14 +3006,45 @@ describe("필요한 메모리", () => {
     assert.equal((await long[1].claimMachine(true)).ok, false)
     assert.equal(capacity(), 0, "긴 줄에서도 남은 허용량보다 무겁다")
     for (const each of long) await each.cleanup()
-    const [idle, b, c] = [large(), spaced(103, 2), spaced(102, 4)]
-    await released(1, idle, b, c)
-    await idle.markIdle(true)
+  })
+
+  test("wait_idle 로 쉬는 앞 검사가 있으면 그 무게까지 남겨 뒤의 검사가 이어받고, 이어받을 검사가 없으면 남기지 않는다", async () => {
+    for (const [weight, left, kept, starts] of [
+      [1, 2, 2, true],
+      [1, 1, 0, false],
+      [3, 3, 0, false],
+    ] as const) {
+      const [idle, b, c] = [spaced(101, 4, { weight }), spaced(103, 2), spaced(102, 4)]
+      await released(left, idle, b, c)
+      await idle.markIdle(true)
+      assert.equal((await c.claimMachine(true)).ok, false)
+      assert.equal(capacity(), kept, `무게 ${weight}, 허용량 ${left}`)
+      assert.equal((await b.claimMachine(true)).ok, starts)
+      for (const each of [idle, b, c]) await each.cleanup()
+    }
+    const [resting, c] = [spaced(101, 2), spaced(102, 4)]
+    await released(1, resting, c)
+    await resting.markIdle(true)
     assert.equal((await c.claimMachine(true)).ok, false)
-    assert.equal(capacity(), 1, "wait_idle 로 쉬는 검사는 뒤를 막지 않는다")
-    await b.cleanup()
-    assert.equal((await c.claimMachine(true)).ok, false)
-    assert.equal(capacity(), 0, "쉬는 검사도 메모리가 모자라면 자리를 남기지 않는다")
+    assert.equal(capacity(), 0, "쉬는 검사는 지금 자리를 잡지 않는다")
+  })
+
+  test("도는 검사가 끝나야 들어갈 앞 검사의 자리는 남기지 않아, 메모리가 풀려도 뒤 검사가 간격 없이 시작하지 않는다", async () => {
+    for (const [weight, kept] of [
+      [3, 1],
+      [2, 3],
+    ] as const) {
+      const [holder, b, c] = [spaced(100, 0), spaced(101, 2, { weight }), spaced(102, 4, { lane: "long" })]
+      await released(3, holder, b, c)
+      assert.equal((await holder.claimMachine(true)).ok, true)
+      assert.equal((await c.claimMachine(true)).ok, false)
+      assert.equal(capacity(), kept, `무게 ${weight}`)
+      if (weight === 2) assert.equal((await b.claimMachine(true)).ok, true)
+      root.left(10)
+      assert.equal((await c.claimMachine(true)).ok, false, `무게 ${weight}`)
+      root.left(3.9)
+      for (const each of [holder, b, c]) await each.cleanup()
+    }
   })
 
   test("CPU 가 바빠 닫혔으면 메모리도 모자란 뒤 검사는 먼저 온 검사가 기다려도 허용량을 낮춘다", async () => {
