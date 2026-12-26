@@ -439,12 +439,11 @@ describe("승인 후보", () => {
     assert.deepEqual([none.hermes, none.git_digest, none.orphans_digest], [[], null, null])
     const npm = { path: "~/.npm", owner: null, size: 1 }
     const blocked = cleared({ paths: [npm], trash: { error: "읽지 못함" }, cache_dirs: { error: "읽지 못함" } })
-    const { blocked: why, survey_now, target_digest, identity, image_grace_sec, ...rest } = blocked.clearance
     assert.deepEqual(
-      why.map((b) => b.category),
+      blocked.clearance.blocked.map((b) => b.category),
       ["휴지통", "경로"],
     )
-    assert.deepEqual(rest, { images: [], trash: [], caches: [], backups: [], worktrees: [], hermes: [], git_digest: null, orphans_digest: null })
+    assert.deepEqual(blocked.clearance, { ...blocked.clearance, images: [], trash: [], caches: [], backups: [], worktrees: [], hermes: [], git_digest: null, orphans_digest: null })
     assert.deepEqual([blocked.c.sudo, blocked.c.paths[0].command], [[], undefined])
     assert.deepEqual(cleared({ paths: { error: "읽지 못함" } }).c.paths, [])
   })
