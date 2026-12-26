@@ -3,12 +3,16 @@
 
 import { recordLaunch } from "../lib/launch/launched.ts"
 import assert from "node:assert/strict"
-import { writeFileSync } from "node:fs"
+import { readFileSync, writeFileSync } from "node:fs"
 import { join } from "node:path"
 import { describe } from "node:test"
+import { setTimeout as sleep } from "node:timers/promises"
 import { test } from "../../tests/helpers/repo-path-test.ts"
 import { readRecords, writeRecord } from "../lib/distribution/handoff-records.ts"
-import { A, SUMMARY, world, handoff, asMac, gitIn, syncB, syncA, items, ok, rawBox, handedOver, giveBack, pullAsked, remoteLog, ledger } from "../../tests/helpers/handoff-world.ts"
+import { inProcess } from "../../tests/helpers/in-process.ts"
+import { ensureIssueForDistribution, readIssues, syncIssues } from "../lib/board/issues.ts"
+import { main as editMain } from "./board-edit.ts"
+import { A, B, SUMMARY, world, handoff, asMac, gitIn, syncB, syncA, items, ok, rawBox, handedOver, giveBack, pullAsked, remoteLog, ledger } from "../../tests/helpers/handoff-world.ts"
 
 describe("넘겨받은 기능을 원래 맥으로 되돌린다", () => {
   test("worker 를 멈추고 하던 변경을 진행 중 커밋으로 push 한 뒤 넘긴 맥으로 보내고, 넘긴 맥은 되돌아온 기능으로 적는다", async () => {
@@ -49,6 +53,50 @@ describe("넘겨받은 기능을 원래 맥으로 되돌린다", () => {
     assert.deepEqual(first, part)
     assert.deepEqual([back.id, back.status], ["issue-7", "wait"])
   })
+
+  for (const [name, end] of [
+    ["지우면", "del"],
+    ["분배하면", "distribute"],
+  ] as const) {
+    test(`되돌려준 뒤 같은 id 로 다시 받은 항목의 이슈 칸을 비우고 ${name} 떼어 낸 옛 이슈를 닫거나 되돌리지 않는다`, async () => {
+      const w = await handedOver()
+      const gh = JSON.parse(readFileSync(w.gh, "utf8"))
+      gh.repos = { "jon890/fos-skills": { visibility: "public", owner: "jon890", default_branch: "main" } }
+      writeFileSync(w.gh, JSON.stringify(gh))
+      const tick = () => asMac(w, w.b, () => syncIssues(w.b.repo))
+      const record = () => asMac(w, w.b, () => readIssues(w.b.repo).items["issue-7"])
+      await tick()
+      ok(await giveBack(w))
+      ok(await syncA(w))
+      ok(await syncB(w))
+      await tick()
+      assert.equal((await record()).state, "handed-off")
+      await sleep(5)
+      ok(await handoff(w.a, "issue-7", "--on", B.environment, "--summary", SUMMARY))
+      ok(await syncB(w))
+      ok(await syncA(w))
+      assert.equal((await record()).state, "linked", "다시 받을 때 연결 상태로 돌린다")
+      const { issue: _, ...cleared } = items(w.b).find((row) => row.id === "issue-7")!
+      writeFileSync(w.b.board, JSON.stringify({ items: [{ ...cleared, ...(end === "del" ? { status: "done" } : {}) }] }))
+      const before = JSON.parse(readFileSync(w.gh, "utf8")).issues
+      const lines: string[] = []
+      if (end === "del") {
+        const del = await asMac(w, w.b, () => inProcess(() => editMain(["del", "issue-7", "--force", "--repo", w.b.repo, "--board", w.b.board])))
+        assert.equal(del.code, 0, del.stderr)
+        lines.push(del.stderr)
+      } else {
+        lines.push(...(await tick()))
+        const done = await asMac(w, w.b, () => ensureIssueForDistribution(w.b.repo, "issue-7"))
+        assert.equal(done.ok, false)
+        assert.match(done.lines.join("\n"), /연결했던 이슈 \S+\/7 가 보드의 이슈 칸에 없다/)
+        assert.equal(items(w.b)[0].issue, undefined)
+      }
+      for (let n = 0; n < 3; n += 1) lines.push(...(await tick()))
+      assert.equal(lines.join("\n").match(/ISSUE-DETACHED issue-7: /g)?.length, 1, lines.join("\n"))
+      assert.doesNotMatch(lines.join("\n"), /ISSUE-CLOSED/)
+      assert.deepEqual(JSON.parse(readFileSync(w.gh, "utf8")).issues, before)
+    })
+  }
 
   test("맥의 가져오기 요청이 없으면 되돌리지 않고, 질문 요지 인자는 더 받지 않는다", async () => {
     const w = await handedOver()

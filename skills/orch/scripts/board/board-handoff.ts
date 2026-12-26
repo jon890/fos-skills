@@ -1225,7 +1225,8 @@ function continueReceive(env: Env, record: HandoffRecord): Outcome {
   // 받은 이슈를 이슈 기록에 연결 상태로 적는다. 이 맥의 항목이 끝날 때 이슈 추적의 닫기 규칙이 닫는다. 실패는 다음 루프 틱의 이슈 동기화가 다시 한다
   try {
     const item = findItem(env, record.item)
-    if (item) for (const line of adoptLinkedIssue(env.repo, item, record.issueSource)) say(line)
+    // 받는 도중에 이슈 칸이 바뀌었어도 받은 이슈로 적는다. 다음 틱이 바뀐 것을 알아본다
+    if (item) for (const line of adoptLinkedIssue(env.repo, { ...item, issue: record.issue }, record.issueSource)) say(line)
   } catch (e) {
     say(`HANDOFF-WAIT ${record.item} 이슈 기록에 연결하지 못했다: ${(e as Error).message}. 다음 이슈 동기화가 다시 한다`)
   }

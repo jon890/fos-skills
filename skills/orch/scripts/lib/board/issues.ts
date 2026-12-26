@@ -44,6 +44,7 @@ import { boardPath, writeBoard } from "./board-file.ts"
 import { boardSteps, readBoard, specItemId } from "./board.ts"
 import { claimIssue, ClaimError, claimText, currentLogin, failLine, parseIssueUrl, permissionReader, readClaims, sameSide, syncClaim, TIMED_OUT, type ClaimContext } from "../distribution/claims.ts"
 import { ConfigError, loadConfig } from "../config.ts"
+import { reviewPrOfSpec } from "../review/review.ts"
 import { locked } from "../flock.ts"
 import { realPath, savedText, saveText } from "../fs.ts"
 import { ghRepoFacts } from "../github/gh.ts"
@@ -347,6 +348,7 @@ const skipLine = (label: string, text: string): string => `ISSUE-SKIP ${label}: 
 // 닫은 기록이 있는 이슈인가. 새 일을 이 이슈로 시작하지 않는다
 const isClosed = (data: IssuesData, url: unknown): boolean => data.closures[issueKey(url) ?? ""]?.closed === true
 const closedText = (url: string): string => `이슈 ${url} 가 이미 닫혔다. 새 일이면 다른 항목 id 로 올린다`
+const reopenUnknown = (url: string): string => `이슈 ${url} 가 다시 열렸는지 확인하지 못했다`
 
 function markClosed(closure: IssuesData["closures"][string]): void {
   closure.closed = true
@@ -370,6 +372,25 @@ function closedReuse(repo: string, data: IssuesData, id: string, url: string): "
   if (created <= Date.parse(rec.linkedAt ?? "") || created <= closed) return "same"
   // missing 은 이슈가 그대로인 항목을 보면 0 으로 돌아간다. 2 면 항목이 없어진 뒤 다시 생긴 것이다
   return created > closed || rec.missing >= 2 ? "other" : "unknown"
+}
+
+// 기록에 이슈를 연결한 뒤에 만든 보드 항목인가. 같은 id 의 옛 항목이 없어지고 새로 올렸거나 인계로 다시 받은 항목이다
+const newerItem = (rec: IssueRecord, item: Record<string, unknown>): boolean => Date.parse(String(item.createdAt ?? "")) > Date.parse(rec.linkedAt ?? "")
+
+// 기록이 가리키는 보드 항목. 새로 올린 같은 id 의 항목이 이 이슈를 쓰지 않으면 옛 항목은 없어진 것이다
+function itemOfRecord(items: Map<unknown, Record<string, unknown>>, rec: IssueRecord): Record<string, unknown> | undefined {
+  const item = items.get(rec.item)
+  return item && issueKey(item.issue) !== issueKey(rec.issue) && newerItem(rec, item) ? undefined : item
+}
+
+// 닫은 기록이 있던 이슈가 다시 열린 것을 확인했을 때 부른다. 닫은 기록을 지우고, 같은 id 로 새로 올린 항목에 처음부터 연결할 수 있게 준비 상태로 돌린다.
+// 준비 상태인 동안에는 닫지 않으므로, 보드에 항목이 생기기 전에 틱이 돌아도 옛 항목의 완료로 닫지 않는다
+function reopenRecord(data: IssuesData, rec: IssueRecord): void {
+  delete data.closures[issueKey(rec.issue)!]
+  Object.assign(rec, { state: "prepared", source: "explicit", reason: null, missing: 0, lastStatus: null, mergedPrs: null, finalPr: null, linkedAt: null, createdAt: new Date().toISOString() })
+  delete rec.detached
+  delete rec.taskRef
+  delete rec.orphanNotified
 }
 
 // 만든 뒤 또는 붙인 뒤의 남은 단계. 맡음, 보드 칸, Project, 요청 연결. 각 단계는 다시 불러도 같은 결과다
@@ -424,7 +445,7 @@ function finish(ctx: Ctx, rec: IssueRecord, m: Extract<Machine, { ok: true }>, c
   delete rec.taskRef
   delete rec.detached
   rec.reason = null
-  rec.linkedAt ??= new Date().toISOString()
+  if (!rec.linkedAt || newerItem(rec, item)) rec.linkedAt = new Date().toISOString()
   rec.lastStatus = typeof item.status === "string" ? item.status : null
   if (rec.project === null || (force && rec.project === "failed")) projectStep(ctx, rec, cfg)
   linkRequest(ctx, rec)
@@ -490,8 +511,15 @@ function ensureLocked(repo: string, input: EnsureInput, cfg: IssuesConfig, label
     return { ok: true, lines: [], issue: row.issue }
   }
   if (input.item && found?.issue && !row?.issue && isClosed(data, found.issue) && closedReuse(repo, data, input.item, found.issue) === "other") {
+    const issue = parseIssueUrl(found.issue)
+    const state = issue && issueState(input.featureRepo, issue.repo, issue.number)
+    if (state && !state.ok) {
+      const text = `${reopenUnknown(found.issue)}: ${state.reason}`
+      return { ...skip(ctx, found, { text, reason: text, kind: "temporary" }, skipLine(label, text), force), issue: null, ...(state.failure ? { failure: state.failure } : {}) }
+    }
     const text = closedText(found.issue)
-    return { ...skip(ctx, found, { text, reason: text, kind: "permanent", retry: "never" }, skipLine(label, text), force), issue: null }
+    if (state?.state === "open") reopenRecord(data, found)
+    else return { ...skip(ctx, found, { text, reason: text, kind: "permanent", retry: "never" }, skipLine(label, text), force), issue: null }
   }
   if (found && found.issue && ["linked", "closed", "handed-off"].includes(found.state)) {
     if (force && found.state === "linked" && found.project === "failed") projectStep(ctx, found, cfg)
@@ -844,7 +872,17 @@ function attachFromTask(repo: string, input: Omit<AttachInput, "ref">, refs?: st
 // item 은 준비가 정한 보드 항목 id 다(지시서의 id 나 같은 기능 폴더로 찾은 항목). 띄우기가 시작 전 맡음 검사에 쓴다
 export type Prepared = { ok: boolean; lines: string[]; issue: string | null; key: string | null; item?: string | null; failure?: Outcome["failure"] }
 
-export type LaunchInput = { item: string | null; featureRepo: string; folder: string | null; ref: string | null; taskRef?: string[]; specFile?: string; text?: IssueText; noBoard?: boolean }
+export type LaunchInput = {
+  item: string | null
+  featureRepo: string
+  folder: string | null
+  ref: string | null
+  taskRef?: string[]
+  specFile?: string
+  text?: IssueText
+  noBoard?: boolean
+  review?: boolean
+}
 
 // 띄우는 지시서에서 이슈 준비의 입력을 읽는다. 기능 폴더는 확인한 스펙으로 시작하는 루프(`루프를 쓴다(스펙: <경로>)`)일 때만 있다
 export function launchIssueInput(repo: string, text: string, specFile?: string): LaunchInput {
@@ -859,27 +897,45 @@ export function launchIssueInput(repo: string, text: string, specFile?: string):
     specFile,
     text: directiveIssueText(text),
     noBoard: !!boardNoneOf(text),
+    ...(reviewPrOfSpec(text) !== null ? { review: true } : {}),
   }
 }
 
-// 닫은 기록이 있는 이슈로 시작해도 되는가. refused 가 있으면 시작하지 않고, lines 는 시작할 때 함께 알릴 줄이다
-function closedStart(repo: string, cwd: string, id: string, url: string): { refused?: Prepared; lines: string[] } {
+// 닫은 기록이 있는 이슈로 시작해도 되는가. decided 가 있으면 그대로 돌려줄 준비 결과이고, lines 는 시작할 때 함께 알릴 줄이다
+async function closedStart(repo: string, input: LaunchInput, id: string, url: string): Promise<{ decided?: Prepared; lines: string[] }> {
   const data = readIssues(repo)
-  if (!isClosed(data, url)) return { lines: [] }
+  // `리뷰 PR:` 줄이 있는 지시서는 이미 한 일을 보는 것이라 항목이 보드에서 없어졌어도 새 일이 아니다
+  if (!isClosed(data, url) || input.review) return { lines: [] }
   const reuse = closedReuse(repo, data, id, url)
   if (reuse === "same") return { lines: [] }
   if (reuse === "unknown") return { lines: [`ISSUE-REUSED ${id}: 이슈 ${url} 가 이미 닫혔다. 그 이슈로 끝낸 항목인지 구분하지 못해 그대로 시작한다. 새 일이면 다른 항목 id 로 올린다`] }
-  const refuse = (lines: string[], failure?: Outcome["failure"]) => ({ refused: { ok: false, lines, issue: null, key: null, item: id, ...(failure ? { failure } : {}) }, lines: [] })
-  // 사람이 이슈를 다시 열었으면 그 이슈로 시작한다
+  const refuse = (lines: string[], failure?: Outcome["failure"]) => ({ decided: { ok: false, lines, issue: null, key: null, item: id, ...(failure ? { failure } : {}) }, lines: [] })
   const issue = parseIssueUrl(url)
-  const state = issue && issueState(cwd, issue.repo, issue.number)
+  const state = issue && issueState(input.featureRepo, issue.repo, issue.number)
   // 띄우기는 ISSUE- 줄과 failure 로 다시 시도할 실패인지 판단한다
   if (state && !state.ok)
-    return refuse(
-      [`ISSUE-ERROR ${id}: 이슈 ${url} 가 다시 열렸는지 확인하지 못했다: ${state.reason}`, `CLAIM-REFUSED ${id} 이슈 ${url} 의 상태를 조회하지 못해 시작하지 않는다. 다시 띄운다`],
-      state.failure,
-    )
-  return state?.state === "open" ? { lines: [] } : refuse([`CLAIM-REFUSED ${id} ${closedText(url)}`])
+    return refuse([`ISSUE-ERROR ${id}: ${reopenUnknown(url)}: ${state.reason}`, `CLAIM-REFUSED ${id} 이슈 ${url} 의 상태를 조회하지 못해 시작하지 않는다. 다시 띄운다`], state.failure)
+  if (state?.state !== "open") return refuse([`CLAIM-REFUSED ${id} ${closedText(url)}`])
+  return { decided: await withIssueLock(repo, () => startReopened(repo, input, id, url)), lines: [] }
+}
+
+// 사람이 이슈를 다시 열었으면 그 이슈로 시작한다. 이슈 칸에 적힌 항목은 바로 연결하고, 아니면 맡기만 하고 보드 연결은 worker 시작 뒤에 한다
+function startReopened(repo: string, input: LaunchInput, id: string, url: string): Prepared {
+  const data = readIssues(repo)
+  const rec = data.items[id]
+  const { source } = rec
+  if (isClosed(data, url)) reopenRecord(data, rec)
+  if (issueKey(boardItem(repo, id)?.issue) === issueKey(url)) {
+    Object.assign(rec, { source, state: "linked", linkedAt: new Date().toISOString() })
+    save(repo, data, id, rec)
+    return { ok: true, lines: [], issue: url, key: null, item: id }
+  }
+  const m = machine()
+  save(repo, data, id, rec)
+  if (!m.ok) return { ok: true, lines: [], issue: url, key: id, item: id }
+  const { lines } = finish({ repo, data, key: id, label: id, featureRepo: input.featureRepo, board: false, lines: [] }, rec, m, issuesConfig(input.featureRepo), true)
+  const refused = lines.some((line) => line.startsWith("CLAIM-REFUSED "))
+  return { ok: !refused, lines, issue: refused ? null : url, key: id, item: id }
 }
 
 // worker 시작 전. 지시서 머리의 이슈 줄이 있으면 붙이고, 없으면 만든다. 보드에는 적지 않는다(설계 "띄우기의 순서")
@@ -917,16 +973,16 @@ export async function prepareIssue(repo: string, input: LaunchInput): Promise<Pr
         item: input.item,
       }
     }
-    const closed = closedStart(repo, input.featureRepo, input.item, item.issue)
-    return closed.refused ?? { ok: true, lines: closed.lines, issue: item.issue, key: null, item: input.item }
+    const closed = await closedStart(repo, input, input.item, item.issue)
+    return closed.decided ?? { ok: true, lines: closed.lines, issue: item.issue, key: null, item: input.item }
   }
   if (input.ref) {
     const done = await attachIssue(repo, { item: input.item, featureRepo: input.featureRepo, ref: input.ref, board: false, key, folder: input.folder ?? undefined })
     return { ...done, key, item: input.item }
   }
   const known = readIssues(repo).items[key]
-  const closed = known?.issue && input.item ? closedStart(repo, input.featureRepo, input.item, known.issue) : { lines: [] }
-  if (closed.refused) return closed.refused
+  const closed: Awaited<ReturnType<typeof closedStart>> = known?.issue && input.item ? await closedStart(repo, input, input.item, known.issue) : { lines: [] }
+  if (closed.decided) return closed.decided
   if (known?.issue && known.state === "linked") return { ok: true, lines: closed.lines, issue: known.issue, key: null, item: input.item }
   if (hasTaskWork(input.featureRepo, item, known, input.taskRef)) {
     const task = await withIssueLock(repo, () =>
@@ -946,6 +1002,8 @@ export async function prepareIssue(repo: string, input: LaunchInput): Promise<Pr
   }
   if (cfg.scope === "all" && !all) return { ok: true, lines: [], issue: null, key: null, item: input.item }
   if (!input.folder && (!all || !input.text || (!input.item && !input.specFile))) {
+    // 준비만 하고 시작하지 못한 이슈다. 보드 항목이 생기면 어차피 연결하므로 다시 띄운 worker 에게도 준다
+    if (known?.issue && known.state === "prepared" && known.source !== "task" && input.item) return { ok: true, lines: [], issue: known.issue, key, item: input.item }
     return { ok: true, lines: [], issue: null, key: null, item: input.item }
   }
   const done = await ensureIssue(repo, {
@@ -1147,10 +1205,16 @@ export function adoptLinkedIssue(repo: string, item: Record<string, unknown>, so
   const data = readIssues(repo)
   const old = data.items[id]
   if (old?.issue) {
-    if (source === "task" && old.source !== "task" && issueKey(old.issue) === issueKey(url)) {
-      old.source = "task"
-      save(repo, data, id, old)
+    if (issueKey(old.issue) !== issueKey(url)) return []
+    // 넘겼던 항목을 다시 받았거나 같은 id 로 새로 올린 항목이 이 이슈를 쓴다. 닫힌 이슈는 새 항목이 끝낸 것으로 보이지 않게 그대로 둔다
+    const again = old.state === "handed-off" || (old.state === "linked" && newerItem(old, item) && !isClosed(data, url))
+    if (again) {
+      Object.assign(old, { state: "linked", missing: 0, linkedAt: new Date().toISOString() })
+      delete old.detached
     }
+    const fromTask = source === "task" && old.source !== "task"
+    if (fromTask) old.source = "task"
+    if (again || fromTask) save(repo, data, id, old)
     return []
   }
   const rec = freshRecord(id, typeof item.feature === "string" ? { repo: repoKey(featureRepo), folder: item.feature } : null)
@@ -1265,7 +1329,7 @@ function observeItems(repo: string): { keys: string[]; lines: string[] } {
     const issue = issueKey(rec.issue)
     if (!issue || (rec.state !== "linked" && rec.state !== "handed-off")) continue
     if (!data.closures[issue]?.closed) keys.add(issue)
-    const item = items.get(rec.item)
+    const item = itemOfRecord(items, rec)
     if (item && issueKey(item.issue) === issue) {
       const featureRepo = featureRepoOfRecord(repo, rec, item)
       if (!rec.repo && repoIdentity(featureRepo)?.toLowerCase() === parseIssueUrl(rec.issue)?.repo.toLowerCase()) rec.repo = repoKey(featureRepo)
@@ -1348,7 +1412,7 @@ function closeSharedIssue(repo: string, key: string): string[] {
   }
   const decision = sharedCloseDecision(
     records.map((rec) => {
-      const item = items.get(rec.item) ?? null
+      const item = itemOfRecord(items, rec) ?? null
       if (rec.state === "handed-off") return !item && rec.item && returned.has(rec.item) ? { action: "close-completed", prs: mergedPrNumbers(rec.mergedPrs) } : { action: "none" }
       if ((item && issueKey(item.issue) !== key) || (!item && rec.missing < 2)) return { action: "none" }
       if (item?.status === "done" && rec.item) {
@@ -1373,7 +1437,7 @@ function closeSharedIssue(repo: string, key: string): string[] {
   const label = records[0].item ?? key
   const url = records[0].issue!
   const issue = parseIssueUrl(url)!
-  const featureRepo = featureRepoOfRecord(repo, records[0], items.get(records[0].item))
+  const featureRepo = featureRepoOfRecord(repo, records[0], itemOfRecord(items, records[0]))
   const hold = (reason: string, kind = "ISSUE-CLOSE-HOLD"): string[] => {
     const line = `${kind} ${label}: ${reason}`
     if (closure.hold === line) return []
@@ -1385,7 +1449,7 @@ function closeSharedIssue(repo: string, key: string): string[] {
   if (!m.ok) return hold(m.reason)
   const taskRepos = new Set<string>()
   for (const rec of records) {
-    const item = items.get(rec.item)
+    const item = itemOfRecord(items, rec)
     const rowRepo = featureRepoOfRecord(repo, rec, item)
     if (repoIdentity(rowRepo)?.toLowerCase() !== issue.repo.toLowerCase() || (item && repoKey(featureRepoOf(repo, item)) !== repoKey(rowRepo)))
       return hold("이슈에 연결한 항목의 저장소를 확인하지 못했다")
@@ -1475,12 +1539,24 @@ function findFeatureItem(repo: string, items: Record<string, unknown>[], rec: Is
   )
 }
 
-// orch board del 이 지우기 전에 부른다. 인계는 잠금을 이미 잡고 있어 noteDeletingLocked 를 부른다. 틱 사이에 done 이 되고 바로 지운 항목도 완료로 닫게 하고, 틱 사이에 이슈를 바꾸고 지운 항목의 옛 이슈는 닫지 않게 한다
+// orch board del 이 지우기 전에 부른다. 인계와 정리의 고르기는 잠금을 이미 잡고 있어 noteDeletingLocked 를 부른다. 틱 사이에 done 이 되고 바로 지운 항목도 완료로 닫게 하고, 틱 사이에 이슈를 바꾸고 지운 항목의 옛 이슈는 닫지 않게 한다
 export async function noteDeleting(repo: string, item: Record<string, unknown>): Promise<string[]> {
   const id = item.id
   // 이슈 기록이 없는 항목은 잠그지 않는다
   if (typeof id !== "string" || !readIssues(repo).items[id]?.issue) return []
   return withIssueLock(repo, () => noteDeletingLocked(repo, id, item))
+}
+
+// 항목을 합쳐 없앨 수 있는 정리가 시작하기 전에 부른다. 틱 사이에 이슈 칸이 바뀐 항목만 기록한다
+export async function noteChangedIssues(repo: string): Promise<string[]> {
+  const read = readBoardItems(repo)
+  if (!read.ok) return []
+  const known = readIssues(repo).items
+  const changed = read.items.filter((item) => {
+    const rec = known[String(item.id)]
+    return rec?.state === "linked" && !rec.detached && issueKey(rec.issue) !== issueKey(item.issue)
+  })
+  return changed.length ? withIssueLock(repo, () => changed.flatMap((item) => noteDeletingLocked(repo, String(item.id), item))) : []
 }
 
 export function noteDeletingLocked(repo: string, id: string, item: Record<string, unknown>): string[] {
@@ -1490,7 +1566,7 @@ export function noteDeletingLocked(repo: string, id: string, item: Record<string
   if (issueKey(rec.issue) !== issueKey(item.issue)) {
     // --board 로 다른 보드 파일의 항목을 지울 수 있다. 이 저장소 보드의 항목이 바뀌었을 때만 남긴다
     const own = boardItem(repo, id)
-    if (!own || issueKey(own.issue) === issueKey(rec.issue)) return []
+    if (!own || issueKey(own.issue) === issueKey(rec.issue) || newerItem(rec, own)) return []
     const lines = noteDetached(data, rec, own)
     if (lines.length) save(repo, data, id, rec)
     return lines

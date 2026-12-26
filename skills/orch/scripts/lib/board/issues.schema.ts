@@ -59,7 +59,8 @@ export type IssueRecord = {
   project: "added" | "failed" | "none" | null
   // 연결한 요청 번호
   request: number | null
-  // 보드 칸을 적은 시각
+  // 지금 보드의 항목에 이 이슈를 연결한 시각. 같은 id 로 새로 올리거나 다시 받은 항목에 연결하면 새로 적는다.
+  // 이보다 나중에 만든 항목의 이슈 칸이 다르면 사람이 칸을 바꾼 것이 아니라 옛 항목이 없어진 것이다
   linkedAt: string | null
   // 만들고도 보드에 연결되지 않은 이슈를 이미 알렸다
   orphanNotified?: boolean

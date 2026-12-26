@@ -36,6 +36,7 @@ import { expandArgs } from "../lib/args.ts"
 import { peekFollowups } from "../lib/advance/followups.ts"
 import { readApprovals } from "../lib/board/approvals.ts"
 import { boardPath, writeBoard } from "../lib/board/board-file.ts"
+import { noteChangedIssues, noteDeletingLocked, withIssueLock } from "../lib/board/issues.ts"
 import { leftWork, mergePrSteps, waitsForItem } from "../lib/board/board-ops.ts"
 import { defaultMilestones, hasEventTags, itemsOfRepo } from "../lib/board/board.ts"
 import { peekFollowState } from "../lib/board/board-follow-state.ts"
@@ -570,6 +571,7 @@ function propose(repo: string, file: string, path: string): number {
   return shown.length ? 0 : 1
 }
 
+// 이슈 잠금 안에서 부른다(main). 합쳐 없애는 항목의 이슈 기록을 쓴다
 function pick(repo: string, file: string, answer: string): number {
   const state = todayState(repo, file)
   if (!state) return 1
@@ -599,6 +601,8 @@ function pick(repo: string, file: string, answer: string): number {
     if (groups.length === 0) break
     state.groups.push(...groups)
     writeTidy(repo, state)
+    // 틱 사이에 이슈 칸을 바꾼 항목이면 옛 이슈를 떼어 낸 것으로 남긴다. 남기지 않으면 합쳐져 없어진 뒤 옛 이슈가 닫힌다
+    for (const group of groups) for (const { item } of group.before) if (item.id !== group.after.id) noteDeletingLocked(repo, item.id, item).forEach(err)
     // 고른 묶음을 한 번에 쓴다. 하나라도 거절되면 보드는 그대로다
     const wrote = writeBoard(file, (board) => {
       const { held } = heldReasons(repo, board.items)
@@ -673,7 +677,7 @@ function undo(repo: string, file: string): number {
   return left.length ? 1 : 0
 }
 
-export function main(argv: string[]): number {
+export async function main(argv: string[]): Promise<number> {
   let parsed
   try {
     parsed = parseArgs({ args: expandArgs(argv, OPTIONS), options: OPTIONS, allowPositionals: true })
@@ -709,10 +713,19 @@ export function main(argv: string[]): number {
     return 0
   }
   try {
+    // 정리 잠금은 동기라 그 안에서 이슈 잠금을 기다릴 수 없다. 이슈 잠금을 먼저 잡는다
+    if (verb === "pick") return await withIssueLock(repo, () => withTidyLock(repo, () => pick(repo, file, argument)))
+    // 스스로 합치는 정리는 GitHub 조회가 길어 이슈 잠금을 쥐지 않고, 시작할 때 바뀐 이슈 칸만 남긴다
+    if (verb === undefined) {
+      try {
+        for (const line of await noteChangedIssues(repo)) err(line)
+      } catch (e) {
+        err(`경고: 이슈 기록에 바뀐 이슈 칸을 남기지 못했다: ${(e as Error).message}`)
+      }
+    }
     return withTidyLock(repo, () => {
       if (verb === "undo") return undo(repo, file)
-      if (verb === "propose") return propose(repo, file, argument)
-      return verb === "pick" ? pick(repo, file, argument) : tidy(repo, file, values.run, values["not-main"])
+      return verb === "propose" ? propose(repo, file, argument) : tidy(repo, file, values.run, values["not-main"])
     })
   } catch (e) {
     err(`board-tidy: ${(e as Error).message}`)
@@ -721,5 +734,5 @@ export function main(argv: string[]): number {
 }
 
 if (import.meta.main || (process.argv[1] && existsSync(process.argv[1]) && realpathSync(process.argv[1]) === fileURLToPath(import.meta.url))) {
-  process.exitCode = main(process.argv.slice(2))
+  process.exitCode = await main(process.argv.slice(2))
 }

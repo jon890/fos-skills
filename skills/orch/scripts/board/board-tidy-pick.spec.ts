@@ -74,6 +74,38 @@ function addCard(item: string): void {
   updateApprovals(tmp, (current, now) => ({ file: applyAdd(current, card as unknown as AddInput, now).file, result: null }))
 }
 
+const ISSUE = "https://github.com/jon890/fos-skills/issues/7"
+const issueFile = () => join(tmp, ".orch/state/issues.json")
+const linkIssue = (id: string) => {
+  const at = "2026-12-21T00:00:00.000Z"
+  const record = { item: id, feature: null, issue: ISSUE, token: null, state: "linked", reason: null, missing: 0, project: "none", request: null, linkedAt: at, createdAt: at, updatedAt: at }
+  mkdirSync(join(tmp, ".orch/state"), { recursive: true })
+  writeFileSync(issueFile(), JSON.stringify({ baseline: {}, items: { [id]: record }, closures: {} }))
+}
+const detached = (id: string) => JSON.parse(readFileSync(issueFile(), "utf8")).items[id].detached
+
+test("틱 전에 이슈 칸을 비운 항목을 골라 합치면 없애기 전에 옛 이슈를 떼어 낸 것으로 남기고 알린다", async () => {
+  save(todo("a", "카드 문구"), todo("b", "카드 실패 처리"))
+  await ok([])
+  await proposed(["로그인 카드", ["a", "b"]])
+  linkIssue("b")
+  const picked = await command(["pick", "1"])
+  assert.equal(picked.code, 0, picked.stderr)
+  assert.deepEqual(ids(), ["a"])
+  assert.equal(detached("b"), true)
+  assert.match(picked.stderr, /^ISSUE-DETACHED b: 보드의 이슈가 \S+\/7 에서 빈 칸으로/m)
+})
+
+test("스스로 합치는 정리도 틱 전에 이슈 칸을 비운 항목의 옛 이슈를 떼어 낸 것으로 남긴다", async () => {
+  states["5"] = "OPEN"
+  save(...["a", "b"].map((id) => withPr(id, `카드 ${id}`, 5, { details: [step("1. PR #5 머지", false)] })))
+  linkIssue("b")
+  const done = await command([])
+  assert.equal(done.code, 0, done.stderr)
+  assert.deepEqual(ids(), ["a"])
+  assert.equal(detached("b"), true)
+})
+
 test("정리한 뒤 묶을 수 있는 항목의 제목과 남은 단계를 후보로 내고, 작업 중이거나 기능 폴더가 연결된 항목은 뺀다", async () => {
   liveWorktree()
   save(todo("a", "카드 문구"), todo("b", "카드 실패 처리"), todo("c", "작업 중인 일", working), todo("d", "큰 기능", { feature: "docs/features/x" }))

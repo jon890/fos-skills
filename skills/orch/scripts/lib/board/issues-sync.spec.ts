@@ -3,6 +3,7 @@ import assert from "node:assert/strict"
 import { mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs"
 import { join } from "node:path"
 import { test } from "node:test"
+import { setTimeout as sleep } from "node:timers/promises"
 import { claimBody } from "../distribution/claims.ts"
 import { ensureIssueForDistribution, featureKey, launchIssueInput, linkPreparedIssue, prepareIssue, syncIssues } from "./issues.ts"
 import { withGitHub } from "../github/port.ts"
@@ -1019,6 +1020,55 @@ test("이슈를 나눠 쓰던 항목을 모두 떼어 내면 모두 끝나고 �
   await tick(f)
   setBoard(f, [item(f, { issue: undefined, status: "done" }), second({ issue: undefined, status: "done" })])
   assert.equal((await tick(f)).filter((line) => line.startsWith("ISSUE-DETACHED ")).length, 2)
+  setBoard(f, [])
+  for (let n = 0; n < 3; n += 1) await assertUntouched(f, () => tick(f))
+})
+
+for (const [name, issue] of [
+  ["이슈 칸이 빈", undefined],
+  ["다른 이슈를 적은", URL7],
+] as const) {
+  for (const between of [0, 1]) {
+    test(`끝난 항목을 지우고 ${between ? "한 틱 뒤" : "틱 전에"} 같은 id 로 ${name} 다른 일을 올리면 떼어 낸 것으로 보지 않고 옛 이슈를 완료로 닫는다`, async () => {
+      const f = await linked()
+      patchGh(f, { issues: { ...ghState(f).issues, ...open7 } })
+      setBoard(f, [item(f, { status: "done", "merged-pr": "12" })])
+      const fresh = item(f, { status: "wait", issue, "merged-pr": undefined, createdAt: "2099-01-01T09:00:00+09:00" })
+      const del = await orch(f, "board/board-edit.ts", ["del", "feat-a", "--force", "--repo", f.repo])
+      assert.equal(del.code, 0, del.stderr)
+      if (between) assert.deepEqual(await tick(f), [])
+      setBoard(f, [fresh])
+      if (!between) assert.deepEqual(await tick(f), [])
+      const lines = await tick(f)
+      assert.equal(lines[0], `ISSUE-CLOSED feat-a ${URL1} completed`, lines.join("\n"))
+      assert.doesNotMatch(lines.join("\n"), /ISSUE-DETACHED/)
+      assert.match(issue1(f).comments.at(-1)!.body, /^머지된 PR: #12\n/)
+      assert.equal(ghState(f).issues[`${SLUG}#7`].state, "open")
+    })
+  }
+}
+
+test("같은 id 로 새로 올린 다른 일을 틱 전에 지워도 옛 항목의 완료 닫기를 막지 않는다", async () => {
+  const f = await linked()
+  setBoard(f, [item(f, { status: "done", "merged-pr": "12" })])
+  const fresh = item(f, { status: "wait", issue: undefined, createdAt: "2099-01-01T09:00:00+09:00" })
+  assert.equal((await orch(f, "board/board-edit.ts", ["del", "feat-a", "--force", "--repo", f.repo])).code, 0)
+  setBoard(f, [fresh])
+  const del = await orch(f, "board/board-edit.ts", ["del", "feat-a", "--force", "--repo", f.repo])
+  assert.deepEqual([del.code, del.stderr], [0, ""])
+  await tick(f)
+  assert.deepEqual(await tick(f), [`ISSUE-CLOSED feat-a ${URL1} completed`])
+})
+
+test("같은 id 로 새로 올린 항목이 같은 이슈를 쓰다가 이슈 칸을 비우면 떼어 낸 것으로 보고 닫지 않는다", async () => {
+  const f = await linked()
+  setBoard(f, [])
+  await tick(f)
+  await sleep(5)
+  setBoard(f, [{ id: "feat-a", title: "다시 올린 일", status: "doing", issue: URL1, createdAt: new Date().toISOString() }])
+  assert.deepEqual(await tick(f), [])
+  setBoard(f, [item(f, { issue: undefined })])
+  await assertUntouched(f, () => tick(f), detachedLine("빈 칸"))
   setBoard(f, [])
   for (let n = 0; n < 3; n += 1) await assertUntouched(f, () => tick(f))
 })
