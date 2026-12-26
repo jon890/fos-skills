@@ -105,6 +105,8 @@ const STRUCTURAL_CHECKS: StructuralCheck[] = [
   { path: /^skills\/orch\/hooks\/.+\.ts$/, tests: ["github-port-static", "help-limits"].map((name) => `${STRUCTURE_DIR}${name}.spec.ts`) },
   // 스크립트 옆에 둔 검사 가운데 묶음 폴더나 명령 표의 스크립트를 모두 읽는 것.
   { path: /^skills\/orch\/scripts\/.+\.ts$/, tests: ["bundle", "commands", "spec/spec"].map((name) => `skills/orch/scripts/lib/${name}.spec.ts`) },
+  // 같은 폴더를 훑되 테스트는 빼고 읽는 것. 알림 이름, 설정 검사표를 불러오는 곳, 커밋으로 거르는 CI 조회를 찾는다.
+  { path: /^skills\/orch\/scripts\/.+(?<!\.spec)\.ts$/, tests: ["lib/help/notices", "core/config-schema", "queue/merge-queue"].map((name) => `skills/orch/scripts/${name}.spec.ts`) },
   // 확장자 없는 실행 파일은 경로 후보로 세지 않는다.
   { path: /^skills\/orch\/scripts\/lib\/guard\/[^/.]+$/, tests: ["skills/orch/scripts/lib/guard/guard.spec.ts"] },
   // 상태 폴더 경로를 직접 만드는 코드를 찾는 검사.
@@ -118,6 +120,10 @@ const STRUCTURAL_CHECKS: StructuralCheck[] = [
   { path: /^(?:README\.md|(?:skills|export-only-skills|docs|extensions)\/.+\.md)$/, tests: ["scripts/docs/doc-script-refs.spec.ts"] },
   // 같은 검사가 문서가 가리키는 스크립트가 있는지도 본다. 내용은 읽지 않으므로 고치기만 한 스크립트에는 고르지 않는다.
   { path: /^(?:skills|export-only-skills)\/[^/]+\/(?:scripts|bin)\//, deletedOnly: true, tests: ["scripts/docs/doc-script-refs.spec.ts"] },
+  // 문서가 부르는 `orch <묶음> <동작>` 은 명령 표로 푼다. 표의 이름을 바꾸면 문서에 없는 명령이 남는다.
+  { path: /^skills\/orch\/scripts\/lib\/commands\.ts$/, tests: ["scripts/docs/doc-script-refs.spec.ts"] },
+  // 사람이 읽는 문서의 긴 문단과 긴 표 칸을 막는 검사. 대상은 long-blocks.ts 의 DOCS 와 같다.
+  { path: /^(?:docs\/.+\.md|(?:(?:skills|export-only-skills|extensions)\/(?:.+\/)?)?README\.md)$/, tests: ["scripts/repo-checks/long-blocks.spec.ts"] },
   // 스킬 문서와 그 문서가 연결한 표기 규칙 문서의 링크를 따라간다.
   { path: /^(?:skills\/report|export-only-skills\/korean-check\/references)\/.+\.md$/, tests: ["skills/report/tests/skill-doc.spec.ts"] },
   // 스킬 이름을 변수로 이어 두 스킬의 문서 테스트를 읽는다.
@@ -174,8 +180,15 @@ const STRUCTURAL_CHECKS: StructuralCheck[] = [
   },
   // 저장 파일의 형식 정의를 모두 찾아 문서의 목차와 대조하는 검사와, 경로를 적은 줄의 예외를 보는 검사.
   { path: /\.schema\.ts$/, tests: ["scripts/repo-checks/stored-schemas.spec.ts", "skills/orch/scripts/lib/state-layout.spec.ts"] },
-  // 내보내는 스킬 목록에 맞는지는 검사 자체가 판단한다.
+  // 기록 폴더를 훑어 사례마다 다시 돌리는 검사. 상태 폴더 배치 검사는 고정 출력 기록을 새 배치에서 한 번 더 돌린다.
+  { path: /^skills\/orch\/tests\/fixtures\/github-recorded\/.+\.json$/, tests: ["skills/orch/scripts/lib/github/github-contract.spec.ts"] },
+  { path: /^skills\/orch\/tests\/(?:golden|loop-order)\//, tests: ["skills/orch/tests/cli/state-layouts.spec.ts"] },
+  // 테스트 도우미 폴더의 파일이 불러올 때 환경 변수를 넣는지 보는 검사.
+  { path: /^skills\/orch\/tests\/(?:fixtures|helpers)\/[^/]+(?<!\.spec)\.ts$/, tests: ["skills/orch/tests/helpers/session-env.spec.ts"] },
+  // 내보내는 스킬 목록에 맞는지는 검사 자체가 판단한다. orch 는 내보내지 않고 두 검사 모두 그 코드를 읽지 않아 문서만 본다.
   { path: /^(?:skills|export-only-skills)\/[^/]+\/.+\.md$/, tests: ["scripts/team-export/exported-neutral-wording.spec.ts"] },
+  { path: /^(?:skills\/(?!orch\/)|export-only-skills\/)[^/]+\/.+(?<!\.md)$/, tests: ["scripts/team-export/exported-neutral-wording.spec.ts"] },
+  { path: /^(?:skills\/(?!orch\/)|export-only-skills\/)[^/]+\/.+\.[cm]?[tj]s$/, tests: ["scripts/team-export/exported-imports.spec.ts"] },
 ]
 
 // 기록한 입력의 script 칸에 적힌 명령을 실행 중에 import 해서 돌리는 고정 출력 검사(golden-run.ts 의 runGolden).
