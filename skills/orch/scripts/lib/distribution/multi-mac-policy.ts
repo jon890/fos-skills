@@ -843,8 +843,9 @@ function runsNext(words: Word[], at: number, next: number, direct: boolean): boo
   return !orcaOnlyMark(words) && !words.slice(0, at).some((w) => w.text.startsWith("ORCA_ENVIRONMENT="))
 }
 
-// from 의 실행기를 겹친 만큼 벗긴다. exec 는 실제 실행 파일의 자리(없으면 -1), assigned 는 실행기가 환경 변수로 읽는 `이름=값` 인자의 자리다
-function unwrap(words: Word[], from: number): { exec: number; assigned: Set<number>; fed: Fed | null } {
+// from 의 실행기를 겹친 만큼 벗긴다. exec 는 실제 실행 파일의 자리(없으면 -1), assigned 는 실행기가 환경 변수로 읽는 `이름=값` 인자의 자리다.
+// guessed 면 실행 파일일 수도 있는 변수를 지나왔다
+function unwrap(words: Word[], from: number): { exec: number; assigned: Set<number>; fed: Fed | null; guessed: boolean } {
   const assigned = new Set<number>()
   let fed: Fed | null = null
   let i = from
@@ -857,10 +858,10 @@ function unwrap(words: Word[], from: number): { exec: number; assigned: Set<numb
   }
   for (;;) {
     skipRedirects()
-    if (i >= words.length) return { exec: maybe, assigned, fed }
+    if (i >= words.length) return { exec: maybe, assigned, fed, guessed: maybe >= 0 }
     const name = basename(words[i].text)
     const rule = RUNNERS.get(name)
-    if (!rule) return { exec: maybe < 0 || runsNext(words, maybe, i, direct) ? i : maybe, assigned, fed }
+    if (!rule) return { exec: maybe < 0 || runsNext(words, maybe, i, direct) ? i : maybe, assigned, fed, guessed: maybe >= 0 }
     direct = false
     const given = new Map<string, string>()
     for (i++, skipRedirects(); i < words.length && words[i].text.startsWith("-"); i++, skipRedirects()) {
@@ -887,7 +888,7 @@ function unwrap(words: Word[], from: number): { exec: number; assigned: Set<numb
       }
     }
     // command -v 와 -V 는 실행하지 않고 찾기만 한다
-    if (name === "command" && (given.has("-v") || given.has("-V"))) return { exec: -1, assigned, fed }
+    if (name === "command" && (given.has("-v") || given.has("-V"))) return { exec: -1, assigned, fed, guessed: maybe >= 0 }
     if (name === "xargs") fed = fedBy(given)
     for (let left = rule.operands ?? 0; ; i++) {
       skipRedirects()
@@ -1015,11 +1016,13 @@ function* findingsOf(command: string, known: Findings, depth: number): Generator
     const before = first.text.startsWith("-") && head > 0 ? words[head - 1].text : ""
     const runner = RUNNERS.has(basename(first.text)) || (RUNNERS.has(before) && !(before === "command" && /^-\w*[vV]/.test(first.text)))
     const shell = words.find((w, i) => (i === head && SHELLS.has(basename(w.text))) || (i > head && runner && RUN_SHELLS.has(basename(w.text))))
-    const { exec, assigned, fed } = unwrap(words, wrapper < 0 ? head : wrapper)
+    const { exec, assigned, fed, guessed } = unwrap(words, wrapper < 0 ? head : wrapper)
     // printf, echo 같은 일반 명령의 인자로 든 orca 는 실행되지 않으므로 보지 않는다
     const at = exec >= 0 && basename(words[exec].text) === "orca" ? exec : words.findIndex((w, i) => i >= head && basename(w.text) === "orca" && (i === head || runner))
     // 원격 셸도 조각 머리이거나 실행기(timeout 10 ssh ...) 뒤에 있으면 실제로 실행된다
-    const remoteAt = exec >= 0 && REMOTE_SHELLS.has(basename(words[exec].text)) ? exec : words.findIndex((w, i) => i >= head && REMOTE_SHELLS.has(basename(w.text)) && (i === head || runner))
+    // 변수를 지나온 자리는 그 변수가 실행 파일일 수 있어(`command $CMD ssh --on …`) 쓰지 않는다
+    const remoteAt =
+      exec >= 0 && !guessed && REMOTE_SHELLS.has(basename(words[exec].text)) ? exec : words.findIndex((w, i) => i >= head && REMOTE_SHELLS.has(basename(w.text)) && (i === head || runner))
     let found: ShellFinding | null = null
     // 실행기를 벗긴 자리가 변수면 인자에 든 orca 나 ssh 가 아니라 그 변수가 실행된다
     if (exec > head && exec !== at && exec !== remoteAt && words[exec].dynamic && !KNOWN_NAME.test(words[exec].text) && REMOTE_MARK.test(raw)) {

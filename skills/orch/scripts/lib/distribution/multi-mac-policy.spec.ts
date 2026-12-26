@@ -281,6 +281,9 @@ describe("multi-mac-policy 셸 명령 판정", () => {
       "timeout 5 $BIN $SUB list --on peer-mac",
       "env $BIN status --host peer-mac",
       "env $BIN $SUB list --pairing-code x",
+      // 변수 뒤의 인자가 원격 셸 이름이어도 변수가 orca 일 수 있다
+      "command $CMD ssh --on=peer-mac",
+      "time $CMD curl --environment=env-peer-1",
       "env $BIN $SUB list --on=peer-mac",
       "env $BIN $SUB list --host=environment:env-peer-1",
       "env $BIN --host peer-mac terminal list",
@@ -296,6 +299,7 @@ describe("multi-mac-policy 셸 명령 판정", () => {
       assert.equal(allowed(command), false, command)
     for (const command of [
       "env $VARS node server.ts --host 127.0.0.1",
+      "time $GREP ssh $FILE",
       "env $VARS > out.txt node server.ts --host 127.0.0.1",
       "env $(cat .env) npx deploy --environment production",
       "env $VARS orca terminal list --on local",
