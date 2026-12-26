@@ -649,7 +649,7 @@ export function dockerCleanup(opts: CleanupOptions): void {
       }
       if (opts.apply) {
         const removed = call(runner, ["rm", ...(stopped ? [] : ["-f"]), "-v", container.id])
-        if (removed.code !== 0) {
+        if (!onlyMissing(removed, "container")) {
           opts.log(`Docker 컨테이너 남김 ${label}: 삭제 실패 (${firstLine(removed)})`)
           continue
         }
