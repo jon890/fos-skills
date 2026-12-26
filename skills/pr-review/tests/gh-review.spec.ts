@@ -709,6 +709,13 @@ describe("gh-review-post", () => {
     for (const field of [/\bviewerDidAuthor\b/, /pullRequest \{ number \}/]) assert.match(query, field)
   })
 
+  test("수정 모드는 지정한 저장소의 그 댓글만 읽고 고친다", (t) => {
+    const s = setup(t)
+    assert.equal(post(s, ["--edit", "o/r", "5", "9", s.write("b.md", REVIEW), "낱말A"]).code, 0)
+    const paths = s.calls().flatMap((call) => call.argv.filter((arg) => arg.startsWith("repos/")))
+    assert.deepEqual(paths, ["repos/o/r/pulls/comments/9", "repos/o/r/pulls/comments/9"])
+  })
+
   test("답글 등록은 본문 파일을 -F 로 보낸다", (t) => {
     const s = setup(t)
     const body = s.write("b.md", REVIEW)

@@ -232,12 +232,12 @@ describe("list --count", () => {
     assert.deepEqual([done.code, done.stdout], [1, ""])
   })
 
-  test("미해결 수를 정하는 스레드 총수와 해결 여부를 GitHub 에 묻는다", (t) => {
+  test("미해결 수를 정하는 스레드 총수, 해결 여부, 다음 페이지를 GitHub 에 묻는다", (t) => {
     const s = setup(t)
     s.gh.setRules([listRule([false])])
     assert.equal(rt(s, ["list", "--count", "o", "r", "1"]).code, 0)
     const query = variable(s.gh.calls()[0].argv, "query")!
-    for (const field of [/reviewThreads\([^)]*\) \{\s*totalCount/, /\bisResolved\b/]) assert.match(query, field)
+    for (const field of [/reviewThreads\([^)]*\) \{\s*totalCount/, /\bisResolved\b/, /after:\$after/]) assert.match(query, field)
   })
 
   test("옵션이 없으면 JSON 줄 하나다", (t) => {
@@ -574,6 +574,23 @@ describe("reply-batch", () => {
     assert.deepEqual(mutations(s), ["add"])
   })
 
+  test("앞선 실행의 답글이 붙은 pending 리뷰라도 다른 초안이 함께 있으면 내지 않고 3", (t) => {
+    const s = setup(t)
+    s.gh.setRules(replyRules({ T1: { mine: [{ body: "본문", state: "PENDING" }] } }, { pending: { id: "RV9", comments: 2 } }))
+    const done = rt(s, ["reply-batch", "--repo", "o/r", s.write("m.json", JSON.stringify({ T1: "본문" }))])
+    assert.equal(done.code, 3, done.stdout)
+    assert.match(done.stderr, /다른 초안 댓글 1건/)
+    assert.deepEqual(mutations(s), [])
+  })
+
+  test("답글을 바로 공개하지 않고 pending 리뷰에 붙인다", (t) => {
+    const s = setup(t)
+    s.gh.setRules(replyRules({ T1: {} }))
+    assert.equal(rt(s, ["reply-batch", "--repo", "o/r", s.write("m.json", JSON.stringify({ T1: "본문" }))]).code, 0)
+    const reply = s.gh.calls().find(({ argv }) => variable(argv, "threadId") === "T1")!
+    assert.match(variable(reply.argv, "query")!, /pullRequestReviewId:\$review/)
+  })
+
   test("pending 리뷰에 다른 초안 댓글이 있으면 아무것도 달지 않고 3", (t) => {
     const s = setup(t)
     s.gh.setRules(replyRules({ T1: {} }, { pending: { id: "RV9", comments: 2 } }))
@@ -688,6 +705,7 @@ describe("reply-batch", () => {
     const [thread, pending] = s.gh.calls().map(({ argv }) => argv)
     for (const field of ["isResolved", "body", "state", "viewerDidAuthor", "hasPreviousPage", "startCursor"]) assert.match(variable(thread, "query")!, new RegExp(`\\b${field}\\b`))
     for (const field of ["body", "viewerDidAuthor", "totalCount"]) assert.match(variable(pending, "query")!, new RegExp(`\\b${field}\\b`))
+    assert.match(variable(thread, "query")!, /before:\$before/)
     assert.equal(variable(pending, "pr"), "PR7")
   })
 
@@ -938,6 +956,17 @@ describe("reply-batch", () => {
     assert.match(done.stderr, /PR #8/)
   })
 
+  test("--repo 가 없어도 다른 저장소의 번호가 같은 PR 이 섞이면 아무것도 달지 않고 2", (t) => {
+    const s = setup(t)
+    const rules = replyRules({ T1: {}, T2: { url: "https://github.com/x/y/pull/7" } })
+    const second = rules.find((rule) => rule.match?.includes("id=T2"))!
+    second.stdout = second.stdout!.replace('"id":"PR7"', '"id":"OTHER7"')
+    s.gh.setRules(rules)
+    const done = rt(s, ["reply-batch", s.write("m.json", JSON.stringify({ T1: "a", T2: "b" }))])
+    assert.equal(done.code, 2, done.stdout)
+    assert.deepEqual(mutations(s), [])
+  })
+
   test("--pr 와 스레드의 PR 이 다르면 2", (t) => {
     const s = setup(t)
     s.gh.setRules(replyRules({ T1: {} }))
@@ -964,7 +993,7 @@ describe("reply-batch", () => {
     assert.deepEqual(mutations(s), [])
   })
 
-  test("map 의 ID 나 본문이 비었거나 글자가 아니면 gh 를 부르지 않고 2", (t) => {
+  test("map 의 ID 나 본문이 비었거나 글자가 아니거나 칸이 남으면 gh 를 부르지 않고 2", (t) => {
     const s = setup(t)
     s.gh.setRules(replyRules({ T1: {} }))
     s.write("a.md", "x")
@@ -973,6 +1002,7 @@ describe("reply-batch", () => {
       ['{"T1": ["본문"]}', /본문은 비지 않은 문자열/],
       ['{"T1": "하나", " T1 ": "둘"}', /T1 가 두 번 나온다/],
       [" \ta.md\n", /줄 1: `THREAD_ID<탭>본문파일` 꼴이 아니다/],
+      ["T1\ta.md\ta.md\n", /줄 1: `THREAD_ID<탭>본문파일` 꼴이 아니다/],
     ] as const) {
       const done = rt(s, ["reply-batch", "--repo", "o/r", s.write("m.txt", text)])
       assert.equal(done.code, 2, text)
@@ -1084,7 +1114,7 @@ describe("resolve", () => {
     assert.match(done.stderr, /모르는 옵션: --dry-run=true/)
   })
 
-  test("resolve 가 받지 않는 옵션이 섞이면 스레드를 하나도 닫지 않고 2 로 멈춘다", (t) => {
+  test("resolve 에 답글 옵션이나 모르는 짧은 옵션이 섞이면 스레드를 하나도 닫지 않고 2 로 멈춘다", (t) => {
     for (const option of ["-n", "--pr=7", "--with-pending", "--allow-refs"]) {
       const done = resolveIds(setup(t), [option, "T1"])
       assert.deepEqual([done.code, done.ids], [2, []], option)
@@ -1154,11 +1184,16 @@ describe("--repo 와 호스트", () => {
   })
 
   test("호스트와 저장소의 대소문자만 다르면 같은 PR 로 보고 단다", (t) => {
-    const s = setup(t)
-    s.gh.setRules(replyRules({ T1: {} }))
-    const done = rt(s, ["reply-batch", "--repo", "O/R", s.write("m.json", JSON.stringify({ T1: "a" }))], undefined, { GH_HOST: "GitHub.com" })
-    assert.equal(done.code, 0, done.stderr)
-    assert.deepEqual(mutations(s), ["add", "reply:T1", "submit"])
+    for (const [repo, host, url] of [
+      ["O/R", "GitHub.com", "https://github.com/o/r/pull/7"],
+      ["o/r", "github.com", "https://github.com/O/R/pull/7"],
+    ]) {
+      const s = setup(t)
+      s.gh.setRules(replyRules({ T1: { url } }))
+      const done = rt(s, ["reply-batch", "--repo", repo, s.write("m.json", JSON.stringify({ T1: "a" }))], undefined, { GH_HOST: host })
+      assert.equal(done.code, 0, done.stderr)
+      assert.deepEqual(mutations(s), ["add", "reply:T1", "submit"])
+    }
   })
 
   test("응답의 PR 이 다른 호스트나 저장소에 있으면 읽기만 하고 멈춘다", (t) => {
