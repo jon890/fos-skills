@@ -62,6 +62,8 @@ describe("넘겨받은 기능을 원래 맥으로 되돌릴 때 하던 변경을
     const w = await handedOver()
     for (const name of ["feat/secretword", "feat/x-last"]) {
       gitIn(w, w.b.repo, "branch", name, "feat/x")
+      // 이미 GitHub 에 있는 이름은 push 를 막지 않는다
+      gitIn(w, w.b.repo, "push", "-q", "origin", `refs/heads/${name}:refs/heads/${name}`)
       ok(await boardCli(w.b, "worker-add", "issue-7", "follow", "--worktree", `gone-${name.slice(5)}`, "--branch", name))
     }
     ok(await giveBack(w))
@@ -89,6 +91,22 @@ describe("넘겨받은 기능을 원래 맥으로 되돌릴 때 하던 변경을
     assert.equal(remoteLog(w), "work", "워크트리가 깨끗해도 걸린 커밋은 GitHub 에 올리지 않는다")
     assert.match(rawBox(w).messages.at(-1)!.body, /^reason: private-words$/m)
     assert.doesNotMatch(rawBox(w).messages.at(-1)!.body, /secretword|config\.txt/)
+  })
+
+  test("처음 push 하는 브랜치 이름이 비공개 낱말 검사에 걸리면 push 하지 않고 넘긴 맥에 이름을 보내지 않는다", async () => {
+    const w = await handedOver()
+    gitIn(w, w.b.repo, "branch", "feat/secretword", "feat/x")
+    for (const [worktree, branch] of [
+      ["gone", "feat/secretword"],
+      ["wt-b", "feat/x"],
+    ])
+      ok(await boardCli(w.b, "worker-add", "issue-7", "follow", "--worktree", worktree, "--branch", branch))
+    const back = await giveBack(w)
+    assert.equal(back.status, 1)
+    assert.match(String(back.stdout), /^HANDOFF-RETURN-FAILED issue-7 ho-\S+ 진행 중 변경이 비공개 낱말 검사에 걸려 push 하지 않았다: 브랜치 이름 feat\/\*\*\*/m)
+    assert.equal(gitIn(w, w.a.repo, "ls-remote", "origin", "refs/heads/feat/secretword").trim(), "")
+    assert.match(rawBox(w).messages.at(-1)!.body, /^reason: private-words$/m)
+    assert.doesNotMatch(rawBox(w).messages.at(-1)!.body, /secretword/)
   })
 
   test("push 가 거절되면 되돌리지 않고 넘긴 맥에 push 실패를 알리며, 준비 표시는 남긴다", async () => {
