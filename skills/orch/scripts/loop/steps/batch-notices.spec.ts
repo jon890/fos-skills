@@ -55,6 +55,8 @@ function world(t: TestContext) {
     // 보내기가 실패하게 한다
     offline: false,
     ps: "",
+    // 알림을 보내기 직전에 기록을 바꾼다. 그 사이 다른 큐가 이어받은 경우를 본다
+    onSend: null as null | (() => void),
     file,
     calls: () => memoryCalls(String(env.GITHUB_MEMORY_CALLS)).map((call) => call.method),
     record(id = "b1"): Batch | null {
@@ -88,6 +90,7 @@ function world(t: TestContext) {
         const at = (name: string) => (argv.includes(name) ? String(argv[argv.indexOf(name) + 1]) : "")
         const reply = (value: unknown, code = 0) => ({ code, stdout: `${JSON.stringify(value)}\n`, stderr: "", timedOut: false })
         if (argv[1] === "send") {
+          w.onSend?.()
           if (w.offline) return reply({ ok: false, error: { code: "offline", message: "offline" } }, 1)
           sent.push({ to: argv.join(" "), subject: at("--subject"), body: at("--body") })
           return reply({ ok: true, result: { message: { id: "notice" } } })
@@ -249,6 +252,42 @@ test("묶음 기록이 없는 저장소에서는 알림도 GitHub 조회도 늘�
   putBatch(batched.orch, batchRecord(pair(), { owner: DEAD }))
   assert.equal((await batched.tick()).sent.length, 1)
   assert.deepEqual(batched.calls(), plain.calls())
+})
+
+test("알림을 보내는 사이 주인이 바뀌면 그 기록을 고치지 않는다", async (t) => {
+  const w = world(t)
+  w.open({ 1: head(1), 2: head(2) })
+  const checking = batchRecord(pair(), { run: "run_main", owner: DEAD, phase: "checking", pending: [], current: batchPull([1, 2]) })
+  putBatch(w.orch, checking)
+  const taken = { pid: 1, identity: "other node" }
+  w.onSend = () => putBatch(w.orch, { ...checking, owner: taken })
+  await w.tick()
+  const saved = w.record()
+  assert.deepEqual(saved?.owner, taken)
+  assert.equal(saved?.resumeNotifiedAt, null)
+})
+
+test("읽은 뒤 기록이 바뀌면 끝난 묶음을 지우지 않는다", async (t) => {
+  const w = world(t)
+  w.open({})
+  const live = batchRecord(pair(), { id: "live", createdAt: "2026-11-01T00:00:00.000Z", run: "run_main", owner: DEAD, phase: "checking", pending: [], current: batchPull([1, 2]) })
+  const finished = done({ id: "done" })
+  putBatch(w.orch, live)
+  putBatch(w.orch, finished)
+  w.onSend = () => putBatch(w.orch, { ...finished, phaseSince: "2026-12-02T00:00:00.000Z" })
+  await w.tick()
+  assert.notEqual(w.record("done"), null)
+  assert.equal(w.record("done")?.phaseSince, "2026-12-02T00:00:00.000Z")
+})
+
+test("열린 PR 목록이 잘렸으면 끝난 묶음 기록을 지우지 않는다", async (t) => {
+  const w = world(t)
+  const open: Record<number, string> = {}
+  for (let n = 1; n <= 200; n++) open[n] = head(n + 1)
+  w.open(open)
+  putBatch(w.orch, done())
+  await w.tick()
+  assert.notEqual(w.record(), null)
 })
 
 test("읽지 못한 기록은 까닭을 알리고 다른 묶음은 그대로 처리한다", async (t) => {
