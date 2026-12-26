@@ -551,6 +551,19 @@ describe("여러 작업이 돌려 쓰는 compose 프로젝트", () => {
     )
     assert.deepEqual(removed, [])
     assert.equal(lines.length, 1, lines.join("\n"))
+    // 워크트리가 아니라 래퍼의 라벨로 이 작업의 것이 된 컨테이너도 같다
+    const made = box("db", "fos-local-db", { running: false, labels: { "com.docker.compose.project": "fos-local", "orch.created": "d1" } })
+    const labeled = run(
+      { containers: [made] },
+      { worktrees: [], reclaim: [reclaimOf("d1")], sharedProjects: ["fos-local"], rules: dockerRules({ docker: { containers: [{ name: "fos-local-.*" }] } }) },
+    )
+    assert.deepEqual(labeled.removed, [])
+  })
+
+  test("프로젝트 이름이 없는 컨테이너를 지워도 다른 네트워크를 찾아 지우지 않는다", () => {
+    const { removed, calls } = run({ containers: [box("a", "a", { labels: { "com.docker.compose.project.working_dir": WT } })] })
+    assert.deepEqual(removed, ["a"])
+    assert.ok(!calls.some((c) => c[0] === "network"))
   })
 
   test("다른 체크아웃의 컨테이너가 멈췄거나 그 폴더가 없으면 지운다", () => {
@@ -861,6 +874,22 @@ describe("라벨 회수", () => {
     assert.deepEqual(removed(reclaimOf("d1", {}), true), ["rm -f -v a"])
     assert.deepEqual(removed(reclaimOf("d1", {}), false), [])
     assert.deepEqual(removed(reclaimOf("d1"), true), [])
+  })
+
+  test("워크트리가 없어졌는지 넘기지 않으면 실제 폴더로 보아, 남아 있는 워크트리의 컨테이너를 지우지 않는다", () => {
+    const top = realpathSync(mkdtempSync(join(tmpdir(), "docker-gone-")))
+    try {
+      const removed = (worktree: string) => {
+        const { runner, calls } = fakeDocker({ containers: [compose("a", "feat-d1", worktree)] })
+        const reclaim = [reclaimOf("d1", {}, worktree)]
+        dockerCleanup({ apply: true, log: () => {}, runner, reclaim, updateIndex: fakeIndex(reclaim).update })
+        return removals(calls)
+      }
+      assert.deepEqual(removed(top), [])
+      assert.deepEqual(removed(join(top, "gone")), ["rm -f -v a"])
+    } finally {
+      rmSync(top, { recursive: true, force: true })
+    }
   })
 
   test("워크트리와 라벨에 모두 귀속된 컨테이너는 한 번만 지우고, 라벨이 있는 이미지는 라벨 없음으로 알리지 않는다", () => {
@@ -1194,6 +1223,7 @@ describe("워크트리를 막는 컨테이너", () => {
     const orphan = (containers: Container[], own: Reclaim[] = [], compose = false) => orphanContainers(WT, compose, own, fakeDocker({ containers }).runner)
     const stopped = { running: false, volumes: ["v1"] }
     assert.equal(orphan([holder({})]).state, "block")
+    assert.equal(orphanContainers(`${WT}/`, false, [], fakeDocker({ containers: [compose("s", "feat-a", `${WT}/infra`, stopped)] }).runner).state, "block", "경로 끝에 빗금이 있다")
     assert.equal(orphan([compose("s", "feat-a", `${WT}/infra`, stopped)]).state, "block")
     assert.equal(orphan([box("s", "s", { ...stopped, mounts: ["/elsewhere", `${WT}/conf`] } as Partial<Container>)]).state, "block")
     const pass: [string, Container, Reclaim[]][] = [
