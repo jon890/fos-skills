@@ -64,15 +64,55 @@ export function isPublicBranch(branch: string | null | undefined): boolean {
 
 // ── 주제 키 ──
 
-// 정규화한 주제를 안전한 파일 이름으로 옮긴다. 한글, 영문 소문자, 숫자 밖의 글자는 `-` 로 바꾼다.
-// 남는 글자가 없으면 주제의 해시를 쓴다. 기존 문서를 갱신할 때는 이 값 대신 기존 키를 그대로 쓴다
-export function topicKey(topic: string): string {
-  const slug = normTopic(topic)
+// 바꾸거나 빼도 같은 주제인 표기: 낱말을 나누는 기호와 괄호, 따옴표, 문장 끝의 부호, 낱말 사이의 점(Node.js).
+// 여기에 없는 기호(C++, C#, .NET 의 점)는 주제를 가른다
+const NOTATION = /[\s_/·ㆍ・,:;()[\]{}"'`“”‘’「」『』–—-]+|[.!?]+(?![a-z0-9가-힣])|(?<=[a-z0-9가-힣])\.(?=[a-z0-9가-힣])/g
+
+// 표기만 다른 주제가 같아지는 값. 주제를 가르는 기호 옆의 빈칸도 표기로 본다(C++ 빌드, C++빌드). 표기뿐인 주제는 정규화한 주제 그대로다
+function topicId(topic: string): string {
+  const norm = normTopic(topic)
+  const words = norm.replace(NOTATION, " ").replace(/ +/g, " ").trim()
+  return words.replace(/ ?([^a-z0-9가-힣 ]) ?/g, "$1") || norm
+}
+
+export function sameSubject(a: string, b: string): boolean {
+  return topicId(a) === topicId(b)
+}
+
+const withHash = (slug: string, topic: string): string => `${slug}-${sha256(topicId(topic)).slice(0, 8)}`
+
+// 정규화한 주제에서 한글, 영문 소문자, 숫자 밖의 글자를 `-` 로 바꾼 60자
+const slugOf = (topic: string): string =>
+  normTopic(topic)
     .replace(/[^a-z0-9가-힣]+/g, "-")
     .replace(/^-+|-+$/g, "")
     .slice(0, 60)
     .replace(/-+$/, "")
-  return slug === "" ? `topic-${sha256(normTopic(topic)).slice(0, 8)}` : slug
+
+// 주제를 안전한 파일 이름으로 옮긴다. 남는 글자가 없으면 주제의 해시를 쓴다. 다른 주제와 이름이 같을 수 있다. 새 문서의 이름은 topicKey 가 정한다
+function plainKey(topic: string): string {
+  return slugOf(topic) || `topic-${sha256(normTopic(topic)).slice(0, 8)}`
+}
+
+// 새 문서의 이름. 주제를 가르는 기호나 60자 뒤의 글이 빠지면 해시를 붙인다. 다른 후보와 견주지 않고 주제만으로 정해,
+// 후보를 빼거나 순서가 바뀌어도 이름이 그대로다. 기존 문서를 갱신할 때는 이 값 대신 기존 키를 그대로 쓴다(keyForTopic)
+export function topicKey(topic: string): string {
+  const slug = slugOf(topic)
+  return slug === "" || slug === topicId(topic).replaceAll(" ", "-") ? plainKey(topic) : withHash(slug, topic)
+}
+
+type KnownDoc = { key: string; doc: Pick<PublicDoc, "topic"> | null }
+
+// 꼴을 읽지 못해 주제를 모르는 문서는 파일 이름으로만 찾는다. 해시를 붙이지 않던 때에 만든 이름일 수도 있다
+const unreadSame = (file: KnownDoc, topic: string): boolean => file.doc === null && [plainKey(topic), topicKey(topic)].includes(file.key)
+
+// 주제를 담을 문서의 키. 같은 주제의 기존 문서가 있으면 그 키를, 없으면 새 키를 쓴다. 새 키를 다른 주제의 문서가 쓰고 있으면 해시를 붙인다
+export function keyForTopic(topic: string, files: readonly KnownDoc[]): string {
+  const same =
+    files.find((f) => f.doc !== null && normTopic(f.doc.topic) === normTopic(topic)) ?? files.find((f) => f.doc !== null && sameSubject(f.doc.topic, topic)) ?? files.find((f) => unreadSame(f, topic))
+  if (same) return same.key
+  const key = topicKey(topic)
+  return files.some((f) => f.key === key) ? withHash(plainKey(topic), topic) : key
 }
 
 export function docPath(key: string): string {
@@ -90,12 +130,12 @@ export function underPublic(path: string): boolean {
 }
 
 // 주제가 같거나 한쪽이 다른 쪽을 품으면 맞는 문서다. 파일 이름(주제 키)도 같은 기준으로 본다
-export function matchesTopic(file: { key: string; doc: Pick<PublicDoc, "topic"> | null }, topic: string): boolean {
+export function matchesTopic(file: KnownDoc, topic: string): boolean {
   const want = normTopic(topic)
   if (!want) return false
   const have = file.doc ? normTopic(file.doc.topic) : ""
-  if (have && (have === want || have.includes(want) || want.includes(have))) return true
-  return file.key === topicKey(topic)
+  if (have && (have.includes(want) || want.includes(have) || sameSubject(have, want))) return true
+  return file.key === topicKey(topic) || unreadSame(file, topic)
 }
 
 // ── 근거 ──
@@ -334,6 +374,8 @@ function hostsInText(text: string): string[] {
   const latin = text.normalize("NFC").replace(DOT_FILE, " ").replace(KOREAN_LABEL, "x")
   const names = (latin.match(NAME_IN_TEXT) ?? []).filter((name) => !/^[\d.]+$|^[\w-]+\.home$/i.test(name) && !FILE_NAME.test(name))
   return [...ips.filter((ip) => parseIp(ip) !== null), ...names.map((name) => name.replace(FILE_EXT, "")).filter((name) => name.includes("."))]
+// 한글이 든 이름표(위키.corp). 띄우지 않은 문장 끝(확인한다.local)은 이름이 아니라서 문장을 끝내는 글자 뒤는 보지 않는다
+const KOREAN_LABEL = new RegExp(`[가-힣][\\w가-힣-]*(?<![다요죠까])(?=\\.(?:${INTERNAL_LABELS}|home\\.arpa)(?![\\w-]))`, "gi")
 }
 
 // 본문 URL 뒤에 붙은 문장 부호와 조사를 뗀다. 남겨 두면 포트를 읽지 못해 검사를 건너뛴다
@@ -351,6 +393,15 @@ export function textProblems(text: string): string[] {
     const host = URL.parse(url)?.hostname ?? ""
     const own = ownHost(host)
     if (INTERNAL_INSIDE.test(host)) out.push("사내 주소")
+const PLACEHOLDER_HOST = /:\/\/(?:host|hostname|server|호스트|서버|도메인|주소|\$?\{[^}]*\}|\$\w+)(?=[/?#]|$)/i
+
+// 읽지 못한 링크에서 포트를 뺀다. `https://wiki:포트/a` 처럼 포트를 글로 적어도 호스트는 같은 규칙으로 본다.
+// 주소의 꼴을 설명하는 글(https://호스트:포트)은 읽지 못한 링크로 둔다
+function withoutPort(url: string): string {
+  const bare = url.replace(/^([a-z][a-z0-9+.-]*:\/\/[^/?#]*?):[^/?#:@\]]*(?=[/?#]|$)/i, "$1")
+  return PLACEHOLDER_HOST.test(bare) ? url : bare
+}
+
     for (const p of linkProblems(url)) if (p !== "링크 꼴" && !(own && p === "비공개 목적지")) out.push(p)
   }
   if (hostsInText(text).some((host) => privateHost(host) || INTERNAL_INSIDE.test(host))) out.push("사내 주소")
@@ -377,8 +428,6 @@ export function checkAutomatic(input: CheckInput): Verdict {
     if (e === null) {
       reasons.push("근거 꼴")
       continue
-// 한글이 든 이름표(위키.corp). 띄우지 않은 문장 끝(확인한다.local)은 이름이 아니라서 문장을 끝내는 글자 뒤는 보지 않는다
-const KOREAN_LABEL = new RegExp(`[가-힣][\\w가-힣-]*(?<![다요죠까])(?=\\.(?:${INTERNAL_LABELS}|home\\.arpa)(?![\\w-]))`, "gi")
     }
     if (e.kind === "link") {
       for (const p of linkProblems(e.url)) reasons.push(p)
@@ -394,15 +443,6 @@ const KOREAN_LABEL = new RegExp(`[가-힣][\\w가-힣-]*(?<![다요죠까])(?=\\
 
 // 게시 전 판정. 자동 규칙에 걸리면 blocked, 통과했어도 사람 확인이 없으면 unknown 이다(스펙 DECISION24).
 // 확인이 없으면 승인 카드를 만들지 않는다. 확인 담당자는 공식 공개 링크 또는 공개 화면의 확인 근거와 값이 제거됐다는 확인을 남긴다
-const PLACEHOLDER_HOST = /:\/\/(?:host|hostname|server|호스트|서버|도메인|주소|\$?\{[^}]*\}|\$\w+)(?=[/?#]|$)/i
-
-// 읽지 못한 링크에서 포트를 뺀다. `https://wiki:포트/a` 처럼 포트를 글로 적어도 호스트는 같은 규칙으로 본다.
-// 주소의 꼴을 설명하는 글(https://호스트:포트)은 읽지 못한 링크로 둔다
-function withoutPort(url: string): string {
-  const bare = url.replace(/^([a-z][a-z0-9+.-]*:\/\/[^/?#]*?):[^/?#:@\]]*(?=[/?#]|$)/i, "$1")
-  return PLACEHOLDER_HOST.test(bare) ? url : bare
-}
-
 export function checkPublic(input: CheckInput, review: ReviewNote | null): Verdict {
   const auto = checkAutomatic(input)
   if (auto.verdict !== "pass") return auto

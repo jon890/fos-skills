@@ -172,6 +172,61 @@ test("기본 브랜치에 같은 경로의 문서가 있는데 꼴을 읽지 못
   assert.match(got.draft.topics[0].note, /문서 꼴을 읽지 못했다/)
 })
 
+const topicFact = (id: string, topic: string) => cand(id, { topic, facts: [{ date: "2026-12-16", fact: `${topic} 의 사실`, source: LINK }] })
+const byPath = (built: ReturnType<typeof buildDraft>) => Object.fromEntries(built.draft.topics.map((t) => [t.path, t.candidates]))
+
+test("기호만 다른 주제와 앞부분이 같은 긴 주제는 저마다 제 문서로 가고, 후보의 순서나 수가 달라도 이름이 같다", () => {
+  const long = "아주 긴 주제 ".repeat(12)
+  for (const [a, b] of [
+    ["C++ 빌드", "C# 빌드"],
+    ["C 빌드", "C++ 빌드"],
+    [`${long}앞`, `${long}뒤`],
+  ]) {
+    const both = buildDraft([topicFact("a", a), topicFact("b", b)], { commit: BASE, files: [] }, new Map())
+    assert.equal(both.draft.files.length, 2, `${a} | ${b}`)
+    for (const f of both.draft.files) assert.equal(f.text.split("\n").filter((l) => l.endsWith(" 의 사실")).length, 1, f.path)
+    assert.deepEqual(byPath(buildDraft([topicFact("b", b), topicFact("a", a)], { commit: BASE, files: [] }, new Map())), byPath(both))
+    const [alone] = Object.entries(byPath(buildDraft([topicFact("b", b)], { commit: BASE, files: [] }, new Map())))
+    assert.deepEqual(byPath(both)[alone[0]], ["b"])
+  }
+})
+
+test("다른 주제의 기존 문서가 이름을 쓰고 있으면 새 문서를 만들고, 기존 문서의 이름은 바꾸지 않는다", () => {
+  const build = (key: string, have: string, want: string) => buildDraft([topicFact("a", want)], { commit: BASE, files: [file(key, { topic: have })] }, new Map()).draft
+  for (const [key, have, want] of [
+    ["c", "C", "C++"],
+    ["c", "C++", "C"],
+    ["c-빌드", "C# 빌드", "C++ 빌드"],
+  ]) {
+    const draft = build(key, have, want)
+    assert.equal(draft.files.length, 1)
+    assert.notEqual(draft.files[0].path, docPath(key), `${have} | ${want}`)
+    assert.doesNotMatch(draft.files[0].text, /Code review/)
+  }
+  for (const [key, have, want] of [
+    ["c-빌드", "C++ 빌드", "c++  빌드"],
+    ["c-빌드", "C++ 빌드", "C++빌드"],
+    ["codex-리뷰-설정", "Codex 리뷰 설정", "Codex/리뷰-설정"],
+    ["아무-이름", "Codex 리뷰 설정", "Codex 리뷰(설정)"],
+  ])
+    assert.deepEqual(
+      build(key, have, want).files.map((f) => f.path),
+      [docPath(key)],
+      `${have} | ${want}`,
+    )
+})
+
+test("표기만 다른 두 후보는 한 문서로 모으고, 예전 이름의 읽지 못한 문서가 있으면 새 문서를 만들지 않고 기다린다", () => {
+  const same = buildDraft([topicFact("a", "C++ 빌드"), topicFact("b", "`c++` 빌드")], { commit: BASE, files: [] }, new Map())
+  assert.deepEqual(Object.values(byPath(same)), [["a", "b"]])
+  const unread: PublicFile = { ...file("c-빌드"), text: "# 꼴이 깨진 문서\n", doc: null, verified: null }
+  const got = buildDraft([topicFact("a", "C++ 빌드")], { commit: BASE, files: [unread] }, new Map())
+  assert.deepEqual(
+    got.draft.topics.map((t) => [t.path, t.action]),
+    [[docPath("c-빌드"), "wait"]],
+  )
+})
+
 test("공개 검사에 걸린 후보와 원본 문서 후보만 값 없는 사유로 닫고 나머지로 원고를 만든다", () => {
   const got = buildDraft(
     [

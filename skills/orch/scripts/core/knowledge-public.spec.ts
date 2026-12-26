@@ -528,6 +528,31 @@ test("공개 폴더의 파일 이름은 80자까지의 한글, 영문 소문자,
   }
 })
 
+test("기호만 다른 주제와 앞부분이 같은 긴 주제는 키가 다르고, 표기만 다른 주제는 키가 같다", () => {
+  const long = "아주 긴 주제 ".repeat(12)
+  const topics = ["C 빌드", "C++ 빌드", "C# 빌드", "NET 설정", ".NET 설정", `${long}앞`, `${long}뒤`]
+  const keys = topics.map(topicKey)
+  assert.equal(new Set(keys).size, topics.length, keys.join(", "))
+  for (const key of keys) assert.equal(keyOfPath(docPath(key)), key)
+  for (const [a, b] of [
+    ["C++ 빌드", " c++  빌드 "],
+    ["C++ 빌드", "C++빌드"],
+    ["C++ 빌드", "`C++` 빌드"],
+    ["Codex 리뷰 설정", "Codex/리뷰-설정"],
+    ["Codex 리뷰 설정", "Codex 리뷰(설정)?"],
+    ["Node.js 설치", "node js 설치"],
+    [`${long}앞`, `${long.replaceAll(" ", "-")}앞`],
+  ])
+    assert.equal(topicKey(a), topicKey(b), `${a} | ${b}`)
+  assert.equal(topicKey("C 빌드"), "c-빌드", "구분할 것이 없으면 읽기 쉬운 이름 그대로다")
+})
+
+test("검색은 기호만 다른 주제의 문서를 파일 이름으로 찾지 않고, 예전 이름의 읽지 못한 문서는 찾는다", () => {
+  assert.equal(matchesTopic({ key: "c-빌드", doc: { topic: "C# 빌드" } }, "C++ 빌드"), false)
+  assert.equal(matchesTopic({ key: "c-빌드", doc: { topic: "C++-빌드" } }, "C++ 빌드"), true)
+  assert.equal(matchesTopic({ key: "c-빌드", doc: null }, "C++ 빌드"), true)
+})
+
 test("머리가 닫히지 않았거나 주제가 없는 파일은 문서로 읽지 않고, 날이 빠진 확인 날짜는 날짜 모름이다", () => {
   assert.equal(parseDoc("---\n주제: Codex 리뷰 설정\n마지막 확인: 2026-12-10\n"), null)
   assert.equal(parseDoc("---\n마지막 확인: 2026-12-10\n---\n"), null)

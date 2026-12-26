@@ -17,7 +17,6 @@ import { join } from "node:path"
 import { latest, stateReason } from "../../core/approvals.ts"
 import type { Approval } from "../../core/approvals.ts"
 import { parseFile } from "../../core/approvals.schema.ts"
-import { normTopic } from "../../core/topic.ts"
 import {
   type CandidateResult,
   checkAutomatic,
@@ -26,6 +25,7 @@ import {
   type Line,
   checkPublic,
   docPath,
+  keyForTopic,
   keyOfPath,
   mergeDoc,
   parseEvidence,
@@ -38,7 +38,6 @@ import {
   renderDoc,
   sameContent,
   sha256,
-  topicKey,
 } from "../../core/knowledge-public.ts"
 import { approvalsFile, isAnswered, readApprovals, previewSha } from "../board/approvals.ts"
 import { findPreviewGenerators } from "../board/preview-generators.ts"
@@ -161,8 +160,7 @@ export function keyFor(c: PayloadCandidate, files: readonly PublicFile[]): strin
   // 고칠 쪽이 지워졌거나 이름이 바뀌었으면 주제로 찾는다
   const fixed = keyOfPath(c.fix.trim())
   if (fixed && files.some((f) => f.key === fixed)) return fixed
-  const same = files.find((f) => f.doc && normTopic(f.doc.topic) === normTopic(c.topic))
-  return same?.key ?? topicKey(c.topic)
+  return keyForTopic(c.topic, files)
 }
 
 export type DraftBuild = { draft: Omit<Draft, "version" | "review" | "card">; closed: Array<{ id: string; result: CandidateResult }> }
