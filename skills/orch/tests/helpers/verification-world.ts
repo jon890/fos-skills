@@ -136,6 +136,13 @@ export function verificationWorld(t: TestContext, prs: Record<string, PrFacts> =
     gitCalls,
     answerGit: (answer: typeof extraGit) => (extraGit = answer),
     setPs: (text: string) => (ps = text),
+    // 비공개 낱말 목록을 적는다. 테스트가 끝나면 되돌린다
+    words(...words: string[]) {
+      const before = process.env.ORCH_PRIVATE_WORDS
+      t.after(() => (before === undefined ? delete process.env.ORCH_PRIVATE_WORDS : (process.env.ORCH_PRIVATE_WORDS = before)))
+      process.env.ORCH_PRIVATE_WORDS = join(root, "words.txt")
+      writeFileSync(process.env.ORCH_PRIVATE_WORDS, words.map((word) => `${word}\n`).join(""))
+    },
     launch: (over: Partial<Launch> & { dispatch: string }) =>
       withRun(
         (argv, opts = {}) => runner(argv, opts, () => failed("거절")),

@@ -19,6 +19,7 @@ import type { AutoMergeState } from "./auto-merge.schema.ts"
 import { migrationContext, queueEndLine, runAutoMerge } from "./auto-merge.ts"
 import { initialState } from "./context.ts"
 import type { StepContext, StepState } from "./context.ts"
+import { setLogFile } from "./shared.ts"
 import type { OwnPr } from "./shared.ts"
 
 const fail = (stderr: string): RunResult => ({ code: 1, stdout: "", stderr, timedOut: false })
@@ -256,6 +257,22 @@ describe("걸 PR 고르기", () => {
       await w.tick()
     }
     assert.deepEqual([w.kinds("AUTO-MERGE-LOCAL-WORK").length, w.queued()], [1, []])
+  })
+
+  test("로컬 변경 알림과 루프 로그에서 비공개 낱말을 가리고, 같은 변경을 두 번 알리지 않는다", async (t) => {
+    const w = step(t, [own(1)])
+    w.words("secretbox")
+    w.worktree("secretbox-impl", "feat-1")
+    w.answerGit((line) => (/ status /.test(line) ? ok(" M src/a.ts\n") : undefined))
+    const logged = join(w.root, "loop.log")
+    const before = setLogFile(logged)
+    t.after(() => setLogFile(before))
+    await w.tick()
+    await w.tick()
+    const [notice, ...more] = w.kinds("AUTO-MERGE-LOCAL-WORK")
+    assert.match(notice.text, /상태 [0-9a-f]{12}, .*\*\*\*-impl/)
+    assert.deepEqual([more, w.queued()], [[], []])
+    assert.doesNotMatch(`${notice.text}\n${readFileSync(logged, "utf8")}`, /secretbox/)
   })
 
   test("로컬 변경이 아닌 이유로 기다리는 PR 은 AUTO-MERGE-LOCAL-WORK 로 알리지 않는다", async (t) => {
