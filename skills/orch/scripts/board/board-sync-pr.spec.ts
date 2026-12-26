@@ -7,6 +7,7 @@ import { describe, test } from "node:test"
 import { tmp, board, states, run, sync, load, step, worker, git, gitRepo } from "../../tests/helpers/board-sync-world.ts"
 import type { Json } from "../../tests/helpers/board-sync-world.ts"
 import { tagFirst } from "../../tests/helpers/tag-first-git.ts"
+import { transact } from "../../../../modules/work-board/store.ts"
 import { MemoryGit } from "../../../../modules/testkit/git-memory.ts"
 import { MemoryGitHub } from "../../tests/fixtures/github-memory-model.ts"
 import { ghArgv } from "../lib/github/gh-port.ts"
@@ -586,6 +587,69 @@ describe("board-sync 마지막 PR 판정", () => {
     ])
     assert.equal(r.code, 0, r.result.stderr)
     assert.deepEqual([r.board.none.status, r.board.answered.status, r.board.closing.status], ["done", "doing", "doing"])
+  })
+
+  test("이번 머지가 끝내는 꼬리표가 붙은 [ask] 단계만 남은 기능 항목은 전처럼 doing 이 되고 다른 PR 이 열려 있으면 닫지 않는다", async () => {
+    states["5"] = "MERGED"
+    states["6"] = "OPEN"
+    const row = (id: string, stage: string, pr: number | string) => ({
+      id,
+      status: "decide",
+      feature: "docs/features/a",
+      pr,
+      details: [step(`1. 기능 ${stage}`, false), step("2. [ask] 머지 (#5 merge)", false)],
+      workers: [worker("impl", "w", "d1", { pr: 5, "feature-steps": "1", status: "done" })],
+    })
+    const r = await sync([row("next", "implementation 1/1", 5), row("last", "docs-consolidate", "5, 6")])
+    assert.equal(r.code, 0, r.result.stderr)
+    for (let i = 0; i < 3; i++) {
+      const { next, last } = load()
+      assert.deepEqual([next.status, last.status, last.pr, last["merged-pr"], (last.details as Json[]).every((one) => one.done)], ["doing", "doing", 6, 5, true])
+      assert.equal((await run(["--board", board, "--repo", tmp])).code, 0)
+    }
+  })
+
+  test("머지 뒤 결정에 답하면 다른 PR 이 열려 있는 동안 doing 이고 그 PR 이 머지되면 닫힌다", async () => {
+    states["5"] = "MERGED"
+    states["6"] = "OPEN"
+    const ask = step("2. [ask] 저장 방식 결정", false)
+    const items = [
+      { id: "plain", status: "decide", pr: "5, 6", details: [step("1. PR #5 머지", false), ask] },
+      { id: "milestone", status: "decide", stages: "merge=1", pr: "5, 6", details: [step("1. PR 머지", false), ask] },
+      {
+        id: "feature",
+        status: "decide",
+        feature: "docs/features/a",
+        pr: "5, 6",
+        details: [step("1. 기능 docs-consolidate", false), ask],
+        workers: [worker("impl", "w", "d1", { pr: 5, "feature-steps": "1", status: "done" })],
+      },
+    ]
+    const r = await sync(items)
+    assert.equal(r.code, 0, r.result.stderr)
+    const statuses = () => Object.values(load()).map((item) => item.status)
+    assert.deepEqual(statuses(), ["decide", "decide", "decide"])
+    const answered = transact(board, () => items.map(({ id }) => ({ kind: "step", id, number: "2" }) as const))
+    assert.ok(answered.ok)
+    assert.deepEqual(statuses(), ["doing", "doing", "doing"])
+    assert.equal((await run(["--board", board, "--repo", tmp])).code, 0)
+    assert.deepEqual(statuses(), ["doing", "doing", "doing"], "#6 이 열려 있는 동안에는 닫지 않는다")
+    states["6"] = "MERGED"
+    writeFileSync(join(tmp, "state.json"), JSON.stringify(states))
+    for (let i = 0; i < 2; i++) assert.equal((await run(["--board", board, "--repo", tmp])).code, 0)
+    assert.deepEqual(statuses(), ["done", "done", "done"])
+  })
+
+  test("pr 칸에 머지된 PR 만 남은 decide 항목은 결정에 답하면 바로 닫힌다", async () => {
+    states["5"] = "MERGED"
+    const ask = step("2. [ask] 저장 방식 결정", false)
+    const r = await sync([
+      { id: "stages", status: "decide", stages: "merge=1", pr: 5, "merged-pr": 5, details: [step("1. PR 머지", true), ask] },
+      { id: "tagged", status: "decide", pr: 5, details: [step("1. 머지 (#5 merge)", false), ask] },
+    ])
+    assert.equal(r.code, 0, r.result.stderr)
+    assert.ok(transact(board, () => ["stages", "tagged"].map((id) => ({ kind: "step", id, number: "2" }) as const)).ok)
+    assert.deepEqual([load().stages.status, load().tagged.status, load().tagged.pr], ["done", "done", 5])
   })
 
   test("PR 줄이 숨긴 옛 [ask] 기능 단계만 남은 decide 항목은 마지막 PR 이 머지되면 전처럼 닫힌다", async () => {
