@@ -556,6 +556,65 @@ describe("아침 처리", () => {
     assert.equal(boardItems().length, 2)
   })
 
+  // 결정 필요 항목 하나가 이미 있는 보드에서 질문 하나를 아침에 처리하고, 새로 물었는지 알린다
+  const askedAgain = (line: string, question: string): boolean => {
+    writeRecord("2026-12-11", { ask: [`02:00 ${question}`] })
+    writeFileSync(boardFile(), JSON.stringify({ items: [{ id: "existing", status: "decide", title: "있던 결정", next: [line] }] }))
+    const [output] = starting(runMorning(MORNING), "NIGHT-ASK")
+    const added = boardItems().length === 2
+    assert.equal(output, added ? `NIGHT-ASK ${boardItems()[1].id} ${question}` : "NIGHT-ASKED existing")
+    return added
+  }
+
+  for (const question of ["[ask] 배포할까?", "[auto] 배포할까?", "[wait: 답] 배포할까?", "[ask] [auto] 배포할까?", "[ask]", "[배포] 할까?"])
+    test(`이틀 밤 연속 적은 \`${question}\` 는 둘째 날 새 항목을 만들지 않고, 보드에는 적은 글을 그대로 둔다`, () => {
+      writeRecord("2026-12-10", { ask: [`02:00 ${question}`] })
+      const first = starting(runMorning(new Date("2026-12-11T00:00:00Z")), "NIGHT-ASK")
+      const [item] = boardItems()
+      assert.deepEqual(first, [`NIGHT-ASK ${item.id} ${question}`])
+      assert.equal(item.title, `아침에 물을 것: ${question}`)
+      assert.deepEqual(
+        decisionEntries([], [item], []).map((entry) => entry.item?.text),
+        [`1. ${question}`],
+      )
+      writeRecord("2026-12-11", { ask: [`02:00 ${question}`] })
+      assert.deepEqual(starting(runMorning(MORNING), "NIGHT-ASK"), [`NIGHT-ASKED ${item.id}`])
+      assert.deepEqual(boardItems(), [item])
+    })
+
+  for (const [line, question] of [
+    ["3. 배포할까?", "[ask] 배포할까?"],
+    ["1. [auto] 배포할까?", "[ask] 배포할까?"],
+    ["[ask] 배포할까?", "배포할까?"],
+  ])
+    test(`보드의 \`${line}\` 와 새 질문 \`${question}\` 는 번호와 표시만 달라 다시 묻지 않는다`, () => {
+      assert.equal(askedAgain(line, question), false)
+    })
+
+  // 질문이 빠지는 쪽이 두 번 묻는 것보다 나쁘다. 뗀 뒤의 글만 보면 같아지는 질문도 새로 묻는다
+  for (const [line, question] of [
+    ["1. [ask]", "[auto]"],
+    ["1. [wait: 배포할지]", "[wait: 지울지]"],
+    ["1. [wait]", "[wait: 지울지]"],
+    ["1. [wait: PR #1 머지] 배포할까?", "[wait: PR #2 머지] 배포할까?"],
+    ["1. [배포] 할까?", "[삭제] 할까?"],
+    ["1. 할까?", "[배포] 할까?"],
+    ["1. [ask] [배포] 할까?", "[ask] [삭제] 할까?"],
+    ["1. 배포할까?", "[ask: 운영] 배포할까?"],
+    ["1. 배포할까?", "[ask]배포할까?"],
+    ["1. 번을 지울까?", "2. 번을 지울까?"],
+  ])
+    test(`보드의 \`${line}\` 와 새 질문 \`${question}\` 는 다른 질문이라 새로 묻는다`, () => {
+      assert.equal(askedAgain(line, question), true)
+    })
+
+  test("답해 끝낸 항목은 표시까지 글이 같아도 새 질문을 막지 않는다", () => {
+    writeRecord("2026-12-11", { ask: ["02:00 [ask] 배포할까?"] })
+    writeFileSync(boardFile(), JSON.stringify({ items: [{ id: "old", status: "done", title: "지난 배포", next: [{ text: "1. [ask] 배포할까?", done: false }] }] }))
+    const lines = runMorning(MORNING)
+    assert.deepEqual(starting(lines, "NIGHT-ASK"), [`NIGHT-ASK ${boardItems()[1].id} [ask] 배포할까?`])
+  })
+
   test("예전에 답해 끝낸 항목과 글이 같아도 밤사이 새로 생긴 질문은 다시 묻는다", () => {
     writeRecord("2026-12-11", { ask: ["02:00 지금 배포할까요?"] })
     writeFileSync(boardFile(), JSON.stringify({ items: [{ id: "old", status: "done", title: "지난 배포", next: [{ text: "1. 지금 배포할까요?", done: false }] }] }))
