@@ -362,7 +362,7 @@ function notesMerge(target: string, dir: string): { ref: string; files: string[]
 }
 
 // 멈춘 작업의 내용을 줄인 값. 멈춘 것이 없으면 null 이다. discard 가 미리 본 뒤 같은 이름의 다른 작업으로 바뀌었는지 볼 때 쓴다.
-// 치워 둔 변경과 cherry-pick, revert 의 차례는 stoppedGit 이 값으로 내므로 넣지 않는다. 차례 파일이 있으면 지금 멈춘 커밋은 그 값에 없어 여기서 읽는다
+// 치워 둔 변경과 cherry-pick, revert 의 차례는 stoppedGit 이 값으로 내므로 넣지 않는다. 다만 차례 파일이 있거나 둘이 함께 멈췄으면 그 값에 빠지는 커밋이 있어 두 _HEAD 는 여기서도 읽는다
 export function stoppedContent(target: string): { value: string | null } | { failed: string } {
   const dir = gitDir(target)
   if (dir.code !== 0) return { failed: dir.stderr.trim() }
@@ -377,12 +377,11 @@ export function stoppedContent(target: string): { value: string | null } | { fai
     ])
   try {
     for (const file of ["MERGE_HEAD", "BISECT_LOG"]) if (existsSync(join(root, file))) read(file)
-    if (existsSync(join(root, "sequencer")))
-      for (const name of ["CHERRY_PICK_HEAD", "REVERT_HEAD"]) {
-        const head = git(target, ["rev-parse", "-q", "--verify", name])
-        if (head.code === 0) seen.push([name, head.stdout.trim()])
-        else if (head.code !== 1 || existsSync(join(root, name))) throw new Error(`${name} 를 읽지 못했다`)
-      }
+    for (const name of ["CHERRY_PICK_HEAD", "REVERT_HEAD"]) {
+      const head = git(target, ["rev-parse", "-q", "--verify", name])
+      if (head.code === 0) seen.push([name, head.stdout.trim()])
+      else if (head.code !== 1 || existsSync(join(root, name))) throw new Error(`${name} 를 읽지 못했다`)
+    }
     for (const folder of ["rebase-apply", "rebase-merge"]) {
       if (!existsSync(join(root, folder))) continue
       seen.push([folder])

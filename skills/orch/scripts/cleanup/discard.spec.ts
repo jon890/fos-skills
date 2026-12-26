@@ -165,6 +165,7 @@ describe("orch cleanup discard", () => {
       ["멈춘 rebase 에서 merge 도 멈췄으면", { "rebase-merge/git-rebase-todo": "pick 1\n" }, { MERGE_HEAD: A }],
       ["sequencer 만 남은 곳에서 merge 도 멈췄으면", { "sequencer/todo": "pick 1\n" }, { MERGE_HEAD: A }],
       ["sequencer 만 남은 곳에서 다른 cherry-pick 이 멈췄으면", { "sequencer/todo": "pick 1\n" }, { CHERRY_PICK_HEAD: A }],
+      ["멈춘 cherry-pick 에서 revert 도 멈췄으면", { CHERRY_PICK_HEAD: A }, { REVERT_HEAD: B }],
       ["bisect 에 답했으면", { BISECT_LOG: "git bisect start\n" }, { BISECT_LOG: "git bisect start\ngit bisect bad\n" }],
       ["멈춘 rebase 에서 bisect 도 했으면", { "rebase-merge/git-rebase-todo": "pick 1\n" }, { BISECT_LOG: "git bisect start\n" }],
       ["푼 노트가 다르면", { "NOTES_MERGE_WORKTREE/1": "one" }, { "NOTES_MERGE_WORKTREE/1": "two" }],
@@ -207,6 +208,17 @@ describe("orch cleanup discard", () => {
       await refused("NOTES_MERGE_WORKTREE")
     })
   }
+
+  test("멈춘 cherry-pick 에 더해진 revert 의 커밋을 읽지 못하면 확인값을 내지 않고 거부한다", async () => {
+    const { path, put } = clean("브랜치")
+    put("CHERRY_PICK_HEAD", A)
+    const run = fx.git.run
+    fx.git.run = (args, call) => (args.at(-1) === "REVERT_HEAD" ? { code: 128, stdout: "", stderr: "", timedOut: false } : run.call(fx.git, args, call))
+    const { code, out } = await discard(path)
+    assert.equal(code, 1, out)
+    has(out, "REVERT_HEAD 를 읽지 못했다")
+    lacks(out, "--confirm")
+  })
 
   test("충돌 없이 합친 노트가 미리 본 뒤 바뀌었거나 그 노트를 읽지 못하면 지우지 않는다", async () => {
     const { path, put } = clean("브랜치")

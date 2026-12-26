@@ -439,7 +439,7 @@ GitHub 조회가 세 번 실패하면 나머지 커밋은 묻지 않고 확인�
 
 멈춘 git 작업이 있으면 브랜치와 임시 워크트리 모두 확인값에 그 내용을 섞는다. 작업의 이름은 같은데 내용이 바뀐 것을 모르고 지우지 않으려는 것이다.
 
-- 섞는 것은 `MERGE_HEAD`, `BISECT_LOG`, `rebase-apply` 와 `rebase-merge` 의 파일, 끝나지 않은 노트 merge 의 노트다. 남은 차례가 있으면 지금 멈춘 `CHERRY_PICK_HEAD` 와 `REVERT_HEAD` 도 섞는다. 하나라도 읽지 못하면 확인값을 내지 않고 거부한다.
+- 섞는 것은 `MERGE_HEAD`, `CHERRY_PICK_HEAD`, `REVERT_HEAD`, `BISECT_LOG`, `rebase-apply` 와 `rebase-merge` 의 파일, 끝나지 않은 노트 merge 의 노트다. 하나라도 읽지 못하면 확인값을 내지 않고 거부한다.
 - 유예를 세는 지문에는 넣지 않는다. 멈춘 작업이 없으면 확인값도 섞기 전과 같다.
 
 `orch doctor` 는 같은 목록과 지울 예정인 것을 `ORPHAN-KEPT <경로>` 로 낸다. 브랜치 워크트리도 표식이나 기록이 깨져 저절로 풀리지 않는 모름이면 함께 낸다.
@@ -574,7 +574,7 @@ REQ8 의 인수 조건은 PR 마다 나눠 확인한다.
 - REQ4: 상태가 깨끗해도 merge, bisect, rebase, `git am` 이 멈춘 브랜치 워크트리는 알리고 지우지 않는다. 끝내면 지문이 멈추기 전과 같다.
 - REQ4: `git merge --squash --autostash` 를 한쪽으로 풀어 `MERGE_HEAD` 가 없어도 치워 둔 변경이 남았으면 알린다. reftable 저장소와 임시 워크트리도 같다.
 - REQ4: `discard` 는 멈춘 merge 가 치워 둔 파일을 보인다. rebase 를 멈춘 사이에 merge 도 멈췄으면 둘 다 보인다. 치워 둔 변경을 읽지 못하면 거부한다.
-- REQ4: 미리 본 뒤 다른 커밋을 merge 하다 멈췄거나, `git am` 의 남은 패치나 rebase 의 남은 차례, bisect 에 답한 기록이 바뀌었거나, 멈춘 작업에 merge 나 cherry-pick 이 더해졌으면 `discard` 가 거부한다. 유예를 세는 지문은 그대로다.
+- REQ4: 미리 본 뒤 다른 커밋을 merge 하다 멈췄거나, `git am` 의 남은 패치나 rebase 의 남은 차례, bisect 에 답한 기록이 바뀌었거나, 멈춘 작업에 merge, cherry-pick, revert 가 더해졌으면 `discard` 가 거부한다. 유예를 세는 지문은 그대로다.
 - REQ4: 끝나지 않은 `git notes merge` 가 있으면 알리고 지우지 않는다. 끝낸 뒤 빈 폴더가 남아도 판정과 지문은 멈추기 전과 같다.
 - REQ7: `--remove-kept` 는 남김 표시를 넘지 않는다.
 - REQ7: 표시한 끊긴 worker 는 `orch doctor` 가 지우라고 안내하지 않는다.
