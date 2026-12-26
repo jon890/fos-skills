@@ -581,6 +581,13 @@ describe("Queue", () => {
     }
   })
 
+  test("원격에 다시 보낸 검사는 자리 하나만 쥐어, 자리가 남은 원격에 뒤 검사가 함께 돈다", async () => {
+    const [again, next] = [20, 30].map((pid) => queue(2, { pid, alive: () => true, mode: "remote" }))
+    assert.equal(await again.takeRetry(1, 0), true)
+    await next.register(false)
+    assert.equal(await next.claim(), true)
+  })
+
   test("다른 HEAVY_SLOTS 로 쓰는 대기열에는 등록하지 않는다", async () => {
     rows([10, 1, false, false])
     await assert.rejects(queue(2, { alive: () => true }).register(false), /different HEAVY_SLOTS/)
@@ -1161,6 +1168,16 @@ describe("wait_idle", () => {
     assert.deepEqual(entries(), [])
   })
 
+  test("wait_idle 에 여러 개를 적으면 그중 하나에만 맞는 프로세스가 돌아도 시작하지 않는다", async () => {
+    config(tmp, { wait_idle: ["other-build", MARK] })
+    const r = await slot(["--", "true"], {
+      env: slotEnv({ HEAVY_IDLE_WAIT: "0" }),
+      ps: () => table([process.pid, 1, "node heavy-slot.ts"], [900_004_242, 1, `docker build ${MARK}`]),
+    })
+    assert.equal(r.code, 124, r.stderr)
+    assert.equal(r.started.command(), undefined)
+  })
+
   test("맞지 않는 프로세스, 다른 heavy-slot 의 여러 자식, 서로를 부모로 적은 프로세스 줄 때문에는 기다리지 않는다", async () => {
     config(tmp, { wait_idle: [MARK] })
     const holder = new Queue(slots, 3, { pid: 5000, alive: () => true, lock: mem.lock })
@@ -1209,6 +1226,15 @@ describe("wait_idle", () => {
     })
     assert.equal(r.code, 0, r.stdout + r.stderr)
     assert.doesNotMatch(r.stderr, /waiting for idle/)
+  })
+
+  test("자기가 프로세스 목록을 읽으려고 띄운 ps 가 wait_idle 에 맞아도 기다리지 않는다", async () => {
+    config(tmp, { wait_idle: ["ps -axo"] })
+    const r = await slot(["--", "true"], {
+      env: slotEnv({ HEAVY_IDLE_WAIT: "0" }),
+      ps: () => table([process.pid, 1, "node heavy-slot.ts"], [900_004_242, process.pid, "ps -axo pid=,ppid=,command="]),
+    })
+    assert.equal(r.code, 0, r.stdout + r.stderr)
   })
 
   test("다른 heavy-slot 이 자리를 쥐고 돌리는 명령은 기다리지 않는다", async () => {
@@ -1301,6 +1327,12 @@ describe("wait_idle", () => {
     const stop = setTimeout(() => run.signal("SIGTERM"), 1_000)
     assert.equal((await run.done).code, 124)
     clearTimeout(stop)
+  })
+
+  test("wait_idle 을 적지 않은 저장소의 검사는 ps 를 읽지 못해도 돈다", async () => {
+    const r = await slot(["--", "true"], { env: slotEnv(), ps: () => ({ code: 127, stdout: "", stderr: "ps: not found\n", timedOut: false }) })
+    assert.equal(r.code, 0, r.stderr)
+    assert.notEqual(r.started.command(), undefined)
   })
 
   test("ps 를 읽지 못하면 등록을 지우고 실패한다", async () => {
@@ -1628,6 +1660,18 @@ describe("맥 상태 방식의 자리 잡기", () => {
     writeFileSync(join(slots, "allowance.state"), JSON.stringify({ capacity: 0, raisedAt: T, last: "short" }))
     await c.cleanup()
     assert.equal(allowance().capacity, 0)
+  })
+
+  test("앞서 늘어난 허용량이 남은 채 기다리는 검사 없이 반납하면, 도는 무게와 방금 반납한 무게까지만 남겨 다음 검사가 한꺼번에 시작하지 않는다", async () => {
+    const [stay, done] = [queue(101, 2), queue(102)]
+    for (const [at, each] of [stay, done].entries()) {
+      now = T + at * 120_000
+      await each.register(false)
+      assert.equal((await each.claimMachine(true)).ok, true)
+    }
+    writeFileSync(join(slots, "allowance.state"), JSON.stringify({ capacity: 6, raisedAt: now, last: "short" }))
+    await done.cleanup()
+    assert.equal(allowance().capacity, 3)
   })
 
   test("자리를 잡지 못하고 떠난 검사는 남겨 둘 자리를 만들지 않는다", async () => {
@@ -1958,6 +2002,15 @@ describe("맥 상태 방식의 자리 잡기", () => {
     assert.equal((await a.claimMachine(false, { override: false, cpuBusy: true })).ok, true, "late 는 exclusive 를, exclusive 는 a 를 기다린다")
   })
 
+  test("맨 앞의 exclusive 는 마지막에 잡은 줄이어도 뒤에 온 다른 줄에 양보하지 않아, 둘이 서로 기다리며 멈추지 않는다", async () => {
+    const [alone, late] = [queue(101), queue(201, 1, { lane: "long" })]
+    await alone.register(true)
+    await late.register(false)
+    writeFileSync(join(slots, "allowance.state"), JSON.stringify({ capacity: 0, raisedAt: 0, last: "short" }))
+    assert.equal((await late.claimMachine(true)).ok, false, "앞의 exclusive 를 기다린다")
+    assert.equal((await alone.claimMachine(true)).ok, true)
+  })
+
   test("다른 줄만 돌고 있으면 마지막에 잡은 줄이어도 바로 시작하고, 닫힘으로 거절되거나 이어받아도 마지막 줄 기록이 남는다", async () => {
     const [x, y] = [queue(201, 1, { lane: "long" }), queue(202, 1, { lane: "long" })]
     const [a, b, c] = [queue(101), queue(102), queue(103)]
@@ -2039,6 +2092,11 @@ describe("문서만 바꾼 검사", () => {
     const heavy = compileHeavy({ exclusive: ["browser"], normal: ["scenario"], light: ["^lint"], require_slot: ["^gradlew"], long: ["stack"], weights: { big: 3 } })
     assert.equal(mayGoAhead(["node", "check.ts", "--fast"], heavy), true)
     for (const command of ["browser", "scenario", "lint", "gradlew test", "stack up", "big test"]) assert.equal(mayGoAhead(command.split(" "), heavy), false, command)
+  })
+
+  test("이어 붙인 명령 가운데 하나만 저장소가 무겁다고 적은 명령이어도, 문서만 바꿨다고 앞당기지 않는다", () => {
+    const heavy = compileHeavy({ normal: ["scenario"] })
+    assert.equal(mayGoAhead(["bash", "-c", "node check.ts && node scenario.ts"], heavy), false)
   })
 
   for (const [name, changed, first, options = [], heavy = {}] of [
@@ -2255,6 +2313,60 @@ describe("맥 상태 방식의 실행", () => {
     run.signal("SIGTERM")
     assert.equal((await run.done).code, 143)
     await holder.cleanup()
+  })
+
+  for (const [name, heavy, force] of [
+    ["wait_idle 의 프로세스를 기다리다", { wait_idle: ["idle-build"] }, "open"],
+    ["맥 상태가 닫혀 기다리다", {}, "memory"],
+  ] as const)
+    test(`${name} 원격에 다시 보낸 검사는, 원격에서 도는 동안 맥 공용 대기열에 등록을 남기지 않아 뒤 검사를 막지 않는다`, async () => {
+      const repo = gitRepo("again")
+      mkdirSync(join(repo, ".orch"))
+      writeFileSync(join(repo, ".orch", "config.json"), JSON.stringify({ heavy, remote: { host: "homeserver", commands: ["true"] } }))
+      let sends = 0
+      let finish = () => {}
+      const run = launch(["--", "true"], {
+        env: baseEnv({ MEM_GATE: gate, ORCH_CAPACITY_FORCE: force, HEAVY_POLL: "0.01" }),
+        cwd: repo,
+        ps: () => ok(`${process.pid} 1 node heavy-slot.ts\n900004242 1 idle-build\n`),
+        deps: {
+          remoteRetryMs: 0,
+          sshHostname: () => null,
+          runRemote: () => {
+            if (++sends === 1) return Promise.resolve({ kind: "unavailable", reason: "메모리 부족", refused: true })
+            return new Promise((resolve) => (finish = () => resolve({ kind: "result", code: 0 })))
+          },
+        },
+      })
+      const done = await during(run, async () => {
+        await until(() => sends === 2, "원격 재시도")
+        const left = entries(machineSlots())
+        finish()
+        assert.deepEqual(left, [])
+      })
+      assert.deepEqual([done.code, run.command()], [0, undefined], done.stderr)
+    })
+
+  test("원격 호스트 이름의 대소문자가 달라도 같은 대기열에 서서, 다른 저장소의 검사가 쥔 자리를 함께 센다", async () => {
+    const repo = gitRepo("host-case")
+    mkdirSync(join(repo, ".orch"))
+    writeFileSync(join(repo, ".orch", "config.json"), JSON.stringify({ remote: { host: "homeserver", commands: ["true"] } }))
+    const holder = new Queue(join(tmp, "machine", "remote-slot", "build.example"), 1, { pid: 900_999_010, alive: () => true, mode: "remote", lock: mem.lock })
+    await holder.register(false)
+    assert.equal(await holder.claim(), true)
+    let sends = 0
+    const run = launch(["--", "true"], {
+      env: baseEnv({ MEM_GATE: gate, HEAVY_POLL: "0.01" }),
+      cwd: repo,
+      deps: { sshHostname: () => "Build.Example", runRemote: () => (sends++, Promise.resolve({ kind: "result", code: 0 })) },
+    })
+    const done = await during(run, async () => {
+      await until(() => sends > 0 || run.stderr().includes("차례를 기다린다"), "원격 차례 대기")
+      const early = sends
+      await holder.cleanup()
+      assert.equal(early, 0, "자리가 찼는데 원격에 보냈다")
+    })
+    assert.deepEqual([done.code, sends], [0, 1], done.stderr)
   })
 
   test("맥 공용 폴더에서 준 자리 수는 경고하고 쓰지 않는다", async () => {
@@ -2732,6 +2844,81 @@ describe("필요한 메모리", () => {
     assert.deepEqual(order, [201, 102, 202, 103])
   })
 
+  test("wait_idle 로 쉬는 앞 검사는 메모리가 모자라도 메모리를 기다리는 것이 아니라, 같은 줄의 0GB 검사가 앞지르지 않는다", async () => {
+    const [large, light] = [queue(101, 4), queue(102, 0)]
+    await line(large, light)
+    await large.markIdle(true)
+    assert.equal((await light.claimMachine(true)).ok, false)
+    await large.markIdle(false)
+    assert.equal((await light.claimMachine(true)).ok, true, "자리를 잡으려 하면 메모리를 기다리는 것이다")
+  })
+
+  test("필요한 메모리를 적지 않은 앞 검사가 메모리가 아니라 늘리기 간격을 기다리면 0GB 검사가 남은 자리를 먼저 쓰지 않는다", async () => {
+    now = T
+    const [wide, light] = [queue(101, undefined, { weight: 2, raiseMs: 120_000 }), queue(102, 0, { raiseMs: 120_000 })]
+    await line(wide, light)
+    writeFileSync(join(slots, "allowance.state"), JSON.stringify({ capacity: 1, raisedAt: T, last: "short" }))
+    assert.equal((await wide.claimMachine(true)).ok, false, "남은 자리보다 무겁다")
+    assert.equal((await light.claimMachine(true)).ok, false)
+  })
+
+  test("메모리를 기다리는 앞 검사를 앞지를 때, 먼저 온 0GB 검사는 그 앞 검사와 워크트리가 같아 막혔을 때만 함께 앞지른다", async () => {
+    const [large, middle] = [queue(101, 4, { worktree: "/w/a" }), queue(102, 2, { worktree: "/w/b" })]
+    const [first, light] = [queue(103, 0, { worktree: "/w/c" }), queue(104, 0, { worktree: "/w/d" })]
+    await line(large, middle, first, light)
+    assert.equal((await light.claimMachine(true)).ok, false, "먼저 온 0GB 검사가 지금 시작할 수 있다")
+    await first.cleanup()
+    const same = queue(105, 0, { worktree: "/w/a" })
+    await same.register(false, 12)
+    assert.equal((await same.claimMachine(true)).ok, false, "같은 워크트리의 앞 검사를 기다린다")
+    assert.equal((await light.claimMachine(true)).ok, true, "시작할 수 없는 0GB 검사 뒤에 서지 않는다")
+  })
+
+  test("앞 검사가 메모리와 함께 뒤에 온 검사의 자리에도 막혔으면, 그 자리가 0GB 검사의 것이 아닌 한 0GB 검사가 앞지르지 않는다", async () => {
+    const holder = queue(100, 0, { worktree: "/w/a" })
+    await holder.register(false, 1)
+    assert.equal((await holder.claimMachine(true)).ok, true)
+    const [large, other, light] = [queue(101, 4, { weight: 3, worktree: "/w/a" }), queue(102, 1, { weight: 2 }), queue(103, 0)]
+    await line(large, other, light)
+    assert.equal((await other.claimMachine(true)).ok, true, "앞 검사는 같은 워크트리에 막혀 있다")
+    await holder.cleanup()
+    assert.equal((await large.claimMachine(true)).memory, undefined, "안전 상한에도 막혀 메모리 대기로 세지 않는다")
+    assert.equal((await light.claimMachine(true)).ok, false)
+  })
+
+  test("다른 줄에서 먼저 온 검사가 % 기준으로 메모리를 기다리면, 필요한 메모리가 넉넉한 2GB 검사도 앞지르지 않는다", async () => {
+    const [plain, middle] = [queue(101), queue(102, 2, { lane: "long" })]
+    await line(plain, middle)
+    assert.equal((await plain.claimMachine(false, { memoryClosed: true })).ok, false)
+    assert.equal((await middle.claimMachine(true, { memoryClosed: true })).ok, false)
+    assert.equal(middle.waitReason, "앞선 검사가 메모리를 기다린다")
+  })
+
+  for (const [name, needGb, memoryClosed] of [
+    ["필요한 메모리가 모자라", 4, false],
+    ["% 기준의 메모리로 닫혀", undefined, true],
+  ] as const)
+    test(`늦게 온 다른 줄의 맨 앞이 ${name} 시작하지 못하면 2GB 검사도 양보하지 않아, 둘 다 멈추지 않는다`, async () => {
+      await lastShort()
+      const [mine, rival] = [queue(101, 2), queue(102, needGb, { lane: "long" })]
+      await line(mine, rival)
+      assert.equal((await rival.claimMachine(!memoryClosed, { memoryClosed })).ok, false)
+      assert.equal((await mine.claimMachine(true, { memoryClosed })).ok, true)
+    })
+
+  test("뒤에 온 검사의 메모리가 모자란 것은 먼저 온 검사의 시작도, 다른 줄에 하는 양보도 막지 않는다", async () => {
+    const [mine, large] = [queue(101, 2), queue(102, 4)]
+    await line(mine, large)
+    assert.equal((await mine.claimMachine(true)).ok, true, "같은 줄의 뒤 검사가 메모리를 기다린다")
+    await mine.cleanup()
+    await large.cleanup()
+    const [next, rival, last] = [queue(103, 2), queue(104, 2, { lane: "long" }), queue(105, 4, { lane: "long" })]
+    await line(next, rival, last)
+    assert.equal((await next.claimMachine(true)).ok, false)
+    assert.equal(next.waitReason, "다른 줄의 차례")
+    assert.equal((await rival.claimMachine(true)).ok, true)
+  })
+
   test("앞지른 0GB 검사가 안전 상한을 채워도 앞 검사는 메모리를 기다리는 것으로 센다", async () => {
     const wide = queue(101, 4, { weight: 4 })
     const lights = [queue(102, 0), queue(103, 0, { lane: "long" })]
@@ -2740,6 +2927,14 @@ describe("필요한 메모리", () => {
     assert.equal((await wide.claimMachine(true)).memory, true)
     root.left(9)
     assert.equal((await wide.claimMachine(true)).memory, undefined, "메모리가 비면 자리를 기다리는 것이다")
+  })
+
+  test("필요한 메모리를 적지 않은 앞 검사도, 앞지른 0GB 검사가 안전 상한을 채운 동안 메모리를 기다리는 것으로 센다", async () => {
+    const plain = queue(101, undefined, { weight: 4 })
+    const light = queue(102, 0)
+    await line(plain, light)
+    assert.equal((await light.claimMachine(true, { memoryClosed: true })).ok, true)
+    assert.equal((await plain.claimMachine(false, { memoryClosed: true })).memory, true)
   })
 
   test("메모리 한도가 없으면 뒤에 온 0GB 검사가 도는 자리도 안전 상한에 넣어 지금처럼 센다", async () => {
