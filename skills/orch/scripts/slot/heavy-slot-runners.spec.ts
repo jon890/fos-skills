@@ -46,6 +46,9 @@ describe("실행 도구로 감싼 명령", () => {
         "cd web && timeout -k 5 $T ./gradlew test",
         "/usr/bin/time -o t.txt ./gradlew test | tail",
         "(cd web; nohup nice -n 5 ./gradlew test)",
+        "(nice ./gradlew test)",
+        'env NODE_OPTIONS="--a --b" ./gradlew test',
+        "nice bash -x ./gradlew test",
       ])
         for (const front of [[], ["nice"]]) assert.deepEqual(judge([...front, "bash", "-c", text], heavy), HEAVY, text)
   })
@@ -88,13 +91,18 @@ describe("실행 도구로 감싼 명령", () => {
     assert.equal(classify(["nice", "ls"], heavy), "light")
   })
 
-  test("도구의 이름이나 무거운 명령이 다른 명령의 인자면 벗기지 않는다", () => {
+  test("무거운 명령이 실행되지 않는 인자, 따옴표 안의 글, `bash -n` 의 파일이면 무겁게 보지 않는다", () => {
     for (const argv of [
       ["grep", "-rn", "nohup", "./gradlew"],
       ["/usr/bin/time", "-o", "./gradlew", "make"],
       ["timeout", "600", "make", "./gradlew"],
       ["bash", "-c", "git commit -m 'nice ./gradlew test'"],
       ["git", "commit", "-m", "a; nice ./gradlew test"],
+      ["bash", "-c", 'env MSG="run ./gradlew test" make'],
+      ["bash", "-c", "/usr/bin/time -f '%e ./gradlew test' make"],
+      ["bash", "-c", "cd web && sh -n ./gradlew"],
+      ["bash", "-n", "./gradlew"],
+      ["nice", "bash", "-x", "-nv", "./gradlew"],
     ])
       for (const heavy of REPOS) assert.deepEqual(judge(argv, heavy), PLAIN, argv.join(" "))
   })

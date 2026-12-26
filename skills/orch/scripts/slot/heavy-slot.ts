@@ -246,19 +246,23 @@ function partsFor(argv: string[], heavy: Heavy): string[] {
 
 // partsFor 의 조각에, 실행 도구를 벗긴 안쪽 명령의 조각을 더한 것(머리 주석의 분류 2)
 function partsWithInner(argv: string[], heavy: Heavy): string[] {
-  return layers(argv.map((text) => ({ text }))).starts.flatMap((at) => {
+  const starts = layers(argv.map((text) => ({ text }))).starts.filter((at) => !SYNTAX_ONLY.test(argv.slice(0, at).join(" ")))
+  return starts.flatMap((at) => {
     const inner = argv.slice(at)
     const script = shellCall(inner)?.inline ? split(inner, heavy.require_slot.length > 0) : []
     return [...partsFor(inner, heavy), ...script.flatMap((part) => innerOf(bare(part)))]
   })
 }
 
-// 셸 글의 조각에서 실행 도구를 벗긴 안쪽마다의 원문. 낱말은 공백으로만 나눈다
+// `bash -n 파일` 은 문법만 보고 파일을 실행하지 않는다
+const SYNTAX_ONLY = /(?:^|[\s/])(?:ba|da|z)?sh(?:\s+-\S+)*\s+-[a-z]*n[a-z]*(?:\s+-\S+)*\s*$/
+
+// 셸 글의 조각에서 실행 도구를 벗긴 안쪽마다의 원문. 낱말은 공백으로만 나누고, 따옴표 안에서 시작하는 것은 뺀다
 function innerOf(part: string): string[] {
   const words = Array.from(part.matchAll(/\S+/g), ({ 0: text, index }) => ({ text, index }))
-  return layers(words)
-    .starts.slice(1)
-    .map((at) => part.slice(words[at].index))
+  const fronts = layers(words).starts.map((at) => part.slice(0, words[at].index))
+  const inner = fronts.slice(1).filter((front) => !SYNTAX_ONLY.test(front) && !/["']/.test(front.replace(/"[^"]*"|'[^']*'/g, "")))
+  return inner.map((front) => part.slice(front.length))
 }
 
 // 맥 공용 대기열에서 이 명령이 쓰는 자리 수. 조각마다 heavy.weights 에 맞는 값 가운데 가장 큰 값, 없으면 1 이다.
