@@ -6,6 +6,7 @@ import { describe, test } from "node:test"
 import { ConfigError } from "../config.ts"
 import {
   builtHere,
+  dockerBin,
   dockerCleanup,
   dockerRules,
   dockerShortLine,
@@ -22,6 +23,7 @@ import {
   worktreeContainers,
 } from "./docker.ts"
 import type { Container, Image, Reclaim, Runner } from "./docker.ts"
+import { readIndex, updateIndex } from "./docker-index.ts"
 import type { DockerIndex, DockerResources } from "./docker-index.schema.ts"
 import type { RunResult } from "../proc.ts"
 
@@ -54,6 +56,10 @@ function fakeDocker(state: State) {
   const missing = (kind: string, ids: string[]) => ids.map((id) => `Error response from daemon: No such ${kind}: ${id}`).join("\n")
   const runner: Runner = (args) => {
     calls.push(args)
+    assert.ok(
+      args.every((arg) => typeof arg === "string"),
+      `실제 docker 에 넘기지 못하는 인자: ${JSON.stringify(args)}`,
+    )
     const [cmd, sub] = args
     if (cmd === "info") return ok(state.daemon ?? DAEMON)
     if (cmd === "ps") return ok(state.containers.map((c) => c.id).join("\n"))
@@ -159,6 +165,18 @@ function collect(): { lines: string[]; log: (line: string) => void } {
   const lines: string[] = []
   return { lines, log: (line) => lines.push(line) }
 }
+
+test("DOCKER 로 실행 파일을 바꾸고, 없으면 docker 를 부른다", (t) => {
+  const before = process.env.DOCKER
+  t.after(() => {
+    if (before === undefined) delete process.env.DOCKER
+    else process.env.DOCKER = before
+  })
+  process.env.DOCKER = "/opt/other-docker"
+  assert.equal(dockerBin(), "/opt/other-docker")
+  delete process.env.DOCKER
+  assert.equal(dockerBin(), "docker")
+})
 
 describe("dockerRules", () => {
   test("절이 없으면 빈 규칙이다", () => {
@@ -1044,6 +1062,24 @@ describe("라벨 회수", () => {
     const { lines, log } = collect()
     dockerCleanup({ apply: true, log, runner: fakeDocker(mounted).runner, reclaim, updateIndex: untouched, gone: () => true })
     assert.deepEqual(lines, ["Docker 볼륨 남김 v1: 컨테이너 keeper 이 마운트한다"])
+  })
+
+  test("고칠 곳을 주지 않으면 머신 폴더의 생성 인덱스를 고친다", (t) => {
+    const before = process.env.ORCH_MACHINE_DIR
+    process.env.ORCH_MACHINE_DIR = mkdtempSync(join(tmpdir(), "docker-machine-"))
+    t.after(() => {
+      rmSync(process.env.ORCH_MACHINE_DIR!, { recursive: true, force: true })
+      if (before === undefined) delete process.env.ORCH_MACHINE_DIR
+      else process.env.ORCH_MACHINE_DIR = before
+    })
+    const { index } = reclaimOf("d1", { containers: ["a"], images: ["sha256:used"] })
+    updateIndex("d1", () => index)
+    const { runner } = fakeDocker({
+      containers: [box("a", "a", { labels: created("d1") }), box("u", "u", { image: "sha256:used" })],
+      infos: [{ id: "sha256:used", labels: { "orch.dispatch": "d1" } }],
+    })
+    dockerCleanup({ apply: true, log: () => {}, runner, reclaim: [reclaimOf("d1", index!.resources)], gone: () => true })
+    assert.deepEqual(readIndex("d1")?.resources, { containers: [], images: ["sha256:used"], volumes: [] })
   })
 
   test("한 작업의 인덱스를 고치지 못해도 알리고 다음 작업의 인덱스를 고친다", () => {
