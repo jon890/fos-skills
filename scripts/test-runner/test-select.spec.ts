@@ -718,7 +718,7 @@ describe("폴더를 훑는 검사 선택", () => {
     ["skills/orch/scripts/lib/commands.ts", "scripts/docs/doc-script-refs.spec.ts"],
     ["skills/orch/scripts/queue/gate.ts", "skills/orch/scripts/core/config-schema.spec.ts"],
     ["skills/orch/scripts/queue/gate.ts", "skills/orch/scripts/queue/merge-queue.spec.ts"],
-    ["docs/glossary.md", "scripts/repo-checks/long-blocks.spec.ts"],
+    ["docs/features/new.md", "scripts/repo-checks/long-blocks.spec.ts"],
     ["skills/orch/tests/fixtures/github-recorded/new.json", "skills/orch/scripts/lib/github/github-contract.spec.ts"],
     ["skills/orch/tests/golden/gate/ok/result.json", "skills/orch/tests/cli/state-layouts.spec.ts"],
     ["skills/orch/tests/fixtures/new.ts", "skills/orch/tests/helpers/session-env.spec.ts"],
