@@ -1,7 +1,6 @@
 // lib/coordinator/events.ts 의 이벤트 실행기를 핸들러 프로세스 없이 본다(사용자 결정 2026-12-14).
 // 핸들러는 withHookExec 로 끼운 같은 프로세스의 함수가 대신하고, git 은 거절해 저장소 밖 폴더로 읽힌다.
-// 시간 제한의 그룹 신호(TERM, KILL 유예)와 파이프를 쥔 손자 정리는 운영체제의 동작이라 그렇게 동작한다고 보고,
-// 그 끝을 어떻게 판정하는지(closedOutcome, spawnFailed)와 실행기가 결과를 어떻게 읽는지만 본다.
+// 시간 제한의 그룹 신호(TERM, KILL 유예)와 파이프를 쥔 손자 정리는 executeWith 에 가짜 자식과 가짜 시계를 넣어 본다. 실제 신호는 보내지 않는다.
 
 import assert from "node:assert/strict"
 import fs, { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, unlinkSync, utimesSync, writeFileSync } from "node:fs"
@@ -9,13 +8,16 @@ import { syncBuiltinESMExports } from "node:module"
 import { tmpdir } from "node:os"
 import { delimiter, join, sep } from "node:path"
 import { after, before, describe } from "node:test"
+import type { TestContext } from "node:test"
 import { test } from "../../../tests/helpers/repo-path-test.ts"
 import { setTimeout as sleep } from "node:timers/promises"
 import { fileURLToPath } from "node:url"
 import { ConfigError, HOOK_EVENT_NAMES } from "../config.ts"
 import { planLaunch, withRun, type RunResult } from "../proc.ts"
-import { closedOutcome, EVENTS, fire as fireReal, handlerFile, reclaim, spawnFailed, unknownHandlers, withHookExec } from "./events.ts"
+import { closedOutcome, EVENTS, executeWith, fire as fireReal, handlerFile, reclaim, spawnFailed, unknownHandlers, withHookExec } from "./events.ts"
 import type { FireContext, HookExec } from "./events.ts"
+import { errno, groupWorld, PID } from "../../../tests/helpers/group-world.ts"
+import type { Grandchild, Sent, WorldOptions } from "../../../tests/helpers/group-world.ts"
 
 const GUARD = fileURLToPath(new URL("../guard", import.meta.url))
 const ENV_KEYS = ["ORCH_DIR", "ORCA", "GH", "PATH", "ORCH_REAL_ORCA", "ORCH_REAL_GH", "ORCH_KILL_GRACE_SEC"]
@@ -465,6 +467,131 @@ describe("핸들러 끝의 판정", () => {
     assert.deepEqual(spawnFailed("/no/node", missing), { timedOut: false, code: 127, error: "/no/node 를 실행하지 못했다: spawn node ENOENT" })
     assert.equal(spawnFailed("/node", Object.assign(new Error("EACCES"), { code: "EACCES" })).code, 1)
   })
+})
+
+describe("핸들러의 그룹 끝내기", () => {
+  const TERM: Sent = [-PID, "SIGTERM"]
+  const KILL: Sent = [-PID, "SIGKILL"]
+  const TIMEOUT = { timedOut: true, code: null, error: null, lastLine: "" }
+  const DONE = { timedOut: false, code: 0, error: null, lastLine: "" }
+  type Outcome = Awaited<ReturnType<typeof executeWith>>
+  const options = (timeoutMs: number) => ({ cwd: "/w", env: {}, input: "{}", timeoutMs, prefix: "", out: () => {} })
+
+  // 시간 제한은 300ms 이고 KILL 유예는 기본 10초다
+  function start(t: TestContext, grandchild: Grandchild, opts: WorldOptions = {}) {
+    const w = groupWorld(t, grandchild, opts)
+    let result: Outcome | null = null
+    void executeWith(w.start, ["/bin/node", "h.ts"], options(300)).then((r) => (result = r))
+    return { ...w, result: () => result }
+  }
+
+  test("시간 제한으로 끊으면 결과는 바로 내고, TERM 을 무시한 손자에는 유예가 지난 뒤 KILL 을 한 번 보낸다", async (t) => {
+    const w = start(t, "stubborn", { pipesFree: true })
+    await w.pass(250)
+    assert.equal(w.result(), null)
+    await w.pass(50)
+    assert.deepEqual(w.result(), TIMEOUT)
+    assert.equal(w.holding(), 0, "남은 손자를 기다리느라 부른 명령이 늦게 끝난다")
+    await w.pass(9_950)
+    assert.deepEqual(w.sent, [TERM], "유예가 끝나기 전에 KILL 을 보냈다")
+    await w.pass(20_000)
+    assert.deepEqual(w.sent, [TERM, KILL])
+    assert.equal(w.exitHandlers().length, 0)
+  })
+
+  test("결과를 낸 뒤 유예 중에 이 프로세스가 끝나면 남은 손자에 바로 KILL 을 보낸다", async (t) => {
+    const w = start(t, "stubborn", { pipesFree: true })
+    await w.pass(1_000)
+    assert.equal(w.exitHandlers().length, 1)
+    w.exitHandlers()[0].call(process, 0)
+    assert.deepEqual(w.sent, [TERM, KILL])
+    await w.pass(100)
+  })
+
+  test("손자가 없으면 뒤에 남기는 것이 없고 끝난 그룹을 더 확인하지 않는다", async (t) => {
+    const w = start(t, "none", { pipesFree: true })
+    await w.pass(300)
+    assert.deepEqual(w.result(), TIMEOUT)
+    assert.equal(w.exitHandlers().length, 0)
+    const asked = w.asked()
+    await w.pass(20_000)
+    assert.equal(w.asked(), asked)
+    assert.deepEqual(w.sent, [TERM])
+  })
+
+  test("손자가 파이프를 쥐고 있으면 시간 제한의 결과는 유예 뒤 KILL 을 보내고 파이프를 닫을 때 나온다", async (t) => {
+    const w = start(t, "stubborn")
+    await w.pass(10_250)
+    assert.equal(w.result(), null)
+    assert.deepEqual(w.sent, [TERM])
+    await w.pass(50)
+    assert.deepEqual(w.result(), TIMEOUT)
+    assert.deepEqual(w.sent, [TERM, KILL])
+  })
+
+  test("핸들러가 스스로 끝났으면 2초 뒤 파이프를 쥔 손자에 TERM, 다시 2초 뒤 KILL 을 보내고 핸들러의 종료 코드를 낸다", async (t) => {
+    const w = start(t, "stubborn")
+    w.end(0, null)
+    await w.pass(1_950)
+    assert.deepEqual(w.sent, [])
+    await w.pass(2_000)
+    assert.deepEqual([w.sent, w.result()], [[TERM], null])
+    await w.pass(50)
+    assert.deepEqual([w.sent, w.result()], [[TERM, KILL], DONE])
+  })
+
+  test("스스로 끝난 핸들러가 파이프를 넘기지 않고 띄운 프로세스에는 신호를 보내지 않는다", async (t) => {
+    const w = start(t, "stubborn", { pipesFree: true })
+    w.end(0, null)
+    await w.settle()
+    assert.deepEqual(w.result(), DONE)
+    const asked = w.asked()
+    await w.pass(20_000)
+    assert.deepEqual([w.sent, w.asked()], [[], asked])
+  })
+
+  // 그룹을 벗어난 손자(setsid)가 파이프를 쥐면 그룹이 빈 뒤에도 close 를 기다린다. 그사이 그룹 100 은 다른 프로세스의 것이 될 수 있다.
+  // 새 주인이 pid 100 으로 살아 있는 경우와, 새 그룹을 만들고 먼저 끝나 그 손자만 남은 경우다
+  for (const [name, taken] of [
+    ["새 프로세스가 그 pid 로 살아 있어도", [PID, -PID]],
+    ["새 그룹의 첫 프로세스가 이미 끝났어도", [PID]],
+  ] as const) {
+    test(`끊은 그룹이 비고 번호가 다시 쓰였으면 ${name} KILL 을 보내지 않고, 결과는 같은 때 나온다`, async (t) => {
+      const w = start(t, "none")
+      await w.pass(1_000)
+      for (const id of taken) w.groups.add(id)
+      await w.pass(9_250)
+      assert.equal(w.result(), null)
+      await w.pass(50)
+      assert.deepEqual([w.sent, w.result()], [[TERM], TIMEOUT])
+    })
+
+    test(`스스로 끝난 핸들러의 그룹이 비고 번호가 다시 쓰였으면 ${name} 신호를 보내지 않는다`, async (t) => {
+      const w = start(t, "none")
+      w.end(0, null)
+      await w.pass(1_000)
+      for (const id of taken) w.groups.add(id)
+      await w.pass(2_950)
+      assert.equal(w.result(), null)
+      await w.pass(50)
+      assert.deepEqual([w.sent, w.result()], [[], DONE])
+    })
+  }
+
+  // Node 의 spawn 은 E2BIG, ENOTDIR 를 error 이벤트로 알리지 않고 던진다
+  for (const [code, exit] of [
+    ["E2BIG", 1],
+    ["ENOTDIR", 1],
+    ["ENOENT", 127],
+  ] as const) {
+    test(`띄우는 순간에 던진 ${code} 는 예외가 아니라 ${exit} 과 이유로 낸다`, async () => {
+      const throwing = () => {
+        throw errno(code, `spawn ${code}`)
+      }
+      const outcome = await (async () => executeWith(throwing, ["/bin/node", "h.ts"], options(300)))()
+      assert.deepEqual(outcome, { timedOut: false, code: exit, error: `/bin/node 를 실행하지 못했다: spawn ${code}`, lastLine: "" })
+    })
+  }
 })
 
 describe("잠금", () => {
