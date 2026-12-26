@@ -643,6 +643,27 @@ test("구현 PR 수만 다른 다음 단계를 새 worker 가 맡아도 같은 �
   assert.equal((saved().workers as Json[])[0]["feature-steps"], String(parseInt(String(stage.text), 10)))
 })
 
+test("구현 PR 수만 다른 다음 단계 줄은 번호와 자리를 지킨 채 이어받고 글만 맡은 단계로 바뀐다", () => {
+  const verify = "2. [auto] 기능 verify (앞 사건: #6 merge)"
+  for (const [waiting, stage, taken] of [
+    ["1. [auto] 기능 implementation 2/2 (앞 사건: #5 merge)", "기능 implementation 2/3", "1. 기능 implementation 2/3 (앞 사건: #5 merge)"],
+    ["1. [ask] 기능 implementation 1/2", "기능 implementation 1/3", "1. 기능 implementation 1/3"],
+  ]) {
+    seed({ details: [waiting, verify] })
+    run({ kind: "worker-add", id: "a", role: "impl", fields: { worktree: "w" }, featureStages: [stage] })
+    assert.deepEqual(saved().details, [line(taken), line(verify)])
+    assert.equal((saved().workers as Json[])[0]["feature-steps"], "1")
+  }
+})
+
+test("구현 순번이 다른 다음 단계 줄은 이어받지 않고 그대로 둔다", () => {
+  const waiting = "1. [auto] 기능 implementation 1/3 (앞 사건: #5 merge)"
+  seed({ details: [waiting] })
+  run({ kind: "worker-add", id: "a", role: "impl", fields: { worktree: "w" }, featureStages: ["기능 implementation 2/3"] })
+  assert.deepEqual(saved().details, [line(waiting), line("2. 기능 implementation 2/3")])
+  assert.equal((saved().workers as Json[])[0]["feature-steps"], "2")
+})
+
 test("PR 줄을 고를 근거가 없는 worker 는 새 브랜치거나 지금 배정된 줄이 있을 때만 앞 작업의 PR 을 지운다", () => {
   const launch = (branch: string): BoardOp => ({ kind: "worker-add", id: "a", role: "impl", fields: { worktree: "w", branch }, featureStages: ["기능 implementation"] })
   for (const [name, branch, rest, expected] of [
