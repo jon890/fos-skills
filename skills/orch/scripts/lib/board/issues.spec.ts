@@ -30,6 +30,7 @@ import { newRecord, writeRequest } from "../coordinator/requests.ts"
 import { withGitHub } from "../github/port.ts"
 import { ghTransient } from "../launch/launch-retry.ts"
 import { registerBoard } from "./board.ts"
+import { withOutside } from "../github/outside.ts"
 import { attachIssue, ensureIssue, ensureIssueForDistribution, launchIssueInput, linkPreparedIssue, prepareIssue, recordBaseline, syncIssues, type LaunchInput } from "./issues.ts"
 
 const DEVICE = "peer-device-name"
@@ -985,7 +986,9 @@ for (const on of [true, false]) {
   test(`이슈 칸에 업무 이슈가 있는 항목을 다른 맥이 맡은 채 띄우면 틱이 같은 이유를 되풀이하지 않고, 놓으면 연결한다(link_from_task ${on ? "켬" : "끔"})`, async () => {
     const f = await taskReopened(on)
     hold(f, 7)
-    assert.match((await launchText(f, SPEC)).lines.join("\n"), /이미 맡은 쪽이 있다/)
+    const first = await launchText(f, SPEC)
+    assert.deepEqual([first.ok, first.issue], [true, URL7], "띄우기의 시작 전 맡음 확인이 거절한다")
+    assert.match(first.lines.join("\n"), /이미 맡은 쪽이 있다/)
     assert.deepEqual(await ticks(f), [])
     release(f, 7)
     assert.deepEqual(await ticks(f), [])
@@ -1116,14 +1119,15 @@ const LOOKUPS = [
   ["권한", "repos.permissionText"],
   ["댓글", "issues.comments"],
 ] as const
+type Lookup = (typeof LOOKUPS)[number][1] | "issues.view"
 // 띄우는 동안 조회 하나가 시간 초과로 실패한다
-const failing = <T>(f: IssueFixture, lookup: (typeof LOOKUPS)[number][1], run: () => Promise<T>) =>
+const failing = <T>(f: IssueFixture, lookup: Lookup, run: () => Promise<T>) =>
   inIssues(f, () => {
     const memory = new FileIssuesGitHub(f.state)
     memory.failNext(lookup, { kind: "timeout" })
     return withGitHub(memory, run)
   })
-const launchFailing = (f: IssueFixture, text: string, lookup: (typeof LOOKUPS)[number][1]) => failing(f, lookup, () => prepareIssue(f.repo, launchIssueInput(f.repo, text)))
+const launchFailing = (f: IssueFixture, text: string, lookup: Lookup) => failing(f, lookup, () => prepareIssue(f.repo, launchIssueInput(f.repo, text)))
 
 // 다른 맥에 넘겨 내려간 항목. 앞서 머지된 PR 은 #12 다
 async function handedOver(setup: (f: IssueFixture) => void = () => {}): Promise<IssueFixture> {
@@ -1314,7 +1318,7 @@ test("업무 참조로 연결했던 항목을 띄울 때 댓글 조회가 실패
   writeFileSync(join(f.repo, ".orch", "state", "issues.json"), JSON.stringify(data))
   hold(f, 7)
   const failed = await launchFailing(f, SPEC, "issues.comments")
-  assert.deepEqual([failed.ok, failed.issue], [true, null], failed.lines.join("\n"))
+  assert.deepEqual([failed.ok, failed.issue], [false, null], failed.lines.join("\n"))
   release(f, 7)
   assert.deepEqual(await ticks(f), [`ISSUE-CLOSED feat-a ${URL7} completed`])
 })
@@ -1501,6 +1505,219 @@ test("권한이 돌아오면 틱이 준비한 이슈를 연결한다", async () 
   patchGh(f, { permissions: { jon890: "admin" } })
   assert.deepEqual(await ticks(f), [])
   assert.equal(boardItems(f)[0].issue, URL1)
+})
+
+// ---- 맡기 전에 끝나는 길 ----
+
+// 머신 정책에서 self 를 뺀다. 돌려준 함수가 되돌린다
+function withoutSelf(f: IssueFixture): () => void {
+  const file = f.env.ORCH_MULTI_MAC_POLICY!
+  const text = readFileSync(file, "utf8")
+  const { self: _, ...policy } = JSON.parse(text)
+  writeFileSync(file, JSON.stringify(policy))
+  return () => writeFileSync(file, text)
+}
+// 끝나서 이슈까지 닫힌 항목을 지운 뒤 사람이 이슈를 다시 열었다
+async function reopenedByHand(): Promise<IssueFixture> {
+  const { f } = await finished()
+  setBoard(f, [])
+  await ticks(f)
+  reopenIssue(f)
+  return f
+}
+const recordRepo = (f: IssueFixture, repo: string) => {
+  const data = issueRecords(f)
+  const rec = data.items["feat-a"]
+  Object.assign(rec, { repo, ...(rec.feature ? { feature: { ...(rec.feature as object), repo } } : {}) })
+  writeFileSync(join(f.repo, ".orch", "state", "issues.json"), JSON.stringify(data))
+}
+
+test("항목이 보드에 없는 연결된 기록은 맡기 전에 어떤 길로 끝나도 issues.json 과 GitHub 가 띄우기 전과 같다", async () => {
+  const records = [
+    ["끝난 뒤 지움", () => deleted(true), 1],
+    ["끝나지 않고 지움", () => deleted(false), 1],
+    ["넘김", () => handedOver(), 1],
+    ["사람이 다시 연 이슈", () => reopenedByHand(), 1],
+    ["업무 참조로 연결", () => deletedTask(), 7],
+  ] as const
+  type Launch = (f: IssueFixture, text: string) => ReturnType<typeof launchText>
+  const paths: Array<[string, Launch]> = [
+    ...([...LOOKUPS.map(([, key]) => key), "issues.view"] as const).map((key): [string, Launch] => [key, (f, text) => launchFailing(f, text, key)]),
+    [
+      "머신 정책에 self 가 없음",
+      async (f, text) => {
+        const restore = withoutSelf(f)
+        const done = await launchText(f, text)
+        restore()
+        return done
+      },
+    ],
+    [
+      "보드가 깨짐",
+      async (f, text) => {
+        writeFileSync(f.board, "{깨진 보드")
+        const done = await launchText(f, text)
+        setBoard(f, [])
+        return done
+      },
+    ],
+    ["읽기 권한", (f, text) => (patchGh(f, { permissions: { jon890: "read" } }), launchText(f, text))],
+    ["회사 소유 비공개", (f, text) => (patchGh(f, { repos: { [SLUG]: COMPANY } }), launchText(f, text))],
+    ["바뀐 origin", (f, text) => (assert.equal(f.git.run(["remote", "set-url", "origin", "git@github.com:jon890/moved.git"], { cwd: f.repo }).code, 0), launchText(f, text))],
+    ["없는 경로", (f, text) => (assert.equal(f.git.run(["remote", "set-url", "origin", "git@github.com:jon890/board.git"], { cwd: f.repo }).code, 0), launchText(f, text))],
+  ]
+  for (const [record, make, ref] of records) {
+    for (const [path, launch] of paths) {
+      for (const text of [SPEC, specWithIssue(ref)]) {
+        const name = `${record}, ${path}, ${text === SPEC ? "id 로" : "이슈 줄로"}`
+        const f = await make()
+        if (path === "없는 경로") recordRepo(f, join(f.root, "gone"))
+        const before = [issueRecords(f), ghState(f).issues, writes(f)]
+        const done = await launch(f, text)
+        assert.deepEqual([issueRecords(f), ghState(f).issues, writes(f)], before, name)
+        // 닫은 기록이 있고 보드를 읽지 못하면 끝낸 항목인지 구분하지 못해 전처럼 알리고 시작한다
+        assert.equal(done.ok, record === "사람이 다시 연 이슈" && path === "보드가 깨짐" && text === SPEC, `${name}: ${done.lines.join("\n")}`)
+        assert.ok(done.lines.length > 0, `${name}: 이유가 있다`)
+      }
+    }
+  }
+})
+
+for (const [what, handed, make] of [
+  ["넘긴", true, handedOver],
+  ["끝난 뒤 지운", false, (setup?: (f: IssueFixture) => void) => deleted(true, setup)],
+] as const) {
+  test(`${what} 항목을 머신 정책에 self 가 없을 때 띄우면 거절하고, 정책을 고친 뒤 다른 맥이 맡아 거절돼도 일이 끝나면 닫는다`, async () => {
+    const f = await make()
+    hold(f, 1)
+    const restore = withoutSelf(f)
+    const refused = await launchText(f, SPEC)
+    assert.equal(refused.ok, false)
+    assert.match(refused.lines.join("\n"), /머신 정책에 self 칸이 없다/)
+    restore()
+    await refuse(f, SPEC, !handed)
+    await closesAfter(f, handed)
+  })
+
+  test(`${what} 뒤 체크아웃을 옮긴 항목을 id 로 띄우면 옮긴 저장소로 시작하고 끝나면 닫는다`, async () => {
+    const f = await make()
+    const { repo } = issueRecords(f).items["feat-a"]
+    recordRepo(f, join(f.root, "gone"))
+    await relaunch(f, SPEC, URL1)
+    const rec = issueRecords(f).items["feat-a"]
+    assert.deepEqual([rec.repo, (rec.feature as { repo: string }).repo], [repo, repo])
+    assert.equal(boardItems(f)[0].issue, URL1)
+    setBoard(f, [{ ...boardItems(f)[0], status: "done", "merged-pr": "15" }])
+    assert.deepEqual(await ticks(f), [`ISSUE-CLOSED feat-a ${URL1} completed`])
+  })
+
+  for (const [how, text] of [
+    ["id 로", SPEC],
+    ["이슈 줄로", specWithIssue(1)],
+  ] as const) {
+    test(`${what} 뒤 체크아웃을 옮긴 항목을 ${how} 띄우다 다른 맥이 맡아 거절돼도 일이 끝나면 닫는다`, async () => {
+      const f = await make()
+      recordRepo(f, join(f.root, "gone"))
+      await refuse(f, text, !handed)
+      await closesAfter(f, handed)
+    })
+  }
+
+  test(`${what} 뒤 따로 있는 기능 저장소를 옮긴 항목을 id 로 띄우면 없는 경로를 알리며 거절하고, 새 경로로 올려 다시 띄우면 연결하고 끝나면 닫는다`, async () => {
+    const f = await make(featureElsewhere)
+    const gone = join(f.root, "gone")
+    recordRepo(f, gone)
+    const before = [issueRecords(f), writes(f)]
+    const refused = await launchText(f, SPEC)
+    assert.equal(refused.ok, false)
+    assert.ok(refused.lines[0].includes(gone) && refused.lines[0].includes("feature-repo"), refused.lines[0])
+    assert.deepEqual([issueRecords(f), writes(f)], before)
+    setBoard(f, [{ id: "feat-a", title: "기능 A", status: "wait", "feature-repo": join(f.root, "feature"), createdAt: new Date().toISOString() }])
+    const again = await launchText(f, SPEC)
+    assert.deepEqual([again.ok, again.issue], [true, URL1], again.lines.join("\n"))
+    assert.deepEqual(await inIssues(f, () => linkPreparedIssue(f.repo, "feat-a", again.key)), [])
+    setBoard(f, [{ ...boardItems(f)[0], status: "done", "merged-pr": "15" }])
+    assert.deepEqual(await ticks(f), [`ISSUE-CLOSED feat-a ${URL1} completed`])
+  })
+}
+
+test("다시 맡았지만 시작하지 못한 준비 상태의 이슈는 보드를 읽지 못해도 전처럼 시작한다", async () => {
+  const f = await deleted(false)
+  assert.equal((await launchText(f, SPEC)).ok, true)
+  writeFileSync(f.board, "{깨진 보드")
+  for (const text of [SPEC, specWithIssue(1)]) {
+    const again = await launchText(f, text)
+    assert.deepEqual([again.ok, again.issue], [true, URL1], again.lines.join("\n"))
+  }
+})
+
+test("준비 상태의 이슈는 기록한 기능 저장소가 없어져도 이유를 알리고 전처럼 시작한다", async () => {
+  const f = await deleted(false, featureElsewhere)
+  assert.equal((await launchText(f, SPEC)).ok, true)
+  recordRepo(f, join(f.root, "gone"))
+  const again = await launchText(f, SPEC)
+  assert.deepEqual([again.ok, again.issue], [true, URL1], again.lines.join("\n"))
+  assert.match(again.lines.join("\n"), /^ISSUE-SKIP feat-a: 이슈 저장소/)
+})
+
+test("기록한 기능 저장소가 없어졌고 같은 id 의 새 항목이 다른 저장소의 것이면 이유를 알리고 전처럼 시작한다", async () => {
+  const f = await deleted(false, featureElsewhere)
+  recordRepo(f, join(f.root, "gone"))
+  await register(f)
+  const done = await launchText(f, SPEC)
+  assert.deepEqual([done.ok, done.issue], [true, URL1], done.lines.join("\n"))
+  assert.match(done.lines.join("\n"), /^ISSUE-SKIP feat-a: 이슈 저장소/)
+})
+
+test("같은 id 의 새 항목이 보드에 있으면 머신 정책에 self 가 없어도 시작하고, 정책을 고치면 틱이 연결한다", async () => {
+  const f = await deleted(false)
+  await register(f)
+  const restore = withoutSelf(f)
+  const done = await launchText(f, SPEC)
+  assert.deepEqual([done.ok, done.issue], [true, URL1], done.lines.join("\n"))
+  restore()
+  assert.deepEqual(await ticks(f), [])
+  assert.equal(boardItems(f)[0].issue, URL1)
+})
+
+test("업무 참조로 연결했던 이슈를 다른 맥이 맡았으면 이슈 없이 시작하고, 그 맥이 놓으면 틱이 새 항목에 연결한다", async () => {
+  const f = await deletedTask()
+  hold(f, 7)
+  const done = await launchText(f, SPEC)
+  assert.deepEqual([done.ok, done.issue], [true, null])
+  assert.match(done.lines.join("\n"), /^ISSUE-SKIP feat-a: 이미 맡은 쪽이 있다/)
+  await register(f)
+  await inIssues(f, () => linkPreparedIssue(f.repo, "feat-a", done.key))
+  assert.deepEqual(await ticks(f), [])
+  release(f, 7)
+  await ticks(f)
+  assert.equal(boardItems(f)[0].issue, URL7)
+})
+
+test("지운 업무 항목의 id 로 업무가 다른 지시서를 띄우면 옛 이슈를 맡지 않고 이슈 없이 시작한다", async () => {
+  const f = await deletedTask()
+  const before = writes(f)
+  const done = await launchText(f, SPEC.replace("feat-a\n", "feat-a\n업무: #8\n"))
+  assert.deepEqual([done.ok, done.issue], [true, null], done.lines.join("\n"))
+  assert.deepEqual(writes(f), before)
+})
+
+test("이슈를 맡고 보드에 적은 뒤 중간에 끊겨도 다음 틱이 업무 참조로 연결을 마친다", async () => {
+  const f = issueFixture({
+    config: { issues: { link_from_task: true, project: "jon890/1" } },
+    gh: { issues: open7 },
+    items: [{ id: "feat-a", title: "오류", status: "wait", task: URL7, createdAt: HOUR_AGO }],
+  })
+  const projectItemAdd = () => {
+    throw new Error("끊김")
+  }
+  await assert.rejects(
+    inIssues(f, () => withOutside({ projectItemAdd }, () => syncIssues(f.repo))),
+    /끊김/,
+  )
+  assert.equal(boardItems(f)[0].issue, URL7)
+  await tick(f)
+  assert.deepEqual([issueRecords(f).items["feat-a"].state, issueRecords(f).items["feat-a"].source], ["linked", "task"])
 })
 
 test("이슈가 없던 항목에 다른 맥이 맡은 이슈를 이슈 줄로 붙이다 거절되면 틱이 새 이슈를 대신 만들지 않는다", async () => {

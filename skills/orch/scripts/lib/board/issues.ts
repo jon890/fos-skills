@@ -63,7 +63,8 @@ import { readSpecFrontmatter } from "../spec/spec-frontmatter.ts"
 import { stateFile, type StateFile } from "../state-layout.ts"
 
 // failure 는 이슈 붙이기와 맡음이 GitHub 호출의 실패로 멈췄을 때의 실패 종류다. 띄우기가 다시 시도할지 정할 때 쓴다(lib/launch/launch-retry.ts)
-export type Outcome = { ok: boolean; lines: string[]; issue: string | null; failure?: GhFailure["kind"] }
+// refused 는 다른 쪽이 맡아 거절된 것이고, stopped 는 맡기 전에 끝나 기록을 바꾸지 않은 것이다
+export type Outcome = { ok: boolean; lines: string[]; issue: string | null; failure?: GhFailure["kind"]; refused?: true; stopped?: true }
 
 const ORPHAN_MS = 24 * 60 * 60 * 1000
 
@@ -348,6 +349,7 @@ const skipLine = (label: string, text: string): string => `ISSUE-SKIP ${label}: 
 // 닫은 기록이 있는 이슈인가. 새 일을 이 이슈로 시작하지 않는다
 const isClosed = (data: IssuesData, url: unknown): boolean => data.closures[issueKey(url) ?? ""]?.closed === true
 const closedText = (url: string): string => `이슈 ${url} 가 이미 닫혔다. 새 일이면 다른 항목 id 로 올린다`
+const boardUnread = (error: string): string => `보드를 읽지 못해 이 이슈를 쓰던 항목이 남아 있는지 확인하지 못했다: ${error}`
 const reopenUnknown = (url: string): string => `이슈 ${url} 가 다시 열렸는지 확인하지 못했다`
 
 // 이 기록이 지금 보드에 있는 그 항목(id 가 같은 줄)의 것인가. 띄우기 준비와 틱이 모두 이 답만 쓴다. 따로 판단하면 띄우기가 준 이슈를 틱이 닫는다.
@@ -376,7 +378,7 @@ function itemOfRecord(items: Map<unknown, Record<string, unknown>>, rec: IssueRe
 }
 
 // 옛 항목이 없어진 기록의 열린 이슈를 같은 id 의 새 항목에 연결할 수 있게 준비 상태로 돌린다. 닫은 기록이 있으면 지운다(사람이 다시 열었다).
-// 준비 상태인 동안에는 틱이 닫지 않는다. 연결은 finish 가 하고, 다른 쪽이 맡아 거절되면 before 로 되돌린다
+// 준비 상태인 동안에는 틱이 닫지 않는다. 여기서는 저장하지 않는다. finish 가 이슈를 맡은 뒤에 저장하고, 다른 쪽이 맡아 거절되면 before 에 표시만 더해 저장한다
 function reuseRecord(ctx: Ctx, rec: IssueRecord, before: IssueRecord = structuredClone(rec)): void {
   const { closures } = ctx.data
   const key = issueKey(rec.issue)!
@@ -417,10 +419,7 @@ function finish(ctx: Ctx, rec: IssueRecord, m: Extract<Machine, { ok: true }>, c
   const failed = (text: string, reason: string, failure?: GhFailure["kind"]): Outcome => {
     const kind = failure ? { failure } : {}
     if (!before || boardItem(ctx.repo, rec.item ?? "")) return { ...skip(ctx, rec, { text, reason, kind: "temporary" }, skipLine(ctx.label, text), force), ...kind }
-    // 틱이 다시 연결해 볼 항목이 보드에 없다. 준비 상태로 남기면 일이 끝나도 닫지 못하므로 앞 기록을 그대로 둔다
-    if (before.closure) ctx.data.closures[issueKey(url)!] = before.closure
-    ctx.data.items[ctx.key] = before.rec
-    writeIssues(ctx.repo, ctx.data)
+    // 틱이 다시 연결해 볼 항목이 보드에 없다. 준비 상태로 남기면 일이 끝나도 닫지 못하므로 저장하지 않는다
     return { ok: false, lines: [...ctx.lines, skipLine(ctx.label, text)], issue: null, ...kind }
   }
   const problem = checked ? null : writeProblem(ctx.featureRepo, url, rec.source, m.owner)
@@ -435,20 +434,15 @@ function finish(ctx: Ctx, rec: IssueRecord, m: Extract<Machine, { ok: true }>, c
   }
   if (!claim.ok) {
     const task = rec.source === "task"
-    // 시작하지 못한 일이 앞 기록을 바꾸지 않게 되돌린다. 거절됐다는 표시만 남겨 틱이 옛 항목이 없어졌다는 이유로 이슈를 닫지 않게 한다
+    // 거절됐다는 표시와 방금 확인한 저장소만 남겨 틱이 옛 항목이 없어졌다는 이유로 이슈를 닫지 않게 한다
     if (before) {
       if (before.closure) ctx.data.closures[issueKey(url)!] = before.closure
-      rec = { ...before.rec, itemCreatedAt: before.rec.itemCreatedAt ?? "", refused: true }
+      rec = { ...before.rec, repo: rec.repo, itemCreatedAt: before.rec.itemCreatedAt ?? "", refused: true }
     }
-    return skip(ctx, rec, { text: claim.reason, reason: claim.reason, kind: "temporary" }, task ? skipLine(ctx.label, claim.reason) : `CLAIM-REFUSED ${ctx.label} ${claim.reason}`, !task)
+    const line = task ? skipLine(ctx.label, claim.reason) : `CLAIM-REFUSED ${ctx.label} ${claim.reason}`
+    return { ...skip(ctx, rec, { text: claim.reason, reason: claim.reason, kind: "temporary" }, line, !task), refused: true }
   }
-  if (!ctx.board || !rec.item) {
-    rec.state = "prepared"
-    rec.reason = null
-    save(ctx.repo, ctx.data, ctx.key, rec)
-    return { ok: true, lines: ctx.lines, issue: url }
-  }
-  const item = boardItem(ctx.repo, rec.item)
+  const item = ctx.board && rec.item ? boardItem(ctx.repo, rec.item) : undefined
   if (!item) {
     rec.state = "prepared"
     rec.reason = null
@@ -458,11 +452,13 @@ function finish(ctx: Ctx, rec: IssueRecord, m: Extract<Machine, { ok: true }>, c
   if (item.issue && issueKey(item.issue) !== issueKey(url)) {
     return skip(ctx, rec, { text: "보드에 다른 이슈가 연결돼 있다", reason: "", kind: "temporary" }, skipLine(ctx.label, "보드에 다른 이슈가 연결돼 있다"), force)
   }
+  const id = String(item.id)
+  rec.state = "prepared"
+  save(ctx.repo, ctx.data, ctx.key, rec)
   try {
-    if (!item.issue) boardSetIssue(ctx.repo, rec.item, url)
-    syncClaim(boardPath(ctx.repo), rec.item, { ...item, issue: url }, claim.state)
+    if (!item.issue) boardSetIssue(ctx.repo, id, url)
+    syncClaim(boardPath(ctx.repo), id, { ...item, issue: url }, claim.state)
   } catch (e) {
-    rec.state = "prepared"
     return skip(ctx, rec, { text: (e as Error).message, reason: (e as Error).message, kind: "temporary" }, `ISSUE-ERROR ${ctx.label}: ${(e as Error).message}`, force)
   }
   rec.state = "linked"
@@ -776,7 +772,7 @@ function distributionLocked(repo: string, itemId: string): Outcome {
   return finish(ctx, rec, m, cfg, true)
 }
 
-export type AttachInput = { item: string | null; featureRepo: string; ref: string; board?: boolean; key?: string; folder?: string; source?: "task" }
+export type AttachInput = { item: string | null; featureRepo: string; ref: string; board?: boolean; key?: string; folder?: string; source?: "task"; taskRef?: string[] }
 
 // 이미 있는 이슈를 붙인다(설계 "이미 있는 이슈 붙이기"). issues.enabled 는 보지 않는다
 export async function attachIssue(repo: string, input: AttachInput): Promise<Outcome> {
@@ -810,6 +806,8 @@ function attachLocked(repo: string, input: AttachInput): Outcome {
   const old = takeRecord(data, key, { item: input.item, featureRepo: input.featureRepo, folder: input.folder ?? "" })
   const overridesPendingTask = !input.source && old?.source === "task" && !old.linkedAt
   if (old?.issue && issueKey(old.issue) !== issueKey(target.url) && old.state !== "skipped" && !overridesPendingTask) return refuse(`이미 다른 이슈(${old.issue})를 기록한 항목이다`)
+  const board = input.item && old?.linkedAt ? readBoardItems(repo, false) : null
+  if (board && !board.ok && old!.state !== "prepared") return refuse(boardUnread(board.error))
   const before = structuredClone(old)
   const rec = old ?? freshRecord(input.item, input.folder ? { repo: repoKey(input.featureRepo), folder: input.folder } : null)
   if (!rec.pendingSpecLink || issueKey(rec.issue) !== issueKey(target.url)) {
@@ -821,16 +819,15 @@ function attachLocked(repo: string, input: AttachInput): Outcome {
   // 떼어 낸 표시가 남으면 연결하기 전에 이 이슈를 함께 쓰던 다른 항목이 끝날 때 닫는다
   delete rec.detached
   // 연결했던 항목이 없어졌으면 새 항목의 기록으로 돌린다. 옛 출처가 task 로 남으면 `이슈:` 줄로 붙인 이슈를 보드에 연결하지 못한다
-  const board = input.item && rec.linkedAt ? readBoardItems(repo, false) : null
   const row = board?.ok ? board.items.find((item) => item.id === input.item) : undefined
   const gone = board?.ok === true && ownedBy(rec, row) === "no"
   rec.source = rec.linkedAt && (!gone || input.source) ? (rec.source ?? "explicit") : (input.source ?? "explicit")
   if (gone && rec.state !== "prepared") reuseRecord(ctx, rec, before)
   // 사람이 다시 연 이슈다. 닫은 기록이 남으면 이 항목이 끝나도 닫지 않는다
   else if (isClosed(data, target.url)) delete data.closures[issueKey(target.url)!]
+  if (input.taskRef) rec.taskRef = input.taskRef
   if (rec.source === "explicit") delete rec.taskRef
   rec.state = "prepared"
-  save(repo, data, key, rec)
   const result = finish(ctx, rec, m, cfg, input.source !== "task", true)
   if (result.ok) result.lines.unshift(`ISSUE-ATTACHED ${label} ${target.url}`)
   return result
@@ -866,27 +863,35 @@ function attachFromTask(repo: string, input: Omit<AttachInput, "ref">, refs?: st
   }
   const slug = repoIdentity(featureRepo)
   const candidate = taskIssueRef(item?.task, taskRef, slug ?? "")!
-  const rec = old ?? freshRecord(input.item, input.folder ? { repo: repoKey(featureRepo), folder: input.folder } : null)
-  rec.repo = repoKey(featureRepo)
-  rec.taskRef = taskRef
-  const previous = rec.reason?.text
-  save(repo, data, key, rec)
+  const previous = old?.reason?.text
+  // 항목이 보드에 없는 연결된 기록은 맡은 뒤에만 저장한다(finish). 업무 참조가 다른 이슈를 가리키면 이 이슈를 맡는 일이 아니라서 전처럼 이유를 남긴다
+  const linked = !item && ["linked", "handed-off"].includes(old?.state ?? "") ? parseIssueUrl(old?.issue) : null
+  const other = linked && slug?.toLowerCase() === linked.repo.toLowerCase() && candidate.target?.number !== linked.number
+  const keep = linked !== null && !other
+  if (!keep) hold(old ?? freshRecord(input.item, input.folder ? { repo: repoKey(featureRepo), folder: input.folder } : null), data)
   const reason = board && !board.ok ? "보드 업무 칸을 확인하지 못했다" : slug ? candidate.reason : "origin 이 GitHub 저장소가 아니다"
   if (!reason && candidate.target) {
-    const outcome = attachLocked(repo, { ...input, featureRepo, key, ref: candidate.target.url, source: "task" })
+    const outcome = attachLocked(repo, { ...input, featureRepo, key, ref: candidate.target.url, source: "task", taskRef })
     if (outcome.ok) return outcome
+    if (keep && !outcome.refused) return { ...outcome, stopped: true }
     const line = outcome.lines[0]?.replace(/^(?:ISSUE-(?:ATTACH-REFUSED|SKIP|ERROR) .*?: |CLAIM-REFUSED \S+ )/, "")
     if (!line) return { ok: false, lines: [], issue: null }
     return taskHold(line)
   }
+  if (keep) return { ok: false, lines: [skipLine(input.item ?? key, reason!)], issue: null, stopped: true }
   return taskHold(reason ?? "업무의 이슈 번호나 주소를 읽지 못했다")
 
+  function hold(record: IssueRecord, into: IssuesData): void {
+    record.repo = repoKey(featureRepo)
+    record.taskRef = taskRef
+    save(repo, into, key, record)
+  }
   function taskHold(reason: string): Outcome {
     const fresh = readIssues(repo)
     const record = fresh.items[key]
     record.reason = { text: reason, reason, kind: "temporary" }
     if (!record.issue) record.state = "skipped"
-    save(repo, fresh, key, record)
+    hold(record, fresh)
     return { ok: false, lines: previous === reason ? [] : [skipLine(input.item ?? key, reason)], issue: null }
   }
 }
@@ -934,8 +939,6 @@ function startRecorded(repo: string, input: LaunchInput, id: string): Prepared |
   const url = rec.issue
   const board = readBoardItems(repo, false)
   const item = board.ok ? board.items.find((row) => row.id === id) : undefined
-  // 보드에 항목이 없으면 부른 쪽은 기능 저장소를 모른다. 이슈를 연결할 때 적은 저장소를 쓴다
-  if (!item) input = { ...input, featureRepo: featureRepoOfRecord(repo, rec) }
   // 이 기록의 이슈가 아니라 사람이 이슈 칸에 새로 적은 이슈로 시작한다
   if (item?.issue && issueKey(item.issue) !== issueKey(url)) return null
   // 준비 상태는 아직 연결하지 못한 기록이다. 만든 뒤 시작하지 못했다
@@ -944,6 +947,8 @@ function startRecorded(repo: string, input: LaunchInput, id: string): Prepared |
   const give = (issue: string | null, lines: string[] = [], key: string | null = null): Prepared => ({ ok: true, lines, issue, key, item: id })
   const refuse = (lines: string[], failure?: Outcome["failure"]): Prepared => ({ ok: false, lines, issue: null, key: null, item: id, ...(failure ? { failure } : {}) })
   const closed = isClosed(data, url)
+  const stop = (lines: string[], failure?: Outcome["failure"]): Prepared =>
+    refuse([...lines, `CLAIM-REFUSED ${id} 이슈 ${url} 를 다시 맡을 수 있는지 확인하지 못해 시작하지 않는다. 이유를 푼 뒤 다시 띄운다`], failure)
   const owned = board.ok ? ownedBy(rec, item) : "unknown"
   if (item?.issue && (input.review || (!closed && !prepared))) return give(url)
   // `리뷰 PR:` 줄이 있는 지시서는 이미 한 일을 보는 것이라 새 일이 아니다. 없어진 항목의 이슈를 새 항목에 잇지 않고 시작한다
@@ -954,8 +959,18 @@ function startRecorded(repo: string, input: LaunchInput, id: string): Prepared |
     if (closed && owned === "yes") return give(url)
     if (closed && owned === "unknown") return give(url, [`ISSUE-REUSED ${id}: 이슈 ${url} 가 이미 닫혔다. 그 이슈로 끝낸 항목인지 구분하지 못해 그대로 시작한다. 새 일이면 다른 항목 id 로 올린다`])
   }
+  if (!prepared && !board.ok) return stop([skipLine(id, boardUnread(board.error))])
+  const issue = parseIssueUrl(url)
+  // 보드에 항목이 없으면 부른 쪽은 기능 저장소를 모른다. 이슈를 연결할 때 적은 저장소를 쓴다
+  const recorded = featureRepoOfRecord(repo, rec)
+  if (existsSync(recorded)) {
+    if (!item) input = { ...input, featureRepo: recorded }
+  } else if (issue && repoIdentity(input.featureRepo)?.toLowerCase() === issue.repo.toLowerCase()) {
+    // 체크아웃을 옮겼다. 이슈를 맡은 뒤 새 경로가 저장된다
+    rec.repo = repoKey(input.featureRepo)
+    if (rec.feature) rec.feature.repo = rec.repo
+  } else if (!prepared && !item) return stop([skipLine(id, `기록한 기능 저장소 ${recorded} 가 없다. 저장소를 옮겼으면 feature-repo 칸에 새 경로를 적은 항목 ${id} 를 보드에 올리고 다시 띄운다`)])
   if (!prepared || !input.review) {
-    const issue = parseIssueUrl(url)
     const state = issue && issueState(input.featureRepo, issue.repo, issue.number)
     // 띄우기는 ISSUE- 줄과 failure 로 다시 시도할 실패인지 판단한다
     if (state && !state.ok)
@@ -963,23 +978,25 @@ function startRecorded(repo: string, input: LaunchInput, id: string): Prepared |
     if (state?.state !== "open") return refuse([`CLAIM-REFUSED ${id} ${closedText(url)}`])
   }
   const ctx: Ctx = { repo, data, key: id, label: id, featureRepo: input.featureRepo, board: !!item?.issue, lines: [] }
+  const m = machine()
   if (!prepared) {
     if (rec.source === "task" && !item?.issue) {
       // 업무 참조로 이은 이슈는 그 출처와 설정을 지키도록 업무 연결로 다시 붙인다. 이슈 칸에 이미 적혀 있으면 붙일 것이 없어 아래에서 연결한다
       const task = attachFromTask(repo, { item: id, featureRepo: input.featureRepo, board: false, key: id, folder: input.folder ?? undefined }, input.taskRef ?? (item?.task ? [] : [url]))
+      if (task?.stopped) return stop(task.lines, task.failure)
       return task ? { ...task, ok: true, key: id, item: id } : give(null)
     }
+    if (!m.ok && !item) return stop([skipLine(id, m.reason)])
     reuseRecord(ctx, rec)
   }
-  const m = machine()
-  save(repo, data, id, rec)
-  if (!m.ok) return give(url, [skipLine(id, m.reason)], id)
-  const { ok, lines, failure } = finish(ctx, rec, m, issuesConfig(input.featureRepo), false)
-  if (!lines.some((line) => line.startsWith("CLAIM-REFUSED "))) {
-    if (ok || prepared || item) return give(url, lines, id)
-    return refuse([...lines, `CLAIM-REFUSED ${id} 이슈 ${url} 를 다시 맡을 수 있는지 확인하지 못해 시작하지 않는다. 이유를 푼 뒤 다시 띄운다`], failure)
+  if (!m.ok) {
+    save(repo, data, id, rec)
+    return give(url, [skipLine(id, m.reason)], id)
   }
-  return input.review ? give(null) : refuse(lines)
+  const { ok, lines, failure, refused } = finish(ctx, rec, m, issuesConfig(input.featureRepo), false)
+  // 업무 이슈가 이슈 칸에 있으면 띄우기의 시작 전 맡음 확인이 거절한다
+  if (refused && rec.source !== "task") return input.review ? give(null) : refuse(lines)
+  return ok || prepared || item ? give(url, lines, id) : stop(lines, failure)
 }
 
 // worker 시작 전. 지시서 머리의 이슈 줄이 있으면 붙이고, 없으면 만든다. 보드에는 적지 않는다(설계 "띄우기의 순서")
