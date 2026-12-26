@@ -3189,6 +3189,12 @@ test("PR 이 닫혔는지 정하는 목록은 앞서 받아 둔 응답과 다른
   await run()
   assert.deepEqual([keys().length > 1, keys().at(-1), kinds()], [true, undefined, ["CLOUD-OVERDUE"]])
   clear()
+  // 첫 CI 를 알리기 전에 열린 목록에서 사라진 PR
+  opened({ notified: { start: true } })
+  prs = [pr(3, { state: "CLOSED" })]
+  await run()
+  assert.deepEqual([keys().at(-1), kinds()], ["cloud-merged:3", ["CLOUD-PR-CLOSED"]])
+  clear()
   // 머지 이력에서 후보를 찾은 작업, 시작을 다시 시도할 작업, 멈췄다고 알릴 작업
   seed()
   remote = [mergeCommit(3)]
