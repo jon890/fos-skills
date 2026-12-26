@@ -42,8 +42,8 @@ after(() => {
 })
 
 type HookRun = { code: number; stdout: string; stderr: string; ms: number }
-// git 은 커밋 제목 hook 이 부르는 가짜다. 주지 않으면 git 을 부르지 않아야 한다. hang 이면 orca 조회(runAsync)가 끝나지 않는다
-type HookOptions = { git?: GitRun; hang?: boolean }
+// git 은 커밋 제목 hook 이 부르는 가짜다. 주지 않으면 git 을 부르지 않아야 한다. hang 이면 orca 조회(runAsync)가 끝나지 않는다. 글을 주면 그 낱말이 든 조회만 끝나지 않는다
+type HookOptions = { git?: GitRun; hang?: boolean | string }
 
 const noGit: GitRun = (args) => assert.fail(`git 을 부르지 않아야 한다: git ${args.join(" ")}`)
 
@@ -80,8 +80,10 @@ function hookMain(hook: string, options: HookOptions): (readInput: () => string)
 async function runHook(hook: string, input: string, env: Record<string, string> = {}, options: HookOptions = {}): Promise<HookRun> {
   const call = hookMain(hook, options)
   const started = Date.now()
+  const { hang } = options
   const action = () => call(() => input)
-  const done = await inProcess(options.hang ? () => withRunAsync(() => new Promise<RunResult>(() => {}), action) : action, {
+  const done = await inProcess(hang === true ? () => withRunAsync(() => new Promise<RunResult>(() => {}), action) : action, {
+    asyncRunner: typeof hang === "string" ? (argv, opts, sync) => (argv.includes(hang) ? new Promise(() => {}) : Promise.resolve(sync(argv, opts))) : undefined,
     env: { ORCH_SEND_HOOK_BUDGET_MS: undefined, ...env },
     runner: (argv, opts, refuse) => (env.ORCA !== undefined && argv[0] === env.ORCA ? evalNodeBin(argv, { cwd: opts.cwd, env: opts.env, input: opts.input }) : refuse(argv, opts)),
   })
@@ -953,6 +955,32 @@ describe("block-worker-terminal-send", () => {
     assert.deepEqual(argvs(fake), [])
   })
 
+  test("공백 여럿, 따옴표로 감싼 handle, 바로 뒤에 붙은 연결자가 있어도 worker 터미널을 알아보고 거부한다", async () => {
+    const fake = fakeOrca(BASE_RULES)
+    for (const command of [
+      "orca  terminal  send --terminal  term_worker-1 --text x",
+      'orca terminal send --terminal "term_worker-1" --text x',
+      "orca terminal send --terminal 'term_worker-1' --text x",
+      "orca terminal send --text x --terminal term_worker-1",
+      ...["; ls", "&& ls", "| cat", ">log", "<in"].map((after) => `orca terminal send --text x --terminal term_worker-1${after}`),
+      "(orca terminal send --text x --terminal term_worker-1)",
+    ])
+      assert.match((await verdict(HOOK, command, sendEnv(fake.path))).reason, /worker 터미널\(term_worker-1\)에/, command)
+  })
+
+  test("handle 뒤에 변수나 글자가 붙은 값은 앞부분만 읽지 않고 조회 없이 거부한다", async () => {
+    const fake = fakeOrca(BASE_RULES)
+    for (const target of ["term_dev$X", 'term_dev"$X"', "term_dev.1"])
+      assert.match((await verdict(HOOK, `orca terminal send --terminal ${target} --text x`, sendEnv(fake.path))).reason, /handle 글자가 아니라/, target)
+    assert.deepEqual(argvs(fake), [])
+  })
+
+  test("원격 옵션에 값을 붙이거나 값을 빠뜨려도 거부한다", async () => {
+    const fake = fakeOrca(BASE_RULES)
+    for (const option of ["--environment=srv", "--pairing-code=x", "--environment"])
+      assert.match((await verdict(HOOK, `orca terminal send --terminal term_dev --text x ${option}`, sendEnv(fake.path))).reason, /원격 서버/, option)
+  })
+
   test("--terminal 이 없으면 거부한다", async () => {
     const fake = fakeOrca(BASE_RULES)
     const v = await verdict(HOOK, "orca terminal send --text x --enter", sendEnv(fake.path))
@@ -1080,6 +1108,56 @@ describe("block-worker-terminal-send", () => {
       const v = await verdict(HOOK, "orca terminal send --terminal term_x --text x", sendEnv(fake.path))
       assert.equal(v.decision, "deny", name)
       assert.match(v.reason, /조회가 실패했다/, name)
+    }
+  })
+
+  test("terminal show 가 실패한 채 셸로 보이는 답을 내거나 terminal 이 객체가 아니면 거부한다", async () => {
+    for (const [stdout, code] of [
+      [terminalShow(null), 1],
+      [envelope({ terminal: "term_x" }), 0],
+    ] as const) {
+      const fake = fakeOrca([
+        { args: ["terminal", "show"], stdout, code },
+        { args: ["worker-list"], stdout: workerList([], "bound") },
+      ])
+      const v = await verdict(HOOK, "orca terminal send --terminal term_x --text x", sendEnv(fake.path))
+      assert.equal(v.decision, "deny", stdout)
+      assert.match(v.reason, /조회가 실패했다/, stdout)
+    }
+  })
+
+  test("agentIdentity 가 없거나 빈 글이면 에이전트가 없는 셸로 보고 다른 Run 을 조회하지 않는다", async () => {
+    for (const stdout of [terminalShow(""), envelope({ terminal: { handle: "term_x" } })]) {
+      const fake = fakeOrca([
+        { args: ["terminal", "show"], stdout },
+        { args: ["worker-list"], stdout: workerList([], "bound") },
+        { args: ["run-list"], stdout: "", code: 1 },
+      ])
+      assert.equal(await decide(HOOK, "orca terminal send --terminal term_x --text x", sendEnv(fake.path)), "pass", stdout)
+    }
+  })
+
+  test("worker 로 찾은 터미널은 worker 가 아니라고 기억하지 않아 다시 보내도 거부한다", async () => {
+    const fake = fakeOrca([
+      { args: ["worker-list", "--terminal-state", "retained"], stdout: workerList([{ handle: "term_old", dispatch: "ctx_old" }], "bound") },
+      { args: ["worker-list"], stdout: workerList([], "bound") },
+      { args: ["terminal", "show"], stdout: terminalShow("claude") },
+    ])
+    const env = sendEnv(fake.path)
+    for (const text of ["x", "y"]) assert.match((await verdict(HOOK, `orca terminal send --terminal term_old --text ${text}`, env)).reason, /worker 터미널\(term_old\)에/, text)
+  })
+
+  test("한도 값이 비었거나 음수이면 기본 한도로 조회한다", async () => {
+    const fake = fakeOrca(BASE_RULES)
+    for (const budget of ["", "-5"]) assert.equal(await decide(HOOK, "orca terminal send --terminal term_dev --text x", sendEnv(fake.path, { ORCH_SEND_HOOK_BUDGET_MS: budget })), "pass", budget)
+  })
+
+  test("terminal show 만 끝나지 않아도 한도에 거부하고 이번 호출의 조회 수만 알린다", async () => {
+    const fake = fakeOrca(BASE_RULES)
+    const env = sendEnv(fake.path, { ORCH_SEND_HOOK_BUDGET_MS: "300" })
+    for (const round of [1, 2]) {
+      const v = await verdict(HOOK, "orca terminal send --terminal term_x --text x", env, "Bash", { hang: "show" })
+      assert.match(v.reason, /시간 초과, 경과 \d{3,4}ms, 조회 2회, 완료 1회, 마지막 orca terminal show --terminal term_x, 찾은 Run 0개/, `${round}번째`)
     }
   })
 
@@ -1277,6 +1355,26 @@ describe("block-worker-terminal-send 의 첫 화면 승인", () => {
       assert.equal(await decide(HOOK, "orca terminal send --enter --terminal=term_worker-1", sendEnv(fake.path)), "pass", show)
       assert.ok(argvs(fake).includes("orchestration worker-show --dispatch ctx_1 --full --json"), argvs(fake).join("\n"))
     }
+  })
+
+  test("업데이트, 작업 폴더, hook 확인 화면에서도 --enter 만 보내면 통과한다", async () => {
+    for (const reason of ["agent-update-prompt", "agent-cwd-prompt", "agent-hooks-review-prompt"])
+      assert.equal(await decide(HOOK, ENTER, sendEnv(withShow(envelope({ observation: { agentWait: { reason } } })).path)), "pass", reason)
+  })
+
+  test("첫 화면이어도 --enter 가 없거나 앞 조각이 본문을 보내면 거부한다", async () => {
+    const fake = withShow(envelope({ observation: { agentWait: { reason: "agent-trust-workspace" } } }))
+    for (const command of ["orca terminal send --terminal term_worker-1", `orca terminal send --terminal term_worker-1 --text x && ${ENTER}`])
+      assert.equal(await decide(HOOK, command, sendEnv(fake.path)), "deny", command)
+  })
+
+  test("worker 행에 dispatchId 가 없으면 첫 화면인지 묻지 않고 거부한다", async () => {
+    const fake = fakeOrca([
+      { args: ["worker-show"], stdout: envelope({ observation: { agentWait: { reason: "agent-trust-workspace" } } }) },
+      { args: ["worker-list"], stdout: workerList([{ handle: "term_worker-1" }], "bound") },
+    ])
+    assert.match((await verdict(HOOK, ENTER, sendEnv(fake.path))).reason, /dispatchId 가 없다/)
+    assert.ok(!argvs(fake).some((a) => a.includes("worker-show")), argvs(fake).join("\n"))
   })
 
   test("첫 화면이어도 본문을 보내면 거부한다", async () => {
