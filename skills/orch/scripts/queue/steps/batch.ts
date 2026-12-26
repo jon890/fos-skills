@@ -323,9 +323,13 @@ async function onCiFailure(stepContext: StepContext, state: StepState, run: Batc
       return "return"
     }
     if (action !== "again") return "continue"
-    const head = readRecord(run.repo, run.id).current?.head ?? ""
-    if (reran.has(head)) stop(`묶음 ${run.id} 의 실패한 잡을 한 번보다 더 다시 돌리려 했다`)
-    reran.add(head)
+    const pull = readRecord(run.repo, run.id).current
+    const head = pull?.head ?? ""
+    // 실패한 체크가 없어 다시 보는 것은 재실행이 아니다. 기록을 남긴 뒤에만 이 커밋을 한 번 돌린 것으로 센다
+    if (pull?.rerun) {
+      if (reran.has(head)) stop(`묶음 ${run.id} 의 실패한 잡을 한 번보다 더 다시 돌리려 했다`)
+      reran.add(head)
+    }
     try {
       await resumeCurrent(stepContext, state, run)
       return "continue"

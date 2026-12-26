@@ -74,11 +74,17 @@ export async function handleCiFailure(stepContext: StepContext, state: StepState
     const seen = await waitUntilSettled(stepContext, state, run, action.runs)
     const current = readRecord(run.repo, run.id).current
     if (!current?.pr) return "legacy"
-    const fresh = copy ? failed : failedViews(state, current)
+    const reread = copy ? failed : failedViews(state, current)
+    // 한 번 못 읽으면 이미 본 실패로 다시 돌린다. 못 읽었다고 구성 PR 을 모두 빼지 않는다
+    const fresh = reread ?? failed
     if (!fresh) return "legacy"
+    // 실패한 체크가 없으면 같은 묶음 PR 을 다시 본다. 재실행 기록은 없다
     if (fresh.length === 0) return "again"
     const runs = [...new Set(fresh.flatMap((check) => (check.run === null ? [] : [check.run])))]
-    const factsNow = splitFacts(readRecord(run.repo, run.id), current, fresh, baseChecks)
+    // 기다리는 동안 기준 커밋의 체크가 바뀌었을 수 있다. 멈추기 전에 다시 읽는다
+    const baseNow = copy ? [] : readBase(state, run.rules.ref, current.baseCommit)
+    if (!copy) rememberBase(run, current.baseCommit, baseNow)
+    const factsNow = splitFacts(readRecord(run.repo, run.id), current, fresh, baseNow)
     // 끝난 조회에서 본 시도 번호만 적는다. 여기서 한 번 더 읽으면 그 사이 끝난 다음 시도를 직전 시도로 잡아 한도까지 기다린다.
     // seen 이 null 이면 진행 중으로 확인한 실행이 한도 안에 끝나지 않았다. 다시 돌리지 않고 나눈다.
     // 빈 객체는 실행을 읽지 못한 것이다. 그 경우는 바로 다시 돌린다
@@ -90,8 +96,10 @@ export async function handleCiFailure(stepContext: StepContext, state: StepState
       // 검사(shape)는 모르는 칸을 지우지 않으므로 재시작된 큐도 다시 돌리기 직전 시도 번호를 본다
       const rerunNote = Object.assign({ runs: [...runs], at: nowIso() }, { before })
       editBatch(run.repo, run.id, (batch) => withPull(batch, current.branch, () => ({ rerun: rerunNote })))
-      postRerun(state, run.rules.ref, runs)
-      return "again"
+      if (postRerun(state, run.rules.ref, runs)) return "again"
+      // 하나도 다시 돌리지 못했다. 기록을 비우지 않으면 안 올라간 시도 번호를 한도까지 기다린다
+      editBatch(run.repo, run.id, (batch) => withPull(batch, current.branch, () => ({ rerun: null })))
+      action = nextSplit({ ...factsNow, reran: true })
     }
   }
   if (action.kind === "stop") {
@@ -392,8 +400,8 @@ function attemptsNoted(seen: Record<string, number> | null, runs: readonly numbe
   return before
 }
 
-// 기록에 남긴 뒤에 요청한다. 하나라도 다시 돌렸으면 새 결과를 읽는다
-function postRerun(state: StepState, ref: RepoRef, runs: readonly number[]): void {
+// 기록에 남긴 뒤에 요청한다. 하나라도 다시 돌렸으면 참이다
+function postRerun(state: StepState, ref: RepoRef, runs: readonly number[]): boolean {
   let posted = false
   for (const id of runs) {
     const done = github().checks.rerunFailed(ref, id, { cwd: state.repoDir })
@@ -401,6 +409,7 @@ function postRerun(state: StepState, ref: RepoRef, runs: readonly number[]): voi
     else log(`실패한 실행 ${id} 를 다시 돌리지 못했다: ${why(done.failure)}`)
   }
   if (posted) log(`실패한 잡 ${runs.join(", ")} 을 한 번 다시 돌린다`)
+  return posted
 }
 
 function splitBatch(state: StepState, run: BatchRun, front: readonly number[], back: readonly number[]): void {
