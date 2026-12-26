@@ -271,6 +271,8 @@ export class MemoryGit {
     }
     if (peeled === "HEAD") return this.headSha(repo, tree)
     if (peeled === "FETCH_HEAD") return tree?.fetchHead
+    // 40자리 해시는 늘 해시로 읽는다. 그 커밋이 없어도 같은 이름의 참조를 보지 않는다
+    if (/^[0-9a-f]{40}$/.test(peeled)) return repo.objects.has(peeled) ? peeled : undefined
     const ref = this.findRef(repo, peeled)
     if (ref) return this.refSha(repo, ref)
     if (/^[0-9a-f]{4,40}$/.test(peeled)) {
@@ -1580,7 +1582,10 @@ export class MemoryGit {
     const at = args.indexOf("--depth")
     const depth = at >= 0 ? Number(args[at + 1]) : undefined
     if (depth !== undefined && !(depth > 0)) return unsupported(all)
-    const rest = args.filter((a, i) => a !== "-q" && a !== "--quiet" && a !== "--prune" && a !== "-p" && (at < 0 || (i !== at && i !== at + 1)))
+    // 가짜의 fetch 는 태그를 받지 않아 --no-tags 는 기본과 같다. 빈 --refmap= 은 준 참조만 받고 원격 추적 브랜치를 함께 옮기지 않게 한다
+    const track = !args.includes("--refmap=")
+    const writeHead = !args.includes("--no-write-fetch-head")
+    const rest = args.filter((a, i) => !["-q", "--quiet", "--prune", "-p", "--no-tags", "--refmap=", "--no-write-fetch-head"].includes(a) && (at < 0 || (i !== at && i !== at + 1)))
     if (rest.length < 1 || rest.length > 2 || rest.some((a) => a.startsWith("-"))) return unsupported(all)
     const { repo, tree } = this.locate(cwd)
     const { remote } = this.remoteRepo(repo, rest[0])
@@ -1601,16 +1606,32 @@ export class MemoryGit {
     // 앞의 + 는 빨리 감기가 아니어도 받으라는 뜻이다. 가짜는 늘 덮어쓰므로 떼고 읽는다
     const refspec = rest[1].replace(/^\+/, "")
     const [srcSpec, dstSpec] = refspec.includes(":") ? refspec.split(":") : [refspec, null]
+    // refs/heads/*:<자리>/* 는 원격의 모든 브랜치를 그 자리에 받는다. --prune 은 그 자리에서 원격에 없는 것을 지운다. 추적 브랜치를 함께 옮기는 꼴은 다루지 않는다
+    if (srcSpec === "refs/heads/*") {
+      if (track || depth !== undefined || !dstSpec || !/^refs\/[^*]+\/\*$/.test(dstSpec)) return unsupported(all)
+      const prefix = dstSpec.slice(0, -1)
+      if (prune) for (const kept of Array.from(repo.refs.keys())) if (kept.startsWith(prefix) && !remote.refs.has(`refs/heads/${kept.slice(prefix.length)}`)) repo.refs.delete(kept)
+      for (const [branch, tip] of remote.refs) {
+        if (!branch.startsWith("refs/heads/")) continue
+        this.copyObjects(remote, repo, tip)
+        repo.refs.set(`${prefix}${branch.slice("refs/heads/".length)}`, tip)
+      }
+      // 여럿을 받으면 FETCH_HEAD 는 이름 순으로 첫 브랜치다
+      const first = [...remote.refs.keys()].filter((ref) => ref.startsWith("refs/heads/")).sort(byteOrder)[0]
+      const target = tree ?? repo.worktrees[0]
+      if (target && first && writeHead) target.fetchHead = remote.refs.get(first)
+      return ok()
+    }
     const name = srcSpec.startsWith("refs/") ? srcSpec : `refs/heads/${srcSpec}`
     const sha = remote.refs.get(name) ?? (/^[0-9a-f]{40}$/.test(srcSpec) && remote.objects.has(srcSpec) ? srcSpec : undefined)
     if (!sha) return fail(128, `fatal: couldn't find remote ref ${srcSpec}\n`)
     this.copyObjects(remote, repo, sha, depth)
-    if (name.startsWith("refs/heads/") && remote.refs.has(name) && repo.remotes.has(rest[0])) repo.refs.set(`refs/remotes/${rest[0]}/${name.slice("refs/heads/".length)}`, sha)
+    if (track && name.startsWith("refs/heads/") && remote.refs.has(name) && repo.remotes.has(rest[0])) repo.refs.set(`refs/remotes/${rest[0]}/${name.slice("refs/heads/".length)}`, sha)
     // src:dst 는 받은 끝을 로컬 참조 dst 에 둔다
     if (dstSpec) repo.refs.set(dstSpec.startsWith("refs/") ? dstSpec : `refs/heads/${dstSpec}`, sha)
     // FETCH_HEAD 는 워크트리마다 둔다. bare 저장소에서 부르면 첫 워크트리 칸이 없어 기억하지 않는다
     const target = tree ?? repo.worktrees[0]
-    if (target) target.fetchHead = sha
+    if (target && writeHead) target.fetchHead = sha
     return ok()
   }
 

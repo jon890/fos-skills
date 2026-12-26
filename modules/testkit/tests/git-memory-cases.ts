@@ -1061,4 +1061,35 @@ export const CASES: Case[] = [
       p.git("a", "for-each-ref", "--format=%(refname) %(objectname)", "refs/heads", "refs/remotes/origin/main", "refs/remotes/origin/new")
     },
   },
+  {
+    name: "없는 커밋의 40자리 해시를 같은 이름의 태그로 풀지 않는다",
+    run: (p) => {
+      const missing = "ab".repeat(20)
+      p.repo("a", { "a.txt": "a\n" })
+      p.git("a", "update-ref", `refs/tags/${missing}`, "HEAD")
+      p.git("a", "rev-parse", "--verify", "--quiet", `refs/tags/${missing}^{commit}`)
+      // 실제 git 은 여기서 그 해시가 든 경고를 내므로 해시 번호가 밀리지 않게 끝에 둔다
+      p.git("a", "rev-parse", "--verify", "--quiet", `${missing}^{commit}`)
+    },
+  },
+  {
+    name: "--no-write-fetch-head 를 준 fetch 만 FETCH_HEAD 를 그대로 둔다",
+    run: (p) => {
+      p.repo("a", { "a.txt": "a\n" })
+      p.git("a", "branch", "old")
+      p.git(".", "clone", "-q", "<root>/a", "b")
+      p.write("a/a.txt", "a2\n")
+      p.commit("a", "two")
+      p.git("a", "branch", "aaa")
+      p.write("a/a.txt", "a3\n")
+      p.commit("a", "three")
+      const all = ["fetch", "--prune", "--no-tags", "--refmap="]
+      p.git("b", "fetch", "-q", "origin", "old")
+      p.git("b", ...all, "--no-write-fetch-head", "origin", "+refs/heads/*:refs/kept/*")
+      p.git("b", "fetch", "--no-tags", "--refmap=", "--no-write-fetch-head", "origin", "refs/heads/main")
+      for (const ref of ["FETCH_HEAD", "refs/kept/old", "refs/kept/aaa", "refs/kept/main"]) p.git("b", "rev-parse", ref)
+      p.git("b", ...all, "origin", "+refs/heads/*:refs/kept/*")
+      for (const ref of ["FETCH_HEAD", "refs/kept/aaa"]) p.git("b", "rev-parse", ref)
+    },
+  },
 ]

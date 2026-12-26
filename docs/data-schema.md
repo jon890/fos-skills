@@ -59,6 +59,7 @@
 | `store/workers/resume/<옛 dispatch>/request.json` | `orch worker resume` 이 새 터미널의 실행기에 넘기는 요청이며 이어 열 worker 와 실행 설정을 담는다. | [`resume-request.schema.ts`](../skills/orch/scripts/lib/launch/resume-request.schema.ts) |
 | `store/workers/resume/launch-fail-<대기 id>/output.log` | 대기 목록에서 띄우다 실패한 실행의 전체 출력이며 실패 알림의 끝에 이 경로를 적는다. | [`launch-fail.schema.ts`](../skills/orch/scripts/loop/steps/launch-fail.schema.ts) |
 | `store/workers/stall-retries.json` | `state=error` 로 멈춘 worker 에게 상주 루프가 '계속 진행해' 를 보낸 횟수를 dispatch 마다 적는다. | [`stall-retries.schema.ts`](../skills/orch/scripts/lib/worker/stall-retries.schema.ts) |
+| `store/workers/temp-worktrees/<이름>.json` | `orch worktree temp-add` 로 만든 임시 워크트리를 누가 무엇에 쓰려고 어느 커밋으로 만들었고 언제 끝나는지 적는다. | [`temp-worktrees.schema.ts`](../skills/orch/scripts/lib/cleanup/temp-worktrees.schema.ts) |
 | `store/workers/verify-worktrees/<이름>.json` | 검증 하위 에이전트가 `orch worktree verify-add` 로 만든 워크트리를 누가 언제 어느 커밋으로 만들었는지 적는다. | [`verify-worktrees.schema.ts`](../skills/orch/scripts/lib/cleanup/verify-worktrees.schema.ts) |
 | `store/workers/work-assignments.json` | 저장소 안의 작업마다 최초 배정과 당시 크기, 그 작업을 맡은 Orca Task 와 dispatch 를 배열로 보존한다. | [`work-assignments.schema.ts`](../skills/orch/scripts/lib/launch/work-assignments.schema.ts) |
 

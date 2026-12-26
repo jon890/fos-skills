@@ -268,6 +268,8 @@ export const WORKTREE_GUIDE = `검증을 하위 에이전트에게 맡길 때
     검증할 워크트리는 \`orch worktree verify-add --name <이름> --sha <커밋>\` 으로 만들고, 출력의 VERIFY-WORKTREE 줄의 경로에서 일한다.
     의존성은 그 안에서 lockfile 로 설치한다. 다른 워크트리의 의존성 폴더를 링크하거나 빌려 쓰지 않는다.
     코드를 고치거나 커밋하지 않는다. 끝나면 결과와 상관없이 워크트리 밖에서 \`orch worktree verify-remove --name <이름>\` 으로 지운다.
+PR 을 합쳐 보거나 검토할 때
+  git worktree add 대신 \`orch worktree temp-add\` 로 만든다. 언제까지 쓰는지 기록이 남아, 정리가 아직 쓰는 워크트리로 알아본다.
 `
 
 export const VERIFY_ADD: HelpDoc = {
@@ -285,6 +287,22 @@ export const VERIFY_REMOVE: HelpDoc = {
   args: "--name <이름> [--repo DIR]",
   options: [["--name", "워크트리 이름"], REPO],
   exit: "0 지웠거나 이미 없다, 1 거부하거나 실패, 2 사용법 오류",
+}
+
+export const TEMP_ADD: HelpDoc = {
+  command: "orch worktree temp-add",
+  purpose:
+    "PR 을 합쳐 보거나 검토할 임시 detached 워크트리를 만들고 용도와 끝나는 조건을 기록한다. PR 이 열려 있거나 dispatch 가 살아 있을 때만 만든다. 지우는 명령은 없다. 다 쓰면 git worktree remove 로 지운다.",
+  args: "--name <이름> --sha <커밋> --for <PR 번호|dispatch id> --reason <용도> [--repo DIR]",
+  options: [
+    ["--name", "워크트리 이름"],
+    ["--sha", "40자리 커밋 해시나 브랜치, 태그의 이름. HEAD, 짧은 해시, main~1 같은 것은 git rev-parse 로 얻은 해시로 준다. origin/<브랜치> 는 원격의 지금 끝과 같을 때만 받는다"],
+    ["--for", "끝나는 조건. PR 하나나 dispatch 하나"],
+    ["--reason", "무엇에 쓰는지 한 줄"],
+    REPO,
+    RUN,
+  ],
+  exit: "0 만들었다, 1 만들지 못했다, 2 사용법 오류",
 }
 
 // `orch slot --help` 의 동작 목록 뒤에 붙는 글. 감쌀 명령과 저장소 설정을 고르는 법이다
@@ -398,6 +416,7 @@ export const CI_NEXT: NextRule[] = [
 
 export const WORKTREE_NEXT: NextRule[] = [
   [/^VERIFY-WORKTREE-UNRECORDED /, "`git worktree list` 로 누가 쓰는지 확인한다"],
+  [/^TEMP-WORKTREE-LEFT /, "남은 폴더와 `git worktree list` 를 확인하고 직접 지운다"],
   [/워크트리를 (?:만들지|지우지) 못했다/, "`git worktree list` 로 상태를 확인하고 다시 부른다"],
 ]
 
