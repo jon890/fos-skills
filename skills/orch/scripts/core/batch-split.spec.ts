@@ -3,7 +3,7 @@
 import assert from "node:assert/strict"
 import { test } from "node:test"
 import type { Batch, BatchMember, BatchPull } from "./batches.schema.ts"
-import { checkOutcome, mergedPartners, nextSplit, removalReason, splitHalf, type CheckView, type SplitFacts } from "./batch-split.ts"
+import { checkOutcome, mergedPartners, nextSplit, removalReason, splitHalf, VERIFY_CHECK, type CheckView, type SplitFacts } from "./batch-split.ts"
 
 const SHA = "a".repeat(40)
 const TREE = "b".repeat(40)
@@ -15,6 +15,7 @@ const success = (name: string): CheckView => ({ name, outcome: "success", run: n
 
 function facts(over: Partial<SplitFacts> = {}): SplitFacts {
   return {
+    pull: 90,
     prs: [1, 2, 3, 4],
     failed: [failure("Tests", 9)],
     baseChecks: [],
@@ -217,6 +218,43 @@ test("나중에 같은 기준 커밋을 통과한 묶음이 생기면 빼는 이
   const later = removalReason({ ...held, evidence: [{ kind: "batch", baseCommit: SHA, checks: ["Tests"], pr: 90, at: AT }] }, 1)
   assert.match(later ?? "", /이 PR 의 변경 때문이다/)
   assert.equal(removalReason(held, 2), null)
+})
+
+test("혼자 실패해 빠진 PR 과 함께 있으면 실패해 빠진 PR 의 이유에 실패한 묶음 PR 번호를 적는다", () => {
+  for (const over of [{ baseChecks: [success("Tests")] }, {}, { mergedPartners: [1] }, { baseChecks: [success("Tests")], mergedPartners: [1] }]) {
+    const action = nextSplit(facts({ reran: true, prs: [2], ...over }))
+    assert.equal(action.kind, "drop")
+    if (action.kind !== "drop") continue
+    assert.match(action.reason, /실패한 체크: Tests\. 실패한 묶음 PR 은 #90 이다\. 실패 로그는 orch ci log 90 로 본다$/)
+  }
+})
+
+test("묶음을 멈춘 이유에도 실패한 묶음 PR 번호를 적고, 번호를 모르면 적지 않는다", () => {
+  for (const over of [{ baseChecks: [failure("Tests")] }, { prs: [2], failedAlone: [{ pr: 1, checks: ["Tests"] }] }]) {
+    const known = nextSplit(facts({ reran: true, ...over }))
+    const unknown = nextSplit(facts({ reran: true, pull: null, ...over }))
+    assert.equal(known.kind === "stop" && known.reason.endsWith("적지 않는다. 실패한 묶음 PR 은 #90 이다. 실패 로그는 orch ci log 90 로 본다"), true)
+    assert.equal(unknown.kind === "stop" && unknown.reason.endsWith("적지 않는다"), true)
+  }
+})
+
+test("합친 사본 검사의 실패는 묶음 PR 의 CI 에 로그가 없어 번호만 적는다", () => {
+  const action = nextSplit(facts({ reran: true, prs: [2], failed: [failure(VERIFY_CHECK)] }))
+  assert.equal(action.kind === "drop" && action.reason.endsWith("실패한 체크: verify-merged. 실패한 묶음 PR 은 #90 이다"), true)
+})
+
+test("이유를 다시 계산해도 여럿을 함께 검사한 묶음이 아니라 혼자 검사한 묶음 PR 번호를 적는다", () => {
+  const removed = { reason: "옛 이유", at: AT, notifiedAt: null, cause: "ci" as const, after: [] as number[] }
+  const failedAlone = { checks: ["Tests"], baseCommit: SHA, at: AT }
+  const held = (alone: number | null) =>
+    batch({
+      members: [{ ...member(1, false), removed, failedAlone }, member(2, true)],
+      past: [pull([1, 2], { pr: 80 }), pull([1], { pr: alone }), pull([2], { pr: 82, merged: { commit: OTHER, at: AT } })],
+    })
+  assert.match(removalReason(held(81), 1) ?? "", /실패한 묶음 PR 은 #81 이다\. 실패 로그는 orch ci log 81 로 본다$/)
+  // 묶음 PR 번호가 없는 기록이나 그 묶음을 찾지 못하는 기록은 번호 없이 낸다
+  assert.match(removalReason(held(null), 1) ?? "", /실패한 체크: Tests$/)
+  assert.match(removalReason({ ...held(81), past: [] }, 1) ?? "", /실패한 체크: Tests$/)
 })
 
 test("나눌 PR 이 없으면 멈춘다", () => {

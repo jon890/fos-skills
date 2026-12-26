@@ -5,7 +5,7 @@
 
 import type { Batch, BatchEvidence, BatchPull } from "../../core/batches.schema.ts"
 import { actionsIds, currentChecks, failedCheck, judgeChecks } from "../../core/checks.ts"
-import { baseContentTree, checkOutcome, mergedPartners, nextSplit, type CheckView, type SplitAction, type SplitFacts } from "../../core/batch-split.ts"
+import { baseContentTree, checkOutcome, mergedPartners, nextSplit, VERIFY_CHECK, type CheckView, type SplitAction, type SplitFacts } from "../../core/batch-split.ts"
 import { GhRateLimit } from "../../lib/github/gh-call.ts"
 import { stopping } from "../../lib/proc.ts"
 import { github } from "../../lib/github/port.ts"
@@ -20,8 +20,6 @@ import { log, nap, out, stop } from "./runtime.ts"
 
 // cause 가 ci 면 묶음 PR 의 CI 나 합친 사본 검사 때문이고, other 면 묶음 PR 을 만들거나 머지하지 못한 것이다
 export type BatchTrouble = { cause: "ci" | "other"; reason: string }
-
-const VERIFY_CHECK = "verify-merged"
 
 export function batchFailed(stepContext: StepContext, state: StepState, run: BatchRun, { cause, reason }: BatchTrouble): void {
   const repo = state.repoDir
@@ -116,6 +114,7 @@ export async function handleCiFailure(stepContext: StepContext, state: StepState
 function splitFacts(batch: Batch, pull: BatchPull, failed: readonly CheckView[], baseChecks: readonly CheckView[]): SplitFacts {
   const prs = pull.prs.filter((pr) => stays(memberOf(batch, pr)))
   return {
+    pull: pull.pr,
     prs,
     failed,
     baseChecks,
