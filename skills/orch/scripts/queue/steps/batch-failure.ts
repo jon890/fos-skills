@@ -15,7 +15,7 @@ import { why } from "./batch-make.ts"
 import { editBatch, inPhase, memberOf, nowIso, readRecord, Regroup, stays, withMember, withPull, type BatchRun } from "./batch-record.ts"
 import { removeMembers, tellRemoved } from "./batch-tell.ts"
 import { LimitStop, LimitWaits } from "./limit.ts"
-import { WorkerFix } from "./model.ts"
+import { CheckStop, WorkerFix } from "./model.ts"
 import type { StepContext, StepState } from "./model.ts"
 import { log, nap, out, stop } from "./runtime.ts"
 
@@ -35,8 +35,8 @@ export function batchFailed(stepContext: StepContext, state: StepState, run: Bat
   tellRemoved(stepContext, state, run.id, true)
 }
 
-// again 은 같은 묶음 PR 을 다시 검사하는 것, next 는 남은 순서를 이어 가는 것, stop 은 묶음을 멈춘 것, legacy 는 나누지 않고 모두 빼는 것이다
-export type CiFailureAction = "again" | "next" | "stop" | "legacy"
+// again 은 실패한 잡을 다시 돌린 묶음 PR 을, recheck 는 실패가 사라져 다시 돌리지 않은 묶음 PR 을 다시 검사하는 것이다. next 는 남은 순서를 이어 가는 것, stop 은 묶음을 멈춘 것, legacy 는 나누지 않고 모두 빼는 것이다
+export type CiFailureAction = "again" | "recheck" | "next" | "stop" | "legacy"
 
 // 머지된 묶음 PR 의 통과한 체크를 증거로 적는다. 같은 묶음 PR 을 두 번 적지 않는다
 export function recordNewPasses(state: StepState, run: BatchRun): void {
@@ -57,7 +57,10 @@ export async function handleCiFailure(stepContext: StepContext, state: StepState
   if (!pull?.pr) return "legacy"
   const copy = error instanceof WorkerFix
   const failed = copy ? [{ name: VERIFY_CHECK, outcome: "failure" as const, run: null }] : await failedThroughLimits(stepContext, state, run, pull)
-  if (!failed || failed.length === 0) return "legacy"
+  if (!failed) return "legacy"
+  // 실패를 보고 멈췄는데 다시 읽는 사이 사라졌으면 같은 묶음 PR 을 다시 본다.
+  // 건너뛴 필수 체크, 대기 초과, 나타나지 않은 체크로 막혔으면 다시 봐도 같으므로 나누지 않고 모두 남긴다
+  if (failed.length === 0) return error instanceof CheckStop && error.failed ? "recheck" : "legacy"
   const baseRead = copy ? { ok: true, checks: [] as CheckView[] } : readBase(state, run.rules.ref, pull.baseCommit)
   const baseChecks = baseRead.checks
   if (!copy) rememberBase(run, pull.baseCommit, baseChecks)
@@ -73,7 +76,7 @@ export async function handleCiFailure(stepContext: StepContext, state: StepState
     const fresh = reread ?? failed
     if (!fresh) return "legacy"
     // 실패한 체크가 없으면 같은 묶음 PR 을 다시 본다. 재실행 기록은 없다
-    if (fresh.length === 0) return "again"
+    if (fresh.length === 0) return "recheck"
     const runs = [...new Set(fresh.flatMap((check) => (check.run === null ? [] : [check.run])))]
     // 기다리는 동안 기준 커밋의 체크가 바뀌었을 수 있다. 조회가 성공했을 때만 아까 본 목록을 바꾼다
     const baseNow = copy ? { ok: true, checks: [] as CheckView[] } : readBase(state, run.rules.ref, current.baseCommit)

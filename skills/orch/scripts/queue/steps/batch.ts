@@ -14,6 +14,7 @@
 import { randomBytes } from "node:crypto"
 import { BATCH_MAX, pickBatch } from "../../core/batch.ts"
 import { BATCH_VERSION, type Batch, type BatchMember } from "../../core/batches.schema.ts"
+import { judgeChecks } from "../../core/checks.ts"
 import { BATCH_PR_ASK } from "../../core/merge-readiness.ts"
 import { batchOf } from "../../core/queue-settings.ts"
 import { sameEvents } from "../../core/verification.ts"
@@ -290,7 +291,7 @@ async function processGroup(stepContext: StepContext, state: StepState, run: Bat
   retireMerged(state, run.id, run.rules.ref)
 }
 
-// 실패한 체크가 없어 같은 커밋을 다시 보는 횟수. 재실행 기록이 없어 한 번으로 세지 않는다. 이보다 많으면 큐를 멈춘다
+// 실패가 사라져 같은 커밋을 다시 보는 횟수. 재실행이 아니라서 재실행 한 번으로 세지 않는다. 이보다 많으면 묶음을 치우고 모두 남긴다
 const BLANK_AGAIN_CAP = 2
 
 // CI 실패를 나누거나 같은 묶음 PR 을 한 번 다시 검사한다. return 은 이 묶음을 끝내는 것이고 regroup 은 남은 PR 로 다시 묶는 것이다.
@@ -320,17 +321,20 @@ async function onCiFailure(stepContext: StepContext, state: StepState, run: Batc
       if (error instanceof ConfigError) throw error
       return "return"
     }
-    if (action !== "again") return "continue"
+    if (action === "next") return "continue"
     const pull = readRecord(run.repo, run.id).current
     const head = pull?.head ?? ""
-    // 실패한 체크가 없어 다시 보는 것은 재실행이 아니다. 기록을 남긴 뒤에만 이 커밋을 한 번 돌린 것으로 센다
-    if (pull?.rerun) {
+    // 실패가 사라져 다시 보는 것은 재실행이 아니다. 이미 다시 돌린 커밋에서도 따로 센다
+    if (action === "again") {
       if (reran.has(head)) stop(`묶음 ${run.id} 의 실패한 잡을 한 번보다 더 다시 돌리려 했다`)
       reran.add(head)
     } else {
       const seen = (blanks.get(head) ?? 0) + 1
       blanks.set(head, seen)
-      if (seen > BLANK_AGAIN_CAP) stop(`묶음 ${run.id} 의 실패한 체크가 없어졌다 나타나기를 한도보다 더 반복했다`)
+      if (seen > BLANK_AGAIN_CAP) {
+        batchFailed(stepContext, state, run, { cause: "ci", reason: "실패한 체크가 없어졌다 나타나기를 한도보다 더 반복했다" })
+        return "return"
+      }
     }
     try {
       await resumeCurrent(stepContext, state, run)
@@ -562,11 +566,16 @@ async function inspect(stepContext: StepContext, state: StepState, run: BatchRun
 
 // 묶음 PR 에는 CI 와 충돌만 묻는다. 나머지 조건은 구성 PR 에서 본다
 async function refuseBlocked(stepContext: StepContext, state: StepState, fresh: boolean): Promise<void> {
-  const { reasons } = await askReadiness(stepContext, state, { only: BATCH_PR_ASK.only, requireQuotaConfirmation: true, ...(fresh ? { fresh: true } : {}) })
+  const { reasons, snapshot } = await askReadiness(stepContext, state, { only: BATCH_PR_ASK.only, requireQuotaConfirmation: true, ...(fresh ? { fresh: true } : {}) })
   if (reasons.length === 0) return
   const text = reasons.map((reason) => reason.text).join("; ")
   if (reasons.some((reason) => reason.kind === "conflict")) throw new Conflict(`${state.p.n} ${text}`)
-  if (reasons.some((reason) => reason.kind === "ci")) throw new CheckStop(state.p.n, text)
+  if (reasons.some((reason) => reason.kind === "ci")) {
+    // 건너뛴 필수 체크도 ci-failed 다. 실패로 끝난 체크가 있는지는 그 규칙 없이 다시 센다
+    const { checks } = snapshot.facts
+    const failed = checks?.ok ? judgeChecks(checks.value, { required: [], allowFail: state.o.allowFail, allowNoChecks: true }).failed : []
+    throw new CheckStop(state.p.n, text, failed.length > 0)
+  }
   stop(`${state.p.n} ${text}`)
 }
 
