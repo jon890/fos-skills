@@ -1,6 +1,6 @@
 // 저장소마다 코디네이터 세션의 턴 토큰(model-measurement 스펙 REQ9, DECISION20). 임시 홈에 세 제공자의 세션 파일을 만든다.
 import assert from "node:assert/strict"
-import { appendFileSync, mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, utimesSync, writeFileSync } from "node:fs"
+import { appendFileSync, mkdirSync, mkdtempSync, realpathSync, renameSync, rmSync, symlinkSync, utimesSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { afterEach, beforeEach, test } from "node:test"
@@ -189,4 +189,145 @@ test("Claude Code 가 지어낸 <synthetic> 응답은 모델의 턴으로 세지
     got.turns.map((turn) => turn.model),
     ["claude-opus-5-5"],
   )
+})
+
+const CALL = "orca orchestration check"
+const lines = (...rows: string[]) => rows.join("\n") + "\n"
+const codexRow = (type: string, payload: unknown, min = 0) => JSON.stringify({ type, timestamp: at(min), payload })
+const codexMeta = (cwd = checkout) => codexRow("session_meta", { cwd })
+const codexCall = (command = CALL) => codexRow("response_item", { type: "function_call", arguments: JSON.stringify({ cmd: command }) })
+const codexCount = (min: number, input: number, cached: number, output: number) =>
+  codexRow("event_msg", { type: "token_count", info: { total_token_usage: { input_tokens: input, cached_input_tokens: cached, output_tokens: output } } }, min)
+function codexDay(): string {
+  const day = join(dir, "home", ".codex", "sessions", "2026", "12", "10")
+  mkdirSync(day, { recursive: true })
+  return day
+}
+function grokSession(history: string, input: number): void {
+  const session = join(dir, "grok", "sessions", encodeURIComponent(checkout), "s1")
+  mkdirSync(session, { recursive: true })
+  writeFileSync(join(session, "chat_history.jsonl"), history + "\n")
+  writeFileSync(join(session, "usage.json"), JSON.stringify({ turns: [{ endedAt: at(5), inputTokens: input, cachedReadTokens: 0, outputTokens: 3 }] }))
+}
+function inputs(reader = createCoordinatorReader()): Array<number | null> {
+  const got = reader.turns(checkout, T0, T0 + 3600_000)
+  assert.ok("turns" in got, JSON.stringify(got))
+  return got.turns.map((turn) => turn.tokens.input)
+}
+
+test("주 checkout 에서 다른 명령만 돌린 세션은 글에 orca orchestration 이 나와도 코디네이터로 세지 않는다", () => {
+  const none = { reason: "기록 없음" }
+  const read = () => createCoordinatorReader().turns(checkout, T0, T0 + 3600_000)
+  const claude = JSON.parse(assistant("m1", 1, 100, "ls"))
+  claude.message.content.push({ type: "text", text: `${CALL} 를 부를까요` })
+  writeFileSync(join(claudeProject(), "plain.jsonl"), JSON.stringify(claude) + "\n")
+  assert.deepEqual(read(), none, "Claude")
+  const said = codexRow("response_item", { type: "message", role: "user", content: [{ type: "input_text", text: `규칙: ${CALL}` }] })
+  writeFileSync(join(codexDay(), "rollout-a.jsonl"), lines(codexMeta(), said, codexCall("ls"), codexCount(1, 100, 0, 1)))
+  assert.deepEqual(read(), none, "Codex")
+  grokSession(JSON.stringify({ tool: "shell", command: "ls" }), 100)
+  assert.deepEqual(read(), none, "Grok")
+})
+
+test("하위 에이전트가 orca orchestration 을 불렀어도 부모 세션이 부르지 않았으면 세지 않는다", () => {
+  const project = claudeProject()
+  writeFileSync(join(project, "plain.jsonl"), assistant("m1", 1, 100) + "\n")
+  mkdirSync(join(project, "plain", "subagents"), { recursive: true })
+  writeFileSync(join(project, "plain", "subagents", "agent-a.jsonl"), assistant("s1", 2, 40, CALL) + "\n")
+  assert.deepEqual(createCoordinatorReader().turns(checkout, T0, T0 + 3600_000), { reason: "기록 없음" })
+})
+
+test("세 제공자의 코디네이터 세션이 함께 있으면 모두 더한다", () => {
+  writeFileSync(join(claudeProject(), "coord.jsonl"), assistant("m1", 1, 100, CALL) + "\n")
+  writeFileSync(join(codexDay(), "rollout-a.jsonl"), lines(codexMeta(), codexCall(), codexCount(2, 20, 0, 1)))
+  grokSession(CALL, 3)
+  assert.deepEqual(inputs(), [100, 20, 3])
+})
+
+test("이어 연 Claude 세션이 앞 세션의 응답을 그대로 담고 있어도 그 응답은 한 번만 센다", () => {
+  const project = claudeProject()
+  const first = assistant("m1", 1, 100, CALL)
+  writeFileSync(join(project, "first.jsonl"), first + "\n")
+  writeFileSync(join(project, "resumed.jsonl"), lines(first, assistant("m2", 2, 200)))
+  assert.deepEqual(inputs(), [100, 200])
+})
+
+test("Codex 계정의 홈 여럿이 같은 sessions 폴더를 가리켜도 코디네이터 rollout 을 한 번만 센다", () => {
+  writeFileSync(join(codexDay(), "rollout-a.jsonl"), lines(codexMeta(), codexCall(), codexCount(1, 100, 0, 10)))
+  for (const id of ["a1", "a2"]) {
+    mkdirSync(join(dir, "codex-accounts", id, "home"), { recursive: true })
+    symlinkSync(join(dir, "home", ".codex", "sessions"), join(dir, "codex-accounts", id, "home", "sessions"))
+  }
+  assert.deepEqual(inputs(), [100])
+})
+
+test("링크 경로에서 연 Codex 코디네이터도 그 저장소의 세션으로 센다", () => {
+  const link = join(dir, "link")
+  symlinkSync(checkout, link)
+  writeFileSync(join(codexDay(), "rollout-a.jsonl"), lines(codexMeta(link), codexCall(), codexCount(1, 100, 0, 10)))
+  assert.deepEqual(inputs(), [100])
+})
+
+test("입력이 모두 캐시에서 온 Codex 턴과 캐시를 쓰지 않은 Codex 턴을 빠뜨리지 않는다", () => {
+  writeFileSync(join(codexDay(), "rollout-a.jsonl"), lines(codexMeta(), codexCall(), codexCount(1, 100, 0, 10), codexCount(2, 200, 100, 20)))
+  const got = createCoordinatorReader().turns(checkout, T0, T0 + 3600_000)
+  assert.ok("turns" in got)
+  assert.deepEqual(
+    got.turns.map((turn) => turn.tokens),
+    [
+      { input: 100, output: 10, cache_read: 0, cache_write: 0 },
+      { input: 0, output: 10, cache_read: 100, cache_write: 0 },
+    ],
+  )
+})
+
+test("깨진 줄이나 사용량이 빈 token_count 가 끼어 있어도 앞뒤 턴을 모두 센다", () => {
+  writeFileSync(join(claudeProject(), "coord.jsonl"), lines(assistant("m1", 1, 100, CALL), assistant("cut", 2, 999).slice(0, 60), assistant("m2", 3, 200)))
+  const empty = codexRow("event_msg", { type: "token_count", info: null }, 5)
+  writeFileSync(join(codexDay(), "rollout-a.jsonl"), lines(codexMeta(), codexCall(), codexCount(4, 10, 0, 1), empty, codexCount(5, 999, 0, 1).slice(0, 60), codexCount(6, 30, 0, 2)))
+  assert.deepEqual(inputs(), [100, 200, 10, 20])
+})
+
+test("화면을 켜 둔 동안 새로 연 Codex 코디네이터도 목록을 다시 훑으면 센다", (t) => {
+  t.mock.timers.enable({ apis: ["Date"], now: T0 })
+  const day = codexDay()
+  writeFileSync(join(day, "rollout-a.jsonl"), lines(codexMeta(), codexCall(), codexCount(1, 100, 0, 10)))
+  const reader = createCoordinatorReader()
+  assert.deepEqual(inputs(reader), [100])
+  writeFileSync(join(day, "rollout-b.jsonl"), lines(codexMeta(), codexCall(), codexCount(2, 20, 0, 1)))
+  t.mock.timers.tick(60_000)
+  assert.deepEqual(inputs(reader), [100, 20])
+})
+
+test("Codex 를 읽다가 시간을 넘기면 기록 없음이 아니라 읽는 중이고 다음 부름에서 채운다", () => {
+  writeFileSync(join(codexDay(), "rollout-a.jsonl"), lines(codexMeta(), codexCall(), codexCount(1, 100, 0, 10)))
+  const reader = createCoordinatorReader()
+  assert.deepEqual(reader.turns(checkout, T0, T0 + 3600_000, Date.now() - 1), { reason: "읽는 중" })
+  assert.deepEqual(inputs(reader), [100])
+})
+
+test("세션 기록이 더 짧게 다시 쓰이거나 다른 파일로 바뀌면 앞에 읽은 턴을 버린다", () => {
+  const claude = join(claudeProject(), "coord.jsonl")
+  writeFileSync(claude, lines(assistant("m1", 1, 100, CALL), assistant("m2", 2, 200)))
+  const reader = createCoordinatorReader()
+  assert.deepEqual(inputs(reader), [100, 200])
+  writeFileSync(claude, assistant("m3", 1, 50, CALL) + "\n")
+  assert.deepEqual(inputs(reader), [50])
+
+  const day = codexDay()
+  const rollout = join(day, "rollout-a.jsonl")
+  writeFileSync(rollout, lines(codexMeta(), codexCall(), codexCount(3, 10, 0, 1)))
+  const next = createCoordinatorReader()
+  assert.deepEqual(inputs(next), [50, 10])
+  writeFileSync(join(day, "next"), lines(codexMeta(), codexCall(), codexCount(3, 1000, 0, 1), codexCount(4, 1500, 0, 2)))
+  renameSync(join(day, "next"), rollout)
+  assert.deepEqual(inputs(next), [50, 1000, 500])
+})
+
+test("한 번에 읽는 16MB 의 경계에 걸친 턴과 16MB 보다 긴 줄 뒤의 턴을 한 번씩 센다", () => {
+  const chunk = 16 * 1024 * 1024
+  const first = assistant("m1", 1, 100, CALL)
+  const edge = "x".repeat(chunk - first.length - 60)
+  writeFileSync(join(claudeProject(), "coord.jsonl"), lines(first, edge, assistant("m2", 2, 200), "x".repeat(chunk + 1000), assistant("m3", 3, 400)))
+  assert.deepEqual(inputs(), [100, 200, 400])
 })
