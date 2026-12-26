@@ -135,6 +135,8 @@ let log: string
 let stateFile: string
 let env: NodeJS.ProcessEnv
 let memory: MemoryGit
+// 워크트리의 git 상태 읽기를 실패시킨다
+let statusFails: boolean
 
 function withRepo<T>(action: () => T): T {
   return withRun((argv, opts) => {
@@ -171,6 +173,7 @@ function writeSpec(agent: string, model: string, effort: string): void {
 
 beforeEach(() => {
   memory = new MemoryGit()
+  statusFails = false
   tmp = realpathSync(mkdtempSync(join(tmpdir(), "relaunch-")))
   repo = join(tmp, "repo")
   wt = join(tmp, "wt")
@@ -263,6 +266,7 @@ function inRelaunch(action: () => Promise<number>, callEnv = env) {
     {
       git: (argv, opts) => {
         const zero = argv.includes("--porcelain") && argv.includes("--untracked-files=all")
+        if (zero && statusFails) return result(128, "", "fatal: index file corrupt\n")
         const r = memory.run(zero ? [...argv.slice(1), "-z"] : argv.slice(1), opts)
         return zero ? { ...r, stdout: r.stdout.replaceAll("\0", "\n") } : r
       },
@@ -397,6 +401,37 @@ describe("띄우기 전 확인", () => {
     const r = await relaunch(["--dirty-ack", "앞 worker 의 스펙 초안을 이어받는다"])
     assert.equal(r.code, 0, r.out)
     assert.match(r.stdout, /dirty-ack: 앞 worker 의 스펙 초안을 이어받는다/)
+  })
+
+  test("git 상태를 읽지 못하면 변경이 없다고 보지 않고 거부하고, --dirty-ack 을 주면 이유를 넘겨 띄운다", async () => {
+    writeSpec("claude", "claude-opus-5-5", "medium")
+    writeFileSync(join(wt, "draft.md"), "초안\n")
+    statusFails = true
+    const refused = await relaunch()
+    assert.equal(refused.code, 3, refused.out)
+    assert.match(refused.stdout, /^RELAUNCH-REFUSED 워크트리의 git 상태를 읽지 못해 .*fatal: index file corrupt.*--dirty-ack <이유>/m)
+    assert.deepEqual(touched(orcaCalls()), [])
+    assert.ok(!existsSync(holdFile()))
+    const r = await relaunch(["--dirty-ack", "변경을 직접 확인했다"])
+    assert.equal(r.code, 0, r.out)
+    assert.match(r.stdout, /^RELAUNCHED ctx_old ctx_new$/m)
+  })
+
+  test("등호로 붙여 고른 조합도 고른 것으로 보고 --agent, --model, --effort 를 한 벌만 넘긴다", async () => {
+    // 지시서와 같은 조합이라 고른 것으로 보지 않으면 한도에 걸린 codex 를 건너뛰어 다른 제공자로 뜬다
+    writeSpec("codex", "gpt-6.2-sol", "medium")
+    const r = await relaunch([], ["--agent=codex", "--model=gpt-6.2-sol", "--effort=medium"])
+    assert.equal(r.code, 0, r.out)
+    const started = orcaCalls().find((line) => line.includes("worker-start")) ?? ""
+    assert.match(started, / --agent codex --model gpt-6\.2-sol --effort medium$/)
+    for (const name of ["--agent", "--model", "--effort"]) assert.equal(started.split(name).length, 2, started)
+  })
+
+  test("등호로 붙인 조합이 지시서와 다르면 띄어 적은 것처럼 고칠 줄을 내고 멈춘다", async () => {
+    const r = await relaunch([], ["--agent=claude", "--model=claude-opus-5-5", "--effort=high"])
+    assert.equal(r.code, 1, r.out)
+    assert.match(r.stdout, /^RELAUNCH-FIX .*`claude` `claude-opus-5-5` effort `high`/m)
+    assert.deepEqual(touched(orcaCalls()), [])
   })
 
   test("다른 저장소를 --repo 로 주면 이 저장소의 기록을 대신 쓰지 않고 거부한다", async () => {
@@ -1485,6 +1520,33 @@ describe("사용법", () => {
     assert.equal((await relaunch([], ["--model", "claude-opus-5-5"])).code, 2)
     assert.equal((await relaunch([], ["--effort", "high"])).code, 2)
     assert.equal((await relaunch([], ["--agent", "claude", "--model", "m", "--terminal", "t"])).code, 2)
+    assert.deepEqual(orcaCalls(), [])
+  })
+
+  for (const name of ["--terminal", "--task", "--retry-of", "--worktree", "--spec"])
+    test(`relaunch 가 정하는 ${name} 는 등호로 붙여도 옛 worker 를 건드리기 전에 사용법 오류다`, async () => {
+      writeSpec("claude", "claude-opus-5-5", "medium")
+      for (const given of [[`${name}=x`], [`${name}=`], [name, "x"]]) {
+        const r = await relaunch([], ["--agent", "claude", "--model", "claude-opus-5-5", "--effort", "medium", ...given])
+        assert.equal(r.code, 2, `${given.join(" ")}\n${r.out}`)
+        assert.ok(r.out.includes(`${name} 는 relaunch 가 정한다`), r.out)
+        assert.deepEqual(orcaCalls(), [])
+      }
+    })
+
+  test("등호로 하나만 고르거나 같은 선택 옵션을 두 번 주면 사용법 오류다", async () => {
+    writeSpec("claude", "claude-opus-5-5", "medium")
+    for (const given of [
+      ["--agent=claude"],
+      ["--model=claude-opus-5-5"],
+      ["--effort=high"],
+      ["--agent=", "--model=claude-opus-5-5"],
+      ["--agent", "claude", "--model", "claude-opus-5-5", "--effort", "medium", "--model=claude-sonnet-5-5"],
+      ["--agent", "claude", "--model", "claude-opus-5-5", "--effort", "medium", "--effort", "high"],
+    ]) {
+      const r = await relaunch([], given)
+      assert.equal(r.code, 2, `${given.join(" ")}\n${r.out}`)
+    }
     assert.deepEqual(orcaCalls(), [])
   })
 

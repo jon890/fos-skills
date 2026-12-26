@@ -1344,6 +1344,16 @@ describe("함께 쓸 수 없는 인자", () => {
       assert.match(done.stderr, message)
       assert.deepEqual([lines("make "), lines("orca orchestration worker-start")], [[], []])
     })
+
+  for (const wrong of ["--task=task_1", "--retry-of=ctx_1", "--task="])
+    test(`-- 뒤에 등호로 붙인 ${wrong} 도 worker-start 에 넘기지 않고 사용법 오류 2 다`, async () => {
+      writeFileSync(spec, "# 일\n허락: push\nworker 선택: `claude` `m` effort `기본`. 행: impl-planned. 이유: 테스트. 후보 밖: 가짜 모델.\n")
+      state({ next_ids: ["ctx_1"], dispatches: { ctx_1: shown("input_accepted") } })
+      const done = await launch(["--worktree", worktree, "--", ...CLAUDE, wrong], false)
+      assert.deepEqual(lines("orca orchestration worker-start"), [])
+      assert.equal(done.code, 2, both(done))
+      assert.match(done.stderr, /--task 와 --retry-of 는 -- 앞에 준다/)
+    })
 })
 
 describe("grokRules", () => {
