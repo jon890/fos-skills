@@ -55,6 +55,30 @@ test("lsof 가 1 로 끝나고 프로세스 줄 없이 오류만 냈으면(옵�
   assert.deepEqual(orphansAt("/nope", failing), { ok: false, error: "lsof 종료 코드 1: lsof: unknown option" })
 })
 
+test("ps 가 실패하면 남은 프로세스가 없다고 하지 않고 조회 실패로 낸다", () => {
+  const failing: OrphanHost = { ps: () => ({ code: 1, stdout: "", stderr: "ps: denied" }), lsof: () => assert.fail("lsof 를 부르면 안 된다") }
+  assert.deepEqual(orphansAt("/nope", failing), { ok: false, error: "ps 종료 코드 1: ps: denied" })
+})
+
+test("lsof 의 오류 출력은 1 로 끝나고 찾은 프로세스가 하나도 없을 때만 조회 실패다", (t) => {
+  const dir = realpathSync(tempDir("orphans-", t))
+  const read = (code: number, stdout: string, stderr: string) => orphansAt(dir, { ps: () => ({ code: 0, stdout: "  10     1 node x", stderr: "" }), lsof: () => ({ code, stdout, stderr }) })
+  const found = read(1, `p10\nfcwd\nn${dir}`, "lsof: WARNING: can't stat()")
+  assert.equal(found.ok && found.orphans.length, 1)
+  for (const [code, stderr] of [
+    [0, "lsof: WARNING: can't stat()"],
+    [1, ""],
+    [1, "\n"],
+  ] as const)
+    assert.deepEqual(read(code, "", stderr), { ok: true, orphans: [] }, `${code} ${JSON.stringify(stderr)}`)
+})
+
+test("lsof 가 묻지 않은 프로세스를 함께 내도 부모가 있는 프로세스는 남은 것으로 알리지 않는다", (t) => {
+  const dir = realpathSync(tempDir("orphans-", t))
+  const found = orphansAt(dir, host("  10     1 node x\n  11   500 node child-of-agent", `p10\nn${dir}\np11\nn${dir}`))
+  assert.deepEqual(found.ok && found.orphans.map(({ pid }) => pid), [10])
+})
+
 test("알림 글은 PID, 명령줄, kill 명령을 적고 남은 프로세스가 없으면 비어 있다", () => {
   assert.equal(orphanNote({ ok: true, orphans: [] }), "")
   const note = orphanNote({
