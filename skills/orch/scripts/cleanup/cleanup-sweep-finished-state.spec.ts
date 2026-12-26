@@ -49,6 +49,10 @@ function board(items: unknown[] | string): void {
 
 const sweep = () => runSweep(["--apply", "--trash", trash])
 
+function stateDays(days: number): void {
+  writeFileSync(join(fx.repo, ".orch/config.json"), JSON.stringify({ cleanup: { state_days: days } }))
+}
+
 function moved(targets: string[], out: string): void {
   for (const target of targets) {
     gone(target, out)
@@ -151,6 +155,23 @@ describe("요청 기록", () => {
     kept(stay, await sweep())
   })
 
+  test("기한을 하루보다 길게 두면 그 기한이 지나지 않은 요청은 남긴다", async () => {
+    board([])
+    stateDays(10)
+    const stay = [request(1, "done")]
+    kept(stay, await sweep())
+  })
+
+  test("닫은 요청 목록이 깨졌으면 요청을 옮기지 않고 이유를 내며, 뒤의 정리는 계속한다", async () => {
+    board([])
+    const stay = [request(1, "done"), file("requests/closed.json", "{")]
+    const next = file("compact/session-1.json", {})
+    const out = await sweep()
+    kept(stay, out)
+    has(out, `보존 기한이 지난 파일을 남긴다 ${stay[0]}: `)
+    moved([next], out)
+  })
+
   test("보드를 읽지 못하면 끝난 요청도 남긴다", async () => {
     board("{")
     const stay = [request(1, "done")]
@@ -199,6 +220,16 @@ describe("worker 와 Run 의 기록", () => {
     kept(stay, out)
   })
 
+  test("방금 만들어 아직 빈 재개 폴더와 안의 파일만 새로 바뀐 재개 폴더는 남긴다", async () => {
+    const stay = [dir("resume/ctx_just_made", {}, 0), dir("resume/ctx_writing", { "old.json": {} })]
+    file("resume/ctx_writing/request.json", {}, 0)
+    age(stay[1], 4)
+    const ended = [dir("resume/ctx_old", { "old.json": {} })]
+    const out = await sweep()
+    kept(stay, out)
+    moved(ended, out)
+  })
+
   const RUN_DIRS = ["notice-digest", "done-seen", "unanswered", "decision-pending"]
   const runFiles = (run: string) => RUN_DIRS.map((name) => file(`${name}/${run}.json`, {}))
   function runList(rows: unknown[] | null): void {
@@ -224,6 +255,23 @@ describe("worker 와 Run 의 기록", () => {
     const out = await sweep()
     moved(ended, out)
     kept(stay, out)
+  })
+
+  test("모든 Run 의 worker 를 읽지 못하면 도는 dispatch 가 있을 수 있어 재개 폴더와 Run 파일을 남긴다", async () => {
+    fx.scope = "bound"
+    runList(null)
+    const stay = [dir("resume/ctx_unknown"), ...runFiles("run_dead")]
+    kept(stay, await sweep())
+  })
+
+  test("루프를 등록한 적이 없으면 끝난 Run 의 파일을 옮기고, 등록 목록을 읽지 못하면 남긴다", async () => {
+    runList([{ id: "run_dead", coordinator_handle: "term_gone" }])
+    const files = runFiles("run_dead")
+    // 폴더 자리에 파일이 있어 목록을 읽을 수 없다
+    const broken = file("loop-runs", "")
+    kept(files, await sweep())
+    rmSync(broken)
+    moved(files, await sweep())
   })
 
   test("Run 목록을 읽지 못하면 모두 남긴다", async () => {
@@ -269,6 +317,14 @@ describe("맥 사이 인계 기록", () => {
     const out = await sweep()
     moved(ended, out)
     kept(stay, out)
+  })
+
+  test("가져오기를 끝낸 보낸 인계와 질문에 모두 답한 인계는 옮긴다", async () => {
+    board([])
+    ledger({ id: "ledger", rows: [] })
+    file(`relay/${id(2)}-q1.json`, { version: 1, id: `${id(2)}-q1`, role: "relay", handoff: id(2), state: "answered", updatedAt: new Date().toISOString() })
+    const ended = [handoff(1, "send", "done", { pullRequestedAt: at, pullSettledAt: at }), handoff(2, "send", "done")]
+    moved(ended, await sweep())
   })
 
   const ISSUE = "https://github.com/o/r/issues/7"
@@ -380,6 +436,29 @@ describe("기한만 보는 파일과 빈 폴더", () => {
     kept(stay, await sweep())
   })
 
+  test("기한을 하루보다 길게 두면 그 기한이 지나지 않은 보존 표시와 묘비는 남긴다", async () => {
+    stateDays(10)
+    const stay = [file("relaunch-hold/ctx_new.json", {}), dir("pr-claims/finish-1.dead-abc", { owner: "{}" })]
+    kept(stay, await sweep())
+  })
+
+  test("요청을 닫는 실행권은 오래 쥐고 있어도 옮기지 않는다", async () => {
+    const stay = [dir("requests/closing/R2", { owner: "{}" })]
+    kept(stay, await sweep())
+  })
+
+  test("휴지통으로 옮기지 못한 파일은 이유와 함께 남기고 나머지를 계속 옮긴다", async () => {
+    mkdirSync(join(trash, "state"), { recursive: true })
+    // 휴지통의 compact 폴더 자리에 파일이 있어 옮길 수 없다
+    writeFileSync(join(trash, "state/compact"), "")
+    const stay = [file("compact/session-1.json", {})]
+    const next = [dir("pr-claims/finish-1.dead-abc", { owner: "{}" })]
+    const out = await sweep()
+    kept(stay, out)
+    has(out, `보존 기한이 지난 파일을 남긴다 ${stay[0]}: `)
+    moved(next, out)
+  })
+
   test("오래된 빈 폴더를 지우고, 잠금과 다시 돌기 폴더와 방금 바뀐 폴더와 파일이 든 폴더는 남긴다", async () => {
     const empty = ["relaunch-hold", "queue-turn", "loop-events", "hooks"].map((name) => dir(name))
     const stay = [dir("relaunch-lock"), dir("finish-rerun"), dir("queue-join", { "1.json": {} })]
@@ -390,6 +469,7 @@ describe("기한만 보는 파일과 빈 폴더", () => {
       has(preview, `WOULD-REMOVE ${target}`)
       exists(target, preview)
     }
+    lacks(preview, statePath("queue-join"))
     const out = await sweep()
     for (const target of empty) gone(target, out)
     kept(stay, out)
