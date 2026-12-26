@@ -13,6 +13,7 @@ import { registerRun } from "../lib/coordinator/loop.ts"
 import { editCloudRecords } from "../lib/cloud/records.ts"
 import { applyAdd, type AddInput } from "../core/approvals.ts"
 import { updateApprovals } from "../lib/board/approvals.ts"
+import { gitExec } from "../../../../modules/kit/git-exec.ts"
 import { nightDate } from "../lib/records/night-log.ts"
 import { boardWriteSeam } from "../lib/board/board-file.ts"
 import { defaultMilestones } from "../lib/board/board.ts"
@@ -1079,4 +1080,231 @@ test("고르지 않은 두 항목만 남았으면 다음 날 후보로 다시 �
   save(...items(), todoItem("c"))
   nextDay()
   assert.match(await tidy(), /BOARD-TIDY-CANDIDATES 3/)
+})
+
+// 아래 테스트가 지키는 조건이 틀리면 되돌릴 사본을 잃거나, 남의 PR 과 요청으로 단계를 끝내거나, 명령에 준 인자가 앞뒤의 보드 맞추기에 닿지 않는다
+test("보낸 요청의 항목을 닫을 때 작업 공간 칸을 비우고, 되돌린 뒤 동기화가 그 칸을 비워도 다시 닫지 않는다", async () => {
+  recvRepo()
+  record(RECV(), "done", { from: "req-recv-1" })
+  git(tmp, "worktree", "add", "-q", "--detach", join(tmp, "bare"))
+  save(sentItem({ worktree: "bare", workers: [worker("impl", "bare", "d1", { status: "done", branch: "gone" })], details: [target(), step("1. 문서", true)] }))
+  await tidy()
+  assert.deepEqual([byId("req-recv-1")!.status, byId("req-recv-1")!.worktree], ["done", undefined])
+  await ok(undo())
+  assert.deepEqual([byId("req-recv-1")!.status, byId("req-recv-1")!.worktree], ["wait", "bare"])
+  git(tmp, "worktree", "remove", "--force", join(tmp, "bare"))
+  nextDay()
+  await tidy()
+  assert.ok(!byId("req-recv-1")!.worktree, "동기화가 칸을 비운다")
+  assert.equal(byId("req-recv-1")!.status, "wait")
+})
+
+test("이미 반영한 PR 이 pr 칸에 남아 있어도 단계를 모두 끝낸 항목은 닫는다", async () => {
+  save(finishedItem("z", { pr: 6, "merged-pr": 6 }))
+  await tidy()
+  assert.equal(byId("z")!.status, "done")
+})
+
+test("이미 합친 항목에 끝나지 않은 PR 이 둘 걸려 있으면 한 PR 이 같은 항목과 더 합치지 않는다", async () => {
+  Object.assign(states, { 5: "OPEN", 7: "OPEN" })
+  save(onPr("a", { pr: "5, 7", absorbed: ["old"] }), onPr("b"))
+  await tidy()
+  assert.equal(items().length, 2)
+})
+
+test("보드에 쓰기 전에 전 항목의 사본을 정리 기록에 남겨, 쓴 직후 끊겨도 되돌릴 수 있다", async () => {
+  states["5"] = "OPEN"
+  save(onPr("a"), onPr("b"), todoItem("c"), todoItem("d"))
+  await syncOnce()
+  const copies: unknown[] = []
+  const copied = () => {
+    delete boardWriteSeam.before
+    copies.push(
+      readState()
+        .groups.filter((group: Json) => group.state === "writing")
+        .map((group: { before: { item: Json }[] }) => group.before.map(({ item }) => item.id)),
+    )
+  }
+  try {
+    boardWriteSeam.before = copied
+    await tidy()
+    await ok(propose(["묶음", ["c", "d"]]))
+    boardWriteSeam.before = copied
+    await ok(command(["pick", "1"]))
+  } finally {
+    delete boardWriteSeam.before
+  }
+  assert.deepEqual(copies, [[["a", "b"]], [["c", "d"]]])
+})
+
+test("닫기를 쓰는 중에 끊기고 그 항목이 보드에서 없어졌으면 닫은 것으로 적지 않는다", async () => {
+  save(finishedItem("z"), todoItem("x"))
+  await tidy()
+  const state = readState()
+  writeFileSync(stateFile(), JSON.stringify({ ...state, finished: false, groups: [{ ...state.groups[0], state: "writing" }] }))
+  save(todoItem("x"))
+  assert.doesNotMatch(await tidy(), /닫음/)
+  assert.deepEqual(readState().groups, [])
+})
+
+test("없어진 항목만 사람이 되살린 합치기는 되돌린 것으로 적지 않고, 합친 항목이 그대로라고 알린다", async () => {
+  states["5"] = "OPEN"
+  save(onPr("a"), onPr("b"))
+  await syncOnce()
+  const [, b] = items()
+  await tidy()
+  save(...items(), b)
+  const result = await undo()
+  assert.equal(result.code, 1)
+  assert.match(result.stdout, /BOARD-TIDY-UNDO 0[\s\S]*그대로 둠: a /)
+  assert.deepEqual([byId("a")!.absorbed, readState().groups[0].state], [["b"], "done"])
+})
+
+test("보드를 되돌린 뒤 끊기고 그 사이 동기화가 작업 공간 칸을 비웠어도, 되돌리기를 다시 부르면 마친다", async () => {
+  states["5"] = "OPEN"
+  git(tmp, "worktree", "add", "-q", "--detach", join(tmp, "bare"))
+  save(onPr("a", { worktree: "bare", workers: [worker("impl", "bare", "d1", { status: "done", pr: 5 })] }), onPr("b"))
+  await tidy()
+  const state = readFileSync(stateFile(), "utf8")
+  await ok(undo())
+  writeFileSync(stateFile(), state)
+  git(tmp, "worktree", "remove", "--force", join(tmp, "bare"))
+  await syncOnce()
+  assert.ok(!byId("a")!.worktree, "동기화가 칸을 비운다")
+  assert.match(await ok(undo()), /BOARD-TIDY-UNDO 1/)
+  assert.equal(items().length, 2)
+})
+
+test("정리에 앞선 동기화가 상태는 두고 단계만 끝낸 항목도 결과에 보이고, 그대로인 항목은 보이지 않는다", async () => {
+  states["5"] = "OPEN"
+  save(onPr("a", { stages: "pr=1,merge=2", details: [step("1. PR", false), step("2. 머지", false)] }), todoItem("x", { status: "doing" }))
+  const synced = (await tidy()).split("\n").filter((line) => line.includes("동기화:"))
+  assert.deepEqual(synced, ['  동기화: a "작업 a" 내용을 맞췄다'])
+})
+
+// 가짜 Orca 는 등록한 Run 가운데 caller 가 부른 것으로 답하고, 보낸 메시지를 모은다
+const asRun = async (args: string[], caller: string) => {
+  withRun(repoRunner, () => ["main", "other"].forEach((id, i) => registerRun(tmp, id, null, false, `t-${id}`, `2026-01-01T0${i}:00:00Z`)))
+  const runs = ["main", "other"].map((id) => ({ id, coordinator_handle: `t-${id}` }))
+  const terminals = runs.map((one) => ({ handle: one.coordinator_handle, agentIdentity: "codex" }))
+  const sends: string[][] = []
+  const orca: Runner = (argv, opts = {}) => {
+    // git 은 바깥 가짜(run 의 메모리 git)가 답한다
+    if (argv[0] === "git") return { ...gitExec(argv.slice(1), { cwd: opts.cwd, env: opts.env }), timedOut: false }
+    if (argv.includes("send")) sends.push(argv)
+    const result = argv.includes("run-list") ? { runs } : argv.includes("run-current") ? { run: { id: caller } } : argv.includes("send") ? { message: { id: "m1" } } : { terminals }
+    return { code: 0, stdout: JSON.stringify({ ok: true, result }), stderr: "", timedOut: false }
+  }
+  const result = await run([...args, "--repo", tmp, "--board", file], { command: (argv) => withRun(orca, () => tidyMain(argv)), env: { ORCA_TERMINAL_HANDLE: `t-${caller}` } })
+  return { ...result, sends }
+}
+
+test("메인이 아닌 Run 도 우회 이유를 주면 앞선 동기화와 연결 확인까지 그 이유로 돌아 정리를 마친다", async () => {
+  states["5"] = "OPEN"
+  save(onPr("a"), onPr("b"))
+  const result = await asRun(["--not-main", "메인이 꺼져 있다"], "other")
+  assert.equal(result.code, 0, result.stderr)
+  assert.doesNotMatch(result.stdout + result.stderr, /NOT-MAIN main=|연결을 확인하지 못했다/)
+  assert.deepEqual([items().length, readState().finished], [1, true])
+})
+
+test("--run 으로 준 Run 은 앞선 연결 확인에 전해져 아직 알리지 못한 보류를 그 Run 이 받는다", async () => {
+  git(tmp, "init", "-q", "--bare", "-b", "main", "origin.git")
+  git(tmp, "remote", "add", "origin", join(tmp, "origin.git"))
+  git(tmp, "push", "-q", "origin", "HEAD:main")
+  save({ id: "feat", title: "기능", status: "doing", feature: "docs/features/x", "feature-repo": tmp, createdAt: "2026-12-20T09:00:00+09:00", details: [step("1. [ask] 기능 spec", false)] })
+  const held = { state: "held" as const, reason: "stage-mismatch" as const, mergedAt: "2026-12-21T00:00:00Z", commit: "c", stages: ["technical-design" as const], stage: "spec", notified: null }
+  withRun(repoRunner, () => updateFollowState(tmp, (state) => setRecord(state, "feat", "9", held)))
+  const { code, stderr, sends } = await asRun(["--run", "main"], "main")
+  assert.equal(code, 0, stderr)
+  const hold = sends.filter((argv) => argv.some((arg) => arg.startsWith("BOARD-LINK-HOLD feat PR #9")))
+  assert.deepEqual(
+    hold.map((argv) => argv[argv.indexOf("--to") + 1]),
+    ["run:main"],
+  )
+})
+
+test("요청의 답보다 PR 머지를 먼저 기다리는 항목도 고르면 요청 항목과 합치고, 그 머지 단계를 옮긴다", async () => {
+  recvRepo()
+  states["5"] = "OPEN"
+  const seed = withRun(repoRunner, () => defaultMilestones(tmp))!
+  record(RECV(), "accepted", { from: "req-recv-1" })
+  save(
+    sentItem({ stages: seed.stages, details: [target(), ...seed.details.map((text) => step(text, false))] }),
+    onPr("work", { details: [step("1. PR #5 머지", false), step("2. [wait: req-recv-1 완료] 답 확인", false)] }),
+  )
+  await tidy()
+  assert.equal(items().length, 2)
+  await ok(propose(["묶음", ["req-recv-1", "work"]]))
+  await ok(command(["pick", "1"]))
+  assert.deepEqual([items().length, byId("req-recv-1")!.absorbed, byId("req-recv-1")!.stages], [1, ["work"], "merge=1"])
+})
+
+test("다음 할 일의 단계에 아직 오지 않은 사건 꼬리표가 있으면 고른 묶음도 합치지 않는다", async () => {
+  save(todoItem("a"), todoItem("b", { details: [step("문구를 고친다", false)], next: [step("1. 배포 확인 (#7 deploy)", false)] }))
+  await tidy()
+  const refused = await propose(["묶음", ["a", "b"]])
+  assert.equal(refused.code, 1)
+  assert.match(refused.stdout, /사건 꼬리표가 있다/)
+})
+
+test("제목이나 이유가 빈칸뿐이거나 제목이 두 줄인 제안은 받지 않고 앞선 제안을 그대로 둔다", async () => {
+  save(todoItem("a"), todoItem("b"))
+  await tidy()
+  await ok(propose(["묶음", ["a", "b"]]))
+  for (const title of ["  ", "앞\n뒤"]) {
+    const refused = await propose([title, ["a", "b"]])
+    assert.equal(refused.code, 1, JSON.stringify(title))
+    assert.match(refused.stderr, /1번째 묶음: title 과 reason 을 한 줄 글로 적는다/)
+  }
+  assert.deepEqual(
+    readState().proposals.map((one: Json) => one.title),
+    ["묶음"],
+  )
+})
+
+test("답을 기다리는 제안이 있으면 같은 날에는 후보를 다시 내지 않고 다음 날 첫 정리에서 함께 낸다", async () => {
+  const many = ["조사", "문서", "화면"].map((text, i) => step(`${i + 1}. ${text}`, false))
+  save(todoItem("a", { details: many }), todoItem("b", { details: [...many, step("4. 확인", false)] }))
+  // 단계는 셋까지만 보이고 넘친 수를 적는다
+  assert.match(await tidy(), /1\. 조사 \/ 2\. 문서 \/ 3\. 화면\n[\s\S]*1\. 조사 \/ 2\. 문서 \/ 3\. 화면 \/ 외 1개\n/)
+  await ok(propose(["묶음", ["a", "b"]]))
+  const same = await tidy()
+  assert.match(same, /BOARD-TIDY-PROPOSE 1/)
+  assert.doesNotMatch(same, /CANDIDATES/)
+  nextDay()
+  assert.match(await tidy(), /BOARD-TIDY-PROPOSE 1[\s\S]*BOARD-TIDY-CANDIDATES 2/)
+})
+
+test("쓰기 직전에 보드가 바뀌어 다시 판정해도 합치지 않은 묶음은 한 번만 알리고, 하나도 고르지 않으면 되돌리라고 하지 않는다", async () => {
+  save(todoItem("a"), todoItem("b"), todoItem("c"), todoItem("d"))
+  await tidy()
+  await ok(propose(["앞", ["a", "b"]], ["뒤", ["c", "d"]]))
+  save(...items().filter((item) => item.id !== "b"))
+  boardWriteSeam.before = () => {
+    delete boardWriteSeam.before
+    save(...items().map((item) => (item.id === "c" ? { ...item, title: "바뀐 제목" } : item)))
+  }
+  let picked
+  try {
+    picked = await command(["pick", "1,2"])
+  } finally {
+    delete boardWriteSeam.before
+  }
+  assert.match(picked.stdout, /BOARD-TIDY-PICK 1/)
+  assert.equal(picked.stdout.match(/합치지 않음: 1\. 앞/g)?.length, 1, picked.stdout)
+  await ok(propose(["셋", ["a", "c"]]))
+  assert.doesNotMatch(await ok(command(["pick", "none"])), /되돌리기/)
+})
+
+test("설정으로 정했거나 처음부터 있던 기본 단계만 남은 항목을 묶으면 어느 PR 도 끝내지 못할 그 단계는 옮기지 않는다", async () => {
+  put("config.json", JSON.stringify({ board: { steps: ["[merge] 본선에 합치기"] } }))
+  const seed = withRun(repoRunner, () => defaultMilestones(tmp))!
+  assert.deepEqual(seed.details, ["1. 본선에 합치기"])
+  // c 는 설정을 바꾸기 전에 만들어 처음 기본값의 단계가 남았다
+  save(todoItem("a"), todoItem("b", { stages: seed.stages, details: seed.details.map((text) => step(text, false)) }), todoItem("c", { stages: "merge=1", details: [step("1. PR 머지", false)] }))
+  await tidy()
+  await ok(propose(["묶음", ["a", "b", "c"]]))
+  await ok(command(["pick", "1"]))
+  assert.doesNotMatch(JSON.stringify(byId("a")!.details), /본선에 합치기|PR 머지/)
 })
