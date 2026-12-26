@@ -60,6 +60,9 @@ export function fetchCommit(gitDir: string, remote: string, branch: string, comm
   return null
 }
 
+// 원고의 해시에 들어가는 순서. localeCompare 는 언어 설정마다 영문과 한글의 앞뒤가 달라, 내용이 같은 원고의 해시가 바뀌고 받은 승인이 사라진다
+export const byCodeUnit = (a: string, b: string): number => (a < b ? -1 : a > b ? 1 : 0)
+
 // 고정 커밋 트리의 공개 문서. 일반 파일만 읽는다
 export function filesAt(gitDir: string, commit: string): PublicFile[] | { error: string } {
   const listed = gitIn(gitDir, ["ls-tree", "-z", commit, "--", `${PUBLIC_DIR}/`])
@@ -77,7 +80,7 @@ export function filesAt(gitDir: string, commit: string): PublicFile[] | { error:
     const doc = parseDoc(blob.stdout)
     files.push({ path, key, text: blob.stdout, doc, verified: doc?.verified ?? null })
   }
-  return files.sort((a, b) => a.path.localeCompare(b.path))
+  return files.sort((a, b) => byCodeUnit(a.path, b.path))
 }
 
 // 원격 기본 브랜치를 고정하고 공개 문서를 읽는다. remote 는 원격 이름(cwd 의 저장소 기준)이나 주소, 경로다

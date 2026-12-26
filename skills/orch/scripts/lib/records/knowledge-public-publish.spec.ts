@@ -1088,18 +1088,82 @@ test("PR 브랜치가 원고의 기준과 이어지지 않는 이력으로 바�
   assert.equal(fake.pushes.length, pushes)
 })
 
-test("새 기준 브랜치에서 승인한 문서를 읽지 못하면 그 기준으로 커밋을 만들지 않는다", async () => {
+// PR 브랜치에 새 기준 브랜치를 합친다. docs 는 새 기준에서 바뀐 공개 문서다
+function mergeNewBase(branch: string, base: string, docs: Record<string, string> = {}): string {
+  const tree = { ...fake.commits.get(base)!.tree, "README.md": fake.doc("새 내용") }
+  for (const [path, text] of Object.entries(docs)) tree[path] = fake.doc(text)
+  const moved = (fake.remote.main = fake.commit(tree, [base], "docs: 다른 변경"))
+  const head = fake.remote[branch]
+  fake.remote[branch] = fake.commit({ ...fake.commits.get(head)!.tree, ...tree }, [head, moved], "Merge branch main")
+  return moved
+}
+const approval = (key: string) => {
+  const { hash, version, review, card } = readStore(repo).bundles[key].draft!
+  return { hash, version, review, card }
+}
+const UNREAD = /대기: 기준 브랜치를 확인하지 못했다\(docs\/knowledge\/public\/\S+\.md 를 읽지 못했다\)/
+
+for (const [what, unread] of [
+  ["원고의 기준", ({ base }) => on("ls-tree", "-z", base)],
+  ["새 기준", ({ moved }) => on("ls-tree", "-z", moved)],
+  ["문서 내용", () => on("cat-file", "blob")],
+] as Array<[string, (at: { base: string; moved: string }) => Match]>) {
+  test(`새 기준 브랜치가 문서를 바꿨는지 볼 ${what}을 읽지 못하면 받은 승인을 두고 기다렸다가 다음 회차에 그 승인으로 올린다`, async () => {
+    const text = renderDoc({ topic: "Codex 리뷰 설정", verified: "2026-12-15", context: ["먼저 있던 사실"], evidence: [LINK] })
+    const base = fake.commit({ [PUBLIC_DOC]: fake.doc(text) })
+    fake.remote.main = base
+    const files = [{ key: "codex-리뷰-설정", text }]
+    const key = await approved([cand("a", "Codex 리뷰 설정")], base, files)
+    publishOne(place(), key)
+    updateStore(repo, (s) => registerRequest(s, { number: 8, payload: later([cand("x", "Claude 리뷰 설정")], "2026-12-16"), excluded: {} }))
+    await approved([], base, files)
+    const moved = mergeNewBase(published(key).branch, base)
+    const [before, pushes] = [approval(key), fake.pushes.length]
+    assert.match(
+      broken(unread({ base, moved }), () => publishText(key)),
+      UNREAD,
+    )
+    assert.deepEqual([published(key).state, published(key).commit, fake.pushes.length], ["ready", null, pushes])
+    assert.deepEqual(approval(key), before)
+    publishOne(place(), key)
+    assert.deepEqual([published(key).state, published(key).baseCommit, fake.pushes.length], ["open", moved, pushes + 1])
+    assert.deepEqual(approval(key), before, "새 확인과 승인을 받지 않았다")
+  })
+}
+
+test("새 기준 브랜치가 문서를 바꾼 것을 읽지 못한 회차에는 올리지 않고, 읽은 회차에 받은 승인을 버린다", async () => {
   const base = fake.commit({})
   const key = await renewed(base)
-  const moved = newBase(base)
   const { branch } = published(key)
-  fake.remote[branch] = fake.commit({ ...fake.commits.get(fake.remote[branch])!.tree, ...fake.commits.get(moved)!.tree }, [fake.remote[branch], moved], "Merge branch main")
-  const pushes = fake.pushes.length
-  broken(
-    (args) => args[0] === "ls-tree" && [base, moved].includes(args[2]),
-    () => publishText(key),
+  const moved = mergeNewBase(branch, base, { [docPath("claude-리뷰-설정")]: "다른 PR 이 더한 글" })
+  const [before, pushes] = [approval(key), fake.pushes.length]
+  assert.match(
+    broken(on("ls-tree", "-z", moved), () => publishText(key)),
+    UNREAD,
   )
-  assert.deepEqual([published(key).commit, fake.pushes.length], [null, pushes])
+  assert.deepEqual(approval(key), before)
+  assert.match(publishText(key), /보류: 기준 브랜치에서 같은 공개 문서가 바뀌었다.*새 승인/)
+  assert.deepEqual([approval(key).hash, fake.pushes.length], ["", pushes])
+})
+
+test("커밋을 만든 뒤 옮겨진 PR 브랜치에서 문서를 읽지 못해도 받은 승인을 두고 다음 회차에 그 위에 다시 만든다", async () => {
+  const base = fake.commit({})
+  const key = await renewed(base)
+  fake.fail.add("push")
+  publishOne(place(), key)
+  fake.fail.delete("push")
+  const { branch, commit } = published(key)
+  const moved = mergeNewBase(branch, base)
+  const [before, head] = [approval(key), fake.remote[branch]]
+  assert.match(
+    broken(on("ls-tree", "-z", moved), () => publishText(key)),
+    UNREAD,
+  )
+  assert.deepEqual([published(key).state, published(key).commit, fake.remote[branch]], ["ready", commit, head])
+  publishOne(place(), key)
+  assert.equal(published(key).state, "open")
+  assert.deepEqual(fake.commits.get(published(key).commit!)!.parents, [head, moved])
+  assert.deepEqual(approval(key), before)
 })
 
 // 사람이 PR 을 고쳤는지 확인하지 못한 경우. 고친 것으로 보고 덮지 않는다

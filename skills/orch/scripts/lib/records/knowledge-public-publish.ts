@@ -140,7 +140,8 @@ function editedElsewhere(repo: string, head: string, draft: Draft, baseCommit: s
 }
 
 // 새 커밋의 기준. 원고를 만든 뒤 PR 브랜치에 더 새 기준 브랜치가 합쳐졌으면(Update branch) 그 커밋을 쓴다.
-// 원고의 옛 기준으로 트리를 만들면 그 사이 머지된 다른 PR 의 변경을 되돌린다. 새 기준이 승인한 문서도 바꿨으면 changed 다
+// 원고의 옛 기준으로 트리를 만들면 그 사이 머지된 다른 PR 의 변경을 되돌린다. 새 기준이 승인한 문서도 바꿨으면 changed 다.
+// 문서를 읽지 못한 것은 바뀐 것이 아니다. error 로 답해 받은 승인을 두고 다음 회차에 다시 본다
 function commitBase(place: PublishPlace, head: string, draft: Draft): { commit: string } | { changed: true } | { error: string } {
   const main = remoteBranchHead(place.repo, place.base)
   if (typeof main !== "string") return { error: main?.error ?? `원격에 ${place.base} 브랜치가 없다. 기본 브랜치 이름이 바뀌었으면 git remote set-head origin -a 로 맞춘다` }
@@ -154,11 +155,13 @@ function commitBase(place: PublishPlace, head: string, draft: Draft): { commit: 
   const old = held === null ? null : mergeBase(draft.baseCommit, held)
   if (held === null || old === null) return { error: "공통 조상을 찾지 못했다" }
   if (held === draft.baseCommit || old !== draft.baseCommit) return { commit: draft.baseCommit }
-  const same = draft.files.every((f) => {
+  for (const f of draft.files) {
+    const before = textAt(place.repo, draft.baseCommit, f.path)
     const now = textAt(place.repo, held, f.path)
-    return now !== undefined && now === textAt(place.repo, draft.baseCommit, f.path)
-  })
-  return same ? { commit: held } : { changed: true }
+    if (before === undefined || now === undefined) return { error: `${f.path} 를 읽지 못했다` }
+    if (before !== now) return { changed: true }
+  }
+  return { commit: held }
 }
 
 // 담당자가 원고를 확인할 때의 PR 브랜치 head. 그 뒤에 더해진 고침은 승인한 사람이 보지 못했다. 찾지 못하면 null 이다

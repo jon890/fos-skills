@@ -5,7 +5,7 @@ import assert from "node:assert/strict"
 import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
-import { afterEach, beforeEach, test as nodeTest } from "node:test"
+import { afterEach, beforeEach, mock, test as nodeTest } from "node:test"
 import type { Approval } from "../../core/approvals.ts"
 import { candidatesHash, docPath, type Payload, type PayloadCandidate, payloadBody, renderDoc } from "../../core/knowledge-public.ts"
 import { approvalsFile } from "../board/approvals.ts"
@@ -840,7 +840,38 @@ test("받은 요청은 아직 답하지 않았을 때만 받았다고 답한다"
 
 // ── 원고 ──
 
-// 원고의 주제는 언어 설정에 따라 정렬된다(localeCompare). 순서를 보는 테스트는 어느 언어에서나 순서가 같게 한글 이름만 쓴다
+// localeCompare 가 그 언어 설정에서처럼 비교하게 하고 부른다. 실행한 환경의 언어 설정과 관계없이 두 언어를 견준다
+function inLocale<T>(locale: string, body: () => T): T {
+  const { compare } = new Intl.Collator(locale)
+  const saved = mock.method(String.prototype, "localeCompare", function (this: string, that: string) {
+    return compare(String(this), that)
+  })
+  try {
+    return body()
+  } finally {
+    saved.mock.restore()
+  }
+}
+
+test("언어 설정이 바뀌어도 내용이 같은 원고는 새 버전이 되지 않아 남긴 확인과 카드가 그대로다", async () => {
+  // 영어 설정은 영문을, 한국어 설정은 한글을 앞에 둔다
+  const topics = ["새 도구 설정", "Codex 리뷰 설정", "배포 알림 설정"]
+  updateStore(repo, (s) => registerRequest(s, { number: 7, payload: payload(topics.map((topic, i) => cand(`c${i}`, { topic }))), excluded: {} }))
+  const key = Object.keys(readStore(repo).bundles)[0]
+  const draft = () => readStore(repo).bundles[key].draft!
+  inLocale("en-US", () => draftAll(ctx(), MAIN, []))
+  assert.deepEqual(
+    draft().files.map((f) => f.path),
+    ["codex-리뷰-설정", "배포-알림-설정", "새-도구-설정"].map(docPath),
+  )
+  confirmDraft(repo, shortId(key), { by: "원고 확인 담당", note: "공식 문서를 확인했다" }, "2026-12-16T01:00:00Z")
+  await cardAll(ctx(), ports({ approval: null, adds: 0, consumed: [] }), [])
+  const before = draft()
+  assert.ok(before.review && before.card)
+  const lines: string[] = []
+  inLocale("ko-KR", () => draftAll(ctx(), MAIN, lines))
+  assert.deepEqual([draft(), lines], [before, []])
+})
 
 test("고침 후보와 새 사실은 제 문서에만 더하고, 다시 확인한 사실이 함께 온 오래된 쪽 표시는 본문에 넣지 않는다", () => {
   const files = [file("다른-문서", { topic: "다른 주제" }), file("리뷰-설정", { topic: "리뷰 설정" })]
