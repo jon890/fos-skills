@@ -7,6 +7,9 @@
 <title>{{TITLE}} — GitHub 미리보기</title>
 <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/github-markdown-css/5.5.1/github-markdown-light.min.css" integrity="sha384-6m5l3OirEPBJwQnP92C6vJDl4iWEkZguzrbksDH3xivPSy/YH52aIdaxpQpFMllj" crossorigin="anonymous">
 <script src="https://cdn.jsdelivr.net/npm/marked@15.0.12/marked.min.js" integrity="sha384-948ahk4ZmxYVYOc+rxN1H2gM1EJ2Duhp7uHtZ4WSLkV4Vtx5MUqnV+l7u9B+jFv+" crossorigin="anonymous"></script>
+<!-- mermaid 는 2.5MB 라 그림이 있는 본문에서만 받는다. template 안의 script 는 받지도 돌지도 않는다. 주소가 여기 있어야 CSP 가 허용한다.
+     data-look 은 머리에 look 이 없는 그림의 모양, data-source="keep" 은 그림 아래에 원문을 접어 두는 표시다. 승인 미리보기가 둘을 넣는다. -->
+<template id="mermaid-script"><script src="https://cdn.jsdelivr.net/npm/mermaid@11.4.1/dist/mermaid.min.js" integrity="sha384-rbtjAdnIQE/aQJGEgXrVUlMibdfTSa4PQju4HDhN3sR2PmaKFzhEafuePsl9H/9I" crossorigin="anonymous"></script></template>
 <style>
   body {
     margin: 0;
@@ -58,6 +61,8 @@
     color: #636c76;
     font-size: 12px;
   }
+  .mermaid-image { display: block; max-width: 100%; height: auto; margin: 0 auto 16px; }
+  .mermaid-note { margin: 0 0 4px; color: #cf222e; font-size: 12px; }
 </style>
 </head>
 <body>
@@ -81,6 +86,75 @@
         .replace(/<(?=\/?(?:title|textarea|style|xmp|iframe|noembed|noframes|script|plaintext)(?:[\s\/>]|$))/gi, '&lt;');
     } else {
       document.getElementById('content').textContent = md;
+    }
+  })();
+</script>
+<script>
+  // ```mermaid 블록을 그림으로 바꾼다. 그리지 못한 블록은 코드를 그대로 두고 까닭을 한 줄로 보인다.
+  // mermaid 는 숨긴 iframe 에서 돌리고 결과는 img 로 넣는다. strict 여도 그림의 themeCSS 와 라벨의 style 이 문서 전체에 걸려
+  // 그림 밖의 본문을 감추거나 덮을 수 있어서다. img 안에서는 링크와 스크립트도 돌지 않는다.
+  (async function () {
+    var blocks = document.querySelectorAll('#content pre > code.language-mermaid');
+    if (!blocks.length) return;
+    var tag = document.getElementById('mermaid-script');
+    var frame = document.createElement('iframe');
+    frame.style.cssText = 'position:absolute;top:0;left:-9999px;width:1000px;height:1000px;border:0;visibility:hidden';
+    // 바깥 이미지는 막는다. 응답 없는 주소를 기다리느라 다음 그림까지 멈추고, img 로 넣은 그림에서는 어차피 보이지 않는다
+    frame.srcdoc = '<!DOCTYPE html><meta http-equiv="Content-Security-Policy" content="img-src data:">' + tag.innerHTML;
+    await new Promise(function (done) {
+      frame.onload = done;
+      document.body.append(frame);
+    });
+    var mermaid = frame.contentWindow.mermaid;
+    if (mermaid) mermaid.initialize({ startOnLoad: false, securityLevel: 'strict', suppressErrorRendering: true, look: tag.dataset.look || 'classic' });
+    for (var i = 0; i < blocks.length; i++) {
+      var pre = blocks[i].parentNode;
+      try {
+        if (!mermaid) throw new Error('mermaid 파일을 받지 못했다');
+        var image = await draw(mermaid, 'mermaid-' + i, blocks[i].textContent);
+        pre.before(image);
+        if (tag.dataset.source === 'keep') {
+          var details = document.createElement('details');
+          var summary = document.createElement('summary');
+          summary.textContent = '그림의 원문 코드';
+          pre.before(details);
+          details.append(summary, pre);
+        } else {
+          pre.remove();
+        }
+      } catch (error) {
+        var note = document.createElement('p');
+        note.className = 'mermaid-note';
+        note.textContent = '그림을 그리지 못해 코드를 그대로 둔다: ' + String((error && error.message) || error).split('\n')[0];
+        pre.before(note);
+      }
+    }
+    frame.remove();
+
+    async function draw(mermaid, id, source) {
+      // 한도를 넘으면 mermaid 는 오류 대신 원문에 없는 안내 그림을 그린다
+      if (source.length > mermaid.mermaidAPI.getConfig().maxTextSize) throw new Error('그림의 코드가 너무 길다');
+      var svg = keepHatch((await mermaid.render(id, source)).svg);
+      // img 는 XML 만 읽는다. HTML 로 읽어 &nbsp; 나 닫지 않은 태그를 XML 로 고친다
+      var root = new DOMParser().parseFromString(svg, 'text/html').querySelector('svg');
+      var image = new Image();
+      image.className = 'mermaid-image';
+      image.alt = 'mermaid 그림';
+      // mermaid 는 폭을 100% 로 적으므로 원래 폭은 viewBox 에서 얻는다
+      var box = (root.getAttribute('viewBox') || '').split(/[\s,]+/);
+      if (box[2] > 0) image.width = Math.ceil(box[2]);
+      image.src = 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(new XMLSerializer().serializeToString(root));
+      await image.decode();
+      return image;
+    }
+
+    // htmlLabels: false 인 손그림에서는 classDef 의 `.<이름> path` 규칙이 빗금까지 테두리 색으로 칠해 글자를 가린다.
+    // path 마다 stroke 속성에 맞는 색이 있으므로 그 규칙의 stroke 만 뺀다(report 스킬의 hand-drawn.ts 와 같은 고침, 두레이 틀에도 있다)
+    function keepHatch(svg) {
+      if (!/class="rough-node/.test(svg)) return svg;
+      return svg.replace(/<style>[\s\S]*?<\/style>/, function (css) {
+        return css.replace(/( path\{[^}]*?)stroke:[^;}]*!important;?/g, '$1');
+      });
     }
   })();
 </script>

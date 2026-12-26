@@ -18,10 +18,11 @@ const PROG = "generate.ts"
 const TEMPLATE = readFileSync(join(SCRIPTS_DIR, "github-preview", "template.html"), "utf8")
 // 틀의 자리를 채운 기댓값. 문자열 치환은 $& 같은 표기를 해석하므로 split/join 으로 바꾼다
 const replaceAll = (text: string, from: string, to: string) => text.split(from).join(to)
-const INLINE = /<script>([\s\S]*?)<\/script>/.exec(TEMPLATE)![1]
-const MARKED_URL = /<script src="([^"]*)"/.exec(TEMPLATE)![1]
+const [INLINE, MERMAID] = [...TEMPLATE.matchAll(/<script>([\s\S]*?)<\/script>/g)].map(([, code]) => code)
+const [MARKED_URL, MERMAID_URL] = [...TEMPLATE.matchAll(/<script src="([^"]*)"/g)].map(([, url]) => url)
+const hash = (code: string) => `'sha256-${createHash("sha256").update(code).digest("base64")}'`
 const CHARSET = '<meta charset="utf-8">'
-const POLICY = `<meta http-equiv="Content-Security-Policy" content="script-src 'sha256-${createHash("sha256").update(INLINE).digest("base64")}' ${MARKED_URL}; object-src 'none'; base-uri 'none'">`
+const POLICY = `<meta http-equiv="Content-Security-Policy" content="script-src ${hash(INLINE)} ${hash(MERMAID)} ${MARKED_URL} ${MERMAID_URL}; object-src 'none'; base-uri 'none'">`
 const FRAME = TEMPLATE.replace(CHARSET, () => `${CHARSET}\n${POLICY}`)
 const fill = (steps: [string, string][]) => steps.reduce((text, [from, to]) => replaceAll(text, from, to), FRAME)
 
@@ -168,6 +169,153 @@ describe("github-preview 화면", () => {
     assert.equal(done.code, 0)
     assert.ok(done.html.includes(POLICY), "CSP 가 없다")
     assert.ok(done.html.indexOf(POLICY) < done.html.indexOf("<script"), "CSP 는 첫 script 보다 앞에 있어야 한다")
-    assert.ok(!POLICY.includes("unsafe-inline"))
+    assert.ok(!/unsafe-/.test(POLICY))
+  })
+})
+
+// 틀의 mermaid 스크립트를 가짜 문서에서 돌린다. 실제 그림은 브라우저에서만 나오므로 여기서는 블록마다 무엇으로 바꾸는지만 본다
+describe("github-preview mermaid", () => {
+  class Node {
+    [key: string]: unknown
+    tag: string
+    text: string
+    children: Node[] = []
+    parentNode: Node | null = null
+    dataset: Record<string, string> = {}
+    style = {}
+    className = ""
+    innerHTML = "<script></script>"
+    constructor(tag: string, text = "", children: Node[] = []) {
+      this.tag = tag
+      this.text = text
+      this.append(...children)
+    }
+    get textContent(): string {
+      return this.text + this.children.map((child) => child.textContent).join("")
+    }
+    set textContent(value: string) {
+      this.text = value
+    }
+    append(...nodes: Node[]) {
+      for (const node of nodes) {
+        node.remove()
+        node.parentNode = this
+        this.children.push(node)
+      }
+    }
+    before(node: Node) {
+      node.remove()
+      node.parentNode = this.parentNode
+      this.parentNode!.children.splice(this.parentNode!.children.indexOf(this), 0, node)
+    }
+    remove() {
+      if (this.parentNode) this.parentNode.children = this.parentNode.children.filter((child) => child !== this)
+      this.parentNode = null
+    }
+  }
+
+  const SVG = '<svg viewBox="0 0 120.5 40"><style>#m .a path{fill:#fff!important;stroke:#111!important;}</style><g class="node"></g></svg>'
+  type Drawn = { shown: string[]; images: Node[]; frames: Node[]; config: Record<string, unknown> }
+
+  // render 가 없으면 mermaid 를 받지 못한 경우다
+  async function draw(sources: string[], render?: (source: string) => string, dataset: Record<string, string> = {}): Promise<Drawn> {
+    const content = new Node(
+      "article",
+      "",
+      sources.map((source) => new Node("pre", "", [new Node("code", source)])),
+    )
+    const body = new Node("body", "", [content])
+    const tag = new Node("template")
+    tag.dataset = dataset
+    const images: Node[] = []
+    const frames: Node[] = []
+    const drawn: Drawn = { shown: [], images, frames, config: {} }
+    const mermaid = {
+      initialize: (config: Record<string, unknown>) => (drawn.config = config),
+      mermaidAPI: { getConfig: () => ({ maxTextSize: 100 }) },
+      render: async (_id: string, source: string) => ({ svg: render!(source) }),
+    }
+    const append = body.append.bind(body)
+    body.append = (...nodes: Node[]) => {
+      append(...nodes)
+      for (const node of nodes) {
+        frames.push(node)
+        node.contentWindow = render ? { mermaid } : {}
+        ;(node.onload as () => void)()
+      }
+    }
+    await runInNewContext(MERMAID, {
+      document: {
+        body,
+        getElementById: () => tag,
+        querySelectorAll: () => content.children.map((pre) => pre.children[0]),
+        createElement: (name: string) => new Node(name),
+      },
+      Image: class extends Node {
+        constructor() {
+          super("img")
+          images.push(this)
+        }
+        async decode() {}
+      },
+      DOMParser: class {
+        parseFromString = (svg: string) => ({ querySelector: () => ({ svg, getAttribute: () => /viewBox="([^"]*)"/.exec(svg)?.[1] }) })
+      },
+      XMLSerializer: class {
+        serializeToString = (root: { svg: string }) => root.svg
+      },
+    })
+    assert.equal(body.children.length, 1, "그린 뒤 iframe 을 지운다")
+    drawn.shown = content.children.map((node) => (node.tag === "img" ? "img" : `${node.tag}:${node.textContent}`))
+    return drawn
+  }
+  const svgOf = (image: Node) => decodeURIComponent((image.src as string).replace("data:image/svg+xml;charset=utf-8,", ""))
+
+  test("두레이 틀과 같은 mermaid 파일과 integrity 를 쓴다", () => {
+    const tag = /<script src="[^"]*\/mermaid@[^>]*>/
+    const dooray = readFileSync(join(SCRIPTS_DIR, "dooray-preview", "template.html"), "utf8")
+    assert.equal(tag.exec(TEMPLATE)![0], tag.exec(dooray)![0])
+  })
+
+  test("mermaid 는 template 안에 두어 저절로 받지 않고, 그림이 없는 본문에서는 iframe 을 만들지 않는다", async () => {
+    assert.match(TEMPLATE, /<template id="mermaid-script"><script src="[^"]*mermaid[^"]*"[^>]*><\/script><\/template>/)
+    assert.equal((await draw([], () => SVG)).frames.length, 0)
+  })
+
+  test("그림마다 img 로 바꾸고 GitHub 처럼 머리에 적은 모양만 따른다", async () => {
+    const drawn = await draw(["a", "b"], () => SVG)
+    assert.deepEqual(drawn.shown, ["img", "img"])
+    assert.equal(drawn.images[0].width, 121)
+    assert.equal(drawn.config.look, "classic")
+    assert.equal(drawn.config.securityLevel, "strict")
+  })
+
+  test("원문을 남기라는 표시가 있으면 그림 아래에 접어 두고, 기본 모양을 따른다", async () => {
+    const drawn = await draw(["%% 주석\na"], () => SVG, { look: "handDrawn", source: "keep" })
+    assert.deepEqual(drawn.shown, ["img", "details:그림의 원문 코드%% 주석\na"])
+    assert.equal(drawn.config.look, "handDrawn")
+  })
+
+  test("문법이 틀린 그림은 코드를 그대로 두고 까닭을 한 줄로 보이며, 다른 그림은 그린다", async () => {
+    const drawn = await draw(["틀림", "맞음"], (source) => {
+      if (source === "틀림") throw new Error("Parse error on line 2:\n...자세한 글")
+      return SVG
+    })
+    assert.deepEqual(drawn.shown, ["p:그림을 그리지 못해 코드를 그대로 둔다: Parse error on line 2:", "pre:틀림", "img"])
+  })
+
+  test("한도를 넘은 그림은 mermaid 가 다른 글로 바꿔 그리므로 코드로 둔다", async () => {
+    assert.deepEqual((await draw(["a".repeat(101), "b"], () => SVG)).shown, ["p:그림을 그리지 못해 코드를 그대로 둔다: 그림의 코드가 너무 길다", `pre:${"a".repeat(101)}`, "img"])
+  })
+
+  test("mermaid 를 받지 못하면 모든 코드를 그대로 두고 까닭을 보인다", async () => {
+    const note = "p:그림을 그리지 못해 코드를 그대로 둔다: mermaid 파일을 받지 못했다"
+    assert.deepEqual((await draw(["a", "b"])).shown, [note, "pre:a", note, "pre:b"])
+  })
+
+  test("손그림에서만 classDef 의 path 규칙에서 stroke 를 뺀다", async () => {
+    assert.equal(svgOf((await draw(["a"], () => SVG)).images[0]), SVG)
+    const hand = SVG.replace('class="node"', 'class="rough-node a"')
+    assert.equal(svgOf((await draw(["a"], () => hand)).images[0]), hand.replace("stroke:#111!important;", ""))
   })
 })

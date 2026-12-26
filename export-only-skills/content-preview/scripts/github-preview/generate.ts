@@ -26,6 +26,7 @@
 // 주의:
 // - markdown 본문에 '</script>' 문자열이 있으면 안 된다 (text/markdown 블록이 깨진다).
 // - CDN 로드라 오프라인에서는 스타일이 빠진 채 보인다.
+// - mermaid 블록은 브라우저가 그린다. 그리지 못해도 이 명령은 실패하지 않고 화면에 코드와 까닭이 보인다.
 // - GitHub 고유 자동링크(#번호)·@mention·:emoji: 코드는 marked.js 가 GitHub 처럼 변환하지
 //   않는다 (유니코드 emoji 는 그대로 표시됨). 정확한 GFM 은 등록 후 GitHub 에서 확인.
 
