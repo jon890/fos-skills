@@ -3,7 +3,7 @@
 // 등록한 상대나 기록과 맞지 않는 메시지를 적용하지 않는지, 가져오기와 답이 기록을 어떻게 바꾸는지는 lib 함수를 바로 불러 본다.
 // 그 밖의 전달과 끊김은 relay/relay-race.spec.ts 가 본다. 프로세스를 띄우지 않는다.
 import assert from "node:assert/strict"
-import { readFileSync, rmSync, writeFileSync } from "node:fs"
+import { mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs"
 import { join } from "node:path"
 import { describe, test } from "node:test"
 import { bodyHash, FALLBACK_TEXT, WAIT_ASKED, WAIT_UNREACHABLE, type RelayMessage } from "../../core/relay.ts"
@@ -546,6 +546,23 @@ describe("원격이 보낸 질문의 기록", () => {
     await askB(w, { body: other("다른 질문"), dispatch: "ctx_3", message: "q_3" })
     await askB(w, {})
     assert.deepEqual(await dismissed(), { q_2: `relayed ${id}`, q_3: `relayed ${relays(w.b)[1].id}` })
+  })
+
+  test("닫은 질문 기록이 깨져 적지 못해도 보낸 질문은 보냈다고 답하고, 기록은 덮지 않고 이유를 알린다", async (t) => {
+    const w = await relayWorld()
+    const file = join(w.b.env.ORCH_MACHINE_DIR!, "questions-dismissed.json")
+    mkdirSync(w.b.env.ORCH_MACHINE_DIR!, { recursive: true })
+    writeFileSync(file, '{"q_1":')
+    const stderr = t.mock.method(process.stderr, "write", () => true)
+    const worker = { dispatch: "ctx_2", message: "q_2" }
+    const sent = await askB(w, worker)
+    const same = await askB(w, worker)
+    const { id } = relays(w.b)[0]
+    assert.match(sent.lines.join("\n"), new RegExp(`^RELAY-SENT ${id} `, "m"))
+    assert.deepEqual(same.lines, [`RELAY-SAME ${id}`])
+    for (const got of [sent, same]) assert.deepEqual(got.notify, { dispatch: "ctx_2", id })
+    assert.equal(readFileSync(file, "utf8"), '{"q_1":')
+    assert.equal(stderr.mock.calls.filter((c) => /q_2 를 닫은 질문으로 적지 못했다/.test(String(c.arguments[0]))).length, 2)
   })
 })
 

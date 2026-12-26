@@ -472,6 +472,12 @@ async function nodePhase(r: Runner, files: string[], concurrency: number, testHo
   const fd = openSync(log, "a")
   const child = r.launch(process.execPath, args, { cwd: r.cwd, detached: true, stdio: ["ignore", "pipe", fd], env })
   r.running.add(child)
+  // 파일을 더 열 수 없으면(EMFILE) spawn 은 던지지 않고 pid 와 파이프가 없는 자식을 돌려준 뒤 error 를 낸다.
+  // error 를 먼저 받고, 읽을 출력이 없으므로 고른 파일은 모두 아래 대조에서 보고 없음이 된다
+  const ended = new Promise<{ code: number | null; signal: NodeJS.Signals | null }>((done) => {
+    child.on("error", () => done({ code: null, signal: null }))
+    child.on("exit", (code, signal) => done({ code, signal }))
+  })
   const reported = new Set<string>()
   let failures = 0
   let stalled = false
@@ -488,8 +494,8 @@ async function nodePhase(r: Runner, files: string[], concurrency: number, testHo
     }, r.timeout * 1000)
   }
   arm()
-  const lines = createInterface({ input: child.stdout! })
-  lines.on("line", (line) => {
+  const lines = child.stdout ? createInterface({ input: child.stdout }) : null
+  lines?.on("line", (line) => {
     let event: { file: string; passed: boolean; ms: number; failureType: string | null; exitCode: number | null; signal: string | null; timedOut: boolean }
     try {
       event = JSON.parse(line)
@@ -507,16 +513,13 @@ async function nodePhase(r: Runner, files: string[], concurrency: number, testHo
     if (!event.passed) failures++
     r.record(event.passed, event.file, event.ms / 1000, reason, log)
   })
-  const exit = await new Promise<{ code: number | null; signal: NodeJS.Signals | null }>((done) => {
-    child.on("error", () => done({ code: null, signal: null }))
-    child.on("exit", (code, signal) => done({ code, signal }))
-  })
+  const exit = await ended
   exited = true
   clearTimeout(timer!)
   // 손자 프로세스가 stdout 을 쥐고 있으면 끝나지 않으므로 그룹을 정리하고 남은 줄을 읽는다.
   killGroup(child)
   await new Promise<void>((done) => {
-    if (child.stdout!.readableEnded || child.stdout!.destroyed) return done()
+    if (!lines || child.stdout!.readableEnded || child.stdout!.destroyed) return done()
     const giveUp = setTimeout(() => {
       child.stdout!.destroy()
       done()

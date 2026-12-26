@@ -2,7 +2,7 @@
 // 기준 복사본의 Git 명령과 측정 실행에는 가짜의 결과를 넣는다. 자식 프로세스를 띄우지 않는다(test-speed 스펙 DECISION20).
 
 import assert from "node:assert/strict"
-import type { ChildProcess, SpawnOptions } from "node:child_process"
+import type { ChildProcess, spawn, SpawnOptions } from "node:child_process"
 import { EventEmitter } from "node:events"
 import { existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
@@ -320,6 +320,22 @@ describe("자식의 파이프", () => {
       assert.equal(passCount(output), 12)
     })
   }
+})
+
+// Node 의 spawn 은 파일을 더 열 수 없으면(EMFILE) 던지지 않고 pid 와 파이프가 없는 자식을 돌려준 뒤, 다음 틱에 error 와 close 를 낸다
+const starved = (() => {
+  const child = new EventEmitter()
+  process.nextTick(() => {
+    child.emit("error", Object.assign(new Error("spawn perl EMFILE"), { code: "EMFILE" }))
+    child.emit("close", -24, null)
+  })
+  return child
+}) as unknown as typeof spawn
+
+test("파일을 더 열 수 없어 명령을 띄우지 못하면(EMFILE) 띄우지 못한 다른 명령처럼 종료 코드 127 을 낸다", async () => {
+  // CPU 시간을 재는 실행(perl 확인)과 재지 않는 실행이 모두 파이프 없는 자식을 받는다
+  const { output, code, cpu } = await cpuRunner(starved)(["node", "-v"], "/")
+  assert.deepEqual({ output, code, cpu }, { output: "", code: 127, cpu: null })
 })
 
 async function invoke(args: string[], options: Parameters<typeof main>[1] = {}) {

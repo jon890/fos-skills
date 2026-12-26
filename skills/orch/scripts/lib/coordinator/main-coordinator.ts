@@ -63,17 +63,22 @@ export function runCoordinators(timeoutMs?: number, from?: string): Map<string, 
   }
 }
 
-export function terminalFacts(timeoutMs?: number): Map<string, TerminalFact> | string {
-  const got = orcaJson<{ terminals?: Json[]; truncated?: boolean }>(["terminal", "list", "--limit", "10000"], timeoutMs === undefined ? undefined : { timeoutMs })
-  if (!got.ok) return got.error
-  if (!Array.isArray(got.data?.terminals) || got.data.truncated) return "터미널 목록이 잘렸거나 형식이 잘못됐다"
+// `orca terminal list` 의 응답을 터미널마다 에이전트가 있는지로 읽는다. Orca 1.4.323 은 셸이면 agentIdentity 칸을 빼고 답한다.
+// 목록이 잘렸거나 형식이 다르면 이유를 낸다
+export function terminalFactsOf(data: { terminals?: Json[]; truncated?: boolean } | null | undefined): Map<string, TerminalFact> | string {
+  if (!Array.isArray(data?.terminals) || data.truncated) return "터미널 목록이 잘렸거나 형식이 잘못됐다"
   const facts = new Map<string, TerminalFact>()
-  for (const row of got.data.terminals) {
+  for (const row of data.terminals) {
     if (typeof row?.handle !== "string") continue
     const agent = row.agentIdentity !== undefined && row.agentIdentity !== null && row.agentIdentity !== ""
     facts.set(row.handle, { handle: row.handle, agent, connected: row.connected !== false && row.status !== "exited" })
   }
   return facts
+}
+
+export function terminalFacts(timeoutMs?: number): Map<string, TerminalFact> | string {
+  const got = orcaJson<{ terminals?: Json[]; truncated?: boolean }>(["terminal", "list", "--limit", "10000"], timeoutMs === undefined ? undefined : { timeoutMs })
+  return got.ok ? terminalFactsOf(got.data) : got.error
 }
 
 export function findMain(repo: string): MainResult {

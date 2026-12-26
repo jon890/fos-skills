@@ -12,6 +12,7 @@ import {
   expireApprovals,
   handoffCandidates,
   heldDataFolderNames,
+  itemStatuses,
   keepNames,
   liveSpecHold,
   moveRetained,
@@ -428,8 +429,9 @@ test(".keep 에 풀어 쓴 한글(NFD)로 적어도 모아 쓴 이름(NFC)의 �
 test("만료 카드가 가리키는 이름 가운데 하나라도 옮기지 못했으면 그 카드를 닫지 않는다", () => {
   const entry = card("item", "approved", join(dir, "a.html"), { pressedDays: 5 })
   const lines: string[] = []
-  const expire = (failed: string[]) => expireApprovals(dir, [{ entry, names: ["a.html", "a.md"] }], new Set(failed), 3, false, (line) => lines.push(line))
+  const expire = (failed: string[]) => expireApprovals(dir, [{ entry, names: ["a.html", "a.md", NFC] }], new Set(failed), 3, false, (line) => lines.push(line))
   expire(["a.md"])
+  expire([NFD])
   assert.deepEqual(lines, [])
   expire([])
   assert.deepEqual(lines, ["APPROVAL-EXPIRED item run-1 item 제목"])
@@ -509,4 +511,123 @@ test("다른 이유로 옮기지 못하면 원본을 남기고 휴지통에 사�
   failRename(t, "EACCES")
   assert.throws(() => moveRetained(retained(dirname(source)), join(dir, "trash"), "data"), /EACCES/)
   assert.deepEqual([existsSync(source), existsSync(join(dir, "trash/data/item"))], [true, false])
+})
+
+const NFC = "보고서".normalize("NFC")
+const NFD = "보고서".normalize("NFD")
+
+// 그 경로를 읽을 때만 그 오류로 실패시킨다
+function failRead(t: TestContext, method: "readdirSync" | "readFileSync", target: string, code: string): void {
+  const real = fs[method] as (...args: unknown[]) => unknown
+  const mocked = t.mock.method(fs, method, ((path: unknown, ...rest: unknown[]) => {
+    if (path === target) throw Object.assign(new Error(code), { code })
+    return real(path, ...rest)
+  }) as never)
+  syncBuiltinESMExports()
+  t.after(() => {
+    mocked.mock.restore()
+    syncBuiltinESMExports()
+  })
+}
+
+test("합친 항목이 끝나지 않았으면 합치면서 없어진 id 도 그 상태로 넣고, 끝났거나 자기 항목이 있으면 넣지 않는다", () => {
+  const statuses = itemStatuses([
+    { id: "host", status: "wait", absorbed: ["old", "own", 1, "", `${NFD}-old`] },
+    { id: "own", status: "done" },
+    { id: "ended", status: "done", absorbed: ["gone"] },
+    { id: "blank" },
+    { id: 326, status: "doing" },
+    { id: NFD, status: "doing" },
+    { id: NFC, status: "done" },
+    null,
+  ])
+  assert.deepEqual(
+    [...statuses],
+    [
+      ["host", "wait"],
+      ["own", "done"],
+      ["ended", "done"],
+      ["blank", null],
+      ["326", "doing"],
+      [NFC, "doing"],
+      ["old", "wait"],
+      [`${NFC}-old`, "wait"],
+    ],
+  )
+})
+
+test("한글 이름의 정규형이 보드 항목 id, 승인 카드, 워크트리, 보호 이름, 지시서의 글과 달라도 남기고, 가리키는 것이 없으면 옮긴다", () => {
+  for (const [disk, written] of [
+    [NFC, NFD],
+    [NFD, NFC],
+  ]) {
+    // 위 폴더의 이름도 다른 꼴로 적은 경로로 가리킨다
+    const [at, other] = [disk, written].map((form) => `${disk === NFC ? "nfc" : "nfd"}-${form}`)
+    const root = join(dir, at)
+    file(`${at}/previews/${disk}-v2/a.md`, 9)
+    file(`${at}/pending/${disk}/a.md`, 9)
+    file(`${at}/data/${disk}/a.md`, 9)
+    const previews = join(root, "previews")
+    const data = (names: string[]) => dataCandidates(join(root, "data"), { now: NOW, days: 3, protectedNames: new Set(names) }).map(({ rel }) => rel)
+    const judge = (entries: Approval[], id: string) => rels(previewCandidates(previews, entries, new Map([[id, "doing"]]), new Set(), host))
+    const open = card("c", "open", join(dir, other, "previews", `${written}-v2`, "a.md"))
+    const stale = `${disk}-v2:preview-stale`
+    assert.deepEqual([judge([], written), judge([], "다른 항목")], [[], [stale]], `${at} 보드 항목`)
+    assert.deepEqual(judge([open], "다른 항목"), [], `${at} 승인 카드`)
+    assert.deepEqual(
+      [handoffs(root, [], [written]).filter((rel) => rel.startsWith("pending")), handoffs(root).filter((rel) => rel.startsWith("pending"))],
+      [[], [`pending/${disk}:stale`]],
+      `${at} 워크트리`,
+    )
+    assert.deepEqual([data([written]), data([])], [[], [disk]], `${at} 보호 이름`)
+    assert.deepEqual(heldDataFolderNames(join(root, "data"), [card("d", "open", join(dir, other, "data", written, "a.md"))], host), new Set([NFC]))
+    const spec = file(`${at}/spec-follow.md`, 0)
+    writeFileSync(spec, `자료: from-workers/${written}/a.md`)
+    const hold = (rel: string) => liveSpecHold({ path: join(root, "from-workers", rel), rel }, new Set([spec]))
+    assert.match(hold(disk), /spec-follow\.md/, `${at} 지시서`)
+    assert.equal(hold(`${disk}-x`), "")
+    const within = (name: string) => liveSpecHold({ path: join(root, "from-workers", disk), rel: disk }, new Set([join(root, "from-workers", name, "review.md")]))
+    assert.match(within(written), /review\.md/, `${at} 지시서의 자리`)
+    assert.equal(within("다른 것"), "")
+  }
+})
+
+test("닫힌 카드가 가리키는 이름은 정규형까지 같아야 기한 없이 옮긴다", () => {
+  file(`${NFD}/a.md`, 0)
+  const judge = (name: string) => rels(previewCandidates(dir, [card("c", "used", join(dir, name, "a.md"), { closedMin: 120 })], new Map(), new Set(), host))
+  const closed = [`${NFD}:approval-closed`]
+  // macOS 는 두 꼴의 경로를 같은 파일로 열어, 다른 꼴로 적은 카드도 디스크의 이름으로 풀린다
+  const sameFile = existsSync(join(dir, NFC, "a.md"))
+  assert.deepEqual([judge(NFC), judge(NFD)], [sameFile ? closed : [], closed])
+})
+
+test("하위 폴더의 목록을 읽지 못하면 최근 파일이 있는지 몰라 그 폴더를 남긴다", (t) => {
+  file("item/sub/fresh.md", 0)
+  file("other/sub/old.md", 9)
+  const stamp = new Date(NOW - 9 * DAY)
+  for (const rel of ["item/sub", "item", "other"]) utimesSync(join(dir, rel), stamp, stamp)
+  failRead(t, "readdirSync", join(dir, "item/sub"), "EACCES")
+  assert.deepEqual(rels(previewCandidates(dir, [], new Map(), new Set(), host)), ["other:preview-stale"])
+  assert.deepEqual(handoffs(dir), ["other:nonconforming"])
+  assert.deepEqual(
+    dataCandidates(dir, { now: NOW, days: 3, protectedNames: new Set() }).map(({ rel }) => rel),
+    ["other"],
+  )
+})
+
+test("훑는 사이 지워진 하위 폴더 때문에 기한이 지난 폴더를 남기지 않는다", (t) => {
+  file("item/sub/old.md", 9)
+  const stamp = new Date(NOW - 9 * DAY)
+  utimesSync(join(dir, "item"), stamp, stamp)
+  failRead(t, "readdirSync", join(dir, "item/sub"), "ENOENT")
+  assert.deepEqual(rels(previewCandidates(dir, [], new Map(), new Set(), host)), ["item:preview-stale"])
+})
+
+test("진행 중인 지시서가 있는데 읽지 못하면 무엇을 가리키는지 몰라 남기고, 지워진 지시서는 넘긴다", (t) => {
+  const spec = file("spec-follow.md", 0)
+  writeFileSync(spec, "자료: from-workers/pr-12")
+  const hold = (path: string) => liveSpecHold({ path: join(dir, "from-workers/pr-12"), rel: "pr-12" }, new Set([path]))
+  failRead(t, "readFileSync", spec, "EACCES")
+  assert.equal(hold(spec), "진행 중인 지시서 spec-follow.md 를 읽지 못했다")
+  assert.equal(hold(join(dir, "gone.md")), "")
 })

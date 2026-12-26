@@ -99,6 +99,8 @@
 //     2. `&&`, `||`, `;`, `|` 로 조각을 나누고, 조각마다 앞의 `time`, `/usr/bin/time`, `/usr/bin/time -l` 과 앞뒤 괄호를 뗀다.
 //        공백뿐인 조각은 버린다. 괄호를 뗀 뒤에야 비는 조각(`()` 같은 것)은 남아 light 에 맞지 않는다(옛 heavy-slot.py 와 같다)
 //        heavy.require_slot 이 있는 저장소에서는 줄바꿈, `&`, 명령 치환에서도 나누고, 옵션이 섞인 셸 호출의 본문도 본다
+//        조각이 `nohup`, `timeout 600`, `sh 파일` 처럼 다른 명령을 띄우면 안쪽 명령도 본다(core/shell-args.ts 의 layers). 안쪽은 light 에는 대지 않아 전보다 가벼워지지 않는다.
+//        셸 문법은 풀지 않는다. 본문에서 도구의 옵션 값에 든 따옴표와 구분 글자, 줄 이음, 명령 치환 안의 감싼 명령, 겹친 `bash -c` 는 안쪽을 찾지 못해 감싼 글로만 본다
 //     3. 조각 하나라도 heavy.exclusive 에 맞으면 exclusive. 모든 자리가 빌 때 혼자 실행한다
 //     4. 아니면 조각 하나라도 heavy.normal 에 맞으면 normal
 //     5. 아니면 모든 조각이 heavy.light 의 정규식 가운데 하나에 맞을 때만 light. 대기열을 거치지 않고 바로 실행한다
@@ -149,7 +151,7 @@ import { real, realPath } from "../lib/fs.ts"
 import { defaultBase, git } from "../lib/git.ts"
 import { readState, stateFile } from "../lib/state-layout.ts"
 import { execCommand, killGroup, run, scriptCommand, signalCode } from "../lib/proc.ts"
-import { shellCall } from "../core/shell-args.ts"
+import { layers, shellCall } from "../core/shell-args.ts"
 import { scriptPath } from "../lib/commands.ts"
 import { writeFileAtomic } from "../../../../modules/kit/atomic-write.ts"
 import { locked as lockedFile } from "../lib/flock.ts"
@@ -221,45 +223,66 @@ export function newTicket(): number {
 // 공백뿐인 조각은 괄호를 떼기 전에 버린다. `()` 처럼 괄호를 뗀 뒤에야 비는 조각은 남는다(옛 classify 와 같다).
 // deep 이면 줄바꿈, 리다이렉션이 아닌 `&`, 명령 치환에서도 나누고, `bash -euo pipefail -c` 처럼 옵션이 섞인 셸 호출에서도 글을 꺼낸다.
 export function parts(argv: string[], deep = false): string[] {
+  return split(argv, deep).map((part) => bare(part.replace(/^(\(?time|\/usr\/bin\/time( -l)?)\s+/, "")))
+}
+
+const bare = (part: string) => part.replace(/^\(+|\)+$/g, "").trim()
+
+function split(argv: string[], deep: boolean): string[] {
   const shell = deep ? shellCall(argv) : null
   const inline = (argv[0] === "bash" || argv[0] === "sh") && argv[1] === "-c" ? argv.slice(2).join(" ") : argv.join(" ")
   const body = shell?.inline ? argv.slice(shell.at).join(" ") : inline
-  return body
-    .split(deep ? /&&|\|\||;|\||\n|(?<![<>&])&(?![>&])|\$\(|`|[<>]\(/ : /&&|\|\||;|\|/)
-    .filter((part) => part.trim())
-    .map((part) =>
-      part
-        .trim()
-        .replace(/^(\(?time|\/usr\/bin\/time( -l)?)\s+/, "")
-        .replace(/^\(+|\)+$/g, "")
-        .trim(),
-    )
+  return body.split(deep ? /&&|\|\||;|\||\n|(?<![<>&])&(?![>&])|\$\(|`|[<>]\(/ : /&&|\|\||;|\|/).flatMap((part) => part.trim() || [])
 }
 
 // 훅이 감싼 명령을 안내하는 저장소(heavy.require_slot)에서는 훅이 막은 명령을 대기열도 찾아야 한다. 놓치면 무거운 명령이 light 로 대기열 밖에서 돈다.
-// 다른 저장소의 분류는 바꾸지 않는다
+// 다른 저장소에서는 이렇게 잘게 나누지 않는다
 function partsFor(argv: string[], heavy: Heavy): string[] {
   return parts(argv, heavy.require_slot.length > 0)
+}
+
+// partsFor 의 조각에, 실행 도구를 벗긴 안쪽 명령의 조각을 더한 것(머리 주석의 분류 2)
+function partsWithInner(argv: string[], heavy: Heavy): string[] {
+  return startsOf(argv.map((text) => ({ text }))).flatMap((at) => {
+    const inner = argv.slice(at)
+    const script = shellCall(inner)?.inline ? split(inner, heavy.require_slot.length > 0) : []
+    return [...partsFor(inner, heavy), ...script.flatMap((part) => innerOf(bare(part)))]
+  })
+}
+
+// 셸 글의 조각에서 실행 도구를 벗긴 안쪽마다의 원문. 낱말은 공백으로만 나누고, 따옴표 안에서 시작하는 것은 뺀다
+function innerOf(part: string): string[] {
+  const words = Array.from(part.matchAll(/\S+/g), ({ 0: text, index }) => ({ text, index }))
+  const fronts = startsOf(words).map((at) => part.slice(0, words[at].index))
+  return fronts.filter((front) => front && !/["']/.test(front.replace(/"[^"]*"|'[^']*'/g, ""))).map((front) => part.slice(front.length))
+}
+
+// layers 가 낸 자리. `bash -n 파일` 은 문법만 보고 실행하지 않으므로 그 파일부터 뺀다
+function startsOf(words: { text: string }[]): number[] {
+  const { starts } = layers(words)
+  const unrun = starts.findIndex((at, i) => i > 0 && shellCall([words[starts[i - 1]].text]) && words.slice(starts[i - 1], at).some(({ text }) => /^-[a-z]*n[a-z]*$/.test(text)))
+  return unrun < 0 ? starts : starts.slice(0, unrun)
 }
 
 // 맥 공용 대기열에서 이 명령이 쓰는 자리 수. 조각마다 heavy.weights 에 맞는 값 가운데 가장 큰 값, 없으면 1 이다.
 // slotMax 보다 크면 slotMax 로 줄이고 경고 문구를 함께 낸다
 export function weightOf(argv: string[], heavy: Heavy, slotMax: number): { weight: number; warning?: string } {
   let weight = 1
-  for (const piece of partsFor(argv, heavy)) for (const [pattern, value] of heavy.weights) if (pattern.test(piece)) weight = Math.max(weight, value)
+  for (const piece of partsWithInner(argv, heavy)) for (const [pattern, value] of heavy.weights) if (pattern.test(piece)) weight = Math.max(weight, value)
   if (weight <= slotMax) return { weight }
   return { weight: slotMax, warning: `heavy-slot: 경고: 무게 ${weight} 가 안전 상한 ${slotMax} 보다 커서 ${slotMax} 로 센다` }
 }
 
 // 이 명령에 필요한 메모리(GB). 조각마다 heavy.memory_gb 에 맞는 값 가운데 가장 큰 값, 맞는 것이 없으면 undefined 다
 export function needOf(argv: string[], heavy: Heavy): number | undefined {
-  const found = partsFor(argv, heavy).flatMap((piece) => heavy.memory_gb.flatMap(([pattern, value]) => (pattern.test(piece) ? [value] : [])))
+  const found = partsWithInner(argv, heavy).flatMap((piece) => heavy.memory_gb.flatMap(([pattern, value]) => (pattern.test(piece) ? [value] : [])))
   return found.length > 0 ? Math.max(...found) : undefined
 }
 
 export function classify(argv: string[], heavy: Heavy): Kind {
   const pieces = partsFor(argv, heavy)
-  const any = (patterns: RegExp[]) => pieces.some((piece) => patterns.some((pattern) => pattern.test(piece)))
+  const all = partsWithInner(argv, heavy)
+  const any = (patterns: RegExp[]) => all.some((piece) => patterns.some((pattern) => pattern.test(piece)))
   if (any(heavy.exclusive)) return "exclusive"
   if (any(heavy.normal)) return "normal"
   const light = pieces.length > 0 && pieces.every((piece) => heavy.light.some((pattern) => pattern.test(piece)))

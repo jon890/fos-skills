@@ -437,17 +437,13 @@ function got<T>(value: Got<T> & { result?: GhResult }): Got<T> {
 
 const json = (stdout: string): unknown => JSON.parse(stdout)
 const raw = (stdout: string): string => stdout
-// 한 줄에 JSON 하나씩인 출력. JSON 이 아닌 줄은 건너뛴다(옛 호출부와 같다)
+// 한 줄에 JSON 하나씩인 출력. 깨진 줄은 해석 실패다. 건너뛰면 잘린 목록을 빈 목록으로 읽어 같은 이슈를 하나 더 만든다
 function jsonLines<T>(map: (row: Record<string, unknown>) => T): (stdout: string) => T[] {
   return (stdout) =>
-    stdout.split("\n").flatMap((line) => {
-      if (!line.trim()) return []
-      try {
-        return [map(JSON.parse(line) as Record<string, unknown>)]
-      } catch {
-        return []
-      }
-    })
+    stdout
+      .split("\n")
+      .filter((line) => line.trim())
+      .map((line) => map(JSON.parse(line) as Record<string, unknown>))
 }
 // 커밋 상태 응답이 쪽 크기에서 잘렸는가
 function statusesCut(value: unknown): boolean {

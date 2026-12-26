@@ -1,5 +1,7 @@
 // 승인 대기의 add <id> --kind --title --run [--preview ... [--body ... 여러 번]] [--link https://… 여러 번], list [--full], cancel <id> [--reason], check <id> [--version] [--peek].
 // check --peek 는 같은 판정과 APPROVAL-OK/REJECT 를 내고 승인을 사용하지 않는다.
+// 보드를 함께 쓰는 다른 저장소의 지식 카드는 check 가 쓰지 않고 거절하며, 다시 부를 저장소를 알린다. 이 저장소의 카드인데 id 가 지금 꼴과 다르면 새 id 로 다시 올리는 명령을 알린다.
+// --version 은 add, check, decline-check 만 받는다. 다른 동작에 주면 2 로 끝난다.
 // add --version <버전> 은 가장 최신 카드가 그 버전이고 거절, 취소, 고쳐 달라는 답이 없을 때만 올린다. 승인 파일 잠금 안에서 본다. 아니면 APPROVAL-STALE <id> <이유> 와 3 이다.
 // 짧은 출력: APPROVAL-ADD <id> <kind> <version> [replaced|kept], APPROVAL(링크가 있으면 줄 끝에 공백으로 이어 적는다), APPROVAL-CANCEL, APPROVAL-OK, APPROVAL-REJECT.
 // command 종류의 --command 가 한글 문장이면 사람 단계(--kind step)로 안내하고 사용법 오류로 끝낸다(core/approvals.ts 의 commandStepRefusal).
@@ -19,14 +21,14 @@ import { fileURLToPath } from "node:url"
 import { callCapturedAsync } from "../lib/coordinator/captured-call.ts"
 import type { RunResult } from "../lib/proc.ts"
 import { createHash } from "node:crypto"
-import { basename, dirname, join, resolve } from "node:path"
+import { basename, dirname, join, resolve, sep } from "node:path"
 import { writeFileAtomic } from "../../../../modules/kit/atomic-write.ts"
 import { BODY_SKIPPED, isMarkdown, PREVIEW_RAW, renderApprovalPreview } from "../lib/board/approval-preview.ts"
 import { legacyHandoffRefusal } from "../lib/cleanup/legacy-handoff.ts"
 import { parseArgs } from "node:util"
 import { applyAdd, applyCancel, applyUsed, checkVerdict, formatLine, latest, stateReason, validateAdd } from "../core/approvals.ts"
 import type { AddInput, AddResult, CheckFacts, CheckReason } from "../core/approvals.ts"
-import type { ApprovalKind, Preview } from "../core/approvals.schema.ts"
+import type { Approval, ApprovalKind, Preview } from "../core/approvals.schema.ts"
 import { bundleKeyFromCard } from "../core/knowledge-bundle-key.ts"
 import { bundleCardId, ownCardKey } from "../lib/records/knowledge-card.ts"
 import { sha256 } from "../core/knowledge-public.ts"
@@ -35,6 +37,8 @@ import { readKnowledgeState } from "../lib/records/knowledge-due.ts"
 import { saveCardPreview, underLock, writeState } from "../lib/records/knowledge-state.ts"
 import { expandArgs } from "../lib/args.ts"
 import { realPath } from "../lib/fs.ts"
+import { mainCheckout } from "../lib/git.ts"
+import { shQuote } from "../lib/py.ts"
 import { BODY_COPY_MAX_BYTES, checkSelfWorkerRetrying, intactSha, keepPreview, latestRefusal, previewSha, readApprovals, readSignal, signalWorkers, updateApprovals } from "../lib/board/approvals.ts"
 import type { KeptPreview } from "../lib/board/approvals.ts"
 import { checkDecline, DeclineUsageError } from "../lib/board/approval-decline.ts"
@@ -120,9 +124,24 @@ const APPROVAL_VERBS = ["add", "list", "cancel", "check", "decline-check"].map((
 const usage = (action: string | undefined) => boardUsage(action && `approval ${action}`) || APPROVAL_VERBS.map(boardUsage).join("\n")
 const out = (line: string) => process.stdout.write(line + "\n")
 const err = (line: string) => process.stderr.write(line + "\n")
-const reject = (id: string, reason: CheckReason) => {
-  out(withNext(`APPROVAL-REJECT ${id} ${reason}`, APPROVAL_REJECT_NEXT[reason](id)))
+const reject = (id: string, reason: CheckReason, detail?: string) => {
+  out(withNext(`APPROVAL-REJECT ${id} ${reason}`, APPROVAL_REJECT_NEXT[reason](id, detail)))
   return 1
+}
+// 카드를 올린 저장소의 폴더. 미리보기는 올린 저장소의 .orch 아래에 있다. 그 아래가 아니면 빈 문자열이다
+function cardRoot(entry: Approval): string {
+  const path = entry.preview?.path ?? ""
+  return path.slice(0, Math.max(0, path.lastIndexOf(`${sep}.orch${sep}`)))
+}
+// 다른 저장소의 지식 카드를 올린 곳. 그 폴더가 이 id 를 자기 카드로 볼 때만 경로를 알리고, 아니면 카드를 올린 Run 을 알린다
+function cardOwner(entry: Approval): string {
+  const root = cardRoot(entry)
+  return root && ownCardKey(root, entry.id) !== null ? ` ${root}` : `(Run ${entry.run})`
+}
+// 앞 카드와 같은 내용을 지금 꼴의 id 로 다시 올리는 add 의 인자
+function raiseArgs(repo: string, key: string, entry: Approval, preview: Preview): string {
+  const then = entry.then ? ` --then ${shQuote(entry.then)}` : ""
+  return `${bundleCardId(repo, key)} --title ${shQuote(entry.title)} --kind ${entry.kind} --preview ${shQuote(preview.path)}${then}`
 }
 const kindRefusal = (openKind: string, next: string) => `열린 ${openKind} 대기가 있다. 다른 종류(${next})로 바꾸려면 --replace-kind 를 준다`
 // worker 판정이 Orca 조회 시간 초과로 끝나면 한 번 다시 묻는다(lib/board/approvals.ts 의 checkSelfWorkerRetrying)
@@ -160,6 +179,11 @@ async function run(argv: string[]): Promise<number> {
   }
   if (v.peek && action !== "check") {
     err("--peek 는 check 에만 준다")
+    return 2
+  }
+  // 조용히 무시하면 cancel 이 옛 버전 대신 사용자가 보고 있는 새 카드를 거둔다
+  if (v.version !== undefined && !["add", "check", "decline-check"].includes(action)) {
+    err("--version 은 add, check, decline-check 에만 준다")
     return 2
   }
   for (const key of ["step", "version"] as const)
@@ -387,6 +411,14 @@ async function run(argv: string[]): Promise<number> {
   // 저장소 문서 후보뿐이면 보낼 것이 없으므로 다른 카드처럼 여기서 쓴다
   if (!v.peek && entry.preview) {
     const key = ownCardKey(repo, id)
+    const cardKey = bundleKeyFromCard(id)
+    if (key === null && cardKey !== null) {
+      // 이 저장소가 올렸지만 id 가 지금 꼴과 다르다. 저장소 구분이 없던 때 올렸거나 저장소 폴더를 옮긴 카드다. 다시 불러도 같은 답이라 새 id 로 올리게 한다
+      const root = cardRoot(entry)
+      if (root && mainCheckout(root) === mainCheckout(repo)) return reject(id, "지식 카드 id 가 지금 꼴과 다름", raiseArgs(repo, cardKey, entry, entry.preview))
+      // 보드를 함께 쓰는 다른 저장소의 카드다. 여기에는 그 묶음의 진행 표시가 없어 보낼 후보가 있는지 볼 수 없다
+      return reject(id, "다른 저장소의 지식 카드", cardOwner(entry))
+    }
     const day = key ? readKnowledgeState(repo).days[key] : undefined
     const candidates = day?.bindings?.[entry.version]?.snapshot.candidates ?? day?.candidates ?? {}
     if (day && !day.approved && !day.delivery && day.pending?.version !== entry.version && hasSendCandidates(repo, candidates)) return reject(id, "지식 묶음은 보내기 명령이 확인함")

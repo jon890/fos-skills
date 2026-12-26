@@ -11,7 +11,7 @@ import { fakeRun } from "../../../../modules/testkit/fake-run.ts"
 import { main as orch } from "../../bin/orch.ts"
 import { throughEntry } from "../../tests/helpers/entry-start.ts"
 import { inProcess } from "../../tests/helpers/in-process.ts"
-import { repoGit } from "../../tests/helpers/repo-git.ts"
+import { linkedWorktree, repoGit } from "../../tests/helpers/repo-git.ts"
 import { sendOrcaRun, type FakeDispatch, type SendOrcaRun } from "../../tests/helpers/send-orca-fake.ts"
 import { RunDeadline } from "../lib/proc.ts"
 import type { RunOptions, Runner } from "../lib/proc.ts"
@@ -25,6 +25,8 @@ type Answer = { stdout: string; code?: number; timedOut?: true } | "deadline"
 let repo: string, bins: ReturnType<typeof fakeRun>, send: SendOrcaRun, env: Record<string, string | undefined>
 let answers: { send?: Answer; show?: Answer } = {}
 let shown = false
+// 글을 넣는 순간에 남아 있던 표시의 수
+let marksAtSend: number[] = []
 
 beforeEach((t) => {
   repo = tempDir("pause-worker-", t)
@@ -33,6 +35,7 @@ beforeEach((t) => {
   env = { ORCH_DIR: join(repo, ".orch"), GIT_CEILING_DIRECTORIES: repo, ORCA: "orca", GH: "gh", ORCH_MACHINE_DIR: join(repo, "machine"), ORCA_TERMINAL_HANDLE: undefined }
   answers = {}
   shown = false
+  marksAtSend = []
   worker()
 })
 
@@ -42,6 +45,7 @@ function worker(extra: FakeDispatch = {}): void {
 
 const orcaRun = (argv: string[], opts: RunOptions, refuse: Runner) => send.runner((args, o) => (args[0] === "orca" || args[0] === "gh" ? bins.run(args, o) : repoGit(refuse)(args, o)))(argv, opts)
 function runner(argv: string[], opts: RunOptions, refuse: Runner) {
+  if (argv[0] === "orca" && argv[2] === "send") marksAtSend.push(marks().length)
   const show = argv[2] === "worker-show" && send.sent().length === 0 ? answers.show : undefined
   const answer = argv[0] === "orca" && argv[2] === "send" ? answers.send : show
   // 첫 worker-show 는 pause-worker 가 부른다. 시한은 그 뒤 보내기 함수 안의 조회에서 끝난다
@@ -53,8 +57,8 @@ function runner(argv: string[], opts: RunOptions, refuse: Runner) {
   if (answer) return { code: answer.code ?? 0, stdout: answer.stdout, stderr: "", timedOut: answer.timedOut === true }
   return orcaRun(argv, opts, refuse)
 }
-async function call(main: (argv: string[]) => Promise<number>, args: string[]) {
-  const done = await inProcess(() => main(args), { cwd: repo, env, runner })
+async function call(main: (argv: string[]) => Promise<number>, args: string[], cwd = repo) {
+  const done = await inProcess(() => main(args), { cwd, env, runner })
   return { code: done.code, stdout: done.stdout.trim(), stderr: done.stderr }
 }
 const run = (...args: string[]) => call(pauseMain, args)
@@ -104,6 +108,12 @@ test("일시 중지를 풀면 이어 하라고 알리고 표시를 지운다", a
   assert.equal(resumed.stdout, "UNPAUSED d1")
   assert.match(send.sent()[1].body, /^일시 중지를 푼다\./)
   assert.deepEqual(marks(), [])
+})
+
+test("중지 글을 보내는 동안에도 표시가 있어 그 사이에 루프가 worker 를 다시 움직이지 않는다", async () => {
+  assert.equal((await run("pause", "--dispatch", "d1", "--reason", "이유")).code, 0)
+  assert.equal((await run("unpause", "--dispatch", "d1")).code, 0)
+  assert.deepEqual(marksAtSend, [1, 1], "표시 없이 글을 보냈다")
 })
 
 test("이유가 없거나 비면 거절하고 worker 에게 아무것도 보내지 않는다", async () => {
@@ -225,6 +235,35 @@ test("끝난 worker 는 일시 중지하지 않고, 남은 표시는 푸는 명�
   assert.equal(send.sent().length, 1, "끝난 worker 에게 메시지를 보냈다")
 })
 
+test("일시 중지한 worker 가 끝난 뒤 pause 를 다시 불러도 루프가 완료 보고를 확인할 때까지 표시를 지우지 않는다", async () => {
+  await run("pause", "--dispatch", "d1", "--reason", "앞 이유")
+  for (const status of ["completed", "failed"]) {
+    worker({ status })
+    const again = await run("pause", "--dispatch", "d1", "--reason", "새 이유")
+    assert.equal(again.code, 3, again.stdout + again.stderr)
+    assert.match(again.stdout, /^PAUSE-SKIP d1 끝난 dispatch 다/)
+    assert.equal(marks().length, 1, "표시를 지우면 루프가 일찍 온 완료 보고를 되돌려 멈춘 일이 다시 움직인다")
+    assert.equal(markedReason(), "앞 이유")
+  }
+  assert.equal(send.sent().length, 1, "끝난 worker 에게 메시지를 보냈다")
+})
+
+for (const status of ["pending", "dispatched"])
+  test(`아직 뜨는 중인 worker(${status})도 끝난 것으로 보지 않고 멈추고 푼다`, async () => {
+    worker({ status })
+    assert.equal((await run("pause", "--dispatch", "d1", "--reason", "이유")).stdout, "PAUSED d1 이유")
+    assert.equal(marks().length, 1)
+    assert.equal((await run("unpause", "--dispatch", "d1")).stdout, "UNPAUSED d1")
+  })
+
+test("실패로 끝난 worker 는 일시 중지했다고 하지 않는다", async () => {
+  worker({ status: "failed" })
+  const refused = await run("pause", "--dispatch", "d1", "--reason", "이유")
+  assert.equal(refused.code, 3, refused.stdout + refused.stderr)
+  assert.match(refused.stdout, /^PAUSE-SKIP d1 끝난 dispatch 다\(failed\)/)
+  assert.deepEqual([send.sent(), marks()], [[], []])
+})
+
 test("일시 중지하지 않은 worker 를 풀려고 하면 worker 를 건드리지 않고 알린다", async () => {
   const skipped = await run("unpause", "--dispatch", "d1")
   assert.equal(skipped.code, 3)
@@ -280,6 +319,28 @@ test("일시 중지 표시에는 띄운 기록이 있으면 부른 저장소를,
     delete process.env.ORCH_DIR
   }
   assert.equal((await run("pause", "--dispatch", "d1", "--reason", "이유")).code, 0)
+  assert.equal(marked().repo, repo)
+})
+
+test("worker 워크트리가 지워지고 띄운 기록도 없으면 부른 저장소를 표시의 주인으로 적지 않는다", async () => {
+  worker({ worktree: join(repo, "gone") })
+  assert.equal((await run("pause", "--dispatch", "d1", "--reason", "이유")).code, 0)
+  assert.equal(marked().repo, "")
+})
+
+test("워크트리에서 멈춰도 표시에는 루프가 맡는 주 checkout 을 적는다", async () => {
+  mkdirSync(join(repo, ".git"))
+  const linked = join(repo, "worktrees", "w1")
+  linkedWorktree(repo, linked)
+  await inProcess(
+    () => {
+      recordLaunch(repo, { dispatch: "d1", terminal: "term1", worktree: linked, run: "R", spec: null })
+      return 0
+    },
+    { cwd: repo, env, runner },
+  )
+  const paused = await call(pauseMain, ["pause", "--dispatch", "d1", "--reason", "이유"], linked)
+  assert.equal(paused.code, 0, paused.stdout + paused.stderr)
   assert.equal(marked().repo, repo)
 })
 

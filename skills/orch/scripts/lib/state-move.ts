@@ -31,7 +31,7 @@ import { alive, sameProcess } from "./process.ts"
 import { folderOf, isWholeFolder, MARKER_TEXT, UNKNOWN, type Layout } from "./state-folders.ts"
 import { parseHold, type Hold } from "./state-move-hold.schema.ts"
 import { parseLast, type LastFile, type MoveResult } from "./state-move-last.schema.ts"
-import { parseMove, type Count, type Entry, type MoveRecord } from "./state-move.schema.ts"
+import { parseMove, type Count, type Entry, type LatePlace, type MoveRecord } from "./state-move.schema.ts"
 
 export type { LastFile, MoveOutcome, MoveResult, Pending } from "./state-move-last.schema.ts"
 export type MoveAnswer = { kind: "done"; result: MoveResult } | { kind: "deferred"; reason: string }
@@ -317,11 +317,22 @@ function compare(base: string, record: MoveRecord): string[] {
   })
 }
 
-// 옛 버전이 옮기는 동안 다시 만든 state 폴더를 치운다. 이름을 진행 기록에 먼저 적는다
+// 늦게 생긴 것의 이름과 둘 자리를 치우기 전에 진행 기록에 적는다. 적은 직후 죽으면 이어 할 때 다시 적으므로, 겹친 것과 쓰지 않은 자리는 finish 가 뺀다
+function noteLate(at: Places, record: MoveRecord, found: LatePlace[]): void {
+  record.late.push(...found.map(({ name }) => name))
+  record.late_places = [...(record.late_places ?? []), ...found]
+  writeRecord(at, record)
+}
+
+// 옛 버전이 옮기는 동안 다시 만든 state 폴더를 치운다
 function setAsideLate(at: Places, record: MoveRecord, base: string): void {
   const name = `late-${Date.now()}`
-  record.late.push(...filesUnder(at.state).map((file) => file.slice(at.state.length + 1)))
-  writeRecord(at, record)
+  const files = filesUnder(at.state).map((file) => file.slice(at.state.length + 1))
+  noteLate(
+    at,
+    record,
+    files.map((file) => ({ name: file, place: `${name}/${file}` })),
+  )
   mkdirSync(base, { recursive: true })
   step("다시 생긴 폴더", () => renameSync(at.state, join(base, name)))
 }
@@ -352,16 +363,10 @@ function forward(at: Places, record: MoveRecord): void {
     }
     // 목록을 만든 뒤 생긴 것
     for (const name of readdirSync(at.stateMoving)) {
-      record.late.push(name)
-      writeRecord(at, record)
       const dir = join(at.storeMoving, "unknown")
-      shift(
-        join(at.stateMoving, name),
-        join(
-          dir,
-          freeName(name, (one) => kindOf(join(dir, one)) !== null),
-        ),
-      )
+      const place = freeName(name, (one) => kindOf(join(dir, one)) !== null)
+      noteLate(at, record, [{ name, place }])
+      shift(join(at.stateMoving, name), join(dir, place))
     }
     mkdirSync(at.storeMoving, { recursive: true })
     step("빈 폴더", () => rmdirSync(at.stateMoving))
@@ -410,6 +415,13 @@ function backward(at: Places, record: MoveRecord): void {
   }
 }
 
+// 늦게 생긴 것이 끝난 배치에서 실제로 있는 자리. 되돌리면 unknown/ 의 것도 state/ 바로 아래로 간다
+function latePlaces(at: Places, record: MoveRecord): LatePlace[] {
+  const base = record.direction === "new" ? "store/unknown" : "state"
+  const places = new Map((record.late_places ?? []).map(({ name, place }) => [`${base}/${place}`, name]))
+  return [...places].filter(([place]) => kindOf(join(at.root, place)) !== null).map(([place, name]) => ({ name, place }))
+}
+
 function finish(at: Places, record: MoveRecord): MoveResult {
   const kept = record.entries!.filter((entry) => !entry.removed)
   const sum = (key: "files" | "bytes" | "lines") => kept.reduce((total, entry) => total + (entry[key] ?? 0), 0)
@@ -426,7 +438,8 @@ function finish(at: Places, record: MoveRecord): MoveResult {
     removed: record.entries!.filter((entry) => entry.removed && (record.direction === "new" || kindOf(join(at.state, entry.old)) === null)).map((entry) => entry.old),
     trash: record.trash,
     unknown: kept.filter((entry) => entry.new.startsWith("unknown/")).map((entry) => entry.old),
-    late: record.late,
+    late: [...new Set(record.late)],
+    late_places: latePlaces(at, record),
     diff: record.diff,
     notified: false,
   }

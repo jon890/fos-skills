@@ -2315,7 +2315,7 @@ test("틱이 도는 사이 지시서를 클라우드에서만 시작하도록 �
 // ---- 담당 저장소 ----
 
 // repo 의 루프가 담당 저장소 other 의 대기 목록을 다시 시도하는 틱. Orca 와 띄우기는 함수가 답하고, 다시 띄운 지시서와 보낸 알림을 적는다
-async function coveredTick(over: { runList?: boolean; workers?: Record<string, unknown>[]; read?: () => RunResult; ctx?: Partial<StepContext> } = {}) {
+async function coveredTick(over: { runList?: boolean; workers?: Record<string, unknown>[]; read?: (handle: string) => RunResult; ctx?: Partial<StepContext> } = {}) {
   const launches: string[] = []
   const sent: string[] = []
   const reply = (result: unknown): RunResult => ({ code: 0, stdout: JSON.stringify({ ok: true, result }), stderr: "", timedOut: false })
@@ -2326,8 +2326,12 @@ async function coveredTick(over: { runList?: boolean; workers?: Record<string, u
   ]
   const orca = (args: string[]): RunResult => {
     if (args[1] === "run-list") return over.runList === false ? failed : reply({ runs })
-    if (args[1] === "read" && over.read) return over.read()
-    if (args[0] === "terminal") return reply({ terminals: runs.map((run) => ({ handle: run.coordinator_handle, agentIdentity: "claude", connected: true })), truncated: false })
+    if (args[1] === "read" && over.read) return over.read(args[args.indexOf("--terminal") + 1])
+    if (args[0] === "terminal") {
+      // worker 의 터미널은 에이전트가 끝난 셸이다. Orca 는 셸이면 agentIdentity 칸을 빼고 답한다
+      const shells = (over.workers ?? []).map((row) => ({ handle: row.agentTerminalHandle, connected: true }))
+      return reply({ terminals: [...runs.map((run) => ({ handle: run.coordinator_handle, agentIdentity: "claude", connected: true })), ...shells], truncated: false })
+    }
     if (args[0] === "repo") return reply({ repos: [] })
     if (args[1] === "worker-list") return reply({ workers: (over.workers ?? []).filter((row) => row.runId === args[args.indexOf("--run") + 1]), scope: { source: "flag" }, page: {} })
     if (args[1] === "send") return reply({ message: { id: `msg_${sent.push(args[args.indexOf("--body") + 1])}` } })
@@ -2361,7 +2365,8 @@ async function covered(over: Partial<Wait> = {}): Promise<void> {
   process.env.ORCH_CAPACITY_FORCE = "open"
 }
 
-test("끊긴 실행의 화면 읽기가 시간을 넘기면 다른 Run 과 담당 저장소의 확인도 다음 틱으로 미룬다", async () => {
+// 메인 저장소의 두 Run 과 담당 저장소에 끊긴 실행을 기다리는 표시를 하나씩 둔다
+async function lostStarts() {
   await covered()
   await editLaunchWaits(other, (rows) => void rows.splice(0))
   const starts = [
@@ -2379,6 +2384,11 @@ test("끊긴 실행의 화면 읽기가 시간을 넘기면 다른 Run 과 담�
   const workers = starts.map(([, id, run]) => ({ dispatchId: `ctx_${id}`, taskId: `task_${id}`, runId: run, dispatchStatus: "failed", workerState: "abandoned", agentTerminalHandle: `term_${id}` }))
   const ctx = { runs: ["run_a", "run_b"].map((run) => ({ run, specsDir: null })) } as unknown as Partial<StepContext>
   const held = () => [repo, other].map((at) => workAssignments(at).filter((row) => row.pending).length)
+  return { workers, ctx, held }
+}
+
+test("끊긴 실행의 화면 읽기가 시간을 넘기면 다른 Run 과 담당 저장소의 확인도 다음 틱으로 미룬다", async () => {
+  const { workers, ctx, held } = await lostStarts()
   let reads = 0
   await coveredTick({ workers, ctx, read: () => (reads++, { code: 124, stdout: "", stderr: "", timedOut: true }) })
   assert.deepEqual([reads, held()], [1, [2, 1]])
@@ -2386,6 +2396,36 @@ test("끊긴 실행의 화면 읽기가 시간을 넘기면 다른 Run 과 담�
   await coveredTick({ workers, ctx, read: () => shell })
   assert.deepEqual(held(), [0, 0])
 })
+
+for (const [slow, order, left] of [
+  ["term_1", ["term_2", "term_3", "term_1"], [1, 0]],
+  ["term_3", ["term_3"], [0, 1]],
+] as const) {
+  test(`${slow} 의 화면 읽기가 틱마다 시간을 넘겨도 다음 틱은 다른 Run 과 담당 저장소의 표시를 먼저 확인하고, 풀리면 정리한다`, async () => {
+    const { workers, ctx, held } = await lostStarts()
+    const reads: string[] = []
+    const answer = (stuck: string | null) => (handle: string) => {
+      reads.push(handle)
+      if (handle === stuck) return { code: 124, stdout: "", stderr: "", timedOut: true }
+      return { code: 0, stdout: JSON.stringify({ ok: true, result: { terminal: { tail: ["$ "] } } }), stderr: "", timedOut: false }
+    }
+    // 메인 루프의 작업 폴더가 ORCH_DIR 로 정해져 있어도 담당 저장소의 표시는 그 저장소에서 정리한다
+    const tick = async (stuck: string | null) => {
+      process.env.ORCH_DIR = join(repo, ".orch")
+      try {
+        await coveredTick({ workers, ctx, read: answer(stuck) })
+      } finally {
+        delete process.env.ORCH_DIR
+      }
+    }
+    await tick(slow)
+    reads.splice(0)
+    await tick(slow)
+    assert.deepEqual([reads, held()], [order, left])
+    await tick(null)
+    assert.deepEqual(held(), [0, 0])
+  })
+}
 
 test("담당 저장소에 자기 메인이 없으면 대신 띄우고, 있거나 있는지 모르면 띄우지 않는다", async () => {
   await covered()

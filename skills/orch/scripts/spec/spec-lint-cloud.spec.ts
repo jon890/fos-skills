@@ -3,6 +3,7 @@ import assert from "node:assert/strict"
 import { rmSync } from "node:fs"
 import { afterEach, beforeEach } from "node:test"
 import { cloudRow, cloudSpec, cloudWorld, type CloudWorld } from "../../tests/helpers/cloud-world.ts"
+import { memoryOf } from "../../tests/fixtures/github-spec.ts"
 import { test } from "../../tests/helpers/lock-test.ts"
 import { cloudFile, editCloudRecords, endCloud, foundPr, updateCloudRecord } from "../lib/cloud/records.ts"
 import { saveText } from "../lib/fs.ts"
@@ -142,6 +143,16 @@ test("맥에만 있는 경로는 막지 않고 줄마다 경고한다", () => {
       [false, ".orch/specs/c.md"],
     ],
   )
+})
+
+test("클라우드에 맡기지 않은 지시서와 이미 띄운 지시서에는 클라우드 조건을 묻지 않는다", () => {
+  const lines = ["permissions: [ push ]"]
+  assert.deepEqual(cloudOnly(lint(cloudSpec(world.repo, "local", { lines }))), [])
+  const active = marked(...lines)
+  const relaunch = (specs: string[]) => world.run(() => lintSpecs({ repo: world.repo, specs, active: [active], recommend: fixedRecommend(null) }))
+  assert.deepEqual(cloudOnly(relaunch([active])), [])
+  assert.deepEqual(cloudOnly(relaunch([pathsSpec("next", "src/b/y.ts")])), [])
+  assert.ok(cloudOnly(lint(active)).some((row) => row.blocking))
 })
 
 test("꺼 둔 저장소에서는 표시를 무시한다", () => {
@@ -331,6 +342,55 @@ test("클라우드 작업의 브랜치를 이어받는 지시서와 그 작업 �
   const next = cloudSpec(world.repo, "next", { lines: ["branch: claude/renamed", 'paths: [ "src/run/" ]'] })
   assert.deepEqual(overlaps(lint(next)), [])
   assert.deepEqual(overlaps(lint(own)), [])
+})
+
+test("고친 파일을 모르는 클라우드 작업의 브랜치를 이어받으면 막지 않고, 같은 경로를 맡은 다른 클라우드 작업과는 막는다", () => {
+  cloudRun(null)
+  const next = cloudSpec(world.repo, "next", { lines: ["branch: feat/run", 'paths: [ "src/run/b.ts" ]'] })
+  assert.deepEqual(overlaps(lint(next)), [])
+  pathsSpec("other", "src/run/")
+  editCloudRecords(world.repo, (rows) => void rows.push(cloudRow("other", world.repo, { state: "running" })))
+  const found = overlaps(lint(next))
+  assert.deepEqual(
+    found.map((row) => [row.blocking, /클라우드에서 도는 작업 (\w+)/.exec(row.text)?.[1]]),
+    [[true, "other"]],
+  )
+})
+
+test("PR 의 파일 목록을 읽지 못하거나 이름이 없는 행이 섞이면 선언한 경로로 막는다", () => {
+  cloudRun(7)
+  compared(null)
+  pullRequest(7, [])
+  for (const files of [undefined, ["docs/run.md", { status: "modified" }]]) {
+    if (files) pullRequest(7, files)
+    else delete world.github.state.files["7"]
+    assert.match(overlaps(lint(pathsSpec("other", "src/run/b.ts")))[0]?.text ?? "", /다 알 수 없어/, JSON.stringify(files))
+  }
+})
+
+test("열린 PR 목록의 행에 주소나 head 가 빠졌으면 그 PR 을 따로 읽어 실제로 고친 파일로 판정한다", () => {
+  cloudRun(1)
+  const url = "https://github.com/octo/app/pull/1"
+  const state = { prs: { "1": { url, headRefOid: HEAD } }, files: { "1": [{ filename: "src/run/a.ts" }] } }
+  const listed = world.extra
+  for (const [row, fetched, method] of [
+    [{ number: 1, headRefOid: HEAD }, null, "pulls.files"],
+    [{ number: 1, url }, ["src/run/a.ts"], "pulls.view"],
+  ] as const) {
+    world.github = memoryOf({ state, lists: [{ query: { state: "open" }, rows: [row] }] })
+    world.extra = listed
+    compared(fetched && [...fetched])
+    assert.deepEqual(overlaps(lint(pathsSpec("other", "src/run/b.ts"))), [])
+    assert.equal(githubCalls().at(-1), method)
+  }
+})
+
+test("기록에 origin/ 을 붙여 적은 base 도 그 원격 브랜치와 비교한다", () => {
+  cloudRun(1)
+  pullRequest(1, [])
+  updateCloudRecord(world.repo, "run", (row) => void Object.assign(row, { base: "origin/design/x" }))
+  compared(["src/run/a.ts"], HEAD, "design/x")
+  assert.deepEqual(overlaps(lint(pathsSpec("other", "src/run/b.ts"))), [])
 })
 
 test("지시서가 지워진 기록은 건너뛰고, 기록을 읽지 못하면 막는다", () => {

@@ -1,13 +1,15 @@
 // 보드 사진 명령(scripts/docs/render-board-shots.ts)의 판단 테스트. Claude Code 와 Chrome 은 띄우지 않는다.
 
 import assert from "node:assert/strict"
+import type { spawn } from "node:child_process"
+import { EventEmitter } from "node:events"
 import { existsSync, readFileSync, statSync } from "node:fs"
 import { delimiter, join } from "node:path"
 import { test } from "node:test"
 import { captureOutput } from "../../modules/testkit/capture.ts"
 import { tempDir } from "../../modules/testkit/temp.ts"
 import { useSpawn } from "../lib/spawn.ts"
-import { demoEnv } from "./board-shot/capture.ts"
+import { capture, demoEnv } from "./board-shot/capture.ts"
 import { demoData, type Scene, writeDemo } from "./board-shot/demo.ts"
 import { cellWidth, completePng, cropOf } from "./board-shot/draw.ts"
 import { respond } from "./board-shot/fake-cli.ts"
@@ -58,6 +60,29 @@ test("Claude Code 에는 임시 홈과 가짜 키만 넘기고 이 세션의 환
     [],
   )
 })
+
+// Node 의 spawn 은 파일을 더 열 수 없으면(EMFILE) 던지지 않고 pid 와 파이프가 없는 자식을 돌려준 뒤, 다음 틱에 error 와 close 를 낸다
+const starved = (() => {
+  const child = Object.assign(new EventEmitter(), { kill: () => false })
+  process.nextTick(() => {
+    child.emit("error", Object.assign(new Error("spawn demo EMFILE"), { code: "EMFILE" }))
+    child.emit("close", -24, null)
+  })
+  return child
+}) as unknown as typeof spawn
+
+for (const [name, first, message] of [
+  ["머지 큐 차례로 보일 프로세스를", starved, "머지 큐 차례로 보일 프로세스를 띄우지 못했다: spawn demo EMFILE"],
+  ["가상 터미널을", (() => Object.assign(new EventEmitter(), { pid: 7, kill: () => true })) as unknown as typeof spawn, "Claude Code 가 화면을 찍기 전에 끝났다: spawn demo EMFILE"],
+] as const) {
+  test(`파일을 더 열 수 없어 ${name} 띄우지 못하면(EMFILE) 이유와 함께 거절한다`, async (t) => {
+    const before = useSpawn((() => ({ status: 0, stdout: "abc1234\n", stderr: "" })) as never)
+    t.after(() => useSpawn(before))
+    const starts = [first, starved]
+    const start = ((...args: Parameters<typeof spawn>) => (starts.shift() ?? assert.fail("더 띄웠다"))(...args)) as typeof spawn
+    await assert.rejects(capture(tempDir("board-shot-", t), "overview", "/plugin", "claude", { cols: 174, rows: 90 }, start), { message })
+  })
+}
 
 // 왼쪽 네 칸은 대화이고 첫 세로줄 뒤가 보드 창이다
 const SCREEN = ["대화│ 전체 진행률 6/11", "    │╭──────────────╮", "    ││ 진행 중  2   │", "    ││ ▶ 주문 작업 중 터미널 이동│", "    │╰──────────────╯", "    │"]

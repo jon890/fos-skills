@@ -3,6 +3,7 @@ import { readFileSync, statSync, writeFileSync } from "node:fs"
 import { homedir } from "node:os"
 import { basename, isAbsolute, join, normalize, relative, resolve } from "node:path"
 import { acquireLock, releaseLock } from "../coordinator/events.ts"
+import { terminalFactsOf } from "../coordinator/main-coordinator.ts"
 import { atomicWrite, realPath, savedText } from "../fs.ts"
 import { stateFile } from "../state-layout.ts"
 import { outsideFences } from "../spec/common-rules.ts"
@@ -13,6 +14,7 @@ import { git } from "../git.ts"
 import { objectOr } from "../../core/json.ts"
 import { backgroundWork, choicePrompt, readScreen, screenLines, screenRendered } from "../../core/screen.ts"
 import { orcaJson } from "../orca.ts"
+import { shQuote } from "../py.ts"
 import { identity, sameIdentity } from "../process.ts"
 import { isLive, LOST_WORKER, terminalGone } from "../worker/worker-state.ts"
 import { launchHistory, recordHistory } from "./launch-history.ts"
@@ -300,18 +302,21 @@ export async function releaseStalePending(repo: string, request: Request, probe:
     return { released: false, reason: `${since}.${when} Orca 실행과 이력을 먼저 확인한다` }
   }
   if (ownerMayLive(pending.owner)) return { released: false, reason: `${since}. 그 띄우기(pid ${pending.owner?.pid})가 아직 돈다` }
-  if (receipt?.task) {
+  if (receipt) {
     const shown = showDispatch(receipt.dispatch)
     if (!shown.ok) return { released: false, reason: `${since}. 그 실행을 조회하지 못했다(${shown.error}). 조회가 되면 다시 부른다` }
-    const outcome = shown.row ? startOutcome(shown.row, receipt.task, { timedOut: false }) : "ended"
+    // Task 번호가 없는 영수증은 조회한 실행의 Task 로 판정한다. 그것도 모르면 끝났는지 모르는 실행이다
+    const task = receipt.task || (typeof shown.row?.taskId === "string" && shown.row.taskId) || null
+    const outcome = !shown.row ? "ended" : task ? startOutcome(shown.row, task, { timedOut: false }) : "unknown"
+    const handles = shown.row ? terminalHandles(shown.row) : []
     return update(repo, (rows) => {
       const current = rows.find((entry) => entry.work_id === row.work_id)
       if (current?.pending?.token !== pending.token) return { released: false, reason: "확인하는 사이 그 시작의 표시가 정리됐다. 다시 부른다" }
-      const settled = settleReceipt(repo, current, receipt, outcome)
+      const settled = settleReceipt(repo, current, { ...receipt, task }, outcome)
       if (settled === "ended") return { released: true }
       return {
         released: false,
-        reason: settled === "started" ? `dispatch ${receipt.dispatch} 가 이미 시작한 작업이다. Orca 실행과 이력을 먼저 확인한다` : unverified(pending.at, receipt.dispatch),
+        reason: settled === "started" ? `dispatch ${receipt.dispatch} 가 이미 시작한 작업이다. Orca 실행과 이력을 먼저 확인한다` : unverified(pending.at, receipt.dispatch, handles),
       }
     })
   }
@@ -325,13 +330,17 @@ export async function releaseStalePending(repo: string, request: Request, probe:
   })
 }
 
-// 끝났는지 확인하지 못한 실행. 사람이 보고 푸는 방법을 함께 적는다. 실측에서 반납된 실행은 모두 exited 판정이라 반납한 뒤 다시 부르면 풀린다
-function unverified(at: string, dispatch: string): string {
+// 끝났는지 확인하지 못한 실행. 사람이 보고 푸는 방법을 함께 적는다. 실측에서 반납된 실행은 모두 exited 판정이라 반납한 뒤 다시 부르면 풀린다.
+// worker-release 는 버려진 worker 의 살아 있는 터미널을 닫지 않고 retained 로 답해, 남은 터미널은 먼저 닫게 한다.
+// terminal close 에는 worker-release 의 보호가 없어 누가 쓰는지 먼저 보게 한다. 소유한 터미널이 없는 실행도 retained 로 답하므로 그때도 한 번은 다시 부르게 한다
+function unverified(at: string, dispatch: string, handles: string[]): string {
+  const close = (handles.length ? handles.map(shQuote) : ["<터미널>"]).map((handle) => `\`orca terminal close --terminal ${handle}\``).join(", ")
   return (
     `${at} 에 부른 시작의 dispatch ${dispatch} 가 끝났는지 확인하지 못해 막는다. ` +
     `\`orca orchestration worker-show --dispatch ${dispatch} --full\` 로 상태와 터미널을 본다. 에이전트가 아직 일하거나 선택을 기다리면 그 실행을 이어 간다. ` +
-    `끝난 것을 확인했으면 \`orca orchestration worker-release --dispatch ${dispatch}\` 로 반납한 뒤 같은 명령을 다시 부른다. ` +
-    `Orca 밖에서 연 터미널이라 반납되지 않으면 새 워크트리와 새 브랜치로 띄운다`
+    `끝난 것을 확인했는데 터미널이 남아 있으면, 다른 실행이 다시 쓰거나 사용자가 남긴 터미널이 아닌지 먼저 확인하고 ${close} 로 닫는다. ` +
+    `그다음 \`orca orchestration worker-release --dispatch ${dispatch}\` 로 반납하고, 응답이 \`retained\` 여도 같은 명령을 한 번 다시 부른다. ` +
+    `그래도 막히면 새 워크트리와 새 브랜치로 띄운다`
   )
 }
 
@@ -395,22 +404,26 @@ function startOutcome(worker: WorkerRow | undefined, task: string, round: Lookup
 // 화면 읽기와 worker-show 를 기다리는 한도. 넘으면 모르는 것으로 본다. 루프가 끊긴 실행마다 오래 멈추지 않게 한다
 const LOOKUP_MS = 10_000
 
-// 한 틱의 조회. 한 번 시간을 넘기면 Orca 가 응답하지 않는 것으로 보고 나머지 조회를 다음 틱으로 미룬다
-export type LookupRound = { timedOut: boolean }
+// 한 틱의 조회. 한 번 시간을 넘기면 Orca 가 응답하지 않는 것으로 보고 나머지 조회를 다음 틱으로 미룬다.
+// postponed 를 주면 앞 틱에서 시간을 넘긴 확인을 바로 하지 않고 거기에 모은다. 부른 쪽이 다른 확인을 모두 마친 뒤 since 가 이른 것부터 부른다.
+// 한 터미널이 계속 시간을 넘겨도 그 뒤의 Run 과 저장소가 틱마다 미뤄지지 않게 한다
+export type LookupRound = { timedOut: boolean; postponed?: { repo: string; since: string; check: () => Promise<unknown> }[] }
 
 // 끊긴 것으로 보이는 실행. Orca 가 배정만 버리고 에이전트는 계속 돌 수 있어 worker-state.ts 의 judge 처럼 화면을 본다.
 // judge 와 달리 화면을 읽지 못하면 끊긴 것으로 보지 않는다. 다른 컴퓨터의 실행(server 칸이 있는 행도)은 터미널 칸이 비어 오고 여기서 화면을 볼 수 없어 늘 모르는 것이다.
 // terminal_handle_stale 은 터미널이 없을 때도, 화면이 다시 로드될 때도 나온다. 끝난 근거가 따로 있을 때만 없는 것으로 본다.
-// 화면이 일하는 중이 아니어도 사람의 선택이나 백그라운드 작업을 기다리면 이어서 일할 수 있어 끝난 것으로 보지 않는다
+// 화면이 일하는 중이 아니어도 사람의 선택이나 백그라운드 작업을 기다리면 이어서 일할 수 있어 끝난 것으로 보지 않는다.
+// 화면을 알아보지 못하면(unknown) 에이전트가 없는 셸로 확인될 때만 끝난 것으로 본다. 하위 에이전트 목록이 길어 입력란이 밀렸거나 막 시작한 화면일 수 있다.
+// 셸의 프롬프트가 ❯ 면 막 시작한 화면의 `❯ claude ...` 가 쓰다 만 입력란(draft)으로 읽혀 함께 확인한다
 function lostOutcome(worker: WorkerRow, round: LookupRound, remote: boolean): StartOutcome {
   if (remote || worker.server !== undefined) return "unknown"
-  const handles = new Set([worker.agentTerminalHandle, objectOr(worker.resource).terminalHandle].filter((handle) => typeof handle === "string" && handle !== ""))
+  const handles = terminalHandles(worker)
   // 터미널이 생기지 않은 dispatch 는 terminalState 가 null 이다(worker-pages.ts). 터미널이 남았는데 handle 을 모르면 화면을 볼 수 없다
-  if (!handles.size && typeof worker.terminalState === "string" && worker.terminalState !== "released" && !terminalGone(worker)) return "unknown"
+  if (!handles.length && typeof worker.terminalState === "string" && worker.terminalState !== "released" && !terminalGone(worker)) return "unknown"
   let waiting = false
   for (const handle of handles) {
     if (round.timedOut) return "unknown"
-    const read = orcaJson<unknown>(["terminal", "read", "--terminal", String(handle), "--screen"], { timeoutMs: LOOKUP_MS })
+    const read = orcaJson<unknown>(["terminal", "read", "--terminal", handle, "--screen"], { timeoutMs: LOOKUP_MS })
     if (!read.ok) {
       round.timedOut ||= !!read.timedOut
       if (read.rejected && read.error.startsWith("terminal_not_found")) continue
@@ -423,8 +436,25 @@ function lostOutcome(worker: WorkerRow, round: LookupRound, remote: boolean): St
     const { state } = readScreen(lines)
     if (state === "working") return "started"
     if (state === "permission" || choicePrompt(lines) || backgroundWork(lines)) waiting = true
+    else if ((state === "unknown" || state === "draft") && !shellOnly(handle, round)) waiting = true
   }
   return waiting ? "unknown" : "ended"
+}
+
+function terminalHandles(worker: WorkerRow): string[] {
+  const given = [worker.agentTerminalHandle, objectOr(worker.resource).terminalHandle]
+  return [...new Set(given.filter((handle): handle is string => typeof handle === "string" && handle !== ""))]
+}
+
+// 에이전트가 없는 셸로 확인된 터미널인가. 목록을 읽지 못했거나 잘렸거나 그 터미널이 없으면 확인하지 못한 것이다
+function shellOnly(handle: string, round: LookupRound): boolean {
+  const listed = orcaJson<Parameters<typeof terminalFactsOf>[0]>(["terminal", "list", "--limit", "10000"], { timeoutMs: LOOKUP_MS })
+  if (!listed.ok) {
+    round.timedOut ||= !!listed.timedOut
+    return false
+  }
+  const facts = terminalFactsOf(listed.data)
+  return typeof facts !== "string" && facts.get(handle)?.agent === false
 }
 
 // worker-show 의 observation.status 가 exited 인가. worker 목록의 행에는 이 칸이 없어 그 dispatch 를 조회한다
@@ -464,7 +494,7 @@ function showDispatch(dispatch: string): { ok: true; row: WorkerRow | null } | {
 // 영수증이 온 표시를 정리한다. 이력에 시작이 남아 있으면 outcome 보다 앞선다. unknown 이면 아무것도 바꾸지 않는다
 function settleReceipt(repo: string, row: WorkAssignment, receipt: LaunchHistory, outcome: StartOutcome): StartOutcome {
   const task = receipt.task ?? null
-  const recorded = launchHistory(repo).some((entry) => entry.dispatch === receipt.dispatch && entry.task === task && entry.work_id === row.work_id)
+  const recorded = launchHistory(repo).some((entry) => entry.dispatch === receipt.dispatch && (!task || !entry.task || entry.task === task) && entry.work_id === row.work_id)
   const settled = recorded ? "started" : outcome
   if (settled === "unknown") return settled
   if (settled === "started" && !recorded) recordHistory(repo, receipt)
@@ -484,16 +514,43 @@ export async function reconcileWaitingAssignments(repo: string, run: string, rea
   if (!workers.ok) throw new Error(workers.error)
   const byDispatch = new Map(workers.rows.map((row) => [row.dispatchId, row]))
   // 화면을 읽을 수 있어 잠금을 잡기 전에 정한다. 목록에 없는 실행은 여기서 풀지 않는다(releaseStalePending)
-  const judged = pending.flatMap((entry) => {
-    const { task, dispatch } = entry.receipt
-    return task ? [{ ...entry, outcome: startOutcome(byDispatch.get(dispatch), task, round, entry.current.remote) }] : []
+  const settle = async (entries: typeof pending, roundOf: (current: PendingStart) => LookupRound) => {
+    const judged = entries.flatMap((entry) => {
+      const { task, dispatch } = entry.receipt
+      if (!task) return []
+      const lookups = roundOf(entry.current)
+      const looked = !lookups.timedOut
+      const outcome = startOutcome(byDispatch.get(dispatch), task, lookups, entry.current.remote)
+      return [{ ...entry, outcome, looked, timedOut: lookups.timedOut }]
+    })
+    await update(repo, (rows) => {
+      for (const { workId, current, receipt, outcome, looked, timedOut } of judged) {
+        const row = rows.find((entry) => entry.work_id === workId && entry.pending?.token === current.token)
+        if (!row) continue
+        settleReceipt(repo, row, receipt, outcome)
+        if (!row.pending || !looked) continue
+        if (timedOut) row.pending.lookup_timed_out_at = new Date().toISOString()
+        else delete row.pending.lookup_timed_out_at
+      }
+    })
+    return judged
+  }
+  // 앞 틱에서 시간을 넘긴 표시는 조회 없이 정할 수 있을 때만 여기서 정리하고, 조회는 나머지를 모두 마친 뒤에 한다
+  const judged = await settle(pending, (current) => (current.lookup_timed_out_at ? { timedOut: true } : round))
+  const late = judged.flatMap((entry) => {
+    const since = entry.current.lookup_timed_out_at
+    return since && entry.outcome === "unknown" ? [{ repo, since, check: () => settle([entry], () => round) }] : []
   })
-  await update(repo, (rows) => {
-    for (const { workId, current, receipt, outcome } of judged) {
-      const row = rows.find((entry) => entry.work_id === workId && entry.pending?.token === current.token)
-      if (row) settleReceipt(repo, row, receipt, outcome)
-    }
-  })
+  if (round.postponed) round.postponed.push(...late)
+  else await checkPostponed(late, round, (entry) => entry.check())
+}
+
+// 뒤로 보낸 확인을 시간을 넘긴 지 오래된 것부터 한다. 이번 틱에 하나라도 시간을 넘기면 나머지는 다음 틱으로 미룬다
+export async function checkPostponed(postponed: NonNullable<LookupRound["postponed"]>, round: LookupRound, check: (entry: (typeof postponed)[number]) => Promise<unknown>): Promise<void> {
+  for (const entry of postponed.toSorted((a, b) => a.since.localeCompare(b.since))) {
+    if (round.timedOut) return
+    await check(entry)
+  }
 }
 
 export async function recoverAssignment(

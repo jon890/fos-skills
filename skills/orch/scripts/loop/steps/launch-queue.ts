@@ -80,7 +80,7 @@ import {
   type OpenPrGate,
 } from "../../lib/launch/launch-queue.ts"
 import { LAUNCH_RETRY, limitWaiting, nextRetry, readRetry, retryText, retryWaiting } from "../../lib/launch/launch-retry.ts"
-import { type LookupRound, reconcileWaitingAssignments, recoverAssignment } from "../../lib/launch/work-assignment.ts"
+import { checkPostponed, type LookupRound, reconcileWaitingAssignments, recoverAssignment } from "../../lib/launch/work-assignment.ts"
 import type { Launch } from "../../lib/launch/launched-workers.schema.ts"
 import { launchesAt, readLaunch, recordLaunch } from "../../lib/launch/launched.ts"
 import { TURN_BUSY_MS } from "../../lib/machine/launch-turn.ts"
@@ -883,7 +883,8 @@ async function retryCoveredLaunchWaits(repo: string, run: string, ctx: StepConte
 export async function checkLaunchQueue(ctx: StepContext, state: StepState, cloud: CloudDeps = {}): Promise<StepResult> {
   if (!ctx.primary) return {}
   let error: string | null = null
-  const lookups: LookupRound = { timedOut: false }
+  const postponed: NonNullable<LookupRound["postponed"]> = []
+  const lookups: LookupRound = { timedOut: false, postponed }
   for (const repo of new Set([ctx.repo, ...coveredRepos(ctx.repo)])) {
     try {
       if (repo === ctx.repo) {
@@ -899,5 +900,13 @@ export async function checkLaunchQueue(ctx: StepContext, state: StepState, cloud
       error ??= message
     }
   }
+  // 앞 틱에서 시간을 넘긴 확인은 모든 Run 과 저장소를 본 뒤에 한다
+  await checkPostponed(postponed, lookups, async ({ repo, check }) => {
+    try {
+      await (repo === ctx.repo ? check() : inCoveredRepo(check))
+    } catch (e) {
+      log(`WORK-ASSIGNMENT-RECOVERY-FAIL ${oneLine(e)}`)
+    }
+  })
   return error !== null || typeof ctx.previous?.launchQueue === "string" ? { errors: { launchQueue: error } } : {}
 }
