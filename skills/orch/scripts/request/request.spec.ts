@@ -2922,7 +2922,7 @@ test("요청을 받은 메인이 끝났으면 그 저장소를 맡은 메인이 
   rmSync(join(tmp, "run-list.count"))
   orca({ ...state, caller: "rH", run_list_alternates: true })
   assert.equal((await machine(answerArgs())).code, 1)
-  assert.equal(record(receiver, "R1").applied_scope_version ?? 1, 1)
+  assert.equal(record(receiver, "R1").scope_version ?? 1, 1)
   orca({ ...state, caller: "rH" })
   assert.equal((await machine(["get", "--repo", receiver, "--id", "R9"])).value.code, "REQUEST-UNKNOWN")
   const accepted = await machine(answerArgs())
