@@ -1,5 +1,5 @@
 import assert from "node:assert/strict"
-import fs, { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, writeFileSync } from "node:fs"
+import fs, { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, utimesSync, writeFileSync } from "node:fs"
 import { syncBuiltinESMExports } from "node:module"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
@@ -1102,6 +1102,101 @@ test("다른 프로세스가 막 만들어 아직 pid 를 적지 않은 잠금�
   writeFileSync(join(lock, "pid"), "")
   assert.equal(call(VIEW, { lockWaitMs: 0 }).stdout, "1")
   assert.equal(existsSync(lock), true)
+})
+
+const agedAt = (dir: string, ms: number) => utimesSync(dir, new Date(Date.now() - ms), new Date(Date.now() - ms))
+
+for (const [name, pid] of [
+  ["pid 파일이 없는", undefined],
+  ["pid 파일이 빈", ""],
+  ["pid 가 숫자가 아닌", "깨짐"],
+] as const) {
+  test(`${name} 채 오래 남은 잠금은 회수해 조회마다 65초를 기다리지 않고 캐시를 쓴다`, (t) => {
+    const { lock, call } = budgetWorld(t)
+    mkdirSync(lock, { recursive: true })
+    if (pid !== undefined) writeFileSync(join(lock, "pid"), pid)
+    agedAt(lock, 60_000)
+    const waited = fakeWaits(t)
+    assert.deepEqual(
+      [1, 2, 3].map(() => call(VIEW).stdout),
+      ["1", "1", "1"],
+    )
+    assert.ok(waited() <= 25, `${waited()}ms 를 기다렸다`)
+    assert.equal(existsSync(lock), false)
+  })
+}
+
+test("pid 를 적기 전에 꺼진 프로세스의 새 잠금은 30초가 지난 뒤에 회수한다", (t) => {
+  const { lock, call } = budgetWorld(t)
+  mkdirSync(lock, { recursive: true })
+  const waited = fakeWaits(t)
+  assert.equal(call(VIEW).stdout, "1")
+  assert.ok(waited() >= 29_900 && waited() <= 30_100, `${waited()}ms 를 기다렸다`)
+  assert.equal(call(VIEW).stdout, "1")
+})
+
+// name 의 fs 함수가 path 를 처음 다루는 때에 act 를 끼운다. 다른 프로세스가 그 순간에 한 일을 흉내 낸다
+function onceAt(t: TestContext, name: "readFileSync" | "statSync" | "writeFileSync", path: string, order: "before" | "after", act: () => void): () => boolean {
+  const real = fs[name] as (...args: unknown[]) => unknown
+  let done = false
+  const mocked = t.mock.method(fs, name, (...args: unknown[]) => {
+    const now = !done && args[0] === path
+    if (now) done = true
+    if (now && order === "before") act()
+    const value = real(...args)
+    if (now && order === "after") act()
+    return value
+  })
+  syncBuiltinESMExports()
+  t.after(() => {
+    mocked.mock.restore()
+    syncBuiltinESMExports()
+  })
+  return () => done
+}
+
+// 다른 프로세스가 앞 잠금을 회수하고 새로 잡은 상태로 만든다. 살아 있는 부모 프로세스의 pid 로 흉내 낸다
+function takeOver(lock: string): void {
+  rmSync(lock, { recursive: true, force: true })
+  mkdirSync(lock)
+  fs.appendFileSync(join(lock, "pid"), String(process.ppid))
+}
+
+for (const [name, pid, at] of [
+  ["죽은 pid 가 적힌", "99999999", "readFileSync"],
+  ["pid 가 없는", undefined, "statSync"],
+] as const) {
+  test(`${name} 잠금을 죽었다고 본 사이 다른 프로세스가 회수하고 새로 잡았으면 그 잠금을 지우지 않는다`, (t) => {
+    const { lock, call } = budgetWorld(t)
+    mkdirSync(lock, { recursive: true })
+    if (pid !== undefined) writeFileSync(join(lock, "pid"), pid)
+    agedAt(lock, 60_000)
+    const taken = onceAt(t, at, at === "statSync" ? lock : join(lock, "pid"), "after", () => takeOver(lock))
+    assert.equal(call(VIEW, { lockWaitMs: 0 }).stdout, "1")
+    assert.ok(taken())
+    assert.equal(readFileSync(join(lock, "pid"), "utf8"), String(process.ppid))
+  })
+}
+
+test("pid 를 적기 전에 멈춘 사이 회수되고 남이 새로 잡은 잠금에는 내 pid 를 덮어쓰지 않는다", (t) => {
+  const { lock, call } = budgetWorld(t)
+  const taken = onceAt(t, "writeFileSync", join(lock, "pid"), "before", () => takeOver(lock))
+  assert.equal(call(VIEW, { lockWaitMs: 0 }).stdout, "1")
+  assert.ok(taken())
+  assert.equal(readFileSync(join(lock, "pid"), "utf8"), String(process.ppid))
+})
+
+test("회수하다 꺼진 프로세스의 표시가 남아도 오래됐으면 치우고 잠금을 회수한다", (t) => {
+  const { lock, call } = budgetWorld(t)
+  const claim = `${lock}-reclaim`
+  for (const dir of [lock, claim]) {
+    mkdirSync(dir, { recursive: true })
+    agedAt(dir, 60_000)
+  }
+  const waited = fakeWaits(t)
+  assert.equal(call(VIEW).stdout, "1")
+  assert.ok(waited() <= 50, `${waited()}ms 를 기다렸다`)
+  assert.equal(existsSync(lock) || existsSync(claim), false)
 })
 
 // 다른 프로세스가 상태를 옮기는 중으로 보이게 한다. 옮기는 쪽은 살아 있는 부모 프로세스의 pid 로 흉내 낸다
