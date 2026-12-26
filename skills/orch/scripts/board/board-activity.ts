@@ -1,37 +1,53 @@
 // 항목 하나의 worker, 열린 PR, 바꿀 상태를 정한다. 보드 동기화(board-sync.ts)와 아침 정리(board-tidy.ts)가 함께 부른다.
 // 보드를 고치지 않는다. PR 상태는 부르는 쪽이 준 snapshot 으로만 묻고, 받은 PR 마다 한 번씩 칸에 적힌 순서로 부른다.
 //
-// 사람 차례: 열린 단계가 하나 이상이고 모두 사람 차례이며, 살아 있는 worker 와 열린 PR 이 없는 doing 항목은 wait 로 바꾼다.
-//     사람 차례는 [ask] 와, 시각도 사건도 아닌 [wait] 다([wait: 사용자], [wait: 다른 저장소 회신], 조건 없는 [wait], 잘못된 날짜).
-//     board.auto_advance 가 false 이면 [ask] 를 표시 없는 줄로 본다. 설정을 읽지 못하면 사람 차례로 상태를 바꾸지 않는다.
-//     [wait: YYYY-MM-DD HH:MM] 과 [wait: 사건 <이름>] 은 루프가 끝내므로 사람 차례가 아니다. 이번에 닫는 단계(closing)는 열린 단계에서 뺀다.
+// 기다리는 단계: 열린 단계가 하나 이상이고 모두 기다리는 단계이며, 살아 있는 worker, 도는 클라우드 작업, 열린 PR 이 없는 doing 항목은 wait 로 바꾼다.
+//     기다리는 단계는 셋이다.
+//       사람 차례        [ask] 와, 시각도 사건도 아닌 [wait] 다([wait: 사용자], [wait: PR #N 머지], 조건 없는 [wait], 잘못된 날짜)
+//       루프가 끝내는 것  [wait: YYYY-MM-DD HH:MM] 과 [wait: 사건 <이름>]
+//       다른 PR 의 사건   이 항목의 것이 아닌 PR 의 꼬리표(#N merge 따위)가 붙었고 표시가 [auto] 가 아닌 줄
+//     이 항목의 PR 은 pr, merged-pr, auto-undone 칸과 worker 줄에 적힌 번호, 그리고 열린 PR 가운데 항목이나 줄의 브랜치에서 올린 것이다. 제외한 PR 은 아니다.
+//     그 PR 의 꼬리표, stages 의 단계, 줄 앞 [merge] 같은 표시는 진행 중인 자기 일이라 doing 에 둔다. 내리는 것도 올리는 것도 정하지 않는다.
+//     board.auto_advance 가 false 이면 [ask] 를 표시 없는 줄로 본다. 설정을 읽지 못하면 상태를 바꾸지 않는다. 이번에 닫는 단계(closing)는 열린 단계에서 뺀다.
 //     열린 PR 과 조회 실패는 받은 PR 을 모두 본다. 하나라도 열려 있으면 열린 PR 이고, 하나라도 조회에 실패하면 상태를 바꾸지 않는다.
+//     열린 자기 PR 이 있으면 단계가 모두 다른 PR 을 기다려도 내리지 않는다. 그 PR 의 CI, 리뷰, 머지는 진행 중인 일이고,
+//     draft 가 아닌 열린 PR 은 wait 를 doing 으로 올리는 조건이라 내리면 틱마다 번갈아 바뀐다.
+//     클라우드 작업은 worker 줄이 없거나 바로 끝남으로 적히므로 그 기록(lib/cloud/records.ts)으로 본다. 기록이나 브랜치의 PR 을 읽지 못하면 내리지 않는다.
+//     클라우드 작업은 내리는 것만 막고 올리지는 않는다. 보드를 나눠 쓰는 다른 저장소의 루프는 그 기록을 보지 못해, 올리면 두 루프가 번갈아 바꾼다.
 //     wait 항목은 표시 없는 단계나 [auto] 가 열려 있거나, 살아 있는 worker 나 열린 PR 이 생기면 doing 으로 되돌린다.
 //     첫 열린 단계(번호가 가장 작고, 끝나지 않았고, 이번에 닫히지 않는 단계)가 사람 차례이고 살아 있는 worker 가 없으면,
 //     열린 PR 이 모두 draft 이거나 뒤 단계가 작업 단계(표시 없는 줄과 [auto])인 것만으로는 doing 으로 되돌리지 않는다.
 //     draft 가 아닌 열린 PR 이 하나라도 있으면 doing 으로 되돌린다. doing 을 wait 로 내리는 조건은 draft 여도 그대로다.
+//     이번에 wait 표시를 떼어(unmarked) 작업 단계가 된 줄이 있으면 첫 단계와 관계없이 되돌린다. 기다리던 일이 풀렸기 때문이다.
+//     이번에 단계를 끝내(emptied) 열린 단계가 없어진 wait 항목도 되돌린다. doing 이어야 단계를 모두 끝낸 항목으로 닫힌다(board-sync.ts).
 //     진행률이 없으면 doing 으로 바꾸지 않는다(board.ts 가 거절한다). doing 과 wait 가 아닌 항목은 바꾸지 않는다.
 //     사건 단계만 열린 wait 항목은 doing 으로 올리지 않는다.
 //
 // 두 명령의 다른 점: 부르는 쪽이 인자(ActivityInput)로 정하고, worker 를 읽는 방법의 차이는 결과(WorkerActivity)의 이름으로 나뉜다.
 //     skipPrs       동기화는 다른 저장소의 PR 과 되돌린 PR(stages 가 있거나 기능인 항목은 빼지 않는다)을, 정리는 이미 반영한 PR 과 되돌린 PR 을 뺀다
 //     elsewhere     동기화만 준다. 정리는 다른 저장소의 worker 줄이 있는 항목을 처음부터 보지 않는다
-//     ends, closing 동기화만 준다. 정리는 동기화가 끝난 뒤의 보드를 봐서 이번에 끝낼 것이 없다
+//     ends, closing, unmarked 동기화만 준다. 정리는 동기화가 끝난 뒤의 보드를 봐서 이번에 끝낼 것이 없다
+//     openPrs       동기화만 준다. 정리와 단계 명령은 열린 PR 목록을 읽지 않으므로, 그 목록이 있어야 정할 수 있는 항목은 그대로 둔다
+//
+// 단계 명령(board-edit.ts 의 step, add-step)은 commandStatus 로 같은 판정을 바로 한다. GitHub 를 부르지 않으므로 볼 PR 이 있는 항목은 다음 동기화에 맡긴다.
 
 import { basename } from "node:path"
 import { parseEventTag, stageTag } from "../../../../extensions/work-board/hooks/event-tags.js"
-import { parseStepMark } from "../../../../extensions/work-board/hooks/step-marks.js"
+import { parseStepMark, withStepMark } from "../../../../extensions/work-board/hooks/step-marks.js"
 import { autoAdvanceOf } from "../core/auto-advance.ts"
 import { boardWorkerRows, type WorkerRow } from "../core/board-workers.ts"
-import type { BoardStep } from "../core/board.ts"
+import { absorbedIds, isWorkerReportStep, reflectedPrs, type BoardItem, type BoardStep } from "../core/board.ts"
 import { isObject } from "../core/json.ts"
 import { humanTurn } from "../core/step-ready.ts"
-import { boardOwnership, itemSteps, prNumbers } from "../lib/board/board.ts"
+import { boardOwnership, itemsOfRepo, itemSteps, prNumbers } from "../lib/board/board.ts"
+import { ignoredPrs } from "../lib/board/board-unmatched.ts"
 import { eventNumbers } from "../lib/board/milestones.ts"
+import { CloudRecordsError, cloudRecords, counted } from "../lib/cloud/records.ts"
 import { ConfigError, loadConfig } from "../lib/config.ts"
 import { git } from "../lib/git.ts"
 import { github } from "../lib/github/port.ts"
 import { pyStr } from "../lib/py.ts"
+import { isReviewItem, reviewOriginsByItem } from "../lib/review/review.ts"
 import { worktreePaths } from "../lib/worker/workers.ts"
 
 export function prNumber(pr: unknown): string {
@@ -91,6 +107,9 @@ export type ActivityRepo = {
   // null 이면 설정을 읽지 못해 상태를 바꾸지 않는다. 그 이유는 autoAdvanceError 다. 파일이 없으면 자동 진행은 켜져 있다
   autoAdvance: boolean | null
   autoAdvanceError: string | null
+  // 이 저장소의 클라우드 작업이 도는 항목. null 이면 기록을 읽지 못해 wait 로 내리지 않는다. 그 이유는 cloudsError 다
+  clouds: ReadonlySet<string> | null
+  cloudsError: string | null
 }
 
 export function activityRepo(repo: string, items: Record<string, unknown>[]): ActivityRepo {
@@ -108,6 +127,14 @@ export function activityRepo(repo: string, items: Record<string, unknown>[]): Ac
     if (!(e instanceof ConfigError)) throw e
     autoAdvanceError = e.message
   }
+  let clouds: Set<string> | null = null
+  let cloudsError: string | null = null
+  try {
+    clouds = new Set(cloudRecords(repo).flatMap((row) => (counted(row) && row.item !== null ? [row.item] : [])))
+  } catch (e) {
+    if (!(e instanceof CloudRecordsError)) throw e
+    cloudsError = e.message
+  }
   return {
     branches,
     checkedOut: new Set(paths.keys()),
@@ -116,6 +143,8 @@ export function activityRepo(repo: string, items: Record<string, unknown>[]): Ac
     gone: (worktree) => folders !== null && !branches.has(worktree) && !foreignWorktrees.has(worktree),
     autoAdvance,
     autoAdvanceError,
+    clouds,
+    cloudsError,
   }
 }
 
@@ -166,43 +195,53 @@ export function linkedPrs(item: Record<string, unknown>, skip: ReadonlySet<strin
   return [...prNumbers(item.pr)].filter((pr) => !skip.has(pr))
 }
 
-// 열린 단계의 종류. 사건 단계, 사람 차례, 루프가 끝내는 시각·사건 wait, 그 밖(표시 없는 줄과 [auto]).
+// 이 항목의 것으로 적힌 PR. pr, merged-pr, auto-undone 칸과 worker 줄의 번호에서 제외한 PR 을 뺀다
+function ownPrs(item: Record<string, unknown>, ignored: ReadonlySet<string>): Set<string> {
+  const found = [...prNumbers(item.pr), ...reflectedPrs(item), ...boardWorkerRows(item).flatMap((row) => [...prNumbers(row.pr)])]
+  return new Set(found.filter((pr) => !ignored.has(pr)))
+}
+
+// 열린 단계의 종류. 사건 단계, 사람 차례, 루프가 끝내는 시각·사건 wait, 다른 PR 의 사건, 그 밖(표시 없는 줄과 [auto]).
 // 자동 진행이 꺼지면 [ask] 도 표시 없는 줄이다(표시의 뜻은 orch board step --help).
-function stepKind(step: BoardStep, events: Set<number>, autoAdvance: boolean): "event" | "human" | "loop" | "work" {
-  if (events.has(step.number) || stageTag(step.text) !== null || parseEventTag(step.text) !== null) return "event"
+type StepKind = "event" | "human" | "loop" | "other" | "work"
+const WAITING: ReadonlySet<StepKind> = new Set(["human", "loop", "other"])
+function stepKind(step: BoardStep, events: Set<number>, autoAdvance: boolean, own: ReadonlySet<string>): StepKind {
+  if (events.has(step.number) || stageTag(step.text) !== null) return "event"
   const mark = parseStepMark(step.text)
   const name = mark?.mark ?? null
   const condition = mark?.condition ?? null
-  if (!autoAdvance && name === "ask") return "work"
-  if (humanTurn(name, condition)) return "human"
-  if (name === "wait") return "loop"
-  return "work"
+  const tag = parseEventTag(step.text)
+  if (tag && (own.has(tag.pr) || name === "auto")) return "event"
+  if (autoAdvance || name !== "ask") {
+    if (humanTurn(name, condition)) return "human"
+    if (name === "wait") return "loop"
+  }
+  return tag ? "other" : "work"
 }
 
-// doing 이고 열린 단계가 모두 사람 차례이며 worker 와 열린 PR 이 없으면 wait.
-// wait 이고 worker, 열린 PR, 다시 열린 일이 있으면 doing. 그 밖은 null.
-// openDraft 는 센 열린 PR 이 있고 모두 draft 일 때만 참이다. draft 를 읽지 못하면 거짓이다.
-// 첫 열린 단계가 사람 차례이고 worker 가 없으면, draft 뿐인 열린 PR 과 뒤 작업 단계로는 doing 으로 올리지 않는다.
-function humanStatus(
-  status: string,
-  steps: BoardStep[],
-  closing: ReadonlySet<number>,
-  events: Set<number>,
-  alive: boolean,
-  prOpen: boolean,
-  autoAdvance: boolean,
-  openDraft: boolean,
-): "wait" | "doing" | null {
-  const kinds = steps
-    .filter((step) => !step.done && !closing.has(step.number))
-    .sort((a, b) => a.number - b.number)
-    .map((step) => stepKind(step, events, autoAdvance))
-  if (status === "doing" && kinds.length > 0 && kinds.every((kind) => kind === "human") && !alive && !prOpen) return "wait"
+type StatusFacts = {
+  status: string
+  // 번호 순으로 본 열린 단계의 종류
+  kinds: StepKind[]
+  alive: boolean
+  prOpen: boolean
+  // 센 열린 PR 이 있고 모두 draft 일 때만 참이다. draft 를 읽지 못하면 거짓이다
+  openDraft: boolean
+  // 이번에 wait 표시를 떼어 작업 단계가 된 줄이 있다
+  freed: boolean
+  // 이번에 단계를 끝내 열린 단계가 없어졌다
+  emptied: boolean
+}
+
+// 머리 주석의 「기다리는 단계」. doing 을 wait 로 내리는 조건과 wait 를 doing 으로 올리는 조건은 같은 사실에서 함께 맞지 않는다.
+// 내리려면 작업 단계, worker, 열린 PR 이 모두 없어야 하고, 올리려면 그 가운데 하나가 있거나 열린 단계가 없어야 한다
+function nextStatus({ status, kinds, alive, prOpen, openDraft, freed, emptied }: StatusFacts): "wait" | "doing" | null {
+  if (status === "doing" && kinds.length > 0 && kinds.every((kind) => WAITING.has(kind)) && !alive && !prOpen) return "wait"
   if (status !== "wait") return null
   const keepWait = kinds[0] === "human" && !alive
   const prPromotes = prOpen && !(keepWait && openDraft)
-  const workPromotes = kinds.includes("work") && !keepWait
-  if (alive || prPromotes || workPromotes) return "doing"
+  const workPromotes = kinds.includes("work") && (!keepWait || freed)
+  if (alive || prPromotes || workPromotes || (emptied && kinds.length === 0)) return "doing"
   return null
 }
 
@@ -214,28 +253,79 @@ export type ActivityInput = WorkerInput & {
   elsewhere?: string[]
   // 이번에 닫는 단계 번호
   closing?: ReadonlySet<number>
+  // 이번에 wait 표시를 떼는 단계 번호
+  unmarked?: ReadonlySet<number>
+  // 이번에 단계를 끝냈다. 주지 않으면 closing 이 있는지로 본다
+  emptied?: boolean
+  // 항목에서 제외한 PR. 이 항목의 PR 로 보지 않는다
+  ignored?: ReadonlySet<string>
+  // 이 저장소의 열린 PR 목록. 항목에 적히지 않은 PR 의 꼬리표가 자기 브랜치의 PR 인지 볼 때만 부른다. 없거나 null 이면 모르는 것으로 본다
+  openPrs?: () => { number: number; headRefName: string }[] | null
 }
 
 export type ItemActivity = {
   worker: WorkerActivity
   // skipPrs 를 뺀 PR 과 그 상태. state 가 null 이면 조회하지 못한 것이다
   prs: ({ pr: string } & PrSnapshot)[]
-  // 머리 주석의 「사람 차례」 로 바꿀 상태. 바꾸지 않으면 null 이다
+  // 머리 주석의 「기다리는 단계」 로 바꿀 상태. 바꾸지 않으면 null 이다
   status: "wait" | "doing" | null
 }
 
-export function itemActivity(repo: WorkerRepo & Pick<ActivityRepo, "autoAdvance">, item: Record<string, unknown>, input: ActivityInput): ItemActivity {
-  const { skipPrs, snapshot, elsewhere = [], closing = new Set<number>() } = input
+export function itemActivity(repo: WorkerRepo & Pick<ActivityRepo, "autoAdvance" | "clouds">, item: Record<string, unknown>, input: ActivityInput): ItemActivity {
+  const { skipPrs, snapshot, elsewhere = [], closing = new Set<number>(), unmarked = new Set<number>(), emptied = closing.size > 0, ignored = new Set<string>() } = input
+  const { autoAdvance } = repo
   const worker = workerActivity(repo, item, input)
   const prs = linkedPrs(item, skipPrs).map((pr) => ({ pr, ...snapshot(pr) }))
   const result = { worker, prs, status: null }
-  if (repo.autoAdvance === null || prs.some(({ state }) => state === null)) return result
+  if (autoAdvance === null || prs.some(({ state }) => state === null)) return result
   const open = prs.filter(({ state }) => state === "OPEN")
-  // 다른 저장소 PR 과 draft 를 못 읽은 PR 은 draft 가 아니다
-  const openDraft = elsewhere.length === 0 && open.length > 0 && open.every(({ draft }) => draft)
   const steps = itemSteps(item)
-  const next = humanStatus(String(item.status), steps, closing, eventNumbers(item), worker.alive, open.length > 0 || elsewhere.length > 0, repo.autoAdvance, openDraft)
+  const events = eventNumbers(item)
+  const own = ownPrs(item, ignored)
+  const rows = steps
+    .filter((step) => !step.done && !closing.has(step.number))
+    .sort((a, b) => a.number - b.number)
+    .map((step) => {
+      const freed = unmarked.has(step.number)
+      const text = freed ? (withStepMark(step.text, null) ?? step.text) : step.text
+      return { freed, text, kind: stepKind({ ...step, text }, events, autoAdvance, own) }
+    })
+  const next = nextStatus({
+    status: String(item.status),
+    kinds: rows.map(({ kind }) => kind),
+    alive: worker.alive,
+    prOpen: open.length > 0 || elsewhere.length > 0,
+    // 다른 저장소 PR 과 draft 를 못 읽은 PR 은 draft 가 아니다
+    openDraft: elsewhere.length === 0 && open.length > 0 && open.every(({ draft }) => draft),
+    freed: rows.some(({ freed, kind }) => freed && kind === "work"),
+    emptied: emptied && steps.length > 0,
+  })
+  if (next === "wait") {
+    if (repo.clouds === null || [String(item.id), ...absorbedIds(item)].some((id) => repo.clouds!.has(id))) return result
+    // 꼬리표가 있는 항목에는 PR 이 저절로 이어지지 않는다. 자기 브랜치에서 올린 열린 PR 의 꼬리표면 자기 일이다
+    const tags = new Set(rows.flatMap(({ text }) => parseEventTag(text)?.pr ?? []).filter((pr) => !own.has(pr) && !ignored.has(pr)))
+    const heads = new Set([item, ...boardWorkerRows(item)].map((one) => currentBranch(repo, one)).filter(Boolean))
+    if (tags.size > 0 && heads.size > 0) {
+      const known = input.openPrs?.() ?? null
+      if (known === null || known.some((pr) => tags.has(String(pr.number)) && heads.has(pr.headRefName))) return result
+    }
+  }
   // 단계도 진행률도 없는 항목은 board.ts 가 doing 을 거절한다. 동기화 전체를 실패로 끝내지 않으려고 건너뛴다.
   const progress = typeof item.progress === "string" && /^\d+\/[1-9]\d*$/.test(item.progress)
   return next === "doing" && steps.length === 0 && !progress ? result : { ...result, status: next }
+}
+
+// 단계 명령이 쓴 항목의 상태를 바로 정하는 함수를 만든다. 저장소의 사실은 여기서 한 번 읽으므로, 만든 함수는 보드 잠금 안에서 불러도 된다.
+// 동기화가 이 자리에서 상태를 정하지 않는 항목(다른 저장소의 항목, 리뷰·검증, 보고를 기다리는 항목)과 볼 PR 이 있는 항목은 null 이다.
+// PR 상태는 조회 실패로 답하므로 itemActivity 가 그대로 둔다. closed 는 그 명령이 단계를 끝냈는지다
+export function commandStatus(repo: string, file: string, items: Record<string, unknown>[]): (item: Record<string, unknown>, closed: boolean) => "wait" | "doing" | null {
+  const activity = activityRepo(repo, items)
+  const local = new Set(itemsOfRepo(repo, file, items).map((item) => String(item.id)))
+  const origins = reviewOriginsByItem(repo, items)
+  return (item, closed) => {
+    if (!local.has(String(item.id)) || isReviewItem(item, origins)) return null
+    if (itemSteps(item).some((step) => !step.done && isWorkerReportStep(step.text)) || boardWorkerRows(item).some((row) => row["feature-report"] === "pending")) return null
+    const ignored = ignoredPrs(repo, item as BoardItem)
+    return itemActivity(activity, item, { skipPrs: ignored, ignored, snapshot: () => ({ state: null, draft: false }), emptied: closed }).status
+  }
 }

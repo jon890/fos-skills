@@ -608,8 +608,8 @@ export async function main(argv: string[]): Promise<number> {
   }
   const pending = (view: View, records: ReturnType<typeof unmatchedRecords>) =>
     Object.entries(records[String(view.id)] ?? {})
-      .filter(([pr, entry]) => entry.unpicked || !unmatchedResolved(view.lines.filter((line) => line.number !== null) as { number: number; done: boolean; text: string }[], pr))
-      .map(([pr, entry]) => ({ pr, line: unmatchedLine(String(view.id), pr, entry.unpicked) }))
+      .filter(([pr, entry]) => entry.unpicked || entry.closed || !unmatchedResolved(view.lines.filter((line) => line.number !== null) as { number: number; done: boolean; text: string }[], pr))
+      .map(([pr, entry]) => ({ pr, line: unmatchedLine(String(view.id), pr, entry) }))
   if (verb === "list") {
     if (values.json) {
       process.stdout.write(result.stdout)

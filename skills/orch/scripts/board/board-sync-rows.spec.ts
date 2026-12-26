@@ -11,10 +11,10 @@ import { withRun } from "../lib/proc.ts"
 import { setRecord, updateFollowState } from "../lib/board/board-follow-state.ts"
 import { notifyUnmatched, unmatchedRecords } from "../lib/board/board-unmatched.ts"
 
-describe("사람 차례만 남은 항목", () => {
+describe("기다리는 단계만 남은 항목", () => {
   const line = (text: string) => [step(text, false)]
 
-  test("사람 차례만 남은 doing 은 wait 가 되고, 일이나 worker 나 열린 PR 이 있으면 doing 으로 남거나 되돌아온다", async () => {
+  test("기다리는 단계만 남은 doing 은 wait 가 되고, 일이나 worker 나 열린 PR 이 있으면 doing 으로 남거나 되돌아온다", async () => {
     states["7"] = "OPEN"
     states["8"] = "CLOSED"
     const got = await sync([
@@ -65,9 +65,9 @@ describe("사람 차례만 남은 항목", () => {
       working: "doing",
       plain: "doing",
       auto: "doing",
-      future: "doing",
-      event: "doing",
-      mixed: "doing",
+      future: "wait",
+      event: "wait",
+      mixed: "wait",
       stay: "wait",
       "back-worker": "doing",
       "back-tree": "doing",
@@ -77,7 +77,7 @@ describe("사람 차례만 남은 항목", () => {
       "stay-event": "wait",
       "stay-merge": "wait",
       decide: "decide",
-      tagged: "doing",
+      tagged: "wait",
       finished: "done",
       todo: "todo",
       noprogress: "wait",
@@ -87,8 +87,8 @@ describe("사람 차례만 남은 항목", () => {
       "only-past": "doing",
     }
     for (const [id, status] of Object.entries(expectStatus)) assert.equal(got.board[id].status, status, id)
-    assert.match(got.result.stdout, /ask 는 열린 단계가 모두 사람 차례이고 살아 있는 worker 와 열린 PR 이 없어 wait 로 바꾼다/)
-    assert.match(got.result.stdout, /back-plain 는 사람 차례만 남은 상태가 아니어서 doing 으로 바꾼다/)
+    assert.match(got.result.stdout, /ask 는 열린 단계가 모두 기다리는 단계이고 살아 있는 worker, 도는 클라우드 작업, 열린 PR 이 없어 wait 로 바꾼다/)
+    assert.match(got.result.stdout, /back-plain 는 기다리는 단계만 남은 상태가 아니어서 doing 으로 바꾼다/)
     assert.deepEqual(got.board.closing.details, [step("1. [wait: 2020-01-01 00:00] 지난 시각", true), step("2. [ask] 확인", false)])
     assert.equal((got.board["only-past"].details as Json[])[0].done, true)
     assert.equal((got.board.finished.details as Json[])[0].done, false)

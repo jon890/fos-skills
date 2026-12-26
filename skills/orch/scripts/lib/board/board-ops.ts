@@ -12,12 +12,16 @@ import type { StageKind, Stages } from "../../core/board-pr-stages.ts"
 import type { LinkPlan } from "../../core/feature-link.ts"
 import { parseStepMark } from "../../../../../extensions/work-board/hooks/step-marks.js"
 
-// 조건 전체가 그 PR 의 머지인 wait 단계. `PR #N 머지`, `#N merge` 만 맞는다
-export function mergeWaitStep(step: BoardStep, pr: string): boolean {
+// 조건 전체가 PR 하나의 머지인 wait 단계가 기다리는 PR 번호. `PR #N 머지`, `#N merge` 만 읽고 그 밖의 단계는 null 이다
+export function mergeWaitPr(step: BoardStep): string | null {
   const mark = parseStepMark(step.text)
-  if (mark?.mark !== "wait") return false
-  const merge = /^(?:PR\s+)?#([1-9]\d*)\s+(?:머지|merge)$/i.exec(mark.condition ?? "")
-  return merge?.[1] === pr
+  if (mark?.mark !== "wait") return null
+  return /^(?:PR\s+)?#([1-9]\d*)\s+(?:머지|merge)$/i.exec(mark.condition ?? "")?.[1] ?? null
+}
+
+// 조건 전체가 그 PR 의 머지인 wait 단계
+export function mergeWaitStep(step: BoardStep, pr: string): boolean {
+  return mergeWaitPr(step) === pr
 }
 
 // 조건에 그 항목 id 를 적은 [wait] 단계인가. 요청의 답을 기다리는 단계를 요청 항목 id 로 알아본다

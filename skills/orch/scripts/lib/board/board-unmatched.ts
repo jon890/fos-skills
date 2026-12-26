@@ -5,6 +5,7 @@
 // 항목에서 제외한 PR(orch board ignore, 연결 기록의 ignored)은 기록하지 않는다. 남은 기록은 ignore 가 바로 지우고(clearUnmatched), 놓친 것은 pruneUnmatched 가 지운다.
 // PR 줄을 고를 근거가 없는 머지(unpicked, recordUnpicked)는 단계가 아니라 PR 줄로 푼다. 보드 맞추기가 여전히 근거가 없다고 볼 때만 남기고, orch board pr-row --move 가 바로 지운다.
 //   항목이 done 이 됐으면 한 번 알린 뒤에 지운다. 아직 알리지 않은 기록은 done 이어도 남긴다.
+// 머지 없이 닫힌 PR 을 기다리는 단계(closed, recordClosedWait)도 여기 적어 한 번 알린다. 그 단계가 더 기다리지 않거나 PR 이 다시 열리면 지운다.
 //   제외 여부는 이 기록의 잠금 안에서 읽는다. ignore 는 연결 기록을 먼저 바꾸고 지우므로, 동시에 돌아도 제외한 PR 의 기록이 남지 않는다.
 //   연결 기록을 읽지 못하면 제외한 PR 이 없는 것으로 보고 기록을 남긴다.
 import { existsSync } from "node:fs"
@@ -31,13 +32,19 @@ export const eventReferences = (steps: BoardStep[]) =>
 export function unmatchedResolved(steps: BoardStep[], pr: string): boolean {
   return resolved(steps, pr, eventReferences(steps))
 }
-export const unmatchedLine = (id: string, pr: string, unpicked = false): string =>
-  unpicked
+export const unmatchedLine = (id: string, pr: string, { unpicked, closed }: Pick<UnmatchedEntry, "unpicked" | "closed"> = {}): string => {
+  if (closed)
+    return withNext(
+      `BOARD-UNMATCHED ${id} PR #${pr}: 머지 없이 닫혔는데 이 PR 의 머지를 기다리는 단계가 있다`,
+      `orch board show ${id} 로 단계를 보고, 다른 PR 을 기다리면 orch board step ${id} <번호> wait "PR #<새 번호> 머지", 더 기다리지 않으면 orch board step ${id} <번호> plain`,
+    )
+  return unpicked
     ? withNext(
         `BOARD-UNMATCHED ${id} PR #${pr}: 머지됐지만 걸 PR 줄의 근거가 없다`,
         `맞는 줄이 있으면 orch board pr-row ${id} <번호> --move ${pr} --merged. 이 항목과 관계없는 PR 이면 orch board ignore ${id} ${pr} 로 뺀다`,
       )
     : withNext(`BOARD-UNMATCHED ${id} PR #${pr}`, unmatchedNext(id, pr))
+}
 const fileOf = (repo: string) => stateFile(repo, "board-unmatched.json")
 
 // 기록 잠금 안에서 읽고, write 면 고친 값을 쓴다. 읽거나 쓰지 못하면 던진다
@@ -109,7 +116,13 @@ export function recordUnpicked(repo: string, id: string, pr: string): void {
   if (!unmatchedRecords(repo)[id]?.[pr]) record(repo, id, pr, { unpicked: true })
 }
 
-function record(repo: string, id: string, pr: string, extra: Pick<UnmatchedEntry, "unpicked">): boolean | undefined {
+// `[wait: PR #N 머지]` 가 기다리는 PR 이 머지 없이 닫힌 것을 적는다. 처음 적었을 때만 알림 줄을 낸다
+export function recordClosedWait(repo: string, id: string, pr: string): string | null {
+  if (unmatchedRecords(repo)[id]?.[pr]) return null
+  return record(repo, id, pr, { closed: true }) ? unmatchedLine(id, pr, { closed: true }) : null
+}
+
+function record(repo: string, id: string, pr: string, extra: Pick<UnmatchedEntry, "unpicked" | "closed">): boolean | undefined {
   return access(repo, true, (data) => {
     if (isIgnored(followLinks(repo), id, pr)) return false
     if (!Object.hasOwn(data.items, id)) Object.defineProperty(data.items, id, { value: Object.create(null), enumerable: true, configurable: true })
@@ -131,8 +144,8 @@ export function clearUnmatched(repo: string, id: string, pr: string): void {
 }
 
 // 목록은 잠금 밖에서 얻는다. 조회 실패한 항목(undefined)은 기록을 보존하고 없는 항목(null)은 지운다.
-// stillUnpicked 는 PR 줄을 고를 근거가 아직 없는지다. 그 기록은 단계가 모두 끝나도 이것으로만 지운다. sent 는 그 기록을 이미 알렸는지다
-export function pruneUnmatched(repo: string, rows: Map<string, BoardStep[] | null | undefined>, stillUnpicked: (id: string, pr: string, sent: boolean) => boolean = () => true): void {
+// still 은 PR 줄을 고를 근거가 아직 없는지, 또는 닫힌 PR 을 아직 기다리는지(closed)다. 두 기록은 단계가 모두 끝나도 이것으로만 지운다. sent 는 그 기록을 이미 알렸는지다
+export function pruneUnmatched(repo: string, rows: Map<string, BoardStep[] | null | undefined>, still: (id: string, pr: string, sent: boolean, closed: boolean) => boolean = () => true): void {
   if (!fileOf(repo).read(existsSync)) return
   access(repo, true, (data) => {
     const links = followLinks(repo)
@@ -141,7 +154,8 @@ export function pruneUnmatched(repo: string, rows: Map<string, BoardStep[] | nul
       const steps = rows.get(id)
       if (steps === undefined) continue
       for (const [pr, entry] of Object.entries(records)) {
-        if (steps === null || isIgnored(links, id, pr) || (entry.unpicked ? !stillUnpicked(id, pr, entry.notified !== null) : unmatchedResolved(steps, pr))) delete records[pr]
+        if (steps === null || isIgnored(links, id, pr) || (entry.unpicked || entry.closed ? !still(id, pr, entry.notified !== null, entry.closed === true) : unmatchedResolved(steps, pr)))
+          delete records[pr]
       }
       if (Object.keys(records).length === 0) delete data.items[id]
     }
@@ -161,7 +175,7 @@ export function notifyUnmatched(repo: string, run: string | null, send = notifyR
           () => {
             const entry = access(repo, false, (data) => data.items[id]?.[pr])
             if (!entry || entry.notified) return
-            const sent = send(run, "BOARD-UNMATCHED", unmatchedLine(id, pr, entry.unpicked), Number(pr))
+            const sent = send(run, "BOARD-UNMATCHED", unmatchedLine(id, pr, entry), Number(pr))
             if (!sent.ok) {
               console.error(`NOTICE-FAIL BOARD-UNMATCHED ${sent.error}`)
               return
