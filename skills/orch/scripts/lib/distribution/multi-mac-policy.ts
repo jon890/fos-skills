@@ -590,14 +590,14 @@ export function substitutions(text: string, heredoc = false): { text: string; in
       i += 2
       continue
     }
-    if (c === "#" && !inDouble && (i === 0 || /\s/.test(text[i - 1]))) {
-      // `${값%% #*}` 와 `a\ #b` 의 # 는 주석이 아니다. 뒤에서 text 를 읽는 mask 가 주석으로 지우지 않게 다른 글자로 바꾼다
-      if (braces.length > 0 || escaped === i - 1) {
-        out += "_"
-        i++
-        continue
-      }
-      // 낱말 머리의 # 부터 줄 끝까지는 주석이라 실행되지 않는다. 글자는 그대로 두고 치환을 꺼내지 않는다
+    // `${값%% #*}` 와 `a\ #b` 의 # 는 주석이 아니다. 뒤에서 text 를 읽는 mask 가 주석으로 지우지 않게 다른 글자로 바꾼다
+    if (c === "#" && !inDouble && (braces.length > 0 || escaped === i - 1) && /[\s;&|()]/.test(text[i - 1])) {
+      out += "_"
+      i++
+      continue
+    }
+    // 낱말 머리의 # 부터 줄 끝까지는 주석이라 실행되지 않는다. 글자는 그대로 두고 치환을 꺼내지 않는다
+    if (c === "#" && !inDouble && braces.length === 0 && (i === 0 || /\s/.test(text[i - 1]))) {
       const nl = text.indexOf("\n", i)
       const stop = nl < 0 ? text.length : nl
       out += text.slice(i, stop)
@@ -824,20 +824,23 @@ const KNOWN_NAME = /\/[\w.+-]+$/
 const ORCA_GROUPS: ReadonlySet<string> = new Set(
   "account accounts agent agent-context automations computer environment orchestration plugin repo screenshot search status tab terminal wait worktree".split(" "),
 )
-// 다른 프로그램이 드물게 쓰는 원격 지정. `--host`, `--environment` 는 개발 서버와 배포 명령도 흔히 써서 값이 `environment:` 꼴일 때만 넣는다
-const ORCA_ONLY_MARK = /^(?:--(?:on|pairing-code)(?:=|$)|(?:--(?:host|environment)=)?environment:)/
+// 다른 프로그램이 드물게 쓰는 원격 지정. `--host`, `--environment` 는 개발 서버와 배포 명령도 흔히 써서 값이 `environment:` 로 시작할 때만 넣는다
+const orcaOnlyMark = (words: Word[]) =>
+  words.some(
+    ({ text }, i) => /^--(?:(?:on|pairing-code)(?:=|$)|(?:host|environment)=environment:)/.test(text) || (text.startsWith("environment:") && /^--(?:host|environment)$/.test(words[i - 1]?.text ?? "")),
+  )
 
 // 낱말 여럿으로 펼쳐질 수 있는 변수(`$VARS`, `$(cat .env)`, `"${ARGS[@]}"`). 실행기 뒤에서는 실행 파일일 수도, 그 앞의 대입이나 옵션일 수도 있다
 const spreads = (w: Word) => w.dynamic && !KNOWN_NAME.test(w.text) && (!w.quoted || /^\$(?:@|\{\w+\[@\]\})$/.test(w.text))
 
 // 펼쳐질 수 있는 변수(at)가 실행 파일이 아니라 그 뒤의 낱말(next)이 실행 파일인가(`env $VARS node …`).
-// 뒤가 orca 의 하위 명령이거나, orca 가 주로 쓰는 원격 지정이 있으면 변수가 orca 일 수 있어 아니라고 본다
-function runsNext(words: Word[], at: number, next: number): boolean {
+// 바로 뒤(direct)가 orca 의 하위 명령이거나, orca 가 주로 쓰는 원격 지정이 있으면 변수가 orca 일 수 있어 아니라고 본다
+function runsNext(words: Word[], at: number, next: number, direct: boolean): boolean {
   const { text } = words[next]
   const name = basename(text)
   if (name === "orca" || REMOTE_SHELLS.has(name)) return true
-  if (text.startsWith("-") || ORCA_GROUPS.has(text)) return false
-  return !words.some((w, i) => ORCA_ONLY_MARK.test(w.text) || (i < at && w.text.startsWith("ORCA_ENVIRONMENT=")))
+  if (text.startsWith("-") || (direct && ORCA_GROUPS.has(text))) return false
+  return !orcaOnlyMark(words) && !words.slice(0, at).some((w) => w.text.startsWith("ORCA_ENVIRONMENT="))
 }
 
 // from 의 실행기를 겹친 만큼 벗긴다. exec 는 실제 실행 파일의 자리(없으면 -1), assigned 는 실행기가 환경 변수로 읽는 `이름=값` 인자의 자리다
@@ -847,6 +850,8 @@ function unwrap(words: Word[], from: number): { exec: number; assigned: Set<numb
   let i = from
   // 지나온 변수 가운데 실행 파일일 수 있는 첫 자리
   let maybe = -1
+  // 바로 앞이 그런 변수다. 사이에 대입이나 다른 실행기가 있으면 변수는 실행 파일이 아니다
+  let direct = false
   const skipRedirects = () => {
     for (let found = i < words.length ? redirectOf(words[i]) : null; found; found = i < words.length ? redirectOf(words[i]) : null) i += found.rest === "" ? 2 : 1
   }
@@ -855,7 +860,8 @@ function unwrap(words: Word[], from: number): { exec: number; assigned: Set<numb
     if (i >= words.length) return { exec: maybe, assigned, fed }
     const name = basename(words[i].text)
     const rule = RUNNERS.get(name)
-    if (!rule) return { exec: maybe < 0 || runsNext(words, maybe, i) ? i : maybe, assigned, fed }
+    if (!rule) return { exec: maybe < 0 || runsNext(words, maybe, i, direct) ? i : maybe, assigned, fed }
+    direct = false
     const given = new Map<string, string>()
     for (i++, skipRedirects(); i < words.length && words[i].text.startsWith("-"); i++, skipRedirects()) {
       const t = words[i].text
@@ -886,10 +892,12 @@ function unwrap(words: Word[], from: number): { exec: number; assigned: Set<numb
     for (let left = rule.operands ?? 0; ; i++) {
       skipRedirects()
       if (i >= words.length) break
+      const operand = left > 0
       if (rule.assigns && words[i].text.includes("=")) assigned.add(i)
-      else if (left > 0) left--
+      else if (operand) left--
       else if (!spreads(words[i])) break
       else if (maybe < 0) maybe = i
+      direct = !operand && !assigned.has(i)
     }
   }
 }
