@@ -296,9 +296,12 @@ describe("orch worktree temp-add 가 만들지 않는 경우", () => {
     set("+refs/heads/team/*:refs/remotes/origin/*")
     await refused("origin/x", "이름만 같은 브랜치의 끝이 옛 커밋과 같다")
     await refused("origin/y", "이름만 같은 브랜치의 끝이 다르다")
-    set(`+${standard}\n+refs/pull/*/head:refs/remotes/origin/pr/*`)
-    await refused("origin/pr/7", "PR 을 함께 받는다")
-    await refused("origin/main", "값이 여럿이다")
+    const pulls = "+refs/pull/*/head:refs/remotes/origin/pr/*"
+    for (const value of [`+${standard}\n${pulls}`, `${pulls}\n+${standard}`, `\n+${standard}`, `+${standard}\n`]) {
+      set(value)
+      await refused("origin/pr/7", `PR 을 함께 받거나 빈 값이 섞였다: ${JSON.stringify(value)}`)
+      await refused("origin/main", `값이 여럿이다: ${JSON.stringify(value)}`)
+    }
     set("+refs/heads/main:refs/remotes/origin/main")
     await refused("origin/main", "한 브랜치만 받는다")
     world.git(["config", "--unset", "remote.origin.fetch"])

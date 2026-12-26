@@ -83,6 +83,14 @@ export class TempWorld {
     return answer({ scope: { source: "flag" }, workers: Object.values(this.workers).filter((row) => row.runId === at("--run")), page: {} })
   }
 
+  // 가짜는 열쇠마다 값이 하나라 여러 값은 줄바꿈이 든 값 하나로 둔다. 실제 git 처럼 --get-all 은 모두, --get 은 마지막 값만 낸다
+  private config(args: string[], cwd?: string): RunResult | null {
+    const [name, option] = args.slice(-3)
+    if (name !== "config" || (option !== "--get" && option !== "--get-all")) return null
+    const all = this.memory.run([...args.slice(0, -2), "--get", args.at(-1) as string], { cwd })
+    return option === "--get-all" || all.code !== 0 ? all : { ...all, stdout: `${all.stdout.slice(0, -1).split("\n").at(-1)}\n` }
+  }
+
   // action 을 이 세계에서 같은 프로세스로 부른다
   async run(action: () => Promise<number> | number, cwd = this.repo): Promise<InProcessResult> {
     const done = await inProcess(() => withGitHub(this.github, action), {
@@ -92,9 +100,7 @@ export class TempWorld {
         if (argv[0] === "orca") return this.orca(argv.slice(1))
         if (argv[0] !== "git") return refuse(argv, opts)
         const args = argv.slice(1)
-        // 가짜는 열쇠마다 값이 하나라 --get-all 의 답이 --get 과 같다. 여러 항목은 줄바꿈이 든 값 하나로 둔다
-        const known = args.map((arg) => (arg === "--get-all" ? "--get" : arg))
-        return this.intercept(args) ?? this.memory.run(known, { cwd: opts.cwd })
+        return this.intercept(args) ?? this.config(args, opts.cwd) ?? this.memory.run(args, { cwd: opts.cwd })
       },
     })
     assert.deepEqual(done.spawned, [], `가짜가 모르는 명령을 불렀다: ${JSON.stringify(done.spawned)}`)

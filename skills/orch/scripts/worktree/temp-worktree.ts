@@ -111,7 +111,7 @@ function staleTracking(repo: string, ref: string, full: string, fetched: boolean
   if (!branch) return `${mine} 를 원격의 지금 끝과 비교하지 못했다. 이 명령은 origin 의 브랜치만 받아 본다`
   if (!fetched) return `${mine} 를 원격의 지금 끝과 비교하지 못했다`
   const refspecs = git(repo, ["config", "--get-all", "remote.origin.fetch"])
-  if (refspecs.code !== 0 || refspecs.stdout.trim().replace(/^\+/, "") !== "refs/heads/*:refs/remotes/origin/*")
+  if (refspecs.code !== 0 || refspecs.stdout.replace(/\n$/, "").replace(/^\+/, "") !== "refs/heads/*:refs/remotes/origin/*")
     return `${mine} 를 원격의 지금 끝과 비교하지 못했다. remote.origin.fetch 가 기본값 하나가 아니라 원격의 어느 브랜치인지 알 수 없다`
   const now = git(repo, ["rev-parse", "--verify", "--quiet", `${REMOTE_HEADS}${branch}^{commit}`])
   if (now.code !== 0) return `지금 origin 에 ${branch} 브랜치가 없다. 지워졌을 수 있다. 남아 있는 것은 ${mine} 다`
