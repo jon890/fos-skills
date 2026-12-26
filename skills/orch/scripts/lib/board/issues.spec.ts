@@ -573,10 +573,7 @@ test("끝난 항목인지 구분할 값이 없거나 보드를 읽지 못하면 
   const done = await prepare(f)
   assert.deepEqual([done.ok, done.issue, done.lines.length], [true, URL1, 1])
   assert.match(done.lines[0], unsure)
-  setBoard(
-    f,
-    [old].map(({ issue: _, ...rest }) => rest),
-  )
+  setBoard(f, [{ ...old, issue: undefined }])
   assert.deepEqual(started(await prepare(f)), [true, null, [CLEARED]])
   writeFileSync(f.board, "{깨진 보드")
   const broken = await prepare(f)
@@ -629,6 +626,10 @@ async function deleted(done: boolean): Promise<IssueFixture> {
   const f = issueFixture()
   setBoard(f, [{ ...boardItems(f)[0], createdAt: HOUR_AGO }])
   assert.equal((await boardIssue(f, "feat-a")).code, 0)
+  // 연결도 새 항목을 올리기 한참 전이다
+  const data = issueRecords(f)
+  data.items["feat-a"].linkedAt = HOUR_AGO
+  writeFileSync(join(f.repo, ".orch", "state", "issues.json"), JSON.stringify(data))
   await tick(f)
   setBoard(f, [{ ...boardItems(f)[0], ...(done ? { status: "done", "merged-pr": "12" } : {}) }])
   const del = await orch(f, "board/board-edit.ts", ["del", "feat-a", "--force", "--repo", f.repo])
