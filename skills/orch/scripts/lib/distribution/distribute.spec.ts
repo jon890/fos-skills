@@ -11,7 +11,7 @@ import type { Mac, World } from "../../../tests/helpers/distribute-tick-world.ts
 import { github, withGitHub, type GitHubPort } from "../github/port.ts"
 import { closeLedgerRows, distributeTick } from "./distribute.ts"
 import { editLedger } from "./handoff-ledger.ts"
-import { formatReturnFailed, readRecords, removeRecord, writeRecord, type HandoffRecord } from "./handoff-records.ts"
+import { formatReturnFailed, handoffDir, readRecords, removeRecord, writeRecord, type HandoffRecord } from "./handoff-records.ts"
 
 const ok = (done: { status: number | null; stdout: string; stderr: string }) => assert.equal(done.status, 0, done.stdout + done.stderr)
 const minuteOf = (at: string | undefined) => (Date.parse(at!) - T0) / MIN
@@ -97,6 +97,22 @@ describe("기다리거나 조회하는 사이 바뀐 기록", () => {
       "빠지면 상한보다 많이 넘긴다",
     )
   })
+})
+
+test("인계 기록을 읽지 못하면 넘겨 둔 기능을 기록이 없어졌다고 끝내거나 예약을 지우지 않는다", async () => {
+  const w = world()
+  enqueue(w.a, "w1", "feat-a")
+  await tick(w.a, 10)
+  await reserve(w.a, w.a.repo, "feat-b", 2)
+  const before = ledger(w.a)
+  // 쓰다 끊긴 기록 파일
+  await onMac(w.a, () => {
+    const [record] = readRecords(w.a.repo)
+    handoffDir(w.a.repo).write((dir) => writeFileSync(join(dir, `${record.id}.json`), "{"))
+  })
+  assert.equal(await onMac(w.a, () => closeLedgerRows(T0 + 24 * 60 * MIN, w.a.repo)), 0)
+  assert.deepEqual(ledger(w.a), before, "끝내면 상한보다 많이 넘긴다")
+  assert.equal(before.length, 2)
 })
 
 describe("넘기지 않는 조건", () => {
