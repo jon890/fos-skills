@@ -6,6 +6,7 @@ import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { describe, test } from "node:test"
 import {
+  allowedPeers,
   inboxSender,
   judgeOrca,
   judgeShell,
@@ -23,7 +24,7 @@ import {
 } from "./multi-mac-policy.ts"
 import { machinePolicyProblems } from "./machine-policy.schema.ts"
 import { repoConfigProblems } from "./repo-peers.schema.ts"
-import { offline, POLICY, REPO_CONFIG } from "../../../tests/fixtures/multi-mac.ts"
+import { makeFixture, offline, POLICY, REPO_CONFIG, withEnv } from "../../../tests/fixtures/multi-mac.ts"
 import { withFull } from "../orca.ts"
 
 function ctx(over: Partial<Context> = {}): Context {
@@ -341,6 +342,30 @@ describe("multi-mac-policy 셸 명령 판정", () => {
     }
   })
 
+  test("send 에 쓰는 옵션만 적었어도 send 가 아닌 명령은 상대 맥으로 보내지 않는다", () => {
+    for (const name of ["orchestration ask", "terminal send"]) {
+      const verdict = shell(`orca ${name} --on peer-mac --to term_peer --body b`)
+      assert.match(verdict.allow ? "" : verdict.reason, /`orchestration send` 만 보낸다/, name)
+    }
+  })
+
+  test("--on 대신 환경 변수로 상대를 지정한 send 는 막는다", () => {
+    const verdict = shell("ORCA_ENVIRONMENT=peer-mac orca orchestration send --to term_peer --body b")
+    assert.match(verdict.allow ? "" : verdict.reason, /`--on` 하나로만/)
+  })
+
+  test("본문이나 제목을 두 번 적어 비공개 낱말 검사를 피하는 send 는 막는다", () => {
+    for (const name of ["--body", "--subject"]) {
+      const verdict = shell(`orca orchestration send --on peer-mac --to term_peer ${name} b ${name} secretword`)
+      assert.match(verdict.allow ? "" : verdict.reason, /두 번 적었다/, name)
+    }
+  })
+
+  test("머신 정책의 저장소와 소유자는 대소문자를 가리지 않고 견준다", () => {
+    const policy = { ...POLICY, owner: "Jon890", repos: [{ ...POLICY.repos[0], repo: "Jon890/Fos-Skills" }] }
+    assert.equal(allowed("orca orchestration send --on peer-mac --to term_peer --body b", { policy: { ok: true, value: policy } }), true)
+  })
+
   test("세션 저장소, 에이전트, 설정이 맞지 않으면 send 도 막는다", () => {
     const send = "orca orchestration send --on peer-mac --to term_peer --body b"
     const cases: Array<[Partial<Context>, RegExp]> = [
@@ -369,6 +394,27 @@ describe("multi-mac-policy 셸 명령 판정", () => {
     assert.equal(allowed(send, { policy, repo: "someone/oss", visibility: () => "unknown" }), false)
   })
 
+  test("정책 owner 가 아닌 저장소의 공개 여부는 그 폴더에서 gh 로 읽고, 읽지 못했거나 비공개면 막는다", (t) => {
+    const policy = { ok: true as const, value: { ...POLICY, repos: [{ repo: "someone/oss", peer: "env-peer-1", coordinators: ["term_peer"] }] } }
+    const fx = makeFixture()
+    t.after(() => rmSync(fx.root, { recursive: true, force: true }))
+    const asked: string[] = []
+    const read = (GH: string | undefined, done: { status: number; stdout: string }) =>
+      withEnv({ ...fx.env, GH }, () =>
+        offline(
+          () => judgeOrca(orcaCall(shellWords("orchestration send --on peer-mac --to term_peer --body b")), { ...ctx({ policy, repo: "someone/oss" }), cwd: fx.repo, visibility: undefined }).allow,
+          (command, args, opts) => (asked.push(`${opts.cwd === fx.repo} ${command} ${args.join(" ")}`), done),
+        ),
+      )
+    assert.equal(read("/fake/gh", { status: 0, stdout: "PUBLIC\n" }), true)
+    assert.equal(read(undefined, { status: 0, stdout: "PRIVATE\n" }), false)
+    assert.equal(read(undefined, { status: 1, stdout: "PUBLIC\n" }), false, "실패한 조회의 출력은 믿지 않는다")
+    assert.deepEqual(
+      asked,
+      ["/fake/gh", "gh", "gh"].map((gh) => `true ${gh} repo view --json visibility --jq .visibility`),
+    )
+  })
+
   test("정책이 없으면 교차 맥 호출은 모두 닫히고 로컬 호출은 정책을 읽지 않는다", () => {
     const missing = { ok: false as const, missing: true, error: "머신 정책(/x)이 없다" }
     assert.equal(allowed("orca orchestration send --on peer-mac --to term_peer --body b", { policy: missing }), false)
@@ -392,6 +438,7 @@ describe("multi-mac-policy 설정과 보조 함수", () => {
     assert.equal(parseGithubRemote("https://github.com/Jon890/Fos-Skills"), "jon890/fos-skills")
     assert.equal(parseGithubRemote("ssh://git@github.com/jon890/fos-skills.git\n"), "jon890/fos-skills")
     assert.equal(parseGithubRemote("https://git.example.com/a/b.git"), null)
+    assert.equal(parseGithubRemote("저장소 주소가 아니다"), null)
     assert.deepEqual(parseRemote("git@github-personal:jon890/fos-skills.git"), { host: "github-personal", repo: "jon890/fos-skills" })
   })
 
@@ -423,16 +470,45 @@ describe("multi-mac-policy 설정과 보조 함수", () => {
     )
   })
 
+  test("ssh Host 별칭은 ssh -G 로 실제 hostname 을 읽고, 읽지 못했거나 https 주소면 GitHub 저장소로 보지 않는다", () => {
+    const asked: string[] = []
+    const read = (url: string, ssh: { status: number; stdout: string }) =>
+      offline(
+        () => repoIdentity("/repo"),
+        (command, args) => (command === "git" ? { status: 0, stdout: `${url}\n` } : (asked.push(`${command} ${args.join(" ")}`), ssh)),
+      )
+    const github = { status: 0, stdout: "user git\nhostname GitHub.com\nport 22\n" }
+    assert.equal(read("git@github-personal:jon890/fos-skills.git", github), "jon890/fos-skills")
+    assert.equal(read("git@github-personal:jon890/fos-skills.git", { status: 0, stdout: "user git\n" }), null, "hostname 줄이 없으면 모른다")
+    assert.equal(read("git@github-personal:jon890/fos-skills.git", { ...github, status: 255 }), null, "실패한 조회의 출력은 믿지 않는다")
+    assert.deepEqual(asked, Array(3).fill("ssh -G github-personal"))
+    assert.equal(read("https://github-personal/jon890/fos-skills.git", github), null)
+    assert.equal(asked.length, 3, "https 주소는 ssh 설정을 거치지 않는다")
+  })
+
+  test("머신 정책이 그 저장소에 허용한 상대만 고르고, 저장소 이름의 대소문자는 가리지 않는다", () => {
+    const policy = {
+      ...POLICY,
+      repos: [
+        { ...POLICY.repos[0], repo: "Jon890/Fos-Skills" },
+        { repo: "jon890/other", peer: "env-other-1", coordinators: ["term_other"] },
+      ],
+    }
+    assert.deepEqual(allowedPeers(policy, "jon890/FOS-skills"), ["env-peer-1"])
+  })
+
   test("저장소가 상대 여럿을 등록하면 --on 이 가리키는 상대의 규칙으로 판정한다", () => {
     const policy = {
       ...POLICY,
-      peers: [...POLICY.peers, { id: "env-home-1", names: ["home-server"], addresses: ["100.64.0.20"] }],
+      peers: [...POLICY.peers, { id: "env-home-1", names: ["home-server", "home-alias"], addresses: ["100.64.0.20"] }],
       repos: [...POLICY.repos, { repo: "jon890/fos-skills", peer: "env-home-1", coordinators: ["term_home"] }],
     }
     const repoConfig = { ok: true as const, value: { version: 1 as const, peers: [...REPO_CONFIG.peers, { id: "env-home-1", environment: "home-server", coordinator: "term_home" }] } }
     const over = { policy: { ok: true as const, value: policy }, repoConfig }
     assert.equal(allowed("orca orchestration send --on peer-mac --to term_peer --body b", over), true, "첫 상대로 가는 send 는 통과한다")
     assert.equal(allowed("orca orchestration send --on home-server --to term_home --body b", over), true, "둘째 상대로 가는 send 도 통과한다")
+    assert.equal(allowed("orca orchestration send --on env-home-1 --to term_home --body b", over), true, "상대를 id 로 적어도 된다")
+    assert.equal(allowed("orca orchestration send --on home-alias --to term_home --body b", over), true, "머신 정책에 적은 다른 이름으로 적어도 된다")
     const crossed = shell("orca orchestration send --on home-server --to term_peer --body b", over)
     assert.equal(crossed.allow, false, "다른 상대의 코디네이터 주소로는 보내지 못한다")
     const unknown = shell("orca orchestration send --on other-mac --to term_home --body b", over)
@@ -498,6 +574,24 @@ describe("multi-mac-policy 설정과 보조 함수", () => {
     } finally {
       rmSync(dir, { recursive: true, force: true })
     }
+  })
+
+  test("상대가 여럿이면 주소가 바뀐 상대만 고치고, 읽지 못한 저장소 설정은 그대로 둔다", (t) => {
+    const dir = mkdtempSync(join(tmpdir(), "peer-address-"))
+    t.after(() => rmSync(dir, { recursive: true, force: true }))
+    mkdirSync(join(dir, ".orch"))
+    const file = join(dir, ".orch", "peer-boundary.json")
+    const second = { id: "env-home-1", environment: "home-server", coordinator: "term_home" }
+    writeFileSync(file, JSON.stringify({ version: 1, peers: [...REPO_CONFIG.peers, second] }))
+    withEnv({ ...process.env, ORCH_DIR: undefined }, () =>
+      offline(() => {
+        assert.equal(setRepoCoordinator(dir, "env-home-1", "term_new"), true)
+        assert.deepEqual(JSON.parse(readFileSync(file, "utf8")).peers, [...REPO_CONFIG.peers, { ...second, coordinator: "term_new" }])
+        writeFileSync(file, "깨진 설정")
+        assert.equal(setRepoCoordinator(dir, "env-home-1", "term_new"), false)
+        assert.equal(readFileSync(file, "utf8"), "깨진 설정")
+      }),
+    )
   })
 
   test("상대 하나만 적은 옛 저장소 설정은 한 개짜리 목록으로 읽는다", () => {
@@ -571,6 +665,24 @@ describe("multi-mac-policy 설정과 보조 함수", () => {
     }
   })
 
+  test("orca 인자를 위치 인자, 옵션, 원격 지정으로 나눈다", () => {
+    const call = orcaCall(shellWords("terminal - --json --on local --on peer-mac --host=environment:env-peer-1 --text=$X"), { ORCA_ENVIRONMENT: { text: "", dynamic: false } })
+    const word = (text: string, dynamic = false) => ({ text, dynamic })
+    assert.deepEqual(call.positionals, ["terminal", "-"])
+    assert.deepEqual(
+      [...call.options].map(([name, values]) => [name, values.map(({ text, dynamic }) => word(text, dynamic))]),
+      [
+        ["--json", [word("")]],
+        ["--on", [word("local"), word("peer-mac")]],
+        ["--host", [word("environment:env-peer-1")]],
+        ["--text", [word("$X", true)]],
+      ],
+    )
+    assert.deepEqual([call.remote?.via, call.remote?.value.text, call.remotes, call.uncertain], ["--on", "peer-mac", 2, false])
+    const local = orcaCall(shellWords("terminal create --host local --on ' Local ' --json --json"), {})
+    assert.deepEqual([local.remote, local.remotes, local.options.get("--json")], [null, 0, [word(""), word("")]])
+  })
+
   test("셸 낱말은 따옴표를 풀고 펼칠 글자를 표시한다", () => {
     assert.deepEqual(shellWords(`a 'b c' "d $e" f\\ g $(h)`), [
       { text: "a", dynamic: false, quoted: false },
@@ -603,6 +715,7 @@ describe("multi-mac-policy 원격 지정 없는 reply 판정", () => {
     for (const command of [
       "orca orchestration reply --help --body b",
       "orca orchestration reply --help b",
+      "orca orchestration reply b --help",
       "orca orchestration reply --help=b",
       "orca orchestration reply --help --id msg_remote",
       'orca orchestration reply --help "$X"',
@@ -664,6 +777,32 @@ describe("multi-mac-policy 원격 지정 없는 reply 판정", () => {
     if (!verdict.allow) assert.match(verdict.reason, /send --on second-mac --to term_second /)
   })
 
+  test("보낸 쪽을 찾는 함수를 받지 않으면 PATH 의 orca 로 받은편지함을 읽어 다른 맥 메일의 reply 를 막는다", () => {
+    const asked: string[] = []
+    const judge = (id: string) =>
+      withEnv({ ...process.env, ORCA: undefined }, () =>
+        offline(
+          () => judgeOrca(orcaCall(shellWords(`orchestration reply --id ${id} --body b`)), ctx()).allow,
+          (command) => (
+            asked.push(command),
+            {
+              status: 0,
+              stdout: JSON.stringify({
+                result: {
+                  messages: [
+                    { id: "msg_remote", from: REMOTE },
+                    { id: "msg_local", from: LOCAL },
+                  ],
+                },
+              }),
+            }
+          ),
+        ),
+      )
+    assert.deepEqual([judge("msg_remote"), judge("msg_local")], [false, true])
+    assert.deepEqual(asked, ["orca", "orca"])
+  })
+
   test("inboxSender 는 받은편지함 JSON 에서 메일 id 의 보낸 쪽을 읽고, 없거나 실패하면 null 을 돌려준다", () => {
     const previous = process.env.ORCA
     try {
@@ -671,10 +810,7 @@ describe("multi-mac-policy 원격 지정 없는 reply 판정", () => {
       const inbox = JSON.stringify({
         ok: true,
         result: {
-          messages: [
-            { id: "msg_a", from: REMOTE },
-            { id: "msg_b", from_handle: LOCAL },
-          ],
+          messages: [null, { id: "msg_a", from: REMOTE }, { id: "msg_b", from_handle: LOCAL }, { id: "msg_blank", from: "" }],
         },
       })
       const asked: string[] = []
@@ -687,14 +823,20 @@ describe("multi-mac-policy 원격 지정 없는 reply 판정", () => {
           assert.equal(inboxSender("msg_a"), REMOTE)
           assert.equal(inboxSender("msg_b"), LOCAL)
           assert.equal(inboxSender("msg_none"), null)
+          assert.equal(inboxSender("msg_blank"), null)
         },
         answer(0, inbox),
       )
       assert.equal(asked[0], "/fake/orca orchestration inbox --json --limit 2000", "ORCA 가 가리키는 orca 에 받은편지함을 묻는다")
       assert.equal(
-        offline(() => inboxSender("msg_a"), answer(1, "")),
+        offline(() => inboxSender("msg_a"), answer(1, inbox)),
         null,
         "조회가 실패하면 null 이다",
+      )
+      assert.equal(
+        offline(() => inboxSender("msg_a"), answer(0, '{"result":{"messages":{}}}')),
+        null,
+        "메일 목록이 아니면 null 이다",
       )
       assert.equal(
         offline(() => inboxSender("msg_a"), answer(0, "not json")),
