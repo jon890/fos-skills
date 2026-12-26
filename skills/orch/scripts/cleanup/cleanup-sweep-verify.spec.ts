@@ -3,7 +3,7 @@
 
 import assert from "node:assert/strict"
 import { randomUUID } from "node:crypto"
-import { existsSync, mkdirSync, readFileSync, readdirSync, symlinkSync, writeFileSync } from "node:fs"
+import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync, symlinkSync, writeFileSync } from "node:fs"
 import { basename, dirname, join } from "node:path"
 import { beforeEach, describe } from "node:test"
 import { test } from "../../tests/helpers/repo-path-test.ts"
@@ -237,6 +237,14 @@ describe("기록한 검증 워크트리에 열린 Orca 터미널", () => {
     git("-C", path, "add", "note.txt")
   }
 
+  const rebaseDir = (path: string) => join(fx.repo, ".git/worktrees", basename(path), "rebase-merge")
+
+  // 변경을 치워 둔 rebase 가 멈춘 꼴을 만든다
+  function stopRebase(path: string): void {
+    mkdirSync(rebaseDir(path), { recursive: true })
+    writeFileSync(join(rebaseDir(path), "autostash"), "1".repeat(40))
+  }
+
   test("커밋 안 된 변경이 있으면 6시간이 지났어도 빈 셸을 닫지 않고 남긴다", async () => {
     const path = expired("dirty-shell")
     openShell(path)
@@ -247,23 +255,70 @@ describe("기록한 검증 워크트리에 열린 Orca 터미널", () => {
   test("멈춘 작업이 있으면 6시간이 지났어도 빈 셸을 닫지 않고 남긴다", async () => {
     const path = expired("stopped-shell")
     openShell(path)
-    const autostash = join(fx.repo, ".git/worktrees", basename(path), "rebase-merge/autostash")
-    mkdirSync(dirname(autostash), { recursive: true })
-    writeFileSync(autostash, "1".repeat(40))
+    stopRebase(path)
     await keeps(path, "진행 중인 rebase")
   })
 
-  test("빈 셸을 닫는 사이 커밋 안 된 변경이 생기면 남긴다", async () => {
-    const path = expired("late-change")
-    openShell(path)
-    fx.answers.set(join(fx.bin, "orca"), (args) => {
-      if (args[1] === "close") stage(path)
-      return null
+  for (const [name, leave, reason, clear] of [
+    ["커밋 안 된 변경이", stage, "git 이 추적하는 파일에 변경이 있다", (path: string) => git("-C", path, "reset", "-q", "--hard")],
+    ["멈춘 작업이", stopRebase, "진행 중인 rebase", (path: string) => rmSync(rebaseDir(path), { recursive: true })],
+  ] as const)
+    test(`빈 셸을 닫는 사이 ${name} 생기면 남기고, 셸이 없는 다음 실행에서도 없어질 때까지 남긴다`, async () => {
+      const path = expired("late-work")
+      openShell(path)
+      fx.answers.set(join(fx.bin, "orca"), (args) => {
+        if (args[1] === "close") leave(path)
+        return null
+      })
+      const first = await runSweep(["--apply"])
+      has(calls(), "orca terminal close --terminal term_shell")
+      exists(path, first)
+      has(first, reason)
+      fx.answers.clear()
+      fx.terminals = []
+      fx.processes = []
+      const second = await runSweep(["--apply"])
+      exists(path, second)
+      has(second, reason)
+      clear(path)
+      gone(path, await runSweep(["--apply"]))
     })
+
+  test("셸을 닫은 사실을 생성 기록에 적지 못하면 닫지 않고 남긴다. dry-run 은 적지 않는다", async () => {
+    const path = expired("unmarked")
+    openShell(path)
+    await runSweep()
+    assert.equal(readVerifyRecord(fx.repo, "unmarked")?.shellClosed, undefined)
+    // 원자적 쓰기의 임시 파일 자리를 폴더로 막아 기록을 쓰지 못하게 한다
+    stateFile(fx.repo, "verify-worktrees", "unmarked.json").write((file) => mkdirSync(`${file}.${process.pid}.tmp`))
+    await keeps(path, "빈 셸을 닫는다는 사실을 생성 기록에 적지 못했다")
+  })
+
+  test("셸을 닫은 사실은 겹친 커밋을 더 적어도 남는다", async () => {
+    const path = expired("marked")
+    const record = readVerifyRecord(fx.repo, "marked")!
+    writeVerifyRecord(fx.repo, { ...record, shellClosed: true })
+    const other = expired("marked-other")
+    stage(path)
     const out = await runSweep(["--apply"])
-    has(calls(), "orca terminal close --terminal term_shell")
     exists(path, out)
-    has(out, "git 이 추적하는 파일에 변경이 있다")
+    gone(other, out)
+    assert.deepEqual(readVerifyRecord(fx.repo, "marked"), { ...record, shared: [record.sha], shellClosed: true })
+  })
+
+  test("끝난 것이 확인된 터미널은 열린 것으로 세지 않고, 끊겼지만 끝났는지 모르면 남긴다", async () => {
+    const path = expired("exited-shell")
+    fx.terminals = [{ handle: "term_lost", worktreePath: path, connected: false }]
+    await keeps(path, "Orca 터미널이 있다(term_lost)")
+    fx.terminals = [{ handle: "term_odd", worktreePath: path, connected: true, verdict: "exited" }]
+    await keeps(path, "Orca 터미널이 있다(term_odd)")
+    fx.terminals = [
+      { handle: "term_done", worktreePath: path, connected: false, verdict: "exited" },
+      { handle: "term_old", worktreePath: path, connected: false, status: "exited" },
+    ]
+    const out = await runSweep(["--apply"])
+    gone(path, out)
+    lacks(calls(), "terminal close")
   })
 
   // 소유를 조회하는 사이에 터미널과 프로세스가 바뀐다
@@ -335,6 +390,12 @@ describe("기록한 검증 워크트리에 열린 Orca 터미널", () => {
     symlinkSync(dirname(path), join(fx.tmp, "alias"))
     openShell(path, { worktreePath: join(fx.tmp, "alias", basename(path)) })
     await keeps(path, "worker 의 것인지 확인하지 못했다 (term_shell). 다음: 쓰지 않는 터미널이면 닫는다. 닫으면 다음 실행에서 다시 보고 치운다")
+    // 사용자가 닫으면 6시간이 지난 워크트리의 변경은 보지 않고 지운다
+    stage(path)
+    await keeps(
+      path,
+      "(term_shell). git 이 추적하는 파일에 변경이 있다. 다음: 남길 변경이면 먼저 커밋해 브랜치에 두거나 다른 곳으로 옮긴다. 터미널을 닫으면 다음 실행에서 이 변경을 확인하지 않고 지운다",
+    )
   })
 
   test("경로가 빈 터미널은 정리를 실행한 폴더의 터미널로 세지 않는다", async () => {

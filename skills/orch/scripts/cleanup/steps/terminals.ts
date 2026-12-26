@@ -5,7 +5,7 @@ import { RUN_TIMEOUT_SEC, resourceOf, run, truthy } from "./shared.ts"
 import type { WorkerRow } from "../../lib/cleanup/ownership.ts"
 import { closeTerminal as closeOrcaTerminal, orcaBin, withFull } from "../../lib/orca.ts"
 import { isFinished, isLive } from "../../lib/worker/worker-state.ts"
-import { isObject } from "../../core/json.ts"
+import { isObject, objectOr } from "../../core/json.ts"
 import { readLaunch } from "../../lib/launch/launched.ts"
 import { realPath } from "../../lib/fs.ts"
 
@@ -58,6 +58,13 @@ export function liveTerminals(): Terminal[] | null {
   const result = orcaResult(["terminal", "list", "--limit", "10000"])
   if (!isObject(result) || !Array.isArray(result.terminals) || result.truncated === true) return null
   return result.terminals.filter(isObject)
+}
+
+// 셸이 끝난 것이 확인된 터미널. Orca 는 셸이 끝난 터미널도 목록에 낸다.
+// 연결만 끊긴 것(connected 가 false)은 셸이 살아 있을 수 있어 끝난 것으로 보지 않는다. 다른 곳의 판정(sessions.ts 의 openTerminals)은 둘을 함께 닫힌 것으로 본다
+export function terminalExited(terminal: Terminal): boolean {
+  if (terminal.connected === true) return false
+  return [terminal.status, terminal.verdict, objectOr(terminal.liveness).verdict].includes("exited")
 }
 
 // 터미널이 열린 워크트리의 실제 경로. 모르면 null 이다.
