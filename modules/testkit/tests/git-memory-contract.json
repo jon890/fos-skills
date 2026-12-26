@@ -2232,6 +2232,7 @@
     "--prune",
     "--no-tags",
     "--refmap=",
+    "--no-write-fetch-head",
     "origin",
     "+refs/heads/*:refs/orch/remote-heads/*"
    ],
@@ -2293,6 +2294,7 @@
     "--prune",
     "--no-tags",
     "--refmap=",
+    "--no-write-fetch-head",
     "origin",
     "+refs/heads/*:refs/orch/remote-heads/*"
    ],

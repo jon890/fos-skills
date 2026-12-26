@@ -87,6 +87,23 @@ describe("임시 워크트리 커밋의 원격 확인", () => {
     assert.deepEqual([world.refs("refs/remotes/"), world.refs("refs/tags/")], before)
   })
 
+  test("원격 브랜치와 PR head 를 받아도 사용자의 FETCH_HEAD 를 바꾸지 않는다", async () => {
+    world.git(["fetch", "-q", "origin", "main"])
+    const mine = world.git(["rev-parse", "FETCH_HEAD"])
+    const other = `${world.tmp}/other`
+    world.git(["clone", "-q", world.origin, other], world.tmp)
+    world.git(["commit", "-q", "--allow-empty", "-m", "다른 곳의 커밋"], other)
+    world.git(["push", "-q", "origin", "HEAD:refs/heads/aaa"], other)
+    world.git(["commit", "-q", "--allow-empty", "-m", "PR 의 커밋"], other)
+    world.git(["push", "-q", "origin", "HEAD:refs/heads/carry"], other)
+    world.git(["update-ref", "refs/pull/8/head", world.git(["rev-parse", "HEAD"], other)], world.origin)
+    world.git(["push", "-q", "origin", "--delete", "carry"])
+    const sha = world.commit()
+    world.pullsOf(sha, [8])
+    assert.deepEqual(await check(sha), { on: false })
+    assert.equal(world.git(["rev-parse", "FETCH_HEAD"]), mine)
+  })
+
   test("옛 추적 브랜치와 이름이 부딪치는 새 원격 브랜치도 받고, 원격에서 지운 브랜치는 근거에서 뺀다", async () => {
     const sha = world.commit()
     world.git(["push", "-q", "origin", "HEAD:refs/heads/feat"])

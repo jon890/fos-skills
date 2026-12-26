@@ -363,7 +363,7 @@ HEAD 와 HEAD reflog 에 나온 커밋을 모두 본다. 워크트리를 지우�
 1번은 `temp-add` 가 만들 때마다, 정리와 `discard` 는 임시 워크트리가 있을 때만 같은 방법으로 받는다.
 
 ```bash
-git -c remote.origin.pruneTags=false fetch --prune --no-tags --refmap= origin '+refs/heads/*:refs/orch/remote-heads/*'
+git -c remote.origin.pruneTags=false fetch --prune --no-tags --refmap= --no-write-fetch-head origin '+refs/heads/*:refs/orch/remote-heads/*'
 ```
 
 `refs/remotes/` 와 `trustedRefs` 를 쓰지 않는 까닭은 셋이다. git 2.43 의 임시 저장소에서 이 명령이 셋을 모두 피하는 것을 확인했다(2026-12-26).

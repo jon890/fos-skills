@@ -1584,7 +1584,8 @@ export class MemoryGit {
     if (depth !== undefined && !(depth > 0)) return unsupported(all)
     // 가짜의 fetch 는 태그를 받지 않아 --no-tags 는 기본과 같다. 빈 --refmap= 은 준 참조만 받고 원격 추적 브랜치를 함께 옮기지 않게 한다
     const track = !args.includes("--refmap=")
-    const rest = args.filter((a, i) => !["-q", "--quiet", "--prune", "-p", "--no-tags", "--refmap="].includes(a) && (at < 0 || (i !== at && i !== at + 1)))
+    const writeHead = !args.includes("--no-write-fetch-head")
+    const rest = args.filter((a, i) => !["-q", "--quiet", "--prune", "-p", "--no-tags", "--refmap=", "--no-write-fetch-head"].includes(a) && (at < 0 || (i !== at && i !== at + 1)))
     if (rest.length < 1 || rest.length > 2 || rest.some((a) => a.startsWith("-"))) return unsupported(all)
     const { repo, tree } = this.locate(cwd)
     const { remote } = this.remoteRepo(repo, rest[0])
@@ -1615,6 +1616,10 @@ export class MemoryGit {
         this.copyObjects(remote, repo, tip)
         repo.refs.set(`${prefix}${branch.slice("refs/heads/".length)}`, tip)
       }
+      // 여럿을 받으면 FETCH_HEAD 는 이름 순으로 첫 브랜치다
+      const first = [...remote.refs.keys()].filter((ref) => ref.startsWith("refs/heads/")).sort(byteOrder)[0]
+      const target = tree ?? repo.worktrees[0]
+      if (target && first && writeHead) target.fetchHead = remote.refs.get(first)
       return ok()
     }
     const name = srcSpec.startsWith("refs/") ? srcSpec : `refs/heads/${srcSpec}`
@@ -1626,7 +1631,7 @@ export class MemoryGit {
     if (dstSpec) repo.refs.set(dstSpec.startsWith("refs/") ? dstSpec : `refs/heads/${dstSpec}`, sha)
     // FETCH_HEAD 는 워크트리마다 둔다. bare 저장소에서 부르면 첫 워크트리 칸이 없어 기억하지 않는다
     const target = tree ?? repo.worktrees[0]
-    if (target) target.fetchHead = sha
+    if (target && writeHead) target.fetchHead = sha
     return ok()
   }
 

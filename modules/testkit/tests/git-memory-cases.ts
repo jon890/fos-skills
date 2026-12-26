@@ -1072,4 +1072,24 @@ export const CASES: Case[] = [
       p.git("a", "rev-parse", "--verify", "--quiet", `${missing}^{commit}`)
     },
   },
+  {
+    name: "--no-write-fetch-head 를 준 fetch 만 FETCH_HEAD 를 그대로 둔다",
+    run: (p) => {
+      p.repo("a", { "a.txt": "a\n" })
+      p.git("a", "branch", "old")
+      p.git(".", "clone", "-q", "<root>/a", "b")
+      p.write("a/a.txt", "a2\n")
+      p.commit("a", "two")
+      p.git("a", "branch", "aaa")
+      p.write("a/a.txt", "a3\n")
+      p.commit("a", "three")
+      const all = ["fetch", "--prune", "--no-tags", "--refmap="]
+      p.git("b", "fetch", "-q", "origin", "old")
+      p.git("b", ...all, "--no-write-fetch-head", "origin", "+refs/heads/*:refs/kept/*")
+      p.git("b", "fetch", "--no-tags", "--refmap=", "--no-write-fetch-head", "origin", "refs/heads/main")
+      for (const ref of ["FETCH_HEAD", "refs/kept/old", "refs/kept/aaa", "refs/kept/main"]) p.git("b", "rev-parse", ref)
+      p.git("b", ...all, "origin", "+refs/heads/*:refs/kept/*")
+      for (const ref of ["FETCH_HEAD", "refs/kept/aaa"]) p.git("b", "rev-parse", ref)
+    },
+  },
 ]

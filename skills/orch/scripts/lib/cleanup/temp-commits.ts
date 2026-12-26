@@ -29,9 +29,12 @@ function remote(repo: string, args: string[]): RunResult {
 const gitError = (done: RunResult): string => (done.timedOut ? "시간 초과" : oneLine(done.stderr) || `종료 코드 ${done.code}`)
 
 // origin 의 브랜치를 모두 전용 자리에 받는다. 받지 못했으면 그 이유다.
-// --refmap= 은 저장소 설정의 refspec 으로 추적 브랜치까지 옮기지 않게 하고, pruneTags=false 는 --prune 이 로컬 태그를 지우지 않게 한다
+// --refmap= 은 저장소 설정의 refspec 으로 추적 브랜치까지 옮기지 않게 하고, pruneTags=false 는 --prune 이 로컬 태그를 지우지 않게 한다.
+// --no-write-fetch-head 는 사용자가 받아 둔 FETCH_HEAD 를 덮어쓰지 않게 한다
 export function fetchRemoteHeads(repo: string): string | null {
-  const done = retryRefLock(() => remote(repo, ["-c", "remote.origin.pruneTags=false", "fetch", "--prune", "--no-tags", "--refmap=", "origin", `+refs/heads/*:${REMOTE_HEADS}*`]))
+  const done = retryRefLock(() =>
+    remote(repo, ["-c", "remote.origin.pruneTags=false", "fetch", "--prune", "--no-tags", "--refmap=", "--no-write-fetch-head", "origin", `+refs/heads/*:${REMOTE_HEADS}*`]),
+  )
   return done.code === 0 ? null : oneLine(`origin 의 브랜치를 받지 못했다: ${gitError(done)}`, 300)
 }
 
@@ -57,7 +60,7 @@ function inPullHead(repo: string, sha: string, n: number): RemoteCheck {
   if (!head) return unsure(`원격에 ${ref} 가 없다`)
   const has = () => git(repo, ["cat-file", "-e", `${head}^{commit}`]).code === 0
   if (!has()) {
-    const done = retryRefLock(() => remote(repo, ["fetch", "--no-tags", "--refmap=", "origin", ref]))
+    const done = retryRefLock(() => remote(repo, ["fetch", "--no-tags", "--refmap=", "--no-write-fetch-head", "origin", ref]))
     if (done.code !== 0) return unsure(`${ref} 를 받지 못했다: ${gitError(done)}`)
     if (!has()) return unsure(`${ref} 가 받는 사이에 바뀌었다`)
   }
