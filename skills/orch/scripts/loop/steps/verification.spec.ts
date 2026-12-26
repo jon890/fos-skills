@@ -1495,6 +1495,40 @@ describe("보류 알림", () => {
     assert.match(w.holds()[2], /결과 없이 끝났다/)
   })
 
+  test("통과하거나 취소한 뒤 앞 검증의 막는 지적이 합쳐지면 다시 검증하라고 한 번만 알리고, 재검증을 통과하면 더 알리지 않는다", async (t) => {
+    for (const end of [pass(1, COMMIT, "r2"), cancel(1, "r2")]) {
+      const w = loop(t)
+      // 통과한 커밋을 확인할 때 기준 브랜치와 겹친 파일이 없다고 답한다
+      w.answerGit((line) => (line.includes("diff --no-renames -z --name-only") ? { code: 0, stdout: "", stderr: "", timedOut: false } : overlapGit(true)(line)))
+      const events = [request(1), assign(1), stopped(1), request(1, "r2"), assign(1, "r2", "ctx_b"), end, fail(1, HEAD_B, "r1", "found")]
+      w.put(...events)
+      const { gaps, error } = await w.tick()
+      await w.tick()
+      assert.deepEqual([gaps?.size, error], [0, null])
+      assert.equal(w.holds().length, 1, JSON.stringify(w.orca.sent))
+      assert.match(w.holds()[0], /^#1 HEAD aaaaaaaa .*앞 독립 검증의 막는 지적이 합쳐졌다.* 다음: .*orch verification request 1/)
+      w.orca.workers = [live("ctx_c")]
+      const again = [...events, request(1, "r3"), assign(1, "r3", "ctx_c")]
+      w.put(...again)
+      await w.tick()
+      assert.match(w.holds()[1], /독립 검증이 진행 중이다/)
+      w.put(...again, pass(1, COMMIT, "r3"))
+      const last = await w.tick()
+      assert.deepEqual([last.error, w.holds().length], [null, 2])
+    }
+  })
+
+  test("같은 HEAD 의 실패를 이미 알린 검증을 취소한 뒤 앞 검증의 막는 지적이 합쳐져도 새 이유로 알린다", async (t) => {
+    const w = loop(t)
+    const failed = [request(1), assign(1), stopped(1), request(1, "r2"), assign(1, "r2", "ctx_b"), fail(1, COMMIT, "r2")]
+    w.put(...failed)
+    await w.tick()
+    w.put(...failed, cancel(1, "r2"), fail(1, HEAD_B, "r1", "found"))
+    await w.tick()
+    await w.tick()
+    assert.equal(w.holds().length, 2, JSON.stringify(w.orca.sent))
+  })
+
   test("보내지 못한 알림은 다음 틱에 다시 보낸다", async (t) => {
     const w = loop(t)
     w.put(request(1))
@@ -1709,6 +1743,10 @@ describe("선택 알림", () => {
     for (const [events, expected] of [
       [[request(1), assign(1), pass(1, COMMIT)], /독립 검증을 이미 통과했다. `orch queue merge 1`$/],
       [[request(1), assign(1)], /등록된 독립 검증부터 끝낸다\. .*통과한 뒤 `orch queue merge 1`$/],
+      [
+        [request(1), assign(1), stopped(1), request(1, "r2"), assign(1, "r2"), pass(1, COMMIT, "r2"), fail(1, HEAD_B, "r1", "found")],
+        /등록된 독립 검증부터 끝낸다\. .*`orch verification request 1 .*통과한 뒤 `orch queue merge 1`$/,
+      ],
     ] as const) {
       const w = chosen(t)
       w.put(...events)

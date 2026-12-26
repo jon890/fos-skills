@@ -14,7 +14,7 @@ import { main as orch } from "../../bin/orch.ts"
 import { portCallLine } from "../../tests/fixtures/github-memory.ts"
 import { readOrcaArgs } from "../../tests/fixtures/orca-args.ts"
 import { memoryOf } from "../../tests/fixtures/github-spec.ts"
-import { assign, pass, putRecord, recordEvents, request } from "../../tests/fixtures/verification-events.ts"
+import { assign, fail, pass, putRecord, recordEvents, request } from "../../tests/fixtures/verification-events.ts"
 import { verificationState } from "../core/verification.ts"
 import { throughEntry } from "../../tests/helpers/entry-start.ts"
 import { inProcess } from "../../tests/helpers/in-process.ts"
@@ -369,6 +369,15 @@ describe("worker-report", () => {
       assert.equal(r.status, 0, r.stderr)
       assert.equal(status(), "running")
       assert.match(r.stdout, /VERIFICATION-HOLD #42 독립 검증이 진행 중이다/)
+    })
+
+    test("통과한 뒤 앞 검증의 막는 지적이 합쳐졌으면 어느 쪽을 골라도 막혀 있다고 알린다", async () => {
+      for (const choice of ["needed", "not-needed"]) {
+        putRecord(tmp, "feat/x", [request(42), request(42, "r2"), assign(42, "r2"), pass(42, SHA, "r2"), fail(42, SHA, "r1", "found")])
+        const r = await ready(choice)
+        assert.equal(r.status, 0, r.stderr)
+        assert.match(r.stdout, /VERIFICATION-HOLD #42 .*막는 지적이 합쳐졌다.*다음: .*orch verification request 42 /)
+      }
     })
 
     test("유효한 통과가 있으면 needed 를 골라도 통과가 그대로다", async () => {

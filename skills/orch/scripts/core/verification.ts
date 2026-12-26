@@ -13,13 +13,15 @@ export const sameAssignee = (a: Assignee, b: Assignee | null): boolean => (a.kin
 export const isPass = (event: { verdict: string; required: string; blocking: string }): boolean => event.verdict === "pass" && event.required === "all" && event.blocking === "none"
 
 // PR 하나의 검증 상태(pr 이 null 이면 아직 연결하지 않은 사건의 상태). 그 PR 번호가 든 사건만 순서대로 읽고, 마지막에 시작한 round 의 상태를 낸다.
-// 막는 지적은 round 를 넘어 남는다. 마지막 통과 뒤에 막는 지적이 있으면 새 round 의 취소도 받지 않는다
+// 막는 지적은 round 를 넘어 남는다. 마지막 통과 뒤에 막는 지적이 있으면 새 round 의 취소도 받지 않고, 이미 통과했거나 취소한 round 도 실패다.
+// 순서는 시각이 아니라 기록에 놓인 순서다. 다른 맥에서 합친 앞 round 의 지적이 통과보다 먼저 나왔어도 막는다. 새 검증이 그 문제를 봤는지 기록만으로는 알 수 없다
 export const verificationState = (events: readonly VerificationEvent[], pr: number | null): VerificationState => replay(events, pr).state
 
 // 마지막 통과 뒤에 막는 지적이 남아 있는가
 export const hasOpenBlocking = (events: readonly VerificationEvent[], pr: number | null): boolean => replay(events, pr).blocked
 
-function replay(events: readonly VerificationEvent[], pr: number | null): { state: VerificationState; blocked: boolean } {
+// late 는 통과했거나 취소한 마지막 round 를 앞 round 의 막는 지적이 실패로 바꿨다는 뜻이다
+function replay(events: readonly VerificationEvent[], pr: number | null): { state: VerificationState; blocked: boolean; late: boolean } {
   const rounds = new Map<string, VerificationState>()
   let blocked = false
   for (const event of events) {
@@ -51,7 +53,9 @@ function replay(events: readonly VerificationEvent[], pr: number | null): { stat
       state.status = "cancelled"
     }
   }
-  return { state: [...rounds.values()].at(-1) ?? { status: "none", round: null, assignee: null, commit: null }, blocked }
+  const state = [...rounds.values()].at(-1) ?? { status: "none", round: null, assignee: null, commit: null }
+  const late = blocked && (state.status === "passed" || state.status === "cancelled")
+  return { state: late ? { ...state, status: "failed", commit: null } : state, blocked, late }
 }
 
 // PR 번호에 아직 연결하지 않은 사건이 있는가. 어느 PR 의 검증인지 몰라 그 브랜치의 PR 을 막는다
@@ -326,14 +330,18 @@ const HOLD_TEXTS: Partial<Record<VerificationStatus, string>> = {
   failed: "독립 검증을 통과하지 못했다. 고친 뒤 다시 검증해야 한다",
   stopped: "독립 검증이 결과 없이 끝났다. 다시 검증해야 한다",
 }
+const LATE_BLOCKING = "통과하거나 취소한 뒤 앞 독립 검증의 막는 지적이 합쳐졌다. 그 지적이 풀렸는지 기록만으로는 알 수 없어 다시 검증해야 한다"
 
 // 사건만으로 정해지는 보류 이유. 통과면 null 이고, 그 커밋이 지금도 유효한지는 커밋 판정이 정한다
 export function verificationHold(events: readonly VerificationEvent[] | null, pr: number): VerificationHold | null {
   if (events === null) return null
   if (hasUnlinked(events)) return { code: "verification-unlinked", text: "독립 검증 기록이 아직 PR 에 연결되지 않았다", next: code(VERIFICATION_COMMANDS.status(String(pr))) }
-  const state = verificationState(events, pr)
-  const found = HOLD_TEXTS[state.status]
-  return found ? { code: `verification-${state.status}`, text: found, next: verificationNext(state, String(pr)) ?? code(VERIFICATION_COMMANDS.status(String(pr))) } : null
+  const { state, late } = replay(events, pr)
+  const found = late ? LATE_BLOCKING : HOLD_TEXTS[state.status]
+  // 코드가 알림의 중복을 가른다. 같은 검증의 실패를 이미 알렸어도 늦게 합쳐진 지적은 새 이유다
+  return found
+    ? { code: late ? "verification-late-blocking" : `verification-${state.status}`, text: found, next: verificationNext(state, String(pr)) ?? code(VERIFICATION_COMMANDS.status(String(pr))) }
+    : null
 }
 
 // 머지 직전에 다시 읽은 기록이 판정에 쓴 것과 같은가. 사건은 끝에만 붙고 번호를 채우는 것만 예외라 id 와 pr 을 본다

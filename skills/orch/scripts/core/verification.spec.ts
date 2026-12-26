@@ -14,6 +14,7 @@ import {
   linkEvents,
   readyCommand,
   receiveEvents,
+  refuseCancel,
   refuseResult,
   registerEvents,
   requestEvents,
@@ -83,6 +84,62 @@ describe("다른 맥에서 받은 사건", () => {
     const moved = verificationState(receiveEvents(running, [...running, assign(1, "r1", "ctx_b")], stamp), 1)
     assert.deepEqual([moved.status, moved.assignee], ["stopped", workerOf("ctx_b")])
     assert.equal(verificationState(receiveEvents(running, [...running, request(1)], stamp), 1).status, "running")
+  })
+})
+
+// 두 맥의 기록이 r1 중단까지 같다가 갈라졌다. 이 맥은 새 검증 r2 를 끝냈고, 다른 맥은 r1 에 막는 지적을 적었다
+describe("새 검증이 끝난 뒤 합쳐진 앞 검증의 막는 지적", () => {
+  const stamp = { at: "2026-12-02T00:00:00.000Z", newId: () => "new" }
+  const shared = [...running, stopped(1)]
+  const second = [request(1, "r2"), assign(1, "r2", "ctx_b")]
+  const main = { kind: "coordinator", run: "run_x" } as const
+  const ends: [string, VerificationEvent[]][] = [
+    ["통과", [...shared, ...second, pass(1, V, "r2")]],
+    ["취소", [...shared, ...second, cancel(1, "r2")]],
+  ]
+  const found = [...shared, fail(1, "b".repeat(40), "r1", "found")]
+
+  for (const [name, mine] of ends) {
+    test(`새 검증을 ${name}했어도 머지를 막고, 검증한 커밋을 돌려주지 않으며, 다시 검증하라고 안내한다`, () => {
+      const merged = receiveEvents(mine, found, stamp)
+      const hold = verificationHold(merged, 1)
+      assert.equal(hold?.code, "verification-late-blocking")
+      assert.match(hold.text, /앞 독립 검증의 막는 지적이 합쳐졌다.*다시 검증해야 한다/)
+      assert.match(hold.next, /orch verification request 1 /)
+      assert.equal(verifiedCommit(merged, 1), null)
+      assert.deepEqual([verificationState(merged, 1).status, verificationState(merged, 1).commit], ["failed", null])
+      assert.match(refuseCancel(merged, 1, main, "1")!.text, /막는 지적이 나온 뒤/)
+      assert.deepEqual(receiveEvents(merged, found, stamp), merged, "같은 기록을 다시 받아도 바뀌지 않는다")
+    })
+
+    test(`새 검증을 ${name}한 뒤 막혔어도 다시 요청한 검증이 통과하면 풀린다`, () => {
+      const merged = receiveEvents(mine, found, stamp)
+      let id = 0
+      const assignee = { kind: "agent", run: "run_x" } as const
+      const input = { source: "coordinator", key: "run_x", reason: "다시 검증", by: main, assignee, at: stamp.at, newId: () => `again-${(id += 1)}` }
+      const asked = [...merged, ...requestEvents(merged, 1, input)]
+      const { round, status: open } = verificationState(asked, 1)
+      assert.deepEqual([open, verificationHold(asked, 1)?.code, verifiedCommit(asked, 1)], ["running", "verification-running", null])
+      const commit = "c".repeat(40)
+      assert.equal(refuseResult(asked, 1, main, { verdict: "pass", required: "all", blocking: "none" }, "1"), null)
+      const passed = [...asked, pass(1, commit, round!)]
+      assert.deepEqual([verificationHold(passed, 1), verifiedCommit(passed, 1)], [null, commit])
+    })
+
+    test(`새 검증을 ${name}한 뒤 합쳐진 앞 검증의 실패에 막는 지적이 없으면 머지를 막지 않는다`, () => {
+      const merged = receiveEvents(mine, [...shared, fail(1, V)], stamp)
+      assert.equal(merged.length, mine.length + 1)
+      assert.deepEqual([verificationState(merged, 1), verificationHold(merged, 1), verifiedCommit(merged, 1)], [verificationState(mine, 1), null, name === "통과" ? V : null])
+    })
+  }
+
+  test("막는 지적이 새 검증의 통과보다 앞에 있거나 다른 PR 의 것이면 막지 않는다", () => {
+    const passed = [...second, pass(1, V, "r2")]
+    for (const events of [
+      [...found, ...passed],
+      [...shared, ...passed, request(2, "r3"), fail(2, V, "r3", "found")],
+    ])
+      assert.deepEqual([verificationHold(events, 1), verifiedCommit(events, 1)], [null, V])
   })
 })
 

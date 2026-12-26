@@ -390,6 +390,18 @@ describe("조회", () => {
     assert.deepEqual([row.branch, row.pr, row.status, row.events.length], [BRANCH, 1, "failed", 3])
   })
 
+  test("통과한 뒤 앞 검증의 막는 지적이 합쳐진 PR 은 통과가 아니라 실패로 보이고, 막는 지적과 다시 검증할 명령을 낸다", async (t) => {
+    const w = staffed(t)
+    w.put(request(1), request(1, "r2"), assign(1, "r2"), pass(1, COMMIT, "r2"), fail(1, COMMIT, "r1", "found"))
+    for (const target of [["1"], []]) {
+      const out = done(await w.run(null, "status", ...target))
+      assert.match(out, /^PR 1 feat\/x 상태 실패, 담당 worker ctx_a\. 다음: .*`orch verification request 1/)
+      assert.match(out, /결과: fail, 필수 조건 missing, 막는 지적 found/)
+    }
+    const [row] = JSON.parse(done(await w.run(null, "status", "1", "--json")))
+    assert.deepEqual([row.status, row.commit], ["failed", null])
+  })
+
   test("worker 가 필요 없다고 고른 PR 은 필요 없음으로 보이고 할 일을 내지 않는다", async (t) => {
     const w = staffed(t)
     w.put(choice(1, "needed"), choice(1, "not-needed"))
