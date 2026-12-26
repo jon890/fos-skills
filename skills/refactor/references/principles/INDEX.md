@@ -6,6 +6,7 @@
 | --- | --- | --- |
 | [REFACTORING_001](REFACTORING_001.md) | 준비를 위한 리팩터링 (Preparatory Refactoring) | 다음 변경을 쉽게 만드는 선행 구조 개선 |
 | [REFACTORING_002](REFACTORING_002.md) | 닫힌 종류는 enum으로 두기 (Enums for Closed Sets of Values) | 여러 곳에 흩어져 함께 바뀌는 글자 상수를 타입으로 모으기 |
+| [REFACTORING_003](REFACTORING_003.md) | 스프링이 주는 방식 먼저 쓰기 (Prefer Spring's Built-in Patterns) | 스프링 저장소를 검토할 때만 읽는다. 스프링이 주는 방식을 두고 직접 만든 코드 |
 
 ## 등록 규칙
 
