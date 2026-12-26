@@ -2990,6 +2990,7 @@ describe("필요한 메모리", () => {
       ["무거운 검사와 줄이 다르다", 1, 1, wide(), spaced(103, 2, { lane: "long" })],
       ["둘이 이어받을 수 있다", 4, 2, spaced(101, 2), spaced(103, 2)],
       ["두 줄에서 하나씩 이어받을 수 있다", 4, 2, spaced(101, 2), spaced(103, 2, { lane: "long" })],
+      ["어느 줄이 먼저 잡아도 이어받을 수 있다", 2, 2, spaced(101, 2), spaced(103, 2, { lane: "long", weight: 2 })],
       ["같은 워크트리는 하나만 시작한다", 3, 1, spaced(101, 2, { worktree: "/w/a" }), spaced(103, 2, { worktree: "/w/a" })],
       ["메모리를 기다리는 검사 뒤에 막혔다", 2, 0, large(), spaced(103, 2)],
       ["0GB 검사는 메모리를 기다리는 검사를 앞지른다", 1, 1, large(), spaced(103, 0)],
@@ -3027,6 +3028,29 @@ describe("필요한 메모리", () => {
     await resting.markIdle(true)
     assert.equal((await c.claimMachine(true)).ok, false)
     assert.equal(capacity(), 0, "쉬는 검사는 지금 자리를 잡지 않는다")
+  })
+
+  test("같은 워크트리에 막힌 앞 검사가 있어도, 그 뒤의 먼저 온 검사는 반납된 자리를 간격 없이 이어받는다", async () => {
+    const [first, same, third] = [spaced(101, 2, { worktree: "/w/a" }), spaced(103, 1, { worktree: "/w/a" }), spaced(104, 0)]
+    const c = spaced(102, 4)
+    await released(2, first, same, third, c)
+    assert.equal((await c.claimMachine(true)).ok, false)
+    assert.equal(capacity(), 2)
+    const got = []
+    for (const each of [first, same, third]) got.push((await each.claimMachine(true)).ok)
+    assert.deepEqual(got, [true, false, true])
+  })
+
+  test("메모리를 기다리는 앞 검사와 워크트리가 같은 0GB 검사의 자리는 남기지 않아, 메모리가 풀려도 뒤 검사들이 한꺼번에 시작하지 않는다", async () => {
+    const [x, y] = [spaced(101, 4, { worktree: "/w/a" }), spaced(103, 0, { worktree: "/w/a", weight: 3 })]
+    const [c, d] = [spaced(102, 4, { lane: "long" }), spaced(104, 0, { lane: "long" })]
+    await released(3, x, y, c, d)
+    assert.equal((await c.claimMachine(true)).ok, false)
+    assert.equal(capacity(), 0)
+    root.left(10)
+    const got = []
+    for (const each of [c, x, d, y]) got.push((await each.claimMachine(true)).ok)
+    assert.deepEqual(got, [false, false, false, false])
   })
 
   test("도는 검사가 끝나야 들어갈 앞 검사의 자리는 남기지 않아, 메모리가 풀려도 뒤 검사가 간격 없이 시작하지 않는다", async () => {

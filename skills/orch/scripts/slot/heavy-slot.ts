@@ -697,17 +697,27 @@ export class Queue {
           heldWeight + aheadIfOpen + mineIfOpen <= Math.min(allowance.capacity, this.slotMax) || (head && this.now() - allowance.raisedAt >= this.raiseMs && heldWeight + mineIfOpen <= this.slotMax)
         // 컴퓨터는 바쁘지 않고 자기 메모리만 모자라면, 먼저 온 검사가 지금 이어받을 수 있는 자리는 남긴다. 아래의 3 과 같게 센다. 지우면 그 검사가 늘리기 간격을 기다린다.
         // 그 밖의 자리는 낮춘다. 그대로 두면 메모리가 풀렸을 때 뒤의 검사가 간격 없이 한꺼번에 들어온다. 맨 앞이면 남길 자리가 없어 잡힌 무게 합이 된다
-        const kept = { short: 0, long: 0 }
+        const took: SlotEntry[] = []
+        // 줄마다 남길 무게. took 은 이어받을 검사의 것, rest 는 그 앞에 남아 있어 함께 세는 쉬는 검사의 것이다
+        const kept = { short: { took: 0, rest: 0 }, long: { took: 0, rest: 0 } }
         if (open && need && (allowance.warmUntil === undefined || this.now() < allowance.warmUntil)) {
+          // 먼저 온 검사가 차례로 자리를 잡는다고 보고 따라간다. 어느 줄이 먼저 잡을지는 정해져 있지 않아 capacity 에 드는지는 줄마다 본다. 잡은 검사와 워크트리가 같은 검사는 active 처럼 줄에서 빠진다
+          const sameTree = (row: SlotEntry, others: SlotEntry[]): boolean => row.worktree !== undefined && others.some((other) => other.worktree === row.worktree)
           for (const row of active.filter((each) => ahead.includes(each) && !each.idle && !lacks(each))) {
-            const before = linedFor(row).filter((other) => rows.indexOf(other) < rows.indexOf(row))
-            if (before.some((other) => (!other.idle && lacks(other)) || (row.worktree && other.worktree === row.worktree))) continue
-            const lane = laneOfRow(row)
-            const line = before.filter((other) => laneOfRow(other) === lane).reduce((sum, other) => sum + this.weightOf(other), this.weightOf(row))
-            if (heldWeight + line <= Math.min(allowance.capacity, this.slotMax)) kept[lane] = line
+            const earlier = ahead.slice(0, ahead.indexOf(row))
+            if (sameTree(row, earlier)) continue
+            const before = linedFor(row).filter((other) => earlier.includes(other) && !took.includes(other) && !sameTree(other, took))
+            if (before.some((other) => !other.idle && lacks(other))) continue
+            const lane = kept[laneOfRow(row)]
+            const rest = before.filter((other) => laneOfRow(other) === laneOfRow(row)).reduce((sum, other) => sum + this.weightOf(other), 0)
+            if (heldWeight + lane.took + rest + this.weightOf(row) > Math.min(allowance.capacity, this.slotMax)) continue
+            took.push(row)
+            lane.took += this.weightOf(row)
+            lane.rest = rest
           }
         }
-        const capacity = Math.max(heldWeight, Math.min(allowance.capacity, heldWeight + kept.short + kept.long))
+        const reserved = heldWeight + kept.short.took + kept.short.rest + kept.long.took + kept.long.rest
+        const capacity = Math.max(heldWeight, Math.min(allowance.capacity, reserved))
         const warmUntil = capacity > heldWeight ? allowance.warmUntil : undefined
         if (allowance.capacity !== capacity || allowance.warmUntil !== warmUntil) this.writeAllowance({ capacity, raisedAt: allowance.raisedAt, warmUntil, last: allowance.last })
         this.waitAhead = laneAhead.length
