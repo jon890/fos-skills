@@ -1,6 +1,6 @@
 // `orch verification` 을 부른 쪽을 바르게 정하는지 본다(설계의 "검증 전략" REQ4, REQ12 줄). Orca 응답은 가짜다.
 import assert from "node:assert/strict"
-import { mkdirSync, utimesSync, writeFileSync } from "node:fs"
+import { mkdirSync, writeFileSync } from "node:fs"
 import { join } from "node:path"
 import { describe, test } from "node:test"
 import type { TestContext } from "node:test"
@@ -163,50 +163,28 @@ describe("메인이 끊긴 저장소에 worker 를 띄운 Run", () => {
     await refused(unread, "term_x", /메인을 우회해/)
   })
 
-  test("다른 Run 이 함께 띄운 브랜치는 다른 Run 이 나중에 이어받지 않았을 때만 받고, 앞뒤를 모르면 거절한다", async (t) => {
-    const cases: [string, { mine?: number; theirs?: number; branch?: string | null }, boolean][] = [
-      ["메인이 앞서 띄웠다", { mine: 2, theirs: 1 }, true],
-      ["메인이 나중에 이어받았다", { mine: 1, theirs: 2 }, false],
-      ["같은 시각이다", { mine: 1, theirs: 1 }, false],
-      ["메인의 기록이 이력에 없다", { mine: 1 }, false],
-      ["내 기록이 이력에 없다", { theirs: 1 }, false],
-      ["같은 워크트리에 브랜치를 모르는 나중 기록이 있다", { mine: 1, theirs: 2, branch: null }, false],
-    ]
-    for (const [name, { mine, theirs, branch = BRANCH }, ok] of cases) {
+  test("다른 Run 이 같은 브랜치를 띄운 기록이나 이력이 있으면 거절하고, 자기가 이어 띄운 것은 받는다", async (t) => {
+    const other = /아닌 Run\(run_main\)이 띄운 기록이 있어 메인이 맡는다/
+    const at = "2026-12-01T00:00:00.000Z"
+    for (const branch of [BRANCH, null]) {
       const w = launchedByOther(t)
-      const worktree = join(w.root, "impl")
-      w.launch({ dispatch: "ctx_main", terminal: "term_m", worktree, branch, run: "run_main" })
-      // 파일 수정 시각은 답과 반대로 둔다
-      utimesSync(launchFile(w, ok ? "ctx_impl" : "ctx_main"), 1, 1)
-      for (const [dispatch, run, day, of] of [
-        ["ctx_impl", "run_other", mine, BRANCH],
-        ["ctx_main", "run_main", theirs, branch],
-      ] as const)
-        if (day) recordHistory(w.repo, { dispatch, terminal: null, worktree, branch: of, run, at: `2026-12-0${day}T00:00:00.000Z`, title: null, row: null, retry_of: null })
-      if (ok) assert.deepEqual(await read(w, "term_x"), { ok: true, caller: { kind: "coordinator", run: "run_other" } }, name)
-      else await refused(w, "term_x", /Run run_main 이 나중에 이어받았거나\(ctx_main\)/)
+      const main = { dispatch: "ctx_main", terminal: "term_m", worktree: join(w.root, "impl"), branch, run: "run_main" }
+      w.launch({ ...main, dispatch: "ctx_again", run: "run_other", resumed: { from: "ctx_impl", session: "s", at } })
+      assert.equal((await read(w, "term_x")).ok, true)
+      // 정리가 기록을 지웠으면 이력에만 남는다
+      recordHistory(w.repo, { ...main, at, title: null, row: null, retry_of: null })
+      await refused(w, "term_x", other)
+      const recorded = launchedByOther(t)
+      recorded.launch({ ...main, worktree: join(recorded.root, "impl") })
+      await refused(recorded, "term_x", other)
     }
-  })
-
-  test("메인이 이어받은 뒤 앞에 띄운 Run 이 옛 dispatch 에 후속 지시를 보내도 권한이 돌아가지 않는다", async (t) => {
-    const w = launchedByOther(t)
-    const worktree = join(w.root, "impl")
-    for (const [dispatch, run, day] of [
-      ["ctx_impl", "run_other", 1],
-      ["ctx_main", "run_main", 2],
-      ["ctx_follow", "run_other", 3],
-    ] as const) {
-      w.launch({ dispatch, terminal: "term_impl", worktree, branch: BRANCH, run })
-      recordHistory(w.repo, { dispatch, terminal: null, worktree, branch: BRANCH, run, at: `2026-12-0${day}T00:00:00.000Z`, title: null, row: null, retry_of: null })
-    }
-    await refused(w, "term_x", /Run run_main 이 나중에 이어받았거나\(ctx_main\)/)
   })
 
   test("끊긴 등록의 Run 자신과 띄우지 않은 Run 은 거절하고 다시 묶는 명령을 준다", async (t) => {
     const w = launchedByOther(t)
     w.launch({ dispatch: "ctx_main", terminal: "term_m", worktree: join(w.root, "impl"), branch: BRANCH, run: "run_main" })
     w.orca.current = "run_third"
-    await refused(w, "term_y", /끊겨 있다\. feat\/x 의 worker 를 띄운 Run\(.*run_main.*\)도 이 터미널의 Run\(run_third\)이 아니다/)
+    await refused(w, "term_y", /끊겨 있다\. feat\/x 의 worker 를 이 터미널의 Run\(run_third\)이 아닌 Run\(.*run_main.*\)이 띄운 기록이 있어/)
     w.orca.current = "run_main"
     const own = await refused(w, "term_new", /터미널이 끊겨 있다$/)
     assert.equal(own.rebind, "orca orchestration run-use --id run_main")

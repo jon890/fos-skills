@@ -4,7 +4,7 @@
 // worker: ORCA_TERMINAL_HANDLE 이 띄우기 기록이나 Orca 의 worker 목록에 있다. worker 도 코디네이터와 같은 Run 에 묶여 있어 Run 보다 먼저 본다.
 //   메인도 worker 의 워크트리에 들어가므로 작업 폴더만으로 worker 라고 보지 않는다.
 // 메인 코디네이터: worker 가 아니고, run-current 의 Run 이 저장소의 메인 Run 과 같다. 등록된 Run 이 하나도 없는 저장소에서는 Run 이 있으면 받는다.
-//   메인 터미널이 끊긴 저장소에서는 메인이 없을 때 대상 브랜치의 worker 를 띄웠고 그 뒤 다른 Run 이 이어받지 않은 Run 만 받는다. 메인이 없던 저장소에 띄운 worker 는 띄운 쪽이 끝까지 맡는다(orch-main-coordinator 스펙의 REQ13, DECISION25).
+//   메인 터미널이 끊긴 저장소에서는 메인이 없을 때 대상 브랜치의 worker 를 혼자 띄운 Run 만 받는다. 메인이 없던 저장소에 띄운 worker 는 띄운 쪽이 끝까지 맡는다(orch-main-coordinator 스펙의 REQ13, DECISION25).
 // 구현에 쓰였는가(implementer): 그 터미널이나 워크트리의 띄우기 기록 가운데 하나가 대상 브랜치이거나, 그 워크트리나 작업 폴더가 지금 그 브랜치를 열고 있다.
 
 import { readdirSync, readFileSync } from "node:fs"
@@ -103,10 +103,9 @@ function bypassedMain(repo: string, run: string): boolean {
 }
 
 // 메인이 끊긴 저장소에서 run 에게 branch 의 검증을 맡기지 않는 까닭. 맡겨도 되면 null 이다.
-// guardWrite 의 예외와 같은 조건(legacyOwned)이라 메인이 있을 때 띄운 기록은 메인이 맡는다. 이어 띄우면 앞 기록의 표지(main=null)만 물려받아
-// 메인을 우회한 것이 가려지므로, 이 저장소에서 worker 명령으로 메인을 우회한 적이 있는 Run 은 받지 않는다
-// 다른 Run 이 나중에 이어받았으면 앞에 띄운 Run 에게 권한이 돌아가지 않는다. 옛 기록도 다시 쓰여(dropUndelivered) 수정 시각은 믿지 못하므로
-// 덧붙이기만 하는 이력의 시각으로 앞뒤를 정하고, 이력에 없는 다른 Run 의 기록이나 읽지 못한 기록이 있으면 거절한다
+// 그 브랜치의 띄우기 기록과 이력이 모두 run 이 메인 없이 띄운 것(guardWrite 의 예외와 같은 legacyOwned)일 때만 맡긴다.
+// 다른 Run 이 함께 띄웠으면 앞뒤를 가리지 않고 거절한다. 이어 띄우기와 후속 지시가 앞 기록의 표지를 물려받고 이력에 빠지는 것도 있어 누가 이어받았는지 정하지 못한다.
+// 메인을 우회한 것도 물려받은 표지에 가려지므로, 이 저장소에서 worker 명령으로 메인을 우회한 적이 있는 Run 은 받지 않는다
 function notLauncher(repo: string, branch: string, run: string): string | null {
   const broken = namesIn(stateFile(repo, "launched-workers")).find((name) => name.endsWith(".json") && launchUnreadable(repo, name.slice(0, -".json".length)))
   if (broken) return `띄우기 기록 ${broken.slice(0, -".json".length)} 을 읽지 못해 ${branch} 의 worker 를 띄운 Run 인지도 확인하지 못했다`
@@ -115,17 +114,10 @@ function notLauncher(repo: string, branch: string, run: string): string | null {
   const worktrees = new Set(launched.map((launch) => realPath(launch.worktree)))
   // 브랜치를 모르는 기록은 같은 워크트리면 이 브랜치의 것일 수 있다
   const served = launches(repo).filter((launch) => (branchOf(launch) ?? (worktrees.has(realPath(launch.worktree)) ? branch : null)) === branch)
-  const own = launched.filter((launch) => legacyOwned(launch, run))
-  if (own.length === 0) {
-    if (launched.some((launch) => launch.run === run)) return `${branch} 의 worker 를 메인이 없을 때 띄운 것으로 확인되지 않아 메인이 맡는다`
-    return `${branch} 의 worker 를 띄운 Run(${[...new Set(launched.map((launch) => launch.run ?? "모름"))].join(", ")})도 이 터미널의 Run(${run})이 아니다`
-  }
-  if (bypassedMain(repo, run)) return `이 터미널의 Run(${run})이 메인을 우회해 worker 를 다룬 적이 있어 ${branch} 의 검증은 메인이 맡는다`
-  const at = new Map(launchHistory(repo).map((row) => [row.dispatch, Date.parse(row.at)]))
-  // 메인이 이어받은 뒤에도 앞에 띄운 Run 은 옛 dispatch 에 후속 지시를 보낼 수 있어, 마지막이 아니라 처음 띄운 시각과 비교한다
-  const first = Math.min(...served.filter((launch) => legacyOwned(launch, run)).map((launch) => at.get(launch.dispatch) ?? -Infinity))
-  const later = served.find((launch) => !legacyOwned(launch, run) && !((at.get(launch.dispatch) ?? Infinity) < first))
-  return later ? `${branch} 의 worker 를 Run ${later.run ?? "모름"} 이 나중에 이어받았거나(${later.dispatch}) 띄운 순서를 확인하지 못했다` : null
+  const others = [...new Set(served.filter((launch) => launch.run !== run).map((launch) => launch.run ?? "모름"))]
+  if (others.length > 0) return `${branch} 의 worker 를 이 터미널의 Run(${run})이 아닌 Run(${others.join(", ")})이 띄운 기록이 있어 메인이 맡는다`
+  if (!served.every((launch) => legacyOwned(launch, run))) return `${branch} 의 worker 를 메인이 없을 때 띄운 것으로 확인되지 않아 메인이 맡는다`
+  return bypassedMain(repo, run) ? `이 터미널의 Run(${run})이 메인을 우회해 worker 를 다룬 적이 있어 ${branch} 의 검증은 메인이 맡는다` : null
 }
 
 function readCoordinator(repo: string, branch: string): CallerRead {
