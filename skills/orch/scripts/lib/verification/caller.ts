@@ -4,7 +4,7 @@
 // worker: ORCA_TERMINAL_HANDLE 이 띄우기 기록이나 Orca 의 worker 목록에 있다. worker 도 코디네이터와 같은 Run 에 묶여 있어 Run 보다 먼저 본다.
 //   메인도 worker 의 워크트리에 들어가므로 작업 폴더만으로 worker 라고 보지 않는다.
 // 메인 코디네이터: worker 가 아니고, run-current 의 Run 이 저장소의 메인 Run 과 같다. 등록된 Run 이 하나도 없는 저장소에서는 Run 이 있으면 받는다.
-//   메인 터미널이 끊긴 저장소에서는 메인이 없을 때 대상 브랜치의 worker 를 마지막으로 띄운 Run 만 받는다. 메인이 없던 저장소에 띄운 worker 는 띄운 쪽이 끝까지 맡는다(orch-main-coordinator 스펙의 REQ13, DECISION25).
+//   메인 터미널이 끊긴 저장소에서는 메인이 없을 때 대상 브랜치의 worker 를 띄웠고 그 뒤 다른 Run 이 이어받지 않은 Run 만 받는다. 메인이 없던 저장소에 띄운 worker 는 띄운 쪽이 끝까지 맡는다(orch-main-coordinator 스펙의 REQ13, DECISION25).
 // 구현에 쓰였는가(implementer): 그 터미널이나 워크트리의 띄우기 기록 가운데 하나가 대상 브랜치이거나, 그 워크트리나 작업 폴더가 지금 그 브랜치를 열고 있다.
 
 import { readdirSync, readFileSync } from "node:fs"
@@ -122,8 +122,9 @@ function notLauncher(repo: string, branch: string, run: string): string | null {
   }
   if (bypassedMain(repo, run)) return `이 터미널의 Run(${run})이 메인을 우회해 worker 를 다룬 적이 있어 ${branch} 의 검증은 메인이 맡는다`
   const at = new Map(launchHistory(repo).map((row) => [row.dispatch, Date.parse(row.at)]))
-  const last = Math.max(...own.map((launch) => at.get(launch.dispatch) ?? -Infinity))
-  const later = served.find((launch) => !legacyOwned(launch, run) && !((at.get(launch.dispatch) ?? Infinity) < last))
+  // 메인이 이어받은 뒤에도 앞에 띄운 Run 은 옛 dispatch 에 후속 지시를 보낼 수 있어, 마지막이 아니라 처음 띄운 시각과 비교한다
+  const first = Math.min(...served.filter((launch) => legacyOwned(launch, run)).map((launch) => at.get(launch.dispatch) ?? -Infinity))
+  const later = served.find((launch) => !legacyOwned(launch, run) && !((at.get(launch.dispatch) ?? Infinity) < first))
   return later ? `${branch} 의 worker 를 Run ${later.run ?? "모름"} 이 나중에 이어받았거나(${later.dispatch}) 띄운 순서를 확인하지 못했다` : null
 }
 

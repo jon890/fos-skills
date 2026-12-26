@@ -163,7 +163,7 @@ describe("메인이 끊긴 저장소에 worker 를 띄운 Run", () => {
     await refused(unread, "term_x", /메인을 우회해/)
   })
 
-  test("다른 Run 이 함께 띄운 브랜치는 이력의 시각으로 마지막에 띄운 Run 만 받고, 앞뒤를 모르면 거절한다", async (t) => {
+  test("다른 Run 이 함께 띄운 브랜치는 다른 Run 이 나중에 이어받지 않았을 때만 받고, 앞뒤를 모르면 거절한다", async (t) => {
     const cases: [string, { mine?: number; theirs?: number; branch?: string | null }, boolean][] = [
       ["메인이 앞서 띄웠다", { mine: 2, theirs: 1 }, true],
       ["메인이 나중에 이어받았다", { mine: 1, theirs: 2 }, false],
@@ -186,6 +186,20 @@ describe("메인이 끊긴 저장소에 worker 를 띄운 Run", () => {
       if (ok) assert.deepEqual(await read(w, "term_x"), { ok: true, caller: { kind: "coordinator", run: "run_other" } }, name)
       else await refused(w, "term_x", /Run run_main 이 나중에 이어받았거나\(ctx_main\)/)
     }
+  })
+
+  test("메인이 이어받은 뒤 앞에 띄운 Run 이 옛 dispatch 에 후속 지시를 보내도 권한이 돌아가지 않는다", async (t) => {
+    const w = launchedByOther(t)
+    const worktree = join(w.root, "impl")
+    for (const [dispatch, run, day] of [
+      ["ctx_impl", "run_other", 1],
+      ["ctx_main", "run_main", 2],
+      ["ctx_follow", "run_other", 3],
+    ] as const) {
+      w.launch({ dispatch, terminal: "term_impl", worktree, branch: BRANCH, run })
+      recordHistory(w.repo, { dispatch, terminal: null, worktree, branch: BRANCH, run, at: `2026-12-0${day}T00:00:00.000Z`, title: null, row: null, retry_of: null })
+    }
+    await refused(w, "term_x", /Run run_main 이 나중에 이어받았거나\(ctx_main\)/)
   })
 
   test("끊긴 등록의 Run 자신과 띄우지 않은 Run 은 거절하고 다시 묶는 명령을 준다", async (t) => {
