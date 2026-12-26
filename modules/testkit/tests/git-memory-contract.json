@@ -2212,6 +2212,169 @@
   {
    "cwd": "c",
    "git": [
+    "push",
+    "-q",
+    "origin",
+    "HEAD:refs/heads/df"
+   ],
+   "note": "전용 자리로 받을 원격 브랜치",
+   "expect": {
+    "code": 0,
+    "stdout": ""
+   }
+  },
+  {
+   "cwd": "d",
+   "git": [
+    "-c",
+    "remote.origin.pruneTags=false",
+    "fetch",
+    "--prune",
+    "--no-tags",
+    "--refmap=",
+    "origin",
+    "+refs/heads/*:refs/orch/remote-heads/*"
+   ],
+   "note": "원격 브랜치를 전용 자리에만 받는다",
+   "expect": {
+    "code": 0,
+    "stdout": ""
+   }
+  },
+  {
+   "cwd": "d",
+   "git": [
+    "for-each-ref",
+    "--format=%(refname) %(objectname)",
+    "refs/orch/",
+    "refs/remotes/"
+   ],
+   "note": "전용 자리와 그대로인 원격 추적 브랜치",
+   "expect": {
+    "code": 0,
+    "stdout": "refs/orch/remote-heads/df <c10>\nrefs/orch/remote-heads/feat <c8>\nrefs/orch/remote-heads/main <c10>\nrefs/remotes/origin/HEAD <c10>\nrefs/remotes/origin/feat <c8>\nrefs/remotes/origin/main <c10>\n"
+   }
+  },
+  {
+   "cwd": "c",
+   "git": [
+    "push",
+    "-q",
+    "origin",
+    "--delete",
+    "df"
+   ],
+   "note": "이름이 겹칠 원격 브랜치를 지운다",
+   "expect": {
+    "code": 0,
+    "stdout": ""
+   }
+  },
+  {
+   "cwd": "c",
+   "git": [
+    "push",
+    "-q",
+    "origin",
+    "HEAD:refs/heads/df/x"
+   ],
+   "note": "지운 이름 아래에 원격 브랜치를 둔다",
+   "expect": {
+    "code": 0,
+    "stdout": ""
+   }
+  },
+  {
+   "cwd": "d",
+   "git": [
+    "-c",
+    "remote.origin.pruneTags=false",
+    "fetch",
+    "--prune",
+    "--no-tags",
+    "--refmap=",
+    "origin",
+    "+refs/heads/*:refs/orch/remote-heads/*"
+   ],
+   "note": "이름이 겹치는 새 원격 브랜치를 전용 자리에 받는다",
+   "expect": {
+    "code": 0,
+    "stdout": ""
+   }
+  },
+  {
+   "cwd": "d",
+   "git": [
+    "for-each-ref",
+    "--format=%(refname)",
+    "refs/orch/",
+    "refs/remotes/"
+   ],
+   "note": "바뀐 전용 자리",
+   "expect": {
+    "code": 0,
+    "stdout": "refs/orch/remote-heads/df/x\nrefs/orch/remote-heads/feat\nrefs/orch/remote-heads/main\nrefs/remotes/origin/HEAD\nrefs/remotes/origin/feat\nrefs/remotes/origin/main\n"
+   }
+  },
+  {
+   "cwd": "d",
+   "git": [
+    "fetch",
+    "-q",
+    "--no-tags",
+    "--refmap=",
+    "origin",
+    "refs/heads/df/x"
+   ],
+   "note": "브랜치 하나를 추적 브랜치 없이 받는다",
+   "expect": {
+    "code": 0,
+    "stdout": ""
+   }
+  },
+  {
+   "cwd": "d",
+   "git": [
+    "rev-parse",
+    "FETCH_HEAD"
+   ],
+   "note": "받은 끝",
+   "expect": {
+    "code": 0,
+    "stdout": "<c10>\n"
+   }
+  },
+  {
+   "cwd": "d",
+   "git": [
+    "for-each-ref",
+    "--format=%(refname)",
+    "refs/remotes/"
+   ],
+   "note": "그대로인 원격 추적 브랜치",
+   "expect": {
+    "code": 0,
+    "stdout": "refs/remotes/origin/HEAD\nrefs/remotes/origin/feat\nrefs/remotes/origin/main\n"
+   }
+  },
+  {
+   "cwd": "c",
+   "git": [
+    "push",
+    "-q",
+    "origin",
+    "--delete",
+    "df/x"
+   ],
+   "note": "겹친 원격 브랜치를 지운다",
+   "expect": {
+    "code": 0,
+    "stdout": ""
+   }
+  },
+  {
+   "cwd": "c",
+   "git": [
     "rev-parse",
     "t"
    ],
