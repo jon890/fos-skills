@@ -5,7 +5,7 @@
 // 사용법:
 //     orch worktree temp-add --name <이름> --sha <커밋> --for <PR 번호|dispatch id> --reason <용도> [--repo DIR] [--run <Run>]
 //         그 커밋에 detached 워크트리를 만들고 표식과 기록을 남긴다. 커밋은 원격을 받은 뒤 주 checkout 에서 푼다.
-//         --sha 는 해시, 브랜치, 원격 추적 브랜치, 태그만 받는다. HEAD, FETCH_HEAD 처럼 워크트리마다 다른 이름과, 서로 다른 커밋을 가리키는 겹친 이름은 거절한다(commitOf).
+//         --sha 는 해시나 브랜치, 원격 추적 브랜치, 태그의 이름만 받는다. HEAD 처럼 워크트리마다 다른 이름, 겹친 이름, main~1 같은 식은 거절한다(commitOf).
 //         --for 가 숫자면 이 저장소의 PR, 아니면 dispatch 다. PR 이 OPEN 이거나 dispatch 가 살아 있을 때만 만든다.
 //         --run 은 진입점이 부른 세션의 Run 으로 채운다. 없으면 비워 둔다.
 //         출력: `TEMP-WORKTREE <경로> <40자리 SHA>` 와 안내. 커밋이 원격에 있는지 확인하지 못했으면 그 이유도 낸다.
@@ -62,35 +62,35 @@ function parseUntil(value: string): TempUntil {
   throw new Usage(`--for 는 PR 번호나 dispatch id 다: ${value}`)
 }
 
-// 어느 워크트리에서 풀어도 같은 커밋인 이름의 자리
+// 모든 워크트리가 함께 쓰는 참조의 자리
 const SHARED = ["refs/heads/", "refs/remotes/", "refs/tags/"]
-const HASH = /^[0-9a-f]{4,64}(?=$|[~^])/i
-const FULL_HASH = /^[0-9a-f]{40}(?=$|[~^])/i
+const HASH = /^[0-9a-f]{4,64}$/i
 // 워크트리마다 다른 커밋을 가리키는 이름. 같은 이름의 브랜치가 있어도 전체 이름으로 줘야 그 브랜치로 본다
-const HEAD_NAME = /^(?:[a-z]+_)*head(?=$|[~^@:])/i
+const PER_WORKTREE = /^(?:(?:[a-z]+_)*head$|(?:bisect|worktree|rewritten)\/)/i
 
-// --sha 를 풀어 볼 이름. HEAD, FETCH_HEAD, bisect/bad 처럼 워크트리마다 다른 이름을 주 checkout 에서 풀면 부른 워크트리와 다른 커밋이 나온다.
-// 막을 이름을 세지 않고, 해시와 함께 쓰는 참조로만 풀어 나머지를 모두 거절한다
-function namesOf(value: string): string[] {
-  if (FULL_HASH.test(value) || SHARED.some((prefix) => value.startsWith(prefix))) return [value]
-  if (HEAD_NAME.test(value)) return []
-  const names = SHARED.map((prefix) => prefix + value)
-  if (/^(?:heads|remotes|tags)\//.test(value)) names.push(`refs/${value}`)
-  if (HASH.test(value)) names.push(value)
-  return names
-}
-
-// --sha 가 가리키는 커밋의 해시나, 찾지 못했거나 하나로 정할 수 없는 이유
+// --sha 가 가리키는 커밋의 해시나, 정할 수 없는 이유.
+// git 이 짐작해 풀게 두지 않는다. HEAD 같은 이름은 부른 워크트리가 아니라 주 checkout 의 것으로 풀리고, 겹친 이름은 말없이 하나로 풀린다.
+// 그래서 실제로 있는 참조의 이름과 커밋 해시만 받는다. main~1 같은 식은 받지 않는다
 function commitOf(repo: string, asked: Asked): { full: string } | { why: string } {
-  const found = namesOf(asked.sha).flatMap((name) => {
-    const done = git(repo, ["rev-parse", "--verify", "--quiet", `${name}^{commit}`])
-    return done.code === 0 ? [{ name, commit: done.stdout.trim() }] : []
-  })
-  if (new Set(found.map((one) => one.commit)).size > 1) return { why: `${asked.sha} 가 서로 다른 커밋 여럿을 가리킨다(${found.map((one) => one.name).join(", ")}). 전체 이름이나 해시를 준다` }
-  if (found.length) return { full: found[0].commit }
-  // origin 의 브랜치는 전용 자리에만 받았다. 포크 PR 이나 브랜치를 지운 PR 의 커밋은 PR head 를 따로 받아야 있다
-  if (HASH.test(asked.sha)) return { why: `커밋을 찾지 못했다: ${asked.sha}. PR 의 커밋이면 먼저 git fetch origin refs/pull/${"pr" in asked.until ? asked.until.pr : "<PR 번호>"}/head 로 받는다` }
-  return { why: `--sha 는 해시나 이 저장소에 있는 브랜치, 태그다: ${asked.sha}. 원격 브랜치면 먼저 git fetch origin 으로 받는다. HEAD 같은 이름은 부르는 자리에서 git rev-parse 로 얻은 해시로 준다` }
+  const value = asked.sha
+  if (PER_WORKTREE.test(value)) return { why: `${value} 는 워크트리마다 다를 수 있는 이름이다. 부르는 자리에서 git rev-parse 로 얻은 해시로 준다. 브랜치면 refs/heads/${value} 로 준다` }
+  const names = SHARED.some((prefix) => value.startsWith(prefix)) ? [value] : [...SHARED.map((prefix) => prefix + value), `refs/${value}`]
+  const listed = git(repo, ["for-each-ref", "--format=%(refname)", ...names])
+  if (listed.code !== 0) return { why: `참조를 읽지 못했다: ${listed.stderr.trim()}` }
+  // for-each-ref 는 그 이름 아래의 참조도 낸다
+  const refs = listed.stdout.split("\n").filter((ref) => names.includes(ref))
+  const isHash = HASH.test(value)
+  if (refs.length > 1 || (refs.length === 1 && isHash)) return { why: `${value} 라는 이름이 겹친다(${[...refs, ...(isHash ? ["해시"] : [])].join(", ")}). 참조의 전체 이름이나 40자리 해시를 준다` }
+  if (refs.length === 1 && SHARED.some((prefix) => refs[0].startsWith(prefix))) {
+    const commit = git(repo, ["rev-parse", "--verify", "--quiet", `${refs[0]}^{commit}`])
+    return commit.code === 0 ? { full: commit.stdout.trim() } : { why: `${refs[0]} 가 가리키는 커밋이 없다` }
+  }
+  if (!isHash) return { why: `이 저장소에 있는 브랜치나 태그가 아니다: ${value}. 원격 브랜치면 먼저 git fetch origin 으로 받고, main~1 같은 식은 git rev-parse 로 얻은 해시로 준다` }
+  const id = git(repo, ["rev-parse", "--verify", "--quiet", value]).stdout.trim()
+  const commit = git(repo, ["rev-parse", "--verify", "--quiet", `${value}^{commit}`])
+  if (id.startsWith(value.toLowerCase()) && commit.code === 0) return { full: commit.stdout.trim() }
+  // origin 의 브랜치는 이미 받았다. 포크 PR 이나 브랜치를 지운 PR 의 커밋은 PR head 를 따로 받아야 있다
+  return { why: `커밋을 찾지 못했다: ${value}. PR 의 커밋이면 먼저 git fetch origin refs/pull/${"pr" in asked.until ? asked.until.pr : "<PR 번호>"}/head 로 받는다` }
 }
 
 const shownUntil = (until: TempUntil): string => ("pr" in until ? `PR #${until.pr}` : `dispatch ${until.dispatch}`)

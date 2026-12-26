@@ -142,34 +142,37 @@ describe("orch worktree temp-add 가 만들지 않는 경우", () => {
     await nothingLeft("a")
   })
 
-  test("워크트리마다 다른 커밋을 가리키는 이름은 거절하고 해시를 달라고 한다", async () => {
+  test("워크트리마다 다른 이름과 식은 거절하고 해시를 달라고 한다", async () => {
     const other = join(world.tmp, "other")
     world.git(["worktree", "add", "-q", "--detach", other, "HEAD"])
     world.git(["update-ref", "refs/bisect/bad", "HEAD"])
+    world.git(["update-ref", "refs/stash", "HEAD"])
+    world.git(["update-ref", "refs/heads/HEAD", "HEAD"])
     world.git(["fetch", "-q", "origin", "main"])
-    for (const sha of ["HEAD", "head", "@", "FETCH_HEAD", "fetch_head", "main-worktree/HEAD", "bisect/bad", "refs/bisect/bad", "HEAD~1", "@{1}"]) {
+    for (const sha of ["HEAD", "head", "FETCH_HEAD", "fetch_head", "bisect/bad", "refs/bisect/bad", "stash", "@", "@{1}", "HEAD~1", "main~1", "main^", "main-worktree/HEAD"]) {
       const r = await add("a", { sha }, other)
       assert.equal(r.code, 1, sha)
-      assert.match(r.stderr, /원격 브랜치면 먼저 git fetch origin 으로 받는다\. HEAD 같은 이름은 부르는 자리에서 git rev-parse 로 얻은 해시로 준다/)
+      assert.match(r.stderr, /git rev-parse 로 얻은 해시로 준다/, sha)
     }
     assert.equal(await recordOf("a"), "none")
     assert.ok(!existsSync(pathOf("a")))
   })
 
-  test("브랜치, 원격 추적 브랜치, 태그, 짧은 해시와 그 조상을 받는다", async () => {
+  test("브랜치, 원격 추적 브랜치, 태그의 이름과 해시를 받는다", async () => {
     const first = world.git(["rev-parse", "HEAD"])
     world.git(["update-ref", "refs/tags/v1", first])
+    world.git(["update-ref", "refs/heads/HEAD", first])
+    world.git(["branch", "main-old/x", first])
     const last = world.commit()
     const names: [string, string][] = [
       ["main", last],
       ["refs/heads/main", last],
       ["heads/main", last],
-      ["main~1", first],
       ["origin/main", first],
       ["v1", first],
       ["tags/v1", first],
+      ["refs/heads/HEAD", first],
       [first.slice(0, 10), first],
-      [`${last}~1`, first],
       [last, last],
     ]
     for (const [i, [sha, want]] of names.entries()) {
@@ -177,23 +180,27 @@ describe("orch worktree temp-add 가 만들지 않는 경우", () => {
       assert.equal(r.code, 0, `${sha}: ${r.stderr}`)
       assert.equal(((await recordOf(`n${i}`)) as TempRecord).sha, want, sha)
     }
+    assert.equal((await add("folder", { sha: "main-old" })).code, 1, "브랜치 폴더 이름은 브랜치가 아니다")
   })
 
-  test("이름이 서로 다른 커밋을 가리키거나 HEAD 라는 브랜치가 있으면 전체 이름을 받아야 만든다", async () => {
+  test("겹친 이름은 거절하고 전체 이름이나 해시를 받는다", async () => {
     const first = world.git(["rev-parse", "HEAD"])
+    const short = first.slice(0, 8)
     world.git(["update-ref", "refs/tags/v1", first])
-    world.git(["update-ref", "refs/heads/HEAD", first])
     const last = world.commit()
     world.git(["branch", "v1", last])
+    world.git(["branch", short, last])
     const both = await add("a", { sha: "v1" })
     assert.equal(both.code, 1)
-    assert.match(both.stderr, /v1 가 서로 다른 커밋 여럿을 가리킨다\(refs\/heads\/v1, refs\/tags\/v1\)/)
-    for (const sha of ["HEAD", "HEAD~1"]) assert.equal((await add("a", { sha })).code, 1, sha)
+    assert.match(both.stderr, /v1 라는 이름이 겹친다\(refs\/heads\/v1, refs\/tags\/v1\)/)
+    const hash = await add("a", { sha: short })
+    assert.equal(hash.code, 1)
+    assert.match(hash.stderr, /겹친다\(refs\/heads\/[0-9a-f]+, 해시\)/)
     await nothingLeft("a")
     for (const [name, sha, want] of [
       ["b", "refs/heads/v1", last],
       ["t", "refs/tags/v1", first],
-      ["h", "refs/heads/HEAD", first],
+      ["h", `refs/heads/${short}`, last],
     ]) {
       assert.equal((await add(name, { sha })).code, 0, sha)
       assert.equal(((await recordOf(name)) as TempRecord).sha, want, sha)
