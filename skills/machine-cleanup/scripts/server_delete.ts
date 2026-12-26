@@ -17,6 +17,7 @@
 //   3. 접속한 서버와 사용자가 조사 때와 같다
 //   4. 넘긴 항목이 모두 승인 파일에 있다. GIT 과 ORPHANS 는 server_classify.ts 가 쓴 그대로다
 //   5. 휴지통과 캐시는 설정의 owned_paths 가 지금도 그 자리를 거치지 않는다. 거치는 자리를 다시 구하지 못해도 어긋난 것이다.
+//      캐시는 도구가 답한 실제 폴더도 본다. 그 폴더를 읽지 못하면 owned_paths 가 없어도 비우지 않는다.
 //      백업과 워크트리는 remote_delete.ts 가 항목마다 지우기 직전에 본다
 //
 // 모든 --apply 는 그 서버의 공통 잠금을 잡고 돈다. 정리 두 개가 겹치지 않는다. 설정에 lock 이 있으면 images, backup, worktrees, branches 는
@@ -38,8 +39,8 @@ import { join } from "node:path"
 import { parseArgs } from "node:util"
 import { isMain, write } from "./io.ts"
 import { sendScript } from "./remote.ts"
-import { TOOL_CACHES, TRASH, WHOLE } from "./server_classify.ts"
-import { realPaths, straightOnly } from "./server_survey.ts"
+import { TOOL_CACHES, TRASH, unreadCache, WHOLE } from "./server_classify.ts"
+import { cachePlaces, realPaths, straightOnly } from "./server_survey.ts"
 import { sourcesDigest } from "./server_target.ts"
 import { foreignEngine, isConfigured, parseRef, RECENT_SEC, recentPulls, taggedAt } from "./lib/image_refs.ts"
 import { keepReason, pathOwner } from "./lib/owned_paths.ts"
@@ -139,13 +140,24 @@ function currentRefs(target: Target): string[] | null {
 async function ownedNow(s: Session, target: Target, places: string[]): Promise<string | null> {
   const owned: Json[] = target.config?.owned_paths ?? []
   if (!owned.length) return null
-  const reals = await realPaths(s, target)
+  const reals = await realPaths(s, target, [], places)
   const links = hasNode(target) ? surveyAgain(target, "--only-owned")?.owned_links : straightOnly(target, reals)
   for (const place of places) {
     const owner = pathOwner(place, owned, target.home, true, reals, links)
     if (owner !== null) return `${owner} 가 소유한다(owned_paths): ${place}`
   }
   return keepReason(places, owned, target.home, true, reals, links)
+}
+
+// 고른 도구의 정리 명령이 지금 비울 폴더. 조사 뒤에 캐시 위치를 옮겼을 수 있다. 하나라도 읽지 못하면 그 이유
+async function cachesNow(s: Session, tools: string[]): Promise<{ places: string[] } | { error: string }> {
+  const places: string[] = []
+  for (const [tool, path] of TOOL_CACHES.filter(([name]) => tools.includes(name))) {
+    const found = await cachePlaces((argv) => s.run(argv), tool)
+    if ("error" in found) return { error: unreadCache(tool, found.error) }
+    places.push(...WHOLE[path], ...found.places)
+  }
+  return { places }
 }
 
 async function images(s: Session, items: string[], apply: boolean, graceSec: number, refs: string[]): Promise<number> {
@@ -413,8 +425,9 @@ export async function main(argv: string[]): Promise<number> {
         return refs === null ? refuse("설정이 가리키는 이미지를 다시 읽지 못했다") : await images(session, items, apply, await graceNow(session, clearance, target, apply), refs)
       }
       if (kind === "trash" || kind === "cache") {
-        const places = kind === "trash" ? WHOLE[TRASH] : TOOL_CACHES.filter(([tool]) => items.includes(tool)).flatMap(([, path]) => WHOLE[path])
-        const owned = await ownedNow(session, target, places)
+        const found = kind === "trash" ? { places: WHOLE[TRASH] } : await cachesNow(session, items)
+        if ("error" in found) return refuse(found.error)
+        const owned = await ownedNow(session, target, found.places)
         if (owned) return refuse(owned)
         return kind === "trash" ? await trash(session, items, apply, clearance, target) : await cache(session, items, apply)
       }

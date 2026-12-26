@@ -347,15 +347,103 @@ describe("휴지통과 캐시", () => {
     f.server.tools.add("pnpm")
     for (const dir of [".npm", ".local/share/pnpm"]) f.server.files.set(`${f.server.home}/${dir}/x`, "x")
     assert.equal((await f.classify()).code, 0)
-    f.server.before = (a) => (a[0] === "npm" ? { code: 1, stderr: "EACCES\n" } : null)
+    f.server.before = (a) => (a[0] === "npm" && a[1] === "cache" ? { code: 1, stderr: "EACCES\n" } : null)
     const r = await f.delete("cache", "--apply", "npm", "pnpm")
     assert.deepEqual([r.code, r.stdout, r.stderr], [1, "지움 pnpm 캐시\n", "실패 npm 캐시: EACCES\n"])
-    assert.deepEqual(f.server.text("pnpm store"), ["pnpm store prune"])
-    f.server.before = (a) => (a[0] === "npm" ? { drop: true } : null)
+    assert.deepEqual(f.server.text("pnpm store prune"), ["pnpm store prune"])
+    f.server.before = (a) => (a[0] === "npm" && a[1] === "cache" ? { drop: true } : null)
     const cut = await f.delete("cache", "--apply", "npm", "pnpm")
     assert.equal(cut.code, 1)
     assert.match(cut.stderr, /^멈춤: npm 캐시를 지우는 중에 끊겼다/)
-    assert.equal(f.server.text("pnpm store").length, 1)
+    assert.equal(f.server.text("pnpm store prune").length, 1)
+  })
+
+  // 캐시를 다른 곳으로 옮긴 서버. 기본 자리에도 옛 캐시가 남아 있다
+  async function moved(place: Partial<Flow["server"]>, ...owned: string[]): Promise<{ f: Flow; r: Awaited<ReturnType<Flow["classify"]>> }> {
+    const f = new Flow()
+    f.server.tools.add("pnpm")
+    for (const dir of [".npm", ".local/share/pnpm"]) f.server.files.set(`${f.server.home}/${dir}/x`, "x")
+    Object.assign(f.server, place)
+    f.configs({ host: "web", ...(owned.length ? { owned_paths: owned.map((path) => ({ path, owner: "배포" })) } : {}) })
+    return { f, r: await f.classify() }
+  }
+  const cleaned = (f: Flow): string[] => [...f.server.text("npm cache clean"), ...f.server.text("pnpm store prune")]
+  // 옮긴 자리와, 그 자리를 비우는 도구
+  const MOVED: [string, Partial<Flow["server"]>, string][] = [
+    ["npm", { npmCache: "/data/ci/npm" }, "/data/ci"],
+    ["npm", { npmCache: "/data/ci" }, "/data/ci/_cacache/keep"],
+    ["pnpm", { pnpmStore: "/data/ci/store" }, "/data/ci"],
+    ["pnpm", { pnpmCache: "/data/ci/pnpm" }, "/data/ci"],
+    ["pnpm", {}, "~/.cache/pnpm"],
+  ]
+
+  test("설정으로 옮긴 캐시가 지킬 경로에 있으면 그 도구의 캐시만 후보로 내지 않는다", async () => {
+    for (const [tool, place, owned] of MOVED) {
+      const { f, r } = await moved(place, owned)
+      const name = `${tool} ${JSON.stringify(place)}`
+      assert.equal(r.code, 0, r.stdout)
+      assert.deepEqual(f.json("clearance.json").caches, [tool === "npm" ? "pnpm" : "npm"], name)
+      assert.match(r.stdout, new RegExp(`- \\[유지\\] ~/${tool === "npm" ? "\\.npm" : "\\.local/share/pnpm"}: .*배포 가 소유한다`), name)
+    }
+  })
+
+  test("조사한 뒤 캐시를 지킬 경로로 옮겼으면 미리 보기와 삭제를 모두 거부한다", async () => {
+    for (const [tool, place, owned] of MOVED.slice(0, -1)) {
+      const { f } = await moved({}, owned)
+      assert.deepEqual(f.json("clearance.json").caches, ["npm", "pnpm"])
+      Object.assign(f.server, place)
+      for (const args of [[tool], ["--apply", tool]]) {
+        const r = await f.delete("cache", ...args)
+        assert.equal(r.code, 5, r.stdout)
+        assert.match(r.stderr, /^실행 차단: 배포 가 소유한다\(owned_paths\): \/data\/ci/)
+      }
+      assert.deepEqual(cleaned(f), [], tool)
+    }
+  })
+
+  test("옮긴 캐시가 지킬 폴더로 가는 링크여도 남긴다", async () => {
+    const { f } = await moved({ npmCache: "/mnt/npm", links: new Map([["/mnt/npm", "/data/ci/npm"]]) }, "/data/ci")
+    assert.deepEqual(f.json("clearance.json").caches, ["pnpm"])
+    const later = (await moved({ npmCache: "/mnt/npm" }, "/data/ci")).f
+    assert.deepEqual(later.json("clearance.json").caches, ["npm", "pnpm"])
+    later.server.links.set("/mnt/npm", "/data/ci/npm")
+    assert.equal((await later.delete("cache", "--apply", "npm")).code, 5)
+    assert.deepEqual(cleaned(later), [])
+  })
+
+  test("캐시를 옮기지 않았거나 지킬 경로와 무관한 곳으로 옮겼으면 지금처럼 비운다", async () => {
+    for (const place of [{}, { npmCache: "/data/npm", pnpmStore: "/data/store", pnpmCache: "/data/pnpm" }])
+      for (const owned of [[], ["/data/ci"]]) {
+        const { f } = await moved(place, ...owned)
+        assert.deepEqual(f.json("clearance.json").caches, ["npm", "pnpm"])
+        const r = await f.delete("cache", "--apply", "npm", "pnpm")
+        assert.deepEqual([r.code, r.stdout], [0, "지움 npm 캐시\n지움 pnpm 캐시\n"], r.stderr)
+        assert.deepEqual(cleaned(f), ["npm cache clean --force", "pnpm store prune"])
+      }
+  })
+
+  test("도구가 실제 캐시 폴더를 답하지 못하면 지킬 경로가 없어도 비우지 않고 이유를 알린다", async () => {
+    const asks = (tool: string, sub: string) => (a: string[]) => a.includes(tool) && a.includes(sub)
+    for (const [tool, asked, reply, why] of [
+      ["npm", asks("npm", "config"), { code: 1, stderr: "EACCES\n" }, "EACCES"],
+      ["npm", asks("npm", "config"), { stdout: "\n" }, "경로가 아닌 답이다: 빈 답"],
+      ["npm", asks("npm", "config"), { stdout: "/a\n/b\n" }, "경로가 아닌 답이다"],
+      ["npm", asks("npm", "config"), { stdout: "/a/\uFFFD\n" }, "경로가 아닌 답이다"],
+      ["pnpm", asks("pnpm", "path"), { code: 1 }, "종료 코드 1"],
+      ["pnpm", asks("pnpm", "config"), { stdout: "~/x\n" }, "경로가 아닌 답이다: ~/x"],
+    ] as [string, (a: string[]) => boolean, object, string][]) {
+      const before = (a: string[]) => (asked(a) ? reply : null)
+      const { f, r } = await moved({ before })
+      assert.equal(r.code, 0, r.stdout)
+      assert.deepEqual(f.json("clearance.json").caches, [tool === "npm" ? "pnpm" : "npm"])
+      assert.ok(r.stdout.includes(`${tool} 캐시가 실제로 어느 폴더인지 확인하지 못했다(${why}`), r.stdout)
+      const later = (await moved({})).f
+      later.server.before = before
+      const cut = await later.delete("cache", "--apply", tool)
+      assert.equal(cut.code, 5, cut.stdout)
+      assert.ok(cut.stderr.startsWith(`실행 차단: ${tool} 캐시가 실제로 어느 폴더인지 확인하지 못했다(${why}`), cut.stderr)
+      assert.deepEqual(cleaned(later), [])
+    }
   })
 
   test("지킬 경로가 다른 도구의 캐시에 있으면 고른 캐시는 지운다", async () => {

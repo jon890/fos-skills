@@ -406,7 +406,7 @@ describe("조사한 뒤에 생긴 링크", () => {
       const r = await d.remove(kind)
       assert.equal(r.code, 5, r.stdout)
       assert.ok(r.stderr.includes(`배포 가 소유한다(owned_paths): ~/${place}`), r.stderr)
-      assert.deepEqual([d.f.server.text("rm -rf"), d.f.server.text("npm cache"), d.f.server.text("pnpm store")], [[], [], []])
+      assert.deepEqual([d.f.server.text("rm -rf"), d.f.server.text("npm cache"), d.f.server.text("pnpm store prune")], [[], [], []])
     }
   })
 

@@ -283,6 +283,7 @@ function sampleSurvey(root: string) {
   return {
     target_digest: "",
     tools: ["flock", "npm"],
+    tool_caches: { npm: { places: ["/home/example-user/.npm"] } } as object | undefined,
     now: PRUNE + 7200,
     last_daily_prune: PRUNE,
     home: "/home/example-user",
@@ -489,6 +490,12 @@ describe("경로와 관리자 명령", () => {
     assert.deepEqual(c.sudo, ["ssh -t example-host 'sudo apt-get clean'"])
     const bare = cleared({ paths, tools: ["flock"], journal: { error: "x" }, snaps: [] })
     assert.deepEqual([bare.clearance.caches, bare.c.sudo], [[], ["ssh -t example-host 'sudo apt-get clean'"]])
+  })
+
+  test("실제 캐시 폴더를 조사하지 않은 옛 조사 파일이면 캐시를 후보로 내지 않는다", () => {
+    const { c, clearance } = cleared({ paths: [at("~/.npm")], tool_caches: undefined })
+    assert.deepEqual([clearance.caches, c.paths[0].grade, c.paths[0].command], [[], "유지", undefined])
+    assert.equal(c.paths[0].reason, "npm 캐시가 실제로 어느 폴더인지 확인하지 못했다(조사 결과가 없다)")
   })
 
   test("홈 아래 지킬 경로가 든 캐시, 패키지 사본의 바깥쪽, snap 이 지우는 다른 사용자의 홈을 남긴다", () => {

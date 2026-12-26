@@ -14,6 +14,7 @@
 // 보관 규칙 표에 없는 백업 용도는 「표에 올릴 용도」 로 따로 낸다. 관리자 권한이 필요한 정리는 사용자 터미널용 명령 문자열만 낸다.
 // 설정의 owned_paths 가 링크로 거치는 자리도 지킨다. 어디를 거치는지 모르는 지킬 경로가 하나라도 있으면(옛 조사 파일이면 모두 모른다)
 // 통째로 비우거나 지우는 자리를 후보로 내지 않고 그 이유를 보인다.
+// npm 과 pnpm 캐시는 도구가 답한 실제 폴더도 지킬 경로와 비교한다. 그 폴더를 읽지 못했으면 후보로 내지 않는다.
 // 메모리 절은 제안만 낸다. 조사만 하는 저장소(survey_only)의 항목은 승인 후보에 넣지 않는다.
 // Hermes 세션은 부모·자식 트리 단위로 보고, 트리 안에 assistant 에 연결된 세션이나 30일 안에 활동한 세션이 있으면 트리 전체를 뺀다.
 // 연결 조회가 실패했으면 Hermes 후보를 하나도 내지 않는다. 후보는 출처(source)별 묶음으로 보이고, 사람이 다시 이어 쓰는
@@ -325,6 +326,9 @@ export const TOOL_CACHES: [string, string][] = [
   ["npm", "~/.npm"],
   ["pnpm", "~/.local/share/pnpm"],
 ]
+// 도구의 정리 명령이 실제로 비우는 폴더(server_survey.ts 의 cachePlaces). 읽지 못했으면 이유다
+export type CachePlaces = { places: string[] } | { error: string }
+export const unreadCache = (tool: string, why: string): string => `${tool} 캐시가 실제로 어느 폴더인지 확인하지 못했다(${why})`
 // 명령 하나로 통째로 비우거나 항목을 지우는 자리와, 그때 실제로 비워지는 폴더. 안쪽 폴더만 다른 곳의 링크일 수 있다
 export const WHOLE: Record<string, string[]> = {
   [TRASH]: [TRASH, `${TRASH}/files`, `${TRASH}/info`],
@@ -373,10 +377,13 @@ export function classify(survey: Json, target: Pick<Target, "host" | "uid" | "st
   const paths = rows
     .filter((p) => p.owner || !ownedRows.has(plainPath(p.path, home)))
     .map((p) => {
-      const keep = !p.owner && WHOLE[p.path] ? keepOf(...WHOLE[p.path]) : null
-      const graded: Json = { ...p, ...(keep ? kept(keep) : pathGrade({ ...p, owner: p.owner ?? pathOwner(p.path, owned, home, false, reals, survey.owned_links) })) }
       const tool = TOOL_CACHES.find(([, path]) => path === p.path)?.[0]
-      if (tool && graded.command && !(survey.tools ?? []).includes(tool)) return { ...graded, command: undefined, reason: `${graded.reason}. ${tool} 명령을 찾지 못해 건너뛴다` }
+      const hasTool = tool !== undefined && (survey.tools ?? []).includes(tool)
+      // 도구가 실제로 비우는 폴더. 설정으로 옮겼으면 p.path 와 다르다. 모르면 무엇이 비워질지 몰라 남긴다
+      const real: CachePlaces = hasTool ? (survey.tool_caches?.[tool] ?? { error: NOT_SURVEYED }) : { places: [] }
+      const keep = !p.owner && WHOLE[p.path] ? (keepOf(...WHOLE[p.path], ...("places" in real ? real.places : [])) ?? ("error" in real ? unreadCache(tool!, real.error) : null)) : null
+      const graded: Json = { ...p, ...(keep ? kept(keep) : pathGrade({ ...p, owner: p.owner ?? pathOwner(p.path, owned, home, false, reals, survey.owned_links) })) }
+      if (tool && graded.command && !hasTool) return { ...graded, command: undefined, reason: `${graded.reason}. ${tool} 명령을 찾지 못해 건너뛴다` }
       // 막힌 서버에는 직접 돌릴 정리 명령을 보이지 않는다
       return blocked.length ? { ...graded, command: undefined } : graded
     })

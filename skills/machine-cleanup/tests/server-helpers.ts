@@ -44,6 +44,10 @@ export class FakeServer {
   // 링크와 가리키는 실제 경로
   links = new Map<string, string>()
   snaps = "Name Version Rev Tracking Publisher Notes\n"
+  // 도구가 답하는 캐시 자리. null 이면 옮기지 않은 것이다
+  npmCache: string | null = null
+  pnpmStore: string | null = null
+  pnpmCache: string | null = null
   // 다른 사용자의 홈에 있는 snap 데이터(server_survey.ts 의 SNAP_HOMES 의 출력)
   snapHomes = ""
   // 접속하지 못하거나 잠금을 얻지 못할 때의 종료 코드
@@ -139,12 +143,16 @@ export class FakeServer {
       for (const f of this.files.keys()) if (f === last || f.startsWith(`${last}/`)) this.files.delete(f)
       return {}
     }
+    if (cmd === "npm" && a[0] === "config") return { stdout: `${this.npmCache ?? `${this.home}/.npm`}\n` }
+    if (cmd === "pnpm" && a[0] === "config") return { stdout: `${this.pnpmCache ?? "undefined"}\n` }
+    if (cmd === "pnpm" && a[1] === "path") return { stdout: `${this.pnpmStore ?? `${this.home}/.local/share/pnpm/store`}/v10\n` }
     if (cmd === "npm" || cmd === "pnpm") return {}
     if (cmd === "docker") return this.docker(a)
     return { code: 127, stderr: `${cmd}: not found` }
   }
 
   private shell(script: string, last: string): Reply {
+    if (script.includes("XDG_CACHE_HOME")) return { stdout: `${this.home}/.cache/pnpm` }
     if (script.includes("cksum")) return { stdout: `${this.machineId}-${this.uid}\n` }
     if (script.includes('"$HOME"')) return { stdout: this.home }
     if (script.includes("ssh_host_")) return { stdout: this.hostKeys }
