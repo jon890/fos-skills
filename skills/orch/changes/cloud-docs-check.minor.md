@@ -1,0 +1,2 @@
+- 클라우드 세션은 Markdown 을 고쳤으면 PR 을 열기 전에 `adr-docs.ts check --changed-since` 로 바뀐 문서의 링크와 ADR 위반을 고쳐요.
+- 작업 저장소가 fos-skills 가 아니면 공개 저장소를 clone 해 검사기를 쓰고, clone 이 실패하거나 검사가 실행되지 않으면 PR 본문에 적어요.
