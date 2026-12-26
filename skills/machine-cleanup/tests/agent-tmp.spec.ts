@@ -347,8 +347,21 @@ describe("살아 있는 세션에 번호 폴더가 없는 환경", () => {
     const { w, pair } = bare()
     w.survey()
     assert.equal(w.del(["--apply", "--path", pair[1]]).code, 0)
+    assert.ok(w.del(["--path", pair[0]]).stdout.includes("\n삭제 예정 1개"))
     w.del(["--apply", "--path", pair[0]])
     assert.ok(pair.every((p) => !existsSync(p)))
+  })
+
+  test("세션 id 폴더가 먼저 사라져도 대화 기록이 있으면 번호 폴더의 주인을 안다", () => {
+    const { w, pair } = bare()
+    rmSync(pair[1], { recursive: true })
+    const third = "44444444-4444-4444-8444-444444444444"
+    const others = [w.numbered(third), w.named(third)]
+    w.survey()
+    assert.deepEqual(w.picked(), [others[1]])
+    write(join(w.box.home, ".claude/projects", WORK, `${DONE}.jsonl`), "{}")
+    w.survey()
+    assert.deepEqual(w.picked().sort(), [pair[0], ...others].sort())
   })
 
   test("주인을 아는 번호 폴더를 쓰는 프로세스가 있으면 그 세션만 남긴다", () => {

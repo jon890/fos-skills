@@ -18,7 +18,8 @@
 // 살아 있는 세션은 `<설정 폴더>/sessions/<pid>.json` 의 세션 id 로 안다. 프로세스보다 먼저 쓴 기록은 PID 가 같은 옛 프로세스의 것이라 버린다.
 // 기록을 찾지 못한 claude 프로세스가 하나라도 있으면 어느 폴더가 그 세션의 것인지 알 수 없어 후보를 만들지 않고 PID 를 보인다.
 // 번호 폴더의 번호는 세션 id 의 sha256 앞 8바이트를 10^12 로 나눈 나머지다. 세션 기록과 번호 모두 공식 문서에 없는 내부 형식이라,
-// 규칙이 바뀌었을 수 있다고 보고 번호 폴더마다 주인을 찾는다. 디스크의 세션 id 폴더, 지금 세션, 살아 있는 세션의 id 로 계산한 번호면 주인을 안다.
+// 규칙이 바뀌었을 수 있다고 보고 번호 폴더마다 주인을 찾는다. 디스크의 세션 id 폴더, 대화 기록, 지금 세션, 살아 있는 세션의 id 로 계산한 번호면 주인을 안다.
+// 대화 기록(`<설정 폴더>/projects/*/<세션 id>.jsonl`)은 이름만 본다. 짝의 세션 id 폴더만 지워져도 남은 번호 폴더의 주인을 잃지 않게 한다.
 // 살아 있는 세션에 번호 폴더가 없는 것이 정상인 환경도 있어, 없다는 것만으로 규칙이 바뀌었다고 보지 않는다.
 //   - 살아 있는 세션의 번호 폴더가 모두 계산한 자리에 있으면 규칙을 확인한 것이다. 주인을 모르는 번호 폴더도 후보가 될 수 있다
 //   - 확인하지 못했고 주인을 모르는 폴더가 `s/` 에 하나라도 있으면, 새 규칙으로 만든 살아 있는 세션의 것일 수 있어 번호 폴더를 모두 뺀다
@@ -243,6 +244,15 @@ function sessionRecords(configs: string[]): { pid: string; id: string; startedAt
   return out
 }
 
+// 설정 폴더에 대화 기록이 남은 세션 id
+const transcriptIds = (configs: string[]): string[] =>
+  configs
+    .map((dir) => osJoin(dir, "projects"))
+    .flatMap((dir) => listDir(dir).flatMap((project) => listDir(osJoin(dir, project))))
+    .filter((name) => name.endsWith(".jsonl"))
+    .map((name) => name.slice(0, -".jsonl".length))
+    .filter((id) => UUID_RE.test(id))
+
 // 지금 임시 폴더를 쓰는 프로세스와 살아 있는 세션을 읽는다. 확인하지 못하면 던진다.
 // knownIds 는 디스크에 없어도 번호의 주인으로 볼 세션 id 다. 삭제가 세션 id 폴더를 먼저 지워도 짝의 주인을 잃지 않게 한다
 export function readUsage(root: string, knownIds: string[] = []): Usage {
@@ -250,7 +260,8 @@ export function readUsage(root: string, knownIds: string[] = []): Usage {
   if (current === null && process.env.CLAUDECODE) throw new Error("지금 세션의 id(CLAUDE_CODE_SESSION_ID)를 알 수 없다")
   const procs = readProcs()
   const opened = parseLsof(readLsof())
-  const records = sessionRecords(expandLogDirs([...CONFIG_DIRS, ...(process.env.CLAUDE_CONFIG_DIR ? [process.env.CLAUDE_CONFIG_DIR] : [])]))
+  const configs = expandLogDirs([...CONFIG_DIRS, ...(process.env.CLAUDE_CONFIG_DIR ? [process.env.CLAUDE_CONFIG_DIR] : [])])
+  const records = sessionRecords(configs)
   const live = new Set<string>(current === null ? [] : [current])
   const strangers: string[] = []
   for (const { pid, mine, started, text } of procs) {
@@ -262,7 +273,7 @@ export function readUsage(root: string, knownIds: string[] = []): Usage {
   const hasNumber = (id: string) => exists(osJoin(root, `s/${numberOf(id)}`))
   const verified = live.size > 0 && [...live].every(hasNumber)
   const disk = exists(root) ? scan(root) : { sessions: [], unknown: [] }
-  const owned = new Set([...disk.sessions.flatMap((s) => s.id ?? []), ...knownIds, ...live].map(numberOf))
+  const owned = new Set([...disk.sessions.flatMap((s) => s.id ?? []), ...transcriptIds(configs), ...knownIds, ...live].map(numberOf))
   const ownerless = [...disk.sessions.filter((s) => s.number !== null).map((s) => s.path), ...disk.unknown.filter((p) => basename(dirname(p)) === "s" && isRealDir(p))].some(
     (p) => !owned.has(basename(p)),
   )
