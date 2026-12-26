@@ -20,6 +20,7 @@
 //
 // worker 옮기기(moveWorkers): 옮길 Run 마다 worker-list --run 을 읽어 살아 있는 dispatch 를 본다.
 //     워크트리가 이 저장소의 git 워크트리(주 checkout 은 뺀다)가 아니면 옮기지 않고 WORKER-OTHER-REPO <터미널 또는 -> <dispatch> <워크트리> 를 낸다.
+//     경로는 링크를 푼 실제 경로로 비교한다.
 //     아래를 모두 확인한 뒤에만 worker-abandon 과 worker-start --terminal 을 부른다. 하나라도 아니면 옮기지 않고
 //     WORKER-NOT-MOVED <터미널 또는 -> <dispatch> <이유> 다.
 //       워크트리의 브랜치를 안다(이유: 워크트리의 브랜치를 모른다. rebase 중이거나 detached 다)
@@ -45,7 +46,7 @@
 //         마지막 출력이 ACTIVE_SEC(기본 30분, ORCH_COORDINATOR_ACTIVE_SEC 로 바꾼다) 안이면 active 다. 쉬는 Claude 세션은 출력이 멈춘다(실측 2026-12-13).
 //         마지막 출력 시각이 없으면 active 다. 코디네이터가 둘이 되는 쪽이 옮기지 못하는 쪽보다 나쁘다.
 //         그 밖에는 idle 이고, 옮기기 전에 앞 터미널에 LOOP-HANDLE-MOVED 를 보낸다(notifyMoved).
-//     목록이나 (출력이 오래 멈춘 터미널의) 화면을 읽지 못하면 unknown 이고 부르는 쪽은 옮기지 않는다.
+//     목록이나 (출력이 오래 멈춘 터미널의) 화면을 읽지 못하면 unknown 이고 부르는 쪽은 옮기지 않는다. 잘린 목록에 그 터미널이 없을 때도 unknown 이다.
 
 import { createHash } from "node:crypto"
 import { mkdtempSync, readFileSync, writeFileSync } from "node:fs"
@@ -60,7 +61,7 @@ import { git } from "../lib/git.ts"
 import { context } from "../core/completion.ts"
 import { senderOf, subjectOf } from "../core/message-fields.ts"
 import { isQuietStop } from "../core/stop-reports.ts"
-import { isFile } from "../lib/fs.ts"
+import { isFile, realPath } from "../lib/fs.ts"
 import { allLaunches, forgetLaunch, readLaunch, recordLaunch } from "../lib/launch/launched.ts"
 import { carriedNumber, moveAssignee } from "../lib/verification/register.ts"
 import { relinkBoard } from "../lib/board/board-relink.ts"
@@ -113,13 +114,20 @@ export function writePending(repo: string, runs: string[], workers = readPending
   writeRecord(pendingFile(repo), repo, { from, workers: Object.fromEntries(from.filter((run) => workers[run]?.length).map((run) => [run, workers[run]])) })
 }
 
-function rowWorktree(row: Json): string {
+// Orca 가 준 표기의 워크트리 경로. 읽지 못하면 빈 문자열이다
+function rowPath(row: Json): string {
   const id = String(objectOr(row.resource).worktreeId ?? "")
   const at = id.indexOf("::")
   return at >= 0 ? resolve(id.slice(at + 2)) : ""
 }
 
-// 이 저장소의 {워크트리 경로: 브랜치}. 주 checkout 은 뺀다. 브랜치 줄이 없는 워크트리(rebase 중이거나 detached)는 null 로 두고,
+// 비교에 쓰는 실제 경로. git 은 링크를 푼 경로를 주는데 Orca 는 링크를 거친 경로를 줄 수 있다. 폴더가 이미 없으면 있는 앞부분까지만 푼다
+function rowWorktree(row: Json): string {
+  const path = rowPath(row)
+  return path && realPath(path)
+}
+
+// 이 저장소의 {워크트리의 실제 경로: 브랜치}. 주 checkout 은 뺀다. 브랜치 줄이 없는 워크트리(rebase 중이거나 detached)는 null 로 두고,
 // 목록을 읽지 못하면 이유를 돌려준다. 둘을 「이 저장소의 워크트리가 아니다」 와 섞으면 그 worker 를 다시 찾지 않는다
 function repoWorktrees(repo: string): Map<string, string | null> | { error: string } {
   const done = git(repo, ["worktree", "list", "--porcelain"])
@@ -127,10 +135,10 @@ function repoWorktrees(repo: string): Map<string, string | null> | { error: stri
   const found = new Map<string, string | null>()
   let path = ""
   for (const line of done.stdout.split("\n")) {
-    if (line.startsWith("worktree ")) found.set((path = resolve(line.slice("worktree ".length))), null)
+    if (line.startsWith("worktree ")) found.set((path = realPath(line.slice("worktree ".length))), null)
     else if (line.startsWith("branch refs/heads/") && path) found.set(path, line.slice("branch refs/heads/".length))
   }
-  found.delete(resolve(repo))
+  found.delete(realPath(repo))
   return found
 }
 
@@ -185,7 +193,7 @@ export function moveWorkers(repo: string, fromRuns: string[], toRun: string): { 
       const handles = [...rowHandles(row)].filter((h): h is string => typeof h === "string")
       const branch = branches.get(worktree)
       if (branch === undefined) {
-        lines.push(`WORKER-OTHER-REPO ${handles[0] ?? "-"} ${dispatch} ${worktree || "-"}`)
+        lines.push(`WORKER-OTHER-REPO ${handles[0] ?? "-"} ${dispatch} ${rowPath(row) || "-"}`)
         continue
       }
       const notMoved = (who: string, why: string) => {
@@ -209,12 +217,12 @@ export function moveWorkers(repo: string, fromRuns: string[], toRun: string): { 
         continue
       }
       const recorded = readLaunch(repo, dispatch)
-      const launch = recorded && resolve(recorded.worktree) === worktree && (!recorded.branch || recorded.branch === branch) ? recorded : null
+      const launch = recorded && realPath(recorded.worktree) === worktree && (!recorded.branch || recorded.branch === branch) ? recorded : null
       let spec = launch?.spec && isFile(launch.spec) ? launch.spec : null
       if (!spec) {
         try {
           launches ??= allLaunches(repo)
-          spec = launches.find((candidate) => candidate.branch === branch && resolve(candidate.worktree) === worktree && candidate.spec && isFile(candidate.spec))?.spec ?? null
+          spec = launches.find((candidate) => candidate.branch === branch && realPath(candidate.worktree) === worktree && candidate.spec && isFile(candidate.spec))?.spec ?? null
         } catch (e) {
           notMoved(handle, `띄우기 기록 읽기 실패: ${oneLine(e).slice(0, 160)}`)
           continue
@@ -259,7 +267,8 @@ export function moveWorkers(repo: string, fromRuns: string[], toRun: string): { 
         "--terminal",
         handle,
         "--worktree",
-        `path:${worktree}`,
+        // 앞 dispatch 를 이미 끊었다. Orca 가 확실히 아는 자기 표기로 준다
+        `path:${rowPath(row)}`,
         "--run",
         toRun,
         "--json",
@@ -417,10 +426,11 @@ export function judgeActivity(row: Row | undefined, screen: string | null, now: 
 }
 
 export function coordinatorActivity(handle: string, now = Date.now()): Activity {
-  const listed = orcaJson<{ terminals?: unknown }>(["terminal", "list", "--limit", "10000"], { timeoutMs: 30_000 })
+  const listed = orcaJson<{ terminals?: unknown; truncated?: unknown }>(["terminal", "list", "--limit", "10000"], { timeoutMs: 30_000 })
   if (!listed.ok) return { kind: "unknown", error: oneLine(listed.error).slice(0, 160) }
   if (!Array.isArray(listed.data?.terminals)) return { kind: "unknown", error: "터미널 목록 형식이 다르다" }
   const row = listed.data.terminals.find((one): one is Row => isObject(one) && one.handle === handle)
+  if (!row && listed.data.truncated) return { kind: "unknown", error: "터미널 목록이 잘려 앞 터미널이 있는지 모른다" }
   const first = judgeActivity(row, null, now, activeMs())
   if (first.kind !== "idle") return first
   // 출력이 오래 멈췄어도 권한 확인을 기다리거나 긴 명령을 돌리는 중일 수 있어 화면을 한 번 본다
