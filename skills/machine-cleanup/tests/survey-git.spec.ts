@@ -419,6 +419,15 @@ describe("조회 실패", () => {
     }
   })
 
+  test("새 파일을 숨기도록 설정한 저장소에서도 커밋하지 않은 새 파일이 든 워크트리는 제거 후보가 아니다", () => {
+    const s = standard()
+    writeFileSync(join(s.fx.wts, "wm", "notes.txt"), "x")
+    s.fx.repo.git("config", "status.showUntrackedFiles", "no")
+    const done = s.run()
+    assert.ok(!done.stdout.includes(`[워크트리 제거 후보] orca ${join(s.fx.wts, "wm")} `), done.stdout)
+    assert.ok(done.stdout.includes(`[워크트리 제거 후보(PR 머지됨)] orca ${join(s.fx.wts, "wsq")} `), done.stdout)
+  })
+
   test("워크트리의 실제 경로를 읽지 못하면 쓰는지 알 수 없어 제거 후보로 내지 않는다", () => {
     const s = standard()
     const done = withoutRealpath(join(s.fx.wts, "wm"), () => s.run())

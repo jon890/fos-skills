@@ -185,6 +185,9 @@ export function baseRef(repo: string): string | null {
   return null
 }
 
+// 미커밋 변경을 읽는 명령. 저장소가 status.showUntrackedFiles=no 로 새 파일을 숨겨도 보게 한다
+export const STATUS = ["status", "--porcelain", "--untracked-files=normal"]
+
 // 워크트리 안에서 도는 프로세스가 있는지. 프로세스의 작업 폴더는 실제 경로인데 워크트리는 링크를 거쳐 적혔을 수 있어 둘 다 비교한다.
 // 실제 경로를 읽지 못하면 쓰는지 알 수 없어 UNKNOWN 이다
 export function inUse(path: string, cwds: Set<string>): boolean | typeof UNKNOWN {
@@ -245,7 +248,7 @@ export function surveyRepo(repo: string, cwds: Set<string> | null, orca: Set<str
   for (const wt of wts.slice(1)) {
     const entry: Json = { path: wt.path, branch: wt.branch, tip: wt.head, prunable: wt.prunable, orca: orca === null ? null : orca.has(pyResolve(wt.path)) }
     if (!wt.prunable) {
-      const status = git(wt.path, "status", "--porcelain")
+      const status = git(wt.path, ...STATUS)
       entry.dirty = status.code === 0 ? pySplitLines(status.stdout).filter((l) => l).length : UNKNOWN
       entry.stash = stashes === null ? UNKNOWN : wt.branch ? (stashes.get(wt.branch) ?? 0) : 0
       entry.in_use = cwds === null ? UNKNOWN : inUse(wt.path, cwds)

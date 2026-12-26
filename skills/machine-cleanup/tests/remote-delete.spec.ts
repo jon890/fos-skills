@@ -978,6 +978,33 @@ describe("워크트리 하나하나의 재확인", () => {
     assert.ok(existsSync(s.at("w1")) && !existsSync(s.at("w2")))
   })
 
+  // 실제 git(2.43.0)의 worktree remove 는 저장소가 새 파일을 숨기면 거절하지 않는다. 메모리 git 은 늘 거절하므로 여기서 흉내 낸다
+  function hiding(onRemove: (path: string) => void = () => {}) {
+    const s = setup((args) => {
+      if (!args.includes("remove")) return undefined
+      onRemove(args.at(-1)!)
+      return memoryGit.run(args.includes("status.showUntrackedFiles=normal") ? args : [...args, "--force"], { cwd: s.repo.dir })
+    })
+    s.repo.git("config", "status.showUntrackedFiles", "no")
+    return s
+  }
+
+  test("새 파일을 숨기도록 설정한 저장소에서도 커밋하지 않은 새 파일이 든 워크트리는 남기고, 깨끗하면 지운다", () => {
+    const s = hiding()
+    write(join(s.at("w1"), "notes.txt"), "x")
+    const r = s.run([], applyArgs(s.box, s.at("w1"), s.at("w2")))
+    assert.deepEqual([r.code, r.stdout], [0, `남김 ${s.at("w1")}: 미커밋 변경 1개\n지움 ${s.at("w2")}\n`])
+    assert.ok(existsSync(join(s.at("w1"), "notes.txt")))
+  })
+
+  test("새 파일을 숨기도록 설정한 저장소에서 확인한 뒤에 새 파일이 생기면 git 이 거절하게 한다", () => {
+    const s = hiding((path) => write(join(path, "late.txt"), "x"))
+    const r = s.run([], applyArgs(s.box, s.at("w1")))
+    assert.equal(r.code, 1, r.stdout)
+    assert.match(r.stderr, /^실패 .*w1: /)
+    assert.ok(existsSync(join(s.at("w1"), "late.txt")))
+  })
+
   test("미리 보기는 워크트리와 기록을 지우는 명령을 부르지 않는다", () => {
     const s = setup()
     const r = s.run([], dryArgs(s.box, s.at("w1"), s.at("g1"), s.at("g2")))
