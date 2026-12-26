@@ -2239,6 +2239,13 @@ describe("붙일 보드 항목", () => {
     assert.match(findings(later.stdout).join("\n"), /다음 단계는 implementation 1\/1 인데 지시서는 implementation 2\/3 부터/)
   })
 
+  test("새 항목은 스펙을 새로 쓰는 단계부터 받고, 스펙이 아직 없는데 그 뒤 단계부터 시작하면 막는다", () => {
+    board([])
+    const starts = (stages: string) => findings(lint([boardSpec("new-spec", `보드 항목 id: fresh-item\n기능 단계: ${stages}`, "루프를 쓴다(스펙: 새로 쓴다)")]).stdout)
+    assert.deepEqual(starts("spec"), [])
+    assert.match(starts("implementation 1/1")[0] ?? "", /지시서는 implementation 1\/1 부터 시작한다/)
+  })
+
   test("새 항목은 설계가 시작 브랜치에 있을 때만 구현 1차부터 받는다", () => {
     board([])
     const head = "보드 항목 id: fresh-item\n기능 단계: implementation 1/2"
@@ -2815,7 +2822,7 @@ describe("틀린 지시서를 통과시키거나 맞는 지시서를 막지 않�
   })
 
   test("두 지시서가 같은 폴더나 같은 glob 을 적은 것은 한 파일을 같이 고친다는 뜻이 아니라 막지 않고 경고한다", () => {
-    for (const same of ["src/net", "src/net/", "src/net/*.ts", "src/fresh/"]) {
+    for (const same of ["src/net", "src/net/", "src/net/*.ts", "src/fresh/", "src/exchanges/"]) {
       const r = lint([spec("spec-a", `담당: \`${same}\``), spec("spec-b", `담당: \`${same}\``)])
       assert.equal(r.code, 0, `${same}\n${r.stdout}`)
       assert.ok(r.stdout.includes(`겹침 경고: \`${same}\` 와 spec-b.md 의 \`${same}\``), r.stdout)
@@ -2893,6 +2900,14 @@ describe("틀린 지시서를 통과시키거나 맞는 지시서를 막지 않�
     }
     assert.match(lint([spec("spec-once", "결과는 from-workers/pr-7/report.html. 다른 파일은 없다")]).stdout, /한 번 쓰는 파일이라/, "문장 끝의 마침표는 파일 이름이 아니다")
     for (const file of ["preview/list.md", "report.html.md", "reply.md"]) assert.doesNotMatch(lint([spec("spec-once", `결과는 \`from-workers/pr-7/${file}\` 에 둔다`)]).stdout, /인계:/, file)
+  })
+
+  test("orch 루트 아래 다른 폴더의 from-workers 와, 받는 폴더 앞에 다른 폴더가 낀 자리는 아무도 읽지 않아 막는다", () => {
+    for (const path of ["$(orch paths root)/old/from-workers/pr-7/x.md", '"$(orch paths root)"/old/from-workers/pr-7/x.md', "from-workers/old/pr-7/x.md", "from-workers/old/pending/a/x.md"]) {
+      const r = lint([spec("spec-nested", `결과는 \`${path}\` 에 둔다`)])
+      assert.equal(r.code, 1, `${path}\n${r.stdout}`)
+      assert.match(r.stdout, /인계: /)
+    }
   })
 
   test("옛 handoff 자리는 어떻게 적어도 막고, 저장소가 추적하는 handoff 폴더와 이름이 비슷한 폴더는 막지 않는다", () => {
