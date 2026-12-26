@@ -522,8 +522,9 @@ async function settleAfter(stepContext: StepContext, state: StepState, run: Batc
   try {
     checked = await check()
   } catch (error) {
-    // 한도를 이미 다 기다린 오류일 수 있어 여기서는 기다리지 않는다
-    if (ending(state) || !(await landed(stepContext, state, run, (pull) => gatePr(stepContext, state, pull)))) throw error
+    // 한도를 이미 다 기다린 오류일 수 있어 여기서는 기다리지 않는다. 구성 PR 이 빠져 멈춘 것이면 기다리던 도중일 수 있어 풀리기를 기다려 읽는다
+    const look = (): Promise<boolean> => (error instanceof Regroup ? landedThroughLimits(stepContext, state, run) : landed(stepContext, state, run, (pull) => gatePr(stepContext, state, pull)))
+    if (ending(state) || !(await look())) throw error
     log(`묶음 ${run.id} 의 검사를 멈췄다: ${error instanceof Stop || error instanceof Regroup ? error.message : ((error as Error)?.stack ?? String(error))}`)
     checked = "landed"
   }

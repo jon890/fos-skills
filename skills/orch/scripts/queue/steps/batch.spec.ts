@@ -1457,6 +1457,37 @@ for (const [label, fixed, opened, left] of [
   })
 }
 
+test("CI 실패를 다룬 뒤 묶음 PR 의 상태를 읽다 API 한도에 걸리면 풀리기를 기다려 읽고, 이미 머지됐으면 뒤처리를 한다", async (t) => {
+  const w = batchWorld(t, { prs: [1, 2] })
+  const settled = settledBy(w)
+  w.checks = () => FAILED
+  const hand = handMerge(w)
+  const acted = whenDecided(w, () => {
+    hand.by()
+    w.github.failNext("pulls.view", { kind: "rateLimit" })
+  })
+  const r = await w.run("--batch", "1", "2")
+  assert.equal(acted(), true, r.text)
+  assert.match(r.stdout, /API-WAIT 3 .*묶음 PR 의 상태를 확인하지 못했다/)
+  assertLanded(w, settled, r)
+})
+
+test("한도를 기다리는 동안 사람이 머지하고 수정 요청이 온 뒤 묶음 PR 조회도 한도로 거절되면, 풀리기를 기다려 읽고 뒤처리를 한다", async (t) => {
+  const w = batchWorld(t, { prs: [1, 2] })
+  const settled = settledBy(w)
+  const hand = handMerge(w)
+  w.github.onEveryCall((method, args) => {
+    if (hand.done() || method !== "checks.rollup" || w.opened.length === 0 || args[0] !== String(w.opened[0])) return
+    w.github.failNext("checks.rollup", { kind: "rateLimit" })
+    askFix(w, 2)
+    hand.by()
+    w.github.failNext("pulls.view", { kind: "rateLimit" })
+  })
+  const r = await w.run("--batch", "1", "2")
+  assert.equal(hand.done(), true, r.text)
+  assertLanded(w, settled, r)
+})
+
 // 검사가 멈춘 바로 그때 묶음 PR 을 다시 읽는지 본다. 멈춘 뒤에 CI 실패를 다루는 쪽이 대신 알아채지 않게, 체크를 다시 읽지 않은 것까지 본다
 for (const [label, checks, act] of [
   ["CI 가 실패로 끝나는 순간", PASSED, (w: World) => void (w.pr(w.opened[0]).statusCheckRollup = FAILED)],
