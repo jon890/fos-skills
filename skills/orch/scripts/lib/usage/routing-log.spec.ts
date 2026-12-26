@@ -1313,6 +1313,26 @@ test("크기 등급만 있고 지적 표가 없는 댓글은 지적 0건짜리 �
   assert.equal((await collected()).review_observations, null, "출처를 정하지 않았으면 관측 0건이 아니라 모르는 것이다")
 })
 
+test("크기 등급만 있는 댓글이 먼저 와도 지적 표가 있는 첫 리뷰를 첫 리뷰로 쓰고 크기 등급은 그 댓글에서 읽는다", async () => {
+  const [table] = f.state.comments
+  f.state.comments = [
+    { ...table, body: "PR 크기 등급: **C", created_at: "2026-11-06T01:05:00Z" },
+    { ...table, body: table.body.split("\nPR 크기 등급")[0], created_at: "2026-11-06T01:20:00Z" },
+  ]
+  const row = await collected()
+  assert.deepEqual(row.first_review, { P1: 0, P2: 1, P3: 2, P4: 0, P5: 0 })
+  assert.equal(row.first_review_at, "2026-11-06T01:20:00Z")
+  assert.equal(row.first_reviews?.length, 1)
+  assert.equal(row.fix_commits_after_review, 1, "크기 댓글이 아니라 첫 리뷰 뒤의 커밋만 센다")
+  assert.equal(row.size_grade, "C")
+
+  f.state.comments.reverse()
+  f.state.comments[0].created_at = "2026-11-06T01:04:00Z"
+  const later = await collected()
+  assert.equal(later.first_review_at, "2026-11-06T01:04:00Z")
+  assert.equal(later.size_grade, "C", "크기 등급만 있는 댓글이 뒤에 와도 크기 등급에 쓴다")
+})
+
 test("배지 출처는 설정한 문제 없음 문구와 그 작성자의 리뷰만 회차로 세고 여러 출처의 관측을 시각 순서로 남긴다", async () => {
   writeFileSync(join(f.dir, ".orch/config.json"), JSON.stringify({ routing: { review_sources: [{ author: "codex[bot]", kind: "badges", clean_pattern: "^지적 없음$" }, { author: "review-bot" }] } }))
   const comment = (login: string, body: string, created_at: string) => ({ user: { login }, body, created_at })
