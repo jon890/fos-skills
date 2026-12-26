@@ -14,6 +14,7 @@
   - 대상 저장소는 {{REPO}} 다.
   - 워크트리는 지시서가 정한 브랜치 이름으로 만든다.
   - 워크트리의 시작점은 `origin/{{BASE}}` 최신이다.
+  - PR 을 합쳐 보거나 검토할 임시 워크트리는 `orch worktree temp-add --name <이름> --sha <커밋> --for <PR 번호|dispatch id> --reason <용도>` 로 만든다.
 - 브랜치 이름을 바꾸지 않고, push 는 `git push -u origin HEAD` 로 한다. <!-- orch-rule: branch-push -->
 - 먼저 {{READ_FIRST}} 를 읽는다. <!-- orch-rule: read-first -->
 - 의존성은 워크트리 안에서 lockfile 로 설치한다. <!-- orch-rule: dependencies -->

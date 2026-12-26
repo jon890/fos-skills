@@ -12,7 +12,7 @@ const REMOTE_MS = 20_000
 const FETCH_MS = 600_000
 
 // 저장소나 호출 환경이 정한 ssh 가 없을 때만 묻지 않는 ssh 를 넣는다. GIT_SSH_COMMAND 는 core.sshCommand 와 GIT_SSH 보다 앞서, 늘 넣으면 전용 키를 쓰는 저장소를 읽지 못한다
-function sshEnv(repo: string): Record<string, string> {
+export function sshEnv(repo: string): Record<string, string> {
   const chosen = process.env.GIT_SSH_COMMAND || process.env.GIT_SSH || git(repo, ["config", "--get", "core.sshCommand"]).code === 0
   return chosen ? {} : { GIT_SSH_COMMAND: "ssh -o BatchMode=yes" }
 }

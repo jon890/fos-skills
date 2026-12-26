@@ -81,6 +81,7 @@ export const HELP: Record<string, HelpDoc> = {
   "pr reply": tools.PR_REPLY,
   "worktree verify-add": tools.VERIFY_ADD,
   "worktree verify-remove": tools.VERIFY_REMOVE,
+  "worktree temp-add": tools.TEMP_ADD,
   "slot heavy": tools.SLOT_HEAVY,
   "slot mem": tools.SLOT_MEM,
   "slot docker": tools.SLOT_DOCKER,

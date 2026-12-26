@@ -31,6 +31,7 @@ export const STATE_FOLDERS = {
     "continue-stops.json",
     "stall-retries.json",
     "verify-worktrees",
+    "temp-worktrees",
     "dispatch-links.jsonl",
     "cloud-sessions.json",
   ],

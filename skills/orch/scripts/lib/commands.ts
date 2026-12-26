@@ -666,6 +666,15 @@ const ROWS: Row[] = [
   // worktree. 검증 하위 에이전트의 워크트리(worktree/verify-worktree.ts). 정리는 cleanup sweep 이 맡는다
   { group: "worktree", verb: "verify-add", script: "worktree/verify-worktree.ts", prepend: ["add"], context: ["repo"], usage: "orch worktree verify-add --name <이름> --sha <커밋>" },
   { group: "worktree", verb: "verify-remove", script: "worktree/verify-worktree.ts", prepend: ["remove"], context: ["repo"], usage: "orch worktree verify-remove --name <이름>" },
+  // 임시 워크트리(worktree/temp-worktree.ts). Run 은 부른 세션의 것만 채운다. 못 읽으면 비워 두고 만든다
+  {
+    group: "worktree",
+    verb: "temp-add",
+    script: "worktree/temp-worktree.ts",
+    context: ["repo", "run"],
+    runFrom: "run-current",
+    usage: "orch worktree temp-add --name <이름> --sha <커밋> --for <PR 번호|dispatch id> --reason <용도>",
+  },
   // slot
   { group: "slot", verb: "heavy", script: "slot/heavy-slot.ts", passthrough: true, legacy: { name: "heavy-slot", flags: [] }, usage: "orch slot heavy -- <명령>" },
   { group: "slot", verb: "mem", script: "slot/mem-gate.ts", passthrough: true, legacy: { name: "mem-gate", flags: [] }, usage: "orch slot mem -- <명령>" },
