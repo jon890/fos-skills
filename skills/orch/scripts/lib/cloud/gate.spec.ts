@@ -6,17 +6,22 @@ import { accountList, CLOUD_ACCOUNT } from "../../../tests/fixtures/cloud-accoun
 import { cloudRow, cloudSpec, cloudWorld, type CloudWorld } from "../../../tests/helpers/cloud-world.ts"
 import { test } from "../../../tests/helpers/lock-test.ts"
 import { linkedWorktree } from "../../../tests/helpers/repo-git.ts"
+import { registerRun } from "../coordinator/loop.ts"
 import { real, saveText } from "../fs.ts"
 import { fixedRecommend, lintSpecs } from "../../spec/spec-lint.ts"
 import { readSpecFrontmatter } from "../spec/spec-frontmatter.ts"
 import {
   cloudEnabled,
+  cloudKeeper,
+  cloudLoop,
   cloudOnlyProblem,
   cloudOrderNotices,
   cloudRepo,
+  cloudSpecProblems,
   cloudTarget,
   cloudVerdict,
   countActive,
+  coveredClouds,
   featureDocs,
   noteActive,
   roomLeft,
@@ -157,6 +162,12 @@ test("주간 사용량이 기준과 같으면 시작하고, 넘으면 시작하�
   assert.equal(reason(), "")
 })
 
+test("주간 기준은 그 모델의 주간 사용량에도 적용하고, 5시간 사용량에는 적용하지 않는다", () => {
+  limits({ session: 90, fable: 81 })
+  assert.match(reason("claude-fable-5-2"), /fable 주간 사용량 81% 가 기준 80%/)
+  assert.equal(reason(), "", "5시간 사용량은 다 쓰기 전까지 막지 않는다")
+})
+
 test("쉬는 계정의 하루 안에 읽은 값은 쓰고, 그 값이 기준을 넘었으면 시작하지 않는다", () => {
   limits({ updatedAt: world.now - 23 * 3600_000, weekly: 80 })
   assert.equal(reason(), "")
@@ -223,6 +234,13 @@ test("기억한 값이 없거나 하루가 지났으면 거절하고 다시 읽�
   assert.match(reason(), MENU)
 })
 
+test("Orca 가 읽기에 실패했다고 한 값은 기억하지 않아, 그 뒤 Orca 가 값을 잊어도 그 값으로 시작하지 않는다", () => {
+  limits({ status: "error" })
+  assert.match(reason(), /사용량을 읽지 못했다/)
+  forgotten()
+  assert.match(reason(), MENU)
+})
+
 test("별도 인증 환경 변수 때문에 막혔으면 사용량 메뉴를 열라고 안내하지 않는다", () => {
   assert.equal(reason(), "")
   forgotten()
@@ -283,6 +301,16 @@ test("맥의 모든 저장소에서 도는 작업을 함께 세고 상한이면 
   assert.equal(reason(), "")
 })
 
+test("한도나 자리가 없는 동안에는 GitHub 를 부르지 않는다", async () => {
+  limits({ weekly: 81 })
+  assert.match(reason(), /기준 80%/)
+  limits({})
+  add(world.repo, cloudRow("a", world.repo, { state: "running" }), cloudRow("b", world.repo, { state: "running" }))
+  await withCloudLock(() => noteActive(world.repo))
+  assert.match(reason(), /동시 수 2\/2/)
+  assert.deepEqual(world.github.calls, [])
+})
+
 test("다른 저장소의 기록을 읽지 못하면 경로를 적고 막고, 없어진 저장소는 0 으로 세고 줄을 지운다", async () => {
   const other = world.addRepo("other")
   await withCloudLock(() => noteActive(other))
@@ -323,6 +351,12 @@ test("루프는 셀 기록이 있으면 자기 줄을 다시 적고, 없으면 �
   updateCloudRecord(world.repo, "a", (row) => endCloud(row, "끝", 1))
   await syncActive(world.repo)
   assert.equal(lines(), 0)
+})
+
+test("두 틱이 함께 줄을 맞춰도 먼저 적은 줄을 나중 틱이 지우지 않는다", async () => {
+  add(world.repo, cloudRow("a", world.repo, { state: "running" }))
+  await Promise.all([syncActive(world.repo), syncActive(world.repo)])
+  assert.deepEqual([lines(), countActive()], [1, { ok: true, count: 1 }])
 })
 
 const MINUTE = 60_000
@@ -377,20 +411,36 @@ test("첫 신호를 기다리는 세션은 의심하지 않지만, cloud.waiting
   assert.equal(reason(), "")
 })
 
-// origin/main 에 있는 문서. null 이면 origin/main 을 읽지 못한다
-function onMain(files: Record<string, string> | null) {
+test("설정을 낮춰 도는 세션, 의심하는 세션, 기다리는 세션이 이미 상한보다 많아도 시작하지 않는다", async () => {
+  const setting = (cloud: object) => world.machine({ cloud: { account: CLOUD_ACCOUNT, ...cloud } })
+  const each = (edit: (row: ReturnType<typeof cloudRow>) => void) => editCloudRecords(world.repo, (rows) => rows.forEach(edit))
+  add(world.repo, ...["a", "b", "c"].map((id) => signal(id, world.repo, 1, { startSeenAt: world.now })))
+  await withCloudLock(() => noteActive(world.repo))
+  setting({ max: 2 })
+  assert.match(reason(), /동시 수 3\/2/)
+  each((row) => void delete row.startSeenAt)
+  setting({ max: 9, waiting_max: 2 })
+  assert.match(reason(), /기다리는 클라우드 세션이 3개다/)
+  each((row) => void (row.launchedAt = world.now - 20 * MINUTE))
+  setting({ max: 9 })
+  assert.match(reason(), /확인하지 못한 클라우드 세션이 3개 있다/)
+})
+
+// origin/<branch> 에 있는 문서. null 이면 그 브랜치를 읽지 못한다
+function onMain(files: Record<string, string> | null, branch = "main") {
+  const at = `origin/${branch}`
   const answer = (stdout: string, code = 0) => ({ code, stdout, stderr: "", timedOut: false })
   world.extra = (argv) => {
-    if (argv.includes("origin/main^{commit}")) return files === null ? answer("", 1) : answer("c0\n")
-    const asked = argv.at(-1)!.startsWith("origin/main:") ? argv.at(-1)!.slice("origin/main:".length) : null
+    if (argv.includes(`${at}^{commit}`)) return files === null ? answer("", 1) : answer("c0\n")
+    const asked = argv.at(-1)!.startsWith(`${at}:`) ? argv.at(-1)!.slice(`${at}:`.length) : null
     if (asked === null) return null
     const text = files?.[asked]
     if (text === undefined) return answer("", 128)
     return answer(argv.includes("cat-file") ? "blob\n" : text)
   }
 }
-const metaOf = (loop: string) => {
-  const spec = readSpecFrontmatter(readFileSync(cloudSpec(world.repo, "a", { lines: ["cloud: only", `loop: ${loop}`] }), "utf8"))
+const metaOf = (loop: string, ...more: string[]) => {
+  const spec = readSpecFrontmatter(readFileSync(cloudSpec(world.repo, "a", { lines: ["cloud: only", `loop: ${loop}`, ...more] }), "utf8"))
   assert.ok(spec.format === "frontmatter")
   return spec.meta
 }
@@ -428,6 +478,35 @@ test("작업 폴더에만 있는 문서, 확인 줄이 없는 스펙, 저장소 
   for (const spec of [join(world.repo, SPEC), `~/app/${SPEC}`, `docs/../../${SPEC}`]) blocked(/저장소 안의 경로가 아니다/, spec)
 })
 
+test("스펙의 기술 설계 절이 제목뿐이면 설계가 없는 것으로 본다", () => {
+  onMain({ [SPEC]: `${CONFIRMED}\n## 기술 설계\n\n## 남은 일\n\n- 없다.\n` })
+  const got = docsOf()
+  assert.ok(!got.ok)
+  assert.match(got.reason, /`## 기술 설계` 절이 없다/)
+})
+
+test("pr_base 를 적은 구현 지시서의 문서는 기본 브랜치가 아니라 세션이 시작할 그 브랜치에서 찾는다", () => {
+  world.remoteBranches = ["feat/pay"]
+  const docs = () => world.run(() => featureDocs(world.repo, "main", metaOf(`{ spec: ${SPEC}, stages: implementation }`, "pr_base: feat/pay")))
+  onMain({ [SPEC]: CONFIRMED, [DESIGN]: "# 설계\n" }, "feat/pay")
+  assert.deepEqual(docs(), { ok: true, docs: { spec: SPEC, design: DESIGN } })
+  const base = world.extra!
+  onMain({ [SPEC]: CONFIRMED, [DESIGN]: "# 설계\n" })
+  const main = world.extra!
+  // 기본 브랜치에만 문서가 있다
+  world.extra = (argv, opts) => main(argv, opts) ?? (argv.includes("origin/feat/pay^{commit}") ? base(argv, opts) : null)
+  const got = docs()
+  assert.ok(!got.ok)
+  assert.match(got.reason, /spec\.md` 이 origin\/feat\/pay 에 없다/)
+})
+
+test("계획까지만 맡거나 스펙부터 새로 쓰는 지시서는 단계에 구현만 적었어도 클라우드에 맡기지 않는다", () => {
+  const paths = (loop: string) => cloudSpecProblems(metaOf(loop, "board: { id: pay }")).map((problem) => problem.path)
+  assert.deepEqual(paths(`{ spec: ${SPEC}, stages: implementation }`), [])
+  assert.deepEqual(paths(`{ spec: ${SPEC}, stages: implementation, plan_handoff: true }`), [["loop"]])
+  assert.deepEqual(paths("{ new: true, stages: implementation }"), [["loop"]])
+})
+
 test("기준 브랜치를 읽지 못한 것은 기다리면 풀릴 수 있는 이유로 보고, 작은 작업은 git 을 부르지 않는다", () => {
   onMain(null)
   const got = docsOf()
@@ -447,6 +526,128 @@ test("클라우드에서만 시작하는 구현 지시서는 문서가 기준 �
   assert.match(problem() ?? "", /기술 설계 .* 없다\. 기술 설계를 main 에 머지/)
   onMain({ [SPEC]: CONFIRMED, [DESIGN]: "# 설계\n" })
   assert.equal(problem(), null)
+})
+
+test("클라우드에서만 시작하는 지시서는 고쳐야 풀리는 이유로만 거절하고, GitHub 를 읽지 못한 것은 기다리게 한다", () => {
+  const problem = () => world.run(() => cloudOnlyProblem(world.repo, metaOf("{ none: 작은 변경 }")))
+  assert.equal(problem(), null)
+  const { facts, remote } = world
+  world.facts = null
+  assert.equal(problem(), null, "공개 여부를 읽지 못했다")
+  world.facts = { visibility: "public", owner: { login: "octo" } }
+  assert.equal(problem(), null, "기본 브랜치를 읽지 못했다")
+  world.facts = facts
+  world.remote = null
+  assert.match(problem() ?? "", /github\.com 저장소인지 확인하지 못했다\. 맥에서 띄우려면/)
+  world.remote = remote
+  world.machine({ cloud: { account: CLOUD_ACCOUNT, max: 0 } })
+  assert.match(problem() ?? "", /cloud\.max.*머신 설정을 고친다/)
+  const got = verdict()
+  assert.ok(!got.ok && got.fix, "기다리던 항목도 시작 직전에 같은 이유로 끝낸다")
+  world.machine({ cloud: { account: CLOUD_ACCOUNT } })
+  mkdirSync(join(world.repo, ".orch/hooks"))
+  writeFileSync(join(world.repo, ".orch/hooks/before-launch.ts"), "")
+  assert.match(problem() ?? "", /before-launch 핸들러가 있는 저장소는 맥에서만/)
+})
+
+// ---- 맡은 루프 ----
+
+// 저장소의 상주 루프 상태. alive 가 거짓이면 프로세스가 죽은 것이다
+const loopOf = (repo: string, alive: boolean) => {
+  const at = new Date().toISOString()
+  mkdirSync(join(repo, ".orch/state"), { recursive: true })
+  writeFileSync(
+    join(repo, ".orch/state/loop.json"),
+    JSON.stringify({ pid: alive ? process.pid : 2 ** 30, run: "run", repo, tick_sec: 300, started_at: at, alive_at: at, last_tick: at, ticks: 1, errors: {}, runs: ["run"] }),
+  )
+}
+const unfinishedRow = (id: string, repo: string) => add(repo, cloudRow(id, repo, { state: "running" }))
+// Orca 의 답. null 이면 그 조회가 실패한다
+type Orca = { repos: string[] | null; runs: string[] | null }
+const answerOrca = (orca: Orca) => {
+  world.extra = (argv) => {
+    if (basename(argv[0]) !== "orca" || argv[1] === "account") return null
+    const command = argv.slice(1, 3).join(" ")
+    const reply = (result: unknown) => ({ code: result ? 0 : 1, stdout: result ? JSON.stringify({ ok: true, result }) : "", stderr: "", timedOut: false })
+    if (command === "repo list") return reply(orca.repos && { repos: orca.repos.map((path) => ({ path, kind: "git" })) })
+    if (command === "orchestration run-list") return reply(orca.runs && { runs: orca.runs.map((id) => ({ id, coordinator_handle: `term_${id}` })) })
+    if (command === "terminal list") return reply({ terminals: (orca.runs ?? []).map((id) => ({ handle: `term_${id}`, agentIdentity: "claude", connected: true })) })
+    return null
+  }
+}
+// world.repo 를 함께 맡고 루프가 살아 있는 메인
+const addHub = () => {
+  const hub = world.addRepo("hub")
+  world.config({ pipeline: { main_repos: [world.repo] } }, hub)
+  loopOf(hub, true)
+  return hub
+}
+
+test("자기 메인이 있는 저장소는 루프가 멈춰도 함께 맡은 다른 메인에 넘기지 않고, 클라우드에서 시작할 수 없다고 알린다", () => {
+  const hub = addHub()
+  const orca: Orca = { repos: [hub, world.repo], runs: [] }
+  answerOrca(orca)
+  const keeper = () => world.run(() => cloudKeeper(world.repo))
+  assert.deepEqual(keeper(), { kind: "main", repo: hub })
+  orca.runs = ["run_own"]
+  world.run(() => registerRun(world.repo, "run_own", null))
+  loopOf(world.repo, false)
+  const got = keeper()
+  assert.ok(got.kind === "own")
+  assert.match(got.idle ?? "", /상주 루프가 돌지 않는다/)
+  const loop = world.run(() => cloudLoop(world.repo))
+  assert.deepEqual(loop, { ok: false, reason: got.idle })
+})
+
+test("자기 메인이나 저장소 목록을 Orca 에서 읽지 못하면 맡은 루프가 없다거나 다른 메인이 맡는다고 정하지 않는다", () => {
+  const hub = addHub()
+  const orca: Orca = { repos: null, runs: [] }
+  answerOrca(orca)
+  const kind = () => world.run(() => cloudKeeper(world.repo)).kind
+  assert.equal(kind(), "unknown", "저장소 목록을 읽지 못했다")
+  Object.assign(orca, { repos: [hub, world.repo], runs: null })
+  world.run(() => registerRun(world.repo, "run_own", null))
+  assert.equal(kind(), "unknown", "자기 메인이 있는지 읽지 못했다")
+})
+
+test("메인이 ORCH_DIR 을 써도 담당 저장소의 기록은 그 저장소에서 읽고, 읽은 뒤 ORCH_DIR 을 되돌린다", () => {
+  const hub = world.addRepo("hub")
+  const own = join(world.root, "elsewhere")
+  mkdirSync(own)
+  writeFileSync(join(own, "config.json"), JSON.stringify({ pipeline: { main_repos: [world.repo] } }))
+  unfinishedRow("covered", world.repo)
+  process.env.ORCH_DIR = own
+  unfinishedRow("main", hub)
+  answerOrca({ repos: [], runs: [] })
+  const places = world.run(() => coveredClouds(hub))
+  assert.deepEqual(
+    places.map((place) => [place.repo, place.rows.map((row) => row.id)]),
+    [[world.repo, ["covered"]]],
+  )
+  assert.equal(process.env.ORCH_DIR, own)
+})
+
+test("맡은 루프가 없는 저장소의 작업은 기록이 깨진 곳까지 한 번씩 보이고, 루프가 도는 저장소와 자기 저장소는 빼며, 저장소 목록을 읽지 못한 것도 알린다", async () => {
+  const [lost, broken, live] = ["lost", "broken", "live"].map((name) => world.addRepo(name))
+  for (const repo of [world.repo, lost, live]) unfinishedRow("a", repo)
+  saveText(cloudFile(broken), "{")
+  loopOf(live, true)
+  await withCloudLock(() => noteActive(lost))
+  const orca: Orca = { repos: [world.repo, lost, broken, live], runs: [] }
+  answerOrca(orca)
+  const found = () => {
+    const { places, error } = world.run(() => untrackedClouds(world.repo))
+    return [places.map((place) => [basename(place.repo), place.rows.length, place.error !== null]), error !== null]
+  }
+  assert.deepEqual(found(), [
+    [
+      ["lost", 1, false],
+      ["broken", 0, true],
+    ],
+    false,
+  ])
+  orca.repos = null
+  assert.deepEqual(found(), [[["lost", 1, false]], true], "맥 전체 자리에 적힌 저장소는 그대로 보인다")
 })
 
 // 할 일 절에 적은 글에서 나온 경고
