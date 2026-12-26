@@ -235,7 +235,7 @@ orch 스킬이 보드를 고치는 `extensions/work-board/bin/board.ts` 도 여�
 | `scripts/repo-checks/sync-kit.ts` | `modules/kit/` 의 원본으로 스킬과 도구의 복사본을 맞춰요. `--check` 로 다른 복사본을 찾아요 |
 | `scripts/repo-checks/runtime-policy.ts` | 남은 Python 과 셸 파일, 허용한 JS 진입을 `scripts/repo-checks/runtime-policy.json` 과 대조해 새 파일을 막아요. 새 스크립트는 TypeScript 로 써요([ADR-025](adr/025-script-runtime-typescript.md)) |
 | `scripts/repo-checks/public-names.ts` | 예시가 아닌 메일 주소, 토큰 모양, 실제 홈 폴더 경로가 저장소 파일에 있으면 막아요 |
-| `scripts/repo-checks/long-blocks.ts` | `docs/` 와 README 에 새로 쓰거나 고친 긴 문단(300자 초과)과 긴 표 칸(150자 초과)을 막아요. 전부터 있던 것은 옆의 `long-blocks.json` 에 적혀 있어 막지 않아요. 문서만 고쳤을 때는 `--changed` 가 고르지 않으니 직접 돌려요 |
+| `scripts/repo-checks/long-blocks.ts` | `docs/` 와 README 에 새로 쓰거나 고친 긴 문단(300자 초과)과 긴 표 칸(150자 초과)을 막아요. 전부터 있던 것은 옆의 `long-blocks.json` 에 적혀 있어 막지 않아요 |
 | `scripts/repo-checks/author-mail.ts` | 커밋의 작성자, 커미터, 공동 작성자 메일이 허용한 도메인인지 검사해요. 허용 목록은 파일 안의 상수가 가져요 |
 | `scripts/repo-checks/test-plugin-install.ts` | 격리된 설정 폴더에서 플러그인 설치를 테스트해요 |
 | `scripts/release/check-skill-docs.ts` | 스킬 README 와 CHANGELOG, 변경 이력 조각이 아래 "스킬 README" 와 "버전과 변경 이력" 절의 형식을 따르는지 검사해요 |

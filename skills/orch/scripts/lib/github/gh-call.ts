@@ -70,8 +70,10 @@ export function ghRetryable(): boolean {
   return retryableErrors.getStore() === "all"
 }
 
-// 한도에 걸린 호출의 자원 이름(REST 는 core, 검색은 search, 나머지는 graphql)
+// 한도에 걸린 호출의 자원 이름(REST 와 gh run 은 core, 검색은 search, 나머지는 graphql).
+// gh run view 와 watch 는 사람이 볼 글에 PR 번호를 붙이려고 GraphQL 도 부르지만, 그 실패는 버리므로 명령이 한도로 실패하면 REST 다(gh 2.89.0)
 export function ghResource(args: readonly string[]): string {
+  if (args[0] === "run") return "core"
   const rest = args[0] === "api" && !args.includes("graphql")
   return rest ? (args.some((arg) => arg.startsWith("search/")) ? "search" : "core") : "graphql"
 }

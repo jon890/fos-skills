@@ -138,6 +138,17 @@ function summaryBody(records: NightRecord[]): string {
   return out.join("\n")
 }
 
+// 보드의 결정 줄과 새 질문이 같은 질문인지 본다. 새 질문은 보드에 적힐 꼴(`1. <글>`)로 바꿔 양쪽의 번호와 표시를 같은 방법으로 뗀다.
+// 질문이 빠지는 쪽이 두 번 묻는 것보다 나쁘다. 그래서 표시는 맨 앞 하나만 떼고, 기다리는 조건이 서로 다르거나 본문 없이 표시만 다르면 다른 질문으로 본다.
+function sameQuestionText(line: string, question: string): boolean {
+  if (line === question) return true
+  const asked = parseStepMark(`1. ${question}`)
+  const onBoard = parseStepMark(line) ?? parseStepMark(`1. ${line}`)
+  if (!asked || !onBoard || asked.body !== onBoard.body) return false
+  if (!asked.body) return asked.mark === onBoard.mark && asked.condition === onBoard.condition
+  return !asked.condition || !onBoard.condition || asked.condition === onBoard.condition
+}
+
 function addDecision(repo: string, id: string, question: string): { id: string; added: boolean } {
   const text = flatten(question)
   const title = text.length > 40 ? `${text.slice(0, 40)}…` : text
@@ -145,7 +156,7 @@ function addDecision(repo: string, id: string, question: string): { id: string; 
     // 저장 잠금 아래서 같은 질문을 찾는다. 항목 id 도 확인해 이미 끝낸 질문을 다시 열지 않는다.
     const sameId = items.find((item) => item.id === id)
     if (sameId) return { refuse: { kind: "exists", message: sameId.id } }
-    const sameQuestion = decisionEntries([], items, []).find(({ item }) => item && (item.text === text || parseStepMark(item.text)?.body === text))?.item
+    const sameQuestion = decisionEntries([], items, []).find(({ item }) => item && sameQuestionText(item.text, text))?.item
     if (sameQuestion) return { refuse: { kind: "exists", message: sameQuestion.id } }
     return [
       {

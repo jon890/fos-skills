@@ -855,6 +855,54 @@ describe("worker 를 찾지 못함", () => {
   })
 })
 
+describe("PR 하나의 처리가 예외로 끝남", () => {
+  // PR 7 의 dispatch 는 끝났고 후속 지시서 자리에 폴더가 있어 쓰지 못한다. PR 9 의 dispatch 는 살아 있다
+  function setupBroken(): string {
+    const one = branch("feat", { "a.txt": "1\nfeat\n3\n" })
+    const two = branch("feat2", { "a.txt": "1\nfeat2\n3\n" })
+    advanceMain({ "a.txt": "1\nmain\n3\n" })
+    prs([7, "feat", one.head], [9, "feat2", two.head])
+    workers({ id: "ctx_old", status: "completed", path: one.path }, { id: "ctx_live", status: "dispatched", path: two.path })
+    const records = join(repo, ".orch/state/launched-workers")
+    mkdirSync(records, { recursive: true })
+    writeFileSync(join(records, "ctx_old.json"), JSON.stringify({ dispatch: "ctx_old", worktree: one.path, agent: "claude", model: "claude-opus-5-5", effort: "medium" }))
+    const blocked = join(repo, ".orch/specs/spec-conflict-7.md")
+    mkdirSync(blocked, { recursive: true })
+    return blocked
+  }
+
+  test("그 PR 만 이유와 함께 남기고 뒤 PR 의 worker 에게 알리며, 다음 실행이 남긴 PR 을 다시 처리한다", async () => {
+    const blocked = setupBroken()
+    const r = await notify()
+    assert.equal(r.code, 1, r.both)
+    assert.match(r.stdout, /^CONFLICT-FAIL 7 .*EISDIR/m, r.both)
+    assert.deepEqual(
+      sent().map((call) => call.to),
+      ["dispatch:ctx_live"],
+    )
+    rmSync(blocked, { recursive: true })
+    const again = await notify()
+    assert.doesNotMatch(again.stdout, /CONFLICT-FAIL/)
+    assert.deepEqual(
+      sent().map((call) => call.to),
+      ["dispatch:ctx_live", "dispatch:ctx_old"],
+    )
+  })
+
+  test("짧은 출력도 실패한 PR 의 이유와 뒤 PR 의 결과를 낸다", async () => {
+    setupBroken()
+    env.ORCH_OUTPUT = "short"
+    try {
+      const lines = (await notify()).stdout.trim().split("\n")
+      assert.equal(lines.length, 2, lines.join("\n"))
+      assert.match(lines[0], /^CONFLICT-FAIL 7 .*EISDIR/)
+      assert.equal(lines[1], "CONFLICT 9 feat2 notified")
+    } finally {
+      delete env.ORCH_OUTPUT
+    }
+  })
+})
+
 describe("그 밖", () => {
   test("다른 작성자의 PR 은 줄도 알림도 없고, 그것만 충돌하면 0 이다", async () => {
     const feat = branch("feat", { "a.txt": "1\nfeat\n3\n" })

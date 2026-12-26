@@ -5,7 +5,7 @@
 // 검사 자체의 판단(기준 브랜치에 없는 폴더 찾기)은 skills/plan 의 plan_folders 테스트가 본다. 여기서는 어느 워크트리에서 부르는지와 답을 읽는 쪽을 본다.
 
 import assert from "node:assert/strict"
-import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs"
+import { mkdirSync, mkdtempSync, realpathSync, rmSync, utimesSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { afterEach, beforeEach, describe, test } from "node:test"
@@ -43,6 +43,10 @@ let orcaArgv: string[][]
 // plan_folders.ts 를 부른 인자(--base, --repo)
 let planCalls: string[][]
 let planAnswers: Map<string, RunResult>
+// 조회 명령(check, worker-list)마다 정한 답
+let orcaAnswers: Map<string, RunResult>
+// 떠 있는 프로세스 목록(ps). 정하지 않으면 ps 를 부르지 않아야 한다
+let processList: string | undefined
 beforeEach(() => {
   tmp = realpathSync(mkdtempSync(join(tmpdir(), "worker-report-")))
   git = new MemoryGit()
@@ -50,6 +54,8 @@ beforeEach(() => {
   orcaArgv = []
   planCalls = []
   planAnswers = new Map()
+  orcaAnswers = new Map()
+  processList = undefined
 })
 afterEach(() => rmSync(tmp, { recursive: true, force: true }))
 
@@ -64,11 +70,15 @@ function runner(out: string, rc: number, sendStderr: string) {
           .join("")
           .split("\n"),
       )
+      // readOrcaArgs 는 보내는 명령의 옵션만 안다. 조회의 답은 먼저 낸다
+      const answer = orcaAnswers.get(argv[2])
+      if (answer) return answer
       const { refusal } = readOrcaArgs(argv.slice(1))
       if (refusal) return { code: 1, stdout: `${refusal}\n`, stderr: "", timedOut: false }
       return { code: rc, stdout: `${out}\n`, stderr: `${sendStderr}\n`, timedOut: false }
     }
     if (argv[0] === "git") return git.run(argv.slice(1), { cwd: opts.cwd })
+    if (argv[0] === "ps" && processList !== undefined) return { code: 0, stdout: processList, stderr: "", timedOut: false }
     const at = argv.indexOf(PLAN_FOLDERS)
     if (argv[0] === process.execPath && at >= 0) {
       const args = argv.slice(at + 1)
@@ -104,7 +114,7 @@ async function invoke(args: string[], out = SENT, rc = 0, cwd?: string, given: N
   assert.deepEqual(done.spawned, [])
   const log = orcaLog.length ? `${orcaLog.join("\n")}\n` : ""
   const ghLog = memory.calls.map((call) => `${portCallLine(call)}\n`).join("")
-  return { status: done.code, stdout: done.stdout, stderr: done.stderr, log, ghLog }
+  return { status: done.code, stdout: done.stdout, stderr: done.stderr, log, ghLog, calls: memory.calls }
 }
 
 const IDS = ["--from", "term_w", "--task-id", "task_1", "--dispatch-id", "ctx_1"]
@@ -341,6 +351,36 @@ describe("worker-report", () => {
     assert.match(r.log, /준비됨 #42/)
   })
 
+  test("계획 폴더 검사가 도중에 죽어 1 로 끝나면 폴더가 없다고 보지 않고, 확인하지 못했다고 알리고 보낸다", async () => {
+    const { dir, sha } = planRepo(true)
+    planAnswers.set(dir, { code: 1, stdout: "", stderr: "Error: Cannot find module './overlay_paths.ts'\n", timedOut: false })
+    const r = await report(["--ready", "42", "--head", sha], SENT, 0, dir, { PR_FACTS: JSON.stringify({ baseRefName: "main" }) })
+    assert.equal(r.status, 0, r.stderr)
+    assert.match(r.stderr, /계획 폴더를 확인하지 못하고 보낸다\(Error: Cannot find module/)
+  })
+
+  test("PR 의 head 와 브랜치는 캐시에 남은 옛 값이 아니라 지금 값을 읽는다", async () => {
+    const repo = commitRepo()
+    for (const head of [[], ["--head", repo.sha]]) {
+      const r = await report(["--ready", "42", ...head], SENT, 0, repo.dir, { PR_FACTS: JSON.stringify({ headRefOid: repo.sha }) })
+      assert.equal(r.status, 0, r.stderr)
+      const reads = r.calls.filter(({ method, args }) => method === "pulls.viewJson" && String(args[1]).includes("headRefName"))
+      assert.deepEqual(
+        reads.map(({ args }) => (args[2] as { cache?: boolean }).cache),
+        [false],
+      )
+    }
+  })
+
+  test("수정 요청 Draft 기록이 깨졌으면 준비됨을 보내지 않고 선택도 저장하지 않은 채 1 로 끝난다", async () => {
+    mkdirSync(join(tmp, "state"))
+    writeFileSync(join(tmp, "state", "fix-drafts.json"), "{")
+    const r = await report(["--ready", "42", "--head", SHA])
+    assert.equal(r.status, 1, r.stderr)
+    assert.match(r.stderr, /수정 요청 Draft 를 확인하지 못했다/)
+    assert.deepEqual([r.log, recordEvents(tmp, "feat/x")], ["", []])
+  })
+
   describe("독립 검증 선택", () => {
     const FACTS = { PR_FACTS: JSON.stringify({ headRefName: "feat/x", baseRefName: "main", state: "OPEN" }) }
     const events = () => recordEvents(tmp, "feat/x")
@@ -354,6 +394,16 @@ describe("worker-report", () => {
       assert.deepEqual([kinds(), status()], [["choice", "request"], "waiting"])
       assert.match(r.stdout, /VERIFICATION-HOLD #42 .*다음:[\s\S]*REPORTED msg_r/)
       assert.match(r.log, new RegExp(`준비됨 #42, head ${SHA}`))
+    })
+
+    test("검증을 모르는 옛 머지 큐가 그 PR 을 갖고 있으면, 검증 없이 머지될 수 있다고 알리고 보낸다", async () => {
+      mkdirSync(join(tmp, "state", "queue-turn"), { recursive: true })
+      writeFileSync(join(tmp, "state", "queue-turn", "4321.json"), JSON.stringify({ pid: 4321, prs: [42], pr: 42, phase: "체크 대기", since: "2026-12-02T00:00:00Z", held: [] }))
+      processList = "4321 node merge_queue.ts --repo /x 42\n"
+      const r = await report(["--ready", "42", "--head", SHA, "--verification", "needed"], SENT, 0, commitRepo().dir, FACTS)
+      assert.equal(r.status, 0, r.stderr)
+      assert.match(r.stderr, /^VERIFICATION-OLD-QUEUE 42 .*다음: `orch queue stop --pid 4321`/m)
+      assert.match(r.stdout, /REPORTED msg_r/)
     })
 
     test("not-needed 는 선택만 적고 머지를 막지 않는다", async () => {
@@ -461,6 +511,7 @@ describe("worker-report", () => {
   test("메시지 ID 가 없으면 메일로 갔는지 몰라 4 다", async () => {
     const r = await report(["--body", "검증 요청"], '{"ok":true,"result":{}}')
     assert.equal(r.status, 4)
+    assert.match(r.stdout, /^PASSIVE/)
   })
 
   test("send 실패는 2 다", async () => {
@@ -472,6 +523,53 @@ describe("worker-report", () => {
       const r = await report(args)
       assert.equal(r.status, 2, args.join(" "))
       assert.equal(r.log, "")
+    }
+  })
+
+  test("PR 번호 앞뒤에 다른 글자가 붙었거나 SHA 가 40자리를 넘으면, 코디네이터가 읽지 못할 준비됨을 보내지 않는다", async () => {
+    for (const pr of ["#42", "42,43", "0", "https://github.com/o/r/pull/42"]) {
+      const r = await report(["--ready", pr, "--head", SHA])
+      assert.deepEqual([r.status, r.log, r.ghLog], [2, "", ""], pr)
+    }
+    for (const head of [`${SHA}b`, `b${SHA}`]) {
+      const r = await report(["--ready", "42", "--head", head])
+      assert.deepEqual([r.status, r.log], [2, ""], head)
+    }
+  })
+
+  test("이름을 잘못 쓴 옵션이 있으면 나머지로 보내지 않고 2 다", async () => {
+    const r = await report(["--body", "검증 요청", "--pr", "42"])
+    assert.deepEqual([r.status, r.log], [2, ""])
+    assert.match(r.stderr, /--pr/)
+  })
+
+  test("띄어 적은 본문이 목록 기호로 시작해도 옵션으로 읽지 않고 보낸다", async () => {
+    const r = await report(["--body", "- 검증 요청: #42"])
+    assert.equal(r.status, 0, r.stderr)
+    assert.equal(readOrcaArgs(orcaArgv.at(-1)!).flags.get("body"), "- 검증 요청: #42")
+  })
+
+  test("--body-file 의 여러 줄 글을 끝의 줄바꿈만 떼고 보내며, 제목은 --subject 로 준 글이다", async () => {
+    const file = join(tmp, "body.md")
+    writeFileSync(file, "검증 요청: #42\n\n- 화면을 본다\n")
+    const r = await report(["--body-file", file, "--subject", "화면 검증"])
+    assert.equal(r.status, 0, r.stderr)
+    const { flags } = readOrcaArgs(orcaArgv.at(-1)!)
+    assert.deepEqual([flags.get("subject"), flags.get("body")], ["화면 검증", "검증 요청: #42\n\n- 화면을 본다"])
+  })
+
+  test("본문 파일이 없거나 빈 줄뿐이거나 --body 와 겹치면, 보고할 글을 잃은 채 보내지 않고 2 다", async () => {
+    const blank = join(tmp, "blank.md")
+    const file = join(tmp, "body.md")
+    writeFileSync(blank, "\n \n\n")
+    writeFileSync(file, "파일의 글\n")
+    for (const args of [
+      ["--body-file", join(tmp, "missing.md")],
+      ["--body-file", blank],
+      ["--body", "인자의 글", "--body-file", file],
+    ]) {
+      const r = await report(args)
+      assert.deepEqual([r.status, r.log], [2, ""], args.join(" "))
     }
   })
 
@@ -499,6 +597,77 @@ describe("worker-report", () => {
       const line = one.stderr.split("\n").find((row) => row.startsWith("worker-report:")) ?? ""
       assert.equal(line, `worker-report: ${name} 가 필요하다. dispatch 머리말의 값을 쓴다`)
     }
+  })
+})
+
+// Orca 조회, 띄운 기록, worker-list 로 빠진 dispatch 와 Task 를 찾는 길이다. 기본 동작은 fb-worker-default-ids.spec.ts 가 본다
+describe("빠진 dispatch 와 Task 찾기", () => {
+  const answer = (code: number, result: unknown): RunResult => ({ code, stdout: `${JSON.stringify({ ok: code === 0, result })}\n`, stderr: "", timedOut: false })
+  const LIVE = answer(0, { runId: "run_x", dispatchId: "ctx_1" })
+  const BOOM = answer(1, null)
+  const LAUNCHED = () => join(tmp, "state", "launched-workers")
+  let dir: string
+  beforeEach(() => {
+    dir = commitRepo().dir
+  })
+
+  // age 는 기록을 쓴 지 지난 초다
+  function launched(dispatch: string, task: string, terminal: string, age: number): void {
+    mkdirSync(LAUNCHED(), { recursive: true })
+    const file = join(LAUNCHED(), `${dispatch}.json`)
+    writeFileSync(file, JSON.stringify({ dispatch, task, terminal, worktree: dir, run: "run_x" }))
+    const at = new Date(Date.UTC(2026, 11, 1) - age * 1000)
+    utimesSync(file, at, at)
+  }
+  async function find(args: string[] = []) {
+    const r = await invoke(["--from", "term_w", "--body", "확인 요청", ...args], SENT, 0, dir)
+    const sent = orcaArgv.filter((argv) => argv[1] === "send").map((argv) => readOrcaArgs(argv).flags)
+    return { ...r, to: sent.map((flags) => [flags.get("task-id"), flags.get("dispatch-id")]) }
+  }
+
+  test("준 --task-id 와 Task 가 다른 dispatch 로는 보내지 않는다", async () => {
+    launched("ctx_1", "task_1", "term_w", 0)
+    orcaAnswers.set("check", LIVE)
+    const r = await find(["--task-id", "task_9"])
+    assert.deepEqual([r.status, r.to], [2, []], r.stderr)
+    assert.match(r.stderr, /맞는 dispatch 를 찾지 못했다/)
+  })
+
+  test("같은 터미널의 기록이 둘이어도 준 --task-id 의 dispatch 로 보낸다", async () => {
+    launched("ctx_1", "task_1", "term_w", 60)
+    launched("ctx_2", "task_2", "term_w", 0)
+    orcaAnswers.set("check", BOOM)
+    const r = await find(["--task-id", "task_2"])
+    assert.deepEqual([r.status, r.to], [0, [["task_2", "ctx_2"]]], r.stderr)
+  })
+
+  test("같은 워크트리에 더 새로 띄운 worker 가 있어도 Orca 가 지금 dispatch 라고 답한 worker 의 보고는 보낸다", async () => {
+    launched("ctx_1", "task_1", "term_w", 60)
+    launched("ctx_2", "task_2", "term_other", 0)
+    orcaAnswers.set("check", LIVE)
+    const r = await find()
+    assert.deepEqual([r.status, r.to], [0, [["task_1", "ctx_1"]]], r.stderr)
+  })
+
+  test("dispatch 는 찾았지만 Task 를 모르면, Task 없이 보내지 않고 찾은 dispatch 를 알린다", async () => {
+    for (const [name, list] of [
+      ["worker-list 조회 실패", BOOM],
+      ["worker-list 에 그 dispatch 가 없음", answer(0, { workers: [{ dispatchId: "ctx_other", taskId: "task_other" }] })],
+    ] as const) {
+      orcaAnswers.set("check", LIVE).set("worker-list", list)
+      const r = await find()
+      assert.deepEqual([r.status, r.to], [2, []], `${name}: ${r.stderr}`)
+      assert.match(r.stderr, /dispatch ctx_1 의 Task 를 찾지 못했다/, name)
+    }
+  })
+
+  test("띄운 기록을 읽지 못하면 다른 워크트리의 dispatch 인지 몰라, Orca 가 답해도 보내지 않는다", async () => {
+    mkdirSync(join(tmp, "state"))
+    writeFileSync(LAUNCHED(), "폴더 자리에 있는 파일")
+    orcaAnswers.set("check", LIVE).set("worker-list", answer(0, { workers: [{ dispatchId: "ctx_1", taskId: "task_1" }] }))
+    const r = await find()
+    assert.deepEqual([r.status, r.to], [2, []], r.stderr)
+    assert.match(r.stderr, /띄운 기록을 읽지 못했다/)
   })
 })
 

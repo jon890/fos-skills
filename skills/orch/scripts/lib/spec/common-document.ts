@@ -129,10 +129,15 @@ function fillLine(line: string, values: SlotValues): string {
     .replace(SLOT, (all, name: string) => (Object.hasOwn(values, name) ? text(name) : all))
 }
 
+// 제목 줄의 단계(`##` 는 2). 제목이 아니면 0 이다. 코드 블록 안의 줄은 부르는 쪽이 outsideFences 로 비운다
+export function headingDepth(line: string): number {
+  return /^(#{1,6})\s/.exec(line)?.[1].length ?? 0
+}
+
 // 내용이 남지 않은 제목을 뺀다. 바꿔 쓴 항목만 있던 절이 빈 제목으로 남지 않게 하려는 것이다
 export function withoutEmptyHeadings(lines: string[]): string[] {
   const visible = outsideFences(lines)
-  const depth = (index: number) => /^(#{1,6})\s/.exec(visible[index])?.[1].length ?? 0
+  const depth = (index: number) => headingDepth(visible[index])
   return lines.filter((_, index) => {
     const own = depth(index)
     if (own === 0) return true

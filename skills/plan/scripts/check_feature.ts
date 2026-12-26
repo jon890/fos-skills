@@ -37,9 +37,11 @@
 //   phase requirements, verification_plan, plan_commit_requirements 는 쓰지 않는다.
 // - 새 REQ 형식의 계획은 design 경로가 필요하다. 기존 R 형식 계획은 기술 설계 연결을 강제하지 않는다.
 // - 요구사항·결정 표의 ID 칸이 REQ·R·DECISION·D 로 시작하는데 규칙 꼴이 아니면(REQ1A, REQ-1, REQ01) 건너뛰지 않고 오류로 막는다.
+//   유효한 ID 행이 있는 표에서는 그 밖의 꼴(req3, **REQ3**, 3, 빈칸)도 줄 번호와 고칠 꼴을 알려 막는다. 모든 칸이 빈 행은 보지 않는다.
 // - 결정 절은 `| D1 | 결정 | 답 | 누가 | 근거 |` 표이거나 `없음: <이유>` 한 줄이다. 기술 설계 양식도 같은 표를 쓴다.
 //   ADR 결정 기록 표(`| 결정 | 종류 | ... |`)는 결정 표 옆에 더할 수 있지만 결정 표를 대신하지 않는다.
-//   「답」 이 비었거나 미정·TBD·? 면 닫히지 않은 결정이다.
+//   「답」 이 비었거나 미정·TBD·? 면 닫히지 않은 결정이다. `미정(논의 중)`, `추후 결정` 도 같다.
+//   요구사항 칸이나 인수 조건 칸 전체가 미정·TBD 여도 막는다.
 //   「누가」 는 `사용자 YYYY-MM-DD`, `작성자`, `작성자(위임)`, `코디네이터 대리 YYYY-MM-DD` 중 하나다.
 //   사용자 날짜 뒤에는 괄호 설명을 붙일 수 있다. 요구사항·결정 행은 머리 행과 구분 줄부터 빈 줄 없이 이어 쓴다.
 //   스펙에서 다른 절로 밀려난 ID 행도 줄 번호와 함께 실패한다. ADR 연결과 기술 설계 검증 표의 참조 행은 허용한다.
@@ -79,6 +81,8 @@ const DECISION_LIKE = /^(?:DECISION|D)[0-9_-]/
 const DECIDER = /^(사용자 \p{Nd}{4}-\p{Nd}{2}-\p{Nd}{2}(?:\s*\([^()\n]+\))?|작성자|작성자\(위임\))$/u
 const PROXY_DECIDER = /^코디네이터 대리 (\d{4}-\d{2}-\d{2})$/
 const OPEN_ANSWERS = new Set(["", "미정", "tbd", "?", "-"])
+// 정하지 않았다는 말뿐인 답이다. `미정(기본 200)` 처럼 다른 말이 붙으면 답으로 읽는다
+const UNDECIDED = /^(?:미정|미결정|TBD|추후 결정|추후 논의)\.?(?:\s*\((?:논의|검토|협의|확인) 중\))?\.?$/i
 const CONFIRMED = pyre(/^확인:\s*(\p{Nd}{4}-\p{Nd}{2}-\p{Nd}{2})\s*$/u)
 const NO_DECISION = pyre(/^-?\s*없음:\s*\S[^\n]*$/)
 const SOURCE_PATH = /(?<![\p{L}\p{N}_/])src\/|(?<![\p{L}\p{N}_.-])[\p{L}\p{N}_.-]+\.(?:[cm]?[jt]sx?|java|kt|kts|py|go|rs|rb|cs|cpp|c|h|css|scss|vue|svelte|sql)(?![\p{L}\p{N}_.-])/u
@@ -174,6 +178,22 @@ const DESIGN_SHAPE_SECTIONS = new Set(["요구사항 연결", "결정"])
 
 type ShapeRow = { lineNo: number; line: string; cells: string[] }
 
+// 유효한 ID 행이 있는 표에서 ID 로 읽히지 않아 아래 검사가 모두 건너뛸 행을 알린다.
+// 칸 수가 다르거나 like 로 알아보는 꼴은 다른 검사가 알린다
+function unreadableIdRows([header, delimiter, ...body]: ShapeRow[], valid: RegExp, like: RegExp, example: string, problems: string[], scope?: LineScope): void {
+  if (!delimiter || !isDelimiter(delimiter.cells) || !body.some(({ cells }) => valid.test(cells[0]))) return
+  for (const { lineNo, line, cells } of body) {
+    const [id] = cells
+    if (cells.length !== header.cells.length || valid.test(id) || like.test(id) || isDelimiter(cells) || cells.every((cell) => cell === "")) continue
+    rowProblem(
+      problems,
+      scope,
+      line,
+      `${lineNo}행: ID 로 읽을 수 없어 검사하지 못하는 행이다(${id || "빈칸"}). 첫 칸을 꾸밈 없이 \`${example}\` 꼴의 쓰지 않은 번호로 적는다. 묶음 제목, 소계, 다른 결정의 링크처럼 번호를 달 행이 아니면 표 밖에 적는다`,
+    )
+  }
+}
+
 function isDelimiter(cells: string[]): boolean {
   return cells.length > 0 && cells.every((cell) => /^:?-+:?$/.test(cell))
 }
@@ -241,6 +261,9 @@ function tableShapeProblems(text: string, kind: "spec" | "design" | "inline", ra
     const idLike = section === "결정" ? DECISION_LIKE : section === requirementSection ? REQ_LIKE : undefined
     const referenceTable = /^결정 기록 연결(?:\s*\(|$)/u.test(h2) ? "adr" : inline && h3 === "검증 전략" ? "verification" : undefined
     problems.push(...problemsInGroup(group, watched, kind === "inline" && !inline ? undefined : idLike, kind === "spec", referenceTable, scope))
+    // 요구사항 연결 표에서 읽지 못한 행은 연결하지 않은 요구사항으로 알린다
+    if (watched && section === "결정") unreadableIdRows(group, DECISION_ID, DECISION_LIKE, "DECISION1", problems, scope)
+    else if (watched && section !== "요구사항 연결") unreadableIdRows(group, ID, REQ_LIKE, "REQ1", problems, scope)
     group = []
   }
   splitLines(text).forEach((line, index) => {
@@ -306,7 +329,7 @@ function checkDecisions(body: string, proxyDecisions?: string[], scope?: LineSco
     }
     const [, title, answer, decider, reason] = cells
     if (!title) problems.push(`${did}: 무엇을 정했는지 결정 칸이 비었다`)
-    if (OPEN_ANSWERS.has(answer.toLowerCase())) problems.push(`${did}: 답이 닫히지 않았다(${answer || "빈칸"}). 사용자에게 묻거나 근거를 남겨 정한다`)
+    if (OPEN_ANSWERS.has(answer.toLowerCase()) || UNDECIDED.test(answer)) problems.push(`${did}: 답이 닫히지 않았다(${answer || "빈칸"}). 사용자에게 묻거나 근거를 남겨 정한다`)
     const proxyDate = PROXY_DECIDER.exec(decider)?.[1]
     const userDate = /^사용자 (\S+)/.exec(decider)?.[1]
     if (proxyDate && validDate(proxyDate)) proxyDecisions?.push(`대리 결정 ${did} (${decider}) ${title} → ${answer}`)
@@ -479,12 +502,20 @@ export function checkSpec(rawText: string, draft = false, warnings?: string[], p
   const requirements = found.get("요구사항과 인수 조건") ?? ""
   problems.push(...tableShapeProblems(text, "spec", scope))
   problems.push(...badIdRows(requirements, REQ_LIKE, ID, "REQ1", "REQ9", scope))
+  let columns: number[] = []
   for (const cells of tableRows(requirements)) {
-    if (cells.length === 0 || !ID.test(cells[0])) continue
+    if (cells.length === 0 || !ID.test(cells[0])) {
+      // 스펙 양식의 머리는 `관측할 인수 조건` 이다
+      const named = [cells.indexOf("요구사항"), cells.findIndex((cell) => cell === "인수 조건" || cell === "관측할 인수 조건")]
+      if (!named.includes(-1)) columns = named
+      continue
+    }
     const rid = cells[0]
     if (ids.includes(rid)) problems.push(`요구사항 ID 중복: ${rid}`)
     ids.push(rid)
     if (cells.length < 3 || !cells[1] || !cells[2]) problems.push(`${rid}: 요구사항과 인수 조건이 필요하다`)
+    const open = columns.map((column) => cells[column] ?? "").find((cell) => /^(?:미정|TBD)$/i.test(cell))
+    if (open) problems.push(`${rid}: 요구사항이나 인수 조건을 정하지 않았다(${open}). 사용자에게 묻고 확인할 수 있는 동작으로 적는다`)
   }
   if (ids.length === 0) problems.push("요구사항 표에 REQ1 같은 ID 와 인수 조건이 필요하다")
   if (found.get("결정")) problems.push(...checkDecisions(found.get("결정")!, proxyDecisions, scope))

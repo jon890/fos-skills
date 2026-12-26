@@ -26,24 +26,30 @@ export function runCommand(argv: string[], opts: CommandOptions = {}): CommandRe
   return { code: done.status, signal: done.signal, stdout: done.stdout ?? "", stderr: done.stderr ?? "", timedOut }
 }
 
-export function runCommandAsync(argv: string[], opts: CommandOptions = {}): Promise<CommandResult> {
+// start 는 자식을 띄운다. 이 함수의 테스트만 가짜 자식을 준다
+export function runCommandAsync(argv: string[], opts: CommandOptions = {}, start: typeof spawn = spawn): Promise<CommandResult> {
   return new Promise((resolve) => {
     // 새 프로세스 그룹으로 띄워 시간이 지나면 손자까지 함께 죽인다
-    const child = spawn(argv[0], argv.slice(1), { cwd: opts.cwd, env: childEnv(opts.env), stdio: ["pipe", "pipe", "pipe"], detached: true })
+    const child = start(argv[0], argv.slice(1), { cwd: opts.cwd, env: childEnv(opts.env), stdio: ["pipe", "pipe", "pipe"], detached: true })
     let stdout = ""
     let stderr = ""
     let timedOut = false
     let spawnError = ""
     let settled = false
+    let timer: NodeJS.Timeout | undefined
     const finish = (code: number | null, signal: NodeJS.Signals | null) => {
       if (settled) return
       settled = true
-      if (timer) clearTimeout(timer)
+      clearTimeout(timer)
       resolve({ code, signal, stdout, stderr: stderr + spawnError, timedOut })
     }
+    child.on("error", (error) => (spawnError = error.message))
+    child.on("close", finish)
+    // 파일을 더 열 수 없으면(EMFILE) spawn 은 던지지 않고 pid 와 파이프가 없는 자식을 돌려준 뒤 error 를 낸다. close 에서 끝낸다
+    if (child.pid === undefined) return
     child.stdout.setEncoding("utf8").on("data", (chunk) => (stdout += chunk))
     child.stderr.setEncoding("utf8").on("data", (chunk) => (stderr += chunk))
-    const timer = opts.timeoutMs
+    timer = opts.timeoutMs
       ? setTimeout(() => {
           timedOut = true
           try {
@@ -54,9 +60,7 @@ export function runCommandAsync(argv: string[], opts: CommandOptions = {}): Prom
           // 손자가 파이프를 쥐고 있어도 close 를 기다리지 않고 제한 시간 안에 돌려준다
           finish(null, "SIGKILL")
         }, opts.timeoutMs)
-      : null
-    child.on("error", (error) => (spawnError = error.message))
-    child.on("close", finish)
+      : undefined
     child.stdin.on("error", () => {})
     child.stdin.end(opts.input ?? "")
   })

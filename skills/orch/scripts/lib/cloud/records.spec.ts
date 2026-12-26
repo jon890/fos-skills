@@ -1,13 +1,14 @@
 import assert from "node:assert/strict"
-import { readFileSync, writeFileSync } from "node:fs"
+import { mkdirSync, readFileSync, writeFileSync } from "node:fs"
 import { join } from "node:path"
 import { afterEach, beforeEach, describe } from "node:test"
-import { cloudRow, cloudSpec, cloudWorld, type CloudWorld } from "../../../tests/helpers/cloud-world.ts"
+import { cloudRow, cloudSpec, cloudWorld, waitRow, type CloudWorld } from "../../../tests/helpers/cloud-world.ts"
 import { test } from "../../../tests/helpers/lock-test.ts"
 import { savedText, saveText } from "../fs.ts"
 import type { OrderOutcome } from "./cloud-sessions.schema.ts"
 import {
   cloudFile,
+  cloudLine,
   cloudRecords,
   CloudRecordsError,
   cloudRefusal,
@@ -18,9 +19,13 @@ import {
   foundPr,
   leftEnded,
   movePr,
+  newCloudRecord,
   noteSyncedPr,
+  ofFeature,
   orderTimes,
   PR_GONE,
+  reopenPr,
+  seePrs,
   settleOrder,
   startOrder,
   unfinishedClouds,
@@ -367,4 +372,86 @@ test("보드 동기화가 이은 번호는 그 항목과 브랜치로 가장 늦
     { pr: 3, state: "ended", note: "메인이 끝냈다" },
   ] as const)
     assert.deepEqual(noted([edit]), [undefined], JSON.stringify(edit))
+})
+
+test("기록 파일을 읽지 못하면 빈 목록으로 보지 않고 오류를 낸다", () => {
+  mkdirSync(String(cloudFile(world.repo)), { recursive: true })
+  assert.throws(() => cloudRecords(world.repo), CloudRecordsError)
+})
+
+test("대기 항목으로 만든 기록은 보드 항목, 업무 키, Run, 기준 브랜치를 잃지 않고, 없던 값으로도 다시 읽힌다", () => {
+  const given = { path: "a.md", title: "a 작업", branch: "feat/a", model: "claude-other-1", effort: null }
+  const full = waitRow("a", world.repo, { item: "one", run: "run_a", cloud: { key: "KEY-1", issue: "KEY-1" } })
+  add(newCloudRecord(full, { ...given, base: "epic/pay" }, 1), newCloudRecord(waitRow("b", world.repo), given, 1))
+  assert.deepEqual(
+    cloudRecords(world.repo).map((row) => [row.item, row.issueKey, row.run, row.base]),
+    [
+      ["one", "KEY-1", "run_a", "epic/pay"],
+      [null, null, null, undefined],
+    ],
+  )
+})
+
+test("이슈가 없는 기능은 이슈 없이 도는 다른 작업을 자기 것으로 보지 않는다", () => {
+  const job = cloudRow("a", world.repo, { item: "one", row: waitRow("a", world.repo, { cloud: { key: null, issue: null } }) })
+  assert.equal(ofFeature(job, { ids: ["two"], issue: null, branch: null }), false)
+  assert.equal(ofFeature(job, { ids: ["two", "one"], issue: null, branch: null }), true)
+})
+
+test("다시 열린 PR 은 CI 를 기다린 시간을 처음부터 재고, 이미 알린 CI 실패를 다시 알리지 않는다", () => {
+  const row = cloudRow("a", world.repo, {
+    state: "ended",
+    pr: 3,
+    prAt: 1,
+    readyAt: 1,
+    endedAt: 2,
+    note: PR_GONE,
+    ci: { state: "failed", checks: ["test"] },
+    notified: { start: true, ci: true, ciWait: true },
+  })
+  reopenPr(row, 9)
+  assert.deepEqual([row.state, row.prAt, row.readyAt, row.notified], ["pr-open", 9, undefined, { start: true, ci: true }])
+})
+
+test("본 PR 번호는 앞서 본 번호를 잃거나 겹치지 않고 쌓인다", () => {
+  const row = cloudRow("a", world.repo)
+  seePrs(row, [3, 3])
+  seePrs(row, [4, 3])
+  assert.deepEqual(row.seenPrs, [3, 4])
+})
+
+test("상태 목록의 한 줄은 실제 모델과 effort, 상태의 이유를 보인다", () => {
+  const row = cloudRow("a", world.repo, { state: "running", actual: { model: "claude-other-1", effort: "high" }, note: "세션이 생겼는지 모른다" })
+  assert.match(cloudLine(row, world.now), / 실제 모델 claude-other-1\/high a 작업 \(세션이 생겼는지 모른다\)$/)
+})
+
+test("보드 동기화가 이은 번호는 지시서의 브랜치와 세션이 정한 브랜치 어느 쪽으로도 적는다", () => {
+  for (const branch of ["feat/a", "claude/a"]) {
+    editCloudRecords(world.repo, (rows) => void rows.splice(0, rows.length, cloudRow("a", world.repo, { item: "one", state: "running", launchedAt: 1, specBranch: "feat/a", branch: "claude/a" })))
+    noteSyncedPr(world.repo, ["one"], branch, 3)
+    assert.equal(cloudRecords(world.repo)[0].boardPr, 3, branch)
+  }
+})
+
+test("맥으로 되돌리는 실패만 시작 실패 알림을 남기고, 클라우드에서만 시작하는 작업은 알린 것으로 적는다", () => {
+  const failed = (only: object) => {
+    const row = cloudRow("a", world.repo, { row: waitRow("a", world.repo, only) })
+    failCloud(row, "실패", 5)
+    return row.notified.failed
+  }
+  assert.deepEqual([failed({}), failed({ cloudOnly: true })], [undefined, true])
+})
+
+test("대기 목록으로 돌아가는 작업은 그 지시서만 막고 다른 지시서는 막지 않는다", () => {
+  add(cloudRow("a", world.repo, { state: "ended", returning: true }))
+  assert.match(cloudRefusal(world.repo, spec("a", "feat/a")) ?? "", /대기 목록으로 돌아가는 중이다\(a\)/)
+  assert.equal(cloudRefusal(world.repo, spec("b", "feat/b")), null)
+  assert.equal(cloudRefusal(world.repo, null), null)
+})
+
+test("클라우드에서만 시작하는 지시서는 머신 설정이 틀리면 멈추지 않고 거부 이유를 낸다", () => {
+  const only = cloudSpec(world.repo, "only", { lines: ["cloud: only"] })
+  assert.equal(cloudRefusal(world.repo, only), null)
+  world.machine({ cloud: { max: "많이" } })
+  assert.match(cloudRefusal(world.repo, only) ?? "", /머신 설정을 읽지 못했다/)
 })

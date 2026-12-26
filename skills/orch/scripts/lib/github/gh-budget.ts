@@ -3,7 +3,7 @@
 
 import { alive } from "../process.ts"
 import { createHash, randomUUID } from "node:crypto"
-import { appendFileSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs"
+import { appendFileSync, existsSync, mkdirSync, readdirSync, readFileSync, rmdirSync, rmSync, statSync, writeFileSync } from "node:fs"
 import { isAbsolute, join } from "node:path"
 import { writeFileAtomic } from "../../../../../modules/kit/atomic-write.ts"
 import { git, mainCheckout } from "../git.ts"
@@ -274,6 +274,41 @@ export type BudgetOptions = {
   limit?: { account: string; machineAccount: string; host: string; resource: string; resetLookup?: (resource: string, secondary: boolean) => number | undefined }
 }
 
+// pid 가 없는 잠금과 회수 표시는 이 시간이 지난 뒤에만 지운다. 잠금을 막 만든 프로세스가 pid 를 쓰기 전의 짧은 순간을 지킨다
+const ABANDONED_MS = 30_000
+
+const longUntouched = (dir: string) => Date.now() - statSync(dir).mtimeMs > ABANDONED_MS
+
+// 쥔 프로세스가 죽은 잠금인가. pid 파일이 없거나 비었거나 깨졌으면 폴더의 고친 시각으로 판단한다. 파일이 있는데 읽지 못하면 던진다
+function abandoned(lock: string): boolean {
+  let pid = NaN
+  try {
+    pid = Number(readFileSync(join(lock, "pid"), "utf8"))
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error
+  }
+  if (Number.isInteger(pid) && pid > 0) return !alive(pid, { keepOnUnknownError: true })
+  return longUntouched(lock)
+}
+
+// 죽은 잠금을 지운다. 여럿이 함께 지우면 늦은 쪽이 그사이 새로 잡힌 잠금을 지우므로, 회수 표시를 만든 하나만 다시 확인하고 지운다
+function reclaim(lock: string): void {
+  if (!abandoned(lock)) return
+  const claim = `${lock}-reclaim`
+  try {
+    mkdirSync(claim)
+  } catch {
+    // 회수하다 꺼진 프로세스가 남긴 표시다. 치우기만 하고 회수는 다음 시도가 한다
+    if (longUntouched(claim)) rmdirSync(claim)
+    return
+  }
+  try {
+    if (abandoned(lock)) rmSync(lock, { recursive: true, force: true })
+  } finally {
+    rmdirSync(claim)
+  }
+}
+
 // 잠금을 한 번 시도한다. 쥔 프로세스가 죽었으면 지우고, 다음 시도가 잡는다
 function tryLock(root: string): boolean {
   const lock = join(root, "lock")
@@ -282,17 +317,18 @@ function tryLock(root: string): boolean {
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error
     try {
-      const pid = Number(readFileSync(join(lock, "pid"), "utf8"))
-      if (Number.isInteger(pid) && pid > 0 && !alive(pid, { keepOnUnknownError: true })) rmSync(lock, { recursive: true, force: true })
+      reclaim(lock)
     } catch {
-      /* 잠금을 막 만든 프로세스가 pid 를 쓰기 전일 수 있다. */
+      /* 확인하는 사이 풀렸거나 읽을 수 없는 잠금이다. 다음 시도가 다시 본다. */
     }
     return false
   }
   try {
-    writeFileSync(join(lock, "pid"), String(process.pid))
+    writeFileSync(join(lock, "pid"), String(process.pid), { flag: "wx" })
   } catch (error) {
-    // pid 가 없는 잠금은 아무도 회수하지 않는다
+    // pid 를 적기 전에 오래 멈춰 잠금이 회수됐다. 지금 폴더는 다른 프로세스의 것일 수 있어 건드리지 않는다
+    if (["ENOENT", "EEXIST"].includes((error as NodeJS.ErrnoException).code ?? "")) return false
+    // pid 가 없는 잠금을 남기면 다른 조회가 회수할 때까지 기다린다
     rmSync(lock, { recursive: true, force: true })
     throw error
   }

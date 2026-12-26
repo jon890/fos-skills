@@ -14,6 +14,7 @@ import { withGitExec } from "../../../../modules/kit/git-exec.ts"
 import { main as orch } from "../../bin/orch.ts"
 import { throughEntry } from "../../tests/helpers/entry-start.ts"
 import { inProcess } from "../../tests/helpers/in-process.ts"
+import { registerRun } from "../lib/coordinator/loop.ts"
 import type { RunOptions, RunResult, Runner } from "../lib/proc.ts"
 import { main as makeWorktree } from "./make-worktree.ts"
 import { addDenyRules, main as worktreeDeny } from "./worktree-deny.ts"
@@ -31,12 +32,15 @@ let visibility: string | null
 // 저장소의 post-checkout 훅이 실패하는지. Git 은 워크트리를 다 만든 뒤 훅의 종료 코드로 끝난다
 let hookFails: boolean
 let env: Record<string, string | undefined>
+// 가짜보다 먼저 답하는 함수. null 을 내면 가짜가 답한다. 원격이 끊기거나 git 이 실패한 때를 꾸민다
+let intercept: ((argv: string[]) => RunResult | null) | null
 
 beforeEach(() => {
   tmp = realpathSync(mkdtempSync(join(tmpdir(), "make-worktree-")))
   mem = new MemoryGit()
   visibility = null
   hookFails = false
+  intercept = null
   env = { ORCA, ORCH_OUTPUT: undefined }
   origin = join(tmp, "repo-origin.git")
   repo = join(tmp, "repo")
@@ -62,6 +66,8 @@ function gitCode(...args: string[]): number {
 
 // git 은 메모리 가짜, Orca 의 저장소 조회는 visibility 로 답한다. 그 밖의 명령은 거절로 남긴다
 function runner(argv: string[], opts: RunOptions, refuse: Runner): RunResult {
+  const answered = intercept?.(argv)
+  if (answered) return answered
   if (argv[0] === "git") {
     // 메모리 가짜는 ls-remote 의 --exit-code 를 모른다. 찾은 ref 가 없으면 2 다
     if (argv.includes("--exit-code")) {
@@ -103,6 +109,9 @@ function make(extra: string[] = [], code = 0): Promise<string> {
 }
 
 const wt = () => join(repo, "worktrees", "repo", "x")
+
+const failed = (stderr: string, code = 128): RunResult => ({ code, stdout: "", stderr, timedOut: false })
+const localBranch = (name: string) => gitCode("-C", repo, "rev-parse", "--verify", "-q", `refs/heads/${name}`) === 0
 
 function fakeOrca(value: string): void {
   visibility = value
@@ -249,6 +258,125 @@ describe("워크트리 만들기", () => {
     assert.equal(done.stdout.trim(), made)
     assert.equal(git("-C", made, "branch", "--show-current"), "feature/x")
     assert.ok(!existsSync(join(repo, "worktrees", "repo", "sibling")))
+  })
+
+  test("worker 워크트리의 하위 폴더에서 준 상대 저장소 경로는 주 checkout 의 같은 하위 폴더에서 푼다", async () => {
+    const sibling = join(tmp, "sibling")
+    git("clone", "-q", origin, sibling)
+    const worker = join(repo, "worktrees", "repo", "w1")
+    git("-C", repo, "worktree", "add", "-q", "-b", "w1", worker, "origin/main")
+    mkdirSync(join(worker, "docs"))
+    const done = await node("make", ["--repo", "../../sibling", "--spec", spec, "--name", "x"], join(worker, "docs"))
+    assert.equal(done.status, 0, done.stdout + done.stderr)
+    assert.equal(done.stdout.trim(), join(sibling, "worktrees", "sibling", "x"))
+  })
+
+  test("git 저장소가 아닌 폴더를 주면 명령을 부른 작업 폴더의 저장소에 대신 만들지 않는다", async () => {
+    const plain = join(tmp, "plain")
+    mkdirSync(plain)
+    const done = await node("make", ["--repo", plain, "--spec", spec, "--name", "x"], repo)
+    assert.equal(done.status, 2, done.stdout + done.stderr)
+    assert.match(done.stderr, /git 저장소가 아니다/)
+    assert.equal(existsSync(join(repo, "worktrees")), false)
+    assert.equal(localBranch("feature/x"), false)
+  })
+
+  test("origin 을 받지 못하면 전에 받아 둔 낡은 기준 커밋에서 만들지 않는다", async () => {
+    intercept = (argv) => (argv.includes("fetch") ? failed("fatal: Could not read from remote repository.\n") : null)
+    assert.match(await make([], 1), /git fetch origin 실패/)
+    assert.equal(existsSync(wt()), false)
+    assert.equal(localBranch("feature/x"), false)
+  })
+
+  test("기준 브랜치를 주지 않으면 main 이 있어도 저장소의 기본 브랜치에서 만든다", async () => {
+    git("-C", repo, "commit", "-q", "--allow-empty", "-m", "develop")
+    git("-C", repo, "push", "-q", "origin", "HEAD:develop")
+    git("-C", repo, "symbolic-ref", "refs/remotes/origin/HEAD", "refs/remotes/origin/develop")
+    await make()
+    assert.equal(git("-C", wt(), "rev-parse", "HEAD"), git("-C", origin, "rev-parse", "develop"))
+    assert.notEqual(git("-C", wt(), "rev-parse", "HEAD"), git("-C", origin, "rev-parse", "main"))
+  })
+
+  test("기준 브랜치를 주지 않았고 저장소의 기본 브랜치도 읽지 못하면 main 에서 만든다", async () => {
+    intercept = (argv) => (argv.includes("symbolic-ref") ? failed("fatal: ref refs/remotes/origin/HEAD is not a symbolic ref\n") : null)
+    await make()
+    assert.equal(git("-C", wt(), "rev-parse", "HEAD"), git("-C", origin, "rev-parse", "main"))
+  })
+
+  test("기준 브랜치가 원격에서 지워졌어도 --resume-remote 는 원격에 있는 작업 브랜치를 이어 받는다", async () => {
+    git("-C", repo, "push", "-q", "origin", "HEAD:feature/x")
+    await make(["--resume-remote", "--base", "merged-base"])
+    assert.equal(git("-C", wt(), "branch", "--show-current"), "feature/x")
+  })
+
+  test("원격 브랜치를 다시 확인하지 못하면 받아 둔 같은 이름의 브랜치가 지워졌다고 보고 새로 만들지 않는다", async () => {
+    git("-C", repo, "push", "-q", "origin", "HEAD:feature/x")
+    intercept = (argv) => (argv.includes("ls-remote") ? failed("fatal: Could not read from remote repository.\n") : null)
+    assert.match(await make([], 1), /원격 브랜치 origin\/feature\/x 가 이미 있다/)
+    assert.equal(existsSync(wt()), false)
+    assert.equal(localBranch("feature/x"), false)
+  })
+
+  test("방금 받은 기준 브랜치를 원격에서 다시 확인하지 못했다고 새 작업을 막지 않는다", async () => {
+    intercept = (argv) => (argv.includes("ls-remote") ? failed("fatal: Could not read from remote repository.\n") : null)
+    await make(["--base", "main"])
+    assert.equal(git("-C", wt(), "branch", "--show-current"), "feature/x")
+  })
+
+  for (const [left, prepare] of [
+    ["아무것도 남지 않으면", () => {}],
+    ["빈 폴더만 남으면", () => mkdirSync(wt(), { recursive: true })],
+  ] as const)
+    test(`git worktree add 가 실패하고 ${left} 워크트리가 있는 것처럼 경로를 내거나 이어 띄우라고 하지 않는다`, async () => {
+      intercept = (argv) => {
+        if (!argv.includes("worktree") || !argv.includes("add")) return null
+        prepare()
+        return failed("fatal: 디스크가 찼다\n")
+      }
+      const done = await node("make", ["--repo", repo, "--spec", spec, "--name", "x"])
+      assert.equal(done.status, 1, done.stdout + done.stderr)
+      assert.equal(done.stdout, "")
+      assert.match(done.stderr, /디스크가 찼다/)
+      assert.doesNotMatch(done.stderr, /워크트리는 남았다/)
+      assert.equal(existsSync(join(wt(), ".claude")), false)
+    })
+
+  test("info/exclude 의 마지막 줄에 줄바꿈이 없어도 그 무시 규칙을 깨지 않는다", async () => {
+    writeFileSync(join(repo, ".git/info/exclude"), "/secret.env")
+    writeFileSync(join(repo, "secret.env"), "x\n")
+    await make()
+    // 규칙이 붙어 한 줄이 되면 비밀 파일과 워크트리 폴더가 둘 다 추적하지 않는 파일로 보인다
+    assert.equal(git("-C", repo, "status", "--porcelain"), "")
+  })
+
+  test("워크트리 이름을 빠뜨리면 워크트리들을 모아 두는 폴더 자체를 워크트리로 만들지 않는다", async () => {
+    assert.match(await runScript(["--repo", repo, "--spec", spec], 2), /--repo 와 --name/)
+    assert.equal(existsSync(join(repo, "worktrees")), false)
+    assert.equal(localBranch("feature/x"), false)
+  })
+
+  test("다른 Run 이 메인인 저장소에는 워크트리를 만들지 않고, 우회하는 이유를 주면 만든다", async () => {
+    const registered = await inProcess(
+      () =>
+        withGitExec(mem.exec, () => {
+          registerRun(repo, "main", null, false, "tm")
+          return 0
+        }),
+      { cwd: tmp, env, runner },
+    )
+    assert.equal(registered.code, 0, registered.stderr)
+    const answers: Record<string, unknown> = {
+      "run-current": { run: { id: "other" } },
+      "run-list": { runs: [{ id: "main", coordinator_handle: "tm" }] },
+      list: { terminals: [{ handle: "tm", agentIdentity: "codex" }] },
+      send: { message: { id: "notice" } },
+    }
+    intercept = (argv) => (argv[0] === ORCA && argv[2] in answers ? { code: 0, stdout: JSON.stringify({ ok: true, result: answers[argv[2]] }), stderr: "", timedOut: false } : null)
+    assert.match(await make([], 1), /NOT-MAIN main=main caller=other/)
+    assert.equal(existsSync(join(repo, "worktrees")), false)
+    assert.equal(localBranch("feature/x"), false)
+    await make(["--not-main", "메인이 맡겼다"])
+    assert.ok(existsSync(wt()))
   })
 
   test("주 checkout 에서 준 상대 저장소 경로는 작업 폴더 기준 그대로다", async () => {
@@ -506,6 +634,22 @@ describe("--check", () => {
     } finally {
       env.ORCH_OUTPUT = undefined
     }
+  })
+
+  test("다른 브랜치에서 지시서 브랜치로 push 했으면 원격이 같아도 브랜치 불일치만 낸다", async () => {
+    await make()
+    git("-C", wt(), "checkout", "-q", "-b", "feature/y")
+    git("-C", wt(), "commit", "-q", "--allow-empty", "-m", "work")
+    git("-C", wt(), "push", "-q", "-u", "origin", "HEAD:feature/x")
+    assert.equal(await runScript(["--check", wt(), "--spec", spec], 1), "불일치: 브랜치 feature/y, 지시서 feature/x\n")
+  })
+
+  test("push 뒤에 더한 커밋이 원격에 없으면 원격 끝 불일치만 낸다", async () => {
+    await make()
+    git("-C", wt(), "push", "-q", "-u", "origin", "HEAD")
+    const pushed = git("-C", wt(), "rev-parse", "HEAD")
+    git("-C", wt(), "commit", "-q", "--allow-empty", "-m", "not pushed")
+    assert.equal(await runScript(["--check", wt(), "--spec", spec], 1), `불일치: 원격 끝 ${pushed}, 지시서 ${git("-C", wt(), "rev-parse", "HEAD")}\n`)
   })
 
   test("push 전이면 불일치다", async () => {

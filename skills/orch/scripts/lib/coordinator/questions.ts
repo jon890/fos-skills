@@ -12,6 +12,7 @@
 // 그 Run 에서는 조회마다 나오는 안내라 stdout 으로 내지 않는다(watch-questions 가 Monitor 를 깨우지 않게).
 // Orca 가 worker 대신 보낸 턴만 끝낸 멈춤 보고(core/stop-reports.ts 의 quiet)는 escalation 이어도 질문으로 세지 않는다.
 // 한도에 걸린 dispatch: orch 가 한도로 기록한 dispatch(lib/worker/worker-limited.ts 의 limitedDispatches)의 Orca 멈춤 보고도 질문으로 세지 않는다.
+//     권한 요청(core/questions.ts 의 approvalOf)은 예외다. 한도로 멈췄다는 보고가 아니라 답을 기다리는 요청이라 한도 기록이 있어도 미답변으로 남긴다.
 //     기록은 limit-clear 나 24시간 만료로 풀린다. 그 dispatch 의 사용 한도 경보가 알린 resetsAt 가운데 가장 늦은 시각이 지나도 다시 센다.
 //     경보에 답하면 답이 worker 를 깨우고, 한도에 다시 걸린 worker 가 새 경보를 내 같은 답이 되풀이됐다(2026-12-01, 한 dispatch 에서 23건).
 //     뺀 경보는 snapshot 의 limited 로 내고, 상주 루프가 로그에 LIMIT-SKIP 으로 한 번 남긴다.
@@ -34,7 +35,7 @@
 
 import { withFileLock } from "../../../../../modules/file-lock.ts"
 import { writeFileAtomic } from "../../../../../modules/kit/atomic-write.ts"
-import { objectOr } from "../../core/json.ts"
+import { isObject, objectOr } from "../../core/json.ts"
 import { isDecisionAck, isUserDecision } from "../../core/decisions.ts"
 import {
   approvalOf,
@@ -149,7 +150,7 @@ function limitedAlerts(run: string, messages: Message[], now: number): (m: Messa
     if (at !== null && dispatch) resets.set(dispatch, Math.max(resets.get(dispatch) ?? at, at))
   }
   return (m) => {
-    if (stopReason(m) === null) return null
+    if (stopReason(m) === null || approvalOf(m)) return null
     const dispatch = stopDispatch(m) || dispatchOf(m)
     if (!dispatch || !limited.has(dispatch)) return null
     const until = resets.get(dispatch) ?? null
@@ -337,7 +338,7 @@ export async function notifyQuestion(notice: Notice, repo: string, run: string |
 // 그 dispatch 가 끝났고(SETTLED) 같은 Task 의 dispatch 가 알린 PR(status 의 `준비됨 #<PR>, head <SHA>`)이 모두 머지되거나 닫혔으면 닫힌 질문이다.
 // PR 은 부른 쪽 저장소에서 `gh pr view` 로 읽고, 준비 상태의 head 가 그 PR 의 커밋에 있을 때만 그 PR 로 본다.
 // 다른 저장소에서 번호만 같은 PR 을 닫힌 것으로 읽지 않으려는 것이다.
-// 준비 상태가 없으면 그 dispatch 의 워크트리에 해당하는 git 브랜치의 PR 을 조회한다. Task 가 달라도 브랜치가 같고 PR 이 모두 끝났으면 닫는다.
+// 준비 상태를 읽지 못했으면 닫지 않는다. 읽었는데 없으면 그 dispatch 의 워크트리에 해당하는 git 브랜치의 PR 을 조회한다. Task 가 달라도 브랜치가 같고 PR 이 모두 끝났으면 닫는다.
 // git 목록에 워크트리가 없으면 띄우기 기록의 branch 를 쓴다. 브랜치 없는 옛 기록은 끝난 dispatch 의 워크트리 경로가 기록과 같고 ENOENT 일 때 닫는다.
 // 어느 경로에서도 종료 근거가 확인되지 않으면 재알림을 계속한다.
 // 준비 상태는 그 Run 의 status 를 100건까지 읽는다. 그보다 오래된 준비 상태는 찾지 못해 재알림이 남는다.
@@ -368,9 +369,11 @@ export function closedReason(message: Message, run: string, repo: string, lookup
       lookup.reports = null
     }
   }
+  // 읽지 못한 것은 「보고가 없다」 가 아니다. 브랜치 조회로 넘어가면 다시 맡은 dispatch 의 열린 PR 을 놓치고 닫는다
+  if (lookup.reports === null) return null
   const task = context(message)[0] || row?.taskId
   const heads = new Map<number, string>()
-  for (const report of lookup.reports ?? []) {
+  for (const report of lookup.reports) {
     const [reportTask, reportDispatch] = context(report)
     const sameWork = reportDispatch === dispatch || (task && reportTask === task && reportDispatch)
     const ready = isReport(report) && sameWork ? readyOf(report) : null
@@ -503,12 +506,25 @@ export function readDismissed(): DismissedQuestions {
   }
 }
 
+// 기록에 더하려고 읽는다. 파일이 없을 때만 빈 기록이다. 읽지 못했거나 깨졌는데 빈 기록에서 시작하면 앞 기록을 모두 덮으므로 오류를 던진다
+function dismissedToUpdate(file: string): DismissedQuestions {
+  try {
+    const value: unknown = JSON.parse(readFileSync(file, "utf8"))
+    if (!isObject(value)) throw new Error("JSON 객체가 아니다")
+    return parseDismissed(value)
+  } catch (e) {
+    if ((e as NodeJS.ErrnoException).code === "ENOENT") return {}
+    throw new Error(`닫은 질문 기록을 읽지 못해 적지 않았다(${file}): ${(e as Error).message}`, { cause: e })
+  }
+}
+
+// 적지 못하면 던진다. 부르는 쪽은 닫았다고 답하지 않는다
 export function dismissQuestion(id: string, reason: string): void {
   const file = dismissedFile()
   mkdirSync(dirname(file), { recursive: true })
   // 저장소마다 도는 명령이 함께 쓰는 머신 파일이다. 잠금 안에서 다시 읽어 다른 질문의 기록을 덮지 않는다
   withFileLock(file, () => {
-    const all: DismissedQuestions = { ...readDismissed(), [id]: reason }
+    const all: DismissedQuestions = { ...dismissedToUpdate(file), [id]: reason }
     writeFileAtomic(file, `${JSON.stringify(all)}\n`)
   })
 }

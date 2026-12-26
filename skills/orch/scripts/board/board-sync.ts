@@ -107,6 +107,7 @@ import { endCountsAsReport, boardWorkerRows, hasOpenPr, rowsReviewPr, superseded
 // 여러 저장소가 한 항목에 worker 줄을 두면 연결 키는 (줄의 저장소, PR 번호)다. 이 저장소의 PR 은 이 저장소가 띄운 줄(lib/board/board.ts 의 boardOwnership)에만
 // 잇고, 다른 저장소의 구현·후속 줄만 있으면 대표 브랜치로도 잇지 않는다. 다른 저장소 줄의 PR 번호는 이 저장소에서 조회하지 않고, pr 칸을 다시 쓸 때 남긴다.
 // 그 PR 이 pr 칸에 남아 있는 동안(그 저장소가 머지를 반영해 merged-pr 로 옮기기 전)은 이 저장소 PR 이 머지돼도 항목을 done 으로 바꾸지 않는다.
+// 이미 merged-pr 에 있는 번호는 pr 칸에 다시 더하지 않는다(keptForeignPrs).
 // GH 환경 변수로 gh 실행 파일을 바꾼다.
 //
 // 짧은 출력(진입점의 orch board sync, lib/output.ts): 바꾼 항목마다 `BOARD <id> done|updated`(dry-run 은 would-done, would-update), 끝 줄 `BOARD-SYNC <바뀐 항목 수>` 다.
@@ -304,6 +305,16 @@ function keepPrs(op: BoardOp, keep: Set<string>): BoardOp {
   if (op.kind !== "set" || op.fields?.pr === undefined || keep.size === 0) return op
   const list = [...new Set([...prNumbers(op.fields.pr), ...keep])].join(", ")
   return { ...op, fields: { ...op.fields, pr: list } }
+}
+
+// pr 칸을 다시 쓸 때 남길 다른 저장소 줄의 PR 번호. 이미 merged-pr 에 있는 번호를 다시 더하면 두 저장소가 번갈아 돌 때마다 보드를 쓴다.
+// 지금 pr 칸에 있는 번호는 merged-pr 에 있어도 남긴다. 이 저장소가 전에 머지한 같은 번호의 PR 일 수 있어, 빼면 다른 저장소의 열린 PR 을 잃는다.
+// 이번 틱에 merged-pr 에 더하는 번호는 pr 칸에 있어도 남기지 않는다. 되돌린 PR(auto-undone)은 merged-pr 에 없으므로 남긴다
+export function keptForeignPrs(item: Record<string, unknown>, ops: BoardOp[], foreign: Set<string>): Set<string> {
+  const listed = prNumbers(item.pr)
+  const merged = prNumbers(item["merged-pr"])
+  const merging = new Set(ops.flatMap((op) => (op.kind === "set" ? [...prNumbers(op.fields?.["merged-pr"])] : [])).filter((one) => !merged.has(one)))
+  return new Set([...foreign].filter((one) => !merging.has(one) && (listed.has(one) || !merged.has(one))))
 }
 
 // 이 틱이 끝내기로 한 그 항목의 단계 번호
@@ -1320,9 +1331,10 @@ export function main(argv: string[]): number {
     after.push(...record)
     const rewrite = details.length !== old.length || details.some((d, i) => d !== old[i])
     const reflectPr = autoPr ?? reflected?.pr ?? null
+    const keep = keptForeignPrs(item, [...cmds, ...after], foreignPrs)
     let commands = rewriteFirst(
       [...(rewrite ? [{ kind: "set", id, detail: detailLines(details) } as BoardOp] : []), ...cmds, ...after].flatMap((op) => {
-        const kept = [keepPrs(op, foreignPrs)]
+        const kept = [keepPrs(op, keep)]
         return reflectPr && !links.has(op) ? withAutoOps(kept, `merge:${reflectPr}`) : kept
       }),
     )

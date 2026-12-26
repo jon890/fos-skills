@@ -8,7 +8,7 @@ import type { Prices } from "../../core/task-cost.ts"
 import { claude, codex, MODEL_GRADES, MODEL_LIMITS, type ModelRow, type ModelTable, type RowWorker } from "../../core/model-table.ts"
 import { WATCH_MS } from "../../loop/model-watch.ts"
 import type { PolicyCandidate } from "./routing-policy.schema.ts"
-import { assignRatios, buildCatalog, collectStarts, nextDefault, refreshRoutingPolicy, type RankedShare, type StartRow } from "./routing-policy.ts"
+import { assignRatios, buildCatalog, collectStarts, nextDefault, readRoutingPolicy, refreshRoutingPolicy, routingRecommendation, type RankedShare, type StartRow } from "./routing-policy.ts"
 
 const close = (actual: number, expected: number) => assert.ok(Math.abs(actual - expected) <= 1e-10, `${actual} 와 ${expected} 의 차가 1e-10 보다 크다`)
 
@@ -145,6 +145,7 @@ type Saved = {
     policy_version: string | null
     default_candidate: PolicyCandidate | null
     previous_default: PolicyCandidate | null
+    changed_at: number | null
     change_reason: string | null
     history: Array<{ from: PolicyCandidate; to: PolicyCandidate; reason: string }> | null
     candidates: Array<{ agent: string; model: string; effort: string | null; ratio: number | null; rank: number | null }> | null
@@ -672,4 +673,127 @@ test("Codex 수신자는 세대 선택이 가리키는 slug 이고 그 slug 가 
   assert.equal(held?.default_candidate?.model, "gpt-6.1-sol")
   assert.ok(held?.candidates?.every((candidate) => candidate.ratio === null))
   assert.equal(held?.history?.length, 0)
+})
+
+test("보안 리뷰 행에 Sonnet high 가 없으면 다른 모델이나 표에 없는 effort 를 배정하지 않고 비율을 만들지 않는다", () => {
+  for (const worker of [claude("claude-opus-5-6", "high"), claude("claude-sonnet-5-6", "medium"), codex("gpt-6.3-sol", "medium")]) {
+    const row = runPolicy({ table: selectionTable([modelRow("security-review", worker)]) }).snap?.rows[0]
+    assert.equal(row?.distribution, "withheld", worker.model)
+    assert.deepEqual(row?.candidates, [], worker.model)
+  }
+})
+
+test("모델 표가 옛 세대 Claude 를 적고 있어도 후보군에는 지금 세대만 넣는다", () => {
+  const got = runPolicy({ table: selectionTable([modelRow("work", claude("claude-opus-5-5", "high"))]) })
+  assert.deepEqual(
+    got.snap?.catalog.filter((candidate) => candidate.agent === "claude"),
+    [{ agent: "claude", model: "claude-opus-5-6", effort: "high" }],
+  )
+})
+
+test("실행 설정이나 모델이 없는 옛 시작 기록은 그 줄만 건너뛰고 나머지 시작 기록을 남긴다", () => {
+  const rows = collectStarts([{ path: "/repos/a", home: true }], () => [
+    { effective: null, account: null },
+    { account: null },
+    { effective: { agent: "claude", effort: "high" }, account: null },
+    { effective: { agent: "claude", model: "claude-opus-5-6", effort: "high" }, account: null },
+  ])
+  assert.deepEqual(rows, [{ agent: "claude", model: "claude-opus-5-6", effort: "high", account: null }])
+})
+
+test("기본 후보가 바뀐 적이 없으면 모델 표의 첫 후보를 바꿀 때 기본 후보도 따라 바뀐다", () => {
+  const [opus, fable] = [claude("claude-opus-5-6", "high"), claude("claude-fable-5-2", "high")]
+  const first = runPolicy({ table: selectionTable([modelRow("work", opus, fable)]) })
+  assert.equal(first.snap?.rows[0].default_candidate?.model, "claude-opus-5-6")
+  const row = runPolicy({ file: first.file, now: NOW + WATCH_MS, table: selectionTable([modelRow("work", fable, opus)]) }).snap?.rows[0]
+  assert.equal(row?.default_candidate?.model, "claude-fable-5-2")
+  assert.deepEqual(row?.history, [])
+})
+
+test("단독 1위로 바뀐 기본 후보는 다음 계산에 순위가 없어도 바뀐 시각, 이유와 함께 남고 다시 바뀌면 이력을 잇는다", () => {
+  const only = (model: string) => (_rowId: string, candidate: { model: string | null }) => (candidate.model === model ? 1 : null)
+  const first = runPolicy({ rankOf: only("claude-fable-5-2") })
+  assert.equal(first.snap?.rows[0].changed_at, NOW)
+
+  const kept = runPolicy({ file: first.file, now: NOW + WATCH_MS }).snap?.rows[0]
+  assert.equal(kept?.default_candidate?.model, "claude-fable-5-2")
+  assert.equal(kept?.previous_default?.model, "claude-opus-5-6")
+  assert.equal(kept?.changed_at, NOW)
+  assert.equal(kept?.change_reason, "품질 기준을 통과한 단독 1위")
+  assert.equal(kept?.history?.length, 1)
+
+  const again = runPolicy({ file: first.file, now: NOW + 2 * WATCH_MS, rankOf: only("claude-opus-5-6") }).snap?.rows[0]
+  assert.equal(again?.changed_at, NOW + 2 * WATCH_MS)
+  assert.deepEqual(
+    again?.history?.map((change) => [change.from.model, change.to.model]),
+    [
+      ["claude-opus-5-6", "claude-fable-5-2"],
+      ["claude-fable-5-2", "claude-opus-5-6"],
+    ],
+  )
+})
+
+test("저장한 기본 후보가 계열째 목록에서 사라지면 모델 표의 첫 후보로 옮기고 시각과 이유를 남긴다", () => {
+  const first = runPolicy({
+    models: [listed("gpt-6.3-sol", ["medium"]), listed("gpt-6.3-astra", ["medium"])],
+    rankOf: (_rowId, candidate) => (candidate.model === "gpt-6.3-astra" ? 1 : null),
+  })
+  assert.equal(first.snap?.rows[0].default_candidate?.model, "gpt-6.3-astra")
+  const row = runPolicy({ file: first.file, now: NOW + WATCH_MS, models: [listed("gpt-6.3-sol", ["medium"])] }).snap?.rows[0]
+  assert.equal(row?.default_candidate?.model, "claude-opus-5-6")
+  assert.equal(row?.distribution, "ready")
+  assert.equal(row?.previous_default?.model, "gpt-6.3-astra")
+  assert.equal(row?.changed_at, NOW + WATCH_MS)
+  assert.equal(row?.change_reason, "저장한 기본 후보가 후보군에서 빠져 지금 후보로 옮김")
+  assert.equal(row?.history?.length, 2)
+})
+
+test("비율과 순위가 같아도 기본 후보나 계산 시각이 다르면 배정 기록이 가리키는 버전이 다르다", () => {
+  const [opus, fable] = [claude("claude-opus-5-6", "high"), claude("claude-fable-5-2", "high")]
+  const version = (now: number, ...workers: RowWorker[]) => runPolicy({ now, table: selectionTable([modelRow("work", ...workers)]), rankOf: () => 1 }).snap?.rows[0].policy_version
+  const base = version(NOW, opus, fable)
+  assert.equal(version(NOW, opus, fable), base)
+  assert.notEqual(version(NOW, fable, opus), base)
+  assert.notEqual(version(NOW + 1, opus, fable), base)
+})
+
+test("추천은 순위 순서로 보이고 순위 없는 후보는 끝에 두며 1위만 추천한다", () => {
+  const [opus, fable, sol] = ["claude-opus-5-6", "claude-fable-5-2", "gpt-6.3-sol"]
+  const table = selectionTable([modelRow("work", claude(opus, "high"), claude(fable, "high"))])
+  for (const order of [
+    [sol, opus, fable],
+    [fable, opus, sol],
+  ]) {
+    const got = runPolicy({ table, rankOf: (_rowId, candidate) => (candidate.model === order[0] ? 1 : candidate.model === order[1] ? 2 : null) })
+    const shown = routingRecommendation(readRoutingPolicy(got.file), "work", table)
+    assert.deepEqual(
+      shown.candidates.map((candidate) => candidate.model),
+      order,
+    )
+    assert.deepEqual(
+      shown.recommendations.map((candidate) => candidate.model),
+      [order[0]],
+    )
+    assert.equal(shown.default_candidate?.model, order[0], "계산한 행은 표의 첫 후보가 아니라 저장한 기본 후보를 보인다")
+  }
+})
+
+test("모델 표에 없는 행의 추천을 물으면 다른 행의 순위를 대신 주지 않고, 첫 행으로 바꾸라고 했을 때만 첫 행을 준다", () => {
+  const table = selectionTable([modelRow("work", claude("claude-opus-5-6", "high")), modelRow("other", claude("claude-fable-5-2", "high"))])
+  const got = runPolicy({ table, rankOf: () => 1 })
+  const snapshot = readRoutingPolicy(got.file)
+  const unknown = routingRecommendation(snapshot, "no-such-row", table)
+  assert.equal(unknown.row, null)
+  assert.deepEqual(unknown.candidates, [])
+  assert.equal(unknown.default_candidate, null)
+  assert.equal(routingRecommendation(snapshot, "no-such-row", table, true).row, "work")
+  assert.equal(routingRecommendation(snapshot, "other", table, true).row, "other")
+})
+
+test("한 번도 계산하지 못한 행은 빈 기본 후보 대신 모델 표의 첫 후보를 보인다", () => {
+  const table = selectionTable([modelRow("work", claude("claude-opus-5-6", "high"))])
+  const got = runPolicy({ table, rankThrow: "work" })
+  assert.equal(got.snap?.rows[0].default_candidate, null)
+  assert.equal(got.snap?.rows[0].held_reason, "이 행의 순위를 만들지 못했다")
+  assert.equal(routingRecommendation(readRoutingPolicy(got.file), "work", table).default_candidate?.model, "claude-opus-5-6")
 })
