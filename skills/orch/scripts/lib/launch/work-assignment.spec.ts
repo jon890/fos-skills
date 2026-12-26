@@ -618,6 +618,62 @@ test("끝났는지 확인하지 못해 막을 때 남은 터미널을 먼저 닫
   })
 })
 
+test("한 터미널의 확인이 틱마다 시간을 넘겨도 다음 틱은 뒤의 표시를 먼저 확인한다", async (t) => {
+  await inAssignments(t, async (repo) => {
+    for (const id of ["1", "2", "3"]) {
+      const request = asked(repo, { spec: join(repo, `spec${id}.md`), branch: `feat/${id}`, worktree: join(repo, `wt${id}`) })
+      await rememberAssignmentReceipt(repo, await claimed(repo, request), receiptOf(request, `ctx_${id}`, `task_${id}`))
+    }
+    const rows = ["1", "2", "3"].map((id) => ({ ...ABANDONED, dispatchId: `ctx_${id}`, taskId: `task_${id}`, agentTerminalHandle: `term_${id}` }))
+    // slow 의 터미널만 늘 시간을 넘기고 나머지는 셸만 남았다. 확인한 터미널을 순서대로 돌려준다
+    const tick = async (...slow: string[]): Promise<string[]> => {
+      const reads: string[] = []
+      await withOrca({ screen: screenOf("$ ") }, () => {
+        const rest = currentRunner()
+        return withRun(
+          (argv, opts) => {
+            if (argv[1] !== "terminal" || argv[2] !== "read") return rest(argv, opts)
+            const handle = argv[argv.indexOf("--terminal") + 1]
+            reads.push(handle)
+            return slow.includes(handle) ? { code: 124, stdout: "", stderr: "", timedOut: true } : rest(argv, opts)
+          },
+          () => reconcileWaitingAssignments(repo, "run_a", () => ({ ok: true, rows })),
+        )
+      })
+      return reads
+    }
+    const held = () => workAssignments(repo).flatMap((row) => (row.pending ? [row.pending.receipt?.dispatch] : []))
+    // 둘이 느려도 그 뒤의 셋째는 세 번째 틱 안에 확인하고, 느린 것끼리는 번갈아 확인한다
+    assert.deepEqual([await tick("term_1", "term_2"), await tick("term_1", "term_2")], [["term_1"], ["term_2"]])
+    assert.deepEqual(
+      [await tick("term_1", "term_2"), held()],
+      [
+        ["term_3", "term_1"],
+        ["ctx_1", "ctx_2"],
+      ],
+    )
+    assert.deepEqual(await tick("term_1", "term_2"), ["term_2"])
+    assert.deepEqual([await tick(), held()], [["term_1", "term_2"], []])
+  })
+})
+
+test("시간을 넘긴 표시라도 시간 안에 확인하면 뒤로 보내는 표지를 지우고, 조회 없이 정할 수 있으면 미루지 않고 정리한다", async (t) => {
+  await inAssignments(t, async (repo) => {
+    const request = asked(repo)
+    await rememberAssignmentReceipt(repo, await claimed(repo, request), receiptOf(request, "ctx_1", "task_1"))
+    const marked = () => workAssignments(repo)[0].pending?.lookup_timed_out_at
+    leave(repo, { lookup_timed_out_at: START })
+    // 이번 틱에 이미 시간을 넘겼으면 확인하지 않았으니 표지를 그대로 둔다
+    await withOrca({ screen: BUSY }, () => reconcileWaitingAssignments(repo, "run_a", () => ({ ok: true, rows: [ABANDONED] }), { timedOut: true }))
+    assert.equal(marked(), START)
+    await withOrca({ screen: PUSHED, terminals: terminalsOf("claude") }, () => reconcileWaitingAssignments(repo, "run_a", () => ({ ok: true, rows: [ABANDONED] })))
+    assert.deepEqual([!!workAssignments(repo)[0].pending, marked()], [true, undefined])
+    leave(repo, { lookup_timed_out_at: START })
+    await reconcileWaitingAssignments(repo, "run_a", () => ({ ok: true, rows: [{ ...ABANDONED, workerState: "failed" }] }), { timedOut: true })
+    assert.equal(workAssignments(repo)[0].pending, undefined)
+  })
+})
+
 for (const [name, status, state, recorded, released, reason] of [
   ["끝났으면 표시를 푼다", "failed", "failed", false, true, null],
   ["일하고 있으면 시작한 것으로 적는다", "dispatched", "working", false, false, /dispatch ctx_1 가 이미 시작한 작업이다/],

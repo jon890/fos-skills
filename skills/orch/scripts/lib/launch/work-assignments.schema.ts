@@ -98,6 +98,8 @@ export type PendingStart = {
   // 첫 화면에서 기다리거나 시작 확인이 늦을 때 남기는 Orca 실행 영수증. 띄우기 이력의 한 줄과 형식이 같다.
   // 상주 루프는 대기열이 비어 있어도 이 Task 와 dispatch 가 실제로 일을 시작했는지 확인해 기록을 보강한다
   receipt?: LaunchHistory
+  // receipt 의 실행을 확인하던 Orca 조회가 시간을 넘긴 시각. 다음 틱은 이 표시를 다른 표시 뒤에 확인하고, 시간 안에 확인하면 지운다
+  lookup_timed_out_at?: string
   // 이 표시를 적은 띄우기 프로세스. identity 는 프로세스를 구분하는 값이고 읽지 못했으면 null 이다. 옛 표시에는 없다
   owner?: { pid: number; identity: string | null }
   // 원격에서 시작해 이 컴퓨터의 Orca 로는 확인하지 못하는 시작이다. 옛 표시에는 없다

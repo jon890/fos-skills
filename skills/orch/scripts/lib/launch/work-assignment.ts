@@ -402,8 +402,10 @@ function startOutcome(worker: WorkerRow | undefined, task: string, round: Lookup
 // 화면 읽기와 worker-show 를 기다리는 한도. 넘으면 모르는 것으로 본다. 루프가 끊긴 실행마다 오래 멈추지 않게 한다
 const LOOKUP_MS = 10_000
 
-// 한 틱의 조회. 한 번 시간을 넘기면 Orca 가 응답하지 않는 것으로 보고 나머지 조회를 다음 틱으로 미룬다
-export type LookupRound = { timedOut: boolean }
+// 한 틱의 조회. 한 번 시간을 넘기면 Orca 가 응답하지 않는 것으로 보고 나머지 조회를 다음 틱으로 미룬다.
+// postponed 를 주면 앞 틱에서 시간을 넘긴 확인을 바로 하지 않고 거기에 모은다. 부른 쪽이 다른 확인을 모두 마친 뒤 since 가 이른 것부터 부른다.
+// 한 터미널이 계속 시간을 넘겨도 그 뒤의 Run 과 저장소가 틱마다 미뤄지지 않게 한다
+export type LookupRound = { timedOut: boolean; postponed?: { repo: string; since: string; check: () => Promise<unknown> }[] }
 
 // 끊긴 것으로 보이는 실행. Orca 가 배정만 버리고 에이전트는 계속 돌 수 있어 worker-state.ts 의 judge 처럼 화면을 본다.
 // judge 와 달리 화면을 읽지 못하면 끊긴 것으로 보지 않는다. 다른 컴퓨터의 실행(server 칸이 있는 행도)은 터미널 칸이 비어 오고 여기서 화면을 볼 수 없어 늘 모르는 것이다.
@@ -511,16 +513,43 @@ export async function reconcileWaitingAssignments(repo: string, run: string, rea
   if (!workers.ok) throw new Error(workers.error)
   const byDispatch = new Map(workers.rows.map((row) => [row.dispatchId, row]))
   // 화면을 읽을 수 있어 잠금을 잡기 전에 정한다. 목록에 없는 실행은 여기서 풀지 않는다(releaseStalePending)
-  const judged = pending.flatMap((entry) => {
-    const { task, dispatch } = entry.receipt
-    return task ? [{ ...entry, outcome: startOutcome(byDispatch.get(dispatch), task, round, entry.current.remote) }] : []
+  const settle = async (entries: typeof pending, roundOf: (current: PendingStart) => LookupRound) => {
+    const judged = entries.flatMap((entry) => {
+      const { task, dispatch } = entry.receipt
+      if (!task) return []
+      const lookups = roundOf(entry.current)
+      const looked = !lookups.timedOut
+      const outcome = startOutcome(byDispatch.get(dispatch), task, lookups, entry.current.remote)
+      return [{ ...entry, outcome, looked, timedOut: lookups.timedOut }]
+    })
+    await update(repo, (rows) => {
+      for (const { workId, current, receipt, outcome, looked, timedOut } of judged) {
+        const row = rows.find((entry) => entry.work_id === workId && entry.pending?.token === current.token)
+        if (!row) continue
+        settleReceipt(repo, row, receipt, outcome)
+        if (!row.pending || !looked) continue
+        if (timedOut) row.pending.lookup_timed_out_at = new Date().toISOString()
+        else delete row.pending.lookup_timed_out_at
+      }
+    })
+    return judged
+  }
+  // 앞 틱에서 시간을 넘긴 표시는 조회 없이 정할 수 있을 때만 여기서 정리하고, 조회는 나머지를 모두 마친 뒤에 한다
+  const judged = await settle(pending, (current) => (current.lookup_timed_out_at ? { timedOut: true } : round))
+  const late = judged.flatMap((entry) => {
+    const since = entry.current.lookup_timed_out_at
+    return since && entry.outcome === "unknown" ? [{ repo, since, check: () => settle([entry], () => round) }] : []
   })
-  await update(repo, (rows) => {
-    for (const { workId, current, receipt, outcome } of judged) {
-      const row = rows.find((entry) => entry.work_id === workId && entry.pending?.token === current.token)
-      if (row) settleReceipt(repo, row, receipt, outcome)
-    }
-  })
+  if (round.postponed) round.postponed.push(...late)
+  else await checkPostponed(late, round, (entry) => entry.check())
+}
+
+// 뒤로 보낸 확인을 시간을 넘긴 지 오래된 것부터 한다. 이번 틱에 하나라도 시간을 넘기면 나머지는 다음 틱으로 미룬다
+export async function checkPostponed(postponed: NonNullable<LookupRound["postponed"]>, round: LookupRound, check: (entry: (typeof postponed)[number]) => Promise<unknown>): Promise<void> {
+  for (const entry of postponed.toSorted((a, b) => a.since.localeCompare(b.since))) {
+    if (round.timedOut) return
+    await check(entry)
+  }
 }
 
 export async function recoverAssignment(
