@@ -5,9 +5,13 @@
 // 같은 pid 가 잠금과 loop.json 에 남으므로, 프로세스마다 다른 pid 를 기대하는 수명과 신호 동작은 이 도우미로 보지 않는다.
 //
 // fakeOrca 는 루프가 부르는 orca 하위 명령에 상태로 답하는 runner 조각이다. 받은 argv 는 calls 에 남는다.
+// 틱의 디스크 알림(steps/disk-notice.ts)은 실제 디스크 여유를 읽는다. 여유가 적은 컴퓨터에서 테스트가 기대하지 않은 DISK-LOW 가 나가지 않게
+// loopCall 은 알림 기준이 0 인 머신 설정(QUIET_DISK)을 기본으로 준다. ORCH_MACHINE_CONFIG 를 스스로 주는 테스트는 그 파일에 QUIET_DISK 를 함께 적는다.
 // tickOf 는 틱 자식을 이 프로세스에서 main(--tick) 으로 돌리는 TickRunner 다. 출력을 받아 결과로 낸다.
 
-import { basename } from "node:path"
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs"
+import { tmpdir } from "node:os"
+import { basename, join } from "node:path"
 import { fileURLToPath } from "node:url"
 import { orchContext, orchOutput, takeEntrySignals } from "../../scripts/lib/bundle.ts"
 import { withReferenceSpawn } from "../../scripts/lib/config-reference-stamp.ts"
@@ -25,6 +29,15 @@ import { noticeHead } from "./notice-head.ts"
 import { unknownFlag } from "./orca-flags.ts"
 
 export const LOOP_SCRIPT = fileURLToPath(new URL("../../scripts/loop/orch-loop.ts", import.meta.url))
+
+// 디스크 알림을 끄는 머신 설정
+export const QUIET_DISK = { machine: { disk_free_gb: 0 } }
+
+// 머신 설정의 폴더에는 다른 상태(docker-created)도 쓰므로 저장소 밖 임시 폴더에 둔다. 프로세스가 끝나면 지운다
+const machineConfigDir = mkdtempSync(join(tmpdir(), "orch-loop-machine-config-"))
+process.on("exit", () => rmSync(machineConfigDir, { recursive: true, force: true }))
+const quietDiskConfig = join(machineConfigDir, "config.json")
+writeFileSync(quietDiskConfig, JSON.stringify(QUIET_DISK))
 
 const PROCESS_EVENTS = ["exit", "SIGTERM", "SIGINT", "SIGHUP", "uncaughtException", "unhandledRejection"] as const
 
@@ -111,7 +124,7 @@ function viaRun<T>(action: () => T): T {
   )
 }
 
-// 루프 main 을 한 번 부른다. env 는 지금 환경 위에 덮고, runner 는 run 과 runAsync 가 부를 가짜다(기본은 저장소 위치만 답한다).
+// 루프 main 을 한 번 부른다. env 는 지금 환경 위에 덮고(ORCH_MACHINE_CONFIG 가 어느 쪽에도 없으면 quietDiskConfig 다), runner 는 run 과 runAsync 가 부를 가짜다(기본은 저장소 위치만 답한다).
 // --once 없는 --foreground 는 테스트가 Run 등록을 지울 때까지 돈다. 그동안 출력을 가로채지 않는다(in-process.ts 의 passOutput). opts.passOutput 으로 바꾼다
 // argv 대신 함수를 주면 그 함수를 같은 감싸기 안에서 부른다. 여러 세션의 main 을 함께 돌리는 경합 테스트가 쓴다(loop-harness.ts 의 sessions)
 export async function loopCall(
@@ -122,7 +135,7 @@ export async function loopCall(
   try {
     const call = typeof argv === "function" ? argv : () => main(argv, undefined, LOOP_SCRIPT, opts.tick)
     return await inProcess(() => viaRun(call), {
-      env: opts.env,
+      env: { ORCH_MACHINE_CONFIG: process.env.ORCH_MACHINE_CONFIG ?? quietDiskConfig, ...opts.env },
       cwd: opts.cwd,
       now: opts.now,
       passOutput: opts.passOutput ?? (Array.isArray(argv) && argv.includes("--foreground") && !argv.includes("--once")),

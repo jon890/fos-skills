@@ -16,7 +16,7 @@ import { rmSync } from "node:fs"
 import { readArgs, type Entry } from "./cli.ts"
 import { clock, isMain, readInput, rjust, rstrip, write } from "./io.ts"
 import { loadJson, osErrorMessage, pyResolve, pyTime } from "./pylike.ts"
-import { agentTmpRoot, type Item, LIMITS, measure, readUsage, rootProblem, sessionAt, type Usage, whyKept } from "./survey_agent_tmp.ts"
+import { agentTmpRoot, type Item, LIMITS, measure, readUsage, rootProblem, sessionAt, sessionIdOf, type Usage, whyKept } from "./survey_agent_tmp.ts"
 import { entryId, humanKb } from "./survey_system.ts"
 
 const USAGE = `usage: delete_agent_tmp.ts [-h] [--path PATH] [--apply] agent_tmp_json
@@ -56,7 +56,7 @@ export function recheck(item: Item, root: string, usage: () => Usage): string | 
   if (id.dev !== item.dev || id.ino !== item.ino || id.birthtime_ns !== item.birthtime_ns) return "조사 때와 다른 폴더다(같은 이름으로 다시 만들어졌다)"
   const seen = measure(item.path, clock() + LIMITS.folderSec)
   if (seen.why === null && String(seen.changed_ns) !== item.changed_ns) return "조사 뒤 안의 항목이 바뀌었다"
-  return whyKept(session, seen, usage(), root, pyTime())
+  return whyKept(session, seen, usage(), pyTime())
 }
 
 function readItems(text: string, root: string): Item[] {
@@ -83,13 +83,15 @@ export function main(argv: string[]): number {
     write(2, `입력을 읽을 수 없다: ${(error as Error).message}\n`)
     return 2
   }
+  // 목록의 세션 id 폴더를 먼저 지워도 짝인 번호 폴더의 주인을 안다
+  const ids = items.flatMap((i) => sessionIdOf(i.path) ?? [])
   if (only) items = items.filter((i) => only.includes(i.path))
 
   let first: Usage
   try {
     const bad = items.length ? rootProblem(root) : null
     if (bad) throw new Error(bad)
-    first = readUsage(root)
+    first = readUsage(root, ids)
   } catch (error) {
     write(2, `${(error as Error).message}\n쓰는 프로세스를 확인하지 못해 아무것도 지우지 않았다\n`)
     return 1
@@ -101,7 +103,7 @@ export function main(argv: string[]): number {
     let status = apply ? "삭제" : "삭제 예정"
     let detail = ""
     try {
-      detail = recheck(item, root, () => (apply ? readUsage(root) : first)) ?? ""
+      detail = recheck(item, root, () => (apply ? readUsage(root, ids) : first)) ?? ""
       if (detail) status = "유지"
       // 폴더 안의 링크는 따라가지 않고 링크만 지운다
       else if (apply) rmSync(item.path, { recursive: true })

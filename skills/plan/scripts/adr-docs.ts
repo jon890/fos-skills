@@ -71,6 +71,12 @@
 //   값의 형식은 references/monorepo.md 「오버레이가 지정하는 경로 값」 이 소유한다. 형식이 틀리면 종료 코드 2 다.
 //   그래서 부르는 쪽은 보통 `check --changed-since REF` 나 `write-index` 만 적는다.
 //
+// 기능 폴더: check 가 같은 오버레이의 「기능 폴더 배치」, 「기능 영역」, 「기능 폴더 제외」를 feature-areas.ts 로 읽는다.
+//   행이 없으면 그 검사는 하지 않는다. 형식이 틀리거나 영역 목록 파일을 읽지 못하면 종료 코드 2 다.
+//   --changed-since 와 --scope 는 다른 위반과 같다. 폴더 위반은 그 아래 파일이 바뀌면 이번 변경이다.
+//   기준 커밋에 없던 FEATURE_ 위반은 그 파일을 고치지 않았어도 이번 변경이다. 기준에도 있던 위반은 그 아래 파일이 바뀐 것만 이번 변경이다.
+//   기준 커밋의 기능 폴더 설정이 틀리면 그때 위반은 없는 것으로 보고, 검사를 중단하지 않는다.
+//
 // 검사 대상: git 이 추적하거나, 추적하지 않았어도 무시하지 않는 .md 파일. 코드 블록(들여 쓴 펜스 포함)과 코드 스팬 안은 보지 않는다.
 //   각주 정의(`[^1]:`)는 링크가 아니다. 저장소 안 링크 대상은 대소문자까지 맞아야 한다. 한글 조합형 차이는 NFC 로 맞춰 본다.
 //   앵커는 # 제목, setext 제목, <a id|name=...> 에서 만든다.
@@ -98,6 +104,9 @@
 //                                                 글자로 확실한 두 꼴만 본다. 굵은 글로 시작하는 목록 줄 `- **개정**: ...` 과 제목 `## 개정 이력` 이다.
 //                                                 `개정`, `개정 이력` 뒤의 날짜(`개정 2026-01-02(...)`, `개정(2026-01-02)`)와 앞의 날짜(`2026-01-02 개정`)를 받는다.
 //                                                 `개정 방식` 처럼 다른 말이 이어지는 줄, 문장 안의 「개정」, 코드 블록, `대체된 부분`, 보관한 ADR 은 보지 않는다
+//   <폴더>:1: FEATURE_AREA ...                    기능 영역 목록에 없는 영역 폴더다. 배치를 적지 않으면 검사하지 않는다
+//   <경로>:1: FEATURE_FLAT ...                    영역 없이 옛 자리에 둔 기능 폴더나 파일이다. 영역 바로 아래의 파일도 포함한다
+//   <경로>:1: FEATURE_EXCLUDED ...                기능 폴더에 두지 않기로 한 파일이다. 그 행이 없으면 보지 않는다
 //   <경로>:1: ORPHAN_DOC                        다른 Markdown 문서가 이 문서를 링크하지 않는다
 //   <폴더>/README.md:1: README_MISSING <파일>     README 가 같은 폴더의 이 문서를 링크하지 않는다
 //   <경로>:1: ADR_BACKLINK <식별자> ...           이 ADR 이 대체한 ADR(그쪽 `대체된 부분` 이 이 파일을 가리킨다)을 링크하지 않는다
@@ -147,6 +156,7 @@ import { checkForms, type FormResult, kindByPath } from "./doc-forms.ts"
 import { isMain, spawnSync, write } from "./io.ts"
 import { anchorInfo, BOM, bracketEnds, decode, documentLinkTargets, hiddenFlags, inlineDestination, inlineLinks, linksOf, prose, REFERENCE_DEF, replaceLinks, splitLocal } from "./markdown-text.ts"
 import { searchOrder } from "./overlay_paths.ts"
+import { checkFeatureAreas, FeatureConfigError } from "./feature-areas.ts"
 import { cell as overlayCell, codes, targets } from "./overlay_values.ts"
 
 export { type AdrKind, type AdrName, dirMatchesAdrGlob, parseAdrName } from "./adr-paths.ts"
@@ -164,6 +174,8 @@ export type Options = {
   changedSince?: string
   scope?: string
   docsAudit?: boolean
+  // 기준 커밋 비교에서만 쓴다. 기능 폴더 설정이 틀리면 그 위반은 없는 것으로 보고 검사를 이어 간다
+  ignoreBadFeatureConfig?: boolean
   dryRun?: boolean
   supersede?: { from: string; by: string }
   // 루트 plan 오버레이의 「ADR 폴더 주제」. 비어 있으면 폴더를 가리지 않는다
@@ -1135,6 +1147,11 @@ function changesSince(root: string, ref: string): Changes {
 
 export function isChanged(v: Violation, changes: Changes) {
   if (changes.changed.has(v.path)) return true
+  // 기능 폴더 위반의 경로는 폴더일 수 있다. 그 아래 파일이 바뀌면 이번 변경이다
+  if (v.code.startsWith("FEATURE_")) {
+    for (const path of changes.changed) if (path.startsWith(`${v.path}/`)) return true
+    return false
+  }
   if (v.adrDir) {
     const prefix = `${v.adrDir}/`
     for (const p of [...changes.changed, ...changes.gone]) if (p.startsWith(prefix)) return true
@@ -1196,7 +1213,7 @@ function baselineViolations(root: string, ref: string, opts: Options): Violation
   const added = git(root, ["-c", "core.hooksPath=/dev/null", "worktree", "add", "--detach", "-q", dir, base.trim()])
   if (added === null) throw new Error(`기준 쪽 워크트리를 만들지 못했다: ${base.trim()}`)
   try {
-    const found = collectViolations(dir, { ...opts, changedSince: undefined, scope: undefined, docsAudit: false }).violations
+    const found = collectViolations(dir, { ...opts, changedSince: undefined, scope: undefined, docsAudit: false, ignoreBadFeatureConfig: true }).violations
     // 임시 워크트리는 서브모듈을 초기화하지 않아 그 안을 가리키는 링크가 기준 쪽에서도 깨진다. 원래 있던 위반으로 보지 않는다
     const subs = submodulePaths(git(root, ["ls-tree", "-r", "-z", base.trim()]) ?? "")
     return found.filter((v) => !(v.target && (v.code === "BROKEN_LINK" || v.code === "BROKEN_ANCHOR") && insideAny(v.target, subs)))
@@ -1358,6 +1375,11 @@ function collectViolations(root: string, opts: Options, changes: Changes | null 
     warnings.push(`${w.path}:${w.line}: ${w.code} ${w.message}`)
   }
   if (opts.docsAudit) violations.push(...checkDocumentStructure(repo, scope))
+  try {
+    violations.push(...checkFeatureAreas(root).filter((v) => inScope(v.path, scope)))
+  } catch (error) {
+    if (!(error instanceof FeatureConfigError) || !opts.ignoreBadFeatureConfig) throw error
+  }
   violations.sort((a, b) => (a.path < b.path ? -1 : a.path > b.path ? 1 : a.line - b.line))
   return { violations, warnings, notice, checked, adrDirs: repo.adrDirs.length }
 }
@@ -1367,8 +1389,15 @@ export function runCheck(root: string, opts: Options): CheckResult {
   const { violations, warnings, notice, checked, adrDirs } = collectViolations(root, opts, changes)
   if (!changes || !opts.changedSince) return { lines: violations.map(format), failed: violations.length > 0, checked, adrDirs, notice, warnings }
   let mine = violations.filter((v) => isChanged(v, changes))
-  // 기준 쪽 검사는 비교할 위반이 있을 때만 돌린다. 저장소 전체를 한 번 더 꺼내야 해서 느리다
-  if (mine.some((v) => BASELINE_CODES.has(v.code))) mine = splitPreexisting(mine, baselineViolations(root, opts.changedSince, opts)).fresh
+  // 기준 쪽 검사는 비교할 위반이 있을 때만 돌린다. 저장소 전체를 한 번 더 꺼내야 해서 느리다.
+  // 기능 폴더 위반은 파일을 고치지 않아도 목록이나 배치를 바꿔 새로 생길 수 있다. 기준에 없으면 이번 변경이다.
+  const featureOutside = violations.filter((v) => v.code.startsWith("FEATURE_") && !mine.includes(v))
+  if (mine.some((v) => BASELINE_CODES.has(v.code)) || featureOutside.length > 0) {
+    const base = baselineViolations(root, opts.changedSince, opts)
+    if (mine.some((v) => BASELINE_CODES.has(v.code))) mine = splitPreexisting(mine, base).fresh
+    const seen = new Set(base.filter((v) => v.code.startsWith("FEATURE_")).map(baselineKey))
+    for (const v of featureOutside) if (!seen.has(baselineKey(v))) mine.push(v)
+  }
   const others = violations.filter((v) => !mine.includes(v))
   const forms = checkChangedForms(root, opts.changedSince, opts, changes)
   mine.push(...forms.violations)
