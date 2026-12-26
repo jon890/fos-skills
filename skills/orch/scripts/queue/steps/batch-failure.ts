@@ -16,7 +16,7 @@ import { editBatch, inPhase, memberOf, nowIso, readRecord, Regroup, stays, withM
 import { removeMembers, tellRemoved } from "./batch-tell.ts"
 import { WorkerFix } from "./model.ts"
 import type { StepContext, StepState } from "./model.ts"
-import { log, nap, out } from "./runtime.ts"
+import { log, nap, out, stop } from "./runtime.ts"
 
 // cause 가 ci 면 묶음 PR 의 CI 나 합친 사본 검사 때문이고, other 면 묶음 PR 을 만들거나 머지하지 못한 것이다
 export type BatchTrouble = { cause: "ci" | "other"; reason: string }
