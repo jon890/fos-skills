@@ -2189,8 +2189,20 @@ describe("필요한 메모리", () => {
   const linux = () => ({ ORCH_MEMORY_PLATFORM: "linux", ORCH_MEMORY_ROOT: root.dir })
   const T = 1_800_000_000_000
   let now = T
-  const queue = (pid: number, needGb?: number, opts: { lane?: "short" | "long"; slotMax?: number } = {}) =>
-    new Queue(slots, 0, { pid, needGb, alive: () => true, now: () => now, mode: "machine", slotMax: opts.slotMax ?? 4, raiseMs: 0, lane: opts.lane, lock: mem.lock })
+  const queue = (pid: number, needGb?: number, opts: { lane?: "short" | "long"; slotMax?: number; weight?: number; worktree?: string; raiseMs?: number } = {}) =>
+    new Queue(slots, 0, {
+      pid,
+      needGb,
+      alive: () => true,
+      now: () => now,
+      mode: "machine",
+      slotMax: opts.slotMax ?? 4,
+      raiseMs: opts.raiseMs ?? 0,
+      weight: opts.weight,
+      worktree: opts.worktree,
+      lane: opts.lane,
+      lock: mem.lock,
+    })
   const env = (extra: Record<string, string> = {}) => baseEnv({ MEM_GATE: gate, HEAVY_POLL: "0.02", HEAVY_RAISE_SEC: "0", ...linux(), ...extra })
   const stop = async (run: Started) => {
     run.signal("SIGTERM")
@@ -2328,7 +2340,7 @@ describe("필요한 메모리", () => {
     }
   })
 
-  test("맨 앞 검사가 메모리를 기다리면 허용량이 남아 있어도 뒤 검사가 줄이 달라도 앞지르지 않는다", async () => {
+  test("맨 앞 검사가 메모리를 기다리면 허용량이 남아 있어도 0GB 가 아닌 뒤 검사는 줄이 달라도 앞지르지 않는다", async () => {
     root.left(10)
     const one = queue(90)
     const two = queue(91)
@@ -2341,26 +2353,25 @@ describe("필요한 메모리", () => {
     await one.cleanup()
     await two.cleanup()
     root.left(3.9)
-    const later = [queue(102, 0), queue(103), queue(104, 0, { lane: "long" })]
+    const later = [queue(102, 2), queue(103), queue(104, 2, { lane: "long" })]
     for (const [at, each] of later.entries()) await each.register(false, 4 + at)
     for (const each of later) assert.equal((await each.claimMachine(true)).ok, false, String(each.pid))
     const head = await large.claimMachine(true)
     assert.deepEqual([head.ok, head.memory], [false, true])
-    root.left(5)
+    root.left(8)
     // 두 줄이 번갈아 도는 규칙은 그대로라 다른 줄의 검사가 먼저 들어갈 수 있다
     for (let i = 0; i < 2 && !(await large.claimMachine(true)).ok; i++) await later[2].claimMachine(true)
     assert.equal(JSON.parse(readFileSync(large.entry, "utf8")).held, true)
   })
 
-  test("적지 않은 맨 앞 검사가 % 기준으로 메모리를 기다리면 0GB 검사도 앞지르지 않는다", async () => {
+  test("적지 않은 맨 앞 검사가 % 기준으로 메모리를 기다리면 0GB 검사는 먼저 시작하고 2GB 검사는 기다린다", async () => {
     const front = queue(101)
-    const back = queue(102, 0)
-    await front.register(false, 1)
-    await back.register(false, 2)
+    const middle = queue(102, 2)
+    const light = queue(103, 0)
+    for (const [at, each] of [front, middle, light].entries()) await each.register(false, 1 + at)
     assert.equal((await front.claimMachine(false, { memoryClosed: true })).memory, true)
-    assert.equal((await back.claimMachine(true, { memoryClosed: true })).ok, false)
-    await front.cleanup()
-    assert.equal((await back.claimMachine(true, { memoryClosed: true })).ok, true)
+    assert.equal((await middle.claimMachine(true, { memoryClosed: true })).ok, false)
+    assert.equal((await light.claimMachine(true, { memoryClosed: true })).ok, true)
   })
 
   // 짧은 줄이 마지막에 돌아 last 가 short 로 남고, 도는 검사는 없는 상태
@@ -2396,7 +2407,7 @@ describe("필요한 메모리", () => {
     await lastShort()
     const light = queue(101, 0)
     const large = queue(102, 4)
-    const other = queue(103, 0, { lane: "long" })
+    const other = queue(103, 2, { lane: "long" })
     for (const [at, each] of [light, large, other].entries()) await each.register(false, 2 + at)
     assert.equal((await other.claimMachine(true)).ok, false)
     assert.equal((await light.claimMachine(true)).ok, true)
@@ -2503,10 +2514,10 @@ describe("필요한 메모리", () => {
     assert.deepEqual([got.ok, got.why, got.memory, mine.waitReason], [false, "queue", true, "다른 줄의 차례"])
   })
 
-  test("먼저 온 다른 줄의 맨 앞이 메모리를 기다리면 가벼운 검사는 기다린다", async () => {
+  test("먼저 온 다른 줄의 맨 앞이 메모리를 기다리면 0GB 가 아닌 가벼운 검사는 기다린다", async () => {
     await lastShort()
     const large = queue(101, 4, { lane: "long" })
-    const light = queue(102, 0)
+    const light = queue(102, 2)
     await large.register(false, 2)
     await light.register(false, 3)
     assert.equal((await large.claimMachine(true)).ok, false)
@@ -2515,12 +2526,180 @@ describe("필요한 메모리", () => {
 
   test("wait_idle 로 쉬는 앞 검사는 메모리가 모자라도 뒤 검사를 막지 않는다", async () => {
     const large = queue(101, 4, { lane: "long" })
-    const light = queue(102, 0)
+    const light = queue(102, 2)
     await large.register(false, 1)
     await light.register(false, 2)
     assert.equal((await light.claimMachine(true)).ok, false)
     await large.markIdle(true)
     assert.equal((await light.claimMachine(true)).ok, true)
+  })
+
+  // 먼저 온 검사부터 차례로 등록한다
+  const line = async (...all: Queue[]) => {
+    for (const [at, each] of all.entries()) await each.register(false, 10 + at)
+  }
+
+  for (const lane of ["short", "long"] as const) {
+    test(`앞 검사가 메모리를 기다리는 동안 ${lane} 줄의 0GB 검사는 먼저 시작하고, 그 사이에 선 2GB 검사와 적지 않은 검사는 기다린다`, async () => {
+      const large = queue(101, 4)
+      const [middle, plain, light] = [queue(102, 2, { lane }), queue(103, undefined, { lane }), queue(104, 0, { lane })]
+      await line(large, middle, plain, light)
+      for (const each of [large, middle, plain]) assert.equal((await each.claimMachine(true)).ok, false, String(each.pid))
+      assert.equal((await light.claimMachine(true)).ok, true)
+      for (const each of [large, middle, plain]) assert.equal((await each.claimMachine(true)).ok, false, `앞지른 뒤 ${each.pid}`)
+    })
+  }
+
+  test("0GB 검사는 앞 검사가 메모리를 기다려도 남은 메모리가 1GB 이상일 때만 시작한다", async () => {
+    const light = queue(102, 0)
+    await line(queue(101, 4), light)
+    root.left(0.9)
+    const got = await light.claimMachine(true)
+    assert.deepEqual([got.ok, got.memory], [false, undefined], "맨 앞이 아니라 알림 시간을 세지 않는다")
+    root.left(1)
+    assert.equal((await light.claimMachine(true)).ok, true)
+  })
+
+  test("앞 검사가 메모리가 아니라 자리나 CPU 때문에 기다리면 0GB 검사도 순서를 지킨다", async () => {
+    root.left(9)
+    const holder = queue(100, 0, { weight: 2 })
+    await holder.register(false, 1)
+    assert.equal((await holder.claimMachine(true)).ok, true)
+    const wide = queue(101, 4, { weight: 3 })
+    const light = queue(102, 0)
+    await line(wide, light)
+    assert.equal((await wide.claimMachine(true)).ok, false)
+    assert.equal((await light.claimMachine(true)).ok, false, "앞 검사가 자리를 기다린다")
+    root.left(3.9)
+    assert.equal((await wide.claimMachine(true)).memory, undefined)
+    assert.equal((await light.claimMachine(true)).ok, false, "앞 검사가 메모리와 자리를 함께 기다린다")
+    await holder.cleanup()
+    root.left(9)
+    assert.equal((await light.claimMachine(false, { cpuBusy: true })).ok, false, "앞 검사가 CPU 를 기다린다")
+  })
+
+  test("메모리를 기다리는 앞 검사를 앞질러도 CPU, 안전 상한, 늘리기 간격, 같은 워크트리, exclusive 규칙은 지킨다", async () => {
+    now = T
+    const wait = 120_000
+    const large = queue(101, 4, { worktree: "/w/a", raiseMs: wait })
+    const same = queue(102, 0, { worktree: "/w/a", raiseMs: wait })
+    const lights = [103, 104, 105, 106, 107].map((pid) => queue(pid, 0, { raiseMs: wait }))
+    await line(large, same, ...lights)
+    assert.equal((await same.claimMachine(true)).ok, false)
+    assert.equal(same.waitReason, "같은 워크트리")
+    assert.equal((await lights[0].claimMachine(false)).ok, false, "닫혔다")
+    assert.equal((await lights[1].claimMachine(true)).ok, false, "0GB 검사끼리는 온 순서를 지킨다")
+    for (const [at, each] of lights.entries()) {
+      now = T + at * wait
+      assert.equal((await each.claimMachine(true)).ok, at < 4, `${at + 1}번째`)
+      if (at < 3) assert.equal((await lights[at + 1].claimMachine(true)).ok, false, "2분 안에는 더 늘리지 않는다")
+    }
+    for (const each of lights) await each.cleanup()
+    const alone = queue(108, 0)
+    const after = queue(109, 0)
+    await alone.register(true, 30)
+    await after.register(false, 31)
+    now = T + 10 * wait
+    assert.equal((await alone.claimMachine(true)).ok, false, "exclusive 는 앞 검사를 모두 기다린다")
+    assert.equal((await after.claimMachine(true)).ok, false, "앞에 exclusive 가 있다")
+    now = T
+  })
+
+  test("메모리를 기다리는 앞 검사를 앞지르는 0GB 검사끼리도 두 줄이 번갈아 잡는다", async () => {
+    await lastShort()
+    const one = { slotMax: 1 }
+    const large = queue(101, 4, one)
+    const [a, b] = [queue(102, 0, one), queue(103, 0, one)]
+    const [x, y] = [queue(201, 0, { ...one, lane: "long" }), queue(202, 0, { ...one, lane: "long" })]
+    await line(large, a, b, x, y)
+    const order: number[] = []
+    for (let left = [a, b, x, y]; left.length > 0;) {
+      let took: Queue | undefined
+      for (const each of left) if (!took && (await each.claimMachine(true)).ok) took = each
+      assert.ok(took, `아무도 잡지 못했다: ${left.map((q) => q.pid)}`)
+      order.push(took.pid)
+      await took.cleanup()
+      left = left.filter((q) => q !== took)
+    }
+    assert.deepEqual(order, [201, 102, 202, 103])
+  })
+
+  test("앞지른 0GB 검사가 안전 상한을 채워도 앞 검사는 메모리를 기다리는 것으로 센다", async () => {
+    const wide = queue(101, 4, { weight: 4 })
+    const lights = [queue(102, 0), queue(103, 0, { lane: "long" })]
+    await line(wide, ...lights)
+    for (const each of lights) assert.equal((await each.claimMachine(true)).ok, true, String(each.pid))
+    assert.equal((await wide.claimMachine(true)).memory, true)
+    root.left(9)
+    assert.equal((await wide.claimMachine(true)).memory, undefined, "메모리가 비면 자리를 기다리는 것이다")
+  })
+
+  test("메모리 한도가 없으면 뒤에 온 0GB 검사가 도는 자리도 안전 상한에 넣어 지금처럼 센다", async () => {
+    process.env.ORCH_MEMORY_PLATFORM = "darwin"
+    const light = queue(102, 0)
+    await light.register(false, 2)
+    assert.equal((await light.claimMachine(true)).ok, true)
+    const wide = queue(101, 4, { weight: 4 })
+    await wide.register(false, 1)
+    assert.equal((await wide.claimMachine(false, { memoryClosed: true })).memory, undefined)
+    const next = queue(103, 0)
+    await next.register(false, 3)
+    assert.equal((await next.claimMachine(true, { memoryClosed: true })).ok, false)
+  })
+
+  // 도는 0GB 검사(90초)가 끝나기를 기다리고, 두 줄의 양보로 하나가 더 돌고, 늘리기 간격(120초)을 기다린 합
+  const MAX_DELAY_SEC = 90 + 90 + 120
+  // 0GB 검사가 두 줄에 끝없이 들어오고 저마다 90초를 돈다. 메모리가 빈 뒤 앞 검사가 시작하기까지 걸린 시간(초)을 낸다
+  const delayAfterFree = async (weight: number, lane: "short" | "long", slotMax: number, freeAt: number): Promise<number> => {
+    now = T
+    root.left(3.9)
+    const opts = { slotMax, raiseMs: 120_000 }
+    const large = queue(101, 4, { ...opts, weight, lane })
+    await large.register(false, 1)
+    let running: { q: Queue; until: number }[] = []
+    let waiting: Queue[] = []
+    let pid = 1000
+    let overtook = 0
+    try {
+      for (let sec = 0; sec <= freeAt + 1200; sec += 5) {
+        now = T + sec * 1000
+        if (sec === freeAt) root.left(9)
+        for (const one of running.filter((each) => each.until <= sec)) await one.q.cleanup()
+        running = running.filter((each) => each.until > sec)
+        while (waiting.length < 4) {
+          const light = queue(pid, 0, { ...opts, lane: pid % 2 ? "long" : "short" })
+          await light.register(false, pid++)
+          waiting.push(light)
+        }
+        // 0GB 검사가 늘 먼저 물어보는 가장 나쁜 순서다
+        for (const light of waiting) {
+          if (!(await light.claimMachine(true)).ok) continue
+          running.push({ q: light, until: sec + 90 })
+          if (sec < freeAt) overtook++
+        }
+        waiting = waiting.filter((each) => !running.some((one) => one.q === each))
+        const got = await large.claimMachine(true)
+        if (sec < freeAt) assert.equal(got.memory, true, `${sec}초에 메모리를 기다린 시간을 세지 않았다`)
+        if (got.ok) {
+          assert.ok(overtook > 0, "앞지른 검사가 없다")
+          return sec - freeAt
+        }
+      }
+      return Infinity
+    } finally {
+      for (const each of [large, ...waiting, ...running.map((one) => one.q)]) await each.cleanup()
+      now = T
+    }
+  }
+
+  test("0GB 검사가 이어서 들어와도 메모리가 비면 앞 검사는 도는 검사가 끝나고 늘리기 간격이 지나는 대로 시작한다", async () => {
+    for (const slotMax of [1, 2, 4])
+      for (const weight of [1, 2, 4].filter((each) => each <= slotMax))
+        for (const lane of ["short", "long"] as const)
+          for (const freeAt of [300, 345, 400]) {
+            const delay = await delayAfterFree(weight, lane, slotMax, freeAt)
+            assert.ok(delay <= MAX_DELAY_SEC, `상한 ${slotMax}, 무게 ${weight}, ${lane} 줄, ${freeAt}초: ${delay}초`)
+          }
   })
 
   test("필요한 메모리를 적지 않은 검사는 한도가 있는 서버에서도 필요한 메모리로 판단하지 않는다", async () => {
