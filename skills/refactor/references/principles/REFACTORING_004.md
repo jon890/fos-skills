@@ -48,21 +48,25 @@ JSON의 칸을 우리 코드가 알고 있고, 칸 이름이나 해석이 여러
 
 ## 동작 보존과 테스트
 
-저장된 글과 응답 JSON의 모양을 테스트로 고정한다. 칸 이름, 순서, `null`인 칸을 쓰는지 빼는지까지 본다.
+저장된 글과 응답 JSON의 모양을 테스트로 고정한다. 칸 이름, 순서, `null`인 칸을 쓰는지 빼는지, 날짜와 enum의 값 형식까지 본다.
 모르는 칸, 없는 칸, `null`, 깨진 글을 지금 어떻게 다루는지 먼저 적는다. 변환기를 바꾸면 아래처럼 달라진다.
 
 2026-12-26에 Hibernate 7.4.18, Jackson 3.1.9, H2 2.4로 작은 예제를 돌려 확인했다. 다른 버전과 DB는 확인하지 않았다.
+아래 링크 가운데 스프링과 PostgreSQL은 공식 저장소의 소스로, MySQL은 검색 결과로 확인했고 그 페이지는 열어 보지 못했다.
 
-| 읽는 글 | `JsonMapper.builder().build()` | Hibernate의 `@JdbcTypeCode(SqlTypes.JSON)` |
+| 읽거나 쓰는 글 | `JsonMapper.builder().build()` | Hibernate의 `@JdbcTypeCode(SqlTypes.JSON)` |
 | --- | --- | --- |
 | 모르는 칸이 있다 | 넘긴다 | 예외 |
 | 기본형(`int`) 칸이 없거나 `null`이다 | 예외 | 0 |
 | 참조형 칸이 없다 | `null` | `null` |
 | 깨진 글 | 예외 | 예외. 엔티티를 읽지 못한다 |
+| JSON 뒤에 다른 글이 붙었다 | 예외 | 넘긴다 |
+| `Instant` 칸을 쓴다 | `"2026-01-01T00:00:00Z"` | `1767225600.000000000` |
+| `toString()`을 바꾼 enum | `toString()`의 글자로 읽고 쓴다 | 상수 이름으로 읽고 쓴다. 전에 저장한 글은 예외 |
 
 - [Hibernate의 JSON 매핑](https://github.com/hibernate/hibernate-orm/blob/7.4.18/documentation/src/main/asciidoc/userguide/chapters/domain/basic_types.adoc#json-mapping): JSON 라이브러리를 스스로 찾고 `hibernate.type.json_format_mapper`로 바꾼다. 7.4.18의 소스를 보면 Jackson 2와 3이 함께 있으면 2를 먼저 쓰고, 3에서도 2의 기본값을 쓴다. 스프링 부트 4.2.1의 Hibernate 설정에서 부트의 mapper를 넘기는 코드는 찾지 못했다. `String` 칸에 붙이면 글을 그대로 넘기므로 칸의 타입도 바꿔야 한다.
-- [Jackson 3의 기본값](https://github.com/FasterXML/jackson/blob/main/jackson3/MIGRATING_TO_JACKSON_3.md): 모르는 칸을 넘기고 기본형의 `null`을 거절한다. 2는 둘 다 반대다.
-- [`@RequestBody`](https://docs.spring.io/spring-framework/reference/web/webmvc/mvc-controller/ann-methods/requestbody.html): `HttpMessageConverter`가 본문을 읽는다. 읽지 못하면 컨트롤러에 오기 전에 400이 나가므로, 전에 직접 돌려주던 오류 응답과 비교한다.
+- [Jackson 3의 기본값](https://github.com/FasterXML/jackson/blob/main/jackson3/MIGRATING_TO_JACKSON_3.md): 모르는 칸을 넘기고 기본형의 `null`을 거절한다. 날짜, enum, 뒤에 붙은 글의 기본값도 2와 반대다.
+- [`@RequestBody`](https://docs.spring.io/spring-framework/reference/web/webmvc/mvc-controller/ann-methods/requestbody.html): `HttpMessageConverter`가 본문을 읽는다. 읽지 못하면 컨트롤러에 오기 전에 [기본으로 400](https://docs.spring.io/spring-framework/docs/current/javadoc-api/org/springframework/web/servlet/mvc/support/DefaultHandlerExceptionResolver.html)이 나가므로, 전에 직접 돌려주던 오류 응답과 비교한다.
 - [`@JsonTypeInfo`](https://github.com/FasterXML/jackson-annotations/blob/jackson-annotations-2.21/src/main/java/com/fasterxml/jackson/annotation/JsonTypeInfo.java): 모르는 종류는 예외다. `List<Pay>`를 타입 정보 없이 바로 쓰면 종류 칸이 빠졌다. 목록을 record의 칸으로 두거나 `writerFor`로 타입을 준다. sealed interface의 하위 타입을 스스로 찾는 것은 [Jackson 3](https://github.com/FasterXML/jackson-databind/blob/jackson-databind-3.1.9/release-notes/VERSION)부터라 2에서는 `@JsonSubTypes`를 쓴다.
 - 칸의 DB 타입: JSON 타입 칸은 [MySQL](https://dev.mysql.com/doc/refman/8.4/en/json.html)에서 키 순서와 공백이 바뀐다. [PostgreSQL](https://www.postgresql.org/docs/current/datatype-json.html)의 `jsonb`도 같다. 원문이 필요한 칸은 옮기지 않는다. DB 타입이 `TEXT`인 곳에 `@JdbcTypeCode`를 붙이면 쓰는 DB에서 저장과 스키마 검사가 되는지 먼저 확인한다.
 
@@ -97,6 +101,7 @@ class MailService {
 직접 구현하면 읽는 곳과 쓰는 곳에 `"floor"`를 따로 적고, 하나를 빠뜨려도 컴파일된다. 개선 후 구조의 가설은 아래와 같다.
 
 ```java
+@JsonIgnoreProperties(ignoreUnknown = true)
 record Address(String city, String street) {}
 
 @Entity
@@ -109,7 +114,8 @@ class Shipment {
 }
 ```
 
-두 서비스는 `shipment.address.city()`를 쓴다. 이미 저장된 글을 그대로 읽는지, 새로 쓴 글의 칸이 전과 같은지, 모르는 칸이 든 옛 글이 있는지 검증한다.
+두 서비스는 `shipment.address.city()`를 쓴다. 전에는 모르는 칸을 넘겼으므로 그 동작을 타입에 적었다. 적지 않으면 되돌리거나 나눠 배포할 때 옛 코드가 `floor`가 든 새 글을 읽지 못한다.
+이미 저장된 글을 그대로 읽는지, 새로 쓴 글이 전과 같은지 검증한다. `street`가 없으면 메일은 전에 빈 글자를 썼다. 그대로 이어 붙이면 `null`이라는 글자가 나가므로 이 출력도 고정한다.
 
 ### 실제 사례: fos-assistant의 JSON 칸 변환기
 
@@ -119,7 +125,7 @@ class Shipment {
 - 구조적 마찰 후보: [RoundTripSummaryConverter](https://github.com/jon890/fos-assistant/blob/bfc26db5f9684d8a8c83222baf15e3345f7fcf17/backend/core/src/main/java/com/bifos/assistant/usage/responsetime/domain/RoundTripSummaryConverter.java)는 record가 있는데도 아홉 칸을 하나씩 읽고, 쓰는 글은 [RoundTripSummary.json](https://github.com/jon890/fos-assistant/blob/bfc26db5f9684d8a8c83222baf15e3345f7fcf17/backend/core/src/main/java/com/bifos/assistant/usage/responsetime/domain/RoundTripSummary.java#L79-L86)이 이어 붙인다.
 - 함께 고칠 곳: [rule-26](https://github.com/jon890/fos-assistant/blob/bfc26db5f9684d8a8c83222baf15e3345f7fcf17/docs/code-rules/rule-26.md)과 [EntityJsonColumnTest](https://github.com/jon890/fos-assistant/blob/bfc26db5f9684d8a8c83222baf15e3345f7fcf17/backend/app/src/test/java/com/bifos/assistant/architecture/EntityJsonColumnTest.java)의 안내가 이 변환기를 쓰라고 시킨다.
 - 그대로 둘 것: [ServerSecretMetaConverter](https://github.com/jon890/fos-assistant/blob/bfc26db5f9684d8a8c83222baf15e3345f7fcf17/backend/shared/src/main/java/com/bifos/assistant/crypto/domain/ServerSecretMetaConverter.java)는 이름마다 칸이 다른 열린 값이고, 깨진 글을 빈 값으로 읽어야 한다.
-- 확인할 것: 변환기를 쓰는 칸은 `TEXT`나 길이를 정한 문자열이고, 읽지 못한 글을 `null`로 넘기는 변환기도 있다. 칸마다 동작을 따로 정한다.
+- 확인할 것: 변환기를 쓰는 칸은 대부분 DB 타입이 `TEXT` 계열이나 길이를 정한 문자열이고 `quality_run.result_json`만 `JSON`이다. 읽지 못한 글을 `null`로 넘기는 변환기도 있다. 칸마다 동작을 따로 정한다.
 
 ## 반례와 트레이드오프
 
