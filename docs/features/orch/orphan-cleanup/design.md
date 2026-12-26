@@ -334,7 +334,8 @@ git 은 무시 파일이 있어도 워크트리 삭제를 막지 않는다. 그�
 - 그 경로에 worker 를 띄운 기록이 있으면 worker 가 브랜치를 놓은 것이다. 기록의 브랜치로 열린 PR 과 후속 검증을 지금처럼 본다. 그 밖에는 후속 검증이 통과다.
 - **stash**: 통과다. stash 는 저장소에 남아 워크트리를 지워도 사라지지 않는다.
 - **커밋이 모두 기준에 있다**: 대신 "원격에 없는 커밋" 을 본다.
-- **커밋 안 된 변경이 없다**: 멈춘 rebase, `git am`, merge, cherry-pick, revert, bisect 도 남은 작업으로 센다. rebase 나 bisect 중인 브랜치 워크트리도 detached 로 보이기 때문이다. 충돌을 풀고 커밋만 남은 merge 는 상태가 깨끗할 수 있어 `MERGE_HEAD` 로 본다. cherry-pick 과 revert 도 같아서 `CHERRY_PICK_HEAD`, `REVERT_HEAD`, `sequencer` 가운데 하나라도 있는지 본다. 여러 커밋의 차례에서 하나를 커밋한 뒤에는 `sequencer` 만 남는다.
+- **커밋 안 된 변경이 없다**: 멈춘 rebase, `git am`, merge, cherry-pick, revert, bisect 도 남은 작업으로 센다. rebase 나 bisect 중인 브랜치 워크트리도 detached 로 보이기 때문이다. 충돌을 풀고 커밋만 남은 merge 는 상태가 깨끗할 수 있어 `MERGE_HEAD` 로 본다.
+- **멈춘 cherry-pick 과 revert**: 이것도 상태가 깨끗할 수 있어 `CHERRY_PICK_HEAD`, `REVERT_HEAD`, `sequencer` 가운데 하나라도 있는지 본다. 여러 커밋의 차례에서 하나를 커밋한 뒤에는 `sequencer` 만 남는다.
 
 끝나는 조건에 따라 유예가 다르다.
 
