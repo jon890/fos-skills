@@ -463,7 +463,7 @@ describe("실행 차단", () => {
     const user = await ready()
     user.server.uid = 0
     const home = await ready()
-    home.server.home = "/home/other"
+    home.server.home = "/home/someone"
     for (const [f, reason] of [
       [swapped, /이 대상 파일로 조사한 것이 아니다/],
       [machine, /조사한 서버와 다른 서버에 접속했다/],
