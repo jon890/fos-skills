@@ -5,13 +5,14 @@
 // 저장소 위치를 묻는 git 은 가벼운 가짜(tests/helpers/repo-git.ts)가 답한다. 그 밖의 자식 실행은 거절되어 spawned 에 남는다.
 
 import assert from "node:assert/strict"
-import { mkdirSync, writeFileSync } from "node:fs"
-import { join } from "node:path"
-import { test, type TestContext } from "node:test"
+import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs"
+import { tmpdir } from "node:os"
+import { join, relative } from "node:path"
+import { after, before, describe, test, type TestContext } from "node:test"
 import { evalNodeBin } from "../../../modules/testkit/inproc-bin.ts"
 import { tempDir } from "../../../modules/testkit/temp.ts"
 import { withGitHub } from "../scripts/lib/github/port.ts"
-import { bodyMatchesRequest, main, reviewCommentPosts } from "./block-review-cap-comment.ts"
+import { bodyMatchesRequest, main, reviewCommentPosts, type ReviewCommentPost } from "./block-review-cap-comment.ts"
 import { BASH_RULES } from "./lib/bash-rules.ts"
 import { BOT, BOT_SETTING, receipt } from "../tests/fixtures/codex-review.ts"
 import { fakeBin, type FakeBin } from "../tests/fixtures/fake-bin.ts"
@@ -154,6 +155,117 @@ test("제어문과 괄호로 감싼 댓글, 공백이 든 대입, 이스케이�
   )
 })
 
+describe("요청 댓글을 다는 명령을 읽는 조건", () => {
+  let cwd: string
+  let outside: string
+  before(() => {
+    cwd = realpathSync(mkdtempSync(join(tmpdir(), "review-cap-read-")))
+    outside = join(cwd, "outside")
+    mkdirSync(join(cwd, "repo"))
+    mkdirSync(outside)
+    for (const dir of [join(cwd, "repo"), outside]) writeFileSync(join(dir, "req.txt"), REQUEST)
+    writeFileSync(join(cwd, "number.json"), JSON.stringify({ body: 5 }))
+  })
+  after(() => rmSync(cwd, { recursive: true, force: true }))
+
+  const post = (over: Partial<ReviewCommentPost> = {}): ReviewCommentPost => ({ pr: "12", repo: null, cwd, bodies: [REQUEST], uncertain: false, ...over })
+  const unknown = { bodies: [], uncertain: true }
+  const reads = (rows: [string, Partial<ReviewCommentPost> | null][]) => {
+    for (const [command, over] of rows) assert.deepEqual(reviewCommentPosts(command, cwd), over === null ? [] : [post(over)], command)
+  }
+
+  test("폴더 경로로 적은 gh 도 읽고 이름이 비슷한 명령은 읽지 않는다", () => {
+    const rest = `pr comment 12 --body '${REQUEST}'`
+    reads([
+      [`/usr/local/bin/gh ${rest}`, {}],
+      [`xgh ${rest}`, null],
+      [`ghx ${rest}`, null],
+    ])
+  })
+
+  test("gh pr comment 의 본문 옵션은 짧게 쓰거나 값을 붙여 써도 읽는다", () => {
+    const file = join(cwd, "repo", "req.txt")
+    reads([
+      [`gh pr comment -b '${REQUEST}' 12`, {}],
+      [`gh pr comment 12 -b'${REQUEST}'`, {}],
+      [`gh pr comment 12 -b='${REQUEST}'`, {}],
+      [`gh pr comment 12 --body='${REQUEST}'`, {}],
+      [`gh pr comment -F ${file} 12`, {}],
+      [`gh pr comment --body-file ${file} 12`, {}],
+      [`gh pr comment 12 --body-file=${file}`, {}],
+      [`gh pr comment 12 --body "${REQUEST}\n\\\\d"`, { bodies: [`${REQUEST}\n\\d`] }],
+    ])
+  })
+
+  test("본문이 따옴표 없는 변수나 명령 치환이면 본문을 모른다고 남긴다", () =>
+    reads([
+      ["gh pr comment 12 --body $BODY", unknown],
+      ["gh pr comment 12 --body `make-body`", unknown],
+      ['gh pr comment 12 --body "`make-body`"', unknown],
+      ['gh api repos/o/r/issues/12/comments -f "$FIELD"', { ...unknown, repo: "o/r" }],
+    ]))
+
+  test("값을 모르는 낱말이 섞여 있어도 뒤의 본문과 대상을 읽는다", () =>
+    reads([
+      [`gh pr comment 12 $EXTRA --body '${REQUEST}'`, {}],
+      [`gh api $EXTRA repos/o/r/issues/12/comments -f body='${REQUEST}'`, { repo: "o/r" }],
+    ]))
+
+  test("저장소를 적는 옵션의 꼴과 PR 주소를 가려 읽고 다른 옵션 뒤의 선택자를 지나치지 않는다", () =>
+    reads([
+      [`gh pr comment 12 -R other/repo --body '${REQUEST}'`, { repo: "other/repo" }],
+      [`gh pr comment 12 --repo=other/repo --body '${REQUEST}'`, { repo: "other/repo" }],
+      [`gh pr comment --edit-last 12 --body '${REQUEST}'`, {}],
+      [`gh pr comment https://ghe.test/o2/r2/pull/77/ --body '${REQUEST}'`, { pr: "77", repo: "ghe.test/o2/r2" }],
+    ]))
+
+  test("본문이 없거나 댓글이 아닌 gh 명령은 읽지 않는다", () =>
+    reads([
+      ["gh pr comment 12", null],
+      [`gh pr create --body '${REQUEST}'`, null],
+      ["gh api -X POST repos/o/r/issues/12/comments", null],
+      ["gh api repos/o/r/issues/12/comments -f title=x", null],
+      ["gh api repos/o/r/issues/12/comments --field=title=x", null],
+      [`gh api repos/o/r/issues/12/labels -f body='${REQUEST}'`, null],
+      [`gh api -XGET repos/o/r/issues/12/comments -f body='${REQUEST}'`, null],
+      [`gh api --method=GET repos/o/r/issues/12/comments -f body='${REQUEST}'`, null],
+    ]))
+
+  test("gh api 의 본문 필드는 옵션의 이름과 붙여 쓴 꼴에 관계없이 읽고, 파일로 읽는 옵션만 @경로를 연다", () => {
+    const api = "gh api repos/o/r/issues/12/comments"
+    const file = join(cwd, "repo", "req.txt")
+    const other = { repo: "o/r", bodies: ["x"] }
+    reads([
+      ...["-F body=x", "--field body=x", "--raw-field body=x", "-F=body=x", "--field=body=x", "--raw-field=body=x", "-Fbody=x"].map((field): [string, Partial<ReviewCommentPost>] => [
+        `${api} ${field}`,
+        other,
+      ]),
+      ...[`-F body=@${file}`, `--field body=@${file}`, `-F=body=@${file}`, `--field=body=@${file}`, `-Fbody=@${file}`].map((field): [string, Partial<ReviewCommentPost>] => [
+        `${api} ${field}`,
+        { repo: "o/r" },
+      ]),
+      [`${api} --raw-field=body='${REQUEST}'`, { repo: "o/r" }],
+      [`${api} --raw-field=body=x --raw-field=body='${REQUEST}'`, { repo: "o/r", bodies: ["x", REQUEST] }],
+      [`${api} --input ${join(cwd, "number.json")}`, { ...unknown, repo: "o/r" }],
+      [`gh api -XPOST repos/o/r/issues/12/comments/ -f body='${REQUEST}'`, { repo: "o/r" }],
+      [`gh api --hostname=ghe.test repos/o/r/issues/12/comments -f body='${REQUEST}'`, { repo: "ghe.test/o/r" }],
+      [`gh api https://ghe.test/api/v3/repos/o/r/issues/12/comments -f body='${REQUEST}'`, { repo: "ghe.test/o/r" }],
+    ])
+  })
+
+  test("모르는 폴더로 옮긴 뒤에는 상대 경로의 본문을 읽지 않고 절대 경로에서 다시 읽는다", () =>
+    reads([
+      // 훅 프로세스의 작업 폴더에서 찾으면 읽히는 상대 경로다
+      [`cd "$DIR" && gh pr comment 12 --body-file ${relative(process.cwd(), join(outside, "req.txt"))}`, unknown],
+      ['cd "$DIR"; cd repo && gh pr comment 12 --body-file req.txt', unknown],
+      [`cd "$DIR" && gh pr comment 12 --body-file ${join(outside, "req.txt")}`, {}],
+      [`cd "$DIR"; cd ${outside} && gh pr comment 12 --body-file req.txt`, { cwd: outside }],
+      [`cd "$DIR" && gh api repos/o/r/issues/12/comments -f body='${REQUEST}'`, { repo: "o/r" }],
+      [`cd repo && gh api repos/o/r/issues/12/comments -f body='${REQUEST}'`, { repo: "o/r", cwd: join(cwd, "repo") }],
+      ...["cd", "cd -", "cd ~/repo"].map((move): [string, Partial<ReviewCommentPost>] => [`${move}; gh pr comment 12 --body '${REQUEST}'`, {}]),
+    ]))
+})
+
 test("재리뷰 상한 댓글 훅이 Bash 규칙 목록에 있다", () => {
   assert.ok(BASH_RULES.some((rule) => rule.file === "block-review-cap-comment.ts"))
 })
@@ -263,6 +375,30 @@ test("훅은 cd 뒤 상대 경로 본문 파일로 다는 요청 댓글도 막�
   const output = JSON.parse(await invoke("cd sub && gh pr comment 12 --body-file req.txt", bin)).hookSpecificOutput
   assert.equal(output.permissionDecision, "deny")
   assert.match(output.permissionDecisionReason, /재리뷰 4\/4회차가 상한에 닿았다/)
+})
+
+test("훅은 요청 댓글이 없는 봇이 설정에 함께 있어도 상한에 닿은 PR 의 요청 댓글을 막는다", async (t) => {
+  const bin = harness(t, 4)
+  const bots = [
+    { ...BOT_SETTING, login: "other-review-bot[bot]" },
+    { ...BOT_SETTING, request_comment: REQUEST },
+  ]
+  writeFileSync(join(bin.orch, "config.json"), JSON.stringify({ queue: { auto_review: { trusted_bots: bots, max_rounds: 4 } } }))
+  assert.match(await invoke(`gh pr comment 12 --body '${REQUEST}'`, bin), /재리뷰 4\/4회차/)
+})
+
+test("훅은 앞 PR 이 상한 전이거나 회차를 읽지 못해도 뒤 PR 의 요청 댓글을 막는다", async (t) => {
+  const bin = harness(t, 4)
+  const { prs, reviews } = bin.memory.state!
+  const head = "a".repeat(40)
+  prs![13] = { headRefOid: head, url: "https://github.test/o/r/pull/13" }
+  reviews![13] = snapshot(head, [head])
+  prs![14] = { headRefOid: "", url: "https://github.test/o/r/pull/14" }
+  const post = (pr: number) => `gh pr comment ${pr} --body '${REQUEST}'`
+  // 13 은 1회차, 14 는 머리 커밋을 모르고, 99 는 없는 PR 이다
+  for (const first of [13, 14, 99]) assert.match(await invoke(`${post(first)}; ${post(12)}`, bin), /PR #12 재리뷰 4\/4회차/, `PR ${first}`)
+  bin.memory.failures = { "pulls.reviews": [{ kind: "exit", code: 1, stderr: "graphql down" }] }
+  assert.match(await invoke(`${post(12)}; ${post(12)}`, bin), /PR #12 재리뷰 4\/4회차/)
 })
 
 test("훅은 상한 전의 요청 댓글을 막지 않는다", async (t) => {
