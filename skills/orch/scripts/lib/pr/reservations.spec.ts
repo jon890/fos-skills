@@ -352,6 +352,36 @@ describe("choose", () => {
     assert.deepEqual(got.list, [res("feat-c", "V14"), got.reservation])
   })
 
+  test("같은 브랜치가 다른 모듈에 같은 설명으로 예약했어도 그 예약을 주거나 지우지 않는다", () => {
+    const web = res("feat-a", "V7", "add_index", "web")
+    const got = choose(input({ reservations: [res("feat-c", "V14"), web] }))
+    assert.equal(got.reservation.path, "db/api/V15__add_index.sql")
+    assert.deepEqual(got.list, [res("feat-c", "V14"), web, got.reservation])
+  })
+
+  test("again 은 이 브랜치에 예약이 없으면 거부하지 않고 새 번호를 준다", () => {
+    const got = choose(input({ again: true }))
+    assert.equal(got.reservation.label, "V15")
+    assert.equal(got.renewed, false)
+  })
+
+  test("again 은 예약이 여럿이어도 설명이 같은 예약만 다시 정하고, 옛 번호를 함께 줘도 자기 설명과 겹친다고 막지 않는다", () => {
+    const mine = res("feat-a", "V15", "add_index")
+    const other = res("feat-a", "V16", "other")
+    const open = [{ branch: "feat-b", migrations: [mig("api", "V15")] }]
+    for (const againLabel of [undefined, "V15"]) {
+      const got = choose(input({ again: true, againLabel, open, reservations: [mine, other] }))
+      assert.equal(got.reservation.path, "db/api/V17__add_index.sql", String(againLabel))
+      assert.deepEqual(got.list, [other, got.reservation], String(againLabel))
+    }
+  })
+
+  test("같은 브랜치 PR 에 같은 번호의 파일이 둘이면 again 은 그 번호를 다시 주지 않는다", () => {
+    const mine = res("feat-a", "V15", "add_index")
+    const open = [{ branch: "feat-a", migrations: [mig("api", "V15"), { ...mig("api", "V15"), path: "db/api/V15__second.sql" }] }]
+    assert.equal(choose(input({ again: true, open, reservations: [mine] })).reservation.label, "V16")
+  })
+
   test("다른 모듈의 번호는 세지 않는다", () => {
     const got = choose(input({ baseMax: null, open: [{ branch: "feat-b", migrations: [mig("web", "V40")] }], reservations: [res("feat-c", "V9", "x", "web")] }))
     assert.equal(got.reservation.label, "V1")
@@ -787,6 +817,65 @@ describe("choose 의 ADR", () => {
         ),
       ReserveRejected,
     )
+  })
+
+  test("같은 브랜치 PR 에 예약과 번호는 같고 경로가 다른 ADR 이 있으면 again 은 그 번호를 다시 주지 않는다", () => {
+    const mine = adrRes("feat-a", "ADR-020", "reserve-adr-number")
+    const open = [{ branch: "feat-a", migrations: [adr("ADR-020")] }]
+    assert.equal(choose(adrInput({ again: true, open, reservations: [mine] })).reservation.label, "ADR-021")
+  })
+
+  test("날짜 꼴에서 다른 날이나 다른 모듈의 같은 설명은 겹친다고 막지 않는다", () => {
+    const api: Reservation = { ...datedRes("feat-c", "20261210", "cache-key"), module: "api", path: "modules/api/docs/adr/ADR-20261210-cache-key.md" }
+    const got = choose(adrInput({ name: "cache key", decided: "20261210", baseMax: dated("20261208", "cache-key"), open: [], reservations: [api] }))
+    assert.equal(got.reservation.path, "docs/adr/ADR-20261210-cache-key.md")
+    assert.deepEqual(got.list, [api, got.reservation])
+  })
+
+  test("날짜 꼴 폴더의 위치가 바뀌면 옛 폴더의 예약을 다시 주지 않고 새 폴더의 경로로 정한다", () => {
+    const mine = datedRes("feat-a", "20261208", "cache-key")
+    const got = choose(adrInput({ name: "cache key", dir: "docs/decisions", baseMax: dated("20261207", "other"), open: [], reservations: [mine] }))
+    assert.equal(got.reused, false)
+    assert.equal(got.reservation.path, `docs/decisions/ADR-${localDateDigits(NOW)}-cache-key.md`)
+    assert.deepEqual(got.list, [got.reservation])
+  })
+
+  test("날짜 꼴에서 again 은 저장된 날이 겹쳐도 예약 시각의 날로 다시 정하고, 결정한 날을 주면 그 날을 쓴다", () => {
+    const at = "2026-12-10T12:00:00.000Z"
+    const mine = datedRes("feat-a", "20261208", "cache-key")
+    const open = [{ branch: "feat-b", migrations: [dated("20261208", "cache-key")] }]
+    const args = adrInput({ again: true, name: "cache key", at, baseMax: dated("20261209", "other"), open, reservations: [mine] })
+    const today = choose(args)
+    assert.equal(today.reservation.label, `ADR-${localDateDigits(at)}`)
+    assert.equal(today.renewed, false)
+    assert.deepEqual(today.list, [today.reservation])
+    const renamed = choose({ ...args, name: "new title", decided: "20261205" })
+    assert.equal(renamed.reservation.path, "docs/adr/ADR-20261205-new-title.md")
+  })
+
+  test("날짜 꼴에서 again 은 우리 브랜치 PR 에 이미 올린 그 파일과 겹친다고 막지 않는다", () => {
+    const mine = datedRes("feat-a", "20261208", "cache-key")
+    const open = [{ branch: "feat-a", migrations: [dated("20261208", "cache-key")] }]
+    const got = choose(adrInput({ again: true, name: "cache key", decided: "20261208", baseMax: dated("20261207", "other"), open, reservations: [mine] }))
+    assert.equal(got.reservation.path, mine.path)
+  })
+
+  test("같은 날의 예약이 한 브랜치에 둘이면 again 에 준 날짜만으로 아무거나 고르지 않고 거부한다", () => {
+    const reservations = [datedRes("feat-a", "20261208", "first"), datedRes("feat-a", "20261208", "second")]
+    assert.throws(
+      () => choose(adrInput({ again: true, againLabel: "ADR-20261208", name: "new title", baseMax: dated("20261207", "other"), open: [], reservations })),
+      (error: unknown) => error instanceof ReserveRejected && /여럿이다.*-first\.md.*-second\.md/.test((error as Error).message),
+    )
+  })
+
+  test("기준 브랜치에 ADR 이 없으면 이 모듈의 예약으로만 날짜 꼴과 접두사를 정한다", () => {
+    const empty = { baseMax: null, open: [] }
+    const same = choose(adrInput({ ...empty, name: "another", decided: "20261208", reservations: [datedRes("feat-c", "20261208", "first")] }))
+    assert.equal(same.reservation.path, "docs/adr/ADR-20261208-another.md")
+    for (const name of ["ADR-20261208", "ADR-B07"]) {
+      const api: Reservation = { ...datedRes("feat-c", "20261208", "x"), module: "api", version: [Number(name.replace(/\D/g, ""))], label: name, path: `modules/api/docs/adr/${name}-x.md` }
+      assert.equal(choose(adrInput({ ...empty, reservations: [api] })).reservation.path, "docs/adr/001-reserve-adr-number.md", name)
+    }
   })
 
   test("예약 시각을 날짜로 읽지 못하면 거부한다", () => {
