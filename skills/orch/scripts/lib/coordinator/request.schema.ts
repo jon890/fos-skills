@@ -84,7 +84,8 @@ export type RequestRecord = {
   ack_notice_at: string | null
   // 받는 쪽과 보낸 쪽의 보드 항목 id. 새 id 는 `req-<받는 저장소 이름>-<n>` 이고, 두 저장소가 같은 보드를 쓰면 from 은 null 이다.
   // pending 은 아직 보드에 반영하지 못한 쪽이다. 옛 기록은 id 가 `req-<n>` 이고 pending 이 없을 수 있다
-  board: { to: string; from: string | null; pending?: Array<"to" | "from"> }
+  // retry 는 일반 요청에서 설정이 깨져 보드 파일을 찾지 못한 쪽이다. 루프가 알림 없이 보드만 다시 쓰고 뺀다. 연동 요청은 pending 이 같은 일을 해 두지 않는다
+  board: { to: string; from: string | null; pending?: Array<"to" | "from">; retry?: Array<"to" | "from"> }
   history: RequestHistory[]
   // 연동 요청의 전송 ID. 받는 저장소, from.repo, from.run(null 포함), 이 값이 모두 같으면 같은 전송이다. 제목과 본문까지 같으면 기존 요청 번호를 돌려주고, 다르면 거절한다.
   // `knowledge-public-` 으로 시작하는 공개 지식 요청은 보드 항목과 받는 메인 알림 없이 전달로 적는다. 받는 메인의 공개 처리가 후보마다 결과를 정한 뒤 한 번 답하고, `finish-pr` 은 이 요청을 닫지 않는다
@@ -193,6 +194,7 @@ export function isIntactRequest(r: RequestRecord): boolean {
     typeof r.board?.to !== "string" ||
     !(r.board.from === null || typeof r.board.from === "string") ||
     (r.board.pending !== undefined && (!Array.isArray(r.board.pending) || r.board.pending.some((s) => s !== "to" && s !== "from"))) ||
+    (r.board.retry !== undefined && (!Array.isArray(r.board.retry) || r.board.retry.some((s) => s !== "to" && s !== "from"))) ||
     (r.response_version !== undefined && (!Number.isSafeInteger(r.response_version) || r.response_version < 1)) ||
     (r.knowledge !== undefined && (!r.knowledge || !Array.isArray(r.knowledge.lines) || !r.knowledge.lines.every((line) => typeof line === "string") || typeof r.knowledge.at !== "string")) ||
     (r.issue !== undefined && (typeof r.issue !== "string" || !/^https:\/\/github\.com\/[\w.-]+\/[\w.-]+\/issues\/[1-9]\d*$/.test(r.issue))) ||
