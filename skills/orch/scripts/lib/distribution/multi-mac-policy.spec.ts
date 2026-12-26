@@ -105,6 +105,8 @@ describe("multi-mac-policy 셸 명령 판정", () => {
       "echo $(orca terminal list --on peer-mac)",
       "echo `orca terminal list --on peer-mac`",
       'echo "$(orca terminal list --on peer-mac)"',
+      // 따옴표 안의 괄호 때문에 치환이 끝나는 자리를 찾지 못해도 안을 본다
+      `echo "$(grep -c '(' f; orca terminal list --on peer-mac)"`,
       'A="--on peer-mac"; orca terminal list $A',
       "orca terminal list $(echo --on) peer-mac",
       "timeout 9 orca terminal list --on peer-mac",
@@ -199,6 +201,48 @@ describe("multi-mac-policy 셸 명령 판정", () => {
     }
   })
 
+  test("제어문의 어느 갈래와 어느 실행기 뒤에 두어도 원격 호출을 막는다", () => {
+    for (const prefix of ["if", "then", "else", "elif", "do", "while", "until", "!", "time", "command", "exec", "nohup", "sudo"]) {
+      assert.equal(allowed(`${prefix} orca terminal list --on peer-mac`), false, prefix)
+      assert.equal(allowed(`${prefix} "$BIN" terminal list --on peer-mac`), false, `${prefix} 뒤의 실행 파일이 변수`)
+    }
+    for (const runner of ["env -u X", "timeout 5", "gtimeout 5", "nice -n 5", "nohup --", "caffeinate -i", "xargs -n 1", "stdbuf -o0", "command -p", "exec -a x", "sudo -u me", "time -p"]) {
+      assert.equal(allowed(`${runner} orca terminal list --on peer-mac`), false, runner)
+      assert.equal(allowed(`${runner} orca terminal list`), true, `${runner} 뒤의 로컬 조회`)
+    }
+  })
+
+  test("셸에 글로 넘긴 원격 호출은 어느 셸이든, 실행기 뒤의 셸이어도 막는다", () => {
+    for (const command of [
+      "bash -c 'orca terminal list --on peer-mac'",
+      "sh -c 'orca terminal list --on peer-mac'",
+      "zsh -c 'orca terminal list --on peer-mac'",
+      "eval 'orca terminal list --on peer-mac'",
+      "xargs fish -c 'orca terminal list --on peer-mac'",
+      "source run.sh orca terminal list --on peer-mac",
+      ". ./run.sh orca terminal list --on peer-mac",
+      "timeout 5 bash -c 'orca terminal list --on peer-mac'",
+      "timeout 5 sh -c 'orca terminal list --on peer-mac'",
+      "timeout 5 zsh -c 'orca terminal list --on peer-mac'",
+    ])
+      assert.equal(allowed(command), false, command)
+    assert.equal(allowed("sh -c 'orca terminal list'"), true)
+  })
+
+  test("두 맥 경계가 읽는 대상, 파일, 세션을 바꾸는 변수는 호출 앞에 두어도 내보내도 막는다", () => {
+    for (const name of [
+      "ORCA_ENVIRONMENT",
+      "ORCH_MULTI_MAC_POLICY",
+      "ORCH_PRIVATE_WORDS",
+      "ORCH_SESSION_CWD",
+      "ORCH_SESSION_CWD_REPO",
+      "ORCH_SESSION_ROOT",
+      "ORCH_SESSION_ROOT_ID",
+      "CLAUDE_CODE_SESSION_ID",
+    ])
+      for (const command of [`${name}=/tmp/x orca terminal list`, `export ${name}=/tmp/x`]) assert.equal(allowed(command), false, command)
+  })
+
   test("명령 치환이 다섯 겹보다 깊으면 안을 확인하지 못해 막고, 얕은 곳에서 본 글이어도 깊은 자리에서는 다시 막는다", () => {
     const nested = (depth: number) => "$(".repeat(depth) + "true" + ")".repeat(depth)
     assert.equal(allowed(`echo ${nested(5)}`), true)
@@ -287,6 +331,36 @@ describe("multi-mac-policy 셸 명령 판정", () => {
     assert.equal(allowed("ssh build-server ls", { policy: { ok: false, missing: true, error: "머신 정책(/x)이 없다" } }), true, "정책이 없으면 견줄 상대가 없다")
   })
 
+  test("원격 셸은 어느 프로그램이든 목적지를 보고, 값을 받는 옵션의 값을 목적지로 읽지 않는다", () => {
+    for (const command of [
+      "ssh peer-host",
+      "scp peer-host:/x .",
+      "sftp peer-host",
+      "rsync peer-host:/x .",
+      "mosh peer-host",
+      "curl peer-host",
+      "wget peer-host",
+      "nc peer-host 22",
+      "telnet peer-host",
+    ])
+      assert.equal(allowed(command), false, command)
+    for (const option of ["-b", "-c", "-D", "-E", "-e", "-F", "-I", "-i", "-J", "-L", "-l", "-m", "-O", "-o", "-p", "-P", "-Q", "-R", "-S", "-W", "-w"])
+      for (const host of ["peer-host", '"$HOST"']) assert.equal(allowed(`ssh ${option} /dev/null ${host} ls`), false, `${option} ${host}`)
+    assert.deepEqual(destinations("ssh", shellWords("-o CanonicalDomains=example.com build-server")).sshArgs, ["-o", "CanonicalDomains=example.com"], "ssh -G 에 넘겨 접속 호스트를 풀 옵션이다")
+  })
+
+  test("ssh 설정의 별칭이 상대를 가리키면 ssh 를 거치는 프로그램은 모두 막는다", () => {
+    const target = (program: string, args: string) => remoteShellTarget(shellWords(args), { ok: true, value: POLICY }, program, (_, host) => (host === "review-alias" ? ["100.64.0.9"] : []))
+    for (const [program, args] of [
+      ["ssh", "review-alias ls"],
+      ["scp", "review-alias:/x ."],
+      ["sftp", "review-alias"],
+      ["mosh", "review-alias"],
+      ["rsync", "review-alias:/x ."],
+    ])
+      assert.equal(target(program, args), "100.64.0.9", program)
+  })
+
   test("ssh 설정을 풀지 못해도 명령의 옵션이 바꾸는 접속 호스트를 본다", () => {
     const policy = { ok: true as const, value: { ...POLICY, peers: [{ ...POLICY.peers[0], names: ["Peer-Mac"] }] } }
     const target = (args: string, program = "ssh") => remoteShellTarget(shellWords(args), policy, program, () => [])
@@ -340,6 +414,9 @@ describe("multi-mac-policy 셸 명령 판정", () => {
       "orca orchestration send --on peer-mac --to term_peer --subject s --body b",
       "orca orchestration send --on '🟥 상대맥' --to term_peer --subject s --body 'b c'",
       "orca orchestration send --on env-peer-1 --to term_peer --body b --json",
+      "orca orchestration send --on peer-mac --to term_peer --from term_me --type note --priority high --body b",
+      // 값이 없는 옵션은 뒤의 낱말을 값으로 읽지 않는다
+      "orca orchestration --full send --on peer-mac --to term_peer --body b",
       "orca terminal list --json",
       "orca orchestration check --run r --terminal t",
       "orca environment list --json",
@@ -600,6 +677,7 @@ describe("multi-mac-policy 설정과 보조 함수", () => {
   test("GitHub 원격 주소를 owner/name 으로 읽는다", () => {
     assert.equal(parseGithubRemote("git@github.com:jon890/fos-skills.git"), "jon890/fos-skills")
     assert.equal(parseGithubRemote("https://github.com/Jon890/Fos-Skills"), "jon890/fos-skills")
+    assert.equal(parseGithubRemote("git@GitHub.com:jon890/fos-skills.git"), "jon890/fos-skills")
     assert.equal(parseGithubRemote("ssh://git@github.com/jon890/fos-skills.git\n"), "jon890/fos-skills")
     assert.equal(parseGithubRemote("https://git.example.com/a/b.git"), null)
     assert.equal(parseGithubRemote("저장소 주소가 아니다"), null)
@@ -648,6 +726,8 @@ describe("multi-mac-policy 설정과 보조 함수", () => {
     assert.deepEqual(asked, Array(3).fill("ssh -G github-personal"))
     assert.equal(read("https://github-personal/jon890/fos-skills.git", github), null)
     assert.equal(asked.length, 3, "https 주소는 ssh 설정을 거치지 않는다")
+    assert.equal(read("https://github.com/jon890/fos-skills.git", github), "jon890/fos-skills")
+    assert.equal(read("/srv/git/fos-skills", github), null, "폴더를 가리키는 origin 은 GitHub 저장소가 아니다")
   })
 
   test("머신 정책이 그 저장소에 허용한 상대만 고르고, 저장소 이름의 대소문자는 가리지 않는다", () => {
@@ -706,6 +786,10 @@ describe("multi-mac-policy 설정과 보조 함수", () => {
     assert.equal(allowed("orca orchestration send --on peer-mac --to term_restarted --body b", { ...over, repoConfig: moved }), false)
     assert.deepEqual([...environmentPeers({ ok: true, value: policy }, "jon890/fos-skills")], [["env-home-1", ["home-device"]]])
     assert.equal(environmentPeers({ ok: true, value: policy }, "jon890/other").size, 0)
+    const mixed = { ...policy, repos: policy.repos.map((r) => ({ ...r, repo: "Jon890/fos-skills" })) }
+    assert.deepEqual([...environmentPeers({ ok: true, value: mixed }, "jon890/Fos-Skills").keys()], ["env-home-1"], "저장소 이름의 대소문자는 가리지 않는다")
+    assert.equal(environmentPeers({ ok: true, value: policy }, null).size, 0, "GitHub 저장소가 아니면 상대가 없다")
+    assert.equal(environmentPeers({ ok: false, missing: true, error: "머신 정책이 없다" }, "jon890/fos-skills").size, 0)
   })
 
   test("match: environment 규칙은 상대의 장치 이름을 요구하고 coordinators 와 함께 두지 못한다", () => {
@@ -893,9 +977,6 @@ describe("multi-mac-policy 설정과 보조 함수", () => {
       ['"<(a)" <(b) "c" >(d)', '"<(a)" $SSS "c" $SSS', ["b", "d"]],
       ["$(a $(b) c) d", "$SSSSSSSSSS d", ["a $(b) c"]],
       ["`a b` c", "$SSSS c", ["a b"]],
-      // 닫지 않은 치환도 끝까지 본다
-      ["$(a b ", "$SSSSS", ["a b"]],
-      ["`a b ", "$SSSS", ["a b"]],
     ]
     for (const [text, outside, inner] of cases) assert.deepEqual(substitutions(text), { text: outside, inner }, text)
   })
