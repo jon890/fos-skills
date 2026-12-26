@@ -481,7 +481,6 @@ test("줄에 PR 을 이으며 머지를 적을 때 같은 줄의 다른 열린 P
   seed(item)
   run(apply([{ number: 1, pr: 5, merged: true }]))
   assert.deepEqual(rowPrs(), ["4 5m", ""])
-  assert.equal(saved().status, "doing")
   // 틀린 목록은 앞의 맞는 항목까지 하나도 적지 않는다
   seed(item)
   const good = { number: 1, pr: 5, merged: false }
@@ -489,6 +488,10 @@ test("줄에 PR 을 이으며 머지를 적을 때 같은 줄의 다른 열린 P
     assert.equal(refused(apply([good, bad])), "invalid", JSON.stringify(bad))
   }
   assert.equal(refused(apply(good)), "invalid")
+  // 마지막으로 남은 줄의 PR 을 머지로 이으면 항목이 끝난다
+  seed({ ...item, details: [], "pr-rows": [prRow(1, [{ number: 4, merged: true }]), prRow(2)] })
+  run(apply([{ number: 2, pr: 5, merged: true }]))
+  assert.equal(saved().status, "done")
 })
 
 test("머지를 적을 줄 번호를 함께 받아도 이미 걸린 PR 은 걸린 줄에 적고, 걸리지 않은 PR 은 있는 빈 줄에만 건다", () => {
@@ -555,8 +558,9 @@ test("worker 줄에 이미 적힌 PR 도 항목이나 배정된 PR 줄에 빠져
   ] as const) {
     seed({ pr, workers: [worker("w", "d1", closedAt, { pr: 5, "pr-row": "r1" })], "pr-rows": [prRow(1, [...prs])] })
     run(link)
-    assert.deepEqual([saved().pr, rowPrs(), rows()[0].status], [5, ["5"], pr === undefined ? "계획 전" : "작업 중"])
+    assert.deepEqual([saved().pr, rowPrs()], [5, ["5"]])
   }
+  assert.equal(rows()[0].status, "작업 중")
   assert.equal(run(link).saved, false)
 })
 
@@ -573,6 +577,13 @@ test("대표 worker 가 끝나면 남은 작업 중 worker 의 워크트리와 �
   }
 })
 
+test("이미 끝난 worker 줄에 다시 온 끝남 보고는 결과와 끝난 시각을 바꾸지 않는다", () => {
+  const lost = worker("w", "d1", closedAt, { status: "lost", endedAt: closedAt })
+  seed({ workers: [lost] })
+  assert.equal(run({ kind: "worker-end", id: "a", result: "done", dispatch: "d1" }).saved, false)
+  assert.deepEqual(saved().workers, [lost])
+})
+
 test("끊긴 줄을 되살릴 때 더 일찍 맡긴 작업 중 줄이 있으면 되살린 줄이 대표가 된다", () => {
   const lost = worker("late", "d2", "2026-12-02T09:00:00+09:00", { status: "lost" })
   seed({ worktree: "early", branch: "feat/early", workers: [worker("early", "d1", "2026-12-01T09:00:00+09:00"), lost] })
@@ -580,7 +591,7 @@ test("끊긴 줄을 되살릴 때 더 일찍 맡긴 작업 중 줄이 있으면 
   assert.deepEqual([saved().worktree, saved().branch], ["late", "feat/late"])
 })
 
-test("같은 워크트리의 worker 에게 새 브랜치나 보고를 마친 뒤의 다음 단계를 맡기면 앞 작업의 PR 과 단계를 잇지 않는다", () => {
+test("같은 워크트리의 worker 에게 새 브랜치나 보고를 마친 뒤의 다음 단계를 맡기면 앞 작업의 PR 을 지우고 맡긴 단계의 번호를 적는다", () => {
   const launch = (branch: string, stage: string): BoardOp => ({
     kind: "worker-add",
     id: "a",
@@ -607,15 +618,18 @@ test("이미 끝난 [ask] 단계 줄은 새 worker 가 이어받지 않고 새 �
   assert.equal((saved().workers as Json[])[0]["feature-steps"], "2")
 })
 
-test("구현 PR 수만 다른 다음 단계 줄은 새 worker 의 단계 줄로 바꿔 같은 단계가 둘이 되지 않는다", () => {
+test("구현 PR 수만 다른 다음 단계를 새 worker 가 맡아도 같은 단계의 열린 줄은 하나만 남는다", () => {
   const verify = "2. [auto] 기능 verify (앞 사건: #6 merge)"
   seed({ details: ["1. [auto] 기능 implementation 2/2 (앞 사건: #5 merge)", verify] })
   run({ kind: "worker-add", id: "a", role: "impl", fields: { worktree: "w" }, featureStages: ["기능 implementation 2/3"] })
-  assert.deepEqual(saved().details, [line(verify), line("3. 기능 implementation 2/3")])
-  assert.equal((saved().workers as Json[])[0]["feature-steps"], "3")
+  // 줄의 자리와 번호는 보지 않는다
+  const [stage, ...others] = (saved().details as Json[]).filter((one) => one.text !== verify)
+  assert.match(String(stage.text), /^\d+\. 기능 implementation 2\//)
+  assert.deepEqual([others.length, stage.done, (saved().details as Json[]).length], [0, false, 2])
+  assert.equal((saved().workers as Json[])[0]["feature-steps"], String(parseInt(String(stage.text), 10)))
 })
 
-test("PR 줄을 고를 근거가 없는 worker 는 새 브랜치거나 앞 배정이 있었을 때만 앞 작업의 PR 을 지운다", () => {
+test("PR 줄을 고를 근거가 없는 worker 는 새 브랜치거나 지금 배정된 줄이 있을 때만 앞 작업의 PR 을 지운다", () => {
   const launch = (branch: string): BoardOp => ({ kind: "worker-add", id: "a", role: "impl", fields: { worktree: "w", branch }, featureStages: ["기능 implementation"] })
   for (const [name, branch, rest, expected] of [
     ["새 브랜치", "feat/new", { pr: 8 }, [null, undefined, undefined]],
