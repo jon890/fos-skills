@@ -33,6 +33,7 @@
 // (머지 전에 worker_done 을 보낸 worker 를 이어 맡길 때. lib/worker/continue-worker.ts). --spec 없이는 쓰지 못한다(종료 코드 2).
 // --agent/--model/--effort 는 send 거절 뒤 새로 띄우는 복구 경로에서만 실행 설정을 바꾼다.
 // --hold 는 활성 dispatch 에 메시지를 전달한 뒤 재촉을 건너뛸 조건을 적는다. 같은 dispatch 에 다음 메시지를 전달하면 대기가 풀린다.
+// --reply-to 의 질문이나 막힘을 다른 worker 가 보낸 것이 확실하면 답하지 않고 5 다(foreignAsker). 같은 worker 가 이어 띄운 dispatch 의 것과, 보낸 dispatch 를 확인하지 못한 것에는 답한다.
 // 결정 수락 답은 --reply-to 스레드에만 보내며 이미 답이 있으면 다시 보내지 않는다.
 // 보내기 전에 화면을 읽어 사용 한도 화면(limitedScreen)이나 선택 창(core/screen.ts 의 choicePrompt)이면 보내지 않고 6 이다. 보낸 글자가
 // 선택으로 먹힐 수 있다. 활성 dispatch 와 끝난 dispatch 의 --spec 에 적용한다. 구조화 worker 와 화면을 읽지 못한 worker 에는 그대로 보낸다.
@@ -47,7 +48,7 @@
 // 다른 orch 스크립트는 프로세스를 띄우지 않고 sendToWorker 를 부른다(아래 「함수로 부르기」). CLI 입구(orch worker send)는 그대로다.
 // 짧은 출력은 REPLIED, SENT, DELIVERED, FOLLOW-UP <앞 dispatch> <새 dispatch> <새 Task>,
 // RESUMED, RESTARTED, ENDED, NOTE, FAIL 이다. RESUMED 는 살아 있는 터미널에 이어 띄울 때만 낸다. 복구 자식에는 짧은 출력 신호를 넘긴다.
-// 종료 코드: 0 전달됨, 1 띄우기나 보내기 준비의 실패, 클라우드에서 도는 지시서의 거절(기록을 읽지 못한 때도 같다), 2 사용법/지시서 오류, 3 끝나서 보낼 수 없음, 4 클라우드 세션이나 worker 에 갔는지 모름(자동으로 다시 보내지 않는다), 5 Orca/영수증 오류나 이어 띄우는 중이거나 다른 dispatch 가 이어받아 보내지 않음, 6 한도 화면이나 선택 창이라 보내지 않음.
+// 종료 코드: 0 전달됨, 1 띄우기나 보내기 준비의 실패, 클라우드에서 도는 지시서의 거절(기록을 읽지 못한 때도 같다), 2 사용법/지시서 오류, 3 끝나서 보낼 수 없음, 4 클라우드 세션이나 worker 에 갔는지 모름(자동으로 다시 보내지 않는다), 5 Orca/영수증 오류나 이어 띄우는 중이거나 다른 dispatch 가 이어받았거나 다른 worker 의 질문이라 보내지 않음, 6 한도 화면이나 선택 창이라 보내지 않음.
 
 import { guardWrite, MAIN_GUARD_OPTIONS } from "../lib/coordinator/main-guard.ts"
 import { orchContext } from "../lib/bundle.ts"
@@ -287,10 +288,10 @@ function describe(dispatchId: string): Described {
 }
 
 // start 와 한 worker 로 이어진 dispatch 들. 후속 지시와 다시 띄우기는 띄우기 이력의 retry_of 에, 짧은 글로 생긴 dispatch 와 이어 띄우기는 연결 기록에 남아 함께 따라간다.
-// tasks 는 이력이 아는 dispatch 의 Task 다. unread 는 빠진 것이 있을 수 있는 이유다
+// ancestors 면 앞 dispatch 와 거기서 갈라진 것도 넣는다. tasks 는 이력이 아는 dispatch 의 Task 다. unread 는 빠진 것이 있을 수 있는 이유다
 type Line = { dispatches: Set<string>; tasks: Map<string, string>; unread: string[] }
 
-function workerLine(repo: string, start: string): Line {
+function workerLine(repo: string, start: string, ancestors = false): Line {
   const line: Line = { dispatches: new Set([start]), tasks: new Map(), unread: [] }
   const steps: { before: string; after: string }[] = []
   try {
@@ -312,7 +313,10 @@ function workerLine(repo: string, start: string): Line {
   const { dispatches } = line
   for (let size = 0; size !== dispatches.size;) {
     size = dispatches.size
-    for (const { before, after } of steps) if (dispatches.has(before)) dispatches.add(after)
+    for (const { before, after } of steps) {
+      if (dispatches.has(before)) dispatches.add(after)
+      else if (ancestors && dispatches.has(after)) dispatches.add(before)
+    }
   }
   if (broken.some((before) => before === null || dispatches.has(before))) line.unread.push("이어 띄운 기록에 손상된 줄이 있어 이어진 dispatch 를 모두 확인하지는 못했다")
   return line
@@ -581,6 +585,47 @@ function sendNew(dispatchId: string, body: string, run: string): Json {
   const subject = Array.from(body.split("\n")[0].trim()).slice(0, SUBJECT_MAX).join("") || "코디네이터 후속 지시"
   const base = ["orchestration", "send", ...(run ? ["--run", run] : []), "--to", `dispatch:${dispatchId}`, "--subject", subject, "--body", body]
   return sendAsResult(base, run)
+}
+
+// id 의 질문이나 막힘을 보낸 dispatch 와 그 발신자. 찾지 못했거나 보낸 dispatch 가 적혀 있지 않으면 null 이다.
+// 메일함에서 밀려난 것은 Run 의 질문 조회로, 다른 Run 의 것은 전체 메일함으로 찾는다. 읽지 못한 곳은 건너뛴다
+function askerOf(id: string, run: string): { dispatch: string; sender: string } | null {
+  const reads = [
+    ...(run ? [["inbox", "--terminal", `run:${run}`, "--limit", "200"]] : []),
+    ...(run && !current().crossRun ? [["check", "--run", run, "--all", "--types", "question,escalation"]] : []),
+    ["inbox", "--limit", "200"],
+  ]
+  for (const read of reads) {
+    let row: Json | undefined
+    try {
+      row = rows(workerOrcaJson(["orchestration", ...read]).messages).find((message) => message.id === id)
+    } catch (e) {
+      if (!(e instanceof OrcaFailed)) throw e
+    }
+    if (!row) continue
+    const sender = senderOf(row)
+    const dispatch = String(context(row)[1] ?? "") || (/^dispatch:(.+)$/.exec(sender)?.[1] ?? "")
+    return ASKS.has(String(row.type)) && dispatch ? { dispatch, sender } : null
+  }
+  return null
+}
+
+// --reply-to 의 질문을 다른 worker 가 보낸 것이 확실하면 그 dispatch, 아니면 null 이다.
+// 기록에서 이어진 dispatch 거나 Orca 의 Task 나 터미널이 같으면 같은 worker 다. 이어 띄운 기록을 다 읽지 못했으면 확실하지 않다
+function foreignAsker(id: string, run: string, dispatchId: string, described: Described): string | null {
+  const asker = askerOf(id, run)
+  const { handle, taskId } = described
+  if (!asker || [`dispatch:${dispatchId}`, handle].filter(Boolean).includes(asker.sender)) return null
+  const line = workerLine(recordPlace(described.worktree), dispatchId, true)
+  if (line.dispatches.has(asker.dispatch) || line.unread.length) return null
+  try {
+    const shown = describe(asker.dispatch)
+    if ((taskId && shown.taskId === taskId) || (handle && shown.handle === handle)) return null
+  } catch (e) {
+    // 질문에 적힌 dispatch 와 기록만으로 다른 worker 다. 잘못 막으면 다시 보내면 되지만 다른 worker 에게 간 답은 되돌리지 못한다
+    if (!(e instanceof OrcaFailed)) throw e
+  }
+  return asker.dispatch
 }
 
 // 이미 답한 question 이면 다음 후보로 한 번만 더 시도한다. 답을 단 메시지 id 와 새 답의 id 를 낸다.
@@ -1048,6 +1093,15 @@ async function send(argv: string[]): Promise<number> {
     if (blocked) {
       out(`send-to-worker: ${blocked}`)
       return 6
+    }
+    if (a.replyTo && body) {
+      const asker = foreignAsker(a.replyTo, run, a.dispatch, described)
+      if (asker) {
+        out(
+          `send-to-worker: ${a.replyTo} 는 ${a.dispatch} 가 아니라 ${asker} 가 보낸 질문이라 답하지 않았다. 그 worker 에게 답하려면 --dispatch ${asker} 로, ${a.dispatch} 에 보낼 지시면 --reply-to 대신 --no-reply 로 보낸다`,
+        )
+        return 5
+      }
     }
     if (decisionAck) return acknowledgeDecision(decisionAck, run, a.dispatch, handle, a.hold ?? DECISION_HOLD)
     if (ACTIVE.has(String(status))) {

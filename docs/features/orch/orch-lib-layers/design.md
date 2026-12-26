@@ -114,6 +114,8 @@
 - **그사이 살아난 dispatch 는 전달로 끝낸다.** 영수증이 `delivered` 면 새 Task 가 없으므로 기록을 만들지 않고 0 으로 끝난다.
 - **실행 설정은 새 dispatch 의 실제 값에서 읽는다.** 없으면 앞 dispatch 의 기록에서 물려받는다. 지시서에 적은 모델 선택은 검사에만 쓰고, 실제와 다르면 알린다.
 
+**`--reply-to` 는 다른 worker 의 질문에 답하지 않는다.** 답은 그 질문을 보낸 worker 에게 가기 때문이다. 같은 worker 가 이어 띄운 dispatch 의 질문과, 보낸 dispatch 를 확인하지 못한 질문에는 답한다.
+
 종료 코드는 `worker/send-to-worker.ts` 머리 주석에 있다.
 
 ### 루프 알림 보내기

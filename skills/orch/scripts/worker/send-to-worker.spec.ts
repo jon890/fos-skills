@@ -677,6 +677,97 @@ describe("답할 메시지 고르기", () => {
   })
 })
 
+describe("--reply-to 로 준 질문을 보낸 worker", () => {
+  const replied = () => lines("orca orchestration reply").map((line) => line.split(" ")[4])
+  const QUESTION = message("m_q", "dispatch:ctx_2", "question", 5)
+  const other = (more: Json = {}): Json => ({
+    dispatch: { id: "ctx_2", status: "dispatched", runId: "run_x", taskId: "task_2", ...more.dispatch },
+    worker: { agentTerminalHandle: "term_2", ...more.worker },
+  })
+  function store(name: string, ...rows: (Json | string)[]): void {
+    mkdirSync(join(tmp, "orch/state"), { recursive: true })
+    writeFileSync(join(tmp, "orch/state", name), rows.map((row) => (typeof row === "string" ? row : JSON.stringify(row))).join("\n") + "\n")
+  }
+
+  for (const status of ["running", "completed"])
+    test(`다른 worker 의 질문이면 답하지 않고 그 질문을 보낸 dispatch 를 알린다: ${status}`, async () => {
+      for (const row of [QUESTION, { ...QUESTION, type: "escalation" }, { ...message("m_q", "term_2", "question"), payload: { dispatchId: "ctx_2" } }])
+        for (const args of [[], ["--spec", join(tmp, "next.md")]]) {
+          state({ dispatches: { ...worker(status), ctx_2: other() }, terminals: [{ handle: "term_w" }], inbox: [row] })
+          const r = await send("--body", "그렇게 한다", "--reply-to", "m_q", ...args)
+          assert.equal(r.code, 5, both(r))
+          assert.match(r.stdout, /^send-to-worker: m_q 는 ctx_1 가 아니라 ctx_2 가 보낸 질문이라 답하지 않았다/m)
+          // 가지 않은 것이 분명해 부르는 쪽이 갔는지 모르는 것으로 보지 않는다
+          assert.equal(lostReason(r), null)
+        }
+      assert.deepEqual([...replied(), ...lines("orca orchestration send"), ...lines("launch")], [])
+    })
+
+  test("보낸 dispatch 를 Orca 가 이미 지웠어도 다른 worker 의 질문이면 답하지 않는다", async () => {
+    state({ dispatches: worker("running"), inbox: [QUESTION] })
+    const r = await send("--body", "그렇게 한다", "--reply-to", "m_q")
+    assert.equal(r.code, 5, both(r))
+    assert.deepEqual(replied(), [])
+  })
+
+  test("이 Run 의 메일함에 없고 다른 Run 에서 온 질문도 다른 worker 의 것이면 답하지 않는다", async () => {
+    state({ dispatches: { ...worker("running"), ctx_2: other() }, mailboxes: { null: [{ ...QUESTION, run_id: "run_other" }] } })
+    const r = await send("--body", "그렇게 한다", "--reply-to", "m_q")
+    assert.equal(r.code, 5, both(r))
+    assert.deepEqual(replied(), [])
+  })
+
+  test("결정 질문의 수락 답도 다른 worker 의 질문에는 보내지 않는다", async () => {
+    state({ dispatches: { ...worker("running"), ctx_2: other() }, inbox: [QUESTION] })
+    const r = await send("--body", DECISION_ACK, "--reply-to", "m_q", "--hold", DECISION_HOLD)
+    assert.equal(r.code, 5, both(r))
+    assert.deepEqual(replied(), [])
+  })
+
+  const link = (before: string, after: string) => ({ at: "2026-12-01T00:00:00Z", before, after })
+  const retry = (dispatch: string, retry_of: string) => ({ dispatch, retry_of, task: `task_${dispatch}`, worktree: "/w/feat", run: "run_x", at: "2026-12-01T00:00:00Z" })
+  for (const [label, links, history] of [
+    ["질문한 dispatch 에서 이어 띄운 worker 에게 답한다", [link("ctx_2", "ctx_1")], []],
+    ["앞 dispatch 를 적어도 이어 띄운 dispatch 의 질문에 답한다", [link("ctx_1", "ctx_2")], []],
+    ["후속 지시로 이어진 dispatch 의 질문에 답한다", [], [retry("ctx_1", "ctx_2")]],
+    ["두 기록에 나뉘어 이어진 dispatch 의 질문에 답한다", [link("ctx_m", "ctx_1")], [retry("ctx_m", "ctx_2")]],
+    ["같은 dispatch 에서 따로 이어 띄운 dispatch 의 질문에 답한다", [link("ctx_0", "ctx_1"), link("ctx_0", "ctx_2")], []],
+    ["이어 띄운 기록이 손상돼 이어졌는지 모르면 답한다", ['{"at":"2026-'], []],
+  ] as [string, (Json | string)[], Json[]][])
+    test(`같은 worker 일 수 있으면 막지 않는다: ${label}`, async () => {
+      store("dispatch-links.jsonl", ...links)
+      store("launch-history.jsonl", ...history)
+      state({ dispatches: { ...worker("running"), ctx_2: other() }, inbox: [QUESTION] })
+      const r = await send("--body", "그렇게 한다", "--reply-to", "m_q")
+      assert.equal(r.code, 0, both(r))
+      assert.deepEqual(replied(), ["m_q"])
+    })
+
+  test("기록이 없어도 Orca 에서 Task 나 터미널이 같으면 같은 worker 의 질문으로 보고 답한다", async () => {
+    for (const same of [{ dispatch: { taskId: "task_1" } }, { worker: { agentTerminalHandle: "term_w" } }]) {
+      const dispatches = { ...worker("running"), ctx_2: other(same) }
+      dispatches.ctx_1.dispatch.taskId = "task_1"
+      state({ dispatches, inbox: [QUESTION] })
+      const r = await send("--body", "그렇게 한다", "--reply-to", "m_q")
+      assert.equal(r.code, 0, both(r))
+    }
+    assert.deepEqual(replied(), ["m_q", "m_q"])
+  })
+
+  test("보낸 dispatch 를 확인하지 못했거나 질문이 아니면 그대로 답한다", async () => {
+    for (const inbox of [[], [message("m_q", "term_2", "question")], [message("m_q", "dispatch:ctx_2", "status")]]) {
+      state({ dispatches: { ...worker("running"), ctx_2: other() }, inbox })
+      const r = await send("--body", "그렇게 한다", "--reply-to", "m_q")
+      assert.equal(r.code, 0, both(r))
+    }
+    stalled = { action: "inbox", error: { code: "runtime_unavailable", message: "fake" } }
+    state({ dispatches: { ...worker("running"), ctx_2: other() }, inbox: [] })
+    const r = await send("--body", "그렇게 한다", "--reply-to", "m_q")
+    assert.equal(r.code, 0, both(r))
+    assert.deepEqual(replied(), ["m_q", "m_q", "m_q", "m_q"])
+  })
+})
+
 describe("결정 질문의 수락 답", () => {
   const holds = () => {
     const directory = join(tmp, "machine", "worker-holds")
