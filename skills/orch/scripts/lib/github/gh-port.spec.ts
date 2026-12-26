@@ -271,11 +271,12 @@ describe("머지 전 검사가 읽는 다른 호출", () => {
     }
   })
 
-  // 한 줄이라도 빠진 목록으로 판단하면 지켜야 할 파일, 비공개 낱말, 이미 맡은 쪽을 놓친다
+  // 한 줄이라도 빠진 목록으로 판단하면 지켜야 할 파일, 비공개 낱말, 이미 맡은 쪽, 이미 만든 이슈를 놓친다
   for (const [name, good, read] of [
     ["바뀐 파일 목록", '{"filename":"a.ts","previous_filename":null,"status":"added"}', () => ghPort.pulls.files(ref, 7, "lines")],
     ["PR 댓글", '["1","확인"]', () => ghPort.pulls.texts(ref, 7, "comments")],
     ["이슈 댓글", '{"id":1,"login":"octo","body":"확인"}', () => ghPort.issues.comments("o/r", 7, { cwd: "/repo" })],
+    ["내가 만든 이슈 목록", '{"html_url":"https://github.com/o/r/issues/7","body":"본문"}', () => ghPort.issues.byCreator("o/r", "octo", "2026-12-01T00:00:00Z", { cwd: "/repo" })],
   ] as const) {
     test(`${name}의 한 줄이 깨졌으면 나머지 줄만 돌려주지 않고 실패로 알린다`, () => {
       const whole = calls([ok(`${good}\n${good}\n`)], read).value
