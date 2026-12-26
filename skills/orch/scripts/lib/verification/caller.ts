@@ -13,7 +13,9 @@ import type { Assignee } from "../../core/verifications.schema.ts"
 import { registeredRuns } from "../coordinator/loop.ts"
 import { findMain } from "../coordinator/main-coordinator.ts"
 import { callerRun, legacyOwned, readRebindRun, runRebindCommand, runRebindTarget } from "../coordinator/main-guard.ts"
-import { namesIn, realPath } from "../fs.ts"
+import { namesIn, realPath, textOf } from "../fs.ts"
+import { receiptFile } from "../coordinator/main-guard-context.ts"
+import { parseNotMain } from "../coordinator/not-main.schema.ts"
 import { git, mainCheckout } from "../git.ts"
 import { launchHistory } from "../launch/launch-history.ts"
 import { allLaunches, launchUnreadable } from "../launch/launched.ts"
@@ -80,9 +82,29 @@ function unreadRegistration(repo: string): string | null {
   })
 }
 
+// run 이 살아 있는 메인을 우회해 worker 명령을 부른 적이 있는가. 읽지 못한 우회 기록이 있으면 그렇다고 본다.
+// 띄우기 기록의 not_main 은 대기열을 거치면 빠지고 메인이 없을 때도 남아 쓰지 않는다. 우회 기록은 guardWrite 가 우회할 때만 먼저 쓰고 지우지 않는다
+function bypassedMain(repo: string, run: string): boolean {
+  let names: string[]
+  try {
+    names = stateFile(repo, "launched-workers", "not-main").read((folder) => readdirSync(folder))
+  } catch (error) {
+    return (error as NodeJS.ErrnoException).code !== "ENOENT"
+  }
+  return names.some((name) => {
+    if (!name.endsWith(".json")) return false
+    try {
+      const row = parseNotMain(JSON.parse(textOf(receiptFile(repo, name)) ?? ""))
+      return row !== null && row.caller_run === run && row.command.startsWith("worker ")
+    } catch {
+      return true
+    }
+  })
+}
+
 // 메인이 끊긴 저장소에서 run 에게 branch 의 검증을 맡기지 않는 까닭. 맡겨도 되면 null 이다.
 // guardWrite 의 예외와 같은 조건(legacyOwned)이라 메인이 있을 때 띄운 기록은 메인이 맡는다. 이어 띄우면 앞 기록의 표지(main=null)만 물려받아
-// 메인을 우회한 것이 가려지므로, 이 브랜치를 우회해 띄운 적이 있는 Run(기록이나 이력의 not_main)은 그 뒤의 기록으로도 받지 않는다
+// 메인을 우회한 것이 가려지므로, 이 저장소에서 worker 명령으로 메인을 우회한 적이 있는 Run 은 받지 않는다
 // 다른 Run 이 나중에 이어받았으면 앞에 띄운 Run 에게 권한이 돌아가지 않는다. 옛 기록도 다시 쓰여(dropUndelivered) 수정 시각은 믿지 못하므로
 // 덧붙이기만 하는 이력의 시각으로 앞뒤를 정하고, 이력에 없는 다른 Run 의 기록이나 읽지 못한 기록이 있으면 거절한다
 function notLauncher(repo: string, branch: string, run: string): string | null {
@@ -93,11 +115,12 @@ function notLauncher(repo: string, branch: string, run: string): string | null {
   const worktrees = new Set(launched.map((launch) => realPath(launch.worktree)))
   // 브랜치를 모르는 기록은 같은 워크트리면 이 브랜치의 것일 수 있다
   const served = launches(repo).filter((launch) => (branchOf(launch) ?? (worktrees.has(realPath(launch.worktree)) ? branch : null)) === branch)
-  const own = served.some((launch) => launch.run === run && launch.not_main) ? [] : launched.filter((launch) => legacyOwned(launch, run))
+  const own = launched.filter((launch) => legacyOwned(launch, run))
   if (own.length === 0) {
     if (launched.some((launch) => launch.run === run)) return `${branch} 의 worker 를 메인이 없을 때 띄운 것으로 확인되지 않아 메인이 맡는다`
     return `${branch} 의 worker 를 띄운 Run(${[...new Set(launched.map((launch) => launch.run ?? "모름"))].join(", ")})도 이 터미널의 Run(${run})이 아니다`
   }
+  if (bypassedMain(repo, run)) return `이 터미널의 Run(${run})이 메인을 우회해 worker 를 다룬 적이 있어 ${branch} 의 검증은 메인이 맡는다`
   const at = new Map(launchHistory(repo).map((row) => [row.dispatch, Date.parse(row.at)]))
   const last = Math.max(...own.map((launch) => at.get(launch.dispatch) ?? -Infinity))
   const later = served.find((launch) => !legacyOwned(launch, run) && !((at.get(launch.dispatch) ?? Infinity) < last))

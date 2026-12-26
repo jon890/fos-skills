@@ -131,7 +131,7 @@ describe("메인이 끊긴 저장소에 worker 를 띄운 Run", () => {
     assert.match(done.stdout, /상태 통과/)
   })
 
-  test("메인이 있을 때 우회해 띄운 worker 와 표지가 깨진 기록은 띄운 Run 에 맡기지 않는다", async (t) => {
+  test("메인이 있을 때 띄운 worker 와 표지가 깨진 기록은 띄운 Run 에 맡기지 않는다", async (t) => {
     const w = launchedByOther(t)
     const stamp = { version: 1 as const, main: "run_main", caller_repo: "/other", target_repo: w.repo }
     const impl = { dispatch: "ctx_impl", terminal: "term_impl", worktree: join(w.root, "impl"), branch: BRANCH, run: "run_other" }
@@ -139,14 +139,28 @@ describe("메인이 끊긴 저장소에 worker 를 띄운 Run", () => {
     await refused(w, "term_x", /메인이 없을 때 띄운 것으로 확인되지 않아 메인이 맡는다/)
     w.launch({ ...impl, main_guard: { ...stamp, main: 1 } as never })
     await refused(w, "term_x", /메인이 없을 때 띄운 것으로 확인되지 않아 메인이 맡는다/)
-    // 메인이 없을 때 띄운 worker 를 우회해 이어 띄우면 앞 기록의 main=null 을 물려받는다
+    // 메인이 없을 때 --not-main 을 붙인 명령은 우회가 아니라 이유만 적히고 우회 기록이 없다
     w.launch({ ...impl, main_guard: { ...stamp, main: null }, not_main: "급하다" })
-    await refused(w, "term_x", /메인이 없을 때 띄운 것으로 확인되지 않아 메인이 맡는다/)
-    w.launch({ ...impl, main_guard: { ...stamp, main: null } })
     assert.equal((await read(w, "term_x")).ok, true)
-    // 한 번 더 이어 띄우면 새 기록에 우회 이유가 없고 앞 기록과 이력에만 남는다
-    recordHistory(w.repo, { ...impl, dispatch: "ctx_bypass", main_guard: { ...stamp, main: null }, not_main: "급하다", at: "2026-12-01T00:00:00.000Z", title: null, row: null, retry_of: null })
-    await refused(w, "term_x", /메인이 없을 때 띄운 것으로 확인되지 않아 메인이 맡는다/)
+  })
+
+  test("메인을 우회해 worker 를 다룬 적이 있는 Run 은 띄우기 기록에 우회 이유가 없어도 거절한다", async (t) => {
+    const w = launchedByOther(t)
+    const receipt = { receipt_hash: "x", repo: w.repo, caller_run: "run_other", main_run: "run_main", command: "worker launch", reason: "급하다", at: "2026-12-01T00:00:00.000Z", notified: true }
+    const folder = join(w.orch, "state", "launched-workers", "not-main")
+    mkdirSync(folder, { recursive: true })
+    const put = (text: string) => writeFileSync(join(folder, "one.json"), text)
+    for (const over of [{ caller_run: "run_third" }, { command: "queue merge" }, { notified: false }]) {
+      put(JSON.stringify({ ...receipt, ...over }))
+      assert.equal((await read(w, "term_x")).ok, true, JSON.stringify(over))
+    }
+    for (const text of [JSON.stringify(receipt), "{"]) {
+      put(text)
+      await refused(w, "term_x", /메인을 우회해 worker 를 다룬 적이 있어 feat\/x 의 검증은 메인이 맡는다/)
+    }
+    const unread = launchedByOther(t)
+    writeFileSync(join(unread.orch, "state", "launched-workers", "not-main"), "폴더가 아니다")
+    await refused(unread, "term_x", /메인을 우회해/)
   })
 
   test("다른 Run 이 함께 띄운 브랜치는 이력의 시각으로 마지막에 띄운 Run 만 받고, 앞뒤를 모르면 거절한다", async (t) => {
