@@ -94,7 +94,12 @@ describe("orch cleanup discard", () => {
     has((await discard(path)).out, "멈춘 cherry-pick 의 차례 1개")
     const stopped = await entry()
     assert.deepEqual([stopped.verdict, stopped.reasons], ["notify", ["진행 중인 cherry-pick"]])
-    exists(path)
+    // 파일 자리에 폴더가 있으면 읽지 못한다
+    mkdirSync(join(dirname(head), "sequencer", "todo"), { recursive: true })
+    const unread = await entry()
+    assert.equal(unread.verdict, "keep")
+    has(unread.reasons.join(), "sequencer/todo)을 읽지 못했다")
+    lacks((await discard(path)).out, "--confirm")
   })
 
   test("남김 표시한 워크트리는 거부한다", async () => {

@@ -167,8 +167,19 @@ describe("REQ10: 생성 기록이 있는 임시 워크트리", () => {
     assert.ok((await kept()).would_delete_at)
     fx.allWorkers = [here("ctx_2"), here("ctx_1")]
     assert.equal((await kept()).would_delete_at, undefined)
+    fx.allWorkers = []
+    assert.equal((await kept()).would_delete_at, undefined, "목록에서 사라진 것은 이어받아 끝난 것이 아니다")
     fx.allWorkers = [here("ctx_2", working), here("ctx_1")]
     assert.equal(await judge(), undefined, "살아 있으면 주인이다")
+  })
+
+  test("이어 띄운 기록을 읽지 못하면 끊긴 dispatch 를 이어받아 끝난 것으로 보지 않는다", async () => {
+    recordTemp(plainTemp())
+    fx.prViews["7"] = { state: "MERGED" }
+    fx.allWorkers = [row("ctx_1", { resource: { worktreeId: `x::${PATH()}` } })]
+    inWorld(() => stateFile(fx.repo, "dispatch-links.jsonl").write((file) => writeFileSync(file, '{"before":"ctx_1","after":')))
+    const entry = await kept()
+    assert.deepEqual([entry.verdict, entry.would_delete_at], ["delete", undefined], why(entry))
   })
 
   test("이어 띄운 dispatch 가 살아 있으면 하루가 지나도 남기고, 이어 띄운 기록을 읽지 못하면 모름이다", async () => {
@@ -477,6 +488,27 @@ describe("REQ12: 원격에 없는 커밋", () => {
     } finally {
       during.mock.restore()
     }
+  })
+
+  test("HEAD 를 읽은 뒤 커밋을 확인하기 전에 HEAD 가 움직였으면 지울 예정으로 적지 않는다", async () => {
+    const path = plainTemp()
+    const side = theirs()
+    assert.equal((await later())?.verdict, "delete")
+    const run = fx.git.run
+    let moved = false
+    fx.git.run = (args, call) => {
+      const done = run.call(fx.git, args, call)
+      // 판정이 HEAD 를 처음 읽은 바로 뒤다
+      if (args.includes("-q") && args.includes("HEAD^{commit}") && !moved) {
+        moved = true
+        git("-C", path, "checkout", "-q", "--detach", side)
+      }
+      return done
+    }
+    const entry = await kept()
+    assert.ok(moved)
+    assert.equal(entry.verdict, "keep", why(entry))
+    assert.match(why(entry), /확인하는 동안 HEAD 가 움직였다/)
   })
 
   test("판정만 돌리면 워크트리, 브랜치, 추적 브랜치, 태그, 열린 파일이 그대로다", async () => {

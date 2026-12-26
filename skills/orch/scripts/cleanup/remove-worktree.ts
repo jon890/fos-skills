@@ -358,10 +358,12 @@ export function stoppedGit(target: string): StoppedGit | { failed: string } {
   const stash = ["rebase-merge/autostash", "rebase-apply/autostash", "MERGE_AUTOSTASH"].find(has)
   const autostash = stash ? text(stash, "멈춘 작업이 치워 둔 변경") : null
   const rebase = has("rebase-merge") || has("rebase-apply")
-  // rebase 도 충돌에서 멈추면 CHERRY_PICK_HEAD 를 둔다. 여러 커밋의 차례에서 하나를 커밋한 뒤에는 sequencer 만 남는다
-  const single = rebase ? undefined : (["CHERRY_PICK_HEAD", "REVERT_HEAD"] as const).find(has)
+  // rebase 가 스스로 둔 CHERRY_PICK_HEAD 는 REBASE_HEAD 와 같다. 다르면 rebase 를 멈춘 사이에 사람이 한 cherry-pick 이다
+  const own = rebase && has("CHERRY_PICK_HEAD") && text("CHERRY_PICK_HEAD", "멈춘 작업의 커밋") === text("REBASE_HEAD", "멈춘 rebase 의 커밋")
+  // 여러 커밋의 차례에서 하나를 커밋한 뒤에는 sequencer 만 남는다
+  const single = (["CHERRY_PICK_HEAD", "REVERT_HEAD"] as const).find((name) => has(name) && !(own && name === "CHERRY_PICK_HEAD"))
   let sequence: StoppedGit["sequence"] = null
-  if (single || (!rebase && has("sequencer"))) {
+  if (single || has("sequencer")) {
     const todo = (text("sequencer/todo", "멈춘 작업의 차례") ?? "").split("\n").filter((line) => line && !line.startsWith("#"))
     const name = single === "REVERT_HEAD" || (!single && todo[0]?.startsWith("revert")) ? "revert" : "cherry-pick"
     const head = single ? text(single, "멈춘 작업의 커밋") : null

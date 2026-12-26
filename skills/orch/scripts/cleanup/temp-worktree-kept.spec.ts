@@ -322,6 +322,23 @@ describe("REQ13: 임시 워크트리를 버리는 명령", () => {
     })
   }
 
+  test("rebase 를 멈춘 사이에 한 cherry-pick 도 차례를 보이고 옛 확인값을 거부한다. rebase 가 스스로 둔 표시는 아니다", async () => {
+    const path = temp("temp-a")
+    const dir = git("-C", path, "rev-parse", "--absolute-git-dir")
+    mkdirSync(join(dir, "rebase-merge"))
+    for (const file of ["REBASE_HEAD", "CHERRY_PICK_HEAD"]) writeFileSync(join(dir, file), `${"b".repeat(40)}\n`)
+    const { out } = await discard(path)
+    has(out, "남은 작업: 진행 중인 rebase")
+    lacks(out, "의 차례")
+    writeFileSync(join(dir, "CHERRY_PICK_HEAD"), `${"a".repeat(40)}\n`)
+    has(await confirmed(path, out), "내용이 바뀌었다")
+    const one = (await discard(path)).out
+    has(one, `남은 작업: 진행 중인 rebase\n멈춘 cherry-pick 의 차례 1개:\n  pick ${"a".repeat(40)}`)
+    mkdirSync(join(dir, "sequencer"))
+    writeFileSync(join(dir, "sequencer", "todo"), "pick aaa 하나\npick bbb 둘\n")
+    has(await confirmed(path, one), "내용이 바뀌었다")
+  })
+
   test("미리 본 뒤 이름으로 버리는 폴더가 생겼으면 지우지 않고 다시 보인다", async () => {
     const path = temp("temp-a")
     writeFileSync(join(fx.repo, ".git", "info", "exclude"), "node_modules/\n")

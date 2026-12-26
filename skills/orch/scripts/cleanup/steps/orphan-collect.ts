@@ -95,6 +95,8 @@ export type CollectInput = {
   base: string
   allWorkers: () => Promise<WorkerRow[]>
   now?: number
+  // 앞 판정에서 끊긴 것으로 본 dispatch. Orca 목록에서 사라져도 이어받아 끝난 것으로 보지 않게 함께 확인한다
+  cutBefore?: (key: string) => readonly string[]
   // 이 대상만 본다(cleanup discard)
   only?: { path?: string; branch?: string }
   // 폴더가 사라진 워크트리의 브랜치를 워크트리 없는 브랜치의 조건으로 판정한다. prune 하지 않는 다른 저장소(--other-repo)에서 쓴다
@@ -220,7 +222,7 @@ export function statusEntries(out: string): { line: string; path: string }[] {
   return entries
 }
 
-export async function collectOrphans({ repo, base, allWorkers, now = Date.now(), only, missingAsBranch = false, skipVerify = false }: CollectInput): Promise<Collected> {
+export async function collectOrphans({ repo, base, allWorkers, now = Date.now(), cutBefore = () => [], only, missingAsBranch = false, skipVerify = false }: CollectInput): Promise<Collected> {
   const worktrees = listWorktrees(repo)
   if (!worktrees?.length) return { ok: false, reason: "git worktree 목록을 읽지 못했다" }
   const [main, ...others] = worktrees
@@ -379,7 +381,7 @@ export async function collectOrphans({ repo, base, allWorkers, now = Date.now(),
         if (!matched.ok) checks.liveWorker = unknown(matched.reason)
         else {
           mine = matched.value
-          if (temp) temp.cut = cutDispatches(repo, [...dispatches, ...mine.map((row) => String(row.dispatchId ?? "?"))], workers.value)
+          if (temp) temp.cut = cutDispatches(repo, [...cutBefore(target.key), ...dispatches, ...mine.map((row) => String(row.dispatchId ?? "?"))], workers.value)
           const live = mine.filter(isLive)
           checks.liveWorker = live.length ? block(`살아 있는 dispatch (${live.map((row) => String(row.dispatchId ?? "?")).join(", ")})`) : PASS
         }

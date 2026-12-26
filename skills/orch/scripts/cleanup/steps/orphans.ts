@@ -51,10 +51,11 @@ export async function cleanupOrphans(ctx: StepContext, _state: StepState): Promi
     if (present) return log(`주인 없음 건너뜀: ${present}`)
     const base = args.otherRepo ? defaultBase(repo) : args.base
     if (base === null) return log("주인 없음 건너뜀: origin/HEAD 를 읽지 못해 기준 브랜치를 모른다")
-    const collected = await collectOrphans({ repo, base, allWorkers: args.allWorkers, missingAsBranch: args.otherRepo, skipVerify: args.otherRepo })
+    const before = loadEntries(repo)
+    const collected = await collectOrphans({ repo, base, allWorkers: args.allWorkers, missingAsBranch: args.otherRepo, skipVerify: args.otherRepo, cutBefore: (key) => before[key]?.temp?.cut ?? [] })
     if (!collected.ok) return log(`주인 없음 건너뜀: ${collected.reason}`)
     const targets = collected.targets
-    const update = updateEntries(loadEntries(repo), targets.map(judged), Date.now(), cycleMs(repo, args.otherRepo))
+    const update = updateEntries(before, targets.map(judged), Date.now(), cycleMs(repo, args.otherRepo))
     const count = { delete: 0, notify: 0, keep: 0, owned: 0, marked: 0 }
     let unsure = 0
     for (const { key, verdict } of targets) {

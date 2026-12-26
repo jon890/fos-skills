@@ -335,7 +335,7 @@ git 은 무시 파일이 있어도 워크트리 삭제를 막지 않는다. 그�
 - **stash**: 통과다. stash 는 저장소에 남아 워크트리를 지워도 사라지지 않는다.
 - **커밋이 모두 기준에 있다**: 대신 "원격에 없는 커밋" 을 본다.
 - **커밋 안 된 변경이 없다**: 멈춘 rebase, `git am`, merge, cherry-pick, revert, bisect 도 남은 작업으로 센다. rebase 나 bisect 중인 브랜치 워크트리도 detached 로 보이기 때문이다. 충돌을 풀고 커밋만 남은 merge 는 상태가 깨끗할 수 있어 `MERGE_HEAD` 로 본다.
-- **멈춘 cherry-pick 과 revert**: 이것도 상태가 깨끗할 수 있어 `CHERRY_PICK_HEAD`, `REVERT_HEAD`, `sequencer` 가운데 하나라도 있는지 본다. 여러 커밋의 차례에서 하나를 커밋한 뒤에는 `sequencer` 만 남는다.
+- **멈춘 cherry-pick 과 revert**: 이것도 상태가 깨끗할 수 있어 `CHERRY_PICK_HEAD`, `REVERT_HEAD`, `sequencer` 가운데 하나라도 있는지 본다. 여러 커밋의 차례에서 하나를 커밋한 뒤에는 `sequencer` 만 남는다. rebase 를 멈춘 사이에 한 것도 센다. rebase 가 스스로 둔 `CHERRY_PICK_HEAD` 는 `REBASE_HEAD` 와 같아서 뺀다.
 
 끝나는 조건에 따라 유예가 다르다.
 
@@ -394,7 +394,7 @@ GitHub 조회가 세 번 실패하면 나머지 커밋은 묻지 않고 확인�
 - 지문이 바뀐 때. 임시 워크트리의 지문에는 HEAD reflog 의 마지막 줄을 더한다. 다른 커밋으로 옮겼다 돌아온 것도 쓴 것이다
 - 빈 셸이 아닌 터미널, 프로세스, 컨테이너를 본 때
 - 주인이나 남김 표시가 없어진 것을 본 때
-- 그 워크트리의 끊긴 dispatch 를 처음 본 때. 본 것은 `temp.cut` 에 적는다. 주인이 있는 동안에는 항목이 없어, 주인이 없어진 뒤에 처음 본 때부터 센다
+- 그 워크트리의 끊긴 dispatch 를 처음 본 때. 본 것은 `temp.cut` 에 적고, Orca 목록에서 사라져도 이어받은 dispatch 가 끝나기 전에는 빼지 않는다. 주인이 있는 동안에는 항목이 없어, 주인이 없어진 뒤에 처음 본 때부터 센다
 - 끝났던 생성 기록의 dispatch 를 이어 띄운 것을 본 때. 그 dispatch 가 확인 사이에 끊겼으면 유예 없이 적은 지울 예정도 거둔다
 
 컴퓨터를 껐다 켜면 하루가 지났어도 1시간을 더 지켜본다("기록" 의 유예와 같다).
