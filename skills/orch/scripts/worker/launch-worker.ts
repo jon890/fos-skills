@@ -1462,7 +1462,11 @@ async function placeAt(
     return null
   }
   const status = git(worktree, ["status", "--porcelain"])
-  if (status.code !== 0 || status.stdout.trim()) {
+  if (status.code !== 0) {
+    err(`${what.place}의 git 상태를 읽지 못해 ${what.target} 로 옮기지 않는다: ${worktree}: ${status.stderr.trim()}`)
+    return 1
+  }
+  if (status.stdout.trim()) {
     err(`${what.place}에 커밋 안 된 변경이 있어 ${what.target} 로 옮기지 않는다: ${worktree}`)
     return 1
   }
