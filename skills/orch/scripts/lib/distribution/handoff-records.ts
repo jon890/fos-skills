@@ -222,6 +222,10 @@ export function removeRecord(repo: string, id: string): void {
   if (ID.test(id)) handoffFile(repo, `${id}.json`).write((path) => rmSync(path, { force: true }))
 }
 
+// 이 맥의 파일 경로. 영문자, 숫자, 빗금 바로 뒤의 빗금은 주소나 브랜치 이름의 일부로 보고, 따옴표, 콜론, 한글 조사 같은 다른 글자 뒤면 경로로 본다.
+// 맨 앞 조건은 https 주소의 질의와 # 뒤(`?next=/home/`, `#/home/`)를 뺀다. 상대 경로는 말줄임표(`.../`)를 경로로 읽지 않게 점 뒤도 뺀다
+const LOCAL_PATH = /(?<!https?:\/\/[^\s"'`()<>[\]{},가-힣]*[?#!&=_-])(?<![A-Za-z0-9/])(?:~\/|(?<!\.)\.{1,2}\/|file:\/\/|\/(?:Users|home|tmp|var|private|opt|etc)\/)/
+
 // 요약 검사. 한 문단 최대 500자, 코드와 파일 경로와 비공개 낱말이 없어야 한다. 문제가 없으면 null
 export function summaryProblem(summary: string, words = readPrivateWords()): string | null {
   const text = summary.trim()
@@ -229,7 +233,7 @@ export function summaryProblem(summary: string, words = readPrivateWords()): str
   if ([...text].length > SUMMARY_MAX) return `인계 요약은 ${SUMMARY_MAX}자 이하다(지금 ${[...text].length}자)`
   if (/\n\s*\n/.test(text)) return "인계 요약은 한 문단이다"
   if (/`|```/.test(text)) return "인계 요약에 코드를 넣지 않는다"
-  if (/(^|[\s(])(~\/|\.{1,2}\/|\/(?:Users|home|tmp|var|private|opt|etc)\/)/.test(text)) return "인계 요약에 파일 경로를 넣지 않는다. 자료는 GitHub 이슈와 브랜치에서 본다"
+  if (LOCAL_PATH.test(text)) return "인계 요약에 파일 경로를 넣지 않는다. 자료는 GitHub 이슈와 브랜치에서 본다"
   if (/^---$/m.test(text)) return "인계 요약에 --- 줄을 넣지 않는다"
   if (matchedEntry(text, words) !== null) return "인계 요약에 비공개 낱말이 있다. 회사 자료는 보내지 않는다"
   return null
