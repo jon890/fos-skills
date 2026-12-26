@@ -1,6 +1,6 @@
 // 클라우드 PR 찾기, CI 감시, 클라우드 알림을 틱의 순서대로 부른다. GitHub 는 메모리 모델이고 Run 알림은 가짜 orca 가 받는다.
 import assert from "node:assert/strict"
-import { mkdirSync, rmSync, writeFileSync } from "node:fs"
+import { mkdirSync, readdirSync, rmSync, writeFileSync } from "node:fs"
 import { basename, join } from "node:path"
 import { afterEach, beforeEach, mock } from "node:test"
 import { cloudRow, cloudSpec, cloudWorld, type CloudWorld } from "../../../tests/helpers/cloud-world.ts"
@@ -15,14 +15,16 @@ import { cloudClone } from "../../lib/cloud/start.ts"
 import { writeRecord } from "../../lib/distribution/handoff-records.ts"
 import { withOutside } from "../../lib/github/outside.ts"
 import { markMergedAt } from "../../lib/queue/finish-marks.ts"
-import { saveText } from "../../lib/fs.ts"
+import { runKey } from "../../lib/coordinator/loop.ts"
+import { jsonOf, saveText } from "../../lib/fs.ts"
+import { stateFile } from "../../lib/state-layout.ts"
 import type { RunOptions, RunResult } from "../../lib/proc.ts"
 import type { CiEntry, LoopState } from "../../core/loop.schema.ts"
 import type { TickKind } from "../orch-loop.ts"
 import { claimPrs, releaseClaim } from "../../lib/queue/pr-claim.ts"
 import { checkCi } from "./ci.ts"
 import { settleConflicts } from "./conflicts.ts"
-import { notifyClouds } from "./cloud-notices.ts"
+import { notifyClouds, relayOpenProblems } from "./cloud-notices.ts"
 import { findCloudPrs, linkCloudPrs } from "./cloud-prs.ts"
 import { context, initialState, stepContext, type StepState } from "./context.ts"
 import { readOpenPrs } from "./prs.ts"
@@ -2410,3 +2412,910 @@ for (const first of Object.keys(ACCESS) as Access[])
           }
         }
     })
+
+// ---- 조건 하나가 빠지면 알림이 사라지거나 되풀이되거나 다른 세션에 가는 자리 ----
+
+const failed = (state: StepState) => String(state.errors["cloud-notices@run_a"] ?? "")
+// 둘째 작업부터의 기록. 시각을 정하지 않으면 1분 전에 시작했다
+const add = (id: string, edit: Partial<CloudRecord> = {}) =>
+  editCloudRecords(world.repo, (rows) => {
+    const at = Date.now() - MINUTE
+    rows.push(cloudRow(id, world.repo, { state: "running", startedAt: at, launchedAt: at, url: `https://claude.ai/code/session_${id}`, notified: { start: true }, ...edit }))
+  })
+const rowOf = (id: string) => cloudRecords(world.repo).find((row) => row.id === id)!
+const clear = () => {
+  editCloudRecords(world.repo, (rows) => void rows.splice(0))
+  ;[sent, resent, logged, fetches, ci] = [[], [], [], [], undefined]
+}
+const targets = () => resent.map(({ argv }) => argv.at(-1))
+// 틱의 두 번째 목록 조회(닫힌 PR 까지 든 목록)가 실패한다
+const closedFails = () => void (onList = (count) => void (count === 2 && world.github.failNext("pulls.list", { kind: "exit", code: 1, stderr: "HTTP 502" })))
+// 이번 틱의 CI 판정을 그대로 준다. CI 감시가 규칙을 읽지 못해 앞 판정을 옮긴 틱을 만든다
+const judged = (state: CiEntry["state"], { head = HEADS[0], stale = true } = {}) =>
+  run("all", [], [readOpenPrs, findCloudPrs, async () => ({ ci: { 3: { head, state } }, ciNames: new Map([[3, ["test"]]]), ciStale: new Set(stale ? [3] : []) }), notifyClouds])
+
+test("사라진 PR 의 상태를 읽지 못한 틱에도 뒤 작업의 첫 CI 결과를 알리고, 읽은 틱에 닫혔다고 알린다", async () => {
+  seed({ state: "pr-open", pr: 3 })
+  add("b", { state: "pr-open", pr: 4 })
+  prs = [pr(3, { state: "CLOSED" }), pr(4, { headRefName: "feat/b", body: cloudMark("b"), statusCheckRollup: [check("SUCCESS")] })]
+  closedFails()
+  await run()
+  assert.deepEqual([kinds().filter((kind) => kind.startsWith("CLOUD")), record().state], [["CLOUD-PR-CI"], "pr-open"])
+  onList = undefined
+  await run()
+  assert.deepEqual([kinds().filter((kind) => kind.startsWith("CLOUD")), record().state], [["CLOUD-PR-CI", "CLOUD-PR-CLOSED"], "ended"])
+})
+
+test("열린 목록에 잠깐 빠진 PR 이 바로 뒤에 읽은 목록에서 열려 있으면 끝내거나 닫혔다고 알리지 않는다", async () => {
+  seed({ state: "pr-open", pr: 3 })
+  onList = (count) => void (count === 2 && (world.github.state.prs = prsState([pr(3)])))
+  await run()
+  assert.deepEqual([lists(), kinds(), record().state], [2, [], "pr-open"])
+})
+
+test("사라진 PR 의 상태를 같은 목록의 다른 PR 이나 남이 연 PR 의 상태로 읽지 않는다", async () => {
+  seed({ state: "pr-open", pr: 3 })
+  prs = [pr(1, { body: "", headRefName: "feat/z", state: "MERGED" }), pr(2, { body: "", headRefName: "feat/y", author: { login: "someone" } }), pr(3, { state: "CLOSED" })]
+  await run()
+  assert.deepEqual([kinds(), record().state], [["CLOUD-PR-CLOSED"], "ended"])
+  assert.match(sent[0].body, /\/pull\/3\n/)
+})
+
+test("추적하던 PR 의 상태를 목록도 받은 이력도 밝히지 않으면 닫혔다고 단정하지 않는다", async () => {
+  seed({ state: "pr-open", pr: 3 })
+  prs = [pr(3, { state: "" })]
+  remote = null
+  await run()
+  const [told, ...others] = sent.filter((one) => one.kind.startsWith("CLOUD"))
+  assert.deepEqual([told.kind, others.length, record().state], ["CLOUD-PR-CI", 0, "ended"])
+  assert.match(told.body, /PR 은 이미 닫혔거나 머지됐다/)
+})
+
+test("CI 가 도는 중에 닫힌 PR 은 마지막으로 본 결과를 적어 알린다", async () => {
+  seed()
+  prs = [pr(3)]
+  await run()
+  prs = [pr(3, { state: "CLOSED" })]
+  await run()
+  assert.deepEqual(kinds(), ["CLOUD-PR-CLOSED"])
+  assert.match(sent[0].body, /PR #3 CI 가 끝나기 전에 닫힘/)
+})
+
+test("PR 의 base 를 읽지 못했거나 이미 알렸으면 다른 base 로 열었다고 알리지 않는다", async () => {
+  opened({ base: "main" })
+  prs = [pr(3, { baseRefName: "" })]
+  await run()
+  assert.deepEqual([kinds(), record().prBase], [[], undefined])
+  // 알린 뒤 base 를 적기 전에 끊긴 기록
+  clear()
+  opened({ base: "main", notified: { start: true, ci: true, base: true } })
+  prs = [pr(3, { baseRefName: "develop" })]
+  await run()
+  assert.deepEqual([kinds(), record().prBase], [[], "develop"])
+})
+
+test("이미 머지된 PR 의 base 가 지시와 다르다는 말을 보내지 못하면 끝내지 않고 다음 틱에 보낸다", async () => {
+  seed({ base: "main", launchedAt: Date.now() - 61 * MINUTE })
+  prs = [merged(3, { baseRefName: "develop" })]
+  refuseSend = true
+  await run()
+  assert.equal(record().state, "running")
+  refuseSend = false
+  await run()
+  assert.deepEqual([kinds(), record().state], [["CLOUD-PR-BASE"], "ended"])
+})
+
+test("base 가 지시와 다른 PR 은 열려 있으면 바꾸라고, 머지됐으면 옮길지 정하라고 알리고, 머지하지 않고 닫혔으면 base 를 알리지 않는다", async () => {
+  const late = { base: "main", launchedAt: Date.now() - 61 * MINUTE }
+  for (const [start, found, kind, text] of [
+    [() => opened({ base: "main" }), pr(3, { baseRefName: "develop" }), "CLOUD-PR-BASE", /다음: 머지하기 전에 PR 의 base 를 main 로 바꾸고/],
+    [() => seed(late), merged(3, { baseRefName: "develop" }), "CLOUD-PR-BASE", /다음: 이미 develop 에 머지됐다/],
+    [() => seed(late), pr(3, { state: "CLOSED", baseRefName: "develop" }), "CLOUD-PR-CLOSED", /머지하지 않고 닫혔다/],
+  ] as const) {
+    clear()
+    start()
+    prs = [found]
+    await run()
+    assert.deepEqual(kinds(), [kind])
+    assert.match(sent[0].body, text)
+  }
+})
+
+test("지금 커밋의 판정이 아니면 첫 CI 결과로 알리지 않는다", async () => {
+  seed({ state: "pr-open", pr: 3 })
+  prs = [pr(3)]
+  await judged("passed", { head: HEADS[1], stale: false })
+  assert.deepEqual([kinds(), record().notified.ci], [[], undefined])
+  await judged("passed", { stale: false })
+  assert.deepEqual(kinds(), ["CLOUD-PR-CI"])
+})
+
+test("필수 체크 규칙을 읽지 못해 옮긴 판정으로는 보낸 횟수를 지우거나, 세션에 보내거나, 오래 걸린다고 알리지 않는다", async () => {
+  const problem = { head: HEADS[0], count: 1, at: Date.now() - 61 * MINUTE, outcome: "sent", result: "글을 보냈다" } as const
+  opened({ problems: { ci: problem } })
+  prs = [pr(3)]
+  await judged("passed")
+  assert.equal(record().problems?.ci?.count, 1)
+  prs = failing(HEADS[0])
+  await judged("failed")
+  assert.equal(resent.length, 0)
+  clear()
+  seed({ state: "pr-open", pr: 3, prAt: Date.now() - 61 * MINUTE })
+  prs = [pr(3)]
+  await judged("pending")
+  assert.deepEqual(kinds(), [])
+})
+
+test("세션에는 실패한 체크만 적어 보내고, 통과했거나 취소된 체크는 뺀다", async () => {
+  github = { requiredChecks: { main: ["test", "lint", "types"] } }
+  opened()
+  prs = [pr(3, { statusCheckRollup: [check("FAILURE"), check("SUCCESS", "lint"), check("CANCELLED", "types")] })]
+  await run()
+  assert.equal(resent.length, 1)
+  assert.match(orders()[0], /실패한 체크: test\n/)
+})
+
+test("취소된 체크만 있거나 리뷰 계정의 한도로만 실패하면 세션에 고치라고 보내지 않고 첫 결과에 이유를 적는다", async () => {
+  const review = { ...check("FAILURE", "claude-review"), detailsUrl: "https://github.com/octo/app/actions/runs/9/job/7001" }
+  const quota = { requiredChecks: { main: ["test", "claude-review"] }, checkRuns: { 7001: { output: { title: "Review", summary: "You've hit your weekly limit · resets 6am" } } } }
+  for (const [rollup, extra, why] of [
+    [[check("CANCELLED")], {}, /보내지 않았다: 취소된 체크만 있다/],
+    [[check("SUCCESS"), review], quota, /보내지 않았다: 리뷰 계정의 사용 한도로만 실패했다/],
+  ] as const) {
+    clear()
+    github = extra
+    seed({ state: "pr-open", pr: 3 })
+    prs = [pr(3, { statusCheckRollup: rollup })]
+    assert.equal(failed(await run()), "")
+    assert.deepEqual([resent.length, kinds()], [0, ["CLOUD-PR-CI"]])
+    assert.match(sent[0].body, why)
+    assert.doesNotMatch(sent[0].body, /Draft 다/)
+  }
+  // 한도가 아닌 실패가 섞이면 그 체크만 보낸다
+  clear()
+  opened()
+  prs = [pr(3, { statusCheckRollup: [check("FAILURE"), review] })]
+  await run()
+  assert.match(orders()[0], /실패한 체크: test\n/)
+})
+
+test("첫 CI 실패를 세션에 보내지 못했으면 메인이 할 일이 없다고 적지 않고, 같은 실패를 다시 알리지 않는다", async () => {
+  seed({ state: "pr-open", pr: 3 })
+  prs = failing(HEADS[0])
+  resendReply = { code: 1, stdout: "", stderr: "Error: session archived", timedOut: false }
+  await run()
+  await run()
+  assert.deepEqual([resent.length, kinds()], [1, ["CLOUD-PR-CI"]])
+  assert.match(sent[0].body, /클라우드 세션에 보내지 못했다: .*session archived/)
+  assert.doesNotMatch(sent[0].body, /메인이 바로 할 일은 없다/)
+})
+
+test("Ready 에서 CI 가 오래 걸린다고 알린 PR 이 Draft 로 돌아가도 같은 체크를 다시 알리지 않는다", async () => {
+  const { at, running } = waitingPr()
+  assert.equal(await at(0, false, [running(0)]), 0)
+  assert.equal(await at(60, false, [running(0)]), 1)
+  assert.equal(await at(70, true, [running(0)]), 1)
+  assert.equal(await at(80, true, [running(0)]), 1)
+})
+
+test("시작 시각이 없는 Draft 의 체크와 찾은 시각이 없는 PR 은 아는 시각 가운데 가장 늦은 것부터 잰다", async () => {
+  const minutes = (count: number) => Date.now() - count * MINUTE
+  const noStart = { ...check(null, "lint"), startedAt: undefined }
+  for (const [name, edit, over, count] of [
+    ["찾은 지 59분인 Draft", { prAt: minutes(59) }, { isDraft: true, statusCheckRollup: [noStart] }, 0],
+    ["찾은 지 61분인 Draft", { prAt: minutes(61) }, { isDraft: true, statusCheckRollup: [noStart] }, 1],
+    ["세션이 뜬 지 59분", { prAt: null, launchedAt: minutes(59), startedAt: minutes(300) }, {}, 0],
+    ["세션이 뜬 지 61분", { prAt: null, launchedAt: minutes(61), startedAt: minutes(300) }, {}, 1],
+    ["시작을 적은 지 59분", { prAt: null, launchedAt: null, startedAt: minutes(59) }, {}, 0],
+    ["시작을 적은 지 61분", { prAt: null, launchedAt: null, startedAt: minutes(61) }, {}, 1],
+  ] as const) {
+    clear()
+    seed({ state: "pr-open", pr: 3, ...edit })
+    prs = [pr(3, over)]
+    await run()
+    assert.equal(kinds().length, count, name)
+  }
+})
+
+test("닫힌 PR 의 CI 도 빠진 필수 체크를 세어 판정하고, 규칙을 읽지 못하면 나타난 체크로만 판정해 알린다", async () => {
+  const light = check("SUCCESS", "lint")
+  for (const [rollup, unread, text] of [
+    [[light], false, /PR #3 CI 가 끝나기 전에 닫힘\. 머지하지 않고/],
+    [[light], true, /PR #3 CI 통과\. 머지하지 않고/],
+    [[light, check("FAILURE")], false, /PR #3 CI 실패\(test\)\. 머지하지 않고/],
+  ] as const) {
+    clear()
+    seed({ launchedAt: Date.now() - 61 * MINUTE })
+    prs = [pr(3, { state: "CLOSED", statusCheckRollup: rollup })]
+    onList = unread ? (count) => void (count === 2 && world.github.failNext("repos.requiredChecks", { kind: "exit", code: 1, stderr: "HTTP 502" })) : undefined
+    assert.equal(failed(await run()), "")
+    assert.deepEqual([kinds(), record().state], [["CLOUD-PR-CLOSED"], "ended"])
+    assert.match(sent[0].body, text)
+  }
+})
+
+test("세션이 뜬 시각을 적지 못한 작업도 시작을 적은 때부터 재어 30분과 기한을 알린다", async () => {
+  seed({ launchedAt: null, startedAt: Date.now() - 31 * MINUTE })
+  await run()
+  updateCloudRecord(world.repo, "a", (row) => void (row.startedAt = Date.now() - 61 * MINUTE))
+  await run()
+  assert.deepEqual(kinds(), ["CLOUD-QUIET", "CLOUD-OVERDUE"])
+})
+
+test("기한을 알렸지만 닫힌 목록을 본 시각이 없는 기록도 틱 사이에 닫힌 PR 을 찾아 끝낸다", async () => {
+  seed({ state: "overdue", launchedAt: Date.now() - 180 * MINUTE, notified: { start: true, overdue: true } })
+  prs = [pr(3, { state: "CLOSED", statusCheckRollup: [check("SUCCESS")] })]
+  await run()
+  assert.deepEqual([kinds(), record().state], [["CLOUD-PR-CLOSED"], "ended"])
+})
+
+test("기한을 알린 작업의 닫힌 목록은 한 시간마다 한 번만 읽는다", async () => {
+  seed({ state: "overdue", launchedAt: Date.now() - 180 * MINUTE, notified: { start: true, overdue: true }, closedCheckedAt: Date.now() - 61 * MINUTE })
+  await run()
+  assert.equal(lists(), 2)
+  await run()
+  assert.equal(lists(), 1)
+})
+
+test("CI 지시, 시작 다시 시도, 멈춘 세션의 글, 충돌 지시가 함께 밀려도 한 틱에 한 세션에만 보낸다", async () => {
+  opened()
+  add("b", { startSignal: true, launchedAt: Date.now() - 20 * MINUTE })
+  add("c", { startSignal: true, startSeenAt: Date.now() - 50 * MINUTE, launchedAt: Date.now() - 50 * MINUTE, branchHead: { sha: tip, at: Date.now() - 31 * MINUTE } })
+  pushed = ["feat/c"]
+  clash = ["src/a.ts"]
+  prs = failing(HEADS[0])
+  for (const count of [1, 2, 3, 4, 4]) {
+    await relayRun()
+    assert.equal(resent.length, count)
+  }
+  assert.deepEqual(targets(), ["session_fake01", "session_b", "session_c", "session_fake01"])
+  assert.match(orders()[3], /충돌한다/)
+})
+
+test("다시 시도하려던 작업의 PR 이 모두 닫혀 있으면 끝내고, 같은 틱에 멈춘 다른 세션에 글을 보낸다", async () => {
+  seedSignal(20)
+  add("c", { startSignal: true, startSeenAt: Date.now() - 50 * MINUTE, launchedAt: Date.now() - 50 * MINUTE, branchHead: { sha: tip, at: Date.now() - 31 * MINUTE } })
+  pushed = ["feat/c"]
+  prs = [pr(3, { state: "CLOSED", statusCheckRollup: [check("SUCCESS")] })]
+  assert.equal(failed(await run()), "")
+  assert.deepEqual([record().state, targets()], ["ended", ["session_c"]])
+})
+
+test("원격 브랜치를 읽지 못한 틱에는 그 이유 하나만 내고, 뒤 작업의 첫 CI 결과를 알린다", async () => {
+  seed({ launchedAt: Date.now() - 31 * MINUTE })
+  add("b", { startSignal: true, launchedAt: Date.now() - 20 * MINUTE })
+  add("c", { state: "pr-open", pr: 4 })
+  prs = [pr(4, { headRefName: "feat/c", body: cloudMark("c"), statusCheckRollup: [check("SUCCESS")] })]
+  pushed = null
+  assert.match(failed(await run()), /^받아 둔 원격 브랜치를 읽지 못했다[^;]*$/)
+  assert.deepEqual([kinds(), resent.length], [["CLOUD-PR-CI"], 0])
+})
+
+test("열린 PR 목록이 가득 차 이 작업의 PR 이 빠졌을 수 있는 틱에는 멈췄다고 보지 않는다", async () => {
+  await nudged()
+  prs = Array.from({ length: 200 }, (_, index) => pr(100 + index, { body: "", headRefName: `x${index}`, statusCheckRollup: [check("SUCCESS")] }))
+  await run("fast")
+  assert.deepEqual(kinds(), [])
+  prs = []
+  await run("fast")
+  assert.deepEqual(kinds(), ["CLOUD-IDLE"])
+})
+
+test("멈췄다고 알릴 차례에 새 커밋을 본 틱에는 알리지 않는다", async () => {
+  await nudged()
+  tip = "2".repeat(40)
+  await run("fast")
+  assert.deepEqual([kinds(), record().branchHead?.sha], [[], tip])
+})
+
+test("멈췄다고 알릴 차례와 기한이 겹친 틱에는 기한 알림 하나만 보낸다", async () => {
+  await nudged()
+  age(20)
+  await run("fast")
+  await run("fast")
+  assert.deepEqual(kinds(), ["CLOUD-OVERDUE"])
+  assert.match(sent[0].body, /52분 동안 새 커밋이 없다\. 이어서 하라는 글을 보낸 결과: /)
+})
+
+test("멈춘 채 기한이 지난 작업의 알림을 보내지 못하면 다음 틱에 다시 보낸다", async () => {
+  await nudged()
+  age(20)
+  refuseSend = true
+  await run("fast")
+  assert.deepEqual([record().notified.overdue, record().notified.idle], [undefined, undefined])
+  refuseSend = false
+  await run("fast")
+  await run("fast")
+  assert.deepEqual(kinds(), ["CLOUD-OVERDUE"])
+})
+
+test("브랜치를 받지 못한 틱의 기한 알림에는 옛 커밋으로 멈췄다고 적지 않고, 멈췄다고 알린 것으로도 치지 않는다", async () => {
+  await nudged()
+  age(20)
+  remote = null
+  await run("fast")
+  assert.doesNotMatch(sent.find((one) => one.kind === "CLOUD-OVERDUE")!.body, /새 커밋이 없다/)
+  assert.equal(record().notified.idle, undefined)
+  remote = []
+  await run("fast")
+  assert.deepEqual(
+    kinds().filter((kind) => kind.startsWith("CLOUD")),
+    ["CLOUD-OVERDUE", "CLOUD-IDLE"],
+  )
+})
+
+test("30분 알림을 이미 보낸 옛 기록도 기한이 지난 틱에 브랜치를 받아 상태를 적는다", async () => {
+  seed({ launchedAt: Date.now() - 61 * MINUTE, notified: { start: true, quiet: true } })
+  await run()
+  assert.match(sent[0].body, /원격에 브랜치 feat\/a 도 없어/)
+})
+
+test("기한이 지나 닫힌 PR 까지 든 목록에서 찾은 PR 이 열려 있으면 끝내지 않고 CI 를 이어서 본다", async () => {
+  seed({ launchedAt: Date.now() - 90 * MINUTE })
+  prs = [pr(3, { statusCheckRollup: [check("SUCCESS")] })]
+  await run("all", [], [readOpenPrs, notifyClouds])
+  assert.deepEqual([record().state, record().pr, kinds()], ["pr-open", 3, []])
+  await run()
+  assert.deepEqual([record().state, kinds()], ["pr-open", ["CLOUD-PR-CI"]])
+})
+
+test("시작과 시작 실패는 묶음 알림에 한 번씩만 쌓고, 아직 시작하는 중인 작업은 시작했다고 알리지 않는다", async () => {
+  seed({ notified: {} })
+  add("b", { state: "ended", failure: "Orca 가 터미널을 열지 못했다", notified: {} })
+  add("c", { state: "starting", notified: {} })
+  await run()
+  await run()
+  const digest = jsonOf(world.run(() => stateFile(world.repo, "notice-digest", `${runKey("run_a")}.json`))) as { items: { kind: string }[] }
+  assert.deepEqual(digest.items.map((item) => item.kind).sort(), ["CLOUD-START-FAILED", "CLOUD-STARTED"])
+  assert.deepEqual([rowOf("c").state, rowOf("c").notified], ["starting", {}])
+})
+
+test("열린 PR 목록을 읽지 못한 틱에는 닫힌 목록에 PR 이 없어도 기한이 지났다고 알리지 않는다", async () => {
+  seed({ launchedAt: Date.now() - 61 * MINUTE })
+  onList = (count) => void (count === 1 && world.github.failNext("pulls.list", { kind: "exit", code: 1, stderr: "HTTP 502" }))
+  await run()
+  assert.deepEqual([kinds().filter((kind) => kind.startsWith("CLOUD")), record().state], [[], "running"])
+  onList = undefined
+  await run()
+  assert.equal(record().state, "overdue")
+})
+
+test("클라우드 기록을 읽지 못하면 알림 단계도 오류로 알린다", async () => {
+  saveText(cloudFile(world.repo), "깨진 글")
+  assert.match(failed(await run()), /읽지 못했다/)
+})
+
+test("클라우드 기록이 없어도 앞 틱에 남은 한도의 기한은 지운다", async () => {
+  const limitKey = "cloud-notices-limited@run_a"
+  const previous = { [limitKey]: new Date(Date.now() + 60 * MINUTE).toISOString() }
+  const { errors } = await run("all", [], [readOpenPrs, (ctx, state) => notifyClouds({ ...ctx, previous }, state)])
+  assert.equal(errors[limitKey], null)
+})
+
+test("이 버전 전에 시작한 작업은 브랜치가 있어도 시작 확인을 적거나 멈춘 세션으로 보고 글을 보내지 않는다", async () => {
+  seed({ launchedAt: Date.now() - 31 * MINUTE })
+  pushed = ["feat/a"]
+  await run()
+  assert.deepEqual([record().startSeenAt, record().branchHead], [undefined, undefined])
+})
+
+test("세션에 두 번 보냈다는 알림을 보내지 못하면 이유를 내고 다음 틱에 다시 보낸다", async () => {
+  opened({ problems: { ci: { head: HEADS[0], count: 2, at: Date.now() - 61 * MINUTE, outcome: "sent", result: "글을 보냈다" } } })
+  prs = failing(HEADS[0])
+  refuseSend = true
+  assert.match(failed(await run()), /a: .*거절/)
+  refuseSend = false
+  await run()
+  await run()
+  assert.deepEqual([resent.length, kinds()], [0, ["CLOUD-FIX-STUCK"]])
+})
+
+test("세션에 보내지 못했다는 알림이 막히면 세션에 다시 보내지 않고 그 알림만 다음 틱에 보낸다", async () => {
+  opened()
+  prs = failing(HEADS[0])
+  resendReply = { code: 1, stdout: "", stderr: "Error: session archived", timedOut: false }
+  refuseSend = true
+  await run()
+  refuseSend = false
+  await run()
+  await run()
+  assert.deepEqual([resent.length, kinds()], [1, ["CI-FAILED"]])
+})
+
+test("충돌을 두 번 모두 보내지 못하면 두 번 알린 것으로 끝내고 풀리지 않았다고 또 알리지 않는다", async () => {
+  opened()
+  prs = [pr(3)]
+  clash = ["src/a.ts"]
+  resendReply = { code: 1, stdout: "", stderr: "Error: session archived", timedOut: false }
+  for (const [sends, notices] of [
+    [1, 1],
+    [2, 2],
+    [2, 2],
+  ]) {
+    await relayRun()
+    assert.deepEqual([resent.length, kinds()], [sends, Array(notices).fill("CONFLICT-ORPHAN")])
+    pass(61)
+  }
+})
+
+test("리뷰를 두 번 모두 보내지 못한 뒤에 생긴 새 스레드도 한 번 알린다", async () => {
+  opened()
+  prs = [pr(3)]
+  resendReply = { code: 1, stdout: "", stderr: "Error: session archived", timedOut: false }
+  reviews(thread("one", OWNER))
+  for (const _ of [1, 2]) {
+    await relayRun()
+    pass(61)
+  }
+  assert.deepEqual(about("CLOUD-FIX-STUCK").length, 2)
+  reviews(thread("one", OWNER), thread("two", OWNER))
+  for (const _ of [1, 2]) {
+    await relayRun()
+    pass(61)
+  }
+  assert.deepEqual([resent.length, about("CLOUD-FIX-STUCK")], [2, [[], [], [2]]])
+})
+
+test("보내지 않기로 한 판단은 새 커밋이 올라오면 다시 해서 그 실패를 바로 세션에 보낸다", async () => {
+  opened()
+  prs = failing(HEADS[0])
+  await withOutside({ baseWorkflowFailed: () => true }, () => run())
+  await run()
+  assert.equal(resent.length, 0, "같은 커밋은 다시 판단하지 않는다")
+  prs = failing(HEADS[1])
+  await run()
+  assert.equal(resent.length, 1)
+})
+
+test("보낼 리뷰가 없다는 판단은 스레드 수를 모르면 10분, 알면 60분 뒤에 다시 한다", async () => {
+  for (const [known, minutes] of [
+    [false, 10],
+    [true, 60],
+  ] as const) {
+    clear()
+    opened()
+    prs = [pr(3)]
+    const show = (author: typeof OWNER) => {
+      reviews(thread("one", author))
+      if (!known) threads = null
+    }
+    show(STRANGER)
+    await relayRun()
+    show(OWNER)
+    pass(minutes - 1)
+    await relayRun()
+    assert.equal(resent.length, 0, `${minutes}분 전`)
+    pass(2)
+    await relayRun()
+    assert.equal(resent.length, 1, `${minutes}분 뒤`)
+  }
+})
+
+test("해결되지 않은 스레드가 모두 없어지면 보내지 않기로 한 판단도 지워, 새 지적을 바로 보낸다", async () => {
+  opened()
+  prs = [pr(3)]
+  reviews(thread("passer", STRANGER))
+  await relayRun()
+  reviews()
+  await relayRun()
+  reviews(thread("one", OWNER))
+  await relayRun()
+  assert.equal(resent.length, 1)
+})
+
+test("답글을 단 스레드는 CI 가 통과해도 다시 알리지 않고, 해결됐다가 다시 열리면 다시 보낸다", async () => {
+  opened()
+  prs = [pr(3)]
+  reviews(thread("one", OWNER))
+  await relayRun()
+  pass(61)
+  answers([1, 30])
+  await relayRun()
+  assert.deepEqual([resent.length, about("CLOUD-REVIEW-ANSWERED")], [1, [[1]]])
+  // CI 가 한 번 실패했다가 통과한다
+  updateCloudRecord(world.repo, "a", (row) => void (row.problems = { ...row.problems, ci: { head: HEADS[0], count: 1, at: Date.now(), outcome: "sent", result: "글을 보냈다" } }))
+  prs = failing(HEADS[0], "SUCCESS")
+  for (const _ of [1, 2]) {
+    pass(61)
+    await relayRun()
+  }
+  assert.deepEqual([record().problems?.ci, resent.length, about("CLOUD-REVIEW-ANSWERED")], [undefined, 1, [[1]]])
+  reviews(thread("one", OWNER, true))
+  await relayRun()
+  assert.equal(record().answered, undefined)
+  reviews(thread("one", OWNER))
+  await relayRun()
+  assert.equal(resent.length, 2)
+})
+
+test("서로 다른 틱에 답글이 달린 두 스레드를 각각 한 번만 알리고 어느 것도 다시 보내지 않는다", async () => {
+  opened()
+  prs = [pr(3)]
+  reviews(thread("one", OWNER), thread("two", OWNER))
+  await relayRun()
+  pass(61)
+  answers([1, 30])
+  await relayRun()
+  pass(61)
+  answers([1, 91], [2, 30])
+  await relayRun()
+  for (const _ of [1, 2]) {
+    pass(61)
+    await relayRun()
+  }
+  assert.deepEqual([orders().map(links), about("CLOUD-REVIEW-ANSWERED"), kinds().length], [[[1, 2], [2]], [[1], [2]], 2])
+})
+
+test("답글을 달았다는 알림을 보내지 못하면 다음 틱에 다시 알린다", async () => {
+  opened()
+  prs = [pr(3)]
+  reviews(thread("one", OWNER))
+  await relayRun()
+  pass(61)
+  answers([1, 30])
+  refuseSend = true
+  await relayRun()
+  assert.equal(record().answered, undefined)
+  refuseSend = false
+  await relayRun()
+  assert.deepEqual([resent.length, about("CLOUD-REVIEW-ANSWERED")], [1, [[1]]])
+})
+
+test("리뷰 스레드나 그 링크를 읽지 못하면 지적이 없는 것으로 보지 않고 이유를 내며, 읽은 다음 틱에 보낸다", async () => {
+  const foreign = [[{ ...line("one", 1), html_url: "https://github.com/octo/other/pull/3#discussion_r1" }]]
+  for (const [lose, why] of [
+    [() => void delete github.reviews, /#3 의 리뷰 스레드를 읽지 못했다/],
+    [() => void delete github.rest, /#3 의 리뷰 스레드 링크를 읽지 못했다/],
+    [() => void (github.rest = { [COMMENTS]: foreign }), /#3 의 리뷰 스레드 링크를 읽지 못했다/],
+  ] as const) {
+    clear()
+    opened()
+    prs = [pr(3)]
+    reviews(thread("one", OWNER))
+    lose()
+    const state = await relayRun()
+    assert.match(String(Object.values(state.errors).join()), why)
+    assert.equal(resent.length, 0)
+    reviews(thread("one", OWNER))
+    await relayRun()
+    assert.equal(resent.length, 1)
+  }
+})
+
+test("작성자가 없어진 스레드와 링크를 찾지 못한 스레드는 빼고 나머지 지적을 보낸다", async () => {
+  opened()
+  prs = [pr(3)]
+  const ghost = { ...thread("ghost", OWNER), comments: { nodes: [{ id: "ghost", author: null, createdAt: "2026-12-24T00:00:00Z", body: "" }] } }
+  reviews(ghost as never, thread("two", OWNER), thread("three", OWNER))
+  const rest = github.rest as Record<string, object[][]>
+  rest[COMMENTS] = [rest[COMMENTS][0].slice(0, 2)]
+  await relayRun()
+  assert.deepEqual([orders().map(links), record().problems?.review?.threads], [[[2]], ["two"]])
+  assert.doesNotMatch(orders()[0], /three/)
+})
+
+test("PR 이 여럿이면 충돌을 저마다 그 PR 을 연 세션에 보낸다", async () => {
+  opened()
+  add("b", { state: "pr-open", pr: 4, prAt: Date.now(), notified: { start: true, ci: true } })
+  prs = [pr(3), pr(4, { headRefName: "feat/b", headRefOid: HEADS[1], body: cloudMark("b") })]
+  clash = ["src/a.ts"]
+  await relayRun()
+  await relayRun()
+  assert.deepEqual(
+    resent.map(({ argv }, at) => [argv.at(-1), /PR #(\d) /.exec(orders()[at])?.[1]]),
+    [
+      ["session_fake01", "3"],
+      ["session_b", "4"],
+    ],
+  )
+})
+
+test("세션에 보내기 직전에 메인이 끝냈거나 다른 틱이 먼저 보낸 작업에는 보내지 않는다", async () => {
+  const first = { head: HEADS[0], count: 1, at: Date.now(), outcome: "sent" as const, result: "먼저 보냈다" }
+  for (const change of [(row: CloudRecord) => endCloud(row, "메인이 끝냈다", Date.now()), (row: CloudRecord) => void (row.problems = { ci: first })]) {
+    clear()
+    opened()
+    prs = failing(HEADS[0])
+    // CI 실패를 보낼지 정한 뒤 기록에 적기 바로 앞에서 부르는 것이 마지막 워크트리 조회다
+    let trees = 0
+    const answers = world.extra!
+    world.extra = (argv, opts) => {
+      if (argv.includes("worktree") && argv.includes("list") && ++trees === 2) updateCloudRecord(world.repo, "a", change)
+      return answers(argv, opts)
+    }
+    await run()
+    world.extra = answers
+    assert.deepEqual([trees, resent.length, record().problems?.ci?.result], [2, 0, record().state === "ended" ? undefined : "먼저 보냈다"])
+  }
+})
+
+test("두 번 읽어도 작성자의 권한을 모르는 스레드는 잊지 않고, 10분 안에는 다시 읽지 않으면서 같은 이유를 내다가 읽히면 보낸다", async () => {
+  opened()
+  prs = [pr(3)]
+  reviews(thread("one", OWNER), thread("two", MEMBER))
+  readable("octo")
+  await relayRun()
+  pass(11)
+  await relayRun()
+  assert.deepEqual(record().problems?.review?.unread, ["two"])
+  const state = await relayRun()
+  assert.match(Object.values(state.errors).join(), /리뷰 작성자 권한을 읽지 못했다: member/)
+  assert.equal(world.github.calls.filter((call) => call.method === "pulls.reviews").length, 0)
+  readable("octo", "member")
+  pass(11)
+  await relayRun()
+  assert.deepEqual([orders().map(links), record().problems?.review?.count], [[[1], [2]], 1])
+})
+
+test("다음 지시 때가 되도록 밀린 스레드는 풀리지 않은 앞 스레드와 함께 보내고, 두 번 보낸 뒤에 읽힌 것은 알리기 전에 보낸다", async () => {
+  opened()
+  prs = [pr(3)]
+  reviews(thread("one", OWNER), thread("two", MEMBER))
+  readable("octo")
+  await relayRun()
+  pass(61)
+  readable("octo", "member")
+  await relayRun()
+  assert.deepEqual([orders().map(links), record().problems?.review?.count], [[[1], [1, 2]], 2])
+
+  clear()
+  opened()
+  readable("octo")
+  for (const _ of [1, 2]) {
+    await relayRun()
+    pass(61)
+  }
+  readable("octo", "member")
+  await relayRun()
+  assert.deepEqual([orders().map(links), about("CLOUD-FIX-STUCK")], [[[1], [1], [2]], []])
+})
+
+test("두 번 보낸 리뷰는 작성자의 권한을 읽지 못해도 풀리지 않았다고 알리고, 알린 뒤에는 읽지 못한 이유를 되풀이하지 않는다", async () => {
+  opened()
+  prs = [pr(3)]
+  reviews(thread("one", OWNER))
+  readable("octo")
+  for (const _ of [1, 2]) {
+    await relayRun()
+    pass(61)
+  }
+  readable()
+  await relayRun()
+  assert.deepEqual([resent.length, about("CLOUD-FIX-STUCK").length], [2, 1])
+  for (const minutes of [61, 1, 61]) {
+    pass(minutes)
+    assert.doesNotMatch(Object.values((await relayRun()).errors).join(), /권한을 읽지 못했다/)
+  }
+  assert.equal(about("CLOUD-FIX-STUCK").length, 1)
+})
+
+test("두 번 보내지 못한 리뷰라도 권한을 읽지 못해 남겨 둔 스레드가 있으면 그것까지 보낸 뒤에 그만둔다", async () => {
+  opened()
+  prs = [pr(3)]
+  const fails = { code: 1, stdout: "", stderr: "Error: session archived", timedOut: false }
+  const works = resendReply
+  resendReply = fails
+  reviews(thread("one", OWNER), thread("two", MEMBER))
+  readable("octo")
+  for (const minutes of [61, 11]) {
+    await relayRun()
+    pass(minutes)
+  }
+  resendReply = works
+  readable("octo", "member")
+  await relayRun()
+  assert.deepEqual(orders().map(links), [[1], [1], [2]])
+})
+
+test("두 번 보낸 뒤 취소된 체크만 남은 PR 은 CI 를 고치지 못했다고 알리지 않는다", async () => {
+  opened()
+  prs = failing(HEADS[0])
+  for (const _ of [1, 2]) {
+    await run()
+    pass(61)
+  }
+  prs = failing(HEADS[0], "CANCELLED")
+  await run()
+  assert.deepEqual([resent.length, kinds()], [2, []])
+})
+
+test("이미 보낸 스레드는 지적한 사람을 더는 믿지 않아도 답글을 한 번 알린다", async () => {
+  opened()
+  prs = [pr(3)]
+  reviews(thread("one", MEMBER))
+  readable("octo", "member")
+  await relayRun()
+  pass(61)
+  github.permissions = { octo: "admin", member: "read" }
+  answers([1, 30])
+  await relayRun()
+  await relayRun()
+  assert.deepEqual([resent.length, kinds(), about("CLOUD-REVIEW-ANSWERED")], [1, ["CLOUD-REVIEW-ANSWERED"], [[1]]])
+})
+
+test("밀린 스레드를 보낸 뒤에야 보인 답글도 앞 스레드를 보낸 시각으로 가린다", async () => {
+  opened()
+  prs = [pr(3)]
+  reviews(thread("one", OWNER), thread("two", MEMBER))
+  readable("octo")
+  await relayRun()
+  pass(11)
+  readable("octo", "member")
+  await relayRun()
+  pass(61)
+  // one 을 보내고 5분 뒤, two 를 보내기 6분 전에 단 답글이다
+  answers([1, 67])
+  await relayRun()
+  assert.deepEqual([orders().map(links), about("CLOUD-REVIEW-ANSWERED")], [[[1], [2], [2]], [[1]]])
+})
+
+test("충돌을 보내고 한참 뒤에 올라온 커밋도 10분을 기다린 뒤에 다시 보낸다", async () => {
+  opened()
+  prs = [pr(3)]
+  clash = ["src/a.ts"]
+  await relayRun()
+  await relayRun()
+  pass(30)
+  prs = [pr(3, { headRefOid: HEADS[1] })]
+  await relayRun()
+  assert.equal(resent.length, 1)
+  pass(11)
+  await relayRun()
+  assert.equal(resent.length, 2)
+})
+
+test("한 틱에 여러 저장소의 작업을 이어서 봐도 한 세션에만 보내고, 이번에 보지 않기로 한 작업에는 보내지 않는다", async () => {
+  opened()
+  add("b", { state: "pr-open", pr: 4, prAt: Date.now(), notified: { start: true, ci: true } })
+  prs = [pr(3), pr(4, { headRefName: "feat/b", body: cloudMark("b") })]
+  const look = (ids: string[]) =>
+    run(
+      "fast",
+      [],
+      [
+        readOpenPrs,
+        async (ctx, state) => {
+          assert.ok(state.prs.ok)
+          const tickKey = {}
+          const facts = { conflict: () => ["src/a.ts"], threads: () => 0, unread: () => {} }
+          for (const id of ids)
+            relayOpenProblems(
+              { ...ctx, tickKey },
+              state.prs.mine,
+              facts,
+              () => {},
+              (row) => row.id === id,
+            )
+          return { errors: {} }
+        },
+      ],
+    )
+  await look([])
+  assert.deepEqual(targets(), [])
+  await look(["b", "a"])
+  assert.deepEqual(targets(), ["session_b"])
+  await look(["b", "a"])
+  assert.deepEqual(targets(), ["session_b", "session_fake01"])
+})
+
+test("PR 이 닫혔는지 정하는 목록은 앞서 받아 둔 응답과 다른 열쇠로 읽는다", async () => {
+  const keys = () => world.github.calls.filter((call) => call.method === "pulls.list").map((call) => (call.args[1] as { cacheKey?: string }).cacheKey)
+  // 볼 PR 의 번호를 모르면 같은 열쇠를 되풀이하게 되므로 열쇠를 넘기지 않는다
+  seed({ startedAt: Date.now() - 3 * 60 * MINUTE, launchedAt: Date.now() - 3 * 60 * MINUTE })
+  await run()
+  assert.deepEqual([keys().length > 1, keys().at(-1), kinds()], [true, undefined, ["CLOUD-OVERDUE"]])
+  clear()
+  // 첫 CI 를 알리기 전에 열린 목록에서 사라진 PR
+  opened({ notified: { start: true } })
+  prs = [pr(3, { state: "CLOSED" })]
+  await run()
+  assert.deepEqual([keys().at(-1), kinds()], ["cloud-merged:3", ["CLOUD-PR-CLOSED"]])
+  clear()
+  // 머지 이력에서 후보를 찾은 작업, 시작을 다시 시도할 작업, 멈췄다고 알릴 작업
+  seed()
+  remote = [mergeCommit(3)]
+  prs = [merged(3)]
+  await run("fast")
+  assert.deepEqual([keys().at(-1), record().state], ["cloud-merged:3", "ended"])
+  clear()
+  prs = []
+  remote = []
+  seedSignal(20)
+  await run()
+  assert.deepEqual([keys().at(-1), resent.length], ["cloud-retry:a:0", 1])
+  clear()
+  await nudged()
+  const at = record().nudge!.at
+  await run("fast")
+  assert.deepEqual([keys().at(-1), kinds()], [`cloud-idle:a:${at}`, ["CLOUD-IDLE"]])
+})
+
+test("도는 작업이 있는 저장소의 표시가 없어졌으면 다시 두고, 작업이 모두 끝났으면 지운다", async () => {
+  const lines = () => readdirSync(join(world.root, "machine/cloud/active")).length
+  mkdirSync(join(world.root, "machine/cloud/active"), { recursive: true })
+  seed()
+  await run()
+  assert.equal(lines(), 1)
+  updateCloudRecord(world.repo, "a", (row) => endCloud(row, "메인이 끝냈다", Date.now()))
+  await run()
+  assert.equal(lines(), 0)
+})
+
+test("CI 실패를 보낸 틱에는 밀린 스레드도, 알린 뒤에 앞 지적이 풀려 새로 보낼 스레드도 보내지 않고 다음 틱에 보낸다", async () => {
+  for (const [told, next] of [
+    [false, [thread("one", OWNER), thread("two", MEMBER)]],
+    [true, [thread("one", OWNER, true), thread("two", OWNER)]],
+  ] as const) {
+    clear()
+    opened()
+    prs = [pr(3)]
+    reviews(thread("one", OWNER), ...(told ? [] : [thread("two", MEMBER)]))
+    readable("octo")
+    for (const _ of told ? [1, 2, 3] : [1, 2]) {
+      await relayRun()
+      pass(61)
+    }
+    prs = failing(HEADS[0])
+    reviews(...next)
+    readable("octo", "member")
+    const reviewed = () =>
+      orders()
+        .filter((text) => links(text).length > 0)
+        .map(links)
+    await relayRun()
+    assert.deepEqual([orders().length, reviewed()], [3, [[1], [1]]])
+    await relayRun()
+    assert.deepEqual([orders().length, reviewed()], [4, [[1], [1], [2]]])
+  }
+})
+
+test("밀린 스레드의 작성자를 믿지 않는 것으로 드러나도 앞 스레드의 두 번째 지시는 제때 보낸다", async () => {
+  opened()
+  prs = [pr(3)]
+  reviews(thread("one", OWNER), thread("two", MEMBER))
+  readable("octo")
+  await relayRun()
+  pass(11)
+  github.permissions = { octo: "write", member: "read" }
+  await relayRun()
+  pass(50)
+  await relayRun()
+  assert.deepEqual(orders().map(links), [[1], [1]])
+})
+
+test("보낸 스레드의 링크를 읽지 못하거나 지워진 계정의 답글이 있어도 답글을 단 것으로 보지 않고 다시 보낸다", async () => {
+  for (const [edit, expected] of [
+    // one 의 줄 댓글이 목록에 없다. PR 작성자가 다른 자리에 새로 단 댓글은 답글이 아니다
+    [(rows: object[]) => [rows[1], { id: 95, node_id: "new", user: { login: "octo" }, created_at: new Date().toISOString() }], [[1, 2], [2]]],
+    [
+      (rows: object[]) => [...rows, { id: 95, node_id: "ghost", in_reply_to_id: 1, user: null, created_at: new Date().toISOString() }],
+      [
+        [1, 2],
+        [1, 2],
+      ],
+    ],
+  ] as const) {
+    clear()
+    opened()
+    prs = [pr(3)]
+    reviews(thread("one", OWNER), thread("two", OWNER))
+    await relayRun()
+    pass(61)
+    answers()
+    const rest = github.rest as Record<string, object[][]>
+    rest[COMMENTS] = [edit(rest[COMMENTS][0])]
+    const state = await relayRun()
+    assert.deepEqual([orders().map(links), kinds(), Object.values(state.errors).filter(Boolean)], [expected, [], []])
+  }
+})
+
+test("보낸 뒤 목록과 스냅샷을 읽는 사이에 닫힌 PR 에는 다시 보내지 않고 실패로도 적지 않는다", async () => {
+  opened()
+  prs = [pr(3)]
+  reviews(thread("one", OWNER))
+  await relayRun()
+  pass(61)
+  ;(github.reviews as Record<number, { pr: { state: string } }>)[3].pr.state = "CLOSED"
+  const state = await relayRun()
+  assert.deepEqual([resent.length, kinds(), Object.values(state.errors).filter(Boolean)], [1, [], []])
+})
