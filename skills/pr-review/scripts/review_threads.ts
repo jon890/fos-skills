@@ -21,7 +21,7 @@
 //
 // 종료 코드:
 //   0  성공
-//   1  GitHub 호출 실패. `--count` 는 스레드를 끝 페이지까지 읽지 못해도 1 이다
+//   1  GitHub 호출 실패. `--count` 는 스레드를 끝 페이지까지 읽지 못해도, 닫기는 닫혔다는 응답이 없어도 1 이다
 //   2  사용법 오류. map 이 틀리거나 스레드가 없거나 다른 PR 의 것이면 아무것도 달지 않고 2 다.
 //      인자나 map 이 틀려 멈추면 stderr 첫 줄에 스크립트 이름과, 읽을 수 있으면 플러그인 버전을 낸다.
 //      이어서 그 명령이 받는 꼴과 바로 고쳐 부를 수 있는 예시를 낸다. map 꼴이 틀리면 JSON 과 TSV 예시를 둘 다 낸다.
@@ -536,6 +536,10 @@ function cmdResolve(host: string, threadIds: string[]): number {
       continue
     }
     write(1, `${pyStrip(out)}\n`)
+    if (!pyStrip(out).endsWith(" resolved=true")) {
+      write(2, `[${tid}] resolve 실패: GitHub 가 닫혔다고 답하지 않았다\n`)
+      failed = 1
+    }
   }
   return failed
 }

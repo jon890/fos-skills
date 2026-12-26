@@ -1207,6 +1207,19 @@ describe("resolve", () => {
     const done = rt(s, ["resolve", "T1", "T2"])
     assert.deepEqual([done.code, done.stdout, done.stderr], [1, "T2 resolved=true\n", "boom\n"])
   })
+
+  test("닫혔다는 응답이 아니면 그 스레드를 실패로 세고 나머지를 돌린 뒤 1", (t) => {
+    for (const answer of ["T1 resolved=false\n", "null resolved=null\n"]) {
+      const s = setup(t)
+      s.gh.setRules([
+        { match: ["threadId=T1"], stdout: answer },
+        { match: ["threadId=T2"], stdout: "T2 resolved=true\n" },
+      ])
+      const done = rt(s, ["resolve", "T1", "T2"])
+      assert.deepEqual([done.code, done.stdout], [1, `${answer}T2 resolved=true\n`])
+      assert.match(done.stderr, /^\[T1\] resolve 실패/)
+    }
+  })
 })
 
 describe("--repo 와 호스트", () => {
