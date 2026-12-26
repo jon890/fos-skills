@@ -495,8 +495,8 @@ export async function main(argv: string[]): Promise<number> {
     try {
       const repo = values.repo ?? process.cwd()
       const items = readBoard(boardPath(repo, values.board)) as Record<string, unknown>[]
-      for (const item of items.filter((row) => (values.done ? row.status === "done" && !kept.includes(String(row.id)) : row.id === id) && typeof row.issue === "string" && row.issue))
-        await noteDeleting(repo, item)
+      for (const item of items.filter((row) => (values.done ? row.status === "done" && !kept.includes(String(row.id)) : row.id === id)))
+        for (const line of await noteDeleting(repo, item)) process.stderr.write(line + "\n")
     } catch (e) {
       process.stderr.write(`경고: 이슈 기록에 지우는 항목의 상태를 남기지 못했다: ${(e as Error).message}\n`)
     }
