@@ -133,8 +133,10 @@ test("남은 시간: 마감이 없으면 timeout_sec, 모자라면 null, 아니�
   assert.equal(waitEventLimitMs(5, 600_000, 0), 5_000)
 })
 
-test("0 이면 그 줄만 끝내고 알림 하나, 상태는 그대로다", async (t) => {
+test("0 이면 그 줄만 끝내고 알림 하나, 열린 단계가 남은 항목의 상태는 그대로다", async (t) => {
   const c = setup(t)
+  const { details, ...rest } = c.item()
+  c.put([{ ...rest, details: [...(details as unknown[]), { text: "3. [ask] 확인", done: false }] }])
   c.configure({ "dev-eval": { command: c.command(0) } })
   const result = await c.check()
   assert.deepEqual(result, { done: ["a 2 dev-eval"], failed: [] })
@@ -145,6 +147,13 @@ test("0 이면 그 줄만 끝내고 알림 하나, 상태는 그대로다", asyn
   await c.check()
   assert.equal(c.sent.length, 1)
   assert.equal(c.calls(), 1)
+})
+
+test("wait 항목의 마지막 열린 단계를 끝내면 doing 으로 올려 다음 동기화가 닫게 한다", async (t) => {
+  const c = setup(t)
+  c.configure({ "dev-eval": { command: c.command(0) } })
+  await c.check()
+  assert.deepEqual([c.rows()[0].status, c.rows()[0].details[1].done], ["doing", true])
 })
 
 test("1 이면 그대로고 알림이 없다", async (t) => {

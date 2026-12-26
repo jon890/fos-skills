@@ -939,6 +939,15 @@ describe("board-sync 의 GitHub 조회 묶기", () => {
     assert.deepEqual([got.count("repos.info"), got.count("pulls.byHeads"), got.count("pulls.byNumbers"), got.byHead, got.viewed], [1, 1, 1, [], []])
   })
 
+  test("다른 항목의 PR 머지를 기다리는 단계가 20개여도 그 PR 을 한 번에 묶어 읽는다", async () => {
+    const numbers = Array.from({ length: 20 }, (_, i) => i + 1)
+    const items = numbers.map((n) => ({ id: `wait-${n}`, status: "wait", details: [step(`1. [wait: PR #${100 + n} 머지] 이어서`, false)] }))
+    const prs = Object.fromEntries(numbers.map((n) => [100 + n, pr(n % 2 ? "MERGED" : "OPEN", `other/${n}`)]))
+    const got = await sameAsBefore(items, prs)
+    assert.deepEqual([got.board["wait-1"].status, got.board["wait-2"].status], ["doing", "wait"])
+    assert.deepEqual([got.count("pulls.byNumbers"), got.viewed], [1, []])
+  })
+
   test("물을 브랜치와 PR 이 하나뿐이면 저장소 주소를 묻지 않고 바로 읽는다", async () => {
     const got = await syncWith([{ id: "a", status: "doing", pr: 7, details: ["1. 구현 #7"] }], { 7: pr("MERGED", "feat/a") })
     assert.equal(got.board.a.status, "done")

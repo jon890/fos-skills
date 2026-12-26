@@ -292,7 +292,7 @@ export function keptDeclined(items: Item[], declined: string[][]): string[][] {
   return declined.filter((set) => set.filter((id) => ids.has(id)).length >= 2)
 }
 
-// 합친 항목의 상태. 정할 것이 있으면 decide, 진행 중인 것이 있으면 doing 이다. 사람 차례 판정은 board/board-activity.ts 의 humanStatus 가 이어서 한다
+// 합친 항목의 상태. 정할 것이 있으면 decide, 진행 중인 것이 있으면 doing 이다. 기다리는 단계 판정은 board/board-activity.ts 의 nextStatus 가 이어서 한다
 export function joinedStatus(statuses: unknown[]): "decide" | "doing" | "wait" {
   return statuses.includes("decide") ? "decide" : statuses.includes("doing") ? "doing" : "wait"
 }

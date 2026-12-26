@@ -53,9 +53,15 @@ export function config(board: unknown) {
 export type Ran = { code: number; out: string; err: string; spawned: string[][] }
 export type RunnerFake = (argv: string[], opts: RunOptions, refuse: Runner) => RunResult
 
+// 단계 명령이 살아 있는 worker 를 보려고 묻는 워크트리 목록에는 저장소 폴더 하나로 답한다. 테스트의 저장소에는 연결된 워크트리가 없다
+const boardRunner: RunnerFake = (argv, opts, refuse) => {
+  if (argv.slice(-3).join(" ") !== "worktree list --porcelain") return repoRunner(argv, opts, refuse)
+  return { code: 0, stdout: `worktree ${repo}\nHEAD ${"0".repeat(40)}\nbranch refs/heads/main\n\n`, stderr: "", timedOut: false }
+}
+
 // 진입점 호출 하나를 이 프로세스에서 돌린다. 실제 Orca 와 Claude 설정, 사용자의 orch 환경 변수가 테스트에 섞이지 않게 한다.
 // 진입점을 부르는 줄(call)은 테스트 파일에 둔다. scripts/test-runner/check-subcommand-tests.ts 가 같은 파일 안의 호출만 하위 명령 확인으로 센다
-export async function inEntry(call: (start: EntryStart) => Promise<number>, cwd = repo, runner: RunnerFake = repoRunner): Promise<Ran> {
+export async function inEntry(call: (start: EntryStart) => Promise<number>, cwd = repo, runner: RunnerFake = boardRunner): Promise<Ran> {
   const result = await inProcess(
     () =>
       withGitTop(

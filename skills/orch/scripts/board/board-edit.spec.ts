@@ -147,7 +147,7 @@ test("set --title 은 없는 항목을 만들고, 만들지 못한 거절과 없
   await refused(["set", "new", "doing", "--title", "새 일"], /진행률이 필요하다[\s\S]*add-step new/)
   await refused(["set", "new", "wait", "--title", " "], /비지 않은 제목/, 2)
   await ok(["set", "new", "wait", "--title", "새 일"], "BOARD-SET new wait")
-  await ok(["add-step", "new", "조사"], "BOARD-STEP-ADD new 1")
+  await ok(["add-step", "new", "조사"], "BOARD-STEP-ADD new 1 status=doing")
   await ok(["set", "new", "doing"], "BOARD-SET new doing")
   // 있는 항목은 --title 로 제목만 바꾼다
   await ok(["set", "x", "--title", "바꾼 제목"], "BOARD-SET x doing")
@@ -165,7 +165,7 @@ test("제목 없이 단계 없는 항목을 doing 으로 올리면 set 이 받�
   save([item(), item({ id: "empty", status: "wait", details: [] })])
   await refused(["set", "empty", "doing"], /진행률이 필요하다[\s\S]*orch board add-step empty "<글>" 로 단계를 더한 뒤 orch board set empty doing/)
   assert.doesNotMatch((await orch(["set", "empty", "doing"])).err, /--next|--progress/)
-  await ok(["add-step", "empty", "1. 구현"], "BOARD-STEP-ADD empty 1")
+  await ok(["add-step", "empty", "1. 구현"], "BOARD-STEP-ADD empty 1 status=doing")
   await ok(["set", "empty", "doing"], "BOARD-SET empty doing")
 })
 

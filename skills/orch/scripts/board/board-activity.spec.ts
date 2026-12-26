@@ -217,13 +217,20 @@ describe("동기화가 넘기는 값", () => {
 describe("itemActivity", () => {
   const work = [step("1. 구현", false)]
   // 워크트리는 wt 하나만 남아 있다. asked 는 상태를 물은 PR 이다
-  function look(item: Json, input: Partial<ActivityInput> = {}, prs: Record<string, PrSnapshot> = {}, autoAdvance: boolean | null = true) {
+  function look(
+    item: Json,
+    input: Partial<ActivityInput> = {},
+    prs: Record<string, PrSnapshot> = {},
+    autoAdvance: boolean | null = true,
+    clouds: ReadonlySet<string> | null = new Set(),
+    launched: "own" | "mixed" | "others" = "own",
+  ) {
     const asked: string[] = []
     const snapshot = (pr: string): PrSnapshot => {
       asked.push(pr)
       return prs[pr] ?? { state: null, draft: false }
     }
-    const repo = { branches: new Map<string, string[]>(), checkedOut: new Set(["feat/a"]), gone: (name: string) => name !== "wt", autoAdvance }
+    const repo = { branches: new Map<string, string[]>(), checkedOut: new Set(["feat/a"]), gone: (name: string) => name !== "wt", autoAdvance, clouds, rowsOf: () => launched }
     return { ...itemActivity(repo, item, { skipPrs: new Set(), snapshot, ...input }), asked }
   }
 
@@ -293,7 +300,147 @@ describe("itemActivity", () => {
     assert.equal(look(ask("a", { status: "doing" }), { elsewhere: ["8"] }).status, null)
   })
 
-  test("이번에 닫는 단계를 빼고 사람 차례를 정한다", () => {
+  // 단계 종류마다 줄 하나. 5 는 항목에 연결된 PR 이고 9 는 다른 항목의 PR 이다
+  const KINDS: Record<string, { text: string; waits: boolean; work?: true }> = {
+    ask: { text: "[ask] 확인", waits: true },
+    user: { text: "[wait: 사용자] 답", waits: true },
+    time: { text: "[wait: 2099-01-01 00:00] 미래", waits: true },
+    event: { text: "[wait: 사건 dev-eval] 배포", waits: true },
+    merge: { text: "[wait: PR #9 머지] 이어서", waits: true },
+    otherTag: { text: "앞 작업 머지 (#9 merge)", waits: true },
+    waitTag: { text: "[wait] 앞 작업 배포 (#9 deploy)", waits: true },
+    ownTag: { text: "머지 (#5 merge)", waits: false },
+    stage: { text: "[merge] 머지", waits: false },
+    autoTag: { text: "[auto] 배포 확인 (#9 deploy)", waits: false },
+    plain: { text: "구현", waits: false, work: true },
+    auto: { text: "[auto] 구현", waits: false, work: true },
+  }
+  const PRS: Record<string, PrSnapshot | null> = {
+    none: null,
+    open: { state: "OPEN", draft: false },
+    draft: { state: "OPEN", draft: true },
+    closed: { state: "CLOSED", draft: false },
+    merged: { state: "MERGED", draft: false },
+    unknown: { state: null, draft: false },
+  }
+  const names = Object.keys(KINDS)
+  // 단계 0~3개의 종류 조합 전부
+  const combos = [[], ...names.map((a) => [a]), ...names.flatMap((a) => names.map((b) => [a, b])), ...names.flatMap((a) => names.flatMap((b) => names.map((c) => [a, b, c])))]
+  const flags = [false, true]
+
+  test("단계 종류, PR 상태, worker, 클라우드 작업, 자동 진행의 모든 조합에서 상태를 한 번 바꾸면 그 뒤로 다시 바꾸지 않는다", () => {
+    let checked = 0
+    for (const kinds of combos)
+      for (const [name, pr] of Object.entries(PRS))
+        for (const alive of flags)
+          for (const cloud of flags)
+            for (const autoAdvance of flags) {
+              const details = kinds.map((kind, index) => step(`${index + 1}. ${KINDS[kind].text}`, false))
+              const facts = { progress: "0/3", details, ...(pr ? { pr: 5 } : { "merged-pr": 5 }), ...(alive ? { worktree: "wt" } : {}) }
+              const next = (status: string) => look(ask("a", { ...facts, status }), {}, pr ? { 5: pr } : {}, autoAdvance, new Set(cloud ? ["a"] : [])).status
+              const label = `${kinds.join(",")} PR ${name} worker ${alive} 클라우드 ${cloud} 자동 진행 ${autoAdvance}`
+              const [fromDoing, fromWait] = [next("doing"), next("wait")]
+              assert.ok(fromDoing === null || fromDoing === "wait", label)
+              assert.ok(fromWait === null || fromWait === "doing", label)
+              // 내린 값을 다음 틱이 올리거나, 올린 값을 다음 틱이 내리면 두 값이 함께 나온다
+              assert.ok(!(fromDoing === "wait" && fromWait === "doing"), `번갈아 바뀐다: ${label}`)
+              checked++
+            }
+    assert.equal(checked, combos.length * 6 * 8)
+  })
+
+  test("열린 단계가 모두 기다리는 단계이고 worker, 클라우드 작업, 열린 PR 이 없을 때만 doing 을 wait 로 내린다", () => {
+    for (const kinds of combos.filter((one) => one.length > 0 && one.length < 3))
+      for (const [name, pr] of Object.entries(PRS))
+        for (const alive of flags)
+          for (const cloud of flags) {
+            const details = kinds.map((kind, index) => step(`${index + 1}. ${KINDS[kind].text}`, false))
+            const item = ask("a", { status: "doing", details, ...(pr ? { pr: 5 } : { "merged-pr": 5 }), ...(alive ? { worktree: "wt" } : {}) })
+            const expected = kinds.every((kind) => KINDS[kind].waits) && !alive && !cloud && !["open", "draft", "unknown"].includes(name) ? "wait" : null
+            assert.equal(look(item, {}, pr ? { 5: pr } : {}, true, new Set(cloud ? ["a"] : [])).status, expected, `${kinds.join(",")} PR ${name} worker ${alive} 클라우드 ${cloud}`)
+          }
+  })
+
+  // 저장소마다 자기 워크트리와 PR 만 안다. 한 저장소가 본 사실이 무엇이든 두 저장소가 서로의 결정을 되돌리지 않아야 한다
+  test("저장소 둘이 함께 쓰는 항목은 worker 줄의 주인, 단계 종류, 저장소마다 본 PR 과 worker 와 자동 진행 설정의 모든 조합에서 번갈아 바뀌지 않는다", () => {
+    const views = [undefined, "open", "closed"].flatMap((pr) => flags.flatMap((alive) => flags.map((autoAdvance) => ({ pr, alive, autoAdvance }))))
+    const owners = [
+      ["mixed", "mixed"],
+      ["own", "others"],
+    ] as const
+    for (const kinds of combos.filter((one) => one.length < 3)) {
+      const details = kinds.map((kind, index) => step(`${index + 1}. ${KINDS[kind].text}`, false))
+      for (const launched of owners) {
+        // 저장소가 본 사실마다 [doing 에서, wait 에서] 바꿀 상태
+        const decided = launched.map((owner) =>
+          views.map(({ pr, alive, autoAdvance }) => {
+            const facts = { progress: "0/3", details, pr: pr ? 5 : undefined, ...(alive ? { worktree: "wt" } : {}) }
+            return ["doing", "wait"].map((status) => look(ask("a", { ...facts, status }), {}, pr ? { 5: PRS[pr]! } : {}, autoAdvance, new Set(), owner).status)
+          }),
+        )
+        const lowers = decided.map((rows) => rows.map(([fromDoing]) => fromDoing === "wait"))
+        const raises = decided.map((rows) => rows.map(([, fromWait]) => fromWait === "doing"))
+        for (const [a, b] of [
+          [0, 1],
+          [1, 0],
+        ])
+          assert.ok(!(lowers[a].includes(true) && raises[b].includes(true)), `번갈아 바뀐다: ${kinds.join(",")} ${launched.join("/")}`)
+      }
+    }
+  })
+
+  test("다른 저장소가 띄운 worker 줄이 있는 항목은 내리지 않고, 줄이 모두 다른 저장소의 것이면 단계 글로만 올린다", () => {
+    const of = (item: Json, launched: "own" | "mixed" | "others", prs = {}) => look(ask("a", item), {}, prs, true, new Set(), launched).status
+    const open = { 5: { state: "OPEN", draft: false } }
+    assert.deepEqual([of({ status: "doing" }, "own"), of({ status: "doing" }, "mixed"), of({ status: "doing" }, "others")], ["wait", null, null])
+    assert.deepEqual([of({ worktree: "wt" }, "mixed"), of({ worktree: "wt" }, "others")], ["doing", null])
+    assert.deepEqual([of({ pr: 5 }, "mixed", open), of({ pr: 5 }, "others", open)], ["doing", null])
+    assert.equal(of({ details: work }, "others"), "doing")
+    assert.equal(of({ pr: 5, "feature-repo": "/repo" }, "others", open), "doing", "항목의 저장소가 적혀 있으면 그 저장소만 상태를 정한다")
+  })
+
+  test("클라우드 작업 기록을 읽지 못하면 wait 로 내리지 않고, 합친 항목의 클라우드 작업도 센다", () => {
+    const item = ask("a", { status: "doing", absorbed: ["b"] })
+    assert.deepEqual(
+      [new Set<string>(), new Set(["b"]), new Set(["c"]), null].map((clouds) => look(item, {}, {}, true, clouds).status),
+      ["wait", null, "wait", null],
+    )
+  })
+
+  test("항목에 적히지 않은 PR 의 꼬리표는 자기 브랜치에서 올린 열린 PR 이면 자기 일이고, 목록을 모르면 상태를 두고, 브랜치가 없으면 목록을 묻지 않는다", () => {
+    const tagged = (rest: Json = {}) => ask("a", { status: "doing", details: [step("1. 머지 (#9 merge)", false)], ...rest })
+    const list = (headRefName: string) => () => [{ number: 9, headRefName }]
+    const mine = tagged({ branch: "feat/mine" })
+    assert.equal(look(mine, { openPrs: list("feat/mine") }).status, null)
+    assert.equal(look(mine, { openPrs: list("feat/other") }).status, "wait")
+    assert.equal(look(mine, { openPrs: () => null }).status, null)
+    assert.equal(look(mine).status, null)
+    assert.equal(look(tagged()).status, "wait")
+  })
+
+  test("제외한 PR 의 꼬리표는 이 항목의 일이 아니다", () => {
+    const item = ask("a", { status: "doing", pr: 5, details: [step("1. 머지 (#5 merge)", false)] })
+    const closed = { 5: { state: "CLOSED", draft: false } }
+    assert.equal(look(item, {}, closed).status, null)
+    assert.equal(look(item, { skipPrs: new Set(["5"]), ignored: new Set(["5"]) }).status, "wait")
+  })
+
+  test("이번에 wait 표시를 떼어 작업 단계가 된 줄이 있으면 첫 단계가 사람 차례여도 doing 으로 올린다", () => {
+    const item = ask("a", { details: [step("1. [ask] 확인", false), step("2. [wait: PR #9 머지] 이어서", false), step("3. [wait: PR #9 머지] 배포 (#9 deploy)", false)] })
+    assert.equal(look(item).status, null)
+    assert.equal(look(item, { unmarked: new Map([[2, "2. 이어서"]]) }).status, "doing")
+    assert.equal(look(item, { unmarked: new Map([[3, "3. 배포 (#9 deploy)"]]) }).status, null, "표시를 떼도 다른 PR 의 사건이 남은 줄은 계속 기다린다")
+  })
+
+  test("이번에 마지막 열린 단계를 끝낸 wait 항목만 doing 으로 올린다", () => {
+    const time = ask("a", { details: [step("1. [wait: 2020-01-01 00:00] 지난 시각", false)] })
+    assert.equal(look(time, { closing: new Set([1]) }).status, "doing")
+    const finished = ask("a", { details: [step("1. 확인", true)] })
+    assert.equal(look(finished).status, null, "사람이 wait 로 둔 끝난 항목은 그대로다")
+    assert.equal(look(finished, { emptied: true }).status, "doing")
+  })
+
+  test("이번에 닫는 단계를 빼고 기다리는 단계를 정한다", () => {
     const item = ask("a", { status: "doing", details: [step("1. 구현", false), step("2. [wait: 사용자] 답", false)] })
     assert.equal(look(item).status, null)
     assert.equal(look(item, { closing: new Set([1]) }).status, "wait")

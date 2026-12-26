@@ -10,14 +10,32 @@ import { withoutEvidence } from "../../core/evidence.ts"
 import { advanceSteps, mergedList, prMergeEditLines } from "../../core/milestones.ts"
 import type { StageKind, Stages } from "../../core/board-pr-stages.ts"
 import type { LinkPlan } from "../../core/feature-link.ts"
-import { parseStepMark } from "../../../../../extensions/work-board/hooks/step-marks.js"
+import { STEP } from "../../../../../extensions/work-board/hooks/event-tags.js"
+import { parseStepMark, withStepMark } from "../../../../../extensions/work-board/hooks/step-marks.js"
 
-// 조건 전체가 그 PR 의 머지인 wait 단계. `PR #N 머지`, `#N merge` 만 맞는다
-export function mergeWaitStep(step: BoardStep, pr: string): boolean {
+// 조건 전체가 PR 하나의 머지인 wait 단계가 기다리는 PR 번호. `PR #N 머지`, `#N merge` 만 읽고 그 밖의 단계는 null 이다
+export function mergeWaitPr(step: BoardStep): string | null {
   const mark = parseStepMark(step.text)
-  if (mark?.mark !== "wait") return false
-  const merge = /^(?:PR\s+)?#([1-9]\d*)\s+(?:머지|merge)$/i.exec(mark.condition ?? "")
-  return merge?.[1] === pr
+  if (mark?.mark !== "wait") return null
+  return /^(?:PR\s+)?#([1-9]\d*)\s+(?:머지|merge)$/i.exec(mark.condition ?? "")?.[1] ?? null
+}
+
+// wait 단계에서 맨 앞 wait 표시만 뗀 글과 그렇게 고치는 동작. 뒤에 다른 표시가 있으면([wait: …] [auto] 구현) 그 표시가 남는다.
+// step-mark plain 은 표시가 없는 글만 만들고 step-edit 는 표시가 사라지는 글을 거절해, 남는 표시가 있는지로 동작을 고른다.
+// 표시뿐이던 줄은 표시를 떼면 빈 단계가 되므로 할 일을 채운다. 그 글에 PR 번호를 적으면 다음 틱에 갱신 필요로 알리므로 적지 않는다
+export function withoutWait(id: string, step: BoardStep): { text: string; ops: BoardOp[] } {
+  const number = String(step.number)
+  const empty = parseStepMark(step.text)?.body === ""
+  const filled = empty ? `${step.text.trimEnd()} 기다리던 PR 이 머지된 뒤 할 일` : step.text
+  const plain = withStepMark(filled, null)
+  if (plain !== null) return { text: plain, ops: [...(empty ? [{ kind: "step-edit", id, number, text: filled } as const] : []), { kind: "step-mark", id, number, mark: "plain" }] }
+  const text = (STEP.exec(filled)?.[0] ?? "") + (parseStepMark(filled)?.body ?? "")
+  return { text, ops: [{ kind: "step-edit", id, number, text }] }
+}
+
+// 조건 전체가 그 PR 의 머지인 wait 단계
+export function mergeWaitStep(step: BoardStep, pr: string): boolean {
+  return mergeWaitPr(step) === pr
 }
 
 // 조건에 그 항목 id 를 적은 [wait] 단계인가. 요청의 답을 기다리는 단계를 요청 항목 id 로 알아본다
