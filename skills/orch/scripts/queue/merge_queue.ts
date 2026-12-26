@@ -318,7 +318,7 @@ import type { ChildProcess, StdioOptions } from "node:child_process"
 import { closeSync, existsSync, fstatSync, openSync, realpathSync, writeFileSync } from "node:fs"
 import { dirname } from "node:path"
 import { fileURLToPath } from "node:url"
-import { ConfigError } from "../lib/config.ts"
+import { ConfigError, loadConfig } from "../lib/config.ts"
 import { renderHelp } from "../lib/help/format.ts"
 import { MERGE_NEXT, RUN } from "../lib/help/queue.ts"
 import { nextAction, withNext } from "../lib/help/next.ts"
@@ -330,6 +330,10 @@ import type { Claim } from "../lib/queue/pr-claim.ts"
 import { childEnv, inheritCode, run, signalCode, spawnFailure, stopChildren, trackChild, withRun, withRunInherit } from "../lib/proc.ts"
 import type { InheritRunner } from "../lib/proc.ts"
 import { TURN_PHASES } from "../lib/queue/queue-turn.ts"
+import { batchEntryProblem, BATCH_FINISH_ENV, readFinishArgs } from "../lib/queue/batch-entry.ts"
+import { confirmBatches, settleBatches } from "./steps/batch-after.ts"
+import { resumeProblem } from "./steps/batch-resume.ts"
+import { runBatch } from "./steps/batch.ts"
 import { afterQueue, stopOnConfig, sweep } from "./steps/finish.ts"
 import { finishJoined } from "./steps/handover.ts"
 import { closeJoins, JOIN_DIR_ENV } from "./steps/join.ts"
@@ -347,8 +351,11 @@ const SCRIPT = fileURLToPath(import.meta.url)
 const stepContext: StepContext = { script: SCRIPT, here: dirname(SCRIPT), sleepScale: 1 }
 
 async function runQueue(stepContext: StepContext, state: StepState): Promise<number> {
+  // 머지를 요청한 뒤 꺼진 묶음은 --batch 를 쓰지 않은 큐도 마저 한다(steps/batch-after.ts)
+  const batches = await confirmBatches(stepContext, state)
   await resumePending(stepContext, state)
-  const selected = await selectQueue(stepContext, state)
+  await settleBatches(stepContext, state, batches)
+  const selected = state.o.batch ? await runBatch(stepContext, state) : await selectQueue(stepContext, state)
   Object.assign(state, selected.changes)
   if (selected.kind === "config") return await stopOnConfig(stepContext, state, selected.error)
   turn(stepContext, state, TURN_PHASES.after, null)
@@ -436,6 +443,10 @@ async function claimedMain(argv: string[]): Promise<number> {
     const opts = parseArgs(argv)
     const repoProblem = repoArgProblem(opts.repo)
     if (repoProblem) throw new Usage(repoProblem)
+    if (opts.batch || opts.batchResume !== undefined) {
+      const refused = batchEntryProblem(opts.repo, process.cwd(), loadConfig(opts.repo)) ?? (opts.batchResume === undefined ? null : resumeProblem(opts.repo, opts.batchResume))
+      if (refused) throw new Usage(refused)
+    }
     const mainGuard = guardWrite(opts.repo, "queue run", opts.notMain, { prs: opts.items.map((item) => item.split(":")[0]) })
     if (mainGuard.code !== 0) return mainGuard.code
     const localProblem = opts.allowLocal.length > 0 ? await allowLocalProblem(opts.repo) : null
@@ -472,6 +483,8 @@ async function claimedMain(argv: string[]): Promise<number> {
     // 머리 주석의 「넘김」. 자식 명령이 물려받지 않게 환경에서 지운다
     queue.joinDir = process.env[JOIN_DIR_ENV] ?? ""
     delete process.env[JOIN_DIR_ENV]
+    if (opts.batch) queue.finishArgs = readFinishArgs(process.env[BATCH_FINISH_ENV])
+    delete process.env[BATCH_FINISH_ENV]
     queue.claimTokens = [...new Set([inherit, ...claims.map((claim) => claim.token)].filter((t): t is string => Boolean(t)))]
     active = queue
     const prepared = await setup(stepContext, queue)

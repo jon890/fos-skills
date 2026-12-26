@@ -33,6 +33,7 @@ export const QUEUE_VALUE_OPTIONS: readonly string[] = [
   "--poll-min-sec",
   "--poll-max-sec",
   "--ci-expected-sec",
+  "--batch-resume",
 ]
 
 // queue 절의 값을 받는 키와 머지 큐 옵션

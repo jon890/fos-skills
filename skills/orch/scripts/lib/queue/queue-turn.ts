@@ -8,10 +8,11 @@
 //   읽는 쪽은 pid 가 지금 머지 큐 프로세스인지로 도는 큐와 끝난 큐를 구분한다(readTurns 의 isQueue, finishedTurns).
 //
 // 멈춘 큐 판정(stuckTurn): 상주 루프(loop/steps/queue-turns.ts 머리 주석의 「멈춘 큐」)와 doctor 가 같은 판정을 쓴다.
-//   차례 PR 이 있고 단계가 「끝」 이 아닌 기록이 아래 하나면 멈춘 것으로 본다. 머지 동작은 바꾸지 않고 알리기만 한다.
+//   차례 PR 이 있고 단계가 「끝」 이나 「묶음 처리」 가 아닌 기록이 아래 하나면 멈춘 것으로 본다. 머지 동작은 바꾸지 않고 알리기만 한다.
 //     1. 한 단계에 STUCK_PHASE_MIN 분 넘게 머물렀다. 체크 대기의 기본 한도(--check-timeout 60분)보다 길게 잡아 정상 대기를 알리지 않는다
 //     2. 단계가 MERGED_PHASES(합친 사본 검사, 머지 전 명령, 머지)이고 STUCK_MERGED_MIN 분 넘게 그대로인데 차례 PR 이 이미 MERGED 다.
 //        머지한 큐는 곧 다음 PR 의 「차례 시작」 이나 「머지 뒤 정리」 로 넘어가므로 이 상태가 이어지면 머지 뒤 단계에서 걸린 것이다(2026-11-30 #961, 21시간)
+//   「묶음 처리」(steps/batch.ts)는 묶음을 다시 만들 때마다 전체 CI 를 새로 기다려 한 단계가 90분을 정상으로 넘고, 함께 머지된 PR 이 있어도 뒤처리가 이어진다.
 //   MERGED 조회(isMerged)는 2 의 조건에 들 때만 부른다. 틱마다 도는 큐 수만큼 gh 를 부르지 않게 하려는 것이다.
 //   알림 본문(stuckText)은 pid, 차례 PR, 단계, 경과 분, 멈추는 명령(`orch queue stop`)과 큐 프로세스와 그 자손의 ps 줄(queueTree)이다.
 //   어느 자식이 걸렸는지 다음에 원인을 남기려는 것이다.
@@ -35,6 +36,7 @@ export const TURN_PHASES = {
   merge: "머지",
   after: "머지 뒤 정리",
   overtake: "앞지르기 확인",
+  batch: "묶음 처리",
   limit: "GitHub 한도 대기",
   end: "끝",
 } as const
@@ -130,7 +132,7 @@ export type StuckTurn = { turn: QueueTurn & { pr: number }; minutes: number; mer
 
 // 머리 주석의 「멈춘 큐 판정」. isMerged 는 차례 PR 이 MERGED 인지다. 읽지 못하면 false 를 낸다
 export function stuckTurn(turn: QueueTurn, nowMs: number, isMerged: (pr: number) => boolean): StuckTurn | null {
-  if (turn.pr === null || turn.phase === TURN_PHASES.end) return null
+  if (turn.pr === null || turn.phase === TURN_PHASES.end || turn.phase === TURN_PHASES.batch) return null
   const since = Date.parse(turn.since)
   if (!Number.isFinite(since)) return null
   const minutes = Math.max(0, Math.floor((nowMs - since) / 60_000))
