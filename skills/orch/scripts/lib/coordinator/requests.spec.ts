@@ -346,6 +346,29 @@ test("마무리는 처음 본 범위와 지금 범위가 다르면 시작하지 
     assert.equal(startRequestFinish(record, true).line, "REQUEST-RESULT-REQUIRED R1", "머지 근거 없이 끝내지 않는다")
   }))
 
+test("이미 끝난 요청이면 근거나 범위가 맞지 않아도 마무리를 막지 않고 실행권을 잡지 않는다", () =>
+  world(() => {
+    const record = linked({ state: "accepted" })
+    const mismatched = { scope_version: 2, pr_evidence: [pr(1, { deployment: "unknown" })] }
+    for (const state of ["rejected", "failed", "done"] as const) {
+      for (const fields of [{}, mismatched]) {
+        const closed = { ...record, ...fields, state }
+        writeRequest(closed)
+        for (const final of [true, false]) assert.deepEqual(startRequestFinish(record, final), {}, `${state}, 마지막 PR ${final}`)
+        assert.deepEqual(now(), closed)
+      }
+    }
+    // 끝나지 않은 요청은 같은 근거와 범위에서 그대로 멈춘다
+    for (const state of ["sent", "accepted", "held"] as const) {
+      writeRequest({ ...record, state })
+      assert.equal(startRequestFinish(record, true).line, "REQUEST-RESULT-REQUIRED R1", state)
+      writeRequest({ ...record, state, pr_evidence: mismatched.pr_evidence })
+      assert.equal(startRequestFinish(record, true).line, "REQUEST-RESULT-UNCONFIRMED R1", state)
+      writeRequest({ ...record, state, ...mismatched })
+      for (const final of [true, false]) assert.equal(startRequestFinish(record, final).line, "REQUEST-SCOPE-VERSION-MISMATCH R1", `${state}, 마지막 PR ${final}`)
+    }
+  }))
+
 test("죽은 마무리가 남긴 실행권은 회수하고, 뒤이은 마무리를 막지 않는다", () =>
   world(() => {
     const record = linked({ state: "accepted", pr_evidence: [pr(1)] })
