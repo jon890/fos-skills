@@ -1379,9 +1379,22 @@ describe("맥 상태 방식의 자리 잡기", () => {
   const T = 1_800_000_000_000
   let now = T
   const clock = () => now
-  // 살아 있는 pid 하나를 쓰고 alive 를 주입해 가짜 pid 들이 살아 있게 한다
+  // cleanup 을 부르지 못하고 죽은 검사의 pid
+  const dead = new Set<number>()
+  // 살아 있는 pid 하나를 쓰고 alive 를 주입해 dead 에 넣지 않은 가짜 pid 들이 살아 있게 한다
   function queue(pid: number, weight = 1, opts: { worktree?: string; slotMax?: number; lane?: "short" | "long" } = {}): Queue {
-    return new Queue(slots, 0, { pid, alive: () => true, now: clock, mode: "machine", weight, slotMax: opts.slotMax ?? 4, raiseMs: 120_000, worktree: opts.worktree, lane: opts.lane, lock: mem.lock })
+    return new Queue(slots, 0, {
+      pid,
+      alive: (other) => !dead.has(other),
+      now: clock,
+      mode: "machine",
+      weight,
+      slotMax: opts.slotMax ?? 4,
+      raiseMs: 120_000,
+      worktree: opts.worktree,
+      lane: opts.lane,
+      lock: mem.lock,
+    })
   }
   function allowance(): { capacity: number; raisedAt: number } {
     const file = join(slots, "allowance.state")
@@ -1389,6 +1402,7 @@ describe("맥 상태 방식의 자리 잡기", () => {
   }
   beforeEach(() => {
     now = T
+    dead.clear()
   })
 
   test("닫힘이면 잡지 않고 busy 이며 허용량을 잡힌 무게 합으로 낮춘다", async () => {
@@ -1624,6 +1638,100 @@ describe("맥 상태 방식의 자리 잡기", () => {
     const before = allowance()
     await b.cleanup()
     assert.deepEqual(allowance(), before)
+  })
+
+  // 2분 간격으로 허용량을 3 까지 늘린 세 검사가 돌고, 뒤 검사 104 가 기다리는 동안 셋이 모두 끝난 상태를 만든다
+  async function leftWaiting(): Promise<Queue> {
+    const running = [queue(101), queue(102), queue(103)]
+    for (const [at, each] of running.entries()) {
+      now = T + at * 120_000
+      await each.register(false)
+      assert.equal((await each.claimMachine(true)).ok, true)
+    }
+    const waiter = queue(104)
+    await waiter.register(false)
+    for (const each of running) await each.cleanup()
+    assert.deepEqual(allowance(), { capacity: 3, raisedAt: T + 240_000, last: "short" }, "기다리는 검사가 있어 그대로 둔다")
+    return waiter
+  }
+
+  // 나중에 함께 온 검사 셋 가운데 바로 시작한 수
+  async function burst(): Promise<number> {
+    const late = [queue(201), queue(202), queue(203)]
+    for (const each of late) await each.register(false)
+    let started = 0
+    for (const each of late) if ((await each.claimMachine(true)).ok) started++
+    return started
+  }
+
+  test("앞 검사가 끝나기를 기다리던 검사가 자리를 잡지 못하고 떠나면, 늘어난 허용량이 남지 않아 나중에 온 검사가 한꺼번에 시작하지 않는다", async () => {
+    const waiter = await leftWaiting()
+    await waiter.cleanup()
+    assert.deepEqual(allowance(), { capacity: 0, raisedAt: T + 240_000, last: "short" })
+    now = T + 3_600_000
+    assert.equal(await burst(), 1)
+  })
+
+  test("기다리던 검사가 떠나도 다른 검사가 아직 기다리면 허용량을 낮추지 않고, 마지막 검사가 떠날 때 도는 검사의 무게까지만 낮춘다", async () => {
+    const waiter = await leftWaiting()
+    const [other, last] = [queue(105, 2), queue(106)]
+    await other.register(false)
+    await last.register(false)
+    const before = allowance()
+    await waiter.cleanup()
+    assert.deepEqual(allowance(), before)
+    assert.equal((await other.claimMachine(true)).ok, true, "남은 허용량을 이어받는다")
+    await last.cleanup()
+    assert.deepEqual(allowance(), { capacity: 2, raisedAt: T + 240_000, last: "short" })
+  })
+
+  test("남겨 둔 자리의 기한 안에 온 검사가 기다리다 떠나면 기한과 자리를 그대로 두고, 기한이 지난 뒤 떠나면 낮춘다", async () => {
+    const a = queue(101)
+    await a.register(false)
+    assert.equal((await a.claimMachine(true)).ok, true)
+    await a.cleanup()
+    const warm = { capacity: 1, raisedAt: T, warmUntil: T + 120_000, last: "short" }
+    assert.deepEqual(allowance(), warm, "기다리는 검사 없이 끝나면 방금 반납한 자리를 남긴다")
+    now = T + 30_000
+    const heavy = queue(102, 2)
+    await heavy.register(false)
+    assert.equal((await heavy.claimMachine(true)).ok, false, "남은 자리보다 무거워 기다린다")
+    now = T + 119_999
+    await heavy.cleanup()
+    assert.deepEqual(allowance(), warm)
+    const slow = queue(103, 2)
+    await slow.register(false)
+    now = T + 120_000
+    await slow.cleanup()
+    assert.deepEqual(allowance(), { capacity: 0, raisedAt: T, last: "short" })
+  })
+
+  test("기다리던 검사가 반납하지 못하고 죽어도, 나중에 온 검사가 한꺼번에 시작하지 않는다", async () => {
+    await leftWaiting()
+    dead.add(104)
+    now = T + 3_600_000
+    assert.equal(await burst(), 1)
+  })
+
+  test("죽은 검사의 pid 를 물려받은 검사가 와도 남은 허용량을 낮춘다", async () => {
+    await leftWaiting()
+    await queue(104).register(false)
+    assert.equal(allowance().capacity, 0)
+  })
+
+  test("죽은 검사의 등록이 있어도 다른 검사가 기다리거나 남겨 둔 자리의 기한이 지나지 않았으면 허용량을 그대로 둔다", async () => {
+    await leftWaiting()
+    await queue(105).register(false)
+    dead.add(104)
+    const before = allowance()
+    await queue(106).register(false)
+    assert.deepEqual(allowance(), before, "105 가 기다린다")
+
+    dead.add(105).add(106)
+    const warm = { capacity: 1, raisedAt: T, warmUntil: now + 1, last: "short" }
+    writeFileSync(join(slots, "allowance.state"), JSON.stringify(warm))
+    await queue(107).register(false)
+    assert.deepEqual(allowance(), warm)
   })
 
   test("안전 상한을 넘지 않고, exclusive 는 혼자 돈다", async () => {

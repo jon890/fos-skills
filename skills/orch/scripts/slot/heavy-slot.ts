@@ -18,6 +18,8 @@
 //        잡힌 것이 하나도 없으면 까닭이 cpu 일 때 맨 앞은 2 와 4 의 간격을 기다리지 않고 바로 잡고, capacity 를 그 무게로 다시 쓴다. "heavy-slot: 이 줄에 도는 검사가 없어 CPU 가 바빠도 시작한다"
 //     7. 반납할 때 기다리는 등록이 없으면 capacity 를 남은 잡힌 무게와 방금 반납한 무게의 합으로 낮추고 그 자리를 HEAVY_RAISE_SEC 동안 남긴다.
 //        그 안에 온 검사는 이어받기라 기다리지 않고, 기한이 지나면 잡힌 무게 합으로 낮춘다. 같은 워크트리 규칙으로만 막힌 앞 검사는 맨 앞과 앞 무게에서 뺀다
+//        자리를 못 잡은 검사가 떠날 때도 기다리는 등록이 없으면 남은 잡힌 무게 합으로 낮춘다. 남겨 둔 자리의 기한 안이면 그 기한과 자리를 그대로 둔다.
+//        반납하지 못하고 죽은 검사의 등록은 다음 검사가 등록할 때 지우면서 같은 규칙으로 낮춘다
 // 두 줄(스펙 REQ19, DECISION37, 맥 상태 방식만): 등록의 lane 이 short(기본, 모듈 검사) 나 long(`--long` 이나 heavy.long, 오래 걸리는 일)이다.
 //     "맨 앞", "앞 무게" 와 6 의 "잡힌 것이 하나도 없으면" 은 자기 줄에서 센다. 그래서 다른 줄이 도는 동안에도 줄마다 하나는 돈다. 한도와 안전 상한은 두 줄이 함께 쓴다
 //     exclusive 와 같은 워크트리 규칙은 두 줄을 합친 등록 순서로 본다. 먼저 온 exclusive 가 기다리면 두 줄 모두 그 뒤의 검사가 기다린다
@@ -406,8 +408,14 @@ export class Queue {
   // ticket 을 주면 그 순서로 등록한다. 원격이 안 돼 맥 대기열로 돌아올 때 처음 순서를 지키려는 것이다(스펙 REQ13)
   register(exclusive: boolean, ticket = newTicket()): Promise<void> {
     return this.lock(() => {
+      const before = this.registeredPids().length
       // 같은 pid 를 쓰던 죽은 검사의 등록이 남아 있으면 아래 rows 가 산 등록으로 읽는다
       rmSync(this.entry, { force: true })
+      if (this.mode === "machine") {
+        // 반납하지 못하고 죽은 검사가 있었으면 그 검사가 떠난 것으로 보고 낮춘다. 내 등록을 쓴 뒤에는 기다리는 검사가 있어 낮추지 못한다
+        const rows = this.rows()
+        if (rows.length < before) this.lowerAllowance(rows)
+      }
       if (this.mode === "fixed" && this.rows().some((row) => row.slots !== this.slots)) throw new Error("active queue uses a different HEAVY_SLOTS value")
       const row: SlotEntry = { pid: this.pid, ticket, exclusive, held: false, slots: this.mode === "machine" ? 0 : this.slots, worktree: this.worktree }
       if (this.mode === "machine") {
@@ -558,6 +566,15 @@ export class Queue {
     writeFileSync(this.allowanceFile(), JSON.stringify(allowance))
   }
 
+  // 잠금 아래에서만 부른다. 기다리는 등록이 없으면 허용량을 잡힌 무게 합으로 낮춘다. 남겨 둔 자리의 기한이 지나지 않았으면 그대로 둔다
+  private lowerAllowance(rows: SlotEntry[]): void {
+    if (rows.some((row) => !row.held)) return
+    const allowance = this.readAllowance()
+    if (allowance.warmUntil !== undefined && this.now() < allowance.warmUntil) return
+    const heldWeight = rows.reduce((sum, row) => sum + this.weightOf(row), 0)
+    this.writeAllowance({ capacity: Math.min(allowance.capacity, heldWeight), raisedAt: allowance.raisedAt, last: allowance.last })
+  }
+
   // 잠금 아래에서만 부른다. 자기 등록이 자리를 쥐었으면 그 무게, 아니면 null 이다
   private readOwnWeight(): number | null {
     try {
@@ -687,7 +704,8 @@ export class Queue {
 
   // 잠금을 잡지 못해도 자기 등록은 지운다. 남겨 두면 이 pid 가 끝날 때까지 뒤의 검사가 기다린다.
   // 맥 상태 방식이면 같은 잠금 안에서, 기다리는 등록이 없을 때 허용량을 남은 잡힌 무게 합과 방금 반납한 무게로 낮추고
-  // 반납한 자리는 raiseMs 동안 남겨 둔다(규칙 7). 그 안에 온 다음 검사는 수를 늘리지 않으므로 2분을 기다리지 않는다
+  // 반납한 자리는 raiseMs 동안 남겨 둔다(규칙 7). 그 안에 온 다음 검사는 수를 늘리지 않으므로 2분을 기다리지 않는다.
+  // 자리를 못 잡고 떠나면 반납한 자리가 없으므로 남은 잡힌 무게 합으로만 낮춘다
   async cleanup(): Promise<void> {
     if (!this.written) return
     this.written = false
@@ -695,8 +713,9 @@ export class Queue {
       await this.lock(() => {
         const mine = this.readOwnWeight()
         rmSync(this.entry, { force: true })
-        if (this.mode !== "machine" || mine === null) return
+        if (this.mode !== "machine") return
         const rows = this.rows()
+        if (mine === null) return this.lowerAllowance(rows)
         if (rows.some((row) => !row.held)) return
         const heldWeight = rows.reduce((sum, row) => sum + this.weightOf(row), 0)
         const allowance = this.readAllowance()
