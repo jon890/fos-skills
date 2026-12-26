@@ -41,6 +41,11 @@ describe("백업 등급(REQ6)", () => {
     assert.deepEqual(backupGrade(null), { grade: "확인 필요", reason: "보관 규칙 표에 없다" })
   })
 
+  test("매일 정리, 타이머, 보존 기간이 맡는 백업은 개수가 없어도 후보가 되지 않고, 두 자리 개수도 줄여 읽지 않는다", () => {
+    for (const rule of ["매일 정리가 지운다", "systemd timer 가 지운다", "타이머가 지운다", "보존 기간 30일", "최신 14개"]) assert.equal(backupGrade(rule).grade, "유지", rule)
+    assert.equal(backupGrade("검토 뒤 명시적 정리로 최신 14개").keep, 14)
+  })
+
   test("유지인데 규칙보다 많으면 매일 정리 시각과 비교해 정상이나 원인 확인 필요를 붙인다", () => {
     const row = (mtimes: (number | null)[]) => ({ label: "db", rule: "최신 2개", rule_key: "db", entries: mtimes.map((m, i) => ({ name: String(i), mtime: m })) })
     assert.equal(backupOverRetention(row([before, before]), PRUNE), null)
@@ -390,6 +395,17 @@ describe("승인 후보", () => {
     assert.deepEqual(items([recent], { lock: undefined }), [0, DAY])
   })
 
+  test("그 서버의 레지스트리에서 받은 이미지는 서버와 함께 사라질 수 있어 묶음으로 고르게 하지 않는다", () => {
+    const pulled = (host: string) => ({ ...image, tags: [`${host}/app:1`], digests: [`${host}/app@sha256:1`] })
+    for (const config of [{}, { configured_images: undefined }]) {
+      const { c } = cleared(docker(pulled("registry.example.com:5000"), pulled("ghcr.io")), config, { names: ["registry.example.com"] })
+      assert.deepEqual(
+        c.images.map((i: any) => Boolean(i.single)),
+        [true, false],
+      )
+    }
+  })
+
   test("소유한 이미지가 규칙보다 많이 남았으면 묻지 않고 원인을 확인하게 한다", () => {
     const imgs = ["a", "b", "c"].map((n) => ({ ...image, tags: [`recovery/app-${n}:1`] }))
     assert.deepEqual(cleared(docker(...imgs)).c.image_over, [{ pattern: "recovery/app-*", count: 3, keep: 2, verdict: "원인 확인 필요: recovery/app-*" }])
@@ -433,6 +449,14 @@ describe("승인 후보", () => {
     const t = sampleTarget("/r")
     const open = { ...c, repos: [{ ...repo, error: "잠김", worktrees }, { ...repo }] }
     assert.deepEqual(clearanceOf(sampleSurvey("/r"), t, open, { git: null, orphans: null }).worktrees, [])
+  })
+
+  test("지킬 경로가 안에 든 워크트리는 후보가 되지 않고, 이름만 비슷한 옆 워크트리는 후보로 남는다", () => {
+    const worktrees = ["/srv/wt", "/srv/wt-2"].map((path) => ({ path, class: "제거 후보" }))
+    const { c, clearance } = cleared({ git: { repos: [{ path: "/srv/app", repo: "/srv/app", branches: [], worktrees }] } }, { owned_paths: [{ path: "/srv/wt/data", owner: "배포" }] })
+    assert.deepEqual(clearance.worktrees, ["/srv/wt-2"])
+    // 삭제 스크립트가 받는 조사 파일에도 유지로 적힌다
+    assert.equal(c.repos[0].worktrees[0].class, "유지(배포 가 소유한다)")
   })
 
   test("Hermes 후보는 profile 과 루트로 적고, 막힌 서버의 승인 파일에는 후보도 삭제 입력의 digest 도 없다", () => {
