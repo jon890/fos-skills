@@ -431,6 +431,8 @@ test("업무 참조로 이미 연결한 항목은 보드 칸을 비워도 다른
   setBoard(f, [{ id: "bug", title: "오류", status: "wait", task: URL7 }])
   assert.match((await boardIssue(f, "bug", "--attach", "8")).stdout, /ISSUE-ATTACH-REFUSED bug: 이미 다른 이슈\(.*\/7\)를 기록한 항목이다/)
   assert.deepEqual(ghState(f).issues[`${SLUG}#8`].comments, [])
+  // 이슈를 잇지 못한 채로 다른 인스턴스에 넘기지도 않는다
+  assert.equal((await distribute(f, "bug")).ok, false)
 })
 
 test("업무 참조로 연결한 이슈를 다시 붙여도 출처가 남아, 설정을 끄면 닫지 않는다", async () => {
