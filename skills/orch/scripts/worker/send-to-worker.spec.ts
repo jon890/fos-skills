@@ -775,6 +775,68 @@ describe("--reply-to 로 준 질문을 보낸 worker", () => {
     assert.deepEqual(replied(), ["m_q", "m_q"])
   })
 
+  const cut = (row: Json, end: string) => JSON.stringify(row).split(end)[0] + end
+  const partial = { at: "2026-12-01T00:00:00Z", before: "ctx_2" }
+  for (const [label, links, history, reason] of [
+    ["질문한 dispatch 에서 이어진 연결 줄이 끊겼다", [cut(link("ctx_2", "ctx_1"), '"after":"ctx')], [], "이어 띄운 기록에 손상된 줄이 있어"],
+    ["두 연결 가운데 뒤의 줄이 끊겼다", [link("ctx_2", "ctx_m"), cut(link("ctx_m", "ctx_1"), '"after":"ctx')], [], "이어 띄운 기록에 손상된 줄이 있어"],
+    ["연결 줄에 새 dispatch 가 없다", [partial], [], "이어 띄운 기록에 손상된 줄이 있어"],
+    ["띄우기 이력의 줄이 손상됐다", [], [cut(retry("ctx_1", "ctx_2"), '"retry_of":"ctx_2"')], "띄우기 이력에 손상된 줄이 있어"],
+  ] as [string, (Json | string)[], (Json | string)[], string][])
+    test(`기록이 손상돼 같은 worker 인지 모르면 경고하고 답한다: ${label}`, async () => {
+      store("dispatch-links.jsonl", ...links)
+      store("launch-history.jsonl", ...history)
+      state({ dispatches: { ...worker("running"), ctx_2: other() }, inbox: [QUESTION] })
+      const r = await send("--body", "그렇게 한다", "--reply-to", "m_q")
+      assert.equal(r.code, 0, both(r))
+      assert.match(r.stderr, new RegExp(`^경고: m_q 를 보낸 ctx_2 가 ctx_1 와 같은 worker 인지 확인하지 못해 그대로 답한다: ${reason}`, "m"))
+      assert.deepEqual(replied(), ["m_q"])
+    })
+
+  // 값은 dispatch 마다의 followUpOf 다
+  for (const [label, follows, links] of [
+    ["질문한 dispatch 가 이 dispatch 의 후속이다", { ctx_2: "ctx_1" }, []],
+    ["이 dispatch 가 질문한 dispatch 의 후속이다", { ctx_1: "ctx_2" }, []],
+    ["같은 dispatch 의 후속 둘이다", { ctx_1: "ctx_0", ctx_2: "ctx_0" }, []],
+    ["두 단계로 이어졌다", { ctx_1: "ctx_m", ctx_m: "ctx_2" }, []],
+    ["한쪽은 연결 기록에만 있다", { ctx_m: "ctx_2" }, [link("ctx_m", "ctx_1")]],
+  ] as [string, Record<string, string>, Json[]][])
+    test(`기록이 없어도 Orca 의 followUpOf 로 이어지면 같은 worker 의 질문으로 보고 답한다: ${label}`, async () => {
+      store("dispatch-links.jsonl", ...links)
+      const dispatches: Json = { ...worker("running"), ctx_2: other() }
+      for (const [id, followUpOf] of Object.entries(follows)) {
+        dispatches[id] ??= { dispatch: { id, status: "completed", runId: "run_x", taskId: `task_${id}` } }
+        dispatches[id].dispatch.followUpOf = followUpOf
+      }
+      state({ dispatches, gone: ["ctx_0"], inbox: [QUESTION] })
+      const r = await send("--body", "그렇게 한다", "--reply-to", "m_q")
+      assert.equal(r.code, 0, both(r))
+      assert.doesNotMatch(r.stderr, /경고/)
+      assert.deepEqual(replied(), ["m_q"])
+    })
+
+  test("질문한 dispatch 를 Orca 가 지웠어도 이 dispatch 가 그 후속이면 답한다", async () => {
+    const dispatches: Json = worker("running")
+    dispatches.ctx_1.dispatch.followUpOf = "ctx_2"
+    state({ dispatches, gone: ["ctx_2"], inbox: [QUESTION] })
+    const r = await send("--body", "그렇게 한다", "--reply-to", "m_q")
+    assert.equal(r.code, 0, both(r))
+    assert.deepEqual(replied(), ["m_q"])
+  })
+
+  test("온전한 기록과 followUpOf 가 다른 worker 로만 이어지면 답하지 않는다", async () => {
+    store("dispatch-links.jsonl", link("ctx_0", "ctx_1"))
+    store("launch-history.jsonl", retry("ctx_2", "ctx_9"))
+    const dispatches: Json = { ...worker("running"), ctx_2: other({ dispatch: { followUpOf: "ctx_8" } }) }
+    // 서로를 가리켜도 되풀이해 묻지 않는다
+    dispatches.ctx_8 = { dispatch: { id: "ctx_8", status: "completed", followUpOf: "ctx_2" } }
+    state({ dispatches, gone: ["ctx_0", "ctx_9"], inbox: [QUESTION] })
+    const r = await send("--body", "그렇게 한다", "--reply-to", "m_q")
+    assert.equal(r.code, 5, both(r))
+    assert.match(r.stdout, /ctx_2 가 보낸 질문이라 답하지 않았다/)
+    assert.deepEqual(replied(), [])
+  })
+
   test("보낸 dispatch 를 확인하지 못했거나 질문이 아니면 그대로 답한다", async () => {
     for (const inbox of [[], [message("m_q", "term_2", "question")], [message("m_q", "dispatch:ctx_2", "status")]]) {
       state({ dispatches: { ...worker("running"), ctx_2: other() }, inbox })

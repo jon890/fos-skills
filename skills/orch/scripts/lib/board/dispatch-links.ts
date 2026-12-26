@@ -21,13 +21,13 @@ type Links = { links: Partial<DispatchLink>[]; broken: string[] }
 
 const BROKEN_BEFORE = /"before":"([^"]*)"/
 
-// 기록의 연결과 손상된 줄. 손상된 줄은 앞 dispatch 만 내고, 그것도 읽지 못했으면 null 이다. 파일을 읽지 못하면 던진다.
+// 기록의 연결과 손상된 줄. 손상된 줄(한쪽 dispatch 가 없는 줄 포함)은 앞 dispatch 만 내고, 그것도 읽지 못했으면 null 이다. 파일을 읽지 못하면 던진다.
 // 띄우기 이력과 함께 따라가는 worker/send-to-worker.ts 가 쓴다
 export function dispatchLinks(repo: string): { links: { before: string; after: string }[]; broken: (string | null)[] } {
   const { links, broken } = linksOf(savedText(stateFile(repo, FILE)) ?? "")
   return {
     links: links.flatMap(({ before, after }) => (before === undefined || after === undefined ? [] : [{ before, after }])),
-    broken: broken.map((line) => BROKEN_BEFORE.exec(line)?.[1] ?? null),
+    broken: [...broken.map((line) => BROKEN_BEFORE.exec(line)?.[1] ?? null), ...links.flatMap(({ before, after }) => (before === undefined || after === undefined ? [before ?? null] : []))],
   }
 }
 

@@ -269,7 +269,7 @@ function coordinatorRun(): string | null {
   return typeof id === "string" && id ? id : null
 }
 
-type Described = { status: unknown; handle: string; worktree: string; runId: string; taskId: string; settings: Settings }
+type Described = { status: unknown; handle: string; worktree: string; runId: string; taskId: string; followUpOf: string; settings: Settings }
 
 function describe(dispatchId: string): Described {
   const shown = workerOrcaJson(["orchestration", "worker-show", "--dispatch", dispatchId])
@@ -284,24 +284,38 @@ function describe(dispatchId: string): Described {
   Object.assign(settings, objectOr(launch.requested))
   for (const [key, value] of Object.entries(objectOr(launch.effective))) if (value) settings[key] = value
   if (!settings.agent) settings.agent = options.agent
-  return { status: dispatch.status, handle, worktree, runId: String(dispatch.runId || ""), taskId: String(dispatch.taskId || ""), settings }
+  return { status: dispatch.status, handle, worktree, runId: String(dispatch.runId || ""), taskId: String(dispatch.taskId || ""), followUpOf: String(dispatch.followUpOf || ""), settings }
 }
 
 // start 와 한 worker 로 이어진 dispatch 들. 후속 지시와 다시 띄우기는 띄우기 이력의 retry_of 에, 짧은 글로 생긴 dispatch 와 이어 띄우기는 연결 기록에 남아 함께 따라간다.
 // ancestors 면 앞 dispatch 와 거기서 갈라진 것도 넣는다. tasks 는 이력이 아는 dispatch 의 Task 다. unread 는 빠진 것이 있을 수 있는 이유다
-type Line = { dispatches: Set<string>; tasks: Map<string, string>; unread: string[] }
+type Step = { before: string; after: string }
+type Line = { dispatches: Set<string>; tasks: Map<string, string>; steps: Step[]; unread: string[] }
+
+// steps 를 고정점까지 따라가 dispatches 에 더한다. ancestors 면 거슬러서도 따라간다
+function followSteps(dispatches: Set<string>, steps: Step[], ancestors: boolean): void {
+  for (let size = 0; size !== dispatches.size;) {
+    size = dispatches.size
+    for (const { before, after } of steps) {
+      if (dispatches.has(before)) dispatches.add(after)
+      else if (ancestors && dispatches.has(after)) dispatches.add(before)
+    }
+  }
+}
 
 function workerLine(repo: string, start: string, ancestors = false): Line {
-  const line: Line = { dispatches: new Set([start]), tasks: new Map(), unread: [] }
-  const steps: { before: string; after: string }[] = []
+  const line: Line = { dispatches: new Set([start]), tasks: new Map(), steps: [], unread: [] }
+  const { dispatches, steps } = line
+  let skipped = false
   try {
-    for (const row of launchHistory(repo)) {
+    for (const row of launchHistory(repo, () => (skipped = true))) {
       if (row.task) line.tasks.set(row.dispatch, row.task)
       if (row.retry_of) steps.push({ before: row.retry_of, after: row.dispatch })
     }
   } catch (e) {
     line.unread.push(`띄우기 이력을 읽지 못해 앞서 보낸 후속 지시가 아직 도는지는 확인하지 못했다: ${(e as Error).message}`)
   }
+  if (skipped) line.unread.push("띄우기 이력에 손상된 줄이 있어 이어진 dispatch 를 모두 확인하지는 못했다")
   let broken: (string | null)[] = []
   try {
     const saved = dispatchLinks(repo)
@@ -310,15 +324,9 @@ function workerLine(repo: string, start: string, ancestors = false): Line {
   } catch (e) {
     line.unread.push(`이어 띄운 기록을 읽지 못해 이어진 dispatch 가 아직 도는지는 확인하지 못했다: ${(e as Error).message}`)
   }
-  const { dispatches } = line
-  for (let size = 0; size !== dispatches.size;) {
-    size = dispatches.size
-    for (const { before, after } of steps) {
-      if (dispatches.has(before)) dispatches.add(after)
-      else if (ancestors && dispatches.has(after)) dispatches.add(before)
-    }
-  }
-  if (broken.some((before) => before === null || dispatches.has(before))) line.unread.push("이어 띄운 기록에 손상된 줄이 있어 이어진 dispatch 를 모두 확인하지는 못했다")
+  followSteps(dispatches, steps, ancestors)
+  // 거슬러 찾을 때는 손상된 줄의 앞 dispatch 를 아직 모르는 것일 수 있어 한 줄만 손상돼도 다 읽지 못한 것이다
+  if (broken.some((before) => ancestors || before === null || dispatches.has(before))) line.unread.push("이어 띄운 기록에 손상된 줄이 있어 이어진 dispatch 를 모두 확인하지는 못했다")
   return line
 }
 
@@ -611,8 +619,8 @@ function askerOf(id: string, run: string): { dispatch: string; sender: string } 
 }
 
 // --reply-to 의 질문을 다른 worker 가 보낸 것이 확실하면 그 dispatch, 아니면 null 이다.
-// 기록에서 이어진 dispatch 거나 Orca 의 Task 나 터미널이 같으면 같은 worker 다.
-// 이어 띄운 기록을 다 읽지 못했거나 그 dispatch 의 조회가 실패했으면 확실하지 않아 경고하고 null 이다. Orca 가 지운 dispatch 는 기록만으로 다른 worker 로 본다
+// 기록이나 Orca 의 followUpOf 로 이어진 dispatch 거나 Orca 의 Task 나 터미널이 같으면 같은 worker 다.
+// 이어 띄운 기록을 다 읽지 못했거나 그 dispatch 의 조회가 실패했으면 확실하지 않아 경고하고 null 이다. Orca 가 지운 dispatch 는 남은 연결만으로 정한다
 function foreignAsker(id: string, run: string, dispatchId: string, described: Described): string | null {
   const asker = askerOf(id, run)
   const { handle, taskId } = described
@@ -625,13 +633,39 @@ function foreignAsker(id: string, run: string, dispatchId: string, described: De
   }
   if (line.unread.length) return unsure(line.unread.join("; "))
   try {
-    const shown = describe(asker.dispatch)
-    if ((taskId && shown.taskId === taskId) || (handle && shown.handle === handle)) return null
+    const shown = describeKept(asker.dispatch)
+    if (shown && ((taskId && shown.taskId === taskId) || (handle && shown.handle === handle))) return null
+    // 양쪽에서 이어진 dispatch 마다 어느 dispatch 의 후속인지 물어 기록에 없는 연결을 채운다. 지운 dispatch 에서 멈춘다
+    const known = new Map<string, Described | null>([
+      [dispatchId, described],
+      [asker.dispatch, shown],
+    ])
+    const seen = new Set(known.keys())
+    followSteps(seen, line.steps, true)
+    // 도는 동안 더한 dispatch 도 이어서 돈다
+    for (const dispatch of seen) {
+      const before = (known.has(dispatch) ? known.get(dispatch) : describeKept(dispatch))?.followUpOf
+      if (!before) continue
+      line.steps.push({ before, after: dispatch })
+      followSteps(seen, line.steps, true)
+    }
+    followSteps(line.dispatches, line.steps, true)
+    if (line.dispatches.has(asker.dispatch)) return null
   } catch (e) {
     if (!(e instanceof OrcaFailed)) throw e
-    if (!e.rejected || !/ 실패: dispatch_not_found\b/.test(e.message)) return unsure(e.message)
+    return unsure(e.message)
   }
   return asker.dispatch
+}
+
+// Orca 가 이미 지웠으면 null 이다. 그 밖의 실패는 던진다
+function describeKept(dispatch: string): Described | null {
+  try {
+    return describe(dispatch)
+  } catch (e) {
+    if (e instanceof OrcaFailed && e.rejected && / 실패: dispatch_not_found\b/.test(e.message)) return null
+    throw e
+  }
 }
 
 // 이미 답한 question 이면 다음 후보로 한 번만 더 시도한다. 답을 단 메시지 id 와 새 답의 id 를 낸다.
