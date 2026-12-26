@@ -414,6 +414,9 @@ const RUNNERS: ReadonlyMap<string, Runner> = new Map<string, Runner>([
   ["exec", { short: "a" }],
   ["sudo", { short: "ughpCDRTUrt", long: ["--user", "--group", "--host", "--prompt", "--close-from", "--chdir", "--chroot", "--command-timeout", "--other-user", "--role", "--type"], assigns: true }],
   ["time", { short: "fo", long: ["--format", "--output"] }],
+  ["setsid", {}],
+  ["ionice", { short: "cn", long: ["--class", "--classdata"] }],
+  ["coproc", {}],
 ])
 // 명령 안에서 바꾸면 두 맥 경계가 읽는 대상이나 파일이 바뀌는 변수
 const GUARDED_VARS: ReadonlySet<string> = new Set([

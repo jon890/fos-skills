@@ -785,6 +785,14 @@ describe("multi-mac-policy 셸 명령 판정", () => {
     assert.equal(allowed("orca terminal list --json &>$W$'a\\' b'"), true)
   })
 
+  test("setsid, ionice, coproc 뒤의 원격 호출도 막고, 다른 명령은 막지 않는다", () => {
+    for (const runner of ["setsid", "setsid -w", "ionice -c 2 -n 7", "ionice --class idle", "coproc", "coproc JOB {"]) {
+      const end = runner.endsWith("{") ? "; }" : ""
+      for (const call of ["orca terminal list --on peer-mac", "ssh peer-host ls"]) assert.equal(allowed(`${runner} ${call}${end}`), false, `${runner} ${call}`)
+      for (const call of ["orca terminal list --json", "ssh build-server ls", "node server.ts --host $H"]) assert.equal(allowed(`${runner} ${call}${end}`), true, `${runner} ${call}`)
+    }
+  })
+
   test("리다이렉트가 아닌 것과 대상이 붙은 리다이렉트는 뒤의 원격 옵션을 가리지 않는다", () => {
     for (const command of [
       "orca terminal list 2>&1 --on peer-mac",
