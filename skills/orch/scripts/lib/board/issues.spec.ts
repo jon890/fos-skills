@@ -397,6 +397,48 @@ test("지시서로 준비한 이슈가 이미 다른 이슈를 기록한 항목�
   assert.equal(boardItems(f)[0].issue, recorded)
 })
 
+// 완료해 이슈가 닫힌 feat-a. 돌려주는 값은 이슈가 닫히기 전의 항목이다
+async function finished(): Promise<{ f: IssueFixture; row: Record<string, unknown> }> {
+  const f = issueFixture()
+  const [row] = boardItems(f)
+  assert.equal((await boardIssue(f, "feat-a")).code, 0)
+  setBoard(f, [{ ...boardItems(f)[0], status: "done" }])
+  assert.match((await tick(f)).join("\n"), /ISSUE-CLOSED feat-a/)
+  return { f, row }
+}
+const STARTED_CLOSED = `CLAIM-REFUSED feat-a 이슈 ${URL1} 가 이미 닫혔다. 새 일이면 다른 항목 id 로 올린다`
+
+test("이슈가 닫힌 항목의 id 로 새 항목을 올리면 닫힌 이슈로 시작하지 않고 이유를 알리며 새 이슈도 만들지 않는다", async () => {
+  const { f, row } = await finished()
+  setBoard(f, [])
+  await tick(f)
+  setBoard(f, [row])
+  const before = writes(f)
+  assert.deepEqual(await tick(f), [`ISSUE-SKIP feat-a: 이슈 ${URL1} 가 이미 닫혔다. 새 일이면 다른 항목 id 로 올린다`])
+  assert.deepEqual(await tick(f), [], "같은 이유는 다시 알리지 않는다")
+  const prepared = await prepare(f)
+  assert.deepEqual([prepared.ok, prepared.issue, prepared.lines], [false, null, [STARTED_CLOSED]])
+  const command = await boardIssue(f, "feat-a")
+  assert.equal(command.code, 1)
+  assert.match(command.stdout, /^ISSUE-SKIP feat-a: 이슈 .* 가 이미 닫혔다/)
+  assert.deepEqual(writes(f), before)
+  assert.equal(boardItems(f)[0].issue, undefined)
+})
+
+test("닫힌 이슈가 적힌 항목을 다시 열어도 그 이슈로 시작하지 않고, 사람이 이슈를 다시 열었거나 다른 이슈를 적었으면 시작한다", async () => {
+  const { f } = await finished()
+  const row = { ...boardItems(f)[0], status: "wait" }
+  setBoard(f, [row])
+  const prepared = await prepare(f)
+  assert.deepEqual([prepared.ok, prepared.issue, prepared.lines], [false, null, [STARTED_CLOSED]])
+  setBoard(f, [{ ...row, issue: URL7 }])
+  assert.deepEqual([(await prepare(f)).ok, (await prepare(f)).issue], [true, URL7])
+  setBoard(f, [row])
+  const { issues } = ghState(f)
+  patchGh(f, { issues: { [`${SLUG}#1`]: { ...issues[`${SLUG}#1`], state: "open" } } })
+  assert.deepEqual([(await prepare(f)).ok, (await prepare(f)).issue], [true, URL1])
+})
+
 // ---- 붙이기와 업무 참조 ----
 
 test("이미 다른 이슈가 보드나 기록에 있는 항목에는 붙이지 않고 새 이슈에 맡음 댓글도 달지 않는다", async () => {

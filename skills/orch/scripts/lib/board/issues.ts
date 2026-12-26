@@ -342,6 +342,10 @@ function skip(ctx: Ctx, rec: IssueRecord, reason: Reason, line: string, force: b
 
 const skipLine = (label: string, text: string): string => `ISSUE-SKIP ${label}: ${text}`
 
+// 닫은 기록이 있는 이슈인가. 새 일을 이 이슈로 시작하지 않는다
+const isClosed = (data: IssuesData, url: unknown): boolean => data.closures[issueKey(url) ?? ""]?.closed === true
+const closedText = (url: string): string => `이슈 ${url} 가 이미 닫혔다. 새 일이면 다른 항목 id 로 올린다`
+
 // 만든 뒤 또는 붙인 뒤의 남은 단계. 맡음, 보드 칸, Project, 요청 연결. 각 단계는 다시 불러도 같은 결과다
 function finish(ctx: Ctx, rec: IssueRecord, m: Extract<Machine, { ok: true }>, cfg: IssuesConfig, force: boolean): Outcome {
   const url = rec.issue!
@@ -457,6 +461,10 @@ function ensureLocked(repo: string, input: EnsureInput, cfg: IssuesConfig, label
   const found = takeRecord(data, key, input)
   if (typeof row?.issue === "string" && row.issue && issueKey(found?.issue) !== issueKey(row.issue)) {
     return { ok: true, lines: [], issue: row.issue }
+  }
+  if (found?.issue && isClosed(data, found.issue)) {
+    const text = closedText(found.issue)
+    return { ...skip(ctx, found, { text, reason: text, kind: "permanent", retry: "never" }, skipLine(label, text), force), issue: null }
   }
   if (found && found.issue && ["linked", "closed", "handed-off"].includes(found.state)) {
     if (force && found.state === "linked" && found.project === "failed") projectStep(ctx, found, cfg)
@@ -607,7 +615,7 @@ function distributionLocked(repo: string, itemId: string): Outcome {
   if (!m.ok) return fail(skipLine(itemId, m.reason))
   const found = takeRecord(data, itemId, { item: itemId, featureRepo, folder })
   const boardIssue = typeof item.issue === "string" && item.issue ? item.issue : null
-  if (found?.issue && data.closures[issueKey(found.issue) ?? ""]?.closed) return fail(skipLine(itemId, `이슈 ${found.issue} 가 이미 닫혔다`))
+  if (found?.issue && isClosed(data, found.issue)) return fail(skipLine(itemId, `이슈 ${found.issue} 가 이미 닫혔다`))
   // 이미 이슈가 있으면 맡음, 보드 칸, 기록만 맞춘다
   const known = boardIssue ?? found?.issue ?? null
   if (!boardIssue && (found?.source === "task" || found?.taskRef)) {
@@ -822,6 +830,15 @@ export function launchIssueInput(repo: string, text: string, specFile?: string):
   }
 }
 
+// CLAIM-REFUSED 로 시작하는 줄이면 띄우기가 그 이유만 내고 worker 를 시작하지 않는다
+const closedRefusal = (label: string, url: string): Prepared => ({ ok: false, lines: [`CLAIM-REFUSED ${label} ${closedText(url)}`], issue: null, key: null, item: label })
+
+function isOpenNow(cwd: string, url: string): boolean {
+  const issue = parseIssueUrl(url)
+  const state = issue && issueState(cwd, issue.repo, issue.number)
+  return !!state && state.ok && state.state === "open"
+}
+
 // worker 시작 전. 지시서 머리의 이슈 줄이 있으면 붙이고, 없으면 만든다. 보드에는 적지 않는다(설계 "띄우기의 순서")
 export async function prepareIssue(repo: string, input: LaunchInput): Promise<Prepared> {
   // 지시서가 항목 id 를 정하지 않았으면 같은 기능 폴더의 열린 항목을 찾는다. 설정을 켜기 전부터 있던 항목을 새 항목으로 보지 않게 한다
@@ -857,13 +874,17 @@ export async function prepareIssue(repo: string, input: LaunchInput): Promise<Pr
         item: input.item,
       }
     }
+    // 닫은 기록이 있어도 사람이 이슈를 다시 열었으면 그 이슈로 시작한다
+    if (isClosed(readIssues(repo), item.issue) && !isOpenNow(input.featureRepo, item.issue)) return closedRefusal(input.item, item.issue)
     return { ok: true, lines: [], issue: item.issue, key: null, item: input.item }
   }
   if (input.ref) {
     const done = await attachIssue(repo, { item: input.item, featureRepo: input.featureRepo, ref: input.ref, board: false, key, folder: input.folder ?? undefined })
     return { ...done, key, item: input.item }
   }
-  const known = readIssues(repo).items[key]
+  const data = readIssues(repo)
+  const known = data.items[key]
+  if (known?.issue && isClosed(data, known.issue)) return closedRefusal(input.item ?? key, known.issue)
   if (known?.issue && known.state === "linked") return { ok: true, lines: [], issue: known.issue, key: null, item: input.item }
   if (hasTaskWork(input.featureRepo, item, known, input.taskRef)) {
     const task = await withIssueLock(repo, () =>
