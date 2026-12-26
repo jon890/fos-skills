@@ -80,6 +80,23 @@ describe("orch cleanup discard", () => {
     exists(path, done.out)
   })
 
+  test("기준보다 앞선 커밋이 없는 브랜치라도 cherry-pick 이 멈춰 있으면 지울 예정이 아니고, 미리 본 뒤 멈췄으면 지우지 않는다", async () => {
+    const path = worktree("picking", { commits: 0, push: false })
+    const entry = async () => (await runSweep(["--orphans", "--apply"]), inWorld(() => loadEntries(fx.repo))[path])
+    const before = await entry()
+    assert.equal(before.verdict, "delete", before.reasons.join())
+    const { out } = await discard(path)
+    const head = join(git("-C", path, "rev-parse", "--absolute-git-dir"), "CHERRY_PICK_HEAD")
+    writeFileSync(head, `${"a".repeat(40)}\n`)
+    const done = await discard(path, "--confirm", fingerprint(out))
+    assert.equal(done.code, 1, done.out)
+    has(done.out, "내용이 바뀌었다")
+    has((await discard(path)).out, "멈춘 cherry-pick 의 차례 1개")
+    const stopped = await entry()
+    assert.deepEqual([stopped.verdict, stopped.reasons], ["notify", ["진행 중인 cherry-pick"]])
+    exists(path)
+  })
+
   test("남김 표시한 워크트리는 거부한다", async () => {
     const path = leftover("marked")
     world.locks.set(path, "보관")

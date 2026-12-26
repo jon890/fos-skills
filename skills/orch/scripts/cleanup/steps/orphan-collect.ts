@@ -33,7 +33,7 @@ import { git as gitExact } from "../../lib/git.ts"
 import { run } from "../../lib/proc.ts"
 import { branchesOf } from "../../lib/spec/spec.ts"
 import { heldDispatches, isLive } from "../../lib/worker/worker-state.ts"
-import { stoppedGit } from "../remove-worktree.ts"
+import { stoppedGit, type StoppedGit } from "../remove-worktree.ts"
 import { startedOutsideOrca } from "./processes.ts"
 import { ensureCommit, hasCommit, isAncestor, longLivedReason, lookupOf, prCandidates, prList, type Belongs } from "./prs.ts"
 import { fetchBase, git, lines, readText, truthy, unquoteGit, type Pr, type Terminal } from "./shared.ts"
@@ -79,6 +79,8 @@ export type Target = {
   keptIgnored: string[]
   // 이름으로 통째로 버리는 폴더
   droppedDirs: string[]
+  // 멈춘 cherry-pick 이나 revert 의 차례(remove-worktree.ts 의 StoppedGit). 없으면 null
+  sequence: StoppedGit["sequence"]
   // 끊긴 dispatch. 이어 가거나 반납할 때 쓴다
   lost: string[]
   fingerprint: string
@@ -341,6 +343,7 @@ export async function collectOrphans({ repo, base, allWorkers, now = Date.now(),
       lastCommitAt: null,
       keptIgnored: [],
       droppedDirs: [],
+      sequence: null,
       lost: [],
       fingerprint: "",
     }
@@ -484,13 +487,19 @@ export async function collectOrphans({ repo, base, allWorkers, now = Date.now(),
                 ? block(`status 에 안 보이게 표시한 파일 ${hidden.length}개`)
                 : PASS
         // rebase 나 bisect 중인 브랜치 워크트리도 브랜치 없이 보이고, 멈춘 동안 status 는 깨끗할 수 있다
+        const stopped = stoppedGit(path)
+        const left = checks.changes.state === "block" ? `${checks.changes.reason}, ` : ""
         if (temp) {
-          const stopped = stoppedGit(path)
           if ("failed" in stopped) temp.unread = `진행 중인 git 작업이 있는지 확인하지 못했다 (${stopped.failed})`
           else Object.assign(temp, { autostash: stopped.autostash, unread: stopped.unread })
-          const left = checks.changes.state === "block" ? `${checks.changes.reason}, ` : ""
           if ("failed" in stopped) checks.changes = worst(checks.changes, unknown(temp.unread!))
           else if (stopped.name) checks.changes = block(`${left}진행 중인 ${stopped.name === "am" ? "git am" : stopped.name}`)
+        } else if ("failed" in stopped) checks.changes = worst(checks.changes, unknown(`진행 중인 git 작업이 있는지 확인하지 못했다 (${stopped.failed})`))
+        else if (stopped.sequence) checks.changes = stopped.unread ? unknown(stopped.unread) : block(`${left}진행 중인 ${stopped.sequence.name}`)
+        // 브랜치를 쥔 채 멈추고 남은 차례는 git 폴더에만 있다. 없을 때는 지문이 전과 같아야 세던 유예가 이어진다
+        if ("sequence" in stopped && stopped.sequence) {
+          target.sequence = stopped.sequence
+          mark(JSON.stringify(stopped.sequence))
         }
 
         // index 의 내용. `MM` 처럼 status 글자가 그대로인 변경과 서브모듈을 여기서 읽는다

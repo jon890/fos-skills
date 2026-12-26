@@ -1608,6 +1608,8 @@ describe("git status 에 안 보이는 진행 중인 일", () => {
   for (const [file, name, finish] of [
     ["MERGE_HEAD", "merge", "`git merge --continue`"],
     ["BISECT_LOG", "bisect", "`git bisect reset`"],
+    ["CHERRY_PICK_HEAD", "cherry-pick", "`git cherry-pick --skip`"],
+    ["REVERT_HEAD", "revert", "`git revert --continue`"],
   ]) {
     // 충돌을 한쪽으로 풀면 git status 가 깨끗하고, bisect 는 원격에 있는 커밋을 꺼내 둔다
     test(`상태가 깨끗해도 ${file} 가 있으면 지우지 않고 끝내는 명령을 알린다`, async () => {

@@ -302,6 +302,36 @@ describe("REQ13: 임시 워크트리를 버리는 명령", () => {
     has(again, `멈춘 작업이 치워 둔 변경: autostash ${stash}\n치워 둔 파일 2개:\n  draft.txt\n  staged.txt`)
   })
 
+  for (const [name, head] of [
+    ["cherry-pick", "CHERRY_PICK_HEAD"],
+    ["revert", "REVERT_HEAD"],
+  ]) {
+    test(`멈춘 ${name} 의 차례를 보이고, 미리 본 뒤 멈췄거나 차례가 달라졌으면 지우지 않는다`, async () => {
+      const path = temp("temp-a")
+      const dir = git("-C", path, "rev-parse", "--absolute-git-dir")
+      const verb = name === "revert" ? "revert" : "pick"
+      const { out } = await discard(path)
+      writeFileSync(join(dir, head), `${"a".repeat(40)}\n`)
+      has(await confirmed(path, out), "내용이 바뀌었다")
+      const one = (await discard(path)).out
+      has(one, `남은 작업: 진행 중인 ${name}\n멈춘 ${name} 의 차례 1개:\n  ${verb} ${"a".repeat(40)}`)
+      mkdirSync(join(dir, "sequencer"))
+      writeFileSync(join(dir, "sequencer", "todo"), `${verb} aaa 하나\n${verb} bbb 둘\n`)
+      has(await confirmed(path, one), "내용이 바뀌었다")
+      has(await thrown(path), `멈춘 ${name} 의 차례 2개:\n  ${verb} aaa 하나\n  ${verb} bbb 둘`)
+    })
+  }
+
+  test("미리 본 뒤 이름으로 버리는 폴더가 생겼으면 지우지 않고 다시 보인다", async () => {
+    const path = temp("temp-a")
+    writeFileSync(join(fx.repo, ".git", "info", "exclude"), "node_modules/\n")
+    const { out } = await discard(path)
+    mkdirSync(join(path, "node_modules"))
+    writeFileSync(join(path, "node_modules", "a.js"), "x")
+    has(await confirmed(path, out), "내용이 바뀌었다")
+    has(await thrown(path), "다시 만들 수 있어 버리는 폴더: node_modules/")
+  })
+
   test("치워 둔 변경이나 reflog 를 읽지 못하면, 남은 작업이 함께 있어도 거부한다", async () => {
     const path = temp("temp-a")
     writeFileSync(join(path, "note.txt"), "x")

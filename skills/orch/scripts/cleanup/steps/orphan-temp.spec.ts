@@ -5,9 +5,10 @@
 import assert from "node:assert/strict"
 import { mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs"
 import { dirname, join } from "node:path"
-import { beforeEach, describe } from "node:test"
+import { beforeEach, describe, mock } from "node:test"
 import { test } from "../../../tests/helpers/repo-path-test.ts"
 import { branches, exists, finishedVerify, freshGoneBranch, fx, git, has, inWorld, lacks, runSweep, worktree, type Row } from "../../../tests/fixtures/cleanup-sweep.ts"
+import { CleanupGitHub } from "../../../tests/fixtures/cleanup-github.ts"
 import { orphanGit, type OrphanGit } from "../../../tests/fixtures/orphan-git.ts"
 import { ageTemps, answerNotPushed, breakTempRecord, commitIn, dropTempRecordFile, emptyReflog, plainTemp, recordTemp } from "../../../tests/fixtures/temp-worktrees.ts"
 import { recordDispatchLink } from "../../lib/board/dispatch-links.ts"
@@ -286,6 +287,23 @@ describe("REQ11: 명령 없이 만든 임시 워크트리", () => {
     }
   })
 
+  for (const name of ["cherry-pick", "revert"]) {
+    test(`${name} 이 멈춰 있으면 커밋 하나든 여러 개든, 차례 하나를 커밋한 뒤든, 상태가 깨끗해도 남은 작업이다`, async () => {
+      const dir = git("-C", plainTemp(), "rev-parse", "--absolute-git-dir")
+      const head = join(dir, name === "revert" ? "REVERT_HEAD" : "CHERRY_PICK_HEAD")
+      const verb = name === "revert" ? "revert" : "pick"
+      const several = () => (mkdirSync(join(dir, "sequencer")), writeFileSync(join(dir, "sequencer", "todo"), `${verb} aaa 하나\n${verb} bbb 둘\n`))
+      const single = () => writeFileSync(head, `${"a".repeat(40)}\n`)
+      for (const [what, stop] of Object.entries({ "커밋 하나": single, "여러 개": () => (single(), several()), "하나를 커밋한 뒤": several })) {
+        stop()
+        const entry = await later()
+        assert.deepEqual([entry?.verdict, entry?.temp?.why, entry?.would_delete_at], ["notify", "work", undefined], what)
+        assert.match(why(entry), new RegExp(`진행 중인 ${name}`))
+        for (const file of [head, join(dir, "sequencer")]) rmSync(file, { recursive: true, force: true })
+      }
+    })
+  }
+
   test("worker 가 브랜치를 놓고 끝난 워크트리는 그 브랜치의 PR 이 열려 있으면 남긴다", async () => {
     const path = worktree("feat-w")
     const head = git("-C", path, "rev-parse", "HEAD")
@@ -391,6 +409,36 @@ describe("REQ12: 원격에 없는 커밋", () => {
     git("-C", fx.repo, "worktree", "remove", path)
     plainTemp(path, gone)
     assert.deepEqual((await kept()).temp?.left, [gone], "낡은 기록의 말은 믿지 않는다")
+  })
+
+  test("GitHub 에 묻는 동안 커밋하고 돌아왔으면 그 커밋을 확인하지 않았으므로 지울 예정으로 적지 않는다", async () => {
+    const path = plainTemp()
+    // push 한 적 없는 깨끗한 병합은 GitHub 에 묻고, 원격에 없어도 다시 만들 수 있어 통과한다
+    const side = theirs()
+    git("-C", path, "push", "-q", "origin", `${commitIn(path)}:refs/heads/ours`)
+    git("-C", path, "merge", "-q", "--no-ff", "-m", "합쳐 본다", side)
+    const merged = git("-C", path, "rev-parse", "HEAD")
+    assert.equal((await later())?.verdict, "delete")
+    let asked = 0
+    const model = CleanupGitHub.prototype as unknown as { failureOf(method: string, call: { args: string[] }): unknown }
+    const real = model.failureOf
+    const during = mock.method(model, "failureOf", function (this: typeof model, method: string, call: { args: string[] }) {
+      if (call.args.join(" ").includes(`${merged}/pulls`) && asked++ === 0) {
+        commitIn(path, "late.txt")
+        // reflog 의 시각은 초 단위라 같은 초에 돌아오면 마지막 줄이 같다
+        fx.git.run(["-C", path, "checkout", "-q", "--detach", merged], { env: { GIT_COMMITTER_DATE: `${Math.floor(Date.now() / 1000) + 10} +0000` } })
+      }
+      return real.call(this, method, call)
+    })
+    try {
+      const entry = await kept()
+      assert.equal(asked, 1)
+      assert.equal(git("-C", path, "rev-parse", "HEAD"), merged)
+      assert.deepEqual([entry.verdict, entry.temp?.why], ["keep", "unsure"], why(entry))
+      assert.match(why(entry), /확인하는 동안 HEAD 가 움직였다/)
+    } finally {
+      during.mock.restore()
+    }
   })
 
   test("판정만 돌리면 워크트리, 브랜치, 추적 브랜치, 태그, 열린 파일이 그대로다", async () => {

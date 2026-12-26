@@ -4,7 +4,7 @@
 // 짧은 출력(진입점의 orch cleanup worktree, lib/output.ts): REMOVED <경로>, REMOVED branch:<브랜치>, KEPT <대상> <이유>, ABSENT <경로>,
 // NOT-WORKTREE <경로>, REFUSED <이유 첫 줄>, CLOSED <터미널> 과 Docker 줄의 판정(lib/cleanup/docker.ts 의 dockerShortLine)만 낸다.
 // 거부하는 경우: 그 경로를 쓰는 프로세스가 --wait 초 뒤에도 남았다, 커밋 안 된 변경이 있다,
-// 원격 어디에도 없는 커밋이 있다, HEAD 가 --merged-head 의 조상이 아니다, 안에 다른 워크트리가 있다, 진행 중인 rebase, git am, merge, bisect 가 있다. 이유를 출력한다.
+// 원격 어디에도 없는 커밋이 있다, HEAD 가 --merged-head 의 조상이 아니다, 안에 다른 워크트리가 있다, 진행 중인 rebase, git am, merge, cherry-pick, revert, bisect 가 있다. 이유를 출력한다.
 // 안쪽 워크트리: git 이 무시하는 폴더에 있으면 `git worktree remove` 가 막지 않고 그 안의 커밋 안 된 변경까지 지운다. 폴더가 이미 없는 등록은 세지 않는다.
 // 진행 중인 rebase: 멈춘 동안 git status 가 깨끗하고 HEAD 가 원격에 있을 수 있지만, 커밋 안 된 변경은 rebase 폴더의 autostash 만 가리킨다.
 //     `git merge --autostash` 가 커밋 전에 멈춰도 같다. 그 변경은 MERGE_AUTOSTASH 만 가리킨다.
@@ -327,26 +327,48 @@ export function unsaved(target: string, main: string): string | null {
   }
 }
 
+type StoppedName = "am" | "rebase" | "merge" | "cherry-pick" | "revert" | "bisect"
+
+export type StoppedGit = {
+  name: StoppedName | null
+  // 멈춘 rebase 나 merge 가 치워 둔 변경의 커밋
+  autostash: string | null
+  // 멈춘 cherry-pick 이나 revert 와 그 차례. 처음부터 끝까지가 아니라 지금 멈춘 것부터다. 커밋 하나면 한 줄이다
+  sequence: { name: "cherry-pick" | "revert"; steps: string[] } | null
+  // 멈춘 작업의 파일 가운데 읽지 못한 것
+  unread: string | null
+}
+
 // 그 워크트리에서 멈춰 있는 git 작업. 상태는 워크트리마다 있는 git 폴더에 있다. 그 폴더를 읽지 못하면 failed 가 이유다
-export function stoppedGit(target: string): { name: "am" | "rebase" | "merge" | "bisect" | null; autostash: string | null; unread: string | null } | { failed: string } {
+export function stoppedGit(target: string): StoppedGit | { failed: string } {
   const dir = git(target, ["rev-parse", "--absolute-git-dir"])
   if (dir.code !== 0) return { failed: dir.stderr.trim() }
   const at = (name: string) => join(dir.stdout.replace(/\n$/, ""), name)
   const has = (name: string) => existsSync(at(name))
-  const stash = ["rebase-merge/autostash", "rebase-apply/autostash", "MERGE_AUTOSTASH"].find(has)
-  let autostash: string | null = null
   let unread: string | null = null
-  if (stash) {
+  const text = (name: string, what: string): string | null => {
+    if (!has(name)) return null
     try {
-      autostash = readFileSync(at(stash), "utf8").trim()
+      return readFileSync(at(name), "utf8").trim()
     } catch (error) {
-      unread = `멈춘 작업이 치워 둔 변경(${stash})을 읽지 못했다 (${(error as Error).message.split("\n")[0]})`
+      unread = `${what}(${name})을 읽지 못했다 (${(error as Error).message.split("\n")[0]})`
+      return null
     }
   }
-  if (has("rebase-apply/applying")) return { name: "am", autostash, unread }
-  if (has("rebase-merge") || has("rebase-apply")) return { name: "rebase", autostash, unread }
-  if (has("MERGE_AUTOSTASH") || has("MERGE_HEAD")) return { name: "merge", autostash, unread }
-  return { name: has("BISECT_LOG") ? "bisect" : null, autostash, unread }
+  const stash = ["rebase-merge/autostash", "rebase-apply/autostash", "MERGE_AUTOSTASH"].find(has)
+  const autostash = stash ? text(stash, "멈춘 작업이 치워 둔 변경") : null
+  const rebase = has("rebase-merge") || has("rebase-apply")
+  // rebase 도 충돌에서 멈추면 CHERRY_PICK_HEAD 를 둔다. 여러 커밋의 차례에서 하나를 커밋한 뒤에는 sequencer 만 남는다
+  const single = rebase ? undefined : (["CHERRY_PICK_HEAD", "REVERT_HEAD"] as const).find(has)
+  let sequence: StoppedGit["sequence"] = null
+  if (single || (!rebase && has("sequencer"))) {
+    const todo = (text("sequencer/todo", "멈춘 작업의 차례") ?? "").split("\n").filter((line) => line && !line.startsWith("#"))
+    const name = single === "REVERT_HEAD" || (!single && todo[0]?.startsWith("revert")) ? "revert" : "cherry-pick"
+    const head = single ? text(single, "멈춘 작업의 커밋") : null
+    sequence = { name, steps: todo.length || !head ? todo : [`${name === "revert" ? "revert" : "pick"} ${head}`] }
+  }
+  const name = has("rebase-apply/applying") ? "am" : rebase ? "rebase" : has("MERGE_AUTOSTASH") || has("MERGE_HEAD") ? "merge" : (sequence?.name ?? (has("BISECT_LOG") ? "bisect" : null))
+  return { name, autostash, sequence, unread }
 }
 
 // 멈춘 git 작업 때문에 지울 수 없는 이유. 없으면 null 이다. cleanup/steps/worktrees.ts 도 부른다
@@ -355,8 +377,10 @@ export function stoppedWork(target: string): string | null {
   if ("failed" in found) return `커밋 안 된 변경이 있는지 확인하지 못했다(${found.failed})`
   const { name } = found
   if (name === null) return null
-  const finish = name === "bisect" ? "`git bisect reset` 으로" : `\`git ${name} --continue\` 나 \`git ${name} --abort\` 로`
-  return `진행 중인 ${name === "am" ? "git am 이" : `${name} 가`} 있다. 다음: ${finish} 끝낸 뒤 다시 실행한다`
+  // 바뀐 내용이 없는 차례에서 --continue 는 실패하고 --skip 을 쓰라고 한다
+  const skip = name === "cherry-pick" || name === "revert" ? `(바뀐 내용이 없는 차례는 \`git ${name} --skip\` 으로)` : ""
+  const finish = name === "bisect" ? "`git bisect reset` 으로" : `\`git ${name} --continue\` 나 \`git ${name} --abort\` 로${skip}`
+  return `진행 중인 ${name === "am" ? "git am 이" : name === "cherry-pick" ? "cherry-pick 이" : `${name} 가`} 있다. 다음: ${finish} 끝낸 뒤 다시 실행한다`
 }
 
 type Listed = { sha: string; parents: string[]; subject: string; files: string }
