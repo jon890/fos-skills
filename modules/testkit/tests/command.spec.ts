@@ -1,4 +1,6 @@
 import assert from "node:assert/strict"
+import type { spawn } from "node:child_process"
+import { EventEmitter } from "node:events"
 import { writeFileSync } from "node:fs"
 import { join } from "node:path"
 import { describe, it, type TestContext } from "node:test"
@@ -99,5 +101,25 @@ describe("runCommandAsync", () => {
     const r = await runCommandAsync(node("setTimeout(() => {}, 30000)"), { timeoutMs: 200 })
     assert.equal(r.timedOut, true)
     assert.equal(r.signal, "SIGKILL")
+  })
+
+  it("실행 파일이 없으면 음수 종료 코드와 이유를 stderr 로 돌려준다", async () => {
+    const r = await runCommandAsync(["/no/such/command"], { input: "in", timeoutMs: 5000 })
+    assert.deepEqual(r, { code: -2, signal: null, stdout: "", stderr: "spawn /no/such/command ENOENT", timedOut: false })
+  })
+
+  // Node 의 spawn 은 파일을 더 열 수 없으면(EMFILE) 던지지 않고 pid 와 파이프가 없는 자식을 돌려준 뒤, 다음 틱에 error 와 close 를 낸다
+  const starved = (() => {
+    const child = new EventEmitter()
+    process.nextTick(() => {
+      child.emit("error", Object.assign(new Error("spawn node EMFILE"), { code: "EMFILE" }))
+      child.emit("close", -24, null)
+    })
+    return child
+  }) as unknown as typeof spawn
+
+  it("파일을 더 열 수 없어 띄우지 못하면(EMFILE) 실행 파일이 없을 때와 같은 꼴로 돌려준다", async () => {
+    const r = await runCommandAsync(node(""), { input: "in", timeoutMs: 5000 }, starved)
+    assert.deepEqual(r, { code: -24, signal: null, stdout: "", stderr: "spawn node EMFILE", timedOut: false })
   })
 })

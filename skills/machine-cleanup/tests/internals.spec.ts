@@ -1,6 +1,8 @@
 // 명령 경계로 관측되지 않는 내부 함수 테스트. Python 표준 라이브러리 동작을 옮긴 helper 와 공용 모듈의 판정을 본다.
 
 import assert from "node:assert/strict"
+import type { spawn } from "node:child_process"
+import { EventEmitter } from "node:events"
 import { existsSync, mkdirSync, symlinkSync, utimesSync, writeFileSync } from "node:fs"
 import { join } from "node:path"
 import { describe, test } from "node:test"
@@ -9,7 +11,8 @@ import { Sandbox, write } from "./helpers.ts"
 import { gapBytes, parseDuBytes, parseTrimBytes, parseUsedBytes, shouldRetry, trimUntilDone, type Measure } from "../scripts/colima_trim.ts"
 import { classifyImage, normalizeImage, rmiTarget, shortId } from "../scripts/docker_images.ts"
 import { classifyKind, classifyVolume, parseCreated, parseSize, peekCount, pickPeekImage, summarizeKinds } from "../scripts/docker_volumes.ts"
-import { readFirstLines } from "../scripts/io.ts"
+import { readFirstLines, realPipe } from "../scripts/io.ts"
+import { Session } from "../scripts/lib/session.ts"
 import {
   abspath,
   basename,
@@ -781,5 +784,31 @@ describe("delete_sessions 입력 검사", () => {
     const done = box.run("delete_sessions", [input, "--older-than-days", "14", "--apply"])
     assert.equal(done.code, 2)
     assert.ok(existsSync(old))
+  })
+})
+
+describe("io 의 셸 연결", () => {
+  // Node 의 spawn 은 파일을 더 열 수 없으면(EMFILE) 던지지 않고 pid 와 파이프가 없는 자식을 돌려준 뒤, 다음 틱에 error 와 close 를 낸다
+  const starved = (() => {
+    const child = Object.assign(new EventEmitter(), { kill: () => false })
+    process.nextTick(() => {
+      child.emit("error", Object.assign(new Error("spawn ssh EMFILE"), { code: "EMFILE" }))
+      child.emit("close", -24, null)
+    })
+    return child
+  }) as unknown as typeof spawn
+
+  test("파일을 더 열 수 없어 셸을 띄우지 못하면(EMFILE) 보낸 명령이 그 이유로 실패하고 연결이 닫힌다", async () => {
+    const session = new Session(realPipe("ssh", ["host"], starved))
+    const done = await session.run(["ls"])
+    assert.deepEqual([done.failure, done.code, done.message], ["oserror", 127, "spawn ssh EMFILE"])
+    assert.equal(await session.exitCode(), -24)
+  })
+
+  test("띄우지 못한 셸은 닫거나 끊어도 던지지 않는다", async () => {
+    const pipe = realPipe("ssh", ["host"], starved)
+    pipe.end()
+    pipe.kill()
+    assert.match(String(await new Promise((done) => pipe.onExit((_, error) => done(error)))), /spawn ssh EMFILE/)
   })
 })

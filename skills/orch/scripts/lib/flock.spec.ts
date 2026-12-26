@@ -48,3 +48,25 @@ for (const [name, fail] of [
     assert.deepEqual(steps, ["일이 끝남", "놓음"])
   })
 }
+
+// Node 의 spawn 은 파일을 더 열 수 없으면(EMFILE) 던지지 않고 pid 와 파이프가 없는 자식을 돌려준 뒤, 다음 틱에 error 와 close 를 낸다
+const starved = (() => {
+  const child = new EventEmitter()
+  process.nextTick(() => {
+    child.emit("error", Object.assign(new Error("spawn perl EMFILE"), { code: "EMFILE" }))
+    child.emit("close", -24, null)
+  })
+  return child
+}) as unknown as typeof spawn
+
+test("파일을 더 열 수 없어 도우미를 띄우지 못하면(EMFILE) 잠금 안의 일을 하지 않고 거절한다", async () => {
+  let ran = false
+  const wakes = new Set<() => void>()
+  const stop = { stopped: () => false, add: (wake: () => void) => void wakes.add(wake), remove: (wake: () => void) => void wakes.delete(wake), error: () => new Error("멈췄다") }
+  await assert.rejects(
+    locked("/x/a.lock", () => (ran = true), stop, starved),
+    { message: "a.lock 을 잡을 perl 을 띄우지 못했다: spawn perl EMFILE" },
+  )
+  assert.equal(ran, false)
+  assert.equal(wakes.size, 0, "깨울 함수가 남았다")
+})

@@ -5,6 +5,8 @@
 // 가짜 orca 는 이 터미널을 worker 로 답하고, GitHub 은 열린 PR 42 를 가진 메모리 모델이다.
 
 import assert from "node:assert/strict"
+import type { spawn } from "node:child_process"
+import { EventEmitter } from "node:events"
 import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs"
 import { join } from "node:path"
 import { after, before, describe, test } from "node:test"
@@ -16,7 +18,7 @@ import { memoryOf } from "../tests/fixtures/github-spec.ts"
 import { makeFixture, probeOf, type Fixture } from "../tests/fixtures/multi-mac.ts"
 import { inProcess } from "../tests/helpers/in-process.ts"
 import { repoRunner } from "../tests/helpers/repo-git.ts"
-import { gate, RULE_LIMIT_MS, type RuleResult, type RunRule } from "./bash-gate.ts"
+import { gate, RULE_LIMIT_MS, type RuleResult, type RunRule, spawnRule } from "./bash-gate.ts"
 import { main as approvalPress } from "./block-approval-press.ts"
 import { main as backgroundWait } from "./block-background-wait.ts"
 import { main as brokenCommitSubject } from "./block-broken-commit-subject.ts"
@@ -426,6 +428,24 @@ describe("bash-gate 의 실패 처리", () => {
     assert.equal(got.code, 1)
     assert.equal(got.stdout, "")
     assert.match(got.stderr, /bad\.ts .*20ms/)
+  })
+
+  // Node 의 spawn 은 파일을 더 열 수 없으면(EMFILE) 던지지 않고 pid 와 파이프가 없는 자식을 돌려준 뒤, 다음 틱에 error 와 close 를 낸다
+  const starved = (() => {
+    const child = new EventEmitter()
+    process.nextTick(() => {
+      child.emit("error", Object.assign(new Error("spawn node EMFILE"), { code: "EMFILE" }))
+      child.emit("close", -24, null)
+    })
+    return child
+  }) as unknown as typeof spawn
+
+  test("파일을 더 열 수 없어 규칙을 띄우지 못하면(EMFILE) 돌리지 못한 규칙으로 알리고, 다른 규칙의 거절은 그대로 낸다", async () => {
+    const run: RunRule = (file, input, signal) => spawnRule(file, input, signal, starved)
+    const stderr = "orch: bad.ts 를 돌리지 못했다: spawn node EMFILE\n"
+    assert.deepEqual(await gate(inputOf("ls"), { rules: rules.slice(0, 1), run }), { code: 1, stdout: "", stderr })
+    const got = await gate(inputOf("ls"), { rules, run: (file, ...rest) => (file === "bad.ts" ? run(file, ...rest) : Promise.resolve(denies)) })
+    assert.deepEqual(got, { code: 0, stdout: denial, stderr })
   })
 })
 

@@ -47,11 +47,15 @@ export async function locked<T>(lockFile: string, fn: () => T, stop?: LockStop, 
   const name = basename(lockFile)
   const helper = start("perl", ["-e", LOCK_HELPER, lockFile], { stdio: ["pipe", "pipe", "pipe"], detached: true })
   const closed = new Promise<void>((resolve) => helper.once("close", () => resolve()))
-  helper.stdin.on("error", () => {})
   let acquired = false
   let wake: (() => void) | undefined
   try {
     await new Promise<void>((resolve, reject) => {
+      helper.once("error", (e: Error) => reject(new Error(`${name} 을 잡을 perl 을 띄우지 못했다: ${e.message}`)))
+      // 파일을 더 열 수 없으면(EMFILE) spawn 은 던지지 않고 pid 와 파이프가 없는 자식을 돌려준 뒤 error 를 낸다.
+      // 띄우지 못했으면 파이프를 건드리지 않고 위의 거절만 기다린다. fn 은 부르지 않는다
+      if (helper.pid === undefined) return
+      helper.stdin.on("error", () => {})
       let out = ""
       let err = ""
       if (stop && !stop.stopped()) {
@@ -72,13 +76,14 @@ export async function locked<T>(lockFile: string, fn: () => T, stop?: LockStop, 
       helper.stderr.on("data", (chunk: Buffer) => {
         err += chunk.toString("utf8")
       })
-      helper.once("error", (e: Error) => reject(new Error(`${name} 을 잡을 perl 을 띄우지 못했다: ${e.message}`)))
       helper.once("exit", (code) => reject(new Error(`${name} 을 잡지 못했다(perl 종료 코드 ${code}): ${err.trim()}`)))
     })
     return await fn()
   } finally {
     if (wake && stop) stop.remove(wake)
-    helper.stdin.end()
-    if (helper.pid !== undefined) await closed
+    if (helper.pid !== undefined) {
+      helper.stdin.end()
+      await closed
+    }
   }
 }
