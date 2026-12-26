@@ -2,6 +2,7 @@
 // 실제 홈 폴더, API 키, Orca 를 쓰지 않는다. 환경 변수는 아래에서 만든 것만 넘기고, gh, orca, curl 과 git 의 원격 조회는 PATH 맨 앞의 가짜가 받는다.
 
 import { spawn } from "node:child_process"
+import { once } from "node:events"
 import { mkdirSync, writeFileSync } from "node:fs"
 import { delimiter, dirname, join } from "node:path"
 import { setTimeout as sleep } from "node:timers/promises"
@@ -40,24 +41,31 @@ export function demoEnv(home: string, demo: DemoPaths): NodeJS.ProcessEnv {
   }
 }
 
-export async function capture(base: string, scene: Scene, pluginDir: string, claude: string, size: Size): Promise<Buffer> {
+// start 는 자식을 띄운다. 이 함수의 테스트만 가짜 자식을 준다
+export async function capture(base: string, scene: Scene, pluginDir: string, claude: string, size: Size, start: typeof spawn = spawn): Promise<Buffer> {
   const head = spawnSync("git", ["-C", pluginDir, "rev-parse", "HEAD"], { encoding: "utf8" })
   if (head.status !== 0) throw new Error(`작업 트리의 커밋을 읽지 못했다: ${head.error?.message ?? head.stderr}`)
   // 머지 큐 차례 기록은 그 pid 의 명령줄에 merge_queue. 가 있어야 읽힌다. 아무 일도 하지 않는 프로세스를 하나 둔다
-  const queue = spawn(process.execPath, ["-e", "setTimeout(() => {}, 600000)", "merge_queue.demo"], { stdio: "ignore" })
+  const queue = start(process.execPath, ["-e", "setTimeout(() => {}, 600000)", "merge_queue.demo"], { stdio: "ignore" })
+  // 파일을 더 열 수 없으면(EMFILE) spawn 은 던지지 않고 pid 와 파이프가 없는 자식을 돌려준 뒤 error 를 낸다. 받는 곳이 없으면 이 프로세스가 죽는다
+  if (queue.pid === undefined) {
+    const [error] = await once(queue, "error")
+    throw new Error(`머지 큐 차례로 보일 프로세스를 띄우지 못했다: ${error.message}`)
+  }
   try {
-    const demo = writeDemo(join(base, scene), scene, queue.pid ?? 0, head.stdout.trim())
+    const demo = writeDemo(join(base, scene), scene, queue.pid, head.stdout.trim())
     const home = join(base, `${scene}-home`) // 두 장면을 동시에 찍으므로 나눈다
     const env = demoEnv(home, demo)
     mkdirSync(join(home, ".claude"), { recursive: true })
     const settings = { hasCompletedOnboarding: true, theme: "dark", customApiKeyResponses: { approved: [FAKE_KEY.slice(-20)], rejected: [] } }
     writeFileSync(join(home, ".claude", ".claude.json"), JSON.stringify(settings))
     const bridge = join(import.meta.dirname, "pty_bridge.py")
-    const terminal = spawn("python3", [bridge, String(size.cols), String(size.rows), claude, "--plugin-dir", pluginDir], { cwd: demo.repo, env, stdio: ["pipe", "pipe", "inherit"] })
+    const terminal = start("python3", [bridge, String(size.cols), String(size.rows), claude, "--plugin-dir", pluginDir], { cwd: demo.repo, env, stdio: ["pipe", "pipe", "inherit"] })
     const closed = new Promise<string>((done) => {
       terminal.on("error", (error) => done(error.message))
       terminal.on("close", (code) => done(`종료 코드 ${code}`))
     })
+    if (terminal.pid === undefined) throw new Error(`Claude Code 가 화면을 찍기 전에 끝났다: ${await closed}`)
     const chunks: Buffer[] = []
     terminal.stdin.on("error", () => {}) // 먼저 끝난 이유는 closed 로 알린다
     terminal.stdout.on("data", (chunk: Buffer) => {
