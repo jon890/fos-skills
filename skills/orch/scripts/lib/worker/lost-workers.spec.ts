@@ -348,6 +348,25 @@ test("프로세스가 끝났다는 열린 dispatch 는 화면을 읽지 못해�
   assert.match(s.sent()[0], /d stage=liveness_exited/)
 })
 
+// Orca 는 화면을 그리지 못해도 성공으로 답한다. 지나간 출력은 바뀌지 않아 작업 중으로 읽으면 끊긴 worker 를 계속 알리지 않는다
+for (const [name, row] of [
+  ["닫힌 dispatch", { agentTerminalHandle: "term_a" }],
+  ["프로세스가 끝났다는 열린 dispatch", { ...exited, agentTerminalHandle: "term_a" }],
+] as const)
+  for (const [place, screen] of [
+    ["terminal 의 source 가 stream 인", { terminal: { tail: [BUSY], source: "stream" } }],
+    ["source 가 screen-unavailable 인", { terminal: { tail: [ASKING] }, source: "screen-unavailable" }],
+  ] as const)
+    test(`${name} 의 화면 대신 ${place} 지나간 출력이 오면 작업 중으로 읽지 않고 끊긴 worker 로 한 번 알린다`, async (t) => {
+      const s = scene(t)
+      s.orca(workersRule(lostRow("d", "t", row)), tasksRule("t"), latestRule("d"), { args: ["terminal", "read", "term_a"], stdout: ok(screen) })
+      await s.tick()
+      await s.tick()
+      assert.equal(s.sent().length, 1)
+      assert.match(s.sent()[0], /WORKER-LOST.* d stage=/s)
+      assert.match(s.recorded().R.d, /^lost /)
+    })
+
 for (const [name, tasks, latest] of [
   ["worker 목록에 없는 새 dispatch 가 같은 Task 를 이어받았으면", ["t"], "newer"],
   ["그 Run 의 Task 목록에 없는 dispatch 면", ["other"], "d"],

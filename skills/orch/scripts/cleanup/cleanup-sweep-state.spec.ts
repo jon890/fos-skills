@@ -85,6 +85,20 @@ describe("끝난 worker 의 남은 프로세스와 PR 없는 워크트리 (사�
     has(out, "치우지 않는 이유: dispatch ctx_m 가 completed 지만 화면이 작업 중이다")
     lacks(calls(), "terminal close")
   })
+
+  // 화면을 그리지 못한 답을 버리면 작업 중이던 마지막 줄도 사라져 아직 일하는 worker 의 워크트리를 지운다
+  for (const source of ["stream", "screen-unavailable"])
+    test(`PR 이 없어도 화면 대신 온 지나간 출력(${source})이 작업 중이면 남긴다`, async () => {
+      const path = worktree(`meas-${source}`, { commits: 0, push: false })
+      fx.workers = [{ dispatchId: "ctx_m", dispatchStatus: "completed", workerState: "succeeded", agentTerminalHandle: "term_m", resource: { worktreeId: `x::${path}`, terminalHandle: "term_m" } }]
+      fx.terminals = [{ handle: "term_m", worktreePath: path }]
+      fx.screens = { term_m: WORKING }
+      fx.screenSources = { term_m: source }
+      const out = await runSweep(["--run", "run_x", "--apply"])
+      exists(path, out)
+      has(out, "치우지 않는 이유: dispatch ctx_m 가 completed 지만 화면이 작업 중이다")
+      lacks(calls(), "terminal close")
+    })
 })
 
 describe("user_takeover 로 표시된 살아 있는 worker (사례 9)", () => {
