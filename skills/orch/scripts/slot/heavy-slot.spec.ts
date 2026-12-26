@@ -693,7 +693,7 @@ describe("설정", () => {
       ["--slot", "2", "--", "make"],
       ["--exclusive=1", "--", "make"],
       ["--slots"],
-      ...["0", "-1", "1.5", "two", "", "99999999999999999999"].map((count) => ["--slots", count, "--", "make"]),
+      ...["0", "-1", "1.5", "1e1", "two", "", "99999999999999999999"].map((count) => ["--slots", count, "--", "make"]),
     ]) {
       const r = await slot(args, { env: baseEnv({ HEAVY_SLOT_HELD: "parent" }) })
       assert.deepEqual([r.code, r.started.execs], [2, []], args.join(" "))
@@ -800,6 +800,7 @@ describe("명령 수명", () => {
     machineConfig({ slot_max: 0 })
     const bad = await slot(["--", "true"], { env: baseEnv({ MEM_GATE: gate }) })
     for (const r of [usage, bad]) assert.deepEqual([r.code, r.started.spawned, r.started.execs], [2, [], []], r.stderr)
+    assert.equal((await slot(["--", "true"], { env: slotEnv() })).code, 0, "안전 상한을 쓰지 않는 고정 방식은 그 설정에 막히지 않는다")
   })
 
   test("Gradle 의 JAVA_HOME 이 잘못되면 자리가 찼어도 기다리지 않고 실패한다", async () => {
@@ -2418,6 +2419,7 @@ describe("필요한 메모리", () => {
     for (const [name, force, remote] of [
       ["large", "open", true],
       ["light", "memory", false],
+      ["light", "open", false],
     ] as const) {
       let sends = 0
       const deps: Partial<SlotDeps> = {
