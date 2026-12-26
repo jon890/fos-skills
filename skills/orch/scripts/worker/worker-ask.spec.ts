@@ -22,7 +22,7 @@ const ORCA = "orca-fake"
 
 // 가짜 orca. ask 는 n 번째 호출에 askN.out 이 있으면 그것을 내고 askN.rc(없으면 0)로 끝난다. 없으면 ask.out 을 내고 FAKE_ASK_RC 로 끝난다.
 // FAKE_ASK_SLEEP 초가 ask 의 시간 제한보다 길면 runAsync 가 끊은 것처럼 124 와 timedOut 을 낸다.
-// check 는 n 번째 호출에 checkN.json, 없으면 check.json 을 낸다. send 는 FAKE_SEND_OUT(없으면 메시지 ID 하나)을 내고 FAKE_SEND_RC 로 끝난다.
+// check 는 n 번째 호출에 checkN.json, 없으면 check.json 을 내고 FAKE_CHECK_RC(없으면 0)로 끝난다. send 는 FAKE_SEND_OUT(없으면 메시지 ID 하나)을 내고 FAKE_SEND_RC 로 끝난다.
 // 받은 인자는 [인자] 를 이어 한 줄로 기록한다. 여러 줄 인자는 로그에서 줄이 나뉜다.
 // orca 가 아닌 명령은 저장소 위치만 답하는 가짜 git(repoGit)으로 넘긴다. 테스트 폴더는 저장소가 아니라 git 은 128 이다
 function orcaFake(argv: string[], opts: RunOptions, refuse: Runner): RunResult {
@@ -49,7 +49,7 @@ function orcaFake(argv: string[], opts: RunOptions, refuse: Runner): RunResult {
   }
   if (args[1] === "check") {
     const n = ++counts.check
-    return done(0, `${file(`check${n}.json`) ?? file("check.json")}\n`)
+    return done(Number(env.FAKE_CHECK_RC ?? 0), `${file(`check${n}.json`) ?? file("check.json")}\n`)
   }
   if (args[1] === "send") return done(Number(env.FAKE_SEND_RC), `${env.FAKE_SEND_OUT ?? '{"ok":true,"result":{"message":{"id":"msg_sent"}}}'}\n`, `${env.FAKE_SEND_STDERR ?? ""}\n`)
   return done(0, "")
@@ -611,6 +611,29 @@ describe("읽지 않은 메시지", () => {
     const r = await ask("--from", "term_w", "--question", "q", "--force")
     assert.equal(r.code, 0, r.stderr)
     assert.ok(r.calls[1].includes("[ask]"), r.calls[1])
+  })
+
+  // 메시지가 없다고 보고 조용히 물으면 이미 온 지시나 답을 놓친 흔적이 남지 않는다
+  const UNAVAILABLE = '{"ok":false,"error":{"code":"runtime_unavailable","message":"Runtime is not reachable."}}'
+  for (const [shape, rc, out, reason] of [
+    ["오류 코드로 끝나면", 1, UNAVAILABLE, /runtime_unavailable: Runtime is not reachable\./],
+    ["0 이어도 ok 가 false 면", 0, UNAVAILABLE, /runtime_unavailable/],
+    ["0 이어도 JSON 이 없으면", 0, "Orca is starting", /Orca is starting/],
+  ] as const) {
+    test(`조회가 ${shape} 이유를 알리고 묻는다`, async () => {
+      fake('{"result":{"messageId":"m1"}}', 0, { checkOut: out })
+      env.FAKE_CHECK_RC = String(rc)
+      const r = await ask("--from", "term_w", "--question", "q")
+      assert.deepEqual([r.code, firstLine(r.stdout)], [0, "ASKED m1"], r.stderr)
+      const notice = r.stderr.split("\n").find((line) => line.includes("읽지 않은 메시지를 조회하지 못했다")) ?? ""
+      assert.match(notice, reason)
+      assert.match(notice, /orca orchestration check/)
+    })
+  }
+
+  test("조회에 성공했으면 조회하지 못했다고 알리지 않는다", async () => {
+    fake('{"result":{"messageId":"m1"}}', 0)
+    assert.doesNotMatch((await ask("--from", "term_w", "--question", "q")).stderr, /조회하지 못했다/)
   })
 
   test("자기 메시지와 heartbeat 는 묻기를 막지 않는다", async () => {

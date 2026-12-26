@@ -62,8 +62,10 @@
 //     Run           check 결과의 runId
 //     읽지 않은 메시지 check --peek 결과에서 heartbeat 와 자기가 보낸 것을 뺀 메시지. ORCH_ASK_SEEN 파일에 든 ID 는 건너뛰고,
 //                   보인 ID 를 그 파일에 더한다. worker 가 `check` 로 읽어도 ack 하지 않으면 --peek 에 계속 남아(실측),
-//                   한 번 보여 준 메시지로 다시 막지 않으려는 것이다
-//     출력 앞뒤에 다른 줄이 섞여도 마지막 JSON 객체를 읽는다. JSON 이 없으면 값이 없는 것으로 본다
+//                   한 번 보여 준 메시지로 다시 막지 않으려는 것이다.
+//                   조회가 실패하면(0 이 아닌 종료, `ok: false`, JSON 없음) stderr 로 알리고 묻는다. 묻지 않고 끝내면 조회 한 번의 실패로
+//                   worker 가 멈춘다. 못 본 메시지는 읽지 않은 채 남아 worker 가 `check` 로 읽을 수 있다
+//     출력 앞뒤에 다른 줄이 섞여도 마지막 JSON 객체를 읽는다. JSON 이 없으면 값이 없는 것으로 본다(읽지 않은 메시지 조회는 실패로 본다)
 
 import { objectOr } from "../core/json.ts"
 import { isDecisionAck } from "../core/decisions.ts"
@@ -118,6 +120,12 @@ type Json = Record<string, unknown>
 // orca --json 은 성공과 실패 모두 JSON 을 stdout 에 낸다. 부르는 쪽은 stdout 만 넘긴다.
 // stderr 를 합치면 옛 설치본 경고(lib/bundle.ts 의 STALE-BUNDLE) 한 줄만 섞여도 질문 ID 를 놓쳐 같은 질문을 다시 보내게 된다(2026-12-07 실측)
 function load(text: string): Json {
+  const found = envelopeOf(text)
+  return found ? (objectOr("result" in found ? found.result : found, null) ?? {}) : {}
+}
+
+// 출력에서 찾은 JSON 객체 자체. 없으면 null 이다
+function envelopeOf(text: string): Json | null {
   const lines = text.split(LINE_BREAK)
   for (const candidate of [text, ...lines.reverse()]) {
     let data: unknown
@@ -127,9 +135,9 @@ function load(text: string): Json {
       continue
     }
     const found = objectOr(data, null)
-    if (found) return objectOr("result" in found ? found.result : found, null) ?? {}
+    if (found) return found
   }
-  return {}
+  return null
 }
 
 function bodyOf(value: unknown): string {
@@ -358,15 +366,22 @@ export async function main(argv: string[]): Promise<number> {
     question = `${question}\n${EXPIRY_PREFIX} ${new Date(at).toISOString()}`
   }
   const orca = orcaBin()
-  const peek = () => run([orca, ...withFull(["orchestration", "check", "--terminal", sender, "--peek", "--json"])]).stdout
+  const peek = () => run([orca, ...withFull(["orchestration", "check", "--terminal", sender, "--peek", "--json"])])
   const first = peek()
   if (!values.force) {
     const seen = process.env.ORCH_ASK_SEEN || join(process.env.TMPDIR || "/tmp", `orch-worker-ask-${sender}.seen`)
-    const unread = unreadOf(first, sender, seen)
+    const unread = unreadOf(first.stdout, sender, seen)
     if (unread) {
       process.stdout.write(`${unread}\n`)
       err("worker-ask: 읽지 않은 코디네이터 메시지가 있어 묻지 않았다. 위 메시지를 읽고도 물어야 하면 같은 명령을 다시 부른다")
       return 5
+    }
+    // 조회 실패는 메시지가 없다는 뜻이 아니다. 알리되 질문은 막지 않는다(머리 주석의 「읽지 않은 메시지」)
+    const envelope = envelopeOf(first.stdout)
+    if (first.code !== 0 || !envelope || envelope.ok === false) {
+      err(
+        `worker-ask: 읽지 않은 메시지를 조회하지 못했다(${failureDetail(first.stdout, first.stderr) || `종료 코드 ${first.code}`}). 이미 온 지시나 답이 있을 수 있으니 턴을 끝내기 전에 orca orchestration check 로 확인한다. 질문은 그대로 보낸다`,
+      )
     }
   }
   let busy = 0
@@ -429,7 +444,7 @@ export async function main(argv: string[]): Promise<number> {
       return 2
     }
     err(`worker-ask: ask 가 실패했다(${code || "코드 없음"}). Dispatch 가 끝났을 수 있어 Run 메일함으로 대신 보낸다`)
-    const runId = (values.run as string) || runIdOf(peek())
+    const runId = (values.run as string) || runIdOf(peek().stdout)
     if (!runId) {
       err("worker-ask: Run 을 찾지 못했다. --run 으로 준다")
       return 2
