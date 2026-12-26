@@ -771,6 +771,15 @@ describe("지우지 않을 백업과 항목 하나의 실패", () => {
     }
   })
 
+  test("점으로 시작하는 폴더와 백업 루트 자신은 승인 파일에 있어도 지우지 않는다", () => {
+    const s = setup([".snapshots/x", "a/x"])
+    for (const label of [".snapshots", "."]) {
+      const r = s.run(applyArgs(s.box, label))
+      assert.deepEqual([r.code, r.stdout, r.stderr], [1, "", `거부 ${label}: 용도 이름 꼴이 아니다\n`])
+    }
+    assert.ok(existsSync(s.at(".snapshots/x")) && existsSync(s.at("a/x")))
+  })
+
   test("용도마다 자기 항목과 맞춰 보고, 지우지 못한 용도는 실패로 알리고 나머지를 지운다", () => {
     const s = setup(["a/1", "b/2"])
     const args = applyArgs(s.box, "a", "b")
