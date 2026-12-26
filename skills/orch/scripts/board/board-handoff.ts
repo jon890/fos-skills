@@ -35,8 +35,10 @@
 //      걸리면 커밋하지 않는다. 검사는 여기서 했고 진행 중 변경은 저장소 훅을 통과하지 못할 수 있어 `--no-verify` 로 커밋한다.
 //   5. 브랜치를 push 하고 받은 인계 기록의 상대(원래 맥)로 송신한다. 요약은 `사용자 요청으로 맥으로 가져온다.` 다.
 //      항목의 worker 줄에 대표 브랜치와 다른 브랜치가 있으면 그 브랜치도 4 처럼 커밋해 push 하고 요약 끝에 `함께 push 한 브랜치: ...` 를 붙인다.
+//      요약에 다 들어가지 않으면 나머지는 `외 N개` 로 적는다. 이 명령의 출력(HANDOFF-PUSHED)에는 모두 적는다.
 //      송신에 성공하면 받은 기록에 pullDoneAt 을 적는다.
-//      push 하기 전에 origin 에 없는 커밋 전부(worker 가 이미 만든 커밋 포함)의 메시지, 파일 이름, 더한 줄을 비공개 낱말 검사에 넣는다.
+//      push 하기 전에 origin 에 없는 커밋 전부(worker 가 이미 만든 커밋 포함)의 메시지, 파일 이름, 더한 줄을 비공개 낱말 검사에 넣는다. 처음 push 하는 브랜치는 이름도 넣는다.
+//      이름이 걸리면 브랜치 이름과 보드의 브랜치 칸(대표가 아니면 그 worker 줄)을 함께 고치라고 이 맥의 출력에 안내한다.
 //   2 보다 먼저 독립 검증 기록과 제외한 PR 을 보낼 수 있는지 본다. 연결 기록을 읽지 못한 실패도 이유 낱말은 verification 이다. 새 낱말은 옛 버전이 메시지째 버린다.
 //   4, 5 의 커밋, 검사, push 가 실패하면 워크트리와 준비 표시를 그대로 두고 원래 맥에 `[orch 되돌림 실패]` 메시지로 실패 이유 낱말만 보낸다.
 //   같은 이유는 한 번만 보낸다(받은 기록의 pullFailedReason). 커밋과 push 실패, 독립 검증 기록을 보내지 못한 실패(그 기록의 비공개 낱말 포함)는 다음 --sync 가 이어 가고, 진행 중 변경의 비공개 낱말과 목록 없음은 사람이 원격 세션에서 푼다.
@@ -76,7 +78,7 @@
 // 짧은 출력: HANDOFF-SENT <항목> <번호> <환경>, HANDOFF-PREPARED <항목> <번호> <환경>, HANDOFF-PREPARE-CANCELLED <항목> <번호>,
 //   HANDOFF-RECEIVED <항목> <번호>, HANDOFF-DONE <항목> <번호> <설명>,
 //   HANDOFF-WAIT <항목|번호> <이유>, HANDOFF-REFUSED <이유>, HANDOFF-SKIP <메시지 id> <이유>, 끝 줄 HANDOFF-SYNC <처리한 수>,
-//   HANDOFF-STOPPED <항목> <워크트리>, HANDOFF-WIP <항목> <커밋>, HANDOFF-RETURN-FAILED <항목> <번호> <이유>(보낸 쪽과 받은 쪽 모두),
+//   HANDOFF-STOPPED <항목> <워크트리>, HANDOFF-WIP <항목> <커밋>, HANDOFF-PUSHED <항목> <함께 push 한 브랜치>, HANDOFF-RETURN-FAILED <항목> <번호> <이유>(보낸 쪽과 받은 쪽 모두),
 //   HANDOFF-ADDRESS <상대 id> <옛 주소> <새 주소>, HANDOFF-PR-ROWS <항목> <설계 표로 맞춘 줄 또는 지시서에서 뺀 이유>,
 //   HANDOFF-VERIFICATION-WAIT <번호> <브랜치와 저장하지 못한 이유>,
 //   HANDOFF-UNOWNED <번호> <넘긴 뒤 어느 맥도 자동으로 맡지 않는 열린 PR 과 다음 할 일>,
@@ -727,8 +729,22 @@ function unpushedFindings(cwd: string, local: string, remote: string | null): Ar
   return [...messageFindings(messages.stdout, words), ...nameFindings([...new Set(names.stdout.split(/[\0\n]/).filter(Boolean))], words), ...diffFindings(diff.stdout, words)]
 }
 
-// 진행 중인 변경을 커밋하고 브랜치를 push 한다. 실패하면 원래 맥에 보낼 이유 낱말과 이 맥에 보일 글을 돌려준다
-function pushWork(env: Env, itemId: string, branch: string): { reason: ReturnReason; detail: string } | null {
+// 브랜치 이름이 걸렸을 때의 안내. 로컬 이름만 고치면 보드의 옛 이름은 로컬에 없는 브랜치라 push 없이 넘어가므로 보드도 함께 고치게 한다.
+// worker 줄의 브랜치를 고치는 명령은 worker-add 뿐이고, 그 명령은 줄을 작업 중으로, 그 브랜치를 대표로 바꾼다. 그래서 뒤의 두 명령으로 되돌린다.
+// 대표 브랜치는 worker 를 멈추거나 worker-add 를 부르면 바뀌므로 멈추기 전의 이름(main)을 적는다. 비공개 낱말이 든 값은 채울 자리로 적는다
+function renameGuide(env: Env, itemId: string, branch: string, main: string): string {
+  const words = readPrivateWords()
+  const shown = (value: string, blank: string): string => (mask(value, words) === value ? value : blank)
+  const file = `--file "${shown(env.board, "<이 저장소의 보드 파일>")}"`
+  const row = "--worktree <그 줄의 워크트리>"
+  const back = main ? [`set ${itemId} --branch ${shown(main, "<원래 대표 브랜치>")}`] : []
+  const steps = branch === main ? [`set ${itemId} --branch <새 이름>`] : [`worker-add ${itemId} <역할> ${row} --branch <새 이름>`, `worker-end ${itemId} done ${row}`, ...back]
+  const where = branch === main ? "보드의 브랜치 칸" : "보드에서 그 브랜치를 쓴 worker 줄"
+  return `. 브랜치 이름을 바꾸고 ${where}도 새 이름으로 고친 뒤 다시 부른다: ${steps.map((step) => `\`node <플러그인 폴더>/extensions/work-board/bin/board.ts ${step} ${file}\``).join(", ")}`
+}
+
+// 진행 중인 변경을 커밋하고 브랜치를 push 한다. 실패하면 원래 맥에 보낼 이유 낱말과 이 맥에 보일 글을 돌려준다. main 은 항목의 대표 브랜치다
+function pushWork(env: Env, itemId: string, branch: string, main: string): { reason: ReturnReason; detail: string } | null {
   if (!branch) return null
   const path = worktreeOf(env.repo, branch)
   if (path) {
@@ -759,7 +775,10 @@ function pushWork(env: Env, itemId: string, branch: string): { reason: ReturnRea
   // 이번 push 로 공개될 커밋(worker 가 이미 만든 커밋 포함)을 모두 검사한다. 커밋 훅이 없었거나 그 뒤 목록이 바뀌었을 수 있다
   const found = unpushedFindings(path ?? env.repo, local.stdout.trim(), remote)
   if (found === null) return { reason: "commit", detail: "push 할 커밋을 읽지 못했다" }
-  if (found.length > 0) return { reason: "private-words", detail: findingsText(found) }
+  // 처음 push 하는 브랜치는 이름도 이번에 공개된다
+  const words = readPrivateWords()
+  const named = remote === null ? nameFindings([branch], words).map((one) => ({ ...one, where: `브랜치 이름 ${mask(branch, words)}` })) : []
+  if (named.length + found.length > 0) return { reason: "private-words", detail: `${findingsText([...named, ...found])}${named.length > 0 ? renameGuide(env, itemId, branch, main) : ""}` }
   const pushed = git(path ?? env.repo, ["push", "-q", "origin", `${path ? "HEAD" : `refs/heads/${branch}`}:refs/heads/${branch}`])
   return pushed.code === 0 ? null : { reason: "push", detail: pushed.stderr.trim().replace(/\s*\n\s*/g, " ") }
 }
@@ -831,12 +850,19 @@ export function returnHandoff(env: Env, itemId: string, runId: string | undefine
     (b) => b && b !== main,
   )
   for (const branch of [main, ...others]) {
-    const failed = pushWork(env, itemId, branch)
+    const failed = pushWork(env, itemId, branch, main)
     if (failed) return fail(failed.reason, failed.detail)
   }
-  const also = others.length > 0 ? ` 함께 push 한 브랜치: ${others.join(", ")}.` : ""
-  const summary = summaryProblem(`${PULL_SUMMARY}${also}`) ? PULL_SUMMARY : `${PULL_SUMMARY}${also}`
-  return done(sendHandoff(env, itemId, peer.id, summary).code)
+  if (others.length === 0) return done(sendHandoff(env, itemId, peer.id, PULL_SUMMARY).code)
+  say(`HANDOFF-PUSHED ${itemId} ${others.join(", ")}`)
+  // 요약에 넣을 수 없는 이름(길이 한도를 넘거나 비공개 낱말이 든 것)은 수만 적는다
+  const summaryOf = (names: string[]): string => {
+    const rest = others.length - names.length
+    return `${PULL_SUMMARY} 함께 push 한 브랜치: ${names.join(", ")}${rest > 0 ? `${names.length > 0 ? " 외 " : ""}${rest}개` : ""}.`
+  }
+  const fits = (names: string[]): boolean => summaryProblem(summaryOf(names)) === null
+  const told = fits(others) ? others : others.reduce<string[]>((kept, name) => (fits([...kept, name]) ? [...kept, name] : kept), [])
+  return done(sendHandoff(env, itemId, peer.id, summaryOf(told)).code)
 }
 
 // ---- 수신 ----
@@ -1372,9 +1398,11 @@ function receiveHandoff(env: Env, { message: m, peer, messageId, sequence, termi
 export function syncHandoffs(env: Env, runId: string, opts: { relayOnly?: boolean } = {}): number {
   const inbox = orcaJson<{ messages?: InboxMessage[] }>(["orchestration", "inbox", "--terminal", `run:${runId}`, "--limit", "500"])
   if (!inbox.ok) throw new ClaimError(`받은편지함을 읽지 못했다: ${inbox.error}`)
+  const listed = inbox.data?.messages
+  if (!Array.isArray(listed)) throw new ClaimError("받은편지함을 읽지 못했다: 응답에 메시지 목록이 없다")
   const seen = readSeen(env.repo)
   noticed = readNoticed(env.repo)
-  const messages = [...(inbox.data.messages ?? [])].sort((a, b) => (a.sequence ?? 0) - (b.sequence ?? 0))
+  const messages = [...listed].sort((a, b) => (a.sequence ?? 0) - (b.sequence ?? 0))
   let handled = 0
   const touched = new Set<string>()
   // 상대마다 받은편지함에서 가장 나중에 온 orch 메시지의 순서. 다음 --sync 로 미룬 옛 요청이 그 뒤에 받은 새 주소를 옛 터미널로 되돌리지 않게 한다

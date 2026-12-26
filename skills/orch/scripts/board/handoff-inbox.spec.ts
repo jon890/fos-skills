@@ -423,6 +423,27 @@ describe("받은편지함을 읽는 조건", () => {
     assert.doesNotMatch(String(done.stdout), /HANDOFF-SYNC/)
   })
 
+  for (const [name, result] of [
+    ["응답에 결과가 없으면", null],
+    ["응답에 메시지 목록이 없으면", {}],
+    ["메시지 목록이 null 이면", { messages: null }],
+    ["메시지 목록이 배열이 아니면", { messages: { id: "msg_1" } }],
+  ] as const)
+    test(`${name} 메시지가 없다고 하지 않고 받은편지함을 읽지 못한 것으로 알린다`, async () => {
+      const w = await sentWorld()
+      answer(w, { ok: true, result })
+      const done = await handoff(w.a, "--sync", "--run", "run_a")
+      assert.equal(done.status, 1, String(done.stderr))
+      assert.match(String(done.stdout), /^HANDOFF-REFUSED 받은편지함을 읽지 못했다: /m)
+      assert.doesNotMatch(String(done.stdout), /HANDOFF-SYNC/)
+    })
+
+  test("메시지 목록이 빈 배열이면 메시지가 없는 것이다", async () => {
+    const w = await sentWorld()
+    answer(w, { ok: true, result: { messages: [] } })
+    assert.deepEqual(await sync(w), ["HANDOFF-SYNC 0"])
+  })
+
   test("제목, 본문, 순서가 빠진 메시지가 섞여도 나머지를 처리한다", async () => {
     const w = await sentWorld()
     const row = (id: string, extra: Record<string, unknown>) => ({ id, from_handle: FROM_B, ...extra })

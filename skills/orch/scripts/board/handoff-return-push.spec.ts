@@ -5,8 +5,12 @@ import assert from "node:assert/strict"
 import { readFileSync, writeFileSync } from "node:fs"
 import { join } from "node:path"
 import { describe, test, type TestContext } from "node:test"
-import { readRecords } from "../lib/distribution/handoff-records.ts"
+import { readRecords, SUMMARY_MAX } from "../lib/distribution/handoff-records.ts"
 import { boardCli, gitIn, handoff, syncA, ok, rawBox, handedOver, giveBack, pullAsked, remoteLog } from "../../tests/helpers/handoff-world.ts"
+
+// 이름이 걸렸을 때 출력이 안내한 board.ts 명령의 인자. 채울 자리(<…>)는 한 낱말로 둔다. boardCli 가 붙이는 --file 은 있는지만 보고 뺀다
+const guided = (stdout: unknown): string[][] =>
+  [...String(stdout).matchAll(/`node <플러그인 폴더>\/extensions\/work-board\/bin\/board\.ts (.+?) --file "[^"]+board\.json"`/g)].map(([, args]) => args.match(/<[^>]+>|\S+/g)!)
 
 describe("넘겨받은 기능을 원래 맥으로 되돌릴 때 하던 변경을 push 한다", () => {
   test("항목에 브랜치가 다른 worker 가 함께 있으면 그 브랜치의 변경도 push 하고 요약에 브랜치 이름을 적는다", async () => {
@@ -34,6 +38,42 @@ describe("넘겨받은 기능을 원래 맥으로 되돌릴 때 하던 변경을
     assert.match(request, /사용자 요청으로 맥으로 가져온다\. 함께 push 한 브랜치: feat\/x\.$/)
   })
 
+  test("함께 push 한 브랜치 이름이 요약 길이를 넘으면 들어가는 만큼과 나머지 수를 적고, 되돌린 쪽에는 모두 낸다", async () => {
+    const w = await handedOver()
+    const names = Array.from({ length: 12 }, (_, i) => `feat/x-follow-with-a-rather-long-branch-name-${String(i).padStart(2, "0")}`)
+    for (const [i, name] of names.entries()) {
+      gitIn(w, w.b.repo, "branch", name, "feat/x")
+      ok(await boardCli(w.b, "worker-add", "issue-7", "follow", "--worktree", `gone-${i}`, "--branch", name))
+    }
+    // 마지막에 더한 줄의 브랜치가 항목의 대표 브랜치다
+    const others = ["feat/x", ...names.slice(0, -1)]
+    const back = await giveBack(w)
+    ok(back)
+    const [, summary, listed, rest] = /^(사용자 요청으로 맥으로 가져온다\. 함께 push 한 브랜치: (.+) 외 (\d+)개\.)$/m.exec(rawBox(w).messages.at(-1)!.body)!
+    const told = listed.split(", ")
+    assert.deepEqual(told, others.slice(0, told.length))
+    assert.equal(told.length + Number(rest), others.length)
+    assert.ok([...summary].length <= SUMMARY_MAX && [...summary].length + names[0].length + 2 > SUMMARY_MAX, "하나 더 적을 자리가 없을 때까지 적는다")
+    assert.ok(
+      String(back.stdout)
+        .split("\n")
+        .includes(`HANDOFF-PUSHED issue-7 ${others.join(", ")}`),
+      String(back.stdout),
+    )
+  })
+
+  test("함께 push 한 브랜치 이름에 비공개 낱말이 있으면 그 이름만 요약에서 빼고 수로 적는다", async () => {
+    const w = await handedOver()
+    for (const name of ["feat/secretword", "feat/x-last"]) {
+      gitIn(w, w.b.repo, "branch", name, "feat/x")
+      // 이미 GitHub 에 있는 이름은 push 를 막지 않는다
+      gitIn(w, w.b.repo, "push", "-q", "origin", `refs/heads/${name}:refs/heads/${name}`)
+      ok(await boardCli(w.b, "worker-add", "issue-7", "follow", "--worktree", `gone-${name.slice(5)}`, "--branch", name))
+    }
+    ok(await giveBack(w))
+    assert.match(rawBox(w).messages.at(-1)!.body, /함께 push 한 브랜치: feat\/x 외 1개\.$/)
+  })
+
   test("워크트리는 깨끗하고 push 하지 않은 커밋만 있으면 진행 중 커밋 없이 그 커밋을 push 하고 되돌린다", async () => {
     const w = await handedOver()
     gitIn(w, w.wtB, "commit", "-q", "--allow-empty", "-m", "home work")
@@ -52,9 +92,72 @@ describe("넘겨받은 기능을 원래 맥으로 되돌릴 때 하던 변경을
     const back = await giveBack(w)
     assert.equal(back.status, 1)
     assert.match(String(back.stdout), /^HANDOFF-RETURN-FAILED issue-7 ho-\S+ 진행 중 변경이 비공개 낱말 검사에 걸려 push 하지 않았다: /m)
+    assert.doesNotMatch(String(back.stdout), /브랜치 이름을 바꾸고/, "이름이 걸리지 않았으면 이름을 바꾸라고 하지 않는다")
     assert.equal(remoteLog(w), "work", "워크트리가 깨끗해도 걸린 커밋은 GitHub 에 올리지 않는다")
     assert.match(rawBox(w).messages.at(-1)!.body, /^reason: private-words$/m)
     assert.doesNotMatch(rawBox(w).messages.at(-1)!.body, /secretword|config\.txt/)
+  })
+
+  test("처음 push 하는 브랜치 이름이 비공개 낱말 검사에 걸리면 push 하지 않고 넘긴 맥에 이름을 보내지 않는다", async () => {
+    const w = await handedOver()
+    gitIn(w, w.b.repo, "branch", "feat/secretword", "feat/x")
+    for (const [worktree, branch] of [
+      ["gone", "feat/secretword"],
+      ["wt-b", "feat/x"],
+    ])
+      ok(await boardCli(w.b, "worker-add", "issue-7", "follow", "--worktree", worktree, "--branch", branch))
+    const back = await giveBack(w)
+    assert.equal(back.status, 1)
+    assert.match(String(back.stdout), /^HANDOFF-RETURN-FAILED issue-7 ho-\S+ 진행 중 변경이 비공개 낱말 검사에 걸려 push 하지 않았다: 브랜치 이름 feat\/\*\*\*/m)
+    const commands = guided(back.stdout)
+    assert.match(String(back.stdout), /보드에서 그 브랜치를 쓴 worker 줄도 새 이름으로 고친 뒤 다시 부른다/)
+    assert.doesNotMatch(String(back.stdout), /secretword/)
+    assert.equal(gitIn(w, w.a.repo, "ls-remote", "origin", "refs/heads/feat/secretword").trim(), "")
+    assert.match(rawBox(w).messages.at(-1)!.body, /^reason: private-words$/m)
+    assert.doesNotMatch(rawBox(w).messages.at(-1)!.body, /secretword/)
+
+    assert.deepEqual(commands.at(-1), ["set", "issue-7", "--branch", "feat/x"], "worker-add 가 바꾸는 대표 브랜치를 되돌릴 이름을 적는다")
+
+    // 안내대로 이름과 worker 줄을 함께 고치면 그 작업이 새 이름으로 올라가고, 대표 브랜치는 그대로 원래 맥에 전해진다
+    gitIn(w, w.b.repo, "branch", "-m", "feat/secretword", "feat/renamed")
+    const values = { "<역할>": "follow", "<그 줄의 워크트리>": "gone", "<새 이름>": "feat/renamed" }
+    for (const command of commands) ok(await boardCli(w.b, ...command.map((word) => values[word as keyof typeof values] ?? word)))
+    ok(await giveBack(w))
+    assert.match(gitIn(w, w.a.repo, "ls-remote", "origin", "refs/heads/feat/renamed"), /refs\/heads\/feat\/renamed/)
+    assert.match(rawBox(w).messages.at(-1)!.body, /^branch: feat\/x$/m)
+    assert.match(rawBox(w).messages.at(-1)!.body, /함께 push 한 브랜치: feat\/renamed\.$/)
+  })
+
+  test("대표 브랜치 이름이 걸리면 보드의 브랜치 칸을 고치는 명령을 안내하고, 따라 하면 하던 일이 새 이름으로 간다", async () => {
+    const w = await handedOver()
+    gitIn(w, w.wtB, "checkout", "-q", "-b", "feat/secretword")
+    ok(await boardCli(w.b, "worker-add", "issue-7", "impl", "--worktree", "wt-b", "--branch", "feat/secretword"))
+    writeFileSync(join(w.wtB, "half.txt"), "하던 일\n")
+    const back = await giveBack(w)
+    assert.equal(back.status, 1)
+    assert.match(String(back.stdout), /브랜치 이름을 바꾸고 보드의 브랜치 칸도 새 이름으로 고친 뒤 다시 부른다/)
+    assert.doesNotMatch(String(back.stdout), /secretword/)
+    gitIn(w, w.wtB, "branch", "-m", "feat/secretword", "feat/renamed")
+    for (const command of guided(back.stdout)) ok(await boardCli(w.b, ...command.map((word) => (word === "<새 이름>" ? "feat/renamed" : word))))
+    ok(await giveBack(w))
+    gitIn(w, w.a.repo, "fetch", "-q", "origin", "feat/renamed")
+    assert.equal(gitIn(w, w.a.repo, "log", "-1", "--format=%s", "FETCH_HEAD").trim(), "wip: issue-7 원래 맥으로 되돌림")
+    assert.match(rawBox(w).messages.at(-1)!.body, /^branch: feat\/renamed$/m)
+    assert.doesNotMatch(rawBox(w).messages.at(-1)!.body, /secretword/)
+  })
+
+  test("이름이 걸린 안내에서 이미 GitHub 에 있는 대표 브랜치 이름에 비공개 낱말이 있으면 그 이름은 채울 자리로 적는다", async () => {
+    const w = await handedOver()
+    gitIn(w, w.b.repo, "branch", "feat/secretword-main", "feat/x")
+    gitIn(w, w.b.repo, "push", "-q", "origin", "refs/heads/feat/secretword-main:refs/heads/feat/secretword-main")
+    gitIn(w, w.b.repo, "branch", "feat/secretword", "feat/x")
+    ok(await boardCli(w.b, "worker-add", "issue-7", "follow", "--worktree", "gone", "--branch", "feat/secretword"))
+    ok(await boardCli(w.b, "worker-end", "issue-7", "done", "--worktree", "gone"))
+    ok(await boardCli(w.b, "set", "issue-7", "--branch", "feat/secretword-main"))
+    const back = await giveBack(w)
+    assert.equal(back.status, 1)
+    assert.deepEqual(guided(back.stdout).at(-1), ["set", "issue-7", "--branch", "<원래 대표 브랜치>"])
+    assert.doesNotMatch(String(back.stdout), /secretword/)
   })
 
   test("push 가 거절되면 되돌리지 않고 넘긴 맥에 push 실패를 알리며, 준비 표시는 남긴다", async () => {
