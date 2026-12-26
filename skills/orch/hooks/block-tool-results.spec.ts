@@ -264,8 +264,12 @@ describe("worker 가 저장된 도구 출력을 셸로 읽는 명령", () => {
   })
 
   test("검색어나 스크립트를 옵션에 붙여 주면 첫 위치 인자를 파일로 보고 막는다", async () => {
-    for (const command of ["grep -fwords", "grep -nEfwords", "grep --regexp=x", "grep --file=words", "sed --expression=p", "jq -fa.jq", "jq -rCfa.jq", "jq --from-file=a.jq"])
+    for (const command of ["grep -fwords", "grep -nEfwords", "grep --regexp=x", "grep --file=words", "sed --expression=p"])
       assert.match(await reasonOf(inputOf(fill(`${command} <출력>/abc.txt`))), /Read 도구/, command)
+  })
+
+  test("jq 가 스크립트로 읽는 파일도 막는다", async () => {
+    for (const option of ["-f", "-rCf", "--from-file"]) assert.match(await reasonOf(inputOf(fill(`jq ${option} <출력>/a.jq docs/a`))), /Read 도구/, option)
   })
 
   test("명령에서 대입한 변수를 환경 변수보다 먼저 쓰고, 훅의 PWD 와 OLDPWD 로는 풀지 않는다", async () => {
