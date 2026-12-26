@@ -4,7 +4,7 @@ import assert from "node:assert/strict"
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
-import { afterEach, beforeEach, test } from "node:test"
+import { afterEach, beforeEach, mock, test } from "node:test"
 import { withRun, type RunResult } from "../proc.ts"
 import { readPublicDocs } from "./knowledge-public-read.ts"
 import { renderDoc } from "../../core/knowledge-public.ts"
@@ -69,6 +69,21 @@ test("기본 브랜치 고정 커밋의 공개 폴더 일반 파일(실행 권�
     calls.some((c) => c.includes("fetch") && c.includes("refs/heads/main")),
     "기본 브랜치를 받는다",
   )
+})
+
+test("문서의 순서는 언어 설정과 관계없이 같다", () => {
+  const { compare } = new Intl.Collator("ko-KR")
+  const korean = mock.method(String.prototype, "localeCompare", function (this: string, that: string) {
+    return compare(String(this), that)
+  })
+  const names = ["codex-리뷰", "z-설정", "리뷰-설정"]
+  const listing = names.map((name) => entry("100644", "blob", "1".repeat(40), `docs/knowledge/public/${name}.md`)).join("")
+  try {
+    const read = withRun(fakeGit({ listing }, []), () => readPublicDocs({ remote: "/remote.git", gitDir: join(dir, "cache.git") }))
+    assert.deepEqual(read.ok && read.files.map((f) => f.key), names)
+  } finally {
+    korean.mock.restore()
+  }
 })
 
 test("토픽 브랜치나 작업 트리의 내용이 아니라 ls-remote 가 가리킨 기본 브랜치 커밋을 쓴다", () => {

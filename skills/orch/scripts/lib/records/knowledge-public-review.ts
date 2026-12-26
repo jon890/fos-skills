@@ -52,7 +52,7 @@ import { boardApproval } from "../../board/board-approval.ts"
 import { readKnowledgeState } from "./knowledge-due.ts"
 import type { PublicDay } from "./knowledge-state.schema.ts"
 import { publicSettings } from "./knowledge.ts"
-import { type PublicFile, type PublicRead, readPublicDocs } from "./knowledge-public-read.ts"
+import { byCodeUnit, type PublicFile, type PublicRead, readPublicDocs } from "./knowledge-public-read.ts"
 import { collectPr, publishOne, publishPlace, replyAll } from "./knowledge-public-publish.ts"
 import {
   bundleKey,
@@ -204,7 +204,7 @@ export function buildDraft(
   }
   const topics: TopicPlan[] = []
   const files: Draft["files"] = []
-  for (const [key, group] of [...groups].sort(([a], [b]) => a.localeCompare(b))) {
+  for (const [key, group] of [...groups].sort(([a], [b]) => byCodeUnit(a, b))) {
     const path = docPath(key)
     const ids = group.members.map((m) => m.c.id)
     const waitPr = others.get(path)
