@@ -6,9 +6,30 @@ import { dirname, join } from "node:path"
 import { test } from "node:test"
 import { MemoryGit } from "../../../../modules/testkit/git-memory.ts"
 import { tempDir } from "../../../../modules/testkit/temp.ts"
-import { GRADLE_STALE_DAYS, SETUP_FAILED, depsFailure, depsPlan, gradleHash, gradleSweepLine, heldOutput, judge, lockHash, packList, remoteArgv, remoteScript, shortCommand } from "./remote-run.ts"
+import {
+  GRADLE_STALE_DAYS,
+  SETUP_FAILED,
+  depsFailure,
+  depsPlan,
+  gradleHash,
+  gradleSweepLine,
+  heldOutput,
+  judge,
+  loadRemote,
+  lockHash,
+  markerReader,
+  packList,
+  record,
+  recordBase,
+  remoteArgv,
+  remoteScript,
+  shortCommand,
+  sshArgv,
+} from "./remote-run.ts"
 import type { Deps } from "./remote-run.ts"
 import { exitCode, remoteLog, wrappedArgs } from "../../../../scripts/run-tests.ts"
+import { withRun } from "../lib/proc.ts"
+import { repoGit } from "../../tests/helpers/repo-git.ts"
 
 test("전송 목록은 추적 파일과 무시 대상이 아닌 새 파일을 담고 삭제된 파일을 뺀다", (t) => {
   const repo = tempDir("remote-file-list-", t)
@@ -495,4 +516,207 @@ test("미룬 표준 오류는 열 때 온 순서대로 한 번만 내고, 연 �
   out.open()
   out.write("c")
   assert.deepEqual(shown, ["a", "b", "c"])
+})
+
+test("git 을 돌리지 못했거나 답이 잘렸으면 빈 목록으로 보내지 않고 까닭을 담아 오류를 낸다", (t) => {
+  const repo = tempDir("remote-no-git-", t)
+  // spawnSync 는 실행 파일이 없거나 출력이 한도를 넘으면 status 를 null 로 내고 stderr 를 비운다
+  const broken = () => ({ status: null, stdout: "", stderr: "", error: new Error("spawnSync git ENOENT") })
+  assert.throws(() => packList(repo, broken), /보낼 파일을 읽지 못했다: .*ENOENT/)
+})
+
+test("이름 끝이 같은 다른 폴더의 파일을 보내도, 읽지 못한 하위 모듈이 빠진 것을 알린다", (t) => {
+  const repo = tempDir("remote-same-tail-", t)
+  for (const dir of ["sub", "lib/sub"]) mkdirSync(join(repo, dir), { recursive: true })
+  for (const name of ["sub/u.txt", "lib/sub/a.txt"]) writeFileSync(join(repo, name), "x")
+  assert.throws(() => packList(repo, () => ({ status: 0, stdout: "lib/sub/a.txt\0sub\0", stderr: "" })), /^Error: sub 폴더에 파일이 있지만 \.git 이 없어/)
+})
+
+test("보낼 파일의 순서만 다르면 Gradle 캐시를 다시 받지 않는다", (t) => {
+  // git ls-files -co 는 추적하지 않는 파일을 먼저 낸다. 새 빌드 파일을 git add 하면 내용이 같아도 순서가 바뀐다
+  const repo = tempDir("remote-gradle-order-", t)
+  const files = ["app.gradle", "build.gradle", "gradlew"]
+  for (const name of files) writeFileSync(join(repo, name), name)
+  assert.equal(gradleHash(repo, ["build.gradle", "gradlew", "app.gradle"]), gradleHash(repo, files))
+})
+
+test("검사의 두 자리와 세 자리 종료 코드도 연결 끊김이 아니라 검사 결과로 읽는다", () => {
+  for (const code of [10, 137]) {
+    const reader = markerReader("n7", () => {})
+    reader.feed(`orch-remote: n7 start\norch-remote: n7 exit ${code}\n`)
+    assert.deepEqual(judge(code, reader.started(), reader.exitCode()), { kind: "result", code })
+  }
+})
+
+test("ssh 는 암호를 묻느라 멈추지 않고, 조용히 끊긴 연결을 1분 안에 알아채며, 설정한 호스트에 셸 본문 하나만 보낸다", () => {
+  const argv = sshArgv("homeserver", 'echo "$x"\nexit 3')
+  assert.equal(argv[0], "ssh")
+  assert.deepEqual(argv.slice(-2), ["homeserver", "sh -c 'echo \"$x\"\nexit 3'"])
+  const options = argv.slice(1, -2)
+  const value = (key: string) => options.find((one, i) => options[i - 1] === "-o" && one.startsWith(`${key}=`))?.slice(key.length + 1)
+  assert.equal(value("BatchMode"), "yes")
+  // 사용자의 ssh 설정이 터미널을 붙이면 표준 오류가 표준 출력에 섞여 끝 표시를 읽지 못한다
+  assert.ok(options.includes("-T"))
+  assert.ok(Number(value("ConnectTimeout")) <= 60)
+  assert.ok(Number(value("ServerAliveInterval")) * Number(value("ServerAliveCountMax")) <= 60)
+})
+
+// 저장소 위치만 묻는 git 에 답한다. 다른 명령은 띄우지 않고 거절한다
+const fakeGit = <T>(action: () => T): T =>
+  withRun(
+    repoGit(() => ({ code: 127, stdout: "", stderr: "테스트는 프로세스를 띄우지 않는다\n", timedOut: false })),
+    action,
+  )
+
+function gitRepo(t: Parameters<typeof tempDir>[1]): string {
+  const repo = realpathSync(tempDir("remote-repo-", t))
+  mkdirSync(join(repo, ".git"))
+  return repo
+}
+
+test("ORCH_DIR 로 다른 설정을 가리켜도 저장소 기본 설정의 호스트로만 보낸다", (t) => {
+  const repo = gitRepo(t)
+  for (const [dir, host] of [
+    [".orch", "homeserver"],
+    ["other", "elsewhere"],
+  ]) {
+    mkdirSync(join(repo, dir))
+    writeFileSync(join(repo, dir, "config.json"), JSON.stringify({ remote: { host, commands: ["check"] } }))
+  }
+  const before = process.env.ORCH_DIR
+  t.after(() => {
+    if (before === undefined) delete process.env.ORCH_DIR
+    else process.env.ORCH_DIR = before
+  })
+  process.env.ORCH_DIR = join(repo, "other")
+  assert.equal(fakeGit(() => loadRemote(repo)).remote?.host, "homeserver")
+})
+
+test("실제 호스트를 읽지 못해도 어디로 보냈는지 기록에 별칭을 남긴다", (t) => {
+  const repo = gitRepo(t)
+  const hostname = (found: string | null) => fakeGit(() => recordBase(repo, "homeserver", found, ["./check.sh"])).hostname
+  assert.deepEqual([hostname(null), hostname("h.example")], ["homeserver", "h.example"])
+})
+
+test("원격 실행 기록을 쓰지 못해도 검사 결과를 잃지 않고 이유만 알린다", (t) => {
+  const repo = gitRepo(t)
+  // 기록 폴더가 있을 자리에 파일이 있다
+  writeFileSync(join(repo, ".orch"), "")
+  const shown: string[] = []
+  const stderr = t.mock.method(process.stderr, "write", (text: string) => shown.push(text) > 0)
+  try {
+    fakeGit(() => record(repo, { ...recordBase(repo, "homeserver", null, ["./check.sh"]), result: "passed", code: 0 }))
+  } finally {
+    stderr.mock.restore()
+  }
+  assert.match(shown.join(""), /원격 실행 기록을 남기지 못했다: ./)
+})
+
+const reasonOf = (...argv: string[]) => (remoteArgv(argv, "/w/tree", "/w/tree", "/x/node", "/home/me") as { reason?: string }).reason ?? ""
+
+test("인자나 셸 글 가운데에 붙은 홈 폴더와 워크트리 경로도 찾아 원격으로 보내지 않는다", () => {
+  assert.equal(reasonOf("node", "--import", "file:///home/me/loader.mjs", "t.ts"), "명령의 글 안에 맥 경로 /home/me 가 있다")
+  assert.equal(reasonOf("bash", "-c", "cc -rpath/w/tree/lib a.c"), "명령의 글 안에 맥 경로 /w/tree 가 있다")
+})
+
+test("하위 폴더의 절대 링크가 워크트리 안의 링크를 거쳐 밖으로 나가도 원격으로 보내지 않는다", (t) => {
+  const wt = linkedTree(t, ["out/t.ts", "wt/sub/a.ts"], [["wt/link", "../out"]])
+  symlinkSync(join(wt, "link"), join(wt, "sub", "hop"))
+  assert.deepEqual(remoteArgv(["node", "sub/hop/t.ts"], wt, wt, "/x/node", "/home/me"), { reason: "상대 경로 sub/hop/t.ts 의 링크가 워크트리 밖을 가리킨다" })
+})
+
+test("셸 글에서 따옴표나 연산자에 바로 붙은 맥 경로도 찾아, 원격에 없는 파일로 검사가 실패하지 않게 한다", () => {
+  for (const [text, path] of [
+    ['node "/opt/t.ts"', "/opt/t.ts"],
+    ["node '/opt/t.ts'", "/opt/t.ts"],
+    ["node `/opt/pick.sh`", "/opt/pick.sh"],
+    ["CONF=/opt/c.json node t.ts", "/opt/c.json"],
+    ["PATH=tools:/opt/tools node t.ts", "/opt/tools"],
+    ["true;/opt/run.sh", "/opt/run.sh"],
+    ["true&&/opt/run.sh", "/opt/run.sh"],
+    ["cat a.txt|/opt/run.sh", "/opt/run.sh"],
+    ["(/opt/run.sh)", "/opt/run.sh"],
+    ["node t.ts </opt/in.txt", "/opt/in.txt"],
+    ["ls {/opt/a,b}", "/opt/a"],
+    ["ls {a,/opt/b}", "/opt/b"],
+    ["curl -d @/opt/body.json localhost", "/opt/body.json"],
+    // 이름 가운데에 bin 이 있거나 dev 로 시작할 뿐, 원격에도 있는 운영체제 폴더가 아니다
+    ["/opt/bin/run.sh", "/opt/bin/run.sh"],
+    ["node /devtools/t.ts", "/devtools/t.ts"],
+  ]) {
+    assert.match(reasonOf("bash", "-c", text), new RegExp(`맥 경로 ${path}\\S* 가 있다$`), text)
+  }
+  assert.match(reasonOf("bash", "-c", 'node "${HOME}/t.ts"'), /홈 폴더/)
+})
+
+test("셸 글에서 따옴표, 등호, 연산자, 한 글자 옵션에 바로 붙은 .. 도 워크트리 밖을 가리키면 보내지 않는다", () => {
+  for (const text of [
+    'node "../o/t.ts"',
+    "node '../o/t.ts'",
+    "node `../o/pick.sh`",
+    "node t.ts --out=../o",
+    "PATH=tools:../o node t.ts",
+    "node a.ts&../o/run.sh",
+    "cat a.txt|../o/run.sh",
+    "(../o/run.sh)",
+    "node t.ts <../o/in.txt",
+    "node t.ts >../o/out.txt",
+    "ls {../o,b}",
+    "ls {a,../o}",
+    "cc -I../o a.c",
+  ]) {
+    assert.match(reasonOf("bash", "-c", text), /^명령의 글 안의 \.\.\/o\S* 가 워크트리 밖을 가리킬 수 있다$/, text)
+  }
+})
+
+test("셸 글의 cd 가 뒤 명령에 듣는지 알 수 없으면, 옮긴 셈 치고 .. 을 워크트리 안으로 읽지 않는다", () => {
+  for (const text of [
+    // 앞이 실패하면 cd 를 건너뛴다
+    "false && cd sub && ls || true; node ../t.ts",
+    // 뒤에서 도는 묶음과 파이프, 명령 치환 안의 cd 는 바깥 폴더를 바꾸지 않는다
+    "true && cd sub && ls & node ../t.ts",
+    "cd sub|cat && node ../t.ts",
+    "cd sub | cat && node ../t.ts",
+    "echo `true; cd sub; ls`; node ../t.ts",
+    "{ true; cd sub; } | cat; node ../t.ts",
+    // 옮긴 것이 아니거나 앞 폴더로 돌아간다
+    "echo cd sub && node ../t.ts",
+    "cd sub && cd - && node ../t.ts",
+  ]) {
+    assert.equal(reasonOf("bash", "-c", text), "명령의 글 안의 ../t.ts 가 워크트리 밖을 가리킬 수 있다", text)
+  }
+})
+
+test("셸 글 가운데의 인자 없는 cd 도 홈 폴더로 옮기는 것으로 보고 원격으로 보내지 않는다", () => {
+  for (const text of ["ls; cd; node t.ts", "ls\ncd\nnode t.ts", "true && cd && node t.ts"]) assert.equal(reasonOf("bash", "-c", text), "명령의 글이 홈 폴더로 옮긴다", text)
+})
+
+test("remote.deps 의 어느 준비 단계가 실패해도 검사를 시작하지 않고 70 으로 끝난다", () => {
+  const script = remoteScript(["x"], "nonce", { lockHash: null, deps: [WEB, { dir: "e2e", manager: "npm", hash: "n1" }] })
+  const lines = script.slice(0, script.indexOf("orch-remote: %s start")).split("\n")
+  for (const step of [
+    "command -v pnpm >/dev/null 2>&1",
+    "pv=$(cd 'web' && pm --version 2>/dev/null)",
+    "[ \"$pv\" = '12.25.1' ]",
+    '{ mkdir -p "$pc" && touch "$pc/.orch-last-used"; }',
+    "(cd 'web' && pm install",
+    "command -v npm >/dev/null 2>&1",
+    "(cd 'e2e' && npm ci",
+  ]) {
+    const line = lines.find((one) => one.startsWith(step)) ?? ""
+    assert.match(line, new RegExp(` \\|\\| \\{ echo [^;]+ >&2; exit ${SETUP_FAILED}; \\}$`), step)
+  }
+})
+
+test("remote.deps 폴더가 여럿이면 폴더마다 찾은 playwright-core 를 모두 확인하고, 하나도 없으면 70 으로 끝난다", () => {
+  const script = remoteScript(["x"], "nonce", { lockHash: null, browsers: ["chromium"], deps: [WEB, { dir: "e2e", manager: "npm", hash: "n" }] })
+  for (const part of [
+    // 앞 폴더에서 찾은 것이 남으면 뒤 폴더의 .pnpm 을 보지 않는다
+    "for q in 'web' 'e2e'; do\n  hit=\n",
+    '[ -n "$hit" ] || for x in "$q"/node_modules/.pnpm/',
+    'hit="$hit $x"; done\n  cores="$cores $hit"\ndone',
+    '[ -n "$(echo $cores)" ] || { echo ',
+    "for core in $cores; do\npj=$core/browsers.json\n",
+  ])
+    assert.ok(script.includes(part), part)
 })
