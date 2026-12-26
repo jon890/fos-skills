@@ -1220,11 +1220,17 @@ function isDir(target: string): boolean {
 const MADE_BY_LAUNCH = new Set([".claude/settings.local.json"])
 const DIRTY_SHOWN = 50
 
-// --worktree 의 커밋 안 된 변경(porcelain 줄). git 저장소가 아니거나 읽지 못하면 빈 목록이다
-export function uncommitted(worktree: string): string[] {
+// 워크트리의 커밋 안 된 변경(porcelain 줄). 읽지 못하면 그 이유다
+export function readUncommitted(worktree: string): { ok: true; lines: string[] } | { ok: false; error: string } {
   const done = git(worktree, ["status", "--porcelain", "--untracked-files=all"])
-  if (done.code !== 0) return []
-  return done.stdout.split("\n").filter((line) => line.trim() && !MADE_BY_LAUNCH.has(line.slice(3)))
+  if (done.code !== 0) return { ok: false, error: done.stderr.trim().split("\n")[0] || `git status 종료 코드 ${done.code}` }
+  return { ok: true, lines: done.stdout.split("\n").filter((line) => line.trim() && !MADE_BY_LAUNCH.has(line.slice(3))) }
+}
+
+// --worktree 의 커밋 안 된 변경. git 저장소가 아닌 폴더에도 띄우므로 읽지 못하면 빈 목록이다
+function uncommitted(worktree: string): string[] {
+  const read = readUncommitted(worktree)
+  return read.ok ? read.lines : []
 }
 
 type Args = {

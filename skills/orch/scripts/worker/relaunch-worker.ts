@@ -21,6 +21,7 @@
 //        아니거나 화면을 읽지 못하면 정상 작업 중일 수 있어 멈춘다. 일부러 바꾸는 것이면 --working-ack <이유> 로 넘긴다
 //     5. 지시서의 `worker 선택:` 줄을 WORKER_ARGS 와 대조한다(launch-worker 의 selectionReject).
 //        에이전트, 모델, effort 가 다르면 `RELAUNCH-FIX <지시서>:<줄 번호>` 와 고칠 줄을 내고 멈춘다. 지시서는 고치지 않는다
+//     6. 옛 터미널 밖의 터미널이나 커밋 안 된 변경이 워크트리에 있으면 멈춘다. git 상태를 읽지 못해도 변경이 없다고 보지 않고 멈춘다. 변경은 --dirty-ack <이유> 로 넘긴다
 //     6-1. launch-worker --preflight 를 불러 모델 세대·한도·effort, 실행 환경, 지시서를 미리 검사한다.
 //        걸리면 자식의 출력을 그대로 내고 RELAUNCH-REFUSED 다. before-launch 이벤트의 거부는 9 의 자식에서만 난다
 //     6-2. 옛 worker 가 한도에 걸렸는데 루프가 아직 적지 않았으면 머신 한도 기록에 적는다. 다음 다시 띄우기가 이 제공자로 되돌아가지 않는다
@@ -69,7 +70,7 @@ import { limitedScreen, structuredScreen, isStructured } from "../lib/worker/ses
 import { screenLines } from "../core/screen.ts"
 import { selectionsOf } from "../lib/spec/spec.ts"
 import { readSpecFrontmatter, specDiagnostics } from "../lib/spec/spec-frontmatter.ts"
-import { fillSelectionDefaults, leftTerminals, selectionReject, uncommitted } from "./launch-worker.ts"
+import { fillSelectionDefaults, leftTerminals, readUncommitted, selectionReject } from "./launch-worker.ts"
 import { limitedDispatches, limitedProviders, limitResetPassed, recordWorkerLimited } from "../lib/worker/worker-limited.ts"
 import { renderHelp, usageError } from "../lib/help/format.ts"
 import { launchNext, RELAUNCH } from "../lib/help/worker.ts"
@@ -483,7 +484,10 @@ async function relaunch(given: Args, t: Target, execute: typeof runAsync): Promi
       throw new Refused(`남은 터미널을 확인하지 못했다: ${(e as Error).message.replace(/^거부: /, "")}`)
     }
     if (others) throw new Refused("워크트리에 옛 worker 밖의 터미널이 있다. 누구의 것인지 보고 닫은 뒤 다시 부른다", others.split("\n"))
-    const dirty = uncommitted(t.worktree)
+    const read = readUncommitted(t.worktree)
+    if (!read.ok && a.dirtyAck === null)
+      throw new Refused(`워크트리의 git 상태를 읽지 못해 커밋 안 된 변경이 있는지 모른다: ${read.error}. 고친 뒤 다시 부르거나, 변경을 직접 확인했으면 --dirty-ack <이유> 를 준다`)
+    const dirty = read.ok ? read.lines : []
     if (dirty.length && a.dirtyAck === null) {
       const shown = dirty.slice(0, SHOWN)
       if (dirty.length > SHOWN) shown.push(`... 외 ${dirty.length - SHOWN}개`)

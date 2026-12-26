@@ -135,6 +135,8 @@ let log: string
 let stateFile: string
 let env: NodeJS.ProcessEnv
 let memory: MemoryGit
+// 워크트리의 git 상태 읽기를 실패시킨다
+let statusFails: boolean
 
 function withRepo<T>(action: () => T): T {
   return withRun((argv, opts) => {
@@ -171,6 +173,7 @@ function writeSpec(agent: string, model: string, effort: string): void {
 
 beforeEach(() => {
   memory = new MemoryGit()
+  statusFails = false
   tmp = realpathSync(mkdtempSync(join(tmpdir(), "relaunch-")))
   repo = join(tmp, "repo")
   wt = join(tmp, "wt")
@@ -263,6 +266,7 @@ function inRelaunch(action: () => Promise<number>, callEnv = env) {
     {
       git: (argv, opts) => {
         const zero = argv.includes("--porcelain") && argv.includes("--untracked-files=all")
+        if (zero && statusFails) return result(128, "", "fatal: index file corrupt\n")
         const r = memory.run(zero ? [...argv.slice(1), "-z"] : argv.slice(1), opts)
         return zero ? { ...r, stdout: r.stdout.replaceAll("\0", "\n") } : r
       },
@@ -397,6 +401,20 @@ describe("띄우기 전 확인", () => {
     const r = await relaunch(["--dirty-ack", "앞 worker 의 스펙 초안을 이어받는다"])
     assert.equal(r.code, 0, r.out)
     assert.match(r.stdout, /dirty-ack: 앞 worker 의 스펙 초안을 이어받는다/)
+  })
+
+  test("git 상태를 읽지 못하면 변경이 없다고 보지 않고 거부하고, --dirty-ack 을 주면 이유를 넘겨 띄운다", async () => {
+    writeSpec("claude", "claude-opus-5-5", "medium")
+    writeFileSync(join(wt, "draft.md"), "초안\n")
+    statusFails = true
+    const refused = await relaunch()
+    assert.equal(refused.code, 3, refused.out)
+    assert.match(refused.stdout, /^RELAUNCH-REFUSED 워크트리의 git 상태를 읽지 못해 .*fatal: index file corrupt.*--dirty-ack <이유>/m)
+    assert.deepEqual(touched(orcaCalls()), [])
+    assert.ok(!existsSync(holdFile()))
+    const r = await relaunch(["--dirty-ack", "변경을 직접 확인했다"])
+    assert.equal(r.code, 0, r.out)
+    assert.match(r.stdout, /^RELAUNCHED ctx_old ctx_new$/m)
   })
 
   test("다른 저장소를 --repo 로 주면 이 저장소의 기록을 대신 쓰지 않고 거부한다", async () => {
