@@ -126,14 +126,7 @@ type Ctx = {
   git: (...args: string[]) => string
   tidyBoard: (file: string) => Promise<Done>
   syncBoard: (file: string) => Promise<Done>
-  state: {
-    pr: Json
-    runs: Json[]
-    orca?: Json
-    open?: Json[]
-    merged?: string[]
-    listFails?: boolean
-  }
+  state: { pr: Json; runs: Json[]; orca?: Json; open?: Json[]; merged?: string[]; listFails?: boolean }
   env: NodeJS.ProcessEnv
   finish: (args: string[], env?: Record<string, string>, pr?: string, entry?: (args: string[]) => Promise<number>) => Promise<Done>
   calls: () => string[]
@@ -327,9 +320,7 @@ describe("finish-pr 흐름", { concurrency: 4 }, () => {
     writeFileSync(review, "검토")
     const spec = join(c.tmp, "spec-follow.md")
     writeFileSync(spec, "검토: `.orch/from-workers/pr-77/review.md`\n")
-    c.state.orca = {
-      tasks: [{ id: "task_f", status: "dispatched", spec: `지시서 ${spec} 를 끝까지 읽는다` }],
-    }
+    c.state.orca = { tasks: [{ id: "task_f", status: "dispatched", spec: `지시서 ${spec} 를 끝까지 읽는다` }] }
     const r = await c.finish([], { HOME: c.tmp })
     assert.equal(r.code, 0, both(r))
     assert.match(r.stdout, /PR 77 from-workers 산출물 유지: 진행 중인 지시서 spec-follow\.md/)
@@ -342,9 +333,7 @@ describe("finish-pr 흐름", { concurrency: 4 }, () => {
     const owner = join(c.tmp, "owner")
     memoryLoopRepo(new MemoryGit(), owner)
     const file = join(owner, "board.json")
-    const before = {
-      items: [{ id: "old", title: "옛 항목", status: "doing", pr: 77, details: ["1. 머지"] }],
-    }
+    const before = { items: [{ id: "old", title: "옛 항목", status: "doing", pr: 77, details: ["1. 머지"] }] }
     writeFileSync(file, JSON.stringify(before))
     const r = await c.finish(["--board", file])
     assert.equal(r.code, 0, both(r))
@@ -357,30 +346,8 @@ describe("finish-pr 흐름", { concurrency: 4 }, () => {
     const owner = join(c.tmp, "owner")
     memoryLoopRepo(new MemoryGit(), owner)
     const file = join(owner, "board.json")
-    const theirs = {
-      id: "theirs",
-      title: "다른 저장소 항목",
-      status: "doing",
-      pr: 77,
-      "feature-repo": owner,
-      details: ["1. PR #77"],
-    }
-    writeFileSync(
-      file,
-      JSON.stringify({
-        items: [
-          theirs,
-          {
-            id: "ours",
-            title: "이 저장소 항목",
-            status: "doing",
-            pr: 77,
-            "feature-repo": c.repo,
-            details: ["1. PR #77"],
-          },
-        ],
-      }),
-    )
+    const theirs = { id: "theirs", title: "다른 저장소 항목", status: "doing", pr: 77, "feature-repo": owner, details: ["1. PR #77"] }
+    writeFileSync(file, JSON.stringify({ items: [theirs, { id: "ours", title: "이 저장소 항목", status: "doing", pr: 77, "feature-repo": c.repo, details: ["1. PR #77"] }] }))
     const r = await c.finish(["--board", file, "--complete"])
     assert.equal(r.code, 0, both(r))
     const items: Json[] = JSON.parse(readFileSync(file, "utf8")).items
@@ -396,20 +363,7 @@ describe("finish-pr 흐름", { concurrency: 4 }, () => {
   test("중간 PR 의 마무리를 다시 돌려도 이미 반영한 항목을 찾지 못했다고 알리지 않는다", async (t) => {
     const c = setup(t)
     const file = join(c.tmp, "board.json")
-    writeFileSync(
-      file,
-      JSON.stringify({
-        items: [
-          {
-            id: "a",
-            status: "doing",
-            branch: "feat/x",
-            "merged-pr": 77,
-            details: ["1. PR #77", "2. PR #78"],
-          },
-        ],
-      }),
-    )
+    writeFileSync(file, JSON.stringify({ items: [{ id: "a", status: "doing", branch: "feat/x", "merged-pr": 77, details: ["1. PR #77", "2. PR #78"] }] }))
     const r = await c.finish(["--board", file, "--intermediate"])
     assert.equal(r.code, 0, both(r))
     assert.doesNotMatch(r.stdout, /항목을 찾지 못했다/)
@@ -490,17 +444,7 @@ describe("finish-pr 흐름", { concurrency: 4 }, () => {
     hook(c, taskCompleter())
     const file = join(c.repo, ".orch", "state", "followups.json")
     mkdirSync(dirname(file), { recursive: true })
-    const item = {
-      pr: 77,
-      title: "t",
-      text: "배포 후 smoke",
-      merge_commit: null,
-      deploy: "none",
-      added_at: "2026-11-20T00:00:00.000Z",
-      notified_at: null,
-      done_at: null,
-      note: null,
-    }
+    const item = { pr: 77, title: "t", text: "배포 후 smoke", merge_commit: null, deploy: "none", added_at: "2026-11-20T00:00:00.000Z", notified_at: null, done_at: null, note: null }
     writeFileSync(file, JSON.stringify({ items: [item] }))
     const args = ["--specs-dir", c.specs, "--complete"]
     const waiting = await c.finish(args)
@@ -531,12 +475,7 @@ describe("finish-pr 흐름", { concurrency: 4 }, () => {
       const c = setup(t)
       hook(c, taskCompleter())
       const board = join(c.tmp, "board.json")
-      writeFileSync(
-        board,
-        JSON.stringify({
-          items: [{ id: "a", title: "로그인", status: "doing", pr: "77", details: ["1. PR #77"] }],
-        }),
-      )
+      writeFileSync(board, JSON.stringify({ items: [{ id: "a", title: "로그인", status: "doing", pr: "77", details: ["1. PR #77"] }] }))
       const dir = join(c.repo, ".orch", "state")
       mkdirSync(dir, { recursive: true })
       writeFileSync(join(dir, path), "{")
@@ -556,17 +495,7 @@ describe("finish-pr 흐름", { concurrency: 4 }, () => {
         assert.equal(readFileSync(join(dir, path), "utf8"), "{")
       }
       rmSync(join(dir, path))
-      const item = {
-        pr: 77,
-        title: "t",
-        text: "배포 후 smoke",
-        merge_commit: null,
-        deploy: "none",
-        added_at: "2026-11-20T00:00:00.000Z",
-        notified_at: null,
-        done_at: null,
-        note: null,
-      }
+      const item = { pr: 77, title: "t", text: "배포 후 smoke", merge_commit: null, deploy: "none", added_at: "2026-11-20T00:00:00.000Z", notified_at: null, done_at: null, note: null }
       writeFileSync(join(dir, "followups.json"), JSON.stringify({ items: [item] }))
       const waiting = await c.finish(args)
       assert.equal(waiting.code, 0, both(waiting))
@@ -584,10 +513,7 @@ describe("finish-pr 흐름", { concurrency: 4 }, () => {
     const handoff = join(c.repo, ".orch", "from-workers", "pr-77")
     mkdirSync(handoff, { recursive: true })
     writeFileSync(join(handoff, "body.md"), "본문")
-    const r = await c.finish(DEPLOY, {
-      FAKE_SWEEP_REMOVES: "0",
-      FAKE_SWEEP_SAY: "남김 <WT>: 끊긴 worker ctx_a, 다시 띄우거나 직접 정리한다",
-    })
+    const r = await c.finish(DEPLOY, { FAKE_SWEEP_REMOVES: "0", FAKE_SWEEP_SAY: "남김 <WT>: 끊긴 worker ctx_a, 다시 띄우거나 직접 정리한다" })
     assert.equal(r.code, 1, both(r))
     has(r.stdout, "from-workers 산출물 정리를 기다린다")
     assert.equal(existsSync(join(handoff, "body.md")), true)
@@ -596,22 +522,11 @@ describe("finish-pr 흐름", { concurrency: 4 }, () => {
   test("이 세션의 기준 폴더라 남긴 워크트리는 정리를 되풀이하지 않고, from-workers 가 있어도 마무리를 끝낸다", async (t) => {
     for (const say of ["남김 <WT>: 이 세션의 기준 폴더라 지우지 않는다", "KEPT <WT> 이 세션의 기준 폴더라 지우지 않는다"]) {
       const c = setup(t)
-      c.state.orca = {
-        workers: [
-          {
-            dispatchId: "ctx_w",
-            dispatchStatus: "completed",
-            resource: { worktreeId: `repo::${c.wt}` },
-          },
-        ],
-      }
+      c.state.orca = { workers: [{ dispatchId: "ctx_w", dispatchStatus: "completed", resource: { worktreeId: `repo::${c.wt}` } }] }
       const handoff = join(c.repo, ".orch", "from-workers", "pr-77")
       mkdirSync(handoff, { recursive: true })
       writeFileSync(join(handoff, "body.md"), "본문")
-      const r = await c.finish(["--run", "run_1", ...DEPLOY], {
-        FAKE_SWEEP_REMOVES: "0",
-        FAKE_SWEEP_SAY: say,
-      })
+      const r = await c.finish(["--run", "run_1", ...DEPLOY], { FAKE_SWEEP_REMOVES: "0", FAKE_SWEEP_SAY: say })
       assert.equal(r.code, 0, both(r))
       assert.equal(lastLine(r), "FINISH-DONE", both(r))
       has(r.stdout, "정리 남음")
@@ -625,16 +540,11 @@ describe("finish-pr 흐름", { concurrency: 4 }, () => {
   test("기준 폴더로 남긴 워크트리의 worker 가 살아 있거나 끝났는지 모르면 from-workers 를 남긴 채 마무리를 끝낸다", async (t) => {
     for (const workers of [[{ dispatchId: "ctx_w", dispatchStatus: "running" }], []]) {
       const c = setup(t)
-      c.state.orca = {
-        workers: workers.map((row) => ({ ...row, resource: { worktreeId: `repo::${c.wt}` } })),
-      }
+      c.state.orca = { workers: workers.map((row) => ({ ...row, resource: { worktreeId: `repo::${c.wt}` } })) }
       const handoff = join(c.repo, ".orch", "from-workers", "pr-77")
       mkdirSync(handoff, { recursive: true })
       writeFileSync(join(handoff, "ask-body.md"), "본문")
-      const env = {
-        FAKE_SWEEP_REMOVES: "0",
-        FAKE_SWEEP_SAY: "남김 <WT>: 이 세션의 기준 폴더라 지우지 않는다",
-      }
+      const env = { FAKE_SWEEP_REMOVES: "0", FAKE_SWEEP_SAY: "남김 <WT>: 이 세션의 기준 폴더라 지우지 않는다" }
       const r = await c.finish(["--run", "run_1", "--worker-done-timeout", "0.001", ...DEPLOY], env)
       assert.equal(r.code, 0, both(r))
       assert.equal(lastLine(r), "FINISH-DONE", both(r))
@@ -812,12 +722,7 @@ describe("finish-pr 흐름", { concurrency: 4 }, () => {
   // 받은 요청의 보드 항목(req-<n>)을 마무리한 마지막 PR 은 요청을 완료로 보낸다(finish-pr.ts 머리 주석의 「요청 완료」)
   function requestScene(c: Ctx, state = "accepted"): string {
     const file = join(c.tmp, "board.json")
-    writeFileSync(
-      file,
-      JSON.stringify({
-        items: [{ id: "req-1", status: "wait", title: "요청 R1: 로그인", pr: "#77" }],
-      }),
-    )
+    writeFileSync(file, JSON.stringify({ items: [{ id: "req-1", status: "wait", title: "요청 R1: 로그인", pr: "#77" }] }))
     const record = join(c.repo, ".orch/state/requests/R1.json")
     mkdirSync(join(record, ".."), { recursive: true })
     const at = "2026-11-17T00:00:00.000Z"
@@ -846,10 +751,7 @@ describe("finish-pr 흐름", { concurrency: 4 }, () => {
   test("요청 항목을 마무리한 마지막 PR 은 요청 완료를 보낸 Run 에 보낸다", async (t) => {
     const c = setup(t)
     const record = requestScene(c)
-    c.state.orca = {
-      runs: [{ id: "run_from", coordinator_handle: "term_f" }],
-      terminals: [{ handle: "term_f", agentIdentity: "claude", connected: true }],
-    }
+    c.state.orca = { runs: [{ id: "run_from", coordinator_handle: "term_f" }], terminals: [{ handle: "term_f", agentIdentity: "claude", connected: true }] }
     const r = await c.finish([...COMPLETE, "--board", join(c.tmp, "board.json"), "--board-id", "req-1"])
     assert.equal(r.code, 0, both(r))
     has(r.stdout, "REQUEST-DONE R1 to=run_from")
@@ -865,43 +767,15 @@ describe("finish-pr 흐름", { concurrency: 4 }, () => {
   // 요청 보드 항목에 worker 줄을 달고, 그 worker 가 기간 안에 적은 지식 후보를 둔다. 요청 닫기는 저장소 설정의 보드를 읽으므로 finish.board 로 같은 파일을 가리킨다
   function knowledgeScene(c: Ctx, details: string[] = []): string {
     const file = join(c.tmp, "board.json")
-    const worker = {
-      role: "impl",
-      dispatch: null,
-      worktree: "wt-login",
-      branch: null,
-      pr: 77,
-      status: "done",
-      at: "2026-12-10T10:00:00",
-      endedAt: "2026-12-12T10:00:00",
-    }
-    writeFileSync(
-      file,
-      JSON.stringify({
-        items: [
-          {
-            id: "req-1",
-            status: "doing",
-            title: "요청 R1: 로그인",
-            pr: "#77",
-            details,
-            workers: [worker],
-          },
-        ],
-      }),
-    )
+    const worker = { role: "impl", dispatch: null, worktree: "wt-login", branch: null, pr: 77, status: "done", at: "2026-12-10T10:00:00", endedAt: "2026-12-12T10:00:00" }
+    writeFileSync(file, JSON.stringify({ items: [{ id: "req-1", status: "doing", title: "요청 R1: 로그인", pr: "#77", details, workers: [worker] }] }))
     writeFileSync(join(c.repo, ".orch", "config.json"), JSON.stringify({ finish: { board: file } }))
     const dir = join(c.repo, ".orch", "knowledge")
     mkdirSync(dir, { recursive: true })
     writeFileSync(
       join(dir, "2026-12-11-aaaaaaaa.md"),
       renderKnowledge({ 종류: "새 사실", 층: "team", 주제: "로그인 설정", 상태: "후보", "적은 날": "2026-12-11" }, [
-        {
-          date: "2026-12-11",
-          fact: "세션 만료는 30분이다",
-          source: "실측",
-          from: "worker wt-login",
-        },
+        { date: "2026-12-11", fact: "세션 만료는 30분이다", source: "실측", from: "worker wt-login" },
       ]),
     )
     return file
@@ -911,10 +785,7 @@ describe("finish-pr 흐름", { concurrency: 4 }, () => {
     const c = setup(t)
     const record = requestScene(c)
     const file = knowledgeScene(c)
-    c.state.orca = {
-      runs: [{ id: "run_from", coordinator_handle: "term_f" }],
-      terminals: [{ handle: "term_f", agentIdentity: "claude", connected: true }],
-    }
+    c.state.orca = { runs: [{ id: "run_from", coordinator_handle: "term_f" }], terminals: [{ handle: "term_f", agentIdentity: "claude", connected: true }] }
     const r = await c.finish([...COMPLETE, "--board", file, "--board-id", "req-1"])
     assert.equal(r.code, 0, both(r))
     has(r.stdout, "REQUEST-DONE R1 to=run_from")
@@ -928,28 +799,11 @@ describe("finish-pr 흐름", { concurrency: 4 }, () => {
       const c = setup(t)
       const record = requestScene(c)
       const saved = () => JSON.parse(readFileSync(record, "utf8"))
-      writeFileSync(
-        record,
-        JSON.stringify({
-          ...saved(),
-          delivery_id: "approved",
-          delivery_state: "delivered",
-          response_version: 1,
-        }),
-      )
+      writeFileSync(record, JSON.stringify({ ...saved(), delivery_id: "approved", delivery_state: "delivered", response_version: 1 }))
       const file = join(c.tmp, "board.json")
       if (withCandidate) knowledgeScene(c, ["1. PR #77"])
-      else
-        writeFileSync(
-          file,
-          JSON.stringify({
-            items: [{ id: "req-1", status: "doing", title: "로그인", pr: "#77", details: ["1. PR #77"] }],
-          }),
-        )
-      c.state.orca = {
-        runs: [{ id: "run_from", coordinator_handle: "term_f" }],
-        terminals: [{ handle: "term_f", agentIdentity: "claude", connected: true }],
-      }
+      else writeFileSync(file, JSON.stringify({ items: [{ id: "req-1", status: "doing", title: "로그인", pr: "#77", details: ["1. PR #77"] }] }))
+      c.state.orca = { runs: [{ id: "run_from", coordinator_handle: "term_f" }], terminals: [{ handle: "term_f", agentIdentity: "claude", connected: true }] }
       const r = await c.finish([...COMPLETE, "--board", file])
       assert.equal(r.code, 0, both(r))
       has(r.stdout, "REQUEST-DONE R1")
@@ -962,24 +816,13 @@ describe("finish-pr 흐름", { concurrency: 4 }, () => {
   // 연동 요청에 연결된 합친 기능 항목 하나를 두고, 마무리를 돌린 뒤의 항목과 요청 상태를 읽는다
   function requestItem(c: Ctx, path: Path, left: Json) {
     const record = requestScene(c)
-    writeFileSync(
-      record,
-      JSON.stringify({
-        ...JSON.parse(readFileSync(record, "utf8")),
-        delivery_id: "approved",
-        delivery_state: "delivered",
-        response_version: 1,
-      }),
-    )
+    writeFileSync(record, JSON.stringify({ ...JSON.parse(readFileSync(record, "utf8")), delivery_id: "approved", delivery_state: "delivered", response_version: 1 }))
     const file = join(c.tmp, "board.json")
     const save = (item: Json) => writeFileSync(file, JSON.stringify({ items: [item] }))
     const load = (): Json => JSON.parse(readFileSync(file, "utf8")).items[0]
     save({ ...closingItem(path), id: "req-1", absorbed: ["b"], ...left })
     Object.assign(c.state, { prs: { 78: { state: "CLOSED" }, 79: { state: "OPEN" } } })
-    c.state.orca = {
-      runs: [{ id: "run_from", coordinator_handle: "term_f" }],
-      terminals: [{ handle: "term_f", agentIdentity: "claude", connected: true }],
-    }
+    c.state.orca = { runs: [{ id: "run_from", coordinator_handle: "term_f" }], terminals: [{ handle: "term_f", agentIdentity: "claude", connected: true }] }
     const event = join(c.tmp, "event.jsonl")
     hook(c, recorder(event))
     return {
@@ -1158,10 +1001,7 @@ describe("finish-pr 흐름", { concurrency: 4 }, () => {
 
   test("연동 요청에 연결된 합친 기능 항목에 다른 PR 의 단계가 마지막으로 끝나면 다시 실행할 명령을 알리고, 다시 실행하면 닫는다", async (t) => {
     const c = setup(t)
-    const it = requestItem(c, "마무리, 기능 단계", {
-      pr: "77, 79",
-      details: [line("1. 기능 docs-consolidate"), line("2. B PR #79 머지")],
-    })
+    const it = requestItem(c, "마무리, 기능 단계", { pr: "77, 79", details: [line("1. 기능 docs-consolidate"), line("2. B PR #79 머지")] })
     await it.finish()
     c.state.prs = {}
     const other = await it.finish(COMPLETE, { ORCH_OUTPUT: "short" }, "79")
@@ -1182,17 +1022,7 @@ describe("finish-pr 흐름", { concurrency: 4 }, () => {
     const base = closingItem("마무리, 기능 단계")
     const it = requestItem(setup(t), "마무리, 기능 단계", {
       pr: "77, 79",
-      workers: [
-        ...base.workers,
-        {
-          ...base.workers[0],
-          dispatch: "d_other",
-          worktree: "wt2",
-          branch: "feat/y",
-          pr: 79,
-          "feature-steps": "2",
-        },
-      ],
+      workers: [...base.workers, { ...base.workers[0], dispatch: "d_other", worktree: "wt2", branch: "feat/y", pr: 79, "feature-steps": "2" }],
       details: [line("1. 기능 verify"), line("2. 기능 docs-consolidate")],
     })
     const r = await it.finish()
@@ -1205,12 +1035,7 @@ describe("finish-pr 흐름", { concurrency: 4 }, () => {
       both(r),
     )
     // 79 가 머지된 뒤의 보드. 남은 단계를 이 PR 이 맡은 것으로 두고 마무리한다
-    it.save({
-      ...it.load(),
-      pr: "77",
-      "merged-pr": "79",
-      workers: [{ ...base.workers[0], "feature-steps": "2" }],
-    })
+    it.save({ ...it.load(), pr: "77", "merged-pr": "79", workers: [{ ...base.workers[0], "feature-steps": "2" }] })
     const last = await it.finish()
     assert.deepEqual(it.states(), ["done", "done"], both(last))
   })
@@ -1218,11 +1043,7 @@ describe("finish-pr 흐름", { concurrency: 4 }, () => {
   test("요청 완료를 보내지 못해도 마무리는 FINISH-DONE 이고 다시 보낼 표시를 남기며, 바로 보내는 안내에 지식 옵션 둘을 보인다", async (t) => {
     const c = setup(t)
     const record = requestScene(c)
-    c.state.orca = {
-      runs: [{ id: "run_from", coordinator_handle: "term_f" }],
-      terminals: [{ handle: "term_f", agentIdentity: "claude", connected: true }],
-      send_fails: true,
-    }
+    c.state.orca = { runs: [{ id: "run_from", coordinator_handle: "term_f" }], terminals: [{ handle: "term_f", agentIdentity: "claude", connected: true }], send_fails: true }
     const r = await c.finish([...COMPLETE, "--board", join(c.tmp, "board.json"), "--board-id", "req-1"])
     assert.equal(r.code, 0, both(r))
     has(r.stdout, "REQUEST-DONE-FAIL R1")
@@ -1237,24 +1058,8 @@ describe("finish-pr 흐름", { concurrency: 4 }, () => {
     const c = setup(t)
     const record = requestScene(c)
     const file = join(c.tmp, "board.json")
-    writeFileSync(
-      file,
-      JSON.stringify({
-        items: [
-          {
-            id: "req-1",
-            status: "doing",
-            title: "요청 R1: 로그인",
-            pr: "#77",
-            details: ["1. PR #77"],
-          },
-        ],
-      }),
-    )
-    c.state.orca = {
-      runs: [{ id: "run_from", coordinator_handle: "term_f" }],
-      terminals: [{ handle: "term_f", agentIdentity: "claude", connected: true }],
-    }
+    writeFileSync(file, JSON.stringify({ items: [{ id: "req-1", status: "doing", title: "요청 R1: 로그인", pr: "#77", details: ["1. PR #77"] }] }))
+    c.state.orca = { runs: [{ id: "run_from", coordinator_handle: "term_f" }], terminals: [{ handle: "term_f", agentIdentity: "claude", connected: true }] }
     const r = await c.finish(["--task-pattern", PATTERN, "--board", file])
     assert.equal(r.code, 0, both(r))
     has(r.stdout, "마지막 PR 판정: 마지막")
@@ -1266,24 +1071,8 @@ describe("finish-pr 흐름", { concurrency: 4 }, () => {
     const c = setup(t)
     const record = requestScene(c)
     const file = join(c.tmp, "board.json")
-    writeFileSync(
-      file,
-      JSON.stringify({
-        items: [
-          {
-            id: "req-1",
-            status: "doing",
-            title: "요청 R1: 로그인",
-            pr: "#77",
-            details: ["1. PR #77", "2. 다른 저장소 반영"],
-          },
-        ],
-      }),
-    )
-    c.state.orca = {
-      runs: [{ id: "run_from", coordinator_handle: "term_f" }],
-      terminals: [{ handle: "term_f", agentIdentity: "claude", connected: true }],
-    }
+    writeFileSync(file, JSON.stringify({ items: [{ id: "req-1", status: "doing", title: "요청 R1: 로그인", pr: "#77", details: ["1. PR #77", "2. 다른 저장소 반영"] }] }))
+    c.state.orca = { runs: [{ id: "run_from", coordinator_handle: "term_f" }], terminals: [{ handle: "term_f", agentIdentity: "claude", connected: true }] }
     const r = await c.finish([...COMPLETE, "--board", file])
     assert.equal(r.code, 0, both(r))
     has(r.stdout, "REQUEST-OPEN R1")
@@ -1298,25 +1087,8 @@ describe("finish-pr 흐름", { concurrency: 4 }, () => {
       const record = requestScene(c)
       const file = join(c.tmp, "board.json")
       if (withCandidate) knowledgeScene(c, ["1. PR #77"])
-      else
-        writeFileSync(
-          file,
-          JSON.stringify({
-            items: [
-              {
-                id: "req-1",
-                status: "doing",
-                title: "요청 R1: 로그인",
-                pr: "#77",
-                details: ["1. PR #77"],
-              },
-            ],
-          }),
-        )
-      c.state.orca = {
-        runs: [{ id: "run_from", coordinator_handle: "term_f" }],
-        terminals: [{ handle: "term_f", agentIdentity: "claude", connected: true }],
-      }
+      else writeFileSync(file, JSON.stringify({ items: [{ id: "req-1", status: "doing", title: "요청 R1: 로그인", pr: "#77", details: ["1. PR #77"] }] }))
+      c.state.orca = { runs: [{ id: "run_from", coordinator_handle: "term_f" }], terminals: [{ handle: "term_f", agentIdentity: "claude", connected: true }] }
       const r = await c.finish(["--board", file])
       assert.equal(r.code, 0, both(r))
       has(r.stdout, "task_pattern 이 없다")
@@ -1341,24 +1113,8 @@ describe("finish-pr 흐름", { concurrency: 4 }, () => {
     const c = setup(t)
     const record = requestScene(c)
     const file = join(c.tmp, "board.json")
-    writeFileSync(
-      file,
-      JSON.stringify({
-        items: [
-          {
-            id: "req-1",
-            status: "doing",
-            title: "요청 R1: 로그인",
-            pr: "#77",
-            details: ["1. PR #77"],
-          },
-        ],
-      }),
-    )
-    c.state.orca = {
-      runs: [{ id: "run_from", coordinator_handle: "term_f" }],
-      terminals: [{ handle: "term_f", agentIdentity: "claude", connected: true }],
-    }
+    writeFileSync(file, JSON.stringify({ items: [{ id: "req-1", status: "doing", title: "요청 R1: 로그인", pr: "#77", details: ["1. PR #77"] }] }))
+    c.state.orca = { runs: [{ id: "run_from", coordinator_handle: "term_f" }], terminals: [{ handle: "term_f", agentIdentity: "claude", connected: true }] }
     const r = await c.finish(["--complete", "--board", file])
     assert.equal(r.code, 0, both(r))
     has(r.stdout, "마지막 PR 판정: 마지막(--complete 로 지정)")
@@ -1370,24 +1126,8 @@ describe("finish-pr 흐름", { concurrency: 4 }, () => {
     const c = setup(t)
     const record = requestScene(c)
     const file = join(c.tmp, "board.json")
-    writeFileSync(
-      file,
-      JSON.stringify({
-        items: [
-          {
-            id: "req-1",
-            status: "doing",
-            title: "요청 R1: 로그인",
-            pr: "#77",
-            details: ["1. PR #77", "2. 다른 저장소 반영"],
-          },
-        ],
-      }),
-    )
-    c.state.orca = {
-      runs: [{ id: "run_from", coordinator_handle: "term_f" }],
-      terminals: [{ handle: "term_f", agentIdentity: "claude", connected: true }],
-    }
+    writeFileSync(file, JSON.stringify({ items: [{ id: "req-1", status: "doing", title: "요청 R1: 로그인", pr: "#77", details: ["1. PR #77", "2. 다른 저장소 반영"] }] }))
+    c.state.orca = { runs: [{ id: "run_from", coordinator_handle: "term_f" }], terminals: [{ handle: "term_f", agentIdentity: "claude", connected: true }] }
     const r = await c.finish(["--board", file])
     assert.equal(r.code, 0, both(r))
     has(r.stdout, "task_pattern 이 없다")
@@ -1414,28 +1154,11 @@ describe("finish-pr 흐름", { concurrency: 4 }, () => {
     const record = requestScene(c)
     const saved = () => JSON.parse(readFileSync(record, "utf8"))
     const url = "https://git.example.com/owner/repo/pull/77"
-    const evidence = {
-      url,
-      merge_commit: c.merge,
-      deployment: "not_required",
-      deploy_commit: null,
-    }
-    writeFileSync(
-      record,
-      JSON.stringify({
-        ...saved(),
-        delivery_id: "knowledge-public-2026-12-16-1",
-        delivery_state: "delivered",
-        response_version: 2,
-        pr_evidence: [evidence],
-      }),
-    )
+    const evidence = { url, merge_commit: c.merge, deployment: "not_required", deploy_commit: null }
+    writeFileSync(record, JSON.stringify({ ...saved(), delivery_id: "knowledge-public-2026-12-16-1", delivery_state: "delivered", response_version: 2, pr_evidence: [evidence] }))
     const file = join(c.tmp, "board.json")
     writeFileSync(file, JSON.stringify({ items: [] }))
-    c.state.orca = {
-      runs: [{ id: "run_from", coordinator_handle: "term_f" }],
-      terminals: [{ handle: "term_f", agentIdentity: "claude", connected: true }],
-    }
+    c.state.orca = { runs: [{ id: "run_from", coordinator_handle: "term_f" }], terminals: [{ handle: "term_f", agentIdentity: "claude", connected: true }] }
     const r = await c.finish([...COMPLETE, "--board", file])
     assert.equal(r.code, 0, both(r))
     has(r.stdout, "REQUEST-PUBLIC R1 공개 지식 처리가 후보별 결과로 답한다")
@@ -1449,55 +1172,16 @@ describe("finish-pr 흐름", { concurrency: 4 }, () => {
     const c = setup(t)
     const record = requestScene(c)
     const saved = () => JSON.parse(readFileSync(record, "utf8"))
-    const evidence = {
-      url: "https://git.example.com/owner/repo/pull/77",
-      merge_commit: c.merge,
-      deployment: "not_required",
-      deploy_commit: null,
-    }
-    writeFileSync(
-      record,
-      JSON.stringify({
-        ...saved(),
-        delivery_id: "approved",
-        delivery_state: "delivered",
-        response_version: 1,
-        pr_evidence: [evidence],
-      }),
-    )
+    const evidence = { url: "https://git.example.com/owner/repo/pull/77", merge_commit: c.merge, deployment: "not_required", deploy_commit: null }
+    writeFileSync(record, JSON.stringify({ ...saved(), delivery_id: "approved", delivery_state: "delivered", response_version: 1, pr_evidence: [evidence] }))
     const before = saved()
     const file = join(c.tmp, "board.json")
-    const row = {
-      id: "r1",
-      number: 1,
-      name: "로그인",
-      requirements: [],
-      after: [],
-      status: "열림",
-      prs: [{ number: 77 }],
-    }
-    const item = {
-      id: "req-1",
-      status: "doing",
-      title: "로그인",
-      pr: "77",
-      feature: "docs/features/a",
-      "feature-repo": c.repo,
-      details: ["✓ 1. 기능 technical-design"],
-      "pr-rows": [row],
-    }
+    const row = { id: "r1", number: 1, name: "로그인", requirements: [], after: [], status: "열림", prs: [{ number: 77 }] }
+    const item = { id: "req-1", status: "doing", title: "로그인", pr: "77", feature: "docs/features/a", "feature-repo": c.repo, details: ["✓ 1. 기능 technical-design"], "pr-rows": [row] }
     writeFileSync(file, JSON.stringify({ items: [item] }))
     withRun(
       ([, ...args], opts) => c.memory.run(args, opts),
-      () =>
-        updateFollowState(c.repo, (state) =>
-          setRecord(state, "req-1", "77", {
-            state: "ignored",
-            mergedAt: "",
-            stages: [],
-            notified: null,
-          }),
-        ),
+      () => updateFollowState(c.repo, (state) => setRecord(state, "req-1", "77", { state: "ignored", mergedAt: "", stages: [], notified: null })),
     )
     const r = await c.finish([...COMPLETE, "--board", file])
     assert.equal(r.code, 0, both(r))
@@ -1509,29 +1193,12 @@ describe("finish-pr 흐름", { concurrency: 4 }, () => {
   })
 
   // 연동 요청 R1 의 항목에 PR 77 이 걸려 있고, 요청 기록에는 앞서 머지된 PR 78 의 근거가 있다
-  async function finishWithEarlierPr(
-    t: TestContext,
-    how: {
-      excluded: string[]
-      undone?: string
-      deployment?: string
-      followup?: boolean
-      broken?: boolean
-      args?: string[]
-    },
-  ) {
+  async function finishWithEarlierPr(t: TestContext, how: { excluded: string[]; undone?: string; deployment?: string; followup?: boolean; broken?: boolean; args?: string[] }) {
     const c = setup(t)
     const record = requestScene(c)
     const saved = () => JSON.parse(readFileSync(record, "utf8"))
     const deployment = how.deployment ?? "not_required"
-    const evidence = [
-      {
-        url: "https://git.example.com/owner/repo/pull/78",
-        merge_commit: "b".repeat(40),
-        deployment,
-        deploy_commit: null,
-      },
-    ]
+    const evidence = [{ url: "https://git.example.com/owner/repo/pull/78", merge_commit: "b".repeat(40), deployment, deploy_commit: null }]
     writeFileSync(
       record,
       JSON.stringify({
@@ -1546,54 +1213,21 @@ describe("finish-pr 흐름", { concurrency: 4 }, () => {
     const file = join(c.tmp, "board.json")
     writeFileSync(
       file,
-      JSON.stringify({
-        items: [
-          {
-            id: "req-1",
-            status: "doing",
-            title: "요청 R1: 로그인",
-            pr: "77",
-            details: ["1. PR #77"],
-            ...(how.undone ? { "auto-undone": [how.undone] } : {}),
-          },
-        ],
-      }),
+      JSON.stringify({ items: [{ id: "req-1", status: "doing", title: "요청 R1: 로그인", pr: "77", details: ["1. PR #77"], ...(how.undone ? { "auto-undone": [how.undone] } : {}) }] }),
     )
     writeFileSync(join(c.repo, ".orch", "config.json"), JSON.stringify({ finish: { board: file } }))
     if (how.followup)
       writeFileSync(
         join(c.repo, ".orch", "state", "followups.json"),
         JSON.stringify({
-          items: [
-            {
-              pr: 78,
-              title: "t",
-              text: "배포 후 smoke",
-              merge_commit: null,
-              deploy: "none",
-              added_at: "2026-11-20T00:00:00.000Z",
-              notified_at: null,
-              done_at: null,
-              note: null,
-            },
-          ],
+          items: [{ pr: 78, title: "t", text: "배포 후 smoke", merge_commit: null, deploy: "none", added_at: "2026-11-20T00:00:00.000Z", notified_at: null, done_at: null, note: null }],
         }),
       )
     const followupsJson = join(c.repo, ".orch", "state", "followups.json")
     if (how.broken) writeFileSync(followupsJson, "{")
     withRun(
       ([, ...args], opts) => c.memory.run(args, opts),
-      () =>
-        updateFollowState(c.repo, (state) =>
-          how.excluded.forEach((pr) =>
-            setRecord(state, "req-1", pr, {
-              state: "ignored",
-              mergedAt: "",
-              stages: [],
-              notified: null,
-            }),
-          ),
-        ),
+      () => updateFollowState(c.repo, (state) => how.excluded.forEach((pr) => setRecord(state, "req-1", pr, { state: "ignored", mergedAt: "", stages: [], notified: null }))),
     )
     const finish = async () => {
       const r = await c.finish(["--complete", "--board", file, ...(how.args ?? [])])
@@ -1641,10 +1275,7 @@ describe("finish-pr 흐름", { concurrency: 4 }, () => {
   })
 
   test("--board-id 로 항목을 직접 준 마무리는 그 항목이 제외한 PR 이어도 자기 머지를 요청 완료의 근거로 쓴다", async (t) => {
-    const got = await finishWithEarlierPr(t, {
-      excluded: ["77", "78"],
-      args: ["--board-id", "req-1"],
-    })
+    const got = await finishWithEarlierPr(t, { excluded: ["77", "78"], args: ["--board-id", "req-1"] })
     assert.equal(got.r.code, 0, both(got.r))
     has(got.r.stdout, "REQUEST-DONE R1")
     assert.deepEqual(got.request.result.merged_prs, ["https://git.example.com/owner/repo/pull/77"])
@@ -1654,31 +1285,9 @@ describe("finish-pr 흐름", { concurrency: 4 }, () => {
     const c = setup(t)
     const record = requestScene(c)
     const saved = () => JSON.parse(readFileSync(record, "utf8"))
-    writeFileSync(
-      record,
-      JSON.stringify({
-        ...saved(),
-        delivery_id: "approved",
-        delivery_state: "delivered",
-        response_version: 1,
-      }),
-    )
+    writeFileSync(record, JSON.stringify({ ...saved(), delivery_id: "approved", delivery_state: "delivered", response_version: 1 }))
     const file = join(c.tmp, "board.json")
-    const link = (...prs: number[]) =>
-      writeFileSync(
-        file,
-        JSON.stringify({
-          items: [
-            {
-              id: "req-1",
-              status: "doing",
-              title: "로그인",
-              pr: prs.join(", "),
-              details: [`1. PR #${prs[0]}`],
-            },
-          ],
-        }),
-      )
+    const link = (...prs: number[]) => writeFileSync(file, JSON.stringify({ items: [{ id: "req-1", status: "doing", title: "로그인", pr: prs.join(", "), details: [`1. PR #${prs[0]}`] }] }))
     const status = () => JSON.parse(readFileSync(file, "utf8")).items[0].status
     const hookLog = join(c.tmp, "finished-request.jsonl")
     const spec = join(c.specs, "spec-x.md")
@@ -1719,11 +1328,7 @@ describe("finish-pr 흐름", { concurrency: 4 }, () => {
     const finished = await finishLast()
     assert.equal(finished.code, 0, both(finished))
     has(finished.stdout, "REQUEST-DONE R1")
-    assert.deepEqual(saved().result, {
-      merged_prs: urls,
-      deployment: "success",
-      summary: "지식 후보:\n- 지식 후보 기록 없음",
-    })
+    assert.deepEqual(saved().result, { merged_prs: urls, deployment: "success", summary: "지식 후보:\n- 지식 후보 기록 없음" })
     assert.equal(saved().state, "done")
     assert.equal(status(), "done")
     assert.deepEqual(
@@ -1738,38 +1343,12 @@ describe("finish-pr 흐름", { concurrency: 4 }, () => {
     const c = setup(t)
     const record = requestScene(c)
     const saved = () => JSON.parse(readFileSync(record, "utf8"))
-    writeFileSync(
-      record,
-      JSON.stringify({
-        ...saved(),
-        delivery_id: "approved",
-        delivery_state: "delivered",
-        response_version: 4,
-        ...closed,
-      }),
-    )
+    writeFileSync(record, JSON.stringify({ ...saved(), delivery_id: "approved", delivery_state: "delivered", response_version: 4, ...closed }))
     const before = saved()
     const file = join(c.tmp, "board.json")
-    writeFileSync(
-      file,
-      JSON.stringify({
-        items: [
-          {
-            id: "req-1",
-            status: "doing",
-            title: "로그인",
-            pr: "77",
-            details: ["1. PR #77"],
-            ...how.item,
-          },
-        ],
-      }),
-    )
+    writeFileSync(file, JSON.stringify({ items: [{ id: "req-1", status: "doing", title: "로그인", pr: "77", details: ["1. PR #77"], ...how.item }] }))
     c.state.runs = runs([c.merge, "completed", "success"])
-    c.state.orca = {
-      runs: [{ id: "run_from", coordinator_handle: "term_f" }],
-      terminals: [{ handle: "term_f", agentIdentity: "claude", connected: true }],
-    }
+    c.state.orca = { runs: [{ id: "run_from", coordinator_handle: "term_f" }], terminals: [{ handle: "term_f", agentIdentity: "claude", connected: true }] }
     const r = await c.finish([...COMPLETE, "--board", file, ...(how.args ?? [])])
     assert.deepEqual(saved(), before, "끝난 요청의 상태, 이유, 결과, 응답 버전을 바꾸지 않는다")
     assert.deepEqual(starting(c.calls(), SEND), [], "보낸 쪽에 다시 알리지 않는다")
@@ -1777,33 +1356,15 @@ describe("finish-pr 흐름", { concurrency: 4 }, () => {
     return { r, status: JSON.parse(readFileSync(file, "utf8")).items[0].status }
   }
 
-  const closedPr = {
-    url: "https://git.example.com/owner/repo/pull/77",
-    merge_commit: "a".repeat(40),
-    deployment: "unknown",
-    deploy_commit: null,
-    deploy_verdict: "failure",
-  }
+  const closedPr = { url: "https://git.example.com/owner/repo/pull/77", merge_commit: "a".repeat(40), deployment: "unknown", deploy_commit: null, deploy_verdict: "failure" }
   for (const [name, closed, args] of [
     ["PR 근거 없이 실패로 닫은", { state: "failed", reason: "하지 않는다" }, []],
     [
       "배포 실패로 닫은 뒤 재배포가 성공한",
-      {
-        state: "failed",
-        reason: "배포가 실패했다",
-        pr_evidence: [closedPr],
-        result: { merged_prs: [closedPr.url], deployment: "unknown", summary: "배포 실패" },
-      },
+      { state: "failed", reason: "배포가 실패했다", pr_evidence: [closedPr], result: { merged_prs: [closedPr.url], deployment: "unknown", summary: "배포 실패" } },
       DEPLOY,
     ],
-    [
-      "요약만으로 완료한",
-      {
-        state: "done",
-        result: { merged_prs: [], deployment: "not_required", summary: "설정으로 끝냈다" },
-      },
-      [],
-    ],
+    ["요약만으로 완료한", { state: "done", result: { merged_prs: [], deployment: "not_required", summary: "설정으로 끝냈다" } }, []],
   ] as [string, Json, string[]][]) {
     test(`${name} 요청의 PR 을 머지하면 마무리가 보드 항목만 닫고 끝난 요청은 그대로 둔다`, async (t) => {
       const got = await finishClosedRequest(t, closed, { args })
@@ -1831,10 +1392,7 @@ describe("finish-pr 흐름", { concurrency: 4 }, () => {
 
   test("이 PR 의 워크트리를 정리가 일부러 남겼으면 정리를 되풀이하지 않는다", async (t) => {
     const c = setup(t)
-    const r = await c.finish(DEPLOY, {
-      FAKE_SWEEP_REMOVES: "0",
-      FAKE_SWEEP_SAY: "남김 <WT>: 끊긴 worker ctx_a, 다시 띄우거나 직접 정리한다",
-    })
+    const r = await c.finish(DEPLOY, { FAKE_SWEEP_REMOVES: "0", FAKE_SWEEP_SAY: "남김 <WT>: 끊긴 worker ctx_a, 다시 띄우거나 직접 정리한다" })
     assert.equal(r.code, 0, both(r))
     has(r.stdout, "정리 남음")
     assert.equal(starting(c.calls(), "sweep").length, 1)
@@ -1842,10 +1400,7 @@ describe("finish-pr 흐름", { concurrency: 4 }, () => {
 
   test("다른 워크트리의 남김 줄로는 멈추지 않고, 일시 실패한 이 PR 의 정리를 다시 시도한다", async (t) => {
     const c = setup(t)
-    const r = await c.finish(DEPLOY, {
-      FAKE_SWEEP_REMOVES: "2",
-      FAKE_SWEEP_SAY: "남김 /other/wt: 끊긴 worker ctx_b, 다시 띄우거나 직접 정리한다",
-    })
+    const r = await c.finish(DEPLOY, { FAKE_SWEEP_REMOVES: "2", FAKE_SWEEP_SAY: "남김 /other/wt: 끊긴 worker ctx_b, 다시 띄우거나 직접 정리한다" })
     assert.equal(r.code, 0, both(r))
     lacks(r.stdout, "정리 남음")
     assert.equal(starting(c.calls(), "sweep").length, 2)
@@ -1866,13 +1421,7 @@ describe("finish-pr 흐름", { concurrency: 4 }, () => {
   test("설정 파일이 옵션을 채우고 명령줄이 우선한다", async (t) => {
     const c = setup(t)
     const cfg = join(c.tmp, "config.json")
-    writeFileSync(
-      cfg,
-      JSON.stringify({
-        finish: { run: "run_cfg", deploy_workflow: "deploy.yml", deploy_branch: "main" },
-        cleanup: { trash: "/nowhere" },
-      }),
-    )
+    writeFileSync(cfg, JSON.stringify({ finish: { run: "run_cfg", deploy_workflow: "deploy.yml", deploy_branch: "main" }, cleanup: { trash: "/nowhere" } }))
     const r = await c.finish(["--config", cfg, "--run", "run_cli"])
     assert.equal(r.code, 0, both(r))
     has(starting(c.calls(), "sweep ")[0], "--run run_cli")
@@ -2029,10 +1578,7 @@ describe("finish-pr 흐름", { concurrency: 4 }, () => {
   }
 
   test("연동 요청의 항목을 --board-id 로 줘도 이 PR 의 단계만 끝내고 남은 단계가 있으면 닫지 않는다", async (t) => {
-    const it = requestItem(setup(t), "마무리, stages 없음", {
-      absorbed: undefined,
-      details: [line("1. PR #77 머지"), line("2. 사람이 확인")],
-    })
+    const it = requestItem(setup(t), "마무리, stages 없음", { absorbed: undefined, details: [line("1. PR #77 머지"), line("2. 사람이 확인")] })
     const r = await it.finish([...COMPLETE, "--board-id", "req-1"])
     assert.equal(r.code, 0, both(r))
     assert.deepEqual(it.states(), ["doing", "accepted"], both(r))
@@ -2050,11 +1596,7 @@ describe("finish-pr 흐름", { concurrency: 4 }, () => {
     ["합친 항목이면 닫지 않는다", { absorbed: ["b"] }, COMPLETE, "doing"],
   ] as [string, Json, string[], string][]) {
     test(`연동 요청의 사건 꼬리표 항목은 ${name}`, async (t) => {
-      const it = requestItem(setup(t), "마무리, stages 없음", {
-        absorbed: undefined,
-        details: [line("1. 머지 (#77 merge)", true)],
-        ...item,
-      })
+      const it = requestItem(setup(t), "마무리, stages 없음", { absorbed: undefined, details: [line("1. 머지 (#77 merge)", true)], ...item })
       const r = await it.finish(args)
       assert.equal(r.code, 0, both(r))
       assert.deepEqual(it.states(), [want, want === "done" ? "done" : "accepted"], both(r))
@@ -2063,10 +1605,7 @@ describe("finish-pr 흐름", { concurrency: 4 }, () => {
 
   test("after-deploy 핸들러가 실패하면 연동 요청의 사건 꼬리표 항목도 닫지 않는다", async (t) => {
     const c = setup(t)
-    const it = requestItem(c, "마무리, stages 없음", {
-      absorbed: undefined,
-      details: [line("1. 머지 (#77 merge)", true)],
-    })
+    const it = requestItem(c, "마무리, stages 없음", { absorbed: undefined, details: [line("1. 머지 (#77 merge)", true)] })
     const seen: unknown[] = []
     // 핸들러가 도는 동안에도 아직 닫지 않았다
     c.hooks["after-deploy.ts"] = () => {
@@ -2117,9 +1656,7 @@ describe("finish-pr 흐름", { concurrency: 4 }, () => {
     writeFileSync(file, JSON.stringify({ items: [{ id: "a", status: "doing", pr: 77, details: ["1. PR #77"] }] }))
     const before = readFileSync(file, "utf8")
     mkdirSync(join(c.repo, ".orch", "from-workers", "pr-77"), { recursive: true })
-    const r = await c.finish([...COMPLETE, "--specs-dir", c.specs, "--board", file], {
-      FAKE_SWEEP_REMOVES: "0",
-    })
+    const r = await c.finish([...COMPLETE, "--specs-dir", c.specs, "--board", file], { FAKE_SWEEP_REMOVES: "0" })
     assert.equal(r.code, 1, both(r))
     assert.equal(existsSync(join(c.specs, "spec-x.md")), true)
     assert.equal(readFileSync(file, "utf8"), before)
@@ -2168,21 +1705,14 @@ describe("finish-pr 흐름", { concurrency: 4 }, () => {
 
   test("공개 지식 요청이나 이미 끝난 요청의 보드 항목을 닫아도 그 요청에는 답하지 않는다", async (t) => {
     for (const shape of [
-      {
-        delivery_id: "knowledge-public-2026-12-16-1",
-        delivery_state: "delivered",
-        response_version: 2,
-      },
+      { delivery_id: "knowledge-public-2026-12-16-1", delivery_state: "delivered", response_version: 2 },
       { state: "failed", reason: "하지 않는다" },
     ]) {
       const c = setup(t)
       const record = requestScene(c)
       writeFileSync(record, JSON.stringify({ ...JSON.parse(readFileSync(record, "utf8")), ...shape }))
       const before = readFileSync(record, "utf8")
-      c.state.orca = {
-        runs: [{ id: "run_from", coordinator_handle: "term_f" }],
-        terminals: [{ handle: "term_f", agentIdentity: "claude", connected: true }],
-      }
+      c.state.orca = { runs: [{ id: "run_from", coordinator_handle: "term_f" }], terminals: [{ handle: "term_f", agentIdentity: "claude", connected: true }] }
       const file = join(c.tmp, "board.json")
       const r = await c.finish([...COMPLETE, "--board", file, "--board-id", "req-1"])
       assert.equal(r.code, 0, both(r))
@@ -2196,10 +1726,7 @@ describe("finish-pr 흐름", { concurrency: 4 }, () => {
   test("옛 요청의 기능 항목이 중간 PR 로 닫혀도 요청 완료를 보낸다", async (t) => {
     const c = setup(t)
     const record = requestScene(c)
-    c.state.orca = {
-      runs: [{ id: "run_from", coordinator_handle: "term_f" }],
-      terminals: [{ handle: "term_f", agentIdentity: "claude", connected: true }],
-    }
+    c.state.orca = { runs: [{ id: "run_from", coordinator_handle: "term_f" }], terminals: [{ handle: "term_f", agentIdentity: "claude", connected: true }] }
     const file = join(c.tmp, "board.json")
     writeFileSync(file, JSON.stringify({ items: [{ ...closingItem("마무리, 기능 단계"), id: "req-1" }] }))
     const r = await c.finish(["--intermediate", "--board", file])
@@ -2213,12 +1740,7 @@ describe("finish-pr 흐름", { concurrency: 4 }, () => {
   test("다른 항목이 이 PR 을 제외했어도 요청 기록으로 찾은 요청의 항목은 닫는다", async (t) => {
     const c = setup(t)
     const it = requestItem(c, "마무리, stages 없음", { absorbed: undefined })
-    const evidence = {
-      url: "https://git.example.com/owner/repo/pull/77",
-      merge_commit: c.merge,
-      deployment: "not_required",
-      deploy_commit: null,
-    }
+    const evidence = { url: "https://git.example.com/owner/repo/pull/77", merge_commit: c.merge, deployment: "not_required", deploy_commit: null }
     writeFileSync(join(c.repo, ".orch/state/requests/R1.json"), JSON.stringify({ ...requestRecord(c), pr_evidence: [evidence] }))
     const { pr: _, ...mine } = it.load()
     const file = join(c.tmp, "board.json")
@@ -2233,15 +1755,7 @@ describe("finish-pr 흐름", { concurrency: 4 }, () => {
     )
     withRun(
       ([, ...args], opts) => c.memory.run(args, opts),
-      () =>
-        updateFollowState(c.repo, (state) =>
-          setRecord(state, "other", "77", {
-            state: "ignored",
-            mergedAt: "",
-            stages: [],
-            notified: null,
-          }),
-        ),
+      () => updateFollowState(c.repo, (state) => setRecord(state, "other", "77", { state: "ignored", mergedAt: "", stages: [], notified: null })),
     )
     const r = await it.finish()
     assert.equal(r.code, 0, both(r))
@@ -2256,19 +1770,7 @@ describe("finish-pr 흐름", { concurrency: 4 }, () => {
     writeFileSync(
       file,
       JSON.stringify({
-        items: [
-          {
-            pr: 77,
-            title: "t",
-            text: "배포 후 smoke",
-            merge_commit: null,
-            deploy: "none",
-            added_at: "2026-11-20T00:00:00.000Z",
-            notified_at: null,
-            done_at: null,
-            note: null,
-          },
-        ],
+        items: [{ pr: 77, title: "t", text: "배포 후 smoke", merge_commit: null, deploy: "none", added_at: "2026-11-20T00:00:00.000Z", notified_at: null, done_at: null, note: null }],
       }),
     )
     c.state.runs = runs([c.merge, "completed", "failure"])
@@ -2291,100 +1793,6 @@ describe("finish-pr 흐름", { concurrency: 4 }, () => {
     }
   })
 
-  test("after-deploy 핸들러가 실패하면 남은 일을 끝내고 다시 돌린 합친 항목도 닫지 않고, 보드에 쓰지 못하면 FINISH-DONE 으로 끝내지 않는다", async (t) => {
-    const c = setup(t)
-    const it = requestItem(c, "마무리, 기능 단계", { next: [line("비용 확인")] })
-    await it.finish()
-    it.save({ ...it.load(), next: [] })
-    const works = c.hooks["after-deploy.ts"]
-    const seen: unknown[] = []
-    c.hooks["after-deploy.ts"] = () => {
-      seen.push(it.states())
-      return { code: 1 }
-    }
-    const failed = await it.finish()
-    assert.equal(failed.code, 1, both(failed))
-    assert.deepEqual([seen, it.states()], [[["doing", "accepted"]], ["doing", "accepted"]], both(failed))
-    c.hooks["after-deploy.ts"] = works
-    const refused = await c.finish(
-      [...COMPLETE, "--board", join(c.tmp, "board.json")],
-      {},
-      "77",
-      refusing(() => true),
-    )
-    assert.equal(refused.code, 1, both(refused))
-    assert.deepEqual(it.states(), ["doing", "accepted"], both(refused))
-    await it.finish()
-    assert.deepEqual(it.states(), ["done", "done"])
-  })
-
-  test("연동 요청의 사건 꼬리표 항목을 닫는 쓰기가 실패하면 FINISH-DONE 으로 끝내지 않는다", async (t) => {
-    const c = setup(t)
-    const it = requestItem(c, "마무리, stages 없음", {
-      absorbed: undefined,
-      details: [line("1. 머지 (#77 merge)", true)],
-    })
-    const r = await c.finish(
-      [...COMPLETE, "--board", join(c.tmp, "board.json")],
-      {},
-      "77",
-      refusing(() => true),
-    )
-    assert.equal(r.code, 1, both(r))
-    assert.deepEqual(it.states(), ["doing", "accepted"], both(r))
-  })
-
-  test("보드 항목이 이미 닫혔어도 after-deploy 핸들러가 실패하면 연동 요청을 완료로 보내지 않고, 다시 돌리면 완료한다", async (t) => {
-    const c = setup(t)
-    const it = requestItem(c, "마무리, 기능 단계", {
-      absorbed: undefined,
-      status: "done",
-      "merged-pr": 77,
-      "feature-final-pr": 77,
-      details: [line("1. 기능 docs-consolidate", true)],
-    })
-    const works = c.hooks["after-deploy.ts"]
-    c.hooks["after-deploy.ts"] = () => ({ code: 1 })
-    const failed = await it.finish()
-    assert.equal(failed.code, 1, both(failed))
-    assert.deepEqual(it.states(), ["done", "accepted"], both(failed))
-    c.hooks["after-deploy.ts"] = works
-    const again = await it.finish()
-    assert.equal(again.code, 0, both(again))
-    assert.deepEqual(it.states(), ["done", "done"], both(again))
-  })
-
-  test("마지막 PR 인지 판정하지 못했으면 --board-id 로 준 항목을 닫아도 요청 완료는 보내지 않는다", async (t) => {
-    const c = setup(t)
-    const record = requestScene(c)
-    c.state.orca = {
-      runs: [{ id: "run_from", coordinator_handle: "term_f" }],
-      terminals: [{ handle: "term_f", agentIdentity: "claude", connected: true }],
-    }
-    const file = join(c.tmp, "board.json")
-    const r = await c.finish(["--board", file, "--board-id", "req-1"])
-    assert.equal(r.code, 0, both(r))
-    assert.equal(JSON.parse(readFileSync(file, "utf8")).items[0].status, "done")
-    has(r.stdout, "REQUEST-OPEN R1 마지막 PR 인지 판정하지 못했다")
-    assert.equal(JSON.parse(readFileSync(record, "utf8")).state, "accepted")
-  })
-
-  test("after-deploy 핸들러가 시간을 넘기거나 부르지 못하면 FINISH-DONE 으로 끝내지 않는다", async (t) => {
-    for (const fake of [
-      () => ({ code: 0, timedOut: true }),
-      () => {
-        throw new Error("핸들러를 띄우지 못했다")
-      },
-    ] as HookFake[]) {
-      const c = setup(t)
-      hook(c, fake)
-      const r = await c.finish(COMPLETE)
-      assert.equal(r.code, 1, both(r))
-      has(r.stdout, "HOOK-FAIL after-deploy")
-      assert.equal(lastLine(r), "FINISH-FAIL")
-    }
-  })
-
   test("워크트리가 사라져도 로컬 브랜치가 남았으면 정리를 끝난 것으로 보지 않고 산출물을 남긴다", async (t) => {
     const c = setup(t)
     c.git("worktree", "remove", "--force", c.wt)
@@ -2400,10 +1808,7 @@ describe("finish-pr 흐름", { concurrency: 4 }, () => {
 
   test("정리가 일시적인 까닭으로 이 PR 의 워크트리를 남겼으면 다시 정리한다", async (t) => {
     const c = setup(t)
-    const r = await c.finish(COMPLETE, {
-      FAKE_SWEEP_REMOVES: "2",
-      FAKE_SWEEP_SAY: "남김 <WT>: 터미널 목록 조회 실패",
-    })
+    const r = await c.finish(COMPLETE, { FAKE_SWEEP_REMOVES: "2", FAKE_SWEEP_SAY: "남김 <WT>: 터미널 목록 조회 실패" })
     assert.equal(r.code, 0, both(r))
     lacks(r.stdout, "정리 남음")
     assert.equal(starting(c.calls(), "sweep ").length, 2)
@@ -2442,17 +1847,7 @@ describe("finish-pr 흐름", { concurrency: 4 }, () => {
       const viewJson = ((n, fields, read) => {
         if (!fields.includes("mergeCommit")) return base.pulls.viewJson(n, fields, read)
         nth++
-        if (nth === 1)
-          return {
-            ok: false,
-            failure: {
-              kind: "exit",
-              code: 1,
-              stdout: "",
-              stderr: "HTTP 502",
-              command: "gh pr view",
-            },
-          }
+        if (nth === 1) return { ok: false, failure: { kind: "exit", code: 1, stdout: "", stderr: "HTTP 502", command: "gh pr view" } }
         if (nth === 2) return { ok: true, value: [] }
         if (nth === 3) return { ok: true, value: null }
         return base.pulls.viewJson(n, fields, read)
@@ -2499,6 +1894,88 @@ describe("finish-pr 흐름", { concurrency: 4 }, () => {
     assert.deepEqual(hosts, ["git.example.com"])
   })
 
+  test("after-deploy 핸들러가 실패하면 남은 일을 끝내고 다시 돌린 합친 항목도 닫지 않고, 보드에 쓰지 못하면 FINISH-DONE 으로 끝내지 않는다", async (t) => {
+    const c = setup(t)
+    const it = requestItem(c, "마무리, 기능 단계", { next: [line("비용 확인")] })
+    await it.finish()
+    it.save({ ...it.load(), next: [] })
+    const works = c.hooks["after-deploy.ts"]
+    const seen: unknown[] = []
+    c.hooks["after-deploy.ts"] = () => {
+      seen.push(it.states())
+      return { code: 1 }
+    }
+    const failed = await it.finish()
+    assert.equal(failed.code, 1, both(failed))
+    assert.deepEqual([seen, it.states()], [[["doing", "accepted"]], ["doing", "accepted"]], both(failed))
+    c.hooks["after-deploy.ts"] = works
+    const refused = await c.finish(
+      [...COMPLETE, "--board", join(c.tmp, "board.json")],
+      {},
+      "77",
+      refusing(() => true),
+    )
+    assert.equal(refused.code, 1, both(refused))
+    assert.deepEqual(it.states(), ["doing", "accepted"], both(refused))
+    await it.finish()
+    assert.deepEqual(it.states(), ["done", "done"])
+  })
+
+  test("연동 요청의 사건 꼬리표 항목을 닫는 쓰기가 실패하면 FINISH-DONE 으로 끝내지 않는다", async (t) => {
+    const c = setup(t)
+    const it = requestItem(c, "마무리, stages 없음", { absorbed: undefined, details: [line("1. 머지 (#77 merge)", true)] })
+    const r = await c.finish(
+      [...COMPLETE, "--board", join(c.tmp, "board.json")],
+      {},
+      "77",
+      refusing(() => true),
+    )
+    assert.equal(r.code, 1, both(r))
+    assert.deepEqual(it.states(), ["doing", "accepted"], both(r))
+  })
+
+  test("보드 항목이 이미 닫혔어도 after-deploy 핸들러가 실패하면 연동 요청을 완료로 보내지 않고, 다시 돌리면 완료한다", async (t) => {
+    const c = setup(t)
+    const it = requestItem(c, "마무리, 기능 단계", { absorbed: undefined, status: "done", "merged-pr": 77, "feature-final-pr": 77, details: [line("1. 기능 docs-consolidate", true)] })
+    const works = c.hooks["after-deploy.ts"]
+    c.hooks["after-deploy.ts"] = () => ({ code: 1 })
+    const failed = await it.finish()
+    assert.equal(failed.code, 1, both(failed))
+    assert.deepEqual(it.states(), ["done", "accepted"], both(failed))
+    c.hooks["after-deploy.ts"] = works
+    const again = await it.finish()
+    assert.equal(again.code, 0, both(again))
+    assert.deepEqual(it.states(), ["done", "done"], both(again))
+  })
+
+  test("마지막 PR 인지 판정하지 못했으면 --board-id 로 준 항목을 닫아도 요청 완료는 보내지 않는다", async (t) => {
+    const c = setup(t)
+    const record = requestScene(c)
+    c.state.orca = { runs: [{ id: "run_from", coordinator_handle: "term_f" }], terminals: [{ handle: "term_f", agentIdentity: "claude", connected: true }] }
+    const file = join(c.tmp, "board.json")
+    const r = await c.finish(["--board", file, "--board-id", "req-1"])
+    assert.equal(r.code, 0, both(r))
+    assert.equal(JSON.parse(readFileSync(file, "utf8")).items[0].status, "done")
+    has(r.stdout, "REQUEST-OPEN R1 마지막 PR 인지 판정하지 못했다")
+    assert.equal(JSON.parse(readFileSync(record, "utf8")).state, "accepted")
+  })
+
+  test("after-deploy 핸들러가 시간을 넘기거나 부르지 못하면 FINISH-DONE 으로 끝내지 않는다", async (t) => {
+    for (const fake of [
+      () => ({ code: 0, timedOut: true }),
+      () => {
+        throw new Error("핸들러를 띄우지 못했다")
+      },
+    ] as HookFake[]) {
+      const c = setup(t)
+      hook(c, fake)
+      const r = await c.finish(COMPLETE)
+      assert.equal(r.code, 1, both(r))
+      has(r.stdout, "HOOK-FAIL after-deploy")
+      assert.equal(lastLine(r), "FINISH-FAIL")
+    }
+  })
+
   test("마무리가 예외로 죽어도 pid 파일과 실행권을 남기지 않아 다시 돌릴 수 있다", async (t) => {
     const c = setup(t)
     const pidFile = join(c.tmp, "queue", "finish-77.pid")
@@ -2540,12 +2017,7 @@ describe("finish-pr 사용법 오류", { concurrency: 4 }, () => {
     assert.deepEqual(c.calls(), [])
     // 설정 파일의 complete_cmd 는 5.0.0 에서 제거했다
     mkdirSync(join(c.repo, ".orch"), { recursive: true })
-    writeFileSync(
-      join(c.repo, ".orch", "config.json"),
-      JSON.stringify({
-        finish: { complete_cmd: "task-cli complete {number}", task_pattern: PATTERN },
-      }),
-    )
+    writeFileSync(join(c.repo, ".orch", "config.json"), JSON.stringify({ finish: { complete_cmd: "task-cli complete {number}", task_pattern: PATTERN } }))
     const again = await c.finish(["--complete"])
     assert.equal(again.code, 2, both(again))
     has(again.stderr, "finish.complete_cmd")
@@ -2632,18 +2104,8 @@ describe("finish-pr 배포 판정", { concurrency: 4 }, () => {
   })
 
   // 머지 커밋(merge), 그 뒤 커밋(later), 머지 커밋보다 앞 커밋(init), 저장소에 없는 커밋(x)의 실행으로 판정을 본다
-  const cases: {
-    name: string
-    runs: (c: Ctx) => Json[]
-    want: (c: Ctx) => string
-    deploy: string
-  }[] = [
-    {
-      name: "머지 커밋 자신의 성공",
-      runs: (c) => runs([c.merge, "completed", "success"]),
-      want: (c) => `배포 성공 ${c.merge.slice(0, 9)}`,
-      deploy: "success",
-    },
+  const cases: { name: string; runs: (c: Ctx) => Json[]; want: (c: Ctx) => string; deploy: string }[] = [
+    { name: "머지 커밋 자신의 성공", runs: (c) => runs([c.merge, "completed", "success"]), want: (c) => `배포 성공 ${c.merge.slice(0, 9)}`, deploy: "success" },
     {
       name: "머지 커밋은 skipped, 뒤 커밋이 성공",
       runs: (c) => runs([c.later, "completed", "success"], [c.merge, "completed", "skipped"]),
@@ -2681,18 +2143,8 @@ describe("finish-pr 배포 판정", { concurrency: 4 }, () => {
       want: (c) => `배포 실패 ${c.merge.slice(0, 9)}`,
       deploy: "failure",
     },
-    {
-      name: "머지 커밋보다 앞 커밋의 성공은 세지 않는다",
-      runs: (c) => runs([c.init, "completed", "success"]),
-      want: () => "배포를 기다리다 시간이 지났다",
-      deploy: "timeout",
-    },
-    {
-      name: "실행이 없다",
-      runs: () => [],
-      want: () => "배포를 기다리다 시간이 지났다",
-      deploy: "timeout",
-    },
+    { name: "머지 커밋보다 앞 커밋의 성공은 세지 않는다", runs: (c) => runs([c.init, "completed", "success"]), want: () => "배포를 기다리다 시간이 지났다", deploy: "timeout" },
+    { name: "실행이 없다", runs: () => [], want: () => "배포를 기다리다 시간이 지났다", deploy: "timeout" },
   ]
   for (const item of cases) {
     test(item.name, async (t) => {
@@ -2940,12 +2392,7 @@ describe("finish-pr 마지막 PR 판정", { concurrency: 4 }, () => {
     const c = setup(t)
     writeFileSync(join(c.specs, "spec-z.md"), "# z\n업무: PROJ-123\n브랜치: `feat/z`\n")
     mkdirSync(join(c.repo, ".orch"), { recursive: true })
-    writeFileSync(
-      join(c.repo, ".orch", "config.json"),
-      JSON.stringify({
-        finish: { task_pattern: PATTERN, spec_task_pattern: SPEC_PATTERN, specs_dir: c.specs },
-      }),
-    )
+    writeFileSync(join(c.repo, ".orch", "config.json"), JSON.stringify({ finish: { task_pattern: PATTERN, spec_task_pattern: SPEC_PATTERN, specs_dir: c.specs } }))
     const r = await c.finish([])
     assert.equal(r.code, 0, both(r))
     has(r.stdout, "남은 지시서 spec-z.md")
@@ -2960,20 +2407,7 @@ describe("finish-pr 보드 항목 찾기", { concurrency: 4 }, () => {
         mkdirSync(join(c.repo, ".orch"), { recursive: true })
         writeFileSync(join(c.repo, ".orch/config.json"), JSON.stringify({ finish: { board: "chosen.json" } }))
         const file = join(c.repo, "chosen.json")
-        writeFileSync(
-          file,
-          JSON.stringify({
-            items: [
-              {
-                id: "a",
-                status: "doing",
-                pr: "#77",
-                ...(milestone ? { stages: "pr=1,merge=2" } : {}),
-                details: ["1. PR #77", "2. 머지", "남은 일: 옛 줄"],
-              },
-            ],
-          }),
-        )
+        writeFileSync(file, JSON.stringify({ items: [{ id: "a", status: "doing", pr: "#77", ...(milestone ? { stages: "pr=1,merge=2" } : {}), details: ["1. PR #77", "2. 머지", "남은 일: 옛 줄"] }] }))
         const log = join(c.tmp, "race.log")
         const r = await c.finish(["--intermediate"], { BOARD_RACE: mode, BOARD_RACE_LOG: log })
         assert.equal(r.code, mode === "once" ? 0 : 1, both(r))
@@ -3001,14 +2435,7 @@ describe("finish-pr 보드 항목 찾기", { concurrency: 4 }, () => {
     test(`사건 꼬리표 항목은 ${mode} 에서도 일괄 완료하지 않는다`, async (t) => {
       const c = setup(t)
       const file = join(c.repo, ".orch", "board.json")
-      const bin = board(c, [
-        {
-          id: "tagged",
-          status: "doing",
-          pr: 77,
-          details: ["1. 머지 (#77 merge)", "2. 반영 (#77 release)"],
-        },
-      ])
+      const bin = board(c, [{ id: "tagged", status: "doing", pr: 77, details: ["1. 머지 (#77 merge)", "2. 반영 (#77 release)"] }])
       const before = readFileSync(file, "utf8")
       const r = await c.finish([mode, ...bin])
       assert.equal(r.code, 0, both(r))
@@ -3022,12 +2449,7 @@ describe("finish-pr 보드 항목 찾기", { concurrency: 4 }, () => {
     test(`옛 단계 항목의 ${mode} 머지는 번호 있는 줄만 끝내고 next 를 보존한다`, async (t) => {
       const c = setup(t)
       const file = join(c.tmp, "board.json")
-      writeFileSync(
-        file,
-        JSON.stringify({
-          items: [{ id: "a", status: "doing", pr: "#77", next: ["1. PR #77", "2. real 활성화"] }],
-        }),
-      )
+      writeFileSync(file, JSON.stringify({ items: [{ id: "a", status: "doing", pr: "#77", next: ["1. PR #77", "2. real 활성화"] }] }))
       const r = await c.finish(["--board", file, ...(mode === "unknown" ? [] : [mode])])
       assert.equal(r.code, 0, both(r))
       const row = JSON.parse(readFileSync(file, "utf8")).items[0]
@@ -3045,19 +2467,7 @@ describe("finish-pr 보드 항목 찾기", { concurrency: 4 }, () => {
   test("중간 PR 마무리는 앞 사건 근거가 가리키는 다음 단계를 끝내지 않는다", async (t) => {
     const c = setup(t)
     const file = join(c.tmp, "board.json")
-    writeFileSync(
-      file,
-      JSON.stringify({
-        items: [
-          {
-            id: "a",
-            status: "doing",
-            pr: 77,
-            details: ["1. PR #77 구현", "2. [auto] PR4 (앞 사건: #77 merge)"],
-          },
-        ],
-      }),
-    )
+    writeFileSync(file, JSON.stringify({ items: [{ id: "a", status: "doing", pr: 77, details: ["1. PR #77 구현", "2. [auto] PR4 (앞 사건: #77 merge)"] }] }))
     const r = await c.finish(["--board", file, "--intermediate"])
     assert.equal(r.code, 0, both(r))
     const row = JSON.parse(readFileSync(file, "utf8")).items[0]
@@ -3069,12 +2479,7 @@ describe("finish-pr 보드 항목 찾기", { concurrency: 4 }, () => {
   test("머지 꼬리표 단계가 끝난 항목의 후속 PR 마무리는 못 맞춘 머지를 기록하지 않는다", async (t) => {
     const c = setup(t)
     const file = join(c.tmp, "board.json")
-    const row = {
-      id: "a",
-      status: "doing",
-      pr: "#77",
-      details: [{ text: "1. 첫 머지 (#76 merge)", done: true }, "2. 수동 확인"],
-    }
+    const row = { id: "a", status: "doing", pr: "#77", details: [{ text: "1. 첫 머지 (#76 merge)", done: true }, "2. 수동 확인"] }
     writeFileSync(file, JSON.stringify({ items: [row] }))
     const r = await c.finish(["--complete", "--board", file])
     assert.equal(r.code, 0, both(r))
@@ -3119,12 +2524,7 @@ describe("finish-pr 보드 항목 찾기", { concurrency: 4 }, () => {
   test("--board-id 는 꼬리표와 남은 단계가 있어도 명시적으로 완료한다", async (t) => {
     const c = setup(t)
     const file = join(c.tmp, "board.json")
-    writeFileSync(
-      file,
-      JSON.stringify({
-        items: [{ id: "a", status: "doing", details: ["1. 머지 (#78 merge)", "2. 수동 확인"] }],
-      }),
-    )
+    writeFileSync(file, JSON.stringify({ items: [{ id: "a", status: "doing", details: ["1. 머지 (#78 merge)", "2. 수동 확인"] }] }))
     const r = await c.finish(["--board", file, "--board-id", "a"])
     assert.equal(r.code, 0, both(r))
     assert.equal(JSON.parse(readFileSync(file, "utf8")).items[0].status, "done")
@@ -3134,18 +2534,7 @@ describe("finish-pr 보드 항목 찾기", { concurrency: 4 }, () => {
   test("--board-id 여도 끝나지 않은 wait 단계가 있으면 항목을 done 으로 바꾸지 않는다", async (t) => {
     const c = setup(t)
     const file = join(c.tmp, "board.json")
-    writeFileSync(
-      file,
-      JSON.stringify({
-        items: [
-          {
-            id: "a",
-            status: "doing",
-            details: ["1. 머지 (#78 merge)", "2. [wait: 기획 확인] 기획 확인"],
-          },
-        ],
-      }),
-    )
+    writeFileSync(file, JSON.stringify({ items: [{ id: "a", status: "doing", details: ["1. 머지 (#78 merge)", "2. [wait: 기획 확인] 기획 확인"] }] }))
     const r = await c.finish(["--board", file, "--board-id", "a"])
     assert.equal(r.code, 0, both(r))
     assert.match(r.stdout, /FINISH-DONE/)
@@ -3188,14 +2577,7 @@ describe("finish-pr 보드 항목 찾기", { concurrency: 4 }, () => {
     const c = setup(t)
     c.state.open = [{ number: 78, title: "[PROJ-123] 뒷부분" }]
     const file = join(c.repo, ".orch", "board.json")
-    const bin = board(c, [
-      {
-        id: "task-x",
-        status: "doing",
-        branch: "feat/x",
-        details: [{ text: "1. PR #77", done: false }, "남은 일: 옛 줄"],
-      },
-    ])
+    const bin = board(c, [{ id: "task-x", status: "doing", branch: "feat/x", details: [{ text: "1. PR #77", done: false }, "남은 일: 옛 줄"] }])
     const r = await c.finish(["--task-pattern", PATTERN, ...bin])
     assert.equal(r.code, 0, both(r))
     assert.deepEqual(starting(c.calls(), "board "), [
@@ -3254,11 +2636,7 @@ describe("finish-pr 보드 항목 찾기", { concurrency: 4 }, () => {
   // 루프가 다른 Run 에 묶여 보드 줄이 working 으로 남은 worker 다. Orca 의 dispatch 상태는 따로 정한다
   const staleWorker = (c: Ctx, dispatches: Record<string, string> | undefined, role = "follow") => {
     if (dispatches) c.state.orca = { dispatches }
-    return board(c, [
-      unjudged({
-        workers: [workerRow(role, { dispatch: "ctx_other", worktree: "wr", branch: "feat/r", pr: 77 })],
-      }),
-    ])
+    return board(c, [unjudged({ workers: [workerRow(role, { dispatch: "ctx_other", worktree: "wr", branch: "feat/r", pr: 77 })] })])
   }
 
   test("판정하지 못한 PR 이어도 작업 중인 리뷰와 검증 worker 는 세지 않고 닫는다", async (t) => {
@@ -3343,12 +2721,7 @@ describe("finish-pr 보드 항목 찾기", { concurrency: 4 }, () => {
       ["열린 PR", unjudged({ pr: "77, 78" })],
       ["작업 중 구현 worker 가", unjudged({ workers: [workerRow("impl")] })],
       ["작업 중 후속 worker 가", unjudged({ workers: [workerRow("follow")] })],
-      [
-        "남은 일 줄이",
-        unjudged({
-          details: [{ text: "1. PR", done: false }, { text: "2. 머지", done: false }, "남은 일: PR #78"],
-        }),
-      ],
+      ["남은 일 줄이", unjudged({ details: [{ text: "1. PR", done: false }, { text: "2. 머지", done: false }, "남은 일: PR #78"] })],
     ]
     for (const [name, item] of cases) {
       const c = setup(t)
@@ -3362,15 +2735,7 @@ describe("finish-pr 보드 항목 찾기", { concurrency: 4 }, () => {
 
   // 마무리가 종료를 확인한 dispatch(ctx_w)의 구현 줄만 작업 중으로 세지 않는다
   const liveWorker = (c: Ctx) => {
-    c.state.orca = {
-      workers: [
-        {
-          dispatchId: "ctx_w",
-          dispatchStatus: "running",
-          resource: { worktreeId: `repo::${c.wt}` },
-        },
-      ],
-    }
+    c.state.orca = { workers: [{ dispatchId: "ctx_w", dispatchStatus: "running", resource: { worktreeId: `repo::${c.wt}` } }] }
   }
   const own = (extra: Json = {}): Json => workerRow("impl", { dispatch: "ctx_w", worktree: "wt", branch: "feat/x", ...extra })
 
@@ -3417,9 +2782,7 @@ describe("finish-pr 보드 항목 찾기", { concurrency: 4 }, () => {
 
   // 머지 알림 전에 이미 살아 있지 않은 dispatch 의 상태가 worker-list 에 어떻게 적혔는가
   const stoppedWorker = (c: Ctx, status: string) => {
-    c.state.orca = {
-      workers: [{ dispatchId: "ctx_w", dispatchStatus: status, resource: { worktreeId: `repo::${c.wt}` } }],
-    }
+    c.state.orca = { workers: [{ dispatchId: "ctx_w", dispatchStatus: status, resource: { worktreeId: `repo::${c.wt}` } }] }
   }
 
   test("머지 알림 전에 이미 끝난 dispatch(completed, failed, canceled)의 구현 줄은 작업 중으로 세지 않아 닫는다", async (t) => {
@@ -3457,14 +2820,7 @@ describe("finish-pr 보드 항목 찾기", { concurrency: 4 }, () => {
 
   test("판정하지 못한 레거시 항목도 모든 단계가 끝나면 done 으로 바꾸고 단계가 남으면 doing 으로 둔다", async (t) => {
     const done = setup(t)
-    const doneBin = board(done, [
-      {
-        id: "task-x",
-        status: "doing",
-        branch: "feat/x",
-        details: [{ text: "1. PR #77", done: false }],
-      },
-    ])
+    const doneBin = board(done, [{ id: "task-x", status: "doing", branch: "feat/x", details: [{ text: "1. PR #77", done: false }] }])
     const r = await done.finish([...doneBin])
     assert.equal(r.code, 0, both(r))
     assert.equal(starting(done.calls(), "board set task-x done").length, 1, done.calls().join("\n"))
@@ -3490,18 +2846,8 @@ describe("finish-pr 보드 항목 찾기", { concurrency: 4 }, () => {
 
   test("업무 번호 규칙이 없는 저장소에서 PR 번호를 적지 않은 단계 하나짜리 항목은 그 단계를 끝내고 done 으로 바꾼다", async (t) => {
     const c = setup(t)
-    const bin = board(c, [
-      {
-        id: "task-x",
-        status: "doing",
-        pr: 77,
-        branch: "feat/x",
-        details: [{ text: "1. 로그인 고침 PR", done: false }],
-      },
-    ])
-    const r = await c.finish([...bin], {
-      FAKE_STEPS: JSON.stringify([{ number: 1, done: false, text: "1. 로그인 고침 PR" }]),
-    })
+    const bin = board(c, [{ id: "task-x", status: "doing", pr: 77, branch: "feat/x", details: [{ text: "1. 로그인 고침 PR", done: false }] }])
+    const r = await c.finish([...bin], { FAKE_STEPS: JSON.stringify([{ number: 1, done: false, text: "1. 로그인 고침 PR" }]) })
     assert.equal(r.code, 0, both(r))
     const calls = c.calls()
     const step = calls.findIndex((line) => line.startsWith("board step task-x 1 "))
@@ -3515,21 +2861,9 @@ describe("finish-pr 보드 항목 찾기", { concurrency: 4 }, () => {
     const c = setup(t)
     const steps = [
       { number: 1, done: true, text: "1. 정부24 실측과 playbook PR" },
-      {
-        number: 2,
-        done: false,
-        text: "2. [wait: 브라우저 서비스 6단계 배포] 정부24 등본 사람 확인 카드",
-      },
+      { number: 2, done: false, text: "2. [wait: 브라우저 서비스 6단계 배포] 정부24 등본 사람 확인 카드" },
     ]
-    const bin = board(c, [
-      {
-        id: "gov24-playbook",
-        status: "doing",
-        pr: 77,
-        branch: "feat/x",
-        details: steps.map(({ text, done }) => ({ text, done })),
-      },
-    ])
+    const bin = board(c, [{ id: "gov24-playbook", status: "doing", pr: 77, branch: "feat/x", details: steps.map(({ text, done }) => ({ text, done })) }])
     const r = await c.finish([...bin], { FAKE_STEPS: JSON.stringify(steps) })
     assert.equal(r.code, 0, both(r))
     assert.deepEqual(starting(c.calls(), "board step gov24-playbook"), [])
@@ -3541,12 +2875,7 @@ describe("finish-pr 보드 항목 찾기", { concurrency: 4 }, () => {
       const c = setup(t)
       const file = join(c.tmp, "marked.json")
       const details = [{ text, done: false }]
-      writeFileSync(
-        file,
-        JSON.stringify({
-          items: [{ id: "task-x", status: "doing", pr: 77, branch: "feat/x", details }],
-        }),
-      )
+      writeFileSync(file, JSON.stringify({ items: [{ id: "task-x", status: "doing", pr: 77, branch: "feat/x", details }] }))
       const r = await c.finish(["--board", file])
       assert.equal(r.code, 0, both(r))
       const [row] = JSON.parse(readFileSync(file, "utf8")).items
@@ -3561,15 +2890,7 @@ describe("finish-pr 보드 항목 찾기", { concurrency: 4 }, () => {
       { number: 1, done: false, text: "1. 로그인 고침 PR" },
       { number: 2, done: false, text: "2. 배포 확인" },
     ]
-    const bin = board(c, [
-      {
-        id: "task-x",
-        status: "doing",
-        pr: 77,
-        branch: "feat/x",
-        details: steps.map(({ text, done }) => ({ text, done })),
-      },
-    ])
+    const bin = board(c, [{ id: "task-x", status: "doing", pr: 77, branch: "feat/x", details: steps.map(({ text, done }) => ({ text, done })) }])
     const r = await c.finish([...bin], { FAKE_STEPS: JSON.stringify(steps) })
     assert.equal(r.code, 0, both(r))
     assert.deepEqual(starting(c.calls(), "board step task-x"), [])
@@ -3582,15 +2903,7 @@ describe("finish-pr 보드 항목 찾기", { concurrency: 4 }, () => {
       { number: 1, done: true, text: "1. PR #77" },
       { number: 2, done: false, text: "2. 배포 후 수동 확인" },
     ]
-    const bin = board(c, [
-      {
-        id: "task-x",
-        status: "doing",
-        pr: 77,
-        branch: "feat/x",
-        details: steps.map(({ text, done }) => ({ text, done })),
-      },
-    ])
+    const bin = board(c, [{ id: "task-x", status: "doing", pr: 77, branch: "feat/x", details: steps.map(({ text, done }) => ({ text, done })) }])
     const r = await c.finish([...bin], { FAKE_STEPS: JSON.stringify(steps) })
     assert.equal(r.code, 0, both(r))
     assert.deepEqual(starting(c.calls(), "board step task-x"), [])
@@ -3685,16 +2998,7 @@ describe("finish-pr 보드 항목 찾기", { concurrency: 4 }, () => {
   test("마일스톤 항목에 다른 열린 PR 이 pr 칸에 있으면 자기 묶음만 끝내고 done 으로 바꾸지 않는다", async (t) => {
     const c = setup(t)
     const file = join(c.repo, ".orch", "board.json")
-    const bin = board(c, [
-      {
-        id: "m",
-        status: "doing",
-        pr: "77, 78",
-        stages: "pr=1,merge=2",
-        workers: [follow()],
-        details: four,
-      },
-    ])
+    const bin = board(c, [{ id: "m", status: "doing", pr: "77, 78", stages: "pr=1,merge=2", workers: [follow()], details: four }])
     const r = await c.finish(["--complete", ...bin])
     assert.equal(r.code, 0, both(r))
     assert.deepEqual(starting(c.calls(), "board "), [
@@ -3710,31 +3014,11 @@ describe("finish-pr 보드 항목 찾기", { concurrency: 4 }, () => {
     const c = setup(t)
     const file = join(c.tmp, "board.json")
     const details = [1, 2, 3, 4].map((n) => ({ text: `${n}. 단계`, done: false }))
-    writeFileSync(
-      file,
-      JSON.stringify({
-        items: [
-          {
-            id: "m",
-            status: "doing",
-            pr: 78,
-            worktree: "wb",
-            branch: "feat/b",
-            stages: "pr=1,merge=2",
-            details,
-            workers,
-          },
-        ],
-      }),
-    )
+    writeFileSync(file, JSON.stringify({ items: [{ id: "m", status: "doing", pr: 78, worktree: "wb", branch: "feat/b", stages: "pr=1,merge=2", details, workers }] }))
     const r = await c.finish(["--complete", "--board", file])
     assert.equal(r.code, 0, both(r))
     const item = (JSON.parse(readFileSync(file, "utf8")) as { items: Json[] }).items[0]
-    return {
-      item,
-      done: (item.details as Json[]).map((d) => d.done),
-      rows: item.workers as Json[],
-    }
+    return { item, done: (item.details as Json[]).map((d) => d.done), rows: item.workers as Json[] }
   }
 
   test("줄의 브랜치로 찾은 후속 줄은 PR 을 줄에 이은 뒤 그 줄의 묶음 단계를 끝낸다", async (t) => {
@@ -3750,22 +3034,7 @@ describe("finish-pr 보드 항목 찾기", { concurrency: 4 }, () => {
     const c = setup(t)
     const file = join(c.tmp, "board.json")
     const details = [1, 2, 3, 4].map((n) => ({ text: `${n}. 단계`, done: false }))
-    writeFileSync(
-      file,
-      JSON.stringify({
-        items: [
-          {
-            id: "m",
-            status: "doing",
-            worktree: "wb",
-            branch: "feat/x",
-            stages: "pr=1,merge=2",
-            details,
-            workers: [follow({ pr: null, branch: "feat/x" })],
-          },
-        ],
-      }),
-    )
+    writeFileSync(file, JSON.stringify({ items: [{ id: "m", status: "doing", worktree: "wb", branch: "feat/x", stages: "pr=1,merge=2", details, workers: [follow({ pr: null, branch: "feat/x" })] }] }))
     const r = await c.finish(["--intermediate", "--board", file])
     assert.equal(r.code, 0, both(r))
     const item = (JSON.parse(readFileSync(file, "utf8")) as { items: Json[] }).items[0]
@@ -3784,20 +3053,7 @@ describe("finish-pr 보드 항목 찾기", { concurrency: 4 }, () => {
     const details = [1, 2, 3, 4].map((n) => ({ text: `${n}. 단계`, done: false }))
     writeFileSync(
       file,
-      JSON.stringify({
-        items: [
-          {
-            id: "m",
-            status: "doing",
-            pr: 78,
-            worktree: "wb",
-            branch: "feat/b",
-            stages: "pr=1,merge=2",
-            details,
-            workers: [follow({ pr: null, branch: "feat/x" })],
-          },
-        ],
-      }),
+      JSON.stringify({ items: [{ id: "m", status: "doing", pr: 78, worktree: "wb", branch: "feat/b", stages: "pr=1,merge=2", details, workers: [follow({ pr: null, branch: "feat/x" })] }] }),
     )
     const r = await c.finish(["--complete", "--board", file], refuseLink)
     assert.notEqual(r.code, 0, both(r))
@@ -3817,20 +3073,7 @@ describe("finish-pr 보드 항목 찾기", { concurrency: 4 }, () => {
     const details = [1, 2, 3, 4].map((n) => ({ text: `${n}. 단계`, done: false }))
     writeFileSync(
       file,
-      JSON.stringify({
-        items: [
-          {
-            id: "m",
-            status: "doing",
-            pr: 78,
-            worktree: "wb",
-            branch: "feat/b",
-            stages: "pr=1,merge=2",
-            details,
-            workers: [follow({ pr: null, branch: "feat/x" })],
-          },
-        ],
-      }),
+      JSON.stringify({ items: [{ id: "m", status: "doing", pr: 78, worktree: "wb", branch: "feat/b", stages: "pr=1,merge=2", details, workers: [follow({ pr: null, branch: "feat/x" })] }] }),
     )
     const first = await c.finish(["--complete", "--board", file], refuseLink)
     assert.notEqual(first.code, 0, both(first))
@@ -3851,29 +3094,12 @@ describe("finish-pr 보드 항목 찾기", { concurrency: 4 }, () => {
     const c = setup(t)
     const file = join(c.tmp, "board.json")
     const details = [1, 2].map((n) => ({ text: `${n}. 단계`, done: false }))
-    const review = {
-      role: "review",
-      worktree: "wr",
-      branch: "feat/r",
-      dispatch: "d9",
-      pr: 77,
-      status: "working",
-      at: "2026-01-02",
-      endedAt: null,
-    }
+    const review = { role: "review", worktree: "wr", branch: "feat/r", dispatch: "d9", pr: 77, status: "working", at: "2026-01-02", endedAt: null }
     writeFileSync(
       file,
       JSON.stringify({
         items: [
-          {
-            id: "review-item",
-            status: "doing",
-            worktree: "wr",
-            branch: "feat/r",
-            stages: "pr=1,merge=2",
-            details,
-            workers: [review],
-          },
+          { id: "review-item", status: "doing", worktree: "wr", branch: "feat/r", stages: "pr=1,merge=2", details, workers: [review] },
           { id: "impl", status: "doing", pr: 77, stages: "pr=1,merge=2", details },
         ],
       }),
@@ -3892,16 +3118,7 @@ describe("finish-pr 보드 항목 찾기", { concurrency: 4 }, () => {
   })
 
   test("pr 칸이 아직 비었으면 구현 줄의 브랜치가 머지 PR 의 브랜치인 항목을 찾아 항목 묶음 단계를 끝낸다", async (t) => {
-    const impl = {
-      role: "impl",
-      worktree: "wa",
-      branch: "feat/x",
-      dispatch: "d1",
-      pr: null,
-      status: "done",
-      at: "2026-01-01",
-      endedAt: "2026-01-02",
-    }
+    const impl = { role: "impl", worktree: "wa", branch: "feat/x", dispatch: "d1", pr: null, status: "done", at: "2026-01-01", endedAt: "2026-01-02" }
     const { done, rows } = await realBoard(t, [impl, follow({ pr: 78 })])
     assert.deepEqual(done, [true, true, false, false])
     assert.equal(rows[0].pr, 77)
@@ -3923,18 +3140,7 @@ describe("finish-pr 보드 항목 찾기", { concurrency: 4 }, () => {
   test("--board-id 로 준 항목은 이미 끝난 wait 단계가 있어도 닫고, 되돌릴 수 있게 머지 반영으로 기록한다", async (t) => {
     const c = setup(t)
     const file = join(c.tmp, "board.json")
-    writeFileSync(
-      file,
-      JSON.stringify({
-        items: [
-          {
-            id: "a",
-            status: "doing",
-            details: ["1. 머지", { text: "2. [wait: 기획 확인] 기획 확인", done: true }],
-          },
-        ],
-      }),
-    )
+    writeFileSync(file, JSON.stringify({ items: [{ id: "a", status: "doing", details: ["1. 머지", { text: "2. [wait: 기획 확인] 기획 확인", done: true }] }] }))
     const r = await c.finish(["--board", file, "--board-id", "a"])
     assert.equal(r.code, 0, both(r))
     const [item] = JSON.parse(readFileSync(file, "utf8")).items
@@ -4049,23 +3255,13 @@ describe("finish-pr 보드 항목 찾기", { concurrency: 4 }, () => {
 
 describe("finish-pr 머지 알림", { concurrency: 4 }, () => {
   const live = (c: Ctx, status = "running") => {
-    c.state.orca = {
-      workers: [{ dispatchId: "ctx_w", dispatchStatus: status, resource: { worktreeId: `repo::${c.wt}` } }],
-    }
+    c.state.orca = { workers: [{ dispatchId: "ctx_w", dispatchStatus: status, resource: { worktreeId: `repo::${c.wt}` } }] }
   }
 
   test("routing 기록 쓰기가 실패해도 worker 정리를 마친다", async (t) => {
     const c = setup(t)
     mkdirSync(join(c.repo, ".orch/state/routing-log.jsonl"), { recursive: true })
-    writeFileSync(
-      join(c.repo, ".orch/state/launch-history.jsonl"),
-      JSON.stringify({
-        dispatch: "ctx_w",
-        at: "2026-11-06T01:00:00Z",
-        worktree: c.wt,
-        branch: "feat/x",
-      }) + "\n",
-    )
+    writeFileSync(join(c.repo, ".orch/state/launch-history.jsonl"), JSON.stringify({ dispatch: "ctx_w", at: "2026-11-06T01:00:00Z", worktree: c.wt, branch: "feat/x" }) + "\n")
     const r = await c.finish(["--complete"])
     assert.equal(r.code, 0, both(r))
     has(r.stderr, "ROUTING-LOG-FAIL 77")
@@ -4084,26 +3280,12 @@ describe("finish-pr 머지 알림", { concurrency: 4 }, () => {
       closedAt: null,
     }
     mkdirSync(join(c.repo, ".orch/state"), { recursive: true })
-    writeFileSync(
-      join(c.repo, ".orch/state/launch-history.jsonl"),
-      JSON.stringify({
-        dispatch: "ctx_w",
-        at: "2026-11-06T01:00:00Z",
-        worktree: c.wt,
-        branch: "feat/x",
-      }) + "\n",
-    )
+    writeFileSync(join(c.repo, ".orch/state/launch-history.jsonl"), JSON.stringify({ dispatch: "ctx_w", at: "2026-11-06T01:00:00Z", worktree: c.wt, branch: "feat/x" }) + "\n")
     const limited = (args: string[]) => {
       const base = github()
       const rest = (() => ({
         ok: false,
-        failure: {
-          kind: "exit",
-          code: 1,
-          stdout: "",
-          stderr: "gh: API rate limit exceeded (HTTP 403)",
-          command: "gh api",
-        },
+        failure: { kind: "exit", code: 1, stdout: "", stderr: "gh: API rate limit exceeded (HTTP 403)", command: "gh api" },
       })) as unknown as GitHub["repos"]["rest"]
       return withGitHub({ ...base, repos: { ...base.repos, rest } }, () => main(args))
     }
@@ -4131,21 +3313,9 @@ describe("finish-pr 머지 알림", { concurrency: 4 }, () => {
     mkdirSync(join(c.repo, ".orch/state"), { recursive: true })
     writeFileSync(
       join(c.repo, ".orch/state/launch-history.jsonl"),
-      JSON.stringify({
-        dispatch: "ctx_w",
-        at: "2026-11-06T01:00:00Z",
-        worktree: c.wt,
-        branch: "feat/x",
-        run: "run_1",
-        terminal: "term_w",
-        row: "impl-explore",
-      }) + "\n",
+      JSON.stringify({ dispatch: "ctx_w", at: "2026-11-06T01:00:00Z", worktree: c.wt, branch: "feat/x", run: "run_1", terminal: "term_w", row: "impl-explore" }) + "\n",
     )
-    const r = await c.finish(["--run", "run_1", "--complete"], {
-      FAKE_SEND_ENDS: "1",
-      EXPECT_ROUTING: "1",
-      ORCA_USAGE_DIR: join(c.tmp, "missing-usage"),
-    })
+    const r = await c.finish(["--run", "run_1", "--complete"], { FAKE_SEND_ENDS: "1", EXPECT_ROUTING: "1", ORCA_USAGE_DIR: join(c.tmp, "missing-usage") })
     assert.equal(r.code, 0, both(r))
     assert.ok(c.calls().includes("routing-before-cleanup"), c.calls().join("\n"))
   })
@@ -4217,10 +3387,7 @@ describe("finish-pr 머지 알림", { concurrency: 4 }, () => {
   test("메인 가드가 보내기 전에 거절하면(종료 코드 1) 알렸다고 하지 않고 기다리지 않는다", async (t) => {
     const c = setup(t)
     live(c)
-    Object.assign(c.state.orca!, {
-      runs: [{ id: "run_main", coordinator_handle: "term_m" }],
-      terminals: [{ handle: "term_m", agentIdentity: "claude", connected: true }],
-    })
+    Object.assign(c.state.orca!, { runs: [{ id: "run_main", coordinator_handle: "term_m" }], terminals: [{ handle: "term_m", agentIdentity: "claude", connected: true }] })
     // 마무리의 가드는 지나고, 보내기가 가드 바로 앞에서 부르는 worker-show 때 다른 Run 이 메인으로 등록된다
     const entry = around((argv, answer) => {
       if (argv[1] === "worker-show") registerRun(c.repo, "run_main", null)
@@ -4281,9 +3448,7 @@ describe("finish-pr 머지 알림", { concurrency: 4 }, () => {
   test("머지 알림이 갔는지 모르는 worker 를 멈추면 머지 알림 뒤에 멈췄다고 하지 않는다", async (t) => {
     const c = setup(t)
     live(c)
-    Object.assign(c.state.orca as Json, {
-      projections: { ctx_w: { stage: { activity: "done" } } },
-    })
+    Object.assign(c.state.orca as Json, { projections: { ctx_w: { stage: { activity: "done" } } } })
     const entry = around((argv, answer) => {
       if (argv[1] === "send") throw new RunDeadline()
       return answer()
@@ -4313,12 +3478,8 @@ describe("finish-pr 머지 알림", { concurrency: 4 }, () => {
   test("시한 무렵에야 머지를 알렸으면 worker 가 읽을 시간을 준 뒤에 멈춘다", async (t) => {
     const c = setup(t)
     prompted(c, [CODEX_LIMIT_REQUEST, "› Ask Codex to do anything"])
-    Object.assign(c.state.orca as Json, {
-      projections: { ctx_w: { stage: { activity: "done" } } },
-    })
-    const r = await c.finish(["--run", "run_1", "--complete", "--worker-done-timeout", "0.02"], {
-      FAKE_SEND_ENDS: "1",
-    })
+    Object.assign(c.state.orca as Json, { projections: { ctx_w: { stage: { activity: "done" } } } })
+    const r = await c.finish(["--run", "run_1", "--complete", "--worker-done-timeout", "0.02"], { FAKE_SEND_ENDS: "1" })
     assert.equal(r.code, 0, both(r))
     assert.equal(starting(c.calls(), SEND).length, 1, c.calls().join("\n"))
     has(r.stdout, "notify: worker 끝남: ctx_w (completed)")
@@ -4338,9 +3499,7 @@ describe("finish-pr 머지 알림", { concurrency: 4 }, () => {
   test("머지를 끝내 알리지 못한 채 입력을 기다리는 worker 를 멈추면, 머지 알림 뒤가 아니라 알리지 못한 채 멈췄다고 남긴다", async (t) => {
     const c = setup(t)
     prompted(c, [CODEX_LIMIT_REQUEST])
-    Object.assign(c.state.orca as Json, {
-      projections: { ctx_w: { stage: { activity: "done" } } },
-    })
+    Object.assign(c.state.orca as Json, { projections: { ctx_w: { stage: { activity: "done" } } } })
     const r = await c.finish(["--run", "run_1", "--complete", "--worker-done-timeout", "0.001"])
     assert.equal(r.code, 0, both(r))
     assert.deepEqual(starting(c.calls(), SEND), [])
@@ -4359,13 +3518,7 @@ describe("finish-pr 머지 알림", { concurrency: 4 }, () => {
 
   // 코디네이터가 없는 옛 Run 에서 띄운 worker 다. 완료 보고가 닿지 않아 dispatch 가 살아 있는 채 입력을 기다린다(PR #1094)
   const stuck = (c: Ctx, activity: string) => {
-    const row = (id: string, path: string) => ({
-      dispatchId: id,
-      runId: "run_old",
-      dispatchStatus: "dispatched",
-      workerState: "ready",
-      resource: { worktreeId: `repo::${path}` },
-    })
+    const row = (id: string, path: string) => ({ dispatchId: id, runId: "run_old", dispatchStatus: "dispatched", workerState: "ready", resource: { worktreeId: `repo::${path}` } })
     c.state.orca = {
       runs: [{ id: "run_1" }, { id: "run_old" }],
       workers: [row("ctx_w", c.wt), row("ctx_other", join(c.tmp, "other-wt"))],
@@ -4395,12 +3548,7 @@ describe("finish-pr 머지 알림", { concurrency: 4 }, () => {
     const c = setup(t)
     stuck(c, "done")
     const file = join(c.tmp, "board.json")
-    writeFileSync(
-      file,
-      JSON.stringify({
-        items: [{ id: "mine", status: "doing", branch: "feat/x", worktree: "wt", details: ["1. 구현"] }],
-      }),
-    )
+    writeFileSync(file, JSON.stringify({ items: [{ id: "mine", status: "doing", branch: "feat/x", worktree: "wt", details: ["1. 구현"] }] }))
     const board = readFileSync(file, "utf8")
     const args = ["--run", "run_1", "--complete", "--worker-done-timeout", "0.001", "--specs-dir", c.specs, "--board", file]
     const r = await c.finish(
@@ -4452,9 +3600,7 @@ describe("finish-pr 머지 알림", { concurrency: 4 }, () => {
   test("백그라운드 작업을 기다리는 worker 는 턴이 끝났어도 멈추지 않는다", async (t) => {
     const c = setup(t)
     stuck(c, "done")
-    Object.assign((c.state.orca as { projections: Json }).projections, {
-      ctx_w: { stage: { activity: "done", backgroundWait: true } },
-    })
+    Object.assign((c.state.orca as { projections: Json }).projections, { ctx_w: { stage: { activity: "done", backgroundWait: true } } })
     const r = await c.finish(["--run", "run_1", "--complete", "--worker-done-timeout", "0.001"])
     assert.equal(r.code, 0, both(r))
     assert.deepEqual(starting(c.calls(), "orca orchestration worker-stop"), [])
@@ -4471,12 +3617,7 @@ describe("finish-pr 머지 알림", { concurrency: 4 }, () => {
     has(r.stdout, "notify: worker 남음: ctx_w 가 아직 살아 있다")
   })
 
-  const refused: RunResult = {
-    code: 1,
-    stdout: `${JSON.stringify({ ok: false, error: { code: "runtime_unavailable", message: "offline" } })}\n`,
-    stderr: "",
-    timedOut: false,
-  }
+  const refused: RunResult = { code: 1, stdout: `${JSON.stringify({ ok: false, error: { code: "runtime_unavailable", message: "offline" } })}\n`, stderr: "", timedOut: false }
 
   test("worker 의 상태를 확인하지 못했거나 멈추기에 실패하면 멈췄다고 하지 않고 남았다고 알린다", async (t) => {
     for (const fails of ["worker-show", "worker-stop"]) {
@@ -4495,11 +3636,7 @@ describe("finish-pr 머지 알림", { concurrency: 4 }, () => {
   })
 
   test("기다리는 동안 worker 목록을 읽지 못하면 끝난 것으로 보지 않고, 목록에서 사라지면 종료를 확인하지 못했다고 남긴다", async (t) => {
-    const gone = {
-      ...refused,
-      code: 0,
-      stdout: `${JSON.stringify({ ok: true, result: { workers: [], scope: { source: "all" } } })}\n`,
-    }
+    const gone = { ...refused, code: 0, stdout: `${JSON.stringify({ ok: true, result: { workers: [], scope: { source: "all" } } })}\n` }
     for (const [answered, want, not] of [
       [refused, "notify: worker 남음: ctx_w", "종료를 확인하지 못했다"],
       [gone, "notify: ctx_w 의 상태(목록에 없음)가 끝남이 아니라 종료를 확인하지 못했다", "worker 끝남"],
@@ -4532,12 +3669,7 @@ describe("finish-pr 머지 알림", { concurrency: 4 }, () => {
     const orca = c.state.orca as { runs: Json[]; workers: Json[]; dispatches: Json }
     orca.runs = [{ id: "run_1" }, { id: "run_broken" }, { id: "run_stopped" }, { id: "run_old" }]
     // dispatch 는 아직 살아 있다고 적혔지만 worker 는 멈춘 행이다
-    orca.workers.unshift({
-      ...orca.workers[0],
-      dispatchId: "ctx_stopped",
-      runId: "run_stopped",
-      workerState: "stopped",
-    })
+    orca.workers.unshift({ ...orca.workers[0], dispatchId: "ctx_stopped", runId: "run_stopped", workerState: "stopped" })
     const entry = around((argv, answer) => (argv[1] === "worker-list" && argv.includes("run_broken") ? refused : answer()))
     const r = await c.finish(["--run", "run_1", "--complete", "--worker-done-timeout", "0.001"], {}, "77", entry)
     assert.equal(r.code, 0, both(r))
@@ -4554,12 +3686,7 @@ describe("finish-pr 머지 알림", { concurrency: 4 }, () => {
     const entry = around((argv, answer) => {
       if (argv[0] === "terminal" && argv[1] === "read") tried = true
       const done = answer()
-      return tried && argv[1] === "worker-list"
-        ? {
-            ...done,
-            stdout: done.stdout.replaceAll('"dispatchStatus":"running"', '"dispatchStatus":"completed"'),
-          }
-        : done
+      return tried && argv[1] === "worker-list" ? { ...done, stdout: done.stdout.replaceAll('"dispatchStatus":"running"', '"dispatchStatus":"completed"') } : done
     })
     const r = await c.finish(["--run", "run_1", "--complete"], {}, "77", entry)
     assert.equal(r.code, 0, both(r))
@@ -4578,34 +3705,11 @@ describe("finish-pr 머지 알림", { concurrency: 4 }, () => {
     // run_main 이 이 저장소의 메인이고, 이 워크트리는 부르는 run_old 가 메인이 없을 때 띄웠다
     const state = join(c.repo, ".orch", "state")
     mkdirSync(join(state, "loop-runs"), { recursive: true })
-    writeFileSync(
-      join(state, "loop-runs", "run_main.json"),
-      JSON.stringify({
-        run: "run_main",
-        registered_at: "2026-11-17T00:00:00Z",
-        coordinator_terminal: "tm",
-      }),
-    )
+    writeFileSync(join(state, "loop-runs", "run_main.json"), JSON.stringify({ run: "run_main", registered_at: "2026-11-17T00:00:00Z", coordinator_terminal: "tm" }))
     mkdirSync(join(state, "launched-workers"), { recursive: true })
-    writeFileSync(
-      join(state, "launched-workers", "ctx_w.json"),
-      JSON.stringify({
-        dispatch: "ctx_w",
-        terminal: "term_w",
-        worktree: c.wt,
-        branch: "feat/x",
-        run: "run_old",
-      }),
-    )
+    writeFileSync(join(state, "launched-workers", "ctx_w.json"), JSON.stringify({ dispatch: "ctx_w", terminal: "term_w", worktree: c.wt, branch: "feat/x", run: "run_old" }))
     const entry = around((argv, answer) =>
-      argv[1] === "run-current"
-        ? {
-            code: 0,
-            stdout: `${JSON.stringify({ ok: true, result: { run: { id: "run_old" } } })}\n`,
-            stderr: "",
-            timedOut: false,
-          }
-        : answer(),
+      argv[1] === "run-current" ? { code: 0, stdout: `${JSON.stringify({ ok: true, result: { run: { id: "run_old" } } })}\n`, stderr: "", timedOut: false } : answer(),
     )
     const r = await c.finish(["--complete", "--worker-done-timeout", "0"], {}, "77", entry)
     assert.equal(r.code, 0, both(r))
@@ -4707,16 +3811,7 @@ test("설계 PR 의 마무리는 업무를 닫지 않고 다음 단계를 한 �
           branch: "feat/x",
           feature: "docs/features/a",
           pr: 77,
-          workers: [
-            {
-              worktree: "wt",
-              branch: "feat/x",
-              role: "impl",
-              pr: 77,
-              status: "done",
-              "feature-steps": "1",
-            },
-          ],
+          workers: [{ worktree: "wt", branch: "feat/x", role: "impl", pr: 77, status: "done", "feature-steps": "1" }],
           details: [{ text: "1. 기능 technical-design", done: false }],
         },
       ],
@@ -4755,33 +3850,8 @@ for (const args of [[], ["--complete"]])
     const event = join(c.tmp, "event.jsonl")
     hook(c, recorder(event))
     const details = [{ text: "1. 기능 spec", done: true }]
-    const workers = [
-      {
-        worktree: "wt",
-        branch: "feat/x",
-        role: "impl",
-        pr: 77,
-        status: "done",
-        "feature-steps": "1",
-      },
-    ]
-    writeFileSync(
-      file,
-      JSON.stringify({
-        items: [
-          {
-            id: "a",
-            status: "doing",
-            worktree: "wt",
-            branch: "feat/x",
-            feature: "docs/features/a",
-            pr: 77,
-            workers,
-            details,
-          },
-        ],
-      }),
-    )
+    const workers = [{ worktree: "wt", branch: "feat/x", role: "impl", pr: 77, status: "done", "feature-steps": "1" }]
+    writeFileSync(file, JSON.stringify({ items: [{ id: "a", status: "doing", worktree: "wt", branch: "feat/x", feature: "docs/features/a", pr: 77, workers, details }] }))
     for (let n = 0; n < 2; n++) {
       const r = await c.finish([...args, "--board", file])
       assert.equal(r.code, 0, both(r))
@@ -4803,43 +3873,13 @@ test("스펙을 새로 만든 PR 의 마무리는 worker 줄이 설계 단계를
     { text: "1. 기능 spec", done: true },
     { text: "2. 기능 technical-design", done: false },
   ]
-  const workers = [
-    {
-      worktree: "wt",
-      branch: "feat/x",
-      role: "follow",
-      pr: 77,
-      status: "done",
-      "feature-steps": "2",
-    },
-  ]
-  writeFileSync(
-    file,
-    JSON.stringify({
-      items: [
-        {
-          id: "a",
-          status: "doing",
-          worktree: "wt",
-          branch: "feat/x",
-          feature: "docs/features/a",
-          pr: 77,
-          workers,
-          details,
-        },
-      ],
-    }),
-  )
+  const workers = [{ worktree: "wt", branch: "feat/x", role: "follow", pr: 77, status: "done", "feature-steps": "2" }]
+  writeFileSync(file, JSON.stringify({ items: [{ id: "a", status: "doing", worktree: "wt", branch: "feat/x", feature: "docs/features/a", pr: 77, workers, details }] }))
   const withFiles = (args: string[]) => {
     const base = github()
     const viewJson = ((n, fields, read) =>
       fields === "files"
-        ? {
-            ok: true,
-            value: {
-              files: [{ path: "docs/features/a/spec.md", changeType: "ADDED", additions: 50 }],
-            },
-          }
+        ? { ok: true, value: { files: [{ path: "docs/features/a/spec.md", changeType: "ADDED", additions: 50 }] } }
         : base.pulls.viewJson(n, fields, read)) as GitHub["pulls"]["viewJson"]
     return withGitHub({ ...base, pulls: { ...base.pulls, viewJson } }, () => main(args))
   }
@@ -4856,33 +3896,8 @@ test("이미 끝난 마지막 기능 단계의 PR 을 마무리하면 항목을 
   const c = setup(t)
   const file = join(c.tmp, "board.json")
   const details = [{ text: "1. 기능 docs-consolidate", done: true }]
-  const workers = [
-    {
-      worktree: "wt",
-      branch: "feat/x",
-      role: "impl",
-      pr: 77,
-      status: "done",
-      "feature-steps": "1",
-    },
-  ]
-  writeFileSync(
-    file,
-    JSON.stringify({
-      items: [
-        {
-          id: "a",
-          status: "doing",
-          worktree: "wt",
-          branch: "feat/x",
-          feature: "docs/features/a",
-          pr: 77,
-          workers,
-          details,
-        },
-      ],
-    }),
-  )
+  const workers = [{ worktree: "wt", branch: "feat/x", role: "impl", pr: 77, status: "done", "feature-steps": "1" }]
+  writeFileSync(file, JSON.stringify({ items: [{ id: "a", status: "doing", worktree: "wt", branch: "feat/x", feature: "docs/features/a", pr: 77, workers, details }] }))
   const r = await c.finish(["--complete", "--board", file])
   assert.equal(r.code, 0, both(r))
   assert.equal(JSON.parse(readFileSync(file, "utf8")).items[0].status, "done")
@@ -4902,16 +3917,7 @@ test("PR 나눔 표가 있는 설계 PR 의 마무리는 PR 줄을 만들고, PR
           branch: "feat/x",
           feature: "docs/features/rows",
           pr: 77,
-          workers: [
-            {
-              worktree: "wt",
-              branch: "feat/x",
-              role: "impl",
-              pr: 77,
-              status: "done",
-              "feature-steps": "1",
-            },
-          ],
+          workers: [{ worktree: "wt", branch: "feat/x", role: "impl", pr: 77, status: "done", "feature-steps": "1" }],
           details: [{ text: "1. 기능 technical-design", done: false }],
         },
       ],
@@ -4941,16 +3947,7 @@ test("PR 나눔 표가 있는 설계 PR 의 마무리는 PR 줄을 만들고, PR
           "merged-pr": undefined,
           "auto-undo": undefined,
           "pr-rows": made["pr-rows"].map((row: { id: string; prs: unknown[] }) => (row.id === "r1" ? { ...row, prs: [{ repo: "", number: 77 }] } : row)),
-          workers: [
-            {
-              worktree: "wt",
-              branch: "feat/x",
-              role: "impl",
-              pr: 77,
-              status: "done",
-              "pr-row": "r1",
-            },
-          ],
+          workers: [{ worktree: "wt", branch: "feat/x", role: "impl", pr: 77, status: "done", "pr-row": "r1" }],
         },
       ],
     }),
@@ -4968,10 +3965,7 @@ test("PR 나눔 표가 있는 설계 PR 의 마무리는 PR 줄을 만들고, PR
 
 for (const scenario of [
   { name: "PR 마무리가 열린 첫 구현 단계까지 끝내면서 PR1 줄에 머지를 기록한다", done: false },
-  {
-    name: "PR 마무리가 앞서 완료 표시된 첫 구현도 맡은 것으로 읽어 PR1 줄에 머지를 기록한다",
-    done: true,
-  },
+  { name: "PR 마무리가 앞서 완료 표시된 첫 구현도 맡은 것으로 읽어 PR1 줄에 머지를 기록한다", done: true },
 ]) {
   test(scenario.name, async (t) => {
     const c = setup(t)
@@ -4987,16 +3981,7 @@ for (const scenario of [
             branch: "feat/x",
             feature: "docs/features/rows",
             pr: 77,
-            workers: [
-              {
-                worktree: "wt",
-                branch: "feat/x",
-                role: "impl",
-                pr: 77,
-                status: "done",
-                "feature-steps": "1,2",
-              },
-            ],
+            workers: [{ worktree: "wt", branch: "feat/x", role: "impl", pr: 77, status: "done", "feature-steps": "1,2" }],
             details: [
               { text: "1. 기능 technical-design", done: false },
               { text: "2. 기능 implementation 1/2", done: scenario.done },
@@ -5032,27 +4017,8 @@ test("PR 줄이 있는 항목에서 어느 줄에도 걸리지 않은 PR 의 마
     feature: "docs/features/rows",
     pr: 77,
     "pr-rows-design": "docs/features/rows/design.md",
-    "pr-rows": [
-      {
-        id: "r1",
-        number: 1,
-        name: "저장",
-        requirements: "REQ1",
-        after: "",
-        prs: [],
-        status: "계획 전",
-      },
-    ],
-    workers: [
-      {
-        worktree: "wt",
-        branch: "feat/x",
-        role: "impl",
-        pr: 77,
-        status: "done",
-        "pr-row-lost": "화면",
-      },
-    ],
+    "pr-rows": [{ id: "r1", number: 1, name: "저장", requirements: "REQ1", after: "", prs: [], status: "계획 전" }],
+    workers: [{ worktree: "wt", branch: "feat/x", role: "impl", pr: 77, status: "done", "pr-row-lost": "화면" }],
     details: [{ text: "1. 기능 technical-design", done: true }],
   }
   writeFileSync(file, JSON.stringify({ items: [before] }))
@@ -5070,15 +4036,7 @@ for (const left of [false, true]) {
     const event = join(c.tmp, "event.jsonl")
     hook(c, recorder(event))
     const file = join(c.tmp, "board.json")
-    const prRow = (number: number): Json => ({
-      id: `r${number}`,
-      number,
-      name: `줄 ${number}`,
-      requirements: "REQ1",
-      after: "",
-      prs: [],
-      status: "계획 전",
-    })
+    const prRow = (number: number): Json => ({ id: `r${number}`, number, name: `줄 ${number}`, requirements: "REQ1", after: "", prs: [], status: "계획 전" })
     const item = {
       id: "a",
       status: "doing",
@@ -5117,16 +4075,7 @@ test("마무리의 기능 머지 반영은 되돌리기 기록을 남기고, 되
     branch: "feat/x",
     feature: "docs/features/a",
     pr: 77,
-    workers: [
-      {
-        worktree: "wt",
-        branch: "feat/x",
-        role: "impl",
-        pr: 77,
-        status: "done",
-        "feature-steps": "1",
-      },
-    ],
+    workers: [{ worktree: "wt", branch: "feat/x", role: "impl", pr: 77, status: "done", "feature-steps": "1" }],
     details: [{ text: "1. 기능 docs-consolidate", done: false }],
   }
   writeFileSync(file, JSON.stringify({ items: [original] }))
@@ -5191,12 +4140,7 @@ for (const [name, args] of [
 test("합친 항목에 남은 단계가 없으면 마무리 다음의 보드 맞추기가 닫고, 후속 PR 이 열려 있으면 그 PR 의 단계와 함께 남긴다", async (t) => {
   const c = setup(t)
   const file = join(c.tmp, "board.json")
-  writeFileSync(
-    file,
-    JSON.stringify({
-      items: [absorbedItem({ details: [{ text: "1. 문서 확인", done: true }, "2. PR #77 머지"] })],
-    }),
-  )
+  writeFileSync(file, JSON.stringify({ items: [absorbedItem({ details: [{ text: "1. 문서 확인", done: true }, "2. PR #77 머지"] })] }))
   assert.equal((await c.finish(["--complete", "--board", file])).code, 0)
   const synced = await c.syncBoard(file)
   assert.equal(JSON.parse(readFileSync(file, "utf8")).items[0].status, "done", both(synced))
@@ -5224,14 +4168,7 @@ test("합친 항목에 남은 단계가 없으면 마무리 다음의 보드 맞
 test("정리가 실제로 만든 합친 항목도 마무리와 보드 맞추기를 이어 돌리면 두 항목의 머지 단계가 끝나고 닫힌다", async (t) => {
   const c = setup(t)
   const file = join(c.tmp, "board.json")
-  const item = (id: string, text: string) => ({
-    id,
-    title: `작업 ${id}`,
-    status: "doing",
-    pr: 77,
-    stages: "merge=1",
-    details: [{ text, done: false }],
-  })
+  const item = (id: string, text: string) => ({ id, title: `작업 ${id}`, status: "doing", pr: 77, stages: "merge=1", details: [{ text, done: false }] })
   const end = { pr: "77", merge: 1 }
   const merged = mergeSamePr({ ...item("a", "1. PR #77 머지"), worktree: "wt", branch: "feat/x" }, item("b", "1. 정리 PR #77 머지"), { keep: end, drop: end })
   writeFileSync(file, JSON.stringify({ items: [merged] }))
@@ -5255,49 +4192,14 @@ for (const via of ["마무리", "보드 맞추기"]) {
       const line = (text: string): Json => ({ text, done: false })
       const { item: merged } = mergeBundle(
         [
-          {
-            item: { id: "a", title: "가", status: "doing", details: [line("1. 문서")] },
-            link: null,
-          },
-          {
-            item: {
-              id: "b",
-              title: "나",
-              status: "doing",
-              pr: 77,
-              stages: "merge=1",
-              details: [line("1. PR #77 머지"), line("2. 화면 확인")],
-            },
-            link: { pr: "77", merge: 1 },
-          },
+          { item: { id: "a", title: "가", status: "doing", details: [line("1. 문서")] }, link: null },
+          { item: { id: "b", title: "나", status: "doing", pr: 77, stages: "merge=1", details: [line("1. PR #77 머지"), line("2. 화면 확인")] }, link: { pr: "77", merge: 1 } },
         ],
         "묶음",
         new Set(["PR 머지"]),
       )
-      const row = {
-        role: "follow",
-        worktree: "w78",
-        branch: "feat/78",
-        dispatch: "d78",
-        pr: 78,
-        status: "done",
-        at: "2026-12-24",
-        endedAt: "2026-12-24",
-        stages: "merge=4",
-      }
-      writeFileSync(
-        file,
-        JSON.stringify({
-          items: [
-            {
-              ...merged,
-              pr: "77, 78",
-              workers: [row],
-              details: [...(merged.details as Json[]), line("4. PR #78 머지")],
-            },
-          ],
-        }),
-      )
+      const row = { role: "follow", worktree: "w78", branch: "feat/78", dispatch: "d78", pr: 78, status: "done", at: "2026-12-24", endedAt: "2026-12-24", stages: "merge=4" }
+      writeFileSync(file, JSON.stringify({ items: [{ ...merged, pr: "77, 78", workers: [row], details: [...(merged.details as Json[]), line("4. PR #78 머지")] }] }))
       const now = () => JSON.parse(readFileSync(file, "utf8")).items[0]
       const left = () => now().details.flatMap((one: Json) => (/^\d/.test(String(one.text)) && !one.done ? [Number.parseInt(String(one.text))] : []))
       const state = c.state as Json
@@ -5342,20 +4244,7 @@ const LEFT: [string, (item: Json) => Json][] = [
   ["반영하지 않은 다른 PR 이", (item) => ({ pr: item.pr ? "77, 78" : 78 })],
   [
     "작업 중 worker",
-    (item) => ({
-      workers: [
-        {
-          role: "follow",
-          worktree: "live",
-          branch: "live",
-          dispatch: "d_live",
-          pr: null,
-          status: "working",
-          at: "2026-12-24",
-        },
-        ...((item.workers as Json[]) ?? []),
-      ],
-    }),
+    (item) => ({ workers: [{ role: "follow", worktree: "live", branch: "live", dispatch: "d_live", pr: null, status: "working", at: "2026-12-24" }, ...((item.workers as Json[]) ?? [])] }),
   ],
 ]
 function closingItem(path: Path): Json {
@@ -5367,18 +4256,7 @@ function closingItem(path: Path): Json {
       ...item,
       feature: "docs/features/rows",
       pr: 77,
-      workers: [
-        {
-          role: "impl",
-          worktree: "wt",
-          branch: "feat/x",
-          dispatch: "d_impl",
-          pr: 77,
-          status: "done",
-          at: "2026-12-24",
-          "feature-steps": "1",
-        },
-      ],
+      workers: [{ role: "impl", worktree: "wt", branch: "feat/x", dispatch: "d_impl", pr: 77, status: "done", at: "2026-12-24", "feature-steps": "1" }],
       details: [line("1. 기능 docs-consolidate")],
     }
   if (path.endsWith("PR 줄 있음"))
@@ -5386,37 +4264,11 @@ function closingItem(path: Path): Json {
       ...item,
       feature: "docs/features/rows",
       pr: 77,
-      workers: [
-        {
-          role: "impl",
-          worktree: "wt",
-          branch: "feat/x",
-          dispatch: "d_impl",
-          pr: 77,
-          status: "done",
-          at: "2026-12-24",
-          "pr-row": "r1",
-        },
-      ],
-      "pr-rows": [
-        {
-          id: "r1",
-          number: 1,
-          name: "저장",
-          requirements: "REQ1",
-          after: "",
-          prs: [{ repo: "", number: 77 }],
-          status: "열림",
-        },
-      ],
+      workers: [{ role: "impl", worktree: "wt", branch: "feat/x", dispatch: "d_impl", pr: 77, status: "done", at: "2026-12-24", "pr-row": "r1" }],
+      "pr-rows": [{ id: "r1", number: 1, name: "저장", requirements: "REQ1", after: "", prs: [{ repo: "", number: 77 }], status: "열림" }],
       details: [line("1. 기능 technical-design", true)],
     }
-  return {
-    ...item,
-    pr: 77,
-    ...(path.endsWith("있음") ? { stages: "merge=1" } : {}),
-    details: [line("1. PR #77 머지")],
-  }
+  return { ...item, pr: 77, ...(path.endsWith("있음") ? { stages: "merge=1" } : {}), details: [line("1. PR #77 머지")] }
 }
 async function closeBy(t: TestContext, path: Path, item: Json): Promise<Json> {
   const c = setup(t)
@@ -5489,29 +4341,10 @@ for (const [name, left] of [
 test("합친 기능 항목의 마무리는 종료를 확인한 worker 의 줄을 작업 중으로 세지 않고 닫으며, 확인하지 못했으면 닫지 않는다", async (t) => {
   for (const confirmed of [true, false]) {
     const c = setup(t)
-    c.state.orca = {
-      workers: [
-        {
-          dispatchId: "d_impl",
-          dispatchStatus: "running",
-          resource: { worktreeId: `repo::${c.wt}` },
-        },
-      ],
-    }
+    c.state.orca = { workers: [{ dispatchId: "d_impl", dispatchStatus: "running", resource: { worktreeId: `repo::${c.wt}` } }] }
     const file = join(c.tmp, "board.json")
     const item = closingItem("마무리, PR 줄 있음")
-    writeFileSync(
-      file,
-      JSON.stringify({
-        items: [
-          {
-            ...item,
-            absorbed: ["b"],
-            workers: (item.workers as Json[]).map((row) => ({ ...row, status: "working" })),
-          },
-        ],
-      }),
-    )
+    writeFileSync(file, JSON.stringify({ items: [{ ...item, absorbed: ["b"], workers: (item.workers as Json[]).map((row) => ({ ...row, status: "working" })) }] }))
     const r = await c.finish(["--complete", "--board", file, ...(confirmed ? ["--run", "run_1"] : [])], { FAKE_SEND_ENDS: "1" })
     assert.equal(r.code, 0, both(r))
     has(both(r), confirmed ? "보드 a done" : "보드 a doing(합친 항목에 worker 가 작업 중이다)")
@@ -5524,21 +4357,8 @@ test("합친 기능 항목의 마무리는 작업 중인 리뷰와 검증 worker
     const c = setup(t)
     const file = join(c.tmp, "board.json")
     const item = closingItem("마무리, PR 줄 있음")
-    const live = {
-      role,
-      worktree: "live",
-      branch: "live",
-      dispatch: "d_live",
-      pr: 77,
-      status: "working",
-      at: "2026-12-24",
-    }
-    writeFileSync(
-      file,
-      JSON.stringify({
-        items: [{ ...item, absorbed: ["b"], workers: [...(item.workers as Json[]), live] }],
-      }),
-    )
+    const live = { role, worktree: "live", branch: "live", dispatch: "d_live", pr: 77, status: "working", at: "2026-12-24" }
+    writeFileSync(file, JSON.stringify({ items: [{ ...item, absorbed: ["b"], workers: [...(item.workers as Json[]), live] }] }))
     const r = await c.finish(["--complete", "--board", file])
     assert.equal(r.code, 0, both(r))
     assert.equal(JSON.parse(readFileSync(file, "utf8")).items[0].status, "done", `${role}: ${both(r)}`)
@@ -5553,15 +4373,7 @@ test("항목에서 제외한 PR 이 pr 칸에 남아 있어도 마무리는 남�
     Object.assign(c.state, { prs: { 78: { state: "MERGED" } } })
     withRun(
       ([, ...args], opts) => c.memory.run(args, opts),
-      () =>
-        updateFollowState(c.repo, (state) =>
-          setRecord(state, "a", "78", {
-            state: "ignored",
-            mergedAt: "",
-            stages: [],
-            notified: null,
-          }),
-        ),
+      () => updateFollowState(c.repo, (state) => setRecord(state, "a", "78", { state: "ignored", mergedAt: "", stages: [], notified: null })),
     )
     const r = await c.finish(["--complete", "--board", file])
     assert.equal(r.code, 0, both(r))
@@ -5576,15 +4388,7 @@ test("항목에서 제외한 PR 의 마무리는 그 항목을 고치지 않고,
     const board = () => JSON.parse(readFileSync(file, "utf8")).items as Json[]
     withRun(
       ([, ...args], opts) => c.memory.run(args, opts),
-      () =>
-        updateFollowState(c.repo, (state) =>
-          setRecord(state, "a", "77", {
-            state: "ignored",
-            mergedAt: "",
-            stages: [],
-            notified: null,
-          }),
-        ),
+      () => updateFollowState(c.repo, (state) => setRecord(state, "a", "77", { state: "ignored", mergedAt: "", stages: [], notified: null })),
     )
     writeFileSync(file, JSON.stringify({ items: [item] }))
     const alone = await c.finish(["--complete", "--board", file])
@@ -5666,12 +4470,7 @@ test("정리와 배포 확인의 fetch 가 ref 잠금 충돌이면 다시 받은
   }
 })
 
-const featureItem = (rest: Json = {}): Json => ({
-  ...closingItem("마무리, 기능 단계"),
-  worktree: "wt",
-  branch: "feat/x",
-  ...rest,
-})
+const featureItem = (rest: Json = {}): Json => ({ ...closingItem("마무리, 기능 단계"), worktree: "wt", branch: "feat/x", ...rest })
 
 test("중간 PR 로 지정한 마무리는 기능의 마지막 단계를 끝내도, 다시 돌아도 업무의 마지막 PR 로 알리지 않고 지시서를 남긴다", async (t) => {
   const c = setup(t)
@@ -5699,17 +4498,7 @@ test("마지막 구현 단계는 뒤 PR 이 남았다고 판정했을 때만 열
   ] as [string[], boolean][]) {
     const c = setup(t)
     const file = join(c.tmp, "board.json")
-    writeFileSync(
-      file,
-      JSON.stringify({
-        items: [
-          featureItem({
-            feature: "docs/features/a",
-            details: [line("1. 기능 implementation 1/1")],
-          }),
-        ],
-      }),
-    )
+    writeFileSync(file, JSON.stringify({ items: [featureItem({ feature: "docs/features/a", details: [line("1. 기능 implementation 1/1")] })] }))
     const r = await c.finish([...args, "--board", file])
     assert.equal(r.code, 0, both(r))
     const [item] = JSON.parse(readFileSync(file, "utf8")).items
@@ -5746,28 +4535,9 @@ test("기능 항목의 worker 줄에 PR 을 잇지 못하면 단계를 끝내지
     const file = join(c.tmp, "board.json")
     const base = featureItem()
     // 앞 줄은 다른 브랜치의 worker 다. 이 PR 을 그 줄에 이으면 안 된다
-    const other = {
-      ...(base.workers as Json[])[0],
-      dispatch: "d_other",
-      worktree: "wt2",
-      branch: "feat/y",
-      pr: null,
-      "feature-steps": "2",
-    }
+    const other = { ...(base.workers as Json[])[0], dispatch: "d_other", worktree: "wt2", branch: "feat/y", pr: null, "feature-steps": "2" }
     const mine = { ...(base.workers as Json[])[0], pr: null }
-    writeFileSync(
-      file,
-      JSON.stringify({
-        items: [
-          {
-            ...base,
-            pr: "",
-            workers: [other, mine],
-            details: [line("1. 기능 verify"), line("2. 기능 docs-consolidate")],
-          },
-        ],
-      }),
-    )
+    writeFileSync(file, JSON.stringify({ items: [{ ...base, pr: "", workers: [other, mine], details: [line("1. 기능 verify"), line("2. 기능 docs-consolidate")] }] }))
     const r = await c.finish(
       ["--complete", "--board", file],
       {},
@@ -5799,12 +4569,7 @@ test("머지된 설계 문서의 PR 나눔 표가 깨졌으면 설계 단계를 
   const real = c.memory.run.bind(c.memory)
   c.memory.run = (args, call) => {
     const done = real(args, call)
-    return args.some((arg) => arg.endsWith("docs/features/rows/design.md"))
-      ? {
-          ...done,
-          stdout: done.stdout.replace("| 2 | 화면 | REQ2 | 1 |", "| 2 | 화면 | REQ2 | 9 |"),
-        }
-      : done
+    return args.some((arg) => arg.endsWith("docs/features/rows/design.md")) ? { ...done, stdout: done.stdout.replace("| 2 | 화면 | REQ2 | 1 |", "| 2 | 화면 | REQ2 | 9 |") } : done
   }
   const r = await c.finish(["--complete", "--board", file])
   assert.equal(r.code, 1, both(r))
@@ -5815,15 +4580,7 @@ test("머지된 설계 문서의 PR 나눔 표가 깨졌으면 설계 단계를 
 test("PR 줄이 있는 항목에 이미 반영한 설계 PR 은 걸린 줄이 없어도 다시 돌린 마무리가 실패하지 않는다", async (t) => {
   const c = setup(t)
   const file = join(c.tmp, "board.json")
-  const row = {
-    id: "r1",
-    number: 1,
-    name: "저장",
-    requirements: "REQ1",
-    after: "",
-    prs: [],
-    status: "계획 전",
-  }
+  const row = { id: "r1", number: 1, name: "저장", requirements: "REQ1", after: "", prs: [], status: "계획 전" }
   const item = {
     id: "a",
     status: "doing",
