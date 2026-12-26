@@ -207,8 +207,10 @@ export function launchBranch(text: string): { branch: string } | { no: number; e
   return { branch: row.branch }
 }
 
-// 줄 머리의 `보드 항목 id: x`. 목록 기호는 받고 굵은 글씨는 받지 않는다(보드 쓰기 쪽이 그렇게 읽어 왔다)
-const BOARD_ID = /^\s*(?:[-*]\s*)?보드 항목 id\s*:\s*(.+?)\s*$/
+// 줄 머리의 `보드 항목 id: x`. 목록 기호와 굵은 글씨를 받고, 콜론 앞을 띄워도 읽는다
+const BOARD_ID_FIELD = /^\s*(?:[-*]\s*)?(?:\*\*)?보드 항목 id(?:\*\*)?\s*:(?:\*\*)?\s*/
+const BOARD_ID = new RegExp(`${BOARD_ID_FIELD.source}(.+?)(?:\\*\\*)?\\s*$`)
+const BOARD_ID_TICK = new RegExp(`${BOARD_ID_FIELD.source}\`([^\`]+)\``, "gm")
 
 // `보드 항목 id:` 줄의 id 와 그 뒤 설명. id 는 백틱 안의 글이거나 공백 앞 첫 토큰이다.
 // `326-eval-resume (이 PR 은 5단계)` 처럼 설명이 붙으면 note 에 남아, 줄 끝까지 id 로 읽어 가짜 보드 항목을 만들던 일을 막는다
@@ -232,6 +234,14 @@ export function boardIdOf(text: string): { id: string; note: string } | null {
     if (found) return found
   }
   return null
+}
+
+// 지시서가 적은 보드 항목 id 모두. 하나라도 끝나지 않았으면 남기려는 정리가 쓴다.
+// 백틱으로 감싼 id 는 코드 블록 안이나 콜론 다음 줄에 있어도 넣는다. 정리가 전부터 그렇게 읽어, 빼면 남기던 지시서를 옮긴다
+export function boardIdsOf(text: string): string[] {
+  if (readSpecFrontmatter(text).format !== "legacy") return [boardIdOf(text)?.id ?? []].flat()
+  const written = outsideFences(lines(text)).flatMap((line) => boardIdOfLine(line)?.id ?? [])
+  return [...new Set([...written, ...[...text.matchAll(BOARD_ID_TICK)].map((m) => m[1])])]
 }
 
 // 자동 단계를 맡는 실행만 명시한다. 본문에 든 예시는 실행 의도로 읽지 않는다.

@@ -5,7 +5,7 @@ import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { after, afterEach, before, beforeEach, describe } from "node:test"
 import { test } from "../../../tests/helpers/command-test.ts"
-import { allLiveSpecPaths, BRANCH_LINE, boardIdOf, branchesOf, deleteSpecs, experimentOf, liveSpecPaths, permissionsOf, selectionsOf, specCandidates } from "./spec.ts"
+import { allLiveSpecPaths, BRANCH_LINE, boardIdOf, boardIdsOf, branchesOf, deleteSpecs, experimentOf, liveSpecPaths, permissionsOf, selectionsOf, specCandidates } from "./spec.ts"
 import { fileURLToPath } from "node:url"
 import { fakeCommandRules } from "../../../tests/fixtures/fake-bin.ts"
 import { copyWorkerSpec, workerSpecLine } from "../launch/worker-spec-copy.ts"
@@ -608,4 +608,15 @@ describe("줄 형식 지시서의 예시와 표기", () => {
       assert.equal(skipsPrReady(text("완료 기준", line)), false, line)
     assert.equal(skipsPrReady(text("완료 기준 (이 PR)", "준비됨 보고를 보낸다.")), false)
   })
+})
+
+test("보드 항목 id 줄은 굵은 글씨와 띄운 콜론도 같은 id 로 읽고, 코드 블록 안의 것은 정리가 볼 목록에만 넣는다", () => {
+  for (const line of ["보드 항목 id: x", "보드 항목 id : `x`", "- **보드 항목 id**: `x`", "**보드 항목 id:** x", "**보드 항목 id: x**"]) {
+    assert.deepEqual(boardIdOf(line), { id: "x", note: "" }, line)
+    assert.deepEqual(boardIdsOf(line), ["x"], line)
+  }
+  const text = "보드 항목 id: a\n```\n보드 항목 id: `b`\n보드 항목 id: <id>\n```\n"
+  assert.equal(boardIdOf(text)?.id, "a")
+  assert.deepEqual(boardIdsOf(text), ["a", "b"])
+  assert.deepEqual(boardIdsOf("# 보드 항목이 없는 지시서\n보드 항목 id:\n## 할 일\n"), [])
 })

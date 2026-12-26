@@ -405,6 +405,96 @@ describe("handoff-cleanup", () => {
     assert.equal(existsSync(join(trash, ".orch/specs/spec-bold-done.md")), true)
   })
 
+  for (const [name, line] of [
+    ["백틱이 없다", (item: string) => `보드 항목 id: ${item}`],
+    ["콜론 앞을 띄웠다", (item: string) => `보드 항목 id : \`${item}\``],
+    ["굵은 글씨에 백틱이 없다", (item: string) => `- **보드 항목 id**: ${item}`],
+    ["줄 전체가 굵다", (item: string) => `**보드 항목 id: ${item}**`],
+    ["id 가 다음 줄에 있다", (item: string) => `보드 항목 id:\n\`${item}\``],
+    ["코드 블록 안에 있다", (item: string) => `\`\`\`\n보드 항목 id: \`${item}\`\n\`\`\``],
+    ["끝난 항목의 줄 뒤에 있다", (item: string) => `보드 항목 id: item-done\n보드 항목 id: \`${item}\``],
+  ] as const)
+    test(`보드 항목 id 를 읽어 끝나지 않은 항목의 지시서는 남기고 끝난 항목의 지시서는 옮긴다: ${name}`, async () => {
+      const [doing, done] = ["item-doing", "item-done"].map((item) => make(`.orch/specs/spec-${item}.md`, `브랜치: \`feat/${item}\`\n${line(item)}\n`))
+      await ok(["--apply"])
+      assert.deepEqual([doing, done].map(existsSync), [true, false])
+    })
+
+  test("백틱이 없어 읽지 못한 브랜치 줄이 있으면 지시서를 남기고, 모두 읽은 끝난 지시서는 옮긴다", async () => {
+    const unread = make(".orch/specs/spec-unread.md", "브랜치: `feat/x`\n브랜치: feat/y\n")
+    const read = make(".orch/specs/spec-read.md", "브랜치: `feat/x`\n브랜치: `feat/z`\n")
+    await ok(["--apply"], {}, { open: ["feat/y"] })
+    assert.deepEqual([unread, read].map(existsSync), [true, false])
+  })
+
+  describe("다른 항목에 합친 항목", () => {
+    const board = (status: string) => writeFileSync(join(repo, "board.json"), JSON.stringify({ items: [{ id: "item-y", status, absorbed: ["item-old"] }] }))
+    function leftovers(): string[] {
+      const files = [make(".orch/item-old-report/a.md", "x", 9), make(".orch/previews/item-old/a.md", "x", 9), make(".orch/item-old.csv", "a,b\n", 9)]
+      for (const rel of ["item-old-report", "previews/item-old"]) age(join(orch, rel), 9)
+      return files
+    }
+
+    test("합친 항목이 끝날 때까지 옛 id 의 폴더, 미리보기, 데이터 파일을 남기고, 끝나면 옮긴다", async () => {
+      const files = leftovers()
+      board("doing")
+      const r = await ok(["--apply"])
+      assert.deepEqual(files.map(existsSync), [true, true, true], r.stdout)
+      assert.match(r.stderr, /남긴다 previews\/item-old: 보드 항목 item-old 가 아직 끝나지 않았다/)
+      board("done")
+      await ok(["--apply"])
+      assert.deepEqual(files.map(existsSync), [false, false, false])
+    })
+
+    test("옛 id 의 지시서는 합친 항목이 끝난 뒤에도 머지된 PR 이 있어야 옮긴다", async () => {
+      const file = make(".orch/specs/spec-old.md", spec("feat/old", "item-old"))
+      const merged = { merged: { "feat/old": new Date(Date.now() + 3600_000).toISOString() } }
+      board("doing")
+      await ok(["--apply"], {}, merged)
+      assert.equal(existsSync(file), true, "합친 항목이 끝나지 않았다")
+      board("done")
+      await ok(["--apply"])
+      assert.equal(existsSync(file), true, "머지된 PR 이 없다")
+      await ok(["--apply"], {}, merged)
+      assert.equal(existsSync(file), false)
+    })
+  })
+
+  for (const [name, disk, written] of [
+    ["풀어 쓴 꼴", "보고서".normalize("NFD"), "보고서".normalize("NFC")],
+    ["모아 쓴 꼴", "보고서".normalize("NFC"), "보고서".normalize("NFD")],
+  ])
+    test(`이름이 ${name}인 폴더와 데이터 파일은 보드의 글이 다른 꼴이어도 남기고, 보드에 없으면 옮긴다`, async () => {
+      const files = [make(`.orch/${disk}/a.md`, "x", 9), make(`.orch/${disk}/raw.csv`, "a,b\n", 9)]
+      age(join(orch, disk), 9)
+      const board = (details: string[]) => writeFileSync(join(repo, "board.json"), JSON.stringify({ items: [{ id: "item-z", status: "doing", details }] }))
+      board([`.orch/${written}/a.md 를 본다`])
+      await ok(["--apply"])
+      assert.deepEqual(files.map(existsSync), [true, true])
+      board([])
+      await ok(["--apply"])
+      assert.deepEqual(files.map(existsSync), [false, false])
+    })
+
+  test("지시서의 보드 항목 id 와 브랜치는 한글 정규형이 달라도 보드, 열린 PR, 워크트리, 원격의 것과 같게 본다", async () => {
+    const [nfc, nfd] = ["정리".normalize("NFC"), "정리".normalize("NFD")]
+    writeFileSync(
+      join(repo, "board.json"),
+      JSON.stringify({
+        items: [
+          { id: nfc, status: "doing" },
+          { id: "item-done", status: "done" },
+        ],
+      }),
+    )
+    worktrees.set(`tree/${nfc}`, join(tmp, "tree"))
+    remoteBranches.add(`remote/${nfc}`)
+    const kept = [make(".orch/specs/spec-item.md", spec("feat/item", nfd)), ...["open", "tree", "remote"].map((at) => make(`.orch/specs/spec-${at}.md`, spec(`${at}/${nfd}`, "item-done")))]
+    const free = make(".orch/specs/spec-free.md", spec(`free/${nfd}`, "item-done"))
+    await ok(["--apply"], {}, { open: [`open/${nfc}`] })
+    assert.deepEqual([...kept, free].map(existsSync), [true, true, true, true, false])
+  })
+
   test("원격 브랜치 조회가 「없음」 말고 다른 이유로 실패하면 지시서를 남긴다", async () => {
     const target = make(".orch/specs/spec-finished.md", spec("feat/finished", "item-done"))
     const r = await withGitLog(["--apply"], { FAKE_LS_REMOTE_CODE: "128" })

@@ -9,10 +9,11 @@
 //       LEGACY-HANDOFF-REAPPEARED 다. --apply 이면 끝에 새 자리가 없어진 대응을 지운다
 //     - <orch>/queue/*.out: 끝 표시가 있고 보존 기한이 지난 로그. 열린 PR 이나 실행 중인 로그는 남긴다
 //     - <orch>/specs/spec-*.md: 아래가 모두 참인 지시서. spec-common.md 는 남긴다
-//         · 지시서의 `보드 항목 id: \`x\`` 항목이 보드에서 done 이다. 보드를 읽었고 항목이 done 이 아니면
+//         · 지시서의 `보드 항목 id: x` 항목이 보드에서 done 이다. 보드를 읽었고 항목이 done 이 아니면
 //           아직 쓰는 지시서다(띄우기 전, PR 이 여럿인 일의 중간). 보드를 읽지 못해도 남긴다. 보드에 항목이 없으면(done 을 먼저
 //           비운 경우) 지시서를 만든 뒤에 머지된 PR 이 있을 때만 끝난 것으로 본다(같은 브랜치 이름을 다시 쓴 새 지시서를 지키려는 것). 그 줄이 없는 지시서는 이 조건을 건너뛴다
-//           `**보드 항목 id**:` 처럼 굵은 꼴도 같은 줄로 본다. 브랜치 줄은 굵은 꼴을 받는데 이 줄만 놓치면 보드 조건 없이 옮긴다
+//           줄을 읽는 규칙은 lib/spec/spec.ts 의 boardIdsOf 가 소유한다. id 가 여럿이면 모두 본다. 다른 항목에 합친 항목은 합친 항목의 상태를 따른다
+//         · 백틱이 없어 읽지 못한 `브랜치:` 줄이 없다. 있으면 그 브랜치에 열린 PR 이 있는지 몰라 남긴다
 //         · 지시서의 `브랜치:` 가 모두 원격과 워크트리에 없고 그 브랜치의 열린 PR 도 없다. 워크트리 목록을 읽지 못하면 지시서를 옮기지 않는다.
 //           `git ls-remote --exit-code` 의 2(그 이름의 브랜치가 없다)만 원격에 없다고 본다. 그 밖의 실패는 원격에 있다고 보고 남긴다
 //         · 열린 PR 목록을 읽지 못하면 아무것도 옮기지 않는다
@@ -79,7 +80,20 @@ import { cleanupSettings } from "../lib/cleanup/cleanup-settings.ts"
 import { inside, isFile, realPath } from "../lib/fs.ts"
 import { mainCheckout } from "../lib/git.ts"
 import { github, jsonResult } from "../lib/github/port.ts"
-import { expireApprovals, handoffCandidates, keepNames, liveItemOf, liveSpecHold, newestMtime, PREVIEW_GRACE_MS, previewCandidates, prsOf, reasonText } from "../lib/cleanup/folder-retention.ts"
+import {
+  expireApprovals,
+  handoffCandidates,
+  itemStatuses,
+  keepNames,
+  liveItemOf,
+  liveSpecHold,
+  newestMtime,
+  nfc,
+  PREVIEW_GRACE_MS,
+  previewCandidates,
+  prsOf,
+  reasonText,
+} from "../lib/cleanup/folder-retention.ts"
 import type { HandoffHost } from "../lib/cleanup/folder-retention.ts"
 import { migrateLegacyHandoff, pruneMoves } from "../lib/cleanup/legacy-handoff.ts"
 import { harvestKeep } from "../lib/records/knowledge-harvest.ts"
@@ -100,15 +114,13 @@ import { STATE_ROOT_NAMES } from "../lib/state-layout.ts"
 import { run } from "../lib/proc.ts"
 import { orchWord } from "../lib/commands.ts"
 import { shQuote } from "../lib/py.ts"
-import { boardIdOf, branchesOf, deleteSpecs, liveSpecPaths, runSpecPaths, specCandidates } from "../lib/spec/spec.ts"
-import { readSpecFrontmatter } from "../lib/spec/spec-frontmatter.ts"
+import { boardIdsOf, branchesOf, branchUnreadable, deleteSpecs, liveSpecPaths, runSpecPaths, specCandidates } from "../lib/spec/spec.ts"
 import { emit } from "../lib/output.ts"
 import { HANDOFF } from "../lib/help/cleanup.ts"
 import { renderHelp, usageError } from "../lib/help/format.ts"
 import { boardFormatProblem } from "../../../../modules/work-board/format.ts"
 import type { Rule } from "../lib/output.ts"
 
-const BOARD_ID_LINE = /^\s*(?:[-*]\s+)?(?:\*\*)?보드 항목 id(?:\*\*)?:(?:\*\*)?\s*`([^`]+)`/m
 // from-workers(NAMES 에 있다), 옛 handoff, data 는 폴더 기한 규칙과 csv 규칙에서 뺀다. from-workers 는 lib/cleanup/folder-retention.ts 의 판정으로 따로 옮기고,
 // 옛 handoff 는 lib/cleanup/legacy-handoff.ts 의 옮기기 단계만 다룬다.
 // data 는 정기 정리가 보드 항목으로 판정한다(lib/cleanup/folder-retention.ts). 상태 파일의 자리(STATE_ROOT_NAMES)는 두 배치 모두 옮기지 않는다.
@@ -216,25 +228,15 @@ function boardFormatProblemOf(text: string): string | null {
   }
 }
 
-// 보드 JSON 에서 id 별 status. items 는 목록이다. 옛 형식은 main 이 먼저 멈춘다. 읽지 못하면 null 이다.
+// 보드 JSON 에서 id 별 status(itemStatuses). items 는 목록이다. 옛 형식은 main 이 먼저 멈춘다. 읽지 못하면 null 이다.
 function boardStatuses(boardText: string): Map<unknown, unknown> | null {
-  const found = new Map<unknown, unknown>()
   let items: unknown
   try {
     items = (JSON.parse(boardText) as { items?: unknown }).items
   } catch {
     return null
   }
-  if (items === undefined) return null
-  if (!Array.isArray(items)) return null
-  const rows: unknown[] = items
-  for (const row of rows) {
-    if (typeof row === "object" && row !== null && !Array.isArray(row) && Object.hasOwn(row, "id")) {
-      const item = row as { id: unknown; status?: unknown }
-      found.set(item.id, item.status ?? null)
-    }
-  }
-  return found
+  return Array.isArray(items) ? itemStatuses(items) : null
 }
 
 // 지시서가 끝난 작업의 것인지. 살아 있는 dispatch 가 쓰는지는 여기서 보지 않는다. deleteSpecs 가 판정한다.
@@ -248,23 +250,21 @@ function specFinished(
   specMtime: number,
 ): boolean {
   const branches = branchesOf(text)
-  if (branches.length === 0) return false
-  const spec = readSpecFrontmatter(text)
-  const boardId = spec.format === "frontmatter" ? boardIdOf(text)?.id : BOARD_ID_LINE.exec(text)?.[1]
-  if (boardId) {
+  if (branches.length === 0 || branchUnreadable(text)) return false
+  for (const boardId of boardIdsOf(text)) {
     if (statuses === null) return false
-    const status = statuses.get(boardId)
+    const status = statuses.get(nfc(boardId))
     if (status !== undefined && status !== "done") return false
     // 보드에 항목이 없으면 done 을 먼저 비운 것일 수도, 아직 띄우지 않은 것일 수도 있다. 머지된 PR 이 있어야 끝난 것으로 본다
     if (status === undefined && !branches.every((branch) => mergedHas(branch, specMtime))) return false
   }
-  if (branches.some((branch) => openHeads.has(branch))) return false
+  if (branches.some((branch) => openHeads.has(nfc(branch)))) return false
   return !branches.some((branch) => remoteHas(branch) || worktreeHas(branch))
 }
 
-// 보드 파일 본문에 이름이 들어 있거나 .keep 에 한 줄로 적혀 있는지.
+// 보드 파일 본문에 이름이 들어 있거나 .keep 에 한 줄로 적혀 있는지. 한글의 정규형(NFC, NFD)이 달라도 같은 이름이다
 function referenced(name: string, boardText: string, keepLines: Set<string>): boolean {
-  return boardText.includes(name) || keepLines.has(name)
+  return boardText.includes(name) || nfc(boardText).includes(nfc(name)) || keepLines.has(name)
 }
 
 // 다른 후보 안에 든 후보는 뺀다. 폴더를 옮기면 그 안의 파일은 함께 가기 때문이다.
@@ -308,7 +308,7 @@ function runOut(argv: string[], cwd: string): { code: number; out: string } {
   return { code: done.code, out: done.stdout }
 }
 
-// 열린 PR 의 head 브랜치 집합. 읽지 못하면 null 이다.
+// 열린 PR 의 head 브랜치 집합(NFC). 읽지 못하면 null 이다.
 function openPrHeads(repo: string): Set<string> | null {
   const got = jsonResult<unknown>(github().pulls.list({ state: "open", limit: 200, fields: "headRefName" }, { cwd: repo, timeoutMs: RUN_TIMEOUT_MS, cache: false }))
   if (!got.ok || !Array.isArray(got.data)) return null
@@ -316,7 +316,7 @@ function openPrHeads(repo: string): Set<string> | null {
   for (const row of got.data) {
     const head = (row as { headRefName?: unknown } | null)?.headRefName
     if (typeof head !== "string") return null
-    heads.add(head)
+    heads.add(nfc(head))
   }
   return heads
 }
@@ -337,7 +337,7 @@ function mtimeSec(target: string): number {
   return statSync(target).mtimeMs / 1000
 }
 
-// 워크트리가 쓰는 브랜치. rebase 로 멈춘 워크트리는 git 이 브랜치를 내지 않아 rebase 상태와 띄우기 기록의 브랜치로 본다. 읽지 못하면 null 이다
+// 워크트리가 쓰는 브랜치(NFC). rebase 로 멈춘 워크트리는 git 이 브랜치를 내지 않아 rebase 상태와 띄우기 기록의 브랜치로 본다. 읽지 못하면 null 이다
 function worktreeBranches(repo: string): Set<string> | null {
   const listed = runOut([gitBin(), "worktree", "list", "--porcelain"], repo)
   if (listed.code !== 0) return null
@@ -345,8 +345,8 @@ function worktreeBranches(repo: string): Set<string> | null {
   for (const block of listed.out.split("\n\n")) {
     const path = /^worktree (.*)$/m.exec(block)?.[1]
     const branch = /^branch refs\/heads\/(.*)$/m.exec(block)?.[1]
-    if (branch) found.add(branch)
-    else if (path) for (const name of [rebasingBranch(path), ...launchesAt(repo, path).map((launch) => launch.branch)]) if (name) found.add(name)
+    if (branch) found.add(nfc(branch))
+    else if (path) for (const name of [rebasingBranch(path), ...launchesAt(repo, path).map((launch) => launch.branch)]) if (name) found.add(nfc(name))
   }
   return found
 }
@@ -495,8 +495,8 @@ async function candidates(args: Args, repo: string, orch: string, previews: stri
         err(`orca 로 살아 있는 dispatch 의 지시서를 읽지 못해 지시서는 옮기지 않는다: ${reason}; ${specRetry(repo, args.run)}`)
       } else {
         // --exit-code 는 그 이름의 브랜치가 없을 때만 2 다. 네트워크나 인증 실패를 원격에 없다고 읽으면 쓰는 지시서를 옮긴다
-        const remoteHas = (b: string) => runOut([gitBin(), "ls-remote", "--exit-code", "--heads", "origin", b], repo).code !== 2
-        const worktreeHas = (b: string) => checkedOut.has(b)
+        const remoteHas = (b: string) => [...new Set([b, nfc(b), b.normalize("NFD")])].some((name) => runOut([gitBin(), "ls-remote", "--exit-code", "--heads", "origin", name], repo).code !== 2)
+        const worktreeHas = (b: string) => checkedOut.has(nfc(b))
         // 읽지 못하면 머지되지 않은 것으로 본다. 쓰는 지시서를 옮기는 쪽보다 남기는 쪽이 안전하다
         // 지시서를 만든 뒤에 머지된 PR 만 센다. 같은 브랜치 이름을 다시 쓴 새 지시서가 옛 PR 때문에 옮겨지지 않게 한다
         const mergedHas = (b: string, since: number) => {
