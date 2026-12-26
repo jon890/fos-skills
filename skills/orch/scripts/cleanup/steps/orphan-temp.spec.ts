@@ -353,6 +353,30 @@ describe("REQ11: 명령 없이 만든 임시 워크트리", () => {
     })
   }
 
+  test("reftable 저장소처럼 멈춘 커밋이 파일로 없어도 남은 작업이고, 읽지 못하면 모름이다. 브랜치 워크트리도 같다", async () => {
+    const paths = [plainTemp(), worktree("feat-b", { commits: 0, push: false })]
+    const run = fx.git.run
+    for (const [name, work] of [
+      ["CHERRY_PICK_HEAD", "cherry-pick"],
+      ["REVERT_HEAD", "revert"],
+    ]) {
+      const answered = async (code: number, stdout: string) => {
+        fx.git.run = (args, call) => (args.includes("--verify") && args.includes(name) ? { code, stdout, stderr: "", timedOut: false } : run.call(fx.git, args, call))
+        await runSweep(["--orphans", "--apply"])
+        return paths.map((path) => entries()[path])
+      }
+      for (const entry of await answered(0, `${"a".repeat(40)}\n`)) {
+        assert.equal(entry.verdict, "notify", why(entry))
+        assert.match(why(entry), new RegExp(`진행 중인 ${work}`))
+      }
+      for (const entry of await answered(128, "")) {
+        assert.equal(entry.verdict, "keep", why(entry))
+        assert.match(why(entry), new RegExp(`${name}\\)을 읽지 못했다`))
+      }
+      for (const entry of await answered(1, "")) assert.equal(entry.verdict, "delete", why(entry))
+    }
+  })
+
   test("worker 가 브랜치를 놓고 끝난 워크트리는 그 브랜치의 PR 이 열려 있으면 남긴다", async () => {
     const path = worktree("feat-w")
     const head = git("-C", path, "rev-parse", "HEAD")

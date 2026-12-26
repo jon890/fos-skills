@@ -499,8 +499,10 @@ export async function collectOrphans({ repo, base, allWorkers, now = Date.now(),
           else Object.assign(temp, { autostash: stopped.autostash, unread: stopped.unread })
           if ("failed" in stopped) checks.changes = worst(checks.changes, unknown(temp.unread!))
           else if (stopped.name) checks.changes = block(`${left}진행 중인 ${stopped.name === "am" ? "git am" : stopped.name}`)
+          else if (stopped.unread) checks.changes = worst(checks.changes, unknown(stopped.unread))
         } else if ("failed" in stopped) checks.changes = worst(checks.changes, unknown(`진행 중인 git 작업이 있는지 확인하지 못했다 (${stopped.failed})`))
-        else if (stopped.sequence) checks.changes = stopped.unread ? unknown(stopped.unread) : block(`${left}진행 중인 ${stopped.sequence.name}`)
+        else if (stopped.unread && (stopped.sequence || stopped.name === null)) checks.changes = unknown(stopped.unread)
+        else if (stopped.sequence) checks.changes = block(`${left}진행 중인 ${stopped.sequence.name}`)
         // 브랜치를 쥔 채 멈추고 남은 차례는 git 폴더에만 있다. 없을 때는 지문이 전과 같아야 세던 유예가 이어진다
         if ("sequence" in stopped && stopped.sequence) {
           target.sequence = stopped.sequence

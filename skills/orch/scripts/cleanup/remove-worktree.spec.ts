@@ -1622,6 +1622,29 @@ describe("git status 에 안 보이는 진행 중인 일", () => {
     })
   }
 
+  test("reftable 저장소처럼 CHERRY_PICK_HEAD 가 파일로 없어도 지우지 않고, 값을 읽지 못해도 지우지 않는다", async () => {
+    git("-C", wt, "checkout", "-q", "--detach", "origin/main")
+    const run = memoryGit.run
+    const answer = (name: string, done: { code: number; stdout: string; stderr: string }) =>
+      (memoryGit.run = (args, call) => (args.includes("--verify") && args.includes(name) ? { ...done, timedOut: false } : run.call(memoryGit, args, call)))
+    for (const [name, work] of [
+      ["CHERRY_PICK_HEAD", "cherry-pick"],
+      ["REVERT_HEAD", "revert"],
+    ]) {
+      answer(name, { code: 0, stdout: `${"1".repeat(40)}\n`, stderr: "" })
+      const r = await removeWorktree({}, ["--delete-branch"])
+      assert.equal(r.code, 1, r.out)
+      has(r.out, `거부: ${wt} 에 진행 중인 ${work}`)
+      answer(name, { code: 128, stdout: "", stderr: "fatal: 읽기 오류\n" })
+      const unread = await removeWorktree({}, ["--delete-branch"])
+      assert.equal(unread.code, 1, unread.out)
+      has(unread.out, `${name})을 읽지 못했다 (fatal: 읽기 오류)`)
+    }
+    memoryGit.run = run
+    writeFileSync(join(repo, ".git", "worktrees", "wt", "CHERRY_PICK_HEAD"), "깨짐\n")
+    has((await removeWorktree({}, ["--delete-branch"])).out, "CHERRY_PICK_HEAD)을 읽지 못했다")
+  })
+
   test("멈춘 것이 git am 이면 git am 을 끝내는 명령을 알린다", async () => {
     const state = join(repo, ".git", "worktrees", "wt", "rebase-apply")
     mkdirSync(state, { recursive: true })

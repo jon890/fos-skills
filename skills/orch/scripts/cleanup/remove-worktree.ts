@@ -355,18 +355,28 @@ export function stoppedGit(target: string): StoppedGit | { failed: string } {
       return null
     }
   }
+  // 이 값들은 참조라서 reftable 저장소에는 파일이 없다. 값이 없으면 종료 코드 1 이고 출력이 없다.
+  // 파일이 있는데 값을 읽지 못한 것도 -q 로는 똑같이 끝나므로 없는 것으로 보지 않는다
+  const ref = (name: "CHERRY_PICK_HEAD" | "REVERT_HEAD" | "REBASE_HEAD"): string | null => {
+    const done = git(target, ["rev-parse", "-q", "--verify", name])
+    const sha = done.stdout.trim()
+    if (done.code === 0 && sha) return sha
+    if (done.code !== 1 || sha || has(name)) unread = `멈춘 작업의 커밋(${name})을 읽지 못했다${done.stderr.trim() ? ` (${done.stderr.trim().split("\n")[0]})` : ""}`
+    return null
+  }
   const stash = ["rebase-merge/autostash", "rebase-apply/autostash", "MERGE_AUTOSTASH"].find(has)
   const autostash = stash ? text(stash, "멈춘 작업이 치워 둔 변경") : null
   const rebase = has("rebase-merge") || has("rebase-apply")
   // rebase 가 스스로 둔 CHERRY_PICK_HEAD 는 REBASE_HEAD 와 같다. 다르면 rebase 를 멈춘 사이에 사람이 한 cherry-pick 이다
-  const own = rebase && has("CHERRY_PICK_HEAD") && text("CHERRY_PICK_HEAD", "멈춘 작업의 커밋") === text("REBASE_HEAD", "멈춘 rebase 의 커밋")
+  const picked = ref("CHERRY_PICK_HEAD")
+  const pick = picked && rebase && picked === ref("REBASE_HEAD") ? null : picked
+  const revert = pick ? null : ref("REVERT_HEAD")
   // 여러 커밋의 차례에서 하나를 커밋한 뒤에는 sequencer 만 남는다
-  const single = (["CHERRY_PICK_HEAD", "REVERT_HEAD"] as const).find((name) => has(name) && !(own && name === "CHERRY_PICK_HEAD"))
+  const head = pick ?? revert
   let sequence: StoppedGit["sequence"] = null
-  if (single || has("sequencer")) {
+  if (head || has("sequencer")) {
     const todo = (text("sequencer/todo", "멈춘 작업의 차례") ?? "").split("\n").filter((line) => line && !line.startsWith("#"))
-    const name = single === "REVERT_HEAD" || (!single && todo[0]?.startsWith("revert")) ? "revert" : "cherry-pick"
-    const head = single ? text(single, "멈춘 작업의 커밋") : null
+    const name = revert || (!head && todo[0]?.startsWith("revert")) ? "revert" : "cherry-pick"
     sequence = { name, steps: todo.length || !head ? todo : [`${name === "revert" ? "revert" : "pick"} ${head}`] }
   }
   const name = has("rebase-apply/applying") ? "am" : rebase ? "rebase" : has("MERGE_AUTOSTASH") || has("MERGE_HEAD") ? "merge" : (sequence?.name ?? (has("BISECT_LOG") ? "bisect" : null))
@@ -377,8 +387,8 @@ export function stoppedGit(target: string): StoppedGit | { failed: string } {
 export function stoppedWork(target: string): string | null {
   const found = stoppedGit(target)
   if ("failed" in found) return `커밋 안 된 변경이 있는지 확인하지 못했다(${found.failed})`
-  const { name } = found
-  if (name === null) return null
+  const { name, unread } = found
+  if (name === null) return unread && `커밋 안 된 변경이 있는지 확인하지 못했다(${unread})`
   // 바뀐 내용이 없는 차례에서 --continue 는 실패하고 --skip 을 쓰라고 한다
   const skip = name === "cherry-pick" || name === "revert" ? `(바뀐 내용이 없는 차례는 \`git ${name} --skip\` 으로)` : ""
   const finish = name === "bisect" ? "`git bisect reset` 으로" : `\`git ${name} --continue\` 나 \`git ${name} --abort\` 로${skip}`

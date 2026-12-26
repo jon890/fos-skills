@@ -335,7 +335,7 @@ git 은 무시 파일이 있어도 워크트리 삭제를 막지 않는다. 그�
 - **stash**: 통과다. stash 는 저장소에 남아 워크트리를 지워도 사라지지 않는다.
 - **커밋이 모두 기준에 있다**: 대신 "원격에 없는 커밋" 을 본다.
 - **커밋 안 된 변경이 없다**: 멈춘 rebase, `git am`, merge, cherry-pick, revert, bisect 도 남은 작업으로 센다. rebase 나 bisect 중인 브랜치 워크트리도 detached 로 보이기 때문이다. 충돌을 풀고 커밋만 남은 merge 는 상태가 깨끗할 수 있어 `MERGE_HEAD` 로 본다.
-- **멈춘 cherry-pick 과 revert**: 이것도 상태가 깨끗할 수 있어 `CHERRY_PICK_HEAD`, `REVERT_HEAD`, `sequencer` 가운데 하나라도 있는지 본다. 여러 커밋의 차례에서 하나를 커밋한 뒤에는 `sequencer` 만 남는다. rebase 를 멈춘 사이에 한 것도 센다. rebase 가 스스로 둔 `CHERRY_PICK_HEAD` 는 `REBASE_HEAD` 와 같아서 뺀다.
+- **멈춘 cherry-pick 과 revert**: 이것도 상태가 깨끗할 수 있어 `CHERRY_PICK_HEAD`, `REVERT_HEAD`, `sequencer` 가운데 하나라도 있는지 본다. 여러 커밋의 차례에서 하나를 커밋한 뒤에는 `sequencer` 만 남는다. rebase 를 멈춘 사이에 한 것도 센다. rebase 가 스스로 둔 `CHERRY_PICK_HEAD` 는 `REBASE_HEAD` 와 같아서 뺀다. 세 `_HEAD` 는 reftable 저장소에 파일로 없어 `git rev-parse` 로 읽고, 읽지 못하면 모름이다.
 
 끝나는 조건에 따라 유예가 다르다.
 
