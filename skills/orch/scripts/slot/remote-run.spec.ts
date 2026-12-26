@@ -6,7 +6,7 @@ import { join } from "node:path"
 import { test } from "node:test"
 import { MemoryGit } from "../../../../modules/testkit/git-memory.ts"
 import { tempDir } from "../../../../modules/testkit/temp.ts"
-import { GRADLE_STALE_DAYS, SETUP_FAILED, depsFailure, depsPlan, gradleHash, gradleSweepLine, judge, lockHash, packList, remoteArgv, remoteScript, shortCommand } from "./remote-run.ts"
+import { GRADLE_STALE_DAYS, SETUP_FAILED, depsFailure, depsPlan, gradleHash, gradleSweepLine, heldOutput, judge, lockHash, packList, remoteArgv, remoteScript, shortCommand } from "./remote-run.ts"
 import type { Deps } from "./remote-run.ts"
 import { exitCode, remoteLog, wrappedArgs } from "../../../../scripts/run-tests.ts"
 
@@ -367,4 +367,24 @@ test("브라우저 리비전은 remote.deps 폴더의 playwright-core 에서 읽
 test("npm 폴더만 있으면 pnpm 이 없는 원격에서도 돌도록 pnpm 의 버전을 묻지 않는다", () => {
   const script = remoteScript(["x"], "nonce", { lockHash: null, deps: [{ dir: "web", manager: "npm", hash: "n1" }] })
   assert.doesNotMatch(script, /pm --version/)
+})
+
+test("맨 위 폴더를 remote.deps 에 적어도 그 lock 을 보내는 파일 이름 그대로 찾는다", (t) => {
+  const repo = webRepo(t, { "package.json": "{}", "package-lock.json": "{}" })
+  const sent = ["package.json", "package-lock.json"]
+  const [root] = depsPlan(repo, ["."], (path) => sent.includes(path))
+  assert.ok("manager" in root, JSON.stringify(root))
+  assert.equal(root.manager, "npm")
+})
+
+test("미룬 표준 오류는 열 때 온 순서대로 한 번만 내고, 연 뒤에는 바로 낸다", () => {
+  const shown: string[] = []
+  const out = heldOutput((text) => shown.push(text))
+  out.write("a")
+  out.write("b")
+  assert.deepEqual(shown, [])
+  out.open()
+  out.open()
+  out.write("c")
+  assert.deepEqual(shown, ["a", "b", "c"])
 })

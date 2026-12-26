@@ -1578,11 +1578,11 @@ describe("맥 상태 방식의 자리 잡기", () => {
       assert.equal((await each.claimMachine(true)).ok, true)
     }
     const [a, b, c] = all
-    const waiter = queue(104, 4)
+    const waiter = queue(104)
     await waiter.register(false)
-    writeFileSync(join(slots, "allowance.state"), JSON.stringify({ capacity: 4, raisedAt: T, last: "short" }))
+    writeFileSync(join(slots, "allowance.state"), JSON.stringify({ capacity: 6, raisedAt: T, last: "short" }))
     await a.cleanup()
-    assert.equal(allowance().capacity, 4, "기다리는 검사가 있다")
+    assert.equal(allowance().capacity, 6, "기다리는 검사가 있다")
     await waiter.cleanup()
     await b.cleanup()
     assert.equal(allowance().capacity, 2, "c 의 무게와 b 가 반납한 무게")
