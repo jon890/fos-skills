@@ -95,6 +95,32 @@ describe("queue 출력의 다음 할 일", () => {
     }
   })
 
+  test("CI 때문에 묶음에서 빠진 PR 은 이유에 적힌 묶음 PR 의 실패 로그를 보고 다시 맡기라고 한다", () => {
+    const failed = "실패한 묶음 PR 은 #90 이다. 실패 로그는 orch ci log 90 로 본다"
+    for (const reason of [
+      `#7 을 혼자 검사해도 실패했지만 기본 브랜치가 정상이라는 증거는 없다. 실패한 체크: Tests. ${failed}`,
+      `#6 과 함께 있으면 실패한다. #7 을 혼자 검사해도 실패했다. #6 은 먼저 머지했다. 이 PR 의 변경 때문이다. 실패한 체크: Tests. ${failed}`,
+      `혼자 실패한 PR 이 둘이고 기본 브랜치가 정상이라는 증거가 없다. 어느 PR 때문인지는 적지 않는다. ${failed}`,
+      `기본 브랜치가 깨졌다. 기준 커밋에서도 같은 체크가 실패했다: Tests. 어느 PR 때문인지는 적지 않는다. ${failed}`,
+      "#6, #7 를 함께 검사한 묶음이 통과하지 못했다. 어느 PR 때문인지는 모른다: 실패한 체크 1 개: Tests(FAILURE). 실패 로그는 orch ci log 90 로 본다",
+    ]) {
+      const line = `STOP 7 묶음 b1 에서 뺐다: ${reason}`
+      assert.equal(
+        splitNext(addNext(line, MERGE_NEXT)).action,
+        "`orch ci log 90` 로 원인을 보고 고친 뒤, Draft 면 Ready 로 바꿔 `orch queue merge 7` 로 걸거나 다시 묶음으로 맡긴다(`orch queue merge --batch <PR>...`)",
+        line,
+      )
+    }
+  })
+
+  test("묶음 PR 번호가 없는 이유와 묶음이 아닌 PR 의 안내는 그대로다", () => {
+    const action = (line: string) => splitNext(addNext(line, MERGE_NEXT)).action
+    const alone = "`orch ci log 7` 로 원인을 보고 고쳐 push 한 뒤 `orch queue merge 7`"
+    assert.equal(action("STOP 7 실패한 체크 1 개: Tests(FAILURE). 실패 로그는 orch ci log 7 로 본다"), alone)
+    assert.equal(action("STOP 7 묶음 b1 에서 뺐다: #7 을 혼자 검사해도 실패했지만 기본 브랜치가 정상이라는 증거는 없다. 실패한 체크: Tests"), alone)
+    assert.equal(action("STOP 7 묶음 b1 에서 뺐다: 혼자 실패한 PR 이 둘이고 기본 브랜치가 정상이라는 증거가 없다. 어느 PR 때문인지는 적지 않는다"), "이유를 고친 뒤 그 PR 만 다시 건다")
+  })
+
   test("PR 셋 묶음의 SKIP 은 가운데 PR 을 빼는 명령을 만들지 않는다", () => {
     const action = splitNext(addNext("SKIP 103 묶음의 앞 PR 101 가 머지되지 않았다", MERGE_NEXT)).action ?? ""
     assert.match(action, /모두 같은 순서로/)

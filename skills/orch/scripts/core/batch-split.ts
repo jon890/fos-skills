@@ -4,6 +4,9 @@
 import type { Batch, BatchEvidence } from "./batches.schema.ts"
 import { FAILED_CONCLUSIONS, FAILED_STATES } from "./checks.ts"
 
+// 합친 사본 검사가 실패했을 때 쓰는 체크 이름. 큐가 직접 돌리는 검사라 묶음 PR 의 CI 에는 실패 로그가 없다
+export const VERIFY_CHECK = "verify-merged"
+
 // success 만 기본 브랜치가 정상이라는 증거다. skipped 는 건너뛴 체크라 증거가 아니다.
 export type CheckOutcome = "success" | "failure" | "skipped" | "missing"
 
@@ -18,6 +21,8 @@ export type AloneFailure = { pr: number; checks: readonly string[] }
 
 // 지금 실패한 묶음 하나를 나누는 데 필요한 사실
 export type SplitFacts = {
+  // 이번에 실패한 묶음 PR 번호. 이유에 적는다. 모르면 null 이고 이유에 번호가 없다
+  pull: number | null
   // 아직 이 묶음에 남은 구성 PR. 합친 순서다
   prs: readonly number[]
   // 이번에 실패한 체크. 통과했거나 아직인 체크는 넣지 않는다
@@ -106,8 +111,16 @@ function unexplained(item: AloneFailure, facts: SplitFacts): boolean {
 
 const listed = (prs: readonly number[]): string => prs.map((pr) => `#${pr}`).join(", ")
 
-function dropReason(pr: number, blame: boolean, after: readonly number[], checks: readonly string[]): string {
-  const failed = `실패한 체크: ${checks.join(", ")}`
+// 이유 끝에 붙일 실패한 묶음 PR 번호. Draft 인 구성 PR 에는 CI 가 돌지 않아 실패 로그가 묶음 PR 에만 있다.
+// `실패 로그는 orch ci log <번호> 로 본다` 는 STOP 줄의 할 일(lib/help/queue.ts)이 읽는다
+function failedPull(pull: number | null, checks: readonly string[]): string {
+  if (pull === null) return ""
+  const log = checks.some((name) => name !== VERIFY_CHECK) ? `. 실패 로그는 orch ci log ${pull} 로 본다` : ""
+  return `. 실패한 묶음 PR 은 #${pull} 이다${log}`
+}
+
+function dropReason(pr: number, blame: boolean, after: readonly number[], checks: readonly string[], pull: number | null): string {
+  const failed = `실패한 체크: ${checks.join(", ")}${failedPull(pull, checks)}`
   const together = after.length > 0 ? `${listed(after)} 과 함께 있으면 실패한다. ` : ""
   const merged = after.length > 0 ? ` ${listed(after)} 은 먼저 머지했다.` : ""
   if (blame && after.length > 0) return `${together}#${pr} 을 혼자 검사해도 실패했다.${merged} 이 PR 의 변경 때문이다. ${failed}`
@@ -126,8 +139,11 @@ export function removalReason(batch: Batch, pr: number): string | null {
   const checks = alone.checks.filter((name) => name)
   const pulls = [...batch.past, ...(batch.current ? [batch.current] : [])]
   const tree = pulls.find((pull) => pull.prs.includes(pr) && pull.baseCommit === alone.baseCommit)?.tree ?? ""
+  // 뺀 PR 은 다시 묶지 않으므로 그 PR 이 든 마지막 묶음이 혼자 검사해 실패한 묶음이다. 앞의 것은 여럿을 함께 검사한 묶음이다
+  const failedOn = pulls.findLast((pull) => pull.prs.includes(pr) && pull.baseCommit === alone.baseCommit && !pull.merged)
   const baseTree = baseContentTree(batch, alone.baseCommit)
   const facts: SplitFacts = {
+    pull: failedOn?.pr ?? null,
     prs: [pr],
     failed: checks.map((name) => ({ name, outcome: "failure", run: null })),
     baseChecks: [],
@@ -148,7 +164,7 @@ export function removalReason(batch: Batch, pr: number): string | null {
     baseTree,
   }
   const blame = checks.length > 0 && checks.every((name) => covered(name, facts))
-  return dropReason(pr, blame, facts.mergedPartners, checks)
+  return dropReason(pr, blame, facts.mergedPartners, checks, facts.pull)
 }
 
 // 실패한 잡을 한 번 다시 돌릴지, 기준 커밋도 깨져 멈출지, 반으로 나눌지, 혼자 남은 PR 을 뺄지를 정한다
@@ -160,7 +176,7 @@ export function nextSplit(facts: SplitFacts): SplitAction {
   const failed = unique(facts.failed.map((check) => check.name))
   const broken = failed.filter((name) => facts.baseChecks.some((check) => check.name === name && check.outcome === "failure"))
   if (broken.length > 0) {
-    return { kind: "stop", reason: `기본 브랜치가 깨졌다. 기준 커밋에서도 같은 체크가 실패했다: ${broken.join(", ")}. 어느 PR 때문인지는 적지 않는다` }
+    return { kind: "stop", reason: `기본 브랜치가 깨졌다. 기준 커밋에서도 같은 체크가 실패했다: ${broken.join(", ")}. 어느 PR 때문인지는 적지 않는다${failedPull(facts.pull, failed)}` }
   }
   if (facts.prs.length >= 2) {
     const parts = splitHalf(facts.prs)
@@ -173,11 +189,11 @@ export function nextSplit(facts: SplitFacts): SplitAction {
     if (!blame && priors.length > 0) {
       return {
         kind: "stop",
-        reason: "혼자 실패한 PR 이 둘이고 기본 브랜치가 정상이라는 증거가 없다. 기본 브랜치가 깨졌을 수 있다. 어느 PR 때문인지는 적지 않는다",
+        reason: `혼자 실패한 PR 이 둘이고 기본 브랜치가 정상이라는 증거가 없다. 기본 브랜치가 깨졌을 수 있다. 어느 PR 때문인지는 적지 않는다${failedPull(facts.pull, failed)}`,
       }
     }
     const after = [...facts.mergedPartners]
-    return { kind: "drop", pr, blame, after, checks: failed, reason: dropReason(pr, blame, after, failed) }
+    return { kind: "drop", pr, blame, after, checks: failed, reason: dropReason(pr, blame, after, failed, facts.pull) }
   }
   return { kind: "stop", reason: "나눌 PR 이 없다" }
 }
