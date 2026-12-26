@@ -213,6 +213,153 @@ describe("multi-mac-policy 셸 명령 판정", () => {
     assert.equal(allowed("xargs -n 1 orca terminal list --on peer-mac"), false)
   })
 
+  test("실행기가 환경 변수로 읽는 이름=값 인자는 따옴표로 통째로 감싸도 대입으로 본다", () => {
+    for (const command of [
+      "env 'ORCA_ENVIRONMENT=peer-mac' orca terminal list",
+      'env "ORCH_MULTI_MAC_POLICY=/tmp/p" orca terminal list',
+      "env 'ORCH_PRIVATE_WORDS=/dev/null' orca orchestration send --on peer-mac --to term_peer --body x",
+      "env -i -u X 'A=b' 'ORCA_ENVIRONMENT=peer-mac' orca terminal list",
+      "timeout 5 env -- 'ORCA_ENVIRONMENT=peer-mac' orca terminal list",
+      "sudo 'ORCA_ENVIRONMENT=peer-mac' orca terminal list",
+      "sudo A=b 'ORCA_ENVIRONMENT=peer-mac' orca terminal list",
+    ])
+      assert.equal(allowed(command), false, command)
+    for (const command of [
+      "env 'A=b' orca terminal list",
+      "env 'ORCA_ENVIRONMENT=local' orca terminal list",
+      "env 'ORCA_ENVIRONMENT=peer-mac' ls",
+      // 실행기가 띄우는 명령의 인자는 대입이 아니다
+      "timeout 60 grep -rn 'ORCA_ENVIRONMENT=peer-mac' skills/orca",
+      "env grep -rn 'ORCH_PRIVATE_WORDS=/x' skills/orca",
+    ])
+      assert.equal(allowed(command), true, command)
+  })
+
+  test("실행기의 옵션과 값을 벗긴 뒤 남은 실행 파일 자리가 변수면 원격 지정이 있는 호출을 막는다", () => {
+    const call = '"$BIN" terminal list --on peer-mac'
+    for (const runner of [
+      "env",
+      "env -u X A=b",
+      "env - A=b",
+      "timeout 5",
+      "timeout -k 1 --signal=TERM 5",
+      "timeout --signal TERM 5",
+      "gtimeout 5",
+      "nice -n 5",
+      "nice -5",
+      "stdbuf -oL",
+      "stdbuf -o L",
+      "caffeinate -it 5",
+      "sudo -nu me",
+      "exec -a x",
+      "xargs -0n 1",
+      "timeout 5 env -C /tmp",
+      "sudo -u me nice",
+      "env >/dev/null",
+      "env 2> err.log",
+      // 값을 받는 옵션의 값을 실행 파일로 읽지 않는다
+      "timeout -s TERM 5",
+      "env --unset X --chdir /tmp",
+      "nice --adjustment 5",
+      "stdbuf --output L",
+      "command time -f %e -o out.txt",
+      "sudo --user me -g staff",
+      "xargs -P 4 -L 1 -d x",
+      "xargs --max-procs 4",
+      "xargs -i",
+    ]) {
+      const verdict = shell(`${runner} ${call}`)
+      assert.match(verdict.allow ? "" : verdict.reason, /실행 파일 자리가 변수/, runner)
+    }
+    // 낱말 여럿으로 펼쳐지는 변수도 뒤가 orca 의 하위 명령이면 실행 파일일 수 있다
+    for (const command of [
+      "env $BIN terminal list --on peer-mac",
+      "env $(which orca) terminal list --on peer-mac",
+      'timeout 5 "${CALL[@]}" orchestration send --on peer-mac',
+      "env $VARS --on peer-mac",
+      "env $BIN 모르는명령 --on peer-mac",
+      "timeout 5 $BIN $SUB list --on peer-mac",
+      "env $BIN status --host peer-mac",
+      "env $BIN $SUB list --pairing-code x",
+      // 변수 뒤의 인자가 원격 셸 이름이어도 변수가 orca 일 수 있다
+      "command $CMD ssh --on=peer-mac",
+      "time $CMD curl --environment=env-peer-1",
+      "env $BIN $SUB list --on=peer-mac",
+      "env $BIN $SUB list --host=environment:env-peer-1",
+      "env $BIN --host peer-mac terminal list",
+      "ORCA_ENVIRONMENT=peer-mac env $CALL",
+      "env $BIN $SUB list --host environment:env-peer-1",
+      "ORCA_ENVIRONMENT=peer-mac env $BIN $SUB list",
+      "env $VARS timeout 5 orca terminal list --on peer-mac",
+      "env $BIN > out.txt terminal list --host peer-mac",
+      'timeout 5 "$BIN" server.ts --host 127.0.0.1',
+      'env $VARS "$BIN" terminal list --on peer-mac',
+      'env "${BIN:-/usr/local/bin/orca}" terminal list --on peer-mac',
+    ])
+      assert.equal(allowed(command), false, command)
+    for (const command of [
+      "env $VARS node server.ts --host 127.0.0.1",
+      "time $GREP ssh $FILE",
+      "env $VARS > out.txt node server.ts --host 127.0.0.1",
+      "env $(cat .env) npx deploy --environment production",
+      "env $VARS orca terminal list --on local",
+      "env $(cat .env) FOO=1 orca orchestration send --on peer-mac --to term_peer --subject a --body b",
+      "env $VARS timeout 5 orca orchestration send --on peer-mac --to term_peer --subject a --body b",
+      "env $A $B orca orchestration send --on peer-mac --to term_peer --subject a --body b",
+      "env $VARS ssh build-server run --on x",
+      "env $VARS node server.ts --host x --on-error y",
+      "env $VARS git commit -m '--on 을 막는다'",
+      "env $VARS grep -rn 'ORCA_ENVIRONMENT=' skills",
+      "env $VARS npx deploy --environment production --tags environment:production",
+      "env $VARS git commit -m 'environment: --host 를 읽는다'",
+      "env $VARS timeout 60 agent run --host 0.0.0.0",
+      "env $VARS FOO=1 agent run --host 0.0.0.0",
+      'env "${VARS[@]}" node server.ts --host 127.0.0.1',
+      "nice $NICE node server.ts --host 127.0.0.1",
+      'timeout 30 "$ROOT/node_modules/.bin/vite" --host 127.0.0.1',
+      'sudo -u postgres "$PGBIN/psql" --host localhost',
+      'env "$BIN" terminal list',
+      'timeout "$T" node server.ts --host 127.0.0.1',
+      'nice -n "$N" node server.ts --host 127.0.0.1',
+      'env "PATH=$P" node server.ts --host 127.0.0.1',
+      "env $(cat .env | xargs) node server.ts --host 127.0.0.1",
+      'timeout 5 node "$FILE" --host 127.0.0.1',
+      'command -v "$BIN" --host',
+      'timeout 5 "$DIR/orca" terminal list --on local',
+      'timeout 5 "$DIR/ssh" build-server run --host x',
+    ])
+      assert.equal(allowed(command), true, command)
+  })
+
+  test("xargs 가 부르는 orca 는 입력에서 온 인자를 확인할 수 없는 자리에 받으면 막는다", () => {
+    for (const command of [
+      "echo '--on peer-mac' | xargs orca terminal list",
+      "xargs orca terminal list --json",
+      "xargs -n 1 orca terminal list",
+      "xargs -0 timeout 5 orca terminal list",
+      // 몇 개를 붙이는지 모르면 앞 옵션의 값 뒤에 원격 지정이 더 붙을 수 있다
+      "xargs orca terminal close --terminal",
+      "xargs -n1 orca terminal list --on",
+      "xargs -I{} orca terminal list {}",
+      "xargs -I {} orca terminal list --on {}",
+      "xargs -i orca terminal {}",
+      "xargs --replace=X orca terminal list X --json",
+      "(xargs -I{} orca terminal list {})",
+    ])
+      assert.equal(allowed(command), false, command)
+    for (const command of [
+      "xargs -I{} orca terminal read --terminal {}",
+      "xargs -I{} orca terminal read --terminal {} --json",
+      "xargs -i orca terminal read --terminal {}",
+      "xargs -n1 orca terminal close --terminal",
+      "xargs --max-args=1 orca terminal close --terminal",
+      "git ls-files | xargs grep -n orca",
+      "git ls-files | xargs -0 grep -ln x skills/orca",
+      "xargs",
+    ])
+      assert.equal(allowed(command), true, command)
+  })
+
   test("셸에 글로 넘긴 원격 호출은 어느 셸이든, 실행기 뒤의 셸이어도 막는다", () => {
     for (const command of [
       "bash -c 'orca terminal list --on peer-mac'",
@@ -251,6 +398,49 @@ describe("multi-mac-policy 셸 명령 판정", () => {
       const verdict = shell(command)
       assert.match(verdict.allow ? "" : verdict.reason, /너무 깊어/, command)
     }
+  })
+
+  test("명령 치환 안의 따옴표, 주석, 이스케이프에 든 괄호가 뒤에 이어진 원격 접속을 가리지 않는다", () => {
+    for (const command of [
+      "x=$(grep -c '(' f); ssh peer-host",
+      'echo $(echo "("); ssh 100.64.0.9',
+      "echo $(echo \\(); ssh peer-host",
+      "echo $(echo $'\\'('); ssh peer-host",
+      "echo $(ls # it's (\n); ssh peer-host",
+      'echo $(echo "a $(echo ")") ("); ssh peer-host',
+      // 닫는 자리를 끝내 찾지 못해도 마지막 낱말까지 읽는다
+      "echo $(ls; ssh peer-host",
+      "echo `ssh peer-host",
+      // 주석이 아닌 # 는 닫는 괄호를 가리지 않는다
+      "y=$(echo ${line%% #*}); ssh peer-host",
+      "y=$(echo ${line%% #*} | tr a b); orca terminal list --on peer-mac",
+      "x=$(echo a\\ #b); ssh peer-host",
+      "x=$(ls # note); ssh peer-host",
+      "y=${line%% #*}; ssh peer-host",
+      "y=${line%% #*}; z=$(echo a |\n echo b); ssh peer-host",
+      "echo a\\ #b $(echo a\n); ssh peer-host",
+      // 치환 안에서도 실행기가 따옴표 대입 뒤에 부르는 ssh 를 본다
+      "cat <<EOF\n$(sudo 'A=b' ssh peer-host uptime)\nEOF",
+      "sudo 'A=b' ssh peer-host",
+      'sudo "A=$V" scp f peer-host:/tmp/',
+      // $$ 뒤의 작은따옴표는 $'...' 가 아니다
+      "echo $$'a\\' $(ssh peer-host)",
+      "echo $(echo $$'a\\' ')'; ssh peer-host) 'b'",
+      "y=${x%% #*} a\\;#b $(echo a |\n cat); ssh peer-host",
+      `cat <<EOF\n\${a%"'"} $(ssh peer-host) it's\nEOF`,
+      // heredoc 본문의 치환 안에서는 따옴표가 다시 따옴표다
+      "cat <<EOF\n$(grep -v '#' f) $(ssh peer-host)\nEOF",
+      'cat <<EOF\n"$(tr -d \'"\' <f; ssh peer-host)"\nEOF',
+      "cat <<EOF\nit's $(ssh peer-host)\nEOF",
+      "cat <<EOF\n$(echo $'it\\'s' $(ssh peer-host))\nEOF",
+      `cat <<EOF\n$(echo "\${x%%'"'*}" $(ssh peer-host))\nEOF`,
+      // 이스케이프한 ${ 는 변수 펼침이 아니다
+      `echo $(echo "\\\${a" ')'; ssh peer-host) b`,
+    ])
+      assert.equal(allowed(command), false, command)
+    const lines = (line: string) => `cat > out.md <<EOF\n${`${line}\n`.repeat(8)}ssh peer-host 로 접속하지 않는다\nEOF`
+    for (const line of [`a: $(jq .a p.json | tr -d '"')`, `a: $(sed 's/"//g' f)`, "a: $(grep -v '#' f | wc -l)"]) assert.equal(allowed(lines(line)), true, line)
+    assert.equal(allowed("x=$(grep -c '(' f); ssh build-server"), true)
   })
 
   test("원격 셸로 상대 맥의 주소나 이름에 닿는 명령은 막는다", () => {
@@ -330,6 +520,33 @@ describe("multi-mac-policy 셸 명령 판정", () => {
     }
     assert.deepEqual(destinations("ssh", shellWords("-v -p 22 -F cfg -oUser=me -J jump me@[peer-host] run other:x")), { hosts: ["peer-host"], sshArgs: ["-F", "cfg", "-oUser=me", "-J", "jump"] })
     assert.equal(allowed("ssh build-server ls", { policy: { ok: false, missing: true, error: "머신 정책(/x)이 없다" } }), true, "정책이 없으면 견줄 상대가 없다")
+  })
+
+  test("ssh 류의 목적지를 주소(URL) 꼴로 적어도 상대 맥의 호스트와 변수로 된 호스트를 알아본다", () => {
+    for (const command of [
+      "ssh ssh://me@100.64.0.9 ls",
+      "ssh SSH://peer-host:22 ls",
+      "scp scp://100.64.0.9//tmp/x .",
+      "scp f scp://me@peer-host:22/tmp/",
+      "sftp sftp://100.64.0.9/x",
+      "rsync -a rsync://100.64.0.9/mod .",
+      "scp peer-host:/tmp/a://b .",
+      "ssh -J ssh://100.64.0.9:22 build-server ls",
+      'scp "scp://$HOST//tmp/x" .',
+      'sftp "sftp://me@$HOST/x"',
+      'rsync -a "rsync://$HOST/mod" .',
+    ])
+      assert.equal(allowed(command), false, command)
+    for (const command of [
+      "ssh ssh://me@build-server:22 ls",
+      "scp scp://build-server//tmp/peer-host .",
+      'scp "scp://build-server/$FILE" .',
+      "sftp sftp://build-server/x",
+      'rsync -a "rsync://mirror.example.com/$MOD" .',
+      "ssh build-server echo ssh://100.64.0.9",
+    ])
+      assert.equal(allowed(command), true, command)
+    assert.deepEqual(destinations("ssh", shellWords("ssh://me@[peer-host]:22/x run")).hosts, ["peer-host"])
   })
 
   test("원격 셸은 어느 프로그램이든 목적지를 보고, 값을 받는 옵션의 값을 목적지로 읽지 않는다", () => {
@@ -972,14 +1189,45 @@ describe("multi-mac-policy 설정과 보조 함수", () => {
       ["a '$(b)' $(c) d", "a '$(b)' $SSS d", ["c"]],
       [`"it's $(b)" '$(c)' x`, `"it's $SSS" '$(c)' x`, ["b"]],
       ["a \\$(b) c", "a \\$(b) c", []],
+      ["a\\ # $(b)", "a\\ _ $SSS", ["b"]],
+      ["${a%% #*} $(b)", "${a%% _*} $SSS", ["b"]],
       ["# $(a)\nb $(c)", "# $(a)\nb $SSS", ["c"]],
       ["a # $(b)", "a # $(b)", []],
       ['"a # $(b)" c', '"a # $SSS" c', ["b"]],
       ['"<(a)" <(b) "c" >(d)', '"<(a)" $SSS "c" $SSS', ["b", "d"]],
       ["$(a $(b) c) d", "$SSSSSSSSSS d", ["a $(b) c"]],
       ["`a b` c", "$SSSS c", ["a b"]],
+      ["$(a ')' \"(\") b", "$SSSSSSSSSSS b", ["a ')' \"(\""]],
+      ["$(a # b's )\nc) d", "$SSSSSSSSSSSSS d", ["a # b's )\nc"]],
+      ["$(a \\) b) c", "$SSSSSSSS c", ["a \\) b"]],
+      ["$(a $'\\')' b) c", "$SSSSSSSSSSSS c", ["a $'\\')' b"]],
+      ["$(a ${b%%)*} c) d", "$SSSSSSSSSSSSSS d", ["a ${b%%)*} c"]],
+      ['$(a "${b%%\'"\'*}" "(") d', "$SSSSSSSSSSSSSSSSSSSS d", ['a "${b%%\'"\'*}" "("']],
+      ['$(a "${b:-it\'s}" "(") d', "$SSSSSSSSSSSSSSSSSSSS d", ['a "${b:-it\'s}" "("']],
+      ['$(a\\ #b ")") d', "$SSSSSSSSSSS d", ['a\\ #b ")"']],
+      ['$(a "\\${b" ")") d', "$SSSSSSSSSSSSSS d", ['a "\\${b" ")"']],
+      ["$'a\\' $(b)' $(c)", "$'a\\' $(b)' $SSS", ["c"]],
+      [`"\${a%%'"'*}" $(b)`, `"\${a%%'"'*}" $SSS`, ["b"]],
+      ["$(a # b) c", "$SSSSSSS c", ["a # b"]],
+      ["$(a", "$SS", ["a"]],
+      ["`ab", "$SS", ["ab"]],
     ]
     for (const [text, outside, inner] of cases) assert.deepEqual(substitutions(text), { text: outside, inner }, text)
+    // ${…} 를 나오면 들어오기 전의 따옴표 상태로 돌아온다
+    assert.deepEqual(substitutions(`"\${a%"}"}'$(b)'" '$(c)'`).inner, ["b"])
+    assert.deepEqual(substitutions(`"\${a:-x}'$(b)'" '$(c)'`).inner, ["b"])
+    assert.deepEqual(substitutions(`\${a%"}"} '$(b)'`, true).inner, ["b"])
+    // heredoc 본문의 치환 밖 따옴표와 # 는 글자다
+    assert.deepEqual(substitutions(`it's "# $(a '"' ")") b`, true), { text: `it's "# $SSSSSSSSSSS b`, inner: [`a '"' ")"`] })
+  })
+
+  test("짝이 어긋난 치환이 되풀이돼도 읽는 시간이 길이의 제곱으로 늘지 않는다", () => {
+    const seconds = (command: string) => {
+      const started = performance.now()
+      shell(command)
+      return (performance.now() - started) / 1000
+    }
+    for (const piece of ["$(a # b) ", "$(a ${b ) ", "$(a ${b 'c' "]) assert.ok(seconds(`echo ${piece.repeat(20_000)}`) < 2, piece)
   })
 
   test("구분자를 인용하지 않은 heredoc 의 본문만 하나씩 낸다", () => {
