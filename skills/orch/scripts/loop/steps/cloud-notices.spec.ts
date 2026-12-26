@@ -3066,8 +3066,8 @@ test("두 번 보낸 리뷰는 작성자의 권한을 읽지 못해도 풀리지
   readable()
   await relayRun()
   assert.deepEqual([resent.length, about("CLOUD-FIX-STUCK").length], [2, 1])
-  for (const _ of [1, 2]) {
-    pass(61)
+  for (const minutes of [61, 1, 61]) {
+    pass(minutes)
     assert.doesNotMatch(Object.values((await relayRun()).errors).join(), /권한을 읽지 못했다/)
   }
   assert.equal(about("CLOUD-FIX-STUCK").length, 1)
@@ -3184,6 +3184,11 @@ test("한 틱에 여러 저장소의 작업을 이어서 봐도 한 세션에만
 
 test("PR 이 닫혔는지 정하는 목록은 앞서 받아 둔 응답과 다른 열쇠로 읽는다", async () => {
   const keys = () => world.github.calls.filter((call) => call.method === "pulls.list").map((call) => (call.args[1] as { cacheKey?: string }).cacheKey)
+  // 볼 PR 의 번호를 모르면 같은 열쇠를 되풀이하게 되므로 열쇠를 넘기지 않는다
+  seed({ startedAt: Date.now() - 3 * 60 * MINUTE, launchedAt: Date.now() - 3 * 60 * MINUTE })
+  await run()
+  assert.deepEqual([keys().length > 1, keys().at(-1), kinds()], [true, undefined, ["CLOUD-OVERDUE"]])
+  clear()
   // 머지 이력에서 후보를 찾은 작업, 시작을 다시 시도할 작업, 멈췄다고 알릴 작업
   seed()
   remote = [mergeCommit(3)]
@@ -3212,4 +3217,83 @@ test("도는 작업이 있는 저장소의 표시가 없어졌으면 다시 두�
   updateCloudRecord(world.repo, "a", (row) => endCloud(row, "메인이 끝냈다", Date.now()))
   await run()
   assert.equal(lines(), 0)
+})
+
+test("CI 실패를 보낸 틱에는 밀린 스레드도, 알린 뒤에 앞 지적이 풀려 새로 보낼 스레드도 보내지 않고 다음 틱에 보낸다", async () => {
+  for (const [told, next] of [
+    [false, [thread("one", OWNER), thread("two", MEMBER)]],
+    [true, [thread("one", OWNER, true), thread("two", OWNER)]],
+  ] as const) {
+    clear()
+    opened()
+    prs = [pr(3)]
+    reviews(thread("one", OWNER), ...(told ? [] : [thread("two", MEMBER)]))
+    readable("octo")
+    for (const _ of told ? [1, 2, 3] : [1, 2]) {
+      await relayRun()
+      pass(61)
+    }
+    prs = failing(HEADS[0])
+    reviews(...next)
+    readable("octo", "member")
+    const reviewed = () =>
+      orders()
+        .filter((text) => links(text).length > 0)
+        .map(links)
+    await relayRun()
+    assert.deepEqual([orders().length, reviewed()], [3, [[1], [1]]])
+    await relayRun()
+    assert.deepEqual([orders().length, reviewed()], [4, [[1], [1], [2]]])
+  }
+})
+
+test("밀린 스레드의 작성자를 믿지 않는 것으로 드러나도 앞 스레드의 두 번째 지시는 제때 보낸다", async () => {
+  opened()
+  prs = [pr(3)]
+  reviews(thread("one", OWNER), thread("two", MEMBER))
+  readable("octo")
+  await relayRun()
+  pass(11)
+  github.permissions = { octo: "write", member: "read" }
+  await relayRun()
+  pass(50)
+  await relayRun()
+  assert.deepEqual(orders().map(links), [[1], [1]])
+})
+
+test("보낸 스레드의 링크를 읽지 못하거나 지워진 계정의 답글이 있어도 답글을 단 것으로 보지 않고 다시 보낸다", async () => {
+  for (const [edit, expected] of [
+    // one 의 줄 댓글이 목록에 없다. PR 작성자가 다른 자리에 새로 단 댓글은 답글이 아니다
+    [(rows: object[]) => [rows[1], { id: 95, node_id: "new", user: { login: "octo" }, created_at: new Date().toISOString() }], [[1, 2], [2]]],
+    [
+      (rows: object[]) => [...rows, { id: 95, node_id: "ghost", in_reply_to_id: 1, user: null, created_at: new Date().toISOString() }],
+      [
+        [1, 2],
+        [1, 2],
+      ],
+    ],
+  ] as const) {
+    clear()
+    opened()
+    prs = [pr(3)]
+    reviews(thread("one", OWNER), thread("two", OWNER))
+    await relayRun()
+    pass(61)
+    answers()
+    const rest = github.rest as Record<string, object[][]>
+    rest[COMMENTS] = [edit(rest[COMMENTS][0])]
+    const state = await relayRun()
+    assert.deepEqual([orders().map(links), kinds(), Object.values(state.errors).filter(Boolean)], [expected, [], []])
+  }
+})
+
+test("보낸 뒤 목록과 스냅샷을 읽는 사이에 닫힌 PR 에는 다시 보내지 않고 실패로도 적지 않는다", async () => {
+  opened()
+  prs = [pr(3)]
+  reviews(thread("one", OWNER))
+  await relayRun()
+  pass(61)
+  ;(github.reviews as Record<number, { pr: { state: string } }>)[3].pr.state = "CLOSED"
+  const state = await relayRun()
+  assert.deepEqual([resent.length, kinds(), Object.values(state.errors).filter(Boolean)], [1, [], []])
 })
