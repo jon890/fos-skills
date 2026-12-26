@@ -901,6 +901,78 @@ describe("choose 의 ADR", () => {
     )
   })
 
+  test("같은 날의 예약이 한 브랜치에 둘이면 옛 설명이나 경로로 하나를 골라 날짜를 유지한 채 설명을 바꾼다", () => {
+    const first = datedRes("feat-a", "20261208", "first-title")
+    const second = datedRes("feat-a", "20261208", "second")
+    const args = adrInput({ again: true, name: "new title", baseMax: dated("20261207", "other"), open: [], reservations: [first, second] })
+    for (const againLabel of ["first-title", "First title", first.path]) {
+      const got = choose({ ...args, againLabel })
+      assert.equal(got.reservation.path, "docs/adr/ADR-20261208-new-title.md", againLabel)
+      assert.deepEqual(got.list, [second, got.reservation], againLabel)
+    }
+    assert.throws(() => choose({ ...args, againLabel: "third" }), /third 이 없다/)
+    assert.throws(() => choose({ ...args, againLabel: "third", reservations: [] }), /third 이 없다\. 후보 없음$/)
+  })
+
+  // 거절 안내의 명령 줄에서 옵션 값을 읽는다
+  function commandsIn(message: string): Record<string, string>[] {
+    return message
+      .split("\n")
+      .filter((line) => / queue reserve /.test(line))
+      .map((line) => Object.fromEntries([...line.matchAll(/--([a-z]+) (?:'([^']*)'|(\S+))/g)].map((m) => [m[1], m[2] ?? m[3]])))
+  }
+
+  function rejection(args: Parameters<typeof choose>[0]): string {
+    try {
+      choose(args)
+    } catch (e) {
+      assert.ok(e instanceof ReserveRejected)
+      return e.message
+    }
+    return assert.fail("거절하지 않았다")
+  }
+
+  test("같은 날의 예약이 여럿이라 거절할 때 안내한 명령을 그대로 쓰면 그 예약만 바뀐다", () => {
+    const reservations = [datedRes("feat-a", "20261208", "first"), datedRes("feat-a", "20261208", "second")]
+    const args = adrInput({ again: true, name: "new title", baseMax: dated("20261207", "other"), open: [], reservations })
+    for (const againLabel of ["ADR-20261208", undefined]) {
+      const given = commandsIn(rejection({ ...args, againLabel }))
+      assert.deepEqual(
+        given,
+        reservations.map((r) => ({ module: "root", kind: "adr", name: "new-title", branch: "feat-a", again: r.path })),
+      )
+      for (const [i, options] of given.entries()) {
+        const got = choose({ ...args, name: options.name, againLabel: options.again })
+        assert.deepEqual(got.list, [reservations[1 - i], got.reservation])
+        assert.equal(got.reservation.label, "ADR-20261208")
+      }
+    }
+  })
+
+  test("바꿀 설명을 같은 날의 다른 예약이 쓰면 그 예약을 다시 정하는 명령만 안내한다", () => {
+    const reservations = [datedRes("feat-a", "20261208", "first"), datedRes("feat-a", "20261208", "second")]
+    const args = adrInput({ again: true, name: "second", baseMax: dated("20261207", "other"), open: [], reservations })
+    for (const againLabel of ["first", "ADR-20261208"]) {
+      const message = rejection({ ...args, againLabel })
+      assert.match(message, /설명 second 은 이미 ADR-20261208 예약이 쓴다/, againLabel)
+      assert.deepEqual(
+        commandsIn(message).map((options) => options.again),
+        [reservations[1].path],
+        againLabel,
+      )
+      assert.deepEqual(choose({ ...args, againLabel: reservations[1].path }).list[0], reservations[0])
+    }
+  })
+
+  test("안내한 명령은 종류와 폴더를 담고 셸에 특별한 글자는 따옴표로 감싼다", () => {
+    const java = { ...res("feat-a", "V15", "Old"), path: "src/db migration/V15__Old.java" }
+    const message = rejection(input({ again: true, name: "NewTitle", kind: "java", branch: "feat-a", dir: "src/db migration", reservations: [java, res("feat-a", "V16", "other")] }))
+    assert.deepEqual(commandsIn(message), [
+      { module: "api", kind: "java", dir: "src/db migration", name: "NewTitle", branch: "feat-a", again: java.path },
+      { module: "api", name: "NewTitle", branch: "feat-a", again: "db/api/V16__other.sql" },
+    ])
+  })
+
   test("기준 브랜치에 ADR 이 없으면 이 모듈의 예약으로만 날짜 꼴과 접두사를 정한다", () => {
     const empty = { baseMax: null, open: [] }
     const same = choose(adrInput({ ...empty, name: "another", decided: "20261208", reservations: [datedRes("feat-c", "20261208", "first")] }))
