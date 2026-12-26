@@ -1,4 +1,5 @@
-// gate.ts 의 인자 처리와, 검사하는 도중 PR 이 바뀌거나 값을 읽지 못할 때의 결과를 본다. 판정과 대기는 queue-gate.spec.ts 가 본다.
+// gate.ts 의 인자 처리와, 검사하는 도중 PR 이 바뀌거나 값을 읽지 못할 때의 결과, 대기를 이어 세는 기록, 한도에서 멈출 때의 결과를 본다.
+// 그 밖의 판정과 대기는 queue-gate.spec.ts 와 fb-gate-wait-state.spec.ts 가 본다.
 // GitHub 는 메모리 모델, git 은 가짜가 답한다. 프로세스를 띄우지 않는다.
 
 import assert from "node:assert/strict"
@@ -107,8 +108,8 @@ test("묶기를 켠 저장소의 Draft 도 검사하는 어느 때든 새 커밋
   const quiet = await gate(given, "--wait")
   assert.match(quiet.stdout, /^GATE-OK 1$/m, both(quiet))
   const total = calls
-  // 첫 조회 앞의 push 는 처음부터 새 HEAD 를 본다. 마지막 조회 앞의 push 까지 찾는다
-  for (pushAt = 2; pushAt < total; pushAt++) {
+  // 바꾼 상태는 다음 조회부터 보인다. 마지막 조회에서 바꾼 것은 읽는 조회가 없어 뺀다
+  for (pushAt = 1; pushAt < total; pushAt++) {
     calls = 0
     const r = await gate(given, "--wait")
     assert.equal(r.code, 1, `${pushAt}/${total}번째 조회\n${both(r)}`)
