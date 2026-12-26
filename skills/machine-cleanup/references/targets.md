@@ -192,6 +192,39 @@ node "$SKILL_DIR/scripts/docker_cleanup.ts" --runtime "$RUNTIME" --apply "$RUNTI
 사용자가 승인한 뒤 출력 끝의 「승인 뒤 돌릴 명령」 줄을 그대로 돌린다. glob 반복문으로 바꿔 쓰지 않는다. 사용자가 승인한 목록과 실행 명령이 같아야 한다.
 종료 코드 1 이면 실행 중 데몬을 확인하지 못한 것이다. Gradle 은 정리하지 않고 보고에 적는다.
 
+### 빌드 캐시
+
+`survey_gradle.ts` 의 「빌드 캐시」 절이 `~/.gradle/caches/build-cache-1` 의 크기와 7일 넘게 쓰지 않은 몫을 보인다. 버전 정리와 다른 묶음으로 묻는다.
+
+| 대상 | 등급 | 이유 |
+| --- | --- | --- |
+| `~/.gradle/caches/build-cache-1` | 확인 필요 | 도는 Gradle 빌드가 없을 때만 지운다. 지우면 다음 빌드가 느려질 뿐이고 Gradle 이 다시 채운다 |
+
+- 승인 질문에 전체 크기와 7일 넘게 쓰지 않은 몫을 함께 적는다. 뒤의 값은 파일 시각으로 어림한 것이라 약속하지 않는다.
+- Gradle 은 쓰지 않은 항목을 기본 7일 뒤 스스로 지운다. 7일 넘은 몫이 작으면 지워도 곧 다시 차므로, 아래 「보관 일수 줄이기」 를 먼저 권한다.
+
+승인 뒤 도는 빌드가 있는지 본다.
+
+```bash
+pgrep -fl 'Gradle(Daemon|Main|WorkerMain)|gradle-wrapper[.]jar'
+```
+
+위 명령이 한 줄이라도 내면 지우지 않고 보고에 적는다. 쉬고 있는 데몬도 보이지만 빌드 중인 것과 구분할 수 없다. 아무것도 내지 않고 종료 코드 1 일 때만 아래를 돌린다.
+
+```bash
+rm -rf "${HOME:?}/.gradle/caches/build-cache-1"
+```
+
+**보관 일수 줄이기.** Gradle 8.8 이상에서 `~/.gradle/init.d/cache-settings.gradle.kts` 에 아래처럼 적으면 5일로 준다. 프로젝트의 설정 파일에서는 바꿀 수 없다. 사용자의 설정이라 스킬이 쓰지 않고 안내만 한다. [Gradle 공식 문서](https://docs.gradle.org/current/userguide/directory_layout.html#dir:gradle_user_home:configure_cache_cleanup)
+
+```kotlin
+beforeSettings {
+    caches {
+        buildCache.setRemoveUnusedEntriesAfterDays(5)
+    }
+}
+```
+
 ## 프로젝트 산출물
 
 더 이상 쓰지 않는 프로젝트(`(deprecated)` 같은 표시)의 `node_modules`, `build`, `.gradle`, `.next` 는 소스를 남기고 지운다. 확인 필요 등급이고, 프로젝트 단위로 사용자에게 묻는다.
