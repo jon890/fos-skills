@@ -208,6 +208,20 @@ test("머지, 배포, 확인처럼 저절로 끝나는 단계는 게시 거절�
   declineOk(decline({ step: 1, stepText: "1. 댓글 등록" }))
 })
 
+test("기능 단계는 PR 줄이 있든 없든 게시 거절로 끝내지 않는다", () => {
+  const merged = { "pr-rows": [prRow(1, [{ number: 5, merged: true }])] }
+  const open = { "pr-rows": [prRow(1, [{ number: 5 }])] }
+  for (const stage of ["1. 기능 spec", "1. 기능 implementation 1/2: 저장", "1. [ask] 기능 verify"]) {
+    for (const rest of [{}, open, merged]) {
+      seed({ status: "wait", details: [stage, "2. 공유"], ...rest })
+      assert.equal(refused(decline({ step: 1, stepText: stage }), declineNow), "condition", JSON.stringify([stage, rest]))
+    }
+  }
+  // 남은 줄이 기능 단계 하나뿐인 결정 필요 항목도 함께 닫지 않는다
+  seed({ status: "decide", details: ["1. 기능 spec"] })
+  assert.equal(refused(decline({ step: 1, stepText: "1. 기능 spec" }), declineNow), "condition")
+})
+
 test("거절을 확인한 뒤 항목이나 단계가 바뀌었거나 이미 끝났으면 마무리하지 않는다", () => {
   const post = "1. 댓글 등록"
   seed({ status: "wait", details: [post] })

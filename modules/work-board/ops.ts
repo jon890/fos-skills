@@ -465,6 +465,7 @@ function applyApprovalDecline(op: ApprovalDeclineOp, board: Board, now: Date): b
     if (
       parseEventTag(line.text) ||
       stageTag(line.text) ||
+      featureStageOfLine(line.text) ||
       hiddenStageLine(item, line.text, line.done) ||
       stageNumbers(item).includes(op.step) ||
       mark?.mark === "auto" ||
