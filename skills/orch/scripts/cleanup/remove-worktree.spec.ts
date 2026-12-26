@@ -1605,6 +1605,46 @@ describe("git status 에 안 보이는 진행 중인 일", () => {
     assert.equal(existsSync(stash), true)
   })
 
+  for (const [file, name, finish] of [
+    ["MERGE_HEAD", "merge", "`git merge --continue`"],
+    ["BISECT_LOG", "bisect", "`git bisect reset`"],
+    ["CHERRY_PICK_HEAD", "cherry-pick", "`git cherry-pick --skip`"],
+    ["REVERT_HEAD", "revert", "`git revert --continue`"],
+  ]) {
+    // 충돌을 한쪽으로 풀면 git status 가 깨끗하고, bisect 는 원격에 있는 커밋을 꺼내 둔다
+    test(`상태가 깨끗해도 ${file} 가 있으면 지우지 않고 끝내는 명령을 알린다`, async () => {
+      writeFileSync(join(repo, ".git", "worktrees", "wt", file), "1".repeat(40))
+      git("-C", wt, "checkout", "-q", "--detach", "origin/main")
+      const r = await removeWorktree({}, ["--delete-branch"])
+      assert.equal(r.code, 1, r.out)
+      has(r.out, `거부: ${wt} 에 진행 중인 ${name}`)
+      has(r.out, finish)
+    })
+  }
+
+  test("reftable 저장소처럼 CHERRY_PICK_HEAD 가 파일로 없어도 지우지 않고, 값을 읽지 못해도 지우지 않는다", async () => {
+    git("-C", wt, "checkout", "-q", "--detach", "origin/main")
+    const run = memoryGit.run
+    const answer = (name: string, done: { code: number; stdout: string; stderr: string }) =>
+      (memoryGit.run = (args, call) => (args.includes("--verify") && args.includes(name) ? { ...done, timedOut: false } : run.call(memoryGit, args, call)))
+    for (const [name, work] of [
+      ["CHERRY_PICK_HEAD", "cherry-pick"],
+      ["REVERT_HEAD", "revert"],
+    ]) {
+      answer(name, { code: 0, stdout: `${"1".repeat(40)}\n`, stderr: "" })
+      const r = await removeWorktree({}, ["--delete-branch"])
+      assert.equal(r.code, 1, r.out)
+      has(r.out, `거부: ${wt} 에 진행 중인 ${work}`)
+      answer(name, { code: 128, stdout: "", stderr: "fatal: 읽기 오류\n" })
+      const unread = await removeWorktree({}, ["--delete-branch"])
+      assert.equal(unread.code, 1, unread.out)
+      has(unread.out, `${name})을 읽지 못했다 (fatal: 읽기 오류)`)
+    }
+    memoryGit.run = run
+    writeFileSync(join(repo, ".git", "worktrees", "wt", "CHERRY_PICK_HEAD"), "깨짐\n")
+    has((await removeWorktree({}, ["--delete-branch"])).out, "CHERRY_PICK_HEAD)을 읽지 못했다")
+  })
+
   test("멈춘 것이 git am 이면 git am 을 끝내는 명령을 알린다", async () => {
     const state = join(repo, ".git", "worktrees", "wt", "rebase-apply")
     mkdirSync(state, { recursive: true })
@@ -1887,18 +1927,14 @@ describe("정리 명령(cleanup-sweep)이 직접 지우는 워크트리", () => 
     return path
   }
 
-  function detached(name: string): string {
-    const path = join(fx.tmp, name)
-    sweep.git("-C", fx.repo, "worktree", "add", "-q", "--detach", path, "origin/main")
-    return path
-  }
+  const verified = (name: string) => sweep.finishedVerify(join(fx.tmp, name))
 
-  test("프로세스 조회가 실패하면 검증, detached, 머지된 워크트리와 남은 폴더를 모두 남기고 이유를 한 줄씩 낸다", async () => {
+  test("프로세스 조회가 실패하면 기록한 검증, worker 의 검증, 머지된 워크트리와 남은 폴더를 모두 남기고 이유를 한 줄씩 낸다", async () => {
     const merged = sweep.worktree("merged")
     sweep.squashMerge("merged", merged)
     const residue = join(fx.repo, "worktrees", "repo", "residue")
     mkdirSync(join(residue, "build"), { recursive: true })
-    const paths = [oldVerify("held"), detached("outside"), merged, residue]
+    const paths = [oldVerify("held"), verified("outside"), merged, residue]
     fx.answers.set(join(fx.bin, "lsof"), () => ({ code: 2, stdout: "", stderr: "lsof: 첫 줄\n둘째 줄\n", timedOut: false }))
     for (const args of [[], ["--apply"]]) {
       const out = await runSweep(args)
@@ -2012,7 +2048,7 @@ describe("정리 명령(cleanup-sweep)이 직접 지우는 워크트리", () => 
 
   test("주 checkout 에 없는 설정 파일이 있으면 터미널을 닫기 전에 남기고 이름을 알린다", async () => {
     const merged = sweep.mergedWorkerWithTerminal("merged", "succeeded", "completed")
-    const outside = detached("outside")
+    const outside = verified("outside")
     writeFileSync(join(fx.repo, ".git", "info", "exclude"), ".env\n/worktrees/\n")
     for (const path of [merged, outside]) writeFileSync(join(path, ".env"), "SECRET=1\n")
     const out = await runSweep(["--run", "run_x", "--apply"])
@@ -2021,6 +2057,6 @@ describe("정리 명령(cleanup-sweep)이 직접 지우는 워크트리", () => 
     assert.deepEqual(sweep.sweepCalls("terminal close"), [])
     const all = await runSweep(["--apply"])
     exists(outside, all)
-    has(all, `건너뜀 detached ${outside}: 주 checkout 에 같은 내용이 없는 설정 파일(git 이 무시한다): .env`)
+    has(all, `건너뜀 검증 워크트리 ${outside} (spec-verify-outside.md): 주 checkout 에 같은 내용이 없는 설정 파일(git 이 무시한다): .env`)
   })
 })

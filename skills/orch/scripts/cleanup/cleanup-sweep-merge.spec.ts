@@ -938,14 +938,10 @@ describe("짧은 출력", () => {
       [`  남김: 사용자 보유 터미널 (${path}). 근거: 화면이 작업 중이다`, `KEPT ${path} 사용자 보유 터미널 근거: 화면이 작업 중이다`],
       [`남김 ${path}: 끊긴 worker ctx_1`, `KEPT ${path} 끊긴 worker ctx_1`],
       [`건너뜀 ${path}: 커밋 안 된 변경`, `KEPT ${path} 커밋 안 된 변경`],
-      [`건너뜀 detached ${path}: HEAD 가 원격에 없다`, `KEPT ${path} HEAD 가 원격에 없다`],
       [`건너뜀 리뷰 워크트리 ${path} (#3): gh 조회 실패`, `KEPT ${path} gh 조회 실패`],
       [`남김 검증 워크트리 ${path} (기록 a): 6시간이 지나지 않았다`, `KEPT ${path} 6시간이 지나지 않았다`],
-      [`옛 검증 워크트리 ${path}: 직접 정리한다`, `KEPT ${path} 옛 검증 워크트리: 직접 정리한다`],
       [`리뷰 워크트리 삭제 ${path} (#3)`, `REMOVED ${path}`],
-      [`detached 워크트리 삭제 ${path}`, `REMOVED ${path}`],
       [`검증 워크트리를 지울 것 ${path} (기록 a)`, `WOULD-REMOVE ${path}`],
-      [`detached 워크트리를 지울 것 ${path}`, `WOULD-REMOVE ${path}`],
       [`남은 폴더 옮김 ${path} -> /t/second`, `REMOVED ${path}`],
       [`남은 폴더를 휴지통으로 옮길 것 ${path}`, `WOULD-REMOVE ${path}`],
       [`없음: ${path}`, `KEPT ${path} 없음`],
@@ -975,7 +971,6 @@ describe("짧은 출력", () => {
     assert.equal(sweepLine("남김 /w/b: PR 없음, upstream 이 남아 있다. 치우지 않는 이유: 조회 실패", ctx), "KEPT /w/b PR 없음, upstream 이 남아 있다. 치우지 않는 이유: 조회 실패")
     assert.equal(sweepLine("  남김: 사용자 보유 터미널 (/w/c). 근거: 화면이 작업 중이다", ctx), "KEPT /w/c 사용자 보유 터미널 근거: 화면이 작업 중이다")
     assert.equal(sweepLine("건너뜀 /w/e: 커밋 안 된 변경", ctx), "KEPT /w/e 커밋 안 된 변경")
-    assert.equal(sweepLine("건너뜀 detached /w/d: HEAD 가 원격에 없다", ctx), "KEPT /w/d HEAD 가 원격에 없다")
     assert.equal(sweepLine("  거부: /w/a 에 원격에 없는 커밋 2 개", ctx), "KEPT /w/a 에 원격에 없는 커밋 2 개")
     assert.equal(sweepLine("  dispatch release 실패 ctx_1", ctx), "FAILED dispatch:ctx_1")
     assert.equal(sweepLine("  건너뜀 리뷰 워크트리 /w/r (#3): gh 조회 실패 (x)", ctx), "KEPT /w/r gh 조회 실패 (x)")

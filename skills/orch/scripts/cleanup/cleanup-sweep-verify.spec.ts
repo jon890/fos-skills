@@ -3,7 +3,7 @@
 
 import assert from "node:assert/strict"
 import { randomUUID } from "node:crypto"
-import { existsSync, mkdirSync, readdirSync, writeFileSync } from "node:fs"
+import { mkdirSync, readdirSync, writeFileSync } from "node:fs"
 import { basename, dirname, join } from "node:path"
 import { beforeEach, describe } from "node:test"
 import { test } from "../../tests/helpers/repo-path-test.ts"
@@ -476,27 +476,11 @@ describe("6시간을 기다리지 않는 정리", () => {
 })
 
 describe("기록 없는 옛 검증 워크트리", () => {
-  test("경로를 알리고 디스크에 남긴다", async () => {
+  test("다른 임시 워크트리처럼 남기고 지울지는 --orphans 의 판정에 맡긴다", async () => {
     const path = verifyWorktree("legacy", null)
     const out = await runSweep(["--apply"])
     exists(path, out)
-    has(out, `옛 검증 워크트리 ${path}`)
-  })
-
-  test("--run 으로 돌린 정리에서도 알린다", async () => {
-    const path = verifyWorktree("legacy-run", null)
-    const out = await runSweep(["--run", "run_x", "--apply"])
-    exists(path, out)
-    has(out, `옛 검증 워크트리 ${path}`)
-  })
-
-  test("verify- 로 시작하지 않는 저장소 안 detached 워크트리는 옛 검증 워크트리로 알리지 않는다", async () => {
-    const path = join(fx.repo, "worktrees", "repo", "tmp-check")
-    git("-C", fx.repo, "worktree", "add", "-q", "--detach", path, "origin/main")
-    const out = await runSweep(["--apply"])
-    exists(path, out)
-    lacks(out, "옛 검증 워크트리")
-    assert.ok(existsSync(path))
+    has(out, `건너뜀 ${path}: 브랜치가 없다(detached)`)
   })
 })
 

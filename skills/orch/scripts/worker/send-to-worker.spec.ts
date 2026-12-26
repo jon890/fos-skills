@@ -1286,7 +1286,7 @@ describe("끝난 dispatch", () => {
     const r = await send("--body", "답", "--reply-to", "m_esc", "--spec", join(tmp, "next.md"))
     assert.equal(r.code, 0, both(r))
     assert.equal(lines("orca orchestration reply").length, 1)
-    assert.deepEqual(lines("launch"), [`launch --spec ${join(tmp, "next.md")} --worktree /w/feat --run run_x -- --terminal term_w`])
+    assert.deepEqual(lines("launch"), [`launch --spec ${join(tmp, "next.md")} --worktree /w/feat --run run_x --follows ctx_1 -- --terminal term_w`])
     assert.doesNotMatch(r.stdout, /note:/)
   })
 
@@ -1356,7 +1356,7 @@ describe("끝난 dispatch", () => {
     state({ dispatches: worker("completed"), terminals: [{ handle: "term_w" }] })
     const r = await send("--body", "x", "--spec", join(tmp, "next.md"))
     assert.equal(r.code, 0, both(r))
-    assert.deepEqual(lines("launch"), [`launch --spec ${join(tmp, "next.md")} --worktree /w/feat --run run_x -- --terminal term_w`])
+    assert.deepEqual(lines("launch"), [`launch --spec ${join(tmp, "next.md")} --worktree /w/feat --run run_x --follows ctx_1 -- --terminal term_w`])
     assert.match(r.stdout, /--body 가 가지 않는다/)
   })
 
@@ -1371,7 +1371,7 @@ describe("끝난 dispatch", () => {
     state({ dispatches: worker("completed"), terminals: [{ handle: "term_w" }] })
     const r = await send("--spec", join(tmp, "next.md"))
     assert.equal(r.code, 0, both(r))
-    assert.deepEqual(lines("launch"), [`launch --spec ${join(tmp, "next.md")} --worktree /w/feat --run run_x -- --terminal term_w`])
+    assert.deepEqual(lines("launch"), [`launch --spec ${join(tmp, "next.md")} --worktree /w/feat --run run_x --follows ctx_1 -- --terminal term_w`])
     assert.doesNotMatch(r.stdout, /note:/)
   })
 
@@ -1387,7 +1387,7 @@ describe("끝난 dispatch", () => {
     state({ dispatches, terminals: [{ handle: "term_a" }] })
     const r = await send("--spec", join(tmp, "next.md"))
     assert.equal(r.code, 0, both(r))
-    assert.deepEqual(lines("launch"), [`launch --spec ${join(tmp, "next.md")} --worktree /w/feat --run run_x -- --terminal term_a`])
+    assert.deepEqual(lines("launch"), [`launch --spec ${join(tmp, "next.md")} --worktree /w/feat --run run_x --follows ctx_1 -- --terminal term_a`])
   })
 
   test("워크트리를 모르면 다른 폴더에 띄우지 않고 1 이다", async () => {
@@ -1406,7 +1406,7 @@ describe("끝난 dispatch", () => {
     state({ dispatches, terminals: [] })
     const r = await send("--spec", join(tmp, "next.md"), "--effort", "low", "--not-main", "직접 한다")
     assert.equal(r.code, 0, both(r))
-    assert.deepEqual(lines("launch"), [`launch --spec ${join(tmp, "next.md")} --worktree /w/plain --run run_x --not-main 직접 한다 -- --agent claude --model first-model --effort low`])
+    assert.deepEqual(lines("launch"), [`launch --spec ${join(tmp, "next.md")} --worktree /w/plain --run run_x --follows ctx_1 --not-main 직접 한다 -- --agent claude --model first-model --effort low`])
   })
 
   test("Run 과 실행 설정을 모르면 빈 값을 옵션으로 넘기지 않고 새로 띄운다", async () => {
@@ -1415,7 +1415,7 @@ describe("끝난 dispatch", () => {
     state({ dispatches, terminals: [] })
     const r = await send("--spec", join(tmp, "next.md"))
     assert.equal(r.code, 0, both(r))
-    assert.deepEqual(lines("launch"), [`launch --spec ${join(tmp, "next.md")} --worktree /w/feat --`])
+    assert.deepEqual(lines("launch"), [`launch --spec ${join(tmp, "next.md")} --worktree /w/feat --follows ctx_1 --`])
   })
 
   test("터미널도 없으면 새로 띄우라고 안내하고 3 이다", async () => {
@@ -1430,7 +1430,7 @@ describe("끝난 dispatch", () => {
     state({ dispatches: worker("completed"), terminals: [{ handle: "term_other" }, { handle: "term_w" }], terminals_default: 1 })
     const r = await send("--spec", join(tmp, "next.md"))
     assert.equal(r.code, 0, both(r))
-    assert.deepEqual(lines("launch"), [`launch --spec ${join(tmp, "next.md")} --worktree /w/feat --run run_x -- --terminal term_w`])
+    assert.deepEqual(lines("launch"), [`launch --spec ${join(tmp, "next.md")} --worktree /w/feat --run run_x --follows ctx_1 -- --terminal term_w`])
   })
 
   test("잘린 터미널 목록에 없다고 터미널이 닫힌 것으로 보지 않고 5 로 멈춘다", async () => {
@@ -1556,6 +1556,13 @@ describe("코디네이터 터미널의 pane 신원이 없을 때", () => {
 
 describe("Orca 후속 일과 기록", () => {
   const sent = () => lines("orca orchestration send")
+  // 이어 띄운 기록의 `<앞 dispatch> <새 dispatch>`
+  const linked = () =>
+    readFileSync(join(tmp, "orch/state/dispatch-links.jsonl"), "utf8")
+      .split("\n")
+      .filter(Boolean)
+      .map((line) => JSON.parse(line) as { before: string; after: string })
+      .map(({ before, after }) => `${before} ${after}`)
   function follow(delivery = "follow_up", extra: Json = {}): void {
     state({
       dispatches: {
@@ -1743,6 +1750,8 @@ describe("Orca 후속 일과 기록", () => {
       assert.ok(sent.includes(" 를 끝까지 읽고 수행한다. 로컬 검증을 허락했다. 못 읽으면 escalation 으로 알린다."))
       assert.deepEqual(lines("launch"), [])
       assert.deepEqual(lines("orca terminal close"), [])
+      // 보드에 줄이 없어도 앞 dispatch 에 잇는다
+      assert.deepEqual(linked(), ["ctx_1 ctx_new"])
     })
   }
 
@@ -2419,6 +2428,13 @@ describe("Orca 후속 일과 기록", () => {
     assert.deepEqual(sent(), [])
   })
 
+  test("돌고 있는 끝난 dispatch 에 보낸 짧은 글이 새 dispatch 를 만들면 지시서와 검증이 없어도 잇는다", async () => {
+    follow("follow_up", { terminals: [{ handle: "term_w" }], screen: ["✻ Cooking… (12s · esc to interrupt)"] })
+    const r = await send("--body", "main 을 합쳐라")
+    assert.equal(r.code, 0, both(r))
+    assert.deepEqual(linked(), ["ctx_1 ctx_new"])
+  })
+
   test("worker 의 워크트리가 없어졌어도 그 경로에 폴더를 만들려다 멈추지 않고 후속 지시를 보낸다", async () => {
     follow()
     delete env.ORCH_DIR
@@ -2680,7 +2696,7 @@ describe("agent_unconfigured 뒤 다시 띄우기", () => {
     const r = await send("--body", "x", "--spec", join(tmp, "next.md"))
     assert.equal(r.code, 0, both(r))
     assert.deepEqual(lines("orca terminal close"), ["orca terminal close --terminal term_w"])
-    assert.equal(lines("launch").at(-1), `launch --spec ${join(tmp, "next.md")} --worktree /w/feat --run run_x -- --agent codex --model original-model --effort high`)
+    assert.equal(lines("launch").at(-1), `launch --spec ${join(tmp, "next.md")} --worktree /w/feat --run run_x --follows ctx_1 -- --agent codex --model original-model --effort high`)
     assert.ok(logText().indexOf("orca terminal close") < logText().lastIndexOf("launch --spec"), logText())
   })
 
@@ -2796,7 +2812,10 @@ describe("agent_unconfigured 뒤 다시 띄우기", () => {
     const r = await send("--spec", join(tmp, "next.md"), "--not-main", "직접 한다")
     assert.equal(r.code, 0, both(r))
     assert.deepEqual(lines("orca terminal close"), ["orca terminal close --terminal term_w"])
-    assert.equal(lines("launch").at(-1), `launch --spec ${join(tmp, "next.md")} --worktree /w/feat --run run_x --not-main 직접 한다 -- --agent codex --model original-model --effort high`)
+    assert.equal(
+      lines("launch").at(-1),
+      `launch --spec ${join(tmp, "next.md")} --worktree /w/feat --run run_x --follows ctx_1 --not-main 직접 한다 -- --agent codex --model original-model --effort high`,
+    )
   })
 
   test("터미널을 닫은 뒤 새로 띄우지 못하면 실패로 알린다", async () => {

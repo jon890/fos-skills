@@ -6,6 +6,7 @@ import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSy
 import { tmpdir } from "node:os"
 import { basename, delimiter, dirname, join } from "node:path"
 import { afterEach, beforeEach, test } from "node:test"
+import { followDispatch } from "../lib/board/dispatch-links.ts"
 import { orchWord } from "../lib/commands.ts"
 import { shQuote, shSplit } from "../lib/py.ts"
 import { activeHandles, handover, matchingSpecs } from "../lib/worker/sessions.ts"
@@ -160,6 +161,7 @@ test("apply 만 기존 에이전트 터미널과 정확한 워크트리를 새 R
   assert.ok(!args.includes("--model") && !args.includes("--agent"))
   const handoverPath = /^ADOPTED term_old (.+)$/m.exec(r.stdout)![1]
   assert.match(readFileSync(handoverPath, "utf8"), /ctx_failed|승인 대기/)
+  assert.deepEqual(followDispatch(repo, "ctx_failed"), ["ctx_failed", "ctx_new"])
   rmSync(dirname(handoverPath), { recursive: true })
 })
 test("사람 셸, 살아 있는 worker, 잘못된 지시서, Run 누락은 연결하지 않는다", async () => {

@@ -89,6 +89,7 @@ import { sendOrder } from "../lib/cloud/resend.ts"
 import { launchHistory, recordHistory } from "../lib/launch/launch-history.ts"
 import { artifactBoardId, registerBoard, specItemId } from "../lib/board/board.ts"
 import { launchBoardNotice } from "../lib/board/board-window.ts"
+import { recordDispatchLink } from "../lib/board/dispatch-links.ts"
 import { fire } from "../lib/coordinator/events.ts"
 import { defaultBase, git, mainCheckout } from "../lib/git.ts"
 import { recipientOf, senderOf, threadOf } from "../core/message-fields.ts"
@@ -666,6 +667,15 @@ function keepVerifier(from: string, dispatch: string, handle: string, repo: stri
   }
 }
 
+// 끝난 dispatch 에 보낸 글이 새 dispatch 를 만들었다. 검증을 맡았는지, 보드에 줄이 있는지와 상관없이 잇는다
+function linkFollowUp(repo: string, from: string, dispatch: string): void {
+  try {
+    recordDispatchLink(repo, from, dispatch)
+  } catch (e) {
+    err(`send-to-worker: 새 dispatch ${dispatch} 의 연결 기록을 남기지 못했다: ${oneLine((e as Error).message)}`)
+  }
+}
+
 async function recordFollowUp(a: Args, prior: Described, run: string, receipt: Json, spec: ReturnType<typeof followUpSpec>, verification: FollowUpVerification | null): Promise<number> {
   if (receipt.delivery === "delivered") {
     // 끝난 dispatch 의 터미널이 이어서 일한다. 그 dispatch 는 Orca 에서 계속 끝나 있어 표시를 붙인다
@@ -684,6 +694,7 @@ async function recordFollowUp(a: Args, prior: Described, run: string, receipt: J
     return 5
   }
   const repo = prior.worktree || current().cwd
+  linkFollowUp(repo, a.dispatch, dispatch)
   const inherited = readLaunch(repo, a.dispatch)
   const actual: Effective = { agent: null, model: null, effort: null }
   const apply = (settings: Json) => {
@@ -1144,6 +1155,7 @@ async function send(argv: string[]): Promise<number> {
           release()
         }
         const sent = sentId(receipt)
+        linkFollowUp(worktree || current().cwd, a.dispatch, String(receipt.dispatchId || ""))
         keepVerifier(a.dispatch, String(receipt.dispatchId || ""), handle, worktree || current().cwd)
         err(`send-to-worker: 지시서 없이 후속 Task 로 보냈으므로 띄우기 기록에 남지 않는다: ${a.dispatch}`)
         out(`sent: 닫힌 dispatch:${a.dispatch} 에 새 메시지로 보냈다 (${sent || "None"})`)
@@ -1161,7 +1173,8 @@ async function send(argv: string[]): Promise<number> {
   }
   // 이어 맡기기의 까닭은 다시 띄우는 길에서도 이력에 남긴다. routing 기록이 PR 을 앞 dispatch 에 붙인다
   const runArgs = run ? ["--run", run] : []
-  const originArgs = a.origin ? ["--origin", a.origin, "--continued-from", a.dispatch] : []
+  // 까닭이 없으면 새 dispatch 를 앞 dispatch 에 잇기만 한다. 터미널이 닫혀 새로 띄우면 launch-worker 는 앞 dispatch 를 알 길이 없다
+  const originArgs = a.origin ? ["--origin", a.origin, "--continued-from", a.dispatch] : ["--follows", a.dispatch]
   out(`relaunch: 끝난 ${a.dispatch} 의 터미널 ${handle} 에 새 Task 로 띄운다`)
   const code = await passThrough(
     scriptCommand(launchWorker(), [

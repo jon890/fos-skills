@@ -6,7 +6,7 @@ import { mkdirSync, readFileSync, writeFileSync } from "node:fs"
 import { join } from "node:path"
 import { beforeEach, describe } from "node:test"
 import { linkBin } from "../../../../../modules/testkit/fake-bin.ts"
-import { exists, fx, git, has, lacks, runSweep, squashMerge, worktree } from "../../../tests/fixtures/cleanup-sweep.ts"
+import { exists, finishedVerify, fx, git, has, lacks, runSweep, squashMerge, worktree } from "../../../tests/fixtures/cleanup-sweep.ts"
 import { test } from "../../../tests/helpers/repo-path-test.ts"
 
 let stateFile: string
@@ -80,20 +80,16 @@ describe("미리 보기의 Docker 자원", () => {
     lacks(await runSweep(), "Docker 컨테이너")
   })
 
-  test("detached 워크트리는 실제 정리처럼 라벨 자원만 내고 기록 없는 compose 컨테이너는 내지 않는다", async () => {
-    const [labeled, bare] = ["detached-a", "detached-b"].map((name) => {
-      const path = join(fx.wts, name)
-      git("-C", fx.repo, "worktree", "add", "-q", "--detach", path, "origin/main")
-      return path
-    })
+  test("검증 워크트리는 실제 정리처럼 라벨 자원만 내고 기록 없는 compose 컨테이너는 내지 않는다", async () => {
+    const [labeled, bare] = ["verify-a", "verify-b"].map((name) => finishedVerify(join(fx.wts, name)))
     index("ctx_a", labeled)
     docker([
       { id: "job", labels: createdBy("ctx_a") },
       { id: "web", labels: composeIn(bare) },
     ])
     const out = await runSweep()
-    has(out, `detached 워크트리를 지울 것 ${labeled}`)
-    has(out, `detached 워크트리를 지울 것 ${bare}`)
+    has(out, `검증 워크트리를 지울 것 ${labeled}`)
+    has(out, `검증 워크트리를 지울 것 ${bare}`)
     has(out, "Docker 컨테이너 지울 것 job (job)")
     lacks(out, "web")
   })

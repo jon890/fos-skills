@@ -93,7 +93,7 @@
 //     - 커밋 안 된 변경이 있다
 //     - 주 checkout 에 같은 내용이 없는 설정 파일(`.env` 류, `*.local.*`)이 있다(remove-worktree.ts 파일 맨 위 설명의 「무시된 설정 파일」)
 //     - 원격에도 머지된 PR HEAD 에도 없는 커밋이 있다
-//     - 진행 중인 rebase, git am, merge 가 있다(remove-worktree.ts 파일 맨 위 설명의 「진행 중인 rebase」)
+//     - 진행 중인 rebase, git am, merge, cherry-pick, revert, bisect 가 있다(remove-worktree.ts 파일 맨 위 설명의 「진행 중인 rebase」)
 //     - 안에 다른 워크트리가 있다. git 이 무시하는 폴더에 있으면 `git worktree remove` 가 막지 않고 함께 지운다.
 //       터미널을 닫기 전에 보고, 기다리는 사이 생길 수 있어 지우기 바로 앞에서 다시 본다.
 //       --kill-holders 이고 닫을 터미널이 없으면 바깥 폴더를 쥔 프로세스를 먼저 끈 뒤 남긴다
@@ -119,7 +119,7 @@
 //       - --run 과 상관없이 모든 Run 의 worker 행 가운데 그 실경로를 쓰는 살아 있는 dispatch 가 없다. 다른 PR 의 리뷰나 일반 작업이
 //         그 경로를 이어 쓸 수 있고, 터미널 없는 구조화 worker 는 터미널 목록으로 보이지 않는다. 목록을 읽지 못하면 남긴다
 //       - 모든 Run 의 살아 있는 dispatch 지시서 가운데 같은 번호의 리뷰 지시서가 없다. 목록을 읽지 못하면 남긴다
-//       - 커밋 안 된 변경과 주 checkout 에 없는 설정 파일, 진행 중인 rebase, git am, merge, 안쪽의 다른 워크트리가 없다(위 「건너뜀」 과 같다)
+//       - 커밋 안 된 변경과 주 checkout 에 없는 설정 파일, 진행 중인 rebase, git am, merge, cherry-pick, revert, bisect, 안쪽의 다른 워크트리가 없다(위 「건너뜀」 과 같다)
 //       - 그 경로를 작업 디렉터리로 쓰는 프로세스가 없고, 그 경로에 Orca 터미널이 없다
 //       - 그 경로의 가장 최근 dispatch 가 끊기지 않았다(「남기는 워크트리」 의 끊긴 worker. 검증 워크트리도 같다)
 //       - HEAD 가 원격 추적 브랜치나 그 PR 의 head 에 들어 있다. 리뷰하며 만든 커밋은 브랜치가 없어 지우면 사라진다.
@@ -155,7 +155,7 @@
 //       - HEAD reflog 에 나온 커밋이 모두 로컬 브랜치나 원격 추적 브랜치에 있다. 워크트리에서 커밋하고 다른 커밋으로 옮겼으면
 //         reflog 만 그 커밋을 가리키고, 워크트리와 함께 사라진다. 처음 만든 커밋은 보지 않는다
 //       - 안쪽에 다른 워크트리가 없다
-//       - 6시간 전에 지우거나 HEAD 가 옮겨졌으면 git 이 추적하는 파일에 변경이 없고, 멈춘 rebase, git am, merge 가 없다.
+//       - 6시간 전에 지우거나 HEAD 가 옮겨졌으면 git 이 추적하는 파일에 변경이 없고, 멈춘 rebase, git am, merge, cherry-pick, revert, bisect 가 없다.
 //         변경을 읽지 못하면 그 이유를 내고 남긴다
 //     같은 경로에 이 정리가 읽은 worker 행이나 띄우기 기록이 있으면 낡은 기록으로 보고 보통 판정을 따른다.
 //     그 밖의 커밋 안 된 변경, 추적하지 않는 파일, 무시된 설정 파일은 막지 않는다. 검증은 의존성 설치와 빌드 산출물을 남기는 것이 보통이고 코드를 고치지 않는다.
@@ -163,12 +163,6 @@
 //     워크트리가 사라진 기록은 저장소의 워크트리를 다 본 뒤 지운다. 지우다 끊겨 등록과 `.git` 없이 폴더만 남은 것도 사라진 것이고,
 //     그 폴더는 아래 「워크트리 자리에 남은 폴더」 가 본다. 줄은 `검증 워크트리 기록 정리 <이름>: 워크트리가 없다` 다
 //     (dry-run 은 `검증 워크트리 기록을 지울 것 <이름>`). Run 범위로 좁힌 정리(guardWorktrees)에서는 하지 않는다.
-//
-// 옛 검증 워크트리(워크트리마다. 기록 없는 브랜치 없는 워크트리):
-//     기록 도입 전에 하위 에이전트가 `git worktree add --detach worktrees/<저장소>/verify-<이름>` 으로 만든 것이다.
-//     만든 쪽과 사용 여부를 알 수 없어 지우지 않고 `옛 검증 워크트리 <경로>: …` 한 줄로 알린다(DECISION2, DECISION5).
-//     저장소 폴더 안에 있고, 폴더 이름이 `verify-` 로 시작하고, 띄우기 기록(lib/launch/launched.ts)과 이 정리가 읽은 worker 행이 없을 때다.
-//     띄우기 기록이 있는 것은 아래 「검증 워크트리」(PR 전 검증 worker)다.
 //
 // 워크트리 자리에 남은 폴더(저장소의 워크트리를 다 본 뒤, 검증 워크트리 기록 정리 다음):
 //     워크트리를 지운 뒤 Gradle daemon 이나 테스트가 같은 자리에 다시 써서, git 워크트리도 검증 기록도 아닌 폴더가
@@ -187,18 +181,14 @@
 //     출력은 `남은 폴더를 휴지통으로 옮길 것 <경로>`, `남은 폴더 옮김 <경로> -> <휴지통 경로>`, `남은 폴더 옮기기 실패 <경로>: <오류>` 다.
 //     Run 범위로 좁힌 정리(guardWorktrees)에서는 하지 않는다.
 //
-// 저장소 밖 detached 워크트리:
-//     worker 가 기준선 비교나 임시 검사로 저장소 밖(임시 폴더 같은 곳)에 만든 detached 워크트리는 끝나도
-//     `git worktree remove` 를 하지 않아 남는다. 브랜치가 없어 위 판정에 걸리지 않는다.
-//     먼저 `git worktree prune` 으로 폴더가 이미 없는 등록을 지운다(dry-run 은 `-n` 으로 무엇을 지울지만 낸다).
-//     그다음 저장소 폴더 밖의 detached 워크트리마다 아래가 모두 참이면 `git worktree remove` 로 지운다.
-//       - 커밋 안 된 변경과 주 checkout 에 없는 설정 파일, 진행 중인 rebase, git am, merge, 안쪽의 다른 워크트리가 없다(위 「건너뜀」 과 같다)
-//       - 그 경로를 작업 디렉터리로 쓰는 프로세스가 없고, 그 경로에 Orca 터미널이 없다
-//       - HEAD 가 원격 추적 브랜치 어딘가에 들어 있다. 아니면 그 커밋이 사라진다
-//     저장소 폴더 안(`worktrees/` 아래 같은 곳)의 detached 워크트리는 코디네이터가 쓰는 것일 수 있어 건드리지 않는다.
-//     `orch worktree temp-add` 의 표식이 있는 것(lib/cleanup/temp-records.ts)은 저장소 안팎과 상관없이 리뷰, 검증 워크트리보다 먼저 보고 남긴다.
-//     --repo 로 연결 워크트리를 주면 전용 폴더도 저장소 폴더 밖으로 보인다. 끝나는 조건을 보고 지우는 것은 아직 없다.
-//     출력은 `남김 <경로>: <이유>` 다.
+// 임시 워크트리:
+//     브랜치 없는 워크트리에서 리뷰와 검증 워크트리를 뺀 나머지다. 기록 없는 옛 `verify-` 워크트리도 든다.
+//     이 단계는 저장소 안팎과 상관없이 지우지 않는다. `--orphans` 의 판정(orphan-collect.ts)이 지울 예정으로 적거나 알린다.
+//     출력은 `건너뜀 <경로>: 브랜치가 없다(detached)` 이고, `orch worktree temp-add` 의 표식이 있는 것은 리뷰, 검증 워크트리보다 먼저 보고 `남김 <경로>: <이유>` 를 낸다.
+//     임시 워크트리에서 브랜치를 꺼냈으면 보통의 브랜치 워크트리로 본다. 다만 생성 기록의 PR 이나 dispatch 가 끝나지 않았거나 확인하지 못했으면 남긴다.
+//     폴더가 이미 없는 등록은 `git worktree prune` 으로 먼저 지운다(dry-run 은 `-n` 으로 무엇을 지울지만 낸다).
+//     생성 기록(lib/cleanup/temp-records.ts)은 저장소의 워크트리를 다 본 뒤, 같은 표식을 가진 워크트리가 없으면 지우고 경로가 달라졌으면 고친다.
+//     줄은 `임시 워크트리 기록 정리 <이름>: 워크트리가 없다` 다(dry-run 은 `임시 워크트리 기록을 지울 것 <이름>`). Run 범위로 좁힌 정리(guardWorktrees)에서는 하지 않는다.
 //
 // 넘겨받은 터미널 (--close-own-taken-over 와 --run):
 //     worker 가 끝나 claude 가 빠진 뒤 그 터미널에 입력이 들어가면 Orca 가 `user_owned` / `user_takeover` 로 기록한다.
@@ -242,7 +232,7 @@
 //                     입력은 worktree(절대경로), branch, pr(찾았으면), worker(그 경로의 worker 행 가운데 dispatchId 가 있는 첫 행.
 //                     없으면 넣지 않는다)다. 거부하면 `HOOK-REJECT` 줄에, 실패하거나 시간을 넘기면 `HOOK-FAIL` 줄에 더해
 //                     `남김 <경로>: 저장소 핸들러 거부` 를 내고 다음 항목으로 간다.
-//                     브랜치가 없는 저장소 밖 detached 워크트리와 워크트리 없는 로컬 브랜치에는 내지 않는다.
+//                     브랜치가 없는 리뷰와 검증 워크트리, 워크트리 없는 로컬 브랜치에는 내지 않는다.
 //                     입력의 worktree 와 branch 를 채울 수 없다
 //     after-cleanup   --repo 하나의 정리가 끝난 뒤 낸다. 입력은 removed(그 저장소에서 지운 워크트리 경로 목록)와
 //                     skipped(그 저장소에서 남기거나 건너뛴 워크트리의 { path, reason } 목록)다.
@@ -271,7 +261,6 @@ import {
   keepMarkReason,
   lockedWorktrees,
   notReceived,
-  readText,
   receivedRefs,
   rebasingBranch,
   resourceOf,
@@ -302,7 +291,7 @@ import { idleShellVerdict } from "../../lib/cleanup/idle-shells.ts"
 import { heldDispatch, isFinished, isLive, judge, readScreens, screenHandles } from "../../lib/worker/worker-state.ts"
 import type { Held } from "../../lib/worker/worker-state.ts"
 import { isObject } from "../../core/json.ts"
-import { liveReviewPrs, liveVerify, originBranch, reviewPrOf, reviewPrOfBranch, reviewPrState, verifyOriginKept, verifySpecOf } from "../../lib/review/review.ts"
+import { liveReviewPrs, liveVerify, originBranch, reviewPrState, verifyOriginKept } from "../../lib/review/review.ts"
 import { blocker as ownershipBlocker, LookupError, rowHandles, sessionBase, workerWorktree } from "../../lib/cleanup/ownership.ts"
 import { realPath } from "../../lib/fs.ts"
 import { dockerWorktreeBlocker, finishedReclaims, reclaimCandidates, sharedProjects } from "../../lib/cleanup/docker.ts"
@@ -328,7 +317,9 @@ import {
   verifyRecords,
 } from "../../lib/cleanup/verify-records.ts"
 import type { VerifyRecord } from "../../lib/cleanup/verify-worktrees.schema.ts"
-import { tempRecordAt } from "../../lib/cleanup/temp-records.ts"
+import { endingOf } from "../../lib/cleanup/temp-judge.ts"
+import { dropTempRecord, registeredMarkers, tempRecordAt, tempRecords, writeTempRecord } from "../../lib/cleanup/temp-records.ts"
+import { throwawayOf, type Throwaway } from "../../lib/cleanup/throwaway.ts"
 import { verificationRecords } from "../../lib/verification/store.ts"
 import { verificationState } from "../../core/verification.ts"
 import type { VerificationEvent } from "../../core/verifications.schema.ts"
@@ -395,24 +386,6 @@ function nestedWorktrees(repo: string, path: string): string[] {
   return worktrees(repo)
     .map(([other]) => realPath(other))
     .filter((other) => other !== target && under(other, target) && existsSync(other))
-}
-
-// 지우고 버리는 detached 워크트리. 리뷰 워크트리는 PR 번호, 검증 워크트리는 띄우기 기록의 지시서로 알아본다
-type Throwaway = { kind: "review"; n: number } | { kind: "verify"; spec: string }
-
-// detached 워크트리가 리뷰나 검증 워크트리면 그것. 만든 브랜치(originBranch)가 리뷰 브랜치이거나 띄우기 기록의 지시서가 리뷰나 PR 전 검증 지시서다
-function throwawayOf(repo: string, path: string): Throwaway | null {
-  const origin = originBranch(path)
-  const byBranch = origin ? reviewPrOfBranch(origin) : null
-  if (byBranch !== null) return { kind: "review", n: byBranch }
-  for (const launch of launchesAt(repo, path)) {
-    if (!launch.spec) continue
-    const text = readText(launch.spec)
-    const n = reviewPrOf(basename(launch.spec), text)
-    if (n !== null) return { kind: "review", n }
-    if (verifySpecOf(text)) return { kind: "verify", spec: launch.spec }
-  }
-  return null
 }
 
 // 검증 워크트리를 만든 브랜치를 지운다(머리 주석의 「검증 워크트리」)
@@ -483,8 +456,7 @@ async function sweepThrowaway(repo: string, path: string, kind: Throwaway, args:
   }
 }
 
-// 저장소 밖 detached 워크트리를 지운다. 조건은 머리 주석의 「저장소 밖 detached 워크트리」 가 정한다.
-// 리뷰 워크트리는 저장소 안팎과 상관없이 「리뷰 워크트리」 의 조건으로 지운다
+// 브랜치 없는 워크트리 가운데 리뷰와 검증 워크트리만 지운다. 나머지는 임시 워크트리라 `--orphans` 의 판정이 맡는다(머리 주석의 「임시 워크트리」)
 async function sweepDetached(repo: string, path: string, args: Args, terminals: Terminal[], log: Log, report: Report): Promise<void> {
   const skip = (reason: string, line: string) => {
     log(line)
@@ -492,38 +464,25 @@ async function sweepDetached(repo: string, path: string, args: Args, terminals: 
   }
   const temp = tempRecordAt(repo, path)
   if (temp !== "none") {
-    const reason = temp === "unknown" ? "임시 워크트리인지 모른다. 표식과 맞는 기록이 없거나 읽지 못했다" : `temp-add 로 만든 임시 워크트리다(${temp.reason})`
+    const reason = "why" in temp ? `임시 워크트리인지 모른다. ${temp.why}` : `temp-add 로 만든 임시 워크트리다(${temp.reason})`
     return skip(reason, `남김 ${path}: ${reason}`)
   }
   const throwaway = throwawayOf(repo, path)
   if (throwaway !== null) return sweepThrowaway(repo, path, throwaway, args, terminals, log, report)
-  if (under(realPath(path), realPath(repo))) return skip("브랜치가 없다(detached)", `건너뜀 ${path}: 브랜치가 없다(detached)`)
-  const loss = unsaved(path, mainCheckout(repo))
-  if (loss) return skip(loss, `건너뜀 detached ${path}: ${loss}`)
-  if (nestedWorktrees(repo, path).length) return skip("안에 다른 워크트리가 있다", `건너뜀 detached ${path}: 안에 다른 워크트리가 있다`)
-  const pids = holderPids(path, REAL_HOST)
-  if (pids.length) {
-    const reason = `그 경로를 쓰는 프로세스 ${pids.length} 개(${describe(pids, REAL_HOST)})`
-    return skip(reason, `건너뜀 detached ${path}: ${reason}`)
-  }
-  if (terminalsAt(terminals, path).length) return skip("Orca 터미널이 있다", `건너뜀 detached ${path}: Orca 터미널이 있다`)
-  const head = git(path, "rev-parse", "HEAD")
-  if (head.code !== 0 || !onRemote(repo, args.base, head.out)) {
-    const reason = notOnRemote(repo, args.base)
-    return skip(reason, `건너뜀 detached ${path}: ${reason}`)
-  }
-  if (!args.apply) {
-    log(`detached 워크트리를 지울 것 ${path}`)
-    planRemoval(report, path)
-    return
-  }
-  const done = git(repo, "worktree", "remove", path)
-  if (done.code === 0) {
-    log(`detached 워크트리 삭제 ${path}`)
-    report.removed.push(path)
-  } else {
-    skip(`detached 워크트리 삭제 실패: ${done.err}`, `detached 워크트리 삭제 실패 ${path}: ${done.err}`)
-  }
+  skip("브랜치가 없다(detached)", `건너뜀 ${path}: 브랜치가 없다(detached)`)
+}
+
+// 임시 워크트리에서 브랜치를 꺼냈어도 생성 기록의 PR 이나 dispatch 가 끝나지 않았으면 남길 이유. 표식이 없거나 끝났으면 null 이다
+async function tempUnfinished(repo: string, path: string, args: Args): Promise<string | null> {
+  const record = tempRecordAt(repo, path)
+  if (record === "none") return null
+  if ("why" in record) return record.why
+  const workers = await args.allWorkers().then(
+    (value) => ({ ok: true, value }) as const,
+    (e: unknown) => ({ ok: false, reason: `모든 Run 의 dispatch 조회 실패 (${(e as Error).message})` }) as const,
+  )
+  const { check } = endingOf(repo, record, workers)
+  return check.state === "pass" ? null : check.reason
 }
 
 // 그 브랜치에 대기나 진행 중인 검증이 있는지. 검증(round)마다 따로 본다. PR 번호는 나중에 채워지므로 가리지 않는다
@@ -595,11 +554,6 @@ function sweepRecordedVerify(s: Sweep, path: string, record: VerifyRecord): void
   report.removed.push(path)
 }
 
-// 기록 없는 옛 검증 워크트리인지. 조건은 머리 주석의 「옛 검증 워크트리」 가 정한다
-function legacyVerify(repo: string, path: string, mine: WorkerRow[]): boolean {
-  return basename(path).startsWith("verify-") && under(realPath(path), realPath(repo)) && mine.length === 0 && launchesAt(repo, path).length === 0
-}
-
 // HEAD 가 겹친 검증 워크트리를 찾고 --apply 면 생성 기록에 적는다. 워크트리 목록을 읽지 못하면 null 이다
 function verifyOverlaps(repo: string, args: Args): VerifyOverlaps | null {
   const listed = verifyRecords(repo).length ? listedWorktrees(repo) : []
@@ -619,6 +573,29 @@ function dropVanishedVerify(repo: string, args: Args, log: Log): void {
     }
     dropVerifyRecord(repo, record.name)
     log(`검증 워크트리 기록 정리 ${record.name}: 워크트리가 없다`)
+  }
+}
+
+// 사라진 임시 워크트리의 생성 기록을 지우고, 저장소를 옮겨 경로가 달라진 기록은 지금 경로로 고친다(머리 주석의 「임시 워크트리」)
+function tidyTempRecords(repo: string, args: Args, log: Log): void {
+  if (args.guardWorktrees?.get(repo)) return
+  try {
+    // 만드는 명령은 표식을 먼저 쓰고 기록을 쓴다. 기록을 먼저 읽어야 그 사이에 만든 것의 기록을 지우지 않는다
+    const records = tempRecords(repo)
+    if (!records.length) return
+    const markers = registeredMarkers(repo)
+    for (const { name, marker } of records) {
+      if (markers.has(marker)) continue
+      if (args.apply) dropTempRecord(repo, name)
+      log(args.apply ? `임시 워크트리 기록 정리 ${name}: 워크트리가 없다` : `임시 워크트리 기록을 지울 것 ${name}`)
+    }
+    if (!args.apply) return
+    for (const [path] of worktrees(repo)) {
+      const record = existsSync(path) ? tempRecordAt(repo, path) : "none"
+      if (record !== "none" && !("why" in record) && record.path !== realPath(path)) writeTempRecord(repo, { ...record, path })
+    }
+  } catch (e) {
+    log(`임시 워크트리 기록을 정리하지 못했다: ${(e as Error).message.split("\n")[0]}`)
   }
 }
 
@@ -832,15 +809,11 @@ async function sweepWorktree(s: Sweep, path: string, branch: string, listed: Ter
   const mark = s.marks.get(realPath(path))
   if (mark !== undefined) return keep(keepMarkReason(mark), `남김 ${path}: ${keepMarkReason(mark)}`)
   const mine = workersAt(workers, path, terminals)
-  // 머리 주석의 「기록한 검증 워크트리」 와 「옛 검증 워크트리」. 하위 에이전트가 만들어 worker 행이 없으므로 Run 범위 판정 앞에서 본다
+  // 머리 주석의 「기록한 검증 워크트리」. 하위 에이전트가 만들어 worker 행이 없으므로 Run 범위 판정 앞에서 본다
   if (!branch) {
     const record = verifyRecordAt(repo, path)
     // 기록이 남은 채 같은 경로를 worker 가 다시 쓰면 그 worker 의 판정을 따른다
     if (record && mine.length === 0 && launchesAt(repo, path).length === 0) return sweepRecordedVerify(s, path, record)
-    if (legacyVerify(repo, path, mine)) {
-      const reason = "생성 기록이 없어 지우지 않는다. 쓰지 않는 것을 확인했으면 git worktree remove 로 지운다"
-      return keep(reason, `옛 검증 워크트리 ${path}: ${reason}`)
-    }
   }
   const outsideRun = Boolean(args.run) && mine.length === 0
   const launches = outsideRun && branch && !args.guardWorktrees?.has(repo) ? launchesAt(repo, path) : []
@@ -902,6 +875,8 @@ async function sweepWorktree(s: Sweep, path: string, branch: string, listed: Ter
     if (keepQueuedWorktree()) return
     return sweepDetached(repo, path, args, terminals, log, report)
   }
+  const unfinished = await tempUnfinished(repo, path, args)
+  if (unfinished) return keep(unfinished, `남김 ${path}: ${unfinished}`)
   const prot = protectedReason(repo, branch, args.base)
   if (prot) return keep(`${prot} (${branch})`, `건너뜀 ${path}: ${prot} (${branch})`)
   let m = merged(repo, branch, args.base, orphan)
@@ -1202,6 +1177,7 @@ export async function cleanupWorktrees(ctx: StepContext, state: StepState): Prom
     }
   }
   dropVanishedVerify(repo, args, log)
+  tidyTempRecords(repo, args, log)
   await sweepResidue(s, terminals)
   const remaining = new Set(worktrees(repo).map(([path, branch]) => branch || rebasingBranch(path)))
   remaining.add(git(repo, "branch", "--show-current").out || rebasingBranch(repo))

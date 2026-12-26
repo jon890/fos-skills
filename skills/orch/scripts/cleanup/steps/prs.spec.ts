@@ -13,7 +13,25 @@ import { MemoryGitHub } from "../../../tests/fixtures/github-memory-model.ts"
 import { withGitHub } from "../../lib/github/port.ts"
 import { recordLaunch } from "../../lib/launch/launched.ts"
 import { withRun } from "../../lib/proc.ts"
-import { branches, exists, freshGoneBranch, fx, git, gone, has, inWorld, lacks, remoteBranches, route, runSweep, save, SCRIPT, squashMerge, worktree } from "../../../tests/fixtures/cleanup-sweep.ts"
+import {
+  branches,
+  exists,
+  finishedVerify,
+  freshGoneBranch,
+  fx,
+  git,
+  gone,
+  has,
+  inWorld,
+  lacks,
+  remoteBranches,
+  route,
+  runSweep,
+  save,
+  SCRIPT,
+  squashMerge,
+  worktree,
+} from "../../../tests/fixtures/cleanup-sweep.ts"
 
 const LONG_LIVED = ["master", "develop", "dev", "staging", "production", "alpha", "beta", "release/1.0"]
 
@@ -248,13 +266,9 @@ describe("기준 브랜치를 받지 못한 회차", () => {
   })
 })
 
-describe("원격 브랜치를 모두 받지 못한 회차의 detached 워크트리", () => {
+describe("원격 브랜치를 모두 받지 못한 회차의 검증 워크트리", () => {
   const FETCH = "remote.origin.fetch"
-  function detachedAt(name: string, ref: string): string {
-    const path = `${fx.wts}/${name}`
-    git("-C", fx.repo, "worktree", "add", "-q", "--detach", path, ref)
-    return path
-  }
+  const detachedAt = (name: string, ref: string) => finishedVerify(`${fx.wts}/${name}`, ref)
   // HEAD 는 원격 브랜치 feat-only 에만 있고, 원격에서는 그 브랜치가 지워졌다. 이 저장소는 아직 모른다
   function onDeleted(): string {
     const oid = pushCommit("feat-only", "origin/main")
@@ -276,7 +290,7 @@ describe("원격 브랜치를 모두 받지 못한 회차의 detached 워크트�
     failFetch(() => true)
     const out = await runSweep(["--apply"])
     exists(path, out)
-    has(out, `건너뜀 detached ${path}: 원격 브랜치를 모두 받지 못해`)
+    has(out, `건너뜀 검증 워크트리 ${path} (spec-verify-on-main.md): 원격 브랜치를 모두 받지 못해`)
   })
 
   for (const [what, hit] of [
@@ -360,7 +374,7 @@ describe("원격 브랜치를 모두 받지 못한 회차의 detached 워크트�
     narrowFetch(EXCLUDED, notTmp)
     const out = await runSweep(["--apply"])
     exists(path, out)
-    has(out, `건너뜀 detached ${path}: HEAD 가 이번에 받은 원격 브랜치에 없다. remote.origin.fetch 가 모든 브랜치를 받지 않아`)
+    has(out, `건너뜀 검증 워크트리 ${path} (spec-verify-on-tmp.md): HEAD 가 이번에 받은 원격 브랜치에 없다. remote.origin.fetch 가 모든 브랜치를 받지 않아`)
     lacks(out, "원격 브랜치를 모두 받지 못해")
   })
 

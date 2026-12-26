@@ -6,8 +6,12 @@
 // 주 checkout, 기준 브랜치, release/*, 열린 PR 의 base 는 지우지 않는다. 주인, 남김 표시, 사용 중, 확인 실패가 있어도 지우지 않는다.
 // 커밋 안 된 변경, 기준에 없는 커밋, 남길 무시 파일은 미리 보기에 낸 뒤 지운다. stash 는 지우지 않는다. 프로세스는 끄지 않는다.
 //
+// 임시 워크트리(브랜치 없는 워크트리에서 리뷰와 검증 워크트리를 뺀 것)도 받는다. 커밋은 기준 대신 원격에 없는 것을 보이고, 브랜치는 지울 것이 없다.
+// 기다려도 풀리지 않는 모름(빈 reflog, 깨진 기록, 표식만 남음)은 그 사실을 보이고 확인을 받아 지운다. 다른 모름과 끝나지 않은 생성 기록의 조건은 거부한다.
+//
 // 종료 코드: 0 미리 보였거나 지웠다, 1 거부했거나 못 지웠다, 2 사용법 오류
 
+import { createHash } from "node:crypto"
 import { existsSync, realpathSync, statSync } from "node:fs"
 import { fileURLToPath } from "node:url"
 import { parseArgs } from "node:util"
@@ -16,6 +20,7 @@ import { orchWord } from "../lib/commands.ts"
 import { deleteBranch } from "../lib/cleanup/delete-branch.ts"
 import { closeTerminal, holderRows, idleShellVerdict, orcaTerminals } from "../lib/cleanup/idle-shells.ts"
 import { CHECKS, type CheckName } from "../lib/cleanup/orphan-judge.ts"
+import { dropTempRecord } from "../lib/cleanup/temp-records.ts"
 import { appendHistory, loadEntries, saveEntries, withOrphanLock } from "../lib/cleanup/orphan-record.ts"
 import { allWorkers, LookupError, rowHandles, sessionBase } from "../lib/cleanup/ownership.ts"
 import { fire } from "../lib/coordinator/events.ts"
@@ -72,10 +77,7 @@ function locate(repo: string, given: string): Where {
   const path = isDir(given) ? realPath(given) : null
   if (path === realPath(repo)) throw new Refused("주 checkout 은 버리지 않는다")
   const tree = path ? listed.find(([at]) => at === path) : undefined
-  if (path && tree) {
-    if (!tree[1]) throw new Refused("detached 워크트리는 대상이 아니다")
-    return { path }
-  }
+  if (path && tree) return { path }
   if (git(repo, "rev-parse", "--verify", "-q", `refs/heads/${given}^{commit}`).code !== 0) {
     throw new Refused(`이 저장소의 워크트리도 로컬 브랜치도 아니다: ${given}`)
   }
@@ -88,25 +90,31 @@ function locate(repo: string, given: string): Where {
 async function inspect(repo: string, base: string, where: Where): Promise<Target> {
   forgetLookups()
   const branch = "branch" in where ? where.branch : git(where.path, "branch", "--show-current").stdout.trim()
+  // 브랜치가 없으면 임시 워크트리다. 브랜치를 지우지 않으므로 기준과 열린 PR 의 base 를 보지 않는다
   if (branch === base || branch.startsWith("release/")) throw new Refused(`기준 브랜치와 release/* 는 버리지 않는다: ${branch}`)
-  const bases = lookupOf(repo).openBases()
+  const bases = branch ? lookupOf(repo).openBases() : new Set<string>()
   if (!bases) throw new Refused("열린 PR 의 base 를 읽지 못했다")
   if (bases.has(branch)) throw new Refused(`열린 PR 의 base 브랜치다: ${branch}`)
   const collected = await collectOrphans({ repo, base, allWorkers, only: where })
   if (!collected.ok) throw new Refused(collected.reason)
   const target = collected.targets[0]
-  if (!target) throw new Refused("대상을 찾지 못했다")
+  if (!target) throw new Refused(branch ? "대상을 찾지 못했다" : "리뷰나 검증 워크트리는 대상이 아니다. 끝나면 orch cleanup sweep 이 지운다")
   if (target.verdict.kind === "owned" || target.verdict.kind === "marked") throw new Refused(target.verdict.reasons.join(", "))
   const names = Object.keys(CHECKS) as CheckName[]
   const stopped = names.flatMap((name) => {
     const check = target.checks[name]
-    if (check?.state === "unknown") return [check.reason]
+    if (check?.state === "unknown") return target.stuck.includes(check.reason) ? [] : [check.reason]
     // 남은 작업(work)은 사람이 버리겠다고 한 것이라 막지 않는다
     return check?.state === "block" && CHECKS[name] !== "work" ? [check.reason] : []
   })
   const missing = names.filter((name) => !target.checks[name])
   if (stopped.length) throw new Refused([...new Set(stopped)].join(", "))
+  if (target.temp?.unread) throw new Refused(target.temp.unread)
   if (missing.length) throw new Refused(`확인하지 않은 것이 있다: ${missing.join(", ")}`)
+  // 지문이 없으면 다 읽지 못한 것이다. 남은 작업에 가려져 위에서 걸리지 않았을 수 있다
+  if (!target.fingerprint) throw new Refused(`내용을 모두 읽지 못했다${target.checks.commits?.state === "pass" ? "" : ` (${target.checks.commits?.reason})`}`)
+  // 위의 기준과 열린 PR 의 base 확인은 처음 읽은 브랜치로 했다
+  if (target.branch !== branch) throw new Refused("워크트리의 브랜치가 바뀌었다. 다시 실행한다")
   return target
 }
 
@@ -132,12 +140,38 @@ function shown(what: string, dir: string, ...args: string[]): string {
   return done.stdout
 }
 
+// 임시 워크트리의 커밋을 제목과 함께 준 차례대로 낸다
+function commitLines(repo: string, shas: readonly string[]): string[] {
+  return shas.flatMap((sha) => rows(shown("원격에 없는 커밋", repo, "log", "-1", "--format=%h %s", sha)))
+}
+
+// 미리 보기를 확인했다는 값. 임시 워크트리는 미리 보기의 내용이 원격의 상태로도 달라지므로 그것을 섞는다.
+// 유예를 세는 지문에 넣으면 조회 결과가 달라질 때마다 하루를 다시 센다
+function confirmation({ fingerprint, temp, stuck, checks, droppedDirs }: Target): string {
+  if (!temp) return fingerprint
+  const seen = [fingerprint, temp.left, temp.rest, temp.autostash, stuck, checks.changes, droppedDirs]
+  return createHash("sha256").update(JSON.stringify(seen)).digest("hex").slice(0, 16)
+}
+
 function preview(repo: string, base: string, target: Target, given: string): void {
-  const commits = rows(shown("기준에 없는 커밋", repo, "log", "--format=%h %s", `origin/${base}..refs/heads/${target.branch}`))
+  const { temp } = target
+  const commits = temp ? commitLines(repo, temp.left) : rows(shown("기준에 없는 커밋", repo, "log", "--format=%h %s", `origin/${base}..refs/heads/${target.branch}`))
+  const unchecked = temp ? commitLines(repo, temp.rest) : []
   const status = target.path ? shown("커밋 안 된 파일", target.path, "--no-optional-locks", "status", "--porcelain", "-z", "--untracked-files=all", "--ignore-submodules=none") : ""
   const flagged = target.path ? shown("status 에 안 보이게 표시한 파일", target.path, "ls-files", "-v", "-z") : ""
-  out(`버릴 대상: ${target.path ? `${target.path} (브랜치 ${target.branch})` : `브랜치 ${target.branch}`}, 끝 커밋 ${target.tip.slice(0, 12)}`)
-  listed("기준에 없는 커밋", commits)
+  const name = temp ? `${target.path} (임시 워크트리${temp.record ? `, ${temp.record.reason}` : ""})` : target.path ? `${target.path} (브랜치 ${target.branch})` : `브랜치 ${target.branch}`
+  out(`버릴 대상: ${name}, 끝 커밋 ${target.tip.slice(0, 12)}`)
+  for (const reason of target.stuck) out(`확인할 수 없는 것: ${reason}`)
+  if ((temp || target.sequence) && target.checks.changes?.state === "block") out(`남은 작업: ${target.checks.changes.reason}`)
+  if (target.sequence) listed(`멈춘 ${target.sequence.name} 의 차례`, target.sequence.steps)
+  listed(temp ? "원격에 없는 커밋" : "기준에 없는 커밋", commits)
+  listed("원격에 있는지 확인하지 못한 커밋", unchecked)
+  if (temp?.autostash) {
+    // 둘째 부모는 index 다. git add 한 뒤 작업 파일만 되돌린 변경은 거기에만 있다
+    const changed = (to: string) => rows(shown("멈춘 작업이 치워 둔 변경", repo, "-c", "core.quotePath=false", "diff", "--name-only", `${temp.autostash}^1`, to))
+    out(`멈춘 작업이 치워 둔 변경: autostash ${temp.autostash}`)
+    listed("치워 둔 파일", [...new Set([...changed(temp.autostash), ...changed(`${temp.autostash}^2`)])])
+  }
   if (target.path) {
     listed(
       "커밋 안 된 파일",
@@ -148,7 +182,7 @@ function preview(repo: string, base: string, target: Target, given: string): voi
     droppedLine(target.droppedDirs)
   }
   out("stash 는 지우지 않는다")
-  out(`버리려면: ${orchWord()} cleanup discard ${shQuote(target.path ?? target.branch)} --repo ${shQuote(repo)} --confirm ${target.fingerprint}${given}`)
+  out(`버리려면: ${orchWord()} cleanup discard ${shQuote(target.path ?? target.branch)} --repo ${shQuote(repo)} --confirm ${confirmation(target)}${given}`)
 }
 
 function pause(): void {
@@ -187,17 +221,19 @@ async function closeShells(path: string): Promise<void> {
 }
 
 function unchanged(target: Target, confirm: string): Target {
-  if (target.fingerprint !== confirm) throw new Refused("미리 본 뒤 내용이 바뀌었다. --confirm 없이 다시 보고 확인한다")
+  if (confirmation(target) !== confirm) throw new Refused("미리 본 뒤 내용이 바뀌었다. --confirm 없이 다시 보고 확인한다")
   return target
 }
 
-// 삭제 직전에는 캐시 없이 열린 PR 을 다시 본다. 읽지 못했거나 이 브랜치의 것인지 모르는 PR 이 있어도 남긴다
+// 삭제 직전에는 캐시 없이 열린 PR 을 다시 본다. 읽지 못했거나 이 브랜치의 것인지 모르는 PR 이 있어도 남긴다.
+// 임시 워크트리는 거기 띄운 worker 의 브랜치를 본다. 생성 기록의 PR 은 inspect 가 늘 캐시 없이 조회한다
 function freshOpenPr(repo: string, base: string, target: Target): void {
-  for (const [name, exact] of ownCandidates(repo, base, target.branch)) {
+  const asked = target.heads.flatMap(({ branch, tip }) => ownCandidates(repo, base, branch).map(([name, exact]) => ({ name, exact, tip })))
+  for (const { name, exact, tip } of asked) {
     const query = { state: "open", head: name, fields: "number,headRefName,state,headRefOid,isCrossRepository", limit: 100 } as const
     const found = github().pulls.list(query, { cwd: repo, cache: false, refresh: true, repoFromCwd: true })
     if (!found.ok || !Array.isArray(found.value)) throw new Refused("열린 PR 을 다시 읽지 못했다")
-    const open = (found.value as Pr[]).filter((pr) => pr.state === "OPEN").map((pr) => ({ pr, belongs: countsAsOwn(repo, target.tip, pr, exact) }))
+    const open = (found.value as Pr[]).filter((pr) => pr.state === "OPEN").map((pr) => ({ pr, belongs: countsAsOwn(repo, tip, pr, exact) }))
     if (open.some(({ belongs }) => belongs === "own")) throw new Refused(`열린 PR 이 있다: ${name}`)
     const unsure = open.find(({ belongs }) => belongs === "unknown")?.pr
     if (unsure) {
@@ -232,9 +268,10 @@ function record(repo: string, target: Target, deleted: boolean): void {
         ignored: target.keptIgnored,
       },
     ])
+    if (target.temp?.record) dropTempRecord(repo, target.temp.record.name)
     const entries = loadEntries(repo)
     delete entries[target.key]
-    if (deleted) delete entries[`branch:${target.branch}`]
+    if (deleted && target.branch) delete entries[`branch:${target.branch}`]
     saveEntries(repo, entries)
   } catch (e) {
     // 지우기는 끝났다. 남은 뒷일(이벤트, dispatch 반납)은 이어 간다
@@ -260,10 +297,11 @@ async function remove(repo: string, base: string, where: Where, confirm: string)
     if (removed.code !== 0) throw new Refused(removed.stderr.trim().split("\n")[0])
     out(`removed ${path}`)
   } else freshOpenPr(repo, base, target)
-  const done = deleteBranch(repo, target.branch, target.tip)
-  // 다른 실행이 먼저 지웠어도 버리려던 것은 없어졌다
-  const deleted = done.kind === "deleted" || done.kind === "gone"
-  if (done.kind === "deleted") out(`deleted branch ${target.branch} (${target.tip})`)
+  const done = target.temp ? null : deleteBranch(repo, target.branch, target.tip)
+  // 다른 실행이 먼저 지웠어도 버리려던 것은 없어졌다. 임시 워크트리는 지울 브랜치가 없다
+  const deleted = done === null || done.kind === "deleted" || done.kind === "gone"
+  if (done === null) out(`HEAD 였던 커밋 ${target.tip}`)
+  else if (done.kind === "deleted") out(`deleted branch ${target.branch} (${target.tip})`)
   else out(done.kind === "gone" ? `브랜치 이미 없음 ${target.branch}` : `브랜치 남김 ${target.branch}: ${done.reason}`)
 
   record(repo, target, deleted)

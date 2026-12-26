@@ -8,24 +8,54 @@ import { parseDispatchLink, type DispatchLink } from "./dispatch-links.schema.ts
 
 const FILE = "dispatch-links.jsonl"
 
+// 보드 줄이 있는지와 상관없이 남긴다. 임시 워크트리의 판정(lib/cleanup/temp-judge.ts)이 이 기록으로 이어 띄운 dispatch 를 찾는다.
+// 이미 같은 연결이 있거나 앞 dispatch 를 모르면 적지 않는다
 export function recordDispatchLink(repo: string, before: string, after: string): void {
+  if (!before || !after || before === after || linksOf(savedText(stateFile(repo, FILE)) ?? "").links.some((link) => link.before === before && link.after === after)) return
   const link: DispatchLink = { at: new Date().toISOString(), before, after }
   // 앞 쓰기가 줄 중간에서 끊겼어도 이 줄은 읽히게 줄바꿈으로 시작한다
   stateFile(repo, FILE).write((file) => appendFileSync(file, `\n${JSON.stringify(link)}\n`, "utf8"))
 }
 
-// 기록의 dispatch 모두. 그 저장소가 worker 를 다시 띄울 때만 쓰는 파일이라 옛것과 새것이 모두 그 저장소의 dispatch 다. 손상된 줄은 건너뛴다
-export function linkedDispatches(place: StatePlace): Set<string> {
-  const dispatches = new Set<string>()
-  const text = savedText(stateFile(place, FILE)) ?? ""
+type Links = { links: Partial<DispatchLink>[]; broken: string[] }
+
+function linksOf(text: string): Links {
+  const found: Links = { links: [], broken: [] }
   for (const line of text.split("\n")) {
     if (!line) continue
     try {
-      const { before, after } = parseDispatchLink(JSON.parse(line))
-      for (const dispatch of [before, after]) if (dispatch !== undefined) dispatches.add(dispatch)
+      found.links.push(parseDispatchLink(JSON.parse(line)))
     } catch {
-      /* 손상된 줄 */
+      found.broken.push(line)
     }
+  }
+  return found
+}
+
+// start 에서 이어 띄운 dispatch 를 차례로 따라간 목록. 첫 값은 start 이고 마지막 값은 가장 나중에 이어 띄운 것이다.
+// 파일을 읽지 못하거나 이 목록에 이어질 수 있는 줄이 손상됐으면 던진다. 이어진 것이 없다고 읽으면 도는 worker 의 워크트리를 주인 없음으로 본다
+export function followDispatch(repo: string, start: string): string[] {
+  const { links, broken } = linksOf(savedText(stateFile(repo, FILE)) ?? "")
+  const chain = [start]
+  for (let size = 0; size !== chain.length;) {
+    size = chain.length
+    for (const { before, after } of links) {
+      if (before === undefined || after === undefined || !chain.includes(before) || chain.includes(after)) continue
+      chain.push(after)
+    }
+  }
+  for (const line of broken) {
+    const before = /"before":"([^"]*)"/.exec(line)?.[1]
+    if (before === undefined || chain.includes(before)) throw new Error(`이어 띄운 기록에 손상된 줄이 있다: ${stateFile(repo, FILE)}`)
+  }
+  return chain
+}
+
+// 기록의 dispatch 모두. 그 저장소가 worker 를 다시 띄울 때만 쓰는 파일이라 옛것과 새것이 모두 그 저장소의 dispatch 다. 손상된 줄은 건너뛴다
+export function linkedDispatches(place: StatePlace): Set<string> {
+  const dispatches = new Set<string>()
+  for (const { before, after } of linksOf(savedText(stateFile(place, FILE)) ?? "").links) {
+    for (const dispatch of [before, after]) if (dispatch !== undefined) dispatches.add(dispatch)
   }
   return dispatches
 }

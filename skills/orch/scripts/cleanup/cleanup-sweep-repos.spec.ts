@@ -11,6 +11,7 @@ import {
   branches,
   calls,
   exists,
+  finishedVerify,
   fx,
   git,
   gone,
@@ -141,48 +142,25 @@ describe("저장소 여러 개, 남은 브랜치, 이름만 같은 PR", () => {
   })
 })
 
-// 임시 폴더에 만든 detached 워크트리. push 가 false 면 HEAD 가 원격에 없는 커밋이다.
-function detached(name: string, push = true): string {
+// 임시 폴더에 만든 detached 워크트리
+function detached(name: string): string {
   const path = join(fx.tmp, "scratch", name)
   git("-C", fx.repo, "worktree", "add", "-q", "--detach", path, "origin/main")
-  if (!push) git("-C", path, "commit", "-q", "--allow-empty", "-m", "local only")
   return path
 }
 
-describe("저장소 밖 detached 워크트리", () => {
-  test("저장소 밖 detached 워크트리를 지운다", async () => {
+describe("리뷰와 검증이 아닌 detached 워크트리", () => {
+  test("REQ11: 저장소 밖에 있고 깨끗해도 Run 을 정하지 않은 정리가 지우지 않는다", async () => {
     const path = detached("baseline")
+    has(await runSweep(), `건너뜀 ${path}: 브랜치가 없다(detached)`)
     const out = await runSweep(["--apply"])
-    gone(path, out)
-    has(out, "detached 워크트리 삭제")
-    lacks(git("-C", fx.repo, "worktree", "list"), path)
-  })
-
-  test("dry-run 은 남긴다", async () => {
-    const path = detached("baseline-dry")
-    const out = await runSweep()
     exists(path, out)
-    has(out, "detached 워크트리를 지울 것")
-  })
-
-  test("변경, 프로세스, 터미널, 로컬 커밋이 있으면 남긴다", async () => {
-    const dirtyPath = detached("d-dirty")
-    writeFileSync(join(dirtyPath, "x.txt"), "x")
-    const heldPath = detached("d-held")
-    fx.held = [heldPath]
-    const termPath = detached("d-term")
-    fx.terminals = [{ handle: "term_d", worktreePath: termPath }]
-    const localPath = detached("d-local", false)
-    const out = await runSweep(["--apply"])
-    for (const path of [dirtyPath, heldPath, termPath, localPath]) exists(path, out)
-    has(out, `건너뜀 detached ${dirtyPath}: 커밋 안 된 변경`)
-    has(out, `건너뜀 detached ${heldPath}: 그 경로를 쓰는 프로세스`)
-    has(out, `건너뜀 detached ${termPath}: Orca 터미널이 있다`)
-    has(out, `건너뜀 detached ${localPath}: HEAD 가 원격에 없다`)
+    has(out, `건너뜀 ${path}: 브랜치가 없다(detached)`)
+    has(git("-C", fx.repo, "worktree", "list"), path)
   })
 
   test("이 세션의 기준 폴더인 워크트리는 브랜치가 머지됐거나 detached 여도 남기고, 루프가 물려받은 값은 보지 않는다", async () => {
-    const free = detached("d-session")
+    const free = finishedVerify(join(fx.tmp, "scratch", "d-session"))
     const merged = worktree("feat-session")
     squashMerge("feat-session", merged)
     for (const base of [free, merged]) {
@@ -206,7 +184,6 @@ describe("저장소 밖 detached 워크트리", () => {
   })
 
   test("orch worktree temp-add 로 만든 워크트리는 연결 워크트리를 --repo 로 주거나 저장소 밖으로 옮겼거나 기록이 없어도 남긴다", async () => {
-    const plain = detached("d-plain")
     const inside = join(fx.repo, "worktrees", "repo", "temp-a")
     git("-C", fx.repo, "worktree", "add", "-q", "--detach", inside, "origin/main")
     const outside = detached("d-temp")
@@ -237,7 +214,6 @@ describe("저장소 밖 detached 워크트리", () => {
     for (const path of [inside, outside]) has(out, `남김 ${path}: temp-add 로 만든 임시 워크트리다(합쳐 보기)`)
     has(out, `남김 ${lost}: 임시 워크트리인지 모른다`)
     for (const path of [inside, outside, lost]) exists(path, out)
-    gone(plain, out)
   })
 
   test("지워진 폴더의 등록을 먼저 prune 한다", async () => {

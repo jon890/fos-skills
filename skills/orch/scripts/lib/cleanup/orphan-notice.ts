@@ -1,6 +1,7 @@
 // 주인 없이 남은 것을 주 Run 에 ORPHAN-KEPT 하나로 모아 알린다. 유예가 지난 알림 대상만, 한 번만 알린다.
 // 보내기에 성공했을 때만 알린 시각을 적어, 실패하면 다음 틱이 다시 보낸다. Run 이 없으면 보내지도 적지도 않는다.
 // 루프가 꺼진 다른 저장소의 것은 대상마다 받을 Run 을 골라 Run 마다 하나로 모은다(sendOtherRepoNotice).
+// 임시 워크트리는 TEMP-WORKTREE-KEPT 로 따로 알린다. 남긴 것 모두를 저장소마다 하루 한 번 Run 하나에 보내고, 지우거나 치울 때까지 날마다 되풀이한다.
 
 import { existsSync } from "node:fs"
 import { orchWord } from "../commands.ts"
@@ -12,9 +13,10 @@ import { realPath } from "../fs.ts"
 import { allLaunches } from "../launch/launched.ts"
 import type { Launch } from "../launch/launched-workers.schema.ts"
 import { shQuote } from "../py.ts"
-import { GRACE_MS, loadEntries, saveEntries, withOrphanLock } from "./orphan-record.ts"
+import type { KeptWhy } from "./orphan-judge.ts"
+import { GRACE_MS, loadEntries, loadOrphans, saveEntries, withOrphanLock } from "./orphan-record.ts"
 import { loopPresent } from "./orphan-repos.ts"
-import type { Entries, Entry } from "./orphans.schema.ts"
+import type { Entries, Entry, Orphans } from "./orphans.schema.ts"
 
 // 알림 하나에 이름을 적는 무시 파일 수
 const NAMES_SHOWN = 10
@@ -49,11 +51,69 @@ export function orphanItem(repo: string, key: string, entry: Entry): string {
 }
 
 function dueEntries(entries: Entries, now: number): [string, Entry][] {
-  return Object.entries(entries).filter(([, entry]) => entry.verdict === "notify" && !entry.notified_at && entry.first_seen && now - Date.parse(entry.first_seen) >= GRACE_MS)
+  return Object.entries(entries).filter(([, entry]) => !entry.temp && entry.verdict === "notify" && !entry.notified_at && entry.first_seen && now - Date.parse(entry.first_seen) >= GRACE_MS)
 }
 
 function noticeText(repo: string, due: readonly [string, Entry][]): string {
   return [`주인 없이 남은 워크트리와 브랜치 ${due.length}개가 24시간 넘게 남아 있다.`, ...due.map(([key, entry]) => orphanItem(repo, key, entry))].join("\n")
+}
+
+// 한 저장소의 임시 워크트리를 다시 알릴 때까지의 시간
+const TEMP_NOTICE_MS = 24 * 60 * 60 * 1000
+
+const daysPast = (since: string | undefined, now: number, ms: number): boolean => since === undefined || !(now - Date.parse(since) < ms)
+
+// 하루가 지나도록 남긴 임시 워크트리인지. 유예만 기다리는 것과 지울 예정인 것은 뺀다.
+// 확인하지 못한 것은 마지막으로 확인한 때부터 하루를 센다. 조회가 한 번 실패했다고 모두 알리지 않으려는 것이다. orch doctor 도 부른다
+export function tempKept(entry: Entry, now: number): boolean {
+  if (!entry.temp?.why || !daysPast(entry.temp.unowned_since, now, GRACE_MS)) return false
+  return entry.temp.why !== "unsure" || daysPast(entry.checked_at ?? entry.temp.unowned_since, now, GRACE_MS)
+}
+
+const WHY_TITLE: Record<KeptWhy, string> = {
+  work: "남은 작업이 있다",
+  outside: "orch 전용 폴더 밖이라 스스로 지우지 않는다",
+  busy: "사용 중이다",
+  unsure: "하루 넘게 확인하지 못했다",
+}
+
+function tempItem(repo: string, path: string, entry: Entry): string {
+  const { run, reason, left, rest } = entry.temp!
+  const made = [...(run ? [`만든 Run ${run}`] : []), ...(reason ? [`용도 ${reason}`] : [])]
+  const commits = [...left.map((sha) => sha.slice(0, 12)), ...(rest ? [`확인하지 않은 커밋 ${rest}개`] : [])]
+  const target = `${shQuote(path)} --repo ${shQuote(repo)}`
+  return [
+    `- ${path}${made.length ? `: ${made.join(", ")}` : ""}`,
+    `  이유: ${entry.reasons.join(", ")}`,
+    ...(commits.length ? [`  원격에 없는 커밋: ${commits.join(", ")}`] : []),
+    `  버리기: ${orchWord()} cleanup discard ${target}`,
+    `  남기기: ${orchWord()} cleanup keep ${target} --reason <이유>`,
+  ].join("\n")
+}
+
+// 보낼 글과 대상 수. 보낼 것이 없거나 하루가 지나지 않았으면 null 이다
+function tempNotice(repo: string, { entries, temp_notified_at }: Orphans, now: number): { text: string; count: number } | null {
+  const kept = Object.entries(entries).filter(([, entry]) => tempKept(entry, now))
+  if (!kept.length || !daysPast(temp_notified_at, now, TEMP_NOTICE_MS)) return null
+  const groups = (Object.keys(WHY_TITLE) as KeptWhy[]).flatMap((why) => {
+    const items = kept.filter(([, entry]) => entry.temp!.why === why)
+    return items.length ? [`[${WHY_TITLE[why]}]`, ...items.map(([key, entry]) => tempItem(repo, entry.path ?? key, entry))] : []
+  })
+  return { text: [`임시 워크트리 ${kept.length}개를 하루 넘게 지우지 못하고 남겼다.`, ...groups].join("\n"), count: kept.length }
+}
+
+// 남긴 임시 워크트리를 저장소의 주 Run 에 알리고 그 수를 돌려준다. 보내지 못하면 던지고 시각을 적지 않는다
+export async function sendTempNotice(repo: string, run: string | null, now = Date.now(), send: typeof sendNotice = sendNotice): Promise<number> {
+  if (!run) return 0
+  const done = await withOrphanLock(repo, async () => {
+    const saved = loadOrphans(repo)
+    const notice = tempNotice(repo, saved, now)
+    if (!notice) return 0
+    send("TEMP-WORKTREE-KEPT", null, notice.text, run, repo)
+    saveEntries(repo, saved.entries, { temp_notified_at: new Date(now).toISOString() })
+    return notice.count
+  })
+  return done?.value ?? 0
 }
 
 // 알린 대상 수를 돌려준다. 잠금을 잡지 못하면 0 이다
@@ -91,8 +151,9 @@ function lazy<V>(read: () => V): () => V {
 //   1. 그 워크트리를 띄운 Run. 코디네이터가 살아 있고 메인이 없던 저장소에 띄운 기록일 때
 //   2. 저장소의 메인. 없으면 설정 pipeline.main_repos 로 그 저장소를 맡은 메인
 //   3. 지금 도는 루프의 주 Run(noticeRun)
-// 루프를 멈추면 Run 등록이 지워져 findMain 이 없다고 하므로, 남은 loop.json 과 띄우기 기록에 적힌 메인도 본다
-function receiverOf(repo: string, noticeRun: string | null): (entry: Entry) => string | null {
+// 루프를 멈추면 Run 등록이 지워져 findMain 이 없다고 하므로, 남은 loop.json 과 띄우기 기록에 적힌 메인도 본다.
+// entry 가 null 이면 저장소 하나의 알림을 받을 Run 이다. 1번을 건너뛰고, 2번의 띄우기 기록은 저장소의 것을 최신순으로 모두 본다
+function receiverOf(repo: string, noticeRun: string | null): (entry: Entry | null) => string | null {
   const alive = memo((run: string) => {
     const live = runAlive(run)
     if (live === null) throw new ReceiverUnknown("Orca 에서 코디네이터를 조회하지 못했다")
@@ -111,11 +172,12 @@ function receiverOf(repo: string, noticeRun: string | null): (entry: Entry) => s
   const launches = allLaunches(repo)
   const loop = readLoop(repo)
   return (entry) => {
-    const launch: Launch | undefined = launches.find((row) => (entry.path ? realPath(row.worktree) === entry.path : row.branch === entry.branch))
+    const launch: Launch | undefined = entry === null ? undefined : launches.find((row) => (entry.path ? realPath(row.worktree) === entry.path : row.branch === entry.branch))
     if (launch?.run && legacyOwned(launch, launch.run) && alive(launch.run)) return launch.run
     const main = known()
     if (main) return main
-    for (const run of [loop?.bound_run, loop?.run, launch?.main_guard?.main]) if (typeof run === "string" && run && alive(run)) return run
+    const mains = entry === null ? launches.map((row) => row.main_guard?.main) : [launch?.main_guard?.main]
+    for (const run of [loop?.bound_run, loop?.run, ...mains]) if (typeof run === "string" && run && alive(run)) return run
     return covering() ?? noticeRun
   }
 }
@@ -125,9 +187,11 @@ function receiverOf(repo: string, noticeRun: string | null): (entry: Entry) => s
 export async function sendOtherRepoNotice(repo: string, noticeRun: string | null, now = Date.now(), send: typeof sendNotice = sendNotice): Promise<{ notified: number; failed: string[] }> {
   const failed = new Set<string>()
   const done = await withOrphanLock(repo, async () => {
-    const entries = loadEntries(repo)
+    const saved = loadOrphans(repo)
+    const { entries } = saved
     const due = dueEntries(entries, now)
-    if (!due.length) return 0
+    const temp = tempNotice(repo, saved, now)
+    if (!due.length && !temp) return 0
     const receiver = receiverOf(repo, noticeRun)
     const byRun = new Map<string, [string, Entry][]>()
     for (const row of due) {
@@ -157,6 +221,20 @@ export async function sendOtherRepoNotice(repo: string, noticeRun: string | null
       for (const [, entry] of rows) entry.notified_at = new Date(now).toISOString()
       saveEntries(repo, entries)
       notified += rows.length
+    }
+    if (temp) {
+      try {
+        const run = receiver(null)
+        const present = loopPresent(repo)
+        if (!run || present) failed.add(present ?? "받을 코디네이터가 없다")
+        else {
+          send("TEMP-WORKTREE-KEPT", null, `저장소 ${repo}\n${temp.text}`, run)
+          saveEntries(repo, entries, { temp_notified_at: new Date(now).toISOString() })
+          notified += temp.count
+        }
+      } catch (e) {
+        failed.add((e as Error).message.split("\n")[0])
+      }
     }
     return notified
   })

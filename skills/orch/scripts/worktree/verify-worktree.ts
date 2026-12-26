@@ -16,7 +16,7 @@
 //         원격이 없어도 잃을 커밋이 없으면(HEAD 가 그대로이고 거쳐 간 커밋이 로컬 브랜치에 있으면) 받지 않는다.
 //         원격에 있으면 지운다. 다만 움직인 워크트리에 git 이 추적하는 파일의 변경이 있거나 그 변경을 읽지 못하면 같은 줄과 1 로 거부한다.
 //         HEAD 가 거쳐 간 커밋(HEAD reflog)이 어느 브랜치에도 없거나, HEAD 나 reflog 를 읽지 못해도 같은 줄과 1 이다.
-//         처음 만든 커밋은 보지 않는다. 진행 중인 rebase, git am, merge 가 커밋 안 된 변경을 담아 두었을 수 있어도 같은 줄과 1 이다
+//         처음 만든 커밋은 보지 않는다. 진행 중인 rebase, git am, merge, cherry-pick, revert, bisect 가 커밋 안 된 변경을 담아 두었을 수 있어도 같은 줄과 1 이다
 //         (cleanup/remove-worktree.ts 의 stoppedWork). 안에 다른 워크트리가 있으면 `VERIFY-WORKTREE-INNER <경로> <안쪽 경로>` 와 1 로 거부한다.
 //         지우기 전에 같은 커밋의 다른 검증 워크트리에 겹쳤다는 것을 적는다. 적지 못하면 `VERIFY-WORKTREE-UNMARKED <경로>` 와 1 로 거부한다.
 //         출력: `VERIFY-WORKTREE-REMOVED <경로>`. 워크트리가 이미 없으면 등록을 prune 하고 기록을 지운 뒤 `VERIFY-WORKTREE-ABSENT <경로>` 다

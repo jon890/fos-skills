@@ -1,10 +1,10 @@
 // store/notices/orphans.json 의 형식. 읽고 쓰는 곳은 lib/cleanup/orphan-record.ts 다.
 import { isObject } from "../../core/json.ts"
-import type { Verdict } from "./orphan-judge.ts"
+import type { KeptWhy, Verdict } from "./orphan-judge.ts"
 
 export const STORED = {
   path: "store/notices/orphans.json",
-  summary: "주인 없이 남은 워크트리와 브랜치마다 판정과, 처음 본 시각, 알린 시각, 지울 예정 시각을 적는다.",
+  summary: "주인 없이 남은 워크트리와 브랜치, 임시 워크트리마다 판정과, 처음 본 시각, 알린 시각, 지울 예정 시각을 적는다.",
   cleanup: "주인이나 남김 표시가 확인되거나 대상이 사라지면 그 항목을 지운다.",
 }
 
@@ -12,8 +12,9 @@ export const STORED = {
 export type OrphanInfo = {
   // 워크트리의 실경로. 폴더가 지워졌어도 등록이 남았으면 그 경로다. 워크트리 없이 브랜치만 남았으면 null
   path: string | null
+  // 임시 워크트리면 빈 글이다
   branch: string
-  // 브랜치 끝 커밋의 해시
+  // 브랜치 끝 커밋의 해시. 임시 워크트리면 HEAD 다
   tip: string
   // 기준 브랜치보다 앞선 커밋 수. 읽지 못했으면 null
   ahead: number | null
@@ -27,12 +28,42 @@ export type OrphanInfo = {
   lost: string[]
 }
 
+// 임시 워크트리에만 있는 사실
+export type TempInfo = {
+  // 생성 기록에 적힌, 만든 Run 과 용도. 기록이 없으면 null
+  run: string | null
+  reason: string | null
+  // 원격에 없는 커밋의 해시. 최근 것부터 10개까지다
+  left: string[]
+  // 원격에 있는지 확인하지 못했거나 10개를 넘어 확인하지 않은 커밋 수
+  rest: number
+  // 남긴 까닭의 갈래. 지울 대상이면 null
+  why: KeptWhy | null
+}
+
+// 임시 워크트리의 시각(ISO 8601 UTC)
+export type TempTimes = {
+  // 주인 없이 처음 본 때. 쓰거나 내용이 바뀌어도 두고, 하루가 지나면 알림에 넣는다
+  unowned_since: string
+  // 마지막으로 쓴 때. 처음부터 주인을 확인하지 못했으면 없다. 하루의 유예를 여기서부터 센다.
+  // first_seen 에 적지 않는 것은 옛 버전의 루프가 그 칸을 보고 ORPHAN-KEPT 로 알리기 때문이다
+  used_at?: string
+  // 생성 기록의 PR 이나 dispatch 가 끝난 것을 확인했으면 true. 뒤에 끝나지 않은 것이 되면 그 사이 이어 띄운 것이라 하루를 다시 센다
+  ended?: true
+  // 끊겼거나, 실패나 포기로 닫혔거나, Orca 목록에 없는, 그 워크트리의 dispatch. 새것을 처음 보면 하루를 다시 센다. 이 가운데 하나라도 있으면 ended 여도 하루를 기다린다
+  cut?: string[]
+}
+
 // 대상 하나. 처음부터 주인을 확인하지 못한 대상은 branch, path, verdict, reasons 만 있다
 export type Entry = Partial<OrphanInfo> & {
   // 마지막 판정. owned 와 marked 는 항목을 지우므로 적히지 않는다
   verdict: Verdict["kind"]
   // 그렇게 판정한 이유. 사람이 읽는 글이다
   reasons: string[]
+  // 임시 워크트리에만 있다. 아래에서 checked_at, resumed_at, fingerprint, would_delete_at 만 함께 쓴다
+  temp?: TempInfo & TempTimes
+  // 기다려도 풀리지 않는 모름의 이유. 깨진 기록 파일의 경로가 든다. 없으면 없다
+  stuck?: string[]
   // 처음 주인이 없어진 시각(ISO 8601 UTC, 아래 시각도 같다). 지문이 바뀌면 새로 잡는다. 유예를 여기서부터 센다
   first_seen?: string
   // 모름이 아닌 마지막 확인 시각
@@ -50,7 +81,11 @@ export type Entry = Partial<OrphanInfo> & {
 // 열쇠는 워크트리의 실경로나 `branch:<이름>`
 export type Entries = Record<string, Entry>
 
-export type Orphans = { entries: Entries }
+export type Orphans = {
+  entries: Entries
+  // TEMP-WORKTREE-KEPT 를 마지막으로 보낸 시각(ISO 8601 UTC). 저장소에서 하루에 한 번만 보낸다
+  temp_notified_at?: string
+}
 
 // 형식이 다르면 던진다. 빈 기록으로 보고 덮으면 이미 알린 것을 다시 알린다
 export function parseOrphans(value: unknown): Orphans {

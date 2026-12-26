@@ -1,6 +1,7 @@
 // launch-worker.ts 의 거부와 사용법, worker 선택 줄 대조, 시작 전 모델 한도, 모델 세대를 가짜 orca 로 본다. Orca 에는 닿지 않는다.
 // launch-worker.spec.ts 에서 나눈 파일이다. 공유 준비와 도우미는 launch-worker-world.ts 에 있다.
 
+import { followDispatch as followDispatchImpl } from "../lib/board/dispatch-links.ts"
 import { recordLimitReset, recordWorkerLimited } from "../lib/worker/worker-limited.ts"
 import assert from "node:assert/strict"
 import { appendFileSync, existsSync, mkdirSync, readFileSync, unlinkSync, utimesSync, writeFileSync } from "node:fs"
@@ -47,6 +48,8 @@ const launchHistory = (...args: Parameters<typeof launchHistoryImpl>) => withWor
 const recordHistory = (...args: Parameters<typeof recordHistoryImpl>) => withWorldGit(() => recordHistoryImpl(...args))
 
 const readLaunch = (...args: Parameters<typeof readLaunchImpl>) => withWorldGit(() => readLaunchImpl(...args))
+
+const followDispatch = (...args: Parameters<typeof followDispatchImpl>) => withWorldGit(() => followDispatchImpl(...args))
 
 describe("거부와 사용법", () => {
   test("허락 줄이 없는 지시서는 worker-start 전에 거부한다", async () => {
@@ -1443,6 +1446,16 @@ describe("모델 세대", () => {
     assert.equal(history().spec_files, 2)
   })
 
+  test("까닭 없이 이어 띄우면(--follows) 새 dispatch 를 앞 dispatch 에 잇기만 하고 이력의 까닭과 앞 dispatch 는 비운다", async () => {
+    writeFileSync(spec, FABLE)
+    state({ next_ids: ["ctx_1"], dispatches: { ctx_1: shown("input_accepted") } })
+    const r = await launch(["--worktree", worktree, "--follows", "ctx_prev", "--", "--agent", "claude", "--model", "claude-fable-5-2"], false)
+    assert.equal(r.code, 0, both(r))
+    assert.equal(history().origin, undefined)
+    assert.equal(history().retry_of, null)
+    assert.deepEqual(followDispatch(worktree, "ctx_prev"), ["ctx_prev", "ctx_1"])
+  })
+
   test("다시 띄운 이어 맡기기는 까닭과 앞 dispatch 를 이력에 남기고 한쪽만 주면 사용법 오류다", async () => {
     writeFileSync(spec, FABLE)
     state({ next_ids: ["ctx_1"], dispatches: { ctx_1: shown("input_accepted") } })
@@ -1450,6 +1463,7 @@ describe("모델 세대", () => {
     assert.equal(r.code, 0, both(r))
     assert.equal(history().origin, "returned")
     assert.equal(history().retry_of, "ctx_prev")
+    assert.deepEqual(followDispatch(worktree, "ctx_prev"), ["ctx_prev", "ctx_1"])
     assert.equal((await launch(["--worktree", worktree, "--origin", "returned", "--", "--agent", "claude"], false)).code, 2)
     assert.equal((await launch(["--worktree", worktree, "--origin", "other", "--continued-from", "x", "--", "--agent", "claude"], false)).code, 2)
   })

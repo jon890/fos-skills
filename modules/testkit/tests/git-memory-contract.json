@@ -7082,6 +7082,288 @@
     "code": 0,
     "stdout": "diff --git a/app/[slug]/page.ts b/app/[slug]/page.ts\nindex 530b908..a9f2a4c 100644\n--- a/app/[slug]/page.ts\n+++ b/app/[slug]/page.ts\n@@ -1,2 +0,0 @@\n--- 주석\n-++i\n"
    }
+  },
+  {
+   "cwd": ".",
+   "git": [
+    "init",
+    "-q",
+    "-b",
+    "main",
+    "rl"
+   ],
+   "note": "거쳐 간 커밋을 볼 저장소",
+   "expect": {
+    "code": 0,
+    "stdout": ""
+   }
+  },
+  {
+   "cwd": "rl",
+   "git": [
+    "commit",
+    "-q",
+    "--allow-empty",
+    "-m",
+    "base"
+   ],
+   "note": "첫 커밋",
+   "env": {
+    "GIT_COMMITTER_DATE": "2026-01-03T00:00:00Z"
+   },
+   "expect": {
+    "code": 0,
+    "stdout": ""
+   }
+  },
+  {
+   "cwd": "rl",
+   "git": [
+    "update-ref",
+    "refs/orch/remote-heads/feat/x",
+    "HEAD"
+   ],
+   "note": "전용 자리의 참조",
+   "expect": {
+    "code": 0,
+    "stdout": ""
+   }
+  },
+  {
+   "cwd": "rl",
+   "git": [
+    "worktree",
+    "add",
+    "-q",
+    "--detach",
+    "<root>/rl-w",
+    "main"
+   ],
+   "note": "detached 워크트리를 만든다",
+   "env": {
+    "GIT_COMMITTER_DATE": "2026-01-03T00:01:00Z"
+   },
+   "expect": {
+    "code": 0,
+    "stdout": ""
+   }
+  },
+  {
+   "cwd": "rl-w",
+   "git": [
+    "commit",
+    "-q",
+    "--allow-empty",
+    "-m",
+    "one"
+   ],
+   "note": "한쪽 커밋",
+   "env": {
+    "GIT_COMMITTER_DATE": "2026-01-03T00:02:00Z"
+   },
+   "expect": {
+    "code": 0,
+    "stdout": ""
+   }
+  },
+  {
+   "cwd": "rl-w",
+   "git": [
+    "commit",
+    "-q",
+    "--allow-empty",
+    "-m",
+    "two"
+   ],
+   "note": "한쪽 둘째 커밋",
+   "env": {
+    "GIT_COMMITTER_DATE": "2026-01-03T00:05:00Z"
+   },
+   "expect": {
+    "code": 0,
+    "stdout": ""
+   }
+  },
+  {
+   "cwd": "rl-w",
+   "git": [
+    "update-ref",
+    "refs/heads/one",
+    "HEAD"
+   ],
+   "note": "한쪽을 가리켜 둔다",
+   "expect": {
+    "code": 0,
+    "stdout": ""
+   }
+  },
+  {
+   "cwd": "rl-w",
+   "git": [
+    "checkout",
+    "-q",
+    "--detach",
+    "main"
+   ],
+   "note": "처음으로 돌아간다",
+   "env": {
+    "GIT_COMMITTER_DATE": "2026-01-03T00:06:00Z"
+   },
+   "expect": {
+    "code": 0,
+    "stdout": ""
+   }
+  },
+  {
+   "cwd": "rl-w",
+   "git": [
+    "commit",
+    "-q",
+    "--allow-empty",
+    "-m",
+    "three"
+   ],
+   "note": "다른 쪽 커밋",
+   "env": {
+    "GIT_COMMITTER_DATE": "2026-01-03T00:03:00Z"
+   },
+   "expect": {
+    "code": 0,
+    "stdout": ""
+   }
+  },
+  {
+   "cwd": "rl-w",
+   "git": [
+    "merge",
+    "-q",
+    "--no-ff",
+    "-m",
+    "merge",
+    "one"
+   ],
+   "note": "두 쪽을 합친다",
+   "env": {
+    "GIT_COMMITTER_DATE": "2026-01-03T00:07:00Z"
+   },
+   "expect": {
+    "code": 0,
+    "stdout": ""
+   }
+  },
+  {
+   "cwd": "rl-w",
+   "git": [
+    "reflog",
+    "show",
+    "--format=%H %gd",
+    "--date=unix",
+    "HEAD"
+   ],
+   "note": "HEAD 가 거쳐 간 커밋과 시각",
+   "expect": {
+    "code": 0,
+    "stdout": "<c46> HEAD@{1767398820}\n<c47> HEAD@{1767398580}\n<c48> HEAD@{1767398760}\n<c49> HEAD@{1767398700}\n<c50> HEAD@{1767398520}\n<c48> HEAD@{1767398460}\n"
+   }
+  },
+  {
+   "cwd": "rl-w",
+   "git": [
+    "rev-list",
+    "--topo-order",
+    "--reverse",
+    "--parents",
+    "HEAD",
+    "one",
+    "--not",
+    "--glob=refs/orch/remote-heads/*"
+   ],
+   "note": "전용 자리에 없는 커밋을 부모부터",
+   "expect": {
+    "code": 0,
+    "stdout": "<c47> <c48>\n<c50> <c48>\n<c49> <c50>\n<c46> <c47> <c49>\n"
+   }
+  },
+  {
+   "cwd": "rl-w",
+   "git": [
+    "rev-list",
+    "--topo-order",
+    "--reverse",
+    "--parents",
+    "HEAD",
+    "--not",
+    "--glob=refs/orch/none/*"
+   ],
+   "note": "맞는 참조가 없는 glob",
+   "expect": {
+    "code": 0,
+    "stdout": "<c48>\n<c47> <c48>\n<c50> <c48>\n<c49> <c50>\n<c46> <c47> <c49>\n"
+   }
+  },
+  {
+   "cwd": "rl-w",
+   "git": [
+    "rev-parse",
+    "-q",
+    "--verify",
+    "CHERRY_PICK_HEAD"
+   ],
+   "note": "멈춘 cherry-pick 이 없다",
+   "expect": {
+    "code": 1,
+    "stdout": ""
+   }
+  },
+  {
+   "write": "r/.git/CHERRY_PICK_HEAD",
+   "text": "abababababababababababababababababababab\n"
+  },
+  {
+   "cwd": "r",
+   "git": [
+    "rev-parse",
+    "-q",
+    "--verify",
+    "CHERRY_PICK_HEAD"
+   ],
+   "note": "멈춘 cherry-pick 의 커밋. 저장소에 없는 커밋이어도 낸다",
+   "expect": {
+    "code": 0,
+    "stdout": "<c51>\n"
+   }
+  },
+  {
+   "cwd": "r",
+   "git": [
+    "rev-parse",
+    "-q",
+    "--verify",
+    "REVERT_HEAD"
+   ],
+   "note": "revert 는 없다",
+   "expect": {
+    "code": 1,
+    "stdout": ""
+   }
+  },
+  {
+   "write": "r/.git/REVERT_HEAD",
+   "text": "깨짐\n"
+  },
+  {
+   "cwd": "r",
+   "git": [
+    "rev-parse",
+    "-q",
+    "--verify",
+    "REVERT_HEAD"
+   ],
+   "note": "깨진 파일은 없는 것과 똑같이 끝난다",
+   "expect": {
+    "code": 1,
+    "stdout": ""
+   }
   }
  ]
 }

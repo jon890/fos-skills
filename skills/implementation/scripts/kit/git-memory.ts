@@ -32,9 +32,10 @@ type Change = { path: string; kind: "A" | "M" | "D" | "T" | "R"; from?: string; 
 // time 은 커밋 시각(초)이다. 호출 env 의 GIT_COMMITTER_DATE 가 있으면 그 값(dated), 없으면 지금이다
 type Commit = { sha: string; parents: string[]; tree: Tree; message: string; time: number; dated: boolean }
 type Head = { branch: string } | { detached: string }
-// reflog 는 HEAD 의 기록(%gs)이고 오래된 것부터 둔다. config 는 워크트리 단위 설정(config.worktree)이고 extensions.worktreeConfig 가 켜졌을 때만 쓴다
+// reflog 는 HEAD 의 기록이고 오래된 것부터 둔다. text 는 %gs, sha 는 옮긴 뒤의 커밋, at 은 옮긴 시각(초)이다. config 는 워크트리 단위 설정(config.worktree)이고 extensions.worktreeConfig 가 켜졌을 때만 쓴다
 // name 은 연결 워크트리의 git 폴더 이름(<common>/worktrees/<name>)이다
-type Worktree = { dir: string; name?: string; head: Head; index: Tree; fetchHead?: string; reflog: string[]; config?: Map<string, string> }
+type Moved = { text: string; sha: string; at: number }
+type Worktree = { dir: string; name?: string; head: Head; index: Tree; fetchHead?: string; reflog: Moved[]; config?: Map<string, string> }
 // config 는 저장소 설정(열쇠는 소문자 섹션과 이름, 가운데 부분은 그대로), symrefs 는 기호 참조(refs/remotes/origin/HEAD 같은 것)다
 type Repo = {
   dir: string
@@ -206,12 +207,20 @@ export class MemoryGit {
     const sha = createHash("sha1")
       .update(JSON.stringify([parents, tree, message, ++this.counter]))
       .digest("hex")
-    // GIT_COMMITTER_DATE 는 `<초> <시간대>`, `@<초>`, ISO 날짜를 읽는다. 없으면 지금이다
+    this.commits.set(sha, { sha, parents, tree: { ...tree }, message, time: this.clock(), dated: !!this.callEnv.GIT_COMMITTER_DATE })
+    return sha
+  }
+
+  // 커밋과 reflog 에 적는 시각(초). GIT_COMMITTER_DATE 는 `<초> <시간대>`, `@<초>`, ISO 날짜를 읽는다. 없으면 지금이다
+  private clock(): number {
     const date = this.callEnv.GIT_COMMITTER_DATE
     const seconds = date ? /^@?(\d+)(?:\s|$)/.exec(date) : null
-    const time = seconds ? Number(seconds[1]) : Math.floor((date ? Date.parse(date) : Date.now()) / 1000)
-    this.commits.set(sha, { sha, parents, tree: { ...tree }, message, time, dated: !!date })
-    return sha
+    return seconds ? Number(seconds[1]) : Math.floor((date ? Date.parse(date) : Date.now()) / 1000)
+  }
+
+  // HEAD 를 옮긴 뒤에 부른다
+  private noteMove(repo: Repo, tree: Worktree, text: string): void {
+    tree.reflog.push({ text, sha: this.headSha(repo, tree) ?? "0".repeat(40), at: this.clock() })
   }
 
   private commit(sha: string): Commit {
@@ -271,6 +280,12 @@ export class MemoryGit {
     }
     if (peeled === "HEAD") return this.headSha(repo, tree)
     if (peeled === "FETCH_HEAD") return tree?.fetchHead
+    // 멈춘 작업의 커밋은 git 폴더의 파일에서 읽는다. 그 커밋이 저장소에 있는지는 보지 않는다. 깨진 파일은 못 푼 것이다
+    if (/^(CHERRY_PICK|REVERT|REBASE)_HEAD$/.test(peeled)) {
+      const file = join(this.gitDirOf(repo, tree), peeled)
+      const text = lstatSync(file, { throwIfNoEntry: false })?.isFile() ? readFileSync(file, "utf8") : ""
+      return /^[0-9a-f]{40}(?=\s|$)/.exec(text)?.[0]
+    }
     // 40자리 해시는 늘 해시로 읽는다. 그 커밋이 없어도 같은 이름의 참조를 보지 않는다
     if (/^[0-9a-f]{40}$/.test(peeled)) return repo.objects.has(peeled) ? peeled : undefined
     const ref = this.findRef(repo, peeled)
@@ -670,7 +685,7 @@ export class MemoryGit {
     const sha = this.newCommit(parent ? [parent] : [], tree.index, message.endsWith("\n") ? message : `${message}\n`)
     repo.objects.add(sha)
     this.moveHead(repo, tree, sha)
-    tree.reflog.push(`commit${parent ? "" : " (initial)"}: ${message.split("\n")[0]}`)
+    this.noteMove(repo, tree, `commit${parent ? "" : " (initial)"}: ${message.split("\n")[0]}`)
     return ok()
   }
 
@@ -799,7 +814,7 @@ export class MemoryGit {
     for (const [path, entry] of Object.entries(next)) writeEntry(tree.dir, path, entry)
     this.moveHead(repo, tree, sha)
     tree.index = { ...next }
-    tree.reflog.push(`reset: moving to ${rev}`)
+    this.noteMove(repo, tree, `reset: moving to ${rev}`)
     return ok()
   }
 
@@ -1762,7 +1777,9 @@ export class MemoryGit {
       mkdirSync(gitDir, { recursive: true })
       writeFileSync(join(dir, ".git"), `gitdir: ${gitDir}\n`)
       // 실제 git 의 첫 기록: 빈 줄 하나, 브랜치면 그 뒤에 reset 줄이다
-      repo.worktrees.push({ dir, name, head, index: { ...tree }, reflog: ["branch" in head ? ["", "reset: moving to HEAD"] : [""]].flat() })
+      const made: Worktree = { dir, name, head, index: { ...tree }, reflog: [] }
+      repo.worktrees.push(made)
+      for (const text of "branch" in head ? ["", "reset: moving to HEAD"] : [""]) this.noteMove(repo, made, text)
       return ok()
     }
     if (sub === "remove") {
@@ -1849,7 +1866,7 @@ export class MemoryGit {
     )
   }
 
-  // 범위 인자(A..B, --not, --remotes)를 포함과 제외 커밋으로 푼다
+  // 범위 인자(A..B, --not, --remotes, --glob=<참조 접두>*)를 포함과 제외 커밋으로 푼다
   private revRange(repo: Repo, tree: Worktree | null, args: string[], all: string[]): { include: string[]; exclude: string[] } {
     const include: string[] = []
     const exclude: string[] = []
@@ -1858,6 +1875,9 @@ export class MemoryGit {
       if (a === "--not") not = !not
       else if (a === "--remotes" || a.startsWith("--remotes=")) {
         const prefix = a === "--remotes" ? "refs/remotes/" : `refs/remotes/${a.slice("--remotes=".length)}/`
+        ;(not ? exclude : include).push(...[...repo.refs].filter(([name]) => name.startsWith(prefix)).map(([, sha]) => sha))
+      } else if (/^--glob=refs\/[^*?[]+\/\*$/.test(a)) {
+        const prefix = a.slice("--glob=".length, -1)
         ;(not ? exclude : include).push(...[...repo.refs].filter(([name]) => name.startsWith(prefix)).map(([, sha]) => sha))
       } else if (a.startsWith("-")) unsupported(all)
       else if (a.includes("..")) {
@@ -1872,22 +1892,48 @@ export class MemoryGit {
   cmdRevList(args: string[], cwd: string, all: string[]): GitResult {
     const { repo, tree } = this.locate(cwd)
     // 커밋 하나와 그 부모들(rev-list --parents -n 1 <커밋>)
-    if (args[0] === "--parents") {
+    if (args[0] === "--parents" && args.includes("-n")) {
       if (args.length !== 4 || args[1] !== "-n" || args[2] !== "1") return unsupported(all)
       const sha = this.mustResolve(repo, tree, args[3])
       return ok(`${[sha, ...this.commit(sha).parents].join(" ")}\n`)
     }
     const count = args.includes("--count")
     const noMerges = args.includes("--no-merges")
+    // --topo-order --reverse --parents: 부모를 자식보다 먼저, 커밋마다 부모와 함께 낸다
+    const topo = args.includes("--topo-order")
+    const parents = args.includes("--parents")
+    if ([topo, parents, args.includes("--reverse")].some((given) => given !== topo) || (topo && (count || noMerges))) return unsupported(all)
     const { include, exclude } = this.revRange(
       repo,
       tree,
-      args.filter((a) => a !== "--count" && a !== "--no-merges"),
+      args.filter((a) => !["--count", "--no-merges", "--topo-order", "--reverse", "--parents"].includes(a)),
       all,
     )
     if (include.length === 0) return unsupported(all)
-    const shas = this.walk(repo, include, exclude).filter((sha) => !(noMerges && this.commit(sha).parents.length > 1))
+    const walked = this.walk(repo, include, exclude)
+    if (topo) {
+      const rows = this.topoOrder(repo, walked).reverse()
+      return ok(rows.map((sha) => `${[sha, ...this.parentsOf(repo, sha)].join(" ")}\n`).join(""))
+    }
+    const shas = walked.filter((sha) => !(noMerges && this.commit(sha).parents.length > 1))
     return ok(count ? `${shas.length}\n` : shas.map((sha) => `${sha}\n`).join(""))
+  }
+
+  // rev-list --topo-order 의 순서(commit.c 의 sort_in_topological_order). 자식을 모두 낸 커밋을 쌓아 두고 나중에 쌓은 것부터 낸다
+  private topoOrder(repo: Repo, shas: string[]): string[] {
+    const waiting = new Map(shas.map((sha) => [sha, 0]))
+    for (const parent of shas.flatMap((sha) => this.parentsOf(repo, sha))) if (waiting.has(parent)) waiting.set(parent, waiting.get(parent)! + 1)
+    const stack = shas.filter((sha) => waiting.get(sha) === 0).reverse()
+    const out: string[] = []
+    for (let sha = stack.pop(); sha !== undefined; sha = stack.pop()) {
+      out.push(sha)
+      for (const parent of this.parentsOf(repo, sha)) {
+        if (!waiting.has(parent)) continue
+        waiting.set(parent, waiting.get(parent)! - 1)
+        if (waiting.get(parent) === 0) stack.push(parent)
+      }
+    }
+    return out
   }
 
   cmdMergeBase(args: string[], cwd: string, all: string[]): GitResult {
@@ -2045,7 +2091,7 @@ export class MemoryGit {
       // 커밋이 없는 저장소(빈 원격을 복제한 직후)는 HEAD 의 이름만 바꾼다. 참조는 첫 커밋이 만든다
       if (rest.length === 2 && !this.headSha(repo, tree)) {
         tree.head = { branch: to }
-        tree.reflog.push(`checkout: moving from ${from} to ${to}`)
+        this.noteMove(repo, tree, `checkout: moving from ${from} to ${to}`)
         return ok()
       }
       start = rest[2] ?? "HEAD"
@@ -2070,7 +2116,7 @@ export class MemoryGit {
       this.autoTrack(repo, to, start)
     }
     tree.head = head
-    tree.reflog.push(`checkout: moving from ${from} to ${to}`)
+    this.noteMove(repo, tree, `checkout: moving from ${from} to ${to}`)
     return ok()
   }
 
@@ -2099,7 +2145,7 @@ export class MemoryGit {
       const refused = this.switchTree(repo, tree, before, this.treeOf(theirs), "merge")
       if (refused) return fail(1, refused)
       this.moveHead(repo, tree, theirs)
-      tree.reflog.push(`merge ${revs[0]}: Fast-forward`)
+      this.noteMove(repo, tree, `merge ${revs[0]}: Fast-forward`)
       return ok()
     }
     // 세 갈래 병합. 충돌한 상태는 이 가짜가 다루지 않는다
@@ -2119,7 +2165,7 @@ export class MemoryGit {
     const sha = this.newCommit([ours, theirs], merged, `${subject}\n`)
     repo.objects.add(sha)
     this.moveHead(repo, tree, sha)
-    tree.reflog.push(`merge ${revs[0]}: Merge made by the 'ort' strategy.`)
+    this.noteMove(repo, tree, `merge ${revs[0]}: Merge made by the 'ort' strategy.`)
     // 실제 git 은 -q 여도 줄 단위로 합친 파일을 알린다
     return ok(
       blended
@@ -2170,7 +2216,7 @@ export class MemoryGit {
     const refused = this.switchTree(repo, tree, before, this.treeOf(theirs), "merge")
     if (refused) return fail(1, refused)
     this.moveHead(repo, tree, theirs)
-    tree.reflog.push(`pull ${rest.join(" ")}: Fast-forward`)
+    this.noteMove(repo, tree, `pull ${rest.join(" ")}: Fast-forward`)
     return ok()
   }
 
@@ -2249,12 +2295,15 @@ export class MemoryGit {
   }
 
   cmdReflog(args: string[], cwd: string, all: string[]): GitResult {
-    if (args.length !== 3 || args[0] !== "show" || args[1] !== "--format=%gs" || args[2] !== "HEAD") return unsupported(all)
+    // --date=unix 는 %gd 를 HEAD@{<초>} 로 낸다
+    const formats: Record<string, (moved: Moved) => string> = { "show --format=%gs HEAD": ({ text }) => text, "show --format=%H %gd --date=unix HEAD": ({ sha, at }) => `${sha} HEAD@{${at}}` }
+    const line = formats[args.join(" ")]
+    if (!line) return unsupported(all)
     const { tree } = this.worktreeOf(cwd)
     return ok(
       [...tree.reflog]
         .reverse()
-        .map((line) => `${line}\n`)
+        .map((moved) => `${line(moved)}\n`)
         .join(""),
     )
   }
@@ -2452,7 +2501,7 @@ export class MemoryGit {
     const tree = repo.worktrees[0]
     for (const [path, entry] of Object.entries(this.treeOf(sha))) writeEntry(dir, path, entry)
     tree.index = { ...this.treeOf(sha) }
-    tree.reflog.push(`clone: from ${url}`)
+    this.noteMove(repo, tree, `clone: from ${url}`)
     return ok()
   }
 }

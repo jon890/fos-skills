@@ -193,7 +193,7 @@ flowchart TD
 
 ## 정리와 루프 이벤트
 
-- `before-cleanup`: 내가 띄운 워크트리인지와 머지됐는지를 확인한 뒤에 난다. 사람이 작업을 버리는 `orch cleanup discard` 에서는 `--confirm` 으로 확인한 뒤에 나고, 브랜치만 버릴 때는 나지 않는다. 핸들러는 저장소가 남길 워크트리를 거부할 수 있다.
+- `before-cleanup`: 내가 띄운 워크트리인지와 머지됐는지를 확인한 뒤에 난다. 사람이 작업을 버리는 `orch cleanup discard` 에서는 `--confirm` 으로 확인한 뒤에 나고, 브랜치만 버릴 때는 나지 않는다. 브랜치 없는 임시 워크트리를 버릴 때는 `branch` 가 빈 글이다. 핸들러는 저장소가 남길 워크트리를 거부할 수 있다.
 - `after-cleanup`: 지운 것과 남긴 것을 출력한 뒤에 난다. 핸들러는 저장소 캐시 폴더를 정리할 수 있다.
 - `tick`: 간격은 `pipeline.tick_sec` 이다. 등록된 Run 마다 불리고, 입력의 `run` 이 그 Run 이다. 주 Run(먼저 등록된 Run) 하나에서만 `primary` 가 true 다.
   - 저장소가 함께 쓰는 점검은 `primary` 일 때만 한다.

@@ -23,12 +23,27 @@ import { tmpdir } from "node:os"
 import { join, resolve } from "node:path"
 import { parseArgs } from "node:util"
 import { expandArgs } from "../lib/args.ts"
+import { isObject } from "../core/json.ts"
 import { mainCheckout } from "../lib/git.ts"
+import { recordDispatchLink } from "../lib/board/dispatch-links.ts"
 import { orca } from "../lib/orca.ts"
 import { emit, short } from "../lib/output.ts"
 import { discoverAll, discoverSessions, handover } from "../lib/worker/sessions.ts"
 import { renderHelp, usageError } from "../lib/help/format.ts"
 import { ADOPT } from "../lib/help/worker.ts"
+
+// 그 터미널에서 돌던 dispatch 를 새 dispatch 에 잇는다. 이미 연결했으므로 남기지 못해도 실패로 끝내지 않는다
+function linkPrevious(repo: string, previous: { dispatch: unknown }[], started: unknown): void {
+  const result = isObject(started) ? started : {}
+  const inner = isObject(result.dispatch) ? result.dispatch.id : undefined
+  const after = [inner, result.dispatchId].find((id): id is string => typeof id === "string" && id !== "")
+  try {
+    if (after === undefined) throw new Error("연결 결과에 dispatch id 가 없다")
+    for (const { dispatch } of previous) if (typeof dispatch === "string") recordDispatchLink(repo, dispatch, after)
+  } catch (error) {
+    console.error(`ADOPT-WARN 앞 dispatch 에서 이어 붙인 기록을 남기지 못했다: ${(error as Error).message}`)
+  }
+}
 
 export async function main(argv: string[] = process.argv.slice(2)): Promise<number> {
   const options = {
@@ -128,6 +143,7 @@ export async function main(argv: string[] = process.argv.slice(2)): Promise<numb
     if (result.code !== 0) throw new Error(`${result.stdout}\n${result.stderr}\n이어받기 지시서: ${file}. 자동 재시도하지 않고 receipt 를 확인한다`)
     const receipt = JSON.parse(result.stdout)
     if (receipt?.ok !== true || !receipt.result) throw new Error(`연결 결과를 확인하지 못했다: ${result.stdout}. 자동 재시도하지 않는다. 지시서: ${file}`)
+    linkPrevious(repo, selected.previous, receipt.result)
     emit(short() ? `ADOPTED ${selected.terminal} ${spec}` : `ADOPTED ${selected.terminal} ${file}\n${JSON.stringify(receipt.result)}`)
     return 0
   } catch (error) {

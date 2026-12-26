@@ -12,6 +12,7 @@ import { basename, dirname, join } from "node:path"
 import { writeFileAtomic } from "../../../../../modules/kit/atomic-write.ts"
 import { namesIn, realPath, savedText } from "../fs.ts"
 import { git, mainCheckout } from "../git.ts"
+import { oneLine } from "../output.ts"
 import { stateFile, type StateFile } from "../state-layout.ts"
 import { parseTempRecord, type TempRecord } from "./temp-worktrees.schema.ts"
 import { verifyName } from "./verify-records.ts"
@@ -60,6 +61,20 @@ export function dropTempRecord(repo: string, name: string): void {
   fileOf(repo, name).read((file) => rmSync(file, { force: true }))
 }
 
+// 기록 파일의 이름들. 폴더가 없으면 빈 목록이고, 읽지 못하면 던진다
+function recordNames(repo: string): string[] {
+  return stateFile(repo, DIR).read((path) => {
+    try {
+      return readdirSync(path)
+        .filter((file) => file.endsWith(".json"))
+        .map((file) => file.slice(0, -".json".length))
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code === "ENOENT") return []
+      throw error
+    }
+  })
+}
+
 // 읽을 수 있는 기록 모두
 export function tempRecords(repo: string): TempRecord[] {
   return namesIn(stateFile(repo, DIR))
@@ -105,17 +120,34 @@ export function registeredMarkers(repo: string): Set<string> {
   return new Set(names.flatMap((name) => markerIn(join(root, name)) ?? []))
 }
 
-// 그 워크트리의 생성 기록. 표식이 없으면 이 명령으로 만든 것이 아니라 none 이다.
-// 표식은 있는데 값이 맞는 기록이 없거나 표식을 읽지 못하면 unknown 이다. 기록이 없는 것으로 보고 지우면 안 된다
-export function tempRecordAt(repo: string, worktree: string): TempRecord | "none" | "unknown" {
+// 생성 기록이 있는지 모른다. stuck 이면 기다려도 풀리지 않아 사람이 보고 버려야 한다
+export type RecordProblem = { why: string; stuck: boolean }
+
+// 그 워크트리의 생성 기록. 표식이 없으면 이 명령으로 만든 것이 아니거나 그 자리에 다시 만든 것이라 none 이다.
+// 표식은 있는데 값이 맞는 기록이 없거나 표식을 읽지 못하면 이유를 낸다. 기록이 없는 것으로 보고 지우면 안 된다
+export function tempRecordAt(repo: string, worktree: string): TempRecord | "none" | RecordProblem {
   let marker: string | null
   try {
     marker = markerIn(gitFolder(worktree, ["--absolute-git-dir"]))
-  } catch {
-    return "unknown"
+  } catch (error) {
+    return { why: `임시 워크트리의 표식을 읽지 못했다: ${oneLine((error as Error).message, 300)}`, stuck: false }
   }
   if (marker === null) return "none"
-  return tempRecords(repo).find((record) => record.marker === marker) ?? "unknown"
+  const found = tempRecords(repo).find((record) => record.marker === marker)
+  if (found) return found
+  let broken: string[]
+  try {
+    broken = recordNames(repo)
+      .filter((name) => readTempRecord(repo, name) === "broken")
+      .map((name) => {
+        // 형식이 깨진 것이 아니라 지금 읽지 못하는 것이면 던진다. 권한이나 입출력 오류는 풀릴 수 있어 버리게 하지 않는다
+        savedText(fileOf(repo, name))
+        return `${fileOf(repo, name)}`
+      })
+  } catch (error) {
+    return { why: `생성 기록을 읽지 못했다: ${oneLine((error as Error).message, 300)}`, stuck: false }
+  }
+  return { why: broken.length ? `읽지 못하는 생성 기록이 있다: ${broken.join(", ")}` : "temp-add 의 표식만 있고 생성 기록이 없다", stuck: true }
 }
 
 // 같은 이름으로 다시 만들며 옛 기록을 덮어써도 되는지. 안 되면 이유다. 폴더와 git 등록이 모두 없는 것은 부르는 쪽이 먼저 본다.

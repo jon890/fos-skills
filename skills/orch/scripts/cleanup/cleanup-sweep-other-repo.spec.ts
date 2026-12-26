@@ -10,6 +10,7 @@ import { branches, calls, exists, fx, git, has, inWorld, lacks, makeRepo, runSwe
 import { OrcaRuns } from "../../tests/fixtures/orca-runs.ts"
 import { orphanGit } from "../../tests/fixtures/orphan-git.ts"
 import { ProcessTable } from "../../tests/fixtures/process-table.ts"
+import { ageTemps, answerNotPushed, commitIn, plainTemp } from "../../tests/fixtures/temp-worktrees.ts"
 import { GRACE_MS, loadEntries, saveEntries } from "../lib/cleanup/orphan-record.ts"
 import { loopFile } from "../lib/coordinator/loop.ts"
 import { saveText } from "../lib/fs.ts"
@@ -98,6 +99,34 @@ describe("루프가 꺼진 다른 저장소의 정리", () => {
     await sweep()
     assert.equal(orca.sent.length, 1)
     exists(path)
+  })
+
+  test("REQ11: 기록 없는 verify- 워크트리는 저장소 폴더 안이면 지우지도 알리지도 않고, 밖이면 다른 임시 워크트리처럼 알린다", async () => {
+    answerNotPushed()
+    const inside = plainTemp(join(fx.wts, "verify-old"))
+    writeFileSync(join(inside, "note.txt"), "x")
+    const outside = plainTemp(join(fx.tmp, "scratch", "verify-old"))
+    const other = plainTemp(join(fx.wts, "temp-a"))
+    commitIn(other)
+    git("-C", fx.repo, "update-ref", "refs/remotes/origin/gone", "HEAD")
+    const refs = () => git("-C", fx.repo, "for-each-ref", "--format=%(refname) %(objectname)", "refs/remotes/", "refs/tags/", "refs/heads/")
+    const before = refs()
+    await sweep()
+    assert.deepEqual(Object.keys(entries()).sort(), [other, outside].sort())
+    ageTemps()
+    has(await sweep(), "주인 없음 알림: 2개")
+    assert.deepEqual(
+      orca.sent.map(({ run }) => run),
+      ["run_loop"],
+    )
+    has(JSON.stringify(orca.sent[0]), "TEMP-WORKTREE-KEPT")
+    has(orca.sent[0].body, `저장소 ${fx.repo}\n`)
+    has(orca.sent[0].body, outside)
+    lacks(orca.sent[0].body, inside)
+    await sweep()
+    assert.equal(orca.sent.length, 1)
+    assert.equal(refs(), before)
+    for (const path of [inside, outside, other]) exists(path)
   })
 
   test("기준 브랜치는 origin/HEAD 이고 main 이 아니어도 지울 후보에 넣지 않는다", async () => {

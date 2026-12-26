@@ -1,0 +1,5 @@
+- 루프와 `orch cleanup sweep --orphans` 가 브랜치 없는 임시 워크트리도 판정해, 지울 예정이거나 남길 이유를 기록해요. 아직 지우지는 않아요
+- 하루가 지나도 지울 수 없는 임시 워크트리를 `TEMP-WORKTREE-KEPT` 로 묶어 저장소마다 하루 한 번 알려요. `orch doctor` 에도 나와요
+- `orch cleanup discard` 가 임시 워크트리를 받아, 원격에 없는 커밋과 남은 작업을 보이고 확인을 받아 지워요
+- `resume`, `continue`, `relaunch` 가 보드에 줄이 없어도 이어 띄운 기록을 남겨요. 이어 쓰는 임시 워크트리를 주인 없는 것으로 보지 않아요
+- 저장소 밖의 깨끗한 detached 워크트리와, 멈춘 cherry-pick 이나 revert 가 있는 워크트리를 `orch cleanup sweep` 이 바로 지우지 않아요
