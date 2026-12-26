@@ -1,19 +1,28 @@
 // 시작하는 도중 다른 쪽이 기록을 바꿔도 두 번 시작하지 않는지 본다. 틱 전체의 순서와 중단 복구는 loop/steps/launch-queue-cloud.spec.ts 가 본다.
 import assert from "node:assert/strict"
-import { mkdirSync, symlinkSync, writeFileSync } from "node:fs"
+import { mkdirSync, readFileSync, renameSync, symlinkSync, writeFileSync } from "node:fs"
 import { join } from "node:path"
 import { afterEach, beforeEach } from "node:test"
+import { POLICY } from "../../../tests/fixtures/multi-mac.ts"
+import { claimMarker, ME, PEER } from "../../../tests/helpers/claims-data.ts"
 import { cloudRow, cloudSpec, cloudWorld, waitRow, type CloudWorld } from "../../../tests/helpers/cloud-world.ts"
 import { test } from "../../../tests/helpers/lock-test.ts"
+import { memoryLock } from "../../../tests/helpers/heavy-slot-world.ts"
 import { linkedWorktree } from "../../../tests/helpers/repo-git.ts"
 import { retryLaunchWaits } from "../../loop/steps/launch-queue.ts"
-import { editLaunchWaits, launchWaits } from "../launch/launch-queue.ts"
-import { ensure } from "../paths.ts"
+import { boardPath, boardWriteSeam } from "../board/board-file.ts"
+import { readBoard } from "../board/board.ts"
+import { writeIssues } from "../board/issues.ts"
+import type { IssueRecord } from "../board/issues.schema.ts"
+import { editLaunchWaits, launchWaits, raiseCloudWaits, type LaunchWait } from "../launch/launch-queue.ts"
+import { writeRecord } from "../distribution/handoff-records.ts"
+import { ensure, pathOf } from "../paths.ts"
+import { withLocker, type Locker } from "../flock.ts"
 import type { RunResult } from "../proc.ts"
 import { acquireQueueLock, releaseQueueLock } from "../queue/queue-lock.ts"
 import { ownMark } from "../spec/common-document.ts"
 import { noteActive, withCloudLock } from "./gate.ts"
-import { recoverClouds, replayLock, startCloudWaits } from "./dispatch.ts"
+import { needsRecovery, recoverClouds, replayLock, startCloudWaits } from "./dispatch.ts"
 import { cloudRecords, editCloudRecords, endCloud, runCloud, updateCloudRecord } from "./records.ts"
 import { cloudClone, type CloudStart, type StartInput } from "./start.ts"
 
@@ -45,7 +54,10 @@ beforeEach(() => {
     return answer()
   }
 })
-afterEach(() => world.close())
+afterEach(() => {
+  delete boardWriteSeam.before
+  world.close()
+})
 
 const queue = async () => {
   const row = waitRow("a", world.repo, { spec: cloudSpec(world.repo, "a"), args: ["--spec", "a.md", "--name", "a"], cloud: { key: null, issue: null } })
@@ -114,6 +126,14 @@ test("터미널을 연 뒤 복구가 running 으로 넘겼으면 상태는 두�
   during = () => recoverClouds(world.repo, world.now)
   await tick()
   assert.deepEqual([started, record().state, record().url, record().note, record().failure, waiting()], [1, "running", URL, null, null, []])
+})
+
+test("터미널을 연 뒤 복구가 running 으로 넘겼고 세션이 생겼는지도 모르면 그 이유를 남긴다", async () => {
+  await queue()
+  during = () => recoverClouds(world.repo, world.now)
+  result = { kind: "unknown", reason: "시간 초과" }
+  await tick()
+  assert.deepEqual([started, record().state, record().url, record().note, waiting()], [1, "running", null, "시간 초과", []])
 })
 
 test("터미널을 연 뒤 복구가 running 으로 넘겼어도 세션이 없는 것을 확인하면 대기 목록에 되돌려 맥에서 띄운다", async () => {
@@ -295,4 +315,436 @@ test("클라우드에서만 시작하는 구현 지시서의 문서가 사라지
   await dispatchOnce(start)
   assert.equal(started, 0)
   assert.match(launchWaits(world.repo)[0].outcome?.text ?? "", /거부: .*스펙 .* origin\/main 에 없다\. 스펙을 main 에 머지/)
+})
+
+// 복사본에 git 명령을 보내기 직전에 한 번 끼어든다. 앞의 확인은 끝났고 기록은 아직 쓰지 않았다
+const whileCloning = (change: () => void) => {
+  const answers = world.extra!
+  const clone = cloudClone("octo/app")
+  let done = false
+  world.extra = (argv, opts) => {
+    if (!done && argv[0] === "git" && (argv.includes(clone) || opts.cwd === clone)) {
+      done = true
+      change()
+    }
+    return answers(argv, opts)
+  }
+  return () => done
+}
+
+for (const [name, change] of [
+  ["다른 실행이 대기 항목을 띄우려고 가져가면", { claimedAt: 1_800_000_000_000 }],
+  ["후속 지시가 갔는지 몰라 대기 항목을 붙잡으면", { held: { at: 1, reason: "모른다" } }],
+  ["대기 항목의 결과가 정해지면", { outcome: { kind: "LAUNCH-WAIT-HANDOFF", text: "넘겼다" } }],
+  ["대기 항목의 클라우드 표시를 지우면", { cloud: undefined }],
+] as const) {
+  test(`복사본을 받는 사이 ${name} 기록을 쓰지 않고 항목도 빼지 않으며 세션을 만들지 않는다`, async () => {
+    await queue()
+    const cut = whileCloning(() => writeFileSync(join(pathOf("queue", world.repo), "launch-wait.json"), JSON.stringify([{ ...launchWaits(world.repo)[0], ...change }])))
+    await dispatchOnce(start)
+    assert.deepEqual([cut(), started, cloudRecords(world.repo), waiting()], [true, 0, [], ["a"]])
+    const [row] = launchWaits(world.repo) as Record<string, unknown>[]
+    for (const [key, value] of Object.entries(change)) assert.deepEqual(row[key], value, key)
+    if (!("claimedAt" in change)) assert.equal(row.cloudBlocked, undefined, "더 볼 일이 없는 항목에 막힌 이유를 적지 않는다")
+  })
+}
+
+test("복사본을 기준 브랜치의 지금 커밋에 맞추지 못하면 옛 커밋에서 시작하지 않고 이유를 남긴다", async () => {
+  await queue()
+  const answers = world.extra!
+  world.extra = (argv, opts) => (argv.includes("fetch") ? { ...answer("", 128), stderr: "연결하지 못했다" } : answers(argv, opts))
+  await dispatchOnce(start)
+  assert.deepEqual([started, cloudRecords(world.repo), waiting()], [0, [], ["a"]])
+  assert.match(launchWaits(world.repo)[0].cloudBlocked!, /복사본을 main 에 맞추지 못했다\(git fetch\): 연결하지 못했다/)
+})
+
+test("공통 지시서를 읽을 수 없으면 공통 규칙이 빠진 본문으로 시작하지 않고 이유를 남긴다", async () => {
+  await queue()
+  writeFileSync(join(world.repo, "spec-common.md"), "# 정리하지 않은 공통 지시서\n")
+  await dispatchOnce(start)
+  assert.deepEqual([started, cloudRecords(world.repo), waiting()], [0, [], ["a"]])
+  assert.match(launchWaits(world.repo)[0].cloudBlocked!, /공통 지시서: 정리하지 않은 공통 지시서 사본이다/)
+})
+
+test("제목 줄이 없는 지시서는 브랜치 이름을 제목으로 기록하고, 그 기록을 다시 읽을 수 있다", async () => {
+  await queue()
+  const file = join(world.repo, "a.md")
+  writeFileSync(file, readFileSync(file, "utf8").replace("# a 작업\n", ""))
+  await dispatchOnce(start)
+  assert.deepEqual([started, record()?.title], [1, "feat/a"], launchWaits(world.repo)[0]?.cloudBlocked)
+})
+
+test("맥에서 도는 작업과 경로가 겹치는 지시서는 막고, 검사 확인을 적은 요청은 시작한다", async () => {
+  world.live = [cloudSpec(world.repo, "b", { lines: ['paths: [ "src/a/" ]'] })]
+  await queue()
+  await dispatchOnce(start)
+  assert.deepEqual([started, waiting()], [0, ["a"]])
+  assert.match(launchWaits(world.repo)[0].cloudBlocked!, /지시서 검사가 막았다/)
+  await editLaunchWaits(world.repo, (rows) => void rows[0].args.push("--lint-ack", "나눠 고치기로 했다"))
+  await dispatchOnce(start)
+  assert.deepEqual([started, waiting()], [1, []])
+})
+
+const ISSUE = "https://github.com/octo/app/issues/7"
+const board = (...items: Record<string, unknown>[]) =>
+  writeFileSync(
+    world.run(() => boardPath(world.repo)),
+    JSON.stringify({ items }),
+  )
+for (const [name, lines, extra] of [
+  ["대기 항목에 적힌 보드 항목", ["cloud: true"], { item: "one" }],
+  ["지시서가 적은 보드 항목", ["cloud: true", "board: { id: one }"], {}],
+  ["요청이 준비한 이슈를 연결한 보드 항목", ["cloud: true"], { cloud: { key: null, issue: ISSUE } }],
+] as const) {
+  test(`${name}의 이슈를 상대가 맡았으면 시작하지 않고, 이 인스턴스가 맡으면 시작한다`, async () => {
+    writeFileSync(join(world.root, "policy.json"), JSON.stringify({ ...POLICY, self: ME }))
+    world.github.state.user = "jon890"
+    world.github.state.permissions = { jon890: "admin" }
+    const holder = (side: typeof ME) => (world.github.state.issues["octo/app#7"] = { title: "이슈", comments: [{ id: 1, ...claimMarker("jon890", side) }], assignees: [] })
+    board({ id: "other", title: "다른 일", status: "doing", issue: "https://github.com/octo/app/issues/8" }, { id: "one", title: "a", status: "doing", branch: "feat/a", issue: ISSUE })
+    await queue()
+    cloudSpec(world.repo, "a", { lines: [...lines] })
+    await editLaunchWaits(world.repo, (rows) => void Object.assign(rows[0], extra))
+    holder(PEER)
+    await dispatchOnce(start)
+    assert.deepEqual([started, cloudRecords(world.repo), waiting()], [0, [], ["a"]])
+    assert.match(launchWaits(world.repo)[0].cloudBlocked!, /맡지 않았다/)
+    holder(ME)
+    await dispatchOnce(start)
+    assert.deepEqual([started, waiting()], [1, []], launchWaits(world.repo)[0]?.cloudBlocked)
+  })
+}
+
+test("복구할 것은 시작하다 끊긴 작업과 대기 목록에 되돌리지 않은 작업뿐이다", () => {
+  const needed = (edit: object) => {
+    editCloudRecords(world.repo, (rows) => void rows.splice(0, rows.length, cloudRow("a", world.repo, edit)))
+    return needsRecovery(world.repo)
+  }
+  for (const state of ["running", "overdue", "pr-open", "ended"] as const) assert.equal(needed({ state }), false, state)
+  assert.deepEqual([needed({ state: "starting" }), needed({ state: "ended", returning: true })], [true, true])
+})
+
+test("복구는 시작하다 끊긴 작업의 상태만 바꾸고 PR 이 열렸거나 끝난 작업은 그대로 둔다", async () => {
+  const kept = [
+    cloudRow("overdue", world.repo, { state: "overdue", launchedAt: 1 }),
+    cloudRow("open", world.repo, { state: "pr-open", launchedAt: 1, pr: 3, prAt: 2 }),
+    cloudRow("done", world.repo, { state: "ended", launchedAt: 1, endedAt: 2, note: "메인이 끝냈다" }),
+    cloudRow("failed", world.repo, { state: "ended", endedAt: 2, failure: "실패" }),
+  ]
+  editCloudRecords(world.repo, (rows) => void rows.push(...kept, cloudRow("cut", world.repo, { launchedAt: 1 })))
+  await world.run(() => recoverClouds(world.repo, world.now))
+  const after = cloudRecords(world.repo)
+  assert.deepEqual([after.slice(0, 4), after[4].state, waiting()], [kept, "running", []])
+})
+
+for (const [name, at, expected] of [
+  ["가장 먼저 등록한 항목은 맨 앞으로", 1, ["a", "x", "y"]],
+  ["같은 시각에 등록한 항목은 있던 항목의 뒤로", 2, ["x", "a", "y"]],
+  ["가장 늦게 등록한 항목은 맨 뒤로", 9, ["x", "y", "a"]],
+] as const) {
+  test(`되돌린 항목 가운데 ${name} 돌아간다`, async () => {
+    await editLaunchWaits(world.repo, (rows) => void rows.push(waitRow("x", world.repo, { registeredAt: 2 }), waitRow("y", world.repo, { registeredAt: 3 })))
+    editCloudRecords(world.repo, (rows) => void rows.push(cloudRow("a", world.repo, { row: waitRow("a", world.repo, { registeredAt: at }) })))
+    await world.run(() => recoverClouds(world.repo, world.now))
+    assert.deepEqual(waiting(), expected)
+  })
+}
+
+const gate = (count: number) => async () => ({ limit: 1, open: { count, branches: new Set<string>() }, recorded: new Set<string>(), live: new Set<string>() })
+const dispatchWith = async (deps: Parameters<typeof startCloudWaits>[2]) => {
+  const held = (ensure("queue", world.repo), acquireQueueLock(replayLock(world.repo))!)
+  await world.run(() => startCloudWaits(world.repo, held, { now: () => world.now, start, ...deps }))
+  releaseQueueLock(replayLock(world.repo), held)
+}
+
+const queueAlso = async (id: string, extra: Partial<LaunchWait> = {}) => {
+  const row = waitRow(id, world.repo, { spec: cloudSpec(world.repo, id), args: ["--name", id], cloud: { key: null, issue: null }, registeredAt: 1_799_999_000_001, ...extra })
+  await editLaunchWaits(world.repo, (rows) => void rows.push(row))
+}
+
+test("앞 항목의 세션을 시작하는 사이 재시도 잠금을 잃으면 뒤 항목은 시작하지 않고 멈춘다", async () => {
+  await queue()
+  await queueAlso("b")
+  const held = (ensure("queue", world.repo), acquireQueueLock(replayLock(world.repo))!)
+  during = () => void releaseQueueLock(replayLock(world.repo), held)
+  await assert.rejects(
+    world.run(() => startCloudWaits(world.repo, held, { now: () => world.now, start })),
+    /재시도 잠금을 쥐지 않아/,
+  )
+  assert.deepEqual([started, cloudRecords(world.repo).map((row) => row.id), waiting()], [1, ["a"], ["b"]])
+  assert.equal(launchWaits(world.repo)[0].cloudBlocked, undefined)
+})
+
+test("자리를 잡다 오류가 나면 그 항목에만 이유를 남기고 뒤 항목은 시작한다", async () => {
+  await queue()
+  await queueAlso("b")
+  editCloudRecords(world.repo, (rows) => void rows.push(cloudRow("c", world.repo, { state: "running", launchedAt: 1 })))
+  const answers = world.extra!
+  let reads = 0
+  world.extra = (argv, opts) => {
+    // 시작 확인에서 한 번, 자리를 잡을 때 다시 한 번 읽는다
+    if (argv.includes("for-each-ref") && ++reads === 2) throw new Error("읽다가 끊겼다")
+    return answers(argv, opts)
+  }
+  await dispatchOnce(start)
+  assert.deepEqual([started, cloudRecords(world.repo).map((row) => row.id), waiting()], [1, ["c", "b"], ["a"]])
+  assert.match(launchWaits(world.repo)[0].cloudBlocked!, /자리를 잡다 오류가 났다: 읽다가 끊겼다/)
+})
+
+test("기록을 쓴 뒤 대기 목록을 한 번 고치지 못하면 맥의 차례로 넘기지 않고 멈춰, 다음 복구가 정하게 한다", async () => {
+  await queue()
+  const file = join(pathOf("queue", world.repo), "launch-wait.json")
+  // 원자적 쓰기의 임시 파일 자리를 폴더로 막았다가, 그 쓰기가 실패하면 바로 비켜 준다
+  const block = `${file}.${process.pid}.tmp`
+  whileCloning(() => mkdirSync(block))
+  const { lock } = memoryLock()
+  let failed = 0
+  const once: Locker = async (name, fn, stop) => {
+    try {
+      return await lock(name, fn, stop)
+    } catch (error) {
+      if (name.endsWith("launch-wait.lock") && ++failed === 1) renameSync(block, join(world.root, "moved"))
+      throw error
+    }
+  }
+  await withLocker(once, () => assert.rejects(dispatchOnce(start), /EISDIR/))
+  assert.deepEqual([failed, started, record().state, launchWaits(world.repo)[0].cloudBlocked], [1, 0, "starting", undefined])
+})
+
+test("여러 항목이 막히면 이유를 저마다의 항목에 남긴다", async () => {
+  await queue()
+  await queueAlso("b")
+  world.remoteBranches = ["feat/a", "feat/b"]
+  await dispatchOnce(start)
+  const [a, b] = launchWaits(world.repo)
+  assert.match(a.cloudBlocked!, /feat\/a/)
+  assert.match(b.cloudBlocked!, /feat\/b/)
+})
+
+test("앞 항목이 열린 PR 상한에 걸려 기다려도 다른 이유로 막힌 뒤 항목은 이유를 적고 맥의 차례로 넘긴다", async () => {
+  await queue()
+  await editLaunchWaits(world.repo, (rows) => void Object.assign(rows[0], { newWork: "pr", cloudFirst: true }))
+  await queueAlso("b", { cloudFirst: true })
+  world.remoteBranches = ["feat/b"]
+  await dispatchWith({ gate: gate(1) })
+  const [a, b] = launchWaits(world.repo)
+  assert.deepEqual([a.prHold, a.cloudFirst, b.prHold, b.cloudFirst], ["열린 PR 1개, 상한 1개", true, undefined, undefined])
+  assert.match(b.cloudBlocked!, /feat\/b/)
+})
+
+test("앞서 막힌 것과 같은 이유로 다시 막혀도 클라우드 먼저 표시를 지워 맥의 차례를 준다", async () => {
+  await queue()
+  world.remoteBranches = ["feat/a"]
+  await dispatchOnce(start)
+  const blocked = launchWaits(world.repo)[0].cloudBlocked
+  assert.ok(blocked)
+  await editLaunchWaits(world.repo, (rows) => void (rows[0].cloudFirst = true))
+  await dispatchOnce(start)
+  assert.deepEqual([launchWaits(world.repo)[0].cloudBlocked, launchWaits(world.repo)[0].cloudFirst], [blocked, undefined])
+})
+
+test("클라우드에서만 시작하는 작업은 계정 목록을 읽지 못한 동안 기다리고, 목록을 읽어 계정이 없는 것을 알면 같은 이유여도 거부로 끝낸다", async () => {
+  await queue()
+  cloudSpec(world.repo, "a", { lines: ["cloud: only"] })
+  await editLaunchWaits(world.repo, (rows) => void (rows[0].cloudOnly = true))
+  world.accounts = null
+  await dispatchOnce(start)
+  const [row] = launchWaits(world.repo)
+  assert.match(row.cloudBlocked!, /Claude 계정을 Orca 에서 찾지 못했다/)
+  assert.equal(row.outcome, undefined)
+  world.accounts = {}
+  await dispatchOnce(start)
+  assert.deepEqual([started, launchWaits(world.repo)[0].outcome?.kind], [0, "LAUNCH-WAIT-FAILED"])
+})
+
+test("클라우드를 끈 저장소에서는 아직 준비 중인 클라우드 전용 항목도 거부로 끝내고, 붙잡은 항목과 결과가 정해진 항목은 그대로 둔다", async () => {
+  const only = { cloud: undefined, cloudPending: true, cloudOnly: true } as const
+  const outcome = { kind: "LAUNCH-WAIT-HANDOFF", text: "넘겼다" } as const
+  await queueAlso("a", only)
+  await queueAlso("b", { ...only, held: { at: 1, reason: "모른다" } })
+  await queueAlso("c", { ...only, outcome })
+  world.config({})
+  await dispatchOnce(start)
+  const [a, b, c] = launchWaits(world.repo)
+  assert.equal(a.outcome?.kind, "LAUNCH-WAIT-FAILED")
+  assert.match(a.outcome!.text, /cloud\.enabled 가 꺼져 있다/)
+  assert.deepEqual([b.outcome, c.outcome, started], [undefined, outcome, 0])
+})
+
+test("열린 PR 상한에 걸린 항목은 복사본을 받지 않고 기다리며, 상한을 끄면 남은 표시를 지우고 시작한다", async () => {
+  await queue()
+  await editLaunchWaits(world.repo, (rows) => void Object.assign(rows[0], { newWork: "pr", cloudFirst: true }))
+  await dispatchWith({ gate: gate(1) })
+  const [row] = launchWaits(world.repo)
+  assert.deepEqual([started, fetched, row.prHold, row.cloudFirst, row.cloudBlocked], [0, 0, "열린 PR 1개, 상한 1개", true, undefined])
+  // 시작하지 못할 다른 이유가 있어도 상한 때문이라는 옛 표시는 남지 않는다
+  world.remoteBranches = ["feat/a"]
+  await dispatchWith({ gate: async () => null })
+  const [again] = launchWaits(world.repo)
+  assert.deepEqual([again.prHold, again.cloudFirst], [undefined, undefined])
+  assert.match(again.cloudBlocked!, /feat\/a/)
+  world.remoteBranches = []
+  await dispatchWith({ gate: async () => null })
+  assert.deepEqual([started, waiting()], [1, []])
+})
+
+test("복사본을 받는 사이 마지막 자리를 다른 작업이 쓰면 맥으로 넘기지 않고 클라우드 차례를 지킨 채 기다린다", async () => {
+  await queue()
+  await editLaunchWaits(world.repo, (rows) => void Object.assign(rows[0], { newWork: "pr", cloudFirst: true }))
+  const cut = whileCloning(() => editCloudRecords(world.repo, (rows) => void rows.push(cloudRow("b", world.repo, { state: "running", launchedAt: 1 }))))
+  await dispatchWith({ gate: gate(0) })
+  const [row] = launchWaits(world.repo)
+  assert.deepEqual([cut(), started, cloudRecords(world.repo).map((one) => one.id)], [true, 0, ["b"]])
+  assert.deepEqual([row.prHold, row.cloudFirst, row.cloudBlocked], ["열린 PR 0개, 시작했지만 PR 이 없는 작업 1개, 상한 1개", true, undefined])
+})
+
+for (const [name, line, known, item] of [
+  ["찾아 둔 항목은 기록에 남기고", "id: one", "one", "one"],
+  ["찾아 둔 항목이 없으면 기록을 비워 두고", "id: one", undefined, null],
+  ["새 항목을 적은 지시서면 같은 브랜치의 다른 항목을 기록하지 않고", "new: true", "one", null],
+] as const) {
+  test(`보드에 쓰지 못해도 시작하고, ${name} 다음에 다시 쓰게 한다`, async () => {
+    board({ id: "one", title: "앞선 일", status: "wait", branch: "feat/a" })
+    await queue()
+    cloudSpec(world.repo, "a", { lines: ["cloud: true", `board: { ${line} }`] })
+    await editLaunchWaits(world.repo, (rows) => void (rows[0].item = known))
+    boardWriteSeam.before = () => {
+      throw new Error("보드를 쓰지 못했다")
+    }
+    await dispatchOnce(start)
+    assert.deepEqual([started, record()?.item, record()?.itemPending], [1, item, true], launchWaits(world.repo)[0]?.cloudBlocked)
+  })
+}
+
+const PREPARED = { state: "prepared", issue: ISSUE } as IssueRecord
+for (const [name, others, left] of [
+  ["연결하면 이어 할 이슈를 지운다", {}, null],
+  ["연결하지 못하면 이어 할 이슈를 남긴다", { a: { state: "linked", issue: "https://github.com/octo/app/issues/8" } as IssueRecord }, "issue:repo#7"],
+] as const) {
+  test(`준비한 이슈를 보드 항목에 ${name}. 세션을 시작한 계정과 effort 도 적는다`, async () => {
+    const key = "issue:repo#7"
+    board()
+    writeIssues(world.repo, { baseline: {}, closures: {}, items: { [key]: PREPARED, ...others } })
+    await queue()
+    cloudSpec(world.repo, "a", { lines: ["cloud: true", "board: { new: true }"] })
+    await editLaunchWaits(world.repo, (rows) => void (rows[0].cloud = { key, issue: ISSUE }))
+    await dispatchOnce(start)
+    const { state, item, itemPending, issueKey, account, effort } = record()
+    assert.deepEqual([state, item, itemPending, issueKey, account, effort], ["running", "a", false, left, "cloud-account", "medium"])
+  })
+}
+
+const handoff = (edit: object) =>
+  writeRecord(world.repo, { id: "ho-20261207000000-abcd", role: "send", state: "done", item: "one", branch: "feat/a", ...edit } as unknown as Parameters<typeof writeRecord>[1])
+
+test("다른 쪽에 넘겼다가 되돌아와 보드에 다시 있는 항목은 넘긴 기록이 남아 있어도 시작한다", async () => {
+  board({ id: "one", title: "a", status: "doing", branch: "feat/a" })
+  handoff({})
+  await queue()
+  await editLaunchWaits(world.repo, (rows) => void (rows[0].item = "one"))
+  await dispatchOnce(start)
+  assert.deepEqual([started, waiting()], [1, []], launchWaits(world.repo)[0]?.cloudBlocked)
+})
+
+test("이슈를 아는 요청은 넘긴 기록이 아니라 이슈에서 지금 맡은 쪽을 보고 시작한다", async () => {
+  writeFileSync(join(world.root, "policy.json"), JSON.stringify({ ...POLICY, self: ME }))
+  world.github.state.user = "jon890"
+  world.github.state.permissions = { jon890: "admin" }
+  world.github.state.issues["octo/app#7"] = { title: "이슈", comments: [{ id: 1, ...claimMarker("jon890", ME) }], assignees: [] }
+  board()
+  handoff({ issue: ISSUE })
+  await queue()
+  await editLaunchWaits(world.repo, (rows) => void Object.assign(rows[0], { item: "one", cloud: { key: null, issue: ISSUE } }))
+  await dispatchOnce(start)
+  assert.deepEqual([started, waiting()], [1, []], launchWaits(world.repo)[0]?.cloudBlocked)
+})
+
+test("새 항목을 적지 않은 지시서는 넘긴 항목의 브랜치가 달라도 같은 기능으로 보고 시작하지 않는다", async () => {
+  board()
+  handoff({ branch: "feat/old" })
+  await queue()
+  await editLaunchWaits(world.repo, (rows) => void Object.assign(rows[0], { item: "one", args: ["--name", "one"] }))
+  await dispatchOnce(start)
+  assert.deepEqual([started, waiting()], [0, ["a"]])
+  assert.match(launchWaits(world.repo)[0].cloudBlocked!, /one 은 다른 맥에 넘겼다/)
+})
+
+test("상대가 넘겨주는 중인 기능은 시작하지 않되 클라우드 표시를 남겨, 인계가 끝나면 시작한다", async () => {
+  board({ id: "one", title: "a", status: "doing", branch: "feat/a" })
+  handoff({ id: "ho-20261207000000-aaaa", item: "past", branch: "feat/past" })
+  handoff({ role: "receive", state: "claimed" })
+  await queue()
+  await editLaunchWaits(world.repo, (rows) => void (rows[0].item = "one"))
+  await dispatchOnce(start)
+  const [row] = launchWaits(world.repo)
+  assert.deepEqual([started, row.cloud, row.cloudReturned], [0, { key: null, issue: null }, undefined])
+  assert.match(row.cloudBlocked!, /인계 준비 중이다/)
+  handoff({ role: "receive", state: "replied" })
+  await dispatchOnce(start)
+  assert.deepEqual([started, waiting()], [1, []], launchWaits(world.repo)[0]?.cloudBlocked)
+})
+
+for (const [name, run, asked] of [
+  ["Run 을 아는 요청은 그 Run 의", "run_a", "run_a"],
+  ["Run 을 모르는 요청은 모든 Run 의", undefined, null],
+] as const) {
+  test(`자리를 잡을 때 ${name} worker 를 다시 본다`, async () => {
+    const runs: (string | null)[] = []
+    const cut = whileCloning(() => void runs.splice(0))
+    const cloned = world.extra!
+    world.extra = (argv, opts) => {
+      if (argv.includes("worker-list")) runs.push(argv.includes("--run") ? argv[argv.indexOf("--run") + 1] : null)
+      return cloned(argv, opts)
+    }
+    await queue()
+    await editLaunchWaits(world.repo, (rows) => void (rows[0].run = run))
+    await dispatchOnce(start)
+    assert.deepEqual([cut(), started, [...new Set(runs)]], [true, 1, [asked]])
+  })
+}
+
+test("기다리는 동안 보드에 올린 새 항목이 있어도 같은 브랜치의 기존 항목을 넘기는 중이면 시작하지 않는다", async () => {
+  board({ id: "old", title: "앞선 일", status: "doing", branch: "feat/a" })
+  await queue()
+  cloudSpec(world.repo, "a", { lines: ["cloud: true", "board: { new: true }"] })
+  await editLaunchWaits(world.repo, (rows) => void (rows[0].item = "a"))
+  world.remoteBranches = ["feat/a"]
+  await dispatchOnce(start)
+  assert.equal(launchWaits(world.repo)[0].waitBoard?.item, "a", "먼저 막혀 기다리는 동안 새 항목을 올렸다")
+  world.remoteBranches = []
+  handoff({ item: "old", state: "sent" })
+  await dispatchOnce(start)
+  assert.deepEqual([started, cloudRecords(world.repo), waiting()], [0, [], ["a"]])
+  assert.match(launchWaits(world.repo)[0].cloudReturned!, /다른 맥에 넘기기로/)
+})
+
+test("넘기는 중인 기능의 새 항목 요청은 보드에 새 항목을 올리지 않는다", async () => {
+  board({ id: "old", title: "앞선 일", status: "doing", branch: "feat/a" })
+  handoff({ item: "old", state: "sent" })
+  await queue()
+  cloudSpec(world.repo, "a", { lines: ["cloud: true", "board: { new: true }"] })
+  await dispatchOnce(start)
+  assert.deepEqual([started, world.run(() => readBoard(boardPath(world.repo))).map((row) => row.id)], [0, ["old"]])
+})
+
+test("이미 넘긴 기능을 새 항목으로 다시 요청하면, 등록하면서 보드에 올린 항목이 있어도 시작하지 않는다", async () => {
+  board()
+  await queue()
+  cloudSpec(world.repo, "a", { lines: ["cloud: true", "board: { new: true }"] })
+  await editLaunchWaits(world.repo, (rows) => void (rows[0].item = "a"))
+  handoff({ item: "a" })
+  await world.run(() => raiseCloudWaits(world.repo, () => {}, { id: "a" }))
+  assert.equal(launchWaits(world.repo)[0].waitBoard?.item, "a")
+  await dispatchOnce(start)
+  assert.deepEqual([started, waiting()], [0, ["a"]])
+  assert.match(launchWaits(world.repo)[0].cloudBlocked!, /a 은 다른 맥에 넘겼다/)
+})
+
+test("받아서 끝낸 인계 기록만 있는 기능은 넘긴 것으로 보지 않고 시작한다", async () => {
+  board()
+  handoff({ role: "receive", state: "replied" })
+  await queue()
+  await editLaunchWaits(world.repo, (rows) => void (rows[0].item = "one"))
+  await dispatchOnce(start)
+  assert.deepEqual([started, waiting()], [1, []], launchWaits(world.repo)[0]?.cloudBlocked)
 })
