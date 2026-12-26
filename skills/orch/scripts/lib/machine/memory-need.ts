@@ -68,6 +68,9 @@ function usedBytes(roots: number[], root: string): Map<number, number> {
   )
 }
 
+// 남은 메모리에서 몫을 뺀 것이 needGb 와 여유를 더한 것 이상인지. 한 번 잰 값으로 다른 검사의 필요한 양도 견준다
+export const enoughFor = (seen: Pick<NeedVerdict, "leftBytes" | "shareBytes">, needGb: number): boolean => seen.leftBytes - seen.shareBytes >= (needGb + SPARE_GB) * GB
+
 // 한도가 없으면 null 이다. shares 는 이 검사보다 먼저 자리를 잡은 검사다
 export function judgeNeed(needGb: number, shares: Share[], now = Date.now()): NeedVerdict | null {
   if (memoryBudget() === null) return null
@@ -77,8 +80,7 @@ export function judgeNeed(needGb: number, shares: Share[], now = Date.now()): Ne
   const budget = memoryBudget()
   if (budget === null) return null
   const shareBytes = live.reduce((sum, share) => sum + Math.max(0, share.needGb * GB - (used.get(share.pid) ?? 0)), 0)
-  const wanted = (needGb + SPARE_GB) * GB
-  return { ...budget, needGb, shareBytes, ok: budget.leftBytes - shareBytes >= wanted, never: wanted > budget.maxBytes }
+  return { ...budget, needGb, shareBytes, ok: enoughFor({ ...budget, shareBytes }, needGb), never: (needGb + SPARE_GB) * GB > budget.maxBytes }
 }
 
 // 대기열 폴더에서 self 보다 먼저 자리를 잡은 산 검사의 몫. 잠금 없이 읽는다. 자리를 잡고 기다리는 검사끼리 서로의 몫을 기다리며 멈추지 않게 앞선 것만 센다.

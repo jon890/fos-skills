@@ -31,9 +31,12 @@
 //     도는 exclusive 와 겹치면 혼자 돌아야 하는 브라우저 검사의 시간 초과를 부를 수 있다. 그래서 도는 exclusive, 같은 워크트리, 안전 상한, 맥 상태는 그대로 기다린다
 // 무게: heavy.weights({ 정규식: 양의 정수 })에 맞는 조각의 가장 큰 값, 없으면 1. 안전 상한을 넘으면 줄이고 경고한다
 //
-// 필요한 메모리(스펙 REQ20~REQ22): heavy.memory_gb({ 정규식: GB })에 맞는 조각의 가장 큰 값을 등록의 need_gb 에 적는다. 메모리 한도(cgroup)가 있는 Linux 에서만 쓴다.
+// 필요한 메모리(스펙 REQ20~REQ22, REQ24): heavy.memory_gb({ 정규식: GB })에 맞는 조각의 가장 큰 값을 등록의 need_gb 에 적는다. 메모리 한도(cgroup)가 있는 Linux 에서만 쓴다.
 //     그런 검사는 2 의 메모리 기준(%) 대신 lib/machine/memory-need.ts 의 judgeNeed 를 따른다. CPU 기준은 그대로다. 모자라면 까닭이 memory 인 닫힘처럼 기다리고 6 으로 넘기지 않는다.
 //     먼저 등록한 검사가 메모리를 기다리면 줄이 달라도 뒤 검사가 앞지르지 않는다. 적지 않은 검사는 % 기준으로 닫혔을 때 메모리를 기다리는 것이다.
+//     예외: 0GB 로 적은 검사는 메모리만 기다리는 앞 검사와, 그 뒤에 막힌 검사(0GB 가 아니거나 워크트리가 같은 검사)를 맨 앞, 앞 무게, 양보에서 빼고 본다. 여유 1GB, CPU, 안전 상한, 늘리기 간격은 그대로 지킨다.
+//     안전 상한에도 막힌 앞 검사와 wait_idle 로 쉬는 앞 검사는 빼지 않는다. 메모리가 비면 앞 검사는 더는 메모리를 기다리지 않으므로, 새 0GB 검사는 다시 그 뒤에 선다.
+//     그래서 앞 검사가 더 기다리는 것은 이미 도는 0GB 검사가 끝날 때까지나 늘리기 간격까지다. 앞지른 0GB 검사의 자리는 앞 검사가 안전 상한에 막혔는지 볼 때 세지 않아, 메모리 대기 알림의 시간도 그대로 간다
 //     필요한 양이 한도보다 크면 등록하지 않고(기다리는 중에 한도가 줄었으면 그때) 이유를 내고 2 로 끝난다. 원격으로 보낼 수 있으면 Java 가 없는 맥처럼 원격만 기다린다
 // 메모리 대기 알림(스펙 REQ23): 맨 앞에서 메모리 때문에 기다린 시간과 자리를 잡은 뒤 메모리 대기(MEM_GATE)에서 기다린 시간을 더해 HEAVY_MEM_ALERT_SEC 에 이르면
 //     등록에 mem_alert 를 한 번 적는다. 알리는 일은 상주 루프(loop/steps/heavy-slot.ts)가 한다. CPU 나 앞 검사 때문에 기다린 시간과 잠든 시간은 세지 않는다
@@ -154,7 +157,7 @@ import type { Observed } from "../lib/machine/capacity-last.schema.ts"
 import { describe, observe } from "../lib/machine/machine-capacity.ts"
 import { freeText, memoryBudget, readMemory } from "../lib/machine/memory.ts"
 import { entryAlive, entryChecker, type EntryAlive } from "../lib/machine/entry-alive.ts"
-import { earlierShares, judgeNeed, leftText, needText, neverText, type NeedVerdict } from "../lib/machine/memory-need.ts"
+import { earlierShares, enoughFor, judgeNeed, leftText, needText, neverText, type NeedVerdict } from "../lib/machine/memory-need.ts"
 import { holdMaxSec, overHeld } from "../lib/machine/heavy-hold.ts"
 import { slotMax } from "../lib/machine/machine-config.ts"
 import { machineDir, machineSlotDir } from "../lib/machine/machine.ts"
@@ -587,7 +590,27 @@ export class Queue {
       const active = waiting.filter(
         (row, at) => !(row.worktree && (held.some((h) => h.worktree === row.worktree) || waiting.slice(0, at).some((w) => laneOfRow(w) !== laneOfRow(row) && w.worktree === row.worktree))),
       )
-      const aheadActive = active.filter((row) => laneAhead.includes(row))
+      const shares = held.flatMap((row) => (row.need_gb === undefined ? [] : [{ pid: row.pid, needGb: row.need_gb, startedAt: row.started_at }]))
+      const need = own.need_gb === undefined ? null : judgeNeed(own.need_gb, shares, this.now())
+      // 안전 상한에 드는지. 뒤에 와서 먼저 시작한 0GB 검사의 자리는 빼고 센다. 빼지 않으면 그 검사 때문에 앞 검사의 메모리 대기 시간이 멈춘다
+      const limited = need !== null || memoryBudget() !== null
+      const fits = (row: SlotEntry): boolean => {
+        const kept = held.filter((other) => !(limited && other.need_gb === 0 && rows.indexOf(other) > rows.indexOf(row)))
+        return kept.reduce((sum, other) => sum + this.weightOf(other), 0) + this.weightOf(row) <= this.slotMax
+      }
+      // 0GB 검사가 앞지를 검사. 메모리만 기다리는 검사와 그 뒤에 막힌 검사다. 뒤의 0GB 검사는 같은 워크트리일 때만 막힌다. 0GB 가 아닌 검사에는 비어 있다
+      const stalled = new Set<SlotEntry>()
+      if (own.need_gb === 0 && need?.ok) {
+        let short = false
+        for (const row of active) {
+          if (row.idle) continue
+          if (row.need_gb === undefined ? memoryClosed : !enoughFor(need, row.need_gb)) short = true
+          const behind = row.need_gb !== 0 || (row.worktree !== undefined && [...stalled].some((other) => other.worktree === row.worktree))
+          if (short && behind && fits(row)) stalled.add(row)
+        }
+      }
+      const lined = active.filter((row) => !stalled.has(row))
+      const aheadActive = lined.filter((row) => laneAhead.includes(row))
       const head = aheadActive.length === 0
       const heldInLane = held.some((row) => laneOfRow(row) === this.lane)
       const blocked = (reason: string, count = laneAhead.length): ClaimResult => {
@@ -601,8 +624,6 @@ export class Queue {
       if (own.exclusive && (held.length > 0 || ahead.length > 0)) return blocked("exclusive 는 혼자 실행한다", ahead.length)
       let allowance = this.readAllowance()
       const heldWeight = held.reduce((sum, row) => sum + this.weightOf(row), 0)
-      const shares = held.flatMap((row) => (row.need_gb === undefined ? [] : [{ pid: row.pid, needGb: row.need_gb, startedAt: row.started_at }]))
-      const need = own.need_gb === undefined ? null : judgeNeed(own.need_gb, shares, this.now())
       const memoryShort = need ? !need.ok : memoryClosed
       // rows 가운데 지금 메모리로 시작할 수 없는 검사가 있는지. 쉬는(idle) 검사는 자리를 잡으려 하지 않으므로 뺀다
       const lacksMemory = (rows: SlotEntry[]): boolean => {
@@ -612,14 +633,14 @@ export class Queue {
         return front?.ok === false || (memoryClosed && eager.some((row) => row.need_gb === undefined || front === null))
       }
       // 맨 앞이고 안전 상한에도 막히지 않았을 때만 메모리를 기다리는 것으로 센다
-      const waits = { ...(memoryShort && head && heldWeight + this.weightOf(own) <= this.slotMax ? { memory: true as const } : {}), ...(need ? { need } : {}) }
+      const waits = { ...(memoryShort && head && fits(own) ? { memory: true as const } : {}), ...(need ? { need } : {}) }
       // 다른 줄의 맨 앞에 양보한다. exclusive 는 앞의 검사를 모두 기다리고 lane 없는 옛 등록도 그러하므로 양보하면 서로 멈춘다
-      const rival = active.find((row) => laneOfRow(row) !== this.lane)
+      const rival = lined.find((row) => laneOfRow(row) !== this.lane)
       if (rival && rival.lane !== undefined && !rival.idle && !rival.exclusive && !waiting.slice(0, waiting.indexOf(rival)).some((row) => row.exclusive)) {
         const rivalHeld = held.some((row) => laneOfRow(row) !== this.lane)
         // 늦게 온 상대가 메모리 때문에 시작하지 못하면 양보하지 않는다. 상대보다 먼저 온 검사가 메모리를 기다려도 상대는 시작하지 못한다.
         // 나도 메모리가 모자라면 어차피 시작하지 못하므로 그대로 양보한다. % 기준만 쓰는 컴퓨터는 늘 이쪽이라 순서가 바뀌지 않는다
-        const stuck = !memoryShort && !ahead.includes(rival) && lacksMemory(active.slice(0, active.indexOf(rival) + 1))
+        const stuck = !memoryShort && !ahead.includes(rival) && lacksMemory(lined.slice(0, lined.indexOf(rival) + 1))
         if (!stuck && (heldInLane === rivalHeld ? allowance.last === this.lane : heldInLane)) return { ...blocked("다른 줄의 차례"), ...waits }
       }
       // 줄마다 하나는 CPU 가 바빠도 돌린다. 오래 걸리는 일이나 대기열 밖의 일이 끝나기를 짧은 검사가 기다리지 않게 한다(스펙 DECISION20, DECISION37)
@@ -635,8 +656,8 @@ export class Queue {
         this.waitReason = "이 컴퓨터가 바쁘다"
         return { ok: false, why: "busy", head, stateOnly, ...waits }
       }
-      // 먼저 등록한 검사가 메모리를 기다리면 앞지르지 않는다. 메모리 기준이 검사마다 달라 뒤 검사만 통과할 수 있다
-      const front = active.filter((row) => ahead.includes(row))
+      // 먼저 등록한 검사가 메모리를 기다리면 앞지르지 않는다. 메모리 기준이 검사마다 달라 뒤 검사만 통과할 수 있다. 0GB 검사가 앞지를 검사는 lined 에 없다
+      const front = lined.filter((row) => ahead.includes(row))
       if (lacksMemory(front)) return blocked("앞선 검사가 메모리를 기다린다", front.filter((row) => !row.idle).length)
       // 남겨 둔 자리의 기한이 지났으면 잡힌 무게 합으로 낮춘다
       if (allowance.warmUntil !== undefined && this.now() >= allowance.warmUntil) {
