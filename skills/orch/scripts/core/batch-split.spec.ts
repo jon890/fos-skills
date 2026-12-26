@@ -3,7 +3,7 @@
 import assert from "node:assert/strict"
 import { test } from "node:test"
 import type { Batch, BatchMember, BatchPull } from "./batches.schema.ts"
-import { checkOutcome, mergedPartners, nextSplit, splitHalf, type CheckView, type SplitFacts } from "./batch-split.ts"
+import { checkOutcome, mergedPartners, nextSplit, removalReason, splitHalf, type CheckView, type SplitFacts } from "./batch-split.ts"
 
 const SHA = "a".repeat(40)
 const TREE = "b".repeat(40)
@@ -185,6 +185,22 @@ test("내용이 같은 묶음이 통과했을 때만 그 통과를 증거로 쓴
   const other = nextSplit(facts({ reran: true, prs: [4], failed: [failure("Tests", null)], tree: OTHER, passed: [passed] }))
   assert.equal(same.kind === "drop" && same.blame, true)
   assert.equal(other.kind === "drop" && other.blame, false)
+})
+
+test("나중에 같은 기준 커밋을 통과한 묶음이 생기면 빼는 이유에 그 PR 의 변경이라고 적는다", () => {
+  const removed = { reason: "옛 이유", at: AT, notifiedAt: null, cause: "ci" as const, after: [] as number[] }
+  const failedAlone = { checks: ["Tests"], baseCommit: SHA, at: AT }
+  const held = batch({
+    members: [{ ...member(1, false), removed, failedAlone }, member(2, true)],
+    past: [pull([1, 2], { merged: { commit: SHA, at: AT } })],
+  })
+  const before = removalReason(held, 1)
+  assert.ok(before)
+  assert.match(before, /증거는 없다/)
+  assert.doesNotMatch(before, /이 PR 의 변경 때문이다/)
+  const later = removalReason({ ...held, evidence: [{ kind: "batch", baseCommit: SHA, checks: ["Tests"], pr: 90, at: AT }] }, 1)
+  assert.match(later ?? "", /이 PR 의 변경 때문이다/)
+  assert.equal(removalReason(held, 2), null)
 })
 
 test("나눌 PR 이 없으면 멈춘다", () => {

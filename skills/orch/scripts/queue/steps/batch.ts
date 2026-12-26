@@ -27,7 +27,7 @@ import { TURN_PHASES } from "../../lib/queue/queue-turn.ts"
 import { withVerificationLock } from "../../lib/verification/store.ts"
 import { closeRecord, reopenMembers, retireMerged, settleMembers, type LiveMember } from "./batch-after.ts"
 import { cleanPulls, retired } from "./batch-clean.ts"
-import { batchFailed, handleCiFailure, recordNewPasses, type BatchTrouble } from "./batch-failure.ts"
+import { awaitRerun, batchFailed, handleCiFailure, recordNewPasses, type BatchTrouble } from "./batch-failure.ts"
 import { combine, openPull, pushBatch, type Made } from "./batch-make.ts"
 import { batchRules, emptyView, judgeMember, offLine, pickLine, type MemberView } from "./batch-pick.ts"
 import { editBatch, inPhase, memberOf, nowIso, readRecord, Regroup, removal, stays, thisOwner, withMember, withPull, type BatchRun } from "./batch-record.ts"
@@ -286,36 +286,43 @@ async function processGroup(stepContext: StepContext, state: StepState, run: Bat
   retireMerged(state, run.id, run.rules.ref)
 }
 
-// CI 실패를 나누거나 같은 묶음 PR 을 한 번 다시 검사한다. return 은 이 묶음을 끝내는 것이고 regroup 은 남은 PR 로 다시 묶는 것이다
-async function onCiFailure(stepContext: StepContext, state: StepState, run: BatchRun, error: unknown): Promise<"return" | "regroup" | "continue"> {
-  const action = await handleCiFailure(stepContext, state, run, error)
-  if (action === "stop") return "return"
-  if (action === "legacy") {
-    const trouble = settleTrouble(state, run, error, 0)
-    if (typeof trouble !== "string") batchFailed(stepContext, state, run, trouble)
-    if (error instanceof ConfigError) throw error
-    return "return"
-  }
-  if (action === "again") {
+// CI 실패를 나누거나 같은 묶음 PR 을 한 번 다시 검사한다. return 은 이 묶음을 끝내는 것이고 regroup 은 남은 PR 로 다시 묶는 것이다.
+// 기준 브랜치를 합쳐 커밋이 바뀌면 그 커밋의 실패는 새로 한 번 다시 돌린다. 같은 커밋을 두 번 돌리려 하면 멈춘다
+async function onCiFailure(stepContext: StepContext, state: StepState, run: BatchRun, first: unknown): Promise<"return" | "regroup" | "continue"> {
+  const reran = new Set<string>()
+  let error = first
+  for (;;) {
+    noteLiveHead(state, run)
+    const action = await handleCiFailure(stepContext, state, run, error)
+    if (action === "stop") return "return"
+    if (action === "legacy") {
+      const trouble = settleTrouble(state, run, error, 0)
+      if (typeof trouble !== "string") batchFailed(stepContext, state, run, trouble)
+      if (error instanceof ConfigError) throw error
+      return "return"
+    }
+    if (action !== "again") return "continue"
+    const head = readRecord(run.repo, run.id).current?.head ?? ""
+    if (reran.has(head)) stop(`묶음 ${run.id} 의 실패한 잡을 한 번보다 더 다시 돌리려 했다`)
+    reran.add(head)
     try {
       await resumeCurrent(stepContext, state, run)
+      return "continue"
     } catch (again) {
       const settled = settleTrouble(state, run, again, 0)
       if (settled === "leave") return "return"
       if (settled === "regroup") return "regroup"
       if (typeof settled !== "string" && settled.cause === "ci" && readRecord(run.repo, run.id).current) {
-        const second = await handleCiFailure(stepContext, state, run, again)
-        if (second === "again") stop(`묶음 ${run.id} 의 실패한 잡을 한 번보다 더 다시 돌리려 했다`)
-        if (second === "legacy") batchFailed(stepContext, state, run, settled)
-        if (second === "stop" || second === "legacy") return "return"
-      } else if (typeof settled !== "string") {
+        error = again
+        continue
+      }
+      if (typeof settled !== "string") {
         batchFailed(stepContext, state, run, settled)
         if (again instanceof ConfigError) throw again
-        return "return"
       }
+      return "return"
     }
   }
-  return "continue"
 }
 
 // 실패한 잡을 다시 돌린 같은 묶음 PR 을 새 PR 을 만들지 않고 다시 검사해 머지한다
@@ -334,6 +341,7 @@ async function resumeCurrent(stepContext: StepContext, state: StepState, run: Ba
   if (views.length === 0) throw new Regroup("다시 검사할 구성 PR 이 없다")
   state.batching = { pull: pull.pr, pr: views[0].pr }
   state.readHeads.set(n, pull.head)
+  await awaitRerun(stepContext, state, run)
   const live = await checkAndMerge(stepContext, state, run, n, views)
   await settleMembers(stepContext, state, run.id, live)
   retireMerged(state, run.id, run.rules.ref)
@@ -405,9 +413,21 @@ function follow(state: StepState, run: BatchRun): void {
   if (p?.n === String(current.pr) && p.ph && p.ph !== current.head) saveHead(state, run, p)
 }
 
+// 체크 대기가 기록을 고치기 전에 실패로 끝나면, 합쳐진 새 커밋을 여기서 맞춘다. 그 커밋의 실패는 한 번도 다시 돌리지 않은 것으로 본다
+function noteLiveHead(state: StepState, run: BatchRun): void {
+  const current = readRecord(run.repo, run.id).current
+  const p = state.pr
+  if (!current?.pr || !p || p.n !== String(current.pr) || !p.ph || p.ph === current.head) return
+  if (!/^[0-9a-f]{40}$/u.test(p.ph)) return
+  saveHead(state, run, p)
+}
+
 function saveHead(state: StepState, run: BatchRun, p: Pr): void {
-  const tree = git("rev-parse", "-q", "--verify", `${p.ph}^{tree}`).stdout.trim()
-  editBatch(run.repo, run.id, (batch) => (batch.current ? withPull(batch, batch.current.branch, () => ({ head: p.ph, tree })) : batch))
+  // -q --verify 는 테스트 git 이 `^{tree}` 를 풀지 못한다. 둘 다 트리를 내는 `rev-parse <커밋>^{tree}` 를 쓴다
+  const parsed = git("rev-parse", `${p.ph}^{tree}`)
+  const tree = parsed.stdout.trim()
+  if (parsed.code !== 0 || !/^[0-9a-f]{40}$/u.test(tree)) stop(`묶음 PR #${p.n} 의 새 커밋 트리를 읽지 못했다`)
+  editBatch(run.repo, run.id, (batch) => (batch.current ? withPull(batch, batch.current.branch, (pull) => ({ head: p.ph, tree, ...(pull.head === p.ph ? {} : { rerun: null }) })) : batch))
 }
 
 // 묶음 PR 을 검사하고 머지한다. 머지를 확인하면 PR 마다 머지 기록에 남길 값을 준다

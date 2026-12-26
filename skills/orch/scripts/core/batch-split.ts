@@ -101,6 +101,39 @@ function dropReason(pr: number, blame: boolean, after: readonly number[], checks
   return `#${pr} 을 혼자 검사해도 실패했지만 기본 브랜치가 정상이라는 증거는 없다. ${failed}`
 }
 
+// 묶음이 끝날 때 보낼 CI 이유. 뺄 때 적은 문장은 그때의 증거만 안다. 나중에 같은 기준 커밋을 통과한 묶음이 생기면 여기서 다시 계산한다.
+// 혼자 실패한 기록이 없거나 CI 가 아닌 이유는 null 이다. 묶음을 멈춘 이유는 그대로 둔다
+export function removalReason(batch: Batch, pr: number): string | null {
+  const member = batch.members.find((one) => one.pr === pr)
+  const alone = member?.failedAlone
+  const removed = member?.removed
+  if (!alone || !removed || removed.cause !== "ci") return null
+  const checks = alone.checks.filter((name) => name)
+  const pulls = [...batch.past, ...(batch.current ? [batch.current] : [])]
+  const tree = pulls.find((pull) => pull.prs.includes(pr) && pull.baseCommit === alone.baseCommit)?.tree ?? ""
+  const facts: SplitFacts = {
+    prs: [pr],
+    failed: checks.map((name) => ({ name, outcome: "failure", run: null })),
+    baseChecks: [],
+    reran: true,
+    evidence: batch.evidence,
+    failedAlone: [],
+    passed: batch.past
+      .filter((pull) => pull.merged)
+      .map((pull) => ({
+        tree: pull.tree,
+        baseCommit: pull.baseCommit,
+        pr: pull.pr,
+        checks: batch.evidence.find((item) => (item.kind === "batch" || item.kind === "same-content") && item.pr === pull.pr)?.checks ?? [],
+      })),
+    mergedPartners: mergedPartners(batch, pr),
+    baseCommit: alone.baseCommit,
+    tree,
+  }
+  const blame = checks.length > 0 && checks.every((name) => covered(name, facts))
+  return dropReason(pr, blame, facts.mergedPartners, checks)
+}
+
 // 실패한 잡을 한 번 다시 돌릴지, 기준 커밋도 깨져 멈출지, 반으로 나눌지, 혼자 남은 PR 을 뺄지를 정한다
 export function nextSplit(facts: SplitFacts): SplitAction {
   if (!facts.reran) {

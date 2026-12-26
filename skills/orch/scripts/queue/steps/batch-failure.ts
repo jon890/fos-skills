@@ -1,5 +1,5 @@
 // 묶음 PR 이 통과하지 못했을 때의 처리(docs/features/merge/batch-merge/design.md 의 「CI 가 실패할 때」).
-// CI 나 합친 사본 검사가 실패하면 실패한 잡을 한 번 다시 돌리고, 그래도 실패하면 반으로 나눠 원인 PR 만 뺀다.
+// CI 나 합친 사본 검사가 실패하면 실패한 잡을 한 번 다시 돌리고, 새 시도가 끝날 때까지 기다린 뒤, 그래도 실패하면 반으로 나눠 원인 PR 만 뺀다.
 // 기준 커밋도 같은 체크가 실패했거나, 증거 없이 혼자 실패한 PR 이 둘이면 묶음을 멈춘다.
 // 묶음 PR 을 만들거나 머지하지 못한 것(other)은 나누지 않고 남은 PR 을 모두 원래 상태로 남긴다.
 
@@ -15,7 +15,7 @@ import { editBatch, inPhase, memberOf, nowIso, readRecord, stays, withMember, wi
 import { removeMembers, tellRemoved } from "./batch-tell.ts"
 import { WorkerFix } from "./model.ts"
 import type { StepContext, StepState } from "./model.ts"
-import { log, out } from "./runtime.ts"
+import { log, nap, out } from "./runtime.ts"
 
 // cause 가 ci 면 묶음 PR 의 CI 나 합친 사본 검사 때문이고, other 면 묶음 PR 을 만들거나 머지하지 못한 것이다
 export type BatchTrouble = { cause: "ci" | "other"; reason: string }
@@ -56,7 +56,13 @@ export async function handleCiFailure(stepContext: StepContext, state: StepState
   const pull = batch.current
   if (!pull?.pr) return "legacy"
   const copy = error instanceof WorkerFix
-  const failed = copy ? [{ name: VERIFY_CHECK, outcome: "failure" as const, run: null }] : failedViews(state, pull)
+  let failed: CheckView[] | null
+  try {
+    failed = copy ? [{ name: VERIFY_CHECK, outcome: "failure" as const, run: null }] : failedViews(state, pull)
+  } catch (caught) {
+    if (caught instanceof GhRateLimit) return "legacy"
+    throw caught
+  }
   if (!failed || failed.length === 0) return "legacy"
   const baseChecks = copy ? [] : readBase(state, run.rules.ref, pull.baseCommit)
   if (!copy) rememberBase(run, pull.baseCommit, baseChecks)
@@ -107,16 +113,11 @@ function splitFacts(batch: Batch, pull: BatchPull, failed: readonly CheckView[],
   }
 }
 
-// 실패한 체크만 준다. 체크를 읽지 못하면 null 이다. 실패한 체크가 없으면 빈 목록이고 호출하는 쪽이 나누지 않는다
+// 실패한 체크만 준다. 체크를 읽지 못하면 null 이다. 실패한 체크가 없으면 빈 목록이고 호출하는 쪽이 나누지 않는다.
+// GitHub 한도는 던진다. 실패를 나누는 쪽은 그때 나누지 않고, 재실행을 기다리는 쪽은 한도가 풀릴 때까지 기다린다
 function failedViews(state: StepState, pull: BatchPull): CheckView[] | null {
   const read = { cwd: state.repoDir, cache: false as const }
-  let got: ReturnType<ReturnType<typeof github>["checks"]["rollup"]>
-  try {
-    got = github().checks.rollup(String(pull.pr), pull.head, { ...read, refresh: true })
-  } catch (error) {
-    if (error instanceof GhRateLimit) return null
-    throw error
-  }
+  const got = github().checks.rollup(String(pull.pr), pull.head, { ...read, refresh: true })
   if (!got.ok) {
     log(`묶음 PR #${pull.pr} 의 체크를 다시 읽지 못했다: ${why(got.failure)}`)
     return null
@@ -148,13 +149,47 @@ function readBase(state: StepState, ref: RepoRef, sha: string): CheckView[] {
     const body = got.value as { total_count?: unknown; check_runs?: unknown } | null
     const runs = Array.isArray(body?.check_runs) ? body.check_runs : null
     const complete = !!runs && body?.total_count === runs.length
-    for (const row of runs ?? []) addView(checks, row, "name", "conclusion", complete)
+    // 이름마다 가장 큰 id 만 본다. 진행 중인 최신 run 은 실패도 성공도 아니다. 옛 실패가 최신 성공을 지우지 않게 한다
+    for (const row of latestRuns(runs ?? [])) addView(checks, row, "name", "conclusion", complete)
   }
   if (statuses.ok) {
     const list = (statuses.value as { statuses?: unknown } | null)?.statuses
-    for (const row of Array.isArray(list) ? list : []) addView(checks, row, "context", "state", true)
+    for (const row of firstRows(Array.isArray(list) ? list : [], "context")) addView(checks, row, "context", "state", true)
   }
   return checks
+}
+
+// 체크 이름마다 id 가 가장 큰 run. 그 run 이 아직 끝나지 않았으면 뺀다
+function latestRuns(rows: readonly unknown[]): unknown[] {
+  const best = new Map<string, { id: number; row: Record<string, unknown> }>()
+  for (const row of rows) {
+    if (!row || typeof row !== "object") continue
+    const record = row as Record<string, unknown>
+    const name = record.name
+    const id = typeof record.id === "number" ? record.id : typeof record.id === "string" && /^[0-9]+$/u.test(record.id) ? Number(record.id) : Number.NaN
+    if (typeof name !== "string" || !name || !Number.isFinite(id)) continue
+    const known = best.get(name)
+    if (!known || id > known.id) best.set(name, { id, row: record })
+  }
+  return [...best.values()].flatMap(({ row }) => {
+    const status = row.status
+    if (typeof status === "string" && status.toLowerCase() !== "completed") return []
+    return [row]
+  })
+}
+
+// 같은 이름의 첫 행만 남긴다. 커밋 상태는 합친 응답이 맥락마다 최신 하나다
+function firstRows(rows: readonly unknown[], key: string): unknown[] {
+  const seen = new Set<string>()
+  const picked: unknown[] = []
+  for (const row of rows) {
+    if (!row || typeof row !== "object") continue
+    const name = (row as Record<string, unknown>)[key]
+    if (typeof name !== "string" || !name || seen.has(name)) continue
+    seen.add(name)
+    picked.push(row)
+  }
+  return picked
 }
 
 function addView(checks: CheckView[], row: unknown, nameKey: string, conclusionKey: string, keepSuccess: boolean): void {
@@ -198,6 +233,74 @@ function passedNames(state: StepState, pull: BatchPull): string[] {
     const conclusion = typeof row.conclusion === "string" ? row.conclusion : typeof row.state === "string" ? row.state : null
     return name && checkOutcome(conclusion) === "success" ? [name] : []
   })
+}
+
+// 다시 돌린 실행의 새 시도가 끝나기 전에는 옛 실패로 나누지 않는다.
+// 롤업이 아직 옛 실패를 보여도, 실행이 그대로 끝나 있거나 새 시도가 진행 중이면 기다린다.
+// 새 시도가 실패로 끝났거나 기다리는 시간이 다 되면 돌아간다. 그다음 검사가 실패를 확정한다
+export async function awaitRerun(stepContext: StepContext, state: StepState, run: BatchRun): Promise<void> {
+  const pull = readRecord(run.repo, run.id).current
+  if (!pull?.pr || !pull.rerun || pull.rerun.runs.length === 0) return
+  const runs = pull.rerun.runs
+  const limit = Math.max(0, Number(state.o.checkTimeout) * 60)
+  const baseline = new Map<number, number>()
+  let waited = 0
+  let noted = false
+  for (;;) {
+    let failed: CheckView[] | null | "rate" = "rate"
+    try {
+      failed = failedViews(state, pull)
+    } catch (caught) {
+      if (!(caught instanceof GhRateLimit)) throw caught
+    }
+    if (failed === null) return
+    if (failed !== "rate") {
+      if (failed.length === 0) return
+      if (newAttemptsDone(state, run.rules.ref, runs, baseline)) return
+    }
+    if (waited >= limit) return
+    if (!noted) {
+      noted = true
+      log(`실패한 잡 ${runs.join(", ")} 의 새 시도를 기다린다`)
+    }
+    const step = Math.min(Math.max(Number(state.o.pollMinSec) || 60, 1), limit - waited)
+    await nap(stepContext, step)
+    waited += step
+  }
+}
+
+// 다시 돌린 실행이 모두 처음 본 시도보다 큰 번호로 끝났는가. 한도이거나 아직 모르면 더 기다린다
+function newAttemptsDone(state: StepState, ref: RepoRef, runs: readonly number[], baseline: Map<number, number>): boolean {
+  for (const id of runs) {
+    const row = runAttempt(state, ref, id)
+    if (row === "wait") return false
+    if (row.status !== "completed") {
+      if (!baseline.has(id)) baseline.set(id, row.attempt - 1)
+      return false
+    }
+    const first = baseline.get(id)
+    if (first === undefined) {
+      baseline.set(id, row.attempt)
+      return false
+    }
+    if (row.attempt <= first) return false
+  }
+  return true
+}
+
+function runAttempt(state: StepState, ref: RepoRef, id: number): { status: string; attempt: number } | "wait" {
+  try {
+    const got = github().checks.run(ref, id, { cwd: state.repoDir, cache: false })
+    if (!got.ok || !got.value || typeof got.value !== "object") return "wait"
+    const body = got.value as Record<string, unknown>
+    const status = typeof body.status === "string" ? body.status.toLowerCase() : ""
+    const attempt = typeof body.run_attempt === "number" ? body.run_attempt : Number(body.run_attempt)
+    if (!status || !Number.isFinite(attempt)) return "wait"
+    return { status, attempt }
+  } catch (caught) {
+    if (caught instanceof GhRateLimit) return "wait"
+    throw caught
+  }
 }
 
 // 하나라도 다시 돌렸으면 새 결과를 읽는다. 모두 실패하면 다시 돌린 것으로 보고 바로 다음으로 간다
