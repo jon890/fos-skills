@@ -2,12 +2,12 @@
 // 가상 낱말과 가짜 장치 이름만 쓴다. 실제 목록(~/.config/orch/private-words.txt)과 실제 머신 정책은 읽지 않는다. 목록 경로, 머신 정책, 머신 폴더는 임시 폴더로 바꾼다.
 
 import assert from "node:assert/strict"
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs"
+import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { after, before, describe, test } from "node:test"
 import { MemoryGit } from "../../../../modules/testkit/git-memory.ts"
-import { withGitExec } from "../../../../modules/kit/git-exec.ts"
+import { withGitExec, type GitExec } from "../../../../modules/kit/git-exec.ts"
 import { privateWordsLines } from "../doctor/orch-doctor.ts"
 import type { Visibility } from "./private-words.ts"
 import {
@@ -19,10 +19,12 @@ import {
   mask,
   messageFindings,
   nameFindings,
+  parseVisibility,
   privateWordsPath,
   readDeviceWords,
   readListedWords,
   readPrivateWords,
+  repoKey,
   repoVisibility as rememberedVisibility,
   textFindings,
   VISIBILITY_TTL_MS,
@@ -73,6 +75,7 @@ describe("목록", () => {
     process.env.ORCH_PRIVATE_WORDS = "/x/words.txt"
     try {
       assert.equal(privateWordsPath(), "/x/words.txt")
+      assert.equal(privateWordsPath("/h"), "/h/.config/orch/private-words.txt")
     } finally {
       delete process.env.ORCH_PRIVATE_WORDS
     }
@@ -136,6 +139,15 @@ describe("머신 정책의 상대 장치 이름(REQ7)", () => {
     )
   })
 
+  test("정책이나 그 안의 상대가 다른 꼴이어도 멈추지 않고 읽을 수 있는 장치 이름만 쓴다", () => {
+    const odd = join(mkdtempSync(join(tmp, "policy-")), "peer-boundary.json")
+    for (const data of [null, "글", [], {}, { peers: { devices: [DEVICE] } }]) {
+      writeFileSync(odd, JSON.stringify(data))
+      assert.deepEqual(readDeviceWords(odd), [], JSON.stringify(data))
+    }
+    assert.deepEqual(readDeviceWords(policy([null, "글", { devices: DEVICE }, { devices: [DEVICE] }])), [{ word: DEVICE.toLowerCase(), line: -1 }])
+  })
+
   test("장치 이름에 걸린 위치는 값 대신 정책 안의 순번을 알린다", () => {
     const words = readPrivateWords(list("# 비었다\n"), policy([{ id: "p", names: ["n"], addresses: ["a"], devices: [DEVICE] }]))
     const found = textFindings(`보낸 쪽 coordinator on ${DEVICE}\n`, words, "PR 본문")
@@ -195,6 +207,12 @@ describe("찾기", () => {
     assert.deepEqual(diffFindings(diff, words), [{ where: "new.txt:2", entry: 1 }])
   })
 
+  test("git 이 따옴표로 감싼 경로도 풀어서 위치를 알리고, 풀지 못하면 따옴표만 뺀다", () => {
+    const at = (path: string) => diffFindings(`diff --git ${path} ${path}\n--- /dev/null\n+++ ${path}\n@@ -0,0 +1 @@\n+${WORD}\n`, words)
+    assert.deepEqual(at('"b/we\\"ird\\001.txt"'), [{ where: 'we"ird\u0001.txt:1', entry: 1 }])
+    assert.deepEqual(at('"b/bell\\a.txt"'), [{ where: "bell\\a.txt:1", entry: 1 }])
+  })
+
   test("파일 이름에 낱말이 있으면 가려서 알린다", () => {
     assert.deepEqual(nameFindings([`docs/${WORD}.md`, "ok.md"], words), [{ where: "파일 이름 docs/***.md", entry: 1 }])
     assert.equal(mask(`a/${WORD}/${WORD.toUpperCase()}`, words), "a/***/***")
@@ -203,6 +221,7 @@ describe("찾기", () => {
   test("커밋 메시지는 자르는 줄 아래를 보지 않는다", () => {
     const message = `제목\n\n본문 ${WORD}\n# ------------------------ >8 ------------------------\n+${WORD}\n`
     assert.deepEqual(messageFindings(message, words), [{ where: "커밋 메시지 3번째 줄", entry: 1 }])
+    assert.deepEqual(messageFindings(message.slice(message.indexOf("# ---")), words), [])
   })
 
   test("댓글 줄은 [id, body] JSON 이고 깨지면 null 이다", () => {
@@ -250,6 +269,93 @@ describe("공개 여부 기억(REQ6)", () => {
     assert.equal(calls, 1)
     repoVisibility(dir, lookup, FAILED_TTL_MS)
     assert.equal(calls, 2)
+  })
+
+  test("gh 의 답은 PUBLIC 만 공개, PRIVATE 와 INTERNAL 만 비공개이고 그 밖은 읽지 못한 것이다", () => {
+    assert.equal(parseVisibility("PUBLIC"), "public")
+    assert.equal(parseVisibility("PRIVATE"), "private")
+    assert.equal(parseVisibility("INTERNAL"), "private")
+    for (const odd of ["", "private", "public", null, undefined, true]) assert.equal(parseVisibility(odd), "unknown", String(odd))
+  })
+
+  // 답을 차례로 내는 조회와 물은 횟수
+  function answers(...list: Visibility[]) {
+    const asked = { count: 0, lookup: (): Visibility => list[asked.count++] ?? "unknown" }
+    return asked
+  }
+  const memory = () => join(tmp, "machine", "repo-visibility.json")
+
+  test("저장소를 가려내지 못하면 기억하지 않고 매번 묻는다. 다른 저장소의 비공개 답을 쓰지 않는다", () => {
+    const failed: GitExec = () => ({ code: 128, stdout: "/어딘가/.git\n", stderr: "fatal" })
+    const empty: GitExec = () => ({ code: 0, stdout: "\n", stderr: "" })
+    for (const exec of [failed, empty]) {
+      const asked = answers("private", "public")
+      const ask = () => withGitExec(exec, () => rememberedVisibility("/아무 폴더", asked.lookup, 1000))
+      assert.equal(ask(), "private")
+      assert.equal(ask(), "public")
+    }
+  })
+
+  test("실제 경로를 풀지 못한 저장소는 git 이 낸 경로로 구분한다", () => {
+    const at =
+      (path: string): GitExec =>
+      () => ({ code: 0, stdout: `${path}\n`, stderr: "" })
+    const [one, two] = [join(tmp, "gone-1", ".git"), join(tmp, "gone-2", ".git")]
+    assert.equal(
+      withGitExec(at(one), () => repoKey("/x")),
+      one,
+    )
+    const asked = answers("private", "public")
+    assert.equal(
+      withGitExec(at(one), () => rememberedVisibility("/x", asked.lookup, 1000)),
+      "private",
+    )
+    assert.equal(
+      withGitExec(at(two), () => rememberedVisibility("/x", asked.lookup, 1000)),
+      "public",
+    )
+  })
+
+  test("기억 파일이 객체가 아니면 빈 기억으로 보고 새로 적는다", () => {
+    const dir = repo()
+    mkdirSync(join(tmp, "machine"), { recursive: true })
+    for (const data of ["null", "[]", "1", "{ 깨진 JSON"]) {
+      writeFileSync(memory(), data)
+      const asked = answers("private")
+      assert.equal(repoVisibility(dir, asked.lookup, 1000), "private", data)
+      assert.equal(repoVisibility(dir, asked.lookup, 1000), "private", data)
+      assert.equal(asked.count, 1, data)
+    }
+  })
+
+  test("기억한 값이 다른 꼴이거나 시각이 나중이면 비공개로 믿지 않고 다시 묻는다", () => {
+    const dir = repo()
+    const key = withGitExec(mem.exec, () => repoKey(dir)) ?? ""
+    mkdirSync(join(tmp, "machine"), { recursive: true })
+    for (const known of [{ visibility: "private", at: 1001 }, { visibility: "private", at: "1000" }, { visibility: "PRIVATE", at: 1000 }, { at: 1000 }, null]) {
+      writeFileSync(memory(), JSON.stringify({ [key]: known }))
+      const asked = answers("public")
+      assert.equal(repoVisibility(dir, asked.lookup, 1000), "public", JSON.stringify(known))
+      assert.equal(asked.count, 1, JSON.stringify(known))
+    }
+  })
+
+  test("ORCH_MACHINE_DIR 이 없으면 홈 아래 기본 폴더에 기억한다", () => {
+    const dir = repo()
+    const [home, machine] = [process.env.HOME, process.env.ORCH_MACHINE_DIR]
+    process.env.HOME = mkdtempSync(join(tmp, "home-"))
+    delete process.env.ORCH_MACHINE_DIR
+    try {
+      assert.equal(
+        repoVisibility(dir, () => "public", 1000),
+        "public",
+      )
+      assert.ok(existsSync(join(process.env.HOME, ".cache", "orch", "repo-visibility.json")))
+    } finally {
+      if (home === undefined) delete process.env.HOME
+      else process.env.HOME = home
+      process.env.ORCH_MACHINE_DIR = machine
+    }
   })
 })
 

@@ -3,13 +3,14 @@
 // 가상 낱말과 가짜 장치 이름만 쓴다. 목록, 머신 정책, 머신 폴더는 임시 폴더로 바꾸고, 공개 여부 조회는 main 에 넣는 가짜다.
 
 import assert from "node:assert/strict"
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs"
+import { copyFileSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { after, before, beforeEach, describe, test } from "node:test"
+import { fileURLToPath, pathToFileURL } from "node:url"
 import { withGitExec } from "../../../../modules/kit/git-exec.ts"
 import { MemoryGit } from "../../../../modules/testkit/git-memory.ts"
-import { main, type Visibility } from "./private-words.ts"
+import { main, repoKey, type Visibility } from "./private-words.ts"
 
 const WORD = "example-secret"
 const DEVICE = "Fake-Device-MBP"
@@ -21,6 +22,8 @@ let policy = ""
 let mem: MemoryGit
 let gitCalls: string[][] = []
 let lookups = 0
+// 이 인자가 든 git 호출은 실패로 답한다
+let brokenGit: string | null = null
 const saved: Record<string, string | undefined> = {}
 
 function g(...args: string[]) {
@@ -37,6 +40,7 @@ function check(argv: string[], visibility: Visibility = "public") {
   }) as typeof process.stderr.write
   const exec = (args: string[], opts: { cwd?: string }) => {
     gitCalls.push(args)
+    if (brokenGit !== null && args.includes(brokenGit)) return { code: 128, stdout: "", stderr: "fatal: 색인을 읽지 못했다" }
     return mem.run(args, opts)
   }
   try {
@@ -114,6 +118,7 @@ describe("worker 훅의 비공개 낱말 검사", { concurrency: false }, () => 
     rmSync(join(tmp, "machine"), { recursive: true, force: true })
     lookups = 0
     gitCalls = []
+    brokenGit = null
     g("reset", "-q", "--hard")
   })
 
@@ -195,8 +200,62 @@ describe("worker 훅의 비공개 낱말 검사", { concurrency: false }, () => 
     for (const flag of ["--cached", "--text", "--no-textconv", "--no-ext-diff"]) assert.ok(diff?.includes(flag), flag)
   })
 
-  test("사용법 밖의 훅 이름은 2 로 끝난다", () => {
-    assert.equal(check(["post-commit"]).code, 2)
+  test("사용법 밖의 훅 이름은 읽을 수 있는 메시지 파일을 받아도 사용법을 알리고 2 로 끝난다", () => {
+    const file = join(tmp, "clean-message")
+    writeFileSync(file, "깨끗한 메시지\n")
+    const done = check(["post-commit", file])
+    assert.equal(done.code, 2)
+    assert.match(done.stderr, /사용법/)
+  })
+
+  test("스테이징한 파일 이름이나 변경을 읽지 못하면 통과가 아니라 2 로 끝나고 까닭을 알린다", () => {
+    stage("broken.txt", `${WORD}\n`)
+    for (const flag of ["--name-only", "-U0"]) {
+      brokenGit = flag
+      const done = check(["pre-commit"])
+      assert.equal(done.code, 2, flag)
+      assert.match(done.stderr, /스테이징한 변경을 읽지 못해/, flag)
+    }
+  })
+
+  test("커밋 메시지 파일을 읽지 못하면 2 이고, 낱말이 없는 메시지는 0 이다", () => {
+    const missing = check(["commit-msg", join(tmp, "no-such-message")])
+    assert.equal(missing.code, 2)
+    assert.match(missing.stderr, /커밋 메시지 파일을 읽지 못해/)
+    assert.equal(check(["commit-msg"]).code, 2)
+    assert.equal(commitMsg("feat: 깨끗한 제목\n").code, 0)
+  })
+
+  test("훅 폴더의 사본을 실행하면 검사가 돌아 종료 코드 1 을 남기고, 불러오기만 하면 돌지 않는다", async () => {
+    // 공개 여부는 기억에 적어 두어 gh 를 부르지 않게 한다
+    const key = withGitExec(mem.exec, () => repoKey(wt))
+    mkdirSync(join(tmp, "machine"), { recursive: true })
+    writeFileSync(join(tmp, "machine", "repo-visibility.json"), JSON.stringify({ [String(key)]: { visibility: "public", at: Date.now() } }))
+    const message = join(tmp, "bad-message")
+    writeFileSync(message, `${WORD}\n`)
+    const hooks = mkdtempSync(join(tmp, "hooks-"))
+    const load = async (name: string, script: (copy: string) => string) => {
+      const copy = join(hooks, name)
+      copyFileSync(fileURLToPath(new URL("./private-words.ts", import.meta.url)), copy)
+      const [argv, exitCode, write] = [process.argv, process.exitCode, process.stderr.write]
+      process.argv = [argv[0], script(copy), "commit-msg", message]
+      process.exitCode = undefined
+      process.stderr.write = (() => true) as typeof process.stderr.write
+      try {
+        await withGitExec(
+          (args) => mem.run(args, { cwd: wt }),
+          () => import(pathToFileURL(copy).href),
+        )
+        return process.exitCode
+      } finally {
+        process.argv = argv
+        process.exitCode = exitCode
+        process.stderr.write = write
+      }
+    }
+    assert.equal(await load("entry.ts", (copy) => copy), 1)
+    assert.equal(await load("imported.ts", () => message), undefined)
+    assert.equal(await load("unknown.ts", () => join(hooks, "none.ts")), undefined)
   })
 
   test("같은 저장소의 연속 커밋은 공개 여부를 한 번만 묻는다(REQ6)", () => {

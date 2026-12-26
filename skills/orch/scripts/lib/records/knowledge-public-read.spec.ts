@@ -49,11 +49,11 @@ function fakeGit(remote: Remote, calls: string[][]) {
 
 const entry = (mode: string, type: string, object: string, path: string) => `${mode} ${type} ${object}\t${path}\0`
 
-test("기본 브랜치 고정 커밋의 공개 폴더 일반 파일만 읽고 심볼릭 링크와 하위 폴더는 뺀다", () => {
+test("기본 브랜치 고정 커밋의 공개 폴더 일반 파일(실행 권한 포함)만 읽고 심볼릭 링크와 하위 폴더는 뺀다", () => {
   const calls: string[][] = []
   const listing = [
     entry("100644", "blob", "1".repeat(40), "docs/knowledge/public/리뷰-설정.md"),
-    entry("100644", "blob", "2".repeat(40), "docs/knowledge/public/날짜-없는-주제.md"),
+    entry("100755", "blob", "2".repeat(40), "docs/knowledge/public/날짜-없는-주제.md"),
     entry("120000", "blob", "3".repeat(40), "docs/knowledge/public/link.md"),
     entry("040000", "tree", "4".repeat(40), "docs/knowledge/public/sub"),
     entry("100644", "blob", "5".repeat(40), "docs/knowledge/public/readme.txt"),
@@ -102,4 +102,50 @@ test("받을 저장소를 만들다 끊겨 빈 폴더만 남으면 다시 만든
     return made || argv[1] === "ls-remote" ? answer(argv) : fail(`fatal: not a git repository: '${gitDir}'`)
   }
   assert.equal(withRun(runner, () => readPublicDocs({ remote: "/remote.git", gitDir })).ok, true)
+})
+
+// 이 낱말이 든 git 호출만 answer 로 답하고 나머지는 fakeGit 이 답한다
+function readWith(word: string, answer: RunResult, gitDir = join(dir, "cache.git")) {
+  const listing = entry("100644", "blob", "1".repeat(40), "docs/knowledge/public/리뷰-설정.md")
+  const git = fakeGit({ listing }, [])
+  const runner = (argv: string[]): RunResult => (argv.includes(word) ? answer : argv[1] === "init" ? ok() : git(argv))
+  return withRun(runner, () => readPublicDocs({ remote: "/remote.git", gitDir }))
+}
+
+test("받기와 읽기의 어느 단계가 실패해도 문서가 없는 것이 아니라 실패로 돌려준다", () => {
+  const error = (word: string, answer: RunResult, gitDir?: string) => {
+    const read = readWith(word, answer, gitDir)
+    assert.ok(!read.ok, word)
+    return read.error
+  }
+  assert.match(error("ls-remote", { ...fail(""), code: 124, timedOut: true }), /시간 한도를 넘겼다/)
+  assert.match(error("init", fail("권한 없음"), join(dir, "new.git")), /받을 저장소를 만들지 못했다: 권한 없음/)
+  assert.match(error("fetch", fail("연결 끊김")), /기본 브랜치를 받지 못했다: 연결 끊김/)
+  assert.match(error("ls-tree", fail("bad tree")), /공개 폴더를 읽지 못했다: bad tree/)
+  assert.match(error("blob", fail("bad blob")), /리뷰-설정\.md 를 읽지 못했다: bad blob/)
+})
+
+test("원격이 기본 브랜치 이름이나 커밋 가운데 하나만 알려 주면 읽지 못한 것이다", () => {
+  for (const stdout of ["", `${MAIN}\tHEAD\n`, "ref: refs/heads/main\tHEAD\n"]) assert.deepEqual(readWith("ls-remote", ok(stdout)), { ok: false, error: "원격 기본 브랜치를 읽지 못했다" })
+})
+
+test("문서 꼴이 아닌 공개 파일도 빼지 않고 원문과 함께 돌려준다", () => {
+  const read = readWith("blob", ok("# 꼴이 다른 글\n"))
+  assert.deepEqual(read.ok && read.files, [{ path: "docs/knowledge/public/리뷰-설정.md", key: "리뷰-설정", text: "# 꼴이 다른 글\n", doc: null, verified: null }])
+})
+
+test("원격 이름은 넘긴 저장소 폴더에서 찾는다", () => {
+  const cwds: Array<string | undefined> = []
+  const git = fakeGit({}, [])
+  const read = (cwd?: string) =>
+    withRun(
+      (argv, opts) => {
+        if (argv[1] === "ls-remote") cwds.push(opts.cwd)
+        return git(argv)
+      },
+      () => readPublicDocs({ remote: "origin", gitDir: join(dir, "cache.git"), cwd }),
+    )
+  read("/repo")
+  read()
+  assert.deepEqual(cwds, ["/repo", undefined])
 })
