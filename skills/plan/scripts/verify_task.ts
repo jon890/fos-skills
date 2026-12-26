@@ -2047,16 +2047,16 @@ export function checkPhasePrompt(
     const unknown = commands.filter((command) => classify(command, entries, repo) === "unknown")
     if (unknown.length) warnings.push(`${path} — 테스트 실행 여부를 판정하지 못한 명령이다. 테스트를 실행하는지 직접 확인한다: ${unknown[0].join(" ")}`)
     else {
-      // 옵션을 떼면 테스트가 되는 명령만 안내한다. `npm publish --dry-run` 에서 옵션을 빼라고 하지 않는다
+      // 옵션이나 `list` 를 떼면 테스트가 되는 명령만 안내한다. `npm publish --dry-run` 에서 옵션을 빼라고 하지 않는다
       const listed = commands.find((command, i) =>
         testCommand(
-          command.filter((arg) => !arg.startsWith("-")),
+          command.filter((arg) => !arg.startsWith("-") && arg !== "list"),
           entries,
           repo,
           cwds[i],
         ),
       )
-      const hint = listed ? `. 테스트를 돌리지 않게 하는 옵션을 뺀다: ${listed.join(" ")}` : ""
+      const hint = listed ? `. 테스트를 돌리지 않게 하는 옵션이나 하위 명령을 뺀다: ${listed.join(" ")}` : ""
       out.push(`${path} — 검증 절에 테스트 실행 명령이 없다 (lint/grep/echo 만으로 완료할 수 없다)${hint}`)
     }
   }

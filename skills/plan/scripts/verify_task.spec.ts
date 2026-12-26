@@ -898,7 +898,8 @@ test("목록 보기, 컴파일만 하기, 미리 보기는 테스트 실행이 �
   for (const command of listed) assert.equal(kind(command), "other", command)
   const done = matching(violations("npx playwright test --list"), "검증 절에 테스트 실행 명령이 없다")
   assert.equal(done.length, 1)
-  assert.match(done[0], /옵션을 뺀다: npx playwright test --list$/)
+  assert.match(done[0], /옵션이나 하위 명령을 뺀다: npx playwright test --list$/)
+  assert.match(violations("npx vitest list").join("\n"), /하위 명령을 뺀다: npx vitest list$/m)
   const files = { "web/package.json": JSON.stringify({ scripts: { e2e: "playwright test" } }) }
   assert.equal(matching(violations("cd web && npm run e2e -- --list", SOURCE, TEST, { files }), "검증 절에 테스트 실행 명령이 없다").length, 1)
   assert.deepEqual(violations("npx playwright test --list\nnpx playwright test"), PASSES)
@@ -949,6 +950,12 @@ test("다른 모듈의 테스트만 뺀 Gradle 명령은 테스트로 센다", (
     assert.deepEqual(violations(command, SOURCE, web), PASSES, command)
   assert.deepEqual(violations("cd backend && ./gradlew build -x :api:test", SOURCE, "backend/web/src/test/ATest.java"), PASSES)
   assert.deepEqual(violations("gradle :web:test -x :api:test", SOURCE, "web/src/test/java/com/acme/api/OrderApiTest.java"), PASSES)
+  const removed: [string, string][] = [
+    [SOURCE, "수정"],
+    [web, "수정"],
+    ["api/src/test/ATest.java", "삭제"],
+  ]
+  assert.deepEqual(inspect(`### 1. \`${SOURCE}\` 와 \`${web}\` 을 고친다`, "gradle :web:test -x :api:test", removed).violations, PASSES)
   for (const command of [
     "gradle build -x :web:test",
     "gradle :web:build -x :web:test",
