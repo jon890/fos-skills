@@ -281,6 +281,12 @@ describe("orch board claim, unclaim", () => {
     }
   })
 
+  test("맡은 쪽이 없는 이슈는 넘기지 못하고 댓글을 달지 않는다", async () => {
+    const e = setup([])
+    assert.equal((await inClaim(e, () => handOverIssue(claimContext(e.repo, ISSUE), PEER, "h1"))).ok, false)
+    assert.equal(ghState(e).issues[KEY].comments.length, 0)
+  })
+
   test("이미 있는 넘김 댓글은 번호와 받는 맥과 넘긴 쪽이 모두 같을 때만 같은 인계로 본다", async () => {
     const other = { id: "env-other", name: "다른 맥" }
     const cases = [
