@@ -618,6 +618,46 @@ test("끝났는지 확인하지 못해 막을 때 남은 터미널을 먼저 닫
   })
 })
 
+for (const [name, status, state, recorded, released, reason] of [
+  ["끝났으면 표시를 푼다", "failed", "failed", false, true, null],
+  ["일하고 있으면 시작한 것으로 적는다", "dispatched", "working", false, false, /dispatch ctx_1 가 이미 시작한 작업이다/],
+  ["실패했어도 이력에 시작이 있으면 시작한 것으로 적는다", "failed", "failed", true, false, /dispatch ctx_1 가 이미 시작한 작업이다/],
+  ["끝났는지 모르면 막고 그 실행을 알린다", "dispatched", "starting", false, false, /dispatch ctx_1 가 끝났는지 확인하지 못해 막는다/],
+] as const) {
+  test(`Task 번호가 없는 영수증만 남은 시작은 그 dispatch 를 조회해 ${name}`, async (t) => {
+    await inAssignments(t, async (repo) => {
+      const request = asked(repo)
+      const { work_id } = await claimed(repo, request)
+      const receipt = { ...receiptOf(request, "ctx_1", null), work_id }
+      leave(repo, { receipt })
+      if (recorded) recordHistory(repo, receipt)
+      const check = await withOrca({ show: shownAs(status, state) }, () => releaseStalePending(repo, request, async () => ({ clear: true })))
+      if (reason) assert.match(check.released ? "" : check.reason, reason)
+      const [row] = workAssignments(repo)
+      const started = !released && state !== "starting"
+      assert.deepEqual([check.released, !!row.pending, row.first_dispatch], [released, !released && !started, started ? "ctx_1" : undefined])
+      if (!row.pending) assert.deepEqual([row.tasks, launchHistory(repo).length], [["task_1"], started ? 1 : 0])
+    })
+  })
+}
+
+for (const [name, show, released] of [
+  ["Orca 에 없으면 푼다", "dispatch_not_found", true],
+  ["조회하지 못하면 막는다", undefined, false],
+  ["Task 를 답하지 않으면 막는다", { dispatch: { id: "ctx_1", status: "failed" }, worker: { state: "failed" } }, false],
+] as const) {
+  test(`Task 번호가 없는 영수증의 dispatch 를 ${name}`, async (t) => {
+    await inAssignments(t, async (repo) => {
+      const request = asked(repo)
+      await claimed(repo, request)
+      leave(repo, { receipt: receiptOf(request, "ctx_1", null) })
+      const check = await withOrca({ show }, () => releaseStalePending(repo, request, async () => ({ clear: true })))
+      assert.deepEqual([check.released, !!workAssignments(repo)[0].pending], [released, !released])
+      assert.doesNotMatch(JSON.stringify(check), /다른 띄우기/)
+    })
+  })
+}
+
 for (const slow of ["terminal", "worker-show"]) {
   test(`끊긴 실행을 확인하다 ${slow} 응답이 한 번 시간을 넘기면 같은 틱의 나머지 조회는 미루고, 조회 없이 정할 수 있는 것은 정리한다`, async (t) => {
     await inAssignments(t, async (repo) => {

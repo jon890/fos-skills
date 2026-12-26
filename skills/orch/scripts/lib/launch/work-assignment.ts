@@ -301,15 +301,17 @@ export async function releaseStalePending(repo: string, request: Request, probe:
     return { released: false, reason: `${since}.${when} Orca 실행과 이력을 먼저 확인한다` }
   }
   if (ownerMayLive(pending.owner)) return { released: false, reason: `${since}. 그 띄우기(pid ${pending.owner?.pid})가 아직 돈다` }
-  if (receipt?.task) {
+  if (receipt) {
     const shown = showDispatch(receipt.dispatch)
     if (!shown.ok) return { released: false, reason: `${since}. 그 실행을 조회하지 못했다(${shown.error}). 조회가 되면 다시 부른다` }
-    const outcome = shown.row ? startOutcome(shown.row, receipt.task, { timedOut: false }) : "ended"
+    // Task 번호가 없는 영수증은 조회한 실행의 Task 로 판정한다. 그것도 모르면 끝났는지 모르는 실행이다
+    const task = receipt.task || (typeof shown.row?.taskId === "string" && shown.row.taskId) || null
+    const outcome = !shown.row ? "ended" : task ? startOutcome(shown.row, task, { timedOut: false }) : "unknown"
     const handles = shown.row ? terminalHandles(shown.row) : []
     return update(repo, (rows) => {
       const current = rows.find((entry) => entry.work_id === row.work_id)
       if (current?.pending?.token !== pending.token) return { released: false, reason: "확인하는 사이 그 시작의 표시가 정리됐다. 다시 부른다" }
-      const settled = settleReceipt(repo, current, receipt, outcome)
+      const settled = settleReceipt(repo, current, { ...receipt, task }, outcome)
       if (settled === "ended") return { released: true }
       return {
         released: false,
@@ -489,7 +491,7 @@ function showDispatch(dispatch: string): { ok: true; row: WorkerRow | null } | {
 // 영수증이 온 표시를 정리한다. 이력에 시작이 남아 있으면 outcome 보다 앞선다. unknown 이면 아무것도 바꾸지 않는다
 function settleReceipt(repo: string, row: WorkAssignment, receipt: LaunchHistory, outcome: StartOutcome): StartOutcome {
   const task = receipt.task ?? null
-  const recorded = launchHistory(repo).some((entry) => entry.dispatch === receipt.dispatch && entry.task === task && entry.work_id === row.work_id)
+  const recorded = launchHistory(repo).some((entry) => entry.dispatch === receipt.dispatch && (!task || !entry.task || entry.task === task) && entry.work_id === row.work_id)
   const settled = recorded ? "started" : outcome
   if (settled === "unknown") return settled
   if (settled === "started" && !recorded) recordHistory(repo, receipt)
