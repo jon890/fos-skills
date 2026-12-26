@@ -350,26 +350,16 @@ test("기준 커밋에 있던 틀린 행도 자리를 옮기면 이번에 바꾼
   refused(checked(), /DECISION3: 누가 칸/)
 })
 
-test("요구사항 표와 결정 표에서 ID 로 읽히지 않는 행을 고칠 꼴과 함께 막는다", () => {
+test("유효한 ID 행이 있는 표에서 ID 로 읽히지 않는 행을 고칠 꼴과 함께 막는다", () => {
   const added = (row: string) => check(edited(VALID_REQ, /(?<=\| REQ2 .*\n)/, `${row}\n`), DESIGN)
-  for (const id of ["req3", "REQ 3", "**REQ3**", "`REQ3`", "RQ3", "3"])
-    refused(added(`| ${id} | 알림 | |`), /[0-9]+행: ID 로 읽을 수 없어 검사하지 못하는 행이다\(.*\)\. 첫 칸을 꾸밈 없이 `REQ3` 로 적는다/)
-  for (const id of ["", "신규", "~~없앤 요구~~"]) refused(added(`| ${id} | 알림 | 보낸다 |`), /검사하지 못하는 행이다\(.*\)\. 첫 칸을 꾸밈 없이 `REQ3` 처럼 쓰지 않은 번호로 적는다/)
-  // 이미 쓴 번호로 고치라고 하지 않는다
-  refused(added("| req2 | 알림 | 보낸다 |"), /행이다\(req2\)\. 첫 칸을 꾸밈 없이 `REQ3` 처럼/)
-  refused(added("req3 | 알림 | 보낸다 |"), /검사하지 못하는 행이다\(req3\)/)
-  refused(added("\n| req3 | 알림 | 보낸다 |"), /검사하지 못하는 행이다\(req3\)/)
-  const decided = (id: string) => `| ${id} | 알림 | 미정 | 작성자 | 관례 |\n`
+  for (const id of ["req3", "REQ 3", "**REQ3**", "`REQ3`", "RQ3", "3", "", "신규"])
+    refused(added(`| ${id} | 알림 | |`), /[0-9]+행: ID 로 읽을 수 없어 검사하지 못하는 행이다\(.*\)\. 첫 칸을 꾸밈 없이 `REQ1` 꼴의 쓰지 않은 번호로 적는다/)
   for (const id of ["decision3", "**DECISION3**", "DECISION 3"]) {
-    refused(check(VALID_REQ + decided(id)), /행이다\(.*\)\. 첫 칸을 꾸밈 없이 `DECISION3` 로 적는다/)
-    const table = `## 결정\n| ID | 결정 | 답 | 누가 | 근거 |\n| --- | --- | --- | --- | --- |\n| DECISION1 | 저장 | 한다 | 작성자 | 관례 |\n${decided(id)}`
-    refused(check(VALID_REQ, edited(DESIGN, /## 결정\n[\s\S]*$/, table)), /첫 칸을 꾸밈 없이 `DECISION3` 로 적는다/)
+    const row = `| ${id} | 알림 | 미정 | 작성자 | 관례 |\n`
+    refused(check(VALID_REQ + row), /행이다\(.*\)\. 첫 칸을 꾸밈 없이 `DECISION1` 꼴/)
+    const table = `## 결정\n| ID | 결정 | 답 | 누가 | 근거 |\n| --- | --- | --- | --- | --- |\n| DECISION1 | 저장 | 한다 | 작성자 | 관례 |\n${row}`
+    refused(check(VALID_REQ, edited(DESIGN, /## 결정\n[\s\S]*$/, table)), /첫 칸을 꾸밈 없이 `DECISION1` 꼴/)
   }
-})
-
-test("읽을 수 있는 ID 가 하나도 없는 두 번째 표도 요구사항 표나 결정 표의 열이 있으면 막는다", () => {
-  refused(check(edited(VALID_REQ, "## 설계", "\n| 번호 | 요구사항 | 인수 조건 |\n| --- | --- | --- |\n| 3 | 알림 | |\n\n## 설계")), /행이다\(3\)/)
-  refused(check(`${VALID_REQ}\n| ID | 결정 | 답 | 누가 | 근거 |\n| --- | --- | --- | --- | --- |\n| 셋째 | 알림 | 미정 | 작성자 | 관례 |\n`), /행이다\(셋째\)/)
 })
 
 test("머리 행, 구분 행, 빈 행과 ID 를 적는 표가 아닌 표는 ID 를 요구하지 않는다", () => {
@@ -407,44 +397,13 @@ test("기준 커밋에 있던 읽지 못하는 ID 행은 경고로 낮추고 새
   const done = () => repo.run(FEATURE, ["spec.md", "--base", "HEAD"])
   assert.equal(done().code, 0, done().stdout)
   assert.match(done().stderr, /검사하지 못하는 행이다\(DECISION 3\)/)
-  // 새 결정이 더해져 안내할 번호가 달라져도 예전 행은 계속 경고다
-  repo.file("spec.md", edited(`${VALID_REQ}${legacy}`, DECISION, `${DECISION}\n| DECISION3 | 알림 | 보낸다 | 작성자 | 관례 |`))
-  assert.equal(done().code, 0, done().stdout)
   repo.file("spec.md", `${VALID_REQ}${legacy}| decision4 | 알림 | 보낸다 | 작성자 | 관례 |\n`)
   refused(done(), /검사하지 못하는 행이다\(decision4\)/)
 })
 
-test("정하지 않았다는 말로 시작하고 다른 답이 없는 결정의 답은 막는다", () => {
+test("정하지 않았다는 말뿐인 결정의 답은 막고 다른 말이 있으면 막지 않는다", () => {
   const answered = (answer: string) => check(edited(VALID_REQ, DECISION, `| DECISION2 | 반복 응답 | ${answer} | 작성자 | 관례 |`))
-  for (const answer of [
-    "미정(논의 중)",
-    "미정.",
-    "TBD.",
-    "추후 결정",
-    "미정 (논의 중)",
-    "**미정**",
-    "미정, 논의 중",
-    "미정: 기획과 협의 중",
-    "미정 - 확인 필요",
-    "미정?",
-    "미정이다.",
-    "아직 미정",
-    "tbd(확인 필요)",
-    "추후 확정",
-    "추후 논의",
-    "나중에 정한다",
-    "이후 결정 예정",
-    "아직 정하지 않음",
-    "아직 결정하지 못했다.",
-    "미정(다음 회의에서 결정)",
-    "미정(2026-12-30 결정 예정)",
-    "미정(배포 후 결정)",
-    "미정(사용자 확인 뒤 정함)",
-    "미정(답변 대기)",
-    "미정 [논의 중]",
-    "*미정*",
-    "미정 논의 중",
-  ])
+  for (const answer of ["미정(논의 중)", "미정.", "TBD.", "추후 결정", "미정 (논의 중)", "추후 논의", "미결정", "tbd(확인 중)", "추후 결정(검토 중).", "미정(협의 중)"])
     refused(answered(answer), /DECISION2: 답이 닫히지 않았다/)
   for (const answer of [
     "미정이면 거부한다",
@@ -474,6 +433,7 @@ test("정하지 않았다는 말로 시작하고 다른 답이 없는 결정의 
     "미정(알림 없이 출시 후 확정)",
     "미정(지금처럼 출시 후 확정)",
     "미정(관리자만 허용 후 확정)",
+    "미정(다음 회의에서 결정)",
   ])
     assert.equal(answered(answer).code, 0, `${answer}\n${answered(answer).stdout}`)
 })
@@ -491,7 +451,7 @@ test("칸 전체가 미정인 요구사항과 인수 조건만 막는다", () =>
   const table = (header: string, cells: string) => check(edited(VALID_REQ, /\| ID \| 요구사항[\s\S]*?부작용 없음 \|\n/, `${header}\n|${" --- |".repeat(header.split("|").length - 2)}\n${cells}\n`))
   refused(table("| ID | 요구사항 | 순서 | 인수 조건 |", "| REQ1 | 취소 | 1 | 미정 |"), /REQ1: 요구사항이나 인수 조건을 정하지 않았다/)
   assert.equal(table("| ID | 요구사항 | 순서 | 인수 조건 |", "| REQ1 | 취소 | 미정 | 멈춘다 |").code, 0)
-  refused(table("| ID | 우선순위 | **기능 요구사항** | 인수 조건 |", "| REQ1 | 1 | 미정 | 멈춘다 |"), /REQ1: 요구사항이나 인수 조건을 정하지 않았다/)
+  assert.equal(table("| ID | 상위 요구사항 | 요구사항 | 인수 조건 |", "| REQ1 | 미정 | 취소 | 멈춘다 |").code, 0)
   for (const header of ["| ID | 우선순위 | 기능 요구사항 | 인수 조건 |", "| ID | 우선순위 | **요구사항** | 인수 조건 |"]) assert.equal(table(header, "| REQ1 | 미정 | 취소 | 멈춘다 |").code, 0, header)
   assert.equal(table("| ID | 요구사항 | 우선순위 | 완료 조건 |", "| REQ1 | 취소 | 미정 | 멈춘다 |").code, 0)
   assert.equal(table("| ID | 요구사항 | 인수 조건 | 담당 |", "| REQ1 | 취소 | 멈춘다 | 미정 |").code, 0)

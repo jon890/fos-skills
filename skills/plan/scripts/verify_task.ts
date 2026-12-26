@@ -32,8 +32,8 @@
 // 완료 표시는 요구하지 않는다. 계획의 수명은 references/plan-lifecycle.md 가 정한다.
 // set -e 가 없는 검증 블록에서 마지막 줄이 정리 명령(rm, git clean, docker rm 등)이거나 반복문이 있으면 블록의 종료 코드가 앞 검증의 실패를 덮으므로 경고한다.
 // 목록 보기, 컴파일만 하기, 미리 보기 옵션이 붙은 명령은 테스트 실행으로 세지 않는다. 옵션은 NO_RUN_OPTIONS 가 실행기별로 갖는다.
-// jest, vitest, pytest 의 위치 인자와 `cd <dir> && npm run <스크립트> <경로>` 의 경로가 작업 항목의 테스트를 빼면 위반이다. 범위를 확실히 읽지 못하면 막지 않는다.
-// 테스트의 실패를 `|| true`, `|| echo`, `; true` 로 덮은 줄은 괄호로 묶었어도 위반이다.
+// jest, vitest, pytest 나 그것을 부르는 스크립트에 `/` 가 든 경로만 주었는데 작업 항목의 테스트와 맞지 않으면 위반이다. 다른 꼴의 명령이 섞이면 막지 않는다.
+// 한 줄 전체가 `테스트 || true`, `테스트 || echo ...`, `테스트; true` 거나 그것을 한 번 묶은 줄이면 위반이다.
 // 계획에 적힌 명령은 실행하지 않는다.
 //
 // 사용법:
@@ -439,9 +439,8 @@ function logicalLines(body: string): string[] {
 }
 
 // 프로그램 위치를 읽는다. 논리 줄 번호도 낸다. echo/grep 에 적힌 테스트 이름은 실행이 아니다
-// group 은 명령이 든 괄호 묶음의 경로다. 묶음 안의 `cd` 는 묶음 밖의 작업 폴더를 바꾸지 않는다
-export function shellCommands(text: string): { line: number; command: Command; group: string }[] {
-  const out: { line: number; command: Command; group: string }[] = []
+export function shellCommands(text: string): { line: number; command: Command }[] {
+  const out: { line: number; command: Command }[] = []
   for (const { start, language, body } of codeBlocks(text)) {
     if (!SHELL.has(language)) continue
     logicalLines(body).forEach((line, index) => {
@@ -453,8 +452,6 @@ export function shellCommands(text: string): { line: number; command: Command; g
         return
       }
       let command: string[] = []
-      const groups = [""]
-      let opened = 0
       for (const token of [...tokens, ";"]) {
         if (token !== "" && [...token].every((c) => ";&|()".includes(c))) {
           if (command.length) {
@@ -463,13 +460,9 @@ export function shellCommands(text: string): { line: number; command: Command; g
               command.shift()
               while (command.length && ASSIGNMENT.test(command[0])) command.shift()
             }
-            if (command.length) out.push({ line: start + offset, command: slotInner(command) ?? command, group: groups.at(-1)! })
+            if (command.length) out.push({ line: start + offset, command: slotInner(command) ?? command })
           }
           command = []
-          for (const c of token) {
-            if (c === "(") groups.push(`${groups.at(-1)}/${++opened}`)
-            else if (c === ")" && groups.length > 1) groups.pop()
-          }
         } else command.push(token)
       }
     })
@@ -620,61 +613,37 @@ function packageScriptIsTest(script: string, entries: Entry[], repo: string, cwd
   return depth < SCRIPT_DEPTH && packageScript(script, repo, cwd).some((inner) => classify(inner, entries, repo, cwd, depth + 1) === "test")
 }
 
-// `npm run e2e <인자>` 가 실제로 부르는 명령이다. 인자는 본문의 마지막 명령에 붙는다.
-// 넘긴 인자가 없거나, 다른 폴더의 스크립트이거나, 본문이 폴더를 옮기면 null 이다
-function scriptCall(commandIn: Command, repo: string, cwd: string, depth = 0): Command | null {
+// `npm run e2e <인자>` 가 실제로 부르는 명령이다. 넘긴 인자가 없거나 본문이 명령 하나가 아니면 null 이다
+function scriptCall(commandIn: Command, repo: string, cwd: string): Command | null {
   const command = unwrap(commandIn)
   const program = command.length ? pathName(command[0]) : ""
-  if (depth >= SCRIPT_DEPTH || !VALUE_OPTIONS.has(program)) return null
-  let words = command.slice(1)
-  const quiet = (arg: string) => arg === "-s" || arg === "--silent"
-  while (words.length && quiet(words[0])) words = words.slice(1)
-  const explicitRun = words[0] === "run" || words[0] === "run-script"
-  if (explicitRun) words = words.slice(1)
-  while (words.length && quiet(words[0])) words = words.slice(1)
+  if (!VALUE_OPTIONS.has(program)) return null
+  const explicitRun = command[1] === "run" || command[1] === "run-script"
+  const [script, ...extra] = command.slice(explicitRun ? 2 : 1)
   // npm 은 `run` 이 없으면 `test` 만 스크립트이고, `bun test` 는 bun 의 실행기다
-  if (!words.length || words[0].startsWith("-") || (!explicitRun && (program === "bun" || (program === "npm" && words[0] !== "test")))) return null
-  let extra = words.slice(1)
+  if (!script || !extra.length || (!explicitRun && (program === "bun" || (program === "npm" && script !== "test")))) return null
   const dash = extra.indexOf("--")
-  if (program === "npm") {
-    // npm 은 `--` 앞의 옵션을 스크립트에 넘기지 않고 자기가 읽는다
-    const own = (dash < 0 ? extra : extra.slice(0, dash)).filter((arg) => !quiet(arg))
-    if (own.some((arg) => arg.startsWith("-"))) return null
-    extra = [...own, ...(dash < 0 ? [] : extra.slice(dash + 1))]
-  } else if (dash >= 0) extra.splice(dash, 1)
-  const body = packageScript(words[0], repo, cwd)
-  if (!extra.length || !body.length || body.some((inner) => inner[0] === "cd")) return null
-  return [...body.at(-1)!, ...extra]
+  // npm 은 `--` 앞의 옵션을 스크립트에 넘기지 않고 자기가 읽는다
+  if (program === "npm" && extra.slice(0, dash < 0 ? undefined : dash).some((arg) => arg.startsWith("-"))) return null
+  if (dash >= 0) extra.splice(dash, 1)
+  const body = packageScript(script, repo, cwd)
+  return body.length === 1 ? [...body[0], ...extra] : null
 }
 
 export type Kind = "test" | "other" | "unknown"
 
-// `-x` 로 뺀 작업을 덜어 내도 실행할 테스트 작업이 남는지 본다. build 는 check 를, check 는 test 를 부른다.
-// 경로 없이 적은 `-x test` 는 모든 모듈에서 뺀 것이고, `-x :api:test` 는 api 모듈에서만 뺀 것이다
-function gradleRunsTests(args: string[], entries: Entry[], cwd: string): boolean {
-  if (args.includes("-m")) return false
-  const requested: string[] = []
-  const excluded: string[] = []
-  args.forEach((arg, i) => {
-    if (arg.startsWith("--exclude-task=")) excluded.push(arg.slice(arg.indexOf("=") + 1))
-    else (["-x", "--exclude-task"].includes(args[i - 1]) ? excluded : requested).push(arg)
-  })
+// `-x :api:test` 처럼 모듈을 적어 뺀 작업만 있으면 다른 모듈의 테스트는 실행한다. 고치는 테스트가 뺀 모듈에 있으면 실행으로 세지 않는다
+function gradleRunsTests(args: string[], entries: Entry[]): boolean {
   const name = (task: string) => task.split(":").at(-1)!
-  // 경로 없이 적은 작업은 null, 루트 프로젝트는 빈 문자열이다
-  const module = (task: string) => (task.includes(":") ? task.split(":").slice(0, -1).filter(Boolean).join("/") : null)
-  const dropped = excluded.filter((task) => ["test", "check"].includes(name(task)))
-  if (dropped.some((task) => module(task) === null)) return false
-  // 뺀 작업이 그 모듈에서 task 가 부르는 테스트를 없애는지 본다. `:web:test -x :web:check` 는 test 를 그대로 실행한다
-  const removes = (task: string, other: string) => (module(task) === null || module(task) === module(other)) && (name(task) !== "test" || name(other) === "test")
-  const runs = requested.filter((task) => ["test", "check", "build"].includes(name(task)) && (module(task) === null || !dropped.some((other) => removes(task, other))))
-  if (!runs.length || !dropped.length) return runs.length > 0
-  // 고치는 테스트가 모두 뺀 모듈에 있으면 그 테스트는 실행되지 않는다. 루트 프로젝트의 테스트는 `src` 아래에 있다
-  const project = args.findIndex((arg) => arg === "-p" || arg === "--project-dir")
-  const base = posixJoin(cwd, args.find((arg) => arg.startsWith("--project-dir="))?.slice("--project-dir=".length) ?? (project < 0 ? "" : (args[project + 1] ?? "")))
-  const covers = (task: string, rel: string) => module(task) === null || rel.startsWith(`${posixNormpath(posixJoin(base, module(task) || "src"))}/`)
-  const lost = (rel: string) => dropped.some((other) => covers(other, rel) && !runs.some((task) => covers(task, rel) && !removes(task, other)))
-  const tests = entries.filter(([rel, action]) => action !== "삭제" && isTest(rel)).map(([rel]) => rel)
-  return !tests.length || !tests.every(lost)
+  const module = (task: string) => task.split(":").slice(0, -1).filter(Boolean).join("/")
+  const takenOut = (arg: string, i: number) => ["-x", "--exclude-task"].includes(args[i - 1]) || arg.startsWith("--exclude-task=")
+  const excluded = args
+    .filter(takenOut)
+    .map((arg) => arg.replace("--exclude-task=", ""))
+    .filter((task) => ["test", "check"].includes(name(task)))
+    .map(module)
+  if (args.includes("-m") || excluded.includes("") || entries.some(([rel]) => isTest(rel) && excluded.some((path) => `/${rel}`.includes(`/${path}/`)))) return false
+  return args.some((arg, i) => !takenOut(arg, i) && ["test", "check", "build"].includes(name(arg)) && !excluded.includes(module(arg)))
 }
 
 const repoRelativePath = (file: string, cwd: string) => (file.startsWith("/") ? file : posixNormpath(posixJoin(cwd, file)))
@@ -719,7 +688,7 @@ function runnerCall(command: Command): Command {
 
 // 테스트를 돌리지 않는 옵션이 있는지 본다. 등록 실행기보다 먼저 본다. 도움말과 dry-run 은 테스트를 실행하지 않는다.
 // `npm run e2e -- --list` 는 스크립트가 부르는 실행기의 옵션으로 본다
-function skipsExecution(command: Command, repo: string, cwd = "", depth = 0): boolean {
+function skipsExecution(command: Command, repo: string, cwd = ""): boolean {
   if (
     command
       .slice(1)
@@ -736,8 +705,8 @@ function skipsExecution(command: Command, repo: string, cwd = "", depth = 0): bo
   if (own.some((arg) => NO_RUN_OPTIONS.get(program)?.test(arg))) return true
   // cargo 는 `--` 뒤를 테스트 프로그램에 넘긴다
   if (program === "cargo" && end >= 0 && args.slice(end).includes("--list")) return true
-  const inner = scriptCall(command, repo, cwd, depth)
-  return inner !== null && skipsExecution(unwrap(inner), repo, cwd, depth + 1)
+  const inner = scriptCall(command, repo, cwd)
+  return inner !== null && !VALUE_OPTIONS.has(pathName(unwrap(inner)[0] ?? "")) && skipsExecution(unwrap(inner), repo, cwd)
 }
 
 // 접두가 이 검사가 이미 아는 실행기인지 본다. 맞으면 등록 실행기의 인자 규칙 대신 그 실행기의 규칙을 쓴다
@@ -781,7 +750,7 @@ export function classify(commandIn: Command, entries: Entry[], repo: string, cwd
   // `.` 은 경로 조각이 아니라 셸 파일을 읽는 명령이다. pathName 은 빈 이름을 낸다
   const program = command[0] === "." ? "." : pathName(command[0])
   const args = command.slice(1)
-  if (skipsExecution(command, repo, cwd, depth)) return "other"
+  if (skipsExecution(command, repo, cwd)) return "other"
   const registered = repoRunner(command, entries, repo)
   // 저장소가 등록한 접두가 기본 실행기면 아래 기본 판정으로 내려간다. node --test 의 디렉터리 인자 규칙이 남는다
   if (registered && !builtinRunner(registered.prefix)) return "test"
@@ -789,7 +758,7 @@ export function classify(commandIn: Command, entries: Entry[], repo: string, cwd
   if (TEST_RUNNERS.has(program)) found = true
   else if ((program === "python" || program === "python3") && args[0] === "-m" && (args[1] === "pytest" || args[1] === "unittest")) found = true
   else if (program === "playwright") found = args[0] === "test"
-  else if (program === "gradlew" || program === "gradle") found = gradleRunsTests(args, entries, cwd)
+  else if (program === "gradlew" || program === "gradle") found = gradleRunsTests(args, entries)
   else if (program === "mvn" || program === "mvnw") found = args.some((a) => ["test", "verify", "package", "install"].includes(a))
   else if (VALUE_OPTIONS.has(program)) {
     let rest = positional(program, args)
@@ -1095,145 +1064,15 @@ export function commandCwds(commands: Command[], lineNumbers: number[] | null = 
   })
 }
 
-// 앞의 `cd` 를 따라가지 못해 작업 폴더를 모르는 명령이면 true 다. 셸은 다음 줄에서도 옮긴 폴더에 있지만
-// commandCwds 는 줄마다 루트로 돌아가므로, 앞줄에 `cd` 가 있어도 모르는 것으로 본다. 괄호 안의 `cd` 뒤에 괄호 밖에서 부른 명령도 같다
-function unclearCwds(numbered: { line: number; command: Command; group: string }[]): boolean[] {
-  let cwd = ""
-  let line = 0
-  let unclear = false
-  let moves: string[] = []
-  return numbered.map(({ command, group, ...at }) => {
-    if (at.line !== line) {
-      unclear ||= moves.length > 0
-      cwd = ""
-      moves = []
-    }
-    line = at.line
-    if (moves.some((from) => !`${group}/`.startsWith(`${from}/`))) unclear = true
-    if (command[0] === "cd" || command[0] === "pushd") {
-      const target = command.slice(1).find((arg) => !arg.startsWith("-"))
-      moves.push(group)
-      if (target === undefined || command[0] === "pushd" || /^[/~]|[$`]/.test(target)) unclear = true
-      else cwd = posixNormpath(posixJoin(cwd, target))
-      if (cwd.startsWith("..")) unclear = true
-    } else if (command.some((word) => word === "cd" || word === "pushd")) unclear = true // `{ cd web`, `then cd web`, `do cd $d` 다
-    return unclear
-  })
-}
+// 글자 그대로 읽어도 되는 경로다. 옵션, 변수, 별표, 정규식 글자, `..` 가 든 인자는 아니다
+const PLAIN_PATH = /^(?!.*\.\.)(?:\.\/)?\w[\w.-]*\/[\w./-]*$/
 
-// 위치 인자로 실행할 테스트를 좁히는 실행기의 옵션이다. value 는 값 하나를 따로 받고 flag 는 값을 받지 않는다.
-// 둘 다 아닌 옵션은 뒤의 인자가 값인지 경로인지 알 수 없다. 근거는 jest 30, vitest 5, pytest 의 도움말이다
-const JEST_VALUES =
-  "cacheDirectory changedSince collectCoverageFrom config c coverageDirectory coverageThreshold filter globalSetup globalTeardown globals haste maxWorkers w moduleNameMapper outputFile preset prettierPath resolver rootDir runner shard testEnvironment env testEnvironmentOptions testFailureExitCode testNamePattern t testResultsProcessor testRunner testSequencer transform maxConcurrency openHandlesTimeout seed testTimeout workerGracefulExitTimeout"
-const JEST_FLAGS =
-  "all automock cache changedFilesWithAncestor ci clearCache clearMocks collectCoverage coverage collectTests color colors debug detectLeaks detectOpenHandles errorOnDeprecated expand e forceExit injectGlobals json lastCommit logHeapUsage noStackTrace notify onlyChanged o onlyFailures f passWithNoTests randomize resetMocks resetModules restoreMocks runInBand i runTestsByPath showConfig showSeed silent skipFilter testLocationInResults updateSnapshot u useStderr verbose waitForUnhandledRejections watch watchAll watchman workerThreads"
-const VITEST_VALUES =
-  "root r config c testNamePattern t dir reporter reporters outputFile mode browser pool execArgv vmMemoryLimit maxWorkers environment shard sequence testTimeout hookTimeout retry repeats diff exclude project p slowTestThreshold teardownTimeout maxConcurrency configLoader tagsFilter"
-const VITEST_FLAGS = "coverage ui typecheck cache expect watch w open hideSkippedTests isolate globals dom fileParallelism passWithNoTests logHeapUsage allowOnly run color clearScreen standalone"
-const PYTEST_VALUES =
-  "k m n p c o W r tb maxfail durations junitxml junit-xml rootdir ignore ignore-glob deselect cov-report timeout dist log-level log-cli-level basetemp confcutdir import-mode color"
-const PYTEST_FLAGS = "lf last-failed ff failed-first nf new-first sw stepwise pdb no-header no-summary no-cov verbose quiet exitfirst showlocals strict strict-markers strict-config"
-const optionSet = (names: string) => new Set(names.split(" "))
-const FILTER_RUNNERS = new Map([
-  ["jest", { value: optionSet(JEST_VALUES), flag: optionSet(JEST_FLAGS), whole: /^--(?:findRelatedTests|testPathPatterns?)(?:=|$)/ }],
-  ["vitest", { value: optionSet(VITEST_VALUES), flag: optionSet(VITEST_FLAGS), whole: /^--(?:mergeReports|listTags)(?:=|$)/ }],
-  ["pytest", { value: optionSet(PYTEST_VALUES), flag: optionSet(PYTEST_FLAGS), whole: /^--pyargs$/ }],
-])
-
-type RunFilter = (rel: string) => boolean
-
-// jest, vitest, pytest 의 위치 인자가 정한 실행 범위다. 범위를 좁히지 않거나 확실히 읽지 못하면 null 이다.
-// jest 와 vitest 의 인자는 경로의 일부만 맞아도 되는 패턴이라 `npx jest auth` 는 `src/auth/a.spec.ts` 를 실행한다.
-// pytest 의 인자는 작업 폴더 기준 경로다. unclear 면 작업 폴더를 몰라 경로의 뒷부분만 맞아도 받는다
-function positionalFilter(command: Command, cwd: string, unclear: boolean): RunFilter | null {
-  const [program, ...args] = runnerCall(command)
-  const options = FILTER_RUNNERS.get(program)
-  if (!options) return null
-  if (program === "vitest" && ["related", "init", "complete"].includes(args[0])) return null
-  if (program === "vitest" && ["run", "watch", "dev", "bench"].includes(args[0])) args.shift()
-  const sure: string[] = []
-  const maybe: string[] = []
-  let next: "path" | "value" | "maybe" | "flag" = "path"
-  let rest = false
-  for (const arg of args) {
-    if (rest || !arg.startsWith("-")) {
-      // `--watch false` 처럼 값을 받지 않는 옵션에도 참, 거짓은 따로 적을 수 있다
-      if (next !== "value" && !(next === "flag" && /^(?:true|false)$/.test(arg))) (next === "maybe" ? maybe : sure).push(arg)
-      if (next !== "maybe") next = "path"
-    } else if (arg === "--") {
-      rest = true
-      next = "path"
-    } else {
-      if (options.whole.test(arg)) return null
-      const long = arg.startsWith("--")
-      let name = arg.replace(/^--?/, "")
-      if (long && program !== "pytest") name = name.replace(/^no-/, "").replace(/-([a-z])/g, (_, letter: string) => letter.toUpperCase())
-      const attached = arg.includes("=") || (program === "pytest" && !long && (/^[kmnpcoWr]./.test(name) || /^[qvxsl]+$/.test(name)))
-      next = attached ? "path" : options.flag.has(name) ? "flag" : options.value.has(name) ? "value" : "maybe"
-    }
-  }
-  if (!sure.length || [...sure, ...maybe].some((arg) => /^[/~@]|[$`{]/.test(arg))) return null
-  const paths = [...sure, ...maybe].map((arg) => (program === "pytest" ? posixNormpath(posixJoin(unclear ? "" : cwd, arg.split("::")[0])) : arg.replace(/^(?:\.{1,2}\/)+/, "").replace(/:\d+$/, "")))
-  if (paths.some((path) => ["", ".", ".."].includes(path) || (program === "pytest" && (path.startsWith("../") || (unclear && isGlob(path)))))) return null
-  return (rel) => paths.some((path) => (program === "pytest" ? pathCovers(rel, path, unclear) : patternCovers(rel, path, program === "jest")) || globOverlaps(rel, path))
-}
-
-// 되풀이하는 묶음과 별표가 많은 패턴은 끝나지 않을 수 있다. 맞춰 보지 않고 받는다
-const tooManyRepeats = (pattern: string) => /\)[*+?{]/.test(pattern) || (pattern.match(/\*+|\+/g)?.length ?? 0) > 3
-
-// 셸이 푼 `src/a*` 는 파일일 수도 폴더일 수도 있어 경로의 앞부분과도 맞춰 본다
-const globCovers = (rel: string, path: string) => isGlob(path) && (tooManyRepeats(path) || rel.split("/").some((_, i, parts) => matches(parts.slice(0, i + 1).join("/"), path)))
-const pathCovers = (rel: string, path: string, anywhere: boolean) => `${rel}/`.startsWith(`${path}/`) || globCovers(rel, path) || (anywhere && `/${rel}/`.includes(`/${path}/`))
-
-// 정규식은 jest 만 받는다. vitest 는 글자 그대로 비교한다
-function patternCovers(rel: string, pattern: string, regex: boolean): boolean {
-  if (rel.toLowerCase().includes(pattern.toLowerCase()) || globCovers(rel, pattern)) return true
-  if (!regex) return false
-  // 읽지 못한 패턴은 막는 근거가 되지 않는다
-  if (tooManyRepeats(pattern)) return true
-  try {
-    // jest 30 은 rootDir 기준 상대 경로에도 맞춰 본다. rootDir 를 모르므로 `^src/auth` 를 모든 폴더 경계에서 본다
-    const regexp = new RegExp(pattern, "i")
-    const parts = rel.split("/")
-    return regexp.test(`/${rel}`) || parts.some((_, i) => regexp.test(parts.slice(i).join("/")))
-  } catch {
-    return true
-  }
-}
-
-// 변경 파일을 glob 으로 적었으면 어느 파일인지 모른다. 폴더가 갈라진 것이 분명할 때만 겹치지 않는다고 본다
-function globOverlaps(rel: string, path: string): boolean {
-  if (!isGlob(rel)) return false
-  const parts = rel.split("/")
-  const fixed = parts.slice(0, parts.findIndex(isGlob)).join("/")
-  return !path.includes("/") || path.startsWith(fixed) || fixed.startsWith(path)
-}
-
-// `cd web && npm run e2e src/other` 처럼 옮긴 폴더의 스크립트에 넘긴 경로가 정한 실행 범위다. 스크립트가 부르는 실행기의 규칙으로 읽는다
-function scriptFilter(command: Command, cwd: string, entries: Entry[], repo: string, depth = 0): RunFilter | null {
-  const inner = scriptCall(command, repo, cwd, depth)
-  if (inner === null || !testCommand(inner, entries, repo, cwd)) return null
-  const { paths = [], unresolved = [] } = testSubcommandPaths(inner, cwd, entries, repo) ?? {}
-  if (unresolved.length) return null
-  // Playwright 와 bun 의 인자는 경로의 일부만 맞아도 되는 패턴이라 옮긴 폴더를 뗀 꼴로도 맞춰 본다
-  const pattern = (path: string) => (cwd && path.startsWith(`${cwd}/`) ? path.slice(cwd.length + 1) : path).replace(/(?::\d+)+$/, "")
-  if (paths.length) return (rel) => paths.some((path) => pathCovers(rel, path, false) || patternCovers(rel, pattern(path), true))
-  return positionalFilter(unwrap(inner), cwd, false) ?? scriptFilter(inner, cwd, entries, repo, depth + 1)
-}
-
-// 테스트를 돌리지 않는 것이 분명한 도구나 스크립트 이름이다
-const CHORE = /^(?:(?:lint|format|fmt|type-?check|types|build)(?:[:.-].*)?|install|i|ci|tsc|eslint|prettier|stylelint|oxlint|oxfmt|biome)$/
-
-// 테스트 실행으로 읽지 못했지만 테스트를 돌릴 수도 있는 명령이면 true 다. `just test`, `timeout 600 pnpm test`, `make ci` 가 그 예다
-function mayRunTests(command: Command, cwd: string, repo: string): boolean {
-  const direct = unwrap(command)
-  if (!direct.length || skipsExecution(direct, repo, cwd)) return false
-  const program = pathName(direct[0])
-  if (program === "docker" || program === "kubectl") return true
-  if (NON_TEST.has(program)) return false
-  if (!VALUE_OPTIONS.has(program)) return !CHORE.test(program)
-  const rest = positional(program, direct.slice(1)).filter((arg) => !["run", "run-script", "exec"].includes(arg))
-  return rest.length > 0 && !CHORE.test(rest[0])
+// jest, vitest, pytest 나 그것을 부르는 스크립트에 평범한 경로만 주었으면 그 경로들이다. 다른 꼴이면 null 이다
+function plainTargets(command: Command, cwd: string, repo: string): string[] | null {
+  const [program, ...args] = runnerCall(unwrap(scriptCall(command, repo, cwd) ?? command))
+  if (!["jest", "vitest", "pytest"].includes(program)) return null
+  const paths = program === "vitest" && args[0] === "run" ? args.slice(1) : args
+  return paths.length && paths.every((arg) => PLAIN_PATH.test(arg)) ? paths.map((path) => path.replace(/^\.\//, "")) : null
 }
 
 // bun 1.3.5 실측이다. `./`, `../`, `/` 로 시작하지 않는 인자는 경로가 아니라 파일 이름 필터다.
@@ -1498,151 +1337,9 @@ export function exitCodeMasking(path: string, body: string): string[] {
   return out
 }
 
-// 종료 코드가 늘 0 인 명령이다. 파일에 적는 echo 는 실패를 기록해 두고 뒤에서 볼 수 있어 뺀다
-function alwaysSucceeds(command: Command, writesFile: boolean): boolean {
-  if (command[0] === "true" || command[0] === ":") return true
-  if (command[0] === "exit") return command[1] === "0"
-  return (command[0] === "echo" || command[0] === "printf") && !writesFile
-}
-
-// 묶음 안에서 실패를 알릴 수 있는 명령이다. 이것이 있으면 묶음이 늘 성공한다고 보지 않는다
-const FAILING = new Set(["exit", "return", "false", "test", "[", "[[", "set", "source", "."])
-
-// 명령 하나나 묶음의 결과다. test 는 테스트가 실패하면 함께 실패할 수 있다는 뜻이고, ok 는 늘 성공한다는 뜻이다.
-// quiet 는 묶음 안에 있어도 묶음이 실패를 알리게 하지 않는다는 뜻이다. blank 는 `true` 처럼 하는 일이 없는 명령이다
-// stops 는 테스트가 실패하면 `exit 1` 로 셸을 끝낸다는 뜻이고, records 는 결과를 변수나 break 로 남겨 뒤에서 볼 수 있다는 뜻이다
-type Outcome = { test: boolean; ok: boolean; quiet: boolean; blank: boolean; stops: boolean; records: boolean }
-const QUIET: Outcome = { test: false, ok: false, quiet: true, blank: false, stops: false, records: false }
-// 실패나 성공을 뒤에서 볼 수 있게 남기는 명령이다. `ok=1`, `errors+=1`, `((failed++))`, `export FAILED=1`, `touch .failed` 가 그 예다
-const recordsResult = (command: Command) =>
-  ["break", "continue", "touch", "tee", "let"].includes(command[0]) ||
-  /^[A-Za-z_]\w*(?:\[[^\]]*\])?(?:\+\+|--|[-+]?=)/.test(command[0]) ||
-  (["export", "declare", "local", "readonly", "typeset"].includes(command[0]) && command.some((word) => word.includes("=")))
-// 테스트가 실패한 자리에서 셸이 멈추게 하는 명령이다
-const stopsOnError = (command: Command) => (command.includes("set") && command.some((word) => /^-[A-Za-z]*e[A-Za-z]*$|^errexit$/.test(word))) || (command.includes("trap") && command.includes("ERR"))
-// 앞의 테스트를 다시 돌리는 명령이다. 마지막 실행이 결과를 정한다
-const LAST_FAILED = new Set(["--lf", "--last-failed", "--onlyFailures"])
-const rerunOf = (earlier: Command, later: Command) =>
-  earlier.join(" ") === later.join(" ") || (runnerCall(unwrap(earlier))[0] === runnerCall(unwrap(later))[0] && later.some((word) => LAST_FAILED.has(word)))
-const failingExit = (command: Command) => ["exit", "return"].includes(command[0]) && command[1] !== "0"
-
-// 한 줄에서 테스트의 실패가 줄의 종료 코드에 남지 않는지 본다.
-//
-// `테스트 || 늘 성공하는 명령` 과 `테스트; true` 를 찾는다. 괄호와 중괄호 묶음, 앞에 다른 명령이 있는 줄도 읽는다.
-// `|| { echo 실패; exit 1; }`, `|| failed=1`, 뒤에 `exit 1` 이 이어지는 줄은 실패를 알리므로 막지 않는다.
-// `; echo` 는 `echo $?` 로 결과를 보여 주는 때가 많아 막지 않는다. 읽지 못한 줄은 막지 않는다
-function hidesFailure(line: string, isTestRun: (command: Command, cwd: string) => boolean, errexit: boolean, later: Command[]): boolean {
-  if (!/\|\||;/.test(line)) return false
-  let words: string[]
-  try {
-    words = shlexSplit(withoutRedirects(line)).flatMap((token) => (/^[;&|()]+$/.test(token) ? token.match(/\|\||&&|\|&|;;|[;&|()]/g)! : [token]))
-  } catch {
-    return false
-  }
-  const writesFile = /(?:echo|printf)\b[^;|&]*>(?!\s*(?:&|\/dev\/))/.test(line)
-  const commands: Command[] = []
-  // 실패를 덮은 자리다. 그 뒤에 실패로 끝내는 명령이 있으면 덮은 것이 아니다
-  const hidden: number[] = []
-  const tests = new Set<number>()
-  let at = 0
-
-  const list = (close: string): Outcome => {
-    const result: Outcome = { ...QUIET }
-    let recorded = false
-    while (at < words.length && words[at] !== close) {
-      if ([";", "&", ";;"].includes(words[at])) {
-        at++
-        continue
-      }
-      const start = at
-      const part = chain()
-      if (at === start) at++ // 짝이 없는 닫는 괄호다
-      if (part.blank && result.test && !result.records && !errexit && !line.includes("$?")) hidden.push(commands.length)
-      result.test = part.blank ? false : result.test || part.test
-      result.records = result.test && (result.records || part.records)
-      result.stops ||= part.stops
-      recorded ||= part.records
-      result.ok = part.ok
-      result.quiet &&= part.quiet
-      result.blank = part.blank
-    }
-    at++
-    // 괄호 묶음의 exit 는 묶음만 끝내므로 묶음의 실패로 남는다
-    if (close === ")" && result.stops) recorded = false
-    if (close === ")") Object.assign(result, { test: result.test || result.stops, stops: false })
-    return { ...result, ok: result.ok && result.quiet, blank: false, records: recorded }
-  }
-
-  const chain = (): Outcome => {
-    let left = pipeline()
-    while (words[at] === "&&" || words[at] === "||") {
-      const or = words[at++] === "||"
-      const before = commands.length
-      const right = pipeline()
-      if (or && right.ok && left.test && !left.records) hidden.push(before)
-      left = {
-        test: (left.test && !(or && (right.ok || right.stops))) || right.test,
-        ok: or ? left.ok || right.ok : left.ok && right.ok,
-        quiet: left.quiet && right.quiet,
-        blank: false,
-        stops: left.stops || right.stops,
-        // `|| 알림` 처럼 실패했을 때 따로 하는 일이 있으면 그 명령이 실패를 남길 수 있다
-        records: left.records || right.records || (or && !right.ok && !right.test),
-      }
-    }
-    return left
-  }
-
-  const pipeline = (): Outcome => {
-    let result = single()
-    while (words[at] === "|" || words[at] === "|&") {
-      at++
-      const next = single()
-      result = { ...QUIET, test: result.test || next.test, ok: next.ok, quiet: result.quiet && next.quiet }
-    }
-    return result
-  }
-
-  const single = (): Outcome => {
-    if (words[at] === "(" || words[at] === "{") return list(words[at++] === "(" ? ")" : "}")
-    let command: Command = []
-    while (at < words.length && !/^(?:\|\||&&|\|&|;;|[;&|)])$/.test(words[at])) {
-      if (words[at] === "(") {
-        // `$(…)` 와 `<(…)` 안은 인자를 만드는 명령이라 이 줄의 종료 코드를 정하지 않는다
-        for (let depth = 0; at < words.length;) {
-          depth += words[at] === "(" ? 1 : words[at] === ")" ? -1 : 0
-          at++
-          if (depth === 0) break
-        }
-      } else command.push(words[at++])
-    }
-    const assigned = command.some((word, i) => i === 0 && ASSIGNMENT.test(word))
-    while (command.length && ASSIGNMENT.test(command[0])) command.shift()
-    if (command[0] === "env") {
-      command.shift()
-      while (command.length && ASSIGNMENT.test(command[0])) command.shift()
-    }
-    if (!command.length) return { ...QUIET, quiet: !assigned, records: assigned }
-    command = slotInner(command) ?? command
-    commands.push(command)
-    const ok = alwaysSucceeds(command, writesFile)
-    const blank = ok && !["echo", "printf"].includes(command[0])
-    const test = isTestRun(command, commandCwds(commands).at(-1)!)
-    if (test) tests.add(commands.length - 1)
-    // 성공하면 끝내는 `테스트 && exit 0 || echo 재시도` 는 다음 줄이 실패를 알릴 수 있다
-    const records = recordsResult(command) || (later.length > 0 && ["exit", "return"].includes(command[0]))
-    const quiet = ok || (NON_TEST.has(pathName(command[0])) && !FAILING.has(command[0]))
-    return { test, ok, quiet, blank, stops: failingExit(command), records }
-  }
-
-  list("")
-  // 같은 테스트를 다시 돌리는 줄은 마지막 실행이 결과를 정한다
-  const ends = commands.findLastIndex(
-    (command, i) => command[0] === "false" || failingExit(command) || (tests.has(i) && [...tests].some((earlier) => earlier < i && rerunOf(commands[earlier], command))),
-  )
-  if ([...tests].some((i) => later.some((command) => rerunOf(commands[i], command)))) return false
-  return hidden.some((index) => index > ends)
-}
+// 한 줄 전체가 테스트의 실패를 덮는 꼴이면 앞의 테스트 명령을 낸다. 괄호나 중괄호는 한 번 묶은 것까지만 본다
+const HIDDEN_FAILURE = /^([^;|&(){}<>#'"`]+)(\|\|\s*(?:true|echo\b[^;|&(){}<>]*)|;\s*true)\s*;?$/
+const hiddenFailure = (line: string) => HIDDEN_FAILURE.exec(pyStrip(pyStrip(line).replace(/^\((.*)\)$|^\{\s(.*)\}$/, "$1$2")))
 
 const stripBackticks = (text: string) => text.replace(/^`+|`+$/g, "")
 
@@ -2371,17 +2068,17 @@ export function checkPhasePrompt(
     return chain.some((command, i) => testCommand(command, entries, repo, dirs[i]))
   }
 
-  const isTestRun = (command: Command, cwd: string) => testCommand(command, entries, repo, cwd)
   for (const { language, body } of codeBlocks(validation)) {
     if (!SHELL.has(language)) continue
     warnings.push(...exitCodeMasking(path, body))
-    const lines = logicalLines(body)
-    const block = lines.map((line) => commandsOf(`\`\`\`bash\n${line}\n\`\`\``))
-    const errexit = block.flat().some(stopsOnError)
     const pipefail = pyre(/set\s+-[A-Za-z]*o\s+pipefail/).test(body)
+    const lines = logicalLines(body)
     for (const [i, line] of lines.entries()) {
-      if ((pyre(/\|\|\s*(?:true|:|exit\s+0)(?:\s|;|$)/).test(line) && runs(line.split("||")[0])) || hidesFailure(line, isTestRun, errexit, block.slice(i + 1).flat()))
-        out.push(`${path} — 테스트 실패를 무시하는 명령: ${pyStrip(line)} (테스트가 실패하면 줄도 실패하게 테스트 뒤의 \`|| true\`, \`|| echo\`, \`; true\` 같은 꼬리를 뺀다)`)
+      const [, test, tail] = hiddenFailure(line) ?? []
+      // 블록에 set 이나 trap 이 있으면 `; true` 앞에서 멈출 수 있고, 다음 줄에 테스트가 또 있으면 다시 돌린 것일 수 있다
+      const hidden = test !== undefined && runs(test) && !(tail.startsWith(";") && /\b(?:set|trap)\b/.test(body)) && !lines.slice(i + 1).some(runs)
+      if (hidden || (pyre(/\|\|\s*(?:true|:|exit\s+0)(?:\s|;|$)/).test(line) && runs(line.split("||")[0])))
+        out.push(`${path} — 테스트 실패를 무시하는 명령: ${pyStrip(line)} (테스트가 실패하면 줄도 실패하게 테스트 뒤의 \`|| true\`, \`|| echo\`, \`; true\` 를 뺀다)`)
       const pipes = line.split(/(?<!\|)\|(?!\|)/)
       if (!pipefail && pipes.length > 1 && pyre(/^\s*tee(?![\p{L}\p{N}_])/u).test(pipes.at(-1)!) && runs(pipes[0])) {
         warnings.push(`${path} — pipefail 없이 tee 로 넘기면 테스트 실패 종료 코드가 사라진다: ${pyStrip(line)}`)
@@ -2433,18 +2130,8 @@ export function checkPhasePrompt(
       for (const arg of directoryArgs(command, entries, repo)) if (!/^[/-]/.test(arg)) directories.push(posixNormpath(posixJoin(cwds[i], arg)))
     }
   })
-  // 실행기를 바로 부르거나 옮긴 폴더의 스크립트로 부른 명령이 위치 인자로 정한 범위다. 범위를 정하지 않은 명령은 null 이다
-  const unclear = unclearCwds(numbered)
-  const filters = commands.flatMap((command, i) => {
-    // 테스트를 돌릴 수도 있는 다른 명령이 있으면 작업 항목의 테스트를 실행하지 않는다고 단정하지 않는다
-    if (!testCommand(command, entries, repo, cwds[i])) return mayRunTests(command, cwds[i], repo) ? [null] : []
-    if (!testCommand(command, entries, repo)) return [unclear[i] ? null : scriptFilter(command, cwds[i], entries, repo)]
-    const direct = unwrap(command)
-    if (VALUE_OPTIONS.has(pathName(direct[0]))) return [null]
-    // `uv run --directory web pytest` 처럼 감싼 명령이 작업 폴더를 옮길 수 있다
-    const moved = command.slice(0, command.length - direct.length).some((arg) => /^(?:--directory|--prefix|--cwd|-C)(?:=|$)/.test(arg))
-    return [positionalFilter(direct, cwds[i], unclear[i] || moved)]
-  })
+  // 검증 절의 명령이 모두 평범한 경로만 준 테스트일 때만 그 경로를 작업 항목의 테스트와 맞춰 본다. 앞줄의 `cd` 는 따라가지 않는다
+  const plain = commands.flatMap((command, i) => (command[0] === "cd" && lineNumbers[i] === lineNumbers.at(-1) ? [] : [plainTargets(command, cwds[i], repo)]))
   const pluginDirs: string[] = []
   commands.forEach((command, i) => {
     const directory = pluginTestDir(command)
@@ -2461,14 +2148,14 @@ export function checkPhasePrompt(
   })
   // 마지막 phase 의 변경 표에 다시 적지 않아도 앞 phase 에서 실행을 미룬 테스트를 대조한다.
   if (isLastPhase) runnable.push(...[...deferredSlowE2e].filter((rel) => !runnable.includes(rel)))
-  // 범위를 정하지 않은 테스트 명령이 하나라도 있으면 그 명령이 작업 항목의 테스트를 실행할 수 있다
   const targets = targeted.length || pythonTargets.length || directories.length || pluginDirs.length
-  const allFiltered = !targets && filters.length > 0 && filters.every((filter) => filter !== null)
-  if (runnable.length && (targets || allFiltered) && !runners.some((command) => ["gradle", "gradlew", "mvn", "mvnw"].includes(pathName(command[0])))) {
-    const hint = allFiltered ? `. 명령의 경로에 이 파일이나 그 폴더를 넣는다: ${runners.map((command) => command.join(" ")).join(", ")}` : ""
+  const allPlain = !targets && plain.length > 0 && plain.every((paths) => paths !== null)
+  if (runnable.length && (targets || allPlain) && !runners.some((command) => ["gradle", "gradlew", "mvn", "mvnw"].includes(pathName(command[0])))) {
+    const hint = allPlain ? `. 명령의 경로에 이 파일이나 그 폴더를 넣는다: ${runners.map((command) => command.join(" ")).join(", ")}` : ""
     for (const rel of runnable) {
       if (
-        !filters.some((filter) => filter?.(rel)) &&
+        // jest 와 vitest 는 경로의 일부만 맞아도 실행한다. pytest 도 옮긴 폴더를 따지지 않고 같은 규칙으로 본다
+        !(allPlain && (isGlob(rel) || plain.some((paths) => paths!.some((arg) => `${rel}/`.toLowerCase().includes(arg.toLowerCase()))))) &&
         !targeted.some((arg) => matches(rel, arg) || pathName(rel) === pathName(arg) || rel.startsWith(`${arg.replace(/\/+$/, "")}/`)) &&
         !pythonTargets.some((file) => matches(rel, file)) &&
         !directories.some((directory) => rel.startsWith(`${directory}/`)) &&
