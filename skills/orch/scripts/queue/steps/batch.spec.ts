@@ -249,7 +249,8 @@ for (const [name, plan, prs, opened, left] of plans) {
   test(name, async (t) => {
     const w = batchWorld(t, { prs })
     w.checks = (pr, index) => {
-      const step = plan[index] ?? "moved"
+      // 한도가 사라져도 테스트가 멈추지 않게, 열두 번을 넘기면 통과시켜 연 횟수로 실패하게 한다
+      const step = plan[index] ?? (index < 12 ? "moved" : "pass")
       if (step === "moved") pr.headRefOid = "c".repeat(40)
       if (step === "drop") w.pr(3).state = "CLOSED"
       return step === "split" ? FAILED : PASSED

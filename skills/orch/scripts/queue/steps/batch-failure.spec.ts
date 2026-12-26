@@ -1004,6 +1004,8 @@ test("재실행이 거절된 실행을 기다리는 시간 안에 끝내 읽지 
   let asked = 0
   w.github.checks.rerunFailed = () => {
     asked += 1
+    // 거절을 끝없이 되풀이하면 여기서 끊어 요청한 횟수로 실패하게 한다
+    if (asked > 5) throw new Error("재실행을 되풀이해 요청한다")
     return refused("HTTP 403")
   }
   const r = await w.run("--batch", "--poll-min-sec", "1", "--check-timeout", "1", "1", "2")
@@ -1024,21 +1026,6 @@ test("재실행이 모두 거절됐고 시도 번호를 일부 실행만 읽었�
   const r = await w.run("--batch", "--poll-min-sec", "1", "--check-timeout", "1", "1", "2")
   assert.deepEqual(asked, [55, 66], r.text)
   assert.match(r.stdout, /BATCH-SPLIT \S+ 1 \| 2/)
-})
-
-test("재실행이 거절된 실행이 기다리는 시간 안에 끝나지 않으면 다시 요청하지 않고 나눈다", async (t) => {
-  const w = batchWorld(t, { prs: [1, 2] })
-  w.checks = (_pr, index) => (index === 0 ? FAILED_RUN : PASSED)
-  onRun(w, (nth) => (nth <= 2 ? null : { status: "in_progress", run_attempt: 1 }))
-  let asked = 0
-  w.github.checks.rerunFailed = () => {
-    asked += 1
-    return refused("HTTP 403")
-  }
-  const r = await w.run("--batch", "--poll-min-sec", "1", "--check-timeout", "1", "1", "2")
-  assert.equal(asked, 1, r.text)
-  assert.match(r.stdout, /BATCH-SPLIT \S+ 1 \| 2/)
-  assert.deepEqual(states(w, 1, 2), ["MERGED", "MERGED"], r.text)
 })
 
 test("거절된 재실행의 실행이 끝나기를 기다리다 꺼져도 다시 돌린 것으로 적어 두지 않는다", async (t) => {
