@@ -788,7 +788,7 @@ function reasonOf({ wrapped }: Unqueued): string {
   return (
     `${WHY}이 명령은 자동으로 고쳐 줄 수 없는 꼴이다. ${LATER}\n` +
     "명령 하나면 `orch slot heavy -- <명령>`, 환경 변수나 여러 명령이 함께 있으면 `orch slot heavy -- bash -c '<명령 전체>'` 꼴로 감싼다. " +
-    "setsid 로 띄우는 명령이면 setsid 를 맨 앞에 두고 `setsid -f orch slot heavy -- <나머지 명령>` 꼴로 감싼다. 바깥에서 감싸면 명령이 끝나기 전에 자리가 빈다."
+    "setsid 로 띄우는 명령이면 setsid 를 원래 옵션 그대로 맨 앞에 두고 `setsid <원래 옵션> orch slot heavy -- <나머지 명령>` 꼴로 감싼다. `setsid -f` 를 바깥에서 감싸면 명령이 끝나기 전에 자리가 빈다."
   )
 }
 
